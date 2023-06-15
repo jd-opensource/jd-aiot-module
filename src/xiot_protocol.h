@@ -36,7 +36,7 @@ typedef struct {
         int32_t  i;
         int64_t  i64;
         double   f;
-        uint8_t *s;
+        char    *s;
     };
 } xiot_prop_val_t;
 

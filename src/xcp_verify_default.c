@@ -75,7 +75,7 @@ int verify_start_message_create(char *buf, int len, unsigned int timestamp, cons
     return snprintf(buf, len, VERIFY_START, timestamp, publick_key);
 }
 
-int verify_finish_message_create(char *buf, int len, unsigned int timestamp, const char *did, const char *dev_type, const char *signature)
+int verify_finish_message_create(char *buf, int len, unsigned int timestamp, const char *did, const char *dev_type, unsigned char signature[64])
 {
     return snprintf(buf, len, VERIFY_FINISH, timestamp, did, dev_type, signature);
 }
@@ -181,10 +181,10 @@ void curve25519_create_key(unsigned char public_key[32], unsigned char secret_ke
     mbedtls_entropy_context entropy;
     mbedtls_ctr_drbg_context ctr_drbg;
 
+    mbedtls_entropy_init(&entropy);
     mbedtls_ctr_drbg_init(&ctr_drbg);
     mbedtls_ctr_drbg_seed(&ctr_drbg, mbedtls_entropy_func, &entropy, 0, 0);
 
-    mbedtls_entropy_init(&entropy);
     mbedtls_ecdh_init(&ctx);
 
     mbedtls_ecp_group_load(&ctx.grp, MBEDTLS_ECP_DP_CURVE25519);
@@ -215,8 +215,8 @@ void curve25519_generate_shared_key(const unsigned char secret_key[32], const un
 
 void hdkf_sha1_generate_verfiky(const unsigned char share_key[32], unsigned char verify_key[32])
 {
-    mbedtls_hkdf(&mbedtls_sha512_info, Session_Verify_Encrypt_Salt, strlen(Session_Verify_Encrypt_Salt), share_key, 32,
-                  Session_Verify_Encrypt_Info, strlen(Session_Verify_Encrypt_Info), verify_key, 32);
+    mbedtls_hkdf(&mbedtls_sha512_info, (const uint8_t *)Session_Verify_Encrypt_Salt, strlen(Session_Verify_Encrypt_Salt), share_key, 32,
+                  (const uint8_t *)Session_Verify_Encrypt_Info, strlen(Session_Verify_Encrypt_Info), verify_key, 32);
 }
 
 int chacha20Poly1305_decode_signature(unsigned char verify_key[32], const unsigned char signature[80], unsigned char out_sig[64])
@@ -225,15 +225,15 @@ int chacha20Poly1305_decode_signature(unsigned char verify_key[32], const unsign
     mbedtls_chachapoly_init(&ctx);
     mbedtls_chachapoly_setkey(&ctx, verify_key);
 
-    unsigned char nonce[13] = {0};
+    char nonce[13] = {0};
     const unsigned char *tag = signature + 64;
     strcpy(nonce + 4, SERVER_NONCE);
-    int ret = mbedtls_chachapoly_auth_decrypt(&ctx, 64, nonce, NULL, 0, tag, signature, out_sig);
+    int ret = mbedtls_chachapoly_auth_decrypt(&ctx, 64, (uint8_t *)nonce, NULL, 0, tag, signature, out_sig);
     mbedtls_chachapoly_free(&ctx);
     return ret;
 }
 
-int ed25519_verify_signature(const unsigned char our_pk[32], const unsigned char srv_pk[32], const unsigned char srvLTPK[32], const char *signature)
+int ed25519_verify_signature(const unsigned char our_pk[32], const unsigned char srv_pk[32], const unsigned char srvLTPK[32], const unsigned char signature[64])
 {
     unsigned char session[64];
     memcpy(session, our_pk, 32);
@@ -259,11 +259,11 @@ int chacha20Poly1305_encode_signature(unsigned char verify_key[32], const unsign
     mbedtls_chachapoly_init(&ctx);
     mbedtls_chachapoly_setkey(&ctx, verify_key);
 
-    unsigned char nonce[13] = {0};
+    char nonce[13] = {0};
     strcpy(nonce + 4, CLIENT_NONCE);
 
     unsigned char *tag = out_sig + 64;
-    int ret = mbedtls_chachapoly_encrypt_and_tag(&ctx, 64, nonce, NULL, 0, signature, out_sig, tag);
+    int ret = mbedtls_chachapoly_encrypt_and_tag(&ctx, 64, (uint8_t *)nonce, NULL, 0, signature, out_sig, tag);
     mbedtls_chachapoly_free(&ctx);
     return ret;
 }
@@ -274,11 +274,11 @@ int chacha20Poly1305_encode_did(unsigned char verify_key[32], const unsigned cha
     mbedtls_chachapoly_init(&ctx);
     mbedtls_chachapoly_setkey(&ctx, verify_key);
 
-    unsigned char nonce[13] = {0};
+    char nonce[13] = {0};
     strcpy(nonce + 4, CLIENT_NONCE);
 
     unsigned char *tag = out_did + len;
-    int ret = mbedtls_chachapoly_encrypt_and_tag(&ctx, len, nonce, NULL, 0, did, out_did, tag);
+    int ret = mbedtls_chachapoly_encrypt_and_tag(&ctx, len, (uint8_t *)nonce, NULL, 0, did, out_did, tag);
     mbedtls_chachapoly_free(&ctx);
     return ret;
 }
@@ -289,20 +289,20 @@ int chacha20Poly1305_encode_devtype(unsigned char verify_key[32], const unsigned
     mbedtls_chachapoly_init(&ctx);
     mbedtls_chachapoly_setkey(&ctx, verify_key);
 
-    unsigned char nonce[13] = {0};
+    char nonce[13] = {0};
     strcpy(nonce + 4, CLIENT_NONCE);
 
     unsigned char *tag = out_devtype + len;
-    int ret = mbedtls_chachapoly_encrypt_and_tag(&ctx, len, nonce, NULL, 0, devtype, out_devtype, tag);
+    int ret = mbedtls_chachapoly_encrypt_and_tag(&ctx, len, (uint8_t *)nonce, NULL, 0, devtype, out_devtype, tag);
     mbedtls_chachapoly_free(&ctx);
     return ret;
 }
 
 void hdkf_sha1_generate_encrypt_key(const unsigned char share_key[32], unsigned char srv_to_dev[32], unsigned char dev_to_srv[32])
 {
-    mbedtls_hkdf(&mbedtls_sha512_info, Session_Encrypt_Salt, strlen(Session_Encrypt_Salt), share_key, 32,
-                  Session_S2D_Encryption_Info, strlen(Session_S2D_Encryption_Info), srv_to_dev, 32);
+    mbedtls_hkdf(&mbedtls_sha512_info, (const uint8_t *)Session_Encrypt_Salt, strlen(Session_Encrypt_Salt), share_key, 32,
+                  (const uint8_t *)Session_S2D_Encryption_Info, strlen(Session_S2D_Encryption_Info), srv_to_dev, 32);
 
-    mbedtls_hkdf(&mbedtls_sha512_info, Session_Encrypt_Salt, strlen(Session_Encrypt_Salt), share_key, 32,
-                  Session_D2S_Encryption_Info, strlen(Session_D2S_Encryption_Info), dev_to_srv, 32);
+    mbedtls_hkdf(&mbedtls_sha512_info, (const uint8_t *)Session_Encrypt_Salt, strlen(Session_Encrypt_Salt), share_key, 32,
+                  (const uint8_t *)Session_D2S_Encryption_Info, strlen(Session_D2S_Encryption_Info), dev_to_srv, 32);
 }

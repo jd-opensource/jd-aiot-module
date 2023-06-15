@@ -291,7 +291,7 @@ static void *xcp_client_thread(void *p)
             } else if (ret > 0) {
                 ctx->recv_buf[ret] = 0;
                 hal_log_verbose("recv(%d):\n%s", ret, ctx->recv_buf);
-                xiot_cloud_msg_t *cloud_msg = xiot_cloud_msg_parse(ctx->recv_buf, ret);
+                xiot_cloud_msg_t *cloud_msg = xiot_cloud_msg_parse((char *)ctx->recv_buf, ret);
                 if (cloud_msg) {
                     ret = _cloud_msg_pre_process(ctx, cloud_msg);
                     if (ret != 0 && ctx->msg_cb)
@@ -393,7 +393,7 @@ int xcp_client_send(void *p, cJSON *data)
         char *json_data = cJSON_PrintUnformatted(data);
         if (json_data) {
             int len = strlen(json_data);
-            ret = xcp_write(ctx->xcp, json_data, len, WS_CLIENT_SEND_TIMEOUT);
+            ret = xcp_write(ctx->xcp, (uint8_t *)json_data, len, WS_CLIENT_SEND_TIMEOUT);
             hal_log_verbose("(%d.%d) %s", len, ret, json_data);
             if (ret != 0) {
                 ctx->socket_err = 1;

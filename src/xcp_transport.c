@@ -31,7 +31,7 @@ typedef struct {
 
 static int _xcp_verify(xcp_ctx_t *ctx, uint32_t timeout_ms)
 {
-    int len = init_message_create(ctx->send_buf, sizeof(ctx->send_buf), time(NULL));
+    int len = init_message_create((char *)ctx->send_buf, sizeof(ctx->send_buf), time(NULL));
     hal_log_debug("send init message(%d):\n%s", len, ctx->send_buf);
     int ret = hal_ws_write_text(ctx->fd, ctx->send_buf, len, timeout_ms);
     if (ret != 0) {
@@ -46,7 +46,7 @@ static int _xcp_verify(xcp_ctx_t *ctx, uint32_t timeout_ms)
     }
     ctx->recv_buf[ret] = 0;
     hal_log_debug("recv server init message(%d):\n%s", ret, ctx->recv_buf);
-    ret = server_init_message_check(ctx->recv_buf, ret);
+    ret = server_init_message_check((char *)ctx->recv_buf, ret);
     if (ret != 0) {
         hal_log_err("server_init_message_check fail, ret(%d)", ret);
         return ret;
@@ -64,7 +64,7 @@ static int _xcp_verify(xcp_ctx_t *ctx, uint32_t timeout_ms)
     mbedtls_base64_encode(key_buf, sizeof(key_buf), &olen, session_cli_pk, sizeof(session_cli_pk));
     key_buf[olen] = 0;
     hal_log_debug("public key(%d): %s", olen, key_buf);
-    len = verify_start_message_create(ctx->send_buf, sizeof(ctx->send_buf), time(NULL), key_buf);
+    len = verify_start_message_create((char *)ctx->send_buf, sizeof(ctx->send_buf), time(NULL), (char *)key_buf);
     hal_log_debug("send verify-start message(%d):\n%s", len, ctx->send_buf);
     ret = hal_ws_write_text(ctx->fd, ctx->send_buf, len, timeout_ms);
     if (ret != 0) {
@@ -81,14 +81,14 @@ static int _xcp_verify(xcp_ctx_t *ctx, uint32_t timeout_ms)
     hal_log_debug("recv server verify-start message(%d):\n%s", ret, ctx->recv_buf);
     char *server_public_key = NULL;
     char *server_signature = NULL;
-    ret = server_verify_start_message_check(ctx->recv_buf, ret, &server_public_key, &server_signature);
+    ret = server_verify_start_message_check((char *)ctx->recv_buf, ret, &server_public_key, &server_signature);
     if (ret != 0) {
         hal_log_err("server_verify_start_message_check fail, ret(%d)", ret);
         return ret;
     }
     hal_log_debug("server_verify_start_message_check success!\nserver_public_key: %s\nserver_signature:%s", server_public_key, server_signature);
     unsigned char session_srv_pk[32];
-    ret = mbedtls_base64_decode(session_srv_pk, sizeof(session_srv_pk), &olen, server_public_key, strlen(server_public_key));
+    ret = mbedtls_base64_decode(session_srv_pk, sizeof(session_srv_pk), &olen, (uint8_t *)server_public_key, strlen(server_public_key));
     free(server_public_key);
     if (ret != 0 || olen != sizeof(session_srv_pk)) {
         hal_log_err("server public key error, ret(%d), len(%d)", ret, olen);
@@ -96,7 +96,7 @@ static int _xcp_verify(xcp_ctx_t *ctx, uint32_t timeout_ms)
         return -1;
     }
     unsigned char signature[80];
-    ret = mbedtls_base64_decode(signature, sizeof(signature), &olen, server_signature, strlen(server_signature));
+    ret = mbedtls_base64_decode(signature, sizeof(signature), &olen, (uint8_t *)server_signature, strlen(server_signature));
     free(server_signature);
     if (ret != 0 || olen != sizeof(signature)) {
         hal_log_err("server signature error, ret(%d), len(%d)", ret, olen);
@@ -137,7 +137,7 @@ static int _xcp_verify(xcp_ctx_t *ctx, uint32_t timeout_ms)
 
     unsigned char *tmp_buf = ctx->recv_buf;
     int did_len = strlen(ctx->did);
-    chacha20Poly1305_encode_did(session_verify_key, ctx->did, did_len, tmp_buf);
+    chacha20Poly1305_encode_did(session_verify_key, (uint8_t *)ctx->did, did_len, tmp_buf);
     unsigned char did[128];
     ret = mbedtls_base64_encode(did, sizeof(did), &olen, tmp_buf, did_len + XCP_MAC_LEN);
     if (ret != 0 || olen >= sizeof(did)) {
@@ -147,7 +147,7 @@ static int _xcp_verify(xcp_ctx_t *ctx, uint32_t timeout_ms)
     did[olen] = 0;
 
     int dev_type_len = strlen(ctx->dev_type);
-    chacha20Poly1305_encode_did(session_verify_key, ctx->dev_type, dev_type_len, tmp_buf);
+    chacha20Poly1305_encode_did(session_verify_key, (uint8_t *)ctx->dev_type, dev_type_len, tmp_buf);
     unsigned char dev_type[128];
     ret = mbedtls_base64_encode(dev_type, sizeof(dev_type), &olen, tmp_buf, dev_type_len + XCP_MAC_LEN);
     if (ret != 0 || olen >= sizeof(dev_type)) {
@@ -156,7 +156,7 @@ static int _xcp_verify(xcp_ctx_t *ctx, uint32_t timeout_ms)
     }
     dev_type[olen] = 0;
     hal_log_debug("\nsignature: %s\ndid: %s\ndid_type: %s\n", signature_base64, did, dev_type);
-    len = verify_finish_message_create(ctx->send_buf, sizeof(ctx->send_buf), time(NULL), did, dev_type, signature_base64);
+    len = verify_finish_message_create((char *)ctx->send_buf, sizeof(ctx->send_buf), time(NULL), (char *)did, (char *)dev_type, signature_base64);
     hal_log_debug("send verify-finish message(%d):\n%s", len, ctx->send_buf);
 
     ret = hal_ws_write_text(ctx->fd, ctx->send_buf, len, timeout_ms);
@@ -184,7 +184,7 @@ static int _xcp_verify(xcp_ctx_t *ctx, uint32_t timeout_ms)
     }
     buf[ret] = 0;
     hal_log_debug("recv server verify-finsh message(%d):\n%s", ret, buf);
-    ret = server_verify_finsh_check(buf, ret);
+    ret = server_verify_finsh_check((char *)buf, ret);
     if (ret != 0) {
         hal_log_err("server_verify_finsh_check fail");
         return -1;
@@ -214,11 +214,11 @@ void *xcp_new(const dev_info_t *dev_info)
 
     size_t olen;
     int ret;
-    ret = mbedtls_base64_decode(ctx->cli_pk, sizeof(ctx->cli_pk), &olen, dev_info->DeviceLTPK, strlen(dev_info->DeviceLTPK));
+    ret = mbedtls_base64_decode(ctx->cli_pk, sizeof(ctx->cli_pk), &olen, (const uint8_t *)dev_info->DeviceLTPK, strlen(dev_info->DeviceLTPK));
     assert(ret == 0 && olen == sizeof(ctx->cli_pk));
-    ret = mbedtls_base64_decode(ctx->cli_sk, sizeof(ctx->cli_sk), &olen, dev_info->DeviceLTSK, strlen(dev_info->DeviceLTSK));
+    ret = mbedtls_base64_decode(ctx->cli_sk, sizeof(ctx->cli_sk), &olen, (const uint8_t *)dev_info->DeviceLTSK, strlen(dev_info->DeviceLTSK));
     assert(ret == 0 && olen == sizeof(ctx->cli_sk));
-    ret = mbedtls_base64_decode(ctx->srv_pk, sizeof(ctx->srv_pk), &olen, dev_info->ServerLTPK, strlen(dev_info->ServerLTPK));
+    ret = mbedtls_base64_decode(ctx->srv_pk, sizeof(ctx->srv_pk), &olen, (const uint8_t *)dev_info->ServerLTPK, strlen(dev_info->ServerLTPK));
     assert(ret == 0 && olen == sizeof(ctx->srv_pk));
 
     hal_log_debug("cli_pk cli_sk srv_pk:");

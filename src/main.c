@@ -13,19 +13,19 @@
 #define DEVICELTSK  "wKyGP+agMCWWooWld7JdB2gSh2hjmQGpus8GkWmoREo="
 #define SERVERLTPK  "/8meBcfecxNl7pMIO0Zxbhx70A4DSGio7C2H7VzZLB8="
 
-void xcp_connect_cb(void *param, int is_connect)
+static void xcp_connect_cb(void *param, int is_connect)
 {
     printf("[%s:%d] xcp connect(%d)\n", __func__, __LINE__, is_connect);
 }
 
-void _get_children(void *client, const char *id)
+static void _get_children(void *client, const char *id)
 {
     cJSON *get_child = xiot_get_children_result_iq_create(id, NULL, 0);
     xcp_client_send(client, get_child);
     cJSON_Delete(get_child);
 }
 
-void _read_prop(void *client, const char *id, xiot_query_read_prop_params_t *read_prop_params)
+static void _read_prop(void *client, const char *id, xiot_query_read_prop_params_t *read_prop_params)
 {
     xiot_prop_result_t *result = calloc(read_prop_params->prop_cnt, sizeof(xiot_prop_result_t));
     for (int i = 0; i < read_prop_params->prop_cnt; i++) {
@@ -39,7 +39,7 @@ void _read_prop(void *client, const char *id, xiot_query_read_prop_params_t *rea
     cJSON_Delete(read_result);
 }
 
-void _write_prop(void *client, const char *id, xiot_query_write_prop_params_t *write_prop_params)
+static void _write_prop(void *client, const char *id, xiot_query_write_prop_params_t *write_prop_params)
 {
     xiot_prop_result_t *result = calloc(write_prop_params->prop_cnt, sizeof(xiot_prop_result_t));
     for (int i = 0; i < write_prop_params->prop_cnt; i++) {
@@ -54,7 +54,7 @@ void _write_prop(void *client, const char *id, xiot_query_write_prop_params_t *w
     cJSON_Delete(write_result);
 }
 
-void _action_out(void *client, const char *id, xiot_query_action_params_t *action_in)
+static void _action_out(void *client, const char *id, xiot_query_action_params_t *action_in)
 {
     xiot_action_result_t *result = calloc(action_in->action_cnt, sizeof(xiot_action_result_t));
     for (int i = 0; i < action_in->action_cnt; i++) {
@@ -71,7 +71,7 @@ void _action_out(void *client, const char *id, xiot_query_action_params_t *actio
     cJSON_Delete(action_out);
 }
 
-void xcp_msg(void *param, xiot_cloud_msg_t *msg)
+static void xcp_msg(void *param, xiot_cloud_msg_t *msg)
 {
     printf("[%s:%d] xcp msg(%d)\n", __func__, __LINE__, msg->type);
     switch (msg->type) {
