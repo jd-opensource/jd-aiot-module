@@ -270,6 +270,7 @@ static int action_in_params_parse(cJSON *in, xiot_action_t *action)
             hal_log_err("parse action values fail");
             return -1;
         }
+        action->arg_cnt ++;
     }
 
     return 0;

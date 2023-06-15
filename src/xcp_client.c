@@ -399,7 +399,7 @@ int xcp_client_send(void *p, cJSON *data)
                 ctx->socket_err = 1;
                 hal_log_err("ws client send err");
             }
-            free(json_data);
+            cJSON_free(json_data);
         } else {
             hal_log_err("cJSON to string fail, mem oob");
             ret = -1;
