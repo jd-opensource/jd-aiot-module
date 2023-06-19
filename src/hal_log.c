@@ -45,7 +45,7 @@ void hal_log_printf_hex(int level, const void *buf, int len)
         print_buf[3 * BYTES_PER_LINE] = '|';
         print_buf[3 * BYTES_PER_LINE + 1 + BYTES_PER_LINE] = '\n';
         print_buf[3 * BYTES_PER_LINE + 1 + BYTES_PER_LINE + 1] = 0;
-        printf(print_buf);
+        fwrite(print_buf, sizeof(print_buf), 1, stdout);
         ptr += bytes_cur_line;
         len -= bytes_cur_line;
     } while (len > 0);
