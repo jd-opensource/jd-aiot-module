@@ -357,7 +357,12 @@ void xcp_client_stop(void *p)
         return;
 
     ctx->running = 0;
-    pthread_join(ctx->pid, NULL);
+
+    if (pthread_equal(pthread_self(), ctx->pid)) {
+        pthread_detach(ctx->pid);
+    } else {
+        pthread_join(ctx->pid, NULL);
+    }
 }
 
 int xcp_client_send_raw(void *p, const uint8_t *data, int len)
