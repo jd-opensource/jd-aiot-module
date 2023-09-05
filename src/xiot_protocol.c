@@ -166,7 +166,7 @@ parse_fail:
     return -1;
 }
 
-static int get_property_value(cJSON *value, xiot_prop_val_t *val)
+static int get_property_value(cJSON *value, xiot_prop_val_t *val, int has_combination)
 {
     if (cJSON_IsBool(value)) {
         val->type = XIOT_PROPERTY_TYPE_BOOL;
@@ -177,6 +177,35 @@ static int get_property_value(cJSON *value, xiot_prop_val_t *val)
     } else if (cJSON_IsNumber(value)) {
         val->type = XIOT_PROPERTY_TYPE_NUMBER;
         val->f = cJSON_GetNumberValue(value);
+    } else if (cJSON_IsArray(value)) {
+        if (!has_combination)
+            return -1;
+        val->type = XIOT_PROPERTY_TYPE_COMBINATION;
+        xiot_props_t *props = calloc(1, sizeof(xiot_props_t));
+        val->p = props;
+        int cnt = cJSON_GetArraySize(value);
+        if (cnt > 0) {
+            props->infos = calloc(cnt, sizeof(xiot_prop_info_t));
+            props->vals = calloc(cnt, sizeof(xiot_prop_val_t));
+        }
+        for (int i = 0; i < cnt; i++) {
+            cJSON *p = cJSON_GetArrayItem(value, i);
+            cJSON *piid = cJSON_GetObjectItem(p, "piid");
+            cJSON *pVal = cJSON_GetObjectItem(p, "value");
+            if (!piid || !cJSON_IsNumber(piid) || !pVal) {
+                hal_log_err("combination val item(%d) piid or value err", i);
+                return -1;
+            }
+            xiot_prop_info_t *info = props->infos + i;
+            xiot_prop_val_t *v = props->vals + i;
+            info->piid = cJSON_GetNumberValue(piid);
+            int ret = get_property_value(pVal, v, 0);
+            if (ret != 0) {
+                hal_log_err("combination val item(%d) get value err", i);
+                return ret;
+            }
+            props->prop_cnt ++;
+        }
     } else {
         return -1;
     }
@@ -187,8 +216,8 @@ static int get_property_value(cJSON *value, xiot_prop_val_t *val)
 static int _cjson_is_normal_value(cJSON *value)
 {
     if (cJSON_IsObject(value) || cJSON_IsArray(value))
-        return -1;
-    return 0;
+        return 0;
+    return 1;
 }
 
 static int read_prop_parse(cJSON *content, xiot_query_read_prop_params_t *read_prop, did_vector_t *did_vec)
@@ -231,7 +260,7 @@ static int write_prop_parse(cJSON *content, xiot_query_write_prop_params_t *writ
             hal_log_err("get prop info fail");
             return ret;
         }
-        get_property_value(value, write_prop->vals + i);
+        get_property_value(value, write_prop->vals + i, 1);
         write_prop->prop_cnt ++;
     }
     return 0;
@@ -243,7 +272,7 @@ static int property_values_parse(cJSON *values, xiot_prop_arg_t *args)
     args->vals = calloc(value_cnt, sizeof(xiot_prop_val_t));
     for (int i = 0; i < value_cnt; i++) {
         cJSON *value = cJSON_GetArrayItem(values, i);
-        if (get_property_value(value, args->vals + i)) {
+        if (get_property_value(value, args->vals + i, 1)) {
             return -1;
         }
         args->val_cnt ++;
@@ -461,6 +490,18 @@ static int message_parse(cJSON *message, _msg_internal_t *msg)
 
 static inline void property_val_release(xiot_prop_val_t *val)
 {
+    if (val->type == XIOT_PROPERTY_TYPE_COMBINATION) {
+        xiot_props_t *p = val->p;
+        for (int i = 0; i < p->prop_cnt; i++) {
+            xiot_prop_val_t *v = p->vals + i;
+            property_val_release(v);
+        }
+        free(p->infos);
+        free(p->vals);
+        free(p);
+        return;
+    }
+
     if (val->type == XIOT_PROPERTY_TYPE_STRING)
         free(val->s);
 }
@@ -487,6 +528,21 @@ static inline void action_array_free(xiot_action_t actions[], int cnt)
         action_release(actions + i);
 
     free(actions);
+}
+
+void xiot_action_result_release(xiot_action_result_t *result)
+{
+    xiot_prop_arg_t *args = result->action.args;
+    int arg_cnt = result->action.arg_cnt;
+    for (int i = 0; i < arg_cnt; i++) {
+        xiot_prop_arg_t *arg = args + i;
+        for (int j = 0; j < arg->val_cnt; j++) {
+            xiot_prop_val_t *val = arg->vals + j;
+            property_val_release(val);
+        }
+        free(arg->vals);
+    }
+    free(args);
 }
 
 void xiot_cloud_msg_free(xiot_cloud_msg_t *msg)
@@ -594,6 +650,21 @@ static void property_value_add(cJSON *property, xiot_prop_val_t *val)
     }
 }
 
+static cJSON *property_value_create(xiot_prop_val_t *val);
+static cJSON *combination_value_create(xiot_props_t *p)
+{
+    cJSON *par = cJSON_CreateArray();
+    for (int i = 0; i < p->prop_cnt; i ++) {
+        xiot_prop_val_t *val = p->vals + i;
+        xiot_prop_info_t *info = p->infos + i;
+        cJSON *obj = cJSON_CreateObject();
+        cJSON_AddNumberToObject(obj, "piid", info->piid);
+        cJSON_AddItemToObject(obj, "value", property_value_create(val));
+        cJSON_AddItemToArray(par, obj);
+    }
+    return par;
+}
+
 static cJSON *property_value_create(xiot_prop_val_t *val)
 {
     switch (val->type) {
@@ -611,6 +682,8 @@ static cJSON *property_value_create(xiot_prop_val_t *val)
         return cJSON_CreateNumber(val->f);
     case XIOT_PROPERTY_TYPE_STRING:
         return cJSON_CreateString(val->s);
+    case XIOT_PROPERTY_TYPE_COMBINATION:
+        return combination_value_create(val->p);
     }
 
     return NULL;

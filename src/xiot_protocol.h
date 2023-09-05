@@ -18,7 +18,7 @@ enum {
     XIOT_PROPERTY_TYPE_STRING,
     //XIOT_PROPERTY_TYPE_TLV8,
     //XIOT_PROPERTY_TYPE_HEX,
-    //XIOT_PROPERTY_TYPE_COMBINATION,
+    XIOT_PROPERTY_TYPE_COMBINATION,
     XIOT_PROPERTY_TYPE_NUMBER,
     XIOT_PROPERTY_TYPE_MAX,
 };
@@ -29,6 +29,7 @@ typedef struct {
     uint16_t piid;
 } xiot_prop_info_t;
 
+struct xiot_props_s;
 typedef struct {
     int type;
     union {
@@ -37,8 +38,15 @@ typedef struct {
         int64_t  i64;
         double   f;
         char    *s;
+        struct xiot_props_s *p;
     };
 } xiot_prop_val_t;
+
+typedef struct xiot_props_s {
+    xiot_prop_info_t *infos;
+    xiot_prop_val_t *vals;
+    int prop_cnt;
+} xiot_props_t;
 
 typedef struct {
     const char *did;
@@ -158,6 +166,8 @@ typedef struct {
 
 xiot_cloud_msg_t *xiot_cloud_msg_parse(const char *msg, int len);
 void xiot_cloud_msg_free(xiot_cloud_msg_t *msg);
+
+void xiot_action_result_release(xiot_action_result_t *result);
 
 #endif
 
