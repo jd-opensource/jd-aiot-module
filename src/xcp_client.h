@@ -6,7 +6,6 @@
 void *xcp_client_new(const char *did, const char *dev_type, const char *DeviceLTPK, const char *DeviceLTSK, const char *ServerLTPK);
 void xcp_client_delete(void *ctx);
 
-void xcp_client_set_host(void *ctx, const char *host, int port, const char *path);
 void xcp_client_set_url(void *ctx, const char *url, int opt_port);
 
 int xcp_client_start(void *ctx);

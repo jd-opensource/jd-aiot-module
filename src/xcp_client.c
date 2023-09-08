@@ -6,6 +6,7 @@
 #include <unistd.h>
 
 #include "hal_log.h"
+#include "url_parse.h"
 #include "xcp_client.h"
 #include "xcp_transport.h"
 
@@ -22,8 +23,7 @@
 typedef struct {
     char *did;
     char *dev_type;
-    char *host;
-    char *path;
+    char *url;
     int port;
     int running;
     int connected;
@@ -64,106 +64,21 @@ void xcp_client_delete(void *p)
     xcp_client_stop(ctx);
     pthread_mutex_destroy(&ctx->mux);
     xcp_free(ctx->xcp);
-    free(ctx->host);
-    free(ctx->path);
     free(ctx->did);
     free(ctx->dev_type);
     free(ctx);
-}
-
-void xcp_client_set_host(void *p, const char *host, int port, const char *path)
-{
-    xcp_client_ctx_t *ctx = (xcp_client_ctx_t *)p;
-    ctx->port = port;
-    free(ctx->host);
-    ctx->host = strdup(host);
-    free(ctx->path);
-    ctx->path = strdup(path);
-    hal_log_debug("ws client set host: [%s:%d %s]", ctx->host, ctx->port, ctx->path);
-}
-
-static int url_parse(const char *url, char *scheme, int max_scheme_len, char *host, int max_host_len, int *port, char *path, int max_path_len)
-{
-    const char *scheme_end_ptr = strstr(url, "://");
-    const char *host_ptr;
-    if (scheme_end_ptr == NULL) {
-        scheme[0] = 0;
-        host_ptr = url;
-    } else {
-        int scheme_len = scheme_end_ptr - url;
-        if (scheme_len >= max_scheme_len) {
-            hal_log_err("scheme_len is too small, need(%d), real(%d)", scheme_len + 1, max_scheme_len);
-            return -1;
-        }
-        memcpy(scheme, url, scheme_len);
-        scheme[scheme_len] = 0;
-        host_ptr = scheme_end_ptr + 3;
-    }
-
-    const char *path_ptr = strchr(host_ptr, '/');
-    int host_len;
-    if (path_ptr == NULL) {
-        host_len = strlen(host_ptr);
-        path[0] = '/';
-        path[1] = 0;
-    } else {
-        host_len = path_ptr - host_ptr;
-        char *fragment_ptr = strchr(path_ptr, '#');
-        int path_len;
-        if (fragment_ptr == NULL) {
-            path_len = strlen(path_ptr);
-        } else {
-            path_len = fragment_ptr - path_ptr;
-        }
-        if (path_len >= max_path_len) {
-            hal_log_err("path_len is too small, need(%d), real(%d)", path_len + 1, max_path_len);
-            return -1;
-        }
-        memcpy(path, path_ptr, path_len);
-        path[path_len] = 0;
-    }
-
-    if (host_len >= max_host_len) {
-        hal_log_err("host_len is too small, need(%d), real(%d)", host_len + 1, max_host_len);
-        return -1;
-    }
-    memcpy(host, host_ptr, host_len);
-    host[host_len] = 0;
-    char *port_ptr = strchr(host, ':');
-
-    if (port_ptr) {
-        *port_ptr = 0;
-        *port = atoi(port_ptr + 1);
-    } else {
-        *port = 0;
-    }
-
-    return 0;
 }
 
 void xcp_client_set_url(void *p, const char *url, int opt_port)
 {
     xcp_client_ctx_t *ctx = (xcp_client_ctx_t *)p;
 
-    char host[128], path[256], scheme[8];
-    int port;
-    if(0 != url_parse(url, scheme, sizeof(scheme), host, sizeof(host), &port, path, sizeof(path))) {
-        hal_log_err("url parse fail! (%s)", url);
-        return;
-    }
+    ctx->port = opt_port;
 
-    if (port == 0)
-        port = opt_port;
+    free(ctx->url);
+    ctx->url = strdup(url);
 
-    free(ctx->host);
-    ctx->host = strdup(host);
-    free(ctx->path);
-    ctx->path = strdup(path);
-
-    if (port != 0)
-        ctx->port = port;
-
-    hal_log_debug("ws client set host: [%s:%d %s]", ctx->host, ctx->port, ctx->path);
+    hal_log_debug("ws client set url: [%s](%d)", ctx->url, ctx->port);
 }
 
 void xcp_client_register_notify(void *p, xcp_msg_cb_t msg_cb, xcp_connect_evt_cb_t connect_cb, void *param)
@@ -307,7 +222,7 @@ static void *xcp_client_thread(void *p)
             if (hal_timestamp_get() - ctx->last_connect_timestamp < WS_CLIENT_RECONNECT_TIMER) {
                 usleep(WS_CLIENT_LOOP_TIMEOUT * 1000);
             } else {
-                ret = xcp_connect(ctx->xcp, ctx->host, ctx->port, ctx->path, WS_CLIENT_CONNECT_TIMEOUT);
+                ret = xcp_connect(ctx->xcp, ctx->url, ctx->port, WS_CLIENT_CONNECT_TIMEOUT);
                 if (ret == 0) {
                     ctx->socket_err = 0;
                     ctx->connected = 1;
@@ -339,8 +254,8 @@ int xcp_client_start(void *p)
         return 0;
     }
 
-    if (ctx->host == NULL || !strlen(ctx->host)) {
-        hal_log_err("ws client host is not set");
+    if (ctx->url == NULL || !strlen(ctx->url)) {
+        hal_log_err("ws client url is not set");
         return -1;
     }
 
@@ -357,12 +272,7 @@ void xcp_client_stop(void *p)
         return;
 
     ctx->running = 0;
-
-    if (pthread_equal(pthread_self(), ctx->pid)) {
-        pthread_detach(ctx->pid);
-    } else {
-        pthread_join(ctx->pid, NULL);
-    }
+    pthread_join(ctx->pid, NULL);
 }
 
 int xcp_client_send_raw(void *p, const uint8_t *data, int len)

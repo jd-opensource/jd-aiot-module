@@ -15,7 +15,7 @@
 #define XCP_RECV_MIN_LEN        XCP_MAC_LEN
 
 typedef struct {
-    int fd;
+    void *ws;
     char *did;
     char *dev_type;
     unsigned char cli_pk[32];
@@ -33,13 +33,13 @@ static int _xcp_verify(xcp_ctx_t *ctx, uint32_t timeout_ms)
 {
     int len = init_message_create((char *)ctx->send_buf, sizeof(ctx->send_buf), time(NULL));
     hal_log_debug("send init message(%d):\n%s", len, ctx->send_buf);
-    int ret = hal_ws_write_text(ctx->fd, ctx->send_buf, len, timeout_ms);
+    int ret = hal_ws_write_text(ctx->ws, ctx->send_buf, len, timeout_ms);
     if (ret != 0) {
         hal_log_err("send init message fail!");
         return -1;
     }
 
-    ret = hal_ws_read(ctx->fd, ctx->recv_buf, sizeof(ctx->recv_buf), timeout_ms);
+    ret = hal_ws_read(ctx->ws, ctx->recv_buf, sizeof(ctx->recv_buf), timeout_ms);
     if (ret <= 0) {
         hal_log_err("recv server init message timeout");
         return -1;
@@ -66,13 +66,13 @@ static int _xcp_verify(xcp_ctx_t *ctx, uint32_t timeout_ms)
     hal_log_debug("public key(%d): %s", olen, key_buf);
     len = verify_start_message_create((char *)ctx->send_buf, sizeof(ctx->send_buf), time(NULL), (char *)key_buf);
     hal_log_debug("send verify-start message(%d):\n%s", len, ctx->send_buf);
-    ret = hal_ws_write_text(ctx->fd, ctx->send_buf, len, timeout_ms);
+    ret = hal_ws_write_text(ctx->ws, ctx->send_buf, len, timeout_ms);
     if (ret != 0) {
         hal_log_err("verify-start message send fail, ret(%d)", ret);
         return ret;
     }
 
-    ret = hal_ws_read(ctx->fd, ctx->recv_buf, sizeof(ctx->recv_buf), timeout_ms);
+    ret = hal_ws_read(ctx->ws, ctx->recv_buf, sizeof(ctx->recv_buf), timeout_ms);
     if (ret <= 0) {
         hal_log_err("recv server verify-start message fail, ret(%d)", ret);
         return ret;
@@ -159,7 +159,7 @@ static int _xcp_verify(xcp_ctx_t *ctx, uint32_t timeout_ms)
     len = verify_finish_message_create((char *)ctx->send_buf, sizeof(ctx->send_buf), time(NULL), (char *)did, (char *)dev_type, signature_base64);
     hal_log_debug("send verify-finish message(%d):\n%s", len, ctx->send_buf);
 
-    ret = hal_ws_write_text(ctx->fd, ctx->send_buf, len, timeout_ms);
+    ret = hal_ws_write_text(ctx->ws, ctx->send_buf, len, timeout_ms);
     if (ret != 0) {
         hal_log_err("send verify-finish error, ret(%d)", ret);
         return ret;
@@ -208,7 +208,6 @@ void xcp_free(void *p)
 void *xcp_new(const dev_info_t *dev_info)
 {
     xcp_ctx_t *ctx = calloc(1, sizeof(xcp_ctx_t));
-    ctx->fd = -1;
     ctx->did = strdup(dev_info->did);
     ctx->dev_type = strdup(dev_info->dev_type);
 
@@ -232,18 +231,20 @@ void *xcp_new(const dev_info_t *dev_info)
     return ctx;
 }
 
-int xcp_connect(void *p, const char *host, int port, const char *path, uint32_t timeout_ms)
+int xcp_connect(void *p, const char *url, int opt_port, uint32_t timeout_ms)
 {
     xcp_ctx_t *ctx = (xcp_ctx_t *)p;
-    int ret = hal_ws_connect(host, port, path, timeout_ms);
-    if (ret < 0) {
+    void *ws = hal_ws_connect(url, opt_port, NULL, timeout_ms);
+    if (ws == NULL) {
         hal_log_err("xcp websocket connect fail!");
-        return ret;
+        return -1;
     }
 
-    ctx->fd = ret;
+    ctx->ws = ws;
     if (_xcp_verify(ctx, timeout_ms) != 0) {
         hal_log_err("xcp verfy fail, disconnect!");
+        hal_ws_disconnect(ws);
+        ctx->ws = NULL;
         return -1;
     }
 
@@ -253,9 +254,9 @@ int xcp_connect(void *p, const char *host, int port, const char *path, uint32_t 
 void xcp_disconnect(void *p)
 {
     xcp_ctx_t *ctx = (xcp_ctx_t *)p;
-    if (ctx->fd >= 0)
-        hal_ws_disconnect(ctx->fd);
-    ctx->fd = -1;
+    if (ctx->ws != NULL)
+        hal_ws_disconnect(ctx->ws);
+    ctx->ws = NULL;
 }
 
 int xcp_write(void *p, const unsigned char *buf, int len, uint32_t timeout_ms)
@@ -278,13 +279,13 @@ int xcp_write(void *p, const unsigned char *buf, int len, uint32_t timeout_ms)
 
     mbedtls_chachapoly_encrypt_and_tag(&ctx->send_ctx, len, nonce, NULL, 0, buf, ctx->send_buf, tag);
 
-    return hal_ws_write(ctx->fd, ctx->send_buf, len + XCP_MAC_LEN, timeout_ms);
+    return hal_ws_write(ctx->ws, ctx->send_buf, len + XCP_MAC_LEN, timeout_ms);
 }
 
 int xcp_read(void *p, unsigned char *buf, int len, uint32_t timeout_ms)
 {
     xcp_ctx_t *ctx = (xcp_ctx_t *)p;
-    int ret = hal_ws_read(ctx->fd, ctx->recv_buf, sizeof(ctx->recv_buf), timeout_ms);
+    int ret = hal_ws_read(ctx->ws, ctx->recv_buf, sizeof(ctx->recv_buf), timeout_ms);
     if (ret <= 0)
         return ret;
 

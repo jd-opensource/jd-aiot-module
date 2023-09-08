@@ -13,7 +13,10 @@ add_subdirectory(thirdparty/cJSON)
 add_subdirectory(thirdparty/ed25519)
 
 include_directories(${PROJECT_DIR}/thirdparty/mbedtls/include)
+add_subdirectory(thirdparty/socket)
+
 include_directories(${PROJECT_DIR}/thirdparty/ed25519/src)
 include_directories(${PROJECT_DIR}/thirdparty/cJSON)
+include_directories(${PROJECT_DIR}/thirdparty/socket)
 
 add_subdirectory(src)
