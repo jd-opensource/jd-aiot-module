@@ -98,13 +98,14 @@ void *hal_ws_connect(const char *url, int opt_port, const tls_param_t *tls_param
         goto fail;
     }
 
-    if (_ws_handshake(pNetwork, host, port, path, timeout_ms) != 0)
+    if (_ws_handshake(pNetwork, host, port, path, timeout_ms) != 0) {
+        pNetwork->disconnect(pNetwork);
         goto fail;
+    }
 
     return pNetwork;
 
 fail:
-    pNetwork->disconnect(pNetwork);
     network_delete(pNetwork);
     return NULL;
 }
