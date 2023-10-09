@@ -335,7 +335,7 @@ int xcp_client_get_packet_id(void *p, char id[21])
     pthread_mutex_lock(&ctx->mux);
     if (ctx->running && ctx->connected && !ctx->socket_err) {
         ret = 0;
-        int len = snprintf(id, 20, "%u#%d", (unsigned int)time(NULL), ++ ctx->packet_cnt);
+        int len = snprintf(id, 20, "%u#%ld", (unsigned int)time(NULL), ++ ctx->packet_cnt);
         id[len] = 0;
     }
     pthread_mutex_unlock(&ctx->mux);

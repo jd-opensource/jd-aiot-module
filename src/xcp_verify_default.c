@@ -5,13 +5,19 @@
 
 #include "cJSON.h"
 
+#define MBEDTLS_ALLOW_PRIVATE_ACCESS
 #include "mbedtls/ecdh.h"
 #include "mbedtls/ecp.h"
 #include "mbedtls/entropy.h"
 #include "mbedtls/ctr_drbg.h"
 
 #include "mbedtls/hkdf.h"
+#if (MBEDTLS_VERSION_NUMBER >= 0x03000000)
+extern const mbedtls_md_info_t mbedtls_sha512_info;
+#else
 #include "mbedtls/md_internal.h"
+#endif
+
 #include "mbedtls/chachapoly.h"
 
 #include "ed25519.h"

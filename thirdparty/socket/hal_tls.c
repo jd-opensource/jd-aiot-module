@@ -105,8 +105,15 @@ static int _mbedtls_client_init(tls_ctx_t *tls_ctx, const tls_param_t *tls_param
             return ret;
         }
 
-        if ((ret = mbedtls_pk_parse_key(&(tls_ctx->private_key), (const unsigned char *)tls_param->private_key,
-                                          tls_param->private_key_len, (const unsigned char *)"", 0)) != 0) {
+#if (MBEDTLS_VERSION_NUMBER >= 0x03000000)
+        ret = mbedtls_pk_parse_key(&(tls_ctx->private_key), (const unsigned char *)tls_param->private_key,
+                                          tls_param->private_key_len, (const unsigned char *)"", 0, NULL, NULL);
+#else
+        ret = mbedtls_pk_parse_key(&(tls_ctx->private_key), (const unsigned char *)tls_param->private_key,
+                                          tls_param->private_key_len, (const unsigned char *)"", 0);
+#endif
+
+        if (ret != 0) {
             hal_log_err("load client key file failed returned 0x%x", ret < 0 ? -ret : ret);
             return ret;
         }
