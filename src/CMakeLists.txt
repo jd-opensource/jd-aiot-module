@@ -15,5 +15,5 @@ add_executable(xcp_demo xcp_demo.c)
 
 target_link_libraries(xcp_demo
     PRIVATE
-        pthread xcp hal_socket mbedtls mbedcrypto mbedx509 ed25519 cjson
+        pthread xcp hal_socket mbedtls mbedcrypto mbedx509 ed25519 cjson curve25519
 )

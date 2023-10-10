@@ -5,23 +5,18 @@
 
 #include "cJSON.h"
 
-#define MBEDTLS_ALLOW_PRIVATE_ACCESS
 #include "mbedtls/ecdh.h"
 #include "mbedtls/ecp.h"
 #include "mbedtls/entropy.h"
 #include "mbedtls/ctr_drbg.h"
 
 #include "mbedtls/hkdf.h"
-#if (MBEDTLS_VERSION_NUMBER >= 0x03000000)
-extern const mbedtls_md_info_t mbedtls_sha512_info;
-#else
-#include "mbedtls/md_internal.h"
-#endif
-
 #include "mbedtls/chachapoly.h"
 
+#include "curve25519_dh.h"
 #include "ed25519.h"
 
+extern const mbedtls_md_info_t mbedtls_sha512_info;
 
 #define INIT_MESSAGE    "{\"iq\":{\"id\":\"%u#1\",\"type\":\"query\",\"method\":\"urn:xiot:initialize\",\"content\":{\"version\":\"1.0\",\"authentication\":\"device-type\"}}}"
 #define VERIFY_START    "{\"iq\":{\"id\":\"%u#2\",\"type\":\"query\",\"method\":\"urn:xiot:verify-start\",\"content\":{\"public-key\":\"%s\"}}}"
@@ -183,6 +178,7 @@ end:
 
 void curve25519_create_key(unsigned char public_key[32], unsigned char secret_key[32])
 {
+#if 0
     mbedtls_ecdh_context ctx;
     mbedtls_entropy_context entropy;
     mbedtls_ctr_drbg_context ctr_drbg;
@@ -202,10 +198,19 @@ void curve25519_create_key(unsigned char public_key[32], unsigned char secret_ke
     mbedtls_ctr_drbg_free(&ctr_drbg);
     mbedtls_entropy_free(&entropy);
     mbedtls_ecdh_free(&ctx);
+#else
+    for (int i = 0; i < 32; i++) {
+        secret_key[i] = random();
+    }
+    curve25519_dh_CalculatePublicKey(public_key, secret_key);
+#endif
 }
 
 void curve25519_generate_shared_key(const unsigned char secret_key[32], const unsigned char server_pub_key[32], unsigned char share_key[32])
 {
+#if 1
+    curve25519_dh_CreateSharedKey(share_key, server_pub_key, secret_key);
+#else
     mbedtls_ecdh_context ctx;
     mbedtls_ecdh_init(&ctx);
     mbedtls_ecp_group_load(&ctx.grp, MBEDTLS_ECP_DP_CURVE25519);
@@ -217,6 +222,7 @@ void curve25519_generate_shared_key(const unsigned char secret_key[32], const un
     size_t olen;
     mbedtls_ecdh_calc_secret(&ctx, &olen, share_key, 32, 0, 0);
     mbedtls_ecdh_free(&ctx);
+#endif
 }
 
 void hdkf_sha1_generate_verfiky(const unsigned char share_key[32], unsigned char verify_key[32])
