@@ -7,6 +7,7 @@ set(SOURCES
     xcp_verify_default.c
     xcp_transport.c
     xiot_protocol.c
+    netconfig.c
 )
 
 add_library(xcp STATIC ${SOURCES})
