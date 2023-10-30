@@ -10,7 +10,7 @@
 #include "xcp_client.h"
 #include "xcp_transport.h"
 
-#define WS_CLIENT_RECONNECT_TIMER               5000
+#define WS_CLIENT_RECONNECT_TIMER               10000
 #define WS_CLIENT_CONNECT_TIMEOUT               5000
 #define WS_CLIENT_LOOP_TIMEOUT                  400
 #define WS_CLIENT_SEND_TIMEOUT                  4000
@@ -114,6 +114,7 @@ static inline void _dev_update_report(xcp_client_ctx_t *ctx)
         .did = ctx->did,
         .dev_type = ctx->dev_type,
         .parentId = "",
+        .protocol = "",
         .online = 1,
     };
     cJSON *summary = xiot_summary_change_message_create(id, &dev_summary);
@@ -205,7 +206,7 @@ static void *xcp_client_thread(void *p)
                 ctx->socket_err = 1;
             } else if (ret > 0) {
                 ctx->recv_buf[ret] = 0;
-                hal_log_verbose("recv(%d):\n%s", ret, ctx->recv_buf);
+                hal_log_verbose("recv(%d):%s", ret, ctx->recv_buf);
                 xiot_cloud_msg_t *cloud_msg = xiot_cloud_msg_parse((char *)ctx->recv_buf, ret);
                 if (cloud_msg) {
                     ret = _cloud_msg_pre_process(ctx, cloud_msg);
@@ -227,7 +228,7 @@ static void *xcp_client_thread(void *p)
                     ctx->socket_err = 0;
                     ctx->connected = 1;
                     _ping_cnt_clear(ctx);
-                    _dev_update_report(ctx);
+                    //_dev_update_report(ctx);
                     if (ctx->connect_cb)
                         ctx->connect_cb(ctx->param, 1);
                 } else {
@@ -278,7 +279,7 @@ void xcp_client_stop(void *p)
 int xcp_client_send_raw(void *p, const uint8_t *data, int len)
 {
     xcp_client_ctx_t *ctx = (xcp_client_ctx_t *)p;
-    if (!ctx->running || !ctx->connected || ctx->socket_err)
+    if (!ctx || !ctx->running || !ctx->connected || ctx->socket_err)
         return -1;
 
     int ret = -1;
@@ -299,7 +300,7 @@ int xcp_client_send_raw(void *p, const uint8_t *data, int len)
 int xcp_client_send(void *p, cJSON *data)
 {
     xcp_client_ctx_t *ctx = (xcp_client_ctx_t *)p;
-    if (!ctx->running || !ctx->connected || ctx->socket_err)
+    if (!ctx || !ctx->running || !ctx->connected || ctx->socket_err)
         return -1;
 
     int ret = -1;
@@ -328,7 +329,7 @@ int xcp_client_send(void *p, cJSON *data)
 int xcp_client_get_packet_id(void *p, char id[21])
 {
     xcp_client_ctx_t *ctx = (xcp_client_ctx_t *)p;
-    if (!ctx->running || !ctx->connected || ctx->socket_err)
+    if (!ctx || !ctx->running || !ctx->connected || ctx->socket_err)
         return -1;
 
     int ret = -1;

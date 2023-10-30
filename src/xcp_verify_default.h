@@ -12,7 +12,7 @@ int server_verify_start_message_check(const char *buf, int len, char **server_pu
 int server_verify_finsh_check(const char *buf, int len);
 
 void curve25519_create_key(unsigned char public_key[32], unsigned char secret_key[32]);
-void curve25519_generate_shared_key(const unsigned char secret_key[32], const unsigned char server_pub_key[32], unsigned char share_key[32]);
+void curve25519_generate_shared_key(unsigned char secret_key[32], const unsigned char server_pub_key[32], unsigned char share_key[32]);
 void hdkf_sha1_generate_verfiky(const unsigned char share_key[32], unsigned char verify_key[32]);
 
 int chacha20Poly1305_decode_signature(unsigned char verify_key[32], const unsigned char signature[80], unsigned char out_sig[64]);

@@ -86,7 +86,8 @@ static int _http_send_get_header(network_t *network, char *buf, const char *url,
     int len = snprintf(buf, HTTP_DEFAULT_BUF_SIZE,
                 "GET %s HTTP/1.1\r\n"
                 "Host: %s\r\n"
-                "Accept: text/html,application/xml\r\n"
+                //"Accept: application/json;text/html,application/xml;charset=UTF-8\r\n"
+                "Accept: text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7\r\n"
                 "Accept-Encoding: \r\n"
                 , path, host);
 
@@ -282,46 +283,3 @@ exit:
     network_delete(network);
     return ret;
 }
-
-
-#ifdef RT_USING_FINSH
-#include "rt_shell.h"
-
-int http_recv_cb(void *user_data, unsigned char *buf, int len, int offset, int content_length)
-{
-    buf[len] = 0;
-    hal_log_info("offset(%d).len(%d).content_length(%d):\n%s", offset, len, content_length, buf);
-    return 0;
-}
-
-
-int cmd_http(int argn, char **argv)
-{
-    if (argn < 2) {
-        hal_log_info("usage: %s url offset size", argv[0]);
-        return 0;
-    }
-
-    int offset = -1;
-    if (argn >= 3) {
-        offset = atoi(argv[2]);
-        hal_log_info("set offset %d", offset);
-    }
-
-    int size = -1;
-    if (argn >= 4) {
-        size = atoi(argv[3]);
-        hal_log_info("set size %d", size);
-    }
-
-    hal_http_download(argv[1], 0, offset, size, http_recv_cb, NULL);
-
-    return 0;
-}
-MSH_CMD_EXPORT_ALIAS(cmd_http, http, http cmd.);
-
-void http_shell_debug(void)
-{
-}
-
-#endif

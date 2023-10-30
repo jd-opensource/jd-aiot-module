@@ -55,15 +55,15 @@ static int _xcp_verify(xcp_ctx_t *ctx, uint32_t timeout_ms)
     unsigned char session_cli_pk[32], session_cli_sk[32];
     hal_log_debug("server_init_message_check ok, send verify-start message");
     curve25519_create_key(session_cli_pk, session_cli_sk);
-    hal_log_debug("generate curve25519 pair key:");
-    hal_log_hex_debug(session_cli_pk, sizeof(session_cli_pk));
-    hal_log_hex_debug(session_cli_sk, sizeof(session_cli_sk));
+    //hal_log_debug("generate curve25519 pair key:");
+    //hal_log_hex_debug(session_cli_pk, sizeof(session_cli_pk));
+    //hal_log_hex_debug(session_cli_sk, sizeof(session_cli_sk));
 
     unsigned char key_buf[64];
     size_t olen;
     mbedtls_base64_encode(key_buf, sizeof(key_buf), &olen, session_cli_pk, sizeof(session_cli_pk));
     key_buf[olen] = 0;
-    hal_log_debug("public key(%d): %s", olen, key_buf);
+    //hal_log_debug("public key(%d): %s", olen, key_buf);
     len = verify_start_message_create((char *)ctx->send_buf, sizeof(ctx->send_buf), time(NULL), (char *)key_buf);
     hal_log_debug("send verify-start message(%d):\n%s", len, ctx->send_buf);
     ret = hal_ws_write_text(ctx->ws, ctx->send_buf, len, timeout_ms);
@@ -86,7 +86,7 @@ static int _xcp_verify(xcp_ctx_t *ctx, uint32_t timeout_ms)
         hal_log_err("server_verify_start_message_check fail, ret(%d)", ret);
         return ret;
     }
-    hal_log_debug("server_verify_start_message_check success!\nserver_public_key: %s\nserver_signature:%s", server_public_key, server_signature);
+    //hal_log_debug("server_verify_start_message_check success!\nserver_public_key: %s\nserver_signature:%s", server_public_key, server_signature);
     unsigned char session_srv_pk[32];
     ret = mbedtls_base64_decode(session_srv_pk, sizeof(session_srv_pk), &olen, (uint8_t *)server_public_key, strlen(server_public_key));
     free(server_public_key);
@@ -107,16 +107,16 @@ static int _xcp_verify(xcp_ctx_t *ctx, uint32_t timeout_ms)
     curve25519_generate_shared_key(session_cli_sk, session_srv_pk, session_share_key);
     hdkf_sha1_generate_verfiky(session_share_key, session_verify_key);
 
-    hal_log_debug("session server_public_key, share_key, verify_key");
-    hal_log_hex_debug(session_srv_pk, sizeof(session_srv_pk));
-    hal_log_hex_debug(session_share_key, sizeof(session_share_key));
-    hal_log_hex_debug(session_verify_key, sizeof(session_verify_key));
+    //hal_log_debug("session server_public_key, share_key, verify_key");
+    //hal_log_hex_debug(session_srv_pk, sizeof(session_srv_pk));
+    //hal_log_hex_debug(session_share_key, sizeof(session_share_key));
+    //hal_log_hex_debug(session_verify_key, sizeof(session_verify_key));
 
     unsigned char dec_signature[64];
     ret = chacha20Poly1305_decode_signature(session_verify_key, signature, dec_signature);
-    hal_log_debug("server signature & dec_signature, ret(%d)", ret);
-    hal_log_hex_debug(signature, sizeof(signature));
-    hal_log_hex_debug(dec_signature, sizeof(dec_signature));
+    //hal_log_debug("server signature & dec_signature, ret(%d)", ret);
+    //hal_log_hex_debug(signature, sizeof(signature));
+    //hal_log_hex_debug(dec_signature, sizeof(dec_signature));
 
     ret = ed25519_verify_signature(session_cli_pk, session_srv_pk, ctx->srv_pk, dec_signature);
     if (!ret) {
@@ -155,7 +155,7 @@ static int _xcp_verify(xcp_ctx_t *ctx, uint32_t timeout_ms)
         return -1;
     }
     dev_type[olen] = 0;
-    hal_log_debug("\nsignature: %s\ndid: %s\ndid_type: %s\n", signature_base64, did, dev_type);
+    //hal_log_debug("\nsignature: %s\ndid: %s\ndid_type: %s\n", signature_base64, did, dev_type);
     len = verify_finish_message_create((char *)ctx->send_buf, sizeof(ctx->send_buf), time(NULL), (char *)did, (char *)dev_type, signature_base64);
     hal_log_debug("send verify-finish message(%d):\n%s", len, ctx->send_buf);
 
@@ -167,9 +167,9 @@ static int _xcp_verify(xcp_ctx_t *ctx, uint32_t timeout_ms)
 
     unsigned char session_srv_to_cli_key[32], session_cli_to_srv_key[32];
     hdkf_sha1_generate_encrypt_key(session_share_key, session_srv_to_cli_key, session_cli_to_srv_key);
-    hal_log_debug("session_srv_to_cli_key session_cli_to_srv_key:");
-    hal_log_hex_debug(session_srv_to_cli_key, sizeof(session_srv_to_cli_key));
-    hal_log_hex_debug(session_cli_to_srv_key, sizeof(session_cli_to_srv_key));
+    //hal_log_debug("session_srv_to_cli_key session_cli_to_srv_key:");
+    //hal_log_hex_debug(session_srv_to_cli_key, sizeof(session_srv_to_cli_key));
+    //hal_log_hex_debug(session_cli_to_srv_key, sizeof(session_cli_to_srv_key));
 
     mbedtls_chachapoly_setkey(&ctx->send_ctx, session_cli_to_srv_key);
     mbedtls_chachapoly_setkey(&ctx->recv_ctx, session_srv_to_cli_key);
@@ -220,10 +220,10 @@ void *xcp_new(const dev_info_t *dev_info)
     ret = mbedtls_base64_decode(ctx->srv_pk, sizeof(ctx->srv_pk), &olen, (const uint8_t *)dev_info->ServerLTPK, strlen(dev_info->ServerLTPK));
     assert(ret == 0 && olen == sizeof(ctx->srv_pk));
 
-    hal_log_debug("cli_pk cli_sk srv_pk:");
-    hal_log_hex_debug(ctx->cli_pk, sizeof(ctx->cli_pk));
-    hal_log_hex_debug(ctx->cli_sk, sizeof(ctx->cli_sk));
-    hal_log_hex_debug(ctx->srv_pk, sizeof(ctx->srv_pk));
+    //hal_log_debug("cli_pk cli_sk srv_pk:");
+    //hal_log_hex_debug(ctx->cli_pk, sizeof(ctx->cli_pk));
+    //hal_log_hex_debug(ctx->cli_sk, sizeof(ctx->cli_sk));
+    //hal_log_hex_debug(ctx->srv_pk, sizeof(ctx->srv_pk));
 
     mbedtls_chachapoly_init(&ctx->send_ctx);
     mbedtls_chachapoly_init(&ctx->recv_ctx);

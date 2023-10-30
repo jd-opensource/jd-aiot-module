@@ -206,7 +206,7 @@ void curve25519_create_key(unsigned char public_key[32], unsigned char secret_ke
 #endif
 }
 
-void curve25519_generate_shared_key(const unsigned char secret_key[32], const unsigned char server_pub_key[32], unsigned char share_key[32])
+void curve25519_generate_shared_key(unsigned char secret_key[32], const unsigned char server_pub_key[32], unsigned char share_key[32])
 {
 #if 1
     curve25519_dh_CreateSharedKey(share_key, server_pub_key, secret_key);

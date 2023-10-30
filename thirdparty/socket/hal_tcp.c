@@ -76,7 +76,7 @@ int hal_tcp_connect(const char *host, uint16_t port, uint32_t timeout_ms)
 
     ret = getaddrinfo(host, port_str, &hints, &addr_list);
     if (ret) {
-        hal_log_err("getaddrinfo(%s:%s) error %d", host, port_str, ret);
+        hal_log_err("getaddrinfo(%s:%s) error %s", host, port_str, strerror(errno));
         return -1;
     }
 
@@ -152,7 +152,13 @@ int hal_tcp_write(int fd, const unsigned char *buf, uint32_t len, uint32_t timeo
             hal_log_err("sock[%d] error: %s", fd, strerror(sockerr));
             return -1;
         }
-        return send(fd, buf, len, 0);
+        ret = send(fd, buf, len, 0);
+        if (ret < 0) {
+            hal_log_err("sock[%d] send err(%s)", fd, strerror(errno));
+            if (errno == EINTR)
+                return 0;
+        }
+        return ret;
     } else if (0 == ret) {
         return 0;
     } else {
@@ -190,7 +196,16 @@ int hal_tcp_read(int fd, unsigned char *buf, uint32_t len, uint32_t timeout_ms)
             hal_log_err("sock[%d] error: %s", fd, strerror(sockerr));
             return -1;
         }
-        return recv(fd, buf, len, 0);
+        ret = recv(fd, buf, len, 0);
+        if (ret < 0) {
+            hal_log_err("sock[%d] recv err(%s)", fd, strerror(errno));
+            if (errno == EINTR)
+                return 0;
+        } else if (ret == 0) {
+            hal_log_err("sock[%d] recv 0", fd);
+            return -1;
+        }
+        return ret;
     } else if (0 == ret) {
         return 0;
     } else {
@@ -220,141 +235,3 @@ int hal_tcp_read_len(int fd, unsigned char *buf, uint32_t len, uint32_t timeout_
 
     return len_recv;
 }
-
-
-#ifdef RT_USING_FINSH
-#include "rt_shell.h"
-#include "utlist.h"
-
-typedef struct tcp_ctx {
-    struct tcp_ctx *next;
-    int fd;
-} tcp_ctx_t;
-
-static tcp_ctx_t *_tcp_ctx_list = NULL;
-
-int cmd_tcp(int argn, char **argv)
-{
-    if (argn < 2) {
-        hal_log_info("usage: %s [op]\n    connect\n    close\n    write\n    read\n    dump", argv[0]);
-        return 0;
-    }
-
-    const char *op = argv[1];
-    if (!strcmp(op, "connect")) {
-        if (argn < 4) {
-            hal_log_info("usage: %s connect host port [timeout]", argv[0]);
-            return 0;
-        }
-        const char *host = argv[2];
-        int port = atoi(argv[3]);
-        int timeout = 5000;
-        if (argn >= 5)
-            timeout = atoi(argv[4]);
-        int fd = hal_tcp_connect(host, port, timeout);
-        if (fd >= 0) {
-            tcp_ctx_t *ctx = calloc(1, sizeof(tcp_ctx_t));
-            ctx->fd = fd;
-            LL_APPEND(_tcp_ctx_list, ctx);
-            hal_log_info("connect success, fd = %d", fd);
-        }
-    } else if (!strcmp(op, "close")) {
-        if (argn < 3) {
-            hal_log_info("usage: %s close fd", argv[0]);
-            return 0;
-        }
-        int fd = atoi(argv[2]);
-        tcp_ctx_t *el;
-        LL_FOREACH(_tcp_ctx_list, el)
-            if (el->fd == fd)
-                break;
-
-        if (el) {
-            hal_log_info("socket %d disconnect", fd);
-            hal_tcp_disconnect(fd);
-            LL_DELETE(_tcp_ctx_list, el);
-            free(el);
-        } else {
-            hal_log_warn("not find socket %d", fd);
-        }
-    } else if (!strcmp(op, "read")) {
-        if (argn < 3) {
-            hal_log_info("usage: %s read fd", argv[0]);
-            return 0;
-        }
-        int fd = atoi(argv[2]);
-        tcp_ctx_t *el;
-        LL_FOREACH(_tcp_ctx_list, el)
-            if (el->fd == fd)
-                break;
-
-        if (el) {
-            while (1) {
-                char buf[256];
-                int ret = hal_tcp_read(fd, (unsigned char *)buf, sizeof(buf), 50);
-                if (ret >= 0) {
-                    hal_log_info("tcp read len(%d):", ret);
-                    if (ret == 0)
-                        break;
-                    hal_log_printf_hex(HAL_LOG_LEVEL_INFO, buf, ret);
-                } else {
-                    hal_log_err("tcp read err, close socket!");
-                    hal_tcp_disconnect(fd);
-                    LL_DELETE(_tcp_ctx_list, el);
-                    free(el);
-                    break;
-                }
-            }
-        } else {
-            hal_log_warn("not find socket %d", fd);
-        }
-    } else if (!strcmp(op, "write")) {
-        if (argn < 4) {
-            hal_log_info("usage: %s write fd xxxstr_infoxxx", argv[0]);
-            return 0;
-        }
-
-        int fd = atoi(argv[2]);
-        tcp_ctx_t *el;
-        LL_FOREACH(_tcp_ctx_list, el)
-            if (el->fd == fd)
-                break;
-
-        if (el) {
-            const char *dat = argv[3];
-            hal_log_info("tcp write data:%s", dat);
-            int ret = hal_tcp_write(fd, (const unsigned char *)dat, strlen(dat), 50);
-            if (ret >= 0) {
-                hal_log_info("tcp write len(%d)", ret);
-            } else {
-                hal_log_err("tcp write err, close socket!");
-                hal_tcp_disconnect(fd);
-                LL_DELETE(_tcp_ctx_list, el);
-                free(el);
-            }
-        } else {
-            hal_log_warn("not find socket %d", fd);
-        }
-    } else if (!strcmp(op, "dump")) {
-        hal_log_info("tcp dump:");
-        tcp_ctx_t *el;
-        LL_FOREACH(_tcp_ctx_list, el) {
-            struct sockaddr_in peer;
-            socklen_t          sLen      = sizeof(peer);
-            int                peer_port = 0;
-            getpeername(el->fd, (struct sockaddr *)&peer, &sLen);
-            peer_port = ntohs(peer.sin_port);
-            printf("fd[%d]: peer addr [%s:%d]\n", el->fd, inet_ntoa(peer.sin_addr), peer_port);
-        }
-    } else {
-        hal_log_warn("unkown op %s", op);
-    }
-    return 0;
-}
-MSH_CMD_EXPORT_ALIAS(cmd_tcp, tcp, tcp cmd.);
-
-void tcp_shell_debug(void)
-{
-}
-
-#endif

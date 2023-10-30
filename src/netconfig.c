@@ -95,12 +95,6 @@ static int device_setup(netconfig_ctx_t *ctx, cJSON *msg, struct sockaddr_in *ad
         hal_log_err("no field psk64");
     }
 
-    cJSON *accessToken = cJSON_GetObjectItem(params, "accessToken");  // accessKey
-    if (accessToken == NULL || !cJSON_IsString(accessToken)) {
-        hal_log_err("no field accessToken");
-        return 0;
-    }
-
     {
         const char *ack = "{\"id\":%d,\"version\":\"2.0.0\",\"method\":\"ack\",\"timestamp\":0}";
         char buf[512];
@@ -135,7 +129,7 @@ static int device_setup(netconfig_ctx_t *ctx, cJSON *msg, struct sockaddr_in *ad
     }
 
     char psk_real[128] = {0x00};
-    size_t psk_len = 0;
+    int psk_len = 0;
 
     if (psk_) {
         psk_len = tow_string_xor(psk_material, psk_len_material, FIX_STRING, FIX_STRING_LEN, psk_real);

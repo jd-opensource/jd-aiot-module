@@ -35,8 +35,10 @@ static int network_tcp_write(network_t *pNetwork, const uint8_t *buf, int len, u
 static void network_tcp_disconnect(network_t *pNetwork)
 {
     network_tcp_t *p = (network_tcp_t *) pNetwork;
-    hal_tcp_disconnect(p->fd);
-    p->fd = -1;
+    if (p->fd >= 0) {
+        hal_tcp_disconnect(p->fd);
+        p->fd = -1;
+    }
 }
 
 // udp
@@ -107,8 +109,10 @@ static int network_tls_write(network_t *pNetwork, const uint8_t *buf, int len, u
 static void network_tls_disconnect(network_t *pNetwork)
 {
     network_tls_t *p = (network_tls_t *)pNetwork;
-    hal_tls_disconnect(p->ctx);
-    p->ctx = NULL;
+    if (p->ctx) {
+        hal_tls_disconnect(p->ctx);
+        p->ctx = NULL;
+    }
 }
 
 
