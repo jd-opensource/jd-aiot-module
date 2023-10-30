@@ -5,7 +5,7 @@
 #include <time.h>
 #include <sys/time.h>
 
-static int _hal_log_level = HAL_LOG_LEVEL_VERBOSE;
+int _hal_log_level = HAL_LOG_LEVEL_VERBOSE;
 
 void hal_log_set_level(int level)
 {
@@ -51,17 +51,6 @@ void hal_log_printf_hex(int level, const void *buf, int len)
     } while (len > 0);
 }
 
-void hal_log_printf(int level, const char *fmt, ...)
-{
-    if (level < _hal_log_level)
-        return;
-
-    va_list list;
-    va_start(list, fmt);
-    vprintf(fmt, list);
-    va_end(list);
-}
-
 uint64_t hal_timestamp_get(void)
 {
     struct timespec tp;
@@ -79,10 +68,10 @@ void hal_systime_get(char buf[24])
 
     snprintf(buf, 24,
                 "%02d-%02d %02d:%02d:%02d.%03ld",
-                timeinfo.tm_mon + 1,
-                timeinfo.tm_mday,
-                timeinfo.tm_hour,
-                timeinfo.tm_min,
-                timeinfo.tm_sec,
-                tv.tv_usec / 1000);
+                (unsigned int)timeinfo.tm_mon + 1,
+                (unsigned int)timeinfo.tm_mday,
+                (unsigned int)timeinfo.tm_hour,
+                (unsigned int)timeinfo.tm_min,
+                (unsigned int)timeinfo.tm_sec,
+                (unsigned long)tv.tv_usec / 1000);
 }

@@ -3,6 +3,7 @@
 
 #include <stdint.h>
 #include <stdarg.h>
+#include <stdio.h>
 
 void hal_systime_get(char buf[24]);
 uint64_t hal_timestamp_get(void);
@@ -47,39 +48,45 @@ void hal_log_set_level(int level);
 
 void hal_log_printf(int level, const char *fmt, ...);
 
+extern int _hal_log_level;
+
 #define hal_log_verbose(fmt, ...) \
 do { \
+    if (_hal_log_level > HAL_LOG_LEVEL_VERBOSE) break; \
     char timebuf[24]; \
     hal_systime_get(timebuf); \
-    hal_log_printf(HAL_LOG_LEVEL_VERBOSE, LOG_FORMAT(V, fmt), hal_timestamp_get(), timebuf, __func__, ## __VA_ARGS__); \
+    printf(LOG_FORMAT(V, fmt), hal_timestamp_get(), timebuf, __func__, ## __VA_ARGS__); \
 } while (0)
 
 #define hal_log_debug(fmt, ...) \
 do { \
+    if (_hal_log_level > HAL_LOG_LEVEL_DEBUG) break; \
     char timebuf[24]; \
     hal_systime_get(timebuf); \
-    hal_log_printf(HAL_LOG_LEVEL_DEBUG,   LOG_FORMAT(D, fmt), hal_timestamp_get(), timebuf, __func__, ## __VA_ARGS__); \
+    printf(LOG_FORMAT(D, fmt), hal_timestamp_get(), timebuf, __func__, ## __VA_ARGS__); \
 } while (0)
 
 #define hal_log_info(fmt, ...) \
 do { \
+    if (_hal_log_level > HAL_LOG_LEVEL_INFO) break; \
     char timebuf[24]; \
     hal_systime_get(timebuf); \
-    hal_log_printf(HAL_LOG_LEVEL_INFO,    LOG_FORMAT(I, fmt), hal_timestamp_get(), timebuf, __func__, ## __VA_ARGS__); \
+    printf(LOG_FORMAT(I, fmt), hal_timestamp_get(), timebuf, __func__, ## __VA_ARGS__); \
 } while (0)
 
 #define hal_log_warn(fmt, ...) \
 do { \
+    if (_hal_log_level > HAL_LOG_LEVEL_WARNING) break; \
     char timebuf[24]; \
     hal_systime_get(timebuf); \
-    hal_log_printf(HAL_LOG_LEVEL_WARNING, LOG_FORMAT(W, fmt), hal_timestamp_get(), timebuf, __func__, ## __VA_ARGS__); \
+    printf(LOG_FORMAT(W, fmt), hal_timestamp_get(), timebuf, __func__, ## __VA_ARGS__); \
 } while (0)
 
 #define hal_log_err(fmt, ...) \
 do { \
     char timebuf[24]; \
     hal_systime_get(timebuf); \
-    hal_log_printf(HAL_LOG_LEVEL_ERROR,   LOG_FORMAT(E, fmt), hal_timestamp_get(), timebuf, __func__, ## __VA_ARGS__); \
+    printf(LOG_FORMAT(E, fmt), hal_timestamp_get(), timebuf, __func__, ## __VA_ARGS__); \
 } while (0)
 
 void hal_log_printf_hex(int level, const void *buf, int len);
