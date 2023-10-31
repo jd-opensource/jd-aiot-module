@@ -758,7 +758,7 @@ cJSON *xiot_summary_change_message_create(const char *id, xiot_dev_summary_t *de
     cJSON_AddStringToObject(message, FIELD_ID, id);
     cJSON_AddStringToObject(message, FIELD_TOPIC, TOPIC_DEVICE);
     cJSON_AddStringToObject(message, FIELD_TYPE, TYPE_SUMMARY_CHANGE);
-    cJSON *payload = cJSON_AddObjectToObject(root, FIELD_PAYLOAD);
+    cJSON *payload = cJSON_AddObjectToObject(message, FIELD_PAYLOAD);
     cJSON_AddStringToObject(payload, FIELD_DID, dev_summary->did);
     cJSON *summary = cJSON_AddObjectToObject(payload, "summary");
     cJSON_AddNumberToObject(payload, FIELD_TIMESTAMP, time(NULL));
@@ -805,7 +805,7 @@ cJSON *xiot_child_remove_message_create(const char *id, const char *parent_did, 
     cJSON_AddStringToObject(message, FIELD_ID, id);
     cJSON_AddStringToObject(message, FIELD_TOPIC, TOPIC_DEVICE);
     cJSON_AddStringToObject(message, FIELD_TYPE, TYPE_CHILD_REMOVE);
-    cJSON *payload = cJSON_AddObjectToObject(root, FIELD_PAYLOAD);
+    cJSON *payload = cJSON_AddObjectToObject(message, FIELD_PAYLOAD);
     cJSON_AddStringToObject(payload, FIELD_DID, parent_did);
     cJSON *children = cJSON_AddArrayToObject(payload, "children");
     cJSON_AddNumberToObject(payload, FIELD_TIMESTAMP, time(NULL));
