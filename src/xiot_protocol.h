@@ -104,6 +104,7 @@ cJSON *xiot_set_access_key_query_iq_create(const char *id, const char *key);
 cJSON *xiot_ping_iq_create(const char *id, int query);
 cJSON *xiot_byebye_iq_create(const char *id, int query);
 
+cJSON *xiot_rpc_result_iq_create(const char *id, cJSON *data);
 //
 enum {
     XIOT_MSG_TYPE_ERROR = 0,
@@ -119,7 +120,13 @@ enum {
     XIOT_MSG_TYPE_IQ_RESULT_SET_ACCESS_KEY,
     XIOT_MSG_TYPE_MESSAGE_DEV_BIND,
     XIOT_MSG_TYPE_MESSAGE_DEV_UNBIND,
+    XIOT_MSG_TYPE_IO_QUERY_RPC,
 };
+
+typedef struct {
+    char *did;
+    cJSON *data;
+} xiot_query_rpc_params_t;
 
 typedef struct {
     int prop_cnt;
@@ -161,6 +168,7 @@ typedef struct {
         xiot_query_action_params_t action_invoke;
         xiot_result_get_access_key_t get_key;
         xiot_message_bind_info_t dev_bind_unbind;
+        xiot_query_rpc_params_t rpc;
     };
 } xiot_cloud_msg_t;
 

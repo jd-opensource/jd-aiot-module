@@ -18,6 +18,7 @@ typedef struct {
 
 #define DID_NULL        ""
 
+#define XIOT_METHOD_RPC                     "urn:xiot:rpc"
 #define XIOT_METHOD_PING                    "urn:xiot:ping"
 #define XIOT_METHOD_BYEBYE                  "urn:xiot:bye-bye"
 #define XIOT_METHOD_GET_PROP                "urn:xiot:get-properties"
@@ -355,6 +356,15 @@ static int result_get_access_key_parse(cJSON *content, xiot_result_get_access_ke
     return 0;
 }
 
+static int rpc_parse(cJSON *content, xiot_query_rpc_params_t *rpc)
+{
+    CJSON_GET_FIELD_AND_CHECK_TYPE(content, did, cJSON_IsString, return -1);
+    CJSON_GET_FIELD_AND_CHECK_TYPE(content, data, cJSON_IsObject, return -1);
+    rpc->did = strdup(cJSON_GetStringValue(did));
+    rpc->data = cJSON_Duplicate(data, 1);
+    return 0;
+}
+
 static int iq_parse_content(cJSON *content, xiot_cloud_msg_t *msg, did_vector_t *did_vector)
 {
     switch(msg->type) {
@@ -380,6 +390,8 @@ static int iq_parse_content(cJSON *content, xiot_cloud_msg_t *msg, did_vector_t 
         return read_child_parse(content, &msg->query_child);
     case XIOT_MSG_TYPE_IQ_RESULT_GET_ACCESS_KEY:
         return result_get_access_key_parse(content, &msg->get_key);
+    case XIOT_MSG_TYPE_IO_QUERY_RPC:
+        return rpc_parse(content, &msg->rpc);
     }
 
     return -1;
@@ -400,6 +412,8 @@ static int iq_get_query_msg_type(cJSON *method)
         return XIOT_MSG_TYPE_IO_QUERY_BYEBYE;
     if (!strcmp(str, XIOT_METHOD_PING))
         return XIOT_MSG_TYPE_IQ_QUERT_PING;
+    if (!strcmp(str, XIOT_METHOD_RPC))
+        return XIOT_MSG_TYPE_IO_QUERY_RPC;
 
     return XIOT_MSG_TYPE_ERROR;
 }
@@ -570,6 +584,10 @@ void xiot_cloud_msg_free(xiot_cloud_msg_t *msg)
         free(msg->dev_bind_unbind.appId);
         free(msg->dev_bind_unbind.ownerId);
         free(msg->dev_bind_unbind.did);
+        break;
+    case XIOT_MSG_TYPE_IO_QUERY_RPC:
+        free(msg->rpc.did);
+        cJSON_Delete(msg->rpc.data);
         break;
     }
 
@@ -967,3 +985,14 @@ cJSON *xiot_byebye_iq_create(const char *id, int query)
     return root;
 }
 
+cJSON *xiot_rpc_result_iq_create(const char *id, cJSON *data)
+{
+    cJSON *root = cJSON_CreateObject();
+    cJSON *iq = cJSON_AddObjectToObject(root, FIELD_IQ);
+    cJSON_AddStringToObject(iq, FIELD_ID, id);
+    cJSON_AddStringToObject(iq, FIELD_TYPE, TYPE_RESULT);
+    cJSON_AddStringToObject(iq, FIELD_METHOD, XIOT_METHOD_RPC);
+    cJSON *content = cJSON_AddObjectToObject(iq, FIELD_CONTENT);
+    cJSON_AddItemToObject(content, "data", data);
+    return root;
+}
