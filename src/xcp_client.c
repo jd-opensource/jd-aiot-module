@@ -28,8 +28,8 @@ typedef struct {
     int running;
     int connected;
     int socket_err;
-    uint64_t last_connect_timestamp;
-    uint64_t last_ping_timestamp;
+    uint32_t last_connect_timestamp;
+    uint32_t last_ping_timestamp;
     int ping_cnt;
     uint32_t packet_cnt;
     void *xcp;
@@ -144,7 +144,7 @@ static inline void _byebye_result(xcp_client_ctx_t *ctx, const char *id)
 
 static void _ping_handle(xcp_client_ctx_t *ctx)
 {
-    uint64_t timestamp = hal_timestamp_get();
+    uint32_t timestamp = hal_timestamp_get();
     if (timestamp - ctx->last_ping_timestamp < WS_CLIENT_PING_INTERVAL)
         return;
 
@@ -220,7 +220,8 @@ static void *xcp_client_thread(void *p)
                 _ping_handle(ctx);
             }
         } else {
-            if (hal_timestamp_get() - ctx->last_connect_timestamp < WS_CLIENT_RECONNECT_TIMER) {
+            uint32_t timestamp = hal_timestamp_get();
+            if (timestamp - ctx->last_connect_timestamp < WS_CLIENT_RECONNECT_TIMER) {
                 usleep(WS_CLIENT_LOOP_TIMEOUT * 1000);
             } else {
                 ret = xcp_connect(ctx->xcp, ctx->url, ctx->port, WS_CLIENT_CONNECT_TIMEOUT);
