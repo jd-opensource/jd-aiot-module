@@ -91,8 +91,15 @@ static int device_setup(netconfig_ctx_t *ctx, cJSON *msg, struct sockaddr_in *ad
     }
 
     cJSON *psk64 = cJSON_GetObjectItem(params, "psk64");
-    if (ssid == NULL || !cJSON_IsString(psk64)) {
+    if (psk64 == NULL || !cJSON_IsString(psk64)) {
         hal_log_err("no field psk64");
+        psk64 = NULL;
+    }
+
+    cJSON *domianUrl = cJSON_GetObjectItem(params, "domianUrl");
+    if (domianUrl == NULL || !cJSON_IsString(domianUrl)) {
+        hal_log_err("no field domianUrl");
+        domianUrl = NULL;
     }
 
     {
@@ -148,7 +155,7 @@ static int device_setup(netconfig_ctx_t *ctx, cJSON *msg, struct sockaddr_in *ad
     ssid_buf[ssid_len] = 0;
 
     if (ctx->cb)
-        ctx->cb(ctx->user_data, ssid_buf, psk_real, msg);
+        ctx->cb(ctx->user_data, domianUrl? cJSON_GetStringValue(domianUrl): NULL, ssid_buf, psk_real, msg);
 
     return 0;
 }
