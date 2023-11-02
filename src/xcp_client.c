@@ -17,7 +17,7 @@
 
 #define WS_CLIENT_DEFAULT_BUFF_SZ               4095
 
-#define WS_CLIENT_PING_INTERVAL                 (60 * 1000)
+#define WS_CLIENT_PING_INTERVAL                 (20 * 1000)
 #define WS_CLIENT_PING_MAX_LOST_CNT             3
 
 typedef struct {
