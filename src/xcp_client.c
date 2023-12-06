@@ -137,7 +137,7 @@ static inline void _ping_result(xcp_client_ctx_t *ctx, const char *id)
 
 static inline void _byebye_result(xcp_client_ctx_t *ctx, const char *id)
 {
-    cJSON *byebye_result = xiot_ping_iq_create(id, 0);
+    cJSON *byebye_result = xiot_byebye_iq_create(id, 0);
     xcp_client_send(ctx, byebye_result);
     cJSON_Delete(byebye_result);
 }
