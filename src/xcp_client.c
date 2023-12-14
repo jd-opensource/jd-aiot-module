@@ -9,6 +9,7 @@
 #include "url_parse.h"
 #include "xcp_client.h"
 #include "xcp_transport.h"
+#include "mbedtls/sha512.h"
 
 #define WS_CLIENT_RECONNECT_TIMER               10000
 #define WS_CLIENT_CONNECT_TIMEOUT               5000
@@ -40,6 +41,49 @@ typedef struct {
     void *param;
     uint8_t recv_buf[WS_CLIENT_DEFAULT_BUFF_SZ + 1];
 } xcp_client_ctx_t;
+
+void xcp_client_generate_accesskey(char *original, char *accesskey)
+{
+    if (original == NULL) {
+        hal_log_err("original == NULL");
+        return ;
+    }
+
+    mbedtls_sha512_context ctx;
+    uint8_t originalKey[64];        //原始密钥
+    uint8_t hash[64];               //哈希后的密钥
+    char hexString[129] = {0};            //哈希值的十六进制字符串 
+
+    size_t originalLength = strlen(original);
+    if (originalLength > (sizeof(originalKey) * 2)) {
+        hal_log_err("original is too long");
+        return ;
+    }
+    char temp[2];
+    int counter = 0;
+    if (originalLength % 2 != 0) {
+        hal_log_err("Array length is not even, unable to merge into unsigned char array.\n");
+        return ;
+    }
+    for (size_t i = 0; i < originalLength; i+=2) {
+        originalKey[i/2] = ((uint8_t)original[i] << 8) | ((uint8_t)original[i+1]);
+    }
+
+    mbedtls_sha512_init(&ctx);
+
+    mbedtls_sha512_starts(&ctx, 0);
+    mbedtls_sha512_update(&ctx, originalKey, originalLength);
+    mbedtls_sha512_finish(&ctx, hash);
+
+    mbedtls_sha512_free(&ctx);
+
+    for(int i = 0; i < sizeof(hash); i++) {
+        sprintf(hexString + (i * 2), "%02x", hash[i]);
+    }
+    hal_log_debug("accessKey: %s", hexString);
+
+    strncpy(accesskey, hexString, sizeof(hexString) - 1);
+}
 
 void *xcp_client_new(const char *did, const char *dev_type, const char *DeviceLTPK, const char *DeviceLTSK, const char *ServerLTPK)
 {
