@@ -21,4 +21,6 @@ void xcp_client_register_notify(void *ctx, xcp_msg_cb_t msg_cb, xcp_connect_evt_
 
 int xcp_client_is_connected(void *ctx);
 
+void xcp_client_generate_accesskey(char *original, char *accesskey);
+
 #endif
