@@ -65,7 +65,7 @@ void xcp_client_generate_accesskey(char *original, char *accesskey)
         return ;
     }
     for (size_t i = 0; i < originalLength; i+=2) {
-        originalKey[i/2] = ((uint8_t)original[i] << 8) | ((uint8_t)original[i+1]);
+        originalKey[i/2] = ((uint8_t)original[i] << 4) | ((uint8_t)original[i+1]);
     }
 
     mbedtls_sha512_init(&ctx);
