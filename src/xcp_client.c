@@ -59,8 +59,7 @@ void xcp_client_generate_accesskey(char *original, char *accesskey)
         hal_log_err("original is too long");
         return ;
     }
-    char temp[2];
-    int counter = 0;
+
     if (originalLength % 2 != 0) {
         hal_log_err("Array length is not even, unable to merge into unsigned char array.\n");
         return ;
