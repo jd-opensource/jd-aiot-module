@@ -21,11 +21,15 @@ extern const mbedtls_md_info_t mbedtls_sha512_info;
 #define INIT_MESSAGE    "{\"iq\":{\"id\":\"%u#1\",\"type\":\"query\",\"method\":\"urn:xiot:initialize\",\"content\":{\"version\":\"1.0\",\"authentication\":\"device-type\"}}}"
 #define VERIFY_START    "{\"iq\":{\"id\":\"%u#2\",\"type\":\"query\",\"method\":\"urn:xiot:verify-start\",\"content\":{\"public-key\":\"%s\"}}}"
 #define VERIFY_FINISH   "{\"iq\":{\"id\":\"%u#3\",\"type\":\"query\",\"method\":\"urn:xiot:verify-finish\",\"content\":{\"device-id\":\"%s\",\"device-type\":\"%s\",\"signature\":\"%s\",\"codec\":1}}}"
-
+#if(XCP_CONNECT_MODE == XCP_TLS_PSK_MODE)
+#define XCP_TLS_PSK_HANDSHAKE    "{\"iq\":{\"id\":\"%u#1\",\"type\":\"query\",\"method\":\"urn:xiot:handshake\",\"content\":{\"device-id\":\"%s\",\"device-type\":\"%s\",\"product-id\":\"%s\"}}}"
+#endif
 #define INIT_METHOD                 "urn:xiot:initialize"
 #define VERIFY_START_METHOD         "urn:xiot:verify-start"
 #define VERIFY_FINISH_METHOD        "urn:xiot:verify-finish"
-
+#if(XCP_CONNECT_MODE == XCP_TLS_PSK_MODE)
+#define XCP_TLS_PSK_HANDSHAKE_METHOD    	"urn:xiot:handshake"
+#endif
 #define Session_Verify_Encrypt_Salt         "Session-Verify-Encrypt-Salt"
 #define Session_Verify_Encrypt_Info         "Session-Verify-Encrypt-Info"
 
@@ -81,6 +85,14 @@ int verify_finish_message_create(char *buf, int len, unsigned int timestamp, con
     return snprintf(buf, len, VERIFY_FINISH, timestamp, did, dev_type, signature);
 }
 
+#if(XCP_CONNECT_MODE == XCP_TLS_PSK_MODE)
+int xcp_tls_psk_handshake_message_create(char *buf, int len, unsigned int timestamp, const char *did, const char *dev_type, int product_id)
+{
+	char product_id_str[10] = {0};
+	snprintf(product_id_str, sizeof(product_id_str), "%d", product_id);
+    return snprintf(buf, len, XCP_TLS_PSK_HANDSHAKE, timestamp, did, dev_type, product_id_str);
+}
+#endif
 
 /*
 {
@@ -174,7 +186,33 @@ end:
     return ret;
 }
 
+/*
+{
+    "iq": {
+        "type": "result",
+        "method": "urn:xiot:handshake",
+        "id": "4001"
+    }
+}
+*/
+#if(XCP_CONNECT_MODE == XCP_TLS_PSK_MODE)
+int xcp_tls_psk_handshake_verify_check(const char *buf, int len)
+{
+    int ret = -1;
+    CJSON_PARSE_AND_CHECK(buf, len, cJSON_IsObject, return -1);
+    CJSON_GET_FIELD_AND_CHECK_TYPE(root, iq, cJSON_IsObject, goto end);
+    CJSON_GET_FIELD_AND_CHECK_TYPE(iq, method, cJSON_IsString, goto end);
+    if (strcmp(cJSON_GetStringValue(method), XCP_TLS_PSK_HANDSHAKE_METHOD)) {
+        hal_log_warn("method(%s) is not match %s", cJSON_GetStringValue(method), XCP_TLS_PSK_HANDSHAKE_METHOD);
+        goto end;
+    }
 
+    ret = 0;
+end:
+    cJSON_Delete(root);
+    return ret;
+}
+#endif
 
 void curve25519_create_key(unsigned char public_key[32], unsigned char secret_key[32])
 {

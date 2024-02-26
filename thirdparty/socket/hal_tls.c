@@ -145,6 +145,11 @@ void *hal_tls_connect(const tls_param_t *tls_param, const char *host, int port, 
     int ret = 0;
 
     tls_ctx_t *tls_ctx = (tls_ctx_t *)malloc(sizeof(tls_ctx_t));
+	if(!tls_ctx)
+	{
+		aciga_log_err("malloc tls_ctx fail\r\n");
+		return 0;
+	}	
 
     if ((ret = _mbedtls_client_init(tls_ctx, tls_param)) != 0) {
         goto error;

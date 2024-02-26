@@ -18,6 +18,7 @@ typedef struct {
     void *ws;
     char *did;
     char *dev_type;
+#if(XCP_CONNECT_MODE == XCP_KEY_PAIR_MODE)	
     unsigned char cli_pk[32];
     unsigned char cli_sk[32];
     unsigned char srv_pk[32];
@@ -27,8 +28,39 @@ typedef struct {
     mbedtls_chachapoly_context recv_ctx;
     unsigned char send_buf[XCP_MAX_PACKET_LEN];
     unsigned char recv_buf[XCP_MAX_PACKET_LEN];
+#endif	
 } xcp_ctx_t;
 
+#if(XCP_CONNECT_MODE == XCP_TLS_PSK_MODE)
+static int _xcp_tls_psk_handshake(xcp_ctx_t *ctx, uint32_t timeout_ms)
+{
+	uint8_t data_buf[1024] = {0};
+    int len = xcp_tls_psk_handshake_message_create((char *)data_buf, sizeof(data_buf), time(NULL), get_did(), DEV_TYPE, DEV_PRODUCT_ID);
+    int ret = hal_ws_write_text(ctx->ws, data_buf, len, timeout_ms);
+    if (ret != 0) {
+        hal_log_err("send init message fail!");
+        return -1;
+    }
+	data_buf[len] = 0;
+    hal_log_debug("\r\nsend xcp_tls_psk_handshake message(%d):\n%s", len, (char *)data_buf);
+	
+	memset(data_buf,0,sizeof(data_buf));
+    ret = hal_ws_read(ctx->ws, data_buf, sizeof(data_buf), timeout_ms);
+    if (ret <= 0) {
+        hal_log_err("recv xcp_tls_psk_handshake message timeout");
+        return -1;
+    }
+    data_buf[ret] = 0;
+    hal_log_debug("\r\nrecv xcp_tls_psk_handshake message(%d):\n%s", ret, data_buf);
+    ret = xcp_tls_psk_handshake_verify_check((char *)data_buf, ret);
+    if (ret != 0) {
+        hal_log_err("xcp_tls_psk_handshake_verify_check fail, ret(%d)", ret);
+        return ret;
+    }
+}
+#endif
+
+#if(XCP_CONNECT_MODE == XCP_KEY_PAIR_MODE)	
 static int _xcp_verify(xcp_ctx_t *ctx, uint32_t timeout_ms)
 {
     int len = init_message_create((char *)ctx->send_buf, sizeof(ctx->send_buf), time(NULL));
@@ -193,6 +225,7 @@ static int _xcp_verify(xcp_ctx_t *ctx, uint32_t timeout_ms)
 
     return 0;
 }
+#endif
 
 void xcp_free(void *p)
 {
@@ -200,17 +233,25 @@ void xcp_free(void *p)
     xcp_disconnect(ctx);
     free(ctx->dev_type);
     free(ctx->did);
+#if(XCP_CONNECT_MODE == XCP_KEY_PAIR_MODE)
     mbedtls_chachapoly_free(&ctx->send_ctx);
     mbedtls_chachapoly_free(&ctx->recv_ctx);
+#endif
     free(ctx);
 }
 
 void *xcp_new(const dev_info_t *dev_info)
 {
-    xcp_ctx_t *ctx = calloc(1, sizeof(xcp_ctx_t));
+    xcp_ctx_t *ctx = (xcp_ctx_t *)calloc(1, sizeof(xcp_ctx_t));
+	if(!ctx)
+	{
+		aciga_log_err("malloc ctx fail\r\n");
+		return NULL;
+	}		
     ctx->did = strdup(dev_info->did);
     ctx->dev_type = strdup(dev_info->dev_type);
-
+	
+#if(XCP_CONNECT_MODE == XCP_KEY_PAIR_MODE)
     size_t olen;
     int ret;
     ret = mbedtls_base64_decode(ctx->cli_pk, sizeof(ctx->cli_pk), &olen, (const uint8_t *)dev_info->DeviceLTPK, strlen(dev_info->DeviceLTPK));
@@ -220,13 +261,9 @@ void *xcp_new(const dev_info_t *dev_info)
     ret = mbedtls_base64_decode(ctx->srv_pk, sizeof(ctx->srv_pk), &olen, (const uint8_t *)dev_info->ServerLTPK, strlen(dev_info->ServerLTPK));
     assert(ret == 0 && olen == sizeof(ctx->srv_pk));
 
-    //hal_log_debug("cli_pk cli_sk srv_pk:");
-    //hal_log_hex_debug(ctx->cli_pk, sizeof(ctx->cli_pk));
-    //hal_log_hex_debug(ctx->cli_sk, sizeof(ctx->cli_sk));
-    //hal_log_hex_debug(ctx->srv_pk, sizeof(ctx->srv_pk));
-
     mbedtls_chachapoly_init(&ctx->send_ctx);
     mbedtls_chachapoly_init(&ctx->recv_ctx);
+#endif
 
     return ctx;
 }
@@ -234,20 +271,55 @@ void *xcp_new(const dev_info_t *dev_info)
 int xcp_connect(void *p, const char *url, int opt_port, uint32_t timeout_ms)
 {
     xcp_ctx_t *ctx = (xcp_ctx_t *)p;
-    void *ws = hal_ws_connect(url, opt_port, NULL, timeout_ms);
+	void *ws = NULL;
+#if(XCP_CONNECT_MODE == XCP_KEY_PAIR_MODE)
+    ws = hal_ws_connect(url, opt_port, NULL, timeout_ms);
+#else
+	tls_param_t tls_param = {0};
+#if(XCP_CONNECT_MODE == XCP_TLS_PSK_MODE)    
+	dev_did_info_t info = {0};
+    int ret = dev_did_info_get(&info);
+	if(ret == 0)	
+	{
+		tls_param.psk = info.key;
+		tls_param.psk_len = strlen(tls_param.psk);
+		char psk_id_tmp[50] = {0};
+		memcpy(psk_id_tmp,info.did,strlen(info.did));
+		memcpy(psk_id_tmp+strlen(psk_id_tmp),"::device-id",strlen("::device-id"));
+		tls_param.psk_id = psk_id_tmp;
+		tls_param.psk_id_len = strlen(tls_param.psk_id);
+		hal_log_debug("psk = %s,psk_id = %s\r\n",tls_param.psk,tls_param.psk_id);
+	}
+#elif(XCP_CONNECT_MODE == XCP_TLS_CRT_MODE)
+	tls_param.ca_crt = XCP_CA_CRT_PEM;
+	tls_param.ca_crt_len = sizeof(XCP_CA_CRT_PEM);
+	tls_param.dev_crt = XCP_DEV_CRT_PEM;
+	tls_param.dev_crt_len = sizeof(XCP_DEV_CRT_PEM);
+	tls_param.private_key = XCP_PRIV_KEY_PEM;
+	tls_param.private_key_len = sizeof(XCP_PRIV_KEY_PEM);
+#endif	
+	ws = hal_ws_connect(url, opt_port, &tls_param, timeout_ms);	
+#endif
     if (ws == NULL) {
         hal_log_err("xcp websocket connect fail!");
         return -1;
     }
-
-    ctx->ws = ws;
+	ctx->ws = ws;
+#if(XCP_CONNECT_MODE == XCP_KEY_PAIR_MODE)
     if (_xcp_verify(ctx, timeout_ms) != 0) {
         hal_log_err("xcp verfy fail, disconnect!");
         hal_ws_disconnect(ws);
         ctx->ws = NULL;
         return -1;
     }
-
+#elif(XCP_CONNECT_MODE == XCP_TLS_PSK_MODE)
+    if (_xcp_tls_psk_handshake(ctx, timeout_ms) != 0) {
+        hal_log_err("_xcp_tls_psk_handshake fail, disconnect!");
+        hal_ws_disconnect(ws);
+        ctx->ws = NULL;
+        return -1;
+    }
+#endif
     return 0;
 }
 
@@ -267,6 +339,7 @@ int xcp_write(void *p, const unsigned char *buf, int len, uint32_t timeout_ms)
     }
 
     xcp_ctx_t *ctx = (xcp_ctx_t *)p;
+#if(XCP_CONNECT_MODE == XCP_KEY_PAIR_MODE)
     unsigned char *tag = ctx->send_buf + len;
 
     unsigned char nonce[12] = {0};
@@ -278,12 +351,15 @@ int xcp_write(void *p, const unsigned char *buf, int len, uint32_t timeout_ms)
     ctx->send_cnt ++;
 
     mbedtls_chachapoly_encrypt_and_tag(&ctx->send_ctx, len, nonce, NULL, 0, buf, ctx->send_buf, tag);
-
-    return hal_ws_write(ctx->ws, ctx->send_buf, len + XCP_MAC_LEN, timeout_ms);
+	return hal_ws_write(ctx->ws, ctx->send_buf, len + XCP_MAC_LEN, timeout_ms);
+#else
+	return hal_ws_write_text(ctx->ws, buf, len, timeout_ms);
+#endif
 }
 
-int xcp_read(void *p, unsigned char *buf, int len, uint32_t timeout_ms)
+int xcp_read(void *ctx, unsigned char *buf, int len, uint32_t timeout_ms)
 {
+#if(XCP_CONNECT_MODE == XCP_KEY_PAIR_MODE)
     xcp_ctx_t *ctx = (xcp_ctx_t *)p;
     int ret = hal_ws_read(ctx->ws, ctx->recv_buf, sizeof(ctx->recv_buf), timeout_ms);
     if (ret <= 0)
@@ -292,9 +368,10 @@ int xcp_read(void *p, unsigned char *buf, int len, uint32_t timeout_ms)
     if (ret <= XCP_MAC_LEN) {
         hal_log_err("xcp recv len(%d) err", ret);
         return -1;
-    }
-
-    int data_len = ret - XCP_MAC_LEN;
+    } 
+	
+	
+	int data_len = ret - XCP_MAC_LEN;
     unsigned char *tag = ctx->recv_buf + data_len;
 
     unsigned char nonce[12] = {0};
@@ -310,6 +387,10 @@ int xcp_read(void *p, unsigned char *buf, int len, uint32_t timeout_ms)
         hal_log_err("mbedtls_chachapoly_auth_decrypt ret(%d)", ret);
         return ret;
     }
-
-    return data_len;
+	return data_len;
+#else
+    xcp_ctx_t *ctx = (xcp_ctx_t *)p;
+    int ret = hal_ws_read(ctx->ws, buf, len, timeout_ms);
+        return ret;	
+#endif	
 }

@@ -162,7 +162,7 @@ int hal_http_upload(const char *url, int opt_port, int content_length, hal_http_
 
     int ret = -1;
 
-    char *buf = malloc(HTTP_DEFAULT_BUF_SIZE + 1);
+    char *buf = (char *)malloc(HTTP_DEFAULT_BUF_SIZE + 1);
     if (buf == NULL) {
         hal_log_err("mem oob, http buf(%d)", HTTP_DEFAULT_BUF_SIZE);
         goto exit;
@@ -207,7 +207,7 @@ int hal_http_download(const char *url, int opt_port, int offset, int size, hal_h
 
     int ret = -1;
 
-    char *buf = malloc(HTTP_DEFAULT_BUF_SIZE + 1);
+    char *buf = (char *)malloc(HTTP_DEFAULT_BUF_SIZE + 1);
     if (buf == NULL) {
         hal_log_err("mem oob, http buf(%d)", HTTP_DEFAULT_BUF_SIZE);
         goto exit;

@@ -70,7 +70,7 @@ static int _ws_handshake(network_t *pNetwork, const char *host, int port, char *
 
 void *hal_ws_connect(const char *url, int opt_port, const tls_param_t *tls_param, uint32_t timeout_ms)
 {
-    char host[128], path[64], scheme[8];
+    char host[128], path[128], scheme[8];
     int port;
     network_t *pNetwork;
 
@@ -119,7 +119,12 @@ void hal_ws_disconnect(void *ctx)
 
 static int _ws_write(network_t *pNetwork, int opcode, int mask_flag, const uint8_t *buffer, int len, uint32_t timeout_ms)
 {
-    uint8_t *packet = malloc(len + MAX_WEBSOCKET_HEADER_SIZE);
+    uint8_t *packet = (uint8_t *)malloc(len + MAX_WEBSOCKET_HEADER_SIZE);
+    if (packet == NULL) {
+        hal_log_err("mem oob");
+        return -1;
+    }
+
     uint8_t *ws_header = packet;
     int header_len = 0;
 

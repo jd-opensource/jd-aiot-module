@@ -84,18 +84,25 @@ void xcp_client_generate_accesskey(char *original, char *accesskey)
     strncpy(accesskey, hexString, sizeof(hexString) - 1);
 }
 
-void *xcp_client_new(const char *did, const char *dev_type, const char *DeviceLTPK, const char *DeviceLTSK, const char *ServerLTPK)
+void *xcp_client_new(const char *did, const char *dev_type)
 {
-    xcp_client_ctx_t *ctx = calloc(1, sizeof(xcp_client_ctx_t));
+    xcp_client_ctx_t *ctx = (xcp_client_ctx_t *)calloc(1, sizeof(xcp_client_ctx_t));
+	if(!ctx)
+	{
+		aciga_log_err("malloc ctx fail\r\n");
+		return NULL;
+	}	
     pthread_mutex_init(&ctx->mux, NULL);
     ctx->did = strdup(did);
     ctx->dev_type = strdup(dev_type);
     dev_info_t dev_info = {
         .did = did,
         .dev_type = dev_type,
-        .DeviceLTPK = DeviceLTPK,
-        .DeviceLTSK = DeviceLTSK,
-        .ServerLTPK = ServerLTPK,
+#if(XCP_CONNECT_MODE == XCP_KEY_PAIR_MODE)
+        .DeviceLTPK = DEVICELTPK,
+        .DeviceLTSK = DEVICELTSK,
+        .ServerLTPK = SERVERLTPK,
+#endif
     };
     ctx->xcp = xcp_new(&dev_info);
     return ctx;

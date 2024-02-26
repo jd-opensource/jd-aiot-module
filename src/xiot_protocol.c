@@ -90,7 +90,7 @@ static const char *did_get(did_vector_t *did_vector, const char *did, int did_le
             return exist_did;
     }
 
-    char *new_did = malloc(did_len + 1);
+    char *new_did = (char *)malloc(did_len + 1);
     if (new_did == NULL) {
         hal_log_warn("malloc did(%d) fail", did_len + 1);
         return DID_NULL;
@@ -99,7 +99,7 @@ static const char *did_get(did_vector_t *did_vector, const char *did, int did_le
     memcpy(new_did, did, did_len);
     new_did[did_len] = 0;
 
-    char **tmp_dids = realloc(did_vector->dids, (did_vector->did_cnt + 1) * sizeof(char *));
+    char **tmp_dids = (char **)realloc(did_vector->dids, (did_vector->did_cnt + 1) * sizeof(char *));
     if (tmp_dids == NULL) {
         free(new_did);
         hal_log_err("realloc did_vector to (%d) fail", did_vector->did_cnt + 1);
@@ -182,12 +182,27 @@ static int get_property_value(cJSON *value, xiot_prop_val_t *val, int has_combin
         if (!has_combination)
             return -1;
         val->type = XIOT_PROPERTY_TYPE_COMBINATION;
-        xiot_props_t *props = calloc(1, sizeof(xiot_props_t));
+        xiot_props_t *props = (xiot_props_t *)calloc(1, sizeof(xiot_props_t));
+		if(!props)
+		{
+			aciga_log_err("malloc props fail\r\n");
+			return -1;
+		}		
         val->p = props;
         int cnt = cJSON_GetArraySize(value);
         if (cnt > 0) {
-            props->infos = calloc(cnt, sizeof(xiot_prop_info_t));
-            props->vals = calloc(cnt, sizeof(xiot_prop_val_t));
+            props->infos = (xiot_prop_info_t *)calloc(cnt, sizeof(xiot_prop_info_t));
+			if(!props->infos)
+			{
+				aciga_log_err("malloc props->infos fail\r\n");
+				return -1;
+			}		
+            props->vals = (xiot_prop_val_t *)calloc(cnt, sizeof(xiot_prop_val_t));
+			if(!props->vals)
+			{
+				aciga_log_err("malloc props->vals fail\r\n");
+				return -1;
+			}				
         }
         for (int i = 0; i < cnt; i++) {
             cJSON *p = cJSON_GetArrayItem(value, i);
@@ -225,7 +240,12 @@ static int read_prop_parse(cJSON *content, xiot_query_read_prop_params_t *read_p
 {
     CJSON_GET_FIELD_AND_CHECK_TYPE(content, properties, cJSON_IsArray, return -1);
     int prop_cnt = cJSON_GetArraySize(properties);
-    read_prop->info = calloc(prop_cnt, sizeof(xiot_prop_info_t));
+    read_prop->info = (xiot_prop_info_t *)calloc(prop_cnt, sizeof(xiot_prop_info_t));
+	if(!read_prop->info)
+	{
+		aciga_log_err("malloc read_prop->info fail\r\n");
+		return -1;
+	}	
     for (int i = 0; i < prop_cnt; i++) {
         cJSON *property = cJSON_GetArrayItem(properties, i);
         if (!cJSON_IsString(property)) {
@@ -246,8 +266,18 @@ static int write_prop_parse(cJSON *content, xiot_query_write_prop_params_t *writ
 {
     CJSON_GET_FIELD_AND_CHECK_TYPE(content, properties, cJSON_IsArray, return -1);
     int prop_cnt = cJSON_GetArraySize(properties);
-    write_prop->info = calloc(prop_cnt, sizeof(xiot_prop_info_t));
-    write_prop->vals = calloc(prop_cnt, sizeof(xiot_prop_val_t));
+    write_prop->info = (xiot_prop_info_t *)calloc(prop_cnt, sizeof(xiot_prop_info_t));
+	if(!write_prop->info)
+	{
+		aciga_log_err("malloc write_prop->info fail\r\n");
+		return -1;
+	}		
+    write_prop->vals = (xiot_prop_val_t *)calloc(prop_cnt, sizeof(xiot_prop_val_t));
+	if(!write_prop->vals)
+	{
+		aciga_log_err("malloc write_prop->info fail\r\n");
+		return -1;
+	}		
     for (int i = 0; i < prop_cnt; i++) {
         cJSON *property = cJSON_GetArrayItem(properties, i);
         if (!cJSON_IsObject(property)) {
@@ -270,7 +300,12 @@ static int write_prop_parse(cJSON *content, xiot_query_write_prop_params_t *writ
 static int property_values_parse(cJSON *values, xiot_prop_arg_t *args)
 {
     int value_cnt = cJSON_GetArraySize(values);
-    args->vals = calloc(value_cnt, sizeof(xiot_prop_val_t));
+    args->vals = (xiot_prop_val_t *)calloc(value_cnt, sizeof(xiot_prop_val_t));
+	if(!args->vals)
+	{
+		aciga_log_err("malloc args->vals fail\r\n");
+		return -1;
+	}		
     for (int i = 0; i < value_cnt; i++) {
         cJSON *value = cJSON_GetArrayItem(values, i);
         if (get_property_value(value, args->vals + i, 1)) {
@@ -284,7 +319,12 @@ static int property_values_parse(cJSON *values, xiot_prop_arg_t *args)
 static int action_in_params_parse(cJSON *in, xiot_action_t *action)
 {
     int arg_cnt = cJSON_GetArraySize(in);
-    action->args = calloc(arg_cnt, sizeof(xiot_prop_arg_t));
+    action->args = (xiot_prop_arg_t *)calloc(arg_cnt, sizeof(xiot_prop_arg_t));
+	if(!action->args)
+	{
+		aciga_log_err("malloc action->args fail\r\n");
+		return -1;
+	}
 
     for (int i = 0; i < arg_cnt; i++) {
         cJSON *param = cJSON_GetArrayItem(in, i);
@@ -310,7 +350,12 @@ static int action_parse(cJSON *content, xiot_query_action_params_t *action_invok
 {
     CJSON_GET_FIELD_AND_CHECK_TYPE(content, actions, cJSON_IsArray, return -1);
     int action_cnt = cJSON_GetArraySize(actions);
-    action_invoke->actions = calloc(action_cnt, sizeof(xiot_action_t));
+    action_invoke->actions = (xiot_action_t *)calloc(action_cnt, sizeof(xiot_action_t));
+	if(!action_invoke->actions)
+	{
+		aciga_log_err("malloc action_invoke->actions fail\r\n");
+		return -1;
+	}
 
     for (int i = 0; i < action_cnt; i++) {
         cJSON *action = cJSON_GetArrayItem(actions, i);
@@ -618,7 +663,12 @@ xiot_cloud_msg_t *xiot_cloud_msg_parse(const char *msg, int len)
     }
 
     int ret = -1;
-    _msg_internal_t *_msg = calloc(1, sizeof(_msg_internal_t));
+    _msg_internal_t *_msg = (_msg_internal_t *)calloc(1, sizeof(_msg_internal_t));
+	if(!_msg)
+	{
+		aciga_log_err("malloc _msg fail\r\n");
+		goto parse_fail;
+	}	
     if (message) {
         ret = message_parse(message, _msg);
     } else {

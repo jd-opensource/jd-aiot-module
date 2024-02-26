@@ -3,6 +3,7 @@
 #include "hal_tls.h"
 #include "hal_udp.h"
 #include <stdlib.h>
+#include "aciga/log.h"
 
 //tcp
 typedef struct {
@@ -122,7 +123,12 @@ network_t *network_new(NETWORK_TYPE type)
     switch (type) {
 
     case NETWORK_TCP: {
-        network_tcp_t *p       = calloc(1, sizeof(network_tcp_t));
+        network_tcp_t *p       = (network_tcp_t *)calloc(1, sizeof(network_tcp_t));
+		if(!p)
+		{
+			aciga_log_err("malloc p fail\r\n");
+			return NULL;
+		}		
         network_t *pNetwork    = (network_t *)p;
         pNetwork->connect      = network_tcp_connect;
         pNetwork->read         = network_tcp_read;
@@ -133,7 +139,12 @@ network_t *network_new(NETWORK_TYPE type)
     }
 
     case NETWORK_TLS: {
-        network_tls_t *p       = calloc(1, sizeof(network_tls_t));
+        network_tls_t *p       = (network_tls_t *)calloc(1, sizeof(network_tls_t));
+		if(!p)
+		{
+			aciga_log_err("malloc p fail\r\n");
+			return NULL;
+		}		
         network_t *pNetwork    = (network_t *)p;
         pNetwork->connect      = network_tls_connect;
         pNetwork->read         = network_tls_read;
@@ -143,7 +154,12 @@ network_t *network_new(NETWORK_TYPE type)
     }
 
     case NETWORK_UDP: {
-        network_udp_t *p       = calloc(1, sizeof(network_udp_t));
+        network_udp_t *p       = (network_udp_t *)calloc(1, sizeof(network_udp_t));
+		if(!p)
+		{
+			aciga_log_err("malloc p fail\r\n");
+			return NULL;
+		}			
         network_t *pNetwork    = (network_t *)p;
         pNetwork->connect      = network_udp_connect;
         pNetwork->read         = network_udp_read;

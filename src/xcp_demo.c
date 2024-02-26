@@ -4,14 +4,7 @@
 #include <unistd.h>
 #include <stdlib.h>
 
-#define SERVER_URL  "test-xiot-device.aciga.com.cn:30112/endpoint"
-#define TEST_URL    "159.138.58.57:8086/endpoint"
 
-#define DID         "2KCYGe5HY5ArjT7K4fNneFiBseXihhydGBic@14713580"
-#define DEV_TYPE    "urn:lingdong-spec:device:gateway:00000003:fgr1600376303903133696:ld-gw-01:1"
-#define DEVICELTPK  "BkhqQS51c2OgZxEVcxPWMZWVli8kXQsQLQM86gHmLyc="
-#define DEVICELTSK  "wKyGP+agMCWWooWld7JdB2gSh2hjmQGpus8GkWmoREo="
-#define SERVERLTPK  "/8meBcfecxNl7pMIO0Zxbhx70A4DSGio7C2H7VzZLB8="
 
 static void xcp_connect_cb(void *param, int is_connect)
 {
@@ -28,6 +21,11 @@ static void _get_children(void *client, const char *id)
 static void _read_prop(void *client, const char *id, xiot_query_read_prop_params_t *read_prop_params)
 {
     xiot_prop_result_t *result = calloc(read_prop_params->prop_cnt, sizeof(xiot_prop_result_t));
+	if(!result)
+	{
+		aciga_log_err("malloc result fail\r\n");
+		return ;
+	}		
     for (int i = 0; i < read_prop_params->prop_cnt; i++) {
         result[i].status = -404;
         result[i].description = "no prop report";
@@ -42,6 +40,11 @@ static void _read_prop(void *client, const char *id, xiot_query_read_prop_params
 static void _write_prop(void *client, const char *id, xiot_query_write_prop_params_t *write_prop_params)
 {
     xiot_prop_result_t *result = calloc(write_prop_params->prop_cnt, sizeof(xiot_prop_result_t));
+	if(!result)
+	{
+		aciga_log_err("malloc result fail\r\n");
+		return ;
+	}		
     for (int i = 0; i < write_prop_params->prop_cnt; i++) {
         result[i].status = 0;
         result[i].description = "OK";
@@ -57,6 +60,11 @@ static void _write_prop(void *client, const char *id, xiot_query_write_prop_para
 static void _action_out(void *client, const char *id, xiot_query_action_params_t *action_in)
 {
     xiot_action_result_t *result = calloc(action_in->action_cnt, sizeof(xiot_action_result_t));
+	if(!result)
+	{
+		aciga_log_err("malloc result fail\r\n");
+		return ;
+	}		
     for (int i = 0; i < action_in->action_cnt; i++) {
         result[i].status = 0;
         result[i].description = NULL;
@@ -100,7 +108,7 @@ static void xcp_msg(void *param, xiot_cloud_msg_t *msg)
 
 int main(void)
 {
-    void *client_ctx = xcp_client_new(DID, DEV_TYPE, DEVICELTPK, DEVICELTSK, SERVERLTPK);
+    void *client_ctx = xcp_client_new(DID, DEV_TYPE);
 
     xcp_client_set_url(client_ctx, SERVER_URL, 0);
     xcp_client_register_notify(client_ctx, xcp_msg, xcp_connect_cb, client_ctx);
