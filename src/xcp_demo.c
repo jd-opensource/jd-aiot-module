@@ -110,7 +110,7 @@ int main(void)
 {
     void *client_ctx = xcp_client_new(DEV_DID, DEV_TYPE);
 
-    xcp_client_set_url(client_ctx, SERVER_URL, 0);
+    xcp_client_set_url(client_ctx, TEST_SERVER_URL, 0);
     xcp_client_register_notify(client_ctx, xcp_msg, xcp_connect_cb, client_ctx);
 
     xcp_client_start(client_ctx);
