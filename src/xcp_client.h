@@ -8,7 +8,7 @@
 #define	XCP_TLS_CRT_MODE			(2)
 #define	XCP_CONNECT_MODE			XCP_TLS_CRT_MODE
 
-#define DEV_DID							"QCACzPZR"
+#define DEV_DID							"AB1361"
 
 #define DEV_PRODUCT_ID      			14776028
 
@@ -36,37 +36,54 @@
 #define FORMAL_ENV              		"aiot.aciga.com.cn"
 
 #if(XCP_CONNECT_MODE == XCP_TLS_CRT_MODE)
+
 #define XCP_CA_CRT_PEM                                                 \
-    "-----BEGIN CERTIFICATE-----\r\n"                                      \
-    "MIIBkTCCATegAwIBAgIBADAKBggqhkjOPQQDAjAoMQswCQYDVQQGEwJDTjEZMBcG\r\n" \
-    "A1UECgwQTElOS0RPUkEgUm9vdCBDQTAgFw0yNDAxMDYwNjA3NDVaGA8yMDczMTIy\r\n" \
-    "NDA2MDc0NVowKDELMAkGA1UEBhMCQ04xGTAXBgNVBAoMEExJTktET1JBIFJvb3Qg\r\n" \
-    "Q0EwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAASsYxu/F6byA8HyFQa/opoV3xAd\r\n" \
-    "+aIDahcctY4GCltQM/d1JdBhn4z1sB+NWbtvOuniL8oidFg9EkJSrVmvOI09o1Aw\r\n" \
-    "TjAdBgNVHQ4EFgQU78p4RDRW0VucAg4D2zAuaHjRMrswHwYDVR0jBBgwFoAU78p4\r\n" \
-    "RDRW0VucAg4D2zAuaHjRMrswDAYDVR0TBAUwAwEB/zAKBggqhkjOPQQDAgNIADBF\r\n" \
-    "AiBRS5Rg02WzC6Wl+rekkrPbKboM1/dHw8H54jrYxqFJmQIhAMvUdJDN/4D2kzCA\r\n" \
-    "KJP6mGIp9ezeAVLkrzHdx8VjmUOs\r\n" \
-    "-----END CERTIFICATE-----\r\n"
+    "-----BEGIN CERTIFICATE-----\n"                                      \
+    "MIIBhDCCASqgAwIBAgIUXpFAeQefDuY4FA47lroyc5YRuT4wCgYIKoZIzj0EAwIw\n" \
+    "JzELMAkGA1UEBhMCQ04xGDAWBgNVBAoMD0pEIFhJT1QgUm9vdCBDQTAgFw0yNTA3\n" \
+    "MTcxMTEyMzBaGA8yMDc1MDcwNTExMTIzMFowJzELMAkGA1UEBhMCQ04xGDAWBgNV\n" \
+    "BAoMD0pEIFhJT1QgUm9vdCBDQTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABL7r\n" \
+    "0X+hDruTnHzJksW7VA49dZN/xf/9GhasJgKTnT7cCSXuqHx8b2FLMgC3C1JpLj8U\n" \
+    "YKrKzbIhFyKcLEfzQU+jMjAwMA8GA1UdEwEB/wQFMAMBAf8wHQYDVR0OBBYEFPxS\n" \
+    "a5Ml3DWST7Y5nWUb8ayxq2UgMAoGCCqGSM49BAMCA0gAMEUCIQDhYLUYxF0YqDqP\n" \
+    "X/Iv+rMbelDUbNpgkmZQ6ugoW2cfBwIgN6ZY+kA7V2udBSL8zVd5uabUYekVNxph\n" \
+    "7BXWZ/+TWAY=\n" \
+    "-----END CERTIFICATE-----\n"
 
 #define XCP_DEV_CRT_PEM                                                 \
-    "-----BEGIN CERTIFICATE-----\r\n"                                      \
-    "MIIBbDCCARICAgVUMAoGCCqGSM49BAMCMEkxCzAJBgNVBAYTAkNOMRkwFwYDVQQK\r\n" \
-    "DBBMSU5LRE9SQSBEZWJ1Z18xMQswCQYDVQQLDAJBQjESMBAGA1UEAwwJbG9jYWxo\r\n" \
-    "b3N0MCAXDTI0MDExMjAzMjAwNFoYDzIwNzMxMjMwMDMyMDA0WjA4MQswCQYDVQQG\r\n" \
-    "EwJDTjEYMBYGA1UECgwPTElOS0RPUkEgRGV2aWNlMQ8wDQYDVQQLDAZBQjEzNjQw\r\n" \
-    "WTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAARcDa29mOEE56pMvq1KHYZ0ZO85NpXl\r\n" \
-    "+BTytDQxleCeG3lLiOwlJ9zLK3/AVF39vQilvFHXTANI2LvYLMnaBcZ9MAoGCCqG\r\n" \
-    "SM49BAMCA0gAMEUCICaoXei6Yc362tBWDOC3aC8a7bMk8YwxkTZYpoBkB41SAiEA\r\n" \
-    "wHZNIKtg/vpC5EssiNO8v3Rx25aE1J34Dr+1ql82uzg=\r\n" \
-    "-----END CERTIFICATE-----\r\n"
+    "-----BEGIN CERTIFICATE-----\n"                                      \
+    "MIIB0TCCAXagAwIBAgIUaTG/NKB1wOqJweDyF8qvGqbrnW4wCgYIKoZIzj0EAwIw\n" \
+    "RTELMAkGA1UEBhMCQ04xFTATBgNVBAoMDExJTksgRGVidWdfMTELMAkGA1UECwwC\n" \
+    "QUIxEjAQBgNVBAMMCWxvY2FsaG9zdDAgFw0yNTA3MTcxMTE2NTdaGA8yMDc1MDcw\n" \
+    "NTExMTY1N1owNzELMAkGA1UEBhMCQ04xFzAVBgNVBAoMDkpEIFhJT1QgRGV2aWNl\n" \
+    "MQ8wDQYDVQQLDAZBQjEzNjEwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAARRGf6Z\n" \
+    "yTJqtjF/m5VsOOaq0jNKmwT1T7lbOgwv6loTvKfSDR3C87vzR57QRSLFn4Vk09A2\n" \
+    "NQM84mQGQqMuVLTuo1AwTjAMBgNVHRMBAf8EAjAAMB0GA1UdDgQWBBT4YoLTXaR8\n" \
+    "YcCX9R4Aut93GX6JATAfBgNVHSMEGDAWgBSUS+NFFisbGtVoCtikTY4FELq4WzAK\n" \
+    "BggqhkjOPQQDAgNJADBGAiEA3b/0fNrF8LcyD7i9dYq6GJobQfA37oMUtCCNPaAz\n" \
+    "xrcCIQDdmqcCLmTKWsbc0FK8sEoyVlPTz4bLyy0tkJ97xKaJ+w==\n" \
+    "-----END CERTIFICATE-----\n"
 
+#define XCP_FACTORY_CRT_PEM                                               \
+    "-----BEGIN CERTIFICATE-----\n"                                      \
+    "MIIBxDCCAWmgAwIBAgIUesgi2/RniMq+uzR9PheMfUAiQWgwCgYIKoZIzj0EAwIw\n" \
+    "JzELMAkGA1UEBhMCQ04xGDAWBgNVBAoMD0pEIFhJT1QgUm9vdCBDQTAgFw0yNTA3\n" \
+    "MTcxMTE0NDNaGA8yMDc1MDcwNTExMTQ0M1owRTELMAkGA1UEBhMCQ04xFTATBgNV\n" \
+    "BAoMDExJTksgRGVidWdfMTELMAkGA1UECwwCQUIxEjAQBgNVBAMMCWxvY2FsaG9z\n" \
+    "dDBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABJG2JzFU16WjgoP74NSRCuR632BS\n" \
+    "B5pp5rXhnvwVRt2QXMbU2B08rsaNkTl/GjEv7Ab9j5gkZGDGdXGON8ykQsejUzBR\n" \
+    "MA8GA1UdEwEB/wQFMAMBAf8wHQYDVR0OBBYEFJRL40UWKxsa1WgK2KRNjgUQurhb\n" \
+    "MB8GA1UdIwQYMBaAFPxSa5Ml3DWST7Y5nWUb8ayxq2UgMAoGCCqGSM49BAMCA0kA\n" \
+    "MEYCIQCZxwQmKxIjqIBaaSsWOHRquen37S+aHgtTgruqWUg1ZgIhAPFNVk0m1K1h\n" \
+    "5Pa2Z6RbifiOYR+tV5Y9JgVVHkY+4RUv\n" \
+    "-----END CERTIFICATE-----\n"
 #define XCP_PRIV_KEY_PEM                                                 \
-    "-----BEGIN EC PRIVATE KEY-----\r\n"                                      \
-    "MHcCAQEEIOMw1H4ynevCvi6OksWHFvDrYuyHcjo3vViIzQKoRVUToAoGCCqGSM49\r\n" \
-    "AwEHoUQDQgAEXA2tvZjhBOeqTL6tSh2GdGTvOTaV5fgU8rQ0MZXgnht5S4jsJSfc\r\n" \
-    "yyt/wFRd/b0IpbxR10wDSNi72CzJ2gXGfQ==\r\n" \
-    "-----END EC PRIVATE KEY-----\r\n"
+    "-----BEGIN EC PRIVATE KEY-----\n"                                      \
+    "MHcCAQEEINlXMtx1LwTQVIXtxMaik/3lV1HfG6HaYlOvXSkKZHk5oAoGCCqGSM49\n" \
+    "AwEHoUQDQgAEURn+mckyarYxf5uVbDjmqtIzSpsE9U+5WzoML+paE7yn0g0dwvO7\n" \
+    "80ee0EUixZ+FZNPQNjUDPOJkBkKjLlS07g==\n" \
+    "-----END EC PRIVATE KEY-----\n"
+
 #endif
 
 void *xcp_client_new(const char *did, const char *dev_type);

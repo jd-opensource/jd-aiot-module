@@ -13,14 +13,16 @@
 #include "mbedtls/ssl.h"
 
 typedef struct {
-    mbedtls_net_context      socket_fd;
-    mbedtls_entropy_context  entropy;
-    mbedtls_ctr_drbg_context ctr_drbg;
-    mbedtls_ssl_context      ssl;
-    mbedtls_ssl_config       ssl_conf;
-    mbedtls_x509_crt         ca_cert;
-    mbedtls_x509_crt         client_cert;
-    mbedtls_pk_context       private_key;
+    mbedtls_net_context         socket_fd;
+    mbedtls_entropy_context     entropy;
+    mbedtls_ctr_drbg_context    ctr_drbg;
+    mbedtls_ssl_context         ssl;
+    mbedtls_ssl_config          ssl_conf;
+
+    mbedtls_x509_crt            ca_cert;
+    mbedtls_x509_crt            factory_cert;
+    mbedtls_x509_crt            client_cert;
+    mbedtls_pk_context          private_key;
 } tls_ctx_t;
 
 static void _free_mebedtls(tls_ctx_t *tls_ctx)
@@ -45,7 +47,6 @@ static void _ssl_debug(void *ctx, int level, const char *file, int line, const c
 }
 #endif
 
-
 static int _mbedtls_client_init(tls_ctx_t *tls_ctx, const tls_param_t *tls_param)
 {
     int ret = 0;
@@ -55,6 +56,7 @@ static int _mbedtls_client_init(tls_ctx_t *tls_ctx, const tls_param_t *tls_param
     mbedtls_ssl_config_init(&(tls_ctx->ssl_conf));
     mbedtls_ctr_drbg_init(&(tls_ctx->ctr_drbg));
     mbedtls_x509_crt_init(&(tls_ctx->ca_cert));
+    mbedtls_x509_crt_init(&(tls_ctx->factory_cert));
     mbedtls_x509_crt_init(&(tls_ctx->client_cert));
     mbedtls_pk_init(&(tls_ctx->private_key));
 
@@ -99,18 +101,25 @@ static int _mbedtls_client_init(tls_ctx_t *tls_ctx, const tls_param_t *tls_param
         mbedtls_ssl_conf_ca_chain(&(tls_ctx->ssl_conf), &(tls_ctx->ca_cert), NULL);
     }
 
-    if (tls_param->dev_crt != NULL && tls_param->private_key != NULL) {
+    if (tls_param->dev_crt != NULL && tls_param->factory_crt != NULL && tls_param->private_key != NULL) {
         if ((ret = mbedtls_x509_crt_parse(&(tls_ctx->client_cert), (const unsigned char *)tls_param->dev_crt, tls_param->dev_crt_len)) != 0) {
             hal_log_err("load client cert file failed returned 0x%x", ret < 0 ? -ret : ret);
             return ret;
         }
 
+        if (tls_param->factory_crt != NULL) {
+            if ((ret = mbedtls_x509_crt_parse(&(tls_ctx->client_cert), (const unsigned char *)tls_param->factory_crt, tls_param->factory_crt_len)) != 0) {
+                hal_log_err("load factory cert file failed returned 0x%x", ret < 0 ? -ret : ret);
+                return ret;
+            }
+        }
+
 #if (MBEDTLS_VERSION_NUMBER >= 0x03000000)
         ret = mbedtls_pk_parse_key(&(tls_ctx->private_key), (const unsigned char *)tls_param->private_key,
-                                          tls_param->private_key_len, (const unsigned char *)"", 0, NULL, NULL);
+                                   tls_param->private_key_len, (const unsigned char *)"", 0, NULL, NULL);
 #else
         ret = mbedtls_pk_parse_key(&(tls_ctx->private_key), (const unsigned char *)tls_param->private_key,
-                                          tls_param->private_key_len, (const unsigned char *)"", 0);
+                                   tls_param->private_key_len, (const unsigned char *)"", 0);
 #endif
 
         if (ret != 0) {
@@ -128,7 +137,7 @@ static int _mbedtls_client_init(tls_ctx_t *tls_ctx, const tls_param_t *tls_param
 
     if (tls_param->psk != NULL && tls_param->psk_id != NULL) {
         if ((ret = mbedtls_ssl_conf_psk(&(tls_ctx->ssl_conf), (unsigned char *)tls_param->psk,
-                            tls_param->psk_len, (const unsigned char *)tls_param->psk_id, tls_param->psk_id_len)) != 0) {
+                                        tls_param->psk_len, (const unsigned char *)tls_param->psk_id, tls_param->psk_id_len)) != 0) {
             hal_log_err("mbedtls_ssl_conf_psk fail: 0x%x", ret < 0 ? -ret : ret);
             return ret;
         }
@@ -145,11 +154,11 @@ void *hal_tls_connect(const tls_param_t *tls_param, const char *host, int port, 
     int ret = 0;
 
     tls_ctx_t *tls_ctx = (tls_ctx_t *)malloc(sizeof(tls_ctx_t));
-	if(!tls_ctx)
-	{
-		aciga_log_err("malloc tls_ctx fail\r\n");
-		return 0;
-	}	
+    if (tls_ctx == NULL) {
+        hal_log_err("malloc tls_ctx fail\r\n");
+        return 0;
+    }
+    memset(tls_ctx, 0, sizeof(tls_ctx_t));
 
     if ((ret = _mbedtls_client_init(tls_ctx, tls_param)) != 0) {
         goto error;

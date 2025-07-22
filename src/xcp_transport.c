@@ -9,6 +9,8 @@
 #include <string.h>
 #include <stdlib.h>
 
+#include "xcp_client.h"
+
 #define XCP_MAX_PACKET_LEN      4096
 #define XCP_MAC_LEN             16
 #define XCP_APP_DATA_LEN        (XCP_MAX_PACKET_LEN - XCP_MAC_LEN)
@@ -245,7 +247,7 @@ void *xcp_new(const dev_info_t *dev_info)
     xcp_ctx_t *ctx = (xcp_ctx_t *)calloc(1, sizeof(xcp_ctx_t));
 	if(!ctx)
 	{
-		aciga_log_err("malloc ctx fail\r\n");
+		hal_log_err("malloc ctx fail\r\n");
 		return NULL;
 	}		
     ctx->did = strdup(dev_info->did);
@@ -292,11 +294,15 @@ int xcp_connect(void *p, const char *url, int opt_port, uint32_t timeout_ms)
 	}
 #elif(XCP_CONNECT_MODE == XCP_TLS_CRT_MODE)
 	tls_param.ca_crt = XCP_CA_CRT_PEM;
-	tls_param.ca_crt_len = sizeof(XCP_CA_CRT_PEM);
+	tls_param.ca_crt_len = strlen(XCP_CA_CRT_PEM) + 1;
+
+    tls_param.factory_crt = XCP_FACTORY_CRT_PEM;
+    tls_param.factory_crt_len = strlen(XCP_FACTORY_CRT_PEM) + 1;
+
 	tls_param.dev_crt = XCP_DEV_CRT_PEM;
-	tls_param.dev_crt_len = sizeof(XCP_DEV_CRT_PEM);
+	tls_param.dev_crt_len = strlen(XCP_DEV_CRT_PEM) + 1;
 	tls_param.private_key = XCP_PRIV_KEY_PEM;
-	tls_param.private_key_len = sizeof(XCP_PRIV_KEY_PEM);
+	tls_param.private_key_len = strlen(XCP_PRIV_KEY_PEM) + 1;
 #endif	
 	ws = hal_ws_connect(url, opt_port, &tls_param, timeout_ms);	
 #endif
@@ -357,7 +363,7 @@ int xcp_write(void *p, const unsigned char *buf, int len, uint32_t timeout_ms)
 #endif
 }
 
-int xcp_read(void *ctx, unsigned char *buf, int len, uint32_t timeout_ms)
+int xcp_read(void *p, unsigned char *buf, int len, uint32_t timeout_ms)
 {
 #if(XCP_CONNECT_MODE == XCP_KEY_PAIR_MODE)
     xcp_ctx_t *ctx = (xcp_ctx_t *)p;

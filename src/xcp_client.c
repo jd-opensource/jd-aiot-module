@@ -89,7 +89,7 @@ void *xcp_client_new(const char *did, const char *dev_type)
     xcp_client_ctx_t *ctx = (xcp_client_ctx_t *)calloc(1, sizeof(xcp_client_ctx_t));
 	if(!ctx)
 	{
-		aciga_log_err("malloc ctx fail\r\n");
+		hal_log_err("malloc ctx fail\r\n");
 		return NULL;
 	}	
     pthread_mutex_init(&ctx->mux, NULL);
@@ -250,6 +250,7 @@ static void *xcp_client_thread(void *p)
         }
 
         if (ctx->connected) {
+            memset(ctx->recv_buf, 0, WS_CLIENT_DEFAULT_BUFF_SZ);
             ret = xcp_read(ctx->xcp, ctx->recv_buf, WS_CLIENT_DEFAULT_BUFF_SZ, WS_CLIENT_LOOP_TIMEOUT);
             if (ret < 0) {
                 hal_log_err("ws client read error");

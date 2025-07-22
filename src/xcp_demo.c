@@ -23,7 +23,7 @@ static void _read_prop(void *client, const char *id, xiot_query_read_prop_params
     xiot_prop_result_t *result = calloc(read_prop_params->prop_cnt, sizeof(xiot_prop_result_t));
 	if(!result)
 	{
-		aciga_log_err("malloc result fail\r\n");
+		hal_log_err("malloc result fail\r\n");
 		return ;
 	}		
     for (int i = 0; i < read_prop_params->prop_cnt; i++) {
@@ -42,7 +42,7 @@ static void _write_prop(void *client, const char *id, xiot_query_write_prop_para
     xiot_prop_result_t *result = calloc(write_prop_params->prop_cnt, sizeof(xiot_prop_result_t));
 	if(!result)
 	{
-		aciga_log_err("malloc result fail\r\n");
+		hal_log_err("malloc result fail\r\n");
 		return ;
 	}		
     for (int i = 0; i < write_prop_params->prop_cnt; i++) {
@@ -62,7 +62,7 @@ static void _action_out(void *client, const char *id, xiot_query_action_params_t
     xiot_action_result_t *result = calloc(action_in->action_cnt, sizeof(xiot_action_result_t));
 	if(!result)
 	{
-		aciga_log_err("malloc result fail\r\n");
+		hal_log_err("malloc result fail\r\n");
 		return ;
 	}		
     for (int i = 0; i < action_in->action_cnt; i++) {

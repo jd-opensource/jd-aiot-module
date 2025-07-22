@@ -6,15 +6,19 @@
 
 typedef struct {
     const char *ca_crt;
-    int         ca_crt_len;
+    size_t      ca_crt_len;
+
+    const char *factory_crt;
+    size_t      factory_crt_len;
+
     const char *dev_crt;
-    int         dev_crt_len;
+    size_t      dev_crt_len;
     const char *private_key;
-    int         private_key_len;
+    size_t      private_key_len;
     const char *psk;
-    int         psk_len;
+    size_t      psk_len;
     const char *psk_id;
-    int         psk_id_len;
+    size_t      psk_id_len;
 } tls_param_t;
 
 void *hal_tls_connect(const tls_param_t *tls_param, const char *host, int port, uint32_t timeout_ms);
