@@ -9,7 +9,7 @@ static char *g_botid = NULL;
 static char *g_did = NULL;
 
 #define DEFAULT_BOTID "0ccbf5a68770450e98798e429b8d1f74\0"
-#define DEFAULT_USEID "sp32c3-test\0"
+#define DEFAULT_USEID "esp32c3-test\0"
 #define WEBSERVER_ACCESS_KEY "9bd7f169bb504ceab47abcbd\0"
 #define WEBSERVER_ACCSSS_SECRET "b180714bfac149c699ca8a3bc1d7324a\0"
 #define WEBSERVER_VERSION "V2"

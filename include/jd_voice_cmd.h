@@ -13,7 +13,7 @@ typedef struct {
 } audio_message_t;
 
 #define CLIENT_VOICE_CHAT_UPDATE_FIRST_JSON_STRING(buf, mid, uid, did, homeid, pin, botid) \
-    snprintf(buf, buf?sizeof(buf):0, "{\"mid\":\"%s\",\"contentType\":\"EVENT\",\"uid\":\"%s\",\"content\":{\"eventType\":\"CLIENT_VOICE_CHAT_UPDATE\",\"eventData\":{\"features\":{\"mcp\":{\"serverInfo\":{\"label\":\"jd-iot\",\"properties\":{\"did\":\"%s\",\"homeId\":\"%s\",\"pin\":\"%s\",\"botId\":\"%s\"}}}}}}}", mid, uid?uid:"", did, homeid?homeid:"", pin?pin:"", botid)
+    snprintf(buf, sizeof(buf), "{\"mid\":\"%s\",\"contentType\":\"EVENT\",\"uid\":\"%s\",\"content\":{\"eventType\":\"CLIENT_VOICE_CHAT_UPDATE\",\"eventData\":{\"features\":{\"mcp\":{\"serverInfo\":{\"label\":\"jd-iot\",\"properties\":{\"did\":\"%s\",\"homeId\":\"%s\",\"pin\":\"%s\",\"botId\":\"%s\"}}}}}}}", mid, uid?uid:"", did, homeid?homeid:"", pin?pin:"", botid)
 
 #define AUDIO_SEND_JSON_STRING(buf, mid, uid, index, audio_base64) \
     snprintf(buf, buf?sizeof(buf):0, "{\"mid\":\"%s\",\"contentType\":\"AUDIO\",\"uid\":\"%s\",\"content\":{\"index\":%d,\"audioBase64\":\"%s\"}}", mid, uid?uid:"", index, audio_base64);

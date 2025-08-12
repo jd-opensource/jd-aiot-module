@@ -13,6 +13,8 @@
 
 #include "global_config.h"
 
+#include "jd_voice_cmd.h"
+
 static const char *TAG = "voice_ws";
 
 // WiFi配置
@@ -216,6 +218,16 @@ static void wifi_event_handler(void* handler_args, esp_event_base_t base,
     }
 }
 
+static void ws_send_first_config()
+{
+    char buff[1024] = {0x00};
+    char mid[UUID_STRING_LEN +1];
+    uuid_generate(mid);
+    int ret = CLIENT_VOICE_CHAT_UPDATE_FIRST_JSON_STRING(buff, mid, get_uid(), get_did(), NULL, NULL, get_botid());
+    websocket_client_send_text(buff, ret);
+    return;
+}
+
 // WebSocket事件处理函数
 static void websocket_event_handler(void* handler_args, esp_event_base_t base, 
                                   int32_t id, void* event_data)
@@ -240,6 +252,7 @@ static void websocket_event_handler(void* handler_args, esp_event_base_t base,
 
         case APP_EVENT_WS_CONNECTED:
             ESP_LOGI(TAG, "WebSocket已连接");
+            ws_send_first_config();
             break;
 
         case APP_EVENT_WS_DISCONNECTED:

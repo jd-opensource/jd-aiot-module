@@ -34,7 +34,7 @@ static void audio_consumer_task(void *pv_parameters)
 {
     const size_t process_size = 200;
     uint8_t audio_data[process_size];
-    int16_t *decoded_pcm = malloc(RING_BUF_SIZE * sizeof(int16_t));
+    int16_t *decoded_pcm = malloc(TOTAL_SAMPLES * sizeof(int16_t));
     
     if (decoded_pcm == NULL) {
         ESP_LOGE(GATTC_TAG, "Failed to allocate memory for decoded_pcm");
@@ -53,6 +53,11 @@ static void audio_consumer_task(void *pv_parameters)
         uint8_t *item = (uint8_t *)xRingbufferReceive(ring_buf,
                                                      &read_len,
                                                      pdMS_TO_TICKS(500));
+
+        if (item == NULL || !websocket_client_is_connected()) {
+            continue;
+        }
+        
         if (item != NULL) {
             memcpy(audio_data, item, read_len);
             vRingbufferReturnItem(ring_buf, item);
@@ -70,7 +75,7 @@ static void audio_consumer_task(void *pv_parameters)
                                                     &decoded_samples);
             if (ret == IMA_ADPCM_SUCCESS) {
                 ESP_LOGI(GATTC_TAG, "Decoded %d samples", decoded_samples);
-                for (int i = 0; i < decoded_samples; i += 800) {
+                for (int i = 0; i < decoded_samples; i += 400) {
                     if (audio_message_send(am, (uint8_t *)decoded_pcm + i, 800) < 0) {
                         ESP_LOGE(GATTC_TAG, "Failed to send the voice(index: %d)", i);
                     }

@@ -64,6 +64,7 @@ int audio_message_send(audio_message_t *msg,
         ESP_LOGE(TAG, "Failed to append the audio send json end.\n");
         return -1;
     }
+    msg->buffer_len += ret;
 
     ESP_LOGI(TAG, "Send the voice data(%d): %s", msg->buffer_len, msg->buffer);
 
