@@ -1,0 +1,19 @@
+idf_component_register(
+    SRCS
+        "main.c"
+        "wifi_manager.c"
+        "websocket_client.c"
+        "hmac_signature.c"
+        "ws_params.c"
+        "app_events.c"
+        "jd_voice.c"
+        "gatt_client.c"
+        "global_config.c"
+        "ble_client_globals.c"
+        "ble_gap_handler.c" 
+        "ble_gatt_client.c" 
+    INCLUDE_DIRS 
+        "../include"
+)
+
+# 证书已移至 certificates.h

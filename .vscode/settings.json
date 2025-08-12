@@ -1,0 +1,14 @@
+{
+    "idf.pythonInstallPath": "D:\\Espressif\\tools\\idf-python\\3.11.2\\python.exe",
+    "idf.openOcdConfigs": [
+        "board/esp32c3-builtin.cfg"
+    ],
+    "files.associations": {
+        "audio_processor.h": "c",
+        "global_config.h": "c",
+        "gatt_client.h": "c",
+        "ble_client_common.h": "c"
+    },
+    "idf.portWin": "COM14",
+    "idf.flashType": "UART"
+}
