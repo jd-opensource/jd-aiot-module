@@ -43,7 +43,7 @@
 #define UUID_NOTIFY_CHAR_UUID           0x0002
 #define INVALID_HANDLE                  0                       // 无效句柄定义
 
-#define RING_BUF_SIZE                   2000
+#define RING_BUF_SIZE                   16000
 #define TOTAL_SAMPLES                   500
 
 /**

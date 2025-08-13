@@ -34,19 +34,20 @@ static void audio_consumer_task(void *pv_parameters)
 {
     const size_t process_size = 200;
     uint8_t audio_data[process_size];
-    int16_t *decoded_pcm = malloc(TOTAL_SAMPLES * sizeof(int16_t));
+    int16_t *decoded_pcm = malloc(4000);//5 frame, 800 x 5
     
     if (decoded_pcm == NULL) {
         ESP_LOGE(GATTC_TAG, "Failed to allocate memory for decoded_pcm");
         vTaskDelete(NULL);
         return;
     }
-    audio_message_t * am = audio_message_create(1024);
+    audio_message_t * am = audio_message_create(4000);
     if (!am) {
         ESP_LOGE(GATTC_TAG, "Failed to crate audio message struct.");
         vTaskDelete(NULL);
         return;
     }
+    int frame_index = 0;
 
     while (1) {
         size_t read_len = 0;
@@ -54,10 +55,15 @@ static void audio_consumer_task(void *pv_parameters)
                                                      &read_len,
                                                      pdMS_TO_TICKS(500));
 
-        if (item == NULL || !websocket_client_is_connected()) {
+        if (item == NULL ) {
             continue;
         }
-        
+
+        if (!websocket_client_is_connected()) {
+            vRingbufferReturnItem(ring_buf, item);
+            continue;
+        }
+
         if (item != NULL) {
             memcpy(audio_data, item, read_len);
             vRingbufferReturnItem(ring_buf, item);
@@ -70,15 +76,17 @@ static void audio_consumer_task(void *pv_parameters)
             ima_adpcm_error_t ret = ima_adpcm_decode(&decoder,
                                                     audio_data,
                                                     read_len,
-                                                    decoded_pcm,
-                                                    RING_BUF_SIZE,
+                                                    (uint8_t *)decoded_pcm + frame_index * 800,
+                                                    4000 - (frame_index * 800),
                                                     &decoded_samples);
             if (ret == IMA_ADPCM_SUCCESS) {
-                ESP_LOGI(GATTC_TAG, "Decoded %d samples", decoded_samples);
-                for (int i = 0; i < decoded_samples; i += 400) {
-                    if (audio_message_send(am, (uint8_t *)decoded_pcm + i, 800) < 0) {
-                        ESP_LOGE(GATTC_TAG, "Failed to send the voice(index: %d)", i);
+                frame_index ++;
+                ESP_LOGI(GATTC_TAG, "Decoded %d samples. index: %d", decoded_samples, frame_index);
+                if (frame_index >= 5) {
+                    if (audio_message_send(am, (uint8_t *)decoded_pcm, frame_index * 800) < 0) {
+                        ESP_LOGE(GATTC_TAG, "Failed to send the voice(index: %d)", frame_index);
                     }
+                    frame_index = 0;
                 }
             }
         }

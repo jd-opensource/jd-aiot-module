@@ -90,9 +90,19 @@ void esp_gap_cb(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_param_t *param)
             if (service_data != NULL && service_data_len >= 2) {
                 service_uuid = (service_data[1] << 8) | service_data[0];
                 ESP_LOGI(GATTC_TAG, "Searched Service UUID 0x%04x", service_uuid);
-                if (service_uuid == ESP_GATT_REMOTE_SERVICE_UUID) {
-                    memcpy(&(scan_rst), scan_result, sizeof(esp_ble_gap_cb_param_t));
-                    esp_ble_gap_stop_scanning();
+                if (service_uuid == ESP_GATT_REMOTE_SERVICE_UUID ) {
+                    //connect ot e8 1c 14 ef b2 94
+                    //c2 6f 4f 6d 71 9f
+                    char ___connect_ble_device[6] = {0xc2, 0x6f, 0x4f, 0x6d, 0x71, 0x9f};
+                    if (scan_result->scan_rst.bda[0] == ___connect_ble_device[0] && 
+                        scan_result->scan_rst.bda[1] == ___connect_ble_device[1] && 
+                        scan_result->scan_rst.bda[2] == ___connect_ble_device[2] && 
+                        scan_result->scan_rst.bda[3] == ___connect_ble_device[3] && 
+                        scan_result->scan_rst.bda[4] == ___connect_ble_device[4] && 
+                        scan_result->scan_rst.bda[5] == ___connect_ble_device[5] ) {
+                        memcpy(&(scan_rst), scan_result, sizeof(esp_ble_gap_cb_param_t));
+                        esp_ble_gap_stop_scanning();
+                    }
                 }
             }
             break;

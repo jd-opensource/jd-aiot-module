@@ -167,7 +167,7 @@ char* ws_generate_auth_params(const ws_auth_config *auth)
                        strlen("&accessNonce=") + strlen(nonce) +
                        strlen("&accessVersion=") + strlen(auth->version) +
                        strlen("&accessSign=") + strlen((char *)signature) + 1 + 
-                       strlen("&splitAudioChunkMs=25") + 1;
+                       strlen("&splitAudioChunkMs=125") + 1;
 
     params = (char*)malloc(params_len);
     if (!params) {
@@ -178,7 +178,7 @@ char* ws_generate_auth_params(const ws_auth_config *auth)
     // 构造URL参数字符串
     snprintf(params, params_len,
              "?botId=%s&sessionId=%s&requestId=%s&accessKeyId=%s"
-             "&accessTimestamp=%s&accessNonce=%s&accessVersion=%s&accessSign=%s&splitAudioChunkMs=25",
+             "&accessTimestamp=%s&accessNonce=%s&accessVersion=%s&accessSign=%s&splitAudioChunkMs=125",
              auth->botid, session_id, request_id, auth->accessKeyID,
              timestamp_str, nonce, auth->version, signature);
 

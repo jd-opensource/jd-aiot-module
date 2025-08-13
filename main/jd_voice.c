@@ -51,6 +51,8 @@ int audio_message_send(audio_message_t *msg,
     msg->buffer_len += ret;
     size_t base64_len = 0;
 
+    ESP_LOGI("TEST", "audio base64 start.");
+
     if (mbedtls_base64_encode((unsigned char *)msg->buffer + msg->buffer_len, 
                              msg->buffer_size - msg->buffer_len, 
                              &base64_len, audio_data, data_len) != 0) {
@@ -58,7 +60,8 @@ int audio_message_send(audio_message_t *msg,
         return -1;
     }
     msg->buffer_len += base64_len;
-    
+    ESP_LOGI("TEST", "audio base64 end1.");
+
     ret = AUDIO_SEND_JSON_STRING_END(msg->buffer + msg->buffer_len, msg->buffer_size - msg->buffer_len);
     if (ret < 0) {
         ESP_LOGE(TAG, "Failed to append the audio send json end.\n");
@@ -66,14 +69,15 @@ int audio_message_send(audio_message_t *msg,
     }
     msg->buffer_len += ret;
 
-    ESP_LOGI(TAG, "Send the voice data(%d): %s", msg->buffer_len, msg->buffer);
-
+    //ESP_LOGI(TAG, "Send the voice data(%d): %s", msg->buffer_len, msg->buffer);
+    ESP_LOGI("TEST", "ws client send text %d.", msg->buffer_len);
+    
     esp_err_t err = websocket_client_send_text((void *)msg->buffer, msg->buffer_len);
     if (err <= 0) {
         ESP_LOGE(TAG, "send audio failed: %d", err);
         return -1;
     } else {
-        ESP_LOGI(TAG, "send audio(%d - %d): %s", msg->index - 1, err, msg->buffer);
+        //ESP_LOGI(TAG, "send audio(%d - %d): %s", msg->index - 1, err, msg->buffer);
     }    
        
     ESP_LOGI(TAG,"Audio message sent successfully: mid=%s, index=%d",
