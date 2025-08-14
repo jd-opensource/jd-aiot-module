@@ -138,11 +138,12 @@ esp_err_t websocket_client_send_text(const char *data, int len)
         ESP_LOGE(TAG, "WebSocket未连接");
         return ESP_ERR_INVALID_STATE;
     }
-    
+    //ESP_LOGE(TAG, "Send text len: %d", len);
     esp_err_t ret = esp_websocket_client_send_text(client, data, len, portMAX_DELAY);
     if (ret < 0) {
         ESP_LOGE(TAG, "发送文本数据失败: %d", ret);
     }
+    //ESP_LOGE(TAG, "Send text len: %d end", len);
     return ret;
 }
 
