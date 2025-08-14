@@ -17,6 +17,8 @@ static const char *TAG = "audio_file_handler";
 #define CMD_MAX_LEN 256
 #define MAX_FRAME_SIZE (800)  // 800 per frame
 
+audio_message_t *g_audio_message;
+
 audio_message_t* audio_message_create(int audio_max_len)
 {
     audio_message_t *msg = (audio_message_t*)malloc(sizeof(audio_message_t) + base64_max_size(audio_max_len) + CMD_MAX_LEN);
@@ -89,28 +91,39 @@ int audio_message_reset(audio_message_t *am)
     if (!am) {
         return -1;
     }
-    msg->buffer_len = 0;
-    msg->index = 1;  // 从1开始
+    am->buffer_len = 0;
+    am->index = 1;  // 从1开始
 
     // 生成消息ID
-    uuid_generate(msg->mid);
+    uuid_generate(am->mid);
 
     return 0;
 }
 
 int audio_finish_event_send(audio_message_t *am)
 {
-    msg->buffer_len = 0;
-    int ret = AUDIO_EVENT_SEND_FILINSH(msg->buffer, msg->buffer_size, msg->mid, get_uid());
+    am->buffer_len = 0;
+    int ret = AUDIO_EVENT_SEND_FILINSH(am->buffer, am->buffer_size, am->mid, get_uid());
     if (ret < 0) {
         ESP_LOGE(TAG, "Failed to create audio finish message json.\n");
         return -1;
     }
-    esp_err_t err = websocket_client_send_text((void *)msg->buffer, msg->buffer_len);
+    esp_err_t err = websocket_client_send_text((void *)am->buffer, ret);
     if (err <= 0) {
         ESP_LOGE(TAG, "send audio finish message failed: %d", err);
         return -1;
     }
     audio_message_reset(am);
     return 0;
+}
+
+void audio_message_set(void)
+{
+    g_audio_message = audio_message_create(4000);
+    return;
+}
+
+audio_message_t *audio_message_get(void)
+{
+    return g_audio_message;    
 }

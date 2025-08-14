@@ -41,7 +41,8 @@ static void audio_consumer_task(void *pv_parameters)
         vTaskDelete(NULL);
         return;
     }
-    audio_message_t * am = audio_message_create(4000);
+    
+    audio_message_t *am = audio_message_get();
     if (!am) {
         ESP_LOGE(GATTC_TAG, "Failed to crate audio message struct.");
         vTaskDelete(NULL);
@@ -81,13 +82,13 @@ static void audio_consumer_task(void *pv_parameters)
             ret = ima_adpcm_decode(&decoder,
                                     audio_data,
                                     read_len,
-                                    decoded_pcm,
-                                    RING_BUF_SIZE,
+                                    (uint8_t *)decoded_pcm + frame_index * 800,
+                                    4000 - (frame_index * 800),
                                     &decoded_samples);
             if (ret == IMA_ADPCM_SUCCESS) {
                 frame_index ++;
                 ESP_LOGI(GATTC_TAG, "Decoded %d samples. index: %d", decoded_samples, frame_index);
-                if (frame_index >= 5) {
+                if (frame_index >= 1) {
                     if (audio_message_send(am, (uint8_t *)decoded_pcm, frame_index * 800) < 0) {
                         ESP_LOGE(GATTC_TAG, "Failed to send the voice(index: %d)", frame_index);
                     }

@@ -37,4 +37,9 @@ int audio_message_send(audio_message_t *msg, const uint8_t *audio_data, size_t d
  */
 int read_and_send_audio_file(const char *filename);
 
+int audio_finish_event_send(audio_message_t *am);
+
+void audio_message_set(void);
+audio_message_t *audio_message_get(void);
+
 #endif // AUDIO_FILE_HANDLER_H

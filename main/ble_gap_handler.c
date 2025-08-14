@@ -77,32 +77,31 @@ void esp_gap_cb(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_param_t *param)
         switch (scan_result->scan_rst.search_evt) {
         case ESP_GAP_SEARCH_INQ_RES_EVT:
             // 收到查询结果
-            esp_log_buffer_hex(GATTC_TAG, scan_result->scan_rst.bda, 6);    // 打印设备地址
-            ESP_LOGI(GATTC_TAG, "Searched Adv Data Len %d, Scan Response Len %d", 
-                     scan_result->scan_rst.adv_data_len, scan_result->scan_rst.scan_rsp_len);
+            // esp_log_buffer_hex(GATTC_TAG, scan_result->scan_rst.bda, 6);    // 打印设备地址
+            // ESP_LOGI(GATTC_TAG, "Searched Adv Data Len %d, Scan Response Len %d", 
+            //          scan_result->scan_rst.adv_data_len, scan_result->scan_rst.scan_rsp_len);
 
             service_data = esp_ble_resolve_adv_data_by_type(scan_result->scan_rst.ble_adv,
                                                         scan_result->scan_rst.adv_data_len + scan_result->scan_rst.scan_rsp_len,
                                                         ESP_BLE_AD_TYPE_SERVICE_DATA,
                                                         &service_data_len);
-
-            ESP_LOGI(GATTC_TAG, "Searched Device Name Len %d", service_data_len);
             if (service_data != NULL && service_data_len >= 2) {
                 service_uuid = (service_data[1] << 8) | service_data[0];
-                ESP_LOGI(GATTC_TAG, "Searched Service UUID 0x%04x", service_uuid);
                 if (service_uuid == ESP_GATT_REMOTE_SERVICE_UUID ) {
+                    memcpy(&(scan_rst), scan_result, sizeof(esp_ble_gap_cb_param_t));
+                    esp_ble_gap_stop_scanning();
                     //connect ot e8 1c 14 ef b2 94
                     //c2 6f 4f 6d 71 9f
-                    char ___connect_ble_device[6] = {0xc2, 0x6f, 0x4f, 0x6d, 0x71, 0x9f};
-                    if (scan_result->scan_rst.bda[0] == ___connect_ble_device[0] && 
-                        scan_result->scan_rst.bda[1] == ___connect_ble_device[1] && 
-                        scan_result->scan_rst.bda[2] == ___connect_ble_device[2] && 
-                        scan_result->scan_rst.bda[3] == ___connect_ble_device[3] && 
-                        scan_result->scan_rst.bda[4] == ___connect_ble_device[4] && 
-                        scan_result->scan_rst.bda[5] == ___connect_ble_device[5] ) {
-                        memcpy(&(scan_rst), scan_result, sizeof(esp_ble_gap_cb_param_t));
-                        esp_ble_gap_stop_scanning();
-                    }
+                    // char ___connect_ble_device[6] = {0xc2, 0x6f, 0x4f, 0x6d, 0x71, 0x9f};
+                    // if (scan_result->scan_rst.bda[0] == ___connect_ble_device[0] && 
+                    //     scan_result->scan_rst.bda[1] == ___connect_ble_device[1] && 
+                    //     scan_result->scan_rst.bda[2] == ___connect_ble_device[2] && 
+                    //     scan_result->scan_rst.bda[3] == ___connect_ble_device[3] && 
+                    //     scan_result->scan_rst.bda[4] == ___connect_ble_device[4] && 
+                    //     scan_result->scan_rst.bda[5] == ___connect_ble_device[5] ) {
+                    //     memcpy(&(scan_rst), scan_result, sizeof(esp_ble_gap_cb_param_t));
+                    //     esp_ble_gap_stop_scanning();
+                    // }
                 }
             }
             break;

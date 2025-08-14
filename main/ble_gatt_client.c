@@ -8,6 +8,7 @@
 
 #include "ble_gatt_client.h"
 #include "ble_gap_handler.h"
+#include "jd_voice.h"
 
 uint16_t remote_conn_id = 0;                        // 远程连接ID
 uint16_t remote_mtu_size = GATT_REMOTE_MTU_MAX;     // 远程MTU大小
@@ -106,8 +107,16 @@ void notify_event_handler(esp_ble_gattc_cb_param_t * p_data)
                 ESP_LOGE(GATTC_TAG, "Failed to write to ring buffer Timeout");
             }
         } else if (voice_notify_data.type == VOICE_GATT_END_REPORT) {
-            // voice end event
-
+            audio_message_t *am = audio_message_get();
+            size_t item_size;
+            while (1) {
+                if (xRingbufferReceive(ring_buf, &item_size, 0) == NULL) {
+                    audio_finish_event_send(am);
+                    break;
+                } else {
+                    vTaskDelay(pdMS_TO_TICKS(100));
+                }
+            }
         }
         
     }

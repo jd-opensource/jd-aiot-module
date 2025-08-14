@@ -144,6 +144,8 @@ void app_main(void)
     // 初始化全局配置
     global_config_init();
 
+    audio_message_set();
+
     // 创建默认事件循环
     ESP_ERROR_CHECK(esp_event_loop_create_default());
 
@@ -188,33 +190,9 @@ void app_main(void)
     // 启动BLE GATT任务
     ble_gatt_task();
     
-    // uint8_t test_code[1600] = {0x00};
-    // srand((uint8_t)time(NULL));
-    // for (int i = 0; i < 1600; i++) {
-    //     test_code[i] = (uint8_t)(rand() % 256);
-    // }
-
-    // audio_message_t * test_am = audio_message_create(2048);
-
-    // int count = 400;
     // 主循环
     while (1) {
-        timer_callback();
-        // if (websocket_client_is_connected()) {
-        //     for (int i = count; i > 0; i--) {
-        //         if (i == 1) {
-        //             count = 0;
-        //         }
-        //         int cb_count = i % 10;
-        //         if (cb_count == 0) {
-        //             timer_callback();
-        //         }
-        //         audio_message_send(test_am, test_code, 1600);
-        //         // vTaskDelay(pdMS_TO_TICKS(25));
-        //     }
-            
-        // }
-        
+        timer_callback();   
         vTaskDelay(pdMS_TO_TICKS(1000));
     }
 }
