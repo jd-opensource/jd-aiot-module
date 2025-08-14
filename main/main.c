@@ -13,7 +13,7 @@
 #include "global_config.h"
 #include "jd_voice.h"
 
-
+#include "ws_protocol.h"
 
 static const char *TAG = "voice_ws";
 
@@ -192,7 +192,7 @@ void app_main(void)
     
     // 主循环
     while (1) {
-        timer_callback();   
+        // timer_callback();   
         vTaskDelay(pdMS_TO_TICKS(1000));
     }
 }
@@ -276,10 +276,19 @@ static void websocket_event_handler(void* handler_args, esp_event_base_t base,
         case APP_EVENT_WS_DATA: {
             app_event_ws_data_t *ws_data = (app_event_ws_data_t *)event_data;
             if (ws_data->is_text) {
-                ESP_LOGI(TAG, "收到WebSocket文本数据: %.*s", 
-                        ws_data->data_len, (char *)ws_data->data);
+                ws_protocol_data_t data;
+                ws_parse_result_t result = ws_protocol_parse_json((char *)ws_data->data, &data);
+                if (result != WS_PARSE_OK) {
+                    break;
+                }
+                if (data.type == VOICE_WS_PROTOCOL_ASR) {
+                    ESP_LOGI(TAG, "收到语音识别结果: %s,语言：%s", data.asr.text, data.asr.lang);
+                } else if (data.type == VOICE_WS_PROTOCOL_AGENT) {
+                    ESP_LOGI(TAG, "收到机器人回复: %s", data.agent.content);
+                }
+                
             } else {
-                ESP_LOGI(TAG, "收到WebSocket二进制数据，长度: %d", ws_data->data_len);
+                // ESP_LOGI(TAG, "收到WebSocket二进制数据，长度: %d", ws_data->data_len);
             }
             break;
         }

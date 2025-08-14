@@ -53,8 +53,6 @@ int audio_message_send(audio_message_t *msg,
     msg->buffer_len += ret;
     size_t base64_len = 0;
 
-    ESP_LOGI("TEST", "audio base64 start.");
-
     if (mbedtls_base64_encode((unsigned char *)msg->buffer + msg->buffer_len, 
                              msg->buffer_size - msg->buffer_len, 
                              &base64_len, audio_data, data_len) != 0) {
@@ -62,7 +60,6 @@ int audio_message_send(audio_message_t *msg,
         return -1;
     }
     msg->buffer_len += base64_len;
-    ESP_LOGI("TEST", "audio base64 end1.");
 
     ret = AUDIO_SEND_JSON_STRING_END(msg->buffer + msg->buffer_len, msg->buffer_size - msg->buffer_len);
     if (ret < 0) {

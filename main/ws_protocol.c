@@ -282,7 +282,7 @@ ws_parse_result_t ws_protocol_parse_json(const char *json_str, ws_protocol_data_
     // 解析JSON字符串
     cJSON *json = cJSON_Parse(json_str);
     if (json == NULL) {
-        ESP_LOGE(TAG, "Failed to parse JSON string");
+        // ESP_LOGE(TAG, "Failed to parse JSON string");
         return WS_PARSE_ERROR_INVALID_JSON;
     }
     
@@ -298,31 +298,31 @@ ws_parse_result_t ws_protocol_parse_json(const char *json_str, ws_protocol_data_
     // 解析msg字段
     data->msg = get_json_string(json, "msg");
     if (data->msg == NULL) {
-        ESP_LOGW(TAG, "Missing or invalid 'msg' field");
+        // ESP_LOGW(TAG, "Missing or invalid 'msg' field");
     }
     
     // 解析requestId字段
     data->requestId = get_json_string(json, "requestId");
     if (data->requestId == NULL) {
-        ESP_LOGW(TAG, "Missing or invalid 'requestId' field");
+        // ESP_LOGW(TAG, "Missing or invalid 'requestId' field");
     }
     
     // 解析contentType字段
     data->contentType = get_json_string(json, "contentType");
     if (data->contentType == NULL) {
-        ESP_LOGW(TAG, "Missing or invalid 'contentType' field");
+        // ESP_LOGW(TAG, "Missing or invalid 'contentType' field");
     }
     
     // 解析uid字段
     data->uid = get_json_string(json, "uid");
     if (data->uid == NULL) {
-        ESP_LOGW(TAG, "Missing or invalid 'uid' field");
+        // ESP_LOGW(TAG, "Missing or invalid 'uid' field");
     }
     
     // 解析mid字段
     data->mid = get_json_string(json, "mid");
     if (data->mid == NULL) {
-        ESP_LOGW(TAG, "Missing or invalid 'mid' field");
+        // ESP_LOGW(TAG, "Missing or invalid 'mid' field");
     }
     
     // 解析content对象，根据contentType选择不同的解析方式
@@ -330,22 +330,26 @@ ws_parse_result_t ws_protocol_parse_json(const char *json_str, ws_protocol_data_
     if (content_json != NULL && cJSON_IsObject(content_json)) {
         if (data->contentType != NULL) {
             if (strcmp(data->contentType, "ASR") == 0) {
+                data->type = VOICE_WS_PROTOCOL_ASR;
                 ws_parse_result_t content_result = parse_asr_content(content_json, &data->asr);
                 if (content_result != WS_PARSE_OK) {
                     ESP_LOGW(TAG, "Failed to parse ASR content object");
                 }
             } else if (strcmp(data->contentType, "AGENT") == 0) {
+                data->type = VOICE_WS_PROTOCOL_AGENT;
                 ws_parse_result_t content_result = parse_agent_content(content_json, &data->agent);
                 if (content_result != WS_PARSE_OK) {
                     ESP_LOGW(TAG, "Failed to parse Agent content object");
                 }
             } else if (strcmp(data->contentType, "TTS") == 0) {
+                data->type = VOICE_WS_PROTOCOL_TTS;
                 ws_parse_result_t content_result = parse_tts_content(content_json, &data->tts);
                 if (content_result != WS_PARSE_OK) {
                     ESP_LOGW(TAG, "Failed to parse TTS content object");
                 }
             } else {
-                ESP_LOGW(TAG, "Unknown contentType: %s", data->contentType);
+                data->type = VOICE_WS_PROTOCOL_NOTIFY;
+                // ESP_LOGW(TAG, "Unknown contentType: %s", data->contentType);
             }
         } else {
             ESP_LOGW(TAG, "contentType is NULL, cannot determine content parsing method");

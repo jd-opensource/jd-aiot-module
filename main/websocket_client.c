@@ -36,7 +36,7 @@ static void websocket_event_handler(void *handler_args, esp_event_base_t event_b
             
         case WEBSOCKET_EVENT_DATA:
             if (data->data_len > 0) {
-                ESP_LOGI(TAG, "收到数据: %.*s", data->data_len, (char *)data->data_ptr);
+                // ESP_LOGI(TAG, "收到数据: %.*s", data->data_len, (char *)data->data_ptr);
                 
                 // 创建事件数据结构
                 app_event_ws_data_t event_data = {

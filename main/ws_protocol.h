@@ -6,13 +6,13 @@
 #include <stdbool.h>
 
 // // 协议类型枚举
-// typedef enum {
-//     VOICE_WS_PROTOCOL_ASR = 1,
-//     VOICE_WS_PROTOCOL_EVENT,
-//     VOICE_WS_PROTOCOL_AGENT,
-//     VOICE_WS_PROTOCOL_TTS,
-//     VOICE_WS_PROTOCOL_NOTIFY = 99
-// } voice_ws_protocol_type_t;
+typedef enum {
+    VOICE_WS_PROTOCOL_ASR = 1,
+    VOICE_WS_PROTOCOL_EVENT,
+    VOICE_WS_PROTOCOL_AGENT,
+    VOICE_WS_PROTOCOL_TTS,
+    VOICE_WS_PROTOCOL_NOTIFY = 99
+} voice_ws_protocol_type_t;
 
 // 文本类型枚举
 typedef enum {
@@ -50,6 +50,7 @@ typedef struct {
     char *contentType;    // 内容类型
     char *uid;            // 终端用户ID
     char *mid;            // 消息ID
+    voice_ws_protocol_type_t type;
     union {
         ws_content_asr_t asr;
         ws_content_agent_t agent;
