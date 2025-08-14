@@ -32,7 +32,7 @@ RingbufHandle_t ring_buf;
 /* 音频处理任务 */
 static void audio_consumer_task(void *pv_parameters)
 {
-    const size_t process_size = 200;
+    const size_t process_size = VOICE_GATT_DATA_LEN;
     uint8_t audio_data[process_size];
     int16_t *decoded_pcm = malloc(TOTAL_SAMPLES * sizeof(int16_t));
     
@@ -67,12 +67,17 @@ static void audio_consumer_task(void *pv_parameters)
             }
             
             size_t decoded_samples = 0;
-            ima_adpcm_error_t ret = ima_adpcm_decode(&decoder,
-                                                    audio_data,
-                                                    read_len,
-                                                    decoded_pcm,
-                                                    RING_BUF_SIZE,
-                                                    &decoded_samples);
+            ima_adpcm_error_t ret = ima_adpcm_decoder_reset(&decoder);
+            if (ret != IMA_ADPCM_SUCCESS) {
+                ESP_LOGE(GATTC_TAG, "Decoder init failed: %d", ret);
+                continue;
+            }
+            ret = ima_adpcm_decode(&decoder,
+                                    audio_data,
+                                    read_len,
+                                    decoded_pcm,
+                                    RING_BUF_SIZE,
+                                    &decoded_samples);
             if (ret == IMA_ADPCM_SUCCESS) {
                 ESP_LOGI(GATTC_TAG, "Decoded %d samples", decoded_samples);
                 for (int i = 0; i < decoded_samples; i += 400) {

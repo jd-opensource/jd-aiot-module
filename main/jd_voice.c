@@ -10,7 +10,7 @@
 #include "websocket_client.h"
 
 #include "global_config.h"
-
+#include "jd_voice.h"
 static const char *TAG = "audio_file_handler";
 
 #define base64_max_size(bin_len) (4 * ((bin_len + 2) / 3))
@@ -66,14 +66,14 @@ int audio_message_send(audio_message_t *msg,
     }
     msg->buffer_len += ret;
 
-    ESP_LOGI(TAG, "Send the voice data(%d): %s", msg->buffer_len, msg->buffer);
+    // ESP_LOGI(TAG, "Send the voice data(%d): %s", msg->buffer_len, msg->buffer);
 
     esp_err_t err = websocket_client_send_text((void *)msg->buffer, msg->buffer_len);
     if (err <= 0) {
         ESP_LOGE(TAG, "send audio failed: %d", err);
         return -1;
     } else {
-        ESP_LOGI(TAG, "send audio(%d - %d): %s", msg->index - 1, err, msg->buffer);
+        // ESP_LOGI(TAG, "send audio(%d - %d): %s", msg->index - 1, err, msg->buffer);
     }    
        
     ESP_LOGI(TAG,"Audio message sent successfully: mid=%s, index=%d",

@@ -4,13 +4,13 @@
 #define JD_VOICE_CMD_H
 
 
-typedef struct {
-    char mid[37];          // 消息唯一标识符 (UUID_STRING_LEN+1)
-    char *buffer;          // Base64编码的音频数据
-    int buffer_size;
-    int buffer_len;
-    int index;            // 音频片段序号
-} audio_message_t;
+// typedef struct {
+//     char mid[37];          // 消息唯一标识符 (UUID_STRING_LEN+1)
+//     char *buffer;          // Base64编码的音频数据
+//     int buffer_size;
+//     int buffer_len;
+//     int index;            // 音频片段序号
+// } audio_message_t;
 
 #define CLIENT_VOICE_CHAT_UPDATE_FIRST_JSON_STRING(buf, mid, uid, did, homeid, pin, botid) \
     snprintf(buf, sizeof(buf), "{\"mid\":\"%s\",\"contentType\":\"EVENT\",\"uid\":\"%s\",\"content\":{\"eventType\":\"CLIENT_VOICE_CHAT_UPDATE\",\"eventData\":{\"features\":{\"mcp\":{\"serverInfo\":{\"label\":\"jd-iot\",\"properties\":{\"did\":\"%s\",\"homeId\":\"%s\",\"pin\":\"%s\",\"botId\":\"%s\"}}}}}}}", mid, uid?uid:"", did, homeid?homeid:"", pin?pin:"", botid)

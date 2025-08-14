@@ -43,8 +43,9 @@
 #define UUID_NOTIFY_CHAR_UUID           0x0002
 #define INVALID_HANDLE                  0                       // 无效句柄定义
 
-#define RING_BUF_SIZE                   2000
+#define RING_BUF_SIZE                   16000
 #define TOTAL_SAMPLES                   500
+#define VOICE_GATT_DATA_LEN             200
 
 /**
  * GATT客户端配置文件实例结构体

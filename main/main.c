@@ -10,10 +10,10 @@
 #include "jd_voice_cmd.h"
 
 #include "gatt_client.h"
-
 #include "global_config.h"
+#include "jd_voice.h"
 
-#include "jd_voice_cmd.h"
+
 
 static const char *TAG = "voice_ws";
 
@@ -62,8 +62,8 @@ static void init_ntp(void)
     setenv("TZ", "CST-8", 1);
     tzset();
     esp_sntp_setoperatingmode(SNTP_OPMODE_POLL);
-    esp_sntp_setservername(0, NTP_SERVER1);
-    esp_sntp_setservername(1, NTP_SERVER2);
+    esp_sntp_setservername(1, NTP_SERVER1);
+    esp_sntp_setservername(0, NTP_SERVER2);
     esp_sntp_set_time_sync_notification_cb(ntp_sync_callback);
     esp_sntp_set_sync_mode(SNTP_SYNC_MODE_SMOOTH);
     esp_sntp_init();
@@ -121,6 +121,14 @@ static void ws_connect_start()
     }
 }
 
+void timer_callback() 
+{
+    printf("free heap size: %ld, internal size: %ld, minimum size: %ld\n",
+            esp_get_free_heap_size(),
+            esp_get_free_internal_heap_size(),
+            esp_get_minimum_free_heap_size());
+}
+
 void app_main(void)
 {
     // 初始化NVS
@@ -147,6 +155,7 @@ void app_main(void)
     ESP_ERROR_CHECK(esp_event_handler_register(APP_EVENTS, ESP_EVENT_ANY_ID,
                                              ble_event_handler, NULL));
 
+    esp_wifi_set_ps(WIFI_PS_NONE);
     // 配置并初始化WiFi
     wifi_manager_config_t wifi_config = {
         .ssid = WIFI_SSID,
@@ -178,12 +187,39 @@ void app_main(void)
 
     // 启动BLE GATT任务
     ble_gatt_task();
+    
+    // uint8_t test_code[1600] = {0x00};
+    // srand((uint8_t)time(NULL));
+    // for (int i = 0; i < 1600; i++) {
+    //     test_code[i] = (uint8_t)(rand() % 256);
+    // }
 
+    // audio_message_t * test_am = audio_message_create(2048);
+
+    // int count = 400;
     // 主循环
     while (1) {
+        timer_callback();
+        // if (websocket_client_is_connected()) {
+        //     for (int i = count; i > 0; i--) {
+        //         if (i == 1) {
+        //             count = 0;
+        //         }
+        //         int cb_count = i % 10;
+        //         if (cb_count == 0) {
+        //             timer_callback();
+        //         }
+        //         audio_message_send(test_am, test_code, 1600);
+        //         // vTaskDelay(pdMS_TO_TICKS(25));
+        //     }
+            
+        // }
+        
         vTaskDelay(pdMS_TO_TICKS(1000));
     }
 }
+
+
 
 // WiFi事件处理函数
 static void wifi_event_handler(void* handler_args, esp_event_base_t base, 

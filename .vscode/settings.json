@@ -1,14 +1,34 @@
 {
-    "idf.pythonInstallPath": "D:\\Espressif\\tools\\idf-python\\3.11.2\\python.exe",
-    "idf.openOcdConfigs": [
-        "board/esp32c3-builtin.cfg"
-    ],
-    "files.associations": {
-        "audio_processor.h": "c",
-        "global_config.h": "c",
-        "gatt_client.h": "c",
-        "ble_client_common.h": "c"
-    },
-    "idf.portWin": "COM14",
-    "idf.flashType": "UART"
+  "idf.pythonInstallPath": "D:\\Espressif\\tools\\idf-python\\3.11.2\\python.exe",
+  "idf.openOcdConfigs": [
+    "board/esp32c3-builtin.cfg"
+  ],
+  "files.associations": {
+    "audio_processor.h": "c",
+    "global_config.h": "c",
+    "gatt_client.h": "c",
+    "ble_client_common.h": "c",
+    "jd_voice.h": "c",
+    "websocket_client.h": "c",
+    "hal_websocket.h": "c",
+    "hal_tls.h": "c",
+    "stdint.h": "c",
+    "ws_params.h": "c",
+    "jd_voice_cmd.h": "c",
+    "app_events.h": "c",
+    "cjson.h": "c",
+    "ble_gap_handler.h": "c",
+    "ble_gatt_client.h": "c"
+  },
+  "idf.portWin": "COM14",
+  "idf.flashType": "UART",
+  "idf.customExtraVars": {
+    "IDF_TARGET": "esp32c3"
+  },
+  "clangd.path": "D:\\Espressif\\tools\\esp-clang\\16.0.1-fe4f10a809\\esp-clang\\bin\\clangd.exe",
+  "clangd.arguments": [
+    "--background-index",
+    "--query-driver=D:\\Espressif\\tools\\riscv32-esp-elf\\esp-13.2.0_20230928\\riscv32-esp-elf\\bin\\riscv32-esp-elf-gcc.exe",
+    "--compile-commands-dir=d:\\test\\voice_websocket\\build"
+  ]
 }

@@ -11,6 +11,19 @@
 
 #include "ble_client_common.h"
 
+typedef enum {
+    VOICE_GATT_BIND_REQUEST = 1,
+    VOICE_GATT_BING_RESPONSE,
+    VOICE_GATT_DATA_REPORT,
+    VOICE_GATT_END_REPORT
+} voice_notify_type_t;
+
+typedef struct {
+    uint16_t len;
+    voice_notify_type_t type;
+    uint8_t *data;
+} voice_notify_prop_t;
+
 /* GATT客户端事件处理函数声明 */
 void esp_gattc_cb(esp_gattc_cb_event_t event, esp_gatt_if_t gattc_if, esp_ble_gattc_cb_param_t *param);
 void gattc_profile_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t gattc_if, esp_ble_gattc_cb_param_t *param);

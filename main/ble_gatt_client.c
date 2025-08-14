@@ -85,27 +85,31 @@ void notify_event_handler(esp_ble_gattc_cb_param_t * p_data)
 {
     uint16_t handle = p_data->notify.handle;
     uint16_t char_uuid = get_char_uuid_by_handle(handle);
-    uint8_t adpcm_data[200] = {0};
 
     // 判断是通知还是指示
     if(p_data->notify.is_notify == true){
-        // ESP_LOGI(GATTC_TAG,"+NOTIFY:handle = 0x%04x, length = %d ", p_data->notify.handle, p_data->notify.value_len);
+        ESP_LOGI(GATTC_TAG,"+NOTIFY:handle = 0x%04x, length = %d ", p_data->notify.handle, p_data->notify.value_len);
     }else{
         ESP_LOGI(GATTC_TAG,"+INDICATE:handle = 0x%04x, length = %d ", p_data->notify.handle, p_data->notify.value_len);
         return;
     }
 
-    // 检查数据库是否已初始化
-    if(db == NULL) {
-        ESP_LOGE(GATTC_TAG, " %s db is NULL", __func__);
-        return;
-    }
-
     if (char_uuid == UUID_NOTIFY_CHAR_UUID) {
-        BaseType_t result = xRingbufferSend(ring_buf, p_data->notify.value, p_data->notify.value_len, pdMS_TO_TICKS(1000));
-        if (result != pdTRUE) {
-            ESP_LOGE(GATTC_TAG, "Failed to write to ring buffer Timeout");
+        voice_notify_prop_t voice_notify_data;
+        voice_notify_data.len = p_data->notify.value[0] << 8 | p_data->notify.value[1];
+        voice_notify_data.type = p_data->notify.value[2];
+        if (voice_notify_data.type == VOICE_GATT_DATA_REPORT) {
+            uint8_t adpcm_data[VOICE_GATT_DATA_LEN] = {0};
+            memcpy(adpcm_data, p_data->notify.value+3, VOICE_GATT_DATA_LEN);
+            BaseType_t result = xRingbufferSend(ring_buf, adpcm_data, VOICE_GATT_DATA_LEN, pdMS_TO_TICKS(1000));
+            if (result != pdTRUE) {
+                ESP_LOGE(GATTC_TAG, "Failed to write to ring buffer Timeout");
+            }
+        } else if (voice_notify_data.type == VOICE_GATT_END_REPORT) {
+            // voice end event
+
         }
+        
     }
 }
 
