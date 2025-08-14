@@ -47,6 +47,9 @@
 #define TOTAL_SAMPLES                   500
 #define VOICE_GATT_DATA_LEN             200
 
+#define VOICE_GATT_END_DATA             "audio finish"
+#define VOICE_GATT_END_DATA_LEN         12
+
 /**
  * GATT客户端配置文件实例结构体
  * 用于管理单个GATT配置文件的所有相关信息

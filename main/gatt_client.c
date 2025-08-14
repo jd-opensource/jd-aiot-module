@@ -69,6 +69,12 @@ static void audio_consumer_task(void *pv_parameters)
             memcpy(audio_data, item, read_len);
             vRingbufferReturnItem(ring_buf, item);
 
+            if ((read_len == VOICE_GATT_END_DATA_LEN) && (strncmp((char *)audio_data, VOICE_GATT_END_DATA, VOICE_GATT_END_DATA_LEN) == 0)) {
+                ESP_LOGI(GATTC_TAG, "audio_finish_event_send");
+                audio_finish_event_send(am);
+                continue;
+            }
+
             if (!websocket_client_is_connected()) {
                 continue;
             }

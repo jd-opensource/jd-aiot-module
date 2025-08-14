@@ -192,7 +192,7 @@ void app_main(void)
     
     // 主循环
     while (1) {
-        // timer_callback();   
+        timer_callback();   
         vTaskDelay(pdMS_TO_TICKS(1000));
     }
 }
