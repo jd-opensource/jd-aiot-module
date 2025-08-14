@@ -84,3 +84,34 @@ int audio_message_send(audio_message_t *msg,
               msg->mid, msg->index - 1);
     return 0;
 }
+
+int audio_message_reset(audio_message_t *am)
+{
+    if (!am) {
+        return -1;
+    }
+    msg->buffer_len = 0;
+    msg->index = 1;  // 从1开始
+
+    // 生成消息ID
+    uuid_generate(msg->mid);
+
+    return 0;
+}
+
+int audio_finish_event_send(audio_message_t *am)
+{
+    msg->buffer_len = 0;
+    int ret = AUDIO_EVENT_SEND_FILINSH(msg->buffer, msg->buffer_size, msg->mid, get_uid());
+    if (ret < 0) {
+        ESP_LOGE(TAG, "Failed to create audio finish message json.\n");
+        return -1;
+    }
+    esp_err_t err = websocket_client_send_text((void *)msg->buffer, msg->buffer_len);
+    if (err <= 0) {
+        ESP_LOGE(TAG, "send audio finish message failed: %d", err);
+        return -1;
+    }
+    audio_message_reset(am);
+    return 0;
+}

@@ -24,5 +24,10 @@ typedef struct {
 #define AUDIO_SEND_JSON_STRING_END(buf, len) \
     snprintf(buf, len, "%s", "\"}}");
 
+#define AUDIO_SEND_INTERRUPT(buf, len, mid, uid) \
+    snprintf(buf, len, "{\"mid\": \"%s\",\"contentType\": \"EVENT\",\"uid\":\"%s\",\"content\":{\"eventType\":\"CLIENT_INTERRUPT\"}}", mid, uid);
+
+#define AUDIO_EVENT_SEND_FILINSH(buf, len, mid, uid) \
+    snprintf(buf, len, "{\"mid\": \"%s\",\"contentType\":\"EVENT\",\"uid\": \"%s\",\"content\":{\"eventType\":\"CLIENT_AUDIO_FINISH\"}}", mid, uid?uid:"");
 
 #endif
