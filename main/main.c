@@ -290,6 +290,7 @@ static void websocket_event_handler(void* handler_args, esp_event_base_t base,
                         esp_restart();
                     }
                 }
+                ws_protocol_free_data(&data);
                 
             } else {
                 // ESP_LOGI(TAG, "收到WebSocket二进制数据，长度: %d", ws_data->data_len);

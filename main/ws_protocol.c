@@ -140,6 +140,11 @@ void ws_protocol_free_data(ws_protocol_data_t *data) {
                 free(data->tts.audioAue);
                 data->tts.audioAue = NULL;
             }
+        } else if (strcmp(data->contentType, "EVENT") == 0) {
+            if (data->event.eventType) {
+                free(data->event.eventType);
+                data->event.eventType = NULL;
+            }
         }
     }
     
