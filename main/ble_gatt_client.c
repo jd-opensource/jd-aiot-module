@@ -89,9 +89,9 @@ void notify_event_handler(esp_ble_gattc_cb_param_t * p_data)
 
     // 判断是通知还是指示
     if(p_data->notify.is_notify == true){
-        ESP_LOGI(GATTC_TAG,"+NOTIFY:handle = 0x%04x, length = %d ", p_data->notify.handle, p_data->notify.value_len);
+        // ESP_LOGI(GATTC_TAG,"+NOTIFY:handle = 0x%04x, length = %d ", p_data->notify.handle, p_data->notify.value_len);
     }else{
-        ESP_LOGI(GATTC_TAG,"+INDICATE:handle = 0x%04x, length = %d ", p_data->notify.handle, p_data->notify.value_len);
+        // ESP_LOGI(GATTC_TAG,"+INDICATE:handle = 0x%04x, length = %d ", p_data->notify.handle, p_data->notify.value_len);
         return;
     }
 

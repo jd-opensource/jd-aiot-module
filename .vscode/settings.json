@@ -19,7 +19,8 @@
     "cjson.h": "c",
     "ble_gap_handler.h": "c",
     "ble_gatt_client.h": "c",
-    "ws_protocol.h": "c"
+    "ws_protocol.h": "c",
+    "complex": "c"
   },
   "idf.portWin": "COM14",
   "idf.flashType": "UART",

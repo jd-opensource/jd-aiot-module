@@ -285,6 +285,10 @@ static void websocket_event_handler(void* handler_args, esp_event_base_t base,
                     ESP_LOGI(TAG, "收到语音识别结果: %s,语言：%s", data.asr.text, data.asr.lang);
                 } else if (data.type == VOICE_WS_PROTOCOL_AGENT) {
                     ESP_LOGI(TAG, "收到机器人回复: %s", data.agent.content);
+                } else if (data.type == VOICE_WS_PROTOCOL_EVENT) {
+                    if (strcmp(data.event.eventType, "REPEAT_CLIENT_SESSION") == 0) {
+                        esp_restart();
+                    }
                 }
                 
             } else {

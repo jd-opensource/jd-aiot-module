@@ -204,6 +204,21 @@ static ws_parse_result_t parse_asr_content(cJSON* content_json, ws_content_asr_t
     return WS_PARSE_OK;
 }
 
+static ws_parse_result_t parse_event_content(cJSON* content_json, ws_content_event_t* event_content)
+{
+    if (content_json == NULL || event_content == NULL) {
+        return WS_PARSE_ERROR_NULL_INPUT;
+    } 
+
+    event_content->eventType = get_json_string(content_json, "eventType");
+    if (event_content->eventType == NULL) {
+        ESP_LOGW(TAG, "Missing or invalid 'eventType' field in EVENT content");
+    }
+
+    return WS_PARSE_OK;
+
+}
+
 // 解析Agent content对象
 static ws_parse_result_t parse_agent_content(cJSON* content_json, ws_content_agent_t* agent_content) {
     if (content_json == NULL || agent_content == NULL) {
@@ -335,6 +350,12 @@ ws_parse_result_t ws_protocol_parse_json(const char *json_str, ws_protocol_data_
                 if (content_result != WS_PARSE_OK) {
                     ESP_LOGW(TAG, "Failed to parse ASR content object");
                 }
+            } else if (strcmp(data->contentType, "EVENT") == 0) {
+                data->type = VOICE_WS_PROTOCOL_EVENT;
+                ws_parse_result_t content_result = parse_event_content(content_json, &data->event);
+                if (content_result != WS_PARSE_OK) {
+                    ESP_LOGW(TAG, "Failed to parse EVENT content object");
+                }
             } else if (strcmp(data->contentType, "AGENT") == 0) {
                 data->type = VOICE_WS_PROTOCOL_AGENT;
                 ws_parse_result_t content_result = parse_agent_content(content_json, &data->agent);
@@ -364,10 +385,10 @@ ws_parse_result_t ws_protocol_parse_json(const char *json_str, ws_protocol_data_
         data->t = 0;
     }
     
-    ESP_LOGI(TAG, "Successfully parsed JSON: code=%d, contentType=%s, requestId=%s", 
-             data->code, 
-             data->contentType ? data->contentType : "NULL",
-             data->requestId ? data->requestId : "NULL");
+    // ESP_LOGI(TAG, "Successfully parsed JSON: code=%d, contentType=%s, requestId=%s", 
+    //          data->code, 
+    //          data->contentType ? data->contentType : "NULL",
+    //          data->requestId ? data->requestId : "NULL");
 
 cleanup:
     cJSON_Delete(json);

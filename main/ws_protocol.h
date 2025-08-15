@@ -42,6 +42,11 @@ typedef struct {
     bool finish;
 } ws_content_tts_t;
 
+typedef struct {
+    char *eventType;
+} ws_content_event_t;
+
+
 // 主要的JSON数据结构
 typedef struct {
     int code;             // 状态码
@@ -55,6 +60,7 @@ typedef struct {
         ws_content_asr_t asr;
         ws_content_agent_t agent;
         ws_content_tts_t tts;
+        ws_content_event_t event;
     };
     int64_t t;            // 时间戳
 } ws_protocol_data_t;
