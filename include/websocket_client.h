@@ -64,6 +64,8 @@ void websocket_client_cleanup(void);
  */
 bool websocket_client_is_connected(void);
 
+void websocket_client_reconnect(void);
+
 #ifdef __cplusplus
 }
 #endif
