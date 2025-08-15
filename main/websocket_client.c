@@ -36,7 +36,7 @@ static void websocket_event_handler(void *handler_args, esp_event_base_t event_b
             
         case WEBSOCKET_EVENT_DATA:
             if (data->data_len > 0) {
-                // ESP_LOGI(TAG, "收到数据: %.*s", data->data_len, (char *)data->data_ptr);
+                ESP_LOGI(TAG, "收到websocket数据长度: %d", data->data_len);
                 
                 // 创建事件数据结构
                 app_event_ws_data_t event_data = {
@@ -181,4 +181,10 @@ void websocket_client_cleanup(void)
 bool websocket_client_is_connected(void)
 {
     return s_is_connected && s_is_initialized;
+}
+
+void websocket_client_reconnect(void)
+{
+    esp_websocket_client_stop(client);
+    esp_websocket_client_start(client);
 }
