@@ -25,9 +25,10 @@
 #include "ble_gatt_client.h"
 
 #include "websocket_client.h"
+#include "ring_buf.h"
 
 ima_adpcm_decoder_state_t decoder;
-RingbufHandle_t ring_buf;
+ring_buffer_handle_t ringbuffer;
 
 /* 音频处理任务 */
 static void audio_consumer_task(void *pv_parameters)
@@ -45,64 +46,50 @@ static void audio_consumer_task(void *pv_parameters)
     audio_message_t *am = audio_message_get();
     if (!am) {
         ESP_LOGE(GATTC_TAG, "Failed to crate audio message struct.");
-        vTaskDelete(NULL);
-        return;
+        goto exit;
     }
     int frame_index = 0;
 
     while (1) {
-        size_t read_len = 0;
-        uint8_t *item = (uint8_t *)xRingbufferReceive(ring_buf,
-                                                     &read_len,
-                                                     pdMS_TO_TICKS(500));
-
-        if (item == NULL ) {
+        int read_len = ring_buffer_read(ringbuffer, audio_data);
+        if (read_len <= 0) {
+            vTaskDelay(pdMS_TO_TICKS(50));
             continue;
         }
 
         if (!websocket_client_is_connected()) {
-            vRingbufferReturnItem(ring_buf, item);
             continue;
         }
 
-        if (item != NULL) {
-            memcpy(audio_data, item, read_len);
-            vRingbufferReturnItem(ring_buf, item);
-
-            if ((read_len == VOICE_GATT_END_DATA_LEN) && (strncmp((char *)audio_data, VOICE_GATT_END_DATA, VOICE_GATT_END_DATA_LEN) == 0)) {
-                ESP_LOGI(GATTC_TAG, "audio_finish_event_send");
-                audio_finish_event_send(am);
-                continue;
-            }
-
-            if (!websocket_client_is_connected()) {
-                continue;
-            }
-            
-            size_t decoded_samples = 0;
-            ima_adpcm_error_t ret = ima_adpcm_decoder_reset(&decoder);
-            if (ret != IMA_ADPCM_SUCCESS) {
-                ESP_LOGE(GATTC_TAG, "Decoder init failed: %d", ret);
-                continue;
-            }
-            ret = ima_adpcm_decode(&decoder,
-                                    audio_data,
-                                    read_len,
-                                    (uint8_t *)decoded_pcm + frame_index * 800,
-                                    4000 - (frame_index * 800),
-                                    &decoded_samples);
-            if (ret == IMA_ADPCM_SUCCESS) {
-                frame_index ++;
-                // ESP_LOGI(GATTC_TAG, "Decoded %d samples. index: %d", decoded_samples, frame_index);
-                if (frame_index >= 1) {
-                    if (audio_message_send(am, (uint8_t *)decoded_pcm, frame_index * 800) < 0) {
-                        ESP_LOGE(GATTC_TAG, "Failed to send the voice(index: %d)", frame_index);
-                    }
-                    frame_index = 0;
+        if ((read_len == VOICE_GATT_END_DATA_LEN) && (strncmp((char *)audio_data, VOICE_GATT_END_DATA, VOICE_GATT_END_DATA_LEN) == 0)) {
+            ESP_LOGI(GATTC_TAG, "audio_finish_event_send");
+            audio_finish_event_send(am);
+            continue;
+        }
+        
+        size_t decoded_samples = 0;
+        ima_adpcm_error_t ret = ima_adpcm_decoder_reset(&decoder);
+        if (ret != IMA_ADPCM_SUCCESS) {
+            ESP_LOGE(GATTC_TAG, "Decoder init failed: %d", ret);
+            continue;
+        }
+        ret = ima_adpcm_decode(&decoder,
+                                audio_data,
+                                read_len,
+                                (uint8_t *)decoded_pcm + frame_index * 800,
+                                4000 - (frame_index * 800),
+                                &decoded_samples);
+        if (ret == IMA_ADPCM_SUCCESS) {
+            frame_index ++;
+            if (frame_index >= 1) {
+                if (audio_message_send(am, (uint8_t *)decoded_pcm, frame_index * 800) < 0) {
+                    ESP_LOGE(GATTC_TAG, "Failed to send the voice(index: %d)", frame_index);
                 }
+                frame_index = 0;
             }
         }
     }
+exit:
     if (decoded_pcm) {
         free(decoded_pcm);
         decoded_pcm = NULL;
@@ -111,6 +98,7 @@ static void audio_consumer_task(void *pv_parameters)
         free(am);
         am = NULL;
     }
+    vTaskDelete(NULL);
 }
 
 /* BLE初始化函数 */
@@ -142,21 +130,6 @@ int ble_gatt_init(void)
         ESP_LOGE(GATTC_TAG, "Enable bluedroid failed: %s", esp_err_to_name(ret));
         return -4;
     }
-
-    // 注册事件处理函数
-    // esp_event_handler_register(APP_EVENTS, APP_EVENT_BLE_SCAN_START,
-    //                          ble_gap_event_handler, NULL);
-    // esp_event_handler_register(APP_EVENTS, APP_EVENT_BLE_SCAN_RESULT,
-    //                          ble_gap_event_handler, NULL);
-    // esp_event_handler_register(APP_EVENTS, APP_EVENT_BLE_CONNECTED,
-    //                          ble_gattc_event_handler, NULL);
-    // esp_event_handler_register(APP_EVENTS, APP_EVENT_BLE_DISCONNECTED,
-    //                          ble_gattc_event_handler, NULL);
-    // esp_event_handler_register(APP_EVENTS, APP_EVENT_BLE_DATA,
-    //                          ble_gattc_event_handler, NULL);
-
-
-
     return ESP_OK;
 }
 
@@ -171,8 +144,8 @@ void ble_gatt_task(void)
     }
 
     // 创建环形缓冲区
-    ring_buf = xRingbufferCreate(RING_BUF_SIZE, RINGBUF_TYPE_NOSPLIT);
-    if (ring_buf == NULL) {
+    ringbuffer = ring_buffer_init(40);
+    if (ringbuffer == NULL) {
         ESP_LOGE(GATTC_TAG, "Failed to create ring buffer");
         return;
     }
@@ -181,7 +154,4 @@ void ble_gatt_task(void)
 
     // 创建音频处理任务
     xTaskCreate(audio_consumer_task, "audio_consumer", 4096, NULL, 5, NULL);
-
-    // 开始BLE扫描
-    // esp_event_post(APP_EVENTS, APP_EVENT_BLE_SCAN_START, NULL, 0, portMAX_DELAY);
 }

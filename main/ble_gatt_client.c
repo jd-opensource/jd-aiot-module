@@ -9,6 +9,7 @@
 #include "ble_gatt_client.h"
 #include "ble_gap_handler.h"
 #include "jd_voice.h"
+#include "ring_buf.h"
 
 uint16_t remote_conn_id = 0;                        // 远程连接ID
 uint16_t remote_mtu_size = GATT_REMOTE_MTU_MAX;     // 远程MTU大小
@@ -20,7 +21,7 @@ char *notify_value_p = NULL;                        // 通知值缓冲区指针
 int notify_value_offset = 0;                        // 通知值偏移量
 int notify_value_count = 0;                         // 通知值计数
 
-extern RingbufHandle_t ring_buf;
+extern ring_buffer_handle_t ringbuffer;
 
 /**
  * 服务UUID定义
@@ -102,15 +103,15 @@ void notify_event_handler(esp_ble_gattc_cb_param_t * p_data)
         if (voice_notify_data.type == VOICE_GATT_DATA_REPORT) {
             uint8_t adpcm_data[VOICE_GATT_DATA_LEN] = {0};
             memcpy(adpcm_data, p_data->notify.value+3, VOICE_GATT_DATA_LEN);
-            BaseType_t result = xRingbufferSend(ring_buf, adpcm_data, VOICE_GATT_DATA_LEN, pdMS_TO_TICKS(25));
-            if (result != pdTRUE) {
+            bool ret = ring_buffer_write(ringbuffer, adpcm_data, VOICE_GATT_DATA_LEN);
+            if (ret == false) {
                 ESP_LOGE(GATTC_TAG, "Failed to write to ring buffer Timeout");
             }
         } else if (voice_notify_data.type == VOICE_GATT_END_REPORT) {
             uint8_t *end_data = (uint8_t*)VOICE_GATT_END_DATA;
-            BaseType_t result = xRingbufferSend(ring_buf, end_data, VOICE_GATT_END_DATA_LEN, pdMS_TO_TICKS(1000));
-            if (result != pdTRUE) {
-                ESP_LOGE(GATTC_TAG, "Failed to write to ring buffer Timeout");
+            bool ret = ring_buffer_write(ringbuffer, end_data, VOICE_GATT_END_DATA_LEN);
+            if (ret == false) {
+                ESP_LOGE(GATTC_TAG, "Failed to write to ring buffer");
             }
         }
         

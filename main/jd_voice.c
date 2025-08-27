@@ -117,10 +117,16 @@ int audio_finish_event_send(audio_message_t *am)
 void audio_message_set(void)
 {
     g_audio_message = audio_message_create(4000);
+    if (!g_audio_message) {
+        ESP_LOGE(TAG, "Failed to create audio message");
+    }
     return;
 }
 
 audio_message_t *audio_message_get(void)
 {
+    if (g_audio_message == NULL) {
+        audio_message_set();
+    }
     return g_audio_message;    
 }

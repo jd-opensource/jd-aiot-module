@@ -14,6 +14,7 @@
 #include "jd_voice.h"
 
 #include "ws_protocol.h"
+// #include "ring_buf.h"
 
 static const char *TAG = "voice_ws";
 
@@ -35,8 +36,6 @@ static void wifi_event_handler(void* handler_args, esp_event_base_t base,
                              int32_t id, void* event_data);
 static void websocket_event_handler(void* handler_args, esp_event_base_t base, 
                                   int32_t id, void* event_data);
-static void ble_event_handler(void* handler_args, esp_event_base_t base,
-                            int32_t id, void* event_data);
 
 // NTP时间同步回调函数
 static void ntp_sync_callback(struct timeval *tv)
@@ -50,6 +49,8 @@ static void ntp_sync_callback(struct timeval *tv)
     strftime(strftime_buf, sizeof(strftime_buf), "%c", &timeinfo);
     ESP_LOGI(TAG, "NTP时间同步成功: %s", strftime_buf);
 
+    
+    ESP_LOGI("WEBSOCKET", "Connect to the websocket server");
     esp_event_post(APP_EVENTS, APP_EVENT_NTP_SYNC_SUCCESS, NULL, 0, portMAX_DELAY);
 }
 
@@ -154,8 +155,6 @@ void app_main(void)
                                              wifi_event_handler, NULL));
     ESP_ERROR_CHECK(esp_event_handler_register(APP_EVENTS, ESP_EVENT_ANY_ID, 
                                              websocket_event_handler, NULL));
-    ESP_ERROR_CHECK(esp_event_handler_register(APP_EVENTS, ESP_EVENT_ANY_ID,
-                                             ble_event_handler, NULL));
 
     esp_wifi_set_ps(WIFI_PS_NONE);
     // 配置并初始化WiFi
@@ -219,7 +218,11 @@ static void wifi_event_handler(void* handler_args, esp_event_base_t base,
         case APP_EVENT_WIFI_GOT_IP: {
             esp_ip4_addr_t *ip = (esp_ip4_addr_t *)event_data;
             ESP_LOGI(TAG, "获取IP地址: " IPSTR, IP2STR(ip));
-            init_ntp();
+            time_t now;
+            time(&now);
+            if (now <= 1755000000) {
+                init_ntp();
+            }
             break;
         }
 
@@ -287,7 +290,8 @@ static void websocket_event_handler(void* handler_args, esp_event_base_t base,
                     ESP_LOGI(TAG, "收到机器人回复: %s", data.agent.content);
                 } else if (data.type == VOICE_WS_PROTOCOL_EVENT) {
                     if (strcmp(data.event.eventType, "REPEAT_CLIENT_SESSION") == 0) {
-                        esp_restart();
+                        ESP_LOGI(TAG, "REPEAT_CLIENT_SESSION EVENT  esp_restart");
+                        // esp_restart();
                     }
                 }
                 ws_protocol_free_data(&data);
@@ -301,65 +305,6 @@ static void websocket_event_handler(void* handler_args, esp_event_base_t base,
         case APP_EVENT_WS_ERROR:
             ESP_LOGE(TAG, "WebSocket错误");
             break;
-
-        default:
-            break;
-    }
-}
-
-// BLE事件处理函数
-static void ble_event_handler(void* handler_args, esp_event_base_t base,
-                            int32_t id, void* event_data)
-{
-    if (base != APP_EVENTS) {
-        return;
-    }
-
-    switch (id) {
-        case APP_EVENT_BLE_READY:
-            ESP_LOGI(TAG, "BLE准备就绪");
-            break;
-
-        case APP_EVENT_BLE_SCAN_START:
-            ESP_LOGI(TAG, "开始BLE扫描...");
-            break;
-
-        case APP_EVENT_BLE_SCAN_RESULT: {
-            app_event_ble_scan_result_t *scan_result = (app_event_ble_scan_result_t *)event_data;
-            ESP_LOGI(TAG, "发现BLE设备: " ESP_BD_ADDR_STR ", RSSI: %d",
-                    ESP_BD_ADDR_HEX(scan_result->bda), scan_result->rssi);
-            break;
-        }
-
-        case APP_EVENT_BLE_SCAN_COMPLETE:
-            ESP_LOGI(TAG, "BLE扫描完成");
-            break;
-
-        case APP_EVENT_BLE_CONNECTED:
-            ESP_LOGI(TAG, "BLE已连接");
-            break;
-
-        case APP_EVENT_BLE_DISCONNECTED:
-            ESP_LOGW(TAG, "BLE连接断开");
-            break;
-
-        case APP_EVENT_BLE_MTU_UPDATED: {
-            app_event_ble_mtu_t *mtu_event = (app_event_ble_mtu_t *)event_data;
-            ESP_LOGI(TAG, "BLE MTU已更新: %d", mtu_event->mtu);
-            break;
-        }
-
-        case APP_EVENT_BLE_DATA: {
-            app_event_ble_data_t *ble_data = (app_event_ble_data_t *)event_data;
-            ESP_LOGI(TAG, "收到BLE数据，长度: %d", ble_data->data_len);
-            break;
-        }
-
-        case APP_EVENT_BLE_ERROR: {
-            app_event_ble_error_t *error = (app_event_ble_error_t *)event_data;
-            ESP_LOGE(TAG, "BLE错误: %s", error->description);
-            break;
-        }
 
         default:
             break;

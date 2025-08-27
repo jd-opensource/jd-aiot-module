@@ -66,6 +66,10 @@ bool websocket_client_is_connected(void);
 
 void websocket_client_reconnect(void);
 
+void websocket_client_stop(void);
+
+void websocket_client_start(void);
+
 #ifdef __cplusplus
 }
 #endif

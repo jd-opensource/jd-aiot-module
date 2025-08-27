@@ -20,9 +20,22 @@
     "ble_gap_handler.h": "c",
     "ble_gatt_client.h": "c",
     "ws_protocol.h": "c",
-    "complex": "c"
+    "complex": "c",
+    "ringbuf.h": "c",
+    "ring_buf.h": "c",
+    "esp_gap_ble_api.h": "c",
+    "semphr.h": "c",
+    "esp_gattc_api.h": "c",
+    "esp_event.h": "c",
+    "esp_tls.h": "c",
+    "certificates.h": "c",
+    "esp_websocket_client.h": "c",
+    "esp_tls_crypto.h": "c",
+    "esp_transport_ssl.h": "c",
+    "esp_transport.h": "c",
+    "esp_tls_errors.h": "c"
   },
-  "idf.portWin": "COM14",
+  "idf.portWin": "COM11",
   "idf.flashType": "UART",
   "idf.customExtraVars": {
     "IDF_TARGET": "esp32c3"

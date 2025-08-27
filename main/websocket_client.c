@@ -103,7 +103,7 @@ esp_err_t websocket_client_init(websocket_client_config_t *config)
         }
         
         // SSL验证设置
-        ws_cfg.skip_cert_common_name_check = false;  // 启用证书通用名称检查
+        ws_cfg.skip_cert_common_name_check = true;  // 启用证书通用名称检查
         
         ESP_LOGI(TAG, "SSL配置完成 - 验证设置: CN检查=%d", 
                  !ws_cfg.skip_cert_common_name_check);
@@ -187,4 +187,16 @@ void websocket_client_reconnect(void)
 {
     esp_websocket_client_stop(client);
     esp_websocket_client_start(client);
+}
+
+void websocket_client_stop(void)
+{
+    s_is_connected = false;
+    esp_websocket_client_stop(client);
+}
+
+void websocket_client_start(void)
+{
+    esp_websocket_client_start(client);
+    s_is_connected = true;
 }

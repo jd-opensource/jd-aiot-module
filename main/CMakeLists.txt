@@ -13,6 +13,7 @@ idf_component_register(
         "ble_gap_handler.c" 
         "ble_gatt_client.c" 
         "ws_protocol.c"
+        "ring_buf.c"
     INCLUDE_DIRS 
         "../include"
 )

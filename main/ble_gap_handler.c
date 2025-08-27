@@ -7,6 +7,7 @@
 ****************************************************************************/
 
 #include "ble_gap_handler.h"
+#include "app_events.h"
 
 esp_ble_gap_cb_param_t scan_rst;                    // 扫描结果参数
 
@@ -54,6 +55,8 @@ void esp_gap_cb(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_param_t *param)
         
         // 如果尚未连接，则尝试连接到扫描到的设备
         if (is_connect == false) {
+            ESP_LOGI("WEBSOCKET", "Connect to the websocket server");
+            esp_event_post(APP_EVENTS, APP_EVENT_NTP_SYNC_SUCCESS, NULL, 0, portMAX_DELAY);
             ESP_LOGI(GATTC_TAG, "Connect to the remote device.");
             
             // 设置连接参数
