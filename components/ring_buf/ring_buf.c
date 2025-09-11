@@ -1,20 +1,19 @@
-#include "esp_log.h"
 #include "ring_buf.h"
 #include <stdlib.h>
+#include "hal_log.h"
 
-#define TAG "RING_BUFFER"
 
 void *ring_buffer_init(size_t data_num)
 {
     ring_buffer_t *rb = calloc(1, sizeof(ring_buffer_t));
     if (!rb) {
-        ESP_LOGE(TAG, "Failed to allocate memory for ring buffer");
+        hal_log_err("Failed to allocate memory for ring buffer");
         return NULL;
     }
     rb->data_num = data_num;
     rb->data = (data_t *)calloc(data_num, sizeof(data_t));
     if (!rb->data) {
-        ESP_LOGE(TAG, "Failed to allocate memory for data array");
+        hal_log_err("Failed to allocate memory for data array");
         free(rb);
         return NULL;
     }
@@ -29,13 +28,13 @@ void *ring_buffer_init(size_t data_num)
     rb->is_full = false;
     rb->mutex = xSemaphoreCreateMutex();
     if (!rb->mutex) {
-        ESP_LOGE(TAG, "Failed to create mutex");
+        hal_log_err("Failed to create mutex");
         free(rb->data);
         free(rb);
         return NULL;
     }
 
-    ESP_LOGI(TAG, "Ring buffer initialized successfully");
+    hal_log_info("Ring buffer initialized successfully");
     return rb;
 }
 
@@ -58,21 +57,21 @@ void ring_buffer_free(ring_buffer_t *rb)
         vSemaphoreDelete(rb->mutex);
     }
     free(rb);
-    ESP_LOGI(TAG, "Ring buffer freed successfully");
+    hal_log_info("Ring buffer freed successfully");
 }
 
 bool ring_buffer_write(ring_buffer_t *rb, const uint8_t *data, size_t data_size)
 {
     if (!rb) {
-        ESP_LOGE(TAG, "Ring buffer pointer is NULL");
+        hal_log_err("Ring buffer pointer is NULL");
         return false;
     }
     if (!data) {
-        ESP_LOGE(TAG, "Data pointer is NULL");
+        hal_log_err("Data pointer is NULL");
         return false;
     }
     if (!rb->data) {
-        ESP_LOGE(TAG, "Ring buffer not initialized");
+        hal_log_err("Ring buffer not initialized");
         return false;
     }
 
@@ -88,7 +87,7 @@ bool ring_buffer_write(ring_buffer_t *rb, const uint8_t *data, size_t data_size)
 
         rb->data[rb->head].buf = (uint8_t *)malloc(data_size);
         if (!rb->data[rb->head].buf) {
-            ESP_LOGE(TAG, "Failed to allocate memory for data buffer");
+            hal_log_info("Failed to allocate memory for data buffer");
             xSemaphoreGive(rb->mutex);
             return false;
         }
@@ -101,34 +100,34 @@ bool ring_buffer_write(ring_buffer_t *rb, const uint8_t *data, size_t data_size)
         }
 
         xSemaphoreGive(rb->mutex);
-        ESP_LOGD(TAG, "Data written to ring buffer, head: %d, allocated %d bytes", rb->head, data_size);
+        hal_log_debug("Data written to ring buffer, head: %d, allocated %d bytes", rb->head, data_size);
         return true;
     }
-    ESP_LOGE(TAG, "Failed to acquire mutex for ring buffer write");
+    hal_log_err("Failed to acquire mutex for ring buffer write");
     return false;
 }
 
 int ring_buffer_read(ring_buffer_t *rb, uint8_t *data)
 {
     if (!rb || !data) {
-        ESP_LOGE(TAG, "Ring buffer or data pointer is NULL");
+        hal_log_err("Ring buffer or data pointer is NULL");
         return -1;
     }
     if (!rb->data) {
-        ESP_LOGE(TAG, "Ring buffer not initialized");
+        hal_log_err("Ring buffer not initialized");
         return -1;
     }
 
     if (xSemaphoreTake(rb->mutex, pdMS_TO_TICKS(100)) == pdTRUE) {
         bool is_empty = (!rb->is_full && (rb->head == rb->tail));
         if (is_empty) {
-            ESP_LOGD(TAG, "Ring buffer is empty, cannot read");
+            hal_log_debug("Ring buffer is empty, cannot read");
             xSemaphoreGive(rb->mutex);
             return 0;
         }
 
         if (!rb->data[rb->tail].buf) {
-            ESP_LOGW(TAG, "No data at tail position %d", rb->tail);
+            hal_log_warn("No data at tail position %d", rb->tail);
             xSemaphoreGive(rb->mutex);
             return -1;
         }
@@ -143,11 +142,11 @@ int ring_buffer_read(ring_buffer_t *rb, uint8_t *data)
         rb->is_full = false;
 
         xSemaphoreGive(rb->mutex);
-        ESP_LOGD(TAG, "Data read from ring buffer, tail: %d, freed memory", rb->tail);
+        hal_log_debug("Data read from ring buffer, tail: %d, freed memory", rb->tail);
         return data_size;
     }
     
-    ESP_LOGE(TAG, "Failed to acquire mutex for ring buffer read");
+    hal_log_err("Failed to acquire mutex for ring buffer read");
     return -1;
 }
 
