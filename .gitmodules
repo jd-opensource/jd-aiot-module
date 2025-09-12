@@ -1,6 +1,3 @@
-[submodule "thirdparty/mbedtls"]
-	path = thirdparty/mbedtls
-	url = git@git.lingdong.cn:embeds/util/mbedtls.git
 [submodule "thirdparty/cJSON"]
 	path = thirdparty/cJSON
-	url = git@git.lingdong.cn:embeds/util/cjson.git
+	url = git@coding.jd.com:iot_embededs_util/cjson.git
