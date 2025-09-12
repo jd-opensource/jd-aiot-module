@@ -101,7 +101,7 @@ static int _mbedtls_client_init(tls_ctx_t *tls_ctx, const tls_param_t *tls_param
         mbedtls_ssl_conf_ca_chain(&(tls_ctx->ssl_conf), &(tls_ctx->ca_cert), NULL);
     }
 
-    if (tls_param->dev_crt != NULL && tls_param->factory_crt != NULL && tls_param->private_key != NULL) {
+    if (tls_param->dev_crt != NULL && tls_param->private_key != NULL) {
         if ((ret = mbedtls_x509_crt_parse(&(tls_ctx->client_cert), (const unsigned char *)tls_param->dev_crt, tls_param->dev_crt_len)) != 0) {
             hal_log_err("load client cert file failed returned 0x%x", ret < 0 ? -ret : ret);
             return ret;

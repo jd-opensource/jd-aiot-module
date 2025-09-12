@@ -1,3 +1,7 @@
 [submodule "thirdparty/cJSON"]
 	path = thirdparty/cJSON
 	url = git@coding.jd.com:iot_embededs_util/cjson.git
+[submodule "thirdparty/mbedtls"]
+	path = thirdparty/mbedtls
+	url = git@coding.jd.com:iot_embededs_util/mbedtls.git
+	branch = aciga

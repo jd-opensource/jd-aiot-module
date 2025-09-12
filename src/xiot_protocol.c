@@ -28,8 +28,13 @@ typedef struct {
 #define XIOT_METHOD_GET_ACCESS_KEY          "urn:xiot:get-access-key"
 #define XIOT_METHOD_SET_ACCESS_KEY          "urn:xiot:set-access-key"
 
+#define XIOT_METHOD_START_TRANSMISSION      "urn:xiot:start-transmission"
+#define XIOT_METHOD_TRANSMIT                "urn:xiot:transmit"
+#define XIOT_METHOD_STOP_TRANSMISSION       "urn:xiot:stop-transmission"
+
 #define TOPIC_DEVICE                        "urn:xiot:device"
 #define TOPIC_OWNERSHIP                     "urn:xiot:ownership"
+#define TOPIC_TRANSMISSION                  "urn:xiot:transmission"
 
 #define TYPE_QUERY                          "query"
 #define TYPE_RESULT                         "result"
@@ -40,6 +45,8 @@ typedef struct {
 #define TYPE_SUMMARY_CHANGE                 "summary-changed"
 #define TYPE_BIND                           "ownership-taken"
 #define TYPE_UNBIND                         "ownership-disclaimed"
+#define TYPE_SESSION_CREATED                "session-created"
+#define TYPE_EXCEPTION                      "exception"
 
 #define FIELD_IQ                            "iq"
 #define FIELD_MESSAGE                       "message"
@@ -474,6 +481,12 @@ static int iq_get_result_type(cJSON *method)
         return XIOT_MSG_TYPE_IQ_RESULT_BYEBYE;
     if (!strcmp(str, XIOT_METHOD_PING))
         return XIOT_MSG_TYPE_IQ_RESULT_PING;
+    if (!strcmp(str, XIOT_METHOD_START_TRANSMISSION))
+        return XIOT_MSG_TYPE_IQ_RESULT_START_TRANSMISSION;
+    if (!strcmp(str, XIOT_METHOD_TRANSMIT))
+        return XIOT_MSG_TYPE_IQ_RESULT_TRANSMIT;
+    if (!strcmp(str, XIOT_METHOD_STOP_TRANSMISSION))
+        return XIOT_MSG_TYPE_IQ_RESULT_STOP_TRANSMISSION;
 
     return XIOT_MSG_TYPE_ERROR;
 }
@@ -528,9 +541,22 @@ static int message_parse(cJSON *message, _msg_internal_t *msg)
     CJSON_GET_FIELD_AND_CHECK_TYPE(message, type, cJSON_IsString, return -1);
     CJSON_GET_FIELD_AND_CHECK_TYPE(message, payload, cJSON_IsObject, return -1);
 
-    if (strcmp(cJSON_GetStringValue(topic), TOPIC_OWNERSHIP)) {
+    if (!strcmp(cJSON_GetStringValue(topic), TOPIC_OWNERSHIP)) {
         hal_log_err("want topic(%s), real(%s)", TOPIC_OWNERSHIP, cJSON_GetStringValue(topic));
         return -1;
+    }
+    if (!strcmp(cJSON_GetStringValue(topic), TOPIC_TRANSMISSION)) {
+        
+        hal_log_info("want topic(%s), real(%s)", TOPIC_TRANSMISSION, cJSON_GetStringValue(topic));
+        if (!strcmp(cJSON_GetStringValue(type), TYPE_SESSION_CREATED)) {
+            CJSON_GET_FIELD_AND_CHECK_TYPE(payload, sessionId, cJSON_IsObject, return -1);
+            hal_log_err("session-created success, sessionId:%s", cJSON_GetStringValue(sessionId));
+        } else if (!strcmp(cJSON_GetStringValue(type), TYPE_EXCEPTION)) {
+            CJSON_GET_FIELD_AND_CHECK_TYPE(payload, exception, cJSON_IsObject, return -1);
+            CJSON_GET_FIELD_AND_CHECK_TYPE(payload, sessionId, cJSON_IsObject, return -1);
+            hal_log_err("sessionId: %s, exception: %s", cJSON_GetStringValue(sessionId), cJSON_GetStringValue(exception));
+        }
+        return 0;
     }
 
     if (!strcmp(TYPE_BIND, cJSON_GetStringValue(type))) {
@@ -1011,6 +1037,19 @@ cJSON *xiot_set_access_key_query_iq_create(const char *id, const char *key)
     cJSON_AddStringToObject(iq, FIELD_METHOD, XIOT_METHOD_SET_ACCESS_KEY);
     cJSON *content = cJSON_AddObjectToObject(iq, FIELD_CONTENT);
     cJSON_AddStringToObject(content, "key", key);
+
+    return root;
+}
+
+cJSON *xiot_stop_transmission_query_iq_create(const char *id, const char *session_id)
+{
+    cJSON *root = cJSON_CreateObject();
+    cJSON *iq = cJSON_AddObjectToObject(root, FIELD_IQ);
+    cJSON_AddStringToObject(iq, FIELD_ID, id);
+    cJSON_AddStringToObject(iq, FIELD_TYPE, TYPE_QUERY);
+    cJSON_AddStringToObject(iq, FIELD_METHOD, XIOT_METHOD_STOP_TRANSMISSION);
+    cJSON *content = cJSON_AddObjectToObject(iq, FIELD_CONTENT);
+    cJSON_AddStringToObject(content, "sessionId", session_id);
 
     return root;
 }

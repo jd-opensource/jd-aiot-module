@@ -296,8 +296,8 @@ int xcp_connect(void *p, const char *url, int opt_port, uint32_t timeout_ms)
 	tls_param.ca_crt = XCP_CA_CRT_PEM;
 	tls_param.ca_crt_len = strlen(XCP_CA_CRT_PEM) + 1;
 
-    tls_param.factory_crt = XCP_FACTORY_CRT_PEM;
-    tls_param.factory_crt_len = strlen(XCP_FACTORY_CRT_PEM) + 1;
+    tls_param.factory_crt = NULL;
+    tls_param.factory_crt_len = 0;
 
 	tls_param.dev_crt = XCP_DEV_CRT_PEM;
 	tls_param.dev_crt_len = strlen(XCP_DEV_CRT_PEM) + 1;
