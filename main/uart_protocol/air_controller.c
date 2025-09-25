@@ -1,15 +1,29 @@
 #include <string.h>
 #include <stdlib.h>
+#include <sys/time.h>
+#include "esp_system.h"
+
+#include "air_controller.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
+#include "wifi_manager.h"
+#include "global.h"
 
 #include "hal_log.h"
-#include "air_controller.h"
 
+typedef struct {
+    bool enable;
+    time_t create_timestamp;
+} ac_timestamp_t;
+
+static ac_timestamp_t g_ac_timestamp[2] = {0};
 
 static ac_status_t current_status = {
     .power = false,
     .mode = AC_MODE_COOL,
     .temperature = 25,
-    .fan_speed = FAN_AUTO,
+    .fan_level = FAN_AUTO,
     .swing_vertical = false,
     .swing_horizontal = false,
     .eco_mode = false,
@@ -30,55 +44,23 @@ static const uint8_t IR_HEADER[5] = {0x23, 0xCB, 0x26, 0x01, 0x00};
 static const uint8_t XFID[4] = {0x58, 0x46, 0x00, 0x01};
 static uart_send_cb_t uart_send_callback = NULL;
 
+// 延迟发送机制相关变量
+static esp_timer_handle_t delayed_send_timer = NULL;
+static SemaphoreHandle_t send_mutex = NULL;
+static bool timer_initialized = false;
+
+#define DELAY_SEND_TIMEOUT_MS 200  // 200ms延迟
+
+static esp_err_t init_delayed_send_timer(void);
+static void ac_control_send_internal(void);
+
 static uint8_t calculate_checksum(const uint8_t *data, uint16_t length)
 {
     uint8_t sum = 0;
     for (int i = 0; i < length; i++) {
         sum += data[i];
     }
-    return sum % 0xFF;
-}
-
-static error_code_t analyze_frame(const uint8_t *data, uint16_t data_len, protocol_frame_t *frame)
-{
-    if (data == NULL || frame == NULL) {
-        return ERROR_INVALID_DATA;
-    }
-
-    if (data_len < 9) {
-        hal_log_err("Frame too shortL %d bytes", data_len);
-        return ERROR_INVALID_FRAME;
-    }
-
-    frame->header = (data[1] << 8) | data[0];
-    frame->version = (data[3] << 8) | data[2];
-    frame->action_id = (data[5] << 8) | data[4];
-    frame->length = (data[7] << 8) | data[6];
-
-    uint16_t expected_frame_len = 9 + frame->length;
-    if (data_len != expected_frame_len) {
-        hal_log_err("Frame length mismatch: expected %d bytes, got %d bytes", expected_frame_len, data_len);
-        return ERROR_INVALID_FRAME;
-    }
-    if (frame->length < 0) {
-        frame->payload = NULL;
-        return ERROR_INVALID_FRAME;
-    }
-    if (frame->length == 0) {
-        frame->payload = NULL;
-        return ERROR_NONE;
-    }
-    if (frame->length > 0) {
-        frame->payload = malloc(frame->length);
-        if (frame->payload == NULL) {
-            hal_log_err("Failed to allocate memory for payload");
-            return ERROR_SYSTEM;
-        }
-        memcpy(frame->payload, &data[8], frame->length);
-    }
-
-    frame->checksum = data[8 + frame->length];
-    return ERROR_NONE;
+    return sum & 0xFF;
 }
 
 static error_code_t validata_frame(const protocol_frame_t *frame)
@@ -100,14 +82,19 @@ void ac_protocol_init(void) {
     current_status.power = false;
     current_status.mode = AC_MODE_COOL;
     current_status.temperature = 25;
-    current_status.fan_speed = FAN_AUTO;
+    current_status.fan_level = FAN_AUTO;
     current_status.display = true;
     current_status.temp_compensation = TEMP_COMPENSATION_0;
+
+    g_ac_timestamp[AC_CREATE_TIMESTAMP_ON].enable = false;
+    g_ac_timestamp[AC_CREATE_TIMESTAMP_ON].create_timestamp = 0;
+    g_ac_timestamp[AC_CREATE_TIMESTAMP_OFF].enable = false;
+    g_ac_timestamp[AC_CREATE_TIMESTAMP_OFF].create_timestamp = 0;
     
     hal_log_info("AC Protocol initialized");
 }
 
-error_code_t ac_process_data(uint8_t *data, uint16_t length, uint8_t *response, uint16_t *response_len)
+error_code_t ac_process_data(uint8_t *data, uint16_t length)
 {
     hal_log_hex_warn(data, length);
 
@@ -117,7 +104,7 @@ error_code_t ac_process_data(uint8_t *data, uint16_t length, uint8_t *response, 
     }
 
     if (length < 9) {
-        hal_log_err("Frame too shortL %d bytes", length);
+        hal_log_err("Frame too short %d bytes", length);
         return ERROR_INVALID_FRAME;
     }
 
@@ -154,6 +141,7 @@ error_code_t ac_process_data(uint8_t *data, uint16_t length, uint8_t *response, 
         free(frame.payload);
         return error;
     }
+
     uint8_t checksum = calculate_checksum(data, length - 1);
     if (checksum != frame.checksum) {
         hal_log_err("Checksum error: expect 0x%02X, got 0x%02X", checksum, frame.checksum);
@@ -161,42 +149,34 @@ error_code_t ac_process_data(uint8_t *data, uint16_t length, uint8_t *response, 
         return ERROR_CHECKSUM;
     }
 
-    protocol_frame_t response_frame = {
-        .header = PROTOCOL_HEADER,
-        .version = PROTOCOL_VERSION,
-        .action_id = frame.action_id,
-    };
-
     switch (frame.action_id) {
     case ACTION_SEND_STATUS:
+        ac_send_status_response();
         ac_parse_ir_data(frame.payload, &current_status);
+        if (current_status.wifi_reset == true) {
+            free(frame.payload);
+            hal_log_info("wifi_manager_clear_config");
+            ac_control_buzzer(0x0002);
+            wifi_manager_clear_config();
+            esp_restart();
+            // 修改为恢复出厂设置
+        }
         break;
     case ACTION_GET_STATUS_RESPONSE:
-        response_frame.length = 0;
-        response_frame.payload = NULL;
+        ac_parse_ir_data(frame.payload, &current_status);
         break;
     case ACTION_SET_STATUS_RESPONSE:
-        response_frame.length = 0;
-        response_frame.payload = NULL;
+
         break;
     case ACTION_CONTROL_BUZZER_RESPONSE:
-        response_frame.length = 0;
-        response_frame.payload = NULL;
+        
         break;
     case ACTION_GET_LED:
-        // response_frame.length = 2;
-        // response_frame.payload = malloc(2);
-        // memcpy(response_frame.payload, led_status, 2);
+        ac_get_led_response();
         break;
     default:
         hal_log_err("Unknown action ID: 0x%04X", frame.action_id);
         break;
-    }
-
-    response_frame.checksum = calculate_checksum((uint8_t*)&response_frame, sizeof(protocol_frame_t) - 1);
-    if (response != NULL && response_len != NULL) {
-        *response_len = sizeof(protocol_frame_t);
-        memcpy(response, &response_frame, *response_len);
     }
 
     if (frame.payload != NULL) {
@@ -225,30 +205,31 @@ void ac_parse_ir_data(const uint8_t* ir_data, ac_status_t* status) {
     }
 
     uint8_t *data = (uint8_t*)ir_data + DATA_INDEX;
+    data ++;
     
     // 解析Byte5
-    status->timer_on_enabled = (*data & 0x01) != 0;
-    status->display = (*data & 0x04) != 0;
-    status->eco_mode = (*data & 0x08) != 0;
-    status->power = (*data & 0x40) != 0;
-    status->timer_off_enabled = (*data & 0x80) != 0;
+    status->timer_on_enabled = (*data & 0x10) != 0;
+    status->display = (*data & 0x40) != 0;
+    status->eco_mode = (*data & 0x80) != 0;
+    status->power = (*data & 0x04) != 0;
+    status->timer_off_enabled = (*data & 0x08) != 0;
     data++;
     
     // 解析Byte6
-    status->health_mode = (*data & 0x01) != 0;
-    status->strong_mode = (*data & 0x04) != 0;
-    status->mode = (ac_mode_t)((*data >> 4) & 0x0F);
+    status->health_mode = (*data & 0x10) != 0;
+    status->strong_mode = (*data & 0x40) != 0;
+    status->mode = (ac_mode_t)((*data) & 0x0F);
     data++;
     
     // 解析Byte7
-    status->temp_compensation = (temp_compensation_t)(*data & 0x0F);
-    status->temperature = ((*data >> 4) & 0x0F) + 16;
+    status->temp_compensation = (temp_compensation_t)((*data >> 4) & 0x0F);
+    status->temperature = ((*data) & 0x0F) + 16;
     data++;
     
     // 解析Byte8
-    status->swing_vertical = ((*data & 0x81) == 0x81); // bit0和bit7都为1
-    status->human_sensing = (*data & 0x08) != 0;
-    status->fan_speed = (fan_speed_t)((*data >> 4) & 0x07);
+    status->swing_vertical = ((*data & 0x38) == 0x38); // bit0和bit7都为1
+    status->human_sensing = (*data & 0x80) != 0;
+    status->fan_level = (fan_speed_t)((*data) & 0x07);
     data++;
     
     // 解析Byte9
@@ -260,9 +241,168 @@ void ac_parse_ir_data(const uint8_t* ir_data, ac_status_t* status) {
     data++;
     
     // 解析Byte12
-    status->self_cleaning = (*data & 0x04) != 0;
-    status->auxiliary_heat = (*data & 0x08) != 0;
-    status->swing_horizontal = (*data & 0x80) != 0;
+    status->self_cleaning = (*data & 0x40) != 0;
+    status->auxiliary_heat = (*data & 0x80) != 0;
+    status->swing_horizontal = (*data & 0x08) != 0;
+
+    //wifi重置 - 需要ir_data[10]的bit1和ir_data[16]的bit5同时为1
+    uint8_t wifi_reset_bit10 = ir_data[10] & 0x20;  // 检查bit5 (0x20 = 00100000)
+    uint8_t wifi_reset_bit16 = ir_data[16] & 0x04;  // 检查bit2 (0x04 = 00000100)
+    hal_log_info("WiFi Reset Debug: ir_data[10]=0x%02X (bit5=%s), ir_data[16]=0x%02X (bit2=%s)", 
+                 ir_data[10], (wifi_reset_bit10 ? "1" : "0"),
+                 ir_data[16], (wifi_reset_bit16 ? "1" : "0"));
+    hal_log_info("WiFi Reset Result: %s", 
+                 ((wifi_reset_bit10 && wifi_reset_bit16) ? "TRIGGERED" : "NOT TRIGGERED"));
+    status->wifi_reset = (wifi_reset_bit10 && wifi_reset_bit16);
+
+#if 1
+    //打印 ac_status_t 所有字段
+    hal_log_info("=== AC Status Debug Info ===");
+    hal_log_info("Power: %s", status->power ? "ON" : "OFF");
+    
+    // 打印模式
+    const char* mode_names[] = {"AUTO", "COOL", "DRY", "FAN", "HEAT"};
+    hal_log_info("Mode: %s (%d)", 
+                 (status->mode < AC_MODE_MAX) ? mode_names[status->mode] : "UNKNOWN", 
+                 status->mode);
+    
+    hal_log_info("Temperature: %d°C", status->temperature);
+    
+    // 打印风扇速度
+    const char* fan_names[] = {"AUTO", "SLEEP", "LOW", "MEDIUM", "RESERVED", "HIGH"};
+    hal_log_info("Fan Speed: %s (%d)", 
+                 (status->fan_level < FAN_MAX) ? fan_names[status->fan_level] : "UNKNOWN", 
+                 status->fan_level);
+    
+    hal_log_info("Swing Vertical: %s", status->swing_vertical ? "ON" : "OFF");
+    hal_log_info("Swing Horizontal: %s", status->swing_horizontal ? "ON" : "OFF");
+    hal_log_info("ECO Mode: %s", status->eco_mode ? "ON" : "OFF");
+    hal_log_info("Display: %s", status->display ? "ON" : "OFF");
+    hal_log_info("Health Mode: %s", status->health_mode ? "ON" : "OFF");
+    hal_log_info("Strong Mode: %s", status->strong_mode ? "ON" : "OFF");
+    hal_log_info("Human Sensing: %s", status->human_sensing ? "ON" : "OFF");
+    hal_log_info("Self Cleaning: %s", status->self_cleaning ? "ON" : "OFF");
+    hal_log_info("Auxiliary Heat: %s", status->auxiliary_heat ? "ON" : "OFF");
+    hal_log_info("Timer ON Enabled: %s", status->timer_on_enabled ? "YES" : "NO");
+    hal_log_info("Timer OFF Enabled: %s", status->timer_off_enabled ? "YES" : "NO");
+    hal_log_info("Timer ON Minutes: %d", status->timer_on_minutes);
+    hal_log_info("Timer OFF Minutes: %d", status->timer_off_minutes);
+    
+    // 打印温度补偿
+    const char* temp_comp_names[] = {"+2°C", "+1°C", "0°C", "-1°C", "-2°C"};
+    hal_log_info("Temperature Compensation: %s (%d)", 
+                 (status->temp_compensation < TEMP_COMPENSATION_MAX) ? 
+                 temp_comp_names[status->temp_compensation] : "UNKNOWN", 
+                 status->temp_compensation);
+    
+    hal_log_info("WiFi Reset: %s", status->wifi_reset ? "YES" : "NO");
+    hal_log_info("=== End AC Status ===");
+#endif
+}
+
+void ac_query_status(void)
+{
+    ac_send_protocol_data(ACTION_GET_STATUS, NULL, 0);
+}
+
+void ac_control_send(void)
+{
+    // 初始化延迟发送机制（如果尚未初始化）
+    if (init_delayed_send_timer() != ESP_OK) {
+        hal_log_err("Failed to initialize delayed send timer, falling back to immediate send");
+        // 如果初始化失败，立即发送
+        uint8_t ir_data[18] = {0};
+        memcpy(ir_data, XFID, sizeof(XFID));
+        ac_generate_ir_data(&current_status, &ir_data[4]);
+        ac_send_protocol_data(ACTION_SET_STATUS, ir_data, sizeof(ir_data));
+        return;
+    }
+    
+    // 获取互斥锁
+    if (xSemaphoreTake(send_mutex, pdMS_TO_TICKS(100)) == pdTRUE) {
+        // 停止当前运行的定时器（如果有）
+        if (esp_timer_is_active(delayed_send_timer)) {
+            esp_timer_stop(delayed_send_timer);
+            hal_log_info("Stopped previous delayed send timer");
+        }
+        
+        // 启动新的延迟发送定时器
+        esp_err_t ret = esp_timer_start_once(delayed_send_timer, DELAY_SEND_TIMEOUT_MS * 1000);
+        if (ret == ESP_OK) {
+            hal_log_info("Started delayed send timer (%d ms)", DELAY_SEND_TIMEOUT_MS);
+        } else {
+            hal_log_err("Failed to start delayed send timer: %s", esp_err_to_name(ret));
+            // 如果定时器启动失败，立即发送
+            ac_control_send_internal();
+        }
+        
+        xSemaphoreGive(send_mutex);
+    } else {
+        hal_log_warn("Failed to acquire send mutex, skipping send request");
+    }
+}
+
+void ac_control_param_send(ac_status_t *status)
+{
+    uint8_t ir_data[18] = {0};
+    memcpy(ir_data, XFID, sizeof(XFID));
+    ac_generate_ir_data(status, &ir_data[4]);
+    ac_send_protocol_data(ACTION_SET_STATUS, ir_data, sizeof(ir_data));
+}
+
+void ac_send_protocol_data(uint16_t action_id, uint8_t *payload, size_t payload_len)
+{   
+    hal_log_info("ac_send_protocol_data  protocol_frame_t ");
+    // 创建协议帧
+    protocol_frame_t frame = {
+        .header = PROTOCOL_HEADER,
+        .version = PROTOCOL_VERSION,
+        .action_id = action_id,
+        .length = payload_len,
+        .payload = payload,
+        .checksum = 0
+    };
+    
+    // 计算总帧长度: header(2) + version(2) + action_id(2) + length(2) + payload + checksum(1)
+    uint16_t total_frame_len = 8 + frame.length + 1;
+    uint8_t *frame_data = malloc(total_frame_len);
+    if (frame_data == NULL) {
+        hal_log_err("Failed to allocate memory for frame data");
+        return;
+    }
+    
+    hal_log_info("frame_data[0] = (frame.header >> 8) & 0xFF;");
+    // 构建完整的协议帧数据
+    frame_data[0] = (frame.header >> 8) & 0xFF;
+    frame_data[1] = frame.header & 0xFF;
+    frame_data[2] = (frame.version >> 8) & 0xFF;
+    frame_data[3] = frame.version & 0xFF;
+    frame_data[4] = (frame.action_id >> 8) & 0xFF;
+    frame_data[5] = frame.action_id & 0xFF;
+    frame_data[6] = (frame.length >> 8) & 0xFF;
+    frame_data[7] = frame.length & 0xFF;
+    
+    hal_log_info("memcpy(frame_data + 8, frame.payload, frame.length);");
+    // 复制载荷数据
+    if ((frame.payload != NULL) && (frame.length > 0)) {
+        memcpy(frame_data + 8, frame.payload, frame.length);
+    }
+    
+    // 计算校验和(不包括校验和字节本身)
+    uint8_t checksum = calculate_checksum(frame_data, total_frame_len - 1);
+    frame_data[total_frame_len - 1] = checksum;
+    
+    hal_log_info("Sending AC status packet, total length: %d bytes", total_frame_len);
+    hal_log_hex_info(frame_data, total_frame_len);
+    
+    // 通过UART发送数据
+    if (uart_send_callback != NULL) {
+        uart_send_callback(frame_data, total_frame_len);
+    } else {
+        hal_log_warn("UART send callback not registered");
+    }
+    
+    free(frame_data);
 }
 
 void ac_generate_ir_data(const ac_status_t* status, uint8_t* ir_data) {
@@ -275,28 +415,28 @@ void ac_generate_ir_data(const ac_status_t* status, uint8_t* ir_data) {
     memcpy(ir_data, IR_HEADER, sizeof(IR_HEADER));
     
     // 设置Byte5
-    if (status->timer_on_enabled) ir_data[5] |= 0x01;
-    ir_data[5] |= 0x02;
-    if (status->display) ir_data[5] |= 0x04;
-    if (status->eco_mode) ir_data[5] |= 0x08;
-    if (status->power) ir_data[5] |= 0x40;
-    if (status->timer_off_enabled) ir_data[5] |= 0x80;
+    if (status->timer_on_enabled) ir_data[5] |= 0x10;
+    ir_data[5] |= 0x20;
+    if (status->display) ir_data[5] |= 0x40;
+    if (status->eco_mode) ir_data[5] |= 0x80;
+    if (status->power) ir_data[5] |= 0x04;
+    if (status->timer_off_enabled) ir_data[5] |= 0x08;
     
     // 设置Byte6
-    if (status->health_mode) ir_data[6] |= 0x01;
+    if (status->health_mode) ir_data[6] |= 0x10;
     // WiFi重置位需要同时设置bit1和Byte12的bit5
-    if (status->strong_mode) ir_data[6] |= 0x04;
-    ir_data[6] |= (status->mode & 0x0F) << 4;
+    if (status->strong_mode) ir_data[6] |= 0x40;
+    ir_data[6] |= (status->mode & 0x0F);
     
     // 设置Byte7
-    ir_data[7] = (status->temp_compensation & 0x0F) | ((status->temperature - 16) << 4);
+    ir_data[7] = (status->temp_compensation << 4) | ((status->temperature - 16) & 0x0F);
     
     // 设置Byte8
     if (status->swing_vertical) {
-        ir_data[8] |= 0x81; // 设置bit0和bit7
+        ir_data[8] |= 0x38; // 设置bit0、1和bit7
     }
-    if (status->human_sensing) ir_data[8] |= 0x08;
-    ir_data[8] |= (status->fan_speed & 0x07) << 4;
+    if (status->human_sensing) ir_data[8] |= 0x80;
+    ir_data[8] |= (status->fan_level & 0x07);
     
     // 设置Byte9
     ir_data[9] = status->timer_off_minutes;
@@ -305,13 +445,36 @@ void ac_generate_ir_data(const ac_status_t* status, uint8_t* ir_data) {
     ir_data[10] = status->timer_on_minutes;
     
     // 设置Byte12
-    if (status->self_cleaning) ir_data[12] |= 0x04;
-    if (status->auxiliary_heat) ir_data[12] |= 0x08;
+    if (status->self_cleaning) ir_data[12] |= 0x40;
+    if (status->auxiliary_heat) ir_data[12] |= 0x80;
     // WiFi重置位需要同时设置Byte6的bit1和bit5
-    if (status->swing_horizontal) ir_data[12] |= 0x80;
+    if (status->swing_horizontal) ir_data[12] |= 0x08;
     
     // 计算校验和(Byte13)
     ir_data[13] = calculate_checksum(ir_data, 13);
+}
+
+void ac_control_buzzer(uint16_t buzzer_status)
+{
+    uint8_t data[2] = {0};
+    data[0] = buzzer_status >> 8;
+    data[1] = buzzer_status & 0xFF;
+    ac_send_protocol_data(ACTION_CONTROL_BUZZER, data, sizeof(data));
+}
+
+// 0x8001
+void ac_send_status_response(void)
+{
+    ac_send_protocol_data(ACTION_SEND_STATUS_RESPONSE, NULL, 0);
+}
+
+// 0x8005
+void ac_get_led_response(void)
+{
+    uint16_t led_status = 0;
+    //get wifi status
+    led_status = wifi_get_connect_status();
+    ac_send_protocol_data(ACTION_GET_LED_RESPONSE, (uint8_t*)&led_status, sizeof(led_status));
 }
 
 void ac_get_current_status(ac_status_t* status) {
@@ -335,7 +498,7 @@ error_code_t ac_set_status(const ac_status_t* new_status) {
     // hal_log_info("  Power: %s", current_status.power ? "ON" : "OFF");
     // hal_log_info("  Mode: %d", current_status.mode);
     // hal_log_info("  Temperature: %d", current_status.temperature);
-    // hal_log_info("  Fan speed: %d", current_status.fan_speed);
+    // hal_log_info("  Fan speed: %d", current_status.fan_level);
     // hal_log_info("  Swing V/H: %s/%s", 
     //          current_status.swing_vertical ? "ON" : "OFF",
     //          current_status.swing_horizontal ? "ON" : "OFF");
@@ -412,10 +575,10 @@ static void cmd_set_timer_off_enabled(bool value) {
     hal_log_info("Timer OFF enabled set to: %s", value ? "ON" : "OFF");
 }
 
-// 函数指针类型定义
+
 typedef void (*command_handler_t)(bool value);
 
-// 静态函数表 - 按照枚举顺序排列
+
 static const command_handler_t command_handlers[AC_CMD_MAX] = {
     [AC_CMD_POWER] = cmd_set_power,
     [AC_CMD_SWING_VERTICAL] = cmd_set_swing_vertical,
@@ -429,11 +592,6 @@ static const command_handler_t command_handlers[AC_CMD_MAX] = {
     [AC_CMD_AUXILIARY_HEAT] = cmd_set_auxiliary_heat,
 };
 
-/**
- * @brief 统一的空调控制命令接口
- * @param command 命令类型
- * @param value 要设置的布尔值
- */
 void ac_set_command_status(ac_command_type_t command, bool value)
 {
     // 参数验证
@@ -455,47 +613,36 @@ void ac_set_command_status(ac_command_type_t command, bool value)
 static bool cmd_get_power(void) {
     return current_status.power;
 }
-
 static bool cmd_get_swing_vertical(void) {
     return current_status.swing_vertical;
 }
-
 static bool cmd_get_swing_horizontal(void) {
     return current_status.swing_horizontal;
 }
-
 static bool cmd_get_eco_mode(void) {
     return current_status.eco_mode;
 }
-
 static bool cmd_get_display(void) {
     return current_status.display;
 }
-
 static bool cmd_get_health_mode(void) {
     return current_status.health_mode;
 }
-
 static bool cmd_get_strong_mode(void) {
     return current_status.strong_mode;
 }
-
 static bool cmd_get_human_sensing(void) {
     return current_status.human_sensing;
 }
-
 static bool cmd_get_self_cleaning(void) {
     return current_status.self_cleaning;
 }
-
 static bool cmd_get_auxiliary_heat(void) {
     return current_status.auxiliary_heat;
 }
 
-// Getter 函数指针类型定义
 typedef bool (*getter_handler_t)(void);
 
-// 静态 Getter 函数表 - 按照枚举顺序排列
 static const getter_handler_t getter_handlers[AC_CMD_MAX] = {
     [AC_CMD_POWER] = cmd_get_power,
     [AC_CMD_SWING_VERTICAL] = cmd_get_swing_vertical,
@@ -531,42 +678,171 @@ bool ac_get_command_status(ac_command_type_t command)
     // 调用对应的处理函数并返回结果
     return getter_handlers[command]();
 }
-
-
-void ac_control_scheduled_open(bool enable, uint8_t time)
+void ac_control_scheduled_open(uint8_t time)
 {
-    current_status.timer_on_enabled = enable;
-    if (enable) {
+    // ac_status_t status;
+    // ac_get_current_status(&status)
+
+    // if (time == 0) {
+    //     status.timer_on_enabled = false;
+    //     status.timer_on_minutes = 0;
+    // } else {
+    //     status.timer_on_enabled = true;
+    //     status.timer_on_minutes = time;
+    // }
+    // ac_control_param_send(&status);
+
+    if (time == 0) {
+        current_status.timer_on_enabled = false;
+        current_status.timer_on_minutes = 0;
+    } else {
+        current_status.timer_on_enabled = true;
         current_status.timer_on_minutes = time;
     }
 }
-
-void ac_control_scheduled_close(bool enable, uint8_t time)
+void ac_control_scheduled_close(uint8_t time)
 {
-    current_status.timer_off_enabled = enable;
-    if (enable) {
+    // ac_status_t status;
+    // ac_get_current_status(&status)
+
+    // if (time == 0) {
+    //     status.timer_off_enabled = false;
+    //     status.timer_off_minutes = 0;
+    // } else {
+    //     status.timer_off_enabled = true;
+    //     status.timer_off_minutes = time;
+    // }
+    // ac_control_param_send(&status);
+
+    if (time == 0) {
+        current_status.timer_off_enabled = false;
+        current_status.timer_off_minutes = 0;
+    } else {
+        current_status.timer_off_enabled = true;
         current_status.timer_off_minutes = time;
     }
 }
-
 void ac_set_temp_compensation(int value)
 {
     current_status.temp_compensation = value;
 }
-
 void ac_set_mode(int value)
 {
     if (value < AC_MODE_MAX) {
         current_status.mode = value;
     }
 }
-
 void ac_set_temperature(int value)
 {
     current_status.temperature = value;
 }
-
 void ac_set_fan_speed(int value)
 {
-    current_status.fan_speed = value;
+    current_status.fan_level = value;
+}
+
+#define timestamp_standard  1750208400      // 2025-06-18 09:00:00
+void ac_set_delay_switch_create_time(bool enable, ac_create_timestamp_t type)
+{
+    struct timeval tv;
+    gettimeofday(&tv, NULL);
+    hal_log_warn("create time: %ld", tv.tv_sec);
+    if (tv.tv_sec < timestamp_standard) {
+        return;
+    }
+    if (enable) {
+        g_ac_timestamp[type].enable = true;
+        g_ac_timestamp[type].create_timestamp = (uint32_t)tv.tv_sec;
+    } else {
+        g_ac_timestamp[type].enable = false;
+    }
+}
+
+uint32_t ac_get_delay_switch_create_time(ac_create_timestamp_t type)
+{
+    if (type >= AC_CREATE_TIMESTAMP_MAX) {
+        return 0;
+    }
+    if (g_ac_timestamp[type].enable == false) {
+        return 0;
+    }
+    return g_ac_timestamp[type].create_timestamp;
+}
+
+// 清理延迟发送机制资源
+void ac_delayed_send_cleanup(void)
+{
+    if (timer_initialized) {
+        if (delayed_send_timer != NULL) {
+            if (esp_timer_is_active(delayed_send_timer)) {
+                esp_timer_stop(delayed_send_timer);
+            }
+            esp_timer_delete(delayed_send_timer);
+            delayed_send_timer = NULL;
+        }
+        
+        if (send_mutex != NULL) {
+            vSemaphoreDelete(send_mutex);
+            send_mutex = NULL;
+        }
+        
+        timer_initialized = false;
+        hal_log_info("Delayed send mechanism cleaned up");
+    }
+}
+// 实际执行发送的内部函数
+static void ac_control_send_internal(void)
+{
+    uint8_t ir_data[18] = {0};
+    memcpy(ir_data, XFID, sizeof(XFID));
+    ac_generate_ir_data(&current_status, &ir_data[4]);
+    ac_send_protocol_data(ACTION_SET_STATUS, &ir_data, sizeof(ir_data));
+    hal_log_info("Delayed send executed");
+}
+
+// 定时器回调函数
+static void delayed_send_timer_callback(void* arg)
+{
+    
+    if (xSemaphoreTake(send_mutex, 0) == pdTRUE) {
+        hal_log_info("Delayed send timer expired, executing send");
+        ac_control_send_internal();
+        xSemaphoreGive(send_mutex);
+    } else {
+        hal_log_warn("Failed to acquire mutex in timer callback");
+    }
+}
+
+// 初始化延迟发送机制
+static esp_err_t init_delayed_send_timer(void)
+{
+    if (timer_initialized) {
+        return ESP_OK;
+    }
+    
+    // 创建互斥锁
+    send_mutex = xSemaphoreCreateMutex();
+    if (send_mutex == NULL) {
+        hal_log_err("Failed to create send mutex");
+        return ESP_ERR_NO_MEM;
+    }
+    
+    // 创建定时器
+    esp_timer_create_args_t timer_args = {
+        .callback = delayed_send_timer_callback,
+        .arg = NULL,
+        .name = "ac_delayed_send"
+    };
+    
+    esp_err_t ret = esp_timer_create(&timer_args, &delayed_send_timer);
+    if (ret != ESP_OK) {
+        hal_log_err("Failed to create delayed send timer: %s", esp_err_to_name(ret));
+        vSemaphoreDelete(send_mutex);
+        send_mutex = NULL;
+        return ret;
+    }
+    
+    timer_initialized = true;
+    hal_log_info("Delayed send mechanism initialized successfully");
+    return ESP_OK;
 }

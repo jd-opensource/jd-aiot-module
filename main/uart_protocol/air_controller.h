@@ -11,6 +11,11 @@ extern "C" {
 #define PROTOCOL_HEADER     0x4154
 #define PROTOCOL_VERSION    0x0002
 
+typedef enum {
+    AC_CREATE_TIMESTAMP_ON = 0,
+    AC_CREATE_TIMESTAMP_OFF,
+    AC_CREATE_TIMESTAMP_MAX
+} ac_create_timestamp_t;
 
 typedef enum {
     AC_MODE_AUTO = 0,
@@ -43,7 +48,7 @@ typedef struct {
     bool power;                 // 开关状态
     ac_mode_t mode;             // 运行模式
     uint8_t temperature;        // 设定温度 (16-31)
-    fan_speed_t fan_speed;      // 风扇速度/睡眠模式
+    fan_speed_t fan_level;      // 风扇速度/睡眠模式
     bool swing_vertical;        // 上下扫风
     bool swing_horizontal;      // 左右扫风
     bool eco_mode;              // ECO模式
@@ -55,9 +60,10 @@ typedef struct {
     bool auxiliary_heat;        // 电辅热功能
     bool timer_on_enabled;      // 定时开功能
     bool timer_off_enabled;     // 定时关功能
-    uint8_t timer_on_minutes;   // 定时开时间(分钟)
-    uint8_t timer_off_minutes;  // 定时关时间(分钟)
+    uint8_t timer_on_minutes;   // 定时开时间(整十分钟)
+    uint8_t timer_off_minutes;  // 定时关时间(整十分钟)
     temp_compensation_t temp_compensation; // 温度补偿
+    bool wifi_reset;            // 恢复出厂设置
 } ac_status_t;
 
 typedef enum {
@@ -97,7 +103,7 @@ typedef enum {
  */
 void ac_protocol_init(void);
 
-error_code_t ac_process_data(uint8_t *data, uint16_t length, uint8_t *response, uint16_t *response_len);
+error_code_t ac_process_data(uint8_t *data, uint16_t length);
 
 void ac_parse_ir_data(const uint8_t *ir_data, ac_status_t *status);
 
@@ -107,28 +113,37 @@ void ac_get_current_status(ac_status_t *status);
 
 error_code_t ac_set_status(const ac_status_t *new_status);
 
-/**
- * @brief 预留物模型状态控制接口
- * @start
- */
+void ac_send_protocol_data(uint16_t action_id, uint8_t *payload, size_t payload_len);
+
+// 0x0002
+void ac_query_status(void);
+
+// 0x0003
+void ac_control_send(void);
+void ac_control_param_send(ac_status_t *status);
+
+// 0x0004
+void ac_control_buzzer(uint16_t buzzer_status);
+
+// 0x8001
+void ac_send_status_response(void);
+
+// 0x8005
+void ac_get_led_response(void);
 
 // 命令类型枚举
 typedef enum {
-    AC_CMD_POWER,
-    AC_CMD_SWING_VERTICAL,
-    AC_CMD_SWING_HORIZONTAL,
-    AC_CMD_ECO_MODE,
-    AC_CMD_DISPLAY,
-    AC_CMD_HEALTH_MODE,
-    AC_CMD_STRONG_MODE,
-    AC_CMD_HUMAN_SENSING,
-    AC_CMD_SELF_CLEANING,
-    AC_CMD_AUXILIARY_HEAT,
-    AC_CMD_MAX  // 用于数组大小定义
-    // AC_CMD_MODE,
-    // AC_CMD_TEMPERATURE,
-    // AC_CMD_FAN_SPEED,
-    // AC_CMD_TEMP_COMPENSATION
+    AC_CMD_POWER,               // 开关
+    AC_CMD_SWING_VERTICAL,      // 上下扫风
+    AC_CMD_SWING_HORIZONTAL,    // 左右扫风
+    AC_CMD_ECO_MODE,            // ECO
+    AC_CMD_DISPLAY,             // 数显
+    AC_CMD_HEALTH_MODE,         // 灭菌健康
+    AC_CMD_STRONG_MODE,         // 强力
+    AC_CMD_HUMAN_SENSING,       // 人感
+    AC_CMD_SELF_CLEANING,       // 自清洁
+    AC_CMD_AUXILIARY_HEAT,      // 电辅热
+    AC_CMD_MAX
 } ac_command_type_t;
  
 void ac_set_command_status(ac_command_type_t command, bool value);
@@ -136,9 +151,9 @@ void ac_set_command_status(ac_command_type_t command, bool value);
 bool ac_get_command_status(ac_command_type_t command);
 
 // 定时开
-void ac_control_scheduled_open(bool enable, uint8_t time);
+void ac_control_scheduled_open(uint8_t time);
 // 定时关
-void ac_control_scheduled_close(bool enable, uint8_t time);
+void ac_control_scheduled_close(uint8_t time);
 
 // 设置温度补偿
 void ac_set_temp_compensation(int value);
@@ -152,6 +167,10 @@ void ac_set_temperature(int value);
 // 设置风扇速度
 void ac_set_fan_speed(int value);
 
+void ac_set_delay_switch_create_time(bool enable, ac_create_timestamp_t type);
+
+uint32_t ac_get_delay_switch_create_time(ac_create_timestamp_t type);
+
 /**
  * @end
  */
@@ -159,6 +178,9 @@ void ac_set_fan_speed(int value);
 typedef void (*uart_send_cb_t)(const uint8_t *data, uint16_t length);
 
 void register_uart_send_callback(uart_send_cb_t callback);
+
+// 延迟发送机制清理函数
+void ac_delayed_send_cleanup(void);
 
 #ifdef __cplusplus
 }
