@@ -1,41 +1,56 @@
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 #include "esp_system.h"
 #include "nvs_flash.h"
-#include "esp_log.h"
+#include "esp_mac.h"
 #include "esp_sntp.h"
+
 #include "wifi_manager.h"
-#include "websocket_client.h"
-#include "app_events.h"
-#include "ws_params.h"
-#include "jd_voice_cmd.h"
+#include "nimble_app.h"
+#include "nimble_client.h"
 
-#include "gatt_client.h"
-#include "global_config.h"
-#include "jd_voice.h"
+#include "evloop.h"
+#include "hal_log.h"
+#include "hal_kv_db.h"
+#include "xcp_client.h"
 
-#include "ws_protocol.h"
-// #include "ring_buf.h"
+#include "dev_info.h"
+#include "voice.h"
+#include "uart_handler.h"
+#include "cloud.h"
+#include "global.h"
 
-static const char *TAG = "voice_ws";
+#define NET_CONFIG_TIMEOUT          (2 * 60 * 60 * 1000)    // 2 hour
+#define NET_CONFIG_TIMEOUT2             (10 * 60 * 1000)    // 10 min
 
-// WiFi配置
-#define WIFI_SSID      "smallxing"
-#define WIFI_PASSWORD  "zhaoxing123"
+static void *g_evloop = NULL;
+static void *q_evloop = NULL;
 
-// WebSocket服务器配置
-#define WS_URI        "wss://joyinside.jd.com/soulmate/voiceCall/v4"
-#define WS_SSL_ENABLE true
+static uint64_t g_connect_timer = 0;
+static void *g_cloud = NULL;
+static char *g_wifi_ssid = NULL;
+static char *g_wifi_psk = NULL;
 
-// NTP服务器配置
-#define NTP_SERVER1    "pool.ntp.org"
-#define NTP_SERVER2    "ntp4.aliyun.com"
-#define NTP_SYNC_TIMEOUT_MS 10000  // 10秒超时
+void *get_global_evloop(void)
+{
+    return g_evloop;
+}
 
-// 事件处理函数声明
-static void wifi_event_handler(void* handler_args, esp_event_base_t base, 
-                             int32_t id, void* event_data);
-static void websocket_event_handler(void* handler_args, esp_event_base_t base, 
-                                  int32_t id, void* event_data);
+void *get_quick_evloop(void)
+{
+    return q_evloop;
+}
+
+void *get_xcp_client_ctx(void)
+{
+    return g_cloud;
+}
+
+static void ble_config_cb(void *usr_data, const char *url, const char *ssid, const char *psk, void *raw_param);
+static void xcp_connect_cb(void *param, int is_connect);
+static int cloud_mode_start(void);
+static void config_mode_start(int timeout);
 
 // NTP时间同步回调函数
 static void ntp_sync_callback(struct timeval *tv)
@@ -47,18 +62,17 @@ static void ntp_sync_callback(struct timeval *tv)
 
     char strftime_buf[64];
     strftime(strftime_buf, sizeof(strftime_buf), "%c", &timeinfo);
-    ESP_LOGI(TAG, "NTP时间同步成功: %s", strftime_buf);
+    hal_log_info("NTP时间同步成功: %s", strftime_buf);
 
-    
-    ESP_LOGI("WEBSOCKET", "Connect to the websocket server");
-    esp_event_post(APP_EVENTS, APP_EVENT_NTP_SYNC_SUCCESS, NULL, 0, portMAX_DELAY);
+    if (!g_cloud) {
+        g_cloud = cloud_start(xcp_connect_cb);
+    }
 }
 
 // 初始化NTP时间同步
 static void init_ntp(void)
 {
-    ESP_LOGI(TAG, "初始化NTP时间同步...");
-    esp_event_post(APP_EVENTS, APP_EVENT_NTP_SYNC_START, NULL, 0, portMAX_DELAY);
+    hal_log_info("初始化NTP时间同步...");
 
     setenv("TZ", "CST-8", 1);
     tzset();
@@ -70,57 +84,122 @@ static void init_ntp(void)
     esp_sntp_init();
 }
 
-static void ws_connect_start()
+static void xcp_connect_cb_inloop(void *p)
 {
-    websocket_client_config_t ws_config = {
-        .uri = NULL,
-        .ssl_enable = WS_SSL_ENABLE,
-        .cert_pem = NULL,
-        .use_global_ca_store = false,
-        .skip_cert_verify = false,
-        .auto_reconnect = true,
-        .reconnect_timeout_ms = 10000,
-        .network_timeout_ms = 10000
-    };
-
-    ws_auth_config ws_auth_conf = {
-        .accessKeyID = "9bd7f169bb504ceab47abcbd",
-        .accessKeySecret = "b180714bfac149c699ca8a3bc1d7324a",
-        .version = "V2",
-        .botid = get_botid()
-    };
-
-    char *uri_params = ws_generate_auth_params(&ws_auth_conf);
-    if (!uri_params) {
-        ESP_LOGE(TAG, "Generate WebSocket params error");
+    int is_connect = (int) p;
+    hal_log_info("xcp connect(%d)\n", is_connect);
+    if (!g_cloud) {
+        wifi_set_connect_status(WIFI_CONNECT_CLOUD_DISCONNECT);
         return;
     }
-
-    int uri_len = strlen(uri_params) + strlen(WS_URI) + 1;
-    char *uri = (char *)malloc(uri_len);
-    if (!uri) {
-        ESP_LOGE(TAG, "OOM at alloc uri");
-        free(uri_params);
-        return;
-    }
-
-    memset(uri, 0x00, uri_len);    
-    snprintf(uri, uri_len, "%s%s", WS_URI, uri_params);
-    ESP_LOGI(TAG, "Websocket URI: %s", uri);
-    ws_config.uri = uri;
-    
-    esp_err_t ret = websocket_client_init(&ws_config);
-    if (ret != ESP_OK) {
-        ESP_LOGE(TAG, "WebSocket客户端初始化失败: %s", esp_err_to_name(ret));
-    }
-
-    if (uri) {
-        free(uri);
-    }
-    if (uri_params) {
-        free(uri_params);
+    if (is_connect) {
+        wifi_set_connect_status(WIFI_CONNECT_CLOUD_CONNECT);
+        if (g_connect_timer) {
+            evloop_timer_cancel(get_global_evloop(), g_connect_timer);
+            g_connect_timer = 0;
+        }
+        if ((g_wifi_ssid != NULL) && (g_wifi_psk != NULL)) {
+            wifi_manager_save_config(g_wifi_ssid, g_wifi_psk);
+            free(g_wifi_ssid);
+            g_wifi_ssid = NULL;
+            free(g_wifi_psk);
+            g_wifi_psk = NULL;
+        }
+        cJSON *get_access_key = xiot_get_access_key_query_iq_create(ACCESS_KEY_GET_ID);
+        xcp_client_send(g_cloud, get_access_key);
+        cJSON_Delete(get_access_key);
+    } else {
+        wifi_set_connect_status(WIFI_CONNECT_CLOUD_DISCONNECT);
     }
 }
+
+static void xcp_connect_cb(void *param, int is_connect)
+{
+    evloop_run(get_global_evloop(), xcp_connect_cb_inloop, NULL, (void *)is_connect);
+}
+
+void wifi_event_callback(wifi_mgr_event_t event, void *data)
+{
+    if (event == WIFI_MGR_EVENT_SCAN_DONE) {
+        hal_log_info(">>> WIFI_MGR_EVENT_SCAN_DONE");
+    } else if (event == WIFI_MGR_EVENT_GOT_IP) {
+        hal_log_info(">>> WIFI_MGR_EVENT_GOT_IP");
+        init_ntp();
+        wifi_set_connect_status(WIFI_CONNECT_CLOUD_CONNECT);
+    } else if (event == WIFI_MGR_EVENT_DISCONNECTED) {
+        hal_log_info("WIFI_MGR_EVENT_DISCONNECTED");
+        if (g_cloud) {
+            cloud_stop(g_cloud);
+        }
+        wifi_set_connect_status(WIFI_DISCONNECT_CLOUD_DISCONNECT);
+    }
+    return ;
+}
+
+static int cloud_mode_start(void)
+{
+    char ssid[128] = {0};
+    char psk[128] = {0};
+
+    int ret = wifi_manage_load_config(ssid, psk);
+    if (ret != 0) {
+        hal_log_err(">>> wifi_manager_load_config failed");
+        return -1;
+    }
+
+    wifi_manager_connect(ssid, psk);
+    return 0;
+}
+static void config_mode_start(int timeout)
+{
+    nimble_adv_start();
+}
+
+static void connect_cloud_timeout(void *p)
+{
+    g_connect_timer = 0;
+    if (g_cloud) {
+        cloud_stop(g_cloud);
+        g_cloud = NULL;
+    }
+    if (g_wifi_ssid) {
+        free(g_wifi_ssid);
+        g_wifi_ssid = NULL;
+    }
+    if (g_wifi_psk) {
+        free(g_wifi_psk);
+        g_wifi_psk = NULL;
+    }
+    config_mode_start(NET_CONFIG_TIMEOUT);
+}
+
+static void ble_config_cb(void *usr_data, const char *url, const char *ssid, const char *psk, void *raw_param)
+{
+    if (url == NULL) {
+        hal_kv_del(KV_SERVER_URL);
+        return;
+    }
+    int len = strlen(url) + 1;
+    int ret = hal_kv_set(KV_SERVER_URL, url, len);
+    if (ret != ESP_OK) {
+        hal_log_warn("key: KV_SERVER_URL set url: %s failed", url);
+    }
+
+    if (g_wifi_ssid) {
+        free(g_wifi_ssid);
+    }
+    if (g_wifi_psk) {
+        free(g_wifi_psk);
+    }
+    g_wifi_ssid = strdup(ssid);
+    g_wifi_psk = strdup(psk);
+
+    nimble_adv_stop();
+
+    wifi_manager_connect(ssid, psk);
+    g_connect_timer = evloop_timer_create(get_global_evloop(), NET_CONFIG_TIMEOUT2, 0, connect_cloud_timeout, NULL, NULL);
+}
+
 
 void timer_callback() 
 {
@@ -130,183 +209,60 @@ void timer_callback()
             esp_get_minimum_free_heap_size());
 }
 
+#include "ac_test.h"
+
+
+#define TEST_CONFIG     0
 void app_main(void)
 {
-    // 初始化NVS
-    esp_err_t ret = nvs_flash_init();
-    if (ret == ESP_ERR_NVS_NO_FREE_PAGES || ret == ESP_ERR_NVS_NEW_VERSION_FOUND) {
-        ESP_ERROR_CHECK(nvs_flash_erase());
-        ret = nvs_flash_init();
-    }
-    ESP_ERROR_CHECK(ret);
+    hal_kv_init();
 
-    ESP_LOGI(TAG, "ESP32 启动成功");
+    hal_log_set_level(HAL_LOG_LEVEL_INFO);
 
     // 初始化全局配置
     global_config_init();
 
+    // q_evloop = evloop_thread_create2("q_evloop", 4096, 5);
+    // g_evloop = evloop_thread_create2("g_evloop", 1024 * 10, 3);
+    g_evloop = evloop_thread_create2("g_evloop", 1024 *4, 3);
+#if TEST_CONFIG
+    char ssid[128] = "smallxing";
+    char psk[128] = "zhaoxing123";
+    wifi_manager_save_config(ssid, psk);
+
+#endif
+
+    wifi_manager_init();
+    wifi_manager_register_callback(wifi_event_callback);
+
+    voice_process_handler();
+    nimble_client_set_notify_callback(voice_notify_handler);
+
+    uart_recive_handler();
+
+#if TEST_CONFIG
+
+    start_ac_controller_test();
+
+#endif
+    // start_ac_controller_test();
     audio_message_set();
 
-    // 创建默认事件循环
-    ESP_ERROR_CHECK(esp_event_loop_create_default());
+    uint8_t mac[6];
+    ESP_ERROR_CHECK(esp_read_mac(mac, ESP_MAC_BT));
+    hal_log_info("module mac: %02x:%02x:%02x:%02x:%02x:%02x", mac[0], mac[1], mac[2], mac[3], mac[4],mac[5]);
 
-    // 注册事件处理器
-    ESP_ERROR_CHECK(esp_event_handler_register(APP_EVENTS, ESP_EVENT_ANY_ID, 
-                                             wifi_event_handler, NULL));
-    ESP_ERROR_CHECK(esp_event_handler_register(APP_EVENTS, ESP_EVENT_ANY_ID, 
-                                             websocket_event_handler, NULL));
 
-    esp_wifi_set_ps(WIFI_PS_NONE);
-    // 配置并初始化WiFi
-    wifi_manager_config_t wifi_config = {
-        .ssid = WIFI_SSID,
-        .password = WIFI_PASSWORD,
-        .auto_reconnect = true,
-        .reconnect_interval = 5000
-    };
 
-    ESP_LOGI(TAG, "正在初始化WiFi...");
-    ret = wifi_manager_init(&wifi_config);
-    if (ret != ESP_OK) {
-        ESP_LOGE(TAG, "WiFi初始化失败: %s", esp_err_to_name(ret));
-        return;
+    nimble_app_set_cb(ble_config_cb, NULL);
+    nimble_app_start("JD.air-conditioner.7891DE0359D2", DEV_DID, mac, DEV_PRODUCT_ID);
+
+    if (cloud_mode_start()) {
+        config_mode_start(NET_CONFIG_TIMEOUT);
     }
-
-    // 初始化BLE GATT
-    ret = ble_gatt_init();
-    if (ret != ESP_OK) {
-        ESP_LOGE(TAG, "BLE GATT初始化失败: %d", ret);
-        return;
-    }
-
-    // 启动WiFi连接
-    ret = wifi_manager_start();
-    if (ret != ESP_OK) {
-        ESP_LOGE(TAG, "WiFi启动失败: %s", esp_err_to_name(ret));
-        return;
-    }
-
-    // 启动BLE GATT任务
-    ble_gatt_task();
-    
     // 主循环
     while (1) {
         timer_callback();   
         vTaskDelay(pdMS_TO_TICKS(1000));
-    }
-}
-
-
-
-// WiFi事件处理函数
-static void wifi_event_handler(void* handler_args, esp_event_base_t base, 
-                             int32_t id, void* event_data)
-{
-    if (base != APP_EVENTS) {
-        return;
-    }
-
-    switch (id) {
-        case APP_EVENT_WIFI_READY:
-            ESP_LOGI(TAG, "WiFi准备就绪");
-            break;
-
-        case APP_EVENT_WIFI_CONNECTED:
-            ESP_LOGI(TAG, "WiFi已连接");
-            break;
-
-        case APP_EVENT_WIFI_GOT_IP: {
-            esp_ip4_addr_t *ip = (esp_ip4_addr_t *)event_data;
-            ESP_LOGI(TAG, "获取IP地址: " IPSTR, IP2STR(ip));
-            time_t now;
-            time(&now);
-            if (now <= 1755000000) {
-                init_ntp();
-            }
-            break;
-        }
-
-        case APP_EVENT_WIFI_DISCONNECTED:
-            ESP_LOGW(TAG, "WiFi连接断开");
-            break;
-
-        default:
-            break;
-    }
-}
-
-static void ws_send_first_config()
-{
-    char buff[1024] = {0x00};
-    char mid[UUID_STRING_LEN +1];
-    uuid_generate(mid);
-    int ret = CLIENT_VOICE_CHAT_UPDATE_FIRST_JSON_STRING(buff, mid, get_uid(), get_did(), NULL, NULL, get_botid());
-    websocket_client_send_text(buff, ret);
-    return;
-}
-
-// WebSocket事件处理函数
-static void websocket_event_handler(void* handler_args, esp_event_base_t base, 
-                                  int32_t id, void* event_data)
-{
-    if (base != APP_EVENTS) {
-        return;
-    }
-
-    switch (id) {
-        case APP_EVENT_NTP_SYNC_START:
-            ESP_LOGI(TAG, "开始NTP时间同步...");
-            break;
-
-        case APP_EVENT_NTP_SYNC_SUCCESS:
-            ESP_LOGI(TAG, "NTP时间同步成功，开始WebSocket连接");
-            ws_connect_start();
-            break;
-
-        case APP_EVENT_NTP_SYNC_FAILED:
-            ESP_LOGE(TAG, "NTP时间同步失败");
-            break;
-
-        case APP_EVENT_WS_CONNECTED:
-            ESP_LOGI(TAG, "WebSocket已连接");
-            ws_send_first_config();
-            break;
-
-        case APP_EVENT_WS_DISCONNECTED:
-            ESP_LOGW(TAG, "WebSocket连接断开");
-            break;
-
-        case APP_EVENT_WS_DATA: {
-            app_event_ws_data_t *ws_data = (app_event_ws_data_t *)event_data;
-            if (ws_data->is_text) {
-                ws_protocol_data_t data;
-                ws_parse_result_t result = ws_protocol_parse_json((char *)ws_data->data, &data);
-                if (result != WS_PARSE_OK) {
-                    break;
-                }
-                if (data.type == VOICE_WS_PROTOCOL_ASR) {
-                    ESP_LOGI(TAG, "收到语音识别结果: %s,语言：%s", data.asr.text, data.asr.lang);
-                } else if (data.type == VOICE_WS_PROTOCOL_AGENT) {
-                    ESP_LOGI(TAG, "收到机器人回复: %s", data.agent.content);
-                } else if (data.type == VOICE_WS_PROTOCOL_EVENT) {
-                    if (strcmp(data.event.eventType, "REPEAT_CLIENT_SESSION") == 0) {
-                        ESP_LOGI(TAG, "REPEAT_CLIENT_SESSION EVENT  esp_restart");
-                        // esp_restart();
-                    }
-                }
-                ws_protocol_free_data(&data);
-                
-            } else {
-                // ESP_LOGI(TAG, "收到WebSocket二进制数据，长度: %d", ws_data->data_len);
-            }
-            break;
-        }
-
-        case APP_EVENT_WS_ERROR:
-            ESP_LOGE(TAG, "WebSocket错误");
-            break;
-
-        default:
-            break;
     }
 }
