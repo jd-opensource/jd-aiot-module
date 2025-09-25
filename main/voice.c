@@ -1,17 +1,31 @@
 #include <string.h>
+#include "mbedtls/base64.h"
 
 #include "ring_buf.h"
 #include "ima_adpcm_codec.h"
 #include "voice.h"
 #include "hal_log.h"
+#include "xcp_client.h"
+
+#include "ws_params.h"
+#include "global.h"
 
 ima_adpcm_decoder_state_t decoder;
 ring_buffer_handle_t ringbuffer;
 
+bool xcp_transmit_is_start = false;
+
 void voice_notify_handler(uint16_t conn_handle, uint16_t char_handle, 
                                     const uint8_t *data, uint16_t len)
 {
-    hal_log_info("voice notify handler: conn_id = %d, char_handle = %d, len = %d", conn_handle, char_handle, len);
+    // hal_log_info("voice notify handler: conn_id = %d, char_handle = %d, len = %d", conn_handle, char_handle, len);
+
+    if (!xcp_transmit_is_start) {
+        hal_log_info("voice start_transmission");
+        xcp_transmit_is_start = true;
+        voice_start_transmission();
+        voice_send_first_config();
+    }
 
     voice_notify_prop_t voice_notify_data;
     voice_notify_data.len = data[1] << 8 | data[0];
@@ -44,6 +58,11 @@ void audio_consumer_task(void *pv_parameters)
         return;
     }
 
+    audio_message_t *am = audio_message_get();
+    if (!am) {
+        hal_log_err("Failed to crate audio message struct.");
+        goto exit;
+    }
     int frame_index = 0;
     while (1) {
         int read_len = ring_buffer_read(ringbuffer, audio_data);
@@ -55,9 +74,15 @@ void audio_consumer_task(void *pv_parameters)
         if ((read_len == VOICE_GATT_END_DATA_LEN) && 
             (strncmp((char *)audio_data, VOICE_GATT_END_DATA, VOICE_GATT_END_DATA_LEN) == 0)) {
                 hal_log_info("audio_finish_event_send");
-                // audio_finish_event_send();
+                if (xcp_transmit_is_start) {
+                    xcp_transmit_is_start = false;
+                    // 结束包
+                    audio_finish_event_package(am);
+                    // 转发结束包
+                    voice_stop_transmission();
+                }
                 continue;
-            }
+        }
         size_t decoded_samples = 0;
         ima_adpcm_error_t ret = ima_adpcm_decoder_reset(&decoder);
         if (ret != IMA_ADPCM_SUCCESS) {
@@ -65,6 +90,7 @@ void audio_consumer_task(void *pv_parameters)
             continue;
         }
 
+        hal_log_info("ima_adpcm_decode");
         ret = ima_adpcm_decode(&decoder, 
                                 audio_data,
                                 read_len,
@@ -74,16 +100,21 @@ void audio_consumer_task(void *pv_parameters)
         if (ret == IMA_ADPCM_SUCCESS) {
             frame_index ++;
             if (frame_index >= 1) {
-                // aduio_message_send();
+                audio_message_send(am, (uint8_t *)decoded_pcm, frame_index * 800);
                 frame_index = 0;
             }
         }
     }
 
+exit:
     if (decoded_pcm) {
         free(decoded_pcm);
         decoded_pcm = NULL;
-    } 
+    }
+    if (am) {
+        free(am);
+        am = NULL;
+    }
     vTaskDelete(NULL);
 }
 
@@ -97,11 +128,286 @@ void voice_process_handler(void)
     }
 
     // 创建环形缓冲区
-    ringbuffer = ring_buffer_init(40);
+    ringbuffer = ring_buffer_init(20);
     if (ringbuffer == NULL) {
         hal_log_err("Failed to create ring buffer");
         return;
     }
 
     xTaskCreate(audio_consumer_task, "audio_consumer_task", 4096, NULL, 5, NULL);
+}
+
+/*****
+ * 语音转发
+ */
+
+#define WS_VOICE_URL        "ws://joyinside-inner.jd.local"
+#define WS_VOICE_TEST_URL   "ws://joyinside.jd.local"
+#define WS_VOICE_PATH       "/soulmate/voiceCall/v4"
+
+#define base64_max_size(bin_len) (4 * ((bin_len + 2) / 3))
+#define CMD_MAX_LEN 256
+#define MAX_FRAME_SIZE (800)
+
+char session_id[UUID_STRING_LEN +1];
+int voice_start_transmission(void)
+{
+    ws_auth_config ws_auth_conf = {
+        .accessKeyID = "9bd7f169bb504ceab47abcbd",
+        .accessKeySecret = "b180714bfac149c699ca8a3bc1d7324a",
+        .version = "V2",
+        .botid = get_botid()
+    };
+    char access_sign[33] = {0};
+    char *uri_params = ws_generate_auth_params(&ws_auth_conf, &access_sign);
+    if (!uri_params) {
+        hal_log_err("Generate WebSocket params error");
+        return -1;
+    }
+
+    char buff[1024] = {0x00};
+    uuid_generate(session_id);
+    int ret = XIOT_START_TRANSMISSION(buff, 1024, session_id, WS_VOICE_TEST_URL, WS_VOICE_PATH, uri_params, access_sign);
+    hal_log_info("Start transmission: %s", buff);
+    return xcp_client_send_raw(get_xcp_client_ctx(), (const uint8_t *)buff, strlen(buff));
+}
+
+int voice_stop_transmission(void)
+{
+    int len = 200;
+    char *buff = (char *)malloc(len);
+    int ret = XIOT_STOP_TRANSMISSION(buff, len, session_id);
+    hal_log_info("%s", buff);
+    ret = xcp_client_send_raw(get_xcp_client_ctx(), (const uint8_t *)buff, strlen(buff));
+    free(buff);
+    return ret;
+}
+
+static char* escape_json_string(const char* input) {
+    size_t len = strlen(input);
+    // 计算转义后需要的空间（最坏情况：每个字符都需要转义）
+    size_t escaped_len = len * 2 + 1;
+    char* escaped = malloc(escaped_len);
+    if (!escaped) return NULL;
+    
+    size_t j = 0;
+    for (size_t i = 0; i < len; i++) {
+        switch (input[i]) {
+            case '"': 
+                escaped[j++] = '\\';
+                escaped[j++] = '"';
+                break;
+            case '\\': 
+                escaped[j++] = '\\';
+                escaped[j++] = '\\';
+                break;
+            case '\b': 
+                escaped[j++] = '\\';
+                escaped[j++] = 'b';
+                break;
+            case '\f': 
+                escaped[j++] = '\\';
+                escaped[j++] = 'f';
+                break;
+            case '\n': 
+                escaped[j++] = '\\';
+                escaped[j++] = 'n';
+                break;
+            case '\r': 
+                escaped[j++] = '\\';
+                escaped[j++] = 'r';
+                break;
+            case '\t': 
+                escaped[j++] = '\\';
+                escaped[j++] = 't';
+                break;
+            default:
+                escaped[j++] = input[i];
+                break;
+        }
+    }
+    escaped[j] = '\0';
+    return escaped;
+}
+
+/**
+ * @brief 
+ * 
+ * @param data 
+ * @param data_len 
+ * @return int 
+ */
+int voice_transmit_send(const char *data, size_t data_len)
+{
+    if (!data || data_len == 0) {
+        hal_log_err("Invalid patameters");
+        return -1;
+    }
+
+    int buff_size = data_len + CMD_MAX_LEN;
+    char *buff = (char *)malloc(buff_size);
+    if (!buff) {
+        hal_log_err("Malloc failed");
+        return -1;
+    }
+    memset(buff, 0, buff_size);
+
+    // int ret = XIOT_TRANSMIT_HEAD(buff, buff_size, session_id);
+    // if (ret < 0) {
+    //     hal_log_err("Failed to create audio send json string head.\n");
+    //     return -1;
+    // }
+    // int buff_len = 0;
+    // buff_len += ret;
+
+    // memcpy(buff + buff_len, data, data_len);
+    // buff_len += data_len;
+
+    // ret = XIOT_TRANSMIT_END(buff + buff_len, buff_size - buff_len);
+
+    int ret = XIOT_TRANSMIT(buff, buff_size, session_id, data);
+    if (ret < 0) {
+        hal_log_err("Failed to create audio send json string head.\n");
+        return -1;
+    }
+
+    // hal_log_info("%s", buff);
+    ret = xcp_client_send_raw(get_xcp_client_ctx(), (const uint8_t *)buff, strlen(buff));
+    free(buff);
+    return ret;
+}
+
+void voice_send_first_config()
+{
+    char buff[1024] = {0x00};
+    char mid[UUID_STRING_LEN +1];
+    uuid_generate(mid);
+    int ret = CLIENT_VOICE_CHAT_UPDATE_FIRST_JSON_STRING(buff, mid, get_uid(), get_did(), NULL, NULL, get_botid());
+
+    char *escaped_data = escape_json_string(buff);
+    if (!escaped_data) {
+        return;
+    }
+
+    voice_transmit_send(escaped_data, strlen(escaped_data));
+    free(escaped_data);
+
+    return;
+}
+
+audio_message_t *g_audio_message;
+audio_message_t* audio_message_create(int audio_max_len)
+{
+    audio_message_t *msg = (audio_message_t*)malloc(sizeof(audio_message_t) + base64_max_size(audio_max_len) + CMD_MAX_LEN);
+    if (!msg) {
+        hal_log_err("Invalid parameters");
+        return NULL;
+    }
+    msg->buffer = (char *)msg + sizeof(audio_message_t);
+    msg->buffer_size = base64_max_size(audio_max_len) + CMD_MAX_LEN;
+    msg->buffer_len = 0;
+    msg->index = 1;  // 从1开始
+
+    // 生成消息ID
+    uuid_generate(msg->mid);
+    
+    return msg;
+}
+
+int audio_message_send(audio_message_t *msg, const uint8_t *audio_data, size_t data_len)
+{
+    if (!msg || !audio_data || data_len == 0) {
+        hal_log_err("Invaliad parameters");
+        return -1;
+    }
+    msg->buffer_len = 0;
+
+    int ret = AUDIO_SEND_JSON_STRING_HEAD(msg->buffer, msg->buffer_size, msg->mid, get_uid(), msg->index++);
+    if (ret < 0) {
+        hal_log_err("Failed to create audio send json string head.");
+        return -1;
+    }
+    msg->buffer_len += ret;
+    size_t base64_len = 0;
+
+    if (mbedtls_base64_encode((unsigned char *)msg->buffer + msg->buffer_len,
+                            msg->buffer_size - msg->buffer_len,
+                            &base64_len, audio_data, data_len) != 0) {
+        hal_log_err("Failed to encode audio data to base64");
+        return -1;
+    }
+    msg->buffer_len += base64_len;
+
+    ret = AUDIO_SEND_JSON_STRING_END(msg->buffer + msg->buffer_len, msg->buffer_size - msg->buffer_len);
+    if (ret < 0) {
+        hal_log_err("Failed to append the audio send json end.\n");
+        return -1;
+    }
+    msg->buffer_len += ret;
+
+    char *escaped_data = escape_json_string(msg->buffer);
+    if (!escaped_data) {
+        return -1;
+    }
+
+    voice_transmit_send(escaped_data, strlen(escaped_data));
+    free(escaped_data);
+
+    hal_log_info("Audio message sent successfully: mid=%s, index=%d",
+              msg->mid, msg->index - 1);
+    return 0;
+}
+
+int audio_message_reset(audio_message_t *am)
+{
+    if (!am) {
+        return -1;
+    }
+    am->buffer_len = 0;
+    am->index = 1;  // 从1开始
+
+    // 生成消息ID
+    uuid_generate(am->mid);
+
+    return 0;
+}
+
+int audio_finish_event_package(audio_message_t *am)
+{
+    am->buffer_len = 0;
+
+    int ret = AUDIO_EVENT_SEND_FILINSH(am->buffer, am->buffer_size, am->mid, get_uid());
+    if (ret < 0) {
+        hal_log_err("Failed to create audio finish message json.");
+        return -1;
+    }
+
+    am->buffer_len += ret;
+    char *escaped_data = escape_json_string(am->buffer);
+    if (!escaped_data) {
+        return -1;
+    }
+
+    voice_transmit_send(escaped_data, strlen(escaped_data));
+    free(escaped_data);
+    
+    audio_message_reset(am);
+    return 0;
+}
+
+void audio_message_set(void)
+{
+    g_audio_message = audio_message_create(4000);
+    if (!g_audio_message) {
+        hal_log_err("Failed to create audio message");
+    }
+    return;
+}
+
+audio_message_t *audio_message_get(void)
+{
+    if (g_audio_message == NULL) {
+        audio_message_set();
+    }
+    return g_audio_message;    
 }
