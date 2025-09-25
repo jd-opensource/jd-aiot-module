@@ -216,7 +216,7 @@ static void nimble_on_sync(void)
     hal_log_info("NimBLE同步完成，开始广播和扫描");
 
     /* 同时启动server广播和client扫描 */
-    start_advertise();
+    // start_advertise();
 
     /* 延迟启动扫描，避免冲突 */
     vTaskDelay(500 / portTICK_PERIOD_MS);
@@ -250,7 +250,7 @@ static void nimble_host_task(void *param)
  * @param mac MAC地址
  * @param pid 产品ID
  */
-void nimble_app_start(const char *name, const uint8_t *psk, const char *did, const uint8_t *mac, uint32_t pid)
+void nimble_app_start(const char *name, const char *did, const uint8_t *mac, uint32_t pid)
 {
     if (_running) {
         hal_log_info("NimBLE应用已在运行");
@@ -270,7 +270,7 @@ void nimble_app_start(const char *name, const uint8_t *psk, const char *did, con
     ble_svc_gatt_init();
 
     /* 初始化GATT TLS服务 */
-    int rc = gatt_tls_srv_init(psk);
+    int rc = gatt_tls_srv_init();
     assert(rc == 0);
 
     /* 初始化client模块 */
@@ -325,8 +325,12 @@ const uint8_t* nimble_app_get_mac_address(void)
     return _dev_mac;
 }
 
-/**
- * 向目标设备写入数据（兼容性接口）
- * @param data 要写入的数据
- * @param len 数据长度
- */
+void nimble_adv_start(void)
+{
+    start_advertise();
+}
+
+void nimble_adv_stop(void)
+{
+    ble_gap_adv_stop();
+}

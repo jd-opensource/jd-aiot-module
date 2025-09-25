@@ -432,7 +432,7 @@ int ble_gatt_connection_event_recv(struct ble_gap_event *event, void *arg)
     return 0;
 }
 
-int gatt_tls_srv_init(const uint8_t *psk)
+int gatt_tls_srv_init(void)
 {
     int rc = ble_gatts_count_cfg(gatt_tls_svcs);
     if (rc != 0) {

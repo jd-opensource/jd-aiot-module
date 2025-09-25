@@ -6,6 +6,5 @@ idf_component_register(SRCS
                     "gatt_tls/aciga_gatt_tls.c" 
                     "gatt_tls/lower_tls.c" 
                     "gatt_tls/upper_tls.c" 
-                    # "gatt_tls/ecc_dh.c"
                     INCLUDE_DIRS "." "gatt_tls"
-                    PRIV_REQUIRES bt hal_log mbedtls)
+                    PRIV_REQUIRES bt hal_log mbedtls dev_info)

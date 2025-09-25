@@ -12,6 +12,7 @@
  */
 #include "nimble_client.h"
 #include "hal_log.h"
+#include "dev_info.h"
 #include "esp_nimble_hci.h"
 #include "nimble/nimble_port.h"
 #include "nimble/nimble_port_freertos.h"
@@ -119,7 +120,7 @@ static int check_target_ad_type(const uint8_t *adv_data, uint8_t adv_len)
     }
 
     uint8_t ad_data_type = adv_data[4];
-    hal_log_err("check_target_ad_type 0x%02X", ad_data_type);
+    // hal_log_err("check_target_ad_type 0x%02X", ad_data_type);
     return ad_data_type;
 }
 
@@ -189,7 +190,7 @@ static void retry_init_packet_task(void *param)
 
     vTaskDelete(NULL);
 }
-
+#include "dev_info.h"
 static void bind_response_handle(const uint8_t *data, uint16_t len)
 {
     if (data == NULL || len != 10) {
@@ -209,6 +210,11 @@ static void bind_response_handle(const uint8_t *data, uint16_t len)
         printf("%d, ", server_mac[i]);
     }
     printf("\n");
+
+    ble_bind_info_t bind_info;
+    memcpy(bind_info.mac, &data[4], 6);
+    bind_info.status = BLE_BIND_STATUS_TRUE;
+    set_ble_bind_info(&bind_info);
     return;
 }
 
@@ -384,6 +390,15 @@ static int exchange_mtu_cb(uint16_t conn_handle, const struct ble_gatt_error *er
  */
 int nimble_client_init(void)
 {
+    ble_bind_info_t bind_info;
+    int ret = get_ble_bind_info(&bind_info);
+    if (ret < 0) {
+        hal_log_err("get_ble_bind_info failed; ret:%d", ret);
+    }
+    if (bind_info.status != BLE_BIND_STATUS_FALSE) {
+        memcpy(server_mac, bind_info.mac, 6);
+    }
+
     /* 重置所有状态 */
     memset(&client_state, 0, sizeof(client_state));
     client_scanning = false;
@@ -543,7 +558,7 @@ int nimble_client_disconnect(void)
     }
 
     int rc = ble_gap_terminate(client_state.conn_handle, BLE_ERR_REM_USER_CONN_TERM);
-    if (rc != 0) {
+    if ((rc != 0) && (rc != BLE_HS_ENOTCONN)) {
         hal_log_err("断开连接失败: %d", rc);
         return rc;
     }
@@ -719,7 +734,7 @@ int nimble_client_handle_gap_event(struct ble_gap_event *event, void *arg)
                     hal_log_err("BLE_AD_DATA_TYPE_BIND");
                     is_bind_request = true;
                 } else if (ret == BLE_AD_DATA_TYPE_RETURN_LINK) {
-                    hal_log_err("BLE_AD_DATA_TYPE_RETURN_LINK");
+                    //hal_log_err("BLE_AD_DATA_TYPE_RETURN_LINK");
                     is_bind_request = false;
                 } else {
                     return 0;
@@ -753,8 +768,8 @@ int nimble_client_handle_gap_event(struct ble_gap_event *event, void *arg)
                 if (rc != 0) {
                     hal_log_err("解析通知数据失败: %d", rc);
                 }
-                hal_log_info("recv notify data: handle=%d, len=%d", 
-                            event->notify_rx.attr_handle, data_len);
+                // hal_log_info("recv notify data: handle=%d, len=%d", 
+                //             event->notify_rx.attr_handle, data_len);
 
                 if (data[2] == BLE_NOTIFY_BIND_RESPONSE) {
                     hal_log_info("recv bind response");

@@ -9,10 +9,9 @@ extern "C" {
 
 /**
  * 初始化GATT TLS服务
- * @param psk 预共享密钥
  * @return 0表示成功，其他值表示错误
  */
-int gatt_tls_srv_init(const uint8_t *psk);
+int gatt_tls_srv_init(void);
 
 /**
  * 重置GATT TLS连接句柄

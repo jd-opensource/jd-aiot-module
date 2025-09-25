@@ -6,7 +6,11 @@
 typedef void (*nimble_app_cb_t)(void *usr_data, const char *url, const char *ssid, const char *psk, void *raw_param);
 void nimble_app_set_cb(nimble_app_cb_t cb, void *usr_data);
 
-void nimble_app_start(const char *name, const uint8_t *psk, const char *did, const uint8_t *mac, uint32_t pid);
+void nimble_app_start(const char *name, const char *did, const uint8_t *mac, uint32_t pid);
 void nimble_app_stop(void);
+
+void nimble_adv_start(void);
+
+void nimble_adv_stop(void);
 
 #endif
