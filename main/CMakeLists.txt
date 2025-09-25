@@ -1,14 +1,20 @@
 idf_component_register(
     SRCS
         "main.c"
-        "wifi_manager.c"
         "hmac_signature.c"
-        "app_events.c"
-        "global_config.c"
-        "dev_info.c"
         "voice.c"
+        "global.c"
+        "cloud.c"
+        "ws_params.c"
         "uart_protocol/air_controller.c"
         "uart_protocol/uart_handler.c"
+        "uart_protocol/test/ac_controller_test.c"
+        "uart_protocol/test/ac_test.c"
+        "ota/ota.c"
     INCLUDE_DIRS 
-        "./include" "." "uart_protocol"
+        "include" 
+        "." 
+        "uart_protocol" 
+        "uart_protocol/test"
+        "ota"
 )
