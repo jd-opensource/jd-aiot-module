@@ -5,7 +5,6 @@
 #include "esp_event.h"
 #include "esp_log.h"
 #include "freertos/event_groups.h"
-#include "app_events.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -130,22 +129,17 @@ bool wifi_manager_is_ssid_available(const char *ssid);
 /**
  * @brief 保存配置到 NVS
  */
-esp_err_t wifi_manager_save_config(const wifi_mgr_config_t *config);
+int wifi_manager_save_config(const char *ssid, const char *psk);
 
 /**
  * @brief 从 NVS 加载配置
  */
-esp_err_t wifi_manager_load_config(wifi_mgr_config_t *config);
-
-/**
- * @brief 检查是否有保存的配置
- */
-bool wifi_manager_has_saved_config(void);
+int wifi_manage_load_config(char ssid[WIFI_SSID_MAX_LEN], char psk[WIFI_PASSWORD_MAX_LEN]);
 
 /**
  * @brief 清除保存的配置
  */
-esp_err_t wifi_manager_clear_config(void);
+int wifi_manager_clear_config(void);
 
 /* ==================== 事件回调 ==================== */
 
