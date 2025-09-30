@@ -425,6 +425,9 @@ static int iq_parse_content(cJSON *content, xiot_cloud_msg_t *msg, did_vector_t 
     case XIOT_MSG_TYPE_IO_QUERY_BYEBYE:
     case XIOT_MSG_TYPE_IQ_RESULT_BYEBYE:
     case XIOT_MSG_TYPE_IQ_RESULT_SET_ACCESS_KEY:
+    case XIOT_MSG_TYPE_IQ_RESULT_START_TRANSMISSION:
+    case XIOT_MSG_TYPE_IQ_RESULT_TRANSMIT:
+    case XIOT_MSG_TYPE_IQ_RESULT_STOP_TRANSMISSION:
         return 0;
     }
 
@@ -549,17 +552,27 @@ static int message_parse(cJSON *message, _msg_internal_t *msg)
         
         hal_log_info("want topic(%s), real(%s)", TOPIC_TRANSMISSION, cJSON_GetStringValue(topic));
         if (!strcmp(cJSON_GetStringValue(type), TYPE_SESSION_CREATED)) {
-            CJSON_GET_FIELD_AND_CHECK_TYPE(payload, sessionId, cJSON_IsObject, return -1);
-            hal_log_err("session-created success, sessionId:%s", cJSON_GetStringValue(sessionId));
+            CJSON_GET_FIELD_AND_CHECK_TYPE(payload, sessionId, cJSON_IsString, return -1);
+            hal_log_info("session-created success, sessionId:%s", cJSON_GetStringValue(sessionId));
         } else if (!strcmp(cJSON_GetStringValue(type), TYPE_EXCEPTION)) {
-            CJSON_GET_FIELD_AND_CHECK_TYPE(payload, exception, cJSON_IsObject, return -1);
-            CJSON_GET_FIELD_AND_CHECK_TYPE(payload, sessionId, cJSON_IsObject, return -1);
+            CJSON_GET_FIELD_AND_CHECK_TYPE(payload, exception, cJSON_IsString, return -1);
+            CJSON_GET_FIELD_AND_CHECK_TYPE(payload, sessionId, cJSON_IsString, return -1);
             hal_log_err("sessionId: %s, exception: %s", cJSON_GetStringValue(sessionId), cJSON_GetStringValue(exception));
         }
         return 0;
     }
 
-    if (!strcmp(TYPE_BIND, cJSON_GetStringValue(type))) {
+    if (!strcmp(TYPE_CHILD_ADD, cJSON_GetStringValue(type))) {
+        msg->cloud_msg.type = XIOT_MSG_TYPE_MESSAGE_CHILDREN_ADDED;
+    } else if (!strcmp(TYPE_CHILD_REMOVE, cJSON_GetStringValue(type))) {
+        msg->cloud_msg.type = XIOT_MSG_TYPE_MESSAGE_CHILDREN_REMOVED;
+    } else if (!strcmp(TYPE_PROP_CHANGE, cJSON_GetStringValue(type))) {
+        msg->cloud_msg.type = XIOT_MSG_TYPE_MESSAGE_PROPERTIES_CHANGED;
+    } else if (!strcmp(TYPE_EVNT_OCCUR, cJSON_GetStringValue(type))) {
+        msg->cloud_msg.type = XIOT_MSG_TYPE_MESSAGE_EVENT_OCCURRED;
+    } else if (!strcmp(TYPE_SUMMARY_CHANGE, cJSON_GetStringValue(type))) {
+        msg->cloud_msg.type = XIOT_MSG_TYPE_MESSAGE_SUMMARY_CHANGED;
+    } else if (!strcmp(TYPE_BIND, cJSON_GetStringValue(type))) {
         msg->cloud_msg.type = XIOT_MSG_TYPE_MESSAGE_DEV_BIND;
     } else if (!strcmp(TYPE_UNBIND, cJSON_GetStringValue(type))) {
         msg->cloud_msg.type = XIOT_MSG_TYPE_MESSAGE_DEV_UNBIND;

@@ -8,7 +8,7 @@
 #define	XCP_TLS_CRT_MODE			(2)
 #define	XCP_CONNECT_MODE			XCP_TLS_CRT_MODE
 
-#define DEV_DID							"AC1367"
+#define DEV_DID							"00@10wBV"
 
 #define DEV_PRODUCT_ID      			4895308
 
@@ -52,23 +52,21 @@
 
 #define XCP_DEV_CRT_PEM                                                 \
     "-----BEGIN CERTIFICATE-----\n"                                      \
-    "MIIBvjCCAWSgAwIBAgIUKX+b2zI81dcc0jdAyPO7NOM76/UwCgYIKoZIzj0EAwIw\n" \
-    "ODELMAkGA1UEBhMCQ04xFjAUBgNVBAoMDUpEIFhJT1QgQ2xvdWQxETAPBgNVBAMM\n" \
-    "CCouamQuY29tMCAXDTI1MDkwOTExNDcxOVoYDzIwNzUwODI4MTE0NzE5WjAyMQsw\n" \
-    "CQYDVQQGEwJDTjESMBAGA1UECgwJSkQgRGV2aWNlMQ8wDQYDVQQLDAZBQzEzNjcw\n" \
-    "WTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAAR+tuCwuMxHlzlXyjGHtSdNmpNygdN/\n" \
-    "XXn/Um2kkdrCDyEXt0BnDFrhr+r0oG4ANKFP0WVW+ZygzuYKxYfvB2Fwo1AwTjAM\n" \
-    "BgNVHRMBAf8EAjAAMB0GA1UdDgQWBBSQSGkPUU5TJw9Kt7a9p/uaCwGekzAfBgNV\n" \
-    "HSMEGDAWgBQeWz53tuviFUE6kIifVbJ/jzF5kjAKBggqhkjOPQQDAgNIADBFAiB7\n" \
-    "8URuujob6p1ukUkhKX112jnBD7Xd2DijmD63sXvmygIhANgNN6zuD4VEBL7i7cE7\n" \
-    "Z/o2bOZNl65MeKG3+b4p31HQ\n" \
+    "MIIBWzCCAQECBADk4cEwCgYIKoZIzj0EAwIwODELMAkGA1UEBhMCQ04xFjAUBgNV\n" \
+    "BAoMDUpEIFhJT1QgQ2xvdWQxETAPBgNVBAMMCCouamQuY29tMCAXDTI1MDkyMjA2\n" \
+    "MjI0MVoYDzIwNzUwOTEwMDYyMjQxWjA2MQswCQYDVQQGEwJDTjEUMBIGA1UECgwL\n" \
+    "SkQgREVWSUNFXzExETAPBgNVBAsMCDAwQDEwd0JWMFkwEwYHKoZIzj0CAQYIKoZI\n" \
+    "zj0DAQcDQgAEiP6o5nAN7X9TukFCixOvrQ0EDX5iX0dRd4eVtdLXm/4Yd3OzFmT7\n" \
+    "4aoqJgbeCqsEwgorsh2rHSFJV+8AigmUyjAKBggqhkjOPQQDAgNIADBFAiEA+u2U\n" \
+    "cdO32e9m6YZsxVxr22+nQ3b9IvBung06JwgD170CIGm/ua97jHAhxbScnQtHnQF0\n" \
+    "vIxxfow0Bu1pszMnHgwX\n" \
     "-----END CERTIFICATE-----\n"
 
 #define XCP_PRIV_KEY_PEM                                                 \
     "-----BEGIN EC PRIVATE KEY-----\n"                                      \
-    "MHcCAQEEIIJeq3v9em06NbkE0kVBlWmYTU8L29s6dcG6HQLBCLKDoAoGCCqGSM49\n" \
-    "AwEHoUQDQgAEfrbgsLjMR5c5V8oxh7UnTZqTcoHTf115/1JtpJHawg8hF7dAZwxa\n" \
-    "4a/q9KBuADShT9FlVvmcoM7mCsWH7wdhcA==\n" \
+    "MHcCAQEEIE0qZZz+Kp6fFvfTqur4Rxz5AHXznL4VnlJJkAg4SpGLoAoGCCqGSM49\n" \
+    "AwEHoUQDQgAEiP6o5nAN7X9TukFCixOvrQ0EDX5iX0dRd4eVtdLXm/4Yd3OzFmT7\n" \
+    "4aoqJgbeCqsEwgorsh2rHSFJV+8AigmUyg==\n" \
     "-----END EC PRIVATE KEY-----\n"
 
 #endif

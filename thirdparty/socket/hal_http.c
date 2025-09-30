@@ -283,3 +283,154 @@ exit:
     network_delete(network);
     return ret;
 }
+
+// 新增：自定义HTTP请求接口的辅助函数
+static int _http_send_custom_header(network_t *network, char *buf, const char *method,
+                                   const char *url, const char *headers, int content_len)
+{
+    char host[128], path[256], scheme[8];
+    int port;
+
+    url_parse(url, scheme, sizeof(scheme), host, sizeof(host), &port, path, sizeof(path));
+    
+    // 构建基本的HTTP请求行和Host头
+    int len = snprintf(buf, HTTP_DEFAULT_BUF_SIZE,
+                "%s %s HTTP/1.1\r\n"
+                "Host: %s\r\n"
+                , method, path, host);
+
+    // 添加自定义headers（如果提供）
+    if (headers && strlen(headers) > 0) {
+        len += snprintf(buf + len, HTTP_DEFAULT_BUF_SIZE - len, "%s", headers);
+        // 确保headers以\r\n结尾
+        if (headers[strlen(headers) - 1] != '\n') {
+            len += snprintf(buf + len, HTTP_DEFAULT_BUF_SIZE - len, "\r\n");
+        }
+    }
+
+    // 如果是POST/PUT等方法且有content_len，添加Content-Length头
+    if (content_len > 0) {
+        len += snprintf(buf + len, HTTP_DEFAULT_BUF_SIZE - len,
+                       "Content-Length: %d\r\n", content_len);
+    }
+
+    // 添加结束的空行
+    len += snprintf(buf + len, HTTP_DEFAULT_BUF_SIZE - len, "\r\n");
+
+    if (len >= HTTP_DEFAULT_BUF_SIZE) {
+        hal_log_err("buf(%d) is too small for %s header(%d)", HTTP_DEFAULT_BUF_SIZE, method, len);
+        return -1;
+    }
+
+    hal_log_debug("%s header:\n%s", method, buf);
+
+    int ret = network->write(network, (uint8_t *)buf, len, HTTP_DEFAULT_TIMEOUT);
+    if (ret != len) {
+        hal_log_err("send http %s header fail, ret(%d), want(%d)", method, ret, len);
+        return -1;
+    }
+
+    return 0;
+}
+
+// 新增：通用HTTP请求接口
+int hal_http_request(const char *method, const char *url, int opt_port,
+                    const char *headers, const char *body, int body_len,
+                    hal_http_recv_cb_t recv_cb, void *param)
+{
+    if (!method || !url) {
+        hal_log_err("invalid parameters: method or url is NULL");
+        return -1;
+    }
+
+    network_t *network = _http_connect(url, opt_port);
+    if (network == NULL)
+        return -1;
+
+    int ret = -1;
+
+    char *buf = (char *)malloc(HTTP_DEFAULT_BUF_SIZE + 1);
+    if (buf == NULL) {
+        hal_log_err("mem oob, http buf(%d)", HTTP_DEFAULT_BUF_SIZE);
+        goto exit;
+    }
+
+    // 发送HTTP请求头
+    int content_len = (body && body_len > 0) ? body_len : 0;
+    ret = _http_send_custom_header(network, buf, method, url, headers, content_len);
+    if (ret != 0)
+        goto exit;
+
+    // 如果有请求体，发送请求体数据
+    if (body && body_len > 0) {
+        ret = network->write(network, (uint8_t *)body, body_len, HTTP_DEFAULT_TIMEOUT);
+        if (ret != body_len) {
+            hal_log_err("send body data err, ret(%d), want(%d)", ret, body_len);
+            ret = -1;
+            goto exit;
+        }
+    }
+
+    // 接收响应
+    char *data_ptr;
+    int len;
+    ret = _http_recv_response(network, buf, &data_ptr, &len);
+    if (ret != 0)
+        goto exit;
+
+    // 如果提供了回调函数，处理响应数据
+    if (recv_cb) {
+        int user_ret = 0;
+        int offset = 0;
+        
+        // 解析Content-Length（如果存在）
+        int content_len = 0;
+        char *tmp_ptr = strstr(buf, Content_Length);
+        if (tmp_ptr) {
+            content_len = atoi(tmp_ptr + sizeof(Content_Length) - 1);
+            hal_log_debug("content_len = %d", content_len);
+        }
+
+        // 处理已接收的数据
+        if (len > 0) {
+            user_ret = recv_cb(param, (uint8_t *)data_ptr, len, offset, content_len);
+            offset += len;
+            content_len -= len;
+        }
+
+        // 继续接收剩余数据
+        while (!user_ret && content_len > 0) {
+            ret = network->read(network, (uint8_t *)buf, HTTP_DEFAULT_BUF_SIZE, HTTP_DEFAULT_TIMEOUT);
+            if (ret <= 0) {
+                hal_log_debug("network read ret(%d), break", ret);
+                ret = -1;
+                goto exit;
+            }
+            user_ret = recv_cb(param, (uint8_t *)buf, ret, offset, content_len + offset);
+            offset += ret;
+            content_len -= ret;
+        }
+    }
+
+    ret = 0;
+
+exit:
+    free(buf);
+    network->disconnect(network);
+    network_delete(network);
+    return ret;
+}
+
+// 新增：简化的GET请求接口
+int hal_http_get(const char *url, int opt_port, const char *headers,
+                hal_http_recv_cb_t recv_cb, void *param)
+{
+    return hal_http_request("GET", url, opt_port, headers, NULL, 0, recv_cb, param);
+}
+
+// 新增：简化的POST请求接口
+int hal_http_post(const char *url, int opt_port, const char *headers,
+                 const char *body, int body_len, hal_http_recv_cb_t recv_cb, void *param)
+{
+    return hal_http_request("POST", url, opt_port, headers, body, body_len, recv_cb, param);
+}

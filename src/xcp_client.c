@@ -257,7 +257,7 @@ static void *xcp_client_thread(void *p)
                 ctx->socket_err = 1;
             } else if (ret > 0) {
                 ctx->recv_buf[ret] = 0;
-                hal_log_verbose("recv(%d):%s", ret, ctx->recv_buf);
+                hal_log_warn("recv(%d):%s", ret, ctx->recv_buf);
                 xiot_cloud_msg_t *cloud_msg = xiot_cloud_msg_parse((char *)ctx->recv_buf, ret);
                 if (cloud_msg) {
                     ret = _cloud_msg_pre_process(ctx, cloud_msg);
@@ -265,7 +265,7 @@ static void *xcp_client_thread(void *p)
                         ctx->msg_cb(ctx->param, cloud_msg);
                     xiot_cloud_msg_free(cloud_msg);
                 } else {
-                    hal_log_err("cloud msg parse fail");
+                    hal_log_warn("cloud msg parse fail");
                 }
             } else {
                 _ping_handle(ctx);
@@ -362,7 +362,7 @@ int xcp_client_send(void *p, cJSON *data)
         if (json_data) {
             int len = strlen(json_data);
             ret = xcp_write(ctx->xcp, (uint8_t *)json_data, len, WS_CLIENT_SEND_TIMEOUT);
-            hal_log_verbose("(%d.%d) %s", len, ret, json_data);
+            hal_log_warn("(%d.%d) %s", len, ret, json_data);
             if (ret != 0) {
                 ctx->socket_err = 1;
                 hal_log_err("ws client send err");
