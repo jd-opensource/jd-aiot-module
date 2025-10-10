@@ -62,7 +62,11 @@ static int svc_dat_set(uint8_t *svc_dat, uint32_t pid, const char *did, const ui
     svc_dat[svc_len ++] = pid & 0xFF;
 
     // did
-    memcpy(svc_dat + svc_len, did, 8);
+    if (did) {
+        memcpy(svc_dat + svc_len, did, 8);
+    } else {
+        memset(svc_dat + svc_len, 0, 8);
+    }
     svc_len += 8;
 
     // mac

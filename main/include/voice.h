@@ -25,7 +25,7 @@
     snprintf(buf, len, "%s", "\"}}");
 
 #define XIOT_START_TRANSMISSION(buf, len, sessionid, host, path, uri_params, access_sign) \
-    snprintf(buf, len, "{\"iq\": {\"id\": \"111\",\"type\": \"query\",\"method\": \"urn:xiot:start-transmission\",\"content\": {\"sessionId\": \"%s\",\"target\": {\"ws\": {\"host\": \"%s\",\"path\": \"%s\"}},\"params\": \"%s\",\"keepalive\": 5,\"headers\": {\"Authorization\": \"Bearer %s\"}}}}", sessionid, host, path, uri_params, access_sign);
+    snprintf(buf, len, "{\"iq\": {\"id\": \"111\",\"type\": \"query\",\"method\": \"urn:xiot:start-transmission\",\"content\": {\"sessionId\": \"%s\",\"target\": {\"ws\": {\"host\": \"%s\",\"path\": \"%s\"}},\"params\": \"%s\",\"keepalive\": 15,\"headers\": {\"Authorization\": \"Bearer %s\"}}}}", sessionid, host, path, uri_params, access_sign);
 #define XIOT_TRANSMIT_HEAD(buf, len, sessionid) \
     snprintf(buf, len, "{\"iq\": {\"id\": \"112\",\"type\": \"query\",\"method\": \"urn:xiot:transmit\",\"content\": {\"sessionId\": \"%s\",\"data\": \"", sessionid);
 

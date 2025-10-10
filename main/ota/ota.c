@@ -43,11 +43,15 @@ static int ota_recv_cb(void *param, unsigned char *buf, int len, int offset, int
 
     return 0;
 }
-
+#include "esp_heap_caps.h"
+#include "nimble_app.h"
 static void ota_thread(void *p)
 {
     const esp_partition_t *part = esp_ota_get_next_update_partition(NULL);
     assert(part != NULL);
+
+    nimble_app_stop();
+    hal_log_info("ota start, heap_caps_get_free_size(MALLOC_CAP_8BIT) = %d", heap_caps_get_free_size(MALLOC_CAP_8BIT));
 
     esp_ota_handle_t handle;
     esp_err_t err = esp_ota_begin(part, OTA_WITH_SEQUENTIAL_WRITES, &handle);

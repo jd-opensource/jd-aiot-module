@@ -20,17 +20,20 @@
 #include "uart_handler.h"
 #include "cloud.h"
 #include "global.h"
+#include "ac_test.h"
 
-#define NET_CONFIG_TIMEOUT          (2 * 60 * 60 * 1000)    // 2 hour
-#define NET_CONFIG_TIMEOUT2             (10 * 60 * 1000)    // 10 min
+#define NET_CONFIG_TIMEOUT          (5 * 60 * 1000)    // 5 min
+#define NET_CONFIG_TIMEOUT2         (100 * 60 * 1000)    // 100 min
 
 static void *g_evloop = NULL;
 static void *q_evloop = NULL;
 
+static uint64_t g_netconfig_timer = 0;
 static uint64_t g_connect_timer = 0;
 static void *g_cloud = NULL;
 static char *g_wifi_ssid = NULL;
 static char *g_wifi_psk = NULL;
+static int g_ntp_init = 0;
 
 void *get_global_evloop(void)
 {
@@ -52,6 +55,7 @@ static void xcp_connect_cb(void *param, int is_connect);
 static int cloud_mode_start(void);
 static void config_mode_start(int timeout);
 
+#include "get_cert.h"
 // NTP时间同步回调函数
 static void ntp_sync_callback(struct timeval *tv)
 {
@@ -64,21 +68,20 @@ static void ntp_sync_callback(struct timeval *tv)
     strftime(strftime_buf, sizeof(strftime_buf), "%c", &timeinfo);
     hal_log_info("NTP时间同步成功: %s", strftime_buf);
 
-    if (!g_cloud) {
-        g_cloud = cloud_start(xcp_connect_cb);
-    }
+    // get_cert("xxxx");
 }
 
 // 初始化NTP时间同步
 static void init_ntp(void)
 {
+    g_ntp_init = 1;
     hal_log_info("初始化NTP时间同步...");
 
     setenv("TZ", "CST-8", 1);
     tzset();
     esp_sntp_setoperatingmode(SNTP_OPMODE_POLL);
-    esp_sntp_setservername(1, NTP_SERVER1);
-    esp_sntp_setservername(0, NTP_SERVER2);
+    esp_sntp_setservername(1, NTP_SERVER2);
+    esp_sntp_setservername(0, NTP_SERVER1);
     esp_sntp_set_time_sync_notification_cb(ntp_sync_callback);
     esp_sntp_set_sync_mode(SNTP_SYNC_MODE_SMOOTH);
     esp_sntp_init();
@@ -89,11 +92,11 @@ static void xcp_connect_cb_inloop(void *p)
     int is_connect = (int) p;
     hal_log_info("xcp connect(%d)\n", is_connect);
     if (!g_cloud) {
-        wifi_set_connect_status(WIFI_CONNECT_CLOUD_DISCONNECT);
+        wifi_set_connect_status(WIFI_DISCONNECT_LED_BLINK);
         return;
     }
     if (is_connect) {
-        wifi_set_connect_status(WIFI_CONNECT_CLOUD_CONNECT);
+        wifi_set_connect_status(WIFI_CONNECT_NORMAL_ALWAYS_ON);
         if (g_connect_timer) {
             evloop_timer_cancel(get_global_evloop(), g_connect_timer);
             g_connect_timer = 0;
@@ -109,7 +112,7 @@ static void xcp_connect_cb_inloop(void *p)
         xcp_client_send(g_cloud, get_access_key);
         cJSON_Delete(get_access_key);
     } else {
-        wifi_set_connect_status(WIFI_CONNECT_CLOUD_DISCONNECT);
+        wifi_set_connect_status(WIFI_DISCONNECT_LED_BLINK);
     }
 }
 
@@ -124,14 +127,19 @@ void wifi_event_callback(wifi_mgr_event_t event, void *data)
         hal_log_info(">>> WIFI_MGR_EVENT_SCAN_DONE");
     } else if (event == WIFI_MGR_EVENT_GOT_IP) {
         hal_log_info(">>> WIFI_MGR_EVENT_GOT_IP");
-        init_ntp();
-        wifi_set_connect_status(WIFI_CONNECT_CLOUD_CONNECT);
+        if (!g_ntp_init) {
+            init_ntp();
+        }
+        if (!g_cloud) {
+            g_cloud = cloud_start(xcp_connect_cb);
+        }
     } else if (event == WIFI_MGR_EVENT_DISCONNECTED) {
         hal_log_info("WIFI_MGR_EVENT_DISCONNECTED");
         if (g_cloud) {
             cloud_stop(g_cloud);
+            g_cloud = NULL;
         }
-        wifi_set_connect_status(WIFI_DISCONNECT_CLOUD_DISCONNECT);
+        wifi_set_connect_status(WIFI_TIMEOUT_CLOSE_LED);
     }
     return ;
 }
@@ -144,15 +152,25 @@ static int cloud_mode_start(void)
     int ret = wifi_manage_load_config(ssid, psk);
     if (ret != 0) {
         hal_log_err(">>> wifi_manager_load_config failed");
-        return -1;
+        return ret;
     }
 
     wifi_manager_connect(ssid, psk);
     return 0;
 }
+static void config_mode_timeout(void *p) 
+{
+    nimble_adv_stop();
+    g_netconfig_timer = 0;
+    esp_err_t err = wifi_manager_stop_wifi();
+    if (err != ESP_OK) {
+        hal_log_err("wifi_manager_stop_wifi failed");
+    }
+}
 static void config_mode_start(int timeout)
 {
     nimble_adv_start();
+    g_netconfig_timer = evloop_timer_create(get_global_evloop(), timeout, 0, config_mode_timeout, NULL, NULL);
 }
 
 static void connect_cloud_timeout(void *p)
@@ -209,9 +227,9 @@ void timer_callback()
             esp_get_minimum_free_heap_size());
 }
 
-#include "ac_test.h"
 
 
+#include "air_controller.h"
 #define TEST_CONFIG     0
 void app_main(void)
 {
@@ -222,8 +240,6 @@ void app_main(void)
     // 初始化全局配置
     global_config_init();
 
-    // q_evloop = evloop_thread_create2("q_evloop", 4096, 5);
-    // g_evloop = evloop_thread_create2("g_evloop", 1024 * 10, 3);
     g_evloop = evloop_thread_create2("g_evloop", 1024 *4, 3);
 #if TEST_CONFIG
     char ssid[128] = "smallxing";
@@ -231,6 +247,14 @@ void app_main(void)
     wifi_manager_save_config(ssid, psk);
 
 #endif
+
+    // char ssid[128] = "1705大南山";
+    // char psk[128] = "12345678";
+    // char ssid[128] = "MEGMEET-Office";
+    // char psk[128] = "Megmeet002851";
+    // char ssid[128] = "smallxing";
+    // char psk[128] = "zhaoxing123";
+    // wifi_manager_save_config(ssid, psk);
 
     wifi_manager_init();
     wifi_manager_register_callback(wifi_event_callback);
@@ -245,7 +269,6 @@ void app_main(void)
     start_ac_controller_test();
 
 #endif
-    // start_ac_controller_test();
     audio_message_set();
 
     uint8_t mac[6];
@@ -260,7 +283,7 @@ void app_main(void)
     if (cloud_mode_start()) {
         config_mode_start(NET_CONFIG_TIMEOUT);
     }
-    // 主循环
+
     while (1) {
         timer_callback();   
         vTaskDelay(pdMS_TO_TICKS(1000));

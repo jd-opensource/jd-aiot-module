@@ -78,6 +78,7 @@ bool ring_buffer_write(ring_buffer_t *rb, const uint8_t *data, size_t data_size)
     if (xSemaphoreTake(rb->mutex, pdMS_TO_TICKS(100)) == pdTRUE) {
         if (rb->is_full) {
             if (rb->data[rb->head].buf) {
+                hal_log_err("Ring buffer is full, cannot write");
                 free(rb->data[rb->head].buf);
                 rb->data[rb->head].buf = NULL;
                 rb->data[rb->head].buf_size = 0;
@@ -87,7 +88,7 @@ bool ring_buffer_write(ring_buffer_t *rb, const uint8_t *data, size_t data_size)
 
         rb->data[rb->head].buf = (uint8_t *)malloc(data_size);
         if (!rb->data[rb->head].buf) {
-            hal_log_info("Failed to allocate memory for data buffer");
+            hal_log_err("Failed to allocate memory for data buffer");
             xSemaphoreGive(rb->mutex);
             return false;
         }

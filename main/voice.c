@@ -128,13 +128,13 @@ void voice_process_handler(void)
     }
 
     // 创建环形缓冲区
-    ringbuffer = ring_buffer_init(20);
+    ringbuffer = ring_buffer_init(120);
     if (ringbuffer == NULL) {
         hal_log_err("Failed to create ring buffer");
         return;
     }
 
-    xTaskCreate(audio_consumer_task, "audio_consumer_task", 4096, NULL, 5, NULL);
+    xTaskCreate(audio_consumer_task, "audio_consumer_task", 4096, NULL, 6, NULL);
 }
 
 /*****
@@ -143,18 +143,24 @@ void voice_process_handler(void)
 
 #define WS_VOICE_URL        "ws://joyinside-inner.jd.local"
 #define WS_VOICE_TEST_URL   "ws://joyinside.jd.local"
+#define WS_VOICE_TEST2_URL  "wss://pre-joyinside-out.3.cn"
+#define WS_VOICE_TEST3_URL  "ws://pre-joyinside.jd.com"
 #define WS_VOICE_PATH       "/soulmate/voiceCall/v4"
 
 #define base64_max_size(bin_len) (4 * ((bin_len + 2) / 3))
 #define CMD_MAX_LEN 256
 #define MAX_FRAME_SIZE (800)
 
+#define ACCESS_KEY_ID           "8667e609358e4370b56a1b15"
+#define ACCESS_KEY_SECRET       "8cff58a4286c404695f8765721d835d3"
+
+
 char session_id[UUID_STRING_LEN +1];
 int voice_start_transmission(void)
 {
     ws_auth_config ws_auth_conf = {
-        .accessKeyID = "9bd7f169bb504ceab47abcbd",
-        .accessKeySecret = "b180714bfac149c699ca8a3bc1d7324a",
+        .accessKeyID = ACCESS_KEY_ID,
+        .accessKeySecret = ACCESS_KEY_SECRET,
         .version = "V2",
         .botid = get_botid()
     };
@@ -167,7 +173,7 @@ int voice_start_transmission(void)
 
     char buff[1024] = {0x00};
     uuid_generate(session_id);
-    int ret = XIOT_START_TRANSMISSION(buff, 1024, session_id, WS_VOICE_TEST_URL, WS_VOICE_PATH, uri_params, access_sign);
+    int ret = XIOT_START_TRANSMISSION(buff, 1024, session_id, WS_VOICE_TEST3_URL, WS_VOICE_PATH, uri_params, access_sign);
     hal_log_info("Start transmission: %s", buff);
     return xcp_client_send_raw(get_xcp_client_ctx(), (const uint8_t *)buff, strlen(buff));
 }
@@ -282,7 +288,7 @@ void voice_send_first_config()
     char buff[1024] = {0x00};
     char mid[UUID_STRING_LEN +1];
     uuid_generate(mid);
-    int ret = CLIENT_VOICE_CHAT_UPDATE_FIRST_JSON_STRING(buff, mid, get_uid(), get_did(), NULL, NULL, get_botid());
+    int ret = CLIENT_VOICE_CHAT_UPDATE_FIRST_JSON_STRING(buff, mid, get_uid(), "00@10wBV", NULL, NULL, get_botid());
 
     char *escaped_data = escape_json_string(buff);
     if (!escaped_data) {
@@ -353,8 +359,7 @@ int audio_message_send(audio_message_t *msg, const uint8_t *audio_data, size_t d
     voice_transmit_send(escaped_data, strlen(escaped_data));
     free(escaped_data);
 
-    hal_log_info("Audio message sent successfully: mid=%s, index=%d",
-              msg->mid, msg->index - 1);
+    hal_log_info("Audio message sent successfully: index=%d", msg->index - 1);
     return 0;
 }
 

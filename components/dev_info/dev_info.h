@@ -2,13 +2,12 @@
 #define __DEV_INFO_H__
 
 
-#define DEV_PRODUCT_ID      4895308
-#define FIRM_VERSION        "0.0.1"
+#define DEV_PRODUCT_ID          4895308
+#define FIRM_VERSION            "0.0.1"
 
-#define DEV_DID							"AC1367"
+#define CERT_NAMESPACE          "certificate"
 
-#define WIFI_SSID      "smallxing"
-#define WIFI_PASSWORD  "zhaoxing123"
+#define DEV_DID					"00@10wBV"
 
 #define ACCESS_KEY_GET_ID       "5013"
 #define ACCESS_KEY_SET_ID       "5014"
@@ -17,9 +16,9 @@
 #define XIOT_ADDRESS_MAX_LEN    1024
 
 // NTP服务器配置
-#define NTP_SERVER1    "pool.ntp.org"
-#define NTP_SERVER2    "ntp4.aliyun.com"
-#define NTP_SYNC_TIMEOUT_MS 10000  // 10秒超时
+#define NTP_SERVER1             "pool.ntp.org"
+#define NTP_SERVER2             "ntp4.aliyun.com"
+#define NTP_SYNC_TIMEOUT_MS     10000  // 10秒超时
 
 #define KV_CLOUND_BIND      "kv_cloud_bind"
 
@@ -29,8 +28,11 @@
 #define KV_PSK              "passwd"
 #define KV_ACCESSKEY        "accesskey"
 
-// #define KV_ENV              "env"
 #define KV_SERVER_URL       "server_url"
+
+#define KV_DEV_DID          "did"
+#define KV_DEV_CERT         "cert"
+#define KV_DEV_PRIVATE_KEY  "private_key"
 
 typedef enum {
     BLE_BIND_STATUS_FALSE = 0,
@@ -51,10 +53,16 @@ int get_bind_user(char buf[256]);
 int set_ble_bind_info(const ble_bind_info_t *bind_info);
 int get_ble_bind_info(ble_bind_info_t *bind_info);
 
-int device_server_url_info_set(const char *url);
-int device_server_url_info_get(char url[XIOT_ADDRESS_MAX_LEN]);
-
 int device_accesskey_info_set(const char *accesskey);
 int device_accesskey_info_get(char accesskay[129]);
+
+int set_dev_did(const char *did);
+int get_dev_did(char did[65]);
+
+int set_dev_cert(const char *cert);
+int get_dev_cert(char cert[1025]);
+
+int set_private_key(const char *private_key);
+int get_private_key(char private_key[513]);
 
 #endif

@@ -19,21 +19,14 @@ void global_config_init();
 
 char *get_did();
 
-void set_did(char *did);
-
 char *get_uid();
 
 char *get_botid();
 
-void set_botid(char *botid);
-
-char *set_uid(char *uid);
-
-
 typedef enum {
-    WIFI_DISCONNECT_CLOUD_DISCONNECT = 0,
-    WIFI_CONNECT_CLOUD_DISCONNECT = 1,
-    WIFI_CONNECT_CLOUD_CONNECT = 2,
+    WIFI_TIMEOUT_CLOSE_LED = 0,
+    WIFI_CONNECT_NORMAL_ALWAYS_ON = 1,
+    WIFI_DISCONNECT_LED_BLINK = 2,
     WIFI_STATUS_MAX
 } wifi_connect_status_t;
 

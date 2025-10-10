@@ -198,6 +198,54 @@ esp_err_t wifi_manager_get_status(wifi_mgr_status_t *status)
     return ESP_OK;
 }
 
+esp_err_t wifi_manager_start_wifi(void)
+{
+    if (!g_wifi_ctx.initialized) {
+        hal_log_err("WiFi 管理器未初始化");
+        return ESP_ERR_INVALID_STATE;
+    }
+    
+    hal_log_info("启动 WiFi");
+    
+    esp_err_t ret = esp_wifi_start();
+    if (ret != ESP_OK) {
+        hal_log_err("启动 WiFi 失败: %s", esp_err_to_name(ret));
+        return ret;
+    }
+    
+    // 更新状态为空闲状态
+    set_state_and_notify(WIFI_MGR_IDLE);
+    
+    hal_log_info("WiFi 启动成功");
+    return ESP_OK;
+}
+
+esp_err_t wifi_manager_stop_wifi(void)
+{
+    if (!g_wifi_ctx.initialized) {
+        hal_log_err("WiFi 管理器未初始化");
+        return ESP_ERR_INVALID_STATE;
+    }
+    
+    hal_log_info("停止 WiFi");
+    
+    // 停止重连定时器
+    stop_reconnect_timer();
+    
+    // 停止 WiFi
+    esp_err_t ret = esp_wifi_stop();
+    if (ret != ESP_OK) {
+        hal_log_err("停止 WiFi 失败: %s", esp_err_to_name(ret));
+        return ret;
+    }
+    
+    // 更新状态为空闲状态
+    set_state_and_notify(WIFI_MGR_IDLE);
+    
+    hal_log_info("WiFi 停止成功");
+    return ESP_OK;
+}
+
 int8_t wifi_manager_get_rssi(void)
 {
     if (g_wifi_ctx.state != WIFI_MGR_CONNECTED) {
@@ -291,7 +339,7 @@ int wifi_manage_load_config(char ssid[WIFI_SSID_MAX_LEN], char psk[WIFI_PASSWORD
         ssid[len] = '\0';
     } else {
         hal_log_info("no save ssid");
-        return -1;
+        return ret;
     }
     len = WIFI_PASSWORD_MAX_LEN;
     ret = hal_kv_get(KV_PSK, psk, &len);
@@ -299,7 +347,7 @@ int wifi_manage_load_config(char ssid[WIFI_SSID_MAX_LEN], char psk[WIFI_PASSWORD
         psk[len] = '\0';
     } else {
         hal_log_info("no save psk");
-        return -1;
+        return ret;
     }
     return ret;
 }

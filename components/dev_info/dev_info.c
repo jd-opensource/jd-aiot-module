@@ -77,29 +77,6 @@ int get_ble_bind_info(ble_bind_info_t *bind_info)
     return ret;
 }
 
-int device_server_url_info_set(const char *url)
-{
-    if (url == NULL) {
-        hal_kv_del(KV_SERVER_URL);
-        return 0;
-    }
-
-    int len = strlen(url) + 1;
-    return hal_kv_set(KV_SERVER_URL, url, len);
-}
-int device_server_url_info_get(char url[XIOT_ADDRESS_MAX_LEN])
-{
-    int len = XIOT_ADDRESS_MAX_LEN;
-    int ret = hal_kv_get(KV_SERVER_URL, url, &len);
-    if (ret == 0) {
-        url[len] = '\0';
-    } else {
-        hal_log_debug("no save accesskey");
-        return -1;
-    }
-    return ret;
-}
-
 int device_accesskey_info_set(const char *accesskey)
 {
     if (accesskey == NULL) {
@@ -119,6 +96,74 @@ int device_accesskey_info_get(char accesskay[129])
         accesskay[len] = '\0';
     } else {
         hal_log_debug("no save accesskey");
+        return -1;
+    }
+    return ret;
+}
+
+int set_dev_did(const char *did)
+{
+    if (did == NULL) {
+        hal_kv_custom_del(CERT_NAMESPACE, KV_DEV_DID);
+        return 0;
+    }
+
+    int len = strlen(did) + 1;
+    return hal_kv_custom_set(CERT_NAMESPACE, KV_DEV_DID, did, len);
+
+}
+int get_dev_did(char did[65])
+{
+    int len = 65;
+    int ret = hal_kv_custom_get(CERT_NAMESPACE, KV_DEV_DID, did, &len);
+    if (ret == 0) {
+        did[len] = '\0';
+    } else {
+        hal_log_debug("no save did");
+        return -1;
+    }
+    return ret;
+}
+
+int set_dev_cert(const char *cert)
+{
+    if (cert == NULL) {
+        hal_kv_custom_del(CERT_NAMESPACE, KV_DEV_CERT);
+        return 0; 
+    }
+    int len = strlen(cert) + 1;
+    return hal_kv_custom_set(CERT_NAMESPACE, KV_DEV_CERT, cert, len);
+}
+int get_dev_cert(char cert[1025])
+{
+    int len = 1025;
+    int ret = hal_kv_custom_get(CERT_NAMESPACE, KV_DEV_CERT, cert, &len);
+    if (ret == 0) {
+        cert[len] = '\0';
+    } else {
+        hal_log_debug("no save cert");
+        return -1;
+    }
+    return ret;
+}
+
+int set_private_key(const char *private_key)
+{
+    if (private_key == NULL) {
+        hal_kv_custom_del(CERT_NAMESPACE, KV_DEV_PRIVATE_KEY);
+        return 0;
+    }
+    int len = strlen(private_key) + 1;
+    return hal_kv_custom_set(CERT_NAMESPACE, KV_DEV_PRIVATE_KEY, private_key, len);
+}
+int get_private_key(char private_key[513])
+{
+    int len = 513;
+    int ret = hal_kv_custom_get(CERT_NAMESPACE, KV_DEV_PRIVATE_KEY, private_key, &len);
+    if (ret == 0) {
+        private_key[len] = '\0';
+    } else {
+        hal_log_debug("no save private_key");
         return -1;
     }
     return ret;

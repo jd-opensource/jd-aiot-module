@@ -6,7 +6,7 @@
 #include <string.h>
 
 #define NAMESPACE       "nvs"
-#define CERT_NAMESPACE  "certificate"
+
 
 void hal_kv_init(void)
 {

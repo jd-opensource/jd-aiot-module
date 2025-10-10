@@ -88,6 +88,20 @@ esp_err_t wifi_manager_connect(const char *ssid, const char *password);
 esp_err_t wifi_manager_disconnect(void);
 
 /**
+ * @brief 启动 WiFi
+ * @note 独立的WiFi启动接口，用于配网超时后重启WiFi连接
+ * @return ESP_OK 成功，其他值表示失败
+ */
+esp_err_t wifi_manager_start_wifi(void);
+
+/**
+ * @brief 停止 WiFi
+ * @note 独立的WiFi停止接口，用于配网超时停止WiFi连接
+ * @return ESP_OK 成功，其他值表示失败
+ */
+esp_err_t wifi_manager_stop_wifi(void);
+
+/**
  * @brief 获取连接状态
  */
 wifi_mgr_state_t wifi_manager_get_state(void);
