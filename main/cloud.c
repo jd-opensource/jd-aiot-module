@@ -41,41 +41,35 @@ static void device_prop_write(int id, int siid, int piid, xiot_prop_val_t *val, 
         if (val->type != XIOT_PROPERTY_TYPE_BOOL) {
             hal_log_err("piid on val-type(%d) not uint8_t", val->type);
         } else {
-            result->val.u = val->u;
-            result->val.type = XIOT_PROPERTY_TYPE_BOOL;
             ac_set_command_status(AC_CMD_POWER, val->u);
         }
         break;
     case AC_PIID_MODE:
-        if (val->type != XIOT_PROPERTY_TYPE_UINT8) {
+        if (val->type != XIOT_PROPERTY_TYPE_NUMBER) {
             hal_log_err("piid on val-type(%d) not uint8_t", val->type);
         } else {
-            result->val.u = val->u;
-            result->val.type = XIOT_PROPERTY_TYPE_UINT8;
-            ac_set_mode(val->u);
+            ac_set_mode(val->f);
         }
         break;
     case AC_PIID_TARGET_TEMP:
-        if (val->type != XIOT_PROPERTY_TYPE_UINT8) {
+        if (val->type != XIOT_PROPERTY_TYPE_NUMBER) {
             hal_log_err("piid on val-type(%d) not uint8_t", val->type);
         } else {
-            result->val.u = val->u;
-            result->val.type = XIOT_PROPERTY_TYPE_UINT8;
-            ac_set_temp_compensation(val->u);
+            ac_set_temperature(val->f);
         }
         break;
     case AC_PIID_FAN_LEVEL:
-        if (val->type != XIOT_PROPERTY_TYPE_UINT8) {
+        if (val->type != XIOT_PROPERTY_TYPE_NUMBER) {
             hal_log_err("piid on val-type(%d) not uint8_t", val->type);
         } else {
-            result->val.u = val->u;
-            result->val.type = XIOT_PROPERTY_TYPE_UINT8;
-            if (val->u == 1) {
-                ac_set_fan_speed(2);
-            } else if (val->u == 2) {
-                ac_set_fan_speed(3);
-            } else if (val->u == 3) {
-                ac_set_fan_speed(5);
+            if (val->f == 0) {
+                ac_set_fan_speed(FAN_AUTO);
+            } else if (val->f == 1) {
+                ac_set_fan_speed(FAN_LOW);
+            } else if (val->f == 2) {
+                ac_set_fan_speed(FAN_MIDDLE);
+            } else if (val->f == 3) {
+                ac_set_fan_speed(FAN_HIGH);
             }
         }
         break;
@@ -83,8 +77,6 @@ static void device_prop_write(int id, int siid, int piid, xiot_prop_val_t *val, 
         if (val->type != XIOT_PROPERTY_TYPE_BOOL) {
             hal_log_err("piid on val-type(%d) not bool", val->type);
         } else {
-            result->val.u = val->u;
-            result->val.type = XIOT_PROPERTY_TYPE_BOOL;
             ac_set_command_status(AC_CMD_SWING_HORIZONTAL, val->u);
         }
         break;
@@ -92,8 +84,6 @@ static void device_prop_write(int id, int siid, int piid, xiot_prop_val_t *val, 
         if (val->type != XIOT_PROPERTY_TYPE_BOOL) {
             hal_log_err("piid on val-type(%d) not bool", val->type);
         } else {
-            result->val.u = val->u;
-            result->val.type = XIOT_PROPERTY_TYPE_BOOL;
             ac_set_command_status(AC_CMD_SWING_VERTICAL, val->u);
         }
         break;
@@ -101,8 +91,6 @@ static void device_prop_write(int id, int siid, int piid, xiot_prop_val_t *val, 
         if (val->type != XIOT_PROPERTY_TYPE_BOOL) {
             hal_log_err("piid on val-type(%d) not bool", val->type);
         } else {
-            result->val.u = val->u;
-            result->val.type = XIOT_PROPERTY_TYPE_BOOL;
             ac_set_command_status(AC_CMD_STRONG_MODE, val->u);
         }
         break;
@@ -110,17 +98,13 @@ static void device_prop_write(int id, int siid, int piid, xiot_prop_val_t *val, 
         if (val->type != XIOT_PROPERTY_TYPE_BOOL) {
             hal_log_err("piid on val-type(%d) not bool", val->type);
         } else {
-            result->val.u = val->u;
-            result->val.type = XIOT_PROPERTY_TYPE_BOOL;
-            ac_set_fan_speed(1);
+            ac_set_fan_speed(val->u);
         }
         break;
     case AC_PIID_ECO:
         if (val->type != XIOT_PROPERTY_TYPE_BOOL) {
             hal_log_err("piid on val-type(%d) not bool", val->type);
         } else {
-            result->val.u = val->u;
-            result->val.type = XIOT_PROPERTY_TYPE_BOOL;
             ac_set_command_status(AC_CMD_ECO_MODE, val->u);
         }
         break;
@@ -128,8 +112,6 @@ static void device_prop_write(int id, int siid, int piid, xiot_prop_val_t *val, 
         if (val->type != XIOT_PROPERTY_TYPE_BOOL) {
             hal_log_err("piid on val-type(%d) not bool", val->type);
         } else {
-            result->val.u = val->u;
-            result->val.type = XIOT_PROPERTY_TYPE_BOOL;
             ac_set_command_status(AC_CMD_HEALTH_MODE, val->u);
         }
         break;
@@ -137,37 +119,31 @@ static void device_prop_write(int id, int siid, int piid, xiot_prop_val_t *val, 
         if (val->type != XIOT_PROPERTY_TYPE_BOOL) {
             hal_log_err("piid on val-type(%d) not bool", val->type);
         } else {
-            result->val.u = val->u;
-            result->val.type = XIOT_PROPERTY_TYPE_BOOL;
             ac_set_command_status(AC_CMD_AUXILIARY_HEAT, val->u);
         }
         break;
     case AC_PIID_DELAY_ON:
-        if (val->type != XIOT_PROPERTY_TYPE_UINT16) {
+        if (val->type != XIOT_PROPERTY_TYPE_NUMBER) {
             hal_log_err("piid on val-type(%d) not uint16_t", val->type);
         } else {
-            result->val.u = val->u;
-            result->val.type = XIOT_PROPERTY_TYPE_UINT16;
-            if (val->u == 0) {
+            if (val->f == 0) {
                 ac_set_delay_switch_create_time(false, AC_CREATE_TIMESTAMP_ON);
             } else {
                 ac_set_delay_switch_create_time(true, AC_CREATE_TIMESTAMP_ON);
             }
-            ac_control_scheduled_open(val->u);
+            ac_control_scheduled_open(val->f);
         }
         break;
     case AC_PIID_DELAY_OFF:
-        if (val->type != XIOT_PROPERTY_TYPE_UINT16) {
+        if (val->type != XIOT_PROPERTY_TYPE_NUMBER) {
             hal_log_err("piid on val-type(%d) not uint16_t", val->type);
         } else {
-            result->val.u = val->u;
-            result->val.type = XIOT_PROPERTY_TYPE_UINT16;
-            if (val->u == 0) {
+            if (val->f == 0) {
                 ac_set_delay_switch_create_time(false, AC_CREATE_TIMESTAMP_OFF);
             } else {
                 ac_set_delay_switch_create_time(true, AC_CREATE_TIMESTAMP_OFF);
             }
-            ac_control_scheduled_close(val->u);
+            ac_control_scheduled_close(val->f);
         }
         break;
     default:
@@ -185,11 +161,12 @@ static void _write_prop(void *client, const char *id, xiot_query_write_prop_para
         xiot_prop_val_t *val = write_prop_params->vals + i;
         device_prop_write(id, info->siid, info->piid, val, result + i);
     }
-    ac_control_send();
+
     cJSON *write_result = xiot_property_write_result_iq_create(id, write_prop_params->info, result, write_prop_params->prop_cnt);
     xcp_client_send(client, write_result);
     free(result);
     cJSON_Delete(write_result);
+    ac_control_send();
 }
 
 static void device_prop_read(int id, int siid, int piid, xiot_prop_result_t *result, ac_status_t *current_status)
@@ -260,18 +237,18 @@ static void device_prop_read(int id, int siid, int piid, xiot_prop_result_t *res
         result->val.type = XIOT_PROPERTY_TYPE_UINT16;
         break;
     case AC_PIID_DELAY_ON_CREATE_TIME:
-        result->val.u = current_status->timer_on_minutes;
+        result->val.u = ac_get_delay_switch_create_time(AC_CREATE_TIMESTAMP_ON);
         result->val.type = XIOT_PROPERTY_TYPE_UINT32;
     case AC_PIID_DELAY_OFF:
         result->val.u = current_status->timer_off_enabled;
         result->val.type = XIOT_PROPERTY_TYPE_UINT16;
         break;
     case AC_PIID_DELAY_OFF_CREATE_TIME:
-        result->val.u = current_status->timer_off_minutes;
+        result->val.u = ac_get_delay_switch_create_time(AC_CREATE_TIMESTAMP_OFF);
         result->val.type = XIOT_PROPERTY_TYPE_UINT32;
-    case AC_PIID_EXCEPTION:
-        result->val.u = 0;
-        result->val.type = XIOT_PROPERTY_TYPE_UINT16;
+    // case AC_PIID_EXCEPTION:
+    //     result->val.u = 0;
+    //     result->val.type = XIOT_PROPERTY_TYPE_UINT16;
     default:
         break;    
     }
@@ -335,7 +312,7 @@ static void cloud_ota_state_report(void *usr_dat, int ota_state, int percent)
     args[0].vals = &vals[0];
     args[0].val_cnt = 1;
     vals[0].type = XIOT_PROPERTY_TYPE_STRING;
-    vals[0].s = get_did();
+    vals[0].s = DEV_DID;
 
     args[1].vals = &vals[1];
     args[1].val_cnt = 1;
@@ -366,7 +343,7 @@ static void cloud_ota_state_report(void *usr_dat, int ota_state, int percent)
 
     char id[21];
     xcp_client_get_packet_id(g_client_ctx, id);
-    cJSON *evt = xiot_event_occurred_message_create(id, get_did(), AC_SRV_OTA, eiid, args, 2);
+    cJSON *evt = xiot_event_occurred_message_create(id, DEV_DID, AC_SRV_OTA, eiid, args, 2);
     xcp_client_send(g_client_ctx, evt);
     cJSON_Delete(evt);
 }
@@ -424,13 +401,14 @@ static void _action_out(void *client, const char *id, xiot_query_action_params_t
         xiot_action_t *action = action_in->actions + i;
         int siid = action->info.siid;
         int piid = action->info.aiid;
+        const char *did = action->info.did;
         if (siid == AC_SRV_OTA) {
             xiot_prop_val_t *v_firminfo = find_action_piid(action, AC_PIID_FIRM_INFO, XIOT_PROPERTY_TYPE_COMBINATION);
             xiot_prop_val_t *v_did = find_action_piid(action, AC_PIID_OTA_DID, XIOT_PROPERTY_TYPE_STRING);
             if (!v_firminfo || !v_did) {
                 result->status = -1;
                 result->description = "firm info or did is empty";
-            } else if (strcmp(v_did->s, get_did())) {
+            } else if (strcmp(v_did->s, DEV_DID)) {
                 result->status = -1;
                 result->description = "did not match";
             } else {
@@ -439,6 +417,10 @@ static void _action_out(void *client, const char *id, xiot_query_action_params_t
             }
         }
     }
+    cJSON *action_out = xiot_action_result_iq_create(id, result, action_in->action_cnt);
+    xcp_client_send(client, action_out);
+    free(result);
+    cJSON_Delete(action_out);
 }
 
 static void _get_children(void *client, const char *id)
@@ -447,21 +429,6 @@ static void _get_children(void *client, const char *id)
     xiot_dev_summary_t *summarys = NULL;
     char *name_buf = NULL;
 
-    if (dev_cnt) {
-        summarys = calloc(dev_cnt, sizeof(xiot_dev_summary_t));
-        name_buf = calloc(dev_cnt, 64);
-    }
-    for (int i = 0; i < dev_cnt; i++) {
-        xiot_dev_summary_t *s = summarys + i;
-        s->dev_type = "type";
-        s->parentId = get_did();
-        s->protocol = "virtual";
-        s->online = 1;
-
-        char *did = name_buf + i * 64;
-        sprintf(did, "%s@IF-%d", get_did(), i);
-        s->did = did;
-    }
     cJSON *get_child = xiot_get_children_result_iq_create(id, summarys, dev_cnt);
     xcp_client_send(client, get_child);
     cJSON_Delete(get_child);
@@ -488,7 +455,7 @@ static void xcp_msg(void *param, xiot_cloud_msg_t *msg)
         _action_out(param, msg->id, &msg->action_invoke);
         break;
     case XIOT_MSG_TYPE_IQ_QUERY_READ_CHILDS:
-        // _get_children(param, msg->id);
+        _get_children(param, msg->id);
         break;
     case XIOT_MSG_TYPE_IQ_RESULT_GET_ACCESS_KEY:
         if (msg->get_key.access_key != NULL) {
@@ -499,7 +466,7 @@ static void xcp_msg(void *param, xiot_cloud_msg_t *msg)
     case XIOT_MSG_TYPE_IQ_RESULT_SET_ACCESS_KEY:
         break;
     case XIOT_MSG_TYPE_MESSAGE_DEV_BIND:
-        if (!strcmp(msg->dev_bind_unbind.did, get_did())) {
+        if (!strcmp(msg->dev_bind_unbind.did, DEV_DID)) {
             int ret = set_bind_user(msg->dev_bind_unbind.ownerId);
             if (ret == 0) {
                 hal_log_info("dev bind: user_id(%s)", msg->dev_bind_unbind.ownerId);
@@ -509,7 +476,7 @@ static void xcp_msg(void *param, xiot_cloud_msg_t *msg)
         }
         break;
     case XIOT_MSG_TYPE_MESSAGE_DEV_UNBIND:
-        if (!strcmp(msg->dev_bind_unbind.did, get_did())) {
+        if (!strcmp(msg->dev_bind_unbind.did, DEV_DID)) {
             hal_log_info("device unbind!");
             char user_id[256];
             int ret = get_bind_user(user_id);
@@ -529,7 +496,6 @@ static void xcp_msg(void *param, xiot_cloud_msg_t *msg)
 }
 
 #define CLOUD_TEST_SERVER_URL   "test-cert-xiot-device-accesspoint.jd.com:2000" "/" DEV_DID "/" DEV_TYPE 
-// #define CLOUD_SERVER_URL "joyinside.jd.local" "/" DEV_DID "/" DEV_TYPE 
 void *cloud_start(xcp_connect_evt_cb_t connect_cb)
 {
     cloud_evloop = get_global_evloop();
