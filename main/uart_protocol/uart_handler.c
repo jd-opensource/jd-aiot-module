@@ -208,8 +208,7 @@ void uart_recvive_task(void *pvParameters)
         // 从UART读取数据到临时缓冲区
         int len = uart_read_bytes(UART_PORT_NUM, temp_data, UART_RX_BUF_SIZE, pdMS_TO_TICKS(20));
         if (len > 0) {
-            hal_log_info("Received %d bytes from UART", len);
-            
+            hal_log_debug("Received %d bytes from UART", len);
             // 将新数据追加到接收缓冲区
             buffer_append(&rx_buffer, temp_data, len);
             
@@ -220,12 +219,11 @@ void uart_recvive_task(void *pvParameters)
                 uint16_t extracted = buffer_peek(&rx_buffer, packet_data, packet_len);
                 if (extracted == packet_len) {
                     hal_log_info("Processing complete packet of %d bytes", packet_len);
-                    
                     // 处理完整的协议数据包
                     error_code_t result = ac_process_data(packet_data, packet_len);
                     
                     if (result == ERROR_NONE) {
-                        hal_log_info("Protocol data processed successfully");
+                        // hal_log_info("Protocol data processed successfully");
                     } else {
                         hal_log_err("Protocol processing failed with error: %d", result);
                     }
