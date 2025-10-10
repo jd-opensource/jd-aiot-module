@@ -46,10 +46,8 @@ static int svc_dat_set(uint8_t *svc_dat, uint32_t pid, const char *did, const ui
     int svc_len = 0;
 
     // uuid
-    // svc_dat[svc_len ++] = 0x70;
-    // svc_dat[svc_len ++] = 0xFE;
-    svc_dat[svc_len ++] = 0xAC;
-    svc_dat[svc_len ++] = 0xAC;
+    svc_dat[svc_len ++] = 0x70;
+    svc_dat[svc_len ++] = 0xFE;
 
     // flag
     svc_dat[svc_len ++] = 0x04;

@@ -248,14 +248,6 @@ void app_main(void)
 
 #endif
 
-    // char ssid[128] = "1705大南山";
-    // char psk[128] = "12345678";
-    // char ssid[128] = "MEGMEET-Office";
-    // char psk[128] = "Megmeet002851";
-    // char ssid[128] = "smallxing";
-    // char psk[128] = "zhaoxing123";
-    // wifi_manager_save_config(ssid, psk);
-
     wifi_manager_init();
     wifi_manager_register_callback(wifi_event_callback);
 
@@ -278,7 +270,7 @@ void app_main(void)
 
 
     nimble_app_set_cb(ble_config_cb, NULL);
-    nimble_app_start("JD.air-conditioner.7891DE0359D2", DEV_DID, mac, DEV_PRODUCT_ID);
+    nimble_app_start("JD.AC.7891DE0359D2", DEV_DID, mac, DEV_PRODUCT_ID);
 
     if (cloud_mode_start()) {
         config_mode_start(NET_CONFIG_TIMEOUT);
