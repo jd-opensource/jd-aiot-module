@@ -836,7 +836,8 @@ int aciga_gatt_tls_send(int conn_id, const uint8_t *data, size_t len)
     uint8_t *ciphertext_pos;
     uint8_t cmd = data[0];
 
-    // hal_log_info("data(%d): %s", len, bt_hex(data, len));
+    hal_log_hex_info(data, len);
+    // hal_log_info("send data(%d): %s", len, bt_hex(data, len));
 
     aciga_gatt_tls_channel_t *channel = get_gatt_tls_channel(conn_id);
     if (!channel) {

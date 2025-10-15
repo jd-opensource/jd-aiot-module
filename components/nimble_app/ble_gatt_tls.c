@@ -177,9 +177,23 @@ static void app_data_recv(int conn_id, uint8_t *data, size_t len)
     hal_log_info("data(%d)", len);
     hal_log_hex_info(data, len);
 
-    if (data[0] == ACIGA_DEV_MODEL_CMD_WIFI_CONFIGURE) {
+    if (cmd == ACIGA_DEV_MODEL_CMD_WIFI_UPDATE) {
+        hal_log_warn("ACIGA_DEV_MODEL_CMD_WIFI_UPDATE");
+    } else if (cmd == ACIGA_DEV_MODEL_CMD_WIFI_STATUS_GET) {
+        hal_log_warn("ACIGA_DEV_MODEL_CMD_WIFI_STATUS_GET");
+        uint8_t code = ACIGA_DEV_MODEL_CMD_WIFI_STATUS_REPORT;
+        // uint8_t resport[256];
+        // resport[0] = code;
+        // resport[1] = data[1];
+        // // resport[2] = wifi_get_connect_status();
+        // resport[2] = 1;
+        // resport[3] = 1;
+        // resport[4] = 5;
+        // resport[5] = 0x0c;
+
+    } else if (cmd == ACIGA_DEV_MODEL_CMD_WIFI_CONFIGURE) {
         uint8_t code = 0;
-        uint16_t access_token_len = 0, index = 0;
+        uint16_t access_token_len = 0, index = 2;
         uint8_t ack[3];
         char *token = NULL, *ssid = NULL, *psk = NULL, *psk64 = NULL, *timezone = "GMT-8", *region = NULL;
         char *access_token = NULL, *domain_url = NULL, *client_id = NULL, *client_secret = NULL, *system_code = NULL;
@@ -360,22 +374,22 @@ static void app_data_recv(int conn_id, uint8_t *data, size_t len)
             index = index + psk64_len;
         }
 
-        hal_log_debug("Setup infomations:");
-        hal_log_debug("\t access_token: %s\n", access_token?access_token:"NULL");
-        hal_log_debug("\t domain_url: %s\n", domain_url?domain_url:"NULL");
-        hal_log_debug("\t client_id: %s\n", client_id?client_id:"NULL");
-        hal_log_debug("\t client_secret: %s\n", client_secret?client_secret:"NULL");
-        hal_log_debug("\t system_code: %s\n", system_code?system_code:"NULL");
-        hal_log_debug("\t token: %s\n", token?token:"NULL");
-        hal_log_debug("\t ssid: %s\n", ssid?ssid:"NULL");
-        hal_log_debug("\t psk: %s\n", psk?psk:"NULL");
-        hal_log_debug("\t timezone: %s\n", timezone?timezone:"NULL");
-        hal_log_debug("\t region: %s\n", region?region:"NULL");
-        hal_log_debug("\t httpsurl: %s\n", httpsurl?httpsurl:"NULL");
-        hal_log_debug("\t httpsak: %s\n", httpsak?httpsak:"NULL");
-        hal_log_debug("\t httpssk: %s\n", httpssk?httpssk:"NULL");
-        hal_log_debug("\t psk64: %s\n", psk64?psk64:"NULL");
-        hal_log_debug("\t server: ");
+        hal_log_info("Setup infomations:");
+        hal_log_info("\t access_token: %s\n", access_token?access_token:"NULL");
+        hal_log_info("\t domain_url: %s\n", domain_url?domain_url:"NULL");
+        hal_log_info("\t client_id: %s\n", client_id?client_id:"NULL");
+        hal_log_info("\t client_secret: %s\n", client_secret?client_secret:"NULL");
+        hal_log_info("\t system_code: %s\n", system_code?system_code:"NULL");
+        hal_log_info("\t token: %s\n", token?token:"NULL");
+        hal_log_info("\t ssid: %s\n", ssid?ssid:"NULL");
+        hal_log_info("\t psk: %s\n", psk?psk:"NULL");
+        hal_log_info("\t timezone: %s\n", timezone?timezone:"NULL");
+        hal_log_info("\t region: %s\n", region?region:"NULL");
+        hal_log_info("\t httpsurl: %s\n", httpsurl?httpsurl:"NULL");
+        hal_log_info("\t httpsak: %s\n", httpsak?httpsak:"NULL");
+        hal_log_info("\t httpssk: %s\n", httpssk?httpssk:"NULL");
+        hal_log_info("\t psk64: %s\n", psk64?psk64:"NULL");
+        hal_log_info("\t server: ");
 
         ack[0] = 0;         // ack_type
         ack[1] = data[1];   // msg_id
