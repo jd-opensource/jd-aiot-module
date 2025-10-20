@@ -2,6 +2,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <ctype.h>
+#include <time.h>
 #include "esp_err.h"
 #include "cJSON.h"
 #include "mbedtls/md.h"
@@ -100,16 +101,16 @@ static int get_cert_recv_cb(void *param, unsigned char *buf, int len, int offset
         return -1;
     }
     
-    if (strcmp(code_value, "SUCCESS") != 0) {
-        cJSON *message = cJSON_GetObjectItem(root, "message");
-        if (message != NULL && cJSON_IsString(message)) {
-            char *message_value = cJSON_GetStringValue(message);
-            hal_log_err("Response message: %s", message_value);
-        } else {
-            hal_log_err("Failed to get message field");
-        }
-        return -1;
-    }
+    // if (strcmp(code_value, "SUCCESS") != 0) {
+    //     cJSON *message = cJSON_GetObjectItem(root, "message");
+    //     if (message != NULL && cJSON_IsString(message)) {
+    //         char *message_value = cJSON_GetStringValue(message);
+    //         hal_log_err("Response message: %s", message_value);
+    //     } else {
+    //         hal_log_err("Failed to get message field");
+    //     }
+    //     return -1;
+    // }
 
     cJSON *data = cJSON_GetObjectItem(root, "data");
     if (data == NULL || !cJSON_IsObject(data)) {
@@ -169,6 +170,42 @@ static int get_cert_recv_cb(void *param, unsigned char *buf, int len, int offset
 
 #define TIMESTAMP_STRING_LEN_MS 21
 
+esp_err_t hmac_md5_sign(const unsigned char *key, size_t key_len, const unsigned char *data, size_t data_len, uint8_t *output)
+{
+    mbedtls_md_context_t ctx;
+    mbedtls_md_init(&ctx);
+    const mbedtls_md_info_t *md_info = mbedtls_md_info_from_type(MBEDTLS_MD_MD5);
+    if (md_info == NULL) {
+        hal_log_err("Failed to get MD info for SHA256");
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    mbedtls_md_setup(&ctx, md_info, 1);
+    int ret = mbedtls_md_hmac_starts(&ctx, key, key_len);
+    if (ret != 0) {
+        hal_log_err("HMAC start failed with error code: %d", ret);
+        mbedtls_md_free(&ctx);
+        return ESP_FAIL;
+    }
+
+    ret = mbedtls_md_hmac_update(&ctx, data, data_len);
+    if (ret != 0) {
+        hal_log_err("HMAC update failed with error code: %d", ret);
+        mbedtls_md_free(&ctx);
+        return ESP_FAIL;
+    }
+
+    ret = mbedtls_md_hmac_finish(&ctx, output);
+    if (ret != 0) {
+        hal_log_err("HMAC finish failed with error code: %d", ret);
+        mbedtls_md_free(&ctx);
+        return ESP_FAIL;
+    }
+
+    mbedtls_md_free(&ctx);
+    return ESP_OK;
+}
+
 int get_cert(const char *cert_token)
 {
     // 输入参数验证
@@ -199,12 +236,11 @@ int get_cert(const char *cert_token)
 
     // char buff[SIGNATURE_BUFFER_SIZE] = {0x00};
     char *buff = calloc(1, SIGNATURE_BUFFER_SIZE);
-    memset(buff, 0x00, SIGNATURE_BUFFER_SIZE); 
     snprintf(buff, SIGNATURE_BUFFER_SIZE, "%s&%s&%s&%s", appid, post_body, functionid, timestamp_str);
     hal_log_err("buff:%s", buff);
 
     uint8_t output[32];
-    esp_err_t err = hmac_sha256_sign((const unsigned char *)secret_key, strlen(secret_key), (const unsigned char *)buff, strlen(buff), output);
+    esp_err_t err = hmac_md5_sign((const unsigned char *)secret_key, strlen(secret_key), (const unsigned char *)buff, strlen(buff), output);
     if (err != ESP_OK) {
         hal_log_err("HMAC sign failed, error code: %d", err);
         return -1;
@@ -223,16 +259,23 @@ int get_cert(const char *cert_token)
     hal_log_info("sign success: %s", sign);
 
     char *url = calloc(1, 1024);
-    memset(url, 0x00, 1024);
     snprintf(url, 1024, GET_CERT_TOKEN_TEST_URL, timestamp_str, sign);
-    hal_http_post(url, 0, NULL, post_body, strlen(post_body), get_cert_recv_cb, NULL);
+    const char *headers = "Content-Type: application/json;charset=UTF-8\r\n";
+    hal_http_post(url, 0, headers, post_body, strlen(post_body), get_cert_recv_cb, NULL);
 
     free(sign);
     return 0;
 }
 
-#define POST_BOTID_TOCKEN_TEST_URL      "https://joy-inside-api.jd.com/op/bot/register"
-#define POST_BOTID_CONTENT_TYPE         "application/json;charset=UTF-8"
+// #define POST_BOTID_TOKEN_TEST_URL      "https://joy-inside-api.jd.com/op/bot/register"
+#define POST_BOTID_TOKEN_TEST_URL       "https://pre-joyinside-api.jd.com/op/bot/register"
+#define POST_BOTID_CONTENT_TYPE         "Content-Type:application/json;charset=UTF-8"
+
+#define POST_ACCESSTOKEN_TEST_URL       "http://pre-joyinside.jd.com/auth/getToken"
+#define POST_BOTID_TOKEN_NEW_TEST_URL   "http://pre-joyinside.jd.com/device/register"
+
+#define POST_ACCESSTOKEN_URL            "https://joyinside.jd.com/auth/getToken"
+#define POST_BOTID_TOKEN_NEW_URL        "https://joyinside.jd.com/device/register"
 
 
 #define TEST_VENDOR_ID          "200030"
@@ -247,73 +290,226 @@ int get_cert(const char *cert_token)
 
 #define ACCESS_VERSION          "V2"
 #define DEVICE_TYPE             "PHYSICAL_ROBOT"
-#define DEV_NAME                "新飞空调"
 
-#define TIMESTAMP_STRING_LEN_SEC 10
+#define TIMESTAMP_STRING_LEN_SEC 11
 
 #define TEST_ENV            1
 
-static int post_botid_recv_cb(void *param, unsigned char *buf, int len, int offset, int content_length)
+#include "ws_params.h"
+#define NONCE_LEN 16
+
+
+#define DEVICE_REGISTER_POST_HEADER(buf, access_token) \
+    snprintf(buf, sizeof(buf), "Authorization: Bearer %s\r\nContent-Type: application/json; charset=utf-8", access_token)
+
+static int post_device_register_recv_cb(void *param, unsigned char *buf, int len, int offset, int content_length)
 {
+    hal_log_warn("%s", (char *)buf);
+    cJSON *root = cJSON_ParseWithLengthOpts((const char *)buf, len, NULL, 0);
+    if (root == NULL || !cJSON_IsObject(root)) {
+        hal_log_err("Failed to parse JSON");
+        return -1;
+    }
+    cJSON *state = cJSON_GetObjectItem(root, "state");
+    if (state == NULL || !cJSON_IsString(state)) {
+        hal_log_err("Failed to get code field");
+        cJSON_Delete(root);
+        return -1;
+    }
+
+    const char *state_value = cJSON_GetStringValue(state);
+    if (strcmp(state_value, "SUCCESS") != 0) {
+        hal_log_err("Response code is not SUCCESS: %s", state_value);
+        cJSON_Delete(root);
+        return -1;
+    }
+
+    cJSON *data = cJSON_GetObjectItem(root, "data");
+    if (data != NULL || !cJSON_IsString(data)) {
+        const char *botid = cJSON_GetStringValue(data);
+        if (botid != NULL) {
+            // save_botid(botid);
+            hal_log_info("Bot ID received: %s", botid);
+        }
+    } else {
+        hal_log_err("Failed to get botid field");
+        cJSON_Delete(root);
+        return -1;
+    }
+    
+    hal_log_info("botid retrieval completed successfully");
+    cJSON_Delete(root);
     return 0;
 }
 
-int post_botid()
+static int post_device_register(char *access_token)
+{
+    cJSON *json = cJSON_CreateObject();
+    cJSON_AddNumberToObject(json, "appId", TEST_ENV ? 10108 : 10068);
+    cJSON_AddStringToObject(json, "deviceId", TEST_ENV ? "00@10wBV" : get_did());
+    cJSON_AddStringToObject(json, "type", DEVICE_TYPE);
+    cJSON_AddStringToObject(json, "vendorId", TEST_ENV ? TEST_VENDOR_ID : VENDOR_ID);
+    cJSON_AddStringToObject(json, "name", TEST_ENV ? "00@10wBV" : get_did());
+
+    char *post_body = cJSON_Print(json);
+    if (post_body == NULL) {
+        hal_log_err("Failed to create JSON post body");
+        cJSON_Delete(json);
+        return -1;
+    }
+    hal_log_info("Post body: %s", post_body);
+    
+    char post_header[256] = {0x00};
+    int len = DEVICE_REGISTER_POST_HEADER(post_header, access_token);
+    if (len >= sizeof(post_header)) {
+        hal_log_err("post_header buf size(%d) is too small for header(%d)", sizeof(post_header), len);
+        return -1;
+    }
+    hal_log_info("Post Header: %s", post_header);
+    
+    char *url = calloc(1, 1024);
+    if (TEST_ENV) {
+        snprintf(url, 1024, "%s", POST_BOTID_TOKEN_NEW_TEST_URL);
+    } else {
+        snprintf(url, 1024, "%s", POST_BOTID_TOKEN_NEW_URL);
+    }
+    hal_log_info("Posting to URL: %s", url);
+    hal_http_post(url, 0, post_header, post_body, strlen(post_body), post_device_register_recv_cb, NULL);
+    return 0;
+}
+
+
+
+static int post_access_token_recv_cb(void *param, unsigned char *buf, int len, int offset, int content_length)
+{
+    hal_log_warn("%s", (char *)buf);
+
+    char *access_token_str = NULL;
+
+    cJSON *root = cJSON_ParseWithLengthOpts((const char *)buf, len, NULL, 0);
+    if (root == NULL || !cJSON_IsObject(root)) {
+        hal_log_err("Failed to parse JSON");
+        cJSON_Delete(root);
+        return -1;
+    }
+    cJSON *access_token = cJSON_GetObjectItem(root, "accessToken");
+    if (access_token == NULL || !cJSON_IsString(access_token)) {
+        hal_log_err("Failed to get accessToken field");
+        cJSON_Delete(root);
+        return -1;
+    } else {
+        access_token_str = cJSON_GetStringValue(access_token);
+    }
+    cJSON *expireln = cJSON_GetObjectItem(root, "expireIn");
+    if (expireln == NULL || !cJSON_IsNumber(expireln)) {
+        hal_log_err("Failed to get expireln field");
+        cJSON_Delete(root);
+        return -1;
+    }
+    cJSON *refreshExpireIn = cJSON_GetObjectItem(root, "refreshExpireIn");
+    if (refreshExpireIn == NULL || !cJSON_IsNumber(refreshExpireIn)) {
+        hal_log_err("Failed to get refreshExpireIn field");
+        cJSON_Delete(root);
+        return -1;
+    }
+    cJSON *code = cJSON_GetObjectItem(root, "code");
+    if (code == NULL || !cJSON_IsNumber(code)) {
+        hal_log_err("Failed to get code field");
+        cJSON_Delete(root);
+        return -1;
+    }
+    // cJSON *msg = cJSON_GetObjectItem(root, "msg");
+    // if (msg == NULL || !cJSON_IsString(msg)) {
+    //     hal_log_err("Failed to get msg field");
+    //     cJSON_Delete(root);
+    //     return -1;
+    // }
+ 
+    hal_log_info("accessToken retrieval completed successfully");
+
+    post_device_register(access_token_str);
+
+    cJSON_Delete(root);
+    return 0;
+}
+
+int post_access_token(void)
 {
     char *secret_key = NULL;
-    
-    uint32_t timestamp = hal_timestamp_get();
-    char timestamp_str[TIMESTAMP_STRING_LEN_SEC] = {0x00};
-    snprintf(timestamp_str, sizeof(timestamp_str) - 1, "%lu", timestamp);
+    char *sign = NULL;
+
+    uint64_t timestamp = get_timestamp_ms();
+    hal_log_warn("timestamp: %u", timestamp);
+    char timestamp_str[TIMESTAMP_STRING_LEN_MS] = {0x00};
+    snprintf(timestamp_str, sizeof(timestamp_str), "%llu", timestamp);
     hal_log_info("Using timestamp: %s", timestamp_str);
 
+    char nonce[NONCE_LEN + 1] = {0x00};
+    if (random_string(nonce, sizeof(nonce) - 1) != 0) {
+        hal_log_err("Failed to generate nonce");
+        return -1;
+    }
+    hal_log_info("Generated nonce successfully: %s", nonce);
+
     char *buff = calloc(1, SIGNATURE_BUFFER_SIZE);
-    memset(buff, 0x00, SIGNATURE_BUFFER_SIZE);
     if (TEST_ENV) {
         secret_key = strdup(TEST_BOTID_SECRET_KEY);
-        snprintf(buff, SIGNATURE_BUFFER_SIZE, "%s&%s&%s&%s&%s&%s&%s&%s", TEST_ACCESS_KEY, timestamp_str, ACCESS_VERSION, TEST_APP_ID, get_did(), DEV_NAME, DEVICE_TYPE, TEST_VENDOR_ID);
+        snprintf(buff, SIGNATURE_BUFFER_SIZE, "accesskeyid=%s&accessnonce=%s&accesstimestamp=%s&accessversion=%s", TEST_ACCESS_KEY, nonce, timestamp_str, "V2");
     } else {
         secret_key = strdup(BOTID_SECRET_KEY);
-        snprintf(buff, SIGNATURE_BUFFER_SIZE, "%s&%s&%s&%s&%s&%s&%s&%s", ACCESS_KEY, timestamp_str, ACCESS_VERSION, APP_ID, get_did(), DEV_NAME, DEVICE_TYPE, VENDOR_ID);
+        snprintf(buff, SIGNATURE_BUFFER_SIZE, "accesskeyid=%s&accessnonce=%s&accesstimestamp=%s&accessversion=%s", ACCESS_KEY, nonce, timestamp_str, "V2");
     }
     hal_log_err("buff:%s", buff);
-    uint8_t output[32];
-    esp_err_t err = hmac_sha256_sign((const unsigned char *)secret_key, strlen(secret_key), (const unsigned char *)buff, strlen(buff), output);
+
+    uint8_t output[16];
+    esp_err_t err = hmac_md5_sign((const unsigned char *)secret_key, strlen(secret_key), (const unsigned char *)buff, strlen(buff), output);
     if (err != ESP_OK) {
-        hal_log_err("HMAC sign failed, error code: %d", err);
+        hal_log_err("HMAC sign failed, error code:%d", err);
         goto exit;
     }
-
     hal_log_hex_info(output, sizeof(output));
-    // char *sign = bytes_to_hex(output, sizeof(output));
-    // if (sign == NULL) {
-    //     hal_log_err("failed to covert bytes to hex");
-    //     goto exit;
-    // }
-    // hal_log_info("sign success: %s", sign);
+    sign = bytes_to_hex(output, sizeof(output));
+    if (sign == NULL) {
+        hal_log_err("failed to covert bytes to hex");
+        goto exit;
+    }
+    hal_log_info("sign success: %s", sign);
 
-    // char *url = calloc(1, 1024);
-    // memset(url, 0x00, 1024);
-    // snprintf(url, 1024, )
-    // hal_http_post(url, 0, NULL, post_body, strlen(post_body), post_botid_recv_cb, NULL);
+    cJSON *json = cJSON_CreateObject();
+    cJSON_AddStringToObject(json, "accessVersion", "V2");
+    cJSON_AddStringToObject(json, "accessTimestamp", timestamp_str);
+    cJSON_AddStringToObject(json, "accessNonce", nonce);
+    cJSON_AddStringToObject(json, "accessKeyId", TEST_ENV ? TEST_ACCESS_KEY : ACCESS_KEY);
+    cJSON_AddStringToObject(json, "accessSign", sign);
+    cJSON_AddStringToObject(json, "vendorId", TEST_ENV ? TEST_VENDOR_ID : VENDOR_ID);
 
+    char *post_body = cJSON_Print(json);
+    if (post_body == NULL) {
+        hal_log_err("Failed to create JSON post body");
+        cJSON_Delete(json);
+        goto exit;
+    }
+    hal_log_info("Post body: %s", post_body);
+    char *url = calloc(1, 1024);
+    snprintf(url, 1024, "%s", POST_ACCESSTOKEN_TEST_URL);
+
+    hal_log_info("Posting to URL: %s", url);
+    hal_http_post(url, 0, POST_BOTID_CONTENT_TYPE, post_body, strlen(post_body), post_access_token_recv_cb, NULL);
+
+    cJSON_Delete(json);
+    free(post_body);
+    free(url);
 
 exit:
-    // if (sign) {
-    //     free(sign);
-    //     sign = NULL;
-    // }
     if (secret_key) {
         free(secret_key);
-        secret_key = NULL;
+    }
+    if (sign) {
+        free(sign);
     }
     if (buff) {
         free(buff);
         buff = NULL;
     }
-    return -1;
+    return 0;
 }
-
-
-
-

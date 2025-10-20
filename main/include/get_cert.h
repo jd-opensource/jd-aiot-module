@@ -14,7 +14,6 @@
  */
 int get_cert(const char *cert_token);
 
-
-
+int post_access_token(void);
 
 #endif
