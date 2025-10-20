@@ -212,6 +212,7 @@ esp_err_t wifi_manager_start_wifi(void)
         hal_log_err("启动 WiFi 失败: %s", esp_err_to_name(ret));
         return ret;
     }
+    esp_wifi_set_ps(WIFI_PS_NONE);
     
     // 更新状态为空闲状态
     set_state_and_notify(WIFI_MGR_IDLE);
