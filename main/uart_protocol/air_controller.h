@@ -44,6 +44,13 @@ typedef enum {
     TEMP_COMPENSATION_MAX
 } temp_compensation_t;
 
+typedef enum {
+    BUZZER_CLOSE = 0x0000,
+    BUZZER_SOUND_ONCE = 0x0001,
+    BUZZER_SOUND_TWICE = 0x0002,
+    BUZZER_SOUND_TWRICE = 0x0003,
+} buzzer_sound_t;
+
 typedef struct {
     bool power;                 // 开关状态
     ac_mode_t mode;             // 运行模式

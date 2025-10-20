@@ -165,7 +165,7 @@ error_code_t ac_process_data(uint8_t *data, uint16_t length)
                 free(frame.payload);
             }
             hal_log_info("wifi_manager_clear_config");
-            ac_control_buzzer(0x0002);
+            ac_control_buzzer(BUZZER_SOUND_TWICE));
             wifi_manager_clear_config();
             esp_restart();
             // 修改为恢复出厂设置

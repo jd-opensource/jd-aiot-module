@@ -48,7 +48,7 @@ void ac_test_run_all_tests(void) {
     
     ac_query_status();
     ac_control_send();
-    ac_control_buzzer(0x0001);
+    ac_control_buzzer(BUZZER_SOUND_ONCE);
     ac_send_status_response();
     ac_get_led_response();
     
