@@ -11,7 +11,7 @@ idf_component_register(
         "uart_protocol/test/ac_controller_test.c"
         "uart_protocol/test/ac_test.c"
         "ota/ota.c"
-        "get_cert.c"
+        "iot_auth.c"
     INCLUDE_DIRS 
         "include" 
         "." 
