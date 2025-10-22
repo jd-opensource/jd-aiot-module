@@ -55,7 +55,7 @@ static void xcp_connect_cb(void *param, int is_connect);
 static int cloud_mode_start(void);
 static void config_mode_start(int timeout);
 
-#include "get_cert.h"
+#include "iot_auth.h"
 // NTP时间同步回调函数
 static void ntp_sync_callback(struct timeval *tv)
 {
@@ -102,7 +102,7 @@ static void xcp_connect_cb_inloop(void *p)
             g_connect_timer = 0;
         }
         if ((g_wifi_ssid != NULL) && (g_wifi_psk != NULL)) {
-            wifi_manager_save_config(g_wifi_ssid, g_wifi_psk);
+            // wifi_manager_save_config(g_wifi_ssid, g_wifi_psk);
             free(g_wifi_ssid);
             g_wifi_ssid = NULL;
             free(g_wifi_psk);
