@@ -18,6 +18,7 @@
 #include "dev_info.h"
 #include "voice.h"
 #include "uart_handler.h"
+#include "air_controller.h"
 #include "cloud.h"
 #include "global.h"
 #include "ac_test.h"
@@ -50,12 +51,12 @@ void *get_xcp_client_ctx(void)
     return g_cloud;
 }
 
-static void ble_config_cb(void *usr_data, const char *url, const char *ssid, const char *psk, void *raw_param);
+static void ble_config_cb(void *usr_data, const char *device_token, const char *ssid, const char *psk, void *raw_param);
 static void xcp_connect_cb(void *param, int is_connect);
 static int cloud_mode_start(void);
 static void config_mode_start(int timeout);
 
-#include "get_cert.h"
+#include "iot_auth.h"
 // NTP时间同步回调函数
 static void ntp_sync_callback(struct timeval *tv)
 {
@@ -68,7 +69,10 @@ static void ntp_sync_callback(struct timeval *tv)
     strftime(strftime_buf, sizeof(strftime_buf), "%c", &timeinfo);
     hal_log_info("NTP时间同步成功: %s", strftime_buf);
 
-    // get_cert("xxxx");
+    if ((global_did_get() == NULL) && (global_device_token_get() != NULL)) {
+        evloop_run(get_global_evloop(), get_cert, NULL, global_device_token_get());
+    }
+    
 }
 
 // 初始化NTP时间同步
@@ -96,6 +100,7 @@ static void xcp_connect_cb_inloop(void *p)
         return;
     }
     if (is_connect) {
+        // ac_query_status();
         wifi_set_connect_status(WIFI_CONNECT_NORMAL_ALWAYS_ON);
         if (g_connect_timer) {
             evloop_timer_cancel(get_global_evloop(), g_connect_timer);
@@ -130,8 +135,9 @@ void wifi_event_callback(wifi_mgr_event_t event, void *data)
         if (!g_ntp_init) {
             init_ntp();
         }
-        if (!g_cloud) {
-            g_cloud = cloud_start(xcp_connect_cb);
+
+        if (!g_cloud && (global_did_get() != NULL)) {
+            g_cloud = cloud_start(xcp_connect_cb, global_did_get(), global_dev_cert_get(), global_private_key_get());
         }
     } else if (event == WIFI_MGR_EVENT_DISCONNECTED) {
         hal_log_info("WIFI_MGR_EVENT_DISCONNECTED");
@@ -191,16 +197,11 @@ static void connect_cloud_timeout(void *p)
     config_mode_start(NET_CONFIG_TIMEOUT);
 }
 
-static void ble_config_cb(void *usr_data, const char *url, const char *ssid, const char *psk, void *raw_param)
+static void ble_config_cb(void *usr_data, const char *device_token, const char *ssid, const char *psk, void *raw_param)
 {
-    if (url == NULL) {
-        hal_kv_del(KV_SERVER_URL);
-        return;
-    }
-    int len = strlen(url) + 1;
-    int ret = hal_kv_set(KV_SERVER_URL, url, len);
-    if (ret != ESP_OK) {
-        hal_log_warn("key: KV_SERVER_URL set url: %s failed", url);
+    int ret = global_device_token_set(device_token);
+    if (ret != 0) {
+        hal_log_warn("save deviceToken: %s failed, ret = %d", device_token, ret);
     }
 
     if (g_wifi_ssid) {
@@ -218,6 +219,15 @@ static void ble_config_cb(void *usr_data, const char *url, const char *ssid, con
     g_connect_timer = evloop_timer_create(get_global_evloop(), NET_CONFIG_TIMEOUT2, 0, connect_cloud_timeout, NULL, NULL);
 }
 
+static void ble_bind_cb(const uint8_t *mac_addr)
+{
+    ble_bind_info_t bind_info;
+    memcpy(bind_info.mac, mac_addr, 6);
+    bind_info.status = BLE_BIND_STATUS_TRUE;
+    set_ble_bind_info(&bind_info);
+
+    ac_control_buzzer(BUZZER_SOUND_ONCE);
+}
 
 void timer_callback() 
 {
@@ -253,6 +263,7 @@ void app_main(void)
 
     voice_process_handler();
     nimble_client_set_notify_callback(voice_notify_handler);
+    nimble_client_bind_success_callback(ble_bind_cb);
 
     uart_recive_handler();
 
@@ -266,11 +277,11 @@ void app_main(void)
     uint8_t mac[6];
     ESP_ERROR_CHECK(esp_read_mac(mac, ESP_MAC_BT));
     hal_log_info("module mac: %02x:%02x:%02x:%02x:%02x:%02x", mac[0], mac[1], mac[2], mac[3], mac[4],mac[5]);
-
-
+    char dev_name[32];
+    snprintf(dev_name, sizeof(dev_name), "JD.AC.%02x%02x%02x%02x%02x%02x", mac[0], mac[1], mac[2], mac[3], mac[4],mac[5]);
 
     nimble_app_set_cb(ble_config_cb, NULL);
-    nimble_app_start("JD.AC.7891DE0359D2", DEV_DID, mac, DEV_PRODUCT_ID);
+    nimble_app_start(dev_name, global_did_get(), mac, DEV_PRODUCT_ID);
 
     if (cloud_mode_start()) {
         config_mode_start(NET_CONFIG_TIMEOUT);
