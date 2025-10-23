@@ -107,7 +107,7 @@ static void xcp_connect_cb_inloop(void *p)
             g_connect_timer = 0;
         }
         if ((g_wifi_ssid != NULL) && (g_wifi_psk != NULL)) {
-            wifi_manager_save_config(g_wifi_ssid, g_wifi_psk);
+            // wifi_manager_save_config(g_wifi_ssid, g_wifi_psk);
             free(g_wifi_ssid);
             g_wifi_ssid = NULL;
             free(g_wifi_psk);
