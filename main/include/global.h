@@ -12,16 +12,26 @@ extern "C" {
 void *get_quick_evloop(void);
 void *get_global_evloop(void);
 
+
 void *get_xcp_client_ctx(void);
 
 
-void global_config_init();
+int global_config_init(void);
+void global_config_deinit(void);
 
-char *get_did();
 
-char *get_uid();
+char *global_device_token_get(void);
+char *global_botid_get(void);
+char *global_did_get(void);
+char *global_dev_cert_get(void);
+char *global_private_key_get(void);
 
-char *get_botid();
+
+int global_device_token_set(char *token);
+int global_botid_set(char *botid);
+int global_did_set(char *did);
+int global_dev_cert_set(char *dev_cert);
+int global_private_key_set(char *priv_key);
 
 typedef enum {
     WIFI_TIMEOUT_CLOSE_LED = 0,
@@ -32,8 +42,6 @@ typedef enum {
 
 void wifi_set_connect_status(int status);
 int wifi_get_connect_status(void);
-
-
 int wifi_reset(void);
 
 

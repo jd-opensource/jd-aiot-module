@@ -1,85 +1,473 @@
 #include <stdio.h>
 #include <string.h>
+#include <stdlib.h>
+#include <stdbool.h>
 
 #include "global.h"
-#include "hal_log.h"
 #include "cloud.h"
 #include "wifi_manager.h"
+#include "dev_info.h"
 
-static char *g_uid = NULL;
-static char *g_botid = NULL;
-static char *g_did = NULL;
+#include "hal_log.h"
 
-#define DEFAULT_BOTID "e5f16ff7259b459a98635809721868f8\0"
-#define DEFAULT_USEID "esp32c3-test\0"
+/* 错误码定义 */
+#define GLOBAL_CONFIG_OK                0
+#define GLOBAL_CONFIG_ERR_INVALID_PARAM -1
+#define GLOBAL_CONFIG_ERR_MEMORY        -2
+#define GLOBAL_CONFIG_ERR_STORAGE       -3
+#define GLOBAL_CONFIG_ERR_NOT_INIT      -4
+#define GLOBAL_CONFIG_ERR_BUFFER_TOO_SMALL -5
 
-static void set_did(char *did)
+#define MAX_DEVICE_TOKEN_LEN    128
+#define MAX_BOTID_LEN          64
+#define MAX_DID_LEN            24
+#define MAX_DEV_CERT_LEN       1024
+#define MAX_PRIV_KEY_LEN       512
+
+#define TEST_DEVICE_TOKEN       "53afd59452845ac8c768035e0dfc625"
+#define TEST_BOTID              "e5f16ff7259b459a98635809721868f8\0"
+#define TEST_DEV_DID		    "00@10wBV"
+#define TEST_XCP_DEV_CRT_PEM                                                 \
+    "-----BEGIN CERTIFICATE-----\n"                                      \
+    "MIIBWzCCAQECBADk4cEwCgYIKoZIzj0EAwIwODELMAkGA1UEBhMCQ04xFjAUBgNV\n" \
+    "BAoMDUpEIFhJT1QgQ2xvdWQxETAPBgNVBAMMCCouamQuY29tMCAXDTI1MDkyMjA2\n" \
+    "MjI0MVoYDzIwNzUwOTEwMDYyMjQxWjA2MQswCQYDVQQGEwJDTjEUMBIGA1UECgwL\n" \
+    "SkQgREVWSUNFXzExETAPBgNVBAsMCDAwQDEwd0JWMFkwEwYHKoZIzj0CAQYIKoZI\n" \
+    "zj0DAQcDQgAEiP6o5nAN7X9TukFCixOvrQ0EDX5iX0dRd4eVtdLXm/4Yd3OzFmT7\n" \
+    "4aoqJgbeCqsEwgorsh2rHSFJV+8AigmUyjAKBggqhkjOPQQDAgNIADBFAiEA+u2U\n" \
+    "cdO32e9m6YZsxVxr22+nQ3b9IvBung06JwgD170CIGm/ua97jHAhxbScnQtHnQF0\n" \
+    "vIxxfow0Bu1pszMnHgwX\n" \
+    "-----END CERTIFICATE-----\n"
+#define TEST_XCP_PRIV_KEY_PEM                                                 \
+    "-----BEGIN EC PRIVATE KEY-----\n"                                      \
+    "MHcCAQEEIE0qZZz+Kp6fFvfTqur4Rxz5AHXznL4VnlJJkAg4SpGLoAoGCCqGSM49\n" \
+    "AwEHoUQDQgAEiP6o5nAN7X9TukFCixOvrQ0EDX5iX0dRd4eVtdLXm/4Yd3OzFmT7\n" \
+    "4aoqJgbeCqsEwgorsh2rHSFJV+8AigmUyg==\n" \
+    "-----END EC PRIVATE KEY-----\n"
+
+
+typedef struct {
+    char device_token[MAX_DEVICE_TOKEN_LEN + 1];  ///< 设备令牌
+    char botid[MAX_BOTID_LEN + 1];                ///< 机器人ID
+    char did[MAX_DID_LEN + 1];                    ///< 设备ID
+    char dev_cert[MAX_DEV_CERT_LEN + 1];          ///< 设备证书
+    char priv_key[MAX_PRIV_KEY_LEN + 1];          ///< 私钥
+    bool initialized;                              ///< 初始化标志
+} global_config_t;
+
+static global_config_t g_config = {0};
+
+static int g_wifi_status = WIFI_TIMEOUT_CLOSE_LED;
+
+/**
+ * @brief 验证字符串参数的有效性
+ * 
+ * @param str 待验证的字符串
+ * @param max_len 最大允许长度（不包括终止符）
+ * @return true 参数有效
+ * @return false 参数无效
+ */
+static bool validate_string_param(const char *str, size_t max_len)
 {
-    if (g_did) {
-        free(g_did);
-        g_did = NULL;
+    if (str == NULL) {
+        return false;
     }
-    g_did = strdup(did);
-}
-
-static void set_botid(char *botid)
-{
-    if (g_botid) {
-        free(g_botid);
-        g_botid = NULL;
+    
+    size_t len = strlen(str);
+    if (len == 0 || len > max_len) {
+        return false;
     }
-    g_botid = strdup(botid);
-    return;
+    
+    return true;
 }
 
-static char *set_uid(char *uid)
+/**
+ * @brief 安全地复制字符串到目标缓冲区
+ * 
+ * @param dest 目标缓冲区
+ * @param src 源字符串
+ * @param dest_size 目标缓冲区大小
+ * @return GLOBAL_CONFIG_OK 成功
+ * @return GLOBAL_CONFIG_ERR_INVALID_PARAM 参数无效
+ * @return GLOBAL_CONFIG_ERR_BUFFER_TOO_SMALL 缓冲区太小
+ */
+static int safe_string_copy(char *dest, const char *src, size_t dest_size)
 {
-    if (g_uid) {
-        free(g_uid);
-        g_uid = NULL;
+    if (dest == NULL || src == NULL || dest_size == 0) {
+        return GLOBAL_CONFIG_ERR_INVALID_PARAM;
     }
-    g_uid = strdup(uid);
-    return NULL;
+    
+    size_t src_len = strlen(src);
+    if (src_len >= dest_size) {
+        return GLOBAL_CONFIG_ERR_BUFFER_TOO_SMALL;
+    }
+    
+    strncpy(dest, src, dest_size - 1);
+    dest[dest_size - 1] = '\0';  // 确保字符串终止
+    
+    return GLOBAL_CONFIG_OK;
 }
 
-void global_config_init()
+/**
+ * @brief 初始化全局配置
+ * 
+ * 从持久化存储中加载所有配置项到内存中。如果某个配置项不存在，
+ * 将记录警告信息并返回相应的错误码。
+ * 
+ * @return GLOBAL_CONFIG_OK 初始化成功
+ * @return GLOBAL_CONFIG_ERR_STORAGE 存储访问失败
+ */
+int global_config_init(void)
 {
-    set_botid(DEFAULT_BOTID);
-    set_uid(DEFAULT_USEID);
+#if 1
+    g_config.initialized = true;
+    memcpy(g_config.device_token, TEST_DEVICE_TOKEN, strlen(TEST_DEVICE_TOKEN));
+    memcpy(g_config.botid, TEST_BOTID, strlen(TEST_BOTID));
+    memcpy(g_config.did, TEST_DEV_DID, strlen(TEST_DEV_DID));
+    memcpy(g_config.dev_cert, TEST_XCP_DEV_CRT_PEM, strlen(TEST_XCP_DEV_CRT_PEM));
+    memcpy(g_config.priv_key, TEST_XCP_PRIV_KEY_PEM, strlen(TEST_XCP_PRIV_KEY_PEM));
+    return GLOBAL_CONFIG_OK;
+#else
+    int ret = 0;
+    int error_count = 0;
+    memset(&g_config, 0, sizeof(g_config));
+
+    hal_log_info("Initializing global configuration...");
+    
+    ret = get_device_token(g_config.device_token);
+    if (ret != 0) {
+        hal_log_warn("Device token not saved! Need rebinding...");
+        error_count++;
+    } else {
+        hal_log_info("Device token loaded successfully");
+    }
+
+    ret = get_botid(g_config.botid);
+    if (ret != 0) {
+        hal_log_warn("Bot ID not saved! Need rebinding...");
+        error_count++;
+    } else {
+        hal_log_info("Bot ID loaded successfully");
+    }
+
+    ret = get_dev_did(g_config.did);
+    if (ret != 0) {
+        hal_log_warn("Device ID not saved! Need re-registration...");
+        error_count++;
+    } else {
+        hal_log_info("Device ID loaded successfully");
+    }
+    
+    ret = get_dev_cert(g_config.dev_cert);
+    if (ret != 0) {
+        hal_log_warn("Device certificate not saved! Need re-registration...");
+        error_count++;
+    } else {
+        hal_log_info("Device certificate loaded successfully");
+    }
+
+    // 加载私钥
+    ret = get_private_key(g_config.priv_key);
+    if (ret != 0) {
+        hal_log_warn("Private key not saved! Need re-registration...");
+        error_count++;
+    } else {
+        hal_log_info("Private key loaded successfully");
+    }
+
+    g_config.initialized = true;
+    
+    if (error_count > 0) {
+        hal_log_warn("Global config initialized with %d errors", error_count);
+        return (error_count >= 3) ? GLOBAL_CONFIG_ERR_STORAGE : -error_count;
+    }
+    
+    hal_log_info("Global configuration initialized successfully");
+    return GLOBAL_CONFIG_OK;
+#endif
 }
 
-char *get_did()
+
+void global_config_deinit(void)
 {
-    return g_did;
+    if (!g_config.initialized) {
+        hal_log_warn("Global config not initialized, skip deinit");
+        return;
+    }
+    hal_log_info("Deinitializing global configuration...");
+    
+    memset(g_config.device_token, 0, sizeof(g_config.device_token));
+    memset(g_config.botid, 0, sizeof(g_config.botid));
+    memset(g_config.did, 0, sizeof(g_config.did));
+    memset(g_config.dev_cert, 0, sizeof(g_config.dev_cert));
+    memset(g_config.priv_key, 0, sizeof(g_config.priv_key));
+    
+    g_config.initialized = false;
+    hal_log_info("Global configuration deinitialized successfully");
 }
 
-char *get_uid()
+
+char *global_device_token_get(void)
 {
-    return g_uid;
+    if (!g_config.initialized) {
+        hal_log_err("Global config not initialized");
+        return NULL;
+    }
+    
+    return g_config.device_token[0] ? g_config.device_token : NULL;
 }
 
-char *get_botid()
+char *global_botid_get(void)
 {
-    return g_botid;
+    if (!g_config.initialized) {
+        hal_log_err("Global config not initialized");
+        return NULL;
+    }
+    
+    return g_config.botid[0] ? g_config.botid : NULL;
 }
 
+char *global_did_get(void)
+{
+    if (!g_config.initialized) {
+        hal_log_err("Global config not initialized");
+        return NULL;
+    }
+    
+    return g_config.did[0] ? g_config.did : NULL;
+}
 
+char *global_dev_cert_get(void)
+{
+    if (!g_config.initialized) {
+        hal_log_err("Global config not initialized");
+        return NULL;
+    }
+    
+    return g_config.dev_cert[0] ? g_config.dev_cert : NULL;
+}
 
-static int g_wifi_status = WIFI_DISCONNECT_LED_BLINK;
+char *global_private_key_get(void)
+{
+    if (!g_config.initialized) {
+        hal_log_err("Global config not initialized");
+        return NULL;
+    }
+    
+    return g_config.priv_key[0] ? g_config.priv_key : NULL;
+}
+
+/**
+ * @brief 设置设备令牌
+ * 
+ * @param token 设备令牌字符串
+ * @return GLOBAL_CONFIG_OK 设置成功
+ * @return GLOBAL_CONFIG_ERR_INVALID_PARAM 参数无效
+ * @return GLOBAL_CONFIG_ERR_NOT_INIT 未初始化
+ * @return GLOBAL_CONFIG_ERR_STORAGE 存储失败
+ */
+int global_device_token_set(char *token)
+{
+    if (!g_config.initialized) {
+        hal_log_err("Global config not initialized");
+        return GLOBAL_CONFIG_ERR_NOT_INIT;
+    }
+    
+    if (!validate_string_param(token, MAX_DEVICE_TOKEN_LEN)) {
+        hal_log_err("Invalid device token parameter");
+        return GLOBAL_CONFIG_ERR_INVALID_PARAM;
+    }
+    
+    // 安全复制到静态缓冲区
+    int ret = safe_string_copy(g_config.device_token, token, sizeof(g_config.device_token));
+    if (ret != GLOBAL_CONFIG_OK) {
+        hal_log_err("Failed to copy device token: %d", ret);
+        return ret;
+    }
+    
+    ret = set_device_token(token);
+    if (ret != ESP_OK) {
+        hal_log_err("Failed to save device token to storage: %d", ret);
+        memset(g_config.device_token, 0, sizeof(g_config.device_token));
+        return GLOBAL_CONFIG_ERR_STORAGE;
+    }
+    
+    hal_log_info("Device token set successfully");
+    return GLOBAL_CONFIG_OK;
+}
+
+/**
+ * @brief 设置机器人ID
+ * 
+ * @param botid 机器人ID字符串
+ * @return GLOBAL_CONFIG_OK 设置成功
+ * @return GLOBAL_CONFIG_ERR_INVALID_PARAM 参数无效
+ * @return GLOBAL_CONFIG_ERR_NOT_INIT 未初始化
+ * @return GLOBAL_CONFIG_ERR_STORAGE 存储失败
+ */
+int global_botid_set(char *botid)
+{
+    if (!g_config.initialized) {
+        hal_log_err("Global config not initialized");
+        return GLOBAL_CONFIG_ERR_NOT_INIT;
+    }
+    
+    if (!validate_string_param(botid, MAX_BOTID_LEN)) {
+        hal_log_err("Invalid bot ID parameter");
+        return GLOBAL_CONFIG_ERR_INVALID_PARAM;
+    }
+    
+    int ret = safe_string_copy(g_config.botid, botid, sizeof(g_config.botid));
+    if (ret != GLOBAL_CONFIG_OK) {
+        hal_log_err("Failed to copy bot ID: %d", ret);
+        return ret;
+    }
+    
+    ret = set_botid(botid);
+    if (ret != ESP_OK) {
+        hal_log_err("Failed to save bot ID to storage: %d", ret);
+        memset(g_config.botid, 0, sizeof(g_config.botid));
+        return GLOBAL_CONFIG_ERR_STORAGE;
+    }
+    
+    hal_log_info("Bot ID set successfully");
+    return GLOBAL_CONFIG_OK;
+}
+
+/**
+ * @brief 设置设备ID
+ * 
+ * @param did 设备ID字符串
+ * @return GLOBAL_CONFIG_OK 设置成功
+ * @return GLOBAL_CONFIG_ERR_INVALID_PARAM 参数无效
+ * @return GLOBAL_CONFIG_ERR_NOT_INIT 未初始化
+ * @return GLOBAL_CONFIG_ERR_STORAGE 存储失败
+ */
+int global_did_set(char *did)
+{
+    if (!g_config.initialized) {
+        hal_log_err("Global config not initialized");
+        return GLOBAL_CONFIG_ERR_NOT_INIT;
+    }
+    
+    if (!validate_string_param(did, MAX_DID_LEN)) {
+        hal_log_err("Invalid device ID parameter");
+        return GLOBAL_CONFIG_ERR_INVALID_PARAM;
+    }
+    
+    int ret = safe_string_copy(g_config.did, did, sizeof(g_config.did));
+    if (ret != GLOBAL_CONFIG_OK) {
+        hal_log_err("Failed to copy device ID: %d", ret);
+        return ret;
+    }
+    
+    ret = set_dev_did(did);
+    if (ret != ESP_OK) {
+        hal_log_err("Failed to save device ID to storage: %d", ret);
+        memset(g_config.did, 0, sizeof(g_config.did));
+        return GLOBAL_CONFIG_ERR_STORAGE;
+    }
+    
+    hal_log_info("Device ID set successfully");
+    return GLOBAL_CONFIG_OK;
+}
+
+/**
+ * @brief 设置设备证书
+ * 
+ * @param dev_cert 设备证书字符串
+ * @return GLOBAL_CONFIG_OK 设置成功
+ * @return GLOBAL_CONFIG_ERR_INVALID_PARAM 参数无效
+ * @return GLOBAL_CONFIG_ERR_NOT_INIT 未初始化
+ * @return GLOBAL_CONFIG_ERR_STORAGE 存储失败
+ */
+int global_dev_cert_set(char *dev_cert)
+{
+    if (!g_config.initialized) {
+        hal_log_err("Global config not initialized");
+        return GLOBAL_CONFIG_ERR_NOT_INIT;
+    }
+    
+    if (!validate_string_param(dev_cert, MAX_DEV_CERT_LEN)) {
+        hal_log_err("Invalid device certificate parameter");
+        return GLOBAL_CONFIG_ERR_INVALID_PARAM;
+    }
+    
+    int ret = safe_string_copy(g_config.dev_cert, dev_cert, sizeof(g_config.dev_cert));
+    if (ret != GLOBAL_CONFIG_OK) {
+        hal_log_err("Failed to copy device certificate: %d", ret);
+        return ret;
+    }
+    
+    ret = set_dev_cert(dev_cert);
+    if (ret != ESP_OK) {
+        hal_log_err("Failed to save device certificate to storage: %d", ret);
+        memset(g_config.dev_cert, 0, sizeof(g_config.dev_cert));
+        return GLOBAL_CONFIG_ERR_STORAGE;
+    }
+    
+    hal_log_info("Device certificate set successfully");
+    return GLOBAL_CONFIG_OK;
+}
+
+/**
+ * @brief 设置私钥
+ * 
+ * @param priv_key 私钥字符串
+ * @return GLOBAL_CONFIG_OK 设置成功
+ * @return GLOBAL_CONFIG_ERR_INVALID_PARAM 参数无效
+ * @return GLOBAL_CONFIG_ERR_NOT_INIT 未初始化
+ * @return GLOBAL_CONFIG_ERR_STORAGE 存储失败
+ */
+int global_private_key_set(char *priv_key)
+{
+    if (!g_config.initialized) {
+        hal_log_err("Global config not initialized");
+        return GLOBAL_CONFIG_ERR_NOT_INIT;
+    }
+    
+    if (!validate_string_param(priv_key, MAX_PRIV_KEY_LEN)) {
+        hal_log_err("Invalid private key parameter");
+        return GLOBAL_CONFIG_ERR_INVALID_PARAM;
+    }
+    
+    int ret = safe_string_copy(g_config.priv_key, priv_key, sizeof(g_config.priv_key));
+    if (ret != GLOBAL_CONFIG_OK) {
+        hal_log_err("Failed to copy private key: %d", ret);
+        return ret;
+    }
+    
+    ret = set_private_key(priv_key);
+    if (ret != ESP_OK) {
+        hal_log_err("Failed to save private key to storage: %d", ret);
+        memset(g_config.priv_key, 0, sizeof(g_config.priv_key));
+        return GLOBAL_CONFIG_ERR_STORAGE;
+    }
+    
+    hal_log_info("Private key set successfully");
+    return GLOBAL_CONFIG_OK;
+}
+
 void wifi_set_connect_status(int status)
 {
-    if (status < WIFI_STATUS_MAX) {
-        g_wifi_status = status;
+    if (status < WIFI_TIMEOUT_CLOSE_LED || status >= WIFI_STATUS_MAX) {
+        hal_log_warn("Invalid WiFi status: %d", status);
+        return;
     }
+    
+    g_wifi_status = status;
+    hal_log_info("WiFi status set to: %d", status);
 }
+
 int wifi_get_connect_status(void)
 {
     return g_wifi_status;
-}   
+}
+
 
 int wifi_reset(void)
 {
-    cloud_stop(get_xcp_client_ctx());
-    wifi_manager_disconnect();
-    return 0;
+    g_wifi_status = WIFI_TIMEOUT_CLOSE_LED;
+    hal_log_info("WiFi status reset to default");
+    return GLOBAL_CONFIG_OK;
 }
