@@ -84,20 +84,22 @@ void xcp_client_generate_accesskey(char *original, char *accesskey)
     strncpy(accesskey, hexString, sizeof(hexString) - 1);
 }
 
-void *xcp_client_new(const char *did, const char *dev_type)
+void *xcp_client_new(const char *did, const char *dev_type, const char *dev_crt, const char *dev_key)
 {
     xcp_client_ctx_t *ctx = (xcp_client_ctx_t *)calloc(1, sizeof(xcp_client_ctx_t));
 	if(!ctx)
 	{
 		hal_log_err("malloc ctx fail\r\n");
 		return NULL;
-	}	
+	}
     pthread_mutex_init(&ctx->mux, NULL);
     ctx->did = strdup(did);
     ctx->dev_type = strdup(dev_type);
     dev_info_t dev_info = {
         .did = did,
         .dev_type = dev_type,
+        .dev_cert = dev_crt,
+        .dev_prvi_key = dev_key,
 #if(XCP_CONNECT_MODE == XCP_KEY_PAIR_MODE)
         .DeviceLTPK = DEVICELTPK,
         .DeviceLTSK = DEVICELTSK,

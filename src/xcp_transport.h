@@ -9,6 +9,8 @@ typedef struct {
     const char *DeviceLTSK;    // 设备私钥
     const char *did;
     const char *dev_type;
+    const char *dev_cert;
+    const char *dev_prvi_key;
 } dev_info_t;
 
 void *xcp_new(const dev_info_t *dev_info);

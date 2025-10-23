@@ -20,6 +20,8 @@ typedef struct {
     void *ws;
     char *did;
     char *dev_type;
+    const char *dev_cert;
+    const char *dev_key;
 #if(XCP_CONNECT_MODE == XCP_KEY_PAIR_MODE)	
     unsigned char cli_pk[32];
     unsigned char cli_sk[32];
@@ -252,6 +254,9 @@ void *xcp_new(const dev_info_t *dev_info)
 	}		
     ctx->did = strdup(dev_info->did);
     ctx->dev_type = strdup(dev_info->dev_type);
+
+    ctx->dev_cert = dev_info->dev_cert;
+    ctx->dev_key = dev_info->dev_prvi_key;
 	
 #if(XCP_CONNECT_MODE == XCP_KEY_PAIR_MODE)
     size_t olen;
@@ -299,10 +304,14 @@ int xcp_connect(void *p, const char *url, int opt_port, uint32_t timeout_ms)
     tls_param.factory_crt = NULL;
     tls_param.factory_crt_len = 0;
 
-	tls_param.dev_crt = XCP_DEV_CRT_PEM;
-	tls_param.dev_crt_len = strlen(XCP_DEV_CRT_PEM) + 1;
-	tls_param.private_key = XCP_PRIV_KEY_PEM;
-	tls_param.private_key_len = strlen(XCP_PRIV_KEY_PEM) + 1;
+	// tls_param.dev_crt = TEST_XCP_DEV_CRT_PEM;
+	// tls_param.dev_crt_len = strlen(TEST_XCP_DEV_CRT_PEM) + 1;
+	// tls_param.private_key = TEST_XCP_PRIV_KEY_PEM;
+	// tls_param.private_key_len = strlen(TEST_XCP_PRIV_KEY_PEM) + 1;
+    tls_param.dev_crt = ctx->dev_cert;
+    tls_param.dev_crt_len = strlen(ctx->dev_cert) + 1;
+    tls_param.private_key = ctx->dev_key;
+    tls_param.private_key_len = strlen(ctx->dev_key) + 1;
 #endif	
 	ws = hal_ws_connect(url, opt_port, &tls_param, timeout_ms);	
 #endif

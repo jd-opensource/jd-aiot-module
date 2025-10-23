@@ -50,7 +50,7 @@
     "bRVmAkynOYBRnsjH\n" \
     "-----END CERTIFICATE-----\n"
 
-#define XCP_DEV_CRT_PEM                                                 \
+#define TEST_XCP_DEV_CRT_PEM                                                 \
     "-----BEGIN CERTIFICATE-----\n"                                      \
     "MIIBWzCCAQECBADk4cEwCgYIKoZIzj0EAwIwODELMAkGA1UEBhMCQ04xFjAUBgNV\n" \
     "BAoMDUpEIFhJT1QgQ2xvdWQxETAPBgNVBAMMCCouamQuY29tMCAXDTI1MDkyMjA2\n" \
@@ -62,7 +62,7 @@
     "vIxxfow0Bu1pszMnHgwX\n" \
     "-----END CERTIFICATE-----\n"
 
-#define XCP_PRIV_KEY_PEM                                                 \
+#define TEST_XCP_PRIV_KEY_PEM                                                 \
     "-----BEGIN EC PRIVATE KEY-----\n"                                      \
     "MHcCAQEEIE0qZZz+Kp6fFvfTqur4Rxz5AHXznL4VnlJJkAg4SpGLoAoGCCqGSM49\n" \
     "AwEHoUQDQgAEiP6o5nAN7X9TukFCixOvrQ0EDX5iX0dRd4eVtdLXm/4Yd3OzFmT7\n" \
@@ -71,7 +71,7 @@
 
 #endif
 
-void *xcp_client_new(const char *did, const char *dev_type);
+void *xcp_client_new(const char *did, const char *dev_type, const char *dev_crt, const char *dev_key);
 void xcp_client_delete(void *ctx);
 
 void xcp_client_set_url(void *ctx, const char *url, int opt_port);
