@@ -312,7 +312,7 @@ static void cloud_ota_state_report(void *usr_dat, int ota_state, int percent)
     args[0].vals = &vals[0];
     args[0].val_cnt = 1;
     vals[0].type = XIOT_PROPERTY_TYPE_STRING;
-    vals[0].s = DEV_DID;
+    vals[0].s = global_did_get();
 
     args[1].vals = &vals[1];
     args[1].val_cnt = 1;
@@ -343,7 +343,7 @@ static void cloud_ota_state_report(void *usr_dat, int ota_state, int percent)
 
     char id[21];
     xcp_client_get_packet_id(g_client_ctx, id);
-    cJSON *evt = xiot_event_occurred_message_create(id, DEV_DID, AC_SRV_OTA, eiid, args, 2);
+    cJSON *evt = xiot_event_occurred_message_create(id, global_did_get(), AC_SRV_OTA, eiid, args, 2);
     xcp_client_send(g_client_ctx, evt);
     cJSON_Delete(evt);
 }
@@ -408,7 +408,7 @@ static void _action_out(void *client, const char *id, xiot_query_action_params_t
             if (!v_firminfo || !v_did) {
                 result->status = -1;
                 result->description = "firm info or did is empty";
-            } else if (strcmp(v_did->s, DEV_DID)) {
+            } else if (strcmp(v_did->s, global_did_get())) {
                 result->status = -1;
                 result->description = "did not match";
             } else {
@@ -443,7 +443,7 @@ static void _get_children(void *client, const char *id)
 
 static void xcp_msg(void *param, xiot_cloud_msg_t *msg)
 {
-    hal_log_info("[%s:%d] xcp_msg(%d)", __func__, __LINE__, msg->type);
+    // hal_log_info("[%s:%d] xcp_msg(%d)", __func__, __LINE__, msg->type);
     switch (msg->type) {
     case XIOT_MSG_TYPE_IQ_QUERY_WRITE_PROP:
         _write_prop(param, msg->id, &msg->write_prop);
@@ -466,7 +466,7 @@ static void xcp_msg(void *param, xiot_cloud_msg_t *msg)
     case XIOT_MSG_TYPE_IQ_RESULT_SET_ACCESS_KEY:
         break;
     case XIOT_MSG_TYPE_MESSAGE_DEV_BIND:
-        if (!strcmp(msg->dev_bind_unbind.did, DEV_DID)) {
+        if (!strcmp(msg->dev_bind_unbind.did, global_did_get())) {
             int ret = set_bind_user(msg->dev_bind_unbind.ownerId);
             if (ret == 0) {
                 hal_log_info("dev bind: user_id(%s)", msg->dev_bind_unbind.ownerId);
@@ -476,7 +476,7 @@ static void xcp_msg(void *param, xiot_cloud_msg_t *msg)
         }
         break;
     case XIOT_MSG_TYPE_MESSAGE_DEV_UNBIND:
-        if (!strcmp(msg->dev_bind_unbind.did, DEV_DID)) {
+        if (!strcmp(msg->dev_bind_unbind.did, global_did_get())) {
             hal_log_info("device unbind!");
             char user_id[256];
             int ret = get_bind_user(user_id);
@@ -495,13 +495,16 @@ static void xcp_msg(void *param, xiot_cloud_msg_t *msg)
     }
 }
 
-#define CLOUD_TEST_SERVER_URL   "test-cert-xiot-device-accesspoint.jd.com:2000" "/" DEV_DID "/" DEV_TYPE 
-void *cloud_start(xcp_connect_evt_cb_t connect_cb)
+#define CLOUD_TEST_SERVER_URL   "test-cert-xiot-device-accesspoint.jd.com:2000/%s/%s" 
+void *cloud_start(xcp_connect_evt_cb_t connect_cb, const char *did, const char *dev_crt, const char *dev_key)
 {
     cloud_evloop = get_global_evloop();
-    void *client_ctx = xcp_client_new(DEV_DID, DEV_TYPE);
+    void *client_ctx = xcp_client_new(did, DEV_TYPE, dev_crt, dev_key);
 
-    xcp_client_set_url(client_ctx, CLOUD_TEST_SERVER_URL, 0);
+    char url[200] = {0};
+    snprintf(url, sizeof(url), CLOUD_TEST_SERVER_URL, did, DEV_TYPE);
+
+    xcp_client_set_url(client_ctx, url, 0);
     xcp_client_register_notify(client_ctx, xcp_msg, connect_cb, client_ctx);
 
     xcp_client_start(client_ctx);

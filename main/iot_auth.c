@@ -12,6 +12,7 @@
 #include "hal_log.h"
 #include "ws_params.h"
 #include "global.h"
+#include "iot_auth.h"
 
 /**
  * 签名算法文档地址：https://joyspace.jd.com/pages/Kf5uIHskHlW2ymSbZ86a
@@ -146,6 +147,10 @@ static int get_cert_recv_cb(void *param, unsigned char *buf, int len, int offset
         const char *key_value = cJSON_GetStringValue(private_key);
         if (key_value != NULL) {
             set_private_key(key_value);
+            int ret = global_private_key_set(key_value);
+            if (ret != 0) {
+                hal_log_err("Save private key failed, ret = %d", ret);
+            }
             hal_log_info("Private key received (length: %d)", strlen(key_value));
         }
     } else {
@@ -156,6 +161,12 @@ static int get_cert_recv_cb(void *param, unsigned char *buf, int len, int offset
     
     hal_log_info("Certificate retrieval completed successfully");
     cJSON_Delete(root);
+
+    if ((global_botid_get() == NULL) && (global_did_get() != NULL)) {
+        // evloop_run(get_global_evloop(), post_botid_inloop, NULL, NULL);
+        post_access_token();
+    }
+
     return 0;
 }
 
@@ -328,7 +339,10 @@ static int post_device_register_recv_cb(void *param, unsigned char *buf, int len
     if (data != NULL || !cJSON_IsString(data)) {
         const char *botid = cJSON_GetStringValue(data);
         if (botid != NULL) {
-            // save_botid(botid);
+            int ret = global_botid_set(botid);
+            if (ret != 0) {
+                hal_log_err("save botid Failed; ret = %d", ret);
+            }
             hal_log_info("Bot ID received: %s", botid);
         }
     } else {
@@ -346,10 +360,10 @@ static int post_device_register(char *access_token)
 {
     cJSON *json = cJSON_CreateObject();
     cJSON_AddNumberToObject(json, "appId", TEST_ENV ? 10108 : 10068);
-    cJSON_AddStringToObject(json, "deviceId", TEST_ENV ? "00@10wBV" : get_did());
+    cJSON_AddStringToObject(json, "deviceId", TEST_ENV ? "00@10wBV" : global_did_get());
     cJSON_AddStringToObject(json, "type", DEVICE_TYPE);
     cJSON_AddStringToObject(json, "vendorId", TEST_ENV ? TEST_VENDOR_ID : VENDOR_ID);
-    cJSON_AddStringToObject(json, "name", TEST_ENV ? "00@10wBV" : get_did());
+    cJSON_AddStringToObject(json, "name", TEST_ENV ? "00@10wBV" : global_did_get());
 
     char *post_body = cJSON_Print(json);
     if (post_body == NULL) {
@@ -426,7 +440,6 @@ static int post_access_token_recv_cb(void *param, unsigned char *buf, int len, i
     // }
  
     hal_log_info("accessToken retrieval completed successfully");
-
     post_device_register(access_token_str);
 
     cJSON_Delete(root);

@@ -165,7 +165,7 @@ error_code_t ac_process_data(uint8_t *data, uint16_t length)
                 free(frame.payload);
             }
             hal_log_info("wifi_manager_clear_config");
-            ac_control_buzzer(BUZZER_SOUND_TWICE));
+            ac_control_buzzer(BUZZER_SOUND_TWICE);
             wifi_manager_clear_config();
             esp_restart();
             // 修改为恢复出厂设置
@@ -1000,7 +1000,7 @@ static void ac_control_property_change_message(void *param)
     xiot_prop_info_t info[AC_CONTROL_SRV_SIZE];
     xiot_prop_val_t *val = calloc(AC_CONTROL_SRV_SIZE, sizeof(xiot_prop_val_t));
     for (int i = 0; i < AC_CONTROL_SRV_SIZE; i++) {
-        info[i].did = DEV_DID;
+        info[i].did = global_did_get();
         info[i].siid = AC_SRV_CONTROL;
         info[i].piid = i + 1;
         device_prop_notify(info[i].siid, info[i].piid, &val[i], &current_status);
