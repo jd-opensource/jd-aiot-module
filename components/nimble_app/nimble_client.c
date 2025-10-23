@@ -45,6 +45,7 @@ static bool client_connected = false;
 
 /* Notify数据处理回调函数 */
 static nimble_client_notify_cb_t notify_callback = NULL;
+static nimble_client_bind_success_cb_t bind_success_callback = NULL;
 
 /* 初始化数据包发送相关 */
 static uint8_t init_packet_retry_count = 0;
@@ -190,7 +191,7 @@ static void retry_init_packet_task(void *param)
 
     vTaskDelete(NULL);
 }
-#include "dev_info.h"
+
 static void bind_response_handle(const uint8_t *data, uint16_t len)
 {
     if (data == NULL || len != 10) {
@@ -211,10 +212,8 @@ static void bind_response_handle(const uint8_t *data, uint16_t len)
     }
     printf("\n");
 
-    ble_bind_info_t bind_info;
-    memcpy(bind_info.mac, &data[4], 6);
-    bind_info.status = BLE_BIND_STATUS_TRUE;
-    set_ble_bind_info(&bind_info);
+    bind_success_callback(server_mac);
+
     return;
 }
 
@@ -358,6 +357,11 @@ static int custom_subscribe_cb(uint16_t conn_handle, const struct ble_gatt_error
                 xTaskCreate(retry_init_packet_task, "bind_retry_init", 2048, NULL, 5, NULL);
             }
         }
+    }
+
+    int rc = ble_gattc_exchange_mtu(conn_handle, exchange_mtu_cb, NULL);
+    if (rc != 0) {
+        hal_log_err("启动MTU交换失败: %d", rc);
     }
 
     return 0;
@@ -644,7 +648,13 @@ const nimble_client_conn_state_t* nimble_client_get_state(void)
 void nimble_client_set_notify_callback(nimble_client_notify_cb_t callback)
 {
     notify_callback = callback;
-    hal_log_info("设置notify回调函数: %p", callback);
+    hal_log_debug("设置notify回调函数: %p", callback);
+}
+
+void nimble_client_bind_success_callback(nimble_client_bind_success_cb_t callback)
+{
+    bind_success_callback = callback;
+    hal_log_debug("set ble bind success callback: %p", callback);
 }
 
 /* ========== GAP事件处理函数 ========== */
@@ -658,7 +668,8 @@ void nimble_client_set_notify_callback(nimble_client_notify_cb_t callback)
 int nimble_client_handle_gap_event(struct ble_gap_event *event, void *arg)
 {
     switch (event->type) {
-    case BLE_GAP_EVENT_CONNECT:
+    // case BLE_GAP_EVENT_CONNECT:
+    case BLE_GAP_EVENT_LINK_ESTAB:
         if (event->connect.status == 0) {
             /* 连接成功，检查是否为Clinet连接 */
             if (client_scanning || !client_connected) {
@@ -677,17 +688,11 @@ int nimble_client_handle_gap_event(struct ble_gap_event *event, void *arg)
                 if (rc != 0) {
                     hal_log_err("服务发现失败: %d", rc);
                 }
-
-                /* 启动MTU交换 */
-                rc = ble_gattc_exchange_mtu(event->connect.conn_handle, exchange_mtu_cb, NULL);
-                if (rc != 0) {
-                    hal_log_err("启动MTU交换失败: %d", rc);
-                }
             }
         } else {
             /* 连接失败 */
             hal_log_err("客户端连接失败: %d", event->connect.status);
-            if (client_scanning) {
+            if (!client_scanning) {
                 /* 如果是Client连接失败，重新开始扫描 */
                 nimble_client_start_scan();
             }
@@ -731,7 +736,7 @@ int nimble_client_handle_gap_event(struct ble_gap_event *event, void *arg)
                 hal_log_info("发现目标设备，RSSI: %d", event->disc.rssi);
                 int ret = check_target_ad_type(event->disc.data, event->disc.length_data);
                 if (ret == BLE_AD_DATA_TYPE_BIND) {
-                    hal_log_err("BLE_AD_DATA_TYPE_BIND");
+                    hal_log_info("BLE_AD_DATA_TYPE_BIND");
                     is_bind_request = true;
                 } else if (ret == BLE_AD_DATA_TYPE_RETURN_LINK) {
                     //hal_log_err("BLE_AD_DATA_TYPE_RETURN_LINK");

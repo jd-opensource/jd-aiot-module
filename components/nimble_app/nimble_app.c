@@ -136,7 +136,8 @@ static void start_advertise(void)
 static int nimble_server_gap_event(struct ble_gap_event *event, void *arg)
 {
     switch (event->type) {
-    case BLE_GAP_EVENT_CONNECT:
+    // case BLE_GAP_EVENT_CONNECT:
+    case BLE_GAP_EVENT_LINK_ESTAB:
         /* 新连接建立或连接尝试失败 */
         hal_log_info("连接事件: %s; status=%d",
                     event->connect.status == 0 ? "成功" : "失败",

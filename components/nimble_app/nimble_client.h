@@ -37,7 +37,7 @@ typedef struct {
  */
 typedef void (*nimble_client_notify_cb_t)(uint16_t conn_handle, uint16_t char_handle, 
                                          const uint8_t *data, uint16_t len);
-
+typedef void (*nimble_client_bind_success_cb_t)(const uint8_t *mac_addr);
 /* ========== 公共接口函数 ========== */
 
 /**
@@ -113,6 +113,13 @@ const nimble_client_conn_state_t* nimble_client_get_state(void);
  * @param callback 回调函数指针
  */
 void nimble_client_set_notify_callback(nimble_client_notify_cb_t callback);
+
+/**
+ * @brief 设置绑定成功回调函数
+ * 
+ * @param callback 
+ */
+void nimble_client_bind_success_callback(nimble_client_bind_success_cb_t callback);
 
 /**
  * 获取设备MAC地址（从nimble_app模块）
