@@ -397,7 +397,7 @@ static void app_data_recv(int conn_id, uint8_t *data, size_t len)
         aciga_gatt_tls_send(conn_id, ack, 3);
 
         if (_app_cb) {
-            _app_cb(_user_data, domain_url, ssid, psk, NULL);
+            _app_cb(_user_data, token, ssid, psk, NULL);
         }
     }
 }
@@ -419,28 +419,35 @@ int ble_service_notify(int conn_id, const uint8_t *data, size_t len)
 
 int ble_gatt_connection_event_recv(struct ble_gap_event *event, void *arg)
 {
-    if (event->type == BLE_GAP_EVENT_MTU) {
-        gatt_tls_ctx_t ctx;
-        ctx.mtu = event->mtu.value - 3;
-        ctx.role = GATT_TLS_ROLE_SERVER;
-        ctx.type = GATT_TLS_TYPE_PROVISION;
-        ctx.send_cb = ble_service_notify;
-        ctx.recv_cb = app_data_recv;
-        ctx.channel_destroyed_cb = channel_destroyed;
-        ctx.channel_established_cb = channel_established_success;
-        ctx.handshake_status_cb = handshake_status_recv;
-        _current_conn_handle = event->mtu.conn_handle;
-        aciga_gatt_tls_connect(event->mtu.conn_handle, &ctx);
-        last_handshake_time = esp_timer_get_time();
-        handshake_succeed = false;
-    } else if (event->type == BLE_GAP_EVENT_DISCONNECT) {
-        do_disconnect_action();
-    } else if (event->type == BLE_GAP_EVENT_CONNECT) {
-        hal_log_info("BLE_GAP_EVENT_CONNECT");
-        current_conn = event->connect.conn_handle;
-        if (!check_if_can_connect()) {
-            nimble_client_disconnect();
-            return 0;
+    struct ble_gap_conn_desc desc;
+    int rc = ble_gap_conn_find(event->connect.conn_handle, &desc);
+    if (rc != 0) {
+        return 0;
+    }
+    if (desc.role == BLE_GAP_ROLE_SLAVE) {
+        if (event->type == BLE_GAP_EVENT_MTU) {
+            gatt_tls_ctx_t ctx;
+            ctx.mtu = event->mtu.value - 3;
+            ctx.role = GATT_TLS_ROLE_SERVER;
+            ctx.type = GATT_TLS_TYPE_PROVISION;
+            ctx.send_cb = ble_service_notify;
+            ctx.recv_cb = app_data_recv;
+            ctx.channel_destroyed_cb = channel_destroyed;
+            ctx.channel_established_cb = channel_established_success;
+            ctx.handshake_status_cb = handshake_status_recv;
+            _current_conn_handle = event->mtu.conn_handle;
+            aciga_gatt_tls_connect(event->mtu.conn_handle, &ctx);
+            last_handshake_time = esp_timer_get_time();
+            handshake_succeed = false;
+        } else if (event->type == BLE_GAP_EVENT_DISCONNECT) {
+            do_disconnect_action();
+        } else if (event->type == BLE_GAP_EVENT_CONNECT) {
+            hal_log_info("BLE_GAP_EVENT_CONNECT");
+            current_conn = event->connect.conn_handle;
+            if (!check_if_can_connect()) {
+                nimble_client_disconnect();
+                return 0;
+            }
         }
     }
     return 0;
