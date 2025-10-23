@@ -15,6 +15,8 @@ ring_buffer_handle_t ringbuffer;
 
 bool xcp_transmit_is_start = false;
 
+static char* escape_json_string(const char* input);
+
 void voice_notify_handler(uint16_t conn_handle, uint16_t char_handle, 
                                     const uint8_t *data, uint16_t len)
 {
@@ -46,24 +48,22 @@ void voice_notify_handler(uint16_t conn_handle, uint16_t char_handle,
     }
 }
 
+#define FRAME_SIZE_MAX      5
 void audio_consumer_task(void *pv_parameters)
 {
     const size_t process_size = VOICE_GATT_DATA_LEN;
     uint8_t audio_data[process_size];
-    int16_t *decoded_pcm = malloc(4000);
-
-    if (decoded_pcm == NULL) {
-        hal_log_err("Failed to allocate memory for decoded_pcm");
-        vTaskDelete(NULL);
-        return;
-    }
 
     audio_message_t *am = audio_message_get();
     if (!am) {
         hal_log_err("Failed to crate audio message struct.");
         goto exit;
     }
+
     int frame_index = 0;
+    char audio_array[1500] = {0};
+    int array_pos = 0;
+    
     while (1) {
         int read_len = ring_buffer_read(ringbuffer, audio_data);
         if (read_len <= 0) {
@@ -83,34 +83,52 @@ void audio_consumer_task(void *pv_parameters)
                 }
                 continue;
         }
-        size_t decoded_samples = 0;
-        ima_adpcm_error_t ret = ima_adpcm_decoder_reset(&decoder);
-        if (ret != IMA_ADPCM_SUCCESS) {
-            hal_log_err("Decoder init failed: %d", ret);
+
+        size_t base64_len = 0;
+        size_t audio_data_len = read_len;
+        
+        unsigned char base64_output[300];
+        int ret = mbedtls_base64_encode(base64_output, sizeof(base64_output), &base64_len, audio_data, audio_data_len);
+        if (ret != 0) {
+            hal_log_err("Base64 encoding failed with error: %d", ret);
             continue;
         }
+        base64_output[base64_len] = '\0';
 
-        hal_log_info("ima_adpcm_decode");
-        ret = ima_adpcm_decode(&decoder, 
-                                audio_data,
-                                read_len,
-                                (uint8_t *)decoded_pcm + frame_index * 800,
-                                4000 - (frame_index *800),
-                                &decoded_samples);
-        if (ret == IMA_ADPCM_SUCCESS) {
-            frame_index ++;
-            if (frame_index >= 1) {
-                audio_message_send(am, (uint8_t *)decoded_pcm, frame_index * 800);
+        if (frame_index < FRAME_SIZE_MAX) {
+            if (frame_index == 0) {
+                memset(audio_array, 0, sizeof(audio_array));
+                array_pos = 0;
+                array_pos += snprintf(audio_array + array_pos, sizeof(audio_array) - array_pos, "\"%s\"", (char*)base64_output);
+            } else {
+                array_pos += snprintf(audio_array + array_pos, sizeof(audio_array) - array_pos, ",\"%s\"", (char*)base64_output);
+            }
+            if (frame_index != FRAME_SIZE_MAX - 1) {
+                frame_index ++;
+                continue;
+            } else {
                 frame_index = 0;
             }
         }
+
+        ret = AUDIO_SEND_ADPCM_JSON_STRING(am->buffer, am->buffer_size, am->mid, global_did_get(), am->index++, "adpcm", audio_array);
+        if (ret < 0) {
+            hal_log_err("Failed to create audio send pcm json string");
+            return;
+        }
+        am->buffer_len += ret;
+
+        char *escaped_data = escape_json_string(am->buffer);
+        if (!escaped_data) {
+            return;
+        }
+        voice_transmit_send(escaped_data, strlen(escaped_data));
+        free(escaped_data);
+
+        hal_log_info("Audio message sent successfully: index= %d", am->index - 1);
     }
 
 exit:
-    if (decoded_pcm) {
-        free(decoded_pcm);
-        decoded_pcm = NULL;
-    }
     if (am) {
         free(am);
         am = NULL;
@@ -128,13 +146,13 @@ void voice_process_handler(void)
     }
 
     // 创建环形缓冲区
-    ringbuffer = ring_buffer_init(120);
+    ringbuffer = ring_buffer_init(60);
     if (ringbuffer == NULL) {
         hal_log_err("Failed to create ring buffer");
         return;
     }
 
-    xTaskCreate(audio_consumer_task, "audio_consumer_task", 4096, NULL, 6, NULL);
+    xTaskCreate(audio_consumer_task, "audio_consumer_task", 4096, NULL, 5, NULL);
 }
 
 /*****
@@ -162,7 +180,7 @@ int voice_start_transmission(void)
         .accessKeyID = ACCESS_KEY_ID,
         .accessKeySecret = ACCESS_KEY_SECRET,
         .version = "V2",
-        .botid = get_botid()
+        .botid = global_botid_get()
     };
     char access_sign[33] = {0};
     char *uri_params = ws_generate_auth_params(&ws_auth_conf, &access_sign);
@@ -189,7 +207,8 @@ int voice_stop_transmission(void)
     return ret;
 }
 
-static char* escape_json_string(const char* input) {
+static char* escape_json_string(const char* input) 
+{
     size_t len = strlen(input);
     // 计算转义后需要的空间（最坏情况：每个字符都需要转义）
     size_t escaped_len = len * 2 + 1;
@@ -258,27 +277,15 @@ int voice_transmit_send(const char *data, size_t data_len)
     }
     memset(buff, 0, buff_size);
 
-    // int ret = XIOT_TRANSMIT_HEAD(buff, buff_size, session_id);
-    // if (ret < 0) {
-    //     hal_log_err("Failed to create audio send json string head.\n");
-    //     return -1;
-    // }
-    // int buff_len = 0;
-    // buff_len += ret;
-
-    // memcpy(buff + buff_len, data, data_len);
-    // buff_len += data_len;
-
-    // ret = XIOT_TRANSMIT_END(buff + buff_len, buff_size - buff_len);
-
-    int ret = XIOT_TRANSMIT(buff, buff_size, session_id, data);
+    // int ret = XIOT_TRANSMIT(buff, buff_size, session_id, data);
+    int ret = XIOT_TRANSMIT_MESSAGE(buff, buff_size, global_did_get(), session_id, data);
     if (ret < 0) {
         hal_log_err("Failed to create audio send json string head.\n");
         return -1;
     }
 
-    // hal_log_info("%s", buff);
     ret = xcp_client_send_raw(get_xcp_client_ctx(), (const uint8_t *)buff, strlen(buff));
+    // hal_log_err("%s", buff);
     free(buff);
     return ret;
 }
@@ -288,7 +295,7 @@ void voice_send_first_config()
     char buff[1024] = {0x00};
     char mid[UUID_STRING_LEN +1];
     uuid_generate(mid);
-    int ret = CLIENT_VOICE_CHAT_UPDATE_FIRST_JSON_STRING(buff, mid, get_uid(), "00@10wBV", NULL, NULL, get_botid());
+    int ret = CLIENT_VOICE_CHAT_UPDATE_FIRST_JSON_STRING(buff, mid, global_did_get(), "00@10wBV", NULL, NULL, global_botid_get(), "todo");
 
     char *escaped_data = escape_json_string(buff);
     if (!escaped_data) {
@@ -328,7 +335,7 @@ int audio_message_send(audio_message_t *msg, const uint8_t *audio_data, size_t d
     }
     msg->buffer_len = 0;
 
-    int ret = AUDIO_SEND_JSON_STRING_HEAD(msg->buffer, msg->buffer_size, msg->mid, get_uid(), msg->index++);
+    int ret = AUDIO_SEND_JSON_STRING_HEAD(msg->buffer, msg->buffer_size, msg->mid, global_did_get(), msg->index++);
     if (ret < 0) {
         hal_log_err("Failed to create audio send json string head.");
         return -1;
@@ -381,7 +388,7 @@ int audio_finish_event_package(audio_message_t *am)
 {
     am->buffer_len = 0;
 
-    int ret = AUDIO_EVENT_SEND_FILINSH(am->buffer, am->buffer_size, am->mid, get_uid());
+    int ret = AUDIO_EVENT_SEND_FILINSH(am->buffer, am->buffer_size, am->mid, global_did_get());
     if (ret < 0) {
         hal_log_err("Failed to create audio finish message json.");
         return -1;
