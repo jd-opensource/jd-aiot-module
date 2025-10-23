@@ -101,6 +101,54 @@ int device_accesskey_info_get(char accesskay[129])
     return ret;
 }
 
+int set_device_token(const char *device_token)
+{
+    if (device_token == NULL) {
+        hal_kv_del(KV_DEVICE_TOKEN);
+        return 0;
+    }
+
+    int len = strlen(device_token) + 1;
+    return hal_kv_set(KV_DEVICE_TOKEN, device_token, len);
+}
+
+int get_device_token(char device_token[129])
+{
+    int len = 129;
+    int ret = hal_kv_get(KV_DEVICE_TOKEN, device_token, &len);
+    if (ret == 0) {
+        device_token[len] = '\0';
+    } else {
+        hal_log_debug("no save device token");
+        return -1;
+    }
+    return ret;
+}
+
+int set_botid(const char *botid)
+{
+    if (botid == NULL) {
+        hal_kv_del(KV_BOTID);
+        return 0;
+    }
+
+    int len = strlen(botid) + 1;
+    return hal_kv_set(KV_BOTID, botid, len);
+}
+
+int get_botid(char botid[65])
+{
+    int len = 65;
+    int ret = hal_kv_get(KV_BOTID, botid, &len);
+    if (ret == 0) {
+        botid[len] = '\0';
+    } else {
+        hal_log_debug("no save botid");
+        return -1;
+    }
+    return ret;
+}
+
 int set_dev_did(const char *did)
 {
     if (did == NULL) {
@@ -112,9 +160,9 @@ int set_dev_did(const char *did)
     return hal_kv_custom_set(CERT_NAMESPACE, KV_DEV_DID, did, len);
 
 }
-int get_dev_did(char did[65])
+int get_dev_did(char did[25])
 {
-    int len = 65;
+    int len = 25;
     int ret = hal_kv_custom_get(CERT_NAMESPACE, KV_DEV_DID, did, &len);
     if (ret == 0) {
         did[len] = '\0';

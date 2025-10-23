@@ -3,11 +3,10 @@
 
 
 #define DEV_PRODUCT_ID          4895308
-#define FIRM_VERSION            "0.0.1"
+
+#define FIRM_VERSION            "0.1.0"
 
 #define CERT_NAMESPACE          "certificate"
-
-#define DEV_DID					"00@10wBV"
 
 #define ACCESS_KEY_GET_ID       "5013"
 #define ACCESS_KEY_SET_ID       "5014"
@@ -20,7 +19,6 @@
 #define NTP_SERVER2             "ntp4.aliyun.com"
 #define NTP_SYNC_TIMEOUT_MS     10000  // 10秒超时
 
-#define KV_CLOUND_BIND      "kv_cloud_bind"
 
 #define KV_BLE_BIND         "kv_ble_bind"
 #define KV_BIND             "bind"
@@ -28,7 +26,8 @@
 #define KV_PSK              "passwd"
 #define KV_ACCESSKEY        "accesskey"
 
-#define KV_SERVER_URL       "server_url"
+#define KV_DEVICE_TOKEN     "device_token"
+#define KV_BOTID            "botid"
 
 #define KV_DEV_DID          "did"
 #define KV_DEV_CERT         "cert"
@@ -56,8 +55,16 @@ int get_ble_bind_info(ble_bind_info_t *bind_info);
 int device_accesskey_info_set(const char *accesskey);
 int device_accesskey_info_get(char accesskay[129]);
 
+
+int set_device_token(const char *device_token);
+int get_device_token(char device_token[129]);
+
+int set_botid(const char *botid);
+int get_botid(char botid[65]);
+
+
 int set_dev_did(const char *did);
-int get_dev_did(char did[65]);
+int get_dev_did(char did[25]);
 
 int set_dev_cert(const char *cert);
 int get_dev_cert(char cert[1025]);
