@@ -440,10 +440,10 @@ static void _get_children(void *client, const char *id)
         free(name_buf);
     }
 }
-
+#include "voice.h"
 static void xcp_msg(void *param, xiot_cloud_msg_t *msg)
 {
-    // hal_log_info("[%s:%d] xcp_msg(%d)", __func__, __LINE__, msg->type);
+    hal_log_info("[%s:%d] xcp_msg(%d)", __func__, __LINE__, msg->type);
     switch (msg->type) {
     case XIOT_MSG_TYPE_IQ_QUERY_WRITE_PROP:
         _write_prop(param, msg->id, &msg->write_prop);
@@ -489,20 +489,24 @@ static void xcp_msg(void *param, xiot_cloud_msg_t *msg)
             }
         }
         break;
-    
+    case XIOT_MSG_TYPE_IQ_RESULT_START_TRANSMISSION:
+        audio_task_start();
+        break;
+    case XIOT_MSG_TYPE_IQ_ERROR:
+        if (strcmp(msg->id, "111") == 0) {
+            audio_start_error();
+        }
+        break;
     default:
         break;
     }
 }
 
 #define CLOUD_TEST_SERVER_URL   "test-cert-xiot-device-accesspoint.jd.com:2000/%s/%s" 
-void *cloud_start(xcp_connect_evt_cb_t connect_cb, const char *did, const char *dev_crt, const char *dev_key)
+void *cloud_start(xcp_connect_evt_cb_t connect_cb, const char *url, const char *did, const char *dev_crt, const char *dev_key)
 {
     cloud_evloop = get_global_evloop();
     void *client_ctx = xcp_client_new(did, DEV_TYPE, dev_crt, dev_key);
-
-    char url[200] = {0};
-    snprintf(url, sizeof(url), CLOUD_TEST_SERVER_URL, did, DEV_TYPE);
 
     xcp_client_set_url(client_ctx, url, 0);
     xcp_client_register_notify(client_ctx, xcp_msg, connect_cb, client_ctx);

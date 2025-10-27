@@ -96,4 +96,9 @@ void audio_message_set(void);
 
 audio_message_t *audio_message_get(void);
 
+
+void audio_task_start(void);
+
+void audio_start_error(void);
+
 #endif

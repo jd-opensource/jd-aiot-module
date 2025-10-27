@@ -51,7 +51,7 @@ void *get_xcp_client_ctx(void)
     return g_cloud;
 }
 
-static void ble_config_cb(void *usr_data, const char *device_token, const char *ssid, const char *psk, void *raw_param);
+static void ble_config_cb(void *usr_data, const char *server_url, const char *device_token, const char *ssid, const char *psk, void *raw_param);
 static void xcp_connect_cb(void *param, int is_connect);
 static int cloud_mode_start(void);
 static void config_mode_start(int timeout);
@@ -137,7 +137,7 @@ void wifi_event_callback(wifi_mgr_event_t event, void *data)
         }
 
         if (!g_cloud && (global_did_get() != NULL)) {
-            g_cloud = cloud_start(xcp_connect_cb, global_did_get(), global_dev_cert_get(), global_private_key_get());
+            g_cloud = cloud_start(xcp_connect_cb, global_server_url_get(), global_did_get(), global_dev_cert_get(), global_private_key_get());
         }
     } else if (event == WIFI_MGR_EVENT_DISCONNECTED) {
         hal_log_info("WIFI_MGR_EVENT_DISCONNECTED");
@@ -166,6 +166,7 @@ static int cloud_mode_start(void)
 }
 static void config_mode_timeout(void *p) 
 {
+    hal_log_warn("ble pairing timeout!, stop ble advertise");
     nimble_adv_stop();
     g_netconfig_timer = 0;
     esp_err_t err = wifi_manager_stop_wifi();
@@ -197,9 +198,17 @@ static void connect_cloud_timeout(void *p)
     config_mode_start(NET_CONFIG_TIMEOUT);
 }
 
-static void ble_config_cb(void *usr_data, const char *device_token, const char *ssid, const char *psk, void *raw_param)
+static void ble_config_cb(void *usr_data, const char *server_url, const char *device_token, const char *ssid, const char *psk, void *raw_param)
 {
-    int ret = global_device_token_set(device_token);
+    if (server_url == NULL || device_token == NULL) {
+        return ;
+    }
+    int ret = global_server_url_set(server_url);
+    if (ret != 0) {
+        hal_log_warn("save server_url: %s failed, ret = %d", server_url, ret);
+    }
+
+    ret = global_device_token_set(device_token);
     if (ret != 0) {
         hal_log_warn("save deviceToken: %s failed, ret = %d", device_token, ret);
     }
@@ -227,6 +236,7 @@ static void ble_bind_cb(const uint8_t *mac_addr)
     set_ble_bind_info(&bind_info);
 
     ac_control_buzzer(BUZZER_SOUND_ONCE);
+    hal_log_info("remote ble bind success; mac addr: 0x%02x%02x%02x%02x%02x%02x", mac_addr[0], mac_addr[1], mac_addr[2], mac_addr[3], mac_addr[4], mac_addr[5]);
 }
 
 void timer_callback() 
@@ -252,11 +262,13 @@ void app_main(void)
 
     g_evloop = evloop_thread_create2("g_evloop", 1024 *4, 3);
 #if TEST_CONFIG
+    
+
+#endif
+
     char ssid[128] = "smallxing";
     char psk[128] = "zhaoxing123";
     wifi_manager_save_config(ssid, psk);
-
-#endif
 
     wifi_manager_init();
     wifi_manager_register_callback(wifi_event_callback);

@@ -61,9 +61,10 @@ void audio_consumer_task(void *pv_parameters)
     }
 
     int frame_index = 0;
+#if 1
     char audio_array[1500] = {0};
     int array_pos = 0;
-    
+
     while (1) {
         int read_len = ring_buffer_read(ringbuffer, audio_data);
         if (read_len <= 0) {
@@ -127,6 +128,52 @@ void audio_consumer_task(void *pv_parameters)
 
         hal_log_info("Audio message sent successfully: index= %d", am->index - 1);
     }
+#else
+    int16_t *decoded_pcm = malloc(4000);
+    while (1) {
+        int read_len = ring_buffer_read(ringbuffer, audio_data);
+        if (read_len <= 0) {
+            vTaskDelay(pdMS_TO_TICKS(50));
+            continue;
+        }
+
+        if ((read_len == VOICE_GATT_END_DATA_LEN) && 
+            (strncmp((char *)audio_data, VOICE_GATT_END_DATA, VOICE_GATT_END_DATA_LEN) == 0)) {
+                hal_log_info("audio_finish_event_send");
+                if (xcp_transmit_is_start) {
+                    xcp_transmit_is_start = false;
+                    // 结束包
+                    audio_finish_event_package(am);
+                    // 转发结束包
+                    voice_stop_transmission();
+                }
+                continue;
+        }
+        size_t decoded_samples = 0;
+        ima_adpcm_error_t ret = ima_adpcm_decoder_reset(&decoder);
+        if (ret != IMA_ADPCM_SUCCESS) {
+            hal_log_err("Decoder init failed: %d", ret);
+            continue;
+        }
+
+        // hal_log_info("ima_adpcm_decode");
+        ret = ima_adpcm_decode(&decoder, 
+                                audio_data,
+                                read_len,
+                                (uint8_t *)decoded_pcm + frame_index * 800,
+                                4000 - (frame_index *800),
+                                &decoded_samples);
+        if (ret == IMA_ADPCM_SUCCESS) {
+            frame_index ++;
+            if (frame_index >= 1) {
+                audio_message_send(am, (uint8_t *)decoded_pcm, frame_index * 800);
+                frame_index = 0;
+                vTaskDelay(pdMS_TO_TICKS(20));
+            }
+        }
+    }
+
+#endif
 
 exit:
     if (am) {
@@ -152,7 +199,7 @@ void voice_process_handler(void)
         return;
     }
 
-    xTaskCreate(audio_consumer_task, "audio_consumer_task", 4096, NULL, 5, NULL);
+    // xTaskCreate(audio_consumer_task, "audio_consumer_task", 4096, NULL, 5, NULL);
 }
 
 /*****
@@ -358,6 +405,21 @@ int audio_message_send(audio_message_t *msg, const uint8_t *audio_data, size_t d
     }
     msg->buffer_len += ret;
 
+
+    // if 0
+    // size_t base64_len = 0;
+    // size_t audio_data_len = data_len;
+    
+    // unsigned char base64_output[2000] = {0};
+    // int ret = mbedtls_base64_encode(base64_output, sizeof(base64_output), &base64_len, audio_data, audio_data_len);
+    // if (ret != 0) {
+    //     hal_log_err("Base64 encoding failed with error: %d", ret);
+    // }
+    // base64_output[base64_len] = '\0';
+    // msg->buffer_len += base64_len;
+
+    // ret = AUDIO_SEND_ADPCM_JSON_STRING(msg->buffer, msg->buffer_size, msg->mid, global_did_get(), msg->index++, "pcm", (char *)base64_output);
+
     char *escaped_data = escape_json_string(msg->buffer);
     if (!escaped_data) {
         return -1;
@@ -422,4 +484,17 @@ audio_message_t *audio_message_get(void)
         audio_message_set();
     }
     return g_audio_message;    
+}
+
+void audio_task_start(void)
+{
+    xTaskCreate(audio_consumer_task, "audio_consumer_task", 4096, NULL, 5, NULL);
+}
+
+void audio_start_error(void)
+{
+    if (xcp_transmit_is_start) {
+        xcp_transmit_is_start = false;
+        voice_stop_transmission();
+    }
 }

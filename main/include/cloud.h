@@ -7,7 +7,7 @@ extern "C" {
 
 #include "xcp_client.h"
 
-void *cloud_start(xcp_connect_evt_cb_t connect_cb, const char *did, const char *dev_crt, const char *dev_key);
+void *cloud_start(xcp_connect_evt_cb_t connect_cb, const char *url, const char *did, const char *dev_crt, const char *dev_key);
 void cloud_stop(void *ctx);
 void cloud_info_delete(void);
 
