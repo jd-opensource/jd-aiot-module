@@ -20,7 +20,6 @@
 /* ========== 全局变量和数据结构定义 ========== */
 
 /* GAP事件处理函数声明 */
-static int nimble_server_gap_event(struct ble_gap_event *event, void *arg);
 static uint8_t own_addr_type;
 
 /* BLE存储配置初始化 */
@@ -51,7 +50,11 @@ static int svc_dat_set(uint8_t *svc_dat, uint32_t pid, const char *did, const ui
 
     // flag
     svc_dat[svc_len ++] = 0x04;
-    svc_dat[svc_len ++] = 0x00;
+    if (did) {
+        svc_dat[svc_len ++] = 0x00;
+    } else {
+        svc_dat[svc_len ++] = 0x02;
+    }
 
     // pid
     svc_dat[svc_len ++] = (pid >> 24) & 0xFF;
@@ -78,7 +81,7 @@ static int svc_dat_set(uint8_t *svc_dat, uint32_t pid, const char *did, const ui
  * 启动BLE广播
  * 配置为通用可发现模式和无定向可连接模式
  */
-static void start_advertise(void)
+void start_advertise(void)
 {
     struct ble_gap_adv_params adv_params;
     struct ble_hs_adv_fields fields;
@@ -95,7 +98,7 @@ static void start_advertise(void)
 
     rc = ble_gap_adv_set_fields(&fields);
     if (rc != 0) {
-        hal_log_err("设置广播数据失败; rc=%d\n", rc);
+        hal_log_err("ble_gap_adv_set_fields Failed; rc=%d\n", rc);
         return;
     }
 
@@ -107,7 +110,7 @@ static void start_advertise(void)
 
     rc = ble_gap_adv_rsp_set_fields(&fields);
     if (rc != 0) {
-        hal_log_err("设置扫描响应数据失败; rc=%d\n", rc);
+        hal_log_err("ble_gap_adv_rsp_set_fields Failed; rc=%d\n", rc);
         return;
     }
 
@@ -120,78 +123,11 @@ static void start_advertise(void)
     rc = ble_gap_adv_start(own_addr_type, NULL, BLE_HS_FOREVER,
                            &adv_params, nimble_server_gap_event, NULL);
     if (rc != 0) {
-        hal_log_err("启动广播失败; rc=%d\n", rc);
+        hal_log_err("ble_gap_adv_start Failed; rc=%d\n", rc);
         return;
     }
 
-    hal_log_info("BLE广播已启动");
-}
-
-/* ========== GAP事件处理 ========== */
-
-/**
- * NimBLE主机GAP事件回调函数
- * 处理服务器端的连接、断开、广播等事件
- */
-static int nimble_server_gap_event(struct ble_gap_event *event, void *arg)
-{
-    switch (event->type) {
-    // case BLE_GAP_EVENT_CONNECT:
-    case BLE_GAP_EVENT_LINK_ESTAB:
-        /* 新连接建立或连接尝试失败 */
-        hal_log_info("连接事件: %s; status=%d",
-                    event->connect.status == 0 ? "成功" : "失败",
-                    event->connect.status);
-
-        if (event->connect.status == 0) {
-            /* 作为服务器接受连接 */
-            hal_log_info("作为服务器接受连接");
-        } else {
-            /* 连接失败，重新开始广播 */
-            start_advertise();
-        }
-        return 0;
-
-    case BLE_GAP_EVENT_DISCONNECT:
-        hal_log_info("断开连接; reason=%d", event->disconnect.reason);
-        /* 重置GATT TLS连接句柄 */
-        ble_gatt_tls_reset_connection();
-        
-        /* 服务器连接断开，重新开始广播 */
-        hal_log_info("服务器连接断开");
-        start_advertise();
-        return 0;
-
-    case BLE_GAP_EVENT_CONN_UPDATE:
-        /* 连接参数更新 */
-        hal_log_info("连接参数更新; status=%d", event->conn_update.status);
-        return 0;
-
-    case BLE_GAP_EVENT_ADV_COMPLETE:
-        hal_log_info("广播完成; reason=%d", event->adv_complete.reason);
-        return 0;
-
-    case BLE_GAP_EVENT_SUBSCRIBE:
-        hal_log_info("订阅事件; conn_handle=%d attr_handle=%d "
-                    "reason=%d prevn=%d curn=%d previ=%d curi=%d\n",
-                    event->subscribe.conn_handle,
-                    event->subscribe.attr_handle,
-                    event->subscribe.reason,
-                    event->subscribe.prev_notify,
-                    event->subscribe.cur_notify,
-                    event->subscribe.prev_indicate,
-                    event->subscribe.cur_indicate);
-        return 0;
-
-    case BLE_GAP_EVENT_MTU:
-        hal_log_info("MTU更新事件; conn_handle=%d cid=%d mtu=%d\n",
-                    event->mtu.conn_handle,
-                    event->mtu.channel_id,
-                    event->mtu.value);
-        return 0;
-    }
-
-    return 0;
+    hal_log_info("ble_gap_adv_start success");
 }
 
 /* ========== 初始化和控制函数 ========== */
@@ -210,13 +146,13 @@ static void nimble_on_sync(void)
     /* 确定广播时使用的地址类型（暂不使用隐私保护） */
     rc = ble_hs_id_infer_auto(0, &own_addr_type);
     if (rc != 0) {
-        hal_log_err("确定地址类型失败; rc=%d\n", rc);
+        hal_log_err("ble_hs_id_infer_auto failed; rc=%d\n", rc);
         return;
     }
 
     ble_att_set_preferred_mtu(GATT_REMOTE_MTU_MAX);
 
-    hal_log_info("NimBLE同步完成，开始广播和扫描");
+    hal_log_info("NimBLE completed sync, start scan!");
 
     /* 同时启动server广播和client扫描 */
     // start_advertise();
@@ -232,11 +168,11 @@ static void nimble_on_sync(void)
  */
 static void nimble_host_task(void *param)
 {
-    hal_log_info("NimBLE主机任务启动");
+    hal_log_info("NimBLE host start");
     /* 此函数只有在调用nimble_port_stop()时才会返回 */
     nimble_port_run();
 
-    hal_log_info("NimBLE主机任务停止");
+    hal_log_info("NimBLE host stop");
     nimble_port_freertos_deinit();
 }
 
@@ -256,7 +192,7 @@ static void nimble_host_task(void *param)
 void nimble_app_start(const char *name, const char *did, const uint8_t *mac, uint32_t pid)
 {
     if (_running) {
-        hal_log_info("NimBLE应用已在运行");
+        hal_log_info("NimBLE is running!");
         return;
     }
     _running = 1;
@@ -293,7 +229,7 @@ void nimble_app_start(const char *name, const char *did, const uint8_t *mac, uin
     /* 启动NimBLE主机任务 */
     nimble_port_freertos_init(nimble_host_task);
 
-    hal_log_info("NimBLE应用启动完成");
+    hal_log_info("NimBLE has completed startup");
 }
 
 /**
@@ -302,12 +238,12 @@ void nimble_app_start(const char *name, const char *did, const uint8_t *mac, uin
 void nimble_app_stop(void)
 {
     if (!_running) {
-        hal_log_info("NimBLE应用未在运行");
+        hal_log_info("NimBLE is not running");
         return;
     }
     _running = 0;
 
-    hal_log_info("停止NimBLE应用");
+    hal_log_info("stop nimble_app");
 
     /* 停止client模块 */
     nimble_client_deinit();
@@ -315,8 +251,6 @@ void nimble_app_stop(void)
     /* 停止NimBLE端口 */
     nimble_port_stop();
     nimble_port_deinit();
-
-    hal_log_info("NimBLE应用已停止");
 }
 
 /**

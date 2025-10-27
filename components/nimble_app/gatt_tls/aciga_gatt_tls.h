@@ -90,9 +90,4 @@ int aciga_gatt_tls_send(int conn_id, const uint8_t *data, size_t len);
 
 void aciga_gatt_tls_recv(int conn_id, const uint8_t *data, size_t len);
 
-// @return: valid connections count
-size_t aciga_gatt_tls_get_valid_connections(int conn_id[], size_t count);
-
-int ble_gatt_connection_event_recv(struct ble_gap_event *event, void *arg);
-
 #endif

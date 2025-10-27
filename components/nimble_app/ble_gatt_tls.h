@@ -19,7 +19,10 @@ int gatt_tls_srv_init(void);
  */
 void ble_gatt_tls_reset_connection(void);
 
-int ble_gatt_connection_event_recv(struct ble_gap_event *event, void *arg);
+
+void start_advertise(void);
+
+int nimble_server_gap_event(struct ble_gap_event *event, void *arg);
 
 #ifdef __cplusplus
 }

@@ -725,7 +725,7 @@ int aciga_gatt_tls_init(void)
         hal_log_err(">>> uECC_make_key failed");
     }
     
-    return ble_gap_event_listener_register(&aciga_listener, ble_gatt_connection_event_recv, NULL);
+    return 0;
 }
 
 int aciga_gatt_tls_set_base_key(uint8_t key[KEY_LEN])

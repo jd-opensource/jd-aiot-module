@@ -132,14 +132,14 @@ static int check_target_ad_type(const uint8_t *adv_data, uint8_t adv_len)
 static int send_init_packet(void)
 {
     if (!client_connected || client_state.write_char_handle == 0) {
-        hal_log_err("无法发送初始化数据包：客户端未连接或写特征值未发现");
+        hal_log_err("无法发送初始化数据包: 客户端未连接或写特征值未发现");
         return -1;
     }
 
     /* 获取MAC地址 */
     const uint8_t *mac_addr = nimble_app_get_mac_address();
     if (!mac_addr) {
-        hal_log_err("无法获取MAC地址");
+        hal_log_err("nimble_app_get_mac_address Failed");
         return -2;
     }
 
@@ -150,7 +150,7 @@ static int send_init_packet(void)
     init_packet[2] = 0x01;
     memcpy(&init_packet[3], mac_addr, 6);
 
-    hal_log_info("发送初始化数据包:0x%02X 0x%02X 0x%02X 0x%02X 0x%02X 0x%02X 0x%02X 0x%02X 0x%02X (重试次数: %d/%d)",
+    hal_log_info("Send init data:0x%02X 0x%02X 0x%02X 0x%02X 0x%02X 0x%02X 0x%02X 0x%02X 0x%02X (重试次数: %d/%d)",
                 init_packet[0], init_packet[1],
                 init_packet[2], init_packet[3], init_packet[4],
                 init_packet[5], init_packet[6], init_packet[7],init_packet[8],
@@ -158,7 +158,7 @@ static int send_init_packet(void)
 
     int rc = ble_gattc_write_no_rsp_flat(client_state.conn_handle, client_state.write_char_handle, init_packet, sizeof(init_packet));
     if (rc != 0) {
-        hal_log_err("发送初始化数据包失败: %d", rc);
+        hal_log_err("ble_gattc_write_no_rsp_flat Failed: %d", rc);
         return rc;
     }
 
@@ -182,10 +182,10 @@ static void retry_init_packet_task(void *param)
             /* 继续重试 */
             xTaskCreate(retry_init_packet_task, "retry_init", 2048, NULL, 5, NULL);
         } else if (rc != 0) {
-            hal_log_err("初始化数据包发送失败，已达到最大重试次数");
+            hal_log_err("send_init_packet Failed, MAX retry time");
         } else if (rc == 0) {
             init_packet_retry_count = 0;
-            hal_log_info("初始化数据包发送成功");
+            hal_log_info("send_init_packet Success");
         }
     }
 
@@ -231,23 +231,23 @@ static int gatt_disc_svc_cb(uint16_t conn_handle, const struct ble_gatt_error *e
                            const struct ble_gatt_svc *service, void *arg)
 {
     if (error->status != 0 && error->status != BLE_HS_EDONE) {
-        hal_log_err("服务发现错误: %d", error->status);
+        hal_log_err("Service discovery failed: %d", error->status);
         return 0;
     }
 
     if (error->status == BLE_HS_EDONE) {
-        hal_log_info("服务发现完成");
+        hal_log_info("Service discovery complete.");
     }
 
     if (service == NULL) {
         if (client_state.service_discovered) {
-            hal_log_info("开始发现特征值");
+            hal_log_info("Start discovery char characteristic");
             int rc = ble_gattc_disc_all_chrs(conn_handle,
                                            client_state.service_start_handle,
                                            client_state.service_end_handle,
                                            gatt_disc_chr_cb, NULL);
             if (rc != 0) {
-                hal_log_err("特征值发现失败: %d", rc);
+                hal_log_err("ble_gattc_disc_all_chrs Failed: %d", rc);
             }
         }
         return 0;
@@ -255,7 +255,7 @@ static int gatt_disc_svc_cb(uint16_t conn_handle, const struct ble_gatt_error *e
 
     /* 检查是否为目标服务 */
     if (ble_uuid_cmp(&service->uuid.u, &target_service_uuid.u) == 0) {
-        hal_log_info("发现目标服务 UUID=0x%04X, start_handle=%d, end_handle=%d",
+        hal_log_info("Discovey Target Service UUID=0x%04X, start_handle=%d, end_handle=%d",
                     NIMBLE_CLIENT_TARGET_SERVICE_UUID, service->start_handle, service->end_handle);
 
         client_state.service_start_handle = service->start_handle;
@@ -292,29 +292,29 @@ static int gatt_disc_chr_cb(uint16_t conn_handle, const struct ble_gatt_error *e
 
         /* 如果发现了通知特征值，启用通知 */
         if (client_state.notify_char_handle != 0) {
-            hal_log_info("启用通知特征值");
+            hal_log_info("enable notify_char_handle");
             uint8_t notify_enable[2] = {0x01, 0x00}; /* 启用通知 */
             int rc = ble_gattc_write_flat(conn_handle,
                                         client_state.notify_desc_handle,
                                         notify_enable, sizeof(notify_enable),
                                         custom_subscribe_cb, NULL);
             if (rc != 0) {
-                hal_log_err("启用通知失败: %d", rc);
+                hal_log_err("enable notify_char_handle Failed: %d", rc);
             }
         }
 
-        hal_log_info("特征值发现完成 - write_handle=%d, notify_handle=%d",
+        hal_log_info("Feature value discovery completed - write_handle=%d, notify_handle=%d",
                     client_state.write_char_handle, client_state.notify_char_handle);
         return 0;
     }
 
     /* 检查特征值UUID */
     if (ble_uuid_cmp(&chr->uuid.u, &write_char_uuid.u) == 0) {
-        hal_log_info("发现写特征值 UUID=0x%04X, handle=%d", 
+        hal_log_info("Discover the characteristics of the eigenvalues UUID=0x%04X, handle=%d", 
                     NIMBLE_CLIENT_WRITE_CHAR_UUID, chr->val_handle);
         client_state.write_char_handle = chr->val_handle;
     } else if (ble_uuid_cmp(&chr->uuid.u, &notify_char_uuid.u) == 0) {
-        hal_log_info("发现通知特征值 UUID=0x%04X, handle=%d", 
+        hal_log_info("Discovery notify  UUID=0x%04X, handle=%d", 
                     NIMBLE_CLIENT_NOTIFY_CHAR_UUID, chr->val_handle);
         client_state.notify_char_handle = chr->val_handle;
         client_state.notify_desc_handle = chr->val_handle + 1; /* 通常描述符在特征值句柄+1 */
@@ -338,7 +338,7 @@ static int custom_subscribe_cb(uint16_t conn_handle, const struct ble_gatt_error
         hal_log_info("写操作成功");
         if (attr && attr->handle == client_state.notify_desc_handle) {
             client_state.notify_enabled = true;
-            hal_log_info("通知已启用");
+            hal_log_debug("notify_enabled");
         }
     } else {
         hal_log_err("写操作失败: %d", error->status);
@@ -353,7 +353,7 @@ static int custom_subscribe_cb(uint16_t conn_handle, const struct ble_gatt_error
                 init_packet_sent = true;
                 // set kv_bind_status
             } else {
-                hal_log_err("初始化数据包发送失败，启动重试机制");
+                hal_log_err("retry_init_packet_task start");
                 xTaskCreate(retry_init_packet_task, "bind_retry_init", 2048, NULL, 5, NULL);
             }
         }
@@ -361,7 +361,7 @@ static int custom_subscribe_cb(uint16_t conn_handle, const struct ble_gatt_error
 
     int rc = ble_gattc_exchange_mtu(conn_handle, exchange_mtu_cb, NULL);
     if (rc != 0) {
-        hal_log_err("启动MTU交换失败: %d", rc);
+        hal_log_err("ble_gattc_exchange_mtu Failed: %d", rc);
     }
 
     return 0;
@@ -379,7 +379,7 @@ static int exchange_mtu_cb(uint16_t conn_handle, const struct ble_gatt_error *er
                           uint16_t mtu, void *arg)
 {
     if (error->status == 0) {
-        hal_log_info("MTU交换成功，新MTU: %d", mtu);
+        hal_log_info("MTU交换成功, 新MTU: %d", mtu);
     } else {
         hal_log_err("MTU交换失败: %d", error->status);
     }
@@ -412,7 +412,7 @@ int nimble_client_init(void)
     init_packet_retry_count = 0;
     init_packet_sent = false;
 
-    hal_log_info("NimBLE Client初始化完成");
+    hal_log_info("NimBLE Client init completed");
     return 0;
 }
 
@@ -436,7 +436,7 @@ void nimble_client_deinit(void)
     client_connected = false;
     notify_callback = NULL;
 
-    hal_log_info("NimBLE Client反初始化完成");
+    hal_log_info("NimBLE Client deinit completed");
 }
 
 /**
@@ -446,7 +446,7 @@ void nimble_client_deinit(void)
 int nimble_client_start_scan(void)
 {
     if (client_scanning) {
-        hal_log_info("扫描已在进行中");
+        hal_log_info("Scanning in progress");
         return 0;
     }
 
@@ -462,12 +462,12 @@ int nimble_client_start_scan(void)
     int rc = ble_gap_disc(BLE_OWN_ADDR_PUBLIC, BLE_HS_FOREVER, &disc_params, 
                          nimble_client_handle_gap_event, NULL);
     if (rc != 0) {
-        hal_log_err("开始扫描失败: %d", rc);
+        hal_log_err("Start scan Failed: %d", rc);
         return rc;
     }
 
     client_scanning = true;
-    hal_log_info("开始扫描目标设备(Service UUID: 0x%04X)", NIMBLE_CLIENT_TARGET_SERVICE_UUID);
+    hal_log_info("Start scanning the target device(Service UUID: 0x%04X)", NIMBLE_CLIENT_TARGET_SERVICE_UUID);
     return 0;
 }
 
@@ -478,18 +478,18 @@ int nimble_client_start_scan(void)
 int nimble_client_stop_scan(void)
 {
     if (!client_scanning) {
-        hal_log_info("扫描未在进行中");
+        hal_log_info("The scan is not in progress.");
         return 0;
     }
 
     int rc = ble_gap_disc_cancel();
     if (rc != 0) {
-        hal_log_err("停止扫描失败: %d", rc);
+        hal_log_err("Stop scan Failed: %d", rc);
         return rc;
     }
 
     client_scanning = false;
-    hal_log_info("扫描已停止");
+    hal_log_info("Scanning has been stopped.");
     return 0;
 }
 
@@ -501,7 +501,7 @@ int nimble_client_stop_scan(void)
 int nimble_client_connect_to_device(const ble_addr_t *addr)
 {
     if (addr == NULL) {
-        hal_log_err("设备地址为空");
+        hal_log_err("Device addr is NULL");
         return -1;
     }
 
@@ -511,7 +511,7 @@ int nimble_client_connect_to_device(const ble_addr_t *addr)
         addr->val[3] == server_mac[3] &&
         addr->val[4] == server_mac[4] &&
         addr->val[5] == server_mac[5]) {
-        hal_log_info("连接到绑定设备，%02x:%02x:%02x:%02x:%02x:%02x",
+        hal_log_info("Connect to bind device:%02x:%02x:%02x:%02x:%02x:%02x",
                         server_mac[0], server_mac[1], server_mac[2], 
                         server_mac[3], server_mac[4], server_mac[5]);
     } else {
@@ -540,13 +540,13 @@ int nimble_client_connect_to_device(const ble_addr_t *addr)
     int rc = ble_gap_connect(BLE_OWN_ADDR_PUBLIC, addr, 30000, &conn_params, 
                             nimble_client_handle_gap_event, NULL);
     if (rc != 0) {
-        hal_log_err("连接失败: %d", rc);
+        hal_log_err("Connect Failed: %d", rc);
         /* 重新开始扫描 */
         nimble_client_start_scan();
         return rc;
     }
 
-    hal_log_info("正在连接到设备...");
+    hal_log_info("Connecting to the device...");
     return 0;
 }
 
@@ -557,13 +557,13 @@ int nimble_client_connect_to_device(const ble_addr_t *addr)
 int nimble_client_disconnect(void)
 {
     if (!client_connected) {
-        hal_log_info("客户端未连接");
+        hal_log_info("client is not connected");
         return 0;
     }
 
     int rc = ble_gap_terminate(client_state.conn_handle, BLE_ERR_REM_USER_CONN_TERM);
     if ((rc != 0) && (rc != BLE_HS_ENOTCONN)) {
-        hal_log_err("断开连接失败: %d", rc);
+        hal_log_err("Failed to disconnect: %d", rc);
         return rc;
     }
 
@@ -571,7 +571,7 @@ int nimble_client_disconnect(void)
     init_packet_retry_count = 0;
     init_packet_sent = false;
 
-    hal_log_info("正在断开客户端连接...");
+    hal_log_info("The client connection is being disconnected...");
     return 0;
 }
 
@@ -584,12 +584,12 @@ int nimble_client_disconnect(void)
 int nimble_client_write_data(const uint8_t *data, uint16_t len)
 {
     if (data == NULL || len == 0) {
-        hal_log_err("写入数据为空或长度为0");
+        hal_log_err("data is NULL or len == 0");
         return -1;
     }
 
     if (!client_connected || client_state.write_char_handle == 0) {
-        hal_log_err("客户端未连接或写特征值未发现");
+        hal_log_err("client is not connected or write_char_handle is 0");
         return -2;
     }
 
@@ -597,11 +597,11 @@ int nimble_client_write_data(const uint8_t *data, uint16_t len)
                                 client_state.write_char_handle,
                                 data, len, NULL, NULL);
     if (rc != 0) {
-        hal_log_err("写数据失败: %d", rc);
+        hal_log_err("write data failed: %d", rc);
         return rc;
     }
 
-    hal_log_info("写入数据成功, len=%d", len);
+    hal_log_info("write data success, len=%d", len);
     return 0;
 }
 
@@ -648,7 +648,7 @@ const nimble_client_conn_state_t* nimble_client_get_state(void)
 void nimble_client_set_notify_callback(nimble_client_notify_cb_t callback)
 {
     notify_callback = callback;
-    hal_log_debug("设置notify回调函数: %p", callback);
+    hal_log_debug("set notify callback: %p", callback);
 }
 
 void nimble_client_bind_success_callback(nimble_client_bind_success_cb_t callback)
@@ -683,15 +683,15 @@ int nimble_client_handle_gap_event(struct ble_gap_event *event, void *arg)
                 client_state.notify_enabled = false;
 
                 /* 开始服务发现 */
-                hal_log_info("开始服务发现");
+                hal_log_info("Start service discovery");
                 rc = ble_gattc_disc_all_svcs(event->connect.conn_handle, gatt_disc_svc_cb, NULL);
                 if (rc != 0) {
-                    hal_log_err("服务发现失败: %d", rc);
+                    hal_log_err("Service discovery Failed: %d", rc);
                 }
             }
         } else {
             /* 连接失败 */
-            hal_log_err("客户端连接失败: %d", event->connect.status);
+            hal_log_err("Client connection Failed: %d", event->connect.status);
             if (!client_scanning) {
                 /* 如果是Client连接失败，重新开始扫描 */
                 nimble_client_start_scan();
@@ -699,6 +699,7 @@ int nimble_client_handle_gap_event(struct ble_gap_event *event, void *arg)
         }
         return 0;
     case BLE_GAP_EVENT_MTU:
+        return 0;
     case BLE_GAP_EVENT_SUBSCRIBE:
         hal_log_info("Subscribe event: conn_handle=%d, attr_handle=%d, reason=%d",
                         event->subscribe.conn_handle,
@@ -715,14 +716,14 @@ int nimble_client_handle_gap_event(struct ble_gap_event *event, void *arg)
     case BLE_GAP_EVENT_DISCONNECT:
         /* 判断是否为客户端连接断开 */
         if (client_connected && client_state.conn_handle == event->disconnect.conn.conn_handle) {
-            hal_log_info("客户端连接断开，reason: %d", event->disconnect.reason);
+            hal_log_info("Client disconnected, reason: %d", event->disconnect.reason);
             client_connected = false;
             memset(&client_state, 0, sizeof(client_state));
 
             /* 重置初始化数据包状态 */
             init_packet_retry_count = 0;
             init_packet_sent = false;
-            hal_log_info("重置初始化数据包状态");
+            hal_log_info("Reset the init data packet status");
 
             /* 重新开始扫描 */
             nimble_client_start_scan();
@@ -733,7 +734,7 @@ int nimble_client_handle_gap_event(struct ble_gap_event *event, void *arg)
         if (client_scanning) {
             /* 检查广播数据中是否包含目标服务UUID */
             if (check_target_service(event->disc.data, event->disc.length_data)) {
-                hal_log_info("发现目标设备，RSSI: %d", event->disc.rssi);
+                hal_log_info("Locate the target device, RSSI: %d", event->disc.rssi);
                 int ret = check_target_ad_type(event->disc.data, event->disc.length_data);
                 if (ret == BLE_AD_DATA_TYPE_BIND) {
                     hal_log_info("BLE_AD_DATA_TYPE_BIND");
@@ -753,11 +754,11 @@ int nimble_client_handle_gap_event(struct ble_gap_event *event, void *arg)
         return 0;
 
     case BLE_GAP_EVENT_DISC_COMPLETE:
-        hal_log_info("扫描完成事件，reason: %d", event->disc_complete.reason);
+        hal_log_info("Scan completion event, reason: %d", event->disc_complete.reason);
         client_scanning = false;
         /* 如果没有连接，重新开始扫描 */
         if (!client_connected) {
-            hal_log_info("扫描完成后重新开始扫描，delay %dms", SCAN_RESTART_DELAY_MS);
+            hal_log_info("Start scanning again after the scan is completed.delay %dms", SCAN_RESTART_DELAY_MS);
             vTaskDelay(SCAN_RESTART_DELAY_MS / portTICK_PERIOD_MS);
             nimble_client_start_scan();
         }
@@ -771,7 +772,7 @@ int nimble_client_handle_gap_event(struct ble_gap_event *event, void *arg)
             if (data) {
                 int rc = ble_hs_mbuf_to_flat(event->notify_rx.om, data, data_len, NULL);
                 if (rc != 0) {
-                    hal_log_err("解析通知数据失败: %d", rc);
+                    hal_log_err("Failed to parse the notification data: %d", rc);
                 }
                 // hal_log_info("recv notify data: handle=%d, len=%d", 
                 //             event->notify_rx.attr_handle, data_len);
@@ -791,7 +792,7 @@ int nimble_client_handle_gap_event(struct ble_gap_event *event, void *arg)
                 }
                 free(data);
             } else {
-                hal_log_err("分配通知数据内存失败");
+                hal_log_err("malloc notify buff failed.");
             }
         }
         return 0;
@@ -811,11 +812,11 @@ int nimble_client_handle_gap_event(struct ble_gap_event *event, void *arg)
 void nimble_client_default_notify_handler(uint16_t conn_handle, uint16_t char_handle,
                                         const uint8_t *data, uint16_t len)
 {
-    hal_log_info("默认notify处理: conn_handle=%d, char_handle=%d, len=%d",
+    hal_log_info("nimble_client_default_notify_handler: conn_handle=%d, char_handle=%d, len=%d",
                 conn_handle, char_handle, len);
     
     /* 这里可以添加默认的数据处理逻辑 */
     if (data && len > 0) {
-        hal_log_info("收到数据: 0x%02X...", data[0]);
+        hal_log_info("receive data: 0x%02X...", data[0]);
     }
 }
