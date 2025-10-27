@@ -106,6 +106,8 @@ static void xcp_msg(void *param, xiot_cloud_msg_t *msg)
     }
 }
 
+#define DEV_DID							"00@10wBV"
+
 int main(void)
 {
     void *client_ctx = xcp_client_new(DEV_DID, DEV_TYPE);

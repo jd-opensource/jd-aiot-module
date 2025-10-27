@@ -304,10 +304,6 @@ int xcp_connect(void *p, const char *url, int opt_port, uint32_t timeout_ms)
     tls_param.factory_crt = NULL;
     tls_param.factory_crt_len = 0;
 
-	// tls_param.dev_crt = TEST_XCP_DEV_CRT_PEM;
-	// tls_param.dev_crt_len = strlen(TEST_XCP_DEV_CRT_PEM) + 1;
-	// tls_param.private_key = TEST_XCP_PRIV_KEY_PEM;
-	// tls_param.private_key_len = strlen(TEST_XCP_PRIV_KEY_PEM) + 1;
     tls_param.dev_crt = ctx->dev_cert;
     tls_param.dev_crt_len = strlen(ctx->dev_cert) + 1;
     tls_param.private_key = ctx->dev_key;

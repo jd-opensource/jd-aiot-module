@@ -38,6 +38,7 @@ typedef struct {
 
 #define TYPE_QUERY                          "query"
 #define TYPE_RESULT                         "result"
+#define TYPE_ERROR                          "error"
 #define TYPE_CHILD_ADD                      "children-added"
 #define TYPE_CHILD_REMOVE                   "children-removed"
 #define TYPE_PROP_CHANGE                    "properties-changed"
@@ -428,6 +429,7 @@ static int iq_parse_content(cJSON *content, xiot_cloud_msg_t *msg, did_vector_t 
     case XIOT_MSG_TYPE_IQ_RESULT_START_TRANSMISSION:
     case XIOT_MSG_TYPE_IQ_RESULT_TRANSMIT:
     case XIOT_MSG_TYPE_IQ_RESULT_STOP_TRANSMISSION:
+    case XIOT_MSG_TYPE_IQ_ERROR:
         return 0;
     }
 
@@ -498,7 +500,7 @@ static int iq_parse(cJSON *iq, _msg_internal_t *msg)
 {
     CJSON_GET_FIELD_AND_CHECK_TYPE(iq, id, cJSON_IsString, return -1);
     CJSON_GET_FIELD_AND_CHECK_TYPE(iq, type, cJSON_IsString, return -1);
-    CJSON_GET_FIELD_AND_CHECK_TYPE(iq, method, cJSON_IsString, return -1);
+    // CJSON_GET_FIELD_AND_CHECK_TYPE(iq, method, cJSON_IsString, return -1);
 
     cJSON *content = cJSON_GetObjectItem(iq, FIELD_CONTENT);
     if (content && !cJSON_IsObject(content)) {
@@ -507,15 +509,20 @@ static int iq_parse(cJSON *iq, _msg_internal_t *msg)
     }
 
     if (!strcmp(cJSON_GetStringValue(type), TYPE_QUERY)) {
+        CJSON_GET_FIELD_AND_CHECK_TYPE(iq, method, cJSON_IsString, return -1);
         msg->cloud_msg.type = iq_get_query_msg_type(method);
     } else if (!strcmp(cJSON_GetStringValue(type), TYPE_RESULT)) {
+        CJSON_GET_FIELD_AND_CHECK_TYPE(iq, method, cJSON_IsString, return -1);
         msg->cloud_msg.type = iq_get_result_type(method);
+    } else if (!strcmp(cJSON_GetStringValue(type), TYPE_ERROR)) {
+        msg->cloud_msg.type = XIOT_MSG_TYPE_IQ_ERROR;
     } else {
         hal_log_err("iq type(%s) error", cJSON_GetStringValue(type));
         return -1;
     }
 
     if (msg->cloud_msg.type == XIOT_MSG_TYPE_ERROR) {
+        CJSON_GET_FIELD_AND_CHECK_TYPE(iq, method, cJSON_IsString, return -1);
         hal_log_err("iq type.method(%s.%s) err", cJSON_GetStringValue(type), cJSON_GetStringValue(method));
         return -1;
     }
