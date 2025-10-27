@@ -101,6 +101,30 @@ int device_accesskey_info_get(char accesskay[129])
     return ret;
 }
 
+int set_server_url(const char *server_url)
+{
+    if (server_url == NULL) {
+        hal_kv_del(KV_SERVER_URL);
+        return 0;
+    }
+
+    int len = strlen(server_url) + 1;
+    return hal_kv_set(KV_SERVER_URL, server_url, len);
+}
+
+int get_server_url(char server_url[129])
+{
+    int len = 129;
+    int ret = hal_kv_get(KV_SERVER_URL, server_url, &len);
+    if (ret == 0) {
+        server_url[len] = '\0';
+    } else {
+        hal_log_debug("no save server_url");
+        return -1;
+    }
+    return ret;
+}
+
 int set_device_token(const char *device_token)
 {
     if (device_token == NULL) {

@@ -25,6 +25,7 @@
 #define KV_SSID             "ssid"
 #define KV_PSK              "passwd"
 #define KV_ACCESSKEY        "accesskey"
+#define KV_SERVER_URL       "server_url"
 
 #define KV_DEVICE_TOKEN     "device_token"
 #define KV_BOTID            "botid"
@@ -55,6 +56,8 @@ int get_ble_bind_info(ble_bind_info_t *bind_info);
 int device_accesskey_info_set(const char *accesskey);
 int device_accesskey_info_get(char accesskay[129]);
 
+int set_server_url(const char *server_url);
+int get_server_url(char server_url[129]);
 
 int set_device_token(const char *device_token);
 int get_device_token(char device_token[129]);
