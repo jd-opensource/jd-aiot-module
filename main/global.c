@@ -18,33 +18,38 @@
 #define GLOBAL_CONFIG_ERR_NOT_INIT      -4
 #define GLOBAL_CONFIG_ERR_BUFFER_TOO_SMALL -5
 
-#define MAX_DEVICE_TOKEN_LEN    128
+#define MAX_DEVICE_TOKEN_LEN   256
 #define MAX_BOTID_LEN          64
 #define MAX_DID_LEN            24
 #define MAX_DEV_CERT_LEN       1024
 #define MAX_PRIV_KEY_LEN       512
+#define MAX_SERVER_LEN         256
 
 #define TEST_DEVICE_TOKEN       "53afd59452845ac8c768035e0dfc625"
 #define TEST_BOTID              "e5f16ff7259b459a98635809721868f8\0"
 #define TEST_DEV_DID		    "00@10wBV"
-#define TEST_XCP_DEV_CRT_PEM                                                 \
+
+#define TEST_XCP_DEV_CRT_PEM                                                  \
     "-----BEGIN CERTIFICATE-----\n"                                      \
-    "MIIBWzCCAQECBADk4cEwCgYIKoZIzj0EAwIwODELMAkGA1UEBhMCQ04xFjAUBgNV\n" \
-    "BAoMDUpEIFhJT1QgQ2xvdWQxETAPBgNVBAMMCCouamQuY29tMCAXDTI1MDkyMjA2\n" \
-    "MjI0MVoYDzIwNzUwOTEwMDYyMjQxWjA2MQswCQYDVQQGEwJDTjEUMBIGA1UECgwL\n" \
-    "SkQgREVWSUNFXzExETAPBgNVBAsMCDAwQDEwd0JWMFkwEwYHKoZIzj0CAQYIKoZI\n" \
-    "zj0DAQcDQgAEiP6o5nAN7X9TukFCixOvrQ0EDX5iX0dRd4eVtdLXm/4Yd3OzFmT7\n" \
-    "4aoqJgbeCqsEwgorsh2rHSFJV+8AigmUyjAKBggqhkjOPQQDAgNIADBFAiEA+u2U\n" \
-    "cdO32e9m6YZsxVxr22+nQ3b9IvBung06JwgD170CIGm/ua97jHAhxbScnQtHnQF0\n" \
-    "vIxxfow0Bu1pszMnHgwX\n" \
+    "MIIBXDCCAQECBADk4eMwCgYIKoZIzj0EAwIwODELMAkGA1UEBhMCQ04xFjAUBgNV\n" \
+    "BAoMDUpEIFhJT1QgQ2xvdWQxETAPBgNVBAMMCCouamQuY29tMCAXDTI1MTAyNzA4\n" \
+    "MTYyMVoYDzIwNzUxMDE1MDgxNjIxWjA2MQswCQYDVQQGEwJDTjEUMBIGA1UECgwL\n" \
+    "SkQgREVWSUNFXzExETAPBgNVBAMMCDAwQDEwd0MzMFkwEwYHKoZIzj0CAQYIKoZI\n" \
+    "zj0DAQcDQgAEPraXn6mSwO8i1imssk3+MI10KdMqivzUUj00J+OqBuHniMYXxIwN\n" \
+    "Wxc9lnO1p8g50+8Wjr5jPX4FZea5BPsfmDAKBggqhkjOPQQDAgNJADBGAiEAshh8\n" \
+    "s3PzDM93H3AcHaJAGMnCYap0IX8GOU4QazjOoegCIQDTMK8LKeGmpRzlFAMtfshH\n" \
+    "12tmti6pddKvpHg90OFINg==\n" \
     "-----END CERTIFICATE-----\n"
+
 #define TEST_XCP_PRIV_KEY_PEM                                                 \
-    "-----BEGIN EC PRIVATE KEY-----\n"                                      \
-    "MHcCAQEEIE0qZZz+Kp6fFvfTqur4Rxz5AHXznL4VnlJJkAg4SpGLoAoGCCqGSM49\n" \
-    "AwEHoUQDQgAEiP6o5nAN7X9TukFCixOvrQ0EDX5iX0dRd4eVtdLXm/4Yd3OzFmT7\n" \
-    "4aoqJgbeCqsEwgorsh2rHSFJV+8AigmUyg==\n" \
+    "-----BEGIN EC PRIVATE KEY-----\n"                                   \
+    "MHcCAQEEIDA+2gydUay9fBkn85bNIUzV1/XH8BiD56HZ4jSI5RpRoAoGCCqGSM49\n" \
+    "AwEHoUQDQgAEPraXn6mSwO8i1imssk3+MI10KdMqivzUUj00J+OqBuHniMYXxIwN\n" \
+    "Wxc9lnO1p8g50+8Wjr5jPX4FZea5BPsfmA==\n" \
     "-----END EC PRIVATE KEY-----\n"
 
+#define TEST_SERVER_URL     "test-cert-xiot-device-accesspoint.jd.com:2000"
+#define DEVICE_TYPE         "urn:jd-spec:device:air-conditioner:00000005:jd:mhbkwy0521013515cw:1"
 
 typedef struct {
     char device_token[MAX_DEVICE_TOKEN_LEN + 1];  ///< 设备令牌
@@ -52,7 +57,8 @@ typedef struct {
     char did[MAX_DID_LEN + 1];                    ///< 设备ID
     char dev_cert[MAX_DEV_CERT_LEN + 1];          ///< 设备证书
     char priv_key[MAX_PRIV_KEY_LEN + 1];          ///< 私钥
-    bool initialized;                              ///< 初始化标志
+    char server_url[MAX_SERVER_LEN + 1];          ///< 连接地址
+    bool initialized;                             ///< 初始化标志
 } global_config_t;
 
 static global_config_t g_config = {0};
@@ -126,6 +132,8 @@ int global_config_init(void)
     memcpy(g_config.did, TEST_DEV_DID, strlen(TEST_DEV_DID));
     memcpy(g_config.dev_cert, TEST_XCP_DEV_CRT_PEM, strlen(TEST_XCP_DEV_CRT_PEM));
     memcpy(g_config.priv_key, TEST_XCP_PRIV_KEY_PEM, strlen(TEST_XCP_PRIV_KEY_PEM));
+    snprintf(g_config.server_url, sizeof(g_config.server_url), "%s/%s/%s", TEST_SERVER_URL, TEST_DEV_DID, DEVICE_TYPE);
+
     return GLOBAL_CONFIG_OK;
 #else
     int ret = 0;
@@ -175,6 +183,14 @@ int global_config_init(void)
         hal_log_info("Private key loaded successfully");
     }
 
+    ret = get_server_url(g_config.server_url);
+    if (ret != 0) {
+        hal_log_warn("Server URL not saved! Need re-registration...");
+        error_count++;
+    } else {
+        hal_log_info("Server URL loaded successfully");
+    }
+
     g_config.initialized = true;
     
     if (error_count > 0) {
@@ -201,6 +217,7 @@ void global_config_deinit(void)
     memset(g_config.did, 0, sizeof(g_config.did));
     memset(g_config.dev_cert, 0, sizeof(g_config.dev_cert));
     memset(g_config.priv_key, 0, sizeof(g_config.priv_key));
+    memset(g_config.server_url, 0, sizeof(g_config.server_url));
     
     g_config.initialized = false;
     hal_log_info("Global configuration deinitialized successfully");
@@ -255,6 +272,16 @@ char *global_private_key_get(void)
     }
     
     return g_config.priv_key[0] ? g_config.priv_key : NULL;
+}
+
+char *global_server_url_get(void)
+{
+    if (!g_config.initialized) {
+        hal_log_err("Global config not initialized");
+        return NULL;
+    }
+    
+    return g_config.server_url[0] ? g_config.server_url : NULL;
 }
 
 /**
@@ -444,6 +471,35 @@ int global_private_key_set(char *priv_key)
         return GLOBAL_CONFIG_ERR_STORAGE;
     }
     
+    hal_log_info("Private key set successfully");
+    return GLOBAL_CONFIG_OK;
+}
+
+int global_server_url_set(char *server_url)
+{
+    if (!g_config.initialized) {
+        hal_log_err("Global config not initialized");
+        return GLOBAL_CONFIG_ERR_NOT_INIT;
+    }
+
+    if (!validate_string_param(server_url, MAX_PRIV_KEY_LEN)) {
+        hal_log_err("Invalid server URL parameter");
+        return GLOBAL_CONFIG_ERR_INVALID_PARAM;
+    }
+
+    int ret = snprintf(g_config.server_url, sizeof(g_config.server_url), "%s/%s/%s", server_url, g_config.did, DEVICE_TYPE);
+    if (ret >= MAX_SERVER_LEN) {
+        hal_log_err("Failed to copy server URL: %d", ret);
+        return ret;
+    }
+
+    ret = set_server_url(g_config.server_url);
+    if (ret >= ESP_OK) {
+        hal_log_err("Failed to save server URL to storage: %d", ret);
+        memset(g_config.server_url, 0, sizeof(g_config.server_url));
+        return GLOBAL_CONFIG_ERR_STORAGE;
+    }
+
     hal_log_info("Private key set successfully");
     return GLOBAL_CONFIG_OK;
 }

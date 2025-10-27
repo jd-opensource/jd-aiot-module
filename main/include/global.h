@@ -25,6 +25,7 @@ char *global_botid_get(void);
 char *global_did_get(void);
 char *global_dev_cert_get(void);
 char *global_private_key_get(void);
+char *global_server_url_get(void);
 
 
 int global_device_token_set(char *token);
@@ -32,6 +33,7 @@ int global_botid_set(char *botid);
 int global_did_set(char *did);
 int global_dev_cert_set(char *dev_cert);
 int global_private_key_set(char *priv_key);
+int global_server_url_set(char *server_url);
 
 typedef enum {
     WIFI_TIMEOUT_CLOSE_LED = 0,
