@@ -266,10 +266,6 @@ void app_main(void)
 
 #endif
 
-    char ssid[128] = "smallxing";
-    char psk[128] = "zhaoxing123";
-    wifi_manager_save_config(ssid, psk);
-
     wifi_manager_init();
     wifi_manager_register_callback(wifi_event_callback);
 

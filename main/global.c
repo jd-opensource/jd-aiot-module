@@ -27,7 +27,7 @@
 
 #define TEST_DEVICE_TOKEN       "53afd59452845ac8c768035e0dfc625"
 #define TEST_BOTID              "e5f16ff7259b459a98635809721868f8\0"
-#define TEST_DEV_DID		    "00@10wBV"
+#define TEST_DEV_DID		    "00@10wC3"
 
 #define TEST_XCP_DEV_CRT_PEM                                                  \
     "-----BEGIN CERTIFICATE-----\n"                                      \
@@ -125,7 +125,7 @@ static int safe_string_copy(char *dest, const char *src, size_t dest_size)
  */
 int global_config_init(void)
 {
-#if 1
+#if 0
     g_config.initialized = true;
     memcpy(g_config.device_token, TEST_DEVICE_TOKEN, strlen(TEST_DEVICE_TOKEN));
     memcpy(g_config.botid, TEST_BOTID, strlen(TEST_BOTID));
