@@ -2,7 +2,6 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "esp_system.h"
-#include "esp_log.h"
 #include "hal_log.h"
 #include "uart_handler.h"
 #include "ac_controller_test.h"
