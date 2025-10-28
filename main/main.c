@@ -51,12 +51,20 @@ void *get_xcp_client_ctx(void)
     return g_cloud;
 }
 
-static void ble_config_cb(void *usr_data, const char *server_url, const char *device_token, const char *ssid, const char *psk, void *raw_param);
+static void ble_config_cb(void *usr_data, const char *server_url, const char *cert_token, const char *ssid, const char *psk, void *raw_param);
 static void xcp_connect_cb(void *param, int is_connect);
 static int cloud_mode_start(void);
 static void config_mode_start(int timeout);
 
 #include "iot_auth.h"
+
+void connect_cloud(void)
+{
+    if ((global_did_get() == NULL) && (global_cert_token_get() != NULL)) {
+        evloop_run(get_global_evloop(), post_cert, NULL, global_cert_token_get());
+    }
+}
+
 // NTP时间同步回调函数
 static void ntp_sync_callback(struct timeval *tv)
 {
@@ -69,8 +77,8 @@ static void ntp_sync_callback(struct timeval *tv)
     strftime(strftime_buf, sizeof(strftime_buf), "%c", &timeinfo);
     hal_log_info("NTP时间同步成功: %s", strftime_buf);
 
-    if ((global_did_get() == NULL) && (global_device_token_get() != NULL)) {
-        evloop_run(get_global_evloop(), get_cert, NULL, global_device_token_get());
+    if ((global_did_get() == NULL) && (global_cert_token_get() != NULL)) {
+        evloop_run(get_global_evloop(), post_cert, NULL, global_cert_token_get());
     }
     
 }
@@ -198,9 +206,9 @@ static void connect_cloud_timeout(void *p)
     config_mode_start(NET_CONFIG_TIMEOUT);
 }
 
-static void ble_config_cb(void *usr_data, const char *server_url, const char *device_token, const char *ssid, const char *psk, void *raw_param)
+static void ble_config_cb(void *usr_data, const char *server_url, const char *cert_token, const char *ssid, const char *psk, void *raw_param)
 {
-    if (server_url == NULL || device_token == NULL) {
+    if (server_url == NULL || cert_token == NULL) {
         return ;
     }
     int ret = global_server_url_set(server_url);
@@ -208,9 +216,9 @@ static void ble_config_cb(void *usr_data, const char *server_url, const char *de
         hal_log_warn("save server_url: %s failed, ret = %d", server_url, ret);
     }
 
-    ret = global_device_token_set(device_token);
+    ret = global_cert_token_set(cert_token);
     if (ret != 0) {
-        hal_log_warn("save deviceToken: %s failed, ret = %d", device_token, ret);
+        hal_log_warn("save deviceToken: %s failed, ret = %d", cert_token, ret);
     }
 
     if (g_wifi_ssid) {
@@ -262,8 +270,9 @@ void app_main(void)
 
     g_evloop = evloop_thread_create2("g_evloop", 1024 *4, 3);
 #if TEST_CONFIG
-    
-
+    char ssid[128] = "smallxing";
+    char psk[128] = "zhaoxing123";
+    wifi_manager_save_config(ssid, psk);
 #endif
 
     wifi_manager_init();

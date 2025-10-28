@@ -79,12 +79,181 @@ char* bytes_to_hex(const uint8_t* bytes, int length) {
     return hex_string;
 }
 
+// 静态变量用于缓存分块接收的数据
+static char *g_cert_recv_buffer = NULL;
+static int g_cert_recv_buffer_size = 0;
+static int g_cert_recv_total_received = 0;
+
+// 清理接收缓冲区的辅助函数
+static void cleanup_cert_recv_buffer(void)
+{
+    if (g_cert_recv_buffer != NULL) {
+        free(g_cert_recv_buffer);
+        g_cert_recv_buffer = NULL;
+        g_cert_recv_buffer_size = 0;
+        g_cert_recv_total_received = 0;
+        hal_log_info("Receive buffer cleaned up");
+    }
+}
+
+// HTTP chunked编码数据清理函数
+static char* clean_chunked_data(const char* raw_data, int raw_len, int* clean_len)
+{
+    if (raw_data == NULL || raw_len <= 0 || clean_len == NULL) {
+        hal_log_err("Invalid parameters for chunked data cleaning");
+        return NULL;
+    }
+
+    // 分配清理后的数据缓冲区（最大不会超过原始数据长度）
+    char* clean_data = (char*)malloc(raw_len + 1);
+    if (clean_data == NULL) {
+        hal_log_err("Failed to allocate memory for clean data buffer");
+        return NULL;
+    }
+
+    int clean_pos = 0;
+    int pos = 0;
+    bool in_json = false;
+    
+    hal_log_info("Starting chunked data cleaning, raw_len=%d", raw_len);
+    
+    while (pos < raw_len) {
+        // 跳过行首的空白字符
+        while (pos < raw_len && (raw_data[pos] == '\r' || raw_data[pos] == '\n' || raw_data[pos] == ' ')) {
+            pos++;
+        }
+        
+        if (pos >= raw_len) break;
+        
+        // 检查是否是JSON数据的开始
+        if (raw_data[pos] == '{') {
+            in_json = true;
+            hal_log_info("Found JSON start at position %d", pos);
+        }
+        
+        // 如果还没有进入JSON数据，检查是否是十六进制长度标识符
+        if (!in_json) {
+            // 查找这一行的结束位置
+            int line_end = pos;
+            while (line_end < raw_len && raw_data[line_end] != '\r' && raw_data[line_end] != '\n') {
+                line_end++;
+            }
+            
+            // 检查这一行是否只包含十六进制数字（chunked长度标识符）
+            bool is_hex_length = true;
+            if (line_end > pos) {
+                for (int i = pos; i < line_end; i++) {
+                    if (!isxdigit(raw_data[i])) {
+                        is_hex_length = false;
+                        break;
+                    }
+                }
+                
+                if (is_hex_length) {
+                    // 这是一个长度标识符行，跳过它
+                    char hex_str[32] = {0};
+                    int hex_len = (line_end - pos) < 31 ? (line_end - pos) : 31;
+                    strncpy(hex_str, raw_data + pos, hex_len);
+                    hal_log_info("Skipping hex length identifier: %s", hex_str);
+                    pos = line_end;
+                    continue;
+                }
+            }
+        }
+        
+        // 复制当前字符到清理后的缓冲区
+        if (in_json || raw_data[pos] == '{') {
+            clean_data[clean_pos++] = raw_data[pos];
+            
+            // 检查JSON数据是否结束
+            if (raw_data[pos] == '}') {
+                // 简单的括号匹配检查，这里假设JSON是完整的
+                // 在实际应用中可能需要更复杂的JSON结构检查
+                int brace_count = 0;
+                for (int i = 0; i < clean_pos; i++) {
+                    if (clean_data[i] == '{') brace_count++;
+                    else if (clean_data[i] == '}') brace_count--;
+                }
+                
+                if (brace_count == 0) {
+                    hal_log_info("JSON data extraction completed at position %d", pos);
+                    break;
+                }
+            }
+        }
+        
+        pos++;
+    }
+    
+    // 添加字符串结束符
+    clean_data[clean_pos] = '\0';
+    *clean_len = clean_pos;
+    
+    hal_log_info("Chunked data cleaning completed: original=%d bytes, cleaned=%d bytes", raw_len, clean_pos);
+    
+    if (clean_pos > 0) {
+        hal_log_info("Cleaned JSON preview: %.100s%s", clean_data, clean_pos > 100 ? "..." : "");
+    }
+    
+    return clean_data;
+}
+
 static int get_cert_recv_cb(void *param, unsigned char *buf, int len, int offset, int content_length)
 {
-    hal_log_warn("%s", (char *)buf);
-    cJSON *root = cJSON_ParseWithLengthOpts((const char *)buf, len, NULL, 0);
+    hal_log_info("Received data: len=%d, offset=%d, content_length=%d", len, offset, content_length);
+    hal_log_info("Received chunk: %.*s", len, (char *)buf);
+
+    // 处理分块数据接收
+    if (content_length > 0) {
+        // 第一次接收数据时初始化缓冲区
+        if (g_cert_recv_buffer == NULL) {
+            g_cert_recv_buffer_size = content_length + 1; // +1 for null terminator
+            g_cert_recv_buffer = (char *)malloc(g_cert_recv_buffer_size);
+            if (g_cert_recv_buffer == NULL) {
+                hal_log_err("Failed to allocate memory for receive buffer (%d bytes)", g_cert_recv_buffer_size);
+                return -1;
+            }
+            memset(g_cert_recv_buffer, 0, g_cert_recv_buffer_size);
+            g_cert_recv_total_received = 0;
+            hal_log_info("Allocated receive buffer: %d bytes", g_cert_recv_buffer_size);
+        }
+
+        // 检查缓冲区空间是否足够
+        if (g_cert_recv_total_received + len > content_length) {
+            hal_log_err("Buffer overflow: received=%d, len=%d, content_length=%d",
+                       g_cert_recv_total_received, len, content_length);
+            cleanup_cert_recv_buffer();
+            return -1;
+        }
+
+        // 将接收到的数据拷贝到缓冲区
+        memcpy(g_cert_recv_buffer + g_cert_recv_total_received, buf, len);
+        g_cert_recv_total_received += len;
+
+        hal_log_info("Data copied to buffer: total_received=%d/%d",
+                    g_cert_recv_total_received, content_length);
+
+        // 如果还有数据未接收完，继续等待
+        if (g_cert_recv_total_received < content_length) {
+            hal_log_info("Waiting for more data: %d/%d bytes received",
+                        g_cert_recv_total_received, content_length);
+            return 0;
+        }
+
+        hal_log_info("All data received, processing complete JSON: %d bytes", g_cert_recv_total_received);
+        buf = (unsigned char *)g_cert_recv_buffer;
+        len = g_cert_recv_total_received;
+    } else {
+        // content_length == 0 表示一次性接收完整数据
+        hal_log_info("Received complete data in single chunk: %d bytes", len);
+        cleanup_cert_recv_buffer();
+    }
+
+    // 解析JSON数据
+    cJSON *root = cJSON_ParseWithLengthOpts((const char *)final_buf, final_len, NULL, 0);
     if (root == NULL || !cJSON_IsObject(root)) {
         hal_log_err("Failed to parse JSON");
+        cleanup_cert_recv_buffer();
         return -1;
     }
 
@@ -92,6 +261,7 @@ static int get_cert_recv_cb(void *param, unsigned char *buf, int len, int offset
     if (code == NULL || !cJSON_IsString(code)) {
         hal_log_err("Failed to get code field");
         cJSON_Delete(root);
+        cleanup_cert_recv_buffer();
         return -1;
     }
     
@@ -99,6 +269,7 @@ static int get_cert_recv_cb(void *param, unsigned char *buf, int len, int offset
     if (strcmp(code_value, "SUCCESS") != 0) {
         hal_log_err("Response code is not SUCCESS: %s", code_value);
         cJSON_Delete(root);
+        cleanup_cert_recv_buffer();
         return -1;
     }
     
@@ -117,6 +288,7 @@ static int get_cert_recv_cb(void *param, unsigned char *buf, int len, int offset
     if (data == NULL || !cJSON_IsObject(data)) {
         hal_log_err("Failed to get data field");
         cJSON_Delete(root);
+        cleanup_cert_recv_buffer();
         return -1;
     }
     
@@ -139,6 +311,7 @@ static int get_cert_recv_cb(void *param, unsigned char *buf, int len, int offset
     } else {
         hal_log_err("Failed to get deviceCertificate field");
         cJSON_Delete(root);
+        cleanup_cert_recv_buffer();
         return -1;
     }
     
@@ -156,11 +329,15 @@ static int get_cert_recv_cb(void *param, unsigned char *buf, int len, int offset
     } else {
         hal_log_err("Failed to get privateKey field");
         cJSON_Delete(root);
+        cleanup_cert_recv_buffer();
         return -1;
     }
     
     hal_log_info("Certificate retrieval completed successfully");
     cJSON_Delete(root);
+
+    // 清理接收缓冲区内存
+    cleanup_cert_recv_buffer();
 
     if ((global_botid_get() == NULL) && (global_did_get() != NULL)) {
         // evloop_run(get_global_evloop(), post_botid_inloop, NULL, NULL);
@@ -172,7 +349,7 @@ static int get_cert_recv_cb(void *param, unsigned char *buf, int len, int offset
 
 #define CERT_POST_BODY(buf, len, cert_token) \
     do { \
-        snprintf((buf), (len), "{\"certToken\":\"%s\"}", (cert_token)); \
+        snprintf((buf), (len), "{\"certToken\":\"%s\"}", cert_token); \
     } while(0)
 #define CERT_POST_APPID_TEST         "jdsmart-device-iot"
 #define CERT_POST_FUNCTIONID_TEST    "V1_xiot_getCert"
@@ -217,7 +394,7 @@ esp_err_t hmac_md5_sign(const unsigned char *key, size_t key_len, const unsigned
     return ESP_OK;
 }
 
-int get_cert(const char *cert_token)
+int post_cert(const char *cert_token)
 {
     // 输入参数验证
     if (cert_token == NULL) {
@@ -231,7 +408,7 @@ int get_cert(const char *cert_token)
     }
 
     char *secret_key = strdup(SECRET_KEY);
-    hal_log_err("secret_key: %s", secret_key);
+    hal_log_info("secret_key: %s", secret_key);
 
     const char *appid = CERT_POST_APPID_TEST;
     const char *functionid = CERT_POST_FUNCTIONID_TEST;
@@ -247,19 +424,18 @@ int get_cert(const char *cert_token)
 
     // char buff[SIGNATURE_BUFFER_SIZE] = {0x00};
     char *buff = calloc(1, SIGNATURE_BUFFER_SIZE);
-    snprintf(buff, SIGNATURE_BUFFER_SIZE, "%s&%s&%s&%s", appid, post_body, functionid, timestamp_str);
+    // snprintf(buff, SIGNATURE_BUFFER_SIZE, "%s&%s&%s&%s", appid, post_body, functionid, timestamp_str);
+    snprintf(buff, SIGNATURE_BUFFER_SIZE, "%s&%s&%s", appid, functionid, timestamp_str);
     hal_log_err("buff:%s", buff);
 
     uint8_t output[32];
-    esp_err_t err = hmac_md5_sign((const unsigned char *)secret_key, strlen(secret_key), (const unsigned char *)buff, strlen(buff), output);
+    esp_err_t err = hmac_sha256_sign((const unsigned char *)secret_key, strlen(secret_key), (const unsigned char *)buff, strlen(buff), output);
     if (err != ESP_OK) {
         hal_log_err("HMAC sign failed, error code: %d", err);
         return -1;
     }
     free(secret_key);
     free(buff);
-    
-    hal_log_hex_info(output, sizeof(output));
     
     char *sign = bytes_to_hex(output, sizeof(output));
     if (sign == NULL) {
@@ -280,7 +456,7 @@ int get_cert(const char *cert_token)
 
 // #define POST_BOTID_TOKEN_TEST_URL      "https://joy-inside-api.jd.com/op/bot/register"
 #define POST_BOTID_TOKEN_TEST_URL       "https://pre-joyinside-api.jd.com/op/bot/register"
-#define POST_BOTID_CONTENT_TYPE         "Content-Type:application/json;charset=UTF-8"
+#define POST_ACCESSTOKEN_CONTENT_TYPE   "Content-Type:application/json"
 
 #define POST_ACCESSTOKEN_TEST_URL       "http://pre-joyinside.jd.com/auth/getToken"
 #define POST_BOTID_TOKEN_NEW_TEST_URL   "http://pre-joyinside.jd.com/device/register"
@@ -353,6 +529,9 @@ static int post_device_register_recv_cb(void *param, unsigned char *buf, int len
     
     hal_log_info("botid retrieval completed successfully");
     cJSON_Delete(root);
+
+    connect_cloud();
+
     return 0;
 }
 
@@ -507,7 +686,7 @@ int post_access_token(void)
     snprintf(url, 1024, "%s", POST_ACCESSTOKEN_TEST_URL);
 
     hal_log_info("Posting to URL: %s", url);
-    hal_http_post(url, 0, POST_BOTID_CONTENT_TYPE, post_body, strlen(post_body), post_access_token_recv_cb, NULL);
+    hal_http_post(url, 0, POST_ACCESSTOKEN_CONTENT_TYPE, post_body, strlen(post_body), post_access_token_recv_cb, NULL);
 
     cJSON_Delete(json);
     free(post_body);

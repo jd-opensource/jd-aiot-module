@@ -12,8 +12,10 @@
  *        -3: cert_token参数为空
  *        -4: cert_token为空字符串
  */
-int get_cert(const char *cert_token);
+int post_cert(const char *cert_token);
 
 int post_access_token(void);
+
+void connect_cloud(void);
 
 #endif
