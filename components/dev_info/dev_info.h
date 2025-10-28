@@ -4,7 +4,7 @@
 
 #define DEV_PRODUCT_ID          4895308
 
-#define FIRM_VERSION            "0.1.0"
+#define FIRM_VERSION            "0.1.1"
 
 #define CERT_NAMESPACE          "certificate"
 
