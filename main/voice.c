@@ -342,7 +342,7 @@ void voice_send_first_config()
     char buff[1024] = {0x00};
     char mid[UUID_STRING_LEN +1];
     uuid_generate(mid);
-    int ret = CLIENT_VOICE_CHAT_UPDATE_FIRST_JSON_STRING(buff, mid, global_did_get(), "00@10wBV", NULL, NULL, global_botid_get(), global_device_token_get());
+    int ret = CLIENT_VOICE_CHAT_UPDATE_FIRST_JSON_STRING(buff, mid, global_did_get(), global_did_get(), NULL, NULL, global_botid_get(), global_device_token_get());
 
     char *escaped_data = escape_json_string(buff);
     if (!escaped_data) {

@@ -468,10 +468,10 @@ static int post_device_register(char *access_token)
 {
     cJSON *json = cJSON_CreateObject();
     cJSON_AddNumberToObject(json, "appId", TEST_ENV ? 10108 : 10068);
-    cJSON_AddStringToObject(json, "deviceId", TEST_ENV ? "00@10wBV" : global_did_get());
+    cJSON_AddStringToObject(json, "deviceId", global_did_get());
     cJSON_AddStringToObject(json, "type", DEVICE_TYPE);
     cJSON_AddStringToObject(json, "vendorId", TEST_ENV ? TEST_VENDOR_ID : VENDOR_ID);
-    cJSON_AddStringToObject(json, "name", TEST_ENV ? "00@10wBV" : global_did_get());
+    cJSON_AddStringToObject(json, "name", global_did_get());
 
     char *post_body = cJSON_Print(json);
     if (post_body == NULL) {
