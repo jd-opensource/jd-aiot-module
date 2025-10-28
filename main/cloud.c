@@ -500,7 +500,6 @@ static void xcp_msg(void *param, xiot_cloud_msg_t *msg)
         }
         break;
     case XIOT_MSG_TYPE_IQ_RESULT_START_TRANSMISSION:
-        audio_task_start();
         break;
     case XIOT_MSG_TYPE_IQ_ERROR:
         if (strcmp(msg->id, "111") == 0) {

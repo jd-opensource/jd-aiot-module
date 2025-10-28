@@ -253,7 +253,7 @@ static void ble_bind_cb(const uint8_t *mac_addr)
 
 void timer_callback() 
 {
-    printf("free heap size: %ld, internal size: %ld, minimum size: %ld\n, %s",
+    printf("free heap size: %ld, internal size: %ld, minimum size: %ld, firm version: %s\n",
             esp_get_free_heap_size(),
             esp_get_free_internal_heap_size(),
             esp_get_minimum_free_heap_size(),

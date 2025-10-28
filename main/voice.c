@@ -199,7 +199,7 @@ void voice_process_handler(void)
         return;
     }
 
-    // xTaskCreate(audio_consumer_task, "audio_consumer_task", 4096, NULL, 5, NULL);
+    xTaskCreate(audio_consumer_task, "audio_consumer_task", 4096, NULL, 5, NULL);
 }
 
 /*****
