@@ -210,7 +210,7 @@ static void connect_cloud_timeout(void *p)
 
 static void ble_config_cb(void *usr_data, const char *server_url, const char *cert_token, const char *ssid, const char *psk, void *raw_param)
 {
-    if (server_url == NULL || cert_token == NULL) {
+    if (server_url == NULL) {
         return ;
     }
     int ret = global_server_url_set(server_url);
@@ -218,9 +218,11 @@ static void ble_config_cb(void *usr_data, const char *server_url, const char *ce
         hal_log_warn("save server_url: %s failed, ret = %d", server_url, ret);
     }
 
-    ret = global_cert_token_set(cert_token);
-    if (ret != 0) {
-        hal_log_warn("save deviceToken: %s failed, ret = %d", cert_token, ret);
+    if (cert_token != NULL) {
+        ret = global_cert_token_set(cert_token);
+        if (ret != 0) {
+            hal_log_warn("save deviceToken: %s failed, ret = %d", cert_token, ret);
+        }
     }
 
     if (g_wifi_ssid) {
