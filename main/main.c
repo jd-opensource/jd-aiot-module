@@ -80,6 +80,8 @@ static void ntp_sync_callback(struct timeval *tv)
     if ((global_did_get() == NULL) && (global_cert_token_get() != NULL)) {
         evloop_run(get_global_evloop(), post_cert, NULL, global_cert_token_get());
     }
+
+    hal_log_info("NTP sync callback end.");
     
 }
 
@@ -115,7 +117,7 @@ static void xcp_connect_cb_inloop(void *p)
             g_connect_timer = 0;
         }
         if ((g_wifi_ssid != NULL) && (g_wifi_psk != NULL)) {
-            // wifi_manager_save_config(g_wifi_ssid, g_wifi_psk);
+            wifi_manager_save_config(g_wifi_ssid, g_wifi_psk);
             free(g_wifi_ssid);
             g_wifi_ssid = NULL;
             free(g_wifi_psk);
@@ -268,7 +270,7 @@ void app_main(void)
     // 初始化全局配置
     global_config_init();
 
-    g_evloop = evloop_thread_create2("g_evloop", 1024 *4, 3);
+    g_evloop = evloop_thread_create2("g_evloop", 1024 *6, 3);
 #if TEST_CONFIG
     char ssid[128] = "smallxing";
     char psk[128] = "zhaoxing123";

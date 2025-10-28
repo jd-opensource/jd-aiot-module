@@ -9,10 +9,10 @@
 
 #include "hal_http.h"
 #include "dev_info.h"
-#include "hal_log.h"
 #include "ws_params.h"
 #include "global.h"
 #include "iot_auth.h"
+#include "hal_log.h"
 
 /**
  * 签名算法文档地址：https://joyspace.jd.com/pages/Kf5uIHskHlW2ymSbZ86a
@@ -147,8 +147,34 @@ static int get_cert_recv_cb(void *param, unsigned char *buf, int len, int offset
         cleanup_cert_recv_buffer();
     }
 
+    int number;
+    int json_len;
+    char json_str[2048];  // 增加缓冲区大小以容纳更长的JSON
+    char hex_len_str[16];
+    
+    // 解析数据格式: 十六进制长度 + \r\n + JSON数据 + \r\n + 结束标志
+    int result = sscanf((const char *)buf, "%15s\r\n%2047[^\r\n]\r\n%d", hex_len_str, json_str, &number);
+    
+    if (result != 3) {
+        hal_log_err("Failed to parse buffer format, expected 3 fields, got %d", result);
+        cleanup_cert_recv_buffer();
+        return -1;
+    }
+    
+    // 将十六进制长度转换为十进制
+    json_len = (int)strtol(hex_len_str, NULL, 16);
+    hal_log_info("Parsed hex length: %s -> %d bytes, JSON: %.100s...", hex_len_str, json_len, json_str);
+    
+    // 验证JSON长度
+    int actual_json_len = strlen(json_str);
+    if (actual_json_len != json_len) {
+        hal_log_warn("JSON length mismatch: expected %d, actual %d", json_len, actual_json_len);
+        // 使用实际长度，但记录警告
+        json_len = actual_json_len;
+    }
+
     // 解析JSON数据
-    cJSON *root = cJSON_ParseWithLengthOpts((const char *)buf, len, NULL, 0);
+    cJSON *root = cJSON_ParseWithLengthOpts(json_str, json_len, NULL, 0);
     if (root == NULL || !cJSON_IsObject(root)) {
         hal_log_err("Failed to parse JSON");
         cleanup_cert_recv_buffer();
@@ -162,7 +188,7 @@ static int get_cert_recv_cb(void *param, unsigned char *buf, int len, int offset
         cleanup_cert_recv_buffer();
         return -1;
     }
-    
+
     const char *code_value = cJSON_GetStringValue(code);
     if (strcmp(code_value, "SUCCESS") != 0) {
         hal_log_err("Response code is not SUCCESS: %s", code_value);
@@ -194,7 +220,10 @@ static int get_cert_recv_cb(void *param, unsigned char *buf, int len, int offset
     if (did != NULL && cJSON_IsString(did)) {
         const char *did_value = cJSON_GetStringValue(did);
         if (did_value != NULL) {
-            set_dev_did(did_value);
+            int ret = global_did_set(did_value);
+            if (ret != 0) {
+                hal_log_err("Save did failed, ret = %d", ret);
+            }
             hal_log_info("Device ID updated: %s", did_value);
         }
     }
@@ -203,7 +232,10 @@ static int get_cert_recv_cb(void *param, unsigned char *buf, int len, int offset
     if (device_cert != NULL && cJSON_IsString(device_cert)) {
         const char *cert_value = cJSON_GetStringValue(device_cert);
         if (cert_value != NULL) {
-            set_dev_cert(cert_value);
+            int ret = global_dev_cert_set(cert_value);
+            if (ret != 0) {
+                hal_log_err("Save device cert failed, ret = %d", ret);
+            }
             hal_log_info("Device certificate received (length: %d)", strlen(cert_value));
         }
     } else {
@@ -217,7 +249,6 @@ static int get_cert_recv_cb(void *param, unsigned char *buf, int len, int offset
     if (private_key != NULL && cJSON_IsString(private_key)) {
         const char *key_value = cJSON_GetStringValue(private_key);
         if (key_value != NULL) {
-            set_private_key(key_value);
             int ret = global_private_key_set(key_value);
             if (ret != 0) {
                 hal_log_err("Save private key failed, ret = %d", ret);
