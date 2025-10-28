@@ -60,9 +60,9 @@ static void config_mode_start(int timeout);
 
 void connect_cloud(void)
 {
-    if ((global_did_get() == NULL) && (global_cert_token_get() != NULL)) {
-        evloop_run(get_global_evloop(), post_cert, NULL, global_cert_token_get());
-    }
+    if (!g_cloud && (global_did_get() != NULL)) {
+            g_cloud = cloud_start(xcp_connect_cb, global_server_url_get(), global_did_get(), global_dev_cert_get(), global_private_key_get());
+        }
 }
 
 // NTP时间同步回调函数
