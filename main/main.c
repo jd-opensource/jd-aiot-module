@@ -253,10 +253,11 @@ static void ble_bind_cb(const uint8_t *mac_addr)
 
 void timer_callback() 
 {
-    printf("free heap size: %ld, internal size: %ld, minimum size: %ld\n",
+    printf("free heap size: %ld, internal size: %ld, minimum size: %ld\n, %s",
             esp_get_free_heap_size(),
             esp_get_free_internal_heap_size(),
-            esp_get_minimum_free_heap_size());
+            esp_get_minimum_free_heap_size(),
+            FIRM_VERSION);
 }
 
 
@@ -268,6 +269,7 @@ void app_main(void)
     hal_kv_init();
 
     hal_log_set_level(HAL_LOG_LEVEL_INFO);
+    hal_log_info("aircondition app version: %s", FIRM_VERSION);
 
     // 初始化全局配置
     global_config_init();
