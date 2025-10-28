@@ -12,6 +12,7 @@
 #include "object_model.h"
 #include "air_controller.h"
 #include "ota.h"
+#include "mbedtls/md5.h"
 
 static void *cloud_evloop = NULL;
 static void *g_client_ctx = NULL;
@@ -461,6 +462,15 @@ static void xcp_msg(void *param, xiot_cloud_msg_t *msg)
         if (msg->get_key.access_key != NULL) {
             device_accesskey_info_set(msg->get_key.access_key);
             hal_log_info("accessKey: %s", msg->get_key.access_key);
+            uint8_t output[16];
+            char device_token[33];
+            mbedtls_md5((const unsigned char *)msg->get_key.access_key, strlen(msg->get_key.access_key), output);
+            for (int i = 0; i < 16; i++) {
+                sprintf(&device_token[i * 2], "%02x", output[i]);
+            }
+            device_token[32] = '\0';
+            hal_log_info("device Token: %s", device_token);
+            global_device_token_set(device_token);
         }
         break;
     case XIOT_MSG_TYPE_IQ_RESULT_SET_ACCESS_KEY:
@@ -505,6 +515,9 @@ static void xcp_msg(void *param, xiot_cloud_msg_t *msg)
 #define CLOUD_TEST_SERVER_URL   "test-cert-xiot-device-accesspoint.jd.com:2000/%s/%s" 
 void *cloud_start(xcp_connect_evt_cb_t connect_cb, const char *url, const char *did, const char *dev_crt, const char *dev_key)
 {
+    if (dev_crt == NULL || dev_key == NULL) {
+        return NULL;
+    }
     cloud_evloop = get_global_evloop();
     void *client_ctx = xcp_client_new(did, DEV_TYPE, dev_crt, dev_key);
 
