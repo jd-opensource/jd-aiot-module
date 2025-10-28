@@ -96,108 +96,6 @@ static void cleanup_cert_recv_buffer(void)
     }
 }
 
-// HTTP chunked编码数据清理函数
-static char* clean_chunked_data(const char* raw_data, int raw_len, int* clean_len)
-{
-    if (raw_data == NULL || raw_len <= 0 || clean_len == NULL) {
-        hal_log_err("Invalid parameters for chunked data cleaning");
-        return NULL;
-    }
-
-    // 分配清理后的数据缓冲区（最大不会超过原始数据长度）
-    char* clean_data = (char*)malloc(raw_len + 1);
-    if (clean_data == NULL) {
-        hal_log_err("Failed to allocate memory for clean data buffer");
-        return NULL;
-    }
-
-    int clean_pos = 0;
-    int pos = 0;
-    bool in_json = false;
-    
-    hal_log_info("Starting chunked data cleaning, raw_len=%d", raw_len);
-    
-    while (pos < raw_len) {
-        // 跳过行首的空白字符
-        while (pos < raw_len && (raw_data[pos] == '\r' || raw_data[pos] == '\n' || raw_data[pos] == ' ')) {
-            pos++;
-        }
-        
-        if (pos >= raw_len) break;
-        
-        // 检查是否是JSON数据的开始
-        if (raw_data[pos] == '{') {
-            in_json = true;
-            hal_log_info("Found JSON start at position %d", pos);
-        }
-        
-        // 如果还没有进入JSON数据，检查是否是十六进制长度标识符
-        if (!in_json) {
-            // 查找这一行的结束位置
-            int line_end = pos;
-            while (line_end < raw_len && raw_data[line_end] != '\r' && raw_data[line_end] != '\n') {
-                line_end++;
-            }
-            
-            // 检查这一行是否只包含十六进制数字（chunked长度标识符）
-            bool is_hex_length = true;
-            if (line_end > pos) {
-                for (int i = pos; i < line_end; i++) {
-                    if (!isxdigit(raw_data[i])) {
-                        is_hex_length = false;
-                        break;
-                    }
-                }
-                
-                if (is_hex_length) {
-                    // 这是一个长度标识符行，跳过它
-                    char hex_str[32] = {0};
-                    int hex_len = (line_end - pos) < 31 ? (line_end - pos) : 31;
-                    strncpy(hex_str, raw_data + pos, hex_len);
-                    hal_log_info("Skipping hex length identifier: %s", hex_str);
-                    pos = line_end;
-                    continue;
-                }
-            }
-        }
-        
-        // 复制当前字符到清理后的缓冲区
-        if (in_json || raw_data[pos] == '{') {
-            clean_data[clean_pos++] = raw_data[pos];
-            
-            // 检查JSON数据是否结束
-            if (raw_data[pos] == '}') {
-                // 简单的括号匹配检查，这里假设JSON是完整的
-                // 在实际应用中可能需要更复杂的JSON结构检查
-                int brace_count = 0;
-                for (int i = 0; i < clean_pos; i++) {
-                    if (clean_data[i] == '{') brace_count++;
-                    else if (clean_data[i] == '}') brace_count--;
-                }
-                
-                if (brace_count == 0) {
-                    hal_log_info("JSON data extraction completed at position %d", pos);
-                    break;
-                }
-            }
-        }
-        
-        pos++;
-    }
-    
-    // 添加字符串结束符
-    clean_data[clean_pos] = '\0';
-    *clean_len = clean_pos;
-    
-    hal_log_info("Chunked data cleaning completed: original=%d bytes, cleaned=%d bytes", raw_len, clean_pos);
-    
-    if (clean_pos > 0) {
-        hal_log_info("Cleaned JSON preview: %.100s%s", clean_data, clean_pos > 100 ? "..." : "");
-    }
-    
-    return clean_data;
-}
-
 static int get_cert_recv_cb(void *param, unsigned char *buf, int len, int offset, int content_length)
 {
     hal_log_info("Received data: len=%d, offset=%d, content_length=%d", len, offset, content_length);
@@ -250,7 +148,7 @@ static int get_cert_recv_cb(void *param, unsigned char *buf, int len, int offset
     }
 
     // 解析JSON数据
-    cJSON *root = cJSON_ParseWithLengthOpts((const char *)final_buf, final_len, NULL, 0);
+    cJSON *root = cJSON_ParseWithLengthOpts((const char *)buf, len, NULL, 0);
     if (root == NULL || !cJSON_IsObject(root)) {
         hal_log_err("Failed to parse JSON");
         cleanup_cert_recv_buffer();
