@@ -125,23 +125,23 @@ int get_server_url(char server_url[129])
     return ret;
 }
 
-int set_device_token(const char *device_token)
+int set_device_token(const char *cert_token)
 {
-    if (device_token == NULL) {
+    if (cert_token == NULL) {
         hal_kv_del(KV_DEVICE_TOKEN);
         return 0;
     }
 
-    int len = strlen(device_token) + 1;
-    return hal_kv_set(KV_DEVICE_TOKEN, device_token, len);
+    int len = strlen(cert_token) + 1;
+    return hal_kv_set(KV_DEVICE_TOKEN, cert_token, len);
 }
 
-int get_device_token(char device_token[129])
+int get_device_token(char cert_token[129])
 {
     int len = 129;
-    int ret = hal_kv_get(KV_DEVICE_TOKEN, device_token, &len);
+    int ret = hal_kv_get(KV_DEVICE_TOKEN, cert_token, &len);
     if (ret == 0) {
-        device_token[len] = '\0';
+        cert_token[len] = '\0';
     } else {
         hal_log_debug("no save device token");
         return -1;

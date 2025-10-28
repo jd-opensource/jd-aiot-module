@@ -18,12 +18,13 @@
 #define GLOBAL_CONFIG_ERR_NOT_INIT      -4
 #define GLOBAL_CONFIG_ERR_BUFFER_TOO_SMALL -5
 
-#define MAX_DEVICE_TOKEN_LEN   256
+#define MAX_CERT_TOKEN_LEN     256
 #define MAX_BOTID_LEN          64
 #define MAX_DID_LEN            24
 #define MAX_DEV_CERT_LEN       1024
 #define MAX_PRIV_KEY_LEN       512
 #define MAX_SERVER_LEN         256
+#define MAX_DEVICE_TOKEN_LEN   256
 
 #define TEST_DEVICE_TOKEN       "53afd59452845ac8c768035e0dfc625"
 #define TEST_BOTID              "e5f16ff7259b459a98635809721868f8\0"
@@ -52,7 +53,7 @@
 #define DEVICE_TYPE         "urn:jd-spec:device:air-conditioner:00000005:jd:mhbkwy0521013515cw:1"
 
 typedef struct {
-    char device_token[MAX_DEVICE_TOKEN_LEN + 1];  ///< 设备令牌
+    char cert_token[MAX_CERT_TOKEN_LEN + 1];      ///< 证书令牌
     char botid[MAX_BOTID_LEN + 1];                ///< 机器人ID
     char did[MAX_DID_LEN + 1];                    ///< 设备ID
     char dev_cert[MAX_DEV_CERT_LEN + 1];          ///< 设备证书
@@ -62,6 +63,8 @@ typedef struct {
 } global_config_t;
 
 static global_config_t g_config = {0};
+
+static char g_device_token[33];
 
 static int g_wifi_status = WIFI_TIMEOUT_CLOSE_LED;
 
@@ -127,7 +130,7 @@ int global_config_init(void)
 {
 #if 0
     g_config.initialized = true;
-    memcpy(g_config.device_token, TEST_DEVICE_TOKEN, strlen(TEST_DEVICE_TOKEN));
+    memcpy(g_config.cert_token, TEST_DEVICE_TOKEN, strlen(TEST_DEVICE_TOKEN));
     memcpy(g_config.botid, TEST_BOTID, strlen(TEST_BOTID));
     memcpy(g_config.did, TEST_DEV_DID, strlen(TEST_DEV_DID));
     memcpy(g_config.dev_cert, TEST_XCP_DEV_CRT_PEM, strlen(TEST_XCP_DEV_CRT_PEM));
@@ -142,7 +145,7 @@ int global_config_init(void)
 
     hal_log_info("Initializing global configuration...");
     
-    ret = get_device_token(g_config.device_token);
+    ret = get_device_token(g_config.cert_token);
     if (ret != 0) {
         hal_log_warn("Device token not saved! Need rebinding...");
         error_count++;
@@ -212,7 +215,7 @@ void global_config_deinit(void)
     }
     hal_log_info("Deinitializing global configuration...");
     
-    memset(g_config.device_token, 0, sizeof(g_config.device_token));
+    memset(g_config.cert_token, 0, sizeof(g_config.cert_token));
     memset(g_config.botid, 0, sizeof(g_config.botid));
     memset(g_config.did, 0, sizeof(g_config.did));
     memset(g_config.dev_cert, 0, sizeof(g_config.dev_cert));
@@ -224,14 +227,14 @@ void global_config_deinit(void)
 }
 
 
-char *global_device_token_get(void)
+char *global_cert_token_get(void)
 {
     if (!g_config.initialized) {
         hal_log_err("Global config not initialized");
         return NULL;
     }
     
-    return g_config.device_token[0] ? g_config.device_token : NULL;
+    return g_config.cert_token[0] ? g_config.cert_token : NULL;
 }
 
 char *global_botid_get(void)
@@ -293,20 +296,20 @@ char *global_server_url_get(void)
  * @return GLOBAL_CONFIG_ERR_NOT_INIT 未初始化
  * @return GLOBAL_CONFIG_ERR_STORAGE 存储失败
  */
-int global_device_token_set(char *token)
+int global_cert_token_set(char *token)
 {
     if (!g_config.initialized) {
         hal_log_err("Global config not initialized");
         return GLOBAL_CONFIG_ERR_NOT_INIT;
     }
     
-    if (!validate_string_param(token, MAX_DEVICE_TOKEN_LEN)) {
+    if (!validate_string_param(token, MAX_CERT_TOKEN_LEN)) {
         hal_log_err("Invalid device token parameter");
         return GLOBAL_CONFIG_ERR_INVALID_PARAM;
     }
     
     // 安全复制到静态缓冲区
-    int ret = safe_string_copy(g_config.device_token, token, sizeof(g_config.device_token));
+    int ret = safe_string_copy(g_config.cert_token, token, sizeof(g_config.cert_token));
     if (ret != GLOBAL_CONFIG_OK) {
         hal_log_err("Failed to copy device token: %d", ret);
         return ret;
@@ -315,7 +318,7 @@ int global_device_token_set(char *token)
     ret = set_device_token(token);
     if (ret != ESP_OK) {
         hal_log_err("Failed to save device token to storage: %d", ret);
-        memset(g_config.device_token, 0, sizeof(g_config.device_token));
+        memset(g_config.cert_token, 0, sizeof(g_config.cert_token));
         return GLOBAL_CONFIG_ERR_STORAGE;
     }
     
@@ -494,7 +497,7 @@ int global_server_url_set(char *server_url)
     }
 
     ret = set_server_url(g_config.server_url);
-    if (ret >= ESP_OK) {
+    if (ret != ESP_OK) {
         hal_log_err("Failed to save server URL to storage: %d", ret);
         memset(g_config.server_url, 0, sizeof(g_config.server_url));
         return GLOBAL_CONFIG_ERR_STORAGE;
@@ -502,6 +505,18 @@ int global_server_url_set(char *server_url)
 
     hal_log_info("Private key set successfully");
     return GLOBAL_CONFIG_OK;
+}
+
+char *global_device_token_get(void)
+{
+    return g_device_token[0]?g_device_token:NULL;
+}
+int global_device_token_set(char *token)
+{
+    if (token) {
+        memcpy(g_device_token, token, strlen(token) + 1);
+    }
+    return 0;
 }
 
 void wifi_set_connect_status(int status)

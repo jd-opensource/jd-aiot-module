@@ -27,7 +27,7 @@
 #define KV_ACCESSKEY        "accesskey"
 #define KV_SERVER_URL       "server_url"
 
-#define KV_DEVICE_TOKEN     "device_token"
+#define KV_DEVICE_TOKEN     "cert_token"
 #define KV_BOTID            "botid"
 
 #define KV_DEV_DID          "did"
@@ -59,8 +59,8 @@ int device_accesskey_info_get(char accesskay[129]);
 int set_server_url(const char *server_url);
 int get_server_url(char server_url[129]);
 
-int set_device_token(const char *device_token);
-int get_device_token(char device_token[129]);
+int set_device_token(const char *cert_token);
+int get_device_token(char cert_token[129]);
 
 int set_botid(const char *botid);
 int get_botid(char botid[65]);

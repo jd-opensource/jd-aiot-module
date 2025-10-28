@@ -13,7 +13,7 @@
 
 
 #define CLIENT_VOICE_CHAT_UPDATE_FIRST_JSON_STRING(buf, mid, uid, did, homeid, pin, botid, deviceToken) \
-    snprintf(buf, sizeof(buf), "{\"mid\":\"%s\",\"contentType\":\"EVENT\",\"uid\":\"%s\",\"content\":{\"eventType\":\"CLIENT_VOICE_CHAT_UPDATE\",\"eventData\":{\"features\":{\"mcp\":{\"serverInfo\":{\"label\":\"jd-iot\",\"properties\":{\"did\":\"%s\",\"homeId\":\"%s\",\"pin\":\"%s\",\"botId\":\"%s\",\"deviceToken\":\"%s\"}}}}}}}", mid, uid?uid:"", did, homeid?homeid:"", pin?pin:"", botid, deviceToken)
+    snprintf(buf, sizeof(buf), "{\"mid\":\"%s\",\"contentType\":\"EVENT\",\"uid\":\"%s\",\"content\":{\"eventType\":\"CLIENT_VOICE_CHAT_UPDATE\",\"eventData\":{\"features\":{\"mcp\":{\"serverInfo\":{\"label\":\"jd-iot\",\"properties\":{\"did\":\"%s\",\"homeId\":\"%s\",\"pin\":\"%s\",\"botId\":\"%s\",\"deviceToken\":\"%s\"}}}}}}}", mid, uid?uid:"", did?did:"", homeid?homeid:"", pin?pin:"", botid?botid:"", deviceToken?deviceToken:"")
 
 #define AUDIO_EVENT_SEND_FILINSH(buf, len, mid, uid) \
     snprintf(buf, len, "{\"mid\": \"%s\",\"contentType\":\"EVENT\",\"uid\": \"%s\",\"content\":{\"eventType\":\"CLIENT_AUDIO_FINISH\"}}", mid, uid?uid:"");
@@ -25,7 +25,7 @@
     snprintf(buf, len, "%s", "\"}}");
 
 #define AUDIO_SEND_ADPCM_JSON_STRING(buf, len, mid, uid, index, audio_format, data) \
-    snprintf(buf, len, "{\"mid\": \"%s\",\"contentType\": \"AUDIO\",\"uid\": \"%s\",\"content\": {\"index\": %d,\"audioFormat\": \"%s\",\"audioBase64\":[%s]}}", mid, uid?uid:"", index, audio_format, data);
+    snprintf(buf, len, "{\"mid\": \"%s\",\"contentType\": \"AUDIO\",\"uid\": \"%s\",\"content\": {\"index\": %d,\"audioFormat\": \"%s\",\"audioBase64\":[%s]}}", mid, uid?uid:"", index, audio_format?audio_format:"", data);
 
 
 #define XIOT_START_TRANSMISSION(buf, len, sessionid, host, path, uri_params, access_sign) \
@@ -37,10 +37,10 @@
     snprintf(buf, len, "%s", "\"}}}");
 
 #define XIOT_TRANSMIT(buf, len, sessionid, data) \
-    snprintf(buf, len, "{\"iq\": {\"id\": \"112\",\"type\": \"query\",\"method\": \"urn:xiot:transmit\",\"content\": {\"sessionId\": \"%s\",\"data\": \"%s\"}}}", sessionid, data);
+    snprintf(buf, len, "{\"iq\": {\"id\": \"112\",\"type\": \"query\",\"method\": \"urn:xiot:transmit\",\"content\": {\"sessionId\": \"%s\",\"data\": \"%s\"}}}", sessionid, data?data:"");
 
 #define XIOT_TRANSMIT_MESSAGE(buf, len, did, sessionid, data) \
-    snprintf(buf, len, "{\"message\": {\"id\": \"112\",\"topic\": \"urn:xiot:transmission\",\"type\": \"transmit\",\"payload\": {\"did\": \"%s\",\"sessionId\": \"%s\",\"data\": \"%s\"}}}", did, sessionid, data);
+    snprintf(buf, len, "{\"message\": {\"id\": \"112\",\"topic\": \"urn:xiot:transmission\",\"type\": \"transmit\",\"payload\": {\"did\": \"%s\",\"sessionId\": \"%s\",\"data\": \"%s\"}}}", did, sessionid, data?data:"");
 
 #define XIOT_STOP_TRANSMISSION(buf, len, sessionid) \
     snprintf(buf, len, "{\"iq\": {\"id\": \"113\",\"type\": \"query\",\"method\": \"urn:xiot:stop-transmission\",\"content\": {\"sessionId\": \"%s\"}}}", sessionid);
