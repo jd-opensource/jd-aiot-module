@@ -268,11 +268,11 @@ static void _read_prop(void *client, const char *id, xiot_query_read_prop_params
         int siid = info->siid;
         int piid = info->piid;
         if ((siid == AC_SRV_DEV_INFO) && (piid == AC_PROP_FIRM)) {
-            result->val.type = XIOT_PROPERTY_TYPE_STRING;
-            result->val.s = FIRM_VERSION;
+            (result + i)->val.type = XIOT_PROPERTY_TYPE_STRING;
+            (result + i)->val.s = FIRM_VERSION;
         } else if ((siid == AC_SRV_DEV_INFO) && (piid == AC_PROP_OEM)) {
-            result->val.type = XIOT_PROPERTY_TYPE_STRING;
-            result->val.s = "XF01";
+            (result + i)->val.type = XIOT_PROPERTY_TYPE_STRING;
+            (result + i)->val.s = OEM_ID;
         }
         if (siid == AC_SRV_CONTROL) {
             device_prop_read(id, siid, piid, result + i, &current_status);
