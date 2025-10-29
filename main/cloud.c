@@ -273,6 +273,9 @@ static void _read_prop(void *client, const char *id, xiot_query_read_prop_params
         } else if ((siid == AC_SRV_DEV_INFO) && (piid == AC_PROP_OEM)) {
             (result + i)->val.type = XIOT_PROPERTY_TYPE_STRING;
             (result + i)->val.s = OEM_ID;
+        } else if ((siid == AC_SRV_DEV_INFO) && (piid == AC_PROP_HW_VERSION)) {
+            (result + i)->val.type = XIOT_PROPERTY_TYPE_STRING;
+            (result + i)->val.s = "1.0.0";
         }
         if (siid == AC_SRV_CONTROL) {
             device_prop_read(id, siid, piid, result + i, &current_status);
