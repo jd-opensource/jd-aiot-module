@@ -247,9 +247,9 @@ static void device_prop_read(int id, int siid, int piid, xiot_prop_result_t *res
     case AC_PIID_DELAY_OFF_CREATE_TIME:
         result->val.u = ac_get_delay_switch_create_time(AC_CREATE_TIMESTAMP_OFF);
         result->val.type = XIOT_PROPERTY_TYPE_UINT32;
-    // case AC_PIID_EXCEPTION:
-    //     result->val.u = 0;
-    //     result->val.type = XIOT_PROPERTY_TYPE_UINT16;
+    case AC_PIID_EXCEPTION:
+        result->val.u = 0;
+        result->val.type = XIOT_PROPERTY_TYPE_UINT16;
     default:
         break;    
     }
