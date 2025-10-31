@@ -9,9 +9,6 @@
 
 #define CERT_NAMESPACE          "certificate"
 
-#define ACCESS_KEY_GET_ID       "5013"
-#define ACCESS_KEY_SET_ID       "5014"
-
 #define DOMAIN_URL_MAX_LEN      128
 #define XIOT_ADDRESS_MAX_LEN    1024
 

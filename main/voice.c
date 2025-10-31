@@ -238,7 +238,11 @@ int voice_start_transmission(void)
 
     char buff[1024] = {0x00};
     uuid_generate(session_id);
-    int ret = XIOT_START_TRANSMISSION(buff, 1024, session_id, WS_VOICE_TEST3_URL, WS_VOICE_PATH, uri_params, access_sign);
+
+    char id[21];
+    xcp_client_get_packet_id(get_xcp_client_ctx(), id);
+
+    int ret = XIOT_START_TRANSMISSION(buff, 1024, id, session_id, WS_VOICE_TEST3_URL, WS_VOICE_PATH, uri_params, access_sign);
     hal_log_info("Start transmission: %s", buff);
     return xcp_client_send_raw(get_xcp_client_ctx(), (const uint8_t *)buff, strlen(buff));
 }
@@ -247,7 +251,9 @@ int voice_stop_transmission(void)
 {
     int len = 200;
     char *buff = (char *)malloc(len);
-    int ret = XIOT_STOP_TRANSMISSION(buff, len, session_id);
+    char id[21];
+    xcp_client_get_packet_id(get_xcp_client_ctx(), id);
+    int ret = XIOT_STOP_TRANSMISSION(buff, len, id, session_id);
     hal_log_info("%s", buff);
     ret = xcp_client_send_raw(get_xcp_client_ctx(), (const uint8_t *)buff, strlen(buff));
     free(buff);
@@ -324,8 +330,10 @@ int voice_transmit_send(const char *data, size_t data_len)
     }
     memset(buff, 0, buff_size);
 
-    // int ret = XIOT_TRANSMIT(buff, buff_size, session_id, data);
-    int ret = XIOT_TRANSMIT_MESSAGE(buff, buff_size, global_did_get(), session_id, data);
+    char id[21];
+    xcp_client_get_packet_id(get_xcp_client_ctx(), id);
+    // int ret = XIOT_TRANSMIT(buff, buff_size, id, session_id, data);
+    int ret = XIOT_TRANSMIT_MESSAGE(buff, buff_size, id, global_did_get(), session_id, data);
     if (ret < 0) {
         hal_log_err("Failed to create audio send json string head.\n");
         return -1;

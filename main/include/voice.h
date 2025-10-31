@@ -28,22 +28,22 @@
     snprintf(buf, len, "{\"mid\": \"%s\",\"contentType\": \"AUDIO\",\"uid\": \"%s\",\"content\": {\"index\": %d,\"audioFormat\": \"%s\",\"audioBase64\":[%s]}}", mid, uid?uid:"", index, audio_format?audio_format:"", data);
 
 
-#define XIOT_START_TRANSMISSION(buf, len, sessionid, host, path, uri_params, access_sign) \
-    snprintf(buf, len, "{\"iq\": {\"id\": \"111\",\"type\": \"query\",\"method\": \"urn:xiot:start-transmission\",\"content\": {\"sessionId\": \"%s\",\"target\": {\"ws\": {\"host\": \"%s\",\"path\": \"%s\"}},\"params\": \"%s\",\"keepalive\": 5,\"headers\": {\"Authorization\": \"Bearer %s\"}}}}", sessionid, host, path, uri_params, access_sign);
+#define XIOT_START_TRANSMISSION(buf, len, id, sessionid, host, path, uri_params, access_sign) \
+    snprintf(buf, len, "{\"iq\": {\"id\": \"%s\",\"type\": \"query\",\"method\": \"urn:xiot:start-transmission\",\"content\": {\"sessionId\": \"%s\",\"target\": {\"ws\": {\"host\": \"%s\",\"path\": \"%s\"}},\"params\": \"%s\",\"keepalive\": 5,\"headers\": {\"Authorization\": \"Bearer %s\"}}}}", id, sessionid, host, path, uri_params, access_sign);
 #define XIOT_TRANSMIT_HEAD(buf, len, sessionid) \
     snprintf(buf, len, "{\"iq\": {\"id\": \"112\",\"type\": \"query\",\"method\": \"urn:xiot:transmit\",\"content\": {\"sessionId\": \"%s\",\"data\": \"", sessionid);
 
 #define XIOT_TRANSMIT_END(buf, len) \
     snprintf(buf, len, "%s", "\"}}}");
 
-#define XIOT_TRANSMIT(buf, len, sessionid, data) \
-    snprintf(buf, len, "{\"iq\": {\"id\": \"112\",\"type\": \"query\",\"method\": \"urn:xiot:transmit\",\"content\": {\"sessionId\": \"%s\",\"data\": \"%s\"}}}", sessionid, data?data:"");
+#define XIOT_TRANSMIT(buf, len, id, sessionid, data) \
+    snprintf(buf, len, "{\"iq\": {\"id\": \"%s\",\"type\": \"query\",\"method\": \"urn:xiot:transmit\",\"content\": {\"sessionId\": \"%s\",\"data\": \"%s\"}}}", id, sessionid, data?data:"");
 
-#define XIOT_TRANSMIT_MESSAGE(buf, len, did, sessionid, data) \
-    snprintf(buf, len, "{\"message\": {\"id\": \"112\",\"topic\": \"urn:xiot:transmission\",\"type\": \"transmit\",\"payload\": {\"did\": \"%s\",\"sessionId\": \"%s\",\"data\": \"%s\"}}}", did, sessionid, data?data:"");
+#define XIOT_TRANSMIT_MESSAGE(buf, len, id, did, sessionid, data) \
+    snprintf(buf, len, "{\"message\": {\"id\": \"%s\",\"topic\": \"urn:xiot:transmission\",\"type\": \"transmit\",\"payload\": {\"did\": \"%s\",\"sessionId\": \"%s\",\"data\": \"%s\"}}}", id, did, sessionid, data?data:"");
 
-#define XIOT_STOP_TRANSMISSION(buf, len, sessionid) \
-    snprintf(buf, len, "{\"iq\": {\"id\": \"113\",\"type\": \"query\",\"method\": \"urn:xiot:stop-transmission\",\"content\": {\"sessionId\": \"%s\"}}}", sessionid);
+#define XIOT_STOP_TRANSMISSION(buf, len, id, sessionid) \
+    snprintf(buf, len, "{\"iq\": {\"id\": \"%s\",\"type\": \"query\",\"method\": \"urn:xiot:stop-transmission\",\"content\": {\"sessionId\": \"%s\"}}}", id, sessionid);
 
 
 
