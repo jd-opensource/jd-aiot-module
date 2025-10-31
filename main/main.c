@@ -123,7 +123,9 @@ static void xcp_connect_cb_inloop(void *p)
             free(g_wifi_psk);
             g_wifi_psk = NULL;
         }
-        cJSON *get_access_key = xiot_get_access_key_query_iq_create(ACCESS_KEY_GET_ID);
+        char id[21];
+        xcp_client_get_packet_id(get_xcp_client_ctx(), id);
+        cJSON *get_access_key = xiot_get_access_key_query_iq_create(id);
         xcp_client_send(g_cloud, get_access_key);
         cJSON_Delete(get_access_key);
     } else {
@@ -142,6 +144,7 @@ void wifi_event_callback(wifi_mgr_event_t event, void *data)
         hal_log_info(">>> WIFI_MGR_EVENT_SCAN_DONE");
     } else if (event == WIFI_MGR_EVENT_GOT_IP) {
         hal_log_info(">>> WIFI_MGR_EVENT_GOT_IP");
+        wifi_set_connect_status(WIFI_DISCONNECT_LED_BLINK);
         if (!g_ntp_init) {
             init_ntp();
         }
