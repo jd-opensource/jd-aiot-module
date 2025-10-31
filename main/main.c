@@ -51,7 +51,7 @@ void *get_xcp_client_ctx(void)
     return g_cloud;
 }
 
-static void ble_config_cb(void *usr_data, const char *server_url, const char *cert_token, const char *ssid, const char *psk, void *raw_param);
+static void ble_config_cb(void *usr_data, const char *server_url, const char *cert_token, const char *ssid, const char *psk, const char *timestamp_str, void *raw_param);
 static void xcp_connect_cb(void *param, int is_connect);
 static int cloud_mode_start(void);
 static void config_mode_start(int timeout);
@@ -211,7 +211,7 @@ static void connect_cloud_timeout(void *p)
     config_mode_start(NET_CONFIG_TIMEOUT);
 }
 
-static void ble_config_cb(void *usr_data, const char *server_url, const char *cert_token, const char *ssid, const char *psk, void *raw_param)
+static void ble_config_cb(void *usr_data, const char *server_url, const char *cert_token, const char *ssid, const char *psk, const char *timestamp_str, void *raw_param)
 {
     if (server_url == NULL) {
         return ;
@@ -226,6 +226,11 @@ static void ble_config_cb(void *usr_data, const char *server_url, const char *ce
         if (ret != 0) {
             hal_log_warn("save deviceToken: %s failed, ret = %d", cert_token, ret);
         }
+    }
+
+    if (timestamp_str != NULL) {
+        uint64_t timestamp = strtoull(timestamp_str, NULL, 10);
+        hal_log_info("timestamp: %llu", timestamp);
     }
 
     if (g_wifi_ssid) {

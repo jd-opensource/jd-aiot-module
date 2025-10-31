@@ -185,16 +185,15 @@ static void app_data_recv(int conn_id, uint8_t *data, size_t len)
         uint8_t code = ACIGA_DEV_MODEL_CMD_WIFI_STATUS_REPORT;
     } else if (cmd == ACIGA_DEV_MODEL_CMD_WIFI_CONFIGURE) {
         uint8_t code = 0;
-        uint16_t access_token_len = 0, index = 2;
+        uint16_t index = 2;
         uint8_t ack[3];
-        char *token = NULL, *ssid = NULL, *psk = NULL, *psk64 = NULL, *timezone = "GMT-8", *region = NULL;
-        char *access_token = NULL, *domain_url = NULL, *client_id = NULL, *client_secret = NULL, *system_code = NULL;
-
-        uint8_t ssid_len = 0, psk_len = 0, psk64_len = 0, token_len = 0, timezone_len = 0, region_len = 0, server_len = 0;
-        uint8_t domain_url_len = 0, client_id_len = 0, client_secret_len = 0, system_code_len = 0;
-        uint8_t owner_id_len = 0, timestamp_len = 0, httpsurl_len = 0, httpsak_len = 0, httpssk_len = 0;
-        char *owner_id = NULL, *timestamp = NULL, *httpsurl = NULL, *httpsak = NULL, *httpssk = NULL;
+        char *token = NULL, *ssid = NULL, *psk = NULL;
+        char*timestamp = NULL;
         char *server = NULL;
+
+        uint8_t ssid_len = 0, psk_len = 0, token_len = 0, server_len = 0;
+        uint8_t timestamp_len = 0;
+
         int server_count = 0;
 
         if (len > index)
@@ -224,25 +223,6 @@ static void app_data_recv(int conn_id, uint8_t *data, size_t len)
             data[index + token_len - 1] = 0;
             index = index + token_len;
         }
-        if (len > index)
-            timezone_len = data[index++];
-        hal_log_info("timezone_len:%d,index:%d",timezone_len,index);
-        if (len >= index + timezone_len && timezone_len > 0) {
-            memmove(data + index - 1, data + index, timezone_len);
-            timezone = (char *)(data + index - 1);
-            data[index + timezone_len - 1] = 0;
-            index = index + timezone_len;
-        }
-
-        if (len > index)
-            region_len = data[index++];
-        hal_log_info("region_len:%d,index:%d",region_len,index);
-        if (len >= index + region_len && region_len > 0) {
-            memmove(data + index - 1, data + index, region_len);
-            region = (char *)(data + index - 1);
-            data[index + region_len - 1] = 0;
-            index = index + region_len;
-        }
 
         if (len > index)
             server_len = data[index++];
@@ -252,68 +232,6 @@ static void app_data_recv(int conn_id, uint8_t *data, size_t len)
             server = (char *)(data + index - 1);
             data[index + server_len - 1] = 0;
             index = index + server_len;
-        }
-
-        if (len > index + 1) {
-            access_token_len = data[index++];
-            access_token_len = data[index++] | (access_token_len << 8);
-            hal_log_info("access_token_len:0x%x,index:%d",access_token_len,index);
-            if (len >= index + access_token_len && access_token_len > 0) {
-                memmove(data + index - 1, data + index, access_token_len);
-                data[index + access_token_len - 1] = 0;
-                access_token = (char *)(data + index - 1);
-            }
-            index += access_token_len;
-        }
-
-        if (len > index)
-            domain_url_len = data[index++];
-        hal_log_info("domain_url_len:%d,index:%d",domain_url_len,index);
-        if (len >= index + domain_url_len && domain_url_len > 0) {
-            memmove(data + index - 1, data + index, domain_url_len);
-            domain_url = (char *)(data + index - 1);
-            data[index + domain_url_len - 1] = 0;
-            index = index + domain_url_len;
-        }
-
-        if (len > index)
-            client_id_len = data[index++];
-        hal_log_info("client_id_len:%d,index:%d",client_id_len,index);
-        if (len >= index + client_id_len && client_id_len > 0) {
-            memmove(data + index - 1, data + index, client_id_len);
-            client_id = (char *)(data + index - 1);
-            data[index + client_id_len - 1] = 0;
-            index = index + client_id_len;
-        }
-
-        if (len > index)
-            client_secret_len = data[index++];
-        hal_log_info("client_secret_len:%d,index:%d",client_secret_len,index);
-        if (len >= index + client_secret_len && client_secret_len > 0) {
-            memmove(data + index - 1, data + index, client_secret_len);
-            client_secret = (char *)(data + index - 1);
-            data[index + client_secret_len - 1] = 0;
-            index = index + client_secret_len;
-        }
-
-        if (len > index)
-            system_code_len = data[index++];
-        hal_log_info("system_code_len:%d,index:%d",system_code_len,index);
-        if (len >= index + system_code_len && system_code_len > 0) {
-            memmove(data + index - 1, data + index, system_code_len);
-            system_code = (char *)(data + index - 1);
-            data[index + system_code_len - 1] = 0;
-            index = index + system_code_len;
-        }
-
-        if (len > index)
-            owner_id_len = data[index++];
-        hal_log_info("owner_id_len:%d,index:%d",owner_id_len,index);
-        if (len >= index + owner_id_len && owner_id_len > 0) {
-            memmove(data + index - 1, data + index, owner_id_len);
-            owner_id = (char *)(data + index - 1);
-            data[index + owner_id_len - 1] = 0;
-            index = index + owner_id_len;
         }
 
         if (len > index)
@@ -326,62 +244,12 @@ static void app_data_recv(int conn_id, uint8_t *data, size_t len)
             index = index + timestamp_len;
         }
 
-        if (len > index)
-            httpsurl_len = data[index++];
-        hal_log_info("httpsurl_len:%d,index:%d",httpsurl_len,index);
-        if (len >= index + httpsurl_len && httpsurl_len > 0) {
-            memmove(data + index - 1, data + index, httpsurl_len);
-            httpsurl = (char *)(data + index - 1);
-            data[index + httpsurl_len - 1] = 0;
-            index = index + httpsurl_len;
-        }
-
-        if (len > index)
-            httpsak_len = data[index++];
-        hal_log_info("httpsak_len:%d,index:%d",httpsak_len,index);
-        if (len >= index + httpsak_len && httpsak_len > 0) {
-            memmove(data + index - 1, data + index, httpsak_len);
-            httpsak = (char *)(data + index - 1);
-            data[index + httpsak_len - 1] = 0;
-            index = index + httpsak_len;
-        }
-
-        if (len > index)
-            httpssk_len = data[index++];
-        hal_log_info("httpssk_len:%d,index:%d",httpssk_len,index);
-        if (len >= index + httpssk_len && httpssk_len > 0) {
-            memmove(data + index - 1, data + index, httpssk_len);
-            httpssk = (char *)(data + index - 1);
-            data[index + httpssk_len - 1] = 0;
-            index = index + httpssk_len;
-        }
-
-        if (len > index)
-            psk64_len = data[index++];
-        hal_log_info("psk64_len:%d,index:%d",psk64_len,index);
-        if (len >= index + psk64_len && psk64_len > 0) {
-            memmove(data + index - 1, data + index, psk64_len);
-            psk64 = (char *)(data + index - 1);
-            data[index + psk64_len - 1] = 0;
-            index = index + psk64_len;
-        }
-
         hal_log_info("Setup infomations:");
-        hal_log_info("\t access_token: %s\n", access_token?access_token:"NULL");
-        hal_log_info("\t domain_url: %s\n", domain_url?domain_url:"NULL");
-        hal_log_info("\t client_id: %s\n", client_id?client_id:"NULL");
-        hal_log_info("\t client_secret: %s\n", client_secret?client_secret:"NULL");
-        hal_log_info("\t system_code: %s\n", system_code?system_code:"NULL");
-        hal_log_info("\t token: %s\n", token?token:"NULL");
         hal_log_info("\t ssid: %s\n", ssid?ssid:"NULL");
         hal_log_info("\t psk: %s\n", psk?psk:"NULL");
-        hal_log_info("\t timezone: %s\n", timezone?timezone:"NULL");
-        hal_log_info("\t region: %s\n", region?region:"NULL");
-        hal_log_info("\t httpsurl: %s\n", httpsurl?httpsurl:"NULL");
-        hal_log_info("\t httpsak: %s\n", httpsak?httpsak:"NULL");
-        hal_log_info("\t httpssk: %s\n", httpssk?httpssk:"NULL");
-        hal_log_info("\t psk64: %s\n", psk64?psk64:"NULL");
+        hal_log_info("\t token: %s\n", token?token:"NULL");
         hal_log_info("\t server: %s\n", server?server:"NULL");
+        hal_log_info("\t timestamp: %s\n", timestamp?timestamp:"NULL");
 
         ack[0] = 0;         // ack_type
         ack[1] = data[1];   // msg_id
@@ -389,7 +257,7 @@ static void app_data_recv(int conn_id, uint8_t *data, size_t len)
         aciga_gatt_tls_send(conn_id, ack, 3);
 
         if (_app_cb) {
-            _app_cb(_user_data, server, token, ssid, psk, NULL);
+            _app_cb(_user_data, server, token, ssid, psk, timestamp, NULL);
         }
     }
 }
