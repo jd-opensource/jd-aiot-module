@@ -268,11 +268,6 @@ static int get_cert_recv_cb(void *param, unsigned char *buf, int len, int offset
     // 清理接收缓冲区内存
     cleanup_cert_recv_buffer();
 
-    if ((global_botid_get() == NULL) && (global_did_get() != NULL)) {
-        // evloop_run(get_global_evloop(), post_botid_inloop, NULL, NULL);
-        post_access_token();
-    }
-
     return 0;
 }
 

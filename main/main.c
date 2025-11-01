@@ -110,7 +110,11 @@ static void xcp_connect_cb_inloop(void *p)
         return;
     }
     if (is_connect) {
-        // ac_query_status();
+        if ((global_botid_get() == NULL) && (global_did_get() != NULL)) {
+            // evloop_run(get_global_evloop(), post_botid_inloop, NULL, NULL);
+            post_access_token();
+        }
+
         wifi_set_connect_status(WIFI_CONNECT_NORMAL_ALWAYS_ON);
         if (g_connect_timer) {
             evloop_timer_cancel(get_global_evloop(), g_connect_timer);
