@@ -193,7 +193,7 @@ void voice_process_handler(void)
     }
 
     // 创建环形缓冲区
-    ringbuffer = ring_buffer_init(60);
+    ringbuffer = ring_buffer_init(20);
     if (ringbuffer == NULL) {
         hal_log_err("Failed to create ring buffer");
         return;
