@@ -277,9 +277,13 @@ void ac_parse_ir_data(const uint8_t* ir_data, ac_status_t* status) {
 
     if ((status->timer_on_enabled == false) && (new_status.timer_on_enabled == true)) {
         ac_set_delay_switch_create_time(true, AC_CREATE_TIMESTAMP_ON);
+    } else if ((status->timer_on_enabled == true) && (new_status.timer_on_enabled == false)) {
+        ac_set_delay_switch_create_time(false, AC_CREATE_TIMESTAMP_ON);
     }
     if ((status->timer_off_enabled == false) && (new_status.timer_off_enabled == true)) {
         ac_set_delay_switch_create_time(true, AC_CREATE_TIMESTAMP_OFF);
+    } else if ((status->timer_off_enabled == true) && (new_status.timer_off_enabled == false)) {
+        ac_set_delay_switch_create_time(false, AC_CREATE_TIMESTAMP_OFF);
     }
 
     memcpy(status, &new_status, sizeof(ac_status_t));
@@ -920,7 +924,7 @@ static void device_prop_notify(int siid, int piid, xiot_prop_val_t *val, ac_stat
         val->type = XIOT_PROPERTY_TYPE_UINT8;
         break;
     case AC_PIID_TARGET_TEMP:
-        val->u = status->temperature + 16;
+        val->u = status->temperature;
         val->type = XIOT_PROPERTY_TYPE_UINT8;
         break;
     case AC_PIID_FAN_LEVEL:
@@ -935,6 +939,9 @@ static void device_prop_notify(int siid, int piid, xiot_prop_val_t *val, ac_stat
             val->type = XIOT_PROPERTY_TYPE_UINT8;
         } else if (status->fan_level == FAN_HIGH) {
             val->u = 3;
+            val->type = XIOT_PROPERTY_TYPE_UINT8;
+        } else {
+            val->u = 0;
             val->type = XIOT_PROPERTY_TYPE_UINT8;
         }
         break;
@@ -955,7 +962,7 @@ static void device_prop_notify(int siid, int piid, xiot_prop_val_t *val, ac_stat
             val->u = 0;
             val->type = XIOT_PROPERTY_TYPE_BOOL;
         } else {
-            val->u = 1;
+            val->u = status->fan_level;
             val->type = XIOT_PROPERTY_TYPE_BOOL;
         }
         break;
