@@ -120,13 +120,7 @@ static void xcp_connect_cb_inloop(void *p)
             evloop_timer_cancel(get_global_evloop(), g_connect_timer);
             g_connect_timer = 0;
         }
-        if ((g_wifi_ssid != NULL) && (g_wifi_psk != NULL)) {
-            wifi_manager_save_config(g_wifi_ssid, g_wifi_psk);
-            free(g_wifi_ssid);
-            g_wifi_ssid = NULL;
-            free(g_wifi_psk);
-            g_wifi_psk = NULL;
-        }
+
         char id[21];
         xcp_client_get_packet_id(get_xcp_client_ctx(), id);
         cJSON *get_access_key = xiot_get_access_key_query_iq_create(id);
@@ -245,6 +239,10 @@ static void ble_config_cb(void *usr_data, const char *server_url, const char *ce
     }
     g_wifi_ssid = strdup(ssid);
     g_wifi_psk = strdup(psk);
+
+    if ((g_wifi_ssid != NULL) && (g_wifi_psk != NULL)) {
+        wifi_manager_save_config(g_wifi_ssid, g_wifi_psk);
+    }
 
     nimble_adv_stop();
 
