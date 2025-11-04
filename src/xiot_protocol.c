@@ -551,7 +551,7 @@ static int message_parse(cJSON *message, _msg_internal_t *msg)
     CJSON_GET_FIELD_AND_CHECK_TYPE(message, type, cJSON_IsString, return -1);
     CJSON_GET_FIELD_AND_CHECK_TYPE(message, payload, cJSON_IsObject, return -1);
 
-    if (!strcmp(cJSON_GetStringValue(topic), TOPIC_OWNERSHIP)) {
+    if (strcmp(cJSON_GetStringValue(topic), TOPIC_OWNERSHIP)) {
         hal_log_err("want topic(%s), real(%s)", TOPIC_OWNERSHIP, cJSON_GetStringValue(topic));
         return -1;
     }
