@@ -181,7 +181,7 @@ error_code_t ac_process_data(uint8_t *data, uint16_t length)
         break;
     case ACTION_SET_STATUS_RESPONSE:
         hal_log_info("action id: ACTION_SET_STATUS_RESPONSE");
-        // ac_control_property_change_message(NULL);
+        ac_control_property_change_message(NULL);
         break;
     case ACTION_CONTROL_BUZZER_RESPONSE:
         hal_log_info("action id: ACTION_CONTROL_BUZZER_RESPONSE");
