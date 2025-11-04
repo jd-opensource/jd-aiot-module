@@ -322,7 +322,7 @@ int nimble_server_gap_event(struct ble_gap_event *event, void *arg)
         ble_gatt_tls_reset_connection();
         
         /* 服务器连接断开，重新开始广播 */
-        start_advertise();
+        // start_advertise();
         return 0;
 
     case BLE_GAP_EVENT_CONN_UPDATE:
