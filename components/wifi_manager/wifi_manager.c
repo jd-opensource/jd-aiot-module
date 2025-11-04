@@ -46,7 +46,7 @@ esp_err_t wifi_manager_init(void)
         return ESP_OK;
     }
 
-    hal_log_info("初始化 WiFi 管理器");
+    hal_log_info("Init WiFi Manager");
     
     // 初始化 TCP/IP 栈
     ESP_ERROR_CHECK(esp_netif_init());
@@ -75,7 +75,7 @@ esp_err_t wifi_manager_init(void)
     g_wifi_ctx.state = WIFI_MGR_IDLE;
     g_wifi_ctx.initialized = true;
     
-    hal_log_info("WiFi 管理器初始化完成");
+    hal_log_info("WiFi manager init success");
     return ESP_OK;
 }
 
@@ -85,7 +85,7 @@ void wifi_manager_deinit(void)
         return;
     }
     
-    hal_log_info("反初始化 WiFi 管理器");
+    hal_log_info("Deinit WiFi Manager");
     
     stop_reconnect_timer();
     if (g_wifi_ctx.reconnect_timer) {
@@ -110,7 +110,7 @@ esp_err_t wifi_manager_connect_with_config(const wifi_mgr_config_t *config)
         return ESP_ERR_INVALID_ARG;
     }
     
-    hal_log_info("连接 WiFi: %s", config->ssid);
+    hal_log_info("Connecting WiFi: %s", config->ssid);
     
     // 保存配置
     memcpy(&g_wifi_ctx.config, config, sizeof(wifi_mgr_config_t));
@@ -145,7 +145,7 @@ esp_err_t wifi_manager_connect(const char *ssid, const char *password)
     
     esp_err_t ret = wifi_manager_connect_with_config(&config);
     if (ret != ESP_OK) {
-        hal_log_err("连接 WiFi 失败: %s", esp_err_to_name(ret));
+        hal_log_err("Connecting WiFi Failed: %s", esp_err_to_name(ret));
     }
     
     return ret;
@@ -157,7 +157,7 @@ esp_err_t wifi_manager_disconnect(void)
         return ESP_ERR_INVALID_STATE;
     }
     
-    hal_log_info("断开 WiFi 连接");
+    hal_log_info("wifi_manager_disconnect");
     stop_reconnect_timer();
     g_wifi_ctx.config.auto_reconnect = false;
     
@@ -201,15 +201,15 @@ esp_err_t wifi_manager_get_status(wifi_mgr_status_t *status)
 esp_err_t wifi_manager_start_wifi(void)
 {
     if (!g_wifi_ctx.initialized) {
-        hal_log_err("WiFi 管理器未初始化");
+        hal_log_err("WiFi Manager is not Init");
         return ESP_ERR_INVALID_STATE;
     }
     
-    hal_log_info("启动 WiFi");
+    hal_log_info("Start WiFi");
     
     esp_err_t ret = esp_wifi_start();
     if (ret != ESP_OK) {
-        hal_log_err("启动 WiFi 失败: %s", esp_err_to_name(ret));
+        hal_log_err("esp_wifi_start Failed: %s", esp_err_to_name(ret));
         return ret;
     }
     esp_wifi_set_ps(WIFI_PS_NONE);
@@ -217,18 +217,18 @@ esp_err_t wifi_manager_start_wifi(void)
     // 更新状态为空闲状态
     set_state_and_notify(WIFI_MGR_IDLE);
     
-    hal_log_info("WiFi 启动成功");
+    hal_log_info("WiFi Start success");
     return ESP_OK;
 }
 
 esp_err_t wifi_manager_stop_wifi(void)
 {
     if (!g_wifi_ctx.initialized) {
-        hal_log_err("WiFi 管理器未初始化");
+        hal_log_err("WiFi Manager is not Init");
         return ESP_ERR_INVALID_STATE;
     }
     
-    hal_log_info("停止 WiFi");
+    hal_log_info("Stop WiFi");
     
     // 停止重连定时器
     stop_reconnect_timer();
@@ -236,14 +236,14 @@ esp_err_t wifi_manager_stop_wifi(void)
     // 停止 WiFi
     esp_err_t ret = esp_wifi_stop();
     if (ret != ESP_OK) {
-        hal_log_err("停止 WiFi 失败: %s", esp_err_to_name(ret));
+        hal_log_err("esp_wifi_stop Failed: %s", esp_err_to_name(ret));
         return ret;
     }
     
     // 更新状态为空闲状态
     set_state_and_notify(WIFI_MGR_IDLE);
     
-    hal_log_info("WiFi 停止成功");
+    hal_log_info("WiFi Stop Success");
     return ESP_OK;
 }
 
@@ -269,7 +269,7 @@ esp_err_t wifi_manager_start_scan(void)
         return ESP_ERR_INVALID_STATE;
     }
     
-    hal_log_info("开始 WiFi 扫描");
+    hal_log_info("Start WiFi scan");
     
     wifi_scan_config_t scan_config = {
         .ssid = NULL,
@@ -397,7 +397,7 @@ esp_err_t wifi_manager_reconnect(void)
         return ESP_ERR_INVALID_STATE;
     }
     
-    hal_log_info("手动重连 WiFi");
+    hal_log_info("wifi_manager_reconnect");
     return esp_wifi_connect();
 }
 
@@ -407,17 +407,17 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base, int32_t e
 {
     switch (event_id) {
         case WIFI_EVENT_STA_START:
-            hal_log_info("WiFi STA 启动");
+            hal_log_info("WIFI_EVENT_STA_START");
             break;
             
         case WIFI_EVENT_STA_CONNECTED:
-            hal_log_info("WiFi 连接成功");
+            hal_log_info("WIFI_EVENT_STA_CONNECTED");
             set_state_and_notify(WIFI_MGR_CONNECTED);
             stop_reconnect_timer();
             break;
             
         case WIFI_EVENT_STA_DISCONNECTED:
-            hal_log_info("WiFi 连接断开");
+            hal_log_info("WIFI_EVENT_STA_DISCONNECTED");
             set_state_and_notify(WIFI_MGR_DISCONNECTED);
             
             if (g_wifi_ctx.config.auto_reconnect) {
@@ -428,7 +428,7 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base, int32_t e
             break;
             
         case WIFI_EVENT_SCAN_DONE:
-            hal_log_info("WiFi 扫描完成");
+            hal_log_info("WIFI_EVENT_SCAN_DONE");
             
             uint16_t number = 0;
             esp_wifi_scan_get_ap_num(&number);
@@ -472,7 +472,7 @@ static void ip_event_handler(void *arg, esp_event_base_t event_base, int32_t eve
 {
     if (event_id == IP_EVENT_STA_GOT_IP) {
         ip_event_got_ip_t *event = (ip_event_got_ip_t *)event_data;
-        hal_log_info("获得 IP 地址: " IPSTR, IP2STR(&event->ip_info.ip));
+        hal_log_info("IP_EVENT_STA_GOT_IP: " IPSTR, IP2STR(&event->ip_info.ip));
         
         if (g_wifi_ctx.event_callback) {
             g_wifi_ctx.event_callback(WIFI_MGR_EVENT_GOT_IP, &event->ip_info.ip);
@@ -482,7 +482,7 @@ static void ip_event_handler(void *arg, esp_event_base_t event_base, int32_t eve
 
 static void reconnect_timer_callback(TimerHandle_t timer)
 {
-    hal_log_info("尝试重连 WiFi; SSID:%s", g_wifi_ctx.config.ssid);
+    hal_log_info("Reconnect WiFi; SSID:%s", g_wifi_ctx.config.ssid);
     
     set_state_and_notify(WIFI_MGR_CONNECTING);
     esp_wifi_connect();
