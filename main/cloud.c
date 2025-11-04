@@ -14,6 +14,7 @@
 #include "ota.h"
 #include "mbedtls/md5.h"
 #include "iot_auth.h"
+#include "wifi_manager.h"
 
 static void *cloud_evloop = NULL;
 static void *g_client_ctx = NULL;
@@ -500,6 +501,8 @@ static void xcp_msg(void *param, xiot_cloud_msg_t *msg)
                 hal_log_warn("unbind user_id not match, ingnore");
             } else {
                 // system_factory();
+                ac_control_buzzer(BUZZER_SOUND_TWICE);
+                wifi_manager_clear_config();
             }
         }
         break;
