@@ -19,8 +19,8 @@
  * 
  */
 
-#define GET_CERT_TOKEN_TEST_URL "http://beta-api.m.jd.com/api?functionId=V1_xiot_getCert&appid=jdsmart-device-iot&t=%s&sign=%s"
-// #define GET_CERT_TOKEN_URL "http://beta-api.m.jd.com/api?functionId=V1_xiot_getCert&appid=jdsmart-device-iot&t=%s&sign=%s"
+#define POST_CERT_TOKEN_TEST_URL "http://beta-api.m.jd.com/api?functionId=V1_xiot_getCert&appid=jdsmart-device-iot&t=%s&sign=%s"
+#define POST_CERT_TOKEN_URL "https://api.m.jd.com/api?functionId=V1_xiot_getCert&appid=jdsmart-device-iot&t=%s&sign=%s"
 
 #define SECRET_KEY "400bd242e7c543b2a99ef4619fa3e3c5"
 #define SECRET_KEY_LEN 32
@@ -370,7 +370,7 @@ int post_cert(const char *cert_token)
     hal_log_info("sign success: %s", sign);
 
     char *url = calloc(1, 1024);
-    snprintf(url, 1024, GET_CERT_TOKEN_TEST_URL, timestamp_str, sign);
+    snprintf(url, 1024, POST_CERT_TOKEN_URL, timestamp_str, sign);
     const char *headers = "Content-Type: application/json;charset=UTF-8\r\n";
     hal_http_post(url, 0, headers, post_body, strlen(post_body), get_cert_recv_cb, NULL);
 
