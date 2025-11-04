@@ -920,7 +920,7 @@ static void device_prop_notify(int siid, int piid, xiot_prop_val_t *val, ac_stat
         val->type = XIOT_PROPERTY_TYPE_UINT8;
         break;
     case AC_PIID_TARGET_TEMP:
-        val->u = status->temp_compensation + 16;
+        val->u = status->temperature + 16;
         val->type = XIOT_PROPERTY_TYPE_UINT8;
         break;
     case AC_PIID_FAN_LEVEL:
@@ -955,7 +955,7 @@ static void device_prop_notify(int siid, int piid, xiot_prop_val_t *val, ac_stat
             val->u = 0;
             val->type = XIOT_PROPERTY_TYPE_BOOL;
         } else {
-            val->u = status->fan_level;
+            val->u = 1;
             val->type = XIOT_PROPERTY_TYPE_BOOL;
         }
         break;
