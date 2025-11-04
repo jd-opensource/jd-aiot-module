@@ -13,6 +13,7 @@
 #include "air_controller.h"
 #include "ota.h"
 #include "mbedtls/md5.h"
+#include "iot_auth.h"
 
 static void *cloud_evloop = NULL;
 static void *g_client_ctx = NULL;
@@ -517,6 +518,11 @@ static void xcp_msg(void *param, xiot_cloud_msg_t *msg)
 #define CLOUD_TEST_SERVER_URL   "test-cert-xiot-device-accesspoint.jd.com:2000/%s/%s" 
 void *cloud_start(xcp_connect_evt_cb_t connect_cb, const char *url, const char *did, const char *dev_crt, const char *dev_key)
 {
+    if ((global_botid_get() == NULL) && (global_did_get() != NULL)) {
+        // evloop_run(get_global_evloop(), post_botid_inloop, NULL, NULL);
+        post_access_token();
+    }
+
     if (dev_crt == NULL || dev_key == NULL) {
         return NULL;
     }

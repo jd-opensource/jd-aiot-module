@@ -110,11 +110,6 @@ static void xcp_connect_cb_inloop(void *p)
         return;
     }
     if (is_connect) {
-        if ((global_botid_get() == NULL) && (global_did_get() != NULL)) {
-            // evloop_run(get_global_evloop(), post_botid_inloop, NULL, NULL);
-            post_access_token();
-        }
-
         wifi_set_connect_status(WIFI_CONNECT_NORMAL_ALWAYS_ON);
         if (g_connect_timer) {
             evloop_timer_cancel(get_global_evloop(), g_connect_timer);
@@ -244,6 +239,10 @@ static void ble_config_cb(void *usr_data, const char *server_url, const char *ce
         wifi_manager_save_config(g_wifi_ssid, g_wifi_psk);
     }
 
+    if (g_netconfig_timer) {
+        evloop_timer_cancel(get_global_evloop(), g_netconfig_timer);
+        g_netconfig_timer = 0;
+    }
     nimble_adv_stop();
 
     wifi_manager_connect(ssid, psk);

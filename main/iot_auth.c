@@ -268,6 +268,8 @@ static int get_cert_recv_cb(void *param, unsigned char *buf, int len, int offset
     // 清理接收缓冲区内存
     cleanup_cert_recv_buffer();
 
+    connect_cloud();
+
     return 0;
 }
 
@@ -453,8 +455,6 @@ static int post_device_register_recv_cb(void *param, unsigned char *buf, int len
     
     hal_log_info("botid retrieval completed successfully");
     cJSON_Delete(root);
-
-    connect_cloud();
 
     return 0;
 }
