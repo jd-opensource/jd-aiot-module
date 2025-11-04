@@ -279,6 +279,7 @@ void app_main(void)
 
     hal_log_set_level(HAL_LOG_LEVEL_INFO);
     hal_log_info("aircondition app version: %s", FIRM_VERSION);
+    hal_log_info("firmware build time: %s %s", __DATE__, __TIME__);
 
     // 初始化全局配置
     global_config_init();
