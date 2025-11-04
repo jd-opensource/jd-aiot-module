@@ -135,7 +135,7 @@ esp_err_t wifi_manager_connect(const char *ssid, const char *password)
     
     wifi_mgr_config_t config = {
         .auto_reconnect = true,
-        .reconnect_interval_ms = 30000,
+        .reconnect_interval_ms = 3000,
     };
     
     strncpy(config.ssid, ssid, sizeof(config.ssid) - 1);
