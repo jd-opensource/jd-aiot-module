@@ -150,7 +150,7 @@ static int safe_string_copy(char *dest, const char *src, size_t dest_size)
  */
 int global_config_init(void)
 {
-#if 1
+#if 0
     g_config.initialized = true;
     memcpy(g_config.cert_token, TEST_DEVICE_TOKEN, strlen(TEST_DEVICE_TOKEN));
     memcpy(g_config.botid, TEST_BOTID, strlen(TEST_BOTID));
