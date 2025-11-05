@@ -7,9 +7,9 @@ import re
 if __name__ == '__main__':
     if len(sys.argv) > 1:
         version = str(sys.argv[len(sys.argv)-1])
-        des_file_name = "air_conditioner" + version + "_esp32c3" + ".bin"
-        des_ota_file_name = "air_conditioner" + version + "_esp32c3" + "_ota.bin"
-        des_elf_file_name = "air_conditioner" + version + "_esp32c3" + ".elf"
+        des_file_name = "air_conditioner_" + version + "_esp32c3" + ".bin"
+        des_ota_file_name = "air_conditioner_" + version + "_esp32c3" + "_ota.bin"
+        des_elf_file_name = "air_conditioner_" + version + "_esp32c3" + ".elf"
 
     else:
         with open("./components/dev_info/dev_info.h", "r", encoding="utf-8") as f:
@@ -19,9 +19,9 @@ if __name__ == '__main__':
                     if s is not None:
                         version = s.group()
                         version = version.replace('\"', '')
-                        des_file_name = "air_conditioner" + version + "_esp32c3" + ".bin"
-                        des_ota_file_name = "air_conditioner" + version + "_esp32c3" + "_ota.bin"
-                        des_elf_file_name = "air_conditioner" + version + "_esp32c3" + ".elf"
+                        des_file_name = "air_conditioner_" + version + "_esp32c3" + ".bin"
+                        des_ota_file_name = "air_conditioner_" + version + "_esp32c3" + "_ota.bin"
+                        des_elf_file_name = "air_conditioner_" + version + "_esp32c3" + ".elf"
                     else:
                         f.close()
                         exit()
