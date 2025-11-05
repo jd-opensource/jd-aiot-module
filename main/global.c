@@ -26,28 +26,48 @@
 #define MAX_SERVER_LEN         256
 #define MAX_DEVICE_TOKEN_LEN   256
 
-#define TEST_DEVICE_TOKEN       "53afd59452845ac8c768035e0dfc625"
-#define TEST_BOTID              "e5f16ff7259b459a98635809721868f8\0"
-#define TEST_DEV_DID		    "00@10wC3"
+// #define TEST_DEVICE_TOKEN       "53afd59452845ac8c768035e0dfc625"
+// #define TEST_BOTID              "e5f16ff7259b459a98635809721868f8\0"
+// #define TEST_DEV_DID		    "00@10wC3"
+#define TEST_DEVICE_TOKEN       "a99f55c00d28xa8f81Va16e34l9fed76"
+#define TEST_BOTID              "0f37e151f3a64452863803195da98dfd\0"
+#define TEST_DEV_DID            "00@0fxVl"
 
+// #define TEST_XCP_DEV_CRT_PEM                                                  \
+//     "-----BEGIN CERTIFICATE-----\n"                                      \
+//     "MIIBXDCCAQECBADk4eMwCgYIKoZIzj0EAwIwODELMAkGA1UEBhMCQ04xFjAUBgNV\n" \
+//     "BAoMDUpEIFhJT1QgQ2xvdWQxETAPBgNVBAMMCCouamQuY29tMCAXDTI1MTAyNzA4\n" \
+//     "MTYyMVoYDzIwNzUxMDE1MDgxNjIxWjA2MQswCQYDVQQGEwJDTjEUMBIGA1UECgwL\n" \
+//     "SkQgREVWSUNFXzExETAPBgNVBAMMCDAwQDEwd0MzMFkwEwYHKoZIzj0CAQYIKoZI\n" \
+//     "zj0DAQcDQgAEPraXn6mSwO8i1imssk3+MI10KdMqivzUUj00J+OqBuHniMYXxIwN\n" \
+//     "Wxc9lnO1p8g50+8Wjr5jPX4FZea5BPsfmDAKBggqhkjOPQQDAgNJADBGAiEAshh8\n" \
+//     "s3PzDM93H3AcHaJAGMnCYap0IX8GOU4QazjOoegCIQDTMK8LKeGmpRzlFAMtfshH\n" \
+//     "12tmti6pddKvpHg90OFINg==\n" \
+//     "-----END CERTIFICATE-----\n"
 #define TEST_XCP_DEV_CRT_PEM                                                  \
     "-----BEGIN CERTIFICATE-----\n"                                      \
-    "MIIBXDCCAQECBADk4eMwCgYIKoZIzj0EAwIwODELMAkGA1UEBhMCQ04xFjAUBgNV\n" \
-    "BAoMDUpEIFhJT1QgQ2xvdWQxETAPBgNVBAMMCCouamQuY29tMCAXDTI1MTAyNzA4\n" \
-    "MTYyMVoYDzIwNzUxMDE1MDgxNjIxWjA2MQswCQYDVQQGEwJDTjEUMBIGA1UECgwL\n" \
-    "SkQgREVWSUNFXzExETAPBgNVBAMMCDAwQDEwd0MzMFkwEwYHKoZIzj0CAQYIKoZI\n" \
-    "zj0DAQcDQgAEPraXn6mSwO8i1imssk3+MI10KdMqivzUUj00J+OqBuHniMYXxIwN\n" \
-    "Wxc9lnO1p8g50+8Wjr5jPX4FZea5BPsfmDAKBggqhkjOPQQDAgNJADBGAiEAshh8\n" \
-    "s3PzDM93H3AcHaJAGMnCYap0IX8GOU4QazjOoegCIQDTMK8LKeGmpRzlFAMtfshH\n" \
-    "12tmti6pddKvpHg90OFINg==\n" \
-    "-----END CERTIFICATE-----\n"
+    "MIIBWjCCAQECBACYl1UwCgYIKoZIzj0EAwIwODELMAkGA1UEBhMCQ04xFjAUBgNV\n" \
+    "BAoMDUpEIFhJT1QgQ2xvdWQxETAPBgNVBAMMCCouamQuY29tMCAXDTI1MTEwNTA0\n" \
+    "MzYxOVoYDzIwNzUxMDI0MDQzNjE5WjA2MQswCQYDVQQGEwJDTjEUMBIGA1UECgwL\n" \
+    "SkQgREVWSUNFXzExETAPBgNVBAMMCDAwQDBmeFZsMFkwEwYHKoZIzj0CAQYIKoZI\n" \
+    "zj0DAQcDQgAED/cbKFN9YKFrnWmmwnpU1MP40uGxe0OvsZxHBPL+eFhJa4oljXVR\n" \
+    "7TPbXCCqSuMNiqp52ZkY8Nubqg1NUt20LDAKBggqhkjOPQQDAgNHADBEAiA0QgzP\n" \
+    "vcquVp1Y73rjCyae8eyQsS8aa0kvc5hey+coBwIgZwkz2LaNnBuAe1SUKQdrawkm\n" \
+    "Ch+J9pRkPAiBu+LYN8k=\n" \
+    "-----END CERTIFICATE-----"
 
+// #define TEST_XCP_PRIV_KEY_PEM                                                 \
+//     "-----BEGIN EC PRIVATE KEY-----\n"                                   \
+//     "MHcCAQEEIDA+2gydUay9fBkn85bNIUzV1/XH8BiD56HZ4jSI5RpRoAoGCCqGSM49\n" \
+//     "AwEHoUQDQgAEPraXn6mSwO8i1imssk3+MI10KdMqivzUUj00J+OqBuHniMYXxIwN\n" \
+//     "Wxc9lnO1p8g50+8Wjr5jPX4FZea5BPsfmA==\n" \
+//     "-----END EC PRIVATE KEY-----\n"
 #define TEST_XCP_PRIV_KEY_PEM                                                 \
     "-----BEGIN EC PRIVATE KEY-----\n"                                   \
-    "MHcCAQEEIDA+2gydUay9fBkn85bNIUzV1/XH8BiD56HZ4jSI5RpRoAoGCCqGSM49\n" \
-    "AwEHoUQDQgAEPraXn6mSwO8i1imssk3+MI10KdMqivzUUj00J+OqBuHniMYXxIwN\n" \
-    "Wxc9lnO1p8g50+8Wjr5jPX4FZea5BPsfmA==\n" \
-    "-----END EC PRIVATE KEY-----\n"
+    "MHcCAQEEIJ83CtOYg7NTxgT1RWHbT0XuoHDfqB46wzrmjMeVkXZOoAoGCCqGSM49\n" \
+    "AwEHoUQDQgAED/cbKFN9YKFrnWmmwnpU1MP40uGxe0OvsZxHBPL+eFhJa4oljXVR\n" \
+    "7TPbXCCqSuMNiqp52ZkY8Nubqg1NUt20LA==\n" \
+    "-----END EC PRIVATE KEY-----"
 
 #define TEST_SERVER_URL     "test-cert-xiot-device-accesspoint.jd.com:2000"
 #define DEVICE_TYPE         "urn:jd-spec:device:air-conditioner:00000005:jd:mhbkwy0521013515cw:1"
@@ -128,7 +148,7 @@ static int safe_string_copy(char *dest, const char *src, size_t dest_size)
  */
 int global_config_init(void)
 {
-#if 0
+#if 1
     g_config.initialized = true;
     memcpy(g_config.cert_token, TEST_DEVICE_TOKEN, strlen(TEST_DEVICE_TOKEN));
     memcpy(g_config.botid, TEST_BOTID, strlen(TEST_BOTID));
@@ -136,6 +156,14 @@ int global_config_init(void)
     memcpy(g_config.dev_cert, TEST_XCP_DEV_CRT_PEM, strlen(TEST_XCP_DEV_CRT_PEM));
     memcpy(g_config.priv_key, TEST_XCP_PRIV_KEY_PEM, strlen(TEST_XCP_PRIV_KEY_PEM));
     snprintf(g_config.server_url, sizeof(g_config.server_url), "%s/%s/%s", TEST_SERVER_URL, TEST_DEV_DID, DEVICE_TYPE);
+
+    global_botid_set(g_config.botid);
+    global_cert_token_set(g_config.cert_token);
+    global_did_set(g_config.did);
+    global_dev_cert_set(g_config.dev_cert);
+    global_private_key_set(g_config.priv_key);
+    global_server_url_set(g_config.server_url)
+    hal_log_warn("The fixed parameters have been set to NVS");
 
     return GLOBAL_CONFIG_OK;
 #else
