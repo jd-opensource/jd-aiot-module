@@ -15,7 +15,7 @@ void cloud_info_delete(void);
 void cloud_set_url(const char *url);
 
 
-
+void system_factory(void);
 
 #ifdef __cplusplus
 }

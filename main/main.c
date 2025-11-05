@@ -58,6 +58,26 @@ static void config_mode_start(int timeout);
 
 #include "iot_auth.h"
 
+static void system_factory_inloop(void *p)
+{
+
+    if (g_cloud) {
+        cloud_stop(g_cloud);
+        g_cloud = NULL;
+    }
+    cloud_info_delete();
+
+    wifi_manager_clear_config();
+    hal_kv_del(KV_SERVER_URL);
+    esp_restart();
+    config_mode_start(NET_CONFIG_TIMEOUT);
+}
+
+void system_factory(void)
+{
+    evloop_run(get_global_evloop(), system_factory_inloop, NULL, NULL);
+}
+
 void connect_cloud(void)
 {
     if (!g_cloud && (global_did_get() != NULL)) {

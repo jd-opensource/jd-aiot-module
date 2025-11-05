@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "cloud.h"
 #include "dev_info.h"
 #include "hal_log.h"
 #include "hal_kv_db.h"
@@ -500,9 +501,8 @@ static void xcp_msg(void *param, xiot_cloud_msg_t *msg)
             } else if (strcmp(msg->dev_bind_unbind.ownerId, user_id)) {
                 hal_log_warn("unbind user_id not match, ingnore");
             } else {
-                // system_factory();
                 ac_control_buzzer(BUZZER_SOUND_TWICE);
-                wifi_manager_clear_config();
+                system_factory();
             }
         }
         break;
