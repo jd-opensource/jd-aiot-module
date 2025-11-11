@@ -32,7 +32,7 @@ void cloud_info_delete(void)
     set_bind_user(NULL);
 }
 
-static void device_prop_write(int id, int siid, int piid, xiot_prop_val_t *val, xiot_prop_result_t *result)
+static void device_prop_write(const char *id, int siid, int piid, xiot_prop_val_t *val, xiot_prop_result_t *result)
 {
     if (siid != AC_SRV_CONTROL) {
         result->status = -1;
@@ -173,7 +173,7 @@ static void _write_prop(void *client, const char *id, xiot_query_write_prop_para
     ac_control_send();
 }
 
-static void device_prop_read(int id, int siid, int piid, xiot_prop_result_t *result, ac_status_t *current_status)
+static void device_prop_read(const char *id, int siid, int piid, xiot_prop_result_t *result, ac_status_t *current_status)
 {
     if (siid != AC_SRV_CONTROL) {
         result->status = -1;
@@ -243,6 +243,7 @@ static void device_prop_read(int id, int siid, int piid, xiot_prop_result_t *res
     case AC_PIID_DELAY_ON_CREATE_TIME:
         result->val.u = ac_get_delay_switch_create_time(AC_CREATE_TIMESTAMP_ON);
         result->val.type = XIOT_PROPERTY_TYPE_UINT32;
+        break;
     case AC_PIID_DELAY_OFF:
         result->val.u = current_status->timer_off_enabled;
         result->val.type = XIOT_PROPERTY_TYPE_UINT16;
@@ -250,9 +251,11 @@ static void device_prop_read(int id, int siid, int piid, xiot_prop_result_t *res
     case AC_PIID_DELAY_OFF_CREATE_TIME:
         result->val.u = ac_get_delay_switch_create_time(AC_CREATE_TIMESTAMP_OFF);
         result->val.type = XIOT_PROPERTY_TYPE_UINT32;
+        break;
     case AC_PIID_EXCEPTION:
         result->val.u = 0;
         result->val.type = XIOT_PROPERTY_TYPE_UINT16;
+        break;
     default:
         break;    
     }
@@ -522,7 +525,6 @@ static void xcp_msg(void *param, xiot_cloud_msg_t *msg)
 void *cloud_start(xcp_connect_evt_cb_t connect_cb, const char *url, const char *did, const char *dev_crt, const char *dev_key)
 {
     if ((global_botid_get() == NULL) && (global_did_get() != NULL)) {
-        // evloop_run(get_global_evloop(), post_botid_inloop, NULL, NULL);
         post_access_token();
     }
 

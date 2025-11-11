@@ -230,7 +230,7 @@ int voice_start_transmission(void)
         .botid = global_botid_get()
     };
     char access_sign[33] = {0};
-    char *uri_params = ws_generate_auth_params(&ws_auth_conf, &access_sign);
+    char *uri_params = ws_generate_auth_params(&ws_auth_conf, access_sign);
     if (!uri_params) {
         hal_log_err("Generate WebSocket params error");
         return -1;

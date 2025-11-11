@@ -120,10 +120,7 @@ error_code_t ac_process_data(uint8_t *data, uint16_t length)
         hal_log_err("Frame length mismatch: expected %d bytes, got %d bytes", expected_frame_len, length);
         return ERROR_INVALID_FRAME;
     }
-    if (frame.length < 0) {
-        frame.payload = NULL;
-        return ERROR_INVALID_FRAME;
-    }
+
     if (frame.length == 0) {
         frame.payload = NULL;
     }
@@ -853,7 +850,7 @@ static void ac_control_send_internal(void)
     uint8_t ir_data[18] = {0};
     memcpy(ir_data, XFID, sizeof(XFID));
     ac_generate_ir_data(&current_status, &ir_data[4]);
-    ac_send_protocol_data(ACTION_SET_STATUS, &ir_data, sizeof(ir_data));
+    ac_send_protocol_data(ACTION_SET_STATUS, ir_data, sizeof(ir_data));
     // hal_log_info("Delayed send executed");
 }
 

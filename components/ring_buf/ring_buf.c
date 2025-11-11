@@ -120,7 +120,7 @@ int ring_buffer_read(ring_buffer_t *rb, uint8_t *data)
     if (xSemaphoreTake(rb->mutex, pdMS_TO_TICKS(100)) == pdTRUE) {
 
         if (rb->data[rb->head].buf_size == 0) {
-            hal_log_debug("Ring buffer is empty, cannot read");
+            // hal_log_debug("Ring buffer is empty, cannot read");
             xSemaphoreGive(rb->mutex);
             return 0;
         }

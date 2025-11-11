@@ -326,7 +326,7 @@ char *global_server_url_get(void)
  * @return GLOBAL_CONFIG_ERR_NOT_INIT 未初始化
  * @return GLOBAL_CONFIG_ERR_STORAGE 存储失败
  */
-int global_cert_token_set(char *token)
+int global_cert_token_set(const char *token)
 {
     if (!g_config.initialized) {
         hal_log_err("Global config not initialized");
@@ -365,7 +365,7 @@ int global_cert_token_set(char *token)
  * @return GLOBAL_CONFIG_ERR_NOT_INIT 未初始化
  * @return GLOBAL_CONFIG_ERR_STORAGE 存储失败
  */
-int global_botid_set(char *botid)
+int global_botid_set(const char *botid)
 {
     if (!g_config.initialized) {
         hal_log_err("Global config not initialized");
@@ -403,7 +403,7 @@ int global_botid_set(char *botid)
  * @return GLOBAL_CONFIG_ERR_NOT_INIT 未初始化
  * @return GLOBAL_CONFIG_ERR_STORAGE 存储失败
  */
-int global_did_set(char *did)
+int global_did_set(const char *did)
 {
     if (!g_config.initialized) {
         hal_log_err("Global config not initialized");
@@ -441,7 +441,7 @@ int global_did_set(char *did)
  * @return GLOBAL_CONFIG_ERR_NOT_INIT 未初始化
  * @return GLOBAL_CONFIG_ERR_STORAGE 存储失败
  */
-int global_dev_cert_set(char *dev_cert)
+int global_dev_cert_set(const char *dev_cert)
 {
     if (!g_config.initialized) {
         hal_log_err("Global config not initialized");
@@ -479,7 +479,7 @@ int global_dev_cert_set(char *dev_cert)
  * @return GLOBAL_CONFIG_ERR_NOT_INIT 未初始化
  * @return GLOBAL_CONFIG_ERR_STORAGE 存储失败
  */
-int global_private_key_set(char *priv_key)
+int global_private_key_set(const char *priv_key)
 {
     if (!g_config.initialized) {
         hal_log_err("Global config not initialized");
@@ -508,7 +508,7 @@ int global_private_key_set(char *priv_key)
     return GLOBAL_CONFIG_OK;
 }
 
-int global_server_url_set(char *server_url)
+int global_server_url_set(const char *server_url)
 {
     if (!g_config.initialized) {
         hal_log_err("Global config not initialized");
@@ -541,7 +541,7 @@ char *global_device_token_get(void)
 {
     return g_device_token[0]?g_device_token:NULL;
 }
-int global_device_token_set(char *token)
+int global_device_token_set(const char *token)
 {
     if (token) {
         memcpy(g_device_token, token, strlen(token) + 1);
