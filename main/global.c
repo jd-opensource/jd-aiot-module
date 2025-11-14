@@ -150,25 +150,6 @@ static int safe_string_copy(char *dest, const char *src, size_t dest_size)
  */
 int global_config_init(void)
 {
-#if 0
-    g_config.initialized = true;
-    memcpy(g_config.cert_token, TEST_DEVICE_TOKEN, strlen(TEST_DEVICE_TOKEN));
-    memcpy(g_config.botid, TEST_BOTID, strlen(TEST_BOTID));
-    memcpy(g_config.did, TEST_DEV_DID, strlen(TEST_DEV_DID));
-    memcpy(g_config.dev_cert, TEST_XCP_DEV_CRT_PEM, strlen(TEST_XCP_DEV_CRT_PEM));
-    memcpy(g_config.priv_key, TEST_XCP_PRIV_KEY_PEM, strlen(TEST_XCP_PRIV_KEY_PEM));
-    snprintf(g_config.server_url, sizeof(g_config.server_url), "%s/%s/%s", TEST_SERVER_URL, TEST_DEV_DID, DEVICE_TYPE);
-
-    global_botid_set(g_config.botid);
-    global_cert_token_set(g_config.cert_token);
-    global_did_set(g_config.did);
-    global_dev_cert_set(g_config.dev_cert);
-    global_private_key_set(g_config.priv_key);
-    global_server_url_set(g_config.server_url);
-    hal_log_warn("The fixed parameters have been set to NVS");
-
-    return GLOBAL_CONFIG_OK;
-#else
     int ret = 0;
     int error_count = 0;
     memset(&g_config, 0, sizeof(g_config));
@@ -233,7 +214,6 @@ int global_config_init(void)
     
     hal_log_info("Global configuration initialized successfully");
     return GLOBAL_CONFIG_OK;
-#endif
 }
 
 
