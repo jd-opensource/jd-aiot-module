@@ -101,6 +101,8 @@ cJSON *xiot_get_children_result_iq_create(const char *id, xiot_dev_summary_t dev
 cJSON *xiot_get_access_key_query_iq_create(const char *id);
 cJSON *xiot_set_access_key_query_iq_create(const char *id, const char *key);
 
+cJSON *xiot_get_timestamp_query_iq_create(const char *id, const char *timestamp);
+
 cJSON *xiot_ping_iq_create(const char *id, int query);
 cJSON *xiot_byebye_iq_create(const char *id, int query);
 
@@ -132,6 +134,8 @@ enum {
     XIOT_MSG_TYPE_IQ_RESULT_START_TRANSMISSION,
     XIOT_MSG_TYPE_IQ_RESULT_TRANSMIT,
     XIOT_MSG_TYPE_IQ_RESULT_STOP_TRANSMISSION,
+    XIOT_MSG_TYPE_IQ_QUERT_GET_TIMESTAMP,
+    XIOT_MSG_TYPE_IQ_RESULT_GET_TIMESTAMP,
     XIOT_MSG_TYPE_IQ_ERROR,
 };
 
@@ -165,6 +169,11 @@ typedef struct {
 } xiot_result_get_access_key_t;
 
 typedef struct {
+    char *receive;
+    char *transmit;
+} xiot_result_get_timestamp_t;
+
+typedef struct {
     char *appId;
     char *ownerId;
     char *did;
@@ -181,6 +190,7 @@ typedef struct {
         xiot_result_get_access_key_t get_key;
         xiot_message_bind_info_t dev_bind_unbind;
         xiot_query_rpc_params_t rpc;
+        xiot_result_get_timestamp_t get_timestamp;
     };
 } xiot_cloud_msg_t;
 

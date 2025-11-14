@@ -32,6 +32,8 @@ typedef struct {
 #define XIOT_METHOD_TRANSMIT                "urn:xiot:transmit"
 #define XIOT_METHOD_STOP_TRANSMISSION       "urn:xiot:stop-transmission"
 
+#define XIOT_METHOD_GET_TIMESTAMP           "urn:xiot:get-timestamp"
+
 #define TOPIC_DEVICE                        "urn:xiot:device"
 #define TOPIC_OWNERSHIP                     "urn:xiot:ownership"
 #define TOPIC_TRANSMISSION                  "urn:xiot:transmission"
@@ -409,6 +411,15 @@ static int result_get_access_key_parse(cJSON *content, xiot_result_get_access_ke
     return 0;
 }
 
+static int result_get_timestamp_parse(cJSON *content, xiot_result_get_timestamp_t *get_timestamp)
+{
+    CJSON_GET_FIELD_AND_CHECK_TYPE(content, receive, cJSON_IsString, return -1);
+    CJSON_GET_FIELD_AND_CHECK_TYPE(content, transmit, cJSON_IsString, return -1);
+    get_timestamp->receive = strdup(cJSON_GetStringValue(receive));
+    get_timestamp->transmit = strdup(cJSON_GetStringValue(transmit));
+    return 0;
+}
+
 static int rpc_parse(cJSON *content, xiot_query_rpc_params_t *rpc)
 {
     CJSON_GET_FIELD_AND_CHECK_TYPE(content, did, cJSON_IsString, return -1);
@@ -447,6 +458,8 @@ static int iq_parse_content(cJSON *content, xiot_cloud_msg_t *msg, did_vector_t 
         return read_child_parse(content, &msg->query_child);
     case XIOT_MSG_TYPE_IQ_RESULT_GET_ACCESS_KEY:
         return result_get_access_key_parse(content, &msg->get_key);
+    case XIOT_MSG_TYPE_IQ_RESULT_GET_TIMESTAMP:
+        return result_get_timestamp_parse(content, &msg->get_timestamp);
     case XIOT_MSG_TYPE_IO_QUERY_RPC:
         return rpc_parse(content, &msg->rpc);
     }
@@ -492,6 +505,8 @@ static int iq_get_result_type(cJSON *method)
         return XIOT_MSG_TYPE_IQ_RESULT_TRANSMIT;
     if (!strcmp(str, XIOT_METHOD_STOP_TRANSMISSION))
         return XIOT_MSG_TYPE_IQ_RESULT_STOP_TRANSMISSION;
+    if (!strcmp(str, XIOT_METHOD_GET_TIMESTAMP))
+        return XIOT_MSG_TYPE_IQ_RESULT_GET_TIMESTAMP;
 
     return XIOT_MSG_TYPE_ERROR;
 }
@@ -668,6 +683,10 @@ void xiot_cloud_msg_free(xiot_cloud_msg_t *msg)
         break;
     case XIOT_MSG_TYPE_IQ_RESULT_GET_ACCESS_KEY:
         free(msg->get_key.access_key);
+        break;
+    case XIOT_MSG_TYPE_IQ_RESULT_GET_TIMESTAMP:
+        free(msg->get_timestamp.receive);
+        free(msg->get_timestamp.transmit);
         break;
     case XIOT_MSG_TYPE_MESSAGE_DEV_BIND:
     case XIOT_MSG_TYPE_MESSAGE_DEV_UNBIND:
@@ -1057,6 +1076,18 @@ cJSON *xiot_set_access_key_query_iq_create(const char *id, const char *key)
     cJSON *content = cJSON_AddObjectToObject(iq, FIELD_CONTENT);
     cJSON_AddStringToObject(content, "key", key);
 
+    return root;
+}
+
+cJSON *xiot_get_timestamp_query_iq_create(const char *id, const char *timestamp)
+{
+    cJSON *root = cJSON_CreateObject();
+    cJSON *iq = cJSON_AddObjectToObject(root, FIELD_IQ);
+    cJSON_AddStringToObject(iq, FIELD_ID, id);
+    cJSON_AddStringToObject(iq, FIELD_TYPE, TYPE_QUERY);
+    cJSON_AddStringToObject(iq, FIELD_METHOD, XIOT_METHOD_GET_TIMESTAMP);
+    cJSON *content = cJSON_AddObjectToObject(iq, FIELD_CONTENT);
+    cJSON_AddStringToObject(content, "originate", timestamp);
     return root;
 }
 
