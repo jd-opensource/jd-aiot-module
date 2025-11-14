@@ -14,8 +14,9 @@
 #include "air_controller.h"
 #include "ota.h"
 #include "mbedtls/md5.h"
-#include "iot_auth.h"
 #include "wifi_manager.h"
+#include "http_auth.h"
+#include "timestamp_calc.h"
 
 static void *cloud_evloop = NULL;
 static void *g_client_ctx = NULL;
@@ -126,28 +127,11 @@ static void device_prop_write(const char *id, int siid, int piid, xiot_prop_val_
             ac_set_command_status(AC_CMD_AUXILIARY_HEAT, val->u);
         }
         break;
-    case AC_PIID_DELAY_ON:
-        if (val->type != XIOT_PROPERTY_TYPE_NUMBER) {
-            hal_log_err("piid on val-type(%d) not uint16_t", val->type);
+    case AC_PIID_DIGITAL_DISPLAY:
+        if (val->type != XIOT_PROPERTY_TYPE_BOOL) {
+            hal_log_err("piid on val-type(%d) not bool", val->type);
         } else {
-            if (val->f == 0) {
-                ac_set_delay_switch_create_time(false, AC_CREATE_TIMESTAMP_ON);
-            } else {
-                ac_set_delay_switch_create_time(true, AC_CREATE_TIMESTAMP_ON);
-            }
-            ac_control_scheduled_open(val->f);
-        }
-        break;
-    case AC_PIID_DELAY_OFF:
-        if (val->type != XIOT_PROPERTY_TYPE_NUMBER) {
-            hal_log_err("piid on val-type(%d) not uint16_t", val->type);
-        } else {
-            if (val->f == 0) {
-                ac_set_delay_switch_create_time(false, AC_CREATE_TIMESTAMP_OFF);
-            } else {
-                ac_set_delay_switch_create_time(true, AC_CREATE_TIMESTAMP_OFF);
-            }
-            ac_control_scheduled_close(val->f);
+            ac_set_command_status(AC_CMD_DISPLAY, val->u);
         }
         break;
     default:
@@ -236,21 +220,9 @@ static void device_prop_read(const char *id, int siid, int piid, xiot_prop_resul
         result->val.u = current_status->auxiliary_heat;
         result->val.type = XIOT_PROPERTY_TYPE_BOOL;
         break;
-    case AC_PIID_DELAY_ON:
-        result->val.u = current_status->timer_on_enabled;
-        result->val.type = XIOT_PROPERTY_TYPE_UINT16;
-        break;
-    case AC_PIID_DELAY_ON_CREATE_TIME:
-        result->val.u = ac_get_delay_switch_create_time(AC_CREATE_TIMESTAMP_ON);
-        result->val.type = XIOT_PROPERTY_TYPE_UINT32;
-        break;
-    case AC_PIID_DELAY_OFF:
-        result->val.u = current_status->timer_off_enabled;
-        result->val.type = XIOT_PROPERTY_TYPE_UINT16;
-        break;
-    case AC_PIID_DELAY_OFF_CREATE_TIME:
-        result->val.u = ac_get_delay_switch_create_time(AC_CREATE_TIMESTAMP_OFF);
-        result->val.type = XIOT_PROPERTY_TYPE_UINT32;
+    case AC_PIID_DIGITAL_DISPLAY:
+        result->val.u = current_status->display;
+        result->val.type = XIOT_PROPERTY_TYPE_BOOL;
         break;
     case AC_PIID_EXCEPTION:
         result->val.u = 0;
@@ -258,6 +230,113 @@ static void device_prop_read(const char *id, int siid, int piid, xiot_prop_resul
         break;
     default:
         break;    
+    }
+}
+
+static void wifi_conn_prop_read(const char *id, int siid, int piid, xiot_prop_result_t *result)
+{
+    switch (piid) {
+    case AC_PIID_IPV4_ADDR:
+        char addr[32];
+        wifi_manager_get_ip(addr, sizeof(addr));
+        result->val.s = strdup(addr);
+        result->val.type = XIOT_PROPERTY_TYPE_STRING;
+        break;
+    case AC_PIID_IPV4_SUBNET_MASK:
+        char submask[32];
+        wifi_manager_get_netmask(submask, sizeof(submask));
+        result->val.s = strdup(submask);
+        result->val.type = XIOT_PROPERTY_TYPE_STRING;
+        break;
+    case AC_PIID_MAC_ADDR:
+        char mac[32];
+        wifi_manager_get_mac(mac, sizeof(mac));
+        result->val.s = strdup(mac);
+        result->val.type = XIOT_PROPERTY_TYPE_STRING;
+        break;
+    case AC_PIID_RSSI:
+        result->val.i = wifi_manager_get_rssi();
+        result->val.type = XIOT_PROPERTY_TYPE_INI8;
+        break;
+    default:
+        break;
+    }
+}
+
+static void timer_prop_read(const char *id, int siid, int piid, xiot_prop_result_t *result)
+{
+    if (siid == AC_SRV_TIMER) {
+        result->status = -1;
+        result->description = "ssid not support";
+        return;
+    }
+
+    if (piid == 100) {
+        xiot_props_t *props = (xiot_props_t *)calloc(1, sizeof(xiot_props_t));
+        if (!props) {
+            hal_log_err("malloc props failed\r\n");
+            return;
+        }
+        props->prop_cnt = TIMER_COMBINATION_NUM;
+        props->infos = (xiot_prop_info_t *)calloc(COUNTDOWN_COMBINATION_NUM, sizeof(xiot_prop_info_t));
+        if (!props->infos) {
+            hal_log_err("malloc props->infos fail \r\n");
+            return;
+        }
+        props->vals = (xiot_prop_val_t *)calloc(COUNTDOWN_COMBINATION_NUM, sizeof(xiot_prop_val_t));
+        if (!props->vals) {
+            hal_log_err("malloc props->vals fail \r\n");
+            return;
+        }
+        props->infos[TIMER_COMBINATION_TIME].piid = piid;
+        props->vals[TIMER_COMBINATION_TIME].type = XIOT_PROPERTY_TYPE_UINT32;
+        props->vals[TIMER_COMBINATION_TIME].u = 0;
+        props->infos[TIMER_COMBINATION_SWITCH].piid = piid;
+        props->vals[TIMER_COMBINATION_SWITCH].type = XIOT_PROPERTY_TYPE_BOOL;
+        props->vals[TIMER_COMBINATION_SWITCH].u = 0;
+        props->infos[TIMER_COMBINATION_VAL].piid = piid;
+        props->vals[TIMER_COMBINATION_VAL].type = XIOT_PROPERTY_TYPE_BOOL;
+        props->vals[TIMER_COMBINATION_VAL].u = 0;
+        props->infos[TIMER_COMBINATION_COUNTDOWN].piid = piid;
+        props->vals[TIMER_COMBINATION_COUNTDOWN].type = XIOT_PROPERTY_TYPE_UINT32;
+        props->vals[TIMER_COMBINATION_COUNTDOWN].u = 0;
+
+        result->val.type = XIOT_PROPERTY_TYPE_COMBINATION;
+        result->val.p = props;
+        return;
+    }
+    for (int i = AC_PIID_TIMER_1; i < AC_PIID_TIMER_MAX; i++) {
+        if (i == piid) {
+            xiot_props_t *props = (xiot_props_t *)calloc(1, sizeof(xiot_props_t));
+            if (!props) {
+                hal_log_err("malloc props failed\r\n");
+                return;
+            }
+            props->prop_cnt = 3;
+            props->infos = (xiot_prop_info_t *)calloc(TIMER_COMBINATION_NUM, sizeof(xiot_prop_info_t));
+            if (!props->infos) {
+                hal_log_err("malloc props->infos fail \r\n");
+                return;
+            }
+            props->vals = (xiot_prop_val_t *)calloc(TIMER_COMBINATION_NUM, sizeof(xiot_prop_val_t));
+            if (!props->vals) {
+                hal_log_err("malloc props->vals fail \r\n");
+                return;
+            }
+            props->infos[TIMER_COMBINATION_TIME].piid = piid;
+            props->vals[TIMER_COMBINATION_TIME].type = XIOT_PROPERTY_TYPE_UINT32;
+            props->vals[TIMER_COMBINATION_TIME].u = 0;
+            props->infos[TIMER_COMBINATION_SWITCH].piid = piid;
+            props->vals[TIMER_COMBINATION_SWITCH].type = XIOT_PROPERTY_TYPE_BOOL;
+            props->vals[TIMER_COMBINATION_SWITCH].u = 0;
+            props->infos[TIMER_COMBINATION_VAL].piid = piid;
+            props->vals[TIMER_COMBINATION_VAL].type = XIOT_PROPERTY_TYPE_BOOL;
+            props->vals[TIMER_COMBINATION_VAL].u = 0;
+
+            result->val.type = XIOT_PROPERTY_TYPE_COMBINATION;
+            result->val.p = props;
+            return;
+        }
     }
 }
 
@@ -282,6 +361,12 @@ static void _read_prop(void *client, const char *id, xiot_query_read_prop_params
         } else if ((siid == AC_SRV_DEV_INFO) && (piid == AC_PROP_HW_VERSION)) {
             (result + i)->val.type = XIOT_PROPERTY_TYPE_STRING;
             (result + i)->val.s = "1.0.0";
+        }
+        if (siid == AC_SRV_WIFI_CONNECTIVITY) {
+            wifi_conn_prop_read(id, siid, piid, result + i);
+        }
+        if (siid == AC_SRV_TIMER) {
+            timer_prop_read(id, siid, piid, result + i);
         }
         if (siid == AC_SRV_CONTROL) {
             device_prop_read(id, siid, piid, result + i, &current_status);
@@ -480,6 +565,8 @@ static void xcp_msg(void *param, xiot_cloud_msg_t *msg)
             device_token[32] = '\0';
             hal_log_info("device Token: %s", device_token);
             global_device_token_set(device_token);
+            
+            event_manager_post_event(APP_EVENT_DEVICE_TOKEN_SUCCEED, NULL, 0, portMAX_DELAY);
         }
         break;
     case XIOT_MSG_TYPE_IQ_RESULT_SET_ACCESS_KEY:
@@ -511,6 +598,14 @@ static void xcp_msg(void *param, xiot_cloud_msg_t *msg)
         break;
     case XIOT_MSG_TYPE_IQ_RESULT_START_TRANSMISSION:
         break;
+    case XIOT_MSG_TYPE_IQ_RESULT_GET_TIMESTAMP:
+        // 计算时间
+        if (msg->get_timestamp.receive != NULL && msg->get_timestamp.transmit != NULL) {
+            uint64_t receive_time = strtoull(msg->get_timestamp.receive, NULL, 10);
+            uint64_t transmit_time = strtoull(msg->get_timestamp.transmit, NULL, 10);
+            timestamp_calc(receive_time, transmit_time);
+        }
+        break;
     case XIOT_MSG_TYPE_IQ_ERROR:
         if (strcmp(msg->id, "111") == 0) {
             audio_start_error();
@@ -524,9 +619,9 @@ static void xcp_msg(void *param, xiot_cloud_msg_t *msg)
 #define CLOUD_TEST_SERVER_URL   "test-cert-xiot-device-accesspoint.jd.com:2000/%s/%s" 
 void *cloud_start(xcp_connect_evt_cb_t connect_cb, const char *url, const char *did, const char *dev_crt, const char *dev_key)
 {
-    if ((global_botid_get() == NULL) && (global_did_get() != NULL)) {
-        post_access_token();
-    }
+    // if ((global_botid_get() == NULL) && (global_did_get() != NULL)) {
+    //     post_access_token();
+    // }
 
     if (dev_crt == NULL || dev_key == NULL) {
         return NULL;
