@@ -11,6 +11,7 @@
 #include "global.h"
 
 #include "hal_log.h"
+#include "cloud.h"
 
 typedef struct {
     bool enable;
@@ -163,9 +164,9 @@ error_code_t ac_process_data(uint8_t *data, uint16_t length)
             }
             hal_log_info("wifi_manager_clear_config");
             ac_control_buzzer(BUZZER_SOUND_TWICE);
-            wifi_manager_clear_config();
-            esp_restart();
+            system_factory();
             // 修改为恢复出厂设置
+            return ERROR_NONE;
         }
 
         // 属性上报
@@ -178,7 +179,7 @@ error_code_t ac_process_data(uint8_t *data, uint16_t length)
         break;
     case ACTION_SET_STATUS_RESPONSE:
         hal_log_info("action id: ACTION_SET_STATUS_RESPONSE");
-        ac_control_property_change_message(NULL);
+        ac_query_status();
         break;
     case ACTION_CONTROL_BUZZER_RESPONSE:
         hal_log_info("action id: ACTION_CONTROL_BUZZER_RESPONSE");
@@ -904,7 +905,7 @@ static esp_err_t init_delayed_send_timer(void)
 #include "object_model.h"
 #include "xcp_client.h"
 #include "xiot_protocol.h"
-#define AC_CONTROL_SRV_SIZE     15
+#define AC_CONTROL_SRV_SIZE     12
 static void device_prop_notify(int siid, int piid, xiot_prop_val_t *val, ac_status_t *status)
 {
     if (siid != AC_SRV_CONTROL) {
@@ -975,21 +976,9 @@ static void device_prop_notify(int siid, int piid, xiot_prop_val_t *val, ac_stat
         val->u = status->auxiliary_heat;
         val->type = XIOT_PROPERTY_TYPE_BOOL;
         break;
-    case AC_PIID_DELAY_ON:
-        val->u = status->timer_on_minutes;
-        val->type = XIOT_PROPERTY_TYPE_UINT16;
-        break;
-    case AC_PIID_DELAY_ON_CREATE_TIME:
-        val->u = ac_get_delay_switch_create_time(AC_CREATE_TIMESTAMP_ON);
-        val->type = XIOT_PROPERTY_TYPE_UINT32;
-        break;
-    case AC_PIID_DELAY_OFF:
-        val->u = status->timer_off_minutes;
-        val->type = XIOT_PROPERTY_TYPE_UINT16;
-        break;
-    case AC_PIID_DELAY_OFF_CREATE_TIME:
-        val->u = ac_get_delay_switch_create_time(AC_CREATE_TIMESTAMP_OFF);
-        val->type = XIOT_PROPERTY_TYPE_UINT32;
+    case AC_PIID_DIGITAL_DISPLAY:
+        val->u = status->display;
+        val->type = XIOT_PROPERTY_TYPE_BOOL;
         break;
     case AC_PIID_EXCEPTION:
         val->u = 0;
@@ -1010,7 +999,6 @@ static void ac_control_property_change_message(void *param)
         device_prop_notify(info[i].siid, info[i].piid, &val[i], &current_status);
     }
 
-    hal_log_warn(" %u", val[12].u);
     if (get_xcp_client_ctx() == NULL) {
         return;
     }

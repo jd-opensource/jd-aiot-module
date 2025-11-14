@@ -3,6 +3,8 @@
 #include "http_auth.h"
 #include "global.h"
 #include "wifi_manager.h"
+#include "timestamp_calc.h"
+#include "dev_info.h"
 
 ESP_EVENT_DEFINE_BASE(APP_EVENTS);
 
@@ -22,7 +24,6 @@ static void app_auth_handler(void *handler_args, esp_event_base_t base, int32_t 
             break;
         case APP_EVENT_TIME_INIT_SUCCEED:
             // 请求公共配置
-            
             public_config_post(CONFIG_POST_BODY);
             break;
         case APP_EVENT_PUBLIC_CONFIG_POST_SUCCEED:

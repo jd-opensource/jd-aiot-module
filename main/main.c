@@ -5,6 +5,7 @@
 #include "nvs_flash.h"
 #include "esp_mac.h"
 #include "esp_sntp.h"
+#include "time.h"
 
 #include "wifi_manager.h"
 #include "nimble_app.h"
@@ -22,9 +23,12 @@
 #include "cloud.h"
 #include "global.h"
 #include "ac_test.h"
+#include "http_auth.h"
+#include "timestamp_calc.h"
 
-#define NET_CONFIG_TIMEOUT          (5 * 60 * 1000)    // 5 min
-#define NET_CONFIG_TIMEOUT2         (100 * 60 * 1000)    // 100 min
+#define NET_CONFIG_TIMEOUT          (5 * 60 * 1000)     // 5 min
+#define NET_CONFIG_TIMEOUT2         (100 * 60 * 1000)   // 100 min
+
 
 static void *g_evloop = NULL;
 static void *q_evloop = NULL;
@@ -56,19 +60,18 @@ static void xcp_connect_cb(void *param, int is_connect);
 static int cloud_mode_start(void);
 static void config_mode_start(int timeout);
 
-#include "iot_auth.h"
-
 static void system_factory_inloop(void *p)
 {
-
     if (g_cloud) {
         cloud_stop(g_cloud);
         g_cloud = NULL;
     }
     cloud_info_delete();
-
     wifi_manager_clear_config();
     hal_kv_del(KV_SERVER_URL);
+    set_ble_bind_info(NULL);
+    set_config_request_url(NULL);
+    set_botid(NULL);
     esp_restart();
     config_mode_start(NET_CONFIG_TIMEOUT);
 }
@@ -81,8 +84,16 @@ void system_factory(void)
 void connect_cloud(void)
 {
     if (!g_cloud && (global_did_get() != NULL)) {
-            g_cloud = cloud_start(xcp_connect_cb, global_server_url_get(), global_did_get(), global_dev_cert_get(), global_private_key_get());
-        }
+        g_cloud = cloud_start(xcp_connect_cb, global_server_url_get(), global_did_get(), global_dev_cert_get(), global_private_key_get());
+    }
+}
+
+void disconnect_cloud(void)
+{
+    if (g_cloud) {
+        cloud_stop(g_cloud);
+        g_cloud = NULL;
+    }
 }
 
 // NTP时间同步回调函数
@@ -97,12 +108,9 @@ static void ntp_sync_callback(struct timeval *tv)
     strftime(strftime_buf, sizeof(strftime_buf), "%c", &timeinfo);
     hal_log_info("NTP时间同步成功: %s", strftime_buf);
 
-    if ((global_did_get() == NULL) && (global_cert_token_get() != NULL)) {
-        evloop_run(get_global_evloop(), post_cert, NULL, global_cert_token_get());
-    }
+    // event_manager_post_event(APP_EVENT_TIME_INIT_SUCCEED, NULL, 0, portMAX_DELAY);
 
     hal_log_info("NTP sync callback end.");
-    
 }
 
 // 初始化NTP时间同步
@@ -136,6 +144,8 @@ static void xcp_connect_cb_inloop(void *p)
             g_connect_timer = 0;
         }
 
+        event_manager_post_event(APP_EVENT_XIOT_CONNECT_SUCCEED, NULL, 0, portMAX_DELAY);
+
         char id[21];
         xcp_client_get_packet_id(get_xcp_client_ctx(), id);
         cJSON *get_access_key = xiot_get_access_key_query_iq_create(id);
@@ -158,12 +168,9 @@ void wifi_event_callback(wifi_mgr_event_t event, void *data)
     } else if (event == WIFI_MGR_EVENT_GOT_IP) {
         hal_log_info(">>> WIFI_MGR_EVENT_GOT_IP");
         wifi_set_connect_status(WIFI_DISCONNECT_LED_BLINK);
+        event_manager_post_event(APP_EVENT_TIME_INIT_SUCCEED, NULL, 0, portMAX_DELAY);
         if (!g_ntp_init) {
             init_ntp();
-        }
-
-        if (!g_cloud && (global_did_get() != NULL)) {
-            g_cloud = cloud_start(xcp_connect_cb, global_server_url_get(), global_did_get(), global_dev_cert_get(), global_private_key_get());
         }
     } else if (event == WIFI_MGR_EVENT_DISCONNECTED) {
         hal_log_info("WIFI_MGR_EVENT_DISCONNECTED");
@@ -229,13 +236,11 @@ static void ble_config_cb(void *usr_data, const char *server_url, const char *ce
     if (server_url == NULL) {
         return ;
     }
-    int ret = global_server_url_set(server_url);
-    if (ret != 0) {
-        hal_log_warn("save server_url: %s failed, ret = %d", server_url, ret);
-    }
+
+    public_config_url_set(server_url);
 
     if (cert_token != NULL) {
-        ret = global_cert_token_set(cert_token);
+        int ret = global_cert_token_set(cert_token);
         if (ret != 0) {
             hal_log_warn("save deviceToken: %s failed, ret = %d", cert_token, ret);
         }
@@ -244,6 +249,10 @@ static void ble_config_cb(void *usr_data, const char *server_url, const char *ce
     if (timestamp_str != NULL) {
         uint64_t timestamp = strtoull(timestamp_str, NULL, 10);
         hal_log_info("timestamp: %llu", timestamp);
+        int ret = timestamp_set(timestamp);
+        if (ret != 0) {
+            hal_log_err("save timestamp: %s failed, ret = %d", timestamp_str, ret);
+        }
     }
 
     if (g_wifi_ssid) {
@@ -304,12 +313,15 @@ void app_main(void)
     // 初始化全局配置
     global_config_init();
 
-    g_evloop = evloop_thread_create2("g_evloop", 1024 *6, 3);
+    q_evloop = evloop_thread_create2("q_evloop", 4096, 5);
+    g_evloop = evloop_thread_create2("g_evloop", 1024 *12, 3);
 #if TEST_CONFIG
     char ssid[128] = "smallxing";
     char psk[128] = "zhaoxing123";
     wifi_manager_save_config(ssid, psk);
 #endif
+    ESP_ERROR_CHECK(event_manager_init());
+    register_app_event_handlers();
 
     wifi_manager_init();
     wifi_manager_register_callback(wifi_event_callback);
