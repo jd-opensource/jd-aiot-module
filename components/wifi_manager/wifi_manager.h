@@ -119,6 +119,16 @@ esp_err_t wifi_manager_get_status(wifi_mgr_status_t *status);
  * @brief 获取信号强度
  */
 int8_t wifi_manager_get_rssi(void);
+/**
+ * @brief 获取IPV4地址
+ * 
+ * @param ip 
+ */
+void wifi_manager_get_ip(char *ip_addr, size_t len);
+
+void wifi_manager_get_netmask(char *netmask, size_t len);
+
+void wifi_manager_get_mac(char *mac_str, size_t len);
 
 /* ==================== 扫描接口 ==================== */
 

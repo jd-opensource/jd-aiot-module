@@ -7,6 +7,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/timers.h"
+#include "esp_mac.h"
 
 #include "wifi_manager.h"
 #include "hal_log.h"
@@ -259,6 +260,37 @@ int8_t wifi_manager_get_rssi(void)
     }
     
     return 0;
+}
+
+void wifi_manager_get_ip(char *ip_addr, size_t len)
+{
+    esp_netif_ip_info_t ip_info;
+    if (esp_netif_get_ip_info(g_wifi_ctx.sta_netif, &ip_info) == ESP_OK) {
+        snprintf(ip_addr, len, IPSTR, IP2STR(&ip_info.ip));
+    } else {
+        strncpy(ip_addr, "0.0.0.0", len);
+    }
+}
+
+void wifi_manager_get_netmask(char *netmask, size_t len)
+{
+    esp_netif_ip_info_t ip_info;
+    if (esp_netif_get_ip_info(g_wifi_ctx.sta_netif, &ip_info) == ESP_OK) {
+        snprintf(netmask, len, IPSTR, IP2STR(&ip_info.netmask));
+    } else {
+        strncpy(netmask, "0.0.0.0", len);
+    }
+}
+
+void wifi_manager_get_mac(char *mac_str, size_t len)
+{
+    uint8_t mac[6];
+    if (esp_wifi_get_mac(ESP_IF_WIFI_STA, mac) == ESP_OK) {
+        snprintf(mac_str, len, "%02X:%02X:%02X:%02X:%02X:%02X",
+                 mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+    } else {
+        strncpy(mac_str, "00:00:00:00:00:00", len);
+    }
 }
 
 /* ==================== 扫描接口实现 ==================== */
