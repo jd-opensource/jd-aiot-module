@@ -240,3 +240,25 @@ int get_private_key(char private_key[513])
     }
     return ret;
 }
+
+int set_config_request_url(const char *config_request_url)
+{
+    if (config_request_url == NULL) {
+        hal_kv_del(KV_DEV_PRIVATE_KEY);
+        return 0;
+    }
+    int len = strlen(config_request_url) + 1;
+    return hal_kv_set(KV_DEV_PRIVATE_KEY, config_request_url, len);
+}
+int get_config_request_url(char config_request_url[129])
+{
+    int len = 513;
+    int ret = hal_kv_get(KV_DEV_PRIVATE_KEY, config_request_url, &len);
+    if (ret == 0) {
+        config_request_url[len] = '\0';
+    } else {
+        hal_log_debug("no save config_request_url");
+        return -1;
+    }
+    return ret;
+}

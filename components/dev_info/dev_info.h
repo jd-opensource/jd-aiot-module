@@ -32,6 +32,8 @@
 #define KV_DEV_CERT         "cert"
 #define KV_DEV_PRIVATE_KEY  "private_key"
 
+#define KV_CONFIG_REQUEST_URL   "config_request_url"
+
 typedef enum {
     BLE_BIND_STATUS_FALSE = 0,
     BLE_BIND_STATUS_TRUE,
@@ -72,5 +74,8 @@ int get_dev_cert(char cert[1025]);
 
 int set_private_key(const char *private_key);
 int get_private_key(char private_key[513]);
+
+int set_config_request_url(const char *config_request_url);
+int get_config_request_url(char config_request_url[129]);
 
 #endif
