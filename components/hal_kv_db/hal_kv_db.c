@@ -30,10 +30,11 @@ int hal_kv_set(const char *key, const void *val, int len)
     esp_err_t err;
     ESP_ERROR_CHECK(nvs_open(NAMESPACE, NVS_READWRITE, &handle));
     err = nvs_set_blob(handle, key, val, len);
+    if (err != ESP_OK) return err;
+    err = nvs_commit(handle);
+    if (err != ESP_OK) return err;
+
     nvs_close(handle);
-    if (err != ESP_OK) {
-        // hal_log_warn("key:%s set fail", key);
-    }
     return err;
 }
 
@@ -85,10 +86,11 @@ int hal_kv_custom_set(const char *namespace_name, const char *key, const void *v
     esp_err_t err;
     ESP_ERROR_CHECK(nvs_open(namespace_name, NVS_READWRITE, &handle));
     err = nvs_set_blob(handle, key, val, len);
+    if (err != ESP_OK) return err;
+    err = nvs_commit(handle);
+    if (err != ESP_OK) return err;
+
     nvs_close(handle);
-    if (err != ESP_OK) {
-        // hal_log_warn("key:%s set fail", key);
-    }
     return err;
 }
 int hal_kv_custom_get(const char *namespace_name, const char *key, void *buf, int *len)
