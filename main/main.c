@@ -152,6 +152,7 @@ static void xcp_connect_cb_inloop(void *p)
         xcp_client_send(g_cloud, get_access_key);
         cJSON_Delete(get_access_key);
     } else {
+        event_manager_post_event(APP_EVENT_XIOT_CONNECT_FAILED, NULL, 0, portMAX_DELAY);
         wifi_set_connect_status(WIFI_DISCONNECT_LED_BLINK);
     }
 }

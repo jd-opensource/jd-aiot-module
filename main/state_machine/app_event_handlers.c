@@ -61,6 +61,9 @@ static void app_auth_handler(void *handler_args, esp_event_base_t base, int32_t 
             time_sync_timer_create();
             // 获取accessKey
             break;
+        case APP_EVENT_XIOT_CONNECT_FAILED:
+            time_sync_timer_delete();
+            break;
         case APP_EVENT_DEVICE_TOKEN_SUCCEED:
             // BOTID请求
             if (global_botid_get() == NULL) {
