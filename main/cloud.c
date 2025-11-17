@@ -616,7 +616,7 @@ static void xcp_msg(void *param, xiot_cloud_msg_t *msg)
     }
 }
 
-#define CLOUD_TEST_SERVER_URL   "test-cert-xiot-device-accesspoint.jd.com:2000/%s/%s" 
+#define CLOUD_TEST_SERVER_URL   "cert-xiot-device-accesspoint.jd.com:2000/%s/%s" 
 void *cloud_start(xcp_connect_evt_cb_t connect_cb, const char *url, const char *did, const char *dev_crt, const char *dev_key)
 {
     // if ((global_botid_get() == NULL) && (global_did_get() != NULL)) {

@@ -65,6 +65,7 @@ static void app_auth_handler(void *handler_args, esp_event_base_t base, int32_t 
             time_sync_timer_delete();
             break;
         case APP_EVENT_DEVICE_TOKEN_SUCCEED:
+            vTaskDelay(5000 / portTICK_RATE_MS);
             // BOTID请求
             if (global_botid_get() == NULL) {
                 botid_register_post();

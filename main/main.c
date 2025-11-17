@@ -235,10 +235,10 @@ static void connect_cloud_timeout(void *p)
 static void ble_config_cb(void *usr_data, const char *server_url, const char *cert_token, const char *ssid, const char *psk, const char *timestamp_str, void *raw_param)
 {
     if (server_url == NULL) {
-        return ;
+        public_config_url_set(PUBLIC_CONFIG_REQUEST_DEFAULT_URL);
+    } else {
+        public_config_url_set(server_url);
     }
-
-    public_config_url_set(server_url);
 
     if (cert_token != NULL) {
         int ret = global_cert_token_set(cert_token);

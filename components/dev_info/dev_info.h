@@ -34,6 +34,8 @@
 
 #define KV_CONFIG_REQUEST_URL   "config_request_url"
 
+#define PUBLIC_CONFIG_REQUEST_DEFAULT_URL   "https://api.m.jd.com/api?functionId=V1_xiot_getPublicConfig&appid=jdsmart-device-iot"
+
 typedef enum {
     BLE_BIND_STATUS_FALSE = 0,
     BLE_BIND_STATUS_TRUE,
