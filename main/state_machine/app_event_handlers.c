@@ -8,9 +8,8 @@
 
 ESP_EVENT_DEFINE_BASE(APP_EVENTS);
 
-#define ERROR_MAX_CONT         10
-static int cert_error_cont = 0;
-static int botid_error_cont = 0;
+#define ERROR_MAX_CONT         9
+static int post_error_cont = 0;
 
 static void app_auth_handler(void *handler_args, esp_event_base_t base, int32_t id, void *event_data)
 {
@@ -28,6 +27,7 @@ static void app_auth_handler(void *handler_args, esp_event_base_t base, int32_t 
             break;
         case APP_EVENT_PUBLIC_CONFIG_POST_SUCCEED:
             // 请求证书
+            post_error_cont = 0;
             if (global_did_get() == NULL || global_dev_cert_get() == NULL) {
                 cert_register_post();
             } else {
@@ -36,16 +36,23 @@ static void app_auth_handler(void *handler_args, esp_event_base_t base, int32_t 
             
             break;
         case APP_EVENT_PUBLIC_CONFIG_POST_FAILED:
-            vTaskDelay(5000 / portTICK_RATE_MS);
-            public_config_post(CONFIG_POST_BODY);
+            if (post_error_cont <= ERROR_MAX_CONT) {
+                post_error_cont++;
+                int delay_ms = 5000 * post_error_cont;
+                vTaskDelay(delay_ms / portTICK_PERIOD_MS);
+                event_manager_post_event(APP_EVENT_TIME_INIT_SUCCEED, NULL, 0, portMAX_DELAY);
+            }
             break;
         case APP_EVENT_CERT_POST_SUCCEED:
             // 连接XIOT
+            post_error_cont = 0;
             connect_cloud();
             break;
         case APP_EVENT_CERT_POST_FAILED:
-            if (cert_error_cont <= ERROR_MAX_CONT) {
-                cert_error_cont ++;
+            if (post_error_cont <= ERROR_MAX_CONT) {
+                post_error_cont ++;
+                int delay_ms = 5000 * post_error_cont;
+                vTaskDelay(delay_ms / portTICK_PERIOD_MS);
                 event_manager_post_event(APP_EVENT_PUBLIC_CONFIG_POST_FAILED, NULL, 0, portMAX_DELAY);
             } else {
                 // 重启wifi
@@ -77,13 +84,16 @@ static void app_auth_handler(void *handler_args, esp_event_base_t base, int32_t 
         case APP_EVENT_DEVICE_TOKEN_FAILED:
             break;
         case APP_EVENT_BOTID_POST_SUCCEED:
+            post_error_cont = 0;
             break;
         case APP_EVENT_BOTID_POST_FAILED:
-            if (botid_error_cont <= ERROR_MAX_CONT) {
-                botid_error_cont ++;
+            if (post_error_cont <= ERROR_MAX_CONT) {
+                post_error_cont ++;
+                int delay_ms = 5000 * post_error_cont;
+                vTaskDelay(delay_ms / portTICK_PERIOD_MS);
                 event_manager_post_event(APP_EVENT_DEVICE_TOKEN_SUCCEED, NULL, 0, portMAX_DELAY);
             } else {
-                botid_error_cont = 0;
+                post_error_cont = 0;
                 disconnect_cloud();
                 vTaskDelay(5000 / portTICK_RATE_MS);
                 event_manager_post_event(APP_EVENT_TIME_INIT_SUCCEED, NULL, 0, portMAX_DELAY);
