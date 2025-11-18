@@ -27,25 +27,10 @@
 #define MAX_DEVICE_TOKEN_LEN   256
 #define MAX_AI_CONFIG_STR_LEN  256
 
-// #define TEST_DEVICE_TOKEN       "53afd59452845ac8c768035e0dfc625"
-// #define TEST_BOTID              "e5f16ff7259b459a98635809721868f8\0"
-// #define TEST_DEV_DID		    "00@10wC3"
 #define TEST_DEVICE_TOKEN       "a99f55c00d28xa8f81Va16e34l9fed76"
 #define TEST_BOTID              "0f37e151f3a64452863803195da98dfd\0"
 #define TEST_DEV_DID            "00@0fxVl"
-#if 0
-#define TEST_XCP_DEV_CRT_PEM                                                  \
-    "-----BEGIN CERTIFICATE-----\n"                                      \
-    "MIIBXDCCAQECBADk4eMwCgYIKoZIzj0EAwIwODELMAkGA1UEBhMCQ04xFjAUBgNV\n" \
-    "BAoMDUpEIFhJT1QgQ2xvdWQxETAPBgNVBAMMCCouamQuY29tMCAXDTI1MTAyNzA4\n" \
-    "MTYyMVoYDzIwNzUxMDE1MDgxNjIxWjA2MQswCQYDVQQGEwJDTjEUMBIGA1UECgwL\n" \
-    "SkQgREVWSUNFXzExETAPBgNVBAMMCDAwQDEwd0MzMFkwEwYHKoZIzj0CAQYIKoZI\n" \
-    "zj0DAQcDQgAEPraXn6mSwO8i1imssk3+MI10KdMqivzUUj00J+OqBuHniMYXxIwN\n" \
-    "Wxc9lnO1p8g50+8Wjr5jPX4FZea5BPsfmDAKBggqhkjOPQQDAgNJADBGAiEAshh8\n" \
-    "s3PzDM93H3AcHaJAGMnCYap0IX8GOU4QazjOoegCIQDTMK8LKeGmpRzlFAMtfshH\n" \
-    "12tmti6pddKvpHg90OFINg==\n" \
-    "-----END CERTIFICATE-----\n"
-#endif
+
 #define TEST_XCP_DEV_CRT_PEM                                                  \
     "-----BEGIN CERTIFICATE-----\n"                                      \
     "MIIBWjCCAQECBACYl1UwCgYIKoZIzj0EAwIwODELMAkGA1UEBhMCQ04xFjAUBgNV\n" \
@@ -57,14 +42,7 @@
     "vcquVp1Y73rjCyae8eyQsS8aa0kvc5hey+coBwIgZwkz2LaNnBuAe1SUKQdrawkm\n" \
     "Ch+J9pRkPAiBu+LYN8k=\n" \
     "-----END CERTIFICATE-----"
-#if 0
-#define TEST_XCP_PRIV_KEY_PEM                                                 \
-    "-----BEGIN EC PRIVATE KEY-----\n"                                   \
-    "MHcCAQEEIDA+2gydUay9fBkn85bNIUzV1/XH8BiD56HZ4jSI5RpRoAoGCCqGSM49\n" \
-    "AwEHoUQDQgAEPraXn6mSwO8i1imssk3+MI10KdMqivzUUj00J+OqBuHniMYXxIwN\n" \
-    "Wxc9lnO1p8g50+8Wjr5jPX4FZea5BPsfmA==\n" \
-    "-----END EC PRIVATE KEY-----\n"
-#endif
+
 #define TEST_XCP_PRIV_KEY_PEM                                                 \
     "-----BEGIN EC PRIVATE KEY-----\n"                                   \
     "MHcCAQEEIJ83CtOYg7NTxgT1RWHbT0XuoHDfqB46wzrmjMeVkXZOoAoGCCqGSM49\n" \
