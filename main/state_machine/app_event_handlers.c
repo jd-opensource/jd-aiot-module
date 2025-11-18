@@ -5,6 +5,7 @@
 #include "wifi_manager.h"
 #include "timestamp_calc.h"
 #include "dev_info.h"
+#include "voice.h"
 
 ESP_EVENT_DEFINE_BASE(APP_EVENTS);
 
@@ -27,6 +28,7 @@ static void app_auth_handler(void *handler_args, esp_event_base_t base, int32_t 
             break;
         case APP_EVENT_PUBLIC_CONFIG_POST_SUCCEED:
             // 请求证书
+            ai_voice_config_analysis(global_ai_config_get());
             post_error_cont = 0;
             if (global_did_get() == NULL || global_dev_cert_get() == NULL) {
                 cert_register_post();
