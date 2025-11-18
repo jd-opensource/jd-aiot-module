@@ -180,7 +180,7 @@ static void retry_init_packet_task(void *param)
         int rc = send_init_packet();
         if (rc != 0 && init_packet_retry_count < INIT_PACKET_MAX_RETRIES) {
             /* 继续重试 */
-            xTaskCreate(retry_init_packet_task, "retry_init", 2048, NULL, 5, NULL);
+            xTaskCreate(retry_init_packet_task, "retry_init", 1024, NULL, 5, NULL);
         } else if (rc != 0) {
             hal_log_err("send_init_packet Failed, MAX retry time");
         } else if (rc == 0) {
@@ -354,7 +354,7 @@ static int custom_subscribe_cb(uint16_t conn_handle, const struct ble_gatt_error
                 // set kv_bind_status
             } else {
                 hal_log_err("retry_init_packet_task start");
-                xTaskCreate(retry_init_packet_task, "bind_retry_init", 2048, NULL, 5, NULL);
+                xTaskCreate(retry_init_packet_task, "bind_retry_init", 1024, NULL, 5, NULL);
             }
         }
     }

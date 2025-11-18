@@ -314,8 +314,8 @@ void app_main(void)
     // 初始化全局配置
     global_config_init();
 
-    q_evloop = evloop_thread_create2("q_evloop", 4096, 5);
-    g_evloop = evloop_thread_create2("g_evloop", 1024 *12, 3);
+    q_evloop = evloop_thread_create2("q_evloop", 1024 * 2, 5);
+    g_evloop = evloop_thread_create2("g_evloop", 1024 * 8, 3);
 #if TEST_CONFIG
     char ssid[128] = "smallxing";
     char psk[128] = "zhaoxing123";
