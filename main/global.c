@@ -25,6 +25,7 @@
 #define MAX_PRIV_KEY_LEN       512
 #define MAX_SERVER_LEN         256
 #define MAX_DEVICE_TOKEN_LEN   256
+#define MAX_AI_CONFIG_STR_LEN  256
 
 // #define TEST_DEVICE_TOKEN       "53afd59452845ac8c768035e0dfc625"
 // #define TEST_BOTID              "e5f16ff7259b459a98635809721868f8\0"
@@ -81,6 +82,7 @@ typedef struct {
     char dev_cert[MAX_DEV_CERT_LEN + 1];          ///< 设备证书
     char priv_key[MAX_PRIV_KEY_LEN + 1];          ///< 私钥
     char server_url[MAX_SERVER_LEN + 1];          ///< 连接地址
+    char ai_config_str[MAX_AI_CONFIG_STR_LEN + 1];///< AI配置字符串
     bool initialized;                             ///< 初始化标志
 } global_config_t;
 
@@ -203,6 +205,14 @@ int global_config_init(void)
         error_count++;
     } else {
         hal_log_info("Server URL loaded successfully");
+    }
+
+    ret = get_config_ai_voice_config_str(g_config.ai_config_str);
+    if (ret != 0) {
+        hal_log_warn("AI config string not saved! Need re-registration...");
+        error_count++;
+    } else {
+        hal_log_info("AI config string loaded successfully");
     }
 
     g_config.initialized = true;
@@ -521,12 +531,53 @@ char *global_device_token_get(void)
 {
     return g_device_token[0]?g_device_token:NULL;
 }
+
 int global_device_token_set(const char *token)
 {
     if (token) {
         memcpy(g_device_token, token, strlen(token) + 1);
     }
     return 0;
+}
+
+char *global_ai_config_get(void)
+{
+    if (!g_config.initialized) {
+        hal_log_err("Global config not initialized");
+        return NULL;
+    }
+    
+    return g_config.ai_config_str[0] ? g_config.ai_config_str : NULL;
+}
+
+int global_ai_config_set(const char *ai_config)
+{
+    if (!g_config.initialized) {
+        hal_log_err("Global config not initialized");
+        return GLOBAL_CONFIG_ERR_NOT_INIT;
+    }
+    
+    if (!validate_string_param(ai_config, MAX_CERT_TOKEN_LEN)) {
+        hal_log_err("Invalid ai config string parameter");
+        return GLOBAL_CONFIG_ERR_INVALID_PARAM;
+    }
+    
+    // 安全复制到静态缓冲区
+    int ret = safe_string_copy(g_config.ai_config_str, ai_config, sizeof(g_config.ai_config_str));
+    if (ret != GLOBAL_CONFIG_OK) {
+        hal_log_err("Failed to copy ai config string: %d", ret);
+        return ret;
+    }
+    
+    ret = set_ai_voice_config_str(ai_config);
+    if (ret != ESP_OK) {
+        hal_log_err("Failed to save ai config string to storage: %d", ret);
+        memset(g_config.ai_config_str, 0, sizeof(g_config.ai_config_str));
+        return GLOBAL_CONFIG_ERR_STORAGE;
+    }
+    
+    hal_log_info("AI voice config set successfully");
+    return GLOBAL_CONFIG_OK;
 }
 
 void wifi_set_connect_status(int status)

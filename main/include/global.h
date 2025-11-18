@@ -7,6 +7,7 @@ extern "C" {
 
 #include <stdint.h>
 #include <ctype.h>
+#include "dev_info.h"
 
 
 void *get_quick_evloop(void);
@@ -37,6 +38,9 @@ int global_server_url_set(const char *server_url);
 
 char *global_device_token_get(void);
 int global_device_token_set(const char *token);
+
+char *global_ai_config_get(void);
+int global_ai_config_set(const char *ai_config);
 
 typedef enum {
     WIFI_TIMEOUT_CLOSE_LED = 0,

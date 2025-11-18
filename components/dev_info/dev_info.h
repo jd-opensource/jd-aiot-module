@@ -34,6 +34,9 @@
 
 #define KV_CONFIG_REQUEST_URL   "config_request_url"
 
+#define KV_AI_CONFIG_STR        "ai_config_str"
+
+
 #define PUBLIC_CONFIG_REQUEST_DEFAULT_URL   "https://api.m.jd.com/api?functionId=V1_xiot_getPublicConfig&appid=jdsmart-device-iot"
 
 typedef enum {
@@ -79,5 +82,8 @@ int get_private_key(char private_key[513]);
 
 int set_config_request_url(const char *config_request_url);
 int get_config_request_url(char config_request_url[129]);
+
+int set_ai_voice_config_str(const char *ai_config);
+int get_config_ai_voice_config_str(char ai_config[257]);
 
 #endif

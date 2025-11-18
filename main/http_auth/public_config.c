@@ -162,6 +162,21 @@ static int public_config_recv_cb(void *param, unsigned char *buf, int len, int o
     } else {
         goto failed;
     }
+
+    cJSON *ai_audio_config = cJSON_GetObjectItem(data, AI_AUDIO_CONNECT_CONFIG);
+    if (ai_audio_config != NULL && cJSON_IsString(ai_audio_config)) {
+        const char *ai_audio_config_str = cJSON_GetStringValue(ai_audio_config);
+        if (ai_audio_config_str != NULL) {
+            hal_log_info("ai_audio_config: %s", ai_audio_config_str);
+            int ret = global_ai_config_set(ai_audio_config_str);
+            if (ret != 0) {
+                event_manager_post_event(APP_EVENT_PUBLIC_CONFIG_POST_FAILED, NULL, 0, portMAX_DELAY);
+            }
+        }
+    } else {
+        goto failed;
+    }
+
     event_manager_post_event(APP_EVENT_PUBLIC_CONFIG_POST_SUCCEED, NULL, 0, portMAX_DELAY);
     cJSON_Delete(root);
     cleanup_http_recv_buffer();

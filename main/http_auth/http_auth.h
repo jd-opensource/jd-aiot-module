@@ -16,8 +16,9 @@
 #define ACCESSPOINT_URL             "xiot.accesspoint.cert.url"
 #define PRODUCT_LAST_RESOURCES_URL  "xiot.product.last.resources.url"
 #define AI_DEVICE_REGISTER_URL      "xiot.ai.device.register.url"
+#define AI_AUDIO_CONNECT_CONFIG     "xiot.ai.audio.connect.config"
 
-#define CONFIG_POST_BODY        "{\"configKeys\": [\"xiot.cert.obtain.url\",\"xiot.accesspoint.cert.url\",\"xiot.ai.device.register.url\"]}"
+#define CONFIG_POST_BODY        "{\"configKeys\": [\"xiot.cert.obtain.url\",\"xiot.accesspoint.cert.url\",\"xiot.ai.device.register.url\", \"xiot.ai.audio.connect.config\"]}"
 
 #define TIMESTAMP_STRING_LEN_MS     21
 #define HEADERS_SIZE_MAX            128

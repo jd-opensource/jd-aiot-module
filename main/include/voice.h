@@ -101,4 +101,6 @@ void audio_task_start(void);
 
 void audio_start_error(void);
 
+int ai_voice_config_analysis(const char *config_str);
+
 #endif

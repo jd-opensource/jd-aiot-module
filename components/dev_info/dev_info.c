@@ -262,3 +262,25 @@ int get_config_request_url(char config_request_url[129])
     }
     return ret;
 }
+
+int set_ai_voice_config_str(const char *ai_config)
+{
+    if (ai_config == NULL) {
+        hal_kv_del(KV_AI_CONFIG_STR);
+        return 0;
+    }
+    int len = strlen(ai_config) + 1;
+    return hal_kv_set(KV_AI_CONFIG_STR, ai_config, len);
+}
+int get_config_ai_voice_config_str(char ai_config[257])
+{
+    int len = 257;
+    int ret = hal_kv_get(KV_AI_CONFIG_STR, ai_config, &len);
+    if (ret == 0) {
+        ai_config[len] = '\0';
+    } else {
+        hal_log_debug("no save ai_config");
+        return -1;
+    }
+    return ret;
+}
