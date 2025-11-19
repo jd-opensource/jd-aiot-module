@@ -7,6 +7,7 @@
 #include "esp_ota_ops.h"
 #include "ota.h"
 #include "esp_system.h"
+#include "esp_mac.h"
 
 static void *_ota_thread;
 static char *_url;
@@ -98,6 +99,7 @@ static void ota_thread(void *p)
     } else {
         hal_log_err("ota fail, end exit");
         _ota_cb(_usr_data, OTA_STATE_FAIL, _percent);
+        nimble_app_restart();
     }
 
     free(_url);

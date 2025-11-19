@@ -9,5 +9,5 @@ enum {
 };
 typedef void (*ota_cb_t)(void *usr_data, int ota_state, int percent);
 void ota_start(const char *url, ota_cb_t cb, void *usr_data);
-
+void nimble_app_restart(void);
 #endif

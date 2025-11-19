@@ -56,9 +56,24 @@ void *get_xcp_client_ctx(void)
 }
 
 static void ble_config_cb(void *usr_data, const char *server_url, const char *cert_token, const char *ssid, const char *psk, const char *timestamp_str, void *raw_param);
+static void ble_bind_cb(const uint8_t *mac_addr);
 static void xcp_connect_cb(void *param, int is_connect);
 static int cloud_mode_start(void);
 static void config_mode_start(int timeout);
+
+void nimble_app_restart(void)
+{
+    nimble_client_set_notify_callback(voice_notify_handler);
+    nimble_client_bind_success_callback(ble_bind_cb);
+
+    uint8_t mac[6];
+    ESP_ERROR_CHECK(esp_read_mac(mac, ESP_MAC_BT));
+    hal_log_info("module mac: %02x:%02x:%02x:%02x:%02x:%02x", mac[0], mac[1], mac[2], mac[3], mac[4],mac[5]);
+    char dev_name[32];
+    snprintf(dev_name, sizeof(dev_name), "JD.AC.%02x%02x%02x%02x%02x%02x", mac[0], mac[1], mac[2], mac[3], mac[4],mac[5]);
+
+    nimble_app_start(dev_name, global_did_get(), mac, DEV_PRODUCT_ID);
+}
 
 static void system_factory_inloop(void *p)
 {

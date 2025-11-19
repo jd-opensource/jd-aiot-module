@@ -812,11 +812,11 @@ int nimble_client_handle_gap_event(struct ble_gap_event *event, void *arg)
 void nimble_client_default_notify_handler(uint16_t conn_handle, uint16_t char_handle,
                                         const uint8_t *data, uint16_t len)
 {
-    hal_log_info("nimble_client_default_notify_handler: conn_handle=%d, char_handle=%d, len=%d",
+    hal_log_debug("nimble_client_default_notify_handler: conn_handle=%d, char_handle=%d, len=%d",
                 conn_handle, char_handle, len);
     
     /* 这里可以添加默认的数据处理逻辑 */
     if (data && len > 0) {
-        hal_log_info("receive data: 0x%02X...", data[0]);
+        hal_log_debug("receive data: 0x%02X...", data[0]);
     }
 }
