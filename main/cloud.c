@@ -159,12 +159,6 @@ static void _write_prop(void *client, const char *id, xiot_query_write_prop_para
 
 static void device_prop_read(const char *id, int siid, int piid, xiot_prop_result_t *result, ac_status_t *current_status)
 {
-    if (siid != AC_SRV_CONTROL) {
-        result->status = -1;
-        result->description = "ssid not support";
-        return;
-    }
-
     switch (piid) {
     case AC_PIID_POWER:
         result->val.u = current_status->power;
@@ -265,19 +259,15 @@ static void wifi_conn_prop_read(const char *id, int siid, int piid, xiot_prop_re
 
 static void timer_prop_read(const char *id, int siid, int piid, xiot_prop_result_t *result)
 {
-    if (siid == AC_SRV_TIMER) {
-        result->status = -1;
-        result->description = "ssid not support";
-        return;
-    }
+   
 
-    if (piid == 100) {
+    if (piid == AC_PIID_COUNTDOWN_TIMER) {
         xiot_props_t *props = (xiot_props_t *)calloc(1, sizeof(xiot_props_t));
         if (!props) {
             hal_log_err("malloc props failed\r\n");
             return;
         }
-        props->prop_cnt = TIMER_COMBINATION_NUM;
+        props->prop_cnt = COUNTDOWN_COMBINATION_NUM;
         props->infos = (xiot_prop_info_t *)calloc(COUNTDOWN_COMBINATION_NUM, sizeof(xiot_prop_info_t));
         if (!props->infos) {
             hal_log_err("malloc props->infos fail \r\n");
@@ -288,16 +278,19 @@ static void timer_prop_read(const char *id, int siid, int piid, xiot_prop_result
             hal_log_err("malloc props->vals fail \r\n");
             return;
         }
-        props->infos[TIMER_COMBINATION_TIME].piid = piid;
+        props->infos[TIMER_COMBINATION_TIME].piid = AC_PIID_TIME;
         props->vals[TIMER_COMBINATION_TIME].type = XIOT_PROPERTY_TYPE_UINT32;
         props->vals[TIMER_COMBINATION_TIME].u = 0;
-        props->infos[TIMER_COMBINATION_SWITCH].piid = piid;
+
+        props->infos[TIMER_COMBINATION_SWITCH].piid = AC_PIID_SWITCH;
         props->vals[TIMER_COMBINATION_SWITCH].type = XIOT_PROPERTY_TYPE_BOOL;
         props->vals[TIMER_COMBINATION_SWITCH].u = 0;
-        props->infos[TIMER_COMBINATION_VAL].piid = piid;
+
+        props->infos[TIMER_COMBINATION_VAL].piid = AC_PIID_VAL;
         props->vals[TIMER_COMBINATION_VAL].type = XIOT_PROPERTY_TYPE_BOOL;
         props->vals[TIMER_COMBINATION_VAL].u = 0;
-        props->infos[TIMER_COMBINATION_COUNTDOWN].piid = piid;
+
+        props->infos[TIMER_COMBINATION_COUNTDOWN].piid = AC_PIID_COUNTDOWN;
         props->vals[TIMER_COMBINATION_COUNTDOWN].type = XIOT_PROPERTY_TYPE_UINT32;
         props->vals[TIMER_COMBINATION_COUNTDOWN].u = 0;
 
@@ -305,6 +298,7 @@ static void timer_prop_read(const char *id, int siid, int piid, xiot_prop_result
         result->val.p = props;
         return;
     }
+
     for (int i = AC_PIID_TIMER_1; i < AC_PIID_TIMER_MAX; i++) {
         if (i == piid) {
             xiot_props_t *props = (xiot_props_t *)calloc(1, sizeof(xiot_props_t));
@@ -312,7 +306,7 @@ static void timer_prop_read(const char *id, int siid, int piid, xiot_prop_result
                 hal_log_err("malloc props failed\r\n");
                 return;
             }
-            props->prop_cnt = 3;
+            props->prop_cnt = TIMER_COMBINATION_NUM;
             props->infos = (xiot_prop_info_t *)calloc(TIMER_COMBINATION_NUM, sizeof(xiot_prop_info_t));
             if (!props->infos) {
                 hal_log_err("malloc props->infos fail \r\n");
@@ -323,19 +317,42 @@ static void timer_prop_read(const char *id, int siid, int piid, xiot_prop_result
                 hal_log_err("malloc props->vals fail \r\n");
                 return;
             }
-            props->infos[TIMER_COMBINATION_TIME].piid = piid;
+            props->infos[TIMER_COMBINATION_TIME].piid = AC_PIID_TIME;
             props->vals[TIMER_COMBINATION_TIME].type = XIOT_PROPERTY_TYPE_UINT32;
             props->vals[TIMER_COMBINATION_TIME].u = 0;
-            props->infos[TIMER_COMBINATION_SWITCH].piid = piid;
+
+            props->infos[TIMER_COMBINATION_SWITCH].piid = AC_PIID_SWITCH;
             props->vals[TIMER_COMBINATION_SWITCH].type = XIOT_PROPERTY_TYPE_BOOL;
             props->vals[TIMER_COMBINATION_SWITCH].u = 0;
-            props->infos[TIMER_COMBINATION_VAL].piid = piid;
+
+            props->infos[TIMER_COMBINATION_VAL].piid = AC_PIID_VAL;
             props->vals[TIMER_COMBINATION_VAL].type = XIOT_PROPERTY_TYPE_BOOL;
             props->vals[TIMER_COMBINATION_VAL].u = 0;
 
             result->val.type = XIOT_PROPERTY_TYPE_COMBINATION;
             result->val.p = props;
             return;
+        }
+    }
+}
+
+static inline void read_result_release(xiot_prop_result_t *result, int result_cnt)
+{
+    for (int i = 0; i < result_cnt; i++) {
+        if (result[i].val.type == XIOT_PROPERTY_TYPE_COMBINATION) {
+            xiot_props_t *p = result[i].val.p;
+            for (int i = 0; i < p->prop_cnt; i++) {
+                xiot_prop_val_t *v = p->vals + i;
+                xiot_props_t *prop = v->p;
+                read_result_release(v, prop->prop_cnt);
+            }
+            free(p->infos);
+            free(p->vals);
+            free(p);
+            return;
+        }
+        if (result[i].val.type == XIOT_PROPERTY_TYPE_STRING) {
+            free(result[i].val.s);
         }
     }
 }
@@ -354,13 +371,13 @@ static void _read_prop(void *client, const char *id, xiot_query_read_prop_params
         int piid = info->piid;
         if ((siid == AC_SRV_DEV_INFO) && (piid == AC_PROP_FIRM)) {
             (result + i)->val.type = XIOT_PROPERTY_TYPE_STRING;
-            (result + i)->val.s = FIRM_VERSION;
+            (result + i)->val.s = strdup(FIRM_VERSION);
         } else if ((siid == AC_SRV_DEV_INFO) && (piid == AC_PROP_OEM)) {
             (result + i)->val.type = XIOT_PROPERTY_TYPE_STRING;
-            (result + i)->val.s = OEM_ID;
+            (result + i)->val.s = strdup(OEM_ID);
         } else if ((siid == AC_SRV_DEV_INFO) && (piid == AC_PROP_HW_VERSION)) {
             (result + i)->val.type = XIOT_PROPERTY_TYPE_STRING;
-            (result + i)->val.s = "1.0.0";
+            (result + i)->val.s = strdup(HARDWARE_VERSION);
         }
         if (siid == AC_SRV_WIFI_CONNECTIVITY) {
             wifi_conn_prop_read(id, siid, piid, result + i);
@@ -374,6 +391,7 @@ static void _read_prop(void *client, const char *id, xiot_query_read_prop_params
     }
     cJSON *read_result = xiot_property_read_result_iq_create(id, read_prop_params->info, result, read_prop_params->prop_cnt);
     xcp_client_send(client, read_result);
+    read_result_release(result, read_prop_params->prop_cnt);
     free(result);
     cJSON_Delete(read_result);
 }
