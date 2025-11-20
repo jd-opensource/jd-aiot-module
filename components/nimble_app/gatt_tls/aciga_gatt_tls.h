@@ -55,7 +55,7 @@ typedef struct {
     gatt_tls_type_t type;
     uint16_t mtu;                                                  //equals att_mtu - 3
     aciga_service_send_cb_t send_cb;                               //gatt send function
-    void (*recv_cb)(int conn_id, const uint8_t *data, size_t len); //recv decrypted app data
+    void (*recv_cb)(int conn_id, uint8_t *data, size_t len); //recv decrypted app data
     void (*channel_established_cb)(int conn_id, uint16_t mtu);
     void (*channel_destroyed_cb)(int conn_id);
     void (*handshake_status_cb)(int conn_id, gatt_handshake_status_t code);

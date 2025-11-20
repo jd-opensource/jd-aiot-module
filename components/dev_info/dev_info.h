@@ -4,8 +4,9 @@
 
 #define DEV_PRODUCT_ID          4895308
 
-#define FIRM_VERSION            "1.0.3"
+#define FIRM_VERSION            "1.0.4"
 #define OEM_ID                  "XF01"
+#define HARDWARE_VERSION        "1.0.0"
 
 #define CERT_NAMESPACE          "certificate"
 

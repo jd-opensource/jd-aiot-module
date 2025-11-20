@@ -63,7 +63,6 @@ static uint8_t g_user_oob[MAX_USER_OOB_LEN];
 static size_t g_user_oob_len;
 static gatt_tls_oob_type_t g_user_oob_type;
 
-static struct ble_gap_event_listener aciga_listener;
 
 static aciga_gatt_tls_channel_t gatt_tls_channel[CONFIG_MAX_CONNECTION_COUNT];
 
