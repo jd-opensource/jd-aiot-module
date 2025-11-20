@@ -754,7 +754,7 @@ parse_fail:
 }
 
 
-
+static cJSON *property_value_create(xiot_prop_val_t *val);
 static void property_value_add(cJSON *property, xiot_prop_val_t *val)
 {
     switch (val->type) {
@@ -777,12 +777,15 @@ static void property_value_add(cJSON *property, xiot_prop_val_t *val)
     case XIOT_PROPERTY_TYPE_STRING:
         cJSON_AddStringToObject(property, FIELD_VALUE, val->s);
         break;
+    case XIOT_PROPERTY_TYPE_COMBINATION:
+        cJSON_AddItemToObject(property, FIELD_VALUE, property_value_create(val));
+        break;
     default:
         break;
     }
 }
 
-static cJSON *property_value_create(xiot_prop_val_t *val);
+
 static cJSON *combination_value_create(xiot_props_t *p)
 {
     cJSON *par = cJSON_CreateArray();
