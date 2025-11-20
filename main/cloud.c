@@ -342,9 +342,9 @@ static inline void read_result_release(xiot_prop_result_t *result, int result_cn
         if (result[i].val.type == XIOT_PROPERTY_TYPE_COMBINATION) {
             xiot_props_t *p = result[i].val.p;
             for (int i = 0; i < p->prop_cnt; i++) {
-                xiot_prop_val_t *v = p->vals + i;
-                xiot_props_t *prop = v->p;
-                read_result_release(v, prop->prop_cnt);
+                // xiot_prop_val_t *v = p->vals + i;
+                // xiot_props_t *prop = v->p;
+                // read_result_release(v, prop->prop_cnt);
             }
             free(p->infos);
             free(p->vals);
