@@ -305,7 +305,7 @@ static void ble_bind_cb(const uint8_t *mac_addr)
     hal_log_info("remote ble bind success; mac addr: 0x%02x%02x%02x%02x%02x%02x", mac_addr[0], mac_addr[1], mac_addr[2], mac_addr[3], mac_addr[4], mac_addr[5]);
 }
 
-void timer_callback() 
+static void timer_callback() 
 {
     printf("free heap size: %ld, internal size: %ld, minimum size: %ld, firm version: %s\n",
             esp_get_free_heap_size(),
@@ -368,8 +368,8 @@ void app_main(void)
         config_mode_start(NET_CONFIG_TIMEOUT);
     }
 
-    while (1) {
-        timer_callback();   
-        vTaskDelay(pdMS_TO_TICKS(1000));
-    }
+    // while (1) {
+    //     timer_callback();   
+    //     vTaskDelay(pdMS_TO_TICKS(1000));
+    // }
 }
