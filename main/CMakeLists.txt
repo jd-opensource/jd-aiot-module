@@ -18,6 +18,8 @@ idf_component_register(
         "state_machine/app_event_handlers.c"
         "state_machine/event_handler.c"
         "timestamp_calc.c"
+        "scheduler/timer_scheduler.c"
+        "scheduler/air_conditioner_timer.c"
     INCLUDE_DIRS 
         "include" 
         "." 
@@ -26,4 +28,5 @@ idf_component_register(
         "ota"
         "http_auth"
         "state_machine"
+        "scheduler"
 )

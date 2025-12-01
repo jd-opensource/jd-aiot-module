@@ -25,6 +25,7 @@
 #include "ac_test.h"
 #include "http_auth.h"
 #include "timestamp_calc.h"
+#include "timer_scheduler.h"
 
 #define NET_CONFIG_TIMEOUT          (5 * 60 * 1000)     // 5 min
 #define NET_CONFIG_TIMEOUT2         (100 * 60 * 1000)   // 100 min
@@ -368,8 +369,10 @@ void app_main(void)
         config_mode_start(NET_CONFIG_TIMEOUT);
     }
 
-    // while (1) {
-    //     timer_callback();   
-    //     vTaskDelay(pdMS_TO_TICKS(1000));
-    // }
+    timer_manager_init();
+
+    while (1) {
+        timer_callback();   
+        vTaskDelay(pdMS_TO_TICKS(1000));
+    }
 }
