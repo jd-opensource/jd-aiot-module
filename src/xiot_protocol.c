@@ -241,7 +241,7 @@ static int get_property_value(cJSON *value, xiot_prop_val_t *val, int has_combin
 
 static int _cjson_is_normal_value(cJSON *value)
 {
-    if (cJSON_IsObject(value) || cJSON_IsArray(value))
+    if (cJSON_IsObject(value))
         return 0;
     return 1;
 }
@@ -814,6 +814,7 @@ static cJSON *property_value_create(xiot_prop_val_t *val)
     case XIOT_PROPERTY_TYPE_INIT32:
         return cJSON_CreateNumber(val->i);
     case XIOT_PROPERTY_TYPE_FLOAT:
+    case XIOT_PROPERTY_TYPE_NUMBER:
         return cJSON_CreateNumber(val->f);
     case XIOT_PROPERTY_TYPE_STRING:
         return cJSON_CreateString(val->s);
