@@ -174,7 +174,7 @@ int HAL_UDP_ReadTimeoutPeerInfo(int fd, unsigned char *p_data, unsigned int data
     struct timeval     tv;
     fd_set             read_fds;
     struct sockaddr_in source_addr;
-    unsigned int       addrLen = sizeof(source_addr);
+    socklen_t          addrlen = sizeof(source_addr);
     int                len     = 0;
 
     FD_ZERO(&read_fds);
@@ -201,7 +201,7 @@ int HAL_UDP_ReadTimeoutPeerInfo(int fd, unsigned char *p_data, unsigned int data
     }
 
     /* This call will not block */
-    len = recvfrom(fd, p_data, datalen, MSG_DONTWAIT, (struct sockaddr *)&source_addr, &addrLen);
+    len = recvfrom(fd, p_data, datalen, MSG_DONTWAIT, (struct sockaddr *)&source_addr, &addrlen);
 
     char *ip = inet_ntoa(((struct sockaddr_in *)&source_addr)->sin_addr.s_addr);
     strcpy(recv_ip_addr, ip);
