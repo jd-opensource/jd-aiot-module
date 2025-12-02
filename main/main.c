@@ -369,7 +369,7 @@ void app_main(void)
         config_mode_start(NET_CONFIG_TIMEOUT);
     }
 
-    timer_manager_init();
+    timer_manager_init_evloop();
 
     while (1) {
         timer_callback();   

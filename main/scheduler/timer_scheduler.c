@@ -239,7 +239,7 @@ timer_task_t *create_oneshot_task_timestamp(const char *name, uint32_t timestamp
     };
     return create_timer_task(name, scheduler, timer_cb, user_data);
 }
-#include "evloop.h"
+
 esp_err_t timer_manager_init(void)
 {
     if (g_timer_manager.initialized) {
@@ -258,5 +258,140 @@ esp_err_t timer_manager_init(void)
 
     hal_log_info("Timer manager initialized with utlist sorted management");
     xTaskCreate(timer_scheduler_task, "timer_scheduler_task", 4096, NULL, 5, NULL);
+    return ESP_OK;
+}
+
+
+#include "evloop.h"
+
+// 全局变量用于evloop定时器
+static uint64_t g_timer_scheduler_evloop_timer = 0;
+static void *g_evloop_instance = NULL;
+
+// 声明外部函数获取全局evloop实例
+extern void *get_global_evloop(void);
+
+/**
+ * @brief evloop定时器回调函数，用于检查和执行定时任务
+ *
+ * @param usr_data 用户数据（未使用）
+ */
+static void timer_scheduler_evloop_callback(void *usr_data)
+{
+    time_t current_time;
+    time(&current_time);
+
+    xSemaphoreTake(timer_mutex, portMAX_DELAY);
+
+    timer_task_node_t *elt, *tmp;
+    if (g_timer_manager.head && g_timer_manager.head->next_execution > current_time) {
+        xSemaphoreGive(timer_mutex);
+        return;
+    }
+
+    DL_FOREACH_SAFE(g_timer_manager.head, elt, tmp) {
+        if (elt->next_execution > current_time) {
+            break;
+        }
+
+        if (elt->task.enable) {
+            hal_log_info("Executing task: %s (ID: %u)", elt->task.name, elt->task.id);
+            if (elt->task.callback) {
+                elt->task.callback(elt->task.user_data);
+            }
+
+            elt->last_executed = current_time;
+            elt->execution_count++;
+
+            if (elt->scheduler.type == TIMER_TYPE_ONESHOT) {
+                hal_log_info("Oneshot task %s completed, removing", elt->task.name);
+                DL_DELETE(g_timer_manager.head, elt);
+                g_timer_manager.task_count--;
+                free(elt);
+            } else {
+                uint32_t old_time = elt->next_execution;
+                elt->next_execution = calculate_next_execution(&elt->scheduler, current_time);
+                DL_DELETE(g_timer_manager.head, elt);
+
+                int reinserted = 0;
+                timer_task_node_t *search, *search_tmp;
+                DL_FOREACH_SAFE(g_timer_manager.head, search, search_tmp) {
+                    if (elt->next_execution <= search->next_execution) {
+                        DL_PREPEND_ELEM(g_timer_manager.head, search, elt);
+                        reinserted = 1;
+                        break;
+                    }
+                }
+                if (!reinserted) {
+                    DL_APPEND(g_timer_manager.head, elt);
+                }
+
+                hal_log_info("Rescheduled task %s, next exec: %lu (was: %lu)", elt->task.name, elt->next_execution, old_time);
+            }
+        }
+    }
+
+    xSemaphoreGive(timer_mutex);
+}
+
+/**
+ * @brief 使用evloop模式初始化定时器管理器
+ *
+ * @return esp_err_t ESP_OK表示成功，ESP_FAIL表示失败
+ */
+esp_err_t timer_manager_init_evloop(void)
+{
+    if (g_timer_manager.initialized) {
+        return ESP_FAIL;
+    }
+
+    timer_mutex = xSemaphoreCreateMutex();
+    if (!timer_mutex) {
+        return ESP_FAIL;
+    }
+
+    g_timer_manager.head = NULL;
+    g_timer_manager.task_count = 0;
+    g_timer_manager.next_task_id = 1;
+    g_timer_manager.initialized = true;
+
+    // 获取全局evloop实例
+    g_evloop_instance = get_global_evloop();
+    if (!g_evloop_instance) {
+        hal_log_err("Failed to get global evloop instance");
+        return ESP_FAIL;
+    }
+
+    // 创建evloop定时器，每500ms检查一次
+    g_timer_scheduler_evloop_timer = evloop_timer_create(
+        g_evloop_instance,
+        TIMER_CHECK_INTERVAL_MS,  // 500ms间隔
+        1,                        // 重复执行
+        timer_scheduler_evloop_callback,
+        NULL,
+        NULL
+    );
+
+    if (g_timer_scheduler_evloop_timer == 0) {
+        hal_log_err("Failed to create evloop timer for timer scheduler");
+        return ESP_FAIL;
+    }
+
+    hal_log_info("Timer manager initialized with evloop mode (timer ID: %llu)", g_timer_scheduler_evloop_timer);
+    return ESP_OK;
+}
+
+/**
+ * @brief 停止evloop模式的定时器管理器
+ *
+ * @return esp_err_t ESP_OK表示成功
+ */
+esp_err_t timer_manager_stop_evloop(void)
+{
+    if (g_timer_scheduler_evloop_timer && g_evloop_instance) {
+        evloop_timer_cancel(g_evloop_instance, g_timer_scheduler_evloop_timer);
+        g_timer_scheduler_evloop_timer = 0;
+        hal_log_info("Timer scheduler evloop timer stopped");
+    }
     return ESP_OK;
 }

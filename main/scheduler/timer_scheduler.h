@@ -57,4 +57,20 @@ int delete_oneshot_task(uint32_t id);
 
 esp_err_t timer_manager_init(void);
 
+
+
+/**
+ * @brief 使用evloop模式初始化定时器管理器
+ *
+ * @return esp_err_t ESP_OK表示成功，ESP_FAIL表示失败
+ */
+esp_err_t timer_manager_init_evloop(void);
+
+/**
+ * @brief 停止evloop模式的定时器管理器
+ *
+ * @return esp_err_t ESP_OK表示成功
+ */
+esp_err_t timer_manager_stop_evloop(void);
+
 #endif
