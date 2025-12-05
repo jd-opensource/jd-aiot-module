@@ -1,0 +1,14 @@
+
+#ifndef _JOYINSIDE_EVENT_H
+#define _JOYINSIDE_EVENT_H
+
+#include "joyinside_err.h"
+
+/* 事件回调函数 */
+typedef void (*joyinside_event_cb_t)(int eventid, void *data);
+joyinside_err_t joyinside_event_register(int eventid, joyinside_event_cb_t cb, void *data);
+joyinside_err_t joyinside_set_event(int eventid);
+joyinside_err_t joyinside_event_init();
+void joyinside_event_finish();
+
+#endif
