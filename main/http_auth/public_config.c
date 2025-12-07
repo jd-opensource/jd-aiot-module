@@ -54,7 +54,7 @@ static int public_config_recv_cb(void *param, unsigned char *buf, int len, int o
             g_public_config_recv_data.buffer = (char *)malloc(g_public_config_recv_data.buffer_size);
             if (g_public_config_recv_data.buffer == NULL) {
                 hal_log_err("Failed to allocate memory for receive buffer (%d bytes)", g_public_config_recv_data.buffer_size);
-                goto exit;
+                return -1;
             }
             memset(g_public_config_recv_data.buffer, 0, g_public_config_recv_data.buffer_size);
             g_public_config_recv_data.total_received = 0;
@@ -65,7 +65,7 @@ static int public_config_recv_cb(void *param, unsigned char *buf, int len, int o
             hal_log_err("buffer overflow: receive=%d, len=%d, content_length=%d", 
                 g_public_config_recv_data.total_received, len, content_length);
             cleanup_http_recv_buffer();
-            goto exit;
+            return -1;
         }
 
         memcpy(g_public_config_recv_data.buffer + g_public_config_recv_data.total_received, buf, len);
@@ -87,21 +87,24 @@ static int public_config_recv_cb(void *param, unsigned char *buf, int len, int o
 
     int number;
     int json_len;
-    char json_str[HTTP_RECV_BUFFER_SIZE];
     char hex_len_str[16];
     
+    char *json_str = calloc(1, HTTP_RECV_BUFFER_SIZE);
+    if (json_str == NULL) {
+        hal_log_err("Failed to allocate memory for JSON string");
+        return -1;
+    }
     // 解析数据格式: 十六进制长度 + \r\n + JSON数据 + \r\n + 结束标志
     int result = sscanf((const char *)buf, "%15s\r\n%2047[^\r\n]\r\n%d", hex_len_str, json_str, &number);
     
     if (result != 3) {
         hal_log_err("Failed to parse buffer format, expected 3 fields, got %d", result);
-        cleanup_http_recv_buffer();
         goto exit;
     }
     
     // 将十六进制长度转换为十进制
     json_len = (int)strtol(hex_len_str, NULL, 16);
-    hal_log_info("Parsed hex length: %s -> %d bytes, JSON: %.100s...", hex_len_str, json_len, json_str);
+    hal_log_debug("Parsed hex length: %s -> %d bytes, JSON: %.100s...", hex_len_str, json_len, json_str);
 
     int actual_json_len = strlen(json_str);
     if (actual_json_len != json_len) {
@@ -185,6 +188,7 @@ static int public_config_recv_cb(void *param, unsigned char *buf, int len, int o
 failed:
     cJSON_Delete(root);
 exit:
+    if (json_str) free(json_str);
     event_manager_post_event(APP_EVENT_PUBLIC_CONFIG_POST_FAILED, NULL, 0, portMAX_DELAY);
     cleanup_http_recv_buffer();
     return -1;
@@ -192,51 +196,80 @@ exit:
 
 int post_public_config(const char *server, const char *body_str)
 {
+
+    if (server == NULL || strlen(server) == 0) {
+        hal_log_err("server param cannot be NULL or empty");
+        return -1;
+    }
+
+    if (body_str == NULL || strlen(body_str) == 0) {
+        hal_log_err("body_str param cannot be NULL or empty");
+        return -1;
+    }
+
+    int ret = -1;
+
+    char *sign_buff = NULL;
+    char *sign = NULL;
+    char *url_buff = NULL;
+
     const char *secret_key = SECRET_KEY;
     const char *appid = APP_ID;
     const char *functionid = FUNCTION_ID;
 
-    uint64_t timestamp_ms = get_timestamp_ms();
-    char timestamp_str[TIMESTAMP_STRING_LEN_MS];
-    snprintf(timestamp_str, sizeof(timestamp_str)-1, "%llu", (unsigned long long)timestamp_ms);
-    hal_log_debug("Using timestamp: %s", timestamp_str);
-
-    char buff[SIGNATURE_BUFFER_SIZE];
-    snprintf(buff, sizeof(buff), "%s&%s&%s", appid, functionid, timestamp_str);
-    hal_log_debug("buff:%s", buff);
-
-    uint8_t output[HMAC_OUTPUT_SIZE];
-    esp_err_t err = hmac_sha256_sign((const unsigned char *)secret_key, strlen(secret_key), (const unsigned char *)buff, strlen(buff), output);
-    if (err != ESP_OK) {
-        hal_log_err("HMAC sign failed, error code: %d", err);
+    uint64_t timestamp = get_timestamp_ms();
+    if (timestamp == 0) {
+        hal_log_err("Failed to get timestamp");
         return -1;
     }
-    char *sign = bytes_to_hex(output, sizeof(output));
+    char timestamp_str[TIMESTAMP_STRING_LEN_MS] = {0x00};
+    snprintf(timestamp_str, sizeof(timestamp_str)-1, "%llu", (unsigned long long)timestamp);
+    hal_log_debug("Using timestamp: %s", timestamp_str);
+
+    sign_buff = calloc(1, SIGNATURE_BUFFER_SIZE);
+    if (!sign_buff) {
+        hal_log_err("Failed to alloc signature buffer");
+        goto cleanup;
+    }
+    snprintf(sign_buff, SIGNATURE_BUFFER_SIZE, "%s&%s&%s", appid, functionid, timestamp_str);
+    hal_log_debug("sign_buff:%s", sign_buff);
+
+    uint8_t output[HMAC_OUTPUT_SIZE];
+    esp_err_t err = hmac_sha256_sign((const unsigned char *)secret_key, strlen(secret_key), (const unsigned char *)sign_buff, strlen(sign_buff), output);
+    if (err != ESP_OK) {
+        hal_log_err("HMAC sign failed, error code: %d", err);
+        goto cleanup;
+    }
+    sign = bytes_to_hex(output, sizeof(output));
     if (sign == NULL) {
         hal_log_err("Failed to convert bytes to hex");
-        return -2;
+        goto cleanup;
     }
     hal_log_debug("sign success: %s", sign);
 
-    char url[URL_SIZE_MAX];
-    COLOR_API_URL(url, URL_SIZE_MAX, server, timestamp_str, sign);
+    url_buff = calloc(1, URL_SIZE_MAX);
+    if (!url_buff) {
+        hal_log_err("Failed to alloc URL buffer");
+        goto cleanup;
+    } 
+    COLOR_API_URL(url_buff, URL_SIZE_MAX, server, timestamp_str, sign);
     
     const char headers[HEADERS_SIZE_MAX] = 
         "Referer: http://www.jd.com\r\n"
         "Content-Type: application/json\r\n";
     
-    int body_len = 0;
-    if (body_str) {
-        body_len = strlen(body_str);
-    } else {
-        body_len = 0;
-    }
+    int body_len = strlen(body_str);
     
-    hal_http_post(url, 0, headers, body_str, body_len, public_config_recv_cb, NULL);
+    ret = hal_http_post(url_buff, 0, headers, body_str, body_len, public_config_recv_cb, NULL);
+    if (ret != 0) {
+        hal_log_err("Failed to post public config");
+    }
 
-
-    free(sign);
-    return 0;
+cleanup:
+    if (sign_buff) free(sign_buff);
+    if (url_buff) free(url_buff);
+    if (sign) free(sign);
+    return ret ? -1 : 0;
 }
 
 

@@ -176,9 +176,14 @@ static int botid_register_recv_cb(void *param, unsigned char *buf, int len, int 
 
     int number;
     int json_len;
-    char json_str[HTTP_RECV_BUFFER_SIZE];
     char hex_len_str[16];
     
+    char *json_str = calloc(1, HTTP_RECV_BUFFER_SIZE);
+    if (json_str == NULL) {
+        hal_log_err("Failed to allocate memory for json_str");
+        return -1;
+    }
+
     // 解析数据格式: 十六进制长度 + \r\n + JSON数据 + \r\n + 结束标志
     int result = sscanf((const char *)buf, "%15s\r\n%2047[^\r\n]\r\n%d", hex_len_str, json_str, &number);
     
@@ -228,12 +233,14 @@ static int botid_register_recv_cb(void *param, unsigned char *buf, int len, int 
         global_botid_set(botid_str);
     }
 
+    free(json_str);
     event_manager_post_event(APP_EVENT_BOTID_POST_SUCCEED, NULL, 0, portMAX_DELAY);
     cJSON_Delete(root);
     return 0;
 failed:
     cJSON_Delete(root);
 exit:
+    free(json_str);
     event_manager_post_event(APP_EVENT_BOTID_POST_FAILED, NULL, 0, portMAX_DELAY);
     return -1;
 }
@@ -257,6 +264,10 @@ int botid_register(const char *server)
         return -1;
     }
 
+    char *sign_buff = NULL;
+    char *sign = NULL;
+    char *url_str = NULL;
+
     const char *secret_key = SECRET_KEY;
     const char *appid = APP_ID;
     const char *functionid = FUNCTION_ID;
@@ -266,20 +277,20 @@ int botid_register(const char *server)
     snprintf(timestamp_str, sizeof(timestamp_str)-1, "%llu", (unsigned long long)timestamp_ms);
     hal_log_debug("Using timestamp: %s", timestamp_str);
 
-    char buff[SIGNATURE_BUFFER_SIZE];
-    snprintf(buff, sizeof(buff), "%s&%s&%s", appid, functionid, timestamp_str);
-    hal_log_debug("buff:%s", buff);
+    sign_buff = calloc(1, SIGNATURE_BUFFER_SIZE);
+    snprintf(sign_buff, SIGNATURE_BUFFER_SIZE, "%s&%s&%s", appid, functionid, timestamp_str);
+    hal_log_debug("sign_buff:%s", sign_buff);
 
     uint8_t output[HMAC_OUTPUT_SIZE];
-    esp_err_t err = hmac_sha256_sign((const unsigned char *)secret_key, strlen(secret_key), (const unsigned char *)buff, strlen(buff), output);
+    esp_err_t err = hmac_sha256_sign((const unsigned char *)secret_key, strlen(secret_key), (const unsigned char *)sign_buff, strlen(sign_buff), output);
     if (err != ESP_OK) {
         hal_log_err("HMAC sign failed, error code: %d", err);
-        return -1;
+        goto cleanup;
     }
-    char *sign = bytes_to_hex(output, sizeof(output));
+    sign = bytes_to_hex(output, sizeof(output));
     if (sign == NULL) {
         hal_log_err("Failed to convert bytes to hex");
-        return -2;
+        goto cleanup;
     }
     hal_log_debug("sign success: %s", sign);
 
@@ -287,11 +298,18 @@ int botid_register(const char *server)
     BOTID_REGISTER_HEADER(headers, BOTID_REGISTER_BUFFER_SIZE, jwt_data);
     hal_log_debug("botid_register headers: %s", headers);
 
-    char url[URL_SIZE_MAX];
-    COLOR_API_URL(url, URL_SIZE_MAX, server, timestamp_str, sign);
+    url_str = calloc(1, URL_SIZE_MAX);
+    COLOR_API_URL(url_str, URL_SIZE_MAX, server, timestamp_str, sign);
 
-    hal_http_post(url, 0, headers, NULL, 0, botid_register_recv_cb, NULL);
+    ret = hal_http_post(url_str, 0, headers, NULL, 0, botid_register_recv_cb, NULL);
+    if (ret != 0) {
+        hal_log_err("Failed to register botid");
+    }
 
-    return -1;
+cleanup:
+    if (sign_buff) free(sign_buff);
+    if (url_str) free(url_str);
+    if (sign) free(sign);
+    return ret ? -1 : 0;
 }
 
