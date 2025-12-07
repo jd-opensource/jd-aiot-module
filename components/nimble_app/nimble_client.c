@@ -767,32 +767,24 @@ int nimble_client_handle_gap_event(struct ble_gap_event *event, void *arg)
     case BLE_GAP_EVENT_NOTIFY_RX:
         /* 处理通知数据 */
         if (client_connected && event->notify_rx.conn_handle == client_state.conn_handle) {
-            uint16_t data_len = OS_MBUF_PKTLEN(event->notify_rx.om);
-            uint8_t *data = malloc(data_len);
-            if (data) {
-                int rc = ble_hs_mbuf_to_flat(event->notify_rx.om, data, data_len, NULL);
-                if (rc != 0) {
-                    hal_log_err("Failed to parse the notification data: %d", rc);
-                }
-                // hal_log_info("recv notify data: handle=%d, len=%d", 
-                //             event->notify_rx.attr_handle, data_len);
-
+            struct os_mbuf *om = event->notify_rx.om;
+            uint8_t data[256];
+            int data_len = ble_hs_mbuf_to_flat(om, data, sizeof(data), NULL);
+            if (data_len != 0) {
+                hal_log_err("Failed to parse the notification data: %d", data_len);
+            } else {
                 if (data[2] == BLE_NOTIFY_BIND_RESPONSE) {
-                    hal_log_info("recv bind response");
+                    hal_log_debug("recv bind response");
                     bind_response_handle(data, data_len);
                 } else {
-                    /* 调用用户设置的回调函数或默认处理函数 */
                     if (notify_callback) {
                         notify_callback(event->notify_rx.conn_handle, 
                                     event->notify_rx.attr_handle, data, data_len);
                     } else {
                         nimble_client_default_notify_handler(event->notify_rx.conn_handle, 
-                                                        event->notify_rx.attr_handle, data, data_len);
+                                    event->notify_rx.attr_handle, data, data_len);
                     }
                 }
-                free(data);
-            } else {
-                hal_log_err("malloc notify buff failed.");
             }
         }
         return 0;

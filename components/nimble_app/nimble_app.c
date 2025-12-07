@@ -83,16 +83,18 @@ static int svc_dat_set(uint8_t *svc_dat, uint32_t pid, const char *did, const ui
  */
 void start_advertise(void)
 {
-    struct ble_gap_adv_params adv_params;
-    struct ble_hs_adv_fields fields;
-    const char *name;
+    struct ble_gap_adv_params adv_params = {0};
+    struct ble_hs_adv_fields fields = {0};
+    char *name;
     int rc;
-
-    memset(&fields, 0, sizeof fields);
 
     fields.flags = BLE_HS_ADV_F_DISC_GEN |
                    BLE_HS_ADV_F_BREDR_UNSUP;
 
+    if (_svc_dat[0] == '\0') {
+        hal_log_err("svc_dat is NULL");
+        return;
+    }
     fields.svc_data_uuid16 = _svc_dat;
     fields.svc_data_uuid16_len = sizeof(_svc_dat);
 
@@ -115,7 +117,6 @@ void start_advertise(void)
     }
 
     /* 开始广播 */
-    // memset(&adv_params, 0, sizeof adv_params);
     adv_params.conn_mode = BLE_GAP_CONN_MODE_UND;
     adv_params.disc_mode = BLE_GAP_DISC_MODE_GEN;
     adv_params.itvl_min = 160;

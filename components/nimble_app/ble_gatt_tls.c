@@ -264,6 +264,8 @@ static void app_data_recv(int conn_id, uint8_t *data, size_t len)
 
 static void do_disconnect_action(void)
 {
+    aciga_gatt_tls_disconnect(current_conn);
+
     nimble_client_disconnect();
     if (!handshake_succeed) {
         update_handshake_fail_time();
@@ -317,7 +319,7 @@ int nimble_server_gap_event(struct ble_gap_event *event, void *arg)
         return 0;
     case BLE_GAP_EVENT_DISCONNECT:
         hal_log_info("BLE_GAP_EVENT_DISCONNECT; reason=%d", event->disconnect.reason);
-        // do_disconnect_action();
+        do_disconnect_action();
         /* 重置GATT TLS连接句柄 */
         ble_gatt_tls_reset_connection();
         
