@@ -194,8 +194,8 @@ static void retry_init_packet_task(void *param)
 
 static void bind_response_handle(const uint8_t *data, uint16_t len)
 {
-    if (data == NULL || len != 10) {
-        hal_log_err("data is null or len is not 10");
+    if (len != 10) {
+        hal_log_err("len is not 10");
         return;
     }
     uint16_t ad_data_len = data[1] << 8 | data[0];
@@ -768,10 +768,11 @@ int nimble_client_handle_gap_event(struct ble_gap_event *event, void *arg)
         /* 处理通知数据 */
         if (client_connected && event->notify_rx.conn_handle == client_state.conn_handle) {
             struct os_mbuf *om = event->notify_rx.om;
-            uint8_t data[256];
-            int data_len = ble_hs_mbuf_to_flat(om, data, sizeof(data), NULL);
-            if (data_len != 0) {
-                hal_log_err("Failed to parse the notification data: %d", data_len);
+            uint8_t data[256] = {0};
+            uint16_t data_len = OS_MBUF_PKTLEN(event->notify_rx.om);
+            int rc = ble_hs_mbuf_to_flat(om, data, data_len, NULL);
+            if (rc != 0) {
+                hal_log_err("Failed to parse the notification data");
             } else {
                 if (data[2] == BLE_NOTIFY_BIND_RESPONSE) {
                     hal_log_debug("recv bind response");
