@@ -13,12 +13,6 @@
 #define DOMAIN_URL_MAX_LEN      128
 #define XIOT_ADDRESS_MAX_LEN    1024
 
-// NTP服务器配置
-#define NTP_SERVER1             "pool.ntp.org"
-#define NTP_SERVER2             "ntp4.aliyun.com"
-#define NTP_SYNC_TIMEOUT_MS     10000  // 10秒超时
-
-
 #define KV_BLE_BIND         "kv_ble_bind"
 #define KV_BIND             "bind"
 #define KV_SSID             "ssid"

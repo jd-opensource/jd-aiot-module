@@ -46,7 +46,7 @@ void ac_test_run_all_tests(void) {
     ac_test_temp_compensation();
     
     ac_query_status();
-    ac_control_send();
+    ac_send_protocol();
     ac_control_buzzer(BUZZER_SOUND_ONCE);
     ac_send_status_response();
     ac_get_led_response();
@@ -64,130 +64,130 @@ void ac_test_boolean_setters(void) {
     ac_set_command_status(AC_CMD_POWER, true);
     ac_get_current_status(&test_status);
     AC_TEST_ASSERT(test_status.power == true, "设置电源开启");
-    ac_control_send();
+    ac_send_protocol();
     vTaskDelay(1000 / portTICK_PERIOD_MS);
     
     ac_set_command_status(AC_CMD_POWER, false);
     ac_get_current_status(&test_status);
     AC_TEST_ASSERT(test_status.power == false, "设置电源关闭");
-    ac_control_send();
+    ac_send_protocol();
     vTaskDelay(1000 / portTICK_PERIOD_MS);
     
     // 测试上下扫风
     ac_set_command_status(AC_CMD_SWING_VERTICAL, true);
     ac_get_current_status(&test_status);
     AC_TEST_ASSERT(test_status.swing_vertical == true, "设置上下扫风开启");
-    ac_control_send();
+    ac_send_protocol();
     vTaskDelay(1000 / portTICK_PERIOD_MS);
     
     ac_set_command_status(AC_CMD_SWING_VERTICAL, false);
     ac_get_current_status(&test_status);
     AC_TEST_ASSERT(test_status.swing_vertical == false, "设置上下扫风关闭");
-    ac_control_send();
+    ac_send_protocol();
     vTaskDelay(1000 / portTICK_PERIOD_MS);
     
     // 测试左右扫风
     ac_set_command_status(AC_CMD_SWING_HORIZONTAL, true);
     ac_get_current_status(&test_status);
     AC_TEST_ASSERT(test_status.swing_horizontal == true, "设置左右扫风开启");
-    ac_control_send();
+    ac_send_protocol();
     vTaskDelay(1000 / portTICK_PERIOD_MS);
     
     ac_set_command_status(AC_CMD_SWING_HORIZONTAL, false);
     ac_get_current_status(&test_status);
     AC_TEST_ASSERT(test_status.swing_horizontal == false, "设置左右扫风关闭");
-    ac_control_send();
+    ac_send_protocol();
     vTaskDelay(1000 / portTICK_PERIOD_MS);
     
     // 测试ECO模式
     ac_set_command_status(AC_CMD_ECO_MODE, true);
     ac_get_current_status(&test_status);
     AC_TEST_ASSERT(test_status.eco_mode == true, "设置ECO模式开启");
-    ac_control_send();
+    ac_send_protocol();
     vTaskDelay(1000 / portTICK_PERIOD_MS);
     
     ac_set_command_status(AC_CMD_ECO_MODE, false);
     ac_get_current_status(&test_status);
     AC_TEST_ASSERT(test_status.eco_mode == false, "设置ECO模式关闭");
-    ac_control_send();
+    ac_send_protocol();
     vTaskDelay(1000 / portTICK_PERIOD_MS);
 
     // 测试显示功能
     ac_set_command_status(AC_CMD_DISPLAY, true);
     ac_get_current_status(&test_status);
     AC_TEST_ASSERT(test_status.display == true, "设置显示功能开启");
-    ac_control_send();
+    ac_send_protocol();
     vTaskDelay(1000 / portTICK_PERIOD_MS);
 
     ac_set_command_status(AC_CMD_DISPLAY, false);
     ac_get_current_status(&test_status);
     AC_TEST_ASSERT(test_status.display == false, "设置显示功能关闭");
-    ac_control_send();
+    ac_send_protocol();
     vTaskDelay(1000 / portTICK_PERIOD_MS);
 
     // 测试健康模式
     ac_set_command_status(AC_CMD_HEALTH_MODE, true);
     ac_get_current_status(&test_status);
     AC_TEST_ASSERT(test_status.health_mode == true, "设置健康模式开启");
-    ac_control_send();
+    ac_send_protocol();
     vTaskDelay(1000 / portTICK_PERIOD_MS);
 
     ac_set_command_status(AC_CMD_HEALTH_MODE, false);
     ac_get_current_status(&test_status);
     AC_TEST_ASSERT(test_status.health_mode == false, "设置健康模式关闭");
-    ac_control_send();
+    ac_send_protocol();
     vTaskDelay(1000 / portTICK_PERIOD_MS);
 
     // 测试强力模式
     ac_set_command_status(AC_CMD_STRONG_MODE, true);
     ac_get_current_status(&test_status);
     AC_TEST_ASSERT(test_status.strong_mode == true, "设置强力模式开启");
-    ac_control_send();
+    ac_send_protocol();
     vTaskDelay(1000 / portTICK_PERIOD_MS);
 
     ac_set_command_status(AC_CMD_STRONG_MODE, false);
     ac_get_current_status(&test_status);
     AC_TEST_ASSERT(test_status.strong_mode == false, "设置强力模式关闭");
-    ac_control_send();
+    ac_send_protocol();
     vTaskDelay(1000 / portTICK_PERIOD_MS);
 
     // 测试人感功能
     ac_set_command_status(AC_CMD_HUMAN_SENSING, true);
     ac_get_current_status(&test_status);
     AC_TEST_ASSERT(test_status.human_sensing == true, "设置人感功能开启");
-    ac_control_send();
+    ac_send_protocol();
     vTaskDelay(1000 / portTICK_PERIOD_MS);
 
     ac_set_command_status(AC_CMD_HUMAN_SENSING, false);
     ac_get_current_status(&test_status);
     AC_TEST_ASSERT(test_status.human_sensing == false, "设置人感功能关闭");
-    ac_control_send();
+    ac_send_protocol();
     vTaskDelay(1000 / portTICK_PERIOD_MS);
 
     // 测试自清洁模式
     ac_set_command_status(AC_CMD_SELF_CLEANING, true);
     ac_get_current_status(&test_status);
     AC_TEST_ASSERT(test_status.self_cleaning == true, "设置自清洁模式开启");
-    ac_control_send();
+    ac_send_protocol();
     vTaskDelay(1000 / portTICK_PERIOD_MS);
 
     ac_set_command_status(AC_CMD_SELF_CLEANING, false);
     ac_get_current_status(&test_status);
     AC_TEST_ASSERT(test_status.self_cleaning == false, "设置自清洁模式关闭");
-    ac_control_send();
+    ac_send_protocol();
     vTaskDelay(1000 / portTICK_PERIOD_MS);
 
     // 测试电辅热功能
     ac_set_command_status(AC_CMD_AUXILIARY_HEAT, true);
     ac_get_current_status(&test_status);
     AC_TEST_ASSERT(test_status.auxiliary_heat == true, "设置电辅热功能开启");
-    ac_control_send();
+    ac_send_protocol();
     vTaskDelay(1000 / portTICK_PERIOD_MS);
 
     ac_set_command_status(AC_CMD_AUXILIARY_HEAT, false);
     ac_get_current_status(&test_status);
     AC_TEST_ASSERT(test_status.auxiliary_heat == false, "设置电辅热功能关闭");
-    ac_control_send();
+    ac_send_protocol();
     vTaskDelay(1000 / portTICK_PERIOD_MS);
 
     hal_log_info("布尔类型setter函数测试完成");
@@ -203,81 +203,81 @@ void ac_test_numeric_setters(void) {
     ac_set_mode(AC_MODE_AUTO);
     ac_get_current_status(&test_status);
     AC_TEST_ASSERT(test_status.mode == AC_MODE_AUTO, "设置自动模式");
-    ac_control_send();
+    ac_send_protocol();
     vTaskDelay(1000 / portTICK_PERIOD_MS);
 
     ac_set_mode(AC_MODE_COOL);
     ac_get_current_status(&test_status);
     AC_TEST_ASSERT(test_status.mode == AC_MODE_COOL, "设置制冷模式");
-    ac_control_send();
+    ac_send_protocol();
     vTaskDelay(1000 / portTICK_PERIOD_MS);
 
     ac_set_mode(AC_MODE_HEAT);
     ac_get_current_status(&test_status);
     AC_TEST_ASSERT(test_status.mode == AC_MODE_HEAT, "设置制热模式");
-    ac_control_send();
+    ac_send_protocol();
     vTaskDelay(1000 / portTICK_PERIOD_MS);
 
     ac_set_mode(AC_MODE_DRY);
     ac_get_current_status(&test_status);
     AC_TEST_ASSERT(test_status.mode == AC_MODE_DRY, "设置除湿模式");
-    ac_control_send();
+    ac_send_protocol();
     vTaskDelay(1000 / portTICK_PERIOD_MS);
 
     ac_set_mode(AC_MODE_FAN);
     ac_get_current_status(&test_status);
     AC_TEST_ASSERT(test_status.mode == AC_MODE_FAN, "设置送风模式");
-    ac_control_send();
+    ac_send_protocol();
     vTaskDelay(1000 / portTICK_PERIOD_MS);
 
     // 测试温度设置
     ac_set_temperature(16);
     ac_get_current_status(&test_status);
     AC_TEST_ASSERT(test_status.temperature == 16, "设置温度16度");
-    ac_control_send();
+    ac_send_protocol();
     vTaskDelay(1000 / portTICK_PERIOD_MS);
 
     ac_set_temperature(25);
     ac_get_current_status(&test_status);
     AC_TEST_ASSERT(test_status.temperature == 25, "设置温度25度");
-    ac_control_send();
+    ac_send_protocol();
     vTaskDelay(1000 / portTICK_PERIOD_MS);
 
     ac_set_temperature(31);
     ac_get_current_status(&test_status);
     AC_TEST_ASSERT(test_status.temperature == 31, "设置温度31度");
-    ac_control_send();
+    ac_send_protocol();
     vTaskDelay(1000 / portTICK_PERIOD_MS);
 
     // 测试风速设置
     ac_set_fan_speed(FAN_AUTO);
     ac_get_current_status(&test_status);
     AC_TEST_ASSERT(test_status.fan_level == FAN_AUTO, "设置自动风速");
-    ac_control_send();
+    ac_send_protocol();
     vTaskDelay(1000 / portTICK_PERIOD_MS);
 
     ac_set_fan_speed(FAN_LOW);
     ac_get_current_status(&test_status);
     AC_TEST_ASSERT(test_status.fan_level == FAN_LOW, "设置低风速");
-    ac_control_send();
+    ac_send_protocol();
     vTaskDelay(1000 / portTICK_PERIOD_MS);
 
     ac_set_fan_speed(FAN_MIDDLE);
     ac_get_current_status(&test_status);
     AC_TEST_ASSERT(test_status.fan_level == FAN_MIDDLE, "设置中风速");
-    ac_control_send();
+    ac_send_protocol();
     vTaskDelay(1000 / portTICK_PERIOD_MS);
 
     ac_set_fan_speed(FAN_HIGH);
     ac_get_current_status(&test_status);
     AC_TEST_ASSERT(test_status.fan_level == FAN_HIGH, "设置高风速");
-    ac_control_send();
+    ac_send_protocol();
     vTaskDelay(1000 / portTICK_PERIOD_MS);
 
     ac_set_fan_speed(FAN_SLEEP_ON);
     ac_get_current_status(&test_status);
     AC_TEST_ASSERT(test_status.fan_level == FAN_SLEEP_ON, "设置睡眠风速");
-    ac_control_send();
+    ac_send_protocol();
     vTaskDelay(1000 / portTICK_PERIOD_MS);
 
     hal_log_info("数值类型setter函数测试完成");
@@ -294,13 +294,13 @@ void ac_test_timer_functions(void) {
     ac_get_current_status(&test_status);
     AC_TEST_ASSERT(test_status.timer_on_enabled == true && test_status.timer_on_minutes == 30, 
                    "设置定时开300分钟");
-    ac_control_send();
+    ac_send_protocol();
     vTaskDelay(1000 / portTICK_PERIOD_MS);
 
     ac_control_scheduled_open(0);
     ac_get_current_status(&test_status);
     AC_TEST_ASSERT(test_status.timer_on_enabled == false, "关闭定时开功能");
-    ac_control_send();
+    ac_send_protocol();
     vTaskDelay(1000 / portTICK_PERIOD_MS);
 
     // 测试定时关功能
@@ -308,13 +308,13 @@ void ac_test_timer_functions(void) {
     ac_get_current_status(&test_status);
     AC_TEST_ASSERT(test_status.timer_off_enabled == true && test_status.timer_off_minutes == 60, 
                    "设置定时关600分钟");
-    ac_control_send();
+    ac_send_protocol();
     vTaskDelay(1000 / portTICK_PERIOD_MS);
 
     ac_control_scheduled_close(0);
     ac_get_current_status(&test_status);
     AC_TEST_ASSERT(test_status.timer_off_enabled == false, "关闭定时关功能");
-    ac_control_send();
+    ac_send_protocol();
     vTaskDelay(1000 / portTICK_PERIOD_MS);
 
     // 测试同时设置定时开关
@@ -324,7 +324,7 @@ void ac_test_timer_functions(void) {
     AC_TEST_ASSERT(test_status.timer_on_enabled == true && test_status.timer_on_minutes == 120 &&
                    test_status.timer_off_enabled == true && test_status.timer_off_minutes == 180,
                    "同时设置定时开1200分钟和定时关1800分钟");
-    ac_control_send();
+    ac_send_protocol();
     vTaskDelay(1000 / portTICK_PERIOD_MS);
 
     hal_log_info("定时功能测试完成");
@@ -340,25 +340,25 @@ void ac_test_temp_compensation(void) {
     ac_set_temp_compensation(TEMP_COMPENSATION_MINUS_2);
     ac_get_current_status(&test_status);
     AC_TEST_ASSERT(test_status.temp_compensation == TEMP_COMPENSATION_MINUS_2, "设置温度补偿-2");
-    ac_control_send();
+    ac_send_protocol();
     vTaskDelay(1000 / portTICK_PERIOD_MS);
 
     ac_set_temp_compensation(TEMP_COMPENSATION_MINUS_1);
     ac_get_current_status(&test_status);
     AC_TEST_ASSERT(test_status.temp_compensation == TEMP_COMPENSATION_MINUS_1, "设置温度补偿-1");
-    ac_control_send();
+    ac_send_protocol();
     vTaskDelay(1000 / portTICK_PERIOD_MS);
 
     ac_set_temp_compensation(TEMP_COMPENSATION_0);
     ac_get_current_status(&test_status);
     AC_TEST_ASSERT(test_status.temp_compensation == TEMP_COMPENSATION_0, "设置温度补偿0");
-    ac_control_send();
+    ac_send_protocol();
     vTaskDelay(1000 / portTICK_PERIOD_MS);
 
     ac_set_temp_compensation(TEMP_COMPENSATION_1);
     ac_get_current_status(&test_status);
     AC_TEST_ASSERT(test_status.temp_compensation == TEMP_COMPENSATION_1, "设置温度补偿+1");
-    ac_control_send();
+    ac_send_protocol();
     vTaskDelay(1000 / portTICK_PERIOD_MS);
     
     ac_set_temp_compensation(TEMP_COMPENSATION_2);

@@ -36,6 +36,7 @@
 
 #define AC_SRV_OTA               5
 #define AC_PIID_PROGRESS         2 // u8
+#define AC_PIID_MD5              3 // string
 #define AC_PIID_UPDATE_FIRM      5 // string
 #define AC_PIID_URL              6 // string
 #define AC_PIID_FIRM_INFO        7 // combine
@@ -91,5 +92,14 @@ typedef enum {
 
 #define TIMER_COMBINATION_NUM       3
 #define COUNTDOWN_COMBINATION_NUM   4
+
+
+typedef enum {
+    AC_VAL_FAN_SPEED_AUTO = 0,
+    AC_VAL_FAN_SPEED_LOW,
+    AC_VAL_FAN_SPEED_MID,
+    AC_VAL_FAN_SPEED_HIGH,
+} fan_speed_val_t;
+
 
 #endif

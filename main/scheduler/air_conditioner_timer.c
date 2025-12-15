@@ -2,7 +2,7 @@
 
 #include "hal_log.h"
 #include "object_model.h"
-#include "air_controller.h"
+#include "ac_protocol.h"
 #include "timer_scheduler.h"
 #include "air_conditioner_timer.h"
 
@@ -14,9 +14,11 @@ static timer_prop_t timer_props[MAX_TIMER_TASK_COUNT] = {0};
 
 static void air_conditioner_timer_cb(void *user_data)
 {
-    bool on_off = (bool)user_data;
-    ac_set_command_status(AC_CMD_POWER, on_off);
-    ac_control_send();
+    ac_set_value_t val = {0};
+    val.type = XIOT_PROPERTY_TYPE_BOOL;
+    val.val_bool = (bool)user_data;
+    ac_set_command_status(AC_CMD_POWER, val);
+    ac_send_protocol();
 }
 
 int air_conditioner_set_timer(uint32_t piid, uint32_t timestamp, uint32_t countdown_sec, bool on_off, bool valid)
