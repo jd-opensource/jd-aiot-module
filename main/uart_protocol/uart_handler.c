@@ -2,10 +2,9 @@
 #include "driver/gpio.h"
 #include <string.h>
 
-#include "air_controller.h"
 #include "hal_log.h"
 #include "dev_info.h"
-
+#include "ac_protocol.h"
 
 #define UART_PORT_NUM       UART_NUM_1
 #define UART_BAUD_RATE      115200
@@ -251,7 +250,6 @@ void uart_recvive_task(void *pvParameters)
 
 void uart_recive_handler(void)
 {
-    uart_init();
     xTaskCreate(uart_recvive_task, "uart_recvive_task", 4096, NULL, 5, NULL);
 }
 
