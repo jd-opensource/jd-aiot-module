@@ -16,7 +16,6 @@ static uint64_t cli_tx_time = 0;
 static uint64_t g_time_sync_timer = 0;
 
 #define TIME_SYNC_TIMEOUT           (120 * 60 * 1000)   // 2 hour
-#define TIME_SYNC_REPEAT            65535
 
 static void timestamp_request(void *p)
 {
@@ -64,7 +63,7 @@ int timestamp_set(uint64_t timestamp)
 
 void time_sync_timer_create(void)
 {
-    evloop_timer_create(get_quick_evloop(), TIME_SYNC_TIMEOUT, TIME_SYNC_REPEAT, timestamp_request, NULL, NULL);
+    evloop_timer_create(get_quick_evloop(), TIME_SYNC_TIMEOUT, 1, timestamp_request, NULL, NULL);
 }
 
 void time_sync_timer_delete(void)
