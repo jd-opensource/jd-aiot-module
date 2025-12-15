@@ -295,23 +295,39 @@ void wifi_manager_get_mac(char *mac_str, size_t len)
 
 /* ==================== 扫描接口实现 ==================== */
 
-esp_err_t wifi_manager_start_scan(void)
+esp_err_t wifi_manager_start_scan(const char *target_ssid)
 {
     if (!g_wifi_ctx.initialized) {
         return ESP_ERR_INVALID_STATE;
     }
-    
+
     hal_log_info("Start WiFi scan");
-    
+
     wifi_scan_config_t scan_config = {
-        .ssid = NULL,
-        .bssid = NULL,
+        .ssid = (uint8_t *)target_ssid,
         .channel = 0,
-        .show_hidden = false
+        .scan_type = WIFI_SCAN_TYPE_ACTIVE,
     };
-    
     return esp_wifi_scan_start(&scan_config, false);
 }
+
+// esp_err_t wifi_manager_start_scan(void)
+// {
+//     if (!g_wifi_ctx.initialized) {
+//         return ESP_ERR_INVALID_STATE;
+//     }
+    
+//     hal_log_info("Start WiFi scan");
+    
+//     wifi_scan_config_t scan_config = {
+//         .ssid = NULL,
+//         .bssid = NULL,
+//         .channel = 0,
+//         .show_hidden = false
+//     };
+    
+//     return esp_wifi_scan_start(&scan_config, false);
+// }
 
 esp_err_t wifi_manager_get_scan_results(wifi_mgr_ap_info_t *ap_list, uint16_t *count)
 {

@@ -135,7 +135,7 @@ void wifi_manager_get_mac(char *mac_str, size_t len);
 /**
  * @brief 启动 WiFi 扫描
  */
-esp_err_t wifi_manager_start_scan(void);
+esp_err_t wifi_manager_start_scan(const char *target_ssid);
 
 /**
  * @brief 获取扫描结果
