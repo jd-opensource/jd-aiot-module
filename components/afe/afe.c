@@ -17,14 +17,16 @@
 #include "esp_board_init.h"
 #include "model_path.h"
 #include "string.h"
+#include "ringbuf.h"
 
 //#include "state.h"
 #include "joyinside_event.h"
 #include "afe.h"
 
-int detect_flag = 0;
+//int detect_flag = 0;
 static const esp_afe_sr_iface_t *afe_handle = NULL;
 static volatile int task_flag = 0;
+static ringbuf_handle_t __rb_data = NULL;
 
 void feed_Task(void *arg)
 {
@@ -61,7 +63,7 @@ void detect_Task(void *arg)
     afe_handle->set_wakenet_threshold(afe_data, 2, 0.6); // set model2's threshold to 0.6
     afe_handle->reset_wakenet_threshold(afe_data, 1);    // reset model1's threshold to default
     afe_handle->reset_wakenet_threshold(afe_data, 2);    // reset model2's threshold to default
-
+    int dflag = 0; //
     while (task_flag) {
         afe_fetch_result_t* res = afe_handle->fetch(afe_data); 
         if (!res || res->ret_value == ESP_FAIL) {
@@ -76,7 +78,27 @@ void detect_Task(void *arg)
             printf("-----------LISTENING-----------\n");
             //player auido
             joyinside_set_event(JOYINSIDE_WAKEUP_EVENT);
+            dflag = 1;
+            rb_reset(__rb_data);
         }
+
+        if (dflag > 0 ) {
+            if (res->vad_state == VAD_SILENCE ) { //唤醒，且数据为noice的情况下进入
+                if (dflag ++ > 30) {    
+                    printf("\n\n>>>>talk stop.\n\n");
+                    dflag = 0;
+                }
+            } else {
+                dflag = 1;
+                memcpy(buff, res->data, afe_chunksize * sizeof(int16_t));
+                if (rb_bytes_available(__rb_data) < (afe_chunksize * 1 * sizeof(int16_t))) {
+                    printf("ERROR! rb_debug[1] slow!!!\n");
+                }
+                rb_write(__rb_data, (char *)buff, afe_chunksize * 1 * sizeof(int16_t), 10/portTICK_PERIOD_MS);
+            }
+            
+        }      
+        //printf("vad state: %s\n", res->vad_state==VAD_SILENCE ? "noise" : "speech");
     }
     if (buff) {
         free(buff);
@@ -85,10 +107,18 @@ void detect_Task(void *arg)
     vTaskDelete(NULL);
 }
 
+#define AUDIO_SAMPLE_RATE 16000
+#define AUDIO_CHANNEL_BITS 16
+
 void afe_init(joyinside_event_cb_t wake_up_process, void *wakeup_params)
 {
-    ESP_ERROR_CHECK(esp_board_init(16000, 1, 16));
+    ESP_ERROR_CHECK(esp_board_init(AUDIO_SAMPLE_RATE, 1, AUDIO_CHANNEL_BITS));
     // ESP_ERROR_CHECK(esp_sdcard_init("/sdcard", 10));
+    #define CACHE_SEC 4
+    __rb_data = rb_create(CACHE_SEC * AUDIO_SAMPLE_RATE * (AUDIO_CHANNEL_BITS/8), 1);   // 4s ringbuf
+    if (!__rb_data) {
+        printf(">>Create auido ringbuf error.\n");
+    }
 
     srmodel_list_t *models = esp_srmodel_init("model");
     if (models) {
@@ -100,7 +130,11 @@ void afe_init(joyinside_event_cb_t wake_up_process, void *wakeup_params)
     }
 
     afe_config_t *afe_config = afe_config_init(esp_get_input_format(), models, AFE_TYPE_SR, AFE_MODE_LOW_COST);
-    
+    afe_config->vad_init = true;           // 是否在AFE流水线中初始化VAD，默认启用
+    afe_config->vad_min_noise_ms = 1000;  // 噪声/静音段的最短持续时间（毫秒）
+    afe_config->vad_min_speech_ms = 128;  // 语音段的最短持续时间（毫秒）
+    afe_config->vad_delay_ms = 128;       // VAD首帧触发到语音首帧数据的延迟量
+    afe_config->vad_mode = VAD_MODE_1;    // 模式值越大，语音触发概率越高
     // print/modify wake word model. 
     if (afe_config->wakenet_model_name) {
         printf("wakeword model in AFE config: %s\n", afe_config->wakenet_model_name);
@@ -112,14 +146,18 @@ void afe_init(joyinside_event_cb_t wake_up_process, void *wakeup_params)
     afe_handle = esp_afe_handle_from_config(afe_config);
     esp_afe_sr_data_t *afe_data = afe_handle->create_from_config(afe_config);
     //afe_handle->destroy(afe_data);
-
-    // 
+ 
     afe_config_free(afe_config);
     
     task_flag = 1;
     xTaskCreatePinnedToCore(&feed_Task, "feed", 8 * 1024, (void*)afe_data, 5, NULL, 0);
     xTaskCreatePinnedToCore(&detect_Task, "detect", 4 * 1024, (void*)afe_data, 5, NULL, 1);
     joyinside_event_register(JOYINSIDE_WAKEUP_EVENT, wake_up_process, wakeup_params);
+}
+
+int get_afe_auido(char *buf, int len, int timeout_ms)
+{
+    return rb_read(__rb_data, buf, len, timeout_ms/portTICK_PERIOD_MS);
 }
 
 void afe_finish()
