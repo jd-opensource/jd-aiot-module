@@ -1,0 +1,9 @@
+idf_component_register(
+    SRCS
+        "main.c"
+        "ntp.c"
+        "ble.c"
+    INCLUDE_DIRS
+        "../include"
+        "./"
+)
