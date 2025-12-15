@@ -17,6 +17,7 @@ struct network {
     void (*disconnect)(network_t *pNetwork);
     int (*write)(network_t *pNetwork, const uint8_t *buf, int len, uint32_t timeout_ms);
     int (*read)(network_t *pNetwork, uint8_t *buf, int len, uint32_t timeout_ms);
+    NETWORK_TYPE type;
 };
 
 network_t *network_new(NETWORK_TYPE type);
@@ -24,7 +25,9 @@ void network_delete(network_t *pNetwork);
 
 int network_read_len(network_t *pNetwork, uint8_t *buf, int len, uint32_t timeout_ms);
 
-void network_tls_set_params(network_t *pNetwork, const tls_param_t *param);
+void network_tls_set_params(network_t *pNetwork, tls_param_t *param);
+void network_tls_free_params(network_t *pNetwork);
 
+int network_fd(network_t *pNetwork);
 
 #endif

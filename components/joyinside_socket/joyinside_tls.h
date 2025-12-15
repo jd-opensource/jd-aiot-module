@@ -37,5 +37,6 @@ void joyinside_tls_disconnect(void *ctx);
 int joyinside_tls_write(void *ctx, const unsigned char *buf, uint32_t len, uint32_t timeout_ms);
 int joyinside_tls_read(void *ctx, unsigned char *buf, size_t len, uint32_t timeout_ms);
 int joyinside_tls_read_len(void *ctx, unsigned char *buf, size_t len, uint32_t timeout_ms);
+int joyinside_tls_fd(void *ctx);
 
 #endif

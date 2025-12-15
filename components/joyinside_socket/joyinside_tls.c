@@ -252,6 +252,7 @@ int joyinside_tls_read(void *ctx, unsigned char *buf, size_t len, uint32_t timeo
     tls_ctx_t *tls_ctx = (tls_ctx_t *)ctx;
 
     mbedtls_ssl_conf_read_timeout(&(tls_ctx->ssl_conf), timeout_ms);
+
     int ret = mbedtls_ssl_read(&(tls_ctx->ssl), buf, len);
     if (ret >= 0)
         return ret;
@@ -277,4 +278,10 @@ int joyinside_tls_read_len(void *ctx, unsigned char *buf, size_t len, uint32_t t
         return ret;
 
     return recv_len;
+}
+
+int joyinside_tls_fd(void *ctx)
+{
+    tls_ctx_t *tls_ctx = (tls_ctx_t *)ctx;
+    return (int)tls_ctx->socket_fd.fd;
 }

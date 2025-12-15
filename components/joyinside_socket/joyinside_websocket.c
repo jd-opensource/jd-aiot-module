@@ -8,7 +8,7 @@
 #include "joyinside_network.h"
 #include "joyinside_log.h"
 #include "url_parse.h"
-
+#include "certificates.h"
 
 
 #define WS_FIN                      0x80
@@ -27,58 +27,79 @@
 
 #define WS_READ_MAX_TIMEOUT         5000 //ms
 
+#define WS_HANDSHAKE_BUF 1024
 
 static int _ws_handshake(network_t *pNetwork, const char *host, int port, char *path, uint32_t timeout_ms)
 {
-    char buf[512];
-    int len = snprintf(buf, sizeof(buf),
+    char *buf = (char *)malloc(WS_HANDSHAKE_BUF);
+    if (!buf) {
+        joyinside_log_err("OOM at alloc ws handshake head buffer.");
+        return -1;
+    }
+    memset(buf, 0x00, WS_HANDSHAKE_BUF);
+    int len = snprintf(buf, WS_HANDSHAKE_BUF,
                          "GET %s HTTP/1.1\r\n"
                          "Connection: Upgrade\r\n"
                          "host: %s:%d\r\n"
                          "Upgrade: websocket\r\n"
+                         "Connection: Upgrade\r\n"
                          "Sec-WebSocket-Version: 13\r\n"
-                         "Sec-WebSocket-Key: %s\r\n\r\n", path, host, port, "w4v7O6xFTi36lq3RNcgctw==");
-
-    if (len >= sizeof(buf)) {
-        joyinside_log_err("handshake buf size(%d) is too small for header(%d)", sizeof(buf), len);
+                         "Sec-WebSocket-Key: %s\r\n\r\n", 
+                         path, host, port, "w4v7O6xFTi36lq3RNcgctw==");
+    printf("header(%d): \n%s\n", strlen(buf), buf);
+    if (len >= WS_HANDSHAKE_BUF) {
+        joyinside_log_err("handshake buf size(%d) is too small for header(%d)", WS_HANDSHAKE_BUF, len);
+        free(buf);
         return -1;
     }
 
     int ret = pNetwork->write(pNetwork, (uint8_t *)buf, len, timeout_ms);
+    //free(buf); buf = NULL;
     if (ret != len) {
         joyinside_log_err("handshake write fail, ret(%d), want(%d)", ret, len);
+        free(buf);
         return -1;
     }
 
+    memset(buf, 0x00, WS_HANDSHAKE_BUF);
     len = 0;
+
     do {
-        if ((ret = pNetwork->read(pNetwork, (uint8_t *)buf + len, sizeof(buf) - 1 - len, timeout_ms)) <= 0) {
+        if ((ret = pNetwork->read(pNetwork, (uint8_t *)buf + len, WS_HANDSHAKE_BUF - 1 - len, timeout_ms)) <= 0) {
             joyinside_log_err("handshake read fail, ret(%d)", ret);
             return -1;
         }
         len += ret;
-        buf[len] = 0;
+        buf[len] = '\0';
         joyinside_log_debug("handshake recv(%d):\n%s", len, buf);
-    } while (NULL == strstr(buf, "\r\n\r\n") && len < sizeof(buf) - 1);
-
+    } while (NULL == strstr(buf, "\r\n\r\n") && len < (WS_HANDSHAKE_BUF - 1));
+    #if 0
     if (strcasestr(buf, "Sec-WebSocket-Accept:") == NULL) {
         joyinside_log_err("handshake Sec-WebSocket-Accept not found");
         return -1;
     }
+    #endif
 
     joyinside_log_debug("websocket handshake success");
+    free(buf);
     return 0;
 }
 
-void *joyinside_ws_connect(const char *url, int opt_port, const tls_param_t *tls_param, uint32_t timeout_ms)
+void *joyinside_ws_connect(const char *url, int opt_port, tls_param_t *tls_param, uint32_t timeout_ms)
 {
-    char host[128], path[128], scheme[8];
-    int port;
-    network_t *pNetwork;
-
-    if(0 != url_parse(url, scheme, sizeof(scheme), host, sizeof(host), &port, path, sizeof(path))) {
-        joyinside_log_err("url parse fail! (%s)", url);
+    #define WEBSOCKET_PATH_LEN 512
+    char host[64], scheme[8];
+    char *path = malloc(WEBSOCKET_PATH_LEN);
+    if (!path) {
+        joyinside_log_err("OOM at alloc websocket path len: %d", WEBSOCKET_PATH_LEN);
         return NULL;
+    }
+    int port;
+    network_t *pNetwork = NULL;
+
+    if(0 != url_parse(url, scheme, sizeof(scheme), host, sizeof(host), &port, path, WEBSOCKET_PATH_LEN)) {
+        joyinside_log_err("url parse fail! (%s)", url);
+        goto fail;
     }
 
     if (port == 0)
@@ -94,12 +115,12 @@ void *joyinside_ws_connect(const char *url, int opt_port, const tls_param_t *tls
         if (port == 0)
             port = 80;
     }
-
+    
     if (pNetwork->connect(pNetwork, host, port, timeout_ms) != 0) {
         joyinside_log_err("network connect fail");
         goto fail;
     }
-
+    
     if (_ws_handshake(pNetwork, host, port, path, timeout_ms) != 0) {
         pNetwork->disconnect(pNetwork);
         goto fail;
@@ -108,9 +129,24 @@ void *joyinside_ws_connect(const char *url, int opt_port, const tls_param_t *tls
     return pNetwork;
 
 fail:
+    if (path) {
+        free(path);
+    }
     network_delete(pNetwork);
     return NULL;
 }
+
+void *joyinside_ws_default_connect(const char *url)
+{
+    tls_param_t *tls_param = (tls_param_t *)calloc(1, sizeof(tls_param_t));
+    if (!tls_param) {
+        return NULL;
+    }
+    tls_param->ca_crt = globalsign_root_ca;
+    tls_param->ca_crt_len = strlen(globalsign_root_ca) + 1;
+    return joyinside_ws_connect(url, 0, tls_param, 5000);
+}
+
 
 void joyinside_ws_disconnect(void *ctx)
 {
@@ -191,7 +227,7 @@ int joyinside_ws_write_text(void *ctx, const uint8_t *buf, int len, uint32_t tim
 {
     if (len == 0)
         return 0;
-
+    //printf("write buf: %s\n", buf);
     return _ws_write((network_t *)ctx, WS_OPCODE_TEXT | WS_FIN, WS_MASK, buf, len, timeout_ms);
 }
 
@@ -220,7 +256,7 @@ static int _ws_handle_control_frame(network_t *pNetwork, uint32_t timeout_ms, ui
             return -1;
         }
         joyinside_log_debug("PONG sent correctly (payload_len=%d)", payload_len);
-        return 0;
+        return 1;
     } else if (opcode == WS_OPCODE_CLOSE) {
         // handle CLOSE by the server: send a zero payload frame
         if (payload_len > 0) {     // if some payload, print out the status code
@@ -233,13 +269,13 @@ static int _ws_handle_control_frame(network_t *pNetwork, uint32_t timeout_ms, ui
             return -1;
         }
         joyinside_log_debug("CLOSE frame with no payload sent correctly");
-        return 1;
+        return 0;
     } else if (opcode == WS_OPCODE_PONG) {
         joyinside_log_debug("Received PONG frame with payload=%d", payload_len);
-        return 0;
+        return 1;
     }
     joyinside_log_info("unkown opcode %d", opcode);
-    return 0;
+    return 1;
 }
 
 int joyinside_ws_read(void *ctx, uint8_t *buf, int len, uint32_t timeout_ms)
@@ -257,7 +293,7 @@ int joyinside_ws_read(void *ctx, uint8_t *buf, int len, uint32_t timeout_ms)
         joyinside_log_err("read header err, ret=%d", ret);
         return -1;
     }
-
+    
     uint8_t opcode = ws_header[0] & 0x0f;
     uint8_t mask = (ws_header[1] >> 7) & 0x01;
     uint32_t payload_len = ws_header[1] & 0x7f;
@@ -292,7 +328,8 @@ int joyinside_ws_read(void *ctx, uint8_t *buf, int len, uint32_t timeout_ms)
         joyinside_log_err("server -> client, mask flag set");
         return -1;
     }
-
+    
+    //joyinside_log_err("recv opcode: %d", opcode);
     if (opcode & WS_OPCODE_CONTROL_FRAME)
         return _ws_handle_control_frame(pNetwork, WS_READ_MAX_TIMEOUT, payload_len, opcode);
 
@@ -351,4 +388,9 @@ int joyinside_ws_send_ping_frame(void *ctx, uint32_t timeout_ms)
         joyinside_log_info("ws ping frame send fail");
     }
     return ret;
+}
+
+int joyinside_ws_fd(void *ctx)
+{
+    return network_fd((network_t *)ctx);
 }

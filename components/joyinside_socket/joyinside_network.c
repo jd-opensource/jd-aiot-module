@@ -84,7 +84,7 @@ static void network_udp_disconnect(network_t *pNetwork)
 typedef struct {
     network_t par;
     void *ctx;
-    const tls_param_t *params;
+    tls_param_t *params;
 } network_tls_t;
 
 static int network_tls_connect(network_t *pNetwork, const char *host, int port, uint32_t timeout_ms)
@@ -130,6 +130,7 @@ network_t *network_new(NETWORK_TYPE type)
 			return NULL;
 		}		
         network_t *pNetwork    = (network_t *)p;
+        pNetwork->type = type;
         pNetwork->connect      = network_tcp_connect;
         pNetwork->read         = network_tcp_read;
         pNetwork->write        = network_tcp_write;
@@ -146,6 +147,7 @@ network_t *network_new(NETWORK_TYPE type)
 			return NULL;
 		}		
         network_t *pNetwork    = (network_t *)p;
+        pNetwork->type = type;
         pNetwork->connect      = network_tls_connect;
         pNetwork->read         = network_tls_read;
         pNetwork->write        = network_tls_write;
@@ -161,6 +163,7 @@ network_t *network_new(NETWORK_TYPE type)
 			return NULL;
 		}			
         network_t *pNetwork    = (network_t *)p;
+        pNetwork->type = type;
         pNetwork->connect      = network_udp_connect;
         pNetwork->read         = network_udp_read;
         pNetwork->write        = network_udp_write;
@@ -178,6 +181,12 @@ network_t *network_new(NETWORK_TYPE type)
 
 void network_delete(network_t *pNetwork)
 {
+    if (!pNetwork)
+        return;
+        
+    if (pNetwork->type == NETWORK_TLS) {
+        network_tls_free_params(pNetwork);
+    }
     free(pNetwork);
 }
 
@@ -196,8 +205,37 @@ int network_read_len(network_t *pNetwork, uint8_t *buf, int len, uint32_t timeou
     return recv_len;
 }
 
-void network_tls_set_params(network_t *pNetwork, const tls_param_t *param)
+void network_tls_set_params(network_t *pNetwork, tls_param_t *param)
 {
     network_tls_t *p = (network_tls_t *)pNetwork;
     p->params = param;
+}
+
+void network_tls_free_params(network_t *pNetwork)
+{
+    if (!pNetwork) {
+        return;
+    }
+    network_tls_t *p = (network_tls_t *)pNetwork;
+    if (p->params) {
+        free(p->params);
+        p->params = NULL;
+    }    
+}
+
+int network_fd(network_t *pNetwork)
+{
+    switch (pNetwork->type)
+    {
+        case NETWORK_TCP:
+            network_tcp_t *p1 = (network_tcp_t *)pNetwork;
+            return p1->fd;
+        case NETWORK_TLS:
+            network_tls_t *p2 = (network_tls_t *)pNetwork;
+            return joyinside_tls_fd(p2->ctx);
+        case NETWORK_UDP:
+            network_udp_t *p3 = (network_udp_t *)pNetwork;
+            return p3->fd;
+    }
+    return -1;
 }

@@ -5,6 +5,7 @@ set(JOYINSIDE_SOCKET_SOURCES
     joyinside_tcp.c
     joyinside_tls.c
     joyinside_websocket.c
+    joyinside_hmac.c
     joyinside_udp.c
     url_parse.c
 )
