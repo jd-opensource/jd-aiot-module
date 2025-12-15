@@ -772,6 +772,7 @@ static void property_value_add(cJSON *property, xiot_prop_val_t *val)
         cJSON_AddNumberToObject(property, FIELD_VALUE, val->i);
         break;
     case XIOT_PROPERTY_TYPE_FLOAT:
+    case XIOT_PROPERTY_TYPE_NUMBER:
         cJSON_AddNumberToObject(property, FIELD_VALUE, val->f);
         break;
     case XIOT_PROPERTY_TYPE_STRING:
