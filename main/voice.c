@@ -1,10 +1,13 @@
 #include <string.h>
 #include "mbedtls/base64.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 
 #include "ring_buf.h"
 #include "voice.h"
 #include "hal_log.h"
 #include "xcp_client.h"
+#include "transmission_timing.h"
 
 #include "ws_params.h"
 #include "global.h"
@@ -231,7 +234,7 @@ void voice_process_handler(void)
         return;
     }
 
-    xTaskCreate(audio_consumer_task, "audio_consumer_task", 1024 * 5, NULL, 3, NULL);
+    xTaskCreate(audio_consumer_task, "audio_consumer_task", 1024 * 5, NULL, 10, NULL);
 }
 
 /*****
@@ -268,11 +271,15 @@ int voice_start_transmission(void)
 
     int ret = XIOT_START_TRANSMISSION(buff, 1024, id, session_id, ai_config.host, ai_config.path, uri_params, access_sign);
     hal_log_info("Start transmission: %s", buff);
+    free(uri_params);
     return xcp_client_send_raw(get_xcp_client_ctx(), (const uint8_t *)buff, strlen(buff));
 }
 
 int voice_stop_transmission(void)
 {
+    // 记录语音传输结束时间（时间点1）
+    transmission_timing_record_transmission_end();
+    
     int len = 200;
     char buff[200];
     char id[21];
@@ -359,11 +366,11 @@ int voice_transmit_send(const char *data, size_t data_len)
     int ret = XIOT_TRANSMIT_MESSAGE(buff, buff_size, id, global_did_get(), session_id, data);
     if (ret < 0) {
         hal_log_err("Failed to create audio send json string head.\n");
+        free(buff);
         return -1;
     }
 
     ret = xcp_client_send_raw(get_xcp_client_ctx(), (const uint8_t *)buff, strlen(buff));
-    // hal_log_err("%s", buff);
     free(buff);
     return ret;
 }
@@ -523,3 +530,5 @@ void audio_start_error(void)
         voice_stop_transmission();
     }
 }
+
+

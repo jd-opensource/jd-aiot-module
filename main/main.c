@@ -19,13 +19,13 @@
 #include "dev_info.h"
 #include "voice.h"
 #include "uart_handler.h"
-#include "air_controller.h"
+#include "ac_protocol.h"
 #include "cloud.h"
 #include "global.h"
-#include "ac_test.h"
 #include "http_auth.h"
 #include "timestamp_calc.h"
 #include "timer_scheduler.h"
+#include "transmission_timing.h"
 
 #define NET_CONFIG_TIMEOUT          (5 * 60 * 1000)     // 5 min
 #define NET_CONFIG_TIMEOUT2         (100 * 60 * 1000)   // 100 min
@@ -138,8 +138,15 @@ static void init_ntp(void)
     setenv("TZ", "CST-8", 1);
     tzset();
     esp_sntp_setoperatingmode(SNTP_OPMODE_POLL);
-    esp_sntp_setservername(1, NTP_SERVER2);
-    esp_sntp_setservername(0, NTP_SERVER1);
+    esp_sntp_setservername(0, "ntp.aliyun.com");
+    esp_sntp_setservername(1, "cn.ntp.org.cn");
+    esp_sntp_setservername(2, "cn.pool.ntp.org");
+    esp_sntp_setservername(3, "time1.cloud.tencent.com");
+    esp_sntp_setservername(4, "time2.cloud.tencent.com");
+    esp_sntp_setservername(5, "time3.cloud.tencent.com");
+    esp_sntp_setservername(6, "time4.cloud.tencent.com");
+    esp_sntp_setservername(7, "time5.cloud.tencent.com");
+    esp_sntp_setservername(8, "ntp.tuna.tsinghua.edu.cn");
     esp_sntp_set_time_sync_notification_cb(ntp_sync_callback);
     esp_sntp_set_sync_mode(SNTP_SYNC_MODE_SMOOTH);
     esp_sntp_init();
@@ -306,19 +313,22 @@ static void ble_bind_cb(const uint8_t *mac_addr)
     hal_log_info("remote ble bind success; mac addr: 0x%02x%02x%02x%02x%02x%02x", mac_addr[0], mac_addr[1], mac_addr[2], mac_addr[3], mac_addr[4], mac_addr[5]);
 }
 
-static void timer_callback() 
+static void timer_callback(void *user)
 {
     printf("free heap size: %ld, internal size: %ld, minimum size: %ld, firm version: %s\n",
             esp_get_free_heap_size(),
             esp_get_free_internal_heap_size(),
             esp_get_minimum_free_heap_size(),
             FIRM_VERSION);
+    
+    static int counter = 0;
+    counter++;
+    if (counter >= 300) {
+        transmission_timing_print_statistics();
+        counter = 0;
+    }
 }
 
-
-
-#include "air_controller.h"
-#define TEST_CONFIG     0
 void app_main(void)
 {
     hal_kv_init();
@@ -327,16 +337,16 @@ void app_main(void)
     hal_log_info("aircondition app version: %s", FIRM_VERSION);
     hal_log_info("firmware build time: %s %s", __DATE__, __TIME__);
 
+    uart_init();
+
+    q_evloop = evloop_thread_create2("q_evloop", 1024 * 2, 6);
+    g_evloop = evloop_thread_create2("g_evloop", 1024 * 4, 5);
+
+    // 初始化时间测量模块
+    // transmission_timing_init();
     // 初始化全局配置
     global_config_init();
 
-    q_evloop = evloop_thread_create2("q_evloop", 1024 * 2, 5);
-    g_evloop = evloop_thread_create2("g_evloop", 1024 * 8, 4);
-#if TEST_CONFIG
-    char ssid[128] = "smallxing";
-    char psk[128] = "zhaoxing123";
-    wifi_manager_save_config(ssid, psk);
-#endif
     ESP_ERROR_CHECK(event_manager_init());
     register_app_event_handlers();
 
@@ -349,11 +359,7 @@ void app_main(void)
 
     uart_recive_handler();
 
-#if TEST_CONFIG
 
-    start_ac_controller_test();
-
-#endif
     audio_message_set();
 
     uint8_t mac[6];
@@ -371,8 +377,5 @@ void app_main(void)
 
     timer_manager_init_evloop();
 
-    while (1) {
-        timer_callback();   
-        vTaskDelay(pdMS_TO_TICKS(1000));
-    }
+    evloop_timer_create(get_global_evloop(), 1000, 1, timer_callback, NULL, NULL);
 }
