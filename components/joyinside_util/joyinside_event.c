@@ -104,13 +104,13 @@ static void joyinside_event_process_task(void *params)
         joyinside_log_verbose(">>>> find the event process.");
         g_event->curr_event = g_event->next_event;
         g_event->next_event = JOYINSIDE_EVENT_WAIT;
-
     
         joyinside_event_process_t *process_event = find_process(g_event->curr_event);
         if (process_event) {
             if (process_event->cb) {
                 joyinside_log_verbose(">>>> call the event process function process the event.");
                 process_event->cb(g_event->curr_event, process_event->data);
+                joyinside_log_verbose(">>>> call the event process function process the event end.");
             }
         }
     }
@@ -120,7 +120,9 @@ static void joyinside_event_process_task(void *params)
         g_event = NULL;
     }
 
-    return;
+    //return;
+    joyinside_log_debug("joyinside event task exit!!!!!!");
+    vTaskDelete(NULL);
 }
 
 joyinside_err_t joyinside_event_init()
