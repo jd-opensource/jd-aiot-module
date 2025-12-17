@@ -86,9 +86,9 @@ typedef struct joyinside_cloud joyinside_cloud_t;
 
 joyinside_cloud_t *__global_cloud = NULL;
 
-#include <freertos/freertos.h>
-#include <freertos/task.h>
-#include <esp_heap_caps.h>
+// #include <freertos/freertos.h>
+// #include <freertos/task.h>
+// #include <esp_heap_caps.h>
 
 static void ws_status_timer_cb(joyinside_timer_t *timer, void *params)
 {

@@ -1,6 +1,7 @@
 
 #include "joyinside_log.h"
-#include "freertos/freertos.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "freertos/semphr.h"
 
 #include "joyinside_err.h"

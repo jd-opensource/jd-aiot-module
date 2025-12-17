@@ -118,7 +118,7 @@ static void network_tls_disconnect(network_t *pNetwork)
     }
 }
 
-network_t *network_new(NETWORK_TYPE type)
+network_t *joyinside_network_new(NETWORK_TYPE type)
 {
     switch (type) {
 
@@ -179,7 +179,7 @@ network_t *network_new(NETWORK_TYPE type)
     return NULL;
 }
 
-void network_delete(network_t *pNetwork)
+void joyinside_network_delete(network_t *pNetwork)
 {
     if (!pNetwork)
         return;
@@ -190,7 +190,7 @@ void network_delete(network_t *pNetwork)
     free(pNetwork);
 }
 
-int network_read_len(network_t *pNetwork, uint8_t *buf, int len, uint32_t timeout_ms)
+int joyinside_network_read_len(network_t *pNetwork, uint8_t *buf, int len, uint32_t timeout_ms)
 {
     int ret;
     int recv_len = 0;
@@ -205,7 +205,7 @@ int network_read_len(network_t *pNetwork, uint8_t *buf, int len, uint32_t timeou
     return recv_len;
 }
 
-void network_tls_set_params(network_t *pNetwork, tls_param_t *param)
+void joyinside_network_tls_set_params(network_t *pNetwork, tls_param_t *param)
 {
     network_tls_t *p = (network_tls_t *)pNetwork;
     p->params = param;
