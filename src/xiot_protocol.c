@@ -43,7 +43,10 @@ typedef struct {
 #define TYPE_ERROR                          "error"
 #define TYPE_CHILD_ADD                      "children-added"
 #define TYPE_CHILD_REMOVE                   "children-removed"
-#define TYPE_PROP_CHANGE                    "properties-changed"
+#define TYPE_PROPERTIES_CHANGED             "properties-changed"
+#define TYPE_PROPERTY_CHANGED               "property-changed"
+#define TYPE_PROPERTIES_NOTIFY              "properties-notify"
+#define TYPE_PROPERTY_NOTIFY                "property-notify"
 #define TYPE_EVNT_OCCUR                     "event-occurred"
 #define TYPE_SUMMARY_CHANGE                 "summary-changed"
 #define TYPE_BIND                           "ownership-taken"
@@ -587,7 +590,7 @@ static int message_parse(cJSON *message, _msg_internal_t *msg)
         msg->cloud_msg.type = XIOT_MSG_TYPE_MESSAGE_CHILDREN_ADDED;
     } else if (!strcmp(TYPE_CHILD_REMOVE, cJSON_GetStringValue(type))) {
         msg->cloud_msg.type = XIOT_MSG_TYPE_MESSAGE_CHILDREN_REMOVED;
-    } else if (!strcmp(TYPE_PROP_CHANGE, cJSON_GetStringValue(type))) {
+    } else if (!strcmp(TYPE_PROPERTIES_CHANGED, cJSON_GetStringValue(type))) {
         msg->cloud_msg.type = XIOT_MSG_TYPE_MESSAGE_PROPERTIES_CHANGED;
     } else if (!strcmp(TYPE_EVNT_OCCUR, cJSON_GetStringValue(type))) {
         msg->cloud_msg.type = XIOT_MSG_TYPE_MESSAGE_EVENT_OCCURRED;
@@ -844,7 +847,7 @@ cJSON *xiot_property_change_message_create(const char *id, xiot_prop_info_t info
     cJSON *message = cJSON_AddObjectToObject(root, FIELD_MESSAGE);
     cJSON_AddStringToObject(message, FIELD_ID, id);
     cJSON_AddStringToObject(message, FIELD_TOPIC, TOPIC_DEVICE);
-    cJSON_AddStringToObject(message, FIELD_TYPE, TYPE_PROP_CHANGE);
+    cJSON_AddStringToObject(message, FIELD_TYPE, TYPE_PROPERTIES_CHANGED);
     cJSON *payload = cJSON_AddObjectToObject(message, FIELD_PAYLOAD);
     cJSON *properties = cJSON_AddArrayToObject(payload, "properties");
     cJSON_AddNumberToObject(payload, FIELD_TIMESTAMP, time(NULL));
