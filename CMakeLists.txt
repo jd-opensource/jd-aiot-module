@@ -8,6 +8,8 @@ if (NOT RELEASE)
   add_definitions("-g -O0")
 endif()
 
+add_compile_options("-Wno-format")
+
 project(joyinside-demo)
 
 
