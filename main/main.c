@@ -7,9 +7,9 @@
 #include <nvs_flash.h>
 #include <esp_mac.h>
 
-#include <freertos/freertos.h>
-#include <freertos/task.h>
-#include <esp_heap_caps.h>
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "esp_heap_caps.h"
 
 #include "joyinside_player.h"
 
@@ -36,6 +36,10 @@
 #include "joyinside_timer.h"
 
 #include "battery.h"
+#include "cloud.h"
+#include "dev_info.h"
+#include "http_auth.h"
+#include "timestamp_calc.h"
 
 void ntp_init();
 
@@ -54,21 +58,25 @@ typedef struct app_global {
 } joyinside_global_t;
 
 
+#define ERROR_MAX_CONT         9
+static int post_error_cont = 0;
+static void *g_cloud = NULL;
+
 static int get_devinfo(devinfo_t *info, int force)
 {
     //char ssid[32] = {0x00};
     //char psk[64] = {0x00};
     int result = 0;
-#if 0
+#if 1
     if (!force && (strlen(info->ssid) != 0) && (strlen(info->psk) != 0)) {
         return 0;
     }
     int len = sizeof(info->ssid);
-    if (joyinside_kv_get("ssid", info->ssid, &len) != ESP_OK) {
+    if (joyinside_kv_get(JOYINSIDE_KV_SSID, info->ssid, &len) != ESP_OK) {
         result++;
     }
     len = sizeof(info->psk);
-    if (result == 0 && (joyinside_kv_get("psk", info->psk, &len) != ESP_OK)) {
+    if (result == 0 && (joyinside_kv_get(JOYINSIDE_KV_PSK, info->psk, &len) != ESP_OK)) {
         result++;
     }
 #else
@@ -151,15 +159,37 @@ static void joyinside_init()
     ESP_ERROR_CHECK(esp_read_mac(mac, ESP_MAC_BT));
 
     //xTaskCreate(audio_record_and_play, "audio", 8192, NULL, 2, NULL);
-    ble_start(mac, "ABCD1234");
+    ble_start(mac, global_did_get());
+    global_config_init();
 
     joyinside_timer_init();
     joyinside_timer_create("meminfo", 3000, meminfo, NULL);
-    
-    joyinside_set_event(JOYINSDIE_STATE_GET_INFO_START);
+
+    joyinside_set_event(JOYINSIDE_STATE_GET_INFO_START);
 
     return;
 }
+
+static void xcp_connect_cb(void *param, int is_connect)
+{
+    joyinside_log_info("xcp connect(%d)\n", is_connect);
+    if (!g_cloud) {
+        joyinside_log_err("xcp client is NULL.");
+        return;
+    }
+    if (is_connect) {
+        joyinside_set_event(JOYINSIDE_EVENT_XIOT_CONNECT_SUCCEED);
+
+        char id[21];
+        xcp_client_get_packet_id(get_xcp_client_ctx(), id);
+        cJSON *get_access_key = xiot_get_access_key_query_iq_create(id);
+        xcp_client_send(g_cloud, get_access_key);
+        cJSON_Delete(get_access_key);
+    } else {
+        joyinside_set_event(JOYINSIDE_EVENT_XIOT_CONNECT_FAILED);
+    }
+}
+
 extern int request_ota_version();
 static void joyinside_event_process(int state, void *params)
 {
@@ -175,8 +205,10 @@ static void joyinside_event_process(int state, void *params)
     switch(state) {
         case JOYINSIDE_EVENT_INIT:
             joyinside_init();
+            joyinside_kv_del(JOYINSIDE_KV_SSID);
+            joyinside_kv_del(JOYINSIDE_KV_PSK);
             break;
-        case JOYINSDIE_STATE_GET_INFO_START:
+        case JOYINSIDE_STATE_GET_INFO_START:
             //read kv info
             result = get_devinfo(&(global->info), 0);
             if (result == 0) {
@@ -206,17 +238,99 @@ static void joyinside_event_process(int state, void *params)
         case JOYINSIDE_EVENT_NTP_SYNC_START:
             break;
         case JOYINSIDE_EVENT_NTP_SYNC_SUCCESS:
+            public_config_post(CONFIG_POST_BODY);
+
             //request_ota_version();
-            joyinside_log_debug("NTP sync success.");
-            joyinside_cloud_init();
-            joyinside_log_info("state process eminfo: free(%u %u), largets(%u), stack(%u).",
-                heap_caps_get_free_size(MALLOC_CAP_8BIT), esp_get_free_heap_size(),
-                heap_caps_get_largest_free_block(MALLOC_CAP_8BIT),
-                uxTaskGetStackHighWaterMark(NULL));
-            joyinside_log_debug(">>>>>>>>>>>>\n");
+            // joyinside_log_debug("NTP sync success.");
+            // joyinside_cloud_init();
+            // joyinside_log_info("state process eminfo: free(%u %u), largets(%u), stack(%u).",
+            //     heap_caps_get_free_size(MALLOC_CAP_8BIT), esp_get_free_heap_size(),
+            //     heap_caps_get_largest_free_block(MALLOC_CAP_8BIT),
+            //     uxTaskGetStackHighWaterMark(NULL));
+            // joyinside_log_debug(">>>>>>>>>>>>\n");
             
-            printf(">>>>AAAAAA>>\n");
+            // printf(">>>>AAAAAA>>\n");
             break;
+        case JOYINSIDE_EVENT_RECV_WIFI_CONFIG_SUCCEED:
+            break;
+        case JOYINSIDE_EVENT_RECV_WIFI_CONFIG_FAILED:
+            break;
+        case JOYINSIDE_EVENT_PUBLIC_CONFIG_POST_SUCCEED:
+            // ai_voice_config_analysis(global_ai_config_get());
+            if (global_did_get() == NULL || global_dev_cert_get() == NULL) {
+                cert_register_post();
+            } else {
+                joyinside_set_event(JOYINSIDE_EVENT_CERT_POST_SUCCEED);
+            }
+            break;
+        case JOYINSIDE_EVENT_PUBLIC_CONFIG_POST_FAILED:
+            if (post_error_cont <= ERROR_MAX_CONT) {
+                post_error_cont++;
+                int delay_ms = 5000 * post_error_cont;
+                vTaskDelay(delay_ms / portTICK_PERIOD_MS);
+                joyinside_set_event(JOYINSIDE_EVENT_NTP_SYNC_SUCCESS);
+            }
+            break;
+        case JOYINSIDE_EVENT_CERT_POST_SUCCEED:
+            post_error_cont = 0;
+            if (!g_cloud && (global_did_get() != NULL)) {
+                g_cloud = cloud_start(xcp_connect_cb, global_server_url_get(), global_did_get(), global_dev_cert_get(), global_private_key_get());
+            }
+            break;
+        case JOYINSIDE_EVENT_CERT_POST_FAILED:
+            if (post_error_cont <= ERROR_MAX_CONT) {
+                post_error_cont ++;
+                int delay_ms = 5000 * post_error_cont;
+                vTaskDelay(delay_ms / portTICK_PERIOD_MS);
+                joyinside_set_event(JOYINSIDE_EVENT_PUBLIC_CONFIG_POST_FAILED);
+            } else {
+                // 重启wifi
+                // wifi_manager_stop_wifi();
+                // vTaskDelay(5000 / portTICK_RATE_MS);
+                // char ssid[128] = {0};
+                // char psk[128] = {0};
+                // int ret = wifi_manage_load_config(ssid, psk);
+                // wifi_manager_connect(ssid, psk);
+            }
+            break;
+        case JOYINSIDE_EVENT_XIOT_CONNECT_SUCCEED:
+            // 时间同步
+            time_sync_timer_create();
+            break;
+        case JOYINSIDE_EVENT_XIOT_CONNECT_FAILED:
+            time_sync_timer_delete();
+            break;
+        case JOYINSIDE_EVENT_DEVICE_TOKEN_SUCCEED:
+            vTaskDelay(5000 / portTICK_PERIOD_MS);
+            // BOTID请求
+            if (global_botid_get() == NULL) {
+                botid_register_post();
+            } else {
+                joyinside_set_event(JOYINSIDE_EVENT_BOTID_POST_SUCCEED);
+            }
+            break;
+        case JOYINSIDE_EVENT_DEVICE_TOKEN_FAILED:
+            break;
+        case JOYINSIDE_EVENT_BOTID_POST_SUCCEED:
+            post_error_cont = 0;
+            break;
+        case JOYINSIDE_EVENT_BOTID_POST_FAILED:
+            if (post_error_cont <= ERROR_MAX_CONT) {
+                post_error_cont ++;
+                int delay_ms = 5000 * post_error_cont;
+                vTaskDelay(delay_ms / portTICK_PERIOD_MS);
+                joyinside_set_event(JOYINSIDE_EVENT_DEVICE_TOKEN_SUCCEED);
+            } else {
+                post_error_cont = 0;
+                if (g_cloud) {
+                    cloud_stop(g_cloud);
+                    g_cloud = NULL;
+                }
+                vTaskDelay(5000 / portTICK_PERIOD_MS);
+                joyinside_set_event(JOYINSIDE_EVENT_NTP_SYNC_SUCCESS);
+            }
+            break;
+        
         default:
                 return;
                 break;
@@ -234,6 +348,7 @@ void app_main(void)
         joyinside_log_err("OOM at alloc global information.\n");
         return;
     }
+    memset(global, 0x00, sizeof(joyinside_global_t));
 
     int state = JOYINSIDE_EVENT_INIT;
     for (;state < JOYINSIDE_EVENT_MAX; state ++) {
@@ -244,6 +359,7 @@ void app_main(void)
     }
 
     joyinside_set_event(JOYINSIDE_EVENT_INIT);
+    
 
     while (1) {
         //timer_callback();   

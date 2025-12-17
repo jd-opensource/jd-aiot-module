@@ -3,7 +3,17 @@ idf_component_register(
         "main.c"
         "ntp.c"
         "ble.c"
+        "cloud/cloud.c"
+        "cloud/timestamp_calc.c"
+        "cloud/ota_message.c"
+        "dev_info/dev_info.c"
+        "http_auth/botid_register.c"
+        "http_auth/http_auth.c"
+        "http_auth/iot_auth.c"
+        "http_auth/public_config.c"
     INCLUDE_DIRS
-        "../include"
         "./"
+        "./cloud/"
+        "./dev_info/"
+        "./http_auth/"
 )
