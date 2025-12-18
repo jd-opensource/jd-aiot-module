@@ -769,9 +769,9 @@ static void property_value_add(cJSON *property, xiot_prop_val_t *val)
     case XIOT_PROPERTY_TYPE_UINT32:
         cJSON_AddNumberToObject(property, FIELD_VALUE, val->u);
         break;
-    case XIOT_PROPERTY_TYPE_INI8:
-    case XIOT_PROPERTY_TYPE_INIT16:
-    case XIOT_PROPERTY_TYPE_INIT32:
+    case XIOT_PROPERTY_TYPE_INT8:
+    case XIOT_PROPERTY_TYPE_INT16:
+    case XIOT_PROPERTY_TYPE_INT32:
         cJSON_AddNumberToObject(property, FIELD_VALUE, val->i);
         break;
     case XIOT_PROPERTY_TYPE_FLOAT:
@@ -813,9 +813,9 @@ static cJSON *property_value_create(xiot_prop_val_t *val)
     case XIOT_PROPERTY_TYPE_UINT16:
     case XIOT_PROPERTY_TYPE_UINT32:
         return cJSON_CreateNumber(val->u);
-    case XIOT_PROPERTY_TYPE_INI8:
-    case XIOT_PROPERTY_TYPE_INIT16:
-    case XIOT_PROPERTY_TYPE_INIT32:
+    case XIOT_PROPERTY_TYPE_INT8:
+    case XIOT_PROPERTY_TYPE_INT16:
+    case XIOT_PROPERTY_TYPE_INT32:
         return cJSON_CreateNumber(val->i);
     case XIOT_PROPERTY_TYPE_FLOAT:
     case XIOT_PROPERTY_TYPE_NUMBER:
