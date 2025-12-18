@@ -70,8 +70,12 @@ static int svc_dat_set(uint8_t *svc_dat, uint32_t pid, const char *did, const ui
     }
     svc_len += 8;
 
+    uint8_t reversed_mac[6];
+    for (int i = 0; i < 6; i++) {
+        reversed_mac[i] = mac[5 - i];
+    }
     // mac
-    memcpy(svc_dat + svc_len, mac, 6);
+    memcpy(svc_dat + svc_len, reversed_mac, 6);
     svc_len += 6;
 
     return svc_len;
