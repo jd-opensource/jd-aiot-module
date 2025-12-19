@@ -16,3 +16,4 @@ dependencies:
   #   public: true
   espressif/esp_codec_dev: ^1.1.0
   espressif/esp-sr: ^2.2.1
+  78/esp-opus: ^1.0.4

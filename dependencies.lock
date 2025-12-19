@@ -1,4 +1,14 @@
 dependencies:
+  78/esp-opus:
+    component_hash: 8182b733f071d7bfe1e837f4c9f8649a63e4c937177f089e65772880c02f2e17
+    dependencies:
+    - name: idf
+      require: private
+      version: '>=5.0'
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    version: 1.0.5
   espressif/dl_fft:
     component_hash: 7dadbd644c0d7ba4733cc3726ec4cff6edf27b043725e1115861dec1609a3d28
     dependencies:
@@ -52,9 +62,10 @@ dependencies:
       type: idf
     version: 5.5.1
 direct_dependencies:
+- 78/esp-opus
 - espressif/esp-sr
 - espressif/esp_codec_dev
 - idf
-manifest_hash: e687f5450e186c9f37abb9f9fc439b3e3e636fa5003c2e71be3f78babe19982d
+manifest_hash: ffa54effb6ca62a1a779ab7d6848f8ed2759cb968d79a55951f4b21ab9a754d4
 target: esp32s3
 version: 2.0.0
