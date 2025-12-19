@@ -10,17 +10,106 @@
 
 #include "joyinside_log.h"
 #include "joyinside_event.h"
+#include "joyinside_timer.h"
+
+#include "wifi_manager.h"
 
 #include "state.h"
+
+typedef enum {
+    JOYINSIDE_WIFI_STATE_IDLE = 0,
+    JOYINSIDE_WIFI_STATE_CONNECTING,
+    JOYINSIDE_WIFI_STATE_DISCONNECTED,
+    JOYINSIDE_WIFI_STATE_FAILED,
+    JOYINSIDE_WIFI_STATE_CONNECTED,
+    JOYINSIDE_WIFI_STATE_GOT_IP    
+} wifi_state_t;
+
+struct wifi_mananger  {
+    char ssid[32];
+    char psk[64];
+    joyinside_timer_t *timer;
+    wifi_state_t status;
+
+    int retry_count;
+
+    char ip[32];
+    char mask[32];
+    char gw[32];
+    char mac[18];
+};
+
+typedef struct wifi_mananger wifi_mananger_t;
+
+wifi_mananger_t *_global_wifi_manager = NULL;
 
 /* 内部函数声明 */
 static void wifi_event_handler(void *arg, esp_event_base_t event_base, int32_t event_id, void *event_data);
 
-/* ==================== 核心接口实现 ==================== */
+#define SUCCESS_RETRY_CHECK_TIME 60
 
-esp_err_t wifi_manager_init(void)
+static void wifi_manager_timer_reset()
+{
+    if (_global_wifi_manager->status >= JOYINSIDE_WIFI_STATE_CONNECTED ) {
+        joyinside_timer_reset(_global_wifi_manager->timer, SUCCESS_RETRY_CHECK_TIME * 1000);
+        return;
+    } else if (_global_wifi_manager->status == JOYINSIDE_WIFI_STATE_CONNECTING ) {
+        return; //Do nothings
+    }
+    //Disconnect, check to reconnect
+    //wifi_manager_connect();
+
+    #define RETRY_INTERVAL 5
+    #define RETRY_MAX 60
+    int retry_time = ( _global_wifi_manager->retry_count == 0 ) ? 0: _global_wifi_manager->retry_count;
+    retry_time = ((retry_time * RETRY_INTERVAL) > (RETRY_MAX)) ? (RETRY_MAX) : (retry_time * RETRY_INTERVAL);
+    _global_wifi_manager->retry_count ++;
+    joyinside_timer_reset(_global_wifi_manager->timer, retry_time * 1000);
+
+    return;
+}
+
+/* ==================== 核心接口实现 ==================== */
+static void wifi_manager_timer_cb(joyinside_timer_t *, void *)
+{
+    if (_global_wifi_manager->status >= JOYINSIDE_WIFI_STATE_CONNECTED ) {
+        // Check has the ip
+        esp_netif_ip_info_t ip_info;
+        esp_netif_get_ip_info(esp_netif_get_handle_from_ifkey("WIFI_STA_DEF"), &ip_info);
+        if (ip_info.ip.addr == 0) {
+            joyinside_log_err("WIFI timer Can't find the ip, disconnect and retry connect wifi.");
+            wifi_manager_disconnect();
+        }        
+    } else if (_global_wifi_manager->status == JOYINSIDE_WIFI_STATE_CONNECTING ) {
+        // do nothings
+    } else {
+        
+        wifi_manager_connect(NULL, NULL);
+    }
+    wifi_manager_timer_reset();
+    return;
+}
+
+joyinside_err_t wifi_manager_init(void)
 {
     joyinside_log_info("Init WiFi Manager");
+    if (_global_wifi_manager) {
+        joyinside_log_warn("wifi manager is already initialized.");
+        return JOYINSIDE_ERR_FAIL;
+    }
+
+    _global_wifi_manager = (wifi_mananger_t *)malloc(sizeof(wifi_mananger_t));
+    if (!_global_wifi_manager) {
+        joyinside_log_err("OOM at alloc wifi manager.");
+        return JOYINSIDE_ERR_NO_MEM;
+    }
+    memset(_global_wifi_manager, 0x00, sizeof(wifi_mananger_t));
+
+    _global_wifi_manager->timer = joyinside_timer_create("wifi_timer", 0, wifi_manager_timer_cb, NULL);
+    if (!_global_wifi_manager->timer) {
+        joyinside_log_err("Create wifi mananger timer failed.\n");
+        return JOYINSIDE_ERR_FAIL;
+    }
     
     // 初始化 TCP/IP 栈
     esp_netif_init();
@@ -41,6 +130,15 @@ esp_err_t wifi_manager_init(void)
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
     ESP_ERROR_CHECK(esp_wifi_start());
 
+    uint8_t mac[6];
+    esp_err_t err = esp_wifi_get_mac(WIFI_IF_STA, mac); // 或者使用 WIFI_IF_AP 获取AP接口的MAC地址
+    if (err == ESP_OK) {
+        snprintf(_global_wifi_manager->mac,
+                sizeof(_global_wifi_manager->mac),
+                "%02x:%02x:%02x:%02x:%02x:%02x", 
+                mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+    }
+
     return ESP_OK;
 }
 
@@ -51,29 +149,61 @@ void wifi_manager_deinit(void)
     esp_wifi_deinit();
 }
 
-esp_err_t wifi_manager_connect(const char *ssid, const char *psk)
+joyinside_err_t wifi_manager_connect(const char *ssid, const char *psk)
 {
-    joyinside_log_debug("start connect wifi: %s, psk: %s", ssid?ssid:"NULL", psk?psk:"NULL");
-    if (!ssid) {
-        return ESP_ERR_INVALID_ARG;
+    joyinside_err_t ret = JOYINSIDE_ERR_INVALID_ARG;
+    joyinside_timer_stop(_global_wifi_manager->timer);
+
+    if (!_global_wifi_manager) {
+        return JOYINSIDE_ERR_INVALID_ARG;
+    }
+
+    if (_global_wifi_manager->status == JOYINSIDE_WIFI_STATE_GOT_IP ||
+        _global_wifi_manager->status == JOYINSIDE_WIFI_STATE_CONNECTED) {
+        wifi_manager_disconnect();
     }
     
+    joyinside_log_debug("start connect wifi: %s, psk: %s", ssid?ssid:"NULL", psk?psk:"NULL");
+    if ( ssid ) {
+        memset(_global_wifi_manager->ssid, 0x00, sizeof(_global_wifi_manager->ssid));
+        memset(_global_wifi_manager->psk, 0x00, sizeof(_global_wifi_manager->psk));
+        strncpy(_global_wifi_manager->ssid, ssid, sizeof(_global_wifi_manager->ssid) - 1);
+        if (psk) {
+            strncpy(_global_wifi_manager->psk, psk, sizeof(_global_wifi_manager->psk) - 1);
+        }
+    }
+
+    if (strlen(_global_wifi_manager->ssid) <= 0) {
+        return JOYINSIDE_ERR_INVALID_ARG;
+    }
+
+    joyinside_log_info("Start to connect wifi: %s", _global_wifi_manager->ssid);
+
     wifi_config_t wifi_config = {0};
-    strncpy((char*)wifi_config.sta.ssid, ssid, sizeof(wifi_config.sta.ssid) - 1);
-    strncpy((char*)wifi_config.sta.password, psk, sizeof(wifi_config.sta.password) - 1);
+    strncpy((char*)wifi_config.sta.ssid, _global_wifi_manager->ssid, sizeof(wifi_config.sta.ssid) - 1);
+    strncpy((char*)wifi_config.sta.password, _global_wifi_manager->psk, sizeof(wifi_config.sta.password) - 1);
     //wifi_config.sta.sae_pwe_h2e = ESP_WIFI_SAE_MODE;
     //wifi_config.sta.threshold.authmode = WIFI_AUTH_WPA2_WPA3_PSK;
     wifi_config.sta.threshold.authmode = WIFI_AUTH_WPA2_PSK;
-    ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &wifi_config));
+    ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &wifi_config));   
 
-    joyinside_set_event(JOYINSIDE_EVENT_WIFI_CONNECTING);
-    
-    return esp_wifi_connect();
+    ret = esp_wifi_connect();
+    if (ret != ESP_OK) {
+        _global_wifi_manager->status = JOYINSIDE_WIFI_STATE_FAILED;
+        joyinside_set_event(JOYINSDIE_EVENT_WIFI_CONNECT_FAILED);
+    } else {
+        _global_wifi_manager->status = JOYINSIDE_WIFI_STATE_CONNECTING;
+        joyinside_set_event(JOYINSIDE_EVENT_WIFI_CONNECTING);
+    }
+
+    return ret;
 }
 
-esp_err_t wifi_manager_disconnect(void)
+joyinside_err_t wifi_manager_disconnect(void)
 {
     joyinside_log_info("wifi disconnect");
+    //_global_wifi_manager->status = JOYINSIDE_WIFI_STATE_DISCONNECTED;
+    //joyinside_set_event(JOYINSIDE_EVENT_WIFI_DISCONNECT);
     return esp_wifi_disconnect();
 }
 
@@ -83,7 +213,6 @@ int8_t wifi_manager_get_rssi(void)
     if (esp_wifi_sta_get_ap_info(&ap_info) == ESP_OK) {
         return ap_info.rssi;
     }
-    
     return 0;
 }
 
@@ -94,19 +223,29 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base, int32_t e
     if ( event_base == WIFI_EVENT ) {
         switch (event_id) {
             case WIFI_EVENT_STA_START:
-                //joyinside_log_info("WIFI_EVENT_STA_START");
+                //joyinside_log_debug("WIFI_EVENT_STA_START");
                 break;
                 
             case WIFI_EVENT_STA_CONNECTED:
+                _global_wifi_manager->retry_count = 0;
                 joyinside_log_info("Wifi connected.");
+                _global_wifi_manager->status = JOYINSIDE_WIFI_STATE_CONNECTED;
                 joyinside_set_event(JOYINSIDE_EVENT_WIFI_CONNECTED);
+                wifi_manager_timer_reset();
                 break;
                 
             case WIFI_EVENT_STA_DISCONNECTED:
                 joyinside_log_info("WIFI disconnect.\n");
-                joyinside_set_event(JOYINSIDE_EVENT_WIFI_DISCONNECT);                
+                _global_wifi_manager->status = JOYINSIDE_WIFI_STATE_DISCONNECTED;
+                joyinside_set_event(JOYINSIDE_EVENT_WIFI_DISCONNECT);
+                //wifi_manager_connect(NULL, NULL); //                
+                wifi_manager_timer_reset();            
                 break;
-                
+            case JOYINSIDE_WIFI_STATE_FAILED:
+                _global_wifi_manager->status = JOYINSIDE_WIFI_STATE_FAILED;
+                joyinside_set_event(JOYINSDIE_EVENT_WIFI_CONNECT_FAILED);
+                wifi_manager_timer_reset();
+                break;
             case WIFI_EVENT_SCAN_DONE:
             
                 break;
@@ -118,12 +257,33 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base, int32_t e
         switch(event_id) {
             case IP_EVENT_STA_GOT_IP:
             {
-                ip_event_got_ip_t *event = (ip_event_got_ip_t *)event_data;
-                joyinside_log_info("IP_EVENT_STA_GOT_IP: " IPSTR, IP2STR(&event->ip_info.ip));
+                ip_event_got_ip_t *event = (ip_event_got_ip_t *)event_data;             
+                memset(_global_wifi_manager->ip, 0x00, sizeof(_global_wifi_manager->ip));
+                memset(_global_wifi_manager->mask, 0x00,  sizeof(_global_wifi_manager->mask));
+                memset(_global_wifi_manager->gw, 0x00, sizeof(_global_wifi_manager->gw));
 
+                snprintf(_global_wifi_manager->ip, sizeof(_global_wifi_manager->ip), IPSTR, IP2STR(&event->ip_info.ip));
+                snprintf(_global_wifi_manager->mask, sizeof(_global_wifi_manager->mask), IPSTR, IP2STR(&event->ip_info.netmask));
+                snprintf(_global_wifi_manager->gw, sizeof(_global_wifi_manager->gw), IPSTR, IP2STR(&event->ip_info.gw));
+
+                joyinside_log_info("DHCP success(ip %s, mask: %s, gw: %s)",
+                    _global_wifi_manager->ip, _global_wifi_manager->mask, _global_wifi_manager->gw);
+
+                _global_wifi_manager->status = JOYINSIDE_WIFI_STATE_GOT_IP;
                 joyinside_set_event(JOYINSIDE_EVENT_NET_CONNECTED_SUCCESS);
+                wifi_manager_timer_reset();
             }break;
         }
     }
+    //wifi_manager_timer_reset();
+
+    return;
 }
 
+int wifi_manager_is_connected()
+{
+    if (_global_wifi_manager->status >= JOYINSIDE_WIFI_STATE_GOT_IP) {
+        return 1;
+    }
+    return 0;
+}

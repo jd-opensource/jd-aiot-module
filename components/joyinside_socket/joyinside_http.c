@@ -141,7 +141,7 @@ static int _http_recv_response(network_t *network, char *buf, char **data_ptr, i
         }
         len += ret;
         buf[len] = 0;
-        joyinside_log_debug("recv:\n%s", buf);
+        //joyinside_log_debug("recv:\n%s", buf);
         end_ptr = strstr(buf, "\r\n\r\n");
     } while ((end_ptr == NULL) && (len < HTTP_DEFAULT_BUF_SIZE));
 
