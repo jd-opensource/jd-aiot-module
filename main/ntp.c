@@ -8,17 +8,23 @@
 #include "joyinside_event.h"
 
 #include "state.h"
-
+#include "joyinside_time.h"
 static void ntp_sync_callback(struct timeval *tv)
 {
-    time_t now;
-    struct tm timeinfo;
-    time(&now);
-    localtime_r(&now, &timeinfo);
 
-    char strftime_buf[64] = {0x00};
+    settimeofday(tv, NULL);
+
+    struct tm timeinfo;
+    char strftime_buf[64] = {0x00};    
+    localtime_r(&(tv->tv_sec), &timeinfo);
     strftime(strftime_buf, sizeof(strftime_buf), "%c", &timeinfo);
-    joyinside_log_info("ntp time sync success: %s", strftime_buf);
+    joyinside_log_info("ntp time : %s  %3d", strftime_buf, tv->tv_usec);
+
+    char cur_time[32] = {0x00};
+    joyinside_date_ms_str(cur_time);
+    joyinside_log_info("system time : %s", cur_time);
+
+    
 
     joyinside_set_event(JOYINSIDE_EVENT_NTP_SYNC_SUCCESS);
 }
@@ -30,7 +36,7 @@ void ntp_init(void)
 
     char *ntp_list[] = {
         "ntp4.aliyun.com",
-        #if 1
+        #if 0
         "ntp1.ntp.td.cn",
         "ntp2.ntp.td.cn", 
         "ntp3.ntp.td.cn",
@@ -56,6 +62,8 @@ void ntp_init(void)
     setenv("TZ", "CST-8", 1);
     tzset();
     esp_sntp_setoperatingmode(SNTP_OPMODE_POLL);
+    esp_sntp_set_sync_interval(3600000);  // 1小时
+
     int i;
     for (i = 0; i < sizeof(ntp_list)/sizeof(char *); i++) {
         joyinside_log_debug("Set %d ntp server: %s", i, ntp_list[i]);
@@ -64,4 +72,9 @@ void ntp_init(void)
     esp_sntp_set_time_sync_notification_cb(ntp_sync_callback);
     esp_sntp_set_sync_mode(SNTP_SYNC_MODE_SMOOTH);
     esp_sntp_init();
+}
+
+void ntp_restart(void)
+{
+    esp_sntp_restart();
 }
