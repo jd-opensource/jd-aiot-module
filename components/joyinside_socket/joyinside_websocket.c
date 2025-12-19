@@ -203,8 +203,16 @@ static int _ws_write(network_t *pNetwork, int opcode, int mask_flag, const uint8
     } else {
         memcpy(packet + header_len, buffer, len);
     }
-
-    int ret = pNetwork->write(pNetwork, packet, header_len + len, timeout_ms);
+    int rlen = 0, ret = 0;
+    while (rlen < header_len + len) {
+        ret = pNetwork->write(pNetwork, packet, header_len + len, timeout_ms);
+        if (ret == 0) {
+            continue;
+        } else if (ret < 0) {
+            break;
+        }
+        rlen += ret;
+    }
     free(packet);
 
     if (ret != header_len + len) {
@@ -284,7 +292,7 @@ int joyinside_ws_read(void *ctx, uint8_t *buf, int len, uint32_t timeout_ms)
 
     uint8_t ws_header[MAX_WEBSOCKET_HEADER_SIZE];
     uint8_t *data_ptr = ws_header;
-
+    
     int headerLen = 2;
     int ret = pNetwork->read(pNetwork, ws_header, headerLen, timeout_ms);
     if (ret == 0) {
@@ -293,7 +301,7 @@ int joyinside_ws_read(void *ctx, uint8_t *buf, int len, uint32_t timeout_ms)
         joyinside_log_err("read header err, ret=%d", ret);
         return -1;
     }
-    
+
     uint8_t opcode = ws_header[0] & 0x0f;
     uint8_t mask = (ws_header[1] >> 7) & 0x01;
     uint32_t payload_len = ws_header[1] & 0x7f;
@@ -307,6 +315,7 @@ int joyinside_ws_read(void *ctx, uint8_t *buf, int len, uint32_t timeout_ms)
             joyinside_log_err("read extend_len(%d) error, ret = %d", headerLen, ret);
             return -1;
         }
+
         payload_len = data_ptr[0] << 8 | data_ptr[1];
     } else if (payload_len == 127) {
         headerLen = 8;
@@ -315,6 +324,7 @@ int joyinside_ws_read(void *ctx, uint8_t *buf, int len, uint32_t timeout_ms)
             joyinside_log_err("read extend_len(%d) error, ret = %d", headerLen, ret);
             return -1;
         }
+
         if (data_ptr[0] != 0 || data_ptr[1] != 0 || data_ptr[2] != 0 || data_ptr[3] != 0) {
             joyinside_log_err("payload_len is too big");
             return -1;
@@ -340,9 +350,22 @@ int joyinside_ws_read(void *ctx, uint8_t *buf, int len, uint32_t timeout_ms)
         payload_len = len;
         joyinside_log_warn("read buf len(%d) too small, drop len %d", len, drop_len);
     }
-
+    int rlen = 0;
     if (payload_len) {
+<<<<<<< HEAD
         ret = joyinside_network_read_len(pNetwork, buf, payload_len, WS_READ_MAX_TIMEOUT);
+=======
+        while (rlen < payload_len) {
+            ret = network_read_len(pNetwork, buf, payload_len, WS_READ_MAX_TIMEOUT);
+            if (ret == 0) {
+                joyinside_log_verbose("read time out %d .........", payload_len);
+                continue;
+            } else if ( ret < 0) {
+                break;
+            }
+            rlen += ret;
+        }
+>>>>>>> 519bdff (<modify-ws>: modify the ws write interface.)
         if (ret != payload_len) {
             joyinside_log_err("read payload_len err, ret=%d, want=%d", ret, payload_len);
             return -1;
