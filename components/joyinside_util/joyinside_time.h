@@ -3,6 +3,8 @@
 
 #include <stdint.h>
 
+uint64_t joyinside_get_tick_ms(void);
+
 uint64_t joyinside_get_timestamp_ms(void);
 uint64_t joyinside_get_timestamp_sec(void);
 
