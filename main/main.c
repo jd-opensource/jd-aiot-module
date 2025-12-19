@@ -13,6 +13,9 @@
 
 #include "joyinside_player.h"
 
+#include "esp_efuse.h"
+#include "base64.h"
+
 #include "esp_spiffs.h"
 
 #define _USE_MATH_DEFINES
@@ -34,14 +37,18 @@
 #include "ws_connect.h"
 
 #include "joyinside_timer.h"
+#include "joyinside_time.h"
 
 #include "battery.h"
 
 void ntp_init();
+void ntp_restart(void);
 
 typedef struct devinfo {
     char ssid[32];
     char psk[64];
+
+    char did[9];
     /*
         other params...
     */
@@ -50,7 +57,6 @@ typedef struct devinfo {
 
 typedef struct app_global {
     devinfo_t info;
-    int retry_count;
 } joyinside_global_t;
 
 
@@ -72,7 +78,7 @@ static int get_devinfo(devinfo_t *info, int force)
         result++;
     }
 #else
-    char *ssid = "xing";
+    char *ssid = "smallxing";
     char *psk = "zhaoxing123";
 
     memset(info->ssid, 0x00, sizeof(info->ssid));
@@ -80,6 +86,17 @@ static int get_devinfo(devinfo_t *info, int force)
 
     strncpy(info->ssid, ssid, sizeof(info->ssid)-1);
     strncpy(info->psk, psk, sizeof(info->psk) - 1);
+    memset(info->did, 0x00, sizeof(info->did));
+
+    uint8_t basemac[6] = {0x00};
+    ESP_ERROR_CHECK(esp_read_mac(basemac, ESP_MAC_BT));
+    joyinside_base64_encode((unsigned char *)info->did, sizeof(info->did), basemac, sizeof(basemac));
+    info->did[sizeof(info->did)-1] = '\0';
+
+    joyinside_log_info(">>>devide did: %s", info->did);
+    
+    
+
 #endif
     /*
         //Todo: Get other params.
@@ -117,7 +134,11 @@ void flash_mount()
 static void wake_up_process(int state, void *arg)
 {
     joyinside_log_debug(">>>>>>>> player wakup .....\n");
-    joyinside_player_play_wav_file("/voice/welcome.wav");
+    if (joyinside_cloud_is_conneced()) {
+        joyinside_player_play_wav_file("/voice/welcome.wav");
+    } else {
+        joyinside_player_play_wav_file("/voice/net_error.wav");
+    }
 }
 
 extern void ble_start(unsigned char mac[6], char *did);
@@ -146,21 +167,43 @@ static void joyinside_init()
 
     afe_init(wake_up_process, NULL);
     esp_audio_set_play_vol(80);
-    
-    unsigned char mac[6] = {0x00};
-    ESP_ERROR_CHECK(esp_read_mac(mac, ESP_MAC_BT));
+    ntp_init();
+
+    unsigned char btmac[6] = {0x00};
+    ESP_ERROR_CHECK(esp_read_mac(btmac, ESP_MAC_BT));
 
     //xTaskCreate(audio_record_and_play, "audio", 8192, NULL, 2, NULL);
-    ble_start(mac, "ABCD1234");
+    //ble_start(btmac, "ABCD1234");
 
     joyinside_timer_init();
     joyinside_timer_create("meminfo", 3000, meminfo, NULL);
+
+    joyinside_cloud_init();
     
     joyinside_set_event(JOYINSDIE_STATE_GET_INFO_START);
 
     return;
 }
 extern int request_ota_version();
+extern int get_token(char *);
+
+#define TIMESTAMP_LIMIT 1750219200 //2025.6.18 12:00:00
+
+static void net_ready_process(joyinside_global_t *global)
+{
+    uint64_t timestamp = joyinside_get_timestamp_sec();
+    if (timestamp < TIMESTAMP_LIMIT) {
+        joyinside_log_warn("Not the time, wait the ntp time.");
+        return;
+    }
+    //Start to connect IOT
+
+    //Start to connect JoyInside AI cloud
+    joyinside_cloud_start_connect();
+
+    return;
+}
+
 static void joyinside_event_process(int state, void *params)
 {
     int result = 0;
@@ -198,24 +241,30 @@ static void joyinside_event_process(int state, void *params)
         case JOYINSIDE_EVENT_WIFI_CONNECTED:
             break;
         case JOYINSIDE_EVENT_WIFI_DISCONNECT:
-            joyinside_set_event(JOYINSIDE_EVENT_WIFI_CONNECT_START);
+            //joyinside_set_event(JOYINSIDE_EVENT_WIFI_CONNECT_START);
             break;
         case JOYINSIDE_EVENT_NET_CONNECTED_SUCCESS:
-            ntp_init();
+            //ntp_init();
+            ntp_restart();
+            //wifi_manager_connect(global->info.ssid, global->info.psk);
+            net_ready_process(global);
             break;
         case JOYINSIDE_EVENT_NTP_SYNC_START:
             break;
         case JOYINSIDE_EVENT_NTP_SYNC_SUCCESS:
             //request_ota_version();
             joyinside_log_debug("NTP sync success.");
-            joyinside_cloud_init();
+            joyinside_log_debug(">>info.did: %s", global->info.did);
+            //joyinside_cloud_init();
             joyinside_log_info("state process eminfo: free(%u %u), largets(%u), stack(%u).",
                 heap_caps_get_free_size(MALLOC_CAP_8BIT), esp_get_free_heap_size(),
                 heap_caps_get_largest_free_block(MALLOC_CAP_8BIT),
                 uxTaskGetStackHighWaterMark(NULL));
             joyinside_log_debug(">>>>>>>>>>>>\n");
+
+            net_ready_process(global);
             
-            printf(">>>>AAAAAA>>\n");
+            //printf(">>>>AAAAAA>>\n");
             break;
         default:
                 return;
