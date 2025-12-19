@@ -4,11 +4,12 @@
 #include <time.h>
 #include <ctype.h>
 #include <errno.h>
-
-#include "esp_log.h"
 #include "mbedtls/md.h"
 
-#define TAG "hmac_signature"
+//#define TAG "hmac_signature"
+
+#include "joyinside_log.h"
+
 
 // 比较函数用于排序
 static int compare_keys(const void *a, const void *b) {
@@ -20,15 +21,21 @@ static int compare_keys(const void *a, const void *b) {
 int joyinside_cloud_signature(char *accessKeyID, char *accessKeySecret, char *accessNonce, 
                   char *accessTimestamp, char *botId, char hexdigest[33])
 {
-    if (!accessKeyID || !accessKeySecret || !accessNonce || !accessTimestamp || !botId) {
+    if (!accessKeyID || !accessKeySecret || !accessNonce || !accessTimestamp) {
         return -1;
     }
+    int calc_count = 5;
+    joyinside_log_debug("accessKeyID: %s", accessKeyID);
+    joyinside_log_debug("accessKeySecret: %s", accessKeySecret);
+    joyinside_log_debug("accessNonce: %s", accessNonce);
+    joyinside_log_debug("accessTimestamp: %s", accessTimestamp);
+    if (botId) {
+        joyinside_log_debug("botId: %s", botId);
+    } else {
+        joyinside_log_debug("Not the botid");
+        calc_count = 4;
+    }
 
-    ESP_LOGD(TAG, "accessKeyID: %s", accessKeyID);
-    ESP_LOGD(TAG, "accessKeySecret: %s", accessKeySecret);
-    ESP_LOGD(TAG, "accessNonce: %s", accessNonce);
-    ESP_LOGD(TAG, "accessTimestamp: %s", accessTimestamp);
-    ESP_LOGD(TAG, "botId: %s", botId);
 
     char *keys[] = {"accessVersion", "accessTimestamp", "accessNonce", "accessKeyId", "botId"};
     char *values[5];
@@ -48,13 +55,13 @@ int joyinside_cloud_signature(char *accessKeyID, char *accessKeySecret, char *ac
     values[4] = botId;
     
     // 转换为小写并排序
-    for (i = 0; i < 5; i++) {
+    for (i = 0; i < calc_count; i++) {
         lower_keys[i] = strdup(keys[i]);
         for (p = lower_keys[i]; *p; p++) *p = tolower(*p);
         max_len += strlen(keys[i]) + strlen(values[i]) + 2; // 为&和=预留空间
     }
 
-    qsort(lower_keys, 5, sizeof(char*), compare_keys);
+    qsort(lower_keys, calc_count, sizeof(char*), compare_keys);
     
     // 拼接参数字符串
     joint_str = (char *)malloc(max_len);
@@ -64,18 +71,19 @@ int joyinside_cloud_signature(char *accessKeyID, char *accessKeySecret, char *ac
     }
     memset(joint_str, 0x00, max_len);
     
-    for (i = 0; i < 5; i++) {
-        for (j = 0; j < 5; j++) {
+    for (i = 0; i < calc_count; i++) {
+        for (j = 0; j < calc_count; j++) {
             if (strcasecmp(keys[j], lower_keys[i]) == 0) {
                 snprintf(joint_str+strlen(joint_str), max_len-strlen(joint_str), 
                         "%s=%s", lower_keys[i], values[j]);
-                if (i < 4) { 
+                if (i < (calc_count-1)) { 
                     joint_str[strlen(joint_str)] = '&';
                 }
                 break;
             }
         }
     }
+    joyinside_log_debug("sign str: %s", joint_str);
    
     // 使用mbedtls计算HMAC-MD5
     unsigned char digest[16];
@@ -117,7 +125,7 @@ hmac_signature_finish:
     // 清理内存
     mbedtls_md_free(&ctx);
     
-    for (i = 0; i < 5; i++) {
+    for (i = 0; i < calc_count; i++) {
         if (lower_keys[i]) {
             free(lower_keys[i]);
             lower_keys[i] = NULL;
