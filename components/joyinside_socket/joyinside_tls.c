@@ -231,10 +231,22 @@ int joyinside_tls_write(void *ctx, const unsigned char *buf, uint32_t len, uint3
 
     if (ret > 0) {
         int ret = mbedtls_ssl_write(&(tls_ctx->ssl), buf, len);
-        if (ret < 0)
-            joyinside_log_err("mbedtls_ssl_write failed: 0x%04x", ret < 0 ? -ret : ret);
+        if (ret <= 0) {
+            if (ret == MBEDTLS_ERR_SSL_TIMEOUT) {
+                //joyinside_log_debug(">>>>>>>>>>>>>> ssl write timeout.");
+                return 0;
+            } else if (ret == 0) {
+                joyinside_log_info("socket[%d] closeed.", fd);
+                return -1;
+            } else {
+                joyinside_log_err("mbedtls_ssl_write failed: 0x%04x", ret < 0 ? -ret : ret);
+                //return ret;
+            }
+        }
         return ret;
     } else if (0 == ret) {
+        //joyinside_log_debug(">>>>>>>>>>>>>select time out.");
+        //Time out
         return 0;
     } else {
         if (EINTR != errno) {
@@ -254,8 +266,12 @@ int joyinside_tls_read(void *ctx, unsigned char *buf, size_t len, uint32_t timeo
     mbedtls_ssl_conf_read_timeout(&(tls_ctx->ssl_conf), timeout_ms);
 
     int ret = mbedtls_ssl_read(&(tls_ctx->ssl), buf, len);
-    if (ret >= 0)
+    if (ret > 0)
         return ret;
+        
+    if (ret == 0) {
+        return -1;
+    }
 
     if (ret != MBEDTLS_ERR_SSL_TIMEOUT) {
         joyinside_log_err("mbedtls_ssl_read failed: 0x%04x", ret < 0 ? -ret : ret);
