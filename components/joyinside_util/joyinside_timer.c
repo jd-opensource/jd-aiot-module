@@ -51,7 +51,7 @@ static int timer_update()
         update_ms = global_timer->head->at - now;
         update_ms = (update_ms == 0) ? 1 : update_ms;
     }
-    printf("start once: %llu.\n", update_ms);
+    //printf("start once: %llu.\n", update_ms);
     return esp_timer_start_once(global_timer->handle, update_ms*1000);
 }
 
