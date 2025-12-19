@@ -27,6 +27,17 @@
 static const esp_afe_sr_iface_t *afe_handle = NULL;
 static volatile int task_flag = 0;
 static ringbuf_handle_t __rb_data = NULL;
+static volatile int talk_flag = 0;
+
+int get_talk_status()
+{
+    return talk_flag;
+}
+
+void set_talk_status(int talk)
+{
+    talk_flag = talk;
+}
 
 void feed_Task(void *arg)
 {
@@ -54,16 +65,13 @@ void detect_Task(void *arg)
 {
     esp_afe_sr_data_t *afe_data = arg;
     int afe_chunksize = afe_handle->get_fetch_chunksize(afe_data);
-    int16_t *buff = malloc(afe_chunksize * sizeof(int16_t));
-    assert(buff);
-    printf("------------detect start------------\n");
+    printf("------------detect start--------afe_chunksize %d----\n", afe_chunksize);
 
     // modify wakenet detection threshold
     afe_handle->set_wakenet_threshold(afe_data, 1, 0.6); // set model1's threshold to 0.6
     afe_handle->set_wakenet_threshold(afe_data, 2, 0.6); // set model2's threshold to 0.6
     afe_handle->reset_wakenet_threshold(afe_data, 1);    // reset model1's threshold to default
     afe_handle->reset_wakenet_threshold(afe_data, 2);    // reset model2's threshold to default
-    int dflag = 0; //
     while (task_flag) {
         afe_fetch_result_t* res = afe_handle->fetch(afe_data); 
         if (!res || res->ret_value == ESP_FAIL) {
@@ -78,31 +86,26 @@ void detect_Task(void *arg)
             printf("-----------LISTENING-----------\n");
             //player auido
             joyinside_set_event(JOYINSIDE_WAKEUP_EVENT);
-            dflag = 1;
+            talk_flag = 1;
             rb_reset(__rb_data);
         }
 
-        if (dflag > 0 ) {
-            if (res->vad_state == VAD_SILENCE ) { //唤醒，且数据为noice的情况下进入
-                if (dflag ++ > 30) {    
+        if (talk_flag > 0 ) {
+            if (res->vad_state == VAD_SILENCE ) { //唤醒状态下，且数据为noice的情况下进入
+                if (talk_flag ++ > 80) {    
                     printf("\n\n>>>>talk stop.\n\n");
-                    dflag = 0;
+                    talk_flag = 0;
                 }
             } else {
-                dflag = 1;
-                memcpy(buff, res->data, afe_chunksize * sizeof(int16_t));
+                talk_flag = 1;
                 if (rb_bytes_available(__rb_data) < (afe_chunksize * 1 * sizeof(int16_t))) {
                     printf("ERROR! rb_debug[1] slow!!!\n");
+                } else {
+                    rb_write(__rb_data, (char *)res->data, afe_chunksize * 1 * sizeof(int16_t), 10/portTICK_PERIOD_MS);
                 }
-                rb_write(__rb_data, (char *)buff, afe_chunksize * 1 * sizeof(int16_t), 10/portTICK_PERIOD_MS);
             }
-            
         }      
         //printf("vad state: %s\n", res->vad_state==VAD_SILENCE ? "noise" : "speech");
-    }
-    if (buff) {
-        free(buff);
-        buff = NULL;
     }
     vTaskDelete(NULL);
 }
@@ -150,8 +153,8 @@ void afe_init(joyinside_event_cb_t wake_up_process, void *wakeup_params)
     afe_config_free(afe_config);
     
     task_flag = 1;
-    xTaskCreatePinnedToCore(&feed_Task, "feed", 8 * 1024, (void*)afe_data, 5, NULL, 0);
-    xTaskCreatePinnedToCore(&detect_Task, "detect", 4 * 1024, (void*)afe_data, 5, NULL, 1);
+    xTaskCreatePinnedToCore(&feed_Task, "feed", 8 * 1024, (void*)afe_data, 8, NULL, 0);
+    xTaskCreatePinnedToCore(&detect_Task, "detect", 4 * 1024, (void*)afe_data, 8, NULL, 1);
     joyinside_event_register(JOYINSIDE_WAKEUP_EVENT, wake_up_process, wakeup_params);
 }
 
