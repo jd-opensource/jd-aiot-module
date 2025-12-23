@@ -41,7 +41,7 @@ int joyinside_kv_get(const char *key, void *buf, int *len)
 
 int joyinside_kv_del(const char *key)
 {
-#ifdef JOYINSDIE_KV_DEBUG
+#ifdef JOYINSIDE_KV_DEBUG
     joyinside_log_verbose("kv del key:%s", key);
 #endif
     return joyinside_kv_custom_del(NAMESPACE, key);

@@ -82,7 +82,7 @@ joyinside_err_t joyinside_set_event(int event)
     return JOYINSIDE_OK;
 }
 
-static void joyinside_event_process_task(void *params)
+void joyinside_event_run()
 {
     while(g_event->running) {
 
@@ -121,12 +121,17 @@ static void joyinside_event_process_task(void *params)
         g_event = NULL;
     }
 
-    //return;
-    joyinside_log_debug("joyinside event task exit!!!!!!");
+    return;
+}
+
+static void joyinside_event_process_task(void *params)
+{
+    joyinside_event_run();
+    joyinside_log_warn("joyinside event task exit!!!!!!");
     vTaskDelete(NULL);
 }
 
-joyinside_err_t joyinside_event_init()
+joyinside_err_t joyinside_event_init(int new_task)
 {
     if (!g_event) {
         g_event = malloc(sizeof(struct joyinside_event));
@@ -141,7 +146,9 @@ joyinside_err_t joyinside_event_init()
     g_event->next_event = JOYINSIDE_EVENT_WAIT;
     g_event->event_process_list = NULL;
     
-    xTaskCreate(joyinside_event_process_task, "st", 8192, NULL, 1, NULL);
+    if (new_task) {
+        xTaskCreate(joyinside_event_process_task, "st", 8192, NULL, 1, NULL);
+    }
     return JOYINSIDE_OK;
 }
 

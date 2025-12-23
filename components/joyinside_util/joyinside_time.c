@@ -22,7 +22,7 @@ uint64_t joyinside_get_tick_ms(void)
 
 uint64_t joyinside_get_timestamp_ms(void)
 {
-    struct timeval tv;
+    struct timeval tv = {0x00};
     gettimeofday(&tv, NULL);
     uint64_t timestamp = (uint64_t)tv.tv_sec * 1000 + (uint64_t)tv.tv_usec / 1000;
     return timestamp;

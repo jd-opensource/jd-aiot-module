@@ -8,7 +8,8 @@
 typedef void (*joyinside_event_cb_t)(int eventid, void *data);
 joyinside_err_t joyinside_event_register(int eventid, joyinside_event_cb_t cb, void *data);
 joyinside_err_t joyinside_set_event(int eventid);
-joyinside_err_t joyinside_event_init();
+joyinside_err_t joyinside_event_init(int new_task);
+void joyinside_event_run();
 void joyinside_event_finish();
 
 #endif
