@@ -338,7 +338,7 @@ static void joyinside_event_process(int state, void *params)
 
     return;
 }
-
+#include "uart_handler.h"
 void app_main(void)
 {
     joyinside_event_init();
@@ -360,9 +360,11 @@ void app_main(void)
 
     joyinside_set_event(JOYINSIDE_EVENT_INIT);
     
+    uart_init();
+    uart_handler();
 
     while (1) {
-        //timer_callback();   
+        //timer_callback();  
         vTaskDelay(pdMS_TO_TICKS(1000));
     }
 

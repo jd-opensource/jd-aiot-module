@@ -11,9 +11,13 @@ idf_component_register(
         "http_auth/http_auth.c"
         "http_auth/iot_auth.c"
         "http_auth/public_config.c"
+        "uart_protocol/uart_handler.c"
+        "uart_protocol/spec_protocol.c"
+        "uart_protocol/protocol.c"
     INCLUDE_DIRS
         "./"
         "./cloud/"
         "./dev_info/"
         "./http_auth/"
+        "./uart_protocol/"
 )

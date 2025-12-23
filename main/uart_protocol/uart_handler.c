@@ -1,0 +1,399 @@
+#include <stdio.h>
+#include <string.h>
+#include <stdint.h>
+#include "driver/uart.h"
+#include "driver/gpio.h"
+#include "esp_err.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
+#include "freertos/task.h"
+
+#include "joyinside_log.h"
+#include "protocol.h"
+#include "uart_handler.h"
+
+#define UART_PORT_NUM                   UART_NUM_1
+#define UART_BAUD_RATE                  115200
+#define UART_RX_BUF_SIZE                (1024)
+#define UART_TX_BUF_SIZE                (1024)
+#define PROTOCOL_PAYLOAD_LEN_MAX        (500)
+
+// 数据包缓冲区管理
+#define PACKET_BUFFER_SIZE              (1024)
+#define MIN_PACKET_SIZE                 (9)
+#define PROTOCOL_HEADER_0               0x41  // 'A'
+#define PROTOCOL_HEADER_1               0x54  // 'T'
+
+#define UART_TX_PIN         GPIO_NUM_11
+#define UART_RX_PIN         GPIO_NUM_12
+
+// 数据包缓冲区结构
+typedef struct {
+    uint8_t buffer[PACKET_BUFFER_SIZE];
+    uint16_t write_pos;
+    uint16_t read_pos;
+    uint16_t data_len;
+} packet_buffer_t;
+
+static packet_buffer_t rx_buffer = {0};
+
+
+#define FRAME_HEADER_LEN                (2)
+#define UART_PROTOCOL_HEADER            0x4154
+#define UART_PROTOCOL_VERSION           0x0001
+
+typedef void (*uart_async_cb_t)(uint16_t action_id, uint8_t *payload, uint16_t payload_len, void *user_data);
+
+static QueueHandle_t uart_tx_queue;
+// static TaskHandle_t uart_tx_task_handle;
+static uart_cmd_t current_cmd = {0};
+static bool waiting_rsp = false;
+static uart_async_cb_t async_cb = protocol_async_process;
+
+
+
+static uint8_t calculate_checksum(const uint8_t *data, uint16_t length)
+{
+    uint8_t sum = 0;
+    for (int i = 0; i < length; i++) {
+        sum += data[i];
+    }
+    return sum & 0xFF;
+}
+
+void uart_protocol_send(uint16_t action_id, uint8_t *payload, uint16_t payload_len, uint32_t timeout_ms, uart_rsp_cb_t rsp_cb, void *user_data)
+{
+    uart_cmd_t cmd = {0};
+    
+    cmd.action_id = action_id;
+    cmd.payload = payload;
+    cmd.payload_len = payload_len;
+    cmd.timeout_ms = timeout_ms;
+    cmd.rsp_cb = rsp_cb;
+    cmd.user_data = strdup((char *)user_data);
+
+    uart_transceiver_send(&cmd);
+}
+
+static bool uart_send_frame(uart_cmd_t *cmd)
+{
+    uint8_t frame[UART_TX_BUF_SIZE] = {0};
+    int idx = 0;
+
+    frame[idx++] = PROTOCOL_HEADER_0;
+    frame[idx++] = PROTOCOL_HEADER_1;
+    frame[idx++] = UART_PROTOCOL_VERSION >> 8;
+    frame[idx++] = UART_PROTOCOL_VERSION & 0xFF;
+    frame[idx++] = cmd->action_id >> 8;
+    frame[idx++] = cmd->action_id & 0xFF;
+    frame[idx++] = cmd->payload_len >> 8;
+    frame[idx++] = cmd->payload_len & 0xFF;
+
+    if (cmd->payload_len && cmd->payload) {
+        memcpy(&frame[idx], cmd->payload, cmd->payload_len);
+        idx += cmd->payload_len;
+    }
+
+    int checksum = calculate_checksum(frame, idx);
+    frame[idx++] = checksum;
+
+    uart_write_bytes(UART_PORT_NUM, frame, idx);
+    joyinside_log_debug("TX action = 0x%04X len = %d", cmd->action_id, cmd->payload_len);
+    return true;
+}
+
+static error_code_t on_frame_received(uint8_t *data, uint16_t length)
+{
+    joyinside_log_printf_hex(JOYINSIDE_LOG_LEVEL_DEBUG, (void *)data, length);
+    if (data == NULL) {
+        return ERROR_INVALID_DATA;
+    }
+
+    if (length < 9) {
+        joyinside_log_err("Frame too short %d bytes", length);
+        return ERROR_INVALID_FRAME;
+    }
+
+    uint16_t header = (data[0] << 8) | data[1];
+    if (header != UART_PROTOCOL_HEADER) {
+        joyinside_log_err("Invalid frame header: 0x%04X", header);
+        return ERROR_INVALID_FRAME;
+    }
+
+    uint16_t version = (data[2] << 8) | data[3];
+    if (version != UART_PROTOCOL_VERSION) {
+        joyinside_log_err("Unsupported protocol version: 0x%04X", version);
+        return ERROR_INVALID_FRAME;
+    }
+
+    uint16_t action_id = (data[4] << 8) | data[5];
+    uint16_t payload_len = (data[6] << 8) | data[7];
+
+    uint16_t expected_frame_len = 9 + payload_len;
+    if (length != expected_frame_len) {
+        joyinside_log_err("Frame length mismatch: expected %d bytes, got %d bytes", expected_frame_len, length);
+        return ERROR_INVALID_FRAME;
+    }
+
+
+    uint8_t payload[PROTOCOL_PAYLOAD_LEN_MAX];
+    if (payload_len > PROTOCOL_PAYLOAD_LEN_MAX) {
+        joyinside_log_err("Payload length too long: %d bytes", payload_len);
+        return ERROR_INVALID_FRAME;
+    }
+    if ((payload_len > 0) && (payload_len <= PROTOCOL_PAYLOAD_LEN_MAX)) {
+        memcpy(payload, &data[8], payload_len);
+    }
+    uint8_t protocol_checksum = data[8 + payload_len];
+    
+    uint8_t checksum = calculate_checksum(data, length - 1);
+    if (checksum != protocol_checksum) {
+        joyinside_log_err("Checksum error: expect 0x%02X, got 0x%02X", protocol_checksum, checksum);
+        return ERROR_CHECKSUM;
+    }
+
+    if (waiting_rsp && action_id == current_cmd.action_id) {
+        waiting_rsp = false;
+        if (current_cmd.rsp_cb) {
+            current_cmd.rsp_cb(payload, payload_len, current_cmd.user_data);
+        } else {
+            async_cb(action_id, payload, payload_len, NULL);
+        }
+    }
+
+    return ERROR_NONE;
+}
+
+static void uart_send_task(void *arg)
+{
+    while (1) {
+        xQueueReceive(uart_tx_queue, &current_cmd, portMAX_DELAY);
+        waiting_rsp = true;
+        uart_send_frame(&current_cmd);
+
+        if (ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(current_cmd.timeout_ms)) == 0) {
+            joyinside_log_err("ACTION 0x%04X TIMEOUT", current_cmd.action_id);
+            waiting_rsp = false;
+        }
+    }
+}
+
+bool uart_transceiver_send(uart_cmd_t *cmd)
+{
+    if (!uart_tx_queue) return false;
+    return xQueueSend(uart_tx_queue, cmd, pdMS_TO_TICKS(100)) == pdTRUE;
+}
+
+
+
+
+
+// 缓冲区管理函数
+static void buffer_init(packet_buffer_t *buf)
+{
+    memset(buf, 0, sizeof(packet_buffer_t));
+}
+
+static uint16_t buffer_available_space(packet_buffer_t *buf)
+{
+    return PACKET_BUFFER_SIZE - buf->data_len;
+}
+
+static uint16_t buffer_data_length(packet_buffer_t *buf)
+{
+    return buf->data_len;
+}
+
+static void buffer_append(packet_buffer_t *buf, const uint8_t *data, uint16_t len)
+{
+    if (len == 0) return;
+    
+    uint16_t available = buffer_available_space(buf);
+    if (len > available) {
+        joyinside_log_warn("Buffer overflow, dropping %d bytes", len - available);
+        len = available;
+    }
+    
+    for (uint16_t i = 0; i < len; i++) {
+        buf->buffer[buf->write_pos] = data[i];
+        buf->write_pos = (buf->write_pos + 1) % PACKET_BUFFER_SIZE;
+        buf->data_len++;
+    }
+}
+
+static uint16_t buffer_peek(packet_buffer_t *buf, uint8_t *data, uint16_t max_len)
+{
+    uint16_t available = buffer_data_length(buf);
+    uint16_t to_read = (max_len < available) ? max_len : available;
+    
+    uint16_t pos = buf->read_pos;
+    for (uint16_t i = 0; i < to_read; i++) {
+        data[i] = buf->buffer[pos];
+        pos = (pos + 1) % PACKET_BUFFER_SIZE;
+    }
+    
+    return to_read;
+}
+
+static void buffer_consume(packet_buffer_t *buf, uint16_t len)
+{
+    if (len > buf->data_len) {
+        len = buf->data_len;
+    }
+    
+    buf->read_pos = (buf->read_pos + len) % PACKET_BUFFER_SIZE;
+    buf->data_len -= len;
+}
+
+// 查找完整数据包
+static int find_complete_packet(packet_buffer_t *buf, uint16_t *packet_len)
+{
+    uint16_t available = buffer_data_length(buf);
+    
+    if (available < MIN_PACKET_SIZE) {
+        return -1; // 数据不足，等待更多数据
+    }
+    
+    // 临时缓冲区用于检查数据包头
+    uint8_t temp_buf[MIN_PACKET_SIZE];
+    buffer_peek(buf, temp_buf, MIN_PACKET_SIZE);
+    
+    // 查找数据包头 "AT" (0x41 0x54)
+    for (uint16_t i = 0; i <= available - MIN_PACKET_SIZE; i++) {
+        uint8_t header_buf[2];
+        uint16_t peek_pos = (buf->read_pos + i) % PACKET_BUFFER_SIZE;
+        
+        header_buf[0] = buf->buffer[peek_pos];
+        header_buf[1] = buf->buffer[(peek_pos + 1) % PACKET_BUFFER_SIZE];
+        
+        if (header_buf[0] == PROTOCOL_HEADER_0 && header_buf[1] == PROTOCOL_HEADER_1) {
+            // 找到可能的包头，检查是否有足够数据读取长度字段
+            if (available - i >= 8) { // 至少需要8字节来读取长度字段
+                // 读取长度字段 (第6-7字节)
+                uint16_t len_pos = (peek_pos + 6) % PACKET_BUFFER_SIZE;
+                uint16_t payload_len = (buf->buffer[len_pos] << 8) |
+                                     buf->buffer[(len_pos + 1) % PACKET_BUFFER_SIZE];
+                
+                uint16_t total_packet_len = 9 + payload_len; // 8字节头 + payload + 1字节校验
+                
+                // 检查是否有完整数据包
+                if (available - i >= total_packet_len) {
+                    if (i > 0) {
+                        // 丢弃无效数据
+                        buffer_consume(buf, i);
+                        joyinside_log_warn("Discarded %d invalid bytes before packet", i);
+                    }
+                    *packet_len = total_packet_len;
+                    return 0; // 找到完整数据包
+                } else {
+                    return -1; // 数据包不完整，等待更多数据
+                }
+            } else {
+                return -1; // 数据不足，等待更多数据
+            }
+        }
+    }
+    
+    // 没找到有效包头，保留最后MIN_PACKET_SIZE-1字节，丢弃其他数据
+    if (available > MIN_PACKET_SIZE - 1) {
+        uint16_t discard_len = available - (MIN_PACKET_SIZE - 1);
+        buffer_consume(buf, discard_len);
+        joyinside_log_warn("Discarded %d bytes, no valid packet header found", discard_len);
+    }
+    
+    return -1;
+}
+
+
+void uart_init(void)
+{
+    uart_config_t uart_config = {
+        .baud_rate = UART_BAUD_RATE,
+        .data_bits = UART_DATA_8_BITS,
+        .parity = UART_PARITY_DISABLE,
+        .stop_bits = UART_STOP_BITS_1,
+        .flow_ctrl = UART_HW_FLOWCTRL_DISABLE,
+        .source_clk = UART_SCLK_DEFAULT,
+    };
+
+    ESP_ERROR_CHECK(uart_param_config(UART_PORT_NUM, &uart_config));
+    ESP_ERROR_CHECK(uart_set_pin(UART_PORT_NUM, UART_TX_PIN, UART_RX_PIN, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE));
+    ESP_ERROR_CHECK(uart_driver_install(UART_PORT_NUM, UART_RX_BUF_SIZE, UART_TX_BUF_SIZE, 0, NULL, 0));
+
+    joyinside_log_info("UART initialized");
+}
+
+// 串口测试数据 41 54 00 02 00 01 00 12 58 46 00 01 23 CB 26 01 00 24 03 08 00 00 00 00 80 C4 D1
+// 41 54 00 02 00 01 00 12 58 46 00 01 23 CB 26 01 00 24 23 08 00 00 00 00 84 E8 19
+void uart_recvive_task(void *pvParameters)
+{
+    uint8_t *temp_data = (uint8_t *)malloc(UART_RX_BUF_SIZE);
+    uint8_t *packet_data = (uint8_t *)malloc(PACKET_BUFFER_SIZE);
+    uint16_t response_len = 0;
+
+    if (!temp_data || !packet_data) {
+        joyinside_log_err("Failed to allocate memory for UART receive task");
+        if (temp_data) free(temp_data);
+        if (packet_data) free(packet_data);
+        vTaskDelete(NULL);
+        return;
+    }
+
+    // 初始化接收缓冲区
+    buffer_init(&rx_buffer);
+    
+    joyinside_log_info("UART receive task started with buffer management");
+
+    while (1) {
+        // 从UART读取数据到临时缓冲区
+        int len = uart_read_bytes(UART_PORT_NUM, temp_data, UART_RX_BUF_SIZE, pdMS_TO_TICKS(20));
+        if (len > 0) {
+            joyinside_log_debug("Received %d bytes from UART", len);
+            // 将新数据追加到接收缓冲区
+            buffer_append(&rx_buffer, temp_data, len);
+            
+            // 处理缓冲区中的完整数据包
+            uint16_t packet_len = 0;
+            while (find_complete_packet(&rx_buffer, &packet_len) == 0) {
+                // 提取完整数据包
+                uint16_t extracted = buffer_peek(&rx_buffer, packet_data, packet_len);
+                if (extracted == packet_len) {
+                    joyinside_log_info("Processing complete packet of %d bytes", packet_len);
+                    // 处理完整的协议数据包
+                    
+                    error_code_t err = on_frame_received(packet_data, packet_len);
+                    if (err != ERROR_NONE) {
+                        joyinside_log_err("Protocol processing failed with error: %d", err);
+                    }
+                    // 从缓冲区中移除已处理的数据包
+                    buffer_consume(&rx_buffer, packet_len);
+                } else {
+                    joyinside_log_err("Failed to extract complete packet");
+                    break;
+                }
+            }
+            
+            // 检查缓冲区是否接近满载
+            if (buffer_available_space(&rx_buffer) < UART_RX_BUF_SIZE) {
+                joyinside_log_warn("Buffer usage high: %d/%d bytes",
+                           buffer_data_length(&rx_buffer), PACKET_BUFFER_SIZE);
+            }
+        }
+    }
+
+    free(temp_data);
+    free(packet_data);
+    vTaskDelete(NULL);
+}
+
+void uart_handler(void)
+{
+    uart_tx_queue = xQueueCreate(3, sizeof(uart_cmd_t));
+    if (uart_tx_queue == NULL) {
+        joyinside_log_err("Queue create Failed");
+        return ;
+    }
+    xTaskCreate(uart_recvive_task, "uart_recvive_task", 4096, NULL, 5, NULL);
+    xTaskCreate(uart_send_task, "uart_send_task", 4096, NULL, 5, NULL);
+}
+
