@@ -8,8 +8,11 @@
 #include "joyinside_event.h"
 #include "state.h"
 #include "dev_info.h"
-#include "http_auth.h"
 #include "nimble_app.h"
+
+#include "cloud.h"
+
+#include "esp_err.h"
 
 #define DEV_PRODUCT_ID 4895308
 
@@ -21,13 +24,12 @@ static void ble_bind_cb(const uint8_t *mac_addr)
 static void ble_config_cb(void *usr_data, const char *server_url, const char *cert_token, const char *ssid, const char *psk, const char *timestamp_str, void *raw_param)
 {
     if (server_url == NULL) {
-        public_config_url_set(PUBLIC_CONFIG_REQUEST_DEFAULT_URL);
-    } else {
-        public_config_url_set(server_url);
+        server_url = PUBLIC_CONFIG_REQUEST_DEFAULT_URL;
     }
+    set_info_by_key(JOYINSIDE_KV_CONFIG_REQUEST_URL, server_url, strlen(server_url));
 
     if (cert_token != NULL) {
-        int ret = global_cert_token_set(cert_token);
+        int ret = joyinside_iot_cloud_set_token(cert_token);
         if (ret != 0) {
             joyinside_log_warn("save deviceToken: %s failed, ret = %d", cert_token, ret);
         }
@@ -48,19 +50,25 @@ static void ble_config_cb(void *usr_data, const char *server_url, const char *ce
     if (ret != ESP_OK) {
         joyinside_log_err("save psk to nvs failed");
     }
-    joyinside_set_event(JOYINSIDE_STATE_GET_INFO_START);
+    joyinside_set_event(JOYINSIDE_EVENT_INFO_CHECK);
 }
 
-void ble_start(unsigned char mac[6], char *did)
+void ble_start(unsigned char mac[6], char *did, uint32_t pid)
 {
     joyinside_log_info("module mac: %02x:%02x:%02x:%02x:%02x:%02x", mac[0], mac[1], mac[2], mac[3], mac[4],mac[5]);
     char dev_name[32];
     snprintf(dev_name, sizeof(dev_name), "JD.TOY.%02x%02x%02x%02x%02x%02x", mac[0], mac[1], mac[2], mac[3], mac[4],mac[5]);
 
-    nimble_app_set_cb(ble_config_cb, NULL);
-    nimble_app_start(dev_name, did, mac, DEV_PRODUCT_ID);
 
+
+    nimble_app_set_cb(ble_config_cb, NULL);
+    nimble_app_start(dev_name, did, mac, pid);
     //nimble_adv_start();
 
     return;
+}
+
+void ble_stop()
+{
+    nimble_app_stop();
 }

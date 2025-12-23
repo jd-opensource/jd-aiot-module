@@ -6,28 +6,47 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
+#define USE_XIOT_CLOUD
 
-int global_config_init(void);
-void global_config_deinit(void);
+#define JOYINSIDE_KV_SSID                   "ssid"
+#define JOYINSIDE_KV_PSK                    "psk"
 
+#define JOYINSIDE_KV_DEV_DID                    "did"
+#define JOYINSIDE_KV_JOYINSIDE_BOTID            "botid"
+#define JOYINSIDE_KV_JOYINSIDE_APPID            "appid"
+#define JOYINSIDE_KV_JOYINSIDE_ACCESSKEY_ID     "accessKeyID"
+#define JOYINSIDE_KV_JOYINSIDE_ACCESSKEY_SECERT "accessKeySecert"
 
-char *global_cert_token_get(void);
-char *global_botid_get(void);
-char *global_did_get(void);
-char *global_dev_cert_get(void);
-char *global_private_key_get(void);
-char *global_server_url_get(void);
+#ifdef USE_XIOT_CLOUD
+#define JOYINSIDE_KV_DEV_PID                    "pid"
+#define JOYINSIDE_KV_SERVER_URL                 "serverurl"
+#define JOYINSIDE_KV_DEVICETOKEN                "devicetoken"
+#define JOYINSIDE_KV_DEV_CERT                   "dev_cert"
+#define JOYINSIDE_KV_DEV_PRIVATE_KEY            "private_key"
+#define JOYINSIDE_KV_CONFIG_REQUEST_URL         "config_request_url"
+#define JOYINSIDE_KV_AI_CONFIG_STR              "ai_config_str"
+#define JOYINSIDE_KV_ACCESS_POINT_URL           "accesspoint_url"
+#endif
 
+int get_info_by_key(char *key, char *buf, int len);
+int set_info_by_key(char *key, char *buf, int len);
 
-int global_cert_token_set(const char *token);
-int global_botid_set(const char *botid);
-int global_did_set(const char *did);
-int global_dev_cert_set(const char *dev_cert);
-int global_private_key_set(const char *priv_key);
-int global_server_url_set(const char *server_url);
+typedef enum {
+    JOYINSIDE_INFO_STATE_SUCCESS = 0,
+    JOYINSIDE_INFO_STATE_NOT_DID,
+    JOYINSIDE_INFO_STATE_NOT_WIFI,
+    
+    JOYINSIDE_INFO_STATE_NOT_JOYINSIDE_INFO,
 
-char *global_device_token_get(void);
-int global_device_token_set(const char *token);
+    #ifdef USE_XIOT_CLOUD
+    JOYINSIDE_INFO_STATE_NOT_XIOT_PID,
+    JOYINSIDE_INFO_STATE_NOT_XIOT_INFO,
+    #endif
+
+    JOYINSIDE_INFO_STATE_UNKONW = 0xFF,
+}info_status_t;
+
+info_status_t devinfo_check();
 
 #ifdef __cplusplus
 }

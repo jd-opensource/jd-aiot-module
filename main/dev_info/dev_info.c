@@ -3,29 +3,23 @@
 #include <stdlib.h>
 #include <stdbool.h>
 #include <stdint.h>
-#include "esp_err.h"
+
+#include <esp_err.h>
+#include <esp_system.h>
+#include <nvs_flash.h>
+#include <esp_mac.h>
+
+#include <mbedtls/base64.h>
+
+#include <esp_heap_caps.h>
 
 #include "joyinside_log.h"
 #include "joyinside_kv.h"
+#include "joyinside_err.h"
 
 #include "dev_info.h"
 
-#define GLOBAL_CONFIG_OK                        0
-#define GLOBAL_CONFIG_ERR_INVALID_PARAM         -1
-#define GLOBAL_CONFIG_ERR_MEMORY                -2
-#define GLOBAL_CONFIG_ERR_STORAGE               -3
-#define GLOBAL_CONFIG_ERR_NOT_INIT              -4
-#define GLOBAL_CONFIG_ERR_BUFFER_TOO_SMALL      -5
-
-#define MAX_CERT_TOKEN_LEN     256
-#define MAX_BOTID_LEN          64
-#define MAX_DID_LEN            24
-#define MAX_DEV_CERT_LEN       1024
-#define MAX_PRIV_KEY_LEN       512
-#define MAX_SERVER_LEN         256
-#define MAX_DEVICE_TOKEN_LEN   256
-#define MAX_AI_CONFIG_STR_LEN  256
-
+#ifdef TEST
 #define TEST_DEVICE_TOKEN       "a99f55c00d28xa8f81Va16e34l9fed76"
 #define TEST_BOTID              "0f37e151f3a64452863803195da98dfd\0"
 #define TEST_DEV_DID            "00@10wEj"
@@ -54,358 +48,124 @@
 #define DEVICE_TYPE         "urn:jd-spec:device:speaker:0000a015:jd:jdzhj01jg:1"
 // #define TEST_SERVER_URL     "test-cert-xiot-device-accesspoint.jd.com:2000/00@10wEj/urn:jd-spec:device:air-conditioner:00000005:jd:mhbkwy0521013515cw:1"
 
-typedef struct {
-    char cert_token[MAX_CERT_TOKEN_LEN + 1];      ///< 证书令牌
-    char botid[MAX_BOTID_LEN + 1];                ///< 机器人ID
-    char did[MAX_DID_LEN + 1];                    ///< 设备ID
-    char dev_cert[MAX_DEV_CERT_LEN + 1];          ///< 设备证书
-    char priv_key[MAX_PRIV_KEY_LEN + 1];          ///< 私钥
-    char server_url[MAX_SERVER_LEN + 1];          ///< 连接地址
-    // char ai_config_str[MAX_AI_CONFIG_STR_LEN + 1];///< AI配置字符串
-    bool initialized;                             ///< 初始化标志
-} global_config_t;
-
-static global_config_t g_config = {0};
-static char g_device_token[33] = {0};
-
-/**
- * @brief 验证字符串参数的有效性
- * 
- * @param str 待验证的字符串
- * @param max_len 最大允许长度（不包括终止符）
- * @return true 参数有效
- * @return false 参数无效
- */
-static bool validate_string_param(const char *str, size_t max_len)
-{
-    if (str == NULL) {
-        return false;
-    }
-    
-    size_t len = strlen(str);
-    if (len == 0 || len > max_len) {
-        return false;
-    }
-    
-    return true;
-}
-
-static int safe_string_copy(char *dest, const char *src, size_t dest_size)
-{
-    if (dest == NULL || src == NULL || dest_size == 0) {
-        return GLOBAL_CONFIG_ERR_INVALID_PARAM;
-    }
-    
-    size_t src_len = strlen(src);
-    if (src_len >= dest_size) {
-        return GLOBAL_CONFIG_ERR_BUFFER_TOO_SMALL;
-    }
-    
-    strncpy(dest, src, dest_size - 1);
-    dest[dest_size - 1] = '\0';
-    
-    return GLOBAL_CONFIG_OK;
-}
-
-#define TEST_MODE       1
-int global_config_init(void)
-{
-    int ret = 0;
-    int error_count = 0;
-    memset(&g_config, 0, sizeof(g_config));
-
-#if TEST_MODE
-    g_config.initialized = true;
-    joyinside_log_info("Initializing global configuration...");
-    global_cert_token_set(TEST_DEVICE_TOKEN);
-    global_botid_set(TEST_BOTID);
-    global_did_set(TEST_DEV_DID);
-    global_dev_cert_set(TEST_XCP_DEV_CRT_PEM);
-    global_private_key_set(TEST_XCP_PRIV_KEY_PEM);
-    global_server_url_set(TEST_SERVER_URL);
-#else
-
-    joyinside_log_info("Initializing global configuration...");
-
-    
 #endif
 
-    g_config.initialized = true;
-    if (error_count > 0) {
-        joyinside_log_warn("Global config initialized with %d errors", error_count);
-        return (error_count >= 3) ? GLOBAL_CONFIG_ERR_STORAGE : -error_count;
+int get_info_by_key(char *key, char *buf, int len)
+{
+    if (!buf || len <= 0) {
+        return JOYINSIDE_ERR_INVALID_ARG;
     }
-    joyinside_log_info("Global configuration initialized successfully");
-    return GLOBAL_CONFIG_OK;
+    int ret = JOYINSIDE_OK;
+    char *_tmp = (char *)heap_caps_malloc(len, MALLOC_CAP_IRAM_8BIT);
+    if (!_tmp) {
+        joyinside_log_err("OOM at alloc get did.");
+        return JOYINSIDE_ERR_NO_MEM;
+    }
+    int g_len = 0;
+
+    ret = joyinside_kv_get(key, _tmp, &g_len);
+    if ( ret == JOYINSIDE_OK) {        
+        memcpy(buf, _tmp, g_len);
+    } else {
+        joyinside_log_warn("get %s from nvs error: %d.", key, ret);
+    }
+    heap_caps_free(_tmp);
+    return ret;
 }
 
-void global_config_deinit(void)
+int set_info_by_key(char *key, char *buf, int len)
 {
-    if (!g_config.initialized) {
-        joyinside_log_warn("Global config not initialized, skip deinit");
-        return;
+    if (!buf || len <= 0) {
+        return JOYINSIDE_ERR_INVALID_ARG;
     }
-    joyinside_log_info("Deinitializing global configuration...");
-    
-    memset(g_config.cert_token, 0, sizeof(g_config.cert_token));
-    memset(g_config.botid, 0, sizeof(g_config.botid));
-    memset(g_config.did, 0, sizeof(g_config.did));
-    memset(g_config.dev_cert, 0, sizeof(g_config.dev_cert));
-    memset(g_config.priv_key, 0, sizeof(g_config.priv_key));
-    memset(g_config.server_url, 0, sizeof(g_config.server_url));
-    
-    g_config.initialized = false;
-    joyinside_log_info("Global configuration deinitialized successfully");
+    char *_tmp = (char *)heap_caps_malloc(len, MALLOC_CAP_IRAM_8BIT);
+    if (!_tmp) {
+        joyinside_log_err("OOM at alloc get did.");
+        return JOYINSIDE_ERR_NO_MEM;
+    }
+    memcpy(_tmp, buf, len);
+    int ret = joyinside_kv_set(key, _tmp, len);
+    heap_caps_free(_tmp);
+    return ret;
 }
 
-char *global_cert_token_get(void)
+static int generate_self_did(char *did, int len)
 {
-    if (!g_config.initialized) {
-        joyinside_log_err("Global config not initialized");
-        return NULL;
-    }
-    
-    return g_config.cert_token[0] ? g_config.cert_token : NULL;
+    uint8_t basemac[6] = {0x00};
+    ESP_ERROR_CHECK(esp_read_mac(basemac, ESP_MAC_BT));
+    //joyinside_base64_encode((unsigned char *)did, len, basemac, sizeof(basemac));
+    mbedtls_base64_encode((unsigned char *)did, len, (size_t *)&len, basemac, sizeof(basemac));
+    did[len-1] = '\0';
+    return JOYINSIDE_OK;
 }
 
-char *global_botid_get(void)
+info_status_t devinfo_check()
 {
-    if (!g_config.initialized) {
-        joyinside_log_err("Global config not initialized");
-        return NULL;
+    info_status_t status = JOYINSIDE_INFO_STATE_UNKONW;
+    #define STRING_MAX 512
+    char *tmp = malloc(STRING_MAX);
+    if (!tmp) {
+        joyinside_log_err("OOM at alloc devinfo tmp buffer.");
+        goto devinfo_check_end;
+    }
+    //memst(tmp, 0x00, STRING_MAX);
+    if (get_info_by_key(JOYINSIDE_KV_DEV_DID, tmp, STRING_MAX) != JOYINSIDE_ERR_OK) {
+        joyinside_log_warn("Get the device did faied. Generate 8 bytes did.");
+        if (generate_self_did(tmp, 9) != JOYINSIDE_ERR_OK) {
+            joyinside_log_err("Generate 8 bytes did error.");
+            status = JOYINSIDE_INFO_STATE_NOT_DID;
+            goto devinfo_check_end;
+        }
+        if (set_info_by_key(JOYINSIDE_KV_DEV_DID, tmp, 9) != JOYINSIDE_OK) {
+            joyinside_log_err("Save the generate 8 bytes did error.");
+            status = JOYINSIDE_INFO_STATE_NOT_DID;
+            goto devinfo_check_end;
+        }
     }
     
-    return g_config.botid[0] ? g_config.botid : NULL;
-}
-
-char *global_did_get(void)
-{
-    if (!g_config.initialized) {
-        joyinside_log_err("Global config not initialized");
-        return NULL;
-    }
-    
-    return g_config.did[0] ? g_config.did : NULL;
-}
-
-char *global_dev_cert_get(void)
-{
-    if (!g_config.initialized) {
-        joyinside_log_err("Global config not initialized");
-        return NULL;
-    }
-    
-    return g_config.dev_cert[0] ? g_config.dev_cert : NULL;
-}
-
-char *global_private_key_get(void)
-{
-    if (!g_config.initialized) {
-        joyinside_log_err("Global config not initialized");
-        return NULL;
-    }
-    
-    return g_config.priv_key[0] ? g_config.priv_key : NULL;
-}
-
-char *global_server_url_get(void)
-{
-    if (!g_config.initialized) {
-        joyinside_log_err("Global config not initialized");
-        return NULL;
-    }
-    
-    return g_config.server_url[0] ? g_config.server_url : NULL;
-}
-
-int global_cert_token_set(const char *token)
-{
-    if (!g_config.initialized) {
-        joyinside_log_err("Global config not initialized");
-        return GLOBAL_CONFIG_ERR_NOT_INIT;
-    }
-    
-    if (!validate_string_param(token, MAX_CERT_TOKEN_LEN)) {
-        joyinside_log_err("Invalid device token parameter");
-        return GLOBAL_CONFIG_ERR_INVALID_PARAM;
-    }
-    
-    int ret = safe_string_copy(g_config.cert_token, token, sizeof(g_config.cert_token));
-    if (ret != GLOBAL_CONFIG_OK) {
-        joyinside_log_err("Failed to copy device token: %d", ret);
-        return ret;
-    }
-    
-    int len = strlen(token) + 1;
-    ret = joyinside_kv_set(JOYINSIDE_KV_DEVICETOKEN, token, len);
-    if (ret != ESP_OK) {
-        joyinside_log_err("Failed to save device token to storage: %d", ret);
-        memset(g_config.cert_token, 0, sizeof(g_config.cert_token));
-        return GLOBAL_CONFIG_ERR_STORAGE;
-    }
-    
-    joyinside_log_info("Device token set successfully");
-    return GLOBAL_CONFIG_OK;
-}
-
-int global_botid_set(const char *botid)
-{
-    if (!g_config.initialized) {
-        joyinside_log_err("Global config not initialized");
-        return GLOBAL_CONFIG_ERR_NOT_INIT;
-    }
-    
-    if (!validate_string_param(botid, MAX_BOTID_LEN)) {
-        joyinside_log_err("Invalid bot ID parameter");
-        return GLOBAL_CONFIG_ERR_INVALID_PARAM;
-    }
-    
-    int ret = safe_string_copy(g_config.botid, botid, sizeof(g_config.botid));
-    if (ret != GLOBAL_CONFIG_OK) {
-        joyinside_log_err("Failed to copy bot ID: %d", ret);
-        return ret;
-    }
-    
-    int len = strlen(botid) + 1;
-    ret = joyinside_kv_set(JOYINSIDE_KV_BOTID, botid, len);
-    if (ret != ESP_OK) {
-        joyinside_log_err("Failed to save bot ID to storage: %d", ret);
-        memset(g_config.botid, 0, sizeof(g_config.botid));
-        return GLOBAL_CONFIG_ERR_STORAGE;
-    }
-    
-    joyinside_log_info("Bot ID set successfully");
-    return GLOBAL_CONFIG_OK;
-}
-
-int global_did_set(const char *did)
-{
-    if (!g_config.initialized) {
-        joyinside_log_err("Global config not initialized");
-        return GLOBAL_CONFIG_ERR_NOT_INIT;
-    }
-    
-    if (!validate_string_param(did, MAX_DID_LEN)) {
-        joyinside_log_err("Invalid device ID parameter");
-        return GLOBAL_CONFIG_ERR_INVALID_PARAM;
-    }
-    
-    int ret = safe_string_copy(g_config.did, did, sizeof(g_config.did));
-    if (ret != GLOBAL_CONFIG_OK) {
-        joyinside_log_err("Failed to copy device ID: %d", ret);
-        return ret;
-    }
-    
-    int len = strlen(did) + 1;
-    ret = joyinside_kv_set(JOYINSIDE_KV_DEV_DID, did, len);
-    if (ret != ESP_OK) {
-        joyinside_log_err("Failed to save device ID to storage: %d", ret);
-        memset(g_config.did, 0, sizeof(g_config.did));
-        return GLOBAL_CONFIG_ERR_STORAGE;
-    }
-    
-    joyinside_log_info("Device ID set successfully");
-    return GLOBAL_CONFIG_OK;
-}
-
-int global_dev_cert_set(const char *dev_cert)
-{
-    if (!g_config.initialized) {
-        joyinside_log_err("Global config not initialized");
-        return GLOBAL_CONFIG_ERR_NOT_INIT;
-    }
-    
-    if (!validate_string_param(dev_cert, MAX_DEV_CERT_LEN)) {
-        joyinside_log_err("Invalid device certificate parameter");
-        return GLOBAL_CONFIG_ERR_INVALID_PARAM;
-    }
-    
-    int ret = safe_string_copy(g_config.dev_cert, dev_cert, sizeof(g_config.dev_cert));
-    if (ret != GLOBAL_CONFIG_OK) {
-        joyinside_log_err("Failed to copy device certificate: %d", ret);
-        return ret;
-    }
-    
-    int len = strlen(dev_cert) + 1;
-    ret = joyinside_kv_set(JOYINSIDE_KV_DEV_CERT, dev_cert, len);
-    if (ret != ESP_OK) {
-        joyinside_log_err("Failed to save device certificate to storage: %d", ret);
-        memset(g_config.dev_cert, 0, sizeof(g_config.dev_cert));
-        return GLOBAL_CONFIG_ERR_STORAGE;
-    }
-    
-    joyinside_log_info("Device certificate set successfully");
-    return GLOBAL_CONFIG_OK;
-}
-
-int global_private_key_set(const char *priv_key)
-{
-    if (!g_config.initialized) {
-        joyinside_log_err("Global config not initialized");
-        return GLOBAL_CONFIG_ERR_NOT_INIT;
-    }
-    
-    if (!validate_string_param(priv_key, MAX_PRIV_KEY_LEN)) {
-        joyinside_log_err("Invalid private key parameter");
-        return GLOBAL_CONFIG_ERR_INVALID_PARAM;
-    }
-    
-    int ret = safe_string_copy(g_config.priv_key, priv_key, sizeof(g_config.priv_key));
-    if (ret != GLOBAL_CONFIG_OK) {
-        joyinside_log_err("Failed to copy private key: %d", ret);
-        return ret;
-    }
-    
-    int len = strlen(priv_key) + 1;
-    ret = joyinside_kv_set(JOYINSIDE_KV_DEV_PRIVATE_KEY, priv_key, len);
-    if (ret != ESP_OK) {
-        joyinside_log_err("Failed to save private key to storage: %d", ret);
-        memset(g_config.priv_key, 0, sizeof(g_config.priv_key));
-        return GLOBAL_CONFIG_ERR_STORAGE;
-    }
-    
-    joyinside_log_info("Private key set successfully");
-    return GLOBAL_CONFIG_OK;
-}
-
-int global_server_url_set(const char *server_url)
-{
-    if (!g_config.initialized) {
-        joyinside_log_err("Global config not initialized");
-        return GLOBAL_CONFIG_ERR_NOT_INIT;
+    if (get_info_by_key(JOYINSIDE_KV_JOYINSIDE_APPID, tmp, STRING_MAX) != JOYINSIDE_OK) {
+        joyinside_log_info("Get the appid info faied");
+        status = JOYINSIDE_INFO_STATE_NOT_JOYINSIDE_INFO;
+        goto devinfo_check_end;
     }
 
-    if (!validate_string_param(server_url, MAX_PRIV_KEY_LEN)) {
-        joyinside_log_err("Invalid server URL parameter");
-        return GLOBAL_CONFIG_ERR_INVALID_PARAM;
+    if (get_info_by_key(JOYINSIDE_KV_JOYINSIDE_ACCESSKEY_ID, tmp, STRING_MAX) != JOYINSIDE_OK) {
+        joyinside_log_info("Get the accesskeyid info faied");
+        status = JOYINSIDE_INFO_STATE_NOT_JOYINSIDE_INFO;
+        goto devinfo_check_end;
     }
 
-    int ret = snprintf(g_config.server_url, sizeof(g_config.server_url), "%s/%s/%s", server_url, g_config.did, DEVICE_TYPE);
-    if (ret >= MAX_SERVER_LEN) {
-        joyinside_log_err("Failed to copy server URL: %d", ret);
-        return ret;
+    if (get_info_by_key(JOYINSIDE_KV_JOYINSIDE_ACCESSKEY_SECERT, tmp, STRING_MAX) != JOYINSIDE_OK) {
+        joyinside_log_info("Get the accesskeysecert info faied");
+        status = JOYINSIDE_INFO_STATE_NOT_JOYINSIDE_INFO;
+        goto devinfo_check_end;
     }
 
-    int len = strlen(server_url) + 1;
-    ret = joyinside_kv_set(JOYINSIDE_KV_SERVER_URL, server_url, len);
-    if (ret != ESP_OK) {
-        joyinside_log_err("Failed to save server URL to storage: %d", ret);
-        memset(g_config.server_url, 0, sizeof(g_config.server_url));
-        return GLOBAL_CONFIG_ERR_STORAGE;
+    //memst(tmp, 0x00, STRING_MAX);
+    if (get_info_by_key(JOYINSIDE_KV_SSID, tmp, STRING_MAX) != JOYINSIDE_OK) {
+        joyinside_log_info("Get the wifi info faied.");
+        status = JOYINSIDE_INFO_STATE_NOT_WIFI;
+        goto devinfo_check_end;
     }
 
-    joyinside_log_info("Private key set successfully");
-    return GLOBAL_CONFIG_OK;
-}
-
-char *global_device_token_get(void)
-{
-    return g_device_token[0]?g_device_token:NULL;
-}
-int global_device_token_set(const char *token)
-{
-    if (token) {
-        memcpy(g_device_token, token, strlen(token) + 1);
+#ifdef USE_XIOT_CLOUD
+    if (get_info_by_key(JOYINSIDE_KV_DEV_PID, tmp, STRING_MAX) != JOYINSIDE_OK ) {
+        joyinside_log_info("Get the device pid info faied");
+        status = JOYINSIDE_INFO_STATE_NOT_XIOT_PID;
+        goto devinfo_check_end;
     }
-    return 0;
+    
+    if (get_info_by_key(JOYINSIDE_KV_DEV_CERT, tmp, STRING_MAX) != JOYINSIDE_OK ) {
+        status = JOYINSIDE_INFO_STATE_NOT_XIOT_INFO;
+        goto devinfo_check_end;
+    }
+#endif
+    status = JOYINSIDE_INFO_STATE_SUCCESS;
+    
+devinfo_check_end:
+
+    if (tmp) {
+        free(tmp);
+    }
+    return status;
 }

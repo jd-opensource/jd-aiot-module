@@ -42,80 +42,30 @@
 #include "battery.h"
 #include "cloud.h"
 #include "dev_info.h"
-#include "http_auth.h"
 #include "timestamp_calc.h"
 
 void ntp_init();
 void ntp_restart(void);
 
-typedef struct devinfo {
-    char ssid[32];
-    char psk[64];
+typedef enum  {
+    JOYINSIDE_SYSTME_STATUS_INIT,
+    JOYINSIDE_SYSTEM_STATUS_WAIT_UART_INFO, //APPID+ACCESSKEY+ACCESSSECERT+PID
+    JOYINSIDE_SYSTEM_STATUES_NOT_CONFIG,        //Not Configure
+    JOYINSIDE_SYSTEM_STATUES_CONFIGED_NOT_WIFI,
+    JOYINSIDE_SYSTEM_STATUES_CONFIGED_WIFIED_NOT_CLOUD,
+    JOYINSIDE_SYSTEM_STATUES_CONFIGED_WIFIED_CLOUDED
+}system_status_t;
 
-    char did[9];
-    /*
-        other params...
-    */
-} devinfo_t;
-
-
-typedef struct app_global {
-    devinfo_t info;
-} joyinside_global_t;
-
+typedef struct {
+    system_status_t state;
+}joyinside_global_t;
 
 #define ERROR_MAX_CONT         9
 static int post_error_cont = 0;
 static void *g_cloud = NULL;
+joyinside_global_t *_global = NULL;
 
-static int get_devinfo(devinfo_t *info, int force)
-{
-    //char ssid[32] = {0x00};
-    //char psk[64] = {0x00};
-    int result = 0;
-#if 1
-    if (!force && (strlen(info->ssid) != 0) && (strlen(info->psk) != 0)) {
-        return 0;
-    }
-    int len = sizeof(info->ssid);
-    if (joyinside_kv_get(JOYINSIDE_KV_SSID, info->ssid, &len) != ESP_OK) {
-        result++;
-    }
-    len = sizeof(info->psk);
-    if (result == 0 && (joyinside_kv_get(JOYINSIDE_KV_PSK, info->psk, &len) != ESP_OK)) {
-        result++;
-    }
-#else
-    char *ssid = "smallxing";
-    char *psk = "zhaoxing123";
-
-    memset(info->ssid, 0x00, sizeof(info->ssid));
-    memset(info->psk, 0x00, sizeof(info->psk));
-
-    strncpy(info->ssid, ssid, sizeof(info->ssid)-1);
-    strncpy(info->psk, psk, sizeof(info->psk) - 1);
-    memset(info->did, 0x00, sizeof(info->did));
-
-    uint8_t basemac[6] = {0x00};
-    ESP_ERROR_CHECK(esp_read_mac(basemac, ESP_MAC_BT));
-    joyinside_base64_encode((unsigned char *)info->did, sizeof(info->did), basemac, sizeof(basemac));
-    info->did[sizeof(info->did)-1] = '\0';
-
-    joyinside_log_info(">>>devide did: %s", info->did);
-    
-    
-
-#endif
-    /*
-        //Todo: Get other params.
-        if (result ==0 && (joyinside_kv_get() !=)) {
-            result++;
-        }
-    */
-    return result;
-}
-
-void flash_mount()
+static void flash_mount_init()
 {
     esp_vfs_spiffs_conf_t conf = {
         .base_path = "/voice",       // 文件系统的挂载点
@@ -149,8 +99,6 @@ static void wake_up_process(int state, void *arg)
     }
 }
 
-extern void ble_start(unsigned char mac[6], char *did);
-
 static void meminfo(joyinside_timer_t *timer, void *param)
 {
     joyinside_log_info("meminfo: free(internal: %u, %u %u), largets(%u), stack(%u).",
@@ -161,62 +109,139 @@ static void meminfo(joyinside_timer_t *timer, void *param)
     joyinside_timer_reset(timer, 10000);
 }
 
-static void joyinside_init()
+static void joyinside_info_check(int event, void *params)
 {
-    joyinside_kv_init();
-    //battery_init();
-    //battery_calc();
-    //return;
+    info_status_t state = devinfo_check();
+    switch ( state ) {
+    case JOYINSIDE_INFO_STATE_SUCCESS:
+        joyinside_log_info("The devinfo all ready, start to connect wifi and cloud.");
+        joyinside_set_event(JOYINSIDE_EVENT_START_WIFI_CONNECT);
+        break;
 
-    flash_mount();
+    case JOYINSIDE_INFO_STATE_NOT_WIFI:
+    case JOYINSIDE_INFO_STATE_NOT_XIOT_INFO:
+        joyinside_log_info("The devinfo not the wifi infomart. start ble configure.");
+        joyinside_set_event(JOYINSIDE_EVENT_START_BLE);
+        break;
+    case JOYINSIDE_INFO_STATE_NOT_JOYINSIDE_INFO:
+    case JOYINSIDE_INFO_STATE_NOT_XIOT_PID:
+        joyinside_log_info("The system not has the runing info. Wait uart info.");
+        _global->state = JOYINSIDE_SYSTEM_STATUS_WAIT_UART_INFO;
+        break;
+        
+    case JOYINSIDE_INFO_STATE_NOT_DID:
+    case JOYINSIDE_INFO_STATE_UNKONW:
+    default:
+        joyinside_log_err("Error in info check(%d), Please check the system log. And restart it.", state);
+        esp_restart();
+        break;    
+    }
+    return;
+}
 
-    wifi_manager_init();
-    joyinside_player_init();
-
-    afe_init(wake_up_process, NULL);
-    esp_audio_set_play_vol(80);
-    ntp_init();
-
-    unsigned char btmac[6] = {0x00};
-    ESP_ERROR_CHECK(esp_read_mac(btmac, ESP_MAC_BT));
-
-    //xTaskCreate(audio_record_and_play, "audio", 8192, NULL, 2, NULL);
-    global_config_init();
-
-    joyinside_timer_init();
-    joyinside_timer_create("meminfo", 3000, meminfo, NULL);
-
-    joyinside_cloud_init();
+static void wifi_connect_start(int event, void *params)
+{
+    char ssid[32] = {0x00}, psk[64] = {0x00};
+    if (get_info_by_key(JOYINSIDE_KV_SSID, ssid, sizeof(ssid)) != JOYINSIDE_OK) {
+        joyinside_log_warn("Get the wifi ssid error int wifi connect start.");
+        joyinside_set_event(JOYINSIDE_EVENT_INFO_CHECK);
+        return;
+    }
+    int ret = get_info_by_key(JOYINSIDE_KV_PSK, psk, sizeof(psk));
     
-    joyinside_set_event(JOYINSDIE_STATE_GET_INFO_START);
+    //TBD. check the connect reset to set the event.
+    wifi_manager_connect(ssid, (ret == JOYINSIDE_OK) ? psk : NULL);
+
+    _global->state = JOYINSIDE_SYSTEM_STATUES_CONFIGED_NOT_WIFI;
 
     return;
 }
 
-static void xcp_connect_cb(void *param, int is_connect)
+static void wifi_connect_stop(int event, void *params)
 {
-    joyinside_log_info("xcp connect(%d)\n", is_connect);
-    if (!g_cloud) {
-        joyinside_log_err("xcp client is NULL.");
-        return;
-    }
-    if (is_connect) {
-        joyinside_set_event(JOYINSIDE_EVENT_XIOT_CONNECT_SUCCEED);
-
-        char id[21];
-        xcp_client_get_packet_id(get_xcp_client_ctx(), id);
-        cJSON *get_access_key = xiot_get_access_key_query_iq_create(id);
-        xcp_client_send(g_cloud, get_access_key);
-        cJSON_Delete(get_access_key);
-    } else {
-        joyinside_set_event(JOYINSIDE_EVENT_XIOT_CONNECT_FAILED);
-    }
+    joyinside_log_info("Stop the wifi connect.");
+    wifi_manager_disconnect();
+    return;
 }
 
-extern int request_ota_version();
-extern int get_token(char *);
+extern void ble_start(unsigned char mac[6], char *did, uint32_t pid);
+static void ble_config_start(int event, void *params)
+{
+    unsigned char btmac[6] = {0x00};
+    ESP_ERROR_CHECK(esp_read_mac(btmac, ESP_MAC_BT));
+
+    char did[9] = {0x00};
+    if (get_info_by_key(JOYINSIDE_KV_DEV_DID, did, sizeof(did)) != JOYINSIDE_OK) {
+        joyinside_log_err("Get device did in start ble configure.");
+        joyinside_set_event(JOYINSIDE_EVENT_INFO_CHECK);
+        return;
+    }
+    did[8] = '\0';
+
+    uint32_t pid = 0;
+     if (get_info_by_key(JOYINSIDE_KV_DEV_PID, (char *)&pid, sizeof(pid)) != JOYINSIDE_OK) {
+        joyinside_log_err("Get device pid in start ble configure.");
+    }
+
+    ble_start(btmac, did, pid);
+
+    _global->state = JOYINSIDE_SYSTEM_STATUES_NOT_CONFIG;
+    return;
+}
+
+extern void ble_stop();
+static void ble_config_stop(int event, void *params)
+{
+    joyinside_log_info("Stop ble server.");
+    ble_stop();
+    return;
+}
+
+static void net_ready(int event, void *params)
+{
+    if (_global->state == JOYINSIDE_SYSTEM_STATUES_CONFIGED_WIFIED_CLOUDED) {
+        //do nothing.
+        return;
+    }
+    if (event != JOYINSIDE_EVENT_NTP_SYNC_SUCCESS) {
+        ntp_restart();
+    }
 
 #define TIMESTAMP_LIMIT 1750219200 //2025.6.18 12:00:00
+    uint64_t timestamp = joyinside_get_timestamp_sec();
+    if (timestamp < TIMESTAMP_LIMIT) {
+        joyinside_log_warn("Not the time, wait the ntp time.");
+        return;
+    }
+    
+    //WIFI Ready 
+    _global->state = JOYINSIDE_SYSTEM_STATUES_CONFIGED_WIFIED_NOT_CLOUD;
+
+    //Start to connect IOT
+    joyinside_iot_cloud_start();
+
+    //Start to connect JoyInside AI cloud
+    joyinside_cloud_start_connect();
+
+    return;
+}
+
+static void system_reboot()
+{
+    esp_restart();
+}
+
+static void system_reset()
+{
+    joyinside_kv_del(JOYINSIDE_KV_SSID);
+    joyinside_kv_del(JOYINSIDE_KV_PSK);
+    joyinside_kv_del(JOYINSIDE_KV_JOYINSIDE_BOTID);
+    esp_restart();
+}
+
+#if 0
+extern int request_ota_version();
+extern int get_token(char *);
 
 static void net_ready_process(joyinside_global_t *global)
 {
@@ -225,13 +250,16 @@ static void net_ready_process(joyinside_global_t *global)
         joyinside_log_warn("Not the time, wait the ntp time.");
         return;
     }
-    //Start to connect IOT
-
     //Start to connect JoyInside AI cloud
     joyinside_cloud_start_connect();
+    //Start to connect IOT   
 
     return;
 }
+#endif
+
+#if 0
+static void joyinside_event_process(int state, void *params)
 
 static void joyinside_event_process(int state, void *params)
 {
@@ -247,8 +275,8 @@ static void joyinside_event_process(int state, void *params)
     switch(state) {
         case JOYINSIDE_EVENT_INIT:
             joyinside_init();
-            joyinside_kv_del(JOYINSIDE_KV_SSID);
-            joyinside_kv_del(JOYINSIDE_KV_PSK);
+            //joyinside_kv_del(JOYINSIDE_KV_SSID);
+            //joyinside_kv_del(JOYINSIDE_KV_PSK);
             break;
         case JOYINSIDE_STATE_GET_INFO_START:
             //read kv info
@@ -283,7 +311,7 @@ static void joyinside_event_process(int state, void *params)
         case JOYINSIDE_EVENT_NTP_SYNC_START:
             break;
         case JOYINSIDE_EVENT_NTP_SYNC_SUCCESS:
-            public_config_post(CONFIG_POST_BODY);
+            request_iot_public_config(CONFIG_POST_BODY);
             //request_ota_version();
             joyinside_log_debug("NTP sync success.");
             joyinside_log_debug(">>info.did: %s", global->info.did);
@@ -385,36 +413,132 @@ static void joyinside_event_process(int state, void *params)
 
     return;
 }
+
 #include "uart_handler.h"
+
+#endif
+
+#define PLAYER_DEFAULT_VOLUME 80
+
+struct event_hander {
+    int event;
+    joyinside_event_cb_t event_cb;
+};
+
+struct event_hander events[] = {
+    {JOYINSIDE_EVENT_INFO_CHECK, joyinside_info_check},         //验证设备信息
+    {JOYINSIDE_EVENT_START_WIFI_CONNECT, wifi_connect_start},   //开始连接WIFI
+    //{JOYINSIDE_EVENT_WIFI_CONNECTING, NULL},                    //WIFI正在连接，不处理
+    //{JOYINSIDE_EVENT_WIFI_CONNECTED, NULL},                     //WIFI连接成功不处理
+    {JOYINSIDE_EVENT_WIFI_NET_READY, net_ready},                //获取IP和一切正常后，开始连接正常业务逻辑处理
+    {JOYINSIDE_EVENT_NTP_SYNC_SUCCESS, net_ready},              //获取NTP时间成功
+    //{JOYINSIDE_EVENT_WIFI_CONNECT_FAILED, NULL},                //WIFI连接失败，不处理，由WIFI模块继续重连
+    {JOYINSIDE_EVENT_STOP_WIFI, wifi_connect_stop},             //停止和断开WIFI连接       
+    {JOYINSIDE_EVENT_START_BLE, ble_config_start},              //开始启动ble server
+    {JOYINSIDE_EVENT_STOP_BLE, ble_config_stop},                //停止BLE Server
+    {JOYINSIDE_EVENT_REBOOT, system_reboot},                    //系统重启
+    {JOYINSIDE_EVENT_RESET, system_reset},                      //设备重置
+
+
+    #if 0
+    {JOYINSIDE_STATE_GET_INFO_START, JOYINSIDE_get_info_start},
+    {JOYINSIDE_EVENT_GET_INFO_SUCCESS, NULL},
+    {JOYINSIDE_EVENT_GET_INFO_FAILED, NULL},
+    {JOYINSIDE_EVENT_CREATE_DID, NULL}
+    JOYINSIDE_EVENT_BLE_CONFIGURE_START,
+    JOYINSIDE_EVENT_BLE_CONFIGURE_END,
+    JOYINSIDE_EVENT_WIFI_CONNECT_START,
+    JOYINSIDE_EVENT_WIFI_CONNECTING,
+    JOYINSIDE_EVENT_WIFI_CONNECT_FAILED,
+    JOYINSIDE_EVENT_WIFI_DISCONNECT,
+    JOYINSIDE_EVENT_WIFI_CONNECTED,
+    JOYINSIDE_EVENT_NET_CONNECTED_SUCCESS,    
+    JOYINSIDE_EVENT_NTP_SYNC_START,
+    JOYINSIDE_EVENT_NTP_SYNC_SUCCESS,
+    JOYINSIDE_EVENT_NTP_SYNC_FAILED,
+    JOYINSIDE_EVENT_GET_BOTID_START,
+    JOYINSIDE_EVENT_GET_BOTID_SUCCESS,
+    JOYINSIDE_EVENT_GET_BOTID_FAILED,
+    JOYINSIDE_EVENT_AI_CLOUD_CONNECT_START,
+    JOYINSIDE_EVENT_AI_CLOUD_CONNECT_CONNECTING,
+    JOYINSIDE_EVENT_AI_CLOUD_CONNECT_SUCCESS,
+    JOYINSIDE_EVENT_AI_CLOUD_CONNECT_FAILED,
+
+    JOYINSIDE_EVENT_RECV_WIFI_CONFIG_SUCCEED,
+    JOYINSIDE_EVENT_RECV_WIFI_CONFIG_FAILED,
+    JOYINSIDE_EVENT_PUBLIC_CONFIG_POST_SUCCEED,
+    JOYINSIDE_EVENT_PUBLIC_CONFIG_POST_FAILED,
+    JOYINSIDE_EVENT_CERT_POST_SUCCEED,
+    JOYINSIDE_EVENT_CERT_POST_FAILED,
+    JOYINSIDE_EVENT_XIOT_CONNECT_SUCCEED,
+    JOYINSIDE_EVENT_XIOT_CONNECT_FAILED,
+    JOYINSIDE_EVENT_DEVICE_TOKEN_SUCCEED,
+    JOYINSIDE_EVENT_DEVICE_TOKEN_FAILED,
+    JOYINSIDE_EVENT_BOTID_POST_SUCCEED,
+    JOYINSIDE_EVENT_BOTID_POST_FAILED,
+#endif
+};
+
+>>>>>>> 9e2a4ba (<modify-main>: modify the main srcs.)
 void app_main(void)
 {
-    joyinside_event_init();
+    joyinside_kv_init();
+    flash_mount_init();
+    joyinside_timer_init();
+    
+    joyinside_event_init(0);
 
-    joyinside_global_t *global = (joyinside_global_t *)malloc(sizeof(joyinside_global_t));
-    if (!global) {
+    joyinside_player_init();
+
+    wifi_manager_init();
+    ntp_init();
+
+    afe_init(wake_up_process, NULL);
+    esp_audio_set_play_vol(PLAYER_DEFAULT_VOLUME);
+
+
+    joyinside_cloud_init();
+
+    joyinside_iot_cloud_init();
+
+    joyinside_timer_create("meminfo", 3000, meminfo, NULL);
+
+    //UART_INIT();
+
+    //battery_init();
+    //battery_calc();
+    //return;   
+
+    _global = (joyinside_global_t *)malloc(sizeof(joyinside_global_t));
+    if (!_global) {
         joyinside_log_err("OOM at alloc global information.\n");
         return;
     }
-    memset(global, 0x00, sizeof(joyinside_global_t));
+    memset(_global, 0x00, sizeof(joyinside_global_t));
+    _global->state = JOYINSIDE_SYSTME_STATUS_INIT;
 
-    int state = JOYINSIDE_EVENT_INIT;
-    for (;state < JOYINSIDE_EVENT_MAX; state ++) {
-        if (joyinside_event_register(state, joyinside_event_process, (void *)global) != ESP_OK) {
+    #if 1
+    int state = JOYINSIDE_EVENT_INFO_CHECK, i;
+    for ( i = 0; i < sizeof(events)/sizeof(struct event_hander); i ++) {
+        if (joyinside_event_register(events[i].event, events[i].event_cb, (void *)_global) != ESP_OK) {
             joyinside_log_err("register state(%d) process error.\n", state);
             return;
         }
     }
-
-    joyinside_set_event(JOYINSIDE_EVENT_INIT);
+    #endif
+    
+    joyinside_set_event(JOYINSIDE_EVENT_INFO_CHECK);
     
     uart_init();
     uart_handler();
 
     while (1) {
-        //timer_callback();  
-        vTaskDelay(pdMS_TO_TICKS(1000));
+        //timer_callback();   
+        //vTaskDelay(pdMS_TO_TICKS(1000));
+        //esp_event_loop_run(event_loop, portMAX_DELAY);
+        joyinside_event_run();
     }
-
+    joyinside_event_finish();
 
     return;
 }
