@@ -6,6 +6,9 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+void protocol_result_release(void *user_data);
+
 void protocol_prop_change_rsp(uint8_t *payload,  uint16_t payload_len);
 
 void protocol_prop_change(uint8_t *payload, uint16_t payload_len, void *user_data);

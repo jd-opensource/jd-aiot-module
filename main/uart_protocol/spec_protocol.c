@@ -13,8 +13,42 @@
 #include "uart_handler.h"
 #include "spec_protocol.h"
 
+#define SPEC_PROTOCOL_RESULT_PROP       0
+#define SPEC_PROTOCOL_RESULT_ACTION     1
+typedef struct {
+    char *id;
+    int index;
+    xiot_prop_info_t *infos;
+    int result_type;
+    union {
+        xiot_prop_result_t *prop_result;
+        xiot_action_result_t *action_result;
+    };
+} protocol_result_t;
 
+void protocol_result_release(void *user_data) 
+{
+    protocol_result_t *p_result = (protocol_result_t *)user_data;
 
+    if (p_result->id) free(p_result->id);
+    if (p_result->infos) free(p_result->infos);
+    if (p_result->result_type == SPEC_PROTOCOL_RESULT_PROP) {
+        if (p_result->prop_result) {
+            for(int i = 0; i < p_result->index; i++) {
+                if (p_result->prop_result[i].val.type == XIOT_PROPERTY_TYPE_STRING) {
+                    free(p_result->prop_result[i].val.s);
+                } 
+            }
+            free(p_result->prop_result);
+        } 
+    } else if (p_result->result_type == SPEC_PROTOCOL_RESULT_ACTION) {
+        if (p_result->action_result) {
+            xiot_action_result_release(p_result->action_result);
+            free(p_result->action_result);
+        }
+    }
+    if (p_result) free(p_result);
+}
 
 void result_code_parse(int code, xiot_prop_result_t *result)
 {
@@ -287,15 +321,6 @@ void protocol_prop_notify(uint8_t *payload, uint16_t payload_len, void *user_dat
 #define PROTOCOL_PROP_INVOKE_ACTION_TIMEOUT     (200)
 
 #include "object_model.h"
-typedef struct {
-    char *id;
-    int index;
-    xiot_prop_info_t *infos;
-    union {
-        xiot_prop_result_t *prop_result;
-        xiot_action_result_t *action_result;
-    };
-} protocol_result_t;
 
 int read_result_generate(uint8_t type, uint8_t *payload, xiot_prop_result_t *result, uint16_t *used_len)
 {
@@ -344,15 +369,7 @@ void protocol_prop_read_rsp_cb(uint8_t *payload, uint16_t payload_len, void *use
 
     cJSON *prop_result = xiot_property_read_result_iq_create(p_result->id, p_result->infos, p_result->prop_result, p_result->index);
     xcp_client_send(get_xcp_client_ctx(), prop_result);
-    for(int i = 0; i < p_result->index; i++) {
-        if (p_result->prop_result[i].val.type == XIOT_PROPERTY_TYPE_STRING) {
-            free(p_result->prop_result[i].val.s);
-        } 
-    }
-    if (p_result->id) free(p_result->id);
-    if (p_result->infos) free(p_result->infos);
-    if (p_result->prop_result) free(p_result->prop_result);
-    if (p_result) free(p_result);
+    protocol_result_release(p_result);
 }
 
 void protocol_prop_read(const char *id, xiot_query_read_prop_params_t *read_prop_params)
@@ -364,6 +381,7 @@ void protocol_prop_read(const char *id, xiot_query_read_prop_params_t *read_prop
     p_result->index = 0;
     p_result->infos = heap_caps_malloc(prop_cnt * sizeof(xiot_prop_info_t), MALLOC_CAP_SPIRAM);
     p_result->prop_result = heap_caps_malloc(prop_cnt * sizeof(xiot_prop_result_t), MALLOC_CAP_SPIRAM);
+    p_result->result_type = SPEC_PROTOCOL_RESULT_PROP;
 
     uint8_t *payload = heap_caps_malloc(PROTOCOL_PAYLOAD_MAX_SZIE, MALLOC_CAP_SPIRAM);
     if (payload == NULL) {
@@ -483,10 +501,7 @@ void protocol_prop_write_rsp_cb(uint8_t *payload, uint16_t payload_len, void *us
 
     cJSON_Delete(write_result);
 
-    if (p_result->id) free(p_result->id);
-    if (p_result->infos) free(p_result->infos);
-    if (p_result->prop_result) free(p_result->prop_result);
-    if (p_result) free(p_result);
+    protocol_result_release(p_result);
 }
 void protocol_prop_write(const char *id, xiot_query_write_prop_params_t *write_prop_params)
 {
@@ -497,6 +512,7 @@ void protocol_prop_write(const char *id, xiot_query_write_prop_params_t *write_p
     p_result->index = 0;
     p_result->infos = heap_caps_malloc(write_prop_params->prop_cnt * sizeof(xiot_prop_info_t), MALLOC_CAP_SPIRAM);
     p_result->prop_result = heap_caps_malloc(write_prop_params->prop_cnt * sizeof(xiot_prop_result_t), MALLOC_CAP_SPIRAM);
+    p_result->result_type = SPEC_PROTOCOL_RESULT_PROP;
 
     uint8_t *payload = heap_caps_malloc(PROTOCOL_PAYLOAD_MAX_SZIE, MALLOC_CAP_SPIRAM);
     if (payload == NULL) {
@@ -549,6 +565,9 @@ void protocol_invoke_action_rsp_cb(uint8_t *payload, uint16_t payload_len, void 
         return ;
     }
 
+    protocol_result_t *p_result = (protocol_result_t *)user_data;
+    char *ids = p_result->id;
+
     uint16_t offset = 0;
     
     xiot_action_result_t results = {0};
@@ -573,18 +592,23 @@ void protocol_invoke_action_rsp_cb(uint8_t *payload, uint16_t payload_len, void 
         offset += used_len;
     }
 
-
-    char *ids = (char *)user_data;
     cJSON *action_result = xiot_action_result_iq_create(ids, &results, 1);
     xcp_client_send(get_xcp_client_ctx(), action_result);
     xiot_action_result_release(&results);
     cJSON_Delete(action_result);
-    free(user_data);
+    protocol_result_release(p_result);
 }
 
 void protocol_invoke_action(const char *id, xiot_query_action_params_t *action_in)
 {
     int action_cnt = (uint8_t)action_in->action_cnt;
+
+    protocol_result_t *p_result = heap_caps_malloc(sizeof(protocol_result_t), MALLOC_CAP_SPIRAM);
+    p_result->id = strdup(id);
+    p_result->index = 0;
+    p_result->infos = NULL;
+    p_result->action_result = NULL;
+    p_result->result_type = SPEC_PROTOCOL_RESULT_ACTION;
 
     uint8_t *payload = heap_caps_malloc(PROTOCOL_PAYLOAD_MAX_SZIE, MALLOC_CAP_SPIRAM);
     if (payload == NULL) {
@@ -603,7 +627,7 @@ void protocol_invoke_action(const char *id, xiot_query_action_params_t *action_i
         value_to_protocol(action_in->actions[0].args[i].vals, &payload[offset]);
     }
 
-    uart_protocol_send(PROTOCOL_CMD_METHOD_INVOKE_ACTION, payload, offset, PROTOCOL_PROP_INVOKE_ACTION_TIMEOUT, protocol_invoke_action_rsp_cb, (void *)id);
+    uart_protocol_send(PROTOCOL_CMD_METHOD_INVOKE_ACTION, payload, offset, PROTOCOL_PROP_INVOKE_ACTION_TIMEOUT, protocol_invoke_action_rsp_cb, (void *)p_result);
     free(payload);
 }
 

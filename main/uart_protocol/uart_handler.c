@@ -10,6 +10,7 @@
 
 #include "joyinside_log.h"
 #include "protocol.h"
+#include "spec_protocol.h"
 #include "uart_handler.h"
 
 #define UART_PORT_NUM                   UART_NUM_1
@@ -69,7 +70,7 @@ void uart_protocol_send(uint16_t action_id, uint8_t *payload, uint16_t payload_l
     cmd.payload_len = payload_len;
     cmd.timeout_ms = timeout_ms;
     cmd.rsp_cb = rsp_cb;
-    cmd.user_data = strdup((char *)user_data);
+    cmd.user_data = user_data;
 
     uart_transceiver_send(&cmd);
 }
@@ -173,6 +174,7 @@ static void uart_send_task(void *arg)
 
         if (ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(current_cmd.timeout_ms)) == 0) {
             joyinside_log_err("ACTION 0x%04X TIMEOUT", current_cmd.action_id);
+            protocol_result_release(current_cmd.user_data);
             waiting_rsp = false;
         }
     }
