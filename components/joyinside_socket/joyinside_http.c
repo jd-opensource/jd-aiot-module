@@ -407,6 +407,9 @@ int joyinside_http_request(const char *method, const char *url, int opt_port,
         // 处理已接收的数据
         if (len > 0) {
             user_ret = recv_cb(param, (uint8_t *)data_ptr, len, offset, content_len);
+            if (user_ret < 0) { //error
+                goto exit;
+            }
             offset += len;
             content_len -= len;
         }
