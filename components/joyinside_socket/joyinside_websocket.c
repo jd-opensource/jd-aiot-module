@@ -352,11 +352,9 @@ int joyinside_ws_read(void *ctx, uint8_t *buf, int len, uint32_t timeout_ms)
     }
     int rlen = 0;
     if (payload_len) {
-<<<<<<< HEAD
-        ret = joyinside_network_read_len(pNetwork, buf, payload_len, WS_READ_MAX_TIMEOUT);
-=======
+        #if 0
         while (rlen < payload_len) {
-            ret = network_read_len(pNetwork, buf, payload_len, WS_READ_MAX_TIMEOUT);
+            ret = joyinside_network_read_len(pNetwork, buf, payload_len, WS_READ_MAX_TIMEOUT);
             if (ret == 0) {
                 joyinside_log_verbose("read time out %d .........", payload_len);
                 continue;
@@ -365,7 +363,9 @@ int joyinside_ws_read(void *ctx, uint8_t *buf, int len, uint32_t timeout_ms)
             }
             rlen += ret;
         }
->>>>>>> 519bdff (<modify-ws>: modify the ws write interface.)
+        #else
+        ret = joyinside_network_read_len(pNetwork, buf, payload_len, WS_READ_MAX_TIMEOUT);
+        #endif
         if (ret != payload_len) {
             joyinside_log_err("read payload_len err, ret=%d, want=%d", ret, payload_len);
             return -1;
