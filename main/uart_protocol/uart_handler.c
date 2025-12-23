@@ -45,7 +45,6 @@ static packet_buffer_t rx_buffer = {0};
 typedef void (*uart_async_cb_t)(uint16_t action_id, uint8_t *payload, uint16_t payload_len, void *user_data);
 
 static QueueHandle_t uart_tx_queue;
-// static TaskHandle_t uart_tx_task_handle;
 static uart_cmd_t current_cmd = {0};
 static bool waiting_rsp = false;
 static uart_async_cb_t async_cb = protocol_async_process;
@@ -66,7 +65,7 @@ void uart_protocol_send(uint16_t action_id, uint8_t *payload, uint16_t payload_l
     uart_cmd_t cmd = {0};
     
     cmd.action_id = action_id;
-    cmd.payload = payload;
+    memcpy(cmd.payload, payload, payload_len);
     cmd.payload_len = payload_len;
     cmd.timeout_ms = timeout_ms;
     cmd.rsp_cb = rsp_cb;
@@ -89,7 +88,7 @@ static bool uart_send_frame(uart_cmd_t *cmd)
     frame[idx++] = cmd->payload_len >> 8;
     frame[idx++] = cmd->payload_len & 0xFF;
 
-    if (cmd->payload_len && cmd->payload) {
+    if (cmd->payload_len != 0) {
         memcpy(&frame[idx], cmd->payload, cmd->payload_len);
         idx += cmd->payload_len;
     }
@@ -99,6 +98,7 @@ static bool uart_send_frame(uart_cmd_t *cmd)
 
     uart_write_bytes(UART_PORT_NUM, frame, idx);
     joyinside_log_debug("TX action = 0x%04X len = %d", cmd->action_id, cmd->payload_len);
+
     return true;
 }
 

@@ -276,7 +276,7 @@ void protocol_prop_notify(uint8_t *payload, uint16_t payload_len, void *user_dat
  */
 
 
-#define PROTOCOL_PAYLOAD_MAX_SZIE               (512)
+
 #define PROTOCOL_COUNT_BYTE_SIZE                (1)
 #define PROTOCOL_SIID_BYTE_SIZE                 (4)
 #define PROTOCOL_PIID_BYTE_SIZE                 (4)
@@ -365,17 +365,15 @@ void protocol_prop_read(const char *id, xiot_query_read_prop_params_t *read_prop
     p_result->infos = heap_caps_malloc(prop_cnt * sizeof(xiot_prop_info_t), MALLOC_CAP_SPIRAM);
     p_result->prop_result = heap_caps_malloc(prop_cnt * sizeof(xiot_prop_result_t), MALLOC_CAP_SPIRAM);
 
-    
-    int payload_size = prop_cnt * (PROTOCOL_SIID_BYTE_SIZE + PROTOCOL_PIID_BYTE_SIZE) + PROTOCOL_COUNT_BYTE_SIZE;
-    uint8_t *payload = heap_caps_malloc(payload_size * sizeof(uint8_t), MALLOC_CAP_SPIRAM);
+    uint8_t *payload = heap_caps_malloc(PROTOCOL_PAYLOAD_MAX_SZIE, MALLOC_CAP_SPIRAM);
     if (payload == NULL) {
         joyinside_log_err("protocol_prop_read: malloc failed");
     }
-    memset(payload, 0, payload_size);
+    memset(payload, 0, PROTOCOL_PAYLOAD_MAX_SZIE);
 
     uint16_t offset = 0;
-
-    payload[0] = (uint8_t)prop_cnt;
+    uint16_t protocol_cnt = 0;
+    offset += 1;
     for(int i = 0; i < prop_cnt; i++) {
         xiot_prop_info_t *info = read_prop_params->info + i;
         if ((info->siid == AC_SRV_SPEAKER) || (info->siid == AC_SRV_WIFI_CONNECTIVITY) || (info->siid == AC_SRV_DIALOGUE)) {
@@ -388,10 +386,11 @@ void protocol_prop_read(const char *id, xiot_query_read_prop_params_t *read_prop
         } else {
             PAYLOAD_SET_UINT32(payload, offset, info->siid);
             PAYLOAD_SET_UINT32(payload, offset, info->piid);
+            protocol_cnt++;
         }
     }
-
-    uart_protocol_send(PROTOCOL_CMD_PROP_READ, payload, payload_size, PROTOCOL_PROP_READ_RESULT_TIMEOUT, protocol_prop_read_rsp_cb, (void *)p_result);
+    payload[0] = protocol_cnt;
+    uart_protocol_send(PROTOCOL_CMD_PROP_READ, payload, offset, PROTOCOL_PROP_READ_RESULT_TIMEOUT, protocol_prop_read_rsp_cb, (void *)p_result);
     free(payload);    
 }
 
@@ -507,8 +506,8 @@ void protocol_prop_write(const char *id, xiot_query_write_prop_params_t *write_p
     memset(payload, 0, PROTOCOL_PAYLOAD_MAX_SZIE);
 
     uint16_t offset = 0;
-
-    payload[offset] = (uint8_t)prop_cnt;
+    uint16_t protocol_cnt = 0;
+    offset += 1;
     for (int i = 0; i < prop_cnt; i++) {
         xiot_prop_info_t *info = write_prop_params->info + i;
         xiot_prop_val_t *val = write_prop_params->vals + i;
@@ -534,10 +533,11 @@ void protocol_prop_write(const char *id, xiot_query_write_prop_params_t *write_p
             PAYLOAD_SET_UINT32(payload, offset, info->siid);
             PAYLOAD_SET_UINT32(payload, offset, info->piid);
             offset += value_to_protocol(val, &payload[offset]);
+            protocol_cnt++;
         }
         
     }
-    
+    payload[0] = protocol_cnt;
     uart_protocol_send(PROTOCOL_CMD_METHOD_WEITE, payload, offset, PROTOCOL_PROP_WRITE_RESULT_TIMEOUT, protocol_prop_write_rsp_cb, (void *)p_result);
     free(payload);
 }
