@@ -513,9 +513,14 @@ int global_set_did(char *did)
     return set_info_by_key(JOYINSIDE_KV_DEV_DID, did, strlen(did));
 }
 
+void set_test_info();
+
 void app_main(void)
 {
     joyinside_kv_init();
+
+    set_test_info();
+
     flash_mount_init();
     joyinside_timer_init();
     
@@ -528,7 +533,6 @@ void app_main(void)
 
     afe_init(wake_up_process, NULL);
     esp_audio_set_play_vol(PLAYER_DEFAULT_VOLUME);
-
 
     joyinside_cloud_init();
 
