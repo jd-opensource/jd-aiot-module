@@ -23,6 +23,9 @@
 
 #include "cloud.h"
 
+#define DEV_CERT_MAX 1024
+#define DEV_PRIVATE_KEY_MAX 512
+#define URL_MAX_LEN 256
 
 typedef enum {
     IOT_CLOUD_STATUS_INIT,
@@ -42,6 +45,9 @@ typedef struct {
     void *client_ctx;
     iot_cloud_statue_t state;
     char *token;
+    char cert[DEV_CERT_MAX];
+    char psk[DEV_PRIVATE_KEY_MAX];
+    char access_url[URL_MAX_LEN];
 
     TaskHandle_t task;
     StaticTask_t *tcb;
@@ -392,63 +398,45 @@ cloud_info_check_end:
     return;
 }
 
-#define DEV_CERT_MAX 1024
-#define DEV_PRIVATE_KEY_MAX 512
-#define URL_MAX_LEN 1024
-
 static void iot_cloud_connect()
 {
     cloud_disconnect();
 
-    char *tmp = (char *)heap_caps_malloc(DEV_CERT_MAX + DEV_PRIVATE_KEY_MAX + URL_MAX_LEN, MALLOC_CAP_SPIRAM);
-    if (!tmp) {
-        joyinside_log_err("OOM at alloc iot cloud connect buffer.");
-        return;
-    }
-    memset(tmp, 0x00, DEV_CERT_MAX + DEV_PRIVATE_KEY_MAX + URL_MAX_LEN);
-
     char did[32] = {0x00};
-    char *cert = tmp;
-    char *private_key = cert + DEV_CERT_MAX;
-    char *access_url = private_key + DEV_PRIVATE_KEY_MAX;
 
     int ret = JOYINSIDE_OK;
-    if (get_info_by_key(JOYINSIDE_KV_DEV_CERT, cert, DEV_CERT_MAX) != JOYINSIDE_OK) {
+    if (get_info_by_key(JOYINSIDE_KV_DEV_CERT, _global_iot_cloud->cert, DEV_CERT_MAX) != JOYINSIDE_OK) {
         joyinside_log_warn("Can't get the cert in flash.");
         _global_iot_cloud->state = IOT_CLOUD_STATUS_CHECK;
         goto iot_cloud_connect_end;
     }
 
-    if (get_info_by_key(JOYINSIDE_KV_DEV_PRIVATE_KEY, private_key, DEV_PRIVATE_KEY_MAX) != JOYINSIDE_OK) {
+    if (get_info_by_key(JOYINSIDE_KV_DEV_PRIVATE_KEY, _global_iot_cloud->psk, DEV_PRIVATE_KEY_MAX) != JOYINSIDE_OK) {
         joyinside_log_warn("Can't find the private key in flash");
         _global_iot_cloud->state = IOT_CLOUD_STATUS_CHECK;
         goto iot_cloud_connect_end;
     }
 
-    if (get_info_by_key(JOYINSIDE_KV_ACCESS_POINT_URL, access_url, URL_MAX_LEN) != JOYINSIDE_OK) {
+    if (get_info_by_key(JOYINSIDE_KV_ACCESS_POINT_URL, _global_iot_cloud->access_url, URL_MAX_LEN) != JOYINSIDE_OK) {
         joyinside_log_warn("Can't find the private key in flash");
         _global_iot_cloud->state = IOT_CLOUD_STATUS_CHECK;
         goto iot_cloud_connect_end;
     }
 
-    _global_iot_cloud->client_ctx = xcp_client_new(did, DEV_TYPE, cert, private_key);
+    _global_iot_cloud->client_ctx = xcp_client_new(did, DEV_TYPE, _global_iot_cloud->cert, _global_iot_cloud->psk);
     if (!_global_iot_cloud->client_ctx) {
         //reconnect
         _global_iot_cloud->state = IOT_CLOUD_STATUS_CONNECT_FAILED;
     }
 
-    xcp_client_set_url(_global_iot_cloud->client_ctx, access_url, 0);
+    xcp_client_set_url(_global_iot_cloud->client_ctx, _global_iot_cloud->access_url, 0);
     xcp_client_register_notify(_global_iot_cloud->client_ctx, xcp_msg, xcp_connect_cb, NULL);
     xcp_client_start(_global_iot_cloud->client_ctx);
 
     _global_iot_cloud->state = IOT_CLOUD_STATUS_CONNECTING;
+  
 iot_cloud_connect_end:
-
-    if (tmp) {
-        heap_caps_free(tmp);
-    }
-
-    return;    
+    return; 
 }
 
 extern int request_public_config(char *url, char *token);
@@ -582,6 +570,11 @@ int joyinside_iot_cloud_init()
 
     _global_iot_cloud->token = NULL;
     _global_iot_cloud->state = IOT_CLOUD_STATUS_INIT;
+    _global_iot_cloud->client_ctx = NULL;
+
+    xTaskCreate(iot_cloud_task, "iot_cloud", 8*1024, NULL, 8, NULL);
+
+#if 0
 
 #define IOT_CLOUD_TASK_STACK (8*1024)
     _global_iot_cloud->stack = (StackType_t *)heap_caps_malloc(
@@ -608,7 +601,7 @@ int joyinside_iot_cloud_init()
         free(_global_iot_cloud->tcb); _global_iot_cloud->tcb = NULL;
         return JOYINSIDE_ERR_FAIL;
     }
-
+#endif
     return JOYINSIDE_ERR_OK;
 }
 

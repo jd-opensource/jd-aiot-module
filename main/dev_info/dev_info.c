@@ -61,7 +61,7 @@ int get_info_by_key(char *key, char *buf, int len)
         joyinside_log_err("OOM at alloc get info (%d).", len);
         return JOYINSIDE_ERR_NO_MEM;
     }
-    int g_len = 0;
+    int g_len = len;
 
     ret = joyinside_kv_get(key, _tmp, &g_len);
     if ( ret == JOYINSIDE_OK) {        
@@ -102,7 +102,7 @@ static int generate_self_did(char *did, int len)
 info_status_t devinfo_check()
 {
     info_status_t status = JOYINSIDE_INFO_STATE_UNKONW;
-    #define STRING_MAX 512
+    #define STRING_MAX 1024
     char *tmp = malloc(STRING_MAX);
     if (!tmp) {
         joyinside_log_err("OOM at alloc devinfo tmp buffer.");

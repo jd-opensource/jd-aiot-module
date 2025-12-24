@@ -23,9 +23,9 @@ extern "C" {
 #define JOYINSIDE_KV_DEVICETOKEN                "devicetoken"
 #define JOYINSIDE_KV_DEV_CERT                   "dev_cert"
 #define JOYINSIDE_KV_DEV_PRIVATE_KEY            "private_key"
-#define JOYINSIDE_KV_CONFIG_REQUEST_URL         "config_request_url"
+#define JOYINSIDE_KV_CONFIG_REQUEST_URL         "config_url"
 #define JOYINSIDE_KV_AI_CONFIG_STR              "ai_config_str"
-#define JOYINSIDE_KV_ACCESS_POINT_URL           "accesspoint_url"
+#define JOYINSIDE_KV_ACCESS_POINT_URL           "access_url"
 #endif
 
 int get_info_by_key(char *key, char *buf, int len);

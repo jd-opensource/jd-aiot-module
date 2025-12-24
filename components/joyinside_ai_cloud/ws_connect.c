@@ -345,7 +345,10 @@ int joyinside_cloud_init()
     }
 
     if (!__global_cloud->msg) {
-        __global_cloud->msg = audio_message_create(get_uid());
+        char did[10] = {0x00}; 
+        int len = 10;
+        joyinside_kv_get("did", did, &len);
+        __global_cloud->msg = audio_message_create(did);
         if (!__global_cloud->msg) {
             joyinside_log_err("audio_message_create failed.\n");
             joyinside_cloud_deinit();
