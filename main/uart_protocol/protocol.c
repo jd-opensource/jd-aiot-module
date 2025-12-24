@@ -6,6 +6,7 @@
 #include "uart_handler.h"
 #include "spec_protocol.h"
 #include "joyinside_common.h"
+#include "joyinside_log.h"
 #include "protocol.h"
 
 
@@ -185,6 +186,7 @@ const static  protocol_msg_process_t protocol_msg_process_table[] = {
 
 void protocol_async_process(uint16_t action_id, uint8_t *payload, uint16_t payload_len, void *user_data)
 {
+    joyinside_log_debug("protocol_async_process action_id: %d, payload_len: %d", action_id, payload_len);
     int process_table_size = sizeof(protocol_msg_process_table) / sizeof(protocol_msg_process_t);
     for (int i = 0; i < process_table_size; i++) {
         if (action_id == protocol_msg_process_table[i].action_id_req) {

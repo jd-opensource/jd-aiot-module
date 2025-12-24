@@ -160,6 +160,8 @@ static error_code_t on_frame_received(uint8_t *data, uint16_t length)
         } else {
             async_cb(action_id, payload, payload_len, NULL);
         }
+    } else {
+        async_cb(action_id, payload, payload_len, NULL);
     }
 
     return ERROR_NONE;
