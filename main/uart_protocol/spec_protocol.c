@@ -210,7 +210,7 @@ void protocol_prop_change(uint8_t *payload, uint16_t payload_len, void *user_dat
     xcp_client_get_packet_id(get_xcp_client_ctx(), ids);
     cJSON *prop_report = xiot_property_change_message_create(ids, infos, vals, count);
     xcp_client_send(get_xcp_client_ctx(), prop_report);
-    joyinside_log_err("protocol_prop_change: %s", cJSON_Print(prop_report));
+    joyinside_log_debug("protocol_prop_change: %s", cJSON_Print(prop_report));
 
     for (int i = 0; i < count; i++) {
         if (vals[i].type == XIOT_PROPERTY_TYPE_STRING) {
@@ -237,24 +237,24 @@ void protocol_event_notify(uint8_t *payload, uint16_t payload_len, void *user_da
     uint32_t eiid = READ_U32_BE(&payload[offset]);
     offset += 4;
     uint8_t count = payload[offset++];
-    xiot_prop_arg_t *arg = heap_caps_malloc(count * sizeof(xiot_prop_arg_t), MALLOC_CAP_SPIRAM);
-    memset(arg, 0, count * sizeof(xiot_prop_arg_t));
-    
+    xiot_prop_arg_t arg[1] = {0};
+    arg->vals = heap_caps_malloc(count * sizeof(xiot_prop_arg_t), MALLOC_CAP_SPIRAM);
+    arg->val_cnt = count;
+
     for (int i = 0; i < count; i++) {
-        arg[i].info.piid = READ_U32_BE(&payload[offset]);
+        arg->info.piid = READ_U32_BE(&payload[offset]);
         offset += 4;
         uint8_t type = payload[offset++];
-        arg[i].val_cnt = 1;
         uint16_t used_len = 0;
-        property_value_set(type, &payload[offset], arg[i].vals, &used_len);
+        property_value_set(type, &payload[offset], &arg->vals[i], &used_len);
         offset += used_len;
     }
 
     char ids[21];
     xcp_client_get_packet_id(get_xcp_client_ctx(), ids);
-    cJSON *event_report = xiot_event_occurred_message_create(ids, global_did_get(), siid, eiid, arg, count);
+    cJSON *event_report = xiot_event_occurred_message_create(ids, global_did_get(), siid, eiid, arg, 1);
     xcp_client_send(get_xcp_client_ctx(), event_report);
-    joyinside_log_err("protocol_event_notify: %s", cJSON_Print(event_report));
+    // joyinside_log_debug("protocol_event_notify: %s", cJSON_Print(event_report));
     cJSON_Delete(event_report);
 }
 
@@ -290,7 +290,7 @@ void protocol_prop_notify(uint8_t *payload, uint16_t payload_len, void *user_dat
     xcp_client_get_packet_id(get_xcp_client_ctx(), ids);
     cJSON *prop_report = xiot_property_notify_message_create(ids, infos, vals, count);
     xcp_client_send(get_xcp_client_ctx(), prop_report);
-    joyinside_log_err("protocol_prop_notify: %s", cJSON_Print(prop_report));
+    joyinside_log_debug("protocol_prop_notify: %s", cJSON_Print(prop_report));
 
     for (int i = 0; i < count; i++) {
         if (vals[i].type == XIOT_PROPERTY_TYPE_STRING) {
