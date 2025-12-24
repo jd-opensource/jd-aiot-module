@@ -2,6 +2,7 @@
 #include <stdint.h>
 #include <string.h>
 #include "esp_err.h"
+#include "esp_heap_caps.h"
 
 #include "uart_handler.h"
 #include "spec_protocol.h"
@@ -57,13 +58,62 @@ void protocol_read_wifi_status(uint8_t *data, uint16_t len, void *user_data)
 {
 
 }
+#define ACCESSKEY_ID_SIZE_MAX       64
 void protocol_read_pid(uint8_t *data, uint16_t len, void *user_data)
 {
 
 }
 void protocol_write_pid(uint8_t *data, uint16_t len, void *user_data)
 {
+    uint8_t payload[1] = {0x00};
 
+    uint16_t offset = 0;
+    uint32_t pid = READ_U32_BE(&data[offset]);
+    offset += 4;
+    uint32_t appid = READ_U32_BE(&data[offset]);
+    offset += 4;
+    
+
+    char *tmp = heap_caps_malloc(ACCESSKEY_ID_SIZE_MAX * 4, MALLOC_CAP_SPIRAM);
+    if (!tmp) {
+        joyinside_log_err("OOM at alloc read_pid tmp string");
+        payload[0] = 0xFF;
+        goto exit;
+    }
+    memset(tmp, 0x00, ACCESSKEY_ID_SIZE_MAX * 4);
+
+    char *accesskey_id = tmp;
+    char *accesskey_secert = accesskey_id + ACCESSKEY_ID_SIZE_MAX;
+    char *vendor_id = accesskey_secert + ACCESSKEY_ID_SIZE_MAX;
+    char *dev_type = vendor_id + ACCESSKEY_ID_SIZE_MAX;
+
+    uint8_t accesskey_id_len = data[offset++];
+    memcpy(accesskey_id, &data[offset], accesskey_id_len);
+    offset += accesskey_id_len;
+
+    uint8_t accesskey_secert_len = data[offset++];
+    memcpy(accesskey_secert, &data[offset], accesskey_secert_len);
+    offset += accesskey_secert_len;
+
+    uint8_t vendor_id_len = data[offset++];
+    memcpy(vendor_id, &data[offset], vendor_id_len);
+    offset += vendor_id_len;
+
+    uint8_t dev_type_len = data[offset++];
+    memcpy(dev_type, &data[offset], dev_type_len);
+    offset += dev_type_len;
+
+
+    /**
+     * @brief 保存等业务逻辑
+     * 
+     */
+
+
+
+    
+exit:
+    uart_protocol_send(PROTOCOL_CMD_SET_MODEL_PID_RSP, payload, 1, 0, NULL, NULL);
 }
 void protocol_restart(uint8_t *data, uint16_t len, void *user_data)
 {
@@ -85,27 +135,55 @@ void protocol_factory_reset(uint8_t *data, uint16_t len, void *user_data)
 }
 void protocol_read_local_volume(uint8_t *data, uint16_t len, void *user_data)
 {
-
+    uint8_t payload[1] = {0x64}; // 获取音量
+    uart_protocol_send(PROTOCOL_CMD_VOLUME_GET_RSP, payload, 1, 0, NULL, NULL);
 }
 void protocol_write_local_volume(uint8_t *data, uint16_t len, void *user_data)
 {
+    uint8_t volume = data[0];
 
+    uint8_t payload[1] = {0x00};
+    uart_protocol_send(PROTOCOL_CMD_VOLUME_SET_RSP, payload, 1, 0, NULL, NULL);
 }
 void protocol_read_local_tone(uint8_t *data, uint16_t len, void *user_data)
 {
+    uint8_t tone[32] = {0};
 
+
+    uart_protocol_send(PROTOCOL_CMD_TONE_GET_RSP, tone, 32, 0, NULL, NULL);
 }
 void protocol_write_local_tone(uint8_t *data, uint16_t len, void *user_data)
 {
+    uint8_t payload[1] = {0x00};
 
+    uint16_t offset = 0;
+    uint8_t voice_speed = data[offset++];
+    uint8_t voice_volume = data[offset++];
+    uint8_t role_code_len = data[offset++];
+    char *role_code = heap_caps_malloc(role_code_len, MALLOC_CAP_SPIRAM);
+    if (!role_code) {
+        joyinside_log_err("OOM at alloc role code string");
+        payload[0] = 0xFF;
+        goto exit;
+    }
+    memset(role_code, 0x00, role_code_len);
+    memcpy(role_code, &data[offset], role_code_len);
+    offset += role_code_len;
+
+exit:
+    uart_protocol_send(PROTOCOL_CMD_TONE_SET_RSP, payload, 1, 0, NULL, NULL);
 }
 void protocol_read_local_dialogue(uint8_t *data, uint16_t len, void *user_data)
 {
-
+    // 获取状态
+    uint8_t payload[1] = {0x00};
+    uart_protocol_send(PROTOCOL_CMD_DIALOGUE_STATUS_RSP, payload, 1, 0, NULL, NULL);
 }
 void protocol_inter_local_dialogue(uint8_t *data, uint16_t len, void *user_data)
 {
+    /* 打断当前语言对话 */
 
+    uart_protocol_send(PROTOCOL_CMD_AUDIO_INTERUPTION_RSP, NULL, 0, 0, NULL, NULL);
 }
 
 /**
@@ -124,7 +202,7 @@ void protocol_write_time(uint8_t *data, uint16_t len, void *user_data)
 }
 void protocol_write_model_status(uint8_t *data, uint16_t len, void *user_data)
 {
-
+    uart_protocol_send(PROTOCOL_CMD_MODEL_STATUS_CHANGE, data, len, 0, NULL, NULL);
 }
 void protocol_write_ping(uint8_t *data, uint16_t len, void *user_data)
 {
@@ -132,15 +210,15 @@ void protocol_write_ping(uint8_t *data, uint16_t len, void *user_data)
 }
 void protocol_write_dialogue(uint8_t *data, uint16_t len, void *user_data)
 {
-
+    uart_protocol_send(PROTOCOL_CMD_WRITE_DIALOGUE_STATUS, data, len, 0, NULL, NULL);
 }
 void protocol_write_tts_sentence(uint8_t *data, uint16_t len, void *user_data)
 {
-
+    uart_protocol_send(PROTOCOL_CMD_TTS_SENTENCE, data, len, 0, NULL, NULL);
 }
 void protocol_write_ota_start(uint8_t *data, uint16_t len, void *user_data)
 {
-    
+    // 待定
 }
 
 
