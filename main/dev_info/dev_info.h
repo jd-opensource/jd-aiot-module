@@ -1,0 +1,58 @@
+#ifndef __DEV_INFO_H__
+#define __DEV_INFO_H__
+
+#include "dev_config.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+#define USE_XIOT_CLOUD
+
+#define JOYINSIDE_KV_SSID                   "ssid"
+#define JOYINSIDE_KV_PSK                    "psk"
+
+#define JOYINSIDE_KV_DEV_DID                    "did"
+#define JOYINSIDE_KV_JOYINSIDE_BOTID            "botid"
+#define JOYINSIDE_KV_JOYINSIDE_APPID            "appid"
+#define JOYINSIDE_KV_JOYINSIDE_ACCESSKEY_ID     "accessKeyID"
+#define JOYINSIDE_KV_JOYINSIDE_ACCESSKEY_SECERT "accessKeySecert"
+
+#ifdef USE_XIOT_CLOUD
+#define JOYINSIDE_KV_DEV_PID                    "pid"
+#define JOYINSIDE_KV_SERVER_URL                 "serverurl"
+#define JOYINSIDE_KV_DEVICETOKEN                "devicetoken"
+#define JOYINSIDE_KV_DEV_CERT                   "dev_cert"
+#define JOYINSIDE_KV_DEV_PRIVATE_KEY            "private_key"
+#define JOYINSIDE_KV_CONFIG_REQUEST_URL         "config_request_url"
+#define JOYINSIDE_KV_AI_CONFIG_STR              "ai_config_str"
+#define JOYINSIDE_KV_ACCESS_POINT_URL           "accesspoint_url"
+#endif
+
+int get_info_by_key(char *key, char *buf, int len);
+int set_info_by_key(char *key, char *buf, int len);
+
+char *global_get_did();
+int global_set_did(char *did);
+
+typedef enum {
+    JOYINSIDE_INFO_STATE_SUCCESS = 0,
+    JOYINSIDE_INFO_STATE_NOT_DID,
+    JOYINSIDE_INFO_STATE_NOT_WIFI,
+    
+    JOYINSIDE_INFO_STATE_NOT_JOYINSIDE_INFO,
+
+    #ifdef USE_XIOT_CLOUD
+    JOYINSIDE_INFO_STATE_NOT_XIOT_PID,
+    JOYINSIDE_INFO_STATE_NOT_XIOT_INFO,
+    #endif
+
+    JOYINSIDE_INFO_STATE_UNKONW = 0xFF,
+}info_status_t;
+
+info_status_t devinfo_check();
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

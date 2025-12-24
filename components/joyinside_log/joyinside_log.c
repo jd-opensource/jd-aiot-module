@@ -6,9 +6,6 @@
 #include <strings.h>
 #include <stdarg.h>
 
-#include "freertos/freertos.h"
-#include "freertos/task.h"
-
 #include "joyinside_log.h"
 #include "joyinside_time.h"
 

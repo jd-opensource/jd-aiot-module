@@ -33,7 +33,7 @@ static network_t *_http_connect(const char *url, int opt_port)
 
     network_t *network;
     if (!strcmp(scheme, "http")) {
-        network = network_new(NETWORK_TCP);
+        network = joyinside_network_new(NETWORK_TCP);
         if (port == 0)
             port = 80;
     } else {
@@ -44,8 +44,8 @@ static network_t *_http_connect(const char *url, int opt_port)
         }
         tls_param->ca_crt = globalsign_root_ca;
         tls_param->ca_crt_len = strlen(globalsign_root_ca) + 1;
-        network = network_new(NETWORK_TLS);        
-        network_tls_set_params(network, tls_param);
+        network = joyinside_network_new(NETWORK_TLS);        
+        joyinside_network_tls_set_params(network, tls_param);
         if (port == 0)
             port = 443;
     }
@@ -53,7 +53,7 @@ static network_t *_http_connect(const char *url, int opt_port)
     ret = network->connect(network, host, port, HTTP_DEFAULT_TIMEOUT);
     if (ret != 0) {
         joyinside_log_err("connect to [%s:%d] error!", host, port);
-        network_delete(network);
+        joyinside_network_delete(network);
         return NULL;
     }
 
@@ -207,7 +207,7 @@ int joyinside_http_upload(const char *url, int opt_port, int content_length, joy
 exit:
     free(buf);
     network->disconnect(network);
-    network_delete(network);
+    joyinside_network_delete(network);
     return ret;
 }
 
@@ -292,7 +292,7 @@ int joyinside_http_download(const char *url, int opt_port, int offset, int size,
 exit:
     free(buf);
     network->disconnect(network);
-    network_delete(network);
+    joyinside_network_delete(network);
     return ret;
 }
 
@@ -407,6 +407,9 @@ int joyinside_http_request(const char *method, const char *url, int opt_port,
         // 处理已接收的数据
         if (len > 0) {
             user_ret = recv_cb(param, (uint8_t *)data_ptr, len, offset, content_len);
+            if (user_ret < 0) { //error
+                goto exit;
+            }
             offset += len;
             content_len -= len;
         }
@@ -430,7 +433,7 @@ int joyinside_http_request(const char *method, const char *url, int opt_port,
 exit:
     free(buf);
     network->disconnect(network);
-    network_delete(network);
+    joyinside_network_delete(network);
     return ret;
 }
 

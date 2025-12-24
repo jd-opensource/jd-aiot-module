@@ -20,12 +20,12 @@ struct network {
     NETWORK_TYPE type;
 };
 
-network_t *network_new(NETWORK_TYPE type);
-void network_delete(network_t *pNetwork);
+network_t *joyinside_network_new(NETWORK_TYPE type);
+void joyinside_network_delete(network_t *pNetwork);
 
-int network_read_len(network_t *pNetwork, uint8_t *buf, int len, uint32_t timeout_ms);
+int joyinside_network_read_len(network_t *pNetwork, uint8_t *buf, int len, uint32_t timeout_ms);
 
-void network_tls_set_params(network_t *pNetwork, tls_param_t *param);
+void joyinside_network_tls_set_params(network_t *pNetwork, tls_param_t *param);
 void network_tls_free_params(network_t *pNetwork);
 
 int network_fd(network_t *pNetwork);

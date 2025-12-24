@@ -279,7 +279,7 @@ static void app_data_recv(int conn_id, uint8_t *data, size_t len)
         joyinside_log_warn("JD_DEV_MODEL_CMD_WIFI_STATUS_GET");
         uint8_t code = JD_DEV_MODEL_CMD_WIFI_STATUS_REPORT;
     } else if (cmd == JD_DEV_MODEL_CMD_WIFI_CONFIGURE) {
-       
+        ble_wifi_config(conn_id, data, len);
     }
 }
 

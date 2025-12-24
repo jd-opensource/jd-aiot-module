@@ -106,12 +106,12 @@ void *joyinside_ws_connect(const char *url, int opt_port, tls_param_t *tls_param
         port = opt_port;
 
     if (tls_param || !strcmp(scheme, "wss")) {
-        pNetwork = network_new(NETWORK_TLS);
-        network_tls_set_params(pNetwork, tls_param);
+        pNetwork = joyinside_network_new(NETWORK_TLS);
+        joyinside_network_tls_set_params(pNetwork, tls_param);
         if (port == 0)
             port = 443;
     } else {
-        pNetwork = network_new(NETWORK_TCP);
+        pNetwork = joyinside_network_new(NETWORK_TCP);
         if (port == 0)
             port = 80;
     }
@@ -132,7 +132,7 @@ fail:
     if (path) {
         free(path);
     }
-    network_delete(pNetwork);
+    joyinside_network_delete(pNetwork);
     return NULL;
 }
 
@@ -152,7 +152,7 @@ void joyinside_ws_disconnect(void *ctx)
 {
     network_t *pNetwork = (network_t *)ctx;
     pNetwork->disconnect(pNetwork);
-    network_delete(pNetwork);
+    joyinside_network_delete(pNetwork);
 }
 
 static int _ws_write(network_t *pNetwork, int opcode, int mask_flag, const uint8_t *buffer, int len, uint32_t timeout_ms)
@@ -248,7 +248,7 @@ static int _ws_handle_control_frame(network_t *pNetwork, uint32_t timeout_ms, ui
     }
 
     if (payload_len) {
-        int ret = network_read_len(pNetwork, buf, payload_len, timeout_ms);
+        int ret = joyinside_network_read_len(pNetwork, buf, payload_len, timeout_ms);
         if (ret != payload_len) {
             joyinside_log_err("Control frame (opcode=%d) payload read failed (payload_len=%d, read_len=%d)", opcode, payload_len, ret);
             return -1;
@@ -352,8 +352,9 @@ int joyinside_ws_read(void *ctx, uint8_t *buf, int len, uint32_t timeout_ms)
     }
     int rlen = 0;
     if (payload_len) {
+        #if 0
         while (rlen < payload_len) {
-            ret = network_read_len(pNetwork, buf, payload_len, WS_READ_MAX_TIMEOUT);
+            ret = joyinside_network_read_len(pNetwork, buf, payload_len, WS_READ_MAX_TIMEOUT);
             if (ret == 0) {
                 joyinside_log_verbose("read time out %d .........", payload_len);
                 continue;
@@ -362,6 +363,9 @@ int joyinside_ws_read(void *ctx, uint8_t *buf, int len, uint32_t timeout_ms)
             }
             rlen += ret;
         }
+        #else
+        ret = joyinside_network_read_len(pNetwork, buf, payload_len, WS_READ_MAX_TIMEOUT);
+        #endif
         if (ret != payload_len) {
             joyinside_log_err("read payload_len err, ret=%d, want=%d", ret, payload_len);
             return -1;
@@ -375,7 +379,7 @@ int joyinside_ws_read(void *ctx, uint8_t *buf, int len, uint32_t timeout_ms)
             int len = drop_len;
             if (drop_len > sizeof(tmp_buf))
                 len = sizeof(tmp_buf);
-            ret = network_read_len(pNetwork, tmp_buf, len, WS_READ_MAX_TIMEOUT);
+            ret = joyinside_network_read_len(pNetwork, tmp_buf, len, WS_READ_MAX_TIMEOUT);
             if (ret != len) {
                 joyinside_log_err("read payload_len(drop) err, ret=%d, want=%d", ret, len);
                 break;
