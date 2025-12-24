@@ -44,6 +44,8 @@
 #include "dev_info.h"
 #include "timestamp_calc.h"
 
+#include "uart_handler.h"
+
 void ntp_init();
 void ntp_restart(void);
 
@@ -57,6 +59,7 @@ typedef enum  {
 }system_status_t;
 
 typedef struct {
+    char *did;
     system_status_t state;
 }joyinside_global_t;
 
@@ -170,20 +173,12 @@ static void ble_config_start(int event, void *params)
     unsigned char btmac[6] = {0x00};
     ESP_ERROR_CHECK(esp_read_mac(btmac, ESP_MAC_BT));
 
-    char did[9] = {0x00};
-    if (get_info_by_key(JOYINSIDE_KV_DEV_DID, did, sizeof(did)) != JOYINSIDE_OK) {
-        joyinside_log_err("Get device did in start ble configure.");
-        joyinside_set_event(JOYINSIDE_EVENT_INFO_CHECK);
-        return;
-    }
-    did[8] = '\0';
-
     uint32_t pid = 0;
      if (get_info_by_key(JOYINSIDE_KV_DEV_PID, (char *)&pid, sizeof(pid)) != JOYINSIDE_OK) {
         joyinside_log_err("Get device pid in start ble configure.");
     }
 
-    ble_start(btmac, did, pid);
+    ble_start(btmac, global_get_did(), pid);
 
     _global->state = JOYINSIDE_SYSTEM_STATUES_NOT_CONFIG;
     return;
@@ -332,7 +327,7 @@ static void joyinside_event_process(int state, void *params)
             break;
         case JOYINSIDE_EVENT_PUBLIC_CONFIG_POST_SUCCEED:
             // ai_voice_config_analysis(global_ai_config_get());
-            if (global_did_get() == NULL || global_dev_cert_get() == NULL) {
+            if (global_get_did() == NULL || global_dev_cert_get() == NULL) {
                 cert_register_post();
             } else {
                 joyinside_set_event(JOYINSIDE_EVENT_CERT_POST_SUCCEED);
@@ -348,8 +343,8 @@ static void joyinside_event_process(int state, void *params)
             break;
         case JOYINSIDE_EVENT_CERT_POST_SUCCEED:
             post_error_cont = 0;
-            if (!g_cloud && (global_did_get() != NULL)) {
-                g_cloud = cloud_start(xcp_connect_cb, global_server_url_get(), global_did_get(), global_dev_cert_get(), global_private_key_get());
+            if (!g_cloud && (global_get_did() != NULL)) {
+                g_cloud = cloud_start(xcp_connect_cb, global_server_url_get(), global_get_did(), global_dev_cert_get(), global_private_key_get());
             }
             break;
         case JOYINSIDE_EVENT_CERT_POST_FAILED:
@@ -479,7 +474,45 @@ struct event_hander events[] = {
 #endif
 };
 
->>>>>>> 9e2a4ba (<modify-main>: modify the main srcs.)
+char *global_get_did()
+{
+    if (!_global) {
+        return NULL;
+    }
+
+    if (_global->did) 
+        return _global->did;
+    
+    char did[32] = {0x00};
+    if (get_info_by_key(JOYINSIDE_KV_DEV_DID, did, sizeof(did)) == JOYINSIDE_OK) {
+        _global->did = strdup(did);
+    }
+
+    return _global->did;
+}
+
+int global_set_did(char *did)
+{
+    if (!did) {
+        return JOYINSIDE_ERR_INVALID_ARG;
+    }
+    char *old_did = global_get_did();
+    if (did && old_did && 
+        strlen(did) == strlen(old_did) && 
+        strncmp(old_did, did, strlen(did)) == 0) {
+        return JOYINSIDE_OK;
+    }
+
+    if (_global) {
+        if ( _global->did ) {
+            free(_global->did);
+            _global->did = NULL;
+        }
+        _global->did = strdup(did);
+    }
+    return set_info_by_key(JOYINSIDE_KV_DEV_DID, did, strlen(did));
+}
+
 void app_main(void)
 {
     joyinside_kv_init();

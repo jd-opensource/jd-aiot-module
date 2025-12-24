@@ -14,14 +14,12 @@ void cloud_ota_state_report(void *usr_dat, int ota_state, int percent)
 {
     xiot_prop_arg_t args[2];
     xiot_prop_val_t vals[2];
-    char did[32] = {0x00};
-    get_info_by_key(JOYINSIDE_KV_DEV_DID, did, sizeof(did));
 
     args[0].info.piid = AC_PIID_OTA_DID;
     args[0].vals = &vals[0];
     args[0].val_cnt = 1;
     vals[0].type = XIOT_PROPERTY_TYPE_STRING;
-    vals[0].s = did;
+    vals[0].s = global_get_did();
 
     args[1].vals = &vals[1];
     args[1].val_cnt = 1;
@@ -52,7 +50,7 @@ void cloud_ota_state_report(void *usr_dat, int ota_state, int percent)
 
     char id[21];
     xcp_client_get_packet_id(get_xcp_client_ctx(), id);
-    cJSON *evt = xiot_event_occurred_message_create(id, did, AC_SRV_OTA, eiid, args, 2);
+    cJSON *evt = xiot_event_occurred_message_create(id, global_get_did(), AC_SRV_OTA, eiid, args, 2);
     xcp_client_send(get_xcp_client_ctx(), evt);
     cJSON_Delete(evt);
 }

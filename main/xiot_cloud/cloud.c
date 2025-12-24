@@ -192,14 +192,12 @@ static void _action_out(void *client, const char *id, xiot_query_action_params_t
         int piid = action->info.aiid;
         const char *did = action->info.did;
         if (siid == AC_SRV_OTA) {
-            char did[32] = {0x00};
-            get_info_by_key(JOYINSIDE_KV_DEV_DID, did, sizeof(did));
             xiot_prop_val_t *v_firminfo = find_action_piid(action, AC_PIID_FIRM_INFO, XIOT_PROPERTY_TYPE_COMBINATION);
             xiot_prop_val_t *v_did = find_action_piid(action, AC_PIID_OTA_DID, XIOT_PROPERTY_TYPE_STRING);
             if (!v_firminfo || !v_did) {
                 result->status = -1;
                 result->description = "firm info or did is empty";
-            } else if (strcmp(v_did->s, did)) {
+            } else if (strcmp(v_did->s, global_get_did())) {
                 result->status = -1;
                 result->description = "did not match";
             } else {
@@ -270,9 +268,7 @@ static void xcp_msg(void *param, xiot_cloud_msg_t *msg)
         break;
     case XIOT_MSG_TYPE_MESSAGE_DEV_BIND:
     {
-        char did[32] = {0x00};
-        int ret = get_info_by_key(JOYINSIDE_KV_DEV_DID, did, sizeof(did));
-        if ( ret != JOYINSIDE_OK || !strcmp(msg->dev_bind_unbind.did, did)) {
+        if ( ret != JOYINSIDE_OK || !strcmp(msg->dev_bind_unbind.did, global_get_did())) {
             // int ret = set_bind_user(msg->dev_bind_unbind.ownerId);
             // if (ret == 0) {
             //     joyinside_log_info("dev bind: user_id(%s)", msg->dev_bind_unbind.ownerId);
@@ -284,9 +280,7 @@ static void xcp_msg(void *param, xiot_cloud_msg_t *msg)
         break;
     case XIOT_MSG_TYPE_MESSAGE_DEV_UNBIND:
     {
-        char did[32] = {0x00};
-        int ret = get_info_by_key(JOYINSIDE_KV_DEV_DID, did, sizeof(did));
-        if (ret != JOYINSIDE_OK || !strcmp(msg->dev_bind_unbind.did, did)) {
+        if (ret != JOYINSIDE_OK || !strcmp(msg->dev_bind_unbind.did, global_get_did())) {
             joyinside_log_info("device unbind!");
             joyinside_set_event(JOYINSIDE_EVENT_RESET);
         }

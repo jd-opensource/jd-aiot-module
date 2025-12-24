@@ -31,6 +31,9 @@ extern "C" {
 int get_info_by_key(char *key, char *buf, int len);
 int set_info_by_key(char *key, char *buf, int len);
 
+char *global_get_did();
+int global_set_did(char *did);
+
 typedef enum {
     JOYINSIDE_INFO_STATE_SUCCESS = 0,
     JOYINSIDE_INFO_STATE_NOT_DID,

@@ -109,18 +109,13 @@ info_status_t devinfo_check()
         goto devinfo_check_end;
     }
     //memst(tmp, 0x00, STRING_MAX);
-    if (get_info_by_key(JOYINSIDE_KV_DEV_DID, tmp, STRING_MAX) != JOYINSIDE_ERR_OK) {
-        joyinside_log_warn("Get the device did faied. Generate 8 bytes did.");
+    if (!global_get_did()) {
         if (generate_self_did(tmp, 9) != JOYINSIDE_ERR_OK) {
             joyinside_log_err("Generate 8 bytes did error.");
             status = JOYINSIDE_INFO_STATE_NOT_DID;
             goto devinfo_check_end;
         }
-        if (set_info_by_key(JOYINSIDE_KV_DEV_DID, tmp, 9) != JOYINSIDE_OK) {
-            joyinside_log_err("Save the generate 8 bytes did error.");
-            status = JOYINSIDE_INFO_STATE_NOT_DID;
-            goto devinfo_check_end;
-        }
+        global_set_did(tmp);
     }
     
     if (get_info_by_key(JOYINSIDE_KV_JOYINSIDE_APPID, tmp, STRING_MAX) != JOYINSIDE_OK) {

@@ -125,8 +125,8 @@ static int request_cert_process(unsigned char *response, int len, void *params)
         ret = -JOYINSIDE_ERR_FAIL;
         goto request_cert_process_end;
     }
-
-    if (set_info_by_key(JOYINSIDE_KV_DEV_DID, did->valuestring, strlen(did->valuestring)) != JOYINSIDE_OK) {
+    
+    if (global_set_did(did->valuestring) != JOYINSIDE_OK) {
         joyinside_log_err("Failed to save did field");
         ret = -JOYINSIDE_ERR_FAIL;
         goto request_cert_process_end;

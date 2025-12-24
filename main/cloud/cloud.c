@@ -130,7 +130,7 @@ static void _action_out(void *client, const char *id, xiot_query_action_params_t
             if (!v_firminfo || !v_did) {
                 result->status = -1;
                 result->description = "firm info or did is empty";
-            } else if (strcmp(v_did->s, global_did_get())) {
+            } else if (strcmp(v_did->s, global_get_did())) {
                 result->status = -1;
                 result->description = "did not match";
             } 
@@ -206,7 +206,7 @@ static void xcp_msg(void *param, xiot_cloud_msg_t *msg)
     case XIOT_MSG_TYPE_IQ_RESULT_SET_ACCESS_KEY:
         break;
     case XIOT_MSG_TYPE_MESSAGE_DEV_BIND:
-        if (!strcmp(msg->dev_bind_unbind.did, global_did_get())) {
+        if (!strcmp(msg->dev_bind_unbind.did, global_get_did())) {
             // int ret = set_bind_user(msg->dev_bind_unbind.ownerId);
             // if (ret == 0) {
             //     joyinside_log_info("dev bind: user_id(%s)", msg->dev_bind_unbind.ownerId);
@@ -216,7 +216,7 @@ static void xcp_msg(void *param, xiot_cloud_msg_t *msg)
         }
         break;
     case XIOT_MSG_TYPE_MESSAGE_DEV_UNBIND:
-        if (!strcmp(msg->dev_bind_unbind.did, global_did_get())) {
+        if (!strcmp(msg->dev_bind_unbind.did, global_get_did())) {
             joyinside_log_info("device unbind!");
             // char user_id[256];
             // int ret = get_bind_user(user_id);

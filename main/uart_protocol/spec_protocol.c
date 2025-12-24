@@ -194,7 +194,7 @@ void protocol_prop_change(uint8_t *payload, uint16_t payload_len, void *user_dat
     memset(vals, 0, count * sizeof(xiot_prop_val_t));
 
     for (uint8_t i = 0; i < count; i++) {
-        infos[i].did = global_did_get();
+        infos[i].did = global_get_did();
         infos[i].siid = READ_U32_BE(&payload[offset]);
         offset += 4;
         infos[i].piid = READ_U32_BE(&payload[offset]);
@@ -252,7 +252,7 @@ void protocol_event_notify(uint8_t *payload, uint16_t payload_len, void *user_da
 
     char ids[21];
     xcp_client_get_packet_id(get_xcp_client_ctx(), ids);
-    cJSON *event_report = xiot_event_occurred_message_create(ids, global_did_get(), siid, eiid, arg, 1);
+    cJSON *event_report = xiot_event_occurred_message_create(ids, global_get_did(), siid, eiid, arg, 1);
     xcp_client_send(get_xcp_client_ctx(), event_report);
     // joyinside_log_debug("protocol_event_notify: %s", cJSON_Print(event_report));
     cJSON_Delete(event_report);
@@ -274,7 +274,7 @@ void protocol_prop_notify(uint8_t *payload, uint16_t payload_len, void *user_dat
     memset(vals, 0, count * sizeof(xiot_prop_val_t));
 
     for (uint8_t i = 0; i < count; i++) {
-        infos[i].did = global_did_get();
+        infos[i].did = global_get_did();
         infos[i].siid = READ_U32_BE(&payload[offset]);
         offset += 4;
         infos[i].piid = READ_U32_BE(&payload[offset]);
@@ -357,7 +357,7 @@ void protocol_prop_read_rsp_cb(uint8_t *payload, uint16_t payload_len, void *use
         xiot_prop_info_t *info = p_result->infos + index;
         xiot_prop_result_t *result = p_result->prop_result + index;
 
-        info[index].did = global_did_get();
+        info[index].did = global_get_did();
         info[index].siid = READ_U32_BE(&payload[offset]);
         offset += 4;
         info[index].piid = READ_U32_BE(&payload[offset]);
@@ -488,7 +488,7 @@ void protocol_prop_write_rsp_cb(uint8_t *payload, uint16_t payload_len, void *us
         int index = p_result->index;
         xiot_prop_info_t *info = p_result->infos + index;
         xiot_prop_result_t *result = p_result->prop_result + index;
-        info[index].did = global_did_get();
+        info[index].did = global_get_did();
         info[index].siid = READ_U32_BE(&payload[offset]);
         offset += 4;
         info[index].piid = READ_U32_BE(&payload[offset]);
@@ -574,7 +574,7 @@ void protocol_invoke_action_rsp_cb(uint8_t *payload, uint16_t payload_len, void 
     uint16_t offset = 0;
     
     xiot_action_result_t results = {0};
-    results.action.info.did = global_did_get();
+    results.action.info.did = global_get_did();
     results.action.info.siid = READ_U32_BE(&payload[offset]);
     offset += 4;
     results.action.info.aiid = READ_U32_BE(&payload[offset]);
