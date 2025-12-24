@@ -1,6 +1,7 @@
 idf_component_register(
     SRCS
         "main.c"
+        "test.c"
         "ntp.c"
         "ble.c"
         "xiot_cloud/cloud.c"
