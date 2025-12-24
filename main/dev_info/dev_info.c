@@ -56,9 +56,9 @@ int get_info_by_key(char *key, char *buf, int len)
         return JOYINSIDE_ERR_INVALID_ARG;
     }
     int ret = JOYINSIDE_OK;
-    char *_tmp = (char *)heap_caps_malloc(len, MALLOC_CAP_IRAM_8BIT);
+    char *_tmp = (char *)heap_caps_malloc(len, MALLOC_CAP_INTERNAL);
     if (!_tmp) {
-        joyinside_log_err("OOM at alloc get did.");
+        joyinside_log_err("OOM at alloc get info (%d).", len);
         return JOYINSIDE_ERR_NO_MEM;
     }
     int g_len = 0;
@@ -78,9 +78,9 @@ int set_info_by_key(char *key, char *buf, int len)
     if (!buf || len <= 0) {
         return JOYINSIDE_ERR_INVALID_ARG;
     }
-    char *_tmp = (char *)heap_caps_malloc(len, MALLOC_CAP_IRAM_8BIT);
+    char *_tmp = (char *)heap_caps_malloc(len, MALLOC_CAP_INTERNAL);
     if (!_tmp) {
-        joyinside_log_err("OOM at alloc get did.");
+        joyinside_log_err("OOM at alloc set info(%d).", len);
         return JOYINSIDE_ERR_NO_MEM;
     }
     memcpy(_tmp, buf, len);

@@ -536,6 +536,9 @@ void app_main(void)
 
     joyinside_timer_create("meminfo", 3000, meminfo, NULL);
 
+    uart_init();
+    uart_handler();
+
     //UART_INIT();
 
     //battery_init();
@@ -562,9 +565,6 @@ void app_main(void)
     
     joyinside_set_event(JOYINSIDE_EVENT_INFO_CHECK);
     
-    uart_init();
-    uart_handler();
-
     while (1) {
         //timer_callback();   
         //vTaskDelay(pdMS_TO_TICKS(1000));

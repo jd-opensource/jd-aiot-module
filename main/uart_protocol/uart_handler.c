@@ -36,21 +36,21 @@ typedef struct {
     uint16_t data_len;
 } packet_buffer_t;
 
-static packet_buffer_t rx_buffer = {0};
-
-
 #define FRAME_HEADER_LEN                (2)
 #define UART_PROTOCOL_HEADER            0x4154
 #define UART_PROTOCOL_VERSION           0x0001
 
 typedef void (*uart_async_cb_t)(uint16_t action_id, uint8_t *payload, uint16_t payload_len, void *user_data);
 
-static QueueHandle_t uart_tx_queue;
-static uart_cmd_t current_cmd = {0};
-static bool waiting_rsp = false;
-static uart_async_cb_t async_cb = protocol_async_process;
+typedef struct {
+    packet_buffer_t rx_buffer;
+    QueueHandle_t uart_tx_queue;
+    uart_cmd_t current_cmd;
+    bool waiting_rsp;
+    uart_async_cb_t async_cb;
+}uart_t;
 
-
+uart_t *_g_uart = NULL;
 
 static uint8_t calculate_checksum(const uint8_t *data, uint16_t length)
 {
@@ -153,15 +153,15 @@ static error_code_t on_frame_received(uint8_t *data, uint16_t length)
         return ERROR_CHECKSUM;
     }
 
-    if (waiting_rsp && action_id == current_cmd.action_id) {
-        waiting_rsp = false;
-        if (current_cmd.rsp_cb) {
-            current_cmd.rsp_cb(payload, payload_len, current_cmd.user_data);
+    if (_g_uart->waiting_rsp && action_id == _g_uart->current_cmd.action_id) {
+        _g_uart->waiting_rsp = false;
+        if (_g_uart->current_cmd.rsp_cb) {
+            _g_uart->current_cmd.rsp_cb(payload, payload_len, _g_uart->current_cmd.user_data);
         } else {
-            async_cb(action_id, payload, payload_len, NULL);
+            _g_uart->async_cb(action_id, payload, payload_len, NULL);
         }
     } else {
-        async_cb(action_id, payload, payload_len, NULL);
+        _g_uart->async_cb(action_id, payload, payload_len, NULL);
     }
 
     return ERROR_NONE;
@@ -170,22 +170,22 @@ static error_code_t on_frame_received(uint8_t *data, uint16_t length)
 static void uart_send_task(void *arg)
 {
     while (1) {
-        xQueueReceive(uart_tx_queue, &current_cmd, portMAX_DELAY);
-        waiting_rsp = true;
-        uart_send_frame(&current_cmd);
+        xQueueReceive(_g_uart->uart_tx_queue, &_g_uart->current_cmd, portMAX_DELAY);
+        _g_uart->waiting_rsp = true;
+        uart_send_frame(&_g_uart->current_cmd);
 
-        if (ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(current_cmd.timeout_ms)) == 0) {
-            joyinside_log_err("ACTION 0x%04X TIMEOUT", current_cmd.action_id);
-            protocol_result_release(current_cmd.user_data);
-            waiting_rsp = false;
+        if (ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(_g_uart->current_cmd.timeout_ms)) == 0) {
+            joyinside_log_err("ACTION 0x%04X TIMEOUT", _g_uart->current_cmd.action_id);
+            protocol_result_release(_g_uart->current_cmd.user_data);
+            _g_uart->waiting_rsp = false;
         }
     }
 }
 
 bool uart_transceiver_send(uart_cmd_t *cmd)
 {
-    if (!uart_tx_queue) return false;
-    return xQueueSend(uart_tx_queue, cmd, pdMS_TO_TICKS(100)) == pdTRUE;
+    if (!_g_uart->uart_tx_queue) return false;
+    return xQueueSend(_g_uart->uart_tx_queue, cmd, pdMS_TO_TICKS(100)) == pdTRUE;
 }
 
 
@@ -311,6 +311,16 @@ static int find_complete_packet(packet_buffer_t *buf, uint16_t *packet_len)
 
 void uart_init(void)
 {
+    _g_uart = (uart_t *)heap_caps_malloc(sizeof(uart_t), MALLOC_CAP_SPIRAM);
+    if (!_g_uart) {
+        joyinside_log_err("OOM at alloc(%d) global uart info in uart init.");
+        return;
+    }
+    memset(_g_uart, 0x00, sizeof(uart_t));
+
+    _g_uart->waiting_rsp = false;
+    _g_uart->async_cb = protocol_async_process;
+
     uart_config_t uart_config = {
         .baud_rate = UART_BAUD_RATE,
         .data_bits = UART_DATA_8_BITS,
@@ -331,20 +341,20 @@ void uart_init(void)
 // 41 54 00 02 00 01 00 12 58 46 00 01 23 CB 26 01 00 24 23 08 00 00 00 00 84 E8 19
 void uart_recvive_task(void *pvParameters)
 {
-    uint8_t *temp_data = (uint8_t *)malloc(UART_RX_BUF_SIZE);
-    uint8_t *packet_data = (uint8_t *)malloc(PACKET_BUFFER_SIZE);
+    uint8_t *temp_data = (uint8_t *)heap_caps_malloc(UART_RX_BUF_SIZE, MALLOC_CAP_SPIRAM);
+    uint8_t *packet_data = (uint8_t *)heap_caps_malloc(PACKET_BUFFER_SIZE, MALLOC_CAP_SPIRAM);
     uint16_t response_len = 0;
 
     if (!temp_data || !packet_data) {
         joyinside_log_err("Failed to allocate memory for UART receive task");
-        if (temp_data) free(temp_data);
-        if (packet_data) free(packet_data);
+        if (temp_data) heap_caps_free(temp_data);
+        if (packet_data) heap_caps_free(packet_data);
         vTaskDelete(NULL);
         return;
     }
 
     // 初始化接收缓冲区
-    buffer_init(&rx_buffer);
+    buffer_init(&_g_uart->rx_buffer);
     
     joyinside_log_info("UART receive task started with buffer management");
 
@@ -354,13 +364,13 @@ void uart_recvive_task(void *pvParameters)
         if (len > 0) {
             joyinside_log_debug("Received %d bytes from UART", len);
             // 将新数据追加到接收缓冲区
-            buffer_append(&rx_buffer, temp_data, len);
+            buffer_append(&_g_uart->rx_buffer, temp_data, len);
             
             // 处理缓冲区中的完整数据包
             uint16_t packet_len = 0;
-            while (find_complete_packet(&rx_buffer, &packet_len) == 0) {
+            while (find_complete_packet(&_g_uart->rx_buffer, &packet_len) == 0) {
                 // 提取完整数据包
-                uint16_t extracted = buffer_peek(&rx_buffer, packet_data, packet_len);
+                uint16_t extracted = buffer_peek(&_g_uart->rx_buffer, packet_data, packet_len);
                 if (extracted == packet_len) {
                     joyinside_log_info("Processing complete packet of %d bytes", packet_len);
                     // 处理完整的协议数据包
@@ -370,7 +380,7 @@ void uart_recvive_task(void *pvParameters)
                         joyinside_log_err("Protocol processing failed with error: %d", err);
                     }
                     // 从缓冲区中移除已处理的数据包
-                    buffer_consume(&rx_buffer, packet_len);
+                    buffer_consume(&_g_uart->rx_buffer, packet_len);
                 } else {
                     joyinside_log_err("Failed to extract complete packet");
                     break;
@@ -378,25 +388,41 @@ void uart_recvive_task(void *pvParameters)
             }
             
             // 检查缓冲区是否接近满载
-            if (buffer_available_space(&rx_buffer) < UART_RX_BUF_SIZE) {
+            if (buffer_available_space(&_g_uart->rx_buffer) < UART_RX_BUF_SIZE) {
                 joyinside_log_warn("Buffer usage high: %d/%d bytes",
-                           buffer_data_length(&rx_buffer), PACKET_BUFFER_SIZE);
+                           buffer_data_length(&_g_uart->rx_buffer), PACKET_BUFFER_SIZE);
             }
         }
     }
 
-    free(temp_data);
-    free(packet_data);
+    heap_caps_free(temp_data);
+    heap_caps_free(packet_data);
     vTaskDelete(NULL);
 }
 
 void uart_handler(void)
 {
-    uart_tx_queue = xQueueCreate(3, sizeof(uart_cmd_t));
-    if (uart_tx_queue == NULL) {
+    #if 0
+    _g_uart->uart_tx_queue = xQueueCreate(3, sizeof(uart_cmd_t));
+    
+    #endif
+    StaticQueue_t *queue_buffer = (StaticQueue_t *)heap_caps_malloc(sizeof(StaticQueue_t), MALLOC_CAP_SPIRAM);
+    if (!queue_buffer) {
+        // 错误处理：内存分配失败
+        joyinside_log_err("OOM at alloc queue buffer.");
+        return;
+    }
+
+    uint8_t *queue_storage = (uint8_t *)heap_caps_malloc((3*sizeof(uart_cmd_t)), MALLOC_CAP_SPIRAM);
+    if (!queue_storage) {
+        joyinside_log_err("OOM at alloc queue storage.");
+    }
+    _g_uart->uart_tx_queue = xQueueCreateStatic(3, sizeof(uart_cmd_t), queue_storage, queue_buffer);
+    if (_g_uart->uart_tx_queue == NULL) {
         joyinside_log_err("Queue create Failed");
         return ;
     }
+
     xTaskCreate(uart_recvive_task, "uart_recvive_task", 4096, NULL, 5, NULL);
     xTaskCreate(uart_send_task, "uart_send_task", 4096, NULL, 5, NULL);
 }
