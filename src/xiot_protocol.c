@@ -865,6 +865,30 @@ cJSON *xiot_property_change_message_create(const char *id, xiot_prop_info_t info
     return root;
 }
 
+cJSON *xiot_property_notify_message_create(const char *id, xiot_prop_info_t infos[], xiot_prop_val_t vals[], int prop_cnt)
+{
+    cJSON *root = cJSON_CreateObject();
+    cJSON *message = cJSON_AddObjectToObject(root, FIELD_MESSAGE);
+    cJSON_AddStringToObject(message, FIELD_ID, id);
+    cJSON_AddStringToObject(message, FIELD_TOPIC, TOPIC_DEVICE);
+    cJSON_AddStringToObject(message, FIELD_TYPE, TYPE_PROPERTIES_NOTIFY);
+    cJSON *payload = cJSON_AddObjectToObject(message, FIELD_PAYLOAD);
+    cJSON *properties = cJSON_AddArrayToObject(payload, "properties");
+    cJSON_AddNumberToObject(payload, FIELD_TIMESTAMP, time(NULL));
+
+    for (int i = 0; i < prop_cnt; i++) {
+        cJSON *property = cJSON_CreateObject();
+        cJSON_AddItemToArray(properties, property);
+
+        char pid[256];
+        snprintf(pid, sizeof(pid), "%s.%d.%d", infos[i].did, infos[i].siid, infos[i].piid);
+        cJSON_AddStringToObject(property, "pid", pid);
+        property_value_add(property, vals + i);
+    }
+
+    return root;
+}
+
 cJSON *xiot_event_occurred_message_create(const char *id, const char *did, uint16_t siid, uint16_t eiid, const xiot_prop_arg_t args[], int args_cnt)
 {
     cJSON *root = cJSON_CreateObject();

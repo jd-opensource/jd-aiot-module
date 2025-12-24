@@ -92,6 +92,7 @@ cJSON *xiot_child_add_message_create(const char *id, const char *parent_did, xio
 cJSON *xiot_child_remove_message_create(const char *id, const char *parent_did, const char *dev_did[], int dev_cnt);
 cJSON *xiot_event_occurred_message_create(const char *id, const char *did, uint16_t siid, uint16_t eiid, const xiot_prop_arg_t args[], int args_cnt);
 cJSON *xiot_property_change_message_create(const char *id, xiot_prop_info_t info[], xiot_prop_val_t vals[], int prop_cnt);
+cJSON *xiot_property_notify_message_create(const char *id, xiot_prop_info_t infos[], xiot_prop_val_t vals[], int prop_cnt);
 
 cJSON *xiot_action_result_iq_create(const char *id, xiot_action_result_t result[], int result_cnt);
 cJSON *xiot_property_write_result_iq_create(const char *id, xiot_prop_info_t info[], xiot_prop_result_t result[], int prop_cnt);
