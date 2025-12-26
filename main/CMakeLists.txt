@@ -9,6 +9,11 @@ idf_component_register(
         "xiot_cloud/public_config.c"
         "xiot_cloud/timestamp_calc.c"
         "xiot_cloud/ota_message.c"
+        "joyinside_ai_cloud/ws_params.c"
+        "joyinside_ai_cloud/hmac_signature.c"
+        "joyinside_ai_cloud/ws_connect.c"
+        "joyinside_ai_cloud/audio_message.c"
+        "joyinside_ai_cloud/get_params.c"
         "dev_info/dev_info.c"
         "uart_protocol/uart_handler.c"
         "uart_protocol/spec_protocol.c"
@@ -18,4 +23,5 @@ idf_component_register(
         "./xiot_cloud/"
         "./dev_info/"
         "./uart_protocol/"
+        "./joyinside_ai_cloud"
 )
