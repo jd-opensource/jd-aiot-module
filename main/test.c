@@ -11,6 +11,8 @@
 #define DEV_PID 4895308
 
 
+#define TEST_DEV_TYPE           "urn:jd-spec:device:air-conditioner:00000005:jd:mhbkwy0521013515cw:1"
+
 #define TEST_DEV_DID            "00@10wFJ"
 
 #define TEST_XCP_DEV_CRT_PEM                                                  \
@@ -35,6 +37,10 @@ void set_test_info()
 
     int pid = DEV_PID;
     if (set_info_by_key(JOYINSIDE_KV_DEV_PID, (char *)&pid, sizeof(pid)) != JOYINSIDE_OK) {
+        joyinside_log_err("Test set the pid error.");
+    }
+    int model_version = 1;
+    if (set_info_by_key(JOYINSIDE_KV_DEV_MODEL_VERSION, (char *)&model_version, sizeof(model_version)) != JOYINSIDE_OK) {
         joyinside_log_err("Test set the pid error.");
     }
 

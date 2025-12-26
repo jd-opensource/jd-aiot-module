@@ -20,6 +20,7 @@ extern "C" {
 
 #ifdef USE_XIOT_CLOUD
 #define JOYINSIDE_KV_DEV_PID                    "pid"
+#define JOYINSIDE_KV_DEV_MODEL_VERSION          "model_ver"
 #define JOYINSIDE_KV_SERVER_URL                 "serverurl"
 #define JOYINSIDE_KV_DEVICETOKEN                "devicetoken"
 #define JOYINSIDE_KV_DEV_CERT                   "dev_cert"
