@@ -61,7 +61,7 @@ int joyinside_kv_custom_set(const char *namespace_name, const char *key, const v
     }
     nvs_close(handle);
     if (err != ESP_OK) {
-        // joyinside_log_warn("key:%s set fail", key);
+        joyinside_log_warn("key:%s set fail. err = %d", key, err);
     }
     return err;
 }
@@ -75,14 +75,14 @@ int joyinside_kv_custom_get(const char *namespace_name, const char *key, void *b
     ESP_ERROR_CHECK(nvs_open(namespace_name, NVS_READWRITE, &handle));
     err = nvs_get_blob(handle, key, NULL, &required_size);
     if (err != ESP_OK) {
-        //joyinside_log_warn("key:%s not found", key);
+        joyinside_log_warn("key:%s not found", key);
     } else if ((required_size == 0) || (required_size > *len)) {
         err = ESP_ERR_NVS_NOT_ENOUGH_SPACE;
-        //joyinside_log_warn("key:%s required_size=%d, len=%d", key, required_size, *len);
+        joyinside_log_warn("key:%s required_size=%d, len=%d", key, required_size, *len);
     } else {
         err = nvs_get_blob(handle, key, buf, &required_size);
         *len = required_size;
-        //joyinside_log_verbose("get len=%d, val:", required_size);
+        joyinside_log_verbose("get len=%d, val:", required_size);
         //joyinside_log_printf_hex(joyinside_LOG_LEVEL_VERBOSE, buf, required_size);
     }
     nvs_close(handle);

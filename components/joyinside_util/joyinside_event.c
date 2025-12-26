@@ -147,7 +147,7 @@ joyinside_err_t joyinside_event_init(int new_task)
     g_event->event_process_list = NULL;
     
     if (new_task) {
-        xTaskCreate(joyinside_event_process_task, "st", 8192, NULL, 1, NULL);
+        xTaskCreate(joyinside_event_process_task, "st", 4*1024, NULL, 1, NULL);
     }
     return JOYINSIDE_OK;
 }
