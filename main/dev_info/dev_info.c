@@ -67,7 +67,7 @@ int get_info_by_key(char *key, char *buf, int len)
     if ( ret == JOYINSIDE_OK) {        
         memcpy(buf, _tmp, g_len);
     } else {
-        joyinside_log_warn("get %s from nvs error: %d.", key, ret);
+        //joyinside_log_warn("get %s from nvs error: %d.", key, ret);
     }
     heap_caps_free(_tmp);
     return ret;
@@ -108,6 +108,7 @@ info_status_t devinfo_check()
         joyinside_log_err("OOM at alloc devinfo tmp buffer.");
         goto devinfo_check_end;
     }
+    #if 0
     //memst(tmp, 0x00, STRING_MAX);
     if (!global_get_did()) {
         if (generate_self_did(tmp, 9) != JOYINSIDE_ERR_OK) {
@@ -117,12 +118,17 @@ info_status_t devinfo_check()
         }
         global_set_did(tmp);
     }
+    #endif
+
+    joyinside_log_info("did: %s", global_get_did()?global_get_did():"NULL");
     
     if (get_info_by_key(JOYINSIDE_KV_JOYINSIDE_APPID, tmp, STRING_MAX) != JOYINSIDE_OK) {
         joyinside_log_info("Get the appid info faied");
         status = JOYINSIDE_INFO_STATE_NOT_JOYINSIDE_INFO;
         goto devinfo_check_end;
     }
+    joyinside_log_info("appid: %s", tmp);
+
 
     if (get_info_by_key(JOYINSIDE_KV_JOYINSIDE_ACCESSKEY_ID, tmp, STRING_MAX) != JOYINSIDE_OK) {
         joyinside_log_info("Get the accesskeyid info faied");
@@ -136,6 +142,12 @@ info_status_t devinfo_check()
         goto devinfo_check_end;
     }
 
+    if (get_info_by_key(JOYINSIDE_KV_JOYINSIDE_VENDID, tmp, STRING_MAX) != JOYINSIDE_OK) {
+        joyinside_log_info("Get the vendid info faied");
+        status = JOYINSIDE_INFO_STATE_NOT_JOYINSIDE_INFO;
+        goto devinfo_check_end;
+    }
+
     //memst(tmp, 0x00, STRING_MAX);
     if (get_info_by_key(JOYINSIDE_KV_SSID, tmp, STRING_MAX) != JOYINSIDE_OK) {
         joyinside_log_info("Get the wifi info faied.");
@@ -143,18 +155,17 @@ info_status_t devinfo_check()
         goto devinfo_check_end;
     }
 
-#ifdef USE_XIOT_CLOUD
     if (get_info_by_key(JOYINSIDE_KV_DEV_PID, tmp, STRING_MAX) != JOYINSIDE_OK ) {
         joyinside_log_info("Get the device pid info faied");
         status = JOYINSIDE_INFO_STATE_NOT_XIOT_PID;
         goto devinfo_check_end;
     }
-    
-    if (get_info_by_key(JOYINSIDE_KV_DEV_CERT, tmp, STRING_MAX) != JOYINSIDE_OK ) {
+    joyinside_log_info("pid: %d", *((int *)tmp));
+
+    if (get_info_by_key(JOYINSIDE_KV_CONFIG_REQUEST_URL, tmp, STRING_MAX) != JOYINSIDE_OK ) {
         status = JOYINSIDE_INFO_STATE_NOT_XIOT_INFO;
         goto devinfo_check_end;
     }
-#endif
     status = JOYINSIDE_INFO_STATE_SUCCESS;
     
 devinfo_check_end:

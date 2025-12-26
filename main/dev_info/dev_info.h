@@ -14,6 +14,7 @@ extern "C" {
 #define JOYINSIDE_KV_DEV_DID                    "did"
 #define JOYINSIDE_KV_JOYINSIDE_BOTID            "botid"
 #define JOYINSIDE_KV_JOYINSIDE_APPID            "appid"
+#define JOYINSIDE_KV_JOYINSIDE_VENDID           "vendid"
 #define JOYINSIDE_KV_JOYINSIDE_ACCESSKEY_ID     "accessKeyID"
 #define JOYINSIDE_KV_JOYINSIDE_ACCESSKEY_SECERT "accessKeySecert"
 
@@ -33,6 +34,10 @@ int set_info_by_key(char *key, char *buf, int len);
 
 char *global_get_did();
 int global_set_did(char *did);
+
+char *global_get_token();
+int global_set_token(char *token);
+void global_free_token();
 
 typedef enum {
     JOYINSIDE_INFO_STATE_SUCCESS = 0,
