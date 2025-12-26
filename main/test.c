@@ -6,31 +6,17 @@
 
 #define DEV_PID 4895308
 
-#define TEST_DEV_DID            "00@10wEj"
+
+#define TEST_DEV_DID            "00@10wFJ"
 
 #define TEST_XCP_DEV_CRT_PEM                                                  \
-    "-----BEGIN CERTIFICATE-----\n"                                      \
-    "MIIBWzCCAQECBADk4okwCgYIKoZIzj0EAwIwODELMAkGA1UEBhMCQ04xFjAUBgNV\n" \
-    "BAoMDUpEIFhJT1QgQ2xvdWQxETAPBgNVBAMMCCouamQuY29tMCAXDTI1MTIxNjA3\n" \
-    "MTgyMVoYDzIwNzUxMjA0MDcxODIxWjA2MQswCQYDVQQGEwJDTjEUMBIGA1UECgwL\n" \
-    "SkQgREVWSUNFXzExETAPBgNVBAMMCDAwQDEwd0VqMFkwEwYHKoZIzj0CAQYIKoZI\n" \
-    "zj0DAQcDQgAEieTADcgsXRh2GfyWbYkeWxatxy9+glfbn8aRgfe+EIE73KyGQbz3\n" \
-    "ewoQGdW+fu7Hn3TR1Ajyfpr30UynT3/MvzAKBggqhkjOPQQDAgNIADBFAiEAvA3S\n" \
-    "PNHsgO7e3WRtun0GumbDfu2TezOvTPD7vBZ0HvYCIA00I6pYgswwyqwqMjsSINnm\n" \
-    "zrdSrDxFCP2AgS0G4zKm\n" \
-    "-----END CERTIFICATE-----"
+    "-----BEGIN CERTIFICATE-----\nMIIBWzCCAQECBADk4q0wCgYIKoZIzj0EAwIwODELMAkGA1UEBhMCQ04xFjAUBgNV\nBAoMDUpEIFhJT1QgQ2xvdWQxETAPBgNVBAMMCCouamQuY29tMCAXDTI1MTIyNTAz\nMjkwMFoYDzIwNzUxMjEzMDMyOTAwWjA2MQswCQYDVQQGEwJDTjEUMBIGA1UECgwL\nSkQgREVWSUNFXzExETAPBgNVBAMMCDAwQDEwd0ZKMFkwEwYHKoZIzj0CAQYIKoZI\nzj0DAQcDQgAE3WPO3E3M5cEBD4VYSyOQFOTDmyG6M5j1fccVmuOBMiLd73pWtOJk\n1UsjX+JiGGxlXijhZzfV13VYZlprJS55WzAKBggqhkjOPQQDAgNIADBFAiBDudiG\nz/J2vV6EUda/JohkOtj9DIcoabLpR+AIOI/A7gIhANExdNRWSW0/NZg98uaO2fBg\n59+Cllzn9hJC8/7T0yBN\n-----END CERTIFICATE-----"
+
+#define TEST_XCP_PRIV_KEY_PEM                                                  \
+    "-----BEGIN EC PRIVATE KEY-----\nMHcCAQEEIKrZlo9wEdb11jBWohSI0Zw42HPhq5d2XMjo+jpE33VnoAoGCCqGSM49\nAwEHoUQDQgAE3WPO3E3M5cEBD4VYSyOQFOTDmyG6M5j1fccVmuOBMiLd73pWtOJk\n1UsjX+JiGGxlXijhZzfV13VYZlprJS55Ww==\n-----END EC PRIVATE KEY-----"
 
 
-#define TEST_XCP_PRIV_KEY_PEM                                                 \
-    "-----BEGIN EC PRIVATE KEY-----\n"                                    \
-    "MHcCAQEEIMpUpqMAf3CBQJbskDzsM9qoT8yhGuAPMHrhuEj0YGphoAoGCCqGSM49\n"  \
-    "AwEHoUQDQgAEieTADcgsXRh2GfyWbYkeWxatxy9+glfbn8aRgfe+EIE73KyGQbz3\n"  \
-    "ewoQGdW+fu7Hn3TR1Ajyfpr30UynT3/Mvw==\n"      \
-    "-----END EC PRIVATE KEY-----"
-
-
-
-#define ACCESSPOINT_URL "test-cert-xiot-device-accesspoint.jd.com:2000/00@10wEj/urn:jd-spec:device:air-conditioner:00000005:jd:mhbkwy0521013515cw:1"
+#define ACCESSPOINT_URL "test-cert-xiot-device-accesspoint.jd.com:2000/00@10wEj/urn:jd-spec:device:light:00000012:jd:qil-led_ai:1"
 #define PUBLIC_CONFIG_URL "https://api.m.jd.com/api?functionId=V1_xiot_getPublicConfig&appid=jdsmart-device-iot"
 
 #define ACCESSKEY_ID "9bd7f169bb504ceab47abcbd"

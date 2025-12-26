@@ -99,7 +99,7 @@ static bool uart_send_frame(uart_cmd_t *cmd)
 
     uart_write_bytes(UART_PORT_NUM, frame, idx);
     joyinside_log_debug("TX action = 0x%04X len = %d", cmd->action_id, cmd->payload_len);
-
+    joyinside_log_printf_hex(JOYINSIDE_LOG_LEVEL_DEBUG, frame, idx);
     return true;
 }
 

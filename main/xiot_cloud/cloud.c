@@ -20,6 +20,8 @@
 #include "ota.h"
 #include "joyinside_event.h"
 #include "state.h"
+#include "protocol.h"
+#include "spec_protocol.h"
 
 #include "cloud.h"
 
@@ -142,50 +144,18 @@ static void _write_prop_test(void *client, const char *id, xiot_query_write_prop
 
 static void _write_prop(void *client, const char *id, xiot_query_write_prop_params_t *write_prop_params)
 {
-    xiot_prop_result_t *result = calloc(write_prop_params->prop_cnt, sizeof(xiot_prop_result_t));
-    for (int i = 0; i < write_prop_params->prop_cnt; i++) {
-        result[i].status = 0;
-        result[i].description = "OK";
-        xiot_prop_info_t *info = write_prop_params->info + i;
-        xiot_prop_val_t *val = write_prop_params->vals + i;
-        // if (info->siid == AC_SRV_CONTROL) {
-        //     device_contorl_write(id, info->piid, val, result + i);
-        // } else if (info->siid == AC_SRV_TIMER) {
-        //     device_timer_write(id, info->siid, info->piid, val, result + i);
-        // }
-    }
-
-    cJSON *write_result = xiot_property_write_result_iq_create(id, write_prop_params->info, result, write_prop_params->prop_cnt);
-    xcp_client_send(client, write_result);
-    free(result);
-    cJSON_Delete(write_result);
+    protocol_prop_write(id, write_prop_params);
 }
 
 static void _read_prop(void *client, const char *id, xiot_query_read_prop_params_t *read_prop_params)
 {
-    xiot_prop_result_t *result = calloc(read_prop_params->prop_cnt, sizeof(xiot_prop_result_t));
-    joyinside_log_info("%d", read_prop_params->prop_cnt);
-    for(int i = 0; i < read_prop_params->prop_cnt; i++) {
-        xiot_prop_info_t *info = read_prop_params->info + i;
-        int siid = info->siid;
-        int piid = info->piid;
-
-        // if (siid == AC_SRV_WIFI_CONNECTIVITY) {
-        //     wifi_conn_prop_read(id, siid, piid, result + i);
-        // }
-        
-    }
-    cJSON *read_result = xiot_property_read_result_iq_create(id, read_prop_params->info, result, read_prop_params->prop_cnt);
-    xcp_client_send(client, read_result);
-    read_result_release(result, read_prop_params->prop_cnt);
-    free(result);
-    cJSON_Delete(read_result);
+    protocol_prop_read(id, read_prop_params);
 }
 
 static void _action_out(void *client, const char *id, xiot_query_action_params_t *action_in)
 {
     xiot_action_result_t *result = calloc(action_in->action_cnt, sizeof(xiot_action_result_t));
-    
+
     for (int i = 0; i < action_in->action_cnt; i++) {
         result[i].status = 0;
         result[i].description = NULL;
@@ -206,12 +176,19 @@ static void _action_out(void *client, const char *id, xiot_query_action_params_t
             } else if (strcmp(v_did->s, global_get_did())) {
                 result->status = -1;
                 result->description = "did not match";
-            } else {
-                char md5[32] = {0};
-                const char *url = ac_check_ota(v_firminfo->p, md5);
+            } 
+            // else {
+            //     char md5[32] = {0};
+            //     const char *url = ac_check_ota(v_firminfo->p, md5);
 
-                if (url) ota_start(url, cloud_ota_state_report, md5, NULL);
-            }
+            //     if (url) ota_start(url, cloud_ota_state_report, md5, NULL);
+            // }
+        } else if (siid == AC_SRV_DIALOGUE) {
+            // 唤醒
+            result->status = -1;
+            result->description = "Not supported";
+        } else {
+            protocol_invoke_action(id, action_in);
         }
     }
     cJSON *action_out = xiot_action_result_iq_create(id, result, action_in->action_cnt);
@@ -567,6 +544,10 @@ int joyinside_iot_cloud_init()
         joyinside_log_err("OOM at alloc the global iot cloud handler");
         return JOYINSIDE_ERR_NO_MEM;
     }
+    // memset(_global_iot_cloud, 0, sizeof(iot_cloud_t));
+    memset(_global_iot_cloud->access_url, 0, sizeof(_global_iot_cloud->access_url));
+    memset(_global_iot_cloud->cert, 0, sizeof(_global_iot_cloud->cert));
+    memset(_global_iot_cloud->psk, 0, sizeof(_global_iot_cloud->psk));
 
     _global_iot_cloud->token = NULL;
     _global_iot_cloud->state = IOT_CLOUD_STATUS_INIT;
