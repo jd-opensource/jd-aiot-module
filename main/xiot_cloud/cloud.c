@@ -29,31 +29,10 @@
 #define DEV_PRIVATE_KEY_MAX 512
 #define URL_MAX_LEN 256
 
-typedef enum {
-    IOT_CLOUD_STATUS_INIT,
-    IOT_CLOUD_STATUS_CHECK,
-    IOT_CLOUD_STATUS_START_REQUEST_CONFIG,
-    IOT_CLOUD_STATUS_REQUEST_CONFIG_END,
-    IOT_CLOUD_STATUS_START_CONNECT,
-    IOT_CLOUD_STATUS_CONNECTING,
-    IOT_CLOUD_STATUS_CONNECTED,
-    IOT_CLOUD_STATUS_CONNECT_FAILED,
-    IOT_CLOUD_STATUS_CONNECT_DISCONNED,
-    IOT_CLOUD_STATUS_UNKNOW,
-}iot_cloud_statue_t;
+static void * _global_iot_ctx = NULL;
+static char *_cloud_buffer = NULL;
 
-typedef struct {
-    int running;
-    void *client_ctx;
-    iot_cloud_statue_t state;
-
-    TaskHandle_t task;
-    StaticTask_t *tcb;
-    StackType_t *stack;
-
-}iot_cloud_t;
-
-iot_cloud_t * _global_iot_cloud = NULL;
+#define BUFFER_MAX  (DEV_CERT_MAX+DEV_PRIVATE_KEY_MAX+URL_MAX_LEN)
 
 static void wifi_conn_prop_read(const char *id, int siid, int piid, xiot_prop_result_t *result)
 {
@@ -283,227 +262,92 @@ static void xcp_connect_cb(void *param, int is_connect)
 {
     joyinside_log_info("xcp connect(%d)\n", is_connect);
     if (is_connect) {
-        _global_iot_cloud->state = IOT_CLOUD_STATUS_CONNECT_DISCONNED;
-
         char devicetoken[33] = {0x00};
         if (get_info_by_key(JOYINSIDE_KV_DEVICETOKEN, devicetoken, sizeof(devicetoken)) != JOYINSIDE_OK) {
             char id[21];
-            xcp_client_get_packet_id(_global_iot_cloud->client_ctx, id);
+            xcp_client_get_packet_id(_global_iot_ctx, id);
             cJSON *get_access_key = xiot_get_access_key_query_iq_create(id);
-            xcp_client_send(_global_iot_cloud->client_ctx, get_access_key);
+            xcp_client_send(_global_iot_ctx, get_access_key);
             cJSON_Delete(get_access_key);
         }
+        joyinside_set_event(JOYINSIDE_EVENT_XIOT_CLOUD_CONNECTED);
     } else {
-        _global_iot_cloud->state = IOT_CLOUD_STATUS_CONNECT_DISCONNED;
+        joyinside_set_event(JOYINSIDE_EVENT_XIOT_CLOUD_DISCONNECT);
     }
 }
 
 static void cloud_disconnect()
 {
-    if (_global_iot_cloud->client_ctx) {
-        xcp_client_stop(_global_iot_cloud->client_ctx);
-        xcp_client_delete(_global_iot_cloud->client_ctx);
-        _global_iot_cloud->state = IOT_CLOUD_STATUS_CONNECT_DISCONNED;
-        _global_iot_cloud->client_ctx = NULL;
+    if (_global_iot_ctx) {
+        xcp_client_stop(_global_iot_ctx);
+        xcp_client_delete(_global_iot_ctx);
+        _global_iot_ctx = NULL;
     }    
-}
-
-static void cloud_info_check()
-{
-    //iot_cloud_statue_t status = IOT_CLOUD_STATUS_UNKNOW;
-#define STRING_MAX 1024
-    char *tmp = (char *)heap_caps_malloc(STRING_MAX, MALLOC_CAP_SPIRAM);
-    if (!tmp) {
-        joyinside_log_err("OOM at alloc tmp buffer in cloud info check.");
-        goto cloud_info_check_end;
-    }
-    #if 0
-    //pid
-    if (get_info_by_key(JOYINSIDE_KV_DEV_PID, tmp, STRING_MAX) != JOYINSIDE_OK) {
-        joyinside_log_warn("Not find the pid, in iot cloud check.");
-        joyinside_set_event(JOYINSIDE_EVENT_INFO_CHECK);
-        goto cloud_info_check_end;
-    }
-
-    //did
-    if (get_info_by_key(JOYINSIDE_KV_DEV_DID, tmp, STRING_MAX) != JOYINSIDE_OK) {
-        joyinside_log_warn("Not find the did, in iot cloud check.");
-        joyinside_set_event(JOYINSIDE_EVENT_INFO_CHECK);
-        goto cloud_info_check_end;
-    }
-    #endif
-    //config url
-    if (get_info_by_key(JOYINSIDE_KV_CONFIG_REQUEST_URL, tmp, STRING_MAX) != JOYINSIDE_OK) {
-        joyinside_log_warn("Not find the public config url. Need bind the device.");
-        _global_iot_cloud->state = IOT_CLOUD_STATUS_INIT;
-        goto cloud_info_check_end;
-    }
-
-    //access url
-    int check_flag = 1;
-    if (get_info_by_key(JOYINSIDE_KV_ACCESS_POINT_URL, tmp, STRING_MAX) != JOYINSIDE_OK) {
-        check_flag = 0;
-        joyinside_log_warn("Not find the access point url. Need request the public config");
-    }
-    
-    //dev_cert
-    if (check_flag && get_info_by_key(JOYINSIDE_KV_DEV_CERT, tmp, STRING_MAX) != JOYINSIDE_OK ) {
-        joyinside_log_warn("Not find the dev cert point url. Need request the public config");
-        check_flag = 0;
-    }
-
-    //dev_privatekey
-    if (check_flag && get_info_by_key(JOYINSIDE_KV_DEV_PRIVATE_KEY, tmp, STRING_MAX) != JOYINSIDE_OK ) {
-        joyinside_log_warn("Not find the dev cert point url. Need request the public config");
-        check_flag = 0;
-    }
-
-    if (check_flag == 0) {
-        _global_iot_cloud->state = IOT_CLOUD_STATUS_START_REQUEST_CONFIG;
-    } else {
-        _global_iot_cloud->state = IOT_CLOUD_STATUS_START_CONNECT;
-    }
-    
-cloud_info_check_end:
-
-    if (tmp) {
-        free(tmp);
-    }
-    return;
-}
-
-static void iot_cloud_connect()
-{
-    cloud_disconnect();
-
-    char did[32] = {0x00};
-
-    int ret = JOYINSIDE_OK;
-    if (get_info_by_key(JOYINSIDE_KV_DEV_CERT, _global_iot_cloud->cert, DEV_CERT_MAX) != JOYINSIDE_OK) {
-        joyinside_log_warn("Can't get the cert in flash.");
-        _global_iot_cloud->state = IOT_CLOUD_STATUS_CHECK;
-        goto iot_cloud_connect_end;
-    }
-
-    if (get_info_by_key(JOYINSIDE_KV_DEV_PRIVATE_KEY, _global_iot_cloud->psk, DEV_PRIVATE_KEY_MAX) != JOYINSIDE_OK) {
-        joyinside_log_warn("Can't find the private key in flash");
-        _global_iot_cloud->state = IOT_CLOUD_STATUS_CHECK;
-        goto iot_cloud_connect_end;
-    }
-
-    if (get_info_by_key(JOYINSIDE_KV_ACCESS_POINT_URL, _global_iot_cloud->access_url, URL_MAX_LEN) != JOYINSIDE_OK) {
-        joyinside_log_warn("Can't find the private key in flash");
-        _global_iot_cloud->state = IOT_CLOUD_STATUS_CHECK;
-        goto iot_cloud_connect_end;
-    }
-
-    _global_iot_cloud->client_ctx = xcp_client_new(did, DEV_TYPE, _global_iot_cloud->cert, _global_iot_cloud->psk);
-    if (!_global_iot_cloud->client_ctx) {
-        //reconnect
-        _global_iot_cloud->state = IOT_CLOUD_STATUS_CONNECT_FAILED;
-    }
-
-    xcp_client_set_url(_global_iot_cloud->client_ctx, _global_iot_cloud->access_url, 0);
-    xcp_client_register_notify(_global_iot_cloud->client_ctx, xcp_msg, xcp_connect_cb, NULL);
-    xcp_client_start(_global_iot_cloud->client_ctx);
-
-    _global_iot_cloud->state = IOT_CLOUD_STATUS_CONNECTING;
-  
-iot_cloud_connect_end:
-    return; 
-}
-
-extern int request_public_config(char *url);
-static void request_config()
-{
-    char *url = (char *)heap_caps_malloc(URL_MAX_LEN, MALLOC_CAP_SPIRAM);
-    if ( !url ) {
-        joyinside_log_err("OOM at alloc(%d) url buffer int request config.", URL_MAX_LEN);
-        _global_iot_cloud->state = IOT_CLOUD_STATUS_CHECK;
-        goto request_config_end;
-    }
-
-    if (get_info_by_key(JOYINSIDE_KV_CONFIG_REQUEST_URL, url, URL_MAX_LEN) != JOYINSIDE_OK) {
-        joyinside_log_err("Get config request url error.");
-        _global_iot_cloud->state = IOT_CLOUD_STATUS_CHECK;
-        goto request_config_end;
-    } 
-
-    if (request_public_config(url) != JOYINSIDE_OK ) {
-        joyinside_log_err("Request public config error.");
-        _global_iot_cloud->state = IOT_CLOUD_STATUS_CHECK;
-         goto request_config_end;
-    }
-    _global_iot_cloud->state = IOT_CLOUD_STATUS_START_CONNECT;
-
-request_config_end:
-    if(url) {
-        free(url);
-    }
-    return;
-}
-
-static void iot_cloud_task(void *)
-{
-    while(_global_iot_cloud->running) {
-        switch(_global_iot_cloud->state) {
-        case IOT_CLOUD_STATUS_INIT:
-            break;
-        case IOT_CLOUD_STATUS_CHECK:
-            cloud_info_check();
-            break;
-        case IOT_CLOUD_STATUS_START_CONNECT:
-            iot_cloud_connect();
-            break;
-        case IOT_CLOUD_STATUS_START_REQUEST_CONFIG:
-            request_config();
-            break;
-        case IOT_CLOUD_STATUS_REQUEST_CONFIG_END:
-            break;
-        case IOT_CLOUD_STATUS_CONNECTING:
-            break;
-        case IOT_CLOUD_STATUS_CONNECTED:
-            //Cloud Connect success 
-            break;
-        case IOT_CLOUD_STATUS_CONNECT_FAILED:
-            break;
-        default:
-            //vTaskDelay(500/portTICK_PERIOD_MS);
-        }
-        vTaskDelay(500/portTICK_PERIOD_MS);
-    }
-
-    cloud_disconnect();
-    
-
-    if (!_global_iot_cloud->tcb) {
-        free(_global_iot_cloud->tcb); _global_iot_cloud->tcb = NULL;
-    }
-    if (!_global_iot_cloud->stack) {
-        heap_caps_free(_global_iot_cloud->stack); _global_iot_cloud->stack = NULL;
-    }
-
-    if (_global_iot_cloud) {
-        free(_global_iot_cloud);
-        _global_iot_cloud = NULL;
-    }
-
-    vTaskDelete(NULL);
-    return;
 }
 
 int joyinside_iot_cloud_start()
 {
-    if (! _global_iot_cloud ) {
-        return JOYINSIDE_ERR_NOT_INIT;
+    cloud_disconnect();
+
+    int ret = JOYINSIDE_OK;
+    memset(_cloud_buffer, 0x00, BUFFER_MAX);
+    char *cert = _cloud_buffer;
+    char *psk = _cloud_buffer + DEV_CERT_MAX;
+    char *access_url = _cloud_buffer + (DEV_CERT_MAX + DEV_PRIVATE_KEY_MAX);
+
+    if (get_info_by_key(JOYINSIDE_KV_DEV_CERT, cert, DEV_CERT_MAX) != JOYINSIDE_OK) {
+        joyinside_log_warn("Can't get the cert in flash.");
+        ret = JOYINSIDE_ERR_NOT_INIT;
+        goto iot_cloud_connect_end;
     }
-    if (_global_iot_cloud->state != IOT_CLOUD_STATUS_START_CONNECT ||
-        _global_iot_cloud->state != IOT_CLOUD_STATUS_CONNECT_FAILED ||
-        _global_iot_cloud->state != IOT_CLOUD_STATUS_CONNECTED) {
-        _global_iot_cloud->state = IOT_CLOUD_STATUS_CHECK;
-        return JOYINSIDE_OK;
+
+    if (get_info_by_key(JOYINSIDE_KV_DEV_PRIVATE_KEY, psk, DEV_PRIVATE_KEY_MAX) != JOYINSIDE_OK) {
+        joyinside_log_warn("Can't find the private key in flash");
+        ret = JOYINSIDE_ERR_NOT_INIT;
+        goto iot_cloud_connect_end;
     }
-    return JOYINSIDE_ERR_BUSY;
+
+    if (get_info_by_key(JOYINSIDE_KV_ACCESS_POINT_URL, access_url, URL_MAX_LEN) != JOYINSIDE_OK) {
+        joyinside_log_warn("Can't find the private key in flash");
+        ret = JOYINSIDE_ERR_NOT_INIT;
+        goto iot_cloud_connect_end;
+    }
+
+    int pid = 0, model_version = 0;
+    if (get_info_by_key(JOYINSIDE_KV_DEV_PID, (char *)&pid, sizeof(pid)) != JOYINSIDE_OK) {
+        joyinside_log_warn("Can't find the pid in flash");
+        ret = JOYINSIDE_ERR_NOT_INIT;
+        goto iot_cloud_connect_end;
+    }
+
+    if (get_info_by_key(JOYINSIDE_KV_DEV_MODEL_VERSION, (char *)&model_version, sizeof(model_version)) != JOYINSIDE_OK) {
+        joyinside_log_warn("Can't find the model version in flash");
+        ret = JOYINSIDE_ERR_NOT_INIT;
+        goto iot_cloud_connect_end;
+    }
+
+    _global_iot_ctx = xcp_client_new(global_get_did(), (char *)&model_version, cert, psk);
+    if (!_global_iot_ctx) {
+        ret = JOYINSIDE_ERR_NOT_INIT;
+        goto iot_cloud_connect_end;
+    }
+    joyinside_log_debug(">>> accessurl: %s", access_url);
+    joyinside_log_debug(">>> pid: %d", pid);
+    joyinside_log_debug(">>> model_version: %d", model_version);
+
+    snprintf(access_url + strlen(access_url), URL_MAX_LEN - strlen(access_url),
+            "/%d/%d", pid, model_version);
+    joyinside_log_info("Connect iot cloud url: %s", access_url);
+
+    xcp_client_set_url(_global_iot_ctx, access_url, 0);
+    xcp_client_register_notify(_global_iot_ctx, xcp_msg, xcp_connect_cb, NULL);
+    xcp_client_start(_global_iot_ctx);
+
+    ret = JOYINSIDE_OK;
+  
+iot_cloud_connect_end:
+
+    return ret; 
 }
 
 void joyinside_iot_cloud_disconnect()
@@ -513,79 +357,34 @@ void joyinside_iot_cloud_disconnect()
 
 int joyinside_iot_cloud_init()
 {
+    _cloud_buffer = heap_caps_malloc(DEV_CERT_MAX + DEV_PRIVATE_KEY_MAX + URL_MAX_LEN, MALLOC_CAP_SPIRAM);
+    if (!_cloud_buffer) {
+        joyinside_log_err("OOM at alloc(%d) in iot cloud init.", DEV_CERT_MAX + DEV_PRIVATE_KEY_MAX + URL_MAX_LEN);
+        return JOYINSIDE_ERR_NO_MEM;        
+    }
     joyinside_log_debug("iot cloud init start.");
-
-    if (_global_iot_cloud) {
-        joyinside_log_warn("The iot cloud handler will init.");
-        return JOYINSIDE_ERR_BUSY;
-    } 
-
-    _global_iot_cloud = (iot_cloud_t *)malloc(sizeof(iot_cloud_t));
-    if (!_global_iot_cloud) {
-        joyinside_log_err("OOM at alloc the global iot cloud handler");
-        return JOYINSIDE_ERR_NO_MEM;
-    }
-    //memset(_global_iot_cloud, 0x00, sizeof(iot_cloud_t));
-    _global_iot_cloud->client_ctx = NULL;
-    _global_iot_cloud->state = IOT_CLOUD_STATUS_INIT;
-    _global_iot_cloud->running = 1;
-
-
-#define IOT_CLOUD_TASK_STACK (8*1024)
-#if 0
-    _global_iot_cloud->stack = (StackType_t *)heap_caps_malloc(
-                                    IOT_CLOUD_TASK_STACK * sizeof(StackType_t) + sizeof(StaticTask_t),
-                                    MALLOC_CAP_SPIRAM);
-#else
-     _global_iot_cloud->stack = (StackType_t *)heap_caps_malloc(
-                                    IOT_CLOUD_TASK_STACK * sizeof(StackType_t) + sizeof(StaticTask_t),
-                                    MALLOC_CAP_INTERNAL);
-#endif
-    if (!_global_iot_cloud->stack) {
-        joyinside_log_err("OOM at alloc iot cloud stack.");
-        return JOYINSIDE_ERR_NO_MEM;
-    }
-    //StaticTask_t *tcb = (StaticTask_t *)((uint8_t *)stack + (AI_SEND_TASK_STACK * sizeof(StackType_t)));
-
-    _global_iot_cloud->tcb = (StaticTask_t *)malloc(sizeof(StaticTask_t));
-    if (!_global_iot_cloud->tcb) {
-        heap_caps_free(_global_iot_cloud->stack); _global_iot_cloud->stack = NULL;
-        joyinside_log_err("OOM at alloc joyinside send tcp.");
-        return JOYINSIDE_ERR_NO_MEM;
-    }
-
-    _global_iot_cloud->task =
-        xTaskCreateStatic(iot_cloud_task, "iot_cloud", IOT_CLOUD_TASK_STACK, 
-                        NULL, 8, _global_iot_cloud->stack, _global_iot_cloud->tcb);
-     if ( ! _global_iot_cloud->task ) {
-        joyinside_log_err("Create iot cloud task failed.");
-        heap_caps_free(_global_iot_cloud->stack); _global_iot_cloud->stack = NULL;
-        free(_global_iot_cloud->tcb); _global_iot_cloud->tcb = NULL;
-        return JOYINSIDE_ERR_FAIL;
-    }   
-
-    joyinside_log_info("Iot cloud init success.");
-
     return JOYINSIDE_ERR_OK;
 }
 
 void joyinside_iot_cloud_deinit()
 {
     cloud_disconnect();
-    _global_iot_cloud->running = 0;
-    _global_iot_cloud->state = IOT_CLOUD_STATUS_UNKNOW;
+
+    if (_cloud_buffer) {
+        heap_caps_free(_cloud_buffer);
+    }
     return;
 }
 
 void *get_xcp_client_ctx()
 {
-    return _global_iot_cloud->client_ctx;
+    return _global_iot_ctx;
 }
 
 int joyinside_iot_cloud_is_connected()
 {
-    if (_global_iot_cloud && _global_iot_cloud->state == IOT_CLOUD_STATUS_CONNECTED) {
-        return 1;
+    if (_global_iot_ctx) {
+        return xcp_client_is_connected(_global_iot_ctx);
     }
-    return 0;
+    return 0;    
 }
