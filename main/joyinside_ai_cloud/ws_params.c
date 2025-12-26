@@ -26,8 +26,8 @@ char* ws_generate_auth_params(const char *accessKeyID,      // 应用标识
     joyinside_log_info("Starting authentication parameters generation");
     joyinside_log_debug("Auth config - Version: %s, KeyID: %s, KeySecret:%s, BotID: %s",
               version ? version : "NULL",
-              accessKeySecret ? accessKeySecret: "NULL",
               accessKeyID ? accessKeyID : "NULL",
+              accessKeySecret ? accessKeySecret: "NULL",              
               botid ? botid : "NULL");
     if ( !version || !accessKeyID || !accessKeySecret || !botid) {
         joyinside_log_err("Invalid authentication configuration");

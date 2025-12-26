@@ -40,35 +40,28 @@
 #include "joyinside_time.h"
 #include "params.h"
 #include "joyinside_log.h"
+#include "dev_info.h"
+//#include "dev_info.h"
+
+#include "state.h"
+#include "joyinside_event.h"
 
 #ifdef USE_OPUS_ENCODE
 #include "opus.h"
 #endif
 
-
 #include "afe.h"
 #include "cJSON.h"
 
-#define DEFAULT_BOTID "0ccbf5a68770450e98798e429b8d1f74\0"
-#define DEFAULT_UID "ABCD1234\0"
+#define DEFAULT_UID "jdIoT\0"
 #define JOYINSIDE_CLOUD_URI "wss://joyinside.jd.com/soulmate/voiceCall/v4\0"
+
+extern int get_info_by_key(char *key, char *buf, int len);
+extern char *global_get_did();
 
 int get_botid(char *buf, int len)
 {
-    if (!buf || len <= 0) {
-        return JOYINSIDE_ERR_INVALID_ARG;
-    }
-    int rlen = len;
-    if (joyinside_kv_get("botid", buf, &rlen) == 0) {
-        return JOYINSIDE_OK;
-    }
-    return JOYINSIDE_ERR_FAIL;
-    //return DEFAULT_BOTID;
-}
-
-static char *get_did()
-{
-    return "JDTest01";
+    return get_info_by_key(JOYINSIDE_KV_JOYINSIDE_BOTID, buf, len);
 }
 
 char *get_uid()
@@ -78,20 +71,12 @@ char *get_uid()
 
 enum {
     JOYINSIDE_CLOUD_INIT,
-    JOYINSIDE_CLOUD_STATE_START,
-    JOYINSIDE_CLOUD_STATE_START_GET_BOTID,
-    JOYINSIDE_CLOUD_STATE_GET_BOTIDING,
-    JOYINSIDE_CLOUD_STATE_GET_BOTID_SUCCESS,
-    JOYINSIDE_CLOUD_STATE_GET_BOTID_FAILED,
-    JOYINSIDE_CLOUD_STATE_CONNETING,
+    JOYINSIDE_CLOUD_STATE_START_CONNECT,
     JOYINSIDE_CLOUD_STATE_CONNECT_SUCCESS,
     JOYINSIDE_CLOUD_STATE_DISCONNECT,
 };
 
 struct joyinside_cloud {
-
-    char botid[33];
-
     int status;
     int running;
     void *ws_handler;
@@ -109,140 +94,6 @@ struct joyinside_cloud {
 typedef struct joyinside_cloud joyinside_cloud_t;
 
 joyinside_cloud_t *__global_cloud = NULL;
-
-//-============got bot id from cloud
-
-static int request_botid_cb(void *param, unsigned char *buf, int len, int offset, int content_length)
-{
-    int ret = 0;
-    printf("get botid recv: %s\n", buf);
-    //{"state":"SUCCESS","code":"0000","data":"b44feb8d4a0445daa08635b6cc06d55f"}
-    cJSON *root_obj = cJSON_Parse((char *)buf);
-    if (!root_obj) {
-        ret = -1;
-        goto request_botid_cb_end;
-    }
-    cJSON *state_obj = cJSON_GetObjectItem(root_obj, "state");
-    if (!state_obj || !cJSON_IsString(state_obj) || state_obj->valuestring == NULL || 
-        (strncmp(state_obj->valuestring, "SUCCESS", strlen(state_obj->valuestring)) != 0)) {
-        ret = -1;
-        goto request_botid_cb_end;
-    }
-    cJSON *botid_obj = cJSON_GetObjectItem(root_obj, "data");
-    if (!botid_obj || !cJSON_IsString(botid_obj) || botid_obj->valuestring == NULL) {
-        ret = -1;
-        goto request_botid_cb_end;
-    }
-    memset(__global_cloud->botid, 0x00, sizeof(__global_cloud->botid));
-    strncpy(__global_cloud->botid, botid_obj->valuestring, sizeof(__global_cloud->botid)-1);
-
-    //joyinside_kv_set("botid", __global_cloud->botid, sizeof(__global_cloud->botid));
-
-request_botid_cb_end:
-    if (root_obj) {
-        cJSON_Delete(root_obj);
-    }
-    if (ret == 0) {
-        __global_cloud->status = JOYINSIDE_CLOUD_STATE_GET_BOTID_SUCCESS;
-    } else {
-        __global_cloud->status = JOYINSIDE_CLOUD_STATE_GET_BOTID_FAILED;
-    }
-    return len;
-}
-
-static int get_token_cb(void *param, unsigned char *buf, int len, int offset, int content_length)
-{
-    printf("get token recv: %s\n", buf);
-    int ret = 0;
-    char *header = NULL,  *request_json = NULL;
-    cJSON *root_obj = cJSON_Parse((char *)buf);
-    if (!root_obj) {
-        joyinside_log_err("Response joyinside cloud token ins't Json.");
-        ret = -1;
-        goto get_token_cb_end;
-    }
-    cJSON *token_obj = cJSON_GetObjectItem(root_obj, "accessToken");
-    if (!token_obj || !cJSON_IsString(token_obj) || !token_obj->valuestring) {
-        joyinside_log_err("Response joyinside cloud token not find the accessToken.");
-        ret = -1;
-        goto get_token_cb_end;
-    }
-    
-    header = malloc(1024);
-    if (!header) {
-        joyinside_log_err("OOM at alloc request botid header.");
-        ret = -1;
-        goto get_token_cb_end;
-    }
-    memset(header, 0x00, 1024);
-
-    request_json = malloc(1024);
-    if (!request_json) {
-        joyinside_log_err("OOM at alloc request botid header.");
-        ret = -1;
-        goto get_token_cb_end;
-    }
-    memset(request_json, 0x00, 1024);
-
-    snprintf(header, 1024, 
-            "Authorization: Bearer %s\r\n"
-            "Content-Type: application/json; charset=utf-8", token_obj->valuestring);
-
-    snprintf(request_json, 1024,
-            "{\"appId\": \"%s\",\"deviceId\":\"%s\","
-             "\"type\":\"APP_ROBOT\",\"vendorId\":\"%s\","
-             "\"name\":\"jd_test\"}", APPID, (char *)param, VENDID);
-
-    printf("reqeuest json: %s\n", request_json);
-
-#define DEVICE_REGISTER "https://joyinside.jd.com/device/register"
-    
-    ret = joyinside_http_post(DEVICE_REGISTER, 0, header, request_json, strlen(request_json), request_botid_cb, NULL);
-
-get_token_cb_end:
-    if (header) {
-        free(header);
-    }
-    if (request_json) {
-        free(request_json);
-    }
-    cJSON_Delete(root_obj);
-    if (ret < 0) {
-      __global_cloud->status = JOYINSIDE_CLOUD_STATE_GET_BOTID_FAILED;
-    }
-    return len;
-}
-
-int request_token(char *did)
-{
-    joyinside_log_debug(">>>get token did: %s", did);
-
-    char *buf = malloc(1024);
-    char timestamp_str[32] = {0x00};
-    char nonce[33] = {0x00};
-    char sign[33] = {0x00};
-
-    joyinside_timestamp_ms_str(timestamp_str);
-    joyinside_random_string(nonce, sizeof(nonce)-1);
-
-    int ret = joyinside_cloud_signature(ACCESSKEY_ID, ACCESSKEY_SECRET, nonce, timestamp_str, NULL, sign);
-    if ( ret != 0) {
-        joyinside_log_debug("joyinside_cloud_signature error %d.", ret);
-    }
-
-    snprintf(buf, 1024,
-        "{\"accessVersion\":\"V2\",\"accessTimestamp\":\"%s\","
-        "\"accessNonce\":\"%s\",\"accessKeyId\":\"%s\",\"accessSign\":\"%s\","
-        "\"vendorId\":\"%s\"}",
-        timestamp_str, nonce, ACCESSKEY_ID, sign, VENDID);
-
-#define GET_TOKEN_URL "https://joyinside.jd.com/auth/getToken"
-#define GET_TOKEN_HEADER "Content-Type: application/json"
-    
-    ret = joyinside_http_post(GET_TOKEN_URL, 0, GET_TOKEN_HEADER, buf, strlen(buf), get_token_cb, (void *)did);
-    free(buf);
-    return ret;
-}
 
 #define _PING_INTERVAL 30
 
@@ -289,7 +140,7 @@ static void ws_status_timer_cb(joyinside_timer_t *timer, void *params)
             joyinside_timer_reset(__global_cloud->timer, _PING_INTERVAL * 1000);
             break;
         default:
-            __global_cloud->status = JOYINSIDE_CLOUD_STATE_START;
+            __global_cloud->status = JOYINSIDE_CLOUD_STATE_START_CONNECT;
             //ai_timer_reset();
             break;
     }
@@ -386,7 +237,27 @@ int joyinside_cloud_init()
 static char *generate_cloud_uri()
 {
     char access_sign[33] = {0x00};
-    char *uri_params = ws_generate_auth_params(ACCESSKEY_ID, ACCESSKEY_SECRET, __global_cloud->botid, CLOUD_VERSION, access_sign);
+    char botid[64] = {0x00};
+    char accesskey_id[64] = {0x00};
+    char accesskey_secert[64] = {0x00};
+    if ((get_info_by_key(JOYINSIDE_KV_JOYINSIDE_ACCESSKEY_ID, accesskey_id, sizeof(accesskey_id)) != JOYINSIDE_OK) &&
+        (strlen(accesskey_id) == 0)) {
+        joyinside_log_err("Get acceskey_id failed.");
+        return NULL;
+    }
+    if ((get_info_by_key(JOYINSIDE_KV_JOYINSIDE_ACCESSKEY_SECERT, accesskey_secert, sizeof(accesskey_secert)) != JOYINSIDE_OK) &&
+        (strlen(accesskey_secert) == 0)) {
+        joyinside_log_err("Get accesskey_secert failed.");
+        return NULL;
+    }
+
+    if ((get_info_by_key(JOYINSIDE_KV_JOYINSIDE_BOTID, botid, sizeof(botid)) != JOYINSIDE_OK) &&
+        (strlen(botid) == 0)){
+        joyinside_log_err("Get botid failed.");
+        return NULL;
+    }
+
+    char *uri_params = ws_generate_auth_params(accesskey_id, accesskey_secert, botid, CLOUD_VERSION, access_sign);
     if (!uri_params) {
         joyinside_log_err("ws_generate_auth_params error.\n");
         return NULL;
@@ -410,8 +281,13 @@ static char *generate_cloud_uri()
 static void ai_cloud_connect()
 {
     char *uri = generate_cloud_uri();
+    if (!uri) {
+        joyinside_log_err("generate cloud uri is null.");
+        joyinside_set_event(JOYINSIDE_EVENT_INFO_CHECK);
+        __global_cloud->status = JOYINSIDE_CLOUD_INIT;
+        return;
+    }
     void *ws_ctx = joyinside_ws_default_connect(uri);
-    
     if ( !ws_ctx ) {
         joyinside_log_err("joyinside_ws_default_connect err.");
         __global_cloud->status = JOYINSIDE_CLOUD_STATE_DISCONNECT;
@@ -673,7 +549,7 @@ static void ai_cloud_process()
     uint8_t *readbuf = NULL;
     StaticTask_t *tcb = NULL;
     StackType_t *stack = (StackType_t *)heap_caps_malloc(
-                                AI_SEND_TASK_STACK * sizeof(StackType_t) + sizeof(StaticTask_t),
+                                AI_SEND_TASK_STACK * sizeof(StackType_t),
                                 MALLOC_CAP_SPIRAM);
     if (!stack) {
         joyinside_log_err("OOM at alloc joyinside send stack.");
@@ -856,57 +732,19 @@ ai_process_end:
 #endif
 }
 
-static void ai_cloud_check()
-{
-    if (__global_cloud->status == JOYINSIDE_CLOUD_STATE_CONNECT_SUCCESS) {
-        return;
-    }
-
-    int ret = 0;
-    if (strlen(__global_cloud->botid) <= 0) {
-        ret = get_botid(__global_cloud->botid, sizeof(__global_cloud->botid));
-        if (ret == JOYINSIDE_OK && (strlen(__global_cloud->botid) > 0)) {
-            __global_cloud->status = JOYINSIDE_CLOUD_STATE_GET_BOTID_SUCCESS;
-            return;
-        }
-    } else {
-        joyinside_log_debug(">>>>>cloud check has the boitd, start to connect.");
-        __global_cloud->status = JOYINSIDE_CLOUD_STATE_CONNETING;
-        return;
-    }
-    __global_cloud->status = JOYINSIDE_CLOUD_STATE_START_GET_BOTID;
-    return;
-}
-
 void ai_cloud_task(void *arg)
 {
     while(__global_cloud->running)
     {
         //joyinside_log_debug(">>>>>>>>>ai cloud status: %d\n", __global_cloud->status);
         switch(__global_cloud->status) {
-            case JOYINSIDE_CLOUD_STATE_START:
-                ai_cloud_check();
+            case JOYINSIDE_CLOUD_STATE_START_CONNECT:
+                ai_cloud_connect();
                 break;
             case JOYINSIDE_CLOUD_STATE_CONNECT_SUCCESS:
                 __global_cloud->retry_count = 0;
                 joyinside_timer_reset(__global_cloud->timer, _PING_INTERVAL * 1000);
                 ai_cloud_process();
-                break;
-            case JOYINSIDE_CLOUD_STATE_START_GET_BOTID:
-                request_token(get_did());
-                break;
-            case JOYINSIDE_CLOUD_STATE_GET_BOTIDING:
-                vTaskDelay(500/portTICK_PERIOD_MS);
-                break;
-            case JOYINSIDE_CLOUD_STATE_GET_BOTID_SUCCESS:
-                __global_cloud->status = JOYINSIDE_CLOUD_STATE_CONNETING;
-                break;
-            case JOYINSIDE_CLOUD_STATE_GET_BOTID_FAILED:
-                //Start 
-                joyinside_timer_reset(__global_cloud->timer, 3000);
-                break;
-            case JOYINSIDE_CLOUD_STATE_CONNETING:
-                ai_cloud_connect();
                 break;
             case JOYINSIDE_CLOUD_STATE_DISCONNECT:
                 joyinside_log_debug(">>>Status is disconnect to process.\n");
@@ -931,9 +769,8 @@ int joyinside_cloud_is_conneced()
 int joyinside_cloud_start_connect()
 {
     if (__global_cloud->status == JOYINSIDE_CLOUD_INIT ||
-        __global_cloud->status == JOYINSIDE_CLOUD_STATE_GET_BOTID_FAILED ||
         __global_cloud->status == JOYINSIDE_CLOUD_STATE_DISCONNECT) {
-            __global_cloud->status = JOYINSIDE_CLOUD_STATE_START;
+            __global_cloud->status = JOYINSIDE_CLOUD_STATE_START_CONNECT;
     }
     return 0;
 }

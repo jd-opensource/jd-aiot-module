@@ -3,10 +3,11 @@
 #include <string.h>
 #include <time.h>
 
+#include <mbedtls/base64.h>
+
 #include "esp_heap_caps.h"
 
 #include "audio_message.h"
-#include "base64.h"
 
 #include "joyinside_websocket.h"
 
@@ -65,8 +66,10 @@ int audio_message_send(void *ctx, audio_message_t *msg,
         "\"content\":{\"index\":%d,\"audioBase64\":\"", msg->mid, msg->uid, msg->index);
     //printf("json(%d): %s\n", json_len, msg->send_buffer);
     // Base64编码音频数据
-    if (joyinside_base64_encode((unsigned char*)msg->send_buffer + json_len, msg->send_buffer_len - json_len - 1,
-                     audio_data, data_len) != 0) {
+    size_t olen = 0;
+    if (mbedtls_base64_encode((unsigned char*)msg->send_buffer + json_len, 
+                                msg->send_buffer_len - json_len - 1, 
+                                &olen, audio_data, data_len) != 0) {
         joyinside_log_err("Failed to encode audio data to base64");
         return -1;
     }
