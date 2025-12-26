@@ -3,6 +3,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+#include <esp_heap_caps.h>
+
 #include "joyinside_http.h"
 #include "joyinside_network.h"
 #include "joyinside_log.h"
@@ -361,7 +363,7 @@ int joyinside_http_request(const char *method, const char *url, int opt_port,
 
     int ret = -1;
 
-    char *buf = (char *)malloc(HTTP_DEFAULT_BUF_SIZE + 1);
+    char *buf = (char *)heap_caps_malloc(HTTP_DEFAULT_BUF_SIZE + 1, MALLOC_CAP_SPIRAM);
     if (buf == NULL) {
         joyinside_log_err("mem oob, http buf(%d)", HTTP_DEFAULT_BUF_SIZE);
         goto exit;
@@ -408,6 +410,7 @@ int joyinside_http_request(const char *method, const char *url, int opt_port,
         if (len > 0) {
             user_ret = recv_cb(param, (uint8_t *)data_ptr, len, offset, content_len);
             if (user_ret < 0) { //error
+                ret = -1;
                 goto exit;
             }
             offset += len;
@@ -427,13 +430,18 @@ int joyinside_http_request(const char *method, const char *url, int opt_port,
             content_len -= ret;
         }
     }
-
     ret = 0;
 
 exit:
-    free(buf);
+    if (buf) {
+        heap_caps_free(buf);
+        buf = NULL;
+    }
+
     network->disconnect(network);
+
     joyinside_network_delete(network);
+
     return ret;
 }
 
