@@ -32,9 +32,10 @@
     sniprintf(buf, len, "http://api.m.jd.com/api?functionId=%s&appid=jdsmart-device-iot&t=%s&sign=%s", functionid, server, timestamp_str, sign);
 #endif
 
+extern void print_mem(char *msg);
+
 #define IOT_COLOR_API_URL(buf, len, url, timestamp_str, sign) \
     sniprintf(buf, len, "%s&t=%s&sign=%s", url, timestamp_str, sign)
-
 
 typedef enum color_env {
     JOYINSIDE_COLOR_ENV_DEVELOPMENT = 0,    //测试环境
@@ -61,7 +62,7 @@ struct color_params {
 // 从URL中获取指定参数的值
 static int get_param_value(const char *url, const char *param_name, char *result, size_t result_size) {
     char search_str[32];
-    sprintf(search_str, "%s=", param_name); // 构造"param_name="搜索字符串
+    snprintf(search_str, sizeof(search_str), "%s=", param_name); // 构造"param_name="搜索字符串
 
     // 在URL中查找参数字符串
     char *start = strstr(url, search_str);
@@ -86,8 +87,9 @@ static int get_param_value(const char *url, const char *param_name, char *result
 
 static void cleanup_color_recv_buffer(color_params_t *params)
 {
-    if (params->recv_buffer != NULL) {
-        heap_caps_free(params->recv_buffer);
+    if (params) {
+        if (params->recv_buffer)
+            heap_caps_free(params->recv_buffer);
         params->recv_buffer = NULL;
         params->recv_buffer_size = 0;
         params->recv_total_received = 0;
@@ -99,6 +101,7 @@ static int color_recv_cb(void *param, unsigned char *buf, int len, int offset, i
 {
     joyinside_log_info("Received data: len=%d, offset=%d, content_length=%d", len, offset, content_length);
     joyinside_log_info("Received chunk: %.*s", len, (char *)buf);
+    print_mem("color_recv_cb");
 
     color_params_t *params = (color_params_t *)param;
 
@@ -156,6 +159,7 @@ static int color_recv_cb(void *param, unsigned char *buf, int len, int offset, i
     }
     // 清理接收缓冲区内存  
     cleanup_color_recv_buffer(params);
+
     return ret;
 }
 
@@ -166,7 +170,7 @@ joyinside_err_t color_request(color_params_t *params)
             return JOYINSIDE_ERR_INVALID_ARG;
     }
 
-    joyinside_log_debug("body: %s", params->post_body);
+    joyinside_log_debug(">body: %s", params->post_body);
 
     int ret = JOYINSIDE_OK;
     char *buff = NULL, *sign = NULL, *url = NULL;
@@ -174,7 +178,7 @@ joyinside_err_t color_request(color_params_t *params)
 
     char timestamp_str[32] = {0x00};
     joyinside_timestamp_ms_str(timestamp_str);
-    joyinside_log_info("Using timestamp: %s", timestamp_str);       
+    joyinside_log_debug("Using timestamp: %s", timestamp_str);       
 
     // char buff[SIGNATURE_BUFFER_SIZE] = {0x00};
 
@@ -234,7 +238,7 @@ joyinside_err_t color_request(color_params_t *params)
         ret = JOYINSIDE_ERR_NO_MEM;
         goto color_request_end;
     }
-
+    memset(url, 0x00, URL_SIZE_MAX);
     IOT_COLOR_API_URL(url, URL_SIZE_MAX, params->url, timestamp_str, sign);
     const char *headers = "Content-Type: application/json;charset=UTF-8\r\n";
     ret = joyinside_http_post(url, 0, headers, params->post_body, strlen(params->post_body), color_recv_cb, (void *)params);
@@ -248,9 +252,11 @@ color_request_end:
     if (url) {
         heap_caps_free(url);
     }
+
     if (sign) {
         free(sign);
     }
+
     if (buff) {
         heap_caps_free(buff);
     }
@@ -263,13 +269,32 @@ joyinside_err_t color_default_request(char *url, char *body, color_params_respon
     joyinside_log_debug("color gateway post url: %s", url);
     joyinside_log_debug("body: %s", body);
 
+    #if 1
     color_params_t params = {
         .url = url,
         .response_func = response_func,
         .post_body = body,
         .user_data = user_ptr,
+        .recv_buffer = NULL,
+        .recv_buffer_size = 0,
+        .recv_total_received = 0,
     };
     return color_request(&params);
+    #else
+    color_params_t *params = (color_params_t *)malloc(sizeof(color_params_t));
+    if (!params) {
+        joyinside_log_err("OOM at alloc color request params.");
+        return JOYINSIDE_ERR_NO_MEM;
+    }
+    memset(params, 0x00, sizeof(color_params_t));
+    params->post_body = body;
+    params->url = url;
+    params->response_func = response_func;
+    params->user_data = user_ptr;
+    int ret = color_request(params);
+    free(params);
+    return ret;
+    #endif
 }
 
 #if 0

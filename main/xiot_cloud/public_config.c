@@ -19,6 +19,8 @@
 #include "joyinside_err.h"
 #include "color_request.h"
 
+#include "dev_info.h"
+
 #include <esp_heap_caps.h>
 
 #define COLOR_API_URL(buf, len, server, timestamp_str, sign) \
@@ -42,11 +44,14 @@
         snprintf((buf), (len), "{\"certToken\":\"%s\"}", cert_token); \
     } while(0)
 
+extern void print_mem(char *msg);
+
 static int request_cert_process(unsigned char *response, int len, void *params)
 {
+    print_mem("request_cert_process 1");
     int number;
     int json_len;
-    char hex_len_str[16];
+    char hex_len_str[16] = {0x00};
     cJSON *root = NULL;
     int ret = JOYINSIDE_ERR_OK;
     
@@ -66,7 +71,7 @@ static int request_cert_process(unsigned char *response, int len, void *params)
     
     // 将十六进制长度转换为十进制
     json_len = (int)strtol(hex_len_str, NULL, 16);
-    joyinside_log_debug("Parsed hex length: %s -> %d bytes, JSON: %.100s...", hex_len_str, json_len, json_str);
+    joyinside_log_debug("Parsed hex length: %s -> %d bytes, JSON: %.30s...", hex_len_str, json_len, json_str);
     
     // 验证JSON长度
     int actual_json_len = strlen(json_str);
@@ -83,7 +88,7 @@ static int request_cert_process(unsigned char *response, int len, void *params)
         ret = -JOYINSIDE_ERR_FAIL;
         goto request_cert_process_end;
     }
-
+    print_mem("request_cert_process 2");
     cJSON *code = cJSON_GetObjectItem(root, "code");
     if (code == NULL || !cJSON_IsString(code)) {
         joyinside_log_err("Failed to get code field");
@@ -95,7 +100,7 @@ static int request_cert_process(unsigned char *response, int len, void *params)
     if (strcmp(code_value, "SUCCESS") != 0) {
         joyinside_log_err("Response code is not SUCCESS: %s", code_value);
         ret = -JOYINSIDE_ERR_FAIL;
-        goto request_cert_process_end;
+        goto request_cert_process_end;  
     }
 
     cJSON *data = cJSON_GetObjectItem(root, "data");
@@ -125,25 +130,26 @@ static int request_cert_process(unsigned char *response, int len, void *params)
         ret = -JOYINSIDE_ERR_FAIL;
         goto request_cert_process_end;
     }
-    
+    print_mem("request_cert_process 3");
     if (global_set_did(did->valuestring) != JOYINSIDE_OK) {
         joyinside_log_err("Failed to save did field");
         ret = -JOYINSIDE_ERR_FAIL;
         goto request_cert_process_end;
     }
 
-    if (set_info_by_key(JOYINSIDE_KV_DEV_CERT, device_cert->valuestring, strlen(device_cert->valuestring)) != JOYINSIDE_OK) {
+    if (set_info_by_key(JOYINSIDE_KV_DEV_CERT, device_cert->valuestring, strlen(device_cert->valuestring)+1) != JOYINSIDE_OK) {
         joyinside_log_err("Failed to save cert field");
         ret = -JOYINSIDE_ERR_FAIL;
         goto request_cert_process_end;
     }
 
-    if (set_info_by_key(JOYINSIDE_KV_DEV_PRIVATE_KEY, private_key->valuestring, strlen(private_key->valuestring)) != JOYINSIDE_OK) {
+    if (set_info_by_key(JOYINSIDE_KV_DEV_PRIVATE_KEY, private_key->valuestring, strlen(private_key->valuestring)+1) != JOYINSIDE_OK) {
         joyinside_log_err("Failed to save cert field");
         ret = -JOYINSIDE_ERR_FAIL;
         goto request_cert_process_end;
     }
-   
+    print_mem("request_cert_process 4");
+    //global_free_token();
     joyinside_log_info("Certificate retrieval completed successfully");
     ret = JOYINSIDE_OK;
 
@@ -155,7 +161,36 @@ request_cert_process_end:
     if (json_str) {
         heap_caps_free(json_str);
     }
+    print_mem("request_cert_process 5");
+    joyinside_log_info("Certificate retrieval completed successfully.....");
+    return ret;
+}
 
+int request_dev_cert(char *token, char *url)
+{
+    if (!token || !url ) {
+        return JOYINSIDE_ERR_INVALID_ARG;
+    }
+    int ret = JOYINSIDE_ERR_OK;
+
+    char *body = (char *)heap_caps_malloc(CERT_SIZE_MAX, MALLOC_CAP_SPIRAM);
+    if (!body) {
+        joyinside_log_err("OOM at alloc(%d) cert buffer request cert.", CERT_SIZE_MAX);
+        ret = JOYINSIDE_ERR_NO_MEM;
+        goto request_dev_cert_end;
+    }
+    print_mem("request_dev_cert 1");
+    memset(body, 0x00, CERT_SIZE_MAX);
+    CERT_POST_BODY(body, CERT_SIZE_MAX, token);
+    ret = color_default_request(url, body, request_cert_process, NULL);
+    print_mem("request_dev_cert 2");
+    joyinside_log_debug(">>>> request dev cert end result: %d.", ret);
+
+request_dev_cert_end:
+    if (body) {
+        heap_caps_free(body);
+    }
+    print_mem("request_dev_cert 3");
     return ret;
 }
 
@@ -167,8 +202,10 @@ static int public_config_process(unsigned char *response, int len, void *params)
     char hex_len_str[16];
     int ret = JOYINSIDE_OK;
     cJSON *root = NULL;
-    char *json_str = NULL, *cert = NULL;
+    char *json_str = NULL;
     
+    joyinside_log_debug("public_config_process buf len %d", len);
+
     json_str = heap_caps_malloc(len, MALLOC_CAP_SPIRAM);
     if (json_str == NULL) {
         joyinside_log_err("Failed to allocate memory for JSON string");
@@ -237,58 +274,56 @@ static int public_config_process(unsigned char *response, int len, void *params)
         joyinside_log_err("Save the accesspont url to flash error.");
         ret = -JOYINSIDE_ERR_FAIL;
         goto post_public_config_cb_end;
+    }  
+
+    cJSON *cert_url_obj = cJSON_GetObjectItem(data, CERT_URL);
+    if ( !cert_url_obj || !cJSON_IsString(cert_url_obj) ||
+        !cert_url_obj->valuestring )  {
+            joyinside_log_err("Failed to get cert url field");
+        ret = -JOYINSIDE_ERR_FAIL;
+        goto post_public_config_cb_end;
     }
-    
+
     if (params) {
-        char *token = (char *)params;
-
-        cert = (char *)heap_caps_malloc(CERT_SIZE_MAX, MALLOC_CAP_SPIRAM);
-        if (!cert) {
-            joyinside_log_err("OOM at alloc(%d) cert buffer in request public configure process callback.", CERT_SIZE_MAX);
-            ret = -JOYINSIDE_ERR_NO_MEM;
-            goto post_public_config_cb_end;
-        }
-
-        if (get_info_by_key(JOYINSIDE_KV_DEV_CERT, cert, CERT_SIZE_MAX) != JOYINSIDE_OK) {
-            cJSON *cert_url = cJSON_GetObjectItem(data, CERT_URL);
-            if ( !cert_url || !cJSON_IsString(cert_url) || !cert_url->valuestring ) {
-                joyinside_log_err("Failed to get cert url field");
-                ret = -JOYINSIDE_ERR_FAIL;
-                goto post_public_config_cb_end;
-            }
-
-            //请求设备证书
-            memset(cert, 0x00, CERT_SIZE_MAX);
-            //char post_body[POST_BODY_BUFFER_SIZE] = {0};
-            CERT_POST_BODY(cert, CERT_SIZE_MAX, token);
-            ret = color_default_request(cert_url->valuestring, cert, request_cert_process, NULL);
-            if (ret != JOYINSIDE_OK) {
-                ret = -JOYINSIDE_ERR_FAIL;
-            }
-
-            goto post_public_config_cb_end;
-        } 
+        char **dev_url = (char **)params;
+        *dev_url = strdup(cert_url_obj->valuestring);
+        joyinside_log_debug("Save the cert url: %s", *dev_url);
     }
-  
-    ret = JOYINSIDE_ERR_OK;
+
+    #if 0
+    if ( global_get_token()) {     
+
+        if (request_dev_cert(global_get_token(), cert_url_obj->valuestring) != JOYINSIDE_OK) {
+            joyinside_log_err("Failed to request the dev cert");
+            ret = -JOYINSIDE_ERR_FAIL;
+            goto post_public_config_cb_end;
+        } else {
+            joyinside_log_info("Request dev cert success.");
+            global_free_token();
+            print_mem("Public config request end5.");
+        }
+    }
+    #endif
+    print_mem("Public config request end1.");
+
+    ret = JOYINSIDE_OK;
 
 post_public_config_cb_end:
 
     if (root)  
         cJSON_Delete(root);
 
-    if (cert)
-        heap_caps_free(cert);
-
     if (json_str) 
         heap_caps_free(json_str);
+
+    print_mem("Public config request end.");
 
     return ret;
 }
 
 #define CONFIG_POST_BODY "{\"configKeys\": [\"xiot.cert.obtain.url\",\"xiot.accesspoint.cert.url\"]}"
 
-int request_public_config(char *url, char *token)
+int request_public_config(char *url, char **devcert_url)
 {
     int ret = JOYINSIDE_OK;
     char *_t_url = NULL;
@@ -303,8 +338,10 @@ int request_public_config(char *url, char *token)
             goto request_public_config_end;
         }
     }
-    ret = color_default_request(url?url:_t_url, CONFIG_POST_BODY, public_config_process, (void *)token);
-
+    print_mem(">>>> color_default_request start ....");
+    ret = color_default_request(url?url:_t_url, CONFIG_POST_BODY, public_config_process, (void *)devcert_url);
+    joyinside_log_debug(">>>>>>>>>>>.333333");
+    print_mem(">>>> color defualt ....");
 
 request_public_config_end:
     if (_t_url) {

@@ -46,14 +46,11 @@ typedef struct {
     int running;
     void *client_ctx;
     iot_cloud_statue_t state;
-    char *token;
-    char cert[DEV_CERT_MAX];
-    char psk[DEV_PRIVATE_KEY_MAX];
-    char access_url[URL_MAX_LEN];
 
     TaskHandle_t task;
     StaticTask_t *tcb;
     StackType_t *stack;
+
 }iot_cloud_t;
 
 iot_cloud_t * _global_iot_cloud = NULL;
@@ -416,7 +413,7 @@ iot_cloud_connect_end:
     return; 
 }
 
-extern int request_public_config(char *url, char *token);
+extern int request_public_config(char *url);
 static void request_config()
 {
     char *url = (char *)heap_caps_malloc(URL_MAX_LEN, MALLOC_CAP_SPIRAM);
@@ -432,17 +429,11 @@ static void request_config()
         goto request_config_end;
     } 
 
-    if (request_public_config(url, _global_iot_cloud->token) != JOYINSIDE_OK ) {
+    if (request_public_config(url) != JOYINSIDE_OK ) {
         joyinside_log_err("Request public config error.");
         _global_iot_cloud->state = IOT_CLOUD_STATUS_CHECK;
          goto request_config_end;
     }
-
-    if (_global_iot_cloud->token) {
-        free(_global_iot_cloud->token);
-        _global_iot_cloud->token = NULL;
-    }
-
     _global_iot_cloud->state = IOT_CLOUD_STATUS_START_CONNECT;
 
 request_config_end:
@@ -515,18 +506,6 @@ int joyinside_iot_cloud_start()
     return JOYINSIDE_ERR_BUSY;
 }
 
-int joyinside_iot_cloud_set_token(char *token) 
-{
-    if (!_global_iot_cloud ) {
-        return JOYINSIDE_ERR_NOT_INIT;
-    }
-    if (_global_iot_cloud->token) {
-        free(_global_iot_cloud->token);
-    }
-    _global_iot_cloud->token = strdup(token);
-    return JOYINSIDE_OK;
-}
-
 void joyinside_iot_cloud_disconnect()
 {
     cloud_disconnect();
@@ -534,6 +513,8 @@ void joyinside_iot_cloud_disconnect()
 
 int joyinside_iot_cloud_init()
 {
+    joyinside_log_debug("iot cloud init start.");
+
     if (_global_iot_cloud) {
         joyinside_log_warn("The iot cloud handler will init.");
         return JOYINSIDE_ERR_BUSY;
@@ -544,23 +525,22 @@ int joyinside_iot_cloud_init()
         joyinside_log_err("OOM at alloc the global iot cloud handler");
         return JOYINSIDE_ERR_NO_MEM;
     }
-    // memset(_global_iot_cloud, 0, sizeof(iot_cloud_t));
-    memset(_global_iot_cloud->access_url, 0, sizeof(_global_iot_cloud->access_url));
-    memset(_global_iot_cloud->cert, 0, sizeof(_global_iot_cloud->cert));
-    memset(_global_iot_cloud->psk, 0, sizeof(_global_iot_cloud->psk));
-
-    _global_iot_cloud->token = NULL;
-    _global_iot_cloud->state = IOT_CLOUD_STATUS_INIT;
+    //memset(_global_iot_cloud, 0x00, sizeof(iot_cloud_t));
     _global_iot_cloud->client_ctx = NULL;
+    _global_iot_cloud->state = IOT_CLOUD_STATUS_INIT;
+    _global_iot_cloud->running = 1;
 
-    xTaskCreate(iot_cloud_task, "iot_cloud", 8*1024, NULL, 8, NULL);
-
-#if 0
 
 #define IOT_CLOUD_TASK_STACK (8*1024)
+#if 0
     _global_iot_cloud->stack = (StackType_t *)heap_caps_malloc(
                                     IOT_CLOUD_TASK_STACK * sizeof(StackType_t) + sizeof(StaticTask_t),
                                     MALLOC_CAP_SPIRAM);
+#else
+     _global_iot_cloud->stack = (StackType_t *)heap_caps_malloc(
+                                    IOT_CLOUD_TASK_STACK * sizeof(StackType_t) + sizeof(StaticTask_t),
+                                    MALLOC_CAP_INTERNAL);
+#endif
     if (!_global_iot_cloud->stack) {
         joyinside_log_err("OOM at alloc iot cloud stack.");
         return JOYINSIDE_ERR_NO_MEM;
@@ -573,16 +553,19 @@ int joyinside_iot_cloud_init()
         joyinside_log_err("OOM at alloc joyinside send tcp.");
         return JOYINSIDE_ERR_NO_MEM;
     }
+
     _global_iot_cloud->task =
         xTaskCreateStatic(iot_cloud_task, "iot_cloud", IOT_CLOUD_TASK_STACK, 
                         NULL, 8, _global_iot_cloud->stack, _global_iot_cloud->tcb);
-    if (!_global_iot_cloud->task) {
+     if ( ! _global_iot_cloud->task ) {
         joyinside_log_err("Create iot cloud task failed.");
         heap_caps_free(_global_iot_cloud->stack); _global_iot_cloud->stack = NULL;
         free(_global_iot_cloud->tcb); _global_iot_cloud->tcb = NULL;
         return JOYINSIDE_ERR_FAIL;
-    }
-#endif
+    }   
+
+    joyinside_log_info("Iot cloud init success.");
+
     return JOYINSIDE_ERR_OK;
 }
 
@@ -597,4 +580,12 @@ void joyinside_iot_cloud_deinit()
 void *get_xcp_client_ctx()
 {
     return _global_iot_cloud->client_ctx;
+}
+
+int joyinside_iot_cloud_is_connected()
+{
+    if (_global_iot_cloud && _global_iot_cloud->state == IOT_CLOUD_STATUS_CONNECTED) {
+        return 1;
+    }
+    return 0;
 }

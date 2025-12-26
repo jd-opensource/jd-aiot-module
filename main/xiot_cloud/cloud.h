@@ -9,8 +9,6 @@ extern "C" {
 
 int joyinside_iot_cloud_start();
 
-int joyinside_iot_cloud_set_token(char *token);
-
 void joyinside_iot_cloud_disconnect();
 
 int joyinside_iot_cloud_init();
@@ -18,6 +16,10 @@ int joyinside_iot_cloud_init();
 void joyinside_iot_cloud_deinit();
 
 void *get_xcp_client_ctx();
+
+int joyinside_iot_request_config();
+
+int joyinside_iot_cloud_is_connected();
 
 #ifdef __cplusplus
 }
