@@ -18,6 +18,7 @@
 
 #define PROTOCOL_PAYLOAD_LEN_MAX        64
 #define DELAY_SEND_TIMEOUT_MS           200  // 200ms延迟
+#define PROTOCOL_OEM_ID_SIZE            4
 
 static uart_send_cb_t uart_send_callback = NULL;
 
@@ -116,7 +117,7 @@ error_code_t ac_process_data(uint8_t *data, uint16_t length)
         ac_send_status_response();
         if (memcmp(frame.payload, XFID, sizeof(XFID)) == 0) {
             uint8_t ir_data[XF_PROTOCOL_BYTE_MAX] = {0};
-            memcpy(ir_data, frame.payload + 4, frame.length - 4);
+            memcpy(ir_data, frame.payload + PROTOCOL_OEM_ID_SIZE, frame.length - PROTOCOL_OEM_ID_SIZE);
 
             if (xinfei_get_wifi_reset_flag(ir_data, XF_PROTOCOL_BYTE_MAX)) {
                 hal_log_info("wifi_manager_clear_config");
@@ -124,7 +125,6 @@ error_code_t ac_process_data(uint8_t *data, uint16_t length)
                 system_factory();
                 return ERROR_NONE;
             }
-
             if (xinfei_recv_uart_protocol(ir_data, XF_PROTOCOL_BYTE_MAX) != 0) {
                 return ERROR_INVALID_DATA;
             }
@@ -141,7 +141,7 @@ error_code_t ac_process_data(uint8_t *data, uint16_t length)
         hal_log_info("action id: ACTION_GET_STATUS_RESPONSE");
         if (memcmp(frame.payload, XFID, sizeof(XFID)) == 0) {
             uint8_t ir_data[XF_PROTOCOL_BYTE_MAX] = {0};
-            memcpy(ir_data, frame.payload, frame.length - 4);
+            memcpy(ir_data, frame.payload + PROTOCOL_OEM_ID_SIZE, frame.length - PROTOCOL_OEM_ID_SIZE);
             if (xinfei_recv_uart_protocol(ir_data, XF_PROTOCOL_BYTE_MAX) != 0) {
                 return ERROR_INVALID_DATA;
             }
