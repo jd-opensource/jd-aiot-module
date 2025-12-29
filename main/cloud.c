@@ -34,7 +34,7 @@ void cloud_info_delete(void)
     set_bind_user(NULL);
 }
 
-static void device_contorl_write(const char *id, int piid, xiot_prop_val_t *val, xiot_prop_result_t *result)
+static void device_contorl_write(const char *id, int siid, int piid, xiot_prop_val_t *val, xiot_prop_result_t *result)
 {
     switch (piid) {
     case AC_PIID_POWER:
@@ -178,8 +178,19 @@ static void device_contorl_write(const char *id, int piid, xiot_prop_val_t *val,
         }
         break;
     default:
-        break;    
+        return;    
     }
+
+    char xid[21];
+    xcp_client_get_packet_id(g_client_ctx, xid);
+    xiot_prop_info_t info;
+    info.siid = siid;
+    info.piid = piid;
+    info.did = global_did_get();
+
+    cJSON *prop_report = xiot_property_change_message_create(xid, &info, val, 1);
+    xcp_client_send(g_client_ctx, prop_report);
+    cJSON_Delete(prop_report);
 }
 
 #define TIMER_DEFAULT_NAME      "timer"
@@ -257,7 +268,7 @@ static void _write_prop(void *client, const char *id, xiot_query_write_prop_para
         xiot_prop_info_t *info = write_prop_params->info + i;
         xiot_prop_val_t *val = write_prop_params->vals + i;
         if (info->siid == AC_SRV_CONTROL) {
-            device_contorl_write(id, info->piid, val, result + i);
+            device_contorl_write(id, info->siid, info->piid, val, result + i);
         } else if (info->siid == AC_SRV_TIMER) {
             device_timer_write(id, info->siid, info->piid, val, result + i);
         }
@@ -341,7 +352,7 @@ static void wifi_conn_prop_read(const char *id, int siid, int piid, xiot_prop_re
         break;
     case AC_PIID_RSSI:
         result->val.i = wifi_manager_get_rssi();
-        result->val.type = XIOT_PROPERTY_TYPE_INI8;
+        result->val.type = XIOT_PROPERTY_TYPE_INT8;
         break;
     default:
         break;
@@ -668,7 +679,7 @@ static void xcp_msg(void *param, xiot_cloud_msg_t *msg)
     switch (msg->type) {
     case XIOT_MSG_TYPE_IQ_QUERY_WRITE_PROP:
         // 记录set-properties接收时间
-        transmission_timing_record_set_properties();
+        // transmission_timing_record_set_properties();
         _write_prop(param, msg->id, &msg->write_prop);
         break;
     case XIOT_MSG_TYPE_IQ_QUERY_READ_PROP:
