@@ -27,7 +27,7 @@ idf_component_register(
         "." 
         "uart_protocol" 
         "uart_protocol/Factory"
-        "uart_protocol/XinFei"
+        "uart_protocol/Xinfei"
         "uart_protocol/Kangjia"
         "ota"
         "http_auth"
