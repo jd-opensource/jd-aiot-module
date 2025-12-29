@@ -10,7 +10,7 @@ idf_component_register(
         "uart_protocol/uart_handler.c"
         "uart_protocol/ac_protocol.c"
         "uart_protocol/Factory/uart_factory.c"
-        "uart_protocol/XinFei/xinfei_protocol.c"
+        "uart_protocol/Xinfei/xinfei_protocol.c"
         
         "ota/ota.c"
         "http_auth/iot_auth.c"
