@@ -263,7 +263,7 @@ int voice_start_transmission(void)
         return -1;
     }
 
-    char buff[1024] = {0x00};
+    char *buff = (char *)malloc(1024);
     uuid_generate(session_id);
 
     char id[21];
@@ -272,7 +272,9 @@ int voice_start_transmission(void)
     int ret = XIOT_START_TRANSMISSION(buff, 1024, id, session_id, ai_config.host, ai_config.path, uri_params, access_sign);
     hal_log_info("Start transmission: %s", buff);
     free(uri_params);
-    return xcp_client_send_raw(get_xcp_client_ctx(), (const uint8_t *)buff, strlen(buff));
+    ret = xcp_client_send_raw(get_xcp_client_ctx(), (const uint8_t *)buff, strlen(buff));
+    free(buff);
+    return ret;
 }
 
 int voice_stop_transmission(void)
