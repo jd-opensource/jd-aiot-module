@@ -280,8 +280,9 @@ int voice_start_transmission(void)
 int voice_stop_transmission(void)
 {
     // 记录语音传输结束时间（时间点1）
+#if VOICE_TRANSMISSION_TIMING_FLAG
     transmission_timing_record_transmission_end();
-    
+#endif
     int len = 200;
     char buff[200];
     char id[21];

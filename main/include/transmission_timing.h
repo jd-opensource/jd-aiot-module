@@ -5,6 +5,10 @@
 #include <stdbool.h>
 #include <pthread.h>
 
+
+#define VOICE_TRANSMISSION_TIMING_FLAG      0
+
+
 #ifdef __cplusplus
 extern "C" {
 #endif

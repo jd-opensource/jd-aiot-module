@@ -679,7 +679,9 @@ static void xcp_msg(void *param, xiot_cloud_msg_t *msg)
     switch (msg->type) {
     case XIOT_MSG_TYPE_IQ_QUERY_WRITE_PROP:
         // 记录set-properties接收时间
-        // transmission_timing_record_set_properties();
+#if VOICE_TRANSMISSION_TIMING_FLAG
+        transmission_timing_record_set_properties();
+#endif
         _write_prop(param, msg->id, &msg->write_prop);
         break;
     case XIOT_MSG_TYPE_IQ_QUERY_READ_PROP:
@@ -741,7 +743,9 @@ static void xcp_msg(void *param, xiot_cloud_msg_t *msg)
         // 记录接收到stop-transmission结果的时间（这是对我们发送的stop-transmission的响应）
         hal_log_info("Received stop-transmission result");
         // 记录stop-transmission响应时间（时间点2）
+#if VOICE_TRANSMISSION_TIMING_FLAG
         transmission_timing_record_stop_response();
+#endif
         break;
     case XIOT_MSG_TYPE_IQ_RESULT_GET_TIMESTAMP:
         // 计算时间
