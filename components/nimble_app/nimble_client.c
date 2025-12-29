@@ -27,8 +27,8 @@
 
 /* ========== 常量定义 ========== */
 #define INIT_PACKET_MAX_RETRIES         5               // 初始化数据包最大重试次数
-#define INIT_PACKET_RETRY_DELAY_MS      500            // 初始化数据包重试延迟
-#define TARGET_DEVICE_RSSI_THRESHOLD    -100             // 目标设备RSSI阈值
+#define INIT_PACKET_RETRY_DELAY_MS      500             // 初始化数据包重试延迟
+#define TARGET_DEVICE_RSSI_THRESHOLD    -60             // 目标设备RSSI阈值
 #define SCAN_RESTART_DELAY_MS           100             // 扫描重启延迟
 
 /* ========== 内部数据结构和变量 ========== */
