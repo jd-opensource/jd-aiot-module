@@ -15,7 +15,7 @@
 static uint64_t cli_tx_time = 0;
 static uint64_t g_time_sync_timer = 0;
 
-#define TIME_SYNC_TIMEOUT           (120 * 60 * 1000)   // 2 hour
+#define TIME_SYNC_TIMEOUT           (30 * 60 * 1000)
 
 static void timestamp_request(void *p)
 {

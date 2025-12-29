@@ -24,8 +24,8 @@
 #include "global.h"
 #include "http_auth.h"
 #include "timestamp_calc.h"
-#include "timer_scheduler.h"
 #include "transmission_timing.h"
+#include "air_conditioner_timer.h"
 
 #define NET_CONFIG_TIMEOUT          (5 * 60 * 1000)     // 5 min
 #define NET_CONFIG_TIMEOUT2         (100 * 60 * 1000)   // 100 min
@@ -88,6 +88,7 @@ static void system_factory_inloop(void *p)
     set_ble_bind_info(NULL);
     set_config_request_url(NULL);
     set_botid(NULL);
+    timer_props_reset();
     esp_restart();
     config_mode_start(NET_CONFIG_TIMEOUT);
 }
@@ -124,7 +125,7 @@ static void ntp_sync_callback(struct timeval *tv)
     strftime(strftime_buf, sizeof(strftime_buf), "%c", &timeinfo);
     hal_log_info("NTP时间同步成功: %s", strftime_buf);
 
-    // event_manager_post_event(APP_EVENT_TIME_INIT_SUCCEED, NULL, 0, portMAX_DELAY);
+    settimeofday(tv, NULL);
 
     hal_log_info("NTP sync callback end.");
 }
@@ -192,10 +193,10 @@ void wifi_event_callback(wifi_mgr_event_t event, void *data)
     } else if (event == WIFI_MGR_EVENT_GOT_IP) {
         hal_log_info(">>> WIFI_MGR_EVENT_GOT_IP");
         wifi_set_connect_status(WIFI_DISCONNECT_LED_BLINK);
-        event_manager_post_event(APP_EVENT_TIME_INIT_SUCCEED, NULL, 0, portMAX_DELAY);
         if (!g_ntp_init) {
             init_ntp();
         }
+        event_manager_post_event(APP_EVENT_TIME_INIT_SUCCEED, NULL, 0, portMAX_DELAY);
     } else if (event == WIFI_MGR_EVENT_DISCONNECTED) {
         hal_log_info("WIFI_MGR_EVENT_DISCONNECTED");
         if (g_cloud) {
@@ -224,6 +225,7 @@ static int cloud_mode_start(void)
 static void config_mode_timeout(void *p) 
 {
     hal_log_warn("ble pairing timeout!, stop ble advertise");
+    wifi_set_connect_status(WIFI_TIMEOUT_CLOSE_LED);
     nimble_adv_stop();
     g_netconfig_timer = 0;
     esp_err_t err = wifi_manager_stop_wifi();
@@ -233,6 +235,7 @@ static void config_mode_timeout(void *p)
 }
 static void config_mode_start(int timeout)
 {
+    wifi_set_connect_status(WIFI_DISCONNECT_LED_BLINK);
     nimble_adv_start();
     g_netconfig_timer = evloop_timer_create(get_global_evloop(), timeout, 0, config_mode_timeout, NULL, NULL);
 }
@@ -320,13 +323,14 @@ static void timer_callback(void *user)
             esp_get_free_internal_heap_size(),
             esp_get_minimum_free_heap_size(),
             FIRM_VERSION);
-    
+#if VOICE_TRANSMISSION_TIMING_FLAG
     static int counter = 0;
     counter++;
     if (counter >= 300) {
         transmission_timing_print_statistics();
         counter = 0;
     }
+#endif
 }
 
 void app_main(void)
@@ -375,7 +379,10 @@ void app_main(void)
         config_mode_start(NET_CONFIG_TIMEOUT);
     }
 
-    timer_manager_init_evloop();
+    esp_err_t err = ac_timer_init();
+    if (err != ESP_OK) {
+        hal_log_err("ac_timer_init failed");
+    }
 
     evloop_timer_create(get_global_evloop(), 1000, 1, timer_callback, NULL, NULL);
 }

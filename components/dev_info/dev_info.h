@@ -1,10 +1,11 @@
 #ifndef __DEV_INFO_H__
 #define __DEV_INFO_H__
 
+#include <stdint.h>
 
 #define DEV_PRODUCT_ID          4895308
 
-#define FIRM_VERSION            "1.0.5"
+#define FIRM_VERSION            "1.1.0"
 #define OEM_ID                  "XF01"
 #define HARDWARE_VERSION        "1.0.0"
 
@@ -27,9 +28,11 @@
 #define KV_DEV_CERT         "cert"
 #define KV_DEV_PRIVATE_KEY  "private_key"
 
-#define KV_CONFIG_REQUEST_URL   "config_request_url"
+#define KV_CONFIG_REQUEST_URL   "config_req_url"
 
 #define KV_AI_CONFIG_STR        "ai_config_str"
+
+#define KV_TIMER_CONFIG         "timer_blob"
 
 
 #define PUBLIC_CONFIG_REQUEST_DEFAULT_URL   "https://api.m.jd.com/api?functionId=V1_xiot_getPublicConfig&appid=jdsmart-device-iot"
