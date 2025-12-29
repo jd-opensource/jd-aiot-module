@@ -5,9 +5,9 @@
 #include <stdbool.h>
 #include "esp_err.h"
 
-#define MAX_TASK_NAME_LEN       32
-#define MAX_TIMER_TASK_COUNT    25
-#define TIMER1_PIID             10
+#define MAX_TIMER_TASK_COUNT        25
+#define TIMER_MAX_TASK_NAME_LEN     32
+#define TIMER1_PIID                 10
 
 typedef enum {
     TIMER_TYPE_PERIODIC = 0,
@@ -22,7 +22,7 @@ typedef void (*timer_scheduler_callback)(void *user_data);
 
 typedef struct {
     uint32_t id;
-    char name[MAX_TASK_NAME_LEN];
+    char name[TIMER_MAX_TASK_NAME_LEN];
     timer_scheduler_callback callback;
     void *user_data;
     bool enable;

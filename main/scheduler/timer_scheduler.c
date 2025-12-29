@@ -11,6 +11,8 @@
 #include "hal_log.h"
 #include "timer_scheduler.h"
 #include "utlist.h"
+#include "evloop.h"
+#include "global.h"
 
 #define TIMER_CHECK_INTERVAL_MS         500
 
@@ -23,6 +25,11 @@ typedef struct {
 
 static timer_manager_t g_timer_manager = {0};
 static SemaphoreHandle_t timer_mutex = NULL;
+
+// 全局变量用于evloop定时器
+static uint64_t g_timer_scheduler_evloop_timer = 0;
+static void *g_evloop_instance = NULL;
+
 
 static uint32_t calculate_next_execution(const timer_scheduler_t *scheduler, uint32_t current_time)
 {
@@ -157,7 +164,7 @@ timer_task_t *create_timer_task(const char *name, timer_scheduler_t scheduler, t
         return NULL;
     }
 
-    if (!name || strlen(name) == 0 || strlen(name) >= MAX_TASK_NAME_LEN) {
+    if (!name || strlen(name) == 0 || strlen(name) >= TIMER_MAX_TASK_NAME_LEN) {
         hal_log_err("Invalid task name");
         return NULL;
     }
@@ -260,16 +267,6 @@ esp_err_t timer_manager_init(void)
     xTaskCreate(timer_scheduler_task, "timer_scheduler_task", 4096, NULL, 5, NULL);
     return ESP_OK;
 }
-
-
-#include "evloop.h"
-
-// 全局变量用于evloop定时器
-static uint64_t g_timer_scheduler_evloop_timer = 0;
-static void *g_evloop_instance = NULL;
-
-// 声明外部函数获取全局evloop实例
-extern void *get_global_evloop(void);
 
 /**
  * @brief evloop定时器回调函数，用于检查和执行定时任务

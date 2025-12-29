@@ -10,10 +10,20 @@ typedef struct timer_prop{
     bool is_countdown;
 } timer_prop_t;
 
+#define TIMER_PROP_MAX_NUM          25
+
 int air_conditioner_set_timer(uint32_t piid, uint32_t timestamp, uint32_t countdown_sec, bool on_off, bool valid);
 
 
 timer_prop_t *air_conditioner_get_timer(uint32_t piid);
+
+esp_err_t ac_timer_init(void);
+
+int set_timer_props(void);
+
+int get_timer_props(void);
+
+int timer_props_reset(void);
 
 
 #endif
