@@ -205,6 +205,7 @@ exit:
     if (json_str) free(json_str);
     cJSON_Delete(root);
     cleanup_cert_recv_buffer();
+    event_manager_post_event(APP_EVENT_CERT_POST_FAILED, NULL, 0, portMAX_DELAY);
     return -1;
 }
 

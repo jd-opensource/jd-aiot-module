@@ -56,18 +56,26 @@ char *botid_register_url_get(void)
 
 static void botid_register_inloop(void *p)
 {
-    botid_register(g_url_config.botid_url);
+    int ret = botid_register(g_url_config.botid_url);
+    if (ret != 0) {
+        event_manager_post_event(APP_EVENT_BOTID_POST_FAILED, NULL, 0, portMAX_DELAY);
+    }
 }
 
 static void cert_register_inloop(void *p)
 {
-
-    post_cert(g_url_config.cert_url, (char *)p);
+    int ret = post_cert(g_url_config.cert_url, (char *)p);
+    if (ret != 0) {
+        event_manager_post_event(APP_EVENT_CERT_POST_FAILED, NULL, 0, portMAX_DELAY);
+    }
 }
 
 static void public_config_inloop(void *p)
 {
-    post_public_config(g_url_config.public_config_url, (char *)p);
+    int ret = post_public_config(g_url_config.public_config_url, (char *)p);
+    if (ret != 0) {
+        event_manager_post_event(APP_EVENT_PUBLIC_CONFIG_POST_FAILED, NULL, 0, portMAX_DELAY);
+    }
 }
 
 int public_config_post(char *post_body)
