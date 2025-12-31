@@ -121,6 +121,7 @@ error_code_t ac_process_data(uint8_t *data, uint16_t length)
 
             if (xinfei_get_wifi_reset_flag(ir_data, XF_PROTOCOL_BYTE_MAX)) {
                 hal_log_info("wifi_manager_clear_config");
+                vTaskDelay(200 / portTICK_PERIOD_MS);
                 ac_control_buzzer(BUZZER_SOUND_TWICE);
                 system_factory();
                 return ERROR_NONE;
