@@ -6,16 +6,16 @@
 #include "dev_info.h"
 #include "ac_protocol.h"
 
-#define UART_PORT_NUM       UART_NUM_1
-#define UART_BAUD_RATE      115200
-#define UART_RX_BUF_SIZE    256
-#define UART_TX_BUF_SIZE    256
+#define UART_PORT_NUM           UART_NUM_1
+#define UART_BAUD_RATE          115200
+#define UART_RX_BUF_SIZE        256
+#define UART_TX_BUF_SIZE        256
 
 // 数据包缓冲区管理
-#define PACKET_BUFFER_SIZE  512
-#define MIN_PACKET_SIZE     9
-#define PROTOCOL_HEADER_0   0x41  // 'A'
-#define PROTOCOL_HEADER_1   0x54  // 'T'
+#define PACKET_BUFFER_SIZE      512
+#define SMALLEST_PACKET_SIZE    9
+#define PROTOCOL_HEADER_0       0x41  // 'A'
+#define PROTOCOL_HEADER_1       0x54  // 'T'
 
 #define UART_TX_PIN         GPIO_NUM_4
 #define UART_RX_PIN         GPIO_NUM_5
@@ -92,16 +92,12 @@ static int find_complete_packet(packet_buffer_t *buf, uint16_t *packet_len)
 {
     uint16_t available = buffer_data_length(buf);
     
-    if (available < MIN_PACKET_SIZE) {
+    if (available < SMALLEST_PACKET_SIZE) {
         return -1; // 数据不足，等待更多数据
     }
     
-    // 临时缓冲区用于检查数据包头
-    uint8_t temp_buf[MIN_PACKET_SIZE];
-    buffer_peek(buf, temp_buf, MIN_PACKET_SIZE);
-    
     // 查找数据包头 "AT" (0x41 0x54)
-    for (uint16_t i = 0; i <= available - MIN_PACKET_SIZE; i++) {
+    for (uint16_t i = 0; i <= available - SMALLEST_PACKET_SIZE; i++) {
         uint8_t header_buf[2];
         uint16_t peek_pos = (buf->read_pos + i) % PACKET_BUFFER_SIZE;
         
@@ -116,8 +112,13 @@ static int find_complete_packet(packet_buffer_t *buf, uint16_t *packet_len)
                 uint16_t payload_len = (buf->buffer[len_pos] << 8) |
                                      buf->buffer[(len_pos + 1) % PACKET_BUFFER_SIZE];
                 
-                uint16_t total_packet_len = 9 + payload_len; // 8字节头 + payload + 1字节校验
+                uint16_t total_packet_len = SMALLEST_PACKET_SIZE + payload_len; // 8字节头 + payload + 1字节校验
                 
+                if (total_packet_len > PACKET_BUFFER_SIZE) {
+                    buffer_consume(buf, SMALLEST_PACKET_SIZE);
+                    continue;
+                }
+
                 // 检查是否有完整数据包
                 if (available - i >= total_packet_len) {
                     if (i > 0) {
@@ -128,17 +129,20 @@ static int find_complete_packet(packet_buffer_t *buf, uint16_t *packet_len)
                     *packet_len = total_packet_len;
                     return 0; // 找到完整数据包
                 } else {
+                    hal_log_warn("Incomplete packet, waiting for more data");
                     return -1; // 数据包不完整，等待更多数据
                 }
             } else {
+                hal_log_err("Insufficient data to read length field");
                 return -1; // 数据不足，等待更多数据
             }
         }
     }
     
-    // 没找到有效包头，保留最后MIN_PACKET_SIZE-1字节，丢弃其他数据
-    if (available > MIN_PACKET_SIZE - 1) {
-        uint16_t discard_len = available - (MIN_PACKET_SIZE - 1);
+    // 没找到有效包头，保留最后SMALLEST_PACKET_SIZE-1字节，丢弃其他数据
+    if (available > SMALLEST_PACKET_SIZE - 1) {
+        uint16_t discard_len = available - (SMALLEST_PACKET_SIZE - 1);
+        hal_log_hex_err(buf, discard_len);
         buffer_consume(buf, discard_len);
         hal_log_warn("Discarded %d bytes, no valid packet header found", discard_len);
     }
@@ -239,6 +243,12 @@ void uart_recvive_task(void *pvParameters)
             if (buffer_available_space(&rx_buffer) < UART_RX_BUF_SIZE) {
                 hal_log_warn("Buffer usage high: %d/%d bytes",
                            buffer_data_length(&rx_buffer), PACKET_BUFFER_SIZE);
+
+                hal_log_hex_err(rx_buffer.buffer, rx_buffer.data_len);
+                if (buffer_data_length(&rx_buffer) == PACKET_BUFFER_SIZE) {
+                    hal_log_err("Buffer overflow, dropping data");
+                    buffer_init(&rx_buffer);
+                }
             }
         }
     }
