@@ -51,11 +51,10 @@ int air_conditioner_set_timer(uint32_t piid, uint32_t timestamp, uint32_t countd
 {
     timer_task_t *task = NULL;
     if (piid == AC_PIID_COUNTDOWN_TIMER) {
+        delete_oneshot_task(timer_props[TIMER_PROP_MAX_NUM - 1].timer_id);
         if (valid) {
             task = create_oneshot_task_delay(TIMER_DEFAULT_NAME, countdown_sec, air_conditioner_timer_cb, (void *)on_off);
             if (!task) return -1;
-        } else {
-            delete_oneshot_task(timer_props[TIMER_PROP_MAX_NUM - 1].timer_id);
         }
         timer_props[TIMER_PROP_MAX_NUM - 1].is_countdown = true;
         timer_props[TIMER_PROP_MAX_NUM - 1].timestamp_sec = timestamp;
@@ -69,26 +68,23 @@ int air_conditioner_set_timer(uint32_t piid, uint32_t timestamp, uint32_t countd
         }
     } else {
         int index = piid - AC_PIID_TIMER_1;
+        delete_oneshot_task(timer_props[index].timer_id);
         if (valid) {
             task = create_oneshot_task_timestamp(TIMER_DEFAULT_NAME, timestamp, air_conditioner_timer_cb, (void *)on_off);
             if (!task) return -1; 
-        } else {
-            delete_oneshot_task(timer_props[index].timer_id);
-        }       
+        } 
         timer_props[index].is_countdown = true;
         timer_props[index].timestamp_sec = timestamp;
         timer_props[index].countdown_sec = countdown_sec;
         timer_props[index].on_off = on_off;
         timer_props[index].valid = valid;
         if (task) {
-            timer_props[TIMER_PROP_MAX_NUM - 1].timer_id = task->id;
+            timer_props[index].timer_id = task->id;
         } else {
-            timer_props[TIMER_PROP_MAX_NUM - 1].timer_id = 0;
+            timer_props[index].timer_id = 0;
         }
     }
-    // int ret = set_timer_props(timer_props);
     int ret = set_timer_props();
-    hal_log_err("set_timer_props: %d", ret);
     if (ret == ESP_OK) {
         hal_log_debug("save timer props success");
     } else {

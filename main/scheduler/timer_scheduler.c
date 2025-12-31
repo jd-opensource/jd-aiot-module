@@ -59,6 +59,7 @@ int task_compare(timer_task_node_t *a, timer_task_node_t *b)
 
 int delete_oneshot_task(uint32_t id)
 {
+    hal_log_debug("Deleting task: (ID: %u)", id);
     xSemaphoreTake(timer_mutex, portMAX_DELAY);
     timer_task_node_t *elt, *tmp;
     
@@ -70,6 +71,7 @@ int delete_oneshot_task(uint32_t id)
 
     DL_FOREACH_SAFE(g_timer_manager.head, elt, tmp) {
         if (elt->task.id == id) {
+            hal_log_info("Deleting task: %s (ID: %u)", elt->task.name, elt->task.id);
             DL_DELETE(g_timer_manager.head, elt);
             g_timer_manager.task_count--;
             free(elt);
