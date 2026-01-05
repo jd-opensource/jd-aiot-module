@@ -64,6 +64,9 @@ typedef struct {
 #define FIELD_PAYLOAD                       "payload"
 #define FIELD_TOPIC                         "topic"
 #define FIELD_DID                           "did"
+#define FIELD_PID                           "productId"
+#define FIELD_MODEL_VERSION                 "productVersion"
+
 
 #define FIELD_VALUE                         "value"
 
@@ -927,7 +930,13 @@ cJSON *xiot_summary_change_message_create(const char *id, xiot_dev_summary_t *de
     cJSON *summary = cJSON_AddObjectToObject(payload, "summary");
     cJSON_AddNumberToObject(payload, FIELD_TIMESTAMP, time(NULL));
 
-    cJSON_AddStringToObject(summary, FIELD_TYPE, dev_summary->dev_type);
+    if (dev_summary->dev_type != NULL) {
+        cJSON_AddStringToObject(summary, FIELD_TYPE, dev_summary->dev_type);
+    } else {
+        cJSON_AddNumberToObject(summary, FIELD_PID, dev_summary->pid);
+        cJSON_AddNumberToObject(summary, FIELD_MODEL_VERSION, dev_summary->feature_version);
+    }
+    
     cJSON_AddBoolToObject(summary, "online", dev_summary->online);
     cJSON_AddStringToObject(summary, "protocol", dev_summary->protocol);
     cJSON_AddStringToObject(summary, "parentId", dev_summary->parentId);
@@ -953,7 +962,12 @@ cJSON *xiot_child_add_message_create(const char *id, const char *parent_did, xio
 
         cJSON_AddStringToObject(child, FIELD_DID, dev_summary[i].did);
         cJSON *summary = cJSON_AddObjectToObject(child, "summary");
-        cJSON_AddStringToObject(summary, FIELD_TYPE, dev_summary[i].dev_type);
+        if (dev_summary[i].dev_type != NULL) {
+            cJSON_AddStringToObject(summary, FIELD_TYPE, dev_summary[i].dev_type);
+        } else {
+            cJSON_AddNumberToObject(summary, FIELD_PID, dev_summary[i].pid);
+            cJSON_AddNumberToObject(summary, FIELD_MODEL_VERSION, dev_summary[i].feature_version);
+        }
         cJSON_AddBoolToObject(summary, "online", dev_summary[i].online);
         cJSON_AddStringToObject(summary, "protocol", dev_summary[i].protocol);
         cJSON_AddStringToObject(summary, "parentId", dev_summary[i].parentId);
@@ -1078,7 +1092,13 @@ cJSON *xiot_get_children_result_iq_create(const char *id, xiot_dev_summary_t dev
 
         cJSON_AddStringToObject(child, FIELD_DID, dev_summary[i].did);
         cJSON *summary = cJSON_AddObjectToObject(child, "summary");
-        cJSON_AddStringToObject(summary, FIELD_TYPE, dev_summary[i].dev_type);
+        if (dev_summary[i].dev_type != NULL) {
+            cJSON_AddStringToObject(summary, FIELD_TYPE, dev_summary[i].dev_type);
+        } else {
+            cJSON_AddNumberToObject(summary, FIELD_PID, dev_summary[i].pid);
+            cJSON_AddNumberToObject(summary, FIELD_MODEL_VERSION, dev_summary[i].feature_version);
+        }
+        
         cJSON_AddBoolToObject(summary, "online", dev_summary[i].online);
         cJSON_AddStringToObject(summary, "protocol", dev_summary[i].protocol);
         cJSON_AddStringToObject(summary, "parentId", dev_summary[i].parentId);

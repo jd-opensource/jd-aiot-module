@@ -4,7 +4,7 @@
 #include <unistd.h>
 #include <stdlib.h>
 
-
+#include "xcp_demo.h"
 
 static void xcp_connect_cb(void *param, int is_connect)
 {

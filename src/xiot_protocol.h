@@ -51,6 +51,8 @@ typedef struct xiot_props_s {
 typedef struct {
     const char *did;
     const char *dev_type;
+    int pid;
+    int feature_version;
     const char *parentId;
     const char *protocol;
     int online;
