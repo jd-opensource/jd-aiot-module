@@ -179,7 +179,7 @@ static int property_value_set(uint8_t type, uint8_t *payload, xiot_prop_val_t *v
 
 void protocol_prop_change_rsp(uint8_t *payload,  uint16_t payload_len)
 {
-    uart_protocol_send(PROTOCOL_CMD_PROP_CHANGE_REPORT_RSP, payload, payload_len, 0, NULL, NULL);
+    uart_protocol_send(PROTOCOL_CMD_PROP_CHANGE_REPORT_RSP, 0, payload, payload_len, 0, NULL, NULL);
 }
 
 void protocol_prop_change(uint8_t *payload, uint16_t payload_len, void *user_data)
@@ -225,7 +225,7 @@ void protocol_prop_change(uint8_t *payload, uint16_t payload_len, void *user_dat
 
 void protocol_event_notify_rsp(uint8_t *payload, uint16_t payload_len)
 {
-    uart_protocol_send(PROTOCOL_CMD_EVENT_TRIGGER_REPORT_RSP, payload, payload_len, 0, NULL, NULL);
+    uart_protocol_send(PROTOCOL_CMD_EVENT_TRIGGER_REPORT_RSP, 0, payload, payload_len, 0, NULL, NULL);
 }
 
 void protocol_event_notify(uint8_t *payload, uint16_t payload_len, void *user_data)
@@ -260,7 +260,7 @@ void protocol_event_notify(uint8_t *payload, uint16_t payload_len, void *user_da
 
 void protocol_prop_notify_rsp(uint8_t *payload, uint16_t payload_len)
 {
-    uart_protocol_send(PROTOCOL_CMD_PROP_NOTIFY_REPORT_RSP, payload, payload_len, 0, NULL, NULL);
+    uart_protocol_send(PROTOCOL_CMD_PROP_NOTIFY_REPORT_RSP, 0, payload, payload_len, 0, NULL, NULL);
 }
 
 void protocol_prop_notify(uint8_t *payload, uint16_t payload_len, void *user_data)
@@ -411,7 +411,7 @@ void protocol_prop_read(const char *id, xiot_query_read_prop_params_t *read_prop
         }
     }
     payload[0] = protocol_cnt;
-    uart_protocol_send(PROTOCOL_CMD_PROP_READ, payload, offset, PROTOCOL_PROP_READ_RESULT_TIMEOUT, protocol_prop_read_rsp_cb, (void *)p_result);
+    uart_protocol_send(PROTOCOL_CMD_PROP_READ, PROTOCOL_CMD_PROP_READ_RSP, payload, offset, PROTOCOL_PROP_READ_RESULT_TIMEOUT, protocol_prop_read_rsp_cb, (void *)p_result);
     free(payload);    
 }
 
@@ -557,7 +557,7 @@ void protocol_prop_write(const char *id, xiot_query_write_prop_params_t *write_p
         
     }
     payload[0] = protocol_cnt;
-    uart_protocol_send(PROTOCOL_CMD_METHOD_WEITE, payload, offset, PROTOCOL_PROP_WRITE_RESULT_TIMEOUT, protocol_prop_write_rsp_cb, (void *)p_result);
+    uart_protocol_send(PROTOCOL_CMD_METHOD_WEITE, PROTOCOL_CMD_METHOD_WRITE_RSP, payload, offset, PROTOCOL_PROP_WRITE_RESULT_TIMEOUT, protocol_prop_write_rsp_cb, (void *)p_result);
     free(payload);
 }
 
@@ -630,7 +630,7 @@ void protocol_invoke_action(const char *id, xiot_query_action_params_t *action_i
         value_to_protocol(action_in->actions[0].args[i].vals, &payload[offset]);
     }
 
-    uart_protocol_send(PROTOCOL_CMD_METHOD_INVOKE_ACTION, payload, offset, PROTOCOL_PROP_INVOKE_ACTION_TIMEOUT, protocol_invoke_action_rsp_cb, (void *)p_result);
+    uart_protocol_send(PROTOCOL_CMD_METHOD_INVOKE_ACTION, PROTOCOL_CMD_METHOD_INVOKE_ACTION_RSP, payload, offset, PROTOCOL_PROP_INVOKE_ACTION_TIMEOUT, protocol_invoke_action_rsp_cb, (void *)p_result);
     free(payload);
 }
 

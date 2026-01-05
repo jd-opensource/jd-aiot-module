@@ -24,6 +24,7 @@ typedef enum {
 typedef void (*uart_rsp_cb_t)(uint8_t *payload, uint16_t payload_len, void *user_data);
 typedef struct {
     uint16_t action_id;
+    uint16_t rsp_action_id;
     uint8_t payload[PROTOCOL_PAYLOAD_MAX_SZIE];
     uint16_t payload_len;
     uint32_t timeout_ms;
@@ -40,7 +41,7 @@ void uart_handler(void);
 
 bool uart_transceiver_send(uart_cmd_t *cmd);
 
-void uart_protocol_send(uint16_t action_id, uint8_t *payload, uint16_t payload_len, uint32_t timeout_ms, uart_rsp_cb_t rsp_cb, void *user_data);
+void uart_protocol_send(uint16_t action_id, uint16_t rsp_action_id, uint8_t *payload, uint16_t payload_len, uint32_t timeout_ms, uart_rsp_cb_t rsp_cb, void *user_data);
 
 #ifdef __cplusplus
 }

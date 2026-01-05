@@ -48,6 +48,7 @@ typedef struct {
     uart_cmd_t current_cmd;
     bool waiting_rsp;
     uart_async_cb_t async_cb;
+    TaskHandle_t send_task_handle;
 }uart_t;
 
 uart_t *_g_uart = NULL;
@@ -61,11 +62,12 @@ static uint8_t calculate_checksum(const uint8_t *data, uint16_t length)
     return sum & 0xFF;
 }
 
-void uart_protocol_send(uint16_t action_id, uint8_t *payload, uint16_t payload_len, uint32_t timeout_ms, uart_rsp_cb_t rsp_cb, void *user_data)
+void uart_protocol_send(uint16_t action_id, uint16_t rsp_action_id, uint8_t *payload, uint16_t payload_len, uint32_t timeout_ms, uart_rsp_cb_t rsp_cb, void *user_data)
 {
     uart_cmd_t cmd = {0};
     
     cmd.action_id = action_id;
+    cmd.rsp_action_id = rsp_action_id;
     memcpy(cmd.payload, payload, payload_len);
     cmd.payload_len = payload_len;
     cmd.timeout_ms = timeout_ms;
@@ -153,7 +155,10 @@ static error_code_t on_frame_received(uint8_t *data, uint16_t length)
         return ERROR_CHECKSUM;
     }
 
-    if (_g_uart->waiting_rsp && action_id == _g_uart->current_cmd.action_id) {
+    if (_g_uart->waiting_rsp && action_id == _g_uart->current_cmd.rsp_action_id) {
+        if (_g_uart->send_task_handle != NULL) {
+            xTaskNotifyGive(_g_uart->send_task_handle);
+        }
         _g_uart->waiting_rsp = false;
         if (_g_uart->current_cmd.rsp_cb) {
             _g_uart->current_cmd.rsp_cb(payload, payload_len, _g_uart->current_cmd.user_data);
@@ -424,6 +429,6 @@ void uart_handler(void)
     }
 
     xTaskCreate(uart_recvive_task, "uart_recvive_task", 4096, NULL, 5, NULL);
-    xTaskCreate(uart_send_task, "uart_send_task", 4096, NULL, 5, NULL);
+    xTaskCreate(uart_send_task, "uart_send_task", 4096, NULL, 5, &_g_uart->send_task_handle);
 }
 
