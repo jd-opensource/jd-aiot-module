@@ -3,6 +3,8 @@
 #include <time.h>
 #include <stdlib.h>
 #include <stdio.h>
+#include <math.h>
+#include <float.h>
 #include "xiot_protocol.h"
 #include "hal_log.h"
 
@@ -89,6 +91,29 @@ do { \
         fail_call; \
     } \
 } while (0)
+
+/**
+ * @brief 判断cJSON数值节点是否为整数
+ * 
+ * @param item cJSON数值节点
+ * @return int 1: 是整数，0: 是浮点数， -1: 不是数值类型
+ */
+int cJSON_IsInteger(const cJSON *item)
+{
+    if (!cJSON_IsNumber(item)) {
+        return -1;
+    }
+
+    if (fabs(item->valuedouble) > 1e15) {
+        return 0;
+    }
+
+    if (fabs(item->valuedouble - (double)item->valueint) < DBL_EPSILON) {
+        return 1;
+    }
+
+    return 0;
+}
 
 static void did_vector_release(did_vector_t *did_vector)
 {
@@ -192,8 +217,13 @@ static int get_property_value(cJSON *value, xiot_prop_val_t *val, int has_combin
         val->type = XIOT_PROPERTY_TYPE_STRING;
         val->s = strdup(cJSON_GetStringValue(value));
     } else if (cJSON_IsNumber(value)) {
-        val->type = XIOT_PROPERTY_TYPE_NUMBER;
-        val->f = cJSON_GetNumberValue(value);
+        if (cJSON_IsInteger(value) == 0) {
+            val->type = XIOT_PROPERTY_TYPE_INT32;
+            val->i = value->valueint;
+        } else {
+            val->type = XIOT_PROPERTY_TYPE_NUMBER;
+            val->f = cJSON_GetNumberValue(value);
+        }
     } else if (cJSON_IsArray(value)) {
         if (!has_combination)
             return -1;
