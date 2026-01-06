@@ -25,18 +25,25 @@
 
 //int detect_flag = 0;
 static const esp_afe_sr_iface_t *afe_handle = NULL;
-static volatile int task_flag = 0;
 static ringbuf_handle_t __rb_data = NULL;
-static volatile int talk_flag = 0;
+
+static volatile uint8_t task_flag = 0;
+static volatile uint8_t talk_flag = 0;
+static volatile uint8_t mic_flag = 1;
 
 int get_talk_status()
 {
     return talk_flag;
 }
 
-void set_talk_status(int talk)
+void set_talk_status(uint8_t talk)
 {
     talk_flag = talk;
+}
+
+void set_mic_status(uint8_t mic)
+{
+    mic_flag = mic;
 }
 
 void feed_Task(void *arg)
@@ -51,8 +58,8 @@ void feed_Task(void *arg)
 
     while (task_flag) {
         esp_get_feed_data(true, i2s_buff, audio_chunksize * sizeof(int16_t) * feed_channel);
-
-        afe_handle->feed(afe_data, i2s_buff);
+        if (mic_flag)
+            afe_handle->feed(afe_data, i2s_buff);
     }
     if (i2s_buff) {
         free(i2s_buff);
@@ -76,7 +83,8 @@ void detect_Task(void *arg)
         afe_fetch_result_t* res = afe_handle->fetch(afe_data); 
         if (!res || res->ret_value == ESP_FAIL) {
             printf("fetch error!\n");
-            break;
+            continue;
+            //break;
         }
         // printf("vad state: %d\n", res->vad_state);
 
@@ -98,10 +106,10 @@ void detect_Task(void *arg)
                 }
             } else {
                 talk_flag = 1;
-                if (rb_bytes_available(__rb_data) < (afe_chunksize * 1 * sizeof(int16_t))) {
-                    printf("ERROR! rb_debug[1] slow!!!\n");
-                } else {
+                if (rb_bytes_available(__rb_data) >= (afe_chunksize * 1 * sizeof(int16_t))) {
                     rb_write(__rb_data, (char *)res->data, afe_chunksize * 1 * sizeof(int16_t), 10/portTICK_PERIOD_MS);
+                } else {
+                     printf("ERROR! rb_debug[1] slow!!!\n");
                 }
             }
         }      
@@ -153,9 +161,14 @@ void afe_init(joyinside_event_cb_t wake_up_process, void *wakeup_params)
     afe_config_free(afe_config);
     
     task_flag = 1;
-    xTaskCreatePinnedToCore(&feed_Task, "feed", 8 * 1024, (void*)afe_data, 8, NULL, 0);
-    xTaskCreatePinnedToCore(&detect_Task, "detect", 4 * 1024, (void*)afe_data, 8, NULL, 1);
+    xTaskCreatePinnedToCore(&feed_Task, "feed", 3 * 1024, (void*)afe_data, 10, NULL, 0);
+    xTaskCreatePinnedToCore(&detect_Task, "detect", 3 * 1024, (void*)afe_data, 10, NULL, 1);
     joyinside_event_register(JOYINSIDE_WAKEUP_EVENT, wake_up_process, wakeup_params);
+}
+
+void afe_audio_reset()
+{
+    rb_reset(__rb_data);
 }
 
 int get_afe_auido(char *buf, int len, int timeout_ms)
