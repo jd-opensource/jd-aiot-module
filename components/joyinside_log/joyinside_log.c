@@ -9,31 +9,31 @@
 #include "joyinside_log.h"
 #include "joyinside_time.h"
 
-#define HAS_LOG_COLORS 1
-#ifdef HAS_LOG_COLORS
-#define LOG_COLOR_BLACK     "30"
-#define LOG_COLOR_RED       "31"
-#define LOG_COLOR_GREEN     "32"
-#define LOG_COLOR_BROWN     "33"
-#define LOG_COLOR_BLUE      "34"
-#define LOG_COLOR_PURPLE    "35"
-#define LOG_COLOR_CYAN      "36"
-#define LOG_COLOR(COLOR)    "\033[0;" COLOR "m"
-#define LOG_BOLD(COLOR)     "\033[1;" COLOR "m"
-#define LOG_RESET_COLOR     "\033[0m"
-#define LOG_COLOR_E         LOG_COLOR(LOG_COLOR_RED) 
-#define LOG_COLOR_W         LOG_COLOR(LOG_COLOR_BROWN)
-#define LOG_COLOR_I         LOG_COLOR(LOG_COLOR_GREEN)
-#define LOG_COLOR_D         ""
-#define LOG_COLOR_V         ""
-#else //HAS_LOG_COLORS
-#define LOG_COLOR_E         ""
-#define LOG_COLOR_W         ""
-#define LOG_COLOR_I         ""
-#define LOG_COLOR_D         ""
-#define LOG_COLOR_V         ""
-#define LOG_RESET_COLOR     ""
-#endif //HAS_LOG_COLORS
+#define HAS__JS_LOG_COLORS 1
+#ifdef HAS__JS_LOG_COLORS
+#define _JS_LOG_COLOR_BLACK     "30"
+#define _JS_LOG_COLOR_RED       "31"
+#define _JS_LOG_COLOR_GREEN     "32"
+#define _JS_LOG_COLOR_BROWN     "33"
+#define _JS_LOG_COLOR_BLUE      "34"
+#define _JS_LOG_COLOR_PURPLE    "35"
+#define _JS_LOG_COLOR_CYAN      "36"
+#define _JS_LOG_COLOR(COLOR)    "\033[0;" COLOR "m"
+#define _JS_LOG_BOLD(COLOR)     "\033[1;" COLOR "m"
+#define _JS_LOG_RESET_COLOR     "\033[0m"
+#define _JS_LOG_COLOR_E         _JS_LOG_COLOR(_JS_LOG_COLOR_RED) 
+#define _JS_LOG_COLOR_W         _JS_LOG_COLOR(_JS_LOG_COLOR_BROWN)
+#define _JS_LOG_COLOR_I         _JS_LOG_COLOR(_JS_LOG_COLOR_GREEN)
+#define _JS_LOG_COLOR_D         ""
+#define _JS_LOG_COLOR_V         ""
+#else //HAS__JS_LOG_COLORS
+#define _JS_LOG_COLOR_E         ""
+#define _JS_LOG_COLOR_W         ""
+#define _JS_LOG_COLOR_I         ""
+#define _JS_LOG_COLOR_D         ""
+#define _JS_LOG_COLOR_V         ""
+#define _JS_LOG_RESET_COLOR     ""
+#endif //HAS__JS_LOG_COLORS
 
 
 static int _joyinside_log_level = JOYINSIDE_LOG_LEVEL_VERBOSE;
@@ -114,30 +114,30 @@ void joyinside_log_printf(int level, const char *fmt, ...)
     switch (level)
     {
     case JOYINSIDE_LOG_LEVEL_VERBOSE:
-        color = LOG_COLOR_V;
+        color = _JS_LOG_COLOR_V;
         level_str = "V";
         break;
     case JOYINSIDE_LOG_LEVEL_DEBUG:
-        color = LOG_COLOR_D;
+        color = _JS_LOG_COLOR_D;
         level_str = "D";
         break;
     case JOYINSIDE_LOG_LEVEL_INFO:
-        color = LOG_COLOR_I;
+        color = _JS_LOG_COLOR_I;
         level_str = "I";
         break;
     case JOYINSIDE_LOG_LEVEL_WARNING:
-        color = LOG_COLOR_W;
+        color = _JS_LOG_COLOR_W;
         level_str = "W";
         break;
     case JOYINSIDE_LOG_LEVEL_ERROR:
-        color = LOG_COLOR_E;
+        color = _JS_LOG_COLOR_E;
         level_str = "E";
         break;
     }
 
     char time_str[32] = {0x00};
     joyinside_date_ms_str(time_str);
-    __joyinside_log_func("%s[%s][%s]: %s%s\n", color, level_str, time_str, buf, LOG_RESET_COLOR);
+    __joyinside_log_func("%s[%s][%s]: %s%s\n", color, level_str, time_str, buf, _JS_LOG_RESET_COLOR);
 
     return;
 }
