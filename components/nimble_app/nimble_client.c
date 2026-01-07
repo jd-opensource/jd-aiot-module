@@ -28,7 +28,7 @@
 /* ========== 常量定义 ========== */
 #define INIT_PACKET_MAX_RETRIES         5               // 初始化数据包最大重试次数
 #define INIT_PACKET_RETRY_DELAY_MS      500             // 初始化数据包重试延迟
-#define TARGET_DEVICE_RSSI_THRESHOLD    -60             // 目标设备RSSI阈值
+#define TARGET_DEVICE_RSSI_THRESHOLD    -75             // 目标设备RSSI阈值
 #define SCAN_RESTART_DELAY_MS           100             // 扫描重启延迟
 
 /* ========== 内部数据结构和变量 ========== */
@@ -737,6 +737,9 @@ int nimble_client_handle_gap_event(struct ble_gap_event *event, void *arg)
                 hal_log_info("Locate the target device, RSSI: %d", event->disc.rssi);
                 int ret = check_target_ad_type(event->disc.data, event->disc.length_data);
                 if (ret == BLE_AD_DATA_TYPE_BIND) {
+                    if (event->disc.rssi < TARGET_DEVICE_RSSI_THRESHOLD) {
+                        return 0;
+                    }
                     hal_log_info("BLE_AD_DATA_TYPE_BIND");
                     is_bind_request = true;
                 } else if (ret == BLE_AD_DATA_TYPE_RETURN_LINK) {
@@ -745,10 +748,9 @@ int nimble_client_handle_gap_event(struct ble_gap_event *event, void *arg)
                 } else {
                     return 0;
                 }
-                if (event->disc.rssi > TARGET_DEVICE_RSSI_THRESHOLD) {
-                    /* 连接到目标设备 */
-                    nimble_client_connect_to_device(&event->disc.addr);
-                }
+                /* 连接到目标设备 */
+                nimble_client_connect_to_device(&event->disc.addr);
+                // }
             }
         }
         return 0;
