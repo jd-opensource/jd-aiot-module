@@ -651,14 +651,16 @@ static inline void property_val_release(xiot_prop_val_t *val)
             xiot_prop_val_t *v = p->vals + i;
             property_val_release(v);
         }
-        free(p->infos);
-        free(p->vals);
-        free(p);
+        free(p->infos); p->infos = NULL;
+        free(p->vals); p->vals = NULL;
+        free(p); val->p = NULL;
         return;
     }
 
-    if (val->type == XIOT_PROPERTY_TYPE_STRING)
+    if (val->type == XIOT_PROPERTY_TYPE_STRING) {
         free(val->s);
+        val->s = NULL;
+    }
 }
 
 static inline void property_val_array_free(xiot_prop_val_t vals[], int cnt)
@@ -666,7 +668,7 @@ static inline void property_val_array_free(xiot_prop_val_t vals[], int cnt)
     for (int i = 0; i < cnt; i++)
         property_val_release(vals + i);
 
-    free(vals);
+    free(vals); vals = NULL;
 }
 
 static inline void action_release(xiot_action_t *action)
@@ -675,6 +677,7 @@ static inline void action_release(xiot_action_t *action)
         property_val_array_free(action->args[i].vals, action->args[i].val_cnt);
 
     free(action->args);
+    action->args = NULL;
 }
 
 static inline void action_array_free(xiot_action_t actions[], int cnt)
@@ -687,17 +690,20 @@ static inline void action_array_free(xiot_action_t actions[], int cnt)
 
 void xiot_action_result_release(xiot_action_result_t *result)
 {
+    if (!result) return;
     xiot_prop_arg_t *args = result->action.args;
     int arg_cnt = result->action.arg_cnt;
     for (int i = 0; i < arg_cnt; i++) {
         xiot_prop_arg_t *arg = args + i;
-        for (int j = 0; j < arg->val_cnt; j++) {
+        for (int j = 0; arg && j < arg->val_cnt; j++) {
             xiot_prop_val_t *val = arg->vals + j;
             property_val_release(val);
         }
         free(arg->vals);
+        arg->vals = NULL;
     }
     free(args);
+    result->action.args = NULL;
 }
 
 void xiot_cloud_msg_free(xiot_cloud_msg_t *msg)

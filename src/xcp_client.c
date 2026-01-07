@@ -299,7 +299,6 @@ static void *xcp_client_thread(void *p)
     return NULL;
 }
 
-
 int xcp_client_start(void *p)
 {
     xcp_client_ctx_t *ctx = (xcp_client_ctx_t *)p;
