@@ -10,6 +10,7 @@ int hal_kv_set(const char *key, const void *val, int len);
 int hal_kv_get(const char *key, void *buf, int *len);
 int hal_kv_del(const char *key);
 
+void hal_kv_partition_init(const char *partition);
 int hal_kv_custom_set(const char *namespace_name, const char *key, const void *val, int len);
 int hal_kv_custom_get(const char *namespace_name, const char *key, void *buf, int *len);
 int hal_kv_custom_del(const char *namespace_name, const char *key);

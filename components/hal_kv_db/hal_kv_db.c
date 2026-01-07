@@ -77,6 +77,17 @@ int hal_kv_del(const char *key)
     return err;
 }
 
+void hal_kv_partition_init(const char *partition)
+{
+    esp_err_t err = nvs_flash_init_partition(partition);
+    if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
+        hal_log_warn("nva no_free_pages or new_version_found, reset!");
+        ESP_ERROR_CHECK(nvs_flash_erase_partition(partition));
+        err = nvs_flash_init_partition(partition);
+    }
+    ESP_ERROR_CHECK(err);
+}
+
 int hal_kv_custom_set(const char *namespace_name, const char *key, const void *val, int len)
 {
     //hal_log_verbose("key:%s, val:", key);
@@ -84,7 +95,7 @@ int hal_kv_custom_set(const char *namespace_name, const char *key, const void *v
 
     nvs_handle_t handle;
     esp_err_t err;
-    ESP_ERROR_CHECK(nvs_open(namespace_name, NVS_READWRITE, &handle));
+    ESP_ERROR_CHECK(nvs_open_from_partition(namespace_name, namespace_name, NVS_READWRITE, &handle));
     err = nvs_set_blob(handle, key, val, len);
     if (err != ESP_OK) return err;
     err = nvs_commit(handle);
@@ -100,7 +111,7 @@ int hal_kv_custom_get(const char *namespace_name, const char *key, void *buf, in
     nvs_handle_t handle;
     esp_err_t err;
     size_t required_size = 0;
-    ESP_ERROR_CHECK(nvs_open(namespace_name, NVS_READWRITE, &handle));
+    ESP_ERROR_CHECK(nvs_open_from_partition(namespace_name, namespace_name, NVS_READWRITE, &handle));
     err = nvs_get_blob(handle, key, NULL, &required_size);
     if (err != ESP_OK) {
         //hal_log_warn("key:%s not found", key);
@@ -122,7 +133,7 @@ int hal_kv_custom_del(const char *namespace_name, const char *key)
 
     nvs_handle_t handle;
     esp_err_t err;
-    ESP_ERROR_CHECK(nvs_open(namespace_name, NVS_READWRITE, &handle));
+    ESP_ERROR_CHECK(nvs_open_from_partition(namespace_name, namespace_name, NVS_READWRITE, &handle));
     err = nvs_erase_key(handle, key);
     nvs_close(handle);
     if (err != ESP_OK) {
