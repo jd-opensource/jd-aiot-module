@@ -264,7 +264,7 @@ static void *xcp_client_thread(void *p)
                 if (cloud_msg) {
                     ret = _cloud_msg_pre_process(ctx, cloud_msg);
                     if (ret != 0 && ctx->msg_cb)
-                        ctx->msg_cb(ctx->param, cloud_msg);
+                        ctx->msg_cb(ctx, cloud_msg, ctx->param);
                     xiot_cloud_msg_free(cloud_msg);
                 } else {
                     hal_log_warn("cloud msg parse fail");
