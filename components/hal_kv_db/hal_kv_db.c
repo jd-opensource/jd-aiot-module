@@ -88,14 +88,14 @@ void hal_kv_partition_init(const char *partition)
     ESP_ERROR_CHECK(err);
 }
 
-int hal_kv_custom_set(const char *namespace_name, const char *key, const void *val, int len)
+int hal_kv_custom_set(const char *partition, const char *namespace_name, const char *key, const void *val, int len)
 {
     //hal_log_verbose("key:%s, val:", key);
     //hal_log_printf_hex(HAL_LOG_LEVEL_VERBOSE, val, len);
 
     nvs_handle_t handle;
     esp_err_t err;
-    ESP_ERROR_CHECK(nvs_open_from_partition(namespace_name, namespace_name, NVS_READWRITE, &handle));
+    ESP_ERROR_CHECK(nvs_open_from_partition(partition, namespace_name, NVS_READWRITE, &handle));
     err = nvs_set_blob(handle, key, val, len);
     if (err != ESP_OK) return err;
     err = nvs_commit(handle);
@@ -104,14 +104,14 @@ int hal_kv_custom_set(const char *namespace_name, const char *key, const void *v
     nvs_close(handle);
     return err;
 }
-int hal_kv_custom_get(const char *namespace_name, const char *key, void *buf, int *len)
+int hal_kv_custom_get(const char *partition, const char *namespace_name, const char *key, void *buf, int *len)
 {
     //hal_log_verbose("key:%s, len=%d", key, *len);
 
     nvs_handle_t handle;
     esp_err_t err;
     size_t required_size = 0;
-    ESP_ERROR_CHECK(nvs_open_from_partition(namespace_name, namespace_name, NVS_READWRITE, &handle));
+    ESP_ERROR_CHECK(nvs_open_from_partition(partition, namespace_name, NVS_READWRITE, &handle));
     err = nvs_get_blob(handle, key, NULL, &required_size);
     if (err != ESP_OK) {
         //hal_log_warn("key:%s not found", key);
@@ -127,13 +127,13 @@ int hal_kv_custom_get(const char *namespace_name, const char *key, void *buf, in
     nvs_close(handle);
     return err;
 }
-int hal_kv_custom_del(const char *namespace_name, const char *key)
+int hal_kv_custom_del(const char *partition, const char *namespace_name, const char *key)
 {
     //hal_log_verbose("key:%s", key);
 
     nvs_handle_t handle;
     esp_err_t err;
-    ESP_ERROR_CHECK(nvs_open_from_partition(namespace_name, namespace_name, NVS_READWRITE, &handle));
+    ESP_ERROR_CHECK(nvs_open_from_partition(partition, namespace_name, NVS_READWRITE, &handle));
     err = nvs_erase_key(handle, key);
     nvs_close(handle);
     if (err != ESP_OK) {
