@@ -142,8 +142,8 @@ info_status_t devinfo_check()
         goto devinfo_check_end;
     }
 
-    if (get_info_by_key(JOYINSIDE_KV_JOYINSIDE_VENDID, tmp, STRING_MAX) != JOYINSIDE_OK) {
-        joyinside_log_info("Get the vendid info faied");
+    if (get_info_by_key(JOYINSIDE_KV_JOYINSIDE_VENDORID, tmp, STRING_MAX) != JOYINSIDE_OK) {
+        joyinside_log_info("Get the vendorid info faied");
         status = JOYINSIDE_INFO_STATE_NOT_JOYINSIDE_INFO;
         goto devinfo_check_end;
     }
