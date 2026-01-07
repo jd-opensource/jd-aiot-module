@@ -291,9 +291,9 @@ static int public_config_process(unsigned char *response, int len, void *params)
     }
 
     #if 0
-    if ( global_get_token()) {     
+    if ( global_get_cert_token()) {     
 
-        if (request_dev_cert(global_get_token(), cert_url_obj->valuestring) != JOYINSIDE_OK) {
+        if (request_dev_cert(global_get_cert_token(), cert_url_obj->valuestring) != JOYINSIDE_OK) {
             joyinside_log_err("Failed to request the dev cert");
             ret = -JOYINSIDE_ERR_FAIL;
             goto post_public_config_cb_end;

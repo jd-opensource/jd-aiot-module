@@ -19,6 +19,8 @@ void *get_xcp_client_ctx();
 
 int joyinside_iot_cloud_is_connected();
 
+void reset_req_notify_all_timer(uint32_t timeout_ms);
+
 #ifdef __cplusplus
 }
 #endif

@@ -22,6 +22,7 @@
 #include "state.h"
 #include "protocol.h"
 #include "spec_protocol.h"
+#include "joyinside_timer.h"
 
 #include "cloud.h"
 
@@ -29,10 +30,42 @@
 #define DEV_PRIVATE_KEY_MAX 512
 #define URL_MAX_LEN 256
 
+#define BUFFER_MAX  (DEV_CERT_MAX+DEV_PRIVATE_KEY_MAX+URL_MAX_LEN)
+
 static void * _global_iot_ctx = NULL;
 static char *_cloud_buffer = NULL;
+static joyinside_timer_t *_notify_all_timer = NULL;
 
-#define BUFFER_MAX  (DEV_CERT_MAX+DEV_PRIVATE_KEY_MAX+URL_MAX_LEN)
+static void req_notify_all(joyinside_timer_t *t, void *p)
+{
+
+#define REQ_NOTIFY_3H_MS (3*60*60*1000)   //3 hours
+#define REQ_NOTIFY_10M_MS (10*60*1000)
+
+    if (joyinside_iot_cloud_is_connected()) {
+        protocol_req_notify_all();    
+        reset_req_notify_all_timer(REQ_NOTIFY_3H_MS);
+    } else {
+        reset_req_notify_all_timer(REQ_NOTIFY_10M_MS);
+    }
+}
+
+void create_req_notify_all_timer()
+{
+#define REQ_NOTIFY_30S_MS (30*1000)
+    if (!_notify_all_timer) {
+        _notify_all_timer = joyinside_timer_create("notify_all", REQ_NOTIFY_30S_MS, req_notify_all,NULL);
+    }
+    return;
+}
+
+void reset_req_notify_all_timer(uint32_t timeout_ms)
+{
+    if (_notify_all_timer) {
+        joyinside_timer_reset(_notify_all_timer, timeout_ms);
+    }
+    return;
+}
 
 static void wifi_conn_prop_read(const char *id, int siid, int piid, xiot_prop_result_t *result)
 {
@@ -220,7 +253,6 @@ static void xcp_msg(void *param, xiot_cloud_msg_t *msg)
             device_token[32] = '\0';
             joyinside_log_info("device Token: %s", device_token);
             set_info_by_key(JOYINSIDE_KV_DEVICETOKEN, device_token, sizeof(device_token));
-            //joyinside_set_event(JOYINSIDE_EVENT_DEVICE_TOKEN_SUCCEED);
         }
         break;
     case XIOT_MSG_TYPE_IQ_RESULT_SET_ACCESS_KEY:
@@ -270,6 +302,7 @@ static void xcp_connect_cb(void *param, int is_connect)
             xcp_client_send(_global_iot_ctx, get_access_key);
             cJSON_Delete(get_access_key);
         }
+        create_req_notify_all_timer();
         joyinside_set_event(JOYINSIDE_EVENT_XIOT_CLOUD_CONNECTED);
     } else {
         joyinside_set_event(JOYINSIDE_EVENT_XIOT_CLOUD_DISCONNECT);
@@ -313,30 +346,32 @@ int joyinside_iot_cloud_start()
         goto iot_cloud_connect_end;
     }
 
-    int pid = 0, model_version = 0;
+    int pid = 0;
+    
     if (get_info_by_key(JOYINSIDE_KV_DEV_PID, (char *)&pid, sizeof(pid)) != JOYINSIDE_OK) {
         joyinside_log_warn("Can't find the pid in flash");
         ret = JOYINSIDE_ERR_NOT_INIT;
         goto iot_cloud_connect_end;
     }
 
-    if (get_info_by_key(JOYINSIDE_KV_DEV_MODEL_VERSION, (char *)&model_version, sizeof(model_version)) != JOYINSIDE_OK) {
+    uint8_t feature_version = 0;
+    if (get_info_by_key(JOYINSIDE_KV_DEV_FEATURE_VERSION, (char *)&feature_version, sizeof(feature_version)) != JOYINSIDE_OK) {
         joyinside_log_warn("Can't find the model version in flash");
         ret = JOYINSIDE_ERR_NOT_INIT;
         goto iot_cloud_connect_end;
     }
 
-    _global_iot_ctx = xcp_client_new(global_get_did(), (char *)&model_version, cert, psk);
+    _global_iot_ctx = xcp_client_new(global_get_did(), (char *)&feature_version, cert, psk);
     if (!_global_iot_ctx) {
         ret = JOYINSIDE_ERR_NOT_INIT;
         goto iot_cloud_connect_end;
     }
     joyinside_log_debug(">>> accessurl: %s", access_url);
     joyinside_log_debug(">>> pid: %d", pid);
-    joyinside_log_debug(">>> model_version: %d", model_version);
+    joyinside_log_debug(">>> feature_version: %d", feature_version);
 
     snprintf(access_url + strlen(access_url), URL_MAX_LEN - strlen(access_url),
-            "/%d/%d", pid, model_version);
+            "/%s/%d/%d", global_get_did(),pid, feature_version);
     joyinside_log_info("Connect iot cloud url: %s", access_url);
 
     xcp_client_set_url(_global_iot_ctx, access_url, 0);
@@ -372,6 +407,10 @@ void joyinside_iot_cloud_deinit()
 
     if (_cloud_buffer) {
         heap_caps_free(_cloud_buffer);
+    }
+    if (_notify_all_timer) {
+        joyinside_timer_free(_notify_all_timer);
+        _notify_all_timer = NULL;
     }
     return;
 }
