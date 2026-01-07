@@ -816,7 +816,7 @@ void protocol_invoke_action(const char *id, xiot_query_action_params_t *action_i
 
 void protocol_req_notify_all()
 {
-    uart_protocol_send(PROTOCOL_CMD_REQ_PROP_NOTIFY_ALL, NULL, 0, 0, NULL, NULL);
+    uart_protocol_send(PROTOCOL_CMD_REQ_PROP_NOTIFY_ALL, 0, NULL, 0, 0, NULL, NULL);
 }
 
 void protocol_req_notify_all_resp_cb(uint8_t *payload, uint16_t payload_len, void *user_data)
