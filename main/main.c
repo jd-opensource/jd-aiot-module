@@ -158,7 +158,7 @@ static void xcp_connect_cb_inloop(void *p)
     int is_connect = (int) p;
     hal_log_info("xcp connect(%d)\n", is_connect);
     if (!g_cloud) {
-        wifi_set_connect_status(WIFI_DISCONNECT_LED_BLINK);
+        wifi_set_connect_status(WIFI_TIMEOUT_CLOSE_LED);
         return;
     }
     if (is_connect) {
@@ -177,7 +177,7 @@ static void xcp_connect_cb_inloop(void *p)
         cJSON_Delete(get_access_key);
     } else {
         event_manager_post_event(APP_EVENT_XIOT_CONNECT_FAILED, NULL, 0, portMAX_DELAY);
-        wifi_set_connect_status(WIFI_DISCONNECT_LED_BLINK);
+        wifi_set_connect_status(WIFI_TIMEOUT_CLOSE_LED);
     }
 }
 
@@ -192,7 +192,7 @@ void wifi_event_callback(wifi_mgr_event_t event, void *data)
         hal_log_info(">>> WIFI_MGR_EVENT_SCAN_DONE");
     } else if (event == WIFI_MGR_EVENT_GOT_IP) {
         hal_log_info(">>> WIFI_MGR_EVENT_GOT_IP");
-        wifi_set_connect_status(WIFI_DISCONNECT_LED_BLINK);
+        wifi_set_connect_status(WIFI_TIMEOUT_CLOSE_LED);
         if (!g_ntp_init) {
             init_ntp();
         }
