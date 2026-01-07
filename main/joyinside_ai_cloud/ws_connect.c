@@ -196,9 +196,8 @@ int joyinside_cloud_init()
     }
 
     if (!__global_cloud->msg) {
-        char did[10] = {0x00}; 
-        int len = 10;
-        joyinside_kv_get("did", did, &len);
+        char did[32] = {0x00};
+        get_info_by_key(JOYINSIDE_KV_DEV_DID, did, sizeof(did));
         __global_cloud->msg = audio_message_create(did);
         if (!__global_cloud->msg) {
             joyinside_log_err("audio_message_create failed.\n");
@@ -372,6 +371,24 @@ static void tts_complete_event(cJSON *eventData_obj)
     set_talk_status(0);
 }
 
+static void asr_event(cJSON *content_obj)
+{
+    if (!content_obj) {
+        return;
+    }
+
+    cJSON *textType_obj = cJSON_GetObjectItem(content_obj, "textType");
+    if (!textType_obj && !cJSON_IsString(textType_obj) && !textType_obj->valuestring) {
+        joyinside_log_warn("Not find the textType filed.");
+        return;
+    }
+    
+    if (strncmp(textType_obj->valuestring, "IS_FINAL", strlen(textType_obj->valuestring)) == 0) {
+        joyinside_log_info("ASR IS_FINAL");
+        set_talk_status(0);
+    }
+
+}
 
 static void cloud_recv_process(cJSON *root)
 {
@@ -433,6 +450,8 @@ static void cloud_recv_process(cJSON *root)
         } else {
             //joyinside_log_debug(">>>>>This isn't TTS_COMPLETE");
         }
+    } else if(strncmp(contentType->valuestring, "ASR", strlen(contentType->valuestring)) == 0) {
+        asr_event(content_obj);
     } else {
         printf("event: %s\n", cJSON_Print(root));
     }
@@ -451,7 +470,7 @@ enum {
     AUDIO_STATUS_STOP,
 };
 
-#define WS_READ_BUF_LEN (1024*4)
+#define WS_READ_BUF_LEN (1024*9)
 #define WS_WRITE_BUF_LEN (1024*2)
 
 #define OPUS_FRAME_MS 40
@@ -513,6 +532,8 @@ static void ai_cloud_send_task(void *)
                 joyinside_log_debug("Audio start.\n");
                 audio_message_reset(__global_cloud->msg);
                 audio_init_event_send(__global_cloud->ws_handler, __global_cloud->msg);
+
+                //audio_init_mcp_event_send(__global_cloud->ws_handler, __global_cloud->msg);
             }
             status = AUDIO_STATUS_PLAY;
          } else {
@@ -543,9 +564,9 @@ static void ai_cloud_process()
 #ifdef USE_OPUS_ENCODE
 #define AI_SEND_TASK_STACK (32*1024)
 #else
-#define AI_SEND_TASK_STACK (8*1024)
+#define AI_SEND_TASK_STACK (4*1024)
 #endif
-
+    int ret = 0;
     uint8_t *readbuf = NULL;
     StaticTask_t *tcb = NULL;
     StackType_t *stack = (StackType_t *)heap_caps_malloc(
@@ -568,15 +589,19 @@ static void ai_cloud_process()
         joyinside_log_err("OOM at alloc ws read buffer.");
         goto ai_process_end;
     }
-  
-    //int ret = xTaskCreate(ai_cloud_send_task, "ai_send", 20*1024, NULL, 3, NULL);
+#if 1
+    ret = xTaskCreate(ai_cloud_send_task, "ai_send", 4*1024, NULL, 3, NULL);
+    if (ret != pdPASS) {
+#else
     TaskHandle_t th = xTaskCreateStatic(ai_cloud_send_task, "ai_send", AI_SEND_TASK_STACK, NULL, 3, stack, tcb);
     if (th == NULL) {
+#endif
         joyinside_log_err("Create joyinside cloud send task error.");
         goto ai_process_end;
     }    
 
-    int buf_ptr = 0, ret;
+
+    int buf_ptr = 0;
     uint8_t *parse_ptr = NULL;
     while ( __global_cloud->running && 
         __global_cloud->status == JOYINSIDE_CLOUD_STATE_CONNECT_SUCCESS ) {
@@ -604,6 +629,9 @@ static void ai_cloud_process()
                     break;
                 }                    
             } else {
+                if (buf_ptr == WS_READ_BUF_LEN) {
+                    buf_ptr = 0;
+                }
                 break;
             }
         }

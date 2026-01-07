@@ -69,14 +69,14 @@ static int get_token_cb(void *param, unsigned char *buf, int len, int offset, in
         goto get_token_cb_end;
     }
 
-    char appid[32] = {0x00}, vendid[32] = {0x00};
+    char appid[32] = {0x00}, vendorid[32] = {0x00};
     if (get_info_by_key(JOYINSIDE_KV_JOYINSIDE_APPID, appid, sizeof(appid)) != JOYINSIDE_OK) {
         joyinside_log_err("Response joyinside cloud token not find the appid.");
         ret = -1;
         goto get_token_cb_end;
     }
     
-    if (get_info_by_key(JOYINSIDE_KV_JOYINSIDE_VENDID, vendid, sizeof(vendid)) != JOYINSIDE_OK) {
+    if (get_info_by_key(JOYINSIDE_KV_JOYINSIDE_VENDORID, vendorid, sizeof(vendorid)) != JOYINSIDE_OK) {
         joyinside_log_err("Response joyinside cloud token not find the appid.");
         ret = -1;
         goto get_token_cb_end;
@@ -105,7 +105,7 @@ static int get_token_cb(void *param, unsigned char *buf, int len, int offset, in
     snprintf(request_json, 1024,
             "{\"appId\": \"%s\",\"deviceId\":\"%s\","
              "\"type\":\"APP_ROBOT\",\"vendorId\":\"%s\","
-             "\"name\":\"jd_test\"}", appid, global_get_did()?global_get_did():"NULL", vendid);
+             "\"name\":\"jd_test\"}", appid, global_get_did()?global_get_did():"NULL", vendorid);
 
     printf("reqeuest botid json: %s\n", request_json);
 
@@ -125,7 +125,7 @@ get_token_cb_end:
     return len;
 }
 
-int request_botid(char *acccesskey_id, char *accesskey_secert, char *did, char *vendid)
+int request_botid(char *acccesskey_id, char *accesskey_secert, char *did, char *vendorid)
 {
     joyinside_log_debug(">>>get token did: %s", did?did:"NULL");
 
@@ -146,7 +146,7 @@ int request_botid(char *acccesskey_id, char *accesskey_secert, char *did, char *
         "{\"accessVersion\":\"V2\",\"accessTimestamp\":\"%s\","
         "\"accessNonce\":\"%s\",\"accessKeyId\":\"%s\",\"accessSign\":\"%s\","
         "\"vendorId\":\"%s\"}",
-        timestamp_str, nonce, acccesskey_id, sign, vendid);
+        timestamp_str, nonce, acccesskey_id, sign, vendorid);
 
 #define GET_TOKEN_URL "https://joyinside.jd.com/auth/getToken"
 #define GET_TOKEN_HEADER "Content-Type: application/json"

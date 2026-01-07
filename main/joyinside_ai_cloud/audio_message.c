@@ -2,18 +2,15 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
-
 #include <mbedtls/base64.h>
 
 #include "esp_heap_caps.h"
-
 #include "audio_message.h"
-
 #include "joyinside_websocket.h"
-
 #include "joyinside_log.h"
-
 #include "audio_message.h"
+#include "dev_info.h"
+#include "joyinside_err.h"
 
 #define AUDIO_FRAME_MAX (8*1024)
 #define AUDIO_MAX (AUDIO_FRAME_MAX * 3 / 4)
@@ -22,11 +19,9 @@
 
 audio_message_t *audio_message_create(const char *uid) 
 {
-    if ( !uid ) {
-        joyinside_log_err("Invalid parameters");
-        return NULL;
-    }
-    int uid_len = strlen(uid) + 1;
+
+    //int uid_len = strlen(uid) + 1;
+    int uid_len = 0;
 
     int len = uid_len + sizeof(audio_message_t) + AUDIO_FRAME_MAX + AUDIO_FRAME_JSON_HEAD;
     audio_message_t *msg = (audio_message_t *)heap_caps_malloc(len, MALLOC_CAP_SPIRAM);
@@ -37,12 +32,6 @@ audio_message_t *audio_message_create(const char *uid)
     memset(msg, 0x00, len);
     // 生成消息ID
     uuid_generate( msg->mid );
-
-     // 复制用户ID
-    msg->uid = (char *)msg + sizeof(audio_message_t);   
-    strncpy(msg->uid, uid, strlen(uid));
-    joyinside_log_debug("uid(%p): %s", msg->uid, msg->uid);
-
     msg->send_buffer = (char *)msg + sizeof(audio_message_t) + uid_len;
     msg->send_buffer_len = AUDIO_FRAME_MAX + AUDIO_FRAME_JSON_HEAD;
     //joyinside_log_debug("sendbuf: %p", msg->send_buffer);
@@ -62,8 +51,8 @@ int audio_message_send(void *ctx, audio_message_t *msg,
     //joyinside_log_debug("audio send data len: %d", data_len);
     //printf("uid(%p)(%d): %s\n", msg->uid, strlen(msg->uid), msg->uid);
     size_t json_len = snprintf(msg->send_buffer, msg->send_buffer_len, 
-        "{\"mid\":\"%s\",\"contentType\":\"AUDIO\",\"uid\":\"%s\","
-        "\"content\":{\"index\":%d,\"audioBase64\":\"", msg->mid, msg->uid, msg->index);
+        "{\"mid\":\"%s\",\"contentType\":\"AUDIO\","
+        "\"content\":{\"index\":%d,\"audioBase64\":\"", msg->mid, msg->index);
     //printf("json(%d): %s\n", json_len, msg->send_buffer);
     // Base64编码音频数据
     size_t olen = 0;
@@ -91,44 +80,122 @@ int audio_message_send(void *ctx, audio_message_t *msg,
     return 0;
 }
 
-int audio_init_event_send(void *ctx, audio_message_t *msg)
+int audio_init_mcp_event_send(void *ctx, audio_message_t *msg)
 {
-    uint8_t *json_str = (uint8_t *)malloc(2048);
+    int ret = 0;
+    char dev_token[64] = {0x00}, botid[64] = {0x00};
+    ret = get_info_by_key(JOYINSIDE_KV_DEVICETOKEN, dev_token, sizeof(dev_token));
+    if (ret == JOYINSIDE_OK) {
+        ret = get_info_by_key(JOYINSIDE_KV_JOYINSIDE_BOTID, botid, sizeof(botid));
+    } else {
+        joyinside_log_info("Not find the device token.");
+    }
+
+    if (ret != JOYINSIDE_OK) {
+        joyinside_log_info("Not find the botid.");
+        return -1;
+    } 
+    uint8_t *json_str = (uint8_t *)heap_caps_malloc(2048, MALLOC_CAP_SPIRAM);
     if (!json_str) {
         return -1;
     }
-    #define AUDIO_FOMART "pcm"
+    memset(json_str, 0x00, 2048);
+
+    snprintf((char *)json_str, 2048, 
+        "{\"mid\":\"%s\",\"contentType\":\"EVENT\","
+        "\"content\":{\"eventType\":\"CLIENT_VOICE_CHAT_UPDATE\","
+        "\"eventData\":}}",
+        msg->mid, global_get_did(), botid, dev_token);
+    
+    printf("mcp json_str: %s\n", json_str);
+    ret = joyinside_ws_write_text(ctx, json_str, strlen((char *)json_str), 100);
+    if (ret != 0) {
+        heap_caps_free(json_str);
+        joyinside_log_err("Failed to send WebSocket message: %d", ret);
+        return -1;
+    }
+
+    if (json_str)
+        heap_caps_free(json_str);
+    
+    return 0;
+}
+
+int audio_init_event_send(void *ctx, audio_message_t *msg)
+{
+
+    int ret = 0;
+     char *did = global_get_did();
+    char dev_token[64] = {0x00}, botid[64] = {0x00};
+    ret = get_info_by_key(JOYINSIDE_KV_DEVICETOKEN, dev_token, sizeof(dev_token));
+    if (ret == JOYINSIDE_OK) {
+        ret = get_info_by_key(JOYINSIDE_KV_JOYINSIDE_BOTID, botid, sizeof(botid));
+    } else {
+        joyinside_log_info("Not find the device token.");
+    }
+
+    if (ret != JOYINSIDE_OK) {
+        joyinside_log_info("Not find the botid.");
+        return -1;
+    }
+
+    uint8_t *json_str = (uint8_t *)heap_caps_malloc(2048, MALLOC_CAP_SPIRAM);
+    if (!json_str) {
+        joyinside_log_err("OOM at alloc joyinside init event buff(2048)");
+        return -1;
+    }
+
+#define AUDIO_FOMART "pcm"
+
 #ifdef USE_OPUS_ENCODE
     #undef AUDIO_FOMART
     #define AUDIO_FOMART "opus"
 #endif
+
     snprintf((char *)json_str, 2048,
-            "{\"mid\":\"%s\",\"contentType\":\"EVENT\",\"uid\": \"%s\","
-            "\"content\":{\"eventType\":\"CLIENT_VOICE_CHAT_UPDATE\","
-            "\"eventData\":{\"audio\":{\"output\":{\"codec\":\"opus\",\"frameSizeMs\":\"40\",\"sampleRate\":\"16000\"},"
-            "\"input\":{\"codec\":\"%s\",\"sampleRate\":\"16000\"}"
-            "}}}}",
-            msg->mid, msg->uid, AUDIO_FOMART);
+            "{"
+                "\"mid\":\"%s\","
+                "\"contentType\":\"EVENT\","
+                "\"content\":{"
+                    "\"eventType\":\"CLIENT_VOICE_CHAT_UPDATE\","
+                    "\"eventData\":{"
+                        "\"audio\":{"
+                            "\"output\":{\"codec\":\"opus\",\"frameSizeMs\":\"40\",\"sampleRate\":\"16000\"},"
+                            "\"input\":{\"codec\":\"%s\",\"sampleRate\":\"16000\"}"
+                        "},"
+                        "\"features\":{"
+                            "\"mcp\":{"
+                                "\"serverInfo\":{"
+                                    "\"label\":\"jd-iot\","
+                                    "\"properties\":{\"did\":\"%s\",\"botId\":\"%s\",\"deviceToken\":\"%s\"}"
+                                "}"
+                            "}"
+                        "}"
+                    "}"
+                "}"
+            "}",
+            msg->mid, AUDIO_FOMART, did?did:"", botid, dev_token);
     printf("Init json_str: %s\n", json_str);
-    int ret = joyinside_ws_write_text(ctx, json_str, strlen((char *)json_str), 100);
+    ret = joyinside_ws_write_text(ctx, json_str, strlen((char *)json_str), 100);
     if (ret != 0) {
-        free(json_str);
+        heap_caps_free(json_str);
         joyinside_log_err("Failed to send WebSocket message: %d", ret);
         return -1;
     }
-    free(json_str);
+
+    heap_caps_free(json_str);
     return 0;
 }
 
 int audio_ping_send(void *ctx, audio_message_t *msg)
 {
-    uint8_t *json_str = (uint8_t *)malloc(1024);
+    uint8_t *json_str = (uint8_t *)heap_caps_malloc(1024, MALLOC_CAP_SPIRAM);
     if (!json_str) {
         return -1;
     }
     snprintf((char *)json_str, 1024, 
-        "{\"mid\":\"%s\",\"contentType\":\"PING\",\"uid\":\"%s\"}", 
-        msg->mid, msg->uid);
+        "{\"mid\":\"%s\",\"contentType\":\"PING\"}", 
+        msg->mid);
 
     int ret = joyinside_ws_write_text(ctx, json_str, strlen((char *)json_str), 100);
     if (ret < 0) {
@@ -138,28 +205,49 @@ int audio_ping_send(void *ctx, audio_message_t *msg)
     } else {
         ret = 0;
     }
-    free(json_str);
+    heap_caps_free(json_str);
     return ret;
 }
 
 int audio_finish_event_send(void *ctx, audio_message_t *msg)
 {
-    uint8_t *json_str = (uint8_t *)malloc(1024);
+    uint8_t *json_str = (uint8_t *)heap_caps_malloc(1024, MALLOC_CAP_SPIRAM);
     if (!json_str) {
         return -1;
     }
     snprintf((char *)json_str, 1024,
-        "{\"mid\": \"%s\",\"contentType\": \"EVENT\",\"uid\": \"%s\","
+        "{\"mid\": \"%s\",\"contentType\": \"EVENT\","
         "\"content\": {\"eventType\": \"CLIENT_AUDIO_FINISH\"}}", 
-        msg->mid, msg->uid);
+        msg->mid);
 
     int ret = joyinside_ws_write_text(ctx, json_str, strlen((char *)json_str), 100);
     if (ret != 0) {
-        free(json_str);
+        heap_caps_free(json_str);
         joyinside_log_err("Failed to send WebSocket message: %d", ret);
         return -1;
     }
-    free(json_str);
+    heap_caps_free(json_str);
+    return 0;
+}
+
+int audio_interrupt_send(void *ctx, audio_message_t *msg)
+{
+    uint8_t *json_str = (uint8_t *)heap_caps_malloc(1024, MALLOC_CAP_SPIRAM);
+    if (!json_str) {
+        return -1;
+    }
+        
+    snprintf((char *)json_str, 1024,
+                "{\"mid\":\"%s\",\"contentType\":\"EVENT\","
+                    "\"content\":{\"eventType\":\"CLIENT_INTERRUPT\"}}", msg->mid);
+    printf("interrup message: %s\n", json_str);
+    int ret = joyinside_ws_write_text(ctx, json_str, strlen((char *)json_str), 100);
+    if (ret != 0) {
+        heap_caps_free(json_str);
+        joyinside_log_err("Failed to send WebSocket message: %d", ret);
+        return -1;
+    }
+    heap_caps_free(json_str);
     return 0;
 }
 
