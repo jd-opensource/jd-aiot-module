@@ -1,7 +1,9 @@
 #ifndef _VERSION_H
 #define _VERSION_H
 
-#undef VERSION
-#define VERSION "1.0.0"
+#undef FIRM_VERSION
+#define FIRM_VERSION "1.0.0"
+#define HW_OEM "JD"
+#define HW_VERSION "V1"
 
 #endif

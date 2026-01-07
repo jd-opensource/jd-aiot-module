@@ -14,10 +14,11 @@
 
 #include "esp_err.h"
 
-#define DEV_PRODUCT_ID 4895308
+#include "joyinside_timer.h"
 
 void ble_stop()
 {
+    nimble_adv_stop();
     nimble_app_stop();
 }
 
@@ -43,7 +44,7 @@ static void ble_config_cb(void *usr_data, const char *server_url,
     }
 
     if (cert_token != NULL) {
-        int ret = global_set_token(cert_token);
+        int ret = global_set_cert_token(cert_token);
         if (ret != 0) {
             joyinside_log_warn("save  cert token: %s failed, ret = %d", cert_token, ret);
         }
@@ -70,17 +71,18 @@ static void ble_config_cb(void *usr_data, const char *server_url,
         return;
     }
     joyinside_set_event(JOYINSIDE_EVENT_INFO_CHECK);
+    joyinside_timer_free((joyinside_timer_t *)usr_data);
     ble_stop();
 }
 
-void ble_start(unsigned char mac[6], char *did, uint32_t pid)
+void ble_start(unsigned char mac[6], char *did, uint32_t pid, uint16_t model_id, joyinside_timer_t *timer)
 {
     joyinside_log_info("module mac: %02x:%02x:%02x:%02x:%02x:%02x", mac[0], mac[1], mac[2], mac[3], mac[4],mac[5]);
     char dev_name[32];
     snprintf(dev_name, sizeof(dev_name), "JD.TOY.%02x%02x%02x%02x%02x%02x", mac[0], mac[1], mac[2], mac[3], mac[4],mac[5]);
 
-    nimble_app_set_cb(ble_config_cb, NULL);
-    nimble_app_start(dev_name, did, mac, pid);
+    nimble_app_set_cb(ble_config_cb, (void *)timer);
+    nimble_app_start(dev_name, did, mac, pid, model_id);
     //nimble_adv_start();
 
     return;

@@ -8,7 +8,7 @@
 #include "joyinside_err.h"
 #include "joyinside_log.h"
 
-#define DEV_PID 4895308
+#define DEV_PID 14776069
 
 
 #define TEST_DEV_TYPE           "urn:jd-spec:device:air-conditioner:00000005:jd:mhbkwy0521013515cw:1"
@@ -28,19 +28,19 @@
 #define ACCESSKEY_ID "9bd7f169bb504ceab47abcbd"
 #define ACCESSKEY_SECRET "b180714bfac149c699ca8a3bc1d7324a"
 #define APPID "10436"
-#define VENDID "100042"
+#define VENDORID "100042"
 
 void set_test_info()
 {
-    //return
+    return;
     joyinside_log_info(">>>>>>>>>>Set the test info.");
 
     int pid = DEV_PID;
     if (set_info_by_key(JOYINSIDE_KV_DEV_PID, (char *)&pid, sizeof(pid)) != JOYINSIDE_OK) {
         joyinside_log_err("Test set the pid error.");
     }
-    int model_version = 1;
-    if (set_info_by_key(JOYINSIDE_KV_DEV_MODEL_VERSION, (char *)&model_version, sizeof(model_version)) != JOYINSIDE_OK) {
+    uint8_t model_version = 1;
+    if (set_info_by_key(JOYINSIDE_KV_DEV_FEATURE_VERSION, (char *)&model_version, sizeof(model_version)) != JOYINSIDE_OK) {
         joyinside_log_err("Test set the pid error.");
     }
 
@@ -54,8 +54,8 @@ void set_test_info()
         joyinside_log_err("Test set the accesskey_secert error.");
     }
 
-    if (set_info_by_key(JOYINSIDE_KV_JOYINSIDE_VENDID, VENDID, strlen(VENDID)) != JOYINSIDE_OK) {
-        joyinside_log_err("Test set the VENDID error.");
+    if (set_info_by_key(JOYINSIDE_KV_JOYINSIDE_VENDORID, VENDORID, strlen(VENDORID)) != JOYINSIDE_OK) {
+        joyinside_log_err("Test set the vendor id error.");
     }
 
     //if test config return here
