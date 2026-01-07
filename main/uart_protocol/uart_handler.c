@@ -79,7 +79,7 @@ void uart_protocol_send(uint16_t action_id, uint16_t rsp_action_id, uint8_t *pay
 
 static bool uart_send_frame(uart_cmd_t *cmd)
 {
-    uint8_t frame[UART_TX_BUF_SIZE] = {0};
+    uint8_t frame[512] = {0};
     int idx = 0;
 
     frame[idx++] = PROTOCOL_HEADER_0;
@@ -178,12 +178,13 @@ static void uart_send_task(void *arg)
         xQueueReceive(_g_uart->uart_tx_queue, &_g_uart->current_cmd, portMAX_DELAY);
         _g_uart->waiting_rsp = true;
         uart_send_frame(&_g_uart->current_cmd);
-
+#if 1
         if (ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(_g_uart->current_cmd.timeout_ms)) == 0) {
             joyinside_log_err("ACTION 0x%04X TIMEOUT", _g_uart->current_cmd.action_id);
             protocol_result_release(_g_uart->current_cmd.user_data);
             _g_uart->waiting_rsp = false;
         }
+#endif
     }
 }
 
@@ -192,10 +193,6 @@ bool uart_transceiver_send(uart_cmd_t *cmd)
     if (!_g_uart->uart_tx_queue) return false;
     return xQueueSend(_g_uart->uart_tx_queue, cmd, pdMS_TO_TICKS(100)) == pdTRUE;
 }
-
-
-
-
 
 // 缓冲区管理函数
 static void buffer_init(packet_buffer_t *buf)
@@ -313,6 +310,7 @@ static int find_complete_packet(packet_buffer_t *buf, uint16_t *packet_len)
     return -1;
 }
 
+#include "joyinside_common.h"
 
 void uart_init(void)
 {

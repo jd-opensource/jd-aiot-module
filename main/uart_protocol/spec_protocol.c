@@ -13,6 +13,13 @@
 #include "uart_handler.h"
 #include "spec_protocol.h"
 
+#include "wifi_manager.h"
+#include "esp_board_init.h"
+
+#include "object_model.h"
+
+#include "version.h"
+
 #define SPEC_PROTOCOL_RESULT_PROP       0
 #define SPEC_PROTOCOL_RESULT_ACTION     1
 typedef struct {
@@ -28,23 +35,33 @@ typedef struct {
 
 void protocol_result_release(void *user_data) 
 {
+    if (!user_data) return;
     protocol_result_t *p_result = (protocol_result_t *)user_data;
 
-    if (p_result->id) free(p_result->id);
-    if (p_result->infos) free(p_result->infos);
+    if (p_result->id) { 
+        free(p_result->id); 
+        p_result->id = NULL; 
+    }
+    if (p_result->infos) {
+        free(p_result->infos);
+        p_result->infos = NULL;
+    }
     if (p_result->result_type == SPEC_PROTOCOL_RESULT_PROP) {
         if (p_result->prop_result) {
             for(int i = 0; i < p_result->index; i++) {
                 if (p_result->prop_result[i].val.type == XIOT_PROPERTY_TYPE_STRING) {
                     free(p_result->prop_result[i].val.s);
+                    p_result->prop_result[i].val.s = NULL;
                 } 
             }
             free(p_result->prop_result);
-        } 
+            p_result->prop_result = NULL;
+        }
     } else if (p_result->result_type == SPEC_PROTOCOL_RESULT_ACTION) {
         if (p_result->action_result) {
             xiot_action_result_release(p_result->action_result);
-            free(p_result->action_result);
+            free(p_result->action_result); 
+            p_result->action_result = NULL;
         }
     }
     if (p_result) free(p_result);
@@ -177,14 +194,21 @@ static int property_value_set(uint8_t type, uint8_t *payload, xiot_prop_val_t *v
     return 0;
 }
 
-void protocol_prop_change_rsp(uint8_t *payload,  uint16_t payload_len)
+void protocol_prop_change_rsp(uint8_t result)
 {
-    uart_protocol_send(PROTOCOL_CMD_PROP_CHANGE_REPORT_RSP, 0, payload, payload_len, 0, NULL, NULL);
+    uint8_t payload[1] = {0x00};
+    payload[0] = result;
+    uart_protocol_send(PROTOCOL_CMD_PROP_CHANGE_REPORT_RSP, 0, payload, 1, 0, NULL, NULL);
 }
 
 void protocol_prop_change(uint8_t *payload, uint16_t payload_len, void *user_data)
 {
-    joyinside_log_printf_hex(JOYINSIDE_LOG_LEVEL_ERROR, payload, payload_len);
+    if (!joyinside_iot_cloud_is_connected() || !global_get_did()) {
+         protocol_prop_change_rsp(1);
+        return;
+    }
+
+    joyinside_log_printf_hex(JOYINSIDE_LOG_LEVEL_DEBUG, payload, payload_len);
     uint16_t offset = 0;
     uint8_t count = payload[offset++];
 
@@ -219,17 +243,25 @@ void protocol_prop_change(uint8_t *payload, uint16_t payload_len, void *user_dat
     }
     free(infos);
     free(vals);
-
     cJSON_Delete(prop_report);
+
+    protocol_prop_change_rsp(0);
 }
 
-void protocol_event_notify_rsp(uint8_t *payload, uint16_t payload_len)
+void protocol_event_notify_rsp(uint8_t result)
 {
-    uart_protocol_send(PROTOCOL_CMD_EVENT_TRIGGER_REPORT_RSP, 0, payload, payload_len, 0, NULL, NULL);
+    uint8_t payload[1] = {0x00};
+    payload[0] = result;
+    uart_protocol_send(PROTOCOL_CMD_EVENT_TRIGGER_REPORT_RSP, 0, payload, 1, 0, NULL, NULL);
 }
 
 void protocol_event_notify(uint8_t *payload, uint16_t payload_len, void *user_data)
 {
+    if (!joyinside_iot_cloud_is_connected() || !global_get_did()) {
+         protocol_event_notify_rsp(1);
+        return;
+    }
+
     uint16_t offset = 0;
     uint32_t siid = READ_U32_BE(&payload[offset]);
     offset += 4;
@@ -250,49 +282,122 @@ void protocol_event_notify(uint8_t *payload, uint16_t payload_len, void *user_da
         offset += used_len;
     }
 
+    uint8_t result = 0;
     char ids[21];
     xcp_client_get_packet_id(get_xcp_client_ctx(), ids);
     cJSON *event_report = xiot_event_occurred_message_create(ids, global_get_did(), siid, eiid, arg, 1);
-    xcp_client_send(get_xcp_client_ctx(), event_report);
+    if (xcp_client_send(get_xcp_client_ctx(), event_report) == -1) {
+        result = 1;
+    }
     // joyinside_log_debug("protocol_event_notify: %s", cJSON_Print(event_report));
     cJSON_Delete(event_report);
+    protocol_event_notify_rsp(result);
 }
 
-void protocol_prop_notify_rsp(uint8_t *payload, uint16_t payload_len)
+void protocol_prop_notify_rsp(uint8_t result)
 {
-    uart_protocol_send(PROTOCOL_CMD_PROP_NOTIFY_REPORT_RSP, 0, payload, payload_len, 0, NULL, NULL);
+    uint8_t payload[1] = {0x00};
+    payload[0] = result;
+    uart_protocol_send(PROTOCOL_CMD_PROP_NOTIFY_REPORT_RSP, 0, payload, 1, 0, NULL, NULL);
 }
 
 void protocol_prop_notify(uint8_t *payload, uint16_t payload_len, void *user_data)
 {
+    if (!joyinside_iot_cloud_is_connected() || !global_get_did()) {
+        protocol_prop_notify_rsp(1);
+        return;
+    }
+
+    uint8_t result = 0;
     uint16_t offset = 0;
     uint8_t count = payload[offset++];
-
-    xiot_prop_info_t *infos = heap_caps_malloc(count * sizeof(xiot_prop_info_t), MALLOC_CAP_SPIRAM);
+    
+    xiot_prop_info_t *infos = heap_caps_malloc((count + 9) * sizeof(xiot_prop_info_t), MALLOC_CAP_SPIRAM);
     memset(infos, 0, count * sizeof(xiot_prop_info_t));
-    xiot_prop_val_t *vals = heap_caps_malloc(count * sizeof(xiot_prop_val_t), MALLOC_CAP_SPIRAM);
+    xiot_prop_val_t *vals = heap_caps_malloc((count + 9) * sizeof(xiot_prop_val_t), MALLOC_CAP_SPIRAM);
     memset(vals, 0, count * sizeof(xiot_prop_val_t));
 
+    infos[0].did = global_get_did();
+    infos[0].siid = AC_SRV_DEV_INFO;
+    infos[0].piid = AC_PROP_FIRM;
+    vals[0].type = XIOT_PROPERTY_TYPE_STRING;
+    vals[0].s = strdup(FIRM_VERSION);
+
+    infos[1].did = global_get_did();
+    infos[1].siid = AC_SRV_DEV_INFO;
+    infos[1].piid = AC_PROP_OEM;
+    vals[1].type = XIOT_PROPERTY_TYPE_STRING;
+    vals[1].s = strdup(HW_OEM);
+
+    infos[2].did = global_get_did();
+    infos[2].siid = AC_SRV_DEV_INFO;
+    infos[2].piid = AC_PROP_HW_VERSION;
+    vals[2].type = XIOT_PROPERTY_TYPE_STRING;
+    vals[2].s = strdup(HW_VERSION);
+
+    char *ip = wifi_manager_get_ip();
+    infos[3].did = global_get_did();
+    infos[3].siid = AC_SRV_WIFI_CONNECTIVITY;
+    infos[3].piid = AC_PIID_IPV4_ADDR;
+    vals[3].type = XIOT_PROPERTY_TYPE_STRING;
+    vals[3].s = ip?strdup(ip):NULL;
+
+    char *mac = wifi_manager_get_mac();
+    infos[4].did = global_get_did();
+    infos[4].siid = AC_SRV_WIFI_CONNECTIVITY;
+    infos[4].piid = AC_PIID_MAC_ADDR;
+    vals[4].type = XIOT_PROPERTY_TYPE_STRING;
+    vals[4].s = mac?strdup(mac):NULL;
+
+    char *mask = wifi_manager_get_mask();
+    infos[5].did = global_get_did();
+    infos[5].siid = AC_SRV_WIFI_CONNECTIVITY;
+    infos[5].piid = AC_PIID_IPV4_SUBNET_MASK;
+    vals[5].type = XIOT_PROPERTY_TYPE_STRING;
+    vals[5].s = mask?strdup(mask):NULL;
+
+    infos[6].did = global_get_did();
+    infos[6].siid = AC_SRV_WIFI_CONNECTIVITY;
+    infos[6].piid = AC_PIID_RSSI;
+    vals[6].type = XIOT_PROPERTY_TYPE_INT8;
+    vals[6].u = wifi_manager_get_rssi();
+
+    int vol = 0;
+    esp_audio_get_play_vol(&vol);
+    infos[7].did = global_get_did();
+    infos[7].siid = AC_SRV_SPEAKER;
+    infos[7].piid = AC_PIID_VOLUNE;
+    vals[7].type = XIOT_PROPERTY_TYPE_UINT8;
+    vals[7].u = (uint8_t)vol;
+
+    infos[8].did = global_get_did();
+    infos[8].siid = AC_SRV_SPEAKER;
+    infos[8].piid = AC_PIID_MUTE;
+    vals[8].type = XIOT_PROPERTY_TYPE_BOOL;
+    vals[8].u = 0;
+    
     for (uint8_t i = 0; i < count; i++) {
-        infos[i].did = global_get_did();
-        infos[i].siid = READ_U32_BE(&payload[offset]);
+        infos[i+9].did = global_get_did();
+        infos[i+9].siid = READ_U32_BE(&payload[offset]);
         offset += 4;
-        infos[i].piid = READ_U32_BE(&payload[offset]);
+        infos[i+9].piid = READ_U32_BE(&payload[offset]);
         offset += 4;
         
         uint8_t type = payload[offset++];
         
         uint16_t used_len = 0;
-        property_value_set(type, &payload[offset], &vals[i], &used_len);
+        property_value_set(type, &payload[offset], &vals[i+9], &used_len);
         offset += used_len;
     }
     char ids[21];
     xcp_client_get_packet_id(get_xcp_client_ctx(), ids);
-    cJSON *prop_report = xiot_property_notify_message_create(ids, infos, vals, count);
-    xcp_client_send(get_xcp_client_ctx(), prop_report);
+    cJSON *prop_report = xiot_property_notify_message_create(ids, infos, vals, count+9);
+    if (xcp_client_send(get_xcp_client_ctx(), prop_report) == -1) {
+        result = 1;
+    }
     joyinside_log_debug("protocol_prop_notify: %s", cJSON_Print(prop_report));
 
-    for (int i = 0; i < count; i++) {
+    for (int i = 0; i < count+9; i++) {
         if (vals[i].type == XIOT_PROPERTY_TYPE_STRING) {
             free(vals[i].s);
         }
@@ -301,6 +406,7 @@ void protocol_prop_notify(uint8_t *payload, uint16_t payload_len, void *user_dat
     free(vals);
 
     cJSON_Delete(prop_report);
+    protocol_prop_notify_rsp(result);
 }
 
 
@@ -353,7 +459,7 @@ void protocol_prop_read_rsp_cb(uint8_t *payload, uint16_t payload_len, void *use
 
     for (uint8_t i = 0; i < count; i++) {
 
-        int index = p_result->index;
+        int index = p_result->index++;
         xiot_prop_info_t *info = p_result->infos + index;
         xiot_prop_result_t *result = p_result->prop_result + index;
 
@@ -397,17 +503,85 @@ void protocol_prop_read(const char *id, xiot_query_read_prop_params_t *read_prop
     offset += 1;
     for(int i = 0; i < prop_cnt; i++) {
         xiot_prop_info_t *info = read_prop_params->info + i;
-        if ((info->siid == AC_SRV_SPEAKER) || (info->siid == AC_SRV_WIFI_CONNECTIVITY) || (info->siid == AC_SRV_DIALOGUE)) {
-            (p_result->infos + p_result->index)->did = info->did;
-            (p_result->infos + p_result->index)->siid = info->siid;
-            (p_result->infos + p_result->index)->piid = info->piid;
-            /* example */
-            // (p_result->prop_result + p_result->index)->val.type = XIOT_PROPERTY_TYPE_UINT8;
-            // (p_result->prop_result + p_result->index)->val.u = 0;
-        } else {
+        switch (info->siid)
+        {
+        case AC_SRV_SPEAKER:
+        {
+            switch(info->piid) {
+            case AC_PIID_VOLUNE:
+                (p_result->infos + p_result->index)->did = info->did;
+                (p_result->infos + p_result->index)->siid = info->siid;
+                (p_result->infos + p_result->index)->piid = info->piid;
+                (p_result->prop_result + p_result->index)->val.type = XIOT_PROPERTY_TYPE_UINT8;
+                esp_audio_get_play_vol((int *)&((p_result->prop_result + p_result->index)->val.i)); 
+                p_result->index ++;
+                break;
+            case AC_PIID_MUTE:
+                (p_result->infos + p_result->index)->did = info->did;
+                (p_result->infos + p_result->index)->siid = info->siid;
+                (p_result->infos + p_result->index)->piid = info->piid;
+                (p_result->prop_result + p_result->index)->val.type = XIOT_PROPERTY_TYPE_BOOL;
+                (p_result->prop_result + p_result->index)->val.u = 0;
+                p_result->index ++;
+                break;
+            }
+        }break;
+        case AC_SRV_WIFI_CONNECTIVITY:
+        {
+            switch (info->piid)
+            {
+            case AC_PIID_IPV4_ADDR:
+            {
+                char *ip = wifi_manager_get_ip();
+                (p_result->infos + p_result->index)->did = info->did;
+                (p_result->infos + p_result->index)->siid = info->siid;
+                (p_result->infos + p_result->index)->piid = info->piid;
+                (p_result->prop_result + p_result->index)->val.type = XIOT_PROPERTY_TYPE_STRING;
+                (p_result->prop_result + p_result->index)->val.s = ip?strdup(ip):NULL;
+                p_result->index ++;
+            }break;
+            case AC_PIID_IPV4_SUBNET_MASK:
+            {
+                char *mask = wifi_manager_get_mask();
+                (p_result->infos + p_result->index)->did = info->did;
+                (p_result->infos + p_result->index)->siid = info->siid;
+                (p_result->infos + p_result->index)->piid = info->piid;
+                (p_result->prop_result + p_result->index)->val.type = XIOT_PROPERTY_TYPE_STRING;
+                (p_result->prop_result + p_result->index)->val.s = mask?strdup(mask):NULL;
+                p_result->index ++;
+            }break;
+            case AC_PIID_MAC_ADDR:
+            {
+                char *mac = wifi_manager_get_mac();
+                (p_result->infos + p_result->index)->did = info->did;
+                (p_result->infos + p_result->index)->siid = info->siid;
+                (p_result->infos + p_result->index)->piid = info->piid;
+                (p_result->prop_result + p_result->index)->val.type = XIOT_PROPERTY_TYPE_STRING;
+                (p_result->prop_result + p_result->index)->val.s = mac?strdup(mac):NULL;
+                p_result->index ++;
+            }break;
+            case AC_PIID_RSSI:
+            {
+                (p_result->infos + p_result->index)->did = info->did;
+                (p_result->infos + p_result->index)->siid = info->siid;
+                (p_result->infos + p_result->index)->piid = info->piid;
+                (p_result->prop_result + p_result->index)->val.type = XIOT_PROPERTY_TYPE_INT8;
+                (p_result->prop_result + p_result->index)->val.i = wifi_manager_get_rssi();
+                p_result->index ++;
+            }break;
+            default:
+                break;
+            }
+        }break;
+        case AC_SRV_DIALOGUE:
+        {
+
+        }break;
+        default:
             PAYLOAD_SET_UINT32(payload, offset, info->siid);
             PAYLOAD_SET_UINT32(payload, offset, info->piid);
             protocol_cnt++;
+            break;
         }
     }
     payload[0] = protocol_cnt;
@@ -464,6 +638,11 @@ uint16_t value_to_protocol(xiot_prop_val_t *val, uint8_t *payload)
     case XIOT_PROPERTY_TYPE_NUMBER:
         payload[offset++] = UART_XIOT_FORMAT_NUMBER;
         PAYLOAD_SET_DOUBLE(payload, offset, val->f);
+
+        joyinside_log_debug("Number value: %f, %ld", val->f, val->i64);
+
+        joyinside_log_printf_hex(JOYINSIDE_LOG_LEVEL_DEBUG, &payload[offset-8], 8);
+
         break;
     default:
         return 0;
@@ -531,7 +710,7 @@ void protocol_prop_write(const char *id, xiot_query_write_prop_params_t *write_p
         xiot_prop_info_t *info = write_prop_params->info + i;
         xiot_prop_val_t *val = write_prop_params->vals + i;
         /* 模组端处理 */
-        if ((info->siid == AC_SRV_SPEAKER) || (info->siid == AC_SRV_DIALOGUE)) {
+        if (info->siid == AC_SRV_SPEAKER) {
             p_result->infos[p_result->index].did = info->did;
             p_result->infos[p_result->index].siid = info->siid;
             p_result->infos[p_result->index].piid = info->piid;
@@ -540,8 +719,9 @@ void protocol_prop_write(const char *id, xiot_query_write_prop_params_t *write_p
             p_result->index += 1;
             
             if (info->piid == AC_PIID_VOLUNE) {
-                uint8_t volume = (uint8_t)val->f;
-
+                uint8_t volume = (uint8_t)val->i;
+                joyinside_log_debug(">>>>Set vol: %d", volume);
+                esp_audio_set_play_vol(volume);
             } else if (info->piid == AC_PIID_MUTE) {
                 bool mute = (bool)val->u;
             } else if (info->piid == AC_PIID_DIALOGUE_MODE) {
@@ -632,6 +812,22 @@ void protocol_invoke_action(const char *id, xiot_query_action_params_t *action_i
 
     uart_protocol_send(PROTOCOL_CMD_METHOD_INVOKE_ACTION, PROTOCOL_CMD_METHOD_INVOKE_ACTION_RSP, payload, offset, PROTOCOL_PROP_INVOKE_ACTION_TIMEOUT, protocol_invoke_action_rsp_cb, (void *)p_result);
     free(payload);
+}
+
+void protocol_req_notify_all()
+{
+    uart_protocol_send(PROTOCOL_CMD_REQ_PROP_NOTIFY_ALL, NULL, 0, 0, NULL, NULL);
+}
+
+void protocol_req_notify_all_resp_cb(uint8_t *payload, uint16_t payload_len, void *user_data)
+{
+    joyinside_log_debug("Notify all uart resp result: %02x", payload[0]);
+
+    uint32_t timeout = (3*60*60*1000);
+    if (payload[0] != 0) {
+        timeout = 15 * 60*1000;
+    }
+    reset_req_notify_all_timer(timeout);
 }
 
 

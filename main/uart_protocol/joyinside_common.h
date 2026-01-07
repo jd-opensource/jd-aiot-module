@@ -55,10 +55,18 @@
         union {         \
             double d;   \
             uint64_t u; \
+            uint8_t b[8]; \
         } _v;           \
         _v.d = value;   \
-        PAYLOAD_SET_UINT32(payload, offset, (uint32_t)(_v.u >> 32));    \
-        PAYLOAD_SET_UINT32(payload, offset, (uint32_t)(_v.u & 0xFFFFFFFF)); \
+        joyinside_log_debug("..._v.d = %f, __v.u = %ld", _v.d, _v.u); \
+        payload[offset++] = (_v.u >> (32+24)) &0xFF; \
+        payload[offset++] = (_v.u >> (32+16)) &0xFF; \
+        payload[offset++] = (_v.u >> (32+8)) &0xFF; \
+        payload[offset++] = (_v.u >> (32+0)) &0xFF; \
+        payload[offset++] = (_v.u >> (32-8)) &0xFF; \
+        payload[offset++] = (_v.u >> (32-16)) &0xFF; \
+        payload[offset++] = (_v.u >> (32-24)) &0xFF; \
+        payload[offset++] = (_v.u >> (32-32)) &0xFF; \
     } while(0);
 
 #endif

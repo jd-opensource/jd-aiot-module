@@ -49,6 +49,9 @@
 #define PROTOCOL_CMD_AUDIO_INTERUPTION_REQ      (0x0406)
 #define PROTOCOL_CMD_AUDIO_INTERUPTION_RSP      (0x8406)
 
+#define PROTOCOL_CMD_AUDIO_MIC_ENABLE_REQ      (0x0409)
+#define PROTOCOL_CMD_AUDIO_MIC_ENABLE_RSP      (0x8409)
+
 /**
  * @brief Downstream instruction
  * 
@@ -68,6 +71,8 @@
 #define PROTOCOL_CMD_METHOD_WRITE_RSP           (0x8305)
 #define PROTOCOL_CMD_METHOD_INVOKE_ACTION       (0x0306)
 #define PROTOCOL_CMD_METHOD_INVOKE_ACTION_RSP   (0x8306)
+#define PROTOCOL_CMD_REQ_PROP_NOTIFY_ALL        (0x0307)
+#define PROTOCOL_CMD_REQ_PROP_NOTIFY_ALL_RSP    (0x8307)
 
 // 语音项
 #define PROTOCOL_CMD_WRITE_DIALOGUE_STATUS      (0x0407)
@@ -95,5 +100,10 @@
 
 
 void protocol_async_process(uint16_t action_id, uint8_t *payload, uint16_t payload_len, void *user_data);
+
+
+void protocol_write_time(uint8_t *data, uint16_t len, void *user_data);
+
+void protocol_write_model_status(uint8_t *data, uint16_t len, void *user_data);
 
 #endif

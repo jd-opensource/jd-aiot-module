@@ -9,19 +9,21 @@ extern "C" {
 
 void protocol_result_release(void *user_data);
 
-void protocol_prop_change_rsp(uint8_t *payload,  uint16_t payload_len);
+void protocol_prop_change_rsp(uint8_t result);
 
 void protocol_prop_change(uint8_t *payload, uint16_t payload_len, void *user_data);
 
-void protocol_event_notify_rsp(uint8_t *payload, uint16_t payload_len);
+void protocol_event_notify_rsp(uint8_t result);
 
 void protocol_event_notify(uint8_t *payload, uint16_t payload_len, void *user_data);
 
-void protocol_prop_notify_rsp(uint8_t *payload, uint16_t payload_len);
+void protocol_prop_notify_rsp(uint8_t result);
 
 void protocol_prop_notify(uint8_t *payload, uint16_t payload_len, void *user_data);
 
+void protocol_req_notify_all();
 
+void protocol_req_notify_all_resp_cb(uint8_t *payload, uint16_t payload_len, void *user_data);
 
 void protocol_prop_read_rsp_cb(uint8_t *payload, uint16_t payload_len, void *user_data);
 
