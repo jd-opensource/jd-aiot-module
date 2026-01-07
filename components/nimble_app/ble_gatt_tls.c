@@ -275,6 +275,7 @@ static void app_data_recv(int conn_id, uint8_t *data, size_t len)
 
     if (cmd == JD_DEV_MODEL_CMD_WIFI_UPDATE) {
         joyinside_log_warn("JD_DEV_MODEL_CMD_WIFI_UPDATE");
+        
     } else if (cmd == JD_DEV_MODEL_CMD_WIFI_STATUS_GET) {
         joyinside_log_warn("JD_DEV_MODEL_CMD_WIFI_STATUS_GET");
         uint8_t code = JD_DEV_MODEL_CMD_WIFI_STATUS_REPORT;
