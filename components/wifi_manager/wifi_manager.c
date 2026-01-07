@@ -225,6 +225,27 @@ int8_t wifi_manager_get_rssi(void)
     return 0;
 }
 
+char *wifi_manager_get_ip(void)
+{
+    return _global_wifi_manager?_global_wifi_manager->ip:NULL;
+}
+
+char *wifi_manager_get_mask(void)
+{
+    return _global_wifi_manager?_global_wifi_manager->mask:NULL;
+}
+
+char *wifi_manager_get_mac(void)
+{
+    return _global_wifi_manager?_global_wifi_manager->mac:NULL;
+}
+
+char *wifi_manager_get_gw(void)
+{
+    return _global_wifi_manager?_global_wifi_manager->gw:NULL;
+}
+
+
 /* ==================== 内部函数实现 ==================== */
 
 static void wifi_event_handler(void *arg, esp_event_base_t event_base, int32_t event_id, void *event_data)
@@ -291,7 +312,8 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base, int32_t e
 
 int wifi_manager_is_connected()
 {
-    if (_global_wifi_manager->status >= JOYINSIDE_WIFI_STATE_GOT_IP) {
+    if (_global_wifi_manager && 
+        _global_wifi_manager->status >= JOYINSIDE_WIFI_STATE_GOT_IP) {
         return 1;
     }
     return 0;

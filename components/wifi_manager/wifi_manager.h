@@ -41,6 +41,14 @@ int wifi_manager_is_connected(void);
  */
 int8_t wifi_manager_get_rssi(void);
 
+char *wifi_manager_get_ip(void);
+
+char *wifi_manager_get_mask(void);
+
+char *wifi_manager_get_mac(void);
+
+char *wifi_manager_get_gw(void);
+
 
 #ifdef __cplusplus
 }
