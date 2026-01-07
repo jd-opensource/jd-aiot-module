@@ -230,8 +230,8 @@ int hal_http_download(const char *url, int opt_port, int offset, int size, hal_h
         goto exit;
     }
     int content_len = atoi(tmp_ptr + sizeof(Content_Length) - 1);
-    if (size > 0 && content_len != size) {
-        hal_log_err("recv Content-Length(%d) not match want(%d)", content_len, size);
+    if (size > 0 && content_len + offset != size) {
+        hal_log_err("recv Content-Length(%d) offset(%d) not match want(%d)", content_len, offset, size);
         ret = -1;
         goto exit;
     }
