@@ -185,9 +185,20 @@ int xinfei_recv_uart_protocol(uint8_t *protocol, size_t protocol_size)
         return -1;
     }
 
-    /* 设置空调主机类型为单冷还是冷暖 */
-    bool machine_type = (protocol[XF_PROTOCOL_BYTE_12] & UART_CMD_MACHINE_TYPE) ? true : false;
-    set_main_machine_type(machine_type);
+    /* 设置空调类型为单冷挂机，冷暖挂机还是柜机 */
+    if ((protocol[XF_PROTOCOL_BYTE_12] & UART_CMD_INDOOR_UNIT_TYPE) == 0) {
+        if ((protocol[XF_PROTOCOL_BYTE_12] & UART_CMD_HEAT_PUMP_TYPE) == 1) {
+            /* 单冷挂机 */
+            set_idu_type(XF_IDU_WALL_MOUNTED_ONLY_COOL);
+        } else {
+            /* 冷暖挂机 */
+            set_idu_type(XF_IDU_WALL_MOUNTED_COOL_HEAR);
+        }
+    } else {
+        /* 柜机 */
+        set_idu_type(XF_IDU_FLLOR_STANDING);
+    }
+
 
     // 记忆各模式下的状态
     bool strong_status = (protocol[XF_PROTOCOL_BYTE_6] & UART_CMD_STRONG) ? true : false;

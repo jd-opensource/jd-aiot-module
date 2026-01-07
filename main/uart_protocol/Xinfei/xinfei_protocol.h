@@ -57,12 +57,20 @@ typedef enum {
 // Byte 11
 #define UART_CMD_BYTE_11        (0x00)
 // Byte 12
+#define UART_CMD_INDOOR_UNIT_TYPE       (0x10)
 #define UART_CMD_SELF_CLEAN     (0x40)
 #define UART_CMD_AUX_HEAT       (0x80)
 #define UART_CMD_SWING_HORI     (0x08)
 #define UART_CMD_WIFI_RESET_2   (0x02)
+#define UART_CMD_HEAT_PUMP_TYPE         (0x01)
 // Byte 13
 #define UART_CMD_CHECKSUM       (0xFF)
+
+typedef enum {
+    XF_IDU_WALL_MOUNTED_ONLY_COOL = 0,
+    XF_IDU_WALL_MOUNTED_COOL_HEAR,
+    XF_IDU_FLLOR_STANDING
+} xinfei_idu_machine_type_t;
 
 typedef enum {
     AC_CREATE_TIMESTAMP_ON = 0,
@@ -136,11 +144,13 @@ int xinfei_recv_uart_protocol(uint8_t *protocol, size_t protocol_size);
 
 int xinfei_get_uart_protocol(uint8_t *protocol, size_t protocol_size);
 
-void ac_set_command_status(ac_command_type_t command, ac_set_value_t val);
+int ac_set_command_status(ac_command_type_t command, ac_set_value_t val);
 
 void ac_get_command_status(ac_command_type_t command, ac_set_value_t *val);
 
 void ac_get_status(ac_command_type_t command, xiot_prop_result_t *result);
+
+void ac_get_prop_value(ac_command_type_t command, xiot_prop_val_t *val);
 
 bool xinfei_get_wifi_reset_flag(uint8_t *protocol, size_t protocol_size);
 
