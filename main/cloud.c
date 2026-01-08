@@ -36,6 +36,7 @@ void cloud_info_delete(void)
 
 static void device_contorl_write(const char *id, int siid, int piid, xiot_prop_val_t *val, xiot_prop_result_t *result)
 {
+    int ret = -1;
     switch (piid) {
     case AC_PIID_POWER:
         if (val->type != XIOT_PROPERTY_TYPE_BOOL) {
@@ -45,7 +46,7 @@ static void device_contorl_write(const char *id, int siid, int piid, xiot_prop_v
                 .type = val->type,
                 .val_bool = val->u
             };
-            ac_set_command_status(AC_CMD_POWER, ac_val);
+            ret = ac_set_command_status(AC_CMD_POWER, ac_val);
         }
         break;
     case AC_PIID_MODE:
@@ -56,7 +57,11 @@ static void device_contorl_write(const char *id, int siid, int piid, xiot_prop_v
                 .type = val->type,
                 .val_number = val->f
             };
-            ac_set_command_status(AC_CMD_MODE, ac_val);
+            int mode = (int)val->f;
+            if ((mode == AC_MODE_HEAT) && (get_ac_idu_type() == XF_IDU_WALL_MOUNTED_ONLY_COOL)) {
+                break;
+            }
+            ret = ac_set_command_status(AC_CMD_MODE, ac_val);
             
         }
         break;
@@ -68,7 +73,7 @@ static void device_contorl_write(const char *id, int siid, int piid, xiot_prop_v
                 .type = val->type,
                 .val_number = val->f - 16
             };
-            ac_set_command_status(AC_CMD_TARGET_TEMP, ac_val);
+            ret = ac_set_command_status(AC_CMD_TARGET_TEMP, ac_val);
         }
         break;
     case AC_PIID_FAN_LEVEL:
@@ -86,7 +91,7 @@ static void device_contorl_write(const char *id, int siid, int piid, xiot_prop_v
             } else if (val->f == 3) {
                 ac_val.val_number = FAN_HIGH;
             }
-            ac_set_command_status(AC_CMD_FAN_LEVEL, ac_val);
+            ret = ac_set_command_status(AC_CMD_FAN_LEVEL, ac_val);
         }
         break;
     case AC_PIID_FAN_HORI:
@@ -97,7 +102,7 @@ static void device_contorl_write(const char *id, int siid, int piid, xiot_prop_v
                 .type = val->type,
                 .val_bool = val->u
             };
-            ac_set_command_status(AC_CMD_SWING_HORIZONTAL, ac_val);
+            ret = ac_set_command_status(AC_CMD_SWING_HORIZONTAL, ac_val);
         }
         break;
     case AC_PIID_FAN_VERT:
@@ -108,7 +113,7 @@ static void device_contorl_write(const char *id, int siid, int piid, xiot_prop_v
                 .type = val->type,
                 .val_bool = val->u
             };
-            ac_set_command_status(AC_CMD_SWING_VERTICAL, ac_val);
+            ret = ac_set_command_status(AC_CMD_SWING_VERTICAL, ac_val);
         }
         break;
     case AC_PIID_STRONG:
@@ -119,7 +124,7 @@ static void device_contorl_write(const char *id, int siid, int piid, xiot_prop_v
                 .type = val->type,
                 .val_bool = val->u
             };
-            ac_set_command_status(AC_CMD_STRONG_MODE, ac_val);
+            ret = ac_set_command_status(AC_CMD_STRONG_MODE, ac_val);
         }
         break;
     case AC_PIID_SLEEP:
@@ -130,7 +135,7 @@ static void device_contorl_write(const char *id, int siid, int piid, xiot_prop_v
                 .type = val->type,
                 .val_bool = val->u
             };
-            ac_set_command_status(AC_CMD_SLEEP, ac_val);
+            ret = ac_set_command_status(AC_CMD_SLEEP, ac_val);
         }
         break;
     case AC_PIID_ECO:
@@ -141,10 +146,10 @@ static void device_contorl_write(const char *id, int siid, int piid, xiot_prop_v
                 .type = val->type,
                 .val_bool = val->u
             };
-            ac_set_command_status(AC_CMD_ECO_MODE, ac_val);
+            ret = ac_set_command_status(AC_CMD_ECO_MODE, ac_val);
         }
         break;
-    case AC_PIID_SAN:
+    case AC_PIID_CLEAN:
         if (val->type != XIOT_PROPERTY_TYPE_BOOL) {
             hal_log_err("piid on val-type(%d) not bool", val->type);
         } else {
@@ -152,7 +157,7 @@ static void device_contorl_write(const char *id, int siid, int piid, xiot_prop_v
                 .type = val->type,
                 .val_bool = val->u
             };
-            ac_set_command_status(AC_CMD_HEALTH_MODE, ac_val);
+            ret = ac_set_command_status(AC_CMD_SELF_CLEAN, ac_val);
         }
         break;
     case AC_PIID_HEAT:
@@ -163,7 +168,10 @@ static void device_contorl_write(const char *id, int siid, int piid, xiot_prop_v
                 .type = val->type,
                 .val_bool = val->u
             };
-            ac_set_command_status(AC_CMD_AUXILIARY_HEAT, ac_val);
+            if (get_ac_idu_type() == XF_IDU_WALL_MOUNTED_ONLY_COOL) {
+                break;
+            }
+            ret = ac_set_command_status(AC_CMD_AUXILIARY_HEAT, ac_val);
         }
         break;
     case AC_PIID_DIGITAL_DISPLAY:
@@ -174,23 +182,28 @@ static void device_contorl_write(const char *id, int siid, int piid, xiot_prop_v
                 .type = val->type,
                 .val_bool = val->u
             };
-            ac_set_command_status(AC_CMD_DISPLAY, ac_val);
+            ret = ac_set_command_status(AC_CMD_DISPLAY, ac_val);
         }
         break;
     default:
-        return;    
+        break;
     }
 
-    char xid[21];
-    xcp_client_get_packet_id(g_client_ctx, xid);
-    xiot_prop_info_t info;
-    info.siid = siid;
-    info.piid = piid;
-    info.did = global_did_get();
+    if (ret == 0) {
+        // char xid[21];
+        // xcp_client_get_packet_id(g_client_ctx, xid);
+        // xiot_prop_info_t info;
+        // info.siid = siid;
+        // info.piid = piid;
+        // info.did = global_did_get();
 
-    cJSON *prop_report = xiot_property_change_message_create(xid, &info, val, 1);
-    xcp_client_send(g_client_ctx, prop_report);
-    cJSON_Delete(prop_report);
+        // cJSON *prop_report = xiot_property_change_message_create(xid, &info, val, 1);
+        // xcp_client_send(g_client_ctx, prop_report);
+        // cJSON_Delete(prop_report);
+    } else {
+        result->status = -1;
+        result->description = "设备暂不支持该功能";
+    }
 }
 
 #define TIMER_DEFAULT_NAME      "timer"
@@ -259,7 +272,7 @@ static void device_timer_write(const char *id, int siid, int piid, xiot_prop_val
     cJSON_Delete(prop_report);
 }
 
-static void _write_prop(void *client, const char *id, xiot_query_write_prop_params_t *write_prop_params)
+static void _write_prop(void *client, const char *id, xiot_query_write_prop_params_t *write_prop_params, void *param)
 {
     xiot_prop_result_t *result = calloc(write_prop_params->prop_cnt, sizeof(xiot_prop_result_t));
     for (int i = 0; i < write_prop_params->prop_cnt; i++) {
@@ -281,7 +294,7 @@ static void _write_prop(void *client, const char *id, xiot_query_write_prop_para
     ac_send_protocol();
 }
 
-static void device_prop_read(const char *id, int siid, int piid, xiot_prop_result_t *result)
+static void device_prop_read_result(const char *id, int siid, int piid, xiot_prop_result_t *result)
 {
     switch (piid) {
     case AC_PIID_POWER:
@@ -311,7 +324,7 @@ static void device_prop_read(const char *id, int siid, int piid, xiot_prop_resul
     case AC_PIID_ECO:
         ac_get_status(AC_CMD_ECO_MODE, result);
         break;
-    case AC_PIID_SAN:
+    case AC_PIID_CLEAN:
         ac_get_status(AC_CMD_HEALTH_MODE, result);
         break;
     case AC_PIID_HEAT:
@@ -446,6 +459,24 @@ failed:
     result->description = "timer get failed";
 }
 
+static inline void cloud_property_val_release(xiot_prop_val_t *val)
+{
+    if (val->type == XIOT_PROPERTY_TYPE_COMBINATION) {
+        xiot_props_t *p = val->p;
+        for (int i = 0; i < p->prop_cnt; i++) {
+            xiot_prop_val_t *v = p->vals + i;
+            cloud_property_val_release(v);
+        }
+        free(p->infos);
+        free(p->vals);
+        free(p);
+        return;
+    }
+
+    if (val->type == XIOT_PROPERTY_TYPE_STRING)
+        free(val->s);
+}
+
 static inline void read_result_release(xiot_prop_result_t *result, int result_cnt)
 {
     for (int i = 0; i < result_cnt; i++) {
@@ -467,7 +498,90 @@ static inline void read_result_release(xiot_prop_result_t *result, int result_cn
     }
 }
 
-static void _read_prop(void *client, const char *id, xiot_query_read_prop_params_t *read_prop_params)
+
+static void device_prop_read_val(int piid, xiot_prop_val_t *val)
+{
+    switch (piid) {
+    case AC_PIID_POWER:
+        ac_get_prop_value(AC_CMD_POWER, val);
+        break;
+    case AC_PIID_MODE:
+        ac_get_prop_value(AC_CMD_MODE, val);
+        break;
+    case AC_PIID_TARGET_TEMP:
+        ac_get_prop_value(AC_CMD_TARGET_TEMP, val);
+        break;
+    case AC_PIID_FAN_LEVEL:
+        ac_get_prop_value(AC_CMD_FAN_LEVEL, val);
+        break;
+    case AC_PIID_FAN_HORI:
+        ac_get_prop_value(AC_CMD_SWING_HORIZONTAL, val);
+        break;
+    case AC_PIID_FAN_VERT:
+        ac_get_prop_value(AC_CMD_SWING_VERTICAL, val);
+        break;
+    case AC_PIID_STRONG:
+        ac_get_prop_value(AC_CMD_STRONG_MODE, val);
+        break;
+    case AC_PIID_SLEEP:
+        ac_get_prop_value(AC_CMD_SLEEP, val);
+        break;
+    case AC_PIID_ECO:
+        ac_get_prop_value(AC_CMD_ECO_MODE, val);
+        break;
+    case AC_PIID_CLEAN:
+        ac_get_prop_value(AC_CMD_HEALTH_MODE, val);
+        break;
+    case AC_PIID_HEAT:
+        ac_get_prop_value(AC_CMD_AUXILIARY_HEAT, val);
+        break;
+    case AC_PIID_DIGITAL_DISPLAY:
+        ac_get_prop_value(AC_CMD_DISPLAY, val);
+        break;
+    case AC_PIID_EXCEPTION:
+        val->u = 0;
+        val->type = XIOT_PROPERTY_TYPE_UINT16;
+        break;
+    default:
+        break;    
+    }
+}
+/**
+ * @brief start propertys notify
+ * 
+ * @param client 
+ * @param id 
+ * @param read_prop_params 
+ */
+#define PROP_AC_NOTIFY_SIZE_MAX     12
+void device_prop_air_conditioner_notify(void *user_data)
+{
+    xiot_prop_info_t *infos = calloc(PROP_AC_NOTIFY_SIZE_MAX, sizeof(xiot_prop_info_t));
+    xiot_prop_val_t *vals = calloc(PROP_AC_NOTIFY_SIZE_MAX, sizeof(xiot_prop_val_t));
+    for (int i = 0; i < PROP_AC_NOTIFY_SIZE_MAX; i++) {
+        infos[i].did = global_did_get();
+        infos[i].siid = AC_SRV_CONTROL;
+        infos[i].piid = i + 1;
+        device_prop_read_val(infos[i].piid, &vals[i]);
+    }
+    char ids[21];
+    xcp_client_get_packet_id(g_client_ctx, ids);
+    cJSON *prop_notify = xiot_property_notify_message_create(ids, infos, vals, PROP_AC_NOTIFY_SIZE_MAX);
+    xcp_client_send(g_client_ctx, prop_notify);
+    cloud_property_val_release(vals);
+    free(infos);
+    free(vals);
+    cJSON_Delete(prop_notify);
+}
+
+void device_timer_notify(void) 
+{
+    xiot_prop_info_t *infos = calloc(AC_PIID_TIMER_MAX, sizeof(xiot_prop_info_t));
+    xiot_prop_val_t *vals = calloc(AC_PIID_TIMER_MAX, sizeof(xiot_prop_val_t));
+}
+
+
+static void _read_prop(void *client, const char *id, xiot_query_read_prop_params_t *read_prop_params, void *param)
 {
     xiot_prop_result_t *result = calloc(read_prop_params->prop_cnt, sizeof(xiot_prop_result_t));
     hal_log_info("%d", read_prop_params->prop_cnt);
@@ -494,7 +608,7 @@ static void _read_prop(void *client, const char *id, xiot_query_read_prop_params
             timer_prop_read(id, siid, piid, result + i);
         }
         if (siid == AC_SRV_CONTROL) {
-            device_prop_read(id, siid, piid, result + i);
+            device_prop_read_result(id, siid, piid, result + i);
 
         }
     }
@@ -617,7 +731,7 @@ static const char *ac_check_ota(xiot_props_t *p, char *md5)
     return NULL;
 }
 
-static void _action_out(void *client, const char *id, xiot_query_action_params_t *action_in)
+static void _action_out(void *client, const char *id, xiot_query_action_params_t *action_in, void *param)
 {
     xiot_action_result_t *result = calloc(action_in->action_cnt, sizeof(xiot_action_result_t));
     
@@ -636,11 +750,11 @@ static void _action_out(void *client, const char *id, xiot_query_action_params_t
             xiot_prop_val_t *v_firminfo = find_action_piid(action, AC_PIID_FIRM_INFO, XIOT_PROPERTY_TYPE_COMBINATION);
             xiot_prop_val_t *v_did = find_action_piid(action, AC_PIID_OTA_DID, XIOT_PROPERTY_TYPE_STRING);
             if (!v_firminfo || !v_did) {
-                result->status = -1;
-                result->description = "firm info or did is empty";
+                result[i].status = -1;
+                result[i].description = "firm info or did is empty";
             } else if (strcmp(v_did->s, global_did_get())) {
-                result->status = -1;
-                result->description = "did not match";
+                result[i].status = -1;
+                result[i].description = "did not match";
             } else {
                 char md5[OTA_MD5_STRING_LEN] = {0};
                 const char *url = ac_check_ota(v_firminfo->p, md5);
@@ -655,7 +769,7 @@ static void _action_out(void *client, const char *id, xiot_query_action_params_t
     cJSON_Delete(action_out);
 }
 
-static void _get_children(void *client, const char *id)
+static void _get_children(void *client, const char *id, void *param)
 {
     int dev_cnt = 0;
     xiot_dev_summary_t *summarys = NULL;
@@ -673,7 +787,7 @@ static void _get_children(void *client, const char *id)
     }
 }
 #include "voice.h"
-static void xcp_msg(void *param, xiot_cloud_msg_t *msg)
+static void xcp_msg(void *ctx, xiot_cloud_msg_t *msg, void *param)
 {
     hal_log_info("[%s:%d] xcp_msg(%d)", __func__, __LINE__, msg->type);
     switch (msg->type) {
@@ -682,16 +796,16 @@ static void xcp_msg(void *param, xiot_cloud_msg_t *msg)
 #if VOICE_TRANSMISSION_TIMING_FLAG
         transmission_timing_record_set_properties();
 #endif
-        _write_prop(param, msg->id, &msg->write_prop);
+        _write_prop(ctx, msg->id, &msg->write_prop, param);
         break;
     case XIOT_MSG_TYPE_IQ_QUERY_READ_PROP:
-        _read_prop(param, msg->id, &msg->read_prop);
+        _read_prop(ctx, msg->id, &msg->read_prop, param);
         break;
     case XIOT_MSG_TYPE_IQ_QUERY_INVOKE_ACTIONS:
-        _action_out(param, msg->id, &msg->action_invoke);
+        _action_out(ctx, msg->id, &msg->action_invoke, param);
         break;
     case XIOT_MSG_TYPE_IQ_QUERY_READ_CHILDS:
-        _get_children(param, msg->id);
+        _get_children(ctx, msg->id, param);
         break;
     case XIOT_MSG_TYPE_IQ_RESULT_GET_ACCESS_KEY:
         if (msg->get_key.access_key != NULL) {
@@ -765,14 +879,14 @@ static void xcp_msg(void *param, xiot_cloud_msg_t *msg)
     }
 }
 
-#define CLOUD_TEST_SERVER_URL   "cert-xiot-device-accesspoint.jd.com:2000/%s/%s" 
-void *cloud_start(xcp_connect_evt_cb_t connect_cb, const char *url, const char *did, const char *dev_crt, const char *dev_key)
+
+void *cloud_start(xcp_connect_evt_cb_t connect_cb, const char *url, const char *did, const char *dev_crt, const char *dev_key, const char *dev_type)
 {
 
-    if (dev_crt == NULL || dev_key == NULL) {
+    if (dev_crt == NULL || dev_key == NULL || dev_type == NULL) {
         return NULL;
     }
-    void *client_ctx = xcp_client_new(did, DEV_TYPE, dev_crt, dev_key);
+    void *client_ctx = xcp_client_new(did, dev_type, dev_crt, dev_key);
 
     xcp_client_set_url(client_ctx, url, 0);
     xcp_client_register_notify(client_ctx, xcp_msg, connect_cb, client_ctx);
