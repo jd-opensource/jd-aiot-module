@@ -17,6 +17,7 @@
 #include "xcp_client.h"
 
 #include "dev_info.h"
+#include "hal_err.h"
 #include "voice.h"
 #include "uart_handler.h"
 #include "ac_protocol.h"
@@ -73,7 +74,7 @@ void nimble_app_restart(void)
     char dev_name[32];
     snprintf(dev_name, sizeof(dev_name), "JD.AC.%02x%02x%02x%02x%02x%02x", mac[0], mac[1], mac[2], mac[3], mac[4],mac[5]);
 
-    nimble_app_start(dev_name, global_did_get(), mac, DEV_PRODUCT_ID);
+    nimble_app_start(dev_name, global_did_get(), mac, get_ac_pid());
 }
 
 static void system_factory_inloop(void *p)
@@ -101,7 +102,7 @@ void system_factory(void)
 void connect_cloud(void)
 {
     if (!g_cloud && (global_did_get() != NULL)) {
-        g_cloud = cloud_start(xcp_connect_cb, global_server_url_get(), global_did_get(), global_dev_cert_get(), global_private_key_get());
+        g_cloud = cloud_start(xcp_connect_cb, global_server_url_get(), global_did_get(), global_dev_cert_get(), global_private_key_get(), get_ac_device_type());
     }
 }
 
@@ -162,6 +163,8 @@ static void xcp_connect_cb_inloop(void *p)
         return;
     }
     if (is_connect) {
+        ac_query_status();
+        
         wifi_set_connect_status(WIFI_CONNECT_NORMAL_ALWAYS_ON);
         if (g_connect_timer) {
             evloop_timer_cancel(get_global_evloop(), g_connect_timer);
@@ -175,6 +178,8 @@ static void xcp_connect_cb_inloop(void *p)
         cJSON *get_access_key = xiot_get_access_key_query_iq_create(id);
         xcp_client_send(g_cloud, get_access_key);
         cJSON_Delete(get_access_key);
+
+        device_prop_air_conditioner_notify(NULL);
     } else {
         event_manager_post_event(APP_EVENT_XIOT_CONNECT_FAILED, NULL, 0, portMAX_DELAY);
         wifi_set_connect_status(WIFI_TIMEOUT_CLOSE_LED);
@@ -331,6 +336,12 @@ static void timer_callback(void *user)
         counter = 0;
     }
 #endif
+
+    static int counter = 0;
+    counter++;
+    if (counter >= 60 * 1000) {
+        ac_query_status();
+    }
 }
 
 void app_main(void)
@@ -362,7 +373,7 @@ void app_main(void)
     nimble_client_bind_success_callback(ble_bind_cb);
 
     uart_recive_handler();
-
+    ac_query_status();
 
     audio_message_set();
 
@@ -373,7 +384,7 @@ void app_main(void)
     snprintf(dev_name, sizeof(dev_name), "JD.AC.%02x%02x%02x%02x%02x%02x", mac[0], mac[1], mac[2], mac[3], mac[4],mac[5]);
 
     nimble_app_set_cb(ble_config_cb, NULL);
-    nimble_app_start(dev_name, global_did_get(), mac, DEV_PRODUCT_ID);
+    nimble_app_start(dev_name, global_did_get(), mac, get_ac_pid());
 
     if (cloud_mode_start()) {
         config_mode_start(NET_CONFIG_TIMEOUT);

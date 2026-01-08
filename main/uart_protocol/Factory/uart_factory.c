@@ -8,6 +8,7 @@
 #include "ac_protocol.h"
 #include "uart_factory.h"
 #include "wifi_manager.h"
+#include "object_model.h"
 
 typedef enum {
     FACTORY_WIFI_CONNECTED = 0,
@@ -141,7 +142,7 @@ void uart_factory_write_wifi_info_rsp(int status)
 void uart_factory_read_pid_rsp(void)
 {
     uint8_t product_id[AC_PROJECT_ID_LEN_MAX] = {0};
-    uint32_t pid = DEV_PRODUCT_ID;
+    uint32_t pid = PID_XINFEI_IDU_WALL_MOUNTED_ONLY_COOL;
     product_id[0] = 0x00;
     product_id[1] = (pid >> 24) & 0xFF;
     product_id[2] = (pid >> 16) & 0xFF;
