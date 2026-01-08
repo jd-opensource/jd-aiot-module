@@ -217,7 +217,7 @@ static int get_property_value(cJSON *value, xiot_prop_val_t *val, int has_combin
         val->type = XIOT_PROPERTY_TYPE_STRING;
         val->s = strdup(cJSON_GetStringValue(value));
     } else if (cJSON_IsNumber(value)) {
-        if (cJSON_IsInteger(value) == 0) {
+        if (cJSON_IsInteger(value) == 1) {
             val->type = XIOT_PROPERTY_TYPE_INT32;
             val->i = value->valueint;
         } else {
