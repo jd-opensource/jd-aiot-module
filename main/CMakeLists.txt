@@ -4,7 +4,7 @@ idf_component_register(
         "hmac_signature.c"
         "voice.c"
         "global.c"
-        "cloud.c"
+        "xiot_cloud/cloud.c"
         "ws_params.c"
         "transmission_timing.c"
         "uart_protocol/uart_handler.c"
@@ -25,6 +25,7 @@ idf_component_register(
     INCLUDE_DIRS 
         "include" 
         "." 
+        "xiot_cloud"
         "uart_protocol" 
         "uart_protocol/Factory"
         "uart_protocol/Xinfei"
