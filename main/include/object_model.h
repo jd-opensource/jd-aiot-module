@@ -2,6 +2,14 @@
 #define __OBJECT_MODEL_H__
 
 
+#define PID_XINFEI_IDU_WALL_MOUNTED_ONLY_COOL           4895308
+#define PID_XINFEI_IDU_WALL_MOUNTED_HRAT_COOL           14776074
+#define PID_XINFEI_IDU_FLOOR_STANDING_FLOOR_STANDINT    PID_XINFEI_IDU_WALL_MOUNTED_ONLY_COOL
+
+#define DEV_TYPE_XINFEI_IDU_WALL_MOUNTED_COOL_HEAT      "urn:jd-spec:device:air-conditioner:00000005:jd:mhbkwy0521013515cw:1"
+#define DEV_TYPE_XINFEI_IDU_WALL_MOUNTED_ONLY_COOL      "urn:jd-spec:device:air-conditioner:00000005:jd:frestec-dl:1"
+#define DEV_TYPE_XINFEI_IDU_FLOOR_STANDING_COOL_HEAT    DEV_TYPE_XINFEI_IDU_WALL_MOUNTED_COOL_HEAT
+
 #define AC_SRV_DEV_INFO         1
 #define AC_PROP_FIRM            1
 #define AC_PROP_OEM             2
@@ -23,7 +31,7 @@
 #define AC_PIID_STRONG          7   // bool             //强力
 #define AC_PIID_SLEEP           8   // bool             //睡眠
 #define AC_PIID_ECO             9   // bool             //节能
-#define AC_PIID_SAN             10  // bool             //灭菌健康
+#define AC_PIID_CLEAN           10  // bool             //自清洁
 #define AC_PIID_HEAT            11  // bool             //电辅热
 #define AC_PIID_DIGITAL_DISPLAY 12  // bool             //数字显示
 
