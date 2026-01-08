@@ -5,6 +5,7 @@
 extern "C" {
 #endif
 
+#include <stdbool.h>
 #include <stdint.h>
 #include <ctype.h>
 #include "dev_info.h"
@@ -53,6 +54,12 @@ void wifi_set_connect_status(int status);
 int wifi_get_connect_status(void);
 int wifi_reset(void);
 
+void set_ac_idu_type(uint8_t type);
+uint8_t get_ac_idu_type(void);
+
+
+char *get_ac_device_type(void);
+uint32_t get_ac_pid(void);
 
 #ifdef __cplusplus
 }

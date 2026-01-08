@@ -7,6 +7,8 @@
 #include "cloud.h"
 #include "wifi_manager.h"
 #include "dev_info.h"
+#include "ac_protocol.h"
+#include "object_model.h"
 
 #include "hal_log.h"
 
@@ -51,7 +53,7 @@
     "-----END EC PRIVATE KEY-----"
 
 #define TEST_SERVER_URL     "test-cert-xiot-device-accesspoint.jd.com:2000"
-#define DEVICE_TYPE         "urn:jd-spec:device:air-conditioner:00000005:jd:mhbkwy0521013515cw:1"
+#define TEST_DEVICE_TYPE    "urn:jd-spec:device:air-conditioner:00000005:jd:mhbkwy0521013515cw:1"
 
 typedef struct {
     char cert_token[MAX_CERT_TOKEN_LEN + 1];      ///< 证书令牌
@@ -62,6 +64,7 @@ typedef struct {
     char server_url[MAX_SERVER_LEN + 1];          ///< 连接地址
     char ai_config_str[MAX_AI_CONFIG_STR_LEN + 1];///< AI配置字符串
     bool initialized;                             ///< 初始化标志
+    uint8_t idu_machine_type;                         ///< 主机类型 xinfei_idu_machine_type_t
 } global_config_t;
 
 static global_config_t g_config = {0};
@@ -488,7 +491,7 @@ int global_server_url_set(const char *server_url)
         return GLOBAL_CONFIG_ERR_INVALID_PARAM;
     }
 
-    int ret = snprintf(g_config.server_url, sizeof(g_config.server_url), "%s/%s/%s", server_url, g_config.did, DEVICE_TYPE);
+    int ret = snprintf(g_config.server_url, sizeof(g_config.server_url), "%s/%s/%s", server_url, g_config.did, TEST_DEVICE_TYPE);
     if (ret >= MAX_SERVER_LEN) {
         hal_log_err("Failed to copy server URL: %d", ret);
         return ret;
@@ -580,4 +583,44 @@ int wifi_reset(void)
     g_wifi_status = WIFI_TIMEOUT_CLOSE_LED;
     hal_log_info("WiFi status reset to default");
     return GLOBAL_CONFIG_OK;
+}
+
+void set_ac_idu_type(uint8_t type)
+{
+    g_config.idu_machine_type = type;
+}
+
+uint8_t get_ac_idu_type(void)
+{
+    return g_config.idu_machine_type;
+}
+
+char *get_ac_device_type(void)
+{
+    char *dev_type = NULL;
+    if (g_config.idu_machine_type == XF_IDU_WALL_MOUNTED_ONLY_COOL) {
+        dev_type = DEV_TYPE_XINFEI_IDU_WALL_MOUNTED_ONLY_COOL;
+    } else if (g_config.idu_machine_type == XF_IDU_WALL_MOUNTED_COOL_HEAT) {
+        dev_type = DEV_TYPE_XINFEI_IDU_WALL_MOUNTED_COOL_HEAT;
+    } else if (g_config.idu_machine_type == XF_IDU_FLOOR_STANDING) {
+        dev_type =  DEV_TYPE_XINFEI_IDU_FLOOR_STANDING_COOL_HEAT;
+    } else {
+    }
+
+    return dev_type;
+}
+
+uint32_t get_ac_pid(void)
+{
+    uint32_t pid = 0;
+    if (g_config.idu_machine_type == XF_IDU_WALL_MOUNTED_ONLY_COOL) {
+        pid = PID_XINFEI_IDU_WALL_MOUNTED_ONLY_COOL;
+    } else if (g_config.idu_machine_type == XF_IDU_WALL_MOUNTED_COOL_HEAT) {
+        pid = PID_XINFEI_IDU_WALL_MOUNTED_HRAT_COOL;
+    } else if (g_config.idu_machine_type == XF_IDU_FLOOR_STANDING) {
+        pid = PID_XINFEI_IDU_FLOOR_STANDING_FLOOR_STANDINT;
+    } else {
+
+    }
+    return pid;
 }
