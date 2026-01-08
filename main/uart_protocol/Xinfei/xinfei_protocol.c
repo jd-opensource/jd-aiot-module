@@ -270,7 +270,7 @@ static int cmd_set_power(ac_set_value_t val) {
 }
 static int cmd_set_mode(ac_set_value_t val) {
     int ret = -1;
-    if (val.type == XIOT_PROPERTY_TYPE_NUMBER) {
+    if (val.type == XIOT_PROPERTY_TYPE_INT32) {
         uint8_t ctl_protocol[XF_PROTOCOL_BYTE_MAX] = {0};
         memcpy(ctl_protocol,  g_uart_protocol, sizeof(g_uart_protocol));
 
@@ -304,7 +304,7 @@ static int cmd_set_mode(ac_set_value_t val) {
 
 static int cmd_set_target_temp(ac_set_value_t val) {
     int ret = -1;
-    if (val.type == XIOT_PROPERTY_TYPE_NUMBER) {
+    if (val.type == XIOT_PROPERTY_TYPE_INT32) {
         uint8_t ctl_protocol[XF_PROTOCOL_BYTE_MAX] = {0};
         memcpy(ctl_protocol, g_uart_protocol, sizeof(g_uart_protocol));
 
@@ -331,7 +331,7 @@ static int cmd_set_target_temp(ac_set_value_t val) {
 
 static int cmd_set_fan_level(ac_set_value_t val) {
     int ret = -1;
-    if (val.type == XIOT_PROPERTY_TYPE_NUMBER) {
+    if (val.type == XIOT_PROPERTY_TYPE_INT32) {
         uint8_t ctl_protocol[XF_PROTOCOL_BYTE_MAX] = {0};
         memcpy(ctl_protocol, g_uart_protocol, sizeof(g_uart_protocol));
 
@@ -589,7 +589,7 @@ static int cmd_set_timer_on(ac_set_value_t val) {
 }
 static int cmd_set_timer_on_val(ac_set_value_t val) {
     int ret = -1;
-    if (val.type == XIOT_PROPERTY_TYPE_NUMBER) {
+    if (val.type == XIOT_PROPERTY_TYPE_INT32) {
         uint8_t ctl_protocol[XF_PROTOCOL_BYTE_MAX] = {0};
         memcpy(ctl_protocol, g_uart_protocol, sizeof(g_uart_protocol));
 
@@ -620,7 +620,7 @@ static int cmd_set_timer_off(ac_set_value_t val) {
 }
 static int cmd_set_timer_off_val(ac_set_value_t val) {
     int ret = -1;
-    if (val.type == XIOT_PROPERTY_TYPE_NUMBER) {
+    if (val.type == XIOT_PROPERTY_TYPE_INT32) {
         uint8_t ctl_protocol[XF_PROTOCOL_BYTE_MAX] = {0};
         memcpy(ctl_protocol, g_uart_protocol, sizeof(g_uart_protocol));
 
@@ -672,15 +672,15 @@ static void cmd_get_power(ac_set_value_t *val) {
     val->val_bool = (g_uart_protocol[XF_PROTOCOL_BYTE_5] & UART_CMD_POWER) != 0;
 }
 static void cmd_get_mode(ac_set_value_t *val) {
-    val->type = XIOT_PROPERTY_TYPE_NUMBER;
+    val->type = XIOT_PROPERTY_TYPE_INT32;
     val->val_number = g_uart_protocol[XF_PROTOCOL_BYTE_6] & UART_CMD_MODE;
 }
 static void cmd_get_target_temp(ac_set_value_t *val) {
-    val->type = XIOT_PROPERTY_TYPE_NUMBER;
-    val->val_number = g_uart_protocol[XF_PROTOCOL_BYTE_7] & UART_CMD_TEMP;
+    val->type = XIOT_PROPERTY_TYPE_INT32;
+    val->val_number = (int)(g_uart_protocol[XF_PROTOCOL_BYTE_7] & UART_CMD_TEMP) + 16;
 }
 static void cmd_get_fan_level(ac_set_value_t *val) {
-    val->type = XIOT_PROPERTY_TYPE_NUMBER;
+    val->type = XIOT_PROPERTY_TYPE_INT32;
     if ((g_uart_protocol[XF_PROTOCOL_BYTE_8] & FAN_SLEEP_ON) != 0) {
         val->val_number = 0;
     } else {
@@ -742,7 +742,7 @@ static void cmd_get_timer_on(ac_set_value_t *val) {
 }
 static void cmd_get_timer_on_val(ac_set_value_t *val) {
     uint8_t timer_on_data = g_uart_protocol[XF_PROTOCOL_BYTE_10];
-    val->type = XIOT_PROPERTY_TYPE_NUMBER;
+    val->type = XIOT_PROPERTY_TYPE_INT32;
     val->val_number = (timer_on_data << 4) | (timer_on_data >> 4);
 }
 static void cmd_get_timer_off(ac_set_value_t *val) {
@@ -751,7 +751,7 @@ static void cmd_get_timer_off(ac_set_value_t *val) {
 }
 static void cmd_get_timer_off_val(ac_set_value_t *val) {
     uint8_t timer_off_data = g_uart_protocol[XF_PROTOCOL_BYTE_9];
-    val->type = XIOT_PROPERTY_TYPE_NUMBER;
+    val->type = XIOT_PROPERTY_TYPE_INT32;
     val->val_number = (timer_off_data << 4) | (timer_off_data >> 4);
 }
 static const getter_handler_t getter_handlers[AC_CMD_MAX] = {
@@ -796,8 +796,8 @@ void ac_get_status(ac_command_type_t command, xiot_prop_result_t *result)
     result->val.type = val.type;
     if (val.type == XIOT_PROPERTY_TYPE_BOOL) {
         result->val.u = val.val_bool;
-    } else if (val.type == XIOT_PROPERTY_TYPE_NUMBER) {
-        result->val.f = val.val_number;
+    } else if (val.type == XIOT_PROPERTY_TYPE_INT32) {
+        result->val.i = val.val_number;
     }
 }
 
@@ -808,7 +808,7 @@ void ac_get_prop_value(ac_command_type_t command, xiot_prop_val_t *val)
     val->type = value.type;
     if (val->type == XIOT_PROPERTY_TYPE_BOOL) {
         val->u = value.val_bool;
-    } else if (val->type == XIOT_PROPERTY_TYPE_NUMBER) {
-        val->f = value.val_number;
+    } else if (val->type == XIOT_PROPERTY_TYPE_INT32) {
+        val->i = value.val_number;
     }
 }

@@ -50,14 +50,14 @@ static void device_contorl_write(const char *id, int siid, int piid, xiot_prop_v
         }
         break;
     case AC_PIID_MODE:
-        if (val->type != XIOT_PROPERTY_TYPE_NUMBER) {
+        if (val->type != XIOT_PROPERTY_TYPE_INT32) {
             hal_log_err("piid on val-type(%d) not uint8_t", val->type);
         } else {
             ac_set_value_t ac_val = {
                 .type = val->type,
-                .val_number = val->f
+                .val_number = val->i
             };
-            int mode = (int)val->f;
+            int mode = val->i;
             if ((mode == AC_MODE_HEAT) && (get_ac_idu_type() == XF_IDU_WALL_MOUNTED_ONLY_COOL)) {
                 break;
             }
@@ -66,29 +66,29 @@ static void device_contorl_write(const char *id, int siid, int piid, xiot_prop_v
         }
         break;
     case AC_PIID_TARGET_TEMP:
-        if (val->type != XIOT_PROPERTY_TYPE_NUMBER) {
+        if (val->type != XIOT_PROPERTY_TYPE_INT32) {
             hal_log_err("piid on val-type(%d) not uint8_t", val->type);
         } else {
             ac_set_value_t ac_val = {
                 .type = val->type,
-                .val_number = val->f - 16
+                .val_number = val->i - 16
             };
             ret = ac_set_command_status(AC_CMD_TARGET_TEMP, ac_val);
         }
         break;
     case AC_PIID_FAN_LEVEL:
-        if (val->type != XIOT_PROPERTY_TYPE_NUMBER) {
+        if (val->type != XIOT_PROPERTY_TYPE_INT32) {
             hal_log_err("piid on val-type(%d) not uint8_t", val->type);
         } else {
             ac_set_value_t ac_val = {0};
             ac_val.type = val->type;
-            if (val->f == 0) {
+            if (val->i == 0) {
                 ac_val.val_number = FAN_AUTO;
-            } else if (val->f == 1) {
+            } else if (val->i == 1) {
                 ac_val.val_number = FAN_LOW;
-            } else if (val->f == 2) {
+            } else if (val->i == 2) {
                 ac_val.val_number = FAN_MIDDLE;
-            } else if (val->f == 3) {
+            } else if (val->i == 3) {
                 ac_val.val_number = FAN_HIGH;
             }
             ret = ac_set_command_status(AC_CMD_FAN_LEVEL, ac_val);
@@ -218,9 +218,9 @@ static void timer_combination_write(int piid, xiot_props_t *props)
         xiot_prop_info_t *info = props->infos + i;
         xiot_prop_val_t *val = props->vals + i;
         if (info->piid == AC_PIID_TIME) {
-            if (val->type == XIOT_PROPERTY_TYPE_NUMBER) {
+            if (val->type == XIOT_PROPERTY_TYPE_INT32) {
                 hal_log_err("piid on val-type(%d) not uint32_t: %f", val->type, val->f);
-                timestamp_sec = (uint32_t)val->f;
+                timestamp_sec = val->i;
             }
         } else if (info->piid == AC_PIID_SWITCH) {
             if (val->type == XIOT_PROPERTY_TYPE_BOOL) {
@@ -233,9 +233,9 @@ static void timer_combination_write(int piid, xiot_props_t *props)
                 valid = val->u;
             }
         } else if (info->piid == AC_PIID_COUNTDOWN) {
-            if (val->type == XIOT_PROPERTY_TYPE_NUMBER) {
+            if (val->type == XIOT_PROPERTY_TYPE_INT32) {
                 hal_log_err("piid on val-type(%d) not uint32_t: %f", val->type, val->f);
-                countdown_sec = (uint32_t)val->f;
+                countdown_sec = val->i;
             }
         }
     }

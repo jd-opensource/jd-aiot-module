@@ -130,7 +130,7 @@ typedef struct {
     int type;
     union {
         bool val_bool;
-        double val_number;
+        int val_number;
     };
 } ac_set_value_t;
 
