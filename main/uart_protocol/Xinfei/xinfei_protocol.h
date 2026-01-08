@@ -68,8 +68,8 @@ typedef enum {
 
 typedef enum {
     XF_IDU_WALL_MOUNTED_ONLY_COOL = 0,
-    XF_IDU_WALL_MOUNTED_COOL_HEAR,
-    XF_IDU_FLLOR_STANDING
+    XF_IDU_WALL_MOUNTED_COOL_HEAT,
+    XF_IDU_FLOOR_STANDING
 } xinfei_idu_machine_type_t;
 
 typedef enum {

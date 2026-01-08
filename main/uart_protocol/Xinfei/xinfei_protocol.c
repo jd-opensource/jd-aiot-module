@@ -189,14 +189,14 @@ int xinfei_recv_uart_protocol(uint8_t *protocol, size_t protocol_size)
     if ((protocol[XF_PROTOCOL_BYTE_12] & UART_CMD_INDOOR_UNIT_TYPE) == 0) {
         if ((protocol[XF_PROTOCOL_BYTE_12] & UART_CMD_HEAT_PUMP_TYPE) == 1) {
             /* 单冷挂机 */
-            set_idu_type(XF_IDU_WALL_MOUNTED_ONLY_COOL);
+            set_ac_idu_type(XF_IDU_WALL_MOUNTED_ONLY_COOL);
         } else {
             /* 冷暖挂机 */
-            set_idu_type(XF_IDU_WALL_MOUNTED_COOL_HEAR);
+            set_ac_idu_type(XF_IDU_WALL_MOUNTED_COOL_HEAT);
         }
     } else {
         /* 柜机 */
-        set_idu_type(XF_IDU_FLLOR_STANDING);
+        set_ac_idu_type(XF_IDU_FLOOR_STANDING);
     }
 
 
