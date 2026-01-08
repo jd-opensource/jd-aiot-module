@@ -39,7 +39,7 @@ static uint32_t calculate_next_execution(const timer_scheduler_t *scheduler, uin
 
     switch (scheduler->type) {
         case TIMER_TYPE_ONESHOT:
-            hal_log_err("Oneshot timer not supported");
+            hal_log_info("TIMER_TYPE_ONESHOT");
             return scheduler->config.oneshot.timestamp;
         default:
             return 0;
@@ -235,7 +235,7 @@ timer_task_t *create_oneshot_task_delay(const char *name, uint32_t delay_seconds
     time_t now;
     time(&now);
     scheduler.config.oneshot.timestamp = now + delay_seconds;
-    hal_log_err("Create oneshot task: %s, delay: %u, timestamp: %lu", name, delay_seconds, scheduler.config.oneshot.timestamp);
+    hal_log_warn("Create oneshot task: %s, delay: %u, timestamp: %lu", name, delay_seconds, scheduler.config.oneshot.timestamp);
 
     return create_timer_task(name, scheduler, timer_cb, user_data);
 }

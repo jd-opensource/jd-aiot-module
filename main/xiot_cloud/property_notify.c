@@ -140,25 +140,25 @@ static void timer_prop_notify(int piid, xiot_prop_val_t *val)
     if (!timer_prop) {
         return;
     }
-
     xiot_props_t *props = (xiot_props_t *)calloc(1, sizeof(xiot_props_t));
     if (!props) {
         hal_log_err("malloc props failed\r\n");
         return;
     }
-    props->prop_cnt = COUNTDOWN_COMBINATION_NUM;
-    props->infos = (xiot_prop_info_t *)calloc(COUNTDOWN_COMBINATION_NUM, sizeof(xiot_prop_info_t));
-    if (!props->infos) {
-        hal_log_err("malloc props->infos fail \r\n");
-        goto failed;
-    }
-    props->vals = (xiot_prop_val_t *)calloc(COUNTDOWN_COMBINATION_NUM, sizeof(xiot_prop_val_t));
-    if (!props->vals) {
-        hal_log_err("malloc props->vals fail \r\n");
-        goto failed;
-    }
 
     if (timer_prop->is_countdown) {
+        props->prop_cnt = COUNTDOWN_COMBINATION_NUM;
+        props->infos = (xiot_prop_info_t *)calloc(COUNTDOWN_COMBINATION_NUM, sizeof(xiot_prop_info_t));
+        if (!props->infos) {
+            hal_log_err("malloc props->infos fail \r\n");
+            goto failed;
+        }
+        props->vals = (xiot_prop_val_t *)calloc(COUNTDOWN_COMBINATION_NUM, sizeof(xiot_prop_val_t));
+        if (!props->vals) {
+            hal_log_err("malloc props->vals fail \r\n");
+            goto failed;
+        }
+
         props->infos[TIMER_COMBINATION_TIME].piid = AC_PIID_TIME;
         props->vals[TIMER_COMBINATION_TIME].type = XIOT_PROPERTY_TYPE_UINT32;
         props->vals[TIMER_COMBINATION_TIME].u = timer_prop->timestamp_sec;
@@ -177,8 +177,20 @@ static void timer_prop_notify(int piid, xiot_prop_val_t *val)
 
         val->type = XIOT_PROPERTY_TYPE_COMBINATION;
         val->p = props;
-        return;
     } else {
+        
+        props->prop_cnt = TIMER_COMBINATION_NUM;
+        props->infos = (xiot_prop_info_t *)calloc(TIMER_COMBINATION_NUM, sizeof(xiot_prop_info_t));
+        if (!props->infos) {
+            hal_log_err("malloc props->infos fail \r\n");
+            goto failed;
+        }
+        props->vals = (xiot_prop_val_t *)calloc(TIMER_COMBINATION_NUM, sizeof(xiot_prop_val_t));
+        if (!props->vals) {
+            hal_log_err("malloc props->vals fail \r\n");
+            goto failed;
+        }
+
         props->infos[TIMER_COMBINATION_TIME].piid = AC_PIID_TIME;
         props->vals[TIMER_COMBINATION_TIME].type = XIOT_PROPERTY_TYPE_UINT32;
         props->vals[TIMER_COMBINATION_TIME].u = timer_prop->timestamp_sec;
@@ -193,8 +205,6 @@ static void timer_prop_notify(int piid, xiot_prop_val_t *val)
 
         val->type = XIOT_PROPERTY_TYPE_COMBINATION;
         val->p = props;
-
-        return;
     }
 
 failed:
@@ -211,21 +221,25 @@ failed:
 
 void device_timer_notify(void *ctx) 
 {
-    xiot_prop_info_t *infos = calloc(AC_PIID_TIMER_MAX, sizeof(xiot_prop_info_t));
-    xiot_prop_val_t *vals = calloc(AC_PIID_TIMER_MAX, sizeof(xiot_prop_val_t));
+    int info_cnt = AC_PIID_TIMER_MAX - AC_PIID_TIMER_1 + 1;
+    xiot_prop_info_t *infos = calloc(info_cnt, sizeof(xiot_prop_info_t));
+    xiot_prop_val_t *vals = calloc(info_cnt, sizeof(xiot_prop_val_t));
 
-    for (int i = 0; i < AC_PIID_TIMER_MAX; i++) {
-        int piid = i + 1;
+    for (int i = 0; i < info_cnt; i++) {
+        hal_log_warn("%d", i);
+        int piid = i + AC_PIID_TIMER_1;
         infos[i].did = global_did_get();
         infos[i].siid = AC_SRV_TIMER;
         infos[i].piid = piid;
+        if (piid == AC_PIID_TIMER_MAX) {
+            infos[i].piid = AC_PIID_COUNTDOWN_TIMER;            
+        }
         timer_prop_notify(piid, vals + i);
     }
 
-
-    char *ids[XIOT_CLOUD_MSG_ID_STRING_SIZE] = {0};
+    char ids[XIOT_CLOUD_MSG_ID_STRING_SIZE] = {0};
     xcp_client_get_packet_id(ctx, ids);
-    cJSON *prop_notify = xiot_property_notify_message_create(ids, infos, vals, AC_PIID_TIMER_MAX);
+    cJSON *prop_notify = xiot_property_notify_message_create(ids, infos, vals, info_cnt);
     xcp_client_send(ctx, prop_notify);
     cloud_property_val_release(vals);
     free(infos);

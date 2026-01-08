@@ -219,27 +219,27 @@ static void timer_combination_write(int piid, xiot_props_t *props)
         xiot_prop_val_t *val = props->vals + i;
         if (info->piid == AC_PIID_TIME) {
             if (val->type == XIOT_PROPERTY_TYPE_INT32) {
-                hal_log_err("piid on val-type(%d) not uint32_t: %f", val->type, val->f);
+                hal_log_info("piid on val-type(%d) not uint32_t: %f", val->type, val->f);
                 timestamp_sec = val->i;
             }
         } else if (info->piid == AC_PIID_SWITCH) {
             if (val->type == XIOT_PROPERTY_TYPE_BOOL) {
-                hal_log_err("piid on val-type(%d) not bool: %d", val->type, val->u);
+                hal_log_info("piid on val-type(%d) not bool: %d", val->type, val->u);
                 on_off = val->u;
             }
         } else if (info->piid == AC_PIID_VAL) {
             if (val->type == XIOT_PROPERTY_TYPE_BOOL) {
-                hal_log_err("piid on val-type(%d) not bool: %d", val->type, val->u);
+                hal_log_info("piid on val-type(%d) not bool: %d", val->type, val->u);
                 valid = val->u;
             }
         } else if (info->piid == AC_PIID_COUNTDOWN) {
             if (val->type == XIOT_PROPERTY_TYPE_INT32) {
-                hal_log_err("piid on val-type(%d) not uint32_t: %f", val->type, val->f);
+                hal_log_info("piid on val-type(%d) not uint32_t: %f", val->type, val->f);
                 countdown_sec = val->i;
             }
         }
     }
-    hal_log_err("timestamp_sec: %d, on_off: %d, valid: %d, countdown_sec: %d", timestamp_sec, on_off, valid, countdown_sec);
+    hal_log_info("timestamp_sec: %d, on_off: %d, valid: %d, countdown_sec: %d", timestamp_sec, on_off, valid, countdown_sec);
     air_conditioner_set_timer(piid, timestamp_sec, countdown_sec, on_off, valid);
 }
 
