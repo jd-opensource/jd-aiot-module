@@ -531,13 +531,12 @@ static int cmd_set_auxiliary_heat(ac_set_value_t val) {
         uint8_t ctl_protocol[XF_PROTOCOL_BYTE_MAX] = {0};
         memcpy(ctl_protocol, g_uart_protocol, sizeof(g_uart_protocol));
 
-        ac_mode_t mode = (ac_mode_t)(ctl_protocol[XF_PROTOCOL_BYTE_6] & UART_CMD_MODE);
-        if (mode != AC_MODE_HEAT) {
-            return -1;
-        }
-
         hal_log_debug("Auxiliary heat set to: %s", val.val_bool ? "ON" : "OFF");
         if (val.val_bool) {
+            ac_mode_t mode = (ac_mode_t)(ctl_protocol[XF_PROTOCOL_BYTE_6] & UART_CMD_MODE);
+            if (mode != AC_MODE_HEAT) {
+                return -1;
+            }
             ctl_protocol[XF_PROTOCOL_BYTE_6] |= UART_CMD_AUX_HEAT;
         } else {
             ctl_protocol[XF_PROTOCOL_BYTE_6] &= ~UART_CMD_AUX_HEAT;
