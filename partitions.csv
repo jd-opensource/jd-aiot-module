@@ -1,7 +1,6 @@
 # Name,   Type, SubType, Offset,   Size, Flags
 # Note: if you have increased the bootloader size, make sure to update the offsets to avoid overlap
-cert,     data, nvs,     0x9000,        16K,
-nvs,      data, nvs,     0xd000,        64K,
+nvs,      data, nvs,     0x9000,        80K,
 otadata,  data, ota,     0x1d000,        8K,
 phy_init, data, phy,     0x1f000,        4K,
 ota_0,    app,  ota_0,   0x20000,       1984K,
