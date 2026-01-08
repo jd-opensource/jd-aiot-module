@@ -133,6 +133,10 @@ static void xinfei_parse_remote_protocol(int number, uint8_t byte, uint8_t proto
                     } else if (fan_level == FAN_HIGH) {
                         val.u = AC_VAL_FAN_SPEED_HIGH;
                     }
+                    xiot_prop_val_t sleep_val = {0};
+                    sleep_val.type = XIOT_PROPERTY_TYPE_BOOL;
+                    sleep_val.u = 0;
+                    xinfei_send_property_change(AC_PIID_SLEEP, &sleep_val);
                     xinfei_send_property_change(AC_PIID_FAN_LEVEL, &val);
                 }
             }
