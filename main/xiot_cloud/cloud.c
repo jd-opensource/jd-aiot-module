@@ -787,7 +787,10 @@ void *cloud_start(xcp_connect_evt_cb_t connect_cb, const char *url, const char *
     }
     void *client_ctx = xcp_client_new(did, dev_type, dev_crt, dev_key);
 
-    xcp_client_set_url(client_ctx, url, 0);
+    char server_url[512] = {0};
+    snprintf(server_url, sizeof(server_url), "%s/%s/%s", url, did, dev_type);
+
+    xcp_client_set_url(client_ctx, server_url, 0);
     xcp_client_register_notify(client_ctx, xcp_msg, connect_cb, client_ctx);
 
     xcp_client_start(client_ctx);

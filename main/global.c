@@ -491,9 +491,9 @@ int global_server_url_set(const char *server_url)
         return GLOBAL_CONFIG_ERR_INVALID_PARAM;
     }
 
-    int ret = snprintf(g_config.server_url, sizeof(g_config.server_url), "%s/%s/%s", server_url, g_config.did, TEST_DEVICE_TYPE);
-    if (ret >= MAX_SERVER_LEN) {
-        hal_log_err("Failed to copy server URL: %d", ret);
+    int ret = safe_string_copy(g_config.server_url, server_url, sizeof(g_config.server_url));
+    if (ret != GLOBAL_CONFIG_OK) {
+        hal_log_err("Failed to copy server url: %d", ret);
         return ret;
     }
 
