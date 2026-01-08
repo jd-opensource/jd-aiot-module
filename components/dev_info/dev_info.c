@@ -5,6 +5,46 @@
 #include "hal_log.h"
 #include "dev_info.h"
 #include "hal_kv_db.h"
+#include "hal_err.h"
+
+int set_info_by_key(char *key, char *buf, int len)
+{
+    if (!buf || len <= 0) {
+        return HAL_ERR_INVALID_ARG;
+    }
+    int ret = HAL_OK;
+    char *_tmp = (char *)malloc(len);
+    if (!_tmp) {
+        hal_log_err("OOM at alloc get info (%d).", len);
+        return HAL_ERR_NO_MEM;
+    }
+    int g_len = len;
+    ret = hal_kv_get(key, _tmp, &g_len);
+    if (ret == HAL_OK) {
+        memcpy(buf, _tmp, g_len);
+    } else { 
+        hal_log_warn("get %s form nvs error: %d", key, ret);
+    }
+
+    free(_tmp);
+    return ret;
+}
+
+int get_info_by_key(char *key, char *buf, int len)
+{
+    if (!buf || len <= 0) {
+        return HAL_ERR_INVALID_ARG;
+    }
+    char *_tmp = (char *)malloc(len);
+    if (!_tmp) {
+        hal_log_err("OOM at alloc set info(%d).", len);
+        return HAL_ERR_NO_MEM;
+    }
+    memcpy(_tmp, buf, len);
+    int ret = hal_kv_set(key, _tmp, len);
+    free(_tmp);
+    return ret; 
+}
 
 int aciga_str_to_hex(const char *src, uint8_t *dst, int len)
 {
@@ -176,18 +216,18 @@ int get_botid(char botid[65])
 int set_dev_did(const char *did)
 {
     if (did == NULL) {
-        hal_kv_custom_del(CERT_NAMESPACE, KV_DEV_DID);
+        hal_kv_del(KV_DEV_DID);
         return 0;
     }
 
     int len = strlen(did) + 1;
-    return hal_kv_custom_set(CERT_NAMESPACE, KV_DEV_DID, did, len);
+    return hal_kv_set(KV_DEV_DID, did, len);
 
 }
 int get_dev_did(char did[25])
 {
     int len = 25;
-    int ret = hal_kv_custom_get(CERT_NAMESPACE, KV_DEV_DID, did, &len);
+    int ret = hal_kv_get(KV_DEV_DID, did, &len);
     if (ret == 0) {
         did[len] = '\0';
     } else {
@@ -200,16 +240,16 @@ int get_dev_did(char did[25])
 int set_dev_cert(const char *cert)
 {
     if (cert == NULL) {
-        hal_kv_custom_del(CERT_NAMESPACE, KV_DEV_CERT);
+        hal_kv_del(KV_DEV_CERT);
         return 0; 
     }
     int len = strlen(cert) + 1;
-    return hal_kv_custom_set(CERT_NAMESPACE, KV_DEV_CERT, cert, len);
+    return hal_kv_set(KV_DEV_CERT, cert, len);
 }
 int get_dev_cert(char cert[1025])
 {
     int len = 1025;
-    int ret = hal_kv_custom_get(CERT_NAMESPACE, KV_DEV_CERT, cert, &len);
+    int ret = hal_kv_get(KV_DEV_CERT, cert, &len);
     if (ret == 0) {
         cert[len] = '\0';
     } else {
@@ -222,16 +262,16 @@ int get_dev_cert(char cert[1025])
 int set_private_key(const char *private_key)
 {
     if (private_key == NULL) {
-        hal_kv_custom_del(CERT_NAMESPACE, KV_DEV_PRIVATE_KEY);
+        hal_kv_del(KV_DEV_PRIVATE_KEY);
         return 0;
     }
     int len = strlen(private_key) + 1;
-    return hal_kv_custom_set(CERT_NAMESPACE, KV_DEV_PRIVATE_KEY, private_key, len);
+    return hal_kv_set(KV_DEV_PRIVATE_KEY, private_key, len);
 }
 int get_private_key(char private_key[513])
 {
     int len = 513;
-    int ret = hal_kv_custom_get(CERT_NAMESPACE, KV_DEV_PRIVATE_KEY, private_key, &len);
+    int ret = hal_kv_get(KV_DEV_PRIVATE_KEY, private_key, &len);
     if (ret == 0) {
         private_key[len] = '\0';
     } else {
@@ -244,16 +284,16 @@ int get_private_key(char private_key[513])
 int set_config_request_url(const char *config_request_url)
 {
     if (config_request_url == NULL) {
-        hal_kv_del(KV_DEV_PRIVATE_KEY);
+        hal_kv_del(KV_CONFIG_REQUEST_URL);
         return 0;
     }
     int len = strlen(config_request_url) + 1;
-    return hal_kv_set(KV_DEV_PRIVATE_KEY, config_request_url, len);
+    return hal_kv_set(KV_CONFIG_REQUEST_URL, config_request_url, len);
 }
 int get_config_request_url(char config_request_url[129])
 {
     int len = 513;
-    int ret = hal_kv_get(KV_DEV_PRIVATE_KEY, config_request_url, &len);
+    int ret = hal_kv_get(KV_CONFIG_REQUEST_URL, config_request_url, &len);
     if (ret == 0) {
         config_request_url[len] = '\0';
     } else {
