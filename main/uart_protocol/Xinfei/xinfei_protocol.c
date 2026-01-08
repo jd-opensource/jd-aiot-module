@@ -122,6 +122,10 @@ static void xinfei_parse_remote_protocol(int number, uint8_t byte, uint8_t proto
                     val.u = fan_level;
                     val.type = XIOT_PROPERTY_TYPE_BOOL;
                     xinfei_send_property_change(AC_PIID_SLEEP, &val);
+                    xiot_prop_val_t fan_val = {0};
+                    fan_val.type = XIOT_PROPERTY_TYPE_UINT8;
+                    fan_val.u = AC_VAL_FAN_SPEED_LOW;
+                    xinfei_send_property_change(AC_PIID_FAN_LEVEL, &fan_val);
                 } else {
                     val.type = XIOT_PROPERTY_TYPE_UINT8;
                     if (fan_level == FAN_AUTO) {
@@ -133,7 +137,7 @@ static void xinfei_parse_remote_protocol(int number, uint8_t byte, uint8_t proto
                     } else if (fan_level == FAN_HIGH) {
                         val.u = AC_VAL_FAN_SPEED_HIGH;
                     }
-                    xiot_prop_val_t sleep_val = {0};
+                     xiot_prop_val_t sleep_val = {0};
                     sleep_val.type = XIOT_PROPERTY_TYPE_BOOL;
                     sleep_val.u = 0;
                     xinfei_send_property_change(AC_PIID_SLEEP, &sleep_val);
@@ -393,7 +397,7 @@ static int cmd_set_swing_horizontal(ac_set_value_t val) {
     }
     return ret;
 }
-
+static int cmd_set_strong_mode(ac_set_value_t val);
 static int cmd_set_eco_mode(ac_set_value_t val) {
     int ret = -1;
     if (val.type == XIOT_PROPERTY_TYPE_BOOL) {
