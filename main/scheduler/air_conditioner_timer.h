@@ -1,6 +1,8 @@
 #ifndef __AIR_CONDITIONER_H__
 #define __AIR_CONDITIONER_H__
 
+#include "esp_err.h"
+
 typedef struct timer_prop{
     uint32_t timestamp_sec;
     uint32_t countdown_sec;

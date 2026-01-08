@@ -1,6 +1,7 @@
 #ifndef __OBJECT_MODEL_H__
 #define __OBJECT_MODEL_H__
 
+#define OEM_ID                  "XF01"
 
 #define PID_XINFEI_IDU_WALL_MOUNTED_ONLY_COOL           4895308
 #define PID_XINFEI_IDU_WALL_MOUNTED_HRAT_COOL           14776074

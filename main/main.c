@@ -179,7 +179,9 @@ static void xcp_connect_cb_inloop(void *p)
         xcp_client_send(g_cloud, get_access_key);
         cJSON_Delete(get_access_key);
 
-        device_prop_air_conditioner_notify(NULL);
+        device_prop_air_conditioner_notify(get_xcp_client_ctx(), NULL);
+        device_info_notify(get_xcp_client_ctx());
+        device_timer_notify(get_xcp_client_ctx());
     } else {
         event_manager_post_event(APP_EVENT_XIOT_CONNECT_FAILED, NULL, 0, portMAX_DELAY);
         wifi_set_connect_status(WIFI_TIMEOUT_CLOSE_LED);

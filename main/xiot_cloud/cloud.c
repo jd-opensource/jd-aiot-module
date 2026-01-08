@@ -190,7 +190,7 @@ static void device_contorl_write(const char *id, int siid, int piid, xiot_prop_v
     }
 
     if (ret == 0) {
-        // char xid[21];
+        // char xid[XIOT_CLOUD_MSG_ID_STRING_SIZE];
         // xcp_client_get_packet_id(g_client_ctx, xid);
         // xiot_prop_info_t info;
         // info.siid = siid;
@@ -260,7 +260,7 @@ static void device_timer_write(const char *id, int siid, int piid, xiot_prop_val
         return;
     }
 
-    char xid[21];
+    char xid[XIOT_CLOUD_MSG_ID_STRING_SIZE];
     xcp_client_get_packet_id(g_client_ctx, xid);
     xiot_prop_info_t info;
     info.siid = siid;
@@ -459,24 +459,6 @@ failed:
     result->description = "timer get failed";
 }
 
-static inline void cloud_property_val_release(xiot_prop_val_t *val)
-{
-    if (val->type == XIOT_PROPERTY_TYPE_COMBINATION) {
-        xiot_props_t *p = val->p;
-        for (int i = 0; i < p->prop_cnt; i++) {
-            xiot_prop_val_t *v = p->vals + i;
-            cloud_property_val_release(v);
-        }
-        free(p->infos);
-        free(p->vals);
-        free(p);
-        return;
-    }
-
-    if (val->type == XIOT_PROPERTY_TYPE_STRING)
-        free(val->s);
-}
-
 static inline void read_result_release(xiot_prop_result_t *result, int result_cnt)
 {
     for (int i = 0; i < result_cnt; i++) {
@@ -497,89 +479,6 @@ static inline void read_result_release(xiot_prop_result_t *result, int result_cn
         }
     }
 }
-
-
-static void device_prop_read_val(int piid, xiot_prop_val_t *val)
-{
-    switch (piid) {
-    case AC_PIID_POWER:
-        ac_get_prop_value(AC_CMD_POWER, val);
-        break;
-    case AC_PIID_MODE:
-        ac_get_prop_value(AC_CMD_MODE, val);
-        break;
-    case AC_PIID_TARGET_TEMP:
-        ac_get_prop_value(AC_CMD_TARGET_TEMP, val);
-        break;
-    case AC_PIID_FAN_LEVEL:
-        ac_get_prop_value(AC_CMD_FAN_LEVEL, val);
-        break;
-    case AC_PIID_FAN_HORI:
-        ac_get_prop_value(AC_CMD_SWING_HORIZONTAL, val);
-        break;
-    case AC_PIID_FAN_VERT:
-        ac_get_prop_value(AC_CMD_SWING_VERTICAL, val);
-        break;
-    case AC_PIID_STRONG:
-        ac_get_prop_value(AC_CMD_STRONG_MODE, val);
-        break;
-    case AC_PIID_SLEEP:
-        ac_get_prop_value(AC_CMD_SLEEP, val);
-        break;
-    case AC_PIID_ECO:
-        ac_get_prop_value(AC_CMD_ECO_MODE, val);
-        break;
-    case AC_PIID_CLEAN:
-        ac_get_prop_value(AC_CMD_HEALTH_MODE, val);
-        break;
-    case AC_PIID_HEAT:
-        ac_get_prop_value(AC_CMD_AUXILIARY_HEAT, val);
-        break;
-    case AC_PIID_DIGITAL_DISPLAY:
-        ac_get_prop_value(AC_CMD_DISPLAY, val);
-        break;
-    case AC_PIID_EXCEPTION:
-        val->u = 0;
-        val->type = XIOT_PROPERTY_TYPE_UINT16;
-        break;
-    default:
-        break;    
-    }
-}
-/**
- * @brief start propertys notify
- * 
- * @param client 
- * @param id 
- * @param read_prop_params 
- */
-#define PROP_AC_NOTIFY_SIZE_MAX     12
-void device_prop_air_conditioner_notify(void *user_data)
-{
-    xiot_prop_info_t *infos = calloc(PROP_AC_NOTIFY_SIZE_MAX, sizeof(xiot_prop_info_t));
-    xiot_prop_val_t *vals = calloc(PROP_AC_NOTIFY_SIZE_MAX, sizeof(xiot_prop_val_t));
-    for (int i = 0; i < PROP_AC_NOTIFY_SIZE_MAX; i++) {
-        infos[i].did = global_did_get();
-        infos[i].siid = AC_SRV_CONTROL;
-        infos[i].piid = i + 1;
-        device_prop_read_val(infos[i].piid, &vals[i]);
-    }
-    char ids[21];
-    xcp_client_get_packet_id(g_client_ctx, ids);
-    cJSON *prop_notify = xiot_property_notify_message_create(ids, infos, vals, PROP_AC_NOTIFY_SIZE_MAX);
-    xcp_client_send(g_client_ctx, prop_notify);
-    cloud_property_val_release(vals);
-    free(infos);
-    free(vals);
-    cJSON_Delete(prop_notify);
-}
-
-void device_timer_notify(void) 
-{
-    xiot_prop_info_t *infos = calloc(AC_PIID_TIMER_MAX, sizeof(xiot_prop_info_t));
-    xiot_prop_val_t *vals = calloc(AC_PIID_TIMER_MAX, sizeof(xiot_prop_val_t));
-}
-
 
 static void _read_prop(void *client, const char *id, xiot_query_read_prop_params_t *read_prop_params, void *param)
 {
@@ -677,7 +576,7 @@ static void cloud_ota_state_report(void *usr_dat, int ota_state, int percent)
         return;
     }
 
-    char id[21];
+    char id[XIOT_CLOUD_MSG_ID_STRING_SIZE];
     xcp_client_get_packet_id(g_client_ctx, id);
     cJSON *evt = xiot_event_occurred_message_create(id, global_did_get(), AC_SRV_OTA, eiid, args, 2);
     xcp_client_send(g_client_ctx, evt);
