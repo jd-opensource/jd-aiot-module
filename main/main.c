@@ -385,6 +385,7 @@ void app_main(void)
     char dev_name[32];
     snprintf(dev_name, sizeof(dev_name), "JD.AC.%02x%02x%02x%02x%02x%02x", mac[0], mac[1], mac[2], mac[3], mac[4],mac[5]);
 
+    vTaskDelay(2000 / portTICK_PERIOD_MS);
     nimble_app_set_cb(ble_config_cb, NULL);
     hal_log_info("PID:%d", get_ac_pid());
     nimble_app_start(dev_name, global_did_get(), mac, get_ac_pid());
