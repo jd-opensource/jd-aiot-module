@@ -543,6 +543,7 @@ static int cmd_set_sleep(ac_set_value_t val) {
 
         hal_log_debug("Sleep mode set to: %s", val.val_bool ? "ON" : "OFF");
         if (val.val_bool) {
+            ctl_protocol[XF_PROTOCOL_BYTE_8] &= ~UART_CMD_FAN_LEVEL;
             ctl_protocol[XF_PROTOCOL_BYTE_8] |= FAN_SLEEP_ON;
             ctl_protocol[XF_PROTOCOL_BYTE_6] &= ~UART_CMD_STRONG;
             ctl_protocol[XF_PROTOCOL_BYTE_5] &= ~UART_CMD_DISPLAY;
