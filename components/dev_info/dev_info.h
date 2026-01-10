@@ -3,7 +3,7 @@
 
 #include <stdint.h>
 
-#define FIRM_VERSION            "1.1.3"
+#define FIRM_VERSION            "1.1.4"
 #define HARDWARE_VERSION        "1.0.0"
 
 #define DOMAIN_URL_MAX_LEN      128

@@ -209,8 +209,9 @@ int xinfei_recv_uart_protocol(uint8_t *protocol, size_t protocol_size)
 
 
     // 记忆各模式下的状态
-    bool strong_status = (protocol[XF_PROTOCOL_BYTE_6] & UART_CMD_STRONG) ? true : false;
-    if (!strong_status) {
+    bool target_strong_status = (protocol[XF_PROTOCOL_BYTE_6] & UART_CMD_STRONG) ? true : false;
+    bool current_strong_status = (g_uart_protocol[XF_PROTOCOL_BYTE_6] & UART_CMD_STRONG) ? true : false;
+    if (!target_strong_status && !current_strong_status) {
         ac_mode_t mode = (ac_mode_t)(g_uart_protocol[XF_PROTOCOL_BYTE_6] & UART_CMD_MODE);
         if (mode < AC_MODE_MAX) {
             g_xinfei_mode_status[mode].temp = g_uart_protocol[XF_PROTOCOL_BYTE_7] & UART_CMD_TEMP;
