@@ -181,6 +181,7 @@ static int public_config_recv_cb(void *param, unsigned char *buf, int len, int o
     }
 
     event_manager_post_event(APP_EVENT_PUBLIC_CONFIG_POST_SUCCEED, NULL, 0, portMAX_DELAY);
+    free(json_str);
     cJSON_Delete(root);
     cleanup_http_recv_buffer();
     return 0;
