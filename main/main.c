@@ -342,6 +342,7 @@ static void timer_callback(void *user)
     static int counter = 0;
     counter++;
     if (counter >= 60 * 1000) {
+        counter = 0;
         ac_query_status();
     }
 }
