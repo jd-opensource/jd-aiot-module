@@ -366,11 +366,13 @@ static int cmd_set_fan_level(ac_set_value_t val) {
             }
         }
 
-        ctl_protocol[XF_PROTOCOL_BYTE_6] &= ~UART_CMD_STRONG;
-        ctl_protocol[XF_PROTOCOL_BYTE_7] &= ~UART_CMD_TEMP;
-        ctl_protocol[XF_PROTOCOL_BYTE_7] |= g_xinfei_mode_status[mode].temp;
-        ctl_protocol[XF_PROTOCOL_BYTE_8] &= ~UART_CMD_SWING_VERT;
-        ctl_protocol[XF_PROTOCOL_BYTE_8] |= g_xinfei_mode_status[mode].swing_vert;
+        if ((ctl_protocol[XF_PROTOCOL_BYTE_6] & UART_CMD_STRONG) == UART_CMD_STRONG) {
+            ctl_protocol[XF_PROTOCOL_BYTE_6] &= ~UART_CMD_STRONG;
+            ctl_protocol[XF_PROTOCOL_BYTE_7] &= ~UART_CMD_TEMP;
+            ctl_protocol[XF_PROTOCOL_BYTE_7] |= g_xinfei_mode_status[mode].temp;
+            ctl_protocol[XF_PROTOCOL_BYTE_8] &= ~UART_CMD_SWING_VERT;
+            ctl_protocol[XF_PROTOCOL_BYTE_8] |= g_xinfei_mode_status[mode].swing_vert;
+        }
 
         hal_log_debug("Fan level set to: %d", val.val_number);
         ctl_protocol[XF_PROTOCOL_BYTE_8] &= ~UART_CMD_FAN_LEVEL;
@@ -715,7 +717,7 @@ static void cmd_get_target_temp(ac_set_value_t *val) {
 }
 static void cmd_get_fan_level(ac_set_value_t *val) {
     val->type = XIOT_PROPERTY_TYPE_INT32;
-    if ((g_uart_protocol[XF_PROTOCOL_BYTE_8] & FAN_SLEEP_ON) != 0) {
+    if ((g_uart_protocol[XF_PROTOCOL_BYTE_8] & UART_CMD_FAN_LEVEL) == FAN_SLEEP_ON) {
         val->val_number = 0;
     } else {
         uint8_t fan_level = g_uart_protocol[XF_PROTOCOL_BYTE_8] & UART_CMD_FAN_LEVEL;

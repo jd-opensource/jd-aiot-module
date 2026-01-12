@@ -226,7 +226,6 @@ void device_timer_notify(void *ctx)
     xiot_prop_val_t *vals = calloc(info_cnt, sizeof(xiot_prop_val_t));
 
     for (int i = 0; i < info_cnt; i++) {
-        hal_log_warn("%d", i);
         int piid = i + AC_PIID_TIMER_1;
         infos[i].did = global_did_get();
         infos[i].siid = AC_SRV_TIMER;
