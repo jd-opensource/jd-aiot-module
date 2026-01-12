@@ -99,7 +99,10 @@ void device_prop_air_conditioner_notify(void *ctx, void *user_data)
     xcp_client_get_packet_id(ctx, ids);
     cJSON *prop_notify = xiot_property_notify_message_create(ids, infos, vals, PROP_AC_NOTIFY_SIZE_MAX);
     xcp_client_send(ctx, prop_notify);
-    cloud_property_val_release(vals);
+    for (int i = 0; i < PROP_AC_NOTIFY_SIZE_MAX; i++) {
+        cloud_property_val_release(vals + i);
+    }
+    
     free(infos);
     free(vals);
     cJSON_Delete(prop_notify);
@@ -206,15 +209,16 @@ static void timer_prop_notify(int piid, xiot_prop_val_t *val)
         val->type = XIOT_PROPERTY_TYPE_COMBINATION;
         val->p = props;
     }
+    return;
 
 failed:
-    if (!props->infos) {
+    if (props->infos) {
         free(props->infos);
     }
-    if (!props->vals) {
+    if (props->vals) {
         free(props->vals);
     }
-    if (!props) {
+    if (props) {
         free(props);
     }
 }
@@ -240,7 +244,9 @@ void device_timer_notify(void *ctx)
     xcp_client_get_packet_id(ctx, ids);
     cJSON *prop_notify = xiot_property_notify_message_create(ids, infos, vals, info_cnt);
     xcp_client_send(ctx, prop_notify);
-    cloud_property_val_release(vals);
+    for (int i = 0; i < info_cnt; i++) {
+        cloud_property_val_release(vals + i);
+    }    
     free(infos);
     free(vals);
     cJSON_Delete(prop_notify);
