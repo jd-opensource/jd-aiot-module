@@ -6,6 +6,7 @@
 #include "timestamp_calc.h"
 #include "dev_info.h"
 #include "voice.h"
+#include "cloud.h"
 
 ESP_EVENT_DEFINE_BASE(APP_EVENTS);
 
@@ -71,7 +72,6 @@ static void app_auth_handler(void *handler_args, esp_event_base_t base, int32_t 
             // 获取accessKey
             break;
         case APP_EVENT_XIOT_CONNECT_FAILED:
-            time_sync_timer_delete();
             break;
         case APP_EVENT_DEVICE_TOKEN_SUCCEED:
             vTaskDelay(5000 / portTICK_RATE_MS);
@@ -81,6 +81,9 @@ static void app_auth_handler(void *handler_args, esp_event_base_t base, int32_t 
             } else {
                 event_manager_post_event(APP_EVENT_BOTID_POST_SUCCEED, NULL, 0, portMAX_DELAY);
             }
+            device_prop_air_conditioner_notify(get_xcp_client_ctx(), NULL);
+            device_info_notify(get_xcp_client_ctx());
+            device_timer_notify(get_xcp_client_ctx());
             
             break;
         case APP_EVENT_DEVICE_TOKEN_FAILED:
