@@ -7,6 +7,7 @@ typedef struct timer_prop{
     uint32_t timestamp_sec;
     uint32_t countdown_sec;
     uint32_t timer_id;
+    uint32_t piid;
     bool on_off;
     bool valid;
     bool is_countdown;
