@@ -12,8 +12,6 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
-
-
 uint64_t joyinside_get_tick_ms(void)
 {
     uint64_t tick_count = xTaskGetTickCount() * ((int)portTICK_PERIOD_MS); // 返回Tick数

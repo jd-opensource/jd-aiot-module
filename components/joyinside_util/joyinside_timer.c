@@ -78,7 +78,7 @@ static void global_timer_callback(void *arg)
     LL_FOREACH_SAFE(call_head, t, tmp) {
         t->next = t->prev = NULL;
         if (t->fn) {
-            joyinside_log_verbose("Run the timer(%s).......", t->name);
+            joyinside_log_verbose("Run the timer(%s)..", t->name);
             t->fn(t, t->params);
         }
     }
@@ -172,7 +172,6 @@ int joyinside_timer_start(joyinside_timer_t *timer, uint64_t delay_ms)
     joyinside_mutex_unlock(global_timer->mutex);
 
     if (global_timer->head == timer) {
-        joyinside_log_debug(">>> timer start update");
         return timer_update();
     }
     return JOYINSIDE_OK;
@@ -238,7 +237,6 @@ int joyinside_timer_reset(joyinside_timer_t *timer, uint64_t delay_ms)
         ret = timer_update();
     }
     //joyinside_mutex_unlock(global_timer->mutex);
-    joyinside_log_verbose(">>>>>>>> joyinside_timer_reset to check timer.");
     //joyinside_timer_debug_check();
     return ret;
 }
