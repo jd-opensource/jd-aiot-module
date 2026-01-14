@@ -109,6 +109,7 @@ static void joyinside_stream_opus_decoder_task(void *arg)
     OpusDecoder *decoder = opus_decoder_create(DECODEC_RATE, DECODE_CHANNEL, &errcode);
     if (!decoder || errcode != OPUS_OK) {
         joyinside_log_err("opus create decoder error.\n");
+        free(buffer);
         return;
     }
     opus_decoder_ctl(decoder, OPUS_SET_LSB_DEPTH(16));
