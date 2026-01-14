@@ -97,7 +97,7 @@ void *joyinside_ws_connect(const char *url, int opt_port, tls_param_t *tls_param
     int port;
     network_t *pNetwork = NULL;
 
-    if(0 != url_parse(url, scheme, sizeof(scheme), host, sizeof(host), &port, path, WEBSOCKET_PATH_LEN)) {
+    if(0 != joyinside_url_parse(url, scheme, sizeof(scheme), host, sizeof(host), &port, path, WEBSOCKET_PATH_LEN)) {
         joyinside_log_err("url parse fail! (%s)", url);
         goto fail;
     }
@@ -138,6 +138,7 @@ fail:
 
 void *joyinside_ws_default_connect(const char *url)
 {
+    joyinside_log_debug(">>>>joyinside_ws_default_connect: %p, %s", url, url);
     tls_param_t *tls_param = (tls_param_t *)calloc(1, sizeof(tls_param_t));
     if (!tls_param) {
         return NULL;

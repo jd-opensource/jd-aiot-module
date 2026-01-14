@@ -2,7 +2,7 @@
 #include <stdlib.h>
 #include "joyinside_log.h"
 
-int url_parse(const char *url, char *scheme, int max_scheme_len, char *host, int max_host_len, int *port, char *path, int max_path_len)
+int joyinside_url_parse(const char *url, char *scheme, int max_scheme_len, char *host, int max_host_len, int *port, char *path, int max_path_len)
 {
     const char *scheme_end_ptr = strstr(url, "://");
     const char *host_ptr;

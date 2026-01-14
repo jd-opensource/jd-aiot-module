@@ -23,7 +23,7 @@ static network_t *_http_connect(const char *url, int opt_port)
     char host[128], path[256], scheme[8];
     int port;
 
-    int ret = url_parse(url, scheme, sizeof(scheme), host, sizeof(host), &port, path, sizeof(path));
+    int ret = joyinside_url_parse(url, scheme, sizeof(scheme), host, sizeof(host), &port, path, sizeof(path));
     if (ret != 0) {
         joyinside_log_err("url(%s) parse fail", url);
         return NULL;
@@ -67,7 +67,7 @@ static int _http_send_post_header(network_t *network, char *buf, const char *url
     char host[128], path[256], scheme[8];
     int port;
 
-    url_parse(url, scheme, sizeof(scheme), host, sizeof(host), &port, path, sizeof(path));
+    joyinside_url_parse(url, scheme, sizeof(scheme), host, sizeof(host), &port, path, sizeof(path));
     int len = snprintf(buf, HTTP_DEFAULT_BUF_SIZE,
                 "POST %s HTTP/1.1\r\n"
                 "Host: %s\r\n"
@@ -96,7 +96,7 @@ static int _http_send_get_header(network_t *network, char *buf, const char *url,
     char host[128], path[256], scheme[8];
     int port;
 
-    url_parse(url, scheme, sizeof(scheme), host, sizeof(host), &port, path, sizeof(path));
+    joyinside_url_parse(url, scheme, sizeof(scheme), host, sizeof(host), &port, path, sizeof(path));
     int len = snprintf(buf, HTTP_DEFAULT_BUF_SIZE,
                 "GET %s HTTP/1.1\r\n"
                 "Host: %s\r\n"
@@ -244,8 +244,8 @@ int joyinside_http_download(const char *url, int opt_port, int offset, int size,
         goto exit;
     }
     int content_len = atoi(tmp_ptr + sizeof(Content_Length) - 1);
-    if (size > 0 && content_len != size) {
-        joyinside_log_err("recv Content-Length(%d) not match want(%d)", content_len, size);
+    if (size > 0 && content_len+offset != size) {
+        joyinside_log_err("recv Content-Length(%d) not match want(%d)", content_len+offset, size);
         ret = -1;
         goto exit;
     }
@@ -305,7 +305,7 @@ static int _http_send_custom_header(network_t *network, char *buf, const char *m
     char host[128], path[256], scheme[8];
     int port;
 
-    url_parse(url, scheme, sizeof(scheme), host, sizeof(host), &port, path, sizeof(path));
+    joyinside_url_parse(url, scheme, sizeof(scheme), host, sizeof(host), &port, path, sizeof(path));
     
     // 构建基本的HTTP请求行和Host头
     int len = snprintf(buf, HTTP_DEFAULT_BUF_SIZE,
