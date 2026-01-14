@@ -32,7 +32,8 @@ static xinfei_mode_status_t g_xinfei_mode_status[5] = {
     {0x23, 0x00, 0x00}
 };
 
-static uint8_t g_uart_protocol[XF_PROTOCOL_BYTE_MAX] = {0};
+static uint8_t g_target_protocol[XF_PROTOCOL_BYTE_MAX] = {0};
+static uint8_t g_current_protocol[XF_PROTOCOL_BYTE_MAX] = {0};
 
 // 辅助函数：发送单个属性变更消息
 static void xinfei_send_property_change(uint16_t piid, xiot_prop_val_t *val)
@@ -185,9 +186,24 @@ static void xinfei_parse_remote_protocol(int number, uint8_t byte, uint8_t proto
     }
 }
 
+static void xinfei_save_mode_statue(uint8_t *target_protocol, uint8_t *current_protocol)
+{
+    bool target_strong_status = (target_protocol[XF_PROTOCOL_BYTE_6] & UART_CMD_STRONG) ? true : false;
+    bool current_strong_status = (current_protocol[XF_PROTOCOL_BYTE_6] & UART_CMD_STRONG) ? true : false;
+    if (!target_strong_status && !current_strong_status) {
+        ac_mode_t mode = (ac_mode_t)(current_protocol[XF_PROTOCOL_BYTE_6] & UART_CMD_MODE);
+        if (mode < AC_MODE_MAX) {
+            g_xinfei_mode_status[mode].temp = current_protocol[XF_PROTOCOL_BYTE_7] & UART_CMD_TEMP;
+            if ((current_protocol[XF_PROTOCOL_BYTE_8] & UART_CMD_FAN_LEVEL) != FAN_SLEEP_ON) {
+                g_xinfei_mode_status[mode].fan_level = current_protocol[XF_PROTOCOL_BYTE_8] & UART_CMD_FAN_LEVEL;
+            }            
+            g_xinfei_mode_status[mode].swing_vert = current_protocol[XF_PROTOCOL_BYTE_8] & UART_CMD_SWING_VERT;
+        }
+    } 
+}
+
 int xinfei_recv_uart_protocol(uint8_t *protocol, size_t protocol_size)
 {
-    int ret = -1;
     if (protocol_size > XF_PROTOCOL_BYTE_MAX) {
         hal_log_err("protocol size is too large");
         return -1;
@@ -209,25 +225,14 @@ int xinfei_recv_uart_protocol(uint8_t *protocol, size_t protocol_size)
 
 
     // 记忆各模式下的状态
-    bool target_strong_status = (protocol[XF_PROTOCOL_BYTE_6] & UART_CMD_STRONG) ? true : false;
-    bool current_strong_status = (g_uart_protocol[XF_PROTOCOL_BYTE_6] & UART_CMD_STRONG) ? true : false;
-    if (!target_strong_status && !current_strong_status) {
-        ac_mode_t mode = (ac_mode_t)(g_uart_protocol[XF_PROTOCOL_BYTE_6] & UART_CMD_MODE);
-        if (mode < AC_MODE_MAX) {
-            g_xinfei_mode_status[mode].temp = g_uart_protocol[XF_PROTOCOL_BYTE_7] & UART_CMD_TEMP;
-            if ((g_uart_protocol[XF_PROTOCOL_BYTE_8] & UART_CMD_FAN_LEVEL) != FAN_SLEEP_ON) {
-                g_xinfei_mode_status[mode].fan_level = g_uart_protocol[XF_PROTOCOL_BYTE_8] & UART_CMD_FAN_LEVEL;
-            }            
-            g_xinfei_mode_status[mode].swing_vert = g_uart_protocol[XF_PROTOCOL_BYTE_8] & UART_CMD_SWING_VERT;
-        }
-    } 
+    xinfei_save_mode_statue(protocol,  g_current_protocol);
 
     for (int i = XF_PROTOCOL_BYTE_5; i < XF_PROTOCOL_BYTE_MAX; i++) {
-        uint8_t byte = protocol[i] ^ g_uart_protocol[i];
+        uint8_t byte = protocol[i] ^ g_current_protocol[i];
         xinfei_parse_remote_protocol(i, byte, protocol[i]); 
     }
 
-    memcpy(g_uart_protocol, protocol, protocol_size);
+    memcpy(g_current_protocol, protocol, protocol_size);
     return 0;
 }
 
@@ -237,7 +242,15 @@ int xinfei_get_uart_protocol(uint8_t *protocol, size_t protocol_size)
         hal_log_err("protocol size is too small");
         return -1;
     }
-    memcpy(protocol, g_uart_protocol, sizeof(g_uart_protocol));
+    memcpy(protocol, g_target_protocol, sizeof(g_target_protocol));
+
+    xinfei_save_mode_statue(protocol, g_current_protocol);
+
+    for (int i = XF_PROTOCOL_BYTE_5; i < XF_PROTOCOL_BYTE_MAX; i++) {
+        uint8_t byte = g_current_protocol[i] ^ g_target_protocol[i];
+        xinfei_parse_remote_protocol(i, byte, protocol[i]); 
+    }
+    memcpy(g_current_protocol, g_target_protocol, sizeof(g_target_protocol));
     return 0;
 }
 
@@ -260,7 +273,7 @@ static int cmd_set_power(ac_set_value_t val) {
     int ret = -1;
     if (val.type == XIOT_PROPERTY_TYPE_BOOL) {
         uint8_t ctl_protocol[XF_PROTOCOL_BYTE_MAX] = {0};
-        memcpy(ctl_protocol, g_uart_protocol, sizeof(g_uart_protocol));
+        memcpy(ctl_protocol, g_current_protocol, sizeof(g_current_protocol));
 
         hal_log_debug("Power set to: %s", val.val_bool ? "ON" : "OFF");
 
@@ -275,7 +288,8 @@ static int cmd_set_power(ac_set_value_t val) {
             ctl_protocol[XF_PROTOCOL_BYTE_8] &= ~UART_CMD_FAN_LEVEL;        // 退出睡眠风
         }
 
-        ret = xinfei_recv_uart_protocol(ctl_protocol, sizeof(ctl_protocol));
+        memcpy(g_target_protocol, ctl_protocol, sizeof(ctl_protocol));
+        ret = 0;
     }
     return ret;
 }
@@ -283,7 +297,7 @@ static int cmd_set_mode(ac_set_value_t val) {
     int ret = -1;
     if (val.type == XIOT_PROPERTY_TYPE_INT32) {
         uint8_t ctl_protocol[XF_PROTOCOL_BYTE_MAX] = {0};
-        memcpy(ctl_protocol,  g_uart_protocol, sizeof(g_uart_protocol));
+        memcpy(ctl_protocol,  g_current_protocol, sizeof(g_current_protocol));
 
         hal_log_debug("Mode set to: %d", val.val_number);
         ac_mode_t mode = (ac_mode_t)((uint8_t)(val.val_number) & UART_CMD_MODE);
@@ -308,7 +322,9 @@ static int cmd_set_mode(ac_set_value_t val) {
         if (mode != AC_MODE_HEAT) {
             ctl_protocol[XF_PROTOCOL_BYTE_12] &= ~UART_CMD_AUX_HEAT;
         }
-        ret = xinfei_recv_uart_protocol(ctl_protocol, sizeof(ctl_protocol));
+
+        memcpy(g_target_protocol, ctl_protocol, sizeof(ctl_protocol));
+        ret = 0;
     }
     return ret;
 }
@@ -317,7 +333,7 @@ static int cmd_set_target_temp(ac_set_value_t val) {
     int ret = -1;
     if (val.type == XIOT_PROPERTY_TYPE_INT32) {
         uint8_t ctl_protocol[XF_PROTOCOL_BYTE_MAX] = {0};
-        memcpy(ctl_protocol, g_uart_protocol, sizeof(g_uart_protocol));
+        memcpy(ctl_protocol, g_current_protocol, sizeof(g_current_protocol));
 
         uint8_t temp_val= (uint8_t)val.val_number;
         if ((temp_val < XINFEI_TARGET_TEMP_MIN_VAL) || (temp_val > XINFEI_TARGET_TEMP_MAX_VAL)) {
@@ -341,7 +357,8 @@ static int cmd_set_target_temp(ac_set_value_t val) {
             ctl_protocol[XF_PROTOCOL_BYTE_7] |= ((temp_val - XINFEI_TARGET_TEMP_MIN_VAL) & UART_CMD_TEMP);
         }
 
-        ret = xinfei_recv_uart_protocol(ctl_protocol, sizeof(ctl_protocol));
+        memcpy(g_target_protocol, ctl_protocol, sizeof(ctl_protocol));
+        ret = 0;
     }
     return ret;
 }
@@ -350,7 +367,7 @@ static int cmd_set_fan_level(ac_set_value_t val) {
     int ret = -1;
     if (val.type == XIOT_PROPERTY_TYPE_INT32) {
         uint8_t ctl_protocol[XF_PROTOCOL_BYTE_MAX] = {0};
-        memcpy(ctl_protocol, g_uart_protocol, sizeof(g_uart_protocol));
+        memcpy(ctl_protocol, g_current_protocol, sizeof(g_current_protocol));
 
         if ((ctl_protocol[XF_PROTOCOL_BYTE_8] & UART_CMD_FAN_LEVEL) == FAN_SLEEP_ON) {
             return -1;
@@ -378,7 +395,8 @@ static int cmd_set_fan_level(ac_set_value_t val) {
         ctl_protocol[XF_PROTOCOL_BYTE_8] &= ~UART_CMD_FAN_LEVEL;
         ctl_protocol[XF_PROTOCOL_BYTE_8] |= (( (uint8_t)(val.val_number) & UART_CMD_FAN_LEVEL));
 
-        ret = xinfei_recv_uart_protocol(ctl_protocol, sizeof(ctl_protocol));
+        memcpy(g_target_protocol, ctl_protocol, sizeof(ctl_protocol));
+        ret = 0;
     }
     return ret;
 }
@@ -387,7 +405,7 @@ static int cmd_set_swing_vertical(ac_set_value_t val) {
     int ret = -1;
     if (val.type == XIOT_PROPERTY_TYPE_BOOL) {
         uint8_t ctl_protocol[XF_PROTOCOL_BYTE_MAX] = {0};
-        memcpy(ctl_protocol, g_uart_protocol, sizeof(g_uart_protocol));
+        memcpy(ctl_protocol, g_current_protocol, sizeof(g_current_protocol));
 
         hal_log_debug("Vertical swing set to: %s", val.val_bool ? "ON" : "OFF");
         if (val.val_bool) {
@@ -396,7 +414,8 @@ static int cmd_set_swing_vertical(ac_set_value_t val) {
             ctl_protocol[XF_PROTOCOL_BYTE_8] &= ~UART_CMD_SWING_VERT;
         }
 
-        ret = xinfei_recv_uart_protocol(ctl_protocol, sizeof(ctl_protocol));
+        memcpy(g_target_protocol, ctl_protocol, sizeof(ctl_protocol));
+        ret = 0;
     }
     return ret;
 }
@@ -405,7 +424,7 @@ static int cmd_set_swing_horizontal(ac_set_value_t val) {
     int ret = -1;
     if (val.type == XIOT_PROPERTY_TYPE_BOOL) {
         uint8_t ctl_protocol[XF_PROTOCOL_BYTE_MAX] = {0};
-        memcpy(ctl_protocol, g_uart_protocol, sizeof(g_uart_protocol));
+        memcpy(ctl_protocol, g_current_protocol, sizeof(g_current_protocol));
 
         hal_log_debug("Horizontal swing set to: %s", val.val_bool ? "ON" : "OFF");
         if (val.val_bool) {
@@ -414,7 +433,8 @@ static int cmd_set_swing_horizontal(ac_set_value_t val) {
             ctl_protocol[XF_PROTOCOL_BYTE_12] &= ~UART_CMD_SWING_HORI;
         }
 
-        ret = xinfei_recv_uart_protocol(ctl_protocol, sizeof(ctl_protocol));
+        memcpy(g_target_protocol, ctl_protocol, sizeof(ctl_protocol));
+        ret = 0;
     }
     return ret;
 }
@@ -423,7 +443,7 @@ static int cmd_set_eco_mode(ac_set_value_t val) {
     int ret = -1;
     if (val.type == XIOT_PROPERTY_TYPE_BOOL) {
         uint8_t ctl_protocol[XF_PROTOCOL_BYTE_MAX] = {0};
-        memcpy(ctl_protocol, g_uart_protocol, sizeof(g_uart_protocol));
+        memcpy(ctl_protocol, g_current_protocol, sizeof(g_current_protocol));
 
         ac_mode_t mode = (ac_mode_t)(ctl_protocol[XF_PROTOCOL_BYTE_6] & UART_CMD_MODE);
         if ((mode == AC_MODE_DRY) || (mode == AC_MODE_FAN) || (mode == AC_MODE_AUTO)) {
@@ -447,7 +467,8 @@ static int cmd_set_eco_mode(ac_set_value_t val) {
             ctl_protocol[XF_PROTOCOL_BYTE_5] &= ~UART_CMD_ECO_MODE;
         }
 
-        ret = xinfei_recv_uart_protocol(ctl_protocol, sizeof(ctl_protocol));
+        memcpy(g_target_protocol, ctl_protocol, sizeof(ctl_protocol));
+        ret = 0;
     }
     return ret;
 }
@@ -456,7 +477,7 @@ static int cmd_set_display(ac_set_value_t val) {
     int ret = -1;
     if (val.type == XIOT_PROPERTY_TYPE_BOOL) {
         uint8_t ctl_protocol[XF_PROTOCOL_BYTE_MAX] = {0};
-        memcpy(ctl_protocol, g_uart_protocol, sizeof(g_uart_protocol));
+        memcpy(ctl_protocol, g_current_protocol, sizeof(g_current_protocol));
 
         hal_log_debug("Display set to: %s", val.val_bool ? "ON" : "OFF");
         if (val.val_bool) {
@@ -465,7 +486,8 @@ static int cmd_set_display(ac_set_value_t val) {
             ctl_protocol[XF_PROTOCOL_BYTE_5] &= ~UART_CMD_DISPLAY;
         }
 
-        ret = xinfei_recv_uart_protocol(ctl_protocol, sizeof(ctl_protocol));
+        memcpy(g_target_protocol, ctl_protocol, sizeof(ctl_protocol));
+        ret = 0;
     }
     return ret;
 }
@@ -474,7 +496,7 @@ static int cmd_set_health_mode(ac_set_value_t val) {
     int ret = -1;
     if (val.type == XIOT_PROPERTY_TYPE_BOOL) {
         uint8_t ctl_protocol[XF_PROTOCOL_BYTE_MAX] = {0};
-        memcpy(ctl_protocol, g_uart_protocol, sizeof(g_uart_protocol));
+        memcpy(ctl_protocol, g_current_protocol, sizeof(g_current_protocol));
 
         hal_log_debug("Health mode set to: %s", val.val_bool ? "ON" : "OFF");
         if (val.val_bool) {
@@ -483,7 +505,8 @@ static int cmd_set_health_mode(ac_set_value_t val) {
             ctl_protocol[XF_PROTOCOL_BYTE_6] &= ~UART_CMD_HEALTH;
         }
 
-        ret = xinfei_recv_uart_protocol(ctl_protocol, sizeof(ctl_protocol));
+        memcpy(g_target_protocol, ctl_protocol, sizeof(ctl_protocol));
+        ret = 0;
     }
     return ret;
 }
@@ -492,7 +515,7 @@ static int cmd_set_strong_mode(ac_set_value_t val) {
     int ret = -1;
     if (val.type == XIOT_PROPERTY_TYPE_BOOL) {
         uint8_t ctl_protocol[XF_PROTOCOL_BYTE_MAX] = {0};
-        memcpy(ctl_protocol, g_uart_protocol, sizeof(g_uart_protocol));
+        memcpy(ctl_protocol, g_current_protocol, sizeof(g_current_protocol));
 
         ac_mode_t mode = (ac_mode_t)(ctl_protocol[XF_PROTOCOL_BYTE_6] & UART_CMD_MODE);
 
@@ -530,7 +553,8 @@ static int cmd_set_strong_mode(ac_set_value_t val) {
             ctl_protocol[XF_PROTOCOL_BYTE_8] |= g_xinfei_mode_status[mode].swing_vert;
         }
 
-        ret = xinfei_recv_uart_protocol(ctl_protocol, sizeof(ctl_protocol));
+        memcpy(g_target_protocol, ctl_protocol, sizeof(ctl_protocol));
+        ret = 0;
     }
     return ret;
 }
@@ -539,7 +563,7 @@ static int cmd_set_sleep(ac_set_value_t val) {
     int ret = -1;
     if (val.type == XIOT_PROPERTY_TYPE_BOOL) {
         uint8_t ctl_protocol[XF_PROTOCOL_BYTE_MAX] = {0};
-        memcpy(ctl_protocol, g_uart_protocol, sizeof(g_uart_protocol));
+        memcpy(ctl_protocol, g_current_protocol, sizeof(g_current_protocol));
 
         ac_mode_t mode = (ac_mode_t)(ctl_protocol[XF_PROTOCOL_BYTE_6] & UART_CMD_MODE);
         if ((mode == AC_MODE_DRY) || (mode == AC_MODE_FAN)) {
@@ -561,7 +585,8 @@ static int cmd_set_sleep(ac_set_value_t val) {
             ctl_protocol[XF_PROTOCOL_BYTE_5] |= UART_CMD_DISPLAY;
         }
 
-        ret = xinfei_recv_uart_protocol(ctl_protocol, sizeof(ctl_protocol));
+        memcpy(g_target_protocol, ctl_protocol, sizeof(ctl_protocol));
+        ret = 0;
     }
     return ret;
 }
@@ -570,7 +595,7 @@ static int cmd_set_auxiliary_heat(ac_set_value_t val) {
     int ret = -1;
     if (val.type == XIOT_PROPERTY_TYPE_BOOL) {
         uint8_t ctl_protocol[XF_PROTOCOL_BYTE_MAX] = {0};
-        memcpy(ctl_protocol, g_uart_protocol, sizeof(g_uart_protocol));
+        memcpy(ctl_protocol, g_current_protocol, sizeof(g_current_protocol));
 
         hal_log_debug("Auxiliary heat set to: %s", val.val_bool ? "ON" : "OFF");
         if (val.val_bool) {
@@ -583,7 +608,8 @@ static int cmd_set_auxiliary_heat(ac_set_value_t val) {
             ctl_protocol[XF_PROTOCOL_BYTE_12] &= ~UART_CMD_AUX_HEAT;
         }
 
-        ret = xinfei_recv_uart_protocol(ctl_protocol, sizeof(ctl_protocol));
+        memcpy(g_target_protocol, ctl_protocol, sizeof(ctl_protocol));
+        ret = 0;
     }
     return ret;
 }
@@ -591,7 +617,7 @@ static int cmd_set_self_clean(ac_set_value_t val) {
     int ret = -1;
     if (val.type == XIOT_PROPERTY_TYPE_BOOL) {
         uint8_t ctl_protocol[XF_PROTOCOL_BYTE_MAX] = {0};
-        memcpy(ctl_protocol, g_uart_protocol, sizeof(g_uart_protocol));
+        memcpy(ctl_protocol, g_current_protocol, sizeof(g_current_protocol));
 
         if ((ctl_protocol[XF_PROTOCOL_BYTE_5] & UART_CMD_POWER) != 0) {
             return -1;
@@ -606,7 +632,8 @@ static int cmd_set_self_clean(ac_set_value_t val) {
             ctl_protocol[XF_PROTOCOL_BYTE_12] &= ~UART_CMD_SELF_CLEAN;
         }
 
-        ret = xinfei_recv_uart_protocol(ctl_protocol, sizeof(ctl_protocol));
+        memcpy(g_target_protocol, ctl_protocol, sizeof(ctl_protocol));
+        ret = 0;
     }
     return ret;
 }
@@ -614,7 +641,7 @@ static int cmd_set_timer_on(ac_set_value_t val) {
     int ret = -1;
     if (val.type == XIOT_PROPERTY_TYPE_BOOL) {
         uint8_t ctl_protocol[XF_PROTOCOL_BYTE_MAX] = {0};
-        memcpy(ctl_protocol, g_uart_protocol, sizeof(g_uart_protocol));
+        memcpy(ctl_protocol, g_current_protocol, sizeof(g_current_protocol));
 
         hal_log_debug("Timer on set to: %s", val.val_bool ? "ON" : "OFF");
         if (val.val_bool) {
@@ -623,7 +650,8 @@ static int cmd_set_timer_on(ac_set_value_t val) {
             ctl_protocol[XF_PROTOCOL_BYTE_5] &= ~UART_CMD_TIMER_ON;
         }
 
-        ret = xinfei_recv_uart_protocol(ctl_protocol, sizeof(ctl_protocol));
+        memcpy(g_target_protocol, ctl_protocol, sizeof(ctl_protocol));
+        ret = 0;
     }
     return ret;
 }
@@ -631,13 +659,14 @@ static int cmd_set_timer_on_val(ac_set_value_t val) {
     int ret = -1;
     if (val.type == XIOT_PROPERTY_TYPE_INT32) {
         uint8_t ctl_protocol[XF_PROTOCOL_BYTE_MAX] = {0};
-        memcpy(ctl_protocol, g_uart_protocol, sizeof(g_uart_protocol));
+        memcpy(ctl_protocol, g_current_protocol, sizeof(g_current_protocol));
 
         hal_log_debug("Timer on val set to: %d", val.val_number);
         uint8_t timer_on_val = (uint8_t)val.val_number;
         ctl_protocol[XF_PROTOCOL_BYTE_10] = ((timer_on_val / 10) << 4) | ((timer_on_val / 10) >> 4);
 
-        ret = xinfei_recv_uart_protocol(ctl_protocol, sizeof(ctl_protocol));
+        memcpy(g_target_protocol, ctl_protocol, sizeof(ctl_protocol));
+        ret = 0;
     }
     return ret;
 }
@@ -645,7 +674,7 @@ static int cmd_set_timer_off(ac_set_value_t val) {
     int ret = -1;
     if (val.type == XIOT_PROPERTY_TYPE_BOOL) {
         uint8_t ctl_protocol[XF_PROTOCOL_BYTE_MAX] = {0};
-        memcpy(ctl_protocol, g_uart_protocol, sizeof(g_uart_protocol));
+        memcpy(ctl_protocol, g_current_protocol, sizeof(g_current_protocol));
 
         hal_log_debug("Timer off set to: %s", val.val_bool ? "ON" : "OFF");
         if (val.val_bool) {
@@ -654,7 +683,8 @@ static int cmd_set_timer_off(ac_set_value_t val) {
             ctl_protocol[XF_PROTOCOL_BYTE_5] &= ~UART_CMD_TIMER_OFF;
         }
 
-        ret = xinfei_recv_uart_protocol(ctl_protocol, sizeof(ctl_protocol));
+        memcpy(g_target_protocol, ctl_protocol, sizeof(ctl_protocol));
+        ret = 0;
     }
     return ret;
 }
@@ -662,13 +692,14 @@ static int cmd_set_timer_off_val(ac_set_value_t val) {
     int ret = -1;
     if (val.type == XIOT_PROPERTY_TYPE_INT32) {
         uint8_t ctl_protocol[XF_PROTOCOL_BYTE_MAX] = {0};
-        memcpy(ctl_protocol, g_uart_protocol, sizeof(g_uart_protocol));
+        memcpy(ctl_protocol, g_current_protocol, sizeof(g_current_protocol));
 
         hal_log_debug("Timer ff val set to: %d", val.val_number);
         uint8_t timer_off_val = (uint8_t)val.val_number;
         ctl_protocol[XF_PROTOCOL_BYTE_9] = ((timer_off_val / 10) << 4) | ((timer_off_val / 10) >> 4);
 
-        ret = xinfei_recv_uart_protocol(ctl_protocol, sizeof(ctl_protocol));
+        memcpy(g_target_protocol, ctl_protocol, sizeof(ctl_protocol));
+        ret = 0;
     }
     return ret;
 }
@@ -709,22 +740,22 @@ int ac_set_command_status(ac_command_type_t command, ac_set_value_t val)
 
 static void cmd_get_power(ac_set_value_t *val) {
     val->type = XIOT_PROPERTY_TYPE_BOOL;
-    val->val_bool = (g_uart_protocol[XF_PROTOCOL_BYTE_5] & UART_CMD_POWER) != 0;
+    val->val_bool = (g_current_protocol[XF_PROTOCOL_BYTE_5] & UART_CMD_POWER) != 0;
 }
 static void cmd_get_mode(ac_set_value_t *val) {
     val->type = XIOT_PROPERTY_TYPE_INT32;
-    val->val_number = g_uart_protocol[XF_PROTOCOL_BYTE_6] & UART_CMD_MODE;
+    val->val_number = g_current_protocol[XF_PROTOCOL_BYTE_6] & UART_CMD_MODE;
 }
 static void cmd_get_target_temp(ac_set_value_t *val) {
     val->type = XIOT_PROPERTY_TYPE_INT32;
-    val->val_number = (int)(g_uart_protocol[XF_PROTOCOL_BYTE_7] & UART_CMD_TEMP) + 16;
+    val->val_number = (int)(g_current_protocol[XF_PROTOCOL_BYTE_7] & UART_CMD_TEMP) + 16;
 }
 static void cmd_get_fan_level(ac_set_value_t *val) {
     val->type = XIOT_PROPERTY_TYPE_INT32;
-    if ((g_uart_protocol[XF_PROTOCOL_BYTE_8] & UART_CMD_FAN_LEVEL) == FAN_SLEEP_ON) {
+    if ((g_current_protocol[XF_PROTOCOL_BYTE_8] & UART_CMD_FAN_LEVEL) == FAN_SLEEP_ON) {
         val->val_number = 0;
     } else {
-        uint8_t fan_level = g_uart_protocol[XF_PROTOCOL_BYTE_8] & UART_CMD_FAN_LEVEL;
+        uint8_t fan_level = g_current_protocol[XF_PROTOCOL_BYTE_8] & UART_CMD_FAN_LEVEL;
         if (fan_level == FAN_AUTO) {
             val->val_number = AC_VAL_FAN_SPEED_AUTO;
         } else if (fan_level == FAN_LOW) {
@@ -738,19 +769,19 @@ static void cmd_get_fan_level(ac_set_value_t *val) {
 }
 static void cmd_get_swing_vertical(ac_set_value_t *val) {
     val->type = XIOT_PROPERTY_TYPE_BOOL;
-    val->val_bool = (g_uart_protocol[XF_PROTOCOL_BYTE_8] & UART_CMD_SWING_VERT) != 0;
+    val->val_bool = (g_current_protocol[XF_PROTOCOL_BYTE_8] & UART_CMD_SWING_VERT) != 0;
 }
 static void cmd_get_swing_horizontal(ac_set_value_t *val) {
     val->type = XIOT_PROPERTY_TYPE_BOOL;
-    val->val_bool = (g_uart_protocol[XF_PROTOCOL_BYTE_12] & UART_CMD_SWING_HORI) != 0;
+    val->val_bool = (g_current_protocol[XF_PROTOCOL_BYTE_12] & UART_CMD_SWING_HORI) != 0;
 }
 static void cmd_get_strong_mode(ac_set_value_t *val) {
     val->type = XIOT_PROPERTY_TYPE_BOOL;
-    val->val_bool = (g_uart_protocol[XF_PROTOCOL_BYTE_6] & UART_CMD_STRONG) != 0;
+    val->val_bool = (g_current_protocol[XF_PROTOCOL_BYTE_6] & UART_CMD_STRONG) != 0;
 }
 static void cmd_get_sleep(ac_set_value_t *val) {
     val->type = XIOT_PROPERTY_TYPE_BOOL;
-    if ((g_uart_protocol[XF_PROTOCOL_BYTE_8] & FAN_SLEEP_ON) != 0) {
+    if ((g_current_protocol[XF_PROTOCOL_BYTE_8] & FAN_SLEEP_ON) != 0) {
         val->val_bool = true;
     } else {
         val->val_bool = false;
@@ -758,39 +789,39 @@ static void cmd_get_sleep(ac_set_value_t *val) {
 }
 static void cmd_get_eco_mode(ac_set_value_t *val) {
     val->type = XIOT_PROPERTY_TYPE_BOOL;
-    val->val_bool = (g_uart_protocol[XF_PROTOCOL_BYTE_5] & UART_CMD_ECO_MODE) != 0;
+    val->val_bool = (g_current_protocol[XF_PROTOCOL_BYTE_5] & UART_CMD_ECO_MODE) != 0;
 }
 static void cmd_get_health_mode(ac_set_value_t *val) {
     val->type = XIOT_PROPERTY_TYPE_BOOL;
-    val->val_bool = (g_uart_protocol[XF_PROTOCOL_BYTE_12] & UART_CMD_HEALTH) != 0;
+    val->val_bool = (g_current_protocol[XF_PROTOCOL_BYTE_12] & UART_CMD_HEALTH) != 0;
 }
 static void cmd_get_auxiliary_heat(ac_set_value_t *val) {
     val->type = XIOT_PROPERTY_TYPE_BOOL;
-    val->val_bool = (g_uart_protocol[XF_PROTOCOL_BYTE_12] & UART_CMD_AUX_HEAT) != 0;
+    val->val_bool = (g_current_protocol[XF_PROTOCOL_BYTE_12] & UART_CMD_AUX_HEAT) != 0;
 }
 static void cmd_get_display(ac_set_value_t *val) {
     val->type = XIOT_PROPERTY_TYPE_BOOL;
-    val->val_bool = (g_uart_protocol[XF_PROTOCOL_BYTE_5] & UART_CMD_DISPLAY) != 0;
+    val->val_bool = (g_current_protocol[XF_PROTOCOL_BYTE_5] & UART_CMD_DISPLAY) != 0;
 }
 static void cmd_get_self_clean(ac_set_value_t *val) {
     val->type = XIOT_PROPERTY_TYPE_BOOL;
-    val->val_bool = (g_uart_protocol[XF_PROTOCOL_BYTE_12] & UART_CMD_SELF_CLEAN) != 0;
+    val->val_bool = (g_current_protocol[XF_PROTOCOL_BYTE_12] & UART_CMD_SELF_CLEAN) != 0;
 }
 static void cmd_get_timer_on(ac_set_value_t *val) {
     val->type = XIOT_PROPERTY_TYPE_BOOL;
-    val->val_bool = (g_uart_protocol[XF_PROTOCOL_BYTE_12] & UART_CMD_TIMER_ON) != 0;
+    val->val_bool = (g_current_protocol[XF_PROTOCOL_BYTE_12] & UART_CMD_TIMER_ON) != 0;
 }
 static void cmd_get_timer_on_val(ac_set_value_t *val) {
-    uint8_t timer_on_data = g_uart_protocol[XF_PROTOCOL_BYTE_10];
+    uint8_t timer_on_data = g_current_protocol[XF_PROTOCOL_BYTE_10];
     val->type = XIOT_PROPERTY_TYPE_INT32;
     val->val_number = (timer_on_data << 4) | (timer_on_data >> 4);
 }
 static void cmd_get_timer_off(ac_set_value_t *val) {
     val->type = XIOT_PROPERTY_TYPE_BOOL;
-    val->val_bool = (g_uart_protocol[XF_PROTOCOL_BYTE_12] & UART_CMD_TIMER_OFF) != 0;
+    val->val_bool = (g_current_protocol[XF_PROTOCOL_BYTE_12] & UART_CMD_TIMER_OFF) != 0;
 }
 static void cmd_get_timer_off_val(ac_set_value_t *val) {
-    uint8_t timer_off_data = g_uart_protocol[XF_PROTOCOL_BYTE_9];
+    uint8_t timer_off_data = g_current_protocol[XF_PROTOCOL_BYTE_9];
     val->type = XIOT_PROPERTY_TYPE_INT32;
     val->val_number = (timer_off_data << 4) | (timer_off_data >> 4);
 }

@@ -219,7 +219,7 @@ static void timer_combination_write(int piid, xiot_props_t *props)
         xiot_prop_val_t *val = props->vals + i;
         if (info->piid == AC_PIID_TIME) {
             if (val->type == XIOT_PROPERTY_TYPE_INT32) {
-                hal_log_info("piid on val-type(%d) not uint32_t: %f", val->type, val->f);
+                hal_log_info("piid on val-type(%d) not uint32_t: %i", val->type, val->i);
                 timestamp_sec = val->i;
             }
         } else if (info->piid == AC_PIID_SWITCH) {
@@ -234,7 +234,7 @@ static void timer_combination_write(int piid, xiot_props_t *props)
             }
         } else if (info->piid == AC_PIID_COUNTDOWN) {
             if (val->type == XIOT_PROPERTY_TYPE_INT32) {
-                hal_log_info("piid on val-type(%d) not uint32_t: %f", val->type, val->f);
+                hal_log_info("piid on val-type(%d) not uint32_t: %i", val->type, val->i);
                 countdown_sec = val->i;
             }
         }

@@ -40,7 +40,7 @@ static void timestamp_request(void *p)
     xcp_client_get_packet_id(get_xcp_client_ctx(), id);
     char timestamp_str[16];
     snprintf(timestamp_str, sizeof(timestamp_str), "%016llx", (unsigned long long)cli_tx_time);
-    hal_log_err("time: %s", timestamp_str);
+    hal_log_debug("time: %s", timestamp_str);
     
     cJSON *get_timestamp = xiot_get_timestamp_query_iq_create(id, timestamp_str);
     xcp_client_send(get_xcp_client_ctx(), get_timestamp);
