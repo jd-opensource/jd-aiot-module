@@ -48,6 +48,8 @@
 #include "uart_handler.h"
 #include "protocol.h"
 
+#include "version.h"
+
 void ntp_init();
 void ntp_restart(void);
 
@@ -141,11 +143,16 @@ void print_task(char *msg)
 #endif
 }
 
+#define GLOBAL_TIMER_RESET_SEC 10
+
 static void global_timer(joyinside_timer_t *timer, void *param)
 {
     print_mem("timer");
     print_task("timer");
-    joyinside_timer_reset(timer, 3000);
+
+    req_notify_all(GLOBAL_TIMER_RESET_SEC);
+    joyinside_timer_reset(timer, 10*1000);
+
 }
 
 static void joyinside_info_check(int event, void *params)
@@ -218,8 +225,12 @@ static void wifi_connect_stop(int event, void *params)
 extern void ble_stop();
 void ble_config_timeout(joyinside_timer_t *t, void *p)
 {
+    joyinside_log_err(" BLE configure timeout.");
+    set_system_status(JOYINSIDE_SYSYTEM_STATUES_UNKONW);
+
     ble_stop();
     joyinside_timer_free(t);
+    
 }
 
 extern void ble_start(unsigned char mac[6], char *did, uint32_t pid, uint16_t model_id, joyinside_timer_t *timer);
@@ -237,7 +248,8 @@ static void ble_config_start(int event, void *params)
     if (get_info_by_key(JOYINSIDE_KV_DEV_MODEL_ID, (char *)&model_id, sizeof(model_id)) != JOYINSIDE_OK ) {
         joyinside_log_warn("Get device model id error.");
     }
-    joyinside_timer_t *config_timer = joyinside_timer_create("conf_timer", 5*60*1000, ble_config_timeout, NULL);
+    #define CONFIG_TIMEOUT_SEC (10*60)
+    joyinside_timer_t *config_timer = joyinside_timer_create("conf_timer", CONFIG_TIMEOUT_SEC * 1000, ble_config_timeout, NULL);
     if (!config_timer) {
         joyinside_log_err("Create config timeout timer failed.");
     }
@@ -273,7 +285,7 @@ static void net_ready(int event, void *params)
     if (_global->state == JOYINSIDE_SYSTEM_STATUES_CONFIGED_WIFIED_CLOUDED ||
         _global->state >= JOYINSIDE_SYSTEM_STATUES_CONFIGED_WIFIED_AND_INIT) {
         //do nothing.
-        joyinside_log_debug("net ready but not do something");
+        joyinside_log_debug("net ready but not do something, status: %d", _global->state);
         return;
     }
     
@@ -429,7 +441,7 @@ static void system_reset(int event, void *params)
 {
     joyinside_kv_del(JOYINSIDE_KV_SSID);
     joyinside_kv_del(JOYINSIDE_KV_PSK);
-    joyinside_kv_del(JOYINSIDE_KV_JOYINSIDE_BOTID);
+    //joyinside_kv_del(JOYINSIDE_KV_JOYINSIDE_BOTID);
     esp_restart();
 }
 
@@ -770,8 +782,34 @@ void *psram_malloc(size_t sz)
     return heap_caps_malloc(sz, MALLOC_CAP_SPIRAM);
 }
 
-void app_main(void)
+void joyinside_cloud_status(int state, void *usr_ptr)
 {
+    switch (state)
+    {
+    case JOYINSIDE_AI_CLOUD_STATUS_INIT:
+        break;
+    case JOYINSIDE_AI_CLOUD_STATUS_INFO_CHECK:
+        joyinside_set_event(JOYINSIDE_EVENT_INFO_CHECK);
+        break;
+    case JOYINSIDE_AI_CLOUD_STATE_START_CONNECT:
+        //joyinside_set_event(JOYINSIDE_EVENT_AI_CLOUD_CONNECTED);
+        break;
+    case JOYINSIDE_AI_CLOUD_STATE_CONNECT_SUCCESS:
+        joyinside_set_event(JOYINSIDE_EVENT_AI_CLOUD_CONNECTED);
+        break;
+    case JOYINSIDE_AI_CLOUD_STATE_DISCONNECT:
+        joyinside_set_event(JOYINSIDE_EVENT_AI_CLOUD_DISCONNECT);
+        break;
+    default:
+        break;
+    }
+}
+
+void app_main(void)
+{   
+
+    joyinside_log_info("Joyinside S3 model version: %s", FIRM_VERSION);
+
     cJSON_Hooks hooks = {
         .malloc_fn = psram_malloc,
         .free_fn = heap_caps_free,
@@ -813,7 +851,7 @@ void app_main(void)
 
     ntp_init();  
 
-    joyinside_cloud_init();
+    joyinside_cloud_init(joyinside_cloud_status, NULL);
 
     joyinside_iot_cloud_init();
 
