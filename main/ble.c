@@ -19,7 +19,6 @@
 void ble_stop()
 {
     joyinside_log_debug(">>> ble stop");
-    nimble_adv_stop();
     nimble_app_stop();
 }
 
@@ -71,16 +70,18 @@ static void ble_config_cb(void *usr_data, const char *server_url,
         joyinside_set_event(JOYINSIDE_EVENT_REBOOT);
         return;
     }
+    joyinside_set_event(JOYINSIDE_EVENT_STOP_BLE);
+
     joyinside_set_event(JOYINSIDE_EVENT_INFO_CHECK);
     joyinside_timer_free((joyinside_timer_t *)usr_data);
-    ble_stop();
+    
 }
 
 void ble_start(unsigned char mac[6], char *did, uint32_t pid, uint16_t model_id, joyinside_timer_t *timer)
 {
     joyinside_log_info("module mac: %02x:%02x:%02x:%02x:%02x:%02x", mac[0], mac[1], mac[2], mac[3], mac[4],mac[5]);
     char dev_name[32];
-    snprintf(dev_name, sizeof(dev_name), "JD.TOY.%02x%02x%02x%02x%02x%02x", mac[0], mac[1], mac[2], mac[3], mac[4],mac[5]);
+    snprintf(dev_name, sizeof(dev_name), "JD.IoT.%02x%02x%02x%02x%02x%02x", mac[0], mac[1], mac[2], mac[3], mac[4],mac[5]);
 
     nimble_app_set_cb(ble_config_cb, (void *)timer, 0);
     nimble_app_start(dev_name, did, mac, pid, model_id);
