@@ -554,6 +554,7 @@ static int cmd_set_sleep(ac_set_value_t val) {
             ctl_protocol[XF_PROTOCOL_BYTE_5] &= ~UART_CMD_DISPLAY;
         } else {
             ctl_protocol[XF_PROTOCOL_BYTE_8] &= ~UART_CMD_FAN_LEVEL;
+            ctl_protocol[XF_PROTOCOL_BYTE_8] |= g_xinfei_mode_status[mode].fan_level;
             ctl_protocol[XF_PROTOCOL_BYTE_5] |= UART_CMD_DISPLAY;
         }
 
