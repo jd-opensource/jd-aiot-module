@@ -19,7 +19,6 @@
 
 audio_message_t *audio_message_create(const char *uid) 
 {
-
     //int uid_len = strlen(uid) + 1;
     int uid_len = 0;
 

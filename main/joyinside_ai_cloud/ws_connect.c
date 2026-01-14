@@ -42,6 +42,9 @@
 #include "joyinside_log.h"
 #include "dev_info.h"
 //#include "dev_info.h"
+#include "ws_connect.h"
+
+#include "version.h"
 
 #include "state.h"
 #include "joyinside_event.h"
@@ -54,7 +57,12 @@
 #include "cJSON.h"
 
 #define DEFAULT_UID "jdIoT\0"
+
+#ifndef TEST_JOYINSIDE_CLOUD
 #define JOYINSIDE_CLOUD_URI "wss://joyinside.jd.com/soulmate/voiceCall/v4\0"
+#else
+#define JOYINSIDE_CLOUD_URI "wss://pre-joyinside-out.3.cn/soulmate/voiceCall/v4"
+#endif
 
 extern int get_info_by_key(char *key, char *buf, int len);
 extern char *global_get_did();
@@ -69,13 +77,6 @@ char *get_uid()
     return DEFAULT_UID;
 }
 
-enum {
-    JOYINSIDE_CLOUD_INIT,
-    JOYINSIDE_CLOUD_STATE_START_CONNECT,
-    JOYINSIDE_CLOUD_STATE_CONNECT_SUCCESS,
-    JOYINSIDE_CLOUD_STATE_DISCONNECT,
-};
-
 struct joyinside_cloud {
     int status;
     int running;
@@ -87,6 +88,9 @@ struct joyinside_cloud {
 
     uint8_t *recv_audio_data;
     int recv_audio_data_len;
+
+    joyinside_cloud_status_cb status_cb;
+    void *user_ptr;
 };
 
 #define AUDIO_CACHE_SIZE (16*1024*5) //5s * 16K
@@ -99,22 +103,22 @@ joyinside_cloud_t *__global_cloud = NULL;
 
 static void ai_timer_reset()
 {
-    if (__global_cloud->status != JOYINSIDE_CLOUD_STATE_CONNECT_SUCCESS) {
+    if (__global_cloud->status != JOYINSIDE_AI_CLOUD_STATE_CONNECT_SUCCESS) {
         joyinside_log_debug("waint connect retry_count: %d.", __global_cloud->retry_count);
         uint64_t delay = (__global_cloud->retry_count * 5 > 60) ? 60 : (__global_cloud->retry_count * 5);
         joyinside_log_debug(">>>delay(%lld)s to connet cloud.", delay);
         joyinside_timer_reset(__global_cloud->timer, delay*1000);
         __global_cloud->retry_count ++;
     }
-    #if 0 
-    if (__global_cloud->retry_count++ <= 0) {
-    //TBD. check the wifi connect
-        __global_cloud->status = JOYINSIDE_CLOUD_STATE_CONNETING;
-    } else {
-        
-        //__global_cloud->status = JOYINSIDE_CLOUD_INIT;
+}
+
+static void joyinside_ai_cloud_set_status(int status)
+{
+    
+    if (__global_cloud->status_cb && __global_cloud->status != status) {
+        __global_cloud->status_cb(status, __global_cloud->user_ptr);
     }
-    #endif
+    __global_cloud->status = status;
 }
 
 static void ws_status_timer_cb(joyinside_timer_t *timer, void *params)
@@ -127,20 +131,20 @@ static void ws_status_timer_cb(joyinside_timer_t *timer, void *params)
     int ret = 0;
     joyinside_log_debug(">> cloud status: %d.", __global_cloud->status);
     switch( __global_cloud->status ) {
-        case JOYINSIDE_CLOUD_STATE_CONNECT_SUCCESS:
+        case JOYINSIDE_AI_CLOUD_STATE_CONNECT_SUCCESS:
         #if 0
             ret = joyinside_ws_send_ping_frame(__global_cloud->ws_handler, 3000);
         #endif
             ret = audio_ping_send(__global_cloud->ws_handler, __global_cloud->msg);
             if ( ret != 0 ) {
                 joyinside_log_err("send ping error: %d", ret);
-                __global_cloud->status = JOYINSIDE_CLOUD_STATE_DISCONNECT;
+                joyinside_ai_cloud_set_status(JOYINSIDE_AI_CLOUD_STATE_DISCONNECT);
             }
             joyinside_log_debug("send ping %s", ret?"failed":"success");
             joyinside_timer_reset(__global_cloud->timer, _PING_INTERVAL * 1000);
             break;
         default:
-            __global_cloud->status = JOYINSIDE_CLOUD_STATE_START_CONNECT;
+            joyinside_ai_cloud_set_status(JOYINSIDE_AI_CLOUD_STATE_START_CONNECT);
             //ai_timer_reset();
             break;
     }
@@ -157,7 +161,7 @@ static void ai_cloud_disconnect()
     set_talk_status(0);
     //joyinside_timer_reset(__global_cloud->timer, 3000); //3s retry
     ai_timer_reset();
-    __global_cloud->status = JOYINSIDE_CLOUD_INIT;
+    //joyinside_ai_cloud_set_status(JOYINSIDE_AI_CLOUD_STATE_DISCONNECT);
 }
 
 void joyinside_cloud_deinit()
@@ -174,7 +178,7 @@ void joyinside_cloud_deinit()
 
 void ai_cloud_task(void *);
 
-int joyinside_cloud_init()
+int joyinside_cloud_init(joyinside_cloud_status_cb status_cb, void *user_ptr)
 {
     if ( !__global_cloud) {
         __global_cloud = (joyinside_cloud_t *)malloc(sizeof(joyinside_cloud_t));
@@ -219,8 +223,10 @@ int joyinside_cloud_init()
 
     __global_cloud->running = 1;
 
+    __global_cloud->status_cb = status_cb;
+
     if ( !__global_cloud->ws_task_hander ) {
-        int ret = xTaskCreate(ai_cloud_task, "ai_cloud", 4096, NULL, 16, &__global_cloud->ws_task_hander);
+        int ret = xTaskCreate(ai_cloud_task, "ai_cloud", 8192, NULL, 16, &__global_cloud->ws_task_hander);
         if (ret != pdPASS) {
             __global_cloud->ws_task_hander = NULL;
             joyinside_log_err("ai cloud task create failed = %d\n", errno);
@@ -229,7 +235,7 @@ int joyinside_cloud_init()
         }
     }
     joyinside_log_info("joyinside ai cloud init success.");
-    __global_cloud->status = JOYINSIDE_CLOUD_INIT;
+    joyinside_ai_cloud_set_status(JOYINSIDE_AI_CLOUD_STATUS_INIT);
     return 0;    
 }
 
@@ -282,20 +288,21 @@ static void ai_cloud_connect()
     char *uri = generate_cloud_uri();
     if (!uri) {
         joyinside_log_err("generate cloud uri is null.");
-        joyinside_set_event(JOYINSIDE_EVENT_INFO_CHECK);
-        __global_cloud->status = JOYINSIDE_CLOUD_INIT;
+        joyinside_ai_cloud_set_status(JOYINSIDE_AI_CLOUD_STATUS_INFO_CHECK);
         return;
     }
+    joyinside_log_info("joyinside ai cloud uri(%p): %s", uri, uri);
     void *ws_ctx = joyinside_ws_default_connect(uri);
     if ( !ws_ctx ) {
         joyinside_log_err("joyinside_ws_default_connect err.");
-        __global_cloud->status = JOYINSIDE_CLOUD_STATE_DISCONNECT;
+        joyinside_ai_cloud_set_status(JOYINSIDE_AI_CLOUD_STATE_DISCONNECT);
         free(uri);
         return;
     }
+    joyinside_log_info("joyinside2 ai cloud uri(%p): %s", uri, uri);
     __global_cloud->ws_handler = ws_ctx;
     joyinside_log_info("joyinside cloud connect success.");
-    __global_cloud->status = JOYINSIDE_CLOUD_STATE_CONNECT_SUCCESS;
+    joyinside_ai_cloud_set_status(JOYINSIDE_AI_CLOUD_STATE_CONNECT_SUCCESS);
     free(uri);
     return;
 }
@@ -510,7 +517,7 @@ static void ai_cloud_send_task(void *)
 
     int len = 0;
     int status = AUDIO_STATUS_START;
-    while ( __global_cloud->running && __global_cloud->status == JOYINSIDE_CLOUD_STATE_CONNECT_SUCCESS ) {
+    while ( __global_cloud->running && __global_cloud->status == JOYINSIDE_AI_CLOUD_STATE_CONNECT_SUCCESS ) {
         memset(buff, 0x00, AUDIO_S_FRAME_SIZE);
         len = get_afe_auido((char *)buff, AUDIO_S_FRAME_SIZE, OPUS_FRAME_MS);
         //joyinside_log_debug(">>>>>> get afe audio %d", len);
@@ -555,7 +562,7 @@ static void ai_cloud_send_task(void *)
     }
 #endif
     joyinside_log_info("ws audio send task stop.");
-    __global_cloud->status = JOYINSIDE_CLOUD_STATE_DISCONNECT;
+    joyinside_ai_cloud_set_status(JOYINSIDE_AI_CLOUD_STATE_DISCONNECT);
     vTaskDelete(NULL);
 }
 
@@ -604,7 +611,7 @@ static void ai_cloud_process()
     int buf_ptr = 0;
     uint8_t *parse_ptr = NULL;
     while ( __global_cloud->running && 
-        __global_cloud->status == JOYINSIDE_CLOUD_STATE_CONNECT_SUCCESS ) {
+        __global_cloud->status == JOYINSIDE_AI_CLOUD_STATE_CONNECT_SUCCESS ) {
         ret = joyinside_ws_read(__global_cloud->ws_handler, readbuf + buf_ptr, WS_READ_BUF_LEN - buf_ptr, 200);
         if (ret == 0 || ret == 1) {
             //joyinside_log_debug(">>>ws read time out or ctrol frame, %d", ret);
@@ -655,7 +662,7 @@ ai_process_end:
     }
 
     joyinside_log_info("Joyinside cloud process task end.");
-    __global_cloud->status = JOYINSIDE_CLOUD_STATE_DISCONNECT;
+    joyinside_ai_cloud_set_status(JOYINSIDE_AI_CLOUD_STATE_DISCONNECT);
     return;
 #if 0
 
@@ -766,17 +773,19 @@ void ai_cloud_task(void *arg)
     {
         //joyinside_log_debug(">>>>>>>>>ai cloud status: %d\n", __global_cloud->status);
         switch(__global_cloud->status) {
-            case JOYINSIDE_CLOUD_STATE_START_CONNECT:
+            case JOYINSIDE_AI_CLOUD_STATE_START_CONNECT:
                 ai_cloud_connect();
                 break;
-            case JOYINSIDE_CLOUD_STATE_CONNECT_SUCCESS:
+            case JOYINSIDE_AI_CLOUD_STATE_CONNECT_SUCCESS:
                 __global_cloud->retry_count = 0;
                 joyinside_timer_reset(__global_cloud->timer, _PING_INTERVAL * 1000);
                 ai_cloud_process();
                 break;
-            case JOYINSIDE_CLOUD_STATE_DISCONNECT:
+            case JOYINSIDE_AI_CLOUD_STATE_DISCONNECT:
                 joyinside_log_debug(">>>Status is disconnect to process.\n");
                 ai_cloud_disconnect();
+                //Change status to init wait next retry.
+                joyinside_ai_cloud_set_status(JOYINSIDE_AI_CLOUD_STATUS_INIT);
                 break;
             default:
                 vTaskDelay(500/portTICK_PERIOD_MS);
@@ -788,7 +797,7 @@ void ai_cloud_task(void *arg)
 
 int joyinside_cloud_is_conneced()
 {
-    if (__global_cloud && __global_cloud->status == JOYINSIDE_CLOUD_STATE_CONNECT_SUCCESS) {
+    if (__global_cloud && __global_cloud->status == JOYINSIDE_AI_CLOUD_STATE_CONNECT_SUCCESS) {
         return 1;
     }
     return 0;
@@ -796,9 +805,9 @@ int joyinside_cloud_is_conneced()
 
 int joyinside_cloud_start_connect()
 {
-    if (__global_cloud->status == JOYINSIDE_CLOUD_INIT ||
-        __global_cloud->status == JOYINSIDE_CLOUD_STATE_DISCONNECT) {
-            __global_cloud->status = JOYINSIDE_CLOUD_STATE_START_CONNECT;
+    if (__global_cloud->status != JOYINSIDE_AI_CLOUD_STATE_START_CONNECT &&
+        __global_cloud->status != JOYINSIDE_AI_CLOUD_STATE_CONNECT_SUCCESS) {
+            __global_cloud->status = JOYINSIDE_AI_CLOUD_STATE_START_CONNECT;
     }
     return 0;
 }

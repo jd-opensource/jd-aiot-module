@@ -13,6 +13,8 @@
 
 #include "cJSON.h"
 
+#include "version.h"
+
 static int request_botid_cb(void *param, unsigned char *buf, int len, int offset, int content_length)
 {
     int ret = 0;
@@ -109,8 +111,12 @@ static int get_token_cb(void *param, unsigned char *buf, int len, int offset, in
 
     printf("reqeuest botid json: %s\n", request_json);
 
+#ifndef TEST_JOYINSIDE_CLOUD
 #define DEVICE_REGISTER "https://joyinside.jd.com/device/register"
-    
+#else
+#define DEVICE_REGISTER "https://pre-joyinside-out.3.cn/device/register"
+#endif    
+
     ret = joyinside_http_post(DEVICE_REGISTER, 0, header, request_json, strlen(request_json), request_botid_cb, NULL);
 
 get_token_cb_end:
@@ -148,7 +154,11 @@ int request_botid(char *acccesskey_id, char *accesskey_secert, char *did, char *
         "\"vendorId\":\"%s\"}",
         timestamp_str, nonce, acccesskey_id, sign, vendorid);
 
+#ifndef TEST_JOYINSIDE_CLOUD
 #define GET_TOKEN_URL "https://joyinside.jd.com/auth/getToken"
+#else
+#define GET_TOKEN_URL "https://pre-joyinside-out.3.cn/auth/getToken"
+#endif
 #define GET_TOKEN_HEADER "Content-Type: application/json"
     
     ret = joyinside_http_post(GET_TOKEN_URL, 0, GET_TOKEN_HEADER, buf, strlen(buf), get_token_cb, (void *)did);
