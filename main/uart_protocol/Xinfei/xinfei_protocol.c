@@ -429,17 +429,20 @@ static int cmd_set_eco_mode(ac_set_value_t val) {
         if ((mode == AC_MODE_DRY) || (mode == AC_MODE_FAN) || (mode == AC_MODE_AUTO)) {
             return -1;
         }
-        ctl_protocol[XF_PROTOCOL_BYTE_6] &= ~UART_CMD_STRONG;
-
-        hal_log_debug("ECO mode set to: %s", val.val_bool ? "ON" : "OFF");
-        if (val.val_bool) {
-            ctl_protocol[XF_PROTOCOL_BYTE_5] |= UART_CMD_ECO_MODE;
+        if ((ctl_protocol[XF_PROTOCOL_BYTE_6] & UART_CMD_STRONG) == UART_CMD_STRONG) {
+            ctl_protocol[XF_PROTOCOL_BYTE_6] &= ~UART_CMD_STRONG;
             ctl_protocol[XF_PROTOCOL_BYTE_7] &= ~UART_CMD_TEMP;
             ctl_protocol[XF_PROTOCOL_BYTE_7] |= g_xinfei_mode_status[mode].temp;
             ctl_protocol[XF_PROTOCOL_BYTE_8] &= ~UART_CMD_FAN_LEVEL;
             ctl_protocol[XF_PROTOCOL_BYTE_8] |= g_xinfei_mode_status[mode].fan_level;
             ctl_protocol[XF_PROTOCOL_BYTE_8] &= ~UART_CMD_SWING_VERT;
             ctl_protocol[XF_PROTOCOL_BYTE_8] |= g_xinfei_mode_status[mode].swing_vert;
+        }
+
+        hal_log_debug("ECO mode set to: %s", val.val_bool ? "ON" : "OFF");
+        if (val.val_bool) {
+            ctl_protocol[XF_PROTOCOL_BYTE_5] |= UART_CMD_ECO_MODE;
+            
         } else {
             ctl_protocol[XF_PROTOCOL_BYTE_5] &= ~UART_CMD_ECO_MODE;
         }
