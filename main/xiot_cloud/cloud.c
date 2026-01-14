@@ -34,37 +34,31 @@
 
 static void * _global_iot_ctx = NULL;
 static char *_cloud_buffer = NULL;
-static joyinside_timer_t *_notify_all_timer = NULL;
 
-static void req_notify_all(joyinside_timer_t *t, void *p)
+static int32_t __prop_notify_all_time = 0;
+
+void first_req_notfy_all_check(int sec)
 {
+    if (__prop_notify_all_time <= 0) {
+        __prop_notify_all_time = sec;
+    }
+}
 
-#define REQ_NOTIFY_3H_MS (3*60*60*1000)   //3 hours
-#define REQ_NOTIFY_10M_MS (10*60*1000)
-
-    if (joyinside_iot_cloud_is_connected()) {
+void req_notify_all(int sec)
+{
+    joyinside_log_debug(">>>>> next prop notify all time sec: %d", __prop_notify_all_time);
+    if (__prop_notify_all_time > 0) {
+        __prop_notify_all_time -= sec;
+    }
+    if (joyinside_iot_cloud_is_connected() && __prop_notify_all_time <= 0 ) {
         protocol_req_notify_all();    
-        reset_req_notify_all_timer(REQ_NOTIFY_3H_MS);
-    } else {
-        reset_req_notify_all_timer(REQ_NOTIFY_10M_MS);
+        __prop_notify_all_time = 60; //1m retry
     }
 }
 
-void create_req_notify_all_timer()
+void reset_req_notify_all_timeout(int32_t timeout_sec)
 {
-#define REQ_NOTIFY_30S_MS (30*1000)
-    if (!_notify_all_timer) {
-        _notify_all_timer = joyinside_timer_create("notify_all", REQ_NOTIFY_30S_MS, req_notify_all,NULL);
-    }
-    return;
-}
-
-void reset_req_notify_all_timer(uint32_t timeout_ms)
-{
-    if (_notify_all_timer) {
-        joyinside_timer_reset(_notify_all_timer, timeout_ms);
-    }
-    return;
+    __prop_notify_all_time = timeout_sec;
 }
 
 static void wifi_conn_prop_read(const char *id, int siid, int piid, xiot_prop_result_t *result)
@@ -163,47 +157,78 @@ static void _read_prop(void *client, const char *id, xiot_query_read_prop_params
 
 static void _action_out(void *client, const char *id, xiot_query_action_params_t *action_in)
 {
-    xiot_action_result_t *result = calloc(action_in->action_cnt, sizeof(xiot_action_result_t));
-
-    for (int i = 0; i < action_in->action_cnt; i++) {
-        result[i].status = 0;
-        result[i].description = NULL;
-        result[i].action.arg_cnt = 0;
-        result[i].action.args = NULL;
-        result[i].action.info = action_in->actions[i].info;
-
-        xiot_action_t *action = action_in->actions + i;
-        int siid = action->info.siid;
-        int piid = action->info.aiid;
-        const char *did = action->info.did;
-        if (siid == AC_SRV_OTA) {
-            xiot_prop_val_t *v_firminfo = find_action_piid(action, AC_PIID_FIRM_INFO, XIOT_PROPERTY_TYPE_COMBINATION);
-            xiot_prop_val_t *v_did = find_action_piid(action, AC_PIID_OTA_DID, XIOT_PROPERTY_TYPE_STRING);
-            if (!v_firminfo || !v_did) {
-                result->status = -1;
-                result->description = "firm info or did is empty";
-            } else if (strcmp(v_did->s, global_get_did())) {
-                result->status = -1;
-                result->description = "did not match";
-            } 
-            // else {
-            //     char md5[32] = {0};
-            //     const char *url = ac_check_ota(v_firminfo->p, md5);
-
-            //     if (url) ota_start(url, cloud_ota_state_report, md5, NULL);
-            // }
-        } else if (siid == AC_SRV_DIALOGUE) {
-            // 唤醒
-            result->status = -1;
-            result->description = "Not supported";
-        } else {
-            protocol_invoke_action(id, action_in);
+    int i = 0;
+#ifndef PROCESS_MUTE_ACTIONS
+    if (action_in->action_cnt != 1) {
+        joyinside_log_err("The system can't process more actions.");
+        xiot_action_result_t *result = calloc(action_in->action_cnt, sizeof(xiot_action_result_t));
+        for (i = 0; i < action_in->action_cnt; i ++) {
+            result[i].status = -1;
+            result[i].description = "Not support more action process in one json";
+            result[i].action.arg_cnt = 0;
+            result[i].action.args = NULL;
+            result[i].action.info = action_in->actions[i].info;
         }
+
+        cJSON *action_out = xiot_action_result_iq_create(id, result, action_in->action_cnt);
+        xcp_client_send(client, action_out);
+        free(result);
+        cJSON_Delete(action_out);
+        return;
     }
+#endif
+    xiot_action_result_t *result = calloc(1, sizeof(xiot_action_result_t));
+
+    result[i].status = 0;
+    result[i].description = NULL;
+    result[i].action.arg_cnt = 0;
+    result[i].action.args = NULL;
+    result[i].action.info = action_in->actions[i].info;
+
+    xiot_action_t *action = action_in->actions + i;
+    int siid = action->info.siid;
+    int piid = action->info.aiid;
+    const char *did = action->info.did;
+    if (siid == AC_SRV_OTA) {
+        xiot_prop_val_t *v_firminfo = find_action_piid(action, AC_PIID_FIRM_INFO, XIOT_PROPERTY_TYPE_COMBINATION);
+        xiot_prop_val_t *v_did = find_action_piid(action, AC_PIID_OTA_DID, XIOT_PROPERTY_TYPE_STRING);
+        xiot_prop_val_t *type = find_action_piid(action, AC_PIID_FIRMWARE_TYPE, XIOT_PROPERTY_TYPE_STRING);
+        if (!v_firminfo || !v_did) {
+            result[i].status = -1;
+            
+        } else if (strcmp(v_did->s, global_get_did())) {
+            result[i].status = -1;
+            result[i].description = "did not match";
+        } else {
+            if (strcasecmp(type->s, AC_PIID_FIRMWARE_TYPE_MODEL_STRING) == 0) {
+                result[i].status = 0;
+                result[i].description = "OK";
+                char md5[33] = {0};
+                const char *url = ac_check_ota(v_firminfo->p, md5);
+                md5[32] = '\0';
+                ota_start(url, cloud_ota_state_report, md5, NULL);
+            } else {
+                // result[i].status = -1;
+                // result[i].description = "Not supported";
+            }
+          
+        }
+    } else if (siid == AC_SRV_DIALOGUE) {
+        // 唤醒
+        result[i].status = -1;
+        result[i].description = "Not supported";
+    } else {
+        protocol_invoke_action(id, action_in);
+        free(result);
+        return;
+    }
+    joyinside_log_debug(">>>>>>>>>>> ota action out");
     cJSON *action_out = xiot_action_result_iq_create(id, result, action_in->action_cnt);
+    printf("self_action_out: %s\n", cJSON_PrintUnformatted(action_out));
     xcp_client_send(client, action_out);
-    free(result);
     cJSON_Delete(action_out);
+
+    free(result);
 }
 
 static void _get_children(void *client, const char *id)
@@ -302,7 +327,7 @@ static void xcp_connect_cb(void *param, int is_connect)
             xcp_client_send(_global_iot_ctx, get_access_key);
             cJSON_Delete(get_access_key);
         }
-        create_req_notify_all_timer();
+        first_req_notfy_all_check(10);
         joyinside_set_event(JOYINSIDE_EVENT_XIOT_CLOUD_CONNECTED);
     } else {
         joyinside_set_event(JOYINSIDE_EVENT_XIOT_CLOUD_DISCONNECT);
@@ -375,7 +400,7 @@ int joyinside_iot_cloud_start()
     joyinside_log_info("Connect iot cloud url: %s", access_url);
 
     xcp_client_set_url(_global_iot_ctx, access_url, 0);
-    xcp_client_register_notify(_global_iot_ctx, xcp_msg, xcp_connect_cb, NULL);
+    xcp_client_register_notify(_global_iot_ctx, xcp_msg, xcp_connect_cb, (void *)_global_iot_ctx);
     xcp_client_start(_global_iot_ctx);
 
     ret = JOYINSIDE_OK;
@@ -407,10 +432,6 @@ void joyinside_iot_cloud_deinit()
 
     if (_cloud_buffer) {
         heap_caps_free(_cloud_buffer);
-    }
-    if (_notify_all_timer) {
-        joyinside_timer_free(_notify_all_timer);
-        _notify_all_timer = NULL;
     }
     return;
 }

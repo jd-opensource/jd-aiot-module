@@ -26,6 +26,8 @@
 #define AC_PIID_FILE_SIZE           (10)    // u32
 #define AC_PIID_OTA_DID             (11)    // string
 
+#define AC_PIID_FIRMWARE_TYPE_MODEL_STRING "Firmware"
+
 
 #define AC_AIID_OTA_ACTION          (1)
 #define AC_AIID_OTA_GET_FIRM        (2)

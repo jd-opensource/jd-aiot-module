@@ -9,8 +9,10 @@
 
 #include "ota_message.h"
 
+#include "version.h"
+
 static char *g_ota_firm_ver = NULL;
-void cloud_ota_state_report(void *usr_dat, int ota_state, int percent)
+void cloud_ota_state_report(void *usr_dat, int ota_state, int result, int percent)
 {
     xiot_prop_arg_t args[2];
     xiot_prop_val_t vals[2];
@@ -30,7 +32,7 @@ void cloud_ota_state_report(void *usr_dat, int ota_state, int percent)
         eiid = AC_EIID_OTA_FAIL;
         args[1].info.piid = AC_PIID_OTA_CODE;
         vals[1].type = XIOT_PROPERTY_TYPE_UINT8;
-        vals[1].u = -1;
+        vals[1].u = result;
     } break;
     case OTA_STATE_IN_PROGRESS: {
         eiid = AC_EIID_OTA_PROGRESS;
@@ -64,10 +66,10 @@ const char *ac_check_ota(xiot_props_t *p, char *md5)
                 return NULL;
             }
             // 版本号判断
-            // if (!strcmp(FIRM_VERSION, p->vals[i].s)) {
-            //     joyinside_log_err("ota firm version is the same, ignored!");
-            //     return NULL;
-            // }
+            if (!strcmp(FIRM_VERSION, p->vals[i].s)) {
+                joyinside_log_err("ota firm version is the same, ignored!");
+                return NULL;
+            }
             firm_ver = 1;
             if (g_ota_firm_ver)
                 free(g_ota_firm_ver);
