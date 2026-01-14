@@ -8,6 +8,8 @@
 #include "freertos/queue.h"
 #include "freertos/task.h"
 
+#include "joyinside_time.h"
+
 #include "joyinside_log.h"
 #include "protocol.h"
 #include "spec_protocol.h"
@@ -62,7 +64,7 @@ static uint8_t calculate_checksum(const uint8_t *data, uint16_t length)
     return sum & 0xFF;
 }
 
-void uart_protocol_send(uint16_t action_id, uint16_t rsp_action_id, uint8_t *payload, uint16_t payload_len, uint32_t timeout_ms, uart_rsp_cb_t rsp_cb, void *user_data)
+bool uart_protocol_send(uint16_t action_id, uint16_t rsp_action_id, uint8_t *payload, uint16_t payload_len, uint32_t timeout_ms, uart_rsp_cb_t rsp_cb, void *user_data)
 {
     uart_cmd_t cmd = {0};
     
@@ -74,7 +76,19 @@ void uart_protocol_send(uint16_t action_id, uint16_t rsp_action_id, uint8_t *pay
     cmd.rsp_cb = rsp_cb;
     cmd.user_data = user_data;
 
-    uart_transceiver_send(&cmd);
+    bool result = true;
+#if 0
+    while(1) {
+        if (uart_transceiver_send(&cmd)) {
+            break;
+        } else {
+            vTaskDelay(200/portTICK_PERIOD_MS);
+        }
+    }
+#else
+    result = uart_transceiver_send(&cmd);
+#endif
+    return result;
 }
 
 static bool uart_send_frame(uart_cmd_t *cmd)
@@ -103,6 +117,20 @@ static bool uart_send_frame(uart_cmd_t *cmd)
     joyinside_log_debug("TX action = 0x%04X len = %d", cmd->action_id, cmd->payload_len);
     joyinside_log_printf_hex(JOYINSIDE_LOG_LEVEL_DEBUG, frame, idx);
     return true;
+}
+
+bool uart_protocol_raw_send(uint16_t action_id, uint8_t *payload, uint16_t payload_len)
+{
+    if (payload_len > PROTOCOL_PAYLOAD_LEN_MAX) {
+        return false;
+    }
+    uart_cmd_t cmd = {0x00};
+    cmd.action_id = action_id;
+    cmd.payload_len = payload_len;
+    if (payload_len > 0)
+        memcpy(cmd.payload, payload, payload_len);
+
+    return uart_send_frame(&cmd);
 }
 
 static error_code_t on_frame_received(uint8_t *data, uint16_t length)
@@ -174,6 +202,7 @@ static error_code_t on_frame_received(uint8_t *data, uint16_t length)
 
 static void uart_send_task(void *arg)
 {
+    uint64_t tick_ms = 0; //joyinside_get_tick_ms();
     while (1) {
         xQueueReceive(_g_uart->uart_tx_queue, &_g_uart->current_cmd, portMAX_DELAY);
         _g_uart->waiting_rsp = true;
@@ -190,8 +219,13 @@ static void uart_send_task(void *arg)
 
 bool uart_transceiver_send(uart_cmd_t *cmd)
 {
-    if (!_g_uart->uart_tx_queue) return false;
-    return xQueueSend(_g_uart->uart_tx_queue, cmd, pdMS_TO_TICKS(100)) == pdTRUE;
+    if (!_g_uart->uart_tx_queue) 
+        return false;
+
+    if (uxQueueSpacesAvailable(_g_uart->uart_tx_queue) == 0) {
+        return false;
+    }
+    return (xQueueSend(_g_uart->uart_tx_queue, cmd, pdMS_TO_TICKS(100)) == pdTRUE);
 }
 
 // 缓冲区管理函数
@@ -426,7 +460,6 @@ void uart_handler(void)
         return ;
     }
 
-    xTaskCreate(uart_recvive_task, "uart_recvive_task", 4096, NULL, 5, NULL);
+    xTaskCreate(uart_recvive_task, "uart_recvive_task", 1024*6, NULL, 5, NULL);
     xTaskCreate(uart_send_task, "uart_send_task", 4096, NULL, 5, &_g_uart->send_task_handle);
 }
-

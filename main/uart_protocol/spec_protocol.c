@@ -20,6 +20,8 @@
 
 #include "version.h"
 
+#include "math.h"
+
 #define SPEC_PROTOCOL_RESULT_PROP       0
 #define SPEC_PROTOCOL_RESULT_ACTION     1
 typedef struct {
@@ -39,22 +41,24 @@ void protocol_result_release(void *user_data)
     protocol_result_t *p_result = (protocol_result_t *)user_data;
 
     if (p_result->id) { 
-        free(p_result->id); 
+        free(p_result->id);
         p_result->id = NULL; 
     }
     if (p_result->infos) {
-        free(p_result->infos);
+        //free(p_result->infos);
         p_result->infos = NULL;
     }
     if (p_result->result_type == SPEC_PROTOCOL_RESULT_PROP) {
         if (p_result->prop_result) {
             for(int i = 0; i < p_result->index; i++) {
                 if (p_result->prop_result[i].val.type == XIOT_PROPERTY_TYPE_STRING) {
-                    free(p_result->prop_result[i].val.s);
-                    p_result->prop_result[i].val.s = NULL;
+                    if (p_result->prop_result[i].val.s) {
+                        free(p_result->prop_result[i].val.s);
+                        p_result->prop_result[i].val.s = NULL;
+                    }
                 } 
             }
-            free(p_result->prop_result);
+            //free(p_result->prop_result);
             p_result->prop_result = NULL;
         }
     } else if (p_result->result_type == SPEC_PROTOCOL_RESULT_ACTION) {
@@ -171,12 +175,15 @@ static int property_value_set(uint8_t type, uint8_t *payload, xiot_prop_val_t *v
         val->f = (double)f32;
         *used_len = 4;
         break;
-    // case UART_XIOT_FORMAT_DOUBLE:
-    //     val->type = XIOT_PROPERTY_TYPE_FLOAT;
+    case UART_XIOT_FORMAT_NUMBER:
+        val->type = XIOT_PROPERTY_TYPE_FLOAT;
+        uint8_t bit = payload[0];
+        int64_t _n = (READ_U32_BE(payload+1) << 32) | (READ_U32_BE(payload + 5));
+        val->f = _n / 1.0 / pow(10, bit);
     //     uint64_t tmp = READ_U64_BE(payload);
     //     memcpy(&val->f, &tmp, sizeof(double));
     //     *used_len = 8;
-    //     break;
+        break;
     case UART_XIOT_FORMAT_COMBINATION:
     case UART_XIOT_FORMAT_ARRAY:
         // uint16_t offset = 0;
@@ -194,11 +201,57 @@ static int property_value_set(uint8_t type, uint8_t *payload, xiot_prop_val_t *v
     return 0;
 }
 
+static void protocol_prop_change_speaker_vol(uint8_t vol)
+{
+    if (!joyinside_iot_cloud_is_connected() || !global_get_did()) {
+        return;
+    }
+    xiot_prop_info_t info = {0x00};
+    xiot_prop_val_t val = {0x00};
+
+    info.did = global_get_did();
+    info.siid = AC_SRV_SPEAKER;
+    info.piid = AC_PIID_VOLUNE;
+    val.type = UART_XIOT_FORMAT_UINT8;
+    val.u = vol;
+
+    char ids[21];
+    xcp_client_get_packet_id(get_xcp_client_ctx(), ids);
+    cJSON *prop_report = xiot_property_change_message_create(ids, &info, &val, 1);
+    xcp_client_send(get_xcp_client_ctx(), prop_report);
+    joyinside_log_debug("protocol_prop_change: %s", cJSON_Print(prop_report));
+    cJSON_Delete(prop_report);
+    return;
+}
+
+static void protocol_prop_change_speaker_mute(int enable)
+{
+    if (!joyinside_iot_cloud_is_connected() || !global_get_did()) {
+        return;
+    }
+    xiot_prop_info_t info = {0x00};
+    xiot_prop_val_t val = {0x00};
+
+    info.did = global_get_did();
+    info.siid = AC_SRV_SPEAKER;
+    info.piid = AC_PIID_MUTE;
+    val.type = UART_XIOT_FORMAT_BOOL;
+    val.u = enable?1:0;
+
+    char ids[21];
+    xcp_client_get_packet_id(get_xcp_client_ctx(), ids);
+    cJSON *prop_report = xiot_property_change_message_create(ids, &info, &val, 1);
+    xcp_client_send(get_xcp_client_ctx(), prop_report);
+    joyinside_log_debug("protocol_prop_change: %s", cJSON_Print(prop_report));
+    cJSON_Delete(prop_report);
+    return;
+}
+
 void protocol_prop_change_rsp(uint8_t result)
 {
     uint8_t payload[1] = {0x00};
     payload[0] = result;
-    uart_protocol_send(PROTOCOL_CMD_PROP_CHANGE_REPORT_RSP, 0, payload, 1, 0, NULL, NULL);
+    uart_protocol_raw_send(PROTOCOL_CMD_PROP_CHANGE_REPORT_RSP, payload, 1);
 }
 
 void protocol_prop_change(uint8_t *payload, uint16_t payload_len, void *user_data)
@@ -239,6 +292,7 @@ void protocol_prop_change(uint8_t *payload, uint16_t payload_len, void *user_dat
     for (int i = 0; i < count; i++) {
         if (vals[i].type == XIOT_PROPERTY_TYPE_STRING) {
             free(vals[i].s);
+            vals[i].s = NULL;
         }
     }
     free(infos);
@@ -252,7 +306,8 @@ void protocol_event_notify_rsp(uint8_t result)
 {
     uint8_t payload[1] = {0x00};
     payload[0] = result;
-    uart_protocol_send(PROTOCOL_CMD_EVENT_TRIGGER_REPORT_RSP, 0, payload, 1, 0, NULL, NULL);
+    //uart_protocol_send(PROTOCOL_CMD_EVENT_TRIGGER_REPORT_RSP, 0, payload, 1, 0, NULL, NULL);
+    uart_protocol_raw_send(PROTOCOL_CMD_EVENT_TRIGGER_REPORT_RSP, payload, 1);
 }
 
 void protocol_event_notify(uint8_t *payload, uint16_t payload_len, void *user_data)
@@ -298,7 +353,8 @@ void protocol_prop_notify_rsp(uint8_t result)
 {
     uint8_t payload[1] = {0x00};
     payload[0] = result;
-    uart_protocol_send(PROTOCOL_CMD_PROP_NOTIFY_REPORT_RSP, 0, payload, 1, 0, NULL, NULL);
+    //uart_protocol_send(PROTOCOL_CMD_PROP_NOTIFY_REPORT_RSP, 0, payload, 1, 0, NULL, NULL);
+    uart_protocol_raw_send(PROTOCOL_CMD_PROP_NOTIFY_REPORT_RSP, payload, 1);
 }
 
 void protocol_prop_notify(uint8_t *payload, uint16_t payload_len, void *user_data)
@@ -394,6 +450,9 @@ void protocol_prop_notify(uint8_t *payload, uint16_t payload_len, void *user_dat
     cJSON *prop_report = xiot_property_notify_message_create(ids, infos, vals, count+9);
     if (xcp_client_send(get_xcp_client_ctx(), prop_report) == -1) {
         result = 1;
+        reset_req_notify_all_timeout(15*60); //notify failed, retry 15m
+    } else {
+        reset_req_notify_all_timeout(3*60*60); //notify success, retry 3hour
     }
     joyinside_log_debug("protocol_prop_notify: %s", cJSON_Print(prop_report));
 
@@ -431,16 +490,22 @@ void protocol_prop_notify(uint8_t *payload, uint16_t payload_len, void *user_dat
 
 #include "object_model.h"
 
-int read_result_generate(uint8_t type, uint8_t *payload, xiot_prop_result_t *result, uint16_t *used_len)
+int read_result_generate(int8_t code, uint8_t type, uint8_t *payload, xiot_prop_result_t *result, uint16_t *used_len)
 {
     if (!payload || !result || !used_len) {
         return -1;
     }
     *used_len = 0;
-
-    int ret = property_value_set(type, payload, &result->val, used_len);
-    if (ret != 0) {
-        result_code_parse(ret, result);
+    if (code == 0) {
+        int ret = property_value_set(type, payload, &result->val, used_len);
+        if (ret != 0) {
+            result_code_parse(ret, result);
+        } else {
+            result->status = 0;
+            result->description = "OK";
+        }
+    } else {
+        result_code_parse(code, result);
     }
     return 0;
 }
@@ -454,10 +519,10 @@ void protocol_prop_read_rsp_cb(uint8_t *payload, uint16_t payload_len, void *use
 
     protocol_result_t *p_result = (protocol_result_t *)user_data;
 
-    uint16_t offset = 0;
+    uint16_t offset = 0; uint8_t i = 0;
     uint8_t count = payload[offset++];
 
-    for (uint8_t i = 0; i < count; i++) {
+    for (i = 0; i < count; i++) {
 
         int index = p_result->index++;
         xiot_prop_info_t *info = p_result->infos + index;
@@ -469,61 +534,139 @@ void protocol_prop_read_rsp_cb(uint8_t *payload, uint16_t payload_len, void *use
         info[index].piid = READ_U32_BE(&payload[offset]);
         offset += 4;
         
+        int8_t code = (int8_t)payload[offset++];
+
         uint8_t type = payload[offset++];
+
+        joyinside_log_debug(">>>> type = %d", type);
         
         uint16_t used_len = 0;
-        read_result_generate(type, &payload[offset], result, &used_len);
+        read_result_generate(code, type, &payload[offset], result, &used_len);
         offset += used_len;
     }
 
     cJSON *prop_result = xiot_property_read_result_iq_create(p_result->id, p_result->infos, p_result->prop_result, p_result->index);
     xcp_client_send(get_xcp_client_ctx(), prop_result);
     protocol_result_release(p_result);
+    cJSON_Delete(prop_result);
+
+    return;
 }
 
 void protocol_prop_read(const char *id, xiot_query_read_prop_params_t *read_prop_params)
 {
     int prop_cnt = read_prop_params->prop_cnt;
 
-    protocol_result_t *p_result = heap_caps_malloc(sizeof(protocol_result_t), MALLOC_CAP_SPIRAM);
+    protocol_result_t *p_result = heap_caps_malloc(sizeof(protocol_result_t) + \
+                                                    prop_cnt * sizeof(xiot_prop_info_t) + \
+                                                    prop_cnt * sizeof(xiot_prop_result_t),
+                                                    MALLOC_CAP_SPIRAM);
+    if (!p_result) {
+        joyinside_log_err("OOM at alloc read properties result.");
+        return;
+    }
+    memset(p_result, 0x00, sizeof(protocol_result_t) + (prop_cnt * sizeof(xiot_prop_info_t)) + (prop_cnt * sizeof(xiot_prop_result_t)));
     p_result->id = strdup(id);
     p_result->index = 0;
-    p_result->infos = heap_caps_malloc(prop_cnt * sizeof(xiot_prop_info_t), MALLOC_CAP_SPIRAM);
-    p_result->prop_result = heap_caps_malloc(prop_cnt * sizeof(xiot_prop_result_t), MALLOC_CAP_SPIRAM);
+    p_result->infos = (xiot_prop_info_t *)((uint8_t *)p_result + sizeof(protocol_result_t));
+    p_result->prop_result = (xiot_prop_result_t *)((uint8_t *)p_result + sizeof(protocol_result_t) + prop_cnt * sizeof(xiot_prop_info_t) );
     p_result->result_type = SPEC_PROTOCOL_RESULT_PROP;
 
     uint8_t *payload = heap_caps_malloc(PROTOCOL_PAYLOAD_MAX_SZIE, MALLOC_CAP_SPIRAM);
     if (payload == NULL) {
         joyinside_log_err("protocol_prop_read: malloc failed");
+        free(p_result);
+        return;
     }
     memset(payload, 0, PROTOCOL_PAYLOAD_MAX_SZIE);
 
+    int i;
     uint16_t offset = 0;
     uint16_t protocol_cnt = 0;
     offset += 1;
-    for(int i = 0; i < prop_cnt; i++) {
+    for(i = 0; i < prop_cnt; i++) {
         xiot_prop_info_t *info = read_prop_params->info + i;
         switch (info->siid)
         {
+        case AC_SRV_DEV_INFO: 
+        {
+            switch (info->piid)
+            {
+            case AC_PROP_FIRM:
+                (p_result->infos + p_result->index)->did = global_get_did();
+                (p_result->infos + p_result->index)->siid = info->siid;
+                (p_result->infos + p_result->index)->piid = info->piid;
+                (p_result->prop_result + p_result->index)->status = 0;
+                (p_result->prop_result + p_result->index)->description = "OK";
+                (p_result->prop_result + p_result->index)->val.type = XIOT_PROPERTY_TYPE_STRING;
+                (p_result->prop_result + p_result->index)->val.s = strdup(FIRM_VERSION);
+                p_result->index ++;
+                break;
+            case AC_PROP_OEM:
+                (p_result->infos + p_result->index)->did = global_get_did();
+                (p_result->infos + p_result->index)->siid = info->siid;
+                (p_result->infos + p_result->index)->piid = info->piid;
+                (p_result->prop_result + p_result->index)->status = 0;
+                (p_result->prop_result + p_result->index)->description = "OK";
+                (p_result->prop_result + p_result->index)->val.type = XIOT_PROPERTY_TYPE_STRING;
+                (p_result->prop_result + p_result->index)->val.s = strdup(HW_OEM);
+                p_result->index ++;
+                break;
+            case AC_PROP_HW_VERSION:
+                (p_result->infos + p_result->index)->did = global_get_did();
+                (p_result->infos + p_result->index)->siid = info->siid;
+                (p_result->infos + p_result->index)->piid = info->piid;
+                (p_result->prop_result + p_result->index)->status = 0;
+                (p_result->prop_result + p_result->index)->description = "OK";
+                (p_result->prop_result + p_result->index)->val.type = XIOT_PROPERTY_TYPE_STRING;
+                (p_result->prop_result + p_result->index)->val.s = strdup(HW_VERSION);
+                p_result->index ++;
+                break;
+            default:
+            {
+                (p_result->infos + p_result->index)->did = global_get_did();
+                (p_result->infos + p_result->index)->siid = info->siid;
+                (p_result->infos + p_result->index)->piid = info->piid;
+                (p_result->prop_result + p_result->index)->status = -1;
+                (p_result->prop_result + p_result->index)->description = "Not support this piid";
+                (p_result->prop_result + p_result->index)->val.type = XIOT_PROPERTY_TYPE_UNKOWN;
+                p_result->index ++;
+            }break;
+            }
+        }break;
         case AC_SRV_SPEAKER:
         {
             switch(info->piid) {
             case AC_PIID_VOLUNE:
-                (p_result->infos + p_result->index)->did = info->did;
+                (p_result->infos + p_result->index)->did = global_get_did();
                 (p_result->infos + p_result->index)->siid = info->siid;
                 (p_result->infos + p_result->index)->piid = info->piid;
+                (p_result->prop_result + p_result->index)->status = 0;
+                (p_result->prop_result + p_result->index)->description = "OK";
                 (p_result->prop_result + p_result->index)->val.type = XIOT_PROPERTY_TYPE_UINT8;
                 esp_audio_get_play_vol((int *)&((p_result->prop_result + p_result->index)->val.i)); 
                 p_result->index ++;
                 break;
             case AC_PIID_MUTE:
-                (p_result->infos + p_result->index)->did = info->did;
+                (p_result->infos + p_result->index)->did = global_get_did();
                 (p_result->infos + p_result->index)->siid = info->siid;
                 (p_result->infos + p_result->index)->piid = info->piid;
+                (p_result->prop_result + p_result->index)->status = 0;
+                (p_result->prop_result + p_result->index)->description = "OK";
                 (p_result->prop_result + p_result->index)->val.type = XIOT_PROPERTY_TYPE_BOOL;
                 (p_result->prop_result + p_result->index)->val.u = 0;
                 p_result->index ++;
                 break;
+            default:
+            {
+                (p_result->infos + p_result->index)->did = global_get_did();
+                (p_result->infos + p_result->index)->siid = info->siid;
+                (p_result->infos + p_result->index)->piid = info->piid;
+                (p_result->prop_result + p_result->index)->status = -1;
+                (p_result->prop_result + p_result->index)->description = "Not support this piid";
+                (p_result->prop_result + p_result->index)->val.type = XIOT_PROPERTY_TYPE_UNKOWN;
+                p_result->index ++;
+            }break;
             }
         }break;
         case AC_SRV_WIFI_CONNECTIVITY:
@@ -533,9 +676,11 @@ void protocol_prop_read(const char *id, xiot_query_read_prop_params_t *read_prop
             case AC_PIID_IPV4_ADDR:
             {
                 char *ip = wifi_manager_get_ip();
-                (p_result->infos + p_result->index)->did = info->did;
+                (p_result->infos + p_result->index)->did = global_get_did();
                 (p_result->infos + p_result->index)->siid = info->siid;
                 (p_result->infos + p_result->index)->piid = info->piid;
+                (p_result->prop_result + p_result->index)->status = 0;
+                (p_result->prop_result + p_result->index)->description = "OK";
                 (p_result->prop_result + p_result->index)->val.type = XIOT_PROPERTY_TYPE_STRING;
                 (p_result->prop_result + p_result->index)->val.s = ip?strdup(ip):NULL;
                 p_result->index ++;
@@ -543,9 +688,11 @@ void protocol_prop_read(const char *id, xiot_query_read_prop_params_t *read_prop
             case AC_PIID_IPV4_SUBNET_MASK:
             {
                 char *mask = wifi_manager_get_mask();
-                (p_result->infos + p_result->index)->did = info->did;
+                (p_result->infos + p_result->index)->did = global_get_did();
                 (p_result->infos + p_result->index)->siid = info->siid;
                 (p_result->infos + p_result->index)->piid = info->piid;
+                (p_result->prop_result + p_result->index)->status = 0;
+                (p_result->prop_result + p_result->index)->description = "OK";
                 (p_result->prop_result + p_result->index)->val.type = XIOT_PROPERTY_TYPE_STRING;
                 (p_result->prop_result + p_result->index)->val.s = mask?strdup(mask):NULL;
                 p_result->index ++;
@@ -553,40 +700,89 @@ void protocol_prop_read(const char *id, xiot_query_read_prop_params_t *read_prop
             case AC_PIID_MAC_ADDR:
             {
                 char *mac = wifi_manager_get_mac();
-                (p_result->infos + p_result->index)->did = info->did;
+                (p_result->infos + p_result->index)->did = global_get_did();
                 (p_result->infos + p_result->index)->siid = info->siid;
                 (p_result->infos + p_result->index)->piid = info->piid;
+                (p_result->prop_result + p_result->index)->status = 0;
+                (p_result->prop_result + p_result->index)->description = "OK";
                 (p_result->prop_result + p_result->index)->val.type = XIOT_PROPERTY_TYPE_STRING;
                 (p_result->prop_result + p_result->index)->val.s = mac?strdup(mac):NULL;
                 p_result->index ++;
             }break;
             case AC_PIID_RSSI:
             {
-                (p_result->infos + p_result->index)->did = info->did;
+                (p_result->infos + p_result->index)->did = global_get_did();
                 (p_result->infos + p_result->index)->siid = info->siid;
                 (p_result->infos + p_result->index)->piid = info->piid;
+                (p_result->prop_result + p_result->index)->status = 0;
+                (p_result->prop_result + p_result->index)->description = "OK";
                 (p_result->prop_result + p_result->index)->val.type = XIOT_PROPERTY_TYPE_INT8;
                 (p_result->prop_result + p_result->index)->val.i = wifi_manager_get_rssi();
                 p_result->index ++;
             }break;
             default:
-                break;
+            {
+                (p_result->infos + p_result->index)->did = global_get_did();
+                (p_result->infos + p_result->index)->siid = info->siid;
+                (p_result->infos + p_result->index)->piid = info->piid;
+                (p_result->prop_result + p_result->index)->status = -1;
+                (p_result->prop_result + p_result->index)->description = "Not support this piid";
+                (p_result->prop_result + p_result->index)->val.type = XIOT_PROPERTY_TYPE_UNKOWN;
+                p_result->index ++;
+            }break;
             }
         }break;
         case AC_SRV_DIALOGUE:
         {
-
+            (p_result->infos + p_result->index)->did = global_get_did();
+            (p_result->infos + p_result->index)->siid = info->siid;
+            (p_result->infos + p_result->index)->piid = info->piid;
+            (p_result->prop_result + p_result->index)->status = -1;
+            (p_result->prop_result + p_result->index)->description = "Not support this piid";
+            (p_result->prop_result + p_result->index)->val.type = XIOT_PROPERTY_TYPE_UNKOWN;
+            p_result->index ++;
         }break;
         default:
+            //Set default value
             PAYLOAD_SET_UINT32(payload, offset, info->siid);
             PAYLOAD_SET_UINT32(payload, offset, info->piid);
             protocol_cnt++;
             break;
         }
     }
-    payload[0] = protocol_cnt;
-    uart_protocol_send(PROTOCOL_CMD_PROP_READ, PROTOCOL_CMD_PROP_READ_RSP, payload, offset, PROTOCOL_PROP_READ_RESULT_TIMEOUT, protocol_prop_read_rsp_cb, (void *)p_result);
-    free(payload);    
+    if (protocol_cnt > 0) {
+        payload[0] = protocol_cnt;
+        if (!uart_protocol_send(PROTOCOL_CMD_PROP_READ, PROTOCOL_CMD_PROP_READ_RSP, 
+                    payload, offset, PROTOCOL_PROP_READ_RESULT_TIMEOUT, protocol_prop_read_rsp_cb, (void *)p_result)) {
+            //Uart send failed, return the busy info to cloud
+            for ( i = 0; i < prop_cnt; i++) {
+                xiot_prop_info_t *info = read_prop_params->info + i;
+                if (info->siid == AC_SRV_DEV_INFO || info->siid == AC_SRV_OTA || 
+                    info->siid == AC_SRV_OTA || info->siid == AC_SRV_DIALOGUE ||
+                    info->siid == AC_SRV_WIFI_CONNECTIVITY) {
+                        continue;
+                    }
+                (p_result->infos + p_result->index)->did = global_get_did();
+                (p_result->infos + p_result->index)->siid = info->siid;
+                (p_result->infos + p_result->index)->piid = info->piid;
+                (p_result->prop_result + p_result->index)->status = -7;
+                (p_result->prop_result + p_result->index)->description = "Busy";
+                (p_result->prop_result + p_result->index)->val.type = XIOT_PROPERTY_TYPE_UNKOWN;
+                p_result->index ++;
+            }
+            cJSON *prop_result = xiot_property_read_result_iq_create(p_result->id, p_result->infos, p_result->prop_result, p_result->index);
+            xcp_client_send(get_xcp_client_ctx(), prop_result);
+            protocol_result_release(p_result);
+            cJSON_Delete(prop_result);
+        }
+    } else {
+        cJSON *prop_result = xiot_property_read_result_iq_create(p_result->id, p_result->infos, p_result->prop_result, p_result->index);
+        xcp_client_send(get_xcp_client_ctx(), prop_result);
+        protocol_result_release(p_result);
+        cJSON_Delete(prop_result);
+    }
+    free(payload);
+    return;
 }
 
 uint16_t value_to_protocol(xiot_prop_val_t *val, uint8_t *payload)
@@ -621,11 +817,26 @@ uint16_t value_to_protocol(xiot_prop_val_t *val, uint8_t *payload)
         payload[offset++] = UART_XIOT_FORMAT_INT32;
         PAYLOAD_SET_I32(payload, offset, (int32_t)val->i);
         break;
+ 
     case XIOT_PROPERTY_TYPE_FLOAT:
+#if 0
+        
         payload[offset++] = UART_XIOT_FORMAT_FLOAT;
         PAYLOAD_SET_FLOAT(payload, offset, val->f);
         break;
-    case XIOT_PROPERTY_TYPE_STRING:
+#endif
+    case XIOT_PROPERTY_TYPE_NUMBER:
+         //为了兼容MCU的处理能力，把下行的Flaot都使用数值的方式进行下发处理
+        payload[offset++] = UART_XIOT_FORMAT_NUMBER;
+        payload[offset++] = 6;
+        uint64_t __value = (uint64_t)(val->f * 1000000);
+        PAYLOAD_SET_UINT32(payload, offset, (__value >> 32) & 0xFFFFFFFF);
+        PAYLOAD_SET_UINT32(payload, offset, __value & 0xFFFFFFFF);
+        //PAYLOAD_SET_DOUBLE(payload, offset, val->f);
+        //joyinside_log_debug("Number value: %f, %ld", val->f, val->i64);
+        //joyinside_log_printf_hex(JOYINSIDE_LOG_LEVEL_DEBUG, &payload[offset-8], 8);
+        break;
+     case XIOT_PROPERTY_TYPE_STRING:
         payload[offset++] = UART_XIOT_FORMAT_STRING;
         uint16_t str_len = strlen(val->s);
         PAYLOAD_SET_UINT16(payload, offset, str_len);
@@ -634,15 +845,6 @@ uint16_t value_to_protocol(xiot_prop_val_t *val, uint8_t *payload)
         break;
     case XIOT_PROPERTY_TYPE_COMBINATION:
         payload[offset++] = UART_XIOT_FORMAT_COMBINATION;
-        break;
-    case XIOT_PROPERTY_TYPE_NUMBER:
-        payload[offset++] = UART_XIOT_FORMAT_NUMBER;
-        PAYLOAD_SET_DOUBLE(payload, offset, val->f);
-
-        joyinside_log_debug("Number value: %f, %ld", val->f, val->i64);
-
-        joyinside_log_printf_hex(JOYINSIDE_LOG_LEVEL_DEBUG, &payload[offset-8], 8);
-
         break;
     default:
         return 0;
@@ -658,7 +860,6 @@ void protocol_prop_write_rsp_cb(uint8_t *payload, uint16_t payload_len, void *us
     }
 
     protocol_result_t *p_result = (protocol_result_t *)user_data;
-    
 
     uint16_t offset = 0;
     uint8_t count = payload[offset++];
@@ -685,15 +886,26 @@ void protocol_prop_write_rsp_cb(uint8_t *payload, uint16_t payload_len, void *us
 
     protocol_result_release(p_result);
 }
+
 void protocol_prop_write(const char *id, xiot_query_write_prop_params_t *write_prop_params)
 {
-    int prop_cnt = write_prop_params->prop_cnt;
+    if (!id || !write_prop_params) {
+        return;
+    }
+    int prop_cnt = write_prop_params->prop_cnt, i;
 
-    protocol_result_t *p_result = heap_caps_malloc(sizeof(protocol_result_t), MALLOC_CAP_SPIRAM);
+    protocol_result_t *p_result = heap_caps_malloc(sizeof(protocol_result_t) + 
+                                                    (prop_cnt * sizeof(xiot_prop_info_t)) +
+                                                    (prop_cnt * sizeof(xiot_prop_result_t)), 
+                                                MALLOC_CAP_SPIRAM);
+    if (!p_result) {
+        joyinside_log_err("OOM at alloc spec_protocol result int propties_write.");
+        return;
+    }
     p_result->id = strdup(id);
     p_result->index = 0;
-    p_result->infos = heap_caps_malloc(write_prop_params->prop_cnt * sizeof(xiot_prop_info_t), MALLOC_CAP_SPIRAM);
-    p_result->prop_result = heap_caps_malloc(write_prop_params->prop_cnt * sizeof(xiot_prop_result_t), MALLOC_CAP_SPIRAM);
+    p_result->infos = (xiot_prop_info_t *)(((uint8_t *)p_result) + sizeof(protocol_result_t));
+    p_result->prop_result = (xiot_prop_result_t *)(((uint8_t *)p_result) + sizeof(protocol_result_t) + prop_cnt * sizeof(xiot_prop_info_t));
     p_result->result_type = SPEC_PROTOCOL_RESULT_PROP;
 
     uint8_t *payload = heap_caps_malloc(PROTOCOL_PAYLOAD_MAX_SZIE, MALLOC_CAP_SPIRAM);
@@ -706,12 +918,12 @@ void protocol_prop_write(const char *id, xiot_query_write_prop_params_t *write_p
     uint16_t offset = 0;
     uint16_t protocol_cnt = 0;
     offset += 1;
-    for (int i = 0; i < prop_cnt; i++) {
+    for (i = 0; i < prop_cnt; i++) {
         xiot_prop_info_t *info = write_prop_params->info + i;
         xiot_prop_val_t *val = write_prop_params->vals + i;
         /* 模组端处理 */
         if (info->siid == AC_SRV_SPEAKER) {
-            p_result->infos[p_result->index].did = info->did;
+            p_result->infos[p_result->index].did = global_get_did();
             p_result->infos[p_result->index].siid = info->siid;
             p_result->infos[p_result->index].piid = info->piid;
             p_result->prop_result[p_result->index].status = 0;
@@ -722,8 +934,10 @@ void protocol_prop_write(const char *id, xiot_query_write_prop_params_t *write_p
                 uint8_t volume = (uint8_t)val->i;
                 joyinside_log_debug(">>>>Set vol: %d", volume);
                 esp_audio_set_play_vol(volume);
+                protocol_prop_change_speaker_vol(volume);
             } else if (info->piid == AC_PIID_MUTE) {
                 bool mute = (bool)val->u;
+                protocol_prop_change_speaker_mute(mute?1:0);
             } else if (info->piid == AC_PIID_DIALOGUE_MODE) {
                 // 0: 自然对话 1:按压
             }
@@ -734,10 +948,42 @@ void protocol_prop_write(const char *id, xiot_query_write_prop_params_t *write_p
             offset += value_to_protocol(val, &payload[offset]);
             protocol_cnt++;
         }
-        
     }
-    payload[0] = protocol_cnt;
-    uart_protocol_send(PROTOCOL_CMD_METHOD_WEITE, PROTOCOL_CMD_METHOD_WRITE_RSP, payload, offset, PROTOCOL_PROP_WRITE_RESULT_TIMEOUT, protocol_prop_write_rsp_cb, (void *)p_result);
+
+    if (protocol_cnt > 0) { //有一部分需要MCU处理，所以需要等MCU的回复后，再发送
+        payload[0] = protocol_cnt;
+        if (!uart_protocol_send(PROTOCOL_CMD_METHOD_WEITE, PROTOCOL_CMD_METHOD_WRITE_RSP, 
+                payload, offset, PROTOCOL_PROP_WRITE_RESULT_TIMEOUT, protocol_prop_write_rsp_cb, (void *)p_result)) {
+            for ( i = 0; i < prop_cnt; i++) {
+                xiot_prop_info_t *info = write_prop_params->info + i;
+                if (info->siid == AC_SRV_DEV_INFO || info->siid == AC_SRV_OTA || 
+                    info->siid == AC_SRV_OTA || info->siid == AC_SRV_DIALOGUE ||
+                    info->siid == AC_SRV_WIFI_CONNECTIVITY) {
+                        continue;
+                    }
+                (p_result->infos + p_result->index)->did = global_get_did();
+                (p_result->infos + p_result->index)->siid = info->siid;
+                (p_result->infos + p_result->index)->piid = info->piid;
+                (p_result->prop_result + p_result->index)->status = -7;
+                (p_result->prop_result + p_result->index)->description = "Busy";
+                (p_result->prop_result + p_result->index)->val.type = XIOT_PROPERTY_TYPE_UNKOWN;
+                p_result->index ++;
+            }
+            cJSON *write_result = xiot_property_write_result_iq_create(p_result->id, p_result->infos, 
+                                                                        p_result->prop_result, p_result->index);
+            xcp_client_send(get_xcp_client_ctx(), write_result);
+            cJSON_Delete(write_result);
+            protocol_result_release(p_result);
+            p_result = NULL;
+        }
+    } else {
+        //全部由模组处理的数据，直接由模组返回
+        cJSON *write_result = xiot_property_write_result_iq_create(p_result->id, p_result->infos, p_result->prop_result, p_result->index);
+        xcp_client_send(get_xcp_client_ctx(), write_result);
+        cJSON_Delete(write_result);
+        protocol_result_release(p_result);
+        p_result = NULL;
+    }
     free(payload);
 }
 
@@ -759,7 +1005,7 @@ void protocol_invoke_action_rsp_cb(uint8_t *payload, uint16_t payload_len, void 
     offset += 4;
     results.action.info.aiid = READ_U32_BE(&payload[offset]);
     offset += 4;
-    uint8_t code = payload[offset++];
+    int8_t code = (int8_t)payload[offset++];
     results.action.arg_cnt = payload[offset++];
     results.action.args = heap_caps_malloc(results.action.arg_cnt * sizeof(xiot_prop_arg_t), MALLOC_CAP_SPIRAM);
     if (results.action.args == NULL) {
@@ -809,25 +1055,34 @@ void protocol_invoke_action(const char *id, xiot_query_action_params_t *action_i
         PAYLOAD_SET_UINT32(payload, offset, action_in->actions[0].args[i].info.piid);
         value_to_protocol(action_in->actions[0].args[i].vals, &payload[offset]);
     }
+    if (!uart_protocol_send(PROTOCOL_CMD_METHOD_INVOKE_ACTION, PROTOCOL_CMD_METHOD_INVOKE_ACTION_RSP, 
+        payload, offset, PROTOCOL_PROP_INVOKE_ACTION_TIMEOUT, protocol_invoke_action_rsp_cb, (void *)p_result)) {
+        //Send failed
+        xiot_action_result_t results = {0};
+        results.status = -7;
+        results.description = "BUSY";
 
-    uart_protocol_send(PROTOCOL_CMD_METHOD_INVOKE_ACTION, PROTOCOL_CMD_METHOD_INVOKE_ACTION_RSP, payload, offset, PROTOCOL_PROP_INVOKE_ACTION_TIMEOUT, protocol_invoke_action_rsp_cb, (void *)p_result);
+        cJSON *action_result = xiot_action_result_iq_create(id, &results, 1);
+        xcp_client_send(get_xcp_client_ctx(), action_result);
+        xiot_action_result_release(&results);
+        cJSON_Delete(action_result);
+        protocol_result_release(p_result);
+        p_result = NULL;
+
+    }
     free(payload);
 }
 
 void protocol_req_notify_all()
 {
-    uart_protocol_send(PROTOCOL_CMD_REQ_PROP_NOTIFY_ALL, 0, NULL, 0, 0, NULL, NULL);
+    //uart_protocol_send(PROTOCOL_CMD_REQ_PROP_NOTIFY_ALL, 0, NULL, 0, 0, NULL, NULL);
+    uart_protocol_raw_send(PROTOCOL_CMD_REQ_PROP_NOTIFY_ALL, NULL, 0);
 }
 
 void protocol_req_notify_all_resp_cb(uint8_t *payload, uint16_t payload_len, void *user_data)
 {
     joyinside_log_debug("Notify all uart resp result: %02x", payload[0]);
-
-    uint32_t timeout = (3*60*60*1000);
-    if (payload[0] != 0) {
-        timeout = 15 * 60*1000;
-    }
-    reset_req_notify_all_timer(timeout);
+    reset_req_notify_all_timeout(15*60);    //15m req next
 }
 
 

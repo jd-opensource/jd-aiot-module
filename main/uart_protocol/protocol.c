@@ -26,24 +26,24 @@
 void protocol_read_mac(uint8_t *data, uint16_t len, void *user_data)
 {
     uint8_t mac[6];
-    ESP_ERROR_CHECK(esp_read_mac(mac, ESP_MAC_BASE));
+    ESP_ERROR_CHECK(esp_read_mac(mac, ESP_MAC_BT));
     char payload[18] = {0};
     int actual_len = snprintf(payload, sizeof(payload), "%02x:%02x:%02x:%02x:%02x:%02x", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
 
-    uart_protocol_send(PROTOCOL_CMD_RAED_MAC_RSP, 0, (uint8_t *)payload, actual_len, 0, NULL, NULL);
+    uart_protocol_raw_send(PROTOCOL_CMD_RAED_MAC_RSP, (uint8_t *)payload, actual_len);
 }
 #include <time.h>
 #include "sys/time.h"
 void protocol_read_time(uint8_t *data, uint16_t len, void *user_data)
 {
-#define  TIME_SIZE_MAX        32
+#define  TIME_SIZE_MAX        8
     time_t now;
     time(&now);
     uint8_t payload[TIME_SIZE_MAX] = {0};
     int offset = 0;
     PAYLOAD_SET_UINT32(payload, offset, (uint32_t)now);
 
-    uart_protocol_send(PROTOCOL_CMD_READ_TIME_RSP, 0, payload, offset, 0, NULL, NULL);
+    uart_protocol_raw_send(PROTOCOL_CMD_READ_TIME_RSP, (uint8_t *)payload, offset);
 }
 #include "version.h"
 void protocol_read_version(uint8_t *data, uint16_t len, void *user_data)
@@ -58,17 +58,18 @@ void protocol_read_version(uint8_t *data, uint16_t len, void *user_data)
     } else {
         memcpy(payload, FIRM_VERSION, version_len);
     }
-    uart_protocol_send(PROTOCOL_CMD_READ_VERSION_RSP, 0, payload, (uint16_t)version_len, 0, NULL, NULL);
+
+    uart_protocol_raw_send(PROTOCOL_CMD_READ_VERSION_RSP, payload, (uint16_t)version_len);
 }
 void protocol_read_wifi_status(uint8_t *data, uint16_t len, void *user_data)
 {
     uint8_t payload[1] = {0x00};
     payload[0] = (uint8_t)get_system_status();
 
-    uart_protocol_send(PROTOCOL_CMD_MODEL_STATUS_RSP, 0, payload, 1, 0, NULL, NULL);
+    uart_protocol_raw_send(PROTOCOL_CMD_MODEL_STATUS_RSP, payload, 1);
 }
 
-#define TMP_STR_SIZE_MAX       64
+#define TMP_STR_SIZE_MAX    64
 void protocol_read_pid(uint8_t *data, uint16_t len, void *user_data)
 {
     int payload_len = 0, ret = 0, slen = 0;
@@ -115,50 +116,67 @@ void protocol_read_pid(uint8_t *data, uint16_t len, void *user_data)
 
 protocol_read_pid_exit:
     
-    uart_protocol_send(PROTOCOL_CMD_MODEL_PID_RSP, 0, (uint8_t *)payload, slen, 0, NULL, NULL);
+    uart_protocol_raw_send(PROTOCOL_CMD_MODEL_PID_RSP, (uint8_t *)payload, slen);
 
     if (payload) {
         heap_caps_free(payload);
     }
 }
+
+#define OFFSET_CHECK(offset, len) \
+    do { \
+        if (offset > len) { \
+            payload[0] = 0xFF; \
+            goto protocol_write_pid_exit; \
+        } \
+    } while(0)
+
 void protocol_write_pid(uint8_t *data, uint16_t len, void *user_data)
 {
+    char *tmp = NULL;
     uint8_t payload[1] = {0x00};
 
     uint16_t offset = 0;
     uint32_t pid = READ_U32_BE(&data[offset]);
     offset += 4;
+    OFFSET_CHECK(offset, len);
+
     uint32_t appid = READ_U32_BE(&data[offset]);
     offset += 4;
-
-    char *tmp = heap_caps_malloc(TMP_STR_SIZE_MAX * 4, MALLOC_CAP_SPIRAM);
-    if (!tmp) {
+    OFFSET_CHECK(offset, len);
+    
+    tmp = heap_caps_malloc((TMP_STR_SIZE_MAX * 4), MALLOC_CAP_SPIRAM);
+    if ( !tmp ) {
         joyinside_log_err("OOM at alloc read_pid tmp string");
         payload[0] = 0xFF;
         goto protocol_write_pid_exit;
     }
     memset(tmp, 0x00, TMP_STR_SIZE_MAX * 4);
 
-    char *accesskey_id = tmp;
+    char *accesskey_id = tmp + TMP_STR_SIZE_MAX;
     char *accesskey_secert = accesskey_id + TMP_STR_SIZE_MAX;
     char *vendor_id = accesskey_secert + TMP_STR_SIZE_MAX;
 
     uint8_t accesskey_id_len = data[offset++];
     memcpy(accesskey_id, &data[offset], accesskey_id_len);
     offset += accesskey_id_len;
+    OFFSET_CHECK(offset, len);
 
     uint8_t accesskey_secert_len = data[offset++];
     memcpy(accesskey_secert, &data[offset], accesskey_secert_len);
     offset += accesskey_secert_len;
+    OFFSET_CHECK(offset, len);
 
     uint8_t vendor_id_len = data[offset++];
     memcpy(vendor_id, &data[offset], vendor_id_len);
     offset += vendor_id_len;
+    OFFSET_CHECK(offset, len);
 
     uint8_t feature_vesrion = data[offset++];
 
-    uint8_t model_id = READ_U16_BE(&data[offset]);
+    uint16_t model_id = READ_U16_BE(&data[offset]);
     offset += 2;
+    OFFSET_CHECK(offset, len);
 
     int ret = JOYINSIDE_OK;
 
@@ -169,29 +187,116 @@ void protocol_write_pid(uint8_t *data, uint16_t len, void *user_data)
     joyinside_log_debug("\tfeture_version: %d", feature_vesrion);
     joyinside_log_debug("\tmodel_id: %d", model_id);
 
-    ret = set_info_by_key(JOYINSIDE_KV_DEV_PID, (char *)&pid, sizeof(pid));
-    if ( ret == JOYINSIDE_OK) {
-        char tmp[32] = {0x00};
-        snprintf(tmp, sizeof(tmp), "%d", appid);
-        ret = set_info_by_key(JOYINSIDE_KV_JOYINSIDE_APPID, tmp, strlen(tmp));
+    int _pid = 0, _need_write = 1;
+    ret = get_info_by_key(JOYINSIDE_KV_DEV_PID, (char *)&_pid, sizeof(_pid));
+    if ( ret == JOYINSIDE_OK && _pid == pid ) {
+        _need_write = 0;
+    }
+    if (_need_write ) {
+        if (set_info_by_key(JOYINSIDE_KV_DEV_PID, (char *)&pid, sizeof(pid)) != JOYINSIDE_ERR_OK) {
+            joyinside_log_err("Save pid error.");
+            payload[0] = 0xFF;
+            goto protocol_write_pid_exit;
+        }
     }
 
-    if ( ret == JOYINSIDE_OK)
-        ret = set_info_by_key(JOYINSIDE_KV_JOYINSIDE_ACCESSKEY_ID, (char *)accesskey_id, accesskey_id_len);
+    _need_write = 1;
+    memset(tmp, 0x00, TMP_STR_SIZE_MAX);
+    if (get_info_by_key(JOYINSIDE_KV_JOYINSIDE_APPID, tmp, TMP_STR_SIZE_MAX) == JOYINSIDE_OK) {
+        if (atoi(tmp) == (int)appid) {
+            _need_write = 0;
+        }
+    }
+    if (_need_write) {
+        memset(tmp, 0x00, TMP_STR_SIZE_MAX);
+        snprintf(tmp, TMP_STR_SIZE_MAX, "%d", (int)appid);
+        if (set_info_by_key(JOYINSIDE_KV_JOYINSIDE_APPID, tmp, strlen(tmp)) != JOYINSIDE_OK) {
+            joyinside_log_err("Save appid error.");
+            payload[0] = 0xFF;
+            goto protocol_write_pid_exit;
+        }
+    }
 
-    if ( ret == JOYINSIDE_OK)
-        ret = set_info_by_key(JOYINSIDE_KV_JOYINSIDE_ACCESSKEY_SECERT, (char *)accesskey_secert, accesskey_secert_len);
+    _need_write = 1;
+    memset(tmp, 0x00, TMP_STR_SIZE_MAX);
+    if (get_info_by_key(JOYINSIDE_KV_JOYINSIDE_ACCESSKEY_ID, tmp, TMP_STR_SIZE_MAX) == JOYINSIDE_OK) {
+        if ((strlen(tmp) == accesskey_id_len) && (strcmp(tmp, accesskey_id) == 0)) {
+            _need_write = 0;
+        }
+    }
+    if (_need_write) {
+        if (set_info_by_key(JOYINSIDE_KV_JOYINSIDE_ACCESSKEY_ID, accesskey_id, accesskey_id_len) != JOYINSIDE_OK) {
+            joyinside_log_err("Save accesskey_id error.");
+            payload[0] = 0xFF;
+            goto protocol_write_pid_exit;
+        }
+    }
+
+    _need_write = 1;
+    memset(tmp, 0x00, TMP_STR_SIZE_MAX);
+    if (get_info_by_key(JOYINSIDE_KV_JOYINSIDE_ACCESSKEY_SECERT, tmp, TMP_STR_SIZE_MAX) == JOYINSIDE_OK) {
+        if ((strlen(tmp) == accesskey_secert_len) && (strcmp(tmp, accesskey_secert) == 0)) {
+            _need_write = 0;
+        }
+    }
+    if (_need_write) {
+        if (set_info_by_key(JOYINSIDE_KV_JOYINSIDE_ACCESSKEY_SECERT, accesskey_secert, accesskey_secert_len) != JOYINSIDE_OK) {
+            joyinside_log_err("Save accesskey_secert error.");
+            payload[0] = 0xFF;
+            goto protocol_write_pid_exit;
+        }
+    }
+
+    _need_write = 1;
+    memset(tmp, 0x00, TMP_STR_SIZE_MAX);
+    if (get_info_by_key(JOYINSIDE_KV_JOYINSIDE_VENDORID, tmp, TMP_STR_SIZE_MAX) == JOYINSIDE_OK) {
+        if ((strlen(tmp) == vendor_id_len) && (strcmp(tmp, vendor_id) == 0)) {
+            _need_write = 0;
+        }
+    }
+    if (_need_write) {
+        if (set_info_by_key(JOYINSIDE_KV_JOYINSIDE_VENDORID, vendor_id, vendor_id_len) != JOYINSIDE_OK) {
+            joyinside_log_err("Save vendor_id error.");
+            payload[0] = 0xFF;
+            goto protocol_write_pid_exit;
+        }
+    }
+
+    _need_write = 1;
+    uint8_t old_version = 0;
+    if (get_info_by_key(JOYINSIDE_KV_DEV_FEATURE_VERSION, (char *)&old_version, sizeof(old_version)) == JOYINSIDE_OK) {
+        if (old_version == feature_vesrion) {
+            _need_write = 0;
+        }
+    }
+    if (_need_write) {
+        if (set_info_by_key(JOYINSIDE_KV_DEV_FEATURE_VERSION, 
+                (char *)&feature_vesrion, sizeof(feature_vesrion)) != JOYINSIDE_OK) {
+            joyinside_log_err("Save feature_vesrion error.");
+            payload[0] = 0xFF;
+            goto protocol_write_pid_exit;
+        }
+    }
     
-    if ( ret == JOYINSIDE_OK)
-        ret = set_info_by_key(JOYINSIDE_KV_JOYINSIDE_VENDORID, (char *)vendor_id, vendor_id_len);
-    
-    if (ret == JOYINSIDE_OK) 
-        ret = set_info_by_key(JOYINSIDE_KV_DEV_FEATURE_VERSION, (char *)&feature_vesrion, sizeof(feature_vesrion));
+     _need_write = 1;
+    uint16_t old_model_id = 0;
+    if (get_info_by_key(JOYINSIDE_KV_DEV_FEATURE_VERSION, (char *)&old_model_id, sizeof(old_model_id)) == JOYINSIDE_OK) {
+        if (old_model_id == model_id) {
+            _need_write = 0;
+        }
+    }
+    if (_need_write) {
+        if (set_info_by_key(JOYINSIDE_KV_DEV_MODEL_ID, 
+                (char *)&model_id, sizeof(model_id)) != JOYINSIDE_OK) {
+            joyinside_log_err("Save model_id error.");
+            payload[0] = 0xFF;
+            goto protocol_write_pid_exit;
+        }
+    }
 
-    if (ret == JOYINSIDE_OK)
-        ret = set_info_by_key(JOYINSIDE_KV_DEV_MODEL_ID, (char *)&model_id, sizeof(model_id)); 
+protocol_write_pid_exit:
 
-    if (ret != JOYINSIDE_OK) {
+    if (payload[0] == 0xFF) {
         joyinside_kv_del(JOYINSIDE_KV_DEV_MODEL_ID);
         joyinside_kv_del(JOYINSIDE_KV_DEV_FEATURE_VERSION);
         joyinside_kv_del(JOYINSIDE_KV_JOYINSIDE_VENDORID);
@@ -199,37 +304,35 @@ void protocol_write_pid(uint8_t *data, uint16_t len, void *user_data)
         joyinside_kv_del(JOYINSIDE_KV_JOYINSIDE_ACCESSKEY_ID);
         joyinside_kv_del(JOYINSIDE_KV_JOYINSIDE_APPID);
         joyinside_kv_del(JOYINSIDE_KV_DEV_PID);
-        
-        payload[0] = 0xFF;
-    } 
-    
+    }
     joyinside_set_event(JOYINSIDE_EVENT_INFO_CHECK);
-   
-protocol_write_pid_exit:
-    uart_protocol_send(PROTOCOL_CMD_SET_MODEL_PID_RSP, 0, payload, 1, 0, NULL, NULL);
+
+    uart_protocol_raw_send(PROTOCOL_CMD_SET_MODEL_PID_RSP, payload, 1);
 
     if (tmp) {
         heap_caps_free(tmp);
     }
+
+    return;
 }
 void protocol_restart(uint8_t *data, uint16_t len, void *user_data)
 {
     uint8_t payload[1] = {0x00};
-    uart_protocol_send(PROTOCOL_CMD_RESTART_RSP, 0, payload, 1, 0, NULL, NULL);
+    uart_protocol_raw_send(PROTOCOL_CMD_RESTART_RSP, payload, 1);
 
     joyinside_set_event(JOYINSIDE_EVENT_REBOOT);
 }
 void protocol_factory_reset(uint8_t *data, uint16_t len, void *user_data)
 {
     // factory_reset
-    int ret = joyinside_set_event(JOYINSIDE_EVENT_RESET);;
+    int ret = joyinside_set_event(JOYINSIDE_EVENT_RESET);
     uint8_t payload[1] = {0x00};
     if (ret == 0) {
         payload[0] = 0x00;
     } else {
         payload[0] = 0xff;
     }
-    uart_protocol_send(PROTOCOL_CMD_FACTORY_RESET_RSP, 0, payload, 1, 0, NULL, NULL);
+    uart_protocol_raw_send(PROTOCOL_CMD_FACTORY_RESET_RSP, payload, 1);
 }
 #include "esp_board_init.h"
 void protocol_read_local_volume(uint8_t *data, uint16_t len, void *user_data)
@@ -238,23 +341,28 @@ void protocol_read_local_volume(uint8_t *data, uint16_t len, void *user_data)
     int vol = 80;
     esp_audio_get_play_vol(&vol);
     payload[0] = (uint8_t)vol;
-    uart_protocol_send(PROTOCOL_CMD_VOLUME_GET_RSP, 0, payload, 1, 0, NULL, NULL);
+    uart_protocol_raw_send(PROTOCOL_CMD_VOLUME_GET_RSP, payload, 1);
 }
 void protocol_write_local_volume(uint8_t *data, uint16_t len, void *user_data)
 {
     uint8_t vol = data[0];
     esp_audio_set_play_vol(vol);
-
     uint8_t payload[1] = {0x00};
-    uart_protocol_send(PROTOCOL_CMD_VOLUME_SET_RSP, 0, payload, 1, 0, NULL, NULL);
+
+    uart_protocol_raw_send(PROTOCOL_CMD_VOLUME_SET_RSP, payload, 1);
 }
+
+/*
+当前音色
+*/
 void protocol_read_local_tone(uint8_t *data, uint16_t len, void *user_data)
 {
     uint8_t tone[32] = {0};
 
 
-    uart_protocol_send(PROTOCOL_CMD_TONE_GET_RSP, 0, tone, 32, 0, NULL, NULL);
+    uart_protocol_raw_send(PROTOCOL_CMD_TONE_GET_RSP, tone, 32);
 }
+
 void protocol_write_local_tone(uint8_t *data, uint16_t len, void *user_data)
 {
     uint8_t payload[1] = {0x00};
@@ -274,20 +382,20 @@ void protocol_write_local_tone(uint8_t *data, uint16_t len, void *user_data)
     offset += role_code_len;
 
 protocol_write_local_tone_exit:
-    uart_protocol_send(PROTOCOL_CMD_TONE_SET_RSP, 0, payload, 1, 0, NULL, NULL);
+    uart_protocol_raw_send(PROTOCOL_CMD_TONE_SET_RSP, payload, 1);
 }
 void protocol_read_local_dialogue(uint8_t *data, uint16_t len, void *user_data)
 {
     // 获取状态
     uint8_t payload[1] = {0x00};
 
-    uart_protocol_send(PROTOCOL_CMD_DIALOGUE_STATUS_RSP, 0, payload, 1, 0, NULL, NULL);
+    uart_protocol_raw_send(PROTOCOL_CMD_DIALOGUE_STATUS_RSP, payload, 1);
 }
 void protocol_inter_local_dialogue(uint8_t *data, uint16_t len, void *user_data)
 {
     /* 打断当前语言对话 */
 
-    uart_protocol_send(PROTOCOL_CMD_AUDIO_INTERUPTION_RSP, 0, NULL, 0, 0, NULL, NULL);
+    uart_protocol_raw_send(PROTOCOL_CMD_AUDIO_INTERUPTION_RSP, NULL, 0);
 }
 
 void protocol_mic_enable(uint8_t *data, uint16_t len, void *user_data)
@@ -299,7 +407,7 @@ void protocol_mic_enable(uint8_t *data, uint16_t len, void *user_data)
     uint8_t payload[1] = {0x00};
     payload[0] = 0x00;
 
-    uart_protocol_send(PROTOCOL_CMD_AUDIO_MIC_ENABLE_RSP, 0, payload, 1, 0, NULL, NULL);
+    uart_protocol_raw_send(PROTOCOL_CMD_AUDIO_MIC_ENABLE_RSP, payload, 1);
 }
 
 /**
@@ -314,13 +422,16 @@ void protocol_write_time(uint8_t *data, uint16_t len, void *user_data)
     int offset = 0;
     PAYLOAD_SET_UINT32(payload, offset, (uint32_t)now);
 
-    uart_protocol_send(PROTOCOL_CMD_TIME_SYNC, PROTOCOL_CMD_TIME_SYNC_RSP, payload, offset, 0, NULL, NULL);
+    //uart_protocol_send(PROTOCOL_CMD_TIME_SYNC, PROTOCOL_CMD_TIME_SYNC_RSP, payload, offset, 0, NULL, NULL);
+    uart_protocol_raw_send(PROTOCOL_CMD_TIME_SYNC, payload, offset);
 }
 void protocol_write_model_status(uint8_t *data, uint16_t len, void *user_data)
 {
     uint8_t payload[1] = {0};
     payload[0] = get_system_status();
-    uart_protocol_send(PROTOCOL_CMD_MODEL_STATUS_CHANGE, PROTOCOL_CMD_MODEL_STATUS_CHANGE_RSP, payload, 1, 0, NULL, NULL);
+    //uart_protocol_send(PROTOCOL_CMD_MODEL_STATUS_CHANGE, PROTOCOL_CMD_MODEL_STATUS_CHANGE_RSP, payload, 1, 0, NULL, NULL);
+    uart_protocol_raw_send(PROTOCOL_CMD_MODEL_STATUS_CHANGE, payload, 1);
+
 }
 void protocol_write_ping(uint8_t *data, uint16_t len, void *user_data)
 {
