@@ -763,8 +763,8 @@ static void xcp_msg(void *ctx, xiot_cloud_msg_t *msg, void *param)
     case XIOT_MSG_TYPE_IQ_RESULT_GET_TIMESTAMP:
         // 计算时间
         if (msg->get_timestamp.receive != NULL && msg->get_timestamp.transmit != NULL) {
-            uint64_t receive_time = strtoull(msg->get_timestamp.receive, NULL, 10);
-            uint64_t transmit_time = strtoull(msg->get_timestamp.transmit, NULL, 10);
+            uint64_t receive_time = strtoull(msg->get_timestamp.receive, NULL, 16);
+            uint64_t transmit_time = strtoull(msg->get_timestamp.transmit, NULL, 16);
             timestamp_calc(receive_time, transmit_time);
         }
         break;

@@ -81,9 +81,6 @@ static void app_auth_handler(void *handler_args, esp_event_base_t base, int32_t 
             } else {
                 event_manager_post_event(APP_EVENT_BOTID_POST_SUCCEED, NULL, 0, portMAX_DELAY);
             }
-            device_prop_air_conditioner_notify(get_xcp_client_ctx(), NULL);
-            device_info_notify(get_xcp_client_ctx());
-            device_timer_notify(get_xcp_client_ctx());
             
             break;
         case APP_EVENT_DEVICE_TOKEN_FAILED:
