@@ -8,6 +8,7 @@
 #include "services/gatt/ble_svc_gatt.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "esp_system.h"
 
 /* GATT client相关头文件 */
 #include "joyinside_log.h"
@@ -18,16 +19,20 @@
 
 /* ========== 全局变量和数据结构定义 ========== */
 
-/* GAP事件处理函数声明 */
-static uint8_t own_addr_type;
+
 
 /* BLE存储配置初始化 */
 void ble_store_config_init(void);
 
 /* Server相关全局变量 */
-static uint8_t _running = 0;
-static uint8_t _svc_dat[22];
+
+static uint8_t _b_running = 0;
+
+static uint8_t _svc_dat[24];
 static uint8_t _dev_mac[6];
+
+/* GAP事件处理函数声明 */
+static uint8_t own_addr_type = 0;
 
 /* ========== Server功能实现 ========== */
 
@@ -91,7 +96,8 @@ static int svc_dat_set(uint8_t *svc_dat, uint32_t pid, const char *did, const ui
 void start_advertise(void)
 {
     struct ble_gap_adv_params adv_params = {0x00};
-    struct ble_hs_adv_fields fields;
+    struct ble_hs_adv_fields fields = {0x00};
+
     const char *name;
     int rc;
 
@@ -193,15 +199,17 @@ static void nimble_host_task(void *param)
  */
 void nimble_app_start(const char *name, const char *did, const uint8_t *mac, uint32_t pid, uint16_t model_id)
 {
-    if (_running) {
+    if (_b_running) {
         joyinside_log_info("NimBLE is running!");
         return;
     }
-    _running = 1;
+    _b_running = 1;
+
+    joyinside_log_debug("nimble_app_start start: %u.", _b_running);
 
     /* 初始化NimBLE端口 */
     nimble_port_init();
-
+    joyinside_log_err("NimBLE 3 running: %u", _b_running);
     /* 初始化NimBLE主机配置 */
     ble_hs_cfg.sync_cb = nimble_on_sync;
     ble_hs_cfg.store_status_cb = ble_store_util_status_rr;
@@ -213,10 +221,11 @@ void nimble_app_start(const char *name, const char *did, const uint8_t *mac, uin
     /* 初始化GATT TLS服务 */
     int rc = gatt_tls_srv_init();
     assert(rc == 0);
-
+    joyinside_log_err("NimBLE  1 running: %u", _b_running);
     /* 设置服务数据和设备信息 */
     svc_dat_set(_svc_dat, pid, did, mac, model_id);
     memcpy(_dev_mac, mac, 6);
+    joyinside_log_err("NimBLE 2 running: %u", _b_running);
 
     /* 设置默认设备名称 */
     rc = ble_svc_gap_device_name_set(name);
@@ -229,27 +238,47 @@ void nimble_app_start(const char *name, const char *did, const uint8_t *mac, uin
     nimble_port_freertos_init(nimble_host_task);
 
     joyinside_log_info("NimBLE has completed startup");
+
+    joyinside_log_err("NimBLE app_start running: %u", _b_running);
 }
 
 /**
  * 停止NimBLE应用
  */
+void print_mem(char *);
 void nimble_app_stop(void)
 {
-    if (!_running) {
-        joyinside_log_info("NimBLE is not running");
+    print_mem("app stop start");
+    joyinside_log_debug("nimble_app_stop start.");
+    if ( !_b_running ) {
+        joyinside_log_info("NimBLE is not running: %u", _b_running);
         return;
     }
-    _running = 0;
+    joyinside_log_err("NimBLE running: %u", _b_running);
+    _b_running = 0;
+    joyinside_log_err("NimBLE running: %u", _b_running);
 
-    joyinside_log_info("stop nimble_app");
+    nimble_adv_stop();
 
-    ble_svc_gatt_deinit();
-    ble_svc_gap_deinit();
+    // 记录停止前堆内存
+    size_t heap_before = esp_get_free_heap_size();
+    joyinside_log_info("stop nimble_app, heap_before_stop=%u", (unsigned)heap_before);
 
-    /* 停止NimBLE端口 */    
+    //ble_svc_gatt_deinit();
+    //ble_svc_gap_deinit();
+    
+    /* 释放GATT TLS资源 */
+    //jd_gatt_tls_deinit();
+
+    /* 停止NimBLE端口 */
     nimble_port_stop();
     nimble_port_deinit();
+    // 记录停止后堆内存与差值
+    size_t heap_after = esp_get_free_heap_size();
+    int heap_diff = (int)heap_after - (int)heap_before;
+    joyinside_log_info("nimble_app stopped, heap_after_stop=%u, diff=%d", (unsigned)heap_after, heap_diff);
+
+    print_mem("app stop end");
 }
 
 /**
@@ -263,10 +292,12 @@ const uint8_t* nimble_app_get_mac_address(void)
 
 void nimble_adv_start(void)
 {
+    joyinside_log_err("NimBLE adv start running: %u", _b_running);
     start_advertise();
 }
 
 void nimble_adv_stop(void)
 {
+    joyinside_log_err("NimBLE adv stop running: %u", _b_running);
     ble_gap_adv_stop();
 }

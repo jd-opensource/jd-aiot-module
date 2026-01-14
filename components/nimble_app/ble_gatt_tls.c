@@ -27,12 +27,27 @@ static nimble_app_cb_t _app_cb = NULL;
 static void *_user_data = NULL;
 #define INVALID_CONN_ID (0xffff)
 static uint16_t current_conn = INVALID_CONN_ID;
+static uint8_t __flags = 0;
 
+#define ALWAYS_RUN_BIT 0
+#define HAS_CONFIGERED 1
 
-void nimble_app_set_cb(nimble_app_cb_t cb, void *user_data)
+#define GET_FLAGS(bit)  (__flags & (0x01 << bit))
+#define SET_FLAGS(bit, value) \
+    do { \
+        if (value) { \
+            __flags |= (0x01 << bit); \
+        } else { \
+            __flags &= (~(0x01 << bit)); \
+        } \
+    } while(0) 
+
+void nimble_app_set_cb(nimble_app_cb_t cb, void *user_data, int always_run)
 {
     _app_cb = cb;
     _user_data = user_data;
+
+    SET_FLAGS(ALWAYS_RUN_BIT, always_run);
 }
 
 void ble_gatt_tls_reset_connection(void)
@@ -139,6 +154,8 @@ static void channel_established_success(int conn_id, uint16_t mtu)
 static void channel_destroyed(int conn_id)
 {
 }
+
+
 static bool handshake_succeed = false;
 static void handshake_status_recv(int conn_id, gatt_handshake_status_t code)
 {
@@ -265,6 +282,7 @@ static void ble_wifi_config(int conn_id, uint8_t *data, size_t len)
     if (_app_cb) {
         _app_cb(_user_data, server, token, ssid, psk, timestamp, NULL);
     }
+    SET_FLAGS(HAS_CONFIGERED, 1);
 }
 
 static void app_data_recv(int conn_id, uint8_t *data, size_t len)
@@ -318,6 +336,24 @@ int gatt_tls_srv_init(void)
     return 0;
 }
 
+int gatt_tls_srv_finish(void)
+{
+    int rc = ble_gatts_count_cfg(gatt_tls_svcs);
+    if (rc != 0) {
+        return rc;
+    }
+
+    rc = ble_gatts_add_svcs(gatt_tls_svcs);
+    if (rc != 0) {
+        return rc;
+    }
+
+    jd_gatt_tls_init();
+
+    return 0;
+}
+
+
 int nimble_server_gap_event(struct ble_gap_event *event, void *arg)
 {
     switch (event->type) {
@@ -344,8 +380,10 @@ int nimble_server_gap_event(struct ble_gap_event *event, void *arg)
         /* 重置GATT TLS连接句柄 */
         ble_gatt_tls_reset_connection();
         
-        /* 服务器连接断开，重新开始广播 */
-        start_advertise();
+        if (!GET_FLAGS(ALWAYS_RUN_BIT) && !GET_FLAGS(HAS_CONFIGERED)) {
+            /* 服务器连接断开，重新开始广播 */
+            start_advertise();
+        }
         return 0;
 
     case BLE_GAP_EVENT_CONN_UPDATE:

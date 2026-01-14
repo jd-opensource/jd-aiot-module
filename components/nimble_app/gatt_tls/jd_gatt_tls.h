@@ -67,6 +67,7 @@ int jd_gatt_tls_set_user_salt(uint8_t *user_salt, size_t user_salt_len);
 
 int jd_gatt_tls_set_oob_type(gatt_tls_oob_type_t oob_type);
 int jd_gatt_tls_get_current_oob_type(void);
+int jd_gatt_tls_deinit(void);
 int jd_gatt_tls_set_static_oob(const uint8_t *oob, size_t oob_len);
 
 typedef int (*output_number)(uint32_t num);

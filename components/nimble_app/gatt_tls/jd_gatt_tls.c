@@ -803,7 +803,7 @@ static int esp32_rng(uint8_t *dest, unsigned size) {
 
 int jd_gatt_tls_init(void)
 {
-    joyinside_log_info("");
+    joyinside_log_info("jd_gatt_tls_init called - tracking memory allocation");
 
 #ifdef USE_TINYCRYPT_LIB
     uECC_set_rng(esp32_rng);
@@ -821,6 +821,7 @@ int jd_gatt_tls_init(void)
     const char *pers = "ecc_keygen_example";
     size_t olen; // 用于接收输出长度
 
+    joyinside_log_info("jd_gatt_tls_init: allocating mbedtls contexts");
     mbedtls_ecp_group_init(&grp);
     mbedtls_mpi_init(&d);
     mbedtls_ecp_point_init(&Q);
@@ -883,6 +884,17 @@ cleanup:
     mbedtls_entropy_free(&entropy);
     return ret;
 #endif
+}
+
+int jd_gatt_tls_deinit(void)
+{
+    joyinside_log_info("jd_gatt_tls_deinit: releasing mbedtls contexts and global keys");
+    // 这里可以添加具体的mbedtls上下文释放逻辑
+    // 由于原代码中mbedtls上下文是局部变量，主要泄漏可能来自全局密钥缓冲区
+    memset(local_private_key, 0, sizeof(local_private_key));
+    memset(local_public_key, 0, sizeof(local_public_key));
+    joyinside_log_info("jd_gatt_tls_deinit: global keys cleared");
+    return 0;
 }
 
 int jd_gatt_tls_set_base_key(uint8_t key[KEY_LEN])
@@ -978,6 +990,7 @@ int jd_gatt_tls_disconnect(int conn_id)
         return -1;
     }
 
+    joyinside_log_info("jd_gatt_tls_disconnect: conn_id=%d", conn_id);
     lower_trans_close(conn_id);
     channel->used = false;
 
@@ -1102,5 +1115,10 @@ int jd_gatt_tls_input_key_push(void *cipher_ctx)
     set_oob(NULL, 0);
     ecdh_server_hello_send(channel);
     ecdh_generate_session_cipher(channel);
+    return 0;
+}
+
+int jd_gatt_tls_finish()
+{
     return 0;
 }

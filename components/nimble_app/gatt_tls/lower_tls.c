@@ -222,6 +222,7 @@ int lower_trans_open(int conn_id, int mtu, jd_service_send_cb_t send_cb)
         joyinside_log_err("OOM at %s:%d", __func__, __LINE__);
         return -1;
     }
+    joyinside_log_info("lower_trans_open: allocated %d bytes for conn_id=%d", MAX_TRANS_RX_FRAME_SIZE, conn_id);
 
     rx_clear(&channel->rx);
     channel->conn_id = conn_id;
@@ -234,12 +235,14 @@ int lower_trans_open(int conn_id, int mtu, jd_service_send_cb_t send_cb)
 
 int lower_trans_close(int conn_id)
 {
-    joyinside_log_info("lower_trans_close");
+    joyinside_log_info("lower_trans_close, conn_id=%d", conn_id);
     lower_tls_channel_t *channel = find_trans_channel(conn_id);
     if (channel) {
         channel->used = false;
-        joyinside_log_info("lower_trans_close 1");
+        joyinside_log_info("lower_trans_close: freeing rx.buf=%p for conn_id=%d", channel->rx.buf, conn_id);
         free(channel->rx.buf);
+        channel->rx.buf = NULL;
+        joyinside_log_info("lower_trans_close: rx.buf freed for conn_id=%d", conn_id);
     }
 
     return 0;
