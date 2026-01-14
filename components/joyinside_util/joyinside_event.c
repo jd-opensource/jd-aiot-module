@@ -3,6 +3,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/semphr.h"
+#include "freertos/queue.h"
 
 #include "joyinside_err.h"
 
@@ -22,8 +23,7 @@ typedef struct joyinside_event_process {
 
 struct joyinside_event {
     int running;
-    int curr_event;
-    int next_event;
+    QueueHandle_t event_queue;
     SemaphoreHandle_t event_semaphonre;
     joyinside_event_process_t *event_process_list;
 };
@@ -73,50 +73,42 @@ joyinside_err_t joyinside_set_event(int event)
         return JOYINSIDE_ERR_INVALID_ARG;
     }
 
-    joyinside_log_debug("Set event %d", event);
-
-    g_event->next_event = event;
-    joyinside_log_verbose(">>>>>release the semaphone.");
-    xSemaphoreGive(g_event->event_semaphonre);
-    joyinside_log_verbose(">>>>>release the semaphone end.");
-    return JOYINSIDE_OK;
+    joyinside_log_debug("Start set event %d", event);
+    if(xQueueSend(g_event->event_queue, &event, 0) == pdPASS) {
+        xSemaphoreGive(g_event->event_semaphonre);
+        joyinside_log_debug("Set event %d success", event);
+        return JOYINSIDE_OK;
+    } else {
+        joyinside_log_err("The event queue busy.");
+        return JOYINSIDE_ERR_BUSY;
+    }    
 }
 
 void joyinside_event_run()
 {
     while(g_event->running) {
-
-        if (g_event->next_event == JOYINSIDE_EVENT_WAIT) {
-            joyinside_log_verbose(">>>>Wait the semaphore");
+        if (uxQueueMessagesWaiting(g_event->event_queue) == 0) {
             xSemaphoreTake(g_event->event_semaphonre, portMAX_DELAY);
         }
-
-        if (g_event->next_event == JOYINSIDE_EVENT_WAIT) {
-            continue;
-        }
-
-        joyinside_log_verbose(">>>>Check the event is the same event(%d:%d)", g_event->curr_event, g_event->next_event);
-        #if 0
-        if (g_event->curr_event == g_event->next_event) {
-            g_event->next_event = JOYINSIDE_EVENT_WAIT;
-            continue;
-        }
-        #endif
-        joyinside_log_verbose(">>>> find the event process.");
-        g_event->curr_event = g_event->next_event;
-        g_event->next_event = JOYINSIDE_EVENT_WAIT;
-    
-        joyinside_event_process_t *process_event = find_process(g_event->curr_event);
-        if (process_event) {
-            if (process_event->cb) {
-                joyinside_log_verbose(">>>> call the event process function process the event.");
-                process_event->cb(g_event->curr_event, process_event->data);
-                joyinside_log_verbose(">>>> call the event process function process the event end.");
+        joyinside_log_debug(">>>Wakeup to process the event.");
+        int event = 0;
+        while (xQueueReceive(g_event->event_queue, &event, 0) ==  pdTRUE) {
+            joyinside_log_debug(">>>> get the event: %d", event);
+            joyinside_event_process_t *process_event = find_process(event);
+            if (process_event) {
+                joyinside_log_debug(">>>> find the event process.");
+                if (process_event->cb) {
+                    joyinside_log_verbose(">>>> call the event process function process the event.");
+                    process_event->cb(event, process_event->data);
+                    joyinside_log_verbose(">>>> call the event process function process the event end.");
+                }
             }
         }
     }
 
     if (g_event) {
+        vQueueDelete(g_event->event_queue);
+        vSemaphoreDelete(g_event->event_semaphonre);
         free(g_event);
         g_event = NULL;
     }
@@ -142,8 +134,16 @@ joyinside_err_t joyinside_event_init(int new_task)
     }
     g_event->running = 1;
     g_event->event_semaphonre = xSemaphoreCreateBinary();
-    g_event->curr_event = JOYINSIDE_EVENT_WAIT;
-    g_event->next_event = JOYINSIDE_EVENT_WAIT;
+    if (!g_event->event_semaphonre) {
+        joyinside_log_err("event xSemaphoreCreateBinary error.");
+        return JOYINSIDE_ERR_FAIL;
+    }
+    g_event->event_queue = xQueueCreate(5, sizeof(int));
+    if (!g_event->event_queue) {
+        vSemaphoreDelete(g_event->event_semaphonre);
+        joyinside_log_err("Create event queue error.");
+        return JOYINSIDE_ERR_FAIL;
+    }
     g_event->event_process_list = NULL;
     
     if (new_task) {
