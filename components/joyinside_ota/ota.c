@@ -57,7 +57,7 @@ static int ota_recv_cb(void *param, unsigned char *buf, int len, int offset, int
         _percent = perecnt;
         if (_percent >= 100)
             _percent = 99;
-        _ota_cb(_usr_data, OTA_STATE_IN_PROGRESS, _percent);
+        _ota_cb(_usr_data, OTA_STATE_IN_PROGRESS, 0, _percent);
     }
 
     return 0;
@@ -102,62 +102,72 @@ static void ota_thread(void *p)
 
     joyinside_log_info("ota start, heap_caps_get_free_size(MALLOC_CAP_8BIT) = %d", heap_caps_get_free_size(MALLOC_CAP_8BIT));
 
+    int result = 0, ret = 0;
     esp_ota_handle_t handle;
     esp_err_t err = esp_ota_begin(part, OTA_WITH_SEQUENTIAL_WRITES, &handle);
     assert(err == ESP_OK);
 
-    int ret = joyinside_http_download(_url, 0, -1, -1, ota_recv_cb, (void *)handle);
+    if (_url) {
+        ret = joyinside_http_download(_url, 0, -1, -1, ota_recv_cb, (void *)handle);
 
-    int retry_cnt = 0;
-    while (!_err && (ret != 0) && (_img_size > 0) && (_download_size < _img_size)) {
-        ++ retry_cnt;
-        if (retry_cnt >= 4) {
-            joyinside_log_err("ota retry_cnt(%d) max, fail", retry_cnt);
-            break;
+        int retry_cnt = 0;
+        while (!_err && (ret != 0) && (_img_size > 0) && (_download_size < _img_size)) {
+            ++ retry_cnt;
+            if (retry_cnt >= 4) {
+                joyinside_log_err("ota retry_cnt(%d) max, fail", retry_cnt);
+                break;
+            }
+
+            joyinside_log_err("ota fail, retry(%d) next 4000 ms interval", retry_cnt);
+            vTaskDelay(4000 / portTICK_PERIOD_MS);
+            ret = joyinside_http_download(_url, 0, _download_size, _img_size, ota_recv_cb, (void *)handle);
         }
 
-        joyinside_log_err("ota fail, retry(%d) next 4000 ms interval", retry_cnt);
-        vTaskDelay(4000 / portTICK_PERIOD_MS);
-        ret = joyinside_http_download(_url, 0, _download_size, _img_size, ota_recv_cb, (void *)handle);
-    }
-
-    if ((ret != 0) || (_err != 0)) {
-        if (_md5_initialized) {
-            mbedtls_md5_free(&_md5_ctx);
-            _md5_initialized = false;
-        }
-        esp_ota_abort(handle);
-    } else {
-        int md5_ret = verify_md5_checksum();
-        if (md5_ret != 0) {
-            joyinside_log_err("MD5 verification failed, aborting OTA");
+        if ((ret != 0) || (_err != 0)) {
+            if (_md5_initialized) {
+                mbedtls_md5_free(&_md5_ctx);
+                _md5_initialized = false;
+            }
             esp_ota_abort(handle);
-            ret = -1;
+            result = OTA_STATE_RESULT_DOWNLOAD_FAILED;
         } else {
-            err = esp_ota_end(handle);
-            if (err != ESP_OK) {
-                joyinside_log_err("esp_ota_end err(%d)", err);
+            int md5_ret = verify_md5_checksum();
+            if (md5_ret != 0) {
+                joyinside_log_err("MD5 verification failed, aborting OTA");
+                esp_ota_abort(handle);
                 ret = -1;
+                result = OTA_STATE_RESULT_VERFICATION_FAILED;
             } else {
-                err = esp_ota_set_boot_partition(part);
+                err = esp_ota_end(handle);
                 if (err != ESP_OK) {
+                    joyinside_log_err("esp_ota_end err(%d)", err);
                     ret = -1;
-                    joyinside_log_err("esp_ota_set_boot_partition fail, ret(%d)", err);
+                    result = OTA_STATE_RESULT_WRITE_FLASH_FAILED;
                 } else {
-                    joyinside_log_info("esp_ota success");
+                    err = esp_ota_set_boot_partition(part);
+                    if (err != ESP_OK) {
+                        ret = -1;
+                        result = OTA_STATE_RESULT_WRITE_FLASH_FAILED;
+                        joyinside_log_err("esp_ota_set_boot_partition fail, ret(%d)", err);
+                    } else {
+                        joyinside_log_info("esp_ota success");
+                    }
                 }
             }
         }
+    } else {
+        ret = -1;
+        result = OTA_STATE_RESULT_VERSOIN_VERFICATION_FAILED;
     }
 
     if (ret == 0) {
-        _ota_cb(_usr_data, OTA_STATE_SUCCESS, 100);
+        _ota_cb(_usr_data, OTA_STATE_SUCCESS, 0, 100);
         joyinside_log_info("ota success, wait system restart after 3 seconds");
         vTaskDelay(3000 / portTICK_PERIOD_MS);
         esp_restart();
     } else {
         joyinside_log_err("ota fail, end exit");
-        _ota_cb(_usr_data, OTA_STATE_FAIL, _percent);
+        _ota_cb(_usr_data, OTA_STATE_FAIL, result, _percent);
     }
 
     if (_expected_md5) {
@@ -182,7 +192,7 @@ void ota_start(const char *url, ota_cb_t cb, char *md5, void *usr_data)
         return;
 
     assert(_url == NULL);
-    _url = strdup(url);
+    _url = url?strdup(url):NULL;
 
     if (md5 && strlen(md5) == 32) {
         _expected_md5 = strdup(md5);
