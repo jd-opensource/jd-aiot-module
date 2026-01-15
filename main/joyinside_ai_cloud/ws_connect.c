@@ -597,7 +597,7 @@ static void ai_cloud_process()
         goto ai_process_end;
     }
 #if 1
-    ret = xTaskCreate(ai_cloud_send_task, "ai_send", 4*1024, NULL, 3, NULL);
+    ret = xTaskCreate(ai_cloud_send_task, "ai_send", 6*1024, NULL, 3, NULL);
     if (ret != pdPASS) {
 #else
     TaskHandle_t th = xTaskCreateStatic(ai_cloud_send_task, "ai_send", AI_SEND_TASK_STACK, NULL, 3, stack, tcb);
