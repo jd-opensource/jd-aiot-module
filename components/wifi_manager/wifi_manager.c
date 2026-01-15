@@ -7,6 +7,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/timers.h"
+#include <esp_log.h>
 
 #include "joyinside_log.h"
 #include "joyinside_event.h"
@@ -131,9 +132,10 @@ joyinside_err_t wifi_manager_init(void)
     // 注册事件处理器
     ESP_ERROR_CHECK(esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, &wifi_event_handler, NULL));
     ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, &wifi_event_handler, NULL));
-    
+ 
     // 设置 WiFi 模式
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
+ 
     ESP_ERROR_CHECK(esp_wifi_start());
 
     uint8_t mac[6];
@@ -186,11 +188,11 @@ joyinside_err_t wifi_manager_connect(const char *ssid, const char *psk)
     joyinside_log_info("Start to connect wifi: %s", _global_wifi_manager->ssid);
 
     wifi_config_t wifi_config = {0};
-    strncpy((char*)wifi_config.sta.ssid, _global_wifi_manager->ssid, sizeof(wifi_config.sta.ssid) - 1);
-    strncpy((char*)wifi_config.sta.password, _global_wifi_manager->psk, sizeof(wifi_config.sta.password) - 1);
-    //wifi_config.sta.sae_pwe_h2e = ESP_WIFI_SAE_MODE;
-    //wifi_config.sta.threshold.authmode = WIFI_AUTH_WPA2_WPA3_PSK;
-    wifi_config.sta.threshold.authmode = WIFI_AUTH_WPA2_PSK;
+    strncpy((char*)wifi_config.sta.ssid, _global_wifi_manager->ssid, sizeof(wifi_config.sta.ssid));
+    strncpy((char*)wifi_config.sta.password, _global_wifi_manager->psk, sizeof(wifi_config.sta.password));
+    wifi_config.sta.threshold.authmode = 4; // WIFI_AUTH_WPA_WPA2_PSK;
+    wifi_config.sta.sae_pwe_h2e = 3; //WPA3_SAE_PWE_BOTH;
+    memset(wifi_config.sta.sae_h2e_identifier, 0x00, sizeof(wifi_config.sta.sae_h2e_identifier));
     ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &wifi_config));   
 
     ret = esp_wifi_connect();
@@ -268,7 +270,9 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base, int32_t e
                 joyinside_log_info("WIFI disconnect.\n");
                 _global_wifi_manager->status = JOYINSIDE_WIFI_STATE_DISCONNECTED;
                 joyinside_set_event(JOYINSIDE_EVENT_WIFI_DISCONNECT);
-                //wifi_manager_connect(NULL, NULL); //                
+                //wifi_manager_connect(NULL, NULL); //
+                wifi_event_sta_disconnected_t* dis_event = (wifi_event_sta_disconnected_t*) event_data;
+                joyinside_log_err("Wifi connect failed, reason: %d", dis_event->reason);   
                 wifi_manager_timer_reset();            
                 break;
             case JOYINSIDE_WIFI_STATE_FAILED:
