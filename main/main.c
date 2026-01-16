@@ -441,7 +441,7 @@ static void system_reset(int event, void *params)
 {
     joyinside_kv_del(JOYINSIDE_KV_SSID);
     joyinside_kv_del(JOYINSIDE_KV_PSK);
-    //joyinside_kv_del(JOYINSIDE_KV_JOYINSIDE_BOTID);
+    joyinside_kv_del(JOYINSIDE_KV_JOYINSIDE_BOTID);
     esp_restart();
 }
 

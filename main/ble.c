@@ -2,6 +2,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
+
+#include <sys/time.h>
 
 #include "joyinside_log.h"
 #include "joyinside_kv.h"
@@ -52,7 +55,18 @@ static void ble_config_cb(void *usr_data, const char *server_url,
 
     if (timestamp_str != NULL) {
         uint64_t timestamp = strtoull(timestamp_str, NULL, 10);
-        joyinside_log_info("timestamp: %llu", timestamp);
+        joyinside_log_info("timestamp: %llu",  timestamp);
+
+        struct timeval tv = {
+            .tv_sec = timestamp/1000,
+            .tv_usec = (timestamp%1000)*1000,
+        };
+
+        if (settimeofday(&tv, NULL) != 0) {
+            joyinside_log_warn("Failed to set the configure timestamp.");
+            //return;
+        }
+
     }
     int ssid_len = strlen(ssid) + 1;
     int ret = joyinside_kv_set(JOYINSIDE_KV_SSID, ssid, ssid_len);
@@ -74,7 +88,7 @@ static void ble_config_cb(void *usr_data, const char *server_url,
 
     joyinside_set_event(JOYINSIDE_EVENT_INFO_CHECK);
     joyinside_timer_free((joyinside_timer_t *)usr_data);
-    
+
 }
 
 void ble_start(unsigned char mac[6], char *did, uint32_t pid, uint16_t model_id, joyinside_timer_t *timer)
