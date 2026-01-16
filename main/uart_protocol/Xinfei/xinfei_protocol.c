@@ -233,6 +233,7 @@ int xinfei_recv_uart_protocol(uint8_t *protocol, size_t protocol_size)
     }
 
     memcpy(g_current_protocol, protocol, protocol_size);
+    memcpy(g_target_protocol, protocol, protocol_size);
     return 0;
 }
 
@@ -242,14 +243,14 @@ int xinfei_get_uart_protocol(uint8_t *protocol, size_t protocol_size)
         hal_log_err("protocol size is too small");
         return -1;
     }
-    memcpy(protocol, g_target_protocol, sizeof(g_target_protocol));
 
-    xinfei_save_mode_statue(protocol, g_current_protocol);
+    xinfei_save_mode_statue(g_target_protocol, g_current_protocol);
 
     for (int i = XF_PROTOCOL_BYTE_5; i < XF_PROTOCOL_BYTE_MAX; i++) {
         uint8_t byte = g_current_protocol[i] ^ g_target_protocol[i];
-        xinfei_parse_remote_protocol(i, byte, protocol[i]); 
+        xinfei_parse_remote_protocol(i, byte, g_target_protocol[i]); 
     }
+    memcpy(protocol, g_target_protocol, sizeof(g_target_protocol));
     memcpy(g_current_protocol, g_target_protocol, sizeof(g_target_protocol));
     return 0;
 }
@@ -280,12 +281,24 @@ static int cmd_set_power(ac_set_value_t val) {
         if (val.val_bool) {
             ctl_protocol[XF_PROTOCOL_BYTE_5] |= UART_CMD_POWER;   
             ctl_protocol[XF_PROTOCOL_BYTE_12] &= ~UART_CMD_SELF_CLEAN;      // 退出自清洁            
-            ctl_protocol[XF_PROTOCOL_BYTE_5] &= ~UART_CMD_TIMER_ON;         // 退出定时开
             ctl_protocol[XF_PROTOCOL_BYTE_5] |= UART_CMD_DISPLAY;
         } else {
             ctl_protocol[XF_PROTOCOL_BYTE_5] &= ~UART_CMD_POWER;
-            ctl_protocol[XF_PROTOCOL_BYTE_5] &= ~UART_CMD_TIMER_OFF;        // 退出定时关
             ctl_protocol[XF_PROTOCOL_BYTE_8] &= ~UART_CMD_FAN_LEVEL;        // 退出睡眠风
+            ac_mode_t mode = (ac_mode_t)(ctl_protocol[XF_PROTOCOL_BYTE_6] & UART_CMD_MODE);
+            ctl_protocol[XF_PROTOCOL_BYTE_8] |= g_xinfei_mode_status[mode].fan_level;
+
+            if ((ctl_protocol[XF_PROTOCOL_BYTE_6] & UART_CMD_STRONG) == UART_CMD_STRONG) {
+                ctl_protocol[XF_PROTOCOL_BYTE_6] &= ~UART_CMD_STRONG;
+                ctl_protocol[XF_PROTOCOL_BYTE_7] &= ~UART_CMD_TEMP;
+                ctl_protocol[XF_PROTOCOL_BYTE_7] |= g_xinfei_mode_status[mode].temp;
+                ctl_protocol[XF_PROTOCOL_BYTE_8] &= ~UART_CMD_FAN_LEVEL;
+                ctl_protocol[XF_PROTOCOL_BYTE_8] |= g_xinfei_mode_status[mode].fan_level;
+                ctl_protocol[XF_PROTOCOL_BYTE_8] &= ~UART_CMD_SWING_VERT;
+                ctl_protocol[XF_PROTOCOL_BYTE_8] |= g_xinfei_mode_status[mode].swing_vert;
+            }
+            ctl_protocol[XF_PROTOCOL_BYTE_5] &= ~UART_CMD_ECO_MODE;
+            ctl_protocol[XF_PROTOCOL_BYTE_12] &= ~UART_CMD_AUX_HEAT;
         }
 
         memcpy(g_target_protocol, ctl_protocol, sizeof(ctl_protocol));
