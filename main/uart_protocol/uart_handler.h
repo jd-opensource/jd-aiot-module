@@ -20,6 +20,10 @@ typedef enum {
     ERROR_SYSTEM
 } error_code_t;
 
+typedef enum {
+    UART_PROTOCOL_MODE_AT = 0,
+    UART_PROTOCOL_MODE_XMODEM,
+} uart_protocol_mode_t;
 
 typedef void (*uart_rsp_cb_t)(uint8_t *payload, uint16_t payload_len, void *user_data);
 typedef struct {
@@ -43,6 +47,16 @@ bool uart_transceiver_send(uart_cmd_t *cmd);
 
 bool uart_protocol_raw_send(uint16_t action_id, uint8_t *payload, uint16_t payload_len);
 bool uart_protocol_send(uint16_t action_id, uint16_t rsp_action_id, uint8_t *payload, uint16_t payload_len, uint32_t timeout_ms, uart_rsp_cb_t rsp_cb, void *user_data);
+
+/**
+ * @brief 启动xmodem
+ * 
+ * @param fireware_name /voice中存储的MCU OTA固件文件名
+ * @param fireware_size MCU OTA固件文件大小
+ * @return int 
+ */
+int uart_enter_xmodem_mode(char *fireware_name, size_t fireware_size);
+void uart_exit_xmodem_mode(void);
 
 #ifdef __cplusplus
 }

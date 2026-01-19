@@ -14,6 +14,10 @@
 #include "protocol.h"
 #include "spec_protocol.h"
 #include "uart_handler.h"
+#include "joyinside_err.h"
+
+#include "xmodem_ota.h"
+#include "xmodem_transmitter.h"
 
 #define UART_PORT_NUM                   UART_NUM_1
 #define UART_BAUD_RATE                  115200
@@ -51,9 +55,45 @@ typedef struct {
     bool waiting_rsp;
     uart_async_cb_t async_cb;
     TaskHandle_t send_task_handle;
+
+    uart_protocol_mode_t mode;
 }uart_t;
 
 uart_t *_g_uart = NULL;
+int uart_enter_xmodem_mode(char *fireware_name, size_t fireware_size) 
+{
+    int ret = JOYINSIDE_ERR_OK;
+    joyinside_log_info("enter XMODEM mode");
+
+    uart_wait_tx_done(UART_PORT_NUM, portMAX_DELAY);
+
+    uart_flush(UART_PORT_NUM);
+    uart_flush_input(UART_PORT_NUM);
+
+    /* xmodem_start */
+    void *xmodem_ctx = xmodem_start(fireware_name, fireware_size);
+    if (xmodem_ctx == NULL) {
+        ret = JOYINSIDE_ERR_FAIL;
+        joyinside_log_err("xmodem start failed");
+        _g_uart->mode = UART_PROTOCOL_MODE_AT;
+        _g_uart->waiting_rsp = false;
+    } else {
+        _g_uart->mode = UART_PROTOCOL_MODE_XMODEM;
+        _g_uart->waiting_rsp = false;
+    }
+    return ret;
+}
+void uart_exit_xmodem_mode(void)
+{
+    joyinside_log_info("exit XMODEM mode");
+    _g_uart->mode = UART_PROTOCOL_MODE_AT;
+    _g_uart->waiting_rsp = true;
+
+    uart_flush(UART_PORT_NUM);
+    uart_flush_input(UART_PORT_NUM);
+
+    xmodem_stop();
+}
 
 static uint8_t calculate_checksum(const uint8_t *data, uint16_t length)
 {
@@ -396,38 +436,50 @@ void uart_recvive_task(void *pvParameters)
     joyinside_log_info("UART receive task started with buffer management");
 
     while (1) {
-        // 从UART读取数据到临时缓冲区
-        int len = uart_read_bytes(UART_PORT_NUM, temp_data, UART_RX_BUF_SIZE, pdMS_TO_TICKS(20));
-        if (len > 0) {
-            joyinside_log_debug("Received %d bytes from UART", len);
-            // 将新数据追加到接收缓冲区
-            buffer_append(&_g_uart->rx_buffer, temp_data, len);
-            
-            // 处理缓冲区中的完整数据包
-            uint16_t packet_len = 0;
-            while (find_complete_packet(&_g_uart->rx_buffer, &packet_len) == 0) {
-                // 提取完整数据包
-                uint16_t extracted = buffer_peek(&_g_uart->rx_buffer, packet_data, packet_len);
-                if (extracted == packet_len) {
-                    joyinside_log_info("Processing complete packet of %d bytes", packet_len);
-                    // 处理完整的协议数据包
-                    
-                    error_code_t err = on_frame_received(packet_data, packet_len);
-                    if (err != ERROR_NONE) {
-                        joyinside_log_err("Protocol processing failed with error: %d", err);
-                    }
-                    // 从缓冲区中移除已处理的数据包
-                    buffer_consume(&_g_uart->rx_buffer, packet_len);
-                } else {
-                    joyinside_log_err("Failed to extract complete packet");
-                    break;
-                }
+        if (_g_uart->mode == UART_PROTOCOL_MODE_XMODEM) {
+            xmodem_transmit_process(xmodem_get_handle_ctx(), xTaskGetTickCount() * portTICK_PERIOD_MS);
+            if (xmodem_transmit_state(xmodem_get_handle_ctx()) == XMODEM_TRANSMIT_COMPLETE) {
+                joyinside_log_info("xmodem transmit complete");
+                uart_exit_xmodem_mode();
             }
-            
-            // 检查缓冲区是否接近满载
-            if (buffer_available_space(&_g_uart->rx_buffer) < UART_RX_BUF_SIZE) {
-                joyinside_log_warn("Buffer usage high: %d/%d bytes",
-                           buffer_data_length(&_g_uart->rx_buffer), PACKET_BUFFER_SIZE);
+            vTaskDelay(10 / portTICK_PERIOD_MS);
+            continue;
+        } else {
+            /* AT协议 */
+            // 从UART读取数据到临时缓冲区
+            int len = uart_read_bytes(UART_PORT_NUM, temp_data, UART_RX_BUF_SIZE, pdMS_TO_TICKS(20));
+            if (len > 0) {
+                joyinside_log_debug("Received %d bytes from UART", len);
+                joyinside_log_err("Received data: %s", temp_data);
+                // 将新数据追加到接收缓冲区
+                buffer_append(&_g_uart->rx_buffer, temp_data, len);
+                
+                // 处理缓冲区中的完整数据包
+                uint16_t packet_len = 0;
+                while (find_complete_packet(&_g_uart->rx_buffer, &packet_len) == 0) {
+                    // 提取完整数据包
+                    uint16_t extracted = buffer_peek(&_g_uart->rx_buffer, packet_data, packet_len);
+                    if (extracted == packet_len) {
+                        joyinside_log_info("Processing complete packet of %d bytes", packet_len);
+                        // 处理完整的协议数据包
+                        
+                        error_code_t err = on_frame_received(packet_data, packet_len);
+                        if (err != ERROR_NONE) {
+                            joyinside_log_err("Protocol processing failed with error: %d", err);
+                        }
+                        // 从缓冲区中移除已处理的数据包
+                        buffer_consume(&_g_uart->rx_buffer, packet_len);
+                    } else {
+                        joyinside_log_err("Failed to extract complete packet");
+                        break;
+                    }
+                }
+                
+                // 检查缓冲区是否接近满载
+                if (buffer_available_space(&_g_uart->rx_buffer) < UART_RX_BUF_SIZE) {
+                    joyinside_log_warn("Buffer usage high: %d/%d bytes",
+                            buffer_data_length(&_g_uart->rx_buffer), PACKET_BUFFER_SIZE);
+                }
             }
         }
     }

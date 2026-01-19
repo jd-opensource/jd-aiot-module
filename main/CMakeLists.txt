@@ -18,6 +18,7 @@ idf_component_register(
         "uart_protocol/uart_handler.c"
         "uart_protocol/spec_protocol.c"
         "uart_protocol/protocol.c"
+        "uart_protocol/xmodem_ota.c"
     INCLUDE_DIRS
         "./"
         "./xiot_cloud/"
