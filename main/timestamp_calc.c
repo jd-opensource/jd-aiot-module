@@ -15,7 +15,7 @@
 static uint64_t cli_tx_time = 0;
 static uint64_t g_time_sync_timer = 0;
 
-#define TIME_SYNC_TIMEOUT           (60 * 60 * 1000)
+#define TIME_SYNC_TIMEOUT           (120 * 60 * 1000)
 
 #define NTP_UNIX_OFFSET             2208988800UL
 
@@ -52,8 +52,11 @@ int timestamp_calc(uint64_t receive, uint64_t transmit)
     struct timeval tv;
     gettimeofday(&tv, NULL);
     uint64_t cli_rx_time = unix_to_ntp(tv.tv_sec, tv.tv_usec);
+    if (cli_tx_time == 0) {
+        return -1;
+    }
 
-    uint64_t offset = ((receive - cli_tx_time) + (transmit - cli_rx_time)) / 2;
+    int64_t offset = ((receive - cli_tx_time) + (transmit - cli_rx_time)) / 2;
     uint64_t timestamp_ntp = cli_rx_time - offset;
     hal_log_debug("offset: %llu, timestamp: %llu", offset, timestamp_ntp);
     cli_tx_time = 0;
@@ -63,6 +66,9 @@ int timestamp_calc(uint64_t receive, uint64_t transmit)
 int timestamp_set(uint64_t timestamp)
 {
     uint32_t ntp_sec = (uint32_t)(timestamp >> 32);
+    if (ntp_sec < NTP_UNIX_OFFSET) {
+        return -1;
+    }
     uint32_t ntp_frac = (uint32_t)(timestamp & 0xFFFFFFFF);
     struct timeval tv = {
         .tv_sec = ntp_sec - NTP_UNIX_OFFSET,
