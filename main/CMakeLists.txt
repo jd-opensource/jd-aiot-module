@@ -9,6 +9,7 @@ idf_component_register(
         "xiot_cloud/public_config.c"
         "xiot_cloud/timestamp_calc.c"
         "xiot_cloud/ota_message.c"
+        "xiot_cloud/resource_download.c"
         "joyinside_ai_cloud/ws_params.c"
         "joyinside_ai_cloud/hmac_signature.c"
         "joyinside_ai_cloud/ws_connect.c"
