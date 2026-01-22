@@ -31,6 +31,11 @@ extern "C" {
 #define JOYINSIDE_KV_ACCESS_POINT_URL           "access_url"
 #endif
 
+#define USE_XMODEM_OTA
+#ifdef USE_XMODEM_OTA
+#define JOYINSIDE_KV_MCU_OTA_PARAMS             "fw_ota"
+#endif
+
 int get_info_by_key(char *key, char *buf, int len);
 int set_info_by_key(char *key, char *buf, int len);
 
