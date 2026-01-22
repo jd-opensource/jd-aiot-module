@@ -84,8 +84,11 @@
  * @brief OTA
  * 
  */
-#define PROTOCOL_CMD_OTA_START                  (0x0801)
-#define PROTOCOL_CMD_OTA_START_RSP              (0x8801)
+#define PROTOCOL_CMD_WRITE_OTA_START            (0x0801)
+#define PROTOCOL_CMD_WRITE_OTA_START_RSP        (0x8801)
+#define PROTOCOL_CMD_READ_OTA_START             (0x0802)
+#define PROTOCOL_CMD_READ_OTA_START_RSP         (0x8802)
+
 
 /**
  * @brief 产测指令
@@ -105,5 +108,7 @@ void protocol_async_process(uint16_t action_id, uint8_t *payload, uint16_t paylo
 void protocol_write_time(uint8_t *data, uint16_t len, void *user_data);
 
 void protocol_write_model_status(uint8_t *data, uint16_t len, void *user_data);
+
+void protocol_read_ota_start(uint8_t *data, uint16_t len, void *user_data);
 
 #endif

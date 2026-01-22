@@ -60,7 +60,7 @@ typedef struct {
 }uart_t;
 
 uart_t *_g_uart = NULL;
-int uart_enter_xmodem_mode(char *fireware_name, size_t fireware_size) 
+int uart_enter_xmodem_mode(char *fireware_path, size_t fireware_size) 
 {
     int ret = JOYINSIDE_ERR_OK;
     joyinside_log_info("enter XMODEM mode");
@@ -71,7 +71,7 @@ int uart_enter_xmodem_mode(char *fireware_name, size_t fireware_size)
     uart_flush_input(UART_PORT_NUM);
 
     /* xmodem_start */
-    void *xmodem_ctx = xmodem_start(fireware_name, fireware_size);
+    void *xmodem_ctx = xmodem_start(fireware_path, fireware_size);
     if (xmodem_ctx == NULL) {
         ret = JOYINSIDE_ERR_FAIL;
         joyinside_log_err("xmodem start failed");
@@ -250,7 +250,12 @@ static void uart_send_task(void *arg)
 #if 1
         if (ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(_g_uart->current_cmd.timeout_ms)) == 0) {
             joyinside_log_err("ACTION 0x%04X TIMEOUT", _g_uart->current_cmd.action_id);
-            protocol_result_release(_g_uart->current_cmd.user_data);
+            if (_g_uart->current_cmd.action_id == PROTOCOL_CMD_WRITE_OTA_START) {
+                free(_g_uart->current_cmd.user_data);
+            } else {
+                protocol_result_release(_g_uart->current_cmd.user_data);
+            }
+            
             _g_uart->waiting_rsp = false;
         }
 #endif

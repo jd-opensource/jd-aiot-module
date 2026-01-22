@@ -51,11 +51,11 @@ bool uart_protocol_send(uint16_t action_id, uint16_t rsp_action_id, uint8_t *pay
 /**
  * @brief 启动xmodem
  * 
- * @param fireware_name /voice中存储的MCU OTA固件文件名
+ * @param fireware_path /voice中存储的MCU OTA固件文件名
  * @param fireware_size MCU OTA固件文件大小
  * @return int 
  */
-int uart_enter_xmodem_mode(char *fireware_name, size_t fireware_size);
+int uart_enter_xmodem_mode(char *fireware_path, size_t fireware_size);
 void uart_exit_xmodem_mode(void);
 
 #ifdef __cplusplus
