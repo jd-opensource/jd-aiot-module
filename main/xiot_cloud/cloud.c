@@ -23,6 +23,9 @@
 #include "protocol.h"
 #include "spec_protocol.h"
 #include "joyinside_timer.h"
+#include "uart_handler.h"
+#include "resource_download.h"
+#include "xmodem_ota.h"
 
 #include "cloud.h"
 
@@ -131,19 +134,6 @@ static inline void read_result_release(xiot_prop_result_t *result, int result_cn
         }
     }
 }
-//#include "protocol.h"
-void device_uart_write(int ssid, int piid,  xiot_prop_info_t *val, xiot_prop_result_t *result)
-{
-    // serialport_property *props = calloc(write_prop_params->prop_cnt, sizeof(serialport_property));
-
-}
-
-static void _write_prop_test(void *client, const char *id, xiot_query_write_prop_params_t *write_prop_params)
-{
-    for (int i = 0; i < write_prop_params->prop_cnt; i++) {
-
-    }
-}
 
 static void _write_prop(void *client, const char *id, xiot_query_write_prop_params_t *write_prop_params)
 {
@@ -192,7 +182,7 @@ static void _action_out(void *client, const char *id, xiot_query_action_params_t
     if (siid == AC_SRV_OTA) {
         xiot_prop_val_t *v_firminfo = find_action_piid(action, AC_PIID_FIRM_INFO, XIOT_PROPERTY_TYPE_COMBINATION);
         xiot_prop_val_t *v_did = find_action_piid(action, AC_PIID_OTA_DID, XIOT_PROPERTY_TYPE_STRING);
-        xiot_prop_val_t *type = find_action_piid(action, AC_PIID_FIRMWARE_TYPE, XIOT_PROPERTY_TYPE_STRING);
+        // xiot_prop_val_t *type = find_action_piid(v_firminfo->p, AC_PIID_FIRMWARE_TYPE, XIOT_PROPERTY_TYPE_STRING);
         if (!v_firminfo || !v_did) {
             result[i].status = -1;
             
@@ -200,18 +190,48 @@ static void _action_out(void *client, const char *id, xiot_query_action_params_t
             result[i].status = -1;
             result[i].description = "did not match";
         } else {
-            if (strcasecmp(type->s, AC_PIID_FIRMWARE_TYPE_MODEL_STRING) == 0) {
+            xiot_ota_param_t ota_param = {0};
+            int ret = xiot_check_ota_message(v_firminfo->p, &ota_param);
+            if (ret == 0) {
                 result[i].status = 0;
                 result[i].description = "OK";
-                char md5[33] = {0};
-                const char *url = ac_check_ota(v_firminfo->p, md5);
-                md5[32] = '\0';
-                ota_start(url, cloud_ota_state_report, md5, NULL);
+
+                if (strcasecmp(ota_param.type, AC_PIID_FIRMWARE_TYPE_MODEL_STRING) == 0) {
+                    ota_start(ota_param.url, cloud_ota_state_report, ota_param.md5, NULL);
+                } else {
+                    char file_path[XMODEM_OTA_FIREWARE_NAME_MAX_LEN] = {0};
+                    snprintf(file_path, sizeof(file_path), "%s/%s.bin", DOWNLOAD_FILE_PATH, ota_param.version);
+                    
+                    xiot_ota_param_t *last_param = heap_caps_calloc(1, sizeof(xiot_ota_param_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+                    get_info_by_key(JOYINSIDE_KV_MCU_OTA_PARAMS, (char *)last_param, sizeof(xiot_ota_param_t));
+                    spiffs_delete_if_exist(last_param->fireware_path);
+                    heap_caps_free(last_param);
+
+                    strncpy(ota_param.fireware_path, file_path, sizeof(ota_param.fireware_path));
+                    xiot_ota_param_t *param = calloc(1, sizeof(xiot_ota_param_t));
+                    memcpy(param, &ota_param, sizeof(ota_param));
+                    
+                    if (file_download(param->url, param->fireware_path, param->fireware_size, param->md5, NULL) != 0) {
+                        result[i].status = -1;
+                        result[i].description = "MCU firmware download failed";
+                    } else {
+                        if (joyinside_calculate_file_crc32(param->fireware_path, param->fireware_size, &param->crc32) != 0) {
+                            result[i].status = -1;
+                            result[i].description = "calculate crc32 fail";
+                        } else {
+                            joyinside_log_info("start ota: version=%s, md5=%s, crc32=0x%x", param->version, param->md5, param->crc32);
+                            xmodem_ota_start_at_protocol(param);
+                        }
+                    }
+                    if (set_info_by_key(JOYINSIDE_KV_MCU_OTA_PARAMS, (char *)&ota_param, sizeof(ota_param)) != JOYINSIDE_OK) {
+                        joyinside_log_err("set mcu ota params fail");
+                    }
+                        
+                }
             } else {
-                // result[i].status = -1;
-                // result[i].description = "Not supported";
-            }
-          
+                result[i].status = -1;
+                result[i].description = "check ota message error"; 
+            }  
         }
     } else if (siid == AC_SRV_DIALOGUE) {
         // 唤醒
