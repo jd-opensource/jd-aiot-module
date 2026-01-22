@@ -274,7 +274,7 @@ static int cmd_set_power(ac_set_value_t val) {
     int ret = -1;
     if (val.type == XIOT_PROPERTY_TYPE_BOOL) {
         uint8_t ctl_protocol[XF_PROTOCOL_BYTE_MAX] = {0};
-        memcpy(ctl_protocol, g_current_protocol, sizeof(g_current_protocol));
+        memcpy(ctl_protocol, g_target_protocol, sizeof(g_target_protocol));
 
         hal_log_debug("Power set to: %s", val.val_bool ? "ON" : "OFF");
 
@@ -310,7 +310,7 @@ static int cmd_set_mode(ac_set_value_t val) {
     int ret = -1;
     if (val.type == XIOT_PROPERTY_TYPE_INT32) {
         uint8_t ctl_protocol[XF_PROTOCOL_BYTE_MAX] = {0};
-        memcpy(ctl_protocol,  g_current_protocol, sizeof(g_current_protocol));
+        memcpy(ctl_protocol,  g_target_protocol, sizeof(g_target_protocol));
 
         hal_log_debug("Mode set to: %d", val.val_number);
         ac_mode_t mode = (ac_mode_t)((uint8_t)(val.val_number) & UART_CMD_MODE);
@@ -346,7 +346,7 @@ static int cmd_set_target_temp(ac_set_value_t val) {
     int ret = -1;
     if (val.type == XIOT_PROPERTY_TYPE_INT32) {
         uint8_t ctl_protocol[XF_PROTOCOL_BYTE_MAX] = {0};
-        memcpy(ctl_protocol, g_current_protocol, sizeof(g_current_protocol));
+        memcpy(ctl_protocol, g_target_protocol, sizeof(g_target_protocol));
 
         uint8_t temp_val= (uint8_t)val.val_number;
         if ((temp_val < XINFEI_TARGET_TEMP_MIN_VAL) || (temp_val > XINFEI_TARGET_TEMP_MAX_VAL)) {
@@ -380,7 +380,7 @@ static int cmd_set_fan_level(ac_set_value_t val) {
     int ret = -1;
     if (val.type == XIOT_PROPERTY_TYPE_INT32) {
         uint8_t ctl_protocol[XF_PROTOCOL_BYTE_MAX] = {0};
-        memcpy(ctl_protocol, g_current_protocol, sizeof(g_current_protocol));
+        memcpy(ctl_protocol, g_target_protocol, sizeof(g_target_protocol));
 
         if ((ctl_protocol[XF_PROTOCOL_BYTE_8] & UART_CMD_FAN_LEVEL) == FAN_SLEEP_ON) {
             return -1;
@@ -418,7 +418,7 @@ static int cmd_set_swing_vertical(ac_set_value_t val) {
     int ret = -1;
     if (val.type == XIOT_PROPERTY_TYPE_BOOL) {
         uint8_t ctl_protocol[XF_PROTOCOL_BYTE_MAX] = {0};
-        memcpy(ctl_protocol, g_current_protocol, sizeof(g_current_protocol));
+        memcpy(ctl_protocol, g_target_protocol, sizeof(g_target_protocol));
 
         hal_log_debug("Vertical swing set to: %s", val.val_bool ? "ON" : "OFF");
         if (val.val_bool) {
@@ -437,7 +437,7 @@ static int cmd_set_swing_horizontal(ac_set_value_t val) {
     int ret = -1;
     if (val.type == XIOT_PROPERTY_TYPE_BOOL) {
         uint8_t ctl_protocol[XF_PROTOCOL_BYTE_MAX] = {0};
-        memcpy(ctl_protocol, g_current_protocol, sizeof(g_current_protocol));
+        memcpy(ctl_protocol, g_target_protocol, sizeof(g_target_protocol));
 
         hal_log_debug("Horizontal swing set to: %s", val.val_bool ? "ON" : "OFF");
         if (val.val_bool) {
@@ -456,7 +456,7 @@ static int cmd_set_eco_mode(ac_set_value_t val) {
     int ret = -1;
     if (val.type == XIOT_PROPERTY_TYPE_BOOL) {
         uint8_t ctl_protocol[XF_PROTOCOL_BYTE_MAX] = {0};
-        memcpy(ctl_protocol, g_current_protocol, sizeof(g_current_protocol));
+        memcpy(ctl_protocol, g_target_protocol, sizeof(g_target_protocol));
 
         ac_mode_t mode = (ac_mode_t)(ctl_protocol[XF_PROTOCOL_BYTE_6] & UART_CMD_MODE);
         if ((mode == AC_MODE_DRY) || (mode == AC_MODE_FAN) || (mode == AC_MODE_AUTO)) {
@@ -490,7 +490,7 @@ static int cmd_set_display(ac_set_value_t val) {
     int ret = -1;
     if (val.type == XIOT_PROPERTY_TYPE_BOOL) {
         uint8_t ctl_protocol[XF_PROTOCOL_BYTE_MAX] = {0};
-        memcpy(ctl_protocol, g_current_protocol, sizeof(g_current_protocol));
+        memcpy(ctl_protocol, g_target_protocol, sizeof(g_target_protocol));
 
         hal_log_debug("Display set to: %s", val.val_bool ? "ON" : "OFF");
         if (val.val_bool) {
@@ -509,7 +509,7 @@ static int cmd_set_health_mode(ac_set_value_t val) {
     int ret = -1;
     if (val.type == XIOT_PROPERTY_TYPE_BOOL) {
         uint8_t ctl_protocol[XF_PROTOCOL_BYTE_MAX] = {0};
-        memcpy(ctl_protocol, g_current_protocol, sizeof(g_current_protocol));
+        memcpy(ctl_protocol, g_target_protocol, sizeof(g_target_protocol));
 
         hal_log_debug("Health mode set to: %s", val.val_bool ? "ON" : "OFF");
         if (val.val_bool) {
@@ -528,7 +528,7 @@ static int cmd_set_strong_mode(ac_set_value_t val) {
     int ret = -1;
     if (val.type == XIOT_PROPERTY_TYPE_BOOL) {
         uint8_t ctl_protocol[XF_PROTOCOL_BYTE_MAX] = {0};
-        memcpy(ctl_protocol, g_current_protocol, sizeof(g_current_protocol));
+        memcpy(ctl_protocol, g_target_protocol, sizeof(g_target_protocol));
 
         ac_mode_t mode = (ac_mode_t)(ctl_protocol[XF_PROTOCOL_BYTE_6] & UART_CMD_MODE);
 
@@ -576,7 +576,7 @@ static int cmd_set_sleep(ac_set_value_t val) {
     int ret = -1;
     if (val.type == XIOT_PROPERTY_TYPE_BOOL) {
         uint8_t ctl_protocol[XF_PROTOCOL_BYTE_MAX] = {0};
-        memcpy(ctl_protocol, g_current_protocol, sizeof(g_current_protocol));
+        memcpy(ctl_protocol, g_target_protocol, sizeof(g_target_protocol));
 
         ac_mode_t mode = (ac_mode_t)(ctl_protocol[XF_PROTOCOL_BYTE_6] & UART_CMD_MODE);
         if ((mode == AC_MODE_DRY) || (mode == AC_MODE_FAN)) {
@@ -608,7 +608,7 @@ static int cmd_set_auxiliary_heat(ac_set_value_t val) {
     int ret = -1;
     if (val.type == XIOT_PROPERTY_TYPE_BOOL) {
         uint8_t ctl_protocol[XF_PROTOCOL_BYTE_MAX] = {0};
-        memcpy(ctl_protocol, g_current_protocol, sizeof(g_current_protocol));
+        memcpy(ctl_protocol, g_target_protocol, sizeof(g_target_protocol));
 
         hal_log_debug("Auxiliary heat set to: %s", val.val_bool ? "ON" : "OFF");
         if (val.val_bool) {
@@ -630,7 +630,7 @@ static int cmd_set_self_clean(ac_set_value_t val) {
     int ret = -1;
     if (val.type == XIOT_PROPERTY_TYPE_BOOL) {
         uint8_t ctl_protocol[XF_PROTOCOL_BYTE_MAX] = {0};
-        memcpy(ctl_protocol, g_current_protocol, sizeof(g_current_protocol));
+        memcpy(ctl_protocol, g_target_protocol, sizeof(g_target_protocol));
 
         if ((ctl_protocol[XF_PROTOCOL_BYTE_5] & UART_CMD_POWER) != 0) {
             return -1;
@@ -654,7 +654,7 @@ static int cmd_set_timer_on(ac_set_value_t val) {
     int ret = -1;
     if (val.type == XIOT_PROPERTY_TYPE_BOOL) {
         uint8_t ctl_protocol[XF_PROTOCOL_BYTE_MAX] = {0};
-        memcpy(ctl_protocol, g_current_protocol, sizeof(g_current_protocol));
+        memcpy(ctl_protocol, g_target_protocol, sizeof(g_target_protocol));
 
         hal_log_debug("Timer on set to: %s", val.val_bool ? "ON" : "OFF");
         if (val.val_bool) {
@@ -672,7 +672,7 @@ static int cmd_set_timer_on_val(ac_set_value_t val) {
     int ret = -1;
     if (val.type == XIOT_PROPERTY_TYPE_INT32) {
         uint8_t ctl_protocol[XF_PROTOCOL_BYTE_MAX] = {0};
-        memcpy(ctl_protocol, g_current_protocol, sizeof(g_current_protocol));
+        memcpy(ctl_protocol, g_target_protocol, sizeof(g_target_protocol));
 
         hal_log_debug("Timer on val set to: %d", val.val_number);
         uint8_t timer_on_val = (uint8_t)val.val_number;
@@ -687,7 +687,7 @@ static int cmd_set_timer_off(ac_set_value_t val) {
     int ret = -1;
     if (val.type == XIOT_PROPERTY_TYPE_BOOL) {
         uint8_t ctl_protocol[XF_PROTOCOL_BYTE_MAX] = {0};
-        memcpy(ctl_protocol, g_current_protocol, sizeof(g_current_protocol));
+        memcpy(ctl_protocol, g_target_protocol, sizeof(g_target_protocol));
 
         hal_log_debug("Timer off set to: %s", val.val_bool ? "ON" : "OFF");
         if (val.val_bool) {
@@ -705,7 +705,7 @@ static int cmd_set_timer_off_val(ac_set_value_t val) {
     int ret = -1;
     if (val.type == XIOT_PROPERTY_TYPE_INT32) {
         uint8_t ctl_protocol[XF_PROTOCOL_BYTE_MAX] = {0};
-        memcpy(ctl_protocol, g_current_protocol, sizeof(g_current_protocol));
+        memcpy(ctl_protocol, g_target_protocol, sizeof(g_target_protocol));
 
         hal_log_debug("Timer ff val set to: %d", val.val_number);
         uint8_t timer_off_val = (uint8_t)val.val_number;
