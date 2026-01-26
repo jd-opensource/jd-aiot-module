@@ -203,8 +203,10 @@ void protocol_write_pid(uint8_t *data, uint16_t len, void *user_data)
             goto protocol_write_pid_exit;
         }
     }
+    
+    #define default_write 1
 
-    _need_write = 1;
+    _need_write = default_write;
     memset(tmp, 0x00, TMP_STR_SIZE_MAX);
     if (get_info_by_key(JOYINSIDE_KV_JOYINSIDE_APPID, tmp, TMP_STR_SIZE_MAX) == JOYINSIDE_OK) {
         if (atoi(tmp) == (int)appid) {
@@ -221,7 +223,7 @@ void protocol_write_pid(uint8_t *data, uint16_t len, void *user_data)
         }
     }
 
-    _need_write = 1;
+    _need_write = default_write;
     memset(tmp, 0x00, TMP_STR_SIZE_MAX);
     if (get_info_by_key(JOYINSIDE_KV_JOYINSIDE_ACCESSKEY_ID, tmp, TMP_STR_SIZE_MAX) == JOYINSIDE_OK) {
         if ((strlen(tmp) == accesskey_id_len) && (strcmp(tmp, accesskey_id) == 0)) {
@@ -236,7 +238,7 @@ void protocol_write_pid(uint8_t *data, uint16_t len, void *user_data)
         }
     }
 
-    _need_write = 1;
+    _need_write = default_write;
     memset(tmp, 0x00, TMP_STR_SIZE_MAX);
     if (get_info_by_key(JOYINSIDE_KV_JOYINSIDE_ACCESSKEY_SECERT, tmp, TMP_STR_SIZE_MAX) == JOYINSIDE_OK) {
         if ((strlen(tmp) == accesskey_secert_len) && (strcmp(tmp, accesskey_secert) == 0)) {
@@ -251,7 +253,7 @@ void protocol_write_pid(uint8_t *data, uint16_t len, void *user_data)
         }
     }
 
-    _need_write = 1;
+    _need_write = default_write;
     memset(tmp, 0x00, TMP_STR_SIZE_MAX);
     if (get_info_by_key(JOYINSIDE_KV_JOYINSIDE_VENDORID, tmp, TMP_STR_SIZE_MAX) == JOYINSIDE_OK) {
         if ((strlen(tmp) == vendor_id_len) && (strcmp(tmp, vendor_id) == 0)) {
@@ -266,7 +268,7 @@ void protocol_write_pid(uint8_t *data, uint16_t len, void *user_data)
         }
     }
 
-    _need_write = 1;
+    _need_write = default_write;
     uint8_t old_version = 0;
     if (get_info_by_key(JOYINSIDE_KV_DEV_FEATURE_VERSION, (char *)&old_version, sizeof(old_version)) == JOYINSIDE_OK) {
         if (old_version == feature_vesrion) {
@@ -282,7 +284,7 @@ void protocol_write_pid(uint8_t *data, uint16_t len, void *user_data)
         }
     }
     
-     _need_write = 1;
+    _need_write = default_write;
     uint16_t old_model_id = 0;
     if (get_info_by_key(JOYINSIDE_KV_DEV_FEATURE_VERSION, (char *)&old_model_id, sizeof(old_model_id)) == JOYINSIDE_OK) {
         if (old_model_id == model_id) {
