@@ -18,48 +18,66 @@
 #include "model_path.h"
 #include "string.h"
 #include "ringbuf.h"
+#include "joyinside_log.h"
 
 //#include "state.h"
 #include "joyinside_event.h"
 #include "afe.h"
 
-//int detect_flag = 0;
-static const esp_afe_sr_iface_t *afe_handle = NULL;
-static ringbuf_handle_t __rb_data = NULL;
+typedef struct {
+    esp_afe_sr_iface_t *afe_iface;
+    esp_afe_sr_data_t *afe_data;
+    ringbuf_handle_t rb;
+    afe_status_cb_t status_cb;
+    void *user_ptr;
+    uint16_t silence_times;
+    uint16_t talk;              //正在对话中
+    uint8_t running:1;          //整体运行
+    uint8_t enable:1;           //音频采集Enable
+    uint8_t revert:6;
+} afe_data_t;
 
-static volatile uint8_t task_flag = 0;
-static volatile uint8_t talk_flag = 0;
-static volatile uint8_t mic_flag = 1;
+static afe_data_t *_g_afe_handle = NULL;
 
 int get_talk_status()
 {
-    return talk_flag;
+    return _g_afe_handle?_g_afe_handle->talk:0;
 }
 
-void set_talk_status(uint8_t talk)
+void set_talk_status(uint16_t talk)
 {
-    talk_flag = talk;
+    if ( _g_afe_handle ) {
+        _g_afe_handle->talk = talk;
+    }
 }
 
 void set_mic_status(uint8_t mic)
 {
-    mic_flag = mic;
+    if (_g_afe_handle) {
+        _g_afe_handle->enable = mic?1:0;
+    }
 }
 
 void feed_Task(void *arg)
 {
-    esp_afe_sr_data_t *afe_data = arg;
-    int audio_chunksize = afe_handle->get_feed_chunksize(afe_data);
-    int nch = afe_handle->get_feed_channel_num(afe_data);
+    esp_afe_sr_iface_t *afe_iface = _g_afe_handle->afe_iface;
+    esp_afe_sr_data_t *afe_data = _g_afe_handle->afe_data;
+
+    int audio_chunksize = afe_iface->get_feed_chunksize(afe_data);
+    int nch = afe_iface->get_feed_channel_num(afe_data);
     int feed_channel = esp_get_feed_channel();
     assert(nch==feed_channel);
     int16_t *i2s_buff = malloc(audio_chunksize * sizeof(int16_t) * feed_channel);
     assert(i2s_buff);
-
-    while (task_flag) {
-        esp_get_feed_data(true, i2s_buff, audio_chunksize * sizeof(int16_t) * feed_channel);
-        if (mic_flag)
-            afe_handle->feed(afe_data, i2s_buff);
+    esp_err_t ret = ESP_OK;
+    while (_g_afe_handle->running) {
+        ret = esp_get_feed_data(true, i2s_buff, audio_chunksize * sizeof(int16_t) * feed_channel);
+        if (ret == ESP_OK) {
+            if (_g_afe_handle->enable)
+                afe_iface->feed(afe_data, i2s_buff);
+        } else {
+            joyinside_log_warn("get_feed data error....: %d\n", ret);
+        }
     }
     if (i2s_buff) {
         free(i2s_buff);
@@ -70,50 +88,54 @@ void feed_Task(void *arg)
 
 void detect_Task(void *arg)
 {
-    esp_afe_sr_data_t *afe_data = arg;
-    int afe_chunksize = afe_handle->get_fetch_chunksize(afe_data);
-    printf("------------detect start--------afe_chunksize %d----\n", afe_chunksize);
+    esp_afe_sr_iface_t *afe_iface = _g_afe_handle->afe_iface;
+    esp_afe_sr_data_t *afe_data = _g_afe_handle->afe_data;
+
+    int afe_chunksize = afe_iface->get_fetch_chunksize(afe_data);
+    joyinside_log_info("Voice detect task start, chunksize: %d\n", afe_chunksize);
 
     // modify wakenet detection threshold
-    afe_handle->set_wakenet_threshold(afe_data, 1, 0.6); // set model1's threshold to 0.6
-    afe_handle->set_wakenet_threshold(afe_data, 2, 0.6); // set model2's threshold to 0.6
-    afe_handle->reset_wakenet_threshold(afe_data, 1);    // reset model1's threshold to default
-    afe_handle->reset_wakenet_threshold(afe_data, 2);    // reset model2's threshold to default
-    while (task_flag) {
-        afe_fetch_result_t* res = afe_handle->fetch(afe_data); 
+    afe_iface->set_wakenet_threshold(afe_data, 1, 0.6); // set model1's threshold to 0.6
+    afe_iface->set_wakenet_threshold(afe_data, 2, 0.6); // set model2's threshold to 0.6
+    afe_iface->reset_wakenet_threshold(afe_data, 1);    // reset model1's threshold to default
+    afe_iface->reset_wakenet_threshold(afe_data, 2);    // reset model2's threshold to default
+    while (_g_afe_handle->running) {
+        afe_fetch_result_t* res = afe_iface->fetch(afe_data); 
         if (!res || res->ret_value == ESP_FAIL) {
-            printf("fetch error!\n");
+            joyinside_log_err("afe fetch error!\n");
             continue;
             //break;
         }
         // printf("vad state: %d\n", res->vad_state);
 
         if (res->wakeup_state == WAKENET_DETECTED) {
-            printf("wakeword detected\n");
-	        printf("model index:%d, word index:%d\n", res->wakenet_model_index, res->wake_word_index);
-            printf("-----------LISTENING-----------\n");
-            //player auido
-            joyinside_set_event(JOYINSIDE_WAKEUP_EVENT);
-            talk_flag = 1;
-            rb_reset(__rb_data);
+            if (_g_afe_handle->status_cb) {
+                _g_afe_handle->status_cb(AFE_STATUS_VAD_WAKEUPE, _g_afe_handle->user_ptr);
+            }
+            joyinside_log_info("wakeword detected\n");
+            //rb_reset(_g_afe_handle->rb);
+            //_g_afe_handle->talk = 1;
         }
 
-        if (talk_flag > 0 ) {
-            if (res->vad_state == VAD_SILENCE ) { //唤醒状态下，且数据为noice的情况下进入
-                if (talk_flag ++ > 80) {    
-                    printf("\n\n>>>>talk stop.\n\n");
-                    talk_flag = 0;
+        if ( _g_afe_handle->talk > 0) {
+            if (0 && (res->vad_state == VAD_SILENCE) ) { //唤醒状态下，且数据为noice的情况下进入
+                if (_g_afe_handle->talk ++ > _g_afe_handle->silence_times) {    
+                    joyinside_log_info("voice vad silence times max %d, stop talk.", _g_afe_handle->silence_times);
+                    //_g_afe_handle->talk = 0;
+                    if (_g_afe_handle->status_cb) {
+                        _g_afe_handle->status_cb(AFE_STATUS_VAD_SILENCE, _g_afe_handle->user_ptr);
+                    }
                 }
             } else {
-                talk_flag = 1;
-                if (rb_bytes_available(__rb_data) >= (afe_chunksize * 1 * sizeof(int16_t))) {
-                    rb_write(__rb_data, (char *)res->data, afe_chunksize * 1 * sizeof(int16_t), 10/portTICK_PERIOD_MS);
+                _g_afe_handle->talk = 1;
+                if (rb_bytes_available(_g_afe_handle->rb) >= (afe_chunksize * 1 * sizeof(int16_t))) {
+                    rb_write(_g_afe_handle->rb, (char *)res->data, afe_chunksize * 1 * sizeof(int16_t), 10/portTICK_PERIOD_MS);
                 } else {
-                     printf("ERROR! rb_debug[1] slow!!!\n");
+                    //joyinside_log_verbose("VVVV! get afe data slow!!!\n");
                 }
             }
         }      
-        //printf("vad state: %s\n", res->vad_state==VAD_SILENCE ? "noise" : "speech");
+        //joyinside_log_debug("vad state: %s\n", res->vad_state==VAD_SILENCE ? "noise" : "speech");
     }
     vTaskDelete(NULL);
 }
@@ -121,62 +143,111 @@ void detect_Task(void *arg)
 #define AUDIO_SAMPLE_RATE 16000
 #define AUDIO_CHANNEL_BITS 16
 
-void afe_init(joyinside_event_cb_t wake_up_process, void *wakeup_params)
+void afe_init(afe_status_cb_t cb, void *user_ptr)
 {
     ESP_ERROR_CHECK(esp_board_init(AUDIO_SAMPLE_RATE, 1, AUDIO_CHANNEL_BITS));
-    // ESP_ERROR_CHECK(esp_sdcard_init("/sdcard", 10));
-    #define CACHE_SEC 4
-    __rb_data = rb_create(CACHE_SEC * AUDIO_SAMPLE_RATE * (AUDIO_CHANNEL_BITS/8), 1);   // 4s ringbuf
-    if (!__rb_data) {
-        printf(">>Create auido ringbuf error.\n");
-    }
 
-    srmodel_list_t *models = esp_srmodel_init("model");
-    if (models) {
-        for (int i=0; i<models->num; i++) {
-            if (strstr(models->model_name[i], ESP_WN_PREFIX) != NULL) {
-                printf("wakenet model in flash: %s\n", models->model_name[i]);
+    if (!_g_afe_handle) {
+        _g_afe_handle = (afe_data_t *)malloc(sizeof(afe_data_t));
+        if (!_g_afe_handle) {
+            joyinside_log_err("OOM at alloc afe.");
+            return;
+        }
+        memset(_g_afe_handle, 0x00, sizeof(afe_data_t));
+        #define CACHE_SEC 10
+        _g_afe_handle->rb = rb_create(AUDIO_SAMPLE_RATE * (AUDIO_CHANNEL_BITS/8) * CACHE_SEC, 1);   // 4s ringbuf
+        if (!_g_afe_handle->rb) {
+            joyinside_log_err(">>Create auido ringbuf error.\n");
+            free(_g_afe_handle);
+            return;
+        }
+  
+        srmodel_list_t *models = esp_srmodel_init("model");
+        if (models) {
+            for (int i=0; i<models->num; i++) {
+                if (strstr(models->model_name[i], ESP_WN_PREFIX) != NULL) {
+                    joyinside_log_info("wakenet model in flash: %s\n", models->model_name[i]);
+                }
             }
         }
+
+        afe_config_t *afe_config = afe_config_init(esp_get_input_format(), models, AFE_TYPE_SR, AFE_MODE_LOW_COST);
+        afe_config->vad_init = true;           // 是否在AFE流水线中初始化VAD，默认启用
+        afe_config->vad_min_noise_ms = 1000;  // 噪声/静音段的最短持续时间（毫秒）
+        afe_config->vad_min_speech_ms = 128;  // 语音段的最短持续时间（毫秒）
+        afe_config->vad_delay_ms = 128;       // VAD首帧触发到语音首帧数据的延迟量
+        afe_config->vad_mode = VAD_MODE_1;    // 模式值越大，语音触发概率越高
+        // print/modify wake word model. 
+        if (afe_config->wakenet_model_name) {
+            joyinside_log_info("wakeword model in AFE config: %s\n", afe_config->wakenet_model_name);
+        }
+        if (afe_config->wakenet_model_name_2) {
+            joyinside_log_info("wakeword model in AFE config: %s\n", afe_config->wakenet_model_name_2);
+        }
+
+        esp_afe_sr_iface_t *afe_iface = esp_afe_handle_from_config(afe_config);
+        _g_afe_handle->afe_data = afe_iface->create_from_config(afe_config);
+        //afe_iface->destroy(afe_data);
+        afe_config_free(afe_config);
+        _g_afe_handle->afe_iface = afe_iface;
+
+        _g_afe_handle->status_cb = cb;
+        _g_afe_handle->user_ptr = user_ptr;
+
+        _g_afe_handle->silence_times = 200; //
+        _g_afe_handle->enable = 1;
     }
 
-    afe_config_t *afe_config = afe_config_init(esp_get_input_format(), models, AFE_TYPE_SR, AFE_MODE_LOW_COST);
-    afe_config->vad_init = true;           // 是否在AFE流水线中初始化VAD，默认启用
-    afe_config->vad_min_noise_ms = 1000;  // 噪声/静音段的最短持续时间（毫秒）
-    afe_config->vad_min_speech_ms = 128;  // 语音段的最短持续时间（毫秒）
-    afe_config->vad_delay_ms = 128;       // VAD首帧触发到语音首帧数据的延迟量
-    afe_config->vad_mode = VAD_MODE_1;    // 模式值越大，语音触发概率越高
-    // print/modify wake word model. 
-    if (afe_config->wakenet_model_name) {
-        printf("wakeword model in AFE config: %s\n", afe_config->wakenet_model_name);
+    if (_g_afe_handle->running == 0) {
+        _g_afe_handle->running = 1;
+        xTaskCreatePinnedToCore(&feed_Task, "feed", 3 * 1024, NULL, 13, NULL, 0);
+        xTaskCreatePinnedToCore(&detect_Task, "detect", 3 * 1024, NULL, 13, NULL, 1);
     }
-    if (afe_config->wakenet_model_name_2) {
-        printf("wakeword model in AFE config: %s\n", afe_config->wakenet_model_name_2);
-    }
+    //xTaskCreatePinnedToCore(&feed_Task, "feed", 3 * 1024, (void*)afe_data, 13, NULL, 0);
+    //xTaskCreatePinnedToCore(&detect_Task, "detect", 3 * 1024, (void*)afe_data, 13, NULL, 1);
+    //joyinside_event_register(JOYINSIDE_WAKEUP_EVENT, wake_up_process, wakeup_params);
 
-    afe_handle = esp_afe_handle_from_config(afe_config);
-    esp_afe_sr_data_t *afe_data = afe_handle->create_from_config(afe_config);
-    //afe_handle->destroy(afe_data);
- 
-    afe_config_free(afe_config);
-    
-    task_flag = 1;
-    xTaskCreatePinnedToCore(&feed_Task, "feed", 3 * 1024, (void*)afe_data, 10, NULL, 0);
-    xTaskCreatePinnedToCore(&detect_Task, "detect", 3 * 1024, (void*)afe_data, 10, NULL, 1);
-    joyinside_event_register(JOYINSIDE_WAKEUP_EVENT, wake_up_process, wakeup_params);
+    return;
 }
 
 void afe_audio_reset()
 {
-    rb_reset(__rb_data);
+    if (_g_afe_handle && _g_afe_handle->rb) {
+        rb_reset(_g_afe_handle->rb);
+    }
+}
+
+int get_afe_data_size() 
+{
+    if (!_g_afe_handle || !_g_afe_handle->rb) {
+        return 0;
+    }
+    return rb_bytes_filled(_g_afe_handle->rb);
 }
 
 int get_afe_auido(char *buf, int len, int timeout_ms)
 {
-    return rb_read(__rb_data, buf, len, timeout_ms/portTICK_PERIOD_MS);
+    if (!_g_afe_handle || !_g_afe_handle->rb) {
+        return 0;
+    }
+    return rb_read(_g_afe_handle->rb, buf, len, timeout_ms/portTICK_PERIOD_MS);
 }
 
 void afe_finish()
 {
-    task_flag = 0;
+    if (!_g_afe_handle) {
+        return;
+    }
+    _g_afe_handle->running = 0;
+    _g_afe_handle->talk = 0;
+
+    rb_destroy(_g_afe_handle->rb);
+
+    
+    //afe_iface->destroy(afe_data);
+    _g_afe_handle->afe_iface->destroy(_g_afe_handle->afe_data);
+
+
+    free(_g_afe_handle);
+    _g_afe_handle = NULL;
 }
