@@ -82,8 +82,8 @@ struct joyinside_cloud {
     int running;
     void *ws_handler;
     joyinside_timer_t *timer;
-    TaskHandle_t ws_task_hander;
-    int retry_count;
+    TaskHandle_t process_task_hander;
+    TaskHandle_t send_task_hander;
     audio_message_t *msg;
 
     uint8_t *recv_audio_data;
@@ -99,17 +99,19 @@ typedef struct joyinside_cloud joyinside_cloud_t;
 
 joyinside_cloud_t *__global_cloud = NULL;
 
-#define _PING_INTERVAL 30
 
-static void ai_timer_reset()
+int joyinside_cloud_disconnect(int wait)
 {
-    if (__global_cloud->status != JOYINSIDE_AI_CLOUD_STATE_CONNECT_SUCCESS) {
-        joyinside_log_debug("waint connect retry_count: %d.", __global_cloud->retry_count);
-        uint64_t delay = (__global_cloud->retry_count * 5 > 60) ? 60 : (__global_cloud->retry_count * 5);
-        joyinside_log_debug(">>>delay(%lld)s to connet cloud.", delay);
-        joyinside_timer_reset(__global_cloud->timer, delay*1000);
-        __global_cloud->retry_count ++;
+    if (__global_cloud) {
+        __global_cloud->running = 0;
     }
+    if (wait) {
+        joyinside_log_debug(">>>>>>>>>>> stop disconnct ");
+        while (__global_cloud->process_task_hander && eTaskGetState(__global_cloud->process_task_hander) != eDeleted) {
+            vTaskDelay(pdMS_TO_TICKS(100)); // 延迟一段时间，避免频繁查询
+        }
+    }
+    return 0;
 }
 
 static void joyinside_ai_cloud_set_status(int status)
@@ -121,62 +123,16 @@ static void joyinside_ai_cloud_set_status(int status)
     __global_cloud->status = status;
 }
 
-static void ws_status_timer_cb(joyinside_timer_t *timer, void *params)
-{
-    joyinside_log_info("ws timer meminfo: free(%u %u), largets(%u), stack(%u).",
-            heap_caps_get_free_size(MALLOC_CAP_8BIT), esp_get_free_heap_size(),
-            heap_caps_get_largest_free_block(MALLOC_CAP_8BIT),
-            uxTaskGetStackHighWaterMark(NULL));
-
-    int ret = 0;
-    joyinside_log_debug(">> cloud status: %d.", __global_cloud->status);
-    switch( __global_cloud->status ) {
-        case JOYINSIDE_AI_CLOUD_STATE_CONNECT_SUCCESS:
-        #if 0
-            ret = joyinside_ws_send_ping_frame(__global_cloud->ws_handler, 3000);
-        #endif
-            ret = audio_ping_send(__global_cloud->ws_handler, __global_cloud->msg);
-            if ( ret != 0 ) {
-                joyinside_log_err("send ping error: %d", ret);
-                joyinside_ai_cloud_set_status(JOYINSIDE_AI_CLOUD_STATE_DISCONNECT);
-            }
-            joyinside_log_debug("send ping %s", ret?"failed":"success");
-            joyinside_timer_reset(__global_cloud->timer, _PING_INTERVAL * 1000);
-            break;
-        default:
-            joyinside_ai_cloud_set_status(JOYINSIDE_AI_CLOUD_STATE_START_CONNECT);
-            //ai_timer_reset();
-            break;
-    }
-}
-
-static void ai_cloud_disconnect()
-{
-    joyinside_log_debug(">>>>>>> ai cloud disconnect.");
-
-    if (__global_cloud->ws_handler) {
-        joyinside_ws_disconnect(__global_cloud->ws_handler);
-        __global_cloud->ws_handler = NULL;
-    }
-    set_talk_status(0);
-    //joyinside_timer_reset(__global_cloud->timer, 3000); //3s retry
-    ai_timer_reset();
-    //joyinside_ai_cloud_set_status(JOYINSIDE_AI_CLOUD_STATE_DISCONNECT);
-}
-
 void joyinside_cloud_deinit()
 {
-    __global_cloud->running = 0;
     joyinside_log_info("Joyinisde cloud deinit.");
-    ai_cloud_disconnect();
+    joyinside_cloud_disconnect(1);
     audio_message_free(__global_cloud->msg);
     if (__global_cloud->recv_audio_data) {
         heap_caps_free(__global_cloud->recv_audio_data);
     }
     free(__global_cloud);
 }
-
-void ai_cloud_task(void *);
 
 int joyinside_cloud_init(joyinside_cloud_status_cb status_cb, void *user_ptr)
 {
@@ -187,16 +143,6 @@ int joyinside_cloud_init(joyinside_cloud_status_cb status_cb, void *user_ptr)
             return JOYINSIDE_ERR_NO_MEM;
         }
         memset(__global_cloud, 0x00, sizeof(joyinside_cloud_t));
-    }
-
-    if (!__global_cloud->timer) {
-        __global_cloud->timer = 
-            joyinside_timer_create("ws_timer", 0, ws_status_timer_cb, NULL);
-        if (!__global_cloud->timer) {
-            joyinside_log_err("timer create failed.\n");
-            joyinside_cloud_deinit();
-            return JOYINSIDE_ERR_FAIL;
-        }
     }
 
     if (!__global_cloud->msg) {
@@ -221,20 +167,10 @@ int joyinside_cloud_init(joyinside_cloud_status_cb status_cb, void *user_ptr)
     }
     __global_cloud->recv_audio_data_len = 0;
 
-    __global_cloud->running = 1;
+    //__global_cloud->running = 1;
 
     __global_cloud->status_cb = status_cb;
 
-    if ( !__global_cloud->ws_task_hander ) {
-        int ret = xTaskCreate(ai_cloud_task, "ai_cloud", 8192, NULL, 16, &__global_cloud->ws_task_hander);
-        if (ret != pdPASS) {
-            __global_cloud->ws_task_hander = NULL;
-            joyinside_log_err("ai cloud task create failed = %d\n", errno);
-            joyinside_cloud_deinit();
-            return JOYINSIDE_ERR_FAIL;
-        }
-    }
-    joyinside_log_info("joyinside ai cloud init success.");
     joyinside_ai_cloud_set_status(JOYINSIDE_AI_CLOUD_STATUS_INIT);
     return 0;    
 }
@@ -283,30 +219,6 @@ static char *generate_cloud_uri()
     return uri;
 }
 
-static void ai_cloud_connect()
-{
-    char *uri = generate_cloud_uri();
-    if (!uri) {
-        joyinside_log_err("generate cloud uri is null.");
-        joyinside_ai_cloud_set_status(JOYINSIDE_AI_CLOUD_STATUS_INFO_CHECK);
-        return;
-    }
-    joyinside_log_info("joyinside ai cloud uri(%p): %s", uri, uri);
-    void *ws_ctx = joyinside_ws_default_connect(uri);
-    if ( !ws_ctx ) {
-        joyinside_log_err("joyinside_ws_default_connect err.");
-        joyinside_ai_cloud_set_status(JOYINSIDE_AI_CLOUD_STATE_DISCONNECT);
-        free(uri);
-        return;
-    }
-    joyinside_log_info("joyinside2 ai cloud uri(%p): %s", uri, uri);
-    __global_cloud->ws_handler = ws_ctx;
-    joyinside_log_info("joyinside cloud connect success.");
-    joyinside_ai_cloud_set_status(JOYINSIDE_AI_CLOUD_STATE_CONNECT_SUCCESS);
-    free(uri);
-    return;
-}
-
 static void audio_tts_process(cJSON *audio_obj)
 {
     if (!audio_obj) {
@@ -332,21 +244,33 @@ static void audio_tts_process(cJSON *audio_obj)
     int ret = mbedtls_base64_decode(buff, AUDIO_DECODE_SIZE, &dlen, 
             (const unsigned char *)audioBase64->valuestring, slen); 
     //joyinside_log_debug(">>>end decode dst len: %d", dlen);
-    joyinside_player_play_pcm(buff, dlen);
+    //joyinside_player_play_opus(buff, dlen);
     //Save the audio in mem
     //if (ret == 0) {
         //joyinside_log_debug(">>>>> decode result: %d, audio len: %d", ret, dlen);
+    static uint16_t _o_index = 0;
     if ((dlen + __global_cloud->recv_audio_data_len) < AUDIO_CACHE_SIZE) {
+            struct opus_header header = {
+            .name = OPUS_NAME,
+            .len = dlen,
+            .index = ++_o_index
+        };
+
+        memcpy(__global_cloud->recv_audio_data + __global_cloud->recv_audio_data_len, &header, sizeof(header));
+        __global_cloud->recv_audio_data_len += sizeof(header);
         memcpy(__global_cloud->recv_audio_data + __global_cloud->recv_audio_data_len, buff, dlen);
         __global_cloud->recv_audio_data_len += dlen;
     }
     //}
+    #if 1
+
     cJSON *finish_obj = cJSON_GetObjectItem(audio_obj, "finish");
     if (finish_obj && cJSON_IsBool(finish_obj) && cJSON_IsTrue(finish_obj)) {
         joyinside_log_debug(">>>>play the recv audio %d.", __global_cloud->recv_audio_data_len);
-        //joyinside_player_play_pcm(__global_cloud->recv_audio_data, __global_cloud->recv_audio_data_len);
+        joyinside_player_play_opus(__global_cloud->recv_audio_data, __global_cloud->recv_audio_data_len);
         __global_cloud->recv_audio_data_len = 0;
     }
+    #endif
 
     heap_caps_free(buff);
     return;
@@ -375,7 +299,7 @@ static void tts_complete_event(cJSON *eventData_obj)
     //joyinside_player_play_pcm(__global_cloud->recv_audio_data, __global_cloud->recv_audio_data_len);
     //__global_cloud->recv_audio_data_len = 0;
     //if (get_talk_status())
-    set_talk_status(0);
+    //set_talk_status(0);
 }
 
 static void asr_event(cJSON *content_obj)
@@ -392,7 +316,9 @@ static void asr_event(cJSON *content_obj)
     
     if (strncmp(textType_obj->valuestring, "IS_FINAL", strlen(textType_obj->valuestring)) == 0) {
         joyinside_log_info("ASR IS_FINAL");
-        set_talk_status(0);
+        //set_talk_status(0);
+        //audio_finish_event_send(__global_cloud->ws_handler, __global_cloud->msg);
+        //audio_message_reset(__global_cloud->msg);
     }
 
 }
@@ -454,6 +380,32 @@ static void cloud_recv_process(cJSON *root)
         if ((strlen("TTS_COMPLETE") == strlen(eventType_obj->valuestring)) &&
             (strncmp( eventType_obj->valuestring, "TTS_COMPLETE", strlen(eventType_obj->valuestring)) == 0)) {
             tts_complete_event(NULL);
+      
+        } else if ((strlen("VOICE_CHAT_EXIT_EVENT") == strlen(eventType_obj->valuestring)) &&
+            (strncmp( eventType_obj->valuestring, "VOICE_CHAT_EXIT_EVENT", strlen(eventType_obj->valuestring)) == 0)) {
+                joyinside_log_debug("VOICE_CHAT_EXIT_EVENT. need close the ws connect. and exit this tolk");
+                joyinside_cloud_disconnect(0);
+            #if 0
+            event: {
+                    "code": 200,
+                    "msg":  "Event success",
+                    "requestId":    "de6d4696-019b-4ea8-8d51-47cc43960a03",
+                    "mid":  "de6d4696-019b-4ea8-8d51-47cc43960a03_104103_21",
+                    "contentType":  "EVENT",
+                    "content":      {
+                            "roundId":      "de6d4696-019b-4ea8-8d51-47cc43960a03_104103_21",
+                            "eventType":    "VOICE_CHAT_EXIT_EVENT",
+                            "eventData":    {
+                                    "msg":  "重要事件测试消息",
+                                    "data": {
+                                            "testDefault":  "testDefault"
+                                    },
+                                    "type": "VOICE_CHAT_EXIT_EVENT"
+                            }
+                    },
+                    "t":    1768963645467
+            }
+            #endif
         } else {
             //joyinside_log_debug(">>>>>This isn't TTS_COMPLETE");
         }
@@ -471,155 +423,183 @@ audio_process_end:
     }
 }
 
-enum {
-    AUDIO_STATUS_START,
-    AUDIO_STATUS_PLAY,
-    AUDIO_STATUS_STOP,
-};
-
 #define WS_READ_BUF_LEN (1024*9)
 #define WS_WRITE_BUF_LEN (1024*2)
 
-#define OPUS_FRAME_MS 40
+//#define OPUS_FRAME_MS 40
+#define OPUS_FRAME_MS 60
 #define AUDIO_S_RATE 16000
 #define AUDIO_S_CHANNEL 1
 #define AUDIO_S_BIT 16
+#define AUDIO_S_FRAME_SIZE (AUDIO_S_RATE * OPUS_FRAME_MS / 1000 * 2)
+#define OPUS_BUFF_SIZE (4*1024)
+#define AI_SEND_TASK_STACK (32*1024)
 
-#ifdef USE_OPUS_ENCODE
-#define AUDIO_S_FRAME_SIZE (AUDIO_S_RATE * OPUS_FRAME_MS / 1000 * (AUDIO_S_BIT / 8))
-#else
-#define AUDIO_S_FRAME_SIZE (AUDIO_S_RATE * OPUS_FRAME_MS / 1000 * (AUDIO_S_BIT / 8) * 10) //10f
-#endif
-
-static void ai_cloud_send_task(void *)
+int joyinside_cloud_is_conneced()
 {
+    if (__global_cloud && __global_cloud->status == JOYINSIDE_AI_CLOUD_STATE_CONNECT_SUCCESS) {
+        return 1;
+    }
+    return 0;
+}
+
+static void joyinside_cloud_send_task(void *arg)
+{
+    int16_t *buff = NULL;
+    unsigned char* opus_buff =  NULL;
+    OpusEncoder *encoder = NULL;
+
     joyinside_log_info("start ws audio send task.");
-    int16_t *buff = (int16_t *)heap_caps_malloc(AUDIO_S_FRAME_SIZE, MALLOC_CAP_SPIRAM);
+    buff = (int16_t *)heap_caps_malloc(AUDIO_S_FRAME_SIZE, MALLOC_CAP_SPIRAM);
     if (!buff) {
         joyinside_log_err("OOM at alloc send buffer.");
-        return;
+        goto joyinside_cloud_send_task_end;
     }
 
-#ifdef USE_OPUS_ENCODE
-    unsigned char* opus_buff = (opus_int16 *)heap_caps_malloc(AUDIO_S_FRAME_SIZE, MALLOC_CAP_SPIRAM);
+    opus_buff = (unsigned char *)heap_caps_malloc(OPUS_BUFF_SIZE, MALLOC_CAP_SPIRAM);
     if (!opus_buff) {
-        free(buff);
-        return;
+        joyinside_log_err("OOM at alloc opus buff.");
+        goto joyinside_cloud_send_task_end;
     }
 
     int err = 0;
-    OpusEncoder *encoder = opus_encoder_create(AUDIO_S_RATE, AUDIO_S_CHANNEL, OPUS_APPLICATION_VOIP, &err);
+    encoder = opus_encoder_create(AUDIO_S_RATE, AUDIO_S_CHANNEL, OPUS_APPLICATION_VOIP, &err);
     if (!encoder || err != OPUS_OK) {
         joyinside_log_err("Create opus encoder error: %d", err);
-        return;
+        goto joyinside_cloud_send_task_end;
     }
-#endif
 
-    int len = 0;
-    int status = AUDIO_STATUS_START;
-    while ( __global_cloud->running && __global_cloud->status == JOYINSIDE_AI_CLOUD_STATE_CONNECT_SUCCESS ) {
+    opus_encoder_ctl(encoder, OPUS_SET_COMPLEXITY(3)); // 设置编码复杂度（0-10，默认10），适当降低
+    opus_encoder_ctl(encoder, OPUS_SET_DTX(1)); // 启用非连续传输（DTX），静音时产生极少量数据
+    opus_encoder_ctl(encoder, OPUS_SET_BITRATE(AUDIO_S_RATE));
+    opus_encoder_ctl(encoder, OPUS_SET_EXPERT_FRAME_DURATION(OPUS_FRAMESIZE_60_MS));
+
+    afe_audio_reset();
+
+    int len = 0, olen = 0;
+    while ( __global_cloud->running ) {
         memset(buff, 0x00, AUDIO_S_FRAME_SIZE);
-        len = get_afe_auido((char *)buff, AUDIO_S_FRAME_SIZE, OPUS_FRAME_MS);
+        if (get_afe_data_size() < AUDIO_S_FRAME_SIZE) {
+            vTaskDelay(20/portTICK_PERIOD_MS);
+            continue;
+        }
+        len = get_afe_auido((char *)buff, AUDIO_S_FRAME_SIZE, 30);//OPUS_FRAME_MS);
         //joyinside_log_debug(">>>>>> get afe audio %d", len);
         if ( len > 0 ) {
-#ifdef USE_OPUS_ENCODE
-            len = opus_encode(encoder, buff, len, opus_buff, AUDIO_S_FRAME_SIZE);
-            if (len > 1) {
-                if (audio_message_send(__global_cloud->ws_handler, __global_cloud->msg, opus_buff, (size_t)len) < 0) {
+            olen = opus_encode(encoder, buff, len, opus_buff, OPUS_BUFF_SIZE);
+            if (olen > 1) {
+                if (audio_message_send(__global_cloud->ws_handler, __global_cloud->msg, opus_buff, (size_t)olen) < 0) {
                     break;
+                } else {
+                     //Do nothing
                 }
-
+            } else {
+                if (olen != 1) {
+                    joyinside_log_err("opus encode error: %d(%d)", olen, len);
+                } else {
+                    //Do nothing
+                }
             }
-#else
-            if (audio_message_send(__global_cloud->ws_handler, __global_cloud->msg, (uint8_t *)buff, (size_t)len) < 0) {
-                break;
-            }
-#endif
-            if (status == AUDIO_STATUS_START && get_talk_status()) {
-                joyinside_log_debug("Audio start.\n");
-                audio_message_reset(__global_cloud->msg);
-                audio_init_event_send(__global_cloud->ws_handler, __global_cloud->msg);
-
-                //audio_init_mcp_event_send(__global_cloud->ws_handler, __global_cloud->msg);
-            }
-            status = AUDIO_STATUS_PLAY;
-         } else {
-            if (status >= AUDIO_STATUS_PLAY && !get_talk_status()) {
-                audio_finish_event_send(__global_cloud->ws_handler, __global_cloud->msg);
-                status = AUDIO_STATUS_START;
-                //joyinside_player_stop();
-            }
-         }
+        }
     }
 
+joyinside_cloud_send_task_end:
     if (buff) {
         heap_caps_free(buff);
         buff = NULL;
     }
-#ifdef USE_OPUS_ENCODE
+
+    if (opus_buff) {
+        heap_caps_free(opus_buff);
+        opus_buff = NULL;
+    }
+
     if (encoder) {
         opus_encoder_destroy(encoder);
     }
-#endif
+
+    __global_cloud->running = 0;
+    //joyinside_cloud_disconnect(0);
+    joyinside_ws_disconnect(__global_cloud->ws_handler);
+    __global_cloud->ws_handler = NULL;
     joyinside_log_info("ws audio send task stop.");
-    joyinside_ai_cloud_set_status(JOYINSIDE_AI_CLOUD_STATE_DISCONNECT);
     vTaskDelete(NULL);
 }
 
-static void ai_cloud_process()
-{ 
-#ifdef USE_OPUS_ENCODE
-#define AI_SEND_TASK_STACK (32*1024)
-#else
-#define AI_SEND_TASK_STACK (4*1024)
-#endif
-    int ret = 0;
-    uint8_t *readbuf = NULL;
+static void joyinside_cloud_process(void *arg)
+{
+    uint8_t *readbuf = NULL, *parse_ptr = NULL;;
     StaticTask_t *tcb = NULL;
-    StackType_t *stack = (StackType_t *)heap_caps_malloc(
+    StackType_t *stack = NULL;
+    char *uri = NULL;
+
+    if ( !__global_cloud->ws_handler ) {
+        uri = generate_cloud_uri();
+        if (!uri) {
+            joyinside_log_err("generate cloud uri is null.");
+            joyinside_ai_cloud_set_status(JOYINSIDE_AI_CLOUD_STATUS_INFO_CHECK);
+            goto joyinside_cloud_process_end;
+        }
+        joyinside_log_info("joyinside ai cloud uri(%p): %s", uri, uri);
+    
+        __global_cloud->ws_handler = joyinside_ws_default_connect(uri);
+        if ( !__global_cloud->ws_handler ) {
+            joyinside_log_err("joyinside_ws_default_connect err.");
+            joyinside_ai_cloud_set_status(JOYINSIDE_AI_CLOUD_STATE_DISCONNECT);
+            goto joyinside_cloud_process_end;
+        }
+    }
+
+    joyinside_ai_cloud_set_status(JOYINSIDE_AI_CLOUD_STATE_CONNECT_SUCCESS);
+
+    if (!__global_cloud->msg) {
+         __global_cloud->msg =  audio_message_create(NULL);
+         if ( !__global_cloud->msg ) {
+            joyinside_log_err("Create audio message error.");
+            goto joyinside_cloud_process_end;
+        }
+    } else {
+        audio_message_reset(__global_cloud->msg);
+    }   
+
+    if (audio_init_event_send(__global_cloud->ws_handler, __global_cloud->msg) < 0 ) {
+        joyinside_log_err("audio init send error.");
+        goto joyinside_cloud_process_end;
+    }
+
+    stack = (StackType_t *)heap_caps_malloc(
                                 AI_SEND_TASK_STACK * sizeof(StackType_t),
                                 MALLOC_CAP_SPIRAM);
     if (!stack) {
         joyinside_log_err("OOM at alloc joyinside send stack.");
-        goto ai_process_end;
+        goto joyinside_cloud_process_end;
     }
-    //StaticTask_t *tcb = (StaticTask_t *)((uint8_t *)stack + (AI_SEND_TASK_STACK * sizeof(StackType_t)));
-
+    
     tcb = (StaticTask_t *)malloc(sizeof(StaticTask_t));
     if (!tcb) {
         joyinside_log_err("OOM at alloc joyinside send tcp.");
-        goto ai_process_end;
+        goto joyinside_cloud_process_end;
     }
-
+    __global_cloud->send_task_hander = 
+        xTaskCreateStaticPinnedToCore(joyinside_cloud_send_task, "ai_send", AI_SEND_TASK_STACK, NULL, 5, stack, tcb, 1);
+    if ( !__global_cloud->send_task_hander ) {
+        joyinside_log_err("xTaskCreateStaticPinnedToCore send stask error.");
+        goto joyinside_cloud_process_end;
+    }
     readbuf = (uint8_t *)heap_caps_malloc(WS_READ_BUF_LEN, MALLOC_CAP_SPIRAM);
     if (!readbuf) {
         joyinside_log_err("OOM at alloc ws read buffer.");
-        goto ai_process_end;
+        goto joyinside_cloud_process_end;
     }
-#if 1
-    ret = xTaskCreate(ai_cloud_send_task, "ai_send", 6*1024, NULL, 3, NULL);
-    if (ret != pdPASS) {
-#else
-    TaskHandle_t th = xTaskCreateStatic(ai_cloud_send_task, "ai_send", AI_SEND_TASK_STACK, NULL, 3, stack, tcb);
-    if (th == NULL) {
-#endif
-        joyinside_log_err("Create joyinside cloud send task error.");
-        goto ai_process_end;
-    }    
-
-
-    int buf_ptr = 0;
-    uint8_t *parse_ptr = NULL;
-    while ( __global_cloud->running && 
-        __global_cloud->status == JOYINSIDE_AI_CLOUD_STATE_CONNECT_SUCCESS ) {
+    int ret = 0, buf_ptr = 0;
+    while ( __global_cloud->running ) {
         ret = joyinside_ws_read(__global_cloud->ws_handler, readbuf + buf_ptr, WS_READ_BUF_LEN - buf_ptr, 200);
-        if (ret == 0 || ret == 1) {
-            //joyinside_log_debug(">>>ws read time out or ctrol frame, %d", ret);
+        if ( ret == 0 ) { //busy
             continue;
         } else if (ret < 0) {
             joyinside_log_err("ws read err.\n");
             break; 
-        } 
+        }
         readbuf[ret] = '\0';
         //printf("readbuf: %s\n", readbuf);
         //joyinside_log_debug(">>>>recv(%d) .....", ret);
@@ -633,25 +613,39 @@ static void ai_cloud_process()
                 if (buf_ptr > 0) {
                     memmove(readbuf, parse_ptr, buf_ptr);
                 } else {
+                    //joyinside_log_debug(">>>>> data all process.");
                     break;
                 }                    
             } else {
                 if (buf_ptr == WS_READ_BUF_LEN) {
                     buf_ptr = 0;
                 }
+                joyinside_log_debug(">>>>> Parse json str is't json");
                 break;
             }
         }
-            //joyinside_log_debug(">>>>recv(%d) end.....", ret);
-            //if (cJSON *root = cJSON_Parse(readbuf, );)
+        //joyinside_log_debug(">>>>recv(%d) end.....", ret);
+        //if (cJSON *root = cJSON_Parse(readbuf, );)
     }
+    joyinside_log_info("Process end, to stop the process task.");
 
-ai_process_end:
+    audio_finish_event_send(__global_cloud->ws_handler, __global_cloud->msg);
 
-    if (readbuf) {
-        heap_caps_free(readbuf);
-        readbuf = NULL;
+joyinside_cloud_process_end:
+
+    __global_cloud->running = 0;
+    joyinside_ws_disconnect(__global_cloud->ws_handler);
+    __global_cloud->ws_handler = NULL;
+    joyinside_log_debug(">>>>>>>>>>> stop process ");
+    while (__global_cloud->send_task_hander && eTaskGetState(__global_cloud->send_task_hander) != eDeleted) {
+        vTaskDelay(pdMS_TO_TICKS(100)); // 延迟一段时间，避免频繁查询
     }
+    __global_cloud->send_task_hander = NULL;
+    joyinside_log_debug(">>>>>>>>>>> process end to disconnect the ws connect");
+    
+
+    joyinside_ai_cloud_set_status(JOYINSIDE_AI_CLOUD_STATE_DISCONNECT);
+
     if (tcb) {
         free(tcb);
         tcb = NULL;
@@ -660,154 +654,31 @@ ai_process_end:
         heap_caps_free(stack);
         stack = NULL;
     }
-
-    joyinside_log_info("Joyinside cloud process task end.");
-    joyinside_ai_cloud_set_status(JOYINSIDE_AI_CLOUD_STATE_DISCONNECT);
-    return;
-#if 0
-
-    fd_set read_fds, write_fds, except_fds;
-    int max_fd = -1;
-    struct timeval timeout;
-    int status = AUDIO_STATUS_START;
-    int i, ret, len;
-    uint8_t *readbuf = (uint8_t *)heap_caps_malloc(WS_READ_BUF_LEN+WS_WRITE_BUF_LEN, MALLOC_CAP_SPIRAM);
-    if (!readbuf) {
-        joyinside_log_err("OOM at alloc ws read buffer.");
-        return;
+    if (uri) {
+        free(uri);
+        uri = NULL;
     }
-    uint8_t *writebuf = readbuf + WS_READ_BUF_LEN;
-    while ( __global_cloud->running ) {
-        // 初始化文件描述符集合
-        FD_ZERO(&read_fds);
-        FD_ZERO(&write_fds);
-        FD_ZERO(&except_fds);
-        
-        // 设置超时时间
-        timeout.tv_sec = 0;
-        timeout.tv_usec = 200*1000; //200 msec
-        
-        FD_SET(fd, &read_fds);
-        FD_SET(fd, &except_fds);
-        
-        len = get_afe_auido((char *)writebuf, WS_WRITE_BUF_LEN, 20);
-        if ( len > 0 ) {
-            
-            FD_SET(fd, &write_fds);
-            if (status == AUDIO_STATUS_START) {
-                joyinside_log_debug("Audio start.\n");
-                audio_message_reset(__global_cloud->msg);
-                audio_init_event_send(__global_cloud->ws_handler, __global_cloud->msg);
-            }
-            status = AUDIO_STATUS_PLAY;
-        } else {
-            if (status >= AUDIO_STATUS_PLAY) {
-                if (status ++ > 5) {
-                    joyinside_log_debug("audio end.");
-                    audio_finish_event_send(__global_cloud->ws_handler, __global_cloud->msg);
-                    status = AUDIO_STATUS_START;
-                    //joyinside_player_stop();
-                }
-            }
-        }
- 
-        ret = select(fd + 1, &read_fds, &write_fds, &except_fds, &timeout);
-        if (ret < 0) {
-            joyinside_log_err("Select error: errno = %d", errno);
-            continue;
-        } else if (ret == 0) {
-            // 超时，继续下一次循环
-            //joyinside_log_debug("Select timeout");
-            #if 0
-            static int reset = 0;
-            if (reset ++ > 10) {
-                char *buf1 = malloc(1024);
-                memset(buf1, 0x00, 1024);
-                esp_audio_play((const int16_t *)buf1, 1024, 200/portTICK_PERIOD_MS);
-                free(buf1);
-            }
-            #endif
-            continue;
-        }
-        //joyinside_log_debug("select........");
-           
-        // 检查异常
-        if (FD_ISSET(fd, &except_fds)) {
-            joyinside_log_err("Socket %d exception", fd);
-            break;
-        }
-            
-        // 检查是否可读
-        if (FD_ISSET(fd, &read_fds)) {
-            ret = joyinside_ws_read(__global_cloud->ws_handler, readbuf, WS_READ_BUF_LEN, 3000);
-            if (ret <= 0) {
-                break; 
-            } else if (ret == 1) {
-                //control frame
-                continue;
-            }
-            readbuf[ret] = '\0';
-            //printf("readbuf: %s\n", readbuf);
-            joyinside_log_debug(">>>>recv .....");
-            cloud_recv_process((char *)readbuf);
-            //printf("ws read(%d): %s\n", ret, (char *)readbuf);
-        }
-            
-        // 检查是否可写
-        if (FD_ISSET(fd, &write_fds)) {
-            audio_message_send(__global_cloud->ws_handler, __global_cloud->msg, writebuf, (size_t)len);
-        }
-    }
-    if (readbuf) {
-        heap_caps_free(readbuf);
-        readbuf = NULL;
-    }
-    __global_cloud->status == JOYINSIDE_CLOUD_STATE_DISCONNECT;
-    return;
-#endif
-}
-
-void ai_cloud_task(void *arg)
-{
-    while(__global_cloud->running)
-    {
-        //joyinside_log_debug(">>>>>>>>>ai cloud status: %d\n", __global_cloud->status);
-        switch(__global_cloud->status) {
-            case JOYINSIDE_AI_CLOUD_STATE_START_CONNECT:
-                ai_cloud_connect();
-                break;
-            case JOYINSIDE_AI_CLOUD_STATE_CONNECT_SUCCESS:
-                __global_cloud->retry_count = 0;
-                joyinside_timer_reset(__global_cloud->timer, _PING_INTERVAL * 1000);
-                ai_cloud_process();
-                break;
-            case JOYINSIDE_AI_CLOUD_STATE_DISCONNECT:
-                joyinside_log_debug(">>>Status is disconnect to process.\n");
-                ai_cloud_disconnect();
-                //Change status to init wait next retry.
-                joyinside_ai_cloud_set_status(JOYINSIDE_AI_CLOUD_STATUS_INIT);
-                break;
-            default:
-                vTaskDelay(500/portTICK_PERIOD_MS);
-                break;
-        }
-    }
+    __global_cloud->process_task_hander = NULL;
     vTaskDelete(NULL);
 }
 
-int joyinside_cloud_is_conneced()
+int joyinside_cloud_connect()
 {
-    if (__global_cloud && __global_cloud->status == JOYINSIDE_AI_CLOUD_STATE_CONNECT_SUCCESS) {
-        return 1;
+    int ret = 0;
+    if (! __global_cloud->process_task_hander) {
+        joyinside_log_warn("stat create the joyinside process task.");
+        ret = xTaskCreate(joyinside_cloud_process, "ai_cloud", 8*1024, NULL, 16, &__global_cloud->process_task_hander);
+        if (ret != pdPASS) {
+            __global_cloud->process_task_hander = NULL;
+            joyinside_log_err("ai cloud task create failed = %d\n", errno);
+            ret = JOYINSIDE_ERR_FAIL;
+        } else {
+            joyinside_ai_cloud_set_status(JOYINSIDE_AI_CLOUD_STATE_START_CONNECT);
+        }
+        __global_cloud->running = 1;
+    } else {
+        joyinside_log_warn("alread connect joyinside cloud.");
+        audio_message_reset(__global_cloud->msg);
     }
-    return 0;
-}
-
-int joyinside_cloud_start_connect()
-{
-    if (__global_cloud->status != JOYINSIDE_AI_CLOUD_STATE_START_CONNECT &&
-        __global_cloud->status != JOYINSIDE_AI_CLOUD_STATE_CONNECT_SUCCESS) {
-            __global_cloud->status = JOYINSIDE_AI_CLOUD_STATE_START_CONNECT;
-    }
-    return 0;
+    return ret;
 }
