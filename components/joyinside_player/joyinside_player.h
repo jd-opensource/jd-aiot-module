@@ -2,10 +2,18 @@
 #ifndef _JOYINSIDE_PLAYER_H
 #define _JOYINSIDE_PLAYER_H
 
+struct opus_header {
+    char name[4];
+    uint16_t index;
+    uint16_t len;
+};
+
+#define OPUS_NAME "OPUS"
+
 #include "joyinside_err.h"
 joyinside_err_t joyinside_player_init();
 joyinside_err_t joyinside_player_play_wav_file(char *file_name);
-int joyinside_player_play_pcm(unsigned char *buf, int len);
+int joyinside_player_play_opus(unsigned char *buf, int len);
 void joyinside_player_finish();
 
 joyinside_err_t joyinside_player_state();
