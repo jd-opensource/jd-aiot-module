@@ -5,6 +5,8 @@
 #include <stdbool.h>
 #include "joyinside_time.h"
 
+#define USE_OPUS_ENCODE 1
+
 // 音频编码类型
 typedef enum {
     AUDIO_CODEC_PCM,

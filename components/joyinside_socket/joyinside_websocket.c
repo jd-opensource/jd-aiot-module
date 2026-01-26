@@ -151,9 +151,11 @@ void *joyinside_ws_default_connect(const char *url)
 
 void joyinside_ws_disconnect(void *ctx)
 {
-    network_t *pNetwork = (network_t *)ctx;
-    pNetwork->disconnect(pNetwork);
-    joyinside_network_delete(pNetwork);
+    if (ctx) {
+        network_t *pNetwork = (network_t *)ctx;
+        pNetwork->disconnect(pNetwork);
+        joyinside_network_delete(pNetwork);
+    }
 }
 
 static int _ws_write(network_t *pNetwork, int opcode, int mask_flag, const uint8_t *buffer, int len, uint32_t timeout_ms)
@@ -352,31 +354,18 @@ int joyinside_ws_read(void *ctx, uint8_t *buf, int len, uint32_t timeout_ms)
         joyinside_log_warn("read buf len(%d) too small, drop len %d", len, drop_len);
     }
     int rlen = 0;
-    if (payload_len) {
-        #if 0
-        while (rlen < payload_len) {
-            ret = joyinside_network_read_len(pNetwork, buf, payload_len, WS_READ_MAX_TIMEOUT);
-            if (ret == 0) {
-                joyinside_log_verbose("read time out %d .........", payload_len);
-                continue;
-            } else if ( ret < 0) {
-                break;
-            }
-            rlen += ret;
-        }
-        #else
+    if (payload_len > 0) {
         ret = joyinside_network_read_len(pNetwork, buf, payload_len, WS_READ_MAX_TIMEOUT);
-        #endif
         if (ret != payload_len) {
             joyinside_log_err("read payload_len err, ret=%d, want=%d", ret, payload_len);
             return -1;
         }
     }
 
-    if (drop_len) {
+    if (drop_len > 0) {
         joyinside_log_warn("need drop data len = %d", drop_len);
         uint8_t tmp_buf[512];
-        while (drop_len) {
+        while (drop_len > 0) {
             int len = drop_len;
             if (drop_len > sizeof(tmp_buf))
                 len = sizeof(tmp_buf);
@@ -387,7 +376,7 @@ int joyinside_ws_read(void *ctx, uint8_t *buf, int len, uint32_t timeout_ms)
             }
             drop_len -= len;
         }
-        if (drop_len) {
+        if (drop_len > 0) {
             joyinside_log_err("read payload_len(drop) err, remain=%d", drop_len);
             return -1;
         }

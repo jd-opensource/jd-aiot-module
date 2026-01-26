@@ -41,7 +41,7 @@ int audio_message_send(void *ctx, audio_message_t *msg,
                       const uint8_t *audio_data, size_t data_len) {
     //joyinside_log_debug("start send audio(%d).", data_len);
     if (!ctx || !msg || !audio_data || data_len == 0) {
-        joyinside_log_err("Invalid parameters");
+        joyinside_log_err("Invalid parameters, audio_message_send");
         return -1;
     }
     //joyinside_log_debug("sendbuf: %p", msg->send_buffer);
@@ -65,7 +65,9 @@ int audio_message_send(void *ctx, audio_message_t *msg,
     json_len += snprintf(msg->send_buffer + json_len, msg->send_buffer_len - json_len - 1, "%s", "\"}}");
    
     msg->index ++;
-    joyinside_log_debug("send msg index: %d, audio len: %d", msg->index, json_len);
+    if (msg->index % 100 == 0) {
+        joyinside_log_debug("send msg index: %d, audio len: %d", msg->index, json_len);
+    }
     //printf("audio send(%d): %s\n", json_len, msg->send_buffer);
     if (joyinside_ws_write_text(ctx, (uint8_t *)msg->send_buffer, json_len, 200) != 0 ) {
         joyinside_log_err("joyinside_ws_write_text err.\n");
@@ -124,7 +126,7 @@ int audio_init_event_send(void *ctx, audio_message_t *msg)
 {
 
     int ret = 0;
-     char *did = global_get_did();
+    char *did = global_get_did();
     char dev_token[64] = {0x00}, botid[64] = {0x00};
     ret = get_info_by_key(JOYINSIDE_KV_DEVICETOKEN, dev_token, sizeof(dev_token));
     if (ret == JOYINSIDE_OK) {
@@ -144,11 +146,12 @@ int audio_init_event_send(void *ctx, audio_message_t *msg)
         return -1;
     }
 
-#define AUDIO_FOMART "pcm"
+
 
 #ifdef USE_OPUS_ENCODE
-    #undef AUDIO_FOMART
     #define AUDIO_FOMART "opus"
+#else
+    #define AUDIO_FOMART "pcm"
 #endif
 
     snprintf((char *)json_str, 2048,
