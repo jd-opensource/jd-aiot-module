@@ -51,6 +51,8 @@
 
 #include "version.h"
 
+#define JOYINSIDE_WAKEUP_EVENT 0x10000
+
 void ntp_init();
 void ntp_restart(void);
 
@@ -99,16 +101,39 @@ static void flash_mount_init()
     }
 }
 
+void afe_status_process(int status, void *user_ptr)
+{
+    switch (status) {
+        case AFE_STATUS_VAD_WAKEUPE:
+            joyinside_set_event(JOYINSIDE_WAKEUP_EVENT);
+            break;
+        case AFE_STATUS_VAD_SILENCE:
+            break;
+        default:
+            break;
+    }
+}
+
 static void wake_up_process(int state, void *arg)
 {
     joyinside_log_debug(">>>>>>>> player wakup .....\n");
-    if (joyinside_cloud_is_conneced()) {
+    if (wifi_manager_is_connected()) {
+        joyinside_cloud_connect();
         joyinside_player_play_wav_file("/voice/welcome.wav");
     } else {
         joyinside_player_play_wav_file("/voice/net_error.wav");
         set_talk_status(0);
     }
-    
+
+        #if 0
+        if (joyinside_cloud_is_conneced()) {
+            joyinside_player_play_wav_file("/voice/welcome.wav");
+            set_talk_status(1);
+        } else {
+            joyinside_player_play_wav_file("/voice/net_error.wav");
+            set_talk_status(0);
+        }
+        #endif
 }
 
 void print_mem(char *msg)
@@ -307,7 +332,7 @@ static void connect_cloud()
     joyinside_iot_cloud_start();
 
     //Start to connect JoyInside AI cloud
-    joyinside_cloud_start_connect();
+    //joyinside_cloud_start_connect();
 }
 
 #define TMP_MAX_LEN 1024
@@ -426,7 +451,8 @@ static void joyinside_propare_init(int event, void *params)
 
 static void cloud_status_check(int event, void *params)
 {
-    if (joyinside_cloud_is_conneced() && joyinside_iot_cloud_is_connected()) {
+    //if (joyinside_cloud_is_conneced() && joyinside_iot_cloud_is_connected()) {
+    if (joyinside_iot_cloud_is_connected()) {
         set_system_status(JOYINSIDE_SYSTEM_STATUES_CONFIGED_WIFIED_CLOUDED);
     } else {
         set_system_status(JOYINSIDE_SYSTEM_STATUES_CONFIGED_WIFIED_NOT_CLOUD);
@@ -797,9 +823,11 @@ void joyinside_cloud_status(int state, void *usr_ptr)
         break;
     case JOYINSIDE_AI_CLOUD_STATE_CONNECT_SUCCESS:
         joyinside_set_event(JOYINSIDE_EVENT_AI_CLOUD_CONNECTED);
+        set_talk_status(1);
         break;
     case JOYINSIDE_AI_CLOUD_STATE_DISCONNECT:
         joyinside_set_event(JOYINSIDE_EVENT_AI_CLOUD_DISCONNECT);
+        set_talk_status(0);
         break;
     default:
         break;
@@ -833,7 +861,8 @@ void app_main(void)
     joyinside_event_init(0);
     joyinside_player_init();
 
-    afe_init(wake_up_process, NULL);
+    afe_init(afe_status_process, NULL);
+    joyinside_event_register(JOYINSIDE_WAKEUP_EVENT, wake_up_process, NULL);
 
     esp_audio_set_play_vol(PLAYER_DEFAULT_VOLUME);
 
