@@ -34,8 +34,8 @@ static void _free_mebedtls(tls_ctx_t *tls_ctx)
     mbedtls_x509_crt_free(&(tls_ctx->client_cert));
     mbedtls_x509_crt_free(&(tls_ctx->ca_cert));
     mbedtls_pk_free(&(tls_ctx->private_key));
-    mbedtls_ssl_free(&(tls_ctx->ssl));
     mbedtls_ssl_config_free(&(tls_ctx->ssl_conf));
+    mbedtls_ssl_free(&(tls_ctx->ssl));
     mbedtls_ctr_drbg_free(&(tls_ctx->ctr_drbg));
     mbedtls_entropy_free(&(tls_ctx->entropy));
 
@@ -277,7 +277,7 @@ int joyinside_tls_read(void *ctx, unsigned char *buf, size_t len, uint32_t timeo
         joyinside_log_err("mbedtls_ssl_read failed: 0x%04x", ret < 0 ? -ret : ret);
         return ret;
     }
-
+    
     return 0;
 }
 
