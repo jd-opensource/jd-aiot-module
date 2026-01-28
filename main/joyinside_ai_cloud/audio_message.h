@@ -47,6 +47,8 @@ int audio_init_event_send(void *ctx, audio_message_t *msg);
 
 int audio_ping_send(void *ctx, audio_message_t *msg);
 
+int audio_interrupt_send(void *ctx, audio_message_t *msg);
+
 /**
  * @brief 释放音频消息资源
  * @param msg 音频消息结构指针
