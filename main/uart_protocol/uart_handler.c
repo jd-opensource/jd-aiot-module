@@ -20,6 +20,10 @@
 #define UART_TX_PIN         GPIO_NUM_4
 #define UART_RX_PIN         GPIO_NUM_5
 
+#define UART_STANDBY_BAUD_ENABLE_IO         GPIO_NUM_10
+#define UART_STANDBY_BAUD_RATE  9600
+
+
 // 数据包缓冲区结构
 typedef struct {
     uint8_t buffer[PACKET_BUFFER_SIZE];
@@ -160,10 +164,32 @@ static void uart_send_data(const uint8_t *data, uint16_t length)
     uart_write_bytes(UART_PORT_NUM, (const char *)data, length);
 }
 
+int gpio_init_and_read(gpio_num_t gpio, bool pullup)
+{
+    gpio_config_t cfg = {
+        .pin_bit_mask = 1ULL << gpio,
+        .mode = GPIO_MODE_INPUT,
+        .pull_up_en = pullup ? GPIO_PULLUP_ENABLE : GPIO_PULLUP_DISABLE,
+        .pull_down_en = pullup ? GPIO_PULLDOWN_DISABLE : GPIO_PULLDOWN_ENABLE,
+    };
+
+    gpio_config(&cfg);
+
+    vTaskDelay(pdMS_TO_TICKS(10));
+    return gpio_get_level(gpio);
+}
+
 void uart_init(void)
 {
+    int standby_baud_enable = gpio_init_and_read(UART_STANDBY_BAUD_ENABLE_IO, true);
+
+    int baud_rate = UART_BAUD_RATE;
+    if (!standby_baud_enable) {
+        baud_rate = UART_STANDBY_BAUD_RATE;
+    }
+
     uart_config_t uart_config = {
-        .baud_rate = UART_BAUD_RATE,
+        .baud_rate = baud_rate,
         .data_bits = UART_DATA_8_BITS,
         .parity = UART_PARITY_DISABLE,
         .stop_bits = UART_STOP_BITS_1,
