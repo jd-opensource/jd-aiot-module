@@ -122,7 +122,7 @@ static void wake_up_process(int state, void *arg)
         joyinside_player_play_wav_file("/voice/welcome.wav");
     } else {
         joyinside_player_play_wav_file("/voice/net_error.wav");
-        set_talk_status(0);
+        //set_talk_status(0);
     }
 
         #if 0
@@ -324,7 +324,7 @@ static void net_ready(int event, void *params)
 
 static void connect_cloud()
 {
-    if (joyinside_cloud_is_conneced() && joyinside_iot_cloud_is_connected()) {
+    if (joyinside_iot_cloud_is_connected()) {
         return;
     }
     set_system_status(JOYINSIDE_SYSTEM_STATUES_CONFIGED_WIFIED_NOT_CLOUD);
