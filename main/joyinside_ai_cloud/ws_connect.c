@@ -49,6 +49,8 @@
 #include "state.h"
 #include "joyinside_event.h"
 
+#include "joyinside_mutex.h"
+
 #ifdef USE_OPUS_ENCODE
 #include "opus.h"
 #endif
@@ -81,6 +83,7 @@ struct joyinside_cloud {
     int status;
     int running;
     void *ws_handler;
+    joyinside_mutex_t *mutex;
     joyinside_timer_t *timer;
     TaskHandle_t process_task_hander;
     TaskHandle_t send_task_hander;
@@ -130,8 +133,15 @@ void joyinside_cloud_deinit()
     audio_message_free(__global_cloud->msg);
     if (__global_cloud->recv_audio_data) {
         heap_caps_free(__global_cloud->recv_audio_data);
+        __global_cloud->recv_audio_data = NULL;
     }
+    if (__global_cloud->mutex) {
+        joyinside_mutex_destory(__global_cloud->mutex);
+        __global_cloud->mutex = NULL;
+    }
+
     free(__global_cloud);
+    __global_cloud = NULL;
 }
 
 int joyinside_cloud_init(joyinside_cloud_status_cb status_cb, void *user_ptr)
@@ -143,6 +153,7 @@ int joyinside_cloud_init(joyinside_cloud_status_cb status_cb, void *user_ptr)
             return JOYINSIDE_ERR_NO_MEM;
         }
         memset(__global_cloud, 0x00, sizeof(joyinside_cloud_t));
+        
     }
 
     if (!__global_cloud->msg) {
@@ -166,6 +177,15 @@ int joyinside_cloud_init(joyinside_cloud_status_cb status_cb, void *user_ptr)
         memset(__global_cloud->recv_audio_data, 0x00, AUDIO_CACHE_SIZE);
     }
     __global_cloud->recv_audio_data_len = 0;
+
+    if (!__global_cloud->mutex ) {
+        __global_cloud->mutex = joyinside_mutex_create();
+        if (!__global_cloud->mutex) {
+            joyinside_log_err("OOM at create mutex in joyinside cloud init.");
+            joyinside_cloud_deinit();
+            return JOYINSIDE_ERR_FAIL;
+        }
+    } 
 
     //__global_cloud->running = 1;
 
@@ -380,7 +400,9 @@ static void cloud_recv_process(cJSON *root)
         if ((strlen("TTS_COMPLETE") == strlen(eventType_obj->valuestring)) &&
             (strncmp( eventType_obj->valuestring, "TTS_COMPLETE", strlen(eventType_obj->valuestring)) == 0)) {
             tts_complete_event(NULL);
-      
+        } else if ( (strlen("CALL_AGENT_INTERRUPTED") == strlen(eventType_obj->valuestring)) && 
+            (strncmp( eventType_obj->valuestring, "CALL_AGENT_INTERRUPTED", strlen(eventType_obj->valuestring)) == 0)) {
+                __global_cloud->recv_audio_data_len = 0;
         } else if ((strlen("VOICE_CHAT_EXIT_EVENT") == strlen(eventType_obj->valuestring)) &&
             (strncmp( eventType_obj->valuestring, "VOICE_CHAT_EXIT_EVENT", strlen(eventType_obj->valuestring)) == 0)) {
                 joyinside_log_debug("VOICE_CHAT_EXIT_EVENT. need close the ws connect. and exit this tolk");
@@ -489,6 +511,7 @@ static void joyinside_cloud_send_task(void *arg)
             olen = opus_encode(encoder, buff, len, opus_buff, OPUS_BUFF_SIZE);
             if (olen > 1) {
                 if (audio_message_send(__global_cloud->ws_handler, __global_cloud->msg, opus_buff, (size_t)olen) < 0) {
+                    joyinside_log_err("audio_message_send error.");
                     break;
                 } else {
                      //Do nothing
@@ -520,8 +543,10 @@ joyinside_cloud_send_task_end:
 
     __global_cloud->running = 0;
     //joyinside_cloud_disconnect(0);
-    joyinside_ws_disconnect(__global_cloud->ws_handler);
-    __global_cloud->ws_handler = NULL;
+    joyinside_mutex_lock(__global_cloud->mutex);
+    //joyinside_ws_disconnect(__global_cloud->ws_handler);
+    //__global_cloud->ws_handler = NULL;
+    joyinside_mutex_unlock(__global_cloud->mutex);
     joyinside_log_info("ws audio send task stop.");
     vTaskDelete(NULL);
 }
@@ -549,6 +574,8 @@ static void joyinside_cloud_process(void *arg)
             goto joyinside_cloud_process_end;
         }
     }
+
+    __global_cloud->recv_audio_data_len = 0;
 
     joyinside_ai_cloud_set_status(JOYINSIDE_AI_CLOUD_STATE_CONNECT_SUCCESS);
 
@@ -634,8 +661,7 @@ static void joyinside_cloud_process(void *arg)
 joyinside_cloud_process_end:
 
     __global_cloud->running = 0;
-    joyinside_ws_disconnect(__global_cloud->ws_handler);
-    __global_cloud->ws_handler = NULL;
+    
     joyinside_log_debug(">>>>>>>>>>> stop process ");
     while (__global_cloud->send_task_hander && eTaskGetState(__global_cloud->send_task_hander) != eDeleted) {
         vTaskDelay(pdMS_TO_TICKS(100)); // 延迟一段时间，避免频繁查询
@@ -643,6 +669,11 @@ joyinside_cloud_process_end:
     __global_cloud->send_task_hander = NULL;
     joyinside_log_debug(">>>>>>>>>>> process end to disconnect the ws connect");
     
+    joyinside_mutex_lock(__global_cloud->mutex);
+    joyinside_ws_disconnect(__global_cloud->ws_handler);
+    __global_cloud->ws_handler = NULL;
+    joyinside_mutex_unlock(__global_cloud->mutex);
+
 
     joyinside_ai_cloud_set_status(JOYINSIDE_AI_CLOUD_STATE_DISCONNECT);
 
@@ -678,6 +709,7 @@ int joyinside_cloud_connect()
         __global_cloud->running = 1;
     } else {
         joyinside_log_warn("alread connect joyinside cloud.");
+        audio_interrupt_send(__global_cloud->process_task_hander, __global_cloud->msg);
         audio_message_reset(__global_cloud->msg);
     }
     return ret;
