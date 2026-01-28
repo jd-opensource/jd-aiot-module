@@ -251,7 +251,8 @@ static int _ws_handle_control_frame(network_t *pNetwork, uint32_t timeout_ms, ui
     }
 
     if (payload_len) {
-        int ret = joyinside_network_read_len(pNetwork, buf, payload_len, timeout_ms);
+        //int ret = joyinside_network_read_len(pNetwork, buf, payload_len, timeout_ms);
+        int ret = pNetwork->read(pNetwork, buf, payload_len, timeout_ms);
         if (ret != payload_len) {
             joyinside_log_err("Control frame (opcode=%d) payload read failed (payload_len=%d, read_len=%d)", opcode, payload_len, ret);
             return -1;
@@ -355,7 +356,8 @@ int joyinside_ws_read(void *ctx, uint8_t *buf, int len, uint32_t timeout_ms)
     }
     int rlen = 0;
     if (payload_len > 0) {
-        ret = joyinside_network_read_len(pNetwork, buf, payload_len, WS_READ_MAX_TIMEOUT);
+        //ret = joyinside_network_read_len(pNetwork, buf, payload_len, WS_READ_MAX_TIMEOUT);
+        ret = pNetwork->read(pNetwork, buf, payload_len, WS_READ_MAX_TIMEOUT);
         if (ret != payload_len) {
             joyinside_log_err("read payload_len err, ret=%d, want=%d", ret, payload_len);
             return -1;
@@ -369,7 +371,8 @@ int joyinside_ws_read(void *ctx, uint8_t *buf, int len, uint32_t timeout_ms)
             int len = drop_len;
             if (drop_len > sizeof(tmp_buf))
                 len = sizeof(tmp_buf);
-            ret = joyinside_network_read_len(pNetwork, tmp_buf, len, WS_READ_MAX_TIMEOUT);
+            //ret = joyinside_network_read_len(pNetwork, tmp_buf, len, WS_READ_MAX_TIMEOUT);
+            ret = pNetwork->read(pNetwork, tmp_buf, len, WS_READ_MAX_TIMEOUT);
             if (ret != len) {
                 joyinside_log_err("read payload_len(drop) err, ret=%d, want=%d", ret, len);
                 break;
