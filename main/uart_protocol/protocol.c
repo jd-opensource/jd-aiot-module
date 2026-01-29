@@ -447,8 +447,8 @@ void protocol_write_tts_sentence(uint8_t *data, uint16_t len, void *user_data)
     uart_protocol_send(PROTOCOL_CMD_TTS_SENTENCE, PROTOCOL_CMD_TTS_SENTENCE_RSP, data, len, 0, NULL, NULL);
 }
 
-#define READ_OTA_START_SUCEESS      (0x00)
-#define READ_OTA_START_FAIL         (0x01)
+#define READ_OTA_START_SUCEESS      (0x01)
+#define READ_OTA_START_FAIL         (0x00)
 #define VERSION_LEN_MAX             (32)
 #define CRC32_SIZE                  (4)
 #define MD5_SIZE                    (16)
@@ -489,8 +489,8 @@ void protocol_read_ota_start(uint8_t *data, uint16_t len, void *user_data)
     send_offset += strlen(param->version);
 
     PAYLOAD_SET_UINT32(payload, send_offset, param->crc32);
-    memcpy(&payload[send_offset], param->md5, strlen(param->md5));
-    send_offset += strlen(param->md5);
+    memcpy(&payload[send_offset], param->md5, XMODEM_OTA_MD5_MAX_LEN);
+    send_offset += XMODEM_OTA_MD5_MAX_LEN;
 
     joyinside_log_info("ota start success, fireware size: %d, crc32: %u, md5: %s", param->fireware_size, param->crc32, param->md5);
     if (uart_enter_xmodem_mode(param->fireware_path, param->fireware_size) != JOYINSIDE_ERR_OK) {

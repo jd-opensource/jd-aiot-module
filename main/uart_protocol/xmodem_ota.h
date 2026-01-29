@@ -16,8 +16,8 @@ int xmodem_stop(void);
 #define XMODEM_OTA_VERSION_MAX_LEN          (32)
 #define XMODEM_OTA_TYPE_MAX_LEN             (16)
 #define XMODEM_OTA_FIREWARE_NAME_MAX_LEN    (64)
-#define XMODEM_OTA_MD5_MAX_LEN              (33)
-#define XMODEM_OTA_SHA256_MAX_LEN           (65)
+#define XMODEM_OTA_MD5_MAX_LEN              (32)
+#define XMODEM_OTA_SHA256_MAX_LEN           (64)
 
 typedef struct {
     char url[XMODEM_OTA_URL_MAX_LEN];

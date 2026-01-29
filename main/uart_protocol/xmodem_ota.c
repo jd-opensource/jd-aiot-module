@@ -200,12 +200,14 @@ static void protocol_write_ota_start_rsp(uint8_t *data, uint16_t len, void *user
     xiot_ota_param_t *param = (xiot_ota_param_t *)user_data;
     uint8_t result = data[0];
     if (result == 0) {
-        joyinside_log_info("start ota success");
-        int ret = uart_enter_xmodem_mode(param->fireware_path, param->fireware_size);
-        if (ret != JOYINSIDE_ERR_OK) {
-            joyinside_log_err("enter xmodem mode failed");
-            // 重试处理
-        }
+        joyinside_log_info("protocol_write_ota_start_rsp: start ota success");
+        // int ret = uart_enter_xmodem_mode(param->fireware_path, param->fireware_size);
+        // if (ret != JOYINSIDE_ERR_OK) {
+        //     joyinside_log_err("enter xmodem mode failed");
+        //     // 重试处理
+        // }
+    } else {
+        joyinside_log_info("protocol_write_ota_start_rsp: ota busy");
     }
 
     heap_caps_free(user_data);
@@ -230,7 +232,7 @@ int xmodem_ota_start_at_protocol(void *user_data)
     PAYLOAD_SET_UINT32(payload, offset, param->crc32);
 
     memcpy((payload + offset), param->md5, XMODEM_OTA_MD5_MAX_LEN);
-    offset += str_len;
+    offset += XMODEM_OTA_MD5_MAX_LEN;
 
     uart_protocol_send(PROTOCOL_CMD_WRITE_OTA_START,
                         PROTOCOL_CMD_WRITE_OTA_START_RSP,
