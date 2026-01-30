@@ -185,7 +185,11 @@ int xmodem_transmit_process(xmodem_handle_t handle, uint32_t current_time)
             }
 
             if (ctx->inbound == ACK) {
-                ctx->packet_id++;
+                if (ctx->packet_id == 0xFF) {
+                    ctx->packet_id = 0x01;
+                } else {
+                    ctx->packet_id++;
+                }
                 ctx->payload_pos += XMODEM_BLOCK_SIZE;
                 ctx->state = XMODEM_TRANSMIT_C_ACK_RECEIVED;
                 // int percent = ctx->payload_pos * 100 / ctx->payload_size;
