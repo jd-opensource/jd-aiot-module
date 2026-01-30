@@ -61,9 +61,10 @@ void *xmodem_start(char *fireware_path, size_t fireware_size)
         joyinside_log_err("open file %s failed", fireware_path);
         goto xmodem_start_failed;
     }
-    _g_xmodem->ota_file_size = fireware_size;
+    size_t mod_num = fireware_size % XMODEM_BLOCK_SIZE;
+    _g_xmodem->ota_file_size = fireware_size + XMODEM_BLOCK_SIZE - mod_num;
 
-    _g_xmodem->xmodem = xmodem_transmit_create(fireware_size);
+    _g_xmodem->xmodem = xmodem_transmit_create(_g_xmodem->ota_file_size);
     if (!_g_xmodem->xmodem) {
         joyinside_log_err("create xmodem transmitter failed");
         goto xmodem_start_failed;
