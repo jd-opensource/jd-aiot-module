@@ -2,6 +2,7 @@
 #define __AIR_CONDITIONER_H__
 
 #include "esp_err.h"
+#include <stdbool.h>
 
 typedef struct timer_prop{
     uint32_t timestamp_sec;

@@ -3,11 +3,11 @@
 #include "hal_kv_db.h"
 #include "hal_log.h"
 #include "object_model.h"
-#include "ac_protocol.h"
 #include "timer_scheduler.h"
 #include "air_conditioner_timer.h"
 #include "cloud.h"
 #include "global.h"
+#include "protocol.h"
 
 
 #define TIMER_DEFAULT_NAME      "timer"
@@ -26,11 +26,9 @@ static void air_conditioner_timer_cb(void *user_data)
         hal_log_err("timer callbakc user_data is null");
     }
     timer_prop_t *timer_p = (timer_prop_t *)user_data;
-    ac_set_value_t val = {0};
-    val.type = XIOT_PROPERTY_TYPE_BOOL;
-    val.val_bool = timer_p->on_off;
-    ac_set_command_status(AC_CMD_POWER, val);
-    ac_send_protocol();
+
+    uint8_t payload = (uint8_t)timer_p->on_off;
+    protocol_request(PROTOCOL_CMD_TIMER_SWITCH, &payload, 1, NULL);
 
     timer_p->valid = false;
     set_timer_props();
@@ -56,23 +54,23 @@ static void air_conditioner_timer_cb(void *user_data)
             return;
         }
 
-        props->infos[TIMER_COMBINATION_TIME].piid = AC_PIID_TIME;
+        props->infos[TIMER_COMBINATION_TIME].piid = XIOT_PIID_TIME;
         props->vals[TIMER_COMBINATION_TIME].type = XIOT_PROPERTY_TYPE_UINT32;
         props->vals[TIMER_COMBINATION_TIME].u = timer_p->timestamp_sec;
 
-        props->infos[TIMER_COMBINATION_TIME].piid = AC_PIID_SWITCH;
+        props->infos[TIMER_COMBINATION_TIME].piid = XIOT_PIID_SWITCH;
         props->vals[TIMER_COMBINATION_TIME].type = XIOT_PROPERTY_TYPE_BOOL;
         props->vals[TIMER_COMBINATION_TIME].u = timer_p->on_off;
 
-        props->infos[TIMER_COMBINATION_TIME].piid = AC_PIID_VAL;
+        props->infos[TIMER_COMBINATION_TIME].piid = XIOT_PIID_VAL;
         props->vals[TIMER_COMBINATION_TIME].type = XIOT_PROPERTY_TYPE_BOOL;
         props->vals[TIMER_COMBINATION_TIME].u = timer_p->valid;
         
-        props->infos[TIMER_COMBINATION_TIME].piid = AC_PIID_COUNTDOWN;
+        props->infos[TIMER_COMBINATION_TIME].piid = XIOT_PIID_COUNTDOWN;
         props->vals[TIMER_COMBINATION_TIME].type = XIOT_PROPERTY_TYPE_UINT32;
         props->vals[TIMER_COMBINATION_TIME].u = timer_p->countdown_sec;
 
-        props->infos[TIMER_COMBINATION_COUNTDOWN].piid = AC_PIID_COUNTDOWN;
+        props->infos[TIMER_COMBINATION_COUNTDOWN].piid = XIOT_PIID_COUNTDOWN;
         props->vals[TIMER_COMBINATION_COUNTDOWN].type = XIOT_PROPERTY_TYPE_UINT32;
         props->vals[TIMER_COMBINATION_COUNTDOWN].u = timer_p->countdown_sec;
     } else {
@@ -90,15 +88,15 @@ static void air_conditioner_timer_cb(void *user_data)
             free(props);
             return;
         }
-        props->infos[TIMER_COMBINATION_TIME].piid = AC_PIID_TIME;
+        props->infos[TIMER_COMBINATION_TIME].piid = XIOT_PIID_TIME;
         props->vals[TIMER_COMBINATION_TIME].type = XIOT_PROPERTY_TYPE_UINT32;
         props->vals[TIMER_COMBINATION_TIME].u = timer_p->timestamp_sec;
 
-        props->infos[TIMER_COMBINATION_SWITCH].piid = AC_PIID_SWITCH;
+        props->infos[TIMER_COMBINATION_SWITCH].piid = XIOT_PIID_SWITCH;
         props->vals[TIMER_COMBINATION_SWITCH].type = XIOT_PROPERTY_TYPE_BOOL;
         props->vals[TIMER_COMBINATION_SWITCH].u = timer_p->on_off;
 
-        props->infos[TIMER_COMBINATION_VAL].piid = AC_PIID_VAL;
+        props->infos[TIMER_COMBINATION_VAL].piid = XIOT_PIID_VAL;
         props->vals[TIMER_COMBINATION_VAL].type = XIOT_PROPERTY_TYPE_BOOL;
         props->vals[TIMER_COMBINATION_VAL].u = timer_p->valid;
     }
@@ -106,7 +104,7 @@ static void air_conditioner_timer_cb(void *user_data)
     xcp_client_get_packet_id(get_xcp_client_ctx(), ids);
     xiot_prop_info_t xiot_info  = {0};
     xiot_info.did = global_did_get();
-    xiot_info.siid = AC_SRV_TIMER;
+    xiot_info.siid = XIOT_SRV_TIMER;
     xiot_info.piid = timer_p->piid;
 
     xiot_prop_val_t xiot_val = {0};
@@ -161,7 +159,7 @@ int timer_props_reset(void)
 int air_conditioner_set_timer(uint32_t piid, uint32_t timestamp, uint32_t countdown_sec, bool on_off, bool valid)
 {
     timer_task_t *task = NULL;
-    if (piid == AC_PIID_COUNTDOWN_TIMER) {
+    if (piid == XIOT_PIID_COUNTDOWN_TIMER) {
         delete_oneshot_task(timer_props[TIMER_PROP_MAX_NUM - 1].timer_id);
         timer_props[TIMER_PROP_MAX_NUM - 1].is_countdown = true;
         timer_props[TIMER_PROP_MAX_NUM - 1].timestamp_sec = timestamp;
@@ -180,7 +178,7 @@ int air_conditioner_set_timer(uint32_t piid, uint32_t timestamp, uint32_t countd
             timer_props[TIMER_PROP_MAX_NUM - 1].timer_id = 0;
         }
     } else {
-        int index = piid - AC_PIID_TIMER_1;
+        int index = piid - XIOT_PIID_TIMER_1;
         delete_oneshot_task(timer_props[index].timer_id);
         timer_props[index].is_countdown = false;
         timer_props[index].timestamp_sec = timestamp;
@@ -210,8 +208,8 @@ int air_conditioner_set_timer(uint32_t piid, uint32_t timestamp, uint32_t countd
 
 timer_prop_t *air_conditioner_get_timer(uint32_t piid)
 {
-    if ((piid < AC_PIID_TIMER_MAX) && (piid >= AC_PIID_TIMER_1)) {
-        return &timer_props[piid - AC_PIID_TIMER_1];
+    if ((piid < XIOT_PIID_TIMER_MAX) && (piid >= XIOT_PIID_TIMER_1)) {
+        return &timer_props[piid - XIOT_PIID_TIMER_1];
     } else {
         return &timer_props[TIMER_PROP_MAX_NUM - 1];
     }
