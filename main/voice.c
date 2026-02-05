@@ -7,10 +7,10 @@
 #include "voice.h"
 #include "hal_log.h"
 #include "xcp_client.h"
-#include "transmission_timing.h"
 
 #include "ws_params.h"
 #include "global.h"
+#include "cloud.h"
 #include "event_definitions.h"
 
 
@@ -250,6 +250,9 @@ void voice_process_handler(void)
 char session_id[UUID_STRING_LEN +1];
 int voice_start_transmission(void)
 {
+    if (!global_botid_get()) {
+        return -1;
+    }
     ws_auth_config ws_auth_conf = {
         .accessKeyID = ai_config.accesskey,
         .accessKeySecret = ai_config.secretkey,
@@ -279,10 +282,6 @@ int voice_start_transmission(void)
 
 int voice_stop_transmission(void)
 {
-    // 记录语音传输结束时间（时间点1）
-#if VOICE_TRANSMISSION_TIMING_FLAG
-    transmission_timing_record_transmission_end();
-#endif
     int len = 200;
     char buff[200];
     char id[21];
