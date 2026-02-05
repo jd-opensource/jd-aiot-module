@@ -11,6 +11,7 @@
 #include "xcp_client.h"
 #include "timestamp_calc.h"
 #include "ws_params.h"
+#include "cloud.h"
 
 static uint64_t cli_tx_time = 0;
 static uint64_t g_time_sync_timer = 0;

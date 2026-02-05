@@ -14,91 +14,7 @@
 #include "sys/time.h"
 
 #include "hal_log.h"
-
-// 生成 UUID
-int uuid_generate(char uuid[37])
-{
-    hal_log_debug("Starting UUID generation");
-    
-    // 使用esp_timer获取高精度时间戳
-    int64_t timestamp = get_timestamp_ms();
-    
-    // 使用时间戳的低32位作为time_low
-    uint32_t time_low = (uint32_t)(timestamp & 0xFFFFFFFF);
-    
-    // 使用时间戳的高16位作为time_mid
-    uint16_t time_mid = (uint16_t)((timestamp >> 32) & 0xFFFF);
-    
-    // 设置version 4 (随机生成)并使用esp_random()作为time_hi
-    uint16_t time_hi_and_version = (uint16_t)(esp_random() & 0x0FFF) | 0x4000;
-    
-    // 设置变体位(RFC 4122)并使用esp_random()
-    uint8_t clock_seq_hi_and_reserved = (uint8_t)((esp_random() & 0x3F) | 0x80);
-    uint8_t clock_seq_low = (uint8_t)(esp_random() & 0xFF);
-    
-    // 生成随机node值
-    uint8_t node[6];
-    uint32_t random_value = esp_random();
-    for (int i = 0; i < 6; i++) {
-        if (i % 4 == 0) {
-            random_value = esp_random();
-        }
-        node[i] = (uint8_t)(random_value >> ((i % 4) * 8));
-    }
-    hal_log_debug("UUID generated successfully");
-
-    snprintf(uuid, UUID_STRING_LEN+1, "%08" PRIx32 "-%04" PRIx16 "-%04" PRIx16 "-%02x%02x-%02x%02x%02x%02x%02x%02x",
-        time_low,
-        time_mid,
-        time_hi_and_version,
-        clock_seq_hi_and_reserved,
-        clock_seq_low,
-        node[0], node[1], node[2],
-        node[3], node[4], node[5]);
-    
-    uuid[UUID_STRING_LEN] = '\0';
-
-    return 0;
-}
-
-int random_number(int min, int max)
-{
-    uint32_t random_value = esp_random();
-    return min + (random_value % (max - min + 1));
-}
-
-// 随机生成字符串函数
-int random_string(char *str, int length) 
-{
-    if (!str || length <= 0) {
-        return -1;
-    }
-    const char charset[] = "123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
-    int charset_size = sizeof(charset) - 1;
-    
-    for (int i = 0; i < length; i++) {
-        int index = random_number(0, charset_size - 1);
-        str[i] = charset[index];
-    }
-    
-    str[length] = '\0';
-    return 0;
-}
-
-uint64_t get_timestamp_ms(void)
-{
-    struct timeval tv;
-    gettimeofday(&tv, NULL);
-    uint64_t timestamp = (uint64_t)tv.tv_sec * 1000 + (uint64_t)tv.tv_usec / 1000;
-    hal_log_debug("Current timestamp: %llu ms", (unsigned long long)timestamp);
-    return timestamp;
-}
-
-uint64_t get_timestamp_sec(void)
-{
-    int64_t time_ms = get_timestamp_ms();
-    return (uint64_t)(time_ms / 1000);
-}
+#include "hal_time.h"
 
 char* ws_generate_auth_params(const ws_auth_config *auth, char access_sign[33])
 {
@@ -123,16 +39,15 @@ char* ws_generate_auth_params(const ws_auth_config *auth, char access_sign[33])
     char *params = NULL;
     #define NONCE_LEN 16
     char nonce[NONCE_LEN+1] = {0x00};
-    if (random_string(nonce, sizeof(nonce)-1) != 0) {
+    if (hal_random_string(nonce, sizeof(nonce)-1) != 0) {
         hal_log_err("Failed to generate nonce");
         goto ws_generate_auth_params_finish;
     }
     hal_log_debug("Generated nonce successfully: %s", nonce);
 
-    uint64_t timestamp = get_timestamp_ms();
-    #define TIMESTAMP_STRING_LEN 21
+    #define TIMESTAMP_STRING_LEN 32
     char timestamp_str[TIMESTAMP_STRING_LEN] = {0x00};
-    snprintf(timestamp_str, sizeof(timestamp_str)-1, "%llu", (unsigned long long)timestamp);
+    hal_timestamp_ms_str(timestamp_str);
     hal_log_debug("Using timestamp: %s", timestamp_str);
 
     char signature[33] = {0}; // 32 chars for hex string + null terminator
@@ -188,4 +103,75 @@ ws_generate_auth_params_finish:
         hal_log_err("Failed to generate authentication parameters");
     }
     return params;
+}
+
+
+// Base64Url编码表（与标准base64不同，使用'-'和'_'替代'+'和'/'）
+static const char base64url_table[] = {
+    'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M',
+    'N', 'O', 'P', 'Q', 'R', 'S', 'T', 'U', 'V', 'W', 'X', 'Y', 'Z',
+    'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l', 'm',
+    'n', 'o', 'p', 'q', 'r', 's', 't', 'u', 'v', 'w', 'x', 'y', 'z',
+    '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '-', '_'
+};
+/**
+ * Base64Url编码函数
+ * @param input 输入数据（二进制数据）
+ * @param input_len 输入数据长度
+ * @param output_len 输出：编码后字符串长度（不包括终止符）
+ * @return 编码后的字符串（需要调用者free），失败返回NULL
+ */
+char* base64url_encode(const unsigned char* input, size_t input_len, size_t* output_len) 
+{
+    if (input == NULL || output_len == NULL) {
+        return NULL;
+    }
+    
+    // 计算输出缓冲区大小（每3个字节编码为4个字符）
+    size_t output_size = ((input_len + 2) / 3) * 4 + 1; // +1 for null terminator
+    
+    char* output = (char*)malloc(output_size);
+    if (output == NULL) {
+        return NULL;
+    }
+    
+    size_t i = 0, j = 0;
+    
+    // 处理完整的3字节组
+    for (; i + 2 < input_len; i += 3) {
+        unsigned char byte1 = input[i];
+        unsigned char byte2 = input[i + 1];
+        unsigned char byte3 = input[i + 2];
+        
+        // 将3个字节（24位）分成4个6位组
+        output[j++] = base64url_table[byte1 >> 2];
+        output[j++] = base64url_table[((byte1 & 0x03) << 4) | (byte2 >> 4)];
+        output[j++] = base64url_table[((byte2 & 0x0F) << 2) | (byte3 >> 6)];
+        output[j++] = base64url_table[byte3 & 0x3F];
+    }
+    
+    // 处理剩余字节
+    if (i < input_len) {
+        unsigned char byte1 = input[i];
+        
+        if (i + 1 == input_len) {
+            // 剩余1个字节
+            output[j++] = base64url_table[byte1 >> 2];
+            output[j++] = base64url_table[(byte1 & 0x03) << 4];
+            // 注意：base64url通常省略填充字符'='
+        } else {
+            // 剩余2个字节
+            unsigned char byte2 = input[i + 1];
+            
+            output[j++] = base64url_table[byte1 >> 2];
+            output[j++] = base64url_table[((byte1 & 0x03) << 4) | (byte2 >> 4)];
+            output[j++] = base64url_table[(byte2 & 0x0F) << 2];
+            // 注意：base64url通常省略填充字符'='
+        }
+    }
+    
+    output[j] = '\0'; // 添加字符串终止符
+    *output_len = j;
+    
+    return output;
 }
