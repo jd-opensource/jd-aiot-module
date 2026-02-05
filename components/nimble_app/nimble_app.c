@@ -27,7 +27,7 @@ void ble_store_config_init(void);
 
 /* Server相关全局变量 */
 static uint8_t _running = 0;
-static uint8_t _svc_dat[22];
+static uint8_t _svc_dat[24];
 static uint8_t _dev_mac[6];
 
 /* ========== Server功能实现 ========== */
@@ -40,7 +40,7 @@ static uint8_t _dev_mac[6];
  * @param mac MAC地址
  * @return 服务数据长度
  */
-static int svc_dat_set(uint8_t *svc_dat, uint32_t pid, const char *did, const uint8_t *mac)
+static int svc_dat_set(uint8_t *svc_dat, uint32_t pid, const char *did, const uint8_t *mac, uint16_t model_id)
 {
     int svc_len = 0;
 
@@ -77,6 +77,9 @@ static int svc_dat_set(uint8_t *svc_dat, uint32_t pid, const char *did, const ui
     // mac
     memcpy(svc_dat + svc_len, reversed_mac, 6);
     svc_len += 6;
+
+    svc_dat[svc_len++] = (model_id >> 8) & 0xFF;
+    svc_dat[svc_len++] = (model_id) & 0xFF;
 
     return svc_len;
 }
@@ -194,7 +197,7 @@ static void nimble_host_task(void *param)
  * @param mac MAC地址
  * @param pid 产品ID
  */
-void nimble_app_start(const char *name, const char *did, const uint8_t *mac, uint32_t pid)
+void nimble_app_start(const char *name, const char *did, const uint8_t *mac, uint32_t pid, uint16_t model_id)
 {
     if (_running) {
         hal_log_info("NimBLE is running!");
@@ -221,7 +224,7 @@ void nimble_app_start(const char *name, const char *did, const uint8_t *mac, uin
     nimble_client_init();
 
     /* 设置服务数据和设备信息 */
-    svc_dat_set(_svc_dat, pid, did, mac);
+    svc_dat_set(_svc_dat, pid, did, mac, model_id);
     memcpy(_dev_mac, mac, 6);
 
     /* 设置默认设备名称 */
