@@ -18,7 +18,9 @@ typedef enum {
     WIFI_MGR_CONNECTING,
     WIFI_MGR_CONNECTED,
     WIFI_MGR_DISCONNECTED,
-    WIFI_MGR_FAILED
+    WIFI_MGR_FAILED,
+    WIFI_MGR_PASSWORD_ERROR,
+    WIFI_MGR_SSID_NOT_EXIST
 } wifi_mgr_state_t;
 
 /* WiFi 事件枚举 */
@@ -28,7 +30,9 @@ typedef enum {
     WIFI_MGR_EVENT_DISCONNECTED,
     WIFI_MGR_EVENT_FAILED,
     WIFI_MGR_EVENT_GOT_IP,
-    WIFI_MGR_EVENT_SCAN_DONE
+    WIFI_MGR_EVENT_SCAN_DONE,
+    WIFI_MGR_EVENT_PASSWORD_ERROR,
+    WIFI_MGR_EVENT_SSID_NOT_EXIST
 } wifi_mgr_event_t;
 
 /* WiFi 配置结构 */
@@ -87,13 +91,6 @@ esp_err_t wifi_manager_connect(const char *ssid, const char *password);
 esp_err_t wifi_manager_disconnect(void);
 
 /**
- * @brief 启动 WiFi
- * @note 独立的WiFi启动接口，用于配网超时后重启WiFi连接
- * @return ESP_OK 成功，其他值表示失败
- */
-esp_err_t wifi_manager_start_wifi(void);
-
-/**
  * @brief 停止 WiFi
  * @note 独立的WiFi停止接口，用于配网超时停止WiFi连接
  * @return ESP_OK 成功，其他值表示失败
@@ -109,11 +106,6 @@ wifi_mgr_state_t wifi_manager_get_state(void);
  * @brief 检查是否已连接
  */
 bool wifi_manager_is_connected(void);
-
-/**
- * @brief 获取详细状态
- */
-esp_err_t wifi_manager_get_status(wifi_mgr_status_t *status);
 
 /**
  * @brief 获取信号强度
@@ -175,23 +167,6 @@ esp_err_t wifi_manager_register_callback(wifi_mgr_event_cb_t callback);
  * @brief 注销事件回调
  */
 esp_err_t wifi_manager_unregister_callback(void);
-
-/* ==================== 重连控制 ==================== */
-
-/**
- * @brief 设置自动重连
- */
-esp_err_t wifi_manager_set_auto_reconnect(bool enabled);
-
-/**
- * @brief 设置重连参数
- */
-esp_err_t wifi_manager_set_reconnect_params(uint32_t interval_ms);
-
-/**
- * @brief 手动重连
- */
-esp_err_t wifi_manager_reconnect(void);
 
 #ifdef __cplusplus
 }

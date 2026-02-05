@@ -174,53 +174,6 @@ bool wifi_manager_is_connected(void)
     return g_wifi_ctx.state == WIFI_MGR_CONNECTED;
 }
 
-esp_err_t wifi_manager_get_status(wifi_mgr_status_t *status)
-{
-    if (!status) {
-        return ESP_ERR_INVALID_ARG;
-    }
-    
-    status->state = g_wifi_ctx.state;
-    strncpy(status->ssid, g_wifi_ctx.config.ssid, sizeof(status->ssid) - 1);
-    
-    if (g_wifi_ctx.state == WIFI_MGR_CONNECTED) {
-        wifi_ap_record_t ap_info;
-        if (esp_wifi_sta_get_ap_info(&ap_info) == ESP_OK) {
-            status->rssi = ap_info.rssi;
-        }
-        
-        esp_netif_ip_info_t ip_info;
-        if (esp_netif_get_ip_info(g_wifi_ctx.sta_netif, &ip_info) == ESP_OK) {
-            status->ip = ip_info.ip;
-        }
-    }
-    
-    return ESP_OK;
-}
-
-esp_err_t wifi_manager_start_wifi(void)
-{
-    if (!g_wifi_ctx.initialized) {
-        hal_log_err("WiFi Manager is not Init");
-        return ESP_ERR_INVALID_STATE;
-    }
-    
-    hal_log_info("Start WiFi");
-    
-    esp_err_t ret = esp_wifi_start();
-    if (ret != ESP_OK) {
-        hal_log_err("esp_wifi_start Failed: %s", esp_err_to_name(ret));
-        return ret;
-    }
-    esp_wifi_set_ps(WIFI_PS_NONE);
-    
-    // 更新状态为空闲状态
-    set_state_and_notify(WIFI_MGR_IDLE);
-    
-    hal_log_info("WiFi Start success");
-    return ESP_OK;
-}
-
 esp_err_t wifi_manager_stop_wifi(void)
 {
     if (!g_wifi_ctx.initialized) {
@@ -309,24 +262,6 @@ esp_err_t wifi_manager_start_scan(const char *target_ssid)
     };
     return esp_wifi_scan_start(&scan_config, false);
 }
-
-// esp_err_t wifi_manager_start_scan(void)
-// {
-//     if (!g_wifi_ctx.initialized) {
-//         return ESP_ERR_INVALID_STATE;
-//     }
-    
-//     hal_log_info("Start WiFi scan");
-    
-//     wifi_scan_config_t scan_config = {
-//         .ssid = NULL,
-//         .bssid = NULL,
-//         .channel = 0,
-//         .show_hidden = false
-//     };
-    
-//     return esp_wifi_scan_start(&scan_config, false);
-// }
 
 esp_err_t wifi_manager_get_scan_results(wifi_mgr_ap_info_t *ap_list, uint16_t *count)
 {
@@ -421,33 +356,6 @@ esp_err_t wifi_manager_unregister_callback(void)
     return ESP_OK;
 }
 
-/* ==================== 重连控制实现 ==================== */
-
-esp_err_t wifi_manager_set_auto_reconnect(bool enabled)
-{
-    g_wifi_ctx.config.auto_reconnect = enabled;
-    if (!enabled) {
-        stop_reconnect_timer();
-    }
-    return ESP_OK;
-}
-
-esp_err_t wifi_manager_set_reconnect_params(uint32_t interval_ms)
-{
-    g_wifi_ctx.config.reconnect_interval_ms = interval_ms;
-    return ESP_OK;
-}
-
-esp_err_t wifi_manager_reconnect(void)
-{
-    if (!g_wifi_ctx.initialized) {
-        return ESP_ERR_INVALID_STATE;
-    }
-    
-    hal_log_info("wifi_manager_reconnect");
-    return esp_wifi_connect();
-}
-
 /* ==================== 内部函数实现 ==================== */
 
 static void wifi_event_handler(void *arg, esp_event_base_t event_base, int32_t event_id, void *event_data)
@@ -471,6 +379,20 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base, int32_t e
                 start_reconnect_timer();
             } else {
                 set_state_and_notify(WIFI_MGR_FAILED);
+            }
+            wifi_event_sta_disconnected_t *event =
+                (wifi_event_sta_disconnected_t *)event_data;
+            hal_log_info("WiFi disconnected, reason=%d\n", event->reason);
+            if (event->reason == WIFI_REASON_AUTH_FAIL || event->reason == WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT) {
+                hal_log_err("密码错误");
+                set_state_and_notify(WIFI_MGR_PASSWORD_ERROR);
+            } else if (event->reason == WIFI_REASON_NO_AP_FOUND) {
+                hal_log_err("找不到AP");
+                set_state_and_notify(WIFI_MGR_SSID_NOT_EXIST);
+            } else if (event->reason == WIFI_REASON_BEACON_TIMEOUT) {
+                hal_log_err("Beacon 超时");
+            } else if (event->reason == WIFI_REASON_ASSOC_LEAVE) {
+                hal_log_err("主动断开");
             }
             break;
             
@@ -554,6 +476,12 @@ static void set_state_and_notify(wifi_mgr_state_t new_state)
                     break;
                 case WIFI_MGR_FAILED:
                     event = WIFI_MGR_EVENT_FAILED;
+                    break;
+                case WIFI_MGR_PASSWORD_ERROR:
+                    event = WIFI_MGR_EVENT_PASSWORD_ERROR;
+                    break;
+                case WIFI_MGR_SSID_NOT_EXIST:
+                    event = WIFI_MGR_EVENT_SSID_NOT_EXIST;
                     break;
                 default:
                     return;
