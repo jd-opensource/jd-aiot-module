@@ -9,19 +9,21 @@ extern "C" {
 
 #define XIOT_CLOUD_MSG_ID_STRING_SIZE       (21)
 
-void *cloud_start(xcp_connect_evt_cb_t connect_cb, const char *url, const char *did, const char *dev_crt, const char *dev_key, const char *dev_type);
-void cloud_stop(void *ctx);
+void *cloud_start(xcp_connect_evt_cb_t connect_cb);
+void cloud_disconnect(void);
 void cloud_info_delete(void);
 
-
-void cloud_set_url(const char *url);
+void *get_xcp_client_ctx(void);
 
 void system_factory(void);
 
-void device_prop_air_conditioner_notify(void *ctx, void *user_data);
+int iot_cloud_is_connected(void);
+
 void device_info_notify(void *ctx);
 void device_timer_notify(void *ctx); 
 
+void device_timer_write(const char *id, int siid, int piid, xiot_prop_val_t *val, xiot_prop_result_t *result);
+void timer_prop_read(const char *id, int siid, int piid, xiot_prop_result_t *result);
 #ifdef __cplusplus
 }
 #endif
