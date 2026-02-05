@@ -1,15 +1,60 @@
 #ifndef __UART_PROTOCOL_H__
 #define __UART_PROTOCOL_H__
 
+// #include <stdint.h>
+#include <stdbool.h>
+#include "protocol.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
 
+#define PROTOCOL_PAYLOAD_MAX_SZIE               (512)
+
+typedef enum {
+    ERROR_NONE = 0,
+    ERROR_INVALID_FRAME,
+    ERROR_INVALID_ACTION,
+    ERROR_INVALID_DATA,
+    ERROR_CHECKSUM,
+    ERROR_SYSTEM
+} error_code_t;
+
+typedef enum {
+    UART_PROTOCOL_MODE_AT = 0,
+    UART_PROTOCOL_MODE_XMODEM,
+} uart_protocol_mode_t;
+
+typedef void (*uart_rsp_cb_t)(uint8_t *payload, uint16_t payload_len, void *user_data);
+typedef struct {
+    uint16_t action_id;
+    uint16_t rsp_action_id;
+    uint8_t payload[PROTOCOL_PAYLOAD_MAX_SZIE];
+    uint16_t payload_len;
+    uint32_t timeout_ms;
+    uart_rsp_cb_t rsp_cb;
+    void *user_data;
+} uart_cmd_t;
+
+
 void uart_init(void);
 
-void uart_recive_handler(void);
+void uart_handler(void);
 
-void uart_test_send_data(const uint8_t *data, uint16_t length);
+bool uart_transceiver_send(uart_cmd_t *cmd);
+
+bool uart_protocol_raw_send(uint16_t action_id, uint8_t *payload, uint16_t payload_len);
+bool uart_protocol_send(uint16_t action_id, uint16_t rsp_action_id, uint8_t *payload, uint16_t payload_len, uint32_t timeout_ms, uart_rsp_cb_t rsp_cb, void *user_data);
+
+/**
+ * @brief 启动xmodem
+ * 
+ * @param fireware_path /voice中存储的MCU OTA固件文件名
+ * @param fireware_size MCU OTA固件文件大小
+ * @return int 
+ */
+int uart_enter_xmodem_mode(char *fireware_path, size_t fireware_size);
+void uart_exit_xmodem_mode(void);
 
 #ifdef __cplusplus
 }

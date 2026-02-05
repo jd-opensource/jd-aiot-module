@@ -5,10 +5,13 @@
 #include "wifi_manager.h"
 #include "dev_info.h"
 #include "hal_log.h"
-#include "ac_protocol.h"
 #include "uart_factory.h"
 #include "wifi_manager.h"
 #include "object_model.h"
+
+#include "version.h"
+#include "uart_handler.h"
+#include "protocol.h"
 
 typedef enum {
     FACTORY_WIFI_CONNECTED = 0,
@@ -21,113 +24,131 @@ typedef enum {
 
 #define UART_FACTORY_INIT           0
 #define UART_FACTORY_DEINIT         1
-static uint8_t uart_factory_initialize = UART_FACTORY_DEINIT;
-static factory_wifi_status_t factory_wifi_status = FACTORY_WIFI_DISCONNECTED;
+static uint8_t g_uart_factory_initialize = UART_FACTORY_DEINIT;
 
-static char ssid[16] = {0};
-static char password[32] = {0};
+static factory_wifi_status_t g_factory_wifi_status = FACTORY_WIFI_DISCONNECTED;
+
+static char ssid[32] = {0};
+static char password[64] = {0};
+
+static void uart_factory_initialize_rsp(int status);
+static void uart_factory_write_wifi_info_rsp(int status);
+static void uart_factory_read_version_rsp(void);
+static void uart_factory_read_wifi_status_rsp(void);
 
 static void uart_factory_wifi_event_callback(wifi_mgr_event_t event, void *data)
 {
-    if (event == WIFI_MGR_EVENT_SCAN_DONE) {
-        uint16_t ap_num = (uint16_t)data;
-        if (ap_num == 0) {
-            factory_wifi_status = FACTORY_WIFI_SSID_NOT_EXIST;
-        } else {
-            factory_wifi_status = FACTORY_WIFI_CONNECTING;
-            esp_err_t err = wifi_manager_connect(ssid, password);
-            if (err != ESP_OK) {
-                hal_log_err("wifi_manager_connect Failed");
-            }
-        }
-        
-    } else if (event == WIFI_MGR_EVENT_GOT_IP) {
-        factory_wifi_status = FACTORY_WIFI_CONNECTED;
-    } else if (event == WIFI_MGR_EVENT_DISCONNECTED) {
-        factory_wifi_status = FACTORY_WIFI_DISCONNECTED;
-    } else if (event == WIFI_MGR_EVENT_CONNECTED) {
-        factory_wifi_status = FACTORY_WIFI_CONNECTED;
-    } else if (event == WIFI_MGR_EVENT_FAILED) {
-        factory_wifi_status = FACTORY_WIFI_CONNECT_FAILED;
-    }
-}
-
-int uart_factory_process(const int action_id, const uint8_t *payload, size_t payload_len)
-{
-    if (uart_factory_initialize == UART_FACTORY_DEINIT) {
-        wifi_manager_unregister_callback();
-        int ret = wifi_manager_register_callback(uart_factory_wifi_event_callback);
-        if (ret != ESP_OK) {
-            factory_wifi_status = FACTORY_WIFI_CONNECT_FAILED;
-            return -1;
-        }
-    }
-    switch (action_id) {
-    case UART_FACTORY_QUERY_WRITE_WIFI_INFO:
+    switch (event) {
+    case WIFI_MGR_EVENT_SCAN_DONE:
         {
-            if (payload == NULL || payload_len < 2) {
-                hal_log_err("Invalid WiFi info payload");
-                uart_factory_write_wifi_info_rsp(1);
-                break;
+            uint16_t ap_num = (uint16_t)data;
+            if (ap_num == 0) {
+                g_factory_wifi_status = FACTORY_WIFI_SSID_NOT_EXIST;
+            } else {
+                g_factory_wifi_status = FACTORY_WIFI_CONNECTING;
+                esp_err_t err = wifi_manager_connect(ssid, password);
+                if (err != ESP_OK) {
+                    hal_log_err("wifi_manager_connect Failed");
+                }
             }
-            
-            uint8_t ssid_len = payload[0];
-            if (ssid_len == 0 || ssid_len > 15 || payload_len < (1 + ssid_len + 1)) {
-                hal_log_err("Invalid SSID length: %d", ssid_len);
-                uart_factory_write_wifi_info_rsp(1);
-                break;
-            }
-            
-            uint8_t password_len = payload[1 + ssid_len];
-            if (payload_len < (1 + ssid_len + 1 + password_len) || password_len > 31) {
-                hal_log_err("Invalid password length: %d", password_len);
-                uart_factory_write_wifi_info_rsp(1);
-                break;
-            }
-            
-            // 清空全局变量
-            memset(ssid, 0, sizeof(ssid));
-            memset(password, 0, sizeof(password));
-            
-            // 复制SSID
-            memcpy(ssid, &payload[1], ssid_len);
-            ssid[ssid_len] = '\0';  // 确保字符串结尾
-            
-            // 复制密码
-            memcpy(password, &payload[1 + ssid_len + 1], password_len);
-            password[password_len] = '\0';  // 确保字符串结尾
-            
-            hal_log_info("Parsed WiFi info - SSID: %s, Password length: %d", ssid, password_len);
-            wifi_manager_disconnect();
-            esp_err_t err = wifi_manager_start_scan(ssid);
-            if (err != ESP_OK) {
-                hal_log_err("wifi_manager_start_scan Failed!");
-                uart_factory_write_wifi_info_rsp(1);
-                break;
-            }
-            
-            uart_factory_write_wifi_info_rsp(0);
         }
-
         break;
-    case UART_FACTORY_QUERY_READ_PID:
-        uart_factory_read_pid_rsp();
+    case WIFI_MGR_EVENT_GOT_IP:
+        g_factory_wifi_status = FACTORY_WIFI_CONNECTED;
         break;
-    case UART_FACTORY_QUERY_READ_VERSION:
-        uart_factory_read_version_rsp();
+    case WIFI_MGR_EVENT_DISCONNECTED:
+        g_factory_wifi_status = FACTORY_WIFI_DISCONNECTED;
         break;
-    case UART_FACTORY_QUERY_READ_WIFI_STATUS:
-        uart_factory_read_wifi_status_rsp();
+    case WIFI_MGR_EVENT_CONNECTED:
+        g_factory_wifi_status = FACTORY_WIFI_CONNECTED;
+        break;
+    case WIFI_MGR_EVENT_FAILED:
+        g_factory_wifi_status = FACTORY_WIFI_CONNECT_FAILED;
+        break;
+    case WIFI_MGR_EVENT_PASSWORD_ERROR:
+        g_factory_wifi_status = FACTORY_WIFI_PASSWORD_ERROR;
+        break;
+    case WIFI_MGR_EVENT_SSID_NOT_EXIST:
+        g_factory_wifi_status = FACTORY_WIFI_SSID_NOT_EXIST;
         break;
     default:
         break;
-    }
 
-    return 0;
+    }
 }
 
+void uart_factory_initialize(uint8_t *payload, uint16_t payload_len, void *user_data)
+{
 
-void uart_factory_write_wifi_info_rsp(int status)
+    if (g_uart_factory_initialize == UART_FACTORY_DEINIT) {
+        wifi_manager_unregister_callback();
+        int ret = wifi_manager_register_callback(uart_factory_wifi_event_callback);
+        if (ret != ESP_OK) {
+            g_factory_wifi_status = FACTORY_WIFI_CONNECT_FAILED;
+            uart_factory_initialize_rsp(0);
+            return;
+        }
+    }
+    uart_factory_initialize_rsp(0);
+}
+
+void uart_factory_wifi_info(uint8_t *payload, uint16_t payload_len, void *user_data)
+{
+    if (payload == NULL || payload_len < 2) {
+        hal_log_err("Invalid WiFi info payload");
+        uart_factory_write_wifi_info_rsp(1);
+        return;
+    }
+    
+    uint8_t ssid_len = payload[0];
+    if (ssid_len == 0 || ssid_len > 15 || payload_len < (1 + ssid_len + 1)) {
+        hal_log_err("Invalid SSID length: %d", ssid_len);
+        uart_factory_write_wifi_info_rsp(1);
+        return;
+    }
+    
+    uint8_t password_len = payload[1 + ssid_len];
+    if (payload_len < (1 + ssid_len + 1 + password_len) || password_len > 31) {
+        hal_log_err("Invalid password length: %d", password_len);
+        uart_factory_write_wifi_info_rsp(1);
+        return;
+    }
+    
+    // 清空全局变量
+    memset(ssid, 0, sizeof(ssid));
+    memset(password, 0, sizeof(password));
+    
+    // 复制SSID
+    memcpy(ssid, &payload[1], ssid_len);
+    ssid[ssid_len] = '\0';  // 确保字符串结尾
+    
+    // 复制密码
+    memcpy(password, &payload[1 + ssid_len + 1], password_len);
+    password[password_len] = '\0';  // 确保字符串结尾
+    
+    hal_log_info("Parsed WiFi info - SSID: %s, Password length: %d", ssid, password_len);
+    wifi_manager_disconnect();
+    esp_err_t err = wifi_manager_start_scan(ssid);
+    if (err != ESP_OK) {
+        hal_log_err("wifi_manager_start_scan Failed!");
+        uart_factory_write_wifi_info_rsp(1);
+        return;
+    }
+    
+    uart_factory_write_wifi_info_rsp(0);
+}
+
+void uart_read_version(uint8_t *payload, uint16_t payload_len, void *user_data)
+{
+    uart_factory_read_version_rsp();
+}
+
+void uart_read_wifi_status(uint8_t *payload, uint16_t payload_len, void *user_data)
+{
+    uart_factory_read_wifi_status_rsp();
+}
+
+static void uart_factory_initialize_rsp(int status)
 {
     uint8_t payload[1] = {0};
     if (status != 0) {
@@ -135,32 +156,32 @@ void uart_factory_write_wifi_info_rsp(int status)
     } else {
         payload[0] = 0x00;
     }
-    ac_send_protocol_data(FACTORY_PROTOCOL_VERSION, UART_FACTORY_RESPONSE_WRITE_WIFI_INFO, payload, sizeof(payload));
+    uart_protocol_raw_send(PROTOCOL_CMD_FACTORY_TEST_START_RSP, payload, sizeof(payload));
 }
 
-#define AC_PROJECT_ID_LEN_MAX           5
-void uart_factory_read_pid_rsp(void)
+static void uart_factory_write_wifi_info_rsp(int status)
 {
-    uint8_t product_id[AC_PROJECT_ID_LEN_MAX] = {0};
-    uint32_t pid = PID_XINFEI_IDU_WALL_MOUNTED_ONLY_COOL;
-    product_id[0] = 0x00;
-    product_id[1] = (pid >> 24) & 0xFF;
-    product_id[2] = (pid >> 16) & 0xFF;
-    product_id[3] = (pid >> 8) & 0xFF;
-    product_id[4] = (pid >> 0) & 0xFF;
-    ac_send_protocol_data(FACTORY_PROTOCOL_VERSION, UART_FACTORY_RESPONSE_READ_PID, product_id, AC_PROJECT_ID_LEN_MAX);
+    uint8_t payload[1] = {0};
+    if (status != 0) {
+        payload[0] = 0x01;
+    } else {
+        payload[0] = 0x00;
+    }
+    uart_protocol_raw_send(PROTOCOL_CMD_FACTORY_WRITE_WIFI_INFO_RSP, payload, sizeof(payload));
 }
 
-void uart_factory_read_version_rsp(void)
+static void uart_factory_read_version_rsp(void)
 {
     uint8_t *version = (uint8_t *)FIRM_VERSION;
     size_t version_len = strlen(FIRM_VERSION);
-    ac_send_protocol_data(FACTORY_PROTOCOL_VERSION, UART_FACTORY_RESPONSE_READ_VERSION, version, version_len);
+
+    uart_protocol_raw_send(PROTOCOL_CMD_FACTORY_READ_VERSION_RSP, version, version_len);
 }
 
-void uart_factory_read_wifi_status_rsp(void)
+static void uart_factory_read_wifi_status_rsp(void)
 {
     uint8_t payload[1] = {0x00};
-    payload[0] = (uint8_t)factory_wifi_status;
-    ac_send_protocol_data(FACTORY_PROTOCOL_VERSION, UART_FACTORY_RESPONSE_READ_WIFI_STATUS, payload, sizeof(payload));
+    payload[0] = (uint8_t)g_factory_wifi_status;
+
+    uart_protocol_raw_send(PROTOCOL_CMD_FACTORY_READ_WIFI_STATUS_RSP, payload, sizeof(payload));
 }

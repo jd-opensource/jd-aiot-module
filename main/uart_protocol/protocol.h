@@ -1,0 +1,125 @@
+#ifndef __PROTOCOL_H__
+#define __PROTOCOL_H__
+
+
+
+/**
+ * @brief Upstream instruction
+ * 
+ */
+// 模组状态获取
+#define PROTOCOL_CMD_RAED_MAC_REQ               (0x0101)
+#define PROTOCOL_CMD_RAED_MAC_RSP               (0x8101)
+#define PROTOCOL_CMD_READ_TIME_REQ              (0x0102)
+#define PROTOCOL_CMD_READ_TIME_RSP              (0x8102)
+#define PROTOCOL_CMD_READ_VERSION_REQ           (0x0103)
+#define PROTOCOL_CMD_READ_VERSION_RSP           (0x8103)
+#define PROTOCOL_CMD_MODEL_STATUS_REQ           (0x0104)
+#define PROTOCOL_CMD_MODEL_STATUS_RSP           (0x8104)
+#define PROTOCOL_CMD_MODEL_PID_REQ              (0x0105)
+#define PROTOCOL_CMD_MODEL_PID_RSP              (0x8105)
+
+// 模组控制指令
+#define PROTOCOL_CMD_SET_MODEL_PID_REQ          (0x0201)
+#define PROTOCOL_CMD_SET_MODEL_PID_RSP          (0x8201)
+#define PROTOCOL_CMD_RESTART_REQ                (0x0202)
+#define PROTOCOL_CMD_RESTART_RSP                (0x8202)
+#define PROTOCOL_CMD_FACTORY_RESET_REQ          (0x0203)
+#define PROTOCOL_CMD_FACTORY_RESET_RSP          (0x8203)
+
+// Spec
+#define PROTOCOL_CMD_PROP_CHANGE_REPORT         (0x0301)
+#define PROTOCOL_CMD_PROP_CHANGE_REPORT_RSP     (0x8301)
+#define PROTOCOL_CMD_EVENT_TRIGGER_REPORT       (0x0302)
+#define PROTOCOL_CMD_EVENT_TRIGGER_REPORT_RSP   (0x8302)
+#define PROTOCOL_CMD_PROP_NOTIFY_REPORT         (0x0303)
+#define PROTOCOL_CMD_PROP_NOTIFY_REPORT_RSP     (0x8303)
+
+// 语音项
+#define PROTOCOL_CMD_VOLUME_GET_REQ             (0x0401)
+#define PROTOCOL_CMD_VOLUME_GET_RSP             (0x8401)
+#define PROTOCOL_CMD_VOLUME_SET_REQ             (0x0402)
+#define PROTOCOL_CMD_VOLUME_SET_RSP             (0x8402)
+#define PROTOCOL_CMD_TONE_GET_REQ               (0x0403)
+#define PROTOCOL_CMD_TONE_GET_RSP               (0x8403)
+#define PROTOCOL_CMD_TONE_SET_REQ               (0x0404)
+#define PROTOCOL_CMD_TONE_SET_RSP               (0x8404)
+#define PROTOCOL_CMD_DIALOGUE_STATUS_REQ        (0x8405)
+#define PROTOCOL_CMD_DIALOGUE_STATUS_RSP        (0x0405)
+#define PROTOCOL_CMD_AUDIO_INTERUPTION_REQ      (0x0406)
+#define PROTOCOL_CMD_AUDIO_INTERUPTION_RSP      (0x8406)
+
+#define PROTOCOL_CMD_AUDIO_MIC_ENABLE_REQ      (0x0409)
+#define PROTOCOL_CMD_AUDIO_MIC_ENABLE_RSP      (0x8409)
+
+/**
+ * @brief Downstream instruction
+ * 
+ */
+// 模组状态变化
+#define PROTOCOL_CMD_TIME_SYNC                  (0x0106)
+#define PROTOCOL_CMD_TIME_SYNC_RSP              (0x8106)
+#define PROTOCOL_CMD_MODEL_STATUS_CHANGE        (0x0107)
+#define PROTOCOL_CMD_MODEL_STATUS_CHANGE_RSP    (0x8107)
+#define PROTOCOL_CMD_KEEPALIVE                  (0x0108)
+#define PROTOCOL_CMD_KEEPALIVE_RSP              (0x8108)
+#define PROTOCOL_CMD_TIMER_SWITCH               (0x0109)
+#define PROTOCOL_CMD_TIMER_SWITCH_RSP           (0x8109)
+
+// Spec
+#define PROTOCOL_CMD_PROP_READ                  (0x0304)
+#define PROTOCOL_CMD_PROP_READ_RSP              (0x8304)
+#define PROTOCOL_CMD_METHOD_WEITE               (0x0305)
+#define PROTOCOL_CMD_METHOD_WRITE_RSP           (0x8305)
+#define PROTOCOL_CMD_METHOD_INVOKE_ACTION       (0x0306)
+#define PROTOCOL_CMD_METHOD_INVOKE_ACTION_RSP   (0x8306)
+#define PROTOCOL_CMD_REQ_PROP_NOTIFY_ALL        (0x0307)
+#define PROTOCOL_CMD_REQ_PROP_NOTIFY_ALL_RSP    (0x8307)
+
+// 语音项
+#define PROTOCOL_CMD_WRITE_DIALOGUE_STATUS      (0x0407)
+#define PROTOCOL_CMD_WRITE_DIALOGUE_STATUS_RSP  (0x8407)
+#define PROTOCOL_CMD_TTS_SENTENCE               (0x0408)
+#define PROTOCOL_CMD_TTS_SENTENCE_RSP           (0x8408)
+
+/**
+ * @brief OTA
+ * 
+ */
+#define PROTOCOL_CMD_WRITE_OTA_START            (0x0801)
+#define PROTOCOL_CMD_WRITE_OTA_START_RSP        (0x8801)
+#define PROTOCOL_CMD_READ_OTA_START             (0x0802)
+#define PROTOCOL_CMD_READ_OTA_START_RSP         (0x8802)
+
+
+/**
+ * @brief 产测指令
+ * 
+ */
+#define PROTOCOL_CMD_FACTORY_TEST_START_REQ         (0x0F01)
+#define PROTOCOL_CMD_FACTORY_TEST_START_RSP         (0x8F01)
+
+#define PROTOCOL_CMD_FACTORY_WRITE_WIFI_INFO        (0x0F02)
+#define PROTOCOL_CMD_FACTORY_WRITE_WIFI_INFO_RSP    (0x8F02)
+#define PROTOCOL_CMD_FACTORY_READ_VERSION           (0x0F03)
+#define PROTOCOL_CMD_FACTORY_READ_VERSION_RSP       (0x8F03)
+#define PROTOCOL_CMD_FACTORY_READ_WIFI_STATUS       (0x0F04)
+#define PROTOCOL_CMD_FACTORY_READ_WIFI_STATUS_RSP   (0x8F04)
+
+
+void protocol_async_process(uint16_t action_id, uint8_t *payload, uint16_t payload_len, void *user_data);
+
+void protocol_request(uint16_t action_id, uint8_t *payload, uint16_t payload_len, void *user_data);
+
+
+
+void protocol_write_time(uint8_t *data, uint16_t len, void *user_data);
+
+void protocol_write_model_status(uint8_t *data, uint16_t len, void *user_data);
+
+void protocol_read_ota_start(uint8_t *data, uint16_t len, void *user_data);
+
+
+
+
+#endif

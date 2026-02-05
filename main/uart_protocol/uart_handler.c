@@ -1,28 +1,40 @@
 #include "driver/uart.h"
 #include "driver/gpio.h"
 #include <string.h>
+#include "esp_system.h"
 
+#include "evloop.h"
 #include "hal_log.h"
+#include "hal_err.h"
 #include "dev_info.h"
-#include "ac_protocol.h"
+#include "protocol.h"
+#include "spec_protocol.h"
+#include "uart_handler.h"
 
-#define UART_PORT_NUM           UART_NUM_1
-#define UART_BAUD_RATE          115200
-#define UART_RX_BUF_SIZE        256
-#define UART_TX_BUF_SIZE        256
+#include "xmodem_ota.h"
+#include "xmodem_transmitter.h"
+
+#define UART_PORT_NUM                   UART_NUM_1
+#define UART_BAUD_RATE                  (115200)
+#define UART_RX_BUF_SIZE                (512)
+#define UART_TX_BUF_SIZE                (512)
+#define PROTOCOL_PAYLOAD_LEN_MAX        (250)
 
 // 数据包缓冲区管理
-#define PACKET_BUFFER_SIZE      512
-#define SMALLEST_PACKET_SIZE    9
-#define PROTOCOL_HEADER_0       0x41  // 'A'
-#define PROTOCOL_HEADER_1       0x54  // 'T'
+#define PACKET_BUFFER_SIZE              (512)
+#define SMALLEST_PACKET_SIZE            (9)
+#define PROTOCOL_HEADER_0               0x41  // 'A'
+#define PROTOCOL_HEADER_1               0x54  // 'T'
 
-#define UART_TX_PIN         GPIO_NUM_4
-#define UART_RX_PIN         GPIO_NUM_5
+#define UART_TX_PIN                     GPIO_NUM_4
+#define UART_RX_PIN                     GPIO_NUM_5
 
-#define UART_STANDBY_BAUD_ENABLE_IO         GPIO_NUM_10
-#define UART_STANDBY_BAUD_RATE  9600
+#define UART_STANDBY_BAUD_ENABLE_IO     GPIO_NUM_10
+#define UART_STANDBY_BAUD_RATE          (9600)
 
+#define FRAME_HEADER_LEN                (2)
+#define UART_PROTOCOL_HEADER            0x4154
+#define UART_PROTOCOL_VERSION           0x0001
 
 // 数据包缓冲区结构
 typedef struct {
@@ -33,6 +45,235 @@ typedef struct {
 } packet_buffer_t;
 
 static packet_buffer_t rx_buffer = {0};
+
+
+typedef void (*uart_async_cb_t)(uint16_t action_id, uint8_t *payload, uint16_t payload_len, void *user_data);
+
+typedef struct {
+    packet_buffer_t rx_buffer;
+    QueueHandle_t uart_tx_queue;
+    uart_cmd_t current_cmd;
+    bool waiting_rsp;
+    uart_async_cb_t async_cb;
+    TaskHandle_t send_task_handle;
+
+    uart_protocol_mode_t mode;
+}uart_t;
+
+uart_t *_g_uart = NULL;
+int uart_enter_xmodem_mode(char *fireware_path, size_t fireware_size) 
+{
+    int ret = HAL_ERR_OK;
+    hal_log_info("enter XMODEM mode");
+
+    uart_wait_tx_done(UART_PORT_NUM, portMAX_DELAY);
+
+    uart_flush(UART_PORT_NUM);
+    uart_flush_input(UART_PORT_NUM);
+
+    /* xmodem_start */
+    void *xmodem_ctx = xmodem_start(fireware_path, fireware_size);
+    if (xmodem_ctx == NULL) {
+        ret = HAL_ERR_FAIL;
+        hal_log_err("xmodem start failed");
+        _g_uart->mode = UART_PROTOCOL_MODE_AT;
+        _g_uart->waiting_rsp = false;
+    } else {
+        _g_uart->mode = UART_PROTOCOL_MODE_XMODEM;
+        _g_uart->waiting_rsp = false;
+    }
+    return ret;
+}
+
+void uart_exit_xmodem_mode(void)
+{
+    hal_log_info("exit XMODEM mode");
+    _g_uart->mode = UART_PROTOCOL_MODE_AT;
+    _g_uart->waiting_rsp = true;
+
+    uart_flush(UART_PORT_NUM);
+    uart_flush_input(UART_PORT_NUM);
+
+    xmodem_stop();
+}
+
+static uint8_t calculate_checksum(const uint8_t *data, uint16_t length)
+{
+    uint8_t sum = 0;
+    for (int i = 0; i < length; i++) {
+        sum += data[i];
+    }
+    return sum & 0xFF;
+}
+
+bool uart_protocol_send(uint16_t action_id, uint16_t rsp_action_id, uint8_t *payload, uint16_t payload_len, uint32_t timeout_ms, uart_rsp_cb_t rsp_cb, void *user_data)
+{
+    uart_cmd_t cmd = {0};
+    
+    cmd.action_id = action_id;
+    cmd.rsp_action_id = rsp_action_id;
+    memcpy(cmd.payload, payload, payload_len);
+    cmd.payload_len = payload_len;
+    cmd.timeout_ms = timeout_ms;
+    cmd.rsp_cb = rsp_cb;
+    cmd.user_data = user_data;
+
+    bool result = true;
+#if 0
+    while(1) {
+        if (uart_transceiver_send(&cmd)) {
+            break;
+        } else {
+            vTaskDelay(200/portTICK_PERIOD_MS);
+        }
+    }
+#else
+    result = uart_transceiver_send(&cmd);
+#endif
+    return result;
+}
+
+static bool uart_send_frame(uart_cmd_t *cmd)
+{
+    uint8_t frame[512] = {0};
+    int idx = 0;
+
+    frame[idx++] = PROTOCOL_HEADER_0;
+    frame[idx++] = PROTOCOL_HEADER_1;
+    frame[idx++] = UART_PROTOCOL_VERSION >> 8;
+    frame[idx++] = UART_PROTOCOL_VERSION & 0xFF;
+    frame[idx++] = cmd->action_id >> 8;
+    frame[idx++] = cmd->action_id & 0xFF;
+    frame[idx++] = cmd->payload_len >> 8;
+    frame[idx++] = cmd->payload_len & 0xFF;
+
+    if (cmd->payload_len != 0) {
+        memcpy(&frame[idx], cmd->payload, cmd->payload_len);
+        idx += cmd->payload_len;
+    }
+
+    int checksum = calculate_checksum(frame, idx);
+    frame[idx++] = checksum;
+
+    uart_write_bytes(UART_PORT_NUM, frame, idx);
+    hal_log_debug("TX action = 0x%04X len = %d", cmd->action_id, cmd->payload_len);
+    hal_log_hex_debug(frame, idx);
+    return true;
+}
+
+bool uart_protocol_raw_send(uint16_t action_id, uint8_t *payload, uint16_t payload_len)
+{
+    if (payload_len > PROTOCOL_PAYLOAD_LEN_MAX) {
+        return false;
+    }
+    uart_cmd_t cmd = {0x00};
+    cmd.action_id = action_id;
+    cmd.payload_len = payload_len;
+    if (payload_len > 0)
+        memcpy(cmd.payload, payload, payload_len);
+
+    return uart_send_frame(&cmd);
+}
+
+static error_code_t on_frame_received(uint8_t *data, uint16_t length)
+{
+    hal_log_hex_debug((void *)data, length);
+    if (data == NULL) {
+        return ERROR_INVALID_DATA;
+    }
+
+    if (length < 9) {
+        hal_log_err("Frame too short %d bytes", length);
+        return ERROR_INVALID_FRAME;
+    }
+
+    uint16_t header = (data[0] << 8) | data[1];
+    if (header != UART_PROTOCOL_HEADER) {
+        hal_log_err("Invalid frame header: 0x%04X", header);
+        return ERROR_INVALID_FRAME;
+    }
+
+    uint16_t version = (data[2] << 8) | data[3];
+    if (version != UART_PROTOCOL_VERSION) {
+        hal_log_err("Unsupported protocol version: 0x%04X", version);
+        return ERROR_INVALID_FRAME;
+    }
+
+    uint16_t action_id = (data[4] << 8) | data[5];
+    uint16_t payload_len = (data[6] << 8) | data[7];
+
+    uint16_t expected_frame_len = 9 + payload_len;
+    if (length != expected_frame_len) {
+        hal_log_err("Frame length mismatch: expected %d bytes, got %d bytes", expected_frame_len, length);
+        return ERROR_INVALID_FRAME;
+    }
+
+
+    uint8_t payload[PROTOCOL_PAYLOAD_LEN_MAX];
+    if (payload_len > PROTOCOL_PAYLOAD_LEN_MAX) {
+        hal_log_err("Payload length too long: %d bytes", payload_len);
+        return ERROR_INVALID_FRAME;
+    }
+    if ((payload_len > 0) && (payload_len <= PROTOCOL_PAYLOAD_LEN_MAX)) {
+        memcpy(payload, &data[8], payload_len);
+    }
+    uint8_t protocol_checksum = data[8 + payload_len];
+    
+    uint8_t checksum = calculate_checksum(data, length - 1);
+    if (checksum != protocol_checksum) {
+        hal_log_err("Checksum error: expect 0x%02X, got 0x%02X", protocol_checksum, checksum);
+        return ERROR_CHECKSUM;
+    }
+
+    if (_g_uart->waiting_rsp && action_id == _g_uart->current_cmd.rsp_action_id) {
+        if (_g_uart->send_task_handle != NULL) {
+            xTaskNotifyGive(_g_uart->send_task_handle);
+        }
+        _g_uart->waiting_rsp = false;
+        if (_g_uart->current_cmd.rsp_cb) {
+            _g_uart->current_cmd.rsp_cb(payload, payload_len, _g_uart->current_cmd.user_data);
+        } else {
+            _g_uart->async_cb(action_id, payload, payload_len, NULL);
+        }
+    } else {
+        _g_uart->async_cb(action_id, payload, payload_len, NULL);
+    }
+
+    return ERROR_NONE;
+}
+
+static void uart_send_task(void *arg)
+{
+    // uint64_t tick_ms = 0; //hal_get_tick_ms();
+    while (1) {
+        xQueueReceive(_g_uart->uart_tx_queue, &_g_uart->current_cmd, portMAX_DELAY);
+        _g_uart->waiting_rsp = true;
+        uart_send_frame(&_g_uart->current_cmd);
+#if 1
+        if (ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(_g_uart->current_cmd.timeout_ms)) == 0) {
+            hal_log_err("ACTION 0x%04X TIMEOUT", _g_uart->current_cmd.action_id);
+            if (_g_uart->current_cmd.action_id == PROTOCOL_CMD_WRITE_OTA_START) {
+                free(_g_uart->current_cmd.user_data);
+            } else {
+                protocol_result_release(_g_uart->current_cmd.user_data);
+            }
+            
+            _g_uart->waiting_rsp = false;
+        }
+#endif
+    }
+}
+
+bool uart_transceiver_send(uart_cmd_t *cmd)
+{
+    if (!_g_uart->uart_tx_queue) 
+        return false;
+
+    if (uxQueueSpacesAvailable(_g_uart->uart_tx_queue) == 0) {
+        return false;
+    }
+    return (xQueueSend(_g_uart->uart_tx_queue, cmd, pdMS_TO_TICKS(100)) == pdTRUE);
+}
 
 // 缓冲区管理函数
 static void buffer_init(packet_buffer_t *buf)
@@ -154,16 +395,6 @@ static int find_complete_packet(packet_buffer_t *buf, uint16_t *packet_len)
     return -1;
 }
 
-void uart_test_send_data(const uint8_t *data, uint16_t length)
-{
-    uart_write_bytes(UART_PORT_NUM, (const char *)data, length);
-}
-
-static void uart_send_data(const uint8_t *data, uint16_t length) 
-{
-    uart_write_bytes(UART_PORT_NUM, (const char *)data, length);
-}
-
 int gpio_init_and_read(gpio_num_t gpio, bool pullup)
 {
     gpio_config_t cfg = {
@@ -181,6 +412,17 @@ int gpio_init_and_read(gpio_num_t gpio, bool pullup)
 
 void uart_init(void)
 {
+    _g_uart = (uart_t *)malloc(sizeof(uart_t));
+    if (!_g_uart) {
+        hal_log_err("OOM at malloc(%d) global uart info in uart init.");
+        esp_restart();
+        return;
+    }
+    memset(_g_uart, 0x00, sizeof(uart_t));
+
+    _g_uart->waiting_rsp = false;
+    _g_uart->async_cb = protocol_async_process;
+
     int standby_baud_enable = gpio_init_and_read(UART_STANDBY_BAUD_ENABLE_IO, true);
 
     int baud_rate = UART_BAUD_RATE;
@@ -201,7 +443,6 @@ void uart_init(void)
     ESP_ERROR_CHECK(uart_set_pin(UART_PORT_NUM, UART_TX_PIN, UART_RX_PIN, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE));
     ESP_ERROR_CHECK(uart_driver_install(UART_PORT_NUM, UART_RX_BUF_SIZE, UART_TX_BUF_SIZE, 0, NULL, 0));
 
-    register_uart_send_callback(uart_send_data);
     hal_log_info("UART initialized");
 }
 
@@ -214,17 +455,18 @@ static inline int header_check(uint8_t  *header)
 
 // 串口测试数据 41 54 00 02 00 01 00 12 58 46 00 01 23 CB 26 01 00 24 03 08 00 00 00 00 80 C4 D1
 // 41 54 00 02 00 01 00 12 58 46 00 01 23 CB 26 01 00 24 23 08 00 00 00 00 84 E8 19
-void uart_recvive_task(void *pvParameters)
+void uart_receive_task(void *pvParameters)
 {
     uint8_t *temp_data = (uint8_t *)malloc(UART_RX_BUF_SIZE);
     uint8_t *packet_data = (uint8_t *)malloc(PACKET_BUFFER_SIZE);
-    uint16_t response_len = 0;
+    // uint16_t response_len = 0;
 
     if (!temp_data || !packet_data) {
         hal_log_err("Failed to allocate memory for UART receive task");
         if (temp_data) free(temp_data);
         if (packet_data) free(packet_data);
-        vTaskDelete(NULL);
+        hal_log_err("UART Task exit; rebooting...");
+        esp_restart();
         return;
     }
 
@@ -234,58 +476,150 @@ void uart_recvive_task(void *pvParameters)
     hal_log_info("UART receive task started with buffer management");
 
     while (1) {
-        // 从UART读取数据到临时缓冲区
-        int len = uart_read_bytes(UART_PORT_NUM, temp_data, UART_RX_BUF_SIZE, pdMS_TO_TICKS(20));
-        if (len > 0) {
-            hal_log_debug("Received %d bytes from UART", len);
-            // 将新数据追加到接收缓冲区
-            buffer_append(&rx_buffer, temp_data, len);
-            
-            // 处理缓冲区中的完整数据包
-            uint16_t packet_len = 0;
-            while (find_complete_packet(&rx_buffer, &packet_len) == 0) {
-                // 提取完整数据包
-                uint16_t extracted = buffer_peek(&rx_buffer, packet_data, packet_len);
-                if (extracted == packet_len) {
-                    hal_log_info("Processing complete packet of %d bytes", packet_len);
-                    // 处理完整的协议数据包
-                    error_code_t result = ac_process_data(packet_data, packet_len);
-                    
-                    if (result == ERROR_NONE) {
-                        // hal_log_info("Protocol data processed successfully");
-                    } else {
-                        hal_log_err("Protocol processing failed with error: %d", result);
-                    }
-                    
-                    // 从缓冲区中移除已处理的数据包
-                    buffer_consume(&rx_buffer, packet_len);
-                } else {
-                    hal_log_err("Failed to extract complete packet");
-                    break;
-                }
+        if (_g_uart->mode == UART_PROTOCOL_MODE_XMODEM) {
+            xmodem_transmit_process(xmodem_get_handle_ctx(), xTaskGetTickCount() * portTICK_PERIOD_MS);
+            if (xmodem_transmit_state(xmodem_get_handle_ctx()) == XMODEM_TRANSMIT_COMPLETE) {
+                hal_log_info("xmodem transmit complete");
+                uart_exit_xmodem_mode();
             }
-            
-            // 检查缓冲区是否接近满载
-            if (buffer_available_space(&rx_buffer) < UART_RX_BUF_SIZE) {
-                hal_log_warn("Buffer usage high: %d/%d bytes",
-                           buffer_data_length(&rx_buffer), PACKET_BUFFER_SIZE);
+            vTaskDelay(10 / portTICK_PERIOD_MS);
+            continue;
+        } else {
 
-                hal_log_hex_err(rx_buffer.buffer, rx_buffer.data_len);
-                if (buffer_data_length(&rx_buffer) == PACKET_BUFFER_SIZE) {
-                    hal_log_err("Buffer overflow, dropping data");
-                    buffer_init(&rx_buffer);
+            // 从UART读取数据到临时缓冲区
+            int len = uart_read_bytes(UART_PORT_NUM, temp_data, UART_RX_BUF_SIZE, pdMS_TO_TICKS(20));
+            if (len > 0) {
+                hal_log_debug("Received %d bytes from UART", len);
+                // 将新数据追加到接收缓冲区
+                buffer_append(&rx_buffer, temp_data, len);
+                
+                // 处理缓冲区中的完整数据包
+                uint16_t packet_len = 0;
+                while (find_complete_packet(&rx_buffer, &packet_len) == 0) {
+                    // 提取完整数据包
+                    uint16_t extracted = buffer_peek(&rx_buffer, packet_data, packet_len);
+                    if (extracted == packet_len) {
+                        hal_log_info("Processing complete packet of %d bytes", packet_len);
+                        // 处理完整的协议数据包
+                        error_code_t err = on_frame_received(packet_data, packet_len);
+                        
+                        if (err != ERROR_NONE) {
+                            hal_log_err("Protocol processing failed with error: %d", err);
+                        }
+                        
+                        // 从缓冲区中移除已处理的数据包
+                        buffer_consume(&rx_buffer, packet_len);
+                    } else {
+                        hal_log_err("Failed to extract complete packet");
+                        break;
+                    }
+                }
+                
+                // 检查缓冲区是否接近满载
+                if (buffer_available_space(&rx_buffer) < UART_RX_BUF_SIZE) {
+                    hal_log_warn("Buffer usage high: %d/%d bytes",
+                            buffer_data_length(&rx_buffer), PACKET_BUFFER_SIZE);
+
+                    hal_log_hex_err(rx_buffer.buffer, rx_buffer.data_len);
+                    if (buffer_data_length(&rx_buffer) == PACKET_BUFFER_SIZE) {
+                        hal_log_err("Buffer overflow, dropping data");
+                        buffer_init(&rx_buffer);
+                    }
                 }
             }
         }
     }
 
+    hal_log_err("uart recvive task return");
     free(temp_data);
     free(packet_data);
-    vTaskDelete(NULL);
+    // vTaskDelete(NULL);
+    hal_log_err("UART Task Exception, rebooting...");
+    esp_restart();
 }
 
-void uart_recive_handler(void)
+esp_err_t uart_sender_evloop_init(void);
+
+void uart_handler(void)
 {
-    xTaskCreate(uart_recvive_task, "uart_recvive_task", 4096, NULL, 5, NULL);
+    StaticQueue_t *queue_buffer = (StaticQueue_t *)malloc(sizeof(StaticQueue_t));
+    if (!queue_buffer) {
+        // 错误处理：内存分配失败
+        hal_log_err("OOM at alloc queue buffer.");
+        return;
+    }
+
+    uint8_t *queue_storage = (uint8_t *)malloc((3 * sizeof(uart_cmd_t)));
+    if (!queue_storage) {
+        hal_log_err("OOM at alloc queue storage.");
+    }
+    _g_uart->uart_tx_queue = xQueueCreateStatic(3, sizeof(uart_cmd_t), queue_storage, queue_buffer);
+    if (_g_uart->uart_tx_queue == NULL) {
+        hal_log_err("Queue create Failed");
+        return ;
+    }
+
+    BaseType_t ret = xTaskCreate(uart_receive_task, "uart_receive_task", 4096, NULL, 5, NULL);
+    if (ret != pdPASS) {
+        hal_log_err("CRITICAL: Failed to create UART recv task! System restarting...");
+        vTaskDelay(pdMS_TO_TICKS(100));
+        esp_restart();
+    }
+    ret = xTaskCreate(uart_send_task, "uart_send_task", 4096, NULL, 5, &_g_uart->send_task_handle);
+    if (ret != pdPASS) {
+        hal_log_err("CRITICAL: Failed to create UART send task! System restarting...");
+        vTaskDelay(pdMS_TO_TICKS(100));
+        esp_restart();
+    }
 }
 
+#if 0
+
+#include "global.h"
+static uint64_t g_uart_sender_evloop_timer = 0; 
+#define UART_SENDER_TIMER_MS        200
+
+static void uart_sender_evloop_callback(void *user_data)
+{
+    xQueueReceive(_g_uart->uart_tx_queue, &_g_uart->current_cmd, pdMS_TO_TICKS(UART_SENDER_TIMER_MS));
+    _g_uart->waiting_rsp = true;
+    uart_send_frame(&_g_uart->current_cmd);
+    if (ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(_g_uart->current_cmd.timeout_ms)) == 0) {
+        hal_log_err("ACTION 0x%04X TIMEOUT", _g_uart->current_cmd.action_id);
+        if (_g_uart->current_cmd.action_id == PROTOCOL_CMD_WRITE_OTA_START) {
+            free(_g_uart->current_cmd.user_data);
+        } else {
+            protocol_result_release(_g_uart->current_cmd.user_data);
+        }
+
+        _g_uart->waiting_rsp = false;
+    }
+}
+
+
+esp_err_t uart_sender_evloop_init(void)
+{
+    void *evloop_instance = get_global_evloop();
+    if (!evloop_instance) {
+        hal_log_err("Failed to get global evloop instance");
+        return ESP_FAIL;
+    }
+
+    g_uart_sender_evloop_timer = evloop_timer_create(
+        evloop_instance,
+        UART_SENDER_TIMER_MS,
+        1,
+        uart_sender_evloop_callback,
+        NULL,
+        NULL
+    );
+    if (g_uart_sender_evloop_timer == 0) {
+        hal_log_err("Failed to create evloop timer for uart sender");
+        return ESP_FAIL;
+    }
+
+    hal_log_info("Uart Sender initialized with evloop mode (timer ID: %llu)", g_uart_sender_evloop_timer);
+    return ESP_OK;
+}
+
+#endif
