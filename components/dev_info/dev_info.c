@@ -18,14 +18,8 @@ int set_info_by_key(char *key, char *buf, int len)
         hal_log_err("OOM at alloc get info (%d).", len);
         return HAL_ERR_NO_MEM;
     }
-    int g_len = len;
-    ret = hal_kv_get(key, _tmp, &g_len);
-    if (ret == HAL_OK) {
-        memcpy(buf, _tmp, g_len);
-    } else { 
-        hal_log_warn("get %s form nvs error: %d", key, ret);
-    }
-
+    memcpy(_tmp, buf, len);
+    ret = hal_kv_set(key, _tmp, len);
     free(_tmp);
     return ret;
 }
@@ -35,13 +29,20 @@ int get_info_by_key(char *key, char *buf, int len)
     if (!buf || len <= 0) {
         return HAL_ERR_INVALID_ARG;
     }
+    int ret = HAL_ERR_OK;
     char *_tmp = (char *)malloc(len);
     if (!_tmp) {
         hal_log_err("OOM at alloc set info(%d).", len);
         return HAL_ERR_NO_MEM;
     }
-    memcpy(_tmp, buf, len);
-    int ret = hal_kv_set(key, _tmp, len);
+    int g_len = len;
+    
+    ret = hal_kv_get(key, _tmp, &g_len);
+    if (ret == HAL_ERR_OK) {
+        memcpy(buf, _tmp, g_len);
+    } else {
+
+    }
     free(_tmp);
     return ret; 
 }
@@ -117,170 +118,6 @@ int get_ble_bind_info(ble_bind_info_t *bind_info)
     return ret;
 }
 
-int device_accesskey_info_set(const char *accesskey)
-{
-    if (accesskey == NULL) {
-        hal_kv_del(KV_ACCESSKEY);
-        return 0;
-    }
-
-    int len = strlen(accesskey) + 1;
-    return hal_kv_set(KV_ACCESSKEY, accesskey, len);
-}
-
-int device_accesskey_info_get(char accesskay[129])
-{
-    int len = 129;
-    int ret = hal_kv_get(KV_ACCESSKEY, accesskay, &len);
-    if (ret == 0) {
-        accesskay[len] = '\0';
-    } else {
-        hal_log_debug("no save accesskey");
-        return -1;
-    }
-    return ret;
-}
-
-int set_server_url(const char *server_url)
-{
-    if (server_url == NULL) {
-        hal_kv_del(KV_SERVER_URL);
-        return 0;
-    }
-
-    int len = strlen(server_url) + 1;
-    return hal_kv_set(KV_SERVER_URL, server_url, len);
-}
-
-int get_server_url(char server_url[129])
-{
-    int len = 129;
-    int ret = hal_kv_get(KV_SERVER_URL, server_url, &len);
-    if (ret == 0) {
-        server_url[len] = '\0';
-    } else {
-        hal_log_debug("no save server_url");
-        return -1;
-    }
-    return ret;
-}
-
-int set_device_token(const char *cert_token)
-{
-    if (cert_token == NULL) {
-        hal_kv_del(KV_DEVICE_TOKEN);
-        return 0;
-    }
-
-    int len = strlen(cert_token) + 1;
-    return hal_kv_set(KV_DEVICE_TOKEN, cert_token, len);
-}
-
-int get_device_token(char cert_token[129])
-{
-    int len = 129;
-    int ret = hal_kv_get(KV_DEVICE_TOKEN, cert_token, &len);
-    if (ret == 0) {
-        cert_token[len] = '\0';
-    } else {
-        hal_log_debug("no save device token");
-        return -1;
-    }
-    return ret;
-}
-
-int set_botid(const char *botid)
-{
-    if (botid == NULL) {
-        hal_kv_del(KV_BOTID);
-        return 0;
-    }
-
-    int len = strlen(botid) + 1;
-    return hal_kv_set(KV_BOTID, botid, len);
-}
-
-int get_botid(char botid[65])
-{
-    int len = 65;
-    int ret = hal_kv_get(KV_BOTID, botid, &len);
-    if (ret == 0) {
-        botid[len] = '\0';
-    } else {
-        hal_log_debug("no save botid");
-        return -1;
-    }
-    return ret;
-}
-
-int set_dev_did(const char *did)
-{
-    if (did == NULL) {
-        hal_kv_del(KV_DEV_DID);
-        return 0;
-    }
-
-    int len = strlen(did) + 1;
-    return hal_kv_set(KV_DEV_DID, did, len);
-
-}
-int get_dev_did(char did[25])
-{
-    int len = 25;
-    int ret = hal_kv_get(KV_DEV_DID, did, &len);
-    if (ret == 0) {
-        did[len] = '\0';
-    } else {
-        hal_log_debug("no save did");
-        return -1;
-    }
-    return ret;
-}
-
-int set_dev_cert(const char *cert)
-{
-    if (cert == NULL) {
-        hal_kv_del(KV_DEV_CERT);
-        return 0; 
-    }
-    int len = strlen(cert) + 1;
-    return hal_kv_set(KV_DEV_CERT, cert, len);
-}
-int get_dev_cert(char cert[1025])
-{
-    int len = 1025;
-    int ret = hal_kv_get(KV_DEV_CERT, cert, &len);
-    if (ret == 0) {
-        cert[len] = '\0';
-    } else {
-        hal_log_debug("no save cert");
-        return -1;
-    }
-    return ret;
-}
-
-int set_private_key(const char *private_key)
-{
-    if (private_key == NULL) {
-        hal_kv_del(KV_DEV_PRIVATE_KEY);
-        return 0;
-    }
-    int len = strlen(private_key) + 1;
-    return hal_kv_set(KV_DEV_PRIVATE_KEY, private_key, len);
-}
-int get_private_key(char private_key[513])
-{
-    int len = 513;
-    int ret = hal_kv_get(KV_DEV_PRIVATE_KEY, private_key, &len);
-    if (ret == 0) {
-        private_key[len] = '\0';
-    } else {
-        hal_log_debug("no save private_key");
-        return -1;
-    }
-    return ret;
-}
-
 int set_config_request_url(const char *config_request_url)
 {
     if (config_request_url == NULL) {
@@ -298,28 +135,6 @@ int get_config_request_url(char config_request_url[129])
         config_request_url[len] = '\0';
     } else {
         hal_log_debug("no save config_request_url");
-        return -1;
-    }
-    return ret;
-}
-
-int set_ai_voice_config_str(const char *ai_config)
-{
-    if (ai_config == NULL) {
-        hal_kv_del(KV_AI_CONFIG_STR);
-        return 0;
-    }
-    int len = strlen(ai_config) + 1;
-    return hal_kv_set(KV_AI_CONFIG_STR, ai_config, len);
-}
-int get_config_ai_voice_config_str(char ai_config[257])
-{
-    int len = 257;
-    int ret = hal_kv_get(KV_AI_CONFIG_STR, ai_config, &len);
-    if (ret == 0) {
-        ai_config[len] = '\0';
-    } else {
-        hal_log_debug("no save ai_config");
         return -1;
     }
     return ret;

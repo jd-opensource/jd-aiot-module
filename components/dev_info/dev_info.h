@@ -3,9 +3,6 @@
 
 #include <stdint.h>
 
-#define FIRM_VERSION            "1.1.7"
-#define HARDWARE_VERSION        "1.0.0"
-
 #define DOMAIN_URL_MAX_LEN      128
 #define XIOT_ADDRESS_MAX_LEN    1024
 
@@ -13,23 +10,35 @@
 #define KV_BIND                 "bind"
 #define KV_SSID                 "ssid"
 #define KV_PSK                  "passwd"
-#define KV_ACCESSKEY            "accesskey"
-#define KV_SERVER_URL           "server_url"
-
-#define KV_DEVICE_TOKEN         "cert_token"
-#define KV_BOTID                "botid"
 
 #define KV_DEV_DID              "did"
 #define KV_DEV_CERT             "cert"
 #define KV_DEV_PRIVATE_KEY      "private_key"
 
+#define KV_DEV_APPID            "appid"
+#define KV_VENDORID             "vendorid"
+#define KV_ACCESSKEY_ID         "accesskeyID"
+#define KV_ACCESSKEY_SECERT     "accesskeysecert"
+
+
+#define KV_DEV_PID              "pid"
+#define KV_DEV_MODEL_ID         "model_id"
+#define KV_DEV_FEATURE_VERSION  "feature_ver"
+#define KV_SERVER_URL           "server_url"
+#define KV_ACCESS_POINT_URL     "access_url"
+
+#define KV_BOTID                "botid"
+
 #define KV_CONFIG_REQUEST_URL   "config_req_url"
 
+#define KV_AI_BOTID_URL         "ai_botid_url"
 #define KV_AI_CONFIG_STR        "ai_config_str"
 
 #define KV_TIMER_CONFIG         "timer_blob"
 
 #define PUBLIC_CONFIG_REQUEST_DEFAULT_URL   "https://api.m.jd.com/api?functionId=V1_xiot_getPublicConfig&appid=jdsmart-device-iot"
+
+#define KV_MCU_OTA_PARAMS       "fw_ota"
 
 typedef enum {
     BLE_BIND_STATUS_FALSE = 0,
@@ -50,36 +59,17 @@ int get_bind_user(char buf[256]);
 int set_ble_bind_info(const ble_bind_info_t *bind_info);
 int get_ble_bind_info(ble_bind_info_t *bind_info);
 
-int device_accesskey_info_set(const char *accesskey);
-int device_accesskey_info_get(char accesskay[129]);
-
-int set_server_url(const char *server_url);
-int get_server_url(char server_url[129]);
-
-int set_device_token(const char *cert_token);
-int get_device_token(char cert_token[129]);
-
-int set_botid(const char *botid);
-int get_botid(char botid[65]);
-
-
-int set_dev_did(const char *did);
-int get_dev_did(char did[25]);
-
-int set_dev_cert(const char *cert);
-int get_dev_cert(char cert[1025]);
-
-int set_private_key(const char *private_key);
-int get_private_key(char private_key[513]);
-
 int set_config_request_url(const char *config_request_url);
 int get_config_request_url(char config_request_url[129]);
 
-int set_ai_voice_config_str(const char *ai_config);
-int get_config_ai_voice_config_str(char ai_config[257]);
-
-
 int set_info_by_key(char *key, char *buf, int len);
 int get_info_by_key(char *key, char *buf, int len);
+
+
+
+
+// info_status_t devinfo_check();
+
+
 
 #endif
