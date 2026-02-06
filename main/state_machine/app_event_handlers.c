@@ -218,6 +218,8 @@ static void joyinside_info_check(void)
     case JOYINSIDE_INFO_STATE_NOT_JOYINSIDE_INFO:
     case JOYINSIDE_INFO_STATE_NOT_XIOT_PID:
         hal_log_info("The system not has the runing info. Wait uart info.");
+        set_system_status(SYSTEM_STATUS_WAIT_UART_INFO);
+
         vTaskDelay(10000 / portTICK_PERIOD_MS);
         event_manager_post_event(SYSTEM_EVENT_INFO_CHECK, NULL, 0, portMAX_DELAY);
         break;
@@ -248,6 +250,8 @@ static void wifi_connect_start(void)
     int ret = get_info_by_key(KV_PSK, psk, sizeof(psk));
 
     wifi_manager_connect(ssid, (ret == HAL_OK) ? psk : NULL);
+
+    set_system_status(SYSTEM_STATUS_CONFIGED_NOT_WIFI);
     event_manager_post_event(SYSTEM_EVENT_WIFI_CONNECTING, NULL, 0, portMAX_DELAY);
 }
 
@@ -307,7 +311,9 @@ static void xcp_connect_cb_inloop(void *p)
             evloop_timer_cancel(get_global_evloop(), g_connect_timer);
             g_connect_timer = 0;
         }
+        set_system_status(SYSTEM_STATUS_CONFIGED_WIFIED_CLOUDED);
     } else {
+        set_system_status(SYSTEM_STATUS_CONFIGED_WIFIED_NOT_CLOUD);
         event_manager_post_event(SYSTEM_EVENT_XIOT_CLOUD_DISCONNECTED, NULL, 0, portMAX_DELAY);
     }
 }
@@ -322,6 +328,7 @@ static void connect_cloud(void)
     if (iot_cloud_is_connected()) {
         return;
     }
+    set_system_status(SYSTEM_STATUS_CONFIGED_WIFIED_NOT_CLOUD);
     cloud_start(xcp_connect_cb);
 }
 
@@ -421,6 +428,7 @@ static void system_event_handler(void *handler_args, esp_event_base_t base, int3
         break;
         case SYSTEM_EVENT_BLE_INIT:
             ble_config_init();
+            set_system_status(SYSTEM_STATUS_NOT_CONFIG);
             event_manager_post_event(SYSTEM_EVENT_START_BLE_PROV, NULL, 0, portMAX_DELAY);
         break;
         case SYSTEM_EVENT_START_BLE_PROV:
@@ -435,6 +443,7 @@ static void system_event_handler(void *handler_args, esp_event_base_t base, int3
         break;
         case SYSTEM_EVENT_NTP_SYNC_SUCCESS:
             protocol_write_time(NULL, 0, NULL);
+            set_system_status(SYSTEM_STATUS_CONFIGED_WIFIED_AND_INIT);
             event_manager_post_event(SYSTEM_EVENT_PREPARE_INIT, NULL, 0, portMAX_DELAY);
         break;
         case SYSTEM_EVENT_CONNECT_CLOUD:

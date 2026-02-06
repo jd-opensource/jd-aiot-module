@@ -5,6 +5,16 @@
 extern "C" {
 #endif
 
+typedef enum  {
+    SYSTEM_STATUS_WAIT_UART_INFO,
+    SYSTEM_STATUS_NOT_CONFIG,
+    SYSTEM_STATUS_CONFIGED_NOT_WIFI,
+    SYSTEM_STATUS_CONFIGED_WIFIED_AND_INIT,
+    SYSTEM_STATUS_CONFIGED_WIFIED_NOT_CLOUD,
+    SYSTEM_STATUS_CONFIGED_WIFIED_CLOUDED,
+    SYSTEM_STATUS_UNKONW = 0xFF,
+}system_status_t;
+
 void global_init(void);
 
 void *get_quick_evloop(void);
@@ -25,6 +35,10 @@ int global_audio_config_str_set(char *config);
 
 char *global_device_token_get(void);
 int global_device_token_set(char *device_token);
+
+void set_system_status(int status);
+int get_system_status(void);
+
 #ifdef __cplusplus
 }
 #endif

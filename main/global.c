@@ -8,6 +8,7 @@
 #include "wifi_manager.h"
 #include "dev_info.h"
 #include "object_model.h"
+#include "protocol.h"
 
 #include "hal_log.h"
 #include "hal_err.h"
@@ -52,6 +53,7 @@ typedef struct {
     char *cert_token;
     char *audio_config_str;
     char *device_token;
+    system_status_t state;
 } joyinside_global_t;
 
 static joyinside_global_t *_global = NULL;
@@ -253,4 +255,18 @@ int global_device_token_set(char *device_token)
         _global->device_token = strdup(device_token);
     }
     return set_info_by_key(KV_AI_CONFIG_STR, device_token, strlen(device_token));
+}
+
+int get_system_status(void)
+{
+    return _global?_global->state:0xFF;
+}
+
+void set_system_status(int status)
+{
+    if (_global && _global->state != status) {
+        hal_log_info("System status: %d", status);
+        _global->state = status;
+        protocol_write_model_status(NULL, 0, NULL);
+    }
 }

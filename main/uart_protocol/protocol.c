@@ -14,6 +14,7 @@
 #include "event_definitions.h"
 #include "uart_factory.h"
 #include "version.h"
+#include "global.h"
 
 // #include "state.h"
 #include "xmodem_ota.h"
@@ -66,7 +67,7 @@ void protocol_read_version(uint8_t *data, uint16_t len, void *user_data)
 void protocol_read_wifi_status(uint8_t *data, uint16_t len, void *user_data)
 {
     uint8_t payload[1] = {0x00};
-    // payload[0] = (uint8_t)get_system_status();
+    payload[0] = (uint8_t)get_system_status();
 
 
     uart_protocol_raw_send(PROTOCOL_CMD_MODEL_STATUS_RSP, payload, 1);
@@ -432,7 +433,7 @@ void protocol_write_time(uint8_t *data, uint16_t len, void *user_data)
 void protocol_write_model_status(uint8_t *data, uint16_t len, void *user_data)
 {
     uint8_t payload[1] = {0};
-    // payload[0] = get_system_status();
+    payload[0] = get_system_status();
 
     uart_protocol_raw_send(PROTOCOL_CMD_MODEL_STATUS_CHANGE, payload, 1);
 
