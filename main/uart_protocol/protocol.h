@@ -119,4 +119,8 @@ void protocol_write_model_status(uint8_t *data, uint16_t len, void *user_data);
 
 void protocol_read_ota_start(uint8_t *data, uint16_t len, void *user_data);
 
+void protocol_write_talk_status(uint8_t *data, uint16_t len, void *user_data);
+
+void protocol_write_tts_sentence(uint8_t *data, uint16_t len, void *user_data);
+
 #endif

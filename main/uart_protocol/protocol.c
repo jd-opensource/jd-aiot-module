@@ -13,6 +13,8 @@
 #include "joyinside_kv.h"
 #include "joyinside_err.h"
 
+#include "ws_connect.h"
+
 #include "joyinside_event.h"
 #include "state.h"
 #include "afe.h"
@@ -354,7 +356,6 @@ void protocol_write_local_volume(uint8_t *data, uint16_t len, void *user_data)
     uint8_t vol = data[0];
     esp_audio_set_play_vol(vol);
     uint8_t payload[1] = {0x00};
-
     uart_protocol_raw_send(PROTOCOL_CMD_VOLUME_SET_RSP, payload, 1);
 }
 
@@ -394,24 +395,35 @@ void protocol_read_local_dialogue(uint8_t *data, uint16_t len, void *user_data)
 {
     // 获取状态
     uint8_t payload[1] = {0x00};
+    payload[0] = get_talk_status();
 
     uart_protocol_raw_send(PROTOCOL_CMD_DIALOGUE_STATUS_RSP, payload, 1);
 }
 void protocol_inter_local_dialogue(uint8_t *data, uint16_t len, void *user_data)
 {
     /* 打断当前语言对话 */
+    joyinside_interrupt_talk();
 
     uart_protocol_raw_send(PROTOCOL_CMD_AUDIO_INTERUPTION_RSP, NULL, 0);
 }
 
-void protocol_mic_enable(uint8_t *data, uint16_t len, void *user_data)
+void protocol_mute_enable(uint8_t *data, uint16_t len, void *user_data)
 {
     uint8_t enable = data[0];
     joyinside_log_debug(">>>>>>>>>>> mic status: %d", enable);
     set_mic_status(enable);
-
+    if (enable) {
+        //esp_audio_set_play_vol(0);
+    } else {
+        //esp_audio_set_play_vol(0);
+        //need reset the audio buffer
+        joyinside_cloud_disconnect(0);
+    }
+      
     uint8_t payload[1] = {0x00};
     payload[0] = 0x00;
+
+    
 
     uart_protocol_raw_send(PROTOCOL_CMD_AUDIO_MIC_ENABLE_RSP, payload, 1);
 }
@@ -439,6 +451,15 @@ void protocol_write_model_status(uint8_t *data, uint16_t len, void *user_data)
     uart_protocol_raw_send(PROTOCOL_CMD_MODEL_STATUS_CHANGE, payload, 1);
 
 }
+
+void protocol_write_talk_status(uint8_t *data, uint16_t len, void *user_data)
+{
+     uint8_t payload[1] = {0};
+    payload[0] = get_talk_status();
+    //uart_protocol_send(PROTOCOL_CMD_MODEL_STATUS_CHANGE, PROTOCOL_CMD_MODEL_STATUS_CHANGE_RSP, payload, 1, 0, NULL, NULL);
+    uart_protocol_raw_send(PROTOCOL_CMD_WRITE_DIALOGUE_STATUS, payload, 1);
+}
+
 void protocol_write_ping(uint8_t *data, uint16_t len, void *user_data)
 {
     uart_protocol_send(PROTOCOL_CMD_KEEPALIVE, PROTOCOL_CMD_KEEPALIVE_RSP, NULL, 0, 0, NULL, NULL);
@@ -458,7 +479,13 @@ void protocol_write_dialogue(uint8_t *data, uint16_t len, void *user_data)
 }
 void protocol_write_tts_sentence(uint8_t *data, uint16_t len, void *user_data)
 {
-    uart_protocol_send(PROTOCOL_CMD_TTS_SENTENCE, PROTOCOL_CMD_TTS_SENTENCE_RSP, data, len, 0, NULL, NULL);
+    int i = 0, slen = 0;
+    for (i = 0; i <= (len/PROTOCOL_PAYLOAD_MAX_SZIE); i++) {
+        slen = len-(i*PROTOCOL_PAYLOAD_MAX_SZIE);
+        slen = (slen > PROTOCOL_PAYLOAD_MAX_SZIE)?PROTOCOL_PAYLOAD_MAX_SZIE:slen;
+        uart_protocol_send(PROTOCOL_CMD_TTS_SENTENCE, PROTOCOL_CMD_TTS_SENTENCE_RSP, 
+                data+(i*PROTOCOL_PAYLOAD_MAX_SZIE), slen, 0, NULL, NULL);
+    }
 }
 
 #define READ_OTA_START_SUCEESS      (0x01)
@@ -551,7 +578,7 @@ const static  protocol_msg_process_t protocol_msg_process_table[] = {
     {PROTOCOL_CMD_DIALOGUE_STATUS_REQ,      PROTOCOL_CMD_DIALOGUE_STATUS_RSP,       NULL,                       protocol_read_local_dialogue    },
     {PROTOCOL_CMD_AUDIO_INTERUPTION_REQ,    PROTOCOL_CMD_AUDIO_INTERUPTION_RSP,     NULL,                       protocol_inter_local_dialogue   },
 
-    {PROTOCOL_CMD_AUDIO_MIC_ENABLE_REQ,     PROTOCOL_CMD_AUDIO_INTERUPTION_RSP,     NULL,                       protocol_mic_enable},
+    {PROTOCOL_CMD_AUDIO_MIC_ENABLE_REQ,     PROTOCOL_CMD_AUDIO_INTERUPTION_RSP,     NULL,                       protocol_mute_enable},
     
     {PROTOCOL_CMD_TIME_SYNC,                PROTOCOL_CMD_TIME_SYNC_RSP,             protocol_write_time,        NULL                            },
     {PROTOCOL_CMD_MODEL_STATUS_CHANGE,      PROTOCOL_CMD_MODEL_STATUS_CHANGE_RSP,   protocol_write_model_status,NULL                            },
