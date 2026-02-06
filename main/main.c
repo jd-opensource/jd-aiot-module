@@ -201,7 +201,7 @@ void app_main(void)
    
     nimble_app_set_cb(ble_config_cb, NULL);
 
-    set_system_status(SYSTEM_STATUS_UNKONW);
+    set_system_status(SYSTEM_STATUS_UNKNOW);
 
     esp_err_t err = ac_timer_init();
     if (err != ESP_OK) {
