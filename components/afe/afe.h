@@ -14,6 +14,8 @@ enum {
 
 typedef void (*afe_status_cb_t)(int status, void *user_ptr);
 
+typedef void (*afe_audio_process_cb_t)(uint16_t *pcm, int len, void *user_ptr);
+
 void afe_init(afe_status_cb_t status_cb, void *user_ptr);
 void afe_finish();
 
