@@ -30,7 +30,7 @@ typedef struct {
 
 static void _free_mebedtls(tls_ctx_t *tls_ctx)
 {
-    mbedtls_net_free(&(tls_ctx->socket_fd));
+    mbedtls_net_free(&(tls_ctx->socket_fd)); 
     mbedtls_x509_crt_free(&(tls_ctx->client_cert));
     mbedtls_x509_crt_free(&(tls_ctx->ca_cert));
     mbedtls_pk_free(&(tls_ctx->private_key));
@@ -216,6 +216,10 @@ void joyinside_tls_disconnect(void *ctx)
 
 int joyinside_tls_write(void *ctx, const unsigned char *buf, uint32_t len, uint32_t timeout_ms)
 {
+    if (!ctx || !buf || len == 0) {
+        return 0;
+    }
+
     tls_ctx_t *tls_ctx = (tls_ctx_t *)ctx;
 
     int fd = tls_ctx->socket_fd.fd;
@@ -266,6 +270,7 @@ int joyinside_tls_read(void *ctx, unsigned char *buf, size_t len, uint32_t timeo
     mbedtls_ssl_conf_read_timeout(&(tls_ctx->ssl_conf), timeout_ms);
 
     int ret = mbedtls_ssl_read(&(tls_ctx->ssl), buf, len);
+    //joyinside_log_debug(">>>mbedtls ssl read: %d, len: %d", ret, len);
     if (ret > 0)
         return ret;
         
@@ -273,7 +278,7 @@ int joyinside_tls_read(void *ctx, unsigned char *buf, size_t len, uint32_t timeo
         return -1;
     }
 
-    if (ret != MBEDTLS_ERR_SSL_TIMEOUT) {
+    if (ret != MBEDTLS_ERR_SSL_TIMEOUT && ret != MBEDTLS_ERR_SSL_WANT_READ ) {
         joyinside_log_err("mbedtls_ssl_read failed: 0x%04x", ret < 0 ? -ret : ret);
         return ret;
     }
