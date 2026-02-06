@@ -34,6 +34,8 @@
 #define KV_AI_BOTID_URL         "ai_botid_url"
 #define KV_AI_CONFIG_STR        "ai_config_str"
 
+#define KV_DEVICE_TOKEN         "device_token"
+
 #define KV_TIMER_CONFIG         "timer_blob"
 
 #define PUBLIC_CONFIG_REQUEST_DEFAULT_URL   "https://api.m.jd.com/api?functionId=V1_xiot_getPublicConfig&appid=jdsmart-device-iot"

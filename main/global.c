@@ -60,6 +60,10 @@ static joyinside_global_t *_global = NULL;
 
 void global_init(void)
 {
+    if (_global) {
+        return;
+    }
+    
     _global = (joyinside_global_t *)malloc(sizeof(joyinside_global_t));
     if (!_global) {
         hal_log_err("OOM at alloc global information.");
@@ -69,7 +73,7 @@ void global_init(void)
     return;
 }
 
-char *global_did_get(void)
+const char *global_did_get(void)
 {
     if (!_global) {
         return NULL;
@@ -108,7 +112,7 @@ int global_did_set(char *did)
     return set_info_by_key(KV_DEV_DID, did, strlen(did));
 }
 
-char *global_cert_token_get(void)
+const char *global_cert_token_get(void)
 {
     if (_global) {
         return _global->cert_token;
@@ -140,7 +144,7 @@ void global_free_token(void)
     return;
 }
 
-char *global_botid_get(void)
+const char *global_botid_get(void)
 {
     if (!_global) {
         return NULL;
@@ -179,7 +183,7 @@ int global_botid_set(char *botid)
     return set_info_by_key(KV_BOTID, botid, strlen(botid));
 }
 
-char *global_audio_config_str_get(void)
+const char *global_audio_config_str_get(void)
 {
     if (!_global) {
         return NULL;
@@ -218,7 +222,7 @@ int global_audio_config_str_set(char *config)
     return set_info_by_key(KV_AI_CONFIG_STR, config, strlen(config));
 }
 
-char *global_device_token_get(void)
+const char *global_device_token_get(void)
 {
     if (!_global) {
         return NULL;
@@ -228,7 +232,7 @@ char *global_device_token_get(void)
         return _global->device_token;
     
     char device_token[129] = {0x00};
-    if (get_info_by_key(KV_AI_CONFIG_STR, device_token, sizeof(device_token)) == HAL_OK) {
+    if (get_info_by_key(KV_DEVICE_TOKEN, device_token, sizeof(device_token)) == HAL_OK) {
         _global->device_token = strdup(device_token);
     }
 
@@ -254,7 +258,7 @@ int global_device_token_set(char *device_token)
         }
         _global->device_token = strdup(device_token);
     }
-    return set_info_by_key(KV_AI_CONFIG_STR, device_token, strlen(device_token));
+    return set_info_by_key(KV_DEVICE_TOKEN, device_token, strlen(device_token));
 }
 
 int get_system_status(void)
