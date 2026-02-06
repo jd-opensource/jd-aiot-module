@@ -24,6 +24,11 @@ void device_timer_notify(void *ctx);
 
 void device_timer_write(const char *id, int siid, int piid, xiot_prop_val_t *val, xiot_prop_result_t *result);
 void timer_prop_read(const char *id, int siid, int piid, xiot_prop_result_t *result);
+
+int iot_cloud_init(void);
+
+int iot_cloud_deinit(void);
+
 #ifdef __cplusplus
 }
 #endif

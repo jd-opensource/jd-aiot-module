@@ -195,6 +195,8 @@ void app_main(void)
 
     uart_handler();
 
+    iot_cloud_init();
+
     audio_message_set();
    
     nimble_app_set_cb(ble_config_cb, NULL);

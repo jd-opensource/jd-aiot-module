@@ -307,15 +307,6 @@ static void xcp_connect_cb_inloop(void *p)
             evloop_timer_cancel(get_global_evloop(), g_connect_timer);
             g_connect_timer = 0;
         }
-
-        char id[21];
-        xcp_client_get_packet_id(get_xcp_client_ctx(), id);
-        cJSON *get_access_key = xiot_get_access_key_query_iq_create(id);
-        xcp_client_send(get_xcp_client_ctx(), get_access_key);
-        cJSON_Delete(get_access_key);
-
-        device_info_notify(get_xcp_client_ctx());
-        device_timer_notify(get_xcp_client_ctx());
     } else {
         event_manager_post_event(SYSTEM_EVENT_XIOT_CLOUD_DISCONNECTED, NULL, 0, portMAX_DELAY);
     }
@@ -467,6 +458,15 @@ static void system_event_handler(void *handler_args, esp_event_base_t base, int3
                         }
                     }
                 }
+
+                char id[21];
+                xcp_client_get_packet_id(get_xcp_client_ctx(), id);
+                cJSON *get_access_key = xiot_get_access_key_query_iq_create(id);
+                xcp_client_send(get_xcp_client_ctx(), get_access_key);
+                cJSON_Delete(get_access_key);
+
+                device_info_notify(get_xcp_client_ctx());
+                device_timer_notify(get_xcp_client_ctx());
             }
         break;
         case SYSTEM_EVENT_XIOT_CLOUD_DISCONNECTED:

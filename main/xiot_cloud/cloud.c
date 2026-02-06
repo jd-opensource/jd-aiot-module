@@ -633,21 +633,19 @@ static void xcp_msg(void *ctx, xiot_cloud_msg_t *msg, void *param)
     }
 }
 
+static char *_g_cloud_buffer = NULL;
+
 void *cloud_start(xcp_connect_evt_cb_t connect_cb)
 {
     cloud_disconnect();
     int ret = HAL_OK;
 
-    char *cloud_buffer = (char *)malloc(BUFFER_MAX);
-    if (cloud_buffer == NULL) {
-        hal_log_err("OOM malloc cloud buffer");
-        goto iot_cloud_connect_end;
-    }
+    
 
-    memset(cloud_buffer, 0x00, BUFFER_MAX);
-    char *cert = cloud_buffer;
-    char *psk = cloud_buffer + DEV_CERT_MAX;
-    char *access_url = cloud_buffer + (DEV_CERT_MAX + DEV_PRIVATE_KEY_MAX);
+    memset(_g_cloud_buffer, 0x00, BUFFER_MAX);
+    char *cert = _g_cloud_buffer;
+    char *psk = _g_cloud_buffer + DEV_CERT_MAX;
+    char *access_url = _g_cloud_buffer + (DEV_CERT_MAX + DEV_PRIVATE_KEY_MAX);
 
     if (get_info_by_key(KV_DEV_CERT, cert, DEV_CERT_MAX) != HAL_OK) {
         hal_log_warn("Can't get the cert in flash.");
@@ -701,9 +699,7 @@ void *cloud_start(xcp_connect_evt_cb_t connect_cb)
     ret = HAL_OK;
 
 iot_cloud_connect_end:
-    if (cloud_buffer) {
-        free(cloud_buffer);
-    }
+
     return ret;
 }
 
@@ -727,4 +723,24 @@ int iot_cloud_is_connected(void)
         return xcp_client_is_connected(g_client_ctx);
     }
     return 0;    
+}
+
+int iot_cloud_init(void)
+{
+    _g_cloud_buffer = (char *)malloc(BUFFER_MAX);
+    if (_g_cloud_buffer == NULL) {
+        hal_log_err("OOM malloc cloud buffer");
+        return HAL_ERR_NO_MEM;
+    }
+    hal_log_debug("iot cloud init start.");
+    return HAL_ERR_OK;
+}
+
+int iot_cloud_deinit(void)
+{
+    cloud_disconnect();
+    if (_g_cloud_buffer) {
+        free(_g_cloud_buffer);
+    }
+    return HAL_OK;
 }
