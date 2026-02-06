@@ -166,6 +166,14 @@ info_status_t devinfo_check()
         status = JOYINSIDE_INFO_STATE_NOT_XIOT_INFO;
         goto devinfo_check_end;
     }
+
+#if 0
+    if (get_info_by_key(JOYINSIDE_KV_JOYINSIDE_BOTID, tmp, STRING_MAX) != JOYINSIDE_OK) {
+        status = JOYINISDE_INFO_STATE_NOT_BOTID;
+        goto devinfo_check_end;
+    }
+#endif
+
     status = JOYINSIDE_INFO_STATE_SUCCESS;
     
 devinfo_check_end:

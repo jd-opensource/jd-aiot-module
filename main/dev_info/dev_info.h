@@ -63,6 +63,8 @@ typedef enum {
     JOYINSIDE_INFO_STATE_NOT_XIOT_INFO,
     #endif
 
+    JOYINISDE_INFO_STATE_NOT_BOTID,
+
     JOYINSIDE_INFO_STATE_UNKONW = 0xFF,
 }info_status_t;
 
