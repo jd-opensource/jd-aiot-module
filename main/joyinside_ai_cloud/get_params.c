@@ -118,6 +118,11 @@ static int get_token_cb(void *param, unsigned char *buf, int len, int offset, in
 #endif    
 
     ret = joyinside_http_post(DEVICE_REGISTER, 0, header, request_json, strlen(request_json), request_botid_cb, NULL);
+    if (ret == JOYINSIDE_OK) {
+        ret = len;
+    } else {
+        ret = -1; //error
+    }
 
 get_token_cb_end:
     if (header) {
@@ -128,7 +133,7 @@ get_token_cb_end:
     }
     cJSON_Delete(root_obj);
   
-    return len;
+    return ret;
 }
 
 int request_botid(char *acccesskey_id, char *accesskey_secert, char *did, char *vendorid)
