@@ -15,4 +15,6 @@ void joyinside_cloud_deinit();
 int joyinside_cloud_is_conneced();
 int joyinside_cloud_connect();
 int joyinside_cloud_disconnect();
+
+void joyinside_interrupt_talk();
 #endif

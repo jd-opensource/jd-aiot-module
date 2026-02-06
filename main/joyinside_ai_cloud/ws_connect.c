@@ -51,6 +51,8 @@
 
 #include "joyinside_mutex.h"
 
+#include "protocol.h"
+
 #ifdef USE_OPUS_ENCODE
 #include "opus.h"
 #endif
@@ -102,16 +104,16 @@ typedef struct joyinside_cloud joyinside_cloud_t;
 
 joyinside_cloud_t *__global_cloud = NULL;
 
-
 int joyinside_cloud_disconnect(int wait)
 {
     if (__global_cloud) {
         __global_cloud->running = 0;
-    }
-    if (wait) {
-        joyinside_log_debug(">>>>>>>>>>> stop disconnct ");
-        while (__global_cloud->process_task_hander && eTaskGetState(__global_cloud->process_task_hander) != eDeleted) {
-            vTaskDelay(pdMS_TO_TICKS(100)); // 延迟一段时间，避免频繁查询
+        if (wait) {
+            joyinside_log_debug(">>>>>>>>>>> stop disconnct ");
+            while (__global_cloud->process_task_hander && eTaskGetState(__global_cloud->process_task_hander) != eDeleted) {
+                vTaskDelay(pdMS_TO_TICKS(100)); // 延迟一段时间，避免频繁查询
+                __global_cloud->running = 0;
+            }
         }
     }
     return 0;
@@ -280,9 +282,16 @@ static void audio_tts_process(cJSON *audio_obj)
         __global_cloud->recv_audio_data_len += sizeof(header);
         memcpy(__global_cloud->recv_audio_data + __global_cloud->recv_audio_data_len, buff, dlen);
         __global_cloud->recv_audio_data_len += dlen;
+
+        joyinside_player_play_opus(__global_cloud->recv_audio_data, __global_cloud->recv_audio_data_len);
+        __global_cloud->recv_audio_data_len = 0;
     }
     //}
-    #if 1
+    #if 0
+
+    //if (__global_cloud->recv_audio_data_len % 1000 == 0) {
+    //joyinside_log_debug(">>>__global_cloud->recv_audio_data_len = %d", __global_cloud->recv_audio_data_len);
+    //}
 
     cJSON *finish_obj = cJSON_GetObjectItem(audio_obj, "finish");
     if (finish_obj && cJSON_IsBool(finish_obj) && cJSON_IsTrue(finish_obj)) {
@@ -334,13 +343,106 @@ static void asr_event(cJSON *content_obj)
         return;
     }
     
+    cJSON *text_obj = cJSON_GetObjectItem(content_obj, "text");
+    if (!text_obj || !cJSON_IsString(text_obj) || !text_obj->valuestring || (strlen(text_obj->valuestring) == 0)) {
+        joyinside_log_debug("The ASR text empty.");
+        return;
+    }
+    joyinside_log_debug("===ASR(%d): %s", strlen(text_obj->valuestring), text_obj->valuestring);
+
     if (strncmp(textType_obj->valuestring, "IS_FINAL", strlen(textType_obj->valuestring)) == 0) {
         joyinside_log_info("ASR IS_FINAL");
-        //set_talk_status(0);
-        //audio_finish_event_send(__global_cloud->ws_handler, __global_cloud->msg);
-        //audio_message_reset(__global_cloud->msg);
+        joyinside_player_play_wav_file("/v/d/s.wav");
     }
 
+}
+
+static void joyinside_event_process(cJSON *content_obj)
+{
+    cJSON *eventType_obj = cJSON_GetObjectItem(content_obj, "eventType");
+    if (!eventType_obj || !cJSON_IsString(eventType_obj) || eventType_obj->valuestring == NULL) {
+        joyinside_log_debug("Not find eventType.");
+        return;
+    }
+
+    if ((strlen("TTS_COMPLETE") == strlen(eventType_obj->valuestring)) &&
+        (strncmp( eventType_obj->valuestring, "TTS_COMPLETE", strlen(eventType_obj->valuestring)) == 0)) {
+        tts_complete_event(NULL);
+    } else if ( (strlen("CALL_AGENT_INTERRUPTED") == strlen(eventType_obj->valuestring)) && 
+        (strncmp( eventType_obj->valuestring, "CALL_AGENT_INTERRUPTED", strlen(eventType_obj->valuestring)) == 0)) {
+            __global_cloud->recv_audio_data_len = 0;
+    } else if ((strlen("VOICE_CHAT_EXIT_EVENT") == strlen(eventType_obj->valuestring)) &&
+        (strncmp( eventType_obj->valuestring, "VOICE_CHAT_EXIT_EVENT", strlen(eventType_obj->valuestring)) == 0)) {
+            joyinside_log_debug("VOICE_CHAT_EXIT_EVENT. need close the ws connect. and exit this tolk");
+            joyinside_cloud_disconnect(0);
+            //joyinside_player_play_wav_file("/v/d/bye.wav");
+#if 0
+        event: {
+                "code": 200,
+                "msg":  "Event success",
+                "requestId":    "de6d4696-019b-4ea8-8d51-47cc43960a03",
+                "mid":  "de6d4696-019b-4ea8-8d51-47cc43960a03_104103_21",
+                "contentType":  "EVENT",
+                "content":      {
+                        "roundId":      "de6d4696-019b-4ea8-8d51-47cc43960a03_104103_21",
+                        "eventType":    "VOICE_CHAT_EXIT_EVENT",
+                        "eventData":    {
+                                "msg":  "重要事件测试消息",
+                                "data": {
+                                        "testDefault":  "testDefault"
+                                },
+                                "type": "VOICE_CHAT_EXIT_EVENT"
+                        }
+                },
+                "t":    1768963645467
+        }
+#endif
+    } else if((strlen("TTS_SENTENCE_START") == strlen(eventType_obj->valuestring)) &&
+        (strncmp( eventType_obj->valuestring, "TTS_SENTENCE_START", strlen(eventType_obj->valuestring)) == 0)) {
+        
+        cJSON *data_obj = cJSON_GetObjectItem(content_obj, "eventData");
+        if (!data_obj || !cJSON_IsObject(data_obj)) {
+            joyinside_log_err("Not find the eventData object in TTS_SENTENCE_START.");
+            return;
+        }
+        cJSON *text_obj = cJSON_GetObjectItem(data_obj, "text");
+        if (!text_obj || !cJSON_IsString(text_obj) || text_obj->valuestring == NULL) {
+            joyinside_log_err("The TTS_SENTENCE_START text is empty.");
+            return;
+        }
+
+        joyinside_log_debug("The TTS_SENTENCE_START text is: %s\n", text_obj->valuestring);
+
+        protocol_write_tts_sentence((uint8_t *)text_obj->valuestring, strlen(text_obj->valuestring), NULL);
+
+#if 0
+    event: {
+        "code": 200,
+        "msg":  "Event success",
+        "requestId":    "1dcca85c-019c-4989-ac70-cc8c226ad454",
+        "mid":  "1dcca85c-019c-4989-ac70-cc8c226ad454_180119_28",
+        "contentType":  "EVENT",
+        "content":      {
+                "roundId":      "1dcca85c-019c-4989-ac70-cc8c226ad454_180119_28",
+                "eventType":    "TTS_SENTENCE_START",
+                "eventData":    {
+                        "time": 1770026673081,
+                        "text": "..东东还在进化中，"
+                }
+        },
+        "t":    1770026673081
+    }
+#endif
+     } else if((strlen("CALL_AGENT_START_EVENT") == strlen(eventType_obj->valuestring)) &&
+        (strncmp( eventType_obj->valuestring, "CALL_AGENT_START_EVENT", strlen(eventType_obj->valuestring)) == 0)) {
+            //CALL_AGENT_START_EVENT
+            //joyinside_player_play_wav_file("/v/d/s.wav");
+
+    } else {
+
+    }
+
+    return;
 }
 
 static void cloud_recv_process(cJSON *root)
@@ -391,50 +493,13 @@ static void cloud_recv_process(cJSON *root)
         (strncmp(contentType->valuestring, "TTS", strlen(contentType->valuestring)) == 0)) {
         audio_tts_process(content_obj);
     } else if (strncmp(contentType->valuestring, "EVENT", strlen(contentType->valuestring)) == 0) {
-        printf("event: %s\n", cJSON_Print(root));
-        cJSON *eventType_obj = cJSON_GetObjectItem(content_obj, "eventType");
-        if (!eventType_obj || !cJSON_IsString(eventType_obj) || eventType_obj->valuestring == NULL) {
-            joyinside_log_debug("Not find eventType.");
-            goto audio_process_end;
-        }
-        if ((strlen("TTS_COMPLETE") == strlen(eventType_obj->valuestring)) &&
-            (strncmp( eventType_obj->valuestring, "TTS_COMPLETE", strlen(eventType_obj->valuestring)) == 0)) {
-            tts_complete_event(NULL);
-        } else if ( (strlen("CALL_AGENT_INTERRUPTED") == strlen(eventType_obj->valuestring)) && 
-            (strncmp( eventType_obj->valuestring, "CALL_AGENT_INTERRUPTED", strlen(eventType_obj->valuestring)) == 0)) {
-                __global_cloud->recv_audio_data_len = 0;
-        } else if ((strlen("VOICE_CHAT_EXIT_EVENT") == strlen(eventType_obj->valuestring)) &&
-            (strncmp( eventType_obj->valuestring, "VOICE_CHAT_EXIT_EVENT", strlen(eventType_obj->valuestring)) == 0)) {
-                joyinside_log_debug("VOICE_CHAT_EXIT_EVENT. need close the ws connect. and exit this tolk");
-                joyinside_cloud_disconnect(0);
-            #if 0
-            event: {
-                    "code": 200,
-                    "msg":  "Event success",
-                    "requestId":    "de6d4696-019b-4ea8-8d51-47cc43960a03",
-                    "mid":  "de6d4696-019b-4ea8-8d51-47cc43960a03_104103_21",
-                    "contentType":  "EVENT",
-                    "content":      {
-                            "roundId":      "de6d4696-019b-4ea8-8d51-47cc43960a03_104103_21",
-                            "eventType":    "VOICE_CHAT_EXIT_EVENT",
-                            "eventData":    {
-                                    "msg":  "重要事件测试消息",
-                                    "data": {
-                                            "testDefault":  "testDefault"
-                                    },
-                                    "type": "VOICE_CHAT_EXIT_EVENT"
-                            }
-                    },
-                    "t":    1768963645467
-            }
-            #endif
-        } else {
-            //joyinside_log_debug(">>>>>This isn't TTS_COMPLETE");
-        }
+        //printf("event: %s\n", cJSON_Print(root));
+        joyinside_event_process(content_obj);
     } else if(strncmp(contentType->valuestring, "ASR", strlen(contentType->valuestring)) == 0) {
-        asr_event(content_obj);
+        //printf("cloud recv process:\n%s\n", cJSON_Print(root));
+        asr_event(content_obj); 
     } else {
-        printf("event: %s\n", cJSON_Print(root));
+        //printf("event: %s\n", cJSON_Print(root));
     }
 
 audio_process_end:
@@ -491,7 +556,7 @@ static void joyinside_cloud_send_task(void *arg)
         goto joyinside_cloud_send_task_end;
     }
 
-    opus_encoder_ctl(encoder, OPUS_SET_COMPLEXITY(3)); // 设置编码复杂度（0-10，默认10），适当降低
+    opus_encoder_ctl(encoder, OPUS_SET_COMPLEXITY(5)); // 设置编码复杂度（0-10，默认10），适当降低
     opus_encoder_ctl(encoder, OPUS_SET_DTX(1)); // 启用非连续传输（DTX），静音时产生极少量数据
     opus_encoder_ctl(encoder, OPUS_SET_BITRATE(AUDIO_S_RATE));
     opus_encoder_ctl(encoder, OPUS_SET_EXPERT_FRAME_DURATION(OPUS_FRAMESIZE_60_MS));
@@ -500,28 +565,33 @@ static void joyinside_cloud_send_task(void *arg)
 
     int len = 0, olen = 0;
     while ( __global_cloud->running ) {
-        memset(buff, 0x00, AUDIO_S_FRAME_SIZE);
-        if (get_afe_data_size() < AUDIO_S_FRAME_SIZE) {
-            vTaskDelay(20/portTICK_PERIOD_MS);
-            continue;
-        }
-        len = get_afe_auido((char *)buff, AUDIO_S_FRAME_SIZE, 30);//OPUS_FRAME_MS);
-        //joyinside_log_debug(">>>>>> get afe audio %d", len);
-        if ( len > 0 ) {
-            olen = opus_encode(encoder, buff, len, opus_buff, OPUS_BUFF_SIZE);
-            if (olen > 1) {
-                if (audio_message_send(__global_cloud->ws_handler, __global_cloud->msg, opus_buff, (size_t)olen) < 0) {
-                    joyinside_log_err("audio_message_send error.");
-                    break;
+
+        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        while (1) {
+            memset(buff, 0x00, AUDIO_S_FRAME_SIZE);
+            if (get_afe_data_size() < AUDIO_S_FRAME_SIZE) {
+                break;
+            }
+            len = get_afe_auido((char *)buff, AUDIO_S_FRAME_SIZE, 30);//OPUS_FRAME_MS);
+            //joyinside_log_debug(">>>>>> get afe audio %d", len);
+            if ( len > 0 ) {
+                olen = opus_encode(encoder, buff, len, opus_buff, OPUS_BUFF_SIZE);
+                if (olen > 1) {
+                    if (audio_message_send(__global_cloud->ws_handler, __global_cloud->msg, opus_buff, (size_t)olen) < 0) {
+                        joyinside_log_err("audio_message_send error.");
+                        break;
+                    } else {
+                        //Do nothing
+                    }
                 } else {
-                     //Do nothing
+                    if (olen != 1) {
+                        joyinside_log_err("opus encode error: %d(%d)", olen, len);
+                    } else {
+                        //Do nothing
+                    }
                 }
             } else {
-                if (olen != 1) {
-                    joyinside_log_err("opus encode error: %d(%d)", olen, len);
-                } else {
-                    //Do nothing
-                }
+                break;
             }
         }
     }
@@ -608,7 +678,7 @@ static void joyinside_cloud_process(void *arg)
         goto joyinside_cloud_process_end;
     }
     __global_cloud->send_task_hander = 
-        xTaskCreateStaticPinnedToCore(joyinside_cloud_send_task, "ai_send", AI_SEND_TASK_STACK, NULL, 5, stack, tcb, 1);
+        xTaskCreateStaticPinnedToCore(joyinside_cloud_send_task, "ai_send", AI_SEND_TASK_STACK, NULL, 10, stack, tcb, 1);
     if ( !__global_cloud->send_task_hander ) {
         joyinside_log_err("xTaskCreateStaticPinnedToCore send stask error.");
         goto joyinside_cloud_process_end;
@@ -620,7 +690,7 @@ static void joyinside_cloud_process(void *arg)
     }
     int ret = 0, buf_ptr = 0;
     while ( __global_cloud->running ) {
-        ret = joyinside_ws_read(__global_cloud->ws_handler, readbuf + buf_ptr, WS_READ_BUF_LEN - buf_ptr, 200);
+        ret = joyinside_ws_read(__global_cloud->ws_handler, readbuf + buf_ptr, WS_READ_BUF_LEN - buf_ptr, 1000);
         if ( ret == 0 ) { //busy
             continue;
         } else if (ret < 0) {
@@ -698,7 +768,8 @@ int joyinside_cloud_connect()
     int ret = 0;
     if (! __global_cloud->process_task_hander) {
         joyinside_log_warn("stat create the joyinside process task.");
-        ret = xTaskCreate(joyinside_cloud_process, "ai_cloud", 8*1024, NULL, 16, &__global_cloud->process_task_hander);
+        ret = xTaskCreate(joyinside_cloud_process, "ai_cloud", 12*1024, NULL, 9, &__global_cloud->process_task_hander);
+        
         if (ret != pdPASS) {
             __global_cloud->process_task_hander = NULL;
             joyinside_log_err("ai cloud task create failed = %d\n", errno);
@@ -709,8 +780,18 @@ int joyinside_cloud_connect()
         __global_cloud->running = 1;
     } else {
         joyinside_log_warn("alread connect joyinside cloud.");
-        audio_interrupt_send(__global_cloud->process_task_hander, __global_cloud->msg);
-        audio_message_reset(__global_cloud->msg);
+        //audio_interrupt_send(__global_cloud->ws_handler, __global_cloud->msg);
+        joyinside_interrupt_talk();
+        //audio_finish_event_send(__global_cloud->ws_handler, __global_cloud->msg);
+        //audio_message_reset(__global_cloud->msg);
     }
     return ret;
+}
+
+void joyinside_interrupt_talk()
+{
+    if (__global_cloud && __global_cloud->ws_handler && __global_cloud->msg) {
+        audio_interrupt_send(__global_cloud->ws_handler, __global_cloud->msg);
+    }
+    return;
 }
