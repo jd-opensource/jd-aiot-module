@@ -257,7 +257,7 @@ void protocol_prop_change_rsp(uint8_t result)
 void protocol_prop_change(uint8_t *payload, uint16_t payload_len, void *user_data)
 {
     if (!joyinside_iot_cloud_is_connected() || !global_get_did()) {
-         protocol_prop_change_rsp(1);
+        protocol_prop_change_rsp(1);
         return;
     }
 
@@ -266,8 +266,19 @@ void protocol_prop_change(uint8_t *payload, uint16_t payload_len, void *user_dat
     uint8_t count = payload[offset++];
 
     xiot_prop_info_t *infos = heap_caps_malloc(count * sizeof(xiot_prop_info_t), MALLOC_CAP_SPIRAM);
+    if (!infos) {
+        protocol_prop_change_rsp(1);
+        joyinside_log_err("OOM at alloc infos mem in prop change.");
+        return;
+    }
     memset(infos, 0, count * sizeof(xiot_prop_info_t));
     xiot_prop_val_t *vals = heap_caps_malloc(count * sizeof(xiot_prop_val_t), MALLOC_CAP_SPIRAM);
+    if (!vals) {
+        protocol_prop_change_rsp(1);
+        joyinside_log_err("OOM at alloc vals mem in prop change.");
+        free(infos);
+        return;
+    }
     memset(vals, 0, count * sizeof(xiot_prop_val_t));
 
     for (uint8_t i = 0; i < count; i++) {
@@ -290,7 +301,7 @@ void protocol_prop_change(uint8_t *payload, uint16_t payload_len, void *user_dat
     joyinside_log_debug("protocol_prop_change: %s", cJSON_Print(prop_report));
 
     for (int i = 0; i < count; i++) {
-        if (vals[i].type == XIOT_PROPERTY_TYPE_STRING) {
+        if (vals[i].type == XIOT_PROPERTY_TYPE_STRING && vals[i].s) {
             free(vals[i].s);
             vals[i].s = NULL;
         }
@@ -540,10 +551,10 @@ void protocol_prop_read_rsp_cb(uint8_t *payload, uint16_t payload_len, void *use
         xiot_prop_info_t *info = p_result->infos + index;
         xiot_prop_result_t *result = p_result->prop_result + index;
 
-        info[index].did = global_get_did();
-        info[index].siid = READ_U32_BE(&payload[offset]);
+        info->did = global_get_did();
+        info->siid = READ_U32_BE(&payload[offset]);
         offset += 4;
-        info[index].piid = READ_U32_BE(&payload[offset]);
+        info->piid = READ_U32_BE(&payload[offset]);
         offset += 4;
         
         int8_t code = (int8_t)payload[offset++];
@@ -775,8 +786,7 @@ void protocol_prop_read(const char *id, xiot_query_read_prop_params_t *read_prop
             for ( i = 0; i < prop_cnt; i++) {
                 xiot_prop_info_t *info = read_prop_params->info + i;
                 if (info->siid == AC_SRV_DEV_INFO || info->siid == AC_SRV_OTA || 
-                    info->siid == AC_SRV_OTA || info->siid == AC_SRV_DIALOGUE ||
-                    info->siid == AC_SRV_WIFI_CONNECTIVITY) {
+                    info->siid == AC_SRV_OTA || info->siid == AC_SRV_WIFI_CONNECTIVITY) {
                         continue;
                     }
                 (p_result->infos + p_result->index)->did = global_get_did();
@@ -880,15 +890,14 @@ void protocol_prop_write_rsp_cb(uint8_t *payload, uint16_t payload_len, void *us
 
     uint16_t offset = 0;
     uint8_t count = payload[offset++];
-
     for (uint8_t i = 0; i < count; i++) {
         int index = p_result->index;
         xiot_prop_info_t *info = p_result->infos + index;
         xiot_prop_result_t *result = p_result->prop_result + index;
-        info[index].did = global_get_did();
-        info[index].siid = READ_U32_BE(&payload[offset]);
+        info->did = global_get_did();
+        info->siid = READ_U32_BE(&payload[offset]);
         offset += 4;
-        info[index].piid = READ_U32_BE(&payload[offset]);
+        info->piid = READ_U32_BE(&payload[offset]);
         offset += 4;
 
         int err_code = (int8_t)payload[offset++];
@@ -897,9 +906,11 @@ void protocol_prop_write_rsp_cb(uint8_t *payload, uint16_t payload_len, void *us
     }
 
     cJSON *write_result = xiot_property_write_result_iq_create(p_result->id, p_result->infos, p_result->prop_result, p_result->index);
-    xcp_client_send(get_xcp_client_ctx(), write_result);
+    if (write_result) {
+        xcp_client_send(get_xcp_client_ctx(), write_result);
 
-    cJSON_Delete(write_result);
+        cJSON_Delete(write_result);
+    }
 
     protocol_result_release(p_result);
 }
@@ -955,8 +966,6 @@ void protocol_prop_write(const char *id, xiot_query_write_prop_params_t *write_p
             } else if (info->piid == AC_PIID_MUTE) {
                 bool mute = (bool)val->u;
                 protocol_prop_change_speaker_mute(mute?1:0);
-            } else if (info->piid == AC_PIID_DIALOGUE_MODE) {
-                // 0: 自然对话 1:按压
             }
         } else if (info->siid == XIOT_SRV_TIMER) {
             p_result->infos[p_result->index].did = global_get_did();
@@ -983,8 +992,7 @@ void protocol_prop_write(const char *id, xiot_query_write_prop_params_t *write_p
             for ( i = 0; i < prop_cnt; i++) {
                 xiot_prop_info_t *info = write_prop_params->info + i;
                 if (info->siid == AC_SRV_DEV_INFO || info->siid == AC_SRV_OTA || 
-                    info->siid == AC_SRV_OTA || info->siid == AC_SRV_DIALOGUE ||
-                    info->siid == AC_SRV_WIFI_CONNECTIVITY) {
+                    info->siid == AC_SRV_OTA || info->siid == AC_SRV_WIFI_CONNECTIVITY) {
                         continue;
                     }
                 (p_result->infos + p_result->index)->did = global_get_did();
