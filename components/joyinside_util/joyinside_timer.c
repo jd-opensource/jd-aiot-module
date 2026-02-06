@@ -46,7 +46,7 @@ static int timer_update()
     if (!global_timer || !global_timer->head) {
         return 0;
     }
-    uint64_t now = joyinside_get_timestamp_ms();
+    uint64_t now = joyinside_get_tick_ms();
     if ( (global_timer->head)->at >= now ) {
         update_ms = global_timer->head->at - now;
         update_ms = (update_ms == 0) ? 1 : update_ms;
@@ -62,7 +62,7 @@ static void global_timer_callback(void *arg)
     joyinside_timer_t *call_head = NULL;
     joyinside_mutex_lock(global_timer->mutex);
     DL_FOREACH_SAFE(global_timer->head, t, tmp) {
-        now = joyinside_get_timestamp_ms();
+        now = joyinside_get_tick_ms();
         if (t->at > now) {
             break;
         }
@@ -163,7 +163,7 @@ int joyinside_timer_start(joyinside_timer_t *timer, uint64_t delay_ms)
         return JOYINSIDE_ERR_INVALID_ARG;
     }
 
-    timer->at = joyinside_get_timestamp_ms() + delay_ms;
+    timer->at = joyinside_get_tick_ms() + delay_ms;
     timer->prev = NULL;
     timer->next = NULL;
 
@@ -222,7 +222,7 @@ int joyinside_timer_reset(joyinside_timer_t *timer, uint64_t delay_ms)
     }   
 
     if (delay_ms <= 0) {
-        timer->at = joyinside_get_timestamp_ms();
+        timer->at = joyinside_get_tick_ms();
         joyinside_mutex_lock(global_timer->mutex);
         DL_INSERT_INORDER(global_timer->head, timer, timer_cmp);
         joyinside_mutex_unlock(global_timer->mutex);
@@ -289,7 +289,7 @@ void joyinside_timer_debug_check()
         return;
     }
 
-    uint64_t now = joyinside_get_timestamp_ms(), msec = 0;
+    uint64_t now = joyinside_get_tick_ms(), msec = 0;
     joyinside_timer_t *t = global_timer->head;
     DL_FOREACH(global_timer->head, t) {
         msec = 0;
