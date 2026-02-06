@@ -32,6 +32,9 @@
 #define PLAY_FRAME_SIZE_MS 40
 #define PLAY_FRAME_SIZE (CODEC_SAMPLE_RATE * PLAY_FRAME_SIZE_MS / 1000 * (PLAY_FRAME_BIT/8))
 
+#define PLAY_FRAME_2S_SIZE (PLAY_FRAME_SIZE * (2*1000) / PLAY_FRAME_SIZE_MS)
+#define PLAY_FRAME_500MS_SIZE (PLAY_FRAME_SIZE * (200) / PLAY_FRAME_SIZE_MS)
+
 //#define PLAY_FRAME_SIZE 1024
 //#define RINGBUF_MAX_SIZE (CODEC_SAMPLE_RATE * 4)  //4s data, 
 #define RINGBUF_MAX_SIZE (PLAY_FRAME_SIZE * 2)
@@ -73,10 +76,17 @@ static void joyinside_stream_out_task(void *arg)
         vTaskDelete(NULL);
         return;
     }
-    int ret = 0;
+    int ret = 0, play = 0;
     while(player->running) {
         memset(buffer, 0x00, PLAY_FRAME_SIZE);
-        ret = rb_read(player->pcm_data, (char *)buffer, PLAY_FRAME_SIZE, PLAY_FRAME_SIZE_MS/portTICK_PERIOD_MS);
+        if (play || rb_bytes_filled(player->pcm_data) > PLAY_FRAME_500MS_SIZE) {
+            ret = rb_read(player->pcm_data, (char *)buffer, PLAY_FRAME_SIZE, 0/portTICK_PERIOD_MS);
+            if (ret > 0 ) {
+                play = 1;
+            } else {
+                play = 0;
+            }
+        }
         esp_audio_play(buffer, PLAY_FRAME_SIZE, 0);
     }
     vTaskDelete(NULL);
@@ -132,11 +142,15 @@ static void joyinside_stream_opus_decoder_task(void *arg)
                     rb_reset(player->opus_data);
                     //continue;
                 } else {
-                    opus_decode(decoder, opus_buff, ret, buffer, PLAY_FRAME_SIZE, 0);
-                    rb_write(player->pcm_data, (char *)buffer, PLAY_FRAME_SIZE, 200/portTICK_PERIOD_MS);
+                    ret = opus_decode(decoder, opus_buff, ret, buffer, PLAY_FRAME_SIZE, 0);
+                    //joyinside_log_debug(">>>>>>opus decode: %d", ret);
+                    if (ret > 0) {
+                        rb_write(player->pcm_data, (char *)buffer, PLAY_FRAME_SIZE, 200/portTICK_PERIOD_MS);
+                    }
                     read_head = 0;
                 } 
             } else {
+                //joyinside_log_warn(">>>>>>not the data len: %d, %d", rb_bytes_filled(player->opus_data), header.len);
                 vTaskDelay(PLAY_FRAME_SIZE_MS / portTICK_PERIOD_MS);
             }
         } else {
@@ -148,6 +162,10 @@ static void joyinside_stream_opus_decoder_task(void *arg)
                     continue;
                 }
             } else {
+                /*
+                joyinside_log_warn(">>>>>>not the opus_header len: %d, %d", 
+                        rb_bytes_filled(player->opus_data), sizeof(struct opus_header));
+                */
                 vTaskDelay(PLAY_FRAME_SIZE_MS / portTICK_PERIOD_MS);
             }
         }
@@ -219,28 +237,30 @@ joyinside_err_t joyinside_player_init()
     if (!_global_player) {
         return JOYINSIDE_ERR_NO_MEM;
     }
-    _global_player->opus_data = rb_create(PLAY_FRAME_SIZE, 10);
+    _global_player->opus_data = rb_create(PLAY_FRAME_SIZE, 5);
     if (!_global_player->opus_data) {
         joyinside_log_err("OOM at create player ringbuf.");
         return JOYINSIDE_ERR_NO_MEM;
     }
-    _global_player->pcm_data = rb_create(PLAY_FRAME_SIZE, 5);
+    _global_player->pcm_data = rb_create(PLAY_FRAME_2S_SIZE, 1); //2s data
     if (!_global_player->pcm_data) {
         joyinside_log_err("OOM at create player ringbuf.");
         return JOYINSIDE_ERR_NO_MEM;
     }
-
+    int ret = 0;
     _global_player->player_state = 0;
     _global_player->running = 1;
-    int ret = xTaskCreatePinnedToCore(&joyinside_stream_out_task, "stream_out", 2 * 1024, (void*)_global_player, 19, NULL, 1);
+    #if 1
+    ret = xTaskCreatePinnedToCore(joyinside_stream_out_task, "stream_out", 2 * 1024, (void*)_global_player, 12, NULL, 1);
     if (ret != pdPASS) {
         joyinside_log_err("xTaskCreatePinnedToCore Player task error.");
         free(_global_player);
         return JOYINSIDE_ERR_FAIL;
     }
+    #endif
 
     //Must be 8K task
-    ret = xTaskCreatePinnedToCore(&joyinside_stream_opus_decoder_task, "opus_d", 8 * 1024, (void*)_global_player, 9, NULL, 1);
+    ret = xTaskCreatePinnedToCore(joyinside_stream_opus_decoder_task, "opus_d", 8 * 1024, (void*)_global_player, 7, NULL, 1);
     if (ret != pdPASS) {
         joyinside_log_err("xTaskCreatePinnedToCore Player task error.");
         free(_global_player);
@@ -258,7 +278,8 @@ static void joyinside_stream_play_wav_file_task(void *arg)
     int sample_rate = CODEC_SAMPLE_RATE;
     void *wav_decoder = wav_decoder_open(file_name);
     if (wav_decoder == NULL) {
-        joyinside_log_err("wav file(%d) open failed.\n", file_name);
+        joyinside_log_err("wav file(%s) open failed.\n", file_name);
+        vTaskDelete(NULL);
         return;
     } 
 
@@ -269,6 +290,7 @@ static void joyinside_stream_play_wav_file_task(void *arg)
     unsigned char* buffer = malloc(PLAY_FRAME_SIZE * sizeof(unsigned char));
     if (!buffer) {
         joyinside_log_err("OOM at alloc file play buffer.\n");
+        vTaskDelete(NULL);
         return;
     }
     _global_player->player_state = JOYINSIDE_PLAYER_PLAY;
@@ -309,6 +331,7 @@ static void joyinside_stream_play_wav_file_task(void *arg)
     _global_player->player_state = JOYINSIDE_PLAYER_IDLE;
 
     vTaskDelete(NULL);
+    return;
 }
 
 joyinside_err_t joyinside_player_play_wav_file(char *file_name)
@@ -318,13 +341,15 @@ joyinside_err_t joyinside_player_play_wav_file(char *file_name)
         return JOYINSIDE_ERR_BUSY;
     }
     //_global_player->player_state = JOYINSIDE_PLAYER_PLAY;
-    int ret = xTaskCreate(&joyinside_stream_play_wav_file_task, "wav_p", 8 * 1024, (void*)file_name, 15, NULL);
+    //int ret = xTaskCreate(joyinside_stream_play_wav_file_task, "wav_p", 8 * 1024, (void*)file_name, 11, NULL);
+    int ret = xTaskCreatePinnedToCore(joyinside_stream_play_wav_file_task, "wav_p", 8 * 1024, (void*)file_name, 11, NULL, 1);
     if ( ret != pdPASS) {
         joyinside_log_err("xTaskCreatePinnedToCore Create play wav file task error.");
     }
     return ESP_OK;
 }
 
+#if 0
 struct pcm_data {
     unsigned char *data;
     int len;
@@ -381,6 +406,7 @@ static void joyinside_stream_play_pcm_task(void *arg)
     _global_player->player_state = JOYINSIDE_PLAYER_STOP;
     vTaskDelete(NULL);
 }
+#endif
 static uint16_t __index = 0;
 int joyinside_player_play_opus(unsigned char *buf, int len)
 {
@@ -397,7 +423,9 @@ int joyinside_player_play_opus(unsigned char *buf, int len)
     int ret = rb_write(_global_player->opus_data, (char *)&header, sizeof(struct opus_header), portMAX_DELAY);
     if (ret > 0)
 #endif
-        rb_write(_global_player->opus_data, (char *)buf, len, 200/portTICK_PERIOD_MS);
+    if (rb_bytes_available(_global_player->opus_data) >= len) {
+        rb_write(_global_player->opus_data, (char *)buf, len, 40/portTICK_PERIOD_MS);
+    }
 
 
     #if 0
