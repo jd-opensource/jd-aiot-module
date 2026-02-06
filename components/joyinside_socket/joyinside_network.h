@@ -18,6 +18,7 @@ struct network {
     int (*write)(network_t *pNetwork, const uint8_t *buf, int len, uint32_t timeout_ms);
     int (*read)(network_t *pNetwork, uint8_t *buf, int len, uint32_t timeout_ms);
     NETWORK_TYPE type;
+    int running;
 };
 
 network_t *joyinside_network_new(NETWORK_TYPE type);

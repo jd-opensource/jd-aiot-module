@@ -87,7 +87,7 @@ typedef struct {
     tls_param_t *params;
 } network_tls_t;
 
-static int network_tls_connect(network_t *pNetwork, const char *host, int port, uint32_t timeout_ms)
+static int _network_tls_connect(network_t *pNetwork, const char *host, int port, uint32_t timeout_ms)
 {
     network_tls_t *p = (network_tls_t *)pNetwork;
     p->ctx = joyinside_tls_connect(p->params, host, port, timeout_ms);
@@ -97,20 +97,22 @@ static int network_tls_connect(network_t *pNetwork, const char *host, int port, 
     return 0;
 }
 
-static int network_tls_read(network_t *pNetwork, uint8_t *buf, int len, uint32_t timeout_ms)
+static int _network_tls_read(network_t *pNetwork, uint8_t *buf, int len, uint32_t timeout_ms)
 {
     network_tls_t *p = (network_tls_t *)pNetwork;
     return joyinside_tls_read(p->ctx, buf, len, timeout_ms);
 }
 
-static int network_tls_write(network_t *pNetwork, const uint8_t *buf, int len, uint32_t timeout_ms)
+static int _network_tls_write(network_t *pNetwork, const uint8_t *buf, int len, uint32_t timeout_ms)
 {
     network_tls_t *p = (network_tls_t *)pNetwork;
     return joyinside_tls_write(p->ctx, buf, len, timeout_ms);
 }
 
-static void network_tls_disconnect(network_t *pNetwork)
+static void _network_tls_disconnect(network_t *pNetwork)
 {
+    pNetwork->running = 0;
+
     network_tls_t *p = (network_tls_t *)pNetwork;
     if (p->ctx) {
         joyinside_tls_disconnect(p->ctx);
@@ -131,6 +133,7 @@ network_t *joyinside_network_new(NETWORK_TYPE type)
 		}		
         network_t *pNetwork    = (network_t *)p;
         pNetwork->type = type;
+        pNetwork->running = 1;
         pNetwork->connect      = network_tcp_connect;
         pNetwork->read         = network_tcp_read;
         pNetwork->write        = network_tcp_write;
@@ -148,10 +151,11 @@ network_t *joyinside_network_new(NETWORK_TYPE type)
 		}		
         network_t *pNetwork    = (network_t *)p;
         pNetwork->type = type;
-        pNetwork->connect      = network_tls_connect;
-        pNetwork->read         = network_tls_read;
-        pNetwork->write        = network_tls_write;
-        pNetwork->disconnect   = network_tls_disconnect;
+        pNetwork->running = 1;
+        pNetwork->connect      = _network_tls_connect;
+        pNetwork->read         = _network_tls_read;
+        pNetwork->write        = _network_tls_write;
+        pNetwork->disconnect   = _network_tls_disconnect;
         return pNetwork;
     }
 
@@ -164,6 +168,7 @@ network_t *joyinside_network_new(NETWORK_TYPE type)
 		}			
         network_t *pNetwork    = (network_t *)p;
         pNetwork->type = type;
+        pNetwork->running = 1;
         pNetwork->connect      = network_udp_connect;
         pNetwork->read         = network_udp_read;
         pNetwork->write        = network_udp_write;
@@ -183,10 +188,12 @@ void joyinside_network_delete(network_t *pNetwork)
 {
     if (!pNetwork)
         return;
-        
+
+    pNetwork->running = 0;    
     if (pNetwork->type == NETWORK_TLS) {
         network_tls_free_params(pNetwork);
     }
+
     free(pNetwork);
 }
 
@@ -197,10 +204,11 @@ int joyinside_network_read_len(network_t *pNetwork, uint8_t *buf, int len, uint3
 
     do {
         ret = pNetwork->read(pNetwork, buf + recv_len, len - recv_len, timeout_ms);
-    } while (ret > 0 && (recv_len += ret) < len);
+    } while (ret > 0 && (recv_len += ret) < len && pNetwork->running);
 
-    if (ret < 0)
+    if (ret < 0) {
         return ret;
+    }
 
     return recv_len;
 }
