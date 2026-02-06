@@ -269,7 +269,7 @@ int xiot_check_ota_message(xiot_props_t *p, xiot_ota_param_t *param)
             }
             strncpy(param->type, p->vals[i].s, strlen(p->vals[i].s) + 1);
         } else if (p->infos[i].piid == XIOT_PIID_FILE_SIZE) {
-            if (p->vals[i].type != XIOT_PROPERTY_TYPE_NUMBER) {
+            if (p->vals[i].type != XIOT_PROPERTY_TYPE_INT32) {
                 hal_log_err("piid(%d)->size val_type(%d) not int32", XIOT_PIID_FILE_SIZE, p->vals[i].type);
                 return -1;
             }
