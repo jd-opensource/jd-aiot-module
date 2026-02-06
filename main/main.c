@@ -80,10 +80,10 @@ joyinside_global_t *_global = NULL;
 static void flash_mount_init()
 {
     esp_vfs_spiffs_conf_t conf = {
-        .base_path = "/voice",       // 文件系统的挂载点
-        .partition_label = "voice",      // 使用分区表中第一个子类型为 'spiffs' 的分区
-        .max_files = 5,               // 同时打开的最大文件数
-        .format_if_mount_failed = false, // 如果挂载失败，自动格式化分区
+        .base_path = "/v",              // 文件系统的挂载点
+        .partition_label = "voice",         // 使用分区表中第一个子类型为 'spiffs' 的分区
+        .max_files = 5,                     // 同时打开的最大文件数
+        .format_if_mount_failed = false,    // 如果挂载失败，自动格式化分区
     };
 
     // 挂载SPIFFS分区
@@ -118,10 +118,18 @@ static void wake_up_process(int state, void *arg)
 {
     joyinside_log_debug(">>>>>>>> player wakup .....\n");
     if (wifi_manager_is_connected()) {
-        joyinside_cloud_connect();
-        joyinside_player_play_wav_file("/voice/welcome.wav");
+        
+        //joyinside_player_play_wav_file("/voice/welcome.wav");
+        if (joyinside_cloud_is_conneced()) {
+            joyinside_player_play_wav_file("/v/d/I_here2.wav");
+        } else {
+            joyinside_cloud_connect();
+            joyinside_player_play_wav_file("/v/d/I_comeon.wav");
+        }
+        //
     } else {
-        joyinside_player_play_wav_file("/voice/net_error.wav");
+        //joyinside_player_play_wav_file("/voice/net_error.wav");
+        joyinside_player_play_wav_file("/v/d/wifi_connect_failed.wav");
         //set_talk_status(0);
     }
 
@@ -156,14 +164,14 @@ void print_task(char *msg)
     vTaskList(task_stats_buffer);
     task_stats_buffer[399] = '\0';
     printf("%s", task_stats_buffer);
-
-    #if 1
-    char run_time_stats_buffer[400] = {0x00};
+#else
+    #if 0
+    char run_time_stats_buffer[900] = {0x00};
     // 2. 获取任务CPU占用率统计
     printf("\n--- CPU Usage Statistics ---\n");
     printf("Task Name\tAbs Time\t%%Usage\n"); // 标题行
     vTaskGetRunTimeStats(run_time_stats_buffer);
-    run_time_stats_buffer[399] = '\0';
+    run_time_stats_buffer[899] = '\0';
     printf("%s", run_time_stats_buffer);
     #endif
 #endif
@@ -208,7 +216,12 @@ static void joyinside_info_check(int event, void *params)
         joyinside_log_info("The system not has the runing info. Wait uart info.");
         set_system_status(JOYINSIDE_SYSTEM_STATUS_WAIT_UART_INFO);
         break;
-        
+#if 0
+    case JOYINISDE_INFO_STATE_NOT_BOTID:
+        joyinside_log_info("Not find the botid, start to proper init.");
+        joyinside_set_event(JOYINSIDE_EVENT_PRPARE_INIT);
+        break;
+#endif
     case JOYINSIDE_INFO_STATE_NOT_DID:
     case JOYINSIDE_INFO_STATE_UNKONW:
     default:
@@ -224,6 +237,7 @@ static void wifi_connect_start(int event, void *params)
     if (wifi_manager_is_connected()) {
         return;
     }
+    joyinside_player_play_wav_file("/v/d/wifi_connecting.wav");
 
     char ssid[32] = {0x00}, psk[64] = {0x00};
     if (get_info_by_key(JOYINSIDE_KV_SSID, ssid, sizeof(ssid)) != JOYINSIDE_OK) {
@@ -256,12 +270,17 @@ void ble_config_timeout(joyinside_timer_t *t, void *p)
 
     ble_stop();
     joyinside_timer_free(t);
+
+    joyinside_player_play_wav_file("/v/d/wifi_connect_failed.wav");
     
 }
 
 extern void ble_start(unsigned char mac[6], char *did, uint32_t pid, uint16_t model_id, joyinside_timer_t *timer);
 static void ble_config_start(int event, void *params)
 {
+
+    joyinside_player_play_wav_file("/v/d/please_config.wav");
+
     print_mem("ble start 1");
     unsigned char btmac[6] = {0x00};
     ESP_ERROR_CHECK(esp_read_mac(btmac, ESP_MAC_BT));
@@ -315,7 +334,7 @@ static void net_ready(int event, void *params)
         return;
     }
     
-    //WIFI Ready 
+    //WIFI Ready
     set_system_status(JOYINSIDE_SYSTEM_STATUES_CONFIGED_WIFIED_AND_INIT);
     joyinside_set_event(JOYINSIDE_EVENT_PRPARE_INIT);
 
@@ -417,7 +436,8 @@ void propare_init_task(void *p)
     #endif
 
     n_event = JOYINSIDE_EVENT_CONNECT_CLOUD;
-    
+    joyinside_player_play_wav_file("/v/d/net_connect_success.wav");
+
 propare_init_task_end:
     if (tmp) {
         heap_caps_free(tmp);
@@ -449,14 +469,26 @@ static void joyinside_propare_init(int event, void *params)
 #endif
 }
 
-static void cloud_status_check(int event, void *params)
+static void joyinside_cloud_connected(int event, void *params)
 {
-    //if (joyinside_cloud_is_conneced() && joyinside_iot_cloud_is_connected()) {
-    if (joyinside_iot_cloud_is_connected()) {
-        set_system_status(JOYINSIDE_SYSTEM_STATUES_CONFIGED_WIFIED_CLOUDED);
-    } else {
-        set_system_status(JOYINSIDE_SYSTEM_STATUES_CONFIGED_WIFIED_NOT_CLOUD);
-    }
+
+}
+
+static void joyinside_cloud_disconnected(int event, void *params)
+{
+
+}
+
+static void xiot_cloud_connected(int event, void *params)
+{
+    set_system_status(JOYINSIDE_SYSTEM_STATUES_CONFIGED_WIFIED_CLOUDED);
+    //joyinside_player_play_wav_file("/v/d/net_connect_success.wav");
+}
+
+static void xiot_cloud_disconnected(int event, void *params)
+{
+    set_system_status(JOYINSIDE_SYSTEM_STATUES_CONFIGED_WIFIED_NOT_CLOUD);
+    //joyinside_player_play_wav_file("/v/d/net_connect_success.wav")
 }
 
 static void system_reboot(int event, void *params)
@@ -469,6 +501,9 @@ static void system_reset(int event, void *params)
     joyinside_kv_del(JOYINSIDE_KV_SSID);
     joyinside_kv_del(JOYINSIDE_KV_PSK);
     joyinside_kv_del(JOYINSIDE_KV_JOYINSIDE_BOTID);
+
+    joyinside_player_play_wav_file("/v/d/reset.wav");
+
     esp_restart();
 }
 
@@ -651,7 +686,7 @@ static void joyinside_event_process(int state, void *params)
 
 #endif
 
-#define PLAYER_DEFAULT_VOLUME 100
+#define PLAYER_DEFAULT_VOLUME 68
 
 struct event_hander {
     int event;
@@ -667,10 +702,10 @@ struct event_hander events[] = {
     {JOYINSIDE_EVENT_WIFI_NET_READY, net_ready},                //获取IP和一切正常后，开始连接正常业务逻辑处理
     {JOYINSIDE_EVENT_NTP_SYNC_SUCCESS, net_ready},              //获取NTP时间成功
     {JOYINSIDE_EVENT_CONNECT_CLOUD, connect_cloud},             //
-    {JOYINSIDE_EVENT_XIOT_CLOUD_CONNECTED, cloud_status_check},
-    {JOYINSIDE_EVENT_XIOT_CLOUD_DISCONNECT, cloud_status_check},
-    {JOYINSIDE_EVENT_AI_CLOUD_CONNECTED, cloud_status_check},
-    {JOYINSIDE_EVENT_AI_CLOUD_DISCONNECT, cloud_status_check},    
+    {JOYINSIDE_EVENT_XIOT_CLOUD_CONNECTED, xiot_cloud_connected},
+    {JOYINSIDE_EVENT_XIOT_CLOUD_DISCONNECT, xiot_cloud_disconnected},
+    {JOYINSIDE_EVENT_AI_CLOUD_CONNECTED, joyinside_cloud_connected},
+    {JOYINSIDE_EVENT_AI_CLOUD_DISCONNECT, joyinside_cloud_disconnected},    
     //{JOYINSIDE_EVENT_WIFI_CONNECT_FAILED, NULL},              //WIFI连接失败，不处理，由WIFI模块继续重连
     {JOYINSIDE_EVENT_STOP_WIFI, wifi_connect_stop},             //停止和断开WIFI连接       
     {JOYINSIDE_EVENT_START_BLE, ble_config_start},              //开始启动ble server
@@ -816,18 +851,21 @@ void joyinside_cloud_status(int state, void *usr_ptr)
     case JOYINSIDE_AI_CLOUD_STATUS_INIT:
         break;
     case JOYINSIDE_AI_CLOUD_STATUS_INFO_CHECK:
-        joyinside_set_event(JOYINSIDE_EVENT_INFO_CHECK);
+        joyinside_set_event(JOYINSIDE_EVENT_PRPARE_INIT);
         break;
     case JOYINSIDE_AI_CLOUD_STATE_START_CONNECT:
         //joyinside_set_event(JOYINSIDE_EVENT_AI_CLOUD_CONNECTED);
         break;
     case JOYINSIDE_AI_CLOUD_STATE_CONNECT_SUCCESS:
         joyinside_set_event(JOYINSIDE_EVENT_AI_CLOUD_CONNECTED);
-        set_talk_status(1);
+        //set_talk_status(1);
+        protocol_write_talk_status(NULL, 0, NULL);
         break;
     case JOYINSIDE_AI_CLOUD_STATE_DISCONNECT:
         joyinside_set_event(JOYINSIDE_EVENT_AI_CLOUD_DISCONNECT);
         set_talk_status(0);
+        protocol_write_talk_status(NULL, 0, NULL);
+        joyinside_player_play_wav_file("/v/d/voice_exit.wav");
         break;
     default:
         break;
@@ -839,6 +877,10 @@ void app_main(void)
 
     joyinside_log_info("Joyinside S3 model version: %s", FIRM_VERSION);
 
+    TaskHandle_t main_task_handle = xTaskGetCurrentTaskHandle();
+    // 将本任务的优先级设置为 18
+    vTaskPrioritySet(main_task_handle, 12);
+
     cJSON_Hooks hooks = {
         .malloc_fn = psram_malloc,
         .free_fn = heap_caps_free,
@@ -846,13 +888,14 @@ void app_main(void)
     cJSON_InitHooks(&hooks);
 
     joyinside_kv_init();
-
+    flash_mount_init();
+    
 #if 1
     set_test_info();
     print_mem("set_test_info");
 #endif
 
-    flash_mount_init();
+    
 #define AUDIO_SAMPLE_RATE 16000
 #define AUDIO_CHANNEL_BITS 16
     
