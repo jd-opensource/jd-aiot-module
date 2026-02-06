@@ -22,6 +22,9 @@
 #include <string.h>
 #include <stdint.h>
 
+#include <strings.h>
+#include <errno.h>
+
 #define TAG(a, b, c, d) (((a) << 24) | ((b) << 16) | ((c) << 8) | (d))
 
 struct wav_decoder {
@@ -81,6 +84,7 @@ void* wav_decoder_open(const char *filename) {
 	wr->wav = fopen(filename, "rb");
 	if (wr->wav == NULL) {
 		free(wr);
+		//printf(">>>>>>open failed(%s), error: %s", filename, strerror(errno));
 		return NULL;
 	}
 
@@ -143,6 +147,7 @@ void* wav_decoder_open(const char *filename) {
 void wav_decoder_close(void* obj) {
 	struct wav_decoder* wr = (struct wav_decoder*) obj;
 	fclose(wr->wav);
+	wr->wav = NULL;
 	free(wr);
 }
 
