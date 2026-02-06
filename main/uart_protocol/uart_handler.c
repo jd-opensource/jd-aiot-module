@@ -517,6 +517,6 @@ void uart_handler(void)
         return ;
     }
 
-    xTaskCreate(uart_recvive_task, "uart_recvive_task", 1024*6, NULL, 5, NULL);
+    xTaskCreate(uart_recvive_task, "uart_recvive_task", 1024*8, NULL, 5, NULL);
     xTaskCreate(uart_send_task, "uart_send_task", 4096, NULL, 5, &_g_uart->send_task_handle);
 }
