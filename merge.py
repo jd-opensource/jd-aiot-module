@@ -12,7 +12,7 @@ if __name__ == '__main__':
         des_elf_file_name = "JDIoT_ModuleC3_" + version + ".elf"
 
     else:
-        with open("./components/dev_info/dev_info.h", "r", encoding="utf-8") as f:
+        with open("./main/version.h", "r", encoding="utf-8") as f:
             for line in f:
                 if 'FIRM_VERSION' in line:
                     s = re.search(r"[\"](.*?)[\"]", line)
@@ -32,13 +32,13 @@ if __name__ == '__main__':
 
 
     modlines = []
-    with open("./components/dev_info/dev_info.h", "r", encoding="utf-8") as f:
+    with open("./main/version.h", "r", encoding="utf-8") as f:
         for line in f:
             if 'FIRM_VERSION' in line:
                 modlines.append('#define FIRM_VERSION        ' + '\"'+version+'\"' +'\n')
             else:
                 modlines.append(line)
-    with open("./components/dev_info/dev_info.h", "w", encoding="utf-8") as f_w:
+    with open("./main/version.h", "w", encoding="utf-8") as f_w:
         for line in modlines:
             f_w.write(line)
     with open("./os-release", "w", encoding="utf-8") as f:
