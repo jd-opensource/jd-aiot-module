@@ -387,10 +387,6 @@ static void _action_out(void *client, const char *id, xiot_query_action_params_t
                 result[i].description = "check ota message error"; 
             }  
         }
-    } else if (siid == AC_SRV_DIALOGUE) {
-        // 唤醒
-        result[i].status = -1;
-        result[i].description = "Not supported";
     } else {
         protocol_invoke_action(id, action_in);
         free(result);
@@ -606,6 +602,7 @@ void joyinside_iot_cloud_deinit()
 
     if (_cloud_buffer) {
         heap_caps_free(_cloud_buffer);
+        _cloud_buffer = NULL;
     }
     return;
 }
