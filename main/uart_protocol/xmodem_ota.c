@@ -250,24 +250,28 @@ int xiot_check_ota_message(xiot_props_t *p, xiot_ota_param_t *param)
                 hal_log_err("piid(%d)->firm_ver val_type(%d) not string", XIOT_PIID_UPDATE_FIRM, p->vals[i].type);
                 return -1;
             }
-            strncpy(param->version, p->vals[i].s, strlen(p->vals[i].s) + 1);
+            strncpy(param->version, p->vals[i].s, sizeof(param->version) - 1);
+            param->version[XMODEM_OTA_VERSION_MAX_LEN] = '\0';
         } else if (p->infos[i].piid == XIOT_PIID_MD5) {
             if (p->vals[i].type != XIOT_PROPERTY_TYPE_STRING) {
                 hal_log_err("piid(%d)->md5 val_type(%d) not string", XIOT_PIID_MD5, p->vals[i].type);
             }
-            strncpy(param->md5, p->vals[i].s, strlen(p->vals[i].s) + 1);
+            strncpy(param->md5, p->vals[i].s, sizeof(param) - 1);
+            param->md5[XMODEM_OTA_MD5_MAX_LEN] = '\0';
         } else if (p->infos[i].piid == XIOT_PIID_URL) {
             if (p->vals[i].type != XIOT_PROPERTY_TYPE_STRING) {
                 hal_log_err("piid(%d)->firm_url val_type(%d) not string", XIOT_PIID_URL, p->vals[i].type);
                 return -1;
             }
-            strncpy(param->url, p->vals[i].s, strlen(p->vals[i].s) + 1);
+            strncpy(param->url, p->vals[i].s, sizeof(param->url) - 1);
+            param->url[XMODEM_OTA_URL_MAX_LEN] = '\0';
         } else if (p->infos[i].piid == XIOT_PIID_FIRMWARE_TYPE) {
             if (p->vals[i].type != XIOT_PROPERTY_TYPE_STRING) {
                 hal_log_err("piid(%d)->type val_type(%d) not string", XIOT_PIID_FIRMWARE_TYPE, p->vals[i].type);
                 return -1;
             }
-            strncpy(param->type, p->vals[i].s, strlen(p->vals[i].s) + 1);
+            strncpy(param->type, p->vals->s, sizeof(param->type) - 1);
+            param->type[XMODEM_OTA_TYPE_MAX_LEN] = '\0';
         } else if (p->infos[i].piid == XIOT_PIID_FILE_SIZE) {
             if (p->vals[i].type != XIOT_PROPERTY_TYPE_INT32) {
                 hal_log_err("piid(%d)->size val_type(%d) not int32", XIOT_PIID_FILE_SIZE, p->vals[i].type);
@@ -279,7 +283,8 @@ int xiot_check_ota_message(xiot_props_t *p, xiot_ota_param_t *param)
                 hal_log_err("piid(%d)->sha256 val_type(%d) not string", XIOT_PIID_SHA256, p->vals[i].type);
                 return -1;
             }
-            strncpy(param->sha256, p->vals[i].s, strlen(p->vals[i].s) + 1);
+            strncpy(param->sha256, p->vals[i].s, sizeof(param->sha256) - 1);
+            param->sha256[XMODEM_OTA_SHA256_MAX_LEN] = '\0';
         }
     }
     return 0;

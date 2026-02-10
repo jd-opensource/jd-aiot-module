@@ -9,8 +9,8 @@
 extern "C" {
 #endif
 
-#define WIFI_SSID_MAX_LEN       128
-#define WIFI_PASSWORD_MAX_LEN   128
+#define WIFI_SSID_MAX_LEN       32
+#define WIFI_PASSWORD_MAX_LEN   64
 
 /* WiFi 状态枚举 */
 typedef enum {

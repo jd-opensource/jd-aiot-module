@@ -42,7 +42,7 @@ void ble_gatt_tls_reset_connection(void)
 
 static void update_handshake_fail_time(void)
 {
-    int min_idx;
+    int min_idx = 0;
     uint64_t min = 0xffffffffffffffff;
     for (int i = 0; i < CONTINUE_HANDSHAKE_FAILE_LIMIT_COUNT; i++) {
         if (handshake_fail_time[i] < min) {

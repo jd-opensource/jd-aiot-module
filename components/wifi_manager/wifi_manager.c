@@ -118,8 +118,8 @@ esp_err_t wifi_manager_connect_with_config(const wifi_mgr_config_t *config)
     
     // 配置 WiFi
     wifi_config_t wifi_config = {0};
-    strncpy((char*)wifi_config.sta.ssid, config->ssid, sizeof(wifi_config.sta.ssid) - 1);
-    strncpy((char*)wifi_config.sta.password, config->password, sizeof(wifi_config.sta.password) - 1);
+    strncpy((char*)wifi_config.sta.ssid, config->ssid, sizeof(wifi_config.sta.ssid));
+    strncpy((char*)wifi_config.sta.password, config->password, sizeof(wifi_config.sta.password));
     
     ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &wifi_config));
     
