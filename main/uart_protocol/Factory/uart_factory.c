@@ -84,11 +84,11 @@ void uart_factory_initialize(uint8_t *payload, uint16_t payload_len, void *user_
         int ret = wifi_manager_register_callback(uart_factory_wifi_event_callback);
         if (ret != ESP_OK) {
             g_factory_wifi_status = FACTORY_WIFI_CONNECT_FAILED;
-            uart_factory_initialize_rsp(0);
+            uart_factory_initialize_rsp(1);
             return;
         }
     }
-    uart_factory_initialize_rsp(1);
+    uart_factory_initialize_rsp(0);
 }
 
 void uart_factory_wifi_info(uint8_t *payload, uint16_t payload_len, void *user_data)
