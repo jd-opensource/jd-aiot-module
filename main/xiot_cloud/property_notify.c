@@ -147,8 +147,6 @@ void device_info_notify(void *ctx)
     cJSON_Delete(prop_notify);
 }
 
-#if 0
-
 void device_timer_notify(void *ctx) 
 {
     int info_cnt = XIOT_PIID_TIMER_MAX - XIOT_PIID_TIMER_1 + 1;
@@ -177,4 +175,3 @@ void device_timer_notify(void *ctx)
     free(vals);
     cJSON_Delete(prop_notify);
 }
-#endif
