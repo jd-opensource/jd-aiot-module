@@ -24,7 +24,7 @@ const char *global_did_get(void);
 int global_did_set(char *did);
 
 const char *global_cert_token_get(void);
-int global_cert_token_set(char *token);
+int global_cert_token_set(const char *token);
 void global_free_token(void);
 
 const char *global_botid_get(void);

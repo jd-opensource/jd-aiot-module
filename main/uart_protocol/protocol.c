@@ -76,7 +76,7 @@ void protocol_read_wifi_status(uint8_t *data, uint16_t len, void *user_data)
 #define TMP_STR_SIZE_MAX    64
 void protocol_read_pid(uint8_t *data, uint16_t len, void *user_data)
 {
-    int payload_len = 0, ret = 0, slen = 0;
+    int ret = 0, slen = 0;
     char *payload = (char *)malloc(TMP_STR_SIZE_MAX * 5);
     if (!payload) {
         hal_log_err("OOM at alloc read_pid tmp string");
@@ -86,33 +86,33 @@ void protocol_read_pid(uint8_t *data, uint16_t len, void *user_data)
     char *ptr = payload;
     
     int pid = 0, appid = 0;
-    get_info_by_key(KV_DEV_PID, (char *)&pid, sizeof(pid));
+    ret += get_info_by_key(KV_DEV_PID, (char *)&pid, sizeof(pid));
     pid = READ_U32_BE((uint8_t *)&pid);
     memcpy(ptr, &pid, sizeof(pid)); ptr += sizeof(pid);
     
     char appid_str[32] = {0x00};
-    get_info_by_key(KV_DEV_APPID, appid_str, sizeof(appid_str));
+    ret += get_info_by_key(KV_DEV_APPID, appid_str, sizeof(appid_str));
     appid = atoi(appid_str);
     appid = READ_U32_BE((uint8_t *)&appid);
     memcpy(ptr, &appid, sizeof(appid)); ptr += sizeof(appid);
 
-    get_info_by_key(KV_ACCESSKEY_ID, ptr+1, TMP_STR_SIZE_MAX);
+    ret += get_info_by_key(KV_ACCESSKEY_ID, ptr+1, TMP_STR_SIZE_MAX);
     uint8_t accesskey_id_len = strlen((char *)ptr+1);
     *ptr = accesskey_id_len; ptr += accesskey_id_len + 1;
 
-    get_info_by_key(KV_ACCESSKEY_SECERT, ptr + 1, TMP_STR_SIZE_MAX);
+    ret += get_info_by_key(KV_ACCESSKEY_SECERT, ptr + 1, TMP_STR_SIZE_MAX);
     uint8_t accesskey_secert_len = strlen((char *)ptr+1);
     *ptr = accesskey_secert_len; ptr += accesskey_secert_len + 1;
 
-    get_info_by_key(KV_VENDORID, ptr + 1, TMP_STR_SIZE_MAX);
+    ret += get_info_by_key(KV_VENDORID, ptr + 1, TMP_STR_SIZE_MAX);
     uint8_t vendor_id_len = strlen((char *)ptr+1);
     *ptr = vendor_id_len; ptr += vendor_id_len + 1;
     uint8_t feature_version = 0;
-    get_info_by_key(KV_DEV_FEATURE_VERSION, (char *)&feature_version, sizeof(feature_version));
+    ret += get_info_by_key(KV_DEV_FEATURE_VERSION, (char *)&feature_version, sizeof(feature_version));
     *ptr = feature_version; ptr ++;
 
     uint16_t model_id = 0;
-    get_info_by_key(KV_DEV_MODEL_ID, (char *)&model_id, sizeof(model_id));
+    ret += get_info_by_key(KV_DEV_MODEL_ID, (char *)&model_id, sizeof(model_id));
     model_id = READ_U16_BE((uint8_t *)&model_id);
     memcpy(ptr, &model_id, sizeof(model_id)); ptr+=sizeof(model_id);
 
@@ -326,7 +326,7 @@ void protocol_restart(uint8_t *data, uint16_t len, void *user_data)
     uint8_t payload[1] = {0x00};
     uart_protocol_raw_send(PROTOCOL_CMD_RESTART_RSP, payload, 1);
 
-    esp_err_t err = event_manager_post_event(SYSTEM_EVENT_REBOOT, NULL, 0, portMAX_DELAY);
+    event_manager_post_event(SYSTEM_EVENT_REBOOT, NULL, 0, portMAX_DELAY);
 }
 void protocol_factory_reset(uint8_t *data, uint16_t len, void *user_data)
 {
@@ -387,6 +387,8 @@ void protocol_write_local_tone(uint8_t *data, uint16_t len, void *user_data)
     memcpy(role_code, &data[offset], role_code_len);
     offset += role_code_len;
 
+    hal_log_debug("voice_speed:%d, voice_volume:%d, role_code_len:%d", voice_speed, voice_volume, role_code);
+
 protocol_write_local_tone_exit:
     uart_protocol_raw_send(PROTOCOL_CMD_TONE_SET_RSP, payload, 1);
 }
@@ -406,7 +408,7 @@ void protocol_inter_local_dialogue(uint8_t *data, uint16_t len, void *user_data)
 
 void protocol_mic_enable(uint8_t *data, uint16_t len, void *user_data)
 {
-    uint8_t enable = data[0];
+    // uint8_t enable = data[0];
     // hal_log_debug(">>>>>>>>>>> mic status: %d", enable);
     // set_mic_status(enable);
 
@@ -467,7 +469,7 @@ void protocol_write_tts_sentence(uint8_t *data, uint16_t len, void *user_data)
 
 void protocol_read_ota_start(uint8_t *data, uint16_t len, void *user_data)
 {
-    int ret = -1;
+    // int ret = -1;
     uint8_t payload[PROTOCOL_PAYLOAD_MAX_SZIE] = {0};
     uint16_t send_offset = 0;
 

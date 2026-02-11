@@ -255,7 +255,7 @@ static void wifi_connect_start(void)
     event_manager_post_event(SYSTEM_EVENT_WIFI_CONNECTING, NULL, 0, portMAX_DELAY);
 }
 
-#include "sntp.h"
+#include "esp_sntp.h"
 #include "time.h"
 // NTP时间同步回调函数
 static void ntp_sync_callback(struct timeval *tv)

@@ -63,7 +63,7 @@ void global_init(void)
     if (_global) {
         return;
     }
-    
+
     _global = (joyinside_global_t *)malloc(sizeof(joyinside_global_t));
     if (!_global) {
         hal_log_err("OOM at alloc global information.");
@@ -95,7 +95,7 @@ int global_did_set(char *did)
     if (!did) {
         return HAL_ERR_INVALID_ARG;
     }
-    char *old_did = global_did_get();
+    const char *old_did = global_did_get();
     if (did && old_did && 
         (strlen(did) == strlen(old_did)) && 
         (strncmp(old_did, did, strlen(did)) == 0)) {
@@ -120,7 +120,7 @@ const char *global_cert_token_get(void)
     return NULL;
 }
 
-int global_cert_token_set(char *token)
+int global_cert_token_set(const char *token)
 {
     if (!token) {
         return HAL_ERR_INVALID_ARG;
@@ -166,7 +166,7 @@ int global_botid_set(char *botid)
     if (!botid) {
         return HAL_ERR_INVALID_ARG;
     }
-    char *old_botid = global_botid_get();
+    const char *old_botid = global_botid_get();
     if (botid && old_botid && 
         (strlen(botid) == strlen(old_botid)) && 
         (strncmp(old_botid, botid, strlen(botid)) == 0)) {
@@ -205,7 +205,7 @@ int global_audio_config_str_set(char *config)
     if (!config) {
         return HAL_ERR_INVALID_ARG;
     }
-    char *old_config = global_audio_config_str_get();
+    const char *old_config = global_audio_config_str_get();
     if (config && old_config && 
         (strlen(config) == strlen(old_config)) && 
         (strncmp(old_config, config, strlen(config)) == 0)) {
@@ -244,7 +244,7 @@ int global_device_token_set(char *device_token)
     if (!device_token) {
         return HAL_ERR_INVALID_ARG;
     }
-    char *old_device_token = global_device_token_get();
+    const char *old_device_token = global_device_token_get();
     if (device_token && old_device_token && 
         (strlen(device_token) == strlen(old_device_token)) && 
         (strncmp(old_device_token, device_token, strlen(device_token)) == 0)) {

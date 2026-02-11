@@ -111,6 +111,48 @@ void result_code_parse(int code, xiot_prop_result_t *result)
     }
 }
 
+void action_result_code_parse(int code, xiot_action_result_t *result)
+{
+    switch (code) {
+    case UART_PROTOCOL_SUCCESS:
+        result->status = 0;
+        result->description = "OK";
+        break;
+    case UART_PROTOCOL_WAIT_EXECUTE:
+        result->status = 0;
+        result->description = "WAIT EXECUTE";
+        break;
+    case UART_PROTOCOL_ERR_UNDEFINED:
+        result->status = -1;
+        result->description = "UNDEFINED";
+        break;
+    case UART_PROTOCOL_ERR_INTERNAL:
+        result->status = -1;
+        result->description = "INTERNAL";
+        break;
+    case UART_PROTOCOL_ERR_INVALID_ACCESSKEY:
+        result->status = -1;
+        result->description = "INVALID ACCESSKEY";
+        break;
+    case UART_PROTOCOL_ERR_DEVICE_NOT_FOUND:
+        result->status = -1;
+        result->description = "DEVICE NO FOUND";
+        break;
+    case UART_PROTOCOL_ERR_UNSUPPORTED_REQ:
+        result->status = -1;
+        result->description = "UNSUPPORTED REQ";
+        break;
+    case UART_PROTOCOL_ERR_TIMEOUT:
+        result->status = -1;
+        result->description = "TIMEOUT";
+        break;
+    default:
+        result->status = -1;
+        result->description = "Undefine Error code";
+        break;
+    }
+}
+
 static int property_value_set(uint8_t type, uint8_t *payload, xiot_prop_val_t *val, uint16_t *used_len)
 {
     if (!payload || !val || !used_len) {
@@ -177,7 +219,7 @@ static int property_value_set(uint8_t type, uint8_t *payload, xiot_prop_val_t *v
     case UART_XIOT_FORMAT_NUMBER:
         val->type = XIOT_PROPERTY_TYPE_FLOAT;
         uint8_t bit = payload[0];
-        int64_t _n = (READ_U32_BE(payload+1) << 32) | (READ_U32_BE(payload + 5));
+        int64_t _n = ((int64_t)(READ_U32_BE(payload+1)) << 32) | (READ_U32_BE(payload + 5));
         val->f = _n / 1.0 / pow(10, bit);
     //     uint64_t tmp = READ_U64_BE(payload);
     //     memcpy(&val->f, &tmp, sizeof(double));
@@ -969,6 +1011,8 @@ void protocol_invoke_action_rsp_cb(uint8_t *payload, uint16_t payload_len, void 
     results.action.info.aiid = READ_U32_BE(&payload[offset]);
     offset += 4;
     int8_t code = (int8_t)payload[offset++];
+    action_result_code_parse(code, &results);
+    hal_log_debug("code:%d", code);
     results.action.arg_cnt = payload[offset++];
     results.action.args = calloc(results.action.arg_cnt, sizeof(xiot_prop_arg_t));
     if (results.action.args == NULL) {
@@ -993,7 +1037,7 @@ void protocol_invoke_action_rsp_cb(uint8_t *payload, uint16_t payload_len, void 
 
 void protocol_invoke_action(const char *id, xiot_query_action_params_t *action_in)
 {
-    int action_cnt = (uint8_t)action_in->action_cnt;
+    // int action_cnt = (uint8_t)action_in->action_cnt;
 
     protocol_result_t *p_result = calloc(1, sizeof(protocol_result_t));
     if (!p_result) {

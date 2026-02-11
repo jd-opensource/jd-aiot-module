@@ -9,7 +9,7 @@ extern "C" {
 
 #define XIOT_CLOUD_MSG_ID_STRING_SIZE       (21)
 
-void *cloud_start(xcp_connect_evt_cb_t connect_cb);
+int cloud_start(xcp_connect_evt_cb_t connect_cb);
 void cloud_disconnect(void);
 void cloud_info_delete(void);
 

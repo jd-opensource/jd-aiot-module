@@ -22,7 +22,7 @@
     } while(0)
 
 static int request_public_config(char *url, char **devcert_url);
-static int request_dev_cert(char *token, char *url);
+static int request_dev_cert(const char *token, char *url);
 
 void config_login_prepare_evloop(void *p)
 {
@@ -400,7 +400,7 @@ request_cert_process_end:
     return ret;
 }
 
-static int request_dev_cert(char *token, char *url)
+static int request_dev_cert(const char *token, char *url)
 {
     if (!token || !url ) {
         return HAL_ERR_INVALID_ARG;
@@ -604,7 +604,7 @@ request_botid_process_end:
     return ret;
 }
 
-int request_botid_login(char *url, char *device_token)
+int request_botid_login(char *url, const char *device_token)
 {
     if (!device_token || !url) {
         return HAL_ERR_INVALID_ARG;
@@ -613,7 +613,7 @@ int request_botid_login(char *url, char *device_token)
     
     char *header = (char *)malloc(BOTID_REGISTER_BUFFER_SIZE);
 
-    char *did = global_did_get();
+    const char *did = global_did_get();
     if (did == NULL) {
         hal_log_err("Failed to get device ID");
         return HAL_ERR_FAIL;

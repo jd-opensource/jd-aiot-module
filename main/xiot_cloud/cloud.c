@@ -85,7 +85,7 @@ void device_timer_write(const char *id, int siid, int piid, xiot_prop_val_t *val
             return;
         } else {
             xiot_props_t *props = val->p;
-            timer_combination_write(piid, val->p);           
+            timer_combination_write(piid, props);           
         }
     } else {
         result->status = -1;
@@ -110,6 +110,7 @@ static void _write_prop(void *client, const char *id, xiot_query_write_prop_para
     protocol_prop_write(id, write_prop_params);
 }
 
+#if 0
 static void wifi_conn_prop_read(const char *id, int siid, int piid, xiot_prop_result_t *result)
 {
     switch (piid) {
@@ -139,6 +140,7 @@ static void wifi_conn_prop_read(const char *id, int siid, int piid, xiot_prop_re
         break;
     }
 }
+#endif
 
 void timer_prop_read(const char *id, int siid, int piid, xiot_prop_result_t *result)
 {
@@ -463,8 +465,8 @@ static void _action_out(void *client, const char *id, xiot_query_action_params_t
 
     xiot_action_t *action = action_in->actions + i;
     int siid = action->info.siid;
-    int piid = action->info.aiid;
-    const char *did = action->info.did;
+    // int piid = action->info.aiid;
+    // const char *did = action->info.did;
     if (siid == XIOT_SRV_OTA) {
         xiot_prop_val_t *v_firminfo = find_action_piid(action, XIOT_PIID_FIRM_INFO, XIOT_PROPERTY_TYPE_COMBINATION);
         xiot_prop_val_t *v_did = find_action_piid(action, XIOT_PIID_OTA_DID, XIOT_PROPERTY_TYPE_STRING);
@@ -635,7 +637,7 @@ static void xcp_msg(void *ctx, xiot_cloud_msg_t *msg, void *param)
 
 static char *_g_cloud_buffer = NULL;
 
-void *cloud_start(xcp_connect_evt_cb_t connect_cb)
+int cloud_start(xcp_connect_evt_cb_t connect_cb)
 {
     cloud_disconnect();
     int ret = HAL_OK;
