@@ -80,6 +80,8 @@ static void uart_factory_wifi_event_callback(wifi_mgr_event_t event, void *data)
 void uart_factory_initialize(uint8_t *payload, uint16_t payload_len, void *user_data)
 {
     if (g_uart_factory_initialize == UART_FACTORY_DEINIT) {
+        
+
         wifi_manager_unregister_callback();
         int ret = wifi_manager_register_callback(uart_factory_wifi_event_callback);
         if (ret != ESP_OK) {

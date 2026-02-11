@@ -624,9 +624,9 @@ static void xcp_msg(void *ctx, xiot_cloud_msg_t *msg, void *param)
         }
         break;
     case XIOT_MSG_TYPE_IQ_ERROR:
-        if (strcmp(msg->id, "111") == 0) {
-            audio_start_error();
-        }
+        // if (strcmp(msg->id, "111") == 0) {
+        //     audio_start_error();
+        // }
         break;
     default:
         break;
