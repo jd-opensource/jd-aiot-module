@@ -157,7 +157,7 @@ static bool uart_send_frame(uart_cmd_t *cmd)
 
     uart_write_bytes(UART_PORT_NUM, frame, idx);
     hal_log_debug("TX action = 0x%04X len = %d", cmd->action_id, cmd->payload_len);
-    hal_log_hex_debug(frame, idx);
+    hal_log_hex_info(frame, idx);
     return true;
 }
 
@@ -177,7 +177,7 @@ bool uart_protocol_raw_send(uint16_t action_id, uint8_t *payload, uint16_t paylo
 
 static error_code_t on_frame_received(uint8_t *data, uint16_t length)
 {
-    hal_log_hex_debug((void *)data, length);
+    hal_log_hex_info((void *)data, length);
     if (data == NULL) {
         return ERROR_INVALID_DATA;
     }
