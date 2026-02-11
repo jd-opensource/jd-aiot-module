@@ -606,10 +606,8 @@ static void xcp_msg(void *ctx, xiot_cloud_msg_t *msg, void *param)
                 hal_log_warn("dev not bind! ingnore");
             } else if (strcmp(msg->dev_bind_unbind.ownerId, user_id)) {
                 hal_log_warn("unbind user_id not match, ingnore");
-            } else {
-
-                system_factory();
             }
+            system_factory();
         }
         break;
     case XIOT_MSG_TYPE_IQ_RESULT_START_TRANSMISSION:
