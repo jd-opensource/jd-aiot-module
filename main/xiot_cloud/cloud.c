@@ -34,6 +34,32 @@
 static void *g_client_ctx = NULL;
 
 
+static int32_t __prop_notify_all_time = 0;
+
+void first_req_notfy_all_check(int sec)
+{
+    if (__prop_notify_all_time <= 0) {
+        __prop_notify_all_time = sec;
+    }
+}
+
+void req_notify_all(int sec)
+{
+    hal_log_debug(">>>>> next prop notify all time sec: %d", __prop_notify_all_time);
+    if (__prop_notify_all_time > 0) {
+        __prop_notify_all_time -= sec;
+    }
+    if (iot_cloud_is_connected() && __prop_notify_all_time <= 0 ) {
+        protocol_req_notify_all();    
+        __prop_notify_all_time = 60; //1m retry
+    }
+}
+
+void reset_req_notify_all_timeout(int32_t timeout_sec)
+{
+    __prop_notify_all_time = timeout_sec;
+}
+
 void cloud_info_delete(void)
 {
     set_bind_user(NULL);

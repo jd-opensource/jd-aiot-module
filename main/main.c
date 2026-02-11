@@ -147,11 +147,13 @@ static void ble_bind_cb(const uint8_t *mac_addr)
     hal_log_info("remote ble bind success; mac addr: 0x%02x%02x%02x%02x%02x%02x", mac_addr[0], mac_addr[1], mac_addr[2], mac_addr[3], mac_addr[4], mac_addr[5]);
 }
 
+#define UART_KEEPLIVE_TIME_SEC          (60)
 static void uart_keeplive_cb(void *user_data)
 {
     protocol_request(PROTOCOL_CMD_KEEPALIVE, NULL, 0, NULL);
 }
 
+#define GLOBAL_TIMER_SET_SEC            (10)
 static void timer_callback(void *user_data)
 {
     printf("free heap size: %ld, internal size: %ld, minimum size: %ld, firm version: %s\n",
@@ -159,6 +161,7 @@ static void timer_callback(void *user_data)
             esp_get_free_internal_heap_size(),
             esp_get_minimum_free_heap_size(),
             FIRM_VERSION);
+    req_notify_all(GLOBAL_TIMER_SET_SEC);
 }
 
 void app_main(void)
@@ -208,9 +211,9 @@ void app_main(void)
         hal_log_err("ac_timer_init failed");
     }
 
-    evloop_timer_create(get_global_evloop(), 60 * 1000, 1, uart_keeplive_cb, NULL, NULL);
+    evloop_timer_create(get_global_evloop(), UART_KEEPLIVE_TIME_SEC * 1000, 1, uart_keeplive_cb, NULL, NULL);
 
     event_manager_post_event(SYSTEM_EVENT_INFO_CHECK, NULL, 0, portMAX_DELAY);
 
-    evloop_timer_create(get_global_evloop(), 1000, 1, timer_callback, NULL, NULL);
+    evloop_timer_create(get_global_evloop(), 10000, 1, timer_callback, NULL, NULL);
 }

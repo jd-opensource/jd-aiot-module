@@ -20,7 +20,9 @@ void system_factory(void);
 int iot_cloud_is_connected(void);
 
 void device_info_notify(void *ctx);
-void device_timer_notify(void *ctx); 
+// void device_timer_notify(void *ctx); 
+
+void timer_prop_notify_set(int piid, xiot_prop_val_t *val);
 
 void device_timer_write(const char *id, int siid, int piid, xiot_prop_val_t *val, xiot_prop_result_t *result);
 void timer_prop_read(const char *id, int siid, int piid, xiot_prop_result_t *result);
@@ -28,6 +30,10 @@ void timer_prop_read(const char *id, int siid, int piid, xiot_prop_result_t *res
 int iot_cloud_init(void);
 
 int iot_cloud_deinit(void);
+
+void first_req_notfy_all_check(int sec);
+void reset_req_notify_all_timeout(int32_t timeout_ms);
+void req_notify_all(int sec);
 
 #ifdef __cplusplus
 }

@@ -428,12 +428,12 @@ void protocol_prop_notify(uint8_t *payload, uint16_t payload_len, void *user_dat
     uint16_t offset = 0;
     uint8_t count = payload[offset++];
     
-    xiot_prop_info_t *infos = calloc((count + 7), sizeof(xiot_prop_info_t));
+    xiot_prop_info_t *infos = calloc((count + 7 + 25), sizeof(xiot_prop_info_t));
     if (!infos) {
         hal_log_err("calloc failed");
         return;
     }
-    xiot_prop_val_t *vals = calloc((count + 7),  sizeof(xiot_prop_val_t));
+    xiot_prop_val_t *vals = calloc((count + 7 + 25),  sizeof(xiot_prop_val_t));
     if (!vals) {
         hal_log_err("calloc failed");
         free(infos);
@@ -489,27 +489,41 @@ void protocol_prop_notify(uint8_t *payload, uint16_t payload_len, void *user_dat
     vals[6].type = XIOT_PROPERTY_TYPE_INT8;
     vals[6].i = wifi_manager_get_rssi();
     
+    int timer_info_cnt = XIOT_PIID_TIMER_MAX - XIOT_PIID_TIMER_1 + 1;
+    for (int i = 0; i < timer_info_cnt; i++) {
+        int piid = i + XIOT_PIID_TIMER_1;
+        infos[i + 7].did = global_did_get();
+        infos[i + 7].siid = XIOT_SRV_TIMER;
+        infos[i + 7].piid = piid;
+        if (piid == XIOT_PIID_TIMER_MAX) {
+            infos[i + 7].piid = XIOT_PIID_COUNTDOWN_TIMER;
+        }
+        timer_prop_notify_set(piid, &vals[i + 7]);
+    }
+
+
     for (uint8_t i = 0; i < count; i++) {
-        infos[i+7].did = global_did_get();
-        infos[i+7].siid = READ_U32_BE(&payload[offset]);
+        infos[i+7 + 25].did = global_did_get();
+        infos[i+7 + 25].siid = READ_U32_BE(&payload[offset]);
         offset += 4;
-        infos[i+7].piid = READ_U32_BE(&payload[offset]);
+        infos[i+7 + 25].piid = READ_U32_BE(&payload[offset]);
         offset += 4;
         
         uint8_t type = payload[offset++];
         
         uint16_t used_len = 0;
-        property_value_set(type, &payload[offset], &vals[i+7], &used_len);
+        property_value_set(type, &payload[offset], &vals[i+7 + 25], &used_len);
         offset += used_len;
     }
+
     char ids[21];
     xcp_client_get_packet_id(get_xcp_client_ctx(), ids);
-    cJSON *prop_report = xiot_property_notify_message_create(ids, infos, vals, count+9);
+    cJSON *prop_report = xiot_property_notify_message_create(ids, infos, vals, count + 7 + 25);
     if (xcp_client_send(get_xcp_client_ctx(), prop_report) == -1) {
         result = 1;
-        // reset_req_notify_all_timeout(15*60); //notify failed, retry 15m
+        reset_req_notify_all_timeout(15*60); //notify failed, retry 15m
     } else {
-        // reset_req_notify_all_timeout(3*60*60); //notify success, retry 3hour
+        reset_req_notify_all_timeout(3*60*60); //notify success, retry 3hour
     }
     // hal_log_debug("protocol_prop_notify: %s", cJSON_Print(prop_report));
 
@@ -1093,7 +1107,7 @@ void protocol_req_notify_all()
 void protocol_req_notify_all_resp_cb(uint8_t *payload, uint16_t payload_len, void *user_data)
 {
     hal_log_debug("Notify all uart resp result: %02x", payload[0]);
-    // reset_req_notify_all_timeout(15*60);    //15m req next
+    reset_req_notify_all_timeout(15*60);    //15m req next
 }
 
 

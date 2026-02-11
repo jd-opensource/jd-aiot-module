@@ -31,36 +31,7 @@ static inline void cloud_property_val_release(xiot_prop_val_t *val)
         free(val->s);
 }
 
-void device_info_notify(void *ctx)
-{
-    xiot_prop_info_t infos[3] = {0};
-    xiot_prop_val_t vals[3] = {0};
-
-    infos[0].did = global_did_get();
-    infos[0].siid = XIOT_SRV_DEV_INFO;
-    infos[0].piid = XIOT_PROP_FIRM;
-    infos[1].did = global_did_get();
-    infos[1].siid = XIOT_SRV_DEV_INFO;
-    infos[1].piid = XIOT_PROP_OEM;
-    infos[2].did = global_did_get();
-    infos[2].siid = XIOT_SRV_DEV_INFO;
-    infos[2].piid = XIOT_PROP_HW_VERSION;
-
-    vals[0].type = XIOT_PROPERTY_TYPE_STRING;
-    vals[0].s = FIRM_VERSION;
-    vals[1].type = XIOT_PROPERTY_TYPE_STRING;
-    vals[1].s = OEM_ID;
-    vals[2].type = XIOT_PROPERTY_TYPE_STRING;
-    vals[2].s = HARDWARE_VERSION;
-
-    char ids[XIOT_CLOUD_MSG_ID_STRING_SIZE] = {0};
-    xcp_client_get_packet_id(ctx, ids);
-    cJSON *prop_notify = xiot_property_notify_message_create(ids, infos, vals, 3);
-    xcp_client_send(ctx, prop_notify);
-    cJSON_Delete(prop_notify);
-}
-
-static void timer_prop_notify(int piid, xiot_prop_val_t *val)
+void timer_prop_notify_set(int piid, xiot_prop_val_t *val)
 {
     timer_prop_t *timer_prop = air_conditioner_get_timer(piid);
     if (!timer_prop) {
@@ -146,6 +117,38 @@ failed:
     }
 }
 
+
+void device_info_notify(void *ctx)
+{
+    xiot_prop_info_t infos[3] = {0};
+    xiot_prop_val_t vals[3] = {0};
+
+    infos[0].did = global_did_get();
+    infos[0].siid = XIOT_SRV_DEV_INFO;
+    infos[0].piid = XIOT_PROP_FIRM;
+    infos[1].did = global_did_get();
+    infos[1].siid = XIOT_SRV_DEV_INFO;
+    infos[1].piid = XIOT_PROP_OEM;
+    infos[2].did = global_did_get();
+    infos[2].siid = XIOT_SRV_DEV_INFO;
+    infos[2].piid = XIOT_PROP_HW_VERSION;
+
+    vals[0].type = XIOT_PROPERTY_TYPE_STRING;
+    vals[0].s = FIRM_VERSION;
+    vals[1].type = XIOT_PROPERTY_TYPE_STRING;
+    vals[1].s = OEM_ID;
+    vals[2].type = XIOT_PROPERTY_TYPE_STRING;
+    vals[2].s = HARDWARE_VERSION;
+
+    char ids[XIOT_CLOUD_MSG_ID_STRING_SIZE] = {0};
+    xcp_client_get_packet_id(ctx, ids);
+    cJSON *prop_notify = xiot_property_notify_message_create(ids, infos, vals, 3);
+    xcp_client_send(ctx, prop_notify);
+    cJSON_Delete(prop_notify);
+}
+
+#if 0
+
 void device_timer_notify(void *ctx) 
 {
     int info_cnt = XIOT_PIID_TIMER_MAX - XIOT_PIID_TIMER_1 + 1;
@@ -160,7 +163,7 @@ void device_timer_notify(void *ctx)
         if (piid == XIOT_PIID_TIMER_MAX) {
             infos[i].piid = XIOT_PIID_COUNTDOWN_TIMER;            
         }
-        timer_prop_notify(piid, vals + i);
+        timer_prop_notify_set(piid, vals + i);
     }
 
     char ids[XIOT_CLOUD_MSG_ID_STRING_SIZE] = {0};
@@ -174,3 +177,4 @@ void device_timer_notify(void *ctx)
     free(vals);
     cJSON_Delete(prop_notify);
 }
+#endif
