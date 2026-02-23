@@ -68,11 +68,13 @@ int audio_message_send(void *ctx, audio_message_t *msg,
     if (msg->index % 100 == 0) {
         joyinside_log_debug("send msg index: %d, audio len: %d", msg->index, json_len);
     }
+
     //printf("audio send(%d): %s\n", json_len, msg->send_buffer);
     if (joyinside_ws_write_text(ctx, (uint8_t *)msg->send_buffer, json_len, 200) != 0 ) {
         joyinside_log_err("joyinside_ws_write_text err.\n");
         return -1;
     }
+
     /*
     joyinside_log_debug("Audio message sent successfully: mid=%s, index=%d, len %d", 
               msg->mid, msg->index - 1, json_len);
@@ -162,7 +164,7 @@ int audio_init_event_send(void *ctx, audio_message_t *msg)
                     "\"eventType\":\"CLIENT_VOICE_CHAT_UPDATE\","
                     "\"eventData\":{"
                         "\"audio\":{"
-                            "\"output\":{\"codec\":\"opus\",\"frameSizeMs\":\"40\",\"sampleRate\":\"16000\"},"
+                            "\"output\":{\"codec\":\"opus\",\"frameSizeMs\":\"60\",\"sampleRate\":\"16000\"},"
                             "\"input\":{\"codec\":\"%s\",\"sampleRate\":\"16000\"}"
                         "},"
                         "\"features\":{"
