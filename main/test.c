@@ -42,13 +42,23 @@
 
 #endif
 
+
+#if 1
 //惠普AI灯使用
 #define ACCESSKEY_ID "2d8289bfd8e54d1b8c1a6476"
 #define ACCESSKEY_SECRET "114a5fb76d734be6a549bc2462677310"
 #define APPID "10593"
 #define VENDORID "100259"
+#else
+#define BOTID "3bf93fd96b804bb280976e6192697bee"
+#define APPID "10376"
+#define ACCESSKEY_ID "2e5946f5ff694e838270da7c"
+#define ACCESSKEY_SECRET "f5f7776f4d2b4e329342ee85f3605cac"
+#endif
 
+//no use
 #if 0
+#define VENDORID "100259"
 app ID：10593
 AK：2d8289bfd8e54d1b8c1a6476
 SK：114a5fb76d734be6a549bc2462677310
@@ -57,6 +67,13 @@ vendor ID：100259
 
 void set_test_info()
 {
+#if 0
+    set_info_by_key(JOYINSIDE_KV_JOYINSIDE_ACCESSKEY_ID, ACCESSKEY_ID, strlen(ACCESSKEY_ID));
+    set_info_by_key(JOYINSIDE_KV_JOYINSIDE_ACCESSKEY_SECERT, ACCESSKEY_SECRET, strlen(ACCESSKEY_SECRET));
+    set_info_by_key(JOYINSIDE_KV_JOYINSIDE_APPID, APPID, strlen(APPID));
+    set_info_by_key(JOYINSIDE_KV_JOYINSIDE_BOTID, BOTID, strlen(BOTID));
+#endif
+#if 0
     return;
     joyinside_log_info(">>>>>>>>>>Set the test info.");
 
@@ -94,4 +111,7 @@ void set_test_info()
     set_info_by_key(JOYINSIDE_KV_DEV_CERT, TEST_XCP_DEV_CRT_PEM, strlen(TEST_XCP_DEV_CRT_PEM));
     set_info_by_key(JOYINSIDE_KV_DEV_PRIVATE_KEY, TEST_XCP_PRIV_KEY_PEM, strlen(TEST_XCP_PRIV_KEY_PEM));
     set_info_by_key(JOYINSIDE_KV_ACCESS_POINT_URL, ACCESSPOINT_URL, strlen(ACCESSPOINT_URL)); 
+#endif
+
+    return;
 }
