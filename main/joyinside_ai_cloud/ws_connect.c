@@ -240,7 +240,8 @@ static char *generate_cloud_uri()
 
     return uri;
 }
-
+#define AUDIO_DECODE_SIZE (1024*8)
+static unsigned char *__tts_decode_buf = NULL;
 static void audio_tts_process(cJSON *audio_obj)
 {
     if (!audio_obj) {
@@ -253,18 +254,24 @@ static void audio_tts_process(cJSON *audio_obj)
         joyinside_log_debug("Not find audioBase64.");
         return;
     }
-    #define AUDIO_DECODE_SIZE (1024*8)
-    unsigned char *buff = (unsigned char *)heap_caps_malloc(AUDIO_DECODE_SIZE, MALLOC_CAP_SPIRAM);
-    if (!buff) {
-        joyinside_log_err("OOM at alloc decode buffer int PSRAM.");
-        return;
+    if (__tts_decode_buf == NULL) {
+        __tts_decode_buf = (unsigned char *)heap_caps_malloc(AUDIO_DECODE_SIZE, MALLOC_CAP_SPIRAM);
+        if (!__tts_decode_buf) {
+            joyinside_log_err("OOM at alloc decode buffer int PSRAM.");
+            return;
+        }
     }
-    memset(buff, 0x00, AUDIO_DECODE_SIZE);
+    memset(__tts_decode_buf, 0x00, AUDIO_DECODE_SIZE);
     int slen = strlen(audioBase64->valuestring);
     size_t dlen = 0;
     //joyinside_log_debug(">>>Start decode src len = %d", slen);
-    int ret = mbedtls_base64_decode(buff, AUDIO_DECODE_SIZE, &dlen, 
+    int ret = mbedtls_base64_decode(__tts_decode_buf, AUDIO_DECODE_SIZE, &dlen, 
             (const unsigned char *)audioBase64->valuestring, slen); 
+    if(ret == 0) {
+        joyinside_player_play_opus(__tts_decode_buf, dlen);
+    }
+
+    #if 0
     //joyinside_log_debug(">>>end decode dst len: %d", dlen);
     //joyinside_player_play_opus(buff, dlen);
     //Save the audio in mem
@@ -286,6 +293,7 @@ static void audio_tts_process(cJSON *audio_obj)
         joyinside_player_play_opus(__global_cloud->recv_audio_data, __global_cloud->recv_audio_data_len);
         __global_cloud->recv_audio_data_len = 0;
     }
+    #endif
     //}
     #if 0
 
@@ -301,7 +309,7 @@ static void audio_tts_process(cJSON *audio_obj)
     }
     #endif
 
-    heap_caps_free(buff);
+    //heap_caps_free(buff);
     return;
     //AUDIO_CODEC_OPUS
 }
@@ -496,7 +504,7 @@ static void cloud_recv_process(cJSON *root)
         //printf("event: %s\n", cJSON_Print(root));
         joyinside_event_process(content_obj);
     } else if(strncmp(contentType->valuestring, "ASR", strlen(contentType->valuestring)) == 0) {
-        //printf("cloud recv process:\n%s\n", cJSON_Print(root));
+        printf("cloud recv process:\n%s\n", cJSON_PrintUnformatted(root));
         asr_event(content_obj); 
     } else {
         //printf("event: %s\n", cJSON_Print(root));
@@ -565,17 +573,17 @@ static void joyinside_cloud_send_task(void *arg)
 
     int len = 0, olen = 0;
     while ( __global_cloud->running ) {
-
-        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        afe_audio_event_wait();
         while (1) {
             memset(buff, 0x00, AUDIO_S_FRAME_SIZE);
             if (get_afe_data_size() < AUDIO_S_FRAME_SIZE) {
+                //joyinside_log_debug(">>>>>> get_afe_data_size(): %d, frame_size: %d", get_afe_data_size(), AUDIO_S_FRAME_SIZE);
                 break;
             }
-            len = get_afe_auido((char *)buff, AUDIO_S_FRAME_SIZE, 30);//OPUS_FRAME_MS);
+            len = get_afe_audio((char *)buff, AUDIO_S_FRAME_SIZE, 60);//OPUS_FRAME_MS);
             //joyinside_log_debug(">>>>>> get afe audio %d", len);
             if ( len > 0 ) {
-                olen = opus_encode(encoder, buff, len, opus_buff, OPUS_BUFF_SIZE);
+                olen = opus_encode(encoder, buff, AUDIO_S_FRAME_SIZE, opus_buff, OPUS_BUFF_SIZE);
                 if (olen > 1) {
                     if (audio_message_send(__global_cloud->ws_handler, __global_cloud->msg, opus_buff, (size_t)olen) < 0) {
                         joyinside_log_err("audio_message_send error.");
@@ -594,6 +602,8 @@ static void joyinside_cloud_send_task(void *arg)
                 break;
             }
         }
+        //joyinside_log_debug(">>>>>clear the afe event, wait the data.");
+        afe_audio_event_clear();
     }
 
 joyinside_cloud_send_task_end:
@@ -678,7 +688,7 @@ static void joyinside_cloud_process(void *arg)
         goto joyinside_cloud_process_end;
     }
     __global_cloud->send_task_hander = 
-        xTaskCreateStaticPinnedToCore(joyinside_cloud_send_task, "ai_send", AI_SEND_TASK_STACK, NULL, 10, stack, tcb, 1);
+        xTaskCreateStaticPinnedToCore(joyinside_cloud_send_task, "ai_send", AI_SEND_TASK_STACK, NULL, 9, stack, tcb, 1);
     if ( !__global_cloud->send_task_hander ) {
         joyinside_log_err("xTaskCreateStaticPinnedToCore send stask error.");
         goto joyinside_cloud_process_end;
@@ -690,6 +700,7 @@ static void joyinside_cloud_process(void *arg)
     }
     int ret = 0, buf_ptr = 0;
     while ( __global_cloud->running ) {
+        //joyinside_log_debug(">>>>>>>>>.read the data.");
         ret = joyinside_ws_read(__global_cloud->ws_handler, readbuf + buf_ptr, WS_READ_BUF_LEN - buf_ptr, 1000);
         if ( ret == 0 ) { //busy
             continue;
@@ -768,7 +779,9 @@ int joyinside_cloud_connect()
     int ret = 0;
     if (! __global_cloud->process_task_hander) {
         joyinside_log_warn("stat create the joyinside process task.");
-        ret = xTaskCreate(joyinside_cloud_process, "ai_cloud", 12*1024, NULL, 9, &__global_cloud->process_task_hander);
+        __global_cloud->running = 1;
+
+        ret = xTaskCreate(joyinside_cloud_process, "ai_cloud", 12*1024, NULL, 10, &__global_cloud->process_task_hander);
         
         if (ret != pdPASS) {
             __global_cloud->process_task_hander = NULL;
@@ -777,7 +790,7 @@ int joyinside_cloud_connect()
         } else {
             joyinside_ai_cloud_set_status(JOYINSIDE_AI_CLOUD_STATE_START_CONNECT);
         }
-        __global_cloud->running = 1;
+        
     } else {
         joyinside_log_warn("alread connect joyinside cloud.");
         //audio_interrupt_send(__global_cloud->ws_handler, __global_cloud->msg);
