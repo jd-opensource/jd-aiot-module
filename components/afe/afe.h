@@ -14,19 +14,21 @@ enum {
 
 typedef void (*afe_status_cb_t)(int status, void *user_ptr);
 
-typedef void (*afe_audio_process_cb_t)(uint16_t *pcm, int len, void *user_ptr);
-
 void afe_init(afe_status_cb_t status_cb, void *user_ptr);
 void afe_finish();
 
 void afe_vad_silence_time(); //VAD_SILENCE
 
-int get_afe_auido(char *buf, int len, int timeout_ms);
+int get_afe_audio(char *buf, int len, int timeout_ms);
 
 void afe_audio_reset();
 int get_afe_data_size();
 
 void afe_audio_enable();
 void afe_audio_disable();
+
+int afe_audio_event_clear();
+int afe_audio_event_wait();
+int afe_audio_event_wakeup();
 
 #endif
