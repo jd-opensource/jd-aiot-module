@@ -90,17 +90,18 @@ void joyinside_event_run()
         if (uxQueueMessagesWaiting(g_event->event_queue) == 0) {
             xSemaphoreTake(g_event->event_semaphonre, portMAX_DELAY);
         }
-        joyinside_log_debug(">>>Wakeup to process the event.");
+        //joyinside_log_debug(">>>Wakeup to process the event.");
         int event = 0;
         while (xQueueReceive(g_event->event_queue, &event, 0) ==  pdTRUE) {
-            joyinside_log_debug(">>>> get the event: %d", event);
+            //joyinside_log_debug(">>>> get the event: %d", event);
             joyinside_event_process_t *process_event = find_process(event);
             if (process_event) {
-                joyinside_log_debug(">>>> find the event process.");
+                //joyinside_log_debug(">>>> find the event process.");
                 if (process_event->cb) {
-                    joyinside_log_verbose(">>>> call the event process function process the event.");
+                    joyinside_log_debug("Wakeup to process the event %d.", event);
+                    //joyinside_log_verbose(">>>> call the event process function process the event.");
                     process_event->cb(event, process_event->data);
-                    joyinside_log_verbose(">>>> call the event process function process the event end.");
+                    //joyinside_log_verbose(">>>> call the event process function process the event end.");
                 }
             }
         }
