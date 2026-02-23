@@ -70,6 +70,11 @@ esp_err_t esp_audio_get_play_vol(int *volume)
     return bsp_audio_get_play_vol(volume);
 }
 
+esp_err_t esp_audio_set_speed(double speed)
+{
+    return bsp_audio_set_speed(speed);
+}
+
 esp_err_t FatfsComboWrite(const void* buffer, int size, int count, FILE* stream)
 {
     esp_err_t res = ESP_OK;

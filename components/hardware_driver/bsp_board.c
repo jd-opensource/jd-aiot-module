@@ -360,6 +360,12 @@ static esp_err_t bsp_codec_deinit()
     return ret_val;
 }
 
+esp_err_t bsp_audio_set_speed(double speed)
+{
+    s_play_sample_rate = (int)(16000.0 / speed);
+    //printf(">>>> s_play_sample_rate = %d\n", s_play_sample_rate);
+}
+
 esp_err_t bsp_audio_play(const int16_t* data, int length, TickType_t ticks_to_wait)
 {
     size_t bytes_write = 0;
@@ -369,8 +375,9 @@ esp_err_t bsp_audio_play(const int16_t* data, int length, TickType_t ticks_to_wa
     }
 
     int out_length= length;
-    int audio_time = 1;
-    audio_time *= (16000 / s_play_sample_rate);
+    double audio_time = 1.0;
+    audio_time = audio_time * (16000.0 / s_play_sample_rate);
+    //printf(">>>> audio_time = %d\n", audio_time);
     audio_time *= (2 / s_play_channel_format);
 
     int *data_out = NULL;
@@ -385,7 +392,7 @@ esp_err_t bsp_audio_play(const int16_t* data, int length, TickType_t ticks_to_wa
 
     int *data_out_1 = NULL;
     if (s_play_channel_format != 2 || s_play_sample_rate != 16000) {
-        out_length *= audio_time;
+        out_length =(int)(out_length * audio_time);
         data_out_1 = malloc(out_length);
         int *tmp_data = NULL;
         if (data_out != NULL) {
@@ -394,9 +401,10 @@ esp_err_t bsp_audio_play(const int16_t* data, int length, TickType_t ticks_to_wa
             tmp_data = (int *)data;
         }
 
-        for (int i = 0; i < out_length / (audio_time * sizeof(int)); i++) {
-            for (int j = 0; j < audio_time; j++) {
-                data_out_1[audio_time * i + j] = tmp_data[i];
+        for (int i = 0; i < out_length / (int)(audio_time * sizeof(int)); i++) {
+            for (int j = 0; j < (int)audio_time; j++) {
+                //data_out_1[audio_time * i + j] = tmp_data[i];
+                data_out_1[(int)(audio_time * i + j)] = tmp_data[i];
             }
         }
         if (data_out != NULL) {

@@ -104,6 +104,8 @@ esp_err_t esp_audio_set_play_vol(int volume);
 esp_err_t esp_audio_get_play_vol(int *volume);
 
 
+esp_err_t esp_audio_set_speed(double speed);
+
 esp_err_t FatfsComboWrite(const void* buffer, int size, int count, FILE* stream);
 
 #ifdef __cplusplus
