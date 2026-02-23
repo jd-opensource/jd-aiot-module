@@ -206,7 +206,6 @@ static error_code_t on_frame_received(uint8_t *data, uint16_t length)
         return ERROR_INVALID_FRAME;
     }
 
-
     uint8_t payload[PROTOCOL_PAYLOAD_LEN_MAX];
     if (payload_len > PROTOCOL_PAYLOAD_LEN_MAX) {
         joyinside_log_err("Payload length too long: %d bytes", payload_len);
@@ -223,14 +222,24 @@ static error_code_t on_frame_received(uint8_t *data, uint16_t length)
         return ERROR_CHECKSUM;
     }
 
-    if (_g_uart->waiting_rsp && action_id == _g_uart->current_cmd.rsp_action_id) {
-        if (_g_uart->send_task_handle != NULL) {
-            xTaskNotifyGive(_g_uart->send_task_handle);
-        }
+    if (_g_uart->waiting_rsp ) {
         _g_uart->waiting_rsp = false;
-        if (_g_uart->current_cmd.rsp_cb) {
-            _g_uart->current_cmd.rsp_cb(payload, payload_len, _g_uart->current_cmd.user_data);
+        if ( action_id == _g_uart->current_cmd.rsp_action_id ) {
+            #if 0
+            if (_g_uart->send_task_handle != NULL) {
+                xTaskNotifyGive(_g_uart->send_task_handle);
+            }
+            #endif
+            if (_g_uart->current_cmd.rsp_cb) {
+                _g_uart->current_cmd.rsp_cb(payload, payload_len, _g_uart->current_cmd.user_data);
+            } else {
+                protocol_result_release(_g_uart->current_cmd.user_data);
+                memset(&_g_uart->current_cmd, 0x00, sizeof(_g_uart->current_cmd));
+                _g_uart->async_cb(action_id, payload, payload_len, NULL);
+            }
         } else {
+            protocol_result_release(_g_uart->current_cmd.user_data);
+            memset(&_g_uart->current_cmd, 0x00, sizeof(_g_uart->current_cmd));
             _g_uart->async_cb(action_id, payload, payload_len, NULL);
         }
     } else {
@@ -247,7 +256,7 @@ static void uart_send_task(void *arg)
         xQueueReceive(_g_uart->uart_tx_queue, &_g_uart->current_cmd, portMAX_DELAY);
         _g_uart->waiting_rsp = true;
         uart_send_frame(&_g_uart->current_cmd);
-#if 1
+#if 0
         if (ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(_g_uart->current_cmd.timeout_ms)) == 0) {
             joyinside_log_err("ACTION 0x%04X TIMEOUT", _g_uart->current_cmd.action_id);
             if (_g_uart->current_cmd.action_id == PROTOCOL_CMD_WRITE_OTA_START) {
@@ -518,5 +527,5 @@ void uart_handler(void)
     }
 
     xTaskCreate(uart_recvive_task, "uart_recvive_task", 1024*8, NULL, 5, NULL);
-    xTaskCreate(uart_send_task, "uart_send_task", 4096, NULL, 5, &_g_uart->send_task_handle);
+    xTaskCreate(uart_send_task, "uart_send_task", 6*1024, NULL, 5, &_g_uart->send_task_handle);
 }
