@@ -80,13 +80,14 @@ static bool check_if_can_connect(void)
         return true;
     }
 }
-
+#if 0
 static void handshake_timeout(void)
 {
     hal_log_err("handshake timeout, close connection");
     
     nimble_client_disconnect();
 }
+#endif
 
 static int _tls_chr_notify_cb(uint16_t conn_handle, uint16_t attr_handle, struct ble_gatt_access_ctxt *ctxt, void *arg)
 {
@@ -194,7 +195,7 @@ static void app_data_recv(int conn_id, uint8_t *data, size_t len)
         uint8_t ssid_len = 0, psk_len = 0, token_len = 0, server_len = 0;
         uint8_t timestamp_len = 0;
 
-        int server_count = 0;
+        // int server_count = 0;
 
         if (len > index)
             ssid_len = data[index++];

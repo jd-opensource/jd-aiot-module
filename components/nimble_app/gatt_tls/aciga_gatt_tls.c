@@ -367,7 +367,7 @@ static void aciga_gatt_client_tls_handshake_data_recv(aciga_gatt_tls_channel_t *
 
 static void ecdh_generate_session_cipher(aciga_gatt_tls_channel_t *channel)
 {
-    uint8_t *base_key;
+    // uint8_t *base_key;
     uint32_t salt_len = 2 * RANDOM_LEN;
     uint8_t salt[2 * RANDOM_LEN + MAX_USER_OOB_LEN];
 

@@ -205,6 +205,7 @@ static void bind_response_handle(const uint8_t *data, uint16_t len)
         hal_log_err("bind response result: %d", result);
         return;
     }
+    hal_log_debug("ad_data_len:%d, type:%d", ad_data_len, type);
     printf("ble bind mac:");
     for (int i = 0; i < 6; i++) {
         server_mac[i] = data[4 + i];
