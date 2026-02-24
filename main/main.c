@@ -121,7 +121,7 @@ static void wake_up_process(int state, void *arg)
         
         //joyinside_player_play_wav_file("/voice/welcome.wav");
         if (joyinside_cloud_is_conneced()) {
-            joyinside_player_play_wav_file("/v/d/I_here2.wav");
+            joyinside_player_play_wav_file("/v/d/I_here.wav");
         } else {
             joyinside_cloud_connect();
             joyinside_player_play_wav_file("/v/d/I_comeon.wav");
