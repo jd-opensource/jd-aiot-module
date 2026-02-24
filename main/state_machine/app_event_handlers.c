@@ -269,7 +269,7 @@ static void ntp_sync_callback(struct timeval *tv)
 
     char strftime_buf[64];
     strftime(strftime_buf, sizeof(strftime_buf), "%c", &timeinfo);
-    hal_log_info("NTP时间同步成功: %s", strftime_buf);
+    hal_log_info("NTP time sync success: %s", strftime_buf);
 
     settimeofday(tv, NULL);
 
@@ -277,10 +277,17 @@ static void ntp_sync_callback(struct timeval *tv)
     event_manager_post_event(SYSTEM_EVENT_NTP_SYNC_SUCCESS, NULL, 0, portMAX_DELAY);
 }
 
+// #define NTP_INIT_STATUS
+static int _g_ntp_init_status = 0;
 // 初始化NTP时间同步
 static void init_ntp(void)
 {
-    hal_log_info("初始化NTP时间同步...");
+    if (_g_ntp_init_status) {
+        hal_log_err("ntp server has been successgfully initialized.");
+        return;
+    }
+    _g_ntp_init_status = 1;
+    hal_log_info("Initialize NTP time sync...");
 
     setenv("TZ", "CST-8", 1);
     tzset();
