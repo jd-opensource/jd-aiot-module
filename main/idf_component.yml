@@ -15,5 +15,8 @@ dependencies:
   #   # All dependencies of `main` are public by default.
   #   public: true
   espressif/esp_codec_dev: ^1.1.0
-  espressif/esp-sr: ^2.2.1
+  espressif/esp-sr:
+    git: https://github.com/espressif/esp-sr.git
+    path: .
+    version: 98f7f642e12b2a3131e93455293a7c02e7e6433a
   78/esp-opus: ^1.0.4
