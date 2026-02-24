@@ -86,11 +86,16 @@ int timestamp_set(uint64_t timestamp)
 
 void time_sync_timer_create(void)
 {
-    evloop_timer_create(get_quick_evloop(), TIME_SYNC_TIMEOUT, 1, timestamp_request, NULL, NULL);
+    if (g_time_sync_timer) {
+        evloop_timer_cancel(get_quick_evloop(), g_time_sync_timer);
+        g_time_sync_timer = 0;
+    }
+    g_time_sync_timer = evloop_timer_create(get_quick_evloop(), TIME_SYNC_TIMEOUT, 1, timestamp_request, NULL, NULL);
 }
 
 void time_sync_timer_delete(void)
 {
     evloop_timer_cancel(get_quick_evloop(), g_time_sync_timer);
+    g_time_sync_timer = 0;
 }
 

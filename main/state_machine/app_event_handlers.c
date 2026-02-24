@@ -361,6 +361,10 @@ static void config_mode_timeout(void *p)
 static void config_mode_start(int timeout)
 {
     nimble_adv_start();
+    if (g_netconfig_timer) {
+        evloop_timer_cancel(get_global_evloop(), g_netconfig_timer);
+        g_netconfig_timer = 0;
+    }    
     g_netconfig_timer = evloop_timer_create(get_global_evloop(), timeout, 0, config_mode_timeout, NULL, NULL);
 }
 static void config_mode_stop(void)
