@@ -19,11 +19,12 @@
 // #include "state.h"
 #include "xmodem_ota.h"
 
+#define UART_PROTOCOL_DELAY_TIME        (200)
+
 /**
  * @brief upstream 
  * 
  */
-
 #include "esp_mac.h"
 void protocol_read_mac(uint8_t *data, uint16_t len, void *user_data)
 {
@@ -430,7 +431,8 @@ void protocol_write_time(uint8_t *data, uint16_t len, void *user_data)
     int offset = 0;
     PAYLOAD_SET_UINT32(payload, offset, (uint32_t)now);
 
-    uart_protocol_raw_send(PROTOCOL_CMD_TIME_SYNC, payload, offset);
+    // uart_protocol_raw_send(PROTOCOL_CMD_TIME_SYNC, payload, offset);
+    uart_protocol_send(PROTOCOL_CMD_TIME_SYNC, PROTOCOL_CMD_TIME_SYNC_RSP, payload, offset, UART_PROTOCOL_DELAY_TIME, NULL, NULL);
 }
 void protocol_write_model_status(uint8_t *data, uint16_t len, void *user_data)
 {
@@ -442,23 +444,24 @@ void protocol_write_model_status(uint8_t *data, uint16_t len, void *user_data)
 }
 void protocol_write_ping(uint8_t *data, uint16_t len, void *user_data)
 {
-    uart_protocol_send(PROTOCOL_CMD_KEEPALIVE, PROTOCOL_CMD_KEEPALIVE_RSP, NULL, 0, 0, NULL, NULL);
+    uart_protocol_send(PROTOCOL_CMD_KEEPALIVE, PROTOCOL_CMD_KEEPALIVE_RSP, NULL, 0, UART_PROTOCOL_DELAY_TIME, NULL, NULL);
 }
 
 void protocol_write_timer_switch(uint8_t *data, uint16_t len, void *user_data)
 {
     uint8_t payload = data[0];
     
-    uart_protocol_raw_send(PROTOCOL_CMD_TIMER_SWITCH, &payload, sizeof(payload));
+    // uart_protocol_raw_send(PROTOCOL_CMD_TIMER_SWITCH, &payload, sizeof(payload));
+    uart_protocol_send(PROTOCOL_CMD_TIMER_SWITCH, PROTOCOL_CMD_TIMER_SWITCH_RSP, &payload, sizeof(payload), UART_PROTOCOL_DELAY_TIME, NULL, NULL);
 }
 
 void protocol_write_dialogue(uint8_t *data, uint16_t len, void *user_data)
 {
-    uart_protocol_send(PROTOCOL_CMD_WRITE_DIALOGUE_STATUS, PROTOCOL_CMD_WRITE_DIALOGUE_STATUS_RSP, data, len, 0, NULL, NULL);
+    uart_protocol_send(PROTOCOL_CMD_WRITE_DIALOGUE_STATUS, PROTOCOL_CMD_WRITE_DIALOGUE_STATUS_RSP, data, len, UART_PROTOCOL_DELAY_TIME, NULL, NULL);
 }
 void protocol_write_tts_sentence(uint8_t *data, uint16_t len, void *user_data)
 {
-    uart_protocol_send(PROTOCOL_CMD_TTS_SENTENCE, PROTOCOL_CMD_TTS_SENTENCE_RSP, data, len, 0, NULL, NULL);
+    uart_protocol_send(PROTOCOL_CMD_TTS_SENTENCE, PROTOCOL_CMD_TTS_SENTENCE_RSP, data, len, UART_PROTOCOL_DELAY_TIME, NULL, NULL);
 }
 
 #define READ_OTA_START_SUCEESS      (0x00)
