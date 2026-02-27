@@ -12,10 +12,13 @@
 #include "dev_info.h"
 #include "joyinside_err.h"
 
+#include "jwt.h"
+
 #define AUDIO_FRAME_MAX (8*1024)
 #define AUDIO_MAX (AUDIO_FRAME_MAX * 3 / 4)
 
 #define AUDIO_FRAME_JSON_HEAD 512
+#define JWT_BUFFER_SIZE      256
 
 audio_message_t *audio_message_create(const char *uid) 
 {
@@ -142,21 +145,28 @@ int audio_init_event_send(void *ctx, audio_message_t *msg)
         return -1;
     }
 
-    uint8_t *json_str = (uint8_t *)heap_caps_malloc(2048, MALLOC_CAP_SPIRAM);
+    uint8_t *json_str = (uint8_t *)heap_caps_malloc(4096, MALLOC_CAP_SPIRAM);
     if (!json_str) {
         joyinside_log_err("OOM at alloc joyinside init event buff(2048)");
         return -1;
     }
 
+    joyinside_log_info("did is: %s", did);
 
+    char jwt_data[JWT_BUFFER_SIZE] = {0};
+    ret = xiot_jwt_calculation(did?did:"NULL", dev_token, jwt_data);
+    if (ret != 0) {
+        heap_caps_free(json_str);
+        return -1;
+    }
 
 #ifdef USE_OPUS_ENCODE
     #define AUDIO_FOMART "opus"
 #else
     #define AUDIO_FOMART "pcm"
 #endif
-
-    snprintf((char *)json_str, 2048,
+    joyinside_log_info("did222 is: %s", did);
+    snprintf((char *)json_str, 4096,
             "{"
                 "\"mid\":\"%s\","
                 "\"contentType\":\"EVENT\","
@@ -171,14 +181,14 @@ int audio_init_event_send(void *ctx, audio_message_t *msg)
                             "\"mcp\":{"
                                 "\"serverInfo\":{"
                                     "\"label\":\"jd-iot\","
-                                    "\"properties\":{\"did\":\"%s\",\"botId\":\"%s\",\"deviceToken\":\"%s\"}"
+                                    "\"properties\":{\"did\":\"%s\",\"botId\":\"%s\",\"deviceToken\":\"Bearer %s\"}"
                                 "}"
                             "}"
                         "}"
                     "}"
                 "}"
             "}",
-            msg->mid, AUDIO_FOMART, did?did:"", botid, dev_token);
+            msg->mid, AUDIO_FOMART, did?did:"", botid, jwt_data);
     printf("Init json_str: %s\n", json_str);
     ret = joyinside_ws_write_text(ctx, json_str, strlen((char *)json_str), 100);
     if (ret != 0) {

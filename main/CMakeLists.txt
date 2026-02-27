@@ -15,6 +15,7 @@ idf_component_register(
         "joyinside_ai_cloud/ws_connect.c"
         "joyinside_ai_cloud/audio_message.c"
         "joyinside_ai_cloud/get_params.c"
+        "joyinside_ai_cloud/jwt.c"
         "dev_info/dev_info.c"
         "uart_protocol/uart_handler.c"
         "uart_protocol/spec_protocol.c"
