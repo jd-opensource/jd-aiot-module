@@ -373,24 +373,47 @@ int voice_transmit_send(const char *data, size_t data_len)
     }
 
     ret = xcp_client_send_raw(get_xcp_client_ctx(), (const uint8_t *)buff, strlen(buff));
+    hal_log_warn("%s", buff);
     free(buff);
     return ret;
 }
 
+#include "config_login.h"
 void voice_send_first_config()
 {
-    char buff[1024] = {0x00};
+    // char buff[1024] = {0x00};
+    char *escaped_data = NULL;
+    char *buff = (char *)malloc(1024);
+    memset(buff, 0, 1024);
     char mid[UUID_STRING_LEN +1];
     uuid_generate(mid);
-    CLIENT_VOICE_CHAT_UPDATE_FIRST_JSON_STRING(buff, mid, global_did_get(), global_did_get(), NULL, NULL, global_botid_get(), global_device_token_get());
 
-    char *escaped_data = escape_json_string(buff);
+    char device_token[300] = {0};
+    char jwt_string[256] = {0};
+    int ret = jwt_calculation(global_did_get(), global_device_token_get(), jwt_string);
+    if (ret != 0) {
+        hal_log_err("jwt device_token calculation failed");
+        goto voice_config_end;
+    }
+
+    snprintf(device_token, sizeof(device_token), "Bearer %s", jwt_string);
+    // CLIENT_VOICE_CHAT_UPDATE_FIRST_JSON_STRING(buff, mid, global_did_get(), global_did_get(), NULL, NULL, global_botid_get(), global_device_token_get());
+    CLIENT_VOICE_CHAT_UPDATE_FIRST_JSON_STRING(buff, 1024, mid, global_did_get(), global_did_get(), NULL, NULL, global_botid_get(), device_token);
+
+    escaped_data = escape_json_string(buff);
     if (!escaped_data) {
-        return;
+        goto voice_config_end;
     }
 
     voice_transmit_send(escaped_data, strlen(escaped_data));
-    free(escaped_data);
+voice_config_end:
+    if (escaped_data) {
+        free(escaped_data);
+    }
+    
+    if (buff) {
+        free(buff);
+    }
 
     return;
 }

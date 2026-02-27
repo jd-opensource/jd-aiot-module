@@ -12,8 +12,8 @@
 #define VOICE_GATT_END_DATA_LEN         12
 
 
-#define CLIENT_VOICE_CHAT_UPDATE_FIRST_JSON_STRING(buf, mid, uid, did, homeid, pin, botid, deviceToken) \
-    snprintf(buf, sizeof(buf), "{\"mid\":\"%s\",\"contentType\":\"EVENT\",\"uid\":\"%s\",\"content\":{\"eventType\":\"CLIENT_VOICE_CHAT_UPDATE\",\"eventData\":{\"features\":{\"mcp\":{\"serverInfo\":{\"label\":\"jd-iot\",\"properties\":{\"did\":\"%s\",\"homeId\":\"%s\",\"pin\":\"%s\",\"botId\":\"%s\",\"deviceToken\":\"%s\"}}}}}}}", mid, uid?uid:"", did?did:"", homeid?homeid:"", pin?pin:"", botid?botid:"", deviceToken?deviceToken:"")
+#define CLIENT_VOICE_CHAT_UPDATE_FIRST_JSON_STRING(buf, size, mid, uid, did, homeid, pin, botid, deviceToken) \
+    snprintf(buf, size, "{\"mid\":\"%s\",\"contentType\":\"EVENT\",\"uid\":\"%s\",\"content\":{\"eventType\":\"CLIENT_VOICE_CHAT_UPDATE\",\"eventData\":{\"features\":{\"mcp\":{\"serverInfo\":{\"label\":\"jd-iot\",\"properties\":{\"did\":\"%s\",\"homeId\":\"%s\",\"pin\":\"%s\",\"botId\":\"%s\",\"deviceToken\":\"%s\"}}}}}}}", mid, uid?uid:"", did?did:"", homeid?homeid:"", pin?pin:"", botid?botid:"", deviceToken);
 
 #define AUDIO_EVENT_SEND_FILINSH(buf, len, mid, uid) \
     snprintf(buf, len, "{\"mid\": \"%s\",\"contentType\":\"EVENT\",\"uid\": \"%s\",\"content\":{\"eventType\":\"CLIENT_AUDIO_FINISH\"}}", mid, uid?uid:"");
