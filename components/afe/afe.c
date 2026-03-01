@@ -149,7 +149,7 @@ void detect_Task(void *arg)
                     }
                 }
             } else {
-                if ( ( res->vad_state == VAD_SPEECH ) ) {
+                if (1 || ( res->vad_state == VAD_SPEECH ) ) {
                     if ((rb_bytes_available(_g_afe_handle->rb) >= (afe_chunksize * 1 * sizeof(int16_t)))) {
                             rb_write(_g_afe_handle->rb, (char *)res->data, afe_chunksize * 1 * sizeof(int16_t), 30/portTICK_PERIOD_MS);
                             if (rb_bytes_filled(_g_afe_handle->rb) >= 1920) { //60MS Frame size
@@ -251,8 +251,8 @@ void afe_init(afe_status_cb_t status_cb, void *user_ptr)
         afe_config->afe_perferred_priority = 3;
         afe_config->memory_alloc_mode = AFE_MEMORY_ALLOC_MORE_PSRAM;
 
-        afe_config->vad_init = true;           // 是否在AFE流水线中初始化VAD，默认启用
-        afe_config->vad_min_noise_ms = 600;  // 噪声/静音段的最短持续时间（毫秒）
+        afe_config->vad_init = false;           // 是否在AFE流水线中初始化VAD，默认启用
+        afe_config->vad_min_noise_ms = 1200;  // 噪声/静音段的最短持续时间（毫秒）
         afe_config->vad_min_speech_ms = 128;  // 语音段的最短持续时间（毫秒）
         afe_config->vad_delay_ms = 64;       // VAD首帧触发到语音首帧数据的延迟量
         afe_config->vad_mode = VAD_MODE_0;    // 模式值越大，语音触发概率越高
