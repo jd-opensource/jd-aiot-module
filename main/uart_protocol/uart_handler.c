@@ -256,6 +256,7 @@ static void uart_send_task(void *arg)
         xQueueReceive(_g_uart->uart_tx_queue, &_g_uart->current_cmd, portMAX_DELAY);
         _g_uart->waiting_rsp = true;
         uart_send_frame(&_g_uart->current_cmd);
+        //ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(_g_uart->current_cmd.timeout_ms));
 #if 0
         if (ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(_g_uart->current_cmd.timeout_ms)) == 0) {
             joyinside_log_err("ACTION 0x%04X TIMEOUT", _g_uart->current_cmd.action_id);

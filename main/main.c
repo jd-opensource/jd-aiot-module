@@ -130,7 +130,7 @@ static void wake_up_process(int state, void *arg)
     } else {
         //joyinside_player_play_wav_file("/voice/net_error.wav");
         joyinside_player_play_wav_file("/v/d/wifi_connect_failed.wav");
-        //set_talk_status(0);
+        set_talk_status(0);
     }
 
         #if 0
@@ -686,7 +686,7 @@ static void joyinside_event_process(int state, void *params)
 
 #endif
 
-#define PLAYER_DEFAULT_VOLUME 68
+#define PLAYER_DEFAULT_VOLUME 70
 
 struct event_hander {
     int event;
@@ -872,6 +872,23 @@ void joyinside_cloud_status(int state, void *usr_ptr)
     }
 }
 
+void joyinside_set_vol(int vol)
+{
+    if (set_info_by_key(JOYINSIDE_KV_DEV_VOL, (char *)&vol, sizeof(int)) == JOYINSIDE_OK) {
+        esp_audio_set_play_vol(vol);
+    }
+}
+
+static void set_default_vol()
+{
+    int vol = PLAYER_DEFAULT_VOLUME;
+    if (get_info_by_key(JOYINSIDE_KV_DEV_VOL, (char *)&vol, sizeof(int)) == JOYINSIDE_OK) {
+        esp_audio_set_play_vol(vol);
+    } else {
+        esp_audio_set_play_vol(PLAYER_DEFAULT_VOLUME);
+    }
+}
+
 void app_main(void)
 {   
 
@@ -907,8 +924,6 @@ void app_main(void)
     afe_init(afe_status_process, NULL);
     joyinside_event_register(JOYINSIDE_WAKEUP_EVENT, wake_up_process, NULL);
 
-    esp_audio_set_play_vol(PLAYER_DEFAULT_VOLUME);
-
     uart_init();
     uart_handler();
 
@@ -919,6 +934,8 @@ void app_main(void)
     }
     return;
 #endif
+
+    set_default_vol();
 
     wifi_manager_init();
 

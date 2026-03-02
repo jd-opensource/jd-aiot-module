@@ -49,9 +49,11 @@
 #define PROTOCOL_CMD_AUDIO_INTERUPTION_REQ      (0x0406)
 #define PROTOCOL_CMD_AUDIO_INTERUPTION_RSP      (0x8406)
 
-#define PROTOCOL_CMD_AUDIO_MIC_ENABLE_REQ      (0x0409)
-#define PROTOCOL_CMD_AUDIO_MIC_ENABLE_RSP      (0x8409)
+#define PROTOCOL_CMD_AUDIO_MIC_ENABLE_REQ       (0x0409)
+#define PROTOCOL_CMD_AUDIO_MIC_ENABLE_RSP       (0x8409)
 
+#define PROTOCOL_CMD_AUDIO_STOP_REQ             (0x040a)
+#define PROTOCOL_CMD_AUDIO_STOP_RSP             (0x840a)
 /**
  * @brief Downstream instruction
  * 

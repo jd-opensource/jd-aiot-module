@@ -915,6 +915,7 @@ void protocol_prop_write_rsp_cb(uint8_t *payload, uint16_t payload_len, void *us
     protocol_result_release(p_result);
 }
 
+extern void joyinside_set_vol(int vol);
 void protocol_prop_write(const char *id, xiot_query_write_prop_params_t *write_prop_params)
 {
     if (!id || !write_prop_params) {
@@ -961,7 +962,7 @@ void protocol_prop_write(const char *id, xiot_query_write_prop_params_t *write_p
             if (info->piid == AC_PIID_VOLUNE) {
                 uint8_t volume = (uint8_t)val->i;
                 joyinside_log_debug(">>>>Set vol: %d", volume);
-                esp_audio_set_play_vol(volume);
+                joyinside_set_vol(volume);
                 protocol_prop_change_speaker_vol(volume);
             } else if (info->piid == AC_PIID_MUTE) {
                 bool mute = (bool)val->u;
