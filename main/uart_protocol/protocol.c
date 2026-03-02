@@ -1,7 +1,10 @@
 #include <stdio.h>
 #include <stdint.h>
 #include <string.h>
-#include "esp_err.h"
+#include <time.h>
+#include "sys/time.h"
+// #include "esp_err.h"
+#include "esp_mac.h"
 
 #include "uart_handler.h"
 #include "spec_protocol.h"
@@ -19,13 +22,14 @@
 // #include "state.h"
 #include "xmodem_ota.h"
 
+
+
 #define UART_PROTOCOL_DELAY_TIME        (200)
 
 /**
  * @brief upstream 
  * 
  */
-#include "esp_mac.h"
 void protocol_read_mac(uint8_t *data, uint16_t len, void *user_data)
 {
     uint8_t mac[6];
@@ -35,8 +39,7 @@ void protocol_read_mac(uint8_t *data, uint16_t len, void *user_data)
 
     uart_protocol_raw_send(PROTOCOL_CMD_RAED_MAC_RSP, (uint8_t *)payload, actual_len);
 }
-#include <time.h>
-#include "sys/time.h"
+
 void protocol_read_time(uint8_t *data, uint16_t len, void *user_data)
 {
 #define  TIME_SIZE_MAX        8
@@ -584,7 +587,9 @@ void protocol_async_process(uint16_t action_id, uint8_t *payload, uint16_t paylo
     int process_table_size = sizeof(protocol_msg_process_table) / sizeof(protocol_msg_process_t);
     for (int i = 0; i < process_table_size; i++) {
         if (action_id == protocol_msg_process_table[i].action_id_req) {
-            protocol_msg_process_table[i].protocol_res(payload, payload_len, user_data);
+            if (protocol_msg_process_table[i].protocol_res) {
+                protocol_msg_process_table[i].protocol_res(payload, payload_len, user_data);
+            }
         }
     }
 }

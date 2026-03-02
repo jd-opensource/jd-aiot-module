@@ -545,9 +545,9 @@ void protocol_prop_notify(uint8_t *payload, uint16_t payload_len, void *user_dat
 #define PROTOCOL_PIID_BYTE_SIZE                 (4)
 #define PROTOCOL_AIID_BYTE_SIZE                 (4)
 #define PROTOCOL_TYPE_BYTE_SIZE                 (1)
-#define PROTOCOL_PROP_READ_RESULT_TIMEOUT       (200)
-#define PROTOCOL_PROP_WRITE_RESULT_TIMEOUT      (200)
-#define PROTOCOL_PROP_INVOKE_ACTION_TIMEOUT     (200)
+#define PROTOCOL_PROP_READ_RESULT_TIMEOUT       (1000)
+#define PROTOCOL_PROP_WRITE_RESULT_TIMEOUT      (1000)
+#define PROTOCOL_PROP_INVOKE_ACTION_TIMEOUT     (1000)
 
 #include "object_model.h"
 
