@@ -62,6 +62,15 @@ esp_err_t esp_audio_play(const int16_t* data, int length, TickType_t ticks_to_wa
 
 esp_err_t esp_audio_set_play_vol(int volume)
 {
+    if (volume < 50) {
+        volume += 3;
+    } else if (volume < 70) {
+        volume += 2;
+    } else if (volume < 95) {
+        volume += 1;
+    } else {
+        volume = 95;
+    }
     return bsp_audio_set_play_vol(volume);
 }
 

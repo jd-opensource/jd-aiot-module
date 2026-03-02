@@ -260,7 +260,7 @@ void afe_init(afe_status_cb_t status_cb, void *user_ptr)
         afe_config->vad_mode = VAD_MODE_0;    // 模式值越大，语音触发概率越高
         // print/modify wake word model. 
 
-        afe_config->ns_init = false;
+        afe_config->ns_init = true;
 
         if (afe_config->wakenet_model_name) {
             joyinside_log_info("wakeword model in AFE config: %s\n", afe_config->wakenet_model_name);
