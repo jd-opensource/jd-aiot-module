@@ -243,9 +243,9 @@ void afe_init(afe_status_cb_t status_cb, void *user_ptr)
             }
         }
 
-        afe_config_t *afe_config = afe_config_init(esp_get_input_format(), models, AFE_TYPE_SR, AFE_MODE_LOW_COST);
+        afe_config_t *afe_config = afe_config_init(esp_get_input_format(), models, AFE_TYPE_SR, AFE_MODE_HIGH_PERF);
         afe_config->aec_init = true;
-        afe_config->aec_mode = AEC_MODE_SR_LOW_COST;
+        afe_config->aec_mode = AEC_MODE_SR_HIGH_PERF;
         afe_config->aec_filter_length = 4;
         afe_config->afe_perferred_core = 1;
         afe_config->afe_perferred_priority = 3;
