@@ -63,8 +63,10 @@ void set_talk_status(uint16_t talk)
         if (_g_afe_handle->afe_iface) {
             if (talk) {
                 //afe_disable_wakenet(_g_afe_handle->afe_iface);
+                joyinside_log_info("disabel wakenet.");
                 _g_afe_handle->afe_iface->disable_wakenet(_g_afe_handle->afe_data);
             } else {
+                joyinside_log_info("enable wakenet.");
                 _g_afe_handle->afe_iface->enable_wakenet(_g_afe_handle->afe_data);
             }
         }
@@ -135,7 +137,7 @@ void detect_Task(void *arg)
                 _g_afe_handle->status_cb(AFE_STATUS_VAD_WAKEUPE, _g_afe_handle->user_ptr);
             }
             joyinside_log_info("wakeword detected\n");
-            //rb_reset(_g_afe_handle->rb);
+            rb_reset(_g_afe_handle->rb);
             set_talk_status(1);
         }
         #if 1
@@ -243,9 +245,9 @@ void afe_init(afe_status_cb_t status_cb, void *user_ptr)
             }
         }
 
-        afe_config_t *afe_config = afe_config_init(esp_get_input_format(), models, AFE_TYPE_SR, AFE_MODE_HIGH_PERF);
+        afe_config_t *afe_config = afe_config_init(esp_get_input_format(), models, AFE_TYPE_SR, AFE_MODE_LOW_COST);
         afe_config->aec_init = true;
-        afe_config->aec_mode = AEC_MODE_SR_HIGH_PERF;
+        afe_config->aec_mode = AEC_MODE_SR_LOW_COST;
         afe_config->aec_filter_length = 4;
         afe_config->afe_perferred_core = 1;
         afe_config->afe_perferred_priority = 3;
@@ -258,7 +260,7 @@ void afe_init(afe_status_cb_t status_cb, void *user_ptr)
         afe_config->vad_mode = VAD_MODE_0;    // 模式值越大，语音触发概率越高
         // print/modify wake word model. 
 
-        afe_config->ns_init = true;
+        afe_config->ns_init = false;
 
         if (afe_config->wakenet_model_name) {
             joyinside_log_info("wakeword model in AFE config: %s\n", afe_config->wakenet_model_name);
@@ -285,8 +287,8 @@ void afe_init(afe_status_cb_t status_cb, void *user_ptr)
 
     if (_g_afe_handle->running == 0) {
         _g_afe_handle->running = 1;
-        xTaskCreatePinnedToCore(feed_Task, "afe_f", 8 * 1024, NULL, 8, NULL, 0);
-        xTaskCreatePinnedToCore(detect_Task, "afe_d", 8 * 1024, NULL, 8, NULL, 1);
+        xTaskCreatePinnedToCore(feed_Task, "afe_f", 8 * 1024, NULL, 5, NULL, 0);
+        xTaskCreatePinnedToCore(detect_Task, "afe_d", 8 * 1024, NULL, 5, NULL, 1);
     }
     //xTaskCreatePinnedToCore(feed_Task, "feed", 3 * 1024, (void*)afe_data, 13, NULL, 0);
     //xTaskCreatePinnedToCore(detect_Task, "detect", 3 * 1024, (void*)afe_data, 13, NULL, 1);
