@@ -1022,18 +1022,22 @@ void protocol_invoke_action_rsp_cb(uint8_t *payload, uint16_t payload_len, void 
     action_result_code_parse(code, &results);
     hal_log_debug("code:%d", code);
     results.action.arg_cnt = payload[offset++];
-    results.action.args = calloc(results.action.arg_cnt, sizeof(xiot_prop_arg_t));
-    if (results.action.args == NULL) {
-        hal_log_err("calloc failed");
-        return;
-    }
-    for (int i = 0; i < results.action.arg_cnt; i++) {
-        results.action.args[i].info.piid = READ_U32_BE(&payload[offset]);
-        offset += 4;
-        uint8_t type = payload[offset++];
-        uint16_t used_len = 0;
-        property_value_set(type, &payload[offset], results.action.args[i].vals, &used_len);
-        offset += used_len;
+    if (results.action.arg_cnt == 0) {
+        results.action.args = NULL;
+    } else {
+        results.action.args = calloc(results.action.arg_cnt, sizeof(xiot_prop_arg_t));
+        if (results.action.args == NULL) {
+            hal_log_err("calloc failed");
+            return;
+        }
+        for (int i = 0; i < results.action.arg_cnt; i++) {
+            results.action.args[i].info.piid = READ_U32_BE(&payload[offset]);
+            offset += 4;
+            uint8_t type = payload[offset++];
+            uint16_t used_len = 0;
+            property_value_set(type, &payload[offset], results.action.args[i].vals, &used_len);
+            offset += used_len;
+        }
     }
 
     cJSON *action_result = xiot_action_result_iq_create(ids, &results, 1);
