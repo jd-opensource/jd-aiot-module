@@ -80,12 +80,12 @@
 #define GPIO_I2S0_SDIN       (GPIO_NUM_NC)
 #define GPIO_I2S0_DOUT       (GPIO_NUM_NC)
 
-#define RECORD_VOLUME   (50.0)
+#define RECORD_VOLUME   (36.0)
 /**
  * @brief player configurations
  *
  */
-#define PLAYER_VOLUME   (50)
+#define PLAYER_VOLUME   (80)
 
 /**
  * @brief ESP32-S3-HMI-DevKit power control IO
