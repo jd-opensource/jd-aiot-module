@@ -415,7 +415,7 @@ static void system_factory_inloop(void *p)
     wifi_manager_clear_config();
     hal_kv_del(KV_ACCESS_POINT_URL);
     set_ble_bind_info(NULL);
-    set_config_request_url(NULL);
+    // set_config_request_url(NULL);
     hal_kv_del(KV_BOTID);
     timer_props_reset();
 

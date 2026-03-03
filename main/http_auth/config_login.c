@@ -37,25 +37,39 @@ void config_login_prepare_evloop(void *p)
         goto propare_init_task_end;
     }
 
-    //request iot info
-    if ((get_info_by_key(KV_ACCESS_POINT_URL, tmp, TMP_MAX_LEN) != HAL_OK) ||
-        (get_info_by_key(KV_DEV_DID, tmp, TMP_MAX_LEN) != HAL_OK) ||
-        (get_info_by_key(KV_DEV_CERT, tmp, TMP_MAX_LEN) != HAL_OK) ||
-        (get_info_by_key(KV_DEV_PRIVATE_KEY, tmp, TMP_MAX_LEN) != HAL_OK)) {
-
-            memset(tmp, 0x00, TMP_MAX_LEN);
+    if (get_info_by_key(KV_ACCESS_POINT_URL, tmp, TMP_MAX_LEN) != HAL_OK) {
+        memset(tmp, 0x00, TMP_MAX_LEN);
         if (get_info_by_key(KV_CONFIG_REQUEST_URL, tmp, TMP_MAX_LEN) != HAL_OK) {
             hal_log_err("Get config request url error.");
             n_event = SYSTEM_EVENT_INFO_CHECK;//not find bind info, jump the info check
             goto propare_init_task_end;
         }
-        // print_mem("init task");
 
         if (request_public_config(tmp, &dev_cert_url) != HAL_OK ) {
             hal_log_err("Request public config error.");
             n_event = SYSTEM_EVENT_PREPARE_INIT;
             goto propare_init_task_end;
         }
+    }
+
+    //request iot info
+    if ((get_info_by_key(KV_DEV_DID, tmp, TMP_MAX_LEN) != HAL_OK) ||
+        (get_info_by_key(KV_DEV_CERT, tmp, TMP_MAX_LEN) != HAL_OK) ||
+        (get_info_by_key(KV_DEV_PRIVATE_KEY, tmp, TMP_MAX_LEN) != HAL_OK)) {
+
+            memset(tmp, 0x00, TMP_MAX_LEN);
+        // if (get_info_by_key(KV_CONFIG_REQUEST_URL, tmp, TMP_MAX_LEN) != HAL_OK) {
+        //     hal_log_err("Get config request url error.");
+        //     n_event = SYSTEM_EVENT_INFO_CHECK;//not find bind info, jump the info check
+        //     goto propare_init_task_end;
+        // }
+        // // print_mem("init task");
+
+        // if (request_public_config(tmp, &dev_cert_url) != HAL_OK ) {
+        //     hal_log_err("Request public config error.");
+        //     n_event = SYSTEM_EVENT_PREPARE_INIT;
+        //     goto propare_init_task_end;
+        // }
 
         hal_log_info("Request dev_cert_url: %s", dev_cert_url?dev_cert_url:"NULL");
 
