@@ -85,20 +85,17 @@ int audio_message_send(void *ctx, audio_message_t *msg,
     //joyinside_log_debug("send audio(%d) end.", data_len);
     return 0;
 }
+extern char *get_dev_token();
+extern char *get_botid();
 
 int audio_init_mcp_event_send(void *ctx, audio_message_t *msg)
 {
     int ret = 0;
-    char dev_token[64] = {0x00}, botid[64] = {0x00};
-    ret = get_info_by_key(JOYINSIDE_KV_DEVICETOKEN, dev_token, sizeof(dev_token));
-    if (ret == JOYINSIDE_OK) {
-        ret = get_info_by_key(JOYINSIDE_KV_JOYINSIDE_BOTID, botid, sizeof(botid));
-    } else {
-        joyinside_log_info("Not find the device token.");
-    }
-
-    if (ret != JOYINSIDE_OK) {
-        joyinside_log_info("Not find the botid.");
+    char *dev_token = get_dev_token();
+    char *botid = get_botid();
+   
+    if (!dev_token || !botid) {
+        joyinside_log_info("Not find the botid or dev_token.");
         return -1;
     } 
     uint8_t *json_str = (uint8_t *)heap_caps_malloc(2048, MALLOC_CAP_SPIRAM);
@@ -129,18 +126,12 @@ int audio_init_mcp_event_send(void *ctx, audio_message_t *msg)
 
 int audio_init_event_send(void *ctx, audio_message_t *msg)
 {
-
     int ret = 0;
     char *did = global_get_did();
-    char dev_token[64] = {0x00}, botid[64] = {0x00};
-    ret = get_info_by_key(JOYINSIDE_KV_DEVICETOKEN, dev_token, sizeof(dev_token));
-    if (ret == JOYINSIDE_OK) {
-        ret = get_info_by_key(JOYINSIDE_KV_JOYINSIDE_BOTID, botid, sizeof(botid));
-    } else {
-        joyinside_log_info("Not find the device token.");
-    }
-
-    if (ret != JOYINSIDE_OK) {
+    char *dev_token = get_dev_token();
+    char *botid = get_botid();
+ 
+    if (!did || !dev_token || !botid) {
         joyinside_log_info("Not find the botid.");
         return -1;
     }

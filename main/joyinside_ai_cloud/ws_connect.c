@@ -68,18 +68,11 @@
 #define JOYINSIDE_CLOUD_URI "wss://pre-joyinside-out.3.cn/soulmate/voiceCall/v4"
 #endif
 
+#define AI_SEND_TASK_STACK (32*1024)
+#define AI_PROCESS_TASK_STACK (32*1024)
+
 extern int get_info_by_key(char *key, char *buf, int len);
 extern char *global_get_did();
-
-int get_botid(char *buf, int len)
-{
-    return get_info_by_key(JOYINSIDE_KV_JOYINSIDE_BOTID, buf, len);
-}
-
-char *get_uid()
-{
-    return DEFAULT_UID;
-}
 
 struct joyinside_cloud {
     int status;
@@ -96,6 +89,17 @@ struct joyinside_cloud {
 
     joyinside_cloud_status_cb status_cb;
     void *user_ptr;
+
+    char botid[64];
+    char accesskey_id[64];
+    char accesskey_secert[64];
+    char device_token[64];
+
+    StaticTask_t *process_tcb;
+    StackType_t *process_stack;
+
+    StaticTask_t *send_tcb;
+    StackType_t *send_stack;
 };
 
 #define AUDIO_CACHE_SIZE (16*1024*5) //5s * 16K
@@ -103,6 +107,21 @@ struct joyinside_cloud {
 typedef struct joyinside_cloud joyinside_cloud_t;
 
 joyinside_cloud_t *__global_cloud = NULL;
+
+char *get_botid()
+{
+    return __global_cloud?__global_cloud->botid:NULL;
+}
+
+char *get_dev_token()
+{
+    return __global_cloud?__global_cloud->device_token:NULL;
+}
+
+char *get_uid()
+{
+    return DEFAULT_UID;
+}
 
 int joyinside_cloud_disconnect(int wait)
 {
@@ -142,12 +161,34 @@ void joyinside_cloud_deinit()
         __global_cloud->mutex = NULL;
     }
 
+    if (__global_cloud->process_tcb) {
+        free(__global_cloud->process_tcb);
+        __global_cloud->process_tcb = NULL;
+    }
+    if (__global_cloud->process_stack) {
+        heap_caps_free(__global_cloud->process_stack);
+        __global_cloud->process_stack = NULL;
+    }
+
+    if (__global_cloud->send_tcb) {
+        free(__global_cloud->send_tcb);
+        __global_cloud->send_tcb = NULL;
+    }
+    if (__global_cloud->send_stack) {
+        heap_caps_free(__global_cloud->send_stack);
+        __global_cloud->send_stack = NULL;
+    }
+
     free(__global_cloud);
     __global_cloud = NULL;
 }
 
 int joyinside_cloud_init(joyinside_cloud_status_cb status_cb, void *user_ptr)
 {
+    if (__global_cloud) {
+        return JOYINSIDE_ERR_BUSY;
+    }
+    joyinside_log_info("joyinsid cloud init.");
     if ( !__global_cloud) {
         __global_cloud = (joyinside_cloud_t *)malloc(sizeof(joyinside_cloud_t));
         if (!__global_cloud) {
@@ -155,13 +196,10 @@ int joyinside_cloud_init(joyinside_cloud_status_cb status_cb, void *user_ptr)
             return JOYINSIDE_ERR_NO_MEM;
         }
         memset(__global_cloud, 0x00, sizeof(joyinside_cloud_t));
-        
     }
 
     if (!__global_cloud->msg) {
-        char did[32] = {0x00};
-        get_info_by_key(JOYINSIDE_KV_DEV_DID, did, sizeof(did));
-        __global_cloud->msg = audio_message_create(did);
+        __global_cloud->msg = audio_message_create(global_get_did());
         if (!__global_cloud->msg) {
             joyinside_log_err("audio_message_create failed.\n");
             joyinside_cloud_deinit();
@@ -188,10 +226,47 @@ int joyinside_cloud_init(joyinside_cloud_status_cb status_cb, void *user_ptr)
             return JOYINSIDE_ERR_FAIL;
         }
     } 
-
-    //__global_cloud->running = 1;
-
     __global_cloud->status_cb = status_cb;
+
+    if (!__global_cloud->send_stack) {
+        __global_cloud->send_stack = (StackType_t *)heap_caps_malloc(
+                                    AI_SEND_TASK_STACK * sizeof(StackType_t),
+                                    MALLOC_CAP_SPIRAM);
+        if (!__global_cloud->send_stack) {
+            joyinside_log_err("OOM at alloc joyinside send stack.");
+            joyinside_cloud_deinit();
+            return JOYINSIDE_ERR_FAIL;
+        }
+    }
+    
+    if (!__global_cloud->send_tcb) {
+        __global_cloud->send_tcb = (StaticTask_t *)malloc(sizeof(StaticTask_t));
+        if (!__global_cloud->send_tcb) {
+            joyinside_log_err("OOM at alloc joyinside send tcp.");
+            joyinside_cloud_deinit();
+            return JOYINSIDE_ERR_FAIL;
+        }
+    }
+
+    if (!__global_cloud->process_stack) {
+        __global_cloud->process_stack = (StackType_t *)heap_caps_malloc(
+                                    AI_SEND_TASK_STACK * sizeof(StackType_t),
+                                    MALLOC_CAP_SPIRAM);
+        if (!__global_cloud->process_stack) {
+            joyinside_log_err("OOM at alloc joyinside send stack.");
+            joyinside_cloud_deinit();
+            return JOYINSIDE_ERR_FAIL;
+        }
+    }
+    
+    if (!__global_cloud->process_tcb) {
+        __global_cloud->process_tcb = (StaticTask_t *)malloc(sizeof(StaticTask_t));
+        if (!__global_cloud->process_tcb) {
+            joyinside_log_err("OOM at alloc joyinside send tcp.");
+            joyinside_cloud_deinit();
+            return JOYINSIDE_ERR_FAIL;
+        }
+    }
 
     joyinside_ai_cloud_set_status(JOYINSIDE_AI_CLOUD_STATUS_INIT);
     return 0;    
@@ -200,27 +275,17 @@ int joyinside_cloud_init(joyinside_cloud_status_cb status_cb, void *user_ptr)
 static char *generate_cloud_uri()
 {
     char access_sign[33] = {0x00};
-    char botid[64] = {0x00};
-    char accesskey_id[64] = {0x00};
-    char accesskey_secert[64] = {0x00};
-    if ((get_info_by_key(JOYINSIDE_KV_JOYINSIDE_ACCESSKEY_ID, accesskey_id, sizeof(accesskey_id)) != JOYINSIDE_OK) &&
-        (strlen(accesskey_id) == 0)) {
-        joyinside_log_err("Get acceskey_id failed.");
-        return NULL;
-    }
-    if ((get_info_by_key(JOYINSIDE_KV_JOYINSIDE_ACCESSKEY_SECERT, accesskey_secert, sizeof(accesskey_secert)) != JOYINSIDE_OK) &&
-        (strlen(accesskey_secert) == 0)) {
-        joyinside_log_err("Get accesskey_secert failed.");
+    if (!__global_cloud || 
+        (strlen(__global_cloud->accesskey_id) == 0) || 
+        (strlen(__global_cloud->accesskey_secert) == 0) || 
+        (strlen(__global_cloud->botid) == 0) 
+    ) {
+        joyinside_log_err("generate_cloud_uri params error.");
         return NULL;
     }
 
-    if ((get_info_by_key(JOYINSIDE_KV_JOYINSIDE_BOTID, botid, sizeof(botid)) != JOYINSIDE_OK) &&
-        (strlen(botid) == 0)){
-        joyinside_log_err("Get botid failed.");
-        return NULL;
-    }
-
-    char *uri_params = ws_generate_auth_params(accesskey_id, accesskey_secert, botid, CLOUD_VERSION, access_sign);
+    char *uri_params = ws_generate_auth_params(__global_cloud->accesskey_id, 
+            __global_cloud->accesskey_secert, __global_cloud->botid, CLOUD_VERSION, access_sign);
     if (!uri_params) {
         joyinside_log_err("ws_generate_auth_params error.\n");
         return NULL;
@@ -528,7 +593,6 @@ audio_process_end:
 #define AUDIO_S_BIT 16
 #define AUDIO_S_FRAME_SIZE (AUDIO_S_RATE * OPUS_FRAME_MS / 1000 * 2)
 #define OPUS_BUFF_SIZE (4*1024)
-#define AI_SEND_TASK_STACK (32*1024)
 
 int joyinside_cloud_is_conneced()
 {
@@ -633,9 +697,7 @@ joyinside_cloud_send_task_end:
 
 static void joyinside_cloud_process(void *arg)
 {
-    uint8_t *readbuf = NULL, *parse_ptr = NULL;;
-    StaticTask_t *tcb = NULL;
-    StackType_t *stack = NULL;
+    uint8_t *readbuf = NULL, *parse_ptr = NULL;
     char *uri = NULL;
 
     if ( !__global_cloud->ws_handler ) {
@@ -674,21 +736,9 @@ static void joyinside_cloud_process(void *arg)
         goto joyinside_cloud_process_end;
     }
 
-    stack = (StackType_t *)heap_caps_malloc(
-                                AI_SEND_TASK_STACK * sizeof(StackType_t),
-                                MALLOC_CAP_SPIRAM);
-    if (!stack) {
-        joyinside_log_err("OOM at alloc joyinside send stack.");
-        goto joyinside_cloud_process_end;
-    }
-    
-    tcb = (StaticTask_t *)malloc(sizeof(StaticTask_t));
-    if (!tcb) {
-        joyinside_log_err("OOM at alloc joyinside send tcp.");
-        goto joyinside_cloud_process_end;
-    }
     __global_cloud->send_task_hander = 
-        xTaskCreateStaticPinnedToCore(joyinside_cloud_send_task, "ai_send", AI_SEND_TASK_STACK, NULL, 9, stack, tcb, 1);
+        xTaskCreateStaticPinnedToCore(joyinside_cloud_send_task, "ai_send", 
+            AI_SEND_TASK_STACK, NULL, 9, __global_cloud->send_stack, __global_cloud->send_tcb, 1);
     if ( !__global_cloud->send_task_hander ) {
         joyinside_log_err("xTaskCreateStaticPinnedToCore send stask error.");
         goto joyinside_cloud_process_end;
@@ -758,14 +808,7 @@ joyinside_cloud_process_end:
 
     joyinside_ai_cloud_set_status(JOYINSIDE_AI_CLOUD_STATE_DISCONNECT);
 
-    if (tcb) {
-        free(tcb);
-        tcb = NULL;
-    }
-    if (stack) {
-        heap_caps_free(stack);
-        stack = NULL;
-    }
+    
     if (uri) {
         free(uri);
         uri = NULL;
@@ -777,12 +820,59 @@ joyinside_cloud_process_end:
 int joyinside_cloud_connect()
 {
     int ret = 0;
-    if (! __global_cloud->process_task_hander) {
+    if (!__global_cloud->process_task_hander) {
         joyinside_log_warn("stat create the joyinside process task.");
-        __global_cloud->running = 1;
 
-        ret = xTaskCreate(joyinside_cloud_process, "ai_cloud", 12*1024, NULL, 10, &__global_cloud->process_task_hander);
+        if (strlen(__global_cloud->accesskey_id) == 0) {
+            if ((get_info_by_key(JOYINSIDE_KV_JOYINSIDE_ACCESSKEY_ID, 
+                __global_cloud->accesskey_id, sizeof(__global_cloud->accesskey_id)) != JOYINSIDE_OK) &&
+                (strlen(__global_cloud->accesskey_id) == 0)) {
+                joyinside_log_err("Get acceskey_id failed.");
+                return JOYINSIDE_ERR_FAIL;
+            }
+        }
+
+        if (strlen(__global_cloud->accesskey_secert) == 0) {
+            if ((get_info_by_key(JOYINSIDE_KV_JOYINSIDE_ACCESSKEY_SECERT, 
+                    __global_cloud->accesskey_secert, sizeof(__global_cloud->accesskey_secert)) != JOYINSIDE_OK) &&
+                (strlen(__global_cloud->accesskey_secert) == 0)) {
+                joyinside_log_err("Get accesskey_secert failed.");
+                return JOYINSIDE_ERR_FAIL;
+            }
+        }
+
+        if (strlen(__global_cloud->botid) == 0) {
+            if ((get_info_by_key(JOYINSIDE_KV_JOYINSIDE_BOTID, 
+                    __global_cloud->botid, sizeof(__global_cloud->botid)) != JOYINSIDE_OK) &&
+                (strlen(__global_cloud->botid) == 0)){
+                joyinside_log_err("Get botid failed.");
+                return JOYINSIDE_ERR_FAIL;
+            }
+        }
+
+        if (strlen(__global_cloud->device_token) == 0) {
+            if ((get_info_by_key(JOYINSIDE_KV_DEVICETOKEN, 
+                    __global_cloud->device_token, sizeof(__global_cloud->device_token)) != JOYINSIDE_OK) &&
+                (strlen(__global_cloud->device_token) == 0)){
+                joyinside_log_err("Get device_token failed.");
+                return JOYINSIDE_ERR_FAIL;
+            }
+        }
+
+        __global_cloud->running = 1;
         
+        __global_cloud->process_task_hander = 
+            xTaskCreateStaticPinnedToCore(joyinside_cloud_process, "ai_cloud", 
+                AI_PROCESS_TASK_STACK, NULL, 10, __global_cloud->process_stack, __global_cloud->process_tcb, 1);
+        if (!__global_cloud->process_task_hander) {
+            __global_cloud->process_task_hander = NULL;
+            joyinside_log_err("ai cloud task create failed = %d\n", errno);
+            ret = JOYINSIDE_ERR_FAIL;
+        } else {
+            joyinside_ai_cloud_set_status(JOYINSIDE_AI_CLOUD_STATE_START_CONNECT);
+        }
+        #if 0
+        ret = xTaskCreate(joyinside_cloud_process, "ai_cloud", 12*1024, NULL, 10, &__global_cloud->process_task_hander);
         if (ret != pdPASS) {
             __global_cloud->process_task_hander = NULL;
             joyinside_log_err("ai cloud task create failed = %d\n", errno);
@@ -790,7 +880,7 @@ int joyinside_cloud_connect()
         } else {
             joyinside_ai_cloud_set_status(JOYINSIDE_AI_CLOUD_STATE_START_CONNECT);
         }
-        
+        #endif
     } else {
         joyinside_log_warn("alread connect joyinside cloud.");
         //audio_interrupt_send(__global_cloud->ws_handler, __global_cloud->msg);

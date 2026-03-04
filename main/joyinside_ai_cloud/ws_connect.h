@@ -15,6 +15,9 @@ void joyinside_cloud_deinit();
 int joyinside_cloud_is_conneced();
 int joyinside_cloud_connect();
 int joyinside_cloud_disconnect();
+char *get_botid();
+char *get_dev_token();
+char *get_uid();
 
 void joyinside_interrupt_talk();
 #endif
