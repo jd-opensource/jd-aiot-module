@@ -66,10 +66,10 @@ esp_err_t esp_audio_set_play_vol(int volume)
         volume += 3;
     } else if (volume < 70) {
         volume += 2;
-    } else if (volume < 95) {
+    } else if (volume < 89) {
         volume += 1;
     } else {
-        volume = 95;
+        volume = 90;
     }
     return bsp_audio_set_play_vol(volume);
 }
