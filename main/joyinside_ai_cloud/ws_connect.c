@@ -738,7 +738,7 @@ static void joyinside_cloud_process(void *arg)
 
     __global_cloud->send_task_hander = 
         xTaskCreateStaticPinnedToCore(joyinside_cloud_send_task, "ai_send", 
-            AI_SEND_TASK_STACK, NULL, 9, __global_cloud->send_stack, __global_cloud->send_tcb, 1);
+            AI_SEND_TASK_STACK, NULL, 5, __global_cloud->send_stack, __global_cloud->send_tcb, 1);
     if ( !__global_cloud->send_task_hander ) {
         joyinside_log_err("xTaskCreateStaticPinnedToCore send stask error.");
         goto joyinside_cloud_process_end;
