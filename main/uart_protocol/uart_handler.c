@@ -370,6 +370,11 @@ static int find_complete_packet(packet_buffer_t *buf, uint16_t *packet_len)
                                      buf->buffer[(len_pos + 1) % PACKET_BUFFER_SIZE];
                 
                 uint16_t total_packet_len = 9 + payload_len; // 8字节头 + payload + 1字节校验
+                if (total_packet_len > PACKET_BUFFER_SIZE) {
+                    buffer_consume(buf, 9);
+                    joyinside_log_warn("Discarded %d invalid bytes before packet", i);
+                    continue;
+                }
                 
                 // 检查是否有完整数据包
                 if (available - i >= total_packet_len) {
