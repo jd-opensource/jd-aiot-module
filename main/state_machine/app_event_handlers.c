@@ -21,7 +21,7 @@
 #include "evloop.h"
 #include "global.h"
 #include "air_conditioner_timer.h"
-#define NET_CONFIG_TIMEOUT          (5 * 60 * 1000)     // 5 min
+#define NET_CONFIG_TIMEOUT          (30 * 60 * 1000)     // 5 min
 
 ESP_EVENT_DEFINE_BASE(APP_EVENTS);
 
@@ -356,7 +356,7 @@ static uint64_t g_netconfig_timer = 0;
 static void config_mode_timeout(void *p) 
 {
     hal_log_warn("ble pairing timeout!, trigger SYSTEM_EVENT_START_BLE_PROV event");
-    event_manager_post_event(SYSTEM_EVENT_START_BLE_PROV, NULL, 0, portMAX_DELAY);
+    event_manager_post_event(SYSTEM_EVENT_STOP_BLE_PROV, NULL, 0, portMAX_DELAY);
 }
 static void config_mode_start(int timeout)
 {
