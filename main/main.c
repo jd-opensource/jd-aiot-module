@@ -118,13 +118,16 @@ static void wake_up_process(int state, void *arg)
 {
     joyinside_log_debug(">>>>>>>> player wakup .....\n");
     if (wifi_manager_is_connected()) {
-        
         //joyinside_player_play_wav_file("/voice/welcome.wav");
         if (joyinside_cloud_is_conneced()) {
             joyinside_player_play_wav_file("/v/d/I_here.wav");
         } else {
-            joyinside_cloud_connect();
-            joyinside_player_play_wav_file("/v/d/I_comeon.wav");
+            if (joyinside_cloud_connect() == JOYINSIDE_OK) {
+                joyinside_player_play_wav_file("/v/d/I_comeon.wav");
+            } else {
+                joyinside_player_play_wav_file("/v/d/voice_exit.wav");
+                set_talk_status(0);
+            }
         }
         //
     } else {
@@ -232,8 +235,15 @@ static void joyinside_info_check(int event, void *params)
     return;
 }
 
+extern void joyinside_cloud_status(int state, void *usr_ptr);
+
 static void wifi_connect_start(int event, void *params)
 {
+    afe_init(afe_status_process, NULL);
+    wifi_manager_init();  
+    joyinside_cloud_init(joyinside_cloud_status, NULL);
+    joyinside_iot_cloud_init();    
+
     if (wifi_manager_is_connected()) {
         return;
     }
@@ -686,7 +696,7 @@ static void joyinside_event_process(int state, void *params)
 
 #endif
 
-#define PLAYER_DEFAULT_VOLUME 70
+#define PLAYER_DEFAULT_VOLUME 80
 
 struct event_hander {
     int event;
@@ -889,10 +899,14 @@ static void set_default_vol()
     }
 }
 
+#define AUDIO_SAMPLE_RATE 16000
+#define AUDIO_CHANNEL_BITS 16
+
 void app_main(void)
 {   
-
     joyinside_log_info("Joyinside S3 model version: %s", FIRM_VERSION);
+
+    ESP_ERROR_CHECK(esp_board_init(AUDIO_SAMPLE_RATE, 1, AUDIO_CHANNEL_BITS));
 
     TaskHandle_t main_task_handle = xTaskGetCurrentTaskHandle();
     // 将本任务的优先级设置为 18
@@ -916,12 +930,10 @@ void app_main(void)
 #define AUDIO_SAMPLE_RATE 16000
 #define AUDIO_CHANNEL_BITS 16
     
-    joyinside_timer_init();
-    
+    joyinside_timer_init();    
     joyinside_event_init(0);
     joyinside_player_init();
-
-    afe_init(afe_status_process, NULL);
+    //afe_init(afe_status_process, NULL);
     joyinside_event_register(JOYINSIDE_WAKEUP_EVENT, wake_up_process, NULL);
 
     uart_init();
@@ -936,14 +948,6 @@ void app_main(void)
 #endif
 
     set_default_vol();
-
-    wifi_manager_init();
-
-    ntp_init();  
-
-    joyinside_cloud_init(joyinside_cloud_status, NULL);
-
-    joyinside_iot_cloud_init();
 
     joyinside_timer_create("global_timer", 3000, global_timer, NULL);
 

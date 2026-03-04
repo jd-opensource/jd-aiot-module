@@ -96,13 +96,15 @@ static void wifi_manager_timer_cb(joyinside_timer_t *, void *)
     return;
 }
 
+void ntp_init();
 joyinside_err_t wifi_manager_init(void)
-{
-    joyinside_log_info("Init WiFi Manager");
+{  
     if (_global_wifi_manager) {
         joyinside_log_warn("wifi manager is already initialized.");
         return JOYINSIDE_ERR_FAIL;
     }
+
+    joyinside_log_info("Init WiFi Manager");
 
     _global_wifi_manager = (wifi_mananger_t *)malloc(sizeof(wifi_mananger_t));
     if (!_global_wifi_manager) {
@@ -146,6 +148,7 @@ joyinside_err_t wifi_manager_init(void)
                 "%02x:%02x:%02x:%02x:%02x:%02x", 
                 mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
     }
+    ntp_init();
     return ESP_OK;
 }
 
