@@ -352,6 +352,15 @@ static int find_complete_packet(packet_buffer_t *buf, uint16_t *packet_len)
         if (header_buf[0] == PROTOCOL_HEADER_0 && header_buf[1] == PROTOCOL_HEADER_1) {
             // 找到可能的包头，检查是否有足够数据读取长度字段
             if (available - i >= 8) { // 至少需要8字节来读取长度字段
+                uint8_t version[2];
+                version[0] = buf->buffer[(peek_pos + 2) % PACKET_BUFFER_SIZE];
+                version[1] = buf->buffer[(peek_pos + 3) % PACKET_BUFFER_SIZE];
+                if (version[0] != 0x00 || version[1] != 0x01) {
+                    buffer_consume(buf, i + 2);
+                    hal_log_warn("Discarded %d invalid bytes; version failed", i + 2);
+                    return -1;
+                }
+
                 // 读取长度字段 (第6-7字节)
                 uint16_t len_pos = (peek_pos + 6) % PACKET_BUFFER_SIZE;
                 uint16_t payload_len = (buf->buffer[len_pos] << 8) |
@@ -374,6 +383,9 @@ static int find_complete_packet(packet_buffer_t *buf, uint16_t *packet_len)
                     *packet_len = total_packet_len;
                     return 0; // 找到完整数据包
                 } else {
+                    hal_log_debug("Incomplete i = %d", i);
+                    hal_log_debug("Incomplete peek_pos:%d", peek_pos);
+                    hal_log_debug("Incomplete packet(payload_len:%d)", total_packet_len);
                     hal_log_warn("Incomplete packet, waiting for more data");
                     return -1; // 数据包不完整，等待更多数据
                 }
@@ -520,7 +532,7 @@ void uart_receive_task(void *pvParameters)
                     hal_log_warn("Buffer usage high: %d/%d bytes",
                             buffer_data_length(&rx_buffer), PACKET_BUFFER_SIZE);
 
-                    hal_log_hex_err(rx_buffer.buffer, rx_buffer.data_len);
+                    hal_log_hex_err(rx_buffer.buffer + rx_buffer.read_pos, rx_buffer.data_len);
                     if (buffer_data_length(&rx_buffer) == PACKET_BUFFER_SIZE) {
                         hal_log_err("Buffer overflow, dropping data");
                         buffer_init(&rx_buffer);
