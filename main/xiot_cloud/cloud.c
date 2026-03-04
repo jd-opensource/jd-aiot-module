@@ -298,7 +298,7 @@ static void _read_prop(void *client, const char *id, xiot_query_read_prop_params
 {
     protocol_prop_read(id, read_prop_params);
 }
-
+extern int joyinside_cloud_disconnect(int wait);
 static void _action_out(void *client, const char *id, xiot_query_action_params_t *action_in)
 {
     int i = 0;
@@ -587,6 +587,10 @@ void joyinside_iot_cloud_disconnect()
 
 int joyinside_iot_cloud_init()
 {
+    if (_cloud_buffer) {
+        joyinside_log_err("iot cloud has init.");
+        return JOYINSIDE_ERR_BUSY;
+    }
     _cloud_buffer = heap_caps_malloc(DEV_CERT_MAX + DEV_PRIVATE_KEY_MAX + URL_MAX_LEN, MALLOC_CAP_SPIRAM);
     if (!_cloud_buffer) {
         joyinside_log_err("OOM at alloc(%d) in iot cloud init.", DEV_CERT_MAX + DEV_PRIVATE_KEY_MAX + URL_MAX_LEN);
