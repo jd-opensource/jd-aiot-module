@@ -279,7 +279,11 @@ int joyinside_http_download(const char *url, int opt_port, int offset, int size,
 
     while (!user_ret && size > 0) {
         ret = network->read(network, (uint8_t *)buf, HTTP_DEFAULT_BUF_SIZE, HTTP_DEFAULT_TIMEOUT);
-        if (ret <= 0) {
+        if (ret == 0) {
+            continue;
+        }
+        
+        if (ret < 0) {
             joyinside_log_debug("network read ret(%d), break", ret);
             ret = -1;
             goto exit;
