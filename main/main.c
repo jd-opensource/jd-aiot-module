@@ -71,6 +71,7 @@ typedef struct {
     char *did;
     system_status_t state;
     char *token;
+    int fisrt;
 }joyinside_global_t;
 
 #define ERROR_MAX_CONT         9
@@ -159,7 +160,7 @@ void print_mem(char *msg)
 
 void print_task(char *msg)
 {
-#if 1
+#if 0
     char task_stats_buffer[400] = {0x00};
     // 1. 获取任务状态列表
     joyinside_log_info("%s --- task info.", msg);
@@ -248,7 +249,8 @@ static void wifi_connect_start(int event, void *params)
     if (wifi_manager_is_connected()) {
         return;
     }
-    joyinside_player_play_wav_file("/v/d/wifi_connecting.wav");
+    if (_global->fisrt)
+        joyinside_player_play_wav_file("/v/d/wifi_connecting.wav");
 
     char ssid[32] = {0x00}, psk[64] = {0x00};
     if (get_info_by_key(JOYINSIDE_KV_SSID, ssid, sizeof(ssid)) != JOYINSIDE_OK) {
@@ -313,7 +315,7 @@ static void ble_config_start(int event, void *params)
     ble_start(btmac, global_get_did(), pid, model_id, config_timer);
     print_mem("ble start 2");
     set_system_status(JOYINSIDE_SYSTEM_STATUES_NOT_CONFIG);
-
+    _global->fisrt = 1;
     return;
 }
 
@@ -447,7 +449,10 @@ void propare_init_task(void *p)
     #endif
 
     n_event = JOYINSIDE_EVENT_CONNECT_CLOUD;
-    joyinside_player_play_wav_file("/v/d/net_connect_success.wav");
+    if (_global->fisrt) {
+        joyinside_player_play_wav_file("/v/d/net_connect_success.wav");
+        _global->fisrt = 0;
+    }
 
 propare_init_task_end:
     if (tmp) {
@@ -514,7 +519,8 @@ static void system_reset(int event, void *params)
     joyinside_kv_del(JOYINSIDE_KV_JOYINSIDE_BOTID);
 
     joyinside_player_play_wav_file("/v/d/reset.wav");
-
+    vTaskDelay(1500/portTICK_PERIOD_MS);
+    board_enable(false);
     esp_restart();
 }
 
@@ -937,7 +943,7 @@ void app_main(void)
     joyinside_timer_init();    
     joyinside_event_init(0);
     joyinside_player_init();
-    //afe_init(afe_status_process, NULL);
+    afe_init(afe_status_process, NULL);
     joyinside_event_register(JOYINSIDE_WAKEUP_EVENT, wake_up_process, NULL);
 
     uart_init();
@@ -972,6 +978,8 @@ void app_main(void)
     memset(_global, 0x00, sizeof(joyinside_global_t));
 
     set_system_status(JOYINSIDE_SYSYTEM_STATUES_UNKONW);
+
+    _global->fisrt = 0;
 
     #if 1
     int state = JOYINSIDE_EVENT_INFO_CHECK, i;

@@ -419,7 +419,7 @@ static void _get_children(void *client, const char *id)
     }
 }
 
-static void xcp_msg(void *param, xiot_cloud_msg_t *msg)
+static void xcp_msg(void *ctx, xiot_cloud_msg_t *msg, void *param)
 {
     int ret = 0;
     joyinside_log_info("[%s:%d] xcp_msg(%d)", __func__, __LINE__, msg->type);
