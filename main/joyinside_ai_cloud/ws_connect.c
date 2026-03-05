@@ -23,8 +23,6 @@
 #include "lwip/sys.h"
 #include "lwip/inet.h"
 
-#include "esp_board_init.h"
-
 #include "mbedtls/base64.h"
 
 #include "ws_params.h"

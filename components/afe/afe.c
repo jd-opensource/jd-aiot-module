@@ -23,8 +23,8 @@
 #include "string.h"
 #include "ringbuf.h"
 
-//#include "board.h"
-#include "esp_board_init.h"
+#include "board.h"
+//#include "esp_board_init.h"
 
 #include "joyinside_log.h"
 
@@ -133,15 +133,16 @@ void feed_Task(void *arg)
             break;
         }
         if (bits & AFE_EVENT_WAKEUP_BIT) {
-            //ret = board_input_data(i2s_buff, audio_chunksize * sizeof(int16_t) * feed_channel);
-            ret = esp_get_feed_data(true, w_buff, w_audio_chunksize * sizeof(int16_t) * w_nch);
+            ret = board_input_data(w_buff, w_audio_chunksize * sizeof(int16_t) * w_nch);
             if (ret == ESP_OK) {
                 _g_afe_handle->w_afe_iface->feed(_g_afe_handle->w_afe_data, w_buff);
+            } else {
+                joyinside_log_err(">>>>>>>>busy...");
             }
         }
 
         if (bits & AFE_EVENT_VOICE_BIT) {
-            ret = esp_get_feed_data(true, v_buff, v_audio_chunksize * sizeof(int16_t) * v_nch);
+            ret = board_input_data(v_buff, v_audio_chunksize * sizeof(int16_t) * v_nch);
             if (ret == ESP_OK) {
                 _g_afe_handle->v_afe_iface->feed(_g_afe_handle->v_afe_data, v_buff);
             }
@@ -180,8 +181,7 @@ void w_detect_Task(void *arg)
         if (!res || res->ret_value == ESP_FAIL) {
             continue;
         }
-
-        //esp_board_(res->data, res->data_size);
+        //board_output_data(res->data, res->data_size);
         if (res->wakeup_state == WAKENET_DETECTED) {
             joyinside_log_info("wakeword detected\n");
             set_talk_status(1);
@@ -212,20 +212,16 @@ void v_detect_Task(void *arg)
         if (!res || res->ret_value == ESP_FAIL) {
             continue;
         }
-
-        if ( 1 || ( res->vad_state == VAD_SPEECH ) ) {
-            if ((rb_bytes_available(_g_afe_handle->rb) >= (afe_chunksize * 1 * sizeof(int16_t)))) {
-                rb_write(_g_afe_handle->rb, (char *)res->data, afe_chunksize * 1 * sizeof(int16_t), 30/portTICK_PERIOD_MS);
-                if (rb_bytes_filled(_g_afe_handle->rb) >= 1920) { //60MS Frame size
-                    afe_audio_event_wakeup();
-                } else {
-
-                }
+        //board_output_data(res->data, res->data_size);
+        if ((rb_bytes_available(_g_afe_handle->rb) >= (afe_chunksize * 1 * sizeof(int16_t)))) {
+            rb_write(_g_afe_handle->rb, (char *)res->data, afe_chunksize * 1 * sizeof(int16_t), 30/portTICK_PERIOD_MS);
+            if (rb_bytes_filled(_g_afe_handle->rb) >= 1920) { //60MS Frame size
+                afe_audio_event_wakeup();
             } else {
 
-                    }
+            }
         } else {
-            //joyinside_log_verbose("VVVV! get afe data slow!!!\n");
+
         }
     }
     vTaskDelete(NULL);
@@ -312,7 +308,7 @@ void afe_init(afe_status_cb_t status_cb, void *user_ptr)
             }
         }
 
-        afe_config_t *afe_config = afe_config_init("RMNM", models, AFE_TYPE_SR, AFE_MODE_LOW_COST);
+        afe_config_t *afe_config = afe_config_init("MRNN", models, AFE_TYPE_SR, AFE_MODE_LOW_COST);
         afe_config->wakenet_init = true;
         afe_config->aec_init = true;
         afe_config->aec_mode = AEC_MODE_SR_LOW_COST;
@@ -322,7 +318,7 @@ void afe_init(afe_status_cb_t status_cb, void *user_ptr)
         afe_config->memory_alloc_mode = AFE_MEMORY_ALLOC_MORE_PSRAM;
 
         //afe_config->se_init = false;
-        afe_config->vad_init = true;           // 是否在AFE流水线中初始化VAD，默认启用
+        afe_config->vad_init = false;           // 是否在AFE流水线中初始化VAD，默认启用
         //afe_config->vad_min_noise_ms = 600;  // 噪声/静音段的最短持续时间（毫秒）
         //afe_config->vad_min_speech_ms = 128;  // 语音段的最短持续时间（毫秒）
         //afe_config->vad_delay_ms = 64;       // VAD首帧触发到语音首帧数据的延迟量
@@ -353,7 +349,7 @@ void afe_init(afe_status_cb_t status_cb, void *user_ptr)
 
 #if 1
         //voice model process.
-        afe_config_t *v_afe_config = afe_config_init("RMNM", NULL, AFE_TYPE_VC, AFE_MODE_LOW_COST);
+        afe_config_t *v_afe_config = afe_config_init("MRNN", NULL, AFE_TYPE_VC, AFE_MODE_LOW_COST);
         
         v_afe_config->wakenet_init = false;
         v_afe_config->se_init = false;
@@ -390,7 +386,7 @@ void afe_init(afe_status_cb_t status_cb, void *user_ptr)
 
     if (_g_afe_handle->running == 0) {
         _g_afe_handle->running = 1;
-        xTaskCreatePinnedToCore(feed_Task, "afe_f", 8 * 1024, NULL, 3, NULL, 0);
+        xTaskCreatePinnedToCore(feed_Task, "afe_f", 8 * 1024, NULL, 3, NULL, 1);
         xTaskCreatePinnedToCore(w_detect_Task, "wake_d", 4 * 1024, NULL, 3, NULL, 1);
         xTaskCreatePinnedToCore(v_detect_Task, "voice_d", 4 * 1024, NULL, 3, NULL, 1);
     }

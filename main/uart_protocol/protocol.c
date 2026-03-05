@@ -342,19 +342,21 @@ void protocol_factory_reset(uint8_t *data, uint16_t len, void *user_data)
     }
     uart_protocol_raw_send(PROTOCOL_CMD_FACTORY_RESET_RSP, payload, 1);
 }
-#include "esp_board_init.h"
+#include "board.h"
 void protocol_read_local_volume(uint8_t *data, uint16_t len, void *user_data)
 {
     uint8_t payload[1] = {0x00}; // 获取音量
     int vol = 80;
-    esp_audio_get_play_vol(&vol);
+    //esp_audio_get_play_vol(&vol);
+    board_get_output_volume(&vol);
     payload[0] = (uint8_t)vol;
     uart_protocol_raw_send(PROTOCOL_CMD_VOLUME_GET_RSP, payload, 1);
 }
 void protocol_write_local_volume(uint8_t *data, uint16_t len, void *user_data)
 {
     uint8_t vol = data[0];
-    esp_audio_set_play_vol(vol);
+    //esp_audio_set_play_vol(vol);
+    board_set_output_volume((int)vol);
     uint8_t payload[1] = {0x00};
     uart_protocol_raw_send(PROTOCOL_CMD_VOLUME_SET_RSP, payload, 1);
 }
@@ -412,11 +414,8 @@ void protocol_mute_enable(uint8_t *data, uint16_t len, void *user_data)
     uint8_t enable = data[0];
     joyinside_log_debug(">>>>>>>>>>> mic status: %d", enable);
     set_mic_status(enable);
-    if (enable) {
-        //esp_audio_set_play_vol(0);
-    } else {
-        //esp_audio_set_play_vol(0);
-        //need reset the audio buffer
+    board_enable(enable?true:false);
+    if ( !enable ) {
         joyinside_cloud_disconnect(0);
     }
       

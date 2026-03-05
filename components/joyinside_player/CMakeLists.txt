@@ -10,5 +10,5 @@ idf_component_register(
         "."
         "./esp_tts_wav"
     REQUIRES
-        hardware_driver joyinside_log sr_ringbuf esp-opus)
+        joyinside_log sr_ringbuf esp-opus main)
 

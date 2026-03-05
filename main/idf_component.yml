@@ -14,7 +14,7 @@ dependencies:
   #   # `public` flag doesn't have an effect dependencies of the `main` component.
   #   # All dependencies of `main` are public by default.
   #   public: true
-  espressif/esp_codec_dev: ^1.1.0
+  espressif/esp_codec_dev: ~1.5.0
   espressif/esp-sr:
     git: https://github.com/espressif/esp-sr.git
     path: .

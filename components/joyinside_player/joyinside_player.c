@@ -14,7 +14,7 @@
 //#include "freertos/ringbuf.h"
 
 //#include <esp_err.h>
-#include "esp_board_init.h"
+//#include "esp_board_init.h"
 #include <dirent.h>
 
 #include "joyinside_err.h"
@@ -25,6 +25,8 @@
 #include "opus.h"
 
 #include "ringbuf.h"
+
+#include "board.h"
 
 //#include "ring_buf.h"
 
@@ -90,17 +92,23 @@ static void joyinside_stream_out_task(void *arg)
             while (uxQueueMessagesWaiting(_global_player->pcm_queue) > 0) {
                 memset(buffer, 0x00, PLAY_FRAME_SIZE);
                 xQueueReceive(_global_player->pcm_queue, buffer, 0);
-                esp_audio_play(buffer, PLAY_FRAME_SIZE, 0);
+                //esp_audio_play(buffer, PLAY_FRAME_SIZE, 0);
+                board_output_data(buffer, PLAY_FRAME_SIZE);
                 play = 0;
             }
         } else {
+            #if 0
             if (play < 5) {
                 memset(buffer, 0x00, PLAY_FRAME_SIZE);
-                esp_audio_play(buffer, PLAY_FRAME_SIZE, 0);
+                //esp_audio_play(buffer, PLAY_FRAME_SIZE, 0);
+                board_output_data(buffer, PLAY_FRAME_SIZE);
                 play++;
             } {
                 vTaskDelay(PLAY_FRAME_SIZE_MS/portTICK_PERIOD_MS);
             } 
+            #else
+            vTaskDelay(PLAY_FRAME_SIZE_MS/portTICK_PERIOD_MS);
+            #endif
 
         }
     }
@@ -444,7 +452,6 @@ int joyinside_player_play_opus(unsigned char *buf, int len)
     
 }
 
-
 void joyinside_player_finish()
 {
     if (!_global_player) {
@@ -487,6 +494,7 @@ int joyinside_player_conitnue()
     return JOYINSIDE_ERR_FAIL;
 }
 
+#if 0
 void joyinside_player_increase_vol(void *handle)
 {
     int vol = 0;
@@ -519,3 +527,4 @@ void joyinside_player_decrease_vol(void *handle)
 
     esp_audio_set_play_vol(vol);
 }
+#endif

@@ -24,6 +24,7 @@ idf_component_register(
         "uart_protocol/Factory/uart_factory.c"
         "scheduler/device_timer.c"
         "scheduler/timer_scheduler.c"
+        "hardware/board.c"
     INCLUDE_DIRS
         "./"
         "./xiot_cloud/"
@@ -32,4 +33,5 @@ idf_component_register(
         "./uart_protocol/Factory/"
         "./joyinside_ai_cloud"
         "./scheduler/"
+        "./hardware"
 )

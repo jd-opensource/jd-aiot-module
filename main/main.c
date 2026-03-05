@@ -33,7 +33,8 @@
 
 #include "wifi_manager.h"
 
-#include "esp_board_init.h"
+//#include "esp_board_init.h"
+#include "board.h"
 
 #include "ws_connect.h"
 
@@ -158,7 +159,7 @@ void print_mem(char *msg)
 
 void print_task(char *msg)
 {
-#if 0
+#if 1
     char task_stats_buffer[400] = {0x00};
     // 1. 获取任务状态列表
     joyinside_log_info("%s --- task info.", msg);
@@ -885,7 +886,8 @@ void joyinside_cloud_status(int state, void *usr_ptr)
 void joyinside_set_vol(int vol)
 {
     if (set_info_by_key(JOYINSIDE_KV_DEV_VOL, (char *)&vol, sizeof(int)) == JOYINSIDE_OK) {
-        esp_audio_set_play_vol(vol);
+        //esp_audio_set_play_vol(vol);
+        board_set_output_volume(vol);
     }
 }
 
@@ -893,9 +895,11 @@ static void set_default_vol()
 {
     int vol = PLAYER_DEFAULT_VOLUME;
     if (get_info_by_key(JOYINSIDE_KV_DEV_VOL, (char *)&vol, sizeof(int)) == JOYINSIDE_OK) {
-        esp_audio_set_play_vol(vol);
+        //esp_audio_set_play_vol(vol);
+        board_set_output_volume(vol);
     } else {
-        esp_audio_set_play_vol(PLAYER_DEFAULT_VOLUME);
+        //esp_audio_set_play_vol(PLAYER_DEFAULT_VOLUME);
+        board_set_output_volume(PLAYER_DEFAULT_VOLUME);
     }
 }
 
@@ -905,12 +909,12 @@ static void set_default_vol()
 void app_main(void)
 {   
     joyinside_log_info("Joyinside S3 model version: %s", FIRM_VERSION);
-
-    ESP_ERROR_CHECK(esp_board_init(AUDIO_SAMPLE_RATE, 1, AUDIO_CHANNEL_BITS));
-
     TaskHandle_t main_task_handle = xTaskGetCurrentTaskHandle();
     // 将本任务的优先级设置为 18
     vTaskPrioritySet(main_task_handle, 12);
+
+    board_init();
+    board_start();
 
     cJSON_Hooks hooks = {
         .malloc_fn = psram_malloc,
