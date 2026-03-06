@@ -454,10 +454,10 @@ static void xcp_msg(void *ctx, xiot_cloud_msg_t *msg, void *param)
         break;
     case XIOT_MSG_TYPE_MESSAGE_DEV_BIND:
     {
-        if ( ret != JOYINSIDE_OK || !strcmp(msg->dev_bind_unbind.did, global_get_did())) {
+        if ( !strcmp(msg->dev_bind_unbind.did, global_get_did())) {
             // int ret = set_bind_user(msg->dev_bind_unbind.ownerId);
             // if (ret == 0) {
-            //     joyinside_log_info("dev bind: user_id(%s)", msg->dev_bind_unbind.ownerId);
+                joyinside_log_info("dev bind: user_id(%s)", msg->dev_bind_unbind.ownerId);
             // } else {
             //     joyinside_log_info("dev bind failed");
             // }
@@ -466,9 +466,12 @@ static void xcp_msg(void *ctx, xiot_cloud_msg_t *msg, void *param)
         break;
     case XIOT_MSG_TYPE_MESSAGE_DEV_UNBIND:
     {
-        if (ret != JOYINSIDE_OK || !strcmp(msg->dev_bind_unbind.did, global_get_did())) {
+        if (!strcmp(msg->dev_bind_unbind.did, global_get_did())) {
             joyinside_log_info("device unbind!");
-            joyinside_set_event(JOYINSIDE_EVENT_RESET);
+            joyinside_log_warn("XioT cloud has some error, need device drop this message.");
+            joyinside_log_warn("This error is muti owerid need first to unbind user by device config.");
+            joyinside_log_warn("Hangxinyu promise fix the error on 2026.03.15.");
+            //joyinside_set_event(JOYINSIDE_EVENT_RESET);
         }
     }break;
     case XIOT_MSG_TYPE_IQ_RESULT_GET_TIMESTAMP:
