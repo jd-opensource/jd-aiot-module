@@ -460,7 +460,7 @@ static void system_event_handler(void *handler_args, esp_event_base_t base, int3
         break;
         case SYSTEM_EVENT_STOP_BLE_PROV:
             config_mode_stop();
-            event_manager_post_event(SYSTEM_EVENT_INFO_CHECK, NULL, 0, portMAX_DELAY);
+            // event_manager_post_event(SYSTEM_EVENT_INFO_CHECK, NULL, 0, portMAX_DELAY);
         break;
         case SYSTEM_EVENT_PREPARE_INIT:
             evloop_run(get_global_evloop(), config_login_prepare_evloop, NULL, NULL);
