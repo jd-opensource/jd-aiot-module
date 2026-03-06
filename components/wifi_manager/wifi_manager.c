@@ -175,6 +175,11 @@ bool wifi_manager_is_connected(void)
     return g_wifi_ctx.state == WIFI_MGR_CONNECTED;
 }
 
+bool wifi_manager_is_connecting(void)
+{
+    return g_wifi_ctx.state == WIFI_MGR_CONNECTING;
+}
+
 esp_err_t wifi_manager_stop_wifi(void)
 {
     if (!g_wifi_ctx.initialized) {

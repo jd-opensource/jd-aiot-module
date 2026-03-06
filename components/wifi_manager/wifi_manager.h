@@ -107,6 +107,8 @@ wifi_mgr_state_t wifi_manager_get_state(void);
  */
 bool wifi_manager_is_connected(void);
 
+bool wifi_manager_is_connecting(void);
+
 /**
  * @brief 获取信号强度
  */
