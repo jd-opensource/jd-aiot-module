@@ -134,7 +134,7 @@ static void ble_config_cb(void *usr_data, const char *server_url, const char *ce
         }
     }
 
-    event_manager_post_event(SYSTEM_EVENT_STOP_BLE_PROV, NULL, 0, portMAX_DELAY);
+    event_manager_post_event(SYSTEM_EVENT_BLE_NETWORK_SUCCESS, NULL, 0, portMAX_DELAY);
 }
 
 static void ble_bind_cb(const uint8_t *mac_addr)

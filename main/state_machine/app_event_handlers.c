@@ -242,6 +242,9 @@ static void wifi_connect_start(void)
     if (wifi_manager_is_connected()) {
         return;
     }
+    if (wifi_manager_is_connecting()) {
+        return;
+    }
 
     char ssid[32] = {0}, psk[64] = {0x00};
     if (get_info_by_key(KV_SSID, ssid, sizeof(ssid)) != HAL_OK) {
@@ -356,7 +359,7 @@ static uint64_t g_netconfig_timer = 0;
 static void config_mode_timeout(void *p) 
 {
     hal_log_warn("ble pairing timeout!, trigger SYSTEM_EVENT_START_BLE_PROV event");
-    event_manager_post_event(SYSTEM_EVENT_STOP_BLE_PROV, NULL, 0, portMAX_DELAY);
+    event_manager_post_event(SYSTEM_EVENT_BLE_NETWORK_TIMEOUT, NULL, 0, portMAX_DELAY);
 }
 static void config_mode_start(int timeout)
 {
@@ -460,7 +463,14 @@ static void system_event_handler(void *handler_args, esp_event_base_t base, int3
         break;
         case SYSTEM_EVENT_STOP_BLE_PROV:
             config_mode_stop();
-            // event_manager_post_event(SYSTEM_EVENT_INFO_CHECK, NULL, 0, portMAX_DELAY);
+            event_manager_post_event(SYSTEM_EVENT_INFO_CHECK, NULL, 0, portMAX_DELAY);
+        break;
+        case SYSTEM_EVENT_BLE_NETWORK_SUCCESS:
+            config_mode_stop();
+            event_manager_post_event(SYSTEM_EVENT_INFO_CHECK, NULL, 0, portMAX_DELAY);
+        break;
+        case SYSTEM_EVENT_BLE_NETWORK_TIMEOUT:
+            config_mode_stop();
         break;
         case SYSTEM_EVENT_PREPARE_INIT:
             evloop_run(get_global_evloop(), config_login_prepare_evloop, NULL, NULL);
