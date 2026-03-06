@@ -358,7 +358,7 @@ static void connect_cloud(void)
 static uint64_t g_netconfig_timer = 0;
 static void config_mode_timeout(void *p) 
 {
-    hal_log_warn("ble pairing timeout!, trigger SYSTEM_EVENT_START_BLE_PROV event");
+    hal_log_warn("ble pairing timeout!, trigger SYSTEM_EVENT_BLE_NETWORK_TIMEOUT event");
     event_manager_post_event(SYSTEM_EVENT_BLE_NETWORK_TIMEOUT, NULL, 0, portMAX_DELAY);
 }
 static void config_mode_start(int timeout)
@@ -534,6 +534,8 @@ void register_app_event_handlers(void)
     event_manager_register_handler(APP_EVENTS, SYSTEM_EVENT_BLE_INIT                , system_event_handler, NULL);
     event_manager_register_handler(APP_EVENTS, SYSTEM_EVENT_START_BLE_PROV          , system_event_handler, NULL);
     event_manager_register_handler(APP_EVENTS, SYSTEM_EVENT_STOP_BLE_PROV           , system_event_handler, NULL);
+    event_manager_register_handler(APP_EVENTS, SYSTEM_EVENT_BLE_NETWORK_SUCCESS     , system_event_handler, NULL);
+    event_manager_register_handler(APP_EVENTS, SYSTEM_EVENT_BLE_NETWORK_TIMEOUT     , system_event_handler, NULL);
     event_manager_register_handler(APP_EVENTS, SYSTEM_EVENT_PREPARE_INIT            , system_event_handler, NULL);
     event_manager_register_handler(APP_EVENTS, SYSTEM_EVENT_NTP_SYNC_SUCCESS        , system_event_handler, NULL);
     event_manager_register_handler(APP_EVENTS, SYSTEM_EVENT_CONNECT_CLOUD           , system_event_handler, NULL);
