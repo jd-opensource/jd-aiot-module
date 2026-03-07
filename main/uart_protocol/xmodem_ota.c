@@ -270,7 +270,7 @@ int xiot_check_ota_message(xiot_props_t *p, xiot_ota_param_t *param)
                 hal_log_err("piid(%d)->type val_type(%d) not string", XIOT_PIID_FIRMWARE_TYPE, p->vals[i].type);
                 return -1;
             }
-            strncpy(param->type, p->vals->s, sizeof(param->type) - 1);
+            strncpy(param->type, p->vals[i].s, sizeof(param->type) - 1);
             param->type[XMODEM_OTA_TYPE_MAX_LEN] = '\0';
         } else if (p->infos[i].piid == XIOT_PIID_FILE_SIZE) {
             if (p->vals[i].type != XIOT_PROPERTY_TYPE_INT32) {
