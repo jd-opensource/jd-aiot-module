@@ -416,10 +416,8 @@ void protocol_mic_enable(uint8_t *data, uint16_t len, void *user_data)
     // hal_log_debug(">>>>>>>>>>> mic status: %d", enable);
     // set_mic_status(enable);
 
-    uint8_t payload[1] = {0x00};
-    payload[0] = 0x00;
 
-    uart_protocol_raw_send(PROTOCOL_CMD_AUDIO_MIC_ENABLE_RSP, payload, 1);
+    uart_protocol_raw_send(PROTOCOL_CMD_AUDIO_MIC_ENABLE_RSP, NULL, 0);
 }
 
 /**

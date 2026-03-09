@@ -287,6 +287,8 @@ static void init_ntp(void)
 {
     if (_g_ntp_init_status) {
         hal_log_err("ntp server has been successgfully initialized.");
+        hal_log_info("sntp restart.");
+        esp_sntp_restart();
         return;
     }
     _g_ntp_init_status = 1;
