@@ -352,6 +352,8 @@ int board_start() {
 
     board_enable_input(true);
     board_enable_output(true);
+    //short buf[1024] = {0x00};
+    //board_output_data(buf, sizeof(buf));
 
     return JOYINSIDE_OK;
 }
@@ -426,6 +428,14 @@ void board_enable_output(bool enable) {
     _g_board->output_enabled = enable;
 }
 
+bool board_is_enable()
+{
+    if (_g_board->input_enabled && _g_board->output_enabled) {
+        return true;
+    }
+    return false;
+}
+
 void board_enable(bool enable) {
     board_enable_output(enable);
     board_enable_input(enable);
@@ -441,8 +451,9 @@ int board_output_data(int16_t *data, int size) {
 int board_input_data(int16_t *data, int size) {
     if (_g_board && _g_board->input_enabled && _g_board->input_dev) {
         return esp_codec_dev_read(_g_board->input_dev, data, size);
+    } else {
+        return -1;
     }
-    return 0;
 }
 
 #if 0

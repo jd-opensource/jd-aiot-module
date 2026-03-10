@@ -19,6 +19,8 @@ void board_enable_input(bool enable);
 void board_enable_output(bool enable);
 void board_enable(bool enable);
 
+bool board_is_enable();
+
 int board_input_data(int16_t *data, int size);
 
 int board_output_data(int16_t *data, int size);
