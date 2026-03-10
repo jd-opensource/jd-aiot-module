@@ -17,6 +17,7 @@
 #include "state.h"
 #include "afe.h"
 #include "xmodem_ota.h"
+#include "uart_factory.h"
 
 #define UART_PROTOCOL_DELAY_TIME        (200)
 
@@ -562,6 +563,12 @@ const static  protocol_msg_process_t protocol_msg_process_table[] = {
     {PROTOCOL_CMD_TTS_SENTENCE,             PROTOCOL_CMD_TTS_SENTENCE_RSP,          protocol_write_tts_sentence,NULL                            },
     {PROTOCOL_CMD_WRITE_OTA_START,          PROTOCOL_CMD_WRITE_OTA_START_RSP,       NULL,                       NULL                            },
     {PROTOCOL_CMD_READ_OTA_START,           PROTOCOL_CMD_READ_OTA_START_RSP,        NULL,                       protocol_read_ota_start         },
+
+    // Factory mode protocol
+    {PROTOCOL_CMD_FACTORY_TEST_START_REQ,   PROTOCOL_CMD_FACTORY_TEST_START_RSP,    NULL,                       uart_factory_initialize         },
+    {PROTOCOL_CMD_FACTORY_WRITE_WIFI_INFO,  PROTOCOL_CMD_FACTORY_WRITE_WIFI_INFO_RSP, NULL,                     uart_factory_wifi_info          },
+    {PROTOCOL_CMD_FACTORY_READ_VERSION,     PROTOCOL_CMD_FACTORY_READ_VERSION_RSP,  NULL,                       uart_read_version               },
+    {PROTOCOL_CMD_FACTORY_READ_WIFI_STATUS, PROTOCOL_CMD_FACTORY_READ_WIFI_STATUS_RSP, NULL,                    uart_read_wifi_status           },
 };
 
 
