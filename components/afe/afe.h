@@ -5,7 +5,8 @@
 
 void set_talk_status(uint16_t talk);
 int get_talk_status();
-void set_mic_status(uint8_t mic);
+
+void afe_enable(bool enable);
 
 enum {
     AFE_STATUS_VAD_WAKEUPE = 1,
