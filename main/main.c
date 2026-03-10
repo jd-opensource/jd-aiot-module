@@ -47,6 +47,7 @@
 
 #include "uart_handler.h"
 #include "protocol.h"
+#include "device_timer.h"
 
 #include "version.h"
 
@@ -884,6 +885,8 @@ void app_main(void)
         }
     }
     #endif
+
+    device_timer_init();
 
     print_mem("event");
     

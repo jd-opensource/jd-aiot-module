@@ -20,10 +20,13 @@ idf_component_register(
         "uart_protocol/spec_protocol.c"
         "uart_protocol/protocol.c"
         "uart_protocol/xmodem_ota.c"
+        "scheduler/device_timer.c"
+        "scheduler/timer_scheduler.c"
     INCLUDE_DIRS
         "./"
         "./xiot_cloud/"
         "./dev_info/"
         "./uart_protocol/"
         "./joyinside_ai_cloud"
+        "./scheduler/"
 )

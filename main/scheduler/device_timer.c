@@ -217,8 +217,8 @@ timer_prop_t *device_get_timer(uint32_t piid)
 
 esp_err_t device_timer_init(void)
 {
-    // esp_err_t err = get_timer_props(timer_props);
-    esp_err_t err = timer_manager_init_evloop();
+    // esp_err_t err = timer_manager_init_evloop();
+    esp_err_t err = timer_manager_init();
     if (err != ESP_OK) {
         return err;
     }

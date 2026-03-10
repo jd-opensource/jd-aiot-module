@@ -742,6 +742,11 @@ void protocol_prop_read(const char *id, xiot_query_read_prop_params_t *read_prop
             (p_result->prop_result + p_result->index)->val.type = XIOT_PROPERTY_TYPE_UNKOWN;
             p_result->index ++;
         }break;
+        case XIOT_SRV_TIMER:
+        {
+            timer_prop_read(id, info->siid, info->piid, (p_result->prop_result + p_result->index));
+            p_result->index ++;
+        }break;
         default:
             //Set default value
             PAYLOAD_SET_UINT32(payload, offset, info->siid);
@@ -941,6 +946,15 @@ void protocol_prop_write(const char *id, xiot_query_write_prop_params_t *write_p
             } else if (info->piid == AC_PIID_DIALOGUE_MODE) {
                 // 0: 自然对话 1:按压
             }
+        } else if (info->siid == XIOT_SRV_TIMER) {
+            p_result->infos[p_result->index].did = global_get_did();
+            p_result->infos[p_result->index].siid = info->siid;
+            p_result->infos[p_result->index].piid = info->piid;
+            p_result->prop_result[p_result->index].status = 0;
+            p_result->prop_result[p_result->index].description = "OK";
+
+            device_timer_write(id, info->siid, info->piid, val, (p_result->prop_result + p_result->index));
+            p_result->index += 1;
         } else {
             /* MCU端处理 */
             PAYLOAD_SET_UINT32(payload, offset, info->siid);

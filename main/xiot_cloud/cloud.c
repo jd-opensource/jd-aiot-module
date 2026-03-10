@@ -26,6 +26,7 @@
 #include "uart_handler.h"
 #include "resource_download.h"
 #include "xmodem_ota.h"
+#include "device_timer.h"
 
 #include "cloud.h"
 
@@ -114,6 +115,93 @@ static xiot_prop_val_t *find_action_piid(xiot_action_t *action, int piid, int ty
     return NULL;
 }
 
+void timer_prop_read(const char *id, int siid, int piid, xiot_prop_result_t *result)
+{
+    timer_prop_t *timer_prop = device_get_timer(piid);
+    if (!timer_prop) {
+        goto failed;
+    }
+    if (timer_prop->is_countdown) {
+        xiot_props_t *props = (xiot_props_t *)calloc(1, sizeof(xiot_props_t));
+        if (!props) {
+            joyinside_log_err("malloc props failed\r\n");
+            goto failed;
+        }
+        props->prop_cnt = COUNTDOWN_COMBINATION_NUM;
+        props->infos = (xiot_prop_info_t *)calloc(COUNTDOWN_COMBINATION_NUM, sizeof(xiot_prop_info_t));
+        if (!props->infos) {
+            joyinside_log_err("malloc props->infos fail \r\n");
+            free(props);
+            goto failed;
+        }
+        props->vals = (xiot_prop_val_t *)calloc(COUNTDOWN_COMBINATION_NUM, sizeof(xiot_prop_val_t));
+        if (!props->vals) {
+            joyinside_log_err("malloc props->vals fail \r\n");
+            free(props->infos);
+            free(props);
+            goto failed;
+        }
+        props->infos[TIMER_COMBINATION_TIME].piid = XIOT_PIID_TIME;
+        props->vals[TIMER_COMBINATION_TIME].type = XIOT_PROPERTY_TYPE_UINT32;
+        props->vals[TIMER_COMBINATION_TIME].u = timer_prop->timestamp_sec;
+
+        props->infos[TIMER_COMBINATION_SWITCH].piid = XIOT_PIID_SWITCH;
+        props->vals[TIMER_COMBINATION_SWITCH].type = XIOT_PROPERTY_TYPE_BOOL;
+        props->vals[TIMER_COMBINATION_SWITCH].u = timer_prop->on_off;
+
+        props->infos[TIMER_COMBINATION_VAL].piid = XIOT_PIID_VAL;
+        props->vals[TIMER_COMBINATION_VAL].type = XIOT_PROPERTY_TYPE_BOOL;
+        props->vals[TIMER_COMBINATION_VAL].u = timer_prop->valid;
+
+        props->infos[TIMER_COMBINATION_COUNTDOWN].piid = XIOT_PIID_COUNTDOWN;
+        props->vals[TIMER_COMBINATION_COUNTDOWN].type = XIOT_PROPERTY_TYPE_UINT32;
+        props->vals[TIMER_COMBINATION_COUNTDOWN].u = timer_prop->countdown_sec;
+
+        result->val.type = XIOT_PROPERTY_TYPE_COMBINATION;
+        result->val.p = props;
+        return;
+    } else {
+        xiot_props_t *props = (xiot_props_t *)calloc(1, sizeof(xiot_props_t));
+        if (!props) {
+            joyinside_log_err("malloc props failed\r\n");
+            goto failed;
+        }
+        props->prop_cnt = TIMER_COMBINATION_NUM;
+        props->infos = (xiot_prop_info_t *)calloc(TIMER_COMBINATION_NUM, sizeof(xiot_prop_info_t));
+        if (!props->infos) {
+            joyinside_log_err("malloc props->infos fail \r\n");
+            free(props);
+            goto failed;
+        }
+        props->vals = (xiot_prop_val_t *)calloc(TIMER_COMBINATION_NUM, sizeof(xiot_prop_val_t));
+        if (!props->vals) {
+            joyinside_log_err("malloc props->vals fail \r\n");
+            free(props->infos);
+            free(props);
+            goto failed;
+        }
+        props->infos[TIMER_COMBINATION_TIME].piid = XIOT_PIID_TIME;
+        props->vals[TIMER_COMBINATION_TIME].type = XIOT_PROPERTY_TYPE_UINT32;
+        props->vals[TIMER_COMBINATION_TIME].u = timer_prop->timestamp_sec;
+
+        props->infos[TIMER_COMBINATION_SWITCH].piid = XIOT_PIID_SWITCH;
+        props->vals[TIMER_COMBINATION_SWITCH].type = XIOT_PROPERTY_TYPE_BOOL;
+        props->vals[TIMER_COMBINATION_SWITCH].u = timer_prop->on_off;
+
+        props->infos[TIMER_COMBINATION_VAL].piid = XIOT_PIID_VAL;
+        props->vals[TIMER_COMBINATION_VAL].type = XIOT_PROPERTY_TYPE_BOOL;
+        props->vals[TIMER_COMBINATION_VAL].u = timer_prop->valid;
+
+        result->val.type = XIOT_PROPERTY_TYPE_COMBINATION;
+        result->val.p = props;
+        return;
+    }
+
+failed:
+    result->status = -1;
+    result->description = "timer get failed";
+}
+
 static inline void read_result_release(xiot_prop_result_t *result, int result_cnt)
 {
     for (int i = 0; i < result_cnt; i++) {
@@ -133,6 +221,72 @@ static inline void read_result_release(xiot_prop_result_t *result, int result_cn
             free(result[i].val.s);
         }
     }
+}
+
+#define TIMER_DEFAULT_NAME      "timer"
+static void timer_combination_write(int piid, xiot_props_t *props)
+{
+    uint32_t timestamp_sec = 0;
+    bool on_off = false;
+    bool valid = false;
+    uint32_t countdown_sec = 0;
+    joyinside_log_debug("prop_cnt: %d", props->prop_cnt);
+    for (int i = 0; i < props->prop_cnt; i++) {
+        xiot_prop_info_t *info = props->infos + i;
+        xiot_prop_val_t *val = props->vals + i;
+        if (info->piid == XIOT_PIID_TIME) {
+            if (val->type == XIOT_PROPERTY_TYPE_INT32) {
+                joyinside_log_info("piid on val-type(%d) not uint32_t: %i", val->type, val->i);
+                timestamp_sec = val->i;
+            }
+        } else if (info->piid == XIOT_PIID_SWITCH) {
+            if (val->type == XIOT_PROPERTY_TYPE_BOOL) {
+                joyinside_log_info("piid on val-type(%d) not bool: %d", val->type, val->u);
+                on_off = val->u;
+            }
+        } else if (info->piid == XIOT_PIID_VAL) {
+            if (val->type == XIOT_PROPERTY_TYPE_BOOL) {
+                joyinside_log_info("piid on val-type(%d) not bool: %d", val->type, val->u);
+                valid = val->u;
+            }
+        } else if (info->piid == XIOT_PIID_COUNTDOWN) {
+            if (val->type == XIOT_PROPERTY_TYPE_INT32) {
+                joyinside_log_info("piid on val-type(%d) not uint32_t: %i", val->type, val->i);
+                countdown_sec = val->i;
+            }
+        }
+    }
+    joyinside_log_info("timestamp_sec: %d, on_off: %d, valid: %d, countdown_sec: %d", timestamp_sec, on_off, valid, countdown_sec);
+    device_set_timer(piid, timestamp_sec, countdown_sec, on_off, valid);
+}
+
+void device_timer_write(const char *id, int siid, int piid, xiot_prop_val_t *val, xiot_prop_result_t *result)
+{
+    if ((piid == XIOT_PIID_COUNTDOWN_TIMER) || (piid < XIOT_PIID_TIMER_MAX)) {
+        if (val->type != XIOT_PROPERTY_TYPE_COMBINATION) {
+            result->status = -1;
+            result->description = "property type error";
+            return;
+        } else {
+            xiot_props_t *props = val->p;
+            timer_combination_write(piid, props);           
+        }
+    } else {
+        result->status = -1;
+        result->description = "ssid not support";
+        return;
+    }
+
+    char xid[XIOT_CLOUD_MSG_ID_STRING_SIZE];
+    xcp_client_get_packet_id(_global_iot_ctx, xid);
+    xiot_prop_info_t info;
+    info.siid = siid;
+    info.piid = piid;
+    info.did = global_get_did();
+
+    cJSON *prop_report = xiot_property_change_message_create(xid, &info, val, 1);
+    xcp_client_send(_global_iot_ctx, prop_report);
+    cJSON_Delete(prop_report);
 }
 
 static void _write_prop(void *client, const char *id, xiot_query_write_prop_params_t *write_prop_params)

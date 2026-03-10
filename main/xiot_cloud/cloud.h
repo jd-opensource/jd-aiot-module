@@ -25,6 +25,8 @@ void first_req_notfy_all_check(int sec);
 void reset_req_notify_all_timeout(int32_t timeout_ms);
 void req_notify_all(int sec);
 
+void device_timer_write(const char *id, int siid, int piid, xiot_prop_val_t *val, xiot_prop_result_t *result);
+void timer_prop_read(const char *id, int siid, int piid, xiot_prop_result_t *result);
 #ifdef __cplusplus
 }
 #endif
