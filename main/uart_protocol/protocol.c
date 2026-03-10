@@ -18,6 +18,8 @@
 #include "afe.h"
 #include "xmodem_ota.h"
 
+#define UART_PROTOCOL_DELAY_TIME        (200)
+
 /**
  * @brief upstream 
  * 
@@ -438,6 +440,15 @@ void protocol_write_ping(uint8_t *data, uint16_t len, void *user_data)
 {
     uart_protocol_send(PROTOCOL_CMD_KEEPALIVE, PROTOCOL_CMD_KEEPALIVE_RSP, NULL, 0, 0, NULL, NULL);
 }
+
+void protocol_write_timer_switch(uint8_t *data, uint16_t len, void *user_data)
+{
+    uint8_t payload = data[0];
+    
+    // uart_protocol_raw_send(PROTOCOL_CMD_TIMER_SWITCH, &payload, sizeof(payload));
+    uart_protocol_send(PROTOCOL_CMD_TIMER_SWITCH, PROTOCOL_CMD_TIMER_SWITCH_RSP, &payload, sizeof(payload), UART_PROTOCOL_DELAY_TIME, NULL, NULL);
+}
+
 void protocol_write_dialogue(uint8_t *data, uint16_t len, void *user_data)
 {
     uart_protocol_send(PROTOCOL_CMD_WRITE_DIALOGUE_STATUS, PROTOCOL_CMD_WRITE_DIALOGUE_STATUS_RSP, data, len, 0, NULL, NULL);
@@ -542,6 +553,7 @@ const static  protocol_msg_process_t protocol_msg_process_table[] = {
     {PROTOCOL_CMD_TIME_SYNC,                PROTOCOL_CMD_TIME_SYNC_RSP,             protocol_write_time,        NULL                            },
     {PROTOCOL_CMD_MODEL_STATUS_CHANGE,      PROTOCOL_CMD_MODEL_STATUS_CHANGE_RSP,   protocol_write_model_status,NULL                            },
     {PROTOCOL_CMD_KEEPALIVE,                PROTOCOL_CMD_KEEPALIVE_RSP,             protocol_write_ping,        NULL                            },
+    {PROTOCOL_CMD_TIMER_SWITCH,             PROTOCOL_CMD_TIMER_SWITCH_RSP,          protocol_write_timer_switch,NULL                            },
     {PROTOCOL_CMD_PROP_READ,                PROTOCOL_CMD_PROP_READ_RSP,             NULL,                       protocol_prop_read_rsp_cb       },
     {PROTOCOL_CMD_METHOD_WEITE,             PROTOCOL_CMD_METHOD_WRITE_RSP,          NULL,                       protocol_prop_write_rsp_cb      },
     {PROTOCOL_CMD_METHOD_INVOKE_ACTION,     PROTOCOL_CMD_METHOD_INVOKE_ACTION_RSP,  NULL,                       protocol_invoke_action_rsp_cb   },
@@ -560,6 +572,17 @@ void protocol_async_process(uint16_t action_id, uint8_t *payload, uint16_t paylo
     for (int i = 0; i < process_table_size; i++) {
         if (action_id == protocol_msg_process_table[i].action_id_req) {
             protocol_msg_process_table[i].protocol_res(payload, payload_len, user_data);
+        }
+    }
+}
+
+void protocol_request(uint16_t action_id, uint8_t *payload, uint16_t payload_len, void *user_data)
+{
+    joyinside_log_debug("protocol_request action_id: %d, payload_len: %d", action_id, payload_len);
+    int process_table_size = sizeof(protocol_msg_process_table) / sizeof(protocol_msg_process_t);
+    for (int i = 0; i < process_table_size; i++) {
+        if (action_id == protocol_msg_process_table[i].action_id_req) {
+            protocol_msg_process_table[i].protocol_req(payload, payload_len, user_data);
         }
     }
 }

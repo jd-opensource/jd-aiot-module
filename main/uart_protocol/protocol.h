@@ -63,6 +63,8 @@
 #define PROTOCOL_CMD_MODEL_STATUS_CHANGE_RSP    (0x8107)
 #define PROTOCOL_CMD_KEEPALIVE                  (0x0108)
 #define PROTOCOL_CMD_KEEPALIVE_RSP              (0x8108)
+#define PROTOCOL_CMD_TIMER_SWITCH               (0x0109)
+#define PROTOCOL_CMD_TIMER_SWITCH_RSP           (0x8109)
 
 // Spec
 #define PROTOCOL_CMD_PROP_READ                  (0x0304)
@@ -104,6 +106,7 @@
 
 void protocol_async_process(uint16_t action_id, uint8_t *payload, uint16_t payload_len, void *user_data);
 
+void protocol_request(uint16_t action_id, uint8_t *payload, uint16_t payload_len, void *user_data);
 
 void protocol_write_time(uint8_t *data, uint16_t len, void *user_data);
 

@@ -7,6 +7,8 @@ extern "C" {
 
 #include "xcp_client.h"
 
+#define XIOT_CLOUD_MSG_ID_STRING_SIZE       (21)
+
 int joyinside_iot_cloud_start();
 
 void joyinside_iot_cloud_disconnect();

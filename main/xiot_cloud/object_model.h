@@ -26,7 +26,50 @@
 #define AC_PIID_FILE_SIZE           (10)    // u32
 #define AC_PIID_OTA_DID             (11)    // string
 
+#define XIOT_SRV_TIMER                  (6)
+#define XIOT_PIID_TIME                  (1)
+#define XIOT_PIID_SWITCH                (2)
+#define XIOT_PIID_VAL                   (3)
+#define XIOT_PIID_COUNTDOWN             (4)
+
+typedef enum {
+    XIOT_PIID_TIMER_1 = 10,
+    XIOT_PIID_TIMER_2,
+    XIOT_PIID_TIMER_3,
+    XIOT_PIID_TIMER_4,
+    XIOT_PIID_TIMER_5,
+    XIOT_PIID_TIMER_6,
+    XIOT_PIID_TIMER_7,
+    XIOT_PIID_TIMER_8,
+    XIOT_PIID_TIMER_9,
+    XIOT_PIID_TIMER_10,
+    XIOT_PIID_TIMER_11,
+    XIOT_PIID_TIMER_12,
+    XIOT_PIID_TIMER_13,
+    XIOT_PIID_TIMER_14,
+    XIOT_PIID_TIMER_15,
+    XIOT_PIID_TIMER_16,
+    XIOT_PIID_TIMER_17,
+    XIOT_PIID_TIMER_18,
+    XIOT_PIID_TIMER_19,
+    XIOT_PIID_TIMER_20,
+    XIOT_PIID_TIMER_21,
+    XIOT_PIID_TIMER_22,
+    XIOT_PIID_TIMER_23,
+    XIOT_PIID_TIMER_24,
+    XIOT_PIID_TIMER_MAX
+} XIOT_PIID_TIMER_t;
+#define XIOT_PIID_COUNTDOWN_TIMER       (100)
+#define TIMER_COMBINATION_TIME          (0)
+#define TIMER_COMBINATION_SWITCH        (1)
+#define TIMER_COMBINATION_VAL           (2)
+#define TIMER_COMBINATION_COUNTDOWN     (3)
+
+#define TIMER_COMBINATION_NUM           (3)
+#define COUNTDOWN_COMBINATION_NUM       (4)
+
 #define AC_PIID_FIRMWARE_TYPE_MODEL_STRING "Firmware"
+#define XIOT_PIID_MCU_FIRMWARE_TYPE_MODEL_STRING    "MCU-Firmware"
 
 
 #define AC_AIID_OTA_ACTION          (1)
@@ -44,6 +87,12 @@
 #define AC_PIID_DIALOGUE_MODE       (1)
 #define AC_PIID_DIALOGUE_STATE      (2)
 #define AC_AIID_WAKE_UP             (1)
+
+#define XIOT_SRV_MCU_INFORMATION        (130)
+#define XIOT_PIID_MCU_FIRMWARE_VERSION  (1)
+#define XIOT_PIID_MCU_HARDWARE_VERSION  (2)
+#define XIOT_PIID_OEM                   (3)
+#define XIOT_PIID_MCU_FIRMWARE_NAME     (4)
 
 #endif
 

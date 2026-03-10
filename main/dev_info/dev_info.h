@@ -18,6 +18,8 @@ extern "C" {
 #define JOYINSIDE_KV_JOYINSIDE_ACCESSKEY_ID     "accessKeyID"
 #define JOYINSIDE_KV_JOYINSIDE_ACCESSKEY_SECERT "accessKeySecert"
 
+#define JOYINSIDE_KV_TIMER_CONFIG               "timer_blob"
+
 #ifdef USE_XIOT_CLOUD
 #define JOYINSIDE_KV_DEV_PID                    "pid"
 #define JOYINSIDE_KV_DEV_MODEL_ID               "model_id"
