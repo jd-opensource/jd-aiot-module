@@ -324,27 +324,39 @@ void protocol_event_notify(uint8_t *payload, uint16_t payload_len, void *user_da
     uint32_t eiid = READ_U32_BE(&payload[offset]);
     offset += 4;
     uint8_t count = payload[offset++];
-    xiot_prop_arg_t arg[1] = {0};
-    arg->vals = heap_caps_malloc(count * sizeof(xiot_prop_arg_t), MALLOC_CAP_SPIRAM);
-    arg->val_cnt = count;
+    xiot_prop_arg_t *arg = calloc(count, sizeof(xiot_prop_arg_t));
+    if (!arg) {
+        joyinside_log_err("event notify calloc mem failed");
+        return;
+    }
+
 
     for (int i = 0; i < count; i++) {
-        arg->info.piid = READ_U32_BE(&payload[offset]);
+        (arg + i)->info.piid = READ_U32_BE(&payload[offset]);
         offset += 4;
         uint8_t type = payload[offset++];
         uint16_t used_len = 0;
-        property_value_set(type, &payload[offset], &arg->vals[i], &used_len);
+        (arg + i)->vals = calloc(1, sizeof(xiot_prop_arg_t));
+        property_value_set(type, &payload[offset], (arg + i)->vals, &used_len);
+        (arg + i)->val_cnt = 1;
         offset += used_len;
     }
 
     uint8_t result = 0;
     char ids[21];
     xcp_client_get_packet_id(get_xcp_client_ctx(), ids);
-    cJSON *event_report = xiot_event_occurred_message_create(ids, global_get_did(), siid, eiid, arg, 1);
+    cJSON *event_report = xiot_event_occurred_message_create(ids, global_get_did(), siid, eiid, arg, count);
     if (xcp_client_send(get_xcp_client_ctx(), event_report) == -1) {
         result = 1;
     }
-    // joyinside_log_debug("protocol_event_notify: %s", cJSON_Print(event_report));
+
+    for (int i = 0; i < count; i++) {
+        free((arg + i)->vals);
+    }
+    if (arg) {
+        free(arg);
+    }
+
     cJSON_Delete(event_report);
     protocol_event_notify_rsp(result);
 }
