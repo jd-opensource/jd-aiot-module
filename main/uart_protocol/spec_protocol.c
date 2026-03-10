@@ -1001,6 +1001,48 @@ void protocol_prop_write(const char *id, xiot_query_write_prop_params_t *write_p
     free(payload);
 }
 
+void action_result_code_parse(int code, xiot_action_result_t *result)
+{
+    switch (code) {
+    case UART_PROTOCOL_SUCCESS:
+        result->status = 0;
+        result->description = "OK";
+        break;
+    case UART_PROTOCOL_WAIT_EXECUTE:
+        result->status = 0;
+        result->description = "WAIT EXECUTE";
+        break;
+    case UART_PROTOCOL_ERR_UNDEFINED:
+        result->status = -1;
+        result->description = "UNDEFINED";
+        break;
+    case UART_PROTOCOL_ERR_INTERNAL:
+        result->status = -1;
+        result->description = "INTERNAL";
+        break;
+    case UART_PROTOCOL_ERR_INVALID_ACCESSKEY:
+        result->status = -1;
+        result->description = "INVALID ACCESSKEY";
+        break;
+    case UART_PROTOCOL_ERR_DEVICE_NOT_FOUND:
+        result->status = -1;
+        result->description = "DEVICE NO FOUND";
+        break;
+    case UART_PROTOCOL_ERR_UNSUPPORTED_REQ:
+        result->status = -1;
+        result->description = "UNSUPPORTED REQ";
+        break;
+    case UART_PROTOCOL_ERR_TIMEOUT:
+        result->status = -1;
+        result->description = "TIMEOUT";
+        break;
+    default:
+        result->status = -1;
+        result->description = "Undefine Error code";
+        break;
+    }
+}
+
 void protocol_invoke_action_rsp_cb(uint8_t *payload, uint16_t payload_len, void *user_data)
 {
     if (user_data == NULL) {
@@ -1020,19 +1062,25 @@ void protocol_invoke_action_rsp_cb(uint8_t *payload, uint16_t payload_len, void 
     results.action.info.aiid = READ_U32_BE(&payload[offset]);
     offset += 4;
     int8_t code = (int8_t)payload[offset++];
+    action_result_code_parse(code, &results);
+    joyinside_log_debug("code:%d", code);
     results.action.arg_cnt = payload[offset++];
-    results.action.args = heap_caps_malloc(results.action.arg_cnt * sizeof(xiot_prop_arg_t), MALLOC_CAP_SPIRAM);
-    if (results.action.args == NULL) {
-        joyinside_log_err("heap_caps_malloc failed");
-        return;
-    }
-    for (int i = 0; i < results.action.arg_cnt; i++) {
-        results.action.args[i].info.piid = READ_U32_BE(&payload[offset]);
-        offset += 4;
-        uint8_t type = payload[offset++];
-        uint16_t used_len = 0;
-        property_value_set(type, &payload[offset], results.action.args[i].vals, &used_len);
-        offset += used_len;
+    if (results.action.arg_cnt == 0) {
+        results.action.args = NULL;
+    } else {
+        results.action.args = calloc(results.action.arg_cnt, sizeof(xiot_prop_arg_t));
+        if (results.action.args == NULL) {
+            joyinside_log_err("calloc failed");
+            return;
+        }
+        for (int i = 0; i < results.action.arg_cnt; i++) {
+            results.action.args[i].info.piid = READ_U32_BE(&payload[offset]);
+            offset += 4;
+            uint8_t type = payload[offset++];
+            uint16_t used_len = 0;
+            property_value_set(type, &payload[offset], results.action.args[i].vals, &used_len);
+            offset += used_len;
+        }
     }
 
     cJSON *action_result = xiot_action_result_iq_create(ids, &results, 1);
