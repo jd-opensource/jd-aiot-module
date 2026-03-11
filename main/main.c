@@ -239,6 +239,7 @@ static void joyinside_info_check(int event, void *params)
     case JOYINSIDE_INFO_STATE_UNKONW:
     default:
         joyinside_log_err("Error in info check(%d), Please check the system log. And restart it.", state);
+        board_enable(false);
         esp_restart();
         break;    
     }
