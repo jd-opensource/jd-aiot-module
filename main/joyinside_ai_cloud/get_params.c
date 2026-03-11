@@ -2,7 +2,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "joyinside_http.h"
+#include "hal_http.h"
+
 #include "hmac_signature.h"
 #include "joyinside_time.h"
 #include "params.h"
@@ -117,7 +118,7 @@ static int get_token_cb(void *param, unsigned char *buf, int len, int offset, in
 #define DEVICE_REGISTER "https://pre-joyinside-out.3.cn/device/register"
 #endif    
 
-    ret = joyinside_http_post(DEVICE_REGISTER, 0, header, request_json, strlen(request_json), request_botid_cb, NULL);
+    ret = hal_http_post(DEVICE_REGISTER, 0, header, request_json, strlen(request_json), request_botid_cb, NULL);
     if (ret == JOYINSIDE_OK) {
         ret = len;
     } else {
@@ -166,7 +167,7 @@ int request_botid(char *acccesskey_id, char *accesskey_secert, char *did, char *
 #endif
 #define GET_TOKEN_HEADER "Content-Type: application/json"
     
-    ret = joyinside_http_post(GET_TOKEN_URL, 0, GET_TOKEN_HEADER, buf, strlen(buf), get_token_cb, (void *)did);
+    ret = hal_http_post(GET_TOKEN_URL, 0, GET_TOKEN_HEADER, buf, strlen(buf), get_token_cb, (void *)did);
     free(buf);
     return ret;
 }
