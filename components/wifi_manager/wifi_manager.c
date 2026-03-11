@@ -166,6 +166,9 @@ joyinside_err_t wifi_manager_connect(const char *ssid, const char *psk)
     if (!_global_wifi_manager) {
         return JOYINSIDE_ERR_INVALID_ARG;
     }
+    if (_global_wifi_manager->status == JOYINSIDE_WIFI_STATE_CONNECTING) {
+        return JOYINSIDE_ERR_OK;
+    }
 
     if (_global_wifi_manager->status == JOYINSIDE_WIFI_STATE_GOT_IP ||
         _global_wifi_manager->status == JOYINSIDE_WIFI_STATE_CONNECTED) {
@@ -326,7 +329,6 @@ int wifi_manager_is_connected()
     return 0;
 }
 
-
 int wifi_scan_target(const char *target_ssid)
 {
     // if (!g_wifi_ctx.initialized) {
@@ -352,4 +354,13 @@ int wifi_scan_target(const char *target_ssid)
     }
 
     return ap_info.rssi;
+}
+
+int wifi_manager_is_connecting()
+{
+    if (_global_wifi_manager && 
+        _global_wifi_manager->status == JOYINSIDE_WIFI_STATE_CONNECTING) {
+        return 1;
+    }
+    return 0;
 }
