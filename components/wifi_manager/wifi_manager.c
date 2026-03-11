@@ -322,3 +322,31 @@ int wifi_manager_is_connected()
     }
     return 0;
 }
+
+
+int wifi_scan_target(const char *target_ssid)
+{
+    // if (!g_wifi_ctx.initialized) {
+    //     return ESP_ERR_INVALID_STATE;
+    // }
+
+    joyinside_log_info("Start WiFi scan, ssid: %s", target_ssid);
+    wifi_scan_config_t scan_config = {
+        .ssid = (uint8_t *)target_ssid,
+        .channel = 0,
+        .show_hidden = true,
+        .scan_type = WIFI_SCAN_TYPE_ACTIVE,
+    };
+
+    esp_wifi_scan_start(&scan_config, true);
+
+    uint16_t ap_num = 1;
+    wifi_ap_record_t ap_info;
+    esp_wifi_scan_get_ap_records(&ap_num, &ap_info);
+
+    if (ap_num == 0) {
+        return -127;
+    }
+
+    return ap_info.rssi;
+}

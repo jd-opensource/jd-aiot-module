@@ -49,6 +49,7 @@ char *wifi_manager_get_mac(void);
 
 char *wifi_manager_get_gw(void);
 
+int wifi_scan_target(const char *target_ssid);
 
 #ifdef __cplusplus
 }
