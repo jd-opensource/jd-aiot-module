@@ -313,6 +313,7 @@ protocol_write_pid_exit:
         joyinside_kv_del(JOYINSIDE_KV_JOYINSIDE_APPID);
         joyinside_kv_del(JOYINSIDE_KV_DEV_PID);
     }
+
     joyinside_set_event(JOYINSIDE_EVENT_INFO_CHECK);
 
     uart_protocol_raw_send(PROTOCOL_CMD_SET_MODEL_PID_RSP, payload, 1);

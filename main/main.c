@@ -166,8 +166,10 @@ void print_mem(char *msg)
             uxTaskGetStackHighWaterMark(NULL));
 }
 
+extern void print_tasks_info(void);
 void print_task(char *msg)
 {
+    print_tasks_info();
 #if 0
     char task_stats_buffer[400] = {0x00};
     // 1. 获取任务状态列表
@@ -300,13 +302,14 @@ void ble_config_timeout(joyinside_timer_t *t, void *p)
 extern void ble_start(unsigned char mac[6], char *did, uint32_t pid, uint16_t model_id, joyinside_timer_t *timer);
 static void ble_config_start(int event, void *params)
 {
-
+    if (_global->state == JOYINSIDE_SYSTEM_STATUES_NOT_CONFIG) {
+        return;
+    }
     joyinside_player_play_wav_file("/v/d/please_config.wav");
 
     print_mem("ble start 1");
     unsigned char btmac[6] = {0x00};
     ESP_ERROR_CHECK(esp_read_mac(btmac, ESP_MAC_BT));
-
     uint32_t pid = 0;
     uint16_t model_id = 0;
     if (get_info_by_key(JOYINSIDE_KV_DEV_PID, (char *)&pid, sizeof(pid)) != JOYINSIDE_OK) {
@@ -388,7 +391,7 @@ void propare_init_task(void *p)
     if ( !tmp ) {
         joyinside_log_err("OOM at alloc(%d) url buffer int propare init.", TMP_MAX_LEN);
         //usleep(10);
-        vTaskDelay(pdMS_TO_TICKS(50));
+        vTaskDelay(pdMS_TO_TICKS(500));
         n_event = JOYINSIDE_EVENT_PRPARE_INIT;
         goto propare_init_task_end;
     }
@@ -530,6 +533,7 @@ static void xiot_cloud_disconnected(int event, void *params)
 
 static void system_reboot(int event, void *params)
 {
+    board_enable(false);
     esp_restart();
 }
 

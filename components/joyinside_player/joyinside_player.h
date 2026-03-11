@@ -22,6 +22,10 @@ joyinside_err_t joyinside_player_pause();
 
 joyinside_err_t joyinside_player_conitnue();
 
+void joyinside_player_pcm_reset();
+void joyinside_player_opus_reset();
+void joyinside_player_audio_reset();
+
 void joyinside_player_increase_vol(void *handle);
 void joyinside_player_decrease_vol(void *handle);
 

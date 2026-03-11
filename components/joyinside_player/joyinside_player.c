@@ -11,6 +11,8 @@
 #include "freertos/idf_additions.h"
 #include "esp_heap_caps.h"
 
+#include "joyinside_mutex.h"
+
 //#include "freertos/ringbuf.h"
 
 //#include <esp_err.h>
@@ -73,6 +75,8 @@ typedef struct
     TaskHandle_t pcm_task_handle;
     TaskHandle_t opus_task_handle;
     TaskHandle_t wav_task_handle;
+
+    joyinside_mutex_t *pcm_write_mutex;
 
 } joyinside_player_handle_t;
 
@@ -158,11 +162,11 @@ static void joyinside_stream_opus_decoder_task(void *arg)
         if (!_global_player->running) {
             break;
         }
-        if (xQueueReceive(_global_player->opus_queue, &opus_data, pdMS_TO_TICKS(200)) == pdPASS) {
+        if (xQueueReceive(_global_player->opus_queue, &opus_data, pdMS_TO_TICKS(2000)) == pdPASS) {
             memset(buffer, 0x00, PLAY_FRAME_SIZE);
             ret = opus_decode(decoder, opus_data->data, opus_data->len, buffer, PLAY_FRAME_SIZE, 0);
             if (ret > 0) {
-                xQueueSend(_global_player->pcm_queue, buffer, pdMS_TO_TICKS(200));
+                xQueueSend(_global_player->pcm_queue, buffer, pdMS_TO_TICKS(2000));
                 xEventGroupSetBits(_global_player->player_event, PCM_OUT_EVENT_ID);
             }
             free(opus_data);
@@ -182,7 +186,7 @@ opus_task_end:
     vTaskDelete(NULL);
 }
 
-
+extern void joyinside_player_pcm_reset();
 static void joyinside_stream_play_wav_file_task(void *arg)
 {
     char *filename = NULL;
@@ -200,6 +204,7 @@ static void joyinside_stream_play_wav_file_task(void *arg)
     while(_global_player->running) {
         
         if (xQueueReceive(_global_player->wav_queue, &filename, portMAX_DELAY) == pdPASS) {
+            
             wav_decoder = wav_decoder_open(filename);
             if (wav_decoder == NULL) {
                joyinside_log_err("wav file(%s) open failed.\n", filename);
@@ -211,6 +216,7 @@ static void joyinside_stream_play_wav_file_task(void *arg)
             joyinside_log_debug("start to play %s, channels:%d, sample rate:%d \n", filename, channels, sample_rate );
             
             _global_player->wav_player_state = JOYINSIDE_WAV_PLAYER_PLAY;
+            joyinside_player_audio_reset();
             xEventGroupClearBits(_global_player->player_event, OPUS_OUT_EVENT_ID);
             while (wav_decoder != NULL) {
                 switch (_global_player->wav_player_state) {
@@ -223,7 +229,7 @@ static void joyinside_stream_play_wav_file_task(void *arg)
                         wav_decoder_close(wav_decoder);
                         wav_decoder = NULL;
                     }
-                    xQueueSend(_global_player->pcm_queue, buffer, pdMS_TO_TICKS(200));
+                    xQueueSend(_global_player->pcm_queue, buffer, pdMS_TO_TICKS(2000));
                     xEventGroupSetBits(_global_player->player_event, PCM_OUT_EVENT_ID);
                 }
                 break;
@@ -234,7 +240,7 @@ static void joyinside_stream_play_wav_file_task(void *arg)
                     }
                     break;
                 default:
-                    vTaskDelay(pdMS_TO_TICKS(16));
+                    vTaskDelay(pdMS_TO_TICKS(160));
                     break;
                 }
             }
@@ -265,15 +271,15 @@ void joyinisde_player_deinit()
 
     while (_global_player->opus_task_handle && 
             eTaskGetState(_global_player->opus_task_handle) != eDeleted) {
-        vTaskDelay(pdMS_TO_TICKS(20)); // 延迟一段时间，避免频繁查询
+        vTaskDelay(pdMS_TO_TICKS(200)); // 延迟一段时间，避免频繁查询
     }
     while (_global_player->wav_task_handle && 
             eTaskGetState(_global_player->wav_task_handle) != eDeleted) {
-        vTaskDelay(pdMS_TO_TICKS(20)); // 延迟一段时间，避免频繁查询
+        vTaskDelay(pdMS_TO_TICKS(200)); // 延迟一段时间，避免频繁查询
     }
     while (_global_player->pcm_task_handle && 
             eTaskGetState(_global_player->pcm_task_handle) != eDeleted) {
-        vTaskDelay(pdMS_TO_TICKS(20)); // 延迟一段时间，避免频繁查
+        vTaskDelay(pdMS_TO_TICKS(200)); // 延迟一段时间，避免频繁查
     }
 #if 0
     if (_global_player->pcm_tcb) {
@@ -345,6 +351,13 @@ joyinside_err_t joyinside_player_init()
     _global_player->pcm_queue = xQueueCreateWithCaps(5, PLAY_FRAME_SIZE, MALLOC_CAP_SPIRAM);
     if (!_global_player->pcm_queue) {
         joyinside_log_err("Create opus queue error.");
+        ret = JOYINSIDE_ERR_NO_MEM;
+        goto joyinside_player_init_error;
+    }
+
+    _global_player->pcm_write_mutex = joyinside_mutex_create();
+    if (!_global_player->pcm_write_mutex) {
+        joyinside_log_err("Create pcm_write_mutex error.");
         ret = JOYINSIDE_ERR_NO_MEM;
         goto joyinside_player_init_error;
     }
@@ -519,9 +532,10 @@ void joyinside_player_pcm_reset()
     }
     int drop = uxQueueMessagesWaiting(_global_player->pcm_queue);
     while ( drop-- > 0) {
-        xQueueReceive(_global_player->pcm_queue, buffer, 0);
+        xQueueReceive(_global_player->pcm_queue, buffer, pdMS_TO_TICKS(200));
     }
     free(buffer);
+    //xEventGroupSetBits(_global_player->player_event, PCM_OUT_EVENT_ID);
     return;
 }
 
@@ -534,10 +548,12 @@ void joyinside_player_opus_reset()
     char *opus = NULL;
     int drop = uxQueueMessagesWaiting(_global_player->opus_queue);
     while ( drop-- > 0) {
-        xQueueReceive(_global_player->pcm_queue, &opus, 0);
-        if (opus ) {
-            free(opus); opus = NULL;
+        if (xQueueReceive(_global_player->opus_queue, &opus, pdMS_TO_TICKS(200)) == pdPASS) {
+            if (opus) {
+                free(opus); opus = NULL;
+            }
         }
+        
     }
     return;
 }

@@ -280,7 +280,7 @@ bool uart_transceiver_send(uart_cmd_t *cmd)
     if (uxQueueSpacesAvailable(_g_uart->uart_tx_queue) == 0) {
         return false;
     }
-    return (xQueueSend(_g_uart->uart_tx_queue, cmd, pdMS_TO_TICKS(100)) == pdTRUE);
+    return (xQueueSend(_g_uart->uart_tx_queue, cmd, pdMS_TO_TICKS(1000)) == pdTRUE);
 }
 
 // 缓冲区管理函数

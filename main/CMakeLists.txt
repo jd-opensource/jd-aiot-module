@@ -27,6 +27,7 @@ idf_component_register(
         "scheduler/device_timer.c"
         "scheduler/timer_scheduler.c"
         "hardware/board.c"
+        "task_monitor.c"
     INCLUDE_DIRS
         "./"
         "./xiot_cloud/"
