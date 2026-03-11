@@ -132,14 +132,9 @@ void wifi_manager_get_mac(char *mac_str, size_t len);
 esp_err_t wifi_manager_start_scan(const char *target_ssid);
 
 /**
- * @brief 获取扫描结果
+ * @brief wifi阻塞扫描
  */
-esp_err_t wifi_manager_get_scan_results(wifi_mgr_ap_info_t *ap_list, uint16_t *count);
-
-/**
- * @brief 检查 SSID 是否可用
- */
-bool wifi_manager_is_ssid_available(const char *ssid);
+int wifi_scan_target(const char *target_ssid);
 
 /* ==================== 配置管理 ==================== */
 

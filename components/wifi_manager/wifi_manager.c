@@ -25,7 +25,6 @@ typedef struct {
     TimerHandle_t reconnect_timer;
     bool initialized;
     esp_netif_t *sta_netif;
-    wifi_mgr_ap_info_t *scan_results;
     uint16_t scan_count;
 } wifi_manager_ctx_t;
 
@@ -96,11 +95,6 @@ void wifi_manager_deinit(void)
     
     esp_wifi_stop();
     esp_wifi_deinit();
-    
-    if (g_wifi_ctx.scan_results) {
-        free(g_wifi_ctx.scan_results);
-        g_wifi_ctx.scan_results = NULL;
-    }
     
     memset(&g_wifi_ctx, 0, sizeof(g_wifi_ctx));
 }
@@ -269,37 +263,31 @@ esp_err_t wifi_manager_start_scan(const char *target_ssid)
     return esp_wifi_scan_start(&scan_config, false);
 }
 
-esp_err_t wifi_manager_get_scan_results(wifi_mgr_ap_info_t *ap_list, uint16_t *count)
+int wifi_scan_target(const char *target_ssid)
 {
-    if (!ap_list || !count) {
-        return ESP_ERR_INVALID_ARG;
+    if (!g_wifi_ctx.initialized) {
+        return ESP_ERR_INVALID_STATE;
     }
-    
-    if (!g_wifi_ctx.scan_results || g_wifi_ctx.scan_count == 0) {
-        *count = 0;
-        return ESP_OK;
-    }
-    
-    uint16_t copy_count = (*count < g_wifi_ctx.scan_count) ? *count : g_wifi_ctx.scan_count;
-    memcpy(ap_list, g_wifi_ctx.scan_results, copy_count * sizeof(wifi_mgr_ap_info_t));
-    *count = copy_count;
-    
-    return ESP_OK;
-}
 
-bool wifi_manager_is_ssid_available(const char *ssid)
-{
-    if (!ssid || !g_wifi_ctx.scan_results) {
-        return false;
+    hal_log_info("Start WiFi scan, ssid: %s", target_ssid);
+    wifi_scan_config_t scan_config = {
+        .ssid = (uint8_t *)target_ssid,
+        .channel = 0,
+        .show_hidden = true,
+        .scan_type = WIFI_SCAN_TYPE_ACTIVE,
+    };
+
+    esp_wifi_scan_start(&scan_config, true);
+
+    uint16_t ap_num = 1;
+    wifi_ap_record_t ap_info;
+    esp_wifi_scan_get_ap_records(&ap_num, &ap_info);
+
+    if (ap_num == 0) {
+        return -127;
     }
-    
-    for (uint16_t i = 0; i < g_wifi_ctx.scan_count; i++) {
-        if (strcmp(g_wifi_ctx.scan_results[i].ssid, ssid) == 0) {
-            return true;
-        }
-    }
-    
-    return false;
+
+    return ap_info.rssi;
 }
 
 /* ==================== 配置管理实现 ==================== */
@@ -404,37 +392,10 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base, int32_t e
             
         case WIFI_EVENT_SCAN_DONE:
             hal_log_info("WIFI_EVENT_SCAN_DONE");
-            
-            uint16_t number = 0;
-            esp_wifi_scan_get_ap_num(&number);
-            
-            if (g_wifi_ctx.scan_results) {
-                free(g_wifi_ctx.scan_results);
-            }
-            
-            g_wifi_ctx.scan_results = malloc(number * sizeof(wifi_mgr_ap_info_t));
-            if (g_wifi_ctx.scan_results) {
-                wifi_ap_record_t *ap_records = malloc(number * sizeof(wifi_ap_record_t));
-                if (ap_records) {
-                    esp_wifi_scan_get_ap_records(&number, ap_records);
-                    
-                    for (uint16_t i = 0; i < number; i++) {
-                        strncpy(g_wifi_ctx.scan_results[i].ssid, (char*)ap_records[i].ssid, 
-                               sizeof(g_wifi_ctx.scan_results[i].ssid) - 1);
-                        g_wifi_ctx.scan_results[i].rssi = ap_records[i].rssi;
-                        g_wifi_ctx.scan_results[i].auth_mode = ap_records[i].authmode;
-                        g_wifi_ctx.scan_results[i].is_open = (ap_records[i].authmode == WIFI_AUTH_OPEN);
-                        hal_log_warn("ssid:%s, rssi:%d, auth_mode:%d, is_open:%d", g_wifi_ctx.scan_results[i].ssid, 
-                            g_wifi_ctx.scan_results[i].rssi, g_wifi_ctx.scan_results[i].auth_mode, g_wifi_ctx.scan_results[i].is_open);
-                    }
-                    
-                    free(ap_records);
-                }
-                g_wifi_ctx.scan_count = number;
-            }
+        
             
             if (g_wifi_ctx.event_callback) {
-                g_wifi_ctx.event_callback(WIFI_MGR_EVENT_SCAN_DONE, &number);
+                g_wifi_ctx.event_callback(WIFI_MGR_EVENT_SCAN_DONE, 0);
             }
             break;
             
