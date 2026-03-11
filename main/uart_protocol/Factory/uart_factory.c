@@ -35,13 +35,15 @@ static void uart_factory_initialize_rsp(int status);
 static void uart_factory_write_wifi_info_rsp(int status);
 static void uart_factory_read_version_rsp(void);
 static void uart_factory_read_wifi_status_rsp(void);
+static void uart_factory_rapid_test_cmd_rsp(int rssi);
 
 static void uart_factory_wifi_event_callback(wifi_mgr_event_t event, void *data)
 {
     switch (event) {
     case WIFI_MGR_EVENT_SCAN_DONE:
         {
-            uint16_t ap_num = (uint16_t)data;
+            uint16_t ap_num = 0;
+            esp_wifi_scan_get_ap_num(&ap_num);
             if (ap_num == 0) {
                 g_factory_wifi_status = FACTORY_WIFI_SSID_NOT_EXIST;
             } else {
@@ -185,4 +187,41 @@ static void uart_factory_read_wifi_status_rsp(void)
     payload[0] = (uint8_t)g_factory_wifi_status;
 
     uart_protocol_raw_send(PROTOCOL_CMD_FACTORY_READ_WIFI_STATUS_RSP, payload, sizeof(payload));
+}
+
+void uart_factory_rapid_test_cmd(uint8_t *payload, uint16_t payload_len, void *user_data)
+{
+    if (payload == NULL || payload_len < 2) {
+        hal_log_err("Invalid WiFi info payload");
+        uart_factory_rapid_test_cmd_rsp(0);
+        return;
+    }
+
+    uint8_t ssid_len = payload[0];
+    if (ssid_len == 0 || ssid_len > 15 || payload_len < (1 + ssid_len)) {
+        hal_log_err("Invalid SSID length: %d", ssid_len);
+        uart_factory_write_wifi_info_rsp(1);
+        return;
+    }
+
+    memset(ssid, 0, sizeof(ssid));
+    memcpy(ssid, &payload[1], ssid_len);
+    ssid[ssid_len] = '\0';  // 确保字符串结尾
+
+    int rssi = wifi_scan_target(ssid);
+    if (rssi == -127) {
+        hal_log_warn("SSID not found");
+        rssi = 0;
+    }
+    hal_log_debug("rssi: %d", rssi);
+    uart_factory_rapid_test_cmd_rsp(rssi);
+}
+
+static void uart_factory_rapid_test_cmd_rsp(int rssi)
+{
+    int8_t rssi_data = (int8_t)rssi;
+    uint8_t payload[1] = {0x00};
+    payload[0] = (uint8_t)rssi_data;
+
+    uart_protocol_raw_send(PROTOCOL_CMD_FACTORY_RAPID_TEST_CMD_RSP, payload, sizeof(payload));
 }
