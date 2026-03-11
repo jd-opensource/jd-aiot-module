@@ -105,6 +105,8 @@
 #define PROTOCOL_CMD_FACTORY_READ_VERSION_RSP       (0x8F03)
 #define PROTOCOL_CMD_FACTORY_READ_WIFI_STATUS       (0x0F04)
 #define PROTOCOL_CMD_FACTORY_READ_WIFI_STATUS_RSP   (0x8F04)
+#define PROTOCOL_CMD_FACTORY_RAPID_TEST_CMD         (0x0F05)
+#define PROTOCOL_CMD_FACTORY_RAPID_TEST_CMD_RSP     (0x8F05)
 
 
 void protocol_async_process(uint16_t action_id, uint8_t *payload, uint16_t payload_len, void *user_data);
