@@ -6,6 +6,7 @@ enum {
     JOYINSIDE_AI_CLOUD_STATE_START_CONNECT,
     JOYINSIDE_AI_CLOUD_STATE_CONNECT_SUCCESS,
     JOYINSIDE_AI_CLOUD_STATE_DISCONNECT,
+    JOYINSIDE_AI_CLOUD_STATE_WANT_CLOSE,
 };
 
 typedef void (*joyinside_cloud_status_cb)(int state, void *usr_ptr);
@@ -14,7 +15,7 @@ int joyinside_cloud_init(joyinside_cloud_status_cb statuscb, void *user_ptr);
 void joyinside_cloud_deinit();
 int joyinside_cloud_is_conneced();
 int joyinside_cloud_connect();
-int joyinside_cloud_disconnect();
+int joyinside_cloud_disconnect(int wait);
 char *get_botid();
 char *get_dev_token();
 char *get_uid();

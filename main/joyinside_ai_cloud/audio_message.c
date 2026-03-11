@@ -6,7 +6,6 @@
 
 #include "esp_heap_caps.h"
 #include "audio_message.h"
-#include "joyinside_websocket.h"
 #include "joyinside_log.h"
 #include "audio_message.h"
 #include "dev_info.h"
@@ -19,6 +18,8 @@
 
 #define AUDIO_FRAME_JSON_HEAD 512
 #define JWT_BUFFER_SIZE      256
+
+extern int joyinside_ws_write_text(char *text, int len);
 
 audio_message_t *audio_message_create(const char *uid) 
 {
@@ -43,7 +44,7 @@ audio_message_t *audio_message_create(const char *uid)
 int audio_message_send(void *ctx, audio_message_t *msg, 
                       const uint8_t *audio_data, size_t data_len) {
     //joyinside_log_debug("start send audio(%d).", data_len);
-    if (!ctx || !msg || !audio_data || data_len == 0) {
+    if (!msg || !audio_data || data_len == 0) {
         joyinside_log_err("Invalid parameters, audio_message_send");
         return -1;
     }
@@ -73,7 +74,7 @@ int audio_message_send(void *ctx, audio_message_t *msg,
     }
 
     //printf("audio send(%d): %s\n", json_len, msg->send_buffer);
-    if (joyinside_ws_write_text(ctx, (uint8_t *)msg->send_buffer, json_len, 200) != 0 ) {
+    if (joyinside_ws_write_text(msg->send_buffer, json_len) != 0 ) {
         joyinside_log_err("joyinside_ws_write_text err.\n");
         return -1;
     }
@@ -111,7 +112,7 @@ int audio_init_mcp_event_send(void *ctx, audio_message_t *msg)
         msg->mid, global_get_did(), botid, dev_token);
     
     printf("mcp json_str: %s\n", json_str);
-    ret = joyinside_ws_write_text(ctx, json_str, strlen((char *)json_str), 100);
+    ret = joyinside_ws_write_text((char *)json_str, strlen((char *)json_str));
     if (ret != 0) {
         heap_caps_free(json_str);
         joyinside_log_err("Failed to send WebSocket message: %d", ret);
@@ -165,6 +166,7 @@ int audio_init_event_send(void *ctx, audio_message_t *msg)
                     "\"eventType\":\"CLIENT_VOICE_CHAT_UPDATE\","
                     "\"eventData\":{"
                         "\"audio\":{"
+                            "\"binary\": true,"
                             "\"output\":{\"codec\":\"opus\",\"frameSizeMs\":\"60\",\"sampleRate\":\"16000\"},"
                             "\"input\":{\"codec\":\"%s\",\"sampleRate\":\"16000\"}"
                         "},"
@@ -181,7 +183,7 @@ int audio_init_event_send(void *ctx, audio_message_t *msg)
             "}",
             msg->mid, AUDIO_FOMART, did?did:"", botid, jwt_data);
     printf("Init json_str: %s\n", json_str);
-    ret = joyinside_ws_write_text(ctx, json_str, strlen((char *)json_str), 100);
+    ret = joyinside_ws_write_text((char *)json_str, strlen((char *)json_str));
     if (ret != 0) {
         heap_caps_free(json_str);
         joyinside_log_err("Failed to send WebSocket message: %d", ret);
@@ -202,7 +204,7 @@ int audio_ping_send(void *ctx, audio_message_t *msg)
         "{\"mid\":\"%s\",\"contentType\":\"PING\"}", 
         msg->mid);
 
-    int ret = joyinside_ws_write_text(ctx, json_str, strlen((char *)json_str), 100);
+    int ret = joyinside_ws_write_text((char *)json_str, strlen((char *)json_str));
     if (ret < 0) {
         //free(json_str);
         joyinside_log_err("Failed to send WebSocket message: %d", ret);
@@ -216,7 +218,7 @@ int audio_ping_send(void *ctx, audio_message_t *msg)
 
 int audio_finish_event_send(void *ctx, audio_message_t *msg)
 {
-    uint8_t *json_str = (uint8_t *)heap_caps_malloc(1024, MALLOC_CAP_SPIRAM);
+    char *json_str = (char *)heap_caps_malloc(1024, MALLOC_CAP_SPIRAM);
     if (!json_str) {
         return -1;
     }
@@ -225,7 +227,7 @@ int audio_finish_event_send(void *ctx, audio_message_t *msg)
         "\"content\": {\"eventType\": \"CLIENT_AUDIO_FINISH\"}}", 
         msg->mid);
 
-    int ret = joyinside_ws_write_text(ctx, json_str, strlen((char *)json_str), 100);
+    int ret = joyinside_ws_write_text((char *)json_str, strlen((char *)json_str));
     if (ret != 0) {
         heap_caps_free(json_str);
         joyinside_log_err("Failed to send WebSocket message: %d", ret);
@@ -237,7 +239,7 @@ int audio_finish_event_send(void *ctx, audio_message_t *msg)
 
 int audio_interrupt_send(void *ctx, audio_message_t *msg)
 {
-    uint8_t *json_str = (uint8_t *)heap_caps_malloc(1024, MALLOC_CAP_SPIRAM);
+    char *json_str = (char *)heap_caps_malloc(1024, MALLOC_CAP_SPIRAM);
     if (!json_str) {
         return -1;
     }
@@ -246,7 +248,7 @@ int audio_interrupt_send(void *ctx, audio_message_t *msg)
                 "{\"mid\":\"%s\",\"contentType\":\"EVENT\","
                     "\"content\":{\"eventType\":\"CLIENT_INTERRUPT\"}}", msg->mid);
     printf("interrup message: %s\n", json_str);
-    int ret = joyinside_ws_write_text(ctx, json_str, strlen((char *)json_str), 100);
+    int ret = joyinside_ws_write_text(json_str, strlen((char *)json_str));
     if (ret != 0) {
         heap_caps_free(json_str);
         joyinside_log_err("Failed to send WebSocket message: %d", ret);
