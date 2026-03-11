@@ -68,6 +68,10 @@
 #define PROTOCOL_CMD_TIMER_SWITCH               (0x0109)
 #define PROTOCOL_CMD_TIMER_SWITCH_RSP           (0x8109)
 
+
+#define PROTOCOL_CMD_RESET_NOTIFY_REQ           (0x010A)
+#define PROTOCOL_CMD_RESET_NOTIFY_RSP           (0x810A)
+
 // Spec
 #define PROTOCOL_CMD_PROP_READ                  (0x0304)
 #define PROTOCOL_CMD_PROP_READ_RSP              (0x8304)

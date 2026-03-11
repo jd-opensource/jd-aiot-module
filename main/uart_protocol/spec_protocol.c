@@ -16,6 +16,7 @@
 #include "wifi_manager.h"
 //#include "esp_board_init.h"
 #include "board.h"
+#include "afe.h"
 
 #include "object_model.h"
 
@@ -226,7 +227,7 @@ static void protocol_prop_change_speaker_vol(uint8_t vol)
     return;
 }
 
-static void protocol_prop_change_speaker_mute(int enable)
+void protocol_prop_change_speaker_mute(int enable)
 {
     if (!joyinside_iot_cloud_is_connected() || !global_get_did()) {
         return;
@@ -456,7 +457,7 @@ void protocol_prop_notify(uint8_t *payload, uint16_t payload_len, void *user_dat
     infos[8].siid = AC_SRV_SPEAKER;
     infos[8].piid = AC_PIID_MUTE;
     vals[8].type = XIOT_PROPERTY_TYPE_BOOL;
-    vals[8].u = 0;
+    vals[8].u = board_is_enable();
     
     for (uint8_t i = 0; i < count; i++) {
         infos[i+9].did = global_get_did();
@@ -681,7 +682,7 @@ void protocol_prop_read(const char *id, xiot_query_read_prop_params_t *read_prop
                 (p_result->prop_result + p_result->index)->status = 0;
                 (p_result->prop_result + p_result->index)->description = "OK";
                 (p_result->prop_result + p_result->index)->val.type = XIOT_PROPERTY_TYPE_BOOL;
-                (p_result->prop_result + p_result->index)->val.u = 0;
+                (p_result->prop_result + p_result->index)->val.u = board_is_enable()?1:0;
                 p_result->index ++;
                 break;
             default:
@@ -920,6 +921,7 @@ void protocol_prop_write_rsp_cb(uint8_t *payload, uint16_t payload_len, void *us
 }
 
 extern void joyinside_set_vol(int vol);
+extern void audio_mute_enable(bool enable);
 void protocol_prop_write(const char *id, xiot_query_write_prop_params_t *write_prop_params)
 {
     if (!id || !write_prop_params) {
@@ -970,6 +972,7 @@ void protocol_prop_write(const char *id, xiot_query_write_prop_params_t *write_p
                 protocol_prop_change_speaker_vol(volume);
             } else if (info->piid == AC_PIID_MUTE) {
                 bool mute = (bool)val->u;
+                audio_mute_enable(mute);
                 protocol_prop_change_speaker_mute(mute?1:0);
             }
         } else if (info->siid == XIOT_SRV_TIMER) {

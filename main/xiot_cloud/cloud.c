@@ -471,7 +471,7 @@ static void xcp_msg(void *ctx, xiot_cloud_msg_t *msg, void *param)
             joyinside_log_warn("XioT cloud has some error, need device drop this message.");
             joyinside_log_warn("This error is muti owerid need first to unbind user by device config.");
             joyinside_log_warn("Hangxinyu promise fix the error on 2026.03.15.");
-            //joyinside_set_event(JOYINSIDE_EVENT_RESET);
+            joyinside_set_event(JOYINSIDE_EVENT_RESET);
         }
     }break;
     case XIOT_MSG_TYPE_IQ_RESULT_GET_TIMESTAMP:

@@ -409,22 +409,17 @@ void protocol_inter_local_dialogue(uint8_t *data, uint16_t len, void *user_data)
     uart_protocol_raw_send(PROTOCOL_CMD_AUDIO_INTERUPTION_RSP, NULL, 0);
 }
 
+extern void protocol_prop_change_speaker_mute(int enable);
+extern void audio_mute_enable(bool enable);
 void protocol_mute_enable(uint8_t *data, uint16_t len, void *user_data)
 {
-    uint8_t enable = data[0];
+    bool enable = data[0]?true:false;
     joyinside_log_debug(">>>>>>>>>>> mic status: %d", enable);
-    set_mic_status(enable);
-    board_enable(enable?true:false);
-    if ( !enable ) {
-        joyinside_cloud_disconnect(0);
-    }
-      
-    uint8_t payload[1] = {0x00};
-    payload[0] = 0x00;
-
+    audio_mute_enable(enable);
     
+    uart_protocol_raw_send(PROTOCOL_CMD_AUDIO_MIC_ENABLE_RSP, NULL, 0);
 
-    uart_protocol_raw_send(PROTOCOL_CMD_AUDIO_MIC_ENABLE_RSP, payload, 1);
+    protocol_prop_change_speaker_mute(enable);
 }
 
 void protocol_audio_stop(uint8_t *data, uint16_t len, void *user_data)
@@ -458,6 +453,11 @@ void protocol_write_model_status(uint8_t *data, uint16_t len, void *user_data)
     //uart_protocol_send(PROTOCOL_CMD_MODEL_STATUS_CHANGE, PROTOCOL_CMD_MODEL_STATUS_CHANGE_RSP, payload, 1, 0, NULL, NULL);
     uart_protocol_raw_send(PROTOCOL_CMD_MODEL_STATUS_CHANGE, payload, 1);
 
+}
+
+void protocol_reset_notify()
+{
+    uart_protocol_raw_send(PROTOCOL_CMD_RESET_NOTIFY_REQ, NULL, 0);
 }
 
 void protocol_write_talk_status(uint8_t *data, uint16_t len, void *user_data)
