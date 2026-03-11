@@ -3,12 +3,13 @@
 #include <stdbool.h>
 #include "esp_system.h"
 #include "esp_mac.h"
-#include "esp_heap_caps.h"
 
 #include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "esp_heap_caps.h"
 
 // #include "cloud.h"
-#include "joyinside_http.h"
+#include "hal_http.h"
 #include "joyinside_log.h"
 #include "esp_ota_ops.h"
 #include "ota.h"
@@ -108,7 +109,7 @@ static void ota_thread(void *p)
     assert(err == ESP_OK);
 
     if (_url) {
-        ret = joyinside_http_download(_url, 0, -1, -1, ota_recv_cb, (void *)handle);
+        ret = hal_http_download(_url, 0, -1, -1, ota_recv_cb, (void *)handle);
 
         int retry_cnt = 0;
         while (!_err && (ret != 0) && (_img_size > 0) && (_download_size < _img_size)) {
@@ -119,8 +120,8 @@ static void ota_thread(void *p)
             }
 
             joyinside_log_err("ota fail, retry(%d) next 4000 ms interval", retry_cnt);
-            vTaskDelay(4000 / portTICK_PERIOD_MS);
-            ret = joyinside_http_download(_url, 0, _download_size, _img_size, ota_recv_cb, (void *)handle);
+            vTaskDelay(pdMS_TO_TICKS(4000));
+            ret = hal_http_download(_url, 0, _download_size, _img_size, ota_recv_cb, (void *)handle);
         }
 
         if ((ret != 0) || (_err != 0)) {
@@ -163,7 +164,7 @@ static void ota_thread(void *p)
     if (ret == 0) {
         _ota_cb(_usr_data, OTA_STATE_SUCCESS, 0, 100);
         joyinside_log_info("ota success, wait system restart after 3 seconds");
-        vTaskDelay(3000 / portTICK_PERIOD_MS);
+        vTaskDelay(pdMS_TO_TICKS(3000));
         esp_restart();
     } else {
         joyinside_log_err("ota fail, end exit");
@@ -210,7 +211,8 @@ void ota_start(const char *url, ota_cb_t cb, char *md5, void *usr_data)
     _ota_cb = cb;
     _usr_data = usr_data;
     TaskHandle_t handle;
-    xTaskCreate(ota_thread, "ota", 4096, NULL, 4, &handle);
+    //xTaskCreate(ota_thread, "ota", 4096, NULL, 4, &handle);
+    xTaskCreatePinnedToCoreWithCaps(ota_thread, "ota", 4 * 1024, NULL, 4, &handle, tskNO_AFFINITY, MALLOC_CAP_INTERNAL);
     _ota_thread = (void *)handle;
 }
 
