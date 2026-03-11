@@ -273,9 +273,9 @@ esp_err_t timer_manager_init(void)
 /**
  * @brief evloop定时器回调函数，用于检查和执行定时任务
  *
- * @param usr_data 用户数据（未使用）
+ * @param user_data 用户数据（未使用）
  */
-static void timer_scheduler_evloop_callback(void *usr_data)
+static void timer_scheduler_evloop_callback(void *user_data)
 {
     time_t current_time;
     time(&current_time);
@@ -290,6 +290,13 @@ static void timer_scheduler_evloop_callback(void *usr_data)
 
     DL_FOREACH_SAFE(g_timer_manager.head, elt, tmp) {
         if (elt->next_execution > current_time) {
+            break;
+        }
+        if (elt->next_execution < current_time - 60) {
+            hal_log_info("Oneshot task %s completed, removing", elt->task.name);
+            DL_DELETE(g_timer_manager.head, elt);
+            g_timer_manager.task_count--;
+            free(elt);
             break;
         }
 
