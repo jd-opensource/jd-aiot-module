@@ -197,22 +197,15 @@ static void uart_factory_read_wifi_status_rsp(void)
 
 void uart_factory_rapid_test_cmd(uint8_t *payload, uint16_t payload_len, void *user_data)
 {
-    if (payload == NULL || payload_len < 2) {
+    if (payload == NULL) {
         joyinside_log_err("Invalid WiFi info payload");
         uart_factory_rapid_test_cmd_rsp(0);
         return;
     }
-
-    uint8_t ssid_len = payload[0];
-    if (ssid_len == 0 || ssid_len > 15 || payload_len < (1 + ssid_len)) {
-        joyinside_log_err("Invalid SSID length: %d", ssid_len);
-        uart_factory_write_wifi_info_rsp(1);
-        return;
-    }
-
+    
     memset(ssid, 0, sizeof(ssid));
-    memcpy(ssid, &payload[1], ssid_len);
-    ssid[ssid_len] = '\0';  // 确保字符串结尾
+    memcpy(ssid, payload, payload_len);
+    ssid[payload_len] = '\0';  // 确保字符串结尾
 
     int rssi = wifi_scan_target(ssid);
     if (rssi == -127) {
