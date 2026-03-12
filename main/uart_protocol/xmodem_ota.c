@@ -260,7 +260,7 @@ int xiot_check_ota_message(xiot_props_t *p, xiot_ota_param_t *param)
             if (p->vals[i].type != XIOT_PROPERTY_TYPE_STRING) {
                 joyinside_log_err("piid(%d)->md5 val_type(%d) not string", AC_PIID_MD5, p->vals[i].type);
             }
-            strncpy(param->md5, p->vals[i].s, sizeof(param) - 1);
+            strncpy(param->md5, p->vals[i].s, sizeof(param->md5) - 1);
             param->md5[XMODEM_OTA_MD5_MAX_LEN] = '\0';
         } else if (p->infos[i].piid == AC_PIID_URL) {
             if (p->vals[i].type != XIOT_PROPERTY_TYPE_STRING) {

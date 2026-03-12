@@ -20,12 +20,12 @@ int xmodem_stop(void);
 #define XMODEM_OTA_SHA256_MAX_LEN           (64)
 
 typedef struct {
-    char url[XMODEM_OTA_URL_MAX_LEN];
-    char version[XMODEM_OTA_VERSION_MAX_LEN];
-    char md5[XMODEM_OTA_MD5_MAX_LEN];
-    char sha256[XMODEM_OTA_SHA256_MAX_LEN];
-    char type[XMODEM_OTA_TYPE_MAX_LEN];
-    char fireware_path[XMODEM_OTA_FIREWARE_NAME_MAX_LEN];
+    char url[XMODEM_OTA_URL_MAX_LEN + 1];
+    char version[XMODEM_OTA_VERSION_MAX_LEN + 1];
+    char md5[XMODEM_OTA_MD5_MAX_LEN + 1];
+    char sha256[XMODEM_OTA_SHA256_MAX_LEN + 1];
+    char type[XMODEM_OTA_TYPE_MAX_LEN + 1];
+    char fireware_path[XMODEM_OTA_FIREWARE_NAME_MAX_LEN + 1];
     uint32_t crc32;
     uint32_t fireware_size;
 } xiot_ota_param_t;
