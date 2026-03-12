@@ -101,7 +101,7 @@ bool multi_dialogue_is_enable()
 
 static void flash_mount_init()
 {
-    esp_vfs_spiffs_conf_t conf = {
+    esp_vfs_spiffs_conf_t voice_conf = {
         .base_path = "/v",              // 文件系统的挂载点
         .partition_label = "voice",         // 使用分区表中第一个子类型为 'spiffs' 的分区
         .max_files = 5,                     // 同时打开的最大文件数
@@ -109,17 +109,35 @@ static void flash_mount_init()
     };
 
     // 挂载SPIFFS分区
-    esp_err_t ret = esp_vfs_spiffs_register(&conf);
+    esp_err_t ret = esp_vfs_spiffs_register(&voice_conf);
     if (ret != ESP_OK) {
-        joyinside_log_err("Failed to mount SPIFFS (%s)", esp_err_to_name(ret));
+        joyinside_log_err("Failed to mount voice SPIFFS (%s)", esp_err_to_name(ret));
+        return;
+    }
+
+    esp_vfs_spiffs_conf_t mcu_conf = {
+        .base_path = "/mcu",              // 文件系统的挂载点
+        .partition_label = "mcu",         // 使用分区表中第一个子类型为 'spiffs' 的分区
+        .max_files = 3,                     // 同时打开的最大文件数
+        .format_if_mount_failed = true,    // 如果挂载失败，自动格式化分区
+    };
+
+    // 挂载SPIFFS分区
+    ret = esp_vfs_spiffs_register(&mcu_conf);
+    if (ret != ESP_OK) {
+        joyinside_log_err("Failed to mount mcu SPIFFS (%s)", esp_err_to_name(ret));
         return;
     }
 
     // 可选：获取分区信息并打印
     size_t total = 0, used = 0;
-    ret = esp_spiffs_info(NULL, &total, &used);
+    ret = esp_spiffs_info(voice_conf.partition_label, &total, &used);
     if (ret == ESP_OK) {
-        joyinside_log_info("Partition size: total: %d, used: %d", total, used);
+        joyinside_log_info("Partition %s size: total: %d, used: %d", voice_conf.partition_label, total, used);
+    }
+    ret = esp_spiffs_info(mcu_conf.partition_label, &total, &used);
+    if (ret == ESP_OK) {
+        joyinside_log_info("Partition %s size: total: %d, used: %d", mcu_conf.partition_label, total, used);
     }
 }
 
@@ -258,7 +276,7 @@ static void joyinside_info_check(int event, void *params)
 #if 0
     case JOYINISDE_INFO_STATE_NOT_BOTID:
         joyinside_log_info("Not find the botid, start to proper init.");
-        joyinside_set_event(JOYINSIDE_EVENT_PRPARE_INIT);
+        joyinside_set_event(JOYINSIDE_EVENT_PROPARE_INIT);
         break;
 #endif
     case JOYINSIDE_INFO_STATE_NOT_DID:
@@ -385,7 +403,7 @@ static void net_ready(int event, void *params)
     
     //WIFI Ready
     set_system_status(JOYINSIDE_SYSTEM_STATUES_CONFIGED_WIFIED_AND_INIT);
-    joyinside_set_event(JOYINSIDE_EVENT_PRPARE_INIT);
+    joyinside_set_event(JOYINSIDE_EVENT_PROPARE_INIT);
 
     return;
 }
@@ -403,21 +421,22 @@ static void connect_cloud()
     //joyinside_cloud_start_connect();
 }
 
+#define REQUESET_TRY_MAX 3
 #define TMP_MAX_LEN 1024
 extern int request_public_config(char *url, char **devcert_url);
 extern int request_dev_cert(char *token, char *url);
 extern int request_botid(char *acccesskey_id, char *accesskey_secert, char *did, char *vendorid);
-void propare_init_task(void *p)
+void prepare_init_task(void *p)
 {
-    int n_event = -1;
+    int n_event = -1, try_times = 0;;
     char *dev_cert_url = NULL;
     char *tmp = (char *)heap_caps_malloc(TMP_MAX_LEN, MALLOC_CAP_SPIRAM);
     if ( !tmp ) {
-        joyinside_log_err("OOM at alloc(%d) url buffer int propare init.", TMP_MAX_LEN);
+        joyinside_log_err("OOM at alloc(%d) url buffer int prepare init.", TMP_MAX_LEN);
         //usleep(10);
         vTaskDelay(pdMS_TO_TICKS(500));
-        n_event = JOYINSIDE_EVENT_PRPARE_INIT;
-        goto propare_init_task_end;
+        n_event = JOYINSIDE_EVENT_PROPARE_INIT;
+        goto prepare_init_task_end;
     }
 
     //request iot info
@@ -430,28 +449,33 @@ void propare_init_task(void *p)
         if (get_info_by_key(JOYINSIDE_KV_CONFIG_REQUEST_URL, tmp, TMP_MAX_LEN) != JOYINSIDE_OK) {
             joyinside_log_err("Get config request url error.");
             n_event = JOYINSIDE_EVENT_INFO_CHECK;//not find bind info, jump the info check
-            goto propare_init_task_end;
+            goto prepare_init_task_end;
         }
         print_mem("init task");
-        if (request_public_config(tmp, &dev_cert_url) != JOYINSIDE_OK ) {
-            joyinside_log_err("Request public config error.");
-            n_event = JOYINSIDE_EVENT_PRPARE_INIT;
-            goto propare_init_task_end;
+        try_times = 0;
+        while ( try_times++ < REQUESET_TRY_MAX) {
+            if (request_public_config(tmp, &dev_cert_url) == JOYINSIDE_OK ) {
+                break;
+            }
         }
-
+        if (dev_cert_url == NULL) {
+            joyinside_log_err("Request public config error.");
+            n_event = JOYINSIDE_EVENT_PROPARE_INIT;
+            goto prepare_init_task_end;
+        }
         joyinside_log_info("Request dev_cert_url: %s", dev_cert_url?dev_cert_url:"NULL");
 
         if (dev_cert_url && global_get_cert_token()) {
             joyinside_log_debug("Need to request dev cert.");
             if (request_dev_cert(global_get_cert_token(), dev_cert_url) != JOYINSIDE_OK) {
                 joyinside_log_err("Failed to request the dev cert");
-                n_event = JOYINSIDE_EVENT_PRPARE_INIT;
-                goto propare_init_task_end;
+                n_event = JOYINSIDE_EVENT_PROPARE_INIT;
+                goto prepare_init_task_end;
             }
         } else {
             joyinside_log_err("not the dev_cert_url or token.");
             n_event = JOYINSIDE_EVENT_INFO_CHECK;//not find bind info, jump the info check
-            goto propare_init_task_end;
+            goto prepare_init_task_end;
         }
 
         print_mem("init task2");
@@ -463,23 +487,29 @@ void propare_init_task(void *p)
         if (get_info_by_key(JOYINSIDE_KV_JOYINSIDE_ACCESSKEY_ID, accesskey_id, sizeof(accesskey_id)) != JOYINSIDE_OK) {
             joyinside_log_err("Get accesskey_id error.");
             n_event = JOYINSIDE_EVENT_INFO_CHECK; //not find bind info, jump the info check
-            goto propare_init_task_end;
+            goto prepare_init_task_end;
         }
         if (get_info_by_key(JOYINSIDE_KV_JOYINSIDE_ACCESSKEY_SECERT, accesskey_secert, sizeof(accesskey_secert)) != JOYINSIDE_OK) {
             joyinside_log_err("Get accesskey_id error.");
             n_event = JOYINSIDE_EVENT_INFO_CHECK; //not find bind info, jump the info check
-            goto propare_init_task_end;
+            goto prepare_init_task_end;
         }
         if (get_info_by_key(JOYINSIDE_KV_JOYINSIDE_VENDORID, vendorid, sizeof(vendorid)) != JOYINSIDE_OK ) {
             joyinside_log_err("Get accesskey_id error.");
             n_event = JOYINSIDE_EVENT_INFO_CHECK; //not find bind info, jump the info check
-            goto propare_init_task_end;
+            goto prepare_init_task_end;
         }
-        
-        if (request_botid(accesskey_id, accesskey_secert, global_get_did(), vendorid) != JOYINSIDE_OK ) {
+        try_times = 0;
+        while (try_times++ < REQUESET_TRY_MAX) {
+            if (request_botid(accesskey_id, accesskey_secert, global_get_did(), vendorid) == JOYINSIDE_OK) {
+                break;
+            }
+            joyinside_log_err("Request botid %d times error.", try_times);
+        }
+        if (get_info_by_key(JOYINSIDE_KV_JOYINSIDE_BOTID, tmp, TMP_MAX_LEN) != JOYINSIDE_OK) {
             joyinside_log_err("Request botid error.");
-            n_event = JOYINSIDE_EVENT_PRPARE_INIT;
-            goto propare_init_task_end;
+            n_event = JOYINSIDE_EVENT_PROPARE_INIT;
+            goto prepare_init_task_end;
         }
     }
     #endif
@@ -490,7 +520,7 @@ void propare_init_task(void *p)
         _global->fisrt = 0;
     }
 
-propare_init_task_end:
+prepare_init_task_end:
     if (tmp) {
         heap_caps_free(tmp);
     }
@@ -504,21 +534,21 @@ propare_init_task_end:
     return;
 }
 
-static void joyinside_propare_init(int event, void *params)
+static void joyinside_prepare_init(int event, void *params)
 {
-    print_mem("joyinside_propare_init");
+    print_mem("joyinside_prepare_init");
 #if 0
-    propare_init_task(NULL);
+    prepare_init_task(NULL);
 #else
 #define INIT_TASK_STACK (8*1024)  
-   // int ret = xTaskCreate(propare_init_task, "init_task", INIT_TASK_STACK, NULL, 4, NULL);
-    int ret = xTaskCreatePinnedToCoreWithCaps(propare_init_task, "init_task", 
+   // int ret = xTaskCreate(prepare_init_task, "init_task", INIT_TASK_STACK, NULL, 4, NULL);
+    int ret = xTaskCreatePinnedToCoreWithCaps(prepare_init_task, "init_task", 
             8 * 1024, NULL, 4, NULL, tskNO_AFFINITY, MALLOC_CAP_INTERNAL);
     if (ret != pdPASS) {
         print_mem("init task failed");
         joyinside_log_err("Create proare init task error: %d", ret);
     }
-    print_mem("joyinside_propare_init 2");
+    print_mem("joyinside_prepare_init 2");
     return;
 #endif
 }
@@ -768,7 +798,7 @@ struct event_hander events[] = {
     {JOYINSIDE_EVENT_START_WIFI_CONNECT, wifi_connect_start},   //开始连接WIFI
     //{JOYINSIDE_EVENT_WIFI_CONNECTING, NULL},                    //WIFI正在连接，不处理
     //{JOYINSIDE_EVENT_WIFI_CONNECTED, NULL},                     //WIFI连接成功不处理
-    {JOYINSIDE_EVENT_PRPARE_INIT, joyinside_propare_init},      //设备初始化准备
+    {JOYINSIDE_EVENT_PROPARE_INIT, joyinside_prepare_init},      //设备初始化准备
     {JOYINSIDE_EVENT_WIFI_NET_READY, net_ready},                //获取IP和一切正常后，开始连接正常业务逻辑处理
     {JOYINSIDE_EVENT_NTP_SYNC_SUCCESS, net_ready},              //获取NTP时间成功
     {JOYINSIDE_EVENT_CONNECT_CLOUD, connect_cloud},             //
@@ -922,7 +952,7 @@ void joyinside_cloud_status(int state, void *usr_ptr)
     case JOYINSIDE_AI_CLOUD_STATUS_INIT:
         break;
     case JOYINSIDE_AI_CLOUD_STATUS_INFO_CHECK:
-        joyinside_set_event(JOYINSIDE_EVENT_PRPARE_INIT);
+        joyinside_set_event(JOYINSIDE_EVENT_PROPARE_INIT);
         break;
     case JOYINSIDE_AI_CLOUD_STATE_START_CONNECT:
         //joyinside_set_event(JOYINSIDE_EVENT_AI_CLOUD_CONNECTED);

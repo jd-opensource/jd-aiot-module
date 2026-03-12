@@ -274,14 +274,14 @@ int xiot_check_ota_message(xiot_props_t *p, xiot_ota_param_t *param)
                 joyinside_log_err("piid(%d)->type val_type(%d) not string", AC_PIID_FIRMWARE_TYPE, p->vals[i].type);
                 return -1;
             }
-            strncpy(param->type, p->vals->s, sizeof(param->type) - 1);
+            strncpy(param->type, p->vals[i].s, sizeof(param->type) - 1);
             param->type[XMODEM_OTA_TYPE_MAX_LEN] = '\0';
         } else if (p->infos[i].piid == AC_PIID_FILE_SIZE) {
-            if (p->vals[i].type != XIOT_PROPERTY_TYPE_NUMBER) {
+            if (p->vals[i].type != XIOT_PROPERTY_TYPE_INT32) {
                 joyinside_log_err("piid(%d)->size val_type(%d) not int32", AC_PIID_FILE_SIZE, p->vals[i].type);
                 return -1;
             }
-            param->fireware_size = p->vals[i].f;
+            param->fireware_size = p->vals[i].i;
         } else if (p->infos[i].piid == AC_PIID_SHA256) {
             if (p->vals[i].type != XIOT_PROPERTY_TYPE_STRING) {
                 joyinside_log_err("piid(%d)->sha256 val_type(%d) not string", AC_PIID_SHA256, p->vals[i].type);

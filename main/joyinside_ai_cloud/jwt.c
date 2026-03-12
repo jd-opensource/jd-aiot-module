@@ -82,7 +82,7 @@ static char* base64url_encode(const unsigned char* input, size_t input_len, size
     return output;
 }
 
-#define BOTID_REGISTER_PAYLOAD_SIZE     64
+#define BOTID_REGISTER_PAYLOAD_SIZE     128
 #define BOTID_REGISTER_BUFFER_SIZE      256
 #define SIGNATURE_MAX_SIZE              32
 

@@ -38,7 +38,7 @@
 
 #define AUDIO_SEND_EVENT_ID (0x01 << 0)
 
-#define AUDIO_NOT_TALK_DEFAULT_TIMEOUT (30*1000)
+#define AUDIO_NOT_TALK_DEFAULT_TIMEOUT (15*1000)
 
 struct joyinside {
     joyinside_cloud_status_cb status_cb;
@@ -233,16 +233,16 @@ static void joyinside_event_process(cJSON *content_obj)
             joyinside_log_err("The TTS_SENTENCE_START text is empty.");
             return;
         }
-
         joyinside_log_debug("The TTS_SENTENCE_START text is: %s\n", text_obj->valuestring);
 
         protocol_write_tts_sentence((uint8_t *)text_obj->valuestring, strlen(text_obj->valuestring), NULL);
 
-     } else if((strlen("CALL_AGENT_START_EVENT") == strlen(eventType_obj->valuestring)) &&
+    } else if((strlen("INTERRUPT") == strlen(eventType_obj->valuestring)) &&
+        (strncmp( eventType_obj->valuestring, "INTERRUPT", strlen(eventType_obj->valuestring)) == 0)) {
+            joyinside_log_debug(">>>>>INTERRUPT");
+            joyinside_timer_reset(_g_joyinside->disconnect_timer, _g_joyinside->disconnect_timeout);
+    else if((strlen("CALL_AGENT_START_EVENT") == strlen(eventType_obj->valuestring)) &&
         (strncmp( eventType_obj->valuestring, "CALL_AGENT_START_EVENT", strlen(eventType_obj->valuestring)) == 0)) {
-            //CALL_AGENT_START_EVENT
-            //joyinside_player_play_wav_file("/v/d/s.wav");
-            joyinside_log_debug(">>>>>CALL_AGENT_START_EVENT");
     } else {
         joyinside_log_debug(">>Not need process this event.");
         printf("this event: %s\n", cJSON_PrintUnformatted(content_obj));
@@ -253,7 +253,7 @@ static void joyinside_event_process(cJSON *content_obj)
 
 static void cloud_recv_process(cJSON *root)
 {
-    //printf("cloud recv process:\n%s\n", cJSON_Print(root));
+    //printf("cloud recv process:\n%s\n", cJSON_PrintUnformatted(root));
     cJSON *code = cJSON_GetObjectItem(root, "code");
     if (!code || !cJSON_IsNumber(code)) {
         joyinside_log_debug("Not find code.");

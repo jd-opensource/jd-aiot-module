@@ -4,6 +4,7 @@
 #include <stdint.h>
 
 #include "mbedtls/md.h"
+#include "mbedtls/md5.h"
 
 #include "joyinside_err.h"
 #include "joyinside_log.h"
@@ -97,4 +98,21 @@ char* bytes_to_hex(const uint8_t* bytes, int length)
     hex_string[length * 2] = '\0';
     
     return hex_string;
+}
+
+int md5_sum(char *data, int len, char hash[33])
+{
+    unsigned char _hash_hex[16] = {0x00};
+    mbedtls_md5_context _md5_ctx;
+    mbedtls_md5_init(&_md5_ctx);
+    mbedtls_md5_starts(&_md5_ctx);
+    mbedtls_md5_update(&_md5_ctx, (unsigned char *)data, len);
+    mbedtls_md5_finish(&_md5_ctx, _hash_hex);
+    mbedtls_md5_free(&_md5_ctx);
+    
+    for (int i = 0; i < 16; i++) {
+        sprintf(hash + (i * 2), "%02x", _hash_hex[i]);
+    }
+    hash[32] = '\0';
+    return 0;
 }

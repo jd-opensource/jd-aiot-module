@@ -17,4 +17,6 @@ joyinside_err_t hmac_md5_sign(const unsigned char *key, size_t key_len, const un
 
 char* bytes_to_hex(const uint8_t* bytes, int length);
 
+int md5_sum(char *data, int len, char hash[33]);
+
 #endif

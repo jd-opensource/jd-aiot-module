@@ -11,6 +11,7 @@
 #include "joyinside_kv.h"
 #include "dev_info.h"
 #include "joyinside_err.h"
+#include "joyinside_hmac.h"
 
 #include "cJSON.h"
 
@@ -51,7 +52,7 @@ request_botid_cb_end:
     if (root_obj) {
         cJSON_Delete(root_obj);
     }
-    return len;
+    return (ret == 0)?len:0;
 }
 
 static int get_token_cb(void *param, unsigned char *buf, int len, int offset, int content_length)
@@ -105,10 +106,15 @@ static int get_token_cb(void *param, unsigned char *buf, int len, int offset, in
             "Authorization: Bearer %s\r\n"
             "Content-Type: application/json; charset=utf-8", token_obj->valuestring);
 
+    char _did_md5[33] = {0x00};
+    char *_did = global_get_did();
+    if (_did) {
+        md5_sum(_did, strlen(_did), _did_md5);
+    }
     snprintf(request_json, 1024,
-            "{\"appId\": \"%s\",\"deviceId\":\"%s\","
+            "{\"appId\": \"%s\",\"deviceId\":\"%s#%s\","
              "\"type\":\"APP_ROBOT\",\"vendorId\":\"%s\","
-             "\"name\":\"jd_test\"}", appid, global_get_did()?global_get_did():"NULL", vendorid);
+             "\"name\":\"JD_AIoT\"}", appid, _did, _did_md5, vendorid);
 
     printf("reqeuest botid json: %s\n", request_json);
 
