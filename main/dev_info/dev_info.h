@@ -8,18 +8,20 @@ extern "C" {
 #endif
 #define USE_XIOT_CLOUD
 
-#define JOYINSIDE_KV_SSID                   "ssid"
-#define JOYINSIDE_KV_PSK                    "psk"
+#define JOYINSIDE_KV_SSID                       "ssid"
+#define JOYINSIDE_KV_PSK                        "psk"
 
 #define JOYINSIDE_KV_DEV_DID                    "did"
 #define JOYINSIDE_KV_JOYINSIDE_BOTID            "botid"
 #define JOYINSIDE_KV_JOYINSIDE_APPID            "appid"
-#define JOYINSIDE_KV_JOYINSIDE_VENDORID           "vendorid"
+#define JOYINSIDE_KV_JOYINSIDE_VENDORID         "vendorid"
 #define JOYINSIDE_KV_JOYINSIDE_ACCESSKEY_ID     "accessKeyID"
 #define JOYINSIDE_KV_JOYINSIDE_ACCESSKEY_SECERT "accessKeySecert"
 
 
 #define JOYINSIDE_KV_TIMER_CONFIG               "timer_blob"
+#define JOYINSIDE_KV_JOYINSIDE_MUTLI_DIALOG     "mutli"
+#define JOYINSIDE_KV_JOYINSIDE_TALK_TIMEOUT     "tk_to"     //talk timeout
 
 #define JOYINSIDE_KV_DEV_VOL                    "vol"
 

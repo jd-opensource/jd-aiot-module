@@ -88,6 +88,8 @@ void set_talk_status(uint16_t talk)
         xEventGroupSetBits(_g_afe_handle->afe_event, AFE_EVENT_WAKEUP_BIT);
         //talk stop
         xEventGroupClearBits(_g_afe_handle->afe_event, AFE_EVENT_VOICE_BIT);
+
+        afe_audio_reset();
     }
 }
 

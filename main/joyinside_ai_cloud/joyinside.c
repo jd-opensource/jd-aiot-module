@@ -38,7 +38,7 @@
 
 #define AUDIO_SEND_EVENT_ID (0x01 << 0)
 
-#define AUDIO_NOT_TALK_TIMEOUT (120*1000)
+#define AUDIO_NOT_TALK_DEFAULT_TIMEOUT (30*1000)
 
 struct joyinside {
     joyinside_cloud_status_cb status_cb;
@@ -66,6 +66,7 @@ struct joyinside {
     int running;
 
     joyinside_timer_t *disconnect_timer;
+    int disconnect_timeout;
 
     uint64_t bin_recv_count;
     uint64_t bin_send_count;
@@ -166,6 +167,9 @@ static void tts_complete_event(cJSON *eventData_obj)
     joyinside_log_debug("tts_complete_event..");
 }
 
+extern bool multi_dialogue_is_enable();
+extern void joyinside_cloud_audio_send_stop();
+
 static void asr_event(cJSON *content_obj)
 {
     if (!content_obj) {
@@ -188,7 +192,12 @@ static void asr_event(cJSON *content_obj)
     if (strncmp(textType_obj->valuestring, "IS_FINAL", strlen(textType_obj->valuestring)) == 0) {
         joyinside_log_info("ASR IS_FINAL");
         joyinside_player_play_wav_file("/v/d/s.wav");
-        joyinside_timer_reset(_g_joyinside->disconnect_timer, AUDIO_NOT_TALK_TIMEOUT);
+        if (!multi_dialogue_is_enable()) {
+            set_talk_status(0);
+            joyinside_cloud_audio_send_stop();
+        }
+        joyinside_timer_reset(_g_joyinside->disconnect_timer, 
+            _g_joyinside->disconnect_timeout);
     }
 
 }
@@ -272,7 +281,8 @@ static void cloud_recv_process(cJSON *root)
     if ((strlen("TTS") == strlen(contentType->valuestring)) &&
         (strncmp(contentType->valuestring, "TTS", strlen(contentType->valuestring)) == 0)) {
         audio_tts_process(content_obj);
-        joyinside_timer_reset(_g_joyinside->disconnect_timer, AUDIO_NOT_TALK_TIMEOUT);
+        joyinside_timer_reset(_g_joyinside->disconnect_timer, 
+                _g_joyinside->disconnect_timeout);
     } else if (strncmp(contentType->valuestring, "EVENT", strlen(contentType->valuestring)) == 0) {
         //printf("event [EVENT]: %s\n", cJSON_Print(root));
         joyinside_event_process(content_obj);
@@ -341,6 +351,8 @@ static void joyinside_ws_data_process(esp_websocket_event_data_t *data)
         }
         joyinside_player_play_opus(data->data_ptr, data->data_len);
         _g_joyinside->bin_recv_count += data->data_len;
+        joyinside_timer_reset(_g_joyinside->disconnect_timer, 
+            _g_joyinside->disconnect_timeout);
         break;        
     case WS_TRANSPORT_OPCODES_PING: //0x09: //ping
         joyinside_log_info("Recv the ping frame.");
@@ -378,7 +390,7 @@ static void joyinside_event_handler(void *handler_args, esp_event_base_t event_b
             _g_joyinside->talk_start_time = joyinside_get_timestamp_ms();
             _g_joyinside->is_connected = true;
             //esp_event_post(APP_JOYISNIDE_EVENTS, APP_EVENT_JOYINSIDE_CONNECTED, NULL, 0, portMAX_DELAY);
-            joyinside_timer_reset(_g_joyinside->disconnect_timer, AUDIO_NOT_TALK_TIMEOUT);
+            joyinside_timer_reset(_g_joyinside->disconnect_timer, _g_joyinside->disconnect_timeout);
             //send first update
             audio_message_reset(_g_joyinside->msg);
    
@@ -688,11 +700,14 @@ joyinside_cloud_send_task_end:
 
 void joyinside_interrupt_talk()
 {
-
+    if (_g_joyinside && _g_joyinside->msg && _g_joyinside->is_connected == true) {
+        audio_interrupt_send(NULL, _g_joyinside->msg);
+    }
 }
 
 static void joyinside_cloud_timeout(joyinside_timer_t *t, void *p)
 {
+    joyinside_log_info("Time out to close the ws connect.");
     joyinside_cloud_disconnect(0);
 }
 
@@ -804,6 +819,10 @@ int joyinside_cloud_init(joyinside_cloud_status_cb statuscb, void *user_ptr)
         joyinside_cloud_deinit();
         return JOYINSIDE_ERR_FAIL;
     }
+    _g_joyinside->disconnect_timeout = AUDIO_NOT_TALK_DEFAULT_TIMEOUT;
+    get_info_by_key(JOYINSIDE_KV_JOYINSIDE_TALK_TIMEOUT, 
+            (char *)&_g_joyinside->disconnect_timeout, 
+            sizeof(_g_joyinside->disconnect_timeout));
 
     set_status(JOYINSIDE_AI_CLOUD_STATUS_INIT);
     return JOYINSIDE_ERR_OK;

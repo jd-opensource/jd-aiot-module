@@ -72,12 +72,32 @@ typedef struct {
     system_status_t state;
     char *token;
     int fisrt;
+    
+    bool multi_dialogue;
+
 }joyinside_global_t;
 
+
 #define ERROR_MAX_CONT         9
-static int post_error_cont = 0;
-static void *g_cloud = NULL;
+//static int post_error_cont = 0;
+//static void *g_cloud = NULL;
 joyinside_global_t *_global = NULL;
+
+bool multi_dialogue_enable(bool enable)
+{
+    if (set_info_by_key(JOYINSIDE_KV_JOYINSIDE_MUTLI_DIALOG, 
+            (char *)&_global->multi_dialogue, sizeof(_global->multi_dialogue)) != JOYINSIDE_OK) {
+        joyinside_log_err("Save the dialogue enable(%s) failed", enable?"true":"false");
+        return false;
+    }
+    _global->multi_dialogue = enable;
+    return true;
+}
+
+bool multi_dialogue_is_enable()
+{
+    return _global?_global->multi_dialogue:true;
+}
 
 static void flash_mount_init()
 {
@@ -116,6 +136,7 @@ void afe_status_process(int status, void *user_ptr)
     }
 }
 
+extern void joyinside_cloud_audio_send_start();
 static void wake_up_process(int state, void *arg)
 {
     joyinside_log_debug(">>>>>>>> player wakup .....\n");
@@ -123,6 +144,9 @@ static void wake_up_process(int state, void *arg)
         //joyinside_player_play_wav_file("/voice/welcome.wav");
         if (joyinside_cloud_is_conneced()) {
             joyinside_player_play_wav_file("/v/d/I_here.wav");
+            joyinside_interrupt_talk();
+            joyinside_player_audio_reset();
+            joyinside_cloud_audio_send_start();
         } else {
             #if 0
             if (joyinside_cloud_connect() != JOYINSIDE_OK) {
@@ -912,7 +936,9 @@ void joyinside_cloud_status(int state, void *usr_ptr)
         joyinside_set_event(JOYINSIDE_EVENT_AI_CLOUD_DISCONNECT);
         set_talk_status(0);
         protocol_write_talk_status(NULL, 0, NULL);
-        joyinside_player_play_wav_file("/v/d/voice_exit.wav");
+        if (multi_dialogue_is_enable()) {
+            joyinside_player_play_wav_file("/v/d/voice_exit.wav");
+        }
         break;
     case JOYINSIDE_AI_CLOUD_STATE_WANT_CLOSE:
         joyinside_set_event(JOYINSIDE_EVENT_AI_CLOUD_WANT_DISCONNECT);
@@ -972,7 +998,7 @@ void app_main(void)
     
 #define AUDIO_SAMPLE_RATE 16000
 #define AUDIO_CHANNEL_BITS 16
-    
+
     joyinside_timer_init();    
     joyinside_event_init(0);
     joyinside_player_init();
@@ -1027,6 +1053,9 @@ void app_main(void)
     device_timer_init();
 
     print_mem("event");
+
+    _global->multi_dialogue = true;
+    get_info_by_key(JOYINSIDE_KV_JOYINSIDE_MUTLI_DIALOG, (char *)&_global->multi_dialogue, sizeof(_global->multi_dialogue));
     
     joyinside_set_event(JOYINSIDE_EVENT_INFO_CHECK);
     

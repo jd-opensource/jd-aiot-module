@@ -546,15 +546,17 @@ void joyinside_player_opus_reset()
     }
     xEventGroupClearBits(_global_player->player_event, OPUS_OUT_EVENT_ID);
     char *opus = NULL;
-    int drop = uxQueueMessagesWaiting(_global_player->opus_queue);
-    while ( drop-- > 0) {
-        if (xQueueReceive(_global_player->opus_queue, &opus, pdMS_TO_TICKS(200)) == pdPASS) {
+    //int drop = uxQueueMessagesWaiting(_global_player->opus_queue);
+    //while ( drop-- > 0) {
+        //if (xQueueReceive(_global_player->opus_queue, &opus, pdMS_TO_TICKS(200)) == pdPASS) {
+    
+        while(xQueueReceive(_global_player->opus_queue, &opus, 0) == pdPASS) {
             if (opus) {
                 free(opus); opus = NULL;
             }
         }
         
-    }
+    //}
     return;
 }
 
