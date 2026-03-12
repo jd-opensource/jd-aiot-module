@@ -1033,6 +1033,7 @@ void app_main(void)
     joyinside_event_init(0);
     joyinside_player_init();
     afe_init(afe_status_process, NULL);
+    wifi_manager_init();
     joyinside_event_register(JOYINSIDE_WAKEUP_EVENT, wake_up_process, NULL);
 
     uart_init();
