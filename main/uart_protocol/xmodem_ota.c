@@ -200,11 +200,11 @@ static void protocol_write_ota_start_rsp(uint8_t *data, uint16_t len, void *user
     uint8_t result = data[0];
     if (result == 0) {
         hal_log_info("start ota success");
-        int ret = uart_enter_xmodem_mode(param->fireware_path, param->fireware_size);
-        if (ret != HAL_ERR_OK) {
-            hal_log_err("enter xmodem mode failed");
-            // 重试处理
-        }
+        // int ret = uart_enter_xmodem_mode(param->fireware_path, param->fireware_size);
+        // if (ret != HAL_ERR_OK) {
+        //     hal_log_err("enter xmodem mode failed");
+        //     // 重试处理
+        // }
     }
 
     heap_caps_free(user_data);
@@ -256,7 +256,7 @@ int xiot_check_ota_message(xiot_props_t *p, xiot_ota_param_t *param)
             if (p->vals[i].type != XIOT_PROPERTY_TYPE_STRING) {
                 hal_log_err("piid(%d)->md5 val_type(%d) not string", XIOT_PIID_MD5, p->vals[i].type);
             }
-            strncpy(param->md5, p->vals[i].s, sizeof(param) - 1);
+            strncpy(param->md5, p->vals[i].s, sizeof(param->md5) - 1);
             param->md5[XMODEM_OTA_MD5_MAX_LEN] = '\0';
         } else if (p->infos[i].piid == XIOT_PIID_URL) {
             if (p->vals[i].type != XIOT_PROPERTY_TYPE_STRING) {
@@ -277,7 +277,7 @@ int xiot_check_ota_message(xiot_props_t *p, xiot_ota_param_t *param)
                 hal_log_err("piid(%d)->size val_type(%d) not int32", XIOT_PIID_FILE_SIZE, p->vals[i].type);
                 return -1;
             }
-            param->fireware_size = p->vals[i].f;
+            param->fireware_size = p->vals[i].i;
         } else if (p->infos[i].piid == XIOT_PIID_SHA256) {
             if (p->vals[i].type != XIOT_PROPERTY_TYPE_STRING) {
                 hal_log_err("piid(%d)->sha256 val_type(%d) not string", XIOT_PIID_SHA256, p->vals[i].type);

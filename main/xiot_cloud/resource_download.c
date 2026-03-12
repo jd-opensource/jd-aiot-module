@@ -6,7 +6,7 @@
 #include <fcntl.h>
 #include <unistd.h>
 
-#include "esp_heap_caps.h"
+// #include "esp_heap_caps.h"
 // #include "esp_littlefs.h"
 #include "mbedtls/md5.h"
 #include "hal_log.h"
@@ -91,7 +91,8 @@ int file_download(char *url, char *file_path, int file_size, char *md5, download
         return -1;
     }    
     
-    handle = heap_caps_calloc(1, sizeof(download_handle_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    // handle = heap_caps_calloc(1, sizeof(download_handle_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    handle = calloc(1, sizeof(download_handle_t));
     if (!handle) {
         hal_log_err("OOM at alloc download handle.");
         return -1;

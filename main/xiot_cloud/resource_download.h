@@ -1,7 +1,7 @@
 #ifndef __RESOURCE_DOWNLOAD_H__
 #define __RESOURCE_DOWNLOAD_H__
 
-#define DOWNLOAD_FILE_PATH      "/littlefs"
+#define DOWNLOAD_FILE_PATH      "/data"
 
 typedef void (*download_progress_cb_t)(char *file_name, size_t file_size);
 
