@@ -806,7 +806,7 @@ int joyinside_cloud_init(joyinside_cloud_status_cb statuscb, void *user_ptr)
     #endif
     _g_joyinside->running = 1;
     int ret = xTaskCreatePinnedToCoreWithCaps(joyinside_cloud_send_task, "audio_s", 
-            AI_SEND_TASK_STACK, NULL, 6, &_g_joyinside->send_task_hander, 1, MALLOC_CAP_SPIRAM);
+            AI_SEND_TASK_STACK, NULL, 7, &_g_joyinside->send_task_hander, 1, MALLOC_CAP_SPIRAM);
     if ( ret != pdPASS || !_g_joyinside->send_task_hander ) {
         joyinside_log_err("xTaskCreateStaticPinnedToCore send stask error.");
         joyinside_cloud_deinit();

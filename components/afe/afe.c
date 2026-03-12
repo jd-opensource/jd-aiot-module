@@ -383,7 +383,7 @@ void afe_init(afe_status_cb_t status_cb, void *user_ptr)
         v_afe_config->aec_init = true;
         v_afe_config->aec_mode = AEC_MODE_VOIP_HIGH_PERF;
         v_afe_config->agc_init = false;
-        v_afe_config->afe_linear_gain = 4.0;
+        v_afe_config->afe_linear_gain = 4.2;
         //v_afe_config->afe_linear_gain = 1.8;
         v_afe_config->ns_init = false;
         v_afe_config->vad_init = false;

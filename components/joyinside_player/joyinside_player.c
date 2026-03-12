@@ -409,7 +409,7 @@ joyinside_err_t joyinside_player_init()
             OPUS_STACK_SIZE, NULL, 9, _global_player->opus_stack, _global_player->opus_tcb, 1);
     #endif
     ret = xTaskCreatePinnedToCoreWithCaps(joyinside_stream_opus_decoder_task, "opus_d", 
-            64 * 1024, NULL, 9, &_global_player->opus_task_handle, 1, MALLOC_CAP_SPIRAM);
+            64 * 1024, NULL, 8, &_global_player->opus_task_handle, 1, MALLOC_CAP_SPIRAM);
     if ( ret != pdPASS || _global_player->opus_task_handle == NULL) {
         joyinside_log_err("Create opus decode task error.");
         ret = JOYINSIDE_ERR_FAIL;
