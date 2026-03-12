@@ -241,7 +241,7 @@ static void joyinside_event_process(cJSON *content_obj)
         (strncmp( eventType_obj->valuestring, "INTERRUPT", strlen(eventType_obj->valuestring)) == 0)) {
             joyinside_log_debug(">>>>>INTERRUPT");
             joyinside_timer_reset(_g_joyinside->disconnect_timer, _g_joyinside->disconnect_timeout);
-    else if((strlen("CALL_AGENT_START_EVENT") == strlen(eventType_obj->valuestring)) &&
+    } else if((strlen("CALL_AGENT_START_EVENT") == strlen(eventType_obj->valuestring)) &&
         (strncmp( eventType_obj->valuestring, "CALL_AGENT_START_EVENT", strlen(eventType_obj->valuestring)) == 0)) {
     } else {
         joyinside_log_debug(">>Not need process this event.");
