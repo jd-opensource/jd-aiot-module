@@ -168,7 +168,7 @@ int xmodem_transmit_process(xmodem_handle_t handle, uint32_t current_time)
             ctx->state = XMODEM_TRANSMIT_WAIT_FOR_C_ACK;
             ctx->write_block_timer = current_time;
         }
-        // printf("xmodem_transmit_process: WRITE_BLOCK success packet_id:%d, send:%d bytes\n", ctx->packet.id, ctx->payload_pos);
+        printf("xmodem_transmit_process: WRITE_BLOCK success packet_id:%d, send:%d bytes\n", ctx->packet.id, ctx->payload_pos);
         break;
     case XMODEM_TRANSMIT_WRITE_BLOCK_TIMEOUT:
         ctx->state = XMODEM_TRANSMIT_WRITE_BLOCK_FAILED;
