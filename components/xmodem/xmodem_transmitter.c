@@ -55,7 +55,7 @@ xmodem_transmit_status_t xmodem_transmit_state(xmodem_handle_t handle)
 
 xmodem_handle_t xmodem_transmit_create(uint32_t size)
 {
-    if (size == 0 || size % XMODEM_BLOCK_SIZE != 0) {
+    if (size == 0) {
         return NULL;
     }
 
