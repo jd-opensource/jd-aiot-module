@@ -5,11 +5,11 @@
 #include "xmodem.h"
 #include "xmodem_transmitter.h"
 
-#define TRANSFER_ACK_TIMEOUT            60000
+#define TRANSFER_ACK_TIMEOUT            6000
 #define TRANSFER_EOT_TIMEOUT            10000
 #define TRANSFER_ETB_TIMEOUT            10000
 #define WRITE_BLOCK_TIMEOUT             60000
-#define WRITE_BLOCK_MAX_RETRIES         10
+#define WRITE_BLOCK_MAX_RETRIES         5
 #define WRITE_ETB_MAX_RETRIES           5
 
 
@@ -205,6 +205,7 @@ int xmodem_transmit_process(xmodem_handle_t handle, uint32_t current_time)
         if (ctx->write_block_retries > WRITE_BLOCK_MAX_RETRIES) {
             ctx->state = XMODEM_TRANSMIT_ABOUT_TRANSFER;
         } else {
+            ctx->write_block_retries++;
             ctx->state = XMODEM_TRANSMIT_WRITE_BLOCK;
             ctx->write_block_timer = current_time;
         }
