@@ -461,6 +461,9 @@ void uart_recvive_task(void *pvParameters)
             if (xmodem_transmit_state(xmodem_get_handle_ctx()) == XMODEM_TRANSMIT_COMPLETE) {
                 joyinside_log_info("xmodem transmit complete");
                 uart_exit_xmodem_mode();
+            } else if (xmodem_transmit_state(xmodem_get_handle_ctx()) == XMODEM_TRANSMIT_ABOUT_TRANSFER) {
+                hal_log_info("xmodem transmit failed ");
+                uart_exit_xmodem_mode();
             }
             vTaskDelay(10 / portTICK_PERIOD_MS);
             continue;
