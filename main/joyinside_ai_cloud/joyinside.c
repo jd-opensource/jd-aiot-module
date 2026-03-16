@@ -32,6 +32,8 @@
 #include "joyinside_timer.h"
 #include "joyinside_time.h"
 
+#include "opus_encodec_decodec.h"
+
 #define JOYINSDIE_CONNECT_TIMEOUT_MS (5*1000)
 
 #define WS_FRAME_MAX (16*1024)
@@ -72,6 +74,8 @@ struct joyinside {
     uint64_t bin_send_count;
 
     uint64_t talk_start_time;
+
+
 };
 
 struct joyinside *_g_joyinside = NULL;
@@ -156,7 +160,8 @@ static void audio_tts_process(cJSON *audio_obj)
     int ret = mbedtls_base64_decode(__tts_decode_buf, AUDIO_DECODE_SIZE, &dlen, 
             (const unsigned char *)audioBase64->valuestring, slen); 
     if(ret == 0) {
-        joyinside_player_play_opus(__tts_decode_buf, dlen);
+        //joyinside_player_play_opus(__tts_decode_buf, dlen);
+        opus_decodec_frame(__tts_decode_buf, dlen);
     }
 
     return;
@@ -349,8 +354,12 @@ static void joyinside_ws_data_process(esp_websocket_event_data_t *data)
             joyinside_log_err("The ws binary frame too large(%d > %d), drop it.", data->payload_len, WS_FRAME_MAX);
             return;
         }
+        #if 0
         joyinside_player_play_opus(data->data_ptr, data->data_len);
+        #endif
+        opus_decodec_frame(data->data_ptr, data->data_len);
         _g_joyinside->bin_recv_count += data->data_len;
+        
         joyinside_timer_reset(_g_joyinside->disconnect_timer, 
             _g_joyinside->disconnect_timeout);
         break;        
@@ -408,15 +417,15 @@ static void joyinside_event_handler(void *handler_args, esp_event_base_t event_b
 
             
         case WEBSOCKET_EVENT_ERROR:
-            joyinside_log_err("WebSocket错误事件");
-            joyinside_log_err("SSL错误: %d", data->error_handle.esp_tls_last_esp_err);
-            joyinside_log_err("SSL mbedtls错误: %d", data->error_handle.esp_tls_stack_err);
-            joyinside_log_err("SSL mbedtls标志: 0x%x", data->error_handle.esp_tls_cert_verify_flags);
+            joyinside_log_err("WebSocket erroe event");
+            joyinside_log_err("SSL err: %d", data->error_handle.esp_tls_last_esp_err);
+            joyinside_log_err("SSL mbedtls err: %d", data->error_handle.esp_tls_stack_err);
+            joyinside_log_err("SSL mbedtls flags: 0x%x", data->error_handle.esp_tls_cert_verify_flags);
 
         case WEBSOCKET_EVENT_DISCONNECTED:
-             joyinside_log_info("WebSocket已断开连接");
+            joyinside_log_info("WebSocket disconnect");
          case WEBSOCKET_EVENT_CLOSED:
-            joyinside_log_info("WebSocket已结束.");
+            joyinside_log_info("WebSocket cloesed.");
             joyinside_timer_stop(_g_joyinside->disconnect_timer);
             joyinside_cloud_audio_send_stop();
             _g_joyinside->is_connected = false;
@@ -425,6 +434,7 @@ static void joyinside_event_handler(void *handler_args, esp_event_base_t event_b
                     _g_joyinside->bin_recv_count, _g_joyinside->bin_send_count, joyinside_get_timestamp_ms() - _g_joyinside->talk_start_time);
 
             set_status(JOYINSIDE_AI_CLOUD_STATE_DISCONNECT);
+            break;
         default:
             break;
     }
@@ -576,7 +586,7 @@ int joyinside_ws_write_bin(unsigned char *bin, int len)
 {
     int r = 0, s = 0;
     while (s < len) {
-        r = esp_websocket_client_send_bin(_g_joyinside->client, (const char *)bin+s, len-s, pdMS_TO_TICKS(3000));
+        r = esp_websocket_client_send_bin(_g_joyinside->client, (const char *)bin+s, len-s, pdMS_TO_TICKS(6000));
         if (r <= 0) {
             break;
         }
@@ -593,7 +603,8 @@ int joyinside_ws_write_bin(unsigned char *bin, int len)
 #define AUDIO_S_CHANNEL 1
 #define AUDIO_S_BIT 16
 #define AUDIO_S_FRAME_SIZE (AUDIO_S_RATE * OPUS_FRAME_MS / 1000 * 2)
-#define OPUS_BUFF_SIZE (4*1024)
+
+#define OPUS_BUFF_SIZE (512)
 
 void joyinside_cloud_audio_send_start()
 {
@@ -605,92 +616,68 @@ void joyinside_cloud_audio_send_stop()
     xEventGroupClearBits(_g_joyinside->event, AUDIO_SEND_EVENT_ID);
 }
 
+#define OPUS_FRAM_MAX (512)
+extern QueueHandle_t opus_get_encodec_queue();
+
 static void joyinside_cloud_send_task(void *arg)
 {
-    int16_t *buff = NULL;
-    unsigned char* opus_buff =  NULL;
-    OpusEncoder *encoder = NULL;
-
-    joyinside_log_info("start ws audio send task.");
-    buff = (int16_t *)heap_caps_malloc(AUDIO_S_FRAME_SIZE, MALLOC_CAP_SPIRAM);
-    if (!buff) {
-        joyinside_log_err("OOM at alloc send buffer.");
-        goto joyinside_cloud_send_task_end;
-    }
-
-    opus_buff = (unsigned char *)heap_caps_malloc(OPUS_BUFF_SIZE, MALLOC_CAP_SPIRAM);
-    if (!opus_buff) {
+    unsigned char* opus = (unsigned char *)heap_caps_malloc(OPUS_FRAM_MAX, MALLOC_CAP_SPIRAM);
+    if (!opus) {
         joyinside_log_err("OOM at alloc opus buff.");
         goto joyinside_cloud_send_task_end;
     }
 
     int err = 0;
-    encoder = opus_encoder_create(AUDIO_S_RATE, AUDIO_S_CHANNEL, OPUS_APPLICATION_VOIP, &err);
-    if (!encoder || err != OPUS_OK) {
-        joyinside_log_err("Create opus encoder error: %d", err);
-        goto joyinside_cloud_send_task_end;
-    }
-
-    opus_encoder_ctl(encoder, OPUS_SET_COMPLEXITY(5)); // 设置编码复杂度（0-10，默认10），适当降低
-    opus_encoder_ctl(encoder, OPUS_SET_DTX(1)); // 启用非连续传输（DTX），静音时产生极少量数据
-    opus_encoder_ctl(encoder, OPUS_SET_BITRATE(AUDIO_S_RATE));
-    opus_encoder_ctl(encoder, OPUS_SET_EXPERT_FRAME_DURATION(OPUS_FRAMESIZE_60_MS));
-
-    int len = 0, olen = 0;
+    uint64_t send = 0;
+    QueueHandle_t send_queue = NULL;
     while ( _g_joyinside->running ) {
+        send_queue = opus_get_encodec_queue();
+        if (!send_queue) {
+            vTaskDelay(pdMS_TO_TICKS(1000*10));
+            continue;
+        }  else {
+            break;
+        }
+    }
+    int olen = 0;
+    while (_g_joyinside->running ) {
 
-        xEventGroupWaitBits(_g_joyinside->event, AUDIO_SEND_EVENT_ID, 
-            pdFALSE, pdFALSE, portMAX_DELAY);
-        
+        xEventGroupWaitBits(_g_joyinside->event, 
+                AUDIO_SEND_EVENT_ID, pdFALSE, pdFALSE, portMAX_DELAY);
         if (!_g_joyinside->running) {
             break;
         }
-
-        memset(buff, 0x00, AUDIO_S_FRAME_SIZE);
-        if (get_afe_data_size() < AUDIO_S_FRAME_SIZE) {
-            vTaskDelay(pdMS_TO_TICKS(OPUS_FRAME_MS*10));
-            //joyinside_log_debug(">>>>>> get_afe_data_size(): %d, frame_size: %d", get_afe_data_size(), AUDIO_S_FRAME_SIZE);
+        if (!joyinside_cloud_is_conneced()) {
+            xEventGroupClearBits(_g_joyinside->event, AUDIO_SEND_EVENT_ID);
             continue;
         }
-        len = get_afe_audio((char *)buff, AUDIO_S_FRAME_SIZE, OPUS_FRAME_MS);//OPUS_FRAME_MS);
-            //joyinside_log_debug(">>>>>> get afe audio %d", len);
-        if ( len > 0 ) {
-            olen = opus_encode(encoder, buff, AUDIO_S_FRAME_SIZE, opus_buff, OPUS_FRAME_MS);
-            if (olen > 1) {
-            #if 1
-                if (joyinside_ws_write_bin(opus_buff, olen) != JOYINSIDE_OK) {
-                    joyinside_log_warn("ws bin send failed. drop the opus data.");
-                    continue;
-                }
-                _g_joyinside->bin_send_count += olen;
 
-            #else
-                if (audio_message_send(NULL, _g_joyinside->msg, opus_buff, (size_t)olen) < 0) {
-                    joyinside_log_warn("audio_message_send failed, drop the opus data.");
-                    continue;;
-                } 
-            #endif
-            } else {
-                if (olen != 1) {
-                    joyinside_log_warn("opus encode error: %d(%d), drop the pcm frame", olen, len);
-                }
-            }
+        if ( xQueueReceive(send_queue, opus, portMAX_DELAY) == pdPASS) {
+            olen = *(int*)opus;
+#if 1
+            if (joyinside_ws_write_bin(opus+sizeof(int), olen) != JOYINSIDE_OK) {
+                joyinside_log_warn("ws bin send failed. drop the opus data.");
+                continue;
+            } 
+#else
+        if (audio_message_send(NULL, _g_joyinside->msg, opus+sizeof(int), (size_t)*(int*)opus) < 0) {
+            joyinside_log_warn("audio_message_send failed, drop the opus data.");
+            continue;
         } 
+#endif
+            _g_joyinside->bin_send_count += olen;
+            if (send++ % 100 == 0) {
+                joyinside_log_debug("Ws send audio bin frame: %llu", send);
+            }
+        } else {
+            xEventGroupClearBits(_g_joyinside->event, AUDIO_SEND_EVENT_ID);
+        }
     }
 
 joyinside_cloud_send_task_end:
-    if (buff) {
-        heap_caps_free(buff);
-        buff = NULL;
-    }
-
-    if (opus_buff) {
-        heap_caps_free(opus_buff);
-        opus_buff = NULL;
-    }
-
-    if (encoder) {
-        opus_encoder_destroy(encoder);
+    if (opus) {
+        heap_caps_free(opus);
+        opus = NULL;
     }
 
     joyinside_log_info("ws audio send task stop.");
@@ -727,7 +714,7 @@ int joyinside_cloud_init(joyinside_cloud_status_cb statuscb, void *user_ptr)
     _g_joyinside->user_ptr = user_ptr;
 
     esp_websocket_client_config_t ws_cfg = {
-        .task_prio = 6,
+        .task_prio = 4,
         .task_stack = 8192,
         .buffer_size = 16384,
         .ping_interval_sec = 5,
@@ -777,7 +764,7 @@ int joyinside_cloud_init(joyinside_cloud_status_cb statuscb, void *user_ptr)
     }
     //xEventGroupSetBits(_g_joyinside->event, AUDIO_SEND_EVENT_ID);
 
-#define AI_SEND_TASK_STACK (32*1024)
+#define AI_SEND_TASK_STACK (64*1024)
 #if 0
     if (!_g_joyinside->send_stack) {
         _g_joyinside->send_stack = (StackType_t *)heap_caps_malloc(
@@ -806,7 +793,7 @@ int joyinside_cloud_init(joyinside_cloud_status_cb statuscb, void *user_ptr)
     #endif
     _g_joyinside->running = 1;
     int ret = xTaskCreatePinnedToCoreWithCaps(joyinside_cloud_send_task, "audio_s", 
-            AI_SEND_TASK_STACK, NULL, 7, &_g_joyinside->send_task_hander, 1, MALLOC_CAP_SPIRAM);
+            AI_SEND_TASK_STACK, NULL, 5, &_g_joyinside->send_task_hander, tskNO_AFFINITY, MALLOC_CAP_SPIRAM);
     if ( ret != pdPASS || !_g_joyinside->send_task_hander ) {
         joyinside_log_err("xTaskCreateStaticPinnedToCore send stask error.");
         joyinside_cloud_deinit();

@@ -138,13 +138,13 @@ int audio_init_event_send(void *ctx, audio_message_t *msg)
         joyinside_log_info("Not find the botid.");
         return -1;
     }
-
+    #if 0
     char _md5[33] = {0x00};
     md5_sum(did, strlen(did), _md5);
 
     char _did_md5[64] = {0x00};
     snprintf(_did_md5, sizeof(_did_md5), "%s#%s", did, _md5);
-
+    #endif
     uint8_t *json_str = (uint8_t *)heap_caps_malloc(4096, MALLOC_CAP_SPIRAM);
     if (!json_str) {
         joyinside_log_err("OOM at alloc joyinside init event buff(2048)");
@@ -154,7 +154,7 @@ int audio_init_event_send(void *ctx, audio_message_t *msg)
     joyinside_log_info("did is: %s", did);
 
     char jwt_data[JWT_BUFFER_SIZE] = {0};
-    ret = xiot_jwt_calculation(_did_md5, dev_token, jwt_data);
+    ret = xiot_jwt_calculation(did, dev_token, jwt_data);
     if (ret != 0) {
         heap_caps_free(json_str);
         return -1;
@@ -165,7 +165,7 @@ int audio_init_event_send(void *ctx, audio_message_t *msg)
 #else
     #define AUDIO_FOMART "pcm"
 #endif
-    joyinside_log_info("did222 is: %s", _did_md5);
+    //joyinside_log_info("did222 is: %s", _did_md5);
     
     snprintf((char *)json_str, 4096,
             "{"
@@ -190,7 +190,7 @@ int audio_init_event_send(void *ctx, audio_message_t *msg)
                     "}"
                 "}"
             "}",
-            msg->mid, AUDIO_FOMART, _did_md5, botid, jwt_data);
+            msg->mid, AUDIO_FOMART, did, botid, jwt_data);
     printf("Init json_str: %s\n", json_str);
     ret = joyinside_ws_write_text((char *)json_str, strlen((char *)json_str));
     if (ret != 0) {
