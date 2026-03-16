@@ -421,15 +421,24 @@ void protocol_mute_enable(uint8_t *data, uint16_t len, void *user_data)
     uart_protocol_raw_send(PROTOCOL_CMD_AUDIO_MIC_ENABLE_RSP, NULL, 0);
 
     protocol_prop_change_speaker_mute(enable);
+
+    protocol_write_mute_notify(NULL, 0, NULL);
 }
 
 void protocol_audio_stop(uint8_t *data, uint16_t len, void *user_data)
 {
-    uint8_t enable = data[0];
+    //uint8_t enable = data[0];
     joyinside_log_debug(">>>>>>>>>>> audio stop.");
     joyinside_log_info("voice stop by uart info. need close the ws connect. and exit this tolk.");
     joyinside_cloud_disconnect(0);
     uart_protocol_raw_send(PROTOCOL_CMD_AUDIO_MIC_ENABLE_RSP, NULL, 0);
+}
+extern void audio_tts_enable(uint8_t enable);
+void protocol_audio_tts_enable(uint8_t *data, uint16_t len, void *user_data)
+{
+    audio_tts_enable(data[0]);
+    joyinside_log_info("Voice audio text enalbe is %s", data[0]?"true":"false");
+    uart_protocol_raw_send(PROTOCOL_CMD_AUDIO_TTS_ENABLE_RSP, NULL, 0);
 }
 
 /**
@@ -463,7 +472,7 @@ void protocol_reset_notify()
 
 void protocol_write_talk_status(uint8_t *data, uint16_t len, void *user_data)
 {
-     uint8_t payload[1] = {0};
+    uint8_t payload[1] = {0};
     payload[0] = get_talk_status();
     //uart_protocol_send(PROTOCOL_CMD_MODEL_STATUS_CHANGE, PROTOCOL_CMD_MODEL_STATUS_CHANGE_RSP, payload, 1, 0, NULL, NULL);
     uart_protocol_raw_send(PROTOCOL_CMD_WRITE_DIALOGUE_STATUS, payload, 1);
@@ -487,8 +496,20 @@ void protocol_write_dialogue(uint8_t *data, uint16_t len, void *user_data)
     joyinside_log_debug(">>>>>>>>>> write dialogue status.");
     uart_protocol_send(PROTOCOL_CMD_WRITE_DIALOGUE_STATUS, PROTOCOL_CMD_WRITE_DIALOGUE_STATUS_RSP, data, len, 0, NULL, NULL);
 }
+
+extern int get_audio_tts_enable();
+void protocol_write_mute_notify(uint8_t *data, uint16_t len, void *user_data)
+{
+    uint8_t payload[1] = {0};
+    payload[0] = get_audio_tts_enable();
+    uart_protocol_send(PROTOCOL_CMD_TTS_SENTENCE, PROTOCOL_CMD_WRITE_DIALOGUE_STATUS_RSP, payload, 1, 0, NULL, NULL);
+}
+
 void protocol_write_tts_sentence(uint8_t *data, uint16_t len, void *user_data)
 {
+    if (!get_audio_tts_enable()) {
+        return;
+    }
     int i = 0, slen = 0;
     for (i = 0; i <= (len/PROTOCOL_PAYLOAD_MAX_SZIE); i++) {
         slen = len-(i*PROTOCOL_PAYLOAD_MAX_SZIE);
@@ -590,6 +611,7 @@ const static  protocol_msg_process_t protocol_msg_process_table[] = {
 
     {PROTOCOL_CMD_AUDIO_MIC_ENABLE_REQ,     PROTOCOL_CMD_AUDIO_MIC_ENABLE_RSP,      NULL,                       protocol_mute_enable},
     {PROTOCOL_CMD_AUDIO_STOP_REQ,           PROTOCOL_CMD_AUDIO_STOP_RSP,            NULL,                       protocol_audio_stop},
+    {PROTOCOL_CMD_AUDIO_TTS_ENABLE_REQ,     PROTOCOL_CMD_AUDIO_TTS_ENABLE_RSP,      NULL,                       protocol_audio_tts_enable},
 
     {PROTOCOL_CMD_TIME_SYNC,                PROTOCOL_CMD_TIME_SYNC_RSP,             protocol_write_time,        NULL                            },
     {PROTOCOL_CMD_MODEL_STATUS_CHANGE,      PROTOCOL_CMD_MODEL_STATUS_CHANGE_RSP,   protocol_write_model_status,NULL                            },

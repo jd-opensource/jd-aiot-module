@@ -181,7 +181,7 @@ static int property_value_set(uint8_t type, uint8_t *payload, xiot_prop_val_t *v
     case UART_XIOT_FORMAT_NUMBER:
         val->type = XIOT_PROPERTY_TYPE_FLOAT;
         uint8_t bit = payload[0];
-        int64_t _n = (READ_U32_BE(payload+1) << 32) | (READ_U32_BE(payload + 5));
+        int64_t _n = ((int64_t)(READ_U32_BE(payload+1)) << 32) | (READ_U32_BE(payload + 5));
         val->f = _n / 1.0 / pow(10, bit);
     //     uint64_t tmp = READ_U64_BE(payload);
     //     memcpy(&val->f, &tmp, sizeof(double));
@@ -973,6 +973,7 @@ void protocol_prop_write(const char *id, xiot_query_write_prop_params_t *write_p
             } else if (info->piid == AC_PIID_MUTE) {
                 bool mute = (bool)val->u;
                 audio_mute_enable(mute);
+                protocol_write_mute_notify(NULL, 0, NULL);
                 protocol_prop_change_speaker_mute(mute?1:0);
             }
         } else if (info->siid == XIOT_SRV_TIMER) {

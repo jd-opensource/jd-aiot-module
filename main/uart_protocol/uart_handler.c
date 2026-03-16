@@ -232,6 +232,7 @@ static error_code_t on_frame_received(uint8_t *data, uint16_t length)
             #endif
             if (_g_uart->current_cmd.rsp_cb) {
                 _g_uart->current_cmd.rsp_cb(payload, payload_len, _g_uart->current_cmd.user_data);
+                memset(&_g_uart->current_cmd, 0x00, sizeof(_g_uart->current_cmd));
             } else {
                 protocol_result_release(_g_uart->current_cmd.user_data);
                 memset(&_g_uart->current_cmd, 0x00, sizeof(_g_uart->current_cmd));
@@ -535,6 +536,6 @@ void uart_handler(void)
         return ;
     }
 
-    xTaskCreate(uart_recvive_task, "uart_recvive_task", 1024*8, NULL, 5, NULL);
-    xTaskCreate(uart_send_task, "uart_send_task", 6*1024, NULL, 5, &_g_uart->send_task_handle);
+    xTaskCreate(uart_recvive_task, "uart_recvive_task", 1024*8, NULL, 2, NULL);
+    xTaskCreate(uart_send_task, "uart_send_task", 6*1024, NULL, 2, &_g_uart->send_task_handle);
 }

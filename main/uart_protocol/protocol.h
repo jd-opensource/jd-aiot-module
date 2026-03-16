@@ -54,6 +54,9 @@
 
 #define PROTOCOL_CMD_AUDIO_STOP_REQ             (0x040a)
 #define PROTOCOL_CMD_AUDIO_STOP_RSP             (0x840a)
+
+#define PROTOCOL_CMD_AUDIO_TTS_ENABLE_REQ      (0x040b)
+#define PROTOCOL_CMD_AUDIO_TTS_ENABLE_RSP      (0x840b)
 /**
  * @brief Downstream instruction
  * 
@@ -69,8 +72,8 @@
 #define PROTOCOL_CMD_TIMER_SWITCH_RSP           (0x8109)
 
 
-#define PROTOCOL_CMD_RESET_NOTIFY_REQ           (0x010A)
-#define PROTOCOL_CMD_RESET_NOTIFY_RSP           (0x810A)
+#define PROTOCOL_CMD_RESET_NOTIFY_REQ           (0x010a)
+#define PROTOCOL_CMD_RESET_NOTIFY_RSP           (0x810a)
 
 // Spec
 #define PROTOCOL_CMD_PROP_READ                  (0x0304)
@@ -87,6 +90,12 @@
 #define PROTOCOL_CMD_WRITE_DIALOGUE_STATUS_RSP  (0x8407)
 #define PROTOCOL_CMD_TTS_SENTENCE               (0x0408)
 #define PROTOCOL_CMD_TTS_SENTENCE_RSP           (0x8408)
+
+#define PROTOCOL_CMD_TTS_SENTENCE               (0x0408)
+#define PROTOCOL_CMD_TTS_SENTENCE_RSP           (0x8408)
+
+#define PROTOCOL_CMD_MUTE_NOTIFY_REQ            (0x040c)
+#define PROTOCOL_CMD_MUTE_NOTIFY_RES            (0x840c)
 
 /**
  * @brief OTA
@@ -128,5 +137,7 @@ void protocol_read_ota_start(uint8_t *data, uint16_t len, void *user_data);
 void protocol_write_talk_status(uint8_t *data, uint16_t len, void *user_data);
 
 void protocol_write_tts_sentence(uint8_t *data, uint16_t len, void *user_data);
+
+void protocol_write_mute_notify(uint8_t *data, uint16_t len, void *user_data);
 
 #endif

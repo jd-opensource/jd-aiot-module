@@ -50,6 +50,8 @@
 #include "protocol.h"
 #include "device_timer.h"
 
+#include "opus_encodec_decodec.h"
+
 #include "version.h"
 
 #define JOYINSIDE_WAKEUP_EVENT 0x10000
@@ -74,6 +76,7 @@ typedef struct {
     int fisrt;
     
     bool multi_dialogue;
+    uint8_t audio_tts_enable;
 
 }joyinside_global_t;
 
@@ -163,7 +166,7 @@ static void wake_up_process(int state, void *arg)
         if (joyinside_cloud_is_conneced()) {
             joyinside_player_play_wav_file("/v/d/I_here.wav");
             joyinside_interrupt_talk();
-            joyinside_player_audio_reset();
+            //joyinside_player_audio_reset();
             joyinside_cloud_audio_send_start();
         } else {
             #if 0
@@ -1035,7 +1038,7 @@ void app_main(void)
     afe_init(afe_status_process, NULL);
     wifi_manager_init();
     joyinside_event_register(JOYINSIDE_WAKEUP_EVENT, wake_up_process, NULL);
-
+    opus_init();
     uart_init();
     uart_handler();
 
@@ -1086,8 +1089,13 @@ void app_main(void)
     print_mem("event");
 
     _global->multi_dialogue = true;
-    get_info_by_key(JOYINSIDE_KV_JOYINSIDE_MUTLI_DIALOG, (char *)&_global->multi_dialogue, sizeof(_global->multi_dialogue));
+    get_info_by_key(JOYINSIDE_KV_JOYINSIDE_MUTLI_DIALOG, 
+        (char *)&_global->multi_dialogue, sizeof(_global->multi_dialogue));
     
+    _global->audio_tts_enable = 1;
+    get_info_by_key(JOYINSIDE_KV_JOYINSIDE_AUDIO_TTS_ENABLE, 
+        (char *)&_global->audio_tts_enable, sizeof(_global->audio_tts_enable));
+
     joyinside_set_event(JOYINSIDE_EVENT_INFO_CHECK);
     
     while (1) {
@@ -1101,7 +1109,6 @@ void app_main(void)
     return;
 }
 
-
 void audio_mute_enable(bool enable)
 {
     board_enable(enable);
@@ -1111,4 +1118,18 @@ void audio_mute_enable(bool enable)
         //joyinside_cloud_disconnect(0);
     }
     #endif
+}
+
+void audio_tts_enable(uint8_t enable)
+{
+    if (_global) {
+        _global->audio_tts_enable = enable;
+    }
+    set_info_by_key(JOYINSIDE_KV_JOYINSIDE_AUDIO_TTS_ENABLE, (char *)&enable, sizeof(enable));
+    return;
+}
+
+int get_audio_tts_enable()
+{
+    return _global?0:_global->audio_tts_enable;
 }
