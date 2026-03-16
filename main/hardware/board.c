@@ -80,7 +80,7 @@ static esp_codec_dev_vol_map_t volume_maps[] = {
     {.vol = 25, .db_value = -22.5},
     {.vol = 50, .db_value = -15.0},
     {.vol = 75, .db_value = -7.5},
-    {.vol = 100, .db_value = -1.0},
+    {.vol = 100, .db_value = -2.0},
 };
 
 joyinside_err_t board_init() 

@@ -83,16 +83,5 @@ typedef enum {
 #define AC_PIID_VOLUNE              (1)
 #define AC_PIID_MUTE                (2)
 
-#define AC_SRV_DIALOGUE             (130)
-#define AC_PIID_DIALOGUE_MODE       (1)
-#define AC_PIID_DIALOGUE_STATE      (2)
-#define AC_AIID_WAKE_UP             (1)
-
-#define XIOT_SRV_MCU_INFORMATION        (130)
-#define XIOT_PIID_MCU_FIRMWARE_VERSION  (1)
-#define XIOT_PIID_MCU_HARDWARE_VERSION  (2)
-#define XIOT_PIID_OEM                   (3)
-#define XIOT_PIID_MCU_FIRMWARE_NAME     (4)
-
 #endif
 

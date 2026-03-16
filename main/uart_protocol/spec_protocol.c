@@ -602,6 +602,7 @@ void protocol_prop_read(const char *id, xiot_query_read_prop_params_t *read_prop
     uint8_t *payload = heap_caps_malloc(PROTOCOL_PAYLOAD_MAX_SZIE, MALLOC_CAP_SPIRAM);
     if (payload == NULL) {
         joyinside_log_err("protocol_prop_read: malloc failed");
+        free(p_result->id);
         free(p_result);
         return;
     }
@@ -760,18 +761,11 @@ void protocol_prop_read(const char *id, xiot_query_read_prop_params_t *read_prop
             }break;
             }
         }break;
-        case AC_SRV_DIALOGUE:
+        case XIOT_SRV_TIMER:
         {
             (p_result->infos + p_result->index)->did = global_get_did();
             (p_result->infos + p_result->index)->siid = info->siid;
             (p_result->infos + p_result->index)->piid = info->piid;
-            (p_result->prop_result + p_result->index)->status = -1;
-            (p_result->prop_result + p_result->index)->description = "Not support this piid";
-            (p_result->prop_result + p_result->index)->val.type = XIOT_PROPERTY_TYPE_UNKOWN;
-            p_result->index ++;
-        }break;
-        case XIOT_SRV_TIMER:
-        {
             timer_prop_read(id, info->siid, info->piid, (p_result->prop_result + p_result->index));
             p_result->index ++;
         }break;
