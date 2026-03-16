@@ -373,7 +373,7 @@ int voice_transmit_send(const char *data, size_t data_len)
     }
 
     ret = xcp_client_send_raw(get_xcp_client_ctx(), (const uint8_t *)buff, strlen(buff));
-    hal_log_warn("%s", buff);
+    // hal_log_warn("%s", buff);
     free(buff);
     return ret;
 }
