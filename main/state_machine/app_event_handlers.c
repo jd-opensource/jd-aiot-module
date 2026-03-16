@@ -334,6 +334,7 @@ static void xcp_connect_cb_inloop(void *p)
 
 
         device_info_notify(get_xcp_client_ctx());
+        device_timer_notify(get_xcp_client_ctx());
 
         first_req_notfy_all_check(10);
         set_system_status(SYSTEM_STATUS_CONFIGED_WIFIED_CLOUDED);

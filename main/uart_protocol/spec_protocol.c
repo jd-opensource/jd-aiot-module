@@ -10,6 +10,7 @@
 #include "uart_handler.h"
 #include "spec_protocol.h"
 #include "hal_log.h"
+#include "hal_time.h"
 
 #include "wifi_manager.h"
 #include "global.h"
@@ -422,12 +423,25 @@ void protocol_prop_notify_rsp(uint8_t result)
     uart_protocol_raw_send(PROTOCOL_CMD_PROP_NOTIFY_REPORT_RSP, payload, 1);
 }
 
+static uint64_t last_prop_notify_timestamp = 0;
+
 void protocol_prop_notify(uint8_t *payload, uint16_t payload_len, void *user_data)
 {
     if (!iot_cloud_is_connected() || !global_did_get()) {
         protocol_prop_notify_rsp(1);
         return;
     }
+
+    uint64_t now_time = hal_get_timestamp_sec();
+    uint64_t report_diff_time = now_time - last_prop_notify_timestamp;
+    if (last_prop_notify_timestamp != 0 && report_diff_time <= 60) {
+        hal_log_warn("the time difference was too small(last: %ld, now: %ld, diff value:%ld)", 
+                last_prop_notify_timestamp, 
+                now_time, 
+                report_diff_time);
+        return;
+    }
+    last_prop_notify_timestamp = now_time;
 
     uint8_t result = 0;
     uint16_t offset = 0;
@@ -532,7 +546,7 @@ void protocol_prop_notify(uint8_t *payload, uint16_t payload_len, void *user_dat
     cJSON_Delete(prop_report);
     protocol_prop_notify_rsp(result);
 
-    device_timer_notify(get_xcp_client_ctx());
+    // device_timer_notify(get_xcp_client_ctx());
 }
 
 /**
@@ -636,6 +650,7 @@ void protocol_prop_read(const char *id, xiot_query_read_prop_params_t *read_prop
     uint8_t *payload = calloc(PROTOCOL_PAYLOAD_MAX_SZIE, sizeof(uint8_t));
     if (payload == NULL) {
         hal_log_err("protocol_prop_read: calloc failed");
+        free(p_result->id);
         free(p_result);
         return;
     }
