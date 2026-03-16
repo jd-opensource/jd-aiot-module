@@ -75,6 +75,14 @@ board_t *get_board_instance() {
     return _g_board;
 }
 
+static esp_codec_dev_vol_map_t volume_maps[] = {
+    {.vol = 1, .db_value = -30.0},
+    {.vol = 25, .db_value = -22.5},
+    {.vol = 50, .db_value = -15.0},
+    {.vol = 75, .db_value = -7.5},
+    {.vol = 100, .db_value = -1.0},
+};
+
 joyinside_err_t board_init() 
 {
     if (_g_board) 
@@ -266,7 +274,7 @@ joyinside_err_t board_init()
         .codec_if =_g_board->out_codec_if,
         .data_if =_g_board->data_if,
     };
-    _g_board->output_dev =esp_codec_dev_new(&dev_cfg);
+    _g_board->output_dev = esp_codec_dev_new(&dev_cfg);
     if (!_g_board->output_dev) {
         joyinside_log_err("esp_codec_dev_new return nullptr.");
         return JOYINSIDE_ERR_FAIL;
@@ -290,6 +298,18 @@ joyinside_err_t board_init()
     dev_cfg.codec_if =_g_board->in_codec_if;
     _g_board->input_dev = esp_codec_dev_new(&dev_cfg);
     assert(_g_board->input_dev != NULL);
+
+    esp_codec_dev_vol_curve_t vol_curve = {
+        .count = sizeof(volume_maps)/sizeof(esp_codec_dev_vol_map_t),
+        .vol_map = volume_maps,
+    };
+
+    // 设置自定义音量曲线
+    ret = esp_codec_dev_set_vol_curve(_g_board->output_dev, &vol_curve);
+    if (ret != ESP_OK) {
+        // 处理错误，例如打印日志
+        ESP_LOGE("AUDIO", "Failed to set volume curve");
+    }
 
     joyinside_log_info("Audio codec initialized success.");
     
