@@ -131,6 +131,23 @@ protocol_read_pid_exit:
     }
 }
 
+void protocol_query_ble_bind_status(uint8_t *data, uint16_t len, void *user_data)
+{
+    uint8_t payload[7] = {0};
+    uint8_t bind_mac[6] = {0};
+    ble_bind_info_t bind_info;
+    int ret = get_ble_bind_info(&bind_info);
+    if (ret < 0) {
+        hal_log_err("get ble bind info failed: %d", ret);
+    }
+    if (bind_info.status != BLE_BIND_STATUS_FALSE) {
+        payload[0] = 0;
+        memcpy(payload + 1, bind_info.mac, 6);
+    }
+    
+    uart_protocol_raw_send(PROTOCOL_CMD_QUERY_BLE_BIND_STATUS_RSP, payload, 7);
+}
+
 #define OFFSET_CHECK(offset, len) \
     do { \
         if (offset > len) { \
@@ -443,6 +460,23 @@ void protocol_write_model_status(uint8_t *data, uint16_t len, void *user_data)
     uart_protocol_raw_send(PROTOCOL_CMD_MODEL_STATUS_CHANGE, payload, 1);
 
 }
+
+void protocol_reset_notify(void)
+{
+    uart_protocol_raw_send(PROTOCOL_CMD_RESET_NOTIFY_REQ, NULL, 0);
+}
+
+#define BLE_BIND_DATA_SEND_TIMEOUT      2000
+void protocol_notify_ble_bind_status(uint8_t *data, uint16_t len, void *user_data)
+{
+    if (!data || len < 6) {
+        hal_log_err("data is null or len(%d) < 6", len);
+        return ;
+    }
+
+    uart_protocol_raw_send(PROTOCOL_CMD_NOTIFY_BLE_BIND_STATUS, data, len);
+}
+
 void protocol_write_ping(uint8_t *data, uint16_t len, void *user_data)
 {
     uart_protocol_send(PROTOCOL_CMD_KEEPALIVE, PROTOCOL_CMD_KEEPALIVE_RSP, NULL, 0, UART_PROTOCOL_DELAY_TIME, NULL, NULL);
@@ -542,6 +576,7 @@ const static  protocol_msg_process_t protocol_msg_process_table[] = {
     {PROTOCOL_CMD_READ_VERSION_REQ,         PROTOCOL_CMD_READ_VERSION_RSP,          NULL,                       protocol_read_version           },
     {PROTOCOL_CMD_MODEL_STATUS_REQ,         PROTOCOL_CMD_MODEL_STATUS_RSP,          NULL,                       protocol_read_wifi_status       },
     {PROTOCOL_CMD_MODEL_PID_REQ,            PROTOCOL_CMD_MODEL_PID_RSP,             NULL,                       protocol_read_pid               },
+    {PROTOCOL_CMD_QUERY_BLE_BIND_STATUS_REQ,PROTOCOL_CMD_QUERY_BLE_BIND_STATUS_RSP, NULL,                       protocol_query_ble_bind_status  },
     {PROTOCOL_CMD_SET_MODEL_PID_REQ,        PROTOCOL_CMD_SET_MODEL_PID_RSP,         NULL,                       protocol_write_pid              },
     {PROTOCOL_CMD_RESTART_REQ,              PROTOCOL_CMD_RESTART_RSP,               NULL,                       protocol_restart                },
     {PROTOCOL_CMD_FACTORY_RESET_REQ,        PROTOCOL_CMD_FACTORY_RESET_RSP,         NULL,                       protocol_factory_reset          },
@@ -561,6 +596,8 @@ const static  protocol_msg_process_t protocol_msg_process_table[] = {
     {PROTOCOL_CMD_MODEL_STATUS_CHANGE,      PROTOCOL_CMD_MODEL_STATUS_CHANGE_RSP,   protocol_write_model_status,NULL                            },
     {PROTOCOL_CMD_KEEPALIVE,                PROTOCOL_CMD_KEEPALIVE_RSP,             protocol_write_ping,        NULL                            },
     {PROTOCOL_CMD_TIMER_SWITCH,             PROTOCOL_CMD_TIMER_SWITCH_RSP,          protocol_write_timer_switch,NULL                            },
+    {PROTOCOL_CMD_RESET_NOTIFY_REQ,         PROTOCOL_CMD_RESET_NOTIFY_RSP,          protocol_reset_notify,      NULL                            },
+    {PROTOCOL_CMD_NOTIFY_BLE_BIND_STATUS,   PROTOCOL_CMD_NOTIFY_BLE_BIND_STATUS_RSP,protocol_notify_ble_bind_status, NULL                       },
     {PROTOCOL_CMD_PROP_READ,                PROTOCOL_CMD_PROP_READ_RSP,             NULL,                       protocol_prop_read_rsp_cb       },
     {PROTOCOL_CMD_METHOD_WEITE,             PROTOCOL_CMD_METHOD_WRITE_RSP,          NULL,                       protocol_prop_write_rsp_cb      },
     {PROTOCOL_CMD_METHOD_INVOKE_ACTION,     PROTOCOL_CMD_METHOD_INVOKE_ACTION_RSP,  NULL,                       protocol_invoke_action_rsp_cb   },

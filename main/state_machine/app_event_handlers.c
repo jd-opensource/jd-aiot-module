@@ -414,6 +414,8 @@ static void ble_config_init(void)
 
 static void system_factory_inloop(void *p)
 {
+    protocol_request(PROTOCOL_CMD_RESET_NOTIFY_REQ, NULL, 0, NULL);
+
     cloud_disconnect();
 
     cloud_info_delete();
@@ -494,14 +496,12 @@ static void system_event_handler(void *handler_args, esp_event_base_t base, int3
         case SYSTEM_EVENT_XIOT_CLOUD_CONNECTED:
             {
                 char botid_url[257] = {0};
-                
                 if (global_botid_get() == NULL) {
                     if (get_info_by_key(KV_AI_BOTID_URL, botid_url, sizeof(botid_url)) == HAL_OK) {
                         if (request_botid_login(botid_url, global_device_token_get()) != HAL_OK) {
                             vTaskDelay(10000 / portTICK_PERIOD_MS);
                             event_manager_post_event(SYSTEM_EVENT_XIOT_CLOUD_CONNECTED, NULL, 0, portMAX_DELAY);
                         }
-                        nimble_client_start_scan();
                     }
                 }
 
@@ -509,8 +509,6 @@ static void system_event_handler(void *handler_args, esp_event_base_t base, int3
             }
         break;
         case SYSTEM_EVENT_XIOT_CLOUD_DISCONNECTED:
-            nimble_client_stop_scan();
-            hal_log_debug("xiot disconnect! stop to scan ble remote.");
         break;
         case SYSTEM_EVENT_REBOOT:
             esp_restart();

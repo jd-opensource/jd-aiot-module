@@ -144,8 +144,8 @@ static void ble_bind_cb(const uint8_t *mac_addr)
     bind_info.status = BLE_BIND_STATUS_TRUE;
     set_ble_bind_info(&bind_info);
 
-    set_system_status(SYSTEM_STATUS_BLE_REMOTE_BIND_SUCCESS);
     hal_log_info("remote ble bind success; mac addr: 0x%02x%02x%02x%02x%02x%02x", mac_addr[0], mac_addr[1], mac_addr[2], mac_addr[3], mac_addr[4], mac_addr[5]);
+    protocol_request(PROTOCOL_CMD_NOTIFY_BLE_BIND_STATUS, bind_info.mac, sizeof(bind_info.mac), NULL);
 }
 
 #define UART_KEEPLIVE_TIME_SEC          (60)

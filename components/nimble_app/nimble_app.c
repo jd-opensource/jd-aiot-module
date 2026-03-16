@@ -162,11 +162,6 @@ static void nimble_on_sync(void)
 
     hal_log_info("NimBLE completed sync, start scan!");
 
-    /* 同时启动server广播和client扫描 */
-    // start_advertise();
-
-    /* 延迟启动扫描，避免冲突 */
-    vTaskDelay(500 / portTICK_PERIOD_MS);
     nimble_client_start_scan();
 }
 
