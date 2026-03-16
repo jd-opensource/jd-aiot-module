@@ -777,6 +777,9 @@ void protocol_prop_read(const char *id, xiot_query_read_prop_params_t *read_prop
         }break;
         case XIOT_SRV_TIMER:
         {
+            (p_result->infos + p_result->index)->did = global_did_get();
+            (p_result->infos + p_result->index)->siid = info->siid;
+            (p_result->infos + p_result->index)->piid = info->piid;
             timer_prop_read(id, info->siid, info->piid, (p_result->prop_result + p_result->index));
             p_result->index ++;
         }break;
