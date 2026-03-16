@@ -24,7 +24,6 @@ typedef struct joyinside_event_process {
 struct joyinside_event {
     int running;
     QueueHandle_t event_queue;
-    SemaphoreHandle_t event_semaphonre;
     joyinside_event_process_t *event_process_list;
 };
 static struct joyinside_event *g_event = NULL;
@@ -75,7 +74,6 @@ joyinside_err_t joyinside_set_event(int event)
 
     joyinside_log_debug("Start set event %d", event);
     if(xQueueSend(g_event->event_queue, &event, 0) == pdPASS) {
-        xSemaphoreGive(g_event->event_semaphonre);
         joyinside_log_debug("Set event %d success", event);
         return JOYINSIDE_OK;
     } else {
@@ -86,30 +84,26 @@ joyinside_err_t joyinside_set_event(int event)
 
 void joyinside_event_run()
 {
-    while(g_event->running) {
-        if (uxQueueMessagesWaiting(g_event->event_queue) == 0) {
-            xSemaphoreTake(g_event->event_semaphonre, portMAX_DELAY);
+    int event = 0;
+    while (g_event->running && xQueueReceive(g_event->event_queue, &event, portMAX_DELAY) ==  pdTRUE) {
+        if (!g_event->running) {
+            break;
         }
-        //joyinside_log_debug(">>>Wakeup to process the event.");
-        int event = 0;
-        while (xQueueReceive(g_event->event_queue, &event, 0) ==  pdTRUE) {
             //joyinside_log_debug(">>>> get the event: %d", event);
-            joyinside_event_process_t *process_event = find_process(event);
-            if (process_event) {
-                //joyinside_log_debug(">>>> find the event process.");
-                if (process_event->cb) {
-                    joyinside_log_debug("Wakeup to process the event %d.", event);
-                    //joyinside_log_verbose(">>>> call the event process function process the event.");
-                    process_event->cb(event, process_event->data);
-                    //joyinside_log_verbose(">>>> call the event process function process the event end.");
-                }
+        joyinside_event_process_t *process_event = find_process(event);
+        if (process_event) {
+            //joyinside_log_debug(">>>> find the event process.");
+            if (process_event->cb) {
+                joyinside_log_debug("Wakeup to process the event %d.", event);
+                //joyinside_log_verbose(">>>> call the event process function process the event.");
+                process_event->cb(event, process_event->data);
+                //joyinside_log_verbose(">>>> call the event process function process the event end.");
             }
         }
     }
 
     if (g_event) {
         vQueueDelete(g_event->event_queue);
-        vSemaphoreDelete(g_event->event_semaphonre);
         free(g_event);
         g_event = NULL;
     }
@@ -134,14 +128,8 @@ joyinside_err_t joyinside_event_init(int new_task)
         }
     }
     g_event->running = 1;
-    g_event->event_semaphonre = xSemaphoreCreateBinary();
-    if (!g_event->event_semaphonre) {
-        joyinside_log_err("event xSemaphoreCreateBinary error.");
-        return JOYINSIDE_ERR_FAIL;
-    }
     g_event->event_queue = xQueueCreate(5, sizeof(int));
     if (!g_event->event_queue) {
-        vSemaphoreDelete(g_event->event_semaphonre);
         joyinside_log_err("Create event queue error.");
         return JOYINSIDE_ERR_FAIL;
     }

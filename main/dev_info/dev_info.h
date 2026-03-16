@@ -22,6 +22,7 @@ extern "C" {
 #define JOYINSIDE_KV_TIMER_CONFIG               "timer_blob"
 #define JOYINSIDE_KV_JOYINSIDE_MUTLI_DIALOG     "mutli"
 #define JOYINSIDE_KV_JOYINSIDE_TALK_TIMEOUT     "tk_to"     //talk timeout
+#define JOYINSIDE_KV_JOYINSIDE_AUDIO_TTS_ENABLE "tts_e"
 
 #define JOYINSIDE_KV_DEV_VOL                    "vol"
 

@@ -21,7 +21,7 @@
 #include "esp_mn_models.h"
 #include "model_path.h"
 #include "string.h"
-#include "ringbuf.h"
+
 
 #include "board.h"
 //#include "esp_board_init.h"
@@ -36,6 +36,8 @@
 #include "freertos/task.h"
 #include "esp_heap_caps.h"
 
+#include "opus_encodec_decodec.h"
+
 typedef struct {
     esp_afe_sr_iface_t *w_afe_iface;
     esp_afe_sr_data_t *w_afe_data;
@@ -43,86 +45,80 @@ typedef struct {
     esp_afe_sr_iface_t *v_afe_iface;
     esp_afe_sr_data_t *v_afe_data;
 
-    ringbuf_handle_t rb;
     afe_status_cb_t status_cb;
     void *user_ptr;
 
-    uint16_t silence_times;
-    uint16_t talk;              //正在对话中
+    uint8_t talk:1;              //正在对话中
     uint8_t running:1;          //整体运行
     uint8_t enable:1;
-    uint8_t revert:6;
+    //uint8_t revert:5;
 
     EventGroupHandle_t afe_event;
 
 } afe_data_t;
 
-#define AFE_EVENT_ENABLE_BIT    (1 << 0)
-#define AFE_EVENT_WAKEUP_BIT    (1 << 1)
-#define AFE_EVENT_VOICE_BIT     (1 << 2)
-#define AFE_EVENT_SEND_BIT      (1 << 3)
+#define AFE_EVENT_WAKEUP_BIT    (1 << 0)
+#define AFE_EVENT_VOICE_BIT     (1 << 1)
 
-static afe_data_t *_g_afe_handle = NULL;
+static afe_data_t *_g_afe = NULL;
 
 int get_talk_status()
 {
-    return _g_afe_handle?_g_afe_handle->talk:0;
+    return _g_afe?_g_afe->talk:0;
 }
 
 void set_talk_status(uint16_t talk)
 {
     joyinside_log_info(">>>>>>>>set talk status: %d", talk);
-    if ( !_g_afe_handle ) {
+    if ( !_g_afe ) {
         return;
     }
-    _g_afe_handle->talk = talk;
-    if (_g_afe_handle->enable == 0) {
+    _g_afe->talk = talk?1:0;
+    if (_g_afe->enable == 0) {
         //Just record the talk status
         return;
-    }
+    }    
     if (talk) {
-        xEventGroupClearBits(_g_afe_handle->afe_event, AFE_EVENT_WAKEUP_BIT);
-        xEventGroupSetBits(_g_afe_handle->afe_event, AFE_EVENT_VOICE_BIT);
+        xEventGroupClearBits(_g_afe->afe_event, AFE_EVENT_WAKEUP_BIT);
+        xEventGroupSetBits(_g_afe->afe_event, AFE_EVENT_VOICE_BIT);
     } else {
         //talk is false, need to check
-        xEventGroupSetBits(_g_afe_handle->afe_event, AFE_EVENT_WAKEUP_BIT);
+        xEventGroupSetBits(_g_afe->afe_event, AFE_EVENT_WAKEUP_BIT);
         //talk stop
-        xEventGroupClearBits(_g_afe_handle->afe_event, AFE_EVENT_VOICE_BIT);
-
-        afe_audio_reset();
+        xEventGroupClearBits(_g_afe->afe_event, AFE_EVENT_VOICE_BIT);
     }
 }
 
 void afe_enable(bool enable)
 {
-    if (!_g_afe_handle) {
+    if (!_g_afe) {
         return;
     }
     joyinside_log_debug(">>>>>afe enable %s.", enable?"true":"false");
-    _g_afe_handle->enable = enable?1:0;
+    _g_afe->enable = enable?1:0;
     if (enable) {
-        if (_g_afe_handle->talk) {
-            xEventGroupClearBits(_g_afe_handle->afe_event, AFE_EVENT_WAKEUP_BIT);
-            xEventGroupSetBits(_g_afe_handle->afe_event, AFE_EVENT_VOICE_BIT);
+        if (_g_afe->talk) {
+            xEventGroupClearBits(_g_afe->afe_event, AFE_EVENT_WAKEUP_BIT);
+            xEventGroupSetBits(_g_afe->afe_event, AFE_EVENT_VOICE_BIT);
         } else {
             //talk is false, need to check
-            xEventGroupSetBits(_g_afe_handle->afe_event, AFE_EVENT_WAKEUP_BIT);
+            xEventGroupSetBits(_g_afe->afe_event, AFE_EVENT_WAKEUP_BIT);
             //talk stop
-            xEventGroupClearBits(_g_afe_handle->afe_event, AFE_EVENT_VOICE_BIT);
+            xEventGroupClearBits(_g_afe->afe_event, AFE_EVENT_VOICE_BIT);
         }
     } else {
-        xEventGroupClearBits(_g_afe_handle->afe_event, AFE_EVENT_WAKEUP_BIT);
-        xEventGroupClearBits(_g_afe_handle->afe_event, AFE_EVENT_VOICE_BIT);
+        xEventGroupClearBits(_g_afe->afe_event, AFE_EVENT_WAKEUP_BIT);
+        xEventGroupClearBits(_g_afe->afe_event, AFE_EVENT_VOICE_BIT);
     }
 }
 
 void feed_Task(void *arg)
 {
-    esp_afe_sr_iface_t *w_afe_iface = _g_afe_handle->w_afe_iface;
-    esp_afe_sr_data_t *w_afe_data = _g_afe_handle->w_afe_data;
+    esp_afe_sr_iface_t *w_afe_iface = _g_afe->w_afe_iface;
+    esp_afe_sr_data_t *w_afe_data = _g_afe->w_afe_data;
 
-    esp_afe_sr_iface_t *v_afe_iface = _g_afe_handle->v_afe_iface;
-    esp_afe_sr_data_t *v_afe_data = _g_afe_handle->v_afe_data;
+    esp_afe_sr_iface_t *v_afe_iface = _g_afe->v_afe_iface;
+    esp_afe_sr_data_t *v_afe_data = _g_afe->v_afe_data;
 
     int w_audio_chunksize = w_afe_iface->get_feed_chunksize(w_afe_data);
     int w_nch = w_afe_iface->get_feed_channel_num(w_afe_data);
@@ -145,34 +141,35 @@ void feed_Task(void *arg)
         return;
     }
     //assert(i2s_buff);
-    xEventGroupSetBits(_g_afe_handle->afe_event, AFE_EVENT_WAKEUP_BIT);
+    xEventGroupSetBits(_g_afe->afe_event, AFE_EVENT_WAKEUP_BIT);
+    xEventGroupClearBits(_g_afe->afe_event, AFE_EVENT_VOICE_BIT);
 
     joyinside_log_info("afe feed task running w feed_channel = %d, v feed_channel = %d.", w_nch, v_nch);
 
     esp_err_t ret = ESP_OK;
-    while (_g_afe_handle->running) {
-        EventBits_t bits = xEventGroupWaitBits(_g_afe_handle->afe_event, 
+    while (_g_afe->running) {
+        EventBits_t bits = xEventGroupWaitBits(_g_afe->afe_event, 
                 AFE_EVENT_VOICE_BIT | AFE_EVENT_WAKEUP_BIT, pdFALSE, pdFALSE, portMAX_DELAY);
         //ret = esp_get_feed_data(true, i2s_buff, audio_chunksize * sizeof(int16_t) * feed_channel);
-        if ( !_g_afe_handle->running ) {
+        if ( !_g_afe->running ) {
             break;
         }
     
         if (bits & AFE_EVENT_WAKEUP_BIT) {
             ret = board_input_data(w_buff, w_audio_chunksize * sizeof(int16_t) * w_nch);
             if (ret == ESP_OK) {
-                _g_afe_handle->w_afe_iface->feed(_g_afe_handle->w_afe_data, w_buff);
+                _g_afe->w_afe_iface->feed(_g_afe->w_afe_data, w_buff);
             } else {
-                joyinside_log_err(">>>>>>>>busy...");
+                joyinside_log_err("feed wakeup busy. drop the pcm.");
             }
         }
 
         if (bits & AFE_EVENT_VOICE_BIT) {
             ret = board_input_data(v_buff, v_audio_chunksize * sizeof(int16_t) * v_nch);
             if (ret == ESP_OK) {
-                _g_afe_handle->v_afe_iface->feed(_g_afe_handle->v_afe_data, v_buff);
+                _g_afe->v_afe_iface->feed(_g_afe->v_afe_data, v_buff);
             } else {
-                 joyinside_log_err(">>>>>>>>busy...22222");
+                joyinside_log_err("feed voice busy. drop the pcm.");
             }
         }
     }
@@ -190,8 +187,8 @@ void feed_Task(void *arg)
 
 void w_detect_Task(void *arg)
 {
-    esp_afe_sr_iface_t *afe_iface = _g_afe_handle->w_afe_iface;
-    esp_afe_sr_data_t *afe_data = _g_afe_handle->w_afe_data;
+    esp_afe_sr_iface_t *afe_iface = _g_afe->w_afe_iface;
+    esp_afe_sr_data_t *afe_data = _g_afe->w_afe_data;
 
     int afe_chunksize = afe_iface->get_fetch_chunksize(afe_data);
     joyinside_log_info("wakeup detect task start, chunksize: %d\n", afe_chunksize);
@@ -201,8 +198,8 @@ void w_detect_Task(void *arg)
     afe_iface->set_wakenet_threshold(afe_data, 2, 0.6); // set model2's threshold to 0.6
     afe_iface->reset_wakenet_threshold(afe_data, 1);    // reset model1's threshold to default
     afe_iface->reset_wakenet_threshold(afe_data, 2);    // reset model2's threshold to default
-    while ( _g_afe_handle->running ) {
-        xEventGroupWaitBits(_g_afe_handle->afe_event, AFE_EVENT_WAKEUP_BIT, pdFALSE, pdFALSE, portMAX_DELAY);
+    while ( _g_afe->running ) {
+        xEventGroupWaitBits(_g_afe->afe_event, AFE_EVENT_WAKEUP_BIT, pdFALSE, pdFALSE, portMAX_DELAY);
         afe_fetch_result_t* res = afe_iface->fetch_with_delay(afe_data, portMAX_DELAY); 
         if (!res || res->ret_value == ESP_FAIL) {
             continue;
@@ -212,11 +209,10 @@ void w_detect_Task(void *arg)
 
             joyinside_log_info("wakeword detected\n");
             set_talk_status(1);
-            afe_audio_reset();
-            //rb_write(_g_afe_handle->rb, (char *)res->data, afe_chunksize * 1 * sizeof(int16_t), pdMS_TO_TICKS(30));
+            opus_encode_pcm_reset();
 
-            if (_g_afe_handle->status_cb) {
-                _g_afe_handle->status_cb(AFE_STATUS_VAD_WAKEUPE, _g_afe_handle->user_ptr);
+            if (_g_afe->status_cb) {
+                _g_afe->status_cb(AFE_STATUS_VAD_WAKEUPE, _g_afe->user_ptr);
             }          
         }
     }
@@ -226,25 +222,24 @@ void w_detect_Task(void *arg)
 void v_detect_Task(void *arg)
 {
 #if 1
-    esp_afe_sr_iface_t *afe_iface = _g_afe_handle->v_afe_iface;
-    esp_afe_sr_data_t *afe_data = _g_afe_handle->v_afe_data;
+    esp_afe_sr_iface_t *afe_iface = _g_afe->v_afe_iface;
+    esp_afe_sr_data_t *afe_data = _g_afe->v_afe_data;
 
     int afe_chunksize = afe_iface->get_fetch_chunksize(afe_data);
     joyinside_log_info("Voice detect task start, chunksize: %d\n", afe_chunksize);
 
-    while ( _g_afe_handle->running ) {
+    while ( _g_afe->running ) {
 
-        xEventGroupWaitBits(_g_afe_handle->afe_event, AFE_EVENT_VOICE_BIT, pdFALSE, pdFALSE, portMAX_DELAY);
+        xEventGroupWaitBits(_g_afe->afe_event, AFE_EVENT_VOICE_BIT, pdFALSE, pdFALSE, portMAX_DELAY);
 
         afe_fetch_result_t* res = afe_iface->fetch_with_delay(afe_data, portMAX_DELAY); 
         if (!res || res->ret_value == ESP_FAIL) {
             continue;
         }
-        //board_output_data(res->data, res->data_size);
-        if ((rb_bytes_available(_g_afe_handle->rb) >= (afe_chunksize * 1 * sizeof(int16_t)))) {
-            rb_write(_g_afe_handle->rb, (char *)res->data, afe_chunksize * 1 * sizeof(int16_t), pdMS_TO_TICKS(300));
-            if (rb_bytes_filled(_g_afe_handle->rb) >= 1920) { //60MS Frame size
-                afe_audio_event_wakeup();
+        if (1 || res->vad_state == VAD_SPEECH) {
+            //board_output_data(res->data, res->data_size);
+            if (opus_encode_pcm((uint8_t *)res->data, res->data_size) != JOYINSIDE_OK) {
+                joyinside_log_warn("Put to the pcm to encodec opus error. drop this pcm data, len: %d", res->data_size);
             }
         }
     }
@@ -252,73 +247,25 @@ void v_detect_Task(void *arg)
 #endif
 }
 
-int afe_audio_event_wakeup()
-{
-    if (!_g_afe_handle || !_g_afe_handle->afe_event) {
-        joyinside_log_err("afe_audio_event_wakeup: not init.");
-        return -1;
-    }
-    EventBits_t uxCurrentBits = xEventGroupGetBits(_g_afe_handle->afe_event);
-    if ((uxCurrentBits & AFE_EVENT_SEND_BIT) == 0) {
-        return xEventGroupSetBits(_g_afe_handle->afe_event, AFE_EVENT_SEND_BIT);
-    }
-    return 0;
-}
-
-int afe_audio_event_wait()
-{
-    if (!_g_afe_handle || !_g_afe_handle->afe_event) {
-        joyinside_log_err("afe_audio_event_wait: not init.");
-        return -1;
-    }
-    //joyinside_log_debug("!!!!!!!!!afe audio event wait wakeup.....");
-    return xEventGroupWaitBits(_g_afe_handle->afe_event, AFE_EVENT_SEND_BIT, pdFALSE, pdFALSE, portMAX_DELAY);
-}
-
-int afe_audio_event_clear()
-{
-    if (!_g_afe_handle || !_g_afe_handle->afe_event) {
-        joyinside_log_err("afe_audio_event_clear: not init.");
-        return -1;
-    }
-    return xEventGroupClearBits(_g_afe_handle->afe_event, AFE_EVENT_SEND_BIT);
-}
-
-#define AUDIO_SAMPLE_RATE 16000
-#define AUDIO_CHANNEL_BITS 16
-
 void afe_init(afe_status_cb_t status_cb, void *user_ptr)
 {
-    //ESP_ERROR_CHECK(esp_board_init(AUDIO_SAMPLE_RATE, 1, AUDIO_CHANNEL_BITS));
-
-    if (!_g_afe_handle) {
-        _g_afe_handle = (afe_data_t *)malloc(sizeof(afe_data_t));
-        if (!_g_afe_handle) {
+    if (!_g_afe) {
+        _g_afe = (afe_data_t *)malloc(sizeof(afe_data_t));
+        if (!_g_afe) {
             joyinside_log_err("OOM at alloc afe.");
             return;
         }
-        memset(_g_afe_handle, 0x00, sizeof(afe_data_t));
+        memset(_g_afe, 0x00, sizeof(afe_data_t));
 
-        _g_afe_handle->enable = 1;
+        _g_afe->enable = 1;
 
-        _g_afe_handle->afe_event = xEventGroupCreate();
-        if (!_g_afe_handle->afe_event) {
+        _g_afe->afe_event = xEventGroupCreate();
+        if (!_g_afe->afe_event) {
             joyinside_log_err("afe_event create error.");
-            free(_g_afe_handle);
-            _g_afe_handle = NULL;
+            free(_g_afe);
+            _g_afe = NULL;
             return;
         }
-        
-        #define CACHE_SEC 15
-        _g_afe_handle->rb = rb_create(AUDIO_SAMPLE_RATE * (AUDIO_CHANNEL_BITS/8), CACHE_SEC);   // 4s ringbuf
-        if (!_g_afe_handle->rb) {
-            joyinside_log_err(">>Create auido ringbuf error.\n");
-            vEventGroupDelete(_g_afe_handle->afe_event);
-            _g_afe_handle->afe_event = NULL;
-            free(_g_afe_handle);
-            _g_afe_handle = NULL;
-            return;
-        }      
 
         srmodel_list_t *models = esp_srmodel_init("model");
         char *vad_model_name = NULL;
@@ -363,15 +310,13 @@ void afe_init(afe_status_cb_t status_cb, void *user_ptr)
         if (!afe_iface) {
             joyinside_log_err("esp_afe_handle_from_config error.");
         }
-        _g_afe_handle->w_afe_data = afe_iface->create_from_config(afe_config);
-        _g_afe_handle->w_afe_iface = afe_iface;
+        _g_afe->w_afe_data = afe_iface->create_from_config(afe_config);
+        _g_afe->w_afe_iface = afe_iface;
         //afe_iface->destroy(afe_data);
         //afe_config_free(afe_config);
 
-        
-        _g_afe_handle->status_cb = status_cb;
-        _g_afe_handle->user_ptr = user_ptr;
-        _g_afe_handle->silence_times = 200; //
+        _g_afe->status_cb = status_cb;
+        _g_afe->user_ptr = user_ptr;
 
 #if 1
         //voice model process.
@@ -383,11 +328,11 @@ void afe_init(afe_status_cb_t status_cb, void *user_ptr)
         v_afe_config->aec_init = true;
         v_afe_config->aec_mode = AEC_MODE_VOIP_HIGH_PERF;
         v_afe_config->agc_init = false;
-        v_afe_config->afe_linear_gain = 4.2;
+        v_afe_config->afe_linear_gain = 3.6;
         //v_afe_config->afe_linear_gain = 1.8;
         v_afe_config->ns_init = false;
         v_afe_config->vad_init = false;
-        v_afe_config->vad_mode = VAD_MODE_0;
+        v_afe_config->vad_mode = VAD_MODE_2;
         v_afe_config->afe_ringbuf_size = 200;
 
         #if 0
@@ -403,19 +348,19 @@ void afe_init(afe_status_cb_t status_cb, void *user_ptr)
         v_afe_config->vad_delay_ms = 256;
         v_afe_config->memory_alloc_mode = AFE_MEMORY_ALLOC_MORE_PSRAM;
 
-        _g_afe_handle->v_afe_iface = esp_afe_handle_from_config(v_afe_config);
-        _g_afe_handle->v_afe_data = _g_afe_handle->v_afe_iface->create_from_config(v_afe_config);     
+        _g_afe->v_afe_iface = esp_afe_handle_from_config(v_afe_config);
+        _g_afe->v_afe_data = _g_afe->v_afe_iface->create_from_config(v_afe_config);     
         //afe_config_free(v_afe_config);   
 #endif
 
-        joyinside_log_info(">>>>>>>>>>>>>>>afe init...");
+        joyinside_log_info("afe init.");
     }
 
-    if (_g_afe_handle->running == 0) {
-        _g_afe_handle->running = 1;
+    if (_g_afe->running == 0) {
+        _g_afe->running = 1;
         xTaskCreatePinnedToCoreWithCaps(feed_Task, "afe_f", 8 * 1024, NULL, 3, NULL, 0, MALLOC_CAP_SPIRAM);
         xTaskCreatePinnedToCoreWithCaps(w_detect_Task, "wake_d", 8 * 1024, NULL, 3, NULL, 1, MALLOC_CAP_SPIRAM);
-        xTaskCreatePinnedToCoreWithCaps(v_detect_Task, "voice_d", 8 * 1024, NULL, 3, NULL, 1, MALLOC_CAP_SPIRAM);
+        xTaskCreatePinnedToCoreWithCaps(v_detect_Task, "voice_d", 8 * 1024, NULL, 4, NULL, 1, MALLOC_CAP_SPIRAM);
         //xTaskCreatePinnedToCore(feed_Task, "afe_f", 8 * 1024, NULL, 3, NULL, 1);
         //xTaskCreatePinnedToCore(w_detect_Task, "wake_d", 4 * 1024, NULL, 3, NULL, 1);
         //xTaskCreatePinnedToCore(v_detect_Task, "voice_d", 4 * 1024, NULL, 3, NULL, 1);
@@ -426,48 +371,23 @@ void afe_init(afe_status_cb_t status_cb, void *user_ptr)
     return;
 }
 
-void afe_audio_reset()
-{
-    if (_g_afe_handle && _g_afe_handle->rb) {
-        rb_reset(_g_afe_handle->rb);
-    }
-}
-
-int get_afe_data_size() 
-{
-    if (!_g_afe_handle || !_g_afe_handle->rb) {
-        return 0;
-    }
-    return rb_bytes_filled(_g_afe_handle->rb);
-}
-
-int get_afe_audio(char *buf, int len, int timeout_ms)
-{
-    if (!_g_afe_handle || !_g_afe_handle->rb) {
-        return 0;
-    }
-    return rb_read(_g_afe_handle->rb, buf, len, pdMS_TO_TICKS(timeout_ms*10));
-}
-
 void afe_finish()
 {
-    if (!_g_afe_handle) {
+    if (!_g_afe) {
         return;
     }
-    _g_afe_handle->running = 0;
-    _g_afe_handle->talk = 0;
+    _g_afe->running = 0;
+    _g_afe->talk = 0;
 
-    rb_destroy(_g_afe_handle->rb);
-
-    if (_g_afe_handle->afe_event) {
-        vEventGroupDelete(_g_afe_handle->afe_event);
-        _g_afe_handle->afe_event = NULL;
+    if (_g_afe->afe_event) {
+        vEventGroupDelete(_g_afe->afe_event);
+        _g_afe->afe_event = NULL;
     }
     
     //afe_iface->destroy(afe_data);
-    _g_afe_handle->w_afe_iface->destroy(_g_afe_handle->w_afe_data);
-    _g_afe_handle->v_afe_iface->destroy(_g_afe_handle->v_afe_data);
+    _g_afe->w_afe_iface->destroy(_g_afe->w_afe_data);
+    _g_afe->v_afe_iface->destroy(_g_afe->v_afe_data);
 
-    free(_g_afe_handle);
-    _g_afe_handle = NULL;
+    free(_g_afe);
+    _g_afe = NULL;
 }

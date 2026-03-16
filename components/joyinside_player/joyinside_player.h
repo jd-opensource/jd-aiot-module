@@ -29,5 +29,6 @@ void joyinside_player_audio_reset();
 void joyinside_player_increase_vol(void *handle);
 void joyinside_player_decrease_vol(void *handle);
 
+void joyinside_player_play_pcm(uint8_t *data, int len);
 
 #endif
