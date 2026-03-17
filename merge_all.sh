@@ -56,11 +56,11 @@ if [ ! -f ${_b_voice} ]; then
     exit 0;
 fi
 
-if [ -d ${IMAGE_DIR}/$VERSION/${TARGET_DIR}/ ]; then
+if [ -d ${IMAGE_DIR}/$VERSION/${TARGET_DIR} ]; then
     rm -rvf ${IMAGE_DIR}/$VERSION/${TARGET_DIR}
-else
-    mkdir -p ${IMAGE_DIR}/$VERSION/${TARGET_DIR}
 fi
+
+mkdir -p ${IMAGE_DIR}/$VERSION/${TARGET_DIR}
 
 bootload_bin="${IMAGE_DIR}/$VERSION/${TARGET_DIR}/bootloader.bin"
 partition_table="${IMAGE_DIR}/$VERSION/${TARGET_DIR}/partition_table.bin"
