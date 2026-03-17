@@ -76,11 +76,24 @@ board_t *get_board_instance() {
 }
 
 static esp_codec_dev_vol_map_t volume_maps[] = {
+#if 0
     {.vol = 1, .db_value = -30.0},
     {.vol = 25, .db_value = -22.5},
     {.vol = 50, .db_value = -15.0},
     {.vol = 75, .db_value = -7.5},
-    {.vol = 100, .db_value = -2.0},
+    {.vol = 100, .db_value = -3.0},
+#endif
+    {.vol = 1, .db_value = -30.0},
+    {.vol = 10, .db_value = -16.5},
+    {.vol = 20, .db_value = -12.44},
+    {.vol = 30, .db_value = -10.06},
+    {.vol = 40, .db_value = -8.37},
+    {.vol = 50, .db_value = -7.06},
+    {.vol = 60, .db_value = -5.99},
+    {.vol = 70, .db_value = -5.09},
+    {.vol = 80, .db_value = -4.31},
+    {.vol = 90, .db_value = -3.62},
+    {.vol = 100, .db_value = -3.00},
 };
 
 joyinside_err_t board_init() 
