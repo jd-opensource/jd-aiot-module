@@ -2,14 +2,21 @@
 
 set -ex
 
-IMAGE_DIR=images
+TARGET_DIR=$1
 
+if [ -z "$TARGET_DIR" ]; then
+    TARGET_DIR="default"
+fi
+
+echo "target: $TARGET_DIR"
+
+IMAGE_DIR=images
 VERSION=`cat main/version.h |grep "define FIRM_VERSION" | awk '{print $3}' | tr -d '"'`
 echo "version: $VERSION"
 
 # 定义输出文件
-OUTPUT_FILE="${IMAGE_DIR}/$VERSION/jd-iot-s3_${VERSION}_all.bin"
-OTA_FILE="${IMAGE_DIR}/$VERSION/jd-iot-s3_${VERSION}_ota.bin"
+OUTPUT_FILE="${IMAGE_DIR}/$VERSION/${TARGET_DIR}/jd-iot-s3_${VERSION}_all.bin"
+OTA_FILE="${IMAGE_DIR}/$VERSION/${TARGET_DIR}/jd-iot-s3_${VERSION}_ota.bin"
 
 _b_bootloader="build/bootloader/bootloader.bin"
 _b_partition_table="build/partition_table/partition-table.bin"
@@ -49,18 +56,18 @@ if [ ! -f ${_b_voice} ]; then
     exit 0;
 fi
 
-if [ -d ${IMAGE_DIR}/$VERSION ]; then
-    rm -rvf ${IMAGE_DIR}/$VERSION/*
+if [ -d ${IMAGE_DIR}/$VERSION/${TARGET_DIR}/ ]; then
+    rm -rvf ${IMAGE_DIR}/$VERSION/${TARGET_DIR}
 else
-    mkdir -p ${IMAGE_DIR}/$VERSION
+    mkdir -p ${IMAGE_DIR}/$VERSION/${TARGET_DIR}
 fi
 
-bootload_bin="${IMAGE_DIR}/$VERSION/bootloader.bin"
-partition_table="${IMAGE_DIR}/$VERSION/partition_table.bin"
-ota_data_bin="${IMAGE_DIR}/$VERSION/ota_data.bin"
-app_bin="${IMAGE_DIR}/$VERSION/app.bin"
-voice_bin="${IMAGE_DIR}/$VERSION/voice.bin"
-model_bin="${IMAGE_DIR}/$VERSION/models.bin"
+bootload_bin="${IMAGE_DIR}/$VERSION/${TARGET_DIR}/bootloader.bin"
+partition_table="${IMAGE_DIR}/$VERSION/${TARGET_DIR}/partition_table.bin"
+ota_data_bin="${IMAGE_DIR}/$VERSION/${TARGET_DIR}/ota_data.bin"
+app_bin="${IMAGE_DIR}/$VERSION/${TARGET_DIR}/app.bin"
+voice_bin="${IMAGE_DIR}/$VERSION/${TARGET_DIR}/voice.bin"
+model_bin="${IMAGE_DIR}/$VERSION/${TARGET_DIR}/models.bin"
 
 
 cp -rvf ${_b_bootloader} ${bootload_bin}
