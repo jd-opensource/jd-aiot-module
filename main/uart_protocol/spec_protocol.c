@@ -1094,7 +1094,7 @@ void protocol_invoke_action(const char *id, xiot_query_action_params_t *action_i
     payload[offset++] = (uint8_t)prop_cnt;
     for (int i = 0; i < prop_cnt; i++) {
         PAYLOAD_SET_UINT32(payload, offset, action_in->actions[0].args[i].info.piid);
-        value_to_protocol(action_in->actions[0].args[i].vals, &payload[offset]);
+        offset += value_to_protocol(action_in->actions[0].args[i].vals, &payload[offset]);
     }
     if (!uart_protocol_send(PROTOCOL_CMD_METHOD_INVOKE_ACTION, PROTOCOL_CMD_METHOD_INVOKE_ACTION_RSP, 
         payload, offset, PROTOCOL_PROP_INVOKE_ACTION_TIMEOUT, protocol_invoke_action_rsp_cb, (void *)p_result)) {

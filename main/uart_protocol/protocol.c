@@ -141,7 +141,7 @@ void protocol_query_ble_bind_status(uint8_t *data, uint16_t len, void *user_data
         hal_log_err("get ble bind info failed: %d", ret);
     }
     if (bind_info.status != BLE_BIND_STATUS_FALSE) {
-        payload[0] = 0;
+        payload[0] = 1;
         memcpy(payload + 1, bind_info.mac, 6);
     }
     
