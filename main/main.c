@@ -1111,8 +1111,8 @@ void app_main(void)
 
 void audio_mute_enable(bool enable)
 {
-    board_enable(enable);
     afe_enable(enable);
+    board_enable(enable);    
     #if 0
     if (!enable) {
         //joyinside_cloud_disconnect(0);
