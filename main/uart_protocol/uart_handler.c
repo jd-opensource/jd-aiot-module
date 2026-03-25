@@ -18,6 +18,9 @@
 
 #include "xmodem_ota.h"
 #include "xmodem_transmitter.h"
+#include "cloud.h"
+#include "ota.h"
+#include "ota_message.h"
 
 #define UART_PORT_NUM                   UART_NUM_1
 #define UART_BAUD_RATE                  115200
@@ -462,9 +465,15 @@ void uart_recvive_task(void *pvParameters)
             if (xmodem_transmit_state(xmodem_get_handle_ctx()) == XMODEM_TRANSMIT_COMPLETE) {
                 joyinside_log_info("xmodem transmit complete");
                 uart_exit_xmodem_mode();
+                cloud_ota_state_report(NULL, OTA_STATE_SUCCESS, 0, 100);
+                vTaskDelay(10 * 1000 / portTICK_PERIOD_MS);
+                req_notify_all(10);
             } else if (xmodem_transmit_state(xmodem_get_handle_ctx()) == XMODEM_TRANSMIT_ABOUT_TRANSFER) {
                 joyinside_log_info("xmodem transmit failed ");
                 uart_exit_xmodem_mode();
+                cloud_ota_state_report(NULL, OTA_STATE_FAIL, OTA_STATE_RESULT_WRITE_FLASH_FAILED, 0);
+                vTaskDelay(10 * 1000 / portTICK_PERIOD_MS);
+                req_notify_all(10);
             }
             vTaskDelay(10 / portTICK_PERIOD_MS);
             continue;
