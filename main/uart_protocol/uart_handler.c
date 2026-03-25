@@ -15,7 +15,6 @@
 #include "xmodem_transmitter.h"
 #include "cloud.h"
 #include "ota.h"
-#include "ota_message.h"
 
 #define UART_PORT_NUM                   UART_NUM_1
 #define UART_BAUD_RATE                  (115200)

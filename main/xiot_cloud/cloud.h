@@ -35,6 +35,8 @@ void first_req_notfy_all_check(int sec);
 void reset_req_notify_all_timeout(int32_t timeout_ms);
 void req_notify_all(int sec);
 
+void cloud_ota_state_report(void *usr_dat, int ota_state, int result, int percent);
+
 #ifdef __cplusplus
 }
 #endif

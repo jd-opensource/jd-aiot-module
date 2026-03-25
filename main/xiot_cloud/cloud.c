@@ -333,7 +333,7 @@ static xiot_prop_val_t *find_action_piid(xiot_action_t *action, int piid, int ty
 }
 
 static char *g_ota_firm_ver = NULL;
-static void cloud_ota_state_report(void *usr_dat, int ota_state, int percent)
+void cloud_ota_state_report(void *usr_dat, int ota_state, int result, int percent)
 {
     xiot_prop_arg_t args[2];
     xiot_prop_val_t vals[2];
@@ -352,7 +352,7 @@ static void cloud_ota_state_report(void *usr_dat, int ota_state, int percent)
         eiid = XIOT_EIID_OTA_FAIL;
         args[1].info.piid = XIOT_PIID_OTA_CODE;
         vals[1].type = XIOT_PROPERTY_TYPE_UINT8;
-        vals[1].u = -1;
+        vals[1].u = result;
     } break;
     case OTA_STATE_IN_PROGRESS: {
         eiid = XIOT_EIID_OTA_PROGRESS;
