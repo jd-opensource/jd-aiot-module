@@ -41,6 +41,8 @@
 #define UART_PROTOCOL_HEADER            0x4154
 #define UART_PROTOCOL_VERSION           0x0001
 
+#define UART_TX_QUEUE_SIZE              5
+
 // 数据包缓冲区结构
 typedef struct {
     uint8_t buffer[PACKET_BUFFER_SIZE];
@@ -649,11 +651,11 @@ void uart_handler(void)
         return;
     }
 
-    uint8_t *queue_storage = (uint8_t *)malloc((10 * sizeof(uart_cmd_t)));
+    uint8_t *queue_storage = (uint8_t *)malloc((UART_TX_QUEUE_SIZE * sizeof(uart_cmd_t)));
     if (!queue_storage) {
         hal_log_err("OOM at alloc queue storage.");
     }
-    _g_uart->uart_tx_queue = xQueueCreateStatic(10, sizeof(uart_cmd_t), queue_storage, queue_buffer);
+    _g_uart->uart_tx_queue = xQueueCreateStatic(UART_TX_QUEUE_SIZE, sizeof(uart_cmd_t), queue_storage, queue_buffer);
     if (_g_uart->uart_tx_queue == NULL) {
         hal_log_err("Queue create Failed");
         return ;
