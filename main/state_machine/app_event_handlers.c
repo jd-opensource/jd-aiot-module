@@ -352,6 +352,7 @@ static void xcp_connect_cb(void *param, int is_connect)
 static void connect_cloud(void)
 {
     if (iot_cloud_is_connected()) {
+        set_system_status(SYSTEM_STATUS_CONFIGED_WIFIED_CLOUDED);
         return;
     }
     set_system_status(SYSTEM_STATUS_CONFIGED_WIFIED_NOT_CLOUD);
@@ -453,6 +454,7 @@ static void system_event_handler(void *handler_args, esp_event_base_t base, int3
         break;
         case SYSTEM_EVENT_WIFI_CONNECTED:
             init_ntp();
+            set_system_status(SYSTEM_STATUS_CONFIGED_WIFIED_AND_INIT);
         break;
         case SYSTEM_EVENT_WIFI_CONNECT_FAILED:
         break;
@@ -482,7 +484,6 @@ static void system_event_handler(void *handler_args, esp_event_base_t base, int3
         break;
         case SYSTEM_EVENT_NTP_SYNC_SUCCESS:
             protocol_write_time(NULL, 0, NULL);
-            set_system_status(SYSTEM_STATUS_CONFIGED_WIFIED_AND_INIT);
             event_manager_post_event(SYSTEM_EVENT_PREPARE_INIT, NULL, 0, portMAX_DELAY);
         break;
         case SYSTEM_EVENT_CONNECT_CLOUD:
