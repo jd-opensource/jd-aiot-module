@@ -51,9 +51,6 @@ typedef struct {
     uint16_t data_len;
 } packet_buffer_t;
 
-static packet_buffer_t rx_buffer = {0};
-
-
 typedef void (*uart_async_cb_t)(uint16_t action_id, uint8_t *payload, uint16_t payload_len, void *user_data);
 
 typedef struct {
@@ -564,7 +561,7 @@ void uart_receive_task(void *pvParameters)
     }
 
     // 初始化接收缓冲区
-    buffer_init(&rx_buffer);
+    buffer_init(&_g_uart->rx_buffer);
     
     hal_log_info("UART receive task started with buffer management");
 
@@ -593,13 +590,13 @@ void uart_receive_task(void *pvParameters)
             if (len > 0) {
                 hal_log_debug("Received %d bytes from UART", len);
                 // 将新数据追加到接收缓冲区
-                buffer_append(&rx_buffer, temp_data, len);
+                buffer_append(&_g_uart->rx_buffer, temp_data, len);
                 
                 // 处理缓冲区中的完整数据包
                 uint16_t packet_len = 0;
-                while (find_complete_packet(&rx_buffer, &packet_len) == 0) {
+                while (find_complete_packet(&_g_uart->rx_buffer, &packet_len) == 0) {
                     // 提取完整数据包
-                    uint16_t extracted = buffer_peek(&rx_buffer, packet_data, packet_len);
+                    uint16_t extracted = buffer_peek(&_g_uart->rx_buffer, packet_data, packet_len);
                     if (extracted == packet_len) {
                         hal_log_info("Processing complete packet of %d bytes", packet_len);
                         // 处理完整的协议数据包
@@ -610,7 +607,7 @@ void uart_receive_task(void *pvParameters)
                         }
                         
                         // 从缓冲区中移除已处理的数据包
-                        buffer_consume(&rx_buffer, packet_len);
+                        buffer_consume(&_g_uart->rx_buffer, packet_len);
                     } else {
                         hal_log_err("Failed to extract complete packet");
                         break;
@@ -618,14 +615,14 @@ void uart_receive_task(void *pvParameters)
                 }
                 
                 // 检查缓冲区是否接近满载
-                if (buffer_available_space(&rx_buffer) < UART_RX_BUF_SIZE) {
+                if (buffer_available_space(&_g_uart->rx_buffer) < UART_RX_BUF_SIZE) {
                     hal_log_warn("Buffer usage high: %d/%d bytes",
-                            buffer_data_length(&rx_buffer), PACKET_BUFFER_SIZE);
+                            buffer_data_length(&_g_uart->rx_buffer), PACKET_BUFFER_SIZE);
 
-                    hal_log_hex_err(rx_buffer.buffer + rx_buffer.read_pos, rx_buffer.data_len);
-                    if (buffer_data_length(&rx_buffer) == PACKET_BUFFER_SIZE) {
+                    hal_log_hex_err(_g_uart->rx_buffer.buffer + _g_uart->rx_buffer.read_pos, _g_uart->rx_buffer.data_len);
+                    if (buffer_data_length(&_g_uart->rx_buffer) == PACKET_BUFFER_SIZE) {
                         hal_log_err("Buffer overflow, dropping data");
-                        buffer_init(&rx_buffer);
+                        buffer_init(&_g_uart->rx_buffer);
                     }
                 }
             }
