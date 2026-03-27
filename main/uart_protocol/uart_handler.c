@@ -232,6 +232,26 @@ bool uart_protocol_raw_send(uint16_t action_id, uint8_t *payload, uint16_t paylo
     if (payload_len > PROTOCOL_PAYLOAD_LEN_MAX) {
         return false;
     }
+
+    uart_cmd_t cmd = {0x00};
+    cmd.action_id = action_id;
+    cmd.payload_len = payload_len;
+    if (payload_len > 0)
+        memcpy(cmd.payload, payload, payload_len);
+
+    return uart_send_frame(&cmd);
+}
+
+bool uart_protocol_raw_limit_send(uint16_t action_id, uint8_t *payload, uint16_t payload_len, int wait_limit)
+{
+    if (payload_len > PROTOCOL_PAYLOAD_LEN_MAX) {
+        return false;
+    }
+
+    if (uxQueueMessagesWaiting(_g_uart->uart_tx_queue) > wait_limit) {
+        return false;
+    }
+
     uart_cmd_t cmd = {0x00};
     cmd.action_id = action_id;
     cmd.payload_len = payload_len;

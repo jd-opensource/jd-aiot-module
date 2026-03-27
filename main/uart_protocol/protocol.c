@@ -21,7 +21,7 @@
 #include "xmodem_ota.h"
 #include "uart_factory.h"
 
-#define UART_PROTOCOL_DELAY_TIME        (200)
+#define UART_PROTOCOL_DELAY_TIME        (1000)
 
 /**
  * @brief upstream 
@@ -480,7 +480,8 @@ void protocol_write_talk_status(uint8_t *data, uint16_t len, void *user_data)
 
 void protocol_write_ping(uint8_t *data, uint16_t len, void *user_data)
 {
-    uart_protocol_send(PROTOCOL_CMD_KEEPALIVE, PROTOCOL_CMD_KEEPALIVE_RSP, NULL, 0, 0, NULL, NULL);
+    // uart_protocol_send(PROTOCOL_CMD_KEEPALIVE, PROTOCOL_CMD_KEEPALIVE_RSP, NULL, 0, 0, NULL, NULL);
+    uart_protocol_raw_limit_send(PROTOCOL_CMD_KEEPALIVE, NULL, 0, 0);
 }
 
 void protocol_write_timer_switch(uint8_t *data, uint16_t len, void *user_data)
