@@ -21,6 +21,9 @@
 #include "cloud.h"
 #include "ota.h"
 #include "ota_message.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "freertos/semphr.h"
 
 #define UART_PORT_NUM                   UART_NUM_1
 #define UART_BAUD_RATE                  115200
@@ -34,8 +37,14 @@
 #define PROTOCOL_HEADER_0               0x41  // 'A'
 #define PROTOCOL_HEADER_1               0x54  // 'T'
 
-#define UART_TX_PIN         GPIO_NUM_11
-#define UART_RX_PIN         GPIO_NUM_12
+#define UART_TX_PIN                     GPIO_NUM_11
+#define UART_RX_PIN                     GPIO_NUM_12
+
+#define FRAME_HEADER_LEN                (2)
+#define UART_PROTOCOL_HEADER            0x4154
+#define UART_PROTOCOL_VERSION           0x0001
+
+#define UART_TX_QUEUE_SIZE              10
 
 // 数据包缓冲区结构
 typedef struct {
@@ -45,9 +54,6 @@ typedef struct {
     uint16_t data_len;
 } packet_buffer_t;
 
-#define FRAME_HEADER_LEN                (2)
-#define UART_PROTOCOL_HEADER            0x4154
-#define UART_PROTOCOL_VERSION           0x0001
 
 typedef void (*uart_async_cb_t)(uint16_t action_id, uint8_t *payload, uint16_t payload_len, void *user_data);
 
@@ -58,11 +64,70 @@ typedef struct {
     bool waiting_rsp;
     uart_async_cb_t async_cb;
     TaskHandle_t send_task_handle;
+    SemaphoreHandle_t rsp_lock;
 
     uart_protocol_mode_t mode;
 }uart_t;
 
 uart_t *_g_uart = NULL;
+
+static bool uart_claim_pending_rsp(uint16_t action_id, uart_cmd_t *cmd_out)
+{
+    if (!_g_uart || !_g_uart->rsp_lock) {
+        return false;
+    }
+
+    bool claimed = false;
+    xSemaphoreTake(_g_uart->rsp_lock, portMAX_DELAY);
+    if (_g_uart->waiting_rsp && action_id == _g_uart->current_cmd.rsp_action_id) {
+        if (cmd_out) {
+            *cmd_out = _g_uart->current_cmd;
+        }
+        _g_uart->waiting_rsp = false;
+        _g_uart->current_cmd.rsp_cb = NULL;
+        _g_uart->current_cmd.user_data = NULL;
+        claimed = true;
+    }
+    xSemaphoreGive(_g_uart->rsp_lock);
+    return claimed;
+}
+
+static bool uart_timeout_claim_rsp(uart_cmd_t *cmd_out)
+{
+    if (!_g_uart || !_g_uart->rsp_lock) {
+        return false;
+    }
+
+    bool claimed = false;
+    xSemaphoreTake(_g_uart->rsp_lock, portMAX_DELAY);
+    if (_g_uart->waiting_rsp) {
+        if (cmd_out) {
+            *cmd_out = _g_uart->current_cmd;
+        }
+        _g_uart->waiting_rsp = false;
+        _g_uart->current_cmd.rsp_cb = NULL;
+        _g_uart->current_cmd.user_data = NULL;
+        claimed = true;
+    }
+    xSemaphoreGive(_g_uart->rsp_lock);
+    return claimed;
+}
+
+static void uart_set_waiting_rsp(bool waiting_rsp)
+{
+    if (!_g_uart) {
+        return;
+    }
+
+    if (_g_uart->rsp_lock) {
+        xSemaphoreTake(_g_uart->rsp_lock, portMAX_DELAY);
+        _g_uart->waiting_rsp = waiting_rsp;
+        xSemaphoreGive(_g_uart->rsp_lock);
+    } else {
+        _g_uart->waiting_rsp = waiting_rsp;
+    }
+}
+
 int uart_enter_xmodem_mode(char *fireware_path, size_t fireware_size) 
 {
     int ret = JOYINSIDE_ERR_OK;
@@ -79,10 +144,10 @@ int uart_enter_xmodem_mode(char *fireware_path, size_t fireware_size)
         ret = JOYINSIDE_ERR_FAIL;
         joyinside_log_err("xmodem start failed");
         _g_uart->mode = UART_PROTOCOL_MODE_AT;
-        _g_uart->waiting_rsp = false;
+        uart_set_waiting_rsp(false);
     } else {
         _g_uart->mode = UART_PROTOCOL_MODE_XMODEM;
-        _g_uart->waiting_rsp = false;
+        uart_set_waiting_rsp(false);
     }
     return ret;
 }
@@ -90,7 +155,7 @@ void uart_exit_xmodem_mode(void)
 {
     joyinside_log_info("exit XMODEM mode");
     _g_uart->mode = UART_PROTOCOL_MODE_AT;
-    _g_uart->waiting_rsp = true;
+    uart_set_waiting_rsp(true);
 
     uart_flush(UART_PORT_NUM);
     uart_flush_input(UART_PORT_NUM);
@@ -225,6 +290,22 @@ static error_code_t on_frame_received(uint8_t *data, uint16_t length)
         return ERROR_CHECKSUM;
     }
 
+    uart_cmd_t rsp_cmd = {0};
+
+    if (uart_claim_pending_rsp(action_id, &rsp_cmd)) {
+        if (_g_uart->send_task_handle != NULL) {
+            xTaskNotifyGive(_g_uart->send_task_handle);
+        }
+        if (rsp_cmd.rsp_cb) {
+            rsp_cmd.rsp_cb(payload, payload_len, rsp_cmd.user_data);
+        } else {
+            _g_uart->async_cb(action_id, payload, payload_len, NULL);
+        }
+    } else {
+        _g_uart->async_cb(action_id, payload, payload_len, NULL);
+    }
+
+    #if 0
     if (_g_uart->waiting_rsp ) {
         _g_uart->waiting_rsp = false;
         if ( action_id == _g_uart->current_cmd.rsp_action_id ) {
@@ -249,6 +330,7 @@ static error_code_t on_frame_received(uint8_t *data, uint16_t length)
     } else {
         _g_uart->async_cb(action_id, payload, payload_len, NULL);
     }
+    #endif
 
     return ERROR_NONE;
 }
@@ -258,19 +340,26 @@ static void uart_send_task(void *arg)
     uint64_t tick_ms = 0; //joyinside_get_tick_ms();
     while (1) {
         xQueueReceive(_g_uart->uart_tx_queue, &_g_uart->current_cmd, portMAX_DELAY);
+
+        (void)ulTaskNotifyTake(pdTRUE, 0);
+
+        xSemaphoreTake(_g_uart->rsp_lock, portMAX_DELAY);
         _g_uart->waiting_rsp = true;
+        xSemaphoreGive(_g_uart->rsp_lock);
+
         uart_send_frame(&_g_uart->current_cmd);
-        //ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(_g_uart->current_cmd.timeout_ms));
-#if 0
+
+#if 1
         if (ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(_g_uart->current_cmd.timeout_ms)) == 0) {
-            joyinside_log_err("ACTION 0x%04X TIMEOUT", _g_uart->current_cmd.action_id);
-            if (_g_uart->current_cmd.action_id == PROTOCOL_CMD_WRITE_OTA_START) {
-                free(_g_uart->current_cmd.user_data);
-            } else {
-                protocol_result_release(_g_uart->current_cmd.user_data);
+            uart_cmd_t timeout_cmd = {0};
+            if (uart_timeout_claim_rsp(&timeout_cmd)) {
+                joyinside_log_err("ACTION 0x%04X TIMEOUT", timeout_cmd.action_id);
+                if (timeout_cmd.action_id == PROTOCOL_CMD_WRITE_OTA_START) {
+                    free(timeout_cmd.user_data);
+                } else {
+                    protocol_result_release(timeout_cmd.user_data);
+                }
             }
-            
-            _g_uart->waiting_rsp = false;
         }
 #endif
     }
@@ -419,6 +508,13 @@ void uart_init(void)
     }
     memset(_g_uart, 0x00, sizeof(uart_t));
 
+    _g_uart->rsp_lock = xSemaphoreCreateMutex();
+    if (_g_uart->rsp_lock == NULL) {
+        joyinside_log_err("OOM at create uart rsp lock.");
+        esp_restart();
+        return;
+    }
+
     _g_uart->waiting_rsp = false;
     _g_uart->async_cb = protocol_async_process;
 
@@ -535,11 +631,11 @@ void uart_handler(void)
         return;
     }
 
-    uint8_t *queue_storage = (uint8_t *)heap_caps_malloc((3*sizeof(uart_cmd_t)), MALLOC_CAP_SPIRAM);
+    uint8_t *queue_storage = (uint8_t *)heap_caps_malloc((UART_TX_QUEUE_SIZE*sizeof(uart_cmd_t)), MALLOC_CAP_SPIRAM);
     if (!queue_storage) {
         joyinside_log_err("OOM at alloc queue storage.");
     }
-    _g_uart->uart_tx_queue = xQueueCreateStatic(3, sizeof(uart_cmd_t), queue_storage, queue_buffer);
+    _g_uart->uart_tx_queue = xQueueCreateStatic(UART_TX_QUEUE_SIZE, sizeof(uart_cmd_t), queue_storage, queue_buffer);
     if (_g_uart->uart_tx_queue == NULL) {
         joyinside_log_err("Queue create Failed");
         return ;
