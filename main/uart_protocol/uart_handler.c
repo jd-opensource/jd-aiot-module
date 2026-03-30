@@ -662,5 +662,8 @@ void uart_handler(void)
     }
 
     xTaskCreate(uart_recvive_task, "uart_recvive_task", 1024*8, NULL, 2, NULL);
-    xTaskCreate(uart_send_task, "uart_send_task", 6*1024, NULL, 2, &_g_uart->send_task_handle);
+    //xTaskCreate(uart_send_task, "uart_send_task", 6*1024, NULL, 2, &_g_uart->send_task_handle);
+    xTaskCreatePinnedToCoreWithCaps(uart_send_task, "uart_s",
+             6 * 1024, NULL, 2, NULL, tskNO_AFFINITY, MALLOC_CAP_SPIRAM);
+        
 }
