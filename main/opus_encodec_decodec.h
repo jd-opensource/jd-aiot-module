@@ -9,6 +9,7 @@ int opus_decodec_frame(uint8_t *data, int len);
 int opus_encode_pcm(uint8_t *pcm, int len);
 
 int opus_encode_pcm_reset();
+void opus_encodec_queue_reset();
 
 void opus_deinit();
 int opus_init();
