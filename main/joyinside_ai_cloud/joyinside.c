@@ -522,7 +522,7 @@ int joyinside_cloud_disconnect(int wait)
         return JOYINSIDE_ERR_FAIL;
     }
     joyinside_cloud_audio_send_stop();
-    opus_get_encodec_queue_reset();
+    opus_encodec_queue_reset();
 
     set_status(JOYINSIDE_AI_CLOUD_STATE_WANT_CLOSE);
     
