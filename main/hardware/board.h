@@ -7,6 +7,9 @@
 
 typedef struct board board_t;
 board_t *get_board_instance();
+void *board_get_output_dev();
+void *board_get_input_dev();
+
 joyinside_err_t board_init();
 
 void board_finish();

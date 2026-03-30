@@ -75,6 +75,16 @@ board_t *get_board_instance() {
     return _g_board;
 }
 
+void *board_get_output_dev()
+{
+    return (_g_board?(void *)_g_board->output_dev:NULL);
+}
+
+void *board_get_input_dev()
+{
+    return (_g_board?(void *)_g_board->input_dev:NULL);
+}
+
 static esp_codec_dev_vol_map_t volume_maps[] = {
 #if 0
     {.vol = 1, .db_value = -30.0},
@@ -83,6 +93,8 @@ static esp_codec_dev_vol_map_t volume_maps[] = {
     {.vol = 75, .db_value = -7.5},
     {.vol = 100, .db_value = -3.0},
 #endif
+
+#if 0
     {.vol = 1, .db_value = -30.0},
     {.vol = 10, .db_value = -16.5},
     {.vol = 20, .db_value = -12.44},
@@ -94,6 +106,19 @@ static esp_codec_dev_vol_map_t volume_maps[] = {
     {.vol = 80, .db_value = -4.31},
     {.vol = 90, .db_value = -3.62},
     {.vol = 100, .db_value = -3.00},
+#endif
+
+    {.vol = 1, .db_value = -30.0},
+    {.vol = 10, .db_value = -17.0},
+    {.vol = 20, .db_value = -13.09},
+    {.vol = 30, .db_value = -10.80},
+    {.vol = 40, .db_value = -9.17},
+    {.vol = 50, .db_value = -7.91},
+    {.vol = 60, .db_value = -6.88},
+    {.vol = 70, .db_value = -6.01},
+    {.vol = 80, .db_value = -5.26},
+    {.vol = 90, .db_value = -4.60},
+    {.vol = 100, .db_value = -4.00},
 };
 
 joyinside_err_t board_init() 
@@ -198,25 +223,25 @@ joyinside_err_t board_init()
             .bclk_div = 8,
         },
         .slot_cfg ={
-            .data_bit_width =I2S_DATA_BIT_WIDTH_16BIT,
-            .slot_bit_width =I2S_SLOT_BIT_WIDTH_AUTO,
-            .slot_mode =I2S_SLOT_MODE_STEREO,
+            .data_bit_width = I2S_DATA_BIT_WIDTH_16BIT,
+            .slot_bit_width = I2S_SLOT_BIT_WIDTH_AUTO,
+            .slot_mode = I2S_SLOT_MODE_STEREO,
             .slot_mask = slot_mask,
             .ws_width = I2S_TDM_AUTO_WS_WIDTH,
-            .ws_pol =false,
-            .bit_shift =true,
-            .left_align =false,
-            .big_endian =false,
-            .bit_order_lsb =false,
-            .skip_mask =false,
+            .ws_pol = false,
+            .bit_shift = true,
+            .left_align = false,
+            .big_endian = false,
+            .bit_order_lsb = false,
+            .skip_mask = false,
             .total_slot =I2S_TDM_AUTO_SLOT_NUM
         },
         .gpio_cfg ={
-            .mclk =AUDIO_I2S_GPIO_MCLK,
-            .bclk =AUDIO_I2S_GPIO_BCLK,
-            .ws =AUDIO_I2S_GPIO_WS,
-            .dout =I2S_GPIO_UNUSED,
-            .din =AUDIO_I2S_GPIO_DIN,
+            .mclk = AUDIO_I2S_GPIO_MCLK,
+            .bclk = AUDIO_I2S_GPIO_BCLK,
+            .ws = AUDIO_I2S_GPIO_WS,
+            .dout = I2S_GPIO_UNUSED,
+            .din = AUDIO_I2S_GPIO_DIN,
             .invert_flags ={
                 .mclk_inv = false,
                 .bclk_inv = false,
@@ -225,12 +250,12 @@ joyinside_err_t board_init()
         }
     };
 
-    ret =i2s_channel_init_std_mode(_g_board->tx_handle, &std_cfg);
+    ret = i2s_channel_init_std_mode(_g_board->tx_handle, &std_cfg);
     if (ret != ESP_OK) {
         joyinside_log_err("i2s_channel_init_std_mode error: %d", ret);
         return JOYINSIDE_ERR_FAIL;
     }
-    ret =i2s_channel_init_tdm_mode(_g_board->rx_handle, &tdm_cfg);
+    ret = i2s_channel_init_tdm_mode(_g_board->rx_handle, &tdm_cfg);
     if (ret != ESP_OK) {
         joyinside_log_err("i2s_channel_init_tdm_mode error: %d", ret);
         return JOYINSIDE_ERR_FAIL;
@@ -243,7 +268,7 @@ joyinside_err_t board_init()
         .rx_handle =_g_board->rx_handle,
         .tx_handle =_g_board->tx_handle,
     };
-    _g_board->data_if =audio_codec_new_i2s_data(&i2s_cfg);
+    _g_board->data_if = audio_codec_new_i2s_data(&i2s_cfg);
     if (!_g_board->data_if) {
         joyinside_log_err("audio_codec_new_i2s_data return nullptr.");
         return JOYINSIDE_ERR_FAIL;
@@ -253,7 +278,7 @@ joyinside_err_t board_init()
     audio_codec_i2c_cfg_t i2c_cfg ={
         .port =(i2c_port_t)1,
         .addr = AUDIO_CODEC_ES8311_ADDR,
-        .bus_handle =_g_board->i2c_bus,
+        .bus_handle = _g_board->i2c_bus,
     };
     _g_board->out_ctrl_if = audio_codec_new_i2c_ctrl(&i2c_cfg);
     if (!_g_board->out_ctrl_if) {
@@ -399,6 +424,7 @@ void board_set_output_volume(int volume) {
 }
 
 void board_get_output_volume(int *volume) {
+
     if (!volume) {
         return;
     }
@@ -410,6 +436,11 @@ void board_get_output_volume(int *volume) {
 }
 
 void board_enable_input(bool enable) {
+
+    if (!_g_board || !_g_board->input_dev) {
+        joyinside_log_warn("baord not init or init failed.");
+        return;
+    }
     //TODO add the task mutex lock
     if (enable == _g_board->input_enabled) {
         //TODO add the task mutex unlock
@@ -424,8 +455,7 @@ void board_enable_input(bool enable) {
             .mclk_multiple = 0,
         };
         ESP_ERROR_CHECK(esp_codec_dev_open(_g_board->input_dev, &fs));
-        ESP_ERROR_CHECK(esp_codec_dev_set_in_channel_gain(_g_board->input_dev,
-                        ESP_CODEC_DEV_MAKE_CHANNEL_MASK(0), _g_board->input_gain));
+        ESP_ERROR_CHECK(esp_codec_dev_set_in_gain(_g_board->input_dev, _g_board->input_gain));
         joyinside_log_info("Input enabled: channels=%d, channel_mask=0x%x, sample_rate=%lu, gain=%.1f",
                  fs.channel, fs.channel_mask, fs.sample_rate, _g_board->input_gain);
     } else {
@@ -438,6 +468,12 @@ void board_enable_input(bool enable) {
 }
 
 void board_enable_output(bool enable) {
+
+    if (!_g_board || !_g_board->output_dev) {
+        joyinside_log_warn("baord not init or init failed.");
+        return;
+    }
+
     //TODO: add the task mutex lock
     if (enable == _g_board->output_enabled) {
         //TODO: add the task mutex unlock
