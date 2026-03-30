@@ -91,42 +91,6 @@ int audio_message_send(void *ctx, audio_message_t *msg,
 extern char *get_dev_token();
 extern char *get_botid();
 
-int audio_init_mcp_event_send(void *ctx, audio_message_t *msg)
-{
-    int ret = 0;
-    char *dev_token = get_dev_token();
-    char *botid = get_botid();
-   
-    if (!dev_token || !botid) {
-        joyinside_log_info("Not find the botid or dev_token.");
-        return -1;
-    } 
-    uint8_t *json_str = (uint8_t *)heap_caps_malloc(2048, MALLOC_CAP_SPIRAM);
-    if (!json_str) {
-        return -1;
-    }
-    memset(json_str, 0x00, 2048);
-
-    snprintf((char *)json_str, 2048, 
-        "{\"mid\":\"%s\",\"contentType\":\"EVENT\","
-        "\"content\":{\"eventType\":\"CLIENT_VOICE_CHAT_UPDATE\","
-        "\"eventData\":}}",
-        msg->mid, global_get_did(), botid, dev_token);
-    
-    printf("mcp json_str: %s\n", json_str);
-    ret = joyinside_ws_write_text((char *)json_str, strlen((char *)json_str));
-    if (ret != 0) {
-        heap_caps_free(json_str);
-        joyinside_log_err("Failed to send WebSocket message: %d", ret);
-        return -1;
-    }
-
-    if (json_str)
-        heap_caps_free(json_str);
-    
-    return 0;
-}
-
 int audio_init_event_send(void *ctx, audio_message_t *msg)
 {
     int ret = 0;
