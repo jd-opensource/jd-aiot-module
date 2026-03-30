@@ -12,7 +12,7 @@ idf_component_register(
         "xiot_cloud/resource_download.c"
         "joyinside_ai_cloud/ws_params.c"
         "joyinside_ai_cloud/hmac_signature.c"
-#"joyinside_ai_cloud/ws_connect.c"
+        #"joyinside_ai_cloud/ws_connect.c"
         "joyinside_ai_cloud/joyinside.c"
         "joyinside_ai_cloud/audio_message.c"
         "joyinside_ai_cloud/get_params.c"
@@ -29,6 +29,7 @@ idf_component_register(
         "hardware/board.c"
         "opus_encodec_decodec.c"
         "task_monitor.c"
+        "audio/audio.c"
     INCLUDE_DIRS
         "./"
         "./xiot_cloud/"
@@ -36,6 +37,7 @@ idf_component_register(
         "./uart_protocol/"
         "./uart_protocol/Factory/"
         "./joyinside_ai_cloud"
-        "./scheduler/"
+        "./scheduler"
         "./hardware"
+        "./audio"
 )
