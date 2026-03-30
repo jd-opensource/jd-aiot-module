@@ -14,7 +14,8 @@
 #include "freertos/task.h"
 #include "esp_heap_caps.h"
 
-#include "joyinside_player.h"
+//#include "joyinside_player.h"
+#include "audio.h"
 
 #include "esp_efuse.h"
 
@@ -164,21 +165,24 @@ static void wake_up_process(int state, void *arg)
     if (wifi_manager_is_connected()) {
         //joyinside_player_play_wav_file("/voice/welcome.wav");
         if (joyinside_cloud_is_conneced()) {
-            joyinside_player_play_wav_file("/v/d/I_here.wav");
+            joyinside_player_play_wav_file("file://v/d/I_here.wav");
             joyinside_interrupt_talk();
             //joyinside_player_audio_reset();
             joyinside_cloud_audio_send_start();
         } else {
             #if 0
             if (joyinside_cloud_connect() != JOYINSIDE_OK) {
-                joyinside_player_play_wav_file("/v/d/voice_exit.wav");
+                joyinside_player_play_wav_file("file://v/d/voice_exit.wav");
                 set_talk_status(0);
             }
             #else
             if (joyinside_cloud_connect() == JOYINSIDE_OK) {
-                joyinside_player_play_wav_file("/v/d/I_comeon.wav");
+                joyinside_player_play_wav_file("file://v/d/I_comeon.wav");
+                app_audo_play_mp3_stop();
+                //("http://music.163.com/song/media/outer/url?id=1870573357.mp3");
+                //joyinside_log_debug("Wakeup success and net success.");
             } else {
-                joyinside_player_play_wav_file("/v/d/voice_exit.wav");
+                joyinside_player_play_wav_file("file://v/d/voice_exit.wav");
                 set_talk_status(0);
             }
             #endif
@@ -186,7 +190,8 @@ static void wake_up_process(int state, void *arg)
         //
     } else {
         //joyinside_player_play_wav_file("/voice/net_error.wav");
-        joyinside_player_play_wav_file("/v/d/wifi_connect_failed.wav");
+        joyinside_player_play_wav_file("file://v/d/wifi_connect_failed.wav");
+        //joyinside_player_play_wav_file("http://www.voiptroubleshooter.com/open_speech/american/OSR_us_000_0010_8k.wav");
         set_talk_status(0);
     }
 
@@ -214,7 +219,7 @@ void print_mem(char *msg)
 extern void print_tasks_info(void);
 void print_task(char *msg)
 {
-    print_tasks_info();
+    //print_tasks_info();
 #if 0
     char task_stats_buffer[400] = {0x00};
     // 1. 获取任务状态列表
@@ -306,7 +311,7 @@ static void wifi_connect_start(int event, void *params)
         return;
     }
     if (_global->fisrt)
-        joyinside_player_play_wav_file("/v/d/wifi_connecting.wav");
+        joyinside_player_play_wav_file("file://v/d/wifi_connecting.wav");
 
     char ssid[32] = {0x00}, psk[64] = {0x00};
     if (get_info_by_key(JOYINSIDE_KV_SSID, ssid, sizeof(ssid)) != JOYINSIDE_OK) {
@@ -340,7 +345,7 @@ void ble_config_timeout(joyinside_timer_t *t, void *p)
     ble_stop();
     joyinside_timer_free(t);
 
-    joyinside_player_play_wav_file("/v/d/wifi_connect_failed.wav");
+    joyinside_player_play_wav_file("file://v/d/wifi_connect_failed.wav");
     
 }
 
@@ -350,7 +355,7 @@ static void ble_config_start(int event, void *params)
     if (_global->state == JOYINSIDE_SYSTEM_STATUES_NOT_CONFIG) {
         return;
     }
-    joyinside_player_play_wav_file("/v/d/please_config.wav");
+    joyinside_player_play_wav_file("file://v/d/please_config.wav");
 
     print_mem("ble start 1");
     unsigned char btmac[6] = {0x00};
@@ -407,7 +412,6 @@ static void net_ready(int event, void *params)
     //WIFI Ready
     set_system_status(JOYINSIDE_SYSTEM_STATUES_CONFIGED_WIFIED_AND_INIT);
     joyinside_set_event(JOYINSIDE_EVENT_PROPARE_INIT);
-
     return;
 }
 
@@ -519,7 +523,7 @@ void prepare_init_task(void *p)
 
     n_event = JOYINSIDE_EVENT_CONNECT_CLOUD;
     if (_global->fisrt) {
-        joyinside_player_play_wav_file("/v/d/net_connect_success.wav");
+        joyinside_player_play_wav_file("file://v/d/net_connect_success.wav");
         _global->fisrt = 0;
     }
 
@@ -546,7 +550,7 @@ static void joyinside_prepare_init(int event, void *params)
 #define INIT_TASK_STACK (8*1024)  
    // int ret = xTaskCreate(prepare_init_task, "init_task", INIT_TASK_STACK, NULL, 4, NULL);
     int ret = xTaskCreatePinnedToCoreWithCaps(prepare_init_task, "init_task", 
-            8 * 1024, NULL, 4, NULL, tskNO_AFFINITY, MALLOC_CAP_INTERNAL);
+            4 * 1024, NULL, 4, NULL, tskNO_AFFINITY, MALLOC_CAP_INTERNAL);
     if (ret != pdPASS) {
         print_mem("init task failed");
         joyinside_log_err("Create proare init task error: %d", ret);
@@ -559,9 +563,9 @@ static void joyinside_prepare_init(int event, void *params)
 static void joyinside_cloud_connected(int event, void *params)
 {
     #if 0
-    joyinside_player_play_wav_file("/v/d/I_comeon.wav");
+    joyinside_player_play_wav_file("file://v/d/I_comeon.wav");
     #else
-    //joyinside_player_play_wav_file("/v/d/s.wav");
+    //joyinside_player_play_wav_file("file://v/d/s.wav");
     #endif
 }
 
@@ -579,13 +583,13 @@ static void joyinside_cloud_want_disconnect(int event, void *params)
 static void xiot_cloud_connected(int event, void *params)
 {
     set_system_status(JOYINSIDE_SYSTEM_STATUES_CONFIGED_WIFIED_CLOUDED);
-    //joyinside_player_play_wav_file("/v/d/net_connect_success.wav");
+    //joyinside_player_play_wav_file("file://v/d/net_connect_success.wav");
 }
 
 static void xiot_cloud_disconnected(int event, void *params)
 {
     set_system_status(JOYINSIDE_SYSTEM_STATUES_CONFIGED_WIFIED_NOT_CLOUD);
-    //joyinside_player_play_wav_file("/v/d/net_connect_success.wav")
+    //joyinside_player_play_wav_file("file://v/d/net_connect_success.wav")
 }
 
 static void system_reboot(int event, void *params)
@@ -604,7 +608,7 @@ static void system_reset(int event, void *params)
     joyinside_kv_del(JOYINSIDE_KV_JOYINSIDE_BOTID);
     joyinside_kv_del(JOYINSIDE_KV_DEV_VOL);
 
-    joyinside_player_play_wav_file("/v/d/reset.wav");
+    joyinside_player_play_wav_file("file://v/d/reset.wav");
     vTaskDelay(1500/portTICK_PERIOD_MS);
     board_enable(false);
     esp_restart();
@@ -970,7 +974,7 @@ void joyinside_cloud_status(int state, void *usr_ptr)
         set_talk_status(0);
         protocol_write_talk_status(NULL, 0, NULL);
         if (multi_dialogue_is_enable()) {
-            joyinside_player_play_wav_file("/v/d/voice_exit.wav");
+            joyinside_player_play_wav_file("file://v/d/voice_exit.wav");
         }
         break;
     case JOYINSIDE_AI_CLOUD_STATE_WANT_CLOSE:
@@ -1034,7 +1038,8 @@ void app_main(void)
 
     joyinside_timer_init();    
     joyinside_event_init(0);
-    joyinside_player_init();
+    //joyinside_player_init();
+    audio_init();
     afe_init(afe_status_process, NULL);
     wifi_manager_init();
     joyinside_event_register(JOYINSIDE_WAKEUP_EVENT, wake_up_process, NULL);
@@ -1112,7 +1117,12 @@ void app_main(void)
 void audio_mute_enable(bool enable)
 {
     afe_enable(enable);
+<<<<<<< HEAD
     board_enable(enable);    
+=======
+    board_enable(enable);
+    
+>>>>>>> 1fd8152 (<change_prompt>: change the prompt to av_processor.)
     #if 0
     if (!enable) {
         //joyinside_cloud_disconnect(0);

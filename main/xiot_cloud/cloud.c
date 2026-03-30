@@ -7,7 +7,6 @@
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
-#include "wav_decoder.h"
 #include "freertos/queue.h"
 
 #include "joyinside_kv.h"

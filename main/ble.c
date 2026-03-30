@@ -18,7 +18,8 @@
 #include "esp_err.h"
 
 #include "joyinside_timer.h"
-#include "joyinside_player.h"
+//#include "joyinside_player.h"
+#include "audio.h"
 
 void ble_stop()
 {
@@ -87,7 +88,7 @@ static void ble_config_cb(void *usr_data, const char *server_url,
     }
     joyinside_set_event(JOYINSIDE_EVENT_STOP_BLE);
 
-    joyinside_player_play_wav_file("/v/d/config_connecting.wav");
+    joyinside_player_play_wav_file("file://v/d/config_connecting.wav");
     joyinside_set_event(JOYINSIDE_EVENT_INFO_CHECK);
     joyinside_timer_free((joyinside_timer_t *)usr_data);
 

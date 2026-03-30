@@ -331,7 +331,8 @@ static void audio_tts_process(cJSON *audio_obj)
     int ret = mbedtls_base64_decode(__tts_decode_buf, AUDIO_DECODE_SIZE, &dlen, 
             (const unsigned char *)audioBase64->valuestring, slen); 
     if(ret == 0) {
-        joyinside_player_play_opus(__tts_decode_buf, dlen);
+        //joyinside_player_play_opus(__tts_decode_buf, dlen);
+        //app_audio_play_opus(__tts_decode_buf, dlen);
     }
 
     #if 0
@@ -423,7 +424,7 @@ static void asr_event(cJSON *content_obj)
 
     if (strncmp(textType_obj->valuestring, "IS_FINAL", strlen(textType_obj->valuestring)) == 0) {
         joyinside_log_info("ASR IS_FINAL");
-        joyinside_player_play_wav_file("/v/d/s.wav");
+        joyinside_player_play_wav_file("file://v/d/s.wav");
     }
 
 }
@@ -446,7 +447,7 @@ static void joyinside_event_process(cJSON *content_obj)
         (strncmp( eventType_obj->valuestring, "VOICE_CHAT_EXIT_EVENT", strlen(eventType_obj->valuestring)) == 0)) {
             joyinside_log_debug("VOICE_CHAT_EXIT_EVENT. need close the ws connect. and exit this tolk");
             joyinside_cloud_disconnect(0);
-            //joyinside_player_play_wav_file("/v/d/bye.wav");
+            //joyinside_player_play_wav_file("file://v/d/bye.wav");
 #if 0
         event: {
                 "code": 200,
@@ -507,7 +508,7 @@ static void joyinside_event_process(cJSON *content_obj)
      } else if((strlen("CALL_AGENT_START_EVENT") == strlen(eventType_obj->valuestring)) &&
         (strncmp( eventType_obj->valuestring, "CALL_AGENT_START_EVENT", strlen(eventType_obj->valuestring)) == 0)) {
             //CALL_AGENT_START_EVENT
-            //joyinside_player_play_wav_file("/v/d/s.wav");
+            //joyinside_player_play_wav_file("file://v/d/s.wav");
 
     } else {
 
