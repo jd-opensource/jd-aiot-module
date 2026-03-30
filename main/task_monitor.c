@@ -5,6 +5,8 @@
 
 #include "freertos/idf_additions.h"
 
+#include "esp_gmf_oal_sys.h"
+
 esp_err_t get_tasks_info(task_info_t *info_array, size_t *num_tasks)
 {
     if (info_array == NULL || num_tasks == NULL) {
@@ -83,6 +85,7 @@ esp_err_t get_tasks_info(task_info_t *info_array, size_t *num_tasks)
 
 void print_tasks_info(void)
 {
+    #if 0
     // 先获取任务总数
     UBaseType_t task_count = uxTaskGetNumberOfTasks();
     if (task_count == 0) {
@@ -124,4 +127,8 @@ void print_tasks_info(void)
     }
 
     free(info);
+    #endif
+
+    //printf(">>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>\n");
+    esp_gmf_oal_sys_get_real_time_stats(5000, false);
 }
