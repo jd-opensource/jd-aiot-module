@@ -88,8 +88,6 @@
 // 语音项
 #define PROTOCOL_CMD_WRITE_DIALOGUE_STATUS      (0x0407)
 #define PROTOCOL_CMD_WRITE_DIALOGUE_STATUS_RSP  (0x8407)
-#define PROTOCOL_CMD_TTS_SENTENCE               (0x0408)
-#define PROTOCOL_CMD_TTS_SENTENCE_RSP           (0x8408)
 
 #define PROTOCOL_CMD_TTS_SENTENCE               (0x0408)
 #define PROTOCOL_CMD_TTS_SENTENCE_RSP           (0x8408)
@@ -138,6 +136,6 @@ void protocol_write_talk_status(uint8_t *data, uint16_t len, void *user_data);
 
 void protocol_write_tts_sentence(uint8_t *data, uint16_t len, void *user_data);
 
-void protocol_write_mute_notify(uint8_t *data, uint16_t len, void *user_data);
+void protocol_write_mute_notify(bool mute);
 
 #endif

@@ -422,7 +422,7 @@ void protocol_mute_enable(uint8_t *data, uint16_t len, void *user_data)
 
     protocol_prop_change_speaker_mute(enable);
 
-    protocol_write_mute_notify(NULL, 0, NULL);
+    protocol_write_mute_notify(enable);
 }
 
 void protocol_audio_stop(uint8_t *data, uint16_t len, void *user_data)
@@ -499,11 +499,11 @@ void protocol_write_dialogue(uint8_t *data, uint16_t len, void *user_data)
 }
 
 extern int get_audio_tts_enable();
-void protocol_write_mute_notify(uint8_t *data, uint16_t len, void *user_data)
+void protocol_write_mute_notify(bool mute)
 {
-    uint8_t payload[1] = {0};
-    payload[0] = get_audio_tts_enable();
-    uart_protocol_send(PROTOCOL_CMD_TTS_SENTENCE, PROTOCOL_CMD_WRITE_DIALOGUE_STATUS_RSP, payload, 1, 0, NULL, NULL);
+    uint8_t payload[1] = {0x00};
+    payload[0] = mute?1:0;
+    uart_protocol_send(PROTOCOL_CMD_MUTE_NOTIFY_REQ, PROTOCOL_CMD_MUTE_NOTIFY_RES, payload, 1, 0, NULL, NULL);
 }
 
 void protocol_write_tts_sentence(uint8_t *data, uint16_t len, void *user_data)

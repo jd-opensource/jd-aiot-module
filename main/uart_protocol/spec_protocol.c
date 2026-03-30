@@ -967,7 +967,7 @@ void protocol_prop_write(const char *id, xiot_query_write_prop_params_t *write_p
             } else if (info->piid == AC_PIID_MUTE) {
                 bool mute = (bool)val->u;
                 audio_mute_enable(mute);
-                protocol_write_mute_notify(NULL, 0, NULL);
+                protocol_write_mute_notify(mute);
                 protocol_prop_change_speaker_mute(mute?1:0);
             }
         } else if (info->siid == XIOT_SRV_TIMER) {
