@@ -145,6 +145,7 @@ void feed_Task(void *arg)
     xEventGroupClearBits(_g_afe->afe_event, AFE_EVENT_VOICE_BIT);
 
     joyinside_log_info("afe feed task running w feed_channel = %d, v feed_channel = %d.", w_nch, v_nch);
+    joyinside_log_info("v_audio_chunksize = %d, w_audio_chunksize = %d.", v_audio_chunksize, w_audio_chunksize);
 
     esp_err_t ret = ESP_OK;
     while (_g_afe->running) {
@@ -158,18 +159,28 @@ void feed_Task(void *arg)
         if (bits & AFE_EVENT_WAKEUP_BIT) {
             ret = board_input_data(w_buff, w_audio_chunksize * sizeof(int16_t) * w_nch);
             if (ret == ESP_OK) {
-                _g_afe->w_afe_iface->feed(_g_afe->w_afe_data, w_buff);
+                ret = _g_afe->w_afe_iface->feed(_g_afe->w_afe_data, w_buff);
+                if ( ret < (w_audio_chunksize)) {
+                    vTaskDelay(pdMS_TO_TICKS(20*10));
+                    joyinside_log_warn("feed  w...busy: %d(%d)", ret, w_audio_chunksize);
+                }
             } else {
-                joyinside_log_err("feed wakeup busy. drop the pcm.");
+                joyinside_log_err("Can't get the wakeup pcm data.");
+                vTaskDelay(pdMS_TO_TICKS(20*10));
             }
         }
 
         if (bits & AFE_EVENT_VOICE_BIT) {
             ret = board_input_data(v_buff, v_audio_chunksize * sizeof(int16_t) * v_nch);
             if (ret == ESP_OK) {
-                _g_afe->v_afe_iface->feed(_g_afe->v_afe_data, v_buff);
+                ret = _g_afe->v_afe_iface->feed(_g_afe->v_afe_data, v_buff);
+                if (ret < v_audio_chunksize) {
+                    vTaskDelay(pdMS_TO_TICKS(20*10));
+                    joyinside_log_warn("feed  v...busy. %d", ret);
+                }
             } else {
-                joyinside_log_err("feed voice busy. drop the pcm.");
+                joyinside_log_err("Can't get the voice pcm data.");
+                vTaskDelay(pdMS_TO_TICKS(20*10));
             }
         }
     }
@@ -238,6 +249,7 @@ void v_detect_Task(void *arg)
         }
         if (1 || res->vad_state == VAD_SPEECH) {
             //board_output_data(res->data, res->data_size);
+            //joyinside_log_debug(">>>need encode pcm size: %d", res->data_size);
             if (opus_encode_pcm((uint8_t *)res->data, res->data_size) != JOYINSIDE_OK) {
                 joyinside_log_warn("Put to the pcm to encodec opus error. drop this pcm data, len: %d", res->data_size);
             }
@@ -358,7 +370,7 @@ void afe_init(afe_status_cb_t status_cb, void *user_ptr)
 
     if (_g_afe->running == 0) {
         _g_afe->running = 1;
-        xTaskCreatePinnedToCoreWithCaps(feed_Task, "afe_f", 8 * 1024, NULL, 3, NULL, 0, MALLOC_CAP_SPIRAM);
+        xTaskCreatePinnedToCoreWithCaps(feed_Task, "afe_f", 8 * 1024, NULL, 2, NULL, 0, MALLOC_CAP_SPIRAM);
         xTaskCreatePinnedToCoreWithCaps(w_detect_Task, "wake_d", 8 * 1024, NULL, 3, NULL, 1, MALLOC_CAP_SPIRAM);
         xTaskCreatePinnedToCoreWithCaps(v_detect_Task, "voice_d", 8 * 1024, NULL, 4, NULL, 1, MALLOC_CAP_SPIRAM);
         //xTaskCreatePinnedToCore(feed_Task, "afe_f", 8 * 1024, NULL, 3, NULL, 1);
