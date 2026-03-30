@@ -1117,12 +1117,8 @@ void app_main(void)
 void audio_mute_enable(bool enable)
 {
     afe_enable(enable);
-<<<<<<< HEAD
-    board_enable(enable);    
-=======
     board_enable(enable);
     
->>>>>>> 1fd8152 (<change_prompt>: change the prompt to av_processor.)
     #if 0
     if (!enable) {
         //joyinside_cloud_disconnect(0);
