@@ -10,20 +10,26 @@
 #include "audio.h"
 
 #include "board.h"
+#include "opus_encodec_decodec.h"
 
 typedef struct audio{
     bool running;
     QueueHandle_t audio_queue;
     uint8_t *buffer;
     TaskHandle_t opus_task_handle;
+    EventGroupHandle_t pcm_out_event;
 }audio_t;
 
 audio_t *_g_audio = NULL;
 
-#define PLAY_FRAME_SIZE 1920
-#define OPUS_FRAME_MS 60
+#define PCM_OUT_EVENT_BIT (1<<0)
 
-static void opus_feeder_task(void *arg)
+#define PLAY_FRAME_SIZE 1920
+#define AUDIO_FRAME_MS 60
+#define USE_CACHE
+#define CACHE_SIZE 5
+
+static void audio_feeder_task(void *arg)
 {
     uint8_t* buffer = malloc(PLAY_FRAME_SIZE * sizeof(unsigned char));
     if (!buffer) {
@@ -31,18 +37,53 @@ static void opus_feeder_task(void *arg)
         vTaskDelete(NULL);
         return;
     }
-    int len = 0, play = 0;
+    int play = 0;
     while( _g_audio->running ) {
-        memset(buffer, 0x00, PLAY_FRAME_SIZE);
-        if (xQueueReceive(_g_audio->audio_queue, buffer, pdMS_TO_TICKS(OPUS_FRAME_MS*10)) == pdPASS) {
-            audio_processor_ramp_control(AUDIO_MIXER_FOCUS_FEEDER);
-            //len = *(int *)buffer;
-            //joyinside_log_debug(">>>> start player opus data(%d)", len);
-            audio_feeder_feed_data(buffer, PLAY_FRAME_SIZE);;;
-            //board_output_data((int16_t *)buffer, PLAY_FRAME_SIZE);
-        } else {
-            audio_processor_ramp_control(AUDIO_MIXER_FOCUS_PLAYBACK);
+
+        xEventGroupWaitBits(_g_audio->pcm_out_event, 
+                    PCM_OUT_EVENT_BIT, pdFALSE, pdFALSE, portMAX_DELAY);
+        
+        if (!_g_audio->running) {
+            break;
         }
+        memset(buffer, 0x00, PLAY_FRAME_SIZE);
+#ifdef USE_CACHE
+        if (uxQueueMessagesWaiting(_g_audio->audio_queue) >= CACHE_SIZE || play > 0 ) {
+            audio_processor_ramp_control(AUDIO_MIXER_FOCUS_FEEDER);
+            memset(buffer, 0x00, PLAY_FRAME_SIZE);
+            while(xQueueReceive(_g_audio->audio_queue, buffer, pdMS_TO_TICKS(AUDIO_FRAME_MS)) == pdPASS) {
+
+                if (!_g_audio->running) {
+                    break;
+                }
+                
+                if (!xEventGroupGetBits(_g_audio->pcm_out_event) & PCM_OUT_EVENT_BIT) {
+                    break;
+                }
+
+                audio_feeder_feed_data(buffer, PLAY_FRAME_SIZE);
+                memset(buffer, 0x00, PLAY_FRAME_SIZE);
+                play = CACHE_SIZE;
+            }
+            play --;
+        } else {
+            memset(buffer, 0x00, PLAY_FRAME_SIZE);
+            audio_feeder_feed_data(buffer, PLAY_FRAME_SIZE);
+            audio_processor_ramp_control(AUDIO_MIXER_FOCUS_PLAYBACK);
+            xEventGroupClearBits(_g_audio->pcm_out_event, PCM_OUT_EVENT_BIT);
+            //joyinside_log_debug(">>>>>>pcm play wait the bits");
+        }
+#else
+            if (xQueueReceive(_g_audio->audio_queue, buffer, pdMS_TO_TICKS(AUDIO_FRAME_MS)) == pdPASS) {
+                audio_processor_ramp_control(AUDIO_MIXER_FOCUS_FEEDER);
+                //len = *(int *)buffer;
+                //joyinside_log_debug(">>>> start player opus data(%d)", len);
+                audio_feeder_feed_data(buffer, PLAY_FRAME_SIZE);
+                //board_output_data((int16_t *)buffer, PLAY_FRAME_SIZE);
+            } else {
+                audio_processor_ramp_control(AUDIO_MIXER_FOCUS_PLAYBACK);
+            }
+#endif
     }
 
     free(buffer);
@@ -102,9 +143,16 @@ int audio_init()
     _g_audio->running = true;
     _g_audio->buffer = (uint8_t *)_g_audio + sizeof(audio_t);
 
-    _g_audio->audio_queue = xQueueCreateWithCaps(15, PLAY_FRAME_SIZE, MALLOC_CAP_SPIRAM);
+    _g_audio->audio_queue = xQueueCreateWithCaps(50, PLAY_FRAME_SIZE, MALLOC_CAP_SPIRAM);
     if ( !_g_audio->audio_queue ) {
         joyinside_log_err("xQueueCreateWithCaps failed.");
+        audio_finish();
+        return JOYINSIDE_ERR_FAIL;
+    }
+
+    _g_audio->pcm_out_event = xEventGroupCreate();
+    if (!_g_audio->pcm_out_event) {
+        joyinside_log_err("pcm_out_event create error.");
         audio_finish();
         return JOYINSIDE_ERR_FAIL;
     }
@@ -143,6 +191,7 @@ int audio_init()
     }
     
     audio_prompt_config_t prompt_cfg = DEFAULT_AUDIO_PROMPT_CONFIG();
+    prompt_cfg.prompt_task_config.task_prio = 10;
     prompt_cfg.prompt_task_config.task_stack_in_ext = false;
     if (audio_prompt_open(&prompt_cfg) != ESP_OK) {
         joyinside_log_err("audio_prompt_open failed: %d", ret);
@@ -171,8 +220,8 @@ int audio_init()
         return JOYINSIDE_ERR_FAIL;
     }
 
-    ret = xTaskCreatePinnedToCoreWithCaps(opus_feeder_task, "pcm_o", 
-            4 * 1024, NULL, 6, &_g_audio->opus_task_handle, 1, MALLOC_CAP_SPIRAM);
+    ret = xTaskCreatePinnedToCoreWithCaps(audio_feeder_task, "pcm_o", 
+            4 * 1024, NULL, 9, &_g_audio->opus_task_handle, 1, MALLOC_CAP_SPIRAM);
     if ( ret != pdPASS || _g_audio->opus_task_handle == NULL) {
         joyinside_log_err("Create stream out task error.");
         audio_finish();
@@ -189,6 +238,9 @@ bool app_audio_play_prompt_wav(const char *uri)
         joyinside_log_warn("Audio not initialized");
         return false;
     }
+    opus_decodec_reset();
+    app_audio_pcm_out_reset();
+
     if (audio_prompt_play(uri) != ESP_OK) {
         joyinside_log_err("Failed to play prompt: %s (error)", uri);
         return false;
@@ -199,7 +251,6 @@ bool app_audio_play_prompt_wav(const char *uri)
 
 bool app_audio_play(uint8_t *bin, int len)
 {
-
     if (!bin || len > PLAY_FRAME_SIZE) {
         joyinside_log_err("The opus frame is null or the len(%d) too large.", len);
         return false;
@@ -209,6 +260,9 @@ bool app_audio_play(uint8_t *bin, int len)
         joyinside_log_err("opus queue buffer if full.");
         return false;
     }
+    //if (uxQueueMessagesWaiting(_g_audio->audio_queue) >= CACHE_SIZE) {
+        xEventGroupSetBits(_g_audio->pcm_out_event, PCM_OUT_EVENT_BIT);
+    //}
     return true;
 }
 
@@ -226,4 +280,23 @@ bool app_audio_play_mp3(const char *uri)
         return false;
     }
     return true;
+}
+
+void app_audio_pcm_out_reset()
+{
+    if (!_g_audio || !_g_audio->audio_queue || !_g_audio->pcm_out_event) {
+        joyinside_log_err("audio not init when the pcm out reset.");
+        return;
+    }
+    uint8_t* buffer = malloc(PLAY_FRAME_SIZE * sizeof(unsigned char));
+    if (!buffer) {
+        joyinside_log_err("OOM at alloc strem out task.");
+        return;
+    }
+    xEventGroupClearBits(_g_audio->pcm_out_event, PCM_OUT_EVENT_BIT);
+    while(xQueueReceive(_g_audio->audio_queue, buffer, 0) == pdPASS) {
+        //Donothing, just drop the pcm buffer.
+    }
+    free(buffer);
+    return;
 }
