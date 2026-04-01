@@ -1,3 +1,0 @@
-[submodule "components/xcp_client"]
-	path = components/xcp_client
-	url = git@coding.jd.com:iot_embededs_util/xcp_client.git
