@@ -217,6 +217,24 @@ int opus_decodec_frame(uint8_t *data, int len)
     return JOYINSIDE_OK;
 }
 
+void opus_decodec_reset()
+{
+    if (!_g_opus || !_g_opus->opus_decodec_queue) {
+        return;
+    }
+    uint8_t *opus = heap_caps_malloc(OPUS_FRAME_MAX, MALLOC_CAP_SPIRAM);
+    if (!opus) {
+        joyinside_log_err("OOM at alloc opus data int decdec send, drop this frame.");
+        return;
+    }
+    xEventGroupClearBits(_g_opus->event, OPUS_DECODEC_EVENT_ID);
+    while (xQueueReceive(_g_opus->opus_decodec_queue, opus, 0) == pdPASS) {
+        //Donothing, drop the frames.
+    }
+    heap_caps_free(opus);
+    return;
+}
+
 int opus_encode_pcm(uint8_t *pcm, int len)
 {
     if (!_g_opus || !_g_opus->encodec_pcm_rb || len > ENCODEC_FRAME_SIZE) {
