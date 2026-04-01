@@ -55,6 +55,10 @@
 
 #include "version.h"
 
+
+#define AIOT_PID 14776067
+
+
 #define JOYINSIDE_WAKEUP_EVENT 0x10000
 
 void ntp_init();
@@ -575,7 +579,7 @@ static void joyinside_cloud_disconnected(int event, void *params)
 }
 
 extern void joyinside_cloud_want_disconect();
-static void joyinside_cloud_want_disconnect(int event, void *params)
+static void joyinside_want_disconnect(int event, void *params)
 {
     joyinside_cloud_want_disconect();
 }
@@ -813,7 +817,7 @@ struct event_hander events[] = {
     {JOYINSIDE_EVENT_XIOT_CLOUD_DISCONNECT, xiot_cloud_disconnected},
     {JOYINSIDE_EVENT_AI_CLOUD_CONNECTED, joyinside_cloud_connected},
     {JOYINSIDE_EVENT_AI_CLOUD_DISCONNECT, joyinside_cloud_disconnected}, 
-    {JOYINSIDE_EVENT_AI_CLOUD_WANT_DISCONNECT, joyinside_cloud_want_disconnect},  
+    {JOYINSIDE_EVENT_AI_CLOUD_WANT_DISCONNECT, joyinside_want_disconnect},  
     //{JOYINSIDE_EVENT_WIFI_CONNECT_FAILED, NULL},              //WIFI连接失败，不处理，由WIFI模块继续重连
     {JOYINSIDE_EVENT_STOP_WIFI, wifi_connect_stop},             //停止和断开WIFI连接       
     {JOYINSIDE_EVENT_START_BLE, ble_config_start},              //开始启动ble server
@@ -1114,7 +1118,7 @@ void app_main(void)
     return;
 }
 
-void audio_mute_enable(bool enable)
+void audio_enable(bool enable)
 {
     afe_enable(enable);
     board_enable(enable);
@@ -1138,4 +1142,10 @@ void audio_tts_enable(uint8_t enable)
 int get_audio_tts_enable()
 {
     return _global?0:_global->audio_tts_enable;
+}
+
+
+void set_default_product_info()
+{
+    
 }
