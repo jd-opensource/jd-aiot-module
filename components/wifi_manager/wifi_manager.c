@@ -265,7 +265,7 @@ esp_err_t wifi_manager_start_scan(const char *target_ssid)
 
 int wifi_scan_target(const char *target_ssid)
 {
-    esp_wifi_start();
+    // esp_wifi_start();
     hal_log_info("Start WiFi scan, ssid: %s", target_ssid);
     wifi_scan_config_t scan_config = {
         // .ssid = (uint8_t *)target_ssid,
