@@ -72,7 +72,11 @@ int joyinside_kv_custom_get(const char *namespace_name, const char *key, void *b
     nvs_handle_t handle;
     esp_err_t err;
     size_t required_size = 0;
-    ESP_ERROR_CHECK(nvs_open(namespace_name, NVS_READWRITE, &handle));
+    err = nvs_open(namespace_name, NVS_READWRITE, &handle);
+    if (err != ESP_OK) {
+        joyinside_log_err("nvs open error: %d", err);
+        return err;
+    }
     err = nvs_get_blob(handle, key, NULL, &required_size);
     if (err != ESP_OK) {
         joyinside_log_warn("key:%s not found", key);
