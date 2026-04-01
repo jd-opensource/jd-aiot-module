@@ -293,7 +293,7 @@ void afe_init(afe_status_cb_t status_cb, void *user_ptr)
             }
         }
 
-        afe_config_t *afe_config = afe_config_init("MRNN", models, AFE_TYPE_SR, AFE_MODE_HIGH_PERF);
+        afe_config_t *afe_config = afe_config_init("MRMN", models, AFE_TYPE_SR, AFE_MODE_HIGH_PERF);
         afe_config->wakenet_init = true;
         afe_config->aec_init = true;
         afe_config->aec_mode = AEC_MODE_SR_HIGH_PERF;
@@ -332,7 +332,7 @@ void afe_init(afe_status_cb_t status_cb, void *user_ptr)
 
 #if 1
         //voice model process.
-        afe_config_t *v_afe_config = afe_config_init("MRNN", NULL, AFE_TYPE_VC, AFE_MODE_HIGH_PERF);
+        afe_config_t *v_afe_config = afe_config_init("MRMN", NULL, AFE_TYPE_VC, AFE_MODE_HIGH_PERF);
         
         v_afe_config->wakenet_init = false;
         v_afe_config->se_init = false;
