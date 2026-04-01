@@ -92,8 +92,8 @@
 #define PROTOCOL_CMD_TTS_SENTENCE               (0x0408)
 #define PROTOCOL_CMD_TTS_SENTENCE_RSP           (0x8408)
 
-#define PROTOCOL_CMD_MUTE_NOTIFY_REQ            (0x040c)
-#define PROTOCOL_CMD_MUTE_NOTIFY_RES            (0x840c)
+#define PROTOCOL_CMD_AUDIO_ENABLE_NOTIFY_REQ    (0x040c)
+#define PROTOCOL_CMD_AUDIO_ENABLE_NOTIFY_RES    (0x840c)
 
 /**
  * @brief OTA
@@ -136,6 +136,6 @@ void protocol_write_talk_status(uint8_t *data, uint16_t len, void *user_data);
 
 void protocol_write_tts_sentence(uint8_t *data, uint16_t len, void *user_data);
 
-void protocol_write_mute_notify(bool mute);
+void protocol_write_audio_enable_notify(bool mute);
 
 #endif

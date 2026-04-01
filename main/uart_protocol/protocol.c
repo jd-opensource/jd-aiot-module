@@ -410,19 +410,19 @@ void protocol_inter_local_dialogue(uint8_t *data, uint16_t len, void *user_data)
     uart_protocol_raw_send(PROTOCOL_CMD_AUDIO_INTERUPTION_RSP, NULL, 0);
 }
 
-extern void protocol_prop_change_speaker_mute(int enable);
-extern void audio_mute_enable(bool enable);
-void protocol_mute_enable(uint8_t *data, uint16_t len, void *user_data)
+extern void protocol_prop_change_speaker_enable(int enable);
+extern void audio_enable(bool enable);
+void protocol_audio_enable(uint8_t *data, uint16_t len, void *user_data)
 {
     bool enable = data[0]?true:false;
-    joyinside_log_debug(">>>>>>>>>>> mic status: %d", enable);
-    audio_mute_enable(enable);
+    joyinside_log_debug(">>>>>>>>>>> audio enable: %d", enable);
+    audio_enable(enable);
     
     uart_protocol_raw_send(PROTOCOL_CMD_AUDIO_MIC_ENABLE_RSP, NULL, 0);
 
-    protocol_prop_change_speaker_mute(enable);
+    protocol_prop_change_speaker_enable(enable);
 
-    protocol_write_mute_notify(enable);
+    protocol_write_audio_enable_notify(enable);
 }
 
 void protocol_audio_stop(uint8_t *data, uint16_t len, void *user_data)
@@ -499,11 +499,11 @@ void protocol_write_dialogue(uint8_t *data, uint16_t len, void *user_data)
 }
 
 extern int get_audio_tts_enable();
-void protocol_write_mute_notify(bool mute)
+void protocol_write_audio_enable_notify(bool enable)
 {
     uint8_t payload[1] = {0x00};
-    payload[0] = mute?1:0;
-    uart_protocol_send(PROTOCOL_CMD_MUTE_NOTIFY_REQ, PROTOCOL_CMD_MUTE_NOTIFY_RES, payload, 1, 0, NULL, NULL);
+    payload[0] = enable?1:0;
+    uart_protocol_send(PROTOCOL_CMD_AUDIO_ENABLE_NOTIFY_REQ, PROTOCOL_CMD_AUDIO_ENABLE_NOTIFY_RES, payload, 1, 0, NULL, NULL);
 }
 
 void protocol_write_tts_sentence(uint8_t *data, uint16_t len, void *user_data)
@@ -610,7 +610,7 @@ const static  protocol_msg_process_t protocol_msg_process_table[] = {
     {PROTOCOL_CMD_DIALOGUE_STATUS_REQ,      PROTOCOL_CMD_DIALOGUE_STATUS_RSP,       NULL,                       protocol_read_local_dialogue    },
     {PROTOCOL_CMD_AUDIO_INTERUPTION_REQ,    PROTOCOL_CMD_AUDIO_INTERUPTION_RSP,     NULL,                       protocol_inter_local_dialogue   },
 
-    {PROTOCOL_CMD_AUDIO_MIC_ENABLE_REQ,     PROTOCOL_CMD_AUDIO_MIC_ENABLE_RSP,      NULL,                       protocol_mute_enable},
+    {PROTOCOL_CMD_AUDIO_MIC_ENABLE_REQ,     PROTOCOL_CMD_AUDIO_MIC_ENABLE_RSP,      NULL,                       protocol_audio_enable},
     {PROTOCOL_CMD_AUDIO_STOP_REQ,           PROTOCOL_CMD_AUDIO_STOP_RSP,            NULL,                       protocol_audio_stop},
     {PROTOCOL_CMD_AUDIO_TTS_ENABLE_REQ,     PROTOCOL_CMD_AUDIO_TTS_ENABLE_RSP,      NULL,                       protocol_audio_tts_enable},
 

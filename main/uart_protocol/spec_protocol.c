@@ -227,7 +227,7 @@ static void protocol_prop_change_speaker_vol(uint8_t vol)
     return;
 }
 
-void protocol_prop_change_speaker_mute(int enable)
+void protocol_prop_change_speaker_enable(int enable)
 {
     if (!joyinside_iot_cloud_is_connected() || !global_get_did()) {
         return;
@@ -237,7 +237,7 @@ void protocol_prop_change_speaker_mute(int enable)
 
     info.did = global_get_did();
     info.siid = AC_SRV_SPEAKER;
-    info.piid = AC_PIID_MUTE;
+    info.piid = AC_PIID_AUDIO_ENABLE;
     val.type = UART_XIOT_FORMAT_BOOL;
     val.u = enable?1:0;
 
@@ -455,7 +455,7 @@ void protocol_prop_notify(uint8_t *payload, uint16_t payload_len, void *user_dat
 
     infos[8].did = global_get_did();
     infos[8].siid = AC_SRV_SPEAKER;
-    infos[8].piid = AC_PIID_MUTE;
+    infos[8].piid = AC_PIID_AUDIO_ENABLE;
     vals[8].type = XIOT_PROPERTY_TYPE_BOOL;
     vals[8].u = board_is_enable();
     
@@ -676,7 +676,7 @@ void protocol_prop_read(const char *id, xiot_query_read_prop_params_t *read_prop
                 board_get_output_volume((int *)&((p_result->prop_result + p_result->index)->val.i));
                 p_result->index ++;
                 break;
-            case AC_PIID_MUTE:
+            case AC_PIID_AUDIO_ENABLE:
                 (p_result->infos + p_result->index)->did = global_get_did();
                 (p_result->infos + p_result->index)->siid = info->siid;
                 (p_result->infos + p_result->index)->piid = info->piid;
@@ -915,7 +915,7 @@ void protocol_prop_write_rsp_cb(uint8_t *payload, uint16_t payload_len, void *us
 }
 
 extern void joyinside_set_vol(int vol);
-extern void audio_mute_enable(bool enable);
+extern void audio_enable(bool enable);
 void protocol_prop_write(const char *id, xiot_query_write_prop_params_t *write_prop_params)
 {
     if (!id || !write_prop_params) {
@@ -964,11 +964,11 @@ void protocol_prop_write(const char *id, xiot_query_write_prop_params_t *write_p
                 joyinside_log_debug(">>>>Set vol: %d", volume);
                 joyinside_set_vol(volume);
                 protocol_prop_change_speaker_vol(volume);
-            } else if (info->piid == AC_PIID_MUTE) {
+            } else if (info->piid == AC_PIID_AUDIO_ENABLE) {
                 bool mute = (bool)val->u;
-                audio_mute_enable(mute);
-                protocol_write_mute_notify(mute);
-                protocol_prop_change_speaker_mute(mute?1:0);
+                audio_enable(mute);
+                protocol_write_audio_enable_notify(mute);
+                protocol_prop_change_speaker_enable(mute?1:0);
             }
         } else if (info->siid == XIOT_SRV_TIMER) {
             p_result->infos[p_result->index].did = global_get_did();
