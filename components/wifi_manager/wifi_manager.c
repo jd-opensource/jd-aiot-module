@@ -331,7 +331,7 @@ int wifi_manager_is_connected()
 
 int wifi_scan_target(const char *target_ssid)
 {
-    esp_wifi_start();
+    //esp_wifi_start();
     joyinside_log_info("Start WiFi scan, ssid: %s", target_ssid);
     wifi_scan_config_t scan_config = {
         // .ssid = (uint8_t *)target_ssid,
