@@ -10,8 +10,8 @@ project(xcp_client C)
 
 set(PROJECT_DIR ${CMAKE_CURRENT_LIST_DIR})
 
-add_subdirectory(thirdparty/mbedtls)
-add_subdirectory(thirdparty/cJSON)
+#add_subdirectory(thirdparty/mbedtls)
+#add_subdirectory(thirdparty/cJSON)
 add_subdirectory(thirdparty/ed25519)
 add_subdirectory(thirdparty/curve25519)
 
@@ -83,7 +83,7 @@ idf_component_register( SRCS
                         INCLUDE_DIRS
                             ${include_dirs}
                         REQUIRES
-                            pthread json mbedtls
+                            pthread cJSON mbedtls
                     )
 
 endif()
