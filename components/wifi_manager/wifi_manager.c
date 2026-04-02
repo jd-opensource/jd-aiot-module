@@ -112,11 +112,14 @@ esp_err_t wifi_manager_connect_with_config(const wifi_mgr_config_t *config)
     
     // 配置 WiFi
     wifi_config_t wifi_config = {0};
-    strncpy((char*)wifi_config.sta.ssid, config->ssid, sizeof(wifi_config.sta.ssid));
-    strncpy((char*)wifi_config.sta.password, config->password, sizeof(wifi_config.sta.password));
-    wifi_config.sta.threshold.authmode = WIFI_AUTH_WPA2_PSK;
+    snprintf((char *)wifi_config.sta.ssid, sizeof(wifi_config.sta.ssid), "%s", config->ssid);
+    snprintf((char *)wifi_config.sta.password, sizeof(wifi_config.sta.password), "%s", config->password);
     
-    ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &wifi_config));
+    esp_err_t err = esp_wifi_set_config(WIFI_IF_STA, &wifi_config);
+    if (err != ESP_OK) {
+        hal_log_err("esp_wifi_set_config failed: %s", esp_err_to_name(err));
+        return err;
+    }
     
     set_state_and_notify(WIFI_MGR_CONNECTING);
     return esp_wifi_connect();
