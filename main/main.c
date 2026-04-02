@@ -71,11 +71,29 @@ void nimble_app_restart(void)
     nimble_client_set_notify_callback(voice_notify_handler);
     nimble_client_bind_success_callback(ble_bind_cb);
 
-    uint8_t mac[6];
-    ESP_ERROR_CHECK(esp_read_mac(mac, ESP_MAC_BT));
+    unsigned char mac[6];
+    esp_err_t err = esp_read_mac(mac, ESP_MAC_BT);
+    if (err != ESP_OK) {
+        hal_log_err("esp_read_mac failed: %s", esp_err_to_name(err));
+        return;
+    }
+
     hal_log_info("module mac: %02x:%02x:%02x:%02x:%02x:%02x", mac[0], mac[1], mac[2], mac[3], mac[4],mac[5]);
     char dev_name[32];
     snprintf(dev_name, sizeof(dev_name), "JD.IoT.%02x%02x%02x%02x%02x%02x", mac[0], mac[1], mac[2], mac[3], mac[4],mac[5]);
+
+    uint32_t pid = 0;
+    uint16_t model_id = 0;
+    if (get_info_by_key(KV_DEV_PID, (char *)&pid, sizeof(pid)) != HAL_OK) {
+        hal_log_err("Get device pid in start ble configure.");
+        return;
+    }
+    if (get_info_by_key(KV_DEV_MODEL_ID, (char *)&model_id, sizeof(model_id)) != HAL_OK ) {
+        hal_log_warn("Get device model id error.");
+        return;
+    }    
+
+    nimble_app_start(dev_name, global_did_get(), mac, pid, model_id);
 }
 
 void wifi_event_callback(wifi_mgr_event_t event, void *data)

@@ -176,6 +176,7 @@ static void ota_thread(void *p)
         hal_log_err("ota fail, end exit");
         _ota_cb(_usr_data, OTA_STATE_FAIL, result, _percent);
         nimble_app_restart();
+        esp_restart();
     }
 
     if (_expected_md5) {
