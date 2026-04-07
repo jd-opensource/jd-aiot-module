@@ -360,6 +360,7 @@ static void connect_cloud(void)
 }
 
 static uint64_t g_netconfig_timer = 0;
+static uint8_t g_adv_running = 0;
 static void config_mode_timeout(void *p) 
 {
     hal_log_warn("ble pairing timeout!, trigger SYSTEM_EVENT_BLE_NETWORK_TIMEOUT event");
@@ -367,7 +368,14 @@ static void config_mode_timeout(void *p)
 }
 static void config_mode_start(int timeout)
 {
+    if (g_adv_running) {
+        hal_log_info("NimBLE is running !");
+        return;
+    }
+    g_adv_running = 1;
+
     nimble_adv_start();
+
     if (g_netconfig_timer) {
         evloop_timer_cancel(get_global_evloop(), g_netconfig_timer);
         g_netconfig_timer = 0;
@@ -376,6 +384,13 @@ static void config_mode_start(int timeout)
 }
 static void config_mode_stop(void)
 {
+    if (!g_adv_running) {
+        hal_log_err("Nimble is not running!");
+        return;
+    }
+
+    g_adv_running = 0;
+
     hal_log_warn("ble pairing stop, stop ble advertise");
     nimble_adv_stop();
     if (g_netconfig_timer) {
@@ -473,7 +488,7 @@ static void system_event_handler(void *handler_args, esp_event_base_t base, int3
             event_manager_post_event(SYSTEM_EVENT_INFO_CHECK, NULL, 0, portMAX_DELAY);
         break;
         case SYSTEM_EVENT_BLE_NETWORK_SUCCESS:
-            config_mode_stop();
+            // config_mode_stop();
             event_manager_post_event(SYSTEM_EVENT_INFO_CHECK, NULL, 0, portMAX_DELAY);
         break;
         case SYSTEM_EVENT_BLE_NETWORK_TIMEOUT:
@@ -497,6 +512,7 @@ static void system_event_handler(void *handler_args, esp_event_base_t base, int3
         break;
         case SYSTEM_EVENT_XIOT_CLOUD_CONNECTED:
             {
+                config_mode_stop();
                 char botid_url[257] = {0};
                 if (global_botid_get() == NULL) {
                     if (get_info_by_key(KV_AI_BOTID_URL, botid_url, sizeof(botid_url)) == HAL_OK) {
