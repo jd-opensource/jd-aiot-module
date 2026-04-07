@@ -319,10 +319,12 @@ static error_code_t on_frame_received(uint8_t *data, uint16_t length)
         if (rsp_cmd.rsp_cb) {
             rsp_cmd.rsp_cb(payload, payload_len, rsp_cmd.user_data);
         } else {
-            _g_uart->async_cb(action_id, payload, payload_len, NULL);
+            if (_g_uart->async_cb)
+                _g_uart->async_cb(action_id, payload, payload_len, NULL);
         }
     } else {
-        _g_uart->async_cb(action_id, payload, payload_len, NULL);
+        if (_g_uart->async_cb)
+            _g_uart->async_cb(action_id, payload, payload_len, NULL);
     }
 
     #if 0

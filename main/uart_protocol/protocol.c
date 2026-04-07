@@ -642,7 +642,8 @@ void protocol_async_process(uint16_t action_id, uint8_t *payload, uint16_t paylo
     int process_table_size = sizeof(protocol_msg_process_table) / sizeof(protocol_msg_process_t);
     for (int i = 0; i < process_table_size; i++) {
         if (action_id == protocol_msg_process_table[i].action_id_req) {
-            protocol_msg_process_table[i].protocol_res(payload, payload_len, user_data);
+            if (protocol_msg_process_table[i].protocol_res)
+                protocol_msg_process_table[i].protocol_res(payload, payload_len, user_data);
         }
     }
 }
@@ -653,7 +654,8 @@ void protocol_request(uint16_t action_id, uint8_t *payload, uint16_t payload_len
     int process_table_size = sizeof(protocol_msg_process_table) / sizeof(protocol_msg_process_t);
     for (int i = 0; i < process_table_size; i++) {
         if (action_id == protocol_msg_process_table[i].action_id_req) {
-            protocol_msg_process_table[i].protocol_req(payload, payload_len, user_data);
+            if (protocol_msg_process_table[i].protocol_req)
+                protocol_msg_process_table[i].protocol_req(payload, payload_len, user_data);
         }
     }
 }
