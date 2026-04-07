@@ -192,6 +192,7 @@ int audio_init()
     
     audio_prompt_config_t prompt_cfg = DEFAULT_AUDIO_PROMPT_CONFIG();
     prompt_cfg.prompt_task_config.task_prio = 10;
+    prompt_cfg.prompt_task_config.task_core = 1;
     prompt_cfg.prompt_task_config.task_stack_in_ext = false;
     if (audio_prompt_open(&prompt_cfg) != ESP_OK) {
         joyinside_log_err("audio_prompt_open failed: %d", ret);
