@@ -426,7 +426,9 @@ static void connect_cloud()
     }
     set_system_status(JOYINSIDE_SYSTEM_STATUES_CONFIGED_WIFIED_NOT_CLOUD);
     //Start to connect IOT
-    joyinside_iot_cloud_start();
+    if (joyinside_iot_cloud_start() != JOYINSIDE_OK) {
+        joyinside_set_event(JOYINSIDE_EVENT_INFO_CHECK);
+    }
 
     //Start to connect JoyInside AI cloud
     //joyinside_cloud_start_connect();
@@ -949,8 +951,6 @@ void set_system_status(int status)
     }
 }
 
-void set_test_info();
-
 void *psram_malloc(size_t sz)
 {
     return heap_caps_malloc(sz, MALLOC_CAP_SPIRAM);
@@ -1012,6 +1012,8 @@ static void set_default_vol()
 #define AUDIO_SAMPLE_RATE 16000
 #define AUDIO_CHANNEL_BITS 16
 
+extern void set_default_product_info();
+
 void app_main(void)
 {   
     joyinside_log_info("Joyinside S3 model version: %s", FIRM_VERSION);
@@ -1030,12 +1032,8 @@ void app_main(void)
 
     joyinside_kv_init();
     flash_mount_init();
-    
-#if 1
-    set_test_info();
-    print_mem("set_test_info");
-#endif
 
+    set_default_product_info();
     
 #define AUDIO_SAMPLE_RATE 16000
 #define AUDIO_CHANNEL_BITS 16
@@ -1144,8 +1142,24 @@ int get_audio_tts_enable()
     return _global?0:_global->audio_tts_enable;
 }
 
+//惠普AI灯使用
+#define DEV_PID 14776069
+#define ACCESSKEY_ID "2d8289bfd8e54d1b8c1a6476"
+#define ACCESSKEY_SECRET "114a5fb76d734be6a549bc2462677310"
+#define APPID "10593"
+#define VENDORID "100259"
 
 void set_default_product_info()
 {
-    
+    int pid = 0;
+    if (get_info_by_key(JOYINSIDE_KV_DEV_PID, (char *)&pid, sizeof(pid)) != JOYINSIDE_ERR_OK) {
+        pid = DEV_PID;
+        set_info_by_key(JOYINSIDE_KV_DEV_PID, (char *)&pid, sizeof(pid));
+        set_info_by_key(JOYINSIDE_KV_JOYINSIDE_ACCESSKEY_ID, ACCESSKEY_ID, strlen(ACCESSKEY_ID));
+        set_info_by_key(JOYINSIDE_KV_JOYINSIDE_ACCESSKEY_SECERT, ACCESSKEY_SECRET, strlen(ACCESSKEY_SECRET));
+        set_info_by_key(JOYINSIDE_KV_JOYINSIDE_APPID, APPID, strlen(APPID));
+        set_info_by_key(JOYINSIDE_KV_JOYINSIDE_VENDORID, VENDORID, strlen(VENDORID));
+        uint8_t feature_version = 1;
+        set_info_by_key(JOYINSIDE_KV_DEV_FEATURE_VERSION, (char *)&feature_version, sizeof(feature_version));
+    }
 }
