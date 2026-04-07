@@ -300,6 +300,7 @@ joyinside_err_t board_init()
         .use_mclk = true,
         .hw_gain.pa_voltage = 5.0,
         .hw_gain.codec_dac_voltage = 3.3,
+        .hw_gain.pa_gain = 0.0,
     };
     _g_board->out_codec_if = es8311_codec_new(&es8311_cfg);
     if (!_g_board->out_codec_if) {
