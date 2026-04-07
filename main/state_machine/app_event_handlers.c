@@ -243,7 +243,15 @@ static void wifi_connect_start(void)
         return;
     }
     if (wifi_manager_is_connecting()) {
-        return;
+        hal_log_warn("wifi is connecting, Disconnecting!");
+        // event_manager_post_event(SYSTEM_EVENT_WIFI_CONNECT_FAILED, NULL, 0, portMAX_DELAY);
+        // return;
+        stop_reconnect_timer();
+    }
+
+    esp_err_t err = esp_wifi_set_ps(WIFI_PS_NONE);
+    if (err != ESP_OK) {
+        hal_log_warn("esp_wifi_set_ps failed: %s", esp_err_to_name(err));
     }
 
     char ssid[32] = {0}, psk[64] = {0x00};

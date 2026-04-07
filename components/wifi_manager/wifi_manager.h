@@ -97,6 +97,8 @@ esp_err_t wifi_manager_disconnect(void);
  */
 esp_err_t wifi_manager_stop_wifi(void);
 
+void stop_reconnect_timer(void);
+
 /**
  * @brief 获取连接状态
  */

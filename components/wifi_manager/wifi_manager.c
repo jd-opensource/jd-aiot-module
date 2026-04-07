@@ -36,7 +36,7 @@ static void ip_event_handler(void *arg, esp_event_base_t event_base, int32_t eve
 static void reconnect_timer_callback(TimerHandle_t timer);
 static void set_state_and_notify(wifi_mgr_state_t new_state);
 static esp_err_t start_reconnect_timer(void);
-static void stop_reconnect_timer(void);
+// static void stop_reconnect_timer(void);
 
 /* ==================== 核心接口实现 ==================== */
 
@@ -480,7 +480,7 @@ static esp_err_t start_reconnect_timer(void)
     return ESP_FAIL;
 }
 
-static void stop_reconnect_timer(void)
+void stop_reconnect_timer(void)
 {
     if (g_wifi_ctx.reconnect_timer && xTimerIsTimerActive(g_wifi_ctx.reconnect_timer)) {
         xTimerStop(g_wifi_ctx.reconnect_timer, 0);
