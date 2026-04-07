@@ -553,9 +553,10 @@ int joyinside_iot_cloud_start()
 
     uint8_t feature_version = 0;
     if (get_info_by_key(JOYINSIDE_KV_DEV_FEATURE_VERSION, (char *)&feature_version, sizeof(feature_version)) != JOYINSIDE_OK) {
-        joyinside_log_warn("Can't find the model version in flash");
-        ret = JOYINSIDE_ERR_NOT_INIT;
-        goto iot_cloud_connect_end;
+        joyinside_log_warn("Can't find the model version in flash, use the default version: 1");
+        feature_version = 1;
+        //ret = JOYINSIDE_ERR_NOT_INIT;
+        //goto iot_cloud_connect_end;
     }
 
     _global_iot_ctx = xcp_client_new(global_get_did(), (char *)&feature_version, cert, psk);
