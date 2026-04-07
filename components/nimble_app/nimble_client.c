@@ -59,6 +59,7 @@ static uint8_t server_mac[6] = {0};
 /* 工具函数 */
 static bool check_target_service(const uint8_t *adv_data, uint8_t adv_len);
 static int check_target_ad_type(const uint8_t *adv_data, uint8_t adv_len);
+static int check_server_mac(const uint8_t *adv_data, uint8_t adv_len);
 static int send_init_packet(void);
 static void retry_init_packet_task(void *param);
 static void bind_response_handle(const uint8_t *data, uint16_t len);
@@ -123,6 +124,27 @@ static int check_target_ad_type(const uint8_t *adv_data, uint8_t adv_len)
     uint8_t ad_data_type = adv_data[4];
     // hal_log_err("check_target_ad_type 0x%02X", ad_data_type);
     return ad_data_type;
+}
+
+static int check_server_mac(const uint8_t *adv_data, uint8_t adv_len)
+{
+    if (adv_data == NULL || adv_len < 3) {
+        hal_log_err("adv_data is null or adv_len is less than 3");
+        return 0;
+    }
+
+    if (adv_data[5] == server_mac[0] &&
+        adv_data[6] == server_mac[1] &&
+        adv_data[7] == server_mac[2] &&
+        adv_data[8] == server_mac[3] &&
+        adv_data[9] == server_mac[4] &&
+        adv_data[10] == server_mac[5]) {
+            hal_log_info("Connect to bind device:%02x:%02x:%02x:%02x:%02x:%02x",
+                        server_mac[0], server_mac[1], server_mac[2], 
+                        server_mac[3], server_mac[4], server_mac[5]);
+            return 1;
+    }
+    return 0;
 }
 
 /**
@@ -746,6 +768,9 @@ int nimble_client_handle_gap_event(struct ble_gap_event *event, void *arg)
                 } else if (ret == BLE_AD_DATA_TYPE_RETURN_LINK) {
                     //hal_log_err("BLE_AD_DATA_TYPE_RETURN_LINK");
                     is_bind_request = false;
+                    if (!check_server_mac(event->disc.data, event->disc.length_data)) {
+                        return 0;
+                    }
                 } else {
                     return 0;
                 }
