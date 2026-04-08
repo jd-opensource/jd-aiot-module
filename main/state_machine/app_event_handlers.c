@@ -501,6 +501,7 @@ static void system_event_handler(void *handler_args, esp_event_base_t base, int3
         break;
         case SYSTEM_EVENT_BLE_NETWORK_TIMEOUT:
             config_mode_stop();
+            set_system_status(SYSTEM_STATUS_UNKNOW);
         break;
         case SYSTEM_EVENT_PREPARE_INIT:
             evloop_run(get_global_evloop(), config_login_prepare_evloop, NULL, NULL);
