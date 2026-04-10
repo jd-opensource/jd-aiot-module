@@ -480,8 +480,10 @@ static void system_event_handler(void *handler_args, esp_event_base_t base, int3
             set_system_status(SYSTEM_STATUS_CONFIGED_WIFIED_AND_INIT);
         break;
         case SYSTEM_EVENT_WIFI_CONNECT_FAILED:
+            set_system_status(SYSTEM_STATUS_CONFIGED_NOT_WIFI);
         break;
         case SYSTEM_EVENT_STOP_WIFI:
+            set_system_status(SYSTEM_STATUS_CONFIGED_NOT_WIFI);
         break;
         case SYSTEM_EVENT_BLE_INIT:
             ble_config_init();
