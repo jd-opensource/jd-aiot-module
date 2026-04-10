@@ -423,7 +423,7 @@ void protocol_prop_notify_rsp(uint8_t result)
     uart_protocol_raw_send(PROTOCOL_CMD_PROP_NOTIFY_REPORT_RSP, payload, 1);
 }
 
-static uint64_t last_prop_notify_timestamp = 0;
+// static uint64_t last_prop_notify_timestamp = 0;
 
 void protocol_prop_notify(uint8_t *payload, uint16_t payload_len, void *user_data)
 {
@@ -431,7 +431,7 @@ void protocol_prop_notify(uint8_t *payload, uint16_t payload_len, void *user_dat
         protocol_prop_notify_rsp(1);
         return;
     }
-
+#if 0
     uint64_t now_time = hal_get_timestamp_sec();
     uint64_t report_diff_time = now_time - last_prop_notify_timestamp;
     if (last_prop_notify_timestamp != 0 && report_diff_time <= 60) {
@@ -442,6 +442,7 @@ void protocol_prop_notify(uint8_t *payload, uint16_t payload_len, void *user_dat
         return;
     }
     last_prop_notify_timestamp = now_time;
+#endif
 
     uint8_t result = 0;
     uint16_t offset = 0;
