@@ -86,39 +86,17 @@ void *board_get_input_dev()
 }
 
 static esp_codec_dev_vol_map_t volume_maps[] = {
-#if 0
-    {.vol = 1, .db_value = -30.0},
-    {.vol = 25, .db_value = -22.5},
-    {.vol = 50, .db_value = -15.0},
-    {.vol = 75, .db_value = -7.5},
-    {.vol = 100, .db_value = -3.0},
-#endif
-
-#if 0
-    {.vol = 1, .db_value = -30.0},
-    {.vol = 10, .db_value = -16.5},
-    {.vol = 20, .db_value = -12.44},
-    {.vol = 30, .db_value = -10.06},
-    {.vol = 40, .db_value = -8.37},
-    {.vol = 50, .db_value = -7.06},
-    {.vol = 60, .db_value = -5.99},
-    {.vol = 70, .db_value = -5.09},
-    {.vol = 80, .db_value = -4.31},
-    {.vol = 90, .db_value = -3.62},
-    {.vol = 100, .db_value = -3.00},
-#endif
-
-    {.vol = 1, .db_value = -30.0},
-    {.vol = 10, .db_value = -17.0},
-    {.vol = 20, .db_value = -13.09},
-    {.vol = 30, .db_value = -10.80},
-    {.vol = 40, .db_value = -9.17},
-    {.vol = 50, .db_value = -7.91},
-    {.vol = 60, .db_value = -6.88},
-    {.vol = 70, .db_value = -6.01},
-    {.vol = 80, .db_value = -5.26},
-    {.vol = 90, .db_value = -4.60},
-    {.vol = 100, .db_value = -4.00},
+    {.vol = 1,   .db_value = -30.0000f},
+    {.vol = 10,  .db_value = -27.6255f},
+    {.vol = 20,  .db_value = -25.2510f},
+    {.vol = 30,  .db_value = -22.8766f},
+    {.vol = 40,  .db_value = -20.5021f},
+    {.vol = 50,  .db_value = -18.1277f},
+    {.vol = 60,  .db_value = -15.7532f},
+    {.vol = 70,  .db_value = -13.3788f},
+    {.vol = 80,  .db_value = -11.0043f},
+    {.vol = 90,  .db_value = -8.6299f},
+    {.vol = 100, .db_value = -3.8800f} 
 };
 
 joyinside_err_t board_init() 
@@ -136,7 +114,7 @@ joyinside_err_t board_init()
     _g_board->input_enabled = false;
     _g_board->output_enabled = false;
     _g_board->output_volume = 90;
-    _g_board->input_gain = 37.0f;
+    _g_board->input_gain = 34.0f;
 
     joyinside_log_info("Initializing board");
     i2c_master_bus_config_t i2c_bus_cfg ={
