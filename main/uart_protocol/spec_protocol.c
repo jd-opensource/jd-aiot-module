@@ -916,6 +916,7 @@ void protocol_prop_write_rsp_cb(uint8_t *payload, uint16_t payload_len, void *us
 
 extern void joyinside_set_vol(int vol);
 extern void audio_enable(bool enable);
+extern bool get_audio_enable();
 void protocol_prop_write(const char *id, xiot_query_write_prop_params_t *write_prop_params)
 {
     if (!id || !write_prop_params) {
@@ -965,10 +966,12 @@ void protocol_prop_write(const char *id, xiot_query_write_prop_params_t *write_p
                 joyinside_set_vol(volume);
                 protocol_prop_change_speaker_vol(volume);
             } else if (info->piid == AC_PIID_AUDIO_ENABLE) {
-                bool mute = (bool)val->u;
-                audio_enable(mute);
-                protocol_write_audio_enable_notify(mute);
-                protocol_prop_change_speaker_enable(mute?1:0);
+                bool enable = (bool)val->u;
+                if (enable != get_audio_enable()) {
+                    audio_enable(enable);
+                    protocol_write_audio_enable_notify(enable);
+                    protocol_prop_change_speaker_enable(enable?1:0);
+                }
             }
         } else if (info->siid == XIOT_SRV_TIMER) {
             p_result->infos[p_result->index].did = global_get_did();
