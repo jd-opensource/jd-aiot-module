@@ -279,7 +279,7 @@ void protocol_prop_change(uint8_t *payload, uint16_t payload_len, void *user_dat
     if (!vals) {
         protocol_prop_change_rsp(1);
         joyinside_log_err("OOM at alloc vals mem in prop change.");
-        free(infos);
+        heap_caps_free(infos);
         return;
     }
     memset(vals, 0, count * sizeof(xiot_prop_val_t));
@@ -305,12 +305,12 @@ void protocol_prop_change(uint8_t *payload, uint16_t payload_len, void *user_dat
 
     for (int i = 0; i < count; i++) {
         if (vals[i].type == XIOT_PROPERTY_TYPE_STRING && vals[i].s) {
-            free(vals[i].s);
+            heap_caps_free(vals[i].s);
             vals[i].s = NULL;
         }
     }
-    free(infos);
-    free(vals);
+    heap_caps_free(infos);
+    heap_caps_free(vals);
     cJSON_Delete(prop_report);
 
     protocol_prop_change_rsp(0);
@@ -330,6 +330,7 @@ void protocol_event_notify(uint8_t *payload, uint16_t payload_len, void *user_da
          protocol_event_notify_rsp(1);
         return;
     }
+    xiot_prop_arg_t *arg = NULL;
 
     uint16_t offset = 0;
     uint32_t siid = READ_U32_BE(&payload[offset]);
@@ -338,19 +339,20 @@ void protocol_event_notify(uint8_t *payload, uint16_t payload_len, void *user_da
     uint32_t eiid = READ_U32_BE(&payload[offset]);
     offset += 4;
     uint8_t count = payload[offset++];
-    xiot_prop_arg_t *arg = calloc(count, sizeof(xiot_prop_arg_t));
-    if (!arg) {
-        joyinside_log_err("event notify calloc mem failed");
-        return;
+    if (count != 0) {
+        arg = heap_caps_malloc(count * sizeof(xiot_prop_arg_t), MALLOC_CAP_SPIRAM);
+        if (!arg) {
+            joyinside_log_err("event notify heap_caps_malloc mem failed");
+            return;
+        }
     }
-
-
+    
     for (int i = 0; i < count; i++) {
         (arg + i)->info.piid = READ_U32_BE(&payload[offset]);
         offset += 4;
         uint8_t type = payload[offset++];
         uint16_t used_len = 0;
-        (arg + i)->vals = calloc(1, sizeof(xiot_prop_arg_t));
+        (arg + i)->vals = heap_caps_malloc(1 * sizeof(xiot_prop_arg_t), MALLOC_CAP_SPIRAM);
         property_value_set(type, &payload[offset], (arg + i)->vals, &used_len);
         (arg + i)->val_cnt = 1;
         offset += used_len;
@@ -365,10 +367,10 @@ void protocol_event_notify(uint8_t *payload, uint16_t payload_len, void *user_da
     }
 
     for (int i = 0; i < count; i++) {
-        free((arg + i)->vals);
+        heap_caps_free((arg + i)->vals);
     }
     if (arg) {
-        free(arg);
+        heap_caps_free(arg);
     }
 
     cJSON_Delete(event_report);
@@ -485,11 +487,11 @@ void protocol_prop_notify(uint8_t *payload, uint16_t payload_len, void *user_dat
 
     for (int i = 0; i < count+9; i++) {
         if (vals[i].type == XIOT_PROPERTY_TYPE_STRING) {
-            free(vals[i].s);
+            heap_caps_free(vals[i].s);
         }
     }
-    free(infos);
-    free(vals);
+    heap_caps_free(infos);
+    heap_caps_free(vals);
 
     cJSON_Delete(prop_report);
     protocol_prop_notify_rsp(result);
@@ -511,9 +513,9 @@ void protocol_prop_notify(uint8_t *payload, uint16_t payload_len, void *user_dat
 #define PROTOCOL_PIID_BYTE_SIZE                 (4)
 #define PROTOCOL_AIID_BYTE_SIZE                 (4)
 #define PROTOCOL_TYPE_BYTE_SIZE                 (1)
-#define PROTOCOL_PROP_READ_RESULT_TIMEOUT       (200)
-#define PROTOCOL_PROP_WRITE_RESULT_TIMEOUT      (200)
-#define PROTOCOL_PROP_INVOKE_ACTION_TIMEOUT     (200)
+#define PROTOCOL_PROP_READ_RESULT_TIMEOUT       (1000)
+#define PROTOCOL_PROP_WRITE_RESULT_TIMEOUT      (1000)
+#define PROTOCOL_PROP_INVOKE_ACTION_TIMEOUT     (1000)
 
 #include "object_model.h"
 
@@ -603,7 +605,7 @@ void protocol_prop_read(const char *id, xiot_query_read_prop_params_t *read_prop
     if (payload == NULL) {
         joyinside_log_err("protocol_prop_read: malloc failed");
         free(p_result->id);
-        free(p_result);
+        heap_caps_free(p_result);
         return;
     }
     memset(payload, 0, PROTOCOL_PAYLOAD_MAX_SZIE);
@@ -807,7 +809,7 @@ void protocol_prop_read(const char *id, xiot_query_read_prop_params_t *read_prop
         protocol_result_release(p_result);
         cJSON_Delete(prop_result);
     }
-    free(payload);
+    heap_caps_free(payload);
     return;
 }
 
@@ -1024,7 +1026,7 @@ void protocol_prop_write(const char *id, xiot_query_write_prop_params_t *write_p
         protocol_result_release(p_result);
         p_result = NULL;
     }
-    free(payload);
+    heap_caps_free(payload);
 }
 
 void action_result_code_parse(int code, xiot_action_result_t *result)
@@ -1094,9 +1096,9 @@ void protocol_invoke_action_rsp_cb(uint8_t *payload, uint16_t payload_len, void 
     if (results.action.arg_cnt == 0) {
         results.action.args = NULL;
     } else {
-        results.action.args = calloc(results.action.arg_cnt, sizeof(xiot_prop_arg_t));
+        results.action.args = heap_caps_malloc(results.action.arg_cnt * sizeof(xiot_prop_arg_t), MALLOC_CAP_SPIRAM);
         if (results.action.args == NULL) {
-            joyinside_log_err("calloc failed");
+            joyinside_log_err("heap_caps_malloc failed");
             return;
         }
         for (int i = 0; i < results.action.arg_cnt; i++) {
@@ -1158,7 +1160,7 @@ void protocol_invoke_action(const char *id, xiot_query_action_params_t *action_i
         p_result = NULL;
 
     }
-    free(payload);
+    heap_caps_free(payload);
 }
 
 void protocol_req_notify_all()
