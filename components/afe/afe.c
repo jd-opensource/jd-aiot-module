@@ -62,6 +62,8 @@ typedef struct {
 
 static afe_data_t *_g_afe = NULL;
 
+extern bool multi_dialogue_is_enable();
+
 int get_talk_status()
 {
     return _g_afe?_g_afe->talk:0;
@@ -149,6 +151,10 @@ void feed_Task(void *arg)
 
     esp_err_t ret = ESP_OK;
     while (_g_afe->running) {
+        if (!multi_dialogue_is_enable()) {
+            xEventGroupClearBits(_g_afe->afe_event, AFE_EVENT_VOICE_BIT);
+            xEventGroupSetBits(_g_afe->afe_event, AFE_EVENT_WAKEUP_BIT);
+        }
         EventBits_t bits = xEventGroupWaitBits(_g_afe->afe_event, 
                 AFE_EVENT_VOICE_BIT | AFE_EVENT_WAKEUP_BIT, pdFALSE, pdFALSE, portMAX_DELAY);
         //ret = esp_get_feed_data(true, i2s_buff, audio_chunksize * sizeof(int16_t) * feed_channel);
@@ -217,14 +223,21 @@ void w_detect_Task(void *arg)
         }
         //board_output_data(res->data, res->data_size);
         if (res->wakeup_state == WAKENET_DETECTED) {
-
             joyinside_log_info("wakeword detected\n");
             set_talk_status(1);
             opus_encode_pcm_reset();
 
             if (_g_afe->status_cb) {
                 _g_afe->status_cb(AFE_STATUS_VAD_WAKEUPE, _g_afe->user_ptr);
-            }          
+            }            
+        } else {
+            //joyinside_log_debug(">>>>>>>");
+        }
+
+        if (!multi_dialogue_is_enable() && get_talk_status()) {
+            if (opus_encode_pcm((uint8_t *)res->data, res->data_size) != JOYINSIDE_OK) {
+                joyinside_log_warn("Put to the pcm to encodec opus error. drop this pcm data, len: %d", res->data_size);
+            }
         }
     }
     vTaskDelete(NULL);
@@ -268,9 +281,8 @@ void afe_init(afe_status_cb_t status_cb, void *user_ptr)
             return;
         }
         memset(_g_afe, 0x00, sizeof(afe_data_t));
-
+        
         _g_afe->enable = 1;
-
         _g_afe->afe_event = xEventGroupCreate();
         if (!_g_afe->afe_event) {
             joyinside_log_err("afe_event create error.");
@@ -300,6 +312,7 @@ void afe_init(afe_status_cb_t status_cb, void *user_ptr)
         afe_config->aec_filter_length = 4;
         afe_config->afe_perferred_core = 1;
         afe_config->afe_perferred_priority = 3;
+        afe_config->afe_linear_gain = 3.6;
         afe_config->memory_alloc_mode = AFE_MEMORY_ALLOC_MORE_PSRAM;
 
         //afe_config->se_init = false;
@@ -330,40 +343,36 @@ void afe_init(afe_status_cb_t status_cb, void *user_ptr)
         _g_afe->status_cb = status_cb;
         _g_afe->user_ptr = user_ptr;
 
-#if 1
         //voice model process.
-        afe_config_t *v_afe_config = afe_config_init("MRMN", NULL, AFE_TYPE_VC, AFE_MODE_HIGH_PERF);
-        
-        v_afe_config->wakenet_init = false;
-        v_afe_config->se_init = false;
+        if (multi_dialogue_is_enable()) {
+            afe_config_t *v_afe_config = afe_config_init("MRMN", NULL, AFE_TYPE_VC, AFE_MODE_HIGH_PERF);
+            
+            v_afe_config->wakenet_init = false;
+            v_afe_config->se_init = false;
 
-        v_afe_config->aec_init = true;
-        v_afe_config->aec_mode = AEC_MODE_VOIP_HIGH_PERF;
-        v_afe_config->agc_init = false;
-        v_afe_config->afe_linear_gain = 3.6;
-        //v_afe_config->afe_linear_gain = 1.8;
-        v_afe_config->ns_init = false;
-        v_afe_config->vad_init = false;
-        v_afe_config->vad_mode = VAD_MODE_2;
-        v_afe_config->afe_ringbuf_size = 200;
+            v_afe_config->aec_init = true;
+            v_afe_config->aec_mode = AEC_MODE_VOIP_HIGH_PERF;
+            v_afe_config->agc_init = true;
+            v_afe_config->agc_compression_gain_db = 9;
+            v_afe_config->agc_target_level_dbfs = 3;
 
-        #if 0
-        if ( !vad_model_name ) {
-            vad_model_name = esp_srmodel_filter(models, ESP_VADN_PREFIX, NULL);
-        }
-        if (vad_model_name) {
-            v_afe_config->vad_model_name = vad_model_name;
-        }
-        #endif
-        v_afe_config->vad_min_speech_ms = 64;
-        v_afe_config->vad_min_noise_ms = 1000; //不能小于600ms，否则云端vad识别不到结束，会导致没有响应
-        v_afe_config->vad_delay_ms = 256;
-        v_afe_config->memory_alloc_mode = AFE_MEMORY_ALLOC_MORE_PSRAM;
+            v_afe_config->afe_linear_gain = 7.6;
+            //v_afe_config->afe_linear_gain = 3.6;
+            //v_afe_config->afe_linear_gain = 1.8;
+            v_afe_config->ns_init = false;
+            v_afe_config->vad_init = false;
+            v_afe_config->vad_mode = VAD_MODE_2;
+            v_afe_config->afe_ringbuf_size = 200;
 
-        _g_afe->v_afe_iface = esp_afe_handle_from_config(v_afe_config);
-        _g_afe->v_afe_data = _g_afe->v_afe_iface->create_from_config(v_afe_config);     
-        //afe_config_free(v_afe_config);   
-#endif
+            v_afe_config->vad_min_speech_ms = 64;
+            v_afe_config->vad_min_noise_ms = 1000; //不能小于600ms，否则云端vad识别不到结束，会导致没有响应
+            v_afe_config->vad_delay_ms = 256;
+            v_afe_config->memory_alloc_mode = AFE_MEMORY_ALLOC_MORE_PSRAM;
+
+            _g_afe->v_afe_iface = esp_afe_handle_from_config(v_afe_config);
+            _g_afe->v_afe_data = _g_afe->v_afe_iface->create_from_config(v_afe_config);
+        }    
+        //afe_config_free(v_afe_config);
 
         joyinside_log_info("afe init.");
     }
@@ -372,14 +381,10 @@ void afe_init(afe_status_cb_t status_cb, void *user_ptr)
         _g_afe->running = 1;
         xTaskCreatePinnedToCoreWithCaps(feed_Task, "afe_f", 8 * 1024, NULL, 2, NULL, 0, MALLOC_CAP_SPIRAM);
         xTaskCreatePinnedToCoreWithCaps(w_detect_Task, "wake_d", 8 * 1024, NULL, 3, NULL, 1, MALLOC_CAP_SPIRAM);
-        xTaskCreatePinnedToCoreWithCaps(v_detect_Task, "voice_d", 8 * 1024, NULL, 4, NULL, 1, MALLOC_CAP_SPIRAM);
-        //xTaskCreatePinnedToCore(feed_Task, "afe_f", 8 * 1024, NULL, 3, NULL, 1);
-        //xTaskCreatePinnedToCore(w_detect_Task, "wake_d", 4 * 1024, NULL, 3, NULL, 1);
-        //xTaskCreatePinnedToCore(v_detect_Task, "voice_d", 4 * 1024, NULL, 3, NULL, 1);
+        if (multi_dialogue_is_enable()) {
+            xTaskCreatePinnedToCoreWithCaps(v_detect_Task, "voice_d", 8 * 1024, NULL, 4, NULL, 1, MALLOC_CAP_SPIRAM);
+        }
     }
-    //xTaskCreatePinnedToCore(feed_Task, "feed", 3 * 1024, (void*)afe_data, 13, NULL, 0);
-    //xTaskCreatePinnedToCore(detect_Task, "detect", 3 * 1024, (void*)afe_data, 13, NULL, 1);
-    //joyinside_event_register(JOYINSIDE_WAKEUP_EVENT, wake_up_process, wakeup_params);
     return;
 }
 
