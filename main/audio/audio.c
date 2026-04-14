@@ -12,26 +12,42 @@
 #include "board.h"
 #include "opus_encodec_decodec.h"
 
+#include "elastic_pcm_buffer.h"
+
 typedef struct audio{
     bool running;
     QueueHandle_t audio_queue;
     uint8_t *buffer;
     TaskHandle_t opus_task_handle;
     EventGroupHandle_t pcm_out_event;
+
+    audio_feeder_handle_t feeder;
+    audio_play_handle_t prompt;
+    audio_play_handle_t mp3;
+
+    uint32_t seq;
+
+    elastic_pcm_buffer_t *ebuffer;
+
 }audio_t;
 
 audio_t *_g_audio = NULL;
 
 #define PCM_OUT_EVENT_BIT (1<<0)
 
-#define PLAY_FRAME_SIZE 1920
-#define AUDIO_FRAME_MS 60
+#define PLAY_FRAME_RATE             16000
+#define PLAY_FRAME_BITS             16
+#define PLAY_FRAME_MS               60
+#define PLAY_FRAME_CHANNEL          1
+//#define PLAY_FRAME_SAMPLE           (((PLAY_FRAME_RATE) * (PLAY_FRAME_MS)) / 1000)
+#define PLAY_FRAME_BYTES            (((PLAY_FRAME_RATE) * (PLAY_FRAME_CHANNEL)) * (PLAY_FRAME_BITS) / 8)
+
 #define USE_CACHE
 #define CACHE_SIZE 5
 
 static void audio_feeder_task(void *arg)
 {
-    uint8_t* buffer = malloc(PLAY_FRAME_SIZE * sizeof(unsigned char));
+    uint8_t* buffer = malloc(PLAY_FRAME_BYTES * sizeof(unsigned char));
     if (!buffer) {
         joyinside_log_err("OOM at alloc strem out task.");
         vTaskDelete(NULL);
@@ -46,12 +62,12 @@ static void audio_feeder_task(void *arg)
         if (!_g_audio->running) {
             break;
         }
-        memset(buffer, 0x00, PLAY_FRAME_SIZE);
+        memset(buffer, 0x00, PLAY_FRAME_BYTES);
 #ifdef USE_CACHE
         if (uxQueueMessagesWaiting(_g_audio->audio_queue) >= CACHE_SIZE || play > 0 ) {
             audio_processor_ramp_control(AUDIO_MIXER_FOCUS_FEEDER);
-            memset(buffer, 0x00, PLAY_FRAME_SIZE);
-            while(xQueueReceive(_g_audio->audio_queue, buffer, pdMS_TO_TICKS(AUDIO_FRAME_MS)) == pdPASS) {
+            memset(buffer, 0x00, PLAY_FRAME_BYTES);
+            while(xQueueReceive(_g_audio->audio_queue, buffer, pdMS_TO_TICKS(PLAY_FRAME_MS)) == pdPASS) {
 
                 if (!_g_audio->running) {
                     break;
@@ -61,14 +77,14 @@ static void audio_feeder_task(void *arg)
                     break;
                 }
 
-                audio_feeder_feed_data(buffer, PLAY_FRAME_SIZE);
-                memset(buffer, 0x00, PLAY_FRAME_SIZE);
+                audio_feeder_feed_data(_g_audio->feeder, buffer, PLAY_FRAME_BYTES);
+                memset(buffer, 0x00, PLAY_FRAME_BYTES);
                 play = CACHE_SIZE;
             }
             play --;
         } else {
-            memset(buffer, 0x00, PLAY_FRAME_SIZE);
-            audio_feeder_feed_data(buffer, PLAY_FRAME_SIZE);
+            memset(buffer, 0x00, PLAY_FRAME_BYTES);
+            audio_feeder_feed_data(_g_audio->feeder, buffer, PLAY_FRAME_BYTES);
             audio_processor_ramp_control(AUDIO_MIXER_FOCUS_PLAYBACK);
             xEventGroupClearBits(_g_audio->pcm_out_event, PCM_OUT_EVENT_BIT);
             //joyinside_log_debug(">>>>>>pcm play wait the bits");
@@ -78,7 +94,7 @@ static void audio_feeder_task(void *arg)
                 audio_processor_ramp_control(AUDIO_MIXER_FOCUS_FEEDER);
                 //len = *(int *)buffer;
                 //joyinside_log_debug(">>>> start player opus data(%d)", len);
-                audio_feeder_feed_data(buffer, PLAY_FRAME_SIZE);
+                audio_feeder_feed_data(buffer, PLAY_FRAME_BYTES);
                 //board_output_data((int16_t *)buffer, PLAY_FRAME_SIZE);
             } else {
                 audio_processor_ramp_control(AUDIO_MIXER_FOCUS_PLAYBACK);
@@ -90,20 +106,20 @@ static void audio_feeder_task(void *arg)
     vTaskDelete(NULL);
 }
 
-static void mp3_play_event_cb(audio_player_state_t state, void *ctx) {
+static void mp3_play_event_cb(audio_play_state_t state, void *ctx) {
 
     joyinside_log_debug("Mp3 play state: %d", state);
     switch (state) {
-    case AUDIO_PLAYER_STATE_IDLE:      /*!< Player is idle */
+    case AUDIO_PLAY_STATE_IDLE:      /*!< Player is idle */
         break;
-    case AUDIO_PLAYER_STATE_PLAYING:   /*!< Player is playing */
+    case AUDIO_PLAY_STATE_PLAYING:   /*!< Player is playing */
         break;
-    case AUDIO_PLAYER_STATE_FINISHED:  /*!< Player has finished playing */
-    case AUDIO_PLAYER_STATE_STOPPED:   /*!< Player has stopped */
+    case AUDIO_PLAY_STATE_FINISHED:  /*!< Player has finished playing */
+    case AUDIO_PLAY_STATE_STOPPED:   /*!< Player has stopped */
         //app_audio_play_mp3("http://music.163.com/song/media/outer/url?id=1870573357.mp3");
         break;
-    case AUDIO_PLAYER_STATE_PAUSED:    /*!< Player is paused */
-    case AUDIO_PLAYER_STATE_ERROR:     /*!< Player has encountered an error */
+    case AUDIO_PLAY_STATE_PAUSED:    /*!< Player is paused */
+    case AUDIO_PLAY_STATE_ERROR:     /*!< Player has encountered an error */
     default:
             break;
     }
@@ -116,17 +132,37 @@ void audio_finish()
     }
     _g_audio->running = false;
 
-    audio_feeder_stop();
-    audio_playback_stop();
+    audio_feeder_stop(_g_audio->feeder);
+    audio_playback_stop(_g_audio->mp3);
+    audio_playback_stop(_g_audio->prompt);
 
     audio_processor_mixer_close();
 
-    audio_prompt_close();  
-    audio_playback_close();
-
-    audio_feeder_close();
+    //audio_prompt_close();  
+    audio_playback_close(_g_audio->mp3);
+    audio_playback_close(_g_audio->prompt);
+    audio_feeder_close(_g_audio->feeder);
 
     free(_g_audio); _g_audio = NULL;
+}
+
+static esp_err_t audio_io_read_cb(uint8_t *data, int data_size, void *ctx)
+{
+    return board_input_data((int16_t *)data, data_size);
+}
+
+static esp_err_t audio_io_write_cb(uint8_t *data, int data_size, void *ctx)
+{
+    return board_output_data((int16_t *)data, data_size);
+}
+
+static esp_err_t pcm_output_cb(void *ctx, const void *data, size_t size,
+                                const elastic_pcm_buffer_frame_meta_t *meta)
+{
+    //board_output_data((int16_t *)data, size);
+    //joyinside_log_debug(">>>>>>>>>>>>>>>>pcm output size %d", size);
+    audio_feeder_feed_data(_g_audio->feeder, data, size);
+    return ESP_OK;
 }
 
 int audio_init()
@@ -135,7 +171,7 @@ int audio_init()
         return JOYINSIDE_ERR_OK;
     }
 
-    _g_audio = (audio_t *)malloc(sizeof(audio_t) + PLAY_FRAME_SIZE);
+    _g_audio = (audio_t *)malloc(sizeof(audio_t) + PLAY_FRAME_BYTES);
     if (!_g_audio) {
         joyinside_log_err("OOM at alloc audio.");
         return JOYINSIDE_ERR_NO_MEM;
@@ -143,7 +179,7 @@ int audio_init()
     _g_audio->running = true;
     _g_audio->buffer = (uint8_t *)_g_audio + sizeof(audio_t);
 
-    _g_audio->audio_queue = xQueueCreateWithCaps(50, PLAY_FRAME_SIZE, MALLOC_CAP_SPIRAM);
+    _g_audio->audio_queue = xQueueCreateWithCaps(50, PLAY_FRAME_BYTES, MALLOC_CAP_SPIRAM);
     if ( !_g_audio->audio_queue ) {
         joyinside_log_err("xQueueCreateWithCaps failed.");
         audio_finish();
@@ -158,11 +194,13 @@ int audio_init()
     }
 
     audio_manager_config_t mgr_cfg = DEFAULT_AUDIO_MANAGER_CONFIG();
-    mgr_cfg.play_dev = board_get_output_dev();
-    mgr_cfg.rec_dev = NULL;
-    mgr_cfg.board_sample_rate = 16000;          // 常用采样率，可根据音频文件调整
-    mgr_cfg.board_bits = 16;                    // 16位深度
-    mgr_cfg.board_channels = 1;                // 立体声
+    //mgr_cfg.play_dev = board_get_output_dev();
+    //mgr_cfg.rec_dev = NULL;
+    //mgr_cfg.play_io.read_cb = audio_io_read_cb;
+    mgr_cfg.play_io.write_cb = audio_io_write_cb;
+    mgr_cfg.board_sample_rate = PLAY_FRAME_RATE;          // 常用采样率，可根据音频文件调整
+    mgr_cfg.board_bits = PLAY_FRAME_BITS;                    // 16位深度
+    mgr_cfg.board_channels = PLAY_FRAME_CHANNEL;                // 立体声
     //mgr_cfg.play_volume = 70;                  // 默认音量
     //mgr_cfg.rec_volume = 50;                   // 录音音量（未使用）
     //mgr_cfg.enable_mixer = true;               // 必须启用混音器
@@ -180,47 +218,58 @@ int audio_init()
     audio_feeder_cfg.feeder_task_config.task_core = 1;
     audio_feeder_cfg.feeder_task_config.task_stack_in_ext = true;
     audio_feeder_cfg.decoder_cfg.format = AV_PROCESSOR_FORMAT_ID_PCM;
-    audio_feeder_cfg.decoder_cfg.params.pcm.audio_info.sample_bits = 16;
-    audio_feeder_cfg.decoder_cfg.params.pcm.audio_info.sample_rate = 16000;
-    audio_feeder_cfg.decoder_cfg.params.pcm.audio_info.channels = 1;
-
-    if (audio_feeder_open(&audio_feeder_cfg) != ESP_OK) {
+    audio_feeder_cfg.decoder_cfg.params.pcm.audio_info.sample_bits = PLAY_FRAME_BITS;
+    audio_feeder_cfg.decoder_cfg.params.pcm.audio_info.sample_rate = PLAY_FRAME_RATE;
+    audio_feeder_cfg.decoder_cfg.params.pcm.audio_info.channels = PLAY_FRAME_CHANNEL;
+    
+    if (audio_feeder_open(&audio_feeder_cfg, &(_g_audio->feeder)) != ESP_OK) {
         joyinside_log_err("Failed to open opus feeder player");
         audio_finish();
         return JOYINSIDE_ERR_FAIL;
     }
     
+    #if 0
     audio_prompt_config_t prompt_cfg = DEFAULT_AUDIO_PROMPT_CONFIG();
     prompt_cfg.prompt_task_config.task_prio = 10;
     prompt_cfg.prompt_task_config.task_core = 1;
     prompt_cfg.prompt_task_config.task_stack_in_ext = false;
-    if (audio_prompt_open(&prompt_cfg) != ESP_OK) {
+    if (audio_prompt_open(&prompt_cfg, &(_g_audio->prompt)) != ESP_OK) {
+        joyinside_log_err("audio_prompt_open failed: %d", ret);
+        audio_finish();
+        return JOYINSIDE_ERR_FAIL;
+    }
+    #endif
+    audio_play_config_t prompt_cfg = DEFAULT_AUDIO_PLAY_PROMPT_CONFIG();
+    prompt_cfg.task_config.task_prio = 15;
+    prompt_cfg.task_config.task_core = 1;
+    prompt_cfg.task_config.task_stack_in_ext = false;
+    if (audio_playback_open(&prompt_cfg, &(_g_audio->prompt)) != ESP_OK) {
         joyinside_log_err("audio_prompt_open failed: %d", ret);
         audio_finish();
         return JOYINSIDE_ERR_FAIL;
     }
 
-    audio_playback_config_t mp3_cfg = DEFAULT_AUDIO_PLAYBACK_CONFIG();
-    mp3_cfg.playback_task_config.task_core = 1;
+    audio_play_config_t mp3_cfg = DEFAULT_AUDIO_PLAY_CONFIG();
+    mp3_cfg.task_config.task_core = 1;
     mp3_cfg.event_cb = mp3_play_event_cb;
-    if (audio_playback_open(&mp3_cfg) != ESP_OK) {
+    if (audio_playback_open(&mp3_cfg, &(_g_audio->mp3)) != ESP_OK) {
         joyinside_log_err("Failed to open mp3 background player");
         audio_finish();
         return JOYINSIDE_ERR_FAIL;
     }
 
-    if (audio_processor_mixer_open() != ESP_OK) {
+    if (audio_processor_mixer_open(_g_audio->mp3, _g_audio->feeder) != ESP_OK) {
         joyinside_log_err("Failed to open mixer player");
         audio_finish();
         return JOYINSIDE_ERR_FAIL;
     }
    
-    if ( audio_feeder_run() != ESP_OK) {
+    if ( audio_feeder_start(_g_audio->feeder) != ESP_OK) {
         joyinside_log_err("Failed to run audio feeder.");
         audio_finish();
         return JOYINSIDE_ERR_FAIL;
     }
-
+#if 0
     ret = xTaskCreatePinnedToCoreWithCaps(audio_feeder_task, "pcm_o", 
             4 * 1024, NULL, 9, &_g_audio->opus_task_handle, 1, MALLOC_CAP_SPIRAM);
     if ( ret != pdPASS || _g_audio->opus_task_handle == NULL) {
@@ -228,7 +277,42 @@ int audio_init()
         audio_finish();
         return JOYINSIDE_ERR_FAIL;
     }
+#else
+    elastic_pcm_buffer_cfg_t cfg = ELASTIC_PCM_BUFFER_CFG_DEFAULT(PLAY_FRAME_BYTES);
+    elastic_pcm_buffer_pipeline_cfg_t pipeline_cfg = {
+        .sample_rate = PLAY_FRAME_RATE,
+        .channel = PLAY_FRAME_CHANNEL,
+        .bits_per_sample = PLAY_FRAME_BITS,
+        .consumer_task_stack_size = 4096,
+        .consumer_task_priority = 5,
+        .consumer_idle_ms = 5,
+        .output_cb = pcm_output_cb,
+        .output_ctx = NULL,
+    };
 
+    cfg.min_speed = 0.82f;
+    cfg.normal_speed = 1.00f;
+    cfg.max_speed = 1.18f;
+
+    _g_audio->ebuffer = elastic_pcm_buffer_create(&cfg);
+    ESP_ERROR_CHECK(_g_audio->ebuffer != NULL ? ESP_OK : ESP_ERR_NO_MEM);
+
+    if (!_g_audio->ebuffer) {
+        joyinside_log_err("OOM at elastic_pcm_buffer_create");
+    }
+
+    ESP_ERROR_CHECK(elastic_pcm_buffer_set_pipeline(_g_audio->ebuffer, &pipeline_cfg));
+     if (!_g_audio->ebuffer) {
+        joyinside_log_err("OOM at elastic_pcm_buffer_create");
+    }
+    esp_err_t er = elastic_pcm_buffer_start(_g_audio->ebuffer);
+    if (er != ESP_OK) {
+        joyinside_log_err("elastic_pcm_buffer_start error: %d", er);
+    }
+    ESP_ERROR_CHECK(er);
+    ESP_ERROR_CHECK(elastic_pcm_buffer_session_begin(_g_audio->ebuffer));
+
+#endif
     joyinside_log_info("audio init success.");
     return JOYINSIDE_OK;
 }
@@ -242,7 +326,7 @@ bool app_audio_play_prompt_wav(const char *uri)
     opus_decodec_reset();
     app_audio_pcm_out_reset();
 
-    if (audio_prompt_play(uri) != ESP_OK) {
+    if (audio_playback_play(_g_audio->prompt, uri) != ESP_OK) {
         joyinside_log_err("Failed to play prompt: %s (error)", uri);
         return false;
     }
@@ -252,11 +336,12 @@ bool app_audio_play_prompt_wav(const char *uri)
 
 bool app_audio_play(uint8_t *bin, int len)
 {
-    if (!bin || len > PLAY_FRAME_SIZE) {
+    if (!bin || len > PLAY_FRAME_BYTES) {
         joyinside_log_err("The opus frame is null or the len(%d) too large.", len);
         return false;
     }
 
+    #if 0
     if (xQueueSend(_g_audio->audio_queue, bin, pdMS_TO_TICKS(200)) != pdPASS) {
         joyinside_log_err("opus queue buffer if full.");
         return false;
@@ -264,19 +349,25 @@ bool app_audio_play(uint8_t *bin, int len)
     //if (uxQueueMessagesWaiting(_g_audio->audio_queue) >= CACHE_SIZE) {
         xEventGroupSetBits(_g_audio->pcm_out_event, PCM_OUT_EVENT_BIT);
     //}
+    #else
+    if (elastic_pcm_buffer_push(_g_audio->ebuffer, bin, len, _g_audio->seq++) != ESP_OK) {
+        joyinside_log_err("elastic_pcm_buffer_push error.");
+        return false;
+    }
+    #endif
     return true;
 }
 
 bool app_audo_play_mp3_stop()
 {
-    audio_playback_stop();
+    audio_playback_stop(_g_audio->mp3);
     return true;
 }
 
 bool app_audio_play_mp3(const char *uri)
 {
     joyinside_log_info("Start play mp3: %s", uri);
-    if (audio_playback_play(uri) != ESP_OK) {
+    if (audio_playback_play(_g_audio->mp3, uri) != ESP_OK) {
         joyinside_log_err("audio player audio file %s error", uri);
         return false;
     }
@@ -289,7 +380,7 @@ void app_audio_pcm_out_reset()
         joyinside_log_err("audio not init when the pcm out reset.");
         return;
     }
-    uint8_t* buffer = malloc(PLAY_FRAME_SIZE * sizeof(unsigned char));
+    uint8_t* buffer = malloc(PLAY_FRAME_BYTES * sizeof(unsigned char));
     if (!buffer) {
         joyinside_log_err("OOM at alloc strem out task.");
         return;
