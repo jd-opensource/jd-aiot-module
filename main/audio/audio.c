@@ -125,6 +125,26 @@ static void mp3_play_event_cb(audio_play_state_t state, void *ctx) {
     }
 }
 
+static void prompt_play_event_cb(audio_play_state_t state, void *ctx)
+{
+    joyinside_log_debug("prompt play state: %d", state);
+    switch (state) {
+    case AUDIO_PLAY_STATE_IDLE:      /*!< Player is idle */
+        break;
+    case AUDIO_PLAY_STATE_PLAYING:   /*!< Player is playing */
+        break;
+    case AUDIO_PLAY_STATE_FINISHED:  /*!< Player has finished playing */
+    case AUDIO_PLAY_STATE_STOPPED:   /*!< Player has stopped */
+    case AUDIO_PLAY_STATE_ERROR:     /*!< Player has encountered an error */
+        if (_g_audio && _g_audio->ebuffer)
+            elastic_pcm_buffer_session_begin(_g_audio->ebuffer);
+        break;
+    case AUDIO_PLAY_STATE_PAUSED:    /*!< Player is paused */
+    default:
+            break;
+    }
+}
+
 void audio_finish()
 {
     if (!_g_audio) {
@@ -214,7 +234,7 @@ int audio_init()
 
     audio_feeder_config_t audio_feeder_cfg = DEFAULT_AUDIO_FEEDER_CONFIG();
     audio_feeder_cfg.feeder_task_config.task_stack = 4096;
-    audio_feeder_cfg.feeder_task_config.task_prio = 5;
+    audio_feeder_cfg.feeder_task_config.task_prio = 6;
     audio_feeder_cfg.feeder_task_config.task_core = 1;
     audio_feeder_cfg.feeder_task_config.task_stack_in_ext = true;
     audio_feeder_cfg.decoder_cfg.format = AV_PROCESSOR_FORMAT_ID_PCM;
@@ -240,9 +260,10 @@ int audio_init()
     }
     #endif
     audio_play_config_t prompt_cfg = DEFAULT_AUDIO_PLAY_PROMPT_CONFIG();
-    prompt_cfg.task_config.task_prio = 15;
+    prompt_cfg.task_config.task_prio = 8;
     prompt_cfg.task_config.task_core = 1;
     prompt_cfg.task_config.task_stack_in_ext = false;
+    prompt_cfg.event_cb = prompt_play_event_cb;
     if (audio_playback_open(&prompt_cfg, &(_g_audio->prompt)) != ESP_OK) {
         joyinside_log_err("audio_prompt_open failed: %d", ret);
         audio_finish();
@@ -290,9 +311,15 @@ int audio_init()
         .output_ctx = NULL,
     };
 
+    #if 0
     cfg.min_speed = 0.82f;
     cfg.normal_speed = 1.00f;
     cfg.max_speed = 1.18f;
+    #endif
+
+    cfg.min_speed = 0.5;
+    cfg.normal_speed = 1.00f;
+    cfg.max_speed = 1.5;
 
     _g_audio->ebuffer = elastic_pcm_buffer_create(&cfg);
     ESP_ERROR_CHECK(_g_audio->ebuffer != NULL ? ESP_OK : ESP_ERR_NO_MEM);
@@ -325,6 +352,7 @@ bool app_audio_play_prompt_wav(const char *uri)
     }
     opus_decodec_reset();
     app_audio_pcm_out_reset();
+    elastic_pcm_buffer_session_end(_g_audio->ebuffer, ELASTIC_PCM_BUFFER_STOP_MODE_DRAIN_DIRECT);
 
     if (audio_playback_play(_g_audio->prompt, uri) != ESP_OK) {
         joyinside_log_err("Failed to play prompt: %s (error)", uri);

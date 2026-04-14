@@ -360,7 +360,7 @@ static void ble_config_start(int event, void *params)
     if (_global->state == JOYINSIDE_SYSTEM_STATUES_NOT_CONFIG) {
         return;
     }
-    joyinside_player_play_wav_file("file://v/d/please_config.wav");
+    joyinside_player_play_wav_file("file://v/d/please_connect.wav");
 
     print_mem("ble start 1");
     unsigned char btmac[6] = {0x00};
