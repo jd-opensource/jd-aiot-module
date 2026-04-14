@@ -174,6 +174,9 @@ static void tts_complete_event(cJSON *eventData_obj)
     joyinside_log_debug("tts_complete_event..");
     if (eventData_obj)
         printf("%s\n", cJSON_PrintUnformatted(eventData_obj));
+
+    //joyinside_cloud_disconnect(0);
+    
 }
 
 extern bool multi_dialogue_is_enable();
@@ -197,8 +200,6 @@ static void asr_event(cJSON *content_obj)
         return;
     }
 
-    
-
     joyinside_log_debug("===ASR(%d): %s", strlen(text_obj->valuestring), text_obj->valuestring);
 
     if (strncmp(textType_obj->valuestring, "IS_FINAL", strlen(textType_obj->valuestring)) == 0) {
@@ -209,7 +210,7 @@ static void asr_event(cJSON *content_obj)
         joyinside_player_play_wav_file("file://v/d/s.wav");
         if (!multi_dialogue_is_enable()) {
             set_talk_status(0);
-            joyinside_cloud_audio_send_stop();
+            //joyinside_cloud_audio_send_stop();
         }
     }
 }
@@ -226,13 +227,17 @@ static void joyinside_event_process(cJSON *content_obj)
         (strncmp( eventType_obj->valuestring, "TTS_COMPLETE", strlen(eventType_obj->valuestring)) == 0)) {
         //Do nothing.
         //printf("TTS_COMPLETE: %s\n", cJSON_PrintUnformatted(eventType_obj));
-        //tts_complete_event(NULL);
+        tts_complete_event(NULL);
     } else if ( (strlen("CALL_AGENT_INTERRUPTED") == strlen(eventType_obj->valuestring)) && 
         (strncmp( eventType_obj->valuestring, "CALL_AGENT_INTERRUPTED", strlen(eventType_obj->valuestring)) == 0)) {
             //TODO, reset the opus and pcm buffer.
     } else if ((strlen("VOICE_CHAT_EXIT_EVENT") == strlen(eventType_obj->valuestring)) &&
         (strncmp( eventType_obj->valuestring, "VOICE_CHAT_EXIT_EVENT", strlen(eventType_obj->valuestring)) == 0)) {
             joyinside_log_debug("VOICE_CHAT_EXIT_EVENT. need close the ws connect. and exit this tolk");
+            joyinside_cloud_disconnect(0);
+    } else if ((strlen("CALL_INTENT_END_EVENT") == strlen(eventType_obj->valuestring)) &&
+        (strncmp( eventType_obj->valuestring, "CALL_INTENT_END_EVENT", strlen(eventType_obj->valuestring)) == 0)) {
+            joyinside_log_debug("CALL_INTENT_END_EVENT. need close the ws connect. and exit this tolk");
             joyinside_cloud_disconnect(0);
     } else if((strlen("TTS_SENTENCE_START") == strlen(eventType_obj->valuestring)) &&
         (strncmp( eventType_obj->valuestring, "TTS_SENTENCE_START", strlen(eventType_obj->valuestring)) == 0)) {
@@ -646,8 +651,10 @@ void joyinside_cloud_audio_send_start()
 
 void joyinside_cloud_audio_send_stop()
 {
-    if (_g_joyinside && _g_joyinside->event)
+    if (_g_joyinside && _g_joyinside->event) {
+        joyinside_log_debug(">>>>>>audio stop send.");
         xEventGroupClearBits(_g_joyinside->event, AUDIO_SEND_EVENT_ID);
+    }
 }
 
 #define OPUS_FRAM_MAX (512)
@@ -678,6 +685,7 @@ static void joyinside_cloud_send_task(void *arg)
 
         xEventGroupWaitBits(_g_joyinside->event, 
                 AUDIO_SEND_EVENT_ID, pdFALSE, pdFALSE, portMAX_DELAY);
+
         if (!_g_joyinside->running) {
             break;
         }

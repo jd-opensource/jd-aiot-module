@@ -129,6 +129,6 @@ void print_tasks_info(void)
     free(info);
     #else
     //printf(">>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>\n");
-    esp_gmf_oal_sys_get_real_time_stats(5000, false);
+    //esp_gmf_oal_sys_get_real_time_stats(30000, false);
     #endif
 }

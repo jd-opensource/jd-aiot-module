@@ -82,6 +82,7 @@ typedef struct {
     
     bool multi_dialogue;
     uint8_t audio_tts_enable;
+    bool audio_enable;
 
 }joyinside_global_t;
 
@@ -169,12 +170,12 @@ static void wake_up_process(int state, void *arg)
     if (wifi_manager_is_connected()) {
         //joyinside_player_play_wav_file("/voice/welcome.wav");
         if (joyinside_cloud_is_conneced()) {
-            joyinside_player_play_wav_file("file://v/d/I_here.wav");
+            joyinside_player_play_wav_file("file://v/d/I_here2.wav");
             joyinside_interrupt_talk();
             //joyinside_player_audio_reset();
-            joyinside_cloud_audio_send_start();
         } else {
-            #if 0
+            #if 1
+            joyinside_player_play_wav_file("file://v/d/I_comeon.wav");
             if (joyinside_cloud_connect() != JOYINSIDE_OK) {
                 joyinside_player_play_wav_file("file://v/d/voice_exit.wav");
                 set_talk_status(0);
@@ -182,7 +183,7 @@ static void wake_up_process(int state, void *arg)
             #else
             if (joyinside_cloud_connect() == JOYINSIDE_OK) {
                 joyinside_player_play_wav_file("file://v/d/I_comeon.wav");
-                app_audo_play_mp3_stop();
+                app_audo_play_mp3_stop();                
                 //("http://music.163.com/song/media/outer/url?id=1870573357.mp3");
                 //joyinside_log_debug("Wakeup success and net success.");
             } else {
@@ -223,7 +224,7 @@ void print_mem(char *msg)
 extern void print_tasks_info(void);
 void print_task(char *msg)
 {
-    //print_tasks_info();
+    print_tasks_info();
 #if 0
     char task_stats_buffer[400] = {0x00};
     // 1. 获取任务状态列表
@@ -568,8 +569,8 @@ static void joyinside_prepare_init(int event, void *params)
 
 static void joyinside_cloud_connected(int event, void *params)
 {
-    #if 0
-    joyinside_player_play_wav_file("file://v/d/I_comeon.wav");
+    #if 1
+    //joyinside_player_play_wav_file("file://v/d/I_comeon.wav");
     #else
     //joyinside_player_play_wav_file("file://v/d/s.wav");
     #endif
@@ -1017,9 +1018,19 @@ extern void set_default_product_info();
 void app_main(void)
 {   
     joyinside_log_info("Joyinside S3 model version: %s", FIRM_VERSION);
+
     TaskHandle_t main_task_handle = xTaskGetCurrentTaskHandle();
-    // 将本任务的优先级设置为 18
     vTaskPrioritySet(main_task_handle, 12);
+
+    _global = (joyinside_global_t *)malloc(sizeof(joyinside_global_t));
+    if (!_global) {
+        print_mem("OOM global");
+        joyinside_log_err("OOM at alloc global information.\n");
+        return;
+    }
+
+    print_mem("_global");
+    memset(_global, 0x00, sizeof(joyinside_global_t));
 
     board_init();
     board_start();
@@ -1031,6 +1042,15 @@ void app_main(void)
     cJSON_InitHooks(&hooks);
 
     joyinside_kv_init();
+
+    _global->multi_dialogue = true;
+    get_info_by_key(JOYINSIDE_KV_JOYINSIDE_MUTLI_DIALOG, 
+        (char *)&_global->multi_dialogue, sizeof(_global->multi_dialogue));
+    
+    _global->audio_tts_enable = 1;
+    get_info_by_key(JOYINSIDE_KV_JOYINSIDE_AUDIO_TTS_ENABLE, 
+        (char *)&_global->audio_tts_enable, sizeof(_global->audio_tts_enable));
+
     flash_mount_init();
 
     set_default_product_info();
@@ -1042,6 +1062,19 @@ void app_main(void)
     joyinside_event_init(0);
     //joyinside_player_init();
     audio_init();
+    
+    #if 0
+    int t_vol = 100;
+    while(1) {
+        printf("\n\n\n>>>>>>this time vol = %d\n\n\n", t_vol);
+        board_set_output_volume(92);
+        joyinside_player_play_wav_file("file://v/d/1k.wav");
+        //vTaskDelay(pdMS_TO_TICKS(35*1000));
+        //t_vol += 5;
+       
+    }
+    #endif
+
     afe_init(afe_status_process, NULL);
     wifi_manager_init();
     joyinside_event_register(JOYINSIDE_WAKEUP_EVENT, wake_up_process, NULL);
@@ -1065,18 +1098,7 @@ void app_main(void)
 
     //battery_init();
     //battery_calc();
-    //return;   
-
-    _global = (joyinside_global_t *)malloc(sizeof(joyinside_global_t));
-    if (!_global) {
-        print_mem("OOM global");
-        joyinside_log_err("OOM at alloc global information.\n");
-        return;
-    }
-
-    print_mem("_global");
-    memset(_global, 0x00, sizeof(joyinside_global_t));
-
+    //return; 
     set_system_status(JOYINSIDE_SYSYTEM_STATUES_UNKONW);
 
     _global->fisrt = 0;
@@ -1094,15 +1116,6 @@ void app_main(void)
     device_timer_init();
 
     print_mem("event");
-
-    _global->multi_dialogue = true;
-    get_info_by_key(JOYINSIDE_KV_JOYINSIDE_MUTLI_DIALOG, 
-        (char *)&_global->multi_dialogue, sizeof(_global->multi_dialogue));
-    
-    _global->audio_tts_enable = 1;
-    get_info_by_key(JOYINSIDE_KV_JOYINSIDE_AUDIO_TTS_ENABLE, 
-        (char *)&_global->audio_tts_enable, sizeof(_global->audio_tts_enable));
-
     joyinside_set_event(JOYINSIDE_EVENT_INFO_CHECK);
     
     while (1) {
@@ -1116,8 +1129,18 @@ void app_main(void)
     return;
 }
 
+bool get_audio_enable() {
+    return _global?_global->audio_enable:true;
+}
+
 void audio_enable(bool enable)
 {
+    if (_global && _global->audio_enable == enable) {
+        return;
+    }
+    if (_global) {
+        _global->audio_enable = enable;
+    }
     afe_enable(enable);
     board_enable(enable);
     
@@ -1142,12 +1165,11 @@ int get_audio_tts_enable()
     return _global?0:_global->audio_tts_enable;
 }
 
-//惠普AI灯使用
-#define DEV_PID 14776069
-#define ACCESSKEY_ID "2d8289bfd8e54d1b8c1a6476"
-#define ACCESSKEY_SECRET "114a5fb76d734be6a549bc2462677310"
-#define APPID "10593"
-#define VENDORID "100259"
+#define DEV_PID 14776067
+#define ACCESSKEY_ID "bfffdef5c2ea4f05aa175cfd"
+#define ACCESSKEY_SECRET "a509b775092643eab6a4fb7a791214a7"
+#define APPID "10792"
+#define VENDORID "100294"
 
 void set_default_product_info()
 {
