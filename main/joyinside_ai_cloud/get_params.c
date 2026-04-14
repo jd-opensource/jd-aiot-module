@@ -113,7 +113,7 @@ static int get_token_cb(void *param, unsigned char *buf, int len, int offset, in
     }
     snprintf(request_json, 1024,
             "{\"appId\": \"%s\",\"deviceId\":\"%s#%s\","
-             "\"type\":\"APP_ROBOT\",\"vendorId\":\"%s\","
+             "\"type\":\"PHYSICAL_ROBOT\",\"vendorId\":\"%s\","
              "\"name\":\"JD_AIoT\"}", appid, _did, _did_md5, vendorid);
 
     printf("reqeuest botid json: %s\n", request_json);
