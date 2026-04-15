@@ -417,12 +417,12 @@ void protocol_audio_enable(uint8_t *data, uint16_t len, void *user_data)
 {
     bool enable = data[0]?true:false;
     joyinside_log_debug(">>>>>>>>>>> audio enable: %d", enable);
+    uart_protocol_raw_send(PROTOCOL_CMD_AUDIO_MIC_ENABLE_RSP, NULL, 0);
 
     if (enable == get_audio_enable()) {
         return;
     }
     audio_enable(enable);
-    uart_protocol_raw_send(PROTOCOL_CMD_AUDIO_MIC_ENABLE_RSP, NULL, 0);
     protocol_prop_change_speaker_enable(enable);
     //protocol_write_audio_enable_notify(enable);
 }
