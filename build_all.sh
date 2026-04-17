@@ -73,21 +73,18 @@ get_version() {
 # 根据配置名称设置voice目录软链接
 setup_voice_directory() {
     local config_name=$1
-    
     print_info "设置voice目录: $config_name"
     
     # 移除现有的voice软链接
-    if [ -L "voice" ]; then
-        rm -f voice
-        print_info "已移除现有的voice软链接"
-    fi
+    print_info "已移除现有的voice软链接"
+    rm -f voice
     
     # 检查是否存在与config_name匹配的voice目录
     local target_voice_dir=""
     
     # 优先级1: 检查voice/{config_name}目录
-    if [ -d "voice/$config_name" ]; then
-        target_voice_dir="voice/$config_name"
+    if [ -d "$config_name" ]; then
+        target_voice_dir="$config_name"
     # 优先级2: 检查voice-{config_name}目录（用于特殊配置如tongshijie）
     elif [ -d "voice-$config_name" ]; then
         target_voice_dir="voice-$config_name"
@@ -95,11 +92,8 @@ setup_voice_directory() {
     elif [ -d "voice-$config_name/d" ]; then
         target_voice_dir="voice-$config_name/d"
     # 优先级4: 默认使用voice/default
-    elif [ -d "voice/default" ]; then
-        target_voice_dir="voice/default"
-    # 优先级5: 如果default不存在，使用voice目录本身
-    elif [ -d "voice" ]; then
-        target_voice_dir="voice"
+    elif [ -d "default" ]; then
+        target_voice_dir="default"
     else
         print_warn "未找到适合的voice目录，将使用默认voice目录"
         target_voice_dir="voice"
@@ -137,12 +131,15 @@ build_config() {
     
     # 复制配置文件
     cp "$config_file" sdkconfig
-    
+   	
+	cd voice 
     # 根据config_name设置voice目录软链接
     setup_voice_directory "$config_name"
+   	cd - 
     
-    # 清理构建
-    #idf.py fullclean > /dev/null 2>&1 || true
+	# 清理构建
+	#idf.py fullclean > /dev/null 2>&1 || true
+	idf.py clean
     
     # 构建项目
     print_info "执行构建..."

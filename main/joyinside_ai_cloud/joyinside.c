@@ -181,6 +181,8 @@ static void tts_complete_event(cJSON *eventData_obj)
 
 extern bool multi_dialogue_is_enable();
 extern void joyinside_cloud_audio_send_stop();
+extern bool app_audio_play_mp3(const char *uri);
+extern bool app_audio_play_prompt_wav(const char *uri);
 
 static void asr_event(cJSON *content_obj)
 {
@@ -207,7 +209,7 @@ static void asr_event(cJSON *content_obj)
         joyinside_timer_reset(_g_joyinside->disconnect_timer, 
             _g_joyinside->disconnect_timeout);
             
-        joyinside_player_play_wav_file("file://v/d/s.wav");
+        app_audio_play_prompt_wav("file://v/d/s.wav");
         if (!multi_dialogue_is_enable()) {
             set_talk_status(0);
             //joyinside_cloud_audio_send_stop();
