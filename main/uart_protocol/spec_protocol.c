@@ -1056,7 +1056,9 @@ void protocol_invoke_action_rsp_cb(uint8_t *payload, uint16_t payload_len, void 
             offset += 4;
             uint8_t type = payload[offset++];
             uint16_t used_len = 0;
-            property_value_set(type, &payload[offset], results.action.args[i].vals, &used_len);
+            results.action.args[i].val_cnt = 1;
+            results.action.args[i].vals = heap_caps_malloc(sizeof(xiot_prop_val_t), MALLOC_CAP_SPIRAM);
+            property_value_set(type, &payload[offset], &results.action.args[i].vals[0], &used_len);
             offset += used_len;
         }
     }
