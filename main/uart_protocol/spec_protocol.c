@@ -370,6 +370,7 @@ void protocol_event_notify(uint8_t *payload, uint16_t payload_len, void *user_da
          protocol_event_notify_rsp(1);
         return;
     }
+    xiot_prop_arg_t *arg = NULL;
 
     uint16_t offset = 0;
     uint32_t siid = READ_U32_BE(&payload[offset]);
@@ -378,13 +379,14 @@ void protocol_event_notify(uint8_t *payload, uint16_t payload_len, void *user_da
     uint32_t eiid = READ_U32_BE(&payload[offset]);
     offset += 4;
     uint8_t count = payload[offset++];
-    xiot_prop_arg_t *arg = calloc(count, sizeof(xiot_prop_arg_t));
-    if (!arg) {
-        hal_log_err("event notify calloc mem failed");
-        return;
+    if (count != 0) {
+        arg = calloc(count, sizeof(xiot_prop_arg_t));
+        if (!arg) {
+            hal_log_err("event notify calloc mem failed");
+            return;
+        }
     }
-
-
+    
     for (int i = 0; i < count; i++) {
         (arg + i)->info.piid = READ_U32_BE(&payload[offset]);
         offset += 4;
