@@ -274,7 +274,7 @@ int audio_init()
 
     audio_feeder_config_t audio_feeder_cfg = DEFAULT_AUDIO_FEEDER_CONFIG();
     audio_feeder_cfg.feeder_task_config.task_stack = 4096;
-    audio_feeder_cfg.feeder_task_config.task_prio = 12;
+    audio_feeder_cfg.feeder_task_config.task_prio = 15;
     audio_feeder_cfg.feeder_task_config.task_core = 1;
     audio_feeder_cfg.feeder_task_config.task_stack_in_ext = true;
     audio_feeder_cfg.decoder_cfg.format = AV_PROCESSOR_FORMAT_ID_PCM;
