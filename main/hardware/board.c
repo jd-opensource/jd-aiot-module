@@ -86,17 +86,31 @@ void *board_get_input_dev()
 }
 
 static esp_codec_dev_vol_map_t volume_maps[] = {
-    {.vol = 1,   .db_value = -30.0000f},
-    {.vol = 10,  .db_value = -27.6255f},
-    {.vol = 20,  .db_value = -25.2510f},
-    {.vol = 30,  .db_value = -22.8766f},
-    {.vol = 40,  .db_value = -20.5021f},
-    {.vol = 50,  .db_value = -18.1277f},
-    {.vol = 60,  .db_value = -15.7532f},
-    {.vol = 70,  .db_value = -13.3788f},
-    {.vol = 80,  .db_value = -11.0043f},
-    {.vol = 90,  .db_value = -8.6299f},
-    {.vol = 100, .db_value = -3.8800f} 
+#if 0
+    {.vol = 1,    .db_value = -30.00f}, 
+    { .vol = 10,  .db_value = -16.94 },
+    { .vol = 20,  .db_value = -13.01 },
+    { .vol = 30,  .db_value = -10.61 },
+    { .vol = 40,  .db_value = -9.08  },
+    { .vol = 50,  .db_value = -7.81  },
+    { .vol = 60,  .db_value = -6.78  },
+    { .vol = 70,  .db_value = -5.90  },
+    { .vol = 80,  .db_value = -5.14  },
+    { .vol = 90,  .db_value = -4.48  },
+    { .vol = 100, .db_value = -3.88  }
+#else
+    {.vol = 1,    .db_value = -30.00f},
+    { .vol = 10,  .db_value = -17.95 },
+    { .vol = 20,  .db_value = -14.32 },
+    { .vol = 30,  .db_value = -12.20 },
+    { .vol = 40,  .db_value = -10.70 },
+    { .vol = 50,  .db_value = -9.53  },
+    { .vol = 60,  .db_value = -8.57  },
+    { .vol = 70,  .db_value = -7.77  },
+    { .vol = 80,  .db_value = -7.07  },
+    { .vol = 90,  .db_value = -6.45  },
+    { .vol = 100, .db_value = -5.90  }
+#endif
 };
 
 joyinside_err_t board_init() 
