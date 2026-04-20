@@ -38,6 +38,10 @@ typedef struct {
     };
 } protocol_result_t;
 
+extern void joyinside_set_vol(int vol);
+extern void audio_enable(bool enable);
+extern bool get_audio_enable();
+
 void protocol_result_release(void *user_data) 
 {
     if (!user_data) return;
@@ -459,7 +463,7 @@ void protocol_prop_notify(uint8_t *payload, uint16_t payload_len, void *user_dat
     infos[8].siid = AC_SRV_SPEAKER;
     infos[8].piid = AC_PIID_AUDIO_ENABLE;
     vals[8].type = XIOT_PROPERTY_TYPE_BOOL;
-    vals[8].u = board_is_enable();
+    vals[8].u = get_audio_enable();
     
     for (uint8_t i = 0; i < count; i++) {
         infos[i+9].did = global_get_did();
@@ -916,9 +920,6 @@ void protocol_prop_write_rsp_cb(uint8_t *payload, uint16_t payload_len, void *us
     protocol_result_release(p_result);
 }
 
-extern void joyinside_set_vol(int vol);
-extern void audio_enable(bool enable);
-extern bool get_audio_enable();
 void protocol_prop_write(const char *id, xiot_query_write_prop_params_t *write_prop_params)
 {
     if (!id || !write_prop_params) {
