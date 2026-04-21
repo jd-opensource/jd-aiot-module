@@ -580,7 +580,7 @@ protocol_read_ota_start_exit:
     if (param) {
         free(param);
     }
-    uart_protocol_raw_send(PROTOCOL_CMD_READ_OTA_START_RSP, payload, send_offset);
+    uart_protocol_xmodem_send(PROTOCOL_CMD_READ_OTA_START_RSP, payload, send_offset);
 }
 
 

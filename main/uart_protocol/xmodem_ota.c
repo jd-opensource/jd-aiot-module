@@ -49,6 +49,10 @@ void *xmodem_get_handle_ctx(void)
 
 void *xmodem_start(char *fireware_path, size_t fireware_size)
 {
+    if (_g_xmodem) {
+        joyinside_log_warn("xmodem has been actived");
+        return _g_xmodem->xmodem;
+    }
     _g_xmodem = (xmodem_ota_t *)malloc(sizeof(xmodem_ota_t));
     if (!_g_xmodem) {
         joyinside_log_err("OOM at malloc xmodem");

@@ -227,9 +227,27 @@ static bool uart_send_frame(uart_cmd_t *cmd)
     return true;
 }
 
+bool uart_protocol_xmodem_send(uint16_t action_id, uint8_t *payload, uint16_t payload_len)
+{
+    if (payload_len > PROTOCOL_PAYLOAD_LEN_MAX) {
+        return false;
+    }
+
+    uart_cmd_t cmd = {0x00};
+    cmd.action_id = action_id;
+    cmd.payload_len = payload_len;
+    if (payload_len > 0)
+        memcpy(cmd.payload, payload, payload_len);
+
+    return uart_send_frame(&cmd);
+}
+
 bool uart_protocol_raw_send(uint16_t action_id, uint8_t *payload, uint16_t payload_len)
 {
     if (payload_len > PROTOCOL_PAYLOAD_LEN_MAX) {
+        return false;
+    }
+    if (_g_uart->mode == UART_PROTOCOL_MODE_XMODEM) {
         return false;
     }
 
@@ -245,6 +263,9 @@ bool uart_protocol_raw_send(uint16_t action_id, uint8_t *payload, uint16_t paylo
 bool uart_protocol_raw_limit_send(uint16_t action_id, uint8_t *payload, uint16_t payload_len, int wait_limit)
 {
     if (payload_len > PROTOCOL_PAYLOAD_LEN_MAX) {
+        return false;
+    }
+    if (_g_uart->mode == UART_PROTOCOL_MODE_XMODEM) {
         return false;
     }
 
@@ -393,6 +414,9 @@ bool uart_transceiver_send(uart_cmd_t *cmd)
         return false;
 
     if (uxQueueSpacesAvailable(_g_uart->uart_tx_queue) == 0) {
+        return false;
+    }
+    if (_g_uart->mode == UART_PROTOCOL_MODE_XMODEM) {
         return false;
     }
     return (xQueueSend(_g_uart->uart_tx_queue, cmd, pdMS_TO_TICKS(1000)) == pdTRUE);
