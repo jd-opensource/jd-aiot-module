@@ -47,6 +47,7 @@ bool uart_protocol_raw_send(uint16_t action_id, uint8_t *payload, uint16_t paylo
 bool uart_protocol_raw_limit_send(uint16_t action_id, uint8_t *payload, uint16_t payload_len, int wait_limit);
 bool uart_protocol_send(uint16_t action_id, uint16_t rsp_action_id, uint8_t *payload, uint16_t payload_len, uint32_t timeout_ms, uart_rsp_cb_t rsp_cb, void *user_data);
 
+bool uart_protocol_xmodem_send(uint16_t action_id, uint8_t *payload, uint16_t payload_len);
 /**
  * @brief 启动xmodem
  * 

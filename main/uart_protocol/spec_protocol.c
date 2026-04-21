@@ -1107,6 +1107,9 @@ void protocol_invoke_action(const char *id, xiot_query_action_params_t *action_i
         xiot_action_result_t results = {0};
         results.status = -7;
         results.description = "BUSY";
+        results.action.arg_cnt = 0;
+        results.action.args = NULL;
+        results.action.info = action_in->actions[0].info;
 
         cJSON *action_result = xiot_action_result_iq_create(id, &results, 1);
         xcp_client_send(get_xcp_client_ctx(), action_result);
