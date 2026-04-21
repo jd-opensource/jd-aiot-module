@@ -373,7 +373,7 @@ static void ble_config_start(int event, void *params)
     if (get_info_by_key(JOYINSIDE_KV_DEV_MODEL_ID, (char *)&model_id, sizeof(model_id)) != JOYINSIDE_OK ) {
         joyinside_log_warn("Get device model id error.");
     }
-    #define CONFIG_TIMEOUT_SEC (10*60)
+    #define CONFIG_TIMEOUT_SEC (30*60)
     joyinside_timer_t *config_timer = joyinside_timer_create("conf_timer", CONFIG_TIMEOUT_SEC * 1000, ble_config_timeout, NULL);
     if (!config_timer) {
         joyinside_log_err("Create config timeout timer failed.");
