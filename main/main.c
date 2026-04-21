@@ -1047,13 +1047,15 @@ void app_main(void)
     get_info_by_key(JOYINSIDE_KV_JOYINSIDE_MUTLI_DIALOG, 
         (char *)&_global->multi_dialogue, sizeof(_global->multi_dialogue));
     
-    _global->audio_tts_enable = 1;
+    _global->audio_tts_enable = 0;
     get_info_by_key(JOYINSIDE_KV_JOYINSIDE_AUDIO_TTS_ENABLE, 
         (char *)&_global->audio_tts_enable, sizeof(_global->audio_tts_enable));
 
+    _global->audio_enable = true;
+
     flash_mount_init();
 
-    set_default_product_info();
+    //set_default_product_info();
     
 #define AUDIO_SAMPLE_RATE 16000
 #define AUDIO_CHANNEL_BITS 16

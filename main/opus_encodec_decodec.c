@@ -75,7 +75,7 @@ static void opus_task(void *arg)
         goto opus_task_end;
     }
     opus_decoder_ctl(decoder, OPUS_SET_LSB_DEPTH(16));
-    //opus_decoder_ctl(decoder, OPUS_SET_EXPERT_FRAME_DURATION(OPUS_FRAMESIZE_60_MS));
+    opus_decoder_ctl(decoder, OPUS_SET_EXPERT_FRAME_DURATION(OPUS_FRAMESIZE_60_MS));
 
     encoder = opus_encoder_create(ENCODEC_RATE, ENCODE_CHANNEL, OPUS_APPLICATION_VOIP, &ret);
     if (!encoder || ret != OPUS_OK) {
@@ -207,6 +207,7 @@ int opus_decodec_frame(uint8_t *data, int len)
         joyinside_log_err("OOM at alloc opus data int decdec send, drop this frame.");
         return JOYINSIDE_ERR_NO_MEM;
     }
+    memset(opus, 0x00, OPUS_FRAME_MAX);
     *(int *)opus = len;
     memcpy(opus + sizeof(int), data, len);
     if (xQueueSend(_g_opus->opus_decodec_queue, opus, pdMS_TO_TICKS(1000)) != pdPASS) {

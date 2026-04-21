@@ -181,6 +181,9 @@ static void tts_complete_event(cJSON *eventData_obj)
 
 extern bool multi_dialogue_is_enable();
 extern void joyinside_cloud_audio_send_stop();
+extern bool app_audio_play_mp3(const char *uri);
+extern bool app_audio_play_prompt_wav(const char *uri);
+extern bool app_audio_asr_prompt();
 
 static void asr_event(cJSON *content_obj)
 {
@@ -207,7 +210,8 @@ static void asr_event(cJSON *content_obj)
         joyinside_timer_reset(_g_joyinside->disconnect_timer, 
             _g_joyinside->disconnect_timeout);
             
-        joyinside_player_play_wav_file("file://v/d/s.wav");
+        //app_audio_play_prompt_wav("file://v/d/s.wav");
+        app_audio_asr_prompt();
         if (!multi_dialogue_is_enable()) {
             set_talk_status(0);
             //joyinside_cloud_audio_send_stop();
@@ -551,7 +555,7 @@ int joyinside_cloud_disconnect(int wait)
 
 void joyinside_cloud_want_disconect()
 {
-    if (_g_joyinside && _g_joyinside->client && _g_joyinside->is_connected) {
+    if (_g_joyinside && _g_joyinside->client && esp_websocket_client_is_connected(_g_joyinside->client)) {
         joyinside_log_info("ws client close.");
         //esp_websocket_client_stop(_g_joyinside->client);
         esp_websocket_client_close(_g_joyinside->client, pdMS_TO_TICKS(600));
@@ -741,6 +745,7 @@ void joyinside_interrupt_talk()
 
 static void joyinside_cloud_timeout(joyinside_timer_t *t, void *p)
 {
+    _g_joyinside->is_connected = false;
     joyinside_log_info("Time out to close the ws connect.");
     joyinside_cloud_disconnect(0);
 }

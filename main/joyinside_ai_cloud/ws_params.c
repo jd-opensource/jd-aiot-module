@@ -75,7 +75,7 @@ char* ws_generate_auth_params(const char *accessKeyID,      // 应用标识
     session_id[session_id_len-1] = '\0';
 
     // 计算URL参数字符串的总长度
-    size_t params_len = strlen("?botId=") + strlen(botid) +
+    size_t params_len = strlen("?interruptCleanAsrBuf=true&botId=") + strlen(botid) +
                        strlen("&sessionId=") + strlen(session_id) +
                        strlen("&requestId=") + strlen(request_id) +
                        strlen("&accessKeyId=") + strlen(accessKeyID) +
@@ -94,7 +94,7 @@ char* ws_generate_auth_params(const char *accessKeyID,      // 应用标识
 
     // 构造URL参数字符串
     snprintf(params, params_len,
-             "?botId=%s&sessionId=%s&requestId=%s&accessKeyId=%s"
+             "?interruptCleanAsrBuf=true&botId=%s&sessionId=%s&requestId=%s&accessKeyId=%s"
              "&accessTimestamp=%s&accessNonce=%s&accessVersion=%s&accessSign=%s&interruptCleanAsrBuf=true",
              botid, session_id, request_id, accessKeyID,
              timestamp_str, nonce, version, signature);
