@@ -191,7 +191,10 @@ void wifi_manager_stop(void)
 void wifi_manager_deinit(void)
 {
     joyinside_log_info("Deinit WiFi Manager");
+
+    wifi_manager_stop_scan();
     wifi_manager_stop();
+
     esp_wifi_deinit();
 }
 
