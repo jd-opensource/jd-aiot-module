@@ -501,6 +501,7 @@ static void xcp_connect_cb(void *param, int is_connect)
         }
         first_req_notfy_all_check(10);
         joyinside_set_event(JOYINSIDE_EVENT_XIOT_CLOUD_CONNECTED);
+        joyinside_set_event(JOYINSIDE_EVENT_STOP_BLE);
     } else {
         joyinside_set_event(JOYINSIDE_EVENT_XIOT_CLOUD_DISCONNECT);
     }

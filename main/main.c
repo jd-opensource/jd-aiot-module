@@ -64,6 +64,9 @@
 void ntp_init();
 void ntp_restart(void);
 
+static void wifi_scan_timer_start(void);
+static void wifi_scan_timer_stop(void);
+
 typedef enum  {
     JOYINSIDE_SYSTEM_STATUS_WAIT_UART_INFO, //APPID+ACCESSKEY+ACCESSSECERT+PID
     JOYINSIDE_SYSTEM_STATUES_NOT_CONFIG,        //Not Configure
@@ -360,6 +363,7 @@ static void ble_config_start(int event, void *params)
     if (_global->state == JOYINSIDE_SYSTEM_STATUES_NOT_CONFIG) {
         return;
     }
+    wifi_scan_timer_start();
     joyinside_player_play_wav_file("file://v/d/please_connect.wav");
 
     print_mem("ble start 1");
@@ -389,6 +393,7 @@ static void ble_config_start(int event, void *params)
 static void ble_config_stop(int event, void *params)
 {
     joyinside_log_info("Stop ble server.");
+    wifi_scan_timer_stop();
     ble_stop();
     return;
 }
@@ -799,6 +804,23 @@ static void joyinside_event_process(int state, void *params)
 #include "uart_handler.h"
 
 #endif
+
+static void wifi_scan_timer_start(void)
+{
+    wifi_mgr_scan_config_t scan_cfg = {
+        .total_duration_ms = 0,
+        .interval_ms = 30000,
+        .max_ap_num = 10,
+    };
+    esp_err_t err = wifi_manager_start_scan(&scan_cfg);
+    if (err != ESP_OK) {
+        joyinside_log_err("wifi manager scan start failed!");
+    }
+}
+static void wifi_scan_timer_stop(void)
+{
+    wifi_manager_stop_scan();
+}
 
 #define PLAYER_DEFAULT_VOLUME 80
 

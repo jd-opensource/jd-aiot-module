@@ -6,4 +6,4 @@ idf_component_register(SRCS
                     "gatt_tls/lower_tls.c" 
                     "gatt_tls/upper_tls.c" 
                     INCLUDE_DIRS "." "gatt_tls"
-                    PRIV_REQUIRES bt joyinside_log mbedtls)
+                    PRIV_REQUIRES bt joyinside_log mbedtls wifi_manager)
