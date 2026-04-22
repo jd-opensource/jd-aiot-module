@@ -55,6 +55,10 @@ void cloud_ota_state_report(void *usr_dat, int ota_state, int result, int percen
     cJSON *evt = xiot_event_occurred_message_create(id, global_get_did(), AC_SRV_OTA, eiid, args, 2);
     xcp_client_send(get_xcp_client_ctx(), evt);
     cJSON_Delete(evt);
+
+    if (ota_state == OTA_STATE_FAIL || ota_state == OTA_STATE_SUCCESS) {
+        joyinside_iot_cloud_disconnect();
+    }    
 }
 const char *ac_check_ota(xiot_props_t *p, char *md5)
 {

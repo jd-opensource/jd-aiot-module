@@ -259,6 +259,11 @@ int hal_http_download(const char *url, int opt_port, int offset, int size, hal_h
     int user_ret = 0;
     if (len > 0) {
         user_ret = recv_cb(param, (uint8_t *)data_ptr, len, offset, content_len);
+        if (user_ret != 0) {
+            hal_log_err(" recv_cb error, exit download!");
+            ret = -1;
+            goto exit;
+        }
         offset += len;
         size -= len;
     }
@@ -272,6 +277,11 @@ int hal_http_download(const char *url, int opt_port, int offset, int size, hal_h
             goto exit;
         }
         user_ret = recv_cb(param, (uint8_t *)buf, ret, offset, content_len);
+        if (user_ret != 0) {
+            hal_log_err(" recv_cb error, exit download!");
+            ret = -1;
+            goto exit;
+        }
         offset += ret;
         size -= ret;
     };

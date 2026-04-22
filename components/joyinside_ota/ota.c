@@ -171,6 +171,9 @@ static void ota_thread(void *p)
     } else {
         joyinside_log_err("ota fail, end exit");
         _ota_cb(_usr_data, OTA_STATE_FAIL, result, _percent);
+        vTaskDelay(pdMS_TO_TICKS(3000));
+        board_enable(false);
+        esp_restart();
     }
 
     if (_expected_md5) {
