@@ -375,6 +375,10 @@ void cloud_ota_state_report(void *usr_dat, int ota_state, int result, int percen
     cJSON *evt = xiot_event_occurred_message_create(id, global_did_get(), XIOT_SRV_OTA, eiid, args, 2);
     xcp_client_send(g_client_ctx, evt);
     cJSON_Delete(evt);
+
+    if (ota_state == OTA_STATE_FAIL || ota_state == OTA_STATE_SUCCESS) {
+        cloud_disconnect();
+    }   
 }
 static const char *xiot_check_ota_props(xiot_props_t *p, char *md5)
 {
