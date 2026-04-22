@@ -187,6 +187,7 @@ static int property_value_set(uint8_t type, uint8_t *payload, xiot_prop_val_t *v
         uint8_t bit = payload[0];
         int64_t _n = ((int64_t)(READ_U32_BE(payload+1)) << 32) | (READ_U32_BE(payload + 5));
         val->f = _n / 1.0 / pow(10, bit);
+        *used_len = 9;
     //     uint64_t tmp = READ_U64_BE(payload);
     //     memcpy(&val->f, &tmp, sizeof(double));
     //     *used_len = 8;
