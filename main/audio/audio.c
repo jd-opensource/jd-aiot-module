@@ -6,6 +6,7 @@
 
 #include "joyinside_log.h"
 #include "joyinside_err.h"
+#include "joyinside_time.h"
 
 #include "audio.h"
 
@@ -112,7 +113,7 @@ static void audio_feeder_task(void *arg)
 
 static void mp3_play_event_cb(audio_play_state_t state, void *ctx) {
 
-    joyinside_log_debug("Mp3 play state: %d", state);
+    //joyinside_log_debug("Mp3 play state: %d", state);
     switch (state) {
     case AUDIO_PLAY_STATE_IDLE:      /*!< Player is idle */
         break;
@@ -173,8 +174,17 @@ static esp_err_t audio_io_read_cb(uint8_t *data, int data_size, void *ctx)
     return board_input_data((int16_t *)data, data_size);
 }
 
+
 static esp_err_t audio_io_write_cb(uint8_t *data, int data_size, void *ctx)
 {
+    #if 0
+    static uint64_t _g_time = 0;
+    uint64_t t = joyinside_get_tick_ms();
+    if (_g_time != 0 && t - _g_time > 20) {
+        joyinside_log_debug(">>>board_output_data: %llu", t - _g_time);
+    }
+    _g_time = t;
+    #endif
     //joyinside_log_debug(">>>>>>>>>audio feed data len: %d", data_size);
     return board_output_data((int16_t *)data, data_size);
 #if 0
@@ -279,7 +289,7 @@ int audio_init()
 
     audio_feeder_config_t audio_feeder_cfg = DEFAULT_AUDIO_FEEDER_CONFIG();
     audio_feeder_cfg.feeder_task_config.task_stack = 4096;
-    audio_feeder_cfg.feeder_task_config.task_prio = 15;
+    audio_feeder_cfg.feeder_task_config.task_prio = 12;
     audio_feeder_cfg.feeder_task_config.task_core = 1;
     audio_feeder_cfg.feeder_task_config.task_stack_in_ext = true;
     audio_feeder_cfg.decoder_cfg.format = AV_PROCESSOR_FORMAT_ID_PCM;
@@ -318,6 +328,7 @@ int audio_init()
 
     audio_play_config_t mp3_cfg = DEFAULT_AUDIO_PLAY_CONFIG();
     mp3_cfg.task_config.task_core = 1;
+    mp3_cfg.task_config.task_prio = 1;
     mp3_cfg.event_cb = mp3_play_event_cb;
     if (audio_playback_open(&mp3_cfg, &(_g_audio->mp3)) != ESP_OK) {
         joyinside_log_err("Failed to open mp3 background player");
@@ -336,7 +347,7 @@ int audio_init()
         audio_finish();
         return JOYINSIDE_ERR_FAIL;
     }
-#if 1
+#if 0
     ret = xTaskCreatePinnedToCoreWithCaps(audio_feeder_task, "pcm_o", 
             4 * 1024, NULL, 9, &_g_audio->opus_task_handle, 1, MALLOC_CAP_SPIRAM);
     if ( ret != pdPASS || _g_audio->opus_task_handle == NULL) {
@@ -351,7 +362,7 @@ int audio_init()
         .channel = PLAY_FRAME_CHANNEL,
         .bits_per_sample = PLAY_FRAME_BITS,
         .consumer_task_stack_size = 4096,
-        .consumer_task_priority = 5,
+        .consumer_task_priority = 9,
         .consumer_idle_ms = 20,
         .output_cb = pcm_output_cb,
         .output_ctx = NULL,
@@ -366,9 +377,9 @@ int audio_init()
     #if 1
     e_cfg.capacity = 32;
     e_cfg.start_watermark = 15;    //300ms
-    e_cfg.low_watermark = 5;      //100ms
+    e_cfg.low_watermark = 10;      //100ms
     e_cfg.high_watermark = 20;    //500ms
-    e_cfg.target_watermark = 10;   //200ms
+    e_cfg.target_watermark = 15;   //200ms
     e_cfg.min_speed = 0.5f;
     e_cfg.normal_speed = 1.00f;
     e_cfg.max_speed = 1.50f;
@@ -398,11 +409,12 @@ int audio_init()
 
 bool app_audio_asr_prompt()
 {
-    //opus_decodec_reset();
+    #if 0
+    opus_decodec_reset();
     //app_audio_pcm_out_reset();
-    //elastic_pcm_buffer_session_end(_g_audio->ebuffer, ELASTIC_PCM_BUFFER_STOP_MODE_DISCARD);
-    //elastic_pcm_buffer_flush(_g_audio->ebuffer);
-    //elastic_pcm_buffer_session_begin(_g_audio->ebuffer);
+    elastic_pcm_buffer_session_end(_g_audio->ebuffer, ELASTIC_PCM_BUFFER_STOP_MODE_DISCARD);
+    elastic_pcm_buffer_flush(_g_audio->ebuffer);
+    elastic_pcm_buffer_session_begin(_g_audio->ebuffer);
     #if 1
     audio_processor_ramp_control(AUDIO_MIXER_FOCUS_PLAYBACK);
     if (audio_playback_play(_g_audio->mp3, "file://v/d/s.wav") != ESP_OK) {
@@ -411,8 +423,11 @@ bool app_audio_asr_prompt()
     }
     audio_processor_ramp_control(AUDIO_MIXER_FOCUS_FEEDER);
     #endif
-    vTaskDelay(pdMS_TO_TICKS(60));
+    vTaskDelay(pdMS_TO_TICKS(100));
     return true;
+    #else
+    return app_audio_play_prompt_wav("file://v/d/s.wav");
+    #endif
 }
 
 bool app_audio_play_prompt_wav(const char *uri) 
@@ -445,8 +460,8 @@ bool app_audio_play(uint8_t *bin, int len)
     //joyinside_log_debug("app_audio_play len: %d", len);
     //board_output_data((int16_t *)bin, len);
     //audio_feeder_feed_data(_g_audio->feeder, bi/Users/jiangxin.150/source/joyinside-esp32s3/managed_components/78__esp-opus/src/opus_encoder.cn, len);
-    //elastic_pcm_buffer_push(_g_audio->ebuffer, bin, len, _g_audio->seq++);
-#if 1
+    elastic_pcm_buffer_push(_g_audio->ebuffer, bin, len, _g_audio->seq++);
+#if 0
     if (!bin || len > PLAY_FRAME_BYTES) {
         joyinside_log_err("The opus frame is null or the len(%d) too large.", len);
         return false;
