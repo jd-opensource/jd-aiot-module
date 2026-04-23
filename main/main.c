@@ -166,7 +166,7 @@ void afe_status_process(int status, void *user_ptr)
 extern void joyinside_cloud_audio_send_start();
 static void wake_up_process(int state, void *arg)
 {
-    joyinside_log_debug(">>>>>>>> player wakup .....\n");
+    //joyinside_log_debug(">>>>>>>> player wakup .....\n");
     if (wifi_manager_is_connected()) {
         //joyinside_player_play_wav_file("/voice/welcome.wav");
         if (joyinside_cloud_is_conneced()) {
@@ -1164,7 +1164,7 @@ void audio_tts_enable(uint8_t enable)
 
 int get_audio_tts_enable()
 {
-    return _global?0:_global->audio_tts_enable;
+    return _global?_global->audio_tts_enable:0;
 }
 
 #define DEV_PID 14776067

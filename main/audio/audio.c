@@ -14,6 +14,7 @@
 #include "opus_encodec_decodec.h"
 
 #include "elastic_pcm_buffer.h"
+#include "esp_ae_eq.h"
 
 typedef struct audio{
     bool running;
@@ -402,6 +403,25 @@ int audio_init()
     }
     ESP_ERROR_CHECK(er);
     ESP_ERROR_CHECK(elastic_pcm_buffer_session_begin(_g_audio->ebuffer));
+
+#if 0
+    esp_ae_eq_handle_t eq_handle = NULL;
+    esp_ae_eq_filter_para_t eq_filters[] = {
+        {.filter_type = ESP_AE_EQ_FILTER_HIGH_PASS, .fc = 800, .q = 6.0f, .gain = 0.0f},
+    };
+
+    esp_ae_eq_cfg_t eq_cfg = {
+        .sample_rate = PLAY_FRAME_RATE,
+        .channel = PLAY_FRAME_CHANNEL,
+        .bits_per_sample = PLAY_FRAME_BITS,
+        .filter_num = sizeof(eq_filters) / sizeof(eq_filters[0]),
+        .para = eq_filters};
+
+    esp_ae_err_t a_ret = esp_ae_eq_open(&eq_cfg, &eq_handle);
+    if (a_ret != ESP_AE_ERR_OK) {
+        joyinside_log_err("Failed to create EQ handle");
+    }
+#endif
 
     joyinside_log_info("audio init success.");
     return JOYINSIDE_OK;

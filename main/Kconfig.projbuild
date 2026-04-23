@@ -1,0 +1,25 @@
+menu "Jingdong IoT configure"
+	
+	help
+		"IoT configure."
+
+choice VENDOR_CHOICE
+	
+	prompt "vendor choice"
+	default VENDOR_DEFAULT
+	help
+		"select the support vendor."
+
+	config VENDOR_DEFAULT
+		bool "default vendor, wakup word is nihaodongdong"
+	
+	config VENDOR_TONGSHIJIE
+		bool "tongshijie vendor, wakup word is xiaotongxiaotong"
+
+	config VENDOR_MEILING
+		bool "meiling vendor, wakup word is nihaodongdong"
+
+endchoice
+
+endmenu
+
