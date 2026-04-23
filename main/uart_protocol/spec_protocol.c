@@ -185,12 +185,12 @@ static int property_value_set(uint8_t type, uint8_t *payload, xiot_prop_val_t *v
         break;
     case UART_XIOT_FORMAT_INT8:
         val->type = XIOT_PROPERTY_TYPE_INT8;
-        val->i = (int32_t)payload[0];
+        val->i = (int8_t)payload[0];
         *used_len = 1;
         break;
     case UART_XIOT_FORMAT_INT16:
         val->type = XIOT_PROPERTY_TYPE_INT16;
-        val->i = (int32_t)READ_I16_BE(payload);
+        val->i = (int16_t)READ_I16_BE(payload);
         *used_len = 2;
         break;
     case UART_XIOT_FORMAT_INT32:
@@ -222,6 +222,7 @@ static int property_value_set(uint8_t type, uint8_t *payload, xiot_prop_val_t *v
         uint8_t bit = payload[0];
         int64_t _n = ((int64_t)(READ_U32_BE(payload+1)) << 32) | (READ_U32_BE(payload + 5));
         val->f = _n / 1.0 / pow(10, bit);
+        *used_len = 9;
     //     uint64_t tmp = READ_U64_BE(payload);
     //     memcpy(&val->f, &tmp, sizeof(double));
     //     *used_len = 8;
