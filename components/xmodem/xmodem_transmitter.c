@@ -135,6 +135,10 @@ int xmodem_transmit_process(xmodem_handle_t handle, uint32_t current_time)
         ctx->state = XMODEM_TRANSMIT_WAIT_FOR_C;
         break;
     case XMODEM_TRANSMIT_WAIT_FOR_C:
+        if (current_time - ctx->write_block_timer >= WRITE_BLOCK_TIMEOUT) {
+            ctx->state = XMODEM_TRANSMIT_WRITE_BLOCK_TIMEOUT;
+            break;
+        }
         if (!ctx->is_inbound_empty_cb()) {
             ctx->read_cb(1, &ctx->inbound, &returned_size);
             if (returned_size && ctx->inbound == CRC16) {
