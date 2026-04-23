@@ -169,12 +169,14 @@ static void ota_thread(void *p)
 
     if (ret == 0) {
         _ota_cb(_usr_data, OTA_STATE_SUCCESS, 0, 100);
+        cloud_disconnect();
         hal_log_info("ota success, wait system restart after 3 seconds");
         hal_thread_sleep(3000);
         esp_restart();
     } else {
         hal_log_err("ota fail, end exit");
         _ota_cb(_usr_data, OTA_STATE_FAIL, result, _percent);
+        cloud_disconnect();
         nimble_app_restart();
         hal_thread_sleep(3000);
         esp_restart();
