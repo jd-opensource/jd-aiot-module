@@ -1,6 +1,7 @@
 #include <string.h>
 #include <stdint.h>
 #include <ctype.h>
+#include <stdlib.h>
 #include "esp_netif.h"
 #include "esp_wifi.h"
 #include "esp_event.h"
@@ -15,7 +16,16 @@
 #include "hal_kv_db.h"
 
 
-#define RECONNECT_TIMER_PERIOD_MS 50000
+#define RECONNECT_TIMER_PERIOD_MS   50000
+#define SCAN_DEFAULT_MAX_AP_NUM     10
+
+/* 扫描模式枚举，用于互斥控制 */
+typedef enum {
+    SCAN_MODE_NONE = 0,    /* 无扫描 */
+    SCAN_MODE_PERIODIC,    /* 定时循环扫描运行中 */
+    SCAN_MODE_BLOCKING,    /* 阻塞式扫描（产测），无定时扫描 */
+    SCAN_MODE_BLOCKED,     /* 定时扫描被暂停，阻塞扫描占用中 */
+} scan_mode_t;
 
 /* 内部状态结构 */
 typedef struct {
@@ -26,6 +36,14 @@ typedef struct {
     bool initialized;
     esp_netif_t *sta_netif;
     uint16_t scan_count;
+
+    /* 扫描相关字段 */
+    TimerHandle_t scan_timer;          /* 扫描间隔定时器 */
+    TimerHandle_t scan_total_timer;    /* 扫描总时长定时器 */
+    wifi_mgr_ap_info_t *scan_results;  /* 缓存的扫描结果（堆内存） */
+    uint16_t scan_result_count;        /* 缓存的 AP 数量 */
+    uint16_t scan_max_ap_num;          /* 最大 AP 数量 */
+    scan_mode_t scan_mode;             /* 当前扫描模式（互斥） */
 } wifi_manager_ctx_t;
 
 static wifi_manager_ctx_t g_wifi_ctx = {0};
@@ -37,6 +55,10 @@ static void reconnect_timer_callback(TimerHandle_t timer);
 static void set_state_and_notify(wifi_mgr_state_t new_state);
 static esp_err_t start_reconnect_timer(void);
 // static void stop_reconnect_timer(void);
+static void scan_interval_timer_callback(TimerHandle_t timer);
+static void scan_total_timer_callback(TimerHandle_t timer);
+static void do_one_scan(void);
+static void free_scan_results(void);
 
 /* ==================== 核心接口实现 ==================== */
 
@@ -87,6 +109,9 @@ void wifi_manager_deinit(void)
     
     hal_log_info("Deinit WiFi Manager");
     
+    // 先停止扫描并释放扫描资源（规约12）
+    wifi_manager_stop_scan();
+
     stop_reconnect_timer();
     if (g_wifi_ctx.reconnect_timer) {
         xTimerDelete(g_wifi_ctx.reconnect_timer, 0);
@@ -250,28 +275,136 @@ void wifi_manager_get_mac(char *mac_str, size_t len)
 
 /* ==================== 扫描接口实现 ==================== */
 
-esp_err_t wifi_manager_start_scan(const char *target_ssid)
+esp_err_t wifi_manager_start_scan(const wifi_mgr_scan_config_t *config)
 {
-    if (!g_wifi_ctx.initialized) {
+    if (!g_wifi_ctx.initialized || config == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    /* 阻塞扫描进行中，不允许启动定时扫描 */
+    if (g_wifi_ctx.scan_mode == SCAN_MODE_BLOCKING) {
+        hal_log_err("wifi_scan_target is in progress, cannot start periodic scan");
         return ESP_ERR_INVALID_STATE;
     }
 
-    hal_log_info("Start WiFi scan");
+    // 若已在定时扫描，先停止旧扫描
+    if (g_wifi_ctx.scan_mode == SCAN_MODE_PERIODIC) {
+        wifi_manager_stop_scan();
+    }
 
-    wifi_scan_config_t scan_config = {
-        .ssid = (uint8_t *)target_ssid,
-        .channel = 0,
-        .scan_type = WIFI_SCAN_TYPE_ACTIVE,
-    };
-    return esp_wifi_scan_start(&scan_config, false);
+    // 保存最大 AP 数量，若为 0 则使用默认值
+    g_wifi_ctx.scan_max_ap_num = (config->max_ap_num != 0) ? config->max_ap_num : SCAN_DEFAULT_MAX_AP_NUM;
+
+    // 分配扫描结果内存
+    g_wifi_ctx.scan_results = malloc(sizeof(wifi_mgr_ap_info_t) * g_wifi_ctx.scan_max_ap_num);
+    if (g_wifi_ctx.scan_results == NULL) {
+        return ESP_ERR_NO_MEM;
+    }
+
+    g_wifi_ctx.scan_mode = SCAN_MODE_PERIODIC;
+    g_wifi_ctx.scan_result_count = 0;
+
+    // 立即触发第一次扫描
+    do_one_scan();
+
+    // 创建扫描间隔定时器（自动重载）
+    if (g_wifi_ctx.scan_timer != NULL) {
+        xTimerDelete(g_wifi_ctx.scan_timer, 0);
+        g_wifi_ctx.scan_timer = NULL;
+    }
+    g_wifi_ctx.scan_timer = xTimerCreate("wifi_scan",
+                                         pdMS_TO_TICKS(config->interval_ms),
+                                         pdTRUE, NULL, scan_interval_timer_callback);
+    xTimerStart(g_wifi_ctx.scan_timer, 0);
+
+    // 若设置了总时长，创建总时长定时器（单次）
+    if (config->total_duration_ms > 0) {
+        if (g_wifi_ctx.scan_total_timer != NULL) {
+            xTimerDelete(g_wifi_ctx.scan_total_timer, 0);
+            g_wifi_ctx.scan_total_timer = NULL;
+        }
+        g_wifi_ctx.scan_total_timer = xTimerCreate("wifi_scan_total",
+                                                    pdMS_TO_TICKS(config->total_duration_ms),
+                                                    pdFALSE, NULL, scan_total_timer_callback);
+        xTimerStart(g_wifi_ctx.scan_total_timer, 0);
+    }
+
+    return ESP_OK;
+}
+
+esp_err_t wifi_manager_stop_scan(void)
+{
+    if (g_wifi_ctx.scan_mode != SCAN_MODE_PERIODIC) {
+        return ESP_OK;
+    }
+
+    g_wifi_ctx.scan_mode = SCAN_MODE_NONE;
+
+    // 停止并删除间隔定时器
+    if (g_wifi_ctx.scan_timer != NULL) {
+        xTimerStop(g_wifi_ctx.scan_timer, 0);
+        xTimerDelete(g_wifi_ctx.scan_timer, 0);
+        g_wifi_ctx.scan_timer = NULL;
+    }
+
+    // 停止并删除总时长定时器
+    if (g_wifi_ctx.scan_total_timer != NULL) {
+        xTimerStop(g_wifi_ctx.scan_total_timer, 0);
+        xTimerDelete(g_wifi_ctx.scan_total_timer, 0);
+        g_wifi_ctx.scan_total_timer = NULL;
+    }
+
+    // 停止正在进行的 WiFi 扫描（忽略返回值）
+    esp_wifi_scan_stop();
+
+    // 释放缓存内存
+    free_scan_results();
+
+    hal_log_info("WiFi scan stopped");
+    return ESP_OK;
+}
+
+esp_err_t wifi_manager_get_scan_result(const wifi_mgr_ap_info_t **ap_list, uint16_t *ap_count)
+{
+    if (ap_list == NULL || ap_count == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    if (g_wifi_ctx.scan_results == NULL || g_wifi_ctx.scan_result_count == 0) {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    *ap_list = g_wifi_ctx.scan_results;
+    *ap_count = g_wifi_ctx.scan_result_count;
+    return ESP_OK;
 }
 
 int wifi_scan_target(const char *target_ssid)
 {
-    // esp_wifi_start();
-    hal_log_info("Start WiFi scan, ssid: %s", target_ssid);
+    bool periodic_was_active = (g_wifi_ctx.scan_mode == SCAN_MODE_PERIODIC);
+
+    if (periodic_was_active) {
+        /* 暂停定时扫描定时器（不删除，保留剩余时长恢复后继续） */
+        if (g_wifi_ctx.scan_timer != NULL) {
+            xTimerStop(g_wifi_ctx.scan_timer, 0);
+        }
+        /* 等待当前可能正在进行的异步扫描结束，再启动阻塞扫描 */
+        esp_wifi_scan_stop();
+        /* 标记为"定时扫描被阻塞扫描暂停"模式 */
+        g_wifi_ctx.scan_mode = SCAN_MODE_BLOCKED;
+        hal_log_info("Periodic scan paused for blocking scan");
+    } else if (g_wifi_ctx.scan_mode == SCAN_MODE_BLOCKING ||
+               g_wifi_ctx.scan_mode == SCAN_MODE_BLOCKED) {
+        /* 另一个阻塞扫描正在进行，拒绝重入 */
+        hal_log_err("Blocking scan already in progress");
+        return -127;
+    } else {
+        /* SCAN_MODE_NONE，直接进入阻塞模式 */
+        g_wifi_ctx.scan_mode = SCAN_MODE_BLOCKING;
+    }
+
+    hal_log_info("Start blocking WiFi scan, ssid: %s", target_ssid);
     wifi_scan_config_t scan_config = {
-        // .ssid = (uint8_t *)target_ssid,
         .channel = 0,
         .show_hidden = true,
         .scan_type = WIFI_SCAN_TYPE_ACTIVE,
@@ -282,7 +415,7 @@ int wifi_scan_target(const char *target_ssid)
         scan_config.ssid = NULL;
     }
 
-    esp_wifi_scan_start(&scan_config, true);
+    esp_wifi_scan_start(&scan_config, true);  /* 阻塞直到扫描完成 */
 
     uint16_t ap_num = 1;
     wifi_ap_record_t ap_info;
@@ -292,7 +425,17 @@ int wifi_scan_target(const char *target_ssid)
         ap_info.ssid,
         ap_info.rssi,
         ap_info.primary);
-    
+
+    if (periodic_was_active) {
+        /* 恢复定时扫描：重新启动定时器 */
+        g_wifi_ctx.scan_mode = SCAN_MODE_PERIODIC;
+        if (g_wifi_ctx.scan_timer != NULL) {
+            xTimerStart(g_wifi_ctx.scan_timer, 0);
+        }
+        hal_log_info("Periodic scan resumed after blocking scan");
+    } else {
+        g_wifi_ctx.scan_mode = SCAN_MODE_NONE;
+    }
 
     if (ap_num == 0) {
         return -127;
@@ -319,7 +462,7 @@ int wifi_manager_save_config(const char *ssid, const char *psk)
     return ret;
 }
 
-int wifi_manage_load_config(char ssid[WIFI_SSID_MAX_LEN], char psk[WIFI_PASSWORD_MAX_LEN])
+int wifi_manager_load_config(char ssid[WIFI_SSID_MAX_LEN], char psk[WIFI_PASSWORD_MAX_LEN])
 {
     int len = WIFI_SSID_MAX_LEN;
     int ret = hal_kv_get(KV_SSID, ssid, &len);
@@ -403,10 +546,32 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base, int32_t e
             
         case WIFI_EVENT_SCAN_DONE:
             hal_log_info("WIFI_EVENT_SCAN_DONE");
-        
-            
-            if (g_wifi_ctx.event_callback) {
-                g_wifi_ctx.event_callback(WIFI_MGR_EVENT_SCAN_DONE, 0);
+            // 仅在定时扫描模式下处理 SCAN_DONE 事件，阻塞扫描由 wifi_scan_target 自行读取结果
+            if (g_wifi_ctx.scan_mode != SCAN_MODE_PERIODIC || g_wifi_ctx.scan_results == NULL) {
+                break;
+            }
+            {
+                uint16_t ap_count = g_wifi_ctx.scan_max_ap_num;
+                wifi_ap_record_t *ap_records = malloc(sizeof(wifi_ap_record_t) * ap_count);
+                if (ap_records == NULL) {
+                    break;
+                }
+                esp_wifi_scan_get_ap_records(&ap_count, ap_records);
+                for (uint16_t i = 0; i < ap_count; i++) {
+                    strncpy(g_wifi_ctx.scan_results[i].ssid,
+                            (char *)ap_records[i].ssid,
+                            WIFI_SSID_MAX_LEN - 1);
+                    g_wifi_ctx.scan_results[i].ssid[WIFI_SSID_MAX_LEN - 1] = '\0';
+                    g_wifi_ctx.scan_results[i].rssi = ap_records[i].rssi;
+                    g_wifi_ctx.scan_results[i].auth_mode = ap_records[i].authmode;
+                    g_wifi_ctx.scan_results[i].is_open = (ap_records[i].authmode == WIFI_AUTH_OPEN);
+                }
+                g_wifi_ctx.scan_result_count = ap_count;
+                free(ap_records);
+                hal_log_info("Scan done, found %d APs", ap_count);
+                if (g_wifi_ctx.event_callback) {
+                    g_wifi_ctx.event_callback(WIFI_MGR_EVENT_SCAN_DONE, NULL);
+                }
             }
             break;
             
@@ -485,4 +650,44 @@ void stop_reconnect_timer(void)
     if (g_wifi_ctx.reconnect_timer && xTimerIsTimerActive(g_wifi_ctx.reconnect_timer)) {
         xTimerStop(g_wifi_ctx.reconnect_timer, 0);
     }
+}
+
+static void scan_interval_timer_callback(TimerHandle_t timer)
+{
+    if (g_wifi_ctx.scan_mode != SCAN_MODE_PERIODIC) {
+        return;
+    }
+    do_one_scan();
+}
+
+static void scan_total_timer_callback(TimerHandle_t timer)
+{
+    hal_log_info("WiFi scan total duration expired, stopping scan");
+    wifi_manager_stop_scan();
+    if (g_wifi_ctx.event_callback) {
+        g_wifi_ctx.event_callback(WIFI_MGR_EVENT_SCAN_DONE, NULL);
+    }
+}
+
+static void do_one_scan(void)
+{
+    if (g_wifi_ctx.scan_mode != SCAN_MODE_PERIODIC) {
+        return;
+    }
+    hal_log_info("Triggering WiFi scan");
+    wifi_scan_config_t scan_cfg = {
+        .channel = 0,
+        .show_hidden = true,
+        .scan_type = WIFI_SCAN_TYPE_ACTIVE,
+    };
+    esp_wifi_scan_start(&scan_cfg, false);
+}
+
+static void free_scan_results(void)
+{
+    if (g_wifi_ctx.scan_results != NULL) {
+        free(g_wifi_ctx.scan_results);
+        g_wifi_ctx.scan_results = NULL;
+    }
+    g_wifi_ctx.scan_result_count = 0;
 }
