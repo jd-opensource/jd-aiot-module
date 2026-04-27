@@ -31,7 +31,7 @@ int iot_cloud_init(void);
 
 int iot_cloud_deinit(void);
 
-void first_req_notfy_all_check(int sec);
+// void first_req_notfy_all_check(int sec);
 void reset_req_notify_all_timeout(int32_t timeout_ms);
 void req_notify_all(int sec);
 

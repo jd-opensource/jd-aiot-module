@@ -21,12 +21,12 @@
 
 #define UART_PORT_NUM                   UART_NUM_1
 #define UART_BAUD_RATE                  (115200)
-#define UART_RX_BUF_SIZE                (512)
-#define UART_TX_BUF_SIZE                (512)
-#define PROTOCOL_PAYLOAD_LEN_MAX        (250)
+#define UART_RX_BUF_SIZE                (1024)
+#define UART_TX_BUF_SIZE                (1024)
+#define PROTOCOL_PAYLOAD_LEN_MAX        (512)
 
 // 数据包缓冲区管理
-#define PACKET_BUFFER_SIZE              (512)
+#define PACKET_BUFFER_SIZE              (1024)
 #define SMALLEST_PACKET_SIZE            (9)
 #define PROTOCOL_HEADER_0               0x41  // 'A'
 #define PROTOCOL_HEADER_1               0x54  // 'T'
@@ -617,13 +617,13 @@ void uart_receive_task(void *pvParameters)
                 uart_exit_xmodem_mode();
                 cloud_ota_state_report(NULL, OTA_STATE_SUCCESS, 0, 100);
                 vTaskDelay(10 * 1000 / portTICK_PERIOD_MS);
-                req_notify_all(10);
+                reset_req_notify_all_timeout(10);
             } else if (xmodem_transmit_state(xmodem_get_handle_ctx()) == XMODEM_TRANSMIT_ABOUT_TRANSFER) {
                 hal_log_info("xmodem transmit failed ");
                 uart_exit_xmodem_mode();
                 cloud_ota_state_report(NULL, OTA_STATE_FAIL, OTA_STATE_RESULT_WRITE_FLASH_FAILED, 0);
                 vTaskDelay(10 * 1000 / portTICK_PERIOD_MS);
-                req_notify_all(10);
+                reset_req_notify_all_timeout(10);
             }
             vTaskDelay(10 / portTICK_PERIOD_MS);
             continue;
@@ -702,7 +702,7 @@ void uart_handler(void)
         return ;
     }
 
-    BaseType_t ret = xTaskCreate(uart_receive_task, "uart_receive_task", 4096, NULL, 5, NULL);
+    BaseType_t ret = xTaskCreate(uart_receive_task, "uart_receive_task", 6144, NULL, 5, NULL);
     if (ret != pdPASS) {
         hal_log_err("CRITICAL: Failed to create UART recv task! System restarting...");
         vTaskDelay(pdMS_TO_TICKS(100));

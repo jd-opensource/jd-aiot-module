@@ -35,13 +35,14 @@ static void *g_client_ctx = NULL;
 
 
 static int32_t __prop_notify_all_time = 0;
-
+#if 0
 void first_req_notfy_all_check(int sec)
 {
     if (__prop_notify_all_time <= 0) {
         __prop_notify_all_time = sec;
     }
 }
+#endif
 
 void req_notify_all(int sec)
 {
@@ -341,7 +342,7 @@ void cloud_ota_state_report(void *usr_dat, int ota_state, int result, int percen
     args[0].vals = &vals[0];
     args[0].val_cnt = 1;
     vals[0].type = XIOT_PROPERTY_TYPE_STRING;
-    vals[0].s = global_did_get();
+    vals[0].s = (char *)global_did_get();
 
     args[1].vals = &vals[1];
     args[1].val_cnt = 1;
@@ -376,6 +377,7 @@ void cloud_ota_state_report(void *usr_dat, int ota_state, int result, int percen
     xcp_client_send(g_client_ctx, evt);
     cJSON_Delete(evt);
 }
+#if 0
 static const char *xiot_check_ota_props(xiot_props_t *p, char *md5)
 {
     int firm_ver = 0;
@@ -423,6 +425,7 @@ static const char *xiot_check_ota_props(xiot_props_t *p, char *md5)
     hal_log_err("not find firm url info, ota fail!");
     return NULL;
 }
+#endif
 
 static void _action_out(void *client, const char *id, xiot_query_action_params_t *action_in, void *param)
 {
