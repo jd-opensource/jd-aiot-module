@@ -131,9 +131,15 @@ void uart_factory_wifi_info(uint8_t *payload, uint16_t payload_len, void *user_d
     
     hal_log_info("Parsed WiFi info - SSID: %s, Password length: %d", ssid, password_len);
     wifi_manager_disconnect();
-    esp_err_t err = wifi_manager_start_scan(ssid);
+    // esp_err_t err = wifi_manager_start_scan(ssid);
+    // if (err != ESP_OK) {
+    //     hal_log_err("wifi_manager_start_scan Failed!");
+    //     uart_factory_write_wifi_info_rsp(1);
+    //     return;
+    // }
+    esp_err_t err = wifi_manager_connect(ssid, password);
     if (err != ESP_OK) {
-        hal_log_err("wifi_manager_start_scan Failed!");
+        hal_log_err("wifi_manager_connect failed!");
         uart_factory_write_wifi_info_rsp(1);
         return;
     }
