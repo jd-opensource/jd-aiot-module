@@ -628,7 +628,7 @@ static void ecdh_handshake_data_recv(aciga_gatt_tls_channel_t *channel, const ui
 
 static inline void aciga_gatt_tls_app_data_recv(aciga_gatt_tls_channel_t *channel, const uint8_t *data, size_t len)
 {
-    channel->ctx.recv_cb(channel->conn_id, data, len);
+    channel->ctx.recv_cb(channel->conn_id, (uint8_t *)data, len);
 }
 
 static bool is_unencrypted_app_msg(uint8_t cmd)

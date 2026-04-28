@@ -116,7 +116,7 @@ static void ble_config_cb(void *usr_data, const char *server_url, const char *ce
         server_url = PUBLIC_CONFIG_REQUEST_DEFAULT_URL;
     }
 
-    if (set_info_by_key(KV_CONFIG_REQUEST_URL, server_url, strlen(server_url)) != HAL_OK) {
+    if (set_info_by_key(KV_CONFIG_REQUEST_URL, (char *)server_url, strlen(server_url)) != HAL_OK) {
         hal_log_err("save config request url error.");
         event_manager_post_event(SYSTEM_EVENT_REBOOT, NULL, 0, portMAX_DELAY);
         return;
@@ -221,7 +221,8 @@ void app_main(void)
 
     audio_message_set();
    
-    nimble_app_set_cb(ble_config_cb, NULL);
+    // nimble_app_set_cb(ble_config_cb, NULL);
+    nimble_app_set_cb(ble_config_cb, NULL, 1);
 
     set_system_status(SYSTEM_STATUS_UNKNOW);
 
