@@ -134,7 +134,6 @@ protocol_read_pid_exit:
 void protocol_query_ble_bind_status(uint8_t *data, uint16_t len, void *user_data)
 {
     uint8_t payload[7] = {0};
-    uint8_t bind_mac[6] = {0};
     ble_bind_info_t bind_info;
     int ret = get_ble_bind_info(&bind_info);
     if (ret < 0) {
@@ -461,7 +460,7 @@ void protocol_write_model_status(uint8_t *data, uint16_t len, void *user_data)
 
 }
 
-void protocol_reset_notify(void)
+void protocol_reset_notify(uint8_t *data, uint16_t len, void *user_data)
 {
     uart_protocol_raw_send(PROTOCOL_CMD_RESET_NOTIFY_REQ, NULL, 0);
 }

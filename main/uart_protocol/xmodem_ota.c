@@ -200,7 +200,7 @@ static void protocol_write_ota_start_rsp(uint8_t *data, uint16_t len, void *user
         hal_log_err("user_data is NULL");
         return;
     }
-    xiot_ota_param_t *param = (xiot_ota_param_t *)user_data;
+    // xiot_ota_param_t *param = (xiot_ota_param_t *)user_data;
     uint8_t result = data[0];
     if (result == 0) {
         hal_log_info("start ota success");

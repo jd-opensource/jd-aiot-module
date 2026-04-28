@@ -112,7 +112,7 @@ void start_advertise(void)
     }
 
     memset(&fields, 0, sizeof fields);
-    name = ble_svc_gap_device_name();
+    name = (char *)ble_svc_gap_device_name();
     fields.name = (uint8_t *)name;
     fields.name_len = strlen(name);
     fields.name_is_complete = 1;
