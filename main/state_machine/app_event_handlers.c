@@ -80,7 +80,7 @@ static void app_auth_handler(void *handler_args, esp_event_base_t base, int32_t 
                 vTaskDelay(5000 / portTICK_RATE_MS);
                 char ssid[128] = {0};
                 char psk[128] = {0};
-                int ret = wifi_manage_load_config(ssid, psk);
+                int ret = wifi_manager_load_config(ssid, psk);
                 wifi_manager_connect(ssid, psk);
             }
             break;
@@ -344,7 +344,7 @@ static void xcp_connect_cb_inloop(void *p)
         device_info_notify(get_xcp_client_ctx());
         device_timer_notify(get_xcp_client_ctx());
 
-        first_req_notfy_all_check(10);
+        reset_req_notify_all_timeout(10);
         set_system_status(SYSTEM_STATUS_CONFIGED_WIFIED_CLOUDED);
     } else {
         set_system_status(SYSTEM_STATUS_CONFIGED_WIFIED_NOT_CLOUD);
@@ -461,6 +461,23 @@ void system_factory(void)
     evloop_run(get_global_evloop(), system_factory_inloop, NULL, NULL);
 }
 
+static void wifi_scan_timer_start(void)
+{
+    wifi_mgr_scan_config_t scan_cfg = {
+        .total_duration_ms = 0,
+        .interval_ms = 30000,
+        .max_ap_num = 10,
+    };
+    esp_err_t err = wifi_manager_start_scan(&scan_cfg);
+    if (err != ESP_OK) {
+        hal_log_err("wifi manager scan start failed!");
+    }
+}
+static void wifi_scan_timer_stop(void)
+{
+    wifi_manager_stop_scan();
+}
+
 static void system_event_handler(void *handler_args, esp_event_base_t base, int32_t id, void *event_base)
 {
     if (base == APP_EVENTS) {
@@ -487,6 +504,7 @@ static void system_event_handler(void *handler_args, esp_event_base_t base, int3
         break;
         case SYSTEM_EVENT_BLE_INIT:
             ble_config_init();
+            wifi_scan_timer_start();
             set_system_status(SYSTEM_STATUS_NOT_CONFIG);
             event_manager_post_event(SYSTEM_EVENT_START_BLE_PROV, NULL, 0, portMAX_DELAY);
         break;
@@ -494,8 +512,9 @@ static void system_event_handler(void *handler_args, esp_event_base_t base, int3
             config_mode_start(NET_CONFIG_TIMEOUT);
         break;
         case SYSTEM_EVENT_STOP_BLE_PROV:
+            wifi_scan_timer_stop();
             config_mode_stop();
-            event_manager_post_event(SYSTEM_EVENT_INFO_CHECK, NULL, 0, portMAX_DELAY);
+            // event_manager_post_event(SYSTEM_EVENT_INFO_CHECK, NULL, 0, portMAX_DELAY);
         break;
         case SYSTEM_EVENT_BLE_NETWORK_SUCCESS:
             // config_mode_stop();
@@ -523,7 +542,6 @@ static void system_event_handler(void *handler_args, esp_event_base_t base, int3
         break;
         case SYSTEM_EVENT_XIOT_CLOUD_CONNECTED:
             {
-                config_mode_stop();
                 char botid_url[257] = {0};
                 if (global_botid_get() == NULL) {
                     if (get_info_by_key(KV_AI_BOTID_URL, botid_url, sizeof(botid_url)) == HAL_OK) {
@@ -535,11 +553,13 @@ static void system_event_handler(void *handler_args, esp_event_base_t base, int3
                 }
 
                 protocol_req_notify_all();
+                event_manager_post_event(SYSTEM_EVENT_STOP_BLE_PROV, NULL, 0, portMAX_DELAY);
             }
         break;
         case SYSTEM_EVENT_XIOT_CLOUD_DISCONNECTED:
         break;
         case SYSTEM_EVENT_REBOOT:
+            cloud_disconnect();
             esp_restart();
         break;
         case SYSTEM_EVENT_RESET:
