@@ -40,12 +40,14 @@ static char *_cloud_buffer = NULL;
 
 static int32_t __prop_notify_all_time = 0;
 
+#if 0
 void first_req_notfy_all_check(int sec)
 {
     if (__prop_notify_all_time <= 0) {
         __prop_notify_all_time = sec;
     }
 }
+#endif
 
 void req_notify_all(int sec)
 {
@@ -499,7 +501,7 @@ static void xcp_connect_cb(void *param, int is_connect)
             xcp_client_send(_global_iot_ctx, get_access_key);
             cJSON_Delete(get_access_key);
         }
-        first_req_notfy_all_check(10);
+        reset_req_notify_all_timeout(10);
         joyinside_set_event(JOYINSIDE_EVENT_XIOT_CLOUD_CONNECTED);
     } else {
         joyinside_set_event(JOYINSIDE_EVENT_XIOT_CLOUD_DISCONNECT);
