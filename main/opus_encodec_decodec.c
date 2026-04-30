@@ -48,6 +48,9 @@ struct opus_t {
     ringbuf_handle_t encodec_pcm_rb;
 
     bool running;
+
+    OpusDecoder *decoder;
+    OpusEncoder *encoder;
 };
 
 struct opus_t *_g_opus = NULL;
@@ -63,29 +66,26 @@ extern void joyinside_cloud_audio_send_start();
 static void opus_task(void *arg)
 {
     int ret = 0;    
-    OpusDecoder *decoder = NULL;
-    OpusEncoder *encoder = NULL;
-
     int16_t* buff = NULL;
     uint8_t *opus = NULL;   
 
-    decoder = opus_decoder_create(DECODEC_RATE, DECODEC_CHANNEL, &ret);
-    if (!decoder || ret != OPUS_OK) {
+    _g_opus->decoder = opus_decoder_create(DECODEC_RATE, DECODEC_CHANNEL, &ret);
+    if (!_g_opus->decoder || ret != OPUS_OK) {
         joyinside_log_err("opus create decoder error: %d.\n", ret);
         goto opus_task_end;
     }
-    opus_decoder_ctl(decoder, OPUS_SET_LSB_DEPTH(16));
-    opus_decoder_ctl(decoder, OPUS_SET_EXPERT_FRAME_DURATION(OPUS_FRAMESIZE_60_MS));
+    opus_decoder_ctl(_g_opus->decoder, OPUS_SET_LSB_DEPTH(16));
+    opus_decoder_ctl(_g_opus->decoder, OPUS_SET_EXPERT_FRAME_DURATION(OPUS_FRAMESIZE_60_MS));
 
-    encoder = opus_encoder_create(ENCODEC_RATE, ENCODE_CHANNEL, OPUS_APPLICATION_VOIP, &ret);
-    if (!encoder || ret != OPUS_OK) {
+    _g_opus->encoder = opus_encoder_create(ENCODEC_RATE, ENCODE_CHANNEL, OPUS_APPLICATION_VOIP, &ret);
+    if (!_g_opus->encoder || ret != OPUS_OK) {
         joyinside_log_err("Create opus encoder error: %d", ret);
         goto opus_task_end;
     }
-    opus_encoder_ctl(encoder, OPUS_SET_COMPLEXITY(3)); // 设置编码复杂度（0-10，默认10），适当降低
-    opus_encoder_ctl(encoder, OPUS_SET_DTX(1)); // 启用非连续传输（DTX），静音时产生极少量数据
-    opus_encoder_ctl(encoder, OPUS_SET_BITRATE(ENCODEC_RATE));
-    opus_encoder_ctl(encoder, OPUS_SET_EXPERT_FRAME_DURATION(OPUS_FRAMESIZE_60_MS));
+    opus_encoder_ctl(_g_opus->encoder, OPUS_SET_COMPLEXITY(3)); // 设置编码复杂度（0-10，默认10），适当降低
+    opus_encoder_ctl(_g_opus->encoder, OPUS_SET_DTX(1)); // 启用非连续传输（DTX），静音时产生极少量数据
+    opus_encoder_ctl(_g_opus->encoder, OPUS_SET_BITRATE(ENCODEC_RATE));
+    opus_encoder_ctl(_g_opus->encoder, OPUS_SET_EXPERT_FRAME_DURATION(OPUS_FRAMESIZE_60_MS));
 
     buff = heap_caps_malloc(buff_MAX, MALLOC_CAP_SPIRAM);
     if (!buff) {
@@ -98,13 +98,16 @@ static void opus_task(void *arg)
         joyinside_log_err("OOM at alloc opus buff.");
         goto opus_task_end;
     }
-    
+    joyinside_log_info(">>opus task start.");
     while(_g_opus->running) {
         EventBits_t bits = xEventGroupWaitBits(_g_opus->event, 
                 OPUS_DECODEC_EVENT_ID | OPUS_ENCODEC_EVENT_ID, pdFALSE, pdFALSE, portMAX_DELAY);
         if (!_g_opus->running) {
             break;
         }
+
+        //joyinside_log_debug(">>opus task running.");
+
         if (bits & OPUS_DECODEC_EVENT_ID) {
             memset(opus, 0x00, OPUS_FRAME_MAX);
             ret = uxQueueMessagesWaiting(_g_opus->opus_decodec_queue);
@@ -112,8 +115,8 @@ static void opus_task(void *arg)
                 //joyinside_log_debug("> opus decodec queue count: %d", ret);
                 if (xQueueReceive(_g_opus->opus_decodec_queue, opus, 0) == pdPASS) {
                     memset(buff, 0x00, DECODEC_FRAME_SIZE);
-                    int opus_len = *(int *)opus;
-                    if (opus_decode(decoder, opus+sizeof(int), opus_len, buff, DECODEC_FRAME_SIZE, 0) > 0) {
+                    int opus_len = *(int *)opus;                               
+                    if (opus_decode(_g_opus->decoder, opus+sizeof(int), opus_len, buff, DECODEC_FRAME_SIZE, 0) > 0) {
                         //joyinside_player_play_pcm((uint8_t *)buff, DECODEC_FRAME_SIZE);
                         app_audio_play((uint8_t *)buff, DECODEC_FRAME_SIZE);
                         //joyinside_log_debug("opus decode(%d) success.", opus_len);
@@ -139,7 +142,7 @@ static void opus_task(void *arg)
                 int pcm_len = rb_read(_g_opus->encodec_pcm_rb, (char *)buff, ENCODEC_FRAME_SIZE, 0);
                 if (pcm_len > 0) {
                     memset(opus, 0x00, OPUS_FRAME_MAX);
-                    int olen = opus_encode(encoder, buff, ENCODEC_FRAME_SIZE, opus+sizeof(int), OPUS_FRAME_MAX);
+                    int olen = opus_encode(_g_opus->encoder, buff, ENCODEC_FRAME_SIZE, opus+sizeof(int), OPUS_FRAME_MAX);
                     if (olen > 0) {
                         *(int *)opus = olen;
                         ret = xQueueSend(_g_opus->opus_out_queue, opus, 0); //pdMS_TO_TICKS(20));
@@ -148,6 +151,9 @@ static void opus_task(void *arg)
                                 ret, uxQueueMessagesWaiting(_g_opus->opus_out_queue));
                         }
                         joyinside_cloud_audio_send_start();
+                        //joyinside_log_debug(">>>>>>>>>>>>>>>111>>>>>>>>>>>>>");
+                    } else {
+                        joyinside_log_debug(">>>>>>>>>>>>>>>>>>>>>>>>>>>>");
                     }
                 }
             } else {
@@ -158,12 +164,14 @@ static void opus_task(void *arg)
 
 opus_task_end:
 
-    if (decoder) {
-        opus_decoder_destroy(decoder);
+    if (_g_opus->decoder) {
+        opus_decoder_destroy(_g_opus->decoder);
+        _g_opus->decoder = NULL;
     }
 
-    if (encoder) {
-        opus_encoder_destroy(encoder);
+    if (_g_opus->encoder) {
+        opus_encoder_destroy(_g_opus->encoder);
+        _g_opus->encoder = NULL;
     }
 
     if (buff) {
@@ -173,6 +181,7 @@ opus_task_end:
     if (opus) {
         free(opus);
     }
+    joyinside_log_err(">>opus task stop.");
 
     vTaskDelete(NULL);
 }
@@ -233,12 +242,16 @@ void opus_decodec_reset()
         //Donothing, drop the frames.
     }
     heap_caps_free(opus);
+    if (_g_opus->decoder)
+        opus_decoder_ctl(_g_opus->decoder, OPUS_RESET_STATE);
     return;
 }
 
 int opus_encode_pcm(uint8_t *pcm, int len)
 {
+    //joyinside_log_debug(">>>>>>>>>>>>>>>>>>>>>>22222.");
     if (!_g_opus || !_g_opus->encodec_pcm_rb || len > ENCODEC_FRAME_SIZE) {
+        joyinside_log_warn(">>>>>>>>>>>>>>>>>>>>>>encode pcm error.");
         return JOYINSIDE_ERR_FAIL;
     }
     if (rb_bytes_available(_g_opus->encodec_pcm_rb) >= len) {
@@ -292,6 +305,7 @@ int opus_init()
         joyinside_log_err("OOM at alloc struct opus data.");
         return JOYINSIDE_ERR_NO_MEM;
     }
+    memset(_g_opus, 0x00, sizeof(struct opus_t));
 
     _g_opus->opus_out_queue = 
             xQueueCreateWithCaps(ENCODEC_FRAME_SEC_COUNT(10),
@@ -324,6 +338,8 @@ int opus_init()
         ret = JOYINSIDE_ERR_NO_MEM;
         goto opus_init_end;
     }
+
+    _g_opus->running = 1;
 
     ret = xTaskCreatePinnedToCoreWithCaps(opus_task, "opus", 
             64 * 1024, NULL, 8, &_g_opus->opus_task_handle, 1, MALLOC_CAP_SPIRAM);
