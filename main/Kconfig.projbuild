@@ -11,13 +11,16 @@ choice VENDOR_CHOICE
 		"select the support vendor."
 
 	config VENDOR_DEFAULT
-		bool "default vendor, wakup word is nihaodongdong"
+		bool "default vendor, wakeup word is nihaodongdong"
 	
 	config VENDOR_TONGSHIJIE
-		bool "tongshijie vendor, wakup word is xiaotongxiaotong"
+		bool "tongshijie vendor, wakeup word is xiaotongxiaotong"
 
 	config VENDOR_MEILING
-		bool "meiling vendor, wakup word is nihaodongdong"
+		bool "meiling vendor, wakeup word is nihaodongdong"
+
+	config VENDOR_DEMO
+		bool "joyinisde demo board, wakeup word is nihaodongdong"
 
 endchoice
 
