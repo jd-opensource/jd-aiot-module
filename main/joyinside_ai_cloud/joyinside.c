@@ -48,6 +48,7 @@ struct joyinside {
     joyinside_cloud_status_cb status_cb;
     void *user_ptr;
     int status;
+    int disconnect_notify;
 
     audio_message_t *msg;
 
@@ -238,11 +239,11 @@ static void joyinside_event_process(cJSON *content_obj)
     } else if ((strlen("VOICE_CHAT_EXIT_EVENT") == strlen(eventType_obj->valuestring)) &&
         (strncmp( eventType_obj->valuestring, "VOICE_CHAT_EXIT_EVENT", strlen(eventType_obj->valuestring)) == 0)) {
             joyinside_log_debug("VOICE_CHAT_EXIT_EVENT. need close the ws connect. and exit this tolk");
-            joyinside_cloud_disconnect(0);
+            joyinside_cloud_disconnect(0, -1);
     } else if ((strlen("CALL_INTENT_END_EVENT") == strlen(eventType_obj->valuestring)) &&
         (strncmp( eventType_obj->valuestring, "CALL_INTENT_END_EVENT", strlen(eventType_obj->valuestring)) == 0)) {
             joyinside_log_debug("CALL_INTENT_END_EVENT. need close the ws connect. and exit this tolk");
-            //joyinside_cloud_disconnect(0);
+            //joyinside_cloud_disconnect(0, -1);
     } else if((strlen("TTS_SENTENCE_START") == strlen(eventType_obj->valuestring)) &&
         (strncmp( eventType_obj->valuestring, "TTS_SENTENCE_START", strlen(eventType_obj->valuestring)) == 0)) {
         
@@ -433,7 +434,7 @@ static void joyinside_event_handler(void *handler_args, esp_event_base_t event_b
    
             if (audio_init_event_send(NULL, _g_joyinside->msg) < 0 ) {
                 joyinside_log_err("audio init send error.");
-                joyinside_cloud_disconnect(0);
+                joyinside_cloud_disconnect(0, -1);
             }
 
             joyinside_cloud_audio_send_start();
@@ -460,8 +461,17 @@ static void joyinside_event_handler(void *handler_args, esp_event_base_t event_b
 
             joyinside_log_info("This talk recv bin %llu Bytes, send bin %llu Bytes, time %llums", 
                     _g_joyinside->bin_recv_count, _g_joyinside->bin_send_count, joyinside_get_timestamp_ms() - _g_joyinside->talk_start_time);
-
-            set_status(JOYINSIDE_AI_CLOUD_STATE_DISCONNECT);
+            
+            //joyinside_log_debug(">>>>>> _g_joyinside->disconnect_notify: %d", _g_joyinside->disconnect_notify);
+            #ifndef CONFIG_VENDOR_MEILING
+            _g_joyinside->disconnect_notify = -1;
+            #endif
+            if (_g_joyinside->disconnect_notify >= 0) {
+                set_status(JOYINSIDE_AI_CLOUD_STATE_DISCONNECT_NOTICY_0);
+            } else {
+                set_status(JOYINSIDE_AI_CLOUD_STATE_DISCONNECT);
+            }
+            _g_joyinside->disconnect_notify = -1;
             break;
         default:
             break;
@@ -537,14 +547,14 @@ int joyinside_cloud_connect()
     return JOYINSIDE_ERR_OK;
 }
 
-int joyinside_cloud_disconnect(int wait)
+int joyinside_cloud_disconnect(int wait, int notify)
 {   
     if ( !_g_joyinside || !_g_joyinside->client ) {
         return JOYINSIDE_ERR_FAIL;
     }
     joyinside_cloud_audio_send_stop();
     opus_encodec_queue_reset();
-
+    _g_joyinside->disconnect_notify = notify;    
     set_status(JOYINSIDE_AI_CLOUD_STATE_WANT_CLOSE);
     
     while (wait && joyinside_cloud_is_conneced()) {
@@ -589,7 +599,7 @@ void joyinside_cloud_deinit()
     if (!_g_joyinside) {
         return;
     }
-    joyinside_cloud_disconnect(1);
+    joyinside_cloud_disconnect(1, -1);
 
     if (_g_joyinside->text_data) {
         free(_g_joyinside->text_data);
@@ -747,7 +757,7 @@ static void joyinside_cloud_timeout(joyinside_timer_t *t, void *p)
 {
     _g_joyinside->is_connected = false;
     joyinside_log_info("Time out to close the ws connect.");
-    joyinside_cloud_disconnect(0);
+    joyinside_cloud_disconnect(0, -1);
 }
 
 int joyinside_cloud_init(joyinside_cloud_status_cb statuscb, void *user_ptr)
@@ -764,6 +774,7 @@ int joyinside_cloud_init(joyinside_cloud_status_cb statuscb, void *user_ptr)
 
     _g_joyinside->status_cb = statuscb;
     _g_joyinside->user_ptr = user_ptr;
+    _g_joyinside->disconnect_notify = -1;
 
     esp_websocket_client_config_t ws_cfg = {
         .task_prio = 5,

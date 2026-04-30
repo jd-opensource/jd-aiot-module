@@ -435,8 +435,8 @@ void protocol_audio_stop(uint8_t *data, uint16_t len, void *user_data)
     //uint8_t enable = data[0];
     joyinside_log_debug(">>>>>>>>>>> audio stop.");
     joyinside_log_info("voice stop by uart info. need close the ws connect. and exit this tolk.");
-    joyinside_cloud_disconnect(0);
-    uart_protocol_raw_send(PROTOCOL_CMD_AUDIO_MIC_ENABLE_RSP, NULL, 0);
+    joyinside_cloud_disconnect(0, len==0?-1:data[0]);
+    uart_protocol_raw_send(PROTOCOL_CMD_AUDIO_STOP_RSP, NULL, 0);
 }
 extern void audio_tts_enable(uint8_t enable);
 void protocol_audio_tts_enable(uint8_t *data, uint16_t len, void *user_data)
@@ -479,7 +479,7 @@ void protocol_write_talk_status(uint8_t *data, uint16_t len, void *user_data)
 {
     uint8_t payload[1] = {0};
     payload[0] = get_talk_status();
-    uart_protocol_send(PROTOCOL_CMD_MODEL_STATUS_CHANGE, PROTOCOL_CMD_MODEL_STATUS_CHANGE_RSP, payload, 1, PROTOCOL_CMD_RESET_NOTIFY_REQ, NULL, NULL);
+    uart_protocol_send(PROTOCOL_CMD_WRITE_DIALOGUE_STATUS, PROTOCOL_CMD_WRITE_DIALOGUE_STATUS_RSP, payload, 1, PROTOCOL_CMD_RESET_NOTIFY_REQ, NULL, NULL);
     //uart_protocol_raw_send(PROTOCOL_CMD_WRITE_DIALOGUE_STATUS, payload, 1);
 }
 

@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
 #include <esp_err.h>
 #include <esp_system.h>
@@ -107,6 +108,9 @@ bool multi_dialogue_is_enable()
 {
     return _global?_global->multi_dialogue:true;
 }
+#ifdef CONFIG_VENDOR_MEILING
+#include "voice_exit_0_16k.h"
+#endif
 
 static void flash_mount_init()
 {
@@ -148,6 +152,38 @@ static void flash_mount_init()
     if (ret == ESP_OK) {
         joyinside_log_info("Partition %s size: total: %d, used: %d", mcu_conf.partition_label, total, used);
     }
+
+#ifdef CONFIG_VENDOR_MEILING
+    int need_write = 0;
+    FILE *fp = fopen("/v/d/voice_exit_0.wav", "r");
+    if (!fp) {
+        joyinside_log_info("Not find the voice_exit_0.");
+        need_write = 1;
+    } else {
+        struct stat st = {0x00};
+        fstat(fileno(fp), &st);
+        if (st.st_size != voice_exit_0_wav_len) {
+            joyinside_log_info("The voice_exit_0 is %ld, not the fireware len %ld", 
+                    st.st_size, voice_exit_0_wav_len);
+            need_write = 1;
+        }
+        fclose(fp);
+    }
+
+    if (!need_write) {
+        return;
+    }    
+
+    joyinside_log_info("Not find the voice exit wav, need write to flash.");
+    fp = fopen("/v/d/voice_exit_0.wav", "wb");
+    int len = voice_exit_0_wav_len, w = 0;
+    while (len > w) {
+        w += fwrite(voice_exit_0_wav + w, 1, 32, fp);
+    }
+    fclose(fp);
+#endif
+
+    return;
 }
 
 void afe_status_process(int status, void *user_ptr)
@@ -959,6 +995,7 @@ void *psram_malloc(size_t sz)
 
 void joyinside_cloud_status(int state, void *usr_ptr)
 {
+    joyinside_log_debug(">>>>>>>>set cloud status..............");
     switch (state)
     {
     case JOYINSIDE_AI_CLOUD_STATUS_INIT:
@@ -975,11 +1012,22 @@ void joyinside_cloud_status(int state, void *usr_ptr)
         protocol_write_talk_status(NULL, 0, NULL);
         break;
     case JOYINSIDE_AI_CLOUD_STATE_DISCONNECT:
+    case JOYINSIDE_AI_CLOUD_STATE_DISCONNECT_NOTICY_0:
+    case JOYINSIDE_AI_CLOUD_STATE_DISCONNECT_NOTICY_1:
         joyinside_set_event(JOYINSIDE_EVENT_AI_CLOUD_DISCONNECT);
         set_talk_status(0);
         protocol_write_talk_status(NULL, 0, NULL);
         if (multi_dialogue_is_enable()) {
-            joyinside_player_play_wav_file("file://v/d/voice_exit.wav");
+            if (state == JOYINSIDE_AI_CLOUD_STATE_DISCONNECT) {
+                joyinside_player_play_wav_file("file://v/d/voice_exit.wav");
+            }
+            else {
+                char __file[64] = {0x00};
+                snprintf(__file, sizeof(__file), "file://v/d/voice_exit_%d.wav", 
+                        state-JOYINSIDE_AI_CLOUD_STATE_DISCONNECT_NOTICY_0);
+                joyinside_log_debug(">>>>>>>>>>>>>>>>>>>>>>>>>>>>>output file: %s", __file);
+                joyinside_player_play_wav_file(__file);
+            }
         }
         break;
     case JOYINSIDE_AI_CLOUD_STATE_WANT_CLOSE:
