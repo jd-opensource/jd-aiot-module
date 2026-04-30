@@ -458,9 +458,9 @@ bool app_audio_play_prompt_wav(const char *uri)
     }
     opus_decodec_reset();
     app_audio_pcm_out_reset();
-    elastic_pcm_buffer_session_end(_g_audio->ebuffer, ELASTIC_PCM_BUFFER_STOP_MODE_DISCARD);
-    elastic_pcm_buffer_flush(_g_audio->ebuffer);
-    elastic_pcm_buffer_session_begin(_g_audio->ebuffer);
+    //elastic_pcm_buffer_session_end(_g_audio->ebuffer, ELASTIC_PCM_BUFFER_STOP_MODE_DISCARD);
+    //elastic_pcm_buffer_flush(_g_audio->ebuffer);
+    //elastic_pcm_buffer_session_begin(_g_audio->ebuffer);
     
     #if 1
     //audio_processor_ramp_control(AUDIO_MIXER_FOCUS_BALANCED);
@@ -469,6 +469,7 @@ bool app_audio_play_prompt_wav(const char *uri)
         return false;
     }
     //audio_processor_ramp_control(AUDIO_MIXER_FOCUS_FEEDER);
+    vTaskDelay(pdMS_TO_TICKS(100));
     #endif
     
     joyinside_log_info("Prompt started: %s", uri);
