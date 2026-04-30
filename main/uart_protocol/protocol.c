@@ -353,6 +353,7 @@ void protocol_read_local_volume(uint8_t *data, uint16_t len, void *user_data)
     payload[0] = (uint8_t)vol;
     uart_protocol_raw_send(PROTOCOL_CMD_VOLUME_GET_RSP, payload, 1);
 }
+
 void protocol_write_local_volume(uint8_t *data, uint16_t len, void *user_data)
 {
     uint8_t vol = data[0];
@@ -393,6 +394,8 @@ void protocol_write_local_tone(uint8_t *data, uint16_t len, void *user_data)
 
 protocol_write_local_tone_exit:
     uart_protocol_raw_send(PROTOCOL_CMD_TONE_SET_RSP, payload, 1);
+
+    return;
 }
 void protocol_read_local_dialogue(uint8_t *data, uint16_t len, void *user_data)
 {
@@ -455,29 +458,29 @@ void protocol_write_time(uint8_t *data, uint16_t len, void *user_data)
     int offset = 0;
     PAYLOAD_SET_UINT32(payload, offset, (uint32_t)now);
 
-    //uart_protocol_send(PROTOCOL_CMD_TIME_SYNC, PROTOCOL_CMD_TIME_SYNC_RSP, payload, offset, 0, NULL, NULL);
-    uart_protocol_raw_send(PROTOCOL_CMD_TIME_SYNC, payload, offset);
+    uart_protocol_send(PROTOCOL_CMD_TIME_SYNC, PROTOCOL_CMD_TIME_SYNC_RSP, payload, offset, UART_PROTOCOL_DELAY_TIME, NULL, NULL);
+    //uart_protocol_raw_send(PROTOCOL_CMD_TIME_SYNC, payload, offset);
 }
 void protocol_write_model_status(uint8_t *data, uint16_t len, void *user_data)
 {
     uint8_t payload[1] = {0};
     payload[0] = get_system_status();
-    //uart_protocol_send(PROTOCOL_CMD_MODEL_STATUS_CHANGE, PROTOCOL_CMD_MODEL_STATUS_CHANGE_RSP, payload, 1, 0, NULL, NULL);
-    uart_protocol_raw_send(PROTOCOL_CMD_MODEL_STATUS_CHANGE, payload, 1);
-
+    uart_protocol_send(PROTOCOL_CMD_MODEL_STATUS_CHANGE, PROTOCOL_CMD_MODEL_STATUS_CHANGE_RSP, payload, 1, UART_PROTOCOL_DELAY_TIME, NULL, NULL);
+    //uart_protocol_raw_send(PROTOCOL_CMD_MODEL_STATUS_CHANGE, payload, 1);
 }
 
 void protocol_reset_notify()
 {
-    uart_protocol_raw_send(PROTOCOL_CMD_RESET_NOTIFY_REQ, NULL, 0);
+    //uart_protocol_raw_send(PROTOCOL_CMD_RESET_NOTIFY_REQ, NULL, 0);
+    uart_protocol_send(PROTOCOL_CMD_RESET_NOTIFY_REQ, PROTOCOL_CMD_RESET_NOTIFY_RSP, NULL, 0, UART_PROTOCOL_DELAY_TIME, NULL, NULL);
 }
 
 void protocol_write_talk_status(uint8_t *data, uint16_t len, void *user_data)
 {
     uint8_t payload[1] = {0};
     payload[0] = get_talk_status();
-    //uart_protocol_send(PROTOCOL_CMD_MODEL_STATUS_CHANGE, PROTOCOL_CMD_MODEL_STATUS_CHANGE_RSP, payload, 1, 0, NULL, NULL);
-    uart_protocol_raw_send(PROTOCOL_CMD_WRITE_DIALOGUE_STATUS, payload, 1);
+    uart_protocol_send(PROTOCOL_CMD_MODEL_STATUS_CHANGE, PROTOCOL_CMD_MODEL_STATUS_CHANGE_RSP, payload, 1, PROTOCOL_CMD_RESET_NOTIFY_REQ, NULL, NULL);
+    //uart_protocol_raw_send(PROTOCOL_CMD_WRITE_DIALOGUE_STATUS, payload, 1);
 }
 
 void protocol_write_ping(uint8_t *data, uint16_t len, void *user_data)
@@ -518,7 +521,7 @@ void protocol_write_tts_sentence(uint8_t *data, uint16_t len, void *user_data)
         slen = len-(i*PROTOCOL_PAYLOAD_MAX_SZIE);
         slen = (slen > PROTOCOL_PAYLOAD_MAX_SZIE)?PROTOCOL_PAYLOAD_MAX_SZIE:slen;
         uart_protocol_send(PROTOCOL_CMD_TTS_SENTENCE, PROTOCOL_CMD_TTS_SENTENCE_RSP, 
-                data+(i*PROTOCOL_PAYLOAD_MAX_SZIE), slen, 0, NULL, NULL);
+                data+(i*PROTOCOL_PAYLOAD_MAX_SZIE), slen, 1000, NULL, NULL);
     }
 }
 
