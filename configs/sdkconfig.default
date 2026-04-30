@@ -595,6 +595,15 @@ CONFIG_PARTITION_TABLE_MD5=y
 # end of Partition Table
 
 #
+# Jingdong IoT configure
+#
+CONFIG_VENDOR_DEFAULT=y
+# CONFIG_VENDOR_TONGSHIJIE is not set
+# CONFIG_VENDOR_MEILING is not set
+# CONFIG_VENDOR_DEMO is not set
+# end of Jingdong IoT configure
+
+#
 # ESP Speech Recognition
 #
 CONFIG_MODEL_IN_FLASH=y
@@ -2873,8 +2882,10 @@ CONFIG_AUDIO_SIMPLE_PLAYER_BIT_CVT_DEST_16BIT=y
 # CONFIG_CAMERA_BF3925 is not set
 # CONFIG_CAMERA_BF3A03 is not set
 # CONFIG_CAMERA_BF20A6 is not set
+# CONFIG_CAMERA_BF3045 is not set
 # CONFIG_CAMERA_GC0308 is not set
 # CONFIG_CAMERA_GC2145 is not set
+# CONFIG_CAMERA_LT6911 is not set
 # CONFIG_CAMERA_MT9D111 is not set
 # CONFIG_CAMERA_OV2640 is not set
 # CONFIG_CAMERA_OV3660 is not set
@@ -2882,6 +2893,7 @@ CONFIG_AUDIO_SIMPLE_PLAYER_BIT_CVT_DEST_16BIT=y
 # CONFIG_CAMERA_SC030IOT is not set
 # CONFIG_CAMERA_SC101IOT is not set
 # CONFIG_CAMERA_SC2336 is not set
+# CONFIG_CAMERA_SP0A39 is not set
 # end of Select and Set Camera Sensor
 # end of Camera Sensor Configuration
 
@@ -2925,8 +2937,6 @@ CONFIG_CODEC_ES7210_SUPPORT=y
 # CONFIG_CODEC_TAS5805M_SUPPORT is not set
 # CONFIG_CODEC_ZL38063_SUPPORT is not set
 # CONFIG_CODEC_CJC8910_SUPPORT is not set
-# CONFIG_CODEC_DUMMY_SUPPORT is not set
-# CONFIG_CODEC_DATA_ADC_SUPPORT is not set
 # end of Audio Codec Device Configuration
 
 #
