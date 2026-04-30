@@ -377,10 +377,10 @@ int audio_init()
 
     #if 1
     e_cfg.capacity = 32;
-    e_cfg.start_watermark = 15;    //300ms
-    e_cfg.low_watermark = 10;      //100ms
-    e_cfg.high_watermark = 20;    //500ms
-    e_cfg.target_watermark = 15;   //200ms
+    e_cfg.start_watermark = 10;    //300ms
+    e_cfg.low_watermark = 6;      //100ms
+    e_cfg.high_watermark = 15;    //500ms
+    e_cfg.target_watermark = 8;   //200ms
     e_cfg.min_speed = 0.5f;
     e_cfg.normal_speed = 1.00f;
     e_cfg.max_speed = 1.50f;
@@ -404,10 +404,11 @@ int audio_init()
     ESP_ERROR_CHECK(er);
     ESP_ERROR_CHECK(elastic_pcm_buffer_session_begin(_g_audio->ebuffer));
 
-#if 0
+#ifdef CONFIG_VENDOR_DEMO 
     esp_ae_eq_handle_t eq_handle = NULL;
     esp_ae_eq_filter_para_t eq_filters[] = {
-        {.filter_type = ESP_AE_EQ_FILTER_HIGH_PASS, .fc = 800, .q = 6.0f, .gain = 0.0f},
+        //{.filter_type = ESP_AE_EQ_FILTER_HIGH_PASS, .fc = 350, .q = 6.0f, .gain = 0.0f},
+        {.filter_type = ESP_AE_EQ_FILTER_PEAK, .fc = 400, .q = 1.0f, .gain = 6.0f}
     };
 
     esp_ae_eq_cfg_t eq_cfg = {
@@ -430,8 +431,7 @@ int audio_init()
 bool app_audio_asr_prompt()
 {
     #if 0
-    opus_decodec_reset();
-    //app_audio_pcm_out_reset();
+    app_audio_pcm_out_reset();
     elastic_pcm_buffer_session_end(_g_audio->ebuffer, ELASTIC_PCM_BUFFER_STOP_MODE_DISCARD);
     elastic_pcm_buffer_flush(_g_audio->ebuffer);
     elastic_pcm_buffer_session_begin(_g_audio->ebuffer);
