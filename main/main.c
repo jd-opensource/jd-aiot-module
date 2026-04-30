@@ -1055,7 +1055,9 @@ void app_main(void)
 
     flash_mount_init();
 
-    //set_default_product_info();
+#ifdef CONFIG_VENDOR_DEMO
+    set_default_product_info();
+#endif
     
 #define AUDIO_SAMPLE_RATE 16000
 #define AUDIO_CHANNEL_BITS 16
