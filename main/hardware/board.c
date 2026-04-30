@@ -87,19 +87,31 @@ void *board_get_input_dev()
 
 static esp_codec_dev_vol_map_t volume_maps[] = {
 #ifdef CONFIG_VENDOR_MEILING
-    {.vol = 1,    .db_value = -30.00f},
+    { .vol = 1,   .db_value = -30.00f},
     { .vol = 10,  .db_value = -17.95 },
     { .vol = 20,  .db_value = -14.32 },
     { .vol = 30,  .db_value = -12.20 },
-    { .vol = 40,  .db_value = -10.70 },
+    { .vol = 40,  .db_value = -10.70 }, //box max to -10.5db
     { .vol = 50,  .db_value = -9.53  },
     { .vol = 60,  .db_value = -8.57  },
     { .vol = 70,  .db_value = -7.77  },
     { .vol = 80,  .db_value = -7.07  },
     { .vol = 90,  .db_value = -6.45  },
     { .vol = 100, .db_value = -5.90  }
+#elif defined CONFIG_VENDOR_DEMO
+    { .vol = 1,   .db_value = -30.00f},
+	{ .vol = 10,  .db_value = -20.25f },  
+    { .vol = 20,  .db_value = -17.32f },  
+    { .vol = 30,  .db_value = -15.59f },  
+    { .vol = 40,  .db_value = -14.38f },  
+    { .vol = 50,  .db_value = -13.43f },  
+    { .vol = 60,  .db_value = -12.66f },  
+    { .vol = 70,  .db_value = -12.01f },  
+    { .vol = 80,  .db_value = -11.44f },  
+    { .vol = 90,  .db_value = -10.94f },  
+    { .vol = 100, .db_value = -10.50f }
 #else
-    {.vol = 1,    .db_value = -30.00f}, 
+    { .vol = 1,   .db_value = -30.00f}, 
     { .vol = 10,  .db_value = -16.94 },
     { .vol = 20,  .db_value = -13.01 },
     { .vol = 30,  .db_value = -10.61 },
