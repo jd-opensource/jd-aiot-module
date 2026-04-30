@@ -12,6 +12,5 @@ add_compile_options("-Wno-format")
 
 project(joyinside-demo)
 
-
 spiffs_create_partition_image(voice voice/voice FLASH_IN_PROJECT)
 

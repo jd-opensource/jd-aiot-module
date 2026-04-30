@@ -359,9 +359,9 @@ void afe_init(afe_status_cb_t status_cb, void *user_ptr)
             v_afe_config->afe_linear_gain = 7.6;
             //v_afe_config->afe_linear_gain = 3.6;
             //v_afe_config->afe_linear_gain = 1.8;
-            v_afe_config->ns_init = false;
+            v_afe_config->ns_init = true;
             v_afe_config->vad_init = false;
-            v_afe_config->vad_mode = VAD_MODE_2;
+            v_afe_config->vad_mode = VAD_MODE_0;
             v_afe_config->afe_ringbuf_size = 200;
 
             v_afe_config->vad_min_speech_ms = 64;

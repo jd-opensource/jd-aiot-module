@@ -110,7 +110,6 @@ static esp_codec_dev_vol_map_t volume_maps[] = {
     { .vol = 80,  .db_value = -5.14  },
     { .vol = 90,  .db_value = -4.48  },
     { .vol = 100, .db_value = -3.88  }
-    xxbbccddee
 #endif
 };
 
