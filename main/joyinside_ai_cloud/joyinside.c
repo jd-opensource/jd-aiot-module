@@ -242,7 +242,7 @@ static void joyinside_event_process(cJSON *content_obj)
     } else if ((strlen("CALL_INTENT_END_EVENT") == strlen(eventType_obj->valuestring)) &&
         (strncmp( eventType_obj->valuestring, "CALL_INTENT_END_EVENT", strlen(eventType_obj->valuestring)) == 0)) {
             joyinside_log_debug("CALL_INTENT_END_EVENT. need close the ws connect. and exit this tolk");
-            joyinside_cloud_disconnect(0);
+            //joyinside_cloud_disconnect(0);
     } else if((strlen("TTS_SENTENCE_START") == strlen(eventType_obj->valuestring)) &&
         (strncmp( eventType_obj->valuestring, "TTS_SENTENCE_START", strlen(eventType_obj->valuestring)) == 0)) {
         
