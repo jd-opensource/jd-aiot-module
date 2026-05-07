@@ -103,8 +103,8 @@ void start_advertise(void)
 
     memset(&fields, 0, sizeof fields);
 
-    fields.flags = BLE_HS_ADV_F_DISC_GEN |
-                   BLE_HS_ADV_F_BREDR_UNSUP;
+    // fields.flags = BLE_HS_ADV_F_DISC_GEN |
+    //                BLE_HS_ADV_F_BREDR_UNSUP;
 
     fields.svc_data_uuid16 = _svc_dat;
     fields.svc_data_uuid16_len = sizeof(_svc_dat);

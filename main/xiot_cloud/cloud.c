@@ -501,6 +501,7 @@ static void xcp_connect_cb(void *param, int is_connect)
             xcp_client_send(_global_iot_ctx, get_access_key);
             cJSON_Delete(get_access_key);
         }
+        device_timer_notify(get_xcp_client_ctx());
         reset_req_notify_all_timeout(10);
         joyinside_set_event(JOYINSIDE_EVENT_XIOT_CLOUD_CONNECTED);
     } else {

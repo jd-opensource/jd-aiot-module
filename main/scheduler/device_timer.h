@@ -1,6 +1,8 @@
 #ifndef __DEVICE_TIMER_H__
 #define __DEVICE_TIMER_H__
 
+#include <stdbool.h>
+
 #include "esp_err.h"
 
 typedef struct timer_prop{

@@ -27,6 +27,11 @@ void req_notify_all(int sec);
 
 void device_timer_write(const char *id, int siid, int piid, xiot_prop_val_t *val, xiot_prop_result_t *result);
 void timer_prop_read(const char *id, int siid, int piid, xiot_prop_result_t *result);
+
+void device_timer_notify(void *ctx); 
+
+void timer_prop_notify_set(int piid, xiot_prop_val_t *val);
+
 #ifdef __cplusplus
 }
 #endif
