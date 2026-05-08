@@ -95,8 +95,8 @@ void start_advertise(void)
     char *name;
     int rc;
 
-    fields.flags = BLE_HS_ADV_F_DISC_GEN |
-                   BLE_HS_ADV_F_BREDR_UNSUP;
+    // fields.flags = BLE_HS_ADV_F_DISC_GEN |
+    //                BLE_HS_ADV_F_BREDR_UNSUP;
 
     if (_svc_dat[0] == '\0') {
         hal_log_err("svc_dat is NULL");

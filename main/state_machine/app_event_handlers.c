@@ -372,6 +372,9 @@ static uint8_t g_adv_running = 0;
 static void config_mode_timeout(void *p) 
 {
     hal_log_warn("ble pairing timeout!, trigger SYSTEM_EVENT_BLE_NETWORK_TIMEOUT event");
+    if (wifi_manager_clear_config()) {
+        hal_log_err("wifi_manager_clear_config failed");
+    }
     event_manager_post_event(SYSTEM_EVENT_BLE_NETWORK_TIMEOUT, NULL, 0, portMAX_DELAY);
 }
 static void config_mode_start(int timeout)
@@ -405,6 +408,7 @@ static void config_mode_stop(void)
         evloop_timer_cancel(get_global_evloop(), g_netconfig_timer);
         g_netconfig_timer = 0;
     }
+    
 }
 
 static int _g_ble_init = 0;

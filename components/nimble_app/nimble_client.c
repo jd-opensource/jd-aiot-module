@@ -95,6 +95,10 @@ static bool check_target_service(const uint8_t *adv_data, uint8_t adv_len)
 
     uint8_t field_type = adv_data[i + 1];
 
+    if (field_len > 10) {
+        return false;
+    }
+
     /* 检查完整的16位服务UUID列表 */
     if (field_type == 0x16 && field_len >= 3) {
         uint16_t uuid = (adv_data[3] << 8) | adv_data[2];
@@ -132,7 +136,7 @@ static int check_server_mac(const uint8_t *adv_data, uint8_t adv_len)
         hal_log_err("adv_data is null or adv_len is less than 3");
         return 0;
     }
-
+#if 0
     if (adv_data[5] == server_mac[0] &&
         adv_data[6] == server_mac[1] &&
         adv_data[7] == server_mac[2] &&
@@ -144,6 +148,24 @@ static int check_server_mac(const uint8_t *adv_data, uint8_t adv_len)
                         server_mac[3], server_mac[4], server_mac[5]);
             return 1;
     }
+#endif
+    const uint8_t *mac_addr = nimble_app_get_mac_address();
+    if (!mac_addr) {
+        hal_log_err("nimble_app_get_mac_address Failed");
+        return 0;
+    }
+    if (adv_data[5] == mac_addr[0] &&
+        adv_data[6] == mac_addr[1] &&
+        adv_data[7] == mac_addr[2] &&
+        adv_data[8] == mac_addr[3] &&
+        adv_data[9] == mac_addr[4] &&
+        adv_data[10] == mac_addr[5]) {
+            hal_log_info("Connect to bind device:%02x:%02x:%02x:%02x:%02x:%02x",
+                        mac_addr[0], mac_addr[1], mac_addr[2], 
+                        mac_addr[3], mac_addr[4], mac_addr[5]);
+            return 1;
+    }
+
     return 0;
 }
 
@@ -367,6 +389,7 @@ static int custom_subscribe_cb(uint16_t conn_handle, const struct ble_gatt_error
         hal_log_err("写操作失败: %d", error->status);
     }
 
+#if 0
     if (is_bind_request) {
         is_bind_request = false;
         if (!init_packet_sent) {
@@ -381,6 +404,7 @@ static int custom_subscribe_cb(uint16_t conn_handle, const struct ble_gatt_error
             }
         }
     }
+#endif
 
     int rc = ble_gattc_exchange_mtu(conn_handle, exchange_mtu_cb, NULL);
     if (rc != 0) {
@@ -403,6 +427,20 @@ static int exchange_mtu_cb(uint16_t conn_handle, const struct ble_gatt_error *er
 {
     if (error->status == 0) {
         hal_log_info("MTU交换成功, 新MTU: %d", mtu);
+        if (is_bind_request) {
+            is_bind_request = false;
+            if (!init_packet_sent) {
+                init_packet_retry_count = 0;
+                int rc = send_init_packet();
+                if (rc == 0) {
+                    init_packet_sent = true;
+                    // set kv_bind_status
+                } else {
+                    hal_log_err("retry_init_packet_task start");
+                    xTaskCreate(retry_init_packet_task, "bind_retry_init", 1024, NULL, 5, NULL);
+                }
+            }
+        }
     } else {
         hal_log_err("MTU交换失败: %d", error->status);
     }
@@ -560,7 +598,7 @@ int nimble_client_connect_to_device(const ble_addr_t *addr)
     conn_params.min_ce_len = 0;
     conn_params.max_ce_len = 0;
 
-    int rc = ble_gap_connect(BLE_OWN_ADDR_PUBLIC, addr, 30000, &conn_params, 
+    int rc = ble_gap_connect(BLE_OWN_ADDR_PUBLIC, addr, 3000, &conn_params, 
                             nimble_client_handle_gap_event, NULL);
     if (rc != 0) {
         hal_log_err("Connect Failed: %d", rc);

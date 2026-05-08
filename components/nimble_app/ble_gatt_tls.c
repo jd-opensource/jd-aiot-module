@@ -644,7 +644,7 @@ int nimble_server_gap_event(struct ble_gap_event *event, void *arg)
         /* 重置GATT TLS连接句柄 */
         ble_gatt_tls_reset_connection();
         
-        if (!GET_FLAGS(ALWAYS_RUN_BIT) && !GET_FLAGS(HAS_CONFIGERED)) {
+        if (GET_FLAGS(ALWAYS_RUN_BIT) && GET_FLAGS(HAS_CONFIGERED)) {
             /* 服务器连接断开，重新开始广播 */
             start_advertise();
         }
