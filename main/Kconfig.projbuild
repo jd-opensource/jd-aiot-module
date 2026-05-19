@@ -26,3 +26,13 @@ endchoice
 
 endmenu
 
+menu "Joyinside LCD"
+
+    config JOYINSIDE_LCD_NV3002B_ENABLE
+        bool "Enable NV3002B LCD"
+        default y
+        help
+            Initialize the fixed NV3002B/NV3022B LCD hardware during boot.
+
+endmenu
+

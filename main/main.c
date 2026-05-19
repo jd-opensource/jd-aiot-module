@@ -10,6 +10,7 @@
 #include <esp_system.h>
 #include <nvs_flash.h>
 #include <esp_mac.h>
+#include <esp_partition.h>
 
 #include "freertos/freertos.h"
 #include "freertos/task.h"
@@ -21,6 +22,8 @@
 #include "esp_efuse.h"
 
 #include "esp_spiffs.h"
+#include "esp_ota_ops.h"
+#include "esp_image_format.h"
 
 #define _USE_MATH_DEFINES
 #include <math.h>
@@ -37,6 +40,7 @@
 
 //#include "esp_board_init.h"
 #include "board.h"
+#include "lcd_nv3002b.h"
 
 #include "ws_connect.h"
 
@@ -146,11 +150,19 @@ static void flash_mount_init()
     size_t total = 0, used = 0;
     ret = esp_spiffs_info(voice_conf.partition_label, &total, &used);
     if (ret == ESP_OK) {
-        joyinside_log_info("Partition %s size: total: %d, used: %d", voice_conf.partition_label, total, used);
+        joyinside_log_info("Partition %s size: total: %d, used: %d, free: %d",
+                           voice_conf.partition_label,
+                           total,
+                           used,
+                           total - used);
     }
     ret = esp_spiffs_info(mcu_conf.partition_label, &total, &used);
     if (ret == ESP_OK) {
-        joyinside_log_info("Partition %s size: total: %d, used: %d", mcu_conf.partition_label, total, used);
+        joyinside_log_info("Partition %s size: total: %d, used: %d, free: %d",
+                           mcu_conf.partition_label,
+                           total,
+                           used,
+                           total - used);
     }
 
 #ifdef CONFIG_VENDOR_MEILING
@@ -1082,6 +1094,15 @@ void app_main(void)
 
     board_init();
     board_start();
+    esp_err_t lcd_ret = lcd_nv3002b_init();
+    if (lcd_ret != ESP_OK) {
+        joyinside_log_warn("NV3002B init failed: %s", esp_err_to_name(lcd_ret));
+    } else {
+        lcd_ret = lcd_nv3002b_show_hello();
+        if (lcd_ret != ESP_OK) {
+            joyinside_log_warn("NV3002B hello display failed: %s", esp_err_to_name(lcd_ret));
+        }
+    }
 
     cJSON_Hooks hooks = {
         .malloc_fn = psram_malloc,

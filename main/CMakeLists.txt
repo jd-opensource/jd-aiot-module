@@ -27,6 +27,8 @@ idf_component_register(
         "scheduler/device_timer.c"
         "scheduler/timer_scheduler.c"
         "hardware/board.c"
+        "hardware/lcd_nv3002b.c"
+        "../third_party/images/demo_rgb565.c"
         "opus_encodec_decodec.c"
         "task_monitor.c"
         "audio/audio.c"
@@ -40,4 +42,5 @@ idf_component_register(
         "./scheduler"
         "./hardware"
         "./audio"
+        "../third_party/images"
 )

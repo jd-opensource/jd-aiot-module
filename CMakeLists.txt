@@ -9,6 +9,7 @@ if (NOT RELEASE)
 endif()
 
 add_compile_options("-Wno-format")
+add_compile_options("-Wno-unused-label")
 
 project(joyinside-demo)
 
