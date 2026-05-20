@@ -23,6 +23,7 @@ idf_component_register(
         "uart_protocol/spec_protocol.c"
         "uart_protocol/protocol.c"
         "uart_protocol/xmodem_ota.c"
+        "uart_protocol/cias_uart_codec.c"
         "uart_protocol/Factory/uart_factory.c"
         "scheduler/device_timer.c"
         "scheduler/timer_scheduler.c"

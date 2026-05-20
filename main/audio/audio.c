@@ -13,6 +13,10 @@
 #include "board.h"
 #include "opus_encodec_decodec.h"
 
+#ifdef CONFIG_USE_US673_UART_CODEC
+#include "cias_uart_codec.h"
+#endif
+
 #include "elastic_pcm_buffer.h"
 #include "esp_ae_eq.h"
 
@@ -172,12 +176,18 @@ void audio_finish()
 
 static esp_err_t audio_io_read_cb(uint8_t *data, int data_size, void *ctx)
 {
+#ifdef CONFIG_USE_US673_UART_CODEC
+    return ESP_OK;
+#endif
     return board_input_data((int16_t *)data, data_size);
 }
 
 
 static esp_err_t audio_io_write_cb(uint8_t *data, int data_size, void *ctx)
 {
+#ifdef CONFIG_USE_US673_UART_CODEC
+    return ESP_OK;
+#endif
     #if 0
     static uint64_t _g_time = 0;
     uint64_t t = joyinside_get_tick_ms();
@@ -242,6 +252,9 @@ static esp_err_t pcm_output_cb(void *ctx, const void *data, size_t size,
 
 int audio_init()
 {
+#ifdef CONFIG_USE_US673_UART_CODEC
+    return JOYINSIDE_ERR_OK;
+#endif
     if (_g_audio) {
         return JOYINSIDE_ERR_OK;
     }
@@ -478,6 +491,9 @@ bool app_audio_play_prompt_wav(const char *uri)
 
 bool app_audio_play(uint8_t *bin, int len)
 {
+#ifdef CONFIG_USE_US673_UART_CODEC
+    return false;
+#endif
     //joyinside_log_debug("app_audio_play len: %d", len);
     //board_output_data((int16_t *)bin, len);
     //audio_feeder_feed_data(_g_audio->feeder, bi/Users/jiangxin.150/source/joyinside-esp32s3/managed_components/78__esp-opus/src/opus_encoder.cn, len);

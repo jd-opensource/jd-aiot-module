@@ -1,0 +1,152 @@
+#ifndef _CIAS_UART_CODEC_H_
+#define _CIAS_UART_CODEC_H_
+
+#include <stdint.h>
+#include <stdbool.h>
+
+// CIAS协议帧定义
+#define CIAS_STANDARD_MAGIC     0x5A5AA5A5  // 小端序线上: A5 A5 5A 5A
+#define CIAS_MAX_DATA_LEN       1024        // 单帧最大数据长度
+#define CIAS_FRAME_BUF_LEN      (CIAS_MAX_DATA_LEN + 16) // 帧头+数据
+#define ENCODE_DATA_MAX_LEN     256         // 单个opus编码包最大长度(上行40B,下行60ms帧~150B)
+
+// 帧结构(16字节帧头 + N字节数据), 小端序
+#pragma pack(1)
+typedef struct {
+    uint32_t magic;       // 帧标识头, 固定0x5A5AA5A5
+    uint16_t checksum;    // 校验和(只校验数据部分)
+    uint16_t type;        // 指令类型
+    uint16_t len;         // 数据长度
+    uint16_t version;     // 版本信息
+    uint32_t fill_data;   // 填充数据(标识数据类型)
+} cias_standard_head_t;
+#pragma pack()
+
+// 填充数据类型
+typedef enum {
+    DEF_FILL            = 0x12345678,
+    SPEAK_FILL          = 0x12345677,
+    INVAILD_SPEAK_FILL  = 0x12345666,
+    MUSIC_START_FILL    = 0x12345699,
+    MP3_FILL            = 0x12345688,
+    M4A_FILL            = 0x123456aa,
+    WAV_FILL            = 0x123456bb,
+    REPEAT_FILL         = 0x123456ab,
+} cias_fill_type_t;
+
+// 语音数据相关命令
+#define BYLE_CODEC_LOCAL_ASR_RESULT_NOTIFY         0x0101
+#define BYLE_CODEC_WAKE_UP                         0x0102
+#define BYLE_CODEC_VAD_END                         0x0103
+#define BYLE_CODEC_SKIP_INVAILD_SPEAK              0x0104
+#define BYLE_CODEC_PCM_MIDDLE                      0x0105  // opus编码数据包(US673->ESP32)
+#define BYLE_CODEC_PCM_FINISH                      0x0106
+#define BYLE_CODEC_PCM_IDLE                        0x0107
+#define BYLE_CODEC_VAD_START                       0x0108
+#define BYLE_CODEC_EXIT_WAKE_UP                    0x0109
+#define BYLE_CODEC_SET_VAD_SENSITIVITY             0x010A
+#define BYLE_CODEC_VAD_START_BY_KEY                0x010B
+#define BYLE_CODEC_VAD_END_BY_KEY                  0x010C
+#define BYLE_CODEC_SET_AUDIO_EXIT_WAKE_UP          0x010D
+#define BYLE_CODEC_PCM_DENOISE_ENABLE              0x010E
+#define BYLE_CODEC_SET_VAD_FILTER_FRAME            0x010F
+#define BYLE_CODEC_SET_VAD_SENSITIVITY_ACITVE_LENTH 0x0110
+#define BYLE_CODEC_SET_VAD_START_MAX_TIMEOUT       0x0111
+#define BYLE_CODEC_SET_PLAY_VOICE_ID               0x0112
+#define BYLE_CODEC_SET_WAKE_UP_CONTINUE_TIME       0x0113
+#define BYLE_CODEC_SET_ENTER_WAKE_UP               0x0114
+#define BYLE_CODEC_SET_INTERACTION_NULTI_ROUND_ENABLE 0x0115
+#define BYLE_CODEC_UPLOAD_PLAY_FULL_DUPLEX_EANBLE  0x0116
+#define BYLE_CODEC_SET_AUDIO_VOLUME                0x0117
+#define BYLE_CODEC_SET_AUDIO_COMPRESS_TYPE         0x0118
+#define BYLE_CODEC_SET_VOLUME_MUTE_STATE           0x0119
+#define BYLE_CODEC_SET_AUDIO_START_RECORD          0x011A
+#define BYLE_CODEC_SET_AUDIO_STOP_RECORD           0x011B
+#define BYLE_CODEC_SET_CLOUD_ANS_TIMEOUT_EXIT      0x011C
+#define BYLE_CODEC_SET_ENC_TYPE                    0x011D
+#define BYLE_CODEC_SET_DEC_TYPE                    0x011E
+#define BYLE_CODEC_GET_DEC_ENC_TYPE                0x011F
+
+// 网络播放命令
+#define BYLE_CODEC_NET_PLAY_START_CODEC            0x0201
+#define BYLE_CODEC_NET_PLAY_PAUSE                  0x0202
+#define BYLE_CODEC_NET_PLAY_RESUME                 0x0203
+#define BYLE_CODEC_NET_PLAY_STOP                   0x0204
+#define BYLE_CODEC_NET_PLAY_RESTART                0x0205
+#define BYLE_CODEC_NET_PLAY_NEXT                   0x0206
+#define BYLE_CODEC_NET_PLAY_LOCAL_TTS              0x0207
+#define BYLE_CODEC_NET_PLAY_END                    0x0208
+#define BYLE_CODEC_NET_PLAY_RECONECT_URL           0x0209
+#define BYLE_CODEC_PLAY_DATA_GET                   0x020a
+#define BYLE_CODEC_PLAY_DATA_RECV                  0x020b  // ESP32->US673 下发opus解码数据
+#define BYLE_CODEC_PLAY_DATA_END                   0x020c  // ESP32->US673 数据结束
+#define BYLE_CODEC_PLAY_TTS_END                    0x020d
+#define BYLE_CODEC_PLAY_EMPTY                      0x020e
+#define BYLE_CODEC_PLAY_NEXT                       0x020f
+#define BYLE_CODEC_PLAYING_TTS                     0x0210
+#define BYLE_CODEC_PLAY_RESUME_ERRO                0x0211
+#define BYLE_CODEC_PLAY_LAST                       0x0212
+#define BYLE_CODEC_PLAY_AUDIO_SIZE                 0x0213
+#define BYLE_CODEC_PLAY_AUDIO_TYPE                 0x0214
+#define BYLE_CODEC_SET_AUDIO_PLAY_MODE             0x0215
+#define BYLE_CODEC_VAD_START_STOP_PLAY             0x0216
+
+// 物联网/音量控制
+#define BYLE_CODEC_QCLOUD_IOT_CMD                  0x0301
+#define BYLE_CODEC_NET_VOLUME                      0x0302
+#define BYLE_CODEC_LOCAL_VOLUME                    0x0303
+#define BYLE_CODEC_VOLUME_INC                      0x0304
+#define BYLE_CODEC_VOLUME_DEC                      0x0305
+#define BYLE_CODEC_VOLUME_MAX                      0x0306
+#define BYLE_CODEC_VOLUME_MINI                     0x0307
+
+// 网络配置
+#define BYLE_CODEC_ENTER_NET_CONFIG                0x0401
+#define BYLE_CODEC_NET_CONFIGING                   0x0402
+#define BYLE_CODEC_EXIT_NET_CONFIG                 0x0403
+#define BYLE_CODEC_INIT_SMARTCONFIG                0x0404
+#define BYLE_CODEC_WIFI_DISCONNECTED               0x0405
+#define BYLE_CODEC_WIFI_CONNECTED                  0x0406
+#define BYLE_CODEC_GET_PROFILE                     0x0407
+#define BYLE_CODEC_NEED_PROFILE                    0x0408
+#define BYLE_CODEC_CLOUD_CONNECTED                 0x0409
+#define BYLE_CODEC_CLOUD_DISCONNECTED              0x040a
+#define BYLE_CODEC_NET_CONFIG_SUCESS               0x040b
+#define BYLE_CODEC_NET_CONFIG_FALI                 0x040c
+#define BYLE_CODEC_NET_CONFIG_CLEAN                0x040d
+
+// 系统状态
+#define BYLE_CODEC_CIAS_AUDIO_SYS_READY            0x0601
+#define BYLE_CODEC_CIAS_AUDIO_SYS_ERR              0x0602
+#define BYLE_CODEC_CIAS_AUDIO_RST                  0x0603
+
+// 初始化与收发接口
+void cias_uart_codec_init(void);
+void cias_uart_codec_deinit(void);
+
+// 注册唤醒回调(US673唤醒时调用)
+void cias_register_wake_up_callback(void (*cb)(int, void *));
+
+// 发送CIAS帧
+void cias_message_send(uint16_t cmd, cias_fill_type_t type, int len, const uint8_t *buf);
+
+// 发送opus解码数据给US673播放
+void cias_send_play_data(const uint8_t *opus_data, int len);
+// 通知US673开始播放(云端下发TTS前调用)
+void cias_send_play_start(void);
+// 通知US673播放数据结束
+void cias_send_play_data_end(void);
+
+// 重置下行播放数据缓冲
+void cias_play_data_reset(void);
+
+// 获取opus编码数据(US673录音上传的), 阻塞读取, 返回实际读取长度, 0=超时
+int cias_recv_encode_data(uint8_t *buf, int buf_len, int timeout_ms);
+
+// 查询是否有编码数据可读
+bool cias_has_encode_data(void);
+
+// 重置编码数据缓冲
+void cias_encode_data_reset(void);
+
+#endif // _CIAS_UART_CODEC_H_

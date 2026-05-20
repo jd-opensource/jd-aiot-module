@@ -1,0 +1,5 @@
+build
+managed_components
+!managed_components/espressif__esp-sr/**
+temp_code
+dependencies.lock

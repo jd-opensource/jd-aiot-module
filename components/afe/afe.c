@@ -62,16 +62,27 @@ typedef struct {
 
 static afe_data_t *_g_afe = NULL;
 
+#ifdef CONFIG_USE_US673_UART_CODEC
+static uint8_t _g_talk_status = 0;
+#endif
+
 extern bool multi_dialogue_is_enable();
 
 int get_talk_status()
 {
+#ifdef CONFIG_USE_US673_UART_CODEC
+    return _g_talk_status;
+#endif
     return _g_afe?_g_afe->talk:0;
 }
 
 void set_talk_status(uint16_t talk)
 {
     joyinside_log_info(">>>>>>>>set talk status: %d", talk);
+#ifdef CONFIG_USE_US673_UART_CODEC
+    _g_talk_status = talk ? 1 : 0;
+    return;
+#endif
     if ( !_g_afe ) {
         return;
     }
@@ -93,6 +104,9 @@ void set_talk_status(uint16_t talk)
 
 void afe_enable(bool enable)
 {
+#ifdef CONFIG_USE_US673_UART_CODEC
+    return;
+#endif
     if (!_g_afe) {
         return;
     }
@@ -274,6 +288,9 @@ void v_detect_Task(void *arg)
 
 void afe_init(afe_status_cb_t status_cb, void *user_ptr)
 {
+#ifdef CONFIG_USE_US673_UART_CODEC
+    return;
+#endif
     if (!_g_afe) {
         _g_afe = (afe_data_t *)malloc(sizeof(afe_data_t));
         if (!_g_afe) {

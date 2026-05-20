@@ -127,6 +127,10 @@ static esp_codec_dev_vol_map_t volume_maps[] = {
 
 joyinside_err_t board_init() 
 {
+#ifdef CONFIG_USE_US673_UART_CODEC
+    joyinside_log_info("Board init skipped (US673 UART codec mode)");
+    return JOYINSIDE_OK;
+#endif
     if (_g_board) 
         return JOYINSIDE_OK;
 
@@ -406,6 +410,10 @@ void board_finish() {
 
 
 int board_start() {
+#ifdef CONFIG_USE_US673_UART_CODEC
+    joyinside_log_info("Board start skipped (US673 UART codec mode)");
+    return JOYINSIDE_OK;
+#endif
     if (!_g_board) {
         return JOYINSIDE_ERR_NOT_INIT;
     }
@@ -422,6 +430,9 @@ int board_start() {
 }
 
 void board_set_output_volume(int volume) {
+#ifdef CONFIG_USE_US673_UART_CODEC
+    return;
+#endif
     _g_board->output_volume = volume;
     if (_g_board->output_dev) {
         esp_codec_dev_set_out_vol(_g_board->output_dev, volume);
@@ -430,6 +441,10 @@ void board_set_output_volume(int volume) {
 
 void board_get_output_volume(int *volume) {
 
+#ifdef CONFIG_USE_US673_UART_CODEC
+    if (volume) *volume = 0;
+    return;
+#endif
     if (!volume) {
         return;
     }
@@ -511,6 +526,9 @@ bool board_is_enable()
 }
 
 void board_enable(bool enable) {
+#ifdef CONFIG_USE_US673_UART_CODEC
+    return;
+#endif
     board_enable_output(enable);
     board_enable_input(enable);
 }

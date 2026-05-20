@@ -259,7 +259,7 @@ static void *xcp_client_thread(void *p)
                 ctx->socket_err = 1;
             } else if (ret > 0) {
                 ctx->recv_buf[ret] = 0;
-                hal_log_warn("recv(%d):%s", ret, ctx->recv_buf);
+                //hal_log_warn("recv(%d):%s", ret, ctx->recv_buf);
                 xiot_cloud_msg_t *cloud_msg = xiot_cloud_msg_parse((char *)ctx->recv_buf, ret);
                 if (cloud_msg) {
                     ret = _cloud_msg_pre_process(ctx, cloud_msg);
@@ -339,7 +339,7 @@ int xcp_client_send_raw(void *p, const uint8_t *data, int len)
     pthread_mutex_lock(&ctx->mux);
     if (ctx->running && ctx->connected && !ctx->socket_err) {
         ret = xcp_write(ctx->xcp, data, len, WS_CLIENT_SEND_TIMEOUT);
-        hal_log_verbose("(%d.%d) %s", len, ret, data);
+        //hal_log_verbose("(%d.%d) %s", len, ret, data);
         if (ret != 0) {
             ctx->socket_err = 1;
             hal_log_err("ws client send err");

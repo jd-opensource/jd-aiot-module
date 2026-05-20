@@ -54,6 +54,10 @@
 
 #include "opus_encodec_decodec.h"
 
+#ifdef CONFIG_USE_US673_UART_CODEC
+#include "cias_uart_codec.h"
+#endif
+
 #include "version.h"
 
 
@@ -249,12 +253,12 @@ static void wake_up_process(int state, void *arg)
 
 void print_mem(char *msg)
 {
-    joyinside_log_info("%s meminfo: free(internal: %u, %u %u), largets(%u), stack(%u).", msg,
-            heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
-            heap_caps_get_free_size(MALLOC_CAP_8BIT), 
-            esp_get_free_heap_size(),
-            heap_caps_get_largest_free_block(MALLOC_CAP_8BIT),
-            uxTaskGetStackHighWaterMark(NULL));
+    //joyinside_log_info("%s meminfo: free(internal: %u, %u %u), largets(%u), stack(%u).", msg,
+    //        heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+    //        heap_caps_get_free_size(MALLOC_CAP_8BIT), 
+    //        esp_get_free_heap_size(),
+    //        heap_caps_get_largest_free_block(MALLOC_CAP_8BIT),
+     //       uxTaskGetStackHighWaterMark(NULL));
 }
 
 extern void print_tasks_info(void);
@@ -343,7 +347,9 @@ extern void joyinside_cloud_status(int state, void *usr_ptr);
 
 static void wifi_connect_start(int event, void *params)
 {
+#ifndef CONFIG_USE_US673_UART_CODEC
     afe_init(afe_status_process, NULL);
+#endif
     wifi_manager_init();  
     joyinside_cloud_init(joyinside_cloud_status, NULL);
     joyinside_iot_cloud_init();    
@@ -1127,10 +1133,18 @@ void app_main(void)
     }
     #endif
 
+#ifndef CONFIG_USE_US673_UART_CODEC
     afe_init(afe_status_process, NULL);
+#endif
     wifi_manager_init();
     joyinside_event_register(JOYINSIDE_WAKEUP_EVENT, wake_up_process, NULL);
+#ifndef CONFIG_USE_US673_UART_CODEC
     opus_init();
+#endif
+#ifdef CONFIG_USE_US673_UART_CODEC
+    cias_uart_codec_init();
+    cias_register_wake_up_callback(wake_up_process);
+#endif
     uart_init();
     uart_handler();
 
@@ -1193,7 +1207,9 @@ void audio_enable(bool enable)
     if (_global) {
         _global->audio_enable = enable;
     }
+#ifndef CONFIG_USE_US673_UART_CODEC
     afe_enable(enable);
+#endif
     board_enable(enable);
     
     #if 0

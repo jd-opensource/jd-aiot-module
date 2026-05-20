@@ -78,7 +78,7 @@ static void global_timer_callback(void *arg)
     LL_FOREACH_SAFE(call_head, t, tmp) {
         t->next = t->prev = NULL;
         if (t->fn) {
-            joyinside_log_verbose("Run the timer(%s)..", t->name);
+            //joyinside_log_verbose("Run the timer(%s)..", t->name);
             t->fn(t, t->params);
         }
     }

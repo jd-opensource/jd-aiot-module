@@ -36,6 +36,10 @@
 
 #include "opus_encodec_decodec.h"
 
+#ifdef CONFIG_USE_US673_UART_CODEC
+#include "cias_uart_codec.h"
+#endif
+
 #define JOYINSDIE_CONNECT_TIMEOUT_MS (5*1000)
 
 #define WS_FRAME_MAX (16*1024)
@@ -368,7 +372,6 @@ static void joyinside_ws_data_process(esp_websocket_event_data_t *data)
         }
         break;
     case WS_TRANSPORT_OPCODES_BINARY: //0x02: //bin frame
-        
         if (data->payload_len > WS_FRAME_MAX) {
             joyinside_log_err("The ws binary frame too large(%d > %d), drop it.", data->payload_len, WS_FRAME_MAX);
             return;
@@ -379,14 +382,25 @@ static void joyinside_ws_data_process(esp_websocket_event_data_t *data)
         static uint64_t _p_t = 0;
         uint64_t t = joyinside_get_timestamp_ms();
         if (t - _p_t > 60 ) {
-            joyinside_log_debug(">>>>>>>. audio recv limit: prev frame: %llu, curret frame: %llu, limit: %llu", 
+            joyinside_log_debug(">>>>>>>>. audio recv limit: prev frame: %llu, curret frame: %llu, limit: %llu", 
             _p_t, t,  t - _p_t  );
         }
         _p_t = t;
         }
         #endif
+#ifdef CONFIG_USE_US673_UART_CODEC
+        {
+        static uint32_t _bin_recv_count = 0;
+        _bin_recv_count++;
+        if (_bin_recv_count <= 3 || _bin_recv_count % 100 == 0) {
+            joyinside_log_info("<WS> recv binary #%u, len=%d", _bin_recv_count, data->data_len);
+        }
+        }
+        cias_send_play_data((const uint8_t *)data->data_ptr, data->data_len);
+#else
         //joyinside_log_printf_hex(JOYINSIDE_LOG_LEVEL_DEBUG, data->data_ptr, data->data_len);
         opus_decodec_frame(data->data_ptr, data->data_len);
+#endif
         _g_joyinside->bin_recv_count += data->data_len;
         
         joyinside_timer_reset(_g_joyinside->disconnect_timer, 
@@ -553,7 +567,11 @@ int joyinside_cloud_disconnect(int wait, int notify)
         return JOYINSIDE_ERR_FAIL;
     }
     joyinside_cloud_audio_send_stop();
+#ifdef CONFIG_USE_US673_UART_CODEC
+    cias_send_play_data_end();
+#else
     opus_encodec_queue_reset();
+#endif
     _g_joyinside->disconnect_notify = notify;    
     set_status(JOYINSIDE_AI_CLOUD_STATE_WANT_CLOSE);
     
@@ -685,6 +703,7 @@ static void joyinside_cloud_send_task(void *arg)
     int err = 0;
     uint64_t send = 0;
     QueueHandle_t send_queue = NULL;
+#ifndef CONFIG_USE_US673_UART_CODEC
     while ( _g_joyinside->running ) {
         send_queue = opus_get_encodec_queue();
         if (!send_queue) {
@@ -694,6 +713,7 @@ static void joyinside_cloud_send_task(void *arg)
             break;
         }
     }
+#endif
     int olen = 0;
     while (_g_joyinside->running ) {
 
@@ -708,6 +728,22 @@ static void joyinside_cloud_send_task(void *arg)
             continue;
         }
 
+#ifdef CONFIG_USE_US673_UART_CODEC
+        olen = cias_recv_encode_data(opus, OPUS_FRAM_MAX, 100);
+        if (olen > 0) {
+            if (joyinside_ws_write_bin(opus, olen) == JOYINSIDE_OK) {
+                _g_joyinside->bin_send_count += olen;
+                if (send++ % 100 == 0) {
+                    joyinside_log_debug("Ws send audio bin frame: %llu", send);
+                }
+            } else {
+                if ( !joyinside_cloud_is_conneced() ) {
+                    xEventGroupClearBits(_g_joyinside->event, AUDIO_SEND_EVENT_ID);
+                }
+                joyinside_log_warn("ws bin send failed. drop the opus data.");
+            }
+        }
+#else
         if ( xQueueReceive(send_queue, opus, portMAX_DELAY) == pdPASS) {
             olen = *(int*)opus;
 #if 1
@@ -733,6 +769,7 @@ static void joyinside_cloud_send_task(void *arg)
         } else {
             xEventGroupClearBits(_g_joyinside->event, AUDIO_SEND_EVENT_ID);
         }
+#endif
     }
 
 joyinside_cloud_send_task_end:
