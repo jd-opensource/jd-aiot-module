@@ -22,8 +22,9 @@
 #include "audio_message.h"
 #include "dev_info.h"
 
-#include "afe.h"
 #include "cJSON.h"
+
+#include "afe.h"
 
 //#include "joyinside_player.h"
 
@@ -34,11 +35,7 @@
 #include "joyinside_timer.h"
 #include "joyinside_time.h"
 
-#include "opus_encodec_decodec.h"
-
-#ifdef CONFIG_USE_US673_UART_CODEC
 #include "cias_uart_codec.h"
-#endif
 
 #define JOYINSDIE_CONNECT_TIMEOUT_MS (5*1000)
 
@@ -76,11 +73,6 @@ struct joyinside {
 
     joyinside_timer_t *disconnect_timer;
     int disconnect_timeout;
-
-    uint64_t bin_recv_count;
-    uint64_t bin_send_count;
-
-    uint64_t talk_start_time;
 
 
 };
@@ -388,20 +380,7 @@ static void joyinside_ws_data_process(esp_websocket_event_data_t *data)
         _p_t = t;
         }
         #endif
-#ifdef CONFIG_USE_US673_UART_CODEC
-        {
-        static uint32_t _bin_recv_count = 0;
-        _bin_recv_count++;
-        if (_bin_recv_count <= 3 || _bin_recv_count % 100 == 0) {
-            joyinside_log_info("<WS> recv binary #%u, len=%d", _bin_recv_count, data->data_len);
-        }
-        }
-        cias_send_play_data((const uint8_t *)data->data_ptr, data->data_len);
-#else
-        //joyinside_log_printf_hex(JOYINSIDE_LOG_LEVEL_DEBUG, data->data_ptr, data->data_len);
-        opus_decodec_frame(data->data_ptr, data->data_len);
-#endif
-        _g_joyinside->bin_recv_count += data->data_len;
+cias_send_play_data((const uint8_t *)data->data_ptr, data->data_len);
         
         joyinside_timer_reset(_g_joyinside->disconnect_timer, 
             _g_joyinside->disconnect_timeout);
@@ -438,8 +417,6 @@ static void joyinside_event_handler(void *handler_args, esp_event_base_t event_b
     switch (event_id) {
         case WEBSOCKET_EVENT_CONNECTED:
             joyinside_log_info("WebSocket已连接");
-            _g_joyinside->bin_recv_count = _g_joyinside->bin_send_count = 0;
-            _g_joyinside->talk_start_time = joyinside_get_timestamp_ms();
             _g_joyinside->is_connected = true;
             //esp_event_post(APP_JOYISNIDE_EVENTS, APP_EVENT_JOYINSIDE_CONNECTED, NULL, 0, portMAX_DELAY);
             joyinside_timer_reset(_g_joyinside->disconnect_timer, _g_joyinside->disconnect_timeout);
@@ -473,9 +450,6 @@ static void joyinside_event_handler(void *handler_args, esp_event_base_t event_b
             joyinside_cloud_audio_send_stop();
             _g_joyinside->is_connected = false;
 
-            joyinside_log_info("This talk recv bin %llu Bytes, send bin %llu Bytes, time %llums", 
-                    _g_joyinside->bin_recv_count, _g_joyinside->bin_send_count, joyinside_get_timestamp_ms() - _g_joyinside->talk_start_time);
-            
             //joyinside_log_debug(">>>>>> _g_joyinside->disconnect_notify: %d", _g_joyinside->disconnect_notify);
             #ifndef CONFIG_VENDOR_MEILING
             _g_joyinside->disconnect_notify = -1;
@@ -567,11 +541,7 @@ int joyinside_cloud_disconnect(int wait, int notify)
         return JOYINSIDE_ERR_FAIL;
     }
     joyinside_cloud_audio_send_stop();
-#ifdef CONFIG_USE_US673_UART_CODEC
     cias_send_play_data_end();
-#else
-    opus_encodec_queue_reset();
-#endif
     _g_joyinside->disconnect_notify = notify;    
     set_status(JOYINSIDE_AI_CLOUD_STATE_WANT_CLOSE);
     
@@ -701,19 +671,6 @@ static void joyinside_cloud_send_task(void *arg)
     }
 
     int err = 0;
-    uint64_t send = 0;
-    QueueHandle_t send_queue = NULL;
-#ifndef CONFIG_USE_US673_UART_CODEC
-    while ( _g_joyinside->running ) {
-        send_queue = opus_get_encodec_queue();
-        if (!send_queue) {
-            vTaskDelay(pdMS_TO_TICKS(1000*10));
-            continue;
-        }  else {
-            break;
-        }
-    }
-#endif
     int olen = 0;
     while (_g_joyinside->running ) {
 
@@ -728,14 +685,9 @@ static void joyinside_cloud_send_task(void *arg)
             continue;
         }
 
-#ifdef CONFIG_USE_US673_UART_CODEC
         olen = cias_recv_encode_data(opus, OPUS_FRAM_MAX, 100);
         if (olen > 0) {
             if (joyinside_ws_write_bin(opus, olen) == JOYINSIDE_OK) {
-                _g_joyinside->bin_send_count += olen;
-                if (send++ % 100 == 0) {
-                    joyinside_log_debug("Ws send audio bin frame: %llu", send);
-                }
             } else {
                 if ( !joyinside_cloud_is_conneced() ) {
                     xEventGroupClearBits(_g_joyinside->event, AUDIO_SEND_EVENT_ID);
@@ -743,33 +695,6 @@ static void joyinside_cloud_send_task(void *arg)
                 joyinside_log_warn("ws bin send failed. drop the opus data.");
             }
         }
-#else
-        if ( xQueueReceive(send_queue, opus, portMAX_DELAY) == pdPASS) {
-            olen = *(int*)opus;
-#if 1
-            if (joyinside_ws_write_bin(opus+sizeof(int), olen) == JOYINSIDE_OK) {
-                 _g_joyinside->bin_send_count += olen;
-                if (send++ % 100 == 0) {
-                    joyinside_log_debug("Ws send audio bin frame: %llu", send);
-                }
-            } else {
-                if ( !joyinside_cloud_is_conneced() ) {
-                    xEventGroupClearBits(_g_joyinside->event, AUDIO_SEND_EVENT_ID);
-                    //esp_websocket_client_stop();
-                }
-                joyinside_log_warn("ws bin send failed. drop the opus data.");
-            } 
-#else
-        if (audio_message_send(NULL, _g_joyinside->msg, opus+sizeof(int), (size_t)*(int*)opus) < 0) {
-            joyinside_log_warn("audio_message_send failed, drop the opus data.");
-            continue;
-        } 
-#endif
-           
-        } else {
-            xEventGroupClearBits(_g_joyinside->event, AUDIO_SEND_EVENT_ID);
-        }
-#endif
     }
 
 joyinside_cloud_send_task_end:

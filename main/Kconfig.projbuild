@@ -24,12 +24,5 @@ choice VENDOR_CHOICE
 
 endchoice
 
-config USE_US673_UART_CODEC
-    bool "Use US673 UART codec instead of local ADC/DAC"
-    default y
-    help
-        When enabled, audio input/output goes through US673 chip via UART (CIAS protocol)
-        instead of local ADC/DAC/I2S. AFE and local opus codec are not needed.
-
 endmenu
 

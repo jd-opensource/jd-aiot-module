@@ -96,7 +96,7 @@ static int verify_md5_checksum(void)
     }
 }
 
-extern void board_enable(bool enable);
+// todo: 关闭声音再重启防止杂音
 static void ota_thread(void *p)
 {
     const esp_partition_t *part = esp_ota_get_next_update_partition(NULL);
@@ -166,13 +166,13 @@ static void ota_thread(void *p)
         _ota_cb(_usr_data, OTA_STATE_SUCCESS, 0, 100);
         joyinside_log_info("ota success, wait system restart after 3 seconds");
         vTaskDelay(pdMS_TO_TICKS(3000));
-        board_enable(false);
+        // todo: 关闭声音再重启防止杂音
         esp_restart();
     } else {
         joyinside_log_err("ota fail, end exit");
         _ota_cb(_usr_data, OTA_STATE_FAIL, result, _percent);
         vTaskDelay(pdMS_TO_TICKS(3000));
-        board_enable(false);
+        // todo: 关闭声音再重启防止杂音
         esp_restart();
     }
 

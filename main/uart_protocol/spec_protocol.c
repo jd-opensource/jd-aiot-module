@@ -14,9 +14,8 @@
 #include "spec_protocol.h"
 
 #include "wifi_manager.h"
-//#include "esp_board_init.h"
-#include "board.h"
 #include "afe.h"
+#include "cias_uart_codec.h"
 
 #include "object_model.h"
 
@@ -450,9 +449,7 @@ void protocol_prop_notify(uint8_t *payload, uint16_t payload_len, void *user_dat
     vals[6].type = XIOT_PROPERTY_TYPE_INT8;
     vals[6].u = wifi_manager_get_rssi();
 
-    int vol = 0;
-    //esp_audio_get_play_vol(&vol);
-    board_get_output_volume(&vol);
+    int vol = 80; // US673 mode: default volume
     infos[7].did = global_get_did();
     infos[7].siid = AC_SRV_SPEAKER;
     infos[7].piid = AC_PIID_VOLUNE;
@@ -679,7 +676,7 @@ void protocol_prop_read(const char *id, xiot_query_read_prop_params_t *read_prop
                 (p_result->prop_result + p_result->index)->description = "OK";
                 (p_result->prop_result + p_result->index)->val.type = XIOT_PROPERTY_TYPE_UINT8;
                 //esp_audio_get_play_vol((int *)&((p_result->prop_result + p_result->index)->val.i)); 
-                board_get_output_volume((int *)&((p_result->prop_result + p_result->index)->val.i));
+                (p_result->prop_result + p_result->index)->val.i = 80; // US673 mode: default volume
                 p_result->index ++;
                 break;
             case AC_PIID_AUDIO_ENABLE:
@@ -689,7 +686,7 @@ void protocol_prop_read(const char *id, xiot_query_read_prop_params_t *read_prop
                 (p_result->prop_result + p_result->index)->status = 0;
                 (p_result->prop_result + p_result->index)->description = "OK";
                 (p_result->prop_result + p_result->index)->val.type = XIOT_PROPERTY_TYPE_BOOL;
-                (p_result->prop_result + p_result->index)->val.u = board_is_enable()?1:0;
+                (p_result->prop_result + p_result->index)->val.u = 1; // US673 mode: always enabled
                 p_result->index ++;
                 break;
             default:

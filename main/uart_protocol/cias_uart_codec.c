@@ -98,9 +98,16 @@ void cias_message_send(uint16_t cmd, cias_fill_type_t type, int len, const uint8
     uart_write_bytes(CIAS_UART_NUM, send_buf, total_len);
     xSemaphoreGive(_g_cias.tx_mutex);
 
-    // 0x020B是高频音频数据, 只打首帧; 其他命令正常打印
-    if (cmd != BYLE_CODEC_PLAY_DATA_RECV) {
-        joyinside_log_info("<CIAS> TX cmd=0x%04X, len=%d", cmd, len);
+    // 只打印控制命令, 音频数据命令(0x0201/0x020B)不打印
+    if (cmd != BYLE_CODEC_PLAY_DATA_RECV && cmd != BYLE_CODEC_NET_PLAY_START_CODEC) {
+        if (len > 0 && buf) {
+            char hex[128] = {0};
+            int hex_len = len > 16 ? 16 : len;
+            for (int i = 0; i < hex_len; i++) sprintf(hex + i*3, "%02X ", buf[i]);
+            joyinside_log_info("<CIAS> TX cmd=0x%04X, len=%d, data: %s", cmd, len, hex);
+        } else {
+            joyinside_log_info("<CIAS> TX cmd=0x%04X, len=%d", cmd, len);
+        }
     }
 
     free(send_buf);
@@ -121,19 +128,19 @@ void cias_send_play_data(const uint8_t *opus_data, int len)
     // 如果上一次TTS已播放完(不活跃), 新TTS来了需要重新发NET_PLAY_START
     if (!_play_active) {
         cias_send_play_start();
-        joyinside_log_info("<CIAS> new TTS session, send NET_PLAY_START");
+        //joyinside_log_info("<CIAS> new TTS session, send NET_PLAY_START");
         _play_active = true;
     }
     // 如果之前queue空过(US673可能已超时停止拉取), 重新触发拉取
     if (_play_queue_empty_logged) {
         cias_message_send(BYLE_CODEC_NET_PLAY_START_CODEC, DEF_FILL, 0, NULL);
-        joyinside_log_info("<CIAS> re-send NET_PLAY_START (US673 may have stopped pulling)");
+        //joyinside_log_info("<CIAS> re-send NET_PLAY_START (US673 may have stopped pulling)");
         _play_queue_empty_logged = false;
     }
     if (_play_first_frame) {
-        joyinside_log_info("<CIAS> first play data, len=%d, bytes: %02X %02X %02X %02X %02X %02X %02X %02X",
-            len, opus_data[0], opus_data[1], opus_data[2], opus_data[3],
-            opus_data[4], opus_data[5], opus_data[6], opus_data[7]);
+        //joyinside_log_info("<CIAS> first play data, len=%d, bytes: %02X %02X %02X %02X %02X %02X %02X %02X",
+        //    len, opus_data[0], opus_data[1], opus_data[2], opus_data[3],
+        //    opus_data[4], opus_data[5], opus_data[6], opus_data[7]);
         _play_first_frame = false;
     }
     _play_queue_empty_logged = false;
@@ -231,21 +238,16 @@ static void clear_wake_up(void)
 
 static void cias_command_handler(uint16_t cmd, const uint8_t *data, uint16_t len)
 {
-    // 控制命令全打印, 高频数据命令只打首帧
-    static bool _pcm_middle_logged = false;
-    static bool _play_data_get_logged = false;
-    if (cmd == BYLE_CODEC_PCM_MIDDLE) {
-        if (!_pcm_middle_logged) {
-            joyinside_log_info("<CIAS> RX PCM_MIDDLE (audio stream started), len=%d", len);
-            _pcm_middle_logged = true;
+    // 控制命令打印, 音频数据命令(PCM_MIDDLE/PLAY_DATA_GET)不打印
+    if (cmd != BYLE_CODEC_PCM_MIDDLE && cmd != BYLE_CODEC_PLAY_DATA_GET) {
+        if (len > 0 && data) {
+            char hex[128] = {0};
+            int hex_len = len > 16 ? 16 : len;
+            for (int i = 0; i < hex_len; i++) sprintf(hex + i*3, "%02X ", data[i]);
+            joyinside_log_info("<CIAS> RX cmd=0x%04X, len=%d, data: %s", cmd, len, hex);
+        } else {
+            joyinside_log_info("<CIAS> RX cmd=0x%04X, len=%d", cmd, len);
         }
-    } else if (cmd == BYLE_CODEC_PLAY_DATA_GET) {
-        if (!_play_data_get_logged) {
-            joyinside_log_info("<CIAS> RX PLAY_DATA_GET (playback pull started)");
-            _play_data_get_logged = true;
-        }
-    } else {
-        joyinside_log_info("<CIAS> RX cmd=0x%04X, len=%d", cmd, len);
     }
 
     switch (cmd) {
@@ -261,7 +263,6 @@ static void cias_command_handler(uint16_t cmd, const uint8_t *data, uint16_t len
         // 重置编码队列, 准备接收新的录音数据
         cias_encode_data_reset();
         _encode_first_frame = true;
-        _pcm_middle_logged = false;
         // VAD_START也触发唤醒(有些场景WAKE_UP先于VAD_START,有些只有VAD_START)
         trigger_wake_up();
         break;
@@ -273,8 +274,8 @@ static void cias_command_handler(uint16_t cmd, const uint8_t *data, uint16_t len
             break;
         }
         if (_encode_first_frame) {
-            joyinside_log_info("<CIAS> first PCM_MIDDLE, len=%d, bytes: %02X %02X %02X %02X %02X %02X %02X %02X", 
-                len, data[0], data[1], data[2], data[3], data[4], data[5], data[6], data[7]);
+            //joyinside_log_info("<CIAS> first PCM_MIDDLE, len=%d, bytes: %02X %02X %02X %02X %02X %02X %02X %02X", 
+            //    len, data[0], data[1], data[2], data[3], data[4], data[5], data[6], data[7]);
             _encode_first_frame = false;
         }
         encode_packet_t pkt;
@@ -283,15 +284,9 @@ static void cias_command_handler(uint16_t cmd, const uint8_t *data, uint16_t len
         if (xQueueSend(_g_cias.encode_data_queue, &pkt, 0) != pdPASS) {
             // queue满(WebSocket未连接时无人消费), 静默丢弃
         } else {
-#ifdef CONFIG_USE_US673_UART_CODEC
             // 通知cloud_send_task有编码数据可发送
             extern void joyinside_cloud_audio_send_start(void);
             joyinside_cloud_audio_send_start();
-#else
-            // 通知opus_task有编码数据可消费
-            extern int opus_encode_start(void);
-            opus_encode_start();
-#endif
         }
         break;
     }
@@ -337,10 +332,8 @@ static void cias_command_handler(uint16_t cmd, const uint8_t *data, uint16_t len
                 cias_message_send(BYLE_CODEC_PLAY_DATA_RECV, DEF_FILL, total_len, _g_cias.play_send_buf);
             } else {
                 // queue为空, US673会重试
-                if (!_play_queue_empty_logged) {
-                    joyinside_log_info("<CIAS> PLAY_DATA_GET but queue empty (waiting for cloud data)");
-                    _play_queue_empty_logged = true;
-                }
+                //joyinside_log_info("<CIAS> PLAY_DATA_GET but queue empty (waiting for cloud data)");
+                _play_queue_empty_logged = true;
             }
         }
         break;
@@ -348,12 +341,6 @@ static void cias_command_handler(uint16_t cmd, const uint8_t *data, uint16_t len
     case BYLE_CODEC_PLAY_TTS_END:
         joyinside_log_info("<CIAS> TTS play end");
         _play_active = false;
-#ifndef CONFIG_USE_US673_UART_CODEC
-        // 重置下行播放首帧标记
-        extern void opus_decodec_reset(void);
-        opus_decodec_reset();
-#endif
-        _play_data_get_logged = false;
         break;
 
     case BYLE_CODEC_SET_AUDIO_VOLUME:

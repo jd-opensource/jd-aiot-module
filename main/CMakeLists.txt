@@ -27,8 +27,6 @@ idf_component_register(
         "uart_protocol/Factory/uart_factory.c"
         "scheduler/device_timer.c"
         "scheduler/timer_scheduler.c"
-        "hardware/board.c"
-        "opus_encodec_decodec.c"
         "task_monitor.c"
         "audio/audio.c"
     INCLUDE_DIRS
@@ -39,6 +37,5 @@ idf_component_register(
         "./uart_protocol/Factory/"
         "./joyinside_ai_cloud"
         "./scheduler"
-        "./hardware"
         "./audio"
 )

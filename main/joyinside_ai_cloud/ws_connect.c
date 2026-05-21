@@ -51,16 +51,10 @@
 
 #include "protocol.h"
 
-#ifdef USE_OPUS_ENCODE
-#include "opus.h"
-#endif
-
 #include "afe.h"
 #include "cJSON.h"
 
-#ifdef CONFIG_USE_US673_UART_CODEC
 #include "cias_uart_codec.h"
-#endif
 
 #define DEFAULT_UID "jdIoT\0"
 
@@ -335,9 +329,7 @@ static void audio_tts_process(cJSON *audio_obj)
     int ret = mbedtls_base64_decode(__tts_decode_buf, AUDIO_DECODE_SIZE, &dlen, 
             (const unsigned char *)audioBase64->valuestring, slen); 
     if(ret == 0) {
-#ifdef CONFIG_USE_US673_UART_CODEC
         cias_send_play_data(__tts_decode_buf, dlen);
-#endif
         //joyinside_player_play_opus(__tts_decode_buf, dlen);
         //app_audio_play_opus(__tts_decode_buf, dlen);
     }
@@ -610,20 +602,9 @@ int joyinside_cloud_is_conneced()
 
 static void joyinside_cloud_send_task(void *arg)
 {
-#ifndef CONFIG_USE_US673_UART_CODEC
-    int16_t *buff = NULL;
-    OpusEncoder *encoder = NULL;
-#endif
     unsigned char* opus_buff =  NULL;
 
     joyinside_log_info("start ws audio send task.");
-#ifndef CONFIG_USE_US673_UART_CODEC
-    buff = (int16_t *)heap_caps_malloc(AUDIO_S_FRAME_SIZE, MALLOC_CAP_SPIRAM);
-    if (!buff) {
-        joyinside_log_err("OOM at alloc send buffer.");
-        goto joyinside_cloud_send_task_end;
-    }
-#endif
 
     opus_buff = (unsigned char *)heap_caps_malloc(OPUS_BUFF_SIZE, MALLOC_CAP_SPIRAM);
     if (!opus_buff) {
@@ -631,84 +612,21 @@ static void joyinside_cloud_send_task(void *arg)
         goto joyinside_cloud_send_task_end;
     }
 
-#ifndef CONFIG_USE_US673_UART_CODEC
-    int err = 0;
-    encoder = opus_encoder_create(AUDIO_S_RATE, AUDIO_S_CHANNEL, OPUS_APPLICATION_VOIP, &err);
-    if (!encoder || err != OPUS_OK) {
-        joyinside_log_err("Create opus encoder error: %d", err);
-        goto joyinside_cloud_send_task_end;
-    }
-
-    opus_encoder_ctl(encoder, OPUS_SET_COMPLEXITY(5)); // 设置编码复杂度（0-10，默认10），适当降低
-    opus_encoder_ctl(encoder, OPUS_SET_DTX(1)); // 启用非连续传输（DTX），静音时产生极少量数据
-    opus_encoder_ctl(encoder, OPUS_SET_BITRATE(AUDIO_S_RATE));
-    opus_encoder_ctl(encoder, OPUS_SET_EXPERT_FRAME_DURATION(OPUS_FRAMESIZE_60_MS));
-
-    afe_audio_reset();
-#endif
-
-    int len = 0, olen = 0;
+    int olen = 0;
     while ( __global_cloud->running ) {
-#ifdef CONFIG_USE_US673_UART_CODEC
         olen = cias_recv_encode_data(opus_buff, OPUS_BUFF_SIZE, 100);
         if (olen > 0) {
             if (audio_message_send(__global_cloud->ws_handler, __global_cloud->msg, opus_buff, (size_t)olen) < 0) {
                 joyinside_log_err("audio_message_send error.");
             }
         }
-#else
-        afe_audio_event_wait();
-        while (1) {
-            memset(buff, 0x00, AUDIO_S_FRAME_SIZE);
-            if (get_afe_data_size() < AUDIO_S_FRAME_SIZE) {
-                //joyinside_log_debug(">>>>>> get_afe_data_size(): %d, frame_size: %d", get_afe_data_size(), AUDIO_S_FRAME_SIZE);
-                break;
-            }
-            len = get_afe_audio((char *)buff, AUDIO_S_FRAME_SIZE, 60);//OPUS_FRAME_MS);
-            //joyinside_log_debug(">>>>>> get afe audio %d", len);
-            if ( len > 0 ) {
-                olen = opus_encode(encoder, buff, AUDIO_S_FRAME_SIZE, opus_buff, OPUS_BUFF_SIZE);
-                if (olen > 1) {
-                    if (audio_message_send(__global_cloud->ws_handler, __global_cloud->msg, opus_buff, (size_t)olen) < 0) {
-                        joyinside_log_err("audio_message_send error.");
-                        break;
-                    } else {
-                        //Do nothing
-                    }
-                } else {
-                    if (olen != 1) {
-                        joyinside_log_err("opus encode error: %d(%d)", olen, len);
-                    } else {
-                        //Do nothing
-                    }
-                }
-            } else {
-                break;
-            }
-        }
-        //joyinside_log_debug(">>>>>clear the afe event, wait the data.");
-        afe_audio_event_clear();
-#endif
     }
 
 joyinside_cloud_send_task_end:
-#ifndef CONFIG_USE_US673_UART_CODEC
-    if (buff) {
-        heap_caps_free(buff);
-        buff = NULL;
-    }
-#endif
-
     if (opus_buff) {
         heap_caps_free(opus_buff);
         opus_buff = NULL;
     }
-
-#ifndef CONFIG_USE_US673_UART_CODEC
-    if (encoder) {
-        opus_encoder_destroy(encoder);
-    }
-#endif
 
     __global_cloud->running = 0;
     //joyinside_cloud_disconnect(0);

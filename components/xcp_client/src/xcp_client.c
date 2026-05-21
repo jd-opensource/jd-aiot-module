@@ -363,7 +363,7 @@ int xcp_client_send(void *p, cJSON *data)
         if (json_data) {
             int len = strlen(json_data);
             ret = xcp_write(ctx->xcp, (uint8_t *)json_data, len, WS_CLIENT_SEND_TIMEOUT);
-            hal_log_warn("(%d.%d) %s", len, ret, json_data);
+            //hal_log_warn("(%d.%d) %s", len, ret, json_data);
             if (ret != 0) {
                 ctx->socket_err = 1;
                 hal_log_err("ws client send err");
