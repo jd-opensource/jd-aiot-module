@@ -57,6 +57,9 @@
 
 #define PROTOCOL_CMD_AUDIO_TTS_ENABLE_REQ      (0x040b)
 #define PROTOCOL_CMD_AUDIO_TTS_ENABLE_RSP      (0x840b)
+
+#define PROTOCOL_CMD_PLAY_WAV_PROMPT_REQ       (0x040e)
+#define PROTOCOL_CMD_PLAY_WAV_PROMPT_RSP       (0x840e)
 /**
  * @brief Downstream instruction
  * 

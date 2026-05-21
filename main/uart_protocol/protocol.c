@@ -444,6 +444,14 @@ void protocol_audio_tts_enable(uint8_t *data, uint16_t len, void *user_data)
     uart_protocol_raw_send(PROTOCOL_CMD_AUDIO_TTS_ENABLE_RSP, NULL, 0);
 }
 
+extern bool cias_play_wav_prompt(const char *uri);
+void protocol_play_wav_prompt(uint8_t *data, uint16_t len, void *user_data)
+{
+    joyinside_log_info("Play wav prompt via uart cmd");
+    cias_play_wav_prompt("file://v/d/I_comeon.wav");
+    uart_protocol_raw_send(PROTOCOL_CMD_PLAY_WAV_PROMPT_RSP, NULL, 0);
+}
+
 /**
  * @brief downstream
  * 
@@ -616,6 +624,7 @@ const static  protocol_msg_process_t protocol_msg_process_table[] = {
     {PROTOCOL_CMD_AUDIO_MIC_ENABLE_REQ,     PROTOCOL_CMD_AUDIO_MIC_ENABLE_RSP,      NULL,                       protocol_audio_enable},
     {PROTOCOL_CMD_AUDIO_STOP_REQ,           PROTOCOL_CMD_AUDIO_STOP_RSP,            NULL,                       protocol_audio_stop},
     {PROTOCOL_CMD_AUDIO_TTS_ENABLE_REQ,     PROTOCOL_CMD_AUDIO_TTS_ENABLE_RSP,      NULL,                       protocol_audio_tts_enable},
+    {PROTOCOL_CMD_PLAY_WAV_PROMPT_REQ,      PROTOCOL_CMD_PLAY_WAV_PROMPT_RSP,       NULL,                       protocol_play_wav_prompt},
 
     {PROTOCOL_CMD_TIME_SYNC,                PROTOCOL_CMD_TIME_SYNC_RSP,             protocol_write_time,        NULL                            },
     {PROTOCOL_CMD_MODEL_STATUS_CHANGE,      PROTOCOL_CMD_MODEL_STATUS_CHANGE_RSP,   protocol_write_model_status,NULL                            },

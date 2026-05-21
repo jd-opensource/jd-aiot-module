@@ -115,6 +115,9 @@ typedef enum {
 #define BYLE_CODEC_NET_CONFIG_FALI                 0x040c
 #define BYLE_CODEC_NET_CONFIG_CLEAN                0x040d
 
+/* 获取版本信息 */
+#define BYLE_CODEC_CIAS_GET_VERSION                0x0516
+
 // 系统状态
 #define BYLE_CODEC_CIAS_AUDIO_SYS_READY            0x0601
 #define BYLE_CODEC_CIAS_AUDIO_SYS_ERR              0x0602
@@ -148,5 +151,8 @@ bool cias_has_encode_data(void);
 
 // 重置编码数据缓冲
 void cias_encode_data_reset(void);
+
+// WAV提示音播放: 读取WAV文件, 切换解码类型为PCM, 下发PCM数据, 播完后切回Opus
+bool cias_play_wav_prompt(const char *uri);
 
 #endif // _CIAS_UART_CODEC_H_

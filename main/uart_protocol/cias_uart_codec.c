@@ -1,15 +1,20 @@
 #include <string.h>
 #include <stdlib.h>
+#include <stdio.h>
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/queue.h"
 #include "freertos/event_groups.h"
+#include "freertos/semphr.h"
 #include "esp_log.h"
 #include "driver/uart.h"
 
 #include "cias_uart_codec.h"
 #include "joyinside_log.h"
+
+#include "esp_spiffs.h"
+#include "sys/stat.h"
 
 // UART2配置
 #define CIAS_UART_NUM       UART_NUM_2
@@ -32,6 +37,34 @@ enum {
 };
 
 static const char *TAG = "cias_uart";
+
+// ---- 播放状态机 ----
+#define AUDIO_CODING_PCM      0x00000100
+#define AUDIO_CODING_OPUS     0x00100000
+
+typedef enum {
+    PLAY_IDLE = 0,        // 无播放
+    PLAY_OPUS,            // opus解码播放中
+    PLAY_PCM,             // PCM提示音播放中
+    PLAY_OPUS_DRAINING,   // opus等待播完(已发PLAY_DATA_END, 等PLAY_TTS_END)
+} play_state_t;
+
+// 播放上下文(统一管理)
+static struct {
+    play_state_t state;
+    SemaphoreHandle_t state_mutex;  // 保护状态转换的原子性
+
+    // opus播放相关
+    bool opus_queue_empty;  // opus队列曾空过(US673可能超时停止拉取)
+
+    // PCM/WAV播放相关
+    uint8_t *pcm_data;
+    int pcm_len;
+    int pcm_sent_offset;
+    bool pcm_data_end;      // PCM数据已全部发给US673
+    bool pcm_tts_end;       // US673播完PCM(收到PLAY_TTS_END)
+    SemaphoreHandle_t pcm_done_sem;  // PCM播放完成信号量
+} _play;
 
 // 全局上下文
 static struct {
@@ -113,42 +146,76 @@ void cias_message_send(uint16_t cmd, cias_fill_type_t type, int len, const uint8
     free(send_buf);
 }
 
-// 缓存opus解码数据(云端下发), 等US673通过PLAY_DATA_GET拉取时再发送
-static bool _play_first_frame = true;
-static bool _encode_first_frame = true;
-static bool _play_queue_empty_logged = false;
-static bool _play_active = false;  // US673是否在播放中
+// ---- 播放状态机辅助函数 ----
+
+static const char* play_state_str(play_state_t s)
+{
+    switch (s) {
+    case PLAY_IDLE:         return "IDLE";
+    case PLAY_OPUS:         return "OPUS";
+    case PLAY_PCM:          return "PCM";
+    case PLAY_OPUS_DRAINING: return "OPUS_DRAIN";
+    default:                return "?";
+    }
+}
+
+// 切换播放状态(带日志)
+static void play_set_state(play_state_t new_state)
+{
+    joyinside_log_info("<CIAS> play state: %s -> %s", play_state_str(_play.state), play_state_str(new_state));
+    _play.state = new_state;
+}
+
+// 清空opus播放数据队列
+static void play_data_queue_reset(void)
+{
+    if (!_g_cias.play_data_queue) return;
+    play_packet_t pkt;
+    while (xQueueReceive(_g_cias.play_data_queue, &pkt, 0) == pdPASS) {
+        // drop
+    }
+}
+
+// ---- 播放API ----
+
 void cias_send_play_data(const uint8_t *opus_data, int len)
 {
     if (!_g_cias.play_data_queue) return;
-    if (len > ENCODE_DATA_MAX_LEN) {
-        joyinside_log_warn("<CIAS> play packet too large: %d", len);
+
+    xSemaphoreTake(_play.state_mutex, portMAX_DELAY);
+
+    if (_play.state == PLAY_PCM || _play.state == PLAY_OPUS_DRAINING) {
+        // PCM播放期间或opus等待播完期间, 丢弃opus数据
+        xSemaphoreGive(_play.state_mutex);
         return;
     }
-    // 如果上一次TTS已播放完(不活跃), 新TTS来了需要重新发NET_PLAY_START
-    if (!_play_active) {
-        cias_send_play_start();
-        //joyinside_log_info("<CIAS> new TTS session, send NET_PLAY_START");
-        _play_active = true;
+
+    if (len > ENCODE_DATA_MAX_LEN) {
+        joyinside_log_warn("<CIAS> play packet too large: %d", len);
+        xSemaphoreGive(_play.state_mutex);
+        return;
     }
-    // 如果之前queue空过(US673可能已超时停止拉取), 重新触发拉取
-    if (_play_queue_empty_logged) {
+
+    // IDLE -> OPUS: 首帧opus数据, 启动opus播放
+    if (_play.state == PLAY_IDLE) {
+        play_set_state(PLAY_OPUS);
+        _play.opus_queue_empty = false;
         cias_message_send(BYLE_CODEC_NET_PLAY_START_CODEC, DEF_FILL, 0, NULL);
-        //joyinside_log_info("<CIAS> re-send NET_PLAY_START (US673 may have stopped pulling)");
-        _play_queue_empty_logged = false;
     }
-    if (_play_first_frame) {
-        //joyinside_log_info("<CIAS> first play data, len=%d, bytes: %02X %02X %02X %02X %02X %02X %02X %02X",
-        //    len, opus_data[0], opus_data[1], opus_data[2], opus_data[3],
-        //    opus_data[4], opus_data[5], opus_data[6], opus_data[7]);
-        _play_first_frame = false;
+
+    // 如果之前队列空过(US673可能已超时停止拉取), 重新触发
+    if (_play.opus_queue_empty) {
+        cias_message_send(BYLE_CODEC_NET_PLAY_START_CODEC, DEF_FILL, 0, NULL);
+        _play.opus_queue_empty = false;
     }
-    _play_queue_empty_logged = false;
+
+    xSemaphoreGive(_play.state_mutex);
+
+    // 入队列(队列满时丢旧包)
     play_packet_t pkt;
     pkt.len = len;
     memcpy(pkt.data, opus_data, len);
     if (xQueueSend(_g_cias.play_data_queue, &pkt, 0) != pdPASS) {
-        // 队列满, 丢弃最旧的帧腾位置, 保证最新帧不丢失
         play_packet_t old;
         if (xQueueReceive(_g_cias.play_data_queue, &old, 0) == pdPASS) {
             xQueueSend(_g_cias.play_data_queue, &pkt, 0);
@@ -159,26 +226,28 @@ void cias_send_play_data(const uint8_t *opus_data, int len)
 // 通知US673开始播放
 void cias_send_play_start(void)
 {
-    _play_first_frame = true;
-    _play_active = true;
+    xSemaphoreTake(_play.state_mutex, portMAX_DELAY);
+    play_set_state(PLAY_OPUS);
+    _play.opus_queue_empty = false;
+    xSemaphoreGive(_play.state_mutex);
     cias_message_send(BYLE_CODEC_NET_PLAY_START_CODEC, DEF_FILL, 0, NULL);
 }
 
 // 通知US673播放数据结束
 void cias_send_play_data_end(void)
 {
-    _play_active = false;
+    xSemaphoreTake(_play.state_mutex, portMAX_DELAY);
+    if (_play.state == PLAY_OPUS) {
+        play_set_state(PLAY_IDLE);
+    }
+    xSemaphoreGive(_play.state_mutex);
     cias_message_send(BYLE_CODEC_PLAY_DATA_END, DEF_FILL, 0, NULL);
 }
 
 // 重置下行播放数据缓冲
 void cias_play_data_reset(void)
 {
-    if (!_g_cias.play_data_queue) return;
-    play_packet_t pkt;
-    while (xQueueReceive(_g_cias.play_data_queue, &pkt, 0) == pdPASS) {
-        // drop
-    }
+    play_data_queue_reset();
 }
 
 // 获取opus编码数据(US673录音上传的), 阻塞读取
@@ -217,6 +286,7 @@ extern void set_talk_status(uint16_t talk);
 // 唤醒事件回调 - 由上层main.c注册
 static void (*_wake_up_callback)(int, void *) = NULL;
 static bool _waked_up = false;  // 防止WAKE_UP和VAD_START重复触发
+static bool _encode_first_frame = true;
 
 void cias_register_wake_up_callback(void (*cb)(int, void *))
 {
@@ -274,8 +344,6 @@ static void cias_command_handler(uint16_t cmd, const uint8_t *data, uint16_t len
             break;
         }
         if (_encode_first_frame) {
-            //joyinside_log_info("<CIAS> first PCM_MIDDLE, len=%d, bytes: %02X %02X %02X %02X %02X %02X %02X %02X", 
-            //    len, data[0], data[1], data[2], data[3], data[4], data[5], data[6], data[7]);
             _encode_first_frame = false;
         }
         encode_packet_t pkt;
@@ -314,33 +382,75 @@ static void cias_command_handler(uint16_t cmd, const uint8_t *data, uint16_t len
         joyinside_log_info("<CIAS> skip invalid speak");
         break;
 
-    case BYLE_CODEC_PLAY_DATA_GET:
-        // US673请求播放数据(拉取模式), 尽可能多地从队列取出帧合并发送(不超过1024字节)
-        if (_g_cias.play_data_queue && _g_cias.play_send_buf) {
-            int total_len = 0;
-            play_packet_t pkt;
-            while (xQueueReceive(_g_cias.play_data_queue, &pkt, 0) == pdPASS) {
-                if (total_len + pkt.len > CIAS_MAX_DATA_LEN) {
-                    // 超过1024, 这帧放回去下次发
-                    xQueueSendToFront(_g_cias.play_data_queue, &pkt, 0);
-                    break;
+    case BYLE_CODEC_PLAY_DATA_GET: {
+        // US673请求播放数据(拉取模式)
+        xSemaphoreTake(_play.state_mutex, portMAX_DELAY);
+        play_state_t cur_state = _play.state;
+        xSemaphoreGive(_play.state_mutex);
+
+        if (cur_state == PLAY_PCM && !_play.pcm_data_end) {
+            // PCM模式: 从WAV缓冲取PCM数据发给US673
+            if (_g_cias.play_send_buf && _play.pcm_data) {
+                int remain = _play.pcm_len - _play.pcm_sent_offset;
+                if (remain > 0) {
+                    int chunk = remain > CIAS_MAX_DATA_LEN ? CIAS_MAX_DATA_LEN : remain;
+                    memcpy(_g_cias.play_send_buf, _play.pcm_data + _play.pcm_sent_offset, chunk);
+                    _play.pcm_sent_offset += chunk;
+                    cias_message_send(BYLE_CODEC_PLAY_DATA_RECV, WAV_FILL, chunk, _g_cias.play_send_buf);
+                } else {
+                    // PCM数据发完, 通知US673数据结束
+                    _play.pcm_data_end = true;
+                    cias_message_send(BYLE_CODEC_PLAY_DATA_END, DEF_FILL, 0, NULL);
+                    // 通知 cias_play_wav_prompt() 数据已发完
+                    if (_play.pcm_done_sem) {
+                        xSemaphoreGive(_play.pcm_done_sem);
+                    }
                 }
-                memcpy(_g_cias.play_send_buf + total_len, pkt.data, pkt.len);
-                total_len += pkt.len;
             }
-            if (total_len > 0) {
-                cias_message_send(BYLE_CODEC_PLAY_DATA_RECV, DEF_FILL, total_len, _g_cias.play_send_buf);
-            } else {
-                // queue为空, US673会重试
-                //joyinside_log_info("<CIAS> PLAY_DATA_GET but queue empty (waiting for cloud data)");
-                _play_queue_empty_logged = true;
+        } else if (cur_state == PLAY_OPUS) {
+            // OPUS模式: 从opus队列取数据
+            if (_g_cias.play_data_queue && _g_cias.play_send_buf) {
+                int total_len = 0;
+                play_packet_t pkt;
+                while (xQueueReceive(_g_cias.play_data_queue, &pkt, 0) == pdPASS) {
+                    if (total_len + pkt.len > CIAS_MAX_DATA_LEN) {
+                        xQueueSendToFront(_g_cias.play_data_queue, &pkt, 0);
+                        break;
+                    }
+                    memcpy(_g_cias.play_send_buf + total_len, pkt.data, pkt.len);
+                    total_len += pkt.len;
+                }
+                if (total_len > 0) {
+                    cias_message_send(BYLE_CODEC_PLAY_DATA_RECV, DEF_FILL, total_len, _g_cias.play_send_buf);
+                    _play.opus_queue_empty = false;
+                } else {
+                    _play.opus_queue_empty = true;
+                }
             }
         }
         break;
+    }
 
     case BYLE_CODEC_PLAY_TTS_END:
         joyinside_log_info("<CIAS> TTS play end");
-        _play_active = false;
+        xSemaphoreTake(_play.state_mutex, portMAX_DELAY);
+        if (_play.state == PLAY_PCM) {
+            // PCM播完, 通知 cias_play_wav_prompt()
+            _play.pcm_tts_end = true;
+            if (_play.pcm_done_sem) {
+                xSemaphoreGive(_play.pcm_done_sem);
+            }
+        } else if (_play.state == PLAY_OPUS_DRAINING) {
+            // opus等待播完, 通知 cias_play_wav_prompt() 可以继续
+            play_set_state(PLAY_IDLE);
+            if (_play.pcm_done_sem) {
+                xSemaphoreGive(_play.pcm_done_sem);
+            }
+        } else if (_play.state == PLAY_OPUS) {
+            // opus正常播完, 回到IDLE
+            play_set_state(PLAY_IDLE);
+        }
+        xSemaphoreGive(_play.state_mutex);
         break;
 
     case BYLE_CODEC_SET_AUDIO_VOLUME:
@@ -459,6 +569,7 @@ void cias_uart_codec_init(void)
     if (_g_cias.running) return;
 
     memset(&_g_cias, 0, sizeof(_g_cias));
+    memset(&_play, 0, sizeof(_play));
 
     // UART2初始化
     uart_config_t uart_config = {
@@ -495,6 +606,20 @@ void cias_uart_codec_init(void)
         return;
     }
 
+    // 播放状态机互斥锁
+    _play.state_mutex = xSemaphoreCreateMutex();
+    if (!_play.state_mutex) {
+        joyinside_log_err("<CIAS> create state mutex failed");
+        return;
+    }
+
+    // PCM播放完成信号量(计数型, 支持多次Give)
+    _play.pcm_done_sem = xSemaphoreCreateCounting(2, 0);
+    if (!_play.pcm_done_sem) {
+        joyinside_log_err("<CIAS> create pcm done sem failed");
+        return;
+    }
+
     // 下行合并发送缓冲(从PSRAM分配)
     _g_cias.play_send_buf = heap_caps_malloc(CIAS_MAX_DATA_LEN, MALLOC_CAP_SPIRAM);
     if (!_g_cias.play_send_buf) {
@@ -505,6 +630,7 @@ void cias_uart_codec_init(void)
     _g_cias.running = true;
     _g_cias.parse_state = PARSE_STATE_MAGIC;
     _g_cias.frame_index = 0;
+    _play.state = PLAY_IDLE;
 
     // 创建接收任务
     BaseType_t ret = xTaskCreatePinnedToCore(cias_uart_rx_task, "cias_rx",
@@ -555,10 +681,179 @@ void cias_uart_codec_deinit(void)
         _g_cias.tx_mutex = NULL;
     }
 
+    if (_play.state_mutex) {
+        vSemaphoreDelete(_play.state_mutex);
+        _play.state_mutex = NULL;
+    }
+
+    if (_play.pcm_done_sem) {
+        vSemaphoreDelete(_play.pcm_done_sem);
+        _play.pcm_done_sem = NULL;
+    }
+
     if (_g_cias.play_send_buf) {
         heap_caps_free(_g_cias.play_send_buf);
         _g_cias.play_send_buf = NULL;
     }
 
+    if (_play.pcm_data) {
+        heap_caps_free(_play.pcm_data);
+        _play.pcm_data = NULL;
+    }
+
     uart_driver_delete(CIAS_UART_NUM);
+}
+
+bool cias_play_wav_prompt(const char *uri)
+{
+    if (!uri) return false;
+
+    // 解析file://前缀, file://v/d/... -> /v/d/...
+    const char *filepath = uri;
+    if (strncmp(uri, "file://", 7) == 0) {
+        filepath = uri + 6; // 保留第二个/作为绝对路径开头
+    }
+
+    // 打开WAV文件
+    FILE *fp = fopen(filepath, "rb");
+    if (!fp) {
+        joyinside_log_err("<CIAS> wav open failed: %s", filepath);
+        return false;
+    }
+
+    // 获取文件大小
+    struct stat st;
+    if (stat(filepath, &st) != 0 || st.st_size <= 44) {
+        joyinside_log_err("<CIAS> wav file too small or stat failed: %s", filepath);
+        fclose(fp);
+        return false;
+    }
+
+    // 跳过WAV头(标准WAV头44字节), 直接读取PCM数据
+    fseek(fp, 44, SEEK_SET);
+    int pcm_len = st.st_size - 44;
+
+    uint8_t *pcm_buf = (uint8_t *)heap_caps_malloc(pcm_len, MALLOC_CAP_SPIRAM);
+    if (!pcm_buf) {
+        joyinside_log_err("<CIAS> wav pcm malloc failed, size=%d", pcm_len);
+        fclose(fp);
+        return false;
+    }
+
+    int read_len = fread(pcm_buf, 1, pcm_len, fp);
+    fclose(fp);
+
+    if (read_len <= 0) {
+        joyinside_log_err("<CIAS> wav read failed");
+        heap_caps_free(pcm_buf);
+        return false;
+    }
+
+    joyinside_log_info("<CIAS> wav prompt: %s, pcm_size=%d", filepath, read_len);
+
+    // 清空PCM完成信号量(防止上次残留)
+    xSemaphoreTake(_play.pcm_done_sem, 0);
+
+    // ---- 状态转换: 任意 -> PCM ----
+    xSemaphoreTake(_play.state_mutex, portMAX_DELAY);
+
+    bool need_stop_opus = (_play.state == PLAY_OPUS);
+    if (need_stop_opus) {
+        play_set_state(PLAY_OPUS_DRAINING);
+    }
+    xSemaphoreGive(_play.state_mutex);
+
+    // opus打断: 发PLAY_DATA_END, 等自然播完
+    if (need_stop_opus) {
+        cias_message_send(BYLE_CODEC_PLAY_DATA_END, DEF_FILL, 0, NULL);
+        play_data_queue_reset();
+        // 等US673播完当前opus缓冲, 最多等3秒
+        if (xSemaphoreTake(_play.pcm_done_sem, pdMS_TO_TICKS(3000)) != pdPASS) {
+            // 超时: 强制停止
+            joyinside_log_warn("<CIAS> opus drain timeout, force stop");
+            cias_message_send(BYLE_CODEC_NET_PLAY_STOP, DEF_FILL, 0, NULL);
+            vTaskDelay(pdMS_TO_TICKS(100));
+            xSemaphoreTake(_play.state_mutex, portMAX_DELAY);
+            if (_play.state == PLAY_OPUS_DRAINING) {
+                play_set_state(PLAY_IDLE);
+            }
+            xSemaphoreGive(_play.state_mutex);
+        }
+    }
+
+    xSemaphoreTake(_play.state_mutex, portMAX_DELAY);
+
+    // 释放旧的PCM数据(如果有的话, 理论上不会有)
+    if (_play.pcm_data) {
+        heap_caps_free(_play.pcm_data);
+        _play.pcm_data = NULL;
+    }
+
+    // PCM数据淡入处理: 前N个采样从0渐增到原始值, 防止解码器切换时DAC瞬态产生pop声
+    // 16kHz 16bit mono: 5ms淡入 = 80个采样 = 160字节
+    #define FADE_IN_SAMPLES 160
+    int fade_samples = (read_len / 2 < FADE_IN_SAMPLES) ? read_len / 2 : FADE_IN_SAMPLES;
+    int16_t *pcm16 = (int16_t *)pcm_buf;
+    for (int i = 0; i < fade_samples; i++) {
+        pcm16[i] = (int16_t)((int32_t)pcm16[i] * i / fade_samples);
+    }
+
+    // 设置PCM播放上下文
+    _play.pcm_data = pcm_buf;
+    _play.pcm_len = read_len;
+    _play.pcm_sent_offset = 0;
+    _play.pcm_data_end = false;
+    _play.pcm_tts_end = false;
+
+    // 切换解码类型为PCM
+    uint32_t dec_type = AUDIO_CODING_PCM;
+    cias_message_send(BYLE_CODEC_SET_DEC_TYPE, DEF_FILL, 4, (uint8_t *)&dec_type);
+
+    // 通知US673开始播放
+    cias_message_send(BYLE_CODEC_NET_PLAY_START_CODEC, DEF_FILL, 0, NULL);
+
+    play_set_state(PLAY_PCM);
+    xSemaphoreGive(_play.state_mutex);
+
+    // ---- 等待PCM播放完成 ----
+    // pcm_done_sem 会在两种情况下被Give:
+    //   1. PLAY_DATA_GET 中 PCM数据发完时
+    //   2. PLAY_TTS_END 中 US673播完PCM时
+    // 等两次Give(数据发完 + TTS播完), 或者超时
+    int play_ms = (read_len * 1000) / 32000 + 3000;
+    if (play_ms < 3000) play_ms = 3000;
+
+    // 第一次Take: 等PCM数据发完
+    if (xSemaphoreTake(_play.pcm_done_sem, pdMS_TO_TICKS(play_ms)) != pdPASS) {
+        joyinside_log_warn("<CIAS> wav prompt: wait data end timeout");
+    }
+
+    // 如果US673还没播完PCM(TTS_END没来), 等待
+    if (!_play.pcm_tts_end) {
+        // 按PCM时长估算等待, 加余量
+        int pcm_ms = (read_len * 1000) / 32000 + 500;
+        if (xSemaphoreTake(_play.pcm_done_sem, pdMS_TO_TICKS(pcm_ms)) != pdPASS) {
+            joyinside_log_warn("<CIAS> wav prompt: wait TTS end timeout");
+        }
+    }
+
+    // ---- PCM播放完成, 恢复Opus ----
+    xSemaphoreTake(_play.state_mutex, portMAX_DELAY);
+
+    // 恢复解码类型为Opus
+    dec_type = AUDIO_CODING_OPUS;
+    cias_message_send(BYLE_CODEC_SET_DEC_TYPE, DEF_FILL, 4, (uint8_t *)&dec_type);
+
+    play_set_state(PLAY_IDLE);
+
+    // 清理PCM缓冲
+    if (_play.pcm_data) {
+        heap_caps_free(_play.pcm_data);
+        _play.pcm_data = NULL;
+    }
+
+    xSemaphoreGive(_play.state_mutex);
+
+    joyinside_log_info("<CIAS> wav prompt done, dec_type restored to opus");
+    return true;
 }

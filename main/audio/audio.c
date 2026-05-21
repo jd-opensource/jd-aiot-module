@@ -49,15 +49,12 @@ int audio_init()
 
 bool app_audio_asr_prompt()
 {
-    cias_message_send(BYLE_CODEC_SET_PLAY_VOICE_ID, DEF_FILL, 0, NULL);
-    return true;
+    return cias_play_wav_prompt("file://v/d/s.wav");
 }
 
 bool app_audio_play_prompt_wav(const char *uri) 
 {
-    joyinside_log_info("Prompt play request: %s (routed to US673)", uri);
-    // TODO: map wav filename to US673 voice ID if needed
-    return true;
+    return cias_play_wav_prompt(uri);
 }
 
 bool app_audio_play(uint8_t *bin, int len)
