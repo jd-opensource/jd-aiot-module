@@ -1,0 +1,1 @@
+- [us673_wav_prompt](us673_wav_prompt.md) — US673适配 - WAV提示音通过CIAS PCM解码播放
