@@ -5,7 +5,6 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/queue.h"
-#include "freertos/event_groups.h"
 #include "freertos/semphr.h"
 #include "esp_log.h"
 #include "driver/uart.h"
@@ -36,8 +35,6 @@ enum {
     PARSE_STATE_DATA,
 };
 
-static const char *TAG = "cias_uart";
-
 // ---- 播放状态机 ----
 #define AUDIO_CODING_PCM      0x00000100
 #define AUDIO_CODING_OPUS     0x00100000
@@ -59,7 +56,6 @@ static struct {
 
     // opus播放相关
     bool opus_queue_empty;  // opus队列曾空过(US673可能超时停止拉取)
-
 
     // PCM/WAV播放相关
     uint8_t *pcm_data;
@@ -227,16 +223,6 @@ void cias_send_play_data(const uint8_t *opus_data, int len)
     xSemaphoreGive(_play.state_mutex);
 }
 
-// 通知US673开始播放
-void cias_send_play_start(void)
-{
-    xSemaphoreTake(_play.state_mutex, portMAX_DELAY);
-    play_set_state(PLAY_OPUS);
-    _play.opus_queue_empty = false;
-    xSemaphoreGive(_play.state_mutex);
-    cias_message_send(BYLE_CODEC_NET_PLAY_START_CODEC, DEF_FILL, 0, NULL);
-}
-
 // 通知US673播放数据结束
 void cias_send_play_data_end(void)
 {
@@ -268,12 +254,6 @@ int cias_recv_encode_data(uint8_t *buf, int buf_len, int timeout_ms)
     return copy_len;
 }
 
-// 查询是否有编码数据可读
-bool cias_has_encode_data(void)
-{
-    return _g_cias.encode_data_queue && uxQueueMessagesWaiting(_g_cias.encode_data_queue) > 0;
-}
-
 // 重置编码数据缓冲
 void cias_encode_data_reset(void)
 {
@@ -292,7 +272,6 @@ extern void set_talk_status(uint16_t talk);
 // 唤醒事件回调 - 由上层main.c注册
 static void (*_wake_up_callback)(int, void *) = NULL;
 static bool _waked_up = false;  // 防止WAKE_UP和VAD_START重复触发
-static bool _encode_first_frame = true;
 
 void cias_register_wake_up_callback(void (*cb)(int, void *))
 {
@@ -338,7 +317,6 @@ static void cias_command_handler(uint16_t cmd, const uint8_t *data, uint16_t len
         joyinside_log_info("<CIAS> VAD start");
         // 重置编码队列, 准备接收新的录音数据
         cias_encode_data_reset();
-        _encode_first_frame = true;
         // VAD_START也触发唤醒(有些场景WAKE_UP先于VAD_START,有些只有VAD_START)
         trigger_wake_up();
         break;
@@ -349,9 +327,6 @@ static void cias_command_handler(uint16_t cmd, const uint8_t *data, uint16_t len
             joyinside_log_warn("<CIAS> encode packet too large: %d", len);
             break;
         }
-        if (_encode_first_frame) {
-            _encode_first_frame = false;
-        }
         encode_packet_t pkt;
         pkt.len = len;
         memcpy(pkt.data, data, len);
@@ -359,7 +334,6 @@ static void cias_command_handler(uint16_t cmd, const uint8_t *data, uint16_t len
             // queue满(WebSocket未连接时无人消费), 静默丢弃
         } else {
             // 通知cloud_send_task有编码数据可发送
-            extern void joyinside_cloud_audio_send_start(void);
             joyinside_cloud_audio_send_start();
         }
         break;
@@ -368,7 +342,6 @@ static void cias_command_handler(uint16_t cmd, const uint8_t *data, uint16_t len
     case BYLE_CODEC_PCM_FINISH:
         joyinside_log_info("<CIAS> PCM finish");
         // 通知上层录音上传结束, 停止云端音频发送
-        extern void joyinside_cloud_audio_send_stop(void);
         joyinside_cloud_audio_send_stop();
         break;
 
@@ -765,7 +738,8 @@ bool cias_play_wav_prompt(const char *uri)
     // ---- 状态转换: 任意 -> PCM ----
     xSemaphoreTake(_play.state_mutex, portMAX_DELAY);
 
-    bool need_stop_opus = (_play.state == PLAY_OPUS);
+    // OPUS或OPUS_DRAINING状态都需要等US673停止播放后才能切PCM
+    bool need_stop_opus = (_play.state == PLAY_OPUS || _play.state == PLAY_OPUS_DRAINING);
     if (need_stop_opus) {
         play_set_state(PLAY_OPUS_DRAINING);
     }

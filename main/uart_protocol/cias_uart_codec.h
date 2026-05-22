@@ -136,8 +136,6 @@ void cias_message_send(uint16_t cmd, cias_fill_type_t type, int len, const uint8
 
 // 发送opus解码数据给US673播放
 void cias_send_play_data(const uint8_t *opus_data, int len);
-// 通知US673开始播放(云端下发TTS前调用)
-void cias_send_play_start(void);
 // 通知US673播放数据结束
 void cias_send_play_data_end(void);
 
@@ -146,9 +144,6 @@ void cias_play_data_reset(void);
 
 // 获取opus编码数据(US673录音上传的), 阻塞读取, 返回实际读取长度, 0=超时
 int cias_recv_encode_data(uint8_t *buf, int buf_len, int timeout_ms);
-
-// 查询是否有编码数据可读
-bool cias_has_encode_data(void);
 
 // 重置编码数据缓冲
 void cias_encode_data_reset(void);
