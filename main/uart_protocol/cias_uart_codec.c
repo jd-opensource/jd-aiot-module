@@ -41,6 +41,9 @@ static const char *TAG = "cias_uart";
 // ---- 播放状态机 ----
 #define AUDIO_CODING_PCM      0x00000100
 #define AUDIO_CODING_OPUS     0x00100000
+#define FADE_MS               40      // 淡入淡出时长(ms)
+#define FADE_SAMPLES          (FADE_MS * 16000 / 1000)  // 16kHz: 640个采样
+
 
 typedef enum {
     PLAY_IDLE = 0,        // 无播放
@@ -56,6 +59,7 @@ static struct {
 
     // opus播放相关
     bool opus_queue_empty;  // opus队列曾空过(US673可能超时停止拉取)
+
 
     // PCM/WAV播放相关
     uint8_t *pcm_data;
@@ -763,14 +767,14 @@ bool cias_play_wav_prompt(const char *uri)
     }
     xSemaphoreGive(_play.state_mutex);
 
-    // opus打断: 发PLAY_DATA_END, 等自然播完
+    // opus打断: 发INTERRUPT_TTS_PLAY, US673会内部淡出并回PLAY_TTS_END
     if (need_stop_opus) {
-        cias_message_send(BYLE_CODEC_PLAY_DATA_END, DEF_FILL, 0, NULL);
         play_data_queue_reset();
-        // 等US673播完当前opus缓冲, 最多等3秒
+        cias_message_send(BYLE_CODEC_INTERRUPT_TTS_PLAY, DEF_FILL, 0, NULL);
+        // 等US673回PLAY_TTS_END(US673内部淡出后自动发), 最多等3秒
         if (xSemaphoreTake(_play.pcm_done_sem, pdMS_TO_TICKS(3000)) != pdPASS) {
             // 超时: 强制停止
-            joyinside_log_warn("<CIAS> opus drain timeout, force stop");
+            joyinside_log_warn("<CIAS> opus interrupt timeout, force stop");
             cias_message_send(BYLE_CODEC_NET_PLAY_STOP, DEF_FILL, 0, NULL);
             vTaskDelay(pdMS_TO_TICKS(100));
             xSemaphoreTake(_play.state_mutex, portMAX_DELAY);
@@ -789,13 +793,18 @@ bool cias_play_wav_prompt(const char *uri)
         _play.pcm_data = NULL;
     }
 
-    // PCM数据淡入处理: 前N个采样从0渐增到原始值, 防止解码器切换时DAC瞬态产生pop声
-    // 16kHz 16bit mono: 5ms淡入 = 80个采样 = 160字节
-    #define FADE_IN_SAMPLES 160
-    int fade_samples = (read_len / 2 < FADE_IN_SAMPLES) ? read_len / 2 : FADE_IN_SAMPLES;
+    // PCM数据淡入淡出处理, 防止解码器切换时DAC瞬态产生pop声
+    // 淡入: 前640个采样从0渐增到原始值
+    // 淡出: 最后640个采样从原始值渐减到0
+    int total_samples = read_len / 2;
+    int fade_n = (total_samples < FADE_SAMPLES) ? total_samples : FADE_SAMPLES;
     int16_t *pcm16 = (int16_t *)pcm_buf;
-    for (int i = 0; i < fade_samples; i++) {
-        pcm16[i] = (int16_t)((int32_t)pcm16[i] * i / fade_samples);
+    for (int i = 0; i < fade_n; i++) {
+        // 淡入: 前fade_n个采样
+        pcm16[i] = (int16_t)((int32_t)pcm16[i] * i / fade_n);
+        // 淡出: 最后fade_n个采样
+        int out_idx = total_samples - fade_n + i;
+        pcm16[out_idx] = (int16_t)((int32_t)pcm16[out_idx] * (fade_n - i) / fade_n);
     }
 
     // 设置PCM播放上下文

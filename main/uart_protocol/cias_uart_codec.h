@@ -90,6 +90,7 @@ typedef enum {
 #define BYLE_CODEC_PLAY_AUDIO_TYPE                 0x0214
 #define BYLE_CODEC_SET_AUDIO_PLAY_MODE             0x0215
 #define BYLE_CODEC_VAD_START_STOP_PLAY             0x0216
+#define BYLE_CODEC_INTERRUPT_TTS_PLAY              0x0217  /* 中断文本转语音播放 */
 
 // 物联网/音量控制
 #define BYLE_CODEC_QCLOUD_IOT_CMD                  0x0301
