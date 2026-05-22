@@ -115,7 +115,8 @@ static void opus_task(void *arg)
                 //joyinside_log_debug("> opus decodec queue count: %d", ret);
                 if (xQueueReceive(_g_opus->opus_decodec_queue, opus, 0) == pdPASS) {
                     memset(buff, 0x00, DECODEC_FRAME_SIZE);
-                    int opus_len = *(int *)opus;                               
+                    int opus_len = *(int *)opus;
+                    joyinside_log_debug("opus_len: %d", opus_len);                           
                     if (opus_decode(_g_opus->decoder, opus+sizeof(int), opus_len, buff, DECODEC_FRAME_SIZE, 0) > 0) {
                         //joyinside_player_play_pcm((uint8_t *)buff, DECODEC_FRAME_SIZE);
                         app_audio_play((uint8_t *)buff, DECODEC_FRAME_SIZE);
@@ -257,7 +258,10 @@ int opus_encode_pcm(uint8_t *pcm, int len)
     if (rb_bytes_available(_g_opus->encodec_pcm_rb) >= len) {
         rb_write(_g_opus->encodec_pcm_rb, (char *)pcm, len, pdMS_TO_TICKS(300));
     }
-    opus_encode_start();
+
+    //if (rb_bytes_available(_g_opus->encodec_pcm_rb) <= rb_bytes_filled(_g_opus->encodec_pcm_rb)) {
+        opus_encode_start();
+    //}
 
     return JOYINSIDE_OK;
 }
@@ -363,7 +367,20 @@ opus_init_end:
 
 int opus_encode_start()
 {
+    if (!_g_opus || !_g_opus->event) {
+        return JOYINSIDE_ERR_FAIL;
+    }
     xEventGroupSetBits(_g_opus->event, OPUS_ENCODEC_EVENT_ID);
+    return JOYINSIDE_OK;
+}
+
+int opus_encode_stop()
+{
+    if (!_g_opus || !_g_opus->event) {
+        joyinside_log_err("opus encode stop error.");
+        return JOYINSIDE_ERR_FAIL;
+    }
+    xEventGroupClearBits(_g_opus->event, OPUS_ENCODEC_EVENT_ID);
     return JOYINSIDE_OK;
 }
 

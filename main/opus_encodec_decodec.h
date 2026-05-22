@@ -16,6 +16,8 @@ void opus_encodec_queue_reset();
 void opus_deinit();
 int opus_init();
 int opus_encode_start();
+int opus_encode_stop();
+
 int opus_decode_start();
 
 #endif
