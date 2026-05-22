@@ -40,7 +40,8 @@
 
 #define WS_FRAME_MAX (16*1024)
 
-#define AUDIO_SEND_EVENT_ID (0x01 << 0)
+#define WEBSOCKET_EVENT_ID  (0x01 << 0)
+#define AUDIO_SEND_EVENT_ID (0x01 << 1)
 
 #define AUDIO_NOT_TALK_DEFAULT_TIMEOUT (15*1000)
 
@@ -49,11 +50,9 @@ struct joyinside {
     void *user_ptr;
     int status;
     int disconnect_notify;
-
     audio_message_t *msg;
-
     esp_websocket_client_handle_t client;
-    int is_connected;
+
     char *text_data;
     int text_data_len;
 
@@ -82,6 +81,12 @@ struct joyinside {
 };
 
 struct joyinside *_g_joyinside = NULL;
+
+extern bool multi_dialogue_is_enable();
+extern void joyinside_cloud_audio_send_stop();
+extern bool app_audio_play_mp3(const char *uri);
+extern bool app_audio_play_prompt_wav(const char *uri);
+extern bool app_audio_asr_prompt();
 
 char *get_botid()
 {
@@ -130,6 +135,7 @@ static char *generate_cloud_uri()
 
 static void set_status(int status)
 {
+    //joyinside_log_debug(">>>status: %d, ->status: %d", status, _g_joyinside->status);
     if (_g_joyinside->status_cb && _g_joyinside->status != status) {
         _g_joyinside->status_cb(status, _g_joyinside->user_ptr);
     }
@@ -177,14 +183,10 @@ static void tts_complete_event(cJSON *eventData_obj)
         printf("%s\n", cJSON_PrintUnformatted(eventData_obj));
 
     //joyinside_cloud_disconnect(0);
-    
+    if (!multi_dialogue_is_enable()) {
+        set_talk_status(1);
+    }
 }
-
-extern bool multi_dialogue_is_enable();
-extern void joyinside_cloud_audio_send_stop();
-extern bool app_audio_play_mp3(const char *uri);
-extern bool app_audio_play_prompt_wav(const char *uri);
-extern bool app_audio_asr_prompt();
 
 static void asr_event(cJSON *content_obj)
 {
@@ -263,7 +265,7 @@ static void joyinside_event_process(cJSON *content_obj)
 
     } else if((strlen("INTERRUPT") == strlen(eventType_obj->valuestring)) &&
         (strncmp( eventType_obj->valuestring, "INTERRUPT", strlen(eventType_obj->valuestring)) == 0)) {
-            joyinside_log_debug(">>>>>INTERRUPT");
+            //joyinside_log_debug(">>>>>INTERRUPT");
             joyinside_timer_reset(_g_joyinside->disconnect_timer, _g_joyinside->disconnect_timeout);
     } else if((strlen("CALL_AGENT_START_EVENT") == strlen(eventType_obj->valuestring)) &&
         (strncmp( eventType_obj->valuestring, "CALL_AGENT_START_EVENT", strlen(eventType_obj->valuestring)) == 0)) {
@@ -400,7 +402,6 @@ static void joyinside_ws_data_process(esp_websocket_event_data_t *data)
         break;
     case 0x08://close
         #if 0
-        _g_joyinside->is_connected = false;
         joyinside_cloud_audio_send_stop();
         //esp_event_post(APP_JOYISNIDE_EVENTS, APP_EVENT_WS_DISCONNECTED, NULL, 0, portMAX_DELAY);
         set_status(JOYINSIDE_AI_CLOUD_STATE_DISCONNECT);
@@ -426,7 +427,6 @@ static void joyinside_event_handler(void *handler_args, esp_event_base_t event_b
             joyinside_log_info("WebSocket已连接");
             _g_joyinside->bin_recv_count = _g_joyinside->bin_send_count = 0;
             _g_joyinside->talk_start_time = joyinside_get_timestamp_ms();
-            _g_joyinside->is_connected = true;
             //esp_event_post(APP_JOYISNIDE_EVENTS, APP_EVENT_JOYINSIDE_CONNECTED, NULL, 0, portMAX_DELAY);
             joyinside_timer_reset(_g_joyinside->disconnect_timer, _g_joyinside->disconnect_timeout);
             //send first update
@@ -439,6 +439,7 @@ static void joyinside_event_handler(void *handler_args, esp_event_base_t event_b
 
             joyinside_cloud_audio_send_start();
             set_status(JOYINSIDE_AI_CLOUD_STATE_CONNECT_SUCCESS);
+
             break;
          case WEBSOCKET_EVENT_DATA:
             joyinside_ws_data_process(data);
@@ -453,11 +454,12 @@ static void joyinside_event_handler(void *handler_args, esp_event_base_t event_b
 
         case WEBSOCKET_EVENT_DISCONNECTED:
             joyinside_log_info("WebSocket disconnect");
-         case WEBSOCKET_EVENT_CLOSED:
+        case WEBSOCKET_EVENT_CLOSED:
             joyinside_log_info("WebSocket cloesed.");
+        case WEBSOCKET_EVENT_FINISH:
+            joyinside_log_info("WebSocket client finished.");
             joyinside_timer_stop(_g_joyinside->disconnect_timer);
             joyinside_cloud_audio_send_stop();
-            _g_joyinside->is_connected = false;
 
             joyinside_log_info("This talk recv bin %llu Bytes, send bin %llu Bytes, time %llums", 
                     _g_joyinside->bin_recv_count, _g_joyinside->bin_send_count, joyinside_get_timestamp_ms() - _g_joyinside->talk_start_time);
@@ -466,12 +468,15 @@ static void joyinside_event_handler(void *handler_args, esp_event_base_t event_b
             #ifndef CONFIG_VENDOR_MEILING
             _g_joyinside->disconnect_notify = -1;
             #endif
+
             if (_g_joyinside->disconnect_notify >= 0) {
                 set_status(JOYINSIDE_AI_CLOUD_STATE_DISCONNECT_NOTICY_0);
             } else {
                 set_status(JOYINSIDE_AI_CLOUD_STATE_DISCONNECT);
             }
             _g_joyinside->disconnect_notify = -1;
+
+            joyinside_log_info("WebSocket finish in event success.");
             break;
         default:
             break;
@@ -484,7 +489,10 @@ int joyinside_cloud_connect()
         return JOYINSIDE_ERR_NOT_INIT;
     }
 
-    if ( _g_joyinside->is_connected ) {
+    EventBits_t bits = xEventGroupWaitBits(_g_joyinside->event, 
+                WEBSOCKET_EVENT_ID, pdFALSE, pdFALSE, pdMS_TO_TICKS(600));
+    if ( ! (bits & WEBSOCKET_EVENT_ID)) {
+        joyinside_log_err("joyinside_cloud_connect WEBSOCKET_EVENT_ID timeout 600ms.");
         return JOYINSIDE_ERR_BUSY;
     }
 
@@ -540,10 +548,13 @@ int joyinside_cloud_connect()
         free(uri);
         return JOYINSIDE_ERR_FAIL;
     }
-    
-    joyinside_log_info("WebSocket客户端初始化成功");
     free(uri);
+    if (_g_joyinside->event)
+        xEventGroupClearBits(_g_joyinside->event, WEBSOCKET_EVENT_ID);
+
+    joyinside_log_info("WebSocket客户端初始化成功");
     set_status(JOYINSIDE_AI_CLOUD_STATE_START_CONNECT);
+
     return JOYINSIDE_ERR_OK;
 }
 
@@ -552,43 +563,25 @@ int joyinside_cloud_disconnect(int wait, int notify)
     if ( !_g_joyinside || !_g_joyinside->client ) {
         return JOYINSIDE_ERR_FAIL;
     }
+    opus_encode_stop();
     joyinside_cloud_audio_send_stop();
     opus_encodec_queue_reset();
     _g_joyinside->disconnect_notify = notify;    
     set_status(JOYINSIDE_AI_CLOUD_STATE_WANT_CLOSE);
-    
-    while (wait && joyinside_cloud_is_conneced()) {
-        vTaskDelay(pdMS_TO_TICKS(500));
-    }
     return JOYINSIDE_ERR_OK;
 }
 
 void joyinside_cloud_want_disconect()
 {
-    if (_g_joyinside && _g_joyinside->client && esp_websocket_client_is_connected(_g_joyinside->client)) {
-        joyinside_log_info("ws client close.");
-        //esp_websocket_client_stop(_g_joyinside->client);
-        esp_websocket_client_close(_g_joyinside->client, pdMS_TO_TICKS(600));
-        joyinside_log_info("ws client close end.");
-    }
-    int c = 0;
-    while (_g_joyinside && _g_joyinside->is_connected) {
-        if (c++ < 60) {
-            vTaskDelay(pdMS_TO_TICKS(100)); //6000 ms has connected, force to stop
-        } else {
-            if (esp_websocket_client_stop(_g_joyinside->client) != ESP_OK) {
-                joyinside_log_err("Client stop error.");
-                break;
-            }
-        }
-        
-    }
+    esp_websocket_client_close(_g_joyinside->client, pdMS_TO_TICKS(5));
+    if (_g_joyinside->event)
+        xEventGroupSetBits(_g_joyinside->event, WEBSOCKET_EVENT_ID);
     return;
 }
 
 int joyinside_cloud_is_conneced()
 {
-    if (_g_joyinside && _g_joyinside->client && _g_joyinside->is_connected && esp_websocket_client_is_connected(_g_joyinside->client)) {
+    if (_g_joyinside && _g_joyinside->client && esp_websocket_client_is_connected(_g_joyinside->client)) {
         return 1;
     }
     return 0;
@@ -666,7 +659,6 @@ void joyinside_cloud_audio_send_start()
 void joyinside_cloud_audio_send_stop()
 {
     if (_g_joyinside && _g_joyinside->event) {
-        joyinside_log_debug(">>>>>>audio stop send.");
         xEventGroupClearBits(_g_joyinside->event, AUDIO_SEND_EVENT_ID);
     }
 }
@@ -711,7 +703,7 @@ static void joyinside_cloud_send_task(void *arg)
         if ( xQueueReceive(send_queue, opus, portMAX_DELAY) == pdPASS) {
             olen = *(int*)opus;
 #if 1
-            if (joyinside_ws_write_bin(opus+sizeof(int), olen) == JOYINSIDE_OK) {
+            if (joyinside_cloud_is_conneced() && joyinside_ws_write_bin(opus+sizeof(int), olen) == JOYINSIDE_OK) {
                  _g_joyinside->bin_send_count += olen;
                 if (send++ % 100 == 0) {
                     joyinside_log_debug("Ws send audio bin frame: %llu", send);
@@ -748,14 +740,13 @@ joyinside_cloud_send_task_end:
 
 void joyinside_interrupt_talk()
 {
-    if (_g_joyinside && _g_joyinside->msg && _g_joyinside->is_connected == true) {
+    if (joyinside_cloud_is_conneced()) {
         audio_interrupt_send(NULL, _g_joyinside->msg);
     }
 }
 
 static void joyinside_cloud_timeout(joyinside_timer_t *t, void *p)
 {
-    _g_joyinside->is_connected = false;
     joyinside_log_info("Time out to close the ws connect.");
     joyinside_cloud_disconnect(0, -1);
 }
@@ -825,10 +816,12 @@ int joyinside_cloud_init(joyinside_cloud_status_cb statuscb, void *user_ptr)
         joyinside_cloud_deinit();
         return JOYINSIDE_ERR_FAIL;
     }
+    xEventGroupSetBits(_g_joyinside->event, WEBSOCKET_EVENT_ID);
     //xEventGroupSetBits(_g_joyinside->event, AUDIO_SEND_EVENT_ID);
 
-#define AI_SEND_TASK_STACK (64*1024)
 #if 0
+
+    #define AI_SEND_TASK_STACK (64*1024)
     if (!_g_joyinside->send_stack) {
         _g_joyinside->send_stack = (StackType_t *)heap_caps_malloc(
                                     AI_SEND_TASK_STACK * sizeof(StackType_t),
@@ -854,6 +847,8 @@ int joyinside_cloud_init(joyinside_cloud_status_cb statuscb, void *user_ptr)
             AI_SEND_TASK_STACK, NULL, 5, _g_joyinside->send_stack, _g_joyinside->send_tcb, 1);
     
     #endif
+
+#define AI_SEND_TASK_STACK (8*1024)
     _g_joyinside->running = 1;
     int ret = xTaskCreatePinnedToCoreWithCaps(joyinside_cloud_send_task, "audio_s", 
             AI_SEND_TASK_STACK, NULL, 9, &_g_joyinside->send_task_hander, tskNO_AFFINITY, MALLOC_CAP_SPIRAM);
