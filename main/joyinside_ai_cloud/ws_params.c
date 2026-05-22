@@ -100,7 +100,6 @@ char* ws_generate_auth_params(const char *accessKeyID,      // 应用标识
              timestamp_str, nonce, version, signature);
 
 ws_generate_auth_params_finish:
-    joyinside_log_debug("Cleaning up temporary resources");
 
     if (params) {
         joyinside_log_info("Authentication parameters generated successfully");

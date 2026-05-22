@@ -15,6 +15,9 @@ bool app_audio_play_mp3(const char *uri);
 bool app_audo_play_mp3_stop();
 void app_audio_pcm_out_reset();
 
+void app_audio_play_reset();
+void app_audio_record_reset();
+
 #define joyinside_player_play_wav_file app_audio_play_prompt_wav
 
 #endif

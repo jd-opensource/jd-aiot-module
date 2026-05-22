@@ -317,7 +317,7 @@ int audio_init()
     }
     #endif
     audio_play_config_t prompt_cfg = DEFAULT_AUDIO_PLAY_PROMPT_CONFIG();
-    prompt_cfg.task_config.task_prio = 1;
+    prompt_cfg.task_config.task_prio = 13;
     prompt_cfg.task_config.task_core = 1;
     prompt_cfg.task_config.task_stack_in_ext = false;
     prompt_cfg.event_cb = prompt_play_event_cb;
@@ -363,7 +363,7 @@ int audio_init()
         .channel = PLAY_FRAME_CHANNEL,
         .bits_per_sample = PLAY_FRAME_BITS,
         .consumer_task_stack_size = 4096,
-        .consumer_task_priority = 9,
+        .consumer_task_priority = 13,
         .consumer_idle_ms = 20,
         .output_cb = pcm_output_cb,
         .output_ctx = NULL,
@@ -377,13 +377,13 @@ int audio_init()
 
     #if 1
     e_cfg.capacity = 32;
-    e_cfg.start_watermark = 10;    //300ms
-    e_cfg.low_watermark = 6;      //100ms
-    e_cfg.high_watermark = 15;    //500ms
-    e_cfg.target_watermark = 8;   //200ms
-    e_cfg.min_speed = 0.5f;
+    e_cfg.start_watermark = 5;    //300ms
+    e_cfg.low_watermark = 3;      //100ms
+    e_cfg.high_watermark = 12;    //500ms
+    e_cfg.target_watermark = 4;   //200ms
+    e_cfg.min_speed = 0.98f;
     e_cfg.normal_speed = 1.00f;
-    e_cfg.max_speed = 1.50f;
+    e_cfg.max_speed = 1.02f;
     #endif
 
     _g_audio->ebuffer = elastic_pcm_buffer_create(&e_cfg);
@@ -452,17 +452,13 @@ bool app_audio_asr_prompt()
 
 bool app_audio_play_prompt_wav(const char *uri) 
 {
-    if (!_g_audio) {
+    if (!_g_audio || !_g_audio->prompt) {
         joyinside_log_warn("Audio not initialized");
         return false;
     }
-    opus_decodec_reset();
-    app_audio_pcm_out_reset();
-    //elastic_pcm_buffer_session_end(_g_audio->ebuffer, ELASTIC_PCM_BUFFER_STOP_MODE_DISCARD);
-    //elastic_pcm_buffer_flush(_g_audio->ebuffer);
-    //elastic_pcm_buffer_session_begin(_g_audio->ebuffer);
-    
-    #if 1
+    app_audio_play_reset();
+    audio_playback_stop(_g_audio->prompt);
+
     //audio_processor_ramp_control(AUDIO_MIXER_FOCUS_BALANCED);
     if (audio_playback_play(_g_audio->prompt, uri) != ESP_OK) {
         joyinside_log_err("Failed to play prompt: %s (error)", uri);
@@ -470,8 +466,7 @@ bool app_audio_play_prompt_wav(const char *uri)
     }
     //audio_processor_ramp_control(AUDIO_MIXER_FOCUS_FEEDER);
     vTaskDelay(pdMS_TO_TICKS(100));
-    #endif
-    
+        
     joyinside_log_info("Prompt started: %s", uri);
     return true;
 }
@@ -480,7 +475,7 @@ bool app_audio_play(uint8_t *bin, int len)
 {
     //joyinside_log_debug("app_audio_play len: %d", len);
     //board_output_data((int16_t *)bin, len);
-    //audio_feeder_feed_data(_g_audio->feeder, bi/Users/jiangxin.150/source/joyinside-esp32s3/managed_components/78__esp-opus/src/opus_encoder.cn, len);
+    //audio_feeder_feed_data(_g_audio->feeder, bin, len);
     elastic_pcm_buffer_push(_g_audio->ebuffer, bin, len, _g_audio->seq++);
 #if 0
     if (!bin || len > PLAY_FRAME_BYTES) {
@@ -540,4 +535,18 @@ void app_audio_pcm_out_reset()
     }
     free(buffer);
     return;
+}
+
+void app_audio_record_reset()
+{
+    opus_encode_pcm_reset();
+    opus_encodec_queue_reset();
+}
+
+void app_audio_play_reset()
+{
+    if (_g_audio && _g_audio->ebuffer)   
+        elastic_pcm_buffer_flush(_g_audio->ebuffer);
+    opus_decodec_reset();
+    app_audio_pcm_out_reset();
 }
