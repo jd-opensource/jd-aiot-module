@@ -343,8 +343,8 @@ void afe_init(afe_status_cb_t status_cb, void *user_ptr)
         _g_afe->status_cb = status_cb;
         _g_afe->user_ptr = user_ptr;
 
-        //voice model process.
         if (multi_dialogue_is_enable()) {
+            //voice model process.
             afe_config_t *v_afe_config = afe_config_init("MRMN", NULL, AFE_TYPE_VC, AFE_MODE_HIGH_PERF);
             
             v_afe_config->wakenet_init = false;
@@ -371,9 +371,9 @@ void afe_init(afe_status_cb_t status_cb, void *user_ptr)
 
             _g_afe->v_afe_iface = esp_afe_handle_from_config(v_afe_config);
             _g_afe->v_afe_data = _g_afe->v_afe_iface->create_from_config(v_afe_config);
-        }    
-        //afe_config_free(v_afe_config);
 
+        //afe_config_free(v_afe_config);
+        }
         joyinside_log_info("afe init.");
     }
 

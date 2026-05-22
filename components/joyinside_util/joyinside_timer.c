@@ -52,6 +52,7 @@ static int timer_update()
         update_ms = (update_ms == 0) ? 1 : update_ms;
     }
     //printf("start once: %llu.\n", update_ms);
+    esp_timer_stop(global_timer->handle);
     return esp_timer_start_once(global_timer->handle, update_ms*1000);
 }
 
