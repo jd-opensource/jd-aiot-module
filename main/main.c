@@ -218,15 +218,25 @@ static void wake_up_process(int state, void *arg)
     if (wifi_manager_is_connected()) {
         //joyinside_player_play_wav_file("/voice/welcome.wav");
         if (joyinside_cloud_is_conneced()) {
+            joyinside_interrupt_talk();
             joyinside_player_play_wav_file("file://v/d/I_here2.wav");
             joyinside_interrupt_talk();
             //joyinside_player_audio_reset();
         } else {
             #if 1
-            joyinside_player_play_wav_file("file://v/d/I_comeon.wav");
-            if (joyinside_cloud_connect() != JOYINSIDE_OK) {
-                joyinside_player_play_wav_file("file://v/d/voice_exit.wav");
-                set_talk_status(0);
+            if (joyinside_cloud_is_conneced()) {
+                
+            } else {
+                joyinside_player_play_wav_file("file://v/d/I_comeon.wav");
+                int ret = joyinside_cloud_connect();
+                if (ret != JOYINSIDE_OK ) {
+                    if ( ret == JOYINSIDE_ERR_BUSY) {
+                        joyinside_player_play_wav_file("file://v/d/I_here2.wav");
+                    } else {
+                        //joyinside_player_play_wav_file("file://v/d/voice_exit.wav");
+                        set_talk_status(0);
+                    }
+                }
             }
             #else
             if (joyinside_cloud_connect() == JOYINSIDE_OK) {
@@ -272,7 +282,8 @@ void print_mem(char *msg)
 extern void print_tasks_info(void);
 void print_task(char *msg)
 {
-    print_tasks_info();
+    return;
+    //print_tasks_info();
 #if 0
     char task_stats_buffer[400] = {0x00};
     // 1. 获取任务状态列表
@@ -615,21 +626,19 @@ static void joyinside_prepare_init(int event, void *params)
 #endif
 }
 
+extern void joyinside_cloud_want_disconect();
+
 static void joyinside_cloud_connected(int event, void *params)
 {
-    #if 1
-    //joyinside_player_play_wav_file("file://v/d/I_comeon.wav");
-    #else
-    //joyinside_player_play_wav_file("file://v/d/s.wav");
-    #endif
+
 }
 
 static void joyinside_cloud_disconnected(int event, void *params)
 {
-
+    joyinside_cloud_want_disconect();
 }
 
-extern void joyinside_cloud_want_disconect();
+
 static void joyinside_want_disconnect(int event, void *params)
 {
     joyinside_cloud_want_disconect();
@@ -1007,7 +1016,6 @@ void *psram_malloc(size_t sz)
 
 void joyinside_cloud_status(int state, void *usr_ptr)
 {
-    joyinside_log_debug(">>>>>>>>set cloud status..............");
     switch (state)
     {
     case JOYINSIDE_AI_CLOUD_STATUS_INIT:
@@ -1026,20 +1034,20 @@ void joyinside_cloud_status(int state, void *usr_ptr)
     case JOYINSIDE_AI_CLOUD_STATE_DISCONNECT:
     case JOYINSIDE_AI_CLOUD_STATE_DISCONNECT_NOTICY_0:
     case JOYINSIDE_AI_CLOUD_STATE_DISCONNECT_NOTICY_1:
+
         joyinside_set_event(JOYINSIDE_EVENT_AI_CLOUD_DISCONNECT);
         set_talk_status(0);
         protocol_write_talk_status(NULL, 0, NULL);
-        if (multi_dialogue_is_enable()) {
-            if (state == JOYINSIDE_AI_CLOUD_STATE_DISCONNECT) {
-                joyinside_player_play_wav_file("file://v/d/voice_exit.wav");
-            }
-            else {
-                char __file[64] = {0x00};
-                snprintf(__file, sizeof(__file), "file://v/d/voice_exit_%d.wav", 
-                        state-JOYINSIDE_AI_CLOUD_STATE_DISCONNECT_NOTICY_0);
-                joyinside_log_debug(">>>>>>>>>>>>>>>>>>>>>>>>>>>>>output file: %s", __file);
-                joyinside_player_play_wav_file(__file);
-            }
+
+        if (state == JOYINSIDE_AI_CLOUD_STATE_DISCONNECT) {
+            joyinside_player_play_wav_file("file://v/d/voice_exit.wav");
+        }
+        else {
+            char __file[64] = {0x00};
+            snprintf(__file, sizeof(__file), "file://v/d/voice_exit_%d.wav", 
+                    state-JOYINSIDE_AI_CLOUD_STATE_DISCONNECT_NOTICY_0);
+            joyinside_log_debug("output file: %s", __file);
+            joyinside_player_play_wav_file(__file);
         }
         break;
     case JOYINSIDE_AI_CLOUD_STATE_WANT_CLOSE:
@@ -1112,7 +1120,7 @@ void app_main(void)
 
     joyinside_kv_init();
 
-    _global->multi_dialogue = true;
+    _global->multi_dialogue = false;
     get_info_by_key(JOYINSIDE_KV_JOYINSIDE_MUTLI_DIALOG, 
         (char *)&_global->multi_dialogue, sizeof(_global->multi_dialogue));
     
