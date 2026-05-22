@@ -213,9 +213,7 @@ void cias_send_play_data(const uint8_t *opus_data, int len)
         _play.opus_queue_empty = false;
     }
 
-    xSemaphoreGive(_play.state_mutex);
-
-    // 入队列(队列满时丢旧包)
+    // 入队列(队列满时丢旧包) - 在临界区内完成, 防止状态检查和入队之间被打断
     play_packet_t pkt;
     pkt.len = len;
     memcpy(pkt.data, opus_data, len);
@@ -225,6 +223,8 @@ void cias_send_play_data(const uint8_t *opus_data, int len)
             xQueueSend(_g_cias.play_data_queue, &pkt, 0);
         }
     }
+
+    xSemaphoreGive(_play.state_mutex);
 }
 
 // 通知US673开始播放
@@ -242,7 +242,9 @@ void cias_send_play_data_end(void)
 {
     xSemaphoreTake(_play.state_mutex, portMAX_DELAY);
     if (_play.state == PLAY_OPUS) {
-        play_set_state(PLAY_IDLE);
+        // 切到DRAINING等US673播完回PLAY_TTS_END, 而非直接IDLE
+        // 避免窗口期新数据触发NET_PLAY_START导致状态混乱
+        play_set_state(PLAY_OPUS_DRAINING);
     }
     xSemaphoreGive(_play.state_mutex);
     cias_message_send(BYLE_CODEC_PLAY_DATA_END, DEF_FILL, 0, NULL);
@@ -428,6 +430,8 @@ static void cias_command_handler(uint16_t cmd, const uint8_t *data, uint16_t len
                     cias_message_send(BYLE_CODEC_PLAY_DATA_RECV, DEF_FILL, total_len, _g_cias.play_send_buf);
                     _play.opus_queue_empty = false;
                 } else {
+                    // 队列空时回复PLAY_EMPTY, 维持US673拉取循环, 防止US673超时放弃
+                    cias_message_send(BYLE_CODEC_PLAY_EMPTY, DEF_FILL, 0, NULL);
                     _play.opus_queue_empty = true;
                 }
             }
@@ -817,6 +821,8 @@ bool cias_play_wav_prompt(const char *uri)
     // 切换解码类型为PCM
     uint32_t dec_type = AUDIO_CODING_PCM;
     cias_message_send(BYLE_CODEC_SET_DEC_TYPE, DEF_FILL, 4, (uint8_t *)&dec_type);
+    // 等待US673完成解码器切换, 避免opus解码器解PCM数据产生杂音
+    vTaskDelay(pdMS_TO_TICKS(50));
 
     // 通知US673开始播放
     cias_message_send(BYLE_CODEC_NET_PLAY_START_CODEC, DEF_FILL, 0, NULL);
@@ -852,6 +858,8 @@ bool cias_play_wav_prompt(const char *uri)
     // 恢复解码类型为Opus
     dec_type = AUDIO_CODING_OPUS;
     cias_message_send(BYLE_CODEC_SET_DEC_TYPE, DEF_FILL, 4, (uint8_t *)&dec_type);
+    // 等待US673完成解码器切换
+    vTaskDelay(pdMS_TO_TICKS(50));
 
     play_set_state(PLAY_IDLE);
 
