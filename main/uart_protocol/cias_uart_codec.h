@@ -148,7 +148,12 @@ int cias_recv_encode_data(uint8_t *buf, int buf_len, int timeout_ms);
 // 重置编码数据缓冲
 void cias_encode_data_reset(void);
 
-// WAV提示音播放: 读取WAV文件, 切换解码类型为PCM, 下发PCM数据, 播完后切回Opus
-bool cias_play_wav_prompt(const char *uri);
+// WAV提示音播放完成回调: uri=播放的文件, success=是否成功
+typedef void (*cias_wav_prompt_cb_t)(const char *uri, bool success);
+
+// WAV提示音播放(异步): 读取WAV文件, 切换解码类型为PCM, 下发PCM数据, 播完后切回Opus
+// 完成后调用cb通知(在wav_task上下文中调用), cb可为NULL
+// 多个WAV请求自动排队顺序播放(队列深度4), 队列满时返回false
+bool cias_play_wav_prompt(const char *uri, cias_wav_prompt_cb_t cb);
 
 #endif // _CIAS_UART_CODEC_H_

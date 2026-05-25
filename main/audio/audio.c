@@ -49,12 +49,12 @@ int audio_init()
 
 bool app_audio_asr_prompt()
 {
-    return cias_play_wav_prompt("file://v/d/s.wav");
+    return cias_play_wav_prompt("file://v/d/s.wav", NULL);
 }
 
 bool app_audio_play_prompt_wav(const char *uri) 
 {
-    return cias_play_wav_prompt(uri);
+    return cias_play_wav_prompt(uri, NULL);
 }
 
 bool app_audio_play(uint8_t *bin, int len)
