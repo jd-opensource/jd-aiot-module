@@ -140,10 +140,7 @@ esp_err_t esp_lcd_new_panel_nv3022b(const esp_lcd_panel_io_handle_t io, const es
 #endif
     *ret_panel = &(nv3022b->base);
     ESP_LOGD(TAG, "new nv3022b panel @%p", nv3022b);
-
-    ESP_LOGI(TAG, "LCD panel create success, version: %d.%d.%d", ESP_LCD_NV3022B_VER_MAJOR, ESP_LCD_NV3022B_VER_MINOR,
-             ESP_LCD_NV3022B_VER_PATCH);
-
+    
     return ESP_OK;
 
 err:
