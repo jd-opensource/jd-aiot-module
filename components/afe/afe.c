@@ -118,16 +118,8 @@ void feed_Task(void *arg)
 {
     esp_afe_sr_iface_t *w_afe_iface = _g_afe->w_afe_iface;
     esp_afe_sr_data_t *w_afe_data = _g_afe->w_afe_data;
-
-    esp_afe_sr_iface_t *v_afe_iface = _g_afe->v_afe_iface;
-    esp_afe_sr_data_t *v_afe_data = _g_afe->v_afe_data;
-
     int w_audio_chunksize = w_afe_iface->get_feed_chunksize(w_afe_data);
     int w_nch = w_afe_iface->get_feed_channel_num(w_afe_data);
-
-    int v_audio_chunksize = v_afe_iface->get_feed_chunksize(v_afe_data);
-    int v_nch = v_afe_iface->get_feed_channel_num(v_afe_data);
-    
     int16_t *w_buff = heap_caps_malloc(w_audio_chunksize * sizeof(int16_t) * w_nch, MALLOC_CAP_SPIRAM);
     if (!w_buff) {
         joyinside_log_err("OOM at alloc w_buff %d", w_audio_chunksize * sizeof(int16_t) * w_nch);
@@ -135,12 +127,23 @@ void feed_Task(void *arg)
         return;
     }
 
-    int16_t *v_buff = heap_caps_malloc(v_audio_chunksize * sizeof(int16_t) * v_nch, MALLOC_CAP_SPIRAM);
-    if (!v_buff) {
-        joyinside_log_err("OOM at alloc v_buff %d", v_audio_chunksize * sizeof(int16_t) * v_nch);
-        free(w_buff);
-        vTaskDelete(NULL);
-        return;
+    int v_audio_chunksize = 0;
+    int v_nch = 0;
+    esp_afe_sr_iface_t *v_afe_iface = NULL;
+    esp_afe_sr_data_t *v_afe_data = NULL;
+    int16_t *v_buff = NULL;
+    if (multi_dialogue_is_enable()) {
+        v_afe_iface = _g_afe->v_afe_iface;
+        v_afe_data = _g_afe->v_afe_data;
+        v_audio_chunksize = v_afe_iface->get_feed_chunksize(v_afe_data);
+        v_nch = v_afe_iface->get_feed_channel_num(v_afe_data);
+        v_buff = heap_caps_malloc(v_audio_chunksize * sizeof(int16_t) * v_nch, MALLOC_CAP_SPIRAM);
+        if (!v_buff) {
+            joyinside_log_err("OOM at alloc v_buff %d", v_audio_chunksize * sizeof(int16_t) * v_nch);
+            free(w_buff);
+            vTaskDelete(NULL);
+            return;
+        }
     }
     //assert(i2s_buff);
     xEventGroupSetBits(_g_afe->afe_event, AFE_EVENT_WAKEUP_BIT);
@@ -161,8 +164,9 @@ void feed_Task(void *arg)
         if ( !_g_afe->running ) {
             break;
         }
-    
+        
         if (bits & AFE_EVENT_WAKEUP_BIT) {
+            //joyinside_log_debug(">>>>>>wakeup ....");
             ret = board_input_data(w_buff, w_audio_chunksize * sizeof(int16_t) * w_nch);
             if (ret == ESP_OK) {
                 ret = _g_afe->w_afe_iface->feed(_g_afe->w_afe_data, w_buff);
@@ -177,6 +181,7 @@ void feed_Task(void *arg)
         }
 
         if (bits & AFE_EVENT_VOICE_BIT) {
+            //joyinside_log_debug(">>>>>>voice ....");
             ret = board_input_data(v_buff, v_audio_chunksize * sizeof(int16_t) * v_nch);
             if (ret == ESP_OK) {
                 ret = _g_afe->v_afe_iface->feed(_g_afe->v_afe_data, v_buff);
@@ -312,8 +317,15 @@ void afe_init(afe_status_cb_t status_cb, void *user_ptr)
         afe_config->aec_filter_length = 4;
         afe_config->afe_perferred_core = 1;
         afe_config->afe_perferred_priority = 3;
-        afe_config->afe_linear_gain = 3.6;
+
         afe_config->memory_alloc_mode = AFE_MEMORY_ALLOC_MORE_PSRAM;
+
+        afe_config->agc_init = true;
+        afe_config->agc_compression_gain_db = 7;
+        afe_config->agc_target_level_dbfs = 6;
+        afe_config->afe_linear_gain = 3;
+
+        afe_config->ns_init = false;
 
         //afe_config->se_init = false;
         afe_config->vad_init = false;           // 是否在AFE流水线中初始化VAD，默认启用
@@ -322,7 +334,6 @@ void afe_init(afe_status_cb_t status_cb, void *user_ptr)
         //afe_config->vad_delay_ms = 64;       // VAD首帧触发到语音首帧数据的延迟量
         //afe_config->vad_mode = VAD_MODE_0;    // 模式值越大，语音触发概率越高
         // print/modify wake word model. 
-        //afe_config->ns_init = true;
 
         if (afe_config->wakenet_model_name) {
             joyinside_log_info("wakeword model in AFE config: %s\n", afe_config->wakenet_model_name);
@@ -347,19 +358,20 @@ void afe_init(afe_status_cb_t status_cb, void *user_ptr)
             //voice model process.
             afe_config_t *v_afe_config = afe_config_init("MRMN", NULL, AFE_TYPE_VC, AFE_MODE_HIGH_PERF);
             
+            v_afe_config->afe_perferred_core = 1;
+            v_afe_config->afe_perferred_priority = 3;
+
             v_afe_config->wakenet_init = false;
             v_afe_config->se_init = false;
 
             v_afe_config->aec_init = true;
             v_afe_config->aec_mode = AEC_MODE_VOIP_HIGH_PERF;
             v_afe_config->agc_init = true;
-            v_afe_config->agc_compression_gain_db = 9;
-            v_afe_config->agc_target_level_dbfs = 3;
+            v_afe_config->agc_compression_gain_db = 7;
+            v_afe_config->agc_target_level_dbfs = 6;
+            v_afe_config->afe_linear_gain = 3;
 
-            v_afe_config->afe_linear_gain = 7.6;
-            //v_afe_config->afe_linear_gain = 3.6;
-            //v_afe_config->afe_linear_gain = 1.8;
-            v_afe_config->ns_init = true;
+            v_afe_config->ns_init = false;
             v_afe_config->vad_init = false;
             v_afe_config->vad_mode = VAD_MODE_0;
             v_afe_config->afe_ringbuf_size = 200;
@@ -379,10 +391,10 @@ void afe_init(afe_status_cb_t status_cb, void *user_ptr)
 
     if (_g_afe->running == 0) {
         _g_afe->running = 1;
-        xTaskCreatePinnedToCoreWithCaps(feed_Task, "afe_f", 8 * 1024, NULL, 2, NULL, 0, MALLOC_CAP_SPIRAM);
-        xTaskCreatePinnedToCoreWithCaps(w_detect_Task, "wake_d", 8 * 1024, NULL, 3, NULL, 1, MALLOC_CAP_SPIRAM);
+        xTaskCreatePinnedToCoreWithCaps(feed_Task, "afe_f", 8 * 1024, NULL, 2, NULL, 1, MALLOC_CAP_SPIRAM);
+        xTaskCreatePinnedToCoreWithCaps(w_detect_Task, "wake_d", 8 * 1024, NULL, 3, NULL, 0, MALLOC_CAP_SPIRAM);
         if (multi_dialogue_is_enable()) {
-            xTaskCreatePinnedToCoreWithCaps(v_detect_Task, "voice_d", 8 * 1024, NULL, 4, NULL, 1, MALLOC_CAP_SPIRAM);
+            xTaskCreatePinnedToCoreWithCaps(v_detect_Task, "voice_d", 8 * 1024, NULL, 4, NULL, 0, MALLOC_CAP_SPIRAM);
         }
     }
     return;

@@ -24,6 +24,20 @@ choice VENDOR_CHOICE
 
 endchoice
 
+choice DIALOGUE_MODE
+	prompt "Dialogue Mode"
+	default DIALOGUE_SINGLE
+	help
+		"select the dialogue model"
+	
+	config DIALOGUE_SINGLE
+		bool "Single-turn Dialogue"
+	
+	config DIALOGUE_MULITI
+		bool "Multi-turn Dialogue"
+
+endchoice
+
 endmenu
 
 menu "Joyinside LCD"
