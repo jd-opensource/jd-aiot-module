@@ -22,6 +22,9 @@
 
 #include "esp_spiffs.h"
 
+#include "esp_sleep.h"
+#include "driver/gpio.h"
+
 #define _USE_MATH_DEFINES
 #include <math.h>
 #define _USE_MATH_DEFINES
@@ -185,24 +188,25 @@ static void flash_mount_init()
 extern void joyinside_cloud_audio_send_start();
 static void wake_up_process(int state, void *arg)
 {
-    //joyinside_log_debug(">>>>>>>> player wakup .....\n");
+    joyinside_log_debug(">>>>>>>> player wakup .....\n");
     if (wifi_manager_is_connected()) {
-        //joyinside_player_play_wav_file("/voice/welcome.wav");
         if (joyinside_cloud_is_conneced()) {
             joyinside_player_play_wav_file("file://v/d/I_here2.wav");
             joyinside_interrupt_talk();
-            //joyinside_player_audio_reset();
         } else {
             #if 1
-            //joyinside_player_play_wav_file("file://v/d/I_comeon.wav");
-            if (joyinside_cloud_connect() != JOYINSIDE_OK) {
+            joyinside_player_play_wav_file("file://v/d/I_comeon.wav");
+            int ret = joyinside_cloud_connect();
+            if (ret == JOYINSIDE_ERR_BUSY) {
+                // WS正在连接中, 不重复触发
+            } else if (ret != JOYINSIDE_OK) {
                 joyinside_player_play_wav_file("file://v/d/voice_exit.wav");
                 set_talk_status(0);
             }
             #else
             if (joyinside_cloud_connect() == JOYINSIDE_OK) {
                 joyinside_player_play_wav_file("file://v/d/I_comeon.wav");
-                app_audo_play_mp3_stop();                
+                app_audo_play_mp3_stop();
                 //("http://music.163.com/song/media/outer/url?id=1870573357.mp3");
                 //joyinside_log_debug("Wakeup success and net success.");
             } else {
@@ -213,21 +217,9 @@ static void wake_up_process(int state, void *arg)
         }
         //
     } else {
-        //joyinside_player_play_wav_file("/voice/net_error.wav");
         joyinside_player_play_wav_file("file://v/d/wifi_connect_failed.wav");
-        //joyinside_player_play_wav_file("http://www.voiptroubleshooter.com/open_speech/american/OSR_us_000_0010_8k.wav");
         set_talk_status(0);
     }
-
-        #if 0
-        if (joyinside_cloud_is_conneced()) {
-            joyinside_player_play_wav_file("/voice/welcome.wav");
-            set_talk_status(1);
-        } else {
-            joyinside_player_play_wav_file("/voice/net_error.wav");
-            set_talk_status(0);
-        }
-        #endif
 }
 
 void print_mem(char *msg)
@@ -894,7 +886,6 @@ void app_main(void)
     wifi_manager_init();
     joyinside_event_register(JOYINSIDE_WAKEUP_EVENT, wake_up_process, NULL);
     cias_uart_codec_init();
-    cias_register_wake_up_callback(wake_up_process);
     uart_init();
     uart_handler();
 

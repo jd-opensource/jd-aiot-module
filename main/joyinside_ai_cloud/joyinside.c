@@ -55,6 +55,7 @@ struct joyinside {
 
     esp_websocket_client_handle_t client;
     int is_connected;
+    bool ws_started;
     char *text_data;
     int text_data_len;
 
@@ -171,9 +172,6 @@ static void tts_complete_event(cJSON *eventData_obj)
     joyinside_log_debug("tts_complete_event..");
     if (eventData_obj)
         printf("%s\n", cJSON_PrintUnformatted(eventData_obj));
-
-    //joyinside_cloud_disconnect(0);
-    
 }
 
 extern bool multi_dialogue_is_enable();
@@ -260,12 +258,14 @@ static void joyinside_event_process(cJSON *content_obj)
     } else if((strlen("INTERRUPT") == strlen(eventType_obj->valuestring)) &&
         (strncmp( eventType_obj->valuestring, "INTERRUPT", strlen(eventType_obj->valuestring)) == 0)) {
             joyinside_log_debug(">>>>>INTERRUPT");
+            cias_play_data_reset();
+            cias_send_play_data_end();
             joyinside_timer_reset(_g_joyinside->disconnect_timer, _g_joyinside->disconnect_timeout);
     } else if((strlen("CALL_AGENT_START_EVENT") == strlen(eventType_obj->valuestring)) &&
         (strncmp( eventType_obj->valuestring, "CALL_AGENT_START_EVENT", strlen(eventType_obj->valuestring)) == 0)) {
     } else {
         joyinside_log_debug(">>Not need process this event.");
-        printf("this event: %s\n", cJSON_PrintUnformatted(content_obj));
+        //printf("this event: %s\n", cJSON_PrintUnformatted(content_obj));
     }
 
     return;
@@ -380,7 +380,7 @@ static void joyinside_ws_data_process(esp_websocket_event_data_t *data)
         _p_t = t;
         }
         #endif
-cias_send_play_data((const uint8_t *)data->data_ptr, data->data_len);
+        cias_send_play_data((const uint8_t *)data->data_ptr, data->data_len);
         
         joyinside_timer_reset(_g_joyinside->disconnect_timer, 
             _g_joyinside->disconnect_timeout);
@@ -449,6 +449,7 @@ static void joyinside_event_handler(void *handler_args, esp_event_base_t event_b
             joyinside_timer_stop(_g_joyinside->disconnect_timer);
             joyinside_cloud_audio_send_stop();
             _g_joyinside->is_connected = false;
+            _g_joyinside->ws_started = false;
 
             //joyinside_log_debug(">>>>>> _g_joyinside->disconnect_notify: %d", _g_joyinside->disconnect_notify);
             #ifndef CONFIG_VENDOR_MEILING
@@ -473,6 +474,10 @@ int joyinside_cloud_connect()
     }
 
     if ( _g_joyinside->is_connected ) {
+        return JOYINSIDE_ERR_BUSY;
+    }
+
+    if (esp_websocket_client_is_connected(_g_joyinside->client)) {
         return JOYINSIDE_ERR_BUSY;
     }
 
@@ -524,10 +529,16 @@ int joyinside_cloud_connect()
     }
 
     // 启动WebSocket客户端
-    if (esp_websocket_client_start(_g_joyinside->client) != ESP_OK) {
+    esp_err_t start_ret = esp_websocket_client_start(_g_joyinside->client);
+    if (start_ret != ESP_OK) {
         free(uri);
+        if (_g_joyinside->ws_started) {
+            // WS客户端已启动(连接中), 不是失败
+            return JOYINSIDE_ERR_BUSY;
+        }
         return JOYINSIDE_ERR_FAIL;
     }
+    _g_joyinside->ws_started = true;
     
     joyinside_log_info("WebSocket客户端初始化成功");
     free(uri);

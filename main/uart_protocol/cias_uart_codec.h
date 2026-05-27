@@ -91,6 +91,7 @@ typedef enum {
 #define BYLE_CODEC_SET_AUDIO_PLAY_MODE             0x0215
 #define BYLE_CODEC_VAD_START_STOP_PLAY             0x0216
 #define BYLE_CODEC_INTERRUPT_TTS_PLAY              0x0217  /* 中断文本转语音播放 */
+#define BYLE_CODEC_PLAY_LOCAL_VOICE                0x0218  /* ESP32发语音文件名给US673本地播放 */
 
 // 物联网/音量控制
 #define BYLE_CODEC_QCLOUD_IOT_CMD                  0x0301
@@ -128,9 +129,6 @@ typedef enum {
 void cias_uart_codec_init(void);
 void cias_uart_codec_deinit(void);
 
-// 注册唤醒回调(US673唤醒时调用)
-void cias_register_wake_up_callback(void (*cb)(int, void *));
-
 // 发送CIAS帧
 void cias_message_send(uint16_t cmd, cias_fill_type_t type, int len, const uint8_t *buf);
 
@@ -151,9 +149,8 @@ void cias_encode_data_reset(void);
 // WAV提示音播放完成回调: uri=播放的文件, success=是否成功
 typedef void (*cias_wav_prompt_cb_t)(const char *uri, bool success);
 
-// WAV提示音播放(异步): 读取WAV文件, 切换解码类型为PCM, 下发PCM数据, 播完后切回Opus
-// 完成后调用cb通知(在wav_task上下文中调用), cb可为NULL
-// 多个WAV请求自动排队顺序播放(队列深度4), 队列满时返回false
+// WAV提示音播放: 提取文件名通过0x0218命令发给US673本地播放
+// cb参数保留兼容, 实际不使用(US673本地播放无回调)
 bool cias_play_wav_prompt(const char *uri, cias_wav_prompt_cb_t cb);
 
 #endif // _CIAS_UART_CODEC_H_
