@@ -275,6 +275,10 @@ menu "Load Multiple Wake Words (WakeNet9)"
     config SR_WN_WN9_NIHAODONGDONG_TTS2
     bool "你好东东 (wn9_nihaodongdong_tts2)"
     default False
+    
+	config SR_WN_WN9L_XIAO3TONG2XIAO3TONG2
+    bool "小童小童 (wn9l_xiao3tong2xiao3tong2)"
+    default False
 
     config SR_WN_WN9_HIWALLE_TTS2
     bool "Hi Wall E or Hi 瓦力(wn9_hiwalle_tts2)"
