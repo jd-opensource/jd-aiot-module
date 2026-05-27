@@ -488,9 +488,6 @@ static int find_complete_packet(packet_buffer_t *buf, uint16_t *packet_len)
         return -1; // 数据不足，等待更多数据
     }
     
-    // 临时缓冲区用于检查数据包头
-    uint8_t temp_buf[MIN_PACKET_SIZE];
-    buffer_peek(buf, temp_buf, MIN_PACKET_SIZE);
     
     // 查找数据包头 "AT" (0x41 0x54)
     for (uint16_t i = 0; i <= available - MIN_PACKET_SIZE; i++) {
@@ -503,6 +500,15 @@ static int find_complete_packet(packet_buffer_t *buf, uint16_t *packet_len)
         if (header_buf[0] == PROTOCOL_HEADER_0 && header_buf[1] == PROTOCOL_HEADER_1) {
             // 找到可能的包头，检查是否有足够数据读取长度字段
             if (available - i >= 8) { // 至少需要8字节来读取长度字段
+                uint8_t version[2];
+                version[0] = buf->buffer[(peek_pos + 2) % PACKET_BUFFER_SIZE];
+                version[1] = buf->buffer[(peek_pos + 3) % PACKET_BUFFER_SIZE];
+                if (version[0] != 0x00 || version[1] != 0x01) {
+                    buffer_consume(buf, i + 2);
+                    joyinside_log_warn("Discarded %d invalid bytes; version failed", i + 2);
+                    return -1;
+                }
+
                 // 读取长度字段 (第6-7字节)
                 uint16_t len_pos = (peek_pos + 6) % PACKET_BUFFER_SIZE;
                 uint16_t payload_len = (buf->buffer[len_pos] << 8) |
@@ -525,9 +531,14 @@ static int find_complete_packet(packet_buffer_t *buf, uint16_t *packet_len)
                     *packet_len = total_packet_len;
                     return 0; // 找到完整数据包
                 } else {
+                    joyinside_log_debug("Incomplete i = %d", i);
+                    joyinside_log_debug("Incomplete peek_pos:%d", peek_pos);
+                    joyinside_log_debug("Incomplete packet(payload_len:%d)", total_packet_len);
+                    joyinside_log_warn("Incomplete packet, waiting for more data");
                     return -1; // 数据包不完整，等待更多数据
                 }
             } else {
+                joyinside_log_err("Insufficient data to read length field");
                 return -1; // 数据不足，等待更多数据
             }
         }
@@ -536,6 +547,7 @@ static int find_complete_packet(packet_buffer_t *buf, uint16_t *packet_len)
     // 没找到有效包头，保留最后MIN_PACKET_SIZE-1字节，丢弃其他数据
     if (available > MIN_PACKET_SIZE - 1) {
         uint16_t discard_len = available - (MIN_PACKET_SIZE - 1);
+        joyinside_log_printf_hex(JOYINSIDE_LOG_LEVEL_DEBUG, buf, discard_len);
         buffer_consume(buf, discard_len);
         joyinside_log_warn("Discarded %d bytes, no valid packet header found", discard_len);
     }
@@ -592,7 +604,8 @@ void uart_recvive_task(void *pvParameters)
         joyinside_log_err("Failed to allocate memory for UART receive task");
         if (temp_data) heap_caps_free(temp_data);
         if (packet_data) heap_caps_free(packet_data);
-        vTaskDelete(NULL);
+        joyinside_log_err("UART Task exit; rebooting...");
+        esp_restart();
         return;
     }
 
@@ -654,6 +667,10 @@ void uart_recvive_task(void *pvParameters)
                 if (buffer_available_space(&_g_uart->rx_buffer) < UART_RX_BUF_SIZE) {
                     joyinside_log_warn("Buffer usage high: %d/%d bytes",
                             buffer_data_length(&_g_uart->rx_buffer), PACKET_BUFFER_SIZE);
+                    if (buffer_data_length(&_g_uart->rx_buffer) == PACKET_BUFFER_SIZE) {
+                        joyinside_log_err("Buffer overflow, dropping data");
+                        buffer_init(&_g_uart->rx_buffer);
+                    }
                 }
             }
         }
@@ -661,7 +678,9 @@ void uart_recvive_task(void *pvParameters)
 
     heap_caps_free(temp_data);
     heap_caps_free(packet_data);
-    vTaskDelete(NULL);
+    // vTaskDelete(NULL);
+    joyinside_log_err("UART Task Exception, rebooting...");
+    esp_restart();
 }
 
 void uart_handler(void)
