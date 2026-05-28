@@ -140,7 +140,7 @@ int audio_init_event_send(void *ctx, audio_message_t *msg)
                     "\"eventData\":{"
                         "\"audio\":{"
                             "\"binary\": true,"
-                            "\"output\":{\"codec\":\"opus\",\"frameSizeMs\":\"20\",\"sampleRate\":\"16000\",\"enableOpusCbr\":true},"
+                            "\"output\":{\"codec\":\"mp3\",\"frameSizeMs\":\"20\",\"sampleRate\":\"16000\",\"enableOpusCbr\":true},"
                             "\"input\":{\"codec\":\"%s\",\"sampleRate\":\"16000\"}"
                         "},"
                         "\"features\":{"

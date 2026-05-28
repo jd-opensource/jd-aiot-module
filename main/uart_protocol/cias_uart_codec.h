@@ -8,7 +8,8 @@
 #define CIAS_STANDARD_MAGIC     0x5A5AA5A5  // 小端序线上: A5 A5 5A 5A
 #define CIAS_MAX_DATA_LEN       1024        // 单帧最大数据长度
 #define CIAS_FRAME_BUF_LEN      (CIAS_MAX_DATA_LEN + 16) // 帧头+数据
-#define ENCODE_DATA_MAX_LEN     256         // 单个opus编码包最大长度(上行40B,下行60ms帧~150B)
+#define ENCODE_DATA_MAX_LEN     256         // 上行opus编码包最大长度
+#define PLAY_DATA_MAX_LEN       1024        // 下行mp3播放包最大长度
 
 // 帧结构(16字节帧头 + N字节数据), 小端序
 #pragma pack(1)
@@ -78,7 +79,7 @@ typedef enum {
 #define BYLE_CODEC_NET_PLAY_END                    0x0208
 #define BYLE_CODEC_NET_PLAY_RECONECT_URL           0x0209
 #define BYLE_CODEC_PLAY_DATA_GET                   0x020a
-#define BYLE_CODEC_PLAY_DATA_RECV                  0x020b  // ESP32->US673 下发opus解码数据
+#define BYLE_CODEC_PLAY_DATA_RECV                  0x020b  // ESP32->US673 下行mp3数据
 #define BYLE_CODEC_PLAY_DATA_END                   0x020c  // ESP32->US673 数据结束
 #define BYLE_CODEC_PLAY_TTS_END                    0x020d
 #define BYLE_CODEC_PLAY_EMPTY                      0x020e
@@ -132,13 +133,16 @@ void cias_uart_codec_deinit(void);
 // 发送CIAS帧
 void cias_message_send(uint16_t cmd, cias_fill_type_t type, int len, const uint8_t *buf);
 
-// 发送opus解码数据给US673播放
-void cias_send_play_data(const uint8_t *opus_data, int len);
-// 通知US673播放数据结束
+// 发送mp3数据给US673播放(WS下行数据入ring buf)
+void cias_send_play_data(const uint8_t *data, int len);
+// 通知US673播放结束(STOP+DATA_END)
 void cias_send_play_data_end(void);
 
 // 重置下行播放数据缓冲
 void cias_play_data_reset(void);
+
+// AI是否正在播放(ring buf中有待播放数据)
+bool cias_play_is_active(void);
 
 // 获取opus编码数据(US673录音上传的), 阻塞读取, 返回实际读取长度, 0=超时
 int cias_recv_encode_data(uint8_t *buf, int buf_len, int timeout_ms);

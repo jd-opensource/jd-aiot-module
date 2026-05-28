@@ -39,7 +39,7 @@
 
 #define JOYINSDIE_CONNECT_TIMEOUT_MS (5*1000)
 
-#define WS_FRAME_MAX (16*1024)
+#define WS_FRAME_MAX (24*1024 + 512)
 
 #define AUDIO_SEND_EVENT_ID (0x01 << 0)
 
@@ -368,19 +368,17 @@ static void joyinside_ws_data_process(esp_websocket_event_data_t *data)
             joyinside_log_err("The ws binary frame too large(%d > %d), drop it.", data->payload_len, WS_FRAME_MAX);
             return;
         }
-        #if 0
+        // mp3数据是大块下发, 需要按PLAY_DATA_MAX_LEN切片
         {
-        
-        static uint64_t _p_t = 0;
-        uint64_t t = joyinside_get_timestamp_ms();
-        if (t - _p_t > 60 ) {
-            joyinside_log_debug(">>>>>>>>. audio recv limit: prev frame: %llu, curret frame: %llu, limit: %llu", 
-            _p_t, t,  t - _p_t  );
+            const uint8_t *p = (const uint8_t *)data->data_ptr;
+            int remaining = data->data_len;
+            while (remaining > 0) {
+                int chunk = remaining > PLAY_DATA_MAX_LEN ? PLAY_DATA_MAX_LEN : remaining;
+                cias_send_play_data(p, chunk);
+                p += chunk;
+                remaining -= chunk;
+            }
         }
-        _p_t = t;
-        }
-        #endif
-        cias_send_play_data((const uint8_t *)data->data_ptr, data->data_len);
         
         joyinside_timer_reset(_g_joyinside->disconnect_timer, 
             _g_joyinside->disconnect_timeout);
@@ -728,6 +726,12 @@ void joyinside_interrupt_talk()
 
 static void joyinside_cloud_timeout(joyinside_timer_t *t, void *p)
 {
+    if (cias_play_is_active()) {
+        // AI还在播放, 不超时断连, 继续等待
+        joyinside_log_info("WS timeout but AI still playing, extend timeout");
+        joyinside_timer_reset(_g_joyinside->disconnect_timer, _g_joyinside->disconnect_timeout);
+        return;
+    }
     _g_joyinside->is_connected = false;
     joyinside_log_info("Time out to close the ws connect.");
     joyinside_cloud_disconnect(0, -1);
@@ -752,7 +756,7 @@ int joyinside_cloud_init(joyinside_cloud_status_cb statuscb, void *user_ptr)
     esp_websocket_client_config_t ws_cfg = {
         .task_prio = 5,
         .task_stack = 10*1024,
-        .buffer_size = 16384,
+        .buffer_size = WS_FRAME_MAX+256,
         .ping_interval_sec = 10,
         .pingpong_timeout_sec = 30,
         .disable_auto_reconnect = true,
