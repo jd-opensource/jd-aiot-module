@@ -191,7 +191,6 @@ bool cias_play_wav_prompt(const char *uri, cias_wav_prompt_cb_t cb)
     memcpy(name, name_start, name_len);
 
     joyinside_log_info("<CIAS> wav prompt: %s -> 0x0218 name=%s", uri, name);
-    cias_message_send(BYLE_CODEC_INTERRUPT_TTS_PLAY, DEF_FILL, 0, NULL);
     cias_message_send(BYLE_CODEC_PLAY_LOCAL_VOICE, DEF_FILL, name_len, (const uint8_t *)name);
     return true;
 }
