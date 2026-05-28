@@ -99,11 +99,13 @@ joyinside_global_t *_global = NULL;
 
 bool multi_dialogue_enable(bool enable)
 {
+    #if 0
     if (set_info_by_key(JOYINSIDE_KV_JOYINSIDE_MUTLI_DIALOG, 
             (char *)&_global->multi_dialogue, sizeof(_global->multi_dialogue)) != JOYINSIDE_OK) {
         joyinside_log_err("Save the dialogue enable(%s) failed", enable?"true":"false");
         return false;
     }
+    #endif
     _global->multi_dialogue = enable;
     return true;
 }
@@ -233,7 +235,7 @@ static void wake_up_process(int state, void *arg)
                     if ( ret == JOYINSIDE_ERR_BUSY) {
                         joyinside_player_play_wav_file("file://v/d/I_here2.wav");
                     } else {
-                        //joyinside_player_play_wav_file("file://v/d/voice_exit.wav");
+                        joyinside_player_play_wav_file("file://v/d/voice_exit.wav");
                         set_talk_status(0);
                     }
                 }
@@ -282,7 +284,6 @@ void print_mem(char *msg)
 extern void print_tasks_info(void);
 void print_task(char *msg)
 {
-    return;
     //print_tasks_info();
 #if 0
     char task_stats_buffer[400] = {0x00};
@@ -1081,7 +1082,10 @@ static void set_default_vol()
 #define AUDIO_SAMPLE_RATE 16000
 #define AUDIO_CHANNEL_BITS 16
 
+#ifdef CONFIG_VENDOR_DEMO
 extern void set_default_product_info();
+extern void botton_init();
+#endif
 
 void app_main(void)
 {   
@@ -1102,6 +1106,9 @@ void app_main(void)
 
     board_init();
     board_start();
+#ifdef CONFIG_VENDOR_DEMO
+    botton_init();
+
     esp_err_t lcd_ret = lcd_nv3002b_init();
     if (lcd_ret != ESP_OK) {
         joyinside_log_warn("NV3002B init failed: %s", esp_err_to_name(lcd_ret));
@@ -1111,7 +1118,7 @@ void app_main(void)
             joyinside_log_warn("NV3002B hello display failed: %s", esp_err_to_name(lcd_ret));
         }
     }
-
+#endif
     cJSON_Hooks hooks = {
         .malloc_fn = psram_malloc,
         .free_fn = heap_caps_free,
@@ -1121,8 +1128,14 @@ void app_main(void)
     joyinside_kv_init();
 
     _global->multi_dialogue = false;
+    #ifdef CONFIG_DIALOGUE_MULITI
+    _global->multi_dialogue = true;
+    #endif
+
+    #if 0
     get_info_by_key(JOYINSIDE_KV_JOYINSIDE_MUTLI_DIALOG, 
         (char *)&_global->multi_dialogue, sizeof(_global->multi_dialogue));
+    #endif
     
     _global->audio_tts_enable = 0;
     get_info_by_key(JOYINSIDE_KV_JOYINSIDE_AUDIO_TTS_ENABLE, 
@@ -1157,7 +1170,7 @@ void app_main(void)
     #endif
 
     afe_init(afe_status_process, NULL);
-    wifi_manager_init();
+    //wifi_manager_init();
     joyinside_event_register(JOYINSIDE_WAKEUP_EVENT, wake_up_process, NULL);
     opus_init();
     uart_init();
