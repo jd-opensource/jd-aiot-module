@@ -24,3 +24,4 @@ dependencies:
     version: 1.6.0
   jason-mao/av_processor: 0.6.1
   shootao/esp_elastic_pcm_buffer: 0.5.3
+  espressif/button: =*
