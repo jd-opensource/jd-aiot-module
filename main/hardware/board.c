@@ -99,6 +99,18 @@ static esp_codec_dev_vol_map_t volume_maps[] = {
     { .vol = 90,  .db_value = -6.45  },
     { .vol = 100, .db_value = -5.90  }
 #elif defined CONFIG_VENDOR_DEMO
+    { .vol = 1,   .db_value = -33.00f},
+    { .vol = 10,  .db_value = -30 },
+    { .vol = 20,  .db_value = -27 },
+    { .vol = 30,  .db_value = -24 },
+    { .vol = 40,  .db_value = -18.0 },
+    { .vol = 50,  .db_value = -15  },
+    { .vol = 60,  .db_value = -12  },
+    { .vol = 70,  .db_value = -9  },
+    { .vol = 80,  .db_value = -6  },
+    { .vol = 90,  .db_value = -3  },
+    { .vol = 100, .db_value = -0  }
+#if 0
     { .vol = 1,   .db_value = -30.00f},
 	{ .vol = 10,  .db_value = -20.25f },  
     { .vol = 20,  .db_value = -17.32f },  
@@ -110,6 +122,7 @@ static esp_codec_dev_vol_map_t volume_maps[] = {
     { .vol = 80,  .db_value = -11.44f },  
     { .vol = 90,  .db_value = -10.94f },  
     { .vol = 100, .db_value = -10.50f }
+#endif
 #else
     { .vol = 1,   .db_value = -30.00f}, 
     { .vol = 10,  .db_value = -16.94 },
@@ -119,7 +132,7 @@ static esp_codec_dev_vol_map_t volume_maps[] = {
     { .vol = 50,  .db_value = -7.81  },
     { .vol = 60,  .db_value = -6.78  },
     { .vol = 70,  .db_value = -5.90  },
-    { .vol = 80,  .db_value = -5.14  },
+    { .vol = 80,  .db_value = -5.14  }, 
     { .vol = 90,  .db_value = -4.48  },
     { .vol = 100, .db_value = -3.88  }
 #endif
