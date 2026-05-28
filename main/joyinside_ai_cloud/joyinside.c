@@ -769,7 +769,7 @@ int joyinside_cloud_init(joyinside_cloud_status_cb statuscb, void *user_ptr)
 
     esp_websocket_client_config_t ws_cfg = {
         .task_prio = 5,
-        .task_stack = 10*1024,
+        .task_stack = 4*1024,
         .buffer_size = 16384,
         .ping_interval_sec = 10,
         .pingpong_timeout_sec = 30,
