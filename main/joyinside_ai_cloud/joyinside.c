@@ -872,3 +872,4 @@ int joyinside_cloud_init(joyinside_cloud_status_cb statuscb, void *user_ptr)
     set_status(JOYINSIDE_AI_CLOUD_STATUS_INIT);
     return JOYINSIDE_ERR_OK;
 }
+
