@@ -72,7 +72,7 @@ get_version() {
 
 # 根据配置名称设置voice目录软链接
 setup_voice_directory() {
-    local config_name=$1
+    local config_name=$(echo $1 | awk -F'.' '{print $NF}')
     print_info "设置voice目录: $config_name"
     
     # 移除现有的voice软链接
@@ -111,7 +111,8 @@ setup_voice_directory() {
 # 构建单个配置
 build_config() {
     local config_file=$1
-    local config_name=$(basename "$config_file" | sed 's/sdkconfig//')
+	local config_name=$(basename "$config_file" | sed 's/sdkconfig//')
+#local config_name=$(echo "$config_file" | awk -F'.' '{print $NF}')
 
     print_info "开始处理 $config_name"
     
@@ -156,17 +157,20 @@ build_config() {
       
     # 运行merge_all.sh
     print_info "执行merge_all.sh..."
-    ./merge_all.sh $config_name
+	merge_name=$(echo $config_name | sed "s/\./_/g")
+	print_info "Merge name: $merge_name"
+
+    ./merge_all.sh $merge_name
     
     if [ $? -ne 0 ]; then
-        print_error "merge_all.sh执行失败: $config_name"
+        print_error "merge_all.sh执行失败: $merge_name"
         return 1
     fi
 
-    output_dir="images/$version/$config_name"
+    output_dir="images/$version/$merge_name"
 
     # 创建zip包
-    local zip_name="jd-iot-s3_${version}_${config_name}.zip"
+    local zip_name="jd-iot-s3_${version}_${merge_name}.zip"
     print_info "创建ZIP包: $zip_name"
     
     # 复制生成的文件到输出目录
@@ -174,7 +178,7 @@ build_config() {
     
     # 创建ZIP文件
     cd "images/$version"
-    zip -r "$zip_name" "$config_name"
+    zip -r "$zip_name" "$merge_name"
      
     print_info "ZIP包创建完成: $zip_name"
     
