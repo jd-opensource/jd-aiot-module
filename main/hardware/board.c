@@ -11,6 +11,8 @@
 #include <esp_codec_dev.h>
 #include <esp_codec_dev_defaults.h>
 
+#include <math.h>
+
 #define BOARD_TYPE "JD-AIoT-S3"
 
 #include "joyinside_log.h"
@@ -86,6 +88,7 @@ void *board_get_input_dev()
 }
 
 static esp_codec_dev_vol_map_t volume_maps[] = {
+#if 0
 #ifdef CONFIG_VENDOR_MEILING
     { .vol = 1,   .db_value = -30.00f},
     { .vol = 10,  .db_value = -17.95 },
@@ -124,6 +127,8 @@ static esp_codec_dev_vol_map_t volume_maps[] = {
     { .vol = 100, .db_value = -10.50f }
 #endif
 #else
+#endif
+#endif
     { .vol = 1,   .db_value = -30.00f}, 
     { .vol = 10,  .db_value = -16.94 },
     { .vol = 20,  .db_value = -13.01 },
@@ -135,8 +140,99 @@ static esp_codec_dev_vol_map_t volume_maps[] = {
     { .vol = 80,  .db_value = -5.14  }, 
     { .vol = 90,  .db_value = -4.48  },
     { .vol = 100, .db_value = -3.88  }
-#endif
 };
+
+#ifdef CONFIG_USE_CUSTOM_VOLUME_MAP
+static float __get_vol_db(char *vol_db)
+{
+    float value = 00.00;
+    if (!vol_db) {
+        return value;
+    }
+    char *endptr;
+    value = strtof(vol_db, &endptr);
+    return value;
+}
+static void _calc_cust_volume_map()
+{
+    volume_maps[0].db_value = __get_vol_db(CONFIG_CUSTOM_VOLUME_1);
+    volume_maps[1].db_value = __get_vol_db(CONFIG_CUSTOM_VOLUME_10);
+    volume_maps[2].db_value = __get_vol_db(CONFIG_CUSTOM_VOLUME_20);
+    volume_maps[3].db_value = __get_vol_db(CONFIG_CUSTOM_VOLUME_30);
+    volume_maps[4].db_value = __get_vol_db(CONFIG_CUSTOM_VOLUME_40);
+    volume_maps[5].db_value = __get_vol_db(CONFIG_CUSTOM_VOLUME_50);
+    volume_maps[6].db_value = __get_vol_db(CONFIG_CUSTOM_VOLUME_60);
+    volume_maps[7].db_value = __get_vol_db(CONFIG_CUSTOM_VOLUME_70);
+    volume_maps[8].db_value = __get_vol_db(CONFIG_CUSTOM_VOLUME_80);
+    volume_maps[9].db_value = __get_vol_db(CONFIG_CUSTOM_VOLUME_90);
+    volume_maps[10].db_value = __get_vol_db(CONFIG_CUSTOM_VOLUME_100);
+}
+#endif
+
+#ifdef CONFIG_USE_LOGARITHMIC_FUCTION_MODEL
+static float __get_vol_db(char *vol_db)
+{
+    float value = 00.00;
+    if (!vol_db) {
+        return value;
+    }
+    char *endptr;
+    value = strtof(vol_db, &endptr);
+    return value;
+}
+#define VOL_MAX             100     /* 音量最大档位：0 ~ 100 */
+#define VOL_CURVE_K         3.0     /* 曲线强度，越大低音量越细腻 */
+static double calc_db_log_fine_low(int vol, double minDb, double maxDb)
+{
+    double t;
+    double f;
+    double db;
+
+    double k = __get_vol_db(CONFIG_USE_LOGARITHMIC_FUCTION_MODEL_CURVE_K);
+
+    if (vol <= 1) {
+        return minDb;
+    }
+
+    if (vol >= VOL_MAX) {
+        return maxDb;
+    }
+
+    /*
+     * 归一化：
+     * vol = 1       -> t = 0
+     * vol = VOL_MAX -> t = 1
+     */
+    t = (double)(vol - 1) / (double)(VOL_MAX - 1);
+
+    /*
+     * LOG_FINE_LOW 曲线：
+     *
+     * f(t) = 1 - log(1 + k * (1 - t)) / log(1 + k)
+     *
+     * 特点：
+     * - t 接近 0，也就是低音量区域时，f 增长较慢；
+     * - t 接近 1，也就是高音量区域时，f 增长较快；
+     * - 适合低音量区域精细调节。
+     */
+    f = 1.0 - log1p(VOL_CURVE_K * (1.0 - t)) / log1p(VOL_CURVE_K);
+
+    db = minDb + f * (maxDb - minDb);
+
+    return db;
+}
+
+static void _calc_logarithmic_fuction_model_vol_map()
+{
+    int i = 0;
+    float max = __get_vol_db(CONFIG_USE_LOGARITHMIC_FUCTION_MODEL_VOL_MAX);
+    float min = __get_vol_db(CONFIG_USE_LOGARITHMIC_FUCTION_MODEL_VOL_MIN);
+
+    for ( i = 0; i <= 10; i ++) {
+        volume_maps[i].db_value = calc_db_log_fine_low(volume_maps[i].vol, min, max);
+    }
+}
+#endif
 
 joyinside_err_t board_init() 
 {
@@ -355,10 +451,23 @@ joyinside_err_t board_init()
     _g_board->input_dev = esp_codec_dev_new(&dev_cfg);
     assert(_g_board->input_dev != NULL);
 
+#ifdef CONFIG_USE_CUSTOM_VOLUME_MAP 
+    _calc_cust_volume_map();
+#endif
+
+#ifdef CONFIG_USE_LOGARITHMIC_FUCTION_MODEL
+    _calc_logarithmic_fuction_model_vol_map();
+#endif
+
     esp_codec_dev_vol_curve_t vol_curve = {
         .count = sizeof(volume_maps)/sizeof(esp_codec_dev_vol_map_t),
         .vol_map = volume_maps,
     };
+
+    int i = 0;
+    for ( i = 0; i < vol_curve.count; i ++) {
+        joyinside_log_debug("vol = %d, db = %.2f", volume_maps[i].vol, volume_maps[i].db_value);
+    }
 
     // 设置自定义音量曲线
     ret = esp_codec_dev_set_vol_curve(_g_board->output_dev, &vol_curve);
