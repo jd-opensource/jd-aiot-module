@@ -133,10 +133,10 @@ build_config() {
     # 复制配置文件
     cp "$config_file" sdkconfig
    	
-	cd voice 
+#	cd voice 
     # 根据config_name设置voice目录软链接
-    setup_voice_directory "$config_name"
-   	cd - 
+#	setup_voice_directory "$config_name"
+#  	cd - 
     
 	# 清理构建
 	#idf.py fullclean > /dev/null 2>&1 || true
