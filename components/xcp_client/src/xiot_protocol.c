@@ -883,16 +883,36 @@ static cJSON *property_args_obj_create(const xiot_prop_arg_t *arg)
 cJSON *xiot_property_change_message_create(const char *id, xiot_prop_info_t infos[], xiot_prop_val_t vals[], int prop_cnt)
 {
     cJSON *root = cJSON_CreateObject();
+    if (!root) {
+        hal_log_err("Create root error.");
+        goto xiot_property_change_message_create_err;
+    }
     cJSON *message = cJSON_AddObjectToObject(root, FIELD_MESSAGE);
+    if (!message) {
+        hal_log_err("add message to root error.");
+        goto xiot_property_change_message_create_err;
+    }
     cJSON_AddStringToObject(message, FIELD_ID, id);
     cJSON_AddStringToObject(message, FIELD_TOPIC, TOPIC_DEVICE);
     cJSON_AddStringToObject(message, FIELD_TYPE, TYPE_PROPERTIES_CHANGED);
     cJSON *payload = cJSON_AddObjectToObject(message, FIELD_PAYLOAD);
+    if (!payload) {
+        hal_log_err("add payload to root error.");
+        goto xiot_property_change_message_create_err;
+    }
     cJSON *properties = cJSON_AddArrayToObject(payload, "properties");
+    if (!properties) {
+        hal_log_err("add the properties to root error.");
+        goto xiot_property_change_message_create_err;
+    }
     cJSON_AddNumberToObject(payload, FIELD_TIMESTAMP, time(NULL));
 
     for (int i = 0; i < prop_cnt; i++) {
         cJSON *property = cJSON_CreateObject();
+        if (!property) {
+            hal_log_err("add property to root error.");
+            goto xiot_property_change_message_create_err;
+        }
         cJSON_AddItemToArray(properties, property);
 
         char pid[256];
@@ -900,14 +920,28 @@ cJSON *xiot_property_change_message_create(const char *id, xiot_prop_info_t info
         cJSON_AddStringToObject(property, "pid", pid);
         property_value_add(property, vals + i);
     }
+	return root;
 
-    return root;
+xiot_property_change_message_create_err:
+    if (root) {
+        cJSON_Delete(root);
+        root = NULL;
+    }
+    return NULL;
 }
 
 cJSON *xiot_property_notify_message_create(const char *id, xiot_prop_info_t infos[], xiot_prop_val_t vals[], int prop_cnt)
 {
     cJSON *root = cJSON_CreateObject();
+    if (!root) {
+		hal_log_err(" cJSON_CreateObject in xiot_property_notify_message_create error.");
+        return NULL;
+    }
     cJSON *message = cJSON_AddObjectToObject(root, FIELD_MESSAGE);
+    if (!message) {
+		hal_log_err("cJSON_AddObjectToObject(%s) error in %s", FIELD_MESSAGE, __func__);
+		goto xiot_property_notify_message_create_err;
+    }
     cJSON_AddStringToObject(message, FIELD_ID, id);
     cJSON_AddStringToObject(message, FIELD_TOPIC, TOPIC_DEVICE);
     cJSON_AddStringToObject(message, FIELD_TYPE, TYPE_PROPERTIES_NOTIFY);
@@ -925,7 +959,13 @@ cJSON *xiot_property_notify_message_create(const char *id, xiot_prop_info_t info
         property_value_add(property, vals + i);
     }
 
-    return root;
+	return root;
+
+xiot_property_notify_message_create_err:
+	if (root) {
+		cJSON_Delete(root);
+	}
+    return NULL;
 }
 
 cJSON *xiot_event_occurred_message_create(const char *id, const char *did, uint16_t siid, uint16_t eiid, const xiot_prop_arg_t args[], int args_cnt)

@@ -305,9 +305,11 @@ void protocol_prop_change(uint8_t *payload, uint16_t payload_len, void *user_dat
     char ids[21];
     xcp_client_get_packet_id(get_xcp_client_ctx(), ids);
     cJSON *prop_report = xiot_property_change_message_create(ids, infos, vals, count);
-    xcp_client_send(get_xcp_client_ctx(), prop_report);
-    joyinside_log_debug("protocol_prop_change: %s", cJSON_Print(prop_report));
-
+    if (prop_report) {
+        xcp_client_send(get_xcp_client_ctx(), prop_report);
+        joyinside_log_debug("protocol_prop_change: %s", cJSON_Print(prop_report));
+        cJSON_Delete(prop_report);
+    }
     for (int i = 0; i < count; i++) {
         if (vals[i].type == XIOT_PROPERTY_TYPE_STRING && vals[i].s) {
             heap_caps_free(vals[i].s);
@@ -316,7 +318,7 @@ void protocol_prop_change(uint8_t *payload, uint16_t payload_len, void *user_dat
     }
     heap_caps_free(infos);
     heap_caps_free(vals);
-    cJSON_Delete(prop_report);
+    
 
     protocol_prop_change_rsp(0);
 }
@@ -400,11 +402,20 @@ void protocol_prop_notify(uint8_t *payload, uint16_t payload_len, void *user_dat
     uint8_t result = 0;
     uint16_t offset = 0;
     uint8_t count = payload[offset++];
+
+    printf("count = %u", count);
     
-    xiot_prop_info_t *infos = heap_caps_malloc((count) * sizeof(xiot_prop_info_t), MALLOC_CAP_SPIRAM);
-    memset(infos, 0, count * sizeof(xiot_prop_info_t));
-    xiot_prop_val_t *vals = heap_caps_malloc((count) * sizeof(xiot_prop_val_t), MALLOC_CAP_SPIRAM);
-    memset(vals, 0, count * sizeof(xiot_prop_val_t));
+    xiot_prop_info_t *infos = heap_caps_malloc((count) * sizeof(xiot_prop_info_t) + (count) * sizeof(xiot_prop_val_t), 
+                                                MALLOC_CAP_SPIRAM);
+    if (!infos) {
+        joyinside_log_err("OOM at protocol_prop_notify alloc %d", 
+            (count) * sizeof(xiot_prop_info_t) + (count) * sizeof(xiot_prop_val_t));
+        reset_req_notify_all_timeout(5*60);
+        return;
+    }
+    
+    xiot_prop_val_t *vals = (xiot_prop_val_t *)(((uint8_t *)infos) + (count * sizeof(xiot_prop_info_t)));
+    memset(infos, 0, count * sizeof(xiot_prop_info_t) + count * sizeof(xiot_prop_val_t));
     
     for (uint8_t i = 0; i < count; i++) {
         infos[i].did = global_get_did();
@@ -416,7 +427,7 @@ void protocol_prop_notify(uint8_t *payload, uint16_t payload_len, void *user_dat
         uint8_t type = payload[offset++];
         
         uint16_t used_len = 0;
-        property_value_set(type, &payload[offset], &vals[i+9], &used_len);
+        property_value_set(type, &payload[offset], &vals[i], &used_len);
         offset += used_len;
     }
     char ids[21];
@@ -435,10 +446,8 @@ void protocol_prop_notify(uint8_t *payload, uint16_t payload_len, void *user_dat
             heap_caps_free(vals[i].s);
         }
     }
-    heap_caps_free(infos);
-    heap_caps_free(vals);
-
     cJSON_Delete(prop_report);
+    heap_caps_free(infos);
     protocol_prop_notify_rsp(result);
 }
 
