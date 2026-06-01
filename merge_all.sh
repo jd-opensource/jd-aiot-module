@@ -22,8 +22,7 @@ _b_bootloader="build/bootloader/bootloader.bin"
 _b_partition_table="build/partition_table/partition-table.bin"
 _b_ota_data="build/ota_data_initial.bin"
 _b_app="build/joyinside-demo.bin"
-_b_voice="build/voice.bin"
-_b_model="build/srmodels/srmodels.bin"
+
 
 
 if [ ! -f ${_b_bootloader} ]; then
@@ -41,18 +40,8 @@ if [ ! -f ${_b_ota_data} ]; then
     exit 0;
 fi
 
-if [ ! -f ${_b_model} ]; then
-    echo "Not the build model bin file."
-    exit 0;
-fi
-
 if [ ! -f ${_b_partition_table} ]; then
     echo "Not the build partitions table bin file."
-    exit 0;
-fi
-
-if [ ! -f ${_b_voice} ]; then
-    echo "Not the build voice bin file."
     exit 0;
 fi
 
@@ -66,16 +55,12 @@ bootload_bin="${IMAGE_DIR}/$VERSION/${TARGET_DIR}/bootloader.bin"
 partition_table="${IMAGE_DIR}/$VERSION/${TARGET_DIR}/partition_table.bin"
 ota_data_bin="${IMAGE_DIR}/$VERSION/${TARGET_DIR}/ota_data.bin"
 app_bin="${IMAGE_DIR}/$VERSION/${TARGET_DIR}/app.bin"
-voice_bin="${IMAGE_DIR}/$VERSION/${TARGET_DIR}/voice.bin"
-model_bin="${IMAGE_DIR}/$VERSION/${TARGET_DIR}/models.bin"
 
 
 cp -rvf ${_b_bootloader} ${bootload_bin}
 cp -rvf ${_b_partition_table} ${partition_table}
 cp -rvf ${_b_ota_data} ${ota_data_bin}
 cp -rvf ${_b_app} ${app_bin}
-cp -rvf ${_b_voice} ${voice_bin}
-cp -rvf ${_b_model} ${model_bin}
 
 cp -rvf ${_b_app} ${OTA_FILE}
 
@@ -104,14 +89,6 @@ echo "  - ota_data_initial.bin write success (offset 0x20000)"
 # 2. 写入 app.bin 到 ota_0 分区偏移量 0x1d0000
 dd if=${app_bin} of=$OUTPUT_FILE bs=1 seek=$((0x20000)) conv=notrunc 2>/dev/null
 echo "  write app.bin success (offset 0x20000)"
-
-# 4. 写入 voice.bin 到偏移量 0x82000
-dd if=${voice_bin} of=$OUTPUT_FILE bs=1 seek=$((0x820000)) conv=notrunc 2>/dev/null
-echo "  - voice.bin write success (offset 0x822000)"
-
-# 5. 写入 model.bin 到偏移量 0xB22000
-dd if=${model_bin} of=$OUTPUT_FILE bs=1 seek=$((0xB20000)) conv=notrunc 2>/dev/null
-echo "  - model.bin write success (offset 0xB22000)"
 
 echo ""
 echo "Create ${OUTPUT_FILE} success. "
