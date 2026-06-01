@@ -339,7 +339,7 @@ int xcp_client_send_raw(void *p, const uint8_t *data, int len)
     pthread_mutex_lock(&ctx->mux);
     if (ctx->running && ctx->connected && !ctx->socket_err) {
         ret = xcp_write(ctx->xcp, data, len, WS_CLIENT_SEND_TIMEOUT);
-        //hal_log_verbose("(%d.%d) %s", len, ret, data);
+        hal_log_verbose("(%d.%d) %s", len, ret, data);
         if (ret != 0) {
             ctx->socket_err = 1;
             hal_log_err("ws client send err");
@@ -363,7 +363,7 @@ int xcp_client_send(void *p, cJSON *data)
         if (json_data) {
             int len = strlen(json_data);
             ret = xcp_write(ctx->xcp, (uint8_t *)json_data, len, WS_CLIENT_SEND_TIMEOUT);
-            //hal_log_warn("(%d.%d) %s", len, ret, json_data);
+            hal_log_warn("(%d.%d) %s", len, ret, json_data);
             if (ret != 0) {
                 ctx->socket_err = 1;
                 hal_log_err("ws client send err");
