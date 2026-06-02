@@ -630,7 +630,7 @@ static void system_reset(int event, void *params)
 }
 
 // us673 max volume 15
-#define PLAYER_DEFAULT_VOLUME 11
+#define PLAYER_DEFAULT_VOLUME 15
 
 struct event_hander {
     int event;
