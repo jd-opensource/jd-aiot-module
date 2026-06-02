@@ -130,9 +130,9 @@ static int ota_recv_cb(void *param, unsigned char *buf, int len, int offset, int
     while (buf_offset < len) {
         int remaining = len - buf_offset;
 
-        if (_combined_hdr.magic == OTA_COMBINED_MAGIC && _combined_hdr.esp32_size > 0) {
+        if (_combined_hdr.magic == OTA_COMBINED_MAGIC) {
             // 拼合固件模式
-            if (_esp32_written < (int)_combined_hdr.esp32_size) {
+            if (_combined_hdr.esp32_size > 0 && _esp32_written < (int)_combined_hdr.esp32_size) {
                 // 写ESP32部分
                 int esp32_remain = _combined_hdr.esp32_size - _esp32_written;
                 int take = (remaining < esp32_remain) ? remaining : esp32_remain;
@@ -278,6 +278,10 @@ static void ota_thread(void *p)
                 esp_ota_abort(handle);
                 ret = -1;
                 result = OTA_STATE_RESULT_VERFICATION_FAILED;
+            } else if (_combined_hdr.magic == OTA_COMBINED_MAGIC && _combined_hdr.esp32_size == 0) {
+                // 仅有US673固件, 没有ESP32数据写入, abort ESP32 OTA并跳过set_boot_partition
+                joyinside_log_info("OTA: esp32_size=0 (US673 only), skip esp_ota_end");
+                esp_ota_abort(handle);
             } else {
                 err = esp_ota_end(handle);
                 if (err != ESP_OK) {
