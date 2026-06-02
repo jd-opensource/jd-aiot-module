@@ -8,10 +8,10 @@
 #include "freertos/task.h"
 #include "esp_heap_caps.h"
 
-// #include "cloud.h"
 #include "hal_http.h"
 #include "joyinside_log.h"
 #include "esp_ota_ops.h"
+#include "esp_partition.h"
 #include "ota.h"
 
 #include "mbedtls/md5.h"
@@ -28,9 +28,29 @@ static char *_expected_md5;
 static mbedtls_md5_context _md5_ctx;
 static bool _md5_initialized;
 
+// ---- US673 OTA回调(由外部注册) ----
+static us673_ota_start_fn _us673_ota_fn;
+
+void ota_register_us673_ota(us673_ota_start_fn fn)
+{
+    _us673_ota_fn = fn;
+}
+
+// ---- 拼合固件header解析状态 ----
+static uint8_t _header_buf[OTA_COMBINED_HEADER_SIZE];
+static int _header_received;        // 已接收header字节数
+static bool _header_parsed;         // header已解析
+static ota_combined_header_t _combined_hdr;
+static int _esp32_written;          // ESP32部分已写字节数
+static int _mcu_written;            // MCU部分已写字节数
+static const esp_partition_t *_mcu_part;  // us673_ota分区
+static uint8_t _mcu_align_buf[4];         // MCU写入4字节对齐缓冲
+static int _mcu_align_used;               // 对齐缓冲已用字节数
+static int _mcu_aligned_off;              // 已对齐写入的flash偏移
+
 static int ota_recv_cb(void *param, unsigned char *buf, int len, int offset, int content_length)
 {
-    esp_ota_handle_t handle = (esp_ota_handle_t )param;
+    esp_ota_handle_t handle = (esp_ota_handle_t)param;
     if (!_img_size) {
         _img_size = content_length;
         _download_size = 0;
@@ -42,16 +62,129 @@ static int ota_recv_cb(void *param, unsigned char *buf, int len, int offset, int
             _md5_initialized = true;
         }
     }
-    esp_err_t err = esp_ota_write(handle, buf, len);
-    if (err != ESP_OK) {
-        joyinside_log_err("esp_ota_write offset(%d) len(%d) fail", offset, len);
-        _err = 1;
-        return -1;
+
+    int buf_offset = 0;
+
+    // ---- 阶段1: 接收4K header ----
+    if (!_header_parsed && _header_received < OTA_COMBINED_HEADER_SIZE) {
+        int need = OTA_COMBINED_HEADER_SIZE - _header_received;
+        int take = (len < need) ? len : need;
+        memcpy(_header_buf + _header_received, buf, take);
+        _header_received += take;
+        buf_offset += take;
+
+        if (_header_received >= OTA_COMBINED_HEADER_SIZE) {
+            // 解析header
+            memcpy(&_combined_hdr, _header_buf, sizeof(ota_combined_header_t));
+            if (_combined_hdr.magic == OTA_COMBINED_MAGIC) {
+                _header_parsed = true;
+                joyinside_log_info("OTA combined header: esp32=%u, mcu=%u, esp32_off=%u, mcu_off=%u",
+                    _combined_hdr.esp32_size, _combined_hdr.mcu_size,
+                    _combined_hdr.esp32_offset, _combined_hdr.mcu_offset);
+                // header数据也纳入MD5校验
+                if (_md5_initialized) {
+                    mbedtls_md5_update(&_md5_ctx, _header_buf, OTA_COMBINED_HEADER_SIZE);
+                }
+                // 查找us673_ota分区
+                _mcu_part = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_SPIFFS, "us673_ota");
+                if (_mcu_part) {
+                    joyinside_log_info("us673_ota partition: offset=0x%x size=0x%x", _mcu_part->address, _mcu_part->size);
+                    // 擦除MCU分区(按4K扇区擦除mcu_size大小)
+                    int erase_size = ((_combined_hdr.mcu_size + 4095) / 4096) * 4096;
+                    esp_err_t err = esp_partition_erase_range(_mcu_part, 0, erase_size);
+                    if (err != ESP_OK) {
+                        joyinside_log_err("erase us673_ota partition fail");
+                        _mcu_part = NULL;  // 擦除失败则跳过MCU写入
+                    }
+                } else {
+                    joyinside_log_warn("us673_ota partition not found, MCU OTA skipped");
+                }
+            } else {
+                // 不是拼合固件(老格式), 按纯ESP32 OTA处理
+                _header_parsed = true;
+                _combined_hdr.magic = 0;
+                _combined_hdr.esp32_size = 0; // 0表示整个文件都是ESP32
+                _combined_hdr.mcu_size = 0;
+                joyinside_log_info("OTA: no combined header, treat as ESP32-only firmware");
+                // 把已接收的header数据当作固件开头写入
+                esp_err_t err = esp_ota_write(handle, _header_buf, OTA_COMBINED_HEADER_SIZE);
+                if (err != ESP_OK) {
+                    joyinside_log_err("esp_ota_write header fail");
+                    _err = 1;
+                    return -1;
+                }
+                _esp32_written += OTA_COMBINED_HEADER_SIZE;
+                if (_md5_initialized) {
+                    mbedtls_md5_update(&_md5_ctx, _header_buf, OTA_COMBINED_HEADER_SIZE);
+                }
+            }
+        }
     }
 
+    // ---- 阶段2: 分流写入ESP32/MCU ----
+    // MD5校验覆盖整个下载文件(header+ESP32+MCU), 对所有接收数据统一更新
     if (_md5_initialized) {
-        mbedtls_md5_update(&_md5_ctx, buf, len);
+        mbedtls_md5_update(&_md5_ctx, buf + buf_offset, len - buf_offset);
     }
+
+    while (buf_offset < len) {
+        int remaining = len - buf_offset;
+
+        if (_combined_hdr.magic == OTA_COMBINED_MAGIC && _combined_hdr.esp32_size > 0) {
+            // 拼合固件模式
+            if (_esp32_written < (int)_combined_hdr.esp32_size) {
+                // 写ESP32部分
+                int esp32_remain = _combined_hdr.esp32_size - _esp32_written;
+                int take = (remaining < esp32_remain) ? remaining : esp32_remain;
+                esp_err_t err = esp_ota_write(handle, buf + buf_offset, take);
+                if (err != ESP_OK) {
+                    joyinside_log_err("esp_ota_write offset(%d) len(%d) fail", _esp32_written, take);
+                    _err = 1;
+                    return -1;
+                }
+                _esp32_written += take;
+                buf_offset += take;
+            } else if (_mcu_part && _mcu_written < (int)_combined_hdr.mcu_size) {
+                // 写MCU部分(esp_partition_write要求4字节对齐的offset和size)
+                // 累积数据到_mcu_align_buf, 满4字节才写入flash
+                int mcu_remain = _combined_hdr.mcu_size - _mcu_written;
+                int take = (remaining < mcu_remain) ? remaining : mcu_remain;
+                int src_offset = buf_offset;
+                while (take > 0) {
+                    int room = 4 - _mcu_align_used;
+                    int fill = (take < room) ? take : room;
+                    memcpy(_mcu_align_buf + _mcu_align_used, buf + src_offset, fill);
+                    _mcu_align_used += fill;
+                    src_offset += fill;
+                    take -= fill;
+                    if (_mcu_align_used == 4) {
+                        esp_err_t err = esp_partition_write(_mcu_part, _mcu_aligned_off, _mcu_align_buf, 4);
+                        if (err != ESP_OK) {
+                            joyinside_log_err("esp_partition_write mcu offset(%d) fail", _mcu_aligned_off);
+                        }
+                        _mcu_aligned_off += 4;
+                        _mcu_align_used = 0;
+                    }
+                }
+                _mcu_written += (remaining < mcu_remain) ? remaining : mcu_remain;
+                buf_offset += (remaining < mcu_remain) ? remaining : mcu_remain;
+            } else {
+                // 都写完了, 跳过剩余
+                buf_offset = len;
+            }
+        } else {
+            // 纯ESP32模式(老格式或header解析失败后已写入header)
+            esp_err_t err = esp_ota_write(handle, buf + buf_offset, remaining);
+            if (err != ESP_OK) {
+                joyinside_log_err("esp_ota_write offset(%d) len(%d) fail", offset, remaining);
+                _err = 1;
+                return -1;
+            }
+            _esp32_written += remaining;
+            buf_offset = len;
+        }
+    }
+
     _download_size += len;
     int perecnt = _download_size * 100 / _img_size;
     if (perecnt - _percent >= 5) {
@@ -68,17 +201,15 @@ static int verify_md5_checksum(void)
 {
     if (!_md5_initialized || !_expected_md5) {
         joyinside_log_info("MD5 verification skipped (no expected MD5)");
-        return 0; // 跳过校验
+        return 0;
     }
     
     unsigned char calculated_md5[16];
     char calculated_md5_str[33] = {0};
     
-    // 完成MD5计算
     mbedtls_md5_finish(&_md5_ctx, calculated_md5);
     mbedtls_md5_free(&_md5_ctx);
     
-    // 转换为十六进制字符串
     for (int i = 0; i < 16; i++) {
         sprintf(calculated_md5_str + (i * 2), "%02x", calculated_md5[i]);
     }
@@ -86,7 +217,6 @@ static int verify_md5_checksum(void)
     joyinside_log_info("Expected MD5: %s", _expected_md5);
     joyinside_log_info("Calculated MD5: %s", calculated_md5_str);
     
-    // 比较MD5值
     if (strcasecmp(_expected_md5, calculated_md5_str) == 0) {
         joyinside_log_info("MD5 verification passed");
         return 0;
@@ -96,13 +226,22 @@ static int verify_md5_checksum(void)
     }
 }
 
-// todo: 关闭声音再重启防止杂音
 static void ota_thread(void *p)
 {
     const esp_partition_t *part = esp_ota_get_next_update_partition(NULL);
     assert(part != NULL);
 
     joyinside_log_info("ota start, heap_caps_get_free_size(MALLOC_CAP_8BIT) = %d", heap_caps_get_free_size(MALLOC_CAP_8BIT));
+
+    // 初始化拼合固件状态
+    _header_received = 0;
+    _header_parsed = false;
+    _esp32_written = 0;
+    _mcu_written = 0;
+    _mcu_part = NULL;
+    _mcu_align_used = 0;
+    _mcu_aligned_off = 0;
+    memset(&_combined_hdr, 0, sizeof(_combined_hdr));
 
     int result = 0, ret = 0;
     esp_ota_handle_t handle;
@@ -164,15 +303,29 @@ static void ota_thread(void *p)
 
     if (ret == 0) {
         _ota_cb(_usr_data, OTA_STATE_SUCCESS, 0, 100);
-        joyinside_log_info("ota success, wait system restart after 3 seconds");
-        vTaskDelay(pdMS_TO_TICKS(3000));
-        // todo: 关闭声音再重启防止杂音
-        esp_restart();
+
+        // 如果有MCU固件, 启动US673串口升级
+        if (_combined_hdr.magic == OTA_COMBINED_MAGIC && _combined_hdr.mcu_size > 0 && _us673_ota_fn) {
+            // 冲刷MCU写入残余(不足4字节的对齐缓冲)
+            if (_mcu_align_used > 0) {
+                // 用0xFF填充剩余字节, flash擦除后本来就是0xFF
+                memset(_mcu_align_buf + _mcu_align_used, 0xFF, 4 - _mcu_align_used);
+                esp_partition_write(_mcu_part, _mcu_aligned_off, _mcu_align_buf, 4);
+                joyinside_log_info("MCU write flush: %d remaining bytes padded to 4", _mcu_align_used);
+                _mcu_aligned_off += 4;
+                _mcu_align_used = 0;
+            }
+            joyinside_log_info("Starting US673 UART OTA (mcu_size=%u)...", _combined_hdr.mcu_size);
+            _us673_ota_fn(_combined_hdr.mcu_size);
+        } else {
+            joyinside_log_info("ota success, wait system restart after 3 seconds");
+            vTaskDelay(pdMS_TO_TICKS(3000));
+            esp_restart();
+        }
     } else {
         joyinside_log_err("ota fail, end exit");
         _ota_cb(_usr_data, OTA_STATE_FAIL, result, _percent);
         vTaskDelay(pdMS_TO_TICKS(3000));
-        // todo: 关闭声音再重启防止杂音
         esp_restart();
     }
 
@@ -216,8 +369,6 @@ void ota_start(const char *url, ota_cb_t cb, char *md5, void *usr_data)
     _ota_cb = cb;
     _usr_data = usr_data;
     TaskHandle_t handle;
-    //xTaskCreate(ota_thread, "ota", 4096, NULL, 4, &handle);
     xTaskCreatePinnedToCoreWithCaps(ota_thread, "ota", 4 * 1024, NULL, 4, &handle, tskNO_AFFINITY, MALLOC_CAP_INTERNAL);
     _ota_thread = (void *)handle;
 }
-

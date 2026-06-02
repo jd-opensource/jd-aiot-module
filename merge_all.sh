@@ -64,6 +64,63 @@ cp -rvf ${_b_app} ${app_bin}
 
 cp -rvf ${_b_app} ${OTA_FILE}
 
+# ---- 辅助函数: 写1字节到文件指定偏移 ----
+_write_u8() {
+    # $1=file $2=offset $3=value(0-255)
+    printf '%b' "$(printf '\\x%02x' "$3")" | dd of="$1" bs=1 seek="$2" conv=notrunc 2>/dev/null
+}
+# ---- 辅助函数: 写小端uint32到文件指定偏移 ----
+_write_u32le() {
+    # $1=file $2=offset $3=value
+    _write_u8 "$1" "$2"       "$(($3 & 255))"
+    _write_u8 "$1" "$(($2+1))" "$((($3 >> 8) & 255))"
+    _write_u8 "$1" "$(($2+2))" "$((($3 >> 16) & 255))"
+    _write_u8 "$1" "$(($2+3))" "$((($3 >> 24) & 255))"
+}
+
+# ---- 拼合OTA固件: 4K header + ESP32 app + US673固件 ----
+US673_FW_PATTERN="us673a6*"
+US673_FW_FILE=$(ls ${US673_FW_PATTERN} 2>/dev/null | head -1)
+if [ -n "$US673_FW_FILE" ] && [ -f "$US673_FW_FILE" ]; then
+    ESP32_SIZE=$(wc -c < "${_b_app}")
+    MCU_SIZE=$(wc -c < "${US673_FW_FILE}")
+
+    # 纯shell生成4K header (ota_combined_header_t, pack(1))
+    HEADER_TMP=$(mktemp)
+    # 创建4096字节全0填充
+    dd if=/dev/zero bs=4096 count=1 of="$HEADER_TMP" 2>/dev/null
+
+    # magic=0x55673341 @ offset 0
+    _write_u32le "$HEADER_TMP" 0 0x55673341
+    # header_size=4096 @ offset 4
+    _write_u32le "$HEADER_TMP" 4 4096
+    # esp32_size @ offset 8
+    _write_u32le "$HEADER_TMP" 8 $ESP32_SIZE
+    # mcu_size @ offset 12
+    _write_u32le "$HEADER_TMP" 12 $MCU_SIZE
+    # esp32_offset=4096 @ offset 16
+    _write_u32le "$HEADER_TMP" 16 4096
+    # mcu_offset=4096+esp32_size @ offset 20
+    _write_u32le "$HEADER_TMP" 20 $((4096 + ESP32_SIZE))
+
+    # 版本号 @ offset 24 (3 bytes: major, minor, patch)
+    VER_MAJOR=$(echo "$VERSION" | cut -d. -f1)
+    VER_MINOR=$(echo "$VERSION" | cut -d. -f2)
+    VER_PATCH=$(echo "$VERSION" | cut -d. -f3)
+    _write_u8 "$HEADER_TMP" 24 "$VER_MAJOR"
+    _write_u8 "$HEADER_TMP" 25 "$VER_MINOR"
+    _write_u8 "$HEADER_TMP" 26 "$VER_PATCH"
+
+    # 构建时间 @ offset 27 (全部ASCII: "202606021417" = 12 bytes)
+    printf '%s' "$(date +%Y%m%d%H%M)" | dd of="$HEADER_TMP" bs=1 seek=27 conv=notrunc 2>/dev/null
+
+    cat "$HEADER_TMP" "${_b_app}" "${US673_FW_FILE}" > "${OTA_FILE}"
+    rm -f "$HEADER_TMP"
+    echo "  - Combined OTA: header(4K) + ESP32(${ESP32_SIZE}B) + US673(${MCU_SIZE}B)"
+else
+    echo "  - No US673 firmware found (us673a6*), OTA file is ESP32 only"
+fi
+
 FLASH_SIZE=16M # 根据你的Flash总大小定义为16M
 
 # 清空并创建一个充满0xFF的16MB文件

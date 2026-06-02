@@ -9,6 +9,7 @@
 #include "driver/uart.h"
 
 #include "cias_uart_codec.h"
+#include "cias_ota.h"
 #include "joyinside_log.h"
 #include "joyinside_event.h"
 
@@ -245,7 +246,21 @@ static void cias_command_handler(uint16_t cmd, const uint8_t *data, uint16_t len
     case BYLE_CODEC_CIAS_AUDIO_SYS_READY:
         if (_g.audio_ready_sem) xSemaphoreGive(_g.audio_ready_sem);
         break;
+    case BYLE_CODEC_CIAS_GET_VERSION:
+        // US673版本号响应, 打印ASCII字符串
+        if (len > 0) {
+            char ver[64] = {0};
+            int copy = len < (int)sizeof(ver) - 1 ? len : (int)sizeof(ver) - 1;
+            memcpy(ver, data, copy);
+            joyinside_log_info("<CIAS> US673 version: %s", ver);
+        }
+        break;
     default:
+        // OTA相关帧(0x0501~0x0516)转发给cias_ota模块
+        if ((cmd & 0xFF00) == 0x0500) {
+            cias_ota_on_rx_frame(cmd, data, len);
+            break;
+        }
         break;
     }
 }
@@ -349,6 +364,8 @@ void cias_uart_codec_init(void)
     cias_message_send(BYLE_CODEC_SET_DEC_TYPE, DEF_FILL, 4, (uint8_t *)&dec);
     uint32_t enc = 0x00100000;  // opus
     cias_message_send(BYLE_CODEC_SET_ENC_TYPE, DEF_FILL, 4, (uint8_t *)&enc);
+    // 查询US673版本号(响应在cias_command_handler中打印)
+    cias_message_send(BYLE_CODEC_CIAS_GET_VERSION, DEF_FILL, 0, NULL);
     return;
 
 fail:

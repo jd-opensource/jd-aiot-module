@@ -7,7 +7,7 @@
 // CIAS协议帧定义
 #define CIAS_STANDARD_MAGIC     0x5A5AA5A5  // 小端序线上: A5 A5 5A 5A
 #define CIAS_MAX_DATA_LEN       1024        // 单帧最大数据长度
-#define CIAS_FRAME_BUF_LEN      (CIAS_MAX_DATA_LEN + 16) // 帧头+数据
+#define CIAS_FRAME_BUF_LEN      (CIAS_MAX_DATA_LEN + 16 + 16) // 帧头16 + 数据 + 预留(OTA seq等)
 #define ENCODE_DATA_MAX_LEN     256         // 上行opus编码包最大长度
 #define PLAY_DATA_MAX_LEN       1024        // 下行mp3播放包最大长度
 

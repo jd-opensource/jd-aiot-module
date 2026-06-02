@@ -39,6 +39,8 @@
 #include "ws_connect.h"
 
 #include "cias_uart_codec.h"
+#include "cias_ota.h"
+#include "ota.h"
 #include "afe.h"
 
 #include "joyinside_timer.h"
@@ -886,6 +888,7 @@ void app_main(void)
     wifi_manager_init();
     joyinside_event_register(JOYINSIDE_WAKEUP_EVENT, wake_up_process, NULL);
     cias_uart_codec_init();
+    ota_register_us673_ota(us673_ota_start);
     uart_init();
     uart_handler();
 

@@ -26,6 +26,7 @@
 #include "resource_download.h"
 #include "xmodem_ota.h"
 #include "device_timer.h"
+#include "version.h"
 
 #include "cloud.h"
 
@@ -503,6 +504,18 @@ static void xcp_connect_cb(void *param, int is_connect)
         }
         device_timer_notify(get_xcp_client_ctx());
         reset_req_notify_all_timeout(10);
+
+        // 上报固件版本号
+        {
+            xiot_prop_info_t info = {.did = global_get_did(), .siid = AC_SRV_DEV_INFO, .piid = AC_PROP_FIRM};
+            xiot_prop_val_t val = {.type = XIOT_PROPERTY_TYPE_STRING, .s = FIRM_VERSION};
+            char ids[XIOT_CLOUD_MSG_ID_STRING_SIZE] = {0};
+            xcp_client_get_packet_id(_global_iot_ctx, ids);
+            cJSON *prop_notify = xiot_property_notify_message_create(ids, &info, &val, 1);
+            xcp_client_send(_global_iot_ctx, prop_notify);
+            cJSON_Delete(prop_notify);
+        }
+
         joyinside_set_event(JOYINSIDE_EVENT_XIOT_CLOUD_CONNECTED);
     } else {
         joyinside_set_event(JOYINSIDE_EVENT_XIOT_CLOUD_DISCONNECT);
