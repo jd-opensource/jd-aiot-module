@@ -44,6 +44,7 @@ static struct {
     SemaphoreHandle_t tx_mutex;
     SemaphoreHandle_t audio_ready_sem;
     uint8_t *play_send_buf;
+    uint8_t send_buf[CIAS_FRAME_BUF_LEN];
 } _g;
 
 typedef struct { int len; uint8_t data[ENCODE_DATA_MAX_LEN]; } encode_packet_t;
@@ -63,17 +64,16 @@ void cias_message_send(uint16_t cmd, cias_fill_type_t type, int len, const uint8
     int total_len = sizeof(cias_standard_head_t) + len;
     if (total_len > CIAS_FRAME_BUF_LEN) return;
 
-    uint8_t send_buf[CIAS_FRAME_BUF_LEN];
-    cias_standard_head_t *head = (cias_standard_head_t *)send_buf;
+    xSemaphoreTake(_g.tx_mutex, portMAX_DELAY);
+    cias_standard_head_t *head = (cias_standard_head_t *)_g.send_buf;
     head->magic = CIAS_STANDARD_MAGIC;
     head->type = cmd; head->len = len; head->version = 0x01;
     head->fill_data = type; head->checksum = 0;
     if (len > 0 && buf) {
-        memcpy(send_buf + sizeof(cias_standard_head_t), buf, len);
+        memcpy(_g.send_buf + sizeof(cias_standard_head_t), buf, len);
         head->checksum = cias_calculate_checksum(buf, len);
     }
-    xSemaphoreTake(_g.tx_mutex, portMAX_DELAY);
-    uart_write_bytes(CIAS_UART_NUM, send_buf, total_len);
+    uart_write_bytes(CIAS_UART_NUM, _g.send_buf, total_len);
     xSemaphoreGive(_g.tx_mutex);
 
     if (cmd != BYLE_CODEC_PLAY_DATA_RECV) {
