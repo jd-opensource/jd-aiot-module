@@ -1,17 +1,15 @@
 ---
 name: us673_wav_prompt
-description: US673适配 - WAV提示音通过CIAS PCM解码播放
+description: US673提示音播放 - 0x0218本地语音命令方式
 type: project
 ---
 
-WAV提示音播放已适配US673音频芯片。原ADC DAC方式已移除，现通过CIAS串口协议实现。
+WAV提示音通过0x0218(BYLE_CODEC_PLAY_LOCAL_VOICE)命令让US673本地播放, 不经过ESP32音频通路。
 
-**实现方式:** `cias_play_wav_prompt()` 在 `cias_uart_codec.c` 中
-- 读WAV文件，跳过44字节头，取PCM数据
-- SET_DEC_TYPE 切换解码类型为 PCM (0x00000100)
-- NET_PLAY_START 通知US673开始播放
-- PLAY_DATA_GET 拉取模式下发PCM数据 (fill=WAV_FILL)
-- 播完发 PLAY_DATA_END，等 PLAY_TTS_END 或超时
-- 最后恢复解码类型为 Opus (0x00100000)
+**实现方式:** `cias_play_wav_prompt()` 在 `cias_uart_codec.c:181`
+- 从uri提取文件名(去.wav后缀)
+- 通过 `cias_message_send(BYLE_CODEC_PLAY_LOCAL_VOICE, ...)` 发文件名给US673
+- US673自行匹配本地语音资源播放
 
-**How to apply:** 提示音播放 `joyinside_player_play_wav_file` -> `app_audio_play_prompt_wav` -> `cias_play_wav_prompt`
+**Why:** 旧方案PCM打断opus导致帧不连续→多轮对话杂音, 多种修复方案均失败
+**How to apply:** 提示音播放链路: `joyinside_player_play_wav_file` -> `app_audio_play_prompt_wav` -> `cias_play_wav_prompt` -> 0x0218命令
