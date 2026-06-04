@@ -102,6 +102,7 @@ void uart_factory_wifi_info(uint8_t *payload, uint16_t payload_len, void *user_d
         uart_factory_write_wifi_info_rsp(1);
         return;
     }
+    wifi_manager_init();
     
     uint8_t ssid_len = payload[0];
     if (ssid_len == 0 || ssid_len > 15 || payload_len < (1 + ssid_len + 1)) {
@@ -202,6 +203,7 @@ void uart_factory_rapid_test_cmd(uint8_t *payload, uint16_t payload_len, void *u
         uart_factory_rapid_test_cmd_rsp(0);
         return;
     }
+    wifi_manager_init();
     
     memset(ssid, 0, sizeof(ssid));
     memcpy(ssid, payload, payload_len);
