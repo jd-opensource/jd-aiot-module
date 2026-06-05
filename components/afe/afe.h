@@ -3,8 +3,8 @@
 
 #include <stdint.h>
 
-void set_talk_status(uint16_t talk);
-int get_talk_status();
+void set_capture_status(uint16_t talk);
+int get_capture_status();
 
 void afe_enable(bool enable);
 

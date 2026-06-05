@@ -70,6 +70,7 @@
 
 void ntp_init();
 void ntp_restart(void);
+extern bool app_audio_asr_prompt();
 
 typedef enum  {
     JOYINSIDE_SYSTEM_STATUS_WAIT_UART_INFO, //APPID+ACCESSKEY+ACCESSSECERT+PID
@@ -91,6 +92,12 @@ typedef struct {
     uint8_t audio_tts_enable;
     bool audio_enable;
 
+    bool chat;
+
+    joyinside_timer_t *chat_timer;
+
+    int notify_voice_num;
+
 }joyinside_global_t;
 
 
@@ -98,6 +105,8 @@ typedef struct {
 //static int post_error_cont = 0;
 //static void *g_cloud = NULL;
 joyinside_global_t *_global = NULL;
+
+extern void set_capture_status(uint16_t capture);
 
 bool multi_dialogue_enable(bool enable)
 {
@@ -116,6 +125,84 @@ bool multi_dialogue_is_enable()
 {
     return _global?_global->multi_dialogue:true;
 }
+
+bool get_chat_status() {
+    return _global?_global->chat:false;
+}
+
+#define CHAT_TIMEOUT (15*1000)          //15s
+#define CHAT_WSS_TIMEOUT (30*(60*1000)) //30m
+
+void reset_chat_timer()
+{
+    if(_global->chat_timer) {
+        //joyinside_timer_stop(_global->chat_timer);
+        joyinside_timer_reset(_global->chat_timer, CHAT_WSS_TIMEOUT); 
+    }
+}
+
+void set_chat_exit_voice_num(int num)
+{
+    if (_global) {
+        _global->notify_voice_num = num;
+    }
+}
+
+void set_chat_timer(bool value)
+{
+    if (!get_chat_status()) {
+        return;
+    }
+    if( !_global->chat_timer ) {
+        return;
+    }
+    if (value) {
+        joyinside_timer_reset(_global->chat_timer, CHAT_TIMEOUT);
+    } else {
+        joyinside_timer_reset(_global->chat_timer, 1);
+    }
+}
+
+void set_chat_status(bool chat) 
+{
+    if (!_global) {
+        return;
+    }
+    _global->chat = chat;
+    if (chat) {
+        set_capture_status(1);
+    } else {
+        set_capture_status(0);
+        //Clear the input data
+        app_audio_record_reset();
+        //Clear the output data
+        app_audio_play_reset();
+    }
+}
+
+static void chat_timeout(joyinside_timer_t *timer, void *param)
+{
+    if (get_chat_status()) {
+        joyinside_cloud_chat_interrupt();
+        set_chat_status(false);
+        joyinside_timer_reset(_global->chat_timer, CHAT_WSS_TIMEOUT);
+
+        if (_global && _global->notify_voice_num > 0) {
+            char __file[64] = {0x00};
+            snprintf(__file, sizeof(__file), "file://v/d/voice_exit_%d.wav",
+                    _global->notify_voice_num-1);
+            joyinside_log_debug("output file: %s", __file);
+            app_audio_play_prompt_wav(__file);
+            _global->notify_voice_num = 0;
+        } else {
+            app_audio_play_prompt_wav("file://v/d/voice_exit.wav");
+        }
+    } else {
+        joyinside_cloud_disconnect();
+        joyinside_timer_stop(_global->chat_timer);
+    }
+}
+
 #ifdef CONFIG_VENDOR_MEILING
 #include "voice_exit_0_16k.h"
 #endif
@@ -223,55 +310,50 @@ void afe_status_process(int status, void *user_ptr)
 extern void joyinside_cloud_audio_send_start();
 static void wake_up_process(int state, void *arg)
 {
-    //joyinside_log_debug(">>>>>>>> player wakup .....\n");
+    //Clear the input data
+    app_audio_record_reset();
+    //Clear the output data
+    app_audio_play_reset();
+
     if (wifi_manager_is_connected()) {
-        //app_audio_play_prompt_wav("/voice/welcome.wav");
         if (joyinside_cloud_is_conneced()) {
-            joyinside_interrupt_talk();
-            if (file_exists("/v/d/I_here2.wav")) {
-                app_audio_play_prompt_wav("file://v/d/I_here2.wav");
-            } else if (file_exists("/v/d/I_here.wav")) {
-                app_audio_play_prompt_wav("file://v/d/I_here.wav");
-            } else {
-                joyinside_log_err("Not the I_here and I_here2 wav files");
-            }
-            joyinside_interrupt_talk();
-            //joyinside_player_audio_reset();
+            goto wifi_and_joyinside_cloud_ready;
         } else {
-            app_audio_play_prompt_wav("file://v/d/I_comeon.wav");
             int ret = joyinside_cloud_connect();
-            if (ret != JOYINSIDE_OK ) {
-                if ( ret == JOYINSIDE_ERR_BUSY) {
-                    if (file_exists("/v/d/I_here2.wav")) {
-                        app_audio_play_prompt_wav("file://v/d/I_here2.wav");
-                    } else if (file_exists("/v/d/I_here.wav")) {
-                        app_audio_play_prompt_wav("file://v/d/I_here.wav");
-                    } else {
-                        app_audio_play_prompt_wav("Not the I_here and I_here2 wav files");
-                    }
-                } else {
-                    app_audio_play_prompt_wav("file://v/d/voice_exit.wav");
-                    set_talk_status(0);
-                }
+            if (ret == JOYINSIDE_OK || ret == JOYINSIDE_ERR_BUSY) {
+                 goto wifi_and_joyinside_cloud_ready;
+            } else {
+                goto wifi_or_cloud_failed;
             }
         }
-        //
     } else {
-        //app_audio_play_prompt_wav("/voice/net_error.wav");
-        app_audio_play_prompt_wav("file://v/d/wifi_connect_failed.wav");
-        //app_audio_play_prompt_wav("http://www.voiptroubleshooter.com/open_speech/american/OSR_us_000_0010_8k.wav");
-        set_talk_status(0);
+        goto wifi_or_cloud_failed;
     }
 
-        #if 0
-        if (joyinside_cloud_is_conneced()) {
-            app_audio_play_prompt_wav("/voice/welcome.wav");
-            set_talk_status(1);
+wifi_and_joyinside_cloud_ready:
+    if (get_chat_status()) {
+        joyinside_cloud_chat_interrupt();
+        if (file_exists("/v/d/I_here2.wav")) {
+            app_audio_play_prompt_wav("file://v/d/I_here2.wav");
+        } else if (file_exists("/v/d/I_here.wav")) {
+            app_audio_play_prompt_wav("file://v/d/I_here.wav");
         } else {
-            app_audio_play_prompt_wav("/voice/net_error.wav");
-            set_talk_status(0);
+            joyinside_log_err("Not the I_here and I_here2 wav files");
         }
-        #endif
+        set_chat_timer(true); 
+    } else {
+        joyinside_cloud_chat_update();
+        set_chat_status(true);
+        set_chat_timer(true);        
+        app_audio_play_prompt_wav("file://v/d/I_comeon.wav");
+    }  
+    return;
+
+wifi_or_cloud_failed:
+    app_audio_play_prompt_wav("file://v/d/wifi_connect_failed.wav");
+    //app_audio_play_prompt_wav("http://www.voiptroubleshooter.com/open_speech/american/OSR_us_000_0010_8k.wav");
+    set_chat_status(false);
+    return;
 }
 
 void print_mem(char *msg)
@@ -366,13 +448,13 @@ static void joyinside_info_check(int event, void *params)
     return;
 }
 
-extern void joyinside_cloud_status(int state, void *usr_ptr);
+extern void joyinside_cloud_event(int event, void *usr_ptr);
 
 static void wifi_connect_start(int event, void *params)
 {
     afe_init(afe_status_process, NULL);
     wifi_manager_init();  
-    joyinside_cloud_init(joyinside_cloud_status, NULL);
+    joyinside_cloud_init(joyinside_cloud_event, NULL);
     joyinside_iot_cloud_init();    
 
     if (wifi_manager_is_connected() || wifi_manager_is_connecting()) {
@@ -495,7 +577,10 @@ static void connect_cloud()
     }
 
     //Start to connect JoyInside AI cloud
-    //joyinside_cloud_start_connect();
+    int ret = joyinside_cloud_connect();
+    if (ret == JOYINSIDE_ERR_INVALID_ARG) {
+        joyinside_set_event(JOYINSIDE_EVENT_INFO_CHECK); 
+    } 
 }
 
 #define REQUESET_TRY_MAX 3
@@ -634,18 +719,27 @@ extern void joyinside_cloud_want_disconect();
 
 static void joyinside_cloud_connected(int event, void *params)
 {
-
+    //joyinside_cloud_audio_send_start();
+    joyinside_log_info("joyinside cloud connected.");
+    joyinside_cloud_chat_update();
 }
 
 static void joyinside_cloud_disconnected(int event, void *params)
 {
-    joyinside_cloud_want_disconect();
+    joyinside_cloud_disconnect();
+    if (get_chat_status()) {
+        joyinside_cloud_connect();
+    }
 }
 
-
-static void joyinside_want_disconnect(int event, void *params)
+static void joyinside_cloud_connect_err(int event, void *paams)
 {
-    joyinside_cloud_want_disconect();
+    if ( get_chat_status() ) {
+        set_chat_status(false);
+        //reset_chat_timer();
+        joyinside_timer_stop(_global->chat_timer);
+        app_audio_play_prompt_wav("file://v/d/wifi_connect_failed.wav");
+    }
 }
 
 static void xiot_cloud_connected(int event, void *params)
@@ -881,7 +975,7 @@ struct event_hander events[] = {
     {JOYINSIDE_EVENT_XIOT_CLOUD_DISCONNECT, xiot_cloud_disconnected},
     {JOYINSIDE_EVENT_AI_CLOUD_CONNECTED, joyinside_cloud_connected},
     {JOYINSIDE_EVENT_AI_CLOUD_DISCONNECT, joyinside_cloud_disconnected}, 
-    {JOYINSIDE_EVENT_AI_CLOUD_WANT_DISCONNECT, joyinside_want_disconnect},  
+    {JOYINSIDE_EVENT_AI_CLOUD_CONNECT_ERR, joyinside_cloud_connect_err},
     //{JOYINSIDE_EVENT_WIFI_CONNECT_FAILED, NULL},              //WIFI连接失败，不处理，由WIFI模块继续重连
     {JOYINSIDE_EVENT_STOP_WIFI, wifi_connect_stop},             //停止和断开WIFI连接       
     {JOYINSIDE_EVENT_START_BLE, ble_config_start},              //开始启动ble server
@@ -1018,13 +1112,63 @@ void *psram_malloc(size_t sz)
     return heap_caps_malloc(sz, MALLOC_CAP_SPIRAM);
 }
 
-void joyinside_cloud_status(int state, void *usr_ptr)
+void joyinside_cloud_event(int state, void *usr_ptr)
 {
     switch (state)
     {
-    case JOYINSIDE_AI_CLOUD_STATUS_INIT:
+    case JOYINSIDE_CLOUD_CLIENT_EVENT_INIT:
+    break;
+    case JOYINSIDE_CLOUD_CLIENT_EVENT_INFO_CHECK:
+        joyinside_set_event(JOYINSIDE_EVENT_INFO_CHECK);
+    break;
+    case JOYINSIDE_CLOUD_CLIENT_EVENT_CONNETTINT:
+    break;
+    case JOYINSIDE_CLOUD_CLIENT_EVENT_CONNECTED:
+        joyinside_set_event(JOYINSIDE_EVENT_AI_CLOUD_CONNECTED);
+        //set_talk_status(1);
+        //protocol_write_talk_status(NULL, 0, NULL);
+    break;
+    case JOYINSIDE_CLOUD_CLIENT_EVENT_DISCONNECTED:
+        joyinside_set_event(JOYINSIDE_EVENT_AI_CLOUD_DISCONNECT);
+    break;
+    case JOYINSIDE_CLOUD_CLIENT_EVENT_ERROR:
+        joyinside_set_event(JOYINSIDE_EVENT_AI_CLOUD_CONNECT_ERR);
+    break;
+    case JOYINSIDE_CLOUD_CHAT_INTERRUPT:
+    break;
+    case JOYINSIDE_CLOUD_CHAT_EXIT:
+
+        //set_capture_status(0);
+        
+        joyinside_cloud_audio_send_stop();
+
+        app_audio_record_reset();
+        app_audio_play_reset();
+        
+        set_chat_exit_voice_num(0);
+        set_chat_timer(false);
+        
+    break;
+    case JOYINSIDE_CLOUD_TTS_COMPLETE:
+        if (!multi_dialogue_is_enable() && get_chat_status()) {
+            set_capture_status(1);
+        }
+    break;
+    case JOYINSIDE_CLOUD_CHAT_ASR:
+    break;
+    case JOYINISDE_CLOUD_CHAT_ASR_FINAL:
+        app_audio_asr_prompt();
+        if (!multi_dialogue_is_enable()) {
+            set_capture_status(0);
+        }
         break;
-    case JOYINSIDE_AI_CLOUD_STATUS_INFO_CHECK:
+    default:
+    break;
+
+#if 0
+    case JOYINSIDE_CLOUD_EVENT_INIT:
+        break;
+    case JOYINSIDE_CLOUD_EVENT_INFO_CHECK:
         joyinside_set_event(JOYINSIDE_EVENT_PROPARE_INIT);
         break;
     case JOYINSIDE_AI_CLOUD_STATE_START_CONNECT:
@@ -1059,6 +1203,7 @@ void joyinside_cloud_status(int state, void *usr_ptr)
         break;
     default:
         break;
+#endif
     }
 }
 
@@ -1106,6 +1251,8 @@ void app_main(void)
 
     print_mem("_global");
     memset(_global, 0x00, sizeof(joyinside_global_t));
+
+    _global->notify_voice_num = -1;
 
     board_init();
     board_start();
@@ -1190,6 +1337,11 @@ void app_main(void)
     set_default_vol();
 
     joyinside_timer_create("global_timer", 3000, global_timer, NULL);
+
+    _global->chat_timer = joyinside_timer_create("chat_timer", 0, chat_timeout, NULL);
+    if (!_global->chat_timer) {
+        joyinside_log_err("joyinside_timer_create chat timer error.");
+    }
 
     //UART_INIT();
 

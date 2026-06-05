@@ -23,6 +23,12 @@
 
 #define UART_PROTOCOL_DELAY_TIME        (1000)
 
+extern bool get_chat_status();
+extern void set_chat_status(bool);
+extern void set_chat_timer(bool);
+extern void reset_chat_timer();
+extern void set_chat_exit_voice_num(int);
+
 /**
  * @brief upstream 
  * 
@@ -397,18 +403,19 @@ protocol_write_local_tone_exit:
 
     return;
 }
+
 void protocol_read_local_dialogue(uint8_t *data, uint16_t len, void *user_data)
 {
     // 获取状态
     uint8_t payload[1] = {0x00};
-    payload[0] = get_talk_status();
+    payload[0] = get_chat_status()?1:0;
 
     uart_protocol_raw_send(PROTOCOL_CMD_DIALOGUE_STATUS_RSP, payload, 1);
 }
 void protocol_inter_local_dialogue(uint8_t *data, uint16_t len, void *user_data)
 {
     /* 打断当前语言对话 */
-    joyinside_interrupt_talk();
+    joyinside_cloud_chat_interrupt();
 
     uart_protocol_raw_send(PROTOCOL_CMD_AUDIO_INTERUPTION_RSP, NULL, 0);
 }
@@ -432,10 +439,11 @@ void protocol_audio_enable(uint8_t *data, uint16_t len, void *user_data)
 
 void protocol_audio_stop(uint8_t *data, uint16_t len, void *user_data)
 {
-    //uint8_t enable = data[0];
     joyinside_log_debug(">>>>>>>>>>> audio stop.");
-    joyinside_log_info("voice stop by uart info. need close the ws connect. and exit this tolk.");
-    joyinside_cloud_disconnect(0, len==0?-1:data[0]);
+    if (get_chat_status()) {
+        set_chat_exit_voice_num((int)data[0]);
+        set_chat_timer(false);
+    }
     uart_protocol_raw_send(PROTOCOL_CMD_AUDIO_STOP_RSP, NULL, 0);
 }
 extern void audio_tts_enable(uint8_t enable);
@@ -478,7 +486,7 @@ void protocol_reset_notify()
 void protocol_write_talk_status(uint8_t *data, uint16_t len, void *user_data)
 {
     uint8_t payload[1] = {0};
-    payload[0] = get_talk_status();
+    payload[0] = get_chat_status()?1:0;
     uart_protocol_send(PROTOCOL_CMD_WRITE_DIALOGUE_STATUS, PROTOCOL_CMD_WRITE_DIALOGUE_STATUS_RSP, payload, 1, PROTOCOL_CMD_RESET_NOTIFY_REQ, NULL, NULL);
     //uart_protocol_raw_send(PROTOCOL_CMD_WRITE_DIALOGUE_STATUS, payload, 1);
 }
@@ -524,6 +532,44 @@ void protocol_write_tts_sentence(uint8_t *data, uint16_t len, void *user_data)
                 data+(i*PROTOCOL_PAYLOAD_MAX_SZIE), slen, 1000, NULL, NULL);
     }
 }
+
+void protocol_write_asr_text(uint8_t *data, uint16_t len, void *user_data)
+{
+    if (!get_audio_tts_enable()) {
+        return;
+    }
+    int i = 0, slen = 0;
+    for (i = 0; i <= (len/PROTOCOL_PAYLOAD_MAX_SZIE); i++) {
+        slen = len-(i*PROTOCOL_PAYLOAD_MAX_SZIE);
+        slen = (slen > PROTOCOL_PAYLOAD_MAX_SZIE)?PROTOCOL_PAYLOAD_MAX_SZIE:slen;
+        uart_protocol_send(PROTOCOL_CMD_ASR_TEXT_REQ, PROTOCOL_CMD_ASR_TEXT_RSP, 
+                data+(i*PROTOCOL_PAYLOAD_MAX_SZIE), slen, 1000, NULL, NULL);
+    }
+}
+
+void protocol_text_to_speech(uint8_t *data, uint16_t len, void *user_data)
+{
+    uint8_t payload[1] = {0x00};
+    if (get_chat_status()) {
+        set_chat_status(false);
+    }
+    reset_chat_timer();
+
+    char *str = malloc(len+1);
+    if (!str) {
+        joyinside_log_err("OOM at alloc text to speech.");
+        return;
+    }
+    memcpy(str, data, len);
+    str[len] = '\0';
+    
+    if (joyinside_cloud_text_to_speech(str) != 0) {
+        payload[0] = 1;
+    }
+    free(str);
+    uart_protocol_raw_send(PROTOCOL_CMD_TEXT2SPEECH_RSP, payload, 1);
+}
+
 
 #define READ_OTA_START_SUCEESS      (0x01)
 #define READ_OTA_START_FAIL         (0x00)
@@ -627,8 +673,9 @@ const static  protocol_msg_process_t protocol_msg_process_table[] = {
     {PROTOCOL_CMD_METHOD_WEITE,             PROTOCOL_CMD_METHOD_WRITE_RSP,          NULL,                       protocol_prop_write_rsp_cb      },
     {PROTOCOL_CMD_METHOD_INVOKE_ACTION,     PROTOCOL_CMD_METHOD_INVOKE_ACTION_RSP,  NULL,                       protocol_invoke_action_rsp_cb   },
     {PROTOCOL_CMD_REQ_PROP_NOTIFY_ALL,      PROTOCOL_CMD_REQ_PROP_NOTIFY_ALL_RSP,   NULL,                       protocol_req_notify_all_resp_cb },
-    {PROTOCOL_CMD_WRITE_DIALOGUE_STATUS,PROTOCOL_CMD_WRITE_DIALOGUE_STATUS_RSP, protocol_write_dialogue,    NULL                            },
+    {PROTOCOL_CMD_WRITE_DIALOGUE_STATUS,PROTOCOL_CMD_WRITE_DIALOGUE_STATUS_RSP,     protocol_write_dialogue,    NULL                            },
     {PROTOCOL_CMD_TTS_SENTENCE,             PROTOCOL_CMD_TTS_SENTENCE_RSP,          protocol_write_tts_sentence,NULL                            },
+    {PROTOCOL_CMD_TEXT2SPEECH_REQ,          PROTOCOL_CMD_TEXT2SPEECH_RSP,           NULL,                       protocol_text_to_speech                            },
     {PROTOCOL_CMD_WRITE_OTA_START,          PROTOCOL_CMD_WRITE_OTA_START_RSP,       NULL,                       NULL                            },
     {PROTOCOL_CMD_READ_OTA_START,           PROTOCOL_CMD_READ_OTA_START_RSP,        NULL,                       protocol_read_ota_start         },
 

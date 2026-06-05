@@ -95,6 +95,12 @@
 #define PROTOCOL_CMD_AUDIO_ENABLE_NOTIFY_REQ    (0x040c)
 #define PROTOCOL_CMD_AUDIO_ENABLE_NOTIFY_RES    (0x840c)
 
+#define PROTOCOL_CMD_TEXT2SPEECH_REQ            (0x040E)
+#define PROTOCOL_CMD_TEXT2SPEECH_RSP            (0x840E)
+
+#define PROTOCOL_CMD_ASR_TEXT_REQ               (0x040F)
+#define PROTOCOL_CMD_ASR_TEXT_RSP               (0x840F)
+
 /**
  * @brief OTA
  * 

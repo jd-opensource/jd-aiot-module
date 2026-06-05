@@ -639,6 +639,7 @@ void uart_recvive_task(void *pvParameters)
             if (len > 0) {
                 joyinside_log_debug("Received %d bytes from UART", len);
                 joyinside_log_err("Received data: %s", temp_data);
+                joyinside_log_printf_hex(JOYINSIDE_LOG_LEVEL_DEBUG, temp_data, len);
                 // 将新数据追加到接收缓冲区
                 buffer_append(&_g_uart->rx_buffer, temp_data, len);
                 
