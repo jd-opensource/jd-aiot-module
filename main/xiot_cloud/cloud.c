@@ -461,12 +461,8 @@ static void xcp_msg(void *ctx, xiot_cloud_msg_t *msg, void *param)
     case XIOT_MSG_TYPE_MESSAGE_DEV_BIND:
     {
         if ( !strcmp(msg->dev_bind_unbind.did, global_get_did())) {
-            // int ret = set_bind_user(msg->dev_bind_unbind.ownerId);
-            // if (ret == 0) {
-                joyinside_log_info("dev bind: user_id(%s)", msg->dev_bind_unbind.ownerId);
-            // } else {
-            //     joyinside_log_info("dev bind failed");
-            // }
+            joyinside_log_info("dev bind: user_id(%s)", msg->dev_bind_unbind.ownerId);
+            set_info_by_key(JOYINSDIE_KV_USER_ID, msg->dev_bind_unbind.ownerId, strlen(msg->dev_bind_unbind.ownerId));
         }
     }
         break;
