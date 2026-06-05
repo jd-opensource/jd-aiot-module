@@ -244,7 +244,7 @@ void opus_decodec_reset()
         //Donothing, drop the frames.
     }
     heap_caps_free(opus);
-    joyinside_log_debug(">>>>>>>wait reset");
+    //joyinside_log_debug(">>>>>>>wait reset");
     if (_g_opus->decode_mutex && (xSemaphoreTake(_g_opus->decode_mutex, portMAX_DELAY) == pdTRUE)) { 
         if (_g_opus->decoder) {
             opus_decoder_ctl(_g_opus->decoder, OPUS_RESET_STATE);
@@ -252,7 +252,7 @@ void opus_decodec_reset()
         xSemaphoreGive(_g_opus->decode_mutex);
         joyinside_log_debug(">>>>>>>wait release.");
     }
-    joyinside_log_debug(">>>>>>>wait reset end");
+    //joyinside_log_debug(">>>>>>>wait reset end");
     return;
 }
 
