@@ -21,6 +21,11 @@
 
 extern bool get_audio_enable();
 
+extern void app_get_dev_switch(uint8_t *out);
+extern void app_get_power_on_state(uint8_t *out);
+extern void app_get_light_brightness(uint8_t *out);
+extern void app_get_light_switch(uint8_t *out);
+
 static inline void cloud_property_val_release(xiot_prop_val_t *val)
 {
     if (val->type == XIOT_PROPERTY_TYPE_COMBINATION) {
@@ -154,7 +159,7 @@ void device_timer_notify(void *ctx)
     cJSON_Delete(prop_notify);
 }
 
-#define MODULE_PIID_COUNT 9
+#define MODULE_PIID_COUNT 13
 
 void device_devinfo_nitofy(void *ctx)
 {
@@ -228,6 +233,38 @@ void device_devinfo_nitofy(void *ctx)
     infos[8].piid = AC_PIID_AUDIO_ENABLE;
     vals[8].type = XIOT_PROPERTY_TYPE_BOOL;
     vals[8].u = get_audio_enable();
+
+    uint8_t plug_switch = 0;
+    app_get_dev_switch(&plug_switch);
+    infos[9].did = global_get_did();
+    infos[9].siid = AC_SRV_PLUG;
+    infos[9].piid = AC_PIID_PLUG_SWITCH;
+    vals[9].type = XIOT_PROPERTY_TYPE_BOOL;
+    vals[9].u = plug_switch;
+
+    uint8_t power_on_state = 0;
+    app_get_power_on_state(&power_on_state);
+    infos[10].did = global_get_did();
+    infos[10].siid = AC_SRV_PLUG;
+    infos[10].piid = AC_PIID_POWER_ON_STATE;
+    vals[10].type = XIOT_PROPERTY_TYPE_UINT8;
+    vals[10].u = power_on_state;
+
+    uint8_t light_brightness = 0;
+    app_get_light_brightness(&light_brightness);
+    infos[11].did = global_get_did();
+    infos[11].siid = AC_SRV_LIGHT;
+    infos[11].piid = AC_PIID_LIGHT_BRIGHTNESS;
+    vals[11].type = XIOT_PROPERTY_TYPE_UINT8;
+    vals[11].u = light_brightness;
+
+    uint8_t light_switch = 0;
+    app_get_light_switch(&light_switch);
+    infos[12].did = global_get_did();
+    infos[12].siid = AC_SRV_LIGHT;
+    infos[12].piid = AC_PIID_LIGHT_SWITCH;
+    vals[12].type = XIOT_PROPERTY_TYPE_BOOL;
+    vals[12].u = light_switch;
 
     char ids[XIOT_CLOUD_MSG_ID_STRING_SIZE] = {0};
     xcp_client_get_packet_id(ctx, ids);

@@ -49,6 +49,10 @@ int audio_ping_send(void *ctx, audio_message_t *msg);
 
 int audio_interrupt_send(void *ctx, audio_message_t *msg);
 
+int audio_text_input_send(audio_message_t *msg, char *text);
+
+int audio_text_to_speech(audio_message_t *msg, char *text);
+
 /**
  * @brief 释放音频消息资源
  * @param msg 音频消息结构指针

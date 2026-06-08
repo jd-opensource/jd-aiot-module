@@ -21,6 +21,13 @@ void protocol_prop_notify_rsp(uint8_t result);
 
 void protocol_prop_notify(uint8_t *payload, uint16_t payload_len, void *user_data);
 
+void protocol_prop_change_plug_switch(uint8_t value);
+void protocol_prop_change_power_on_state(uint8_t value);
+void protocol_prop_change_light_brightness(uint8_t value);
+void protocol_prop_change_light_switch(uint8_t value);
+
+void protocol_prop_notify_req(uint8_t *payload, uint16_t payload_len, void *user_data);
+
 void protocol_req_notify_all();
 
 void protocol_req_notify_all_resp_cb(uint8_t *payload, uint16_t payload_len, void *user_data);

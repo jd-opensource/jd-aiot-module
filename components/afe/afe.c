@@ -1,4 +1,4 @@
-/*
+﻿/*
    This example code is in the Public Domain (or CC0 licensed, at your option.)
 
    Unless required by applicable law or agreed to in writing, this
@@ -48,8 +48,8 @@ typedef struct {
     afe_status_cb_t status_cb;
     void *user_ptr;
 
-    uint8_t talk:1;              //正在对话中
-    uint8_t running:1;          //整体运行
+    uint8_t capture:1;              //正在对话中
+    uint8_t running:1;              //整体运行
     uint8_t enable:1;
     //uint8_t revert:5;
 
@@ -64,29 +64,29 @@ static afe_data_t *_g_afe = NULL;
 
 extern bool multi_dialogue_is_enable();
 
-int get_talk_status()
+int get_capture_status()
 {
-    return _g_afe?_g_afe->talk:0;
+    return _g_afe?_g_afe->capture:0;
 }
 
-void set_talk_status(uint16_t talk)
+void set_capture_status(uint16_t capture)
 {
-    joyinside_log_info(">>>>>>>>set talk status: %d", talk);
+    joyinside_log_info(">>>>>>>>set capture status: %d", capture);
     if ( !_g_afe ) {
         return;
     }
-    _g_afe->talk = talk?1:0;
+    _g_afe->capture = capture?1:0;
     if (_g_afe->enable == 0) {
-        //Just record the talk status
+        //Just record the capture status
         return;
     }    
-    if (talk) {
+    if (capture) {
         xEventGroupClearBits(_g_afe->afe_event, AFE_EVENT_WAKEUP_BIT);
         xEventGroupSetBits(_g_afe->afe_event, AFE_EVENT_VOICE_BIT);
     } else {
-        //talk is false, need to check
+        //capture is false, need to check
         xEventGroupSetBits(_g_afe->afe_event, AFE_EVENT_WAKEUP_BIT);
-        //talk stop
+        //capture stop
         xEventGroupClearBits(_g_afe->afe_event, AFE_EVENT_VOICE_BIT);
     }
 }
@@ -99,7 +99,7 @@ void afe_enable(bool enable)
     joyinside_log_debug(">>>>>afe enable %s.", enable?"true":"false");
     _g_afe->enable = enable?1:0;
     if (enable) {
-        if (_g_afe->talk) {
+        if (_g_afe->capture) {
             xEventGroupClearBits(_g_afe->afe_event, AFE_EVENT_WAKEUP_BIT);
             xEventGroupSetBits(_g_afe->afe_event, AFE_EVENT_VOICE_BIT);
         } else {
@@ -216,12 +216,13 @@ void w_detect_Task(void *arg)
     joyinside_log_info("wakeup detect task start, chunksize: %d\n", afe_chunksize);
 
     // modify wakenet detection threshold
-    afe_iface->set_wakenet_threshold(afe_data, 1, 0.4); // set model1's threshold to 0.6
+    afe_iface->set_wakenet_threshold(afe_data, 1, 0.6); // set model1's threshold to 0.6
     afe_iface->set_wakenet_threshold(afe_data, 2, 0.6); // set model2's threshold to 0.6
     afe_iface->reset_wakenet_threshold(afe_data, 1);    // reset model1's threshold to default
     afe_iface->reset_wakenet_threshold(afe_data, 2);    // reset model2's threshold to default
     while ( _g_afe->running ) {
-        xEventGroupWaitBits(_g_afe->afe_event, AFE_EVENT_WAKEUP_BIT, pdFALSE, pdFALSE, portMAX_DELAY);
+        if (multi_dialogue_is_enable())
+            xEventGroupWaitBits(_g_afe->afe_event, AFE_EVENT_WAKEUP_BIT, pdFALSE, pdFALSE, portMAX_DELAY);
         afe_fetch_result_t* res = afe_iface->fetch_with_delay(afe_data, portMAX_DELAY); 
         if (!res || res->ret_value == ESP_FAIL) {
             continue;
@@ -229,9 +230,11 @@ void w_detect_Task(void *arg)
         //board_output_data(res->data, res->data_size);
         if (res->wakeup_state == WAKENET_DETECTED) {
             joyinside_log_info("wakeword detected\n");
-            set_talk_status(1);
+            #if 0
+            set_capture_status(1);
             opus_encode_pcm_reset();
-
+            #endif
+            
             if (_g_afe->status_cb) {
                 _g_afe->status_cb(AFE_STATUS_VAD_WAKEUPE, _g_afe->user_ptr);
             }            
@@ -239,7 +242,7 @@ void w_detect_Task(void *arg)
             //joyinside_log_debug(">>>>>>>");
         }
 
-        if (!multi_dialogue_is_enable() && get_talk_status()) {
+        if (!multi_dialogue_is_enable() && get_capture_status()) {
             if (opus_encode_pcm((uint8_t *)res->data, res->data_size) != JOYINSIDE_OK) {
                 joyinside_log_warn("Put to the pcm to encodec opus error. drop this pcm data, len: %d", res->data_size);
             }
@@ -356,7 +359,7 @@ void afe_init(afe_status_cb_t status_cb, void *user_ptr)
 
         if (multi_dialogue_is_enable()) {
             //voice model process.
-            afe_config_t *v_afe_config = afe_config_init("MRMN", NULL, AFE_TYPE_VC, AFE_MODE_HIGH_PERF);
+            afe_config_t *v_afe_config = afe_config_init("NRMN", NULL, AFE_TYPE_VC, AFE_MODE_HIGH_PERF);
             
             v_afe_config->afe_perferred_core = 1;
             v_afe_config->afe_perferred_priority = 3;
@@ -406,7 +409,7 @@ void afe_finish()
         return;
     }
     _g_afe->running = 0;
-    _g_afe->talk = 0;
+    _g_afe->capture = 0;
 
     if (_g_afe->afe_event) {
         vEventGroupDelete(_g_afe->afe_event);

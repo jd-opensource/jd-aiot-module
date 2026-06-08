@@ -43,8 +43,14 @@ idf_component_register(
         "scheduler/timer_scheduler.c"
         "hardware/board.c"
         "opus_encodec_decodec.c"
+        "udp_record.c"
         "task_monitor.c"
         "audio/audio.c"
+        "control/app_user.c"
+        "control/key.c"
+        "control/out.c"
+        "control/storage.c"
+        "control/work.c"
         ${_SRCS}
     INCLUDE_DIRS
         "./"
@@ -57,4 +63,5 @@ idf_component_register(
         "./hardware"
         "./audio"
         "../third_party/images"
+        "./control"
 )

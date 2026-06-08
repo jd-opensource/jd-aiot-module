@@ -83,5 +83,15 @@ typedef enum {
 #define AC_PIID_VOLUNE              (1)
 #define AC_PIID_AUDIO_ENABLE                (2)
 
+// 智能插座
+#define AC_SRV_PLUG                 (1001)
+#define AC_PIID_PLUG_SWITCH         (1)     // bool
+#define AC_PIID_POWER_ON_STATE      (2)     // uint8
+
+// 灯
+#define AC_SRV_LIGHT                (1002)
+#define AC_PIID_LIGHT_BRIGHTNESS    (1)     // uint8
+#define AC_PIID_LIGHT_SWITCH        (2)     // bool
+
 #endif
 

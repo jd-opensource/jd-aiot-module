@@ -42,6 +42,15 @@ extern void joyinside_set_vol(int vol);
 extern void audio_enable(bool enable);
 extern bool get_audio_enable();
 
+extern void app_get_dev_switch(uint8_t *out);
+extern void app_get_power_on_state(uint8_t *out);
+extern void app_get_light_brightness(uint8_t *out);
+extern void app_get_light_switch(uint8_t *out);
+extern void app_set_dev_switch(uint8_t value);
+extern void app_set_power_on_state(uint8_t value);
+extern void app_set_light_brightness(uint8_t value);
+extern void app_set_light_switch(uint8_t value);
+
 void protocol_result_release(void *user_data) 
 {
     if (!user_data) return;
@@ -253,6 +262,153 @@ void protocol_prop_change_speaker_enable(int enable)
     joyinside_log_debug("protocol_prop_change: %s", cJSON_Print(prop_report));
     cJSON_Delete(prop_report);
     return;
+}
+
+void protocol_prop_change_plug_switch(uint8_t value)
+{
+    joyinside_log_debug("[PLUG] prop_change PLUG_SWITCH value=%d", value);
+    if (!joyinside_iot_cloud_is_connected() || !global_get_did()) {
+        return;
+    }
+    xiot_prop_info_t info = {0x00};
+    xiot_prop_val_t val = {0x00};
+
+    info.did = global_get_did();
+    info.siid = AC_SRV_PLUG;
+    info.piid = AC_PIID_PLUG_SWITCH;
+    val.type = UART_XIOT_FORMAT_BOOL;
+    val.u = value;
+
+    char ids[21];
+    xcp_client_get_packet_id(get_xcp_client_ctx(), ids);
+    cJSON *prop_report = xiot_property_change_message_create(ids, &info, &val, 1);
+    xcp_client_send(get_xcp_client_ctx(), prop_report);
+    cJSON_Delete(prop_report);
+}
+
+void protocol_prop_change_power_on_state(uint8_t value)
+{
+    joyinside_log_debug("[PLUG] prop_change POWER_ON_STATE value=%d", value);
+    if (!joyinside_iot_cloud_is_connected() || !global_get_did()) {
+        return;
+    }
+    xiot_prop_info_t info = {0x00};
+    xiot_prop_val_t val = {0x00};
+
+    info.did = global_get_did();
+    info.siid = AC_SRV_PLUG;
+    info.piid = AC_PIID_POWER_ON_STATE;
+    val.type = UART_XIOT_FORMAT_UINT8;
+    val.u = value;
+
+    char ids[21];
+    xcp_client_get_packet_id(get_xcp_client_ctx(), ids);
+    cJSON *prop_report = xiot_property_change_message_create(ids, &info, &val, 1);
+    xcp_client_send(get_xcp_client_ctx(), prop_report);
+    cJSON_Delete(prop_report);
+}
+
+void protocol_prop_change_light_brightness(uint8_t value)
+{
+    joyinside_log_debug("[LIGHT] prop_change LIGHT_BRIGHTNESS value=%d", value);
+    if (!joyinside_iot_cloud_is_connected() || !global_get_did()) {
+        return;
+    }
+    xiot_prop_info_t info = {0x00};
+    xiot_prop_val_t val = {0x00};
+
+    info.did = global_get_did();
+    info.siid = AC_SRV_LIGHT;
+    info.piid = AC_PIID_LIGHT_BRIGHTNESS;
+    val.type = UART_XIOT_FORMAT_UINT8;
+    val.u = value;
+
+    char ids[21];
+    xcp_client_get_packet_id(get_xcp_client_ctx(), ids);
+    cJSON *prop_report = xiot_property_change_message_create(ids, &info, &val, 1);
+    xcp_client_send(get_xcp_client_ctx(), prop_report);
+    cJSON_Delete(prop_report);
+}
+
+void protocol_prop_change_light_switch(uint8_t value)
+{
+    joyinside_log_debug("[LIGHT] prop_change LIGHT_SWITCH value=%d", value);
+    if (!joyinside_iot_cloud_is_connected() || !global_get_did()) {
+        return;
+    }
+    xiot_prop_info_t info = {0x00};
+    xiot_prop_val_t val = {0x00};
+
+    info.did = global_get_did();
+    info.siid = AC_SRV_LIGHT;
+    info.piid = AC_PIID_LIGHT_SWITCH;
+    val.type = UART_XIOT_FORMAT_BOOL;
+    val.u = value;
+
+    char ids[21];
+    xcp_client_get_packet_id(get_xcp_client_ctx(), ids);
+    cJSON *prop_report = xiot_property_change_message_create(ids, &info, &val, 1);
+    xcp_client_send(get_xcp_client_ctx(), prop_report);
+    cJSON_Delete(prop_report);
+}
+
+void protocol_prop_notify_req(uint8_t *payload, uint16_t payload_len, void *user_data)
+{
+    joyinside_log_debug("[NOTIFY_REQ] 0x0204 triggered, payload_len=%d", payload_len);
+    if (!joyinside_iot_cloud_is_connected() || !global_get_did()) {
+        uint8_t rsp[1] = {0x01};
+        uart_protocol_raw_send(PROTOCOL_CMD_PROP_NOTIFY_RSP, rsp, 1);
+        return;
+    }
+
+    uint16_t offset = 0;
+    uint8_t count = payload[offset++];
+
+    xiot_prop_info_t *infos = heap_caps_malloc(count * sizeof(xiot_prop_info_t), MALLOC_CAP_SPIRAM);
+    if (!infos) {
+        uint8_t rsp[1] = {0x01};
+        uart_protocol_raw_send(PROTOCOL_CMD_PROP_NOTIFY_RSP, rsp, 1);
+        return;
+    }
+    xiot_prop_val_t *vals = heap_caps_malloc(count * sizeof(xiot_prop_val_t), MALLOC_CAP_SPIRAM);
+    if (!vals) {
+        uint8_t rsp[1] = {0x01};
+        uart_protocol_raw_send(PROTOCOL_CMD_PROP_NOTIFY_RSP, rsp, 1);
+        heap_caps_free(infos);
+        return;
+    }
+    memset(infos, 0, count * sizeof(xiot_prop_info_t));
+    memset(vals, 0, count * sizeof(xiot_prop_val_t));
+
+    for (uint8_t i = 0; i < count; i++) {
+        infos[i].did = global_get_did();
+        infos[i].siid = READ_U32_BE(&payload[offset]);
+        offset += 4;
+        infos[i].piid = READ_U32_BE(&payload[offset]);
+        offset += 4;
+
+        uint8_t type = payload[offset++];
+        uint16_t used_len = 0;
+        property_value_set(type, &payload[offset], &vals[i], &used_len);
+        offset += used_len;
+    }
+
+    char ids[21];
+    xcp_client_get_packet_id(get_xcp_client_ctx(), ids);
+    cJSON *prop_report = xiot_property_change_message_create(ids, infos, vals, count);
+    xcp_client_send(get_xcp_client_ctx(), prop_report);
+
+    for (int i = 0; i < count; i++) {
+        if (vals[i].type == XIOT_PROPERTY_TYPE_STRING && vals[i].s) {
+            heap_caps_free(vals[i].s);
+        }
+    }
+    heap_caps_free(infos);
+    heap_caps_free(vals);
+    cJSON_Delete(prop_report);
+
+    uint8_t rsp[1] = {0x00};
+    uart_protocol_raw_send(PROTOCOL_CMD_PROP_NOTIFY_RSP, rsp, 1);
 }
 
 void protocol_prop_change_rsp(uint8_t result)
@@ -654,6 +810,80 @@ void protocol_prop_read(const char *id, xiot_query_read_prop_params_t *read_prop
             }break;
             }
         }break;
+        case AC_SRV_PLUG:
+        {
+            switch(info->piid) {
+            case AC_PIID_PLUG_SWITCH:
+                joyinside_log_debug("[PLUG] prop_read PLUG_SWITCH");
+                (p_result->infos + p_result->index)->did = global_get_did();
+                (p_result->infos + p_result->index)->siid = info->siid;
+                (p_result->infos + p_result->index)->piid = info->piid;
+                (p_result->prop_result + p_result->index)->status = 0;
+                (p_result->prop_result + p_result->index)->description = "OK";
+                (p_result->prop_result + p_result->index)->val.type = XIOT_PROPERTY_TYPE_BOOL;
+                { uint8_t v; app_get_dev_switch(&v); (p_result->prop_result + p_result->index)->val.u = v; joyinside_log_debug("[PLUG] prop_read PLUG_SWITCH value=%d", v); }
+                p_result->index ++;
+                break;
+            case AC_PIID_POWER_ON_STATE:
+                joyinside_log_debug("[PLUG] prop_read POWER_ON_STATE");
+                (p_result->infos + p_result->index)->did = global_get_did();
+                (p_result->infos + p_result->index)->siid = info->siid;
+                (p_result->infos + p_result->index)->piid = info->piid;
+                (p_result->prop_result + p_result->index)->status = 0;
+                (p_result->prop_result + p_result->index)->description = "OK";
+                (p_result->prop_result + p_result->index)->val.type = XIOT_PROPERTY_TYPE_UINT8;
+                { uint8_t v; app_get_power_on_state(&v); (p_result->prop_result + p_result->index)->val.u = v; joyinside_log_debug("[PLUG] prop_read POWER_ON_STATE value=%d", v); }
+                p_result->index ++;
+                break;
+            default:
+            {
+                (p_result->infos + p_result->index)->did = global_get_did();
+                (p_result->infos + p_result->index)->siid = info->siid;
+                (p_result->infos + p_result->index)->piid = info->piid;
+                (p_result->prop_result + p_result->index)->status = -1;
+                (p_result->prop_result + p_result->index)->description = "Not support this piid";
+                (p_result->prop_result + p_result->index)->val.type = XIOT_PROPERTY_TYPE_UNKOWN;
+                p_result->index ++;
+            }break;
+            }
+        }break;
+        case AC_SRV_LIGHT:
+        {
+            switch(info->piid) {
+            case AC_PIID_LIGHT_BRIGHTNESS:
+                joyinside_log_debug("[LIGHT] prop_read LIGHT_BRIGHTNESS");
+                (p_result->infos + p_result->index)->did = global_get_did();
+                (p_result->infos + p_result->index)->siid = info->siid;
+                (p_result->infos + p_result->index)->piid = info->piid;
+                (p_result->prop_result + p_result->index)->status = 0;
+                (p_result->prop_result + p_result->index)->description = "OK";
+                (p_result->prop_result + p_result->index)->val.type = XIOT_PROPERTY_TYPE_UINT8;
+                { uint8_t v; app_get_light_brightness(&v); (p_result->prop_result + p_result->index)->val.u = v; joyinside_log_debug("[LIGHT] prop_read LIGHT_BRIGHTNESS value=%d", v); }
+                p_result->index ++;
+                break;
+            case AC_PIID_LIGHT_SWITCH:
+                joyinside_log_debug("[LIGHT] prop_read LIGHT_SWITCH");
+                (p_result->infos + p_result->index)->did = global_get_did();
+                (p_result->infos + p_result->index)->siid = info->siid;
+                (p_result->infos + p_result->index)->piid = info->piid;
+                (p_result->prop_result + p_result->index)->status = 0;
+                (p_result->prop_result + p_result->index)->description = "OK";
+                (p_result->prop_result + p_result->index)->val.type = XIOT_PROPERTY_TYPE_BOOL;
+                { uint8_t v; app_get_light_switch(&v); (p_result->prop_result + p_result->index)->val.u = v; joyinside_log_debug("[LIGHT] prop_read LIGHT_SWITCH value=%d", v); }
+                p_result->index ++;
+                break;
+            default:
+            {
+                (p_result->infos + p_result->index)->did = global_get_did();
+                (p_result->infos + p_result->index)->siid = info->siid;
+                (p_result->infos + p_result->index)->piid = info->piid;
+                (p_result->prop_result + p_result->index)->status = -1;
+                (p_result->prop_result + p_result->index)->description = "Not support this piid";
+                (p_result->prop_result + p_result->index)->val.type = XIOT_PROPERTY_TYPE_UNKOWN;
+                p_result->index ++;
+            }break;
+            }
+        }break;
         case AC_SRV_WIFI_CONNECTIVITY:
         {
             switch (info->piid)
@@ -925,6 +1155,44 @@ void protocol_prop_write(const char *id, xiot_query_write_prop_params_t *write_p
                     protocol_write_audio_enable_notify(enable);
                     protocol_prop_change_speaker_enable(enable?1:0);
                 }
+            }
+        } else if (info->siid == AC_SRV_PLUG) {
+            p_result->infos[p_result->index].did = global_get_did();
+            p_result->infos[p_result->index].siid = info->siid;
+            p_result->infos[p_result->index].piid = info->piid;
+            p_result->prop_result[p_result->index].status = 0;
+            p_result->prop_result[p_result->index].description = "OK";
+            p_result->index += 1;
+
+            if (info->piid == AC_PIID_PLUG_SWITCH) {
+                uint8_t value = (uint8_t)val->u;
+                joyinside_log_debug("[PLUG] prop_write PLUG_SWITCH value=%d", value);
+                app_set_dev_switch(value);
+                protocol_prop_change_plug_switch(value);
+            } else if (info->piid == AC_PIID_POWER_ON_STATE) {
+                uint8_t value = (uint8_t)val->u;
+                joyinside_log_debug("[PLUG] prop_write POWER_ON_STATE value=%d", value);
+                app_set_power_on_state(value);
+                protocol_prop_change_power_on_state(value);
+            }
+        } else if (info->siid == AC_SRV_LIGHT) {
+            p_result->infos[p_result->index].did = global_get_did();
+            p_result->infos[p_result->index].siid = info->siid;
+            p_result->infos[p_result->index].piid = info->piid;
+            p_result->prop_result[p_result->index].status = 0;
+            p_result->prop_result[p_result->index].description = "OK";
+            p_result->index += 1;
+
+            if (info->piid == AC_PIID_LIGHT_BRIGHTNESS) {
+                uint8_t value = (uint8_t)val->u;
+                joyinside_log_debug("[LIGHT] prop_write LIGHT_BRIGHTNESS value=%d", value);
+                app_set_light_brightness(value);
+                protocol_prop_change_light_brightness(value);
+            } else if (info->piid == AC_PIID_LIGHT_SWITCH) {
+                uint8_t value = (uint8_t)val->u;
+                joyinside_log_debug("[LIGHT] prop_write LIGHT_SWITCH value=%d", value);
+                app_set_light_switch(value);
+                protocol_prop_change_light_switch(value);
             }
         } else if (info->siid == XIOT_SRV_TIMER) {
             p_result->infos[p_result->index].did = global_get_did();

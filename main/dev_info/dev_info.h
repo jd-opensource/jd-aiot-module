@@ -37,6 +37,7 @@ extern "C" {
 #define JOYINSIDE_KV_CONFIG_REQUEST_URL         "config_url"
 #define JOYINSIDE_KV_AI_CONFIG_STR              "ai_config_str"
 #define JOYINSIDE_KV_ACCESS_POINT_URL           "access_url"
+#define JOYINSDIE_KV_USER_ID                    "uid"
 #endif
 
 #define USE_XMODEM_OTA
