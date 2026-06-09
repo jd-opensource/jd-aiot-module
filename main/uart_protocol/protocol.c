@@ -440,8 +440,12 @@ void protocol_audio_enable(uint8_t *data, uint16_t len, void *user_data)
 void protocol_audio_stop(uint8_t *data, uint16_t len, void *user_data)
 {
     joyinside_log_debug(">>>>>>>>>>> audio stop.");
+    int notify_num = 0;
+    if (len > 0) {
+        notify_num = (int)data[0];
+    }
     if (get_chat_status()) {
-        set_chat_exit_voice_num((int)data[0]);
+        set_chat_exit_voice_num(notify_num);
         set_chat_timer(false);
     }
     uart_protocol_raw_send(PROTOCOL_CMD_AUDIO_STOP_RSP, NULL, 0);
