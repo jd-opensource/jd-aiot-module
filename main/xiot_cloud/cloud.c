@@ -523,12 +523,13 @@ int joyinside_iot_cloud_start()
 {
     cloud_disconnect();
     
+    int ret = JOYINSIDE_OK;
+
     if (_cloud_buffer) {
         ret = JOYINSIDE_ERR_NOT_INIT;
         goto iot_cloud_connect_end;
     }
-
-    int ret = JOYINSIDE_OK;
+        
     memset(_cloud_buffer, 0x00, BUFFER_MAX);
     char *cert = _cloud_buffer;
     char *psk = _cloud_buffer + DEV_CERT_MAX;
