@@ -313,6 +313,7 @@ static void d_tts_func(cJSON *audio_obj)
     return;
 }
 
+extern void protocol_write_asr_text(uint8_t *data, uint16_t len, void *user_data);
 
 static void d_asr_func(cJSON *content_obj)
 {
@@ -336,7 +337,7 @@ static void d_asr_func(cJSON *content_obj)
     }
 
     joyinside_log_info("ASR(%d): %s", strlen(text_obj->valuestring), text_obj->valuestring);
-    protocol_write_tts_sentence((uint8_t *)text_obj->valuestring, strlen(text_obj->valuestring), NULL);
+    protocol_write_asr_text((uint8_t *)text_obj->valuestring, strlen(text_obj->valuestring), NULL);
 
     if (strncmp(textType_obj->valuestring, "IS_FINAL", strlen(textType_obj->valuestring)) == 0) {
         joyinside_log_info("ASR IS_FINAL");
