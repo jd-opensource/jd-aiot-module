@@ -36,7 +36,7 @@ static void uart_factory_read_version_rsp(void);
 static void uart_factory_read_wifi_status_rsp(void);
 static void uart_factory_rapid_test_cmd_rsp(int rssi);
 
-#if 0
+#if 1
 static void uart_factory_wifi_event_callback(wifi_mgr_event_t event, void *data)
 {
     switch (event) {
@@ -83,14 +83,15 @@ void uart_factory_initialize(uint8_t *payload, uint16_t payload_len, void *user_
 {
     if (g_uart_factory_initialize == UART_FACTORY_DEINIT) {
         
-
-        // wifi_manager_unregister_callback();
-        // int ret = wifi_manager_register_callback(uart_factory_wifi_event_callback);
-        // if (ret != ESP_OK) {
+        esp_wifi_stop();
+        wifi_manager_unregister_callback();
+        int ret = wifi_manager_register_callback(uart_factory_wifi_event_callback);
+        if (ret != ESP_OK) {
             g_factory_wifi_status = FACTORY_WIFI_CONNECT_FAILED;
             uart_factory_initialize_rsp(0);
             return;
-        // }
+        }
+        esp_wifi_start();
     }
     uart_factory_initialize_rsp(1);
 }
