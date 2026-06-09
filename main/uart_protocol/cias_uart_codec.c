@@ -188,6 +188,9 @@ bool cias_play_wav_prompt(const char *uri, cias_wav_prompt_cb_t cb)
     char name[64] = {0};
     int name_len = strlen(name_start);
     if (name_len > 4 && strcasecmp(name_start + name_len - 4, ".wav") == 0) name_len -= 4;
+    // US673 端会自动追加 .mp3 后缀，且完整文件名(含.mp3)硬限制 15 字节，
+    // 所以我们发出去的 name 必须 ≤ 11 字节
+    if (name_len > 11) name_len = 11;
     if (name_len >= (int)sizeof(name)) name_len = sizeof(name) - 1;
     memcpy(name, name_start, name_len);
 

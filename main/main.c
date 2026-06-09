@@ -336,7 +336,7 @@ wifi_and_joyinside_cloud_ready:
     return;
 
 wifi_or_cloud_failed:
-    app_audio_play_prompt_wav("file://v/d/wifi_connect_failed.wav");
+    app_audio_play_prompt_wav("file://v/d/wifi_failed.wav");
     //app_audio_play_prompt_wav("http://www.voiptroubleshooter.com/open_speech/american/OSR_us_000_0010_8k.wav");
     set_chat_status(false);
     return;
@@ -480,7 +480,7 @@ void ble_config_timeout(joyinside_timer_t *t, void *p)
     ble_stop();
     joyinside_timer_free(t);
 
-    app_audio_play_prompt_wav("file://v/d/wifi_connect_failed.wav");
+    app_audio_play_prompt_wav("file://v/d/wifi_failed.wav");
     
 }
 
@@ -721,7 +721,7 @@ static void joyinside_cloud_connect_err(int event, void *paams)
         set_chat_status(false);
         //reset_chat_timer();
         joyinside_timer_stop(_global->chat_timer);
-        app_audio_play_prompt_wav("file://v/d/wifi_connect_failed.wav");
+        app_audio_play_prompt_wav("file://v/d/wifi_failed.wav");
     }
 }
 
