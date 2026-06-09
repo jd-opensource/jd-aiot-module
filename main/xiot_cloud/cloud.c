@@ -536,6 +536,11 @@ int joyinside_iot_cloud_start()
 {
     cloud_disconnect();
 
+    if (!_cloud_buffer) {
+        joyinside_log_err("iot cloud not init, _cloud_buffer is NULL");
+        return JOYINSIDE_ERR_NOT_INIT;
+    }
+
     int ret = JOYINSIDE_OK;
     memset(_cloud_buffer, 0x00, BUFFER_MAX);
     char *cert = _cloud_buffer;

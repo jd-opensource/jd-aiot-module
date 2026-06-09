@@ -105,7 +105,7 @@ void uart_factory_wifi_info(uint8_t *payload, uint16_t payload_len, void *user_d
     wifi_manager_init();
     
     uint8_t ssid_len = payload[0];
-    if (ssid_len == 0 || ssid_len > 15 || payload_len < (1 + ssid_len + 1)) {
+    if (ssid_len == 0 || ssid_len > 32 || payload_len < (1 + ssid_len + 1)) {
         joyinside_log_err("Invalid SSID length: %d", ssid_len);
         uart_factory_write_wifi_info_rsp(1);
         return;
