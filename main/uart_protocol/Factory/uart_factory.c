@@ -7,6 +7,9 @@
 #include "uart_factory.h"
 #include "wifi_manager.h"
 #include "object_model.h"
+#include "esp_netif.h"
+#include "esp_wifi.h"
+#include "esp_event.h"
 
 #include "version.h"
 #include "uart_handler.h"
@@ -36,62 +39,58 @@ static void uart_factory_read_version_rsp(void);
 static void uart_factory_read_wifi_status_rsp(void);
 static void uart_factory_rapid_test_cmd_rsp(int rssi);
 
-#if 1
-static void uart_factory_wifi_event_callback(wifi_mgr_event_t event, void *data)
+
+static void uart_factory_wifi_event_handler(void *arg, esp_event_base_t event_base, int32_t event_id, void *event_data)
 {
-    switch (event) {
-    case WIFI_MGR_EVENT_SCAN_DONE:
-        {
-            uint16_t ap_num = (uint16_t)data;
-            if (ap_num == 0) {
-                g_factory_wifi_status = FACTORY_WIFI_SSID_NOT_EXIST;
-            } else {
-                g_factory_wifi_status = FACTORY_WIFI_CONNECTING;
-                esp_err_t err = wifi_manager_connect(ssid, password);
-                if (err != ESP_OK) {
-                    joyinside_log_err("wifi_manager_connect Failed");
+    joyinside_log_debug("uart_factory_wifi_event_handler process.");
+    switch (event_id) {
+        case WIFI_EVENT_STA_START:
+            //joyinside_log_debug("WIFI_EVENT_STA_START");
+            break;
+            
+        case WIFI_EVENT_STA_CONNECTED:
+            g_factory_wifi_status = FACTORY_WIFI_CONNECTED;
+            break;
+            
+        case WIFI_EVENT_STA_DISCONNECTED:
+            g_factory_wifi_status = FACTORY_WIFI_DISCONNECTED;
+            break;
+        case WIFI_EVENT_SCAN_DONE:
+            {
+                uint16_t ap_num = 0;
+                esp_wifi_scan_get_ap_num(&ap_num);
+                if (ap_num == 0) {
+                    g_factory_wifi_status = FACTORY_WIFI_SSID_NOT_EXIST;
+                } else {
+                    g_factory_wifi_status = FACTORY_WIFI_CONNECTING;
+                    esp_err_t err = wifi_manager_connect(ssid, password);
+                    if (err != ESP_OK) {
+                        joyinside_log_err("wifi_manager_connect Failed");
+                    }
                 }
             }
-        }
-        break;
-    case WIFI_MGR_EVENT_GOT_IP:
-        g_factory_wifi_status = FACTORY_WIFI_CONNECTED;
-        break;
-    case WIFI_MGR_EVENT_DISCONNECTED:
-        g_factory_wifi_status = FACTORY_WIFI_DISCONNECTED;
-        break;
-    case WIFI_MGR_EVENT_CONNECTED:
-        g_factory_wifi_status = FACTORY_WIFI_CONNECTED;
-        break;
-    case WIFI_MGR_EVENT_FAILED:
-        g_factory_wifi_status = FACTORY_WIFI_CONNECT_FAILED;
-        break;
-    case WIFI_MGR_EVENT_PASSWORD_ERROR:
-        g_factory_wifi_status = FACTORY_WIFI_PASSWORD_ERROR;
-        break;
-    case WIFI_MGR_EVENT_SSID_NOT_EXIST:
-        g_factory_wifi_status = FACTORY_WIFI_SSID_NOT_EXIST;
-        break;
-    default:
-        break;
-
+            break;
+            
+        default:
+            break;
     }
+    return;
 }
-#endif
 
 void uart_factory_initialize(uint8_t *payload, uint16_t payload_len, void *user_data)
 {
     if (g_uart_factory_initialize == UART_FACTORY_DEINIT) {
+        wifi_manager_init();
+        wifi_manager_stop();
+        esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, &uart_factory_wifi_event_handler, user_data);
+        int ret = esp_wifi_start();
         
-        esp_wifi_stop();
-        wifi_manager_unregister_callback();
-        int ret = wifi_manager_register_callback(uart_factory_wifi_event_callback);
-        if (ret != ESP_OK) {
-            g_factory_wifi_status = FACTORY_WIFI_CONNECT_FAILED;
+        if (ret == ESP_OK ) {
             uart_factory_initialize_rsp(0);
             return;
+        } else {
+            joyinside_log_err("esp_wifi_start error: %d", ret);
         }
-        esp_wifi_start();
     }
     uart_factory_initialize_rsp(1);
 }
@@ -106,14 +105,14 @@ void uart_factory_wifi_info(uint8_t *payload, uint16_t payload_len, void *user_d
     wifi_manager_init();
     
     uint8_t ssid_len = payload[0];
-    if (ssid_len == 0 || ssid_len > 15 || payload_len < (1 + ssid_len + 1)) {
+    if (ssid_len == 0 || ssid_len > 31 || payload_len < (1 + ssid_len + 1)) {
         joyinside_log_err("Invalid SSID length: %d", ssid_len);
         uart_factory_write_wifi_info_rsp(1);
         return;
     }
     
     uint8_t password_len = payload[1 + ssid_len];
-    if (payload_len < (1 + ssid_len + 1 + password_len) || password_len > 31) {
+    if (payload_len < (1 + ssid_len + 1 + password_len) || password_len > 63) {
         joyinside_log_err("Invalid password length: %d", password_len);
         uart_factory_write_wifi_info_rsp(1);
         return;
