@@ -98,6 +98,8 @@ int xiot_jwt_calculation(const char *did, const char *device_token, char *jwt_da
         return -1;
     }
 
+    joyinside_log_debug(">>device_token: %s\n", device_token);
+
     uint64_t timestamp_s = joyinside_get_timestamp_sec();
 
     const char *jwt_header = BOTID_REGISTER_JWT_HEADER;

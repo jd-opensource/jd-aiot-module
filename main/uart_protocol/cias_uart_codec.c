@@ -200,7 +200,6 @@ bool cias_play_wav_prompt(const char *uri, cias_wav_prompt_cb_t cb)
 
 extern void joyinside_cloud_audio_send_start(void);
 extern void joyinside_cloud_audio_send_stop(void);
-extern void set_talk_status(uint16_t talk);
 
 static void cias_command_handler(uint16_t cmd, const uint8_t *data, uint16_t len)
 {
@@ -210,7 +209,6 @@ static void cias_command_handler(uint16_t cmd, const uint8_t *data, uint16_t len
 
     switch (cmd) {
     case BYLE_CODEC_WAKE_UP:
-        set_talk_status(1);
         joyinside_set_event(0x10000);  // JOYINSIDE_WAKEUP_EVENT
         break;
     case BYLE_CODEC_VAD_START:
@@ -229,7 +227,6 @@ static void cias_command_handler(uint16_t cmd, const uint8_t *data, uint16_t len
         break;
     case BYLE_CODEC_VAD_END:
     case BYLE_CODEC_EXIT_WAKE_UP:
-        set_talk_status(0);
         break;
     case BYLE_CODEC_PLAY_DATA_GET: {
         int send_len = play_ring_read(_g.play_send_buf, CIAS_MAX_DATA_LEN);

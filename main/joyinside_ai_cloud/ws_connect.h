@@ -1,26 +1,42 @@
 #ifndef JOYSINDIE_CLOUD_H
 
 enum {
-    JOYINSIDE_AI_CLOUD_STATUS_INIT,
-    JOYINSIDE_AI_CLOUD_STATUS_INFO_CHECK,
-    JOYINSIDE_AI_CLOUD_STATE_START_CONNECT,
-    JOYINSIDE_AI_CLOUD_STATE_CONNECT_SUCCESS,
-    JOYINSIDE_AI_CLOUD_STATE_DISCONNECT,
-    JOYINSIDE_AI_CLOUD_STATE_WANT_CLOSE,
-    JOYINSIDE_AI_CLOUD_STATE_DISCONNECT_NOTICY_0,
-    JOYINSIDE_AI_CLOUD_STATE_DISCONNECT_NOTICY_1,
+    JOYINSIDE_CLOUD_CLIENT_EVENT_INIT,
+    JOYINSIDE_CLOUD_CLIENT_EVENT_INFO_CHECK,
+    JOYINSIDE_CLOUD_CLIENT_EVENT_CONNETTINT,
+    JOYINSIDE_CLOUD_CLIENT_EVENT_CONNECTED,
+    JOYINSIDE_CLOUD_CLIENT_EVENT_DISCONNECTED,
+    JOYINSIDE_CLOUD_CLIENT_EVENT_ERROR,
+
+    JOYINSIDE_CLOUD_CHAT_INTERRUPT,
+    JOYINSIDE_CLOUD_CHAT_EXIT,
+    JOYINSIDE_CLOUD_TTS_COMPLETE,
+    
+    JOYINSIDE_CLOUD_CHAT_ASR,
+    JOYINISDE_CLOUD_CHAT_ASR_FINAL,
 };
 
-typedef void (*joyinside_cloud_status_cb)(int state, void *usr_ptr);
+typedef void (*joyinside_cloud_event_cb)(int event, void *usr_ptr);
 
-int joyinside_cloud_init(joyinside_cloud_status_cb statuscb, void *user_ptr);
-void joyinside_cloud_deinit();
-int joyinside_cloud_is_conneced();
-int joyinside_cloud_connect();
-int joyinside_cloud_disconnect(int wait, int notify);
 char *get_botid();
 char *get_dev_token();
 char *get_uid();
 
-void joyinside_interrupt_talk();
+int joyinside_cloud_init(joyinside_cloud_event_cb event_cb, void *user_ptr);
+void joyinside_cloud_deinit();
+int joyinside_cloud_is_conneced();
+int joyinside_cloud_connect();
+int joyinside_cloud_disconnect();
+
+void joyinside_cloud_chat_interrupt();
+
+int joyinside_cloud_chat_update();
+
+int joyinside_cloud_chat_reset();
+
+int joyinside_cloud_text_to_speech(char *text);
+
+void joyinside_cloud_audio_send_stop();
+void joyinside_cloud_audio_send_start();
+
 #endif

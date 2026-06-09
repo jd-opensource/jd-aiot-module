@@ -231,6 +231,60 @@ int audio_interrupt_send(void *ctx, audio_message_t *msg)
     return 0;
 }
 
+int audio_text_input_send(audio_message_t *msg, char *text)
+{
+    if (!msg || !text) {
+        return -1;
+    }
+    char *json_str = (char *)heap_caps_malloc(256+strlen(text), MALLOC_CAP_SPIRAM);
+    if (!json_str) {
+        return -1;
+    }
+        
+    snprintf((char *)json_str, 256+strlen(text),
+                "{\"mid\":\"%s\",\"contentType\":\"TEXT\","
+                    "\"content\":{\"input\":\"%s\"}}", msg->mid, text);
+    printf("input text message: %s\n", json_str);
+    int ret = joyinside_ws_write_text(json_str, strlen((char *)json_str));
+    if (ret != 0) {
+        joyinside_log_err("Failed to send WebSocket message: %d", ret);
+        ret = -1;
+    } else {
+        ret = 0;
+    }
+    heap_caps_free(json_str);
+
+    return ret;
+}
+
+int audio_text_to_speech(audio_message_t *msg, char *text)
+{
+    if (!msg || !text) {
+        return -1;
+    }
+    char *json_str = (char *)heap_caps_malloc(256+strlen(text), MALLOC_CAP_SPIRAM);
+    if (!json_str) {
+        return -1;
+    }
+        
+    snprintf((char *)json_str, 256+strlen(text),
+                "{\"mid\":\"%s\",\"contentType\":\"EVENT\","
+                    "\"content\":{\"eventType\":\"CLIENT_INPUT_TEXT_TO_SPEECH\","
+                    "\"eventData\": {\"text\":\"%s\"}}}", msg->mid, text);
+    printf("text to speech message: %s\n", json_str);
+    int ret = joyinside_ws_write_text(json_str, strlen((char *)json_str));
+    if (ret != 0) {
+        joyinside_log_err("Failed to send WebSocket message: %d", ret);
+        ret = -1;
+    } else {
+        ret = 0;
+    }
+    heap_caps_free(json_str);
+
+    return ret;
+}
+
+
 void audio_message_reset(audio_message_t *msg)
 {
     msg->index = 0;

@@ -1,6 +1,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 #include "xcp_client.h"
 #include "cloud.h"
@@ -10,7 +11,14 @@
 #include "dev_info.h"
 #include "version.h"
 
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "esp_heap_caps.h"
 
+#include "wifi_manager.h"
+
+
+extern bool get_audio_enable();
 
 static inline void cloud_property_val_release(xiot_prop_val_t *val)
 {
@@ -116,7 +124,6 @@ failed:
     }
 }
 
-
 void device_timer_notify(void *ctx) 
 {
     int info_cnt = XIOT_PIID_TIMER_MAX - XIOT_PIID_TIMER_1 + 1;
@@ -144,4 +151,97 @@ void device_timer_notify(void *ctx)
     free(infos);
     free(vals);
     cJSON_Delete(prop_notify);
+}
+
+#define MODULE_PIID_COUNT 9
+
+void device_devinfo_nitofy(void *ctx)
+{
+    xiot_prop_info_t *infos = heap_caps_malloc((MODULE_PIID_COUNT) * sizeof(xiot_prop_info_t), MALLOC_CAP_SPIRAM);
+    if (!infos) {
+        return;
+    }
+    xiot_prop_val_t *vals = heap_caps_malloc((MODULE_PIID_COUNT) * sizeof(xiot_prop_val_t), MALLOC_CAP_SPIRAM);
+    if (!vals) {
+        free(vals);
+        return;
+    }
+    memset(infos, 0, MODULE_PIID_COUNT * sizeof(xiot_prop_info_t));
+    memset(vals, 0, MODULE_PIID_COUNT * sizeof(xiot_prop_val_t));
+
+    infos[0].did = global_get_did();
+    infos[0].siid = AC_SRV_DEV_INFO;
+    infos[0].piid = AC_PROP_FIRM;
+    vals[0].type = XIOT_PROPERTY_TYPE_STRING;
+    vals[0].s = strdup(FIRM_VERSION);
+
+    infos[1].did = global_get_did();
+    infos[1].siid = AC_SRV_DEV_INFO;
+    infos[1].piid = AC_PROP_OEM;
+    vals[1].type = XIOT_PROPERTY_TYPE_STRING;
+    vals[1].s = strdup(HW_OEM);
+
+    infos[2].did = global_get_did();
+    infos[2].siid = AC_SRV_DEV_INFO;
+    infos[2].piid = AC_PROP_HW_VERSION;
+    vals[2].type = XIOT_PROPERTY_TYPE_STRING;
+    vals[2].s = strdup(HW_VERSION);
+
+    char *ip = wifi_manager_get_ip();
+    infos[3].did = global_get_did();
+    infos[3].siid = AC_SRV_WIFI_CONNECTIVITY;
+    infos[3].piid = AC_PIID_IPV4_ADDR;
+    vals[3].type = XIOT_PROPERTY_TYPE_STRING;
+    vals[3].s = ip?strdup(ip):NULL;
+
+    char *mac = wifi_manager_get_mac();
+    infos[4].did = global_get_did();
+    infos[4].siid = AC_SRV_WIFI_CONNECTIVITY;
+    infos[4].piid = AC_PIID_MAC_ADDR;
+    vals[4].type = XIOT_PROPERTY_TYPE_STRING;
+    vals[4].s = mac?strdup(mac):NULL;
+
+    char *mask = wifi_manager_get_mask();
+    infos[5].did = global_get_did();
+    infos[5].siid = AC_SRV_WIFI_CONNECTIVITY;
+    infos[5].piid = AC_PIID_IPV4_SUBNET_MASK;
+    vals[5].type = XIOT_PROPERTY_TYPE_STRING;
+    vals[5].s = mask?strdup(mask):NULL;
+
+    infos[6].did = global_get_did();
+    infos[6].siid = AC_SRV_WIFI_CONNECTIVITY;
+    infos[6].piid = AC_PIID_RSSI;
+    vals[6].type = XIOT_PROPERTY_TYPE_INT8;
+    vals[6].u = wifi_manager_get_rssi();
+
+    int vol = 80; // US673 mode: default volume
+    infos[7].did = global_get_did();
+    infos[7].siid = AC_SRV_SPEAKER;
+    infos[7].piid = AC_PIID_VOLUNE;
+    vals[7].type = XIOT_PROPERTY_TYPE_UINT8;
+    vals[7].u = (uint8_t)vol;
+
+    infos[8].did = global_get_did();
+    infos[8].siid = AC_SRV_SPEAKER;
+    infos[8].piid = AC_PIID_AUDIO_ENABLE;
+    vals[8].type = XIOT_PROPERTY_TYPE_BOOL;
+    vals[8].u = get_audio_enable();
+
+    char ids[XIOT_CLOUD_MSG_ID_STRING_SIZE] = {0};
+    xcp_client_get_packet_id(ctx, ids);
+    cJSON *prop_notify = xiot_property_notify_message_create(ids, infos, vals, MODULE_PIID_COUNT);
+    xcp_client_send(ctx, prop_notify);
+    for (int i = 0; i < MODULE_PIID_COUNT; i++) {
+        cloud_property_val_release(vals + i);
+    }    
+    free(infos);
+    free(vals);
+    cJSON_Delete(prop_notify);
+}
+
+void module_propites_notify(void *ctx)
+{
+    device_devinfo_nitofy(ctx);
+
+    device_timer_notify(ctx);
 }

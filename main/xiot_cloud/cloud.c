@@ -57,8 +57,13 @@ void req_notify_all(int sec)
         __prop_notify_all_time -= sec;
     }
     if (joyinside_iot_cloud_is_connected() && __prop_notify_all_time <= 0 ) {
+        module_propites_notify(get_xcp_client_ctx());
+        #ifndef CONFIG_VENDOR_DEMO
         protocol_req_notify_all();    
         __prop_notify_all_time = 60; //1m retry
+        #else
+        __prop_notify_all_time = 60*60*30; //3 hour retry
+        #endif
     }
 }
 
@@ -300,7 +305,7 @@ static void _read_prop(void *client, const char *id, xiot_query_read_prop_params
 {
     protocol_prop_read(id, read_prop_params);
 }
-extern int joyinside_cloud_disconnect(int wait, int notify);
+extern int joyinside_cloud_disconnect();
 static void _action_out(void *client, const char *id, xiot_query_action_params_t *action_in)
 {
     int i = 0;
@@ -457,12 +462,8 @@ static void xcp_msg(void *ctx, xiot_cloud_msg_t *msg, void *param)
     case XIOT_MSG_TYPE_MESSAGE_DEV_BIND:
     {
         if ( !strcmp(msg->dev_bind_unbind.did, global_get_did())) {
-            // int ret = set_bind_user(msg->dev_bind_unbind.ownerId);
-            // if (ret == 0) {
-                joyinside_log_info("dev bind: user_id(%s)", msg->dev_bind_unbind.ownerId);
-            // } else {
-            //     joyinside_log_info("dev bind failed");
-            // }
+            joyinside_log_info("dev bind: user_id(%s)", msg->dev_bind_unbind.ownerId);
+            set_info_by_key(JOYINSDIE_KV_USER_ID, msg->dev_bind_unbind.ownerId, strlen(msg->dev_bind_unbind.ownerId));
         }
     }
         break;
@@ -502,7 +503,7 @@ static void xcp_connect_cb(void *param, int is_connect)
             xcp_client_send(_global_iot_ctx, get_access_key);
             cJSON_Delete(get_access_key);
         }
-        device_timer_notify(get_xcp_client_ctx());
+        //module_propites_notify(get_xcp_client_ctx());
         reset_req_notify_all_timeout(10);
 
         // 上报固件版本号

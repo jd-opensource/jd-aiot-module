@@ -80,3 +80,13 @@ void app_audio_pcm_out_reset()
 {
     cias_play_data_reset();
 }
+
+void app_audio_play_reset()
+{
+    cias_play_data_reset();
+}
+
+void app_audio_record_reset()
+{
+    cias_encode_data_reset();
+}

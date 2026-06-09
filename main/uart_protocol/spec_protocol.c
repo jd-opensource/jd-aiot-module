@@ -14,7 +14,6 @@
 #include "spec_protocol.h"
 
 #include "wifi_manager.h"
-#include "afe.h"
 #include "cias_uart_codec.h"
 
 #include "object_model.h"
@@ -150,12 +149,12 @@ static int property_value_set(uint8_t type, uint8_t *payload, xiot_prop_val_t *v
         break;
     case UART_XIOT_FORMAT_INT8:
         val->type = XIOT_PROPERTY_TYPE_INT8;
-        val->i = (int32_t)payload[0];
+        val->i = (int8_t)payload[0];
         *used_len = 1;
         break;
     case UART_XIOT_FORMAT_INT16:
         val->type = XIOT_PROPERTY_TYPE_INT16;
-        val->i = (int32_t)READ_I16_BE(payload);
+        val->i = (int16_t)READ_I16_BE(payload);
         *used_len = 2;
         break;
     case UART_XIOT_FORMAT_INT32:
@@ -186,6 +185,7 @@ static int property_value_set(uint8_t type, uint8_t *payload, xiot_prop_val_t *v
         uint8_t bit = payload[0];
         int64_t _n = ((int64_t)(READ_U32_BE(payload+1)) << 32) | (READ_U32_BE(payload + 5));
         val->f = _n / 1.0 / pow(10, bit);
+        *used_len = 9;
     //     uint64_t tmp = READ_U64_BE(payload);
     //     memcpy(&val->f, &tmp, sizeof(double));
     //     *used_len = 8;
@@ -303,9 +303,11 @@ void protocol_prop_change(uint8_t *payload, uint16_t payload_len, void *user_dat
     char ids[21];
     xcp_client_get_packet_id(get_xcp_client_ctx(), ids);
     cJSON *prop_report = xiot_property_change_message_create(ids, infos, vals, count);
-    xcp_client_send(get_xcp_client_ctx(), prop_report);
-    joyinside_log_debug("protocol_prop_change: %s", cJSON_Print(prop_report));
-
+    if (prop_report) {
+        xcp_client_send(get_xcp_client_ctx(), prop_report);
+        joyinside_log_debug("protocol_prop_change: %s", cJSON_Print(prop_report));
+        cJSON_Delete(prop_report);
+    }
     for (int i = 0; i < count; i++) {
         if (vals[i].type == XIOT_PROPERTY_TYPE_STRING && vals[i].s) {
             heap_caps_free(vals[i].s);
@@ -314,7 +316,7 @@ void protocol_prop_change(uint8_t *payload, uint16_t payload_len, void *user_dat
     }
     heap_caps_free(infos);
     heap_caps_free(vals);
-    cJSON_Delete(prop_report);
+    
 
     protocol_prop_change_rsp(0);
 }
@@ -398,86 +400,36 @@ void protocol_prop_notify(uint8_t *payload, uint16_t payload_len, void *user_dat
     uint8_t result = 0;
     uint16_t offset = 0;
     uint8_t count = payload[offset++];
+
     
-    xiot_prop_info_t *infos = heap_caps_malloc((count + 9) * sizeof(xiot_prop_info_t), MALLOC_CAP_SPIRAM);
-    memset(infos, 0, count * sizeof(xiot_prop_info_t));
-    xiot_prop_val_t *vals = heap_caps_malloc((count + 9) * sizeof(xiot_prop_val_t), MALLOC_CAP_SPIRAM);
-    memset(vals, 0, count * sizeof(xiot_prop_val_t));
-
-    infos[0].did = global_get_did();
-    infos[0].siid = AC_SRV_DEV_INFO;
-    infos[0].piid = AC_PROP_FIRM;
-    vals[0].type = XIOT_PROPERTY_TYPE_STRING;
-    vals[0].s = strdup(FIRM_VERSION);
-
-    infos[1].did = global_get_did();
-    infos[1].siid = AC_SRV_DEV_INFO;
-    infos[1].piid = AC_PROP_OEM;
-    vals[1].type = XIOT_PROPERTY_TYPE_STRING;
-    vals[1].s = strdup(HW_OEM);
-
-    infos[2].did = global_get_did();
-    infos[2].siid = AC_SRV_DEV_INFO;
-    infos[2].piid = AC_PROP_HW_VERSION;
-    vals[2].type = XIOT_PROPERTY_TYPE_STRING;
-    vals[2].s = strdup(HW_VERSION);
-
-    char *ip = wifi_manager_get_ip();
-    infos[3].did = global_get_did();
-    infos[3].siid = AC_SRV_WIFI_CONNECTIVITY;
-    infos[3].piid = AC_PIID_IPV4_ADDR;
-    vals[3].type = XIOT_PROPERTY_TYPE_STRING;
-    vals[3].s = ip?strdup(ip):NULL;
-
-    char *mac = wifi_manager_get_mac();
-    infos[4].did = global_get_did();
-    infos[4].siid = AC_SRV_WIFI_CONNECTIVITY;
-    infos[4].piid = AC_PIID_MAC_ADDR;
-    vals[4].type = XIOT_PROPERTY_TYPE_STRING;
-    vals[4].s = mac?strdup(mac):NULL;
-
-    char *mask = wifi_manager_get_mask();
-    infos[5].did = global_get_did();
-    infos[5].siid = AC_SRV_WIFI_CONNECTIVITY;
-    infos[5].piid = AC_PIID_IPV4_SUBNET_MASK;
-    vals[5].type = XIOT_PROPERTY_TYPE_STRING;
-    vals[5].s = mask?strdup(mask):NULL;
-
-    infos[6].did = global_get_did();
-    infos[6].siid = AC_SRV_WIFI_CONNECTIVITY;
-    infos[6].piid = AC_PIID_RSSI;
-    vals[6].type = XIOT_PROPERTY_TYPE_INT8;
-    vals[6].u = wifi_manager_get_rssi();
-
-    int vol = 80; // US673 mode: default volume
-    infos[7].did = global_get_did();
-    infos[7].siid = AC_SRV_SPEAKER;
-    infos[7].piid = AC_PIID_VOLUNE;
-    vals[7].type = XIOT_PROPERTY_TYPE_UINT8;
-    vals[7].u = (uint8_t)vol;
-
-    infos[8].did = global_get_did();
-    infos[8].siid = AC_SRV_SPEAKER;
-    infos[8].piid = AC_PIID_AUDIO_ENABLE;
-    vals[8].type = XIOT_PROPERTY_TYPE_BOOL;
-    vals[8].u = get_audio_enable();
+    xiot_prop_info_t *infos = heap_caps_malloc((count) * sizeof(xiot_prop_info_t) + (count) * sizeof(xiot_prop_val_t), 
+                                                MALLOC_CAP_SPIRAM);
+    if (!infos) {
+        joyinside_log_err("OOM at protocol_prop_notify alloc %d", 
+            (count) * sizeof(xiot_prop_info_t) + (count) * sizeof(xiot_prop_val_t));
+        reset_req_notify_all_timeout(5*60);
+        return;
+    }
+    
+    xiot_prop_val_t *vals = (xiot_prop_val_t *)(((uint8_t *)infos) + (count * sizeof(xiot_prop_info_t)));
+    memset(infos, 0, count * sizeof(xiot_prop_info_t) + count * sizeof(xiot_prop_val_t));
     
     for (uint8_t i = 0; i < count; i++) {
-        infos[i+9].did = global_get_did();
-        infos[i+9].siid = READ_U32_BE(&payload[offset]);
+        infos[i].did = global_get_did();
+        infos[i].siid = READ_U32_BE(&payload[offset]);
         offset += 4;
-        infos[i+9].piid = READ_U32_BE(&payload[offset]);
+        infos[i].piid = READ_U32_BE(&payload[offset]);
         offset += 4;
         
         uint8_t type = payload[offset++];
         
         uint16_t used_len = 0;
-        property_value_set(type, &payload[offset], &vals[i+9], &used_len);
+        property_value_set(type, &payload[offset], &vals[i], &used_len);
         offset += used_len;
     }
     char ids[21];
     xcp_client_get_packet_id(get_xcp_client_ctx(), ids);
-    cJSON *prop_report = xiot_property_notify_message_create(ids, infos, vals, count+9);
+    cJSON *prop_report = xiot_property_notify_message_create(ids, infos, vals, count);
     if (xcp_client_send(get_xcp_client_ctx(), prop_report) == -1) {
         result = 1;
         reset_req_notify_all_timeout(5*60); //notify failed, retry 5m
@@ -486,15 +438,13 @@ void protocol_prop_notify(uint8_t *payload, uint16_t payload_len, void *user_dat
     }
     joyinside_log_debug("protocol_prop_notify: %s", cJSON_Print(prop_report));
 
-    for (int i = 0; i < count+9; i++) {
+    for (int i = 0; i < count; i++) {
         if (vals[i].type == XIOT_PROPERTY_TYPE_STRING) {
             heap_caps_free(vals[i].s);
         }
     }
-    heap_caps_free(infos);
-    heap_caps_free(vals);
-
     cJSON_Delete(prop_report);
+    heap_caps_free(infos);
     protocol_prop_notify_rsp(result);
 }
 

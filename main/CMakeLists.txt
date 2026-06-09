@@ -1,3 +1,18 @@
+set(_SRCS "")
+if (CONFIG_VENDOR_DEMO) 
+    set(_SRCS
+		${_SRCS}
+        "hardware/botton.c")
+endif()
+
+if (CONFIG_JOYINSIDE_LCD_NV3002B_ENABLE)
+	set(_SRCS
+			${_SRCS}
+			"hardware/lcd_nv3002b.c"
+			"../third_party/images/demo_rgb565.c")
+endif()
+
+
 idf_component_register(
     SRCS
         "main.c"
@@ -30,6 +45,7 @@ idf_component_register(
         "scheduler/timer_scheduler.c"
         "task_monitor.c"
         "audio/audio.c"
+        ${_SRCS}
     INCLUDE_DIRS
         "./"
         "./xiot_cloud/"
@@ -39,4 +55,6 @@ idf_component_register(
         "./joyinside_ai_cloud"
         "./scheduler"
         "./audio"
+        "./hardware"
+        "../third_party/images"
 )
