@@ -173,6 +173,8 @@ void set_chat_status(bool chat)
         app_audio_record_reset();
         //Clear the output data
         app_audio_play_reset();
+        //Notify US673 to exit wakeup so it stops uploading PCM
+        cias_message_send(BYLE_CODEC_EXIT_WAKE_UP, DEF_FILL, 0, NULL);
     }
     protocol_write_talk_status(NULL, 0, NULL);
 }
@@ -180,25 +182,22 @@ void set_chat_status(bool chat)
 static void chat_timeout(joyinside_timer_t *timer, void *param)
 {
     if (get_chat_status()) {
+        joyinside_cloud_chat_interrupt();
+        set_chat_status(false);
+        joyinside_timer_reset(_global->chat_timer, CHAT_WSS_TIMEOUT);
+
         if (_global && _global->notify_voice_num > 0) {
             char __file[64] = {0x00};
             snprintf(__file, sizeof(__file), "file://v/d/voice_exit_%d.wav",
                     _global->notify_voice_num-1);
             joyinside_log_debug("output file: %s", __file);
             app_audio_play_prompt_wav(__file);
+            _global->notify_voice_num = 0;
         } else {
             app_audio_play_prompt_wav("file://v/d/voice_exit.wav");
         }
-
-        // 等价于云端 VOICE_CHAT_EXIT_EVENT 触发的 JOYINSIDE_CLOUD_CHAT_EXIT 处理(不断 ws)
-        joyinside_cloud_chat_interrupt();
-        joyinside_cloud_audio_send_stop();
-        app_audio_record_reset();
-        app_audio_play_reset();
-        set_chat_exit_voice_num(0);
-        set_chat_status(false);
-        joyinside_timer_stop(_global->chat_timer);
     } else {
+        joyinside_cloud_disconnect();
         joyinside_timer_stop(_global->chat_timer);
     }
 }
