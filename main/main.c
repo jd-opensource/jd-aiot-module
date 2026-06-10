@@ -179,6 +179,7 @@ void set_chat_status(bool chat)
         //Clear the output data
         app_audio_play_reset();
     }
+    protocol_write_talk_status(NULL, 0, NULL);
 }
 
 static void chat_timeout(joyinside_timer_t *timer, void *param)

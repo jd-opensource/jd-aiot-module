@@ -152,10 +152,18 @@ joyinside_err_t wifi_manager_init(void)
     return ESP_OK;
 }
 
+void wifi_manager_stop(void)
+{
+    joyinside_log_info("wifi_manager_stop");
+    esp_event_handler_unregister(WIFI_EVENT, ESP_EVENT_ANY_ID, &wifi_event_handler);
+    esp_event_handler_unregister(IP_EVENT, IP_EVENT_STA_GOT_IP, &wifi_event_handler);
+    esp_wifi_stop();
+}
+
 void wifi_manager_deinit(void)
 {
     joyinside_log_info("Deinit WiFi Manager");
-    esp_wifi_stop();
+    wifi_manager_stop();
     esp_wifi_deinit();
 }
 
@@ -281,11 +289,7 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base, int32_t e
                 joyinside_log_err("Wifi connect failed, reason: %d", dis_event->reason);   
                 wifi_manager_timer_reset();            
                 break;
-            case JOYINSIDE_WIFI_STATE_FAILED:
-                _global_wifi_manager->status = JOYINSIDE_WIFI_STATE_FAILED;
-                joyinside_set_event(JOYINSIDE_EVENT_WIFI_CONNECT_FAILED);
-                wifi_manager_timer_reset();
-                break;
+
             case WIFI_EVENT_SCAN_DONE:
             
                 break;

@@ -16,6 +16,8 @@ extern "C" {
  */
 joyinside_err_t wifi_manager_init(void);
 
+void wifi_manager_stop(void);
+
 /**
  * @brief 反初始化 WiFi 管理器
  */
