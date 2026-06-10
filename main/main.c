@@ -1343,7 +1343,7 @@ void app_main(void)
     #endif
 
     afe_init(afe_status_process, NULL);
-    //wifi_manager_init();
+    wifi_manager_init();
     joyinside_event_register(JOYINSIDE_WAKEUP_EVENT, wake_up_process, NULL);
     opus_init();
     uart_init();
