@@ -86,7 +86,7 @@ static void ble_config_cb(void *usr_data, const char *server_url,
         joyinside_set_event(JOYINSIDE_EVENT_REBOOT);
         return;
     }
-    joyinside_set_event(JOYINSIDE_EVENT_STOP_BLE);
+    // joyinside_set_event(JOYINSIDE_EVENT_STOP_BLE);
 
     app_audio_play_prompt_wav("file://v/d/config_connecting.wav");
     joyinside_set_event(JOYINSIDE_EVENT_INFO_CHECK);
