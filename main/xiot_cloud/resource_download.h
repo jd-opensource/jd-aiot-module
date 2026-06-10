@@ -3,11 +3,13 @@
 
 #define DOWNLOAD_FILE_PATH      "/mcu"
 
-typedef void (*download_progress_cb_t)(char *file_name, size_t file_size);
+typedef void (*download_progress_cb_t)(int result, void *user_data);
 
 int spiffs_delete_if_exist(const char *file_name);
 
-int file_download(char *url, char *file_name, int file_size, char *md5, download_progress_cb_t progress_cb);
+int file_download(char *url, char *file_name, int file_size, char *md5, download_progress_cb_t cb, void *user_data);
 
+int file_download_thread(char *url, char *file_path, int file_size, char *md5,
+                         download_progress_cb_t cb, void *user_data);
 
 #endif

@@ -28,6 +28,18 @@ static char *_expected_md5;
 static mbedtls_md5_context _md5_ctx;
 static bool _md5_initialized;
 
+static ota_type_t _g_ota_action_type = OTA_TYPE_NONE;
+
+ota_type_t ota_active_type_get(void)
+{
+    return _g_ota_action_type;
+}
+
+void ota_active_type_set(ota_type_t type)
+{
+    _g_ota_action_type = type;
+}
+
 static int ota_recv_cb(void *param, unsigned char *buf, int len, int offset, int content_length)
 {
     esp_ota_handle_t handle = (esp_ota_handle_t )param;

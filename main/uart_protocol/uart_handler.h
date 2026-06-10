@@ -23,6 +23,7 @@ typedef enum {
 typedef enum {
     UART_PROTOCOL_MODE_AT = 0,
     UART_PROTOCOL_MODE_XMODEM,
+    UART_PROTOCOL_MODE_XMODEM_NET,  /* 网络xmodem: 由独立线程驱动传输 */
 } uart_protocol_mode_t;
 
 typedef void (*uart_rsp_cb_t)(uint8_t *payload, uint16_t payload_len, void *user_data);
@@ -58,6 +59,8 @@ bool uart_protocol_xmodem_send(uint16_t action_id, uint8_t *payload, uint16_t pa
  */
 int uart_enter_xmodem_mode(char *fireware_path, size_t fireware_size);
 void uart_exit_xmodem_mode(void);
+void uart_exit_xmodem_net_mode(void);
+int uart_enter_xmodem_1k_mode(char *url, char *md5);
 
 #ifdef __cplusplus
 }

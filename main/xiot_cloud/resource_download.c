@@ -6,6 +6,8 @@
 #include <fcntl.h>
 #include <unistd.h>
 
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "esp_heap_caps.h"
 #include "esp_spiffs.h"
 #include "mbedtls/md5.h"
@@ -82,7 +84,7 @@ int spiffs_delete_if_exist(const char *file_path)
     return 0;
 }
 
-int file_download(char *url, char *file_path, int file_size, char *md5, download_progress_cb_t progress_cb)
+int file_download(char *url, char *file_path, int file_size, char *md5, download_progress_cb_t cb, void *user_data)
 {
     int ret = -1;
     download_handle_t *handle = NULL;
@@ -141,10 +143,9 @@ int file_download(char *url, char *file_path, int file_size, char *md5, download
     ret = 0;
     joyinside_log_info("download success %s", file_path);
 
-    if (progress_cb) {
-        progress_cb(file_path, file_size);
+    if (cb) {
+        cb(ret, user_data);
     }
-
 exit:
     if (handle) {
         if (handle->file_fd >= 0) {
@@ -160,3 +161,76 @@ exit:
     return ret;
 }
 
+
+typedef struct {
+    char *url;
+    char *file_path;
+    int file_size;
+    char *md5;
+    download_progress_cb_t cb;
+    void *user_data;
+} download_task_param_t;
+
+static void file_download_task(void *arg)
+{
+    download_task_param_t *param = (download_task_param_t *)arg;
+
+    int ret = file_download(param->url, param->file_path, param->file_size, param->md5, NULL, NULL);
+    if (ret != 0) {
+        joyinside_log_err("file_download_task failed, url=%s", param->url);
+    }
+
+    if (param->cb) {
+        param->cb(ret, param->user_data);
+    }
+
+    free(param->url);
+    free(param->file_path);
+    free(param->md5);
+    free(param);
+    vTaskDelete(NULL);
+}
+
+int file_download_thread(char *url, char *file_path, int file_size, char *md5,
+                         download_progress_cb_t cb, void *user_data)
+{
+    if (url == NULL || file_path == NULL || md5 == NULL) {
+        joyinside_log_err("Invalid param");
+        return -1;
+    }
+
+    download_task_param_t *param = heap_caps_calloc(1, sizeof(download_task_param_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!param) {
+        joyinside_log_err("OOM at alloc download task param");
+        return -1;
+    }
+
+    param->url = strdup(url);
+    param->file_path = strdup(file_path);
+    param->file_size = file_size;
+    param->md5 = strdup(md5);
+    param->cb = cb;
+    param->user_data = user_data;
+
+    if (!param->url || !param->file_path || !param->md5) {
+        joyinside_log_err("OOM at strdup param");
+        free(param->url);
+        free(param->file_path);
+        free(param->md5);
+        free(param);
+        return -1;
+    }
+
+    TaskHandle_t download_handle = NULL;
+    BaseType_t xret = xTaskCreatePinnedToCoreWithCaps(file_download_task, "file_dl", 4096, param, 1, &download_handle, tskNO_AFFINITY, MALLOC_CAP_SPIRAM);
+    if (xret != pdPASS || download_handle == NULL) {
+        joyinside_log_err("xTaskCreate file_download_task failed");
+        free(param->url);
+        free(param->file_path);
+        free(param->md5);
+        free(param);
+        return -1;
+    }
+
+    return 0;
+}

@@ -21,6 +21,16 @@ enum {
     OTA_STATE_RESULT_INVAILD_PARAMS = 241,
 };
 
+typedef enum {
+    OTA_TYPE_NONE = 0,
+    OTA_TYPE_MODULE,
+    OTA_TYPE_MCU,
+} ota_type_t;
+
+
 typedef void (*ota_cb_t)(void *usr_data, int ota_state, int result, int percent);
 void ota_start(const char *url, ota_cb_t cb, char *md5, void *usr_data);
+
+ota_type_t ota_active_type_get(void);
+void ota_active_type_set(ota_type_t type);
 #endif

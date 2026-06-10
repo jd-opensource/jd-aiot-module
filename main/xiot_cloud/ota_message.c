@@ -50,6 +50,10 @@ void cloud_ota_state_report(void *usr_dat, int ota_state, int result, int percen
         return;
     }
 
+    if (ota_state == OTA_STATE_FAIL || ota_state == OTA_STATE_SUCCESS) {
+        ota_active_type_set(OTA_TYPE_NONE);
+    }
+
     char id[21];
     xcp_client_get_packet_id(get_xcp_client_ctx(), id);
     cJSON *evt = xiot_event_occurred_message_create(id, global_get_did(), AC_SRV_OTA, eiid, args, 2);

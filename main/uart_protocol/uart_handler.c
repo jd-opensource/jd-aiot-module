@@ -26,7 +26,6 @@
 #include "freertos/semphr.h"
 
 #define UART_PORT_NUM                   UART_NUM_1
-#define UART_BAUD_RATE                  115200
 #define UART_RX_BUF_SIZE                (1024)
 #define UART_TX_BUF_SIZE                (1024)
 #define PROTOCOL_PAYLOAD_LEN_MAX        (500)
@@ -151,6 +150,29 @@ int uart_enter_xmodem_mode(char *fireware_path, size_t fireware_size)
     }
     return ret;
 }
+int uart_enter_xmodem_1k_mode(char *url, char *md5) 
+{
+    int ret = JOYINSIDE_ERR_OK;
+    joyinside_log_info("enter XMODEM mode");
+
+    uart_wait_tx_done(UART_PORT_NUM, portMAX_DELAY);
+
+    uart_flush(UART_PORT_NUM);
+    uart_flush_input(UART_PORT_NUM);
+
+    /* xmodem_start */
+    ret = xmodem_serial_net_start(url, md5, NULL);
+    if (ret != 0) {
+        ret = JOYINSIDE_ERR_FAIL;
+        joyinside_log_err("xmodem start failed");
+        _g_uart->mode = UART_PROTOCOL_MODE_AT;
+        uart_set_waiting_rsp(false);
+    } else {
+        _g_uart->mode = UART_PROTOCOL_MODE_XMODEM_NET;
+        uart_set_waiting_rsp(false);
+    }
+    return ret;
+}
 void uart_exit_xmodem_mode(void)
 {
     joyinside_log_info("exit XMODEM mode");
@@ -161,6 +183,16 @@ void uart_exit_xmodem_mode(void)
     uart_flush_input(UART_PORT_NUM);
 
     xmodem_stop();
+}
+
+void uart_exit_xmodem_net_mode(void)
+{
+    joyinside_log_info("exit XMODEM NET mode");
+    _g_uart->mode = UART_PROTOCOL_MODE_AT;
+    uart_set_waiting_rsp(true);
+
+    uart_flush(UART_PORT_NUM);
+    uart_flush_input(UART_PORT_NUM);
 }
 
 static uint8_t calculate_checksum(const uint8_t *data, uint16_t length)
@@ -247,7 +279,7 @@ bool uart_protocol_raw_send(uint16_t action_id, uint8_t *payload, uint16_t paylo
     if (payload_len > PROTOCOL_PAYLOAD_LEN_MAX) {
         return false;
     }
-    if (_g_uart->mode == UART_PROTOCOL_MODE_XMODEM) {
+    if (_g_uart->mode == UART_PROTOCOL_MODE_XMODEM || _g_uart->mode == UART_PROTOCOL_MODE_XMODEM_NET) {
         return false;
     }
 
@@ -265,7 +297,7 @@ bool uart_protocol_raw_limit_send(uint16_t action_id, uint8_t *payload, uint16_t
     if (payload_len > PROTOCOL_PAYLOAD_LEN_MAX) {
         return false;
     }
-    if (_g_uart->mode == UART_PROTOCOL_MODE_XMODEM) {
+    if (_g_uart->mode == UART_PROTOCOL_MODE_XMODEM || _g_uart->mode == UART_PROTOCOL_MODE_XMODEM_NET) {
         return false;
     }
 
@@ -416,7 +448,7 @@ bool uart_transceiver_send(uart_cmd_t *cmd)
     if (uxQueueSpacesAvailable(_g_uart->uart_tx_queue) == 0) {
         return false;
     }
-    if (_g_uart->mode == UART_PROTOCOL_MODE_XMODEM) {
+    if (_g_uart->mode == UART_PROTOCOL_MODE_XMODEM || _g_uart->mode == UART_PROTOCOL_MODE_XMODEM_NET) {
         return false;
     }
     return (xQueueSend(_g_uart->uart_tx_queue, cmd, pdMS_TO_TICKS(1000)) == pdTRUE);
@@ -572,12 +604,13 @@ void uart_init(void)
         esp_restart();
         return;
     }
+    int baudrate = (int)strtol(CONFIG_JOYINSIDE_UART_BAUDRATE, NULL, 10);
 
     _g_uart->waiting_rsp = false;
     _g_uart->async_cb = protocol_async_process;
 
     uart_config_t uart_config = {
-        .baud_rate = UART_BAUD_RATE,
+        .baud_rate = baudrate,
         .data_bits = UART_DATA_8_BITS,
         .parity = UART_PARITY_DISABLE,
         .stop_bits = UART_STOP_BITS_1,
@@ -615,22 +648,9 @@ void uart_recvive_task(void *pvParameters)
     joyinside_log_info("UART receive task started with buffer management");
 
     while (1) {
-        if (_g_uart->mode == UART_PROTOCOL_MODE_XMODEM) {
-            xmodem_transmit_process(xmodem_get_handle_ctx(), xTaskGetTickCount() * portTICK_PERIOD_MS);
-            if (xmodem_transmit_state(xmodem_get_handle_ctx()) == XMODEM_TRANSMIT_COMPLETE) {
-                joyinside_log_info("xmodem transmit complete");
-                uart_exit_xmodem_mode();
-                cloud_ota_state_report(NULL, OTA_STATE_SUCCESS, 0, 100);
-                vTaskDelay(10 * 1000 / portTICK_PERIOD_MS);
-                reset_req_notify_all_timeout(10);
-            } else if (xmodem_transmit_state(xmodem_get_handle_ctx()) == XMODEM_TRANSMIT_ABOUT_TRANSFER) {
-                joyinside_log_info("xmodem transmit failed ");
-                uart_exit_xmodem_mode();
-                cloud_ota_state_report(NULL, OTA_STATE_FAIL, OTA_STATE_RESULT_WRITE_FLASH_FAILED, 0);
-                vTaskDelay(10 * 1000 / portTICK_PERIOD_MS);
-                reset_req_notify_all_timeout(10);
-            }
-            vTaskDelay(10 / portTICK_PERIOD_MS);
+        if (_g_uart->mode == UART_PROTOCOL_MODE_XMODEM_NET || _g_uart->mode == UART_PROTOCOL_MODE_XMODEM) {
+            /* 网络xmodem模式: 传输由独立线程驱动，主循环仅等待完成 */
+            vTaskDelay(1000 / portTICK_PERIOD_MS);
             continue;
         } else {
             /* AT协议 */
