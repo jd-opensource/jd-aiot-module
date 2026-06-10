@@ -812,8 +812,8 @@ uint16_t value_to_protocol(xiot_prop_val_t *val, uint8_t *payload)
         payload[offset++] = UART_XIOT_FORMAT_NUMBER;
         payload[offset++] = 6;
         uint64_t __value = (uint64_t)(val->f * 1000000);
-        PAYLOAD_SET_UINT32(payload, offset, (__value >> 32) & 0xFFFFFFFF);
-        PAYLOAD_SET_UINT32(payload, offset, __value & 0xFFFFFFFF);
+        PAYLOAD_SET_UINT32(payload, offset, (uint32_t)(__value >> 32));
+        PAYLOAD_SET_UINT32(payload, offset, (uint32_t)__value);
         //PAYLOAD_SET_DOUBLE(payload, offset, val->f);
         //joyinside_log_debug("Number value: %f, %ld", val->f, val->i64);
         //joyinside_log_printf_hex(JOYINSIDE_LOG_LEVEL_DEBUG, &payload[offset-8], 8);
