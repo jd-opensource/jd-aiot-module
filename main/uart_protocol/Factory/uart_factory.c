@@ -104,14 +104,14 @@ void uart_factory_wifi_info(uint8_t *payload, uint16_t payload_len, void *user_d
     }
     
     uint8_t ssid_len = payload[0];
-    if (ssid_len == 0 || ssid_len > 15 || payload_len < (1 + ssid_len + 1)) {
+    if (ssid_len == 0 || ssid_len > 31 || payload_len < (1 + ssid_len + 1)) {
         hal_log_err("Invalid SSID length: %d", ssid_len);
         uart_factory_write_wifi_info_rsp(1);
         return;
     }
     
     uint8_t password_len = payload[1 + ssid_len];
-    if (payload_len < (1 + ssid_len + 1 + password_len) || password_len > 31) {
+    if (payload_len < (1 + ssid_len + 1 + password_len) || password_len > 63) {
         hal_log_err("Invalid password length: %d", password_len);
         uart_factory_write_wifi_info_rsp(1);
         return;
