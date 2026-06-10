@@ -1,2 +1,7 @@
 CompileFlags:
     Remove: [-f*, -m*]
+
+InlayHints:
+    Designators: No
+    Parameters: No
+    DeducedTypes: No
