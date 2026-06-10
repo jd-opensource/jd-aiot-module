@@ -26,7 +26,6 @@
 #include "resource_download.h"
 #include "xmodem_ota.h"
 #include "device_timer.h"
-#include "version.h"
 
 #include "cloud.h"
 
@@ -52,7 +51,7 @@ void first_req_notfy_all_check(int sec)
 
 void req_notify_all(int sec)
 {
-    //joyinside_log_debug(">>>>> next prop notify all time sec: %d", __prop_notify_all_time);
+    joyinside_log_debug(">>>>> next prop notify all time sec: %d", __prop_notify_all_time);
     if (__prop_notify_all_time > 0) {
         __prop_notify_all_time -= sec;
     }
@@ -305,7 +304,7 @@ static void _read_prop(void *client, const char *id, xiot_query_read_prop_params
 {
     protocol_prop_read(id, read_prop_params);
 }
-extern int joyinside_cloud_disconnect();
+extern int joyinside_cloud_disconnect(int wait, int notify);
 static void _action_out(void *client, const char *id, xiot_query_action_params_t *action_in)
 {
     int i = 0;
@@ -505,18 +504,6 @@ static void xcp_connect_cb(void *param, int is_connect)
         }
         //module_propites_notify(get_xcp_client_ctx());
         reset_req_notify_all_timeout(10);
-
-        // 上报固件版本号
-        {
-            xiot_prop_info_t info = {.did = global_get_did(), .siid = AC_SRV_DEV_INFO, .piid = AC_PROP_FIRM};
-            xiot_prop_val_t val = {.type = XIOT_PROPERTY_TYPE_STRING, .s = FIRM_VERSION};
-            char ids[XIOT_CLOUD_MSG_ID_STRING_SIZE] = {0};
-            xcp_client_get_packet_id(_global_iot_ctx, ids);
-            cJSON *prop_notify = xiot_property_notify_message_create(ids, &info, &val, 1);
-            xcp_client_send(_global_iot_ctx, prop_notify);
-            cJSON_Delete(prop_notify);
-        }
-
         joyinside_set_event(JOYINSIDE_EVENT_XIOT_CLOUD_CONNECTED);
     } else {
         joyinside_set_event(JOYINSIDE_EVENT_XIOT_CLOUD_DISCONNECT);
@@ -535,13 +522,14 @@ static void cloud_disconnect()
 int joyinside_iot_cloud_start()
 {
     cloud_disconnect();
+    
+    int ret = JOYINSIDE_OK;
 
     if (!_cloud_buffer) {
-        joyinside_log_err("iot cloud not init, _cloud_buffer is NULL");
-        return JOYINSIDE_ERR_NOT_INIT;
+        ret = JOYINSIDE_ERR_NOT_INIT;
+        goto iot_cloud_connect_end;
     }
 
-    int ret = JOYINSIDE_OK;
     memset(_cloud_buffer, 0x00, BUFFER_MAX);
     char *cert = _cloud_buffer;
     char *psk = _cloud_buffer + DEV_CERT_MAX;

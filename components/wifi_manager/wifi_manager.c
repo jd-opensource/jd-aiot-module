@@ -152,10 +152,18 @@ joyinside_err_t wifi_manager_init(void)
     return ESP_OK;
 }
 
+void wifi_manager_stop(void)
+{
+    joyinside_log_info("wifi_manager_stop");
+    esp_event_handler_unregister(WIFI_EVENT, ESP_EVENT_ANY_ID, &wifi_event_handler);
+    esp_event_handler_unregister(IP_EVENT, IP_EVENT_STA_GOT_IP, &wifi_event_handler);
+    esp_wifi_stop();
+}
+
 void wifi_manager_deinit(void)
 {
     joyinside_log_info("Deinit WiFi Manager");
-    esp_wifi_stop();
+    wifi_manager_stop();
     esp_wifi_deinit();
 }
 
@@ -166,12 +174,10 @@ joyinside_err_t wifi_manager_connect(const char *ssid, const char *psk)
     if (!_global_wifi_manager) {
         return JOYINSIDE_ERR_INVALID_ARG;
     }
-    // 已在连接中：若是同一个 SSID，去重直接返回；不同 SSID 才往下走切换流程
     if (_global_wifi_manager->status == JOYINSIDE_WIFI_STATE_CONNECTING) {
-        if (ssid && strcmp(ssid, _global_wifi_manager->ssid) == 0) {
-            return JOYINSIDE_ERR_OK;
-        }
+        return JOYINSIDE_ERR_OK;
     }
+
     if (_global_wifi_manager->status == JOYINSIDE_WIFI_STATE_GOT_IP ||
         _global_wifi_manager->status == JOYINSIDE_WIFI_STATE_CONNECTED) {
         esp_wifi_disconnect();
@@ -201,21 +207,7 @@ joyinside_err_t wifi_manager_connect(const char *ssid, const char *psk)
     wifi_config.sta.threshold.authmode = 4; // WIFI_AUTH_WPA_WPA2_PSK;
     wifi_config.sta.sae_pwe_h2e = 3; //WPA3_SAE_PWE_BOTH;
     memset(wifi_config.sta.sae_h2e_identifier, 0x00, sizeof(wifi_config.sta.sae_h2e_identifier));
-    
-    // 先看下底层 STA 是否在连接中（不论软件 status），如果是先断开再 set_config，
-    // 否则 IDF 会以 ESP_ERR_WIFI_STATE(0x3006) 拒绝 set_config
-    wifi_ap_record_t ap_info;
-    if (esp_wifi_sta_get_ap_info(&ap_info) == ESP_OK ||
-        _global_wifi_manager->status == JOYINSIDE_WIFI_STATE_CONNECTING) {
-        esp_wifi_disconnect();
-    }
-
-    esp_err_t cfg_ret = esp_wifi_set_config(WIFI_IF_STA, &wifi_config);
-    if (cfg_ret!= ESP_OK) {
-        joyinside_log_err("esp_wifi_set_config failed: 0x%x", cfg_ret);
-        _global_wifi_manager->status = JOYINSIDE_WIFI_STATE_FAILED;
-        return JOYINSIDE_ERR_FAIL;
-    }
+    ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &wifi_config));   
 
     ret = esp_wifi_connect();
     if (ret != ESP_OK) {
@@ -297,11 +289,7 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base, int32_t e
                 joyinside_log_err("Wifi connect failed, reason: %d", dis_event->reason);   
                 wifi_manager_timer_reset();            
                 break;
-            case JOYINSIDE_WIFI_STATE_FAILED:
-                _global_wifi_manager->status = JOYINSIDE_WIFI_STATE_FAILED;
-                joyinside_set_event(JOYINSIDE_EVENT_WIFI_CONNECT_FAILED);
-                wifi_manager_timer_reset();
-                break;
+
             case WIFI_EVENT_SCAN_DONE:
             
                 break;
