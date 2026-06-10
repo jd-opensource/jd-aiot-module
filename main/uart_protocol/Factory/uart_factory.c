@@ -186,13 +186,7 @@ static void uart_factory_read_version_rsp(void)
 static void uart_factory_read_wifi_status_rsp(void)
 {
     uint8_t payload[1] = {0x00};
-    if (wifi_manager_is_connected() == 1) {
-        payload[0] = (uint8_t)FACTORY_WIFI_CONNECTED;
-    } else {
-        payload[0] = (uint8_t)FACTORY_WIFI_CONNECT_FAILED;
-    }
-    
-
+    payload[0] = g_factory_wifi_status;
     uart_protocol_raw_send(PROTOCOL_CMD_FACTORY_READ_WIFI_STATUS_RSP, payload, sizeof(payload));
 }
 
