@@ -199,11 +199,11 @@ int hal_tcp_read(int fd, unsigned char *buf, uint32_t len, uint32_t timeout_ms)
         ret = recv(fd, buf, len, 0);
         if (ret < 0) {
             hal_log_err("sock[%d] recv err(%s)", fd, strerror(errno));
-            if (errno == EINTR)
+            if (errno == EINTR || errno == EWOULDBLOCK || errno == EAGAIN)
                 return 0;
         } else if (ret == 0) {
             hal_log_err("sock[%d] recv 0", fd);
-            return -1;
+            return 0;
         }
         return ret;
     } else if (0 == ret) {
