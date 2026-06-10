@@ -154,23 +154,26 @@ static int public_config_process(unsigned char *response, int len, void *params)
     memset(json_str, 0x00, len);
 
     // 解析数据格式: 十六进制长度 + \r\n + JSON数据 + \r\n + 结束标志
-    int result = sscanf((const char *)response, "%15s\r\n%2047[^\r\n]\r\n%d", hex_len_str, json_str, &number);
+    // int result = sscanf((const char *)response, "%15s\r\n%2047[^\r\n]\r\n%d", hex_len_str, json_str, &number);
     
-    if (result != 3) {
-        hal_log_err("Failed to parse buffer format, expected 3 fields, got %d", result);
-        ret = -HAL_ERR_FAIL;
-        goto post_public_config_cb_end;
-    }
+    // if (result != 3) {
+    //     hal_log_err("Failed to parse buffer format, expected 3 fields, got %d", result);
+    //     ret = -HAL_ERR_FAIL;
+    //     goto post_public_config_cb_end;
+    // }
     
     // 将十六进制长度转换为十进制
-    json_len = (int)strtol(hex_len_str, NULL, 16);
-    hal_log_debug("Parsed hex length: %s -> %d bytes, JSON: %.100s...", hex_len_str, json_len, json_str);
+    // json_len = (int)strtol(hex_len_str, NULL, 16);
+    // hal_log_debug("Parsed hex length: %s -> %d bytes, JSON: %.100s...", hex_len_str, json_len, json_str);
 
-    int actual_json_len = strlen(json_str);
-    if (actual_json_len != json_len) {
-        hal_log_warn("JSON length mismatch: expected %d, actual %d", json_len, actual_json_len);
-        json_len = actual_json_len;
-    }
+    memcpy(json_str, response, len);
+    json_len = len;
+
+    // int actual_json_len = strlen(json_str);
+    // if (actual_json_len != json_len) {
+    //     hal_log_warn("JSON length mismatch: expected %d, actual %d", json_len, actual_json_len);
+    //     json_len = actual_json_len;
+    // }
 
     root = cJSON_ParseWithLengthOpts(json_str, json_len, NULL, 0);
     if (root == NULL || !cJSON_IsObject(root)) {
@@ -298,40 +301,41 @@ request_public_config_end:
 static int request_cert_process(unsigned char *response, int len, void *params)
 {
     // print_mem("request_cert_process 1");
-    int number;
-    int json_len;
-    char hex_len_str[16] = {0x00};
+    // int number;
+    // int json_len;
+    // char hex_len_str[16] = {0x00};
     cJSON *root = NULL;
     int ret = HAL_ERR_OK;
     
-    char *json_str = (char *)malloc(len);
-    if (!json_str) {
-        hal_log_err("Failed to allocate memory for JSON string");
-        ret = -HAL_ERR_NO_MEM;
-        goto request_cert_process_end;
-    }
-    // 解析数据格式: 十六进制长度 + \r\n + JSON数据 + \r\n + 结束标志
-    int result = sscanf((const char *)response, "%15s\r\n%2047[^\r\n]\r\n%d", hex_len_str, json_str, &number);
-    if (result != 3) {
-        hal_log_err("Failed to parse buffer format, expected 3 fields, got %d", result);
-        ret = -HAL_ERR_FAIL;
-        goto request_cert_process_end;
-    }
+    // char *json_str = (char *)malloc(len);
+    // if (!json_str) {
+    //     hal_log_err("Failed to allocate memory for JSON string");
+    //     ret = -HAL_ERR_NO_MEM;
+    //     goto request_cert_process_end;
+    // }
+    // // 解析数据格式: 十六进制长度 + \r\n + JSON数据 + \r\n + 结束标志
+    // int result = sscanf((const char *)response, "%15s\r\n%2047[^\r\n]\r\n%d", hex_len_str, json_str, &number);
+    // if (result != 3) {
+    //     hal_log_err("Failed to parse buffer format, expected 3 fields, got %d", result);
+    //     ret = -HAL_ERR_FAIL;
+    //     goto request_cert_process_end;
+    // }
     
-    // 将十六进制长度转换为十进制
-    json_len = (int)strtol(hex_len_str, NULL, 16);
-    hal_log_debug("Parsed hex length: %s -> %d bytes, JSON: %.30s...", hex_len_str, json_len, json_str);
+    // // 将十六进制长度转换为十进制
+    // json_len = (int)strtol(hex_len_str, NULL, 16);
+    // hal_log_debug("Parsed hex length: %s -> %d bytes, JSON: %.30s...", hex_len_str, json_len, json_str);
     
-    // 验证JSON长度
-    int actual_json_len = strlen(json_str);
-    if (actual_json_len != json_len) {
-        hal_log_warn("JSON length mismatch: expected %d, actual %d", json_len, actual_json_len);
-        // 使用实际长度，但记录警告
-        json_len = actual_json_len;
-    }
+    // // 验证JSON长度
+    // int actual_json_len = strlen(json_str);
+    // if (actual_json_len != json_len) {
+    //     hal_log_warn("JSON length mismatch: expected %d, actual %d", json_len, actual_json_len);
+    //     // 使用实际长度，但记录警告
+    //     json_len = actual_json_len;
+    // }
 
     // 解析JSON数据
-    root = cJSON_ParseWithLengthOpts(json_str, json_len, NULL, 0);
+    // root = cJSON_ParseWithLengthOpts(json_str, json_len, NULL, 0);
+    root = cJSON_ParseWithLengthOpts((const char *)response, len, NULL, 0);
     if (root == NULL || !cJSON_IsObject(root)) {
         hal_log_err("Failed to parse JSON");
         ret = -HAL_ERR_FAIL;
@@ -406,9 +410,9 @@ request_cert_process_end:
     if (root)
         cJSON_Delete(root);
     
-    if (json_str) {
-        free(json_str);
-    }
+    // if (json_str) {
+    //     free(json_str);
+    // }
 
     hal_log_info("Certificate retrieval completed successfully.....");
     return ret;
@@ -531,39 +535,40 @@ exit:
 
 static int request_botid_process(unsigned char *resoponse, int len, void *params)
 {
-    int number;
-    int json_len;
-    char hex_len_str[16];
+    // int number;
+    // int json_len;
+    // char hex_len_str[16];
     cJSON *root = NULL;
     int ret = HAL_ERR_OK;
     
-    char *json_str = malloc(len);
-    if (json_str == NULL) {
-        hal_log_err("Failed to allocate memory for json_str");
-        ret = -HAL_ERR_NO_MEM;
-        goto request_botid_process_end;
-    }
+    // char *json_str = malloc(len);
+    // if (json_str == NULL) {
+    //     hal_log_err("Failed to allocate memory for json_str");
+    //     ret = -HAL_ERR_NO_MEM;
+    //     goto request_botid_process_end;
+    // }
 
-    // 解析数据格式: 十六进制长度 + \r\n + JSON数据 + \r\n + 结束标志
-    int result = sscanf((const char *)resoponse, "%15s\r\n%2047[^\r\n]\r\n%d", hex_len_str, json_str, &number);
+    // // 解析数据格式: 十六进制长度 + \r\n + JSON数据 + \r\n + 结束标志
+    // int result = sscanf((const char *)resoponse, "%15s\r\n%2047[^\r\n]\r\n%d", hex_len_str, json_str, &number);
     
-    if (result != 3) {
-        hal_log_err("Failed to parse buffer format, expected 3 fields, got %d", result);
-        ret = -HAL_ERR_FAIL;
-        goto request_botid_process_end;
-    }
+    // if (result != 3) {
+    //     hal_log_err("Failed to parse buffer format, expected 3 fields, got %d", result);
+    //     ret = -HAL_ERR_FAIL;
+    //     goto request_botid_process_end;
+    // }
     
-    // 将十六进制长度转换为十进制
-    json_len = (int)strtol(hex_len_str, NULL, 16);
-    hal_log_info("Parsed hex length: %s -> %d bytes, JSON: %.100s...", hex_len_str, json_len, json_str);
+    // // 将十六进制长度转换为十进制
+    // json_len = (int)strtol(hex_len_str, NULL, 16);
+    // hal_log_info("Parsed hex length: %s -> %d bytes, JSON: %.100s...", hex_len_str, json_len, json_str);
 
-    int actual_json_len = strlen(json_str);
-    if (actual_json_len != json_len) {
-        hal_log_warn("JSON length mismatch: expected %d, actual %d", json_len, actual_json_len);
-        json_len = actual_json_len;
-    }
+    // int actual_json_len = strlen(json_str);
+    // if (actual_json_len != json_len) {
+    //     hal_log_warn("JSON length mismatch: expected %d, actual %d", json_len, actual_json_len);
+    //     json_len = actual_json_len;
+    // }
 
-    root = cJSON_ParseWithLengthOpts(json_str, json_len, NULL, 0);
+    // root = cJSON_ParseWithLengthOpts(json_str, json_len, NULL, 0);
+    root = cJSON_ParseWithLengthOpts((const char *)resoponse, len, NULL, 0);
     if (root == NULL || !cJSON_IsObject(root)) {
         hal_log_err("Failed to get did field");
         ret = -HAL_ERR_FAIL;
@@ -609,9 +614,9 @@ request_botid_process_end:
     if (root) {
         cJSON_Delete(root);
     }
-    if (json_str) {
-        free(json_str);
-    }
+    // if (json_str) {
+    //     free(json_str);
+    // }
     vTaskDelay(10000 / portTICK_PERIOD_MS);
     event_manager_post_event(SYSTEM_EVENT_XIOT_CLOUD_CONNECTED, NULL, 0, portMAX_DELAY);
 
