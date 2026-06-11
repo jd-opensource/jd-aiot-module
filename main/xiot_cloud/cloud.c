@@ -361,8 +361,8 @@ static void _action_out(void *client, const char *id, xiot_query_action_params_t
                     result[i].status = -1;
                     result[i].description = (ota_active_type_get() == OTA_TYPE_MODULE) ? "模组OTA中，请稍后..." : "MCU OTA中，请稍后...";
                 } else {
-                    ota_active_type_set(want_type);
                     if (want_type == OTA_TYPE_MODULE) {
+                        ota_active_type_set(OTA_TYPE_MODULE);
                         ota_start(ota_param.url, cloud_ota_state_report, ota_param.md5, NULL);
                     } else {
                         if (ota_param.fireware_size >= 1000000) {
@@ -386,7 +386,6 @@ static void _action_out(void *client, const char *id, xiot_query_action_params_t
                                                      xmodem_fireware_download_cb, param) != 0) {
                                 result[i].status = -1;
                                 result[i].description = "MCU firmware download failed";
-                                ota_active_type_set(OTA_TYPE_NONE);
                                 free(param);
                             }
                         }
