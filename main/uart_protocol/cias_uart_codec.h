@@ -153,6 +153,9 @@ void cias_encode_data_reset(void);
 // WAV提示音播放完成回调: uri=播放的文件, success=是否成功
 typedef void (*cias_wav_prompt_cb_t)(const char *uri, bool success);
 
+// 音量设置: 0~100映射到US673 0~15, 超过100拒绝设置
+void cias_set_volume(uint8_t volume_100);
+
 // WAV提示音播放: 提取文件名通过0x0218命令发给US673本地播放
 // cb参数保留兼容, 实际不使用(US673本地播放无回调)
 bool cias_play_wav_prompt(const char *uri, cias_wav_prompt_cb_t cb);

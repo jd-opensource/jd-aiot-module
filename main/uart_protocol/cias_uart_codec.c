@@ -83,6 +83,21 @@ void cias_message_send(uint16_t cmd, cias_fill_type_t type, int len, const uint8
     }
 }
 
+// ---- 音量设置: 0~100映射到US673 0~15 ----
+
+#define US673_VOLUME_MAX 15
+#define US673_VOLUME_INPUT_MAX 100
+
+void cias_set_volume(uint8_t volume_100)
+{
+    if (volume_100 > US673_VOLUME_INPUT_MAX) {
+        joyinside_log_warn("cias_set_volume: invalid volume %d, max %d", volume_100, US673_VOLUME_INPUT_MAX);
+        return;
+    }
+    uint8_t v = (uint8_t)((volume_100 * US673_VOLUME_MAX) / US673_VOLUME_INPUT_MAX);
+    cias_message_send(BYLE_CODEC_SET_AUDIO_VOLUME, DEF_FILL, 1, &v);
+}
+
 // ---- Ring buffer辅助 ----
 
 static void play_ring_reset(void)

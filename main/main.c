@@ -794,8 +794,8 @@ void enter_deep_sleep(void)
     enter_deep_sleep_wakeup_by_io2();
 }
 
-// us673 max volume 15
-#define PLAYER_DEFAULT_VOLUME 15
+// us673 max volume 15, mapped from 0~100 via cias_set_volume
+#define PLAYER_DEFAULT_VOLUME 80
 
 struct event_hander {
     int event;
@@ -1013,8 +1013,7 @@ void joyinside_cloud_event(int state, void *usr_ptr)
 void joyinside_set_vol(int vol)
 {
     if (set_info_by_key(JOYINSIDE_KV_DEV_VOL, (char *)&vol, sizeof(int)) == JOYINSIDE_OK) {
-        uint8_t v = (uint8_t)vol;
-        cias_message_send(BYLE_CODEC_SET_AUDIO_VOLUME, DEF_FILL, 1, &v);
+        cias_set_volume((uint8_t)vol);
     }
 }
 
@@ -1022,11 +1021,9 @@ static void set_default_vol()
 {
     int vol = PLAYER_DEFAULT_VOLUME;
     if (get_info_by_key(JOYINSIDE_KV_DEV_VOL, (char *)&vol, sizeof(int)) == JOYINSIDE_OK) {
-        uint8_t v = (uint8_t)vol;
-        cias_message_send(BYLE_CODEC_SET_AUDIO_VOLUME, DEF_FILL, 1, &v);
+        cias_set_volume((uint8_t)vol);
     } else {
-        uint8_t v = PLAYER_DEFAULT_VOLUME;
-        cias_message_send(BYLE_CODEC_SET_AUDIO_VOLUME, DEF_FILL, 1, &v);
+        cias_set_volume(PLAYER_DEFAULT_VOLUME);
     }
 }
 

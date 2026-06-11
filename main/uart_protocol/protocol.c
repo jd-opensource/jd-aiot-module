@@ -360,16 +360,16 @@ void protocol_sleep(uint8_t *data, uint16_t len, void *user_data)
 void protocol_read_local_volume(uint8_t *data, uint16_t len, void *user_data)
 {
     uint8_t payload[1] = {0x00};
-    // US673 mode: volume is managed by US673 chip
-    payload[0] = 80; // default volume
+    int vol = 80; // default volume
+    get_info_by_key(JOYINSIDE_KV_DEV_VOL, (char *)&vol, sizeof(int));
+    payload[0] = (uint8_t)vol;
     uart_protocol_raw_send(PROTOCOL_CMD_VOLUME_GET_RSP, payload, 1);
 }
 
 void protocol_write_local_volume(uint8_t *data, uint16_t len, void *user_data)
 {
     uint8_t vol = data[0];
-    //esp_audio_set_play_vol(vol);
-    cias_message_send(BYLE_CODEC_SET_AUDIO_VOLUME, DEF_FILL, 1, &vol);
+    cias_set_volume(vol);
     uint8_t payload[1] = {0x00};
     uart_protocol_raw_send(PROTOCOL_CMD_VOLUME_SET_RSP, payload, 1);
 }
