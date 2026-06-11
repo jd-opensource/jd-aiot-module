@@ -1,13 +1,13 @@
 {
   "idf.flashType": "UART",
-  "idf.portWin": "COM25",
+  "idf.portWin": "COM14",
   "idf.monitorPort": "COM25",
   "idf.openOcdConfigs": [
     "board/esp32s3-builtin.cfg"
   ],
-  "idf.espIdfPathWin": "D:\\.espressif\\v5.5.4\\esp-idf",
-  "idf.toolsPathWin": "C:\\Espressif\\tools",
-  "idf.pythonInstallPath": "C:\\Espressif\\tools\\tools\\idf-python\\3.11.2\\python.exe",
+  "idf.espIdfPathWin": "d:\\esp32_idf_\\v5.5.4\\esp-idf",
+  "idf.toolsPathWin": "d:\\esp32_idf_tools",
+  "idf.pythonInstallPath": "d:\\esp32_idf_tools\\tools\\idf-python\\3.11.2\\python.exe",
   "idf.customExtraVars": {
     "IDF_TARGET": "esp32s3"
   },
