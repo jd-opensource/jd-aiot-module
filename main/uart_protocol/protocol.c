@@ -487,10 +487,10 @@ void protocol_reset_notify()
     uart_protocol_send(PROTOCOL_CMD_RESET_NOTIFY_REQ, PROTOCOL_CMD_RESET_NOTIFY_RSP, NULL, 0, UART_PROTOCOL_DELAY_TIME, NULL, NULL);
 }
 
-void protocol_write_talk_status(uint8_t *data, uint16_t len, void *user_data)
+void protocol_write_talk_status(uart_chat_status_t status)
 {
     uint8_t payload[1] = {0};
-    payload[0] = get_chat_status()?1:0;
+    payload[0] = status;
     uart_protocol_send(PROTOCOL_CMD_WRITE_DIALOGUE_STATUS, PROTOCOL_CMD_WRITE_DIALOGUE_STATUS_RSP, payload, 1, PROTOCOL_CMD_RESET_NOTIFY_REQ, NULL, NULL);
     //uart_protocol_raw_send(PROTOCOL_CMD_WRITE_DIALOGUE_STATUS, payload, 1);
 }
@@ -522,6 +522,17 @@ void protocol_write_audio_enable_notify(bool enable)
     payload[0] = enable?1:0;
     uart_protocol_send(PROTOCOL_CMD_AUDIO_ENABLE_NOTIFY_REQ, PROTOCOL_CMD_AUDIO_ENABLE_NOTIFY_RES, payload, 1, 0, NULL, NULL);
 }
+
+void protocol_write_vol_change_notify()
+{
+    int vol = 80;
+    //esp_audio_get_play_vol(&vol);
+    board_get_output_volume(&vol);
+    uint8_t payload[1] = {0x00};
+    payload[0] = vol;
+    uart_protocol_send(PROTOCOL_CMD_VOL_CHANGE_NOTIFY_REQ, PROTOCOL_CMD_VOL_CHANGE_NOTIFY_RSP, payload, 1, 0, NULL, NULL);
+}
+
 
 void protocol_write_tts_sentence(uint8_t *data, uint16_t len, void *user_data)
 {
