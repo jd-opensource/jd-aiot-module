@@ -169,6 +169,7 @@ void set_chat_status(bool chat)
         return;
     }
     _global->chat = chat;
+    protocol_write_talk_status(chat ? UART_CHAT_START : UART_CHAT_OVER);
     if (chat) {
     } else {
         //Clear the input data
@@ -178,7 +179,6 @@ void set_chat_status(bool chat)
         //Notify US673 to exit wakeup so it stops uploading PCM
         cias_message_send(BYLE_CODEC_EXIT_WAKE_UP, DEF_FILL, 0, NULL);
     }
-    protocol_write_talk_status(NULL, 0, NULL);
 }
 
 static void chat_timeout(joyinside_timer_t *timer, void *param)
@@ -959,8 +959,10 @@ void joyinside_cloud_event(int state, void *usr_ptr)
     case JOYINSIDE_CLOUD_CHAT_ASR:
     break;
     case JOYINISDE_CLOUD_CHAT_ASR_FINAL:
-        app_audio_asr_prompt();
-        if (!multi_dialogue_is_enable()) {
+        if (get_chat_status()) {
+            app_audio_asr_prompt();
+            if (!multi_dialogue_is_enable()) {
+            }
         }
         break;
     default:
