@@ -189,6 +189,10 @@ static void uart_factory_read_wifi_status_rsp(void)
     payload[0] = g_factory_wifi_status;
     uart_protocol_raw_send(PROTOCOL_CMD_FACTORY_READ_WIFI_STATUS_RSP, payload, sizeof(payload));
 }
+uint8_t get_factory_wifi_status(void)
+{
+    return (uint8_t)g_factory_wifi_status;
+}
 
 void uart_factory_rapid_test_cmd(uint8_t *payload, uint16_t payload_len, void *user_data)
 {

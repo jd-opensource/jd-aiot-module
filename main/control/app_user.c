@@ -3,6 +3,10 @@
 #include "work.h"
 #include "spec_protocol.h"
 
+extern int get_system_status();
+extern void protocol_factory_reset(uint8_t *data, uint16_t len, void *user_data);
+extern  void uart_factory_initialize(uint8_t *payload, uint16_t payload_len, void *user_data);
+extern uint8_t get_factory_wifi_status(void);
 /*******************************
 按键：
 1.短按按键开关插座
@@ -134,7 +138,9 @@ void app_change_network_state(uint8_t value)
 ******************************/
 void app_get_network_state(void)
 {
-    
+    uint8_t value;
+   value = (uint8_t)get_system_status();
+    set_network_state(value);
 }
 
 /******************************
@@ -143,7 +149,7 @@ void app_get_network_state(void)
 ******************************/
 void app_reset_network(void)
 {
-    
+  protocol_factory_reset(NULL,0,NULL); 
 }
 
 /******************************
@@ -152,7 +158,7 @@ void app_reset_network(void)
 ******************************/
 void app_on_test_mode(void)
 {
-    
+  uart_factory_initialize(NULL,0,NULL);   
 }
 
 /******************************
@@ -164,9 +170,20 @@ void app_set_test_wifi_info(void)
 {
      const char *ssid = "jd_mdev_test";
      const char *psk  = "wuhua123";
-
-
+     uint8_t buf[28];
+     uint8_t len;
+     
+      len=strlen(ssid);
+      buf[0] = len;
+      memcpy(&buf[1],ssid,len);
+      len=strlen(psk);
+      buf[buf[0]+1] = len;
+      memcpy(&buf[buf[0]+2],psk,len);
+      extern  void uart_factory_wifi_info(uint8_t *payload, uint16_t payload_len, void *user_data);
+      uart_factory_wifi_info(buf,buf[0]+buf[buf[0]+1]+2,NULL);
 }
-
-
+uint8_t app_get_factory_wifi_status(void)
+{
+    return  get_factory_wifi_status();
+}
 

@@ -34,7 +34,11 @@ void app_updata_light_switch(uint8_t value);
 //模组网络状态变化主动变更
 void app_change_network_state(uint8_t value);
 
-
+uint8_t app_get_factory_wifi_status(void);
+void app_set_test_wifi_info(void);
+void app_on_test_mode(void);
+void app_reset_network(void);
+void app_get_network_state(void);
 
 #endif
 

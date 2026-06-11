@@ -28,8 +28,10 @@ static void device_timer_cb(void *user_data)
     timer_prop_t *timer_p = (timer_prop_t *)user_data;
 
     uint8_t payload = (uint8_t)timer_p->on_off;
+    extern void app_set_dev_switch(uint8_t value);
+    app_set_dev_switch(payload);
     protocol_request(PROTOCOL_CMD_TIMER_SWITCH, &payload, 1, NULL);
-
+    
     timer_p->valid = false;
     set_timer_props();
 

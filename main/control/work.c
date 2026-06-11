@@ -2,6 +2,7 @@
 #include "out.h"
 #include "key.h"
 #include "storage.h"
+#include "app_user.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "esp_log.h"
@@ -150,16 +151,14 @@ static void key_func(_work_t *work_p)
     if(work_p->test_init_time>0)
     {
       work_p->test_init_time--;
-      if((key_count>5)&&(key_count<30))
+      if((key_count>5)&&(key_count<20))
       {
          work_p->test_init_time =0;
          work_p->test_flag =0;
          work_p->test_mode = FUN_TEST_FLAG;
-          work_p->test_work_time = WORK_TEST_TIME_OUT;
-         extern void app_set_test_wifi_info(void);
-         extern void app_on_test_mode(void);
-         app_set_test_wifi_info();
+         work_p->test_work_time = WORK_TEST_TIME_OUT;
          app_on_test_mode();
+         app_set_test_wifi_info();
          ESP_LOGI(TAG, "on_test_mode,key_count:%d",key_count);
          key_count=0;
       }
@@ -186,7 +185,6 @@ static void key_func(_work_t *work_p)
 
    if(r_long1key_val()!=0)
    { 
-     extern void app_reset_network(void);
      app_reset_network();
      ESP_LOGI(TAG, "reset_network");
    }
@@ -234,7 +232,7 @@ static void led_func(_work_t *work_p)
 		       B_LED_OFF;
 			break;	
 	    default://printf("网络状态未知\n");
-		      led_delay = LED_DELAY_OUT;
+		      led_delay = (LED_DELAY_OUT<<1);
 		      if(flag==0){W_LED_ON;B_LED_OFF;}
 				  else{B_LED_ON;W_LED_OFF;}
 		break;	
@@ -246,7 +244,8 @@ static void test_func(_work_t *work_p)
   #define 	LED_DELAY_OUT (uint16_t)(500/WORK_TIME)
    static uint16_t led_delay=0;
    static uint8_t flag=0;
-    if(work_p->test_mode != FUN_TEST_FLAG){return;}
+   static uint8_t count=0;
+    if(work_p->test_mode != FUN_TEST_FLAG){count=0;return;}
 
     if((r_key_val()!=0)&&(work_p->test_flag!=0))
     {
@@ -274,12 +273,26 @@ static void test_func(_work_t *work_p)
         led_delay = LED_DELAY_OUT;
         if(flag==0){flag=1; W_LED_ON;B_LED_OFF;}
         else{flag=0;B_LED_ON;W_LED_OFF;}
+        if(app_get_factory_wifi_status()==0)
+        {
+           if(count++ > 4)
+            {
+              work_t.test_flag = 1;
+              W_LED_ON;B_LED_ON;
+              count=0;
+              ESP_LOGI(TAG, "factory_Network_connection_successful");
+            }
+        }
+        else
+        {
+          count=0;
+        }
       }
     }
      r_longkey_val();
      r_long1key_val();
     if(work_p->test_work_time>0){work_p->test_work_time--;}
-    else{work_p->test_mode=0;ESP_LOGI(TAG, "exit_test");w_storage_para(LED_SWITCH,OFF);}
+    else{work_p->test_mode=0;ESP_LOGI(TAG, "exit_test");esp_restart();}
 
 }
 
@@ -301,12 +314,11 @@ static void storage_func(_work_t *work_p)
 
 static void get_network_state_func(_work_t *work_p)
 {
-    #define 	GET_NETWORK_DELAY_OUT (uint16_t)6000//(500/WORK_TIME) //5分钟
+    #define 	GET_NETWORK_DELAY_OUT (uint16_t)(2000/WORK_TIME)
       static uint16_t get_network_delay=0;
       if(get_network_delay>0){get_network_delay--;return;}
       get_network_delay = GET_NETWORK_DELAY_OUT;
-       ESP_LOGI(TAG, "get_network_state");
-     extern void app_get_network_state(void);
+      // ESP_LOGI(TAG, "get_network_state");
      app_get_network_state();
 }
 
@@ -323,10 +335,6 @@ static void clear_updata_state(uint8_t val)
 
 static void updata_para_func(_work_t *work_p)
 {
-   extern void app_updata_dev_switch(uint8_t value);
-   extern void app_updata_power_on_state(uint8_t value);
-   extern void app_updata_light_brightness(uint8_t value);
-   extern void app_updata_light_switch(uint8_t value);
    if((work_p->updata_para_falg & UP_SWITCH)==UP_SWITCH){clear_updata_state(UP_SWITCH);app_updata_dev_switch(r_storage_para(DEV_SWITCH));}
    if((work_p->updata_para_falg & UP_POWER)==UP_POWER){clear_updata_state(UP_POWER);app_updata_power_on_state(r_storage_para(POWER));}
    if((work_p->updata_para_falg & UP_LED_SWITCH)==UP_LED_SWITCH){clear_updata_state(UP_LED_SWITCH);app_updata_light_switch(r_storage_para(LED_SWITCH));}
@@ -359,6 +367,8 @@ void set_power_state(uint8_t val)
 {
    if(val>2){val=2;}
    w_storage_para(POWER,val);
+   set_updata_state(UP_POWER);
+   set_storage_falg();
 }
 void set_led_pwm(uint8_t val)
 {
@@ -371,6 +381,7 @@ void set_led_pwm(uint8_t val)
    }
    w_storage_para(LED_PWM,val);
    set_updata_state(UP_LED_PWM);
+   set_storage_falg();
 }
 
 void set_led_switch(uint8_t val)
@@ -386,15 +397,18 @@ void set_led_switch(uint8_t val)
     }
    w_storage_para(LED_SWITCH,val);
    set_updata_state(UP_LED_SWITCH);
+   set_storage_falg();
 }
 void set_network_state(uint8_t val)
 {
-  if((work_t.test_mode==FUN_TEST_FLAG)&&(val==4))
+ /* if((work_t.test_mode==FUN_TEST_FLAG)&&(val==4))
   {
      work_t.test_flag = 1;
      W_LED_ON;B_LED_ON;
-  }
-
+  } 
+  if(work_t.network_state != val)
+  {ESP_LOGI(TAG, "network_state:%d",val);}*/
+  
   work_t.network_state = val;
 }
 
