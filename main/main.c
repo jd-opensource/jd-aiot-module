@@ -759,21 +759,19 @@ static void system_reset(int event, void *params)
     esp_restart();
 }
 
-#define WAKEUP_GPIO GPIO_NUM_4
-
-
 /**
  * @brief 使ESP32-S3进入深度睡眠，并由GPIO4低电平唤醒
  * 
  * 配置说明：
  * - GPIO4设置为输入，并使能内部上拉电阻（外部按键接GND，按下时产生低电平）
  * - 唤醒条件：GPIO4检测到低电平
- * - GPIO2不可用作EXT1低电平唤醒（ESP32-S3已知问题）
  * 
  * 注意：唤醒后芯片会完全复位，程序从app_main()开始运行。
  */
 void enter_deep_sleep_wakeup_by_io2(void)
 {
+    #define WAKEUP_GPIO GPIO_NUM_4
+    
     gpio_reset_pin(WAKEUP_GPIO);
 
     rtc_gpio_init(WAKEUP_GPIO);
