@@ -169,6 +169,7 @@ void set_chat_status(bool chat)
         return;
     }
     _global->chat = chat;
+    protocol_write_talk_status(chat ? UART_CHAT_START : UART_CHAT_OVER);
     if (chat) {
     } else {
         //Clear the input data
@@ -178,7 +179,6 @@ void set_chat_status(bool chat)
         //Notify US673 to exit wakeup so it stops uploading PCM
         cias_message_send(BYLE_CODEC_EXIT_WAKE_UP, DEF_FILL, 0, NULL);
     }
-    protocol_write_talk_status(NULL, 0, NULL);
 }
 
 static void chat_timeout(joyinside_timer_t *timer, void *param)
@@ -959,8 +959,10 @@ void joyinside_cloud_event(int state, void *usr_ptr)
     case JOYINSIDE_CLOUD_CHAT_ASR:
     break;
     case JOYINISDE_CLOUD_CHAT_ASR_FINAL:
-        app_audio_asr_prompt();
-        if (!multi_dialogue_is_enable()) {
+        if (get_chat_status()) {
+            app_audio_asr_prompt();
+            if (!multi_dialogue_is_enable()) {
+            }
         }
         break;
     default:
@@ -978,7 +980,7 @@ void joyinside_cloud_event(int state, void *usr_ptr)
     case JOYINSIDE_AI_CLOUD_STATE_CONNECT_SUCCESS:
         joyinside_set_event(JOYINSIDE_EVENT_AI_CLOUD_CONNECTED);
         //set_talk_status(1);
-        protocol_write_talk_status(NULL, 0, NULL);
+        protocol_write_talk_status(UART_CHAT_START);
         break;
     case JOYINSIDE_AI_CLOUD_STATE_DISCONNECT:
     case JOYINSIDE_AI_CLOUD_STATE_DISCONNECT_NOTICY_0:
@@ -986,7 +988,7 @@ void joyinside_cloud_event(int state, void *usr_ptr)
 
         joyinside_set_event(JOYINSIDE_EVENT_AI_CLOUD_DISCONNECT);
         set_talk_status(0);
-        protocol_write_talk_status(NULL, 0, NULL);
+        protocol_write_talk_status(UART_CHAT_OVER);
 
         if (state == JOYINSIDE_AI_CLOUD_STATE_DISCONNECT) {
             app_audio_play_prompt_wav("file://v/d/voice_exit.wav");
