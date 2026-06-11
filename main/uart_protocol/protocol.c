@@ -348,6 +348,14 @@ void protocol_factory_reset(uint8_t *data, uint16_t len, void *user_data)
     }
     uart_protocol_raw_send(PROTOCOL_CMD_FACTORY_RESET_RSP, payload, 1);
 }
+
+extern void enter_deep_sleep(void);
+void protocol_sleep(uint8_t *data, uint16_t len, void *user_data)
+{
+    uint8_t payload[1] = {0x00};
+    uart_protocol_raw_send(PROTOCOL_CMD_SLEEP_RSP, payload, 1);
+    enter_deep_sleep();
+}
 #include "cias_uart_codec.h"
 void protocol_read_local_volume(uint8_t *data, uint16_t len, void *user_data)
 {
@@ -648,6 +656,7 @@ const static  protocol_msg_process_t protocol_msg_process_table[] = {
     {PROTOCOL_CMD_SET_MODEL_PID_REQ,        PROTOCOL_CMD_SET_MODEL_PID_RSP,         NULL,                       protocol_write_pid              },
     {PROTOCOL_CMD_RESTART_REQ,              PROTOCOL_CMD_RESTART_RSP,               NULL,                       protocol_restart                },
     {PROTOCOL_CMD_FACTORY_RESET_REQ,        PROTOCOL_CMD_FACTORY_RESET_RSP,         NULL,                       protocol_factory_reset          },
+    {PROTOCOL_CMD_SLEEP_REQ,                PROTOCOL_CMD_SLEEP_RSP,                 NULL,                       protocol_sleep                 },
     {PROTOCOL_CMD_PROP_CHANGE_REPORT,       PROTOCOL_CMD_PROP_CHANGE_REPORT_RSP,    NULL,                       protocol_prop_change            },
     {PROTOCOL_CMD_EVENT_TRIGGER_REPORT,     PROTOCOL_CMD_EVENT_TRIGGER_REPORT_RSP,  NULL,                       protocol_event_notify           },
     {PROTOCOL_CMD_PROP_NOTIFY_REPORT,       PROTOCOL_CMD_PROP_NOTIFY_REPORT_RSP,    NULL,                       protocol_prop_notify            },

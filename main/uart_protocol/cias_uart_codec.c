@@ -7,6 +7,7 @@
 #include "freertos/semphr.h"
 #include "esp_log.h"
 #include "driver/uart.h"
+#include "driver/gpio.h"
 
 #include "cias_uart_codec.h"
 #include "cias_ota.h"
@@ -391,4 +392,36 @@ void cias_uart_codec_deinit(void)
     if (_g.play_send_buf) heap_caps_free(_g.play_send_buf);
     if (_g.play_ring_buf) heap_caps_free(_g.play_ring_buf);
     uart_driver_delete(CIAS_UART_NUM);
+}
+
+#define US673_POWER_PIN  GPIO_NUM_9
+
+void cias_us673_power_on(void)
+{
+    gpio_config_t io_conf = {
+        .pin_bit_mask = 1ULL << US673_POWER_PIN,
+        .mode = GPIO_MODE_OUTPUT,
+        .pull_up_en = GPIO_PULLUP_DISABLE,
+        .pull_down_en = GPIO_PULLDOWN_DISABLE,
+        .intr_type = GPIO_INTR_DISABLE,
+    };
+    gpio_config(&io_conf);
+    gpio_set_level(US673_POWER_PIN, 0);
+    vTaskDelay(pdMS_TO_TICKS(10));
+    gpio_set_level(US673_POWER_PIN, 1);
+}
+
+void cias_us673_power_off(void)
+{
+    gpio_config_t io_conf = {
+        .pin_bit_mask = 1ULL << US673_POWER_PIN,
+        .mode = GPIO_MODE_OUTPUT,
+        .pull_up_en = GPIO_PULLUP_DISABLE,
+        .pull_down_en = GPIO_PULLDOWN_DISABLE,
+        .intr_type = GPIO_INTR_DISABLE,
+    };
+    gpio_config(&io_conf);
+    gpio_set_level(US673_POWER_PIN, 0);
+    vTaskDelay(pdMS_TO_TICKS(5000));
+    gpio_set_level(US673_POWER_PIN, 1);
 }

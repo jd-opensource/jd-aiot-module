@@ -26,6 +26,8 @@
 #define PROTOCOL_CMD_RESTART_RSP                (0x8202)
 #define PROTOCOL_CMD_FACTORY_RESET_REQ          (0x0203)
 #define PROTOCOL_CMD_FACTORY_RESET_RSP          (0x8203)
+#define PROTOCOL_CMD_SLEEP_REQ                  (0x0204)
+#define PROTOCOL_CMD_SLEEP_RSP                  (0x8204)
 
 // Spec
 #define PROTOCOL_CMD_PROP_CHANGE_REPORT         (0x0301)

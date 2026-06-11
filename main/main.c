@@ -29,6 +29,8 @@
 
 #include "esp_sleep.h"
 #include "driver/gpio.h"
+#include "driver/rtc_io.h"
+#include "driver/rtc_io.h"
 
 #define _USE_MATH_DEFINES
 #include <math.h>
@@ -757,6 +759,43 @@ static void system_reset(int event, void *params)
     esp_restart();
 }
 
+#define WAKEUP_GPIO GPIO_NUM_4
+
+
+/**
+ * @brief 使ESP32-S3进入深度睡眠，并由GPIO4低电平唤醒
+ * 
+ * 配置说明：
+ * - GPIO4设置为输入，并使能内部上拉电阻（外部按键接GND，按下时产生低电平）
+ * - 唤醒条件：GPIO4检测到低电平
+ * - GPIO2不可用作EXT1低电平唤醒（ESP32-S3已知问题）
+ * 
+ * 注意：唤醒后芯片会完全复位，程序从app_main()开始运行。
+ */
+void enter_deep_sleep_wakeup_by_io2(void)
+{
+    gpio_reset_pin(WAKEUP_GPIO);
+
+    rtc_gpio_init(WAKEUP_GPIO);
+    rtc_gpio_set_direction(WAKEUP_GPIO, RTC_GPIO_MODE_INPUT_ONLY);
+    rtc_gpio_pullup_en(WAKEUP_GPIO);
+    rtc_gpio_pulldown_dis(WAKEUP_GPIO);
+
+    esp_sleep_enable_ext1_wakeup(1ULL << WAKEUP_GPIO, ESP_EXT1_WAKEUP_ANY_LOW);
+
+    rtc_gpio_hold_en(WAKEUP_GPIO);
+
+    esp_deep_sleep_start();
+}
+
+void enter_deep_sleep(void)
+{
+    // 关机US673
+    cias_us673_power_off();
+
+    enter_deep_sleep_wakeup_by_io2();
+}
+
 // us673 max volume 15
 #define PLAYER_DEFAULT_VOLUME 15
 
@@ -1001,6 +1040,17 @@ extern void botton_init();
 
 void app_main(void)
 {   
+    // 检查是否从deep-sleep唤醒(IO2)
+    esp_sleep_wakeup_cause_t wakeup_reason = esp_sleep_get_wakeup_cause();
+    joyinside_log_info("wakeup reason: %d", wakeup_reason);
+    if (wakeup_reason == ESP_SLEEP_WAKEUP_EXT1) {
+        joyinside_log_info("Wakeup from deep sleep by IO4, power on US673");
+        // 释放 hold，恢复 IO2 为普通数字 GPIO
+        rtc_gpio_hold_dis(WAKEUP_GPIO);
+        rtc_gpio_deinit(WAKEUP_GPIO);
+        cias_us673_power_on();
+    }
+
     joyinside_log_info("Joyinside S3 model version: %s", FIRM_VERSION);
 
     TaskHandle_t main_task_handle = xTaskGetCurrentTaskHandle();
