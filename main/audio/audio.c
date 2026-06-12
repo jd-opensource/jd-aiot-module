@@ -520,6 +520,15 @@ bool app_audio_play_mp3(const char *uri)
     return true;
 }
 
+bool app_audio_stop_mp3()
+{
+    if (_g_audio->mp3) {
+        audio_playback_stop(_g_audio->mp3);
+        return true;
+    }
+    return false;
+}
+
 void app_audio_pcm_out_reset()
 {
     if (!_g_audio || !_g_audio->audio_queue || !_g_audio->pcm_out_event) {
