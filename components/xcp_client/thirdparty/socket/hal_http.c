@@ -119,78 +119,27 @@ static int _http_send_get_header(network_t *network, char *buf, const char *url,
     return 0;
 }
 
-#if 0
-
-static int _http_recv_response(network_t *network, char *buf, char **data_ptr, int *data_len)
-{
-    int len = 0;
-    char *end_ptr;
-    do {
-        int ret = network->read(network, (uint8_t *)buf + len, HTTP_DEFAULT_BUF_SIZE - len, HTTP_DEFAULT_TIMEOUT);
-        if (ret <= 0) {
-            hal_log_err("http read err or timeout, ret(%d)", ret);
-            return -1;
-        }
-        len += ret;
-        buf[len] = 0;
-        hal_log_debug("recv:\n%s", buf);
-        end_ptr = strstr(buf, "\r\n\r\n");
-    } while ((end_ptr == NULL) && (len < HTTP_DEFAULT_BUF_SIZE));
-
-    // while (1) {
-    //     if (len >= HTTP_DEFAULT_BUF_SIZE - 1) {
-    //         hal_log_err("header too large");
-    //         return -1;
-    //     }
-    //     int ret = network->read(network, (uint8_t *)buf + len, HTTP_DEFAULT_BUF_SIZE - len, HTTP_DEFAULT_TIMEOUT);
-    //     if (ret <= 0) {
-    //         hal_log_err("http read err or timeout, ret(%d)", ret);
-    //         return -1;
-    //     }
-    //     len += ret;
-    //     buf[len] = 0;
-    //     hal_log_debug("recv:\n%s", buf);
-    //     end_ptr = strstr(buf, "\r\n\r\n");
-    //     if (end_ptr) {
-    //         // break;
-    //     }
-    // }
-    // hal_log_debug("recv:\n%s", buf);
-
-    if (end_ptr == NULL) {
-        hal_log_err("recv header err, not find \\r\\n\\r\\n");
-        return -1;
-    }
-
-    *end_ptr = 0;
-
-    int response_code = atoi(buf + 9);
-    hal_log_debug("Response code %d", response_code);
-
-    if (response_code < 200 || response_code >= 300)
-        return -1;
-
-    if (data_ptr) {
-        *data_ptr = end_ptr + 4;
-        *data_len = len - (*data_ptr - buf);
-    }
-
-    return 0;
-}
-
-#else
 #include <stdbool.h>
 
-static int _http_recv_response(network_t *network, char *buf, char **data_ptr, int *data_len)
+typedef struct {
+    int response_code;      /* HTTP状态码 */
+    int content_length;     /* Content-Length值，-1表示未指定 */
+    bool connection_close;  /* Connection: close */
+    bool chunked;           /* Transfer-Encoding: chunked */
+    char *body_ptr;         /* buf中body起始位置 */
+    int body_len;           /* 随header已收到的body长度 */
+} http_response_info_t;
+
+static int _http_recv_header(network_t *network, char *buf, http_response_info_t *info)
 {
     int len = 0;
     int ret;
     char *end_ptr = NULL;
 
-    int content_length = -1;
-    bool connection_close = false;
-    bool chunked = false;
+    memset(info, 0, sizeof(*info));
+    info->content_length = -1;
 
+    /* 1. 读取直到 \r\n\r\n（header结束） */
     while (1) {
         if (len >= HTTP_DEFAULT_BUF_SIZE - 1) {
             hal_log_err("header too large");
@@ -208,7 +157,6 @@ static int _http_recv_response(network_t *network, char *buf, char **data_ptr, i
         }
 
         len += ret;
-
         buf[len] = 0;
 
         end_ptr = strstr(buf, "\r\n\r\n");
@@ -219,66 +167,58 @@ static int _http_recv_response(network_t *network, char *buf, char **data_ptr, i
 
     hal_log_debug("recv(%d) header:\n%s", ret, buf);
 
-    // 状态码
-    int response_code = atoi(buf + 9);
+    /* 2. 解析状态码 */
+    info->response_code = atoi(buf + 9);
+    hal_log_debug("response code=%d", info->response_code);
 
-    hal_log_debug("response code=%d", response_code);
-
-    if (response_code < 200 || response_code >= 300) {
+    if (info->response_code < 200 || info->response_code >= 300) {
         return -1;
     }
 
-    /*
-    * 3. 解析Content-Length
-    */
-    char *ptr;
-
-    ptr = strcasestr(buf, "Content-Length:");
+    /* 3. 解析Content-Length */
+    char *ptr = strcasestr(buf, "Content-Length:");
     if (ptr) {
-        content_length = atoi(ptr + strlen("Content-Length:"));
+        info->content_length = atoi(ptr + strlen("Content-Length:"));
     }
 
-    /*
-    * 4. 解析Connection
-    */
+    /* 4. 解析Connection */
     ptr = strcasestr(buf, "Connection:");
     if (ptr && strcasestr(ptr, "close")) {
-        connection_close = true;
+        info->connection_close = true;
     }
 
-    /*
-    * 4.1 解析Transfer-Encoding: chunked
-    */
+    /* 5. 解析Transfer-Encoding: chunked */
     ptr = strcasestr(buf, "Transfer-Encoding:");
     if (ptr && strcasestr(ptr, "chunked")) {
-        chunked = true;
+        info->chunked = true;
     }
 
-    /*
-    * Header结束位置
-    */
-    char *body_ptr = end_ptr + 4;
+    /* 6. 计算已随header收到的body数据 */
+    info->body_ptr = end_ptr + 4;
+    info->body_len = len - (info->body_ptr - buf);
 
-    /*
-    * 已收到的body长度
-    */
-    int body_len = len - (body_ptr - buf);
+    hal_log_debug("content_length=%d, body_len=%d, chunked=%d, close=%d",
+                  info->content_length, info->body_len, info->chunked, info->connection_close);
 
-    hal_log_debug("content_length=%d", content_length);
-    hal_log_debug("already body_len=%d", body_len);
+    return 0;
+}
 
+static int _http_recv_body_into_buf(network_t *network, char *buf, http_response_info_t *info,
+                                    char **data_ptr, int *data_len)
+{
+    char *body_ptr = info->body_ptr;
+    int body_len = info->body_len;
 
-    /*
-    * 5. Content-Length模式
-    */
-    if(content_length >= 0) {
-        if (content_length > HTTP_DEFAULT_BUF_SIZE - (body_ptr - buf) - 1) {
-            hal_log_err("body too large");
+    if (info->content_length >= 0) {
+        if (info->content_length > HTTP_DEFAULT_BUF_SIZE - (body_ptr - buf) - 1) {
+            hal_log_err("body too large (%d), buf only has %d",
+                        info->content_length, HTTP_DEFAULT_BUF_SIZE - (int)(body_ptr - buf) - 1);
             return -1;
         }
 
-        while (body_len < content_length) {
-            ret = network->read(network, (uint8_t *)body_ptr + body_len, content_length - body_len, HTTP_DEFAULT_TIMEOUT);
+        while (body_len < info->content_length) {
+            int ret = network->read(network, (uint8_t *)body_ptr + body_len,
+                                    info->content_length - body_len, HTTP_DEFAULT_TIMEOUT);
             if (ret <= 0) {
                 hal_log_err("read body failed ret = %d", ret);
                 return -1;
@@ -287,54 +227,30 @@ static int _http_recv_response(network_t *network, char *buf, char **data_ptr, i
         }
         body_ptr[body_len] = 0;
 
-        hal_log_debug("recv body:\n%s", body_ptr);
+        hal_log_debug("recv body len=%d", body_len);
 
-        if (data_ptr) {
-            *data_ptr = body_ptr;
-        }
-
-        if (data_len) {
-            *data_len = body_len;
-        }
+        if (data_ptr) *data_ptr = body_ptr;
+        if (data_len) *data_len = body_len;
         return 0;
     }
 
-
-    /*
-    * 6. Connection: close 模式
-    *    HTTP/1.0 默认或显式 Connection: close 都属于此模式。
-    *    body 长度未知，唯一可靠的"结束"信号是 TCP EOF（ret == 0）。
-    *    考虑到底层 read 在不同实现下：
-    *      - ret == 0：对端正常关闭
-    *      - ret  < 0：可能是 socket 错误，也可能仅是接收超时
-    *    对端发完 body 后未必立刻 close，因此 read 超时不应丢弃已读到的 body。
-    *    策略：一旦超时/出错且已经读到过任何 body 数据，视为传输结束；
-    *          否则（一字节都没收到）才认为真正失败。
-    */
-    if (connection_close) {
-
+    if (info->connection_close) {
         while (1) {
-
             if ((body_ptr - buf) + body_len >= HTTP_DEFAULT_BUF_SIZE - 1) {
                 hal_log_err("body buffer full");
                 return -1;
             }
 
-            ret = network->read(network,
+            int ret = network->read(network,
                                 (uint8_t *)body_ptr + body_len,
-                                HTTP_DEFAULT_BUF_SIZE -
-                                (body_ptr - buf) -
-                                body_len - 1,
+                                HTTP_DEFAULT_BUF_SIZE - (body_ptr - buf) - body_len - 1,
                                 HTTP_DEFAULT_TIMEOUT);
 
             if (ret > 0) {
                 body_len += ret;
             } else if (ret == 0) {
-                /* TCP EOF：HTTP 传输正常结束 */
                 break;
             } else {
-                /* 超时或错误：若已经读到过数据，认为传输结束（兼容服务器
-                 * 发完后延迟 close 的场景）；否则视为失败。 */
                 if (body_len > 0) {
                     hal_log_warn("read return %d, treat as end (got %d bytes)", ret, body_len);
                     break;
@@ -346,43 +262,19 @@ static int _http_recv_response(network_t *network, char *buf, char **data_ptr, i
 
         body_ptr[body_len] = 0;
 
-        hal_log_debug("recv body(close):\n%s", body_ptr);
+        hal_log_debug("recv body(close) len=%d", body_len);
 
-        if (data_ptr) {
-            *data_ptr = body_ptr;
-        }
-
-        if (data_len) {
-            *data_len = body_len;
-        }
-
+        if (data_ptr) *data_ptr = body_ptr;
+        if (data_len) *data_len = body_len;
         return 0;
     }
 
-
-    /*
-    * 6.5 Transfer-Encoding: chunked 模式
-    *     在 body 区域原地解码：read_ptr 用于消费已收到的原始数据，
-    *     write_ptr 用于紧凑写入解码后的 body 数据；不足时从网络补读到 read_ptr。
-    */
-    if (chunked) {
-
+    if (info->chunked) {
         int buf_cap = HTTP_DEFAULT_BUF_SIZE - (int)(body_ptr - buf) - 1;
-
-        /* 缓冲区可用区间：[body_ptr, body_ptr + buf_cap)
-         * 已收到的原始数据：[body_ptr, body_ptr + body_len)
-         * read_off：原始数据消费偏移
-         * write_off：解码后写入偏移
-         * raw_end：原始数据当前末尾偏移（之后从网络补读追加到此处）
-         */
         int read_off  = 0;
         int write_off = 0;
         int raw_end   = body_len;
 
-        /* helper 宏：保证 [read_off, raw_end) 至少有 need 字节可读，
-         * 否则从网络补读到 body_ptr + raw_end 处。
-         * 注意：补读不能越过 buf_cap，否则缓冲区溢出。
-         */
         #define ENSURE_AVAILABLE(need)                                                  \
             do {                                                                        \
                 while ((raw_end - read_off) < (need)) {                                 \
@@ -403,13 +295,11 @@ static int _http_recv_response(network_t *network, char *buf, char **data_ptr, i
             } while (0)
 
         while (1) {
-            /* 1) 读取一行 chunk-size（以 \r\n 结尾，可能带 ;chunk-ext） */
             int line_start = read_off;
             int line_end = -1;
             while (1) {
                 ENSURE_AVAILABLE(1);
                 if (body_ptr[read_off] == '\r') {
-                    /* 期望随后是 \n */
                     ENSURE_AVAILABLE(2);
                     if (body_ptr[read_off + 1] == '\n') {
                         line_end = read_off;
@@ -420,7 +310,6 @@ static int _http_recv_response(network_t *network, char *buf, char **data_ptr, i
                 read_off++;
             }
 
-            /* 解析十六进制 chunk-size，截断 chunk-extension */
             char size_buf[24];
             int line_len = line_end - line_start;
             if (line_len <= 0 || line_len >= (int)sizeof(size_buf)) {
@@ -443,9 +332,7 @@ static int _http_recv_response(network_t *network, char *buf, char **data_ptr, i
                 return -1;
             }
 
-            /* 2) chunk_size == 0 表示结束块，后面可能跟 trailer + \r\n，简单跳过到最后的空行 */
             if (chunk_size == 0) {
-                /* 读取并丢弃 trailer 直到遇到空行 \r\n\r\n 形式（即一个空行） */
                 while (1) {
                     int t_start = read_off;
                     int t_end = -1;
@@ -462,15 +349,12 @@ static int _http_recv_response(network_t *network, char *buf, char **data_ptr, i
                         read_off++;
                     }
                     if (t_end == t_start) {
-                        /* 空行，结束 */
                         break;
                     }
-                    /* 否则是 trailer 行，丢弃 */
                 }
                 break;
             }
 
-            /* 3) 把 chunk 数据搬运到 write_off 处 */
             int remain = chunk_size;
             if (write_off + chunk_size > buf_cap) {
                 hal_log_err("chunked body too large");
@@ -481,15 +365,12 @@ static int _http_recv_response(network_t *network, char *buf, char **data_ptr, i
                 ENSURE_AVAILABLE(1);
                 int avail = raw_end - read_off;
                 int copy_len = avail < remain ? avail : remain;
-                /* 由于 read_off >= write_off 始终成立（解码后的总是 <= 原始数据），
-                 * memmove 是安全的，使用 memmove 防御性更强 */
                 memmove(body_ptr + write_off, body_ptr + read_off, copy_len);
                 read_off  += copy_len;
                 write_off += copy_len;
                 remain    -= copy_len;
             }
 
-            /* 4) 跳过 chunk 数据后的 \r\n */
             ENSURE_AVAILABLE(2);
             if (body_ptr[read_off] != '\r' || body_ptr[read_off + 1] != '\n') {
                 hal_log_err("invalid chunk trailer");
@@ -505,50 +386,34 @@ static int _http_recv_response(network_t *network, char *buf, char **data_ptr, i
 
         hal_log_debug("recv body(chunked) len=%d", body_len);
 
-        if (data_ptr) {
-            *data_ptr = body_ptr;
-        }
-
-        if (data_len) {
-            *data_len = body_len;
-        }
-
+        if (data_ptr) *data_ptr = body_ptr;
+        if (data_len) *data_len = body_len;
         return 0;
     }
 
-
-    /*
-    * 7. 未声明任何分帧模式
-    *    按 RFC 7230 §3.3.3，没有 Content-Length 也没有 chunked 时，
-    *    响应 body 的长度由"连接关闭"来界定（HTTP/1.0 默认行为）。
-    *    因此按 Connection: close 模式处理。
-    */
     hal_log_warn("no length/chunked/close header, fallback to read-until-eof");
 
     while (1) {
-
         if ((body_ptr - buf) + body_len >= HTTP_DEFAULT_BUF_SIZE - 1) {
             hal_log_err("body buffer full");
             return -1;
         }
 
-        ret = network->read(network,
+        int r = network->read(network,
                             (uint8_t *)body_ptr + body_len,
-                            HTTP_DEFAULT_BUF_SIZE -
-                            (body_ptr - buf) -
-                            body_len - 1,
+                            HTTP_DEFAULT_BUF_SIZE - (body_ptr - buf) - body_len - 1,
                             HTTP_DEFAULT_TIMEOUT);
 
-        if (ret > 0) {
-            body_len += ret;
-        } else if (ret == 0) {
+        if (r > 0) {
+            body_len += r;
+        } else if (r == 0) {
             break;
         } else {
             if (body_len > 0) {
-                hal_log_warn("read return %d, treat as end (got %d bytes)", ret, body_len);
+                hal_log_warn("read return %d, treat as end (got %d bytes)", r, body_len);
                 break;
             }
-            hal_log_err("read body failed ret=%d", ret);
+            hal_log_err("read body failed ret=%d", r);
             return -1;
         }
     }
@@ -556,20 +421,12 @@ static int _http_recv_response(network_t *network, char *buf, char **data_ptr, i
     body_ptr[body_len] = 0;
 
     hal_log_debug("recv body(fallback):\n%s", body_ptr);
+    hal_log_debug("recv body(fallback) len=%d", body_len);
 
-    if (data_ptr) {
-        *data_ptr = body_ptr;
-    }
-
-    if (data_len) {
-        *data_len = body_len;
-    }
-
+    if (data_ptr) *data_ptr = body_ptr;
+    if (data_len) *data_len = body_len;
     return 0;
-
 }
-
-#endif
 
 int hal_http_upload(const char *url, int opt_port, int content_length, hal_http_send_cb_t send_cb, void *param)
 {
@@ -607,7 +464,12 @@ int hal_http_upload(const char *url, int opt_port, int content_length, hal_http_
         }
     }
 
-    ret = _http_recv_response(network, buf, NULL, NULL);
+    http_response_info_t resp_info;
+    ret = _http_recv_header(network, buf, &resp_info);
+    if (ret != 0)
+        goto exit;
+
+    ret = 0;
 
 exit:
     free(buf);
@@ -634,19 +496,19 @@ int hal_http_download(const char *url, int opt_port, int offset, int size, hal_h
     if (ret != 0)
         goto exit;
 
-    char *data_ptr;
-    int len;
-    ret = _http_recv_response(network, buf, &data_ptr, &len);
+    /* 只接收并解析HTTP头部 */
+    http_response_info_t resp_info;
+    ret = _http_recv_header(network, buf, &resp_info);
     if (ret != 0)
         goto exit;
 
-    char *tmp_ptr = strstr(buf, CONTENT_LENGTH);
-    if (tmp_ptr == NULL) {
-        hal_log_err("not find radical Content-Length");
+    /* 解析Content-Length */
+    if (resp_info.content_length < 0) {
+        hal_log_err("not find Content-Length in response header");
         ret = -1;
         goto exit;
     }
-    int content_len = atoi(tmp_ptr + sizeof(CONTENT_LENGTH) - 1);
+    int content_len = resp_info.content_length;
     if (size > 0 && content_len + offset != size) {
         hal_log_err("recv Content-Length(%d) offset(%d) not match want(%d)", content_len, offset, size);
         ret = -1;
@@ -654,8 +516,9 @@ int hal_http_download(const char *url, int opt_port, int offset, int size, hal_h
     }
     hal_log_debug("content_len = %d", content_len);
 
+    /* 解析Content-Range（带offset的断点续传请求） */
     if (offset >= 0) {
-        tmp_ptr = strstr(buf, CONTENT_RANGE);
+        char *tmp_ptr = strcasestr(buf, CONTENT_RANGE);
         if (tmp_ptr == NULL) {
             hal_log_err("not find radical Content-Range, when offset(%d)", offset);
             ret = -1;
@@ -674,28 +537,28 @@ int hal_http_download(const char *url, int opt_port, int offset, int size, hal_h
         offset = 0;
 
     int user_ret = 0;
-    if (len > 0) {
-        user_ret = recv_cb(param, (uint8_t *)data_ptr, len, offset, content_len);
+
+    if (resp_info.body_len > 0) {
+        user_ret = recv_cb(param, (uint8_t *)resp_info.body_ptr, resp_info.body_len, offset, content_len);
         if (user_ret != 0) {
-            hal_log_err(" recv_cb error, exit download!");
+            hal_log_err("recv_cb error, exit download!");
             ret = -1;
             goto exit;
         }
-        offset += len;
-        size -= len;
+        offset += resp_info.body_len;
+        size -= resp_info.body_len;
     }
 
     while (!user_ret && size > 0) {
-        ret = network->read(network, (uint8_t *)buf, HTTP_DEFAULT_BUF_SIZE, HTTP_DEFAULT_TIMEOUT*3); //try 15s to read
+        ret = network->read(network, (uint8_t *)buf, HTTP_DEFAULT_BUF_SIZE, HTTP_DEFAULT_TIMEOUT * 3);
         if (ret <= 0) {
-            //if (ret == 0) continue;
             hal_log_debug("network read ret(%d), break", ret);
             ret = -1;
             goto exit;
         }
         user_ret = recv_cb(param, (uint8_t *)buf, ret, offset, content_len);
         if (user_ret != 0) {
-            hal_log_err(" recv_cb error, exit download!");
+            hal_log_err("recv_cb error, exit download!");
             ret = -1;
             goto exit;
         }
@@ -712,7 +575,6 @@ exit:
     return ret;
 }
 
-// 新增：自定义HTTP请求接口的辅助函数
 static int _http_send_custom_header(network_t *network, char *buf, const char *method,
                                    const char *url, const char *headers, int content_len)
 {
@@ -799,29 +661,22 @@ int hal_http_request(const char *method, const char *url, int opt_port,
         }
     }
 
-    /*
-    * 接收并解析整个响应：_http_recv_response 已根据响应头自动选择
-    *   - Content-Length      ：读满指定长度后返回
-    *   - Transfer-Encoding   : chunked：解码后紧凑放入 buf
-    *   - Connection: close   ：读到 TCP EOF 才返回
-    * 返回时 data_ptr/len 已是完整 body。
-    */
-    char *data_ptr = NULL;
-    int len = 0;
-    ret = _http_recv_response(network, buf, &data_ptr, &len);
+    http_response_info_t resp_info;
+    ret = _http_recv_header(network, buf, &resp_info);
     if (ret != 0)
         goto exit;
 
-    /* 没有回调函数时直接成功返回 */
+    char *data_ptr = NULL;
+    int len = 0;
+    ret = _http_recv_body_into_buf(network, buf, &resp_info, &data_ptr, &len);
+    if (ret != 0)
+        goto exit;
+
     if (recv_cb == NULL) {
         ret = 0;
         goto exit;
     }
 
-    /*
-    * 将完整 body 一次性回调给上层。
-    * 回调 total 字段约定为 body 总长度（== len）。
-    */
     if (len > 0) {
         int user_ret = recv_cb(param, (uint8_t *)data_ptr, len, 0, len);
         if (user_ret != 0) {
