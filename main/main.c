@@ -62,6 +62,7 @@
 
 #include "version.h"
 
+#include "prox_wakeup_udp.h"
 
 #define AIOT_PID 14776067
 
@@ -1348,6 +1349,8 @@ void app_main(void)
     opus_init();
     uart_init();
     uart_handler();
+    
+    prox_wakeup_udp_init();
 
 #if 0
     while(1) {

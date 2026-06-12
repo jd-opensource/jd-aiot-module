@@ -45,6 +45,9 @@ idf_component_register(
         "opus_encodec_decodec.c"
         "task_monitor.c"
         "audio/audio.c"
+        "prox_wakeup/udp/prox_wakeup_udp.c"
+        "prox_wakeup/udp/prox_wakeup_udp_dev.c"
+        "prox_wakeup/mic/prox_wakeup_mic.c"
         ${_SRCS}
     INCLUDE_DIRS
         "./"
@@ -57,4 +60,6 @@ idf_component_register(
         "./hardware"
         "./audio"
         "../third_party/images"
+        "./prox_wakeup/mic/"
+        "./prox_wakeup/udp/"
 )

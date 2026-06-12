@@ -38,6 +38,10 @@
 
 #include "opus_encodec_decodec.h"
 
+#include "wifi_manager.h"
+#include "prox_wakeup_udp.h"
+#include "prox_wakeup_mic.h"
+
 typedef struct {
     esp_afe_sr_iface_t *w_afe_iface;
     esp_afe_sr_data_t *w_afe_data;
@@ -169,6 +173,7 @@ void feed_Task(void *arg)
             //joyinside_log_debug(">>>>>>wakeup ....");
             ret = board_input_data(w_buff, w_audio_chunksize * sizeof(int16_t) * w_nch);
             if (ret == ESP_OK) {
+                prox_wakeup_mic_update_volume(w_buff, (w_audio_chunksize * w_nch), w_nch);
                 ret = _g_afe->w_afe_iface->feed(_g_afe->w_afe_data, w_buff);
                 if ( ret < (w_audio_chunksize)) {
                     vTaskDelay(pdMS_TO_TICKS(20*10));
@@ -207,6 +212,16 @@ void feed_Task(void *arg)
     vTaskDelete(NULL);
 }
 
+static void wakeup_det_result_cb(bool need_wakeup)
+{
+    joyinside_log_info("wakeup result:%d\n", need_wakeup);
+    if (need_wakeup) {
+        if (_g_afe->status_cb) {
+            _g_afe->status_cb(AFE_STATUS_VAD_WAKEUPE, _g_afe->user_ptr);
+        } 
+    }
+}
+
 void w_detect_Task(void *arg)
 {
     esp_afe_sr_iface_t *afe_iface = _g_afe->w_afe_iface;
@@ -230,14 +245,19 @@ void w_detect_Task(void *arg)
         //board_output_data(res->data, res->data_size);
         if (res->wakeup_state == WAKENET_DETECTED) {
             joyinside_log_info("wakeword detected\n");
-            #if 0
-            set_capture_status(1);
-            opus_encode_pcm_reset();
-            #endif
-            
-            if (_g_afe->status_cb) {
-                _g_afe->status_cb(AFE_STATUS_VAD_WAKEUPE, _g_afe->user_ptr);
-            }            
+            if (wifi_manager_is_connected()) {
+                prox_wakeup_udp_set_local_rsm(PROX_DEV_TYPE_S3_MODULE, true, prox_wakeup_mic_get_fixed_rsm());
+                prox_wakeup_udp_start_det_window(wakeup_det_result_cb);
+            } else {
+                #if 0
+                set_capture_status(1);
+                opus_encode_pcm_reset();
+                #endif
+                
+                if (_g_afe->status_cb) {
+                    _g_afe->status_cb(AFE_STATUS_VAD_WAKEUPE, _g_afe->user_ptr);
+                }       
+            }     
         } else {
             //joyinside_log_debug(">>>>>>>");
         }
