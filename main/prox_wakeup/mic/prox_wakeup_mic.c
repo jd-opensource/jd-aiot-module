@@ -135,7 +135,7 @@ static float get_ave_vol(float *vol, uint8_t len)
 
 static float get_fitting_rms(float rms)
 {
-    double result = 59000.0f * rms  - 318.53;    //y = 0.59x - 318.53, 这里x乘以100000放大十万倍
+    double result = 188000.0f * rms  - 2109.82;    //y = 1.88 * x - 2109.82, 这里x乘以100000放大十万倍
     return (float)result;
 }
 

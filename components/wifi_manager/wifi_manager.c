@@ -180,8 +180,6 @@ joyinside_err_t wifi_manager_init(void)
 
 void wifi_manager_stop(void)
 {
-    // 先停止扫描并释放扫描资源（规约12）
-    wifi_manager_stop_scan();
     joyinside_log_info("wifi_manager_stop");
     esp_event_handler_unregister(WIFI_EVENT, ESP_EVENT_ANY_ID, &wifi_event_handler);
     esp_event_handler_unregister(IP_EVENT, IP_EVENT_STA_GOT_IP, &wifi_event_handler);
@@ -191,6 +189,11 @@ void wifi_manager_stop(void)
 void wifi_manager_deinit(void)
 {
     joyinside_log_info("Deinit WiFi Manager");
+
+        
+    // 先停止扫描并释放扫描资源（规约12）
+    wifi_manager_stop_scan();
+
     wifi_manager_stop();
     esp_wifi_deinit();
 }

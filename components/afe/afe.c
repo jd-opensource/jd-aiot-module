@@ -37,7 +37,6 @@
 #include "esp_heap_caps.h"
 
 #include "opus_encodec_decodec.h"
-#include "protocol.h"
 
 #include "wifi_manager.h"
 #include "prox_wakeup_udp.h"
@@ -68,7 +67,6 @@ typedef struct {
 static afe_data_t *_g_afe = NULL;
 
 extern bool multi_dialogue_is_enable();
-extern bool get_chat_status();
 
 int get_capture_status()
 {
@@ -85,25 +83,15 @@ void set_capture_status(uint16_t capture)
     if (_g_afe->enable == 0) {
         //Just record the capture status
         return;
-    }
-    if (multi_dialogue_is_enable()) {    
-        if (capture) {
-            xEventGroupClearBits(_g_afe->afe_event, AFE_EVENT_WAKEUP_BIT);
-            xEventGroupSetBits(_g_afe->afe_event, AFE_EVENT_VOICE_BIT);
-        } else {
-            //capture is false, need to check
-            xEventGroupSetBits(_g_afe->afe_event, AFE_EVENT_WAKEUP_BIT);
-            //capture stop
-            xEventGroupClearBits(_g_afe->afe_event, AFE_EVENT_VOICE_BIT);
-        }
+    }    
+    if (capture) {
+        xEventGroupClearBits(_g_afe->afe_event, AFE_EVENT_WAKEUP_BIT);
+        xEventGroupSetBits(_g_afe->afe_event, AFE_EVENT_VOICE_BIT);
     } else {
-        if (get_chat_status()) {
-            if (capture) {
-                protocol_write_talk_status(UART_CHAT_INPUT);
-            } else {
-                protocol_write_talk_status(UART_CHAT_OUTPUT);
-            }
-        }
+        //capture is false, need to check
+        xEventGroupSetBits(_g_afe->afe_event, AFE_EVENT_WAKEUP_BIT);
+        //capture stop
+        xEventGroupClearBits(_g_afe->afe_event, AFE_EVENT_VOICE_BIT);
     }
 }
 

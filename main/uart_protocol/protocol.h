@@ -95,9 +95,6 @@
 #define PROTOCOL_CMD_AUDIO_ENABLE_NOTIFY_REQ    (0x040c)
 #define PROTOCOL_CMD_AUDIO_ENABLE_NOTIFY_RES    (0x840c)
 
-#define PROTOCOL_CMD_VOL_CHANGE_NOTIFY_REQ      (0x040D)
-#define PROTOCOL_CMD_VOL_CHANGE_NOTIFY_RSP      (0x840D)
-
 #define PROTOCOL_CMD_TEXT2SPEECH_REQ            (0x040E)
 #define PROTOCOL_CMD_TEXT2SPEECH_RSP            (0x840E)
 
@@ -141,19 +138,10 @@ void protocol_write_model_status(uint8_t *data, uint16_t len, void *user_data);
 
 void protocol_read_ota_start(uint8_t *data, uint16_t len, void *user_data);
 
-typedef enum {
-    UART_CHAT_OVER,
-    UART_CHAT_START,
-    UART_CHAT_INPUT,
-    UART_CHAT_OUTPUT,
-}uart_chat_status_t;
-
-void protocol_write_talk_status(uart_chat_status_t state);
+void protocol_write_talk_status(uint8_t *data, uint16_t len, void *user_data);
 
 void protocol_write_tts_sentence(uint8_t *data, uint16_t len, void *user_data);
 
 void protocol_write_audio_enable_notify(bool mute);
-
-void protocol_write_vol_change_notify();
 
 #endif

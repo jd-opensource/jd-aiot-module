@@ -238,7 +238,7 @@ static void e_chat_exit_func(cJSON *eventData_obj)
 
 static void e_call_end_func(cJSON *eventData_obj)
 {
-    set_event(JOYINSIDE_CLOUD_CHAT_EXIT);
+
 }
 
 const static process_table_t event_process_table[] = {

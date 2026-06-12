@@ -917,7 +917,6 @@ void protocol_prop_write(const char *id, xiot_query_write_prop_params_t *write_p
                 uint8_t volume = (uint8_t)val->i;
                 joyinside_log_debug(">>>>Set vol: %d", volume);
                 joyinside_set_vol(volume);
-                protocol_write_vol_change_notify();
                 protocol_prop_change_speaker_vol(volume);
             } else if (info->piid == AC_PIID_AUDIO_ENABLE) {
                 bool enable = (bool)val->u;
