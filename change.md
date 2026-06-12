@@ -1,3 +1,8 @@
+1.5.3
+1. fix the audio speed when the device in poor network
+2. fix the factory test some bugs
+3. fix some othe bugs
+
 1.5.2
 1. fix the dialogue start and stop not notify the mcu error
 2. fix wifi factory scan failed; wifi manager has not been init
