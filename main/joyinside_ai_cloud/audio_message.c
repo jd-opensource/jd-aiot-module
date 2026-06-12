@@ -284,6 +284,62 @@ int audio_text_to_speech(audio_message_t *msg, char *text)
     return ret;
 }
 
+int audio_message_book_play(audio_message_t *msg, char *bookid, char *chapterid)
+{
+      if ( !msg ) {
+        return -1;
+    }
+    char *json_str = (char *)heap_caps_malloc(256+strlen(text), MALLOC_CAP_SPIRAM);
+    if (!json_str) {
+        return -1;
+    }
+        
+    snprintf((char *)json_str, 256+strlen(text),
+                "{\"mid\":\"%s\",\"contentType\":\"AUDIO_BOOK\","
+                    "\"content\":{\"eventType\":\"AUDIO_BOOK_PLAY\","
+                    "\"eventData\": {\"bookId\":\"%s\",\"chapterId\":\"%s\"}}}",
+            msg->mid, bookid, chapterid);
+    printf("audio_message_mp3_play: %s\n", json_str);
+    int ret = joyinside_ws_write_text(json_str, strlen((char *)json_str));
+    if (ret != 0) {
+        joyinside_log_err("Failed to send WebSocket message: %d", ret);
+        ret = -1;
+    } else {
+        ret = 0;
+    }
+    heap_caps_free(json_str);
+
+    return ret;
+}
+
+int audio_message_book_stop(audio_message_t *msg, char *bookid, char *chapterid, int progress, bool finish)
+{
+      if ( !msg ) {
+        return -1;
+    }
+    char *json_str = (char *)heap_caps_malloc(256+strlen(text), MALLOC_CAP_SPIRAM);
+    if (!json_str) {
+        return -1;
+    }
+        
+    snprintf((char *)json_str, 256+strlen(text),
+                "{\"mid\":\"%s\",\"contentType\":\"AUDIO_BOOK\","
+                    "\"content\":{\"eventType\":\"AUDIO_BOOK_STOP\","
+                    "\"eventData\": {\"bookId\":\"%s\",\"chapterId\":\"%s\",\"progress\":\"%d\", \"finish\":%s}}}",
+            msg->mid, bookid, chapterid, progress, finish?"true":"false");
+    printf("audio_message_mp3_play: %s\n", json_str);
+    int ret = joyinside_ws_write_text(json_str, strlen((char *)json_str));
+    if (ret != 0) {
+        joyinside_log_err("Failed to send WebSocket message: %d", ret);
+        ret = -1;
+    } else {
+        ret = 0;
+    }
+    heap_caps_free(json_str);
+
+    return ret;
+}
+
 
 void audio_message_reset(audio_message_t *msg)
 {
@@ -296,3 +352,4 @@ void audio_message_free(audio_message_t *msg) {
         heap_caps_free(msg);
     }
 }
+
