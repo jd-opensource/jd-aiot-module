@@ -111,23 +111,28 @@ static void opus_task(void *arg)
         //joyinside_log_debug(">>opus task running.");
 
         if (bits & OPUS_DECODEC_EVENT_ID) {
-            if (_g_opus->decode_mutex && xSemaphoreTake(_g_opus->decode_mutex, portMAX_DELAY) == pdTRUE) { 
-                memset(opus, 0x00, OPUS_FRAME_MAX);
-                ret = uxQueueMessagesWaiting(_g_opus->opus_decodec_queue);
-                if ( ret > 0) {
-                    //joyinside_log_debug("> opus decodec queue count: %d", ret);
-                    if (xQueueReceive(_g_opus->opus_decodec_queue, opus, 0) == pdPASS) {
-                        memset(buff, 0x00, DECODEC_FRAME_SIZE);
-                        int opus_len = *(int *)opus;
+            memset(opus, 0x00, OPUS_FRAME_MAX);
+            ret = uxQueueMessagesWaiting(_g_opus->opus_decodec_queue);
+            if ( ret > 0) {
+                //joyinside_log_debug("> opus decodec queue count: %d", ret);
+                if (xQueueReceive(_g_opus->opus_decodec_queue, opus, 0) == pdPASS) {
+                    memset(buff, 0x00, DECODEC_FRAME_SIZE);
+                    int opus_len = *(int *)opus;
+                    //joyinside_log_debug("decode_mutex ....: %d", opus_len);
+                    if (_g_opus->decode_mutex && xSemaphoreTake(_g_opus->decode_mutex, portMAX_DELAY) == pdTRUE) {             
                         if (opus_decode(_g_opus->decoder, opus+sizeof(int), opus_len, buff, DECODEC_FRAME_SIZE, 0) > 0) {
                             app_audio_play((uint8_t *)buff, DECODEC_FRAME_SIZE);
+                            #if 0
+                            xQueueSend(_global_player->pcm_out_queue, buff, pdMS_TO_TICKS(200));
+                            xEventGroupSetBits(_global_player->player_event, PCM_OUT_EVENT_ID);
+                            #endif
                         }
-                        //joyinside_log_debug("opus_decoder_len end: %d", opus_len);
+                        xSemaphoreGive(_g_opus->decode_mutex);
                     }
-                } else {
-                    xEventGroupClearBits(_g_opus->event, OPUS_DECODEC_EVENT_ID);
+                    //joyinside_log_debug("opus_decoder_len end: %d", opus_len);
                 }
-                xSemaphoreGive(_g_opus->decode_mutex);
+            } else {
+                xEventGroupClearBits(_g_opus->event, OPUS_DECODEC_EVENT_ID);
             }
         }
 
@@ -235,16 +240,18 @@ void opus_decodec_reset()
         return;
     }
     xEventGroupClearBits(_g_opus->event, OPUS_DECODEC_EVENT_ID);
+    while (xQueueReceive(_g_opus->opus_decodec_queue, opus, 0) == pdPASS) {
+        //Donothing, drop the frames.
+    }
+    heap_caps_free(opus);
+    //joyinside_log_debug(">>>>>>>wait reset");
     if (_g_opus->decode_mutex && (xSemaphoreTake(_g_opus->decode_mutex, portMAX_DELAY) == pdTRUE)) { 
-        while (xQueueReceive(_g_opus->opus_decodec_queue, opus, 0) == pdPASS) {
-            //Donothing, drop the frames.
-        }
         if (_g_opus->decoder) {
             opus_decoder_ctl(_g_opus->decoder, OPUS_RESET_STATE);
         }
         xSemaphoreGive(_g_opus->decode_mutex);
+        joyinside_log_debug(">>>>>>>wait release.");
     }
-    heap_caps_free(opus);
     //joyinside_log_debug(">>>>>>>wait reset end");
     return;
 }
@@ -359,7 +366,7 @@ int opus_init()
     _g_opus->running = 1;
 
     ret = xTaskCreatePinnedToCoreWithCaps(opus_task, "opus", 
-            128 * 1024, NULL, 15, &_g_opus->opus_task_handle, 0, MALLOC_CAP_SPIRAM);
+            128 * 1024, NULL, 12, &_g_opus->opus_task_handle, 0, MALLOC_CAP_SPIRAM);
     if ( ret != pdPASS || _g_opus->opus_task_handle == NULL) {
         joyinside_log_err("Create opus decode task error.");
         ret = JOYINSIDE_ERR_FAIL;
