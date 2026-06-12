@@ -528,7 +528,7 @@ static void joyinside_ws_data_process(esp_websocket_event_data_t *data)
         joyinside_log_info("Recv the ping frame.");
         break;
     case WS_TRANSPORT_OPCODES_PONG: //0x0A: //pong
-        joyinside_log_info("Recv the pong frame.");
+        //joyinside_log_info("Recv the pong frame.");
         break;
     case 0x08://close
         joyinside_log_info("Recv the joyinside close frame.");
