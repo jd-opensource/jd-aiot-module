@@ -498,6 +498,7 @@ static void system_event_handler(void *handler_args, esp_event_base_t base, int3
         break;
         case SYSTEM_EVENT_WIFI_CONNECTED:
             init_ntp();
+            event_manager_post_event(SYSTEM_EVENT_STOP_BLE_PROV, NULL, 0, portMAX_DELAY);
             set_system_status(SYSTEM_STATUS_CONFIGED_WIFIED_AND_INIT);
         break;
         case SYSTEM_EVENT_WIFI_CONNECT_FAILED:
@@ -557,7 +558,7 @@ static void system_event_handler(void *handler_args, esp_event_base_t base, int3
                 }
 
                 protocol_req_notify_all();
-                event_manager_post_event(SYSTEM_EVENT_STOP_BLE_PROV, NULL, 0, portMAX_DELAY);
+                // event_manager_post_event(SYSTEM_EVENT_STOP_BLE_PROV, NULL, 0, portMAX_DELAY);
             }
         break;
         case SYSTEM_EVENT_XIOT_CLOUD_DISCONNECTED:
