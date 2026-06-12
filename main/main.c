@@ -173,6 +173,8 @@ void set_chat_status(bool chat)
         return;
     }
     _global->chat = chat;
+    protocol_write_talk_status(chat);
+
     if (chat) {
         set_capture_status(1);
     } else {
@@ -182,7 +184,7 @@ void set_chat_status(bool chat)
         //Clear the output data
         app_audio_play_reset();
     }
-    protocol_write_talk_status(NULL, 0, NULL);
+    
 }
 
 static void chat_timeout(joyinside_timer_t *timer, void *param)
@@ -1182,9 +1184,11 @@ void joyinside_cloud_event(int state, void *usr_ptr)
     case JOYINSIDE_CLOUD_CHAT_ASR:
     break;
     case JOYINISDE_CLOUD_CHAT_ASR_FINAL:
-        app_audio_asr_prompt();
-        if (!multi_dialogue_is_enable()) {
-            set_capture_status(0);
+        if (get_chat_status()) {
+            app_audio_asr_prompt();
+            if (!multi_dialogue_is_enable()) {
+                set_capture_status(0);
+            }
         }
         break;
     default:

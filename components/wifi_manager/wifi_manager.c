@@ -191,11 +191,6 @@ void wifi_manager_stop(void)
 void wifi_manager_deinit(void)
 {
     joyinside_log_info("Deinit WiFi Manager");
-
-        
-    // 先停止扫描并释放扫描资源（规约12）
-    wifi_manager_stop_scan();
-
     wifi_manager_stop();
 
     esp_wifi_deinit();

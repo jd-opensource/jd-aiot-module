@@ -186,11 +186,21 @@ static esp_err_t audio_io_write_cb(uint8_t *data, int data_size, void *ctx)
     static uint64_t _g_time = 0;
     uint64_t t = joyinside_get_tick_ms();
     if (_g_time != 0 && t - _g_time > 20) {
-        joyinside_log_debug(">>>board_output_data: %llu", t - _g_time);
+        //joyinside_log_debug(">>>board_output_data: %llu", );
+        elastic_pcm_buffer_status_t status = elastic_pcm_buffer_get_status(_g_audio->ebuffer);
+        joyinside_log_debug("audio output %llu: elastic level=%u/%u state=%s prefill=%s speed=%.2fx underflow=%" PRIu32 " overflow=%" PRIu32,
+                t - _g_time, 
+                (unsigned)status.level,
+                (unsigned)status.capacity,
+                elastic_pcm_buffer_state_to_string(status.state),
+                status.prefill_mode ? "yes" : "no",
+                status.recommended_speed,
+                status.underflow_count,
+                status.overflow_count);
     }
     _g_time = t;
     #endif
-    //joyinside_log_debug(">>>>>>>>>audio feed data len: %d", data_size);
+    //joyinside_log_debug(">>>>>>>>>audio output data len: %d", data_size);
     return board_output_data((int16_t *)data, data_size);    
 }
 
@@ -364,13 +374,13 @@ int audio_init()
 
     #if 1
     e_cfg.capacity = 32;
-    e_cfg.start_watermark = 10;    //300ms
-    e_cfg.low_watermark = 5;      //100ms
-    e_cfg.high_watermark = 15;    //500ms
-    e_cfg.target_watermark = 8;   //200ms
+    e_cfg.start_watermark = 20;    //300ms
+    e_cfg.low_watermark = 6;      //100ms
+    e_cfg.high_watermark = 25;    //500ms
+    e_cfg.target_watermark = 15;   //200ms
     e_cfg.min_speed = 0.88f;
     e_cfg.normal_speed = 1.00f;
-    e_cfg.max_speed = 1.12f;
+    e_cfg.max_speed = 1.25f;
     #endif
 
     _g_audio->ebuffer = elastic_pcm_buffer_create(&e_cfg);
@@ -538,9 +548,17 @@ void app_audio_record_reset()
 void app_audio_play_reset()
 {
 #ifdef USE_AUDIO_AUTO_SPEED
-    if (_g_audio && _g_audio->ebuffer)   
+    if (_g_audio && _g_audio->ebuffer) {
         elastic_pcm_buffer_flush(_g_audio->ebuffer);
+        elastic_pcm_buffer_session_end(_g_audio->ebuffer, ELASTIC_PCM_BUFFER_STOP_MODE_DISCARD);
+    }
 #endif
+    
     opus_decodec_reset();
     app_audio_pcm_out_reset();
+#ifdef USE_AUDIO_AUTO_SPEED
+    if (_g_audio && _g_audio->ebuffer) {
+        elastic_pcm_buffer_session_begin(_g_audio->ebuffer);
+    }
+#endif
 }
