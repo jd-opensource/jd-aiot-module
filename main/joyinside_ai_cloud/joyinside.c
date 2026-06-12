@@ -85,6 +85,7 @@ extern void set_chat_timer(bool value);
 #define T_AGENT                 "AGENT"
 #define T_ACTIVITY              "ACTIVITY"
 #define T_PONG                  "PONG"
+#define T_BOOK                  "AUDIO_BOOK"
 
 #define ET_D_CFG_BOT            "CFG_BOT_EVENT"
 #define ET_D_CHAT_UPDATED       "SERVER_VOICE_CHAT_UPDATED"
@@ -251,7 +252,7 @@ const static process_table_t event_process_table[] = {
     {ET_D_COMPLETE,             e_complete_func},
     {ET_D_INTERRUPTED,          e_interrupted_func},
     {ET_D_VOICE_CHAT_EXIT,      e_chat_exit_func},
-    {ET_D_CALL_INTENT_END,      e_call_end_func}
+    {ET_D_CALL_INTENT_END,      e_call_end_func},
 };
 
 static void d_event_func(cJSON *content_obj)
@@ -360,6 +361,148 @@ static void d_pong_func(cJSON *content)
 {
 }
 
+#define ET_B_PLAY   "AUDIO_BOOK_PLAY"
+#define ET_B_STOP   "AUDIO_BOOK_STOP"
+#define ET_B_PANG   "AUDIO_BOOK_PANG"
+
+static void b_play_func(cJSON *eventData_obj)
+{
+    if (!eventData_obj) {
+        return;
+    }
+
+    cJSON *id_obj = cJSON_GetObjectItem(eventData_obj, "bookId");
+    if (!id_obj || !cJSON_IsString(id_obj) || id_obj->valuestring == NULL) {
+        joyinside_log_warn("The bookId is empty.");
+        return;
+    }
+
+    cJSON *name_obj = cJSON_GetObjectItem(eventData_obj, "bookName");
+    if (!name_obj || !cJSON_IsString(name_obj) || name_obj->valuestring == NULL) {
+        joyinside_log_warn("The bookName is empty.");
+        return;
+    }
+
+    cJSON *chapter_obj = cJSON_GetObjectItem(eventData_obj, "chapter");
+    if (!chapter_obj || !cJSON_IsString(chapter_obj) || chapter_obj->valuestring == NULL) {
+        joyinside_log_warn("The chapter is empty.");
+        return;
+    }
+
+    cJSON *chapter_id_obj = cJSON_GetObjectItem(eventData_obj, "chapterId");
+    if (!chapter_id_obj || !cJSON_IsString(chapter_id_obj) || chapter_id_obj->valuestring == NULL) {
+        joyinside_log_warn("The chapter id is empty.");
+        return;
+    }
+
+    cJSON *chapter_name_obj = cJSON_GetObjectItem(eventData_obj, "chapterName");
+    if (!chapter_name_obj || !cJSON_IsString(chapter_name_obj) || chapter_name_obj->valuestring == NULL) {
+        joyinside_log_warn("The chapter name is empty.");
+        return;
+    }
+
+    cJSON *progress_obj = cJSON_GetObjectItem(eventData_obj, "progress");
+    if (!progress_obj || !cJSON_IsNumber(progress_obj)) {
+        joyinside_log_warn("The progress is empty.");
+        return;
+    }
+
+    cJSON *length_obj = cJSON_GetObjectItem(eventData_obj, "totalLength");
+    if (!length_obj || !cJSON_IsNumber(length_obj)) {
+        joyinside_log_warn("The total length is empty.");
+        return;
+    }
+
+    cJSON *audio_url_obj = cJSON_GetObjectItem(eventData_obj, "audioURL");
+    if (!audio_url_obj || !cJSON_IsString(audio_url_obj) || audio_url_obj->valuestring == NULL) {
+        joyinside_log_warn("The audio url is empty.");
+        return;
+    }
+
+    cJSON *image_url_obj = cJSON_GetObjectItem(eventData_obj, "imageURL");
+    if (!image_url_obj || !cJSON_IsString(image_url_obj) || image_url_obj->valuestring == NULL) {
+        joyinside_log_warn("The audio url is empty.");
+        return;
+    }
+
+    cJSON *tts_obj = cJSON_GetObjectItem(eventData_obj, "includeTTS");
+    if (!tts_obj || !cJSON_IsBool(tts_obj)) {
+        joyinside_log_warn("The audio url is empty.");
+        return;
+    }
+
+    joyinside_log_info("book play: %s(%s) %s(%s): %d - %d", 
+            cJSON_GetStringValue(name_obj), cJSON_GetStringValue(id_obj),
+            cJSON_GetStringValue(chapter_name_obj), cJSON_GetStringValue(chapter_id_obj),
+            length_obj->valueint, progress_obj->valueint,
+        );
+
+    //
+
+}
+
+static void b_stop_func(cJSON *eventData_obj)
+{
+    if (!eventData_obj) {
+        return;
+    }
+
+    cJSON *id_obj = cJSON_GetObjectItem(eventData_obj, "bookId");
+    if (!id_obj || !cJSON_IsString(id_obj) || id_obj->valuestring == NULL) {
+        joyinside_log_warn("The stop bookId is empty.");
+        return;
+    }
+
+    cJSON *chapter_id_obj = cJSON_GetObjectItem(eventData_obj, "chapterId");
+    if (!chapter_id_obj || !cJSON_IsString(chapter_id_obj) || chapter_id_obj->valuestring == NULL) {
+        joyinside_log_warn("The stop chapter id is empty.");
+        return;
+    }
+
+    
+
+    return;
+    
+}
+
+static void b_pang_func(cJSON *eventData_obj)
+{
+    if (!eventData_obj) {
+        return;
+    }
+}
+
+const static process_table_t book_process_table[] = {
+    {ET_B_PLAY,     b_play_func},
+    {ET_B_STOP,     b_stop_func},
+    
+};
+
+static void d_book_func(cJSON *content)
+{
+    if (!content_obj) {
+        joyinside_log_err("EVENT message not the content obj, drop this message.");
+        return;
+    }
+
+    cJSON *type_obj = cJSON_GetObjectItem(content_obj, "eventType");
+    if (!type_obj || !cJSON_IsString(type_obj) || type_obj->valuestring == NULL) {
+        joyinside_log_debug("EVENT message not find eventType, drop this message.");
+        return;
+    }
+    cJSON *event_data = cJSON_GetObjectItem(content_obj, "eventData");
+
+    int i = 0;    
+    for (i = 0; i < sizeof(book_process_table) / sizeof(process_table_t); i++) {
+        if ((strlen(book_process_table[i].name) == strlen(type_obj->valuestring)) &&
+            (strncmp(type_obj->valuestring, book_process_table[i].name, strlen(book_process_table[i].name)) == 0)) {
+                joyinside_log_debug("event %s process.", book_process_table[i].name);
+                book_process_table[i].func(event_data);
+        }
+    }
+    return;
+}
+
 const static process_table_t content_process_table[] = {
     {T_EVENT,       d_event_func},
     {T_TTS,         d_tts_func},
@@ -367,6 +510,7 @@ const static process_table_t content_process_table[] = {
     {T_AGENT,       d_agent_func},
     {T_ACTIVITY,    d_activity_func},
     {T_PONG,        d_pong_func},
+    {T_BOOK,        d_book_func},
 };
 
 static void cloud_recv_process(cJSON *root)
