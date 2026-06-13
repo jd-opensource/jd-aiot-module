@@ -247,6 +247,7 @@ static void wifi_connect_start(void)
         // event_manager_post_event(SYSTEM_EVENT_WIFI_CONNECT_FAILED, NULL, 0, portMAX_DELAY);
         // return;
         stop_reconnect_timer();
+        esp_wifi_disconnect();
     }
 
     esp_err_t err = esp_wifi_set_ps(WIFI_PS_NONE);
