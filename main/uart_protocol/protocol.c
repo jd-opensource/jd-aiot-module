@@ -446,10 +446,12 @@ void protocol_audio_stop(uint8_t *data, uint16_t len, void *user_data)
 {
     joyinside_log_debug(">>>>>>>>>>> audio stop.");
     if (get_chat_status()) {
+#ifndef CONFIG_VENDOR_MEILING
         if (len > 0) {
             set_chat_exit_voice_num((int)data[0]);
         }
         set_chat_timer(false);
+#endif
     }
     uart_protocol_raw_send(PROTOCOL_CMD_AUDIO_STOP_RSP, NULL, 0);
 }
