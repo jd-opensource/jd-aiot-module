@@ -5,7 +5,7 @@
 
 int prox_wakeup_mic_init(void);
 int prox_wakeup_mic_deinit(void);
-void prox_wakeup_mic_update_volume(const int16_t *comb_mic_pcm, int samples, uint8_t chn_cnt);
-float prox_wakeup_mic_get_fixed_rsm(void);
+void prox_wakeup_mic_update_rms(const int16_t *comb_mic_pcm, int samples, uint8_t chn_cnt);
+float prox_wakeup_mic_get_fixed_rms(void);
 
 #endif

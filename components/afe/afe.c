@@ -185,7 +185,7 @@ void feed_Task(void *arg)
             //joyinside_log_debug(">>>>>>wakeup ....");
             ret = board_input_data(w_buff, w_audio_chunksize * sizeof(int16_t) * w_nch);
             if (ret == ESP_OK) {
-                prox_wakeup_mic_update_volume(w_buff, (w_audio_chunksize * w_nch), w_nch);
+                prox_wakeup_mic_update_rms(w_buff, (w_audio_chunksize * w_nch), w_nch);
                 ret = _g_afe->w_afe_iface->feed(_g_afe->w_afe_data, w_buff);
                 if ( ret < (w_audio_chunksize)) {
                     vTaskDelay(pdMS_TO_TICKS(20*10));
@@ -258,7 +258,7 @@ void w_detect_Task(void *arg)
         if (res->wakeup_state == WAKENET_DETECTED) {
             joyinside_log_info("wakeword detected\n");
             if (wifi_manager_is_connected()) {
-                prox_wakeup_udp_set_local_rsm(PROX_DEV_TYPE_S3_MODULE, true, prox_wakeup_mic_get_fixed_rsm());
+                prox_wakeup_udp_set_local_rsm(PROX_DEV_TYPE_S3_MODULE, true, prox_wakeup_mic_get_fixed_rms());
                 prox_wakeup_udp_start_det_window(wakeup_det_result_cb);
             } else {
                 #if 0
