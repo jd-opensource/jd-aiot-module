@@ -1,4 +1,4 @@
-#include "joyinside_log.h"
+﻿#include "joyinside_log.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -407,11 +407,9 @@ void ble_config_timeout(joyinside_timer_t *t, void *p)
     joyinside_log_err(" BLE configure timeout.");
     set_system_status(JOYINSIDE_SYSYTEM_STATUES_UNKONW);
 
-    ble_stop();
     joyinside_timer_free(t);
-
+    joyinside_set_event(JOYINSIDE_EVENT_STOP_BLE);
     app_audio_play_prompt_wav("file://v/d/wifi_failed.wav");
-    
 }
 
 extern void ble_start(unsigned char mac[6], char *did, uint32_t pid, uint16_t model_id, joyinside_timer_t *timer);
@@ -450,7 +448,6 @@ static void ble_config_stop(int event, void *params)
 {
     joyinside_log_info("Stop ble server.");
     ble_stop();
-    return;
 }
 
 static void net_ready(int event, void *params)
