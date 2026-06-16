@@ -1,4 +1,3 @@
-
 #include "joyinside_log.h"
 
 #include <stdio.h>
@@ -204,55 +203,22 @@ static void chat_timeout(joyinside_timer_t *timer, void *param)
     }
 }
 
-#ifdef CONFIG_VENDOR_MEILING
-#include "voice_exit_0_16k.h"
-#endif
-
-static bool file_exists(const char* path) {
-    struct stat st;
-    return (stat(path, &st) == 0);
-}
-
 static void flash_mount_init()
 {
-    esp_vfs_spiffs_conf_t voice_conf = {
-        .base_path = "/v",              // 文件系统的挂载点
-        .partition_label = "voice",         // 使用分区表中第一个子类型�?'spiffs' 的分�?
-        .max_files = 5,                     // 同时打开的最大文件数
-        .format_if_mount_failed = false,    // 如果挂载失败，自动格式化分区
-    };
-
-    // 挂载SPIFFS分区
-    esp_err_t ret = esp_vfs_spiffs_register(&voice_conf);
-    if (ret != ESP_OK) {
-        joyinside_log_err("Failed to mount voice SPIFFS (%s)", esp_err_to_name(ret));
-        return;
-    }
-
     esp_vfs_spiffs_conf_t mcu_conf = {
-        .base_path = "/mcu",              // 文件系统的挂载点
-        .partition_label = "mcu",         // 使用分区表中第一个子类型�?'spiffs' 的分�?
-        .max_files = 3,                     // 同时打开的最大文件数
-        .format_if_mount_failed = true,    // 如果挂载失败，自动格式化分区
+        .base_path = "/mcu",
+        .partition_label = "mcu",
+        .max_files = 3,
+        .format_if_mount_failed = true,
     };
 
-    // 挂载SPIFFS分区
-    ret = esp_vfs_spiffs_register(&mcu_conf);
+    esp_err_t ret = esp_vfs_spiffs_register(&mcu_conf);
     if (ret != ESP_OK) {
         joyinside_log_err("Failed to mount mcu SPIFFS (%s)", esp_err_to_name(ret));
         return;
     }
 
-    // 可选：获取分区信息并打�?
     size_t total = 0, used = 0;
-    ret = esp_spiffs_info(voice_conf.partition_label, &total, &used);
-    if (ret == ESP_OK) {
-        joyinside_log_info("Partition %s size: total: %d, used: %d, free: %d",
-                           voice_conf.partition_label,
-                           total,
-                           used,
-                           total - used);
-    }
     ret = esp_spiffs_info(mcu_conf.partition_label, &total, &used);
     if (ret == ESP_OK) {
         joyinside_log_info("Partition %s size: total: %d, used: %d, free: %d",
@@ -261,38 +227,6 @@ static void flash_mount_init()
                            used,
                            total - used);
     }
-
-#ifdef CONFIG_VENDOR_MEILING
-    int need_write = 0;
-    FILE *fp = fopen("/v/d/voice_exit_0.wav", "r");
-    if (!fp) {
-        joyinside_log_info("Not find the voice_exit_0.");
-        need_write = 1;
-    } else {
-        struct stat st = {0x00};
-        fstat(fileno(fp), &st);
-        if (st.st_size != voice_exit_0_wav_len) {
-            joyinside_log_info("The voice_exit_0 is %ld, not the fireware len %ld", 
-                    st.st_size, voice_exit_0_wav_len);
-            need_write = 1;
-        }
-        fclose(fp);
-    }
-
-    if (!need_write) {
-        return;
-    }    
-
-    joyinside_log_info("Not find the voice exit wav, need write to flash.");
-    fp = fopen("/v/d/voice_exit_0.wav", "wb");
-    int len = voice_exit_0_wav_len, w = 0;
-    while (len > w) {
-        w += fwrite(voice_exit_0_wav + w, 1, 32, fp);
-    }
-    fclose(fp);
-#endif
-
-    return;
 }
 
 extern void joyinside_cloud_audio_send_start();
@@ -321,13 +255,7 @@ static void wake_up_process(int state, void *arg)
 wifi_and_joyinside_cloud_ready:
     if (get_chat_status()) {
         joyinside_cloud_chat_interrupt();
-        if (file_exists("/v/d/I_here2.wav")) {
-            app_audio_play_prompt_wav("file://v/d/I_here2.wav");
-        } else if (file_exists("/v/d/I_here.wav")) {
-            app_audio_play_prompt_wav("file://v/d/I_here.wav");
-        } else {
-            joyinside_log_err("Not the I_here and I_here2 wav files");
-        }
+        app_audio_play_prompt_wav("file://v/d/I_here2.wav");
         set_chat_timer(true);
     } else {
         joyinside_cloud_chat_update();
