@@ -347,7 +347,7 @@ static error_code_t on_frame_received(uint8_t *data, uint16_t length)
         return ERROR_INVALID_FRAME;
     }
 
-    uint8_t payload[PROTOCOL_PAYLOAD_LEN_MAX];
+    uint8_t payload[PROTOCOL_PAYLOAD_LEN_MAX] = {0x00};
     if (payload_len > PROTOCOL_PAYLOAD_LEN_MAX) {
         joyinside_log_err("Payload length too long: %d bytes", payload_len);
         return ERROR_INVALID_FRAME;

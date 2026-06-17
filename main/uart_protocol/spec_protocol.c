@@ -209,7 +209,7 @@ static int property_value_set(uint8_t type, uint8_t *payload, xiot_prop_val_t *v
     return 0;
 }
 
-static void protocol_prop_change_speaker_vol(uint8_t vol)
+void protocol_prop_change_speaker_vol(uint8_t vol)
 {
     if (!joyinside_iot_cloud_is_connected() || !global_get_did()) {
         return;
