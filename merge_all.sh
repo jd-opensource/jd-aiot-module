@@ -79,7 +79,7 @@ _write_u32le() {
 }
 
 # ---- 拼合OTA固件: 4K header + ESP32 app + US673固件 ----
-US673_FW_PATTERN="us673a6*"
+US673_FW_PATTERN="us673a6*_byle_ota.bin"
 US673_FW_FILE=$(ls ${US673_FW_PATTERN} 2>/dev/null | head -1)
 if [ -n "$US673_FW_FILE" ] && [ -f "$US673_FW_FILE" ]; then
     ESP32_SIZE=$(wc -c < "${_b_app}")
