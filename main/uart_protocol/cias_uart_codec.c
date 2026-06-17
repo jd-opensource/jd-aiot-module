@@ -79,7 +79,16 @@ void cias_message_send(uint16_t cmd, cias_fill_type_t type, int len, const uint8
     xSemaphoreGive(_g.tx_mutex);
 
     if (cmd != BYLE_CODEC_PLAY_DATA_RECV) {
-        joyinside_log_info("<CIAS> TX cmd=0x%04X len=%d", cmd, len);
+        if (len > 0) {
+            char hex_str[128] = {0};
+            int copy = len < 32 ? len : 32;
+            for (int i = 0; i < copy; i++) {
+                snprintf(hex_str + i * 3, sizeof(hex_str) - i * 3, "%02X ", buf[i]);
+            }
+            joyinside_log_info("<CIAS> TX cmd=0x%04X len=%d data=%s", cmd, len, hex_str);
+        } else {
+            joyinside_log_info("<CIAS> TX cmd=0x%04X len=%d", cmd, len);
+        }
     }
 }
 
@@ -223,7 +232,16 @@ extern void joyinside_cloud_audio_send_stop(void);
 static void cias_command_handler(uint16_t cmd, const uint8_t *data, uint16_t len)
 {
     if (cmd != BYLE_CODEC_PCM_MIDDLE && cmd != BYLE_CODEC_PLAY_DATA_GET) {
-        joyinside_log_info("<CIAS> RX cmd=0x%04X len=%d", cmd, len);
+        if (len > 0) {
+            char hex_str[128] = {0};
+            int copy = len < 32 ? len : 32;
+            for (int i = 0; i < copy; i++) {
+                snprintf(hex_str + i * 3, sizeof(hex_str) - i * 3, "%02X ", data[i]);
+            }
+            joyinside_log_info("<CIAS> RX cmd=0x%04X len=%d data=%s", cmd, len, hex_str);
+        } else {
+            joyinside_log_info("<CIAS> RX cmd=0x%04X len=%d", cmd, len);
+        }
     }
 
     switch (cmd) {
