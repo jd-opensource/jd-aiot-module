@@ -93,6 +93,7 @@ extern void set_chat_timer(bool value);
 #define ET_D_TTS_COMPLETE       "TTS_COMPLETE"
 #define ET_D_COMPLETE           "COMPLETE"
 #define ET_D_INTERRUPTED         "CALL_AGENT_INTERRUPTED"
+#define ET_D_INTERRUPT          "INTERRUPT"
 #define ET_D_VOICE_CHAT_EXIT    "VOICE_CHAT_EXIT_EVENT"
 #define ET_D_CALL_INTENT_END    "CALL_INTENT_END_EVENT"
 
@@ -230,6 +231,14 @@ static void e_interrupted_func(cJSON *eventData_obj)
     set_event(JOYINSIDE_CLOUD_CHAT_INTERRUPT);
 }
 
+static void e_interrupt_func(cJSON *eventData_obj)
+{
+    /* 云端每轮新应答前会先下发 INTERRUPT，用它收尾上一轮播放会话：
+     * 清环形缓冲并复位 play_started，使下一块音频能重新发 NET_PLAY_START。 */
+    cias_play_data_reset();
+    cias_send_play_data_end();
+}
+
 static void e_chat_exit_func(cJSON *eventData_obj)
 {
     set_event(JOYINSIDE_CLOUD_CHAT_EXIT);
@@ -249,6 +258,7 @@ const static process_table_t event_process_table[] = {
     {ET_D_TTS_COMPLETE,         e_tts_complete_func},
     {ET_D_COMPLETE,             e_complete_func},
     {ET_D_INTERRUPTED,          e_interrupted_func},
+    {ET_D_INTERRUPT,            e_interrupt_func},
     {ET_D_VOICE_CHAT_EXIT,      e_chat_exit_func},
     {ET_D_CALL_INTENT_END,      e_call_end_func}
 };
