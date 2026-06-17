@@ -214,7 +214,8 @@ void device_devinfo_nitofy(void *ctx)
     vals[6].type = XIOT_PROPERTY_TYPE_INT8;
     vals[6].u = wifi_manager_get_rssi();
 
-    int vol = 80; // US673 mode: default volume
+    int vol = 80;
+    get_info_by_key(JOYINSIDE_KV_DEV_VOL, (char *)&vol, sizeof(int));
     infos[7].did = global_get_did();
     infos[7].siid = AC_SRV_SPEAKER;
     infos[7].piid = AC_PIID_VOLUNE;

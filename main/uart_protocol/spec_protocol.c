@@ -625,8 +625,9 @@ void protocol_prop_read(const char *id, xiot_query_read_prop_params_t *read_prop
                 (p_result->prop_result + p_result->index)->status = 0;
                 (p_result->prop_result + p_result->index)->description = "OK";
                 (p_result->prop_result + p_result->index)->val.type = XIOT_PROPERTY_TYPE_UINT8;
-                //esp_audio_get_play_vol((int *)&((p_result->prop_result + p_result->index)->val.i)); 
-                (p_result->prop_result + p_result->index)->val.i = 80; // US673 mode: default volume
+                int vol = 80;
+                get_info_by_key(JOYINSIDE_KV_DEV_VOL, (char *)&vol, sizeof(int));
+                (p_result->prop_result + p_result->index)->val.i = vol;
                 p_result->index ++;
                 break;
             case AC_PIID_AUDIO_ENABLE:
