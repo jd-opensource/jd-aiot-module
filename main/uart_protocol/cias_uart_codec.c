@@ -245,9 +245,16 @@ static void cias_command_handler(uint16_t cmd, const uint8_t *data, uint16_t len
     }
 
     switch (cmd) {
-    case BYLE_CODEC_WAKE_UP:
+    case BYLE_CODEC_WAKE_UP: {
+        extern bool get_audio_enable(void);
+        if (!get_audio_enable()) {
+            // 语音已关闭，直接通知 US673 退出唤醒
+            cias_message_send(BYLE_CODEC_EXIT_WAKE_UP, DEF_FILL, 0, NULL);
+            break;
+        }
         joyinside_set_event(0x10000);  // JOYINSIDE_WAKEUP_EVENT
         break;
+    }
     case BYLE_CODEC_VAD_START:
         cias_encode_data_reset();
         break;
