@@ -366,12 +366,19 @@ void protocol_read_local_volume(uint8_t *data, uint16_t len, void *user_data)
     uart_protocol_raw_send(PROTOCOL_CMD_VOLUME_GET_RSP, payload, 1);
 }
 
+extern void protocol_prop_change_speaker_vol(int vol);
 void protocol_write_local_volume(uint8_t *data, uint16_t len, void *user_data)
 {
-    uint8_t vol = data[0];
-    cias_set_volume(vol);
     uint8_t payload[1] = {0x00};
+    if ( !data || len <=0 ) {
+        payload[0] = 1;
+    } else {
+        uint8_t vol = data[0];
+        cias_set_volume(vol);
+        protocol_prop_change_speaker_vol((int)vol);
+    }
     uart_protocol_raw_send(PROTOCOL_CMD_VOLUME_SET_RSP, payload, 1);
+
 }
 
 /*
