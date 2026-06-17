@@ -495,8 +495,9 @@ void ble_config_timeout(joyinside_timer_t *t, void *p)
     joyinside_log_err(" BLE configure timeout.");
     set_system_status(JOYINSIDE_SYSYTEM_STATUES_UNKONW);
 
-    ble_stop();
-    joyinside_timer_free(t);
+    //ble_stop();
+    joyinside_set_event(JOYINSIDE_EVENT_STOP_BLE);
+    joyinside_timer_stop(t);
 
     app_audio_play_prompt_wav("file://v/d/wifi_connect_failed.wav");
     
