@@ -29,7 +29,7 @@ static void device_timer_cb(void *user_data)
 
     uint8_t payload = (uint8_t)timer_p->on_off;
     protocol_request(PROTOCOL_CMD_TIMER_SWITCH, &payload, 1, NULL);
-
+    joyinside_log_info("Timer's up! Timer id is %d\r\n", timer_p->timer_id);
     timer_p->valid = false;
     set_timer_props();
 
