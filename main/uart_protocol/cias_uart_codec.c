@@ -50,7 +50,7 @@ enum { PARSE_STATE_MAGIC = 0, PARSE_STATE_HEADER, PARSE_STATE_DATA };
 // ---- 全局状态 ----
 static struct {
     bool running;
-    bool play_started;              // 是否已发NET_PLAY_START(控制首轮发送)
+    bool play_started;                  // 是否已发NET_PLAY_START(控制首轮发送)
     uint8_t frame_buf[CIAS_FRAME_BUF_LEN];
     uint16_t frame_index;
     uint8_t parse_state;
@@ -58,9 +58,9 @@ static struct {
     QueueHandle_t encode_data_queue;
     // 下行mp3播放: PSRAM环形缓冲, US673拉取模式
     uint8_t *play_ring_buf;
-    int play_ring_head;             // 写位置
-    int play_ring_tail;             // 读位置
-    int play_ring_used;             // 已用字节数
+    int play_ring_head;                 // 写位置
+    int play_ring_tail;                 // 读位置
+    int play_ring_used;                 // 已用字节数
     // 播放统计(调试用, 每轮play_started=true时重置)
     int stat_in_bytes, stat_out_bytes, stat_drops;
     TaskHandle_t rx_task_handle;
@@ -69,22 +69,23 @@ static struct {
     uint8_t *play_send_buf;
     uint8_t send_buf[CIAS_FRAME_BUF_LEN];
     // 播放仲裁(提示音 vs 云)
-    SemaphoreHandle_t play_mutex;   // 保护play_owner/prompt缓冲/环形缓冲的跨线程访问
+    SemaphoreHandle_t play_mutex;       // 保护play_owner/prompt缓冲/环形缓冲的跨线程访问
     play_owner_t play_owner;
     // 提示音(本地mp3经串口播放)
-    uint8_t *prompt_buf;            // PSRAM, 缓存单个提示音mp3
-    int prompt_len;                 // 已加载字节数
-    int prompt_read;                // 已发给US673字节数
-    prompt_state_t prompt_state;    // 提示音播放阶段(替代原prompt_draining/prompt_starting/stop_confirm_pending)
+    uint8_t *prompt_buf;                // PSRAM, 缓存单个提示音mp3
+    int prompt_len;                     // 已加载字节数
+    int prompt_read;                    // 已发给US673字节数
+    prompt_state_t prompt_state;        // 提示音播放阶段(替代原prompt_draining/prompt_starting/stop_confirm_pending)
     SemaphoreHandle_t prompt_stop_sem;  // PLAY_TTS_END确认"停止成功"时给出
     SemaphoreHandle_t prompt_done_sem;  // 提示音播放完成(play-done 0x020d)时给出, 用于串行播放
-    QueueHandle_t prompt_queue;     // 提示音请求队列(文件路径)
+    QueueHandle_t prompt_queue;         // 提示音请求队列(文件路径)
     TaskHandle_t prompt_task_handle;
 } _g;
 
 typedef struct { int len; uint8_t data[ENCODE_DATA_MAX_LEN]; } encode_packet_t;
 
 // ---- 校验和 ----
+
 static uint16_t cias_calculate_checksum(const uint8_t *data, uint16_t data_len)
 {
     uint32_t sum = 0;
@@ -93,6 +94,7 @@ static uint16_t cias_calculate_checksum(const uint8_t *data, uint16_t data_len)
 }
 
 // ---- 帧日志(hex dump, 最多打印前32字节) ----
+
 static void cias_log_frame(const char *dir, uint16_t cmd, const uint8_t *buf, int len)
 {
     if (len > 0 && buf) {
@@ -107,6 +109,7 @@ static void cias_log_frame(const char *dir, uint16_t cmd, const uint8_t *buf, in
 }
 
 // ---- CIAS帧发送 ----
+
 void cias_message_send(uint16_t cmd, cias_fill_type_t type, int len, const uint8_t *buf)
 {
     if (!_g.running) return;
@@ -115,9 +118,12 @@ void cias_message_send(uint16_t cmd, cias_fill_type_t type, int len, const uint8
 
     xSemaphoreTake(_g.tx_mutex, portMAX_DELAY);
     cias_standard_head_t *head = (cias_standard_head_t *)_g.send_buf;
-    head->magic = CIAS_STANDARD_MAGIC;
-    head->type = cmd; head->len = len; head->version = 0x01;
-    head->fill_data = type; head->checksum = 0;
+    head->magic     = CIAS_STANDARD_MAGIC;
+    head->type      = cmd;
+    head->len       = len;
+    head->version   = 0x01;
+    head->fill_data = type;
+    head->checksum  = 0;
     if (len > 0 && buf) {
         memcpy(_g.send_buf + sizeof(cias_standard_head_t), buf, len);
         head->checksum = cias_calculate_checksum(buf, len);
@@ -131,8 +137,8 @@ void cias_message_send(uint16_t cmd, cias_fill_type_t type, int len, const uint8
 
 // ---- 音量设置: 0~100映射到US673 0~15 ----
 
-#define US673_VOLUME_MAX 15
-#define US673_VOLUME_INPUT_MAX 100
+#define US673_VOLUME_MAX        15
+#define US673_VOLUME_INPUT_MAX  100
 
 void cias_set_volume(uint8_t volume_100)
 {
