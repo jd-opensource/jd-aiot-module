@@ -161,7 +161,7 @@ void cias_set_volume(uint8_t volume_100);
 bool cias_play_wav_prompt(const char *uri, cias_wav_prompt_cb_t cb);
 
 // US673开关机控制
-void cias_us673_power_on(void);   // IO6拉低+延时10ms开机
-void cias_us673_power_off(void);  // IO6拉低5秒关机
+void cias_us673_power_on(void);   // IO9拉低+延时10ms开机
+void cias_us673_power_off(void);  // IO9拉低5秒关机
 
 #endif // _CIAS_UART_CODEC_H_

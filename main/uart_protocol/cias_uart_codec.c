@@ -86,6 +86,20 @@ static uint16_t cias_calculate_checksum(const uint8_t *data, uint16_t data_len)
     return (uint16_t)(sum & 0xFFFF);
 }
 
+// ---- 帧日志(hex dump, 最多打印前32字节) ----
+static void cias_log_frame(const char *dir, uint16_t cmd, const uint8_t *buf, int len)
+{
+    if (len > 0 && buf) {
+        char hex_str[128] = {0};
+        int copy = len < 32 ? len : 32;
+        for (int i = 0; i < copy; i++)
+            snprintf(hex_str + i * 3, sizeof(hex_str) - i * 3, "%02X ", buf[i]);
+        joyinside_log_info("<CIAS> %s cmd=0x%04X len=%d data=%s", dir, cmd, len, hex_str);
+    } else {
+        joyinside_log_info("<CIAS> %s cmd=0x%04X len=%d", dir, cmd, len);
+    }
+}
+
 // ---- CIAS帧发送 ----
 void cias_message_send(uint16_t cmd, cias_fill_type_t type, int len, const uint8_t *buf)
 {
@@ -105,18 +119,8 @@ void cias_message_send(uint16_t cmd, cias_fill_type_t type, int len, const uint8
     uart_write_bytes(CIAS_UART_NUM, _g.send_buf, total_len);
     xSemaphoreGive(_g.tx_mutex);
 
-    if (cmd != BYLE_CODEC_PLAY_DATA_RECV) {
-        if (len > 0) {
-            char hex_str[128] = {0};
-            int copy = len < 32 ? len : 32;
-            for (int i = 0; i < copy; i++) {
-                snprintf(hex_str + i * 3, sizeof(hex_str) - i * 3, "%02X ", buf[i]);
-            }
-            joyinside_log_info("<CIAS> TX cmd=0x%04X len=%d data=%s", cmd, len, hex_str);
-        } else {
-            joyinside_log_info("<CIAS> TX cmd=0x%04X len=%d", cmd, len);
-        }
-    }
+    if (cmd != BYLE_CODEC_PLAY_DATA_RECV)
+        cias_log_frame("TX", cmd, buf, len);
 }
 
 // ---- 音量设置: 0~100映射到US673 0~15 ----
@@ -199,7 +203,7 @@ void cias_send_play_data(const uint8_t *data, int len)
         return;
     }
 
-    if (_g.play_owner != PLAY_OWNER_CLOUD) _g.play_owner = PLAY_OWNER_CLOUD;
+    _g.play_owner = PLAY_OWNER_CLOUD;
     if (!_g.play_started) {
         _g.play_started = true;
         _g.stat_in_bytes = _g.stat_out_bytes = _g.stat_drops = 0;
@@ -432,18 +436,8 @@ extern void joyinside_cloud_audio_send_stop(void);
 
 static void cias_command_handler(uint16_t cmd, const uint8_t *data, uint16_t len)
 {
-    if (cmd != BYLE_CODEC_PCM_MIDDLE && cmd != BYLE_CODEC_PLAY_DATA_GET) {
-        if (len > 0) {
-            char hex_str[128] = {0};
-            int copy = len < 32 ? len : 32;
-            for (int i = 0; i < copy; i++) {
-                snprintf(hex_str + i * 3, sizeof(hex_str) - i * 3, "%02X ", data[i]);
-            }
-            joyinside_log_info("<CIAS> RX cmd=0x%04X len=%d data=%s", cmd, len, hex_str);
-        } else {
-            joyinside_log_info("<CIAS> RX cmd=0x%04X len=%d", cmd, len);
-        }
-    }
+    if (cmd != BYLE_CODEC_PCM_MIDDLE && cmd != BYLE_CODEC_PLAY_DATA_GET)
+        cias_log_frame("RX", cmd, data, len);
 
     switch (cmd) {
     case BYLE_CODEC_WAKE_UP: {
@@ -586,10 +580,10 @@ static void cias_frame_parse(uint8_t byte)
     case PARSE_STATE_MAGIC:
         _g.frame_buf[_g.frame_index++] = byte;
         if (_g.frame_index == 4) {
-            uint32_t magic = *(uint32_t *)_g.frame_buf;
-            if (magic == CIAS_STANDARD_MAGIC) {
+            // 线上小端序: A5 A5 5A 5A (= CIAS_STANDARD_MAGIC)。按字节比较避免未对齐32位读取
+            static const uint8_t magic_le[4] = {0xA5, 0xA5, 0x5A, 0x5A};
+            if (memcmp(_g.frame_buf, magic_le, 4) == 0) {
                 _g.parse_state = PARSE_STATE_HEADER;
-                memcpy(&_g.current_header, _g.frame_buf, 4);
             } else {
                 bool found = false;
                 for (int i = 1; i < 4; i++) {
@@ -727,7 +721,7 @@ void cias_uart_codec_deinit(void)
 
 #define US673_POWER_PIN  GPIO_NUM_9
 
-void cias_us673_power_on(void)
+static void us673_power_gpio_init(void)
 {
     gpio_config_t io_conf = {
         .pin_bit_mask = 1ULL << US673_POWER_PIN,
@@ -737,6 +731,11 @@ void cias_us673_power_on(void)
         .intr_type = GPIO_INTR_DISABLE,
     };
     gpio_config(&io_conf);
+}
+
+void cias_us673_power_on(void)
+{
+    us673_power_gpio_init();
     gpio_set_level(US673_POWER_PIN, 0);
     vTaskDelay(pdMS_TO_TICKS(10));
     gpio_set_level(US673_POWER_PIN, 1);
@@ -744,14 +743,7 @@ void cias_us673_power_on(void)
 
 void cias_us673_power_off(void)
 {
-    gpio_config_t io_conf = {
-        .pin_bit_mask = 1ULL << US673_POWER_PIN,
-        .mode = GPIO_MODE_OUTPUT,
-        .pull_up_en = GPIO_PULLUP_DISABLE,
-        .pull_down_en = GPIO_PULLDOWN_DISABLE,
-        .intr_type = GPIO_INTR_DISABLE,
-    };
-    gpio_config(&io_conf);
+    us673_power_gpio_init();
     gpio_set_level(US673_POWER_PIN, 0);
     vTaskDelay(pdMS_TO_TICKS(5000));
     gpio_set_level(US673_POWER_PIN, 1);
