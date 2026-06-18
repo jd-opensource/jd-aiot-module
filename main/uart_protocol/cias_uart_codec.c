@@ -229,10 +229,12 @@ void cias_send_play_data_end(void)
         _g.stat_in_bytes, _g.stat_out_bytes, _g.stat_drops);
     _g.play_started = false;
     if (_g.play_owner == PLAY_OWNER_CLOUD) _g.play_owner = PLAY_OWNER_NONE;
-    xSemaphoreGive(_g.play_mutex);
-
+    // 在锁内发送: 保证"置NONE → 发STOP"原子。否则放锁后提示音任务可能插入抢占
+    // (置PROMPT并已发START), 这两条命令后到会把刚开始的提示音误停。
+    // 锁顺序 play_mutex -> tx_mutex(cias_message_send内部), 全局无反向, 不会死锁。
     cias_message_send(BYLE_CODEC_NET_PLAY_STOP, DEF_FILL, 0, NULL);
     cias_message_send(BYLE_CODEC_PLAY_DATA_END, DEF_FILL, 0, NULL);
+    xSemaphoreGive(_g.play_mutex);
 }
 
 void cias_play_data_reset(void)
