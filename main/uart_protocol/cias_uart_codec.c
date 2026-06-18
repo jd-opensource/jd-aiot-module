@@ -37,6 +37,14 @@ typedef enum {
     PLAY_OWNER_PROMPT,
 } play_owner_t;
 
+// 提示音播放阶段(仅在play_owner==PROMPT期间有意义, owner非PROMPT时恒为IDLE)
+typedef enum {
+    PROMPT_IDLE = 0,    // 无提示音活动
+    PROMPT_STOPPING,    // 已发0x0217, 等0x020d停止确认后才START
+    PROMPT_FEEDING,     // 已START, 正通过PLAY_DATA_GET喂数据
+    PROMPT_DRAINING,    // 数据已发完, 等US673播完(0x020d)
+} prompt_state_t;
+
 enum { PARSE_STATE_MAGIC = 0, PARSE_STATE_HEADER, PARSE_STATE_DATA };
 
 // ---- 全局状态 ----
@@ -67,9 +75,7 @@ static struct {
     uint8_t *prompt_buf;            // PSRAM, 缓存单个提示音mp3
     int prompt_len;                 // 已加载字节数
     int prompt_read;                // 已发给US673字节数
-    bool prompt_draining;           // 提示音数据已发完, 等US673播完(PLAY_TTS_END)
-    bool prompt_starting;           // 抢占停止握手中: 已发0x0217, 等0x020d确认后才START
-    int stop_confirm_pending;       // 已发但未被0x020d确认的0x0217个数(区分"停止确认"与"播放完成")
+    prompt_state_t prompt_state;    // 提示音播放阶段(替代原prompt_draining/prompt_starting/stop_confirm_pending)
     SemaphoreHandle_t prompt_stop_sem;  // PLAY_TTS_END确认"停止成功"时给出
     SemaphoreHandle_t prompt_done_sem;  // 提示音播放完成(play-done 0x020d)时给出, 用于串行播放
     QueueHandle_t prompt_queue;     // 提示音请求队列(文件路径)
@@ -401,26 +407,22 @@ static void cias_prompt_task(void *arg)
         _g.play_owner = PLAY_OWNER_PROMPT;
         _g.prompt_len = len;
         _g.prompt_read = 0;
-        _g.prompt_draining = false;
         // 每次播放提示音前都先停止US673当前播放并等待确认, 再START。
         // 即使我方认为空闲, US673解码缓冲可能仍有上一段残留, 不清会和提示音开头叠音。
-        _g.prompt_starting = true;
-        _g.stop_confirm_pending++;  // 期待一个0x020d作为停止确认
+        // STOPPING期间收到的0x020d按"停止确认"处理, 不会被误判为播放完成。
+        _g.prompt_state = PROMPT_STOPPING;
         xSemaphoreGive(_g.play_mutex);
 
         // 按US673原厂建议: 发0x0217中断当前播放, 等0x020d(PLAY_TTS_END)确认停止成功再START
         xSemaphoreTake(_g.prompt_stop_sem, 0);  // 清除可能的陈旧信号
         cias_message_send(BYLE_CODEC_INTERRUPT_TTS_PLAY, DEF_FILL, 0, NULL);
         if (xSemaphoreTake(_g.prompt_stop_sem, pdMS_TO_TICKS(400)) != pdTRUE) {
-            // 超时(US673可能确实空闲、无可停止内容): 取消这次停止确认期待,
-            // 否则提示音自己的播放完成0x020d会被当作停止确认吸收, 导致状态卡死。
+            // 超时(US673可能确实空闲、无可停止内容): 直接START。迟到的停止确认会落在
+            // FEEDING/DRAINING态按各自规则处理(杂散忽略或当播放完成), 不会卡死。
             joyinside_log_warn("<CIAS> prompt stop confirm timeout, start anyway");
-            xSemaphoreTake(_g.play_mutex, portMAX_DELAY);
-            if (_g.stop_confirm_pending > 0) _g.stop_confirm_pending--;
-            xSemaphoreGive(_g.play_mutex);
         }
         xSemaphoreTake(_g.play_mutex, portMAX_DELAY);
-        _g.prompt_starting = false;
+        _g.prompt_state = PROMPT_FEEDING;
         xSemaphoreGive(_g.play_mutex);
 
         // 开启提示音会话; US673随后通过PLAY_DATA_GET拉取。
@@ -482,20 +484,18 @@ static void cias_command_handler(uint16_t cmd, const uint8_t *data, uint16_t len
         }
         xSemaphoreTake(_g.play_mutex, portMAX_DELAY);
         if (_g.play_owner == PLAY_OWNER_PROMPT) {
-            // 停止握手未完成(还在等0x020d确认)时不喂数据, START后才开始
-            if (!_g.prompt_starting) {
-                // 提示音优先: 从prompt_buf喂数据
+            // 仅FEEDING态喂数据: STOPPING(等停止确认)和DRAINING(已发完)都不喂
+            if (_g.prompt_state == PROMPT_FEEDING) {
                 int remain = _g.prompt_len - _g.prompt_read;
                 if (remain > 0) {
                     send_len = remain > req ? req : remain;
                     memcpy(_g.play_send_buf, _g.prompt_buf + _g.prompt_read, send_len);
                     _g.prompt_read += send_len;
-                    if (_g.prompt_read >= _g.prompt_len && !_g.prompt_draining) {
-                        _g.prompt_draining = true;
+                    if (_g.prompt_read >= _g.prompt_len) {
+                        _g.prompt_state = PROMPT_DRAINING;
                         prompt_end = true;  // 末包已发, 随后通知US673数据结束
                     }
                 }
-                // 已发完则不再喂, 等US673播完回PLAY_TTS_END
             }
         } else {
             // 云(或空闲): 从环形缓冲喂(同样按请求长度上限)
@@ -511,34 +511,31 @@ static void cias_command_handler(uint16_t cmd, const uint8_t *data, uint16_t len
         break;
     }
     case BYLE_CODEC_PLAY_TTS_END: {
-        // US673播放缓冲已排空/已停止。0x020d既是"播放完成"也是0x0217的"停止确认",
-        // 用stop_confirm_pending区分: 有待确认则优先当作停止确认消费(可能迟到),
-        // 否则才当作真正的播放完成。这样迟到的停止确认不会误切正在播的提示音。
+        // 0x020d既是"播放完成"也是0x0217的"停止确认", 用prompt_state区分:
+        // STOPPING态收到的当停止确认(唤醒prompt任务去START); DRAINING态(数据已发完)
+        // 才是真正的播放完成; FEEDING态(数据未发完)收到视为杂散, 忽略。
         bool start_cloud = false;
         bool stop_confirmed = false;
         bool prompt_done = false;
         xSemaphoreTake(_g.play_mutex, portMAX_DELAY);
-        if (_g.stop_confirm_pending > 0) {
-            _g.stop_confirm_pending--;
-            stop_confirmed = true;  // 唤醒可能在等待的prompt任务(陈旧give无害)
-        } else if (_g.play_owner == PLAY_OWNER_PROMPT) {
-            if (!_g.prompt_draining) {
-                // 数据尚未发完却收到结束, 视为杂散事件, 忽略
+        if (_g.prompt_state == PROMPT_STOPPING) {
+            stop_confirmed = true;  // 唤醒等待的prompt任务(陈旧give无害)
+        } else if (_g.prompt_state == PROMPT_DRAINING) {
+            // 提示音正常播完: 有缓存的云数据则续播, 否则置空闲
+            _g.prompt_len = 0;
+            _g.prompt_read = 0;
+            _g.prompt_state = PROMPT_IDLE;
+            prompt_done = true;  // 通知prompt任务可以播下一个了
+            if (_g.play_ring_used > 0) {
+                _g.play_owner = PLAY_OWNER_CLOUD;
+                _g.play_started = true;
+                start_cloud = true;
             } else {
-                // 提示音正常播完: 有缓存的云数据则续播, 否则置空闲
-                _g.prompt_len = 0;
-                _g.prompt_read = 0;
-                _g.prompt_draining = false;
-                prompt_done = true;  // 通知prompt任务可以播下一个了
-                if (_g.play_ring_used > 0) {
-                    _g.play_owner = PLAY_OWNER_CLOUD;
-                    _g.play_started = true;
-                    start_cloud = true;
-                } else {
-                    _g.play_owner = PLAY_OWNER_NONE;
-                    _g.play_started = false;
-                }
+                _g.play_owner = PLAY_OWNER_NONE;
+                _g.play_started = false;
             }
+        } else if (_g.play_owner == PLAY_OWNER_PROMPT) {
+            // FEEDING但数据尚未发完却收到结束, 视为杂散事件, 忽略
         } else {
             _g.play_started = false;
             play_ring_reset();
