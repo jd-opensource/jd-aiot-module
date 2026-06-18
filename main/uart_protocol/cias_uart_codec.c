@@ -16,11 +16,11 @@
 #include "joyinside_event.h"
 
 // ---- UART配置 ----
-#define CIAS_UART_NUM       UART_NUM_2
-#define CIAS_UART_TX_PIN    17
-#define CIAS_UART_RX_PIN    18
-#define CIAS_UART_BAUD      1000000
-#define CIAS_UART_BUF_SIZE  2048
+#define CIAS_UART_NUM           UART_NUM_2
+#define CIAS_UART_TX_PIN        17
+#define CIAS_UART_RX_PIN        18
+#define CIAS_UART_BAUD          1000000
+#define CIAS_UART_BUF_SIZE      2048
 
 #define ENCODE_DATA_QUEUE_LEN   50
 #define PLAY_RING_BUF_SIZE      (500 * 1024)
