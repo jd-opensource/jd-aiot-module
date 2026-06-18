@@ -576,55 +576,65 @@ static void cias_command_handler(uint16_t cmd, const uint8_t *data, uint16_t len
 
 // ---- 帧解析 ----
 
-static void cias_frame_parse(uint8_t byte)
+// 处理一段接收缓冲。MAGIC/HEADER需逐字节(magic要滑窗resync), DATA整块拷贝(数据是大头, 提速)。
+static void cias_frame_feed(const uint8_t *buf, int len)
 {
-    switch (_g.parse_state) {
-    case PARSE_STATE_MAGIC:
-        _g.frame_buf[_g.frame_index++] = byte;
-        if (_g.frame_index == 4) {
-            // 线上小端序: A5 A5 5A 5A (= CIAS_STANDARD_MAGIC)。按字节比较避免未对齐32位读取
-            static const uint8_t magic_le[4] = {0xA5, 0xA5, 0x5A, 0x5A};
-            if (memcmp(_g.frame_buf, magic_le, 4) == 0) {
-                _g.parse_state = PARSE_STATE_HEADER;
-            } else {
-                bool found = false;
-                for (int i = 1; i < 4; i++) {
-                    if (_g.frame_buf[i] == 0xA5 || _g.frame_buf[i] == 0x5A) {
-                        int new_len = 4 - i;
-                        memmove(_g.frame_buf, &_g.frame_buf[i], new_len);
-                        _g.frame_index = new_len;
-                        found = true; break;
+    int i = 0;
+    while (i < len) {
+        switch (_g.parse_state) {
+        case PARSE_STATE_MAGIC:
+            _g.frame_buf[_g.frame_index++] = buf[i++];
+            if (_g.frame_index == 4) {
+                // 线上小端序: A5 A5 5A 5A (= CIAS_STANDARD_MAGIC)。按字节比较避免未对齐32位读取
+                static const uint8_t magic_le[4] = {0xA5, 0xA5, 0x5A, 0x5A};
+                if (memcmp(_g.frame_buf, magic_le, 4) == 0) {
+                    _g.parse_state = PARSE_STATE_HEADER;
+                } else {
+                    bool found = false;
+                    for (int k = 1; k < 4; k++) {
+                        if (_g.frame_buf[k] == 0xA5 || _g.frame_buf[k] == 0x5A) {
+                            int new_len = 4 - k;
+                            memmove(_g.frame_buf, &_g.frame_buf[k], new_len);
+                            _g.frame_index = new_len;
+                            found = true; break;
+                        }
                     }
+                    if (!found) _g.frame_index = 0;
                 }
-                if (!found) _g.frame_index = 0;
             }
-        }
-        break;
-    case PARSE_STATE_HEADER:
-        _g.frame_buf[_g.frame_index++] = byte;
-        if (_g.frame_index == sizeof(cias_standard_head_t)) {
-            memcpy(&_g.current_header, _g.frame_buf, sizeof(cias_standard_head_t));
-            if (_g.current_header.len > 0) {
+            break;
+        case PARSE_STATE_HEADER:
+            _g.frame_buf[_g.frame_index++] = buf[i++];
+            if (_g.frame_index == sizeof(cias_standard_head_t)) {
+                memcpy(&_g.current_header, _g.frame_buf, sizeof(cias_standard_head_t));
                 if (_g.current_header.len > CIAS_MAX_DATA_LEN) {
-                    _g.parse_state = PARSE_STATE_MAGIC; _g.frame_index = 0; break;
+                    _g.parse_state = PARSE_STATE_MAGIC; _g.frame_index = 0;   // 非法长度, 丢弃重新同步
+                } else if (_g.current_header.len > 0) {
+                    _g.parse_state = PARSE_STATE_DATA;
+                } else {
+                    cias_command_handler(_g.current_header.type, NULL, 0);
+                    _g.parse_state = PARSE_STATE_MAGIC; _g.frame_index = 0;
                 }
-                _g.parse_state = PARSE_STATE_DATA;
-            } else {
-                cias_command_handler(_g.current_header.type, NULL, 0);
+            }
+            break;
+        case PARSE_STATE_DATA: {
+            int frame_total = sizeof(cias_standard_head_t) + _g.current_header.len;
+            int need  = frame_total - _g.frame_index;
+            int avail = len - i;
+            int take  = need < avail ? need : avail;
+            memcpy(_g.frame_buf + _g.frame_index, &buf[i], take);
+            _g.frame_index += take;
+            i += take;
+            if (_g.frame_index >= frame_total) {
+                uint8_t *data_ptr = _g.frame_buf + sizeof(cias_standard_head_t);
+                uint16_t calc = cias_calculate_checksum(data_ptr, _g.current_header.len);
+                if (calc == _g.current_header.checksum)
+                    cias_command_handler(_g.current_header.type, data_ptr, _g.current_header.len);
                 _g.parse_state = PARSE_STATE_MAGIC; _g.frame_index = 0;
             }
+            break;
         }
-        break;
-    case PARSE_STATE_DATA:
-        _g.frame_buf[_g.frame_index++] = byte;
-        if (_g.frame_index >= sizeof(cias_standard_head_t) + _g.current_header.len) {
-            uint8_t *data_ptr = _g.frame_buf + sizeof(cias_standard_head_t);
-            uint16_t calc = cias_calculate_checksum(data_ptr, _g.current_header.len);
-            if (calc == _g.current_header.checksum)
-                cias_command_handler(_g.current_header.type, data_ptr, _g.current_header.len);
-            _g.parse_state = PARSE_STATE_MAGIC; _g.frame_index = 0;
         }
-        break;
     }
 }
 
@@ -636,7 +646,7 @@ static void cias_uart_rx_task(void *arg)
     if (!rx_buf) { vTaskDelete(NULL); return; }
     while (_g.running) {
         int len = uart_read_bytes(CIAS_UART_NUM, rx_buf, CIAS_UART_BUF_SIZE, pdMS_TO_TICKS(10));
-        if (len > 0) for (int i = 0; i < len; i++) cias_frame_parse(rx_buf[i]);
+        if (len > 0) cias_frame_feed(rx_buf, len);
     }
     free(rx_buf); vTaskDelete(NULL);
 }
