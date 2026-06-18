@@ -12,3 +12,5 @@ add_compile_options("-Wno-format")
 add_compile_options("-Wno-unused-label")
 project(joyinside-demo)
 
+spiffs_create_partition_image(voice voice/voice_mp3 FLASH_IN_PROJECT)
+

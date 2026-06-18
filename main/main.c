@@ -205,6 +205,18 @@ static void chat_timeout(joyinside_timer_t *timer, void *param)
 
 static void flash_mount_init()
 {
+    esp_vfs_spiffs_conf_t voice_conf = {
+        .base_path = "/v",
+        .partition_label = "voice",
+        .max_files = 5,
+        .format_if_mount_failed = false,
+    };
+
+    esp_err_t ret = esp_vfs_spiffs_register(&voice_conf);
+    if (ret != ESP_OK) {
+        joyinside_log_err("Failed to mount voice SPIFFS (%s)", esp_err_to_name(ret));
+    }
+
     esp_vfs_spiffs_conf_t mcu_conf = {
         .base_path = "/mcu",
         .partition_label = "mcu",
@@ -212,13 +224,21 @@ static void flash_mount_init()
         .format_if_mount_failed = true,
     };
 
-    esp_err_t ret = esp_vfs_spiffs_register(&mcu_conf);
+    ret = esp_vfs_spiffs_register(&mcu_conf);
     if (ret != ESP_OK) {
         joyinside_log_err("Failed to mount mcu SPIFFS (%s)", esp_err_to_name(ret));
         return;
     }
 
     size_t total = 0, used = 0;
+    ret = esp_spiffs_info(voice_conf.partition_label, &total, &used);
+    if (ret == ESP_OK) {
+        joyinside_log_info("Partition %s size: total: %d, used: %d, free: %d",
+                           voice_conf.partition_label,
+                           total,
+                           used,
+                           total - used);
+    }
     ret = esp_spiffs_info(mcu_conf.partition_label, &total, &used);
     if (ret == ESP_OK) {
         joyinside_log_info("Partition %s size: total: %d, used: %d, free: %d",
