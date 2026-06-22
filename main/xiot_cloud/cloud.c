@@ -410,7 +410,7 @@ static void _action_out(void *client, const char *id, xiot_query_action_params_t
     char *json = cJSON_PrintUnformatted(action_out);
     if (json) {
         printf("self_action_out: %s\n", json);
-        free(json);
+        cJSON_free(json);
     }
     xcp_client_send(client, action_out);
     cJSON_Delete(action_out);

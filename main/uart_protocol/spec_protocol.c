@@ -227,7 +227,11 @@ void protocol_prop_change_speaker_vol(uint8_t vol)
     xcp_client_get_packet_id(get_xcp_client_ctx(), ids);
     cJSON *prop_report = xiot_property_change_message_create(ids, &info, &val, 1);
     xcp_client_send(get_xcp_client_ctx(), prop_report);
-    joyinside_log_debug("protocol_prop_change: %s", cJSON_Print(prop_report));
+    char *json = cJSON_PrintUnformatted(prop_report);
+    if (json) {
+        joyinside_log_debug("protocol_prop_change: %s", json);
+        cJSON_free(prop_report);
+    }
     cJSON_Delete(prop_report);
     return;
 }
@@ -250,7 +254,11 @@ void protocol_prop_change_speaker_enable(int enable)
     xcp_client_get_packet_id(get_xcp_client_ctx(), ids);
     cJSON *prop_report = xiot_property_change_message_create(ids, &info, &val, 1);
     xcp_client_send(get_xcp_client_ctx(), prop_report);
-    joyinside_log_debug("protocol_prop_change: %s", cJSON_Print(prop_report));
+    char *json = cJSON_PrintUnformatted(prop_report);
+    if (json) {
+        joyinside_log_debug("protocol_prop_change: %s", json);
+        cJSON_free(json);
+    }
     cJSON_Delete(prop_report);
     return;
 }
@@ -307,7 +315,11 @@ void protocol_prop_change(uint8_t *payload, uint16_t payload_len, void *user_dat
     cJSON *prop_report = xiot_property_change_message_create(ids, infos, vals, count);
     if (prop_report) {
         xcp_client_send(get_xcp_client_ctx(), prop_report);
-        joyinside_log_debug("protocol_prop_change: %s", cJSON_Print(prop_report));
+        char *json = cJSON_PrintUnformatted(prop_report);
+        if (json) {
+            joyinside_log_debug("protocol_prop_change: %s", json);
+            cJSON_free(json);
+        }
         cJSON_Delete(prop_report);
     }
     for (int i = 0; i < count; i++) {
@@ -439,7 +451,11 @@ void protocol_prop_notify(uint8_t *payload, uint16_t payload_len, void *user_dat
     } else {
         reset_req_notify_all_timeout(3*60*60, true); //notify success, retry 3hour
     }
-    joyinside_log_debug("protocol_prop_notify: %s", cJSON_Print(prop_report));
+    char *json = cJSON_PrintUnformatted(prop_report);
+    if (json) {
+        joyinside_log_debug("protocol_prop_notify: %s", json);
+        cJSON_free(json);
+    }
 
     for (int i = 0; i < count; i++) {
         if (vals[i].type == XIOT_PROPERTY_TYPE_STRING) {
