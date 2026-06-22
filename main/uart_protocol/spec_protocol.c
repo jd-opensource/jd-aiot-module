@@ -437,7 +437,7 @@ void protocol_prop_notify(uint8_t *payload, uint16_t payload_len, void *user_dat
         result = 1;
         reset_req_notify_all_timeout(5*60, false); //notify failed, retry 5m
     } else {
-        reset_req_notify_all_timeout(3*60*60, false); //notify success, retry 3hour
+        reset_req_notify_all_timeout(3*60*60, true); //notify success, retry 3hour
     }
     joyinside_log_debug("protocol_prop_notify: %s", cJSON_Print(prop_report));
 
