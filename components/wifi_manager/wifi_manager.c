@@ -406,7 +406,7 @@ int wifi_scan_target(const char *target_ssid)
     hal_log_info("Start blocking WiFi scan, ssid: %s", target_ssid);
     wifi_scan_config_t scan_config = {
         .channel = 0,
-        .show_hidden = true,
+        .show_hidden = false,
         .scan_type = WIFI_SCAN_TYPE_ACTIVE,
     };
     if (strlen(target_ssid) != 0) {
@@ -677,7 +677,7 @@ static void do_one_scan(void)
     hal_log_info("Triggering WiFi scan");
     wifi_scan_config_t scan_cfg = {
         .channel = 0,
-        .show_hidden = true,
+        .show_hidden = false,
         .scan_type = WIFI_SCAN_TYPE_ACTIVE,
     };
     esp_wifi_scan_start(&scan_cfg, false);

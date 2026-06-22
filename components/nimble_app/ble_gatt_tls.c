@@ -512,29 +512,43 @@ static void wifi_info_list_get(int conn_id, uint8_t *data, size_t len)
         return;
     }
 
-    for (uint16_t i = 0; i < limit; i ++) {
+    for (uint16_t i = 0; i < ap_count && actual_cnt < limit; i++) {
+        const wifi_mgr_ap_info_t *ap = &ap_list[i];
+        uint8_t ssid_len = (uint8_t)strnlen((const char *)ap->ssid, sizeof(ap->ssid) - 1);
+        if (ssid_len == 0) {
+            continue;
+        }
 
-        // uint8_t ssid_len = (uint8_t)strnlen((const char *)ap->ssid, sizeof(ap->ssid));
-        uint8_t ssid_len = (uint8_t)strnlen((const char *)(ap_list + i)->ssid, sizeof((ap_list + i)->ssid));
+        // 过滤重复 SSID：检查之前的 AP 是否已有相同 SSID
+        bool duplicate = false;
+        for (uint16_t j = 0; j < i; j++) {
+            if (strnlen((const char *)ap_list[j].ssid, sizeof(ap_list[j].ssid)) == ssid_len &&
+                memcmp(ap->ssid, ap_list[j].ssid, ssid_len) == 0) {
+                duplicate = true;
+                break;
+            }
+        }
+        if (duplicate) {
+            continue;
+        }
 
-        uint16_t enter_size = 1 + ssid_len + 1;
-
-        if (offset + enter_size > 256) {
+        uint16_t entry_size = 1 + ssid_len + 1;
+        if (offset + entry_size > 256) {
             hal_log_warn("Buffer full, truncating at %d APs", actual_cnt);
             break;
         }
 
         out_buf[offset++] = ssid_len;
-        memcpy(&out_buf[offset], (ap_list + i)->ssid, ssid_len);
+        memcpy(&out_buf[offset], ap->ssid, ssid_len);
         offset += ssid_len;
-        out_buf[offset++] = (uint8_t)((ap_list + i)->rssi);
+        out_buf[offset++] = (uint8_t)(ap->rssi);
 
         actual_cnt++;
     }
     out_buf[2] = actual_cnt;
 
     hal_log_info("wifi list get: %d APs, total %d bytes", actual_cnt, offset);
-    hal_log_hex_debug(out_buf, offset);
+    hal_log_printf_hex(HAL_LOG_LEVEL_DEBUG, out_buf, offset);
 
     aciga_gatt_tls_send(conn_id, out_buf, offset);
 }
