@@ -557,7 +557,11 @@ static void _action_out(void *client, const char *id, xiot_query_action_params_t
 
     hal_log_debug(">>>>>>>>>>> ota action out");
     cJSON *action_out = xiot_action_result_iq_create(id, result, action_in->action_cnt);
-    // printf("self_action_out: %s\n", cJSON_PrintUnformatted(action_out));
+    // char *action_string = cJSON_Print(action_out);
+    // if (action_string) {
+    //     hal_log_debug("self_action_out: %s\n", action_string);
+    //     cJSON_free(action_string);
+    // }
     xcp_client_send(client, action_out);
     cJSON_Delete(action_out);
 

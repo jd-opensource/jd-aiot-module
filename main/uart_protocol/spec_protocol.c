@@ -263,7 +263,12 @@ static void protocol_prop_change_speaker_vol(uint8_t vol)
     xcp_client_get_packet_id(get_xcp_client_ctx(), ids);
     cJSON *prop_report = xiot_property_change_message_create(ids, &info, &val, 1);
     xcp_client_send(get_xcp_client_ctx(), prop_report);
-    joyinside_log_debug("protocol_prop_change: %s", cJSON_Print(prop_report));
+    char *prop_string = cJSON_Print(prop_report);
+    if (prop_string) {
+        joyinside_log_debug("protocol_prop_change: %s", prop_string);
+        cJSON_free(prop_string);
+    }
+    
     cJSON_Delete(prop_report);
     return;
 }
@@ -287,7 +292,11 @@ static void protocol_prop_change_speaker_mute(int enable)
     xcp_client_get_packet_id(get_xcp_client_ctx(), ids);
     cJSON *prop_report = xiot_property_change_message_create(ids, &info, &val, 1);
     xcp_client_send(get_xcp_client_ctx(), prop_report);
-    joyinside_log_debug("protocol_prop_change: %s", cJSON_Print(prop_report));
+    char *prop_string = cJSON_Print(prop_report);
+    if (prop_string) {
+        joyinside_log_debug("protocol_prop_change: %s", prop_string);
+        cJSON_free(prop_string);
+    }
     cJSON_Delete(prop_report);
     return;
 }
@@ -341,7 +350,11 @@ void protocol_prop_change(uint8_t *payload, uint16_t payload_len, void *user_dat
     xcp_client_get_packet_id(get_xcp_client_ctx(), ids);
     cJSON *prop_report = xiot_property_change_message_create(ids, infos, vals, count);
     xcp_client_send(get_xcp_client_ctx(), prop_report);
-    // hal_log_debug("protocol_prop_change: %s", cJSON_Print(prop_report));
+    // char *prop_string = cJSON_Print(prop_report);
+    // if (prop_string) {
+    //     hal_log_debug("protocol_prop_change: %s", prop_string);
+    //     cJSON_free(prop_string);
+    // }
 
     for (int i = 0; i < count; i++) {
         if (vals[i].type == XIOT_PROPERTY_TYPE_STRING) {
@@ -535,7 +548,11 @@ void protocol_prop_notify(uint8_t *payload, uint16_t payload_len, void *user_dat
     } else {
         reset_req_notify_all_timeout(3*60*60); //notify success, retry 3hour
     }
-    // hal_log_debug("protocol_prop_notify: %s", cJSON_Print(prop_report));
+    // char *prop_string = cJSON_Print(prop_report);
+    // if (prop_string) {
+    //     hal_log_debug("protocol_prop_change: %s", prop_string);
+    //     cJSON_free(prop_string);
+    // }
 
     for (int i = 0; i < count+7; i++) {
         if (vals[i].type == XIOT_PROPERTY_TYPE_STRING) {
