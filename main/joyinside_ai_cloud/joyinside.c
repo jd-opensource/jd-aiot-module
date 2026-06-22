@@ -210,9 +210,12 @@ static void e_tts_sentence_start_func(cJSON *eventData_obj)
         joyinside_log_warn("The TTS_SENTENCE_START text is empty.");
         return;
     }
+    int text_len = strlen(text_obj->valuestring);
+
+    //joyinside_log_debug("TTS_SENTENCE_START text is(%d): %s\n", strlen(text_obj->valuestring), text_obj->valuestring);
     joyinside_log_debug("TTS_SENTENCE_START text is: %s\n", text_obj->valuestring);
 
-    protocol_write_tts_sentence((uint8_t *)text_obj->valuestring, strlen(text_obj->valuestring), NULL);
+    protocol_write_tts_sentence((uint8_t *)text_obj->valuestring, text_len, NULL);
 }
 
 static void e_tts_complete_func(cJSON *eventData_obj)
@@ -964,7 +967,7 @@ int joyinside_cloud_init(joyinside_cloud_event_cb statuscb, void *user_ptr)
 
     esp_websocket_client_config_t ws_cfg = {
         .task_prio = 5,
-        .task_stack = 4*1024,
+        .task_stack = 6*1024,
         .buffer_size = 16384,
         .ping_interval_sec = 10,
         .pingpong_timeout_sec = 30,
