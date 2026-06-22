@@ -371,7 +371,11 @@ const static process_table_t content_process_table[] = {
 
 static void cloud_recv_process(cJSON *root)
 {
-    printf("cloud recv process:\n%s\n", cJSON_PrintUnformatted(root));
+    char *json = cJSON_PrintUnformatted(root);
+    if (json) {
+        printf("cloud recv process:\n%s\n", json);
+        free(json);
+    }
 
     cJSON *code = cJSON_GetObjectItem(root, "code");
     if (!code || !cJSON_IsNumber(code)) {
@@ -380,7 +384,6 @@ static void cloud_recv_process(cJSON *root)
     }
     if (code->valueint != 200) {
         joyinside_log_debug("code is't 200, it's: %d", code->valueint);
-        printf("recv: %s\n", cJSON_PrintUnformatted(root));
         goto audio_process_end;
     }
  
