@@ -622,13 +622,13 @@ void uart_recvive_task(void *pvParameters)
                 uart_exit_xmodem_mode();
                 cloud_ota_state_report(NULL, OTA_STATE_SUCCESS, 0, 100);
                 vTaskDelay(10 * 1000 / portTICK_PERIOD_MS);
-                reset_req_notify_all_timeout(10);
+                reset_req_notify_all_timeout(10, false);
             } else if (xmodem_transmit_state(xmodem_get_handle_ctx()) == XMODEM_TRANSMIT_ABOUT_TRANSFER) {
                 joyinside_log_info("xmodem transmit failed ");
                 uart_exit_xmodem_mode();
                 cloud_ota_state_report(NULL, OTA_STATE_FAIL, OTA_STATE_RESULT_WRITE_FLASH_FAILED, 0);
                 vTaskDelay(10 * 1000 / portTICK_PERIOD_MS);
-                reset_req_notify_all_timeout(10);
+                reset_req_notify_all_timeout(10, false);
             }
             vTaskDelay(10 / portTICK_PERIOD_MS);
             continue;
