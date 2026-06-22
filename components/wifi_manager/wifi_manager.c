@@ -592,7 +592,7 @@ static void do_one_scan(void)
     joyinside_log_info("Triggering WiFi scan");
     wifi_scan_config_t scan_cfg = {
         .channel = 0,
-        .show_hidden = true,
+        .show_hidden = false,
         .scan_type = WIFI_SCAN_TYPE_ACTIVE,
     };
     esp_wifi_scan_start(&scan_cfg, false);
