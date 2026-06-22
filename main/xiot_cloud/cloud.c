@@ -407,7 +407,11 @@ static void _action_out(void *client, const char *id, xiot_query_action_params_t
     }
     joyinside_log_debug(">>>>>>>>>>> ota action out");
     cJSON *action_out = xiot_action_result_iq_create(id, result, action_in->action_cnt);
-    printf("self_action_out: %s\n", cJSON_PrintUnformatted(action_out));
+    char *json = cJSON_PrintUnformatted(action_out);
+    if (json) {
+        printf("self_action_out: %s\n", json);
+        free(json);
+    }
     xcp_client_send(client, action_out);
     cJSON_Delete(action_out);
 
