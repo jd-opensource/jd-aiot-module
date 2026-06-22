@@ -327,7 +327,7 @@ static void d_asr_func(cJSON *content_obj)
     }
 
     cJSON *textType_obj = cJSON_GetObjectItem(content_obj, "textType");
-    if (!textType_obj && !cJSON_IsString(textType_obj) && !textType_obj->valuestring) {
+    if (!textType_obj || !cJSON_IsString(textType_obj) || !textType_obj->valuestring) {
         joyinside_log_err("ASR not find the textType filed.");
         return;
     }
