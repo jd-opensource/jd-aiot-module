@@ -52,6 +52,7 @@ audio_t *_g_audio = NULL;
 #define USE_CACHE
 #define CACHE_SIZE 5
 
+#if 0
 static void audio_feeder_task(void *arg)
 {
     uint8_t* buffer = malloc(PLAY_FRAME_BYTES * sizeof(unsigned char));
@@ -115,6 +116,8 @@ static void audio_feeder_task(void *arg)
     free(buffer);
     vTaskDelete(NULL);
 }
+
+#endif
 
 static void mp3_play_event_cb(audio_play_state_t state, void *ctx) {
 
@@ -185,10 +188,11 @@ static esp_err_t audio_io_write_cb(uint8_t *data, int data_size, void *ctx)
     #if 0
     static uint64_t _g_time = 0;
     uint64_t t = joyinside_get_tick_ms();
-    if (_g_time != 0 && t - _g_time > 20) {
+    //if (_g_time != 0 && t - _g_time > 20) {
         //joyinside_log_debug(">>>board_output_data: %llu", );
         elastic_pcm_buffer_status_t status = elastic_pcm_buffer_get_status(_g_audio->ebuffer);
-        joyinside_log_debug("audio output %llu: elastic level=%u/%u state=%s prefill=%s speed=%.2fx underflow=%" PRIu32 " overflow=%" PRIu32,
+        joyinside_log_debug("opus decodec: %d, audio output %llu ms: elastic level=%u/%u state=%s prefill=%s speed=%.2fx underflow=%" PRIu32 " overflow=%" PRIu32,
+                opus_get_decode_count(),
                 t - _g_time, 
                 (unsigned)status.level,
                 (unsigned)status.capacity,
@@ -197,7 +201,7 @@ static esp_err_t audio_io_write_cb(uint8_t *data, int data_size, void *ctx)
                 status.recommended_speed,
                 status.underflow_count,
                 status.overflow_count);
-    }
+    //}
     _g_time = t;
     #endif
     //joyinside_log_debug(">>>>>>>>>audio output data len: %d", data_size);
