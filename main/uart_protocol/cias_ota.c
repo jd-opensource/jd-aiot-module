@@ -1,12 +1,14 @@
 #include <string.h>
 #include <stdlib.h>
 #include <stdbool.h>
+#include <stdio.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/queue.h"
 #include "freertos/semphr.h"
 #include "esp_partition.h"
 #include "esp_system.h"
+#include "esp_timer.h"
 #include "joyinside_log.h"
 #include "cias_uart_codec.h"
 #include "cias_ota.h"
@@ -121,6 +123,8 @@ static void us673_ota_task(void *arg)
     {
         uint32_t total_pkts = (_g.mcu_size + CIAS_OTA_PKT_SIZE - 1) / CIAS_OTA_PKT_SIZE;
         uint32_t seq = 0;
+        int last_pct = -1;  // 进度每跨过10%打印一次, 减少串口刷屏
+        int64_t t_start = esp_timer_get_time();  // 统计数据传输耗时
         static uint8_t pkt_buf[4 + CIAS_OTA_PKT_SIZE];  // seq(4) + data, static避免栈溢出
         static uint8_t read_buf[CIAS_OTA_PKT_SIZE];
 
@@ -200,9 +204,18 @@ static void us673_ota_task(void *arg)
             }
             seq++;
 
-            // 每包打印进度(调试阶段, 定位FAIL发生的seq)
-            joyinside_log_info("US673 OTA: seq=%u/%u ok", seq, total_pkts);
+            // 每跨过10%打印一条进度日志
+            int pct = (int)((uint64_t)seq * 100 / total_pkts);
+            if (pct / 10 != last_pct / 10) {
+                last_pct = pct;
+                joyinside_log_info("US673 OTA: %d%% (%u/%u)", pct, seq, total_pkts);
+            }
         }
+
+        // 统计本次数据传输耗时
+        uint32_t elapsed_ms = (uint32_t)((esp_timer_get_time() - t_start) / 1000);
+        joyinside_log_info("US673 OTA: data sent in %u.%03us (%u pkts)",
+            elapsed_ms / 1000, elapsed_ms % 1000, total_pkts);
     }
 
     // 3. 发送CMD_OTA_DATA_FINISH

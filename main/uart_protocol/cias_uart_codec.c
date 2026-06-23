@@ -97,6 +97,9 @@ static uint16_t cias_calculate_checksum(const uint8_t *data, uint16_t data_len)
 
 static void cias_log_frame(const char *dir, uint16_t cmd, const uint8_t *buf, int len)
 {
+    // US673 OTA进行中: 跳过OTA数据(0x0502)/应答(0x0514)帧, 避免刷屏破坏进度条
+    if (us673_ota_is_running() && (cmd == 0x0502 || cmd == 0x0514))
+        return;
     if (len > 0 && buf) {
         char hex_str[128] = {0};
         int copy = len < 32 ? len : 32;
