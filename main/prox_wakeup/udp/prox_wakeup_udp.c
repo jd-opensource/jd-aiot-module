@@ -47,8 +47,7 @@ static struct {
 // 强制转换为大端字节序
 static void float_to_bytes_be(float value, uint8_t bytes[4]) 
 {
-    uint32_t raw;
-    memcpy(&raw, &value, sizeof(float));
+    uint32_t raw = (uint32_t)value;
 
     // 总是输出大端序
     bytes[0] = (raw >> 24) & 0xFF;
@@ -60,14 +59,13 @@ static void float_to_bytes_be(float value, uint8_t bytes[4])
 // 从大端字节序恢复 float
 static float bytes_to_float_be(const uint8_t bytes[4]) 
 {
-    uint32_t raw = ((uint32_t)bytes[0] << 24) |
+    uint32_t raw = 
+        ((uint32_t)bytes[0] << 24) |
         ((uint32_t)bytes[1] << 16) |
         ((uint32_t)bytes[2] << 8) |
         ((uint32_t)bytes[3]);
 
-    float value;
-    memcpy(&value, &raw, sizeof(float));
-    return value;
+    return (float)raw;
 }
 
 static int udp_sender_init(void)
