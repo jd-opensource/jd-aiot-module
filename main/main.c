@@ -94,6 +94,7 @@ typedef struct {
     bool audio_enable;
 
     bool chat;
+    bool force_exit;    //显式退出(云端退出事件/MCU停止), 不受"AI在播放"守卫拦截
 
     joyinside_timer_t *chat_timer;
 
@@ -156,8 +157,10 @@ void set_chat_timer(bool value)
         return;
     }
     if (value) {
+        _global->force_exit = false;
         joyinside_timer_reset(_global->chat_timer, CHAT_TIMEOUT);
     } else {
+        _global->force_exit = true;
         joyinside_timer_reset(_global->chat_timer, 1);
     }
 }
@@ -184,11 +187,13 @@ static void chat_timeout(joyinside_timer_t *timer, void *param)
 {
     if (get_chat_status()) {
         // AI还在说话(US673正在播放云音频), 重置计时器等待播放完成
-        if (cias_play_is_active()) {
+        // 但显式退出(云端退出事件/MCU停止)必须立即退出, 不受此限制
+        if (!_global->force_exit && cias_play_is_active()) {
             joyinside_log_info("chat timeout but AI is still playing, reset timer");
             joyinside_timer_reset(_global->chat_timer, CHAT_TIMEOUT);
             return;
         }
+        _global->force_exit = false;
         joyinside_cloud_chat_interrupt();
         set_chat_status(false);
         joyinside_timer_reset(_global->chat_timer, CHAT_WSS_TIMEOUT);
