@@ -230,7 +230,7 @@ void protocol_prop_change_speaker_vol(uint8_t vol)
     char *json = cJSON_PrintUnformatted(prop_report);
     if (json) {
         joyinside_log_debug("protocol_prop_change: %s", json);
-        cJSON_free(prop_report);
+        cJSON_free(json);
     }
     cJSON_Delete(prop_report);
     return;
