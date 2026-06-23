@@ -183,6 +183,12 @@ void set_chat_status(bool chat)
 static void chat_timeout(joyinside_timer_t *timer, void *param)
 {
     if (get_chat_status()) {
+        // AI还在说话(US673正在播放云音频), 重置计时器等待播放完成
+        if (cias_play_is_active()) {
+            joyinside_log_info("chat timeout but AI is still playing, reset timer");
+            joyinside_timer_reset(_global->chat_timer, CHAT_TIMEOUT);
+            return;
+        }
         joyinside_cloud_chat_interrupt();
         set_chat_status(false);
         joyinside_timer_reset(_global->chat_timer, CHAT_WSS_TIMEOUT);
