@@ -45,6 +45,7 @@ idf_component_register(
         "opus_encodec_decodec.c"
         "task_monitor.c"
         "audio/audio.c"
+        "recorder/udp_recorder.c"
         ${_SRCS}
     INCLUDE_DIRS
         "./"
@@ -56,5 +57,6 @@ idf_component_register(
         "./scheduler"
         "./hardware"
         "./audio"
+        "./recorder"
         "../third_party/images"
 )
