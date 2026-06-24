@@ -31,6 +31,9 @@
 #define PROMPT_BUF_SIZE         (32 * 1024)   // 单个提示音mp3最大(现有素材最大约15KB)
 #define PROMPT_QUEUE_LEN        4
 #define PROMPT_PATH_MAX         96
+// US673播放通路失联判定: 连续这么多次"发了0x0217/喂完数据却收不到0x020d"即判定US673播放
+// 引擎挂死(其唤醒/上行可能仍活, 故不算串口断)。收到任意0x020d即清零。仅告警, 不自动复位。
+#define CODEC_HANG_TIMEOUTS     6
 
 // US673编解码类型(init时各设一次): 下行mp3解码 / 上行opus编码
 #define CIAS_DEC_TYPE_MP3       0x00000001
@@ -92,6 +95,9 @@ static struct {
     bool cloud_end_sent;                // 本轮云答复已发0x020c收尾帧(避免重复发)
     bool cloud_get_pending;             // 欠载时US673有一次GET在等数据(未应答), 新数据到立刻喂
     int  cloud_pending_req;             // 该挂起GET请求的字节数(应答时不超发, 见US673请求长度坑)
+    // US673播放通路失联检测(仅告警)
+    int  codec_no_ack;                  // 连续收不到0x020d的次数, 收到任意0x020d清零
+    bool codec_hang_reported;           // 已报过"挂死"告警(避免刷屏), 收到0x020d清零
 } _g;
 
 typedef struct { int len; uint8_t data[ENCODE_DATA_MAX_LEN]; } encode_packet_t;
@@ -293,6 +299,25 @@ void cias_play_data_reset(void)
     xSemaphoreGive(_g.play_mutex);
 }
 
+// US673播放确认(0x020d)超时累计: 达阈值则判定播放引擎挂死, 仅打一条错误日志(不自动复位)。
+// 收到任意0x020d时由PLAY_TTS_END处理清零。计数用play_mutex保护(与RX任务的清零互斥)。
+static void codec_ack_timeout_bump(const char *what)
+{
+    int n;
+    bool report = false;
+    xSemaphoreTake(_g.play_mutex, portMAX_DELAY);
+    n = ++_g.codec_no_ack;
+    if (n >= CODEC_HANG_TIMEOUTS && !_g.codec_hang_reported) {
+        _g.codec_hang_reported = true;
+        report = true;
+    }
+    xSemaphoreGive(_g.play_mutex);
+    joyinside_log_warn("<CIAS> %s (no-ack=%d)", what, n);
+    if (report)
+        joyinside_log_err("<CIAS> US673 play engine unresponsive: %d consecutive play-acks (0x020d) lost, presumed hung; uplink/wake may still work, needs reset to recover",
+                          CODEC_HANG_TIMEOUTS);
+}
+
 bool cias_play_is_active(void)
 {
     // owner非NONE即视为"US673仍在播": 云播放从NET_PLAY_START起owner=CLOUD, 直到发0x020c
@@ -469,7 +494,7 @@ static void cias_prompt_task(void *arg)
         bool busy = (_g.play_owner == PLAY_OWNER_PROMPT);
         xSemaphoreGive(_g.play_mutex);
         if (busy && xSemaphoreTake(_g.prompt_done_sem, pdMS_TO_TICKS(3000)) != pdTRUE)
-            joyinside_log_warn("<CIAS> prev prompt play-done timeout");
+            codec_ack_timeout_bump("prev prompt play-done timeout");
 
         int len = prompt_load_file(path);
         if (len <= 0) continue;  // 文件不存在/读失败: 不改变当前播放, 优雅跳过
@@ -500,7 +525,7 @@ static void cias_prompt_task(void *arg)
         if (xSemaphoreTake(_g.prompt_stop_sem, pdMS_TO_TICKS(400)) != pdTRUE) {
             // 超时(US673可能确实空闲、无可停止内容): 直接START。迟到的停止确认会落在
             // FEEDING/DRAINING态按各自规则处理(杂散忽略或当播放完成), 不会卡死。
-            joyinside_log_warn("<CIAS> prompt stop confirm timeout, start anyway");
+            codec_ack_timeout_bump("prompt stop confirm timeout, start anyway");
         }
         xSemaphoreTake(_g.play_mutex, portMAX_DELAY);
         _g.prompt_state = PROMPT_FEEDING;
@@ -625,6 +650,9 @@ static void cias_command_handler(uint16_t cmd, const uint8_t *data, uint16_t len
         bool prompt_done = false;
         bool cloud_done = false;
         xSemaphoreTake(_g.play_mutex, portMAX_DELAY);
+        // 收到0x020d即证明US673播放确认通路仍活: 清失联计数与已报标志。
+        _g.codec_no_ack = 0;
+        _g.codec_hang_reported = false;
         if (_g.prompt_state == PROMPT_STOPPING) {
             stop_confirmed = true;  // 唤醒等待的prompt任务(陈旧give无害)
         } else if (_g.prompt_state == PROMPT_DRAINING) {
@@ -713,7 +741,12 @@ static void cias_frame_feed(const uint8_t *buf, int len)
                             found = true; break;
                         }
                     }
-                    if (!found) _g.frame_index = 0;
+                    if (!found) {
+                        // 失步: 4字节都不含魔术字, 丢弃重新找。仅异常时打印, 正常不触发。
+                        joyinside_log_warn("<CIAS> RX resync drop %02X %02X %02X %02X (state=MAGIC)",
+                            _g.frame_buf[0], _g.frame_buf[1], _g.frame_buf[2], _g.frame_buf[3]);
+                        _g.frame_index = 0;
+                    }
                 }
             }
             break;
@@ -722,6 +755,9 @@ static void cias_frame_feed(const uint8_t *buf, int len)
             if (_g.frame_index == sizeof(cias_standard_head_t)) {
                 memcpy(&_g.current_header, _g.frame_buf, sizeof(cias_standard_head_t));
                 if (_g.current_header.len > CIAS_MAX_DATA_LEN) {
+                    // 头部长度非法(多因失步): 丢弃重新同步。打印cmd/len便于定位。
+                    joyinside_log_warn("<CIAS> RX drop bad len=%u cmd=0x%04X (state=HEADER), resync",
+                        _g.current_header.len, _g.current_header.type);
                     _g.parse_state = PARSE_STATE_MAGIC; _g.frame_index = 0;   // 非法长度, 丢弃重新同步
                 } else if (_g.current_header.len > 0) {
                     _g.parse_state = PARSE_STATE_DATA;
@@ -744,6 +780,10 @@ static void cias_frame_feed(const uint8_t *buf, int len)
                 uint16_t calc = cias_calculate_checksum(data_ptr, _g.current_header.len);
                 if (calc == _g.current_header.checksum)
                     cias_command_handler(_g.current_header.type, data_ptr, _g.current_header.len);
+                else
+                    // 收到完整帧却校验失败被丢弃: 这是"帧到了却看不见"的关键盲区, 务必打印。
+                    joyinside_log_warn("<CIAS> RX drop checksum cmd=0x%04X len=%u calc=0x%04X hdr=0x%04X (state=DATA)",
+                        _g.current_header.type, _g.current_header.len, calc, _g.current_header.checksum);
                 _g.parse_state = PARSE_STATE_MAGIC; _g.frame_index = 0;
             }
             break;
