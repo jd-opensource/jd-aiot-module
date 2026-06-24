@@ -365,7 +365,7 @@ int opus_init()
     _g_opus->running = 1;
 
     ret = xTaskCreatePinnedToCoreWithCaps(opus_task, "opus", 
-            128 * 1024, NULL, 15, &_g_opus->opus_task_handle, 0, MALLOC_CAP_SPIRAM);
+            128 * 1024, NULL, 7, &_g_opus->opus_task_handle, 0, MALLOC_CAP_SPIRAM);
     if ( ret != pdPASS || _g_opus->opus_task_handle == NULL) {
         joyinside_log_err("Create opus decode task error.");
         ret = JOYINSIDE_ERR_FAIL;

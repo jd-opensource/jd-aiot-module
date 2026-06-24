@@ -149,6 +149,7 @@ static void prompt_play_event_cb(audio_play_state_t state, void *ctx)
     case AUDIO_PLAY_STATE_FINISHED:  /*!< Player has finished playing */
     case AUDIO_PLAY_STATE_STOPPED:   /*!< Player has stopped */
     case AUDIO_PLAY_STATE_ERROR:     /*!< Player has encountered an error */
+        audio_processor_ramp_control(AUDIO_MIXER_FOCUS_FEEDER);
         break;
     case AUDIO_PLAY_STATE_PAUSED:    /*!< Player is paused */
     default:
@@ -316,7 +317,7 @@ int audio_init()
     }
     #endif
     audio_play_config_t prompt_cfg = DEFAULT_AUDIO_PLAY_PROMPT_CONFIG();
-    prompt_cfg.task_config.task_prio = 3;
+    prompt_cfg.task_config.task_prio = 8;
     prompt_cfg.task_config.task_core = 1;
     prompt_cfg.task_config.task_stack_in_ext = false;
     prompt_cfg.event_cb = prompt_play_event_cb;
@@ -364,7 +365,7 @@ int audio_init()
         .channel = PLAY_FRAME_CHANNEL,
         .bits_per_sample = PLAY_FRAME_BITS,
         .consumer_task_stack_size = 4096,
-        .consumer_task_priority = 3,
+        .consumer_task_priority = 8,
         .consumer_idle_ms = 20,
         .output_cb = pcm_output_cb,
         .output_ctx = NULL,
@@ -377,12 +378,12 @@ int audio_init()
     #endif
 
     #if 1
-    e_cfg.capacity = 32;
+    e_cfg.capacity = 64;
     e_cfg.start_watermark = 20;    //300ms
-    e_cfg.low_watermark = 6;      //100ms
+    e_cfg.low_watermark = 10;      //100ms
     e_cfg.high_watermark = 25;    //500ms
     e_cfg.target_watermark = 15;   //200ms
-    e_cfg.min_speed = 0.88f;
+    e_cfg.min_speed = 0.92f;
     e_cfg.normal_speed = 1.00f;
     e_cfg.max_speed = 1.25f;
     #endif
@@ -461,6 +462,7 @@ bool app_audio_play_prompt_wav(const char *uri)
         return false;
     }
     app_audio_play_reset();
+    audio_processor_ramp_control(AUDIO_MIXER_FOCUS_PLAYBACK);
     audio_playback_stop(_g_audio->prompt);
 
     //audio_processor_ramp_control(AUDIO_MIXER_FOCUS_BALANCED);
@@ -469,7 +471,7 @@ bool app_audio_play_prompt_wav(const char *uri)
         return false;
     }
     //audio_processor_ramp_control(AUDIO_MIXER_FOCUS_FEEDER);
-    vTaskDelay(pdMS_TO_TICKS(100));
+    //vTaskDelay(pdMS_TO_TICKS(100));
         
     joyinside_log_info("Prompt started: %s", uri);
     return true;
@@ -572,6 +574,11 @@ void app_audio_play_reset()
 #ifdef USE_AUDIO_AUTO_SPEED
     if (_g_audio && _g_audio->ebuffer) {
         elastic_pcm_buffer_session_begin(_g_audio->ebuffer);
+        char buf[640] = {0x00};
+        for (int i = 0; i < 1; i++) {
+            elastic_pcm_buffer_push(_g_audio->ebuffer, buf, sizeof(buf), _g_audio->seq++);
+        }
     }
 #endif
+
 }
