@@ -201,7 +201,9 @@ bool uart_protocol_send(uint16_t action_id, uint16_t rsp_action_id, uint8_t *pay
 
 static bool uart_send_frame(uart_cmd_t *cmd)
 {
-    uint8_t frame[512] = {0};
+    // 帧 = 8字节头 + payload(最大PROTOCOL_PAYLOAD_MAX_SZIE) + 1字节校验, 需 > payload上限,
+    // 否则payload接近512时溢出此栈缓冲(原frame[512]在payload>=505时越界9字节)。
+    uint8_t frame[PROTOCOL_PAYLOAD_MAX_SZIE + 16] = {0};
     int idx = 0;
 
     frame[idx++] = PROTOCOL_HEADER_0;
