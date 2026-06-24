@@ -67,7 +67,7 @@
 #define AIOT_PID 14776067
 
 
-#define JOYINSIDE_WAKEUP_EVENT 0x10000
+// JOYINSIDE_WAKEUP_EVENT 定义在 cias_uart_codec.h(唤醒源头), 此处共用
 
 void ntp_init();
 void ntp_restart(void);

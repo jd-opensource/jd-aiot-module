@@ -276,3 +276,15 @@ bool us673_ota_is_running(void)
 {
     return _g.running;
 }
+
+// 0x05xx 段统一归OTA处理(帧码定义见本文件顶部 CIAS_CMD_OTA_*)
+bool cias_ota_owns_frame(uint16_t cmd)
+{
+    return (cmd & 0xFF00) == (CIAS_CMD_OTA_START & 0xFF00);
+}
+
+// OTA数据帧/数据应答帧是高频帧, OTA期间跳过日志避免刷屏
+bool cias_ota_is_progress_frame(uint16_t cmd)
+{
+    return cmd == CIAS_CMD_OTA_DATA || cmd == CIAS_CMD_OTA_DATA_OK;
+}

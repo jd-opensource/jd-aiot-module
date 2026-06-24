@@ -23,12 +23,18 @@
 #define CIAS_UART_BUF_SIZE      2048
 
 #define ENCODE_DATA_QUEUE_LEN   50
-#define PLAY_RING_BUF_SIZE      (500 * 1024)
+#define PLAY_RING_BUF_SIZE      (2 * 1024 * 1024)  // 下行播放环形缓冲(PSRAM)。云以~15倍实时猛灌、
+// US673实时播, 差额全缓冲于此; 2MB约可吃下~5-6分钟音频(如"数到450")。8MB PSRAM下余量充足。
+// 仍被击穿时从tail丢最旧未播数据, US673在下个MP3帧同步处重对齐、干净跳过一小段(有overflow警告兜底)。
 
 // 提示音: 从ESP32 /v分区读取mp3, 经PLAY_DATA链路发给US673播放
 #define PROMPT_BUF_SIZE         (32 * 1024)   // 单个提示音mp3最大(现有素材最大约15KB)
 #define PROMPT_QUEUE_LEN        4
 #define PROMPT_PATH_MAX         96
+
+// US673编解码类型(init时各设一次): 下行mp3解码 / 上行opus编码
+#define CIAS_DEC_TYPE_MP3       0x00000001
+#define CIAS_ENC_TYPE_OPUS      0x00100000
 
 // 播放通道归属: 提示音优先, 云让位, 云绝不抢占提示音
 typedef enum {
@@ -103,8 +109,8 @@ static uint16_t cias_calculate_checksum(const uint8_t *data, uint16_t data_len)
 
 static void cias_log_frame(const char *dir, uint16_t cmd, const uint8_t *buf, int len)
 {
-    // US673 OTA进行中: 跳过OTA数据(0x0502)/应答(0x0514)帧, 避免刷屏破坏进度条
-    if (us673_ota_is_running() && (cmd == 0x0502 || cmd == 0x0514))
+    // US673 OTA进行中: 跳过OTA数据/应答等高频帧, 避免刷屏破坏进度条
+    if (us673_ota_is_running() && cias_ota_is_progress_frame(cmd))
         return;
     if (len > 0 && buf) {
         char hex_str[128] = {0};
@@ -528,7 +534,7 @@ static void cias_command_handler(uint16_t cmd, const uint8_t *data, uint16_t len
             cias_message_send(BYLE_CODEC_EXIT_WAKE_UP, DEF_FILL, 0, NULL);
             break;
         }
-        joyinside_set_event(0x10000);  // JOYINSIDE_WAKEUP_EVENT
+        joyinside_set_event(JOYINSIDE_WAKEUP_EVENT);
         break;
     }
     case BYLE_CODEC_VAD_START:
@@ -673,8 +679,8 @@ static void cias_command_handler(uint16_t cmd, const uint8_t *data, uint16_t len
         }
         break;
     default:
-        // OTA相关帧(0x0501~0x0516)转发给cias_ota模块
-        if ((cmd & 0xFF00) == 0x0500) {
+        // OTA相关帧(0x05xx)转发给cias_ota模块
+        if (cias_ota_owns_frame(cmd)) {
             cias_ota_on_rx_frame(cmd, data, len);
             break;
         }
@@ -759,6 +765,23 @@ static void cias_uart_rx_task(void *arg)
     free(rx_buf); vTaskDelete(NULL);
 }
 
+// 释放init分配的所有资源(信号量/队列/缓冲/UART驱动)。init失败和deinit共用, 避免两处清理逻辑分叉。
+// NULL检查 + 释放后置NULL: 可安全重复调用; 任务句柄不在此处理(fail时尚未创建)。
+static void cias_free_resources(void)
+{
+    if (_g.prompt_done_sem)  { vSemaphoreDelete(_g.prompt_done_sem);  _g.prompt_done_sem = NULL; }
+    if (_g.prompt_stop_sem)  { vSemaphoreDelete(_g.prompt_stop_sem);  _g.prompt_stop_sem = NULL; }
+    if (_g.prompt_queue)     { vQueueDelete(_g.prompt_queue);         _g.prompt_queue = NULL; }
+    if (_g.prompt_buf)       { heap_caps_free(_g.prompt_buf);         _g.prompt_buf = NULL; }
+    if (_g.play_mutex)       { vSemaphoreDelete(_g.play_mutex);       _g.play_mutex = NULL; }
+    if (_g.play_send_buf)    { heap_caps_free(_g.play_send_buf);      _g.play_send_buf = NULL; }
+    if (_g.audio_ready_sem)  { vSemaphoreDelete(_g.audio_ready_sem);  _g.audio_ready_sem = NULL; }
+    if (_g.tx_mutex)         { vSemaphoreDelete(_g.tx_mutex);         _g.tx_mutex = NULL; }
+    if (_g.play_ring_buf)    { heap_caps_free(_g.play_ring_buf);      _g.play_ring_buf = NULL; }
+    if (_g.encode_data_queue){ vQueueDelete(_g.encode_data_queue);    _g.encode_data_queue = NULL; }
+    uart_driver_delete(CIAS_UART_NUM);
+}
+
 void cias_uart_codec_init(void)
 {
     if (_g.running) return;
@@ -795,9 +818,9 @@ void cias_uart_codec_init(void)
     joyinside_log_info("<CIAS> init OK (UART2, 1Mbps)");
     xSemaphoreTake(_g.audio_ready_sem, pdMS_TO_TICKS(3000));
 
-    uint32_t dec = 0x00000001;  // mp3
+    uint32_t dec = CIAS_DEC_TYPE_MP3;
     cias_message_send(BYLE_CODEC_SET_DEC_TYPE, DEF_FILL, 4, (uint8_t *)&dec);
-    uint32_t enc = 0x00100000;  // opus
+    uint32_t enc = CIAS_ENC_TYPE_OPUS;
     cias_message_send(BYLE_CODEC_SET_ENC_TYPE, DEF_FILL, 4, (uint8_t *)&enc);
     // 查询US673版本号(响应在cias_command_handler中打印)
     cias_message_send(BYLE_CODEC_CIAS_GET_VERSION, DEF_FILL, 0, NULL);
@@ -806,17 +829,7 @@ void cias_uart_codec_init(void)
 fail:
     joyinside_log_err("<CIAS> init failed");
     _g.running = false;
-    if (_g.prompt_done_sem) vSemaphoreDelete(_g.prompt_done_sem);
-    if (_g.prompt_stop_sem) vSemaphoreDelete(_g.prompt_stop_sem);
-    if (_g.prompt_queue) vQueueDelete(_g.prompt_queue);
-    if (_g.prompt_buf) heap_caps_free(_g.prompt_buf);
-    if (_g.play_mutex) vSemaphoreDelete(_g.play_mutex);
-    if (_g.play_send_buf) heap_caps_free(_g.play_send_buf);
-    if (_g.audio_ready_sem) vSemaphoreDelete(_g.audio_ready_sem);
-    if (_g.tx_mutex) vSemaphoreDelete(_g.tx_mutex);
-    if (_g.play_ring_buf) heap_caps_free(_g.play_ring_buf);
-    if (_g.encode_data_queue) vQueueDelete(_g.encode_data_queue);
-    uart_driver_delete(CIAS_UART_NUM);
+    cias_free_resources();
 }
 
 void cias_uart_codec_deinit(void)
@@ -824,19 +837,9 @@ void cias_uart_codec_deinit(void)
     if (!_g.running) return;
     _g.running = false;
     vTaskDelay(pdMS_TO_TICKS(50));
-    if (_g.rx_task_handle) vTaskDelete(_g.rx_task_handle);
-    if (_g.prompt_task_handle) vTaskDelete(_g.prompt_task_handle);
-    if (_g.prompt_done_sem) vSemaphoreDelete(_g.prompt_done_sem);
-    if (_g.prompt_stop_sem) vSemaphoreDelete(_g.prompt_stop_sem);
-    if (_g.prompt_queue) vQueueDelete(_g.prompt_queue);
-    if (_g.prompt_buf) heap_caps_free(_g.prompt_buf);
-    if (_g.play_mutex) vSemaphoreDelete(_g.play_mutex);
-    if (_g.encode_data_queue) vQueueDelete(_g.encode_data_queue);
-    if (_g.tx_mutex) vSemaphoreDelete(_g.tx_mutex);
-    if (_g.audio_ready_sem) vSemaphoreDelete(_g.audio_ready_sem);
-    if (_g.play_send_buf) heap_caps_free(_g.play_send_buf);
-    if (_g.play_ring_buf) heap_caps_free(_g.play_ring_buf);
-    uart_driver_delete(CIAS_UART_NUM);
+    if (_g.rx_task_handle)     { vTaskDelete(_g.rx_task_handle);     _g.rx_task_handle = NULL; }
+    if (_g.prompt_task_handle) { vTaskDelete(_g.prompt_task_handle); _g.prompt_task_handle = NULL; }
+    cias_free_resources();
 }
 
 #define US673_POWER_PIN  GPIO_NUM_9

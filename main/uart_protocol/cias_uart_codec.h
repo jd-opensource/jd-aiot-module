@@ -4,6 +4,10 @@
 #include <stdint.h>
 #include <stdbool.h>
 
+// US673唤醒事件ID: cias收到WAKE_UP帧时 joyinside_set_event() 触发, main中注册wake_up_process。
+// 定义在此(唤醒源头), main.c与本模块共用, 避免两处各写0x10000。
+#define JOYINSIDE_WAKEUP_EVENT  0x10000
+
 // CIAS协议帧定义
 #define CIAS_STANDARD_MAGIC     0x5A5AA5A5  // 小端序线上: A5 A5 5A 5A
 #define CIAS_MAX_DATA_LEN       1024        // 单帧最大数据长度
