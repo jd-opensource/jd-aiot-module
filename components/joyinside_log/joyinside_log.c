@@ -101,9 +101,13 @@ void joyinside_log_printf(int level, const char *fmt, ...)
     int b_len = 0;
     va_list ap;
     va_start(ap, fmt);
-    b_len += vsnprintf(buf + b_len, LOG_BUF_SIZE - b_len - 1, fmt, ap);
+    b_len = vsnprintf(buf, LOG_BUF_SIZE, fmt, ap);
     va_end(ap);
-    while (buf[b_len - 1] == '\n' || buf[b_len - 1] == '\r') {
+    // vsnprintf返回"本应写入的完整长度"(可能 > 缓冲): 截断时须钳回实际写入长度,
+    // 否则下面按b_len索引会越界读写buf(超长日志踩穿栈, 破坏返回地址致死机)。
+    if (b_len < 0) b_len = 0;
+    if (b_len >= LOG_BUF_SIZE) b_len = LOG_BUF_SIZE - 1;
+    while (b_len > 0 && (buf[b_len - 1] == '\n' || buf[b_len - 1] == '\r')) {
         b_len--;
     }
     buf[b_len] = '\0';
