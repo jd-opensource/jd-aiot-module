@@ -228,20 +228,22 @@ static void manager_task(void *arg)
 
     if (!sockets_init()) {
         REC_LOG_E("udp_recorder: sockets_init failed, recorder disabled");
-        vTaskDelete(NULL);
+        vTaskDeleteWithCaps(NULL);
         return;
     }
 
     g_rec.ringbuf = xRingbufferCreateWithCaps(RINGBUF_BYTES, RINGBUF_TYPE_NOSPLIT, MALLOC_CAP_SPIRAM);
     if (!g_rec.ringbuf) {
         REC_LOG_E("udp_recorder: ringbuf create failed");
-        vTaskDelete(NULL);
+        vTaskDeleteWithCaps(NULL);
         return;
     }
 
-    if (xTaskCreate(sender_task, "rec_send", 4096, NULL, 4, NULL) != pdPASS) {
+    /* 任务栈放 PSRAM，省内部 RAM */
+    if (xTaskCreatePinnedToCoreWithCaps(sender_task, "rec_send", 4096, NULL, 4, NULL,
+                                        tskNO_AFFINITY, MALLOC_CAP_SPIRAM) != pdPASS) {
         REC_LOG_E("udp_recorder: create sender task failed");
-        vTaskDelete(NULL);
+        vTaskDeleteWithCaps(NULL);
         return;
     }
 
@@ -297,7 +299,9 @@ void udp_recorder_init(void)
         return;
     }
     started = true;
-    if (xTaskCreate(manager_task, "rec_mgr", 4096, NULL, 4, NULL) != pdPASS) {
+    /* 任务栈放 PSRAM，省内部 RAM */
+    if (xTaskCreatePinnedToCoreWithCaps(manager_task, "rec_mgr", 4096, NULL, 4, NULL,
+                                        tskNO_AFFINITY, MALLOC_CAP_SPIRAM) != pdPASS) {
         REC_LOG_E("udp_recorder: create manager task failed");
         started = false;
     }
