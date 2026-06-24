@@ -174,6 +174,8 @@ void set_chat_status(bool chat)
     protocol_write_talk_status(chat ? UART_CHAT_START : UART_CHAT_OVER);
     if (chat) {
     } else {
+        //半双工: 退出对话时清除上行抑制状态
+        cias_hd_block_clear();
         //Clear the input data
         app_audio_record_reset();
         //Clear the output data
@@ -267,6 +269,8 @@ static void wake_up_process(int state, void *arg)
     app_audio_record_reset();
     //Clear the output data
     app_audio_play_reset();
+    //半双工: 唤醒(含答复中再喊唤醒词插话)立即解除上行抑制
+    cias_hd_block_clear();
 
     if (wifi_manager_is_connected()) {
         if (joyinside_cloud_is_conneced()) {
@@ -910,7 +914,10 @@ void joyinside_cloud_event(int state, void *usr_ptr)
         
     break;
     case JOYINSIDE_CLOUD_TTS_COMPLETE:
-        if (!multi_dialogue_is_enable() && get_chat_status()) {
+        if (get_chat_status()) {
+            // 标记云答复已全部下发(单/多轮都需要): 之后环形缓冲播空即发0x020c收尾结束播放;
+            // 在此之前若分段合成出现间隙欠载, 由CIAS层喂静音帧维持播放会话(防US673停拉取)。
+            cias_cloud_tts_done();
         }
     break;
     case JOYINSIDE_CLOUD_CHAT_ASR:
@@ -919,6 +926,8 @@ void joyinside_cloud_event(int state, void *usr_ptr)
         if (get_chat_status()) {
             app_audio_asr_prompt();
             if (!multi_dialogue_is_enable()) {
+                // 半双工: 用户问完即进入抑制, AI答复期间丢弃上行, 不可被语音打断
+                cias_hd_block_begin();
             }
         }
         break;

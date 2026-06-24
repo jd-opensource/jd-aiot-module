@@ -141,8 +141,13 @@ void cias_send_play_data_end(void);
 // 重置下行播放数据缓冲
 void cias_play_data_reset(void);
 
-// AI是否正在播放(ring buf中有待播放数据)
+// US673是否正在播放(ring buf中有待播放数据, 或正在播提示音)
 bool cias_play_is_active(void);
+
+// 半双工(单轮)上行抑制 + 云播放收尾
+void cias_hd_block_begin(void);     // ASR_FINAL(单轮): 进入上行抑制 + 复位云收尾状态
+void cias_cloud_tts_done(void);     // TTS_COMPLETE(单/多轮): 标记答复已下发完(播空后收尾)
+void cias_hd_block_clear(void);     // 唤醒/退出对话: 强制解除上行抑制 + 放弃云收尾状态
 
 // 获取opus编码数据(US673录音上传的), 阻塞读取, 返回实际读取长度, 0=超时
 int cias_recv_encode_data(uint8_t *buf, int buf_len, int timeout_ms);

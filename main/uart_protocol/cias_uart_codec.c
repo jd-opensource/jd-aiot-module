@@ -80,6 +80,12 @@ static struct {
     SemaphoreHandle_t prompt_done_sem;  // 提示音播放完成(play-done 0x020d)时给出, 用于串行播放
     QueueHandle_t prompt_queue;         // 提示音请求队列(文件路径)
     TaskHandle_t prompt_task_handle;
+    // 半双工(单轮)上行抑制 + 云播放收尾
+    bool hd_block;                      // 半双工: 上行抑制中(单轮)
+    bool cloud_tts_done;                // 云答复TTS已全部下发(TTS_COMPLETE, 单/多轮都置)
+    bool cloud_end_sent;                // 本轮云答复已发0x020c收尾帧(避免重复发)
+    bool cloud_get_pending;             // 欠载时US673有一次GET在等数据(未应答), 新数据到立刻喂
+    int  cloud_pending_req;             // 该挂起GET请求的字节数(应答时不超发, 见US673请求长度坑)
 } _g;
 
 typedef struct { int len; uint8_t data[ENCODE_DATA_MAX_LEN]; } encode_packet_t;
@@ -227,6 +233,18 @@ void cias_send_play_data(const uint8_t *data, int len)
     play_ring_write(data, len);
     _g.stat_in_bytes += len;
 
+    // 有被挂起的GET在等数据(欠载时记下的): 立刻读出应答, 让US673接着拉、声音续上。
+    // US673是1对1请求: 挂起期间不会再来GET, 故此处独占play_send_buf, 无竞争。
+    if (_g.cloud_get_pending) {
+        int req = _g.cloud_pending_req > 0 ? _g.cloud_pending_req : CIAS_MAX_DATA_LEN;
+        int n = play_ring_read(_g.play_send_buf, req);
+        if (n > 0) {
+            _g.cloud_get_pending = false;
+            _g.stat_out_bytes += n;
+            cias_message_send(BYLE_CODEC_PLAY_DATA_RECV, MP3_FILL, n, _g.play_send_buf);
+        }
+    }
+
     xSemaphoreGive(_g.play_mutex);
 }
 
@@ -243,7 +261,17 @@ void cias_send_play_data_end(void)
     joyinside_log_info("<CIAS> play stats: in=%dB out=%dB drops=%d",
         _g.stat_in_bytes, _g.stat_out_bytes, _g.stat_drops);
     _g.play_started = false;
-    if (_g.play_owner == PLAY_OWNER_CLOUD) _g.play_owner = PLAY_OWNER_NONE;
+    if (_g.play_owner == PLAY_OWNER_CLOUD) {
+        _g.play_owner = PLAY_OWNER_NONE;
+        // 结束/打断本轮云播放: 复位收尾状态, 否则遗留标志(尤其cloud_get_pending)会影响下一轮。
+        // 多轮打断(INTERRUPT)与退出对话都走此路径; 不清的话, 下一轮答复开头可能被陈旧的
+        // "挂起GET"误推一帧、或收尾状态错乱。
+        _g.cloud_tts_done = false;
+        _g.cloud_end_sent = false;
+        _g.cloud_get_pending = false;
+    }
+    cias_message_send(BYLE_CODEC_NET_PLAY_STOP, DEF_FILL, 0, NULL);
+    cias_message_send(BYLE_CODEC_PLAY_DATA_END, DEF_FILL, 0, NULL);
     // 在锁内发送: 保证"置NONE → 发STOP"原子。否则放锁后提示音任务可能插入抢占
     // (置PROMPT并已发START), 这两条命令后到会把刚开始的提示音误停。
     // 锁顺序 play_mutex -> tx_mutex(cias_message_send内部), 全局无反向, 不会死锁。
@@ -261,7 +289,45 @@ void cias_play_data_reset(void)
 
 bool cias_play_is_active(void)
 {
-    return _g.play_ring_used > 0 || _g.play_owner == PLAY_OWNER_PROMPT;
+    // owner非NONE即视为"US673仍在播": 云播放从NET_PLAY_START起owner=CLOUD, 直到发0x020c
+    // 收尾后US673播尽内部缓冲回0x020d才置NONE——这才覆盖US673真实播放(含其40KB内部缓冲)。
+    // 不能只看环形缓冲(ring_used>0): 我方ring排空时US673内部还在播, 否则会提前判定"没在播"
+    // 而被chat_timeout切掉尾音(如数到100只播到97)。
+    return _g.play_owner != PLAY_OWNER_NONE || _g.play_ring_used > 0;
+}
+
+// 半双工(单轮)上行抑制 + 云播放收尾控制 ----
+// 用户问完(ASR_FINAL, 单轮)调用: 进入上行抑制 + 复位本轮云播放收尾状态
+void cias_hd_block_begin(void)
+{
+    _g.hd_block = true;
+    _g.cloud_tts_done = false;
+    _g.cloud_end_sent = false;
+    _g.cloud_get_pending = false;
+}
+// 云答复TTS全部下发(TTS_COMPLETE)调用, 单/多轮都需要: 标记可在播空后发0x020c收尾。
+void cias_cloud_tts_done(void)
+{
+    bool finalize = false;
+    xSemaphoreTake(_g.play_mutex, portMAX_DELAY);
+    _g.cloud_tts_done = true;
+    // 若恰有挂起的GET且已无数据可喂: 此即真正结束, 用0x020c应答这次GET(否则US673会一直等),
+    // US673播完内部缓冲回0x020d收尾。
+    if (_g.cloud_get_pending && _g.play_ring_used == 0 && !_g.cloud_end_sent) {
+        _g.cloud_get_pending = false;
+        _g.cloud_end_sent = true;
+        finalize = true;
+    }
+    xSemaphoreGive(_g.play_mutex);
+    if (finalize) cias_message_send(BYLE_CODEC_PLAY_DATA_END, DEF_FILL, 0, NULL);
+}
+// 强制解除(唤醒/退出对话时): 立即恢复上行 + 放弃本轮云播放收尾状态
+void cias_hd_block_clear(void)
+{
+    _g.hd_block = false;
+    _g.cloud_tts_done = false;
+    _g.cloud_end_sent = false;
+    _g.cloud_get_pending = false;
 }
 
 // ---- 上行opus编码API ----
@@ -446,6 +512,8 @@ static void cias_prompt_task(void *arg)
 
 extern void joyinside_cloud_audio_send_start(void);
 extern void joyinside_cloud_audio_send_stop(void);
+extern bool multi_dialogue_is_enable(void);
+extern void set_chat_timer(bool value);   // 云播放真正结束时刷新15s静默窗口
 
 static void cias_command_handler(uint16_t cmd, const uint8_t *data, uint16_t len)
 {
@@ -468,6 +536,12 @@ static void cias_command_handler(uint16_t cmd, const uint8_t *data, uint16_t len
         break;
     case BYLE_CODEC_PCM_MIDDLE: {
         if (len > ENCODE_DATA_MAX_LEN) break;
+        // 单轮/半双工: 用户问完(ASR_FINAL置hd_block)到AI答复"真正播完"(US673回0x020d)
+        // 期间丢弃上行PCM, 使答复不可被语音打断, 也防止AI喇叭声被麦回拾自我打断。
+        // 解除时机交给真实播放结束(见PLAY_DATA_GET收尾+0x020d), 不能用环形缓冲空判定:
+        // US673内部缓冲大、取数远快于实际播放, 缓冲空时声音还在播, 提前解除会漏回声。
+        // 多轮/全双工: hd_block恒为假, 不拦截, 维持可打断(barge-in)。
+        if (!multi_dialogue_is_enable() && _g.hd_block) break;
         encode_packet_t pkt;
         pkt.len = len; memcpy(pkt.data, data, len);
         if (xQueueSend(_g.encode_data_queue, &pkt, 0) == pdPASS)
@@ -483,6 +557,7 @@ static void cias_command_handler(uint16_t cmd, const uint8_t *data, uint16_t len
     case BYLE_CODEC_PLAY_DATA_GET: {
         int send_len = 0;
         bool prompt_end = false;
+        bool cloud_end = false;
         // US673在GET里带4字节请求长度(小端): 它本次想要多少数据。
         // 之前忽略此值、固定发≤1024; 提示音(prompt_buf始终≥1024)会每包超发US673所需,
         // 多出的字节被US673当额外片段解码, 造成开头叠音/发虚。这里按请求长度上限发送。
@@ -509,14 +584,30 @@ static void cias_command_handler(uint16_t cmd, const uint8_t *data, uint16_t len
         } else {
             // 云(或空闲): 从环形缓冲喂(同样按请求长度上限)
             send_len = play_ring_read(_g.play_send_buf, req);
-            if (send_len > 0) _g.stat_out_bytes += send_len;
+            if (send_len > 0) {
+                _g.stat_out_bytes += send_len;
+            } else if (_g.play_owner == PLAY_OWNER_CLOUD) {
+                // 环形缓冲取空(欠载)。US673是1对1请求: 这次GET不应答它就一直等、不发下一次GET。
+                if (!_g.cloud_tts_done) {
+                    // 答复尚未发完(分段合成间隙): 不应答、不回空包, 仅记下这次GET及请求长度;
+                    // 待新数据到达(cias_send_play_data)立刻喂给它, 声音随即续上。
+                    _g.cloud_get_pending = true;
+                    _g.cloud_pending_req = req;
+                } else if (!_g.cloud_end_sent) {
+                    // 答复已全部下发且已播空 → 用结束帧应答这次GET, US673播完内部缓冲回0x020d。
+                    cloud_end = true;
+                    _g.cloud_end_sent = true;
+                }
+            }
         }
-        xSemaphoreGive(_g.play_mutex);
-
+        // 在锁内发送: 保证play_send_buf不被并发改写(与cias_send_play_data续喂路径一致, 不再依赖
+        // "US673严格1对1所以不会并发"这一脆弱前提)。锁序 play_mutex -> tx_mutex(cias_message_send
+        // 内部), 全局无反向, 不会死锁。
         if (send_len > 0)
             cias_message_send(BYLE_CODEC_PLAY_DATA_RECV, MP3_FILL, send_len, _g.play_send_buf);
-        if (prompt_end)
+        if (prompt_end || cloud_end)
             cias_message_send(BYLE_CODEC_PLAY_DATA_END, DEF_FILL, 0, NULL);
+        xSemaphoreGive(_g.play_mutex);
         break;
     }
     case BYLE_CODEC_PLAY_TTS_END: {
@@ -526,6 +617,7 @@ static void cias_command_handler(uint16_t cmd, const uint8_t *data, uint16_t len
         bool start_cloud = false;
         bool stop_confirmed = false;
         bool prompt_done = false;
+        bool cloud_done = false;
         xSemaphoreTake(_g.play_mutex, portMAX_DELAY);
         if (_g.prompt_state == PROMPT_STOPPING) {
             stop_confirmed = true;  // 唤醒等待的prompt任务(陈旧give无害)
@@ -546,9 +638,16 @@ static void cias_command_handler(uint16_t cmd, const uint8_t *data, uint16_t len
         } else if (_g.play_owner == PLAY_OWNER_PROMPT) {
             // FEEDING但数据尚未发完却收到结束, 视为杂散事件, 忽略
         } else {
+            if (_g.play_owner == PLAY_OWNER_CLOUD) cloud_done = true;  // 云答复真正播完
             _g.play_started = false;
             play_ring_reset();
             _g.play_owner = PLAY_OWNER_NONE;
+            // 云答复真正播完(0x020c后US673播尽内部缓冲): 复位收尾状态, 并解除半双工上行抑制,
+            // 故AI说完的15s静默窗口内可免唤醒继续来回对话。
+            _g.cloud_tts_done = false;
+            _g.cloud_end_sent = false;
+            _g.cloud_get_pending = false;
+            _g.hd_block = false;
         }
         xSemaphoreGive(_g.play_mutex);
 
@@ -556,6 +655,9 @@ static void cias_command_handler(uint16_t cmd, const uint8_t *data, uint16_t len
         if (prompt_done) xSemaphoreGive(_g.prompt_done_sem);
         if (start_cloud)
             cias_message_send(BYLE_CODEC_NET_PLAY_START_CODEC, DEF_FILL, 0, NULL);
+        // 云答复真正播完才从此刻起重新计15s静默窗口: TTS_COMPLETE可能远早于实际播完
+        // (如数到100), 不能用它计时; 用真实播放结束(0x020d)刷新, 用户才有完整15s接话。
+        if (cloud_done) set_chat_timer(true);
         break;
     }
     case BYLE_CODEC_CIAS_AUDIO_SYS_READY:
