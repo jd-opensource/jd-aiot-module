@@ -7,10 +7,10 @@ typedef struct prox_wakeup_udp_dev {
     struct prox_wakeup_udp_dev *next;
     char *ip_addr;
     uint8_t priority;
-    float rsm;
+    int32_t rsm;
 } prox_wakeup_udp_dev_t;
 
-prox_wakeup_udp_dev_t *prox_wakeup_udp_dev_add(const char *ip_addr, uint8_t priority, float rsm);
+prox_wakeup_udp_dev_t *prox_wakeup_udp_dev_add(const char *ip_addr, uint8_t priority, int32_t rsm);
 
 void prox_wakeup_udp_dev_foreach(void (*func)(prox_wakeup_udp_dev_t *dev, void *arg), void *arg);
 
