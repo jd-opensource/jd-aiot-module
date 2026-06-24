@@ -299,6 +299,26 @@ void cias_play_data_reset(void)
     xSemaphoreGive(_g.play_mutex);
 }
 
+// 唤醒/打断时复位播放归属权: US673收到唤醒即停止当前播放转为聆听, 我方必须同步把
+// play_owner/prompt_state归零, 并放行可能正卡在"等上一提示音播完(0x020d)"的prompt任务。
+// 否则若上一段播放(提示音或云)因被唤醒打断而US673没回0x020d, play_owner会永久卡在非NONE态
+// ——此后云答复音频只会被写入环形缓冲却永不下发(见cias_send_play_data的owner==PROMPT分支),
+// 也不再发NET_PLAY_START让US673拉取, 表现为"用着用着彻底没声音, 需断电重启"。
+void cias_play_reset_owner(void)
+{
+    bool waiting_prompt;
+    xSemaphoreTake(_g.play_mutex, portMAX_DELAY);
+    waiting_prompt  = (_g.play_owner == PLAY_OWNER_PROMPT);
+    _g.play_owner   = PLAY_OWNER_NONE;
+    _g.play_started = false;
+    _g.prompt_state = PROMPT_IDLE;
+    _g.prompt_len   = 0;
+    _g.prompt_read  = 0;
+    xSemaphoreGive(_g.play_mutex);
+    // prompt任务可能正卡在"等上一提示音0x020d"(最多3s), 放行避免本次唤醒提示音被无谓串行等待。
+    if (waiting_prompt) xSemaphoreGive(_g.prompt_done_sem);
+}
+
 // US673播放确认(0x020d)超时累计: 达阈值则判定播放引擎挂死, 仅打一条错误日志(不自动复位)。
 // 收到任意0x020d时由PLAY_TTS_END处理清零。计数用play_mutex保护(与RX任务的清零互斥)。
 static void codec_ack_timeout_bump(const char *what)

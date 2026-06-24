@@ -269,6 +269,9 @@ static void wake_up_process(int state, void *arg)
     app_audio_record_reset();
     //Clear the output data
     app_audio_play_reset();
+    //唤醒即打断: 复位播放归属权, 否则上一段播放(提示音/云)被唤醒打断而US673没回0x020d时,
+    //play_owner会永久卡死, 之后云答复音频只缓存不下发, 表现为"用着用着没声音, 需重启"。
+    cias_play_reset_owner();
     //半双工: 唤醒(含答复中再喊唤醒词插话)立即解除上行抑制
     cias_hd_block_clear();
 

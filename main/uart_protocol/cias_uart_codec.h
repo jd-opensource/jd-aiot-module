@@ -145,6 +145,10 @@ void cias_send_play_data_end(void);
 // 重置下行播放数据缓冲
 void cias_play_data_reset(void);
 
+// 唤醒/打断时复位播放归属权(play_owner/prompt_state归零): US673唤醒即停播转聆听, 防止
+// 上一段播放未回0x020d致play_owner永久卡死、后续云音频只缓存不下发(没声音直到重启)。
+void cias_play_reset_owner(void);
+
 // US673是否正在播放(ring buf中有待播放数据, 或正在播提示音)
 bool cias_play_is_active(void);
 
