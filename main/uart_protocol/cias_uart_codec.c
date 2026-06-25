@@ -276,6 +276,19 @@ static void play_ack_timeout_bump(const char *what)
                           CODEC_HANG_TIMEOUTS);
 }
 
+// 单轮上行抑制(hd_block)释放守卫: 当播放回到空闲(IDLE)且云答复文本已全部下发(tts_done)时,
+// 本轮答复彻底结束 → 解除 hd_block, 让下一轮用户语音的 PCM 能上行。
+// 覆盖"答复无音频/纯文本""答复被INTERRUPT收尾""提示音收尾到空闲"等不经过 CLOUD 态 0x020d
+// 收尾的路径, 避免 hd_block 永久卡 true 致后续无响应、最终超时退出。须在 play_mutex 内调用。
+// 仅在"答复已完成 且 无音频在播"时解除, 绝不会在播放中提前开麦。
+static void cloud_try_release_uplink(void)
+{
+    if (_g.play == PLAY_IDLE && _g.cloud.tts_done && _g.cloud.hd_block) {
+        _g.cloud.hd_block = false;
+        joyinside_log_info("<CIAS> 单轮MIC恢复 OFF(上行抑制): 答复完成且播放空闲");
+    }
+}
+
 // ---- 下行mp3播放API ----
 // 仲裁原则: 提示音优先。play 处于 PROMPT_* 期间, 云数据只写入环形缓冲(当缓存),
 // 绝不向US673发任何播放控制命令, 也不被US673拉取; 待提示音播完再续播。
@@ -336,6 +349,7 @@ void cias_send_play_data_end(void)
         // 结束/打断本轮云播放: 复位收尾状态, 否则遗留标志(尤其parked_get)会影响下一轮。
         // 多轮打断(INTERRUPT)与退出对话都走此路径; 不清的话, 下一轮答复开头可能被陈旧的
         // "挂起GET"误推一帧、或收尾状态错乱。
+        cloud_try_release_uplink();   // 若收尾发生在答复下发完之后, 一并解除单轮上行抑制
         _g.cloud.tts_done = false;
         _g.cloud.end_sent = false;
         _g.cloud.parked_get = false;
@@ -410,6 +424,9 @@ void cias_cloud_tts_done(void)
         _g.cloud.end_sent = true;
         finalize = true;
     }
+    // 纯文本/无音频答复: 本轮根本不会有播放完成的0x020d来解除上行抑制, 在此(答复已下发完
+    // 且无音频在播)直接解除, 否则单轮下 hd_block 卡死致后续无响应。
+    cloud_try_release_uplink();
     xSemaphoreGive(_g.play_mutex);
     if (finalize) cias_message_send(BYLE_CODEC_PLAY_DATA_END, DEF_FILL, 0, NULL);
 }
@@ -696,6 +713,8 @@ static void play_on_tts_end(void)
         } else {
             _g.play = PLAY_IDLE;
             _g.play_started = false;
+            // 提示音收尾后已无云缓存: 若该轮云答复已下发完(tts_done), 本轮再无音频, 解除上行抑制
+            cloud_try_release_uplink();
         }
         break;
     case PLAY_PROMPT_FEED:
