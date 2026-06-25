@@ -676,6 +676,14 @@ static void joyinside_cloud_connected(int event, void *params)
 static void joyinside_cloud_disconnected(int event, void *params)
 {
     joyinside_cloud_disconnect();
+    // 断连即本轮云播放被中断: 复位播放状态机并清下行缓冲。否则连接在云播放中(PLAY_CLOUD)掉线时,
+    // 断连路径不收尾, _g.play 永久卡在非IDLE → cias_play_is_active() 恒真 → chat_timeout 每次都
+    // 只重置计时不退出 → chat_status 恒真 → 持续重连且永等不到新的0x020d复位, 表现为反复重连
+    // 无法自愈、需断电重启。仅在确有播放/缓存残留时清理, 空闲断连不向US673发多余STOP。
+    if (cias_play_is_active()) {
+        cias_play_data_reset();
+        cias_send_play_data_end();
+    }
     if (get_chat_status()) {
         joyinside_cloud_connect();
     }
