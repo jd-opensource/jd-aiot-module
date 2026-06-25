@@ -409,6 +409,7 @@ void cias_hd_block_begin(void)
     _g.cloud.end_sent = false;
     _g.cloud.parked_get = false;
     xSemaphoreGive(_g.play_mutex);
+    joyinside_log_info("<CIAS> 单轮MIC屏蔽 ON(上行抑制): ASR_FINAL, 答复期间丢弃上行PCM");
 }
 
 // 云答复TTS全部下发(TTS_COMPLETE)调用, 单/多轮都需要: 标记可在播空后发0x020c收尾。
@@ -434,12 +435,16 @@ void cias_cloud_tts_done(void)
 // 强制解除(唤醒/退出对话时): 立即恢复上行 + 放弃本轮云播放收尾状态
 void cias_hd_block_clear(void)
 {
+    bool was_blocked;
     xSemaphoreTake(_g.play_mutex, portMAX_DELAY);
+    was_blocked = _g.cloud.hd_block;
     _g.cloud.hd_block = false;
     _g.cloud.tts_done = false;
     _g.cloud.end_sent = false;
     _g.cloud.parked_get = false;
     xSemaphoreGive(_g.play_mutex);
+    if (was_blocked)
+        joyinside_log_info("<CIAS> 单轮MIC恢复 OFF(上行抑制): 唤醒/退出对话强制解除");
 }
 
 // ---- 上行opus编码API ----
@@ -691,6 +696,7 @@ static void play_on_tts_end(void)
     bool prompt_done    = false;   // 通知prompt任务可以播下一个
     bool start_cloud    = false;   // 提示音播完后续播云缓存
     bool cloud_done     = false;   // 云答复真正播完 → 刷新15s静默窗口
+    bool hd_released    = false;   // 本次收尾顺带解除了单轮上行抑制(MIC) → 打印一次
 
     xSemaphoreTake(_g.play_mutex, portMAX_DELAY);
     // 收到0x020d即证明US673播放确认通路仍活: 清失联计数与已报标志。
@@ -732,11 +738,12 @@ static void play_on_tts_end(void)
         _g.cloud.tts_done = false;
         _g.cloud.end_sent = false;
         _g.cloud.parked_get = false;
-        _g.cloud.hd_block = false;
+        if (_g.cloud.hd_block) { _g.cloud.hd_block = false; hd_released = true; }
         break;
     }
     xSemaphoreGive(_g.play_mutex);
 
+    if (hd_released)    joyinside_log_info("<CIAS> 单轮MIC恢复 OFF(上行抑制): 云答复真正播完");
     if (stop_confirmed) xSemaphoreGive(_g.prompt_stop_sem);
     if (prompt_done)    xSemaphoreGive(_g.prompt_done_sem);
     if (start_cloud)    cias_message_send(BYLE_CODEC_NET_PLAY_START_CODEC, DEF_FILL, 0, NULL);
@@ -744,6 +751,11 @@ static void play_on_tts_end(void)
     // (如数到100), 不能用它计时; 用真实播放结束(0x020d)刷新, 用户才有完整15s接话。
     if (cloud_done) set_chat_timer(true);
 }
+
+// 上行PCM诊断计数(仅RX单线程访问): 每段VAD会话统计US673送来的PCM帧, 在段结束时打印一行,
+// 用于区分"US673根本没送上行音频(没反应在US673侧)"与"送了但被我方丢弃(hd_block/队列满)"。
+static uint32_t s_pcm_fwd = 0;       // 本段已转发到编码队列的PCM帧数
+static uint32_t s_pcm_blocked = 0;   // 本段因hd_block丢弃的PCM帧数
 
 static void cias_command_handler(uint16_t cmd, const uint8_t *data, uint16_t len)
 {
@@ -763,6 +775,9 @@ static void cias_command_handler(uint16_t cmd, const uint8_t *data, uint16_t len
     }
     case BYLE_CODEC_VAD_START:
         cias_encode_data_reset();
+        s_pcm_fwd = 0;
+        s_pcm_blocked = 0;
+        joyinside_log_info("<CIAS> VAD_START: 上行段开始(等待US673送PCM)");
         break;
     case BYLE_CODEC_PCM_MIDDLE: {
         if (len > ENCODE_DATA_MAX_LEN) break;
@@ -773,15 +788,19 @@ static void cias_command_handler(uint16_t cmd, const uint8_t *data, uint16_t len
         // 多轮/全双工: hd_block恒为假, 不拦截, 维持可打断(barge-in)。
         // hd_block在play_mutex内写, 此处RX热路径无锁只读单个bool(字宽原子): 最坏漏判一帧
         // 无害, 换取不在每帧PCM上抢play_mutex。
-        if (!multi_dialogue_is_enable() && _g.cloud.hd_block) break;
+        if (!multi_dialogue_is_enable() && _g.cloud.hd_block) { s_pcm_blocked++; break; }
         encode_packet_t pkt;
         pkt.len = len; memcpy(pkt.data, data, len);
-        if (xQueueSend(_g.encode_queue, &pkt, 0) == pdPASS)
+        if (xQueueSend(_g.encode_queue, &pkt, 0) == pdPASS) {
+            s_pcm_fwd++;
             joyinside_cloud_audio_send_start();
+        }
         break;
     }
     case BYLE_CODEC_PCM_FINISH:
         joyinside_cloud_audio_send_stop();
+        joyinside_log_info("<CIAS> PCM_FINISH: 上行段结束 PCM转发=%u 丢弃(hd_block)=%u",
+            (unsigned)s_pcm_fwd, (unsigned)s_pcm_blocked);
         break;
     case BYLE_CODEC_VAD_END:
     case BYLE_CODEC_EXIT_WAKE_UP:

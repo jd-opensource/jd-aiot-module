@@ -259,11 +259,15 @@ static void e_interrupt_func(cJSON *eventData_obj)
 
 static void e_chat_exit_func(cJSON *eventData_obj)
 {
+    cJSON *msg = eventData_obj ? cJSON_GetObjectItem(eventData_obj, "msg") : NULL;
+    joyinside_log_info("<CLOUD> 对话退出(VOICE_CHAT_EXIT_EVENT): %s",
+        (msg && cJSON_IsString(msg) && msg->valuestring) ? msg->valuestring : "");
     set_event(JOYINSIDE_CLOUD_CHAT_EXIT);
 }
 
 static void e_call_end_func(cJSON *eventData_obj)
 {
+    joyinside_log_info("<CLOUD> 通话结束(CALL_INTENT_END_EVENT)");
     set_event(JOYINSIDE_CLOUD_CHAT_EXIT);
 }
 
@@ -295,10 +299,11 @@ static void d_event_func(cJSON *content_obj)
     }
     cJSON *event_data = cJSON_GetObjectItem(content_obj, "eventData");
 
-    int i = 0;    
+    int i = 0;
     for (i = 0; i < sizeof(event_process_table) / sizeof(process_table_t); i++) {
         if ((strlen(event_process_table[i].name) == strlen(type_obj->valuestring)) &&
             (strncmp(type_obj->valuestring, event_process_table[i].name, strlen(event_process_table[i].name)) == 0)) {
+                joyinside_log_debug("<CLOUD> 事件分发: %s", event_process_table[i].name);
                 event_process_table[i].func(event_data);
         }
     }
@@ -376,6 +381,7 @@ static void d_agent_func(cJSON *content)
 {
     cJSON *eventType_obj = cJSON_GetObjectItem(content, "eventType");
     if (!eventType_obj || !cJSON_IsString(eventType_obj) || eventType_obj->valuestring == NULL) {
+        joyinside_log_debug("<CLOUD> AGENT 内容无 eventType, 丢弃");
         return;
     }
 
@@ -389,7 +395,7 @@ static void d_agent_func(cJSON *content)
             //TODO, reset the opus and pcm buffer.
     } else if ((strlen("VOICE_CHAT_EXIT_EVENT") == strlen(eventType_obj->valuestring)) &&
         (strncmp( eventType_obj->valuestring, "VOICE_CHAT_EXIT_EVENT", strlen(eventType_obj->valuestring)) == 0)) {
-            joyinside_log_debug("VOICE_CHAT_EXIT_EVENT. need close the ws connect. and exit this tolk");
+            joyinside_log_info("<CLOUD> 退出对话: 关闭WS连接(VOICE_CHAT_EXIT_EVENT)");
             joyinside_cloud_disconnect();
     } else if ((strlen("CALL_INTENT_END_EVENT") == strlen(eventType_obj->valuestring)) &&
         (strncmp( eventType_obj->valuestring, "CALL_INTENT_END_EVENT", strlen(eventType_obj->valuestring)) == 0)) {
@@ -480,6 +486,7 @@ static void cloud_recv_process(cJSON *root)
         #endif
         if ((strlen(content_process_table[i].name) == strlen(content_type_obj->valuestring)) &&
             (strncmp(content_process_table[i].name, content_type_obj->valuestring, strlen(content_type_obj->valuestring)) == 0)) {
+            joyinside_log_debug("<CLOUD> 内容类型: %s", content_process_table[i].name);
             content_process_table[i].func(content_obj);
             break;
         }
