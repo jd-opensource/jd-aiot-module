@@ -65,6 +65,12 @@ struct joyinside {
 
     int running;
 
+    // 会话就绪标志: 仅当收到 SERVER_VOICE_CHAT_UPDATED(服务器确认本次会话初始化)后才为真。
+    // WS 连上≠会话就绪——握手到服务器确认之间(约几百ms)若上行音频抢先发出, 会被服务器逐帧
+    // 回 code:400 拒收, 致冷连接(长挂机后首次唤醒)第一句被丢。上行发送任务以此为门控,
+    // 就绪前 opus 帧留在编码队列(cias)里兜着, 就绪即冲刷, 不丢首句。送task读、WS task写, 单字节volatile。
+    volatile bool chat_ready;
+
     uint64_t bin_recv_count;
     uint64_t bin_send_count;
 };
@@ -73,6 +79,7 @@ struct joyinside *_g_joyinside = NULL;
 
 extern bool multi_dialogue_is_enable();
 extern void joyinside_cloud_audio_send_stop();
+extern void joyinside_cloud_audio_send_start();
 extern bool app_audio_play_mp3(const char *uri);
 extern bool app_audio_play_prompt_wav(const char *uri);
 
@@ -188,7 +195,12 @@ static void e_cfg_func(cJSON *eventData_obj)
 
 static void e_chat_update_func(cJSON *eventData_obj)
 {
-
+    // 服务器确认本次会话初始化完成 → 会话真正就绪, 现在上行音频才不会被 400 拒收。
+    // 置就绪并踢一下发送任务, 把就绪前留在编码队列里的首句一次性冲刷出去(不丢首句)。
+    if (_g_joyinside) {
+        _g_joyinside->chat_ready = true;
+        joyinside_cloud_audio_send_start();
+    }
 }
 
 static void e_agent_start_func(cJSON *eventData_obj)
@@ -600,6 +612,7 @@ static void joyinside_event_handler(void *handler_args, esp_event_base_t event_b
             joyinside_log_err("SSL mbedtls err:%d", data->error_handle.esp_tls_stack_err);
             joyinside_log_err("SSL mbedtls flags: 0x%x", data->error_handle.esp_tls_cert_verify_flags);
 
+            _g_joyinside->chat_ready = false;   // 连接出错, 会话失效, 须重新等 SERVER_VOICE_CHAT_UPDATED
             set_event(JOYINSIDE_CLOUD_CLIENT_EVENT_ERROR);
             break;
 
@@ -609,6 +622,7 @@ static void joyinside_event_handler(void *handler_args, esp_event_base_t event_b
             joyinside_log_info("WebSocket cloesed.");
         case WEBSOCKET_EVENT_FINISH:
             joyinside_log_info("WebSocket client finished.");
+            _g_joyinside->chat_ready = false;   // 连接断开, 会话失效, 下次须重新等 SERVER_VOICE_CHAT_UPDATED
             joyinside_cloud_audio_send_stop();
             set_event(JOYINSIDE_CLOUD_CLIENT_EVENT_DISCONNECTED);
             break;
@@ -678,6 +692,7 @@ int joyinside_cloud_connect()
     }
 
     // 启动WebSocket客户端
+    _g_joyinside->chat_ready = false;   // 新连接: 会话未就绪, 待收到 SERVER_VOICE_CHAT_UPDATED 才放行上行
     esp_err_t start_ret = esp_websocket_client_start(_g_joyinside->client);
     if (start_ret != ESP_OK) {
         free(uri);
@@ -820,7 +835,10 @@ static void joyinside_cloud_send_task(void *arg)
         if (!_g_joyinside->running) {
             break;
         }
-        if (!joyinside_cloud_is_conneced()) {
+        if (!joyinside_cloud_is_conneced() || !_g_joyinside->chat_ready) {
+            // WS未连 或 会话尚未就绪(未收到SERVER_VOICE_CHAT_UPDATED): 先不发, 让opus帧留在
+            // 编码队列里兜着(cias侧持续入队), 待就绪时由 e_chat_update_func 踢任务一次性冲刷。
+            // 否则就绪前发出去的帧会被服务器逐帧400拒收, 冷连接首句被丢。
             xEventGroupClearBits(_g_joyinside->event, AUDIO_SEND_EVENT_ID);
             continue;
         }

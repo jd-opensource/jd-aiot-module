@@ -296,7 +296,11 @@ wifi_and_joyinside_cloud_ready:
         app_audio_play_prompt_wav("file://v/d/I_here2.wav");
         set_chat_timer(true);
     } else {
-        joyinside_cloud_chat_update();
+        // 仅热连接(WS已连上)时才直接发会话初始化; 冷连接(刚发起异步连接, 尚未连上)时这里发必失败(-1),
+        // 且 WS 真正连上时 joyinside_cloud_connected() 会补发, 故跳过, 避免无谓的 -1 报错。
+        if (joyinside_cloud_is_conneced()) {
+            joyinside_cloud_chat_update();
+        }
         set_chat_status(true);
         set_chat_timer(true);
         app_audio_play_prompt_wav("file://v/d/I_comeon.wav");
