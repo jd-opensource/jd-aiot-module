@@ -15,6 +15,32 @@
 #include "joyinside_log.h"
 #include "joyinside_event.h"
 
+// ============================================================================
+// 本模块: ESP32 经 UART2 与 US673 语音协处理器通信。
+//
+// 线程模型 (3 个并发上下文 + init):
+//   - RX 任务   (cias_uart_rx_task): 收帧解析, 派发到 cias_command_handler。
+//   - 提示音任务(cias_prompt_task) : 串行播放本地 mp3 提示音。
+//   - 云生产线程(调用方)           : cias_send_play_data / _end / _tts_done /
+//                                     _hd_block_* / _play_reset_owner。
+//
+// 锁模型 (2 互斥锁 + 3 二元信号量) —— 改这个文件前务必读懂这一段:
+//
+//   tx_mutex   : 只保护 send_buf + UART 写 (cias_message_send 内部)。最内层锁。
+//   play_mutex : 保护"播放仲裁"的全部共享状态 —— play / play_started / ring /
+//                send_scratch / stat / prompt.{len,read} / cloud.* / hang.*。
+//                持锁期间会调 cias_message_send (再取 tx_mutex)。
+//                ★ 锁序固定 play_mutex -> tx_mutex, 全局无反向, 不会死锁。
+//
+//   下面 3 个是"线程间信号"而非数据锁 (binary semaphore, 单纯 give/take 同步):
+//   audio_ready_sem : init 握手, US673 回 SYS_READY 时给出。
+//   prompt_stop_sem : RX -> 提示音任务, "你发的 0x0217 停止已被确认"。
+//   prompt_done_sem : RX -> 提示音任务, "上一个提示音已真正播完", 用于串行播放。
+//
+// 播放仲裁原则: 提示音优先。提示音播放期间, 云数据只进环形缓冲(当缓存),
+// 绝不向 US673 发播放控制命令、也不被拉取; 待提示音播完再续播。
+// ============================================================================
+
 // ---- UART配置 ----
 #define CIAS_UART_NUM           UART_NUM_2
 #define CIAS_UART_TX_PIN        17
@@ -39,65 +65,78 @@
 #define CIAS_DEC_TYPE_MP3       0x00000001
 #define CIAS_ENC_TYPE_OPUS      0x00100000
 
-// 播放通道归属: 提示音优先, 云让位, 云绝不抢占提示音
+// 统一播放状态机: 取代原 play_owner(NONE/CLOUD/PROMPT) 与 prompt_state
+// (IDLE/STOPPING/FEEDING/DRAINING) 的隐式交叉积。三个 PROMPT_* 状态连续排列在末尾,
+// play_is_prompt() 据此一次判定"是否提示音在占用通道"。
 typedef enum {
-    PLAY_OWNER_NONE = 0,
-    PLAY_OWNER_CLOUD,
-    PLAY_OWNER_PROMPT,
-} play_owner_t;
+    PLAY_IDLE = 0,      // 无播放, US673 空闲
+    PLAY_CLOUD,         // 云流式播放, GET 时从环形缓冲喂
+    PLAY_PROMPT_STOP,   // 已发 0x0217, 等 0x020d 停止确认后才 START
+    PLAY_PROMPT_FEED,   // 提示音已 START, GET 时从 prompt.buf 喂数据
+    PLAY_PROMPT_DRAIN,  // 提示音数据已发完(已发 0x020c), 等 US673 播完(0x020d)
+} play_state_t;
 
-// 提示音播放阶段(仅在play_owner==PROMPT期间有意义, owner非PROMPT时恒为IDLE)
-typedef enum {
-    PROMPT_IDLE = 0,    // 无提示音活动
-    PROMPT_STOPPING,    // 已发0x0217, 等0x020d停止确认后才START
-    PROMPT_FEEDING,     // 已START, 正通过PLAY_DATA_GET喂数据
-    PROMPT_DRAINING,    // 数据已发完, 等US673播完(0x020d)
-} prompt_state_t;
+static inline bool play_is_prompt(play_state_t s) { return s >= PLAY_PROMPT_STOP; }
 
 enum { PARSE_STATE_MAGIC = 0, PARSE_STATE_HEADER, PARSE_STATE_DATA };
 
 // ---- 全局状态 ----
+// 字段按职责分组, 每组标注归属锁。改动任一字段前先确认它在哪个锁下。
 static struct {
     bool running;
-    bool play_started;                  // 是否已发NET_PLAY_START(控制首轮发送)
-    uint8_t frame_buf[CIAS_FRAME_BUF_LEN];
-    uint16_t frame_index;
-    uint8_t parse_state;
-    cias_standard_head_t current_header;
-    QueueHandle_t encode_data_queue;
-    // 下行mp3播放: PSRAM环形缓冲, US673拉取模式
-    uint8_t *play_ring_buf;
-    int play_ring_head;                 // 写位置
-    int play_ring_tail;                 // 读位置
-    int play_ring_used;                 // 已用字节数
-    // 播放统计(调试用, 每轮play_started=true时重置)
-    int stat_in_bytes, stat_out_bytes, stat_drops;
-    TaskHandle_t rx_task_handle;
+
+    // ── UART RX 帧解析 ── 仅 cias_uart_rx_task 单线程访问, 无需加锁
+    struct {
+        uint8_t  buf[CIAS_FRAME_BUF_LEN];
+        uint16_t index;
+        uint8_t  state;                 // PARSE_STATE_*
+        cias_standard_head_t header;    // 当前帧头
+    } parse;
+
+    // ── 发送 ── tx_mutex 保护 (最内层锁)
     SemaphoreHandle_t tx_mutex;
-    SemaphoreHandle_t audio_ready_sem;
-    uint8_t *play_send_buf;
     uint8_t send_buf[CIAS_FRAME_BUF_LEN];
-    // 播放仲裁(提示音 vs 云)
-    SemaphoreHandle_t play_mutex;       // 保护play_owner/prompt缓冲/环形缓冲的跨线程访问
-    play_owner_t play_owner;
-    // 提示音(本地mp3经串口播放)
-    uint8_t *prompt_buf;                // PSRAM, 缓存单个提示音mp3
-    int prompt_len;                     // 已加载字节数
-    int prompt_read;                    // 已发给US673字节数
-    prompt_state_t prompt_state;        // 提示音播放阶段(替代原prompt_draining/prompt_starting/stop_confirm_pending)
-    SemaphoreHandle_t prompt_stop_sem;  // PLAY_TTS_END确认"停止成功"时给出
-    SemaphoreHandle_t prompt_done_sem;  // 提示音播放完成(play-done 0x020d)时给出, 用于串行播放
-    QueueHandle_t prompt_queue;         // 提示音请求队列(文件路径)
-    TaskHandle_t prompt_task_handle;
-    // 半双工(单轮)上行抑制 + 云播放收尾
-    bool hd_block;                      // 半双工: 上行抑制中(单轮)
-    bool cloud_tts_done;                // 云答复TTS已全部下发(TTS_COMPLETE, 单/多轮都置)
-    bool cloud_end_sent;                // 本轮云答复已发0x020c收尾帧(避免重复发)
-    bool cloud_get_pending;             // 欠载时US673有一次GET在等数据(未应答), 新数据到立刻喂
-    int  cloud_pending_req;             // 该挂起GET请求的字节数(应答时不超发, 见US673请求长度坑)
-    // US673播放通路失联检测(仅告警)
-    int  codec_no_ack;                  // 连续收不到0x020d的次数, 收到任意0x020d清零
-    bool codec_hang_reported;           // 已报过"挂死"告警(避免刷屏), 收到0x020d清零
+
+    // ── 上行 opus 编码 ── FreeRTOS 队列自带线程安全
+    QueueHandle_t encode_queue;
+
+    // ════ 播放仲裁: 以下全部由 play_mutex 保护 ════════════════════════════
+    SemaphoreHandle_t play_mutex;
+    play_state_t play;                  // 统一播放状态机
+    bool play_started;                  // 是否已发 NET_PLAY_START (控制首轮发送)
+    struct {                            // 下行 mp3 播放: PSRAM 环形缓冲, US673 拉取模式
+        uint8_t *buf;
+        int head;                       // 写位置
+        int tail;                       // 读位置
+        int used;                       // 已用字节数
+    } ring;
+    uint8_t *send_scratch;              // GET 应答拼包暂存 (锁内独占使用)
+    struct { int in, out, drops; } stat;// 播放统计(调试, 每轮 play_started=true 时重置)
+    struct {                            // 云答复收尾 + 半双工(单轮)上行抑制
+        bool tts_done;                  // 云答复 TTS 已全部下发(TTS_COMPLETE, 单/多轮都置)
+        bool end_sent;                  // 本轮云答复已发 0x020c 收尾帧(避免重复发)
+        bool parked_get;                // 欠载时 US673 有一次 GET 在等数据(未应答), 新数据到立刻喂
+        int  parked_req;                // 该挂起 GET 的请求字节数(应答时不超发, 见 US673 请求长度坑)
+        bool hd_block;                  // 半双工: 上行抑制中(单轮)。写在锁内; PCM 热路径只读(见注释)
+    } cloud;
+    struct {                            // US673 播放通路失联检测(仅告警)
+        int  no_ack;                    // 连续收不到 0x020d 的次数, 收到任意 0x020d 清零
+        bool reported;                  // 已报过"挂死"告警(避免刷屏), 收到 0x020d 清零
+    } hang;
+    // ══════════════════════════════════════════════════════════════════════
+
+    // ── 提示音 mp3 缓冲 ── play_mutex 保护 len/read; buf 内容由"串行播放+状态"保序(见 prompt_task)
+    struct { uint8_t *buf; int len; int read; } prompt;
+
+    // ── 线程间信号 (binary semaphore, 非数据锁) ──
+    SemaphoreHandle_t audio_ready_sem;  // init: US673 SYS_READY 握手
+    SemaphoreHandle_t prompt_stop_sem;  // RX -> prompt: 0x0217 停止确认
+    SemaphoreHandle_t prompt_done_sem;  // RX -> prompt: 提示音播完(串行)
+    QueueHandle_t     prompt_queue;     // 提示音请求队列(文件路径)
+
+    // ── 任务句柄 ──
+    TaskHandle_t rx_task;
+    TaskHandle_t prompt_task;
 } _g;
 
 typedef struct { int len; uint8_t data[ENCODE_DATA_MAX_LEN]; } encode_packet_t;
@@ -171,89 +210,108 @@ void cias_set_volume(uint8_t volume_100)
     cias_message_send(BYLE_CODEC_SET_AUDIO_VOLUME, DEF_FILL, 1, &v);
 }
 
-// ---- Ring buffer辅助 ----
+// ---- Ring buffer辅助 (均需在 play_mutex 内调用) ----
 
 static void play_ring_reset(void)
 {
-    _g.play_ring_head = 0;
-    _g.play_ring_tail = 0;
-    _g.play_ring_used = 0;
+    _g.ring.head = 0;
+    _g.ring.tail = 0;
+    _g.ring.used = 0;
 }
 
 // 向ring buf写入len字节, 空间不足时丢弃旧数据
 static void play_ring_write(const uint8_t *data, int len)
 {
-    if (_g.play_ring_used + len > PLAY_RING_BUF_SIZE) {
-        int discard = _g.play_ring_used + len - PLAY_RING_BUF_SIZE;
-        _g.play_ring_tail = (_g.play_ring_tail + discard) % PLAY_RING_BUF_SIZE;
-        _g.play_ring_used -= discard;
-        _g.stat_drops++;
+    if (_g.ring.used + len > PLAY_RING_BUF_SIZE) {
+        int discard = _g.ring.used + len - PLAY_RING_BUF_SIZE;
+        _g.ring.tail = (_g.ring.tail + discard) % PLAY_RING_BUF_SIZE;
+        _g.ring.used -= discard;
+        _g.stat.drops++;
         joyinside_log_warn("<CIAS> play ring overflow, discard %dB", discard);
     }
-    int first = PLAY_RING_BUF_SIZE - _g.play_ring_head;
+    int first = PLAY_RING_BUF_SIZE - _g.ring.head;
     if (first >= len) {
-        memcpy(_g.play_ring_buf + _g.play_ring_head, data, len);
+        memcpy(_g.ring.buf + _g.ring.head, data, len);
     } else {
-        memcpy(_g.play_ring_buf + _g.play_ring_head, data, first);
-        memcpy(_g.play_ring_buf, data + first, len - first);
+        memcpy(_g.ring.buf + _g.ring.head, data, first);
+        memcpy(_g.ring.buf, data + first, len - first);
     }
-    _g.play_ring_head = (_g.play_ring_head + len) % PLAY_RING_BUF_SIZE;
-    _g.play_ring_used += len;
+    _g.ring.head = (_g.ring.head + len) % PLAY_RING_BUF_SIZE;
+    _g.ring.used += len;
 }
 
 // 从ring buf读取最多max_len字节到buf, 返回实际读取长度
 static int play_ring_read(uint8_t *buf, int max_len)
 {
-    if (_g.play_ring_used == 0) return 0;
-    int read_len = _g.play_ring_used > max_len ? max_len : _g.play_ring_used;
-    int first = PLAY_RING_BUF_SIZE - _g.play_ring_tail;
+    if (_g.ring.used == 0) return 0;
+    int read_len = _g.ring.used > max_len ? max_len : _g.ring.used;
+    int first = PLAY_RING_BUF_SIZE - _g.ring.tail;
     if (first >= read_len) {
-        memcpy(buf, _g.play_ring_buf + _g.play_ring_tail, read_len);
+        memcpy(buf, _g.ring.buf + _g.ring.tail, read_len);
     } else {
-        memcpy(buf, _g.play_ring_buf + _g.play_ring_tail, first);
-        memcpy(buf + first, _g.play_ring_buf, read_len - first);
+        memcpy(buf, _g.ring.buf + _g.ring.tail, first);
+        memcpy(buf + first, _g.ring.buf, read_len - first);
     }
-    _g.play_ring_tail = (_g.play_ring_tail + read_len) % PLAY_RING_BUF_SIZE;
-    _g.play_ring_used -= read_len;
+    _g.ring.tail = (_g.ring.tail + read_len) % PLAY_RING_BUF_SIZE;
+    _g.ring.used -= read_len;
     return read_len;
 }
 
+// US673播放确认(0x020d)超时累计: 达阈值则判定播放引擎挂死, 仅打一条错误日志(不自动复位)。
+// 收到任意0x020d时由 play_on_tts_end 清零。计数用play_mutex保护(与RX任务的清零互斥)。
+static void play_ack_timeout_bump(const char *what)
+{
+    int n;
+    bool report = false;
+    xSemaphoreTake(_g.play_mutex, portMAX_DELAY);
+    n = ++_g.hang.no_ack;
+    if (n >= CODEC_HANG_TIMEOUTS && !_g.hang.reported) {
+        _g.hang.reported = true;
+        report = true;
+    }
+    xSemaphoreGive(_g.play_mutex);
+    joyinside_log_warn("<CIAS> %s (no-ack=%d)", what, n);
+    if (report)
+        joyinside_log_err("<CIAS> US673 play engine unresponsive: %d consecutive play-acks (0x020d) lost, presumed hung; uplink/wake may still work, needs reset to recover",
+                          CODEC_HANG_TIMEOUTS);
+}
+
 // ---- 下行mp3播放API ----
-// 仲裁原则: 提示音优先。owner==PROMPT期间, 云数据只写入环形缓冲(当缓存),
+// 仲裁原则: 提示音优先。play 处于 PROMPT_* 期间, 云数据只写入环形缓冲(当缓存),
 // 绝不向US673发任何播放控制命令, 也不被US673拉取; 待提示音播完再续播。
 
 void cias_send_play_data(const uint8_t *data, int len)
 {
-    if (!_g.play_ring_buf || len <= 0 || len > PLAY_DATA_MAX_LEN) return;
+    if (!_g.ring.buf || len <= 0 || len > PLAY_DATA_MAX_LEN) return;
 
     xSemaphoreTake(_g.play_mutex, portMAX_DELAY);
 
-    if (_g.play_owner == PLAY_OWNER_PROMPT) {
+    if (play_is_prompt(_g.play)) {
         // 提示音正在播: 云数据缓存到环形缓冲, 不发START、不被拉取
         play_ring_write(data, len);
-        _g.stat_in_bytes += len;
+        _g.stat.in += len;
         xSemaphoreGive(_g.play_mutex);
         return;
     }
 
-    _g.play_owner = PLAY_OWNER_CLOUD;
+    _g.play = PLAY_CLOUD;
     if (!_g.play_started) {
         _g.play_started = true;
-        _g.stat_in_bytes = _g.stat_out_bytes = _g.stat_drops = 0;
+        _g.stat.in = _g.stat.out = _g.stat.drops = 0;
         cias_message_send(BYLE_CODEC_NET_PLAY_START_CODEC, DEF_FILL, 0, NULL);
     }
     play_ring_write(data, len);
-    _g.stat_in_bytes += len;
+    _g.stat.in += len;
 
     // 有被挂起的GET在等数据(欠载时记下的): 立刻读出应答, 让US673接着拉、声音续上。
-    // US673是1对1请求: 挂起期间不会再来GET, 故此处独占play_send_buf, 无竞争。
-    if (_g.cloud_get_pending) {
-        int req = _g.cloud_pending_req > 0 ? _g.cloud_pending_req : CIAS_MAX_DATA_LEN;
-        int n = play_ring_read(_g.play_send_buf, req);
+    // US673是1对1请求: 挂起期间不会再来GET, 故此处独占send_scratch, 无竞争。
+    if (_g.cloud.parked_get) {
+        int req = _g.cloud.parked_req > 0 ? _g.cloud.parked_req : CIAS_MAX_DATA_LEN;
+        int n = play_ring_read(_g.send_scratch, req);
         if (n > 0) {
-            _g.cloud_get_pending = false;
-            _g.stat_out_bytes += n;
-            cias_message_send(BYLE_CODEC_PLAY_DATA_RECV, MP3_FILL, n, _g.play_send_buf);
+            _g.cloud.parked_get = false;
+            _g.stat.out += n;
+            cias_message_send(BYLE_CODEC_PLAY_DATA_RECV, MP3_FILL, n, _g.send_scratch);
         }
     }
 
@@ -265,26 +323,24 @@ void cias_send_play_data_end(void)
     xSemaphoreTake(_g.play_mutex, portMAX_DELAY);
     // 提示音播放期间, 云会话结束不向US673发命令(避免打断提示音);
     // 缓存的云数据保留, 待提示音播完后续播。
-    if (_g.play_owner == PLAY_OWNER_PROMPT) {
+    if (play_is_prompt(_g.play)) {
         _g.play_started = false;
         xSemaphoreGive(_g.play_mutex);
         return;
     }
     joyinside_log_info("<CIAS> play stats: in=%dB out=%dB drops=%d",
-        _g.stat_in_bytes, _g.stat_out_bytes, _g.stat_drops);
+        _g.stat.in, _g.stat.out, _g.stat.drops);
     _g.play_started = false;
-    if (_g.play_owner == PLAY_OWNER_CLOUD) {
-        _g.play_owner = PLAY_OWNER_NONE;
-        // 结束/打断本轮云播放: 复位收尾状态, 否则遗留标志(尤其cloud_get_pending)会影响下一轮。
+    if (_g.play == PLAY_CLOUD) {
+        _g.play = PLAY_IDLE;
+        // 结束/打断本轮云播放: 复位收尾状态, 否则遗留标志(尤其parked_get)会影响下一轮。
         // 多轮打断(INTERRUPT)与退出对话都走此路径; 不清的话, 下一轮答复开头可能被陈旧的
         // "挂起GET"误推一帧、或收尾状态错乱。
-        _g.cloud_tts_done = false;
-        _g.cloud_end_sent = false;
-        _g.cloud_get_pending = false;
+        _g.cloud.tts_done = false;
+        _g.cloud.end_sent = false;
+        _g.cloud.parked_get = false;
     }
-    cias_message_send(BYLE_CODEC_NET_PLAY_STOP, DEF_FILL, 0, NULL);
-    cias_message_send(BYLE_CODEC_PLAY_DATA_END, DEF_FILL, 0, NULL);
-    // 在锁内发送: 保证"置NONE → 发STOP"原子。否则放锁后提示音任务可能插入抢占
+    // 在锁内发送: 保证"置IDLE → 发STOP"原子。否则放锁后提示音任务可能插入抢占
     // (置PROMPT并已发START), 这两条命令后到会把刚开始的提示音误停。
     // 锁顺序 play_mutex -> tx_mutex(cias_message_send内部), 全局无反向, 不会死锁。
     cias_message_send(BYLE_CODEC_NET_PLAY_STOP, DEF_FILL, 0, NULL);
@@ -299,86 +355,74 @@ void cias_play_data_reset(void)
     xSemaphoreGive(_g.play_mutex);
 }
 
-// 唤醒/打断时复位播放归属权: US673收到唤醒即停止当前播放转为聆听, 我方必须同步把
-// play_owner/prompt_state归零, 并放行可能正卡在"等上一提示音播完(0x020d)"的prompt任务。
-// 否则若上一段播放(提示音或云)因被唤醒打断而US673没回0x020d, play_owner会永久卡在非NONE态
-// ——此后云答复音频只会被写入环形缓冲却永不下发(见cias_send_play_data的owner==PROMPT分支),
+// 唤醒/打断时复位播放状态: US673收到唤醒即停止当前播放转为聆听, 我方必须同步把 play 归零,
+// 并放行可能正卡在"等上一提示音播完(0x020d)"的prompt任务。
+// 否则若上一段播放(提示音或云)因被唤醒打断而US673没回0x020d, play会永久卡在非IDLE态
+// ——此后云答复音频只会被写入环形缓冲却永不下发(见cias_send_play_data的PROMPT分支),
 // 也不再发NET_PLAY_START让US673拉取, 表现为"用着用着彻底没声音, 需断电重启"。
 void cias_play_reset_owner(void)
 {
     bool waiting_prompt;
     xSemaphoreTake(_g.play_mutex, portMAX_DELAY);
-    waiting_prompt  = (_g.play_owner == PLAY_OWNER_PROMPT);
-    _g.play_owner   = PLAY_OWNER_NONE;
-    _g.play_started = false;
-    _g.prompt_state = PROMPT_IDLE;
-    _g.prompt_len   = 0;
-    _g.prompt_read  = 0;
+    waiting_prompt   = play_is_prompt(_g.play);
+    _g.play          = PLAY_IDLE;
+    _g.play_started  = false;
+    _g.prompt.len    = 0;
+    _g.prompt.read   = 0;
     xSemaphoreGive(_g.play_mutex);
     // prompt任务可能正卡在"等上一提示音0x020d"(最多3s), 放行避免本次唤醒提示音被无谓串行等待。
     if (waiting_prompt) xSemaphoreGive(_g.prompt_done_sem);
 }
 
-// US673播放确认(0x020d)超时累计: 达阈值则判定播放引擎挂死, 仅打一条错误日志(不自动复位)。
-// 收到任意0x020d时由PLAY_TTS_END处理清零。计数用play_mutex保护(与RX任务的清零互斥)。
-static void codec_ack_timeout_bump(const char *what)
-{
-    int n;
-    bool report = false;
-    xSemaphoreTake(_g.play_mutex, portMAX_DELAY);
-    n = ++_g.codec_no_ack;
-    if (n >= CODEC_HANG_TIMEOUTS && !_g.codec_hang_reported) {
-        _g.codec_hang_reported = true;
-        report = true;
-    }
-    xSemaphoreGive(_g.play_mutex);
-    joyinside_log_warn("<CIAS> %s (no-ack=%d)", what, n);
-    if (report)
-        joyinside_log_err("<CIAS> US673 play engine unresponsive: %d consecutive play-acks (0x020d) lost, presumed hung; uplink/wake may still work, needs reset to recover",
-                          CODEC_HANG_TIMEOUTS);
-}
-
 bool cias_play_is_active(void)
 {
-    // owner非NONE即视为"US673仍在播": 云播放从NET_PLAY_START起owner=CLOUD, 直到发0x020c
-    // 收尾后US673播尽内部缓冲回0x020d才置NONE——这才覆盖US673真实播放(含其40KB内部缓冲)。
-    // 不能只看环形缓冲(ring_used>0): 我方ring排空时US673内部还在播, 否则会提前判定"没在播"
+    // play非IDLE即视为"US673仍在播": 云播放从NET_PLAY_START起置CLOUD, 直到发0x020c
+    // 收尾后US673播尽内部缓冲回0x020d才置IDLE——这才覆盖US673真实播放(含其40KB内部缓冲)。
+    // 不能只看环形缓冲(ring.used>0): 我方ring排空时US673内部还在播, 否则会提前判定"没在播"
     // 而被chat_timeout切掉尾音(如数到100只播到97)。
-    return _g.play_owner != PLAY_OWNER_NONE || _g.play_ring_used > 0;
+    return _g.play != PLAY_IDLE || _g.ring.used > 0;
 }
 
-// 半双工(单轮)上行抑制 + 云播放收尾控制 ----
+// ---- 半双工(单轮)上行抑制 + 云播放收尾控制 ----
+// 这三个入口改的 cloud.* 字段在 RX/GET 路径也被改, 故统一在 play_mutex 内操作。
+
 // 用户问完(ASR_FINAL, 单轮)调用: 进入上行抑制 + 复位本轮云播放收尾状态
 void cias_hd_block_begin(void)
 {
-    _g.hd_block = true;
-    _g.cloud_tts_done = false;
-    _g.cloud_end_sent = false;
-    _g.cloud_get_pending = false;
+    xSemaphoreTake(_g.play_mutex, portMAX_DELAY);
+    _g.cloud.hd_block = true;
+    _g.cloud.tts_done = false;
+    _g.cloud.end_sent = false;
+    _g.cloud.parked_get = false;
+    xSemaphoreGive(_g.play_mutex);
 }
+
 // 云答复TTS全部下发(TTS_COMPLETE)调用, 单/多轮都需要: 标记可在播空后发0x020c收尾。
 void cias_cloud_tts_done(void)
 {
     bool finalize = false;
     xSemaphoreTake(_g.play_mutex, portMAX_DELAY);
-    _g.cloud_tts_done = true;
+    _g.cloud.tts_done = true;
     // 若恰有挂起的GET且已无数据可喂: 此即真正结束, 用0x020c应答这次GET(否则US673会一直等),
     // US673播完内部缓冲回0x020d收尾。
-    if (_g.cloud_get_pending && _g.play_ring_used == 0 && !_g.cloud_end_sent) {
-        _g.cloud_get_pending = false;
-        _g.cloud_end_sent = true;
+    if (_g.cloud.parked_get && _g.ring.used == 0 && !_g.cloud.end_sent) {
+        _g.cloud.parked_get = false;
+        _g.cloud.end_sent = true;
         finalize = true;
     }
     xSemaphoreGive(_g.play_mutex);
     if (finalize) cias_message_send(BYLE_CODEC_PLAY_DATA_END, DEF_FILL, 0, NULL);
 }
+
 // 强制解除(唤醒/退出对话时): 立即恢复上行 + 放弃本轮云播放收尾状态
 void cias_hd_block_clear(void)
 {
-    _g.hd_block = false;
-    _g.cloud_tts_done = false;
-    _g.cloud_end_sent = false;
-    _g.cloud_get_pending = false;
+    xSemaphoreTake(_g.play_mutex, portMAX_DELAY);
+    _g.cloud.hd_block = false;
+    _g.cloud.tts_done = false;
+    _g.cloud.end_sent = false;
+    _g.cloud.parked_get = false;
+    xSemaphoreGive(_g.play_mutex);
 }
 
 // ---- 上行opus编码API ----
@@ -386,7 +430,7 @@ void cias_hd_block_clear(void)
 int cias_recv_encode_data(uint8_t *buf, int buf_len, int timeout_ms)
 {
     encode_packet_t pkt;
-    if (xQueueReceive(_g.encode_data_queue, &pkt, pdMS_TO_TICKS(timeout_ms)) != pdPASS) return 0;
+    if (xQueueReceive(_g.encode_queue, &pkt, pdMS_TO_TICKS(timeout_ms)) != pdPASS) return 0;
     int copy_len = pkt.len > buf_len ? buf_len : pkt.len;
     memcpy(buf, pkt.data, copy_len);
     return copy_len;
@@ -394,9 +438,9 @@ int cias_recv_encode_data(uint8_t *buf, int buf_len, int timeout_ms)
 
 void cias_encode_data_reset(void)
 {
-    if (!_g.encode_data_queue) return;
+    if (!_g.encode_queue) return;
     encode_packet_t pkt;
-    while (xQueueReceive(_g.encode_data_queue, &pkt, 0) == pdPASS);
+    while (xQueueReceive(_g.encode_queue, &pkt, 0) == pdPASS);
 }
 
 // ---- 提示音: 读取/v分区mp3, 经PLAY_DATA链路发US673播放(提示音优先) ----
@@ -461,7 +505,7 @@ static int mp3_frame_len(const uint8_t *h)
     return coef * br / sr + pad;
 }
 
-// 从/v分区把整个mp3读入prompt_buf, 并在第一帧前自动插入几帧静音。成功返回字节数, 失败<=0。
+// 从/v分区把整个mp3读入prompt.buf, 并在第一帧前自动插入几帧静音。成功返回字节数, 失败<=0。
 // 为何插静音: 缺Xing/LAME信息帧的mp3, US673流式解码会把编码器延迟(encoder delay)当成
 // 真实音频播出来, 造成提示音开头"叠音/发虚"。这里在固件侧统一兜底——静音帧帧头复制自文件
 // 自身第一帧(自动适配任意采样率/码率), 负载全0即为静音, 让那段priming落在静音上。
@@ -474,7 +518,7 @@ static int prompt_load_file(const char *path)
         joyinside_log_warn("<CIAS> prompt file not found: %s", path);
         return -1;
     }
-    int flen = fread(_g.prompt_buf, 1, PROMPT_BUF_SIZE, fp);
+    int flen = fread(_g.prompt.buf, 1, PROMPT_BUF_SIZE, fp);
     fclose(fp);
     if (flen <= 0) return -1;
     if (flen >= PROMPT_BUF_SIZE)
@@ -482,19 +526,19 @@ static int prompt_load_file(const char *path)
 
     // 定位第一个MP3帧同步头
     int fs = 0;
-    while (fs < flen - 1 && !(_g.prompt_buf[fs] == 0xFF && (_g.prompt_buf[fs + 1] & 0xE0) == 0xE0))
+    while (fs < flen - 1 && !(_g.prompt.buf[fs] == 0xFF && (_g.prompt.buf[fs + 1] & 0xE0) == 0xE0))
         fs++;
-    int frlen = (fs <= flen - 4) ? mp3_frame_len(_g.prompt_buf + fs) : 0;
+    int frlen = (fs <= flen - 4) ? mp3_frame_len(_g.prompt.buf + fs) : 0;
     if (frlen <= 0) return flen;   // 解析不出帧则原样返回, 不前置静音
 
     int sil = frlen * PROMPT_SILENCE_FRAMES;
     if (flen + sil > PROMPT_BUF_SIZE) return flen;   // 放不下(极少见)则不前置
 
     uint8_t hdr[4];
-    memcpy(hdr, _g.prompt_buf + fs, 4);
-    memmove(_g.prompt_buf + fs + sil, _g.prompt_buf + fs, flen - fs);   // 帧数据后移
+    memcpy(hdr, _g.prompt.buf + fs, 4);
+    memmove(_g.prompt.buf + fs + sil, _g.prompt.buf + fs, flen - fs);   // 帧数据后移
     for (int i = 0; i < PROMPT_SILENCE_FRAMES; i++) {                   // 前置N帧静音
-        uint8_t *f = _g.prompt_buf + fs + i * frlen;
+        uint8_t *f = _g.prompt.buf + fs + i * frlen;
         memcpy(f, hdr, 4);
         memset(f + 4, 0, frlen - 4);
     }
@@ -508,13 +552,13 @@ static void cias_prompt_task(void *arg)
         if (xQueueReceive(_g.prompt_queue, path, portMAX_DELAY) != pdPASS) continue;
         // 串行但不误伤打断: 仅当"当前确有提示音在播"时才先等它播完(避免后一个提示音
         // 切掉前一个, 如"我在呢"被s.mp3切掉"呢"); 若当前是云/空闲则不等, 立即抢占,
-        // 保证 barge-in 能及时停掉AI。注意必须等到上一个提示音播完才能覆写prompt_buf。
+        // 保证 barge-in 能及时停掉AI。注意必须等到上一个提示音播完才能覆写prompt.buf。
         xSemaphoreTake(_g.prompt_done_sem, 0);   // 清除陈旧信号
         xSemaphoreTake(_g.play_mutex, portMAX_DELAY);
-        bool busy = (_g.play_owner == PLAY_OWNER_PROMPT);
+        bool busy = play_is_prompt(_g.play);
         xSemaphoreGive(_g.play_mutex);
         if (busy && xSemaphoreTake(_g.prompt_done_sem, pdMS_TO_TICKS(3000)) != pdTRUE)
-            codec_ack_timeout_bump("prev prompt play-done timeout");
+            play_ack_timeout_bump("prev prompt play-done timeout");
 
         int len = prompt_load_file(path);
         if (len <= 0) continue;  // 文件不存在/读失败: 不改变当前播放, 优雅跳过
@@ -522,21 +566,19 @@ static void cias_prompt_task(void *arg)
         joyinside_log_info("<CIAS> prompt play: %s (%dB)", path, len);
 
         xSemaphoreTake(_g.play_mutex, portMAX_DELAY);
-        play_owner_t prev_owner = _g.play_owner;
-        if (prev_owner == PLAY_OWNER_CLOUD) {
+        if (_g.play == PLAY_CLOUD) {
             // 云正在播: 丢弃当前云缓冲, 提示音抢占
             play_ring_reset();
             _g.play_started = false;
         }
-        // 正常情况下上一个提示音已播完(owner为NONE或CLOUD); owner==PROMPT仅在
-        // 上一个的play-done超时时出现, 此时也保留环形缓冲(云缓存)
-        _g.play_owner = PLAY_OWNER_PROMPT;
-        _g.prompt_len = len;
-        _g.prompt_read = 0;
+        // 正常情况下上一个提示音已播完(IDLE或CLOUD); 仍处 PROMPT_* 仅在上一个的play-done
+        // 超时时出现, 此时也保留环形缓冲(云缓存)。
+        _g.play = PLAY_PROMPT_STOP;
+        _g.prompt.len = len;
+        _g.prompt.read = 0;
         // 每次播放提示音前都先停止US673当前播放并等待确认, 再START。
         // 即使我方认为空闲, US673解码缓冲可能仍有上一段残留, 不清会和提示音开头叠音。
-        // STOPPING期间收到的0x020d按"停止确认"处理, 不会被误判为播放完成。
-        _g.prompt_state = PROMPT_STOPPING;
+        // STOP期间收到的0x020d按"停止确认"处理, 不会被误判为播放完成。
         xSemaphoreGive(_g.play_mutex);
 
         // 按US673原厂建议: 发0x0217中断当前播放, 等0x020d(PLAY_TTS_END)确认停止成功再START
@@ -544,15 +586,15 @@ static void cias_prompt_task(void *arg)
         cias_message_send(BYLE_CODEC_INTERRUPT_TTS_PLAY, DEF_FILL, 0, NULL);
         if (xSemaphoreTake(_g.prompt_stop_sem, pdMS_TO_TICKS(400)) != pdTRUE) {
             // 超时(US673可能确实空闲、无可停止内容): 直接START。迟到的停止确认会落在
-            // FEEDING/DRAINING态按各自规则处理(杂散忽略或当播放完成), 不会卡死。
-            codec_ack_timeout_bump("prompt stop confirm timeout, start anyway");
+            // FEED/DRAIN态按各自规则处理(杂散忽略或当播放完成), 不会卡死。
+            play_ack_timeout_bump("prompt stop confirm timeout, start anyway");
         }
         xSemaphoreTake(_g.play_mutex, portMAX_DELAY);
-        _g.prompt_state = PROMPT_FEEDING;
+        _g.play = PLAY_PROMPT_FEED;
         xSemaphoreGive(_g.play_mutex);
 
         // 开启提示音会话; US673随后通过PLAY_DATA_GET拉取。
-        // 不在此阻塞等待播完——下一个提示音在循环开头按owner判断是否需要等,
+        // 不在此阻塞等待播完——下一个提示音在循环开头按 play 判断是否需要等,
         // 这样"提示音抢占云"立即生效, 只有"提示音接提示音"才串行等待。
         cias_message_send(BYLE_CODEC_NET_PLAY_START_CODEC, DEF_FILL, 0, NULL);
     }
@@ -565,6 +607,124 @@ extern void joyinside_cloud_audio_send_start(void);
 extern void joyinside_cloud_audio_send_stop(void);
 extern bool multi_dialogue_is_enable(void);
 extern void set_chat_timer(bool value);   // 云播放真正结束时刷新15s静默窗口
+
+// PLAY_DATA_GET (0x020a): US673拉取下行mp3数据。GET里带4字节请求长度(小端): 它本次想要多少。
+// 之前忽略此值、固定发≤1024; 提示音(prompt.buf始终≥1024)会每包超发US673所需, 多出的字节
+// 被US673当额外片段解码, 造成开头叠音/发虚。这里按请求长度上限发送。
+// 全程持play_mutex, 发送也在锁内: 保证send_scratch不被并发改写(与续喂路径一致)。
+static void play_on_data_get(const uint8_t *data, uint16_t len)
+{
+    int req = CIAS_MAX_DATA_LEN;
+    if (data && len >= 4) {
+        uint32_t r = data[0] | (data[1] << 8) | (data[2] << 16) | ((uint32_t)data[3] << 24);
+        if (r > 0 && r < (uint32_t)CIAS_MAX_DATA_LEN) req = (int)r;
+    }
+
+    int  send_len = 0;
+    bool send_end = false;   // 发完末包/收尾时附发 PLAY_DATA_END
+
+    xSemaphoreTake(_g.play_mutex, portMAX_DELAY);
+    if (_g.play == PLAY_PROMPT_FEED) {
+        // 提示音喂数据。STOP(等停止确认)和DRAIN(已发完)都不喂。
+        int remain = _g.prompt.len - _g.prompt.read;
+        if (remain > 0) {
+            send_len = remain > req ? req : remain;
+            memcpy(_g.send_scratch, _g.prompt.buf + _g.prompt.read, send_len);
+            _g.prompt.read += send_len;
+            if (_g.prompt.read >= _g.prompt.len) {
+                _g.play = PLAY_PROMPT_DRAIN;
+                send_end = true;   // 末包已发, 随后通知US673数据结束
+            }
+        }
+    } else if (!play_is_prompt(_g.play)) {
+        // 云(或空闲): 从环形缓冲喂(同样按请求长度上限)
+        send_len = play_ring_read(_g.send_scratch, req);
+        if (send_len > 0) {
+            _g.stat.out += send_len;
+        } else if (_g.play == PLAY_CLOUD) {
+            // 环形缓冲取空(欠载)。US673是1对1请求: 这次GET不应答它就一直等、不发下一次GET。
+            if (!_g.cloud.tts_done) {
+                // 答复尚未发完(分段合成间隙): 不应答、不回空包, 仅记下这次GET及请求长度;
+                // 待新数据到达(cias_send_play_data)立刻喂给它, 声音随即续上。
+                _g.cloud.parked_get = true;
+                _g.cloud.parked_req = req;
+            } else if (!_g.cloud.end_sent) {
+                // 答复已全部下发且已播空 → 用结束帧应答这次GET, US673播完内部缓冲回0x020d。
+                _g.cloud.end_sent = true;
+                send_end = true;
+            }
+        }
+    }
+    // PROMPT_STOP / PROMPT_DRAIN: 不喂(落在上面两个分支之外)。
+    if (send_len > 0)
+        cias_message_send(BYLE_CODEC_PLAY_DATA_RECV, MP3_FILL, send_len, _g.send_scratch);
+    if (send_end)
+        cias_message_send(BYLE_CODEC_PLAY_DATA_END, DEF_FILL, 0, NULL);
+    xSemaphoreGive(_g.play_mutex);
+}
+
+// PLAY_TTS_END (0x020d): 既是"播放完成"也是0x0217的"停止确认", 用 play 状态区分:
+//   PROMPT_STOP  → 停止确认, 唤醒prompt任务去START;
+//   PROMPT_DRAIN → 提示音真正播完(数据已发完), 续播云缓存或转空闲;
+//   PROMPT_FEED  → 数据未发完却收到, 视为杂散, 忽略;
+//   CLOUD/IDLE   → 云答复真正播完(0x020c后US673播尽内部缓冲)/或迟到的停止确认。
+static void play_on_tts_end(void)
+{
+    bool stop_confirmed = false;   // 唤醒等待的prompt任务
+    bool prompt_done    = false;   // 通知prompt任务可以播下一个
+    bool start_cloud    = false;   // 提示音播完后续播云缓存
+    bool cloud_done     = false;   // 云答复真正播完 → 刷新15s静默窗口
+
+    xSemaphoreTake(_g.play_mutex, portMAX_DELAY);
+    // 收到0x020d即证明US673播放确认通路仍活: 清失联计数与已报标志。
+    _g.hang.no_ack = 0;
+    _g.hang.reported = false;
+
+    switch (_g.play) {
+    case PLAY_PROMPT_STOP:
+        stop_confirmed = true;   // 陈旧give无害
+        break;
+    case PLAY_PROMPT_DRAIN:
+        // 提示音正常播完: 有缓存的云数据则续播, 否则置空闲
+        _g.prompt.len = 0;
+        _g.prompt.read = 0;
+        prompt_done = true;
+        if (_g.ring.used > 0) {
+            _g.play = PLAY_CLOUD;
+            _g.play_started = true;
+            start_cloud = true;
+        } else {
+            _g.play = PLAY_IDLE;
+            _g.play_started = false;
+        }
+        break;
+    case PLAY_PROMPT_FEED:
+        // 数据尚未发完却收到结束, 视为杂散事件, 忽略
+        break;
+    case PLAY_CLOUD:
+    case PLAY_IDLE:
+    default:
+        if (_g.play == PLAY_CLOUD) cloud_done = true;   // 云答复真正播完
+        _g.play_started = false;
+        play_ring_reset();
+        _g.play = PLAY_IDLE;
+        // 云答复真正播完(0x020c后US673播尽内部缓冲): 复位收尾状态, 并解除半双工上行抑制,
+        // 故AI说完的15s静默窗口内可免唤醒继续来回对话。
+        _g.cloud.tts_done = false;
+        _g.cloud.end_sent = false;
+        _g.cloud.parked_get = false;
+        _g.cloud.hd_block = false;
+        break;
+    }
+    xSemaphoreGive(_g.play_mutex);
+
+    if (stop_confirmed) xSemaphoreGive(_g.prompt_stop_sem);
+    if (prompt_done)    xSemaphoreGive(_g.prompt_done_sem);
+    if (start_cloud)    cias_message_send(BYLE_CODEC_NET_PLAY_START_CODEC, DEF_FILL, 0, NULL);
+    // 云答复真正播完才从此刻起重新计15s静默窗口: TTS_COMPLETE可能远早于实际播完
+    // (如数到100), 不能用它计时; 用真实播放结束(0x020d)刷新, 用户才有完整15s接话。
+    if (cloud_done) set_chat_timer(true);
+}
 
 static void cias_command_handler(uint16_t cmd, const uint8_t *data, uint16_t len)
 {
@@ -589,13 +749,15 @@ static void cias_command_handler(uint16_t cmd, const uint8_t *data, uint16_t len
         if (len > ENCODE_DATA_MAX_LEN) break;
         // 单轮/半双工: 用户问完(ASR_FINAL置hd_block)到AI答复"真正播完"(US673回0x020d)
         // 期间丢弃上行PCM, 使答复不可被语音打断, 也防止AI喇叭声被麦回拾自我打断。
-        // 解除时机交给真实播放结束(见PLAY_DATA_GET收尾+0x020d), 不能用环形缓冲空判定:
+        // 解除时机交给真实播放结束(见play_on_tts_end), 不能用环形缓冲空判定:
         // US673内部缓冲大、取数远快于实际播放, 缓冲空时声音还在播, 提前解除会漏回声。
         // 多轮/全双工: hd_block恒为假, 不拦截, 维持可打断(barge-in)。
-        if (!multi_dialogue_is_enable() && _g.hd_block) break;
+        // hd_block在play_mutex内写, 此处RX热路径无锁只读单个bool(字宽原子): 最坏漏判一帧
+        // 无害, 换取不在每帧PCM上抢play_mutex。
+        if (!multi_dialogue_is_enable() && _g.cloud.hd_block) break;
         encode_packet_t pkt;
         pkt.len = len; memcpy(pkt.data, data, len);
-        if (xQueueSend(_g.encode_data_queue, &pkt, 0) == pdPASS)
+        if (xQueueSend(_g.encode_queue, &pkt, 0) == pdPASS)
             joyinside_cloud_audio_send_start();
         break;
     }
@@ -605,115 +767,12 @@ static void cias_command_handler(uint16_t cmd, const uint8_t *data, uint16_t len
     case BYLE_CODEC_VAD_END:
     case BYLE_CODEC_EXIT_WAKE_UP:
         break;
-    case BYLE_CODEC_PLAY_DATA_GET: {
-        int send_len = 0;
-        bool prompt_end = false;
-        bool cloud_end = false;
-        // US673在GET里带4字节请求长度(小端): 它本次想要多少数据。
-        // 之前忽略此值、固定发≤1024; 提示音(prompt_buf始终≥1024)会每包超发US673所需,
-        // 多出的字节被US673当额外片段解码, 造成开头叠音/发虚。这里按请求长度上限发送。
-        int req = CIAS_MAX_DATA_LEN;
-        if (data && len >= 4) {
-            uint32_t r = data[0] | (data[1] << 8) | (data[2] << 16) | ((uint32_t)data[3] << 24);
-            if (r > 0 && r < (uint32_t)CIAS_MAX_DATA_LEN) req = (int)r;
-        }
-        xSemaphoreTake(_g.play_mutex, portMAX_DELAY);
-        if (_g.play_owner == PLAY_OWNER_PROMPT) {
-            // 仅FEEDING态喂数据: STOPPING(等停止确认)和DRAINING(已发完)都不喂
-            if (_g.prompt_state == PROMPT_FEEDING) {
-                int remain = _g.prompt_len - _g.prompt_read;
-                if (remain > 0) {
-                    send_len = remain > req ? req : remain;
-                    memcpy(_g.play_send_buf, _g.prompt_buf + _g.prompt_read, send_len);
-                    _g.prompt_read += send_len;
-                    if (_g.prompt_read >= _g.prompt_len) {
-                        _g.prompt_state = PROMPT_DRAINING;
-                        prompt_end = true;  // 末包已发, 随后通知US673数据结束
-                    }
-                }
-            }
-        } else {
-            // 云(或空闲): 从环形缓冲喂(同样按请求长度上限)
-            send_len = play_ring_read(_g.play_send_buf, req);
-            if (send_len > 0) {
-                _g.stat_out_bytes += send_len;
-            } else if (_g.play_owner == PLAY_OWNER_CLOUD) {
-                // 环形缓冲取空(欠载)。US673是1对1请求: 这次GET不应答它就一直等、不发下一次GET。
-                if (!_g.cloud_tts_done) {
-                    // 答复尚未发完(分段合成间隙): 不应答、不回空包, 仅记下这次GET及请求长度;
-                    // 待新数据到达(cias_send_play_data)立刻喂给它, 声音随即续上。
-                    _g.cloud_get_pending = true;
-                    _g.cloud_pending_req = req;
-                } else if (!_g.cloud_end_sent) {
-                    // 答复已全部下发且已播空 → 用结束帧应答这次GET, US673播完内部缓冲回0x020d。
-                    cloud_end = true;
-                    _g.cloud_end_sent = true;
-                }
-            }
-        }
-        // 在锁内发送: 保证play_send_buf不被并发改写(与cias_send_play_data续喂路径一致, 不再依赖
-        // "US673严格1对1所以不会并发"这一脆弱前提)。锁序 play_mutex -> tx_mutex(cias_message_send
-        // 内部), 全局无反向, 不会死锁。
-        if (send_len > 0)
-            cias_message_send(BYLE_CODEC_PLAY_DATA_RECV, MP3_FILL, send_len, _g.play_send_buf);
-        if (prompt_end || cloud_end)
-            cias_message_send(BYLE_CODEC_PLAY_DATA_END, DEF_FILL, 0, NULL);
-        xSemaphoreGive(_g.play_mutex);
+    case BYLE_CODEC_PLAY_DATA_GET:
+        play_on_data_get(data, len);
         break;
-    }
-    case BYLE_CODEC_PLAY_TTS_END: {
-        // 0x020d既是"播放完成"也是0x0217的"停止确认", 用prompt_state区分:
-        // STOPPING态收到的当停止确认(唤醒prompt任务去START); DRAINING态(数据已发完)
-        // 才是真正的播放完成; FEEDING态(数据未发完)收到视为杂散, 忽略。
-        bool start_cloud = false;
-        bool stop_confirmed = false;
-        bool prompt_done = false;
-        bool cloud_done = false;
-        xSemaphoreTake(_g.play_mutex, portMAX_DELAY);
-        // 收到0x020d即证明US673播放确认通路仍活: 清失联计数与已报标志。
-        _g.codec_no_ack = 0;
-        _g.codec_hang_reported = false;
-        if (_g.prompt_state == PROMPT_STOPPING) {
-            stop_confirmed = true;  // 唤醒等待的prompt任务(陈旧give无害)
-        } else if (_g.prompt_state == PROMPT_DRAINING) {
-            // 提示音正常播完: 有缓存的云数据则续播, 否则置空闲
-            _g.prompt_len = 0;
-            _g.prompt_read = 0;
-            _g.prompt_state = PROMPT_IDLE;
-            prompt_done = true;  // 通知prompt任务可以播下一个了
-            if (_g.play_ring_used > 0) {
-                _g.play_owner = PLAY_OWNER_CLOUD;
-                _g.play_started = true;
-                start_cloud = true;
-            } else {
-                _g.play_owner = PLAY_OWNER_NONE;
-                _g.play_started = false;
-            }
-        } else if (_g.play_owner == PLAY_OWNER_PROMPT) {
-            // FEEDING但数据尚未发完却收到结束, 视为杂散事件, 忽略
-        } else {
-            if (_g.play_owner == PLAY_OWNER_CLOUD) cloud_done = true;  // 云答复真正播完
-            _g.play_started = false;
-            play_ring_reset();
-            _g.play_owner = PLAY_OWNER_NONE;
-            // 云答复真正播完(0x020c后US673播尽内部缓冲): 复位收尾状态, 并解除半双工上行抑制,
-            // 故AI说完的15s静默窗口内可免唤醒继续来回对话。
-            _g.cloud_tts_done = false;
-            _g.cloud_end_sent = false;
-            _g.cloud_get_pending = false;
-            _g.hd_block = false;
-        }
-        xSemaphoreGive(_g.play_mutex);
-
-        if (stop_confirmed) xSemaphoreGive(_g.prompt_stop_sem);
-        if (prompt_done) xSemaphoreGive(_g.prompt_done_sem);
-        if (start_cloud)
-            cias_message_send(BYLE_CODEC_NET_PLAY_START_CODEC, DEF_FILL, 0, NULL);
-        // 云答复真正播完才从此刻起重新计15s静默窗口: TTS_COMPLETE可能远早于实际播完
-        // (如数到100), 不能用它计时; 用真实播放结束(0x020d)刷新, 用户才有完整15s接话。
-        if (cloud_done) set_chat_timer(true);
+    case BYLE_CODEC_PLAY_TTS_END:
+        play_on_tts_end();
         break;
-    }
     case BYLE_CODEC_CIAS_AUDIO_SYS_READY:
         if (_g.audio_ready_sem) xSemaphoreGive(_g.audio_ready_sem);
         break;
@@ -743,68 +802,68 @@ static void cias_frame_feed(const uint8_t *buf, int len)
 {
     int i = 0;
     while (i < len) {
-        switch (_g.parse_state) {
+        switch (_g.parse.state) {
         case PARSE_STATE_MAGIC:
-            _g.frame_buf[_g.frame_index++] = buf[i++];
-            if (_g.frame_index == 4) {
+            _g.parse.buf[_g.parse.index++] = buf[i++];
+            if (_g.parse.index == 4) {
                 // 线上小端序: A5 A5 5A 5A (= CIAS_STANDARD_MAGIC)。按字节比较避免未对齐32位读取
                 static const uint8_t magic_le[4] = {0xA5, 0xA5, 0x5A, 0x5A};
-                if (memcmp(_g.frame_buf, magic_le, 4) == 0) {
-                    _g.parse_state = PARSE_STATE_HEADER;
+                if (memcmp(_g.parse.buf, magic_le, 4) == 0) {
+                    _g.parse.state = PARSE_STATE_HEADER;
                 } else {
                     bool found = false;
                     for (int k = 1; k < 4; k++) {
-                        if (_g.frame_buf[k] == 0xA5 || _g.frame_buf[k] == 0x5A) {
+                        if (_g.parse.buf[k] == 0xA5 || _g.parse.buf[k] == 0x5A) {
                             int new_len = 4 - k;
-                            memmove(_g.frame_buf, &_g.frame_buf[k], new_len);
-                            _g.frame_index = new_len;
+                            memmove(_g.parse.buf, &_g.parse.buf[k], new_len);
+                            _g.parse.index = new_len;
                             found = true; break;
                         }
                     }
                     if (!found) {
                         // 失步: 4字节都不含魔术字, 丢弃重新找。仅异常时打印, 正常不触发。
                         joyinside_log_warn("<CIAS> RX resync drop %02X %02X %02X %02X (state=MAGIC)",
-                            _g.frame_buf[0], _g.frame_buf[1], _g.frame_buf[2], _g.frame_buf[3]);
-                        _g.frame_index = 0;
+                            _g.parse.buf[0], _g.parse.buf[1], _g.parse.buf[2], _g.parse.buf[3]);
+                        _g.parse.index = 0;
                     }
                 }
             }
             break;
         case PARSE_STATE_HEADER:
-            _g.frame_buf[_g.frame_index++] = buf[i++];
-            if (_g.frame_index == sizeof(cias_standard_head_t)) {
-                memcpy(&_g.current_header, _g.frame_buf, sizeof(cias_standard_head_t));
-                if (_g.current_header.len > CIAS_MAX_DATA_LEN) {
+            _g.parse.buf[_g.parse.index++] = buf[i++];
+            if (_g.parse.index == sizeof(cias_standard_head_t)) {
+                memcpy(&_g.parse.header, _g.parse.buf, sizeof(cias_standard_head_t));
+                if (_g.parse.header.len > CIAS_MAX_DATA_LEN) {
                     // 头部长度非法(多因失步): 丢弃重新同步。打印cmd/len便于定位。
                     joyinside_log_warn("<CIAS> RX drop bad len=%u cmd=0x%04X (state=HEADER), resync",
-                        _g.current_header.len, _g.current_header.type);
-                    _g.parse_state = PARSE_STATE_MAGIC; _g.frame_index = 0;   // 非法长度, 丢弃重新同步
-                } else if (_g.current_header.len > 0) {
-                    _g.parse_state = PARSE_STATE_DATA;
+                        _g.parse.header.len, _g.parse.header.type);
+                    _g.parse.state = PARSE_STATE_MAGIC; _g.parse.index = 0;
+                } else if (_g.parse.header.len > 0) {
+                    _g.parse.state = PARSE_STATE_DATA;
                 } else {
-                    cias_command_handler(_g.current_header.type, NULL, 0);
-                    _g.parse_state = PARSE_STATE_MAGIC; _g.frame_index = 0;
+                    cias_command_handler(_g.parse.header.type, NULL, 0);
+                    _g.parse.state = PARSE_STATE_MAGIC; _g.parse.index = 0;
                 }
             }
             break;
         case PARSE_STATE_DATA: {
-            int frame_total = sizeof(cias_standard_head_t) + _g.current_header.len;
-            int need  = frame_total - _g.frame_index;
+            int frame_total = sizeof(cias_standard_head_t) + _g.parse.header.len;
+            int need  = frame_total - _g.parse.index;
             int avail = len - i;
             int take  = need < avail ? need : avail;
-            memcpy(_g.frame_buf + _g.frame_index, &buf[i], take);
-            _g.frame_index += take;
+            memcpy(_g.parse.buf + _g.parse.index, &buf[i], take);
+            _g.parse.index += take;
             i += take;
-            if (_g.frame_index >= frame_total) {
-                uint8_t *data_ptr = _g.frame_buf + sizeof(cias_standard_head_t);
-                uint16_t calc = cias_calculate_checksum(data_ptr, _g.current_header.len);
-                if (calc == _g.current_header.checksum)
-                    cias_command_handler(_g.current_header.type, data_ptr, _g.current_header.len);
+            if (_g.parse.index >= frame_total) {
+                uint8_t *data_ptr = _g.parse.buf + sizeof(cias_standard_head_t);
+                uint16_t calc = cias_calculate_checksum(data_ptr, _g.parse.header.len);
+                if (calc == _g.parse.header.checksum)
+                    cias_command_handler(_g.parse.header.type, data_ptr, _g.parse.header.len);
                 else
                     // 收到完整帧却校验失败被丢弃: 这是"帧到了却看不见"的关键盲区, 务必打印。
                     joyinside_log_warn("<CIAS> RX drop checksum cmd=0x%04X len=%u calc=0x%04X hdr=0x%04X (state=DATA)",
-                        _g.current_header.type, _g.current_header.len, calc, _g.current_header.checksum);
-                _g.parse_state = PARSE_STATE_MAGIC; _g.frame_index = 0;
+                        _g.parse.header.type, _g.parse.header.len, calc, _g.parse.header.checksum);
+                _g.parse.state = PARSE_STATE_MAGIC; _g.parse.index = 0;
             }
             break;
         }
@@ -832,13 +891,13 @@ static void cias_free_resources(void)
     if (_g.prompt_done_sem)  { vSemaphoreDelete(_g.prompt_done_sem);  _g.prompt_done_sem = NULL; }
     if (_g.prompt_stop_sem)  { vSemaphoreDelete(_g.prompt_stop_sem);  _g.prompt_stop_sem = NULL; }
     if (_g.prompt_queue)     { vQueueDelete(_g.prompt_queue);         _g.prompt_queue = NULL; }
-    if (_g.prompt_buf)       { heap_caps_free(_g.prompt_buf);         _g.prompt_buf = NULL; }
+    if (_g.prompt.buf)       { heap_caps_free(_g.prompt.buf);         _g.prompt.buf = NULL; }
     if (_g.play_mutex)       { vSemaphoreDelete(_g.play_mutex);       _g.play_mutex = NULL; }
-    if (_g.play_send_buf)    { heap_caps_free(_g.play_send_buf);      _g.play_send_buf = NULL; }
+    if (_g.send_scratch)     { heap_caps_free(_g.send_scratch);       _g.send_scratch = NULL; }
     if (_g.audio_ready_sem)  { vSemaphoreDelete(_g.audio_ready_sem);  _g.audio_ready_sem = NULL; }
     if (_g.tx_mutex)         { vSemaphoreDelete(_g.tx_mutex);         _g.tx_mutex = NULL; }
-    if (_g.play_ring_buf)    { heap_caps_free(_g.play_ring_buf);      _g.play_ring_buf = NULL; }
-    if (_g.encode_data_queue){ vQueueDelete(_g.encode_data_queue);    _g.encode_data_queue = NULL; }
+    if (_g.ring.buf)         { heap_caps_free(_g.ring.buf);           _g.ring.buf = NULL; }
+    if (_g.encode_queue)     { vQueueDelete(_g.encode_queue);         _g.encode_queue = NULL; }
     uart_driver_delete(CIAS_UART_NUM);
 }
 
@@ -856,24 +915,24 @@ void cias_uart_codec_init(void)
         uart_param_config(CIAS_UART_NUM, &cfg) != ESP_OK ||
         uart_set_pin(CIAS_UART_NUM, CIAS_UART_TX_PIN, CIAS_UART_RX_PIN, -1, -1) != ESP_OK) goto fail;
 
-    _g.encode_data_queue = xQueueCreate(ENCODE_DATA_QUEUE_LEN, sizeof(encode_packet_t));
-    _g.play_ring_buf = heap_caps_malloc(PLAY_RING_BUF_SIZE, MALLOC_CAP_SPIRAM);
+    _g.encode_queue = xQueueCreate(ENCODE_DATA_QUEUE_LEN, sizeof(encode_packet_t));
+    _g.ring.buf = heap_caps_malloc(PLAY_RING_BUF_SIZE, MALLOC_CAP_SPIRAM);
     _g.tx_mutex = xSemaphoreCreateMutex();
     _g.audio_ready_sem = xSemaphoreCreateBinary();
-    _g.play_send_buf = heap_caps_malloc(CIAS_MAX_DATA_LEN, MALLOC_CAP_SPIRAM);
+    _g.send_scratch = heap_caps_malloc(CIAS_MAX_DATA_LEN, MALLOC_CAP_SPIRAM);
     _g.play_mutex = xSemaphoreCreateMutex();
-    _g.prompt_buf = heap_caps_malloc(PROMPT_BUF_SIZE, MALLOC_CAP_SPIRAM);
+    _g.prompt.buf = heap_caps_malloc(PROMPT_BUF_SIZE, MALLOC_CAP_SPIRAM);
     _g.prompt_queue = xQueueCreate(PROMPT_QUEUE_LEN, PROMPT_PATH_MAX);
     _g.prompt_stop_sem = xSemaphoreCreateBinary();
     _g.prompt_done_sem = xSemaphoreCreateBinary();
-    if (!_g.encode_data_queue || !_g.play_ring_buf || !_g.tx_mutex ||
-        !_g.audio_ready_sem || !_g.play_send_buf || !_g.play_mutex ||
-        !_g.prompt_buf || !_g.prompt_queue || !_g.prompt_stop_sem ||
+    if (!_g.encode_queue || !_g.ring.buf || !_g.tx_mutex ||
+        !_g.audio_ready_sem || !_g.send_scratch || !_g.play_mutex ||
+        !_g.prompt.buf || !_g.prompt_queue || !_g.prompt_stop_sem ||
         !_g.prompt_done_sem) goto fail;
 
     _g.running = true;
-    xTaskCreatePinnedToCore(cias_uart_rx_task, "cias_rx", 6144, NULL, 8, &_g.rx_task_handle, 1);
-    xTaskCreatePinnedToCore(cias_prompt_task, "cias_prompt", 4096, NULL, 6, &_g.prompt_task_handle, tskNO_AFFINITY);
+    xTaskCreatePinnedToCore(cias_uart_rx_task, "cias_rx", 6144, NULL, 8, &_g.rx_task, 1);
+    xTaskCreatePinnedToCore(cias_prompt_task, "cias_prompt", 4096, NULL, 6, &_g.prompt_task, tskNO_AFFINITY);
 
     joyinside_log_info("<CIAS> init OK (UART2, 1Mbps)");
     xSemaphoreTake(_g.audio_ready_sem, pdMS_TO_TICKS(3000));
@@ -897,8 +956,8 @@ void cias_uart_codec_deinit(void)
     if (!_g.running) return;
     _g.running = false;
     vTaskDelay(pdMS_TO_TICKS(50));
-    if (_g.rx_task_handle)     { vTaskDelete(_g.rx_task_handle);     _g.rx_task_handle = NULL; }
-    if (_g.prompt_task_handle) { vTaskDelete(_g.prompt_task_handle); _g.prompt_task_handle = NULL; }
+    if (_g.rx_task)     { vTaskDelete(_g.rx_task);     _g.rx_task = NULL; }
+    if (_g.prompt_task) { vTaskDelete(_g.prompt_task); _g.prompt_task = NULL; }
     cias_free_resources();
 }
 
