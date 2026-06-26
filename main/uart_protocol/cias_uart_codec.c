@@ -299,6 +299,53 @@ static void cloud_try_release_uplink(void)
 // 仲裁原则: 提示音优先。play 处于 PROMPT_* 期间, 云数据只写入环形缓冲(当缓存),
 // 绝不向US673发任何播放控制命令, 也不被US673拉取; 待提示音播完再续播。
 
+// ── 唯一的"满足未决GET"出口 ──────────────────────────────────────────────
+// US673 的 GET 用一个标志 cloud.parked_get 记录(收到GET即置位, 见play_on_data_get; 这里发出
+// 数据/收尾即清位)——把"US673要数据"这件事与 play 状态解耦, GET 不会因为收到时 play 状态不对
+// (如刚被唤醒重置成IDLE)而被丢。有未决GET且当前音源(提示音/云环形缓冲)有数据就发RECV并清位;
+// 云已下发完且播空则发END收尾; 当前无音源可喂(IDLE/STOP/DRAIN/欠载)则保留标志, 待数据就绪
+// (cias_send_play_data写入云数据 / US673下次重试GET落到FEED)再喂。须持 play_mutex 调用。
+static void play_serve_get_locked(void)
+{
+    if (!_g.cloud.parked_get) return;
+    int req = _g.cloud.parked_req > 0 ? _g.cloud.parked_req : CIAS_MAX_DATA_LEN;
+    int  send_len = 0;
+    bool send_end = false;
+
+    if (_g.play == PLAY_PROMPT_FEED) {
+        int remain = _g.prompt.len - _g.prompt.read;
+        if (remain > 0) {
+            send_len = remain > req ? req : remain;
+            memcpy(_g.send_scratch, _g.prompt.buf + _g.prompt.read, send_len);
+            _g.prompt.read += send_len;
+            if (_g.prompt.read >= _g.prompt.len) {
+                _g.play = PLAY_PROMPT_DRAIN;
+                send_end = true;   // 末包已发, 随后通知US673数据结束
+            }
+        }
+    } else if (_g.play == PLAY_CLOUD) {
+        send_len = play_ring_read(_g.send_scratch, req);
+        if (send_len > 0) {
+            _g.stat.out += send_len;
+        } else if (_g.cloud.tts_done && !_g.cloud.end_sent) {
+            // 答复已全部下发且已播空 → 用结束帧应答, US673播完内部缓冲回0x020d。
+            _g.cloud.end_sent = true;
+            send_end = true;
+        }
+        // 否则: 欠载(答复未发完), 保留parked_get, 待cias_send_play_data来新数据再喂。
+    }
+    // PROMPT_STOP / PROMPT_DRAIN / IDLE: 当前无音源 → 保留parked_get, 不丢, 待数据就绪再喂。
+
+    if (send_len > 0) {
+        _g.cloud.parked_get = false;     // 唯一清位①: 已发音频数据
+        cias_message_send(BYLE_CODEC_PLAY_DATA_RECV, MP3_FILL, send_len, _g.send_scratch);
+    }
+    if (send_end) {
+        _g.cloud.parked_get = false;     // 唯一清位②: END也算应答了本次GET(US673据此停止重试)
+        cias_message_send(BYLE_CODEC_PLAY_DATA_END, DEF_FILL, 0, NULL);
+    }
+}
+
 void cias_send_play_data(const uint8_t *data, int len)
 {
     if (!_g.ring.buf || len <= 0 || len > PLAY_DATA_MAX_LEN) return;
@@ -322,17 +369,8 @@ void cias_send_play_data(const uint8_t *data, int len)
     play_ring_write(data, len);
     _g.stat.in += len;
 
-    // 有被挂起的GET在等数据(欠载时记下的): 立刻读出应答, 让US673接着拉、声音续上。
-    // US673是1对1请求: 挂起期间不会再来GET, 故此处独占send_scratch, 无竞争。
-    if (_g.cloud.parked_get) {
-        int req = _g.cloud.parked_req > 0 ? _g.cloud.parked_req : CIAS_MAX_DATA_LEN;
-        int n = play_ring_read(_g.send_scratch, req);
-        if (n > 0) {
-            _g.cloud.parked_get = false;
-            _g.stat.out += n;
-            cias_message_send(BYLE_CODEC_PLAY_DATA_RECV, MP3_FILL, n, _g.send_scratch);
-        }
-    }
+    // 有未决GET(欠载时US673在等数据): 立刻用刚到的云数据满足它, 让US673接着拉、声音续上。
+    play_serve_get_locked();
 
     xSemaphoreGive(_g.play_mutex);
 }
@@ -672,47 +710,19 @@ static void play_on_data_get(const uint8_t *data, uint16_t len)
         if (r > 0 && r < (uint32_t)CIAS_MAX_DATA_LEN) req = (int)r;
     }
 
-    int  send_len = 0;
-    bool send_end = false;   // 发完末包/收尾时附发 PLAY_DATA_END
-
     xSemaphoreTake(_g.play_mutex, portMAX_DELAY);
-    if (_g.play == PLAY_PROMPT_FEED) {
-        xSemaphoreGive(_g.prompt_get_sem);   // US673来GET = 提示音真开播了, 确认启动(供prompt任务等待)
-        // 提示音喂数据。STOP(等停止确认)和DRAIN(已发完)都不喂。
-        int remain = _g.prompt.len - _g.prompt.read;
-        if (remain > 0) {
-            send_len = remain > req ? req : remain;
-            memcpy(_g.send_scratch, _g.prompt.buf + _g.prompt.read, send_len);
-            _g.prompt.read += send_len;
-            if (_g.prompt.read >= _g.prompt.len) {
-                _g.play = PLAY_PROMPT_DRAIN;
-                send_end = true;   // 末包已发, 随后通知US673数据结束
-            }
-        }
-    } else if (!play_is_prompt(_g.play)) {
-        // 云(或空闲): 从环形缓冲喂(同样按请求长度上限)
-        send_len = play_ring_read(_g.send_scratch, req);
-        if (send_len > 0) {
-            _g.stat.out += send_len;
-        } else if (_g.play == PLAY_CLOUD) {
-            // 环形缓冲取空(欠载)。US673是1对1请求: 这次GET不应答它就一直等、不发下一次GET。
-            if (!_g.cloud.tts_done) {
-                // 答复尚未发完(分段合成间隙): 不应答、不回空包, 仅记下这次GET及请求长度;
-                // 待新数据到达(cias_send_play_data)立刻喂给它, 声音随即续上。
-                _g.cloud.parked_get = true;
-                _g.cloud.parked_req = req;
-            } else if (!_g.cloud.end_sent) {
-                // 答复已全部下发且已播空 → 用结束帧应答这次GET, US673播完内部缓冲回0x020d。
-                _g.cloud.end_sent = true;
-                send_end = true;
-            }
-        }
-    }
-    // PROMPT_STOP / PROMPT_DRAIN: 不喂(落在上面两个分支之外)。
-    if (send_len > 0)
-        cias_message_send(BYLE_CODEC_PLAY_DATA_RECV, MP3_FILL, send_len, _g.send_scratch);
-    if (send_end)
-        cias_message_send(BYLE_CODEC_PLAY_DATA_END, DEF_FILL, 0, NULL);
+    // ── 唯一置位: 收到GET即记下"US673要数据", 与play状态解耦, 绝不因状态不对而丢GET ──
+    _g.cloud.parked_get = true;
+    _g.cloud.parked_req = req;
+    // 收到GET = US673在拉数据 → 提示音启动确认(不依赖play状态, 修"GET落在IDLE被丢"的竞态)。
+    xSemaphoreGive(_g.prompt_get_sem);
+    // 观察日志: GET 落在 IDLE(我方认为无播放、US673 却来拉数据)——通常是唤醒/打断复位与播放
+    // 启动的竞态。现已"记下待喂"而非丢弃; 保留此行用于观察"没声音"类问题是否复发及GET落点。
+    // (DRAIN 态的在途 GET 是收尾后的正常重试, 不打印, 免刷屏。)
+    if (_g.play == PLAY_IDLE)
+        joyinside_log_warn("<CIAS> RX GET 落在IDLE(已记下待喂, 非丢弃)");
+    // 统一出口: 当前音源有数据就喂并清位, 否则保留parked_get待数据就绪再喂。
+    play_serve_get_locked();
     xSemaphoreGive(_g.play_mutex);
 }
 
