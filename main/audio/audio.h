@@ -6,13 +6,17 @@
 
 #include <stdbool.h>
 
+#include "audio_processor.h"
+
 void audio_finish();
 int audio_init();
 
 bool app_audio_play_prompt_wav(const char *uri);
 bool app_audio_play(uint8_t *bin, int len);
 bool app_audio_play_mp3(const char *uri);
-bool app_audo_play_mp3_stop();
+bool app_audio_stop_mp3();
+audio_play_state_t app_audio_mp3_state();
+
 void app_audio_pcm_out_reset();
 
 void app_audio_play_reset();

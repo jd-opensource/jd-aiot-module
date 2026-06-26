@@ -29,6 +29,7 @@ typedef struct audio{
     audio_feeder_handle_t feeder;
     audio_play_handle_t prompt;
     audio_play_handle_t mp3;
+    audio_play_state_t mp3_state;
 
     uint32_t seq;
 
@@ -130,12 +131,13 @@ static void mp3_play_event_cb(audio_play_state_t state, void *ctx) {
     case AUDIO_PLAY_STATE_FINISHED:  /*!< Player has finished playing */
     case AUDIO_PLAY_STATE_STOPPED:   /*!< Player has stopped */
         //app_audio_play_mp3("http://music.163.com/song/media/outer/url?id=1870573357.mp3");
-        break;
     case AUDIO_PLAY_STATE_PAUSED:    /*!< Player is paused */
     case AUDIO_PLAY_STATE_ERROR:     /*!< Player has encountered an error */
+         audio_processor_ramp_control(AUDIO_MIXER_FOCUS_FEEDER);
     default:
             break;
     }
+    _g_audio->mp3_state = state;
 }
 
 static void prompt_play_event_cb(audio_play_state_t state, void *ctx)
@@ -329,7 +331,7 @@ int audio_init()
 
     audio_play_config_t mp3_cfg = DEFAULT_AUDIO_PLAY_CONFIG();
     mp3_cfg.task_config.task_core = 1;
-    mp3_cfg.task_config.task_prio = 1;
+    mp3_cfg.task_config.task_prio = 4;
     mp3_cfg.event_cb = mp3_play_event_cb;
     if (audio_playback_open(&mp3_cfg, &(_g_audio->mp3)) != ESP_OK) {
         joyinside_log_err("Failed to open mp3 background player");
@@ -510,29 +512,29 @@ bool app_audio_play(uint8_t *bin, int len)
     return true;
 }
 
-bool app_audo_play_mp3_stop()
+bool app_audio_stop_mp3()
 {
-    audio_playback_stop(_g_audio->mp3);
+    if (_g_audio->mp3) {
+        audio_playback_stop(_g_audio->mp3);
+    }
     return true;
+}
+
+audio_play_state_t app_audio_mp3_state()
+{
+    return _g_audio?_g_audio->mp3_state:AUDIO_PLAY_STATE_ERROR;
 }
 
 bool app_audio_play_mp3(const char *uri)
 {
     joyinside_log_info("Start play mp3: %s", uri);
+
+    audio_playback_stop(_g_audio->mp3);
     if (audio_playback_play(_g_audio->mp3, uri) != ESP_OK) {
         joyinside_log_err("audio player audio file %s error", uri);
         return false;
     }
     return true;
-}
-
-bool app_audio_stop_mp3()
-{
-    if (_g_audio->mp3) {
-        audio_playback_stop(_g_audio->mp3);
-        return true;
-    }
-    return false;
 }
 
 void app_audio_pcm_out_reset()

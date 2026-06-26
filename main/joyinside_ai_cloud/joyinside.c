@@ -368,6 +368,8 @@ static void d_pong_func(cJSON *content)
 #define ET_B_STOP   "AUDIO_BOOK_STOP"
 #define ET_B_PANG   "AUDIO_BOOK_PANG"
 
+extern int audio_book_set_params(audio_message_t *msg, char *id, char *chapter_id, char *audio_url);
+
 static void b_play_func(cJSON *eventData_obj)
 {
     if (!eventData_obj) {
@@ -377,43 +379,42 @@ static void b_play_func(cJSON *eventData_obj)
     cJSON *id_obj = cJSON_GetObjectItem(eventData_obj, "bookId");
     if (!id_obj || !cJSON_IsString(id_obj) || id_obj->valuestring == NULL) {
         joyinside_log_warn("The bookId is empty.");
-        return;
+        //return;
     }
 
     cJSON *name_obj = cJSON_GetObjectItem(eventData_obj, "bookName");
     if (!name_obj || !cJSON_IsString(name_obj) || name_obj->valuestring == NULL) {
         joyinside_log_warn("The bookName is empty.");
-        return;
+        //return;
     }
 
     cJSON *chapter_obj = cJSON_GetObjectItem(eventData_obj, "chapter");
     if (!chapter_obj || !cJSON_IsString(chapter_obj) || chapter_obj->valuestring == NULL) {
         joyinside_log_warn("The chapter is empty.");
-        return;
+        //return;
     }
 
     cJSON *chapter_id_obj = cJSON_GetObjectItem(eventData_obj, "chapterId");
     if (!chapter_id_obj || !cJSON_IsString(chapter_id_obj) || chapter_id_obj->valuestring == NULL) {
         joyinside_log_warn("The chapter id is empty.");
-        return;
+        //return;
     }
 
     cJSON *chapter_name_obj = cJSON_GetObjectItem(eventData_obj, "chapterName");
     if (!chapter_name_obj || !cJSON_IsString(chapter_name_obj) || chapter_name_obj->valuestring == NULL) {
         joyinside_log_warn("The chapter name is empty.");
-        return;
+        //return;
     }
 
     cJSON *progress_obj = cJSON_GetObjectItem(eventData_obj, "progress");
     if (!progress_obj || !cJSON_IsNumber(progress_obj)) {
         joyinside_log_warn("The progress is empty.");
-        return;
     }
 
     cJSON *length_obj = cJSON_GetObjectItem(eventData_obj, "totalLength");
     if (!length_obj || !cJSON_IsNumber(length_obj)) {
         joyinside_log_warn("The total length is empty.");
-        return;
+        //return;
     }
 
     cJSON *audio_url_obj = cJSON_GetObjectItem(eventData_obj, "audioURL");
@@ -425,27 +426,36 @@ static void b_play_func(cJSON *eventData_obj)
     cJSON *image_url_obj = cJSON_GetObjectItem(eventData_obj, "imageURL");
     if (!image_url_obj || !cJSON_IsString(image_url_obj) || image_url_obj->valuestring == NULL) {
         joyinside_log_warn("The audio url is empty.");
-        return;
     }
 
     cJSON *tts_obj = cJSON_GetObjectItem(eventData_obj, "includeTTS");
     if (!tts_obj || !cJSON_IsBool(tts_obj)) {
         joyinside_log_warn("The audio url is empty.");
-        return;
+        //return;
     }
 
     joyinside_log_info("book play: %s(%s) %s(%s): %d - %d", 
             cJSON_GetStringValue(name_obj), cJSON_GetStringValue(id_obj),
             cJSON_GetStringValue(chapter_name_obj), cJSON_GetStringValue(chapter_id_obj),
-            length_obj->valueint, progress_obj->valueint,
+            length_obj->valueint, progress_obj->valueint
         );
 
-    //
+    char *id = cJSON_GetStringValue(id_obj);
+    char *chapter_id = cJSON_GetStringValue(chapter_id_obj);
+    char *audio_url = cJSON_GetStringValue(audio_url_obj);
+    
+    audio_book_set_params(_g_joyinside->msg, id, chapter_id, audio_url);
+
+    set_event(JOYINSIDE_CLOUD_BOOK_PLAY);
+    return;
 
 }
 
 static void b_stop_func(cJSON *eventData_obj)
 {
+
+    joyinside_log_debug(">>>>>>>>book stop1.");
+
     if (!eventData_obj) {
         return;
     }
@@ -461,27 +471,24 @@ static void b_stop_func(cJSON *eventData_obj)
         joyinside_log_warn("The stop chapter id is empty.");
         return;
     }
-
-    
-
+    set_event(JOYINSIDE_CLOUD_BOOK_STOP);
+    joyinside_log_debug(">>>>>>>>book stop.");
     return;
     
 }
 
 static void b_pang_func(cJSON *eventData_obj)
 {
-    if (!eventData_obj) {
-        return;
-    }
+    joyinside_log_info("recv th pang.");
 }
 
 const static process_table_t book_process_table[] = {
     {ET_B_PLAY,     b_play_func},
     {ET_B_STOP,     b_stop_func},
-    
+    {ET_B_PANG,     b_pang_func},    
 };
 
-static void d_book_func(cJSON *content)
+static void d_book_func(cJSON *content_obj)
 {
     if (!content_obj) {
         joyinside_log_err("EVENT message not the content obj, drop this message.");
@@ -1044,3 +1051,11 @@ int joyinside_cloud_init(joyinside_cloud_event_cb statuscb, void *user_ptr)
     return JOYINSIDE_ERR_OK;
 }
 
+
+int joyinside_book_ping()
+{
+    if (_g_joyinside && _g_joyinside->msg) 
+        return audio_message_book_ping(_g_joyinside->msg);
+    
+    return -1;
+}

@@ -289,12 +289,12 @@ int audio_message_book_play(audio_message_t *msg, char *bookid, char *chapterid)
       if ( !msg ) {
         return -1;
     }
-    char *json_str = (char *)heap_caps_malloc(256+strlen(text), MALLOC_CAP_SPIRAM);
+    char *json_str = (char *)heap_caps_malloc(256, MALLOC_CAP_SPIRAM);
     if (!json_str) {
         return -1;
     }
         
-    snprintf((char *)json_str, 256+strlen(text),
+    snprintf((char *)json_str, 256,
                 "{\"mid\":\"%s\",\"contentType\":\"AUDIO_BOOK\","
                     "\"content\":{\"eventType\":\"AUDIO_BOOK_PLAY\","
                     "\"eventData\": {\"bookId\":\"%s\",\"chapterId\":\"%s\"}}}",
@@ -314,15 +314,15 @@ int audio_message_book_play(audio_message_t *msg, char *bookid, char *chapterid)
 
 int audio_message_book_stop(audio_message_t *msg, char *bookid, char *chapterid, int progress, bool finish)
 {
-      if ( !msg ) {
+    if ( !msg ) {
         return -1;
     }
-    char *json_str = (char *)heap_caps_malloc(256+strlen(text), MALLOC_CAP_SPIRAM);
+    char *json_str = (char *)heap_caps_malloc(256, MALLOC_CAP_SPIRAM);
     if (!json_str) {
         return -1;
     }
         
-    snprintf((char *)json_str, 256+strlen(text),
+    snprintf((char *)json_str, 256,
                 "{\"mid\":\"%s\",\"contentType\":\"AUDIO_BOOK\","
                     "\"content\":{\"eventType\":\"AUDIO_BOOK_STOP\","
                     "\"eventData\": {\"bookId\":\"%s\",\"chapterId\":\"%s\",\"progress\":\"%d\", \"finish\":%s}}}",
@@ -337,6 +337,33 @@ int audio_message_book_stop(audio_message_t *msg, char *bookid, char *chapterid,
     }
     heap_caps_free(json_str);
 
+    return ret;
+}
+
+int audio_message_book_ping(audio_message_t *msg)
+{
+    if ( !msg ) {
+        return -1;
+    }
+    char *json_str = (char *)heap_caps_malloc(256, MALLOC_CAP_SPIRAM);
+    if (!json_str) {
+        return -1;
+    }
+
+    snprintf((char *)json_str, 256,
+                "{\"mid\":\"%s\",\"contentType\":\"AUDIO_BOOK\","
+                    "\"content\":{\"eventType\":\"AUDIO_BOOK_PING\","
+                    "\"eventData\": {}}}",
+            msg->mid);
+    printf("audio_message_mp3_ping: %s\n", json_str);
+    int ret = joyinside_ws_write_text(json_str, strlen((char *)json_str));
+    if (ret != 0) {
+        joyinside_log_err("Failed to send WebSocket message: %d", ret);
+        ret = -1;
+    } else {
+        ret = 0;
+    }
+    heap_caps_free(json_str);
     return ret;
 }
 

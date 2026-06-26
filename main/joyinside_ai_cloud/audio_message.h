@@ -61,4 +61,10 @@ void audio_message_free(audio_message_t *msg);
 
 void audio_message_reset(audio_message_t *msg);
 
+int audio_message_book_play(audio_message_t *msg, char *bookid, char *chapterid);
+
+int audio_message_book_stop(audio_message_t *msg, char *bookid, char *chapterid, int progress, bool finish);
+
+int audio_message_book_ping(audio_message_t *msg);
+
 #endif // AUDIO_MESSAGE_H

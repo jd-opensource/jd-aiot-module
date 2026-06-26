@@ -374,7 +374,7 @@ void print_mem(char *msg)
 extern void print_tasks_info(void);
 void print_task(char *msg)
 {
-    //print_tasks_info();
+    print_tasks_info();
 #if 0
     char task_stats_buffer[400] = {0x00};
     // 1. 获取任务状态列表
@@ -1118,6 +1118,9 @@ void *psram_malloc(size_t sz)
     return heap_caps_malloc(sz, MALLOC_CAP_SPIRAM);
 }
 
+extern int audio_book_play();
+extern int audio_book_stop();
+
 void joyinside_cloud_event(int state, void *usr_ptr)
 {
     switch (state)
@@ -1170,6 +1173,12 @@ void joyinside_cloud_event(int state, void *usr_ptr)
             }
         }
         break;
+    case JOYINSIDE_CLOUD_BOOK_PLAY:
+        audio_book_play();
+    break;
+    case JOYINSIDE_CLOUD_BOOK_STOP:
+        audio_book_stop();
+    break;
     default:
     break;
 
@@ -1238,8 +1247,8 @@ static void set_default_vol()
 #define AUDIO_SAMPLE_RATE 16000
 #define AUDIO_CHANNEL_BITS 16
 
-#ifdef CONFIG_VENDOR_DEMO
 extern void set_default_product_info();
+#ifdef CONFIG_VENDOR_DEMO
 extern void botton_init();
 #endif
 
@@ -1303,9 +1312,9 @@ void app_main(void)
 
     flash_mount_init();
 
-#ifdef CONFIG_VENDOR_DEMO
+//#ifdef CONFIG_VENDOR_DEMO
     set_default_product_info();
-#endif
+//#endif
     
 #define AUDIO_SAMPLE_RATE 16000
 #define AUDIO_CHANNEL_BITS 16
@@ -1427,7 +1436,7 @@ int get_audio_tts_enable()
 #define DEV_PID 14776067
 #define ACCESSKEY_ID "bfffdef5c2ea4f05aa175cfd"
 #define ACCESSKEY_SECRET "a509b775092643eab6a4fb7a791214a7"
-#define APPID "10792"
+#define APPID "11669"
 #define VENDORID "100294"
 
 void set_default_product_info()
