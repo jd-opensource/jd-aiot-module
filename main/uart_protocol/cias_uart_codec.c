@@ -57,6 +57,11 @@
 #define PROMPT_BUF_SIZE         (32 * 1024)   // 单个提示音mp3最大(现有素材最大约15KB)
 #define PROMPT_QUEUE_LEN        4
 #define PROMPT_PATH_MAX         96
+// 提示音 START 后用"首个 GET"确认 US673 真的开播(GET是它在播的唯一可靠信号)。发了START却在
+// 此时长内收不到 GET, 说明 US673 没接受这次播放(在听/被唤醒/忙) → 重发 START 重试; 连续 RETRY
+// 次仍无 GET 则放弃, 干净回 IDLE。正常情况下 US673 ~100ms 内就 GET, 确认立即返回, 对happy path零影响。
+#define PROMPT_START_GET_WAIT_MS  1200
+#define PROMPT_START_RETRY        3
 // US673播放通路失联判定: 连续这么多次"发了0x0217/喂完数据却收不到0x020d"即判定US673播放
 // 引擎挂死(其唤醒/上行可能仍活, 故不算串口断)。收到任意0x020d即清零。仅告警, 不自动复位。
 #define CODEC_HANG_TIMEOUTS     6
@@ -132,6 +137,7 @@ static struct {
     SemaphoreHandle_t audio_ready_sem;  // init: US673 SYS_READY 握手
     SemaphoreHandle_t prompt_stop_sem;  // RX -> prompt: 0x0217 停止确认
     SemaphoreHandle_t prompt_done_sem;  // RX -> prompt: 提示音播完(串行)
+    SemaphoreHandle_t prompt_get_sem;   // RX -> prompt: 提示音START后US673来GET = 真开播(启动确认)
     QueueHandle_t     prompt_queue;     // 提示音请求队列(文件路径)
 
     // ── 任务句柄 ──
@@ -386,6 +392,8 @@ void cias_play_reset_owner(void)
     xSemaphoreGive(_g.play_mutex);
     // prompt任务可能正卡在"等上一提示音0x020d"(最多3s), 放行避免本次唤醒提示音被无谓串行等待。
     if (waiting_prompt) xSemaphoreGive(_g.prompt_done_sem);
+    // 也放行可能正卡在"等START后首个GET确认"的prompt任务, 使本次唤醒能及时接管。
+    xSemaphoreGive(_g.prompt_get_sem);
 }
 
 bool cias_play_is_active(void)
@@ -615,10 +623,32 @@ static void cias_prompt_task(void *arg)
         _g.play = PLAY_PROMPT_FEED;
         xSemaphoreGive(_g.play_mutex);
 
-        // 开启提示音会话; US673随后通过PLAY_DATA_GET拉取。
-        // 不在此阻塞等待播完——下一个提示音在循环开头按 play 判断是否需要等,
-        // 这样"提示音抢占云"立即生效, 只有"提示音接提示音"才串行等待。
-        cias_message_send(BYLE_CODEC_NET_PLAY_START_CODEC, DEF_FILL, 0, NULL);
+        // 开启提示音会话, 并用"首个GET"确认US673真的开播(GET是它在播的唯一可靠信号)。
+        // 正常下US673~100ms内就GET、确认立即返回; 若发了START却收不到GET(US673在听/被唤醒/忙,
+        // 没接受这次播放), 重发START重试; 连续PROMPT_START_RETRY次仍无GET则放弃、干净回IDLE,
+        // 避免出现"发了START却零GET、整轮没声音"且不卡死。不阻塞等播完(播完由play_on_tts_end处理)。
+        bool started = false;
+        for (int attempt = 0; attempt < PROMPT_START_RETRY; attempt++) {
+            xSemaphoreTake(_g.prompt_get_sem, 0);   // 清陈旧
+            cias_message_send(BYLE_CODEC_NET_PLAY_START_CODEC, DEF_FILL, 0, NULL);
+            if (xSemaphoreTake(_g.prompt_get_sem, pdMS_TO_TICKS(PROMPT_START_GET_WAIT_MS)) == pdTRUE) {
+                started = true;
+                break;
+            }
+            joyinside_log_warn("<CIAS> 提示音START后无GET确认, 重发START(第%d次)", attempt + 1);
+        }
+        if (!started) {
+            joyinside_log_warn("<CIAS> 提示音START连续无GET, US673未接受播放, 放弃回IDLE");
+            xSemaphoreTake(_g.play_mutex, portMAX_DELAY);
+            if (_g.play == PLAY_PROMPT_FEED) {   // 仅当仍是本次启动(未被wake/新请求改写)才复位
+                _g.play         = PLAY_IDLE;
+                _g.play_started = false;
+                _g.prompt.len   = 0;
+                _g.prompt.read  = 0;
+                play_ring_reset();               // US673没拉数据, 清掉缓存安全, 不丢正在播的音频
+            }
+            xSemaphoreGive(_g.play_mutex);
+        }
     }
     vTaskDelete(NULL);
 }
@@ -647,6 +677,7 @@ static void play_on_data_get(const uint8_t *data, uint16_t len)
 
     xSemaphoreTake(_g.play_mutex, portMAX_DELAY);
     if (_g.play == PLAY_PROMPT_FEED) {
+        xSemaphoreGive(_g.prompt_get_sem);   // US673来GET = 提示音真开播了, 确认启动(供prompt任务等待)
         // 提示音喂数据。STOP(等停止确认)和DRAIN(已发完)都不喂。
         int remain = _g.prompt.len - _g.prompt.read;
         if (remain > 0) {
@@ -928,6 +959,7 @@ static void cias_free_resources(void)
 {
     if (_g.prompt_done_sem)  { vSemaphoreDelete(_g.prompt_done_sem);  _g.prompt_done_sem = NULL; }
     if (_g.prompt_stop_sem)  { vSemaphoreDelete(_g.prompt_stop_sem);  _g.prompt_stop_sem = NULL; }
+    if (_g.prompt_get_sem)   { vSemaphoreDelete(_g.prompt_get_sem);   _g.prompt_get_sem = NULL; }
     if (_g.prompt_queue)     { vQueueDelete(_g.prompt_queue);         _g.prompt_queue = NULL; }
     if (_g.prompt.buf)       { heap_caps_free(_g.prompt.buf);         _g.prompt.buf = NULL; }
     if (_g.play_mutex)       { vSemaphoreDelete(_g.play_mutex);       _g.play_mutex = NULL; }
@@ -963,10 +995,11 @@ void cias_uart_codec_init(void)
     _g.prompt_queue = xQueueCreate(PROMPT_QUEUE_LEN, PROMPT_PATH_MAX);
     _g.prompt_stop_sem = xSemaphoreCreateBinary();
     _g.prompt_done_sem = xSemaphoreCreateBinary();
+    _g.prompt_get_sem = xSemaphoreCreateBinary();
     if (!_g.encode_queue || !_g.ring.buf || !_g.tx_mutex ||
         !_g.audio_ready_sem || !_g.send_scratch || !_g.play_mutex ||
         !_g.prompt.buf || !_g.prompt_queue || !_g.prompt_stop_sem ||
-        !_g.prompt_done_sem) goto fail;
+        !_g.prompt_done_sem || !_g.prompt_get_sem) goto fail;
 
     _g.running = true;
     xTaskCreatePinnedToCore(cias_uart_rx_task, "cias_rx", 6144, NULL, 8, &_g.rx_task, 1);
