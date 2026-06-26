@@ -38,7 +38,6 @@
 
 #include "opus_encodec_decodec.h"
 #include "protocol.h"
-#include "udp_recorder.h"
 
 typedef struct {
     esp_afe_sr_iface_t *w_afe_iface;
@@ -182,7 +181,6 @@ void feed_Task(void *arg)
             //joyinside_log_debug(">>>>>>wakeup ....");
             ret = board_input_data(w_buff, w_audio_chunksize * sizeof(int16_t) * w_nch);
             if (ret == ESP_OK) {
-                udp_recorder_feed_raw(w_buff, w_audio_chunksize, w_nch);
                 ret = _g_afe->w_afe_iface->feed(_g_afe->w_afe_data, w_buff);
                 if ( ret < (w_audio_chunksize)) {
                     vTaskDelay(pdMS_TO_TICKS(20*10));
@@ -198,7 +196,6 @@ void feed_Task(void *arg)
             //joyinside_log_debug(">>>>>>voice ....");
             ret = board_input_data(v_buff, v_audio_chunksize * sizeof(int16_t) * v_nch);
             if (ret == ESP_OK) {
-                udp_recorder_feed_raw(v_buff, v_audio_chunksize, v_nch);
                 ret = _g_afe->v_afe_iface->feed(_g_afe->v_afe_data, v_buff);
                 if (ret < v_audio_chunksize) {
                     vTaskDelay(pdMS_TO_TICKS(20*10));
@@ -238,15 +235,13 @@ void w_detect_Task(void *arg)
     while ( _g_afe->running ) {
         if (multi_dialogue_is_enable())
             xEventGroupWaitBits(_g_afe->afe_event, AFE_EVENT_WAKEUP_BIT, pdFALSE, pdFALSE, portMAX_DELAY);
-        afe_fetch_result_t* res = afe_iface->fetch_with_delay(afe_data, portMAX_DELAY);
+        afe_fetch_result_t* res = afe_iface->fetch_with_delay(afe_data, portMAX_DELAY); 
         if (!res || res->ret_value == ESP_FAIL) {
             continue;
         }
         //board_output_data(res->data, res->data_size);
-        udp_recorder_feed_afe((int16_t *)res->data, res->data_size);
         if (res->wakeup_state == WAKENET_DETECTED) {
             joyinside_log_info("wakeword detected\n");
-            udp_recorder_mark_wakeup();
             #if 0
             set_capture_status(1);
             opus_encode_pcm_reset();
@@ -281,11 +276,10 @@ void v_detect_Task(void *arg)
 
         xEventGroupWaitBits(_g_afe->afe_event, AFE_EVENT_VOICE_BIT, pdFALSE, pdFALSE, portMAX_DELAY);
 
-        afe_fetch_result_t* res = afe_iface->fetch_with_delay(afe_data, portMAX_DELAY);
+        afe_fetch_result_t* res = afe_iface->fetch_with_delay(afe_data, portMAX_DELAY); 
         if (!res || res->ret_value == ESP_FAIL) {
             continue;
         }
-        udp_recorder_feed_afe((int16_t *)res->data, res->data_size);
         if (1 || res->vad_state == VAD_SPEECH) {
             //board_output_data(res->data, res->data_size);
             //joyinside_log_debug(">>>need encode pcm size: %d", res->data_size);
