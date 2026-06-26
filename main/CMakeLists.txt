@@ -29,6 +29,7 @@ idf_component_register(
         "joyinside_ai_cloud/hmac_signature.c"
         #"joyinside_ai_cloud/ws_connect.c"
         "joyinside_ai_cloud/joyinside.c"
+        "joyinside_ai_cloud/joyinside_book.c"
         "joyinside_ai_cloud/audio_message.c"
         "joyinside_ai_cloud/get_params.c"
         "joyinside_ai_cloud/jwt.c"
