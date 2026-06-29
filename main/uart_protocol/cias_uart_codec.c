@@ -427,6 +427,10 @@ void cias_play_reset_owner(void)
     _g.play_started  = false;
     _g.prompt.len    = 0;
     _g.prompt.read   = 0;
+    // 一并清环形缓冲: 复位归属权时若残留旧答复数据, 下一轮云答复会把新数据追加在其后,
+    // US673 解码出"上一轮残留+本轮"的拼接音频。当前调用方(唤醒走app_audio_play_reset、
+    // 每轮走e_interrupt_func)都已先清ring, 此处折叠进来做纵深防御, 不再依赖调用方记得清。
+    play_ring_reset();
     xSemaphoreGive(_g.play_mutex);
     // prompt任务可能正卡在"等上一提示音0x020d"(最多3s), 放行避免本次唤醒提示音被无谓串行等待。
     if (waiting_prompt) xSemaphoreGive(_g.prompt_done_sem);
