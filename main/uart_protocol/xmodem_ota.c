@@ -157,7 +157,7 @@ file_xmodem_exit:
         cloud_ota_state_report(NULL, OTA_STATE_FAIL, OTA_STATE_RESULT_WRITE_FLASH_FAILED, 0);
     }
     vTaskDelay(pdMS_TO_TICKS(10000));
-    reset_req_notify_all_timeout(10);
+    reset_req_notify_all_timeout(10, true);
 
     vTaskDelete(NULL);
 }
@@ -852,7 +852,7 @@ xmodem_exit:
         cloud_ota_state_report(NULL, OTA_STATE_FAIL, OTA_STATE_RESULT_WRITE_FLASH_FAILED, 0);
     }
     vTaskDelay(pdMS_TO_TICKS(10000));
-    reset_req_notify_all_timeout(10);
+    reset_req_notify_all_timeout(10, true);
 
     vTaskDelete(NULL);
 }
