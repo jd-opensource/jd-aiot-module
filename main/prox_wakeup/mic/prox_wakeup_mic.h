@@ -3,9 +3,29 @@
 
 #include <stdint.h>
 
+/** Init of data of mic.
+  * @param none
+  * @returns 0: success, others: failure
+  */
 int prox_wakeup_mic_init(void);
+
+/** Deinit of data of mic.
+  * @param none
+  * @returns 0: success, others: failure
+  */
 int prox_wakeup_mic_deinit(void);
+
+/** Update rms per frame.
+  * @param [in] comb_mic_pcm Combined pcm data, include four channels of mic input.
+  * @param [in] samples Number of samples of all channels.
+  * @param [in] chn_cnt Number of channels.
+  */
 void prox_wakeup_mic_update_rms(const int16_t *comb_mic_pcm, int samples, uint8_t chn_cnt);
+
+/** Get one fixed rms of several channels mic.
+  * @param none
+  * @returns rms.
+  */
 float prox_wakeup_mic_get_fixed_rms(void);
 
 #endif

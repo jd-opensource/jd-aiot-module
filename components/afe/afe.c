@@ -258,7 +258,7 @@ void w_detect_Task(void *arg)
         if (res->wakeup_state == WAKENET_DETECTED) {
             joyinside_log_info("wakeword detected\n");
             if (wifi_manager_is_connected()) {
-                prox_wakeup_udp_set_local_rsm(PROX_DEV_TYPE_S3_MODULE, true, prox_wakeup_mic_get_fixed_rms());
+                prox_wakeup_udp_set_local_rms(PROX_DEV_TYPE_S3_MODULE, true, prox_wakeup_mic_get_fixed_rms());
                 prox_wakeup_udp_start_det_window(wakeup_det_result_cb);
             } else {
                 #if 0

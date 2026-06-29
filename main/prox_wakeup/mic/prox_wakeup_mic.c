@@ -82,11 +82,11 @@ static void sort_float_desc(float arr[], int len)
 
 static float calc_rms(uint8_t chn_cnt, uint8_t index, const int16_t *comb_pcm, int samples)
 {
-    double sum = 0;
+    double sum = 0, v = 0;
     const double scale = 1.0 / 32768.0;
 
     for (int i = 0; i < samples;) {
-        double v = (double)comb_pcm[index + i] * scale;
+        v = (double)comb_pcm[index + i] * scale;
         sum += v * v;
         i += chn_cnt;
     }
@@ -107,7 +107,7 @@ static float get_ave_vol(float *vol, uint8_t len)
 
 static float get_fitting_rms(float rms)
 {
-    double result = 62000.0f * rms  - 523.10;    //y = 0.62x - 523.10, 这里x乘以100000放大十万倍
+    double result = 62000.0f * rms  - 523.10;       //y = 62000x - 523.10，S3标准模组
     return (float)result;
 }
 
@@ -183,7 +183,7 @@ static void printf_mic_volumes(const float *vol, int len)
 
 float prox_wakeup_mic_get_fixed_rms(void)
 {
-    float fixed_rsm = 0, rms1 = 0, rms2 = 0, rms1_buf[PCM_FRAME_CNT], rms2_buf[PCM_FRAME_CNT];
+    float fixed_rms = 0, rms1 = 0, rms2 = 0, rms1_buf[PCM_FRAME_CNT], rms2_buf[PCM_FRAME_CNT];
 
     joyinside_mutex_lock(prox_wake_mic_params.mutex);
     memcpy(rms1_buf, prox_wake_mic_params.rms1.data, (sizeof(float) * PCM_FRAME_CNT));
@@ -195,9 +195,9 @@ float prox_wakeup_mic_get_fixed_rms(void)
 
     rms1 = get_ave_vol(rms1_buf, DET_PCM_FRAME_CNT);
     rms2 = get_ave_vol(rms2_buf, DET_PCM_FRAME_CNT);
-    fixed_rsm = rms1 >= rms2? rms1 : rms2;
+    fixed_rms = rms1 >= rms2? rms1 : rms2;
     // printf_mic_volumes(rms1_buf, PCM_FRAME_CNT);
     // printf_mic_volumes(rms1_buf, DET_PCM_FRAME_CNT);
     
-    return fixed_rsm;
+    return fixed_rms;
 }
