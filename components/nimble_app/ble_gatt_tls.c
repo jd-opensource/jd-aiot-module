@@ -206,7 +206,7 @@ struct wifi_config {
 static void ble_wifi_config(int conn_id, uint8_t *data, size_t len)
 {
     struct wifi_config config = {0x00};
-    config.msgid = data[0];
+    config.msgid = data[1];
     int i;
     uint8_t *ptr = data + 2;
     for (i = 0; i < 5 && ptr < data + len; i++) {
