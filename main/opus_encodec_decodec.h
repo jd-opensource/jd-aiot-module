@@ -22,4 +22,6 @@ int opus_encode_stop();
 int opus_decode_start();
 int opus_decode_stop();
 
+int opus_get_decode_count();
+
 #endif

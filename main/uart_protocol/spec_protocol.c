@@ -227,7 +227,11 @@ void protocol_prop_change_speaker_vol(uint8_t vol)
     xcp_client_get_packet_id(get_xcp_client_ctx(), ids);
     cJSON *prop_report = xiot_property_change_message_create(ids, &info, &val, 1);
     xcp_client_send(get_xcp_client_ctx(), prop_report);
-    joyinside_log_debug("protocol_prop_change: %s", cJSON_Print(prop_report));
+    char *json = cJSON_PrintUnformatted(prop_report);
+    if (json) {
+        joyinside_log_debug("protocol_prop_change: %s", json);
+        cJSON_free(json);
+    }
     cJSON_Delete(prop_report);
     return;
 }
@@ -250,7 +254,11 @@ void protocol_prop_change_speaker_enable(int enable)
     xcp_client_get_packet_id(get_xcp_client_ctx(), ids);
     cJSON *prop_report = xiot_property_change_message_create(ids, &info, &val, 1);
     xcp_client_send(get_xcp_client_ctx(), prop_report);
-    joyinside_log_debug("protocol_prop_change: %s", cJSON_Print(prop_report));
+    char *json = cJSON_PrintUnformatted(prop_report);
+    if (json) {
+        joyinside_log_debug("protocol_prop_change: %s", json);
+        cJSON_free(json);
+    }
     cJSON_Delete(prop_report);
     return;
 }
@@ -307,7 +315,11 @@ void protocol_prop_change(uint8_t *payload, uint16_t payload_len, void *user_dat
     cJSON *prop_report = xiot_property_change_message_create(ids, infos, vals, count);
     if (prop_report) {
         xcp_client_send(get_xcp_client_ctx(), prop_report);
-        joyinside_log_debug("protocol_prop_change: %s", cJSON_Print(prop_report));
+        char *json = cJSON_PrintUnformatted(prop_report);
+        if (json) {
+            joyinside_log_debug("protocol_prop_change: %s", json);
+            cJSON_free(json);
+        }
         cJSON_Delete(prop_report);
     }
     for (int i = 0; i < count; i++) {
@@ -410,7 +422,7 @@ void protocol_prop_notify(uint8_t *payload, uint16_t payload_len, void *user_dat
     if (!infos) {
         joyinside_log_err("OOM at protocol_prop_notify alloc %d", 
             (count) * sizeof(xiot_prop_info_t) + (count) * sizeof(xiot_prop_val_t));
-        reset_req_notify_all_timeout(5*60);
+        reset_req_notify_all_timeout(5*60, false);
         return;
     }
     
@@ -435,11 +447,15 @@ void protocol_prop_notify(uint8_t *payload, uint16_t payload_len, void *user_dat
     cJSON *prop_report = xiot_property_notify_message_create(ids, infos, vals, count);
     if (xcp_client_send(get_xcp_client_ctx(), prop_report) == -1) {
         result = 1;
-        reset_req_notify_all_timeout(5*60); //notify failed, retry 5m
+        reset_req_notify_all_timeout(5*60, false); //notify failed, retry 5m
     } else {
-        reset_req_notify_all_timeout(3*60*60); //notify success, retry 3hour
+        reset_req_notify_all_timeout(3*60*60, true); //notify success, retry 3hour
     }
-    joyinside_log_debug("protocol_prop_notify: %s", cJSON_Print(prop_report));
+    char *json = cJSON_PrintUnformatted(prop_report);
+    if (json) {
+        joyinside_log_debug("protocol_prop_notify: %s", json);
+        cJSON_free(json);
+    }
 
     for (int i = 0; i < count; i++) {
         if (vals[i].type == XIOT_PROPERTY_TYPE_STRING) {
@@ -1129,7 +1145,7 @@ void protocol_req_notify_all()
 void protocol_req_notify_all_resp_cb(uint8_t *payload, uint16_t payload_len, void *user_data)
 {
     joyinside_log_debug("Notify all uart resp result: %02x", payload[0]);
-    reset_req_notify_all_timeout(5*60);    //15m req next
+    reset_req_notify_all_timeout(5*60, false);    //15m req next
 }
 
 

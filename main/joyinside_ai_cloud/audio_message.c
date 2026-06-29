@@ -284,7 +284,6 @@ int audio_text_to_speech(audio_message_t *msg, char *text)
     return ret;
 }
 
-
 void audio_message_reset(audio_message_t *msg)
 {
     msg->index = 0;

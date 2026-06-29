@@ -224,6 +224,11 @@ int opus_decodec_frame(uint8_t *data, int len)
     return JOYINSIDE_OK;
 }
 
+int opus_get_decode_count()
+{
+    return uxQueueMessagesWaiting(_g_opus->opus_decodec_queue);
+}
+
 void opus_decodec_reset()
 {
     if (!_g_opus || !_g_opus->opus_decodec_queue) {
@@ -266,6 +271,7 @@ int opus_encode_pcm(uint8_t *pcm, int len)
 
     return JOYINSIDE_OK;
 }
+
 
 int opus_encode_pcm_reset()
 {

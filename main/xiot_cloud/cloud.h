@@ -5,6 +5,8 @@
 extern "C" {
 #endif
 
+#include <stdbool.h>
+
 #include "xcp_client.h"
 
 #define XIOT_CLOUD_MSG_ID_STRING_SIZE       (21)
@@ -22,7 +24,7 @@ void *get_xcp_client_ctx();
 int joyinside_iot_cloud_is_connected();
 
 void first_req_notfy_all_check(int sec);
-void reset_req_notify_all_timeout(int32_t timeout_ms);
+void reset_req_notify_all_timeout(int32_t timeout_ms, bool self);
 void req_notify_all(int sec);
 
 void device_timer_write(const char *id, int siid, int piid, xiot_prop_val_t *val, xiot_prop_result_t *result);

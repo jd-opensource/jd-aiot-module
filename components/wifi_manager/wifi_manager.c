@@ -236,17 +236,17 @@ joyinside_err_t wifi_manager_connect(const char *ssid, const char *psk)
     wifi_config.sta.threshold.authmode = 4; // WIFI_AUTH_WPA_WPA2_PSK;
     wifi_config.sta.sae_pwe_h2e = 3; //WPA3_SAE_PWE_BOTH;
     memset(wifi_config.sta.sae_h2e_identifier, 0x00, sizeof(wifi_config.sta.sae_h2e_identifier));
-    ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &wifi_config));   
-
-    ret = esp_wifi_connect();
-    if (ret != ESP_OK) {
-        _global_wifi_manager->status = JOYINSIDE_WIFI_STATE_FAILED;
-        joyinside_set_event(JOYINSIDE_EVENT_WIFI_CONNECT_FAILED);
-        wifi_manager_timer_reset();
-    } else {
-        _global_wifi_manager->status = JOYINSIDE_WIFI_STATE_CONNECTING;
-        joyinside_set_event(JOYINSIDE_EVENT_WIFI_CONNECTING);
-    }
+    if (esp_wifi_set_config(WIFI_IF_STA, &wifi_config) == ESP_OK) {
+        ret = esp_wifi_connect();
+        if (ret != ESP_OK) {
+            _global_wifi_manager->status = JOYINSIDE_WIFI_STATE_FAILED;
+            joyinside_set_event(JOYINSIDE_EVENT_WIFI_CONNECT_FAILED);
+            wifi_manager_timer_reset();
+        } else {
+            _global_wifi_manager->status = JOYINSIDE_WIFI_STATE_CONNECTING;
+            joyinside_set_event(JOYINSIDE_EVENT_WIFI_CONNECTING);
+        }
+    } 
 
     return ret;
 }

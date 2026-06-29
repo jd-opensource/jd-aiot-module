@@ -209,9 +209,12 @@ static void e_tts_sentence_start_func(cJSON *eventData_obj)
         joyinside_log_warn("The TTS_SENTENCE_START text is empty.");
         return;
     }
+    int text_len = strlen(text_obj->valuestring);
+
+    //joyinside_log_debug("TTS_SENTENCE_START text is(%d): %s\n", strlen(text_obj->valuestring), text_obj->valuestring);
     joyinside_log_debug("TTS_SENTENCE_START text is: %s\n", text_obj->valuestring);
 
-    protocol_write_tts_sentence((uint8_t *)text_obj->valuestring, strlen(text_obj->valuestring), NULL);
+    protocol_write_tts_sentence((uint8_t *)text_obj->valuestring, text_len, NULL);
 }
 
 static void e_tts_complete_func(cJSON *eventData_obj)
@@ -327,7 +330,7 @@ static void d_asr_func(cJSON *content_obj)
     }
 
     cJSON *textType_obj = cJSON_GetObjectItem(content_obj, "textType");
-    if (!textType_obj && !cJSON_IsString(textType_obj) && !textType_obj->valuestring) {
+    if (!textType_obj || !cJSON_IsString(textType_obj) || !textType_obj->valuestring) {
         joyinside_log_err("ASR not find the textType filed.");
         return;
     }
@@ -371,7 +374,11 @@ const static process_table_t content_process_table[] = {
 
 static void cloud_recv_process(cJSON *root)
 {
-    printf("cloud recv process:\n%s\n", cJSON_PrintUnformatted(root));
+    char *json = cJSON_PrintUnformatted(root);
+    if (json) {
+        printf("cloud recv process:\n%s\n", json);
+        cJSON_free(json);
+    }
 
     cJSON *code = cJSON_GetObjectItem(root, "code");
     if (!code || !cJSON_IsNumber(code)) {
@@ -380,7 +387,6 @@ static void cloud_recv_process(cJSON *root)
     }
     if (code->valueint != 200) {
         joyinside_log_debug("code is't 200, it's: %d", code->valueint);
-        printf("recv: %s\n", cJSON_PrintUnformatted(root));
         goto audio_process_end;
     }
  
@@ -817,7 +823,7 @@ int joyinside_cloud_init(joyinside_cloud_event_cb statuscb, void *user_ptr)
 
     esp_websocket_client_config_t ws_cfg = {
         .task_prio = 5,
-        .task_stack = 4*1024,
+        .task_stack = 6*1024,
         .buffer_size = 16384,
         .ping_interval_sec = 10,
         .pingpong_timeout_sec = 30,
