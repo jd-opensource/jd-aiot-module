@@ -121,7 +121,6 @@ static struct {
         bool tts_done;                  // 云答复 TTS 已全部下发(TTS_COMPLETE, 单/多轮都置)
         bool end_sent;                  // 本轮云答复已发 0x020c 收尾帧(避免重复发)
         bool parked_get;                // 欠载时 US673 有一次 GET 在等数据(未应答), 新数据到立刻喂
-        int  parked_req;                // 该挂起 GET 的请求字节数(应答时不超发, 见 US673 请求长度坑)
         bool hd_block;                  // 半双工: 上行抑制中(单轮)。写在锁内; PCM 热路径只读(见注释)
     } cloud;
     struct {                            // US673 播放通路失联检测(仅告警)
@@ -308,7 +307,10 @@ static void cloud_try_release_uplink(void)
 static void play_serve_get_locked(void)
 {
     if (!_g.cloud.parked_get) return;
-    int req = _g.cloud.parked_req > 0 ? _g.cloud.parked_req : CIAS_MAX_DATA_LEN;
+    // US673 固件恒请求 1024 字节(见 byle get_play_data 固定发 dta=0x00000400), 故不解析其请求长度,
+    // 一律按单帧上限 CIAS_MAX_DATA_LEN 截断发送。提示音末包不超发由下面 send_len=min(remain,req) 保证。
+    // ★契约: 若 US673 改为下发可变请求长度(<1024), 需恢复在 play_on_data_get 里解析并按其上限发送。
+    int req = CIAS_MAX_DATA_LEN;
     int  send_len = 0;
     bool send_end = false;
 
@@ -541,6 +543,11 @@ bool cias_play_wav_prompt(const char *uri, cias_wav_prompt_cb_t cb)
 {
     (void)cb;  // US673本地播放无回调, 保留参数兼容
     if (!_g.running || !_g.prompt_queue) return false;
+    // OTA 进行中不播提示音: 提示音流(0x0217/START/RECV)会与 OTA 数据帧抢占 UART, 干扰固件接收。
+    if (us673_ota_is_running()) {
+        joyinside_log_warn("<CIAS> OTA进行中, 丢弃提示音: %s", uri ? uri : "(null)");
+        return false;
+    }
 
     char path[PROMPT_PATH_MAX];
     if (!prompt_uri_to_path(uri, path, sizeof(path))) {
@@ -702,22 +709,14 @@ extern void joyinside_cloud_audio_send_stop(void);
 extern bool multi_dialogue_is_enable(void);
 extern void set_chat_timer(bool value);   // 云播放真正结束时刷新15s静默窗口
 
-// PLAY_DATA_GET (0x020a): US673拉取下行mp3数据。GET里带4字节请求长度(小端): 它本次想要多少。
-// 之前忽略此值、固定发≤1024; 提示音(prompt.buf始终≥1024)会每包超发US673所需, 多出的字节
-// 被US673当额外片段解码, 造成开头叠音/发虚。这里按请求长度上限发送。
+// PLAY_DATA_GET (0x020a): US673拉取下行mp3数据。GET负载是4字节请求长度, 但US673固件恒为1024,
+// 故这里不再解析(详见 play_serve_get_locked 的契约说明), 统一按 CIAS_MAX_DATA_LEN 截断喂数据。
 // 全程持play_mutex, 发送也在锁内: 保证send_scratch不被并发改写(与续喂路径一致)。
-static void play_on_data_get(const uint8_t *data, uint16_t len)
+static void play_on_data_get(void)
 {
-    int req = CIAS_MAX_DATA_LEN;
-    if (data && len >= 4) {
-        uint32_t r = data[0] | (data[1] << 8) | (data[2] << 16) | ((uint32_t)data[3] << 24);
-        if (r > 0 && r < (uint32_t)CIAS_MAX_DATA_LEN) req = (int)r;
-    }
-
     xSemaphoreTake(_g.play_mutex, portMAX_DELAY);
     // ── 唯一置位: 收到GET即记下"US673要数据", 与play状态解耦, 绝不因状态不对而丢GET ──
     _g.cloud.parked_get = true;
-    _g.cloud.parked_req = req;
     // 收到GET = US673在拉数据 → 提示音启动确认(不依赖play状态, 修"GET落在IDLE被丢"的竞态)。
     xSemaphoreGive(_g.prompt_get_sem);
     // 观察日志: GET 落在 IDLE(我方认为无播放、US673 却来拉数据)——通常是唤醒/打断复位与播放
@@ -809,6 +808,13 @@ static void cias_command_handler(uint16_t cmd, const uint8_t *data, uint16_t len
 
     switch (cmd) {
     case BYLE_CODEC_WAKE_UP: {
+        // US673 OTA 进行中: 忽略唤醒, 不连云、不播提示音, 避免播放控制帧(0x0217/START/RECV)
+        // 与 OTA 数据帧抢占同一条 UART 干扰固件接收。此时也不回 EXIT_WAKE_UP(同样是 UART 流量),
+        // 静默丢弃即可; OTA 期间 US673 正常也不应上报唤醒。
+        if (us673_ota_is_running()) {
+            joyinside_log_warn("<CIAS> OTA进行中, 忽略唤醒");
+            break;
+        }
         extern bool get_audio_enable(void);
         if (!get_audio_enable()) {
             // 语音已关闭，直接通知 US673 退出唤醒
@@ -851,7 +857,7 @@ static void cias_command_handler(uint16_t cmd, const uint8_t *data, uint16_t len
     case BYLE_CODEC_EXIT_WAKE_UP:
         break;
     case BYLE_CODEC_PLAY_DATA_GET:
-        play_on_data_get(data, len);
+        play_on_data_get();
         break;
     case BYLE_CODEC_PLAY_TTS_END:
         play_on_tts_end();
