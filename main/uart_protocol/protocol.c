@@ -611,15 +611,19 @@ void protocol_read_ota_start(uint8_t *data, uint16_t len, void *user_data)
     int ret = -1;
     uint8_t payload[PROTOCOL_PAYLOAD_MAX_SZIE] = {0};
     uint16_t send_offset = 0;
+    xiot_ota_param_t *param = NULL;
 
     uint8_t version_len = 0;
     version_len = data[0];
     char version[XMODEM_OTA_VERSION_MAX_LEN] = {0};
-    memset(version, 0x00, version_len);
+    if (version_len > len) {
+        joyinside_log_err("Invalid argument: version_len");
+        goto protocol_read_ota_start_exit;
+    }
     memcpy(version, &data[1], version_len - 1);
 
     
-    xiot_ota_param_t *param = heap_caps_malloc(sizeof(xiot_ota_param_t), MALLOC_CAP_SPIRAM);
+    param = heap_caps_malloc(sizeof(xiot_ota_param_t), MALLOC_CAP_SPIRAM);
     memset(param, 0x00, sizeof(xiot_ota_param_t));
     if (get_info_by_key(JOYINSIDE_KV_MCU_OTA_PARAMS, (char *)param, sizeof(xiot_ota_param_t)) != JOYINSIDE_ERR_OK) {
         joyinside_log_err("get ota param fail");
@@ -668,7 +672,7 @@ void protocol_read_ota_start(uint8_t *data, uint16_t len, void *user_data)
 protocol_read_ota_start_exit:
 
     if (param) {
-        free(param);
+        heap_caps_free(param);
     }
     uart_protocol_xmodem_send(PROTOCOL_CMD_READ_OTA_START_RSP, payload, send_offset);
 }
