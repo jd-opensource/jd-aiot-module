@@ -613,6 +613,7 @@ CONFIG_VOICE_PATH="voice/default"
 # Joyinside LCD
 #
 # CONFIG_JOYINSIDE_LCD_NV3002B_ENABLE is not set
+CONFIG_JOYINSIDE_LCD_CO5300_ENABLE=y
 # end of Joyinside LCD
 
 #

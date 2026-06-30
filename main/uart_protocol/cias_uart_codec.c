@@ -911,8 +911,8 @@ static void cias_frame_feed(const uint8_t *buf, int len)
                     }
                     if (!found) {
                         // 失步: 4字节都不含魔术字, 丢弃重新找。仅异常时打印, 正常不触发。
-                        joyinside_log_warn("<CIAS> RX resync drop %02X %02X %02X %02X (state=MAGIC)",
-                            _g.parse.buf[0], _g.parse.buf[1], _g.parse.buf[2], _g.parse.buf[3]);
+                        //joyinside_log_warn("<CIAS> RX resync drop %02X %02X %02X %02X (state=MAGIC)",
+                        //    _g.parse.buf[0], _g.parse.buf[1], _g.parse.buf[2], _g.parse.buf[3]);
                         _g.parse.index = 0;
                     }
                 }

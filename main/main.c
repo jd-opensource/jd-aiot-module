@@ -28,8 +28,6 @@
 
 #include "esp_sleep.h"
 #include "driver/gpio.h"
-#include "driver/rtc_io.h"
-#include "driver/rtc_io.h"
 
 #define _USE_MATH_DEFINES
 #include <math.h>
@@ -62,6 +60,8 @@
 #include "device_timer.h"
 
 #include "version.h"
+
+#include "display_co5300.h"
 
 
 #define AIOT_PID 14776067
@@ -736,38 +736,42 @@ static void system_reset(int event, void *params)
 }
 
 /**
- * @brief 使ESP32-S3进入深度睡眠，并由GPIO4低电平唤醒
- * 
- * 配置说明：
- * - GPIO4设置为输入，并使能内部上拉电阻（外部按键接GND，按下时产生低电平）
- * - 唤醒条件：GPIO4检测到低电平
- * 
- * 注意：唤醒后芯片会完全复位，程序从app_main()开始运行。
+ * @brief 进入深度睡眠，由触摸 INT(IO2) 低电平唤醒。
+ *
+ * IO2 是触摸芯片的中断脚，归显示模块管理：唤醒脚的 RTC/ext1 配置统一放在
+ * display_co5300_touch_set_wakeup() 一处，避免在多处重复维护同一段代码。
+ * 本函数只负责：关 US673 → 关屏断电 → 配唤醒源 → 进睡眠。
+ *
+ * 注意：唤醒后芯片完全复位，从 app_main() 重新开始；IO2 会在 display_co5300_init()
+ * 里自动从“唤醒脚”切回“下降沿中断脚”，无需在这里手动恢复。
  */
-void enter_deep_sleep_wakeup_by_io2(void)
-{
-    #define WAKEUP_GPIO GPIO_NUM_4
-    
-    gpio_reset_pin(WAKEUP_GPIO);
-
-    rtc_gpio_init(WAKEUP_GPIO);
-    rtc_gpio_set_direction(WAKEUP_GPIO, RTC_GPIO_MODE_INPUT_ONLY);
-    rtc_gpio_pullup_en(WAKEUP_GPIO);
-    rtc_gpio_pulldown_dis(WAKEUP_GPIO);
-
-    esp_sleep_enable_ext1_wakeup(1ULL << WAKEUP_GPIO, ESP_EXT1_WAKEUP_ANY_LOW);
-
-    rtc_gpio_hold_en(WAKEUP_GPIO);
-
-    esp_deep_sleep_start();
-}
-
+void board_dcdc_5v_enable(bool on);   // 定义在本文件后面，这里前向声明供 enter_deep_sleep 调用
 void enter_deep_sleep(void)
 {
-    // 关机US673
-    cias_us673_power_off();
+    cias_us673_power_off();                 // 关 US673
+#ifdef CONFIG_JOYINSIDE_LCD_CO5300_ENABLE
+    display_co5300_screen_power(false);     // 关显示 + 拉低 OLED_VBAT_EN 断屏电
+    display_co5300_touch_set_wakeup();      // IO2 → ext1 低电平唤醒源（单一来源）
+#endif
+    board_dcdc_5v_enable(false);            // 关 5V 升压(IO8)，升压芯片待机 <1uA(只喂外设/SPK，不影响 VCC/ESP32)
+    esp_deep_sleep_start();                 // 进入深度睡眠
+}
 
-    enter_deep_sleep_wakeup_by_io2();
+// 主板 5V DCDC 使能 (原理图 SCH_ZYXM2604-01: ESP模组脚12 = IO8 = DCDC_5V_EN, 高有效)
+// 该 5V 为下游 (SPK 功放/MIC/US673 等) 供电, 必须在使用音频前拉高使能
+#define BOARD_DCDC_5V_EN_PIN  GPIO_NUM_8
+
+void board_dcdc_5v_enable(bool on)
+{
+    gpio_config_t io_conf = {
+        .pin_bit_mask = 1ULL << BOARD_DCDC_5V_EN_PIN,
+        .mode = GPIO_MODE_OUTPUT,
+        .pull_up_en = GPIO_PULLUP_DISABLE,
+        .pull_down_en = GPIO_PULLDOWN_DISABLE,
+        .intr_type = GPIO_INTR_DISABLE,
+    };
+    gpio_config(&io_conf);
+    gpio_set_level(BOARD_DCDC_5V_EN_PIN, on ? 1 : 0);
 }
 
 // us673 max volume 15, mapped from 0~100 via cias_set_volume
@@ -1018,16 +1022,17 @@ extern void botton_init();
 #endif
 
 void app_main(void)
-{   
+{
+    // 最先使能主板 5V DCDC (IO8), 为 SPK/MIC/US673 等下游电路供电
+    board_dcdc_5v_enable(true);
+
     // 检查是否从deep-sleep唤醒(IO2)
     esp_sleep_wakeup_cause_t wakeup_reason = esp_sleep_get_wakeup_cause();
     joyinside_log_info("wakeup reason: %d", wakeup_reason);
     if (wakeup_reason == ESP_SLEEP_WAKEUP_EXT1) {
-        joyinside_log_info("Wakeup from deep sleep by IO4, power on US673");
-        // 释放 hold，恢复 IO2 为普通数字 GPIO
-        rtc_gpio_hold_dis(WAKEUP_GPIO);
-        rtc_gpio_deinit(WAKEUP_GPIO);
+        joyinside_log_info("Wakeup from deep sleep by touch IO2, power on US673");
         cias_us673_power_on();
+        // IO2 的 RTC hold 释放与“切回下降沿中断脚”由 display_co5300_init() 统一处理，这里不再重复
     }
 
     joyinside_log_info("Joyinside S3 model version: %s", FIRM_VERSION);
@@ -1061,6 +1066,10 @@ void app_main(void)
             joyinside_log_warn("NV3002B hello display failed: %s", esp_err_to_name(lcd_ret));
         }
     }
+#endif
+
+#ifdef CONFIG_JOYINSIDE_LCD_CO5300_ENABLE
+    display_co5300_init();
 #endif
     cJSON_Hooks hooks = {
         .malloc_fn = psram_malloc,
