@@ -987,7 +987,7 @@ static void cias_free_resources(void)
     if (_g.audio_ready_sem)  { vSemaphoreDelete(_g.audio_ready_sem);  _g.audio_ready_sem = NULL; }
     if (_g.tx_mutex)         { vSemaphoreDelete(_g.tx_mutex);         _g.tx_mutex = NULL; }
     if (_g.ring.buf)         { heap_caps_free(_g.ring.buf);           _g.ring.buf = NULL; }
-    if (_g.encode_queue)     { vQueueDelete(_g.encode_queue);         _g.encode_queue = NULL; }
+    if (_g.encode_queue)     { vQueueDeleteWithCaps(_g.encode_queue);  _g.encode_queue = NULL; }
     uart_driver_delete(CIAS_UART_NUM);
 }
 
@@ -1005,7 +1005,9 @@ void cias_uart_codec_init(void)
         uart_param_config(CIAS_UART_NUM, &cfg) != ESP_OK ||
         uart_set_pin(CIAS_UART_NUM, CIAS_UART_TX_PIN, CIAS_UART_RX_PIN, -1, -1) != ESP_OK) goto fail;
 
-    _g.encode_queue = xQueueCreate(ENCODE_DATA_QUEUE_LEN, sizeof(encode_packet_t));
+    // encode_queue 存储放 PSRAM(50×260≈13KB): 仅 rx_task/云线程访问, 无 ISR, 可安全外置, 省内部RAM。
+    // WithCaps 建的队列必须用 vQueueDeleteWithCaps 释放(见 cias_free_resources)。
+    _g.encode_queue = xQueueCreateWithCaps(ENCODE_DATA_QUEUE_LEN, sizeof(encode_packet_t), MALLOC_CAP_SPIRAM);
     _g.ring.buf = heap_caps_malloc(PLAY_RING_BUF_SIZE, MALLOC_CAP_SPIRAM);
     _g.tx_mutex = xSemaphoreCreateMutex();
     _g.audio_ready_sem = xSemaphoreCreateBinary();
@@ -1076,8 +1078,7 @@ void cias_us673_power_on(void)
 
 void cias_us673_power_off(void)
 {
-    us673_power_gpio_init();
-    gpio_set_level(US673_POWER_PIN, 0);
-    vTaskDelay(pdMS_TO_TICKS(5000));
-    gpio_set_level(US673_POWER_PIN, 1);
+    // 软关机：发 CIAS 串口命令(US673 新固件 0x0511)，不再用 IO9 引脚延时关机
+    cias_message_send(BYLE_CODEC_CIAS_ENTER_SOFFTER_POWEROFF, DEF_FILL, 0, NULL);
+    uart_wait_tx_done(CIAS_UART_NUM, pdMS_TO_TICKS(50));   // 确保命令发出(尤其深睡前)
 }

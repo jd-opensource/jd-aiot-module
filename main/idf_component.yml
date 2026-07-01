@@ -6,3 +6,8 @@ dependencies:
   espressif/esp_websocket_client:
     version: 1.6.0
   espressif/button: =*
+  ## LVGL 9.3 (SquareLine Studio 1.6.1 仅支持到 9.3)
+  ## 关闭 CO5300 时无人引用,链接期 --gc-sections 会从固件中整体剔除(不占 flash/RAM)
+  lvgl/lvgl:
+    version: '~9.3.0'
+    public: true

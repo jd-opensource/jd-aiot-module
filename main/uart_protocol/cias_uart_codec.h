@@ -125,6 +125,9 @@ typedef enum {
 /* 获取版本信息 */
 #define BYLE_CODEC_CIAS_GET_VERSION                0x0516
 
+/* 设备软关机(US673 新固件): 发此命令让 US673 软关机, 替代原 IO9 引脚延时关机 */
+#define BYLE_CODEC_CIAS_ENTER_SOFFTER_POWEROFF     0x0511
+
 // 系统状态
 #define BYLE_CODEC_CIAS_AUDIO_SYS_READY            0x0601
 #define BYLE_CODEC_CIAS_AUDIO_SYS_ERR              0x0602
@@ -175,6 +178,6 @@ bool cias_play_wav_prompt(const char *uri, cias_wav_prompt_cb_t cb);
 
 // US673开关机控制
 void cias_us673_power_on(void);   // IO9拉低+延时10ms开机
-void cias_us673_power_off(void);  // IO9拉低5秒关机
+void cias_us673_power_off(void);  // 发串口0x0511软关机(不再用引脚延时)
 
 #endif // _CIAS_UART_CODEC_H_

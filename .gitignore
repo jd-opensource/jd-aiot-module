@@ -1,5 +1,7 @@
 build
 images
+!components/ui/images/
+!components/ui/images/**
 managed_components
 !managed_components/espressif__esp-sr/**
 temp_code

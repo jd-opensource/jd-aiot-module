@@ -316,12 +316,13 @@ wifi_or_cloud_failed:
 
 void print_mem(char *msg)
 {
-    //joyinside_log_info("%s meminfo: free(internal: %u, %u %u), largets(%u), stack(%u).", msg,
-    //        heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
-    //        heap_caps_get_free_size(MALLOC_CAP_8BIT), 
-    //        esp_get_free_heap_size(),
-    //        heap_caps_get_largest_free_block(MALLOC_CAP_8BIT),
-     //       uxTaskGetStackHighWaterMark(NULL));
+    joyinside_log_info("%s meminfo: INTERNAL free=%u largest=%u | DMA free=%u largest=%u | SPIRAM free=%u | stack_hwm=%u", msg,
+            heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+            heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
+            heap_caps_get_free_size(MALLOC_CAP_DMA),
+            heap_caps_get_largest_free_block(MALLOC_CAP_DMA),
+            heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
+            uxTaskGetStackHighWaterMark(NULL));
 }
 
 extern void print_tasks_info(void);
@@ -750,8 +751,8 @@ void enter_deep_sleep(void)
 {
     cias_us673_power_off();                 // 关 US673
 #ifdef CONFIG_JOYINSIDE_LCD_CO5300_ENABLE
-    display_co5300_screen_power(false);     // 关显示 + 拉低 OLED_VBAT_EN 断屏电
-    display_co5300_touch_set_wakeup();      // IO2 → ext1 低电平唤醒源（单一来源）
+    display_co5300_screen_off();            // 关显示+断 VBAT + 触摸进双击手势(深睡也双击唤醒)
+    display_co5300_touch_set_wakeup();      // IO2 → ext1 低电平唤醒源（双击拉低 INT → 唤醒=复位重启）
 #endif
     board_dcdc_5v_enable(false);            // 关 5V 升压(IO8)，升压芯片待机 <1uA(只喂外设/SPK，不影响 VCC/ESP32)
     esp_deep_sleep_start();                 // 进入深度睡眠

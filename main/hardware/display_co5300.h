@@ -2,7 +2,8 @@
  * display_co5300.h
  *
  * 板级集成：CO5300 QSPI AMOLED + CHSC6417 触摸（ZYXM2604-01 主板）。
- * 显示走乐鑫官方组件 esp_lcd_co5300（QSPI panel_io + DMA），为后续 LVGL 打底。
+ * 负责屏供电/SPI 总线/点屏，并把面板交给 LVGL（lvgl_app）跑 benchmark；
+ * 触摸用 legacy I2C 中断读取，按下时打印坐标。
  */
 
 #ifndef DISPLAY_CO5300_H
@@ -15,47 +16,34 @@
 extern "C" {
 #endif
 
-/*
- * 一把初始化：使能屏电源 → SPI QSPI 总线 → co5300 点屏 → 启动变色 demo；
- * 同时初始化触摸 I2C 并启动触摸轮询任务。开机调用一次即可。
- * 深睡唤醒后 ESP32 会整机复位、app_main 重跑，本函数会再次把屏点起来。
- */
+/* 开机一把初始化：屏供电 → QSPI 点屏 → 启动 LVGL(benchmark) → 启动触摸中断读取。 */
 void display_co5300_init(void);
 
-/*
- * 屏幕电源开关（低功耗用）。
- *   on=false: 关显示 + 拉低 OLED_VBAT_EN 给屏断电（最省电）。触摸芯片仍供电，可检测唤醒。
- *   on=true : 给屏上电 + 硬复位重跑初始化序列 + 点屏（断电后面板状态会丢失，必须重新 init）。
- * 注意：必须先调用过 display_co5300_init() 建立 panel 对象。
- */
+/* 屏幕电源开关（低功耗用）。off=关显示+断 OLED_VBAT_EN；on=上电+复位重跑 init+点屏。 */
 void display_co5300_screen_power(bool on);
 
-/*
- * 背光开关。AMOLED 无物理背光，这里等价于亮度命令(0x51)：on→满亮度，off→0。
- * 仅在屏幕已上电时有效。
- */
+/* 熄屏（低功耗但不深睡）：关显示+断 VBAT，触摸进双击手势模式；双击自动亮屏并恢复触摸（运行时唤醒，不重启）。 */
+void display_co5300_screen_off(void);
+
+/* 背光开关（AMOLED 无物理背光，等价亮度 0x51）。 */
 void display_co5300_backlight(bool on);
 
-/* 设置亮度百分比 0..100（0x51）。仅在屏幕已上电时有效。 */
+/* 设置亮度百分比 0..100（0x51）。 */
 void display_co5300_set_brightness(uint8_t percent);
 
-/* 屏幕当前是否处于上电点亮状态。 */
+/* 屏幕当前是否点亮。 */
 bool display_co5300_is_on(void);
 
 /*
- * 低功耗：把触摸 INT(IO2) 切成 deep-sleep 唤醒脚（ext1，低电平唤醒）。
- * 睡前调用：先摘掉运行时的数字 GPIO 中断，再把 IO2 交给 RTC 控制器并锁定电平。
- * 本函数不进入睡眠，调用方随后自行 esp_deep_sleep_start()。
- * 典型睡前序列：display_co5300_screen_power(false) → display_co5300_touch_set_wakeup() → 进睡眠。
+ * 取最近一次触摸点（供 LVGL 输入设备 read_cb 用）。
+ * 总会把最后已知坐标写入 x、y 指向的变量；返回值=当前是否按下。
  */
+bool display_co5300_touch_get_point(int16_t *x, int16_t *y);
+
+/* 低功耗：把触摸 INT(IO2) 切成 deep-sleep ext1 低电平唤醒源（睡前调，不进睡眠）。 */
 void display_co5300_touch_set_wakeup(void);
 
-/*
- * 低功耗：把触摸 INT(IO2) 切回运行时的外部中断脚（下降沿）。
- * 会先释放可能存在的 RTC hold（deep-sleep 唤醒后 hold 仍保持，不释放则数字 GPIO 配置不生效），
- * 再重挂中断。deep-sleep 唤醒是整机复位，display_co5300_init() 会自动走到这步；
- * 若用 light-sleep（不复位），唤醒后需手动调用本函数。
- */
+/* 低功耗：把触摸 INT(IO2) 切回运行时下降沿中断脚（醒后/light-sleep 用）。 */
 void display_co5300_touch_set_interrupt(void);
 
 #ifdef __cplusplus
