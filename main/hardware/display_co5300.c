@@ -61,6 +61,10 @@ static const char *TAG = "co5300";
 #define TP_REG_GESTURE_EN     0xD001
 #define TP_GESTURE_DOUBLE_TAP 0xFD
 
+// ===== 低功耗电流测试开关 =====
+// 置 1: 正常运行时单击屏幕即进入深睡(双击唤醒)，方便硬件测睡眠电流。发布前置 0。
+#define TOUCH_TAP_TO_SLEEP_TEST  0
+
 static esp_lcd_panel_handle_t s_panel;
 static esp_lcd_panel_io_handle_t s_io;        // 保存 io 句柄供 LVGL 注册刷屏完成回调
 static i2c_master_bus_handle_t s_tp_bus;
@@ -293,6 +297,11 @@ static void touch_read_and_report(void)
         s_tp_y = (int16_t)y;
         if (!s_tp_pressed) {                    // 按下沿打印一次坐标
             ESP_LOGI(TAG, "touch X:%u Y:%u", x, y);
+#if TOUCH_TAP_TO_SLEEP_TEST
+            ESP_LOGW(TAG, "[TEST] tap -> enter deep sleep (double-tap to wake)");
+            extern void enter_deep_sleep(void);   // main.c: 关US673+关屏+触摸双击手势+ext1+深睡(不返回)
+            enter_deep_sleep();
+#endif
         }
         s_tp_pressed = true;
     } else {
