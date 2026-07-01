@@ -1070,15 +1070,17 @@ static void us673_power_gpio_init(void)
 
 void cias_us673_power_on(void)
 {
+    // 新固件: US673_POWER_PIN 低=开机 / 高=关机。开机 = 一直拉低并保持。
+    gpio_hold_dis(US673_POWER_PIN);         // 释放深睡电平锁存(深睡唤醒重启后 IO9 仍被 latch 在高)
     us673_power_gpio_init();
-    gpio_set_level(US673_POWER_PIN, 0);
-    vTaskDelay(pdMS_TO_TICKS(10));
-    gpio_set_level(US673_POWER_PIN, 1);
+    gpio_set_level(US673_POWER_PIN, 0);     // 低 = 开机
 }
 
 void cias_us673_power_off(void)
 {
-    // 软关机：发 CIAS 串口命令(US673 新固件 0x0511)，不再用 IO9 引脚延时关机
-    cias_message_send(BYLE_CODEC_CIAS_ENTER_SOFFTER_POWEROFF, DEF_FILL, 0, NULL);
-    uart_wait_tx_done(CIAS_UART_NUM, pdMS_TO_TICKS(50));   // 确保命令发出(尤其深睡前)
+    // 新固件: 拉高 = 关机；深睡期间用 GPIO hold 维持高电平, 否则引脚失锁可能误开机。
+    us673_power_gpio_init();
+    gpio_set_level(US673_POWER_PIN, 1);     // 高 = 关机
+    gpio_hold_en(US673_POWER_PIN);          // 锁存当前电平(高)
+    gpio_deep_sleep_hold_en();              // 深睡期间维持锁存, 保证 IO9 一直是高
 }
