@@ -37,6 +37,13 @@ void lvgl_app_start(esp_lcd_panel_handle_t panel, esp_lcd_panel_io_handle_t io,
  */
 void lvgl_app_request_refresh(void);
 
+/*
+ * 设置面板是否就绪(已上电点亮)。板级在点屏完成后置 true、关屏断电前置 false。
+ * 面板未就绪时 flush_cb 直接完成本次 flush 不推屏——既避免与关屏/复位序列并发访问面板,
+ * 也免去熄屏期每帧空等 TE 的 100ms 超时。
+ */
+void lvgl_app_set_panel_ready(bool ready);
+
 #ifdef __cplusplus
 }
 #endif

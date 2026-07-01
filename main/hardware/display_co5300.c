@@ -139,6 +139,7 @@ static void panel_power_up(void)
     esp_lcd_panel_disp_on_off(s_panel, true);
     esp_lcd_panel_co5300_set_brightness(s_panel, s_brightness);
     s_screen_on = true;
+    lvgl_app_set_panel_ready(true);          // 面板就绪, 放行 flush 推屏
 }
 
 /* ---------------- 对外：电源 / 背光 ---------------- */
@@ -151,6 +152,7 @@ void display_co5300_screen_power(bool on)
         panel_power_up();
         ESP_LOGI(TAG, "screen power ON");
     } else {
+        lvgl_app_set_panel_ready(false);      // 先挡住 flush 再断电: 免与推屏/DMA 并发访问面板
         s_screen_on = false;
         esp_lcd_panel_disp_on_off(s_panel, false);
         vbat_set(false);
@@ -257,6 +259,7 @@ static esp_err_t touch_write_reg16(uint16_t reg)
 static void touch_enter_gesture(void)
 {
     s_tp_gesture = true;                     // 先置位: 并发的读走手势分支(良性)
+    s_tp_pressed = false;                    // 清按下态: 进手势前若手指仍按住, 免灭屏期 indev 持续喂 pressed
     touch_reset();                           // 硬复位(与参考实现一致)
     esp_err_t r = touch_write_reg16(TP_REG_GESTURE_EN);
     if (r != ESP_OK) ESP_LOGW(TAG, "touch enter gesture(0xD001) failed: %s", esp_err_to_name(r));
@@ -372,5 +375,7 @@ void display_co5300_init(void)
     lvgl_app_start(s_panel, s_io, display_co5300_touch_get_point);
 
     // 触摸中断读取任务（按下打印坐标）
-    xTaskCreate(touch_task, "tp_int", 4 * 1024, NULL, 5, NULL);
+    // 触摸中断读取任务:钉 core1(与 LVGL 同核), 优先级5 高于 LVGL, 但整个显示/触摸子系统隔离在 core1,
+    // 绝不漂到 core0 抢 BT(NimBLE)/WiFi/US673 的 CPU 时隙。
+    xTaskCreatePinnedToCore(touch_task, "tp_int", 4 * 1024, NULL, 5, NULL, 1);
 }

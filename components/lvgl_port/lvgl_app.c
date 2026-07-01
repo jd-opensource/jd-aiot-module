@@ -38,11 +38,18 @@ static SemaphoreHandle_t       s_te_sem;         // TE 脉冲信号量
 static volatile bool           s_frame_first;    // 本帧是否还没等过 TE(下一次 flush 是整帧第一块)
 static lvgl_touch_read_cb_t    s_touch_read;     // 触摸取点回调(板级注入)
 static volatile bool           s_need_full_refresh; // 置位后 LVGL 任务下一轮整屏重绘(亮屏恢复内容)
+static volatile bool           s_panel_ready = true; // 面板是否已上电就绪(关屏时置false, flush直接跳过推屏)
 
 /* 请求整屏重绘(线程安全): 只置标志, 实际重绘在 lvgl_task 里做, 不跨线程调 LVGL。 */
 void lvgl_app_request_refresh(void)
 {
     s_need_full_refresh = true;
+}
+
+/* 面板就绪门控(线程安全): 板级点屏后置true / 关屏断电前置false。未就绪时 flush_cb 不碰面板。 */
+void lvgl_app_set_panel_ready(bool ready)
+{
+    s_panel_ready = ready;
 }
 
 /* TE 中断(IO16 上升沿=面板进入 vblank):给信号量 */
@@ -77,6 +84,10 @@ static bool on_flush_ready(esp_lcd_panel_io_handle_t io,
 /* LVGL 刷屏回调：整帧第一块先等 TE(对齐 vblank,减少撕裂),再字节序交换 + esp_lcd 推屏 */
 static void lvgl_flush_cb(lv_display_t *disp, const lv_area_t *area, uint8_t *px_map)
 {
+    if (!s_panel_ready) {                      // 熄屏/断电中: 不碰面板, 直接完成本次 flush(免与复位竞争+免空等TE)
+        lv_display_flush_ready(disp);
+        return;
+    }
     if (s_frame_first) {                       // 整帧第一块:等下一个 TE(vblank)再起笔
         s_frame_first = false;
         xSemaphoreTake(s_te_sem, 0);                       // 清掉旧的脉冲
@@ -118,7 +129,7 @@ static void lvgl_task(void *arg)
         uint32_t idle = lv_timer_handler();    // 返回距下次任务的毫秒(无任务时为很大值)
         if (idle > 100) idle = 100;            // 限幅(含 LV_NO_TIMER_READY=UINT32_MAX 情况)
         TickType_t d = pdMS_TO_TICKS(idle);
-        if (d == 0) d = 1;                     // FreeRTOS tick=100Hz 时至少让出 1 tick，否则饿死 IDLE 触发看门狗
+        if (d == 0) d = 1;                     // idle=0 时至少让出 1 tick(FreeRTOS 1000Hz=1ms)，否则饿死 IDLE 触发看门狗
         vTaskDelay(d);
     }
 }
