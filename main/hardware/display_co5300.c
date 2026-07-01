@@ -92,6 +92,13 @@ static void vbat_gpio_init(void)
 
 static inline void vbat_set(bool on) { gpio_set_level(PIN_OLED_VBAT_EN, on ? 1 : 0); }
 
+// CO5300 QSPI 裸命令(封装同驱动 tx_param: 写命令 opcode 0x02<<24 | cmd<<8)。掉电前发 Sleep In 用。
+#define LCD_CMD_SLPIN  0x10   // Sleep In: 停内部 DCDC/振荡器, 控制器进最低功耗(VCI 常供时也降到 uA)
+static void panel_send_cmd(uint8_t cmd)
+{
+    if (s_io) esp_lcd_panel_io_tx_param(s_io, ((uint32_t)0x02 << 24) | ((uint32_t)cmd << 8), NULL, 0);
+}
+
 /* ---------------- 面板对象创建（开机一次） ---------------- */
 
 static esp_err_t lcd_create_objects(void)
@@ -131,6 +138,7 @@ static esp_err_t lcd_create_objects(void)
 /* 上电点屏：供电 → 硬复位 → 重跑 init → 列偏移 → 点亮 → 设亮度（断电恢复也走这条）。 */
 static void panel_power_up(void)
 {
+    gpio_hold_dis(PIN_OLED_VBAT_EN);   // 释放深睡/熄屏对 IO41 的电平锁存, 否则 vbat_set(true) 不生效
     vbat_set(true);
     vTaskDelay(pdMS_TO_TICKS(20));
     esp_lcd_panel_reset(s_panel);
@@ -154,9 +162,12 @@ void display_co5300_screen_power(bool on)
     } else {
         lvgl_app_set_panel_ready(false);      // 先挡住 flush 再断电: 免与推屏/DMA 并发访问面板
         s_screen_on = false;
-        esp_lcd_panel_disp_on_off(s_panel, false);
-        vbat_set(false);
-        ESP_LOGI(TAG, "screen power OFF (VBAT cut)");
+        esp_lcd_panel_disp_on_off(s_panel, false);   // 0x28 Display Off
+        panel_send_cmd(LCD_CMD_SLPIN);               // 0x10 Sleep In: 控制器进最低功耗(VCI 若常供也降到 uA)
+        vTaskDelay(pdMS_TO_TICKS(20));               // 等 Sleep In 生效
+        vbat_set(false);                             // 断 OLED_VBAT
+        gpio_hold_en(PIN_OLED_VBAT_EN);              // 锁存 IO41 低: 深睡期间不失锁重新供电(配合已开的 gpio_deep_sleep_hold_en)
+        ESP_LOGI(TAG, "screen power OFF (SLPIN + VBAT cut + hold)");
     }
 }
 
