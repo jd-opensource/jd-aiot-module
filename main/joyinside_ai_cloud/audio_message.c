@@ -155,7 +155,7 @@ int audio_init_event_send(void *ctx, audio_message_t *msg)
                 "}"
             "}",
             msg->mid, AUDIO_FOMART, did, botid, jwt_data);
-    printf("Init json_str: %s\n", json_str);
+    joyinside_log_debug("Init json_str: %s", json_str);
     ret = joyinside_ws_write_text((char *)json_str, strlen((char *)json_str));
     if (ret != 0) {
         heap_caps_free(json_str);
@@ -220,7 +220,7 @@ int audio_interrupt_send(void *ctx, audio_message_t *msg)
     snprintf((char *)json_str, 1024,
                 "{\"mid\":\"%s\",\"contentType\":\"EVENT\","
                     "\"content\":{\"eventType\":\"CLIENT_INTERRUPT\"}}", msg->mid);
-    printf("interrup message: %s\n", json_str);
+    joyinside_log_debug("interrup message: %s", json_str);
     int ret = joyinside_ws_write_text(json_str, strlen((char *)json_str));
     if (ret != 0) {
         heap_caps_free(json_str);
@@ -244,7 +244,7 @@ int audio_text_input_send(audio_message_t *msg, char *text)
     snprintf((char *)json_str, 256+strlen(text),
                 "{\"mid\":\"%s\",\"contentType\":\"TEXT\","
                     "\"content\":{\"input\":\"%s\"}}", msg->mid, text);
-    printf("input text message: %s\n", json_str);
+    joyinside_log_debug("input text message: %s", json_str);
     int ret = joyinside_ws_write_text(json_str, strlen((char *)json_str));
     if (ret != 0) {
         joyinside_log_err("Failed to send WebSocket message: %d", ret);
@@ -271,7 +271,7 @@ int audio_text_to_speech(audio_message_t *msg, char *text)
                 "{\"mid\":\"%s\",\"contentType\":\"EVENT\","
                     "\"content\":{\"eventType\":\"CLIENT_INPUT_TEXT_TO_SPEECH\","
                     "\"eventData\": {\"text\":\"%s\"}}}", msg->mid, text);
-    printf("text to speech message: %s\n", json_str);
+    joyinside_log_debug("text to speech message: %s", json_str);
     int ret = joyinside_ws_write_text(json_str, strlen((char *)json_str));
     if (ret != 0) {
         joyinside_log_err("Failed to send WebSocket message: %d", ret);

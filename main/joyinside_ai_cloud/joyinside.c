@@ -448,7 +448,7 @@ static void cloud_recv_process(cJSON *root)
 {
     char *json = cJSON_PrintUnformatted(root);
     if (json) {
-        printf("cloud recv process:\n%s\n", json);
+        joyinside_log_debug("cloud recv process: %s", json);
         cJSON_free(json);
     }
 
