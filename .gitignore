@@ -7,3 +7,4 @@ managed_components
 temp_code
 dependencies.lock
 .vscode
+sdkconfig.old
