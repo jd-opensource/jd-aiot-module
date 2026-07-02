@@ -104,9 +104,6 @@ extern void set_chat_timer(bool value);
 #define ET_D_VOICE_CHAT_EXIT    "VOICE_CHAT_EXIT_EVENT"
 #define ET_D_CALL_INTENT_END    "CALL_INTENT_END_EVENT"
 
-/* 云端原始 JSON 调试开关：默认关闭，排查协议时改 1 打开整条报文打印 */
-#define CLOUD_DBG_RAW_JSON      0
-
 typedef void (*process_func)(cJSON *obj);
 
 typedef struct {
@@ -205,12 +202,7 @@ static void e_chat_update_func(cJSON *eventData_obj)
 
 static void e_agent_start_func(cJSON *eventData_obj)
 {
-    cJSON *input = eventData_obj ? cJSON_GetObjectItem(eventData_obj, "input") : NULL;
-    if (input && cJSON_IsString(input) && input->valuestring) {
-        joyinside_log_info("<CLOUD> 对话开始: %s", input->valuestring);
-    } else {
-        joyinside_log_info("<CLOUD> 对话开始");
-    }
+
 }
 
 static void e_empty_content_func(cJSON *eventData_obj)
@@ -232,37 +224,30 @@ static void e_tts_sentence_start_func(cJSON *eventData_obj)
     int text_len = strlen(text_obj->valuestring);
 
     //joyinside_log_debug("TTS_SENTENCE_START text is(%d): %s\n", strlen(text_obj->valuestring), text_obj->valuestring);
-    /* 带完整字节长度: log 缓冲(LOG_BUF_SIZE=256)会截断超长文本(如从1数到100),
-     * 但 (%dB) 是真实完整长度, 可与下游发送/播放字节数对账, 避免误判数据被截。 */
-    joyinside_log_info("<CLOUD> TTS(%dB): %s", text_len, text_obj->valuestring);
+    joyinside_log_debug("TTS_SENTENCE_START text is: %s\n", text_obj->valuestring);
 
     protocol_write_tts_sentence((uint8_t *)text_obj->valuestring, text_len, NULL);
 }
 
 static void e_tts_complete_func(cJSON *eventData_obj)
-{
+{   
     set_chat_timer(true);
-    joyinside_log_info("<CLOUD> TTS句完");
+    joyinside_log_debug("e_tts_complete_func..");
     set_event(JOYINSIDE_CLOUD_TTS_COMPLETE);
 }
 
 static void e_complete_func(cJSON *eventData_obj)
 {
-    joyinside_log_info("<CLOUD> 整轮结束");
+
 }
 
 static void e_interrupted_func(cJSON *eventData_obj)
 {
-    joyinside_log_info("<CLOUD> 被打断");
     set_event(JOYINSIDE_CLOUD_CHAT_INTERRUPT);
 }
 
 static void e_interrupt_func(cJSON *eventData_obj)
 {
-    cJSON *content = eventData_obj ? cJSON_GetObjectItem(eventData_obj, "content") : NULL;
-    if (content && cJSON_IsString(content) && content->valuestring) {
-        joyinside_log_info("<CLOUD> 打断: %s", content->valuestring);
-    }
     /* 云端每轮新应答前会先下发 INTERRUPT，用它收尾上一轮播放会话：
      * 清环形缓冲并复位 play_started，使下一块音频能重新发 NET_PLAY_START。 */
     cias_play_data_reset();
@@ -271,15 +256,11 @@ static void e_interrupt_func(cJSON *eventData_obj)
 
 static void e_chat_exit_func(cJSON *eventData_obj)
 {
-    cJSON *msg = eventData_obj ? cJSON_GetObjectItem(eventData_obj, "msg") : NULL;
-    joyinside_log_info("<CLOUD> 对话退出(VOICE_CHAT_EXIT_EVENT): %s",
-        (msg && cJSON_IsString(msg) && msg->valuestring) ? msg->valuestring : "");
     set_event(JOYINSIDE_CLOUD_CHAT_EXIT);
 }
 
 static void e_call_end_func(cJSON *eventData_obj)
 {
-    joyinside_log_info("<CLOUD> 通话结束(CALL_INTENT_END_EVENT)");
     set_event(JOYINSIDE_CLOUD_CHAT_EXIT);
 }
 
@@ -311,11 +292,11 @@ static void d_event_func(cJSON *content_obj)
     }
     cJSON *event_data = cJSON_GetObjectItem(content_obj, "eventData");
 
-    int i = 0;
+    int i = 0;    
     for (i = 0; i < sizeof(event_process_table) / sizeof(process_table_t); i++) {
         if ((strlen(event_process_table[i].name) == strlen(type_obj->valuestring)) &&
             (strncmp(type_obj->valuestring, event_process_table[i].name, strlen(event_process_table[i].name)) == 0)) {
-                joyinside_log_debug("<CLOUD> 事件分发: %s", event_process_table[i].name);
+                joyinside_log_debug("event %s process.", event_process_table[i].name);
                 event_process_table[i].func(event_data);
         }
     }
@@ -393,7 +374,7 @@ static void d_agent_func(cJSON *content)
 {
     cJSON *eventType_obj = cJSON_GetObjectItem(content, "eventType");
     if (!eventType_obj || !cJSON_IsString(eventType_obj) || eventType_obj->valuestring == NULL) {
-        joyinside_log_debug("<CLOUD> AGENT 内容无 eventType, 丢弃");
+        joyinside_log_debug("Not find eventType.");
         return;
     }
 
@@ -407,7 +388,7 @@ static void d_agent_func(cJSON *content)
             //TODO, reset the opus and pcm buffer.
     } else if ((strlen("VOICE_CHAT_EXIT_EVENT") == strlen(eventType_obj->valuestring)) &&
         (strncmp( eventType_obj->valuestring, "VOICE_CHAT_EXIT_EVENT", strlen(eventType_obj->valuestring)) == 0)) {
-            joyinside_log_info("<CLOUD> 退出对话: 关闭WS连接(VOICE_CHAT_EXIT_EVENT)");
+            joyinside_log_debug("VOICE_CHAT_EXIT_EVENT. need close the ws connect. and exit this tolk");
             joyinside_cloud_disconnect();
     } else if ((strlen("CALL_INTENT_END_EVENT") == strlen(eventType_obj->valuestring)) &&
         (strncmp( eventType_obj->valuestring, "CALL_INTENT_END_EVENT", strlen(eventType_obj->valuestring)) == 0)) {
@@ -465,13 +446,11 @@ const static process_table_t content_process_table[] = {
 
 static void cloud_recv_process(cJSON *root)
 {
-#if CLOUD_DBG_RAW_JSON
     char *json = cJSON_PrintUnformatted(root);
     if (json) {
         printf("cloud recv process:\n%s\n", json);
         cJSON_free(json);
     }
-#endif
 
     cJSON *code = cJSON_GetObjectItem(root, "code");
     if (!code || !cJSON_IsNumber(code)) {
@@ -498,7 +477,7 @@ static void cloud_recv_process(cJSON *root)
         #endif
         if ((strlen(content_process_table[i].name) == strlen(content_type_obj->valuestring)) &&
             (strncmp(content_process_table[i].name, content_type_obj->valuestring, strlen(content_type_obj->valuestring)) == 0)) {
-            joyinside_log_debug("<CLOUD> 内容类型: %s", content_process_table[i].name);
+            joyinside_log_debug("content obj %s to process.", content_process_table[i].name);
             content_process_table[i].func(content_obj);
             break;
         }
