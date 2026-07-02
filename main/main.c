@@ -316,6 +316,7 @@ wifi_or_cloud_failed:
 
 void print_mem(char *msg)
 {
+#if 0
     joyinside_log_info("%s meminfo: INTERNAL free=%u largest=%u | DMA free=%u largest=%u | SPIRAM free=%u | stack_hwm=%u", msg,
             heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
             heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
@@ -323,6 +324,7 @@ void print_mem(char *msg)
             heap_caps_get_largest_free_block(MALLOC_CAP_DMA),
             heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
             uxTaskGetStackHighWaterMark(NULL));
+#endif
 }
 
 extern void print_tasks_info(void);

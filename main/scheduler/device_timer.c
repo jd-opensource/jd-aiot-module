@@ -224,7 +224,7 @@ esp_err_t device_timer_init(void)
     }
     err = get_timer_props();
     if (err != ESP_OK) {
-        joyinside_log_err("get timer props failed");
+        joyinside_log_debug("暂无定时器设置");
     }
     return err;
 }
