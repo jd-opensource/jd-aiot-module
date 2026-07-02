@@ -20,7 +20,7 @@
 static int request_botid_cb(void *param, unsigned char *buf, int len, int offset, int content_length)
 {
     int ret = 0;
-    printf("get botid recv: %s\n", buf);
+    joyinside_log_debug("get botid recv: %s", buf);
     //{"state":"SUCCESS","code":"0000","data":"b44feb8d4a0445daa08635b6cc06d55f"}
     cJSON *root_obj = cJSON_Parse((char *)buf);
     if (!root_obj) {
@@ -57,7 +57,7 @@ request_botid_cb_end:
 
 static int get_token_cb(void *param, unsigned char *buf, int len, int offset, int content_length)
 {
-    printf("get token recv: %s\n", buf);
+    joyinside_log_debug("get token recv: %s", buf);
     int ret = 0;
     char *header = NULL,  *request_json = NULL;
     cJSON *root_obj = cJSON_Parse((char *)buf);
@@ -116,7 +116,7 @@ static int get_token_cb(void *param, unsigned char *buf, int len, int offset, in
              "\"type\":\"PHYSICAL_ROBOT\",\"vendorId\":\"%s\","
              "\"name\":\"JD_AIoT\"}", appid, _did, _did_md5, vendorid);
 
-    printf("reqeuest botid json: %s\n", request_json);
+    joyinside_log_debug("reqeuest botid json: %s", request_json);
 
 #ifndef TEST_JOYINSIDE_CLOUD
 #define DEVICE_REGISTER "https://joyinside.jd.com/device/register"

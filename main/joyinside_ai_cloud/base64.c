@@ -52,7 +52,6 @@ int joyinside_base64_encode(unsigned char *dst, size_t dlen, const unsigned char
     n = (slen + 2) / 3 * 4;
 
     if (dlen < n + 1) {
-        printf("dlen = %d, n = %d\n", dlen, n);
         return -1;
     }
 

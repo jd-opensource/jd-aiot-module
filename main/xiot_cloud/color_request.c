@@ -305,7 +305,7 @@ void get_version_process_func(unsigned char *response, int len, color_params_t *
     int number;
     int json_len;
     char hex_len_str[32];
-    printf("%s", response);
+    joyinside_log_debug("color response: %s", response);
     
     int result = sscanf((const char *)response, "%s\r\n", hex_len_str);
     if (result != 1) {
@@ -335,7 +335,7 @@ void get_version_process_func(unsigned char *response, int len, color_params_t *
         json_len = actual_json_len;
     }
 
-    printf("%s\n", json_str);
+    joyinside_log_debug("color json: %s", json_str);
 
     free(json_str);
 
