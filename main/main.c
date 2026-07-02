@@ -923,8 +923,7 @@ void joyinside_cloud_event(int state, void *usr_ptr)
     case JOYINSIDE_CLOUD_CHAT_EXIT:
 
         //set_capture_status(0);
-
-        joyinside_log_info("<CHAT> 退出对话(CHAT_EXIT): 停止上行/复位录放, 关闭静默计时");
+        
         joyinside_cloud_audio_send_stop();
 
         app_audio_record_reset();
