@@ -76,7 +76,6 @@ typedef enum {
 #define BYLE_CODEC_NET_PLAY_START_CODEC            0x0201
 #define BYLE_CODEC_NET_PLAY_PAUSE                  0x0202
 #define BYLE_CODEC_NET_PLAY_RESUME                 0x0203
-#define BYLE_CODEC_NET_PLAY_STOP                   0x0204
 #define BYLE_CODEC_NET_PLAY_RESTART                0x0205
 #define BYLE_CODEC_NET_PLAY_NEXT                   0x0206
 #define BYLE_CODEC_NET_PLAY_LOCAL_TTS              0x0207
@@ -96,7 +95,6 @@ typedef enum {
 #define BYLE_CODEC_SET_AUDIO_PLAY_MODE             0x0215
 #define BYLE_CODEC_VAD_START_STOP_PLAY             0x0216
 #define BYLE_CODEC_INTERRUPT_TTS_PLAY              0x0217  /* 中断文本转语音播放 */
-#define BYLE_CODEC_PLAY_LOCAL_VOICE                0x0218  /* ESP32发语音文件名给US673本地播放 */
 
 // 物联网/音量控制
 #define BYLE_CODEC_QCLOUD_IOT_CMD                  0x0301
@@ -172,7 +170,8 @@ typedef void (*cias_wav_prompt_cb_t)(const char *uri, bool success);
 // 音量设置: 0~100映射到US673 0~15, 超过100拒绝设置
 void cias_set_volume(uint8_t volume_100);
 
-// WAV提示音播放: 提取文件名通过0x0218命令发给US673本地播放
+// WAV提示音播放: 走流式播放链路(NET_PLAY_START 0x0201 + PLAY_DATA_RECV 0x020b + PLAY_DATA_END 0x020c),
+// 由US673解码播放; 并非发文件名让US673本地播。
 // cb参数保留兼容, 实际不使用(US673本地播放无回调)
 bool cias_play_wav_prompt(const char *uri, cias_wav_prompt_cb_t cb);
 

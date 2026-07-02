@@ -7,6 +7,7 @@
 #include "freertos/queue.h"
 #include "freertos/semphr.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "driver/uart.h"
 #include "driver/gpio.h"
 
@@ -127,6 +128,7 @@ static struct {
         int  no_ack;                    // 连续收不到 0x020d 的次数, 收到任意 0x020d 清零
         bool reported;                  // 已报过"挂死"告警(避免刷屏), 收到 0x020d 清零
     } hang;
+    esp_timer_handle_t drain_wdt;       // 云态发END后等0x020d的兜底看门狗(单次): 超时判US673播放挂死并本地复位本轮
     // ══════════════════════════════════════════════════════════════════════
 
     // ── 提示音 mp3 缓冲 ── play_mutex 保护 len/read; buf 内容由"串行播放+状态"保序(见 prompt_task)
@@ -295,6 +297,24 @@ static void cloud_try_release_uplink(void)
 }
 
 // ---- 下行mp3播放API ----
+// 云播放收尾看门狗: 发出0x020c后启动, 收到0x020d(或被打断/唤醒复位)时停。超时=US673播放引擎挂死,
+// 由回调本地强制收尾本轮, 避免 play 永卡 CLOUD 致 chat_timeout 无限续期、永久无响应需断电重启。
+// 25s: 只在"已发END、只等US673播空其~40KB内部缓冲(最多约20s)回0x020d"的窗口计时, 远大于正常drain,
+// 故只会在真挂死时触发, 绝不切正常尾音(AI正常讲话/长答复期间未发END, 看门狗根本没启动)。
+#define CLOUD_DRAIN_WDT_US (25 * 1000 * 1000)
+
+static void drain_wdt_arm_locked(void)   // 须持 play_mutex; 在云态发出END处调用
+{
+    if (!_g.drain_wdt) return;
+    esp_timer_stop(_g.drain_wdt);         // 幂等重置: 未运行时返回错误, 忽略
+    esp_timer_start_once(_g.drain_wdt, CLOUD_DRAIN_WDT_US);
+}
+
+static void drain_wdt_disarm(void)        // 收到0x020d / 打断 / 唤醒复位时调用; 幂等
+{
+    if (_g.drain_wdt) esp_timer_stop(_g.drain_wdt);
+}
+
 // 仲裁原则: 提示音优先。play 处于 PROMPT_* 期间, 云数据只写入环形缓冲(当缓存),
 // 绝不向US673发任何播放控制命令, 也不被US673拉取; 待提示音播完再续播。
 
@@ -333,6 +353,7 @@ static void play_serve_get_locked(void)
             // 答复已全部下发且已播空 → 用结束帧应答, US673播完内部缓冲回0x020d。
             _g.cloud.end_sent = true;
             send_end = true;
+            drain_wdt_arm_locked();   // 已定为发END: 启动等0x020d兜底看门狗
         }
         // 否则: 欠载(答复未发完), 保留parked_get, 待cias_send_play_data来新数据再喂。
     }
@@ -363,6 +384,14 @@ void cias_send_play_data(const uint8_t *data, int len)
     }
 
     _g.play = PLAY_CLOUD;
+    // 新一轮云数据到来却遗留上一轮 end_sent(其0x020d未到且未经打断/退出复位): 视为进入新一轮,
+    // 主动解除陈旧收尾看门狗并清收尾标志, 使解除不单依赖 INTERRUPT/0x020d 到达, 防旧看门狗误切新轮。
+    // 正常轮内 end_sent 恒为假(仅答复末尾才置真), 故此判定对正常流是空操作, 无回归。
+    if (_g.cloud.end_sent) {
+        _g.cloud.end_sent = false;
+        _g.cloud.tts_done = false;
+        drain_wdt_disarm();
+    }
     if (!_g.play_started) {
         _g.play_started = true;
         _g.stat.in = _g.stat.out = _g.stat.drops = 0;
@@ -380,6 +409,7 @@ void cias_send_play_data(const uint8_t *data, int len)
 void cias_send_play_data_end(void)
 {
     xSemaphoreTake(_g.play_mutex, portMAX_DELAY);
+    drain_wdt_disarm();   // 本轮云播放被结束/打断: 停收尾看门狗(幂等)
     // 提示音播放期间, 云会话结束不向US673发命令(避免打断提示音);
     // 缓存的云数据保留, 待提示音播完后续播。
     if (play_is_prompt(_g.play)) {
@@ -390,6 +420,10 @@ void cias_send_play_data_end(void)
     joyinside_log_info("<CIAS> play stats: in=%dB out=%dB drops=%d",
         _g.stat.in, _g.stat.out, _g.stat.drops);
     _g.play_started = false;
+    // 仅当本轮云播放确在进行(CLOUD)且尚未发过收尾END时才发0x020c, 避免重复END。
+    // 重复END场景: play_serve_get_locked 已发过END(end_sent置位), 或0x020d已回使play转IDLE后,
+    // 本函数(打断/退出/断连触发)又无条件补发一帧END, 会落到US673新一轮把其TTS_END提前置位、截断新答复。
+    bool send_end = (_g.play == PLAY_CLOUD) && !_g.cloud.end_sent;
     if (_g.play == PLAY_CLOUD) {
         _g.play = PLAY_IDLE;
         // 结束/打断本轮云播放: 复位收尾状态, 否则遗留标志(尤其parked_get)会影响下一轮。
@@ -400,11 +434,11 @@ void cias_send_play_data_end(void)
         _g.cloud.end_sent = false;
         _g.cloud.parked_get = false;
     }
-    // 在锁内发送: 保证"置IDLE → 发STOP"原子。否则放锁后提示音任务可能插入抢占
-    // (置PROMPT并已发START), 这两条命令后到会把刚开始的提示音误停。
+    // 在锁内发送: 保证"置IDLE → 发END"原子。否则放锁后提示音任务可能插入抢占
+    // (置PROMPT并已发START), END 后到会把刚开始的提示音误停。
     // 锁顺序 play_mutex -> tx_mutex(cias_message_send内部), 全局无反向, 不会死锁。
-    cias_message_send(BYLE_CODEC_NET_PLAY_STOP, DEF_FILL, 0, NULL);
-    cias_message_send(BYLE_CODEC_PLAY_DATA_END, DEF_FILL, 0, NULL);
+    if (send_end)
+        cias_message_send(BYLE_CODEC_PLAY_DATA_END, DEF_FILL, 0, NULL);
     xSemaphoreGive(_g.play_mutex);
 }
 
@@ -433,6 +467,7 @@ void cias_play_reset_owner(void)
     // US673 解码出"上一轮残留+本轮"的拼接音频。当前调用方(唤醒走app_audio_play_reset、
     // 每轮走e_interrupt_func)都已先清ring, 此处折叠进来做纵深防御, 不再依赖调用方记得清。
     play_ring_reset();
+    drain_wdt_disarm();   // 唤醒/打断复位: 停云态收尾看门狗(幂等)
     xSemaphoreGive(_g.play_mutex);
     // prompt任务可能正卡在"等上一提示音0x020d"(最多3s), 放行避免本次唤醒提示音被无谓串行等待。
     if (waiting_prompt) xSemaphoreGive(_g.prompt_done_sem);
@@ -460,6 +495,7 @@ void cias_hd_block_begin(void)
     _g.cloud.tts_done = false;
     _g.cloud.end_sent = false;
     _g.cloud.parked_get = false;
+    drain_wdt_disarm();   // 进入新一轮: 停上一轮可能遗留的收尾看门狗
     xSemaphoreGive(_g.play_mutex);
 }
 
@@ -475,6 +511,7 @@ void cias_cloud_tts_done(void)
         _g.cloud.parked_get = false;
         _g.cloud.end_sent = true;
         finalize = true;
+        drain_wdt_arm_locked();   // 已定为发END: 启动等0x020d兜底看门狗
     }
     // 纯文本/无音频答复: 本轮根本不会有播放完成的0x020d来解除上行抑制, 在此(答复已下发完
     // 且无音频在播)直接解除, 否则单轮下 hd_block 卡死致后续无响应。
@@ -491,6 +528,7 @@ void cias_hd_block_clear(void)
     _g.cloud.tts_done = false;
     _g.cloud.end_sent = false;
     _g.cloud.parked_get = false;
+    drain_wdt_disarm();   // 退出对话/强制解除: 一并停陈旧收尾看门狗, 防其在下一轮误复位(见评审M1)
     xSemaphoreGive(_g.play_mutex);
 }
 
@@ -702,6 +740,7 @@ static void cias_prompt_task(void *arg)
 extern void joyinside_cloud_audio_send_start(void);
 extern void joyinside_cloud_audio_send_stop(void);
 extern bool multi_dialogue_is_enable(void);
+extern bool get_chat_status(void);         // 是否已进入唤醒会话: 未唤醒不上行(挡US673残留开麦)
 extern void set_chat_timer(bool value);   // 云播放真正结束时刷新15s静默窗口
 
 // PLAY_DATA_GET (0x020a): US673拉取下行mp3数据。GET负载是4字节请求长度, 但US673固件恒为1024,
@@ -740,6 +779,7 @@ static void play_on_tts_end(void)
     // 收到0x020d即证明US673播放确认通路仍活: 清失联计数与已报标志。
     _g.hang.no_ack = 0;
     _g.hang.reported = false;
+    drain_wdt_disarm();   // 已收到0x020d, 停云态收尾看门狗
 
     switch (_g.play) {
     case PLAY_PROMPT_STOP:
@@ -789,6 +829,42 @@ static void play_on_tts_end(void)
     if (cloud_done) set_chat_timer(true);
 }
 
+// 云播放收尾看门狗超时: 发END后 CLOUD_DRAIN_WDT_US 仍未收到0x020d, 判US673播放引擎挂死。
+// 本地强制收尾本轮(等效 play_on_tts_end 的 CLOUD 分支): 复位播放状态机、解除半双工上行抑制,
+// 并刷新15s静默窗口让对话优雅继续, 而非 play 永卡 CLOUD 致 chat_timeout 无限续期、永久无响应需重启。
+// 运行于全局 esp_timer 任务上下文:
+//  - 不用 portMAX_DELAY 取 play_mutex(否则某持锁路径的 UART 写偶发变长会阻塞整个 esp_timer 任务,
+//    拖累系统所有定时器); 取不到锁说明有任务正在操作play状态, 本次放弃并2s后重试, 真挂死不会漏。
+//  - 二次校验(仍 CLOUD 且 end_sent)是最后防线; 各轮边界(hd_block begin/clear、新数据到达、打断/
+//    唤醒复位)均已 disarm, 陈旧定时器来源已基本消除, 故迟到误触发窗口极窄。
+static void drain_wdt_cb(void *arg)
+{
+    (void)arg;
+    bool recovered = false;
+    if (xSemaphoreTake(_g.play_mutex, pdMS_TO_TICKS(200)) != pdTRUE) {
+        if (_g.drain_wdt) esp_timer_start_once(_g.drain_wdt, 2 * 1000 * 1000);  // 没抢到锁: 2s后重试, 不阻塞esp_timer任务
+        return;
+    }
+    if (_g.play == PLAY_CLOUD && _g.cloud.end_sent) {
+        play_ring_reset();
+        _g.play = PLAY_IDLE;
+        _g.play_started = false;
+        _g.cloud.tts_done = false;
+        _g.cloud.end_sent = false;
+        _g.cloud.parked_get = false;
+        _g.cloud.hd_block = false;
+        _g.hang.no_ack = 0;        // 与 play_on_tts_end 收尾保持一致
+        _g.hang.reported = false;
+        recovered = true;
+    }
+    xSemaphoreGive(_g.play_mutex);
+    if (recovered) {
+        joyinside_log_err("<CIAS> 云播放收尾超时: 发END后%ds未收0x020d, 判US673播放挂死, 本地强制复位本轮",
+                          CLOUD_DRAIN_WDT_US / 1000000);
+        set_chat_timer(true);   // 视为本轮已结束, 刷新15s静默窗口, 对话优雅继续
+    }
+}
+
 static void cias_command_handler(uint16_t cmd, const uint8_t *data, uint16_t len)
 {
     if (cmd != BYLE_CODEC_PCM_MIDDLE && cmd != BYLE_CODEC_PLAY_DATA_GET)
@@ -817,6 +893,10 @@ static void cias_command_handler(uint16_t cmd, const uint8_t *data, uint16_t len
         break;
     case BYLE_CODEC_PCM_MIDDLE: {
         if (len > ENCODE_DATA_MAX_LEN) break;
+        // 未进入唤醒会话(chat_status=false)即丢弃上行, 不入队不上云。兜底"US673开麦态跨ESP32
+        // 重启残留"等异常: 我方复位而US673未复位时它会持续上传PCM, 若照发会导致云端在无唤醒
+        // 下自动起对话+回声自激。此处源头丢弃, 与下方hd_block同为RX热路径无锁只读单bool(字宽原子)。
+        if (!get_chat_status()) break;
         // 单轮/半双工: 用户问完(ASR_FINAL置hd_block)到AI答复"真正播完"(US673回0x020d)
         // 期间丢弃上行PCM, 使答复不可被语音打断, 也防止AI喇叭声被麦回拾自我打断。
         // 解除时机交给真实播放结束(见play_on_tts_end), 不能用环形缓冲空判定:
@@ -854,6 +934,8 @@ static void cias_command_handler(uint16_t cmd, const uint8_t *data, uint16_t len
             memcpy(ver, data, copy);
             joyinside_log_info("<CIAS> US673 version: %s", ver);
         }
+        // 版本响应兼作开机就绪信号(US673从不发0x0601), 放行init的就绪等待。
+        if (_g.audio_ready_sem) xSemaphoreGive(_g.audio_ready_sem);
         break;
     default:
         // OTA相关帧(0x05xx)转发给cias_ota模块
@@ -958,6 +1040,7 @@ static void cias_uart_rx_task(void *arg)
 // NULL检查 + 释放后置NULL: 可安全重复调用; 任务句柄不在此处理(fail时尚未创建)。
 static void cias_free_resources(void)
 {
+    if (_g.drain_wdt)        { esp_timer_stop(_g.drain_wdt); esp_timer_delete(_g.drain_wdt); _g.drain_wdt = NULL; }
     if (_g.prompt_done_sem)  { vSemaphoreDelete(_g.prompt_done_sem);  _g.prompt_done_sem = NULL; }
     if (_g.prompt_stop_sem)  { vSemaphoreDelete(_g.prompt_stop_sem);  _g.prompt_stop_sem = NULL; }
     if (_g.prompt_get_sem)   { vSemaphoreDelete(_g.prompt_get_sem);   _g.prompt_get_sem = NULL; }
@@ -1004,19 +1087,36 @@ void cias_uart_codec_init(void)
         !_g.prompt.buf || !_g.prompt_queue || !_g.prompt_stop_sem ||
         !_g.prompt_done_sem || !_g.prompt_get_sem) goto fail;
 
+    // 云播放收尾看门狗(单次定时器)。非关键: 创建失败则 drain_wdt=NULL, arm/disarm 自动空转, 不影响主流程。
+    esp_timer_create_args_t drain_wdt_args = { .callback = drain_wdt_cb, .name = "cias_drain_wdt" };
+    esp_timer_create(&drain_wdt_args, &_g.drain_wdt);
+
     _g.running = true;
     xTaskCreatePinnedToCore(cias_uart_rx_task, "cias_rx", 6144, NULL, 8, &_g.rx_task, 1);
     xTaskCreatePinnedToCore(cias_prompt_task, "cias_prompt", 4096, NULL, 6, &_g.prompt_task, tskNO_AFFINITY);
 
     joyinside_log_info("<CIAS> init OK (UART2, 1Mbps)");
-    xSemaphoreTake(_g.audio_ready_sem, pdMS_TO_TICKS(3000));
+    // US673 从不主动发 SYS_READY(0x0601), 干等它必然白白超时(实测每次开机停满3s)。改用 GET_VERSION
+    // 往返做就绪探针: 先发版本查询, 收到响应(0x0516, 见RX case 里给 audio_ready_sem)即认为 US673
+    // 在线可收命令; 短超时兜底, 超时也照常下发配置(US673 UART 通常早已就绪)。
+    cias_message_send(BYLE_CODEC_CIAS_GET_VERSION, DEF_FILL, 0, NULL);
+    // happy path: US673 通常几十ms即回0x0516放行; 超时上限放宽到1.5s以覆盖冷启动上电较慢的量产件
+    // (仍远优于原干等3s), 超时也照常下发配置(US673 UART 若已就绪则正常, 否则本轮配置丢失待下次)。
+    if (xSemaphoreTake(_g.audio_ready_sem, pdMS_TO_TICKS(1500)) != pdTRUE)
+        joyinside_log_warn("<CIAS> US673 未在1.5s内响应版本查询, 仍继续下发配置");
 
     uint32_t dec = CIAS_DEC_TYPE_MP3;
     cias_message_send(BYLE_CODEC_SET_DEC_TYPE, DEF_FILL, 4, (uint8_t *)&dec);
     uint32_t enc = CIAS_ENC_TYPE_OPUS;
     cias_message_send(BYLE_CODEC_SET_ENC_TYPE, DEF_FILL, 4, (uint8_t *)&enc);
-    // 查询US673版本号(响应在cias_command_handler中打印)
-    cias_message_send(BYLE_CODEC_CIAS_GET_VERSION, DEF_FILL, 0, NULL);
+    // 复位US673残留唤醒/VAD: US673是独立MCU, 我方(ESP32)单独复位重启时它不复位, 之前若处于
+    // 开麦态(vad_start_flag=1)会跨重启继续上传PCM(其VAD自动超时停止在US673侧被注释掉了),
+    // 表现为无唤醒却自动对话。开机握手后主动发一次EXIT_WAKE_UP把US673拉回idle。
+    // 仅开机发这一次(不放连接/重连回调: 会话中途重连时chat_status为真、用户可能正说话, 发它会
+    // 杀掉合法录音)。US673空闲收到直接return, 幂等安全。OTA期间不发, 避免与OTA数据帧抢UART。
+    if (!us673_ota_is_running()) {
+        cias_message_send(BYLE_CODEC_EXIT_WAKE_UP, DEF_FILL, 0, NULL);
+    }
     return;
 
 fail:
