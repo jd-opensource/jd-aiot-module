@@ -101,7 +101,9 @@ int joyinside_timer_init()
         goto joyinside_timer_init_fail;
     }
 
-    esp_timer_init();
+    // esp_timer 子系统由 ESP-IDF 启动流程在 app_main 前已自动初始化, 这里无需再 init
+    // (再调只会打印 "Task is already initialized" 的 E 日志)。定时器实际依赖的是下面的
+    // esp_timer_create()，与子系统 init 无关。
     global_timer->head = NULL;
     global_timer->mutex = joyinside_mutex_create();
     if (!global_timer->mutex) {
@@ -143,7 +145,7 @@ void joyinside_timer_deinit()
         return;
     }
     joyinside_mutex_destory(global_timer->mutex);
-    esp_timer_deinit();
+    // 不 esp_timer_deinit(): 子系统由系统持有, 我们没 init 也不应 deinit, 否则会误关系统定时器服务
     return;
 }
 
