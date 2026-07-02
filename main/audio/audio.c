@@ -63,12 +63,6 @@ bool app_audio_play(uint8_t *bin, int len)
     return false;
 }
 
-bool app_audo_play_mp3_stop()
-{
-    cias_message_send(BYLE_CODEC_NET_PLAY_STOP, DEF_FILL, 0, NULL);
-    return true;
-}
-
 bool app_audio_play_mp3(const char *uri)
 {
     // US673 mode: mp3 play should be handled by US673
