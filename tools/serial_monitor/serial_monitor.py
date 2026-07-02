@@ -126,6 +126,7 @@ class SerialMonitor(tk.Tk):
 
         self.level_vars = {lv: tk.BooleanVar(value=(lv != "V")) for lv in LEVELS}
         self.autoscroll_var = tk.BooleanVar(value=True)
+        self.reset_on_connect_var = tk.BooleanVar(value=False)  # 默认连接不复位
         self.search_var = tk.StringVar(value="")
 
         self._build_ui()
@@ -171,6 +172,11 @@ class SerialMonitor(tk.Tk):
 
         self.connect_btn = mkbtn(top, "连接", self._toggle_connect)
         self.connect_btn.pack(side=tk.LEFT)
+
+        tk.Checkbutton(top, text="连接时复位", variable=self.reset_on_connect_var,
+                       fg=FG_COLOR, bg=PANEL_BG, activebackground=PANEL_BG,
+                       activeforeground=FG_COLOR, selectcolor=BTN_BG,
+                       highlightthickness=0, bd=0).pack(side=tk.LEFT, padx=(10, 0))
 
         # 等级过滤复选框
         lv_frame = tk.Frame(self, bg=PANEL_BG, padx=6, pady=2)
@@ -305,6 +311,53 @@ class SerialMonitor(tk.Tk):
         lg.propagate = False
         self.file_logger = lg
 
+    def _open_serial(self):
+        """打开串口。默认不触发芯片复位。
+        ESP32(尤其 S3 原生 USB-Serial/JTAG) 的 RTS 接 EN(复位)、DTR 接 IO0(boot);
+        pyserial 默认开口会拉高 DTR/RTS -> 芯片复位, 关口释放又复位一次。
+        默认把两根线置 False, 做到"连接/断开都不复位"; 勾选"连接时复位"则主动发一次
+        复位脉冲(IO0 保持高 -> 正常启动, 可看开机 log)。"""
+        ser = serial.Serial()
+        ser.port = self.port
+        ser.baudrate = self.baud
+        ser.timeout = 0.2
+        ser.dtr = False
+        ser.rts = False
+        ser.open()
+        if self.reset_on_connect_var.get():
+            self._reset_chip(ser)
+        return ser
+
+    def _reset_chip(self, ser):
+        """连接时复位到运行模式(可看开机 log)。
+        原生 USB-Serial/JTAG(VID 303A) 与普通 USB-UART 桥的复位时序不同, 按 VID 选择:
+        原生口用 esptool 的 USBJTAGSerialReset 序列, 普通桥用经典自动复位。"""
+        vid = None
+        for p in serial.tools.list_ports.comports():
+            if p.device == self.port:
+                vid = p.vid
+                break
+        if vid == ESP32_VID:
+            # 原生 USB-Serial/JTAG: 复位到"运行模式"。
+            # 关键: IO0(DTR) 全程保持高(dtr=False), 只脉冲 EN(RTS), 否则会进下载模式。
+            ser.rts = False
+            ser.dtr = False   # idle, IO0 高
+            time.sleep(0.1)
+            ser.rts = True    # 请求复位: EN 低; DTR 保持 False => IO0 高 => 正常启动
+            ser.dtr = False
+            ser.rts = True    # Windows 仅在设 RTS 时才传播 DTR, 再设一次确保生效
+            time.sleep(0.1)
+            ser.rts = False   # 释放 EN => 启动到运行模式
+            ser.dtr = False
+        else:
+            # 经典 USB-UART 桥自动复位: IO0 保持高 -> 正常启动
+            ser.dtr = False
+            ser.rts = True    # EN = LOW  (复位)
+            time.sleep(0.1)
+            ser.dtr = False
+            ser.rts = False   # EN = HIGH (释放, 重启)
+            time.sleep(0.05)
+
     def _sleep_responsive(self, sec):
         """可被 stop_flag 打断的等待。"""
         end = time.monotonic() + sec
@@ -321,7 +374,7 @@ class SerialMonitor(tk.Tk):
             # 1) 确保端口已打开, 否则不断重试 (掉电/拔插后自动恢复)
             if self.ser is None:
                 try:
-                    self.ser = serial.Serial(self.port, self.baud, timeout=0.2)
+                    self.ser = self._open_serial()
                     buf = b""
                     waiting_notified = False
                     self.q.put(("EVT", "connected"))
