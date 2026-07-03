@@ -376,6 +376,7 @@ void protocol_read_local_volume(uint8_t *data, uint16_t len, void *user_data)
 }
 
 extern void protocol_prop_change_speaker_vol(int vol);
+extern void joyinside_set_vol(int vol);   // 存KV(flash) + 下发US673, 掉电不丢
 void protocol_write_local_volume(uint8_t *data, uint16_t len, void *user_data)
 {
     uint8_t payload[1] = {0x00};
@@ -383,7 +384,7 @@ void protocol_write_local_volume(uint8_t *data, uint16_t len, void *user_data)
         payload[0] = 1;
     } else {
         uint8_t vol = data[0];
-        cias_set_volume(vol);
+        joyinside_set_vol((int)vol);   // 原 cias_set_volume 不存flash, 改此接口持久化音量
         protocol_prop_change_speaker_vol((int)vol);
     }
     uart_protocol_raw_send(PROTOCOL_CMD_VOLUME_SET_RSP, payload, 1);
@@ -722,6 +723,7 @@ const static  protocol_msg_process_t protocol_msg_process_table[] = {
     {PROTOCOL_CMD_FACTORY_READ_WIFI_STATUS, PROTOCOL_CMD_FACTORY_READ_WIFI_STATUS_RSP, NULL,                    uart_read_wifi_status           },
     {PROTOCOL_CMD_FACTORY_RAPID_TEST_CMD,   PROTOCOL_CMD_FACTORY_RAPID_TEST_CMD_RSP,NULL,                       uart_factory_rapid_test_cmd     },
     {PROTOCOL_CMD_FACTORY_AUDIO_TEST,       PROTOCOL_CMD_FACTORY_AUDIO_TEST_RSP,    NULL,                       uart_factory_audio_test         },
+    {PROTOCOL_CMD_FACTORY_PLAY_PROMPT,      PROTOCOL_CMD_FACTORY_PLAY_PROMPT_RSP,   NULL,                       uart_factory_play_prompt        },
 };
 
 

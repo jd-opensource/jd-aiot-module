@@ -137,6 +137,10 @@
 #define PROTOCOL_CMD_FACTORY_AUDIO_TEST             (0x0F06)
 #define PROTOCOL_CMD_FACTORY_AUDIO_TEST_RSP         (0x8F06)
 
+// 产测按idx播放提示音: payload[0]=idx (0~14, 映射见 uart_factory_play_prompt)
+#define PROTOCOL_CMD_FACTORY_PLAY_PROMPT            (0x0F07)
+#define PROTOCOL_CMD_FACTORY_PLAY_PROMPT_RSP        (0x8F07)
+
 
 void protocol_async_process(uint16_t action_id, uint8_t *payload, uint16_t payload_len, void *user_data);
 

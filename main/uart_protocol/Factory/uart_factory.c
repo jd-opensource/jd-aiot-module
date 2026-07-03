@@ -1,5 +1,6 @@
 #include <string.h>
 #include <stdlib.h>
+#include <stdio.h>
 #include <sys/time.h>
 #include "esp_system.h"
 #include "dev_info.h"
@@ -236,4 +237,42 @@ void uart_factory_audio_test(uint8_t *payload, uint16_t payload_len, void *user_
     uint8_t rsp = 0x00;
     uart_protocol_raw_send(PROTOCOL_CMD_FACTORY_AUDIO_TEST_RSP, &rsp, sizeof(rsp));
     cias_factory_audio(mode);
+}
+
+// 产测按idx播放提示音: payload[0]=idx。经现有提示音通路(US673 MP3解码)播一遍。
+// 前提: US673 处于MP3解码态(正常态即是; 若刚用过0x0F06放音/回环, 先发mode=0恢复)。
+void uart_factory_play_prompt(uint8_t *payload, uint16_t payload_len, void *user_data)
+{
+    static const char *const PROMPT_FILES[] = {
+        "I_comeon",            // 0
+        "I_comeon_wakeup",     // 1
+        "I_here1",             // 2
+        "I_here2",             // 3
+        "bye",                 // 4
+        "config_connecting",   // 5
+        "net_connect_success", // 6
+        "please_config",       // 7
+        "please_connect",      // 8
+        "reset",               // 9
+        "s",                   // 10
+        "voice_close",         // 11
+        "voice_exit",          // 12
+        "wifi_connect_failed", // 13
+        "wifi_connecting",     // 14
+    };
+    const int prompt_num = sizeof(PROMPT_FILES) / sizeof(PROMPT_FILES[0]);
+    int idx = (payload != NULL && payload_len >= 1) ? payload[0] : -1;
+    uint8_t rsp = 0x00;
+    if (idx < 0 || idx >= prompt_num) {
+        joyinside_log_err("Invalid prompt idx: %d (valid 0~%d)", idx, prompt_num - 1);
+        rsp = 0x01;
+    } else {
+        char uri[64];
+        snprintf(uri, sizeof(uri), "file://v/d/%s.mp3", PROMPT_FILES[idx]);
+        if (!cias_play_wav_prompt(uri, NULL)) {
+            joyinside_log_err("play prompt failed: %s", uri);
+            rsp = 0x01;
+        }
+    }
+    uart_protocol_raw_send(PROTOCOL_CMD_FACTORY_PLAY_PROMPT_RSP, &rsp, sizeof(rsp));
 }
