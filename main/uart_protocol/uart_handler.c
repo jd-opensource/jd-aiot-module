@@ -3,6 +3,7 @@
 #include <stdint.h>
 #include "driver/uart.h"
 #include "driver/gpio.h"
+#include "driver/usb_serial_jtag.h"
 #include "esp_err.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
@@ -686,6 +687,47 @@ void uart_recvive_task(void *pvParameters)
     esp_restart();
 }
 
+// ── USB-Serial-JTAG 命令接收 ─────────────────────────────────────────────
+// 让电脑经原生USB(303A, 同时也是log输出口)直接发协议命令, 免再接UART1串口板。
+// 收到的字节走与UART1完全相同的组帧+分发(on_frame_received); 用独立缓冲, 不与UART1流混。
+// 回复照旧经 uart_protocol_raw_send 从 UART1 出(可从 log 看), 本任务只负责"收命令"。
+static void usj_cmd_recv_task(void *arg)
+{
+    (void)arg;
+    static packet_buffer_t usj_buf;
+    uint8_t *rd  = heap_caps_malloc(256, MALLOC_CAP_SPIRAM);
+    uint8_t *pkt = heap_caps_malloc(PACKET_BUFFER_SIZE, MALLOC_CAP_SPIRAM);
+    if (!rd || !pkt) {
+        joyinside_log_err("OOM at usj cmd task");
+        if (rd) heap_caps_free(rd);
+        if (pkt) heap_caps_free(pkt);
+        vTaskDelete(NULL);
+        return;
+    }
+    buffer_init(&usj_buf);
+    joyinside_log_info("USB-Serial-JTAG command receiver started");
+    while (1) {
+        int len = usb_serial_jtag_read_bytes(rd, 256, pdMS_TO_TICKS(20));
+        if (len <= 0) continue;
+        buffer_append(&usj_buf, rd, len);
+        uint16_t packet_len = 0;
+        while (find_complete_packet(&usj_buf, &packet_len) == 0) {
+            if (buffer_peek(&usj_buf, pkt, packet_len) == packet_len) {
+                error_code_t err = on_frame_received(pkt, packet_len);
+                if (err != ERROR_NONE)
+                    joyinside_log_err("USJ protocol process err: %d", err);
+                buffer_consume(&usj_buf, packet_len);
+            } else {
+                break;
+            }
+        }
+        if (buffer_data_length(&usj_buf) == PACKET_BUFFER_SIZE) {
+            joyinside_log_warn("USJ cmd buffer overflow, reset");
+            buffer_init(&usj_buf);
+        }
+    }
+}
+
 void uart_handler(void)
 {
     #if 0
@@ -713,5 +755,13 @@ void uart_handler(void)
     //xTaskCreate(uart_send_task, "uart_send_task", 6*1024, NULL, 2, &_g_uart->send_task_handle);
     xTaskCreatePinnedToCoreWithCaps(uart_send_task, "uart_s",
              6 * 1024, NULL, 2, NULL, tskNO_AFFINITY, MALLOC_CAP_SPIRAM);
-        
+
+    // 安装 USB-Serial-JTAG 驱动并起命令接收任务: 允许电脑经原生USB(303A)直接发协议命令, 免接UART1。
+    // 该口同时是次console(log输出), 装驱动后如日志异常再考虑走 vfs_use_driver / 改主console。
+    usb_serial_jtag_driver_config_t usj_cfg = USB_SERIAL_JTAG_DRIVER_CONFIG_DEFAULT();
+    if (usb_serial_jtag_driver_install(&usj_cfg) == ESP_OK) {
+        xTaskCreate(usj_cmd_recv_task, "usj_cmd_rx", 1024*6, NULL, 2, NULL);
+    } else {
+        joyinside_log_err("usb_serial_jtag driver install failed");
+    }
 }
