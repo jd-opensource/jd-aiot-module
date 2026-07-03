@@ -387,6 +387,10 @@ void afe_init(afe_status_cb_t status_cb, void *user_ptr)
             v_afe_config->afe_linear_gain = 3;
 
             v_afe_config->ns_init = false;
+#ifdef CONFIG_VENDOR_MEILING
+            v_afe_config->ns_init = true;
+#endif
+
             v_afe_config->vad_init = false;
             v_afe_config->vad_mode = VAD_MODE_0;
             v_afe_config->afe_ringbuf_size = 200;
