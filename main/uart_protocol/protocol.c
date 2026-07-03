@@ -721,6 +721,7 @@ const static  protocol_msg_process_t protocol_msg_process_table[] = {
     {PROTOCOL_CMD_FACTORY_READ_VERSION,     PROTOCOL_CMD_FACTORY_READ_VERSION_RSP,  NULL,                       uart_read_version               },
     {PROTOCOL_CMD_FACTORY_READ_WIFI_STATUS, PROTOCOL_CMD_FACTORY_READ_WIFI_STATUS_RSP, NULL,                    uart_read_wifi_status           },
     {PROTOCOL_CMD_FACTORY_RAPID_TEST_CMD,   PROTOCOL_CMD_FACTORY_RAPID_TEST_CMD_RSP,NULL,                       uart_factory_rapid_test_cmd     },
+    {PROTOCOL_CMD_FACTORY_AUDIO_TEST,       PROTOCOL_CMD_FACTORY_AUDIO_TEST_RSP,    NULL,                       uart_factory_audio_test         },
 };
 
 

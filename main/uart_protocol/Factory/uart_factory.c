@@ -14,6 +14,7 @@
 #include "version.h"
 #include "uart_handler.h"
 #include "protocol.h"
+#include "cias_uart_codec.h"
 
 typedef enum {
     FACTORY_WIFI_CONNECTED = 0,
@@ -219,4 +220,18 @@ static void uart_factory_rapid_test_cmd_rsp(int rssi)
     payload[0] = (uint8_t)rssi_data;
 
     uart_protocol_raw_send(PROTOCOL_CMD_FACTORY_RAPID_TEST_CMD_RSP, payload, sizeof(payload));
+}
+
+// 产测放音: payload[0] = 0停止(切回MP3) / 1播1kHz信号 / 2播静音(测底噪)。
+void uart_factory_audio_test(uint8_t *payload, uint16_t payload_len, void *user_data)
+{
+    uint8_t mode = (payload != NULL && payload_len >= 1) ? payload[0] : 0;
+    uint8_t rsp  = 0x00;   // 0 = OK
+    if (mode > 3) {
+        joyinside_log_err("Invalid factory audio mode: %d", mode);
+        rsp = 0x01;
+    } else {
+        cias_factory_audio(mode);
+    }
+    uart_protocol_raw_send(PROTOCOL_CMD_FACTORY_AUDIO_TEST_RSP, &rsp, sizeof(rsp));
 }

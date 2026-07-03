@@ -143,6 +143,9 @@ void cias_send_play_data(const uint8_t *data, int len);
 // 通知US673播放结束(STOP+DATA_END)
 void cias_send_play_data_end(void);
 
+// 产测放音: mode 0=停止(切回MP3) / 1=播1kHz正弦 / 2=播静音(测底噪)。放音期间屏蔽唤醒。
+void cias_factory_audio(int mode);
+
 // 重置下行播放数据缓冲
 void cias_play_data_reset(void);
 

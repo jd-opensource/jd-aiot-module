@@ -14,4 +14,7 @@ void uart_read_wifi_status(uint8_t *payload, uint16_t payload_len, void *user_da
 
 void uart_factory_rapid_test_cmd(uint8_t *payload, uint16_t payload_len, void *user_data);
 
+// 产测放音: payload[0] = 0停止 / 1播1kHz信号 / 2播静音(测底噪)
+void uart_factory_audio_test(uint8_t *payload, uint16_t payload_len, void *user_data);
+
 #endif
