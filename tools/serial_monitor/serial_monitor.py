@@ -19,6 +19,7 @@ ESP32 串口日志 GUI 监视器 (类串口助手)
 import os
 import re
 import time
+import json
 import queue
 import threading
 import datetime
@@ -26,7 +27,7 @@ import logging
 import logging.handlers
 
 import tkinter as tk
-from tkinter import ttk, scrolledtext
+from tkinter import ttk, scrolledtext, filedialog
 
 import serial
 import serial.tools.list_ports
@@ -70,6 +71,12 @@ BTN_ACTIVE = "#4a4a4a"  # 按钮悬停/按下
 ENTRY_BG = "#333333"    # 输入框/下拉框底
 SEL_BG = "#4a5a7a"      # 选中高亮
 
+# 发送按钮醒目配色
+SEND_BG = "#2e9e4f"      # 发送: 醒目绿
+SEND_ACTIVE = "#37bd5e"
+LOOP_BG = "#c0791f"      # 循环发送: 琥珀
+LOOP_ACTIVE = "#d98a24"
+
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
 # joyinside: [I][...]  |  ESP_LOG: I (12345) tag:
 _JOY_RE = re.compile(r"^\[([VDIWE])\]\[")
@@ -103,7 +110,7 @@ class SerialMonitor(tk.Tk):
     def __init__(self):
         super().__init__()
         self.title("ESP32 串口日志监视器")
-        self._center_window(1100, 720)
+        self._center_window(1360, 740)
 
         self.ser = None
         self.reader_thread = None
@@ -128,6 +135,15 @@ class SerialMonitor(tk.Tk):
         self.autoscroll_var = tk.BooleanVar(value=True)
         self.reset_on_connect_var = tk.BooleanVar(value=False)  # 默认连接不复位
         self.search_var = tk.StringVar(value="")
+
+        # ── 发送面板状态 ──
+        self.commands = []            # [{label,hex,data,delay_ms,loop}]
+        self.cmd_rows = []            # 面板内每行的控件/变量
+        self.loop_flag = threading.Event()   # 循环发送运行中
+        self.hex_send_var = tk.BooleanVar(value=True)      # 自由发送: HEX
+        self.crlf_var = tk.BooleanVar(value=False)         # 自由发送: 文本追加\r\n
+        self.free_send_var = tk.StringVar(value="")
+        self._load_commands()
 
         self._build_ui()
         self._refresh_ports(select_esp32=True)
@@ -206,8 +222,18 @@ class SerialMonitor(tk.Tk):
         self.pause_btn.pack(side=tk.LEFT, padx=2)
         mkbtn(lv_frame, "清屏", self._clear_view).pack(side=tk.LEFT)
 
-        # 文本区
-        self.text = scrolledtext.ScrolledText(self, wrap=tk.NONE, font=("Consolas", 11),
+        # 状态栏(先pack到底部, 保证始终在最下)
+        self.status = tk.StringVar(value="未连接")
+        tk.Label(self, textvariable=self.status, bg="#252525", fg="#bdbdbd",
+                 anchor=tk.W, padx=8, pady=3).pack(fill=tk.X, side=tk.BOTTOM)
+
+        # 左右分栏: 左=log, 右=发送面板 (拖动中间分隔条调整占比)
+        paned = tk.PanedWindow(self, orient=tk.HORIZONTAL, bg=PANEL_BG,
+                               sashwidth=6, sashrelief=tk.RAISED, bd=0)
+        paned.pack(fill=tk.BOTH, expand=True)
+
+        log_frame = tk.Frame(paned, bg=BG_COLOR)
+        self.text = scrolledtext.ScrolledText(log_frame, wrap=tk.NONE, font=("Consolas", 11),
                                               bg=BG_COLOR, fg=FG_COLOR, insertbackground=FG_COLOR,
                                               relief=tk.FLAT, bd=0)
         self.text.pack(fill=tk.BOTH, expand=True, padx=6, pady=4)
@@ -215,11 +241,11 @@ class SerialMonitor(tk.Tk):
             self.text.tag_config(lv, foreground=LEVEL_COLOR[lv])
         self.text.tag_config("MON", foreground=MON_COLOR)
         self.text.configure(state=tk.DISABLED)
+        paned.add(log_frame, minsize=420, stretch="always", width=760)
 
-        # 状态栏
-        self.status = tk.StringVar(value="未连接")
-        tk.Label(self, textvariable=self.status, bg="#252525", fg="#bdbdbd",
-                 anchor=tk.W, padx=8, pady=3).pack(fill=tk.X, side=tk.BOTTOM)
+        send_frame = tk.Frame(paned, bg=PANEL_BG)
+        self._build_send_panel(send_frame)
+        paned.add(send_frame, minsize=460, stretch="always", width=560)
 
     def _init_dark_style(self):
         """深色 ttk 样式 (仅下拉框还是 ttk 控件)。"""
@@ -421,6 +447,14 @@ class SerialMonitor(tk.Tk):
                     self._on_line(ts, line)
                 elif kind == "EVT":
                     self._on_event(item[1])
+                elif kind == "MONMSG":       # 线程安全的工具提示(供发送线程用)
+                    self._emit_monitor(item[1])
+                elif kind == "LOOPSTOP":     # 循环发送结束, 主线程复位按钮
+                    self._emit_monitor("=== 循环发送已停止 ===")
+                    try:
+                        self.loop_btn.config(text="循环发送")
+                    except Exception:
+                        pass
                 n += 1
         except queue.Empty:
             pass
@@ -537,8 +571,277 @@ class SerialMonitor(tk.Tk):
         self.status.set("   |   ".join(parts))
 
     def _on_close(self):
+        self.loop_flag.clear()
         self._stop()
         self.destroy()
+
+    # ================================================================ 发送面板
+    def _cmd_file(self):
+        return os.path.join(os.path.dirname(os.path.abspath(__file__)), "commands.json")
+
+    def _load_commands(self):
+        try:
+            with open(self._cmd_file(), encoding="utf-8") as f:
+                self.commands = json.load(f)
+        except Exception:
+            self.commands = []
+        for c in self.commands:
+            c.setdefault("label", "")
+            c.setdefault("hex", True)
+            c.setdefault("data", "")
+            c.setdefault("delay_ms", 1000)
+            c.setdefault("loop", True)
+
+    def _save_commands(self):
+        self._sync_rows_to_commands()
+        try:
+            with open(self._cmd_file(), "w", encoding="utf-8") as f:
+                json.dump(self.commands, f, ensure_ascii=False, indent=2)
+            self._emit_monitor(f"命令已保存 ({len(self.commands)} 条) -> commands.json")
+        except Exception as e:
+            self._emit_monitor(f"!! 保存命令失败: {e}")
+
+    # --- 发送 (可被主线程或循环线程调用; 日志经队列回主线程, 保证线程安全) ---
+    def _log_tx(self, msg):
+        self.q.put(("MONMSG", msg))
+
+    def _parse_tx(self, data_str, is_hex, append_crlf=False):
+        if is_hex:
+            hexs = re.sub(r"[\s,]+", "", data_str)
+            if len(hexs) == 0:
+                raise ValueError("空数据")
+            if len(hexs) % 2 != 0:
+                raise ValueError("HEX 位数为奇数")
+            return bytes.fromhex(hexs)
+        b = data_str.encode("utf-8")
+        if append_crlf:
+            b += b"\r\n"
+        return b
+
+    def _tx(self, data_str, is_hex, append_crlf=False):
+        if not (self.ser and self.connected):
+            self._log_tx("!! 未连接, 无法发送")
+            return False
+        try:
+            payload = self._parse_tx(data_str, is_hex, append_crlf)
+        except Exception as e:
+            self._log_tx(f"!! 数据解析失败: {e}  [{data_str}]")
+            return False
+        try:
+            self.ser.write(payload)
+        except Exception as e:
+            self._log_tx(f"!! 发送失败: {e}")
+            return False
+        self._log_tx("PC-TX> " + (payload.hex(" ").upper() if is_hex else data_str))
+        return True
+
+    def _build_send_panel(self, container):
+        def mkbtn(parent, text, cmd, width=6):
+            return tk.Button(parent, text=text, command=cmd, width=width,
+                             bg=BTN_BG, fg=FG_COLOR, activebackground=BTN_ACTIVE,
+                             activeforeground=FG_COLOR, relief=tk.FLAT, bd=0,
+                             highlightthickness=0, cursor="hand2")
+
+        # 自由发送
+        free = tk.Frame(container, bg=PANEL_BG, padx=6, pady=6)
+        free.pack(fill=tk.X)
+        tk.Label(free, text="自由发送:", bg=PANEL_BG, fg=FG_COLOR).pack(side=tk.LEFT)
+        ent = tk.Entry(free, textvariable=self.free_send_var, bg=ENTRY_BG, fg=FG_COLOR,
+                       insertbackground=FG_COLOR, relief=tk.FLAT, highlightthickness=1,
+                       highlightbackground="#555", highlightcolor=SEL_BG)
+        ent.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=4, ipady=2)
+        ent.bind("<Return>", lambda e: self._send_free())
+        tk.Checkbutton(free, text="HEX", variable=self.hex_send_var, fg=FG_COLOR, bg=PANEL_BG,
+                       activebackground=PANEL_BG, activeforeground=FG_COLOR, selectcolor=BTN_BG,
+                       highlightthickness=0, bd=0).pack(side=tk.LEFT, padx=(6, 0))
+        tk.Checkbutton(free, text="加\\r\\n", variable=self.crlf_var, fg=FG_COLOR, bg=PANEL_BG,
+                       activebackground=PANEL_BG, activeforeground=FG_COLOR, selectcolor=BTN_BG,
+                       highlightthickness=0, bd=0).pack(side=tk.LEFT)
+        tk.Button(free, text="发 送", command=self._send_free, width=8,
+                  bg=SEND_BG, fg="white", activebackground=SEND_ACTIVE, activeforeground="white",
+                  relief=tk.FLAT, bd=0, highlightthickness=0, cursor="hand2",
+                  font=("", 11, "bold")).pack(side=tk.LEFT, padx=4, ipady=2)
+
+        # 表头
+        hdr = tk.Frame(container, bg=PANEL_BG, padx=6)
+        hdr.pack(fill=tk.X)
+        for text, w in (("循环", 4), ("HEX", 4), ("数据", 34), ("备注", 14), ("延时ms", 7), ("", 8)):
+            tk.Label(hdr, text=text, bg=PANEL_BG, fg="#aaaaaa", width=w, anchor=tk.W).pack(side=tk.LEFT, padx=1)
+
+        # 可滚动命令表
+        mid = tk.Frame(container, bg=BG_COLOR)
+        mid.pack(fill=tk.BOTH, expand=True, padx=6, pady=2)
+        canvas = tk.Canvas(mid, bg=BG_COLOR, highlightthickness=0)
+        vsb = ttk.Scrollbar(mid, orient="vertical", command=canvas.yview)
+        self.cmd_inner = tk.Frame(canvas, bg=BG_COLOR)
+        self.cmd_inner.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
+        canvas.create_window((0, 0), window=self.cmd_inner, anchor="nw")
+        canvas.configure(yscrollcommand=vsb.set)
+        canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        vsb.pack(side=tk.RIGHT, fill=tk.Y)
+        self._cmd_canvas = canvas
+        canvas.bind_all("<MouseWheel>", self._on_cmd_wheel)
+
+        # 底部控制
+        bottom = tk.Frame(container, bg=PANEL_BG, padx=6, pady=6)
+        bottom.pack(fill=tk.X)
+        mkbtn(bottom, "＋添加", self._add_cmd_row, width=6).pack(side=tk.LEFT)
+        mkbtn(bottom, "保存", self._save_commands, width=6).pack(side=tk.LEFT, padx=4)
+        mkbtn(bottom, "导入ini", self._import_ini, width=7).pack(side=tk.LEFT)
+        self.loop_btn = tk.Button(bottom, text="循环发送", command=self._toggle_loop, width=10,
+                                  bg=LOOP_BG, fg="white", activebackground=LOOP_ACTIVE,
+                                  activeforeground="white", relief=tk.FLAT, bd=0,
+                                  highlightthickness=0, cursor="hand2", font=("", 10, "bold"))
+        self.loop_btn.pack(side=tk.RIGHT)
+        tk.Label(bottom, text="(循环: 按勾选顺序+各自延时反复发)", bg=PANEL_BG,
+                 fg="#888888").pack(side=tk.RIGHT, padx=6)
+
+        # 填充行
+        self.cmd_rows = []
+        for c in self.commands:
+            self._make_row(c)
+
+    def _on_cmd_wheel(self, e):
+        cv = getattr(self, "_cmd_canvas", None)
+        if cv is None or not cv.winfo_exists():
+            return
+        # 仅当指针在命令表区域内才滚动命令表, 否则让日志区正常滚动
+        x, y = cv.winfo_rootx(), cv.winfo_rooty()
+        if x <= e.x_root <= x + cv.winfo_width() and y <= e.y_root <= y + cv.winfo_height():
+            cv.yview_scroll(int(-e.delta / 120), "units")
+            return "break"
+
+    def _make_row(self, c):
+        row = tk.Frame(self.cmd_inner, bg=BG_COLOR)
+        row.pack(fill=tk.X, pady=1)
+        loop_v = tk.BooleanVar(value=bool(c.get("loop", True)))
+        hex_v = tk.BooleanVar(value=bool(c.get("hex", True)))
+        tk.Checkbutton(row, variable=loop_v, bg=BG_COLOR, activebackground=BG_COLOR,
+                       selectcolor=BTN_BG, highlightthickness=0, bd=0, width=3).pack(side=tk.LEFT, padx=1)
+        tk.Checkbutton(row, variable=hex_v, bg=BG_COLOR, activebackground=BG_COLOR,
+                       selectcolor=BTN_BG, highlightthickness=0, bd=0, width=3).pack(side=tk.LEFT, padx=1)
+        data_e = tk.Entry(row, width=34, bg=ENTRY_BG, fg=FG_COLOR, insertbackground=FG_COLOR,
+                          relief=tk.FLAT, highlightthickness=1, highlightbackground="#444")
+        data_e.insert(0, c.get("data", ""))
+        data_e.pack(side=tk.LEFT, padx=1)
+        label_e = tk.Entry(row, width=14, bg=ENTRY_BG, fg=FG_COLOR, insertbackground=FG_COLOR,
+                           relief=tk.FLAT, highlightthickness=1, highlightbackground="#444")
+        label_e.insert(0, c.get("label", ""))
+        label_e.pack(side=tk.LEFT, padx=1)
+        delay_e = tk.Entry(row, width=7, bg=ENTRY_BG, fg=FG_COLOR, insertbackground=FG_COLOR,
+                           relief=tk.FLAT, highlightthickness=1, highlightbackground="#444")
+        delay_e.insert(0, str(c.get("delay_ms", 1000)))
+        delay_e.pack(side=tk.LEFT, padx=1)
+        rd = {"loop": loop_v, "hex": hex_v, "data": data_e, "label": label_e,
+              "delay": delay_e, "frame": row}
+        tk.Button(row, text="发送", width=6, bg=SEND_BG, fg="white", relief=tk.FLAT, bd=0,
+                  activebackground=SEND_ACTIVE, activeforeground="white", cursor="hand2",
+                  font=("", 10, "bold"), command=lambda r=rd: self._send_row(r)).pack(side=tk.LEFT, padx=2)
+        tk.Button(row, text="✕", width=2, bg=BTN_BG, fg="#ff8585", relief=tk.FLAT, bd=0,
+                  activebackground=BTN_ACTIVE, cursor="hand2",
+                  command=lambda r=rd: self._delete_row(r)).pack(side=tk.LEFT)
+        self.cmd_rows.append(rd)
+        return rd
+
+    def _add_cmd_row(self):
+        self._make_row({"label": "", "hex": True, "data": "", "delay_ms": 1000, "loop": False})
+
+    def _delete_row(self, rd):
+        rd["frame"].destroy()
+        if rd in self.cmd_rows:
+            self.cmd_rows.remove(rd)
+
+    def _sync_rows_to_commands(self):
+        if not self.cmd_rows:
+            return
+        cmds = []
+        for r in self.cmd_rows:
+            try:
+                delay = int(r["delay"].get())
+            except ValueError:
+                delay = 1000
+            cmds.append({
+                "label": r["label"].get(),
+                "hex": bool(r["hex"].get()),
+                "data": r["data"].get().strip(),
+                "delay_ms": delay,
+                "loop": bool(r["loop"].get()),
+            })
+        self.commands = cmds
+
+    def _send_free(self):
+        self._tx(self.free_send_var.get(), self.hex_send_var.get(), self.crlf_var.get())
+
+    def _send_row(self, rd):
+        self._tx(rd["data"].get().strip(), bool(rd["hex"].get()))
+
+    def _toggle_loop(self):
+        if self.loop_flag.is_set():
+            self.loop_flag.clear()
+            self.loop_btn.config(text="循环发送")
+        else:
+            self._sync_rows_to_commands()
+            if not (self.ser and self.connected):
+                self._emit_monitor("!! 未连接, 无法循环发送")
+                return
+            self.loop_flag.set()
+            self.loop_btn.config(text="停止循环")
+            threading.Thread(target=self._loop_worker, daemon=True).start()
+
+    def _loop_worker(self):
+        while self.loop_flag.is_set():
+            sent_any = False
+            for c in self.commands:
+                if not self.loop_flag.is_set():
+                    break
+                if not c.get("loop", False) or not c.get("data", "").strip():
+                    continue
+                sent_any = True
+                self._tx(c["data"], c.get("hex", True))
+                end = time.monotonic() + max(0, c.get("delay_ms", 1000)) / 1000.0
+                while time.monotonic() < end and self.loop_flag.is_set():
+                    time.sleep(0.02)
+            if not sent_any:      # 没有勾选任何循环项, 避免空转
+                self._log_tx("!! 无勾选'循环'的命令, 已停止")
+                self.loop_flag.clear()
+                break
+        # 通知主线程复位按钮(勿在工作线程碰tk控件)
+        self.q.put(("LOOPSTOP", None))
+
+    def _import_ini(self):
+        path = filedialog.askopenfilename(
+            title="选择 sscom ini", filetypes=[("ini", "*.ini"), ("all", "*.*")])
+        if not path:
+            return
+        try:
+            raw = open(path, "rb").read()
+            txt = raw.decode("gbk", "replace")
+            meta, data = {}, {}
+            for line in txt.splitlines():
+                m = re.match(r"^N(\d+)=(.*)$", line.strip())
+                if not m:
+                    continue
+                n = int(m.group(1)); rest = m.group(2)
+                if n > 100:
+                    p = rest.split(",", 2)
+                    if len(p) >= 3:
+                        meta[n - 100] = (p[1].strip(), p[2].strip())
+                else:
+                    p = rest.split(",", 1)
+                    if len(p) >= 2:
+                        data[n] = (p[0].strip().upper() == "H", p[1].strip())
+            n_new = 0
+            for idx in sorted(set(meta) & set(data)):
+                label, delay = meta[idx]
+                is_hex, payload = data[idx]
+                if not payload.strip():
+                    continue
+                self._make_row({"label": label, "hex": is_hex, "data": payload,
+                                "delay_ms": int(delay) if delay.isdigit() else 1000, "loop": True})
+                n_new += 1
+            self._emit_monitor(f"从 ini 导入 {n_new} 条命令 (记得点'保存')")
+        except Exception as e:
+            self._emit_monitor(f"!! 导入 ini 失败: {e}")
 
 
 if __name__ == "__main__":
