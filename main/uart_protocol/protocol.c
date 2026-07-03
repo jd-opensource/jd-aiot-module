@@ -22,6 +22,8 @@
 #include "uart_factory.h"
 #include "ota.h"
 
+#include "prox_wakeup_mic.h"
+
 #define UART_PROTOCOL_DELAY_TIME        (1000)
 
 extern bool get_chat_status();
@@ -140,10 +142,11 @@ protocol_read_pid_exit:
     do { \
         if (offset > len) { \
             payload[0] = 0xFF; \
-            goto protocol_write_pid_exit; \
+            goto protocol_exit; \
         } \
     } while(0)
 
+#define default_write 1    
 void protocol_write_pid(uint8_t *data, uint16_t len, void *user_data)
 {
     char *tmp = NULL;
@@ -162,7 +165,7 @@ void protocol_write_pid(uint8_t *data, uint16_t len, void *user_data)
     if ( !tmp ) {
         joyinside_log_err("OOM at alloc read_pid tmp string");
         payload[0] = 0xFF;
-        goto protocol_write_pid_exit;
+        goto protocol_exit;
     }
     memset(tmp, 0x00, TMP_STR_SIZE_MAX * 4);
 
@@ -209,11 +212,9 @@ void protocol_write_pid(uint8_t *data, uint16_t len, void *user_data)
         if (set_info_by_key(JOYINSIDE_KV_DEV_PID, (char *)&pid, sizeof(pid)) != JOYINSIDE_ERR_OK) {
             joyinside_log_err("Save pid error.");
             payload[0] = 0xFF;
-            goto protocol_write_pid_exit;
+            goto protocol_exit;
         }
     }
-    
-    #define default_write 1
 
     _need_write = default_write;
     memset(tmp, 0x00, TMP_STR_SIZE_MAX);
@@ -228,7 +229,7 @@ void protocol_write_pid(uint8_t *data, uint16_t len, void *user_data)
         if (set_info_by_key(JOYINSIDE_KV_JOYINSIDE_APPID, tmp, strlen(tmp)) != JOYINSIDE_OK) {
             joyinside_log_err("Save appid error.");
             payload[0] = 0xFF;
-            goto protocol_write_pid_exit;
+            goto protocol_exit;
         }
     }
 
@@ -243,7 +244,7 @@ void protocol_write_pid(uint8_t *data, uint16_t len, void *user_data)
         if (set_info_by_key(JOYINSIDE_KV_JOYINSIDE_ACCESSKEY_ID, accesskey_id, accesskey_id_len) != JOYINSIDE_OK) {
             joyinside_log_err("Save accesskey_id error.");
             payload[0] = 0xFF;
-            goto protocol_write_pid_exit;
+            goto protocol_exit;
         }
     }
 
@@ -258,7 +259,7 @@ void protocol_write_pid(uint8_t *data, uint16_t len, void *user_data)
         if (set_info_by_key(JOYINSIDE_KV_JOYINSIDE_ACCESSKEY_SECERT, accesskey_secert, accesskey_secert_len) != JOYINSIDE_OK) {
             joyinside_log_err("Save accesskey_secert error.");
             payload[0] = 0xFF;
-            goto protocol_write_pid_exit;
+            goto protocol_exit;
         }
     }
 
@@ -273,7 +274,7 @@ void protocol_write_pid(uint8_t *data, uint16_t len, void *user_data)
         if (set_info_by_key(JOYINSIDE_KV_JOYINSIDE_VENDORID, vendor_id, vendor_id_len) != JOYINSIDE_OK) {
             joyinside_log_err("Save vendor_id error.");
             payload[0] = 0xFF;
-            goto protocol_write_pid_exit;
+            goto protocol_exit;
         }
     }
 
@@ -289,7 +290,7 @@ void protocol_write_pid(uint8_t *data, uint16_t len, void *user_data)
                 (char *)&feature_vesrion, sizeof(feature_vesrion)) != JOYINSIDE_OK) {
             joyinside_log_err("Save feature_vesrion error.");
             payload[0] = 0xFF;
-            goto protocol_write_pid_exit;
+            goto protocol_exit;
         }
     }
     
@@ -305,11 +306,11 @@ void protocol_write_pid(uint8_t *data, uint16_t len, void *user_data)
                 (char *)&model_id, sizeof(model_id)) != JOYINSIDE_OK) {
             joyinside_log_err("Save model_id error.");
             payload[0] = 0xFF;
-            goto protocol_write_pid_exit;
+            goto protocol_exit;
         }
     }
 
-protocol_write_pid_exit:
+protocol_exit:
 
     if (payload[0] == 0xFF) {
         joyinside_kv_del(JOYINSIDE_KV_DEV_MODEL_ID);
@@ -677,6 +678,109 @@ protocol_read_ota_start_exit:
     uart_protocol_xmodem_send(PROTOCOL_CMD_READ_OTA_START_RSP, payload, send_offset);
 }
 
+void protocol_conf_voice(uint8_t *data, uint16_t len, void *user_data)
+{
+    uint8_t payload[1] = {0x00};
+
+    uint16_t offset = 0;
+    uint8_t gain = data[offset++];
+    OFFSET_CHECK(offset, len);
+
+    int32_t spk = READ_I32_BE(&data[offset]);
+    offset += 4;
+    OFFSET_CHECK(offset, len);
+
+    uint8_t type = data[offset++];
+    OFFSET_CHECK(offset, len);
+
+    int32_t param1 = READ_I32_BE(&data[offset]);
+    offset += 4;
+    OFFSET_CHECK(offset, len);
+
+    int32_t param2 = READ_I32_BE(&data[offset]);
+    offset += 4;
+    OFFSET_CHECK(offset, len);
+
+    int32_t param3 = READ_I32_BE(&data[offset]);
+    offset += 4;
+    OFFSET_CHECK(offset, len);
+
+    joyinside_log_debug("conf voice: gain:%d, spk:%0.2f, type:%d, p1:%d, p2:%0.2f, p3:%0.2f\n", 
+                        gain, GET_FLOAT(spk), type, param1, GET_FLOAT(param2), GET_FLOAT(param3));
+
+    uint8_t func_type = 0, need_write = 1;
+    int ret = get_info_by_key(JOYINSDIE_KV_RMS_FUNC_TYPE, (char *)&func_type, sizeof(func_type));
+    if (ret == JOYINSIDE_OK && func_type == type) {
+        need_write = 0;
+    }
+    if (need_write) {
+        if (set_info_by_key(JOYINSDIE_KV_RMS_FUNC_TYPE, (char *)&type, sizeof(type)) != JOYINSIDE_ERR_OK) {
+            joyinside_log_err("Save func_type error.");
+            payload[0] = 0xFF;
+            goto protocol_exit;
+        }
+    }
+
+    need_write = default_write;
+    int32_t p1 = 0;
+    ret = get_info_by_key(JOYINSDIE_KV_RMS_PARAM1, (char *)&p1, sizeof(p1));
+    if (ret == JOYINSIDE_OK && p1 == param1) {
+        need_write = 0;
+    }
+    if (need_write) {
+        if (set_info_by_key(JOYINSDIE_KV_RMS_PARAM1, (char *)&param1, sizeof(param1)) != JOYINSIDE_ERR_OK) {
+            joyinside_log_err("Save param1 error.");
+            payload[0] = 0xFF;
+            goto protocol_exit;
+        }
+    }
+
+    need_write = default_write;
+    int32_t p2 = 0;
+    ret = get_info_by_key(JOYINSDIE_KV_RMS_PARAM2, (char *)&p2, sizeof(p2));
+    if (ret == JOYINSIDE_OK && p2 == param2) {
+        need_write = 0;
+    }
+    if (need_write) {
+        if (set_info_by_key(JOYINSDIE_KV_RMS_PARAM2, (char *)&param2, sizeof(param2)) != JOYINSIDE_ERR_OK) {
+            joyinside_log_err("Save param2 error.");
+            payload[0] = 0xFF;
+            goto protocol_exit;
+        }
+    }
+
+    need_write = default_write;
+    int32_t p3 = 0;
+    ret = get_info_by_key(JOYINSDIE_KV_RMS_PARAM3, (char *)&p3, sizeof(p3));
+    if (ret == JOYINSIDE_OK && p3 == param3) {
+        need_write = 0;
+    }
+    if (need_write) {
+        if (set_info_by_key(JOYINSDIE_KV_RMS_PARAM3, (char *)&param3, sizeof(param3)) != JOYINSIDE_ERR_OK) {
+            joyinside_log_err("Save param3 error.");
+            payload[0] = 0xFF;
+            goto protocol_exit;
+        }
+    }
+
+protocol_exit:
+
+    if (payload[0] == 0) {
+        prox_wakeup_rms_params params;
+        params.fcun_type = type;
+        params.param1 = param1 * 1.0;
+        params.param2 = GET_FLOAT(param2);
+        params.param3 = GET_FLOAT(param3);
+        prox_wakeup_mic_set_rms_params(&params);
+    } else {
+        joyinside_kv_del(JOYINSDIE_KV_RMS_FUNC_TYPE);
+        joyinside_kv_del(JOYINSDIE_KV_RMS_PARAM1);
+        joyinside_kv_del(JOYINSDIE_KV_RMS_PARAM2);
+        joyinside_kv_del(JOYINSDIE_KV_RMS_PARAM3);
+    }
+
+    uart_protocol_raw_send(PROTOCOL_CMD_CONF_VOICE_RSP, payload, 1);
+}
 
 typedef void (*protocol_callback_t)(uint8_t *data, uint16_t len, void *user_data);
 
@@ -705,6 +809,7 @@ const static  protocol_msg_process_t protocol_msg_process_table[] = {
     {PROTOCOL_CMD_TONE_SET_REQ,             PROTOCOL_CMD_TONE_SET_RSP,              NULL,                       protocol_write_local_tone       },
     {PROTOCOL_CMD_DIALOGUE_STATUS_REQ,      PROTOCOL_CMD_DIALOGUE_STATUS_RSP,       NULL,                       protocol_read_local_dialogue    },
     {PROTOCOL_CMD_AUDIO_INTERUPTION_REQ,    PROTOCOL_CMD_AUDIO_INTERUPTION_RSP,     NULL,                       protocol_inter_local_dialogue   },
+    {PROTOCOL_CMD_CONF_VOICE_REQ,           PROTOCOL_CMD_CONF_VOICE_RSP,            NULL,                       protocol_conf_voice             },
 
     {PROTOCOL_CMD_AUDIO_MIC_ENABLE_REQ,     PROTOCOL_CMD_AUDIO_MIC_ENABLE_RSP,      NULL,                       protocol_audio_enable},
     {PROTOCOL_CMD_AUDIO_STOP_REQ,           PROTOCOL_CMD_AUDIO_STOP_RSP,            NULL,                       protocol_audio_stop},
