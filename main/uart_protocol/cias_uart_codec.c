@@ -487,41 +487,50 @@ void cias_send_play_data_end(void)
     xSemaphoreGive(_g.play_mutex);
 }
 
-// 产测放音: mode 0=停止(发END+切回MP3解码+复位) / 1=播1kHz正弦 / 2=播静音(测底噪)。
-// 靠 US673 GET 拉取现场生成PCM(见 play_serve_get_locked 的 factory 分支), 持续发声直到收到停止指令;
-// 放音期间 WAKE_UP 被屏蔽(见 cias_command_handler), 纯发声不被唤醒打断。产测态设备不在对话, 与云播放互斥。
+// 向US673下发就绪探针 + 编解码配置。开机 与 产测退出断电重启后 复用, 保证配置一致。
+// 先GET_VERSION探就绪(US673从不发0x0601), 收到0x0516响应或1.5s超时后再设MP3解码/OPUS编码 + 复位残留VAD。
+static void cias_us673_config_after_ready(void)
+{
+    xSemaphoreTake(_g.audio_ready_sem, 0);   // 排掉可能的陈旧就绪信号, 确保等的是本次GET_VERSION响应
+    cias_message_send(BYLE_CODEC_CIAS_GET_VERSION, DEF_FILL, 0, NULL);
+    if (xSemaphoreTake(_g.audio_ready_sem, pdMS_TO_TICKS(1500)) != pdTRUE)
+        joyinside_log_warn("<CIAS> US673 未在1.5s内响应版本查询, 仍继续下发配置");
+    uint32_t dec = CIAS_DEC_TYPE_MP3;
+    cias_message_send(BYLE_CODEC_SET_DEC_TYPE, DEF_FILL, 4, (uint8_t *)&dec);
+    uint32_t enc = CIAS_ENC_TYPE_OPUS;
+    cias_message_send(BYLE_CODEC_SET_ENC_TYPE, DEF_FILL, 4, (uint8_t *)&enc);
+    if (!us673_ota_is_running())
+        cias_message_send(BYLE_CODEC_EXIT_WAKE_UP, DEF_FILL, 0, NULL);
+}
+
+// 产测放音: mode 0=停止(断电重启US673彻底收尾) / 1=播1kHz正弦 / 2=播静音(测底噪) / 3=MIC->SPK回环。
+// 放音/回环靠 US673 GET 拉取现场应答PCM(见 play_serve_get_locked 的 factory 分支), 持续到收到停止;
+// 放音期间 WAKE_UP 被屏蔽(见 cias_command_handler)。产测态设备不在对话, 与云播放互斥。
 void cias_factory_audio(int mode)
 {
-    xSemaphoreTake(_g.play_mutex, portMAX_DELAY);
     if (mode == FACTORY_TONE_OFF) {
-        bool was_on       = (_g.factory_tone != FACTORY_TONE_OFF);
-        bool was_loopback = (_g.factory_tone == FACTORY_LOOPBACK);
+        // 停止: 复位本地状态后直接断电重启US673。US673无干净的停止命令(END仅在其解码缓冲恰好为空时
+        // 才关解码器, 回环/放音时通常非空 → 解码器卡在PCM态致后续无声), 断电重启是唯一可靠的收尾方式。
+        xSemaphoreTake(_g.play_mutex, portMAX_DELAY);
         _g.factory_tone  = FACTORY_TONE_OFF;
         _g.factory_phase = 0;
         _g.play          = PLAY_IDLE;
         _g.play_started  = false;
         _g.cloud.parked_get = false;
         play_ring_reset();
-        if (was_loopback)
-            cias_message_send(BYLE_CODEC_EXIT_WAKE_UP, DEF_FILL, 0, NULL);    // 停MIC采集
-        if (was_on)
-            cias_message_send(BYLE_CODEC_PLAY_DATA_END, DEF_FILL, 0, NULL);   // 通知US673结束本次PCM播放
-        // 切回MP3解码; 发满12字节令 sr/br 归零, 使US673改用MP3流自带采样率(不残留PCM的16000)。
-        uint8_t cfg[12] = {0};
-        uint32_t dec = CIAS_DEC_TYPE_MP3;
-        memcpy(cfg, &dec, 4);
-        cias_message_send(BYLE_CODEC_SET_DEC_TYPE, DEF_FILL, sizeof(cfg), cfg);
-        if (was_loopback) {                                                   // 回环用过PCM编码, 恢复opus
-            memset(cfg, 0, sizeof(cfg));
-            uint32_t enc = CIAS_ENC_TYPE_OPUS;
-            memcpy(cfg, &enc, 4);
-            cias_message_send(BYLE_CODEC_SET_ENC_TYPE, DEF_FILL, sizeof(cfg), cfg);
-        }
-        xSemaphoreGive(_g.play_mutex);
-        joyinside_log_info("<CIAS> 产测放音/回环停止, 恢复MP3解码");
+        xSemaphoreGive(_g.play_mutex);   // 放锁再做耗时的断电重启, 不长时间占用play_mutex
+
+        joyinside_log_info("<CIAS> 产测退出: 断电重启US673");
+        cias_us673_power_off();
+        vTaskDelay(pdMS_TO_TICKS(300));
+        cias_us673_power_on();
+        vTaskDelay(pdMS_TO_TICKS(500));           // 等US673上电启动
+        cias_us673_config_after_ready();          // 重新握手+下发MP3/OPUS配置, 回到正常态
+        joyinside_log_info("<CIAS> 产测退出: US673已重启并恢复配置");
         return;
     }
 
+    xSemaphoreTake(_g.play_mutex, portMAX_DELAY);
     // 通用启动: 复位 + 喇叭切PCM解码(16kHz/16bit/单声道)
     _g.factory_phase = 0;
     _g.play          = PLAY_IDLE;   // 不占用云态; GET 由 factory 分支直接服务
@@ -1227,27 +1236,9 @@ void cias_uart_codec_init(void)
     xTaskCreatePinnedToCore(cias_prompt_task, "cias_prompt", 4096, NULL, 6, &_g.prompt_task, tskNO_AFFINITY);
 
     joyinside_log_info("<CIAS> init OK (UART2, 1Mbps)");
-    // US673 从不主动发 SYS_READY(0x0601), 干等它必然白白超时(实测每次开机停满3s)。改用 GET_VERSION
-    // 往返做就绪探针: 先发版本查询, 收到响应(0x0516, 见RX case 里给 audio_ready_sem)即认为 US673
-    // 在线可收命令; 短超时兜底, 超时也照常下发配置(US673 UART 通常早已就绪)。
-    cias_message_send(BYLE_CODEC_CIAS_GET_VERSION, DEF_FILL, 0, NULL);
-    // happy path: US673 通常几十ms即回0x0516放行; 超时上限放宽到1.5s以覆盖冷启动上电较慢的量产件
-    // (仍远优于原干等3s), 超时也照常下发配置(US673 UART 若已就绪则正常, 否则本轮配置丢失待下次)。
-    if (xSemaphoreTake(_g.audio_ready_sem, pdMS_TO_TICKS(1500)) != pdTRUE)
-        joyinside_log_warn("<CIAS> US673 未在1.5s内响应版本查询, 仍继续下发配置");
-
-    uint32_t dec = CIAS_DEC_TYPE_MP3;
-    cias_message_send(BYLE_CODEC_SET_DEC_TYPE, DEF_FILL, 4, (uint8_t *)&dec);
-    uint32_t enc = CIAS_ENC_TYPE_OPUS;
-    cias_message_send(BYLE_CODEC_SET_ENC_TYPE, DEF_FILL, 4, (uint8_t *)&enc);
-    // 复位US673残留唤醒/VAD: US673是独立MCU, 我方(ESP32)单独复位重启时它不复位, 之前若处于
-    // 开麦态(vad_start_flag=1)会跨重启继续上传PCM(其VAD自动超时停止在US673侧被注释掉了),
-    // 表现为无唤醒却自动对话。开机握手后主动发一次EXIT_WAKE_UP把US673拉回idle。
-    // 仅开机发这一次(不放连接/重连回调: 会话中途重连时chat_status为真、用户可能正说话, 发它会
-    // 杀掉合法录音)。US673空闲收到直接return, 幂等安全。OTA期间不发, 避免与OTA数据帧抢UART。
-    if (!us673_ota_is_running()) {
-        cias_message_send(BYLE_CODEC_EXIT_WAKE_UP, DEF_FILL, 0, NULL);
-    }
+    // US673 从不主动发 SYS_READY(0x0601), 干等它必然白白超时(实测每次开机停满3s)。用 GET_VERSION 往返
+    // 探就绪 + 下发MP3解码/OPUS编码 + 复位残留VAD, 统一走 cias_us673_config_after_ready(与产测退出重启复用)。
+    cias_us673_config_after_ready();
     return;
 
 fail:
