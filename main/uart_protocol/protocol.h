@@ -133,6 +133,10 @@
 #define PROTOCOL_CMD_FACTORY_RAPID_TEST_CMD         (0x0F05)
 #define PROTOCOL_CMD_FACTORY_RAPID_TEST_CMD_RSP     (0x8F05)
 
+// 产测放音: payload[0] = 0停止(切回MP3) / 1播1kHz信号 / 2播静音(测底噪) / 3=MIC->SPK回环
+#define PROTOCOL_CMD_FACTORY_AUDIO_TEST             (0x0F06)
+#define PROTOCOL_CMD_FACTORY_AUDIO_TEST_RSP         (0x8F06)
+
 
 void protocol_async_process(uint16_t action_id, uint8_t *payload, uint16_t payload_len, void *user_data);
 

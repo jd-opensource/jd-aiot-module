@@ -70,6 +70,13 @@
 // US673编解码类型(init时各设一次): 下行mp3解码 / 上行opus编码
 #define CIAS_DEC_TYPE_MP3       0x00000001
 #define CIAS_ENC_TYPE_OPUS      0x00100000
+#define CIAS_DEC_TYPE_PCM       0x00000100   // AUDIO_CODING_PCM (US673 audio_base.h): 产测放音用
+
+// 产测放音模式(cias_factory_audio)
+#define FACTORY_TONE_OFF        0
+#define FACTORY_TONE_1KHZ       1
+#define FACTORY_TONE_SILENCE    2
+#define FACTORY_LOOPBACK        3   // MIC->SPK 回环(纯PCM直通)
 
 // 统一播放状态机: 取代原 play_owner(NONE/CLOUD/PROMPT) 与 prompt_state
 // (IDLE/STOPPING/FEEDING/DRAINING) 的隐式交叉积。三个 PROMPT_* 状态连续排列在末尾,
@@ -129,6 +136,8 @@ static struct {
         bool reported;                  // 已报过"挂死"告警(避免刷屏), 收到 0x020d 清零
     } hang;
     esp_timer_handle_t drain_wdt;       // 云态发END后等0x020d的兜底看门狗(单次): 超时判US673播放挂死并本地复位本轮
+    int factory_tone;                   // 产测放音: 0=off/1=1kHz/2=静音; 置位期间GET由factory分支生成PCM且屏蔽唤醒
+    int factory_phase;                  // 1kHz正弦查表相位(0..15), 跨包连续
     // ══════════════════════════════════════════════════════════════════════
 
     // ── 提示音 mp3 缓冲 ── play_mutex 保护 len/read; buf 内容由"串行播放+状态"保序(见 prompt_task)
@@ -324,9 +333,45 @@ static void drain_wdt_disarm(void)        // 收到0x020d / 打断 / 唤醒复�
 // (如刚被唤醒重置成IDLE)而被丢。有未决GET且当前音源(提示音/云环形缓冲)有数据就发RECV并清位;
 // 云已下发完且播空则发END收尾; 当前无音源可喂(IDLE/STOP/DRAIN/欠载)则保留标志, 待数据就绪
 // (cias_send_play_data写入云数据 / US673下次重试GET落到FEED)再喂。须持 play_mutex 调用。
+// 产测放音: 1kHz正弦(16kHz/16bit/单声道, 恰好16样点/周期)一周期查表; 相位跨包连续, 静音填0。
+static const int16_t FACTORY_SINE_1K_16K[16] = {
+    0, 6123, 11314, 14782, 16000, 14782, 11314, 6123,
+    0, -6123, -11314, -14782, -16000, -14782, -11314, -6123,
+};
+static int factory_fill_pcm(uint8_t *buf, int cap)   // 生成一包PCM, 返回字节数
+{
+    int nsamp = cap / 2;
+    int16_t *s = (int16_t *)buf;
+    if (_g.factory_tone == FACTORY_TONE_SILENCE) {
+        memset(buf, 0, nsamp * 2);
+    } else {
+        for (int i = 0; i < nsamp; i++) {
+            s[i] = FACTORY_SINE_1K_16K[_g.factory_phase];
+            _g.factory_phase = (_g.factory_phase + 1) & 15;
+        }
+    }
+    return nsamp * 2;
+}
+
 static void play_serve_get_locked(void)
 {
     if (!_g.cloud.parked_get) return;
+    // 产测放音/回环: 每个GET现场应答一包PCM, US673持续拉取即持续发声; 与云播放通路互斥。
+    if (_g.factory_tone == FACTORY_LOOPBACK) {
+        // MIC->SPK 回环: 从ring读出MIC回灌的PCM喂喇叭; ring空(MIC欠载)则保留parked_get待数据到再服务。
+        int n = play_ring_read(_g.send_scratch, CIAS_MAX_DATA_LEN);
+        if (n > 0) {
+            _g.cloud.parked_get = false;
+            cias_message_send(BYLE_CODEC_PLAY_DATA_RECV, MP3_FILL, n, _g.send_scratch);
+        }
+        return;
+    }
+    if (_g.factory_tone) {   // 1kHz / 静音: 现场生成
+        int n = factory_fill_pcm(_g.send_scratch, CIAS_MAX_DATA_LEN);
+        _g.cloud.parked_get = false;
+        cias_message_send(BYLE_CODEC_PLAY_DATA_RECV, MP3_FILL, n, _g.send_scratch);
+        return;
+    }
     // US673 固件恒请求 1024 字节(见 byle get_play_data 固定发 dta=0x00000400), 故不解析其请求长度,
     // 一律按单帧上限 CIAS_MAX_DATA_LEN 截断发送。提示音末包不超发由下面 send_len=min(remain,req) 保证。
     // ★契约: 若 US673 改为下发可变请求长度(<1024), 需恢复在 play_on_data_get 里解析并按其上限发送。
@@ -440,6 +485,76 @@ void cias_send_play_data_end(void)
     if (send_end)
         cias_message_send(BYLE_CODEC_PLAY_DATA_END, DEF_FILL, 0, NULL);
     xSemaphoreGive(_g.play_mutex);
+}
+
+// 产测放音: mode 0=停止(发END+切回MP3解码+复位) / 1=播1kHz正弦 / 2=播静音(测底噪)。
+// 靠 US673 GET 拉取现场生成PCM(见 play_serve_get_locked 的 factory 分支), 持续发声直到收到停止指令;
+// 放音期间 WAKE_UP 被屏蔽(见 cias_command_handler), 纯发声不被唤醒打断。产测态设备不在对话, 与云播放互斥。
+void cias_factory_audio(int mode)
+{
+    xSemaphoreTake(_g.play_mutex, portMAX_DELAY);
+    if (mode == FACTORY_TONE_OFF) {
+        bool was_on       = (_g.factory_tone != FACTORY_TONE_OFF);
+        bool was_loopback = (_g.factory_tone == FACTORY_LOOPBACK);
+        _g.factory_tone  = FACTORY_TONE_OFF;
+        _g.factory_phase = 0;
+        _g.play          = PLAY_IDLE;
+        _g.play_started  = false;
+        _g.cloud.parked_get = false;
+        play_ring_reset();
+        if (was_loopback)
+            cias_message_send(BYLE_CODEC_EXIT_WAKE_UP, DEF_FILL, 0, NULL);    // 停MIC采集
+        if (was_on)
+            cias_message_send(BYLE_CODEC_PLAY_DATA_END, DEF_FILL, 0, NULL);   // 通知US673结束本次PCM播放
+        // 切回MP3解码; 发满12字节令 sr/br 归零, 使US673改用MP3流自带采样率(不残留PCM的16000)。
+        uint8_t cfg[12] = {0};
+        uint32_t dec = CIAS_DEC_TYPE_MP3;
+        memcpy(cfg, &dec, 4);
+        cias_message_send(BYLE_CODEC_SET_DEC_TYPE, DEF_FILL, sizeof(cfg), cfg);
+        if (was_loopback) {                                                   // 回环用过PCM编码, 恢复opus
+            memset(cfg, 0, sizeof(cfg));
+            uint32_t enc = CIAS_ENC_TYPE_OPUS;
+            memcpy(cfg, &enc, 4);
+            cias_message_send(BYLE_CODEC_SET_ENC_TYPE, DEF_FILL, sizeof(cfg), cfg);
+        }
+        xSemaphoreGive(_g.play_mutex);
+        joyinside_log_info("<CIAS> 产测放音/回环停止, 恢复MP3解码");
+        return;
+    }
+
+    // 通用启动: 复位 + 喇叭切PCM解码(16kHz/16bit/单声道)
+    _g.factory_phase = 0;
+    _g.play          = PLAY_IDLE;   // 不占用云态; GET 由 factory 分支直接服务
+    _g.play_started  = false;
+    _g.cloud.parked_get = false;
+    play_ring_reset();
+    uint8_t cfg[12] = {0};
+    uint32_t pcm = CIAS_DEC_TYPE_PCM;
+    uint32_t sr  = 16000;
+    memcpy(cfg,     &pcm, 4);
+    memcpy(cfg + 4, &sr,  4);       // bit_rate 保持0: US673 PCM 按16bit单声道
+    cias_message_send(BYLE_CODEC_SET_DEC_TYPE, DEF_FILL, sizeof(cfg), cfg);
+
+    if (mode == FACTORY_LOOPBACK) {
+        // MIC->SPK 回环: MIC也切PCM编码(PCM_MIDDLE携带原始PCM), 发0x0114启动MIC采集(不经KWS唤醒),
+        // 发START让喇叭拉取。MIC上来的PCM在PCM_MIDDLE处写入ring, 喇叭GET时从ring读出回放。
+        _g.factory_tone = FACTORY_LOOPBACK;
+        memset(cfg, 0, sizeof(cfg));
+        memcpy(cfg,     &pcm, 4);
+        memcpy(cfg + 4, &sr,  4);
+        cias_message_send(BYLE_CODEC_SET_ENC_TYPE, DEF_FILL, sizeof(cfg), cfg);
+        cias_message_send(BYLE_CODEC_SET_ENTER_WAKE_UP, DEF_FILL, 0, NULL);   // 启动MIC采集
+        cias_message_send(BYLE_CODEC_NET_PLAY_START_CODEC, DEF_FILL, 0, NULL);
+        xSemaphoreGive(_g.play_mutex);
+        joyinside_log_info("<CIAS> 产测 MIC->SPK 回环启动");
+        return;
+    }
+
+    // 1kHz / 静音
+    _g.factory_tone = (mode == FACTORY_TONE_SILENCE) ? FACTORY_TONE_SILENCE : FACTORY_TONE_1KHZ;
+    cias_message_send(BYLE_CODEC_NET_PLAY_START_CODEC, DEF_FILL, 0, NULL);
+    xSemaphoreGive(_g.play_mutex);
+    joyinside_log_info("<CIAS> 产测放音启动: %s", _g.factory_tone == FACTORY_TONE_1KHZ ? "1kHz" : "静音");
 }
 
 void cias_play_data_reset(void)
@@ -756,7 +871,7 @@ static void play_on_data_get(void)
     // 观察日志: GET 落在 IDLE(我方认为无播放、US673 却来拉数据)——通常是唤醒/打断复位与播放
     // 启动的竞态。现已"记下待喂"而非丢弃; 保留此行用于观察"没声音"类问题是否复发及GET落点。
     // (DRAIN 态的在途 GET 是收尾后的正常重试, 不打印, 免刷屏。)
-    if (_g.play == PLAY_IDLE)
+    if (_g.play == PLAY_IDLE && !_g.factory_tone)
         joyinside_log_warn("<CIAS> RX GET 落在IDLE(已记下待喂, 非丢弃)");
     // 统一出口: 当前音源有数据就喂并清位, 否则保留parked_get待数据就绪再喂。
     play_serve_get_locked();
@@ -872,6 +987,13 @@ static void cias_command_handler(uint16_t cmd, const uint8_t *data, uint16_t len
 
     switch (cmd) {
     case BYLE_CODEC_WAKE_UP: {
+        // 产测放音期间屏蔽唤醒: 放音(1kHz/静音)顺带回EXIT_WAKE_UP让US673别录音;
+        // 回环(3)必须保持MIC采集, 不能发EXIT_WAKE_UP(会停MIC), 忽略唤醒即可。
+        if (_g.factory_tone) {
+            if (_g.factory_tone != FACTORY_LOOPBACK)
+                cias_message_send(BYLE_CODEC_EXIT_WAKE_UP, DEF_FILL, 0, NULL);
+            break;
+        }
         // US673 OTA 进行中: 忽略唤醒, 不连云、不播提示音, 避免播放控制帧(0x0217/START/RECV)
         // 与 OTA 数据帧抢占同一条 UART 干扰固件接收。此时也不回 EXIT_WAKE_UP(同样是 UART 流量),
         // 静默丢弃即可; OTA 期间 US673 正常也不应上报唤醒。
@@ -892,6 +1014,15 @@ static void cias_command_handler(uint16_t cmd, const uint8_t *data, uint16_t len
         cias_encode_data_reset();
         break;
     case BYLE_CODEC_PCM_MIDDLE: {
+        // MIC->SPK 回环: 把MIC上来的原始PCM写入播放ring, 喇叭GET时从ring读出回放(见play_serve_get_locked)。
+        // 放最前, 绕过下面的"未唤醒不上行"门控与opus长度限制(回环是纯PCM直通, 不走云上行)。
+        if (_g.factory_tone == FACTORY_LOOPBACK) {
+            xSemaphoreTake(_g.play_mutex, portMAX_DELAY);
+            play_ring_write(data, len);
+            play_serve_get_locked();   // 有待应答的GET则立即回灌
+            xSemaphoreGive(_g.play_mutex);
+            break;
+        }
         if (len > ENCODE_DATA_MAX_LEN) break;
         // 未进入唤醒会话(chat_status=false)即丢弃上行, 不入队不上云。兜底"US673开麦态跨ESP32
         // 重启残留"等异常: 我方复位而US673未复位时它会持续上传PCM, 若照发会导致云端在无唤醒
