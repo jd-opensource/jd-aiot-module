@@ -226,12 +226,14 @@ static void uart_factory_rapid_test_cmd_rsp(int rssi)
 void uart_factory_audio_test(uint8_t *payload, uint16_t payload_len, void *user_data)
 {
     uint8_t mode = (payload != NULL && payload_len >= 1) ? payload[0] : 0;
-    uint8_t rsp  = 0x00;   // 0 = OK
     if (mode > 3) {
+        uint8_t rsp = 0x01;
         joyinside_log_err("Invalid factory audio mode: %d", mode);
-        rsp = 0x01;
-    } else {
-        cias_factory_audio(mode);
+        uart_protocol_raw_send(PROTOCOL_CMD_FACTORY_AUDIO_TEST_RSP, &rsp, sizeof(rsp));
+        return;
     }
+    // 先回OK再执行: mode=0会断电重启US673(阻塞~1-2s), 先应答避免产测端等RSP超时。
+    uint8_t rsp = 0x00;
     uart_protocol_raw_send(PROTOCOL_CMD_FACTORY_AUDIO_TEST_RSP, &rsp, sizeof(rsp));
+    cias_factory_audio(mode);
 }
