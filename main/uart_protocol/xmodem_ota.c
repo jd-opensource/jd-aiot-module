@@ -233,7 +233,7 @@ int xmodem_ota_start_at_protocol(void *user_data)
     PAYLOAD_SET_UINT32(payload, offset, param->crc32);
 
     memcpy((payload + offset), param->md5, XMODEM_OTA_MD5_MAX_LEN);
-    offset += str_len;
+    offset += XMODEM_OTA_MD5_MAX_LEN;
 
     uart_protocol_send(PROTOCOL_CMD_WRITE_OTA_START,
                         PROTOCOL_CMD_WRITE_OTA_START_RSP,
