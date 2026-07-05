@@ -201,7 +201,7 @@ static int property_value_set(uint8_t type, uint8_t *payload, xiot_prop_val_t *v
     case UART_XIOT_FORMAT_STRING:
         val->type = XIOT_PROPERTY_TYPE_STRING;
         uint8_t len = payload[0];
-        // val->s = heap_caps_malloc(len + 1, MALLOC_CAPS_8BIT);
+        // val->s = malloc(len + 1);
         val->s = malloc(len + 1);
         memset(val->s, 0, len + 1);
         if (!val->s) return -1;
@@ -1075,7 +1075,7 @@ void protocol_invoke_action_rsp_cb(uint8_t *payload, uint16_t payload_len, void 
             uint8_t type = payload[offset++];
             uint16_t used_len = 0;
             results.action.args[i].val_cnt = 1;
-            results.action.args[i].vals = heap_caps_malloc(sizeof(xiot_prop_val_t), MALLOC_CAP_SPIRAM);
+            results.action.args[i].vals = malloc(sizeof(xiot_prop_val_t));
             property_value_set(type, &payload[offset], &results.action.args[i].vals[0], &used_len);
             offset += used_len;
         }

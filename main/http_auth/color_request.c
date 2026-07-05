@@ -319,7 +319,7 @@ hal_err_t color_request(color_params_t *params)
 
 color_request_end:
     if (url) {
-        heap_caps_free(url);
+        free(url);
     }
 
     if (sign) {
@@ -327,7 +327,7 @@ color_request_end:
     }
 
     if (buff) {
-        heap_caps_free(buff);
+        free(buff);
     }
 
     return ret;

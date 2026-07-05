@@ -255,7 +255,7 @@ static int request_public_config(char *url, char **devcert_url)
 
 request_public_config_end:
     if (_t_url) {
-        heap_caps_free(_t_url);
+        free(_t_url);
     }
 
     return ret;

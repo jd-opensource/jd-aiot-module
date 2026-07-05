@@ -522,7 +522,7 @@ void protocol_read_ota_start(uint8_t *data, uint16_t len, void *user_data)
     memcpy(version, &data[1], version_len - 1);
 
     
-    param = heap_caps_malloc(sizeof(xiot_ota_param_t), MALLOC_CAP_SPIRAM);
+    param = malloc(sizeof(xiot_ota_param_t));
     memset(param, 0x00, sizeof(xiot_ota_param_t));
     if (get_info_by_key(KV_MCU_OTA_PARAMS, (char *)param, sizeof(xiot_ota_param_t)) != HAL_ERR_OK) {
         hal_log_err("get ota param fail");

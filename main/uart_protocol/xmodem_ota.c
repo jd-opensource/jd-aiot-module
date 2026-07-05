@@ -211,7 +211,7 @@ static void protocol_write_ota_start_rsp(uint8_t *data, uint16_t len, void *user
         // }
     }
 
-    heap_caps_free(user_data);
+    free(user_data);
 }
 
 #define PROTOCOL_PROP_OTA_START_RSP_TIMEOUT_MS      (400)
