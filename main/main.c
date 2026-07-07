@@ -777,7 +777,7 @@ void board_dcdc_5v_enable(bool on)
     gpio_set_level(BOARD_DCDC_5V_EN_PIN, on ? 1 : 0);
 }
 
-// us673 max volume 15, mapped from 0~100 via cias_set_volume
+// us673 volume 100 levels (dB-uniform), 0~100 passthrough via cias_set_volume
 #define PLAYER_DEFAULT_VOLUME 80
 
 struct event_hander {
