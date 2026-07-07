@@ -2,10 +2,10 @@
 #define _VERSION_H
 
 #undef FIRM_VERSION
-#define FIRM_VERSION "2.0.1"
+#define FIRM_VERSION "2.0.2"
 
 #define HW_OEM "JD"
-#define HW_VERSION "V1"
+#define HW_VERSION "V2"
 
 //#define TEST_JOYINSIDE_CLOUD
 
