@@ -211,9 +211,10 @@ void cias_message_send(uint16_t cmd, cias_fill_type_t type, int len, const uint8
         cias_log_frame("TX", cmd, buf, len);
 }
 
-// ---- 音量设置: 0~100映射到US673 0~15 ----
-
-#define US673_VOLUME_MAX        15
+// ---- 音量设置: 0~100 直接透传给 US673(其数字音量已改为真100档, dB均匀) ----
+// US673 SET_AUDIO_VOLUME 的字节被当"音量档位"用, 档数=get_max_sys_vol()。US673侧已把硬件数字音量表
+// hw_dig_vol_table 扩为101项(档0~100, dB均匀 -45~0dB)、SYS_MAX_VOL(MAX_DIG_VOL)=100, 故这里1:1透传
+// 0~100即可, 每格约0.45dB、听感均匀。(若配的是旧16档US673固件, 发>16会被其clamp到16, 不报错但只到16档。)
 #define US673_VOLUME_INPUT_MAX  100
 
 void cias_set_volume(uint8_t volume_100)
@@ -222,7 +223,7 @@ void cias_set_volume(uint8_t volume_100)
         joyinside_log_warn("cias_set_volume: invalid volume %d, max %d", volume_100, US673_VOLUME_INPUT_MAX);
         return;
     }
-    uint8_t v = (uint8_t)((volume_100 * US673_VOLUME_MAX) / US673_VOLUME_INPUT_MAX);
+    uint8_t v = volume_100;   // US673 现为100档, 1:1 透传
     cias_message_send(BYLE_CODEC_SET_AUDIO_VOLUME, DEF_FILL, 1, &v);
 }
 
