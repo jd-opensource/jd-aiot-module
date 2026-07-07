@@ -340,6 +340,53 @@ static void d_tts_func(cJSON *audio_obj)
 
 extern void protocol_write_asr_text(uint8_t *data, uint16_t len, void *user_data);
 
+// ── 单轮"去唤醒词"内容判据 ──────────────────────────────────────────────────
+// 唤醒词由 Kconfig 配置(CONFIG_WAKEUP_WORD), 必须与 US673 KWS 模型实际唤醒词一致(换词需同换 US673 固件)。
+// 须为"正常结构的多字汉字词"(非纯单字叠字如"嘟嘟嘟嘟"、非日常常用词、纯汉字), 否则内容匹配会漏判/误判。
+#ifdef CONFIG_WAKEUP_WORD
+#define WAKEUP_WORD  CONFIG_WAKEUP_WORD
+#else
+#define WAKEUP_WORD  "你好东东"
+#endif
+
+void joyinside_cloud_chat_interrupt(void);   // 前向声明(定义在本文件后)
+
+// UTF-8 首字节 -> 该字符字节数
+static int jd_utf8_clen(unsigned char c)
+{
+    if (c < 0x80) return 1;
+    if ((c & 0xE0) == 0xC0) return 2;
+    if ((c & 0xF0) == 0xE0) return 3;
+    if ((c & 0xF8) == 0xF0) return 4;
+    return 1;
+}
+
+// ASR 文本(UTF-8)去掉标点/空格/ASCII 后, 是否"仅由唤醒词按序整数次(≥1)重复构成"。
+// 只让 CJK 基本区汉字(UTF-8 3字节首字节 0xE4~0xE9)参与匹配; 中文标点(，。首字节 0xE3/0xEF)、
+// 空格、ASCII 一律跳过 → 与 ASR 怎么加标点/断句无关。按序精确:
+//   "你好东东"/"，你好东东"/"你好，东东"/"你好东东你好东东" → true;
+//   "你好东东今天天气" → false(带命令的不误杀)。
+static bool asr_is_wakeword_only(const char *text)
+{
+    const char *w = WAKEUP_WORD;
+    int wlen = (int)strlen(w);
+    if (!text || wlen == 0) return false;
+    int wi = 0, full = 0;   // wi: 唤醒词已匹配字节偏移; full: 已凑满的完整唤醒词次数
+    const unsigned char *p = (const unsigned char *)text;
+    while (*p) {
+        int clen = jd_utf8_clen(*p);
+        for (int k = 1; k < clen; k++) if (!p[k]) return false;   // 防 UTF-8 截断
+        if (p[0] >= 0xE4 && p[0] <= 0xE9) {                       // 汉字(CJK基本区近似): 必须按序匹配
+            if (wi + clen > wlen) return false;
+            if (memcmp(p, w + wi, clen) != 0) return false;
+            wi += clen;
+            if (wi == wlen) { wi = 0; full++; }
+        }
+        p += clen;                                                // 非汉字(标点/空格/ASCII): 跳过
+    }
+    return (full >= 1 && wi == 0);   // 至少1次完整, 且无残缺半个唤醒词
+}
+
 static void d_asr_func(cJSON *content_obj)
 {
     set_chat_timer(true);
@@ -366,6 +413,14 @@ static void d_asr_func(cJSON *content_obj)
 
     if (strncmp(textType_obj->valuestring, "IS_FINAL", strlen(textType_obj->valuestring)) == 0) {
         joyinside_log_info("ASR IS_FINAL");
+        // 单轮去唤醒词: 二次唤醒打断时 US673 会把"你好东东"也上云, 云端 ASR 成一句用户话触发新一轮回复,
+        // 而单轮下该回复不可打断→体验差。若本轮 ASR 文本仅为唤醒词(过滤标点后按序整数次重复), 判为
+        // "纯打断、无命令": 补一次打断掐掉云端刚起的这轮, 不进答复/上行抑制流程, 保持监听等用户真命令。
+        if (!multi_dialogue_is_enable() && asr_is_wakeword_only(text_obj->valuestring)) {
+            joyinside_log_info("单轮: 本轮ASR仅唤醒词, 判为纯打断, 掐本轮不回复");
+            joyinside_cloud_chat_interrupt();
+            return;
+        }
         set_event(JOYINISDE_CLOUD_CHAT_ASR_FINAL);
     }
 }

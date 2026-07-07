@@ -27,6 +27,14 @@ choice VENDOR_CHOICE
 
 endchoice
 
+config WAKEUP_WORD
+	string "Wakeup word for ASR filter (must match US673 KWS)"
+	default "你好东东"
+	help
+	  单轮"去唤醒词"用于匹配云端 ASR 文本的唤醒词字符串(UTF-8)。
+	  必须与 US673 KWS 模型实际唤醒词一致; 换唤醒词需同时更换 US673 固件。
+	  须为正常结构多字汉字词(勿用纯单字叠字/日常常用词)。
+
 choice DIALOGUE_MODE
 	prompt "Dialogue Mode"
 	default DIALOGUE_SINGLE
