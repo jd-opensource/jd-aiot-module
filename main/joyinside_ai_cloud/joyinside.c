@@ -590,10 +590,8 @@ static void joyinside_ws_data_process(esp_websocket_event_data_t *data)
         break;
     case WS_TRANSPORT_OPCODES_BINARY: //0x02: //bin frame
         set_chat_timer(true);
-        if (data->payload_len > WS_FRAME_MAX) {
-            joyinside_log_err("The ws binary frame too large(%d > %d), drop it.", data->payload_len, WS_FRAME_MAX);
-            return;
-        }
+        // 二进制是流式音频, 逐片(data_len, 受buffer_size约束)转发即可, 不缓冲整帧;
+        // 故不应按payload_len(整帧总长)卡限制, 否则大音频帧会被成批丢弃导致播放卡顿
         // mp3数据是大块下发, 需要按PLAY_DATA_MAX_LEN切片
         {
             const uint8_t *p = (const uint8_t *)data->data_ptr;
