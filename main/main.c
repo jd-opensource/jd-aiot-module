@@ -165,7 +165,9 @@ void set_chat_timer(bool value)
     }
 }
 
-void set_chat_status(bool chat) 
+extern int audio_book_stop(void);   // 有声书: 会话结束时停播(前向声明, 定义在 joyinside_book.c)
+
+void set_chat_status(bool chat)
 {
     if (!_global) {
         return;
@@ -174,6 +176,9 @@ void set_chat_status(bool chat)
     protocol_write_talk_status(chat ? UART_CHAT_START : UART_CHAT_OVER);
     if (chat) {
     } else {
+        //会话结束(超时/断连/出错/退出): 主动停有声书, 否则 book 任务会残留(卡在等TTS或拉流),
+        //空等超时、还可能与重连后的新会话争用播放通道。stop_by_wake=false → book 自行 reset+END 收尾。
+        audio_book_stop();
         //半双工: 退出对话时清除上行抑制状态
         cias_hd_block_clear();
         //Clear the input data
@@ -263,6 +268,7 @@ static void flash_mount_init()
 }
 
 extern void joyinside_cloud_audio_send_start();
+extern void audio_book_on_wake(void);   // 有声书: 唤醒即停播并上报进度
 static void wake_up_process(int state, void *arg)
 {
     //Clear the input data
@@ -274,6 +280,8 @@ static void wake_up_process(int state, void *arg)
     cias_play_reset_owner();
     //半双工: 唤醒(含答复中再喊唤醒词插话)立即解除上行抑制
     cias_hd_block_clear();
+    //有声书: 播放中被唤醒 → 停播并上报进度(finish=false), 转入正常对话
+    audio_book_on_wake();
 
     if (wifi_manager_is_connected()) {
         if (joyinside_cloud_is_conneced()) {
@@ -898,6 +906,11 @@ void *psram_malloc(size_t sz)
     return heap_caps_malloc(sz, MALLOC_CAP_SPIRAM);
 }
 
+// 有声书(joyinside_book.c)
+extern int  audio_book_play(void);
+extern int  audio_book_stop(void);
+extern void audio_book_on_wake(void);
+
 void joyinside_cloud_event(int state, void *usr_ptr)
 {
     switch (state)
@@ -952,6 +965,14 @@ void joyinside_cloud_event(int state, void *usr_ptr)
                 cias_hd_block_begin();
             }
         }
+        break;
+    case JOYINSIDE_CLOUD_BOOK_PLAY:
+        // 有声书开播(下行 AUDIO_BOOK_PLAY): 等串场词TTS播完后拉流播放正文, 并起心跳
+        audio_book_play();
+        break;
+    case JOYINSIDE_CLOUD_BOOK_STOP:
+        // 有声书停播(下行 AUDIO_BOOK_STOP): 中止播放并上报进度
+        audio_book_stop();
         break;
     default:
     break;

@@ -91,6 +91,7 @@ extern void set_chat_timer(bool value);
 #define T_AGENT                 "AGENT"
 #define T_ACTIVITY              "ACTIVITY"
 #define T_PONG                  "PONG"
+#define T_BOOK                  "AUDIO_BOOK"
 
 #define ET_D_CFG_BOT            "CFG_BOT_EVENT"
 #define ET_D_CHAT_UPDATED       "SERVER_VOICE_CHAT_UPDATED"
@@ -490,6 +491,85 @@ static void d_pong_func(cJSON *content)
 {
 }
 
+// ---- 有声书下行事件(contentType=AUDIO_BOOK) ----
+#define ET_B_PLAY   "AUDIO_BOOK_PLAY"
+#define ET_B_STOP   "AUDIO_BOOK_STOP"
+#define ET_B_PONG   "AUDIO_BOOK_PONG"
+
+// joyinside_book.c 提供: 缓存开播参数(供随后 JOYINSIDE_CLOUD_BOOK_PLAY 事件启动播放)
+extern int audio_book_set_params(audio_message_t *msg, const char *id, const char *chapter_id,
+                                 const char *audio_url, bool include_tts);
+
+static void b_play_func(cJSON *eventData_obj)
+{
+    if (!eventData_obj) {
+        return;
+    }
+    // 必选字段: bookId / chapterId / audioURL。其余(bookName/chapterName/totalLength/imageURL/
+    // includeTTS)为展示或时序辅助, 缺失不致命(仅告警), 以最大兼容服务端字段变动。
+    cJSON *id_obj         = cJSON_GetObjectItem(eventData_obj, "bookId");
+    cJSON *chapter_id_obj = cJSON_GetObjectItem(eventData_obj, "chapterId");
+    cJSON *audio_url_obj  = cJSON_GetObjectItem(eventData_obj, "audioURL");
+    if (!cJSON_IsString(id_obj) || !id_obj->valuestring ||
+        !cJSON_IsString(chapter_id_obj) || !chapter_id_obj->valuestring ||
+        !cJSON_IsString(audio_url_obj) || !audio_url_obj->valuestring) {
+        joyinside_log_err("book play: bookId/chapterId/audioURL missing, drop.");
+        return;
+    }
+
+    cJSON *name_obj    = cJSON_GetObjectItem(eventData_obj, "bookName");
+    cJSON *cname_obj   = cJSON_GetObjectItem(eventData_obj, "chapterName");
+    cJSON *tts_obj     = cJSON_GetObjectItem(eventData_obj, "includeTTS");
+    bool include_tts   = cJSON_IsBool(tts_obj) ? cJSON_IsTrue(tts_obj) : true;
+
+    joyinside_log_info("book play: %s(%s) chapter=%s(%s) includeTTS=%d url=%s",
+            cJSON_IsString(name_obj) ? name_obj->valuestring : "?", id_obj->valuestring,
+            cJSON_IsString(cname_obj) ? cname_obj->valuestring : "?", chapter_id_obj->valuestring,
+            include_tts, audio_url_obj->valuestring);
+
+    audio_book_set_params(_g_joyinside->msg, id_obj->valuestring, chapter_id_obj->valuestring,
+                          audio_url_obj->valuestring, include_tts);
+    set_event(JOYINSIDE_CLOUD_BOOK_PLAY);
+}
+
+static void b_stop_func(cJSON *eventData_obj)
+{
+    joyinside_log_info("book stop (from cloud).");
+    set_event(JOYINSIDE_CLOUD_BOOK_STOP);
+}
+
+static void b_pong_func(cJSON *eventData_obj)
+{
+    // 心跳应答: 仅确认链路存活, 无需处理。
+}
+
+const static process_table_t book_process_table[] = {
+    {ET_B_PLAY,     b_play_func},
+    {ET_B_STOP,     b_stop_func},
+    {ET_B_PONG,     b_pong_func},
+};
+
+static void d_book_func(cJSON *content_obj)
+{
+    if (!content_obj) {
+        joyinside_log_err("AUDIO_BOOK message no content obj, drop.");
+        return;
+    }
+    cJSON *type_obj = cJSON_GetObjectItem(content_obj, "eventType");
+    if (!type_obj || !cJSON_IsString(type_obj) || type_obj->valuestring == NULL) {
+        joyinside_log_debug("AUDIO_BOOK no eventType, drop.");
+        return;
+    }
+    cJSON *event_data = cJSON_GetObjectItem(content_obj, "eventData");
+    for (int i = 0; i < sizeof(book_process_table) / sizeof(process_table_t); i++) {
+        if ((strlen(book_process_table[i].name) == strlen(type_obj->valuestring)) &&
+            (strncmp(type_obj->valuestring, book_process_table[i].name, strlen(book_process_table[i].name)) == 0)) {
+                joyinside_log_debug("book event %s process.", book_process_table[i].name);
+                book_process_table[i].func(event_data);
+        }
+    }
+}
+
 const static process_table_t content_process_table[] = {
     {T_EVENT,       d_event_func},
     {T_TTS,         d_tts_func},
@@ -497,6 +577,7 @@ const static process_table_t content_process_table[] = {
     {T_AGENT,       d_agent_func},
     {T_ACTIVITY,    d_activity_func},
     {T_PONG,        d_pong_func},
+    {T_BOOK,        d_book_func},
 };
 
 static void cloud_recv_process(cJSON *root)
@@ -1005,5 +1086,13 @@ int joyinside_cloud_init(joyinside_cloud_event_cb statuscb, void *user_ptr)
 
     set_event(JOYINSIDE_CLOUD_CLIENT_EVENT_INIT);
     return JOYINSIDE_ERR_OK;
+}
+
+// 有声书心跳: 供 joyinside_book.c 的 ping 定时器调用, 用当前会话的 mid 上行 AUDIO_BOOK_PING。
+int joyinside_book_ping(void)
+{
+    if (_g_joyinside && _g_joyinside->msg)
+        return audio_message_book_ping(_g_joyinside->msg);
+    return -1;
 }
 
