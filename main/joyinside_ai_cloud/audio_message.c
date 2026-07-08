@@ -285,6 +285,81 @@ int audio_text_to_speech(audio_message_t *msg, char *text)
 }
 
 
+// ---- 有声书上行事件(AUDIO_BOOK) ----
+// 端上开始/停止播放有声书、以及播放期间的心跳, 均以 contentType=AUDIO_BOOK 上行。
+// 协议见 agent_v2/agent_v3 文档: eventType 为 AUDIO_BOOK_PLAY / AUDIO_BOOK_STOP / AUDIO_BOOK_PING。
+
+int audio_message_book_play(audio_message_t *msg, char *bookid, char *chapterid)
+{
+    if (!msg || !bookid || !chapterid) {
+        return -1;
+    }
+    char *json_str = (char *)heap_caps_malloc(256, MALLOC_CAP_SPIRAM);
+    if (!json_str) {
+        return -1;
+    }
+    snprintf(json_str, 256,
+                "{\"mid\":\"%s\",\"contentType\":\"AUDIO_BOOK\","
+                    "\"content\":{\"eventType\":\"AUDIO_BOOK_PLAY\","
+                    "\"eventData\":{\"bookId\":\"%s\",\"chapterId\":\"%s\"}}}",
+            msg->mid, bookid, chapterid);
+    joyinside_log_info("audio_message_book_play: %s", json_str);
+    int ret = joyinside_ws_write_text(json_str, strlen(json_str));
+    if (ret != 0) {
+        joyinside_log_err("Failed to send book play message: %d", ret);
+        ret = -1;
+    }
+    heap_caps_free(json_str);
+    return ret;
+}
+
+int audio_message_book_stop(audio_message_t *msg, char *bookid, char *chapterid, int progress, bool finish)
+{
+    if (!msg || !bookid || !chapterid) {
+        return -1;
+    }
+    char *json_str = (char *)heap_caps_malloc(256, MALLOC_CAP_SPIRAM);
+    if (!json_str) {
+        return -1;
+    }
+    snprintf(json_str, 256,
+                "{\"mid\":\"%s\",\"contentType\":\"AUDIO_BOOK\","
+                    "\"content\":{\"eventType\":\"AUDIO_BOOK_STOP\","
+                    "\"eventData\":{\"bookId\":\"%s\",\"chapterId\":\"%s\",\"progress\":%d,\"finish\":%s}}}",
+            msg->mid, bookid, chapterid, progress, finish ? "true" : "false");
+    joyinside_log_info("audio_message_book_stop: %s", json_str);
+    int ret = joyinside_ws_write_text(json_str, strlen(json_str));
+    if (ret != 0) {
+        joyinside_log_err("Failed to send book stop message: %d", ret);
+        ret = -1;
+    }
+    heap_caps_free(json_str);
+    return ret;
+}
+
+int audio_message_book_ping(audio_message_t *msg)
+{
+    if (!msg) {
+        return -1;
+    }
+    char *json_str = (char *)heap_caps_malloc(256, MALLOC_CAP_SPIRAM);
+    if (!json_str) {
+        return -1;
+    }
+    snprintf(json_str, 256,
+                "{\"mid\":\"%s\",\"contentType\":\"AUDIO_BOOK\","
+                    "\"content\":{\"eventType\":\"AUDIO_BOOK_PING\",\"eventData\":{}}}",
+            msg->mid);
+    int ret = joyinside_ws_write_text(json_str, strlen(json_str));
+    if (ret != 0) {
+        joyinside_log_err("Failed to send book ping message: %d", ret);
+        ret = -1;
+    }
+    heap_caps_free(json_str);
+    return ret;
+}
+
+
 void audio_message_reset(audio_message_t *msg)
 {
     msg->index = 0;

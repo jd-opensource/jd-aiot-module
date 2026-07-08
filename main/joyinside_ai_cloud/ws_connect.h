@@ -14,6 +14,9 @@ enum {
     
     JOYINSIDE_CLOUD_CHAT_ASR,
     JOYINISDE_CLOUD_CHAT_ASR_FINAL,
+
+    JOYINSIDE_CLOUD_BOOK_PLAY,   // 有声书: 服务端下发开播事件(AUDIO_BOOK_PLAY)
+    JOYINSIDE_CLOUD_BOOK_STOP,   // 有声书: 服务端下发停播事件(AUDIO_BOOK_STOP)
 };
 
 typedef void (*joyinside_cloud_event_cb)(int event, void *usr_ptr);
