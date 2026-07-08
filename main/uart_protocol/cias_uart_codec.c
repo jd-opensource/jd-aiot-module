@@ -130,6 +130,10 @@ static struct {
         bool end_sent;                  // 本轮云答复已发 0x020c 收尾帧(避免重复发)
         bool parked_get;                // 欠载时 US673 有一次 GET 在等数据(未应答), 新数据到立刻喂
         bool hd_block;                  // 半双工: 上行抑制中(单轮)。写在锁内; PCM 热路径只读(见注释)
+        bool underrun;                  // 欠载中: US673 取数但环形缓冲已空且本轮未下发完(供数跟不上/即将播空), 仅日志
+        bool is_book;                   // 本轮 PLAY_CLOUD 是有声书(ESP32从CDN拉流)而非云TTS(云端分段下发)。
+                                        // 二者供数节奏不同: 云TTS分段间的短暂缓冲空是正常的(瞬间补齐), 不算欠载;
+                                        // 有声书缓冲空=下载真跟不上=会播空。故 underrun 告警只在有声书时打, 避免误报。
     } cloud;
     struct {                            // US673 播放通路失联检测(仅告警)
         int  no_ack;                    // 连续收不到 0x020d 的次数, 收到任意 0x020d 清零
@@ -395,11 +399,21 @@ static void play_serve_get_locked(void)
         send_len = play_ring_read(_g.send_scratch, req);
         if (send_len > 0) {
             _g.stat.out += send_len;
+            if (_g.cloud.underrun) {   // 从欠载恢复: 又有数据可喂了(仅有声书会置 underrun)
+                _g.cloud.underrun = false;
+                joyinside_log_info("<CIAS> 有声书播放池恢复供数(underrun结束)");
+            }
         } else if (_g.cloud.tts_done && !_g.cloud.end_sent) {
             // 答复已全部下发且已播空 → 用结束帧应答, US673播完内部缓冲回0x020d。
             _g.cloud.end_sent = true;
             send_end = true;
             drain_wdt_arm_locked();   // 已定为发END: 启动等0x020d兜底看门狗
+        } else if (!_g.cloud.tts_done && _g.cloud.is_book && !_g.cloud.underrun) {
+            // 真·欠载(仅有声书): US673来拉数据, 但环形缓冲已空且本章还没下完 → CDN供流跟不上,
+            // US673 内部缓冲耗尽后就会"播空"。打印以便定位。云TTS分段间的瞬时空缓冲是正常节奏,
+            // 不在此报(is_book=false), 避免把正常AI说话误判为欠载。
+            _g.cloud.underrun = true;
+            joyinside_log_warn("<CIAS> 有声书播放池欠载(underrun): 环形缓冲空且本章未下完, 下载未跟上, 即将播空");
         }
         // 否则: 欠载(答复未发完), 保留parked_get, 待cias_send_play_data来新数据再喂。
     }
@@ -413,6 +427,16 @@ static void play_serve_get_locked(void)
         _g.cloud.parked_get = false;     // 唯一清位②: END也算应答了本次GET(US673据此停止重试)
         cias_message_send(BYLE_CODEC_PLAY_DATA_END, DEF_FILL, 0, NULL);
     }
+}
+
+// 有声书专用下行发送: 与云TTS区分开。发之前检查有声书是否仍是当前播放归属(is_book)——唤醒/停播时
+// cias_play_reset_owner / cias_play_set_book(false) 会把 is_book 清零, 此后有声书任务哪怕还漏喂几个
+// 残留chunk(它停下来有~几十ms延迟), 这里也直接丢弃、不再发给US673。否则残留的"流中间"数据会被US673
+// 当新流首帧解码 → error_hex_data=52 杂音(见 docs/us673杂音.txt 定位)。云TTS仍走 cias_send_play_data 不受影响。
+void cias_send_book_data(const uint8_t *data, int len)
+{
+    if (!_g.cloud.is_book) return;   // 有声书已被唤醒/停播中止: 丢弃残留, 不喂US673
+    cias_send_play_data(data, len);
 }
 
 void cias_send_play_data(const uint8_t *data, int len)
@@ -441,6 +465,7 @@ void cias_send_play_data(const uint8_t *data, int len)
     if (!_g.play_started) {
         _g.play_started = true;
         _g.stat.in = _g.stat.out = _g.stat.drops = 0;
+        _g.cloud.underrun = false;   // 新一轮播放: 复位欠载日志状态
         cias_message_send(BYLE_CODEC_NET_PLAY_START_CODEC, DEF_FILL, 0, NULL);
     }
     play_ring_write(data, len);
@@ -574,6 +599,16 @@ void cias_play_data_reset(void)
     xSemaphoreGive(_g.play_mutex);
 }
 
+// 标记本轮下行播放是否为有声书(ESP32从CDN拉流)。有声书任务开播时置1、收尾/中止时置0。
+// 仅用于区分"有声书欠载(真会播空,需告警)"与"云TTS分段间瞬时空缓冲(正常,不告警)"。
+void cias_play_set_book(bool is_book)
+{
+    xSemaphoreTake(_g.play_mutex, portMAX_DELAY);
+    _g.cloud.is_book = is_book;
+    if (!is_book) _g.cloud.underrun = false;   // 退出有声书: 清欠载日志状态
+    xSemaphoreGive(_g.play_mutex);
+}
+
 // 唤醒/打断时复位播放状态: US673收到唤醒即停止当前播放转为聆听, 我方必须同步把 play 归零,
 // 并放行可能正卡在"等上一提示音播完(0x020d)"的prompt任务。
 // 否则若上一段播放(提示音或云)因被唤醒打断而US673没回0x020d, play会永久卡在非IDLE态
@@ -593,6 +628,8 @@ void cias_play_reset_owner(void)
     // 每轮走e_interrupt_func)都已先清ring, 此处折叠进来做纵深防御, 不再依赖调用方记得清。
     play_ring_reset();
     drain_wdt_disarm();   // 唤醒/打断复位: 停云态收尾看门狗(幂等)
+    _g.cloud.is_book = false;   // 唤醒即离开有声书态: 清标记, 避免唤醒后新TTS被误判为有声书欠载
+    _g.cloud.underrun = false;
     xSemaphoreGive(_g.play_mutex);
     // prompt任务可能正卡在"等上一提示音0x020d"(最多3s), 放行避免本次唤醒提示音被无谓串行等待。
     if (waiting_prompt) xSemaphoreGive(_g.prompt_done_sem);
@@ -601,12 +638,23 @@ void cias_play_reset_owner(void)
 }
 
 bool cias_play_is_active(void)
-{
-    // play非IDLE即视为"US673仍在播": 云播放从NET_PLAY_START起置CLOUD, 直到发0x020c
+{    // play非IDLE即视为"US673仍在播": 云播放从NET_PLAY_START起置CLOUD, 直到发0x020c
     // 收尾后US673播尽内部缓冲回0x020d才置IDLE——这才覆盖US673真实播放(含其40KB内部缓冲)。
     // 不能只看环形缓冲(ring.used>0): 我方ring排空时US673内部还在播, 否则会提前判定"没在播"
     // 而被chat_timeout切掉尾音(如数到100只播到97)。
     return _g.play != PLAY_IDLE || _g.ring.used > 0;
+}
+
+// 下行播放环形缓冲中"已缓存但US673尚未拉取"的字节数。有声书HTTP拉流用它做反压节流:
+// HTTP以远超实时的速率下载, 若不加节流会瞬间灌满2MB环形缓冲并从tail丢数据。拉流侧据此
+// 在缓冲超阈值时暂停读socket(TCP自然反压), 使内存占用有界、且不丢有声书音频。
+int cias_play_pending_bytes(void)
+{
+    int used;
+    xSemaphoreTake(_g.play_mutex, portMAX_DELAY);
+    used = _g.ring.used;
+    xSemaphoreGive(_g.play_mutex);
+    return used;
 }
 
 // ---- 半双工(单轮)上行抑制 + 云播放收尾控制 ----

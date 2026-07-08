@@ -140,6 +140,8 @@ void cias_message_send(uint16_t cmd, cias_fill_type_t type, int len, const uint8
 
 // 发送mp3数据给US673播放(WS下行数据入ring buf)
 void cias_send_play_data(const uint8_t *data, int len);
+// 有声书专用发送: 唤醒/停播后(is_book清零)自动丢弃残留, 防"流中间"数据喂US673致error_hex_data=52杂音
+void cias_send_book_data(const uint8_t *data, int len);
 // 通知US673播放结束(STOP+DATA_END)
 void cias_send_play_data_end(void);
 
@@ -155,6 +157,12 @@ void cias_play_reset_owner(void);
 
 // US673是否正在播放(ring buf中有待播放数据, 或正在播提示音)
 bool cias_play_is_active(void);
+
+// 下行播放环形缓冲中已缓存未拉取的字节数(有声书HTTP拉流反压节流用)
+int cias_play_pending_bytes(void);
+
+// 标记本轮下行播放是否为有声书(区分有声书欠载告警 vs 云TTS正常分段空缓冲)
+void cias_play_set_book(bool is_book);
 
 // 半双工(单轮)上行抑制 + 云播放收尾
 void cias_hd_block_begin(void);     // ASR_FINAL(单轮): 进入上行抑制 + 复位云收尾状态
