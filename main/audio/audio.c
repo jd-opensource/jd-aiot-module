@@ -151,7 +151,7 @@ static void prompt_play_event_cb(audio_play_state_t state, void *ctx)
     case AUDIO_PLAY_STATE_FINISHED:  /*!< Player has finished playing */
     case AUDIO_PLAY_STATE_STOPPED:   /*!< Player has stopped */
     case AUDIO_PLAY_STATE_ERROR:     /*!< Player has encountered an error */
-        audio_processor_ramp_control(AUDIO_MIXER_FOCUS_FEEDER);
+        //audio_processor_ramp_control(AUDIO_MIXER_FOCUS_FEEDER);
         break;
     case AUDIO_PLAY_STATE_PAUSED:    /*!< Player is paused */
     default:
@@ -331,7 +331,7 @@ int audio_init()
 
     audio_play_config_t mp3_cfg = DEFAULT_AUDIO_PLAY_CONFIG();
     mp3_cfg.task_config.task_core = 1;
-    mp3_cfg.task_config.task_prio = 4;
+    mp3_cfg.task_config.task_prio = 9;
     mp3_cfg.event_cb = mp3_play_event_cb;
     if (audio_playback_open(&mp3_cfg, &(_g_audio->mp3)) != ESP_OK) {
         joyinside_log_err("Failed to open mp3 background player");
@@ -464,7 +464,7 @@ bool app_audio_play_prompt_wav(const char *uri)
         return false;
     }
     app_audio_play_reset();
-    audio_processor_ramp_control(AUDIO_MIXER_FOCUS_PLAYBACK);
+    //audio_processor_ramp_control(AUDIO_MIXER_FOCUS_PLAYBACK);
     audio_playback_stop(_g_audio->prompt);
 
     //audio_processor_ramp_control(AUDIO_MIXER_FOCUS_BALANCED);
@@ -515,6 +515,7 @@ bool app_audio_play(uint8_t *bin, int len)
 bool app_audio_stop_mp3()
 {
     if (_g_audio->mp3) {
+        joyinside_log_info("mp3 stop");
         audio_playback_stop(_g_audio->mp3);
     }
     return true;
@@ -528,6 +529,8 @@ audio_play_state_t app_audio_mp3_state()
 bool app_audio_play_mp3(const char *uri)
 {
     joyinside_log_info("Start play mp3: %s", uri);
+
+    audio_processor_ramp_control(AUDIO_MIXER_FOCUS_BALANCED);
 
     audio_playback_stop(_g_audio->mp3);
     if (audio_playback_play(_g_audio->mp3, uri) != ESP_OK) {

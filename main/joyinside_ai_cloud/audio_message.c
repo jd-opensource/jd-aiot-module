@@ -286,7 +286,7 @@ int audio_text_to_speech(audio_message_t *msg, char *text)
 
 int audio_message_book_play(audio_message_t *msg, char *bookid, char *chapterid)
 {
-      if ( !msg ) {
+    if ( !msg ) {
         return -1;
     }
     char *json_str = (char *)heap_caps_malloc(256, MALLOC_CAP_SPIRAM);
@@ -317,12 +317,19 @@ int audio_message_book_stop(audio_message_t *msg, char *bookid, char *chapterid,
     if ( !msg ) {
         return -1;
     }
-    char *json_str = (char *)heap_caps_malloc(256, MALLOC_CAP_SPIRAM);
+
+    if (!bookid || !chapterid) {
+        joyinside_log_err("The book stop not find the bookid(%s) or chapterid(%s)", 
+            bookid?bookid:"NULL", chapterid?chapterid:"NULL");
+        return -1;
+    }
+
+    char *json_str = (char *)heap_caps_malloc(512, MALLOC_CAP_SPIRAM);
     if (!json_str) {
         return -1;
     }
         
-    snprintf((char *)json_str, 256,
+    snprintf((char *)json_str, 512,
                 "{\"mid\":\"%s\",\"contentType\":\"AUDIO_BOOK\","
                     "\"content\":{\"eventType\":\"AUDIO_BOOK_STOP\","
                     "\"eventData\": {\"bookId\":\"%s\",\"chapterId\":\"%s\",\"progress\":\"%d\", \"finish\":%s}}}",

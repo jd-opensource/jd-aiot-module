@@ -182,6 +182,7 @@ static void set_event(int event)
 static void e_cfg_func(cJSON *eventData_obj)
 {
     
+    return;
 }
 
 static void e_chat_update_func(cJSON *eventData_obj)
@@ -434,15 +435,15 @@ static void b_play_func(cJSON *eventData_obj)
         //return;
     }
 
-    joyinside_log_info("book play: %s(%s) %s(%s): %d - %d", 
-            cJSON_GetStringValue(name_obj), cJSON_GetStringValue(id_obj),
-            cJSON_GetStringValue(chapter_name_obj), cJSON_GetStringValue(chapter_id_obj),
-            length_obj->valueint, progress_obj->valueint
-        );
-
     char *id = cJSON_GetStringValue(id_obj);
     char *chapter_id = cJSON_GetStringValue(chapter_id_obj);
     char *audio_url = cJSON_GetStringValue(audio_url_obj);
+
+    joyinside_log_info("book play: %s(%s) %s(%s): %d - %d", 
+            cJSON_GetStringValue(name_obj), id,
+            cJSON_GetStringValue(chapter_name_obj), chapter_id_obj,
+            length_obj->valueint, progress_obj->valueint
+    );
     
     audio_book_set_params(_g_joyinside->msg, id, chapter_id, audio_url);
 
@@ -453,10 +454,10 @@ static void b_play_func(cJSON *eventData_obj)
 
 static void b_stop_func(cJSON *eventData_obj)
 {
-
     joyinside_log_debug(">>>>>>>>book stop1.");
 
     if (!eventData_obj) {
+        joyinside_log_warn("Not the eventData obj.");
         return;
     }
 

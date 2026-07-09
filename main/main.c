@@ -732,9 +732,10 @@ static void joyinside_cloud_connected(int event, void *params)
 
 static void joyinside_cloud_disconnected(int event, void *params)
 {
-    joyinside_cloud_disconnect();
     if (get_chat_status()) {
         joyinside_cloud_connect();
+    } else {
+        joyinside_cloud_disconnect();
     }
 }
 
@@ -780,6 +781,19 @@ static void system_reset(int event, void *params)
     vTaskDelay(1500/portTICK_PERIOD_MS);
     board_enable(false);
     esp_restart();
+}
+
+extern int audio_book_play();
+extern int audio_book_stop();
+
+static void joyinside_cloud_book_play(int event, void *params)
+{
+    audio_book_play();
+}
+
+static void joyinside_cloud_book_stop(int event, void *params)
+{
+    audio_book_stop();
 }
 
 #if 0
@@ -982,6 +996,8 @@ struct event_hander events[] = {
     {JOYINSIDE_EVENT_AI_CLOUD_CONNECTED, joyinside_cloud_connected},
     {JOYINSIDE_EVENT_AI_CLOUD_DISCONNECT, joyinside_cloud_disconnected}, 
     {JOYINSIDE_EVENT_AI_CLOUD_CONNECT_ERR, joyinside_cloud_connect_err},
+    {JOYINSIDE_EVENT_AI_CLOUD_BOOK_PLAY, joyinside_cloud_book_play},
+    {JOYINSIDE_EVENT_AI_CLOUD_BOOK_STOP, joyinside_cloud_book_stop},
     //{JOYINSIDE_EVENT_WIFI_CONNECT_FAILED, NULL},              //WIFI连接失败，不处理，由WIFI模块继续重连
     {JOYINSIDE_EVENT_STOP_WIFI, wifi_connect_stop},             //停止和断开WIFI连接       
     {JOYINSIDE_EVENT_START_BLE, ble_config_start},              //开始启动ble server
@@ -1118,9 +1134,6 @@ void *psram_malloc(size_t sz)
     return heap_caps_malloc(sz, MALLOC_CAP_SPIRAM);
 }
 
-extern int audio_book_play();
-extern int audio_book_stop();
-
 void joyinside_cloud_event(int state, void *usr_ptr)
 {
     switch (state)
@@ -1131,6 +1144,7 @@ void joyinside_cloud_event(int state, void *usr_ptr)
         joyinside_set_event(JOYINSIDE_EVENT_INFO_CHECK);
     break;
     case JOYINSIDE_CLOUD_CLIENT_EVENT_CONNETTINT:
+        joyinside_log_debug(">>>>joyinside ai cloud connecting.");
     break;
     case JOYINSIDE_CLOUD_CLIENT_EVENT_CONNECTED:
         joyinside_set_event(JOYINSIDE_EVENT_AI_CLOUD_CONNECTED);
@@ -1174,10 +1188,12 @@ void joyinside_cloud_event(int state, void *usr_ptr)
         }
         break;
     case JOYINSIDE_CLOUD_BOOK_PLAY:
-        audio_book_play();
+        joyinside_set_event(JOYINSIDE_EVENT_AI_CLOUD_BOOK_PLAY);
+        //audio_book_play();
     break;
     case JOYINSIDE_CLOUD_BOOK_STOP:
-        audio_book_stop();
+        //audio_book_stop();
+        joyinside_set_event(JOYINSIDE_EVENT_AI_CLOUD_BOOK_STOP);
     break;
     default:
     break;
@@ -1442,7 +1458,7 @@ int get_audio_tts_enable()
 void set_default_product_info()
 {
     int pid = 0;
-    if (get_info_by_key(JOYINSIDE_KV_DEV_PID, (char *)&pid, sizeof(pid)) != JOYINSIDE_ERR_OK) {
+    //if (get_info_by_key(JOYINSIDE_KV_DEV_PID, (char *)&pid, sizeof(pid)) != JOYINSIDE_ERR_OK) {
         pid = DEV_PID;
         set_info_by_key(JOYINSIDE_KV_DEV_PID, (char *)&pid, sizeof(pid));
         set_info_by_key(JOYINSIDE_KV_JOYINSIDE_ACCESSKEY_ID, ACCESSKEY_ID, strlen(ACCESSKEY_ID));
@@ -1451,5 +1467,5 @@ void set_default_product_info()
         set_info_by_key(JOYINSIDE_KV_JOYINSIDE_VENDORID, VENDORID, strlen(VENDORID));
         uint8_t feature_version = 1;
         set_info_by_key(JOYINSIDE_KV_DEV_FEATURE_VERSION, (char *)&feature_version, sizeof(feature_version));
-    }
+    //}
 }
