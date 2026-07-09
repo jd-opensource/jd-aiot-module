@@ -192,21 +192,80 @@ static int property_value_set(uint8_t type, uint8_t *payload, xiot_prop_val_t *v
     //     memcpy(&val->f, &tmp, sizeof(double));
     //     *used_len = 8;
         break;
-    case UART_XIOT_FORMAT_COMBINATION:
-    case UART_XIOT_FORMAT_ARRAY:
-        // uint16_t offset = 0;
-        // uint8_t parse_len = 0;
-        // uint8_t count = payload[offset++];
-        // uint8_t type = payload[offset++];
-        // for (uint8_t i = 0; i < count; i++) {
-        //     property_value_set(type, &payload[offset], &val[i], &parse_len);
-        //     *used_len += parse_len;
-        // }
+    case UART_XIOT_FORMAT_COMBINATION: {
+        val->type = XIOT_PROPERTY_TYPE_COMBINATION;
+
+        /* 组合类型格式：[子项数量:1字节][piid:4字节 BE + type:1字节 + 子值...] * N */
+        uint16_t comb_offset = 0;
+        uint8_t sub_cnt = payload[comb_offset++];
+
+        xiot_props_t *props = (xiot_props_t *)calloc(1, sizeof(xiot_props_t));
+        if (!props) {
+            return -1;
+        }
+        val->p = props;
+        props->prop_cnt = sub_cnt;
+
+        if (sub_cnt > 0) {
+            props->infos = (xiot_prop_info_t *)calloc(sub_cnt, sizeof(xiot_prop_info_t));
+            props->vals  = (xiot_prop_val_t *)calloc(sub_cnt, sizeof(xiot_prop_val_t));
+            if (!props->infos || !props->vals) {
+                if (props->infos) free(props->infos);
+                if (props->vals)  free(props->vals);
+                free(props);
+                val->p = NULL;
+                return -1;
+            }
+        }
+
+        for (uint8_t i = 0; i < sub_cnt; i++) {
+            /* 子项 piid（4字节 BE） */
+            props->infos[i].did  = global_get_did();
+            props->infos[i].piid = READ_U32_BE(&payload[comb_offset]);
+            comb_offset += 4;
+
+            /* 子项 type（1字节） */
+            uint8_t sub_type = payload[comb_offset++];
+
+            /* 递归解析子值 */
+            uint16_t sub_used = 0;
+            if (property_value_set(sub_type, &payload[comb_offset], &props->vals[i], &sub_used) != 0) {
+                *used_len = comb_offset;
+                return -1;
+            }
+            comb_offset += sub_used;
+        }
+
+        *used_len = comb_offset;
         break;
+    }
     default:
         return -1;
     }
     return 0;
+}
+
+
+
+/* 递归释放 property_value_set 解析出的动态内存（STRING/COMBINATION） */
+static void property_value_release(xiot_prop_val_t *val)
+{
+    if (!val) return;
+    if (val->type == XIOT_PROPERTY_TYPE_STRING) {
+        free(val->s);
+        val->s = NULL;
+    } else if (val->type == XIOT_PROPERTY_TYPE_COMBINATION) {
+        xiot_props_t *props = (xiot_props_t *)val->p;
+        if (props) {
+            for (int i = 0; i < props->prop_cnt; i++) {
+                property_value_release(&props->vals[i]);
+            }
+            free(props->infos);
+            free(props->vals);
+            free(props);
+        }
+        val->p = NULL;
+    }
 }
 
 void protocol_prop_change_speaker_vol(uint8_t vol)
@@ -324,8 +383,7 @@ void protocol_prop_change(uint8_t *payload, uint16_t payload_len, void *user_dat
     }
     for (int i = 0; i < count; i++) {
         if (vals[i].type == XIOT_PROPERTY_TYPE_STRING && vals[i].s) {
-            heap_caps_free(vals[i].s);
-            vals[i].s = NULL;
+            property_value_release(&vals[i]);
         }
     }
     heap_caps_free(infos);
@@ -841,9 +899,23 @@ uint16_t value_to_protocol(xiot_prop_val_t *val, uint8_t *payload)
         memcpy(&payload[offset], val->s, str_len);
         offset += str_len;
         break;
-    case XIOT_PROPERTY_TYPE_COMBINATION:
+    case XIOT_PROPERTY_TYPE_COMBINATION: {
         payload[offset++] = UART_XIOT_FORMAT_COMBINATION;
+        xiot_props_t *props = (xiot_props_t *)val->p;
+        if (!props || props->prop_cnt <= 0) {
+            /* 空的组合类型：子项数量置 0 */
+            payload[offset++] = 0;
+            break;
+        }
+        /* 子项数量 */
+        payload[offset++] = (uint8_t)props->prop_cnt;
+        /* 逐个子项编码：piid(4字节) + 递归编码子值 */
+        for (int i = 0; i < props->prop_cnt; i++) {
+            PAYLOAD_SET_UINT32(payload, offset, props->infos[i].piid);
+            offset += value_to_protocol(&props->vals[i], &payload[offset]);
+        }
         break;
+    }
     default:
         return 0;
     }
