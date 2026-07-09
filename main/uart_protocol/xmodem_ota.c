@@ -181,7 +181,11 @@ void *xmodem_start(char *fireware_path, size_t fireware_size)
         goto xmodem_start_failed;
     }
     size_t mod_num = fireware_size % XMODEM_BLOCK_SIZE;
-    _g_xmodem_serial_net->ota_file_size = fireware_size + XMODEM_BLOCK_SIZE - mod_num;
+    if (mod_num == 0) {
+        _g_xmodem_serial_net->ota_file_size = fireware_size;
+    } else {
+        _g_xmodem_serial_net->ota_file_size = fireware_size + XMODEM_BLOCK_SIZE - mod_num;
+    }
 
     _g_xmodem_serial_net->xmodem = xmodem_transmit_create(XMODEM_TYPE_128, _g_xmodem_serial_net->ota_file_size);
     if (!_g_xmodem_serial_net->xmodem) {
@@ -295,7 +299,7 @@ static int xmodem_get_fireware_data(uint32_t offset, uint8_t *buffer, size_t buf
     }
 
     if ((size_t)ret < buffer_size) {
-        memset(buffer + ret, 0x1A, buffer_size - ret);
+        memset(buffer + ret, 0xFF, buffer_size - ret);
     }
 
     return buffer_size;
@@ -602,7 +606,7 @@ static int xmodem_serial_net_get_data(uint32_t offset, uint8_t *buffer, size_t b
     }
 
     if ((size_t)copied < buffer_size) {
-        memset(buffer + copied, 0x1A, buffer_size - copied);
+        memset(buffer + copied, 0xFF, buffer_size - copied);
     }
 
     return buffer_size;
