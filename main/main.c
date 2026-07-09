@@ -190,6 +190,9 @@ void set_chat_status(bool chat)
 
 static void chat_timeout(joyinside_timer_t *timer, void *param)
 {
+    joyinside_timer_stop(_global->chat_timer);
+	return;
+
     if (get_chat_status()) {
         joyinside_cloud_chat_interrupt();
         set_chat_status(false);
