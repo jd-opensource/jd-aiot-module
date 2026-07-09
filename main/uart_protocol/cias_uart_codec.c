@@ -514,13 +514,23 @@ void cias_send_play_data_end(void)
 }
 
 // 向US673下发就绪探针 + 编解码配置。开机 与 产测退出断电重启后 复用, 保证配置一致。
-// 先GET_VERSION探就绪(US673从不发0x0601), 收到0x0516响应或1.5s超时后再设MP3解码/OPUS编码 + 复位残留VAD。
+// US673从不主动发0x0601就绪信号, 故轮询GET_VERSION探就绪: 每250ms发一次, 收到响应(0x0516/0x0601任一
+// → audio_ready_sem)即判就绪立即继续, 不硬等固定时长; 总上限5s兜底(仍超时则继续下发配置)。
 static void cias_us673_config_after_ready(void)
 {
-    xSemaphoreTake(_g.audio_ready_sem, 0);   // 排掉可能的陈旧就绪信号, 确保等的是本次GET_VERSION响应
-    cias_message_send(BYLE_CODEC_CIAS_GET_VERSION, DEF_FILL, 0, NULL);
-    if (xSemaphoreTake(_g.audio_ready_sem, pdMS_TO_TICKS(1500)) != pdTRUE)
-        joyinside_log_warn("<CIAS> US673 未在1.5s内响应版本查询, 仍继续下发配置");
+    bool ready = false;
+    for (int i = 0; i < 20; i++) {                   // 20 * 250ms = 5s 上限
+        xSemaphoreTake(_g.audio_ready_sem, 0);       // 排掉陈旧就绪信号, 确保等的是本次响应
+        cias_message_send(BYLE_CODEC_CIAS_GET_VERSION, DEF_FILL, 0, NULL);
+        if (xSemaphoreTake(_g.audio_ready_sem, pdMS_TO_TICKS(250)) == pdTRUE) {
+            ready = true;
+            break;
+        }
+    }
+    if (ready)
+        joyinside_log_info("<CIAS> US673 开机就绪");
+    else
+        joyinside_log_warn("<CIAS> US673 5s内始终未响应版本查询, 仍继续下发配置");
     uint32_t dec = CIAS_DEC_TYPE_MP3;
     cias_message_send(BYLE_CODEC_SET_DEC_TYPE, DEF_FILL, 4, (uint8_t *)&dec);
     uint32_t enc = CIAS_ENC_TYPE_OPUS;
@@ -1285,8 +1295,14 @@ void cias_uart_codec_init(void)
     xTaskCreatePinnedToCore(cias_prompt_task, "cias_prompt", 4096, NULL, 6, &_g.prompt_task, tskNO_AFFINITY);
 
     joyinside_log_info("<CIAS> init OK (UART2, 1Mbps)");
-    // US673 从不主动发 SYS_READY(0x0601), 干等它必然白白超时(实测每次开机停满3s)。用 GET_VERSION 往返
-    // 探就绪 + 下发MP3解码/OPUS编码 + 复位残留VAD, 统一走 cias_us673_config_after_ready(与产测退出重启复用)。
+    // 开机无条件断电重启US673: ESP32单独复位(如烧录重启)时US673不跟着复位, 若复位恰好打断其唤醒/ASR上行
+    // 等活跃态, US673会被孤立在该态里持续上行、对命令装死(不应答版本查询、不服务播放GET), 表现为开机直接
+    // 无声。断电重启强制它与ESP32同步冷启动, 是唯一可靠的收尾(见 cias_factory_audio 注释)。
+    cias_us673_power_off();
+    vTaskDelay(pdMS_TO_TICKS(100));         // 保证US673彻底掉电
+    cias_us673_power_on();
+    // US673 从不主动发 SYS_READY(0x0601), 靠轮询 GET_VERSION 探就绪(US673一应答即继续, 不硬等) + 下发
+    // MP3解码/OPUS编码 + 复位残留VAD, 统一走 cias_us673_config_after_ready(与产测退出重启复用)。
     cias_us673_config_after_ready();
     return;
 
