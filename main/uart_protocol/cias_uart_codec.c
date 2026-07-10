@@ -134,6 +134,8 @@ static struct {
         bool is_book;                   // 本轮 PLAY_CLOUD 是有声书(ESP32从CDN拉流)而非云TTS(云端分段下发)。
                                         // 二者供数节奏不同: 云TTS分段间的短暂缓冲空是正常的(瞬间补齐), 不算欠载;
                                         // 有声书缓冲空=下载真跟不上=会播空。故 underrun 告警只在有声书时打, 避免误报。
+        bool prebuffering;              // 有声书开播预缓冲中: 攒够门槛前扣住US673的GET不供数(见play_serve_get_locked)。
+                                        // 开头ring近空就开播时, 一遇网络抖动即欠载卡顿; 先攒一段再放行, 用缓冲盖住抖动。
     } cloud;
     struct {                            // US673 播放通路失联检测(仅告警)
         int  no_ack;                    // 连续收不到 0x020d 的次数, 收到任意 0x020d 清零
@@ -358,6 +360,11 @@ static int factory_fill_pcm(uint8_t *buf, int cap)   // 生成一包PCM, 返回�
     return nsamp * 2;
 }
 
+// 有声书开播预缓冲门槛: ring 攒够这么多字节才放行供数(见 cloud.prebuffering)。
+// 按典型有声书码率约相当于 ~10 秒音频(64kbps≈12s / 128kbps≈6s), 用于盖住开头下载抖动/续传空档。
+// 须 < 反压高水位(BOOK_RING_HIGH_WATER=256KB, 见 joyinside_book.c), 否则反压会在攒够前先暂停下载→死等。
+#define CIAS_BOOK_PREBUF_BYTES (96 * 1024)
+
 static void play_serve_get_locked(void)
 {
     if (!_g.cloud.parked_get) return;
@@ -396,6 +403,14 @@ static void play_serve_get_locked(void)
             }
         }
     } else if (_g.play == PLAY_CLOUD) {
+        // 有声书开播预缓冲: 攒够门槛前扣住GET不供数(保留parked_get, 待下一块数据到再评估),
+        // 避免开头ring近空就开播、一遇网络抖动即欠载卡顿。攒够、或已到EOF(短章不足门槛)才放行。
+        // 云TTS不预缓冲(prebuffering恒false, 分段下发本就是正常节奏)。
+        if (_g.cloud.prebuffering) {
+            if (_g.ring.used < CIAS_BOOK_PREBUF_BYTES && !_g.cloud.tts_done) return;
+            _g.cloud.prebuffering = false;
+            joyinside_log_info("<CIAS> 有声书预缓冲完成(%d字节), 开始供数", _g.ring.used);
+        }
         send_len = play_ring_read(_g.send_scratch, req);
         if (send_len > 0) {
             _g.stat.out += send_len;
@@ -429,21 +444,40 @@ static void play_serve_get_locked(void)
     }
 }
 
+// 下行播放数据写入(见定义): require_book 标记调用方是否为有声书, 供锁内复检 is_book。
+static void play_data_write(const uint8_t *data, int len, bool require_book);
+
 // 有声书专用下行发送: 与云TTS区分开。发之前检查有声书是否仍是当前播放归属(is_book)——唤醒/停播时
 // cias_play_reset_owner / cias_play_set_book(false) 会把 is_book 清零, 此后有声书任务哪怕还漏喂几个
 // 残留chunk(它停下来有~几十ms延迟), 这里也直接丢弃、不再发给US673。否则残留的"流中间"数据会被US673
 // 当新流首帧解码 → error_hex_data=52 杂音(见 docs/us673杂音.txt 定位)。云TTS仍走 cias_send_play_data 不受影响。
+// ★is_book 判定必须与 START/ring 写入在同一把 play_mutex 内原子完成(下面 play_data_write 的 require_book):
+//   否则"读 is_book==true →(被唤醒抢占, reset_owner 在锁内清 is_book/play_started)→ 见 play_started==false
+//   发 NET_PLAY_START + 写残留chunk"这段 TOCTOU 会绕过防线, 自发的 START 还会清掉 US673 的 g_ignore(评审P5)。
 void cias_send_book_data(const uint8_t *data, int len)
 {
-    if (!_g.cloud.is_book) return;   // 有声书已被唤醒/停播中止: 丢弃残留, 不喂US673
-    cias_send_play_data(data, len);
+    if (!_g.cloud.is_book) return;   // 快速预判(无锁): 已中止就省去取锁; 真正的原子判定在 play_data_write 内
+    play_data_write(data, len, true);
 }
 
 void cias_send_play_data(const uint8_t *data, int len)
 {
+    play_data_write(data, len, false);
+}
+
+// 下行播放数据写入的统一实现。require_book=true 时(有声书)在锁内复检 is_book, 已被唤醒/停播清零则原子丢弃。
+static void play_data_write(const uint8_t *data, int len, bool require_book)
+{
     if (!_g.ring.buf || len <= 0 || len > PLAY_DATA_MAX_LEN) return;
 
     xSemaphoreTake(_g.play_mutex, portMAX_DELAY);
+
+    if (require_book && !_g.cloud.is_book) {
+        // 有声书已被唤醒/停播中止(reset_owner/set_book(false) 在锁内清了 is_book): 原子丢弃残留chunk,
+        // 不发START、不写ring, 防被US673当新流首帧解码出杂音(评审P5)。
+        xSemaphoreGive(_g.play_mutex);
+        return;
+    }
 
     if (play_is_prompt(_g.play)) {
         // 提示音正在播: 云数据缓存到环形缓冲, 不发START、不被拉取
@@ -615,8 +649,17 @@ void cias_play_set_book(bool is_book)
 {
     xSemaphoreTake(_g.play_mutex, portMAX_DELAY);
     _g.cloud.is_book = is_book;
+    _g.cloud.prebuffering = is_book;   // 有声书: 进入开播预缓冲; 退出有声书态: 清
     if (!is_book) _g.cloud.underrun = false;   // 退出有声书: 清欠载日志状态
     xSemaphoreGive(_g.play_mutex);
+}
+
+// 当前下行播放是否为有声书(ESP32从CDN拉流)。掉线自动重连时据此决定是否清播放缓冲:
+// 有声书播放中掉线, book 任务并未停(CDN 独立连接照拉), ring 里还有缓冲够盖住重连间隙,
+// 不该清; 云TTS则仍需清(答复已被打断)。
+bool cias_play_is_book(void)
+{
+    return _g.cloud.is_book;
 }
 
 // 唤醒/打断时复位播放状态: US673收到唤醒即停止当前播放转为聆听, 我方必须同步把 play 归零,
@@ -639,6 +682,7 @@ void cias_play_reset_owner(void)
     play_ring_reset();
     drain_wdt_disarm();   // 唤醒/打断复位: 停云态收尾看门狗(幂等)
     _g.cloud.is_book = false;   // 唤醒即离开有声书态: 清标记, 避免唤醒后新TTS被误判为有声书欠载
+    _g.cloud.prebuffering = false;   // 离开有声书态: 清预缓冲, 避免残留门槛扣住后续云TTS的GET
     _g.cloud.underrun = false;
     xSemaphoreGive(_g.play_mutex);
     // prompt任务可能正卡在"等上一提示音0x020d"(最多3s), 放行避免本次唤醒提示音被无谓串行等待。

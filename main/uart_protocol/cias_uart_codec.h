@@ -164,6 +164,9 @@ int cias_play_pending_bytes(void);
 // 标记本轮下行播放是否为有声书(区分有声书欠载告警 vs 云TTS正常分段空缓冲)
 void cias_play_set_book(bool is_book);
 
+// 当前下行播放是否为有声书(掉线重连时据此决定是否保留播放缓冲, 见 joyinside_cloud_disconnected)
+bool cias_play_is_book(void);
+
 // 半双工(单轮)上行抑制 + 云播放收尾
 void cias_hd_block_begin(void);     // ASR_FINAL(单轮): 进入上行抑制 + 复位云收尾状态
 void cias_cloud_tts_done(void);     // TTS_COMPLETE(单/多轮): 标记答复已下发完(播空后收尾)
