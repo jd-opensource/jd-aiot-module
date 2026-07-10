@@ -65,10 +65,11 @@ void *xmodem_start(char *fireware_path, size_t fireware_size)
         goto xmodem_start_failed;
     }
     size_t mod_num = fireware_size % XMODEM_BLOCK_SIZE;
+    uint32_t xmodem_firmware_size = 0;
     if (mod_num == 0) {
-        _g_xmodem_serial_net->ota_file_size = fireware_size;
+        xmodem_firmware_size = fireware_size;
     } else {
-        _g_xmodem_serial_net->ota_file_size = fireware_size + XMODEM_BLOCK_SIZE - mod_num;
+        xmodem_firmware_size = fireware_size + XMODEM_BLOCK_SIZE - mod_num;
     }
 
     _g_xmodem->xmodem = xmodem_transmit_create(fireware_size);
