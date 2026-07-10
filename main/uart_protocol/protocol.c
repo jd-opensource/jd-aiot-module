@@ -499,8 +499,8 @@ void protocol_write_tts_sentence(uint8_t *data, uint16_t len, void *user_data)
     uart_protocol_send(PROTOCOL_CMD_TTS_SENTENCE, PROTOCOL_CMD_TTS_SENTENCE_RSP, data, len, UART_PROTOCOL_DELAY_TIME, NULL, NULL);
 }
 
-#define READ_OTA_START_SUCEESS      (0x00)
-#define READ_OTA_START_FAIL         (0x01)
+#define READ_OTA_START_SUCEESS      (0x01)
+#define READ_OTA_START_FAIL         (0x00)
 #define VERSION_LEN_MAX             (32)
 #define CRC32_SIZE                  (4)
 #define MD5_SIZE                    (16)

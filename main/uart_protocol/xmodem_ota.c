@@ -64,7 +64,12 @@ void *xmodem_start(char *fireware_path, size_t fireware_size)
         hal_log_err("open file %s failed", fireware_path);
         goto xmodem_start_failed;
     }
-    _g_xmodem->ota_file_size = fireware_size;
+    size_t mod_num = fireware_size % XMODEM_BLOCK_SIZE;
+    if (mod_num == 0) {
+        _g_xmodem_serial_net->ota_file_size = fireware_size;
+    } else {
+        _g_xmodem_serial_net->ota_file_size = fireware_size + XMODEM_BLOCK_SIZE - mod_num;
+    }
 
     _g_xmodem->xmodem = xmodem_transmit_create(fireware_size);
     if (!_g_xmodem->xmodem) {
@@ -175,7 +180,7 @@ static int xmodem_get_fireware_data(uint32_t offset, uint8_t *buffer, size_t buf
     }
 
     if ((size_t)ret < buffer_size) {
-        memset(buffer + ret, 0x1A, buffer_size - ret);
+        memset(buffer + ret, 0xFF, buffer_size - ret);
     }
 
     return buffer_size;
