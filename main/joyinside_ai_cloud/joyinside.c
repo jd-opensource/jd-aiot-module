@@ -582,10 +582,18 @@ const static process_table_t content_process_table[] = {
 
 static void cloud_recv_process(cJSON *root)
 {
-    char *json = cJSON_PrintUnformatted(root);
-    if (json) {
-        joyinside_log_debug("cloud recv process: %s", json);
-        cJSON_free(json);
+    // 精简收包日志: 有声书心跳应答(AUDIO_BOOK + AUDIO_BOOK_PONG)每秒一条且无信息量 → 静默跳过;
+    // 其余消息只打一行摘要(contentType + eventType), 不再整条 JSON dump。需要看全文时启用下面 verbose 那行。
+    {
+        cJSON *ct  = cJSON_GetObjectItem(root, "contentType");
+        cJSON *cnt = cJSON_GetObjectItem(root, "content");
+        const char *ctype = (ct && cJSON_IsString(ct) && ct->valuestring) ? ct->valuestring : "?";
+        cJSON *et = cnt ? cJSON_GetObjectItem(cnt, "eventType") : NULL;
+        const char *etype = (et && cJSON_IsString(et) && et->valuestring) ? et->valuestring : "";
+        if (strcmp(ctype, "AUDIO_BOOK") != 0 || strcmp(etype, "AUDIO_BOOK_PONG") != 0)
+            joyinside_log_debug("<CLOUD-RX> %s %s", ctype, etype);
+        // 需要整条报文时临时启用:
+        // char *j = cJSON_PrintUnformatted(root); if (j) { joyinside_log_debug("cloud recv: %s", j); cJSON_free(j); }
     }
 
     cJSON *code = cJSON_GetObjectItem(root, "code");
@@ -613,7 +621,6 @@ static void cloud_recv_process(cJSON *root)
         #endif
         if ((strlen(content_process_table[i].name) == strlen(content_type_obj->valuestring)) &&
             (strncmp(content_process_table[i].name, content_type_obj->valuestring, strlen(content_type_obj->valuestring)) == 0)) {
-            joyinside_log_debug("content obj %s to process.", content_process_table[i].name);
             content_process_table[i].func(content_obj);
             break;
         }
@@ -690,7 +697,7 @@ static void joyinside_ws_data_process(esp_websocket_event_data_t *data)
         joyinside_log_info("Recv the ping frame.");
         break;
     case WS_TRANSPORT_OPCODES_PONG: //0x0A: //pong
-        joyinside_log_warn("<AI-WS> <==== PONG recv");
+        //joyinside_log_info("Recv the pong frame.");
         break;
     case 0x08://close
         joyinside_log_info("Recv the joyinside close frame.");
@@ -1026,8 +1033,8 @@ int joyinside_cloud_init(joyinside_cloud_event_cb statuscb, void *user_ptr)
         .task_prio = 5,
         .task_stack = 6*1024,
         .buffer_size = 16384,
-        .ping_interval_sec = 10,         // 每10s发一个PING
-        .pingpong_timeout_sec = 30,      // 连续30s(≈3次PING)收不到PONG即判掉线。收到任一PONG清零重计。
+        .ping_interval_sec = 15,         // [临时调试] 每15s发一个PING(原10s), 观察不同心跳周期对 no-PONG 掉线的影响
+        .pingpong_timeout_sec = 45,      // 连续30s收不到PONG即判掉线。收到任一PONG清零重计。(15s周期→窗口内约2次PING)
         .disable_auto_reconnect = true,  // 自动重连由 main.c schedule_reconnect 有界+退避管理, 不用内建重连
         .network_timeout_ms = JOYINSDIE_CONNECT_TIMEOUT_MS,
         .crt_bundle_attach = esp_crt_bundle_attach,
