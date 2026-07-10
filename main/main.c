@@ -1281,6 +1281,9 @@ void audio_enable(bool enable)
     if (_global) {
         _global->audio_enable = enable;
     }
+    // 关麦时抑制 US673 的 KWS 唤醒(收到唤醒词也不打断当前播放/不录音/不上报), 使关麦期间有声书继续播;
+    // 开麦时恢复正常唤醒。见 cias_set_wake_enable 与 US673 侧 g_wake_enabled。
+    cias_set_wake_enable(enable);
 }
 
 void audio_tts_enable(uint8_t enable)

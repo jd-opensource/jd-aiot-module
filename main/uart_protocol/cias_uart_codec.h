@@ -71,6 +71,7 @@ typedef enum {
 #define BYLE_CODEC_SET_ENC_TYPE                    0x011D
 #define BYLE_CODEC_SET_DEC_TYPE                    0x011E
 #define BYLE_CODEC_GET_DEC_ENC_TYPE                0x011F
+#define BYLE_CODEC_SET_WAKE_ENABLE                 0x0121  // 唤醒使能: 0=关麦抑制唤醒(US673不打断当前播放/不录音/不上报) 1=正常唤醒
 
 // 网络播放命令
 #define BYLE_CODEC_NET_PLAY_START_CODEC            0x0201
@@ -166,6 +167,10 @@ void cias_play_set_book(bool is_book);
 
 // 当前下行播放是否为有声书(掉线重连时据此决定是否保留播放缓冲, 见 joyinside_cloud_disconnected)
 bool cias_play_is_book(void);
+
+// 关麦/开麦时下发给 US673: en=false 抑制 KWS 唤醒(US673 收到唤醒词也不打断当前播放/不录音/不上报),
+// 使关麦期间有声书等播放继续; en=true 恢复正常唤醒。由 main.c audio_enable() 调用, 并在 US673 (重)配置后补发。
+void cias_set_wake_enable(bool en);
 
 // 半双工(单轮)上行抑制 + 云播放收尾
 void cias_hd_block_begin(void);     // ASR_FINAL(单轮): 进入上行抑制 + 复位云收尾状态

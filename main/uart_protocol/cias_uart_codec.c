@@ -424,11 +424,14 @@ static void play_serve_get_locked(void)
             send_end = true;
             drain_wdt_arm_locked();   // 已定为发END: 启动等0x020d兜底看门狗
         } else if (!_g.cloud.tts_done && _g.cloud.is_book && !_g.cloud.underrun) {
-            // 真·欠载(仅有声书): US673来拉数据, 但环形缓冲已空且本章还没下完 → CDN供流跟不上,
-            // US673 内部缓冲耗尽后就会"播空"。打印以便定位。云TTS分段间的瞬时空缓冲是正常节奏,
-            // 不在此报(is_book=false), 避免把正常AI说话误判为欠载。
+            // 真·欠载(仅有声书): 环形缓冲已空且本章还没下完 → CDN供流跟不上, US673即将播空。
+            // ★重新进入预缓冲: 扣住GET不供数, 直到 ring 重新攒够 CIAS_BOOK_PREBUF_BYTES(~10s)才放行续播。
+            // 否则(旧行为)一有一包数据就立刻喂 → 网差时反复"播空→喂一点→又播空", underrun/recover 每秒刷几十次、
+            // 听感断断续续。改为"卡了就重新缓冲够再续", 用一次几秒静默换后面一段平顺(与开播预缓冲同门槛, 类似视频重缓冲)。
             _g.cloud.underrun = true;
-            joyinside_log_warn("<CIAS> 有声书播放池欠载(underrun): 环形缓冲空且本章未下完, 下载未跟上, 即将播空");
+            _g.cloud.prebuffering = true;
+            joyinside_log_warn("<CIAS> 有声书播放池欠载(underrun): 缓冲空且本章未下完, 重新预缓冲 %dKB 再续播",
+                               CIAS_BOOK_PREBUF_BYTES / 1024);
         }
         // 否则: 欠载(答复未发完), 保留parked_get, 待cias_send_play_data来新数据再喂。
     }
@@ -571,6 +574,10 @@ static void cias_us673_config_after_ready(void)
     cias_message_send(BYLE_CODEC_SET_ENC_TYPE, DEF_FILL, 4, (uint8_t *)&enc);
     if (!us673_ota_is_running())
         cias_message_send(BYLE_CODEC_EXIT_WAKE_UP, DEF_FILL, 0, NULL);
+    // 同步唤醒使能状态: US673 (重)启后默认恢复正常唤醒, 若此刻用户处于关麦态需补发抑制,
+    // 否则关麦期间 US673 一重启就又能被唤醒打断有声书。
+    extern bool get_audio_enable(void);
+    cias_set_wake_enable(get_audio_enable());
 }
 
 // 产测放音: mode 0=停止(断电重启US673彻底收尾) / 1=播1kHz正弦 / 2=播静音(测底噪) / 3=MIC->SPK回环。
@@ -660,6 +667,14 @@ void cias_play_set_book(bool is_book)
 bool cias_play_is_book(void)
 {
     return _g.cloud.is_book;
+}
+
+// 关麦/开麦: 下发唤醒使能给 US673。en=false → US673 抑制 KWS 唤醒(收到唤醒词也不拆解码器/不录音/不上报),
+// 关麦期间当前播放(有声书)不被打断、继续播; en=true 恢复正常唤醒。仅一条控制帧, 无需持 play_mutex。
+void cias_set_wake_enable(bool en)
+{
+    uint8_t v = en ? 1 : 0;
+    cias_message_send(BYLE_CODEC_SET_WAKE_ENABLE, DEF_FILL, 1, &v);
 }
 
 // 唤醒/打断时复位播放状态: US673收到唤醒即停止当前播放转为聆听, 我方必须同步把 play 归零,
