@@ -681,10 +681,77 @@ static void joyinside_prepare_init(int event, void *params)
 #endif
 }
 
+// ---- joyinside WS 掉线自动重连(有界+退避) ----
+// 背景(见 ai_docs/debug-no-pong.md 定论): no-PONG 掉线经硬证据(lwIP ip.drop 不涨 + 同期 CDN/xcp 收发正常)
+// 已排除设备侧, 是外部(路由器NAT/上游/服务端)单掐 joyinside 这一条连接的瞬时事件, 设备无 bug 可修。
+// 故掉线后自动重连+等服务端重推续播是正当处理; 但必须有界+退避, 否则网络真断时会反复重连刷屏(见 lessons.md)。
+#define RECONNECT_MAX 5                 // 最多重试次数, 超过判网络真断→放弃(回落到"网络失败"提示音)
+static int _reconnect_attempts = 0;     // 已发起的重连次数(成功即清零)
+static bool _reconnecting = false;      // 正处于重连周期(掉线→重连中, 未成功也未放弃)
+static joyinside_timer_t *_reconnect_timer = NULL;
+
+extern int joyinside_cloud_connect();
+extern int joyinside_cloud_disconnect();
+
+// 供有声书查询: 重连进行中时, book 不应因心跳发送失败而自我终止(让重连去决定命运:
+// 成功→书继续; 放弃→由 set_chat_status(false)→audio_book_stop 停书)。见 joyinside_book.c 心跳失败分支。
+bool joyinside_reconnecting(void)
+{
+    return _reconnecting;
+}
+
+static void do_reconnect_cb(joyinside_timer_t *timer, void *param)
+{
+    (void)timer; (void)param;
+    _reconnect_attempts++;
+    joyinside_log_info("joyinside reconnect attempt %d/%d", _reconnect_attempts, RECONNECT_MAX);
+    joyinside_cloud_disconnect();   // 先干净关闭上一条(幂等), 再重新 start
+    joyinside_cloud_connect();      // 异步: 成功→CONNECTED, 失败→ERROR/DISCONNECTED 再进 schedule_reconnect
+}
+
+// 掉线入口(ERROR/DISCONNECTED)统一调此: 退避重排一次重连; 超过上限则放弃并回落原行为。
+// ERROR 与 DISCONNECTED 在一次掉线里会先后各触发一次, 二者都只是 reset 同一个定时器(幂等),
+// 实际重连计数只在 do_reconnect_cb 里 +1, 不会因双事件翻倍。
+static void schedule_reconnect(void)
+{
+    if (!get_chat_status()) {
+        return;   // 空闲(非会话)掉线: 不重连, 与原逻辑一致
+    }
+    if (_reconnect_attempts >= RECONNECT_MAX) {
+        // 网络真断: 放弃重连, 回落到原 connect_err 行为(停会话/停书 + 提示音), 不再循环(防风暴)
+        joyinside_log_err("joyinside reconnect gave up after %d tries", _reconnect_attempts);
+        _reconnect_attempts = 0;
+        _reconnecting = false;
+        set_chat_status(false);
+        joyinside_timer_stop(_global->chat_timer);
+        app_audio_play_prompt_wav("file://v/d/wifi_connect_failed.wav");
+        return;
+    }
+    _reconnecting = true;   // 进入/维持重连周期: book 心跳失败期间不自我终止(等重连成功续播 或 放弃时被停)
+    // 退避: 2s,4s,8s,16s,30s(封顶)
+    uint32_t backoff = 2000u << _reconnect_attempts;
+    if (backoff > 30000u) backoff = 30000u;
+    // 重连期间停 chat_timer, 否则 15s 会话静默超时会抢先 set_chat_status(false) 把会话+书毙了
+    joyinside_timer_stop(_global->chat_timer);
+    if (!_reconnect_timer) {
+        _reconnect_timer = joyinside_timer_create("reconn", backoff, do_reconnect_cb, NULL);
+    } else {
+        joyinside_timer_reset(_reconnect_timer, backoff);
+    }
+    joyinside_log_info("joyinside schedule reconnect in %ums (attempt %d)", (unsigned)backoff, _reconnect_attempts);
+}
+
 static void joyinside_cloud_connected(int event, void *params)
 {
     //joyinside_cloud_audio_send_start();
     joyinside_log_info("joyinside cloud connected.");
+    // 重连成功: 清零重试计数, 恢复会话静默计时(重连期间被 schedule_reconnect 停掉了)。
+    // 续播由服务端在握手后重推 AUDIO_BOOK_PLAY 驱动(设备无"请求播书"上行, 见 joyinside_book.c)。
+    _reconnect_attempts = 0;
+    _reconnecting = false;
+    if (get_chat_status() && _global->chat_timer) {
+        joyinside_timer_reset(_global->chat_timer, CHAT_TIMEOUT);
+    }
     joyinside_cloud_chat_update();
 }
 
@@ -695,23 +762,22 @@ static void joyinside_cloud_disconnected(int event, void *params)
     // 断连路径不收尾, _g.play 永久卡在非IDLE → cias_play_is_active() 恒真 → chat_timeout 每次都
     // 只重置计时不退出 → chat_status 恒真 → 持续重连且永等不到新的0x020d复位, 表现为反复重连
     // 无法自愈、需断电重启。仅在确有播放/缓存残留时清理, 空闲断连不向US673发多余STOP。
-    if (cias_play_is_active()) {
+    // 但有声书例外: 掉线时 book 任务并未停(CDN 独立连接照拉、US673 照播), ring 里还缓着~十几秒音频,
+    // 正好盖住重连间隙。此时若清 ring+发END, 反而造成 underrun 无声(~1-2s)+丢几秒已缓冲的书内容。
+    // 故有声书播放中掉线不动播放缓冲, 让它无缝续播; 只对云TTS(答复已被打断)做清理。
+    if (cias_play_is_active() && !cias_play_is_book()) {
         cias_play_data_reset();
         cias_send_play_data_end();
     }
-    if (get_chat_status()) {
-        joyinside_cloud_connect();
-    }
+    // 原为 if(chat_status) joyinside_cloud_connect() 立即重连一次; 改为有界+退避重连(防风暴)
+    schedule_reconnect();
 }
 
 static void joyinside_cloud_connect_err(int event, void *paams)
 {
-    if ( get_chat_status() ) {
-        set_chat_status(false);
-        //reset_chat_timer();
-        joyinside_timer_stop(_global->chat_timer);
-        app_audio_play_prompt_wav("file://v/d/wifi_connect_failed.wav");
-    }
+    // 原为直接 set_chat_status(false)+提示音放弃(一次抖动=永久判死)。
+    // 改为交给 schedule_reconnect: 先退避重连, 连续 RECONNECT_MAX 次失败才回落到原放弃行为。
+    schedule_reconnect();
 }
 
 static void xiot_cloud_connected(int event, void *params)

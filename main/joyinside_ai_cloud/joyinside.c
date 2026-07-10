@@ -690,7 +690,7 @@ static void joyinside_ws_data_process(esp_websocket_event_data_t *data)
         joyinside_log_info("Recv the ping frame.");
         break;
     case WS_TRANSPORT_OPCODES_PONG: //0x0A: //pong
-        //joyinside_log_info("Recv the pong frame.");
+        joyinside_log_warn("<AI-WS> <==== PONG recv");
         break;
     case 0x08://close
         joyinside_log_info("Recv the joyinside close frame.");
@@ -1026,9 +1026,9 @@ int joyinside_cloud_init(joyinside_cloud_event_cb statuscb, void *user_ptr)
         .task_prio = 5,
         .task_stack = 6*1024,
         .buffer_size = 16384,
-        .ping_interval_sec = 10,
-        .pingpong_timeout_sec = 30,
-        .disable_auto_reconnect = true,
+        .ping_interval_sec = 10,         // 每10s发一个PING
+        .pingpong_timeout_sec = 30,      // 连续30s(≈3次PING)收不到PONG即判掉线。收到任一PONG清零重计。
+        .disable_auto_reconnect = true,  // 自动重连由 main.c schedule_reconnect 有界+退避管理, 不用内建重连
         .network_timeout_ms = JOYINSDIE_CONNECT_TIMEOUT_MS,
         .crt_bundle_attach = esp_crt_bundle_attach,
         //.transport = WEBSOCKET_TRANSPORT_OVER_SSL,
