@@ -29,7 +29,7 @@
 #include "freertos/semphr.h"
 
 #include "esp_heap_caps.h"
-#include "esp_wifi.h"      // [DBG] RSSI 探针
+#include "esp_wifi.h"      // 下载健康度日志的 RSSI
 #include "esp_timer.h"
 
 #include "joyinside_log.h"
@@ -91,7 +91,6 @@ static struct {
     volatile bool stop_by_wake;    // 中止是否由唤醒触发: 唤醒时播放通道已被 wake_up_process 接管(闩锁, 见 book_task)
     int  ping_fail;                // 连续心跳发送失败次数(WS 断则递增), 达阈值判会话死亡停播
     uint64_t start_ms;             // 正文真正开播时刻(算进度)
-    volatile uint32_t dl_total;    // [DBG] 累计已下载字节(recv_cb 递增, 探针算增量看下载有没有卡)
 
     // 心跳定时器: 用私有 esp_timer(单次, 每次发完在回调里续弹), 不挂到共享的 joyinside_timer
     // 链表上。原实现把它作为 joyinside_timer 节点, 由 WS 任务(audio_book_play)与 esp_timer 任务
@@ -114,9 +113,38 @@ static void book_send_stop(const char *id, const char *cid, bool finish)
     audio_message_book_stop(_b.msg, (char *)id, (char *)cid, progress, finish);
 }
 
+#define BOOK_DL_LOG_MS 2000   // 下载健康度日志间隔(时间驱动, 不随下载快慢刷屏)
+
 // ---- HTTP 拉流回调: 逐块(≤PLAY_DATA_MAX_LEN)喂给 US673, 带反压与中止检查 ----
 // param 指向 book_dl_ctx_t: 记录已下发字节数(续传断点)与总长, 供断开后按 Range 续拉。
 typedef struct { long pos; int content_len; } book_dl_ctx_t;
+
+// 一行直观的"下载健康度": 实时下载速率 / 播放缓冲余量与升降趋势 / WiFi 信号 / 进度, 约每 BOOK_DL_LOG_MS 一次。
+// 怎么读: 下载速率高 + 缓冲"^充足"= 网络给力、稳播; 速率掉 + 缓冲"v告急"= 网络跟不上、即将卡顿播空。
+//   缓冲趋势 ^=在涨(下载领先) =持平 v=在降(下载落后于播放)。缓冲到高水位会被反压顶住(健康态), 故常见"持平/充足"。
+static void book_dl_health_log(const book_dl_ctx_t *dctx)
+{
+    static uint64_t last_ms = 0;
+    static long     last_pos = 0;
+    static int      last_used = -1;
+    uint64_t now = joyinside_get_tick_ms();
+    if (last_ms != 0 && now - last_ms < BOOK_DL_LOG_MS) return;
+
+    uint64_t dt = now - last_ms;
+    int kbps = (last_ms != 0 && dt > 0) ? (int)((long long)(dctx->pos - last_pos) * 1000 / 1024 / (long long)dt) : 0;
+    int used = cias_play_pending_bytes();
+    int buf_pct = (int)((long long)used * 100 / BOOK_RING_HIGH_WATER);
+    const char *trend  = (last_used < 0) ? "-" : (used > last_used + 4096 ? "^" : (used < last_used - 4096 ? "v" : "="));
+    const char *health = (buf_pct >= 60) ? "充足" : (buf_pct >= 25 ? "偏低" : "告急");
+    int prog = (dctx->content_len > 0) ? (int)((long long)dctx->pos * 100 / dctx->content_len) : -1;
+    wifi_ap_record_t ap = {0};
+    int rssi = (esp_wifi_sta_get_ap_info(&ap) == 0) ? ap.rssi : 0;
+
+    last_ms = now; last_pos = dctx->pos; last_used = used;
+    joyinside_log_info("<BOOK-NET> 进度 %d%% (%ld/%dKB) | 下载 %dKB/s | 缓冲 %dKB/%dKB %s%s | 信号 %ddBm",
+            prog, dctx->pos / 1024, dctx->content_len / 1024,
+            kbps, used / 1024, BOOK_RING_HIGH_WATER / 1024, trend, health, rssi);
+}
 
 static int book_http_recv_cb(void *param, unsigned char *buf, int len, int offset, int content_length)
 {
@@ -128,26 +156,19 @@ static int book_http_recv_cb(void *param, unsigned char *buf, int len, int offse
         int guard = 0;
         while (cias_play_pending_bytes() > BOOK_RING_HIGH_WATER) {
             if (_b.stop_req) return -1;
+            if (dctx) book_dl_health_log(dctx);   // 反压/卡顿期也照常出日志(此时会看到 下载 0KB/s、缓冲满)
             vTaskDelay(pdMS_TO_TICKS(BOOK_POLL_MS));
             if (++guard > BOOK_BACKPRESSURE_MAX) break;
         }
         int chunk = (len - sent) > PLAY_DATA_MAX_LEN ? PLAY_DATA_MAX_LEN : (len - sent);
         cias_send_book_data(buf + sent, chunk);   // 有声书专用: 唤醒/停播后自动丢弃残留, 不喂US673(防杂音)
         sent += chunk;
-        _b.dl_total += (uint32_t)chunk;            // [DBG] 累计下载量, 供探针算速率
     }
     if (dctx) {
         dctx->pos = (long)offset + len;   // offset=本块起始的累计偏移, 续传时从 Range 起点续增
         // 首块(offset=0)即得真实总长; 续传块 content_length 是剩余长度, 已设过则不覆盖
         if (dctx->content_len < 0) dctx->content_len = offset + content_length;
-        // [DBG-DL] 下载进度: 每~64KB 打一次。pos=已下字节/total=总长(百分比), ring=播放池缓冲占用(领先播放多少)
-        static long _dl_print_pos = -1;
-        if (_dl_print_pos < 0 || dctx->pos < _dl_print_pos || dctx->pos - _dl_print_pos >= 65536) {
-            _dl_print_pos = dctx->pos;
-            int pct = (dctx->content_len > 0) ? (int)((long long)dctx->pos * 100 / dctx->content_len) : -1;
-            joyinside_log_info("<BOOK-DL> pos=%ld/%d (%d%%) ring=%u",
-                    dctx->pos, dctx->content_len, pct, (unsigned)cias_play_pending_bytes());
-        }
+        book_dl_health_log(dctx);
     }
     return 0;
 }
@@ -250,22 +271,40 @@ static void book_task(void *arg)
 
         // 断点续传拉流: 首次 offset=-1(普通GET), 中途断开则用 Range 从已下位置重连续拉。
         // 只要仍在推进(pos 增长)就一直续, 连续 BOOK_DL_MAX_STALL 次无进展(服务端不支持Range/网络真断)才放弃。
+        // [DBG-NET] 每次 hal_http_download(=一次 TCP 连接尝试)前后各打一行, 附本段字节/耗时/吞吐, 便于看
+        //   每次下载成功/断开、断开(drop)频率与实时网速; 收尾再打一行整章汇总。grep "<BOOK-NET>" 看全貌。
         book_dl_ctx_t dctx = { .pos = 0, .content_len = -1 };
-        int ret = 0, stall = 0;
+        int ret = 0, stall = 0, attempts = 0, drops = 0;
+        uint64_t dl_start = joyinside_get_tick_ms();
         while (!_b.stop_req) {
             long before = dctx.pos;
             int off = (dctx.pos == 0) ? -1 : (int)dctx.pos;
+            attempts++;
+            uint64_t seg_t0 = joyinside_get_tick_ms();
+            joyinside_log_info("<BOOK-NET> GET#%d start from=%ld/%d", attempts, before, dctx.content_len);
             ret = hal_http_download(url, 0, off, -1, book_http_recv_cb, &dctx);
+            uint64_t seg_ms = joyinside_get_tick_ms() - seg_t0;
+            long seg_bytes = dctx.pos - before;
+            int seg_kbps = (seg_ms > 0) ? (int)((long long)seg_bytes * 1000 / 1024 / (long long)seg_ms) : 0;
+            // 本次连接结果: ret=0 干净下完; ret!=0 = 断开/失败(网络抖动/CDN断连/被中止)。附本段增量/耗时/速率。
+            joyinside_log_info("<BOOK-NET> GET#%d end ret=%d +%ldB in %llums (%dKB/s) pos=%ld/%d",
+                    attempts, ret, seg_bytes, (unsigned long long)seg_ms, seg_kbps, dctx.pos, dctx.content_len);
             if (ret == 0 || _b.stop_req) break;                       // 整段下完 / 被中止
             if (dctx.content_len > 0 && dctx.pos >= dctx.content_len) { ret = 0; break; }
             if (dctx.pos > before) stall = 0; else stall++;           // 本次重连是否有进展
+            drops++;                                                  // 一次真实断开(下面重连或放弃)
             if (stall >= BOOK_DL_MAX_STALL) {
-                joyinside_log_warn("<BOOK> resume stalled at %ld/%d, give up", dctx.pos, dctx.content_len);
+                joyinside_log_warn("<BOOK> resume stalled at %ld/%d, give up (drops=%d)", dctx.pos, dctx.content_len, drops);
                 break;
             }
-            joyinside_log_warn("<BOOK> stream dropped at %ld/%d, resume by Range", dctx.pos, dctx.content_len);
+            joyinside_log_warn("<BOOK> stream dropped at %ld/%d, resume by Range (drop#%d)", dctx.pos, dctx.content_len, drops);
             vTaskDelay(pdMS_TO_TICKS(BOOK_DL_RESUME_DELAY_MS));
         }
+        // [DBG-NET] 整章下载汇总: 总字节/总长、连接尝试次数、断开次数(=失败频率)、总耗时、平均吞吐、终态。
+        uint64_t dl_ms = joyinside_get_tick_ms() - dl_start;
+        int avg_kbps = (dl_ms > 0) ? (int)((long long)dctx.pos * 1000 / 1024 / (long long)dl_ms) : 0;
+        joyinside_log_info("<BOOK-NET> chapter summary: %ld/%dB attempts=%d drops=%d in %llums avg=%dKB/s ret=%d aborted=%d",
+                dctx.pos, dctx.content_len, attempts, drops, (unsigned long long)dl_ms, avg_kbps, ret, _b.stop_req);
 
         if (_b.stop_req) {
             joyinside_log_info("<BOOK> aborted (by_wake=%d)", _b.stop_by_wake);
@@ -331,25 +370,6 @@ static void book_ping_timer_cb(void *arg)
 {
     (void)arg;
     if (_b.state == BOOK_IDLE || _b.stop_req) return;   // 已停播/正在中止: 不再心跳, 也不再续弹(评审P7)
-    // [DBG-HEAP] 挂机掉线定位: 每~10s 打一次内部RAM(TLS/socket都吃内部堆) + RSSI + 下载增量。
-    //   free=当前空闲 min=开机至今最低水位 largest=最大连续块(已证实全程平线, 内存非根因, 保留做基线)。
-    static int _heap_tick = 0;
-    static uint32_t _dl_last = 0;
-    if (++_heap_tick >= 5) {             // 5 * 2s ≈ 10s(取样够密, 能抓到掉线前那几秒下载/RSSI的变化)
-        _heap_tick = 0;
-        // [DBG] no-PONG 掉线分层定位: 同时看 RSSI(WiFi信号) + 这~10s下载增量(书CDN路径通不通)。
-        //   掉线那刻: RSSI骤降=WiFi链路问题; RSSI正常但下载=0=上游路径抖动; RSSI正常+下载照常+只joyinside哑=joyinside服务端特有。
-        wifi_ap_record_t ap = {0};
-        int rssi = (esp_wifi_sta_get_ap_info(&ap) == 0) ? ap.rssi : 0;
-        uint32_t dl = _b.dl_total, dl_delta = dl - _dl_last;
-        _dl_last = dl;
-        joyinside_log_info("<DBG-HEAP> internal free=%u min=%u largest=%u | spiram free=%u | rssi=%d dl+%uB",
-            (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
-            (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
-            (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
-            (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
-            rssi, (unsigned)dl_delta);
-    }
     if (joyinside_book_ping() == 0) {
         _b.ping_fail = 0;
         set_chat_timer(true);            // 仅在心跳真正发出去时才续会话(否则会把死会话吊住)
