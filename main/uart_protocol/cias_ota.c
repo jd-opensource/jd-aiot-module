@@ -23,7 +23,8 @@
 #define CIAS_CMD_OTA_DATA_OK     0x0514
 #define CIAS_CMD_OTA_DATA_FINISH 0x0515
 
-#define CIAS_OTA_PKT_SIZE        1024    // 每包数据大小
+#define CIAS_OTA_PKT_SIZE        1020    // 每包数据大小: OTA_DATA载荷=seq(4B)+data, 须≤CIAS_MAX_DATA_LEN(1024)
+                                         // 否则在线len=4+data>1024会被收端(US673/ESP32)按超长坏帧丢弃→不回OK→超时
 #define CIAS_OTA_MAX_RETRY       100     // 单包最大重试次数
 #define CIAS_OTA_RESP_TIMEOUT_MS 5000    // 响应超时
 #define CIAS_OTA_FINISH_TIMEOUT_MS 120000 // 完成确认超时
@@ -170,6 +171,8 @@ static void us673_ota_task(void *arg)
                 uint8_t resp_buf[64];
                 int resp_len = wait_resp(&resp_cmd, resp_buf, sizeof(resp_buf), CIAS_OTA_RESP_TIMEOUT_MS);
                 if (resp_len < 0) {
+                    if (retry < 3 || (retry % 20) == 0)
+                        joyinside_log_warn("US673 OTA: seq=%u no resp (retry %d)", seq, retry);
                     continue;  // 超时, 重试
                 }
                 if (resp_cmd == CIAS_CMD_OTA_DATA_OK) {
@@ -185,6 +188,7 @@ static void us673_ota_task(void *arg)
                     break;
                 }
                 if (resp_cmd == CIAS_CMD_OTA_CHECKSUM_ERR) {
+                    if (retry < 3) joyinside_log_warn("US673 OTA: seq=%u checksum err (retry %d)", seq, retry);
                     continue;  // 校验错, 重试
                 }
                 if (resp_cmd == CIAS_CMD_OTA_FAIL) {
@@ -197,6 +201,9 @@ static void us673_ota_task(void *arg)
                     }
                     goto done;
                 }
+                // 非预期响应: 记录US673实际回了什么, 便于定位其OTA状态机
+                if (retry < 3)
+                    joyinside_log_warn("US673 OTA: seq=%u unexpected resp cmd=0x%04X len=%d", seq, resp_cmd, resp_len);
             }
             if (!ok) {
                 joyinside_log_err("US673 OTA: seq=%u retry %d times failed", seq, CIAS_OTA_MAX_RETRY);

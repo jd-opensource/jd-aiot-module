@@ -141,8 +141,23 @@
 #define PROTOCOL_CMD_FACTORY_PLAY_PROMPT            (0x0F07)
 #define PROTOCOL_CMD_FACTORY_PLAY_PROMPT_RSP        (0x8F07)
 
+// US673 本地串口烧录(上位机->ESP32原生USB->写us673_ota分区->CIAS串口升级US673)
+// BEGIN payload = mcu_size(4B小端) + md5(16B原始); DATA payload = seq(4B小端) + data(<=480B,4字节对齐)
+// END payload = 空; 回程/进度经日志行([LOTA]... / US673 OTA: N% (x/y)), 上位机正则匹配
+#define PROTOCOL_CMD_US673_LOTA_BEGIN               (0x0F08)
+#define PROTOCOL_CMD_US673_LOTA_BEGIN_RSP           (0x8F08)
+#define PROTOCOL_CMD_US673_LOTA_DATA                (0x0F09)
+#define PROTOCOL_CMD_US673_LOTA_DATA_RSP            (0x8F09)
+#define PROTOCOL_CMD_US673_LOTA_END                 (0x0F0A)
+#define PROTOCOL_CMD_US673_LOTA_END_RSP             (0x8F0A)
+
 
 void protocol_async_process(uint16_t action_id, uint8_t *payload, uint16_t payload_len, void *user_data);
+
+// US673 本地烧录传输进行中返回true, 供UART层在烧录期抑制高频组帧/hexdump调试日志
+bool us673_lota_transfer_active(void);
+// 复位本地烧录接收态, 供UART层检测到中止残留(半截帧卡死)时冲刷重同步
+void us673_lota_reset(void);
 
 void protocol_request(uint16_t action_id, uint8_t *payload, uint16_t payload_len, void *user_data);
 

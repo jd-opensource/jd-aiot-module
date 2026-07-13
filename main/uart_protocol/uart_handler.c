@@ -287,7 +287,8 @@ bool uart_protocol_raw_limit_send(uint16_t action_id, uint8_t *payload, uint16_t
 
 static error_code_t on_frame_received(uint8_t *data, uint16_t length)
 {
-    joyinside_log_printf_hex(JOYINSIDE_LOG_LEVEL_DEBUG, (void *)data, length);
+    if (!us673_lota_transfer_active())   // 烧录期抑制整帧hexdump(493B帧≈31行/帧, 会拖慢烧录)
+        joyinside_log_printf_hex(JOYINSIDE_LOG_LEVEL_DEBUG, (void *)data, length);
     if (data == NULL) {
         return ERROR_INVALID_DATA;
     }
@@ -534,10 +535,12 @@ static int find_complete_packet(packet_buffer_t *buf, uint16_t *packet_len)
                     *packet_len = total_packet_len;
                     return 0; // 找到完整数据包
                 } else {
-                    joyinside_log_debug("Incomplete i = %d", i);
-                    joyinside_log_debug("Incomplete peek_pos:%d", peek_pos);
-                    joyinside_log_debug("Incomplete packet(payload_len:%d)", total_packet_len);
-                    joyinside_log_warn("Incomplete packet, waiting for more data");
+                    if (!us673_lota_transfer_active()) {   // 烧录期: 大帧分多次读到是常态, 抑制刷屏
+                        joyinside_log_debug("Incomplete i = %d", i);
+                        joyinside_log_debug("Incomplete peek_pos:%d", peek_pos);
+                        joyinside_log_debug("Incomplete packet(payload_len:%d)", total_packet_len);
+                        joyinside_log_warn("Incomplete packet, waiting for more data");
+                    }
                     return -1; // 数据包不完整，等待更多数据
                 }
             } else {
@@ -706,9 +709,22 @@ static void usj_cmd_recv_task(void *arg)
     }
     buffer_init(&usj_buf);
     joyinside_log_info("USB-Serial-JTAG command receiver started");
+    uint32_t stale_ticks = 0;   // 缓冲有残留但持续无新字节的计数 (20ms/tick)
     while (1) {
         int len = usb_serial_jtag_read_bytes(rd, 256, pdMS_TO_TICKS(20));
-        if (len <= 0) continue;
+        if (len <= 0) {
+            // 无新数据时: 若缓冲里还压着数据(半截帧)且持续无进展, 判为烧录中途退出等留下的残留 →
+            // 冲刷重同步 + 复位烧录态。否则被中止的传输留下的半截帧会把 find_complete_packet 永久卡住,
+            // 后续 BEGIN 排在其后进不来(现象: BEGIN 无任何响应)。正常逐帧烧录时帧间缓冲为空, 不会误触发。
+            if (buffer_data_length(&usj_buf) > 0 && ++stale_ticks >= 75) {   // ~1.5s 无新字节
+                joyinside_log_warn("USJ stale partial frame, flush & resync");
+                buffer_init(&usj_buf);
+                us673_lota_reset();
+                stale_ticks = 0;
+            }
+            continue;
+        }
+        stale_ticks = 0;
         buffer_append(&usj_buf, rd, len);
         uint16_t packet_len = 0;
         while (find_complete_packet(&usj_buf, &packet_len) == 0) {
@@ -759,6 +775,10 @@ void uart_handler(void)
     // 安装 USB-Serial-JTAG 驱动并起命令接收任务: 允许电脑经原生USB(303A)直接发协议命令, 免接UART1。
     // 该口同时是次console(log输出), 装驱动后如日志异常再考虑走 vfs_use_driver / 改主console。
     usb_serial_jtag_driver_config_t usj_cfg = USB_SERIAL_JTAG_DRIVER_CONFIG_DEFAULT();
+    // 默认 RX 缓冲仅 256B, 小于一个 US673 本地烧录 DATA 帧(493B)。USB-JTAG 无流控, PC 一次性灌满整帧时
+    // 超过 256B 的部分会被直接丢弃 → 收到半截帧, find_complete_packet 永远等不齐 → 烧录卡死。调大到 2048B
+    // (装得下整帧且留余量; 只影响输入缓冲, 不影响日志输出)。
+    usj_cfg.rx_buffer_size = 2048;
     if (usb_serial_jtag_driver_install(&usj_cfg) == ESP_OK) {
         xTaskCreate(usj_cmd_recv_task, "usj_cmd_rx", 1024*6, NULL, 2, NULL);
     } else {

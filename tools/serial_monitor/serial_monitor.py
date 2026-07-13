@@ -22,7 +22,9 @@ import sys
 import time
 import json
 import queue
+import struct
 import shutil
+import hashlib
 import threading
 import datetime
 import logging
@@ -100,6 +102,14 @@ PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(_
 # ESP-IDF PowerShell profile: dot-source 后一次性设好 IDF_PATH/venv/ninja 并提供 idf.py
 IDF_PROFILE = r"C:\Espressif\tools\Microsoft.v5.5.4.PowerShell_profile.ps1"
 TOOL_LABEL = {"build": "编译", "flash": "烧录", "buildflash": "编译+烧录"}
+
+# US673 本地串口烧录(LOTA): AT 命令号(产测段)与分块参数, 与 ESP32 protocol.h 对齐
+LOTA_AID_BEGIN = 0x0F08       # payload = size(4B小端)+md5(16B); 等设备日志 [LOTA] begin ok
+LOTA_AID_DATA = 0x0F09        # payload = seq(4B小端)+data(<=480B); 等 [LOTA] ack=<seq>
+LOTA_AID_END = 0x0F0A         # payload 空; 等 [LOTA] verify ok
+LOTA_CHUNK = 480              # 分块字节: 500上限内且能被4整除 (末包由 ESP32 按4字节对齐写)
+LOTA_MAX_SIZE = 2 * 1024 * 1024   # us673_ota 分区容量上限(2M)
+
 
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
 # joyinside: [I][...]  |  ESP_LOG: I (12345) tag:
@@ -179,6 +189,12 @@ class SerialMonitor(tk.Tk):
         # ── 编译/烧录任务状态 ──
         self._tool_running = False    # 是否有编译/烧录子进程在跑 (互斥)
         self._tool_reconnect = False  # 烧录前主动断开的, 烧完自动重连
+
+        # ── US673 串口烧录(LOTA)状态 ──
+        self._lota_running = False            # 烧录进行中 (与编译/烧录/发送互斥)
+        self._lota_cancel = threading.Event() # worker 轮询该标志中止
+        self._lota_q = None                   # 运行期由 reader 线程灌入日志行, worker 等待特定行
+        self._lota_file = None                # 已选固件路径
 
         # ── 渲染节流状态 (缩放/最小化更顺滑) ──
         self._visible = True          # 窗口是否可见 (最小化时置 False, 暂停渲染)
@@ -377,6 +393,10 @@ class SerialMonitor(tk.Tk):
         self.option_add("*TCombobox*Listbox.foreground", FG_COLOR)
         self.option_add("*TCombobox*Listbox.selectBackground", SEL_BG)
         self.option_add("*TCombobox*Listbox.selectForeground", FG_COLOR)
+        # US673 烧录进度条 (深色槽 + 醒目绿填充)
+        style.configure("LOTA.Horizontal.TProgressbar", troughcolor=ENTRY_BG,
+                        background=SEND_BG, bordercolor="#555",
+                        lightcolor=SEND_BG, darkcolor=SEND_BG)
 
     def _refresh_ports(self, select_esp32=False):
         ports = list_ports()
@@ -540,7 +560,11 @@ class SerialMonitor(tk.Tk):
                     continue
             # 2) 读数据
             try:
-                data = self.ser.read(4096)
+                # 取"当前可用字节", 不要 read(4096) 死等读满/超时: pyserial 的 read(N) 会阻塞到读满 N 或
+                # timeout(0.2s), 小小的 [LOTA] ack 行永远读不满 4096 → 每次都白等满 0.2s, 把 US673 烧录
+                # 拖到 ~200ms/帧。用 in_waiting 立即取走已到字节, 空闲时才 read(1) 短阻塞等第一个字节。
+                n = self.ser.in_waiting
+                data = self.ser.read(n if n else 1)
             except Exception:
                 # 掉线: 关口, 置空, 下轮重连
                 try:
@@ -558,6 +582,10 @@ class SerialMonitor(tk.Tk):
                 raw, buf = buf.split(b"\n", 1)
                 line = raw.decode("utf-8", errors="replace").rstrip("\r")
                 line = _ANSI_RE.sub("", line)
+                # US673 烧录期: 把设备日志行同步喂给 worker (等待 [LOTA]/进度 行)
+                lq = self._lota_q
+                if lq is not None:
+                    lq.put(line)
                 ts = datetime.datetime.now().strftime("%H:%M:%S.%f")[:-3]
                 if self.file_logger:
                     self.file_logger.info(f"[{ts}] {line}")
@@ -585,6 +613,8 @@ class SerialMonitor(tk.Tk):
                         pass
                 elif kind == "TOOLDONE":     # 编译/烧录子进程结束, 主线程收尾
                     self._on_tool_done()
+                elif kind == "LOTA":         # US673 烧录: worker 线程更新进度/状态/收尾
+                    self._on_lota_ui(item[1])
                 n += 1
         except queue.Empty:
             pass
@@ -869,6 +899,9 @@ class SerialMonitor(tk.Tk):
         if self._tool_running:
             self._emit_monitor("!! 已有编译/烧录任务在运行, 请稍候")
             return
+        if self._lota_running:
+            self._emit_monitor("!! US673 串口烧录进行中, 请稍候")
+            return
         need_port = kind in ("flash", "buildflash")
         port = self.port_cb.get().strip() or (detect_esp32_port() or "")
         if need_port and not port:
@@ -991,6 +1024,9 @@ class SerialMonitor(tk.Tk):
         return b
 
     def _tx(self, data_str, is_hex, append_crlf=False):
+        if self._lota_running:
+            self._log_tx("!! US673 串口烧录进行中, 暂停其它发送")
+            return False
         if not (self.ser and self.connected):
             self._log_tx("!! 未连接, 无法发送")
             return False
@@ -1040,9 +1076,12 @@ class SerialMonitor(tk.Tk):
         for text, w in (("循环", 4), ("HEX", 4), ("数据", 34), ("备注", 14), ("延时ms", 7), ("", 8)):
             tk.Label(hdr, text=text, bg=PANEL_BG, fg="#aaaaaa", width=w, anchor=tk.W).pack(side=tk.LEFT, padx=1)
 
-        # 可滚动命令表
+        # US673 串口烧录面板 + 底部控制行: 先以 side=BOTTOM 锚到底部, 命令表(mid)最后 expand 吃中间剩余空间。
+        # 否则 expand 的命令表会抢占空间, 窗口一矮就把底部烧录面板/"开始烧录"按钮挤出可视区(同状态栏"先pack到底"套路)。
+        self._build_lota_panel(container, mkbtn)
+
+        # 可滚动命令表 (frame 先建好, 最后再 pack, 见上方顺序说明)
         mid = tk.Frame(container, bg=BG_COLOR)
-        mid.pack(fill=tk.BOTH, expand=True, padx=6, pady=2)
         canvas = tk.Canvas(mid, bg=BG_COLOR, highlightthickness=0)
         vsb = ttk.Scrollbar(mid, orient="vertical", command=canvas.yview)
         self.cmd_inner = tk.Frame(canvas, bg=BG_COLOR)
@@ -1054,9 +1093,9 @@ class SerialMonitor(tk.Tk):
         self._cmd_canvas = canvas
         canvas.bind_all("<MouseWheel>", self._on_cmd_wheel)
 
-        # 底部控制
+        # 底部控制 (side=BOTTOM 锚在 US673 烧录面板之上)
         bottom = tk.Frame(container, bg=PANEL_BG, padx=6, pady=6)
-        bottom.pack(fill=tk.X)
+        bottom.pack(fill=tk.X, side=tk.BOTTOM)
         mkbtn(bottom, "＋添加", self._add_cmd_row, width=6).pack(side=tk.LEFT)
         mkbtn(bottom, "保存", self._save_commands, width=6).pack(side=tk.LEFT, padx=4)
         mkbtn(bottom, "导入ini", self._import_ini, width=7).pack(side=tk.LEFT)
@@ -1068,10 +1107,262 @@ class SerialMonitor(tk.Tk):
         tk.Label(bottom, text="(循环: 按勾选顺序+各自延时反复发)", bg=PANEL_BG,
                  fg="#888888").pack(side=tk.RIGHT, padx=6)
 
+        # 命令表最后 pack: free/hdr 占顶、lota/bottom 已占底, mid 用 expand 吃掉中间剩余空间
+        mid.pack(fill=tk.BOTH, expand=True, padx=6, pady=2)
+
         # 填充行
         self.cmd_rows = []
         for c in self.commands:
             self._make_row(c)
+
+    def _build_lota_panel(self, container, mkbtn):
+        lota = tk.Frame(container, bg=PANEL_BG, padx=6, pady=6)
+        lota.pack(fill=tk.X, side=tk.BOTTOM)
+
+        title = tk.Frame(lota, bg=PANEL_BG)
+        title.pack(fill=tk.X)
+        tk.Label(title, text="US673 串口烧录", bg=PANEL_BG, fg="#ffc06e",
+                 font=("", 10, "bold")).pack(side=tk.LEFT)
+        tk.Label(title, text="(选 *_ota.bin, 经原生USB推给ESP32写分区再升级US673)",
+                 bg=PANEL_BG, fg="#888888").pack(side=tk.LEFT, padx=6)
+
+        frow = tk.Frame(lota, bg=PANEL_BG)
+        frow.pack(fill=tk.X, pady=(4, 0))
+        mkbtn(frow, "选择固件", self._lota_choose_file, width=8).pack(side=tk.LEFT)
+        # 按钮先 side=RIGHT 锚右占位, 文件名 Label 最后 side=LEFT+expand 填中间(长名自动裁切);
+        # 否则长文件名把 Label 请求宽度撑大, 排在其后的按钮会被挤出右边看不见。
+        self._lota_cancel_btn = mkbtn(frow, "取消", self._lota_on_cancel, width=5)
+        self._lota_cancel_btn.config(state=tk.DISABLED)
+        self._lota_cancel_btn.pack(side=tk.RIGHT)
+        self._lota_start_btn = tk.Button(
+            frow, text="开始烧录", command=self._lota_start, width=8,
+            bg=TOOL_BG, fg="white", activebackground=TOOL_ACTIVE, activeforeground="white",
+            relief=tk.FLAT, bd=0, highlightthickness=0, cursor="hand2", font=("", 10, "bold"))
+        self._lota_start_btn.pack(side=tk.RIGHT, padx=2)
+        self._lota_file_lbl = tk.Label(frow, text="(未选择 *_ota.bin)", bg=PANEL_BG,
+                                       fg="#888888", anchor="w")
+        self._lota_file_lbl.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=6)
+
+        b1 = tk.Frame(lota, bg=PANEL_BG)
+        b1.pack(fill=tk.X, pady=(4, 0))
+        tk.Label(b1, text="PC→ESP32", bg=PANEL_BG, fg=FG_COLOR, width=11,
+                 anchor="w").pack(side=tk.LEFT)
+        self._lota_bar1 = ttk.Progressbar(b1, style="LOTA.Horizontal.TProgressbar",
+                                          maximum=100, length=280)
+        self._lota_bar1.pack(side=tk.LEFT, fill=tk.X, expand=True)
+
+        b2 = tk.Frame(lota, bg=PANEL_BG)
+        b2.pack(fill=tk.X, pady=(2, 0))
+        tk.Label(b2, text="ESP32→US673", bg=PANEL_BG, fg=FG_COLOR, width=11,
+                 anchor="w").pack(side=tk.LEFT)
+        self._lota_bar2 = ttk.Progressbar(b2, style="LOTA.Horizontal.TProgressbar",
+                                          maximum=100, length=280)
+        self._lota_bar2.pack(side=tk.LEFT, fill=tk.X, expand=True)
+
+        self._lota_status = tk.Label(lota, text="就绪", bg=PANEL_BG, fg="#aaaaaa", anchor="w")
+        self._lota_status.pack(fill=tk.X, pady=(4, 0))
+
+    # ---- US673 串口烧录: 帧构造 / 线程安全 UI / worker ----
+    def _lota_frame(self, aid, payload=b""):
+        """按 AT 帧格式拼帧: 41 54 00 01 <aid BE> <len BE> <payload> <cksum>。
+        cksum = 除校验字节外所有字节求和 & 0xFF (与 ESP32 calculate_checksum 一致)。"""
+        n = len(payload)
+        body = bytes([0x41, 0x54, 0x00, 0x01,
+                      (aid >> 8) & 0xFF, aid & 0xFF,
+                      (n >> 8) & 0xFF, n & 0xFF]) + payload
+        return body + bytes([sum(body) & 0xFF])
+
+    def _lota_ui(self, item):
+        """worker 线程 -> 主线程: 更新进度条/状态/收尾 (勿在工作线程碰 tk 控件)。"""
+        self.q.put(("LOTA", item))
+
+    def _on_lota_ui(self, item):
+        key, val = item
+        if key == "bar1":
+            self._lota_bar1["value"] = val
+        elif key == "bar2":
+            self._lota_bar2["value"] = val
+        elif key == "status":
+            self._lota_status.config(text=val)
+            self._emit_monitor(f">> LOTA: {val}")
+        elif key == "done":
+            self._lota_running = False
+            self._lota_q = None
+            self._lota_start_btn.config(state=tk.NORMAL)
+            self._lota_cancel_btn.config(state=tk.DISABLED)
+            self._set_tool_buttons(True)
+            self.connect_btn.config(state=tk.NORMAL)
+            self._emit_monitor("=== US673 串口烧录结束 (%s) ===" % ("成功" if val else "失败/中止"))
+
+    def _lota_choose_file(self):
+        path = filedialog.askopenfilename(
+            title="选择 US673 固件 (*_ota.bin)",
+            filetypes=[("US673 OTA bin", "*_ota.bin"), ("bin", "*.bin"), ("all", "*.*")])
+        if path:
+            self._lota_file = path
+            self._lota_file_lbl.config(text=os.path.basename(path), fg=FG_COLOR)
+
+    def _lota_start(self):
+        if self._lota_running:
+            return
+        if self._tool_running:
+            self._emit_monitor("!! 有编译/烧录任务在运行, 请稍候")
+            return
+        if not (self.ser and self.connected):
+            self._emit_monitor("!! 未连接, 无法烧录 US673")
+            return
+        if not self._lota_file or not os.path.exists(self._lota_file):
+            self._emit_monitor("!! 请先选择 US673 固件 (*_ota.bin)")
+            return
+        self._lota_running = True
+        self._lota_cancel.clear()
+        self._lota_q = queue.Queue()
+        self._lota_start_btn.config(state=tk.DISABLED)
+        self._lota_cancel_btn.config(state=tk.NORMAL)
+        self._set_tool_buttons(False)
+        self.connect_btn.config(state=tk.DISABLED)
+        self._lota_bar1["value"] = 0
+        self._lota_bar2["value"] = 0
+        threading.Thread(target=self._lota_worker, args=(self._lota_file,), daemon=True).start()
+
+    def _lota_on_cancel(self):
+        if self._lota_running:
+            self._lota_cancel.set()
+            self._emit_monitor("=== 请求取消 US673 烧录 ===")
+
+    def _lota_send(self, aid, payload):
+        if not (self.ser and self.connected):
+            self._lota_ui(("status", "!! 未连接, 无法发送"))
+            return False
+        try:
+            self.ser.write(self._lota_frame(aid, payload))
+        except Exception as e:
+            self._lota_ui(("status", f"!! 发送失败: {e}"))
+            return False
+        return True
+
+    def _lota_wait(self, pred, timeout):
+        """从 _lota_q 等到满足 pred 的日志行, 返回该行; 超时/取消返回 None。"""
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            if self._lota_cancel.is_set():
+                return None
+            try:
+                line = self._lota_q.get(timeout=0.1)
+            except queue.Empty:
+                continue
+            if pred(line):
+                return line
+        return None
+
+    def _lota_worker(self, path):
+        try:
+            with open(path, "rb") as f:
+                fw = f.read()
+        except Exception as e:
+            self._lota_ui(("status", f"读文件失败: {e}"))
+            self._lota_ui(("done", False))
+            return
+        size = len(fw)
+        if size == 0:
+            self._lota_ui(("status", "固件为空"))
+            self._lota_ui(("done", False))
+            return
+        if size > LOTA_MAX_SIZE:
+            self._lota_ui(("status", f"固件 {size}B 超过分区上限 {LOTA_MAX_SIZE}B"))
+            self._lota_ui(("done", False))
+            return
+        md5 = hashlib.md5(fw).digest()
+
+        # 1) BEGIN: size(4B小端) + md5(16B原始)
+        #    首次可能因"上次烧录中途退出"留下的半截帧卡在 ESP32 接收器里而无响应; ESP32 ~1.5s 内会
+        #    冲刷残帧自愈, 故首次超时后自动重发一次 BEGIN(此时其缓冲已干净)。
+        self._lota_ui(("status", f"BEGIN size={size} md5={md5.hex()}"))
+        begin_ok = False
+        line = None
+        for attempt in range(2):
+            if self._lota_cancel.is_set():
+                self._lota_ui(("status", "已取消"))
+                self._lota_ui(("done", False))
+                return
+            if not self._lota_send(LOTA_AID_BEGIN, struct.pack("<I", size) + md5):
+                self._lota_ui(("done", False))
+                return
+            line = self._lota_wait(lambda l: "[LOTA] begin" in l, 5.0)
+            if line is not None and "begin ok" in line:
+                begin_ok = True
+                break
+            if attempt == 0:
+                self._lota_ui(("status", "BEGIN 无响应, 重试(可能上次中断残留, 等设备自愈)…"))
+        if not begin_ok:
+            self._lota_ui(("status", f"BEGIN 失败: {line or '超时'}"))
+            self._lota_ui(("done", False))
+            return
+
+        # 2) DATA: 480B 分块, 严格逐帧 ack 定速 (USB-JTAG RX 缓冲小, 不能猛灌)
+        #    末包直接发原始不足字节 (不补齐), 与 ESP32 md5 只覆盖固件字节一致; 4字节对齐由 ESP32 处理
+        self._lota_ui(("status", "传输中 (PC→ESP32)…"))
+        seq = 0
+        off = 0
+        while off < size:
+            if self._lota_cancel.is_set():
+                self._lota_ui(("status", "已取消"))
+                self._lota_ui(("done", False))
+                return
+            chunk = fw[off:off + LOTA_CHUNK]
+            if not self._lota_send(LOTA_AID_DATA, struct.pack("<I", seq) + chunk):
+                self._lota_ui(("done", False))
+                return
+            line = self._lota_wait(
+                lambda l, s=seq: (f"[LOTA] ack={s}" in l) or ("[LOTA] data err" in l), 5.0)
+            if line is None or "data err" in line:
+                self._lota_ui(("status", f"DATA seq={seq} 失败: {line or '超时'}"))
+                self._lota_ui(("done", False))
+                return
+            off += len(chunk)
+            seq += 1
+            self._lota_ui(("bar1", int(off * 100 / size)))
+
+        # 3) END: 空 payload, 等设备校验
+        self._lota_ui(("status", "发送 END, 等待校验…"))
+        if not self._lota_send(LOTA_AID_END, b""):
+            self._lota_ui(("done", False))
+            return
+        line = self._lota_wait(lambda l: "[LOTA] verify" in l, 10.0)
+        if line is None or "verify ok" not in line:
+            self._lota_ui(("status", f"校验失败: {line or '超时'}"))
+            self._lota_ui(("done", False))
+            return
+        self._lota_ui(("bar1", 100))
+        self._lota_ui(("status", "校验通过, US673 升级中 (ESP32→US673)…"))
+
+        # 4) 阶段2: 复用设备日志 "US673 OTA: N% (x/y)" 更新条2, 直到 success/fail
+        pct_re = re.compile(r"US673 OTA:\s*(\d+)%\s*\((\d+)/(\d+)\)")
+        end2 = time.monotonic() + 300.0
+        while time.monotonic() < end2:
+            if self._lota_cancel.is_set():
+                self._lota_ui(("status", "US673 升级阶段不可中断, 已停止跟踪"))
+                self._lota_ui(("done", False))
+                return
+            try:
+                l = self._lota_q.get(timeout=0.2)
+            except queue.Empty:
+                continue
+            m = pct_re.search(l)
+            if m:
+                self._lota_ui(("bar2", int(m.group(1))))
+                continue
+            if "US673 OTA: success!" in l:
+                self._lota_ui(("bar2", 100))
+                self._lota_ui(("status", "US673 升级成功! 设备即将重启"))
+                self._lota_ui(("done", True))
+                return
+            if ("US673 OTA" in l) and ("fail" in l):
+                self._lota_ui(("status", f"US673 升级失败: {l}"))
+                self._lota_ui(("done", False))
+                return
+        self._lota_ui(("status", "US673 升级阶段超时"))
+        self._lota_ui(("done", False))
 
     def _on_cmd_wheel(self, e):
         cv = getattr(self, "_cmd_canvas", None)
