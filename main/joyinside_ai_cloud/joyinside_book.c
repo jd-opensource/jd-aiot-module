@@ -46,6 +46,7 @@ extern bool joyinside_reconnecting(void);  // main.c: WS 是否正在重连(重�
 
 #define BOOK_PING_INTERVAL_MS   1000        // 心跳间隔(文档要求 ≤2s)
 #define BOOK_TASK_STACK         (12*1024)   // HTTP(含 TLS)拉流栈, 放 PSRAM
+#define BOOK_PING_TASK_STACK    (6*1024)    // 心跳任务栈(做 WS send_text/TLS 加密), 放 PSRAM; 与 WS 客户端任务同规格
 // 音频池反压高水位: 缓冲到此暂停读 socket(TCP 自然反压), 使内存有界、不从 tail 丢音频。
 // (原为"带宽假设"加的每块限速 pace 已移除: debug 坐实掉线窗口设备静默、非带宽争抢, 限速无效。)
 #define BOOK_RING_HIGH_WATER    (256*1024)  // 反压高水位: 缓冲到此暂停下载(约>8s音频, 够盖网络抖动/续传空档)
@@ -68,14 +69,14 @@ typedef enum {
 
 // ── 播放控制状态机 ──
 // 全部 4 个字段(state/pending/stop_req/stop_by_wake)由 _b.lock 保护, 因为它们被 4 个上下文并发访问:
-//   WS 任务(audio_book_play/stop) · event 任务(audio_book_on_wake) · book_task · (state 另被 esp_timer
-//   心跳回调只读)。所有"读-改-写"的状态迁移都必须在 _b.lock 内做, 才能让 play/stop/wake 相互原子可见,
+//   WS 任务(audio_book_play/stop) · event 任务(audio_book_on_wake) · book_task · (state 另被 book_ping
+//   心跳任务只读)。所有"读-改-写"的状态迁移都必须在 _b.lock 内做, 才能让 play/stop/wake 相互原子可见,
 //   关闭"开播请求已发但 book_task 尚未接手"这段窗口里的竞态(评审 P3/P4/P9/P10)。
 // 例外(锁外访问, 均安全):
 //   ① book_task 的下载/等待/收尾热路径(book_http_recv_cb / book_wait_until / book_task 内 abort/EOF 收尾段)
 //      对 stop_req、stop_by_wake、state 是"轮询式只读", 用 volatile 免每块取锁; 最坏多轮询一次, 无害。
 //      真正的迁移决策点(cycle-start / establish / cycle-end)才在锁内。
-//   ② book_ping_timer_cb(esp_timer 任务)在判定 WS 会话死亡时会**无锁写** stop_req=true —— 这是 stop_req
+//   ② book_ping_task(心跳任务)在判定 WS 会话死亡时会**无锁写** stop_req=true —— 这是 stop_req
 //      唯一的锁外写入者。安全性依赖: 单个 volatile bool 的写天然原子(不撕裂), 且它只做单向置位(false→true),
 //      由 book_task 在锁内 cycle-start 统一清零。据此推理锁纪律时务必把它算进来。
 static struct {
@@ -92,11 +93,16 @@ static struct {
     int  ping_fail;                // 连续心跳发送失败次数(WS 断则递增), 达阈值判会话死亡停播
     uint64_t start_ms;             // 正文真正开播时刻(算进度)
 
-    // 心跳定时器: 用私有 esp_timer(单次, 每次发完在回调里续弹), 不挂到共享的 joyinside_timer
+    // 心跳定时器: 用私有 esp_timer(单次, 每次发完在心跳任务里续弹), 不挂到共享的 joyinside_timer
     // 链表上。原实现把它作为 joyinside_timer 节点, 由 WS 任务(audio_book_play)与 esp_timer 任务
     // (回调)并发 reset 同一节点, 而 joyinside_timer_reset 非线程安全, 会损坏那条被 chat_timer 等
     // 共用的全局链表(评审P2)。esp_timer 的 start_once/stop 自身线程安全, 从任意上下文调用均安全。
+    // ★心跳的 WS 写(esp_websocket_client_send_text 可阻塞达6s)不在 esp_timer 回调里做 —— 否则会独占
+    //   全局唯一的 esp_timer 服务任务几秒, 连带把 chat_timer/重连退避/收尾看门狗等所有软定时器一起顺延
+    //   (评审M1, 且恰在 WS 拥塞即最需要这些定时器时)。回调只 give ping_sem, 由专用 book_ping_task 取走
+    //   后再做真正的 joyinside_book_ping()/ping_fail 判定/续弹, 保证 esp_timer 回调极短非阻塞。
     esp_timer_handle_t ping_timer;
+    SemaphoreHandle_t  ping_sem;   // esp_timer 回调 give / book_ping_task 取: 把可阻塞的心跳 WS 写移出定时器任务
     SemaphoreHandle_t  start_sem;  // 触发 book 任务开始一次播放周期(仅唤醒作用; 是否真开播看 pending)
     SemaphoreHandle_t  lock;       // 保护上面的控制状态机 + id/chapter_id/url/msg/include_tts 换手
     TaskHandle_t       task;
@@ -365,26 +371,40 @@ static void book_ping_rearm(void)
     esp_timer_start_once(_b.ping_timer, (uint64_t)BOOK_PING_INTERVAL_MS * 1000);
 }
 
-// 心跳: 收到开播事件后每 ≤2s 上行一次, 并维持会话静默窗口。停播/中止后自然停摆(见早退条件)。
+// esp_timer 回调(运行在全局 esp_timer 服务任务): 必须极短非阻塞 —— 只 give ping_sem 唤醒 book_ping_task,
+// 真正可阻塞的心跳 WS 写在那个任务里做(评审M1)。绝不在此直接 joyinside_book_ping()。
 static void book_ping_timer_cb(void *arg)
 {
     (void)arg;
-    if (_b.state == BOOK_IDLE || _b.stop_req) return;   // 已停播/正在中止: 不再心跳, 也不再续弹(评审P7)
-    if (joyinside_book_ping() == 0) {
-        _b.ping_fail = 0;
-        set_chat_timer(true);            // 仅在心跳真正发出去时才续会话(否则会把死会话吊住)
-    } else if (!joyinside_reconnecting() && ++_b.ping_fail >= BOOK_PING_FAIL_MAX) {
-        // WS 写失败 = 会话已断。连续多次即判会话死亡: 停有声书, 且不再续弹定时器/不再 set_chat_timer。
-        // 否则 book 每 2s 空刷屏, 且 set_chat_timer(true) 会把 chat_status 一直吊住 → 断连路径永远重连、
-        // book 永远 active, 陷入自维持死循环(见 15:44~15:54 反复断连日志的根因)。
-        // 注: 重连进行中(joyinside_reconnecting)不在此自终止 —— 否则重连若比阈值(~6s)慢, book 会在重连
-        // 完成前自杀、导致续播失败(见 15:13:53 掉线 8s 才重连成功、book 却 6s 就 abort 的案例)。重连的
-        // 成功/放弃由 main.c 决定命运(成功→书继续; 放弃→set_chat_status(false)→audio_book_stop 停书)。
-        joyinside_log_warn("<BOOK> ping failed x%d, WS session dead -> stop book", _b.ping_fail);
-        _b.stop_req = true;              // book 任务据此收尾 -> state IDLE; 本函数返回不续弹, 定时器停摆
-        return;
+    if (_b.ping_sem) xSemaphoreGive(_b.ping_sem);
+}
+
+// 心跳任务: 每次被 esp_timer 回调 give 唤醒, 做一次上行心跳并维持会话静默窗口, 然后续弹 esp_timer。
+// 用独立任务(而非 esp_timer 回调)承载, 是因为 joyinside_book_ping()→WS send_text 可阻塞达 6s, 放在
+// esp_timer 回调里会饿死全系统软定时器(评审M1)。停播/中止后不再续弹, 心跳自然停摆。
+// 收到开播事件每 ≤2s 上行一次(见 book_ping_rearm 的 BOOK_PING_INTERVAL_MS)。
+static void book_ping_task(void *arg)
+{
+    (void)arg;
+    for (;;) {
+        if (xSemaphoreTake(_b.ping_sem, portMAX_DELAY) != pdTRUE) continue;
+        if (_b.state == BOOK_IDLE || _b.stop_req) continue;   // 已停播/正在中止: 不发也不续弹(评审P7)
+        if (joyinside_book_ping() == 0) {
+            _b.ping_fail = 0;
+            set_chat_timer(true);            // 仅在心跳真正发出去时才续会话(否则会把死会话吊住)
+        } else if (!joyinside_reconnecting() && ++_b.ping_fail >= BOOK_PING_FAIL_MAX) {
+            // WS 写失败 = 会话已断。连续多次即判会话死亡: 停有声书, 且不再续弹定时器/不再 set_chat_timer。
+            // 否则 book 每 2s 空刷屏, 且 set_chat_timer(true) 会把 chat_status 一直吊住 → 断连路径永远重连、
+            // book 永远 active, 陷入自维持死循环(见 15:44~15:54 反复断连日志的根因)。
+            // 注: 重连进行中(joyinside_reconnecting)不在此自终止 —— 否则重连若比阈值(~6s)慢, book 会在重连
+            // 完成前自杀、导致续播失败(见 15:13:53 掉线 8s 才重连成功、book 却 6s 就 abort 的案例)。重连的
+            // 成功/放弃由 main.c 决定命运(成功→书继续; 放弃→set_chat_status(false)→audio_book_stop 停书)。
+            joyinside_log_warn("<BOOK> ping failed x%d, WS session dead -> stop book", _b.ping_fail);
+            _b.stop_req = true;              // book 任务据此收尾 -> state IDLE; 不续弹, 心跳停摆
+            continue;
+        }
+        book_ping_rearm();   // 成功 / 短暂抖动 / 重连中: 1s 后再触发一次
     }
-    book_ping_rearm();   // 成功 / 短暂抖动 / 重连中: 1s 后再试一次
 }
 
 // 懒初始化(首次开播时创建资源)。set_params 与 play 均由 WS 事件任务顺序调用, 无并发, 安全。
@@ -393,20 +413,29 @@ static int book_lazy_init(void)
     if (_b.inited) return 0;
     _b.lock      = xSemaphoreCreateMutex();
     _b.start_sem = xSemaphoreCreateBinary();
+    _b.ping_sem  = xSemaphoreCreateBinary();
     esp_timer_create_args_t ping_args = { .callback = book_ping_timer_cb, .name = "book_ping" };
-    if (!_b.lock || !_b.start_sem ||
+    if (!_b.lock || !_b.start_sem || !_b.ping_sem ||
         esp_timer_create(&ping_args, &_b.ping_timer) != ESP_OK) {
         joyinside_log_err("<BOOK> lazy init failed");
         return -1;
     }
     // 优先级 4: 必须低于 joyinside WS 客户端任务(task_prio=5)。否则二者同级, 有声书拉流的
     // TLS 解密/CIAS 喂数据会与 WS 收发抢 CPU, 使 WS 的 ping/pong 与收包被饿死(日志表现为心跳
-    // 响应先出现数秒空档再批量补齐), 极端时连续 30s 收不到 PONG → WS 掉线。降到 4 让 WS 收发
+    // 响应先出现数秒空档再批量补齐), 极端时连续 45s 收不到 PONG → WS 掉线。降到 4 让 WS 收发
     // 始终抢占有声书下载; 有声书有 256KB 环形缓冲+反压兜底, 让出 CPU 不会欠载(WS 平时很闲)。
     BaseType_t r = xTaskCreatePinnedToCoreWithCaps(book_task, "book", BOOK_TASK_STACK,
             NULL, 4, &_b.task, tskNO_AFFINITY, MALLOC_CAP_SPIRAM);
     if (r != pdPASS || !_b.task) {
         joyinside_log_err("<BOOK> create task failed");
+        return -1;
+    }
+    // 心跳任务: 承载可阻塞的 WS 写(见 book_ping_task/评审M1)。优先级 5(与 WS 客户端任务同级), 高于 book
+    // 下载任务(4), 使心跳不被 prio-4 拉流饿死; 平时阻塞在 ping_sem 上, 仅被 esp_timer 回调唤醒时才跑。
+    BaseType_t pr = xTaskCreatePinnedToCoreWithCaps(book_ping_task, "book_ping", BOOK_PING_TASK_STACK,
+            NULL, 5, NULL, tskNO_AFFINITY, MALLOC_CAP_SPIRAM);
+    if (pr != pdPASS) {
+        joyinside_log_err("<BOOK> create ping task failed");
         return -1;
     }
     _b.inited = true;

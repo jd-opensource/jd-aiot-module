@@ -703,6 +703,14 @@ bool joyinside_reconnecting(void)
 static void do_reconnect_cb(joyinside_timer_t *timer, void *param)
 {
     (void)timer; (void)param;
+    // 反馈式 bounce 守卫(评审P1): 若在本定时器触发前 WS 已经连上(上一次 connect 成功 / CONNECTED 事件已到),
+    // 就不要再 disconnect+connect —— 否则会亲手掐掉刚恢复的健康连接; 且 disconnect 经事件派发又产生一次
+    // DISCONNECTED → 再 schedule 一个重连定时器 → 每几秒自我 bounce 一次。已连上则清态收手即可。
+    if (joyinside_cloud_is_conneced()) {
+        _reconnect_attempts = 0;
+        _reconnecting = false;
+        return;
+    }
     _reconnect_attempts++;
     joyinside_log_info("joyinside reconnect attempt %d/%d", _reconnect_attempts, RECONNECT_MAX);
     joyinside_cloud_disconnect();   // 先干净关闭上一条(幂等), 再重新 start
@@ -749,6 +757,7 @@ static void joyinside_cloud_connected(int event, void *params)
     // 续播由服务端在握手后重推 AUDIO_BOOK_PLAY 驱动(设备无"请求播书"上行, 见 joyinside_book.c)。
     _reconnect_attempts = 0;
     _reconnecting = false;
+    if (_reconnect_timer) joyinside_timer_stop(_reconnect_timer);   // 连上后停掉尚未触发的重连定时器, 消除"已连上却仍有待触发重连"的残留态 → 防其 fire 后 bounce(评审P1)
     if (get_chat_status() && _global->chat_timer) {
         joyinside_timer_reset(_global->chat_timer, CHAT_TIMEOUT);
     }

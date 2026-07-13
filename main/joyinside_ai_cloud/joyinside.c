@@ -1033,8 +1033,8 @@ int joyinside_cloud_init(joyinside_cloud_event_cb statuscb, void *user_ptr)
         .task_prio = 5,
         .task_stack = 6*1024,
         .buffer_size = 16384,
-        .ping_interval_sec = 15,         // [临时调试] 每15s发一个PING(原10s), 观察不同心跳周期对 no-PONG 掉线的影响
-        .pingpong_timeout_sec = 45,      // 连续30s收不到PONG即判掉线。收到任一PONG清零重计。(15s周期→窗口内约2次PING)
+        .ping_interval_sec = 15,         // 每15s发一个PING(定型值; 原10s过密, 半双工WiFi被有声书大流量占满时易挤丢ping/pong)
+        .pingpong_timeout_sec = 45,      // 连续45s收不到PONG即判掉线。收到任一PONG清零重计。(45/15 → 判死窗口内约3次PING机会)
         .disable_auto_reconnect = true,  // 自动重连由 main.c schedule_reconnect 有界+退避管理, 不用内建重连
         .network_timeout_ms = JOYINSDIE_CONNECT_TIMEOUT_MS,
         .crt_bundle_attach = esp_crt_bundle_attach,

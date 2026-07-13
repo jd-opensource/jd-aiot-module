@@ -744,22 +744,19 @@ void cias_hd_block_begin(void)
 // 云答复TTS全部下发(TTS_COMPLETE)调用, 单/多轮都需要: 标记可在播空后发0x020c收尾。
 void cias_cloud_tts_done(void)
 {
-    bool finalize = false;
     xSemaphoreTake(_g.play_mutex, portMAX_DELAY);
     _g.cloud.tts_done = true;
-    // 若恰有挂起的GET且已无数据可喂: 此即真正结束, 用0x020c应答这次GET(否则US673会一直等),
-    // US673播完内部缓冲回0x020d收尾。
-    if (_g.cloud.parked_get && _g.ring.used == 0 && !_g.cloud.end_sent) {
-        _g.cloud.parked_get = false;
-        _g.cloud.end_sent = true;
-        finalize = true;
-        drain_wdt_arm_locked();   // 已定为发END: 启动等0x020d兜底看门狗
-    }
+    // 答复已全部下发。交统一出口 play_serve_get_locked 按 ring 决定: 有挂起GET且 ring 有尾段 → 放行预缓冲
+    // 并喂尾段(US673 收到 RECV 即经 codec_dec_cbuf_recv→get_play_data 重启 GET 循环逐帧拉尽, 拉空后 serve 再发END);
+    // ring 已空 → 直接发END(US673 播完内部缓冲回0x020d)。
+    // ★不能像旧实现只处理 ring.used==0: 欠载/再预缓冲态下 GET 被扣住(parked_get 保留)、ring 仍有尾段却发不出去,
+    //   US673 又因 cmd_repeat 过期停发 GET → 只有 serve 能在 tts_done 下放行预缓冲把尾段喂完并最终发END。
+    //   否则尾音截断 + book 卡满30s排空等待 + 误报未完播(finish=false, 服务端可能重播/跳章)。见评审H3。
+    play_serve_get_locked();
     // 纯文本/无音频答复: 本轮根本不会有播放完成的0x020d来解除上行抑制, 在此(答复已下发完
     // 且无音频在播)直接解除, 否则单轮下 hd_block 卡死致后续无响应。
     cloud_try_release_uplink();
     xSemaphoreGive(_g.play_mutex);
-    if (finalize) cias_message_send(BYLE_CODEC_PLAY_DATA_END, DEF_FILL, 0, NULL);
 }
 
 // 强制解除(唤醒/退出对话时): 立即恢复上行 + 放弃本轮云播放收尾状态
