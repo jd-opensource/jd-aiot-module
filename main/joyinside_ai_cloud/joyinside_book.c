@@ -388,10 +388,23 @@ static void book_ping_task(void *arg)
     (void)arg;
     for (;;) {
         if (xSemaphoreTake(_b.ping_sem, portMAX_DELAY) != pdTRUE) continue;
-        if (_b.state == BOOK_IDLE || _b.stop_req) continue;   // 已停播/正在中止: 不发也不续弹(评审P7)
+        // 心跳停摆条件: 书真的结束(IDLE 且无待播章)或真·中止(stop_req 且无待播章)。
+        //   ★切章时 audio_book_play 会同时置 stop_req=true + pending=true —— 此时**不能**停心跳,
+        //     否则从旧章收尾到新章 cycle-start 重启心跳之间(旧章 drain 可达数秒)会 >2s 无心跳, 被服务端
+        //     判失联而 close(实测 <BPING> 4143ms + 服务端主动 close)。故仅在 !pending 时才真正停。
+        if ((_b.state == BOOK_IDLE || _b.stop_req) && !_b.pending) continue;
         if (joyinside_book_ping() == 0) {
             _b.ping_fail = 0;
             set_chat_timer(true);            // 仅在心跳真正发出去时才续会话(否则会把死会话吊住)
+            // 诊断: 每次书心跳发送都打印(带距上次间隔), >1.8s 逼近2s红线时加标记。
+            {
+                static int64_t s_last_bping_us = 0;
+                int64_t now = esp_timer_get_time();
+                int64_t iv_ms = s_last_bping_us ? (now - s_last_bping_us) / 1000 : -1;
+                s_last_bping_us = now;
+                joyinside_log_info("<BPING> AUDIO_BOOK_PING sent +%lldms%s",
+                                   (long long)iv_ms, (iv_ms > 1800) ? "  <<< >1.8s!" : "");
+            }
         } else if (!joyinside_reconnecting() && ++_b.ping_fail >= BOOK_PING_FAIL_MAX) {
             // WS 写失败 = 会话已断。连续多次即判会话死亡: 停有声书, 且不再续弹定时器/不再 set_chat_timer。
             // 否则 book 每 2s 空刷屏, 且 set_chat_timer(true) 会把 chat_status 一直吊住 → 断连路径永远重连、

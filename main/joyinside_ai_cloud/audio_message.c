@@ -12,6 +12,7 @@
 #include "joyinside_err.h"
 
 #include "joyinside_hmac.h"
+#include "joyinside_time.h"   // joyinside_timestamp_ms_str: 补 AUDIO_BOOK_PING 必选字段 t(epoch ms)
 
 #include "jwt.h"
 
@@ -298,11 +299,13 @@ int audio_message_book_play(audio_message_t *msg, char *bookid, char *chapterid)
     if (!json_str) {
         return -1;
     }
+    char ts[32] = {0};
+    joyinside_timestamp_ms_str(ts);   // 协议: 上行 AUDIO_BOOK 事件必带时间戳 t(epoch ms)
     snprintf(json_str, 256,
-                "{\"mid\":\"%s\",\"contentType\":\"AUDIO_BOOK\","
+                "{\"mid\":\"%s\",\"t\":\"%s\",\"contentType\":\"AUDIO_BOOK\","
                     "\"content\":{\"eventType\":\"AUDIO_BOOK_PLAY\","
                     "\"eventData\":{\"bookId\":\"%s\",\"chapterId\":\"%s\"}}}",
-            msg->mid, bookid, chapterid);
+            msg->mid, ts, bookid, chapterid);
     joyinside_log_info("audio_message_book_play: %s", json_str);
     int ret = joyinside_ws_write_text(json_str, strlen(json_str));
     if (ret != 0) {
@@ -322,11 +325,13 @@ int audio_message_book_stop(audio_message_t *msg, char *bookid, char *chapterid,
     if (!json_str) {
         return -1;
     }
+    char ts[32] = {0};
+    joyinside_timestamp_ms_str(ts);   // 协议: 上行 AUDIO_BOOK 事件必带时间戳 t(epoch ms)
     snprintf(json_str, 256,
-                "{\"mid\":\"%s\",\"contentType\":\"AUDIO_BOOK\","
+                "{\"mid\":\"%s\",\"t\":\"%s\",\"contentType\":\"AUDIO_BOOK\","
                     "\"content\":{\"eventType\":\"AUDIO_BOOK_STOP\","
                     "\"eventData\":{\"bookId\":\"%s\",\"chapterId\":\"%s\",\"progress\":%d,\"finish\":%s}}}",
-            msg->mid, bookid, chapterid, progress, finish ? "true" : "false");
+            msg->mid, ts, bookid, chapterid, progress, finish ? "true" : "false");
     joyinside_log_info("audio_message_book_stop: %s", json_str);
     int ret = joyinside_ws_write_text(json_str, strlen(json_str));
     if (ret != 0) {
@@ -346,10 +351,15 @@ int audio_message_book_ping(audio_message_t *msg)
     if (!json_str) {
         return -1;
     }
+    // 协议要求: AUDIO_BOOK_PING 必带时间戳字段 t(epoch 毫秒)。此前漏发, 服务端可能据此不认心跳
+    //   → 停回 PANG 并在超时后主动 close(见 US673 对照, 其心跳带 t/uid)。格式对齐 US673: t 为毫秒字符串。
+    char ts[32] = {0};
+    joyinside_timestamp_ms_str(ts);
     snprintf(json_str, 256,
-                "{\"mid\":\"%s\",\"contentType\":\"AUDIO_BOOK\","
+                "{\"mid\":\"%s\",\"t\":\"%s\",\"contentType\":\"AUDIO_BOOK\","
                     "\"content\":{\"eventType\":\"AUDIO_BOOK_PING\",\"eventData\":{}}}",
-            msg->mid);
+            msg->mid, ts);
+    joyinside_log_info("<BPING-TX> %s", json_str);   // 诊断: 打印发出的完整 AUDIO_BOOK_PING 报文
     int ret = joyinside_ws_write_text(json_str, strlen(json_str));
     if (ret != 0) {
         joyinside_log_err("Failed to send book ping message: %d", ret);
