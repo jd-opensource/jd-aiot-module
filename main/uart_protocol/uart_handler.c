@@ -39,6 +39,9 @@
 #define UART_TX_PIN                     GPIO_NUM_11
 #define UART_RX_PIN                     GPIO_NUM_12
 
+#define UART_STANDBY_BAUD_ENABLE_IO     GPIO_NUM_1
+#define UART_STANDBY_BAUD_RATE          (9600)
+
 #define FRAME_HEADER_LEN                (2)
 #define UART_PROTOCOL_HEADER            0x4154
 #define UART_PROTOCOL_VERSION           0x0001
@@ -589,6 +592,21 @@ static int find_complete_packet(packet_buffer_t *buf, uint16_t *packet_len)
 
 #include "joyinside_common.h"
 
+int gpio_init_and_read(gpio_num_t gpio, bool pullup)
+{
+    gpio_config_t cfg = {
+        .pin_bit_mask = 1ULL << gpio,
+        .mode = GPIO_MODE_INPUT,
+        .pull_up_en = pullup ? GPIO_PULLUP_ENABLE : GPIO_PULLUP_DISABLE,
+        .pull_down_en = pullup ? GPIO_PULLDOWN_DISABLE : GPIO_PULLDOWN_ENABLE,
+    };
+
+    gpio_config(&cfg);
+
+    vTaskDelay(pdMS_TO_TICKS(10));
+    return gpio_get_level(gpio);
+}
+
 void uart_init(void)
 {
     _g_uart = (uart_t *)heap_caps_malloc(sizeof(uart_t), MALLOC_CAP_SPIRAM);
@@ -609,8 +627,15 @@ void uart_init(void)
     _g_uart->waiting_rsp = false;
     _g_uart->async_cb = protocol_async_process;
 
+    int standby_baud_enable = gpio_init_and_read(UART_STANDBY_BAUD_ENABLE_IO, true);
+
+    int baud_rate = UART_BAUD_RATE;
+    if (!standby_baud_enable) {
+        baud_rate = UART_STANDBY_BAUD_RATE;
+    }
+
     uart_config_t uart_config = {
-        .baud_rate = baudrate,
+        .baud_rate = baud_rate,
         .data_bits = UART_DATA_8_BITS,
         .parity = UART_PARITY_DISABLE,
         .stop_bits = UART_STOP_BITS_1,

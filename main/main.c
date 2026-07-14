@@ -135,6 +135,11 @@ bool get_chat_status() {
 }
 
 #define CHAT_TIMEOUT (15*1000)          //15s
+#ifdef CONFIG_VENDOR_XIANGSHAN
+#undef CHAT_TIMEOUT
+#define CHAT_TIMEOUT (2*60*1000)          //2m
+#endif
+
 #define CHAT_WSS_TIMEOUT (30*(60*1000)) //30m
 
 void reset_chat_timer()

@@ -363,6 +363,7 @@ void protocol_read_local_volume(uint8_t *data, uint16_t len, void *user_data)
 }
 
 extern void protocol_prop_change_speaker_vol(int vol);
+extern void joyinside_set_vol(int vol);
 void protocol_write_local_volume(uint8_t *data, uint16_t len, void *user_data)
 {
     uint8_t payload[1] = {0x00};
@@ -372,9 +373,8 @@ void protocol_write_local_volume(uint8_t *data, uint16_t len, void *user_data)
         int o_vol = 0;
         board_get_output_volume(&o_vol);
         int n_vol = (int)data[0];
-        //esp_audio_set_play_vol(vol);
         if (o_vol != n_vol) {
-            board_set_output_volume(n_vol);
+            joyinside_set_vol(n_vol);
             protocol_prop_change_speaker_vol(n_vol);
         }
     }
