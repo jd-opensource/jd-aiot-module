@@ -9,6 +9,7 @@
 #include "esp_heap_caps.h"
 #include "esp_log.h"       // 诊断埋点: esp_log_level_set / ESP_LOG_DEBUG
 #include "esp_timer.h"     // 诊断埋点: esp_timer_get_time
+#include "lwip/stats.h"    // 诊断路2: lwip_stats.tcp.xmit/recv, 看TCP层是否真在收发段(需 CONFIG_LWIP_STATS)
 
 #include "mbedtls/base64.h"
 
@@ -656,12 +657,29 @@ static void diag_log_stats(const char *why)
     //   查询名 strlen<8。组件任务 "websocket_task" 实际存为 "websock", 故必须用截断名查询, 否则断言重启。
     TaskHandle_t h = xTaskGetHandle("websock");
     if (h) hwm = uxTaskGetStackHighWaterMark(h);
+    // 诊断路2: 全局 TCP 段收发累计 + 距上次tick的增量(Δ)。判读: silent窗口里 xmit Δ 仍>0 =
+    //   设备TCP层持续在往外发段(=ping真出去了); recv Δ=0 = 收不到东西(服务端侧);
+    //   连 xmit Δ 都=0 = 设备/链路侧没发出去。注意是全局(WS+书HTTP+xcp), 需配合<BOOK-NET>区分。
+#if LWIP_STATS
+    static u32_t s_tx_prev = 0, s_rx_prev = 0;
+    u32_t tx = lwip_stats.tcp.xmit, rx = lwip_stats.tcp.recv;
+    u32_t dtx = tx - s_tx_prev, drx = rx - s_rx_prev;
+    s_tx_prev = tx; s_rx_prev = rx;
+    joyinside_log_info("<DIAG> %s | heap int free=%u min=%u | psram free=%u | ws_task stack_hwm=%u | tcp xmit=%u(Δ%u) recv=%u(Δ%u)",
+        why,
+        (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+        (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
+        (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
+        (unsigned)hwm,
+        (unsigned)tx, (unsigned)dtx, (unsigned)rx, (unsigned)drx);
+#else
     joyinside_log_info("<DIAG> %s | heap int free=%u min=%u | psram free=%u | ws_task stack_hwm=%u",
         why,
         (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
         (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
         (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
         (unsigned)hwm);
+#endif
 }
 static void diag_stats_timer_cb(void *arg) { (void)arg; diag_log_stats("tick"); }
 static void diag_stats_start(void)
@@ -769,9 +787,19 @@ static void joyinside_event_handler(void *handler_args, esp_event_base_t event_b
             joyinside_log_info("WebSocket已连接");
             set_event(JOYINSIDE_CLOUD_CLIENT_EVENT_CONNECTED);
             break;
-         case WEBSOCKET_EVENT_DATA:
+         case WEBSOCKET_EVENT_DATA: {
+            // 诊断L3: 给 client task 处理单个下行帧计时。esp_websocket_client 是单任务模型——
+            // 发 WS PING(15s)、读下行、跑本函数都在同一 task。若这里(尤其 0x02 音频经 cias_send_play_data
+            // 遇 UART/播放环背压)阻塞几秒, 该 task 就既发不出 PING 也读不到 PONG, 表现成"设备侧 WS 故障"。
+            int64_t _rx0 = esp_timer_get_time();
+            int _op = data->op_code, _dl = data->data_len;
             joyinside_ws_data_process(data);
+            int64_t _rx_ms = (esp_timer_get_time() - _rx0) / 1000;
+            if (_rx_ms > 200)
+                joyinside_log_warn("<WSRX> op=0x%02x %dB 占用 client task %lldms(期间发不出PING/收不到PONG)",
+                                   _op, _dl, (long long)_rx_ms);
             break;
+         }
 
             
         case WEBSOCKET_EVENT_ERROR:
@@ -1113,6 +1141,11 @@ int joyinside_cloud_init(joyinside_cloud_event_cb statuscb, void *user_ptr)
 
     // 诊断埋点3: 启动 10s 周期的 堆/WS任务栈HWM 打点(只创建一次)。
     diag_stats_start();
+    // 诊断L2: 露出 esp_websocket_client 自带的 WS 协议层 ping/pong 日志——
+    //   "Sending PING..."(每 ping_interval 发出的 0x09, 看设备是否按时发心跳)、
+    //   "Sending PONG..."(回服务端 ping)、"no PONG received..."(判死)、"Received close frame"。
+    //   需 sdkconfig CONFIG_LOG_MAXIMUM_LEVEL>=4(DEBUG) 才能编译出这些 ESP_LOGD; 只对本 tag 开, 不刷屏。
+    esp_log_level_set("websocket_client", ESP_LOG_DEBUG);
     _g_joyinside->text_data = heap_caps_malloc(WS_FRAME_MAX, MALLOC_CAP_SPIRAM);
     if (!_g_joyinside->text_data) {
         joyinside_cloud_deinit();

@@ -139,6 +139,8 @@ static struct {
                                         // 有声书缓冲空=下载真跟不上=会播空。故 underrun 告警只在有声书时打, 避免误报。
         bool prebuffering;              // 有声书开播预缓冲中: 攒够门槛前扣住US673的GET不供数(见play_serve_get_locked)。
                                         // 开头ring近空就开播时, 一遇网络抖动即欠载卡顿; 先攒一段再放行, 用缓冲盖住抖动。
+        uint64_t prebuf_since;          // 本次预缓冲起始时刻(us, 哨兵0=计时未开始)。慢网切章时给预缓冲加上限保持,
+                                        // 超 CIAS_BOOK_PREBUF_MAX_HOLD_US 未攒够也放行, 使GET能在US673拉流预算内被应答。
     } cloud;
     struct {                            // US673 播放通路失联检测(仅告警)
         int  no_ack;                    // 连续收不到 0x020d 的次数, 收到任意 0x020d 清零
@@ -414,6 +416,14 @@ static int factory_fill_pcm(uint8_t *buf, int cap)   // 生成一包PCM, 返回�
 // 按典型有声书码率约相当于 ~10 秒音频(64kbps≈12s / 128kbps≈6s), 用于盖住开头下载抖动/续传空档。
 // 须 < 反压高水位(BOOK_RING_HIGH_WATER=256KB, 见 joyinside_book.c), 否则反压会在攒够前先暂停下载→死等。
 #define CIAS_BOOK_PREBUF_BYTES (96 * 1024)
+// 预缓冲上限保持: 攒不够门槛也最多扣住GET这么久就放行, 保证慢网切章时GET能在US673拉流预算内被应答。
+#define CIAS_BOOK_PREBUF_MAX_HOLD_US (700 * 1000)
+// 【想改缓存深度? 三者的关系, 改前必读】这里的 700ms 是"时间上限"不是"缓存量":
+//   ① 想让边播边攒的"稳态"缓存更多 → 调 BOOK_RING_HIGH_WATER(joyinside_book.c), 与本文件无关;
+//   ② 想让开播/再缓冲前攒的"起始垫子"更大 → 调上面的 CIAS_BOOK_PREBUF_BYTES;
+//   ③ 仅当②增大后、慢网下 700ms 内攒不满、又非要攒满时 → 才连带上调本 MAX_HOLD, 但它必须 <
+//      US673 拉流看门狗预算(约4s, 见 us673 byle_uart_codec.c 的 WATCHDOG_MAX_REARM), 否则扣GET过久会
+//      重新打死 US673 拉流循环(=本次修的BUG)。别只改一个: ②③是一对, US673预算是天花板。
 
 static void play_serve_get_locked(void)
 {
@@ -457,9 +467,16 @@ static void play_serve_get_locked(void)
         // 避免开头ring近空就开播、一遇网络抖动即欠载卡顿。攒够、或已到EOF(短章不足门槛)才放行。
         // 云TTS不预缓冲(prebuffering恒false, 分段下发本就是正常节奏)。
         if (_g.cloud.prebuffering) {
-            if (_g.ring.used < CIAS_BOOK_PREBUF_BYTES && !_g.cloud.tts_done) return;
+            int64_t now = esp_timer_get_time();
+            if (_g.cloud.prebuf_since == 0) _g.cloud.prebuf_since = (uint64_t)now;
+            bool full = (_g.ring.used >= CIAS_BOOK_PREBUF_BYTES) || _g.cloud.tts_done;
+            bool held = (now - (int64_t)_g.cloud.prebuf_since) >= CIAS_BOOK_PREBUF_MAX_HOLD_US;
+            if (!full && !held) return;                 // 攒够/EOF/超上限之前扣住GET
             _g.cloud.prebuffering = false;
-            joyinside_log_info("<CIAS> 有声书预缓冲完成(%d字节), 开始供数", _g.ring.used);
+            if (full)
+                joyinside_log_info("<CIAS> 有声书预缓冲完成(%d字节), 开始供数", _g.ring.used);
+            else
+                joyinside_log_info("<CIAS> 有声书预缓冲超上限(%dms,%d字节)提前放行", CIAS_BOOK_PREBUF_MAX_HOLD_US/1000, _g.ring.used);
         }
         send_len = play_ring_read(_g.send_scratch, req);
         if (send_len > 0) {
@@ -480,6 +497,7 @@ static void play_serve_get_locked(void)
             // 听感断断续续。改为"卡了就重新缓冲够再续", 用一次几秒静默换后面一段平顺(与开播预缓冲同门槛, 类似视频重缓冲)。
             _g.cloud.underrun = true;
             _g.cloud.prebuffering = true;
+            _g.cloud.prebuf_since = 0;   // 重进预缓冲: 重新计上限保持
             joyinside_log_warn("<CIAS> 有声书播放池欠载(underrun): 缓冲空且本章未下完, 重新预缓冲 %dKB 再续播",
                                CIAS_BOOK_PREBUF_BYTES / 1024);
         }
@@ -715,6 +733,7 @@ void cias_play_set_book(bool is_book)
     xSemaphoreTake(_g.play_mutex, portMAX_DELAY);
     _g.cloud.is_book = is_book;
     _g.cloud.prebuffering = is_book;   // 有声书: 进入开播预缓冲; 退出有声书态: 清
+    _g.cloud.prebuf_since = 0;         // 进入预缓冲重置计时 / 退出有声书态清哨兵
     if (!is_book) _g.cloud.underrun = false;   // 退出有声书: 清欠载日志状态
     xSemaphoreGive(_g.play_mutex);
 }
@@ -756,6 +775,7 @@ void cias_play_reset_owner(void)
     drain_wdt_disarm();   // 唤醒/打断复位: 停云态收尾看门狗(幂等)
     _g.cloud.is_book = false;   // 唤醒即离开有声书态: 清标记, 避免唤醒后新TTS被误判为有声书欠载
     _g.cloud.prebuffering = false;   // 离开有声书态: 清预缓冲, 避免残留门槛扣住后续云TTS的GET
+    _g.cloud.prebuf_since = 0;        // 一并清上限保持计时哨兵
     _g.cloud.underrun = false;
     xSemaphoreGive(_g.play_mutex);
     // prompt任务可能正卡在"等上一提示音0x020d"(最多3s), 放行避免本次唤醒提示音被无谓串行等待。
