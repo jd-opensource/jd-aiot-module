@@ -19,9 +19,7 @@
 #include "state.h"
 #include "xmodem_ota.h"
 #include "uart_factory.h"
-#include "cias_ota.h"
-#include "ota.h"
-#include "mbedtls/md5.h"
+#include "cias_uart_codec.h"
 
 #define UART_PROTOCOL_DELAY_TIME        (1000)
 
@@ -673,140 +671,16 @@ protocol_read_ota_start_exit:
 
 
 /**
- * @brief US673 本地串口烧录(上位机经原生USB下发, 写us673_ota分区后复用us673_ota_start升级)
+ * @brief US673 串口透传升级
  *
- * 三命令串行进行, 只经USB触发, 用文件内static累积md5/状态。
- * ack/进度一律用日志行回传(USB侧结构化响应从UART1出, PC看不到), PC靠日志正则匹配。
+ * PC 经 ESP32 原生USB 直连 US673 跑 CIAS OTA 协议(参考供应商 cias_ota_tool_gui.py)。
+ * 收到此命令即进入桥接: 静音日志 + 原生USB<->UART2 裸字节双向转发。之后本函数不再被调用
+ * (命令流已被桥接层裸转发给US673)。桥接期无字节活动 ~30s 自动重启退出, 恢复正常运行。
  */
-#define LOTA_CHUNK_MAX 480          // 单DATA帧data上限(500内且4字节整数倍), 与PC分块一致
-static mbedtls_md5_context _lota_md5_ctx;
-static bool _lota_md5_inited;
-static uint8_t _lota_expected_md5[16];
-static uint32_t _lota_mcu_size;
-static uint32_t _lota_next_seq;     // 期望的下一帧seq(严格递增), begin复位, 用于越界/乱序防御
-static uint32_t _lota_written;      // 已接收固件字节数, 用于总量越界防御
-
-void protocol_us673_lota_begin(uint8_t *data, uint16_t len, void *user_data)
+void protocol_us673_passthrough(uint8_t *data, uint16_t len, void *user_data)
 {
-    (void)user_data;
-    // payload = mcu_size(4B小端) + md5(16B原始) = 20B
-    if (data == NULL || len < 20) {
-        joyinside_log_err("[LOTA] begin err=4");   // payload过短
-        return;
-    }
-    // 并发守卫: us673_ota分区与升级引擎(us673_ota_start)被网络OTA与本地LOTA共享,
-    // 严禁并发。若US673升级已在途, 此刻擦分区/起升级会毁掉在途写入 → 拒绝。
-    if (us673_ota_is_running()) {
-        joyinside_log_err("[LOTA] begin err=5");   // US673升级在途, 拒绝本地烧录
-        return;
-    }
-    _lota_mcu_size = (uint32_t)data[0] | ((uint32_t)data[1] << 8) |
-                     ((uint32_t)data[2] << 16) | ((uint32_t)data[3] << 24);
-    memcpy(_lota_expected_md5, data + 4, 16);
-    joyinside_log_info("[LOTA] recv, size=%u", (unsigned)_lota_mcu_size);
-
-    // 共享helper: 查分区 + 校验size<=分区容量 + 复位状态(擦除改为feed时按扇区惰性擦, begin快速返回)
-    int r = us673_ota_recv_begin(_lota_mcu_size);
-    if (r != 0) {
-        joyinside_log_err("[LOTA] begin err=%d", r);
-        return;
-    }
-    if (_lota_md5_inited) {
-        mbedtls_md5_free(&_lota_md5_ctx);
-    }
-    mbedtls_md5_init(&_lota_md5_ctx);
-    mbedtls_md5_starts(&_lota_md5_ctx);
-    _lota_md5_inited = true;
-    _lota_next_seq = 0;
-    _lota_written = 0;
-    joyinside_log_info("[LOTA] begin ok");
-}
-
-void protocol_us673_lota_data(uint8_t *data, uint16_t len, void *user_data)
-{
-    (void)user_data;
-    // payload = seq(4B小端) + data(<=480B, 4字节对齐)
-    if (data == NULL || len < 4) {
-        joyinside_log_err("[LOTA] data err: short");
-        return;
-    }
-    if (!_lota_md5_inited) {
-        joyinside_log_err("[LOTA] data err: no begin");
-        return;
-    }
-    uint32_t seq = (uint32_t)data[0] | ((uint32_t)data[1] << 8) |
-                   ((uint32_t)data[2] << 16) | ((uint32_t)data[3] << 24);
-    const uint8_t *chunk = data + 4;
-    int chunk_len = (int)len - 4;
-
-    // 越界防御(别信任PC下发的seq/长度): 分块固定<=480B; seq须严格顺序递增;
-    // 累计写入不得超过BEGIN声明的mcu_size (feed按内部偏移顺序写, 对应seq*480)
-    if (chunk_len <= 0 || chunk_len > LOTA_CHUNK_MAX) {
-        joyinside_log_err("[LOTA] data err: len(%d)", chunk_len);
-        return;
-    }
-    if (seq != _lota_next_seq) {
-        joyinside_log_err("[LOTA] data err: seq(%u!=%u)", (unsigned)seq, (unsigned)_lota_next_seq);
-        return;
-    }
-    if (_lota_written + (uint32_t)chunk_len > _lota_mcu_size) {
-        joyinside_log_err("[LOTA] data err: overflow");
-        return;
-    }
-
-    // 只累积data字节(不含seq头); PC严格逐帧ack定速, feed按内部偏移顺序写即对应seq*480
-    mbedtls_md5_update(&_lota_md5_ctx, chunk, chunk_len);
-    if (!us673_ota_recv_feed(chunk, chunk_len)) {
-        joyinside_log_err("[LOTA] data err: feed fail");
-        return;
-    }
-    _lota_written += (uint32_t)chunk_len;
-    _lota_next_seq++;
-    joyinside_log_info("[LOTA] ack=%u", (unsigned)seq);
-}
-
-void protocol_us673_lota_end(uint8_t *data, uint16_t len, void *user_data)
-{
-    (void)data;
-    (void)len;
-    (void)user_data;
-    if (!_lota_md5_inited) {
-        joyinside_log_err("[LOTA] verify err");
-        return;
-    }
-    us673_ota_recv_flush();
-
-    uint8_t calc_md5[16];
-    mbedtls_md5_finish(&_lota_md5_ctx, calc_md5);
-    mbedtls_md5_free(&_lota_md5_ctx);
-    _lota_md5_inited = false;
-
-    if (memcmp(calc_md5, _lota_expected_md5, 16) == 0) {
-        joyinside_log_info("[LOTA] verify ok");
-        // us673_ota_start自会打 "US673 OTA: N% (x/y)" 进度并最终重启
-        us673_ota_start(_lota_mcu_size);
-    } else {
-        joyinside_log_err("[LOTA] verify err");
-    }
-}
-
-// US673 本地烧录传输进行中(begin成功~end之间)返回true。DATA帧高频, 供UART层在烧录期抑制
-// 整帧hexdump/组帧调试刷屏(否则每帧数十行日志经USB逐行写出, 拖慢烧录到分钟级)。
-bool us673_lota_transfer_active(void)
-{
-    return _lota_md5_inited;
-}
-
-// 复位本地烧录接收态(供 UART 层在检测到中止残留时调用): 释放 md5、清进行中标志与序号/字节计数,
-// 使下一次 BEGIN 能干净重来。分区写入游标由 us673_ota_recv_begin 自行复位。
-void us673_lota_reset(void)
-{
-    if (_lota_md5_inited) {
-        mbedtls_md5_free(&_lota_md5_ctx);
-        _lota_md5_inited = false;
-    }
-    _lota_next_seq = 0;
-    _lota_written = 0;
+    (void)data; (void)len; (void)user_data;
+    cias_bridge_enter();
 }
 
 
@@ -866,17 +740,14 @@ const static  protocol_msg_process_t protocol_msg_process_table[] = {
     {PROTOCOL_CMD_FACTORY_AUDIO_TEST,       PROTOCOL_CMD_FACTORY_AUDIO_TEST_RSP,    NULL,                       uart_factory_audio_test         },
     {PROTOCOL_CMD_FACTORY_PLAY_PROMPT,      PROTOCOL_CMD_FACTORY_PLAY_PROMPT_RSP,   NULL,                       uart_factory_play_prompt        },
 
-    // US673 本地串口烧录 (上位机经原生USB下发)
-    {PROTOCOL_CMD_US673_LOTA_BEGIN,         PROTOCOL_CMD_US673_LOTA_BEGIN_RSP,      NULL,                       protocol_us673_lota_begin       },
-    {PROTOCOL_CMD_US673_LOTA_DATA,          PROTOCOL_CMD_US673_LOTA_DATA_RSP,       NULL,                       protocol_us673_lota_data        },
-    {PROTOCOL_CMD_US673_LOTA_END,           PROTOCOL_CMD_US673_LOTA_END_RSP,        NULL,                       protocol_us673_lota_end         },
+    // US673 串口透传升级 (上位机经原生USB直连US673)
+    {PROTOCOL_CMD_US673_PASSTHROUGH,        PROTOCOL_CMD_US673_PASSTHROUGH_RSP,     NULL,                       protocol_us673_passthrough      },
 };
 
 
 void protocol_async_process(uint16_t action_id, uint8_t *payload, uint16_t payload_len, void *user_data)
 {
-    if (!us673_lota_transfer_active())   // 烧录DATA帧高频, 抑制刷屏
-        joyinside_log_debug("protocol_async_process action_id: %d, payload_len: %d", action_id, payload_len);
+    joyinside_log_debug("protocol_async_process action_id: %d, payload_len: %d", action_id, payload_len);
     int process_table_size = sizeof(protocol_msg_process_table) / sizeof(protocol_msg_process_t);
     for (int i = 0; i < process_table_size; i++) {
         if (action_id == protocol_msg_process_table[i].action_id_req) {

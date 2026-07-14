@@ -1,6 +1,7 @@
 #include <string.h>
 #include <stdlib.h>
 #include <stdio.h>
+#include <stdarg.h>
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -8,8 +9,10 @@
 #include "freertos/semphr.h"
 #include "esp_log.h"
 #include "esp_timer.h"
+#include "esp_system.h"
 #include "driver/uart.h"
 #include "driver/gpio.h"
+#include "driver/usb_serial_jtag.h"
 
 #include "cias_uart_codec.h"
 #include "cias_ota.h"
@@ -190,11 +193,58 @@ static void cias_log_frame(const char *dir, uint16_t cmd, const uint8_t *buf, in
     }
 }
 
+// ── US673 串口透传(本地烧录桥接) ───────────────────────────────────────────
+// PC 经ESP32原生USB直连US673跑CIAS OTA: ESP32静音日志, RX任务把UART2字节裸转发到USB, usj任务把
+// USB字节裸写UART2, PC直接跑CIAS OTA协议。桥接期无字节活动超此时长即重启退出——烧完US673自重启后
+// 静默、或用户中途关工具, 都靠此恢复正常运行。30s 足够覆盖 US673 FINISH 校验/换bank的最坏静默期。
+#define BRIDGE_IDLE_TIMEOUT_US  (30 * 1000000)
+// PC 在 OTA 收尾后下发的"退出桥接"魔术字(8B): ESP32 转发路径扫到即重启退出。让两端退出同步——
+// 否则 US673 升级成功后自重启吐出的 CIAS 裸字节会在 ESP32 退出前泄露给已切回文本模式的 PC(乱码)。
+static const uint8_t BRIDGE_EXIT_MAGIC[8] = {0x5E, 0x71, 0x3D, 0xB0, 0x0B, 0xE1, 0x17, 0x99};
+static volatile bool _bridge_active = false;
+static volatile int64_t _bridge_last_us = 0;
+static uint8_t _bridge_exit_match = 0;   // 已连续匹配的魔术字前缀长度(跨多次转发调用保持, split-safe)
+
+static int _bridge_silent_vprintf(const char *fmt, va_list ap) { (void)fmt; (void)ap; return 0; }
+
+void cias_bridge_enter(void)
+{
+    if (_bridge_active) return;
+    // 透传期原生USB是纯CIAS字节流: 任何日志字节混入都会污染PC端帧解析。joyinside_log走自带printf函数指针、
+    // IDF的ESP_LOG走vprintf hook, 两条都堵死; 桥接以重启退出, 无需恢复。残留裸printf极少且PC靠magic重同步。
+    joyinside_log_set_level(JOYINSIDE_LOG_LEVEL_ERROR + 5);
+    esp_log_level_set("*", ESP_LOG_NONE);
+    esp_log_set_vprintf(_bridge_silent_vprintf);
+    _bridge_last_us = esp_timer_get_time();
+    _bridge_active = true;
+}
+
+bool cias_bridge_active(void) { return _bridge_active; }
+
+void cias_bridge_forward_to_us673(const uint8_t *data, int len)
+{
+    if (!_bridge_active || len <= 0) return;
+    // 扫描"退出桥接"魔术字(PC在OTA收尾后下发): 命中即重启退出。魔术字一并转给US673无妨(其已在重启/
+    // 启动中, CIAS解析器遇非magic自会丢弃)。match状态跨调用保持, 魔术字被拆到两次读也能拼上。
+    for (int i = 0; i < len; i++) {
+        if (data[i] == BRIDGE_EXIT_MAGIC[_bridge_exit_match]) {
+            if (++_bridge_exit_match >= sizeof(BRIDGE_EXIT_MAGIC)) {
+                esp_restart();
+            }
+        } else {
+            _bridge_exit_match = (data[i] == BRIDGE_EXIT_MAGIC[0]) ? 1 : 0;
+        }
+    }
+    uart_write_bytes(CIAS_UART_NUM, data, len);
+    _bridge_last_us = esp_timer_get_time();
+}
+
 // ---- CIAS帧发送 ----
 
 void cias_message_send(uint16_t cmd, cias_fill_type_t type, int len, const uint8_t *buf)
 {
     if (!_g.running) return;
+    if (_bridge_active) return;   // 透传期UART2专供PC<->US673裸字节, 禁止ESP32自身CIAS帧混入污染烧录流
     int total_len = sizeof(cias_standard_head_t) + len;
     if (total_len > CIAS_FRAME_BUF_LEN) return;
 
@@ -1294,6 +1344,16 @@ static void cias_uart_rx_task(void *arg)
     if (!rx_buf) { vTaskDelete(NULL); return; }
     while (_g.running) {
         int len = uart_read_bytes(CIAS_UART_NUM, rx_buf, CIAS_UART_BUF_SIZE, pdMS_TO_TICKS(10));
+        if (_bridge_active) {
+            // 桥接 US673->PC 方向: UART2收到的裸字节直接写原生USB, 不解析。无字节活动超时即重启退出。
+            if (len > 0) {
+                usb_serial_jtag_write_bytes(rx_buf, len, pdMS_TO_TICKS(100));
+                _bridge_last_us = esp_timer_get_time();
+            } else if (esp_timer_get_time() - _bridge_last_us > BRIDGE_IDLE_TIMEOUT_US) {
+                esp_restart();
+            }
+            continue;
+        }
         if (len > 0) cias_frame_feed(rx_buf, len);
     }
     free(rx_buf); vTaskDelete(NULL);

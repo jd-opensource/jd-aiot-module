@@ -136,6 +136,15 @@ typedef enum {
 void cias_uart_codec_init(void);
 void cias_uart_codec_deinit(void);
 
+// ── US673 串口透传(本地烧录桥接) ───────────────────────────────────────────
+// 进入桥接: 静音日志 + 让 RX 任务把 UART2 收到的字节裸转发到原生USB(PC), usj 任务把 PC 字节裸写
+// UART2, 上位机直接跑 CIAS OTA 协议烧 US673。由 protocol 0x0F0B 触发。进入后只能靠"桥接期无字节
+// 活动 ~30s 自动 esp_restart"退出(烧完US673自重启后静默、或中途关工具, 都靠此恢复正常运行)。
+void cias_bridge_enter(void);
+bool cias_bridge_active(void);
+// usj 命令任务在桥接期把 PC 下发的原生USB字节裸转发到 US673(UART2), 并刷新活动时间。
+void cias_bridge_forward_to_us673(const uint8_t *data, int len);
+
 // 发送CIAS帧
 void cias_message_send(uint16_t cmd, cias_fill_type_t type, int len, const uint8_t *buf);
 

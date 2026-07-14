@@ -22,6 +22,7 @@
 #include "cloud.h"
 #include "ota.h"
 #include "ota_message.h"
+#include "cias_uart_codec.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/semphr.h"
@@ -287,8 +288,7 @@ bool uart_protocol_raw_limit_send(uint16_t action_id, uint8_t *payload, uint16_t
 
 static error_code_t on_frame_received(uint8_t *data, uint16_t length)
 {
-    if (!us673_lota_transfer_active())   // 烧录期抑制整帧hexdump(493B帧≈31行/帧, 会拖慢烧录)
-        joyinside_log_printf_hex(JOYINSIDE_LOG_LEVEL_DEBUG, (void *)data, length);
+    joyinside_log_printf_hex(JOYINSIDE_LOG_LEVEL_DEBUG, (void *)data, length);
     if (data == NULL) {
         return ERROR_INVALID_DATA;
     }
@@ -535,12 +535,10 @@ static int find_complete_packet(packet_buffer_t *buf, uint16_t *packet_len)
                     *packet_len = total_packet_len;
                     return 0; // 找到完整数据包
                 } else {
-                    if (!us673_lota_transfer_active()) {   // 烧录期: 大帧分多次读到是常态, 抑制刷屏
-                        joyinside_log_debug("Incomplete i = %d", i);
-                        joyinside_log_debug("Incomplete peek_pos:%d", peek_pos);
-                        joyinside_log_debug("Incomplete packet(payload_len:%d)", total_packet_len);
-                        joyinside_log_warn("Incomplete packet, waiting for more data");
-                    }
+                    joyinside_log_debug("Incomplete i = %d", i);
+                    joyinside_log_debug("Incomplete peek_pos:%d", peek_pos);
+                    joyinside_log_debug("Incomplete packet(payload_len:%d)", total_packet_len);
+                    joyinside_log_warn("Incomplete packet, waiting for more data");
                     return -1; // 数据包不完整，等待更多数据
                 }
             } else {
@@ -712,14 +710,18 @@ static void usj_cmd_recv_task(void *arg)
     uint32_t stale_ticks = 0;   // 缓冲有残留但持续无新字节的计数 (20ms/tick)
     while (1) {
         int len = usb_serial_jtag_read_bytes(rd, 256, pdMS_TO_TICKS(20));
+        // US673 串口透传: 进入桥接后, PC下发的原生USB字节不再按AT组帧, 而是裸转发给US673(UART2)。
+        // 退出靠 cias RX 任务的"无字节活动~30s自动重启"(见 cias_bridge_enter), 本任务只管转发方向。
+        if (cias_bridge_active()) {
+            if (len > 0) cias_bridge_forward_to_us673(rd, len);
+            continue;
+        }
         if (len <= 0) {
-            // 无新数据时: 若缓冲里还压着数据(半截帧)且持续无进展, 判为烧录中途退出等留下的残留 →
-            // 冲刷重同步 + 复位烧录态。否则被中止的传输留下的半截帧会把 find_complete_packet 永久卡住,
-            // 后续 BEGIN 排在其后进不来(现象: BEGIN 无任何响应)。正常逐帧烧录时帧间缓冲为空, 不会误触发。
+            // 无新数据时: 若缓冲里还压着数据(半截帧)且持续无进展, 判为传输中途退出等留下的残留 →
+            // 冲刷重同步。否则被中止的传输留下的半截帧会把 find_complete_packet 永久卡住, 后续帧进不来。
             if (buffer_data_length(&usj_buf) > 0 && ++stale_ticks >= 75) {   // ~1.5s 无新字节
                 joyinside_log_warn("USJ stale partial frame, flush & resync");
                 buffer_init(&usj_buf);
-                us673_lota_reset();
                 stale_ticks = 0;
             }
             continue;
