@@ -7,6 +7,8 @@
 #include "freertos/semphr.h"
 
 #include "esp_heap_caps.h"
+#include "esp_log.h"       // 诊断埋点: esp_log_level_set / ESP_LOG_DEBUG
+#include "esp_timer.h"     // 诊断埋点: esp_timer_get_time
 
 #include "mbedtls/base64.h"
 
@@ -262,7 +264,7 @@ static void e_chat_exit_func(cJSON *eventData_obj)
 
 static void e_call_end_func(cJSON *eventData_obj)
 {
-    set_event(JOYINSIDE_CLOUD_CHAT_EXIT);
+    //set_event(JOYINSIDE_CLOUD_CHAT_EXIT);
 }
 
 const static process_table_t event_process_table[] = {
@@ -590,9 +592,20 @@ static void cloud_recv_process(cJSON *root)
         const char *ctype = (ct && cJSON_IsString(ct) && ct->valuestring) ? ct->valuestring : "?";
         cJSON *et = cnt ? cJSON_GetObjectItem(cnt, "eventType") : NULL;
         const char *etype = (et && cJSON_IsString(et) && et->valuestring) ? et->valuestring : "";
-        if (strcmp(ctype, "AUDIO_BOOK") != 0 || strcmp(etype, "AUDIO_BOOK_PONG") != 0)
+        if (strcmp(ctype, "AUDIO_BOOK") != 0 || strcmp(etype, "AUDIO_BOOK_PANG") != 0)
             joyinside_log_debug("<CLOUD-RX> %s %s", ctype, etype);
-        // 需要整条报文时临时启用:
+        // 诊断: 每次收到服务端心跳应答(PANG)打印距上次间隔 + 完整报文, >2.5s 加标记 → 服务端停回应。
+        if (strcmp(ctype, "AUDIO_BOOK") == 0 && strcmp(etype, "AUDIO_BOOK_PANG") == 0) {
+            static int64_t s_last_pang_us = 0;
+            int64_t now = esp_timer_get_time();
+            int64_t iv_ms = s_last_pang_us ? (now - s_last_pang_us) / 1000 : -1;
+            s_last_pang_us = now;
+            char *pj = cJSON_PrintUnformatted(root);
+            joyinside_log_info("<BPANG> +%lldms%s %s", (long long)iv_ms,
+                               (iv_ms > 2500) ? " <<<服务端>2.5s没回应!" : "", pj ? pj : "");
+            if (pj) cJSON_free(pj);
+        }
+        // 需要整条报文时临时启用(注意: 日志缓冲 LOG_BUF_SIZE=256, 长报文会被截断):
         // char *j = cJSON_PrintUnformatted(root); if (j) { joyinside_log_debug("cloud recv: %s", j); cJSON_free(j); }
     }
 
@@ -632,6 +645,36 @@ audio_process_end:
         cJSON_Delete(root);
     }
 }
+
+// ───────────────────── 临时诊断埋点(排查WS掉线, 可整体摘除) ─────────────────────
+// 埋点3: 堆/WS任务栈HWM快照。周期(10s)由 s_diag_timer 触发, 断连/出错时也打一次。
+static esp_timer_handle_t s_diag_timer = NULL;
+static void diag_log_stats(const char *why)
+{
+    UBaseType_t hwm = 0;
+    // 本工程 CONFIG_FREERTOS_MAX_TASK_NAME_LEN=8: 任务名存储被截到7字符, 且 xTaskGetHandle 断言
+    //   查询名 strlen<8。组件任务 "websocket_task" 实际存为 "websock", 故必须用截断名查询, 否则断言重启。
+    TaskHandle_t h = xTaskGetHandle("websock");
+    if (h) hwm = uxTaskGetStackHighWaterMark(h);
+    joyinside_log_info("<DIAG> %s | heap int free=%u min=%u | psram free=%u | ws_task stack_hwm=%u",
+        why,
+        (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+        (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
+        (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
+        (unsigned)hwm);
+}
+static void diag_stats_timer_cb(void *arg) { (void)arg; diag_log_stats("tick"); }
+static void diag_stats_start(void)
+{
+    if (s_diag_timer) return;
+    esp_timer_create_args_t a = { .callback = diag_stats_timer_cb, .name = "diag_stats" };
+    if (esp_timer_create(&a, &s_diag_timer) == ESP_OK) {
+        esp_timer_start_periodic(s_diag_timer, (uint64_t)10 * 1000 * 1000);   // 10s
+    }
+}
+// 埋点1: 记录收到 WS PONG 的时刻与距上次的间隔(组件对每个收到帧都派发DATA事件, 含PONG)。
+static int64_t s_last_pong_us = 0;
+// ───────────────────────────────────────────────────────────────────────────────
 
 static void joyinside_ws_data_process(esp_websocket_event_data_t *data)
 {
@@ -697,7 +740,12 @@ static void joyinside_ws_data_process(esp_websocket_event_data_t *data)
         joyinside_log_info("Recv the ping frame.");
         break;
     case WS_TRANSPORT_OPCODES_PONG: //0x0A: //pong
-        //joyinside_log_info("Recv the pong frame.");
+        {
+            int64_t now = esp_timer_get_time();
+            int64_t delta_ms = s_last_pong_us ? (now - s_last_pong_us) / 1000 : -1;
+            s_last_pong_us = now;
+            joyinside_log_info("<WSPP> PONG recv, +%lldms", (long long)delta_ms);
+        }
         break;
     case 0x08://close
         joyinside_log_info("Recv the joyinside close frame.");
@@ -731,6 +779,7 @@ static void joyinside_event_handler(void *handler_args, esp_event_base_t event_b
             joyinside_log_err("SSL err: %d", data->error_handle.esp_tls_last_esp_err);
             joyinside_log_err("SSL mbedtls err:%d", data->error_handle.esp_tls_stack_err);
             joyinside_log_err("SSL mbedtls flags: 0x%x", data->error_handle.esp_tls_cert_verify_flags);
+            diag_log_stats("WS_ERROR");   // 诊断埋点3: 出错瞬间快照
 
             _g_joyinside->chat_ready = false;   // 连接出错, 会话失效, 须重新等 SERVER_VOICE_CHAT_UPDATED
             set_event(JOYINSIDE_CLOUD_CLIENT_EVENT_ERROR);
@@ -883,12 +932,18 @@ void joyinside_cloud_deinit()
 int joyinside_ws_write_text(unsigned char *text, int len)
 {
     int r = 0, s = 0;
+    int64_t _t0 = esp_timer_get_time();   // 诊断埋点2: WS发送耗时(抓TCP发送窗口被填满的背压)
     while (s < len) {
         r = esp_websocket_client_send_text(_g_joyinside->client, (const char *)text+s, len-s, pdMS_TO_TICKS(6000));
         if (r <= 0) {
             break;
         }
         s += r;
+    }
+    {
+        int64_t _ms = (esp_timer_get_time() - _t0) / 1000;
+        if (_ms > 500 || s != len)
+            joyinside_log_warn("<WSTX> text %dB took %lldms sent=%d task=%s", len, (long long)_ms, s, pcTaskGetName(NULL));
     }
     if ( s == len ) {
         return JOYINSIDE_OK;
@@ -899,12 +954,18 @@ int joyinside_ws_write_text(unsigned char *text, int len)
 int joyinside_ws_write_bin(unsigned char *bin, int len)
 {
     int r = 0, s = 0;
+    int64_t _t0 = esp_timer_get_time();   // 诊断埋点2
     while (s < len) {
         r = esp_websocket_client_send_bin(_g_joyinside->client, (const char *)bin+s, len-s, pdMS_TO_TICKS(6000));
         if (r <= 0) {
             break;
         }
         s += r;
+    }
+    {
+        int64_t _ms = (esp_timer_get_time() - _t0) / 1000;
+        if (_ms > 500 || s != len)
+            joyinside_log_warn("<WSTX> bin %dB took %lldms sent=%d task=%s", len, (long long)_ms, s, pcTaskGetName(NULL));
     }
     if ( s == len ) {
         return JOYINSIDE_OK;
@@ -1033,9 +1094,11 @@ int joyinside_cloud_init(joyinside_cloud_event_cb statuscb, void *user_ptr)
         .task_prio = 5,
         .task_stack = 6*1024,
         .buffer_size = 16384,
-        .ping_interval_sec = 15,         // 每15s发一个PING(定型值; 原10s过密, 半双工WiFi被有声书大流量占满时易挤丢ping/pong)
-        .pingpong_timeout_sec = 45,      // 连续45s收不到PONG即判掉线。收到任一PONG清零重计。(45/15 → 判死窗口内约3次PING机会)
-        .disable_auto_reconnect = true,  // 自动重连由 main.c schedule_reconnect 有界+退避管理, 不用内建重连
+        .ping_interval_sec = 15,          // 每15s发一个WS PING(60/15=4次判死窗口内的机会)
+        .pingpong_timeout_sec = 60,       // 连续60s收不到PONG判掉线重连。放宽到60s(原45s): 实测服务端偶发
+                                          //   数十秒静默(多为30~60s), 60s 可容忍大部分而不误杀; 超60s基本是真异常, 断开重连合理。
+        .disable_pingpong_discon = false, // 保留"无PONG判死"安全网(no-PONG 大概率服务端问题, 但仍留兜底防真死连接)
+        .disable_auto_reconnect = true,   // 自动重连由 main.c schedule_reconnect 有界+退避管理, 不用内建重连
         .network_timeout_ms = JOYINSDIE_CONNECT_TIMEOUT_MS,
         .crt_bundle_attach = esp_crt_bundle_attach,
         //.transport = WEBSOCKET_TRANSPORT_OVER_SSL,
@@ -1048,6 +1111,8 @@ int joyinside_cloud_init(joyinside_cloud_event_cb statuscb, void *user_ptr)
         return JOYINSIDE_ERR_FAIL;
     }
 
+    // 诊断埋点3: 启动 10s 周期的 堆/WS任务栈HWM 打点(只创建一次)。
+    diag_stats_start();
     _g_joyinside->text_data = heap_caps_malloc(WS_FRAME_MAX, MALLOC_CAP_SPIRAM);
     if (!_g_joyinside->text_data) {
         joyinside_cloud_deinit();
