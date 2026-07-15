@@ -26,6 +26,7 @@ enum {
 
 typedef void (*ota_cb_t)(void *usr_data, int ota_state, int result, int percent);
 void ota_start(const char *url, ota_cb_t cb, char *md5, void *usr_data);
+bool ota_is_running(void);   // OTA下载/写flash阶段进行中(不含US673 UART异步阶段,那阶段用us673_ota_is_running)
 
 // ---- US673 OTA 拼合固件header ----
 #define OTA_COMBINED_MAGIC      0x55673341

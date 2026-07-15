@@ -400,6 +400,13 @@ static void ota_thread(void *p)
     vTaskDelete(NULL);
 }
 
+// OTA 是否进行中(下载/写flash阶段)。注意: 仅覆盖 ESP32 下载阶段——US673 UART OTA 是异步 task,
+// 那阶段本函数已返回 false, 需配合 us673_ota_is_running() 才能覆盖整个组合 OTA 生命周期(见 cloud.c OTA 入口)。
+bool ota_is_running(void)
+{
+    return _ota_thread != NULL;
+}
+
 void ota_start(const char *url, ota_cb_t cb, char *md5, void *usr_data)
 {
     if (_ota_thread)
