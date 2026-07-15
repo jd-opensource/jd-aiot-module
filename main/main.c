@@ -14,7 +14,7 @@
 #include <esp_mac.h>
 #include <esp_partition.h>
 
-#include "freertos/freertos.h"
+#include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "esp_heap_caps.h"
 
