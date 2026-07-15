@@ -778,13 +778,6 @@ static void system_reset(int event, void *params)
     joyinside_kv_del(JOYINSIDE_KV_PSK);
     joyinside_kv_del(JOYINSIDE_KV_JOYINSIDE_BOTID);
     joyinside_kv_del(JOYINSIDE_KV_DEV_VOL);
-    joyinside_kv_del(JOYINSIDE_KV_TIMER_CONFIG);
-
-	joyinside_kv_del(JOYINSIDE_KV_TIMER_CONFIG);
-    joyinside_kv_del(JOYINSIDE_KV_JOYINSIDE_MUTLI_DIALOG);
-    joyinside_kv_del(JOYINSIDE_KV_JOYINSIDE_TALK_TIMEOUT);
-    joyinside_kv_del(JOYINSIDE_KV_JOYINSIDE_AUDIO_TTS_ENABLE);
-    joyinside_kv_del(JOYINSDIE_KV_USER_ID);
 
 	joyinside_kv_del(JOYINSIDE_KV_TIMER_CONFIG);
     joyinside_kv_del(JOYINSIDE_KV_JOYINSIDE_MUTLI_DIALOG);
