@@ -815,6 +815,7 @@ static void system_reset(int event, void *params)
     joyinside_kv_del(JOYINSIDE_KV_PSK);
     joyinside_kv_del(JOYINSIDE_KV_JOYINSIDE_BOTID);
     joyinside_kv_del(JOYINSIDE_KV_DEV_VOL);
+    joyinside_kv_del(JOYINSIDE_KV_TIMER_CONFIG);   // 修: 原漏删定时器配置, 致恢复出厂重启后又加载旧定时器并全量上报, app仍显示已删的定时器
 
     app_audio_play_prompt_wav("file://v/d/reset.wav");
     vTaskDelay(1500/portTICK_PERIOD_MS);
