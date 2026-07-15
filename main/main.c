@@ -786,6 +786,12 @@ static void system_reset(int event, void *params)
     joyinside_kv_del(JOYINSIDE_KV_JOYINSIDE_AUDIO_TTS_ENABLE);
     joyinside_kv_del(JOYINSDIE_KV_USER_ID);
 
+	joyinside_kv_del(JOYINSIDE_KV_TIMER_CONFIG);
+    joyinside_kv_del(JOYINSIDE_KV_JOYINSIDE_MUTLI_DIALOG);
+    joyinside_kv_del(JOYINSIDE_KV_JOYINSIDE_TALK_TIMEOUT);
+    joyinside_kv_del(JOYINSIDE_KV_JOYINSIDE_AUDIO_TTS_ENABLE);
+    joyinside_kv_del(JOYINSDIE_KV_USER_ID);
+
     app_audio_play_prompt_wav("file://v/d/reset.wav");
     vTaskDelay(1500/portTICK_PERIOD_MS);
     board_enable(false);
