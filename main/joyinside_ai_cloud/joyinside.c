@@ -65,10 +65,8 @@ struct joyinside {
 
     int running;
 
-    // 会话就绪标志: 仅当收到 SERVER_VOICE_CHAT_UPDATED(服务器确认本次会话初始化)后才为真。
-    // WS 连上≠会话就绪——握手到服务器确认之间(约几百ms)若上行音频抢先发出, 会被服务器逐帧
-    // 回 code:400 拒收, 致冷连接(长挂机后首次唤醒)第一句被丢。上行发送任务以此为门控,
-    // 就绪前 opus 帧留在编码队列(cias)里兜着, 就绪即冲刷, 不丢首句。送task读、WS task写, 单字节volatile。
+    // 会话就绪标志: 收到 SERVER_VOICE_CHAT_UPDATED 后才为真, 上行发送任务以此为门控。
+    // ★背景(冷连接首句丢/门控原理)见 memory: cold-connect-first-utterance。送task读/WS task写, 单字节volatile。
     volatile bool chat_ready;
 
     uint64_t bin_recv_count;
@@ -193,8 +191,7 @@ static void e_cfg_func(cJSON *eventData_obj)
 
 static void e_chat_update_func(cJSON *eventData_obj)
 {
-    // 服务器确认本次会话初始化完成 → 会话真正就绪, 现在上行音频才不会被 400 拒收。
-    // 置就绪并踢一下发送任务, 把就绪前留在编码队列里的首句一次性冲刷出去(不丢首句)。
+    // 会话就绪: 置 chat_ready 并踢发送任务, 冲刷就绪前留在编码队列里的首句。
     if (_g_joyinside) {
         _g_joyinside->chat_ready = true;
         joyinside_cloud_audio_send_start();
@@ -239,9 +236,7 @@ static void e_tts_complete_func(cJSON *eventData_obj)
 
 static void e_complete_func(cJSON *eventData_obj)
 {
-    // 对话轮结束: 若此前唤醒打断过有声书, 从断点续播(对齐 US673)。非续播场景为 no-op。
-    // 若本轮是"下一章/停止播放"等书指令, 服务端会先下发 AUDIO_BOOK_PLAY/STOP → audio_book_play/stop
-    // 已清 resume_pending, 故此处只在"随便聊"这类非书对话后才真正触发续播, 不会与服务端驱动打架。
+    // 对话轮结束: 若此前唤醒打断过有声书则从断点续播, 非续播场景为 no-op。
     extern int audio_book_resume(void);
     audio_book_resume();
 }
@@ -253,8 +248,7 @@ static void e_interrupted_func(cJSON *eventData_obj)
 
 static void e_interrupt_func(cJSON *eventData_obj)
 {
-    /* 云端每轮新应答前会先下发 INTERRUPT，用它收尾上一轮播放会话：
-     * 清环形缓冲并复位 play_started，使下一块音频能重新发 NET_PLAY_START。 */
+    /* 云端每轮新应答前先下发 INTERRUPT: 收尾上一轮播放(清环形缓冲并复位 play_started)。 */
     cias_play_data_reset();
     cias_send_play_data_end();
 }
@@ -296,7 +290,7 @@ static void d_event_func(cJSON *content_obj)
         return;
     }
     cJSON *event_data = cJSON_GetObjectItem(content_obj, "eventData");
-    // roundId 在 content 层(与 ASR/PANG 同结构), 打在分发行, 便于把每句 TTS 与云端 round 对齐排查。
+    // roundId 在 content 层, 打在分发行便于把每句 TTS 与云端 round 对齐。
     cJSON *roundId_obj = cJSON_GetObjectItem(content_obj, "roundId");
     const char *round_id = (roundId_obj && cJSON_IsString(roundId_obj) && roundId_obj->valuestring)
                            ? roundId_obj->valuestring : "";
@@ -305,7 +299,7 @@ static void d_event_func(cJSON *content_obj)
     for (i = 0; i < sizeof(event_process_table) / sizeof(process_table_t); i++) {
         if ((strlen(event_process_table[i].name) == strlen(type_obj->valuestring)) &&
             (strncmp(type_obj->valuestring, event_process_table[i].name, strlen(event_process_table[i].name)) == 0)) {
-                if (round_id[0])   // 仅当报文带 roundId 时才附上, 否则打原样(部分事件本就无 roundId)
+                if (round_id[0])   // 仅当报文带 roundId 时才附上
                     joyinside_log_debug("event %s process. roundId=%s", event_process_table[i].name, round_id);
                 else
                     joyinside_log_debug("event %s process.", event_process_table[i].name);
@@ -353,8 +347,8 @@ static void d_tts_func(cJSON *audio_obj)
 extern void protocol_write_asr_text(uint8_t *data, uint16_t len, void *user_data);
 
 // ── 单轮"去唤醒词"内容判据 ──────────────────────────────────────────────────
-// 唤醒词由 Kconfig 配置(CONFIG_WAKEUP_WORD), 必须与 US673 KWS 模型实际唤醒词一致(换词需同换 US673 固件)。
-// 须为"正常结构的多字汉字词"(非纯单字叠字如"嘟嘟嘟嘟"、非日常常用词、纯汉字), 否则内容匹配会漏判/误判。
+// ★WAKEUP_WORD 必须与 US673 KWS 模型实际唤醒词一致(换词需同换 US673 固件);
+//   须为正常结构的多字汉字词, 否则内容匹配会漏判/误判。
 #ifdef CONFIG_WAKEUP_WORD
 #define WAKEUP_WORD  CONFIG_WAKEUP_WORD
 #else
@@ -374,10 +368,7 @@ static int jd_utf8_clen(unsigned char c)
 }
 
 // ASR 文本(UTF-8)去掉标点/空格/ASCII 后, 是否"仅由唤醒词按序整数次(≥1)重复构成"。
-// 只让 CJK 基本区汉字(UTF-8 3字节首字节 0xE4~0xE9)参与匹配; 中文标点(，。首字节 0xE3/0xEF)、
-// 空格、ASCII 一律跳过 → 与 ASR 怎么加标点/断句无关。按序精确:
-//   "你好东东"/"，你好东东"/"你好，东东"/"你好东东你好东东" → true;
-//   "你好东东今天天气" → false(带命令的不误杀)。
+// 只让 CJK 基本区汉字(首字节 0xE4~0xE9)参与匹配, 中文标点/空格/ASCII 一律跳过。
 static bool asr_is_wakeword_only(const char *text)
 {
     const char *w = WAKEUP_WORD;
@@ -428,9 +419,8 @@ static void d_asr_func(cJSON *content_obj)
 
     if (strncmp(textType_obj->valuestring, "IS_FINAL", strlen(textType_obj->valuestring)) == 0) {
         joyinside_log_info("ASR IS_FINAL");
-        // 单轮去唤醒词: 二次唤醒打断时 US673 会把"你好东东"也上云, 云端 ASR 成一句用户话触发新一轮回复,
-        // 而单轮下该回复不可打断→体验差。若本轮 ASR 文本仅为唤醒词(过滤标点后按序整数次重复), 判为
-        // "纯打断、无命令": 补一次打断掐掉云端刚起的这轮, 不进答复/上行抑制流程, 保持监听等用户真命令。
+        // 单轮去唤醒词: 二次唤醒打断时 US673 会把唤醒词也上云, 若本轮 ASR 仅为唤醒词则
+        // 判为纯打断无命令, 补一次打断掐掉云端刚起的这轮, 不进答复流程, 保持监听。
         if (!multi_dialogue_is_enable() && asr_is_wakeword_only(text_obj->valuestring)) {
             joyinside_log_info("单轮: 本轮ASR仅唤醒词, 判为纯打断, 掐本轮不回复");
             joyinside_cloud_chat_interrupt();
@@ -508,9 +498,9 @@ static void d_pong_func(cJSON *content)
 // ---- 有声书下行事件(contentType=AUDIO_BOOK) ----
 #define ET_B_PLAY   "AUDIO_BOOK_PLAY"
 #define ET_B_STOP   "AUDIO_BOOK_STOP"
-#define ET_B_PANG   "AUDIO_BOOK_PANG"   // 服务端心跳应答(对齐服务端实际下发字段, 非 PONG)
+#define ET_B_PANG   "AUDIO_BOOK_PANG"   // 服务端心跳应答(非 PONG)
 
-// joyinside_book.c 提供: 缓存开播参数(供随后 JOYINSIDE_CLOUD_BOOK_PLAY 事件启动播放)
+// joyinside_book.c 提供: 缓存开播参数, 供随后 JOYINSIDE_CLOUD_BOOK_PLAY 事件启动播放
 extern int audio_book_set_params(audio_message_t *msg, const char *id, const char *chapter_id,
                                  const char *audio_url, bool include_tts);
 
@@ -519,8 +509,7 @@ static void b_play_func(cJSON *eventData_obj)
     if (!eventData_obj) {
         return;
     }
-    // 必选字段: bookId / chapterId / audioURL。其余(bookName/chapterName/totalLength/imageURL/
-    // includeTTS)为展示或时序辅助, 缺失不致命(仅告警), 以最大兼容服务端字段变动。
+    // 必选: bookId/chapterId/audioURL, 缺失丢弃; 其余字段(展示/时序辅助)缺失仅告警。
     cJSON *id_obj         = cJSON_GetObjectItem(eventData_obj, "bookId");
     cJSON *chapter_id_obj = cJSON_GetObjectItem(eventData_obj, "chapterId");
     cJSON *audio_url_obj  = cJSON_GetObjectItem(eventData_obj, "audioURL");
@@ -578,7 +567,7 @@ static void d_book_func(cJSON *content_obj)
     for (int i = 0; i < sizeof(book_process_table) / sizeof(process_table_t); i++) {
         if ((strlen(book_process_table[i].name) == strlen(type_obj->valuestring)) &&
             (strncmp(type_obj->valuestring, book_process_table[i].name, strlen(book_process_table[i].name)) == 0)) {
-                // PANG 每秒一条无信息量, 不打 debug 免刷屏; PLAY/STOP 仍打, 便于看播控时序。
+                // PANG 每秒一条无信息量不打 debug 免刷屏; PLAY/STOP 仍打。
                 if (strcmp(book_process_table[i].name, ET_B_PANG) != 0)
                     joyinside_log_debug("book event %s process.", book_process_table[i].name);
                 book_process_table[i].func(event_data);
@@ -680,9 +669,8 @@ static void joyinside_ws_data_process(esp_websocket_event_data_t *data)
         break;
     case WS_TRANSPORT_OPCODES_BINARY: //0x02: //bin frame
         set_chat_timer(true);
-        // 二进制是流式音频, 逐片(data_len, 受buffer_size约束)转发即可, 不缓冲整帧;
-        // 故不应按payload_len(整帧总长)卡限制, 否则大音频帧会被成批丢弃导致播放卡顿
-        // mp3数据是大块下发, 需要按PLAY_DATA_MAX_LEN切片
+        // 二进制是流式音频, 逐片(受 buffer_size 约束)转发, 不缓冲整帧, 故不按 payload_len 卡限;
+        // mp3 大块下发, 按 PLAY_DATA_MAX_LEN 切片。
         {
             const uint8_t *p = (const uint8_t *)data->data_ptr;
             int remaining = data->data_len;
@@ -733,7 +721,7 @@ static void joyinside_event_handler(void *handler_args, esp_event_base_t event_b
             joyinside_log_err("SSL err: %d", data->error_handle.esp_tls_last_esp_err);
             joyinside_log_err("SSL mbedtls err:%d", data->error_handle.esp_tls_stack_err);
             joyinside_log_err("SSL mbedtls flags: 0x%x", data->error_handle.esp_tls_cert_verify_flags);
-            // 诊断: AI WS 出错瞬间内部堆水位/最大连续块, 判断掉线是否与内部堆紧张/碎片相关。
+            // 诊断: WS 出错瞬间内部堆水位/最大连续块, 判断掉线是否与内部堆紧张/碎片相关。
             joyinside_log_err("<HEAP> at WS error: int free=%u min=%u largest=%u",
                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
                 (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
@@ -963,9 +951,7 @@ static void joyinside_cloud_send_task(void *arg)
             break;
         }
         if (!joyinside_cloud_is_conneced() || !_g_joyinside->chat_ready) {
-            // WS未连 或 会话尚未就绪(未收到SERVER_VOICE_CHAT_UPDATED): 先不发, 让opus帧留在
-            // 编码队列里兜着(cias侧持续入队), 待就绪时由 e_chat_update_func 踢任务一次性冲刷。
-            // 否则就绪前发出去的帧会被服务器逐帧400拒收, 冷连接首句被丢。
+            // WS未连 或 会话未就绪: 先不发, opus 帧留在编码队列里兜着, 就绪时由 e_chat_update_func 冲刷。
             xEventGroupClearBits(_g_joyinside->event, AUDIO_SEND_EVENT_ID);
             continue;
         }
@@ -1040,11 +1026,10 @@ int joyinside_cloud_init(joyinside_cloud_event_cb statuscb, void *user_ptr)
         .task_prio = 5,
         .task_stack = 6*1024,
         .buffer_size = 16384,
-        .ping_interval_sec = 15,          // 每15s发一个WS PING(60/15=4次判死窗口内的机会)
-        .pingpong_timeout_sec = 60,       // 连续60s收不到PONG判掉线重连。放宽到60s(原45s): 实测服务端偶发
-                                          //   数十秒静默(多为30~60s), 60s 可容忍大部分而不误杀; 超60s基本是真异常, 断开重连合理。
-        .disable_pingpong_discon = false, // 保留"无PONG判死"安全网(no-PONG 大概率服务端问题, 但仍留兜底防真死连接)
-        .disable_auto_reconnect = true,   // 自动重连由 main.c schedule_reconnect 有界+退避管理, 不用内建重连
+        .ping_interval_sec = 15,          // 每15s发一个WS PING
+        .pingpong_timeout_sec = 60,       // 连续60s收不到PONG判掉线重连(放宽自45s, 容忍服务端偶发数十秒静默)
+        .disable_pingpong_discon = false, // 保留"无PONG判死"安全网兜底真死连接
+        .disable_auto_reconnect = true,   // 自动重连由 main.c schedule_reconnect 管理, 不用内建重连
         .network_timeout_ms = JOYINSDIE_CONNECT_TIMEOUT_MS,
         .crt_bundle_attach = esp_crt_bundle_attach,
         //.transport = WEBSOCKET_TRANSPORT_OVER_SSL,
@@ -1104,7 +1089,7 @@ int joyinside_cloud_init(joyinside_cloud_event_cb statuscb, void *user_ptr)
     return JOYINSIDE_ERR_OK;
 }
 
-// 有声书心跳: 供 joyinside_book.c 的 ping 定时器调用, 用当前会话的 mid 上行 AUDIO_BOOK_PING。
+// 有声书心跳: 供 joyinside_book.c 的 ping 定时器调用, 用当前会话 mid 上行 AUDIO_BOOK_PING。
 int joyinside_book_ping(void)
 {
     if (_g_joyinside && _g_joyinside->msg)

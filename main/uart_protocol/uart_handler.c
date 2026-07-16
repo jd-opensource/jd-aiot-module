@@ -203,8 +203,7 @@ bool uart_protocol_send(uint16_t action_id, uint16_t rsp_action_id, uint8_t *pay
 
 static bool uart_send_frame(uart_cmd_t *cmd)
 {
-    // 帧 = 8字节头 + payload(最大PROTOCOL_PAYLOAD_MAX_SZIE) + 1字节校验, 需 > payload上限,
-    // 否则payload接近512时溢出此栈缓冲(原frame[512]在payload>=505时越界9字节)。
+    // 帧 = 8字节头 + payload(最大PROTOCOL_PAYLOAD_MAX_SZIE) + 1字节校验; 缓冲须 > payload上限, 否则栈溢出
     uint8_t frame[PROTOCOL_PAYLOAD_MAX_SZIE + 16] = {0};
     int idx = 0;
 
@@ -689,9 +688,7 @@ void uart_recvive_task(void *pvParameters)
 }
 
 // ── USB-Serial-JTAG 命令接收 ─────────────────────────────────────────────
-// 让电脑经原生USB(303A, 同时也是log输出口)直接发协议命令, 免再接UART1串口板。
-// 收到的字节走与UART1完全相同的组帧+分发(on_frame_received); 用独立缓冲, 不与UART1流混。
-// 回复照旧经 uart_protocol_raw_send 从 UART1 出(可从 log 看), 本任务只负责"收命令"。
+// 电脑经原生USB(303A)直接发协议命令: 走与UART1相同的组帧+分发(on_frame_received), 用独立缓冲; 回复仍从UART1出。
 static void usj_cmd_recv_task(void *arg)
 {
     (void)arg;
@@ -710,15 +707,13 @@ static void usj_cmd_recv_task(void *arg)
     uint32_t stale_ticks = 0;   // 缓冲有残留但持续无新字节的计数 (20ms/tick)
     while (1) {
         int len = usb_serial_jtag_read_bytes(rd, 256, pdMS_TO_TICKS(20));
-        // US673 串口透传: 进入桥接后, PC下发的原生USB字节不再按AT组帧, 而是裸转发给US673(UART2)。
-        // 退出靠 cias RX 任务的"无字节活动~30s自动重启"(见 cias_bridge_enter), 本任务只管转发方向。
+        // US673 串口透传: 桥接期 PC 下发的原生USB字节不按AT组帧, 裸转发给US673(UART2)。
         if (cias_bridge_active()) {
             if (len > 0) cias_bridge_forward_to_us673(rd, len);
             continue;
         }
         if (len <= 0) {
-            // 无新数据时: 若缓冲里还压着数据(半截帧)且持续无进展, 判为传输中途退出等留下的残留 →
-            // 冲刷重同步。否则被中止的传输留下的半截帧会把 find_complete_packet 永久卡住, 后续帧进不来。
+            // 缓冲有半截帧且持续无新字节(~1.5s): 判为中止传输的残留, 冲刷重同步(否则半截帧永久卡住组帧)。
             if (buffer_data_length(&usj_buf) > 0 && ++stale_ticks >= 75) {   // ~1.5s 无新字节
                 joyinside_log_warn("USJ stale partial frame, flush & resync");
                 buffer_init(&usj_buf);
@@ -774,12 +769,9 @@ void uart_handler(void)
     xTaskCreatePinnedToCoreWithCaps(uart_send_task, "uart_s",
              6 * 1024, NULL, 2, NULL, tskNO_AFFINITY, MALLOC_CAP_SPIRAM);
 
-    // 安装 USB-Serial-JTAG 驱动并起命令接收任务: 允许电脑经原生USB(303A)直接发协议命令, 免接UART1。
-    // 该口同时是次console(log输出), 装驱动后如日志异常再考虑走 vfs_use_driver / 改主console。
+    // 安装 USB-Serial-JTAG 驱动并起命令接收任务: 电脑经原生USB(303A)直接发协议命令, 免接UART1。
     usb_serial_jtag_driver_config_t usj_cfg = USB_SERIAL_JTAG_DRIVER_CONFIG_DEFAULT();
-    // 默认 RX 缓冲仅 256B, 小于一个 US673 本地烧录 DATA 帧(493B)。USB-JTAG 无流控, PC 一次性灌满整帧时
-    // 超过 256B 的部分会被直接丢弃 → 收到半截帧, find_complete_packet 永远等不齐 → 烧录卡死。调大到 2048B
-    // (装得下整帧且留余量; 只影响输入缓冲, 不影响日志输出)。
+    // RX缓冲调大到2048B: 默认256B装不下US673烧录DATA整帧(493B), 半截帧会卡死组帧(只影响输入缓冲)。
     usj_cfg.rx_buffer_size = 2048;
     if (usb_serial_jtag_driver_install(&usj_cfg) == ESP_OK) {
         xTaskCreate(usj_cmd_recv_task, "usj_cmd_rx", 1024*6, NULL, 2, NULL);

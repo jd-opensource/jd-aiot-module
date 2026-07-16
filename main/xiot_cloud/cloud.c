@@ -17,7 +17,7 @@
 #include "ota_message.h"
 #include "dev_info.h"
 #include "ota.h"
-#include "cias_ota.h"   // us673_ota_is_running: OTA 防重入需覆盖 US673 UART 异步升级阶段
+#include "cias_ota.h"   // us673_ota_is_running: US673 UART 异步升级阶段判定
 #include "joyinside_event.h"
 #include "state.h"
 #include "protocol.h"
@@ -365,9 +365,7 @@ static void _action_out(void *client, const char *id, xiot_query_action_params_t
                 result[i].description = "OK";
 
                 if (strcasecmp(ota_param.type, AC_PIID_FIRMWARE_TYPE_MODEL_STRING) == 0) {
-                    // 防重入: 组合固件 OTA 分两阶段——ESP32下载(ota_is_running) + US673 UART异步升级(us673_ota_is_running)。
-                    // 云端在一次 OTA 未走完时可能重复下发 OTA action(超时重试), 若不拦截会并发启动第二次 OTA,
-                    // 搅乱正在收尾的 US673 UART OTA(实测致其回 0x050F 失败重启)。任一阶段在进行就拒绝新的 OTA。
+                    // 防重入: 组合固件 OTA 分 ESP32 下载(ota_is_running) + US673 UART 异步升级(us673_ota_is_running)两阶段, 任一阶段在进行就拒绝新 OTA。
                     if (ota_is_running() || us673_ota_is_running()) {
                         joyinside_log_warn("OTA already in progress, reject duplicate OTA action");
                         result[i].status = -1;

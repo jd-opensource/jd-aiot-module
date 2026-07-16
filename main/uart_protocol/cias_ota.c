@@ -23,8 +23,7 @@
 #define CIAS_CMD_OTA_DATA_OK     0x0514
 #define CIAS_CMD_OTA_DATA_FINISH 0x0515
 
-#define CIAS_OTA_PKT_SIZE        1020    // 每包数据大小: OTA_DATA载荷=seq(4B)+data, 须≤CIAS_MAX_DATA_LEN(1024)
-                                         // 否则在线len=4+data>1024会被收端(US673/ESP32)按超长坏帧丢弃→不回OK→超时
+#define CIAS_OTA_PKT_SIZE        1020    // 每包数据大小: 载荷=seq(4B)+data, 须≤CIAS_MAX_DATA_LEN(1024), 否则被收端按坏帧丢弃
 #define CIAS_OTA_MAX_RETRY       100     // 单包最大重试次数
 #define CIAS_OTA_RESP_TIMEOUT_MS 5000    // 响应超时
 #define CIAS_OTA_FINISH_TIMEOUT_MS 120000 // 完成确认超时

@@ -385,7 +385,7 @@ void protocol_write_local_volume(uint8_t *data, uint16_t len, void *user_data)
         payload[0] = 1;
     } else {
         uint8_t vol = data[0];
-        joyinside_set_vol((int)vol);   // 原 cias_set_volume 不存flash, 改此接口持久化音量
+        joyinside_set_vol((int)vol);   // 持久化音量: 存flash + 下发US673
         protocol_prop_change_speaker_vol((int)vol);
     }
     uart_protocol_raw_send(PROTOCOL_CMD_VOLUME_SET_RSP, payload, 1);
@@ -670,13 +670,8 @@ protocol_read_ota_start_exit:
 }
 
 
-/**
- * @brief US673 串口透传升级
- *
- * PC 经 ESP32 原生USB 直连 US673 跑 CIAS OTA 协议(参考供应商 cias_ota_tool_gui.py)。
- * 收到此命令即进入桥接: 静音日志 + 原生USB<->UART2 裸字节双向转发。之后本函数不再被调用
- * (命令流已被桥接层裸转发给US673)。桥接期无字节活动 ~30s 自动重启退出, 恢复正常运行。
- */
+// US673 串口透传升级: 收到此命令即进入桥接(静音日志 + 原生USB<->UART2 裸字节双向转发),
+// PC 直接跑 CIAS OTA 协议烧 US673。桥接期无字节活动 ~30s 自动重启退出。
 void protocol_us673_passthrough(uint8_t *data, uint16_t len, void *user_data)
 {
     (void)data; (void)len; (void)user_data;

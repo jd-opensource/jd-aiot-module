@@ -286,9 +286,8 @@ int audio_text_to_speech(audio_message_t *msg, char *text)
 }
 
 
-// ---- 有声书上行事件(AUDIO_BOOK) ----
-// 端上开始/停止播放有声书、以及播放期间的心跳, 均以 contentType=AUDIO_BOOK 上行。
-// 协议见 agent_v2/agent_v3 文档: eventType 为 AUDIO_BOOK_PLAY / AUDIO_BOOK_STOP / AUDIO_BOOK_PING。
+// ---- 有声书上行事件(contentType=AUDIO_BOOK) ----
+// 开始/停止播放及播放期心跳; eventType 为 AUDIO_BOOK_PLAY / AUDIO_BOOK_STOP / AUDIO_BOOK_PING。
 
 int audio_message_book_play(audio_message_t *msg, char *bookid, char *chapterid)
 {
@@ -351,8 +350,7 @@ int audio_message_book_ping(audio_message_t *msg)
     if (!json_str) {
         return -1;
     }
-    // 协议要求: AUDIO_BOOK_PING 必带时间戳字段 t(epoch 毫秒)。此前漏发, 服务端可能据此不认心跳
-    //   → 停回 PANG 并在超时后主动 close(见 US673 对照, 其心跳带 t/uid)。格式对齐 US673: t 为毫秒字符串。
+    // ★协议要求 AUDIO_BOOK_PING 必带时间戳 t(epoch ms), 漏发会致服务端不认心跳→停回PANG并超时close。
     char ts[32] = {0};
     joyinside_timestamp_ms_str(ts);
     snprintf(json_str, 256,

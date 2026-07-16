@@ -165,7 +165,7 @@ void set_chat_timer(bool value)
     }
 }
 
-extern int audio_book_stop(void);   // 有声书: 会话结束时停播(前向声明, 定义在 joyinside_book.c)
+extern int audio_book_stop(void);   // 有声书: 会话结束时停播
 
 void set_chat_status(bool chat)
 {
@@ -176,8 +176,7 @@ void set_chat_status(bool chat)
     protocol_write_talk_status(chat ? UART_CHAT_START : UART_CHAT_OVER);
     if (chat) {
     } else {
-        //会话结束(超时/断连/出错/退出): 主动停有声书, 否则 book 任务会残留(卡在等TTS或拉流),
-        //空等超时、还可能与重连后的新会话争用播放通道。stop_by_wake=false → book 自行 reset+END 收尾。
+        //会话结束: 停播有声书
         audio_book_stop();
         //半双工: 退出对话时清除上行抑制状态
         cias_hd_block_clear();
@@ -193,8 +192,7 @@ void set_chat_status(bool chat)
 static void chat_timeout(joyinside_timer_t *timer, void *param)
 {
     if (get_chat_status()) {
-        // AI还在说话(US673正在播放云音频), 重置计时器等待播放完成
-        // 但显式退出(云端退出事件/MCU停止)必须立即退出, 不受此限制
+        // AI还在播放且非显式退出: 重置计时器等播放完成
         if (!_global->force_exit && cias_play_is_active()) {
             joyinside_log_info("chat timeout but AI is still playing, reset timer");
             joyinside_timer_reset(_global->chat_timer, CHAT_TIMEOUT);
@@ -275,8 +273,7 @@ static void wake_up_process(int state, void *arg)
     app_audio_record_reset();
     //Clear the output data
     app_audio_play_reset();
-    //唤醒即打断: 复位播放归属权, 否则上一段播放(提示音/云)被唤醒打断而US673没回0x020d时,
-    //play_owner会永久卡死, 之后云答复音频只缓存不下发, 表现为"用着用着没声音, 需重启"。
+    //唤醒即打断: 复位播放归属权(否则 play_owner 卡死, 后续云音频只缓存不下发)
     cias_play_reset_owner();
     //半双工: 唤醒(含答复中再喊唤醒词插话)立即解除上行抑制
     cias_hd_block_clear();
@@ -300,13 +297,12 @@ static void wake_up_process(int state, void *arg)
 
 wifi_and_joyinside_cloud_ready:
     if (get_chat_status()) {
-        // 唤醒即告知智能体"用户插话"(barge-in), 由智能体据话音意图决定停/续书(实验C配套: 设备不再擅自上报停播)。
+        // 唤醒即告知智能体"用户插话"(barge-in), 由智能体决定停/续书
         joyinside_cloud_chat_interrupt();
         app_audio_play_prompt_wav("file://v/d/I_here2.wav");
         set_chat_timer(true);
     } else {
-        // 仅热连接(WS已连上)时才直接发会话初始化; 冷连接(刚发起异步连接, 尚未连上)时这里发必失败(-1),
-        // 且 WS 真正连上时 joyinside_cloud_connected() 会补发, 故跳过, 避免无谓的 -1 报错。
+        // 仅热连接(WS已连上)才发会话初始化; 冷连接由 joyinside_cloud_connected() 补发
         if (joyinside_cloud_is_conneced()) {
             joyinside_cloud_chat_update();
         }
@@ -683,9 +679,6 @@ static void joyinside_prepare_init(int event, void *params)
 }
 
 // ---- joyinside WS 掉线自动重连(有界+退避) ----
-// 背景(见 ai_docs/debug-no-pong.md 定论): no-PONG 掉线经硬证据(lwIP ip.drop 不涨 + 同期 CDN/xcp 收发正常)
-// 已排除设备侧, 是外部(路由器NAT/上游/服务端)单掐 joyinside 这一条连接的瞬时事件, 设备无 bug 可修。
-// 故掉线后自动重连+等服务端重推续播是正当处理; 但必须有界+退避, 否则网络真断时会反复重连刷屏(见 lessons.md)。
 #define RECONNECT_MAX 5                 // 最多重试次数, 超过判网络真断→放弃(回落到"网络失败"提示音)
 static int _reconnect_attempts = 0;     // 已发起的重连次数(成功即清零)
 static bool _reconnecting = false;      // 正处于重连周期(掉线→重连中, 未成功也未放弃)
@@ -694,8 +687,7 @@ static joyinside_timer_t *_reconnect_timer = NULL;
 extern int joyinside_cloud_connect();
 extern int joyinside_cloud_disconnect();
 
-// 供有声书查询: 重连进行中时, book 不应因心跳发送失败而自我终止(让重连去决定命运:
-// 成功→书继续; 放弃→由 set_chat_status(false)→audio_book_stop 停书)。见 joyinside_book.c 心跳失败分支。
+// 供有声书查询: 重连进行中时 book 不因心跳发送失败而自我终止(交由重连决定命运)
 bool joyinside_reconnecting(void)
 {
     return _reconnecting;
@@ -704,9 +696,7 @@ bool joyinside_reconnecting(void)
 static void do_reconnect_cb(joyinside_timer_t *timer, void *param)
 {
     (void)timer; (void)param;
-    // 反馈式 bounce 守卫(评审P1): 若在本定时器触发前 WS 已经连上(上一次 connect 成功 / CONNECTED 事件已到),
-    // 就不要再 disconnect+connect —— 否则会亲手掐掉刚恢复的健康连接; 且 disconnect 经事件派发又产生一次
-    // DISCONNECTED → 再 schedule 一个重连定时器 → 每几秒自我 bounce 一次。已连上则清态收手即可。
+    // 若定时器触发前 WS 已连上: 清态收手, 不再 disconnect+connect(否则掐掉健康连接并自我 bounce)
     if (joyinside_cloud_is_conneced()) {
         _reconnect_attempts = 0;
         _reconnecting = false;
@@ -718,16 +708,14 @@ static void do_reconnect_cb(joyinside_timer_t *timer, void *param)
     joyinside_cloud_connect();      // 异步: 成功→CONNECTED, 失败→ERROR/DISCONNECTED 再进 schedule_reconnect
 }
 
-// 掉线入口(ERROR/DISCONNECTED)统一调此: 退避重排一次重连; 超过上限则放弃并回落原行为。
-// ERROR 与 DISCONNECTED 在一次掉线里会先后各触发一次, 二者都只是 reset 同一个定时器(幂等),
-// 实际重连计数只在 do_reconnect_cb 里 +1, 不会因双事件翻倍。
+// 掉线入口(ERROR/DISCONNECTED)统一调此: 退避重排重连, 超上限则放弃。多次事件只 reset 同一定时器(幂等)。
 static void schedule_reconnect(void)
 {
     if (!get_chat_status()) {
-        return;   // 空闲(非会话)掉线: 不重连, 与原逻辑一致
+        return;   // 空闲(非会话)掉线不重连
     }
     if (_reconnect_attempts >= RECONNECT_MAX) {
-        // 网络真断: 放弃重连, 回落到原 connect_err 行为(停会话/停书 + 提示音), 不再循环(防风暴)
+        // 网络真断: 放弃重连, 停会话/停书 + 提示音
         joyinside_log_err("joyinside reconnect gave up after %d tries", _reconnect_attempts);
         _reconnect_attempts = 0;
         _reconnecting = false;
@@ -736,11 +724,11 @@ static void schedule_reconnect(void)
         app_audio_play_prompt_wav("file://v/d/wifi_connect_failed.wav");
         return;
     }
-    _reconnecting = true;   // 进入/维持重连周期: book 心跳失败期间不自我终止(等重连成功续播 或 放弃时被停)
+    _reconnecting = true;   // 进入/维持重连周期
     // 退避: 2s,4s,8s,16s,30s(封顶)
     uint32_t backoff = 2000u << _reconnect_attempts;
     if (backoff > 30000u) backoff = 30000u;
-    // 重连期间停 chat_timer, 否则 15s 会话静默超时会抢先 set_chat_status(false) 把会话+书毙了
+    // 重连期间停 chat_timer, 免 15s 静默超时抢先终止会话
     joyinside_timer_stop(_global->chat_timer);
     if (!_reconnect_timer) {
         _reconnect_timer = joyinside_timer_create("reconn", backoff, do_reconnect_cb, NULL);
@@ -754,11 +742,10 @@ static void joyinside_cloud_connected(int event, void *params)
 {
     //joyinside_cloud_audio_send_start();
     joyinside_log_info("joyinside cloud connected.");
-    // 重连成功: 清零重试计数, 恢复会话静默计时(重连期间被 schedule_reconnect 停掉了)。
-    // 续播由服务端在握手后重推 AUDIO_BOOK_PLAY 驱动(设备无"请求播书"上行, 见 joyinside_book.c)。
+    // 重连成功: 清零重试计数, 恢复会话静默计时
     _reconnect_attempts = 0;
     _reconnecting = false;
-    if (_reconnect_timer) joyinside_timer_stop(_reconnect_timer);   // 连上后停掉尚未触发的重连定时器, 消除"已连上却仍有待触发重连"的残留态 → 防其 fire 后 bounce(评审P1)
+    if (_reconnect_timer) joyinside_timer_stop(_reconnect_timer);   // 停掉尚未触发的重连定时器, 防其 fire 后 bounce
     if (get_chat_status() && _global->chat_timer) {
         joyinside_timer_reset(_global->chat_timer, CHAT_TIMEOUT);
     }
@@ -768,25 +755,18 @@ static void joyinside_cloud_connected(int event, void *params)
 static void joyinside_cloud_disconnected(int event, void *params)
 {
     joyinside_cloud_disconnect();
-    // 断连即本轮云播放被中断: 复位播放状态机并清下行缓冲。否则连接在云播放中(PLAY_CLOUD)掉线时,
-    // 断连路径不收尾, _g.play 永久卡在非IDLE → cias_play_is_active() 恒真 → chat_timeout 每次都
-    // 只重置计时不退出 → chat_status 恒真 → 持续重连且永等不到新的0x020d复位, 表现为反复重连
-    // 无法自愈、需断电重启。仅在确有播放/缓存残留时清理, 空闲断连不向US673发多余STOP。
-    // 但有声书例外: 掉线时 book 任务并未停(CDN 独立连接照拉、US673 照播), ring 里还缓着~十几秒音频,
-    // 正好盖住重连间隙。此时若清 ring+发END, 反而造成 underrun 无声(~1-2s)+丢几秒已缓冲的书内容。
-    // 故有声书播放中掉线不动播放缓冲, 让它无缝续播; 只对云TTS(答复已被打断)做清理。
+    // 云TTS播放中掉线: 复位播放状态机+清下行缓冲(否则 play 卡非IDLE, 会话永不退出、反复重连)。
+    // ★ 有声书例外: book 任务未停(CDN 独立拉流、US673 照播), ring 缓存盖住重连间隙, 不动缓冲以无缝续播。
     if (cias_play_is_active() && !cias_play_is_book()) {
         cias_play_data_reset();
         cias_send_play_data_end();
     }
-    // 原为 if(chat_status) joyinside_cloud_connect() 立即重连一次; 改为有界+退避重连(防风暴)
     schedule_reconnect();
 }
 
 static void joyinside_cloud_connect_err(int event, void *paams)
 {
-    // 原为直接 set_chat_status(false)+提示音放弃(一次抖动=永久判死)。
-    // 改为交给 schedule_reconnect: 先退避重连, 连续 RECONNECT_MAX 次失败才回落到原放弃行为。
+    // 掉线出错: 交给 schedule_reconnect 退避重连, 连续失败才放弃
     schedule_reconnect();
 }
 
@@ -816,7 +796,7 @@ static void system_reset(int event, void *params)
     joyinside_kv_del(JOYINSIDE_KV_PSK);
     joyinside_kv_del(JOYINSIDE_KV_JOYINSIDE_BOTID);
     joyinside_kv_del(JOYINSIDE_KV_DEV_VOL);
-    joyinside_kv_del(JOYINSIDE_KV_TIMER_CONFIG);   // 修: 原漏删定时器配置, 致恢复出厂重启后又加载旧定时器并全量上报, app仍显示已删的定时器
+    joyinside_kv_del(JOYINSIDE_KV_TIMER_CONFIG);   // 删定时器配置(恢复出厂需一并清)
 
     app_audio_play_prompt_wav("file://v/d/reset.wav");
     vTaskDelay(1500/portTICK_PERIOD_MS);
@@ -824,16 +804,10 @@ static void system_reset(int event, void *params)
 }
 
 /**
- * @brief 进入深度睡眠，由触摸 INT(IO2) 低电平唤醒。
- *
- * IO2 是触摸芯片的中断脚，归显示模块管理：唤醒脚的 RTC/ext1 配置统一放在
- * display_co5300_touch_set_wakeup() 一处，避免在多处重复维护同一段代码。
- * 本函数只负责：关 US673 → 关屏断电 → 配唤醒源 → 进睡眠。
- *
- * 注意：唤醒后芯片完全复位，从 app_main() 重新开始；IO2 会在 display_co5300_init()
- * 里自动从“唤醒脚”切回“下降沿中断脚”，无需在这里手动恢复。
+ * @brief 进入深度睡眠(触摸 INT IO2 低电平唤醒): 关 US673 → 关屏断电 → 配唤醒源 → 进睡眠。
+ * ★ 唤醒后芯片完全复位从 app_main() 重启; IO2 由 display_co5300_init() 切回下降沿中断脚。
  */
-void board_dcdc_5v_enable(bool on);   // 定义在本文件后面，这里前向声明供 enter_deep_sleep 调用
+void board_dcdc_5v_enable(bool on);   // 前向声明
 void enter_deep_sleep(void)
 {
     cias_us673_power_off();                 // 关 US673
@@ -841,12 +815,11 @@ void enter_deep_sleep(void)
     display_co5300_screen_off();            // 关显示+断 VBAT + 触摸进双击手势(深睡也双击唤醒)
     display_co5300_touch_set_wakeup();      // IO2 → ext1 低电平唤醒源（双击拉低 INT → 唤醒=复位重启）
 #endif
-    board_dcdc_5v_enable(false);            // 关 5V 升压(IO8)，升压芯片待机 <1uA(只喂外设/SPK，不影响 VCC/ESP32)
+    board_dcdc_5v_enable(false);            // 关 5V 升压(IO8)
     esp_deep_sleep_start();                 // 进入深度睡眠
 }
 
-// 主板 5V DCDC 使能 (原理图 SCH_ZYXM2604-01: ESP模组脚12 = IO8 = DCDC_5V_EN, 高有效)
-// 该 5V 为下游 (SPK 功放/MIC/US673 等) 供电, 必须在使用音频前拉高使能
+// 主板 5V DCDC 使能 (IO8, 高有效): 为下游 SPK/MIC/US673 供电。★ 用音频前必须先拉高。
 #define BOARD_DCDC_5V_EN_PIN  GPIO_NUM_8
 
 void board_dcdc_5v_enable(bool on)
@@ -1027,8 +1000,7 @@ void joyinside_cloud_event(int state, void *usr_ptr)
     break;
     case JOYINSIDE_CLOUD_TTS_COMPLETE:
         if (get_chat_status()) {
-            // 标记云答复已全部下发(单/多轮都需要): 之后环形缓冲播空即发0x020c收尾结束播放;
-            // 在此之前若分段合成出现间隙欠载, 由CIAS层喂静音帧维持播放会话(防US673停拉取)。
+            // 标记云答复已全部下发: 环形缓冲播空即发0x020c收尾
             cias_cloud_tts_done();
         }
     break;
@@ -1132,7 +1104,7 @@ void app_main(void)
     if (wakeup_reason == ESP_SLEEP_WAKEUP_EXT1) {
         joyinside_log_info("Wakeup from deep sleep by touch IO2, power on US673");
         cias_us673_power_on();
-        // IO2 的 RTC hold 释放与“切回下降沿中断脚”由 display_co5300_init() 统一处理，这里不再重复
+        // IO2 的 RTC hold 释放/切回中断脚由 display_co5300_init() 处理
     }
 
     joyinside_log_info("Joyinside S3 model version: %s", FIRM_VERSION);
@@ -1292,8 +1264,7 @@ void audio_enable(bool enable)
     if (_global) {
         _global->audio_enable = enable;
     }
-    // 关麦时抑制 US673 的 KWS 唤醒(收到唤醒词也不打断当前播放/不录音/不上报), 使关麦期间有声书继续播;
-    // 开麦时恢复正常唤醒。见 cias_set_wake_enable 与 US673 侧 g_wake_enabled。
+    // 关麦时抑制 US673 KWS 唤醒(有声书继续播), 开麦时恢复
     cias_set_wake_enable(enable);
 }
 

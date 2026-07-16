@@ -75,7 +75,7 @@ char* ws_generate_auth_params(const char *accessKeyID,      // 应用标识
     session_id[session_id_len-1] = '\0';
 
     // 计算URL参数字符串的总长度
-    // feature=AUDIO_BOOK_V2: 开启有声书功能(见 agent_v2 文档), 使服务端可下发 AUDIO_BOOK 事件。
+    // feature=AUDIO_BOOK_V2: 开启有声书, 使服务端可下发 AUDIO_BOOK 事件。
     size_t params_len = strlen("?interruptCleanAsrBuf=true&feature=AUDIO_BOOK_V2&botId=") + strlen(botid) +
                        strlen("&sessionId=") + strlen(session_id) +
                        strlen("&requestId=") + strlen(request_id) +

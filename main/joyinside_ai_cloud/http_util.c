@@ -35,7 +35,7 @@ int http_util_download(const char *url, long range_start, http_util_recv_cb_t cb
     int64_t clen = esp_http_client_fetch_headers(client);
     int status = esp_http_client_get_status_code(client);
     if (status < 200 || status >= 300) { joyinside_log_err("http dl status=%d", status); goto cleanup; }
-    // 续传必须命中 206; 服务端忽略 Range 从头发 200 会与已收字节错位, 判失败让调用方处理。
+    // ★续传(range_start>0)必须命中 206, 否则判失败(200 会与已收字节错位)。
     if (range_start > 0 && status != 206) { joyinside_log_err("http dl resume expected 206 got %d", status); goto cleanup; }
     if (clen <= 0) { joyinside_log_err("http dl no Content-Length (clen=%lld)", (long long)clen); goto cleanup; }
 
@@ -102,7 +102,7 @@ int http_util_post(const char *url, const char *headers, const char *body, int b
     int status = esp_http_client_get_status_code(client);
     if (status < 200 || status >= 300) { joyinside_log_err("http post status=%d", status); goto cleanup; }
 
-    // 读完整响应体到一块缓冲, 再一次性喂 cb(旧 hal_http 行为: cb 拿到完整报文自行解析)。
+    // 读完整响应体到一块缓冲, 再一次性喂 cb。
     int total = (clen > 0) ? (int)clen : HTTP_UTIL_READ_BUF;
     resp = malloc(total + 1);
     if (!resp) goto cleanup;
@@ -116,7 +116,7 @@ int http_util_post(const char *url, const char *headers, const char *body, int b
     }
     resp[got] = '\0';
     if (cb && got > 0) cb(param, (unsigned char *)resp, got, 0, got);
-    ret = 0;   // HTTP 成功即返回 0(与旧 hal_http_post 一致: cb 结果不影响返回值)
+    ret = 0;   // HTTP 成功即返回 0(cb 结果不影响返回值)
 
 cleanup:
     free(resp);

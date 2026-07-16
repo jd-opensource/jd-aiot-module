@@ -1,11 +1,8 @@
 /**
- * display_co5300.c
+ * display_co5300.c — CO5300 QSPI AMOLED + CHSC6417 触摸 板级集成（ZYXM2604-01）。
+ * 显示走 esp_lcd_co5300(QSPI panel_io + DMA) 交 LVGL(lvgl_app); 触摸走 i2c_master 中断读取。
  *
- * CO5300 QSPI AMOLED + CHSC6417 触摸 的 ESP-IDF 板级集成（ZYXM2604-01）。
- * 显示走乐鑫官方 esp_lcd_co5300（QSPI panel_io + DMA），面板建好后交给 LVGL(lvgl_app) 跑界面。
- * 触摸走 I2C（新版 i2c_master 驱动，纯读取无寄存器地址），中断驱动读取。
- *
- * 引脚（原理图 SCH_ZYXM2604-01VS1.0，第 9/12 页）：
+ * 引脚（原理图 SCH_ZYXM2604-01VS1.0）：
  *   显示 QSPI:  CLK=IO13 IO0=IO14 IO1=IO21 IO2=IO47 IO3=IO48  CS=IO6 RST=IO5 TE=IO16
  *   屏供电:     OLED_VBAT_EN=IO41（高有效）；主板 DCDC_5V_EN=IO8 在 app_main 拉高
  *   触摸 I2C:   SCL=IO1 SDA=IO4 INT=IO2 RST=IO42  从机 0x2E(7bit)
@@ -56,8 +53,7 @@ static const char *TAG = "co5300";
 #define TP_I2C_ADDR      0x2E         // 0x5c(8bit)>>1
 #define TP_I2C_HZ        (100 * 1000) // 100kHz（CHSC 读数据会拉时钟，400k 易超时）
 
-// 触摸低功耗双击手势(参考供应商 chsc6x_gesturecheck): 硬复位后写寄存器 0xD001 使能(0xD000=关),
-// 之后触摸 IC 进低功耗, 仅双击才上报, 读回 buf[0]==0xFD 即为双击唤醒。
+// 触摸低功耗双击手势: 硬复位后写寄存器 0xD001 使能(0xD000=关), 之后仅双击上报, buf[0]==0xFD 即双击唤醒。
 #define TP_REG_GESTURE_EN     0xD001
 #define TP_GESTURE_DOUBLE_TAP 0xFD
 
@@ -92,8 +88,8 @@ static void vbat_gpio_init(void)
 
 static inline void vbat_set(bool on) { gpio_set_level(PIN_OLED_VBAT_EN, on ? 1 : 0); }
 
-// CO5300 QSPI 裸命令(封装同驱动 tx_param: 写命令 opcode 0x02<<24 | cmd<<8)。掉电前发 Sleep In 用。
-#define LCD_CMD_SLPIN  0x10   // Sleep In: 停内部 DCDC/振荡器, 控制器进最低功耗(VCI 常供时也降到 uA)
+// CO5300 QSPI 裸命令(opcode 0x02<<24 | cmd<<8): 掉电前发 Sleep In 用。
+#define LCD_CMD_SLPIN  0x10   // Sleep In: 控制器进最低功耗
 static void panel_send_cmd(uint8_t cmd)
 {
     if (s_io) esp_lcd_panel_io_tx_param(s_io, ((uint32_t)0x02 << 24) | ((uint32_t)cmd << 8), NULL, 0);
@@ -163,10 +159,10 @@ void display_co5300_screen_power(bool on)
         lvgl_app_set_panel_ready(false);      // 先挡住 flush 再断电: 免与推屏/DMA 并发访问面板
         s_screen_on = false;
         esp_lcd_panel_disp_on_off(s_panel, false);   // 0x28 Display Off
-        panel_send_cmd(LCD_CMD_SLPIN);               // 0x10 Sleep In: 控制器进最低功耗(VCI 若常供也降到 uA)
+        panel_send_cmd(LCD_CMD_SLPIN);               // 0x10 Sleep In: 控制器进最低功耗
         vTaskDelay(pdMS_TO_TICKS(20));               // 等 Sleep In 生效
         vbat_set(false);                             // 断 OLED_VBAT
-        gpio_hold_en(PIN_OLED_VBAT_EN);              // 锁存 IO41 低: 深睡期间不失锁重新供电(配合已开的 gpio_deep_sleep_hold_en)
+        gpio_hold_en(PIN_OLED_VBAT_EN);              // 锁存 IO41 低: 深睡期间不失锁重新供电
         ESP_LOGI(TAG, "screen power OFF (SLPIN + VBAT cut + hold)");
     }
 }
@@ -187,7 +183,7 @@ void display_co5300_backlight(bool on)
 bool display_co5300_is_on(void) { return s_screen_on; }
 
 /* 熄屏(低功耗但不深睡): 关显示+断 VBAT, 触摸进双击手势模式。双击由触摸任务自动亮屏+恢复(见 touch_read_and_report)。 */
-static void touch_enter_gesture(void);   // 定义在触摸段, 这里前向声明
+static void touch_enter_gesture(void);   // 前向声明
 void display_co5300_screen_off(void)
 {
     display_co5300_screen_power(false);   // 关显示 + 拉低 OLED_VBAT_EN 断屏电
@@ -266,18 +262,18 @@ static esp_err_t touch_write_reg16(uint16_t reg)
     return i2c_master_transmit(s_tp_dev, a, sizeof(a), 50);
 }
 
-/* 触摸进双击手势低功耗: 硬复位 + 写 0xD001(同供应商 chsc6x_gesturecheck)。之后仅双击上报(buf[0]=0xFD)。 */
+/* 触摸进双击手势低功耗: 硬复位 + 写 0xD001。之后仅双击上报(buf[0]=0xFD)。 */
 static void touch_enter_gesture(void)
 {
     s_tp_gesture = true;                     // 先置位: 并发的读走手势分支(良性)
-    s_tp_pressed = false;                    // 清按下态: 进手势前若手指仍按住, 免灭屏期 indev 持续喂 pressed
-    touch_reset();                           // 硬复位(与参考实现一致)
+    s_tp_pressed = false;                    // 清按下态: 免灭屏期 indev 持续喂 pressed
+    touch_reset();                           // 硬复位
     esp_err_t r = touch_write_reg16(TP_REG_GESTURE_EN);
     if (r != ESP_OK) ESP_LOGW(TAG, "touch enter gesture(0xD001) failed: %s", esp_err_to_name(r));
     else             ESP_LOGI(TAG, "touch -> gesture(double-tap) low-power");
 }
 
-/* 触摸退出手势恢复正常上报: 硬复位即恢复(同供应商 chsc6x_resume)。 */
+/* 触摸退出手势恢复正常上报: 硬复位即恢复。 */
 static void touch_exit_gesture(void)
 {
     s_tp_gesture = false;
@@ -382,11 +378,9 @@ void display_co5300_init(void)
     if (r != ESP_OK && r != ESP_ERR_INVALID_STATE)
         ESP_LOGE(TAG, "gpio_install_isr_service failed: %s", esp_err_to_name(r));
 
-    // 把面板交给 LVGL 跑界面（触摸取点回调注入，解耦 LVGL port 与本触摸驱动）
+    // 把面板交给 LVGL 跑界面(注入触摸取点回调)
     lvgl_app_start(s_panel, s_io, display_co5300_touch_get_point);
 
-    // 触摸中断读取任务（按下打印坐标）
-    // 触摸中断读取任务:钉 core1(与 LVGL 同核), 优先级5 高于 LVGL, 但整个显示/触摸子系统隔离在 core1,
-    // 绝不漂到 core0 抢 BT(NimBLE)/WiFi/US673 的 CPU 时隙。
+    // 触摸中断读取任务: 钉 core1(与 LVGL 同核, 优先级5), 隔离于 core1 不抢 core0 的 BT/WiFi/US673。
     xTaskCreatePinnedToCore(touch_task, "tp_int", 4 * 1024, NULL, 5, NULL, 1);
 }
