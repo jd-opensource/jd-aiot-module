@@ -1172,7 +1172,7 @@ void joyinside_cloud_event(int state, void *usr_ptr)
     break;
     case JOYINSIDE_CLOUD_CHAT_ASR:
     break;
-    case JOYINISDE_CLOUD_CHAT_ASR_FINAL:
+    case JOYINSIDE_CLOUD_CHAT_ASR_FINAL:
         if (get_chat_status()) {
             app_audio_asr_prompt();
             if (!multi_dialogue_is_enable()) {
@@ -1180,6 +1180,11 @@ void joyinside_cloud_event(int state, void *usr_ptr)
             }
         }
         break;
+	case JOYINSIDE_CLOUD_CHAT_ASR_WAKEWORD:
+    	if (get_chat_status() && !multi_dialogue_is_enable()) {
+        	joyinside_cloud_chat_interrupt();
+		}
+		break;
     default:
     break;
 
