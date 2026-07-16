@@ -504,7 +504,7 @@ static void d_pong_func(cJSON *content)
 // ---- 有声书下行事件(contentType=AUDIO_BOOK) ----
 #define ET_B_PLAY   "AUDIO_BOOK_PLAY"
 #define ET_B_STOP   "AUDIO_BOOK_STOP"
-#define ET_B_PONG   "AUDIO_BOOK_PONG"
+#define ET_B_PANG   "AUDIO_BOOK_PANG"   // 服务端心跳应答(对齐服务端实际下发字段, 非 PONG)
 
 // joyinside_book.c 提供: 缓存开播参数(供随后 JOYINSIDE_CLOUD_BOOK_PLAY 事件启动播放)
 extern int audio_book_set_params(audio_message_t *msg, const char *id, const char *chapter_id,
@@ -548,7 +548,7 @@ static void b_stop_func(cJSON *eventData_obj)
     set_event(JOYINSIDE_CLOUD_BOOK_STOP);
 }
 
-static void b_pong_func(cJSON *eventData_obj)
+static void b_pang_func(cJSON *eventData_obj)
 {
     // 心跳应答: 仅确认链路存活, 无需处理。
 }
@@ -556,7 +556,7 @@ static void b_pong_func(cJSON *eventData_obj)
 const static process_table_t book_process_table[] = {
     {ET_B_PLAY,     b_play_func},
     {ET_B_STOP,     b_stop_func},
-    {ET_B_PONG,     b_pong_func},
+    {ET_B_PANG,     b_pang_func},
 };
 
 static void d_book_func(cJSON *content_obj)
@@ -574,7 +574,9 @@ static void d_book_func(cJSON *content_obj)
     for (int i = 0; i < sizeof(book_process_table) / sizeof(process_table_t); i++) {
         if ((strlen(book_process_table[i].name) == strlen(type_obj->valuestring)) &&
             (strncmp(type_obj->valuestring, book_process_table[i].name, strlen(book_process_table[i].name)) == 0)) {
-                joyinside_log_debug("book event %s process.", book_process_table[i].name);
+                // PANG 每秒一条无信息量, 不打 debug 免刷屏; PLAY/STOP 仍打, 便于看播控时序。
+                if (strcmp(book_process_table[i].name, ET_B_PANG) != 0)
+                    joyinside_log_debug("book event %s process.", book_process_table[i].name);
                 book_process_table[i].func(event_data);
         }
     }
