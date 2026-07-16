@@ -141,6 +141,9 @@ static struct {
                                         // 让解码器起播/断点续播先锁干净静音帧, 吸收编码器delay/ID3, 消除启播一声杂音。
         bool prebuffering;              // 有声书开播预缓冲中: 攒够门槛前扣住US673的GET不供数(见play_serve_get_locked)。
                                         // 开头ring近空就开播时, 一遇网络抖动即欠载卡顿; 先攒一段再放行, 用缓冲盖住抖动。
+        bool followup_mic;              // 有声书结束(非唤醒打断)后待"免唤醒开麦": 云端常紧接着起一轮对话(如"已到最新
+                                        // 一集, 要不要换一个"), 该对话答复真正播完(0x020d)时发0x0114让US673免KWS录音,
+                                        // 用户可直接回话AI的追问, 无需再喊唤醒词。一次性: 触发即清; 唤醒/退出对话/新章开播也清。
     } cloud;
     struct {                            // US673 播放通路失联检测(仅告警)
         int  no_ack;                    // 连续收不到 0x020d 的次数, 收到任意 0x020d 清零
@@ -745,6 +748,16 @@ void cias_play_set_book(bool is_book)
     _g.cloud.prebuffering = is_book;   // 有声书: 进入开播预缓冲; 退出有声书态: 清
     _g.cloud.book_lead_pending = is_book;   // 有声书本轮首块前置静音帧(消除启播/续播杂音); 退出态清零
     if (!is_book) _g.cloud.underrun = false;   // 退出有声书: 清欠载日志状态
+    if (is_book) _g.cloud.followup_mic = false;   // 新一章正文开播(非对话): 撤销待免唤醒开麦, 免章间误开麦
+    xSemaphoreGive(_g.play_mutex);
+}
+
+// 有声书结束/停播(非唤醒打断)时 arm: 标记"下一段云对话答复播完后免唤醒开麦"。由 joyinside_book.c
+// 的 book_send_stop 调用。真正开麦发生在 play_on_tts_end 的 CLOUD 分支(见那里的 0x0114)。
+void cias_arm_book_followup(void)
+{
+    xSemaphoreTake(_g.play_mutex, portMAX_DELAY);
+    _g.cloud.followup_mic = true;
     xSemaphoreGive(_g.play_mutex);
 }
 
@@ -786,6 +799,7 @@ void cias_play_reset_owner(void)
     _g.cloud.is_book = false;   // 唤醒即离开有声书态: 清标记, 避免唤醒后新TTS被误判为有声书欠载
     _g.cloud.prebuffering = false;   // 离开有声书态: 清预缓冲, 避免残留门槛扣住后续云TTS的GET
     _g.cloud.underrun = false;
+    _g.cloud.followup_mic = false;   // 唤醒打断: US673 已被KWS唤醒在录音, 撤销待免唤醒开麦(免重复发0x0114)
     xSemaphoreGive(_g.play_mutex);
     // prompt任务可能正卡在"等上一提示音0x020d"(最多3s), 放行避免本次唤醒提示音被无谓串行等待。
     if (waiting_prompt) xSemaphoreGive(_g.prompt_done_sem);
@@ -854,6 +868,7 @@ void cias_hd_block_clear(void)
     _g.cloud.tts_done = false;
     _g.cloud.end_sent = false;
     _g.cloud.parked_get = false;
+    _g.cloud.followup_mic = false;   // 退出对话: 撤销待免唤醒开麦(书结束后没等到用户接话即超时退出的情形)
     drain_wdt_disarm();   // 退出对话/强制解除: 一并停陈旧收尾看门狗, 防其在下一轮误复位(见评审M1)
     xSemaphoreGive(_g.play_mutex);
 }
@@ -1100,6 +1115,7 @@ static void play_on_tts_end(void)
     bool prompt_done    = false;   // 通知prompt任务可以播下一个
     bool start_cloud    = false;   // 提示音播完后续播云缓存
     bool cloud_done     = false;   // 云答复真正播完 → 刷新15s静默窗口
+    bool open_followup_mic = false; // 有声书结束后AI追问答复播完 → 发0x0114免唤醒开麦让用户直接回话
 
     xSemaphoreTake(_g.play_mutex, portMAX_DELAY);
     // 收到0x020d即证明US673播放确认通路仍活: 清失联计数与已报标志。
@@ -1143,6 +1159,14 @@ static void play_on_tts_end(void)
         _g.cloud.end_sent = false;
         _g.cloud.parked_get = false;
         _g.cloud.hd_block = false;
+        // 有声书刚结束、云端紧接着起的这轮对话答复(is_book=false, 非书正文)播完 → 免唤醒开麦:
+        //   书自然结束这条路 US673 从没被唤醒过(唤醒续听窗早已过期), 15s 窗口内它并不录音, 用户接不上话。
+        //   在此发 0x0114 让 US673 免KWS进录音态(复用其KWS唤醒同一条 vad_audio_start 管线, 自带两阶段VAD门控),
+        //   使书结束后的追问可直接回话。仅书结束场景 arm(followup_mic), 且必为对话答复(!is_book), 不误触章间续播。
+        if (cloud_done && _g.cloud.followup_mic && !_g.cloud.is_book) {
+            _g.cloud.followup_mic = false;
+            open_followup_mic = true;
+        }
         break;
     }
     xSemaphoreGive(_g.play_mutex);
@@ -1150,6 +1174,11 @@ static void play_on_tts_end(void)
     if (stop_confirmed) xSemaphoreGive(_g.prompt_stop_sem);
     if (prompt_done)    xSemaphoreGive(_g.prompt_done_sem);
     if (start_cloud)    cias_message_send(BYLE_CODEC_NET_PLAY_START_CODEC, DEF_FILL, 0, NULL);
+    // 有声书结束后AI追问的答复已播完: 免唤醒开麦, 用户可直接回话(无需再喊唤醒词)。
+    if (open_followup_mic) {
+        cias_message_send(BYLE_CODEC_SET_ENTER_WAKE_UP, DEF_FILL, 0, NULL);
+        joyinside_log_info("<CIAS> 有声书结束后AI追问: 免唤醒开麦(0x0114), 用户可直接回话");
+    }
     // 云答复真正播完才从此刻起重新计15s静默窗口: TTS_COMPLETE可能远早于实际播完
     // (如数到100), 不能用它计时; 用真实播放结束(0x020d)刷新, 用户才有完整15s接话。
     if (cloud_done) set_chat_timer(true);

@@ -147,6 +147,10 @@ static void book_send_stop(const char *id, const char *cid, bool finish)
     int progress = (int)((joyinside_get_tick_ms() - _b.start_ms) / 1000);
     if (progress < 0) progress = 0;
     audio_message_book_stop(_b.msg, (char *)id, (char *)cid, progress, finish);
+    // 书结束/停播(非唤醒打断)后, 云端常紧接着起一轮对话(如"已到最新一集, 要不要换一个")。arm 一次性
+    //   "免唤醒开麦": 待该对话答复播完(0x020d)时由 CIAS 发 0x0114 让 US673 免KWS录音, 用户可直接回话。
+    //   唤醒打断(stop_by_wake)不 arm: US673 已被 KWS 唤醒在录音, 无需重复。
+    if (!_b.stop_by_wake) cias_arm_book_followup();
 }
 
 #define BOOK_DL_LOG_MS 2000   // 下载健康度日志间隔(时间驱动, 不随下载快慢刷屏)

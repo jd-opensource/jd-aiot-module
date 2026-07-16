@@ -179,6 +179,11 @@ int cias_play_pending_bytes(void);
 // 标记本轮下行播放是否为有声书(区分有声书欠载告警 vs 云TTS正常分段空缓冲)
 void cias_play_set_book(bool is_book);
 
+// 有声书结束/停播(非唤醒打断)时 arm: 云端常紧接着起一轮对话(如"已到最新一集, 要不要换一个"),
+// 该对话答复真正播完(0x020d)时自动发 0x0114 让 US673 免唤醒进录音态, 用户可直接回话AI的追问,
+// 无需再喊唤醒词。一次性: 触发即清; 唤醒/退出对话/新章开播也清。由 book_send_stop 调用。
+void cias_arm_book_followup(void);
+
 // 当前下行播放是否为有声书(掉线重连时据此决定是否保留播放缓冲, 见 joyinside_cloud_disconnected)
 bool cias_play_is_book(void);
 
