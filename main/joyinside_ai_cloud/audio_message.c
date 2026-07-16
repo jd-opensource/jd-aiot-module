@@ -13,7 +13,6 @@
 
 #include "joyinside_hmac.h"
 #include "joyinside_time.h"   // joyinside_timestamp_ms_str: 补 AUDIO_BOOK_PING 必选字段 t(epoch ms)
-#include "esp_timer.h"        // esp_timer_get_time: 给 book ping 写入计时(<BPING-OUT>)
 
 #include "jwt.h"
 
@@ -361,18 +360,8 @@ int audio_message_book_ping(audio_message_t *msg)
                     "\"content\":{\"eventType\":\"AUDIO_BOOK_PING\",\"eventData\":{}}}",
             msg->mid, ts);
     int _len = (int)strlen(json_str);
-    joyinside_log_info("<BPING-TX> %s", json_str);   // 诊断: 打印发出的完整 AUDIO_BOOK_PING 报文
-    // 诊断: 给这次写计时, 确认该 TEXT 帧确实被 esp_websocket_client 交到 transport(socket),
-    //   而不是卡在客户端锁/传输背压上。joyinside_ws_write_text 内部循环 send 直到写满才返回 OK,
-    //   所以 <BPING-OUT> ok = esp_websocket_client_send_text 全长写出(已交 socket); 用时含拿 client 锁。
-    //   用时很大 → 阻塞在设备侧(锁竞争/背压); ret!=0 → socket 已断, 根本没发出去。
-    int64_t _t0 = esp_timer_get_time();
     int ret = joyinside_ws_write_text(json_str, _len);
-    int64_t _tx_ms = (esp_timer_get_time() - _t0) / 1000;
-    if (ret == 0) {
-        joyinside_log_info("<BPING-OUT> ok %dB 已交transport 用时%lldms", _len, (long long)_tx_ms);
-    } else {
-        joyinside_log_err("<BPING-OUT> FAIL ret=%d 用时%lldms (socket断/背压, 未发出)", ret, (long long)_tx_ms);
+    if (ret != 0) {
         ret = -1;
     }
     heap_caps_free(json_str);

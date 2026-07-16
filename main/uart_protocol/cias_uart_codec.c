@@ -541,15 +541,7 @@ static void play_data_write(const uint8_t *data, int len, bool require_book)
 {
     if (!_g.ring.buf || len <= 0 || len > PLAY_DATA_MAX_LEN) return;
 
-    // 诊断埋点4: 测获取 play_mutex 的等待耗时。>500ms 告警(含当前任务名)——专抓 WS 收包任务
-    //   (websocket_task, 走 cias_send_play_data→本函数)被 play_mutex 卡住导致读不到PONG的场景。
-    int64_t _mtx_t0 = esp_timer_get_time();
     xSemaphoreTake(_g.play_mutex, portMAX_DELAY);
-    {
-        int64_t _wait_ms = (esp_timer_get_time() - _mtx_t0) / 1000;
-        if (_wait_ms > 500)
-            joyinside_log_warn("<PLAYMTX> %s waited %lldms for play_mutex", pcTaskGetName(NULL), (long long)_wait_ms);
-    }
 
     if (require_book && !_g.cloud.is_book) {
         // 有声书已被唤醒/停播中止(reset_owner/set_book(false) 在锁内清了 is_book): 原子丢弃残留chunk,
