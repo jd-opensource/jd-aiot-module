@@ -807,7 +807,11 @@ static void joyinside_event_handler(void *handler_args, esp_event_base_t event_b
             joyinside_log_err("SSL err: %d", data->error_handle.esp_tls_last_esp_err);
             joyinside_log_err("SSL mbedtls err:%d", data->error_handle.esp_tls_stack_err);
             joyinside_log_err("SSL mbedtls flags: 0x%x", data->error_handle.esp_tls_cert_verify_flags);
-            diag_log_stats("WS_ERROR");   // 诊断埋点3: 出错瞬间快照
+            // 诊断: AI WS 出错瞬间内部堆水位/最大连续块, 判断掉线是否与内部堆紧张/碎片相关。
+            joyinside_log_err("<HEAP> at WS error: int free=%u min=%u largest=%u",
+                (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
+                (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
 
             _g_joyinside->chat_ready = false;   // 连接出错, 会话失效, 须重新等 SERVER_VOICE_CHAT_UPDATED
             set_event(JOYINSIDE_CLOUD_CLIENT_EVENT_ERROR);
