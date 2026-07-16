@@ -128,13 +128,15 @@ static struct {
 
     // ── 断点续播(唤醒打断→对话结束后本地续播, 对齐 US673 的 COMPLETE 续播但从断点而非章头) ──
     long start_off;              // 本轮开播起始字节偏移: 0=从头, >0=Range 断点续拉。book_task cycle-start 读并清零。
-    volatile long play_pos;      // 已喂 US673 的字节位置(=播放断点)。recv_cb(book_task)单写, on_wake(WS任务)只读;
+    volatile long dl_pos;        // 累计下载位置(dctx->pos)。recv_cb(book_task)单写, on_wake(WS任务)只读;
                                  //   32位对齐 long 读写原子, 不撕裂, 故不入锁。cycle-start 清零。
+                                 //   ★存原始下载位置而非"下载-积压": EOF 后 recv_cb 不再调用, 若存差值会冻结在
+                                 //   EOF 那刻; 而 dl_pos 冻结在全长、pending 随排空变小, 唤醒时现算 dl_pos-pending 才准。
     bool  resume_pending;        // 唤醒中止后待续播(下面 3 串 + off 一并由 _b.lock 保护)
     char *resume_url;            // 续播上下文快照: 唤醒时锁内 strdup, resume 时移交给 _b.url(不再 strdup)
     char *resume_id;
     char *resume_cid;
-    long  resume_off;            // 续播起始字节偏移(= 唤醒瞬间的 play_pos)
+    long  resume_off;            // 续播起始字节偏移(= 唤醒瞬间现算的 dl_pos - 环内积压)
 } _b;
 
 static void book_ping_rearm(void);   // 心跳续弹(定义见下); book_task 与 audio_book_play 均用
@@ -203,10 +205,9 @@ static int book_http_recv_cb(void *param, unsigned char *buf, int len, int offse
     }
     if (dctx) {
         dctx->pos = (long)offset + len;   // offset=本块起始的累计偏移, 续传时从 Range 起点续增
-        // 播放断点采样: 已喂US673字节 = 下载位置 - 环内未送出。唤醒中止时(on_wake)读此值作续播起点。
-        //   在流式播放中持续更新, 故 wake 接管清缓冲前它已是最新播放位置, 无竞态(book_task 单写)。
-        long pp = dctx->pos - cias_play_pending_bytes();
-        _b.play_pos = (pp > 0) ? pp : 0;
+        // 只存原始下载位置。播放断点(=dl_pos-环内未送出)延后到 on_wake 现算: EOF 后本回调不再触发,
+        //   若在此存差值会冻结在 EOF 那刻(US673 仍在排空、真实播放位置继续前进), 唤醒续播会倒带重播。
+        _b.dl_pos = dctx->pos;
         // 首块(offset=0)即得真实总长; 续传块 content_length 是剩余长度, 已设过则不覆盖
         if (dctx->content_len < 0) dctx->content_len = offset + content_length;
         book_dl_health_log(dctx);
@@ -333,7 +334,7 @@ static void book_task(void *arg)
             _b.state        = BOOK_WAIT_TTS;
             start_off       = _b.start_off;   // 续播断点(普通开播为0)
             _b.start_off    = 0;
-            _b.play_pos     = 0;              // 新一轮从0重新累计播放位置
+            _b.dl_pos       = 0;              // 新一轮从0重新累计下载位置
             if (_b.url)        url = strdup(_b.url);
             if (_b.id)         id  = strdup(_b.id);
             if (_b.chapter_id) cid = strdup(_b.chapter_id);
@@ -649,13 +650,15 @@ void audio_book_on_wake(void)
         // abort 分支据此绝不 reset/END 已被接管的通道。
         _b.stop_by_wake = true;
         _b.stop_req     = true;
-        // 快照续播上下文: 对话结束(COMPLETE)后 audio_book_resume 据此从断点续播。此刻(wake瞬间)
-        //   play_pos 是最新播放位置(recv_cb 流式采样), 尚未被通道接管清零。url/id/chapter_id 为当前章。
+        // 快照续播上下文: 对话结束(COMPLETE)后 audio_book_resume 据此从断点续播。断点=真实播放位置,
+        //   此刻现算 dl_pos-环内未送出(而非用采样值): EOF 后 recv_cb 早停、US673 仍在排空, 只有现算才准,
+        //   否则续播会从 EOF 那刻的旧位置倒带重播(下载已100%却又从66%重下即此bug)。url/id/chapter_id 为当前章。
         free(_b.resume_url); free(_b.resume_id); free(_b.resume_cid);
         _b.resume_url = _b.url        ? strdup(_b.url)        : NULL;
         _b.resume_id  = _b.id         ? strdup(_b.id)         : NULL;
         _b.resume_cid = _b.chapter_id ? strdup(_b.chapter_id) : NULL;
-        _b.resume_off = _b.play_pos;
+        long pp = _b.dl_pos - cias_play_pending_bytes();
+        _b.resume_off = (pp > 0) ? pp : 0;
         _b.resume_pending = (_b.resume_url && _b.resume_id && _b.resume_cid);
     }
     xSemaphoreGive(_b.lock);
