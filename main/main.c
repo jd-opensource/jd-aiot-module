@@ -300,6 +300,7 @@ static void wake_up_process(int state, void *arg)
 
 wifi_and_joyinside_cloud_ready:
     if (get_chat_status()) {
+        // 唤醒即告知智能体"用户插话"(barge-in), 由智能体据话音意图决定停/续书(实验C配套: 设备不再擅自上报停播)。
         joyinside_cloud_chat_interrupt();
         app_audio_play_prompt_wav("file://v/d/I_here2.wav");
         set_chat_timer(true);
