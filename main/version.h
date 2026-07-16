@@ -2,7 +2,7 @@
 #define _VERSION_H
 
 #undef FIRM_VERSION
-#define FIRM_VERSION "2.0.2"
+#define FIRM_VERSION "2.0.3"
 
 #define HW_OEM "JD"
 #define HW_VERSION "V2"
