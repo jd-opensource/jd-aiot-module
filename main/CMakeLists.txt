@@ -12,12 +12,6 @@ if (CONFIG_JOYINSIDE_LCD_NV3002B_ENABLE)
 			"../third_party/images/demo_rgb565.c")
 endif()
 
-if (CONFIG_JOYINSIDE_LCD_CO5300_ENABLE)
-	set(_SRCS
-			${_SRCS}
-			"hardware/display_co5300.c")
-endif()
-
 
 idf_component_register(
     SRCS

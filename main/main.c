@@ -61,8 +61,6 @@
 
 #include "version.h"
 
-#include "display_co5300.h"
-
 
 #define AIOT_PID 14776067
 
@@ -804,17 +802,12 @@ static void system_reset(int event, void *params)
 }
 
 /**
- * @brief 进入深度睡眠(触摸 INT IO2 低电平唤醒): 关 US673 → 关屏断电 → 配唤醒源 → 进睡眠。
- * ★ 唤醒后芯片完全复位从 app_main() 重启; IO2 由 display_co5300_init() 切回下降沿中断脚。
+ * @brief 进入深度睡眠: 关 US673 → 关 5V 升压 → 进睡眠。
  */
 void board_dcdc_5v_enable(bool on);   // 前向声明
 void enter_deep_sleep(void)
 {
     cias_us673_power_off();                 // 关 US673
-#ifdef CONFIG_JOYINSIDE_LCD_CO5300_ENABLE
-    display_co5300_screen_off();            // 关显示+断 VBAT + 触摸进双击手势(深睡也双击唤醒)
-    display_co5300_touch_set_wakeup();      // IO2 → ext1 低电平唤醒源（双击拉低 INT → 唤醒=复位重启）
-#endif
     board_dcdc_5v_enable(false);            // 关 5V 升压(IO8)
     esp_deep_sleep_start();                 // 进入深度睡眠
 }
@@ -1104,7 +1097,6 @@ void app_main(void)
     if (wakeup_reason == ESP_SLEEP_WAKEUP_EXT1) {
         joyinside_log_info("Wakeup from deep sleep by touch IO2, power on US673");
         cias_us673_power_on();
-        // IO2 的 RTC hold 释放/切回中断脚由 display_co5300_init() 处理
     }
 
     joyinside_log_info("Joyinside S3 model version: %s", FIRM_VERSION);
@@ -1140,9 +1132,6 @@ void app_main(void)
     }
 #endif
 
-#ifdef CONFIG_JOYINSIDE_LCD_CO5300_ENABLE
-    display_co5300_init();
-#endif
     cJSON_Hooks hooks = {
         .malloc_fn = psram_malloc,
         .free_fn = heap_caps_free,

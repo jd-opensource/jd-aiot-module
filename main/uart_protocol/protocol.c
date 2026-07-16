@@ -351,18 +351,13 @@ void protocol_factory_reset(uint8_t *data, uint16_t len, void *user_data)
 }
 
 extern void enter_deep_sleep(void);
-#include "display_co5300.h"
 void protocol_sleep(uint8_t *data, uint16_t len, void *user_data)
 {
-    // 参数: 0(或无参,兼容旧帧)=深睡; 1=熄屏(低功耗不深睡, 双击唤醒亮屏)
+    // 参数: 0(或无参,兼容旧帧)=深睡; 1=熄屏低功耗。本分支无屏,mode 1 空操作。
     uint8_t mode = (data && len >= 1) ? data[0] : 0;
     uint8_t payload[1] = {0x00};
     uart_protocol_raw_send(PROTOCOL_CMD_SLEEP_RSP, payload, 1);
-    if (mode == 1) {
-#ifdef CONFIG_JOYINSIDE_LCD_CO5300_ENABLE
-        display_co5300_screen_off();   // 熄屏: 关屏+触摸双击手势, 双击自动亮屏(不重启)
-#endif
-    } else {
+    if (mode != 1) {
         enter_deep_sleep();            // 深睡: 双击唤醒=整机复位重启
     }
 }

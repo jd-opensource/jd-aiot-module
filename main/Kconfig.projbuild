@@ -166,12 +166,5 @@ menu "Joyinside LCD"
         help
             Initialize the fixed NV3002B/NV3022B LCD hardware during boot.
 
-    config JOYINSIDE_LCD_CO5300_ENABLE
-        bool "Enable CO5300 QSPI AMOLED + CHSC6417 touch"
-        default n
-        help
-            Initialize the CO5300 466x466 QSPI AMOLED and CHSC6417 touch
-            during boot, and run an RGB565 full-screen color-sweep demo.
-
 endmenu
 
