@@ -140,6 +140,12 @@ joyinside_err_t wifi_manager_init(void)
  
     ESP_ERROR_CHECK(esp_wifi_start());
 
+    // 关闭 WiFi 省电(默认 WIFI_PS_MIN_MODEM: modem 周期休眠, AP 按 beacon 间隔攒包批量投递 →
+    // 吞吐被腰斩且投递有间隙, 表现为"HTTPS 下载仅几十KB/s + esp_tls read errno=11 读超时", 而同网 PC 秒下)。
+    // 有声书流式拉取要求持续高吞吐, 故设 WIFI_PS_NONE(modem 常开)换满速。代价: 常开耗电略增,
+    // 本设备使用期一直连云/播放, 可接受; 深睡/关机由 US673 电源控制, 不受此影响。
+    ESP_ERROR_CHECK(esp_wifi_set_ps(WIFI_PS_NONE));
+
     uint8_t mac[6];
     esp_err_t err = esp_wifi_get_mac(WIFI_IF_STA, mac); // 或者使用 WIFI_IF_AP 获取AP接口的MAC地址
     if (err == ESP_OK) {
