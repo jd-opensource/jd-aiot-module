@@ -129,7 +129,8 @@ static int _http_recv_response(network_t *network, char *buf, char **data_ptr, i
         }
         len += ret;
         buf[len] = 0;
-        hal_log_debug("recv:\n%s", buf);
+        // 不在此打印整块 buf: 首个 read 常把"响应头 + 紧跟的二进制正文(MP3)"一起收到, %s 会把正文
+        //   二进制一路打成乱码、刷屏拖 UART。改到下面头分界后只打头(见 *end_ptr=0 之后)。
         end_ptr = strstr(buf, "\r\n\r\n");
     } while ((end_ptr == NULL) && (len < HTTP_DEFAULT_BUF_SIZE));
 
@@ -139,6 +140,7 @@ static int _http_recv_response(network_t *network, char *buf, char **data_ptr, i
     }
 
     *end_ptr = 0;
+    hal_log_debug("recv header:\n%s", buf);   // 此刻 buf 已在头末尾截断, 只打头, 不含二进制正文
 
     int response_code = atoi(buf + 9);
     hal_log_debug("Response code %d", response_code);
@@ -260,7 +262,7 @@ int hal_http_download(const char *url, int opt_port, int offset, int size, hal_h
     if (len > 0) {
         user_ret = recv_cb(param, (uint8_t *)data_ptr, len, offset, content_len);
         if (user_ret != 0) {
-            hal_log_err(" recv_cb error, exit download!");
+            hal_log_debug(" recv_cb requested stop (ret=%d), exit download", user_ret);  // 非0=调用方主动中止(如有声书唤醒停播), 非HTTP错误, 降为debug
             ret = -1;
             goto exit;
         }
@@ -278,7 +280,7 @@ int hal_http_download(const char *url, int opt_port, int offset, int size, hal_h
         }
         user_ret = recv_cb(param, (uint8_t *)buf, ret, offset, content_len);
         if (user_ret != 0) {
-            hal_log_err(" recv_cb error, exit download!");
+            hal_log_debug(" recv_cb requested stop (ret=%d), exit download", user_ret);  // 非0=调用方主动中止(如有声书唤醒停播), 非HTTP错误, 降为debug
             ret = -1;
             goto exit;
         }
