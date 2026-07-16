@@ -76,9 +76,7 @@ char* ws_generate_auth_params(const char *accessKeyID,      // 应用标识
 
     // 计算URL参数字符串的总长度
     // feature=AUDIO_BOOK_V2: 开启有声书功能(见 agent_v2 文档), 使服务端可下发 AUDIO_BOOK 事件。
-    // needAudioBinary=true: A/B实验, 对齐 US673 原生实现(joyinside_talk.c 的 WS URL 带此参数),
-    //   试验能否改善"播书期WS近乎空闲→服务端有声书会话线程卡顿→主动发close帧断连"。
-    size_t params_len = strlen("?interruptCleanAsrBuf=true&feature=AUDIO_BOOK_V2&needAudioBinary=true&botId=") + strlen(botid) +
+    size_t params_len = strlen("?interruptCleanAsrBuf=true&feature=AUDIO_BOOK_V2&botId=") + strlen(botid) +
                        strlen("&sessionId=") + strlen(session_id) +
                        strlen("&requestId=") + strlen(request_id) +
                        strlen("&accessKeyId=") + strlen(accessKeyID) +
@@ -97,7 +95,7 @@ char* ws_generate_auth_params(const char *accessKeyID,      // 应用标识
 
     // 构造URL参数字符串
     snprintf(params, params_len,
-             "?interruptCleanAsrBuf=true&feature=AUDIO_BOOK_V2&needAudioBinary=true&botId=%s&sessionId=%s&requestId=%s&accessKeyId=%s"
+             "?interruptCleanAsrBuf=true&feature=AUDIO_BOOK_V2&botId=%s&sessionId=%s&requestId=%s&accessKeyId=%s"
              "&accessTimestamp=%s&accessNonce=%s&accessVersion=%s&accessSign=%s&interruptCleanAsrBuf=true",
              botid, session_id, request_id, accessKeyID,
              timestamp_str, nonce, version, signature);
