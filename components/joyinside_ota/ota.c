@@ -8,7 +8,8 @@
 #include "freertos/task.h"
 #include "esp_heap_caps.h"
 
-#include "hal_http.h"
+#include "esp_http_client.h"   // 固件下载改用 esp-idf 官方 HTTP 客户端(替代自撸 hal_http, 提速去卡)
+#include "esp_crt_bundle.h"    // https OTA 的 TLS 证书校验用 IDF 内置证书 bundle
 #include "joyinside_log.h"
 #include "esp_ota_ops.h"
 #include "esp_partition.h"
@@ -255,6 +256,60 @@ static int ota_recv_cb(void *param, unsigned char *buf, int len, int offset, int
     return 0;
 }
 
+// esp-idf 官方 esp_http_client 流式下载(替代自撸 hal_http): range_start=0 整取(首次); >0 用 Range 断点续传。
+// 每读一块喂 ota_recv_cb(其内解析拼合头/写 esp_ota/累加 MD5)。返回 0=本段干净下完(EOF 数据完整);
+// <0 = 连接失败/读错误/回调中止(写失败 _err=1)。网络断由外层重试循环按 _download_size 续传。
+#define OTA_DL_READ_BUF   4096
+static int ota_http_download(const char *url, int range_start, void *param)
+{
+    esp_http_client_config_t cfg = {
+        .url               = url,
+        .timeout_ms        = 15000,                    // 与旧实现读超时对齐
+        .buffer_size       = OTA_DL_READ_BUF,
+        .crt_bundle_attach = esp_crt_bundle_attach,    // TLS 证书 bundle 校验 https
+        .keep_alive_enable = false,
+    };
+    esp_http_client_handle_t client = esp_http_client_init(&cfg);
+    if (!client) return -1;
+
+    char *buf = malloc(OTA_DL_READ_BUF);
+    int ret = -1;
+    if (!buf) goto cleanup;
+
+    if (range_start > 0) {
+        char range[40];
+        snprintf(range, sizeof(range), "bytes=%d-", range_start);
+        esp_http_client_set_header(client, "Range", range);
+    }
+    if (esp_http_client_open(client, 0) != ESP_OK) goto cleanup;
+
+    int64_t clen = esp_http_client_fetch_headers(client);
+    int status = esp_http_client_get_status_code(client);
+    if (status < 200 || status >= 300) { joyinside_log_err("ota http status=%d", status); goto cleanup; }
+    // 续传必须命中 206; 若服务端忽略 Range 从头发 200 会与已写字节错位, 判失败让外层放弃(避免刷入错位数据)。
+    if (range_start > 0 && status != 206) { joyinside_log_err("ota resume expected 206 got %d", status); goto cleanup; }
+    if (clen <= 0) { joyinside_log_err("ota no Content-Length (clen=%lld)", (long long)clen); goto cleanup; }
+
+    int cur = (range_start > 0) ? range_start : 0;
+    while (1) {
+        int r = esp_http_client_read(client, buf, OTA_DL_READ_BUF);
+        if (r < 0) goto cleanup;                       // 读错误/超时
+        if (r == 0) {                                  // 连接结束: 数据齐=下完; 否则=中途断开(外层续传)
+            ret = esp_http_client_is_complete_data_received(client) ? 0 : -1;
+            goto cleanup;
+        }
+        if (ota_recv_cb(param, (unsigned char *)buf, r, cur, (int)clen) != 0)
+            goto cleanup;                              // 回调中止(写失败): _err 已置, 外层不再重试
+        cur += r;
+    }
+
+cleanup:
+    free(buf);
+    esp_http_client_close(client);
+    esp_http_client_cleanup(client);
+    return ret;
+}
+
 static int verify_md5_checksum(void)
 {
     if (!_md5_initialized || !_expected_md5) {
@@ -307,7 +362,7 @@ static void ota_thread(void *p)
     assert(err == ESP_OK);
 
     if (_url) {
-        ret = hal_http_download(_url, 0, -1, -1, ota_recv_cb, (void *)handle);
+        ret = ota_http_download(_url, 0, (void *)handle);
 
         int retry_cnt = 0;
         while (!_err && (ret != 0) && (_img_size > 0) && (_download_size < _img_size)) {
@@ -319,7 +374,7 @@ static void ota_thread(void *p)
 
             joyinside_log_err("ota fail, retry(%d) next 4000 ms interval", retry_cnt);
             vTaskDelay(pdMS_TO_TICKS(4000));
-            ret = hal_http_download(_url, 0, _download_size, _img_size, ota_recv_cb, (void *)handle);
+            ret = ota_http_download(_url, _download_size, (void *)handle);
         }
 
         if ((ret != 0) || (_err != 0)) {
