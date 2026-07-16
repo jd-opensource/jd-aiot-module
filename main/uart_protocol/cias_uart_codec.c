@@ -53,8 +53,8 @@
 #define CIAS_UART_BUF_SIZE      2048
 
 #define ENCODE_DATA_QUEUE_LEN   50
-#define PLAY_RING_BUF_SIZE      (2 * 1024 * 1024)  // 下行播放环形缓冲(PSRAM)。云以~15倍实时猛灌、
-// US673实时播, 差额全缓冲于此; 2MB约可吃下~5-6分钟音频(如"数到450")。8MB PSRAM下余量充足。
+// PLAY_RING_BUF_SIZE 定义在 cias_uart_codec.h(缓冲深度唯一数据源)。云以~15倍实时猛灌、
+// US673实时播, 差额全缓冲于此; 2MB约可吃下~5-6分钟音频。8MB PSRAM下余量充足。
 // 仍被击穿时从tail丢最旧未播数据, US673在下个MP3帧同步处重对齐、干净跳过一小段(有overflow警告兜底)。
 
 // 提示音: 从ESP32 /v分区读取mp3, 经PLAY_DATA链路发给US673播放

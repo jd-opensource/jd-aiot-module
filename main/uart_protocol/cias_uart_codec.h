@@ -15,6 +15,11 @@
 #define ENCODE_DATA_MAX_LEN     256         // 上行opus编码包最大长度
 #define PLAY_DATA_MAX_LEN       1024        // 下行mp3播放包最大长度
 
+// 下行播放环形缓冲(PSRAM)容量。★这是"缓冲深度"的唯一数据源: 改这里, 反压高水位与 EOF 排空等待
+//   都会自动跟着适配(见 joyinside_book.c 的 BOOK_RING_HIGH_WATER / BOOK_DRAIN_WAIT_MS 从此派生)。
+//   想挤内存就把它调小(如 1*1024*1024), 无需再改别处。
+#define PLAY_RING_BUF_SIZE      (2 * 1024 * 1024)
+
 // 帧结构(16字节帧头 + N字节数据), 小端序
 #pragma pack(1)
 typedef struct {
