@@ -239,7 +239,11 @@ static void e_tts_complete_func(cJSON *eventData_obj)
 
 static void e_complete_func(cJSON *eventData_obj)
 {
-
+    // 对话轮结束: 若此前唤醒打断过有声书, 从断点续播(对齐 US673)。非续播场景为 no-op。
+    // 若本轮是"下一章/停止播放"等书指令, 服务端会先下发 AUDIO_BOOK_PLAY/STOP → audio_book_play/stop
+    // 已清 resume_pending, 故此处只在"随便聊"这类非书对话后才真正触发续播, 不会与服务端驱动打架。
+    extern int audio_book_resume(void);
+    audio_book_resume();
 }
 
 static void e_interrupted_func(cJSON *eventData_obj)

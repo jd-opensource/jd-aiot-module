@@ -37,7 +37,8 @@
 #include "joyinside_time.h"
 #include "audio_message.h"
 #include "cias_uart_codec.h"
-#include "hal_http.h"
+#include "esp_http_client.h"   // 有声书 MP3 拉流改用 esp-idf 官方 HTTP 客户端(替代自撸 hal_http)
+#include "esp_crt_bundle.h"    // https(360buyimg) TLS 证书校验用 IDF 内置证书 bundle
 
 // 外部依赖
 extern int  joyinside_book_ping(void);     // joyinside.c: 上行 AUDIO_BOOK_PING(用当前会话 mid)
@@ -49,16 +50,33 @@ extern bool joyinside_reconnecting(void);  // main.c: WS 是否正在重连(重�
 #define BOOK_PING_TASK_STACK    (6*1024)    // 心跳任务栈(做 WS send_text/TLS 加密), 放 PSRAM; 与 WS 客户端任务同规格
 // 音频池反压高水位: 缓冲到此暂停读 socket(TCP 自然反压), 使内存有界、不从 tail 丢音频。
 // (原为"带宽假设"加的每块限速 pace 已移除: debug 坐实掉线窗口设备静默、非带宽争抢, 限速无效。)
-#define BOOK_RING_HIGH_WATER    (256*1024)  // 反压高水位: 缓冲到此暂停下载(约>8s音频, 够盖网络抖动/续传空档)
+// 反压高水位: 缓冲到此暂停下载(TCP自然反压), 使内存有界。播放环本身 2MB(PLAY_RING_BUF_SIZE)。
+// 256KB ≈ 10s 音频(128kbps)——即"缓存约10秒"的稳态深度。须 > 预缓冲目标 CIAS_BOOK_PREBUF_BYTES(160KB),
+// 否则反压会在预缓冲攒够前先暂停下载→死等。慢网卡顿的真正修复在预缓冲上限(700ms→3000ms), 非本值。
+// 反压水位: ring 里未播字节到此就暂停下载(不读 socket → TCP 自然反压), 等 US673 消费再续, 使写不超过读。
+// ★从 PLAY_RING_BUF_SIZE(cias_uart_codec.h, 缓冲深度唯一数据源)派生: 贴近容量、留 128KB 余量
+//   (远大于单次读入 2KB, 绝不触发覆盖丢弃)。改 ring 大小只需改那一个宏, 这里自动适配。
+// ★与"启播门槛"解耦: 开播只需攒够 CIAS_BOOK_PREBUF_BYTES(~10s)即放行(启播快); 之后一路下到把 ring 填满,
+//   囤下深缓冲(2MB≈80s@128kbps), 网络卡顿(如单连接中途卡死数十秒)靠厚缓冲盖过去、不 underrun。
+#define BOOK_RING_HIGH_WATER    (PLAY_RING_BUF_SIZE - 128*1024)
 #define BOOK_TTS_WAIT_START_MS  5000        // 等串场词 TTS "开始播" 的最长时间
 #define BOOK_TTS_WAIT_END_MS    60000       // 等串场词 TTS / 残留音频 "播完" 的最长时间
-#define BOOK_DRAIN_WAIT_MS      30000       // EOF 后等 US673 播空内部缓冲的最长时间
+// EOF 后等 US673 播空 ring 的最长时间。★从 PLAY_RING_BUF_SIZE 派生, 自动跟随缓冲深度:
+//   按最低码率 64kbps≈8KB/s 估排空满 ring 所需(ms) + 20s 余量。等太短会误判未排空→finish=false→
+//   服务端不推进下一章。此为上限, 正常排空完(is_active=false)即提前返回; 期间可被唤醒/切章(stop_req)打断。
+#define BOOK_DRAIN_WAIT_MS      ((PLAY_RING_BUF_SIZE / 8192) * 1000 + 20000)
 #define BOOK_POLL_MS            100
 #define BOOK_BACKPRESSURE_MAX   600         // 反压等待兜底: 600*100ms=60s, 防异常永久卡死
 // 大文件流式播放必然遇到连接中断(CDN 慢客户端断连/网络抖动)。断开时用 HTTP Range 从已下位置重连续拉,
 // ring 里的缓冲(反压高水位, ~十几秒音频)刚好盖住重连延迟, 做到无缝续播。
 #define BOOK_DL_RESUME_DELAY_MS 300         // 断点续传重连前退避
 #define BOOK_DL_MAX_STALL       3           // 连续"重连无进展"上限: 判定真失败(服务端无Range/网络已断)则放弃
+// 卡死主动重连(保守触发): 缓冲近空 + 下载持续几乎无进展达 ABORT_MS → 主动掐当前连接交外层 Range 续传,
+//   比干等 esp_http_client 15s 读超时快得多, 缩短卡死时的静音。触发条件严(必须缓冲已见底), 避免误杀
+//   "被反压/弱网但仍够播" 的正常慢速。
+#define BOOK_DL_STALL_ABORT_MS      4000        // 无实质进展持续这么久才判卡死
+#define BOOK_DL_STALL_PROGRESS_MIN  (16*1024)   // 期间下载推进 < 此值(<4KB/s)才算"几乎无进展"
+#define BOOK_DL_STALL_LOW_WATER     (16*1024)   // 且播放缓冲低于此水位(近 underrun)才触发, 否则是正常反压
 #define BOOK_PING_FAIL_MAX      3           // 连续心跳发送失败上限: 达此判 WS 会话死亡, 停播(防空刷屏+防吊住会话)
 
 typedef enum {
@@ -107,6 +125,16 @@ static struct {
     SemaphoreHandle_t  lock;       // 保护上面的控制状态机 + id/chapter_id/url/msg/include_tts 换手
     TaskHandle_t       task;
     bool inited;
+
+    // ── 断点续播(唤醒打断→对话结束后本地续播, 对齐 US673 的 COMPLETE 续播但从断点而非章头) ──
+    long start_off;              // 本轮开播起始字节偏移: 0=从头, >0=Range 断点续拉。book_task cycle-start 读并清零。
+    volatile long play_pos;      // 已喂 US673 的字节位置(=播放断点)。recv_cb(book_task)单写, on_wake(WS任务)只读;
+                                 //   32位对齐 long 读写原子, 不撕裂, 故不入锁。cycle-start 清零。
+    bool  resume_pending;        // 唤醒中止后待续播(下面 3 串 + off 一并由 _b.lock 保护)
+    char *resume_url;            // 续播上下文快照: 唤醒时锁内 strdup, resume 时移交给 _b.url(不再 strdup)
+    char *resume_id;
+    char *resume_cid;
+    long  resume_off;            // 续播起始字节偏移(= 唤醒瞬间的 play_pos)
 } _b;
 
 static void book_ping_rearm(void);   // 心跳续弹(定义见下); book_task 与 audio_book_play 均用
@@ -121,8 +149,7 @@ static void book_send_stop(const char *id, const char *cid, bool finish)
 
 #define BOOK_DL_LOG_MS 2000   // 下载健康度日志间隔(时间驱动, 不随下载快慢刷屏)
 
-// ---- HTTP 拉流回调: 逐块(≤PLAY_DATA_MAX_LEN)喂给 US673, 带反压与中止检查 ----
-// param 指向 book_dl_ctx_t: 记录已下发字节数(续传断点)与总长, 供断开后按 Range 续拉。
+// book_dl_ctx_t: 记录已下发字节数(续传断点)与总长, 供断开后按 Range 续拉。
 typedef struct { long pos; int content_len; } book_dl_ctx_t;
 
 // 一行直观的"下载健康度": 实时下载速率 / 播放缓冲余量与升降趋势 / WiFi 信号 / 进度, 约每 BOOK_DL_LOG_MS 一次。
@@ -137,11 +164,14 @@ static void book_dl_health_log(const book_dl_ctx_t *dctx)
     if (last_ms != 0 && now - last_ms < BOOK_DL_LOG_MS) return;
 
     uint64_t dt = now - last_ms;
-    int kbps = (last_ms != 0 && dt > 0) ? (int)((long long)(dctx->pos - last_pos) * 1000 / 1024 / (long long)dt) : 0;
+    // pos 回退(delta<0)=换章/续传起点比上一拍小(静态 last_pos 跨章残留), 速率归0不显负值。
+    long dpos = dctx->pos - last_pos;
+    if (dpos < 0) dpos = 0;
+    int kbps = (last_ms != 0 && dt > 0) ? (int)((long long)dpos * 1000 / 1024 / (long long)dt) : 0;
     int used = cias_play_pending_bytes();
-    int buf_pct = (int)((long long)used * 100 / BOOK_RING_HIGH_WATER);
     const char *trend  = (last_used < 0) ? "-" : (used > last_used + 4096 ? "^" : (used < last_used - 4096 ? "v" : "="));
-    const char *health = (buf_pct >= 60) ? "充足" : (buf_pct >= 25 ? "偏低" : "告急");
+    // 健康度按缓冲绝对量(≈可播秒数, ~16KB/s)判, 不按占反压水位百分比(水位已放大到~2MB, 用百分比会误报)。
+    const char *health = (used >= 256*1024) ? "充足" : (used >= 96*1024 ? "偏低" : "告急");
     int prog = (dctx->content_len > 0) ? (int)((long long)dctx->pos * 100 / dctx->content_len) : -1;
     wifi_ap_record_t ap = {0};
     int rssi = (esp_wifi_sta_get_ap_info(&ap) == 0) ? ap.rssi : 0;
@@ -152,6 +182,7 @@ static void book_dl_health_log(const book_dl_ctx_t *dctx)
             kbps, used / 1024, BOOK_RING_HIGH_WATER / 1024, trend, health, rssi);
 }
 
+// ---- HTTP 拉流回调: 逐块(≤PLAY_DATA_MAX_LEN)喂给 US673, 带反压与中止检查 ----
 static int book_http_recv_cb(void *param, unsigned char *buf, int len, int offset, int content_length)
 {
     book_dl_ctx_t *dctx = (book_dl_ctx_t *)param;
@@ -172,11 +203,97 @@ static int book_http_recv_cb(void *param, unsigned char *buf, int len, int offse
     }
     if (dctx) {
         dctx->pos = (long)offset + len;   // offset=本块起始的累计偏移, 续传时从 Range 起点续增
+        // 播放断点采样: 已喂US673字节 = 下载位置 - 环内未送出。唤醒中止时(on_wake)读此值作续播起点。
+        //   在流式播放中持续更新, 故 wake 接管清缓冲前它已是最新播放位置, 无竞态(book_task 单写)。
+        long pp = dctx->pos - cias_play_pending_bytes();
+        _b.play_pos = (pp > 0) ? pp : 0;
         // 首块(offset=0)即得真实总长; 续传块 content_length 是剩余长度, 已设过则不覆盖
         if (dctx->content_len < 0) dctx->content_len = offset + content_length;
         book_dl_health_log(dctx);
+
+        // 卡死主动重连: 缓冲近空 且 下载持续几乎无进展 → 主动中止(非 stop_req), 外层按 Range 续传重连,
+        //   省掉干等 esp_http_client 15s 读超时的那段静音。触发条件严, 只在"真要播空"时才动。
+        static uint64_t s_prog_ms = 0;
+        static long     s_prog_pos = 0;
+        uint64_t now = joyinside_get_tick_ms();
+        if (dctx->pos < s_prog_pos || (dctx->pos - s_prog_pos) >= BOOK_DL_STALL_PROGRESS_MIN) {
+            s_prog_pos = dctx->pos;   // 有实质进展(或换章/续传起点回退)→ 刷新基线
+            s_prog_ms = now;
+        } else if (s_prog_ms && (now - s_prog_ms) >= BOOK_DL_STALL_ABORT_MS &&
+                   cias_play_pending_bytes() < BOOK_DL_STALL_LOW_WATER) {
+            joyinside_log_warn("<BOOK> stall detected (buf near-empty, ~no progress %llums), abort & resume by Range",
+                               (unsigned long long)(now - s_prog_ms));
+            s_prog_pos = dctx->pos; s_prog_ms = now;   // 重置基线, 避免重连后立刻又触发
+            return -1;   // 非 stop_req 的中止 → book_task 走 Range 续传(见其 ret!=0 && !stop_req 分支)
+        }
     }
     return 0;
+}
+
+// esp-idf 官方 esp_http_client 流式下载(替代自撸的 hal_http): 从 range_start 断点续传拉 MP3,
+// 每读到一块就喂 book_http_recv_cb(其内再切块经 CIAS 喂 US673, 并做反压/中止)。
+// 返回 0=本段干净下完(EOF 且数据完整); <0 = 连接失败/读错误/被回调中止 → 交外层 Range 续传重连。
+// 用 open/read 而非 perform: 便于按块转发与随时中止; 读缓冲 2KB, 兼顾转发时延与吞吐。
+#define BOOK_DL_READ_BUF   2048
+static int book_http_download(const char *url, long range_start, book_dl_ctx_t *dctx)
+{
+    esp_http_client_config_t cfg = {
+        .url               = url,
+        .timeout_ms        = 15000,                    // 与旧实现读超时(HTTP_DEFAULT_TIMEOUT*3)对齐
+        .buffer_size       = BOOK_DL_READ_BUF,
+        .crt_bundle_attach = esp_crt_bundle_attach,    // 用 IDF 证书 bundle 校验 https(360buyimg)
+        .keep_alive_enable = false,                    // 每段一条连接, 与旧行为一致
+    };
+    esp_http_client_handle_t client = esp_http_client_init(&cfg);
+    if (!client) return -1;
+
+    char *buf = malloc(BOOK_DL_READ_BUF);
+    int ret = -1;
+    if (!buf) goto cleanup;
+
+    if (range_start > 0) {
+        char range[40];
+        snprintf(range, sizeof(range), "bytes=%ld-", range_start);
+        esp_http_client_set_header(client, "Range", range);
+    }
+
+    if (esp_http_client_open(client, 0) != ESP_OK) goto cleanup;
+
+    int64_t clen = esp_http_client_fetch_headers(client);
+    int status = esp_http_client_get_status_code(client);
+    if (status < 200 || status >= 300) {
+        joyinside_log_warn("<BOOK-NET> http status=%d (from=%ld)", status, range_start);
+        goto cleanup;
+    }
+    // 续传必须命中 206: 若服务端忽略 Range 从头发(200), 数据会与已下字节错位, 判失败让外层放弃(避免叠加损坏)。
+    if (range_start > 0 && status != 206) {
+        joyinside_log_warn("<BOOK-NET> resume expected 206 but got %d, abort", status);
+        goto cleanup;
+    }
+    if (clen <= 0) {   // 无 Content-Length(chunked/未知): 旧实现同样要求必须有, 判失败
+        joyinside_log_warn("<BOOK-NET> no Content-Length (clen=%lld), abort", (long long)clen);
+        goto cleanup;
+    }
+
+    long cur = (range_start > 0) ? range_start : 0;
+    while (1) {
+        if (_b.stop_req) goto cleanup;                 // 被唤醒/停播: 立刻中止(recv_cb 内也会判)
+        int r = esp_http_client_read(client, buf, BOOK_DL_READ_BUF);
+        if (r < 0) goto cleanup;                       // 读错误/超时
+        if (r == 0) {                                  // 连接结束: 数据齐=干净下完; 否则=中途断开
+            ret = esp_http_client_is_complete_data_received(client) ? 0 : -1;
+            goto cleanup;
+        }
+        if (book_http_recv_cb(dctx, (unsigned char *)buf, r, (int)cur, (int)clen) != 0)
+            goto cleanup;                              // 回调要求中止(唤醒/停播)
+        cur += r;
+    }
+
+cleanup:
+    free(buf);
+    esp_http_client_close(client);
+    esp_http_client_cleanup(client);
+    return ret;
 }
 
 // 等待条件成立(或超时/被中止), 返回剩余是否被 stop_req 打断
@@ -206,6 +323,7 @@ static void book_task(void *arg)
         //   ④ 锁内 strdup 参数快照, 避免播放中被新的 set_params 释放(use-after-free)。
         char *url = NULL, *id = NULL, *cid = NULL;
         bool inc_tts = true, go;
+        long start_off = 0;   // 本轮起始偏移(续播时>0), cycle-start 锁内取出
         xSemaphoreTake(_b.lock, portMAX_DELAY);
         go = _b.pending;
         if (go) {
@@ -213,6 +331,9 @@ static void book_task(void *arg)
             _b.stop_req     = false;
             _b.stop_by_wake = false;
             _b.state        = BOOK_WAIT_TTS;
+            start_off       = _b.start_off;   // 续播断点(普通开播为0)
+            _b.start_off    = 0;
+            _b.play_pos     = 0;              // 新一轮从0重新累计播放位置
             if (_b.url)        url = strdup(_b.url);
             if (_b.id)         id  = strdup(_b.id);
             if (_b.chapter_id) cid = strdup(_b.chapter_id);
@@ -279,16 +400,15 @@ static void book_task(void *arg)
         // 只要仍在推进(pos 增长)就一直续, 连续 BOOK_DL_MAX_STALL 次无进展(服务端不支持Range/网络真断)才放弃。
         // [DBG-NET] 每次 hal_http_download(=一次 TCP 连接尝试)前后各打一行, 附本段字节/耗时/吞吐, 便于看
         //   每次下载成功/断开、断开(drop)频率与实时网速; 收尾再打一行整章汇总。grep "<BOOK-NET>" 看全貌。
-        book_dl_ctx_t dctx = { .pos = 0, .content_len = -1 };
+        book_dl_ctx_t dctx = { .pos = start_off, .content_len = -1 };
         int ret = 0, stall = 0, attempts = 0, drops = 0;
         uint64_t dl_start = joyinside_get_tick_ms();
         while (!_b.stop_req) {
             long before = dctx.pos;
-            int off = (dctx.pos == 0) ? -1 : (int)dctx.pos;
             attempts++;
             uint64_t seg_t0 = joyinside_get_tick_ms();
             joyinside_log_info("<BOOK-NET> GET#%d start from=%ld/%d", attempts, before, dctx.content_len);
-            ret = hal_http_download(url, 0, off, -1, book_http_recv_cb, &dctx);
+            ret = book_http_download(url, (dctx.pos == 0) ? 0 : dctx.pos, &dctx);
             uint64_t seg_ms = joyinside_get_tick_ms() - seg_t0;
             long seg_bytes = dctx.pos - before;
             int seg_kbps = (seg_ms > 0) ? (int)((long long)seg_bytes * 1000 / 1024 / (long long)seg_ms) : 0;
@@ -322,8 +442,12 @@ static void book_task(void *arg)
             if (!_b.stop_by_wake) {
                 cias_play_data_reset();
                 cias_send_play_data_end();
+                book_send_stop(id, cid, false);
             }
-            book_send_stop(id, cid, false);
+            // 实验C(唤醒不擅自宣布停): 唤醒中止时【不上报 AUDIO_BOOK_STOP】——不告诉服务端"书已停",
+            //   让智能体据用户话音意图决定: "停止播放"→服务端下发 AUDIO_BOOK_STOP(b_stop_func→audio_book_stop
+            //   清 resume_pending, 书真停) ; 闲聊→COMPLETE 触发本地断点续播 ; "下一章"→服务端下发 AUDIO_BOOK_PLAY。
+            //   代价: 唤醒瞬间不再同步进度(进度改由真正停或续播承担); 待上板验证服务端是否据此下发停播指令。
         } else if (ret != 0) {
             // 续传重试仍失败(网络真断/服务端不支持Range/坏URL): 干净硬停 US673。
             // 不再 drain 已失败的流 —— 此时 US673 多半已 underrun 并重启了解码器, 继续喂残留的错位数据
@@ -396,15 +520,6 @@ static void book_ping_task(void *arg)
         if (joyinside_book_ping() == 0) {
             _b.ping_fail = 0;
             set_chat_timer(true);            // 仅在心跳真正发出去时才续会话(否则会把死会话吊住)
-            // 诊断: 每次书心跳发送都打印(带距上次间隔), >1.8s 逼近2s红线时加标记。
-            {
-                static int64_t s_last_bping_us = 0;
-                int64_t now = esp_timer_get_time();
-                int64_t iv_ms = s_last_bping_us ? (now - s_last_bping_us) / 1000 : -1;
-                s_last_bping_us = now;
-                joyinside_log_info("<BPING> AUDIO_BOOK_PING sent +%lldms%s",
-                                   (long long)iv_ms, (iv_ms > 1800) ? "  <<< >1.8s!" : "");
-            }
         } else if (!joyinside_reconnecting() && ++_b.ping_fail >= BOOK_PING_FAIL_MAX) {
             // WS 写失败 = 会话已断。连续多次即判会话死亡: 停有声书, 且不再续弹定时器/不再 set_chat_timer。
             // 否则 book 每 2s 空刷屏, 且 set_chat_timer(true) 会把 chat_status 一直吊住 → 断连路径永远重连、
@@ -475,6 +590,15 @@ int audio_book_set_params(audio_message_t *msg, const char *id, const char *chap
     return JOYINSIDE_ERR_OK;
 }
 
+// 清续播上下文(新书/显式停播会 supersede 掉待续播)。必须在 _b.lock 内调用。
+static void book_resume_ctx_clear_locked(void)
+{
+    if (!_b.resume_pending && !_b.resume_url && !_b.resume_id && !_b.resume_cid) return;
+    free(_b.resume_url); free(_b.resume_id); free(_b.resume_cid);
+    _b.resume_url = _b.resume_id = _b.resume_cid = NULL;
+    _b.resume_pending = false;
+}
+
 // 开播(JOYINSIDE_CLOUD_BOOK_PLAY 事件): 起心跳 + 触发 book 任务
 // 只登记"有新章待播"(pending) 并唤醒 book_task; 是否真开播、播哪一章都由 book_task 在锁内接手时决定。
 // 这样 stop/wake 在 book_task 接手前到达也能原子取消(见 audio_book_stop / audio_book_on_wake)。
@@ -484,6 +608,7 @@ int audio_book_play(void)
     xSemaphoreTake(_b.lock, portMAX_DELAY);
     if (_b.pending)   // 上一次 pending 尚未被 book_task 接手就又来一章(App 快速切章): 后者覆盖前者(评审P9)
         joyinside_log_warn("<BOOK> new play supersedes a not-yet-started chapter");
+    book_resume_ctx_clear_locked();   // 服务端明确开播新章 → 作废任何待续播(防和续播打架)
     _b.pending = true;
     if (_b.state != BOOK_IDLE)   // 正在播上一章: 请求其尽快收尾, 随后本 pending 触发新章
         _b.stop_req = true;
@@ -501,6 +626,7 @@ int audio_book_stop(void)
     if (!_b.inited) return JOYINSIDE_ERR_OK;
     xSemaphoreTake(_b.lock, portMAX_DELAY);
     _b.pending = false;   // 取消尚未开播的待播章: 防"PLAY(B) 紧跟 STOP 却仍播 B"(评审P3)
+    book_resume_ctx_clear_locked();   // 显式停播(如"停止播放"指令) → 作废待续播, 不再自动回到书
     if (_b.state != BOOK_IDLE) {
         // ★不碰 stop_by_wake: 它是"通道已被唤醒接管"的闩锁, 只由 book_task 每轮开头清零(见 book_task)。
         //   若这里写 false, 会抹掉先到的唤醒来源 → abort 分支误对已被新会话接管的通道 reset+END,
@@ -523,6 +649,43 @@ void audio_book_on_wake(void)
         // abort 分支据此绝不 reset/END 已被接管的通道。
         _b.stop_by_wake = true;
         _b.stop_req     = true;
+        // 快照续播上下文: 对话结束(COMPLETE)后 audio_book_resume 据此从断点续播。此刻(wake瞬间)
+        //   play_pos 是最新播放位置(recv_cb 流式采样), 尚未被通道接管清零。url/id/chapter_id 为当前章。
+        free(_b.resume_url); free(_b.resume_id); free(_b.resume_cid);
+        _b.resume_url = _b.url        ? strdup(_b.url)        : NULL;
+        _b.resume_id  = _b.id         ? strdup(_b.id)         : NULL;
+        _b.resume_cid = _b.chapter_id ? strdup(_b.chapter_id) : NULL;
+        _b.resume_off = _b.play_pos;
+        _b.resume_pending = (_b.resume_url && _b.resume_id && _b.resume_cid);
     }
     xSemaphoreGive(_b.lock);
+}
+
+// 断点续播: 由 e_complete_func(对话 COMPLETE)调用。若之前唤醒打断过书(resume_pending 为真且未被
+// 新书/显式停播作废), 把快照上下文塞回播放槽, 从断点(resume_off)不带串场词续拉, 走正常 book_task 周期
+// (会先等对话残留 TTS 播完再从断点 Range 续拉)。非续播场景(resume_pending=false)为纯 no-op。
+int audio_book_resume(void)
+{
+    if (!_b.inited) return JOYINSIDE_ERR_OK;
+    long off = 0; int trig = 0;
+    xSemaphoreTake(_b.lock, portMAX_DELAY);
+    if (_b.resume_pending && _b.resume_url && _b.resume_id && _b.resume_cid) {
+        free(_b.url); free(_b.id); free(_b.chapter_id);
+        _b.url = _b.resume_url; _b.id = _b.resume_id; _b.chapter_id = _b.resume_cid;  // 移交所有权, 不再 strdup
+        _b.resume_url = _b.resume_id = _b.resume_cid = NULL;
+        _b.start_off   = _b.resume_off;   // book_task cycle-start 取此值 → 首个 GET 用 Range 从断点续拉
+        _b.include_tts = false;           // 本地续播无服务端串场词 TTS, 不必等 TTS 开始
+        _b.pending     = true;
+        if (_b.state != BOOK_IDLE) _b.stop_req = true;   // 兜底: 唤醒后此刻通常已 IDLE
+        _b.resume_pending = false;
+        off = _b.start_off; trig = 1;
+    }
+    xSemaphoreGive(_b.lock);
+    if (trig) {
+        _b.ping_fail = 0;
+        book_ping_rearm();            // 续播即重启心跳(esp_timer, 线程安全)
+        xSemaphoreGive(_b.start_sem);
+        joyinside_log_info("<BOOK> resume from off=%ld", off);
+    }
+    return JOYINSIDE_ERR_OK;
 }
