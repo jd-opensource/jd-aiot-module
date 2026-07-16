@@ -1,3 +1,19 @@
+
+1.5.10
+1. fix the spec double type process
+2. add haotaitai voice
+3. remove the CALL_INTENT_END_EVENT
+4. fix some bugs
+
+1.5.8
+1. add the ns in meiling vendor
+2. change the xianshan vendor chat timeout to 2m
+3. add the 9600 baud rate support
+4. fix the wifi error
+
+1.5.6
+1. fix the json free mem error.
+
 1.5.3
 1. fix the audio speed when the device in poor network
 2. fix the factory test some bugs
