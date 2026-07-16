@@ -292,12 +292,19 @@ static void d_event_func(cJSON *content_obj)
         return;
     }
     cJSON *event_data = cJSON_GetObjectItem(content_obj, "eventData");
+    // roundId 在 content 层(与 ASR/PANG 同结构), 打在分发行, 便于把每句 TTS 与云端 round 对齐排查。
+    cJSON *roundId_obj = cJSON_GetObjectItem(content_obj, "roundId");
+    const char *round_id = (roundId_obj && cJSON_IsString(roundId_obj) && roundId_obj->valuestring)
+                           ? roundId_obj->valuestring : "";
 
-    int i = 0;    
+    int i = 0;
     for (i = 0; i < sizeof(event_process_table) / sizeof(process_table_t); i++) {
         if ((strlen(event_process_table[i].name) == strlen(type_obj->valuestring)) &&
             (strncmp(type_obj->valuestring, event_process_table[i].name, strlen(event_process_table[i].name)) == 0)) {
-                joyinside_log_debug("event %s process.", event_process_table[i].name);
+                if (round_id[0])   // 仅当报文带 roundId 时才附上, 否则打原样(部分事件本就无 roundId)
+                    joyinside_log_debug("event %s process. roundId=%s", event_process_table[i].name, round_id);
+                else
+                    joyinside_log_debug("event %s process.", event_process_table[i].name);
                 event_process_table[i].func(event_data);
         }
     }
@@ -409,7 +416,10 @@ static void d_asr_func(cJSON *content_obj)
         return;
     }
 
-    joyinside_log_info("ASR(%d): %s", strlen(text_obj->valuestring), text_obj->valuestring);
+    cJSON *roundId_obj = cJSON_GetObjectItem(content_obj, "roundId");
+    const char *round_id = (roundId_obj && cJSON_IsString(roundId_obj) && roundId_obj->valuestring)
+                           ? roundId_obj->valuestring : "";
+    joyinside_log_info("ASR(%d) roundId=%s: %s", strlen(text_obj->valuestring), round_id, text_obj->valuestring);
     protocol_write_asr_text((uint8_t *)text_obj->valuestring, strlen(text_obj->valuestring), NULL);
 
     if (strncmp(textType_obj->valuestring, "IS_FINAL", strlen(textType_obj->valuestring)) == 0) {
