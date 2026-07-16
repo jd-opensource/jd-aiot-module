@@ -1,0 +1,8 @@
+# JoyInside 云连接模拟器依赖
+# 安装: pip install -r requirements.txt
+
+websocket-client>=1.7.0   # WS 客户端(收发/ping-pong 回调)
+sounddevice>=0.4.6        # 麦克风采集 / 扬声器播放(自带 PortAudio)
+numpy>=1.24               # PCM 缓冲
+miniaudio>=1.59           # mp3 流式解码(自带 dr_mp3, 免装 ffmpeg)
+requests>=2.31            # 有声书 audioURL 的 HTTP 流式拉取

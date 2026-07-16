@@ -1,0 +1,10 @@
+# 本地凭据/配置, 含密钥, 不入库
+config.json
+cloud_sim-*.log
+log/
+__pycache__/
+*.pyc
+# PyInstaller 打包产物
+build/
+dist/
+*.spec
