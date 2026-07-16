@@ -7,7 +7,6 @@
 #include "cJSON.h"
 #include "mbedtls/md.h"
 
-#include "hal_http.h"
 #include "dev_info.h"
 #include "joyinside_log.h"
 #include "joyinside_kv.h"
