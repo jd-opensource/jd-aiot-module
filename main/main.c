@@ -267,6 +267,11 @@ extern void joyinside_cloud_audio_send_start();
 extern void audio_book_on_wake(void);   // 有声书: 唤醒即停播并上报进度
 static void wake_up_process(int state, void *arg)
 {
+    //有声书: 播放中被唤醒 → 先快照续播断点, 再做各种 reset。★必须最先调用:
+    //  下面 app_audio_play_reset() 与 cias_play_reset_owner() 都会 cias_play_data_reset() 清空 ring 使 pending=0;
+    //  on_wake 靠 dl_pos - cias_play_pending_bytes() 现算真实播放位, 一旦 ring 被清空断点就退化成下载位,
+    //  跳过整段已缓冲未播内容(深缓冲下达 ~1.8MB, 表现"唤醒回来缓冲没了")。
+    audio_book_on_wake();
     //Clear the input data
     app_audio_record_reset();
     //Clear the output data
@@ -275,8 +280,6 @@ static void wake_up_process(int state, void *arg)
     cias_play_reset_owner();
     //半双工: 唤醒(含答复中再喊唤醒词插话)立即解除上行抑制
     cias_hd_block_clear();
-    //有声书: 播放中被唤醒 → 停播并上报进度(finish=false), 转入正常对话
-    audio_book_on_wake();
 
     if (wifi_manager_is_connected()) {
         if (joyinside_cloud_is_conneced()) {
