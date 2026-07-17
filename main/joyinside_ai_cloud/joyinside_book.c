@@ -446,10 +446,16 @@ static void book_task(void *arg)
             joyinside_log_info("<BOOK> download EOF, draining US673");
             cias_cloud_tts_done();
             book_wait_until(false, BOOK_DRAIN_WAIT_MS);
-            // ★finish 以"真排空"为据: book_wait_until 对真排空/超时未排空都返回 false 无法区分, 故直接查
-            //   cias_play_is_active()——仍 active 说明 US673 挂死没播完, 报 finish=false 避免服务端据完播跳章。
-            bool drained = !cias_play_is_active();
-            book_send_stop(id, cid, drained && !_b.stop_req);
+            if (_b.stop_by_wake) {
+                // ★排空期被唤醒打断: 同 abort 分支, 通道已被新会话接管, 绝不上报 STOP,
+                //   交智能体据用户语音意图决定(停/续/下一章)。深缓冲+burst 下下载早完、排空期长, 唤醒极易落此处,
+                //   故此分支必须与 abort(:424-429)一致做唤醒守卫, 否则会抢在语音意图之前发主动 STOP。
+            } else {
+                // ★finish 以"真排空"为据: book_wait_until 对真排空/超时未排空都返回 false 无法区分, 故直接查
+                //   cias_play_is_active()——仍 active 说明 US673 挂死没播完, 报 finish=false 避免服务端据完播跳章。
+                bool drained = !cias_play_is_active();
+                book_send_stop(id, cid, drained && !_b.stop_req);   // 自然播完 / 服务端停播才上报
+            }
         }
 
 cycle_end:
