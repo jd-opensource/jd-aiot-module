@@ -20,7 +20,8 @@
 #include "joyinside_event.h"
 
 // ESP32 经 UART2 与 US673 语音协处理器通信(收发 CIAS 帧 + 播放仲裁)。
-// 锁: tx_mutex(最内, 保护发送) / play_mutex(保护全部播放仲裁状态), 锁序 play_mutex->tx_mutex。
+// 发送: 所有 CIAS 帧统一入 tx_queue, 由专用消费任务 cias_uart_tx_task 串行写 UART(唯一出口), 单写者天然无需互斥。
+// 锁: play_mutex 保护全部播放仲裁状态。
 // 并发契约/仲裁原则(提示音优先、is_book 锁内原子等)见 memory: cias-lock-order-toctou / cias-prompt-arbitration。
 
 // ---- UART配置 ----
@@ -31,6 +32,7 @@
 #define CIAS_UART_BUF_SIZE      2048
 
 #define ENCODE_DATA_QUEUE_LEN   50
+#define CIAS_TX_QUEUE_LEN       8    // TX 发送队列深度: 所有 CIAS 帧入队, cias_uart_tx_task 单消费者串行写出
 // PLAY_RING_BUF_SIZE 定义在 cias_uart_codec.h。云超实时灌、US673 实时播, 差额缓冲于此;
 // 2MB 约 5-6 分钟。击穿时从 tail 丢最旧数据, US673 下个 MP3 帧同步处重对齐跳过。
 
@@ -81,9 +83,8 @@ static struct {
         cias_standard_head_t header;    // 当前帧头
     } parse;
 
-    // ── 发送 ── tx_mutex 保护 (最内层锁)
-    SemaphoreHandle_t tx_mutex;
-    uint8_t send_buf[CIAS_FRAME_BUF_LEN];
+    // ── 发送 ── 所有 CIAS 帧入 tx_queue, 由 cias_uart_tx_task 单消费者串行写 UART(唯一出口, 单写者无需互斥)
+    QueueHandle_t tx_queue;
 
     // ── 上行 opus 编码 ── FreeRTOS 队列自带线程安全
     QueueHandle_t encode_queue;
@@ -133,9 +134,13 @@ static struct {
     // ── 任务句柄 ──
     TaskHandle_t rx_task;
     TaskHandle_t prompt_task;
+    TaskHandle_t tx_task;
 } _g;
 
 typedef struct { int len; uint8_t data[ENCODE_DATA_MAX_LEN]; } encode_packet_t;
+
+// TX 队列项: 生产者建好的完整 CIAS 帧 + 长度。cias_uart_tx_task 单消费者取出串行写 UART。
+typedef struct { uint16_t total_len; uint8_t frame[CIAS_FRAME_BUF_LEN]; } cias_tx_frame_t;
 
 // ---- 校验和 ----
 
@@ -185,6 +190,8 @@ void cias_bridge_enter(void)
     esp_log_set_vprintf(_bridge_silent_vprintf);
     _bridge_last_us = esp_timer_get_time();
     _bridge_active = true;
+    // 清掉已排队的 CIAS 帧, 配合消费任务写前复查 _bridge_active, 双保险防残帧污染透传字节流。
+    if (_g.tx_queue) xQueueReset(_g.tx_queue);
 }
 
 bool cias_bridge_active(void) { return _bridge_active; }
@@ -215,8 +222,9 @@ void cias_message_send(uint16_t cmd, cias_fill_type_t type, int len, const uint8
     int total_len = sizeof(cias_standard_head_t) + len;
     if (total_len > CIAS_FRAME_BUF_LEN) return;
 
-    xSemaphoreTake(_g.tx_mutex, portMAX_DELAY);
-    cias_standard_head_t *head = (cias_standard_head_t *)_g.send_buf;
+    // 栈上建整帧后入队(校验和在生产者算, 分摊到各调用线程, 让消费任务保持精简)。UART 写收敛到 cias_uart_tx_task 单出口。
+    cias_tx_frame_t pkt;
+    cias_standard_head_t *head = (cias_standard_head_t *)pkt.frame;
     head->magic     = CIAS_STANDARD_MAGIC;
     head->type      = cmd;
     head->len       = len;
@@ -224,14 +232,36 @@ void cias_message_send(uint16_t cmd, cias_fill_type_t type, int len, const uint8
     head->fill_data = type;
     head->checksum  = 0;
     if (len > 0 && buf) {
-        memcpy(_g.send_buf + sizeof(cias_standard_head_t), buf, len);
+        memcpy(pkt.frame + sizeof(cias_standard_head_t), buf, len);
         head->checksum = cias_calculate_checksum(buf, len);
     }
-    uart_write_bytes(CIAS_UART_NUM, _g.send_buf, total_len);
-    xSemaphoreGive(_g.tx_mutex);
+    pkt.total_len = total_len;
 
-    if (cmd != BYLE_CODEC_PLAY_DATA_RECV)
-        cias_log_frame("TX", cmd, buf, len);
+    // 严格非阻塞(timeout 0): 音频路径的 cias_message_send 在 play_mutex 内被调用, 阻塞会卡住 play_mutex。
+    // 队满则丢帧+告警; US673 100ms 无应答自动重发 GET, ESP32 重新供数, 丢帧/抖动自愈(见工单协议安全论证)。
+    if (xQueueSend(_g.tx_queue, &pkt, 0) != pdTRUE)
+        joyinside_log_warn("<CIAS> TX 队满丢帧 cmd=0x%04X", cmd);
+}
+
+// TX 消费任务: 唯一的 CIAS 帧 UART 出口(bridge 裸转发除外)。从 tx_queue 取整帧串行写出, 帧完整/顺序由单写者 FIFO 保证。
+// 收码超时且 !_g.running 时自行 vTaskDelete 退出; _bridge_active 期丢弃残帧(配合生产者早退, 双保险防污染透传)。
+static void cias_uart_tx_task(void *arg)
+{
+    (void)arg;
+    cias_tx_frame_t pkt;
+    while (1) {
+        if (xQueueReceive(_g.tx_queue, &pkt, pdMS_TO_TICKS(50)) != pdTRUE) {
+            if (!_g.running) break;
+            continue;
+        }
+        if (!_g.running) break;
+        if (_bridge_active) continue;   // TOCTOU 复查: 透传期丢弃已排队的残帧, 不写 UART
+        uart_write_bytes(CIAS_UART_NUM, pkt.frame, pkt.total_len);
+        cias_standard_head_t *h = (cias_standard_head_t *)pkt.frame;
+        if (h->type != BYLE_CODEC_PLAY_DATA_RECV)
+            cias_log_frame("TX", h->type, pkt.frame + sizeof(cias_standard_head_t), h->len);
+    }
+    vTaskDelete(NULL);
 }
 
 // ---- 音量设置: 0~100 直接透传给 US673 ----
@@ -1299,7 +1329,7 @@ static void cias_free_resources(void)
     if (_g.play_mutex)       { vSemaphoreDelete(_g.play_mutex);       _g.play_mutex = NULL; }
     if (_g.send_scratch)     { heap_caps_free(_g.send_scratch);       _g.send_scratch = NULL; }
     if (_g.audio_ready_sem)  { vSemaphoreDelete(_g.audio_ready_sem);  _g.audio_ready_sem = NULL; }
-    if (_g.tx_mutex)         { vSemaphoreDelete(_g.tx_mutex);         _g.tx_mutex = NULL; }
+    if (_g.tx_queue)         { vQueueDeleteWithCaps(_g.tx_queue);     _g.tx_queue = NULL; }
     if (_g.ring.buf)         { heap_caps_free(_g.ring.buf);           _g.ring.buf = NULL; }
     if (_g.encode_queue)     { vQueueDeleteWithCaps(_g.encode_queue);  _g.encode_queue = NULL; }
     uart_driver_delete(CIAS_UART_NUM);
@@ -1315,14 +1345,17 @@ void cias_uart_codec_init(void)
         .parity = UART_PARITY_DISABLE, .stop_bits = UART_STOP_BITS_1,
         .flow_ctrl = UART_HW_FLOWCTRL_DISABLE, .source_clk = UART_SCLK_DEFAULT,
     };
-    if (uart_driver_install(CIAS_UART_NUM, CIAS_UART_BUF_SIZE*2, 0, 0, NULL, 0) != ESP_OK ||
+    // TX buffer=CIAS_UART_BUF_SIZE(异步ISR): cias_uart_tx_task 的 uart_write_bytes 拷进 TX ring 即返回, ISR 后台搬 FIFO,
+    //   使单消费任务写不阻塞 → 快速排空 tx_queue、降低队满丢帧概率。(队列已把写移出所有锁; 此处 async 仅为消费者自身不被 FIFO 阻塞)
+    if (uart_driver_install(CIAS_UART_NUM, CIAS_UART_BUF_SIZE*2, CIAS_UART_BUF_SIZE, 0, NULL, 0) != ESP_OK ||
         uart_param_config(CIAS_UART_NUM, &cfg) != ESP_OK ||
         uart_set_pin(CIAS_UART_NUM, CIAS_UART_TX_PIN, CIAS_UART_RX_PIN, -1, -1) != ESP_OK) goto fail;
 
     // encode_queue 存储放 PSRAM(50×260≈13KB): 仅 rx_task/云线程访问, 无 ISR, 省内部RAM。释放须用 vQueueDeleteWithCaps。
     _g.encode_queue = xQueueCreateWithCaps(ENCODE_DATA_QUEUE_LEN, sizeof(encode_packet_t), MALLOC_CAP_SPIRAM);
     _g.ring.buf = heap_caps_malloc(PLAY_RING_BUF_SIZE, MALLOC_CAP_SPIRAM);
-    _g.tx_mutex = xSemaphoreCreateMutex();
+    // tx_queue 存储放 PSRAM(8×1058≈8.5KB): 生产者入队、cias_uart_tx_task 单消费者出队, 无 ISR。释放须用 vQueueDeleteWithCaps。
+    _g.tx_queue = xQueueCreateWithCaps(CIAS_TX_QUEUE_LEN, sizeof(cias_tx_frame_t), MALLOC_CAP_SPIRAM);
     _g.audio_ready_sem = xSemaphoreCreateBinary();
     _g.send_scratch = heap_caps_malloc(CIAS_MAX_DATA_LEN, MALLOC_CAP_SPIRAM);
     _g.play_mutex = xSemaphoreCreateMutex();
@@ -1331,7 +1364,7 @@ void cias_uart_codec_init(void)
     _g.prompt_stop_sem = xSemaphoreCreateBinary();
     _g.prompt_done_sem = xSemaphoreCreateBinary();
     _g.prompt_get_sem = xSemaphoreCreateBinary();
-    if (!_g.encode_queue || !_g.ring.buf || !_g.tx_mutex ||
+    if (!_g.encode_queue || !_g.ring.buf || !_g.tx_queue ||
         !_g.audio_ready_sem || !_g.send_scratch || !_g.play_mutex ||
         !_g.prompt.buf || !_g.prompt_queue || !_g.prompt_stop_sem ||
         !_g.prompt_done_sem || !_g.prompt_get_sem) goto fail;
@@ -1343,6 +1376,9 @@ void cias_uart_codec_init(void)
     _g.running = true;
     xTaskCreatePinnedToCore(cias_uart_rx_task, "cias_rx", 6144, NULL, 8, &_g.rx_task, 1);
     xTaskCreatePinnedToCore(cias_prompt_task, "cias_prompt", 4096, NULL, 6, &_g.prompt_task, tskNO_AFFINITY);
+    // TX 消费任务: 优先级 9(略高于 rx 的 8)保证发帧及时。必须在下面 config_after_ready 发配置帧之前创建, 否则配置帧入队后无人消费。
+    // 栈 4096: 循环内有 cias_tx_frame_t(~1058B)局部, 叠加 cias_log_frame 的 snprintf, 3072 偏薄, 留足余量防栈溢出。
+    xTaskCreatePinnedToCore(cias_uart_tx_task, "cias_tx", 4096, NULL, 9, &_g.tx_task, 1);
 
     joyinside_log_info("<CIAS> init OK (UART2, 1Mbps)");
     // 开机无条件断电重启US673: ESP32单独复位时US673不跟着复位, 若复位落在其唤醒/上行活跃态会被孤立装死(开机无声);
@@ -1364,9 +1400,10 @@ void cias_uart_codec_deinit(void)
 {
     if (!_g.running) return;
     _g.running = false;
-    vTaskDelay(pdMS_TO_TICKS(50));
+    vTaskDelay(pdMS_TO_TICKS(80));   // > tx_task 的 50ms 收码超时: 让 tx_task 观察到 !_g.running 后自行 vTaskDelete 退出
     if (_g.rx_task)     { vTaskDelete(_g.rx_task);     _g.rx_task = NULL; }
     if (_g.prompt_task) { vTaskDelete(_g.prompt_task); _g.prompt_task = NULL; }
+    _g.tx_task = NULL;   // tx_task 靠 xQueueReceive 超时 + !_g.running 自退, 此处仅清句柄(按现有 rx/prompt 风格)
     cias_free_resources();
 }
 
