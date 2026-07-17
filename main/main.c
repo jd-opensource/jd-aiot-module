@@ -363,10 +363,38 @@ void print_task(char *msg)
 
 #define GLOBAL_TIMER_RESET_SEC 10
 
+// 打印双核 CPU 空闲/占用%(基于 IDLE0/IDLE1 运行时占比, 依赖 CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS)。
+// ★复用 global_timer(每 10s)调用, 不单开任务; 跑在 esp_timer 派发任务(栈充裕)。malloc 走堆、printf ~ms/10s 可忽略。
+static void print_cpu_usage(void)
+{
+    static uint32_t last_idle0 = 0, last_idle1 = 0, last_total = 0;
+    UBaseType_t n = uxTaskGetNumberOfTasks();
+    TaskStatus_t *arr = (TaskStatus_t *)malloc(n * sizeof(TaskStatus_t));
+    if (!arr) return;
+    uint32_t total_rt = 0;
+    UBaseType_t got = uxTaskGetSystemState(arr, n, &total_rt);
+    uint32_t idle0 = 0, idle1 = 0;
+    for (UBaseType_t i = 0; i < got; i++) {
+        if (strcmp(arr[i].pcTaskName, "IDLE0") == 0)      idle0 = arr[i].ulRunTimeCounter;
+        else if (strcmp(arr[i].pcTaskName, "IDLE1") == 0) idle1 = arr[i].ulRunTimeCounter;
+    }
+    free(arr);
+    uint32_t dt  = total_rt - last_total;                     // 每核经过时间(uint32 模减处理回绕)
+    uint32_t di0 = idle0 - last_idle0, di1 = idle1 - last_idle1;
+    last_total = total_rt; last_idle0 = idle0; last_idle1 = idle1;
+    if (dt == 0) return;
+    int i0 = (int)((uint64_t)di0 * 100 / dt);                 // 核0空闲% = 核0 IDLE 运行时占本核经过时间
+    int i1 = (int)((uint64_t)di1 * 100 / dt);
+    if (i0 > 100) i0 = 100;
+    if (i1 > 100) i1 = 100;
+    joyinside_log_info("<CPU> core0 空闲%d%%/占用%d%% | core1 空闲%d%%/占用%d%%", i0, 100 - i0, i1, 100 - i1);
+}
+
 static void global_timer(joyinside_timer_t *timer, void *param)
 {
     print_mem("timer");
     print_task("timer");
+    print_cpu_usage();          // 双核 CPU 占用监控(复用本 10s 定时器, 不单开任务)
 
     req_notify_all(GLOBAL_TIMER_RESET_SEC);
     joyinside_timer_reset(timer, 10*1000);
@@ -865,7 +893,7 @@ struct event_hander events[] = {
     {JOYINSIDE_EVENT_START_BLE,                 ble_config_start},              //开始启动ble server
     {JOYINSIDE_EVENT_STOP_BLE,                  ble_config_stop},               //停止BLE Server
     {JOYINSIDE_EVENT_REBOOT,                    system_reboot},                 //系统重启
-    {JOYINSIDE_EVENT_RESET,            system_reset},                  //设备重置
+    {JOYINSIDE_EVENT_RESET,                     system_reset},                  //设备重置
 
 };
 
