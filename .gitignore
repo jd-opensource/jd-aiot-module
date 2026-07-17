@@ -1,4 +1,5 @@
 build
+.codegraph
 images
 !components/ui/images/
 !components/ui/images/**
