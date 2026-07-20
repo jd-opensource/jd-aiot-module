@@ -324,7 +324,7 @@ wifi_or_cloud_failed:
 
 void print_mem(char *msg)
 {
-#if 0
+#if 1
     joyinside_log_info("%s meminfo: INTERNAL free=%u largest=%u | DMA free=%u largest=%u | SPIRAM free=%u | stack_hwm=%u", msg,
             heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
             heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
@@ -1223,8 +1223,6 @@ void app_main(void)
        
     }
     #endif
-
-    wifi_manager_init();
     joyinside_event_register(JOYINSIDE_WAKEUP_EVENT, wake_up_process, NULL);
     cias_uart_codec_init();
     ota_register_us673_ota(us673_ota_start);
