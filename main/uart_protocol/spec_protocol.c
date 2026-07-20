@@ -370,22 +370,29 @@ void protocol_prop_change_rsp(uint8_t result)
 void protocol_prop_change(uint8_t *payload, uint16_t payload_len, void *user_data)
 {
     if (!iot_cloud_is_connected() || !global_did_get()) {
-         protocol_prop_change_rsp(1);
+         protocol_prop_change_rsp(UART_SPEC_RESULT_CODE_FAILED);
         return;
     }
 
     hal_log_hex_info(payload, payload_len);
     uint16_t offset = 0;
     uint8_t count = payload[offset++];
+    if (count == 0) {
+        hal_log_err("protocol_prop_change failed, INVALID PARAMETER VALUE; count = %d", count);
+        protocol_prop_change_rsp(UART_SPEC_RESULT_CODE_FAILED);
+        return;
+    }
 
     xiot_prop_info_t *infos = calloc(count, sizeof(xiot_prop_info_t));
     if (!infos) {
-        hal_log_err("calloc failed");
+        protocol_prop_change_rsp(UART_SPEC_RESULT_CODE_FAILED);
+        hal_log_err("OOM at alloc infos mem in prop change.");
         return;
     }
     xiot_prop_val_t *vals = calloc(count, sizeof(xiot_prop_val_t));
     if (!vals) {
-        hal_log_err("calloc failed");
+        protocol_prop_change_rsp(UART_SPEC_RESULT_CODE_FAILED);
+        hal_log_err("OOM at alloc vals mem in prop change.");
         free(infos);
         return;
     }
@@ -432,7 +439,7 @@ void protocol_event_notify_rsp(uint8_t result)
 void protocol_event_notify(uint8_t *payload, uint16_t payload_len, void *user_data)
 {
     if (!iot_cloud_is_connected() || !global_did_get()) {
-         protocol_event_notify_rsp(1);
+        protocol_event_notify_rsp(UART_SPEC_RESULT_CODE_FAILED);
         return;
     }
     xiot_prop_arg_t *arg = NULL;
@@ -444,12 +451,17 @@ void protocol_event_notify(uint8_t *payload, uint16_t payload_len, void *user_da
     uint32_t eiid = READ_U32_BE(&payload[offset]);
     offset += 4;
     uint8_t count = payload[offset++];
-    if (count != 0) {
-        arg = calloc(count, sizeof(xiot_prop_arg_t));
-        if (!arg) {
-            hal_log_err("event notify calloc mem failed");
-            return;
-        }
+  
+    if (count == 0) {
+        hal_log_err("protocol_event_notify failed, INVALID PARAMETER VALUE; count = %d", count);
+        protocol_event_notify_rsp(UART_SPEC_RESULT_CODE_FAILED);
+        return;
+    }
+    arg = heap_caps_malloc(count * sizeof(xiot_prop_arg_t), MALLOC_CAP_SPIRAM);
+    if (!arg) {
+        hal_log_err("OOM event notify heap_caps_malloc mem failed");
+        protocol_event_notify_rsp(UART_SPEC_RESULT_CODE_FAILED);
+        return;
     }
     
     for (int i = 0; i < count; i++) {
@@ -463,12 +475,12 @@ void protocol_event_notify(uint8_t *payload, uint16_t payload_len, void *user_da
         offset += used_len;
     }
 
-    uint8_t result = 0;
+    uint8_t result = UART_SPEC_RESULT_CODE_SUCCESS;
     char ids[21];
     xcp_client_get_packet_id(get_xcp_client_ctx(), ids);
     cJSON *event_report = xiot_event_occurred_message_create(ids, global_did_get(), siid, eiid, arg, count);
     if (xcp_client_send(get_xcp_client_ctx(), event_report) == -1) {
-        result = 1;
+        result = UART_SPEC_RESULT_CODE_FAILED;
     }
 
     for (int i = 0; i < count; i++) {
@@ -495,7 +507,7 @@ void protocol_prop_notify_rsp(uint8_t result)
 void protocol_prop_notify(uint8_t *payload, uint16_t payload_len, void *user_data)
 {
     if (!iot_cloud_is_connected() || !global_did_get()) {
-        protocol_prop_notify_rsp(1);
+        protocol_prop_notify_rsp(UART_SPEC_RESULT_CODE_FAILED);
         return;
     }
 #if 0
@@ -511,9 +523,15 @@ void protocol_prop_notify(uint8_t *payload, uint16_t payload_len, void *user_dat
     last_prop_notify_timestamp = now_time;
 #endif
 
-    uint8_t result = 0;
+    uint8_t result = UART_SPEC_RESULT_CODE_SUCCESS;
     uint16_t offset = 0;
     uint8_t count = payload[offset++];
+
+    if (count == 0) {
+        hal_log_err("protocol_prop_notify failed, INVALID PARAMETER VALUE; count = %d", count);
+        protocol_prop_notify_rsp(UART_SPEC_RESULT_CODE_UNKNOWN_ERR);
+        return;
+    }
     
     xiot_prop_info_t *infos = calloc((count + 7), sizeof(xiot_prop_info_t));
     if (!infos) {
@@ -594,7 +612,7 @@ void protocol_prop_notify(uint8_t *payload, uint16_t payload_len, void *user_dat
     xcp_client_get_packet_id(get_xcp_client_ctx(), ids);
     cJSON *prop_report = xiot_property_notify_message_create(ids, infos, vals, count + 7);
     if (xcp_client_send(get_xcp_client_ctx(), prop_report) == -1) {
-        result = 1;
+        result = UART_SPEC_RESULT_CODE_FAILED;
         reset_req_notify_all_timeout(15*60); //notify failed, retry 15m
     } else {
         reset_req_notify_all_timeout(3*60*60); //notify success, retry 3hour
