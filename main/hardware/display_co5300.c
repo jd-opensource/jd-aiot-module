@@ -10,6 +10,8 @@
 
 #include "display_co5300.h"
 #include "lvgl_app.h"
+#include "dev_info.h"                 // get_info_by_key / JOYINSIDE_KV_DEV_VOL(UI 读音量)
+#include "joyinside_err.h"            // JOYINSIDE_OK
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -101,7 +103,7 @@ static esp_err_t lcd_create_objects(void)
 {
     spi_bus_config_t buscfg = CO5300_PANEL_BUS_QSPI_CONFIG(
         PIN_OLED_CLK, PIN_OLED_IO0, PIN_OLED_IO1, PIN_OLED_IO2, PIN_OLED_IO3,
-        LCD_H_RES * 80 * LCD_BIT_PER_PIXEL / 8);   // 单次最多 80 行像素
+        LCD_H_RES * 80 * LCD_BIT_PER_PIXEL / 8);   // 单次最多 80 行像素(内部局部缓冲,无 PSRAM bounce)
     esp_err_t ret = spi_bus_initialize(LCD_HOST, &buscfg, SPI_DMA_CH_AUTO);
     if (ret != ESP_OK) {
         ESP_LOGE(TAG, "spi_bus_initialize failed: %s", esp_err_to_name(ret));
@@ -363,6 +365,35 @@ void display_co5300_touch_set_interrupt(void)
 
 /* ---------------- 对外入口 ---------------- */
 
+/* UI 业务钩子:注入给 lvgl_port,使其不直接依赖 main。音量走 main 的 KV+US673,sleep 走本文件熄屏。 */
+extern void joyinside_set_vol(int vol);      // main.c: 存 KV(掉电不丢) + 下发 US673
+
+static void ui_set_volume(int vol)
+{
+    joyinside_set_vol(vol);
+}
+
+static int ui_get_volume(void)
+{
+    int vol = 80;                            // 默认音量(与 main 的 PLAYER_DEFAULT_VOLUME 一致)
+    int stored = vol;
+    if (get_info_by_key(JOYINSIDE_KV_DEV_VOL, (char *)&stored, sizeof(int)) == JOYINSIDE_OK) {
+        vol = stored;
+    }
+    return vol;
+}
+
+static void ui_enter_sleep(void)
+{
+    display_co5300_screen_off();
+}
+
+static const lvgl_app_hooks_t s_ui_hooks = {
+    .set_volume  = ui_set_volume,
+    .get_volume  = ui_get_volume,
+    .enter_sleep = ui_enter_sleep,
+};
+
 void display_co5300_init(void)
 {
     vbat_gpio_init();
@@ -378,8 +409,8 @@ void display_co5300_init(void)
     if (r != ESP_OK && r != ESP_ERR_INVALID_STATE)
         ESP_LOGE(TAG, "gpio_install_isr_service failed: %s", esp_err_to_name(r));
 
-    // 把面板交给 LVGL 跑界面(注入触摸取点回调)
-    lvgl_app_start(s_panel, s_io, display_co5300_touch_get_point);
+    // 把面板交给 LVGL 跑界面(注入触摸取点回调 + 业务钩子:音量/sleep)
+    lvgl_app_start(s_panel, s_io, display_co5300_touch_get_point, &s_ui_hooks);
 
     // 触摸中断读取任务: 钉 core1(与 LVGL 同核, 优先级5), 隔离于 core1 不抢 core0 的 BT/WiFi/US673。
     xTaskCreatePinnedToCore(touch_task, "tp_int", 4 * 1024, NULL, 5, NULL, 1);

@@ -25,11 +25,23 @@ extern "C" {
 typedef bool (*lvgl_touch_read_cb_t)(int16_t *x, int16_t *y);
 
 /*
+ * 业务钩子：控件屏(音量/sleep)靠它回调到板级/main 侧,使 lvgl_port 不直接依赖 main。
+ *  - set_volume/get_volume：音量 0..100；enter_sleep：进入熄屏(低功耗)。
+ * 允许传 NULL 或成员为 NULL(UI 会做空判)。
+ */
+typedef struct {
+    void (*set_volume)(int vol);
+    int  (*get_volume)(void);
+    void (*enter_sleep)(void);
+} lvgl_app_hooks_t;
+
+/*
  * 启动 LVGL：lv_init → 建显示器(部分刷新,双缓冲内部DMA) → 注册刷屏回调 → 起 LVGL 任务跑 UI。
- * panel/io 为板级建好的 esp_lcd 句柄；touch_read 为触摸取点回调(传 NULL 则不建输入设备)。
+ * panel/io 为板级建好的 esp_lcd 句柄；touch_read 为触摸取点回调(传 NULL 则不建输入设备)；
+ * hooks 为业务钩子(音量/sleep,可传 NULL)。
  */
 void lvgl_app_start(esp_lcd_panel_handle_t panel, esp_lcd_panel_io_handle_t io,
-                    lvgl_touch_read_cb_t touch_read);
+                    lvgl_touch_read_cb_t touch_read, const lvgl_app_hooks_t *hooks);
 
 /*
  * 请求下一轮整屏重绘（线程安全）。灭屏→亮屏后面板 GRAM 已丢，调用它让 LVGL 在自己的任务里
