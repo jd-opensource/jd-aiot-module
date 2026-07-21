@@ -85,10 +85,10 @@ static void clock_timer_cb(lv_timer_t *t)
     char cbuf[16];
     char dbuf[32];
     if (tm_now.tm_year + 1900 < 2020) {
-        lv_strcpy(cbuf, "--:--:--");
+        lv_strcpy(cbuf, "--:--");
         lv_strcpy(dbuf, "sync time...");
     } else {
-        strftime(cbuf, sizeof(cbuf), "%H:%M:%S", &tm_now);
+        strftime(cbuf, sizeof(cbuf), "%H:%M", &tm_now);
         strftime(dbuf, sizeof(dbuf), "%a  %m-%d", &tm_now);   /* ASCII,Montserrat 可渲染 */
     }
 
@@ -130,7 +130,7 @@ static lv_obj_t *build_ctrl_screen(void)
     lv_obj_set_style_text_color(s_clock_label, lv_color_white(), 0);
     lv_obj_set_width(s_clock_label, UI_SCREEN_W);
     lv_obj_set_style_text_align(s_clock_label, LV_TEXT_ALIGN_CENTER, 0);
-    lv_label_set_text(s_clock_label, "--:--:--");
+    lv_label_set_text(s_clock_label, "--:--");
     lv_obj_align(s_clock_label, LV_ALIGN_TOP_MID, 0, 92);
 
     /* 日期:同样固定满宽居中 */
