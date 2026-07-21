@@ -778,7 +778,12 @@ static void system_reset(int event, void *params)
     joyinside_kv_del(JOYINSIDE_KV_PSK);
     joyinside_kv_del(JOYINSIDE_KV_JOYINSIDE_BOTID);
     joyinside_kv_del(JOYINSIDE_KV_DEV_VOL);
-    joyinside_kv_del(JOYINSIDE_KV_TIMER_CONFIG);
+    
+	joyinside_kv_del(JOYINSIDE_KV_TIMER_CONFIG);
+	joyinside_kv_del(JOYINSIDE_KV_JOYINSIDE_MUTLI_DIALOG);
+    joyinside_kv_del(JOYINSIDE_KV_JOYINSIDE_TALK_TIMEOUT);
+    joyinside_kv_del(JOYINSIDE_KV_JOYINSIDE_AUDIO_TTS_ENABLE);
+    joyinside_kv_del(JOYINSDIE_KV_USER_ID);
 
     app_audio_play_prompt_wav("file://v/d/reset.wav");
     vTaskDelay(1500/portTICK_PERIOD_MS);
@@ -1166,7 +1171,7 @@ void joyinside_cloud_event(int state, void *usr_ptr)
     break;
     case JOYINSIDE_CLOUD_CHAT_ASR:
     break;
-    case JOYINISDE_CLOUD_CHAT_ASR_FINAL:
+    case JOYINSIDE_CLOUD_CHAT_ASR_FINAL:
         if (get_chat_status()) {
             app_audio_asr_prompt();
             if (!multi_dialogue_is_enable()) {
@@ -1174,6 +1179,11 @@ void joyinside_cloud_event(int state, void *usr_ptr)
             }
         }
         break;
+	case JOYINSIDE_CLOUD_CHAT_ASR_WAKEWORD:
+    	if (get_chat_status() && !multi_dialogue_is_enable()) {
+        	joyinside_cloud_chat_interrupt();
+		}
+		break;
     default:
     break;
 
