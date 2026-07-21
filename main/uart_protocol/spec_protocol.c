@@ -469,7 +469,7 @@ void protocol_event_notify(uint8_t *payload, uint16_t payload_len, void *user_da
         offset += 4;
         uint8_t type = payload[offset++];
         uint16_t used_len = 0;
-        (arg + i)->vals = calloc(1, sizeof(xiot_prop_arg_t));
+        (arg + i)->vals = calloc(1, sizeof(xiot_prop_val_t));
         property_value_set(type, &payload[offset], (arg + i)->vals, &used_len);
         (arg + i)->val_cnt = 1;
         offset += used_len;
