@@ -46,11 +46,34 @@ static lvgl_touch_read_cb_t    s_touch_read;     // 触摸取点回调(板级注
 static const lvgl_app_hooks_t *s_app_hooks;      // 业务钩子(音量/sleep, 板级注入; 指向常驻结构)
 static volatile bool           s_need_full_refresh; // 置位后 LVGL 任务下一轮整屏重绘(亮屏恢复内容)
 static volatile bool           s_panel_ready = true; // 面板是否已上电就绪(关屏时置false, flush直接跳过推屏)
+static TaskHandle_t            s_lvgl_task;      // LVGL 主任务句柄(供待机协作式暂停/唤醒)
+static volatile bool           s_lvgl_paused;    // 待机暂停标志: lvgl_task 在循环顶部查它, 自己阻塞在安全点
+static void                    (*s_first_frame_cb)(void); // 唤醒后整屏重绘完成的回调(板级用它恢复亮度, 消唤醒绿屏)
+
+/* 注册"唤醒后首帧画完"回调: 唤醒时板级把亮度压0点屏(盖GRAM垃圾), LVGL整屏重绘完回调恢复亮度。 */
+void lvgl_app_set_first_frame_cb(void (*cb)(void))
+{
+    s_first_frame_cb = cb;
+}
 
 /* 请求整屏重绘(线程安全): 只置标志, 实际重绘在 lvgl_task 里做, 不跨线程调 LVGL。 */
 void lvgl_app_request_refresh(void)
 {
     s_need_full_refresh = true;
+}
+
+/* 待机低功耗: 暂停(true)/恢复(false) LVGL 主任务, 熄屏待机期停掉 100ms 空跑循环以延长 light sleep。
+ * ★协作式, 不用 vTaskSuspend: 外部强挂会把任务停在正跑 esp_lcd/SPI/TE 刷屏、持 SPI/DMA 的点上,
+ *   实测会卡死 light sleep(enter=0, 100mA)。故只置标志, 由 lvgl_task 在循环顶部(安全点, 不持刷屏资源)
+ *   自行阻塞; 恢复时清标志 + 发通知唤醒。 */
+void lvgl_app_pause(bool pause)
+{
+    if (pause) {
+        s_lvgl_paused = true;            // lvgl_task 完成当前迭代后在循环顶部自行阻塞
+    } else {
+        s_lvgl_paused = false;
+        if (s_lvgl_task) xTaskNotifyGive(s_lvgl_task);   // 唤醒被阻塞的 lvgl_task
+    }
 }
 
 /* 面板就绪门控(线程安全): 板级点屏后置true / 关屏断电前置false。未就绪时 flush_cb 不碰面板。 */
@@ -138,12 +161,18 @@ static void lvgl_task(void *arg)
     screens_ui_init(s_app_hooks);              // 三屏 UI(A图 - 控件 - B图)
     ESP_LOGI(TAG, "lvgl content started");
     while (1) {
-        if (s_need_full_refresh) {             // 亮屏后整屏重绘(在 LVGL 任务内做, 线程安全)
+        if (s_lvgl_paused) {                   // 待机暂停(安全点): 阻塞至恢复, 不再空跑唤醒 CPU
+            ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+            continue;                          // 唤醒后回顶部复查(恢复时 s_lvgl_paused 已清)
+        }
+        bool full = s_need_full_refresh;       // 本轮是否整屏重绘(唤醒恢复), 用于画完后回调恢复亮度
+        if (full) {                            // 亮屏后整屏重绘(在 LVGL 任务内做, 线程安全)
             s_need_full_refresh = false;
             lv_obj_t *scr = lv_screen_active();
             if (scr) lv_obj_invalidate(scr);
         }
         uint32_t idle = lv_timer_handler();    // 返回距下次任务的毫秒(无任务时为很大值)
+        if (full && s_first_frame_cb) s_first_frame_cb();   // 整屏已渲染+同步flush到GRAM, 通知板级恢复亮度
         if (idle > 100) idle = 100;            // 限幅(含 LV_NO_TIMER_READY=UINT32_MAX 情况)
         TickType_t d = pdMS_TO_TICKS(idle);
         if (d == 0) d = 1;                     // idle=0 时至少让出 1 tick(FreeRTOS 1000Hz=1ms)，否则饿死 IDLE 触发看门狗
@@ -223,5 +252,5 @@ void lvgl_app_start(esp_lcd_panel_handle_t panel, esp_lcd_panel_io_handle_t io,
 
     // LVGL 任务钉在 APP 核(core 1)、低优先级:渲染只占 core 1,core 0 留给 WiFi/US673/音频/MP3，
     // 且被更高优先级任务抢占,确保屏幕不抢 AI 主业务的 CPU。
-    xTaskCreatePinnedToCore(lvgl_task, "lvgl", 8 * 1024, NULL, 3, NULL, 1);
+    xTaskCreatePinnedToCore(lvgl_task, "lvgl", 8 * 1024, NULL, 3, &s_lvgl_task, 1);
 }

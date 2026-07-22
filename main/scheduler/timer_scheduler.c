@@ -25,6 +25,10 @@ typedef struct {
 static timer_manager_t g_timer_manager = {0};
 static SemaphoreHandle_t timer_mutex = NULL;
 
+// 待机低功耗: 协作式暂停调度任务(它每 500ms 轮询唤醒 CPU)。不用 vTaskSuspend——回调在持 timer_mutex 时执行, 强挂会死锁。
+static TaskHandle_t s_sched_task = NULL;
+static volatile bool s_sched_paused = false;
+
 // 全局变量用于evloop定时器
 static uint64_t g_timer_scheduler_evloop_timer = 0;
 static void *g_evloop_instance = NULL;
@@ -91,6 +95,10 @@ void timer_scheduler_task(void *arg)
     joyinside_log_info("Timer scheduler task started with sorted list");
 
     while (1) {
+        if (s_sched_paused) {                  // 待机暂停(安全点, 未持 timer_mutex): 阻塞至恢复, 不再 500ms 轮询唤醒
+            ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+            continue;
+        }
         time_t current_time;
         time(&current_time);
 
@@ -155,6 +163,18 @@ void timer_scheduler_task(void *arg)
         } else {
             vTaskDelay(TIMER_CHECK_INTERVAL_MS / portTICK_PERIOD_MS);
         }
+    }
+}
+
+/* 待机低功耗: 暂停(true)/恢复(false)调度任务。协作式——只置标志, 任务在循环顶部(未持锁的安全点)自行阻塞;
+ * 恢复时清标志 + 发通知唤醒。水杯待机不需要定时/闹钟轮询, 停它省掉 500ms 周期唤醒。 */
+void timer_scheduler_pause(bool pause)
+{
+    if (pause) {
+        s_sched_paused = true;
+    } else {
+        s_sched_paused = false;
+        if (s_sched_task) xTaskNotifyGive(s_sched_task);
     }
 }
 
@@ -265,7 +285,7 @@ esp_err_t timer_manager_init(void)
     g_timer_manager.initialized = true;
 
     joyinside_log_info("Timer manager initialized with utlist sorted management");
-    xTaskCreate(timer_scheduler_task, "timer_scheduler_task", 4096, NULL, 5, NULL);
+    xTaskCreate(timer_scheduler_task, "timer_scheduler_task", 4096, NULL, 5, &s_sched_task);
     return ESP_OK;
 }
 

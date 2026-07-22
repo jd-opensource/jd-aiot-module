@@ -217,4 +217,7 @@ bool cias_play_wav_prompt(const char *uri, cias_wav_prompt_cb_t cb);
 void cias_us673_power_on(void);   // IO9 低=开机(一直拉低)
 void cias_us673_power_off(void);  // IO9 高=关机(拉高并深睡期间锁存保持)
 
+/* 待机低功耗: 挂起(true)/恢复(false) cias_rx 收码轮询任务, 延长 light sleep 睡眠窗口。 */
+void cias_uart_rx_suspend(bool suspend);
+
 #endif // _CIAS_UART_CODEC_H_

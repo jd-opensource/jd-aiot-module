@@ -73,6 +73,11 @@ typedef struct {
 
 uart_t *_g_uart = NULL;
 
+// 待机低功耗: 保存两个 UART/USB 收码任务句柄, 供 uart_handler_rx_suspend() 挂起/恢复。
+// 待机期这俩任务只是每 20ms 空读超时(无数据)却把 CPU 从 light sleep 唤醒, 挂起以延长睡眠窗口。
+static TaskHandle_t s_uart_rx_task = NULL;    // uart_recvive_task(UART1 AT 协议)
+static TaskHandle_t s_usj_rx_task  = NULL;    // usj_cmd_recv_task(USB-Serial-JTAG 命令)
+
 static bool uart_claim_pending_rsp(uint16_t action_id, uart_cmd_t *cmd_out)
 {
     if (!_g_uart || !_g_uart->rsp_lock) {
@@ -764,7 +769,7 @@ void uart_handler(void)
         return ;
     }
 
-    xTaskCreate(uart_recvive_task, "uart_recvive_task", 1024*8, NULL, 2, NULL);
+    xTaskCreate(uart_recvive_task, "uart_recvive_task", 1024*8, NULL, 2, &s_uart_rx_task);
     //xTaskCreate(uart_send_task, "uart_send_task", 6*1024, NULL, 2, &_g_uart->send_task_handle);
     xTaskCreatePinnedToCoreWithCaps(uart_send_task, "uart_s",
              6 * 1024, NULL, 2, NULL, tskNO_AFFINITY, MALLOC_CAP_SPIRAM);
@@ -774,8 +779,23 @@ void uart_handler(void)
     // RX缓冲调大到2048B: 默认256B装不下US673烧录DATA整帧(493B), 半截帧会卡死组帧(只影响输入缓冲)。
     usj_cfg.rx_buffer_size = 2048;
     if (usb_serial_jtag_driver_install(&usj_cfg) == ESP_OK) {
-        xTaskCreate(usj_cmd_recv_task, "usj_cmd_rx", 1024*6, NULL, 2, NULL);
+        xTaskCreate(usj_cmd_recv_task, "usj_cmd_rx", 1024*6, NULL, 2, &s_usj_rx_task);
     } else {
         joyinside_log_err("usb_serial_jtag driver install failed");
+    }
+}
+
+/* 待机低功耗: 挂起/恢复 UART1 + USB-JTAG 两个收码任务。
+ * 待机期它俩每 20ms 空读超时把 CPU 从 light sleep 唤醒; 挂起后唤醒率骤降、睡眠窗口拉长。
+ * 从 app_enter/exit_standby 调用。suspend 时任务或阻塞在各自 read 里(此刻只握驱动 rx_mux,
+ * 待机期无人再读这两个口, 不会死锁), FreeRTOS 支持挂起阻塞态任务, resume 后自行重入循环。 */
+void uart_handler_rx_suspend(bool suspend)
+{
+    if (suspend) {
+        if (s_uart_rx_task) vTaskSuspend(s_uart_rx_task);
+        if (s_usj_rx_task)  vTaskSuspend(s_usj_rx_task);
+    } else {
+        if (s_uart_rx_task) vTaskResume(s_uart_rx_task);
+        if (s_usj_rx_task)  vTaskResume(s_usj_rx_task);
     }
 }

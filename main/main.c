@@ -27,6 +27,8 @@
 #include "esp_image_format.h"
 
 #include "esp_sleep.h"
+#include "esp_pm.h"
+#include "esp_wifi.h"
 #include "driver/gpio.h"
 
 #define _USE_MATH_DEFINES
@@ -52,6 +54,8 @@
 
 #include "battery.h"
 #include "cloud.h"
+#include "lvgl_app.h"
+#include "timer_scheduler.h"
 #include "dev_info.h"
 #include "timestamp_calc.h"
 
@@ -378,10 +382,10 @@ static void print_cpu_usage(void)
         if (strcmp(arr[i].pcTaskName, "IDLE0") == 0)      idle0 = arr[i].ulRunTimeCounter;
         else if (strcmp(arr[i].pcTaskName, "IDLE1") == 0) idle1 = arr[i].ulRunTimeCounter;
     }
-    free(arr);
     uint32_t dt  = total_rt - last_total;                     // 每核经过时间(uint32 模减处理回绕)
     uint32_t di0 = idle0 - last_idle0, di1 = idle1 - last_idle1;
     last_total = total_rt; last_idle0 = idle0; last_idle1 = idle1;
+    free(arr);
     if (dt == 0) return;
     int i0 = (int)((uint64_t)di0 * 100 / dt);                 // 核0空闲% = 核0 IDLE 运行时占本核经过时间
     int i1 = (int)((uint64_t)di1 * 100 / dt);
@@ -389,6 +393,8 @@ static void print_cpu_usage(void)
     if (i1 > 100) i1 = 100;
     joyinside_log_info("<CPU> core0 空闲%d%%/占用%d%% | core1 空闲%d%%/占用%d%%", i0, 100 - i0, i1, 100 - i1);
 }
+
+static joyinside_timer_t *s_global_timer;   // global_timer 句柄(待机期停掉它的 10s 周期唤醒, 唤醒时重挂)
 
 static void global_timer(joyinside_timer_t *timer, void *param)
 {
@@ -850,6 +856,76 @@ void enter_deep_sleep(void)
     esp_deep_sleep_start();                 // 进入深度睡眠
 }
 
+/* 熄屏浅待机(保 WiFi, 不深睡): sleep 按钮触发。断云WS+停书+关US673+关屏, WiFi/CPU 保活, 双击唤醒。
+ * 与 enter_deep_sleep 区别: 不断 WiFi、不复位, 唤醒走触摸双击手势(见 display_co5300 touch_read_and_report)。 */
+void app_enter_standby(void)
+{
+    audio_book_stop();                      // 先停有声书(独立CDN拉流+心跳), 免关US673后仍向其喂数据
+    joyinside_cloud_disconnect();           // 断对话云 WS(幂等)
+    joyinside_iot_cloud_disconnect();       // 断 xcp/xiot 云: 停 ping; 且断后 is_connected()=false, req_notify_all 不再发 0x0307
+    cias_us673_power_off();                  // 关 US673
+#ifdef CONFIG_JOYINSIDE_LCD_CO5300_ENABLE
+    display_co5300_screen_off();            // 关显示+断 VBAT + 触摸进双击手势(不设 ext1/不深睡)
+#endif
+    board_dcdc_5v_enable(false);            // 关 5V 升压(IO8, 给 SPK/MIC/US673 供电), 放最后(US673 已断)
+    // 挂起 3 个 UART/USB 收码轮询任务: 待机期它们每 10~20ms 空读超时把 CPU 从 light sleep 唤醒(实测 ~1148次/10s),
+    // 挂起后唤醒率骤降、睡眠窗口拉长(见下 light sleep 放行)。US673 已断电/WS 已断, 它们只在空读超时, 挂起安全。
+    cias_uart_rx_suspend(true);             // cias_rx(UART2 → US673)
+    uart_handler_rx_suspend(true);          // uart_recvive_task(UART1) + usj_cmd_rx(USB-JTAG)
+    timer_scheduler_pause(true);            // 停 device_timer 500ms 轮询(水杯待机不需要闹钟/定时)
+    if (s_global_timer) joyinside_timer_stop(s_global_timer);   // 停 global_timer 10s 周期唤醒(监控/属性上报, 待机无需)
+#ifdef CONFIG_JOYINSIDE_LCD_CO5300_ENABLE
+    lvgl_app_pause(true);                   // 协作式停 LVGL 100ms 空跑循环(已熄屏; 非 vTaskSuspend)
+#endif
+    // —— 放行 light sleep(仅待机态): 配唤醒源 + GPIO 睡时保活 + WiFi 省电, 最后才开 light sleep ——
+#ifdef CONFIG_JOYINSIDE_LCD_CO5300_ENABLE
+    display_co5300_touch_set_lightsleep_wakeup(true);   // IO2 低电平唤醒 + 睡时保活(过 PM_SLP_DISABLE_GPIO)
+#endif
+    gpio_sleep_sel_dis(GPIO_NUM_8);         // IO8(5V EN)睡时保持运行时低电平, 免被 PM_SLP_DISABLE_GPIO 禁用致误开 5V
+    esp_wifi_set_ps(WIFI_PS_MAX_MODEM);     // 放行 light sleep + 按 listen_interval(见 wifi_manager, 10 beacon)醒来保 WiFi 连接; 比 MIN_MODEM 更省(PS_NONE 会持锁挡 light sleep)
+    esp_pm_config_t pm = { .max_freq_mhz = 240, .min_freq_mhz = 40, .light_sleep_enable = true };
+    esp_err_t r = esp_pm_configure(&pm);    // ★最后开 light sleep: 此后系统 idle 即进 light sleep
+    joyinside_log_info("enter light standby (WiFi kept, light sleep=%s)", esp_err_to_name(r));
+}
+
+/* 双击唤醒: 退出 light sleep 回全速正常态, 再开 US673 + 重连对话云 WS。屏幕已由触摸双击分支亮起。 */
+void app_exit_standby(void)
+{
+    // 先回全速/禁 light sleep, 免后续 5V/US673/点屏/I2C 操作被 light sleep 打断
+    esp_pm_config_t pm = { .max_freq_mhz = 240, .min_freq_mhz = 240, .light_sleep_enable = false };
+    esp_pm_configure(&pm);
+    esp_wifi_set_ps(WIFI_PS_NONE);           // modem 常开(正常/播书满速), 同时确保不再进 light sleep
+#ifdef CONFIG_JOYINSIDE_LCD_CO5300_ENABLE
+    display_co5300_touch_set_lightsleep_wakeup(false);
+    lvgl_app_pause(false);                   // 恢复 LVGL(触摸分支已置整屏重绘标志, 恢复后下一轮即重绘)
+#endif
+    // 恢复被挂起的收码任务(在开 US673 之前, cias_rx 才能接住 US673 上电后的上报)
+    cias_uart_rx_suspend(false);
+    uart_handler_rx_suspend(false);
+    timer_scheduler_pause(false);            // 恢复 device_timer 轮询
+    if (s_global_timer) joyinside_timer_reset(s_global_timer, 10*1000);   // 重新挂起 global_timer 10s 周期
+    board_dcdc_5v_enable(true);              // 先恢复 5V 供电, US673/SPK/MIC 才能工作
+    cias_us673_power_on();                   // 开 US673(释放深睡电平锁存后拉低=开机)
+    joyinside_cloud_connect();               // 异步重连对话云 WS
+    joyinside_iot_cloud_start();             // 重连 xcp/xiot 云(复刻开机路径, 内部先 disconnect 幂等)
+    joyinside_log_info("exit light standby (US673 on, WS+xcp reconnecting)");
+}
+
+#if CONFIG_FREERTOS_USE_TICKLESS_IDLE
+/* light sleep 唤醒回调(IDLE 上下文, 只能非阻塞): 仅 IO2(GPIO)唤醒时补发 touch 通知,
+ * 修 "light sleep 期间错过的下降沿不补触发 negedge ISR → 双击唤醒链断在第一环"(上次栽的坑)。
+ * tick/WiFi beacon 等其它唤醒源不打扰 touch, 避免频繁误唤醒 touch 任务空读 I2C。 */
+static esp_err_t light_sleep_exit_cb(int64_t sleep_time_us, void *arg)
+{
+    (void)sleep_time_us; (void)arg;
+#ifdef CONFIG_JOYINSIDE_LCD_CO5300_ENABLE
+    if (esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_GPIO)
+        display_co5300_touch_notify_wake();
+#endif
+    return ESP_OK;
+}
+#endif
+
 // 主板 5V DCDC 使能 (IO8, 高有效): 为下游 SPK/MIC/US673 供电。★ 用音频前必须先拉高。
 #define BOARD_DCDC_5V_EN_PIN  GPIO_NUM_8
 
@@ -1129,6 +1205,23 @@ void app_main(void)
     // 最先使能主板 5V DCDC (IO8), 为 SPK/MIC/US673 等下游电路供电
     board_dcdc_5v_enable(true);
 
+    // 启用 PM 框架(为待机 light sleep 铺路)。★正常态不降频/不睡: 全速 240MHz,
+    // 行为等同未开 PM, 保证 USB console / LCD 刷新 / 音频时序不受影响。
+    // light sleep 会全局立即生效且会 gate USB/扰乱 LCD, 故绝不能在正常态开;
+    // 仅待机态由 app_enter_standby 动态 esp_pm_configure(light_sleep_enable=true) 开启(后续步骤)。
+    esp_pm_config_t pm_cfg = {
+        .max_freq_mhz = 240,           // CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ
+        .min_freq_mhz = 240,           // 正常态不降频(=max), 待机态再降到 40 并允许 light sleep
+        .light_sleep_enable = false,
+    };
+    esp_err_t pm_ret = esp_pm_configure(&pm_cfg);
+    joyinside_log_info("esp_pm_configure: %s", esp_err_to_name(pm_ret));
+#if CONFIG_FREERTOS_USE_TICKLESS_IDLE
+    // 注册 light sleep 退出回调(全程注册, 正常态不睡故不触发): 唤醒时补 touch 通知
+    esp_pm_sleep_cbs_register_config_t ls_cbs = { .exit_cb = light_sleep_exit_cb, .exit_cb_prior = 0 };
+    esp_pm_light_sleep_register_cbs(&ls_cbs);
+#endif
+
     // 检查是否从deep-sleep唤醒(IO2)
     esp_sleep_wakeup_cause_t wakeup_reason = esp_sleep_get_wakeup_cause();
     joyinside_log_info("wakeup reason: %d", wakeup_reason);
@@ -1239,7 +1332,7 @@ void app_main(void)
 
     set_default_vol();
 
-    joyinside_timer_create("global_timer", 3000, global_timer, NULL);
+    s_global_timer = joyinside_timer_create("global_timer", 3000, global_timer, NULL);
 
     _global->chat_timer = joyinside_timer_create("chat_timer", 0, chat_timeout, NULL);
     if (!_global->chat_timer) {

@@ -49,6 +49,9 @@ typedef struct timer_task_node {
 
 void timer_scheduler_task(void *arg);
 
+/* 待机低功耗: 暂停(true)/恢复(false)调度任务的 500ms 轮询, 延长 light sleep。 */
+void timer_scheduler_pause(bool pause);
+
 timer_task_t *create_oneshot_task_delay(const char *name, uint32_t delay_seconds, timer_scheduler_callback timer_cb, void *user_data);
 
 timer_task_t *create_oneshot_task_timestamp(const char *name, uint32_t timestamp, timer_scheduler_callback timer_cb, void *user_data);

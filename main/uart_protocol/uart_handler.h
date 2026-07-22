@@ -59,6 +59,9 @@ bool uart_protocol_xmodem_send(uint16_t action_id, uint8_t *payload, uint16_t pa
 int uart_enter_xmodem_mode(char *fireware_path, size_t fireware_size);
 void uart_exit_xmodem_mode(void);
 
+/* 待机低功耗: 挂起(true)/恢复(false) UART1 + USB-JTAG 两个收码轮询任务, 延长 light sleep 睡眠窗口。 */
+void uart_handler_rx_suspend(bool suspend);
+
 #ifdef __cplusplus
 }
 #endif

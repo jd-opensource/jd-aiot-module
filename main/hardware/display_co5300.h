@@ -40,6 +40,14 @@ void display_co5300_touch_set_wakeup(void);
 /* 低功耗：把触摸 INT(IO2) 切回运行时下降沿中断脚（醒后/light-sleep 用）。 */
 void display_co5300_touch_set_interrupt(void);
 
+/* light sleep 唤醒源开关(IO2 电平唤醒)。因 CONFIG_PM_SLP_DISABLE_GPIO 睡时默认禁用所有 GPIO,
+ * 必须对 IO2 gpio_sleep_sel_dis 保活才能唤醒; GPIO 唤醒仅支持电平(双击拉低=低电平触发)。 */
+void display_co5300_touch_set_lightsleep_wakeup(bool en);
+
+/* 供 light sleep exit 回调调用: 补发一次 touch 任务通知。light sleep 期间双击拉低 IO2 唤醒了
+ * CPU, 但那个下降沿不会补触发 negedge ISR, touch 任务收不到通知 → 双击唤醒链断; 唤醒时补一发。 */
+void display_co5300_touch_notify_wake(void);
+
 #ifdef __cplusplus
 }
 #endif

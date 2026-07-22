@@ -49,6 +49,12 @@ void lvgl_app_start(esp_lcd_panel_handle_t panel, esp_lcd_panel_io_handle_t io,
  */
 void lvgl_app_request_refresh(void);
 
+/* 待机低功耗: 挂起(true)/恢复(false) LVGL 主任务, 熄屏待机期停掉 100ms 空跑循环以延长 light sleep。 */
+void lvgl_app_pause(bool pause);
+
+/* 注册"唤醒后整屏重绘完成"回调(消唤醒绿屏): 板级唤醒把亮度压0点屏盖住GRAM垃圾, 首帧画完由此回调恢复亮度。 */
+void lvgl_app_set_first_frame_cb(void (*cb)(void));
+
 /*
  * 设置面板是否就绪(已上电点亮)。板级在点屏完成后置 true、关屏断电前置 false。
  * 面板未就绪时 flush_cb 直接完成本次 flush 不推屏——既避免与关屏/复位序列并发访问面板,

@@ -1317,6 +1317,22 @@ static void cias_uart_rx_task(void *arg)
     free(rx_buf); vTaskDelete(NULL);
 }
 
+/* 待机低功耗: 挂起(true)/恢复(false) cias 的 rx + tx 两个任务。待机期 US673 已断电:
+ *   rx 每 10ms 空读超时、tx 每 50ms 空等队列超时, 都在把 CPU 从 light sleep 唤醒 → 挂起省电。
+ * 唤醒(恢复供电)前 resume, rx 才能接 US673 上报、tx 才能发配置帧。从 app_enter/exit_standby 调用。
+ * 挂起时任务阻塞在各自 read/queue(rx 仅握 UART2 rx_mux, 待机期无人再读该口; tx 阻塞在队列不持锁),
+ * 不死锁; resume 后自行重入循环。 */
+void cias_uart_rx_suspend(bool suspend)
+{
+    if (suspend) {
+        if (_g.rx_task) vTaskSuspend(_g.rx_task);
+        if (_g.tx_task) vTaskSuspend(_g.tx_task);
+    } else {
+        if (_g.tx_task) vTaskResume(_g.tx_task);   // 先恢复 tx: resume 后可能立即有配置帧要发
+        if (_g.rx_task) vTaskResume(_g.rx_task);
+    }
+}
+
 // 释放init分配的所有资源(信号量/队列/缓冲/UART驱动)。init失败和deinit共用。NULL检查+释放后置NULL, 可重复调用。
 static void cias_free_resources(void)
 {
