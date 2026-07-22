@@ -19,6 +19,7 @@
 #include "state.h"
 #include "xmodem_ota.h"
 #include "uart_factory.h"
+#include "cias_uart_codec.h"
 
 #define UART_PROTOCOL_DELAY_TIME        (1000)
 
@@ -384,7 +385,7 @@ void protocol_write_local_volume(uint8_t *data, uint16_t len, void *user_data)
         payload[0] = 1;
     } else {
         uint8_t vol = data[0];
-        joyinside_set_vol((int)vol);   // 原 cias_set_volume 不存flash, 改此接口持久化音量
+        joyinside_set_vol((int)vol);   // 持久化音量: 存flash + 下发US673
         protocol_prop_change_speaker_vol((int)vol);
     }
     uart_protocol_raw_send(PROTOCOL_CMD_VOLUME_SET_RSP, payload, 1);
@@ -669,6 +670,15 @@ protocol_read_ota_start_exit:
 }
 
 
+// US673 串口透传升级: 收到此命令即进入桥接(静音日志 + 原生USB<->UART2 裸字节双向转发),
+// PC 直接跑 CIAS OTA 协议烧 US673。桥接期无字节活动 ~30s 自动重启退出。
+void protocol_us673_passthrough(uint8_t *data, uint16_t len, void *user_data)
+{
+    (void)data; (void)len; (void)user_data;
+    cias_bridge_enter();
+}
+
+
 typedef void (*protocol_callback_t)(uint8_t *data, uint16_t len, void *user_data);
 
 typedef struct {
@@ -724,6 +734,9 @@ const static  protocol_msg_process_t protocol_msg_process_table[] = {
     {PROTOCOL_CMD_FACTORY_RAPID_TEST_CMD,   PROTOCOL_CMD_FACTORY_RAPID_TEST_CMD_RSP,NULL,                       uart_factory_rapid_test_cmd     },
     {PROTOCOL_CMD_FACTORY_AUDIO_TEST,       PROTOCOL_CMD_FACTORY_AUDIO_TEST_RSP,    NULL,                       uart_factory_audio_test         },
     {PROTOCOL_CMD_FACTORY_PLAY_PROMPT,      PROTOCOL_CMD_FACTORY_PLAY_PROMPT_RSP,   NULL,                       uart_factory_play_prompt        },
+
+    // US673 串口透传升级 (上位机经原生USB直连US673)
+    {PROTOCOL_CMD_US673_PASSTHROUGH,        PROTOCOL_CMD_US673_PASSTHROUGH_RSP,     NULL,                       protocol_us673_passthrough      },
 };
 
 

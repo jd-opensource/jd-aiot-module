@@ -27,6 +27,8 @@
 #include "esp_image_format.h"
 
 #include "esp_sleep.h"
+#include "esp_pm.h"
+#include "esp_wifi.h"
 #include "driver/gpio.h"
 
 #define _USE_MATH_DEFINES
@@ -52,6 +54,8 @@
 
 #include "battery.h"
 #include "cloud.h"
+#include "lvgl_app.h"
+#include "timer_scheduler.h"
 #include "dev_info.h"
 #include "timestamp_calc.h"
 
@@ -165,7 +169,9 @@ void set_chat_timer(bool value)
     }
 }
 
-void set_chat_status(bool chat) 
+extern int audio_book_stop(void);   // 有声书: 会话结束时停播
+
+void set_chat_status(bool chat)
 {
     if (!_global) {
         return;
@@ -174,6 +180,8 @@ void set_chat_status(bool chat)
     protocol_write_talk_status(chat ? UART_CHAT_START : UART_CHAT_OVER);
     if (chat) {
     } else {
+        //会话结束: 停播有声书
+        audio_book_stop();
         //半双工: 退出对话时清除上行抑制状态
         cias_hd_block_clear();
         //Clear the input data
@@ -188,8 +196,7 @@ void set_chat_status(bool chat)
 static void chat_timeout(joyinside_timer_t *timer, void *param)
 {
     if (get_chat_status()) {
-        // AI还在说话(US673正在播放云音频), 重置计时器等待播放完成
-        // 但显式退出(云端退出事件/MCU停止)必须立即退出, 不受此限制
+        // AI还在播放且非显式退出: 重置计时器等播放完成
         if (!_global->force_exit && cias_play_is_active()) {
             joyinside_log_info("chat timeout but AI is still playing, reset timer");
             joyinside_timer_reset(_global->chat_timer, CHAT_TIMEOUT);
@@ -263,14 +270,19 @@ static void flash_mount_init()
 }
 
 extern void joyinside_cloud_audio_send_start();
+extern void audio_book_on_wake(void);   // 有声书: 唤醒即停播并上报进度
 static void wake_up_process(int state, void *arg)
 {
+    //有声书: 播放中被唤醒 → 先快照续播断点, 再做各种 reset。★必须最先调用:
+    //  下面 app_audio_play_reset() 与 cias_play_reset_owner() 都会 cias_play_data_reset() 清空 ring 使 pending=0;
+    //  on_wake 靠 dl_pos - cias_play_pending_bytes() 现算真实播放位, 一旦 ring 被清空断点就退化成下载位,
+    //  跳过整段已缓冲未播内容(深缓冲下达 ~1.8MB, 表现"唤醒回来缓冲没了")。
+    audio_book_on_wake();
     //Clear the input data
     app_audio_record_reset();
     //Clear the output data
     app_audio_play_reset();
-    //唤醒即打断: 复位播放归属权, 否则上一段播放(提示音/云)被唤醒打断而US673没回0x020d时,
-    //play_owner会永久卡死, 之后云答复音频只缓存不下发, 表现为"用着用着没声音, 需重启"。
+    //唤醒即打断: 复位播放归属权(否则 play_owner 卡死, 后续云音频只缓存不下发)
     cias_play_reset_owner();
     //半双工: 唤醒(含答复中再喊唤醒词插话)立即解除上行抑制
     cias_hd_block_clear();
@@ -292,12 +304,12 @@ static void wake_up_process(int state, void *arg)
 
 wifi_and_joyinside_cloud_ready:
     if (get_chat_status()) {
+        // 唤醒即告知智能体"用户插话"(barge-in), 由智能体决定停/续书
         joyinside_cloud_chat_interrupt();
         app_audio_play_prompt_wav("file://v/d/I_here2.wav");
         set_chat_timer(true);
     } else {
-        // 仅热连接(WS已连上)时才直接发会话初始化; 冷连接(刚发起异步连接, 尚未连上)时这里发必失败(-1),
-        // 且 WS 真正连上时 joyinside_cloud_connected() 会补发, 故跳过, 避免无谓的 -1 报错。
+        // 仅热连接(WS已连上)才发会话初始化; 冷连接由 joyinside_cloud_connected() 补发
         if (joyinside_cloud_is_conneced()) {
             joyinside_cloud_chat_update();
         }
@@ -316,7 +328,7 @@ wifi_or_cloud_failed:
 
 void print_mem(char *msg)
 {
-#if 0
+#if 1
     joyinside_log_info("%s meminfo: INTERNAL free=%u largest=%u | DMA free=%u largest=%u | SPIRAM free=%u | stack_hwm=%u", msg,
             heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
             heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
@@ -355,10 +367,40 @@ void print_task(char *msg)
 
 #define GLOBAL_TIMER_RESET_SEC 10
 
+// 打印双核 CPU 空闲/占用%(基于 IDLE0/IDLE1 运行时占比, 依赖 CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS)。
+// ★复用 global_timer(每 10s)调用, 不单开任务; 跑在 esp_timer 派发任务(栈充裕)。malloc 走堆、printf ~ms/10s 可忽略。
+static void print_cpu_usage(void)
+{
+    static uint32_t last_idle0 = 0, last_idle1 = 0, last_total = 0;
+    UBaseType_t n = uxTaskGetNumberOfTasks();
+    TaskStatus_t *arr = (TaskStatus_t *)malloc(n * sizeof(TaskStatus_t));
+    if (!arr) return;
+    uint32_t total_rt = 0;
+    UBaseType_t got = uxTaskGetSystemState(arr, n, &total_rt);
+    uint32_t idle0 = 0, idle1 = 0;
+    for (UBaseType_t i = 0; i < got; i++) {
+        if (strcmp(arr[i].pcTaskName, "IDLE0") == 0)      idle0 = arr[i].ulRunTimeCounter;
+        else if (strcmp(arr[i].pcTaskName, "IDLE1") == 0) idle1 = arr[i].ulRunTimeCounter;
+    }
+    uint32_t dt  = total_rt - last_total;                     // 每核经过时间(uint32 模减处理回绕)
+    uint32_t di0 = idle0 - last_idle0, di1 = idle1 - last_idle1;
+    last_total = total_rt; last_idle0 = idle0; last_idle1 = idle1;
+    free(arr);
+    if (dt == 0) return;
+    int i0 = (int)((uint64_t)di0 * 100 / dt);                 // 核0空闲% = 核0 IDLE 运行时占本核经过时间
+    int i1 = (int)((uint64_t)di1 * 100 / dt);
+    if (i0 > 100) i0 = 100;
+    if (i1 > 100) i1 = 100;
+    joyinside_log_info("<CPU> core0 空闲%d%%/占用%d%% | core1 空闲%d%%/占用%d%%", i0, 100 - i0, i1, 100 - i1);
+}
+
+static joyinside_timer_t *s_global_timer;   // global_timer 句柄(待机期停掉它的 10s 周期唤醒, 唤醒时重挂)
+
 static void global_timer(joyinside_timer_t *timer, void *param)
 {
     print_mem("timer");
     print_task("timer");
+    print_cpu_usage();          // 双核 CPU 占用监控(复用本 10s 定时器, 不单开任务)
 
     req_notify_all(GLOBAL_TIMER_RESET_SEC);
     joyinside_timer_reset(timer, 10*1000);
@@ -673,37 +715,96 @@ static void joyinside_prepare_init(int event, void *params)
 #endif
 }
 
+// ---- joyinside WS 掉线自动重连(有界+退避) ----
+#define RECONNECT_MAX 5                 // 最多重试次数, 超过判网络真断→放弃(回落到"网络失败"提示音)
+static int _reconnect_attempts = 0;     // 已发起的重连次数(成功即清零)
+static bool _reconnecting = false;      // 正处于重连周期(掉线→重连中, 未成功也未放弃)
+static joyinside_timer_t *_reconnect_timer = NULL;
+
+extern int joyinside_cloud_connect();
+extern int joyinside_cloud_disconnect();
+
+// 供有声书查询: 重连进行中时 book 不因心跳发送失败而自我终止(交由重连决定命运)
+bool joyinside_reconnecting(void)
+{
+    return _reconnecting;
+}
+
+static void do_reconnect_cb(joyinside_timer_t *timer, void *param)
+{
+    (void)timer; (void)param;
+    // 若定时器触发前 WS 已连上: 清态收手, 不再 disconnect+connect(否则掐掉健康连接并自我 bounce)
+    if (joyinside_cloud_is_conneced()) {
+        _reconnect_attempts = 0;
+        _reconnecting = false;
+        return;
+    }
+    _reconnect_attempts++;
+    joyinside_log_info("joyinside reconnect attempt %d/%d", _reconnect_attempts, RECONNECT_MAX);
+    joyinside_cloud_disconnect();   // 先干净关闭上一条(幂等), 再重新 start
+    joyinside_cloud_connect();      // 异步: 成功→CONNECTED, 失败→ERROR/DISCONNECTED 再进 schedule_reconnect
+}
+
+// 掉线入口(ERROR/DISCONNECTED)统一调此: 退避重排重连, 超上限则放弃。多次事件只 reset 同一定时器(幂等)。
+static void schedule_reconnect(void)
+{
+    if (!get_chat_status()) {
+        return;   // 空闲(非会话)掉线不重连
+    }
+    if (_reconnect_attempts >= RECONNECT_MAX) {
+        // 网络真断: 放弃重连, 停会话/停书 + 提示音
+        joyinside_log_err("joyinside reconnect gave up after %d tries", _reconnect_attempts);
+        _reconnect_attempts = 0;
+        _reconnecting = false;
+        set_chat_status(false);
+        joyinside_timer_stop(_global->chat_timer);
+        app_audio_play_prompt_wav("file://v/d/wifi_connect_failed.wav");
+        return;
+    }
+    _reconnecting = true;   // 进入/维持重连周期
+    // 退避: 2s,4s,8s,16s,30s(封顶)
+    uint32_t backoff = 2000u << _reconnect_attempts;
+    if (backoff > 30000u) backoff = 30000u;
+    // 重连期间停 chat_timer, 免 15s 静默超时抢先终止会话
+    joyinside_timer_stop(_global->chat_timer);
+    if (!_reconnect_timer) {
+        _reconnect_timer = joyinside_timer_create("reconn", backoff, do_reconnect_cb, NULL);
+    } else {
+        joyinside_timer_reset(_reconnect_timer, backoff);
+    }
+    joyinside_log_info("joyinside schedule reconnect in %ums (attempt %d)", (unsigned)backoff, _reconnect_attempts);
+}
+
 static void joyinside_cloud_connected(int event, void *params)
 {
     //joyinside_cloud_audio_send_start();
     joyinside_log_info("joyinside cloud connected.");
+    // 重连成功: 清零重试计数, 恢复会话静默计时
+    _reconnect_attempts = 0;
+    _reconnecting = false;
+    if (_reconnect_timer) joyinside_timer_stop(_reconnect_timer);   // 停掉尚未触发的重连定时器, 防其 fire 后 bounce
+    if (get_chat_status() && _global->chat_timer) {
+        joyinside_timer_reset(_global->chat_timer, CHAT_TIMEOUT);
+    }
     joyinside_cloud_chat_update();
 }
 
 static void joyinside_cloud_disconnected(int event, void *params)
 {
     joyinside_cloud_disconnect();
-    // 断连即本轮云播放被中断: 复位播放状态机并清下行缓冲。否则连接在云播放中(PLAY_CLOUD)掉线时,
-    // 断连路径不收尾, _g.play 永久卡在非IDLE → cias_play_is_active() 恒真 → chat_timeout 每次都
-    // 只重置计时不退出 → chat_status 恒真 → 持续重连且永等不到新的0x020d复位, 表现为反复重连
-    // 无法自愈、需断电重启。仅在确有播放/缓存残留时清理, 空闲断连不向US673发多余STOP。
-    if (cias_play_is_active()) {
+    // 云TTS播放中掉线: 复位播放状态机+清下行缓冲(否则 play 卡非IDLE, 会话永不退出、反复重连)。
+    // ★ 有声书例外: book 任务未停(CDN 独立拉流、US673 照播), ring 缓存盖住重连间隙, 不动缓冲以无缝续播。
+    if (cias_play_is_active() && !cias_play_is_book()) {
         cias_play_data_reset();
         cias_send_play_data_end();
     }
-    if (get_chat_status()) {
-        joyinside_cloud_connect();
-    }
+    schedule_reconnect();
 }
 
 static void joyinside_cloud_connect_err(int event, void *paams)
 {
-    if ( get_chat_status() ) {
-        set_chat_status(false);
-        //reset_chat_timer();
-        joyinside_timer_stop(_global->chat_timer);
-        app_audio_play_prompt_wav("file://v/d/wifi_connect_failed.wav");
-    }
+    // 掉线出错: 交给 schedule_reconnect 退避重连, 连续失败才放弃
+    schedule_reconnect();
 }
 
 static void xiot_cloud_connected(int event, void *params)
@@ -732,6 +833,7 @@ static void system_reset(int event, void *params)
     joyinside_kv_del(JOYINSIDE_KV_PSK);
     joyinside_kv_del(JOYINSIDE_KV_JOYINSIDE_BOTID);
     joyinside_kv_del(JOYINSIDE_KV_DEV_VOL);
+    joyinside_kv_del(JOYINSIDE_KV_TIMER_CONFIG);   // 删定时器配置(恢复出厂需一并清)
 
     app_audio_play_prompt_wav("file://v/d/reset.wav");
     vTaskDelay(1500/portTICK_PERIOD_MS);
@@ -739,16 +841,10 @@ static void system_reset(int event, void *params)
 }
 
 /**
- * @brief 进入深度睡眠，由触摸 INT(IO2) 低电平唤醒。
- *
- * IO2 是触摸芯片的中断脚，归显示模块管理：唤醒脚的 RTC/ext1 配置统一放在
- * display_co5300_touch_set_wakeup() 一处，避免在多处重复维护同一段代码。
- * 本函数只负责：关 US673 → 关屏断电 → 配唤醒源 → 进睡眠。
- *
- * 注意：唤醒后芯片完全复位，从 app_main() 重新开始；IO2 会在 display_co5300_init()
- * 里自动从“唤醒脚”切回“下降沿中断脚”，无需在这里手动恢复。
+ * @brief 进入深度睡眠(触摸 INT IO2 低电平唤醒): 关 US673 → 关屏断电 → 配唤醒源 → 进睡眠。
+ * ★ 唤醒后芯片完全复位从 app_main() 重启; IO2 由 display_co5300_init() 切回下降沿中断脚。
  */
-void board_dcdc_5v_enable(bool on);   // 定义在本文件后面，这里前向声明供 enter_deep_sleep 调用
+void board_dcdc_5v_enable(bool on);   // 前向声明
 void enter_deep_sleep(void)
 {
     cias_us673_power_off();                 // 关 US673
@@ -756,12 +852,81 @@ void enter_deep_sleep(void)
     display_co5300_screen_off();            // 关显示+断 VBAT + 触摸进双击手势(深睡也双击唤醒)
     display_co5300_touch_set_wakeup();      // IO2 → ext1 低电平唤醒源（双击拉低 INT → 唤醒=复位重启）
 #endif
-    board_dcdc_5v_enable(false);            // 关 5V 升压(IO8)，升压芯片待机 <1uA(只喂外设/SPK，不影响 VCC/ESP32)
+    board_dcdc_5v_enable(false);            // 关 5V 升压(IO8)
     esp_deep_sleep_start();                 // 进入深度睡眠
 }
 
-// 主板 5V DCDC 使能 (原理图 SCH_ZYXM2604-01: ESP模组脚12 = IO8 = DCDC_5V_EN, 高有效)
-// 该 5V 为下游 (SPK 功放/MIC/US673 等) 供电, 必须在使用音频前拉高使能
+/* 熄屏浅待机(保 WiFi, 不深睡): sleep 按钮触发。断云WS+停书+关US673+关屏, WiFi/CPU 保活, 双击唤醒。
+ * 与 enter_deep_sleep 区别: 不断 WiFi、不复位, 唤醒走触摸双击手势(见 display_co5300 touch_read_and_report)。 */
+void app_enter_standby(void)
+{
+    audio_book_stop();                      // 先停有声书(独立CDN拉流+心跳), 免关US673后仍向其喂数据
+    joyinside_cloud_disconnect();           // 断对话云 WS(幂等)
+    joyinside_iot_cloud_disconnect();       // 断 xcp/xiot 云: 停 ping; 且断后 is_connected()=false, req_notify_all 不再发 0x0307
+    cias_us673_power_off();                  // 关 US673
+#ifdef CONFIG_JOYINSIDE_LCD_CO5300_ENABLE
+    display_co5300_screen_off();            // 关显示+断 VBAT + 触摸进双击手势(不设 ext1/不深睡)
+#endif
+    board_dcdc_5v_enable(false);            // 关 5V 升压(IO8, 给 SPK/MIC/US673 供电), 放最后(US673 已断)
+    // 挂起 3 个 UART/USB 收码轮询任务: 待机期它们每 10~20ms 空读超时把 CPU 从 light sleep 唤醒(实测 ~1148次/10s),
+    // 挂起后唤醒率骤降、睡眠窗口拉长(见下 light sleep 放行)。US673 已断电/WS 已断, 它们只在空读超时, 挂起安全。
+    cias_uart_rx_suspend(true);             // cias_rx(UART2 → US673)
+    uart_handler_rx_suspend(true);          // uart_recvive_task(UART1) + usj_cmd_rx(USB-JTAG)
+    timer_scheduler_pause(true);            // 停 device_timer 500ms 轮询(水杯待机不需要闹钟/定时)
+    if (s_global_timer) joyinside_timer_stop(s_global_timer);   // 停 global_timer 10s 周期唤醒(监控/属性上报, 待机无需)
+#ifdef CONFIG_JOYINSIDE_LCD_CO5300_ENABLE
+    lvgl_app_pause(true);                   // 协作式停 LVGL 100ms 空跑循环(已熄屏; 非 vTaskSuspend)
+#endif
+    // —— 放行 light sleep(仅待机态): 配唤醒源 + GPIO 睡时保活 + WiFi 省电, 最后才开 light sleep ——
+#ifdef CONFIG_JOYINSIDE_LCD_CO5300_ENABLE
+    display_co5300_touch_set_lightsleep_wakeup(true);   // IO2 低电平唤醒 + 睡时保活(过 PM_SLP_DISABLE_GPIO)
+#endif
+    gpio_sleep_sel_dis(GPIO_NUM_8);         // IO8(5V EN)睡时保持运行时低电平, 免被 PM_SLP_DISABLE_GPIO 禁用致误开 5V
+    esp_wifi_set_ps(WIFI_PS_MAX_MODEM);     // 放行 light sleep + 按 listen_interval(见 wifi_manager, 10 beacon)醒来保 WiFi 连接; 比 MIN_MODEM 更省(PS_NONE 会持锁挡 light sleep)
+    esp_pm_config_t pm = { .max_freq_mhz = 240, .min_freq_mhz = 40, .light_sleep_enable = true };
+    esp_err_t r = esp_pm_configure(&pm);    // ★最后开 light sleep: 此后系统 idle 即进 light sleep
+    joyinside_log_info("enter light standby (WiFi kept, light sleep=%s)", esp_err_to_name(r));
+}
+
+/* 双击唤醒: 退出 light sleep 回全速正常态, 再开 US673 + 重连对话云 WS。屏幕已由触摸双击分支亮起。 */
+void app_exit_standby(void)
+{
+    // 先回全速/禁 light sleep, 免后续 5V/US673/点屏/I2C 操作被 light sleep 打断
+    esp_pm_config_t pm = { .max_freq_mhz = 240, .min_freq_mhz = 240, .light_sleep_enable = false };
+    esp_pm_configure(&pm);
+    esp_wifi_set_ps(WIFI_PS_NONE);           // modem 常开(正常/播书满速), 同时确保不再进 light sleep
+#ifdef CONFIG_JOYINSIDE_LCD_CO5300_ENABLE
+    display_co5300_touch_set_lightsleep_wakeup(false);
+    lvgl_app_pause(false);                   // 恢复 LVGL(触摸分支已置整屏重绘标志, 恢复后下一轮即重绘)
+#endif
+    // 恢复被挂起的收码任务(在开 US673 之前, cias_rx 才能接住 US673 上电后的上报)
+    cias_uart_rx_suspend(false);
+    uart_handler_rx_suspend(false);
+    timer_scheduler_pause(false);            // 恢复 device_timer 轮询
+    if (s_global_timer) joyinside_timer_reset(s_global_timer, 10*1000);   // 重新挂起 global_timer 10s 周期
+    board_dcdc_5v_enable(true);              // 先恢复 5V 供电, US673/SPK/MIC 才能工作
+    cias_us673_power_on();                   // 开 US673(释放深睡电平锁存后拉低=开机)
+    joyinside_cloud_connect();               // 异步重连对话云 WS
+    joyinside_iot_cloud_start();             // 重连 xcp/xiot 云(复刻开机路径, 内部先 disconnect 幂等)
+    joyinside_log_info("exit light standby (US673 on, WS+xcp reconnecting)");
+}
+
+#if CONFIG_FREERTOS_USE_TICKLESS_IDLE
+/* light sleep 唤醒回调(IDLE 上下文, 只能非阻塞): 仅 IO2(GPIO)唤醒时补发 touch 通知,
+ * 修 "light sleep 期间错过的下降沿不补触发 negedge ISR → 双击唤醒链断在第一环"(上次栽的坑)。
+ * tick/WiFi beacon 等其它唤醒源不打扰 touch, 避免频繁误唤醒 touch 任务空读 I2C。 */
+static esp_err_t light_sleep_exit_cb(int64_t sleep_time_us, void *arg)
+{
+    (void)sleep_time_us; (void)arg;
+#ifdef CONFIG_JOYINSIDE_LCD_CO5300_ENABLE
+    if (esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_GPIO)
+        display_co5300_touch_notify_wake();
+#endif
+    return ESP_OK;
+}
+#endif
+
+// 主板 5V DCDC 使能 (IO8, 高有效): 为下游 SPK/MIC/US673 供电。★ 用音频前必须先拉高。
 #define BOARD_DCDC_5V_EN_PIN  GPIO_NUM_8
 
 void board_dcdc_5v_enable(bool on)
@@ -804,7 +969,7 @@ struct event_hander events[] = {
     {JOYINSIDE_EVENT_START_BLE,                 ble_config_start},              //开始启动ble server
     {JOYINSIDE_EVENT_STOP_BLE,                  ble_config_stop},               //停止BLE Server
     {JOYINSIDE_EVENT_REBOOT,                    system_reboot},                 //系统重启
-    {JOYINSIDE_EVENT_RESET,            system_reset},                  //设备重置
+    {JOYINSIDE_EVENT_RESET,                     system_reset},                  //设备重置
 
 };
 
@@ -898,6 +1063,11 @@ void *psram_malloc(size_t sz)
     return heap_caps_malloc(sz, MALLOC_CAP_SPIRAM);
 }
 
+// 有声书(joyinside_book.c)
+extern int  audio_book_play(void);
+extern int  audio_book_stop(void);
+extern void audio_book_on_wake(void);
+
 void joyinside_cloud_event(int state, void *usr_ptr)
 {
     switch (state)
@@ -937,8 +1107,7 @@ void joyinside_cloud_event(int state, void *usr_ptr)
     break;
     case JOYINSIDE_CLOUD_TTS_COMPLETE:
         if (get_chat_status()) {
-            // 标记云答复已全部下发(单/多轮都需要): 之后环形缓冲播空即发0x020c收尾结束播放;
-            // 在此之前若分段合成出现间隙欠载, 由CIAS层喂静音帧维持播放会话(防US673停拉取)。
+            // 标记云答复已全部下发: 环形缓冲播空即发0x020c收尾
             cias_cloud_tts_done();
         }
     break;
@@ -952,6 +1121,14 @@ void joyinside_cloud_event(int state, void *usr_ptr)
                 cias_hd_block_begin();
             }
         }
+        break;
+    case JOYINSIDE_CLOUD_BOOK_PLAY:
+        // 有声书开播(下行 AUDIO_BOOK_PLAY): 等串场词TTS播完后拉流播放正文, 并起心跳
+        audio_book_play();
+        break;
+    case JOYINSIDE_CLOUD_BOOK_STOP:
+        // 有声书停播(下行 AUDIO_BOOK_STOP): 中止播放并上报进度
+        audio_book_stop();
         break;
     default:
     break;
@@ -1028,13 +1205,30 @@ void app_main(void)
     // 最先使能主板 5V DCDC (IO8), 为 SPK/MIC/US673 等下游电路供电
     board_dcdc_5v_enable(true);
 
+    // 启用 PM 框架(为待机 light sleep 铺路)。★正常态不降频/不睡: 全速 240MHz,
+    // 行为等同未开 PM, 保证 USB console / LCD 刷新 / 音频时序不受影响。
+    // light sleep 会全局立即生效且会 gate USB/扰乱 LCD, 故绝不能在正常态开;
+    // 仅待机态由 app_enter_standby 动态 esp_pm_configure(light_sleep_enable=true) 开启(后续步骤)。
+    esp_pm_config_t pm_cfg = {
+        .max_freq_mhz = 240,           // CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ
+        .min_freq_mhz = 240,           // 正常态不降频(=max), 待机态再降到 40 并允许 light sleep
+        .light_sleep_enable = false,
+    };
+    esp_err_t pm_ret = esp_pm_configure(&pm_cfg);
+    joyinside_log_info("esp_pm_configure: %s", esp_err_to_name(pm_ret));
+#if CONFIG_FREERTOS_USE_TICKLESS_IDLE
+    // 注册 light sleep 退出回调(全程注册, 正常态不睡故不触发): 唤醒时补 touch 通知
+    esp_pm_sleep_cbs_register_config_t ls_cbs = { .exit_cb = light_sleep_exit_cb, .exit_cb_prior = 0 };
+    esp_pm_light_sleep_register_cbs(&ls_cbs);
+#endif
+
     // 检查是否从deep-sleep唤醒(IO2)
     esp_sleep_wakeup_cause_t wakeup_reason = esp_sleep_get_wakeup_cause();
     joyinside_log_info("wakeup reason: %d", wakeup_reason);
     if (wakeup_reason == ESP_SLEEP_WAKEUP_EXT1) {
         joyinside_log_info("Wakeup from deep sleep by touch IO2, power on US673");
         cias_us673_power_on();
-        // IO2 的 RTC hold 释放与“切回下降沿中断脚”由 display_co5300_init() 统一处理，这里不再重复
+        // IO2 的 RTC hold 释放/切回中断脚由 display_co5300_init() 处理
     }
 
     joyinside_log_info("Joyinside S3 model version: %s", FIRM_VERSION);
@@ -1122,8 +1316,6 @@ void app_main(void)
        
     }
     #endif
-
-    wifi_manager_init();
     joyinside_event_register(JOYINSIDE_WAKEUP_EVENT, wake_up_process, NULL);
     cias_uart_codec_init();
     ota_register_us673_ota(us673_ota_start);
@@ -1140,7 +1332,7 @@ void app_main(void)
 
     set_default_vol();
 
-    joyinside_timer_create("global_timer", 3000, global_timer, NULL);
+    s_global_timer = joyinside_timer_create("global_timer", 3000, global_timer, NULL);
 
     _global->chat_timer = joyinside_timer_create("chat_timer", 0, chat_timeout, NULL);
     if (!_global->chat_timer) {
@@ -1194,6 +1386,8 @@ void audio_enable(bool enable)
     if (_global) {
         _global->audio_enable = enable;
     }
+    // 关麦时抑制 US673 KWS 唤醒(有声书继续播), 开麦时恢复
+    cias_set_wake_enable(enable);
 }
 
 void audio_tts_enable(uint8_t enable)

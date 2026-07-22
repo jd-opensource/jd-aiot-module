@@ -1,6 +1,9 @@
 #ifndef __OTA_H__
 #define __OTA_H__
 
+#include <stdint.h>
+#include <stdbool.h>
+
 enum {
     OTA_STATE_INIT = 0,
     OTA_STATE_IN_PROGRESS,
@@ -23,6 +26,7 @@ enum {
 
 typedef void (*ota_cb_t)(void *usr_data, int ota_state, int result, int percent);
 void ota_start(const char *url, ota_cb_t cb, char *md5, void *usr_data);
+bool ota_is_running(void);   // OTA下载/写flash阶段进行中(不含US673 UART异步阶段,那阶段用us673_ota_is_running)
 
 // ---- US673 OTA 拼合固件header ----
 #define OTA_COMBINED_MAGIC      0x55673341
@@ -50,5 +54,15 @@ typedef struct {
 // US673 OTA串口升级(由外部实现注册)
 typedef void (*us673_ota_start_fn)(uint32_t mcu_size);
 void ota_register_us673_ota(us673_ota_start_fn fn);
+
+// us673_ota分区对齐写入共享helper(网络OTA与串口本地OTA复用同一实现):
+// 统一写入us673_ota分区, 4字节对齐累积 + 尾块0xFF补齐; 擦除按4K扇区惰性进行(顺序写入, 写到某扇区前才擦它),
+// 避免begin阶段一次性同步擦几MB长时间阻塞。
+// begin: 查找分区 + 校验容量 + 复位内部对齐/偏移/擦除状态(不擦除); 返回 0成功/1分区找不到/2固件超分区容量。
+// feed : 按内部偏移顺序4字节对齐写入(写入前自动惰性擦所在扇区); begin未成功或擦除失败时返回false。
+// flush: 尾块不足4字节时用0xFF补齐后写入。
+int us673_ota_recv_begin(uint32_t mcu_size);
+bool us673_ota_recv_feed(const uint8_t *buf, int len);
+void us673_ota_recv_flush(void);
 
 #endif

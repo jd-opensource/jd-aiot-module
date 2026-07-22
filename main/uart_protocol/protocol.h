@@ -141,6 +141,11 @@
 #define PROTOCOL_CMD_FACTORY_PLAY_PROMPT            (0x0F07)
 #define PROTOCOL_CMD_FACTORY_PLAY_PROMPT_RSP        (0x8F07)
 
+// US673 串口透传升级: ESP32收到此命令进入桥接(静音日志 + 原生USB<->UART2 裸转发), 上位机直接跑CIAS OTA烧US673。
+// 无payload。进入后靠桥接层"无字节活动~30s自动重启"退出(见 cias_bridge_enter)。
+#define PROTOCOL_CMD_US673_PASSTHROUGH              (0x0F0B)
+#define PROTOCOL_CMD_US673_PASSTHROUGH_RSP          (0x8F0B)
+
 
 void protocol_async_process(uint16_t action_id, uint8_t *payload, uint16_t payload_len, void *user_data);
 

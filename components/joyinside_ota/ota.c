@@ -8,7 +8,8 @@
 #include "freertos/task.h"
 #include "esp_heap_caps.h"
 
-#include "hal_http.h"
+#include "esp_http_client.h"   // 固件下载改用 esp-idf 官方 HTTP 客户端(替代自撸 hal_http, 提速去卡)
+#include "esp_crt_bundle.h"    // https OTA 的 TLS 证书校验用 IDF 内置证书 bundle
 #include "joyinside_log.h"
 #include "esp_ota_ops.h"
 #include "esp_partition.h"
@@ -47,6 +48,89 @@ static const esp_partition_t *_mcu_part;  // us673_ota分区
 static uint8_t _mcu_align_buf[4];         // MCU写入4字节对齐缓冲
 static int _mcu_align_used;               // 对齐缓冲已用字节数
 static int _mcu_aligned_off;              // 已对齐写入的flash偏移
+static uint32_t _mcu_erased_off;          // 已擦除到的偏移(4K对齐); 顺序写入时按扇区惰性擦
+
+// ---- us673_ota分区对齐写入共享helper (网络OTA与串口本地OTA复用, 声明见ota.h) ----
+int us673_ota_recv_begin(uint32_t mcu_size)
+{
+    _mcu_part = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_SPIFFS, "us673_ota");
+    _mcu_align_used = 0;
+    _mcu_aligned_off = 0;
+    _mcu_erased_off = 0;
+    if (!_mcu_part) {
+        joyinside_log_warn("us673_ota partition not found");
+        return 1;
+    }
+    joyinside_log_info("us673_ota partition: offset=0x%x size=0x%x", _mcu_part->address, _mcu_part->size);
+    if (mcu_size > _mcu_part->size) {
+        joyinside_log_err("us673 fw size(%u) > partition(%u)", (unsigned)mcu_size, (unsigned)_mcu_part->size);
+        _mcu_part = NULL;
+        return 2;
+    }
+    // 不在此处一次性擦除整块: 几 MB 同步擦会长时间阻塞本命令的 ack(设备繁忙/flash 争用时 wall-clock 可达数秒→
+    // 上位机 BEGIN 等待超时)。改为 feed/flush 时按 4K 扇区惰性擦(顺序写入, 写到某扇区前才擦它), 把擦除成本
+    // 摊到整个传输过程, 每帧只多几十 ms, 被逐帧 ack 节奏吸收。
+    return 0;
+}
+
+// 顺序写入时按需擦除: 确保偏移 off 所在的 4K 扇区已擦除(尚未擦到则逐扇区补擦)。
+static bool mcu_ensure_erased(uint32_t off)
+{
+    while (off >= _mcu_erased_off) {
+        esp_err_t err = esp_partition_erase_range(_mcu_part, _mcu_erased_off, 4096);
+        if (err != ESP_OK) {
+            joyinside_log_err("erase us673_ota sector at 0x%x fail", (unsigned)_mcu_erased_off);
+            return false;
+        }
+        _mcu_erased_off += 4096;
+    }
+    return true;
+}
+
+bool us673_ota_recv_feed(const uint8_t *buf, int len)
+{
+    if (!_mcu_part) {
+        return false;
+    }
+    // 累积数据到_mcu_align_buf, 满4字节才写入flash(esp_partition_write要求4字节对齐)
+    int src_offset = 0;
+    while (len > 0) {
+        int room = 4 - _mcu_align_used;
+        int fill = (len < room) ? len : room;
+        memcpy(_mcu_align_buf + _mcu_align_used, buf + src_offset, fill);
+        _mcu_align_used += fill;
+        src_offset += fill;
+        len -= fill;
+        if (_mcu_align_used == 4) {
+            if (!mcu_ensure_erased((uint32_t)_mcu_aligned_off)) {
+                return false;
+            }
+            esp_err_t err = esp_partition_write(_mcu_part, _mcu_aligned_off, _mcu_align_buf, 4);
+            if (err != ESP_OK) {
+                joyinside_log_err("esp_partition_write mcu offset(%d) fail", _mcu_aligned_off);
+            }
+            _mcu_aligned_off += 4;
+            _mcu_align_used = 0;
+        }
+    }
+    return true;
+}
+
+void us673_ota_recv_flush(void)
+{
+    if (!_mcu_part) {
+        return;
+    }
+    // 冲刷不足4字节的对齐缓冲残余, 用0xFF填充(flash擦除后本来就是0xFF)
+    if (_mcu_align_used > 0) {
+        memset(_mcu_align_buf + _mcu_align_used, 0xFF, 4 - _mcu_align_used);
+        mcu_ensure_erased((uint32_t)_mcu_aligned_off);
+        esp_partition_write(_mcu_part, _mcu_aligned_off, _mcu_align_buf, 4);
+        joyinside_log_info("MCU write flush: %d remaining bytes padded to 4", _mcu_align_used);
+        _mcu_aligned_off += 4;
+        _mcu_align_used = 0;
+    }
+}
 
 static int ota_recv_cb(void *param, unsigned char *buf, int len, int offset, int content_length)
 {
@@ -85,19 +169,11 @@ static int ota_recv_cb(void *param, unsigned char *buf, int len, int offset, int
                 if (_md5_initialized) {
                     mbedtls_md5_update(&_md5_ctx, _header_buf, OTA_COMBINED_HEADER_SIZE);
                 }
-                // 查找us673_ota分区
-                _mcu_part = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_SPIFFS, "us673_ota");
-                if (_mcu_part) {
-                    joyinside_log_info("us673_ota partition: offset=0x%x size=0x%x", _mcu_part->address, _mcu_part->size);
-                    // 擦除MCU分区(按4K扇区擦除mcu_size大小)
-                    int erase_size = ((_combined_hdr.mcu_size + 4095) / 4096) * 4096;
-                    esp_err_t err = esp_partition_erase_range(_mcu_part, 0, erase_size);
-                    if (err != ESP_OK) {
-                        joyinside_log_err("erase us673_ota partition fail");
-                        _mcu_part = NULL;  // 擦除失败则跳过MCU写入
-                    }
-                } else {
-                    joyinside_log_warn("us673_ota partition not found, MCU OTA skipped");
+                // 查找并擦除us673_ota分区(共享helper, 与串口本地OTA同一实现)
+                // 失败时_mcu_part置NULL, 后续MCU写入分支自动跳过
+                int r = us673_ota_recv_begin(_combined_hdr.mcu_size);
+                if (r != 0) {
+                    joyinside_log_warn("us673_ota unavailable(r=%d), MCU OTA skipped", r);
                 }
             } else {
                 // 不是拼合固件(老格式), 按纯ESP32 OTA处理
@@ -145,29 +221,12 @@ static int ota_recv_cb(void *param, unsigned char *buf, int len, int offset, int
                 _esp32_written += take;
                 buf_offset += take;
             } else if (_mcu_part && _mcu_written < (int)_combined_hdr.mcu_size) {
-                // 写MCU部分(esp_partition_write要求4字节对齐的offset和size)
-                // 累积数据到_mcu_align_buf, 满4字节才写入flash
+                // 写MCU部分(4字节对齐累积由共享helper处理)
                 int mcu_remain = _combined_hdr.mcu_size - _mcu_written;
                 int take = (remaining < mcu_remain) ? remaining : mcu_remain;
-                int src_offset = buf_offset;
-                while (take > 0) {
-                    int room = 4 - _mcu_align_used;
-                    int fill = (take < room) ? take : room;
-                    memcpy(_mcu_align_buf + _mcu_align_used, buf + src_offset, fill);
-                    _mcu_align_used += fill;
-                    src_offset += fill;
-                    take -= fill;
-                    if (_mcu_align_used == 4) {
-                        esp_err_t err = esp_partition_write(_mcu_part, _mcu_aligned_off, _mcu_align_buf, 4);
-                        if (err != ESP_OK) {
-                            joyinside_log_err("esp_partition_write mcu offset(%d) fail", _mcu_aligned_off);
-                        }
-                        _mcu_aligned_off += 4;
-                        _mcu_align_used = 0;
-                    }
-                }
-                _mcu_written += (remaining < mcu_remain) ? remaining : mcu_remain;
-                buf_offset += (remaining < mcu_remain) ? remaining : mcu_remain;
+                us673_ota_recv_feed(buf + buf_offset, take);
+                _mcu_written += take;
+                buf_offset += take;
             } else {
                 // 都写完了, 跳过剩余
                 buf_offset = len;
@@ -195,6 +254,60 @@ static int ota_recv_cb(void *param, unsigned char *buf, int len, int offset, int
     }
 
     return 0;
+}
+
+// esp-idf 官方 esp_http_client 流式下载(替代自撸 hal_http): range_start=0 整取(首次); >0 用 Range 断点续传。
+// 每读一块喂 ota_recv_cb(其内解析拼合头/写 esp_ota/累加 MD5)。返回 0=本段干净下完(EOF 数据完整);
+// <0 = 连接失败/读错误/回调中止(写失败 _err=1)。网络断由外层重试循环按 _download_size 续传。
+#define OTA_DL_READ_BUF   4096
+static int ota_http_download(const char *url, int range_start, void *param)
+{
+    esp_http_client_config_t cfg = {
+        .url               = url,
+        .timeout_ms        = 15000,                    // 与旧实现读超时对齐
+        .buffer_size       = OTA_DL_READ_BUF,
+        .crt_bundle_attach = esp_crt_bundle_attach,    // TLS 证书 bundle 校验 https
+        .keep_alive_enable = false,
+    };
+    esp_http_client_handle_t client = esp_http_client_init(&cfg);
+    if (!client) return -1;
+
+    char *buf = malloc(OTA_DL_READ_BUF);
+    int ret = -1;
+    if (!buf) goto cleanup;
+
+    if (range_start > 0) {
+        char range[40];
+        snprintf(range, sizeof(range), "bytes=%d-", range_start);
+        esp_http_client_set_header(client, "Range", range);
+    }
+    if (esp_http_client_open(client, 0) != ESP_OK) goto cleanup;
+
+    int64_t clen = esp_http_client_fetch_headers(client);
+    int status = esp_http_client_get_status_code(client);
+    if (status < 200 || status >= 300) { joyinside_log_err("ota http status=%d", status); goto cleanup; }
+    // 续传必须命中 206; 若服务端忽略 Range 从头发 200 会与已写字节错位, 判失败让外层放弃(避免刷入错位数据)。
+    if (range_start > 0 && status != 206) { joyinside_log_err("ota resume expected 206 got %d", status); goto cleanup; }
+    if (clen <= 0) { joyinside_log_err("ota no Content-Length (clen=%lld)", (long long)clen); goto cleanup; }
+
+    int cur = (range_start > 0) ? range_start : 0;
+    while (1) {
+        int r = esp_http_client_read(client, buf, OTA_DL_READ_BUF);
+        if (r < 0) goto cleanup;                       // 读错误/超时
+        if (r == 0) {                                  // 连接结束: 数据齐=下完; 否则=中途断开(外层续传)
+            ret = esp_http_client_is_complete_data_received(client) ? 0 : -1;
+            goto cleanup;
+        }
+        if (ota_recv_cb(param, (unsigned char *)buf, r, cur, (int)clen) != 0)
+            goto cleanup;                              // 回调中止(写失败): _err 已置, 外层不再重试
+        cur += r;
+    }
+
+cleanup:
+    free(buf);
+    esp_http_client_close(client);
+    esp_http_client_cleanup(client);
+    return ret;
 }
 
 static int verify_md5_checksum(void)
@@ -249,7 +362,7 @@ static void ota_thread(void *p)
     assert(err == ESP_OK);
 
     if (_url) {
-        ret = hal_http_download(_url, 0, -1, -1, ota_recv_cb, (void *)handle);
+        ret = ota_http_download(_url, 0, (void *)handle);
 
         int retry_cnt = 0;
         while (!_err && (ret != 0) && (_img_size > 0) && (_download_size < _img_size)) {
@@ -261,7 +374,7 @@ static void ota_thread(void *p)
 
             joyinside_log_err("ota fail, retry(%d) next 4000 ms interval", retry_cnt);
             vTaskDelay(pdMS_TO_TICKS(4000));
-            ret = hal_http_download(_url, 0, _download_size, _img_size, ota_recv_cb, (void *)handle);
+            ret = ota_http_download(_url, _download_size, (void *)handle);
         }
 
         if ((ret != 0) || (_err != 0)) {
@@ -310,15 +423,8 @@ static void ota_thread(void *p)
 
         // 如果有MCU固件, 启动US673串口升级
         if (_combined_hdr.magic == OTA_COMBINED_MAGIC && _combined_hdr.mcu_size > 0 && _us673_ota_fn) {
-            // 冲刷MCU写入残余(不足4字节的对齐缓冲)
-            if (_mcu_align_used > 0) {
-                // 用0xFF填充剩余字节, flash擦除后本来就是0xFF
-                memset(_mcu_align_buf + _mcu_align_used, 0xFF, 4 - _mcu_align_used);
-                esp_partition_write(_mcu_part, _mcu_aligned_off, _mcu_align_buf, 4);
-                joyinside_log_info("MCU write flush: %d remaining bytes padded to 4", _mcu_align_used);
-                _mcu_aligned_off += 4;
-                _mcu_align_used = 0;
-            }
+            // 冲刷MCU写入残余(不足4字节的对齐缓冲, 共享helper处理)
+            us673_ota_recv_flush();
             joyinside_log_info("Starting US673 UART OTA (mcu_size=%u)...", _combined_hdr.mcu_size);
             _us673_ota_fn(_combined_hdr.mcu_size);
         } else {
@@ -347,6 +453,13 @@ static void ota_thread(void *p)
     _url = NULL;
     _ota_thread = NULL;
     vTaskDelete(NULL);
+}
+
+// OTA 是否进行中(下载/写flash阶段)。注意: 仅覆盖 ESP32 下载阶段——US673 UART OTA 是异步 task,
+// 那阶段本函数已返回 false, 需配合 us673_ota_is_running() 才能覆盖整个组合 OTA 生命周期(见 cloud.c OTA 入口)。
+bool ota_is_running(void)
+{
+    return _ota_thread != NULL;
 }
 
 void ota_start(const char *url, ota_cb_t cb, char *md5, void *usr_data)

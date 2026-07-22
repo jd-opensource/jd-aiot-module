@@ -42,6 +42,8 @@ static void uart_factory_read_wifi_status_rsp(void);
 static void uart_factory_rapid_test_cmd_rsp(int rssi);
 
 
+extern void ble_stop();
+
 static void uart_factory_wifi_event_handler(void *arg, esp_event_base_t event_base, int32_t event_id, void *event_data)
 {
     joyinside_log_debug("uart_factory_wifi_event_handler process.");
@@ -82,6 +84,7 @@ static void uart_factory_wifi_event_handler(void *arg, esp_event_base_t event_ba
 void uart_factory_initialize(uint8_t *payload, uint16_t payload_len, void *user_data)
 {
     if (g_uart_factory_initialize == UART_FACTORY_DEINIT) {
+        ble_stop();
         wifi_manager_init();
         wifi_manager_stop();
         esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, &uart_factory_wifi_event_handler, user_data);
@@ -104,6 +107,7 @@ void uart_factory_wifi_info(uint8_t *payload, uint16_t payload_len, void *user_d
         uart_factory_write_wifi_info_rsp(1);
         return;
     }
+    ble_stop();
     wifi_manager_init();
     
     uint8_t ssid_len = payload[0];
@@ -199,6 +203,7 @@ void uart_factory_rapid_test_cmd(uint8_t *payload, uint16_t payload_len, void *u
         uart_factory_rapid_test_cmd_rsp(0);
         return;
     }
+    ble_stop();
     wifi_manager_init();
     
     memset(ssid, 0, sizeof(ssid));

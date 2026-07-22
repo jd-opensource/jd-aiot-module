@@ -17,6 +17,7 @@
 #include "ota_message.h"
 #include "dev_info.h"
 #include "ota.h"
+#include "cias_ota.h"   // us673_ota_is_running: US673 UART 异步升级阶段判定
 #include "joyinside_event.h"
 #include "state.h"
 #include "protocol.h"
@@ -364,7 +365,14 @@ static void _action_out(void *client, const char *id, xiot_query_action_params_t
                 result[i].description = "OK";
 
                 if (strcasecmp(ota_param.type, AC_PIID_FIRMWARE_TYPE_MODEL_STRING) == 0) {
-                    ota_start(ota_param.url, cloud_ota_state_report, ota_param.md5, NULL);
+                    // 防重入: 组合固件 OTA 分 ESP32 下载(ota_is_running) + US673 UART 异步升级(us673_ota_is_running)两阶段, 任一阶段在进行就拒绝新 OTA。
+                    if (ota_is_running() || us673_ota_is_running()) {
+                        joyinside_log_warn("OTA already in progress, reject duplicate OTA action");
+                        result[i].status = -1;
+                        result[i].description = "ota busy";
+                    } else {
+                        ota_start(ota_param.url, cloud_ota_state_report, ota_param.md5, NULL);
+                    }
                 } else {
                     char file_path[XMODEM_OTA_FIREWARE_NAME_MAX_LEN] = {0};
                     snprintf(file_path, sizeof(file_path), "%s/%s.bin", DOWNLOAD_FILE_PATH, ota_param.version);

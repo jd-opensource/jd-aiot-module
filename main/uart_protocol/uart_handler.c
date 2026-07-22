@@ -22,6 +22,7 @@
 #include "cloud.h"
 #include "ota.h"
 #include "ota_message.h"
+#include "cias_uart_codec.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/semphr.h"
@@ -71,6 +72,11 @@ typedef struct {
 }uart_t;
 
 uart_t *_g_uart = NULL;
+
+// 待机低功耗: 保存两个 UART/USB 收码任务句柄, 供 uart_handler_rx_suspend() 挂起/恢复。
+// 待机期这俩任务只是每 20ms 空读超时(无数据)却把 CPU 从 light sleep 唤醒, 挂起以延长睡眠窗口。
+static TaskHandle_t s_uart_rx_task = NULL;    // uart_recvive_task(UART1 AT 协议)
+static TaskHandle_t s_usj_rx_task  = NULL;    // usj_cmd_recv_task(USB-Serial-JTAG 命令)
 
 static bool uart_claim_pending_rsp(uint16_t action_id, uart_cmd_t *cmd_out)
 {
@@ -202,8 +208,7 @@ bool uart_protocol_send(uint16_t action_id, uint16_t rsp_action_id, uint8_t *pay
 
 static bool uart_send_frame(uart_cmd_t *cmd)
 {
-    // 帧 = 8字节头 + payload(最大PROTOCOL_PAYLOAD_MAX_SZIE) + 1字节校验, 需 > payload上限,
-    // 否则payload接近512时溢出此栈缓冲(原frame[512]在payload>=505时越界9字节)。
+    // 帧 = 8字节头 + payload(最大PROTOCOL_PAYLOAD_MAX_SZIE) + 1字节校验; 缓冲须 > payload上限, 否则栈溢出
     uint8_t frame[PROTOCOL_PAYLOAD_MAX_SZIE + 16] = {0};
     int idx = 0;
 
@@ -688,9 +693,7 @@ void uart_recvive_task(void *pvParameters)
 }
 
 // ── USB-Serial-JTAG 命令接收 ─────────────────────────────────────────────
-// 让电脑经原生USB(303A, 同时也是log输出口)直接发协议命令, 免再接UART1串口板。
-// 收到的字节走与UART1完全相同的组帧+分发(on_frame_received); 用独立缓冲, 不与UART1流混。
-// 回复照旧经 uart_protocol_raw_send 从 UART1 出(可从 log 看), 本任务只负责"收命令"。
+// 电脑经原生USB(303A)直接发协议命令: 走与UART1相同的组帧+分发(on_frame_received), 用独立缓冲; 回复仍从UART1出。
 static void usj_cmd_recv_task(void *arg)
 {
     (void)arg;
@@ -706,9 +709,24 @@ static void usj_cmd_recv_task(void *arg)
     }
     buffer_init(&usj_buf);
     joyinside_log_info("USB-Serial-JTAG command receiver started");
+    uint32_t stale_ticks = 0;   // 缓冲有残留但持续无新字节的计数 (20ms/tick)
     while (1) {
         int len = usb_serial_jtag_read_bytes(rd, 256, pdMS_TO_TICKS(20));
-        if (len <= 0) continue;
+        // US673 串口透传: 桥接期 PC 下发的原生USB字节不按AT组帧, 裸转发给US673(UART2)。
+        if (cias_bridge_active()) {
+            if (len > 0) cias_bridge_forward_to_us673(rd, len);
+            continue;
+        }
+        if (len <= 0) {
+            // 缓冲有半截帧且持续无新字节(~1.5s): 判为中止传输的残留, 冲刷重同步(否则半截帧永久卡住组帧)。
+            if (buffer_data_length(&usj_buf) > 0 && ++stale_ticks >= 75) {   // ~1.5s 无新字节
+                joyinside_log_warn("USJ stale partial frame, flush & resync");
+                buffer_init(&usj_buf);
+                stale_ticks = 0;
+            }
+            continue;
+        }
+        stale_ticks = 0;
         buffer_append(&usj_buf, rd, len);
         uint16_t packet_len = 0;
         while (find_complete_packet(&usj_buf, &packet_len) == 0) {
@@ -751,17 +769,33 @@ void uart_handler(void)
         return ;
     }
 
-    xTaskCreate(uart_recvive_task, "uart_recvive_task", 1024*8, NULL, 2, NULL);
+    xTaskCreate(uart_recvive_task, "uart_recvive_task", 1024*8, NULL, 2, &s_uart_rx_task);
     //xTaskCreate(uart_send_task, "uart_send_task", 6*1024, NULL, 2, &_g_uart->send_task_handle);
     xTaskCreatePinnedToCoreWithCaps(uart_send_task, "uart_s",
              6 * 1024, NULL, 2, NULL, tskNO_AFFINITY, MALLOC_CAP_SPIRAM);
 
-    // 安装 USB-Serial-JTAG 驱动并起命令接收任务: 允许电脑经原生USB(303A)直接发协议命令, 免接UART1。
-    // 该口同时是次console(log输出), 装驱动后如日志异常再考虑走 vfs_use_driver / 改主console。
+    // 安装 USB-Serial-JTAG 驱动并起命令接收任务: 电脑经原生USB(303A)直接发协议命令, 免接UART1。
     usb_serial_jtag_driver_config_t usj_cfg = USB_SERIAL_JTAG_DRIVER_CONFIG_DEFAULT();
+    // RX缓冲调大到2048B: 默认256B装不下US673烧录DATA整帧(493B), 半截帧会卡死组帧(只影响输入缓冲)。
+    usj_cfg.rx_buffer_size = 2048;
     if (usb_serial_jtag_driver_install(&usj_cfg) == ESP_OK) {
-        xTaskCreate(usj_cmd_recv_task, "usj_cmd_rx", 1024*6, NULL, 2, NULL);
+        xTaskCreate(usj_cmd_recv_task, "usj_cmd_rx", 1024*6, NULL, 2, &s_usj_rx_task);
     } else {
         joyinside_log_err("usb_serial_jtag driver install failed");
+    }
+}
+
+/* 待机低功耗: 挂起/恢复 UART1 + USB-JTAG 两个收码任务。
+ * 待机期它俩每 20ms 空读超时把 CPU 从 light sleep 唤醒; 挂起后唤醒率骤降、睡眠窗口拉长。
+ * 从 app_enter/exit_standby 调用。suspend 时任务或阻塞在各自 read 里(此刻只握驱动 rx_mux,
+ * 待机期无人再读这两个口, 不会死锁), FreeRTOS 支持挂起阻塞态任务, resume 后自行重入循环。 */
+void uart_handler_rx_suspend(bool suspend)
+{
+    if (suspend) {
+        if (s_uart_rx_task) vTaskSuspend(s_uart_rx_task);
+        if (s_usj_rx_task)  vTaskSuspend(s_usj_rx_task);
+    } else {
+        if (s_uart_rx_task) vTaskResume(s_uart_rx_task);
+        if (s_usj_rx_task)  vTaskResume(s_usj_rx_task);
     }
 }

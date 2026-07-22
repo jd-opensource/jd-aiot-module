@@ -87,8 +87,12 @@ _write_u32le() {
 }
 
 # ---- 拼合OTA固件: 4K header + ESP32 app + US673固件 ----
-US673_FW_PATTERN="us673a6*_byle_ota.bin"
-US673_FW_FILE=$(ls ${US673_FW_PATTERN} 2>/dev/null | head -1)
+# 注意: US673 构建产物前缀是大写 US673A6, 而 bash glob 默认区分大小写 → 用 nocaseglob 兼容大小写;
+# 用 ls -t 取"最新修改"的一份, 避免同目录残留旧日期版本被按名字排序选中(head -1)。
+US673_FW_PATTERN="US673A6*_byle_ota.bin"
+shopt -s nocaseglob
+US673_FW_FILE=$(ls -t ${US673_FW_PATTERN} 2>/dev/null | head -1)
+shopt -u nocaseglob
 if [ -n "$US673_FW_FILE" ] && [ -f "$US673_FW_FILE" ]; then
     ESP32_SIZE=$(wc -c < "${_b_app}")
     MCU_SIZE=$(wc -c < "${US673_FW_FILE}")

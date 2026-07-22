@@ -1,6 +1,7 @@
 #include "hal_tcp.h"
 #include "hal_tls.h"
 #include "hal_log.h"
+#include "esp_heap_caps.h"   // 诊断: 握手失败时打内部堆水位/最大连续块, 判是否内存/碎片所致
 #include <stdlib.h>
 #include <string.h>
 #include <errno.h>
@@ -180,6 +181,12 @@ void *hal_tls_connect(const tls_param_t *tls_param, const char *host, int port, 
     while ((ret = mbedtls_ssl_handshake(&(tls_ctx->ssl))) != 0) {
         if (ret != MBEDTLS_ERR_SSL_WANT_READ && ret != MBEDTLS_ERR_SSL_WANT_WRITE) {
             hal_log_err("mbedtls_ssl_handshake failed returned 0x%04x", ret < 0 ? -ret : ret);
+            // 诊断: 握手失败瞬间内部堆水位。0x6800=SSL_TIMEOUT(超时非内存); 若此处 free/largest 仍充裕
+            //   => 排除"内存/碎片", 坐实是拥塞/线程饥饿导致握手读超时。
+            hal_log_err("<HEAP> at handshake fail: int free=%u min=%u largest=%u",
+                (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
+                (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
             if (ret == MBEDTLS_ERR_X509_CERT_VERIFY_FAILED) {
                 hal_log_err("Unable to verify the server's certificate");
             }

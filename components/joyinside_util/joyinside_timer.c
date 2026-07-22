@@ -160,24 +160,48 @@ static int timer_cmp(joyinside_timer_t *t1, joyinside_timer_t *t2)
     return -1;
 }
 
+// ============================================================================
+// 链表操作的内部 helper —— 调用方必须已持 global_timer->mutex。
+//
+// 为何存在: start/stop/reset 原先把"判断在不在链表(prev!=NULL) + DL_DELETE/DL_INSERT +
+// prev/next 清零"拆成锁外判断 + 锁内单步 + 锁外清指针三段, 非原子。多个上下文(WS 任务 /
+// esp_timer 任务 / event 任务)并发操作同一节点(如 chat_timer 被 set_chat_timer 高频 reset)时,
+// 会出现"双重 DL_DELETE 用陈旧 prev/next 缝错邻居" → 链表自指/悬挂 → global_timer_callback 的
+// DL_FOREACH 成环(看门狗复位)或解引用崩溃。因这条链表全系统共用(chat_timer/重连等), 一坏全崩。
+// 修法: 把整个"删+插+清指针"收进同一把锁, 做成原子。mutex 不可重入, 故抽出这两个不加锁的 helper
+// 供三个公有函数在最外层锁一次后复用, 避免嵌套上锁死锁。
+// ============================================================================
+
+// 若节点在链表中(utlist DL 语义: 在链表则 prev 必非 NULL, 摘除/新建则为 NULL)则摘除并清指针。幂等。
+static void timer_remove_locked(joyinside_timer_t *timer)
+{
+    if (global_timer->head && timer->prev != NULL) {
+        DL_DELETE(global_timer->head, timer);
+        timer->prev = timer->next = NULL;
+    }
+}
+
+// 按到期时间有序插入。调用前该节点必须不在链表中(prev/next 会被重置)。
+static void timer_insert_locked(joyinside_timer_t *timer, uint64_t delay_ms)
+{
+    timer->at = joyinside_get_tick_ms() + delay_ms;
+    timer->prev = NULL;
+    timer->next = NULL;
+    DL_INSERT_INORDER(global_timer->head, timer, timer_cmp);
+}
+
 int joyinside_timer_start(joyinside_timer_t *timer, uint64_t delay_ms)
 {
     if (!timer) {
         return JOYINSIDE_ERR_INVALID_ARG;
     }
-
-    timer->at = joyinside_get_tick_ms() + delay_ms;
-    timer->prev = NULL;
-    timer->next = NULL;
-
     joyinside_mutex_lock(global_timer->mutex);
-    DL_INSERT_INORDER((global_timer->head), timer, timer_cmp);
+    timer_insert_locked(timer, delay_ms);
     joyinside_mutex_unlock(global_timer->mutex);
-
-    if (global_timer->head == timer) {
-        return timer_update();
-    }
-    return JOYINSIDE_OK;
+    // 重新编程底层 esp_timer 到当前最早到期节点。始终调用(即便本节点非最早): 只是按 head->at
+    // 重新武装同一截止时间, 无害, 换来不必追踪"head 是否变化"的易错逻辑。timer_update 只读 head +
+    // 操作 esp_timer(其回调在无 esp_timer 锁时才跑), 放锁后调用不会与本锁死锁。
+    return timer_update();
 }
 
 int joyinside_timer_stop(joyinside_timer_t *timer)
@@ -185,24 +209,10 @@ int joyinside_timer_stop(joyinside_timer_t *timer)
     if (!timer) {
         return JOYINSIDE_ERR_INVALID_ARG;
     }
-    
-    int update = 0;
-    int ret = 0;
-    if (timer == global_timer->head) {
-        update = 1;
-    }
-    if (global_timer->head && timer->prev != NULL) {
-        joyinside_mutex_lock(global_timer->mutex);
-        DL_DELETE(global_timer->head, timer);
-        joyinside_mutex_unlock(global_timer->mutex);
-        timer->prev = timer->next = NULL;
-    }
-
-    if (update) {
-        joyinside_log_verbose(">>>> timer stop updata...");
-        ret = timer_update();
-    }
-    return ret;
+    joyinside_mutex_lock(global_timer->mutex);
+    timer_remove_locked(timer);
+    joyinside_mutex_unlock(global_timer->mutex);
+    return timer_update();
 }
 
 int joyinside_timer_reset(joyinside_timer_t *timer, uint64_t delay_ms)
@@ -211,38 +221,14 @@ int joyinside_timer_reset(joyinside_timer_t *timer, uint64_t delay_ms)
         joyinside_log_err("Timer reset params invaled");
         return JOYINSIDE_ERR_INVALID_ARG;
     }
-    
-    int update = 0, ret = 0;
-    if (timer == global_timer->head) {
-        update = 1;
-    }
-    
-    if (global_timer->head && timer->prev != NULL) {
-        joyinside_mutex_lock(global_timer->mutex);
-        DL_DELETE(global_timer->head, timer);
-        joyinside_mutex_unlock(global_timer->mutex);
-        timer->prev = timer->next = NULL;
-    }   
-
-    if (delay_ms <= 0) {
-        timer->at = joyinside_get_tick_ms();
-        joyinside_mutex_lock(global_timer->mutex);
-        DL_INSERT_INORDER(global_timer->head, timer, timer_cmp);
-        joyinside_mutex_unlock(global_timer->mutex);
-        update = 1;
-    } else {
-        ret = joyinside_timer_start(timer, delay_ms);
-        if (timer == global_timer->head) {
-            update = 0;
-        }
-    }
-    if (!ret && update) {
-        ret = timer_update();
-    }
-    //joyinside_mutex_unlock(global_timer->mutex);
-    //joyinside_timer_debug_check();
-    return ret;
+    // ★原子 remove+insert: 整段在同一把锁内, 关闭并发 reset 同一节点损坏共享链表的竞态(评审P2/HIGH-1)。
+    joyinside_mutex_lock(global_timer->mutex);
+    timer_remove_locked(timer);
+    timer_insert_locked(timer, delay_ms > 0 ? delay_ms : 0);
+    joyinside_mutex_unlock(global_timer->mutex);
+    return timer_update();
 }
+
 
 joyinside_timer_t *joyinside_timer_create(char *name,
         uint64_t delay_ms, joyinside_timer_timeout_fn fn, void *params)

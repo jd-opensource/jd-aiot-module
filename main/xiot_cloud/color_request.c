@@ -5,7 +5,7 @@
 #include "joyinside_log.h"
 #include "joyinside_err.h"
 
-#include "hal_http.h"
+#include "http_util.h"
 
 #include "joyinside_time.h"
 
@@ -242,7 +242,7 @@ joyinside_err_t color_request(color_params_t *params)
     memset(url, 0x00, URL_SIZE_MAX);
     IOT_COLOR_API_URL(url, URL_SIZE_MAX, params->url, timestamp_str, sign);
     const char *headers = "Content-Type: application/json;charset=UTF-8\r\n";
-    ret = hal_http_post(url, 0, headers, params->post_body, strlen(params->post_body), color_recv_cb, (void *)params);
+    ret = http_util_post(url, headers, params->post_body, strlen(params->post_body), color_recv_cb, (void *)params);
     if (ret != 0) {
         ret = JOYINSIDE_ERR_FAIL;
     } else {

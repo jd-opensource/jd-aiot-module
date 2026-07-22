@@ -66,6 +66,9 @@ int get_info_by_key(char *key, char *buf, int len)
     ret = joyinside_kv_get(key, _tmp, &g_len);
     if ( ret == JOYINSIDE_OK) {        
         memcpy(buf, _tmp, g_len);
+        // 只在缓冲有余量时补 \0: 字符串读(缓冲远大于值, 如 appid 读进 1024)补终止符, 修 %s 读越界乱码;
+        // 定长二进制读(缓冲刚好装满, 如 int pid/vol、PSK 密钥)g_len==len 时不补/不截断, 原样保留 —— 否则污染凭据致 XCP 认证失败。
+        if (g_len < len) buf[g_len] = '\0';
     } else {
         //joyinside_log_warn("get %s from nvs error: %d.", key, ret);
     }

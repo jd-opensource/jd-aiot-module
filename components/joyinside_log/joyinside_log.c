@@ -95,7 +95,7 @@ void joyinside_log_printf(int level, const char *fmt, ...)
         return;
     }
 
-    #define LOG_BUF_SIZE 256
+    #define LOG_BUF_SIZE 512
     char buf[LOG_BUF_SIZE] = {0x00};
 
     int b_len = 0;

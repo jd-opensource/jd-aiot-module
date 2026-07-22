@@ -140,6 +140,12 @@ joyinside_err_t wifi_manager_init(void)
  
     ESP_ERROR_CHECK(esp_wifi_start());
 
+    // 关闭 WiFi 省电(默认 WIFI_PS_MIN_MODEM: modem 周期休眠, AP 按 beacon 间隔攒包批量投递 →
+    // 吞吐被腰斩且投递有间隙, 表现为"HTTPS 下载仅几十KB/s + esp_tls read errno=11 读超时", 而同网 PC 秒下)。
+    // 有声书流式拉取要求持续高吞吐, 故设 WIFI_PS_NONE(modem 常开)换满速。代价: 常开耗电略增,
+    // 本设备使用期一直连云/播放, 可接受; 深睡/关机由 US673 电源控制, 不受此影响。
+    ESP_ERROR_CHECK(esp_wifi_set_ps(WIFI_PS_NONE));
+
     uint8_t mac[6];
     esp_err_t err = esp_wifi_get_mac(WIFI_IF_STA, mac); // 或者使用 WIFI_IF_AP 获取AP接口的MAC地址
     if (err == ESP_OK) {
@@ -207,6 +213,11 @@ joyinside_err_t wifi_manager_connect(const char *ssid, const char *psk)
     wifi_config.sta.threshold.authmode = 4; // WIFI_AUTH_WPA_WPA2_PSK;
     wifi_config.sta.sae_pwe_h2e = 3; //WPA3_SAE_PWE_BOTH;
     memset(wifi_config.sta.sae_h2e_identifier, 0x00, sizeof(wifi_config.sta.sae_h2e_identifier));
+    // 浅待机低功耗: 关联时把 listen_interval 报给 AP(单位=beacon 间隔), 待机切 WIFI_PS_MAX_MODEM 后
+    // STA 每 10 个 beacon 才醒一次听下行(vs MIN_MODEM 每 DTIM 都醒), 大幅减少 WiFi 唤醒→省电。
+    // 正常运行是 PS_NONE(modem 常开), 此值不生效, 故对正常吞吐无影响。待机期已断所有云, 无下行延迟顾虑。
+    // 注意: 太大有被 AP 判失联踢下线风险, 10 一般安全; 若个别路由踢线可回调到 3~5。
+    wifi_config.sta.listen_interval = 10;
     if (esp_wifi_set_config(WIFI_IF_STA, &wifi_config) == ESP_OK) {
         ret = esp_wifi_connect();
         if (ret != ESP_OK) {

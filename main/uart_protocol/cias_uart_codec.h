@@ -15,6 +15,11 @@
 #define ENCODE_DATA_MAX_LEN     256         // 上行opus编码包最大长度
 #define PLAY_DATA_MAX_LEN       1024        // 下行mp3播放包最大长度
 
+// 下行播放环形缓冲(PSRAM)容量。★这是"缓冲深度"的唯一数据源: 改这里, 反压高水位与 EOF 排空等待
+//   都会自动跟着适配(见 joyinside_book.c 的 BOOK_RING_HIGH_WATER / BOOK_DRAIN_WAIT_MS 从此派生)。
+//   想挤内存就把它调小(如 1*1024*1024), 无需再改别处。
+#define PLAY_RING_BUF_SIZE      (2 * 1024 * 1024)
+
 // 帧结构(16字节帧头 + N字节数据), 小端序
 #pragma pack(1)
 typedef struct {
@@ -71,6 +76,7 @@ typedef enum {
 #define BYLE_CODEC_SET_ENC_TYPE                    0x011D
 #define BYLE_CODEC_SET_DEC_TYPE                    0x011E
 #define BYLE_CODEC_GET_DEC_ENC_TYPE                0x011F
+#define BYLE_CODEC_SET_WAKE_ENABLE                 0x0121  // 唤醒使能: 0=关麦抑制唤醒(US673不打断当前播放/不录音/不上报) 1=正常唤醒
 
 // 网络播放命令
 #define BYLE_CODEC_NET_PLAY_START_CODEC            0x0201
@@ -135,11 +141,22 @@ typedef enum {
 void cias_uart_codec_init(void);
 void cias_uart_codec_deinit(void);
 
+// ── US673 串口透传(本地烧录桥接) ───────────────────────────────────────────
+// 进入桥接: 静音日志 + 让 RX 任务把 UART2 收到的字节裸转发到原生USB(PC), usj 任务把 PC 字节裸写
+// UART2, 上位机直接跑 CIAS OTA 协议烧 US673。由 protocol 0x0F0B 触发。进入后只能靠"桥接期无字节
+// 活动 ~30s 自动 esp_restart"退出(烧完US673自重启后静默、或中途关工具, 都靠此恢复正常运行)。
+void cias_bridge_enter(void);
+bool cias_bridge_active(void);
+// usj 命令任务在桥接期把 PC 下发的原生USB字节裸转发到 US673(UART2), 并刷新活动时间。
+void cias_bridge_forward_to_us673(const uint8_t *data, int len);
+
 // 发送CIAS帧
 void cias_message_send(uint16_t cmd, cias_fill_type_t type, int len, const uint8_t *buf);
 
 // 发送mp3数据给US673播放(WS下行数据入ring buf)
 void cias_send_play_data(const uint8_t *data, int len);
+// 有声书专用发送: 唤醒/停播后(is_book清零)自动丢弃残留, 防"流中间"数据喂US673致error_hex_data=52杂音
+void cias_send_book_data(const uint8_t *data, int len);
 // 通知US673播放结束(STOP+DATA_END)
 void cias_send_play_data_end(void);
 
@@ -155,6 +172,24 @@ void cias_play_reset_owner(void);
 
 // US673是否正在播放(ring buf中有待播放数据, 或正在播提示音)
 bool cias_play_is_active(void);
+
+// 下行播放环形缓冲中已缓存未拉取的字节数(有声书HTTP拉流反压节流用)
+int cias_play_pending_bytes(void);
+
+// 标记本轮下行播放是否为有声书(区分有声书欠载告警 vs 云TTS正常分段空缓冲)
+void cias_play_set_book(bool is_book);
+
+// 有声书结束/停播(非唤醒打断)时 arm: 云端常紧接着起一轮对话(如"已到最新一集, 要不要换一个"),
+// 该对话答复真正播完(0x020d)时自动发 0x0114 让 US673 免唤醒进录音态, 用户可直接回话AI的追问,
+// 无需再喊唤醒词。一次性: 触发即清; 唤醒/退出对话/新章开播也清。由 book_send_stop 调用。
+void cias_arm_book_followup(void);
+
+// 当前下行播放是否为有声书(掉线重连时据此决定是否保留播放缓冲, 见 joyinside_cloud_disconnected)
+bool cias_play_is_book(void);
+
+// 关麦/开麦时下发给 US673: en=false 抑制 KWS 唤醒(US673 收到唤醒词也不打断当前播放/不录音/不上报),
+// 使关麦期间有声书等播放继续; en=true 恢复正常唤醒。由 main.c audio_enable() 调用, 并在 US673 (重)配置后补发。
+void cias_set_wake_enable(bool en);
 
 // 半双工(单轮)上行抑制 + 云播放收尾
 void cias_hd_block_begin(void);     // ASR_FINAL(单轮): 进入上行抑制 + 复位云收尾状态
@@ -181,5 +216,8 @@ bool cias_play_wav_prompt(const char *uri, cias_wav_prompt_cb_t cb);
 // US673开关机控制
 void cias_us673_power_on(void);   // IO9 低=开机(一直拉低)
 void cias_us673_power_off(void);  // IO9 高=关机(拉高并深睡期间锁存保持)
+
+/* 待机低功耗: 挂起(true)/恢复(false) cias_rx 收码轮询任务, 延长 light sleep 睡眠窗口。 */
+void cias_uart_rx_suspend(bool suspend);
 
 #endif // _CIAS_UART_CODEC_H_

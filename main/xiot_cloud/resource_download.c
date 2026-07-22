@@ -10,7 +10,7 @@
 #include "esp_spiffs.h"
 #include "mbedtls/md5.h"
 #include "joyinside_log.h"
-#include "hal_http.h"
+#include "http_util.h"
 #include "xmodem.h"
 #include "resource_download.h"
 
@@ -116,7 +116,7 @@ int file_download(char *url, char *file_path, int file_size, char *md5, download
         joyinside_log_err("open file(%s) fail", file_path);
         goto exit;
     }    
-    ret = hal_http_download(url, 0, -1, -1, download_recv_cb, (void *)handle);
+    ret = http_util_download(url, 0, download_recv_cb, (void *)handle);
     if (ret != 0) {
         joyinside_log_err("http download fail");
         goto exit;

@@ -1,4 +1,5 @@
 build
+.codegraph
 images
 !components/ui/images/
 !components/ui/images/**
@@ -8,3 +9,7 @@ temp_code
 dependencies.lock
 .vscode
 sdkconfig.old
+
+# AI 知识文档不入工程 git:经验/流程文档已迁到 D:\Work\knowledge-base
+# ai_docs/ 只留本地临时稿(调试交接、评审报告)
+ai_docs/

@@ -3,11 +3,11 @@
 # 注意:REQUIRES 在早期组件展开阶段收集,Kconfig 尚未生效,不能条件化;只能条件化 SRCS。
 set(_srcs "")
 if (CONFIG_JOYINSIDE_LCD_CO5300_ENABLE)
-    set(_srcs "lvgl_app.c")
+    set(_srcs "lvgl_app.c" "screens_ui.c" "raw_img_decoder.c")
 endif()
 
 idf_component_register(
     SRCS ${_srcs}
     INCLUDE_DIRS "."
-    REQUIRES lvgl esp_lcd esp_timer esp_driver_gpio ui
+    REQUIRES lvgl esp_lcd esp_timer esp_driver_gpio spiffs
 )

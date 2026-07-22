@@ -5,7 +5,7 @@ ESP32 串口日志 GUI 监视器 (类串口助手)
 
 - 自动识别 ESP32 原生 USB-Serial 口 (VID 0x303A), 可手选/刷新
 - 固件全量打印, 本工具:
-    * 全量落盘到 logs/serial-<时间>.log (每行带 PC 接收时间, 5M 滚动上限)
+    * 全量落盘到 logs/serial-<时间>.log (每行带 PC 接收时间, 20M×滚动, 共 ~220M/约2天)
     * 终端只显示勾选等级的行 (V/D/I/W/E/RAW), 实时增删, 不改固件不复现
 - 断线自动重连 (仿 VSCode): 断开/等待重连/已重连/等待日志 都有提示, 掉电重上电不卡顿
 - 同时解析两套日志格式:
@@ -18,16 +18,21 @@ ESP32 串口日志 GUI 监视器 (类串口助手)
 
 import os
 import re
+import sys
 import time
 import json
 import queue
+import struct
+import shutil
+import hashlib
 import threading
 import datetime
 import logging
 import logging.handlers
+import subprocess
 
 import tkinter as tk
-from tkinter import ttk, scrolledtext, filedialog
+from tkinter import ttk, filedialog
 
 import serial
 import serial.tools.list_ports
@@ -38,11 +43,15 @@ import serial.tools.list_ports
 # ---------------------------------------------------------------------------
 ESP32_VID = 0x303A            # Espressif 官方 VID, 精确锁定原生 USB-Serial/JTAG 口
 DEFAULT_BAUD = 115200
-LOG_MAX_BYTES = 5 * 1024 * 1024   # 单文件 5M 上限
-LOG_BACKUP = 1                    # 额外保留 1 个备份 (设 0 则硬上限 5M)
+LOG_MAX_BYTES = 20 * 1024 * 1024  # 单文件 20M 上限
+LOG_BACKUP = 10                   # 额外保留 10 个备份 → 共 ~220M, 够挂机 ~2 天全程留存 (按 ~1KB/s 估)
 MEM_MAX_LINES = 50000             # 内存缓冲上限 (磁盘为全量, 内存仅供重渲染)
 MAX_VIEW_LINES = 6000             # 文本框最多保留行数 (超出删旧行, 保证长时间滚动不卡)
 MAX_PER_TICK = 800                # 每次刷新最多消费的行数 (防爆刷卡顿, 余量下一帧继续)
+# 日志刷新帧率: 活跃时 ~50Hz(每帧只追加少量行, see(END) 步进更小, 滚动更丝滑; flush+重绘<2ms 撑得住);
+# 无数据时降到 ~10Hz, 挂机省 CPU(下一批日志最多迟 ~100ms 开始刷, 基本无感)。
+REFRESH_MS = 20
+IDLE_REFRESH_MS = 100
 IDLE_SEC = 30.0                   # 已连接但静默超过该秒数 -> 提示"等待日志输出"
 RECONNECT_SEC = 1.0               # 断线后重连尝试间隔
 
@@ -71,16 +80,78 @@ BTN_ACTIVE = "#4a4a4a"  # 按钮悬停/按下
 ENTRY_BG = "#333333"    # 输入框/下拉框底
 SEL_BG = "#4a5a7a"      # 选中高亮
 
+# 搜索高亮 (背景色, 叠加在等级前景色之上)
+SEARCH_BG = "#665c00"       # 所有匹配: 暗橄榄底
+SEARCH_CUR_BG = "#d4a800"   # 当前匹配: 亮金底 (跳转定位处)
+SEARCH_CUR_FG = "#000000"
+# 数字键 1~9 自定义高亮槽的背景色 (前景统一黑, 保证可读)
+HL_SLOT_COLORS = {
+    1: "#ffd54f", 2: "#4dd0e1", 3: "#81c784", 4: "#ffb74d", 5: "#f48fb1",
+    6: "#b39ddb", 7: "#e57373", 8: "#dce775", 9: "#64b5f6",
+}
+HL_SLOT_FG = "#000000"
+SEARCH_DEBOUNCE_MS = 200    # 搜索输入防抖 (键入停顿后才应用, 避免逐键重渲染卡顿)
+
 # 发送按钮醒目配色
 SEND_BG = "#2e9e4f"      # 发送: 醒目绿
 SEND_ACTIVE = "#37bd5e"
 LOOP_BG = "#c0791f"      # 循环发送: 琥珀
 LOOP_ACTIVE = "#d98a24"
 
+# 编译/烧录按钮 & 命令
+TOOL_BG = "#2f6fb0"      # 编译/烧录按钮: 蓝
+TOOL_ACTIVE = "#3a86d4"
+# 工程根 = tools/serial_monitor 的上两级
+PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+# ESP-IDF PowerShell profile: dot-source 后一次性设好 IDF_PATH/venv/ninja 并提供 idf.py
+IDF_PROFILE = r"C:\Espressif\tools\Microsoft.v5.5.4.PowerShell_profile.ps1"
+TOOL_LABEL = {"build": "编译", "flash": "烧录", "buildflash": "编译+烧录"}
+
+# US673 串口透传升级: PC 经 ESP32 原生USB 直连 US673 跑 CIAS OTA(参考 docs/cias_ota_tool_gui.py)。
+# ESP32 收到进入命令即桥接(静音日志 + 原生USB<->UART2 裸转发), 之后本工具直接说 CIAS 协议烧 US673。
+PT_ENTER_AID = 0x0F0B         # AT/spec 进入透传命令(无payload); 对齐 ESP32 PROTOCOL_CMD_US673_PASSTHROUGH
+# ---- CIAS 协议(桥接后直连 US673) ----
+CIAS_MAGIC = 0x5A5AA5A5
+CIAS_VERSION = 0x0001
+CIAS_DEF_FILL = 0x12345678
+CIAS_HDR_SZ = 16
+CIAS_OTA_START = 0x0501
+CIAS_OTA_DATA = 0x0502
+CIAS_OTA_SUCESS = 0x0503
+CIAS_OTA_FAIL = 0x050F
+CIAS_OTA_CHECKSUM_ERR = 0x0513
+CIAS_OTA_DATA_OK = 0x0514
+CIAS_OTA_DATA_FINISH = 0x0515
+PT_PKT_SIZE = 1020            # OTA_DATA 载荷 = seq(4B)+data, 须 ≤ CIAS_MAX_DATA_LEN(1024) → data ≤ 1020
+PT_RESP_TIMEOUT = 5.0         # 单帧响应超时
+PT_FINISH_TIMEOUT = 120.0     # DATA_FINISH 后等 US673 校验/换bank
+PT_MAX_RETRY = 100            # 单帧最大重试
+PT_MAX_SIZE = 2 * 1024 * 1024
+# "退出桥接"魔术字(8B): OTA 收尾后下发, ESP32 转发路径扫到即重启退出桥接, 两端退出同步(对齐
+# ESP32 cias_uart_codec.c BRIDGE_EXIT_MAGIC)。防 US673 升级后自重启的裸字节泄露成乱码。
+PT_EXIT_MAGIC = bytes([0x5E, 0x71, 0x3D, 0xB0, 0x0B, 0xE1, 0x17, 0x99])
+
+
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
 # joyinside: [I][...]  |  ESP_LOG: I (12345) tag:
 _JOY_RE = re.compile(r"^\[([VDIWE])\]\[")
 _ESP_RE = re.compile(r"^([VDIWE]) \(\d+\)")
+
+
+def app_dir():
+    """程序所在目录: 源码运行=脚本目录; PyInstaller 打包后=exe 所在目录。
+    这样打包成 exe 后, logs/ 与 commands.json 都落在 exe 旁边(可编辑、持久),
+    而不是 onefile 的临时解包目录(退出即丢)。"""
+    if getattr(sys, "frozen", False):
+        return os.path.dirname(sys.executable)
+    return os.path.dirname(os.path.abspath(__file__))
+
+
+def resource_path(name):
+    """打包进 exe 的只读资源(如 app.ico)路径: onefile 运行时解到 sys._MEIPASS,
+    源码模式则取脚本目录。与 app_dir() 不同——资源不在 exe 旁边。"""
+    base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+    return os.path.join(base, name)
 
 
 def detect_esp32_port():
@@ -110,6 +181,10 @@ class SerialMonitor(tk.Tk):
     def __init__(self):
         super().__init__()
         self.title("ESP32 串口日志监视器")
+        try:                       # 窗口/任务栏图标 (缺 app.ico 时静默跳过)
+            self.iconbitmap(resource_path("app.ico"))
+        except Exception:
+            pass
         self._center_window(1360, 740)
 
         self.ser = None
@@ -130,25 +205,80 @@ class SerialMonitor(tk.Tk):
         self.rx_count = 0
         self.log_path = None
         self.file_logger = None
+        self.file_handler = None   # 当前日志文件 handler, 断开/重连时须 close 释放句柄
+
+        # ── 编译/烧录任务状态 ──
+        self._tool_running = False    # 是否有编译/烧录子进程在跑 (互斥)
+        self._tool_reconnect = False  # 烧录前主动断开的, 烧完自动重连
+
+        # ── US673 串口透传升级状态 ──
+        self._lota_running = False            # 升级进行中 (与编译/烧录/发送互斥)
+        self._lota_cancel = threading.Event() # worker 轮询该标志中止
+        self._lota_file = None                # 已选固件路径
+        self._passthru_active = False         # 桥接激活: reader 改为裸 CIAS 帧解析(而非文本行)
+        self._passthru_buf = bytearray()      # reader 线程的 CIAS 帧重组缓冲
+        self._ota_resp_queue = queue.Queue()  # reader 解析出的 OTA 响应帧 (cmd,data) 投递给 worker
+
+        # ── 渲染节流状态 (缩放/最小化更顺滑) ──
+        self._visible = True          # 窗口是否可见 (最小化时置 False, 暂停渲染)
+        self._last_resize = 0.0       # 最近一次窗口缩放/拖动时刻 (其后 200ms 内暂缓插入)
+        self._last_status = None      # 上次状态栏文本 (没变则不重绘)
+        self._status_size = 0         # 缓存的日志文件大小
+        self._status_size_t = 0.0     # 上次查文件大小的时刻
 
         self.level_vars = {lv: tk.BooleanVar(value=(lv != "V")) for lv in LEVELS}
         self.autoscroll_var = tk.BooleanVar(value=True)
         self.reset_on_connect_var = tk.BooleanVar(value=False)  # 默认连接不复位
         self.search_var = tk.StringVar(value="")
+        self.only_match_var = tk.BooleanVar(value=False)  # 搜索是否只显示匹配行(旧行为)
+
+        # ── 搜索/高亮状态 ──
+        self.hl_terms = {}            # 数字键高亮: slot(1-9) -> term
+        self.search_matches = []      # [(start_idx, end_idx)] 当前视图内搜索匹配
+        self.search_idx = -1          # 当前定位到第几个匹配
+        self._search_after = None     # 搜索防抖 after 句柄
 
         # ── 发送面板状态 ──
-        self.commands = []            # [{label,hex,data,delay_ms,loop}]
-        self.cmd_rows = []            # 面板内每行的控件/变量
+        self.commands = []            # [{label,hex,data,delay_ms,loop}] 命令表数据 = Treeview 数据源
         self.loop_flag = threading.Event()   # 循环发送运行中
         self.hex_send_var = tk.BooleanVar(value=True)      # 自由发送: HEX
         self.crlf_var = tk.BooleanVar(value=False)         # 自由发送: 文本追加\r\n
         self.free_send_var = tk.StringVar(value="")
+        # 命令表编辑区: 选中 Treeview 某行 -> 载入这组变量编辑 -> 改动写回 self.commands + 刷新该行。
+        # 表格用单个 Treeview(而非几百个逐行控件), 切窗恢复时整窗重绘从 ~550ms 降到 ~60ms(实测)。
+        self.edit_loop_var = tk.BooleanVar(value=False)
+        self.edit_hex_var = tk.BooleanVar(value=True)
+        self.edit_data_var = tk.StringVar(value="")
+        self.edit_label_var = tk.StringVar(value="")
+        self.edit_delay_var = tk.StringVar(value="1000")
+        self._editing_iid = None      # 当前编辑区对应的行 iid(= commands 索引字符串)
         self._load_commands()
 
         self._build_ui()
         self._refresh_ports(select_esp32=True)
-        self.after(50, self._drain_queue)
+        self.after(REFRESH_MS, self._drain_queue)
+        self.after(0, self._enable_double_buffer)   # 开双缓冲, 消除最大化/恢复时"一块块"绘制
         self.protocol("WM_DELETE_WINDOW", self._on_close)
+        # 窗口可见性/缩放监听: 最小化暂停渲染, 缩放中暂缓插入 (让主线程优先重绘)
+        self.bind("<Unmap>", self._on_visibility)
+        self.bind("<Map>", self._on_visibility)
+        self.bind("<Configure>", self._on_configure)
+
+    def _enable_double_buffer(self):
+        """Windows: 给顶层窗口挂 WS_EX_COMPOSITED, 让整窗及所有子控件双缓冲绘制(先在离屏
+        缓冲画好再一次性贴出), 消除最大化/还原/恢复时肉眼可见的"一块一块出现"逐块重绘。
+        失败静默(非 Windows / 老系统 / 取不到 HWND)。若真机反而出现不刷新/更卡, 删掉本调用即可。"""
+        if os.name != "nt":
+            return
+        try:
+            import ctypes
+            u = ctypes.windll.user32
+            hwnd = u.GetParent(self.winfo_id()) or self.winfo_id()
+            GWL_EXSTYLE, WS_EX_COMPOSITED = -20, 0x02000000
+            style = u.GetWindowLongW(hwnd, GWL_EXSTYLE)
+            u.SetWindowLongW(hwnd, GWL_EXSTYLE, style | WS_EX_COMPOSITED)
+        except Exception:
+            pass
 
     # ---------------------------------------------------------------- UI
     def _center_window(self, w, h):
@@ -194,6 +324,19 @@ class SerialMonitor(tk.Tk):
                        activeforeground=FG_COLOR, selectcolor=BTN_BG,
                        highlightthickness=0, bd=0).pack(side=tk.LEFT, padx=(10, 0))
 
+        # 编译/烧录 按钮 (靠右; 烧录会先自动断开串口, 烧完自动重连看开机 log)
+        def mktoolbtn(text, kind, width):
+            return tk.Button(top, text=text, width=width, command=lambda: self._run_tool(kind),
+                             bg=TOOL_BG, fg="white", activebackground=TOOL_ACTIVE,
+                             activeforeground="white", relief=tk.FLAT, bd=0,
+                             highlightthickness=0, cursor="hand2", font=("", 10, "bold"))
+        self.bf_btn = mktoolbtn("编译+烧录", "buildflash", 9)
+        self.bf_btn.pack(side=tk.RIGHT, padx=2)
+        self.flash_btn = mktoolbtn("烧录", "flash", 6)
+        self.flash_btn.pack(side=tk.RIGHT, padx=2)
+        self.build_btn = mktoolbtn("编译", "build", 6)
+        self.build_btn.pack(side=tk.RIGHT, padx=2)
+
         # 等级过滤复选框
         lv_frame = tk.Frame(self, bg=PANEL_BG, padx=6, pady=2)
         lv_frame.pack(fill=tk.X)
@@ -207,12 +350,22 @@ class SerialMonitor(tk.Tk):
             cb.pack(side=tk.LEFT, padx=1)
 
         mklabel(lv_frame, "  搜索:").pack(side=tk.LEFT, padx=(10, 0))
-        se = tk.Entry(lv_frame, textvariable=self.search_var, width=24,
+        se = tk.Entry(lv_frame, textvariable=self.search_var, width=22,
                       bg=ENTRY_BG, fg=FG_COLOR, insertbackground=FG_COLOR,
                       relief=tk.FLAT, highlightthickness=1, highlightbackground="#555",
                       highlightcolor=SEL_BG)
         se.pack(side=tk.LEFT, padx=2, ipady=1)
-        se.bind("<KeyRelease>", lambda e: self._rerender())
+        se.bind("<KeyRelease>", self._on_search_change)
+        se.bind("<Return>", lambda e: self._search_nav(1))
+        mkbtn(lv_frame, "▲上", lambda: self._search_nav(-1), width=4).pack(side=tk.LEFT, padx=(2, 0))
+        mkbtn(lv_frame, "▼下", lambda: self._search_nav(1), width=4).pack(side=tk.LEFT, padx=(0, 2))
+        self.match_lbl = mklabel(lv_frame, "0/0")
+        self.match_lbl.pack(side=tk.LEFT)
+        tk.Checkbutton(lv_frame, text="仅匹配", variable=self.only_match_var,
+                       command=self._toggle_only_match,
+                       fg=FG_COLOR, bg=PANEL_BG, activebackground=PANEL_BG,
+                       activeforeground=FG_COLOR, selectcolor=BTN_BG,
+                       highlightthickness=0, bd=0).pack(side=tk.LEFT, padx=(4, 0))
 
         tk.Checkbutton(lv_frame, text="自动滚动", variable=self.autoscroll_var,
                        fg=FG_COLOR, bg=PANEL_BG, activebackground=PANEL_BG,
@@ -221,6 +374,8 @@ class SerialMonitor(tk.Tk):
         self.pause_btn = mkbtn(lv_frame, "暂停", self._toggle_pause)
         self.pause_btn.pack(side=tk.LEFT, padx=2)
         mkbtn(lv_frame, "清屏", self._clear_view).pack(side=tk.LEFT)
+        self.hl_legend = tk.Label(lv_frame, text="", bg=PANEL_BG, fg="#888888")
+        self.hl_legend.pack(side=tk.LEFT, padx=(10, 0))
 
         # 状态栏(先pack到底部, 保证始终在最下)
         self.status = tk.StringVar(value="未连接")
@@ -233,13 +388,30 @@ class SerialMonitor(tk.Tk):
         paned.pack(fill=tk.BOTH, expand=True)
 
         log_frame = tk.Frame(paned, bg=BG_COLOR)
-        self.text = scrolledtext.ScrolledText(log_frame, wrap=tk.NONE, font=("Consolas", 11),
-                                              bg=BG_COLOR, fg=FG_COLOR, insertbackground=FG_COLOR,
-                                              relief=tk.FLAT, bd=0)
-        self.text.pack(fill=tk.BOTH, expand=True, padx=6, pady=4)
+        # 自建 Text + 竖/横两条滚动条 (ScrolledText 只有竖条, 无法横向滚动看长行)
+        self.text = tk.Text(log_frame, wrap=tk.NONE, font=("Consolas", 11),
+                            bg=BG_COLOR, fg=FG_COLOR, insertbackground=FG_COLOR,
+                            relief=tk.FLAT, bd=0)
+        vsb = ttk.Scrollbar(log_frame, orient=tk.VERTICAL, command=self.text.yview)
+        hsb = ttk.Scrollbar(log_frame, orient=tk.HORIZONTAL, command=self.text.xview)
+        self.text.configure(yscrollcommand=vsb.set, xscrollcommand=hsb.set)
+        self.text.grid(row=0, column=0, sticky="nsew", padx=(6, 0), pady=(4, 0))
+        vsb.grid(row=0, column=1, sticky="ns", pady=(4, 0))
+        hsb.grid(row=1, column=0, sticky="ew", padx=(6, 0))
+        log_frame.rowconfigure(0, weight=1)
+        log_frame.columnconfigure(0, weight=1)
         for lv in LEVELS:
             self.text.tag_config(lv, foreground=LEVEL_COLOR[lv])
         self.text.tag_config("MON", foreground=MON_COLOR)
+        # 高亮/搜索叠加标签 (背景色, 叠在等级前景之上); 顺序=优先级, 后配的更高
+        for slot, color in HL_SLOT_COLORS.items():
+            self.text.tag_config(f"hl{slot}", background=color, foreground=HL_SLOT_FG)
+        self.text.tag_config("search", background=SEARCH_BG)
+        self.text.tag_config("search_cur", background=SEARCH_CUR_BG, foreground=SEARCH_CUR_FG)
+        # 数字键 1~9: 选中文字后按键高亮全部出现; 0 清空所有自定义高亮
+        for slot in HL_SLOT_COLORS:
+            self.text.bind(f"<Key-{slot}>", lambda e, s=slot: self._on_hl_key(s))
+        self.text.bind("<Key-0>", lambda e: self._clear_highlights())
         self.text.configure(state=tk.DISABLED)
         paned.add(log_frame, minsize=420, stretch="always", width=760)
 
@@ -268,6 +440,18 @@ class SerialMonitor(tk.Tk):
         self.option_add("*TCombobox*Listbox.foreground", FG_COLOR)
         self.option_add("*TCombobox*Listbox.selectBackground", SEL_BG)
         self.option_add("*TCombobox*Listbox.selectForeground", FG_COLOR)
+        # US673 烧录进度条 (深色槽 + 醒目绿填充)
+        style.configure("LOTA.Horizontal.TProgressbar", troughcolor=ENTRY_BG,
+                        background=SEND_BG, bordercolor="#555",
+                        lightcolor=SEND_BG, darkcolor=SEND_BG)
+        # 命令表 Treeview 深色样式 (单控件替代逐行控件, 大幅降低切窗恢复重绘)
+        style.configure("Dark.Treeview", background=BG_COLOR, fieldbackground=BG_COLOR,
+                        foreground=FG_COLOR, rowheight=22, bordercolor="#555")
+        style.configure("Dark.Treeview.Heading", background=PANEL_BG, foreground=FG_COLOR,
+                        relief="flat")
+        style.map("Dark.Treeview", background=[("selected", SEL_BG)],
+                  foreground=[("selected", FG_COLOR)])
+        style.map("Dark.Treeview.Heading", background=[("active", BTN_ACTIVE)])
 
     def _refresh_ports(self, select_esp32=False):
         ports = list_ports()
@@ -320,14 +504,17 @@ class SerialMonitor(tk.Tk):
         self.connected = False
         self.connect_btn.config(text="连接")
         self._emit_monitor("=== 已停止监视 ===")
+        self._close_logfile()   # 释放日志文件句柄, 断开后旧 .log 可被删除
         self._update_status()
 
     def _open_logfile(self):
-        logs_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "logs")
+        self._close_logfile()   # 先关掉上一份, 释放文件句柄 (否则旧 .log 在 Windows 下删不掉)
+        logs_dir = os.path.join(app_dir(), "logs")
         os.makedirs(logs_dir, exist_ok=True)
         ts = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
         self.log_path = os.path.join(logs_dir, f"serial-{ts}.log")
-        lg = logging.getLogger(f"serial-{ts}")
+        # 固定 logger 名, 避免每次连接都往 logging 注册表里泄漏一个带打开句柄的 logger 对象
+        lg = logging.getLogger("serial-monitor")
         lg.setLevel(logging.INFO)
         lg.handlers.clear()
         h = logging.handlers.RotatingFileHandler(
@@ -336,6 +523,22 @@ class SerialMonitor(tk.Tk):
         lg.addHandler(h)
         lg.propagate = False
         self.file_logger = lg
+        self.file_handler = h
+
+    def _close_logfile(self):
+        """关闭当前日志文件 handler, 释放 Windows 文件句柄。"""
+        if self.file_handler is not None:
+            try:
+                self.file_handler.close()
+            except Exception:
+                pass
+            if self.file_logger is not None:
+                try:
+                    self.file_logger.removeHandler(self.file_handler)
+                except Exception:
+                    pass
+            self.file_handler = None
+        self.file_logger = None
 
     def _open_serial(self):
         """打开串口。默认不触发芯片复位。
@@ -412,17 +615,27 @@ class SerialMonitor(tk.Tk):
                     continue
             # 2) 读数据
             try:
-                data = self.ser.read(4096)
+                # 取"当前可用字节", 不要 read(4096) 死等读满/超时: pyserial 的 read(N) 会阻塞到读满 N 或
+                # timeout(0.2s), 小帧永远读不满 4096 → 每次都白等满 0.2s。用 in_waiting 立即取走已到字节,
+                # 空闲时才 read(1) 短阻塞等第一个字节 (US673 透传逐帧 ack 定速时低延迟要紧)。
+                n = self.ser.in_waiting
+                data = self.ser.read(n if n else 1)
             except Exception:
-                # 掉线: 关口, 置空, 下轮重连
+                # 掉线: 关口, 置空, 下轮重连。透传期若因 ESP32 重启掉线, 顺势切回文本模式(见 _pt_finish)。
                 try:
                     self.ser.close()
                 except Exception:
                     pass
                 self.ser = None
+                self._passthru_active = False
+                self._passthru_buf.clear()
                 self.q.put(("EVT", "disconnected"))
                 continue
             if not data:
+                continue
+            # US673 透传升级期: 进来的是裸 CIAS 帧(二进制), 不按行处理, 喂给帧解析器抽 OTA 响应给 worker。
+            if self._passthru_active:
+                self._pt_feed_cias(data)
                 continue
             # 3) 拆行 -> 落盘 + 入队
             buf += data
@@ -455,6 +668,10 @@ class SerialMonitor(tk.Tk):
                         self.loop_btn.config(text="循环发送")
                     except Exception:
                         pass
+                elif kind == "TOOLDONE":     # 编译/烧录子进程结束, 主线程收尾
+                    self._on_tool_done()
+                elif kind == "LOTA":         # US673 烧录: worker 线程更新进度/状态/收尾
+                    self._on_lota_ui(item[1])
                 n += 1
         except queue.Empty:
             pass
@@ -468,7 +685,15 @@ class SerialMonitor(tk.Tk):
                 self.idle_notified = True
 
         self._update_status()
-        self.after(50, self._drain_queue)
+        # 调度下一帧: 缩放/最大化/恢复的瞬间(_last_resize 很近)拉大间隔, 把主线程让给整窗重绘一次
+        # 画完, 避免高频渲染循环打断重绘导致"界面一块块出来"; 否则活跃高频求丝滑, 空闲降频省 CPU。
+        if time.monotonic() - self._last_resize < 0.3:
+            interval = 250
+        elif (n > 0) or self.pending:
+            interval = REFRESH_MS
+        else:
+            interval = IDLE_REFRESH_MS
+        self.after(interval, self._drain_queue)
 
     def _on_line(self, ts, line):
         level = parse_level(line)
@@ -508,15 +733,28 @@ class SerialMonitor(tk.Tk):
             return True
         if not self.level_vars.get(level, self.level_vars["RAW"]).get():
             return False
-        s = self.search_var.get().strip()
-        if s and s.lower() not in line.lower():
-            return False
+        # 搜索默认不再过滤 (改为就地高亮+跳转); 仅当勾选"仅匹配"时才过滤掉不含搜索词的行
+        if self.only_match_var.get():
+            s = self.search_var.get().strip()
+            if s and s.lower() not in line.lower():
+                return False
         return True
 
     def _flush_pending(self):
         if not self.pending:
             return
+        # 最小化时不渲染(数据仍在 records, 恢复时 _rerender 一次性补上);
+        # 缩放/拖动窗口的 200ms 内暂缓插入, 把主线程让给窗口重绘, 稳定后再补刷。
+        if (not self._visible) or (time.monotonic() - self._last_resize < 0.2):
+            if not self._visible:
+                self.pending.clear()
+            elif len(self.pending) > MAX_VIEW_LINES:
+                del self.pending[:len(self.pending) - MAX_VIEW_LINES]
+            return
         self.text.configure(state=tk.NORMAL)
+        # 记录新增区块起点, 便于只对新行做高亮叠加 (增量, 不扫全屏)
+        self.text.mark_set("ins_start", "end-1c")
+        self.text.mark_gravity("ins_start", "left")
         for level, line in self.pending:
             self.text.insert(tk.END, line + "\n", level)
         self.pending.clear()
@@ -524,6 +762,10 @@ class SerialMonitor(tk.Tk):
         total = int(self.text.index("end-1c").split(".")[0])
         if total > MAX_VIEW_LINES:
             self.text.delete("1.0", f"{total - MAX_VIEW_LINES + 1}.0")
+        # 只对新增区块叠加搜索/自定义高亮 (无激活项时零开销)
+        if self._has_overlays():
+            self._apply_overlays("ins_start", "end-1c")
+        self.text.mark_unset("ins_start")
         self.text.configure(state=tk.DISABLED)
         if self.autoscroll_var.get():
             self.text.see(tk.END)
@@ -537,8 +779,122 @@ class SerialMonitor(tk.Tk):
         for level, line in shown:
             self.text.insert(tk.END, line + "\n", level)
         self.text.configure(state=tk.DISABLED)
+        self._reapply_overlays_full()
         if self.autoscroll_var.get():
             self.text.see(tk.END)
+
+    # ---------------------------------------------------------------- 搜索/高亮
+    def _has_overlays(self):
+        return bool(self.hl_terms) or bool(self.search_var.get().strip())
+
+    def _tag_all(self, tag, term, start, end, nocase):
+        """在 [start,end) 内给 term 的每一处出现打上 tag。"""
+        if not term:
+            return
+        n = len(term)
+        idx = start
+        while True:
+            pos = self.text.search(term, idx, stopindex=end, nocase=nocase)
+            if not pos:
+                break
+            endpos = f"{pos}+{n}c"
+            self.text.tag_add(tag, pos, endpos)
+            idx = endpos
+
+    def _apply_overlays(self, start, end):
+        """对指定区间叠加自定义高亮 + 搜索高亮 (增量调用)。"""
+        for slot, term in self.hl_terms.items():
+            self._tag_all(f"hl{slot}", term, start, end, nocase=False)
+        s = self.search_var.get().strip()
+        if s:
+            self._tag_all("search", s, start, end, nocase=True)
+
+    def _reapply_overlays_full(self):
+        """清掉全部叠加标签后对整屏重打 (搜索词/高亮词变化时用)。"""
+        for slot in HL_SLOT_COLORS:
+            self.text.tag_remove(f"hl{slot}", "1.0", tk.END)
+        self.text.tag_remove("search", "1.0", tk.END)
+        self.text.tag_remove("search_cur", "1.0", tk.END)
+        self._apply_overlays("1.0", tk.END)
+        self._rebuild_search_matches()
+
+    def _rebuild_search_matches(self):
+        """从 search 标签范围重建匹配列表, 更新计数。"""
+        r = self.text.tag_ranges("search")
+        self.search_matches = [(str(r[i]), str(r[i + 1])) for i in range(0, len(r), 2)]
+        cnt = len(self.search_matches)
+        if self.search_idx >= cnt:
+            self.search_idx = -1
+        cur = self.search_idx + 1 if 0 <= self.search_idx < cnt else 0
+        self.match_lbl.config(text=f"{cur}/{cnt}")
+
+    def _on_search_change(self, _evt=None):
+        """搜索输入防抖: 键入停顿后才应用, 避免逐键重渲染卡顿。"""
+        if self._search_after is not None:
+            self.after_cancel(self._search_after)
+        self._search_after = self.after(SEARCH_DEBOUNCE_MS, self._do_search_apply)
+
+    def _do_search_apply(self):
+        self._search_after = None
+        self.search_idx = -1
+        if self.only_match_var.get():
+            self._rerender()          # 仅匹配模式: 过滤视图 (内部已重打叠加)
+        else:
+            self._reapply_overlays_full()
+
+    def _toggle_only_match(self):
+        self.search_idx = -1
+        self._rerender()
+
+    def _search_nav(self, direction):
+        """跳到上/下一个搜索匹配, 高亮定位并滚动过去。"""
+        self._rebuild_search_matches()
+        cnt = len(self.search_matches)
+        if cnt == 0:
+            self.match_lbl.config(text="0/0")
+            return
+        self.search_idx = (self.search_idx + direction) % cnt
+        self.text.tag_remove("search_cur", "1.0", tk.END)
+        s, e = self.search_matches[self.search_idx]
+        self.text.tag_add("search_cur", s, e)
+        self.text.tag_raise("search_cur")
+        self.autoscroll_var.set(False)   # 停止自动滚动, 否则新日志会把视图拽走
+        self.text.see(s)
+        self.match_lbl.config(text=f"{self.search_idx + 1}/{cnt}")
+
+    def _on_hl_key(self, slot):
+        """选中一段文字后按 1~9: 该词全部出现处固定色高亮。
+        开关语义: 若选中的正是该槽已高亮的词, 再按同键则取消; 无选中按键也清该槽。"""
+        try:
+            sel = self.text.get("sel.first", "sel.last")
+        except tk.TclError:
+            sel = ""
+        if sel.strip():
+            if self.hl_terms.get(slot) == sel:
+                self.hl_terms.pop(slot, None)   # 同词同槽再按 -> 取消高亮
+            else:
+                self.hl_terms[slot] = sel
+        else:
+            self.hl_terms.pop(slot, None)       # 无选中按 N -> 清该槽
+        self._reapply_overlays_full()
+        self._update_hl_legend()
+        return "break"
+
+    def _clear_highlights(self):
+        self.hl_terms.clear()
+        self._reapply_overlays_full()
+        self._update_hl_legend()
+        return "break"
+
+    def _update_hl_legend(self):
+        if not self.hl_terms:
+            self.hl_legend.config(text="")
+            return
+        def short(t):
+            t = t.replace("\n", " ")
+            return t if len(t) <= 10 else t[:10] + "…"
+        parts = [f"{s}={short(self.hl_terms[s])}" for s in sorted(self.hl_terms)]
+        self.hl_legend.config(text="高亮 " + "  ".join(parts))
 
     # ---------------------------------------------------------------- 按钮
     def _toggle_pause(self):
@@ -553,6 +909,9 @@ class SerialMonitor(tk.Tk):
         self.text.configure(state=tk.NORMAL)
         self.text.delete("1.0", tk.END)
         self.text.configure(state=tk.DISABLED)
+        self.search_matches = []
+        self.search_idx = -1
+        self.match_lbl.config(text="0/0")
 
     def _update_status(self):
         parts = []
@@ -564,24 +923,136 @@ class SerialMonitor(tk.Tk):
             parts.append(f"等待 {self.port} 重连…")
         parts.append(f"收到 {self.rx_count} 行")
         if self.log_path:
-            size = os.path.getsize(self.log_path) if os.path.exists(self.log_path) else 0
-            parts.append(f"日志: {os.path.basename(self.log_path)} ({size/1024:.0f}KB)")
+            # 文件大小最多 1 秒查一次 (原来每 50ms 一次 getsize, 缩放时挤占主线程)
+            now = time.monotonic()
+            if now - self._status_size_t > 1.0:
+                self._status_size = os.path.getsize(self.log_path) if os.path.exists(self.log_path) else 0
+                self._status_size_t = now
+            parts.append(f"日志: {os.path.basename(self.log_path)} ({self._status_size/1024:.0f}KB)")
         if self.paused:
             parts.append("[已暂停显示]")
-        self.status.set("   |   ".join(parts))
+        s = "   |   ".join(parts)
+        if s != self._last_status:      # 内容没变就不 set, 免去 20Hz 无谓重绘
+            self.status.set(s)
+            self._last_status = s
+
+    def _on_visibility(self, e):
+        """最小化(iconic)时暂停文本渲染; 恢复时一次性重建 (数据一直在 records)。"""
+        if e.widget is not self:
+            return
+        vis = self.state() != "iconic"
+        if vis and not self._visible:
+            self._visible = True
+            self._last_resize = time.monotonic()   # 恢复瞬间给整窗重绘让路(随后 drain 暂缓)
+            self._rerender()
+        else:
+            self._visible = vis
+
+    def _on_configure(self, e):
+        """记录窗口缩放/拖动时刻; _flush_pending 在其后 200ms 内暂缓插入。"""
+        if e.widget is self:
+            self._last_resize = time.monotonic()
 
     def _on_close(self):
         self.loop_flag.clear()
         self._stop()
         self.destroy()
 
+    # ================================================================ 编译/烧录
+    def _run_tool(self, kind):
+        """启动 编译/烧录/编译+烧录 子进程 (后台线程, 输出流式进日志)。
+        烧录类任务需要串口, 而监视器正占着口 -> 先自动断开, 烧完再自动重连。"""
+        if self._tool_running:
+            self._emit_monitor("!! 已有编译/烧录任务在运行, 请稍候")
+            return
+        if self._lota_running:
+            self._emit_monitor("!! US673 串口烧录进行中, 请稍候")
+            return
+        need_port = kind in ("flash", "buildflash")
+        port = self.port_cb.get().strip() or (detect_esp32_port() or "")
+        if need_port and not port:
+            self._emit_monitor("!! 未选择/检测到端口, 无法烧录")
+            return
+
+        self._tool_running = True
+        self._set_tool_buttons(False)
+        self._tool_reconnect = False
+        if need_port and self.active:
+            self._emit_monitor("=== 烧录前断开串口, 释放端口给 esptool ===")
+            self._stop()
+            self._tool_reconnect = True
+            self.connect_btn.config(state=tk.DISABLED)
+
+        cmd = self._tool_cmd(kind, port)
+        threading.Thread(target=self._tool_worker, args=(kind, cmd), daemon=True).start()
+
+    def _tool_cmd(self, kind, port):
+        prof = f". '{IDF_PROFILE}'; "
+        if kind == "build":
+            return prof + "idf.py build"
+        if kind == "flash":
+            return prof + f"idf.py -p {port} flash"
+        return prof + f"idf.py -p {port} build flash"   # buildflash: 显式先编译再烧
+
+    def _tool_worker(self, kind, cmd):
+        label = TOOL_LABEL[kind]
+        self.q.put(("MONMSG", f"=== 开始{label}  (cwd={PROJECT_ROOT}) ==="))
+        try:
+            flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+            proc = subprocess.Popen(
+                ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", cmd],
+                cwd=PROJECT_ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                text=True, encoding="utf-8", errors="replace", bufsize=1, creationflags=flags)
+            for line in proc.stdout:
+                self.q.put(("MONMSG", line.rstrip("\r\n")))
+            proc.wait()
+            rc = proc.returncode
+            self.q.put(("MONMSG", f"=== {label}{'成功' if rc == 0 else '失败'} (退出码 {rc}) ==="))
+        except Exception as e:
+            self.q.put(("MONMSG", f"!! {label} 启动失败: {e}"))
+        self.q.put(("TOOLDONE", None))
+
+    def _on_tool_done(self):
+        self._tool_running = False
+        self._set_tool_buttons(True)
+        self.connect_btn.config(state=tk.NORMAL)
+        if self._tool_reconnect:
+            self._tool_reconnect = False
+            self._emit_monitor("=== 烧录结束, 重新连接串口 ===")
+            self._start()
+
+    def _set_tool_buttons(self, enabled):
+        st = tk.NORMAL if enabled else tk.DISABLED
+        for name in ("build_btn", "flash_btn", "bf_btn"):
+            b = getattr(self, name, None)
+            if b is not None:
+                try:
+                    b.config(state=st)
+                except Exception:
+                    pass
+
     # ================================================================ 发送面板
     def _cmd_file(self):
-        return os.path.join(os.path.dirname(os.path.abspath(__file__)), "commands.json")
+        return os.path.join(app_dir(), "commands.json")
+
+    def _seed_default_commands(self, path):
+        """首次运行(exe 旁无 commands.json)时, 用打包进 exe 的初始版本创建一份。
+        这样只需分发单个 exe: 运行后自动在 exe 旁生成可编辑的 commands.json。"""
+        src = resource_path("commands.json")
+        try:
+            if os.path.abspath(src) == os.path.abspath(path):
+                return   # 源码模式下二者同一文件, 无需 seed
+            if os.path.exists(src):
+                shutil.copyfile(src, path)
+        except Exception:
+            pass
 
     def _load_commands(self):
+        path = self._cmd_file()
+        if not os.path.exists(path):
+            self._seed_default_commands(path)
         try:
-            with open(self._cmd_file(), encoding="utf-8") as f:
+            with open(path, encoding="utf-8") as f:
                 self.commands = json.load(f)
         except Exception:
             self.commands = []
@@ -593,7 +1064,7 @@ class SerialMonitor(tk.Tk):
             c.setdefault("loop", True)
 
     def _save_commands(self):
-        self._sync_rows_to_commands()
+        self._apply_edit()
         try:
             with open(self._cmd_file(), "w", encoding="utf-8") as f:
                 json.dump(self.commands, f, ensure_ascii=False, indent=2)
@@ -619,6 +1090,9 @@ class SerialMonitor(tk.Tk):
         return b
 
     def _tx(self, data_str, is_hex, append_crlf=False):
+        if self._lota_running:
+            self._log_tx("!! US673 串口烧录进行中, 暂停其它发送")
+            return False
         if not (self.ser and self.connected):
             self._log_tx("!! 未连接, 无法发送")
             return False
@@ -662,29 +1136,13 @@ class SerialMonitor(tk.Tk):
                   relief=tk.FLAT, bd=0, highlightthickness=0, cursor="hand2",
                   font=("", 11, "bold")).pack(side=tk.LEFT, padx=4, ipady=2)
 
-        # 表头
-        hdr = tk.Frame(container, bg=PANEL_BG, padx=6)
-        hdr.pack(fill=tk.X)
-        for text, w in (("循环", 4), ("HEX", 4), ("数据", 34), ("备注", 14), ("延时ms", 7), ("", 8)):
-            tk.Label(hdr, text=text, bg=PANEL_BG, fg="#aaaaaa", width=w, anchor=tk.W).pack(side=tk.LEFT, padx=1)
+        # US673 烧录面板 + 底部控制 + 编辑区先以 side=BOTTOM 锚到底部(从下往上: lota -> bottom -> edit),
+        # 命令表(Treeview) 最后 expand 吃中间剩余空间。否则 expand 的表格会把底部面板挤出可视区。
+        self._build_lota_panel(container, mkbtn)
 
-        # 可滚动命令表
-        mid = tk.Frame(container, bg=BG_COLOR)
-        mid.pack(fill=tk.BOTH, expand=True, padx=6, pady=2)
-        canvas = tk.Canvas(mid, bg=BG_COLOR, highlightthickness=0)
-        vsb = ttk.Scrollbar(mid, orient="vertical", command=canvas.yview)
-        self.cmd_inner = tk.Frame(canvas, bg=BG_COLOR)
-        self.cmd_inner.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
-        canvas.create_window((0, 0), window=self.cmd_inner, anchor="nw")
-        canvas.configure(yscrollcommand=vsb.set)
-        canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        vsb.pack(side=tk.RIGHT, fill=tk.Y)
-        self._cmd_canvas = canvas
-        canvas.bind_all("<MouseWheel>", self._on_cmd_wheel)
-
-        # 底部控制
+        # 底部控制 (side=BOTTOM, 在 US673 面板之上)
         bottom = tk.Frame(container, bg=PANEL_BG, padx=6, pady=6)
-        bottom.pack(fill=tk.X)
+        bottom.pack(fill=tk.X, side=tk.BOTTOM)
         mkbtn(bottom, "＋添加", self._add_cmd_row, width=6).pack(side=tk.LEFT)
         mkbtn(bottom, "保存", self._save_commands, width=6).pack(side=tk.LEFT, padx=4)
         mkbtn(bottom, "导入ini", self._import_ini, width=7).pack(side=tk.LEFT)
@@ -693,94 +1151,468 @@ class SerialMonitor(tk.Tk):
                                   activeforeground="white", relief=tk.FLAT, bd=0,
                                   highlightthickness=0, cursor="hand2", font=("", 10, "bold"))
         self.loop_btn.pack(side=tk.RIGHT)
-        tk.Label(bottom, text="(循环: 按勾选顺序+各自延时反复发)", bg=PANEL_BG,
+        tk.Label(bottom, text="(勾选'循环'列的命令按序反复发)", bg=PANEL_BG,
                  fg="#888888").pack(side=tk.RIGHT, padx=6)
 
-        # 填充行
-        self.cmd_rows = []
-        for c in self.commands:
-            self._make_row(c)
-
-    def _on_cmd_wheel(self, e):
-        cv = getattr(self, "_cmd_canvas", None)
-        if cv is None or not cv.winfo_exists():
-            return
-        # 仅当指针在命令表区域内才滚动命令表, 否则让日志区正常滚动
-        x, y = cv.winfo_rootx(), cv.winfo_rooty()
-        if x <= e.x_root <= x + cv.winfo_width() and y <= e.y_root <= y + cv.winfo_height():
-            cv.yview_scroll(int(-e.delta / 120), "units")
-            return "break"
-
-    def _make_row(self, c):
-        row = tk.Frame(self.cmd_inner, bg=BG_COLOR)
-        row.pack(fill=tk.X, pady=1)
-        loop_v = tk.BooleanVar(value=bool(c.get("loop", True)))
-        hex_v = tk.BooleanVar(value=bool(c.get("hex", True)))
-        tk.Checkbutton(row, variable=loop_v, bg=BG_COLOR, activebackground=BG_COLOR,
-                       selectcolor=BTN_BG, highlightthickness=0, bd=0, width=3).pack(side=tk.LEFT, padx=1)
-        tk.Checkbutton(row, variable=hex_v, bg=BG_COLOR, activebackground=BG_COLOR,
-                       selectcolor=BTN_BG, highlightthickness=0, bd=0, width=3).pack(side=tk.LEFT, padx=1)
-        data_e = tk.Entry(row, width=34, bg=ENTRY_BG, fg=FG_COLOR, insertbackground=FG_COLOR,
-                          relief=tk.FLAT, highlightthickness=1, highlightbackground="#444")
-        data_e.insert(0, c.get("data", ""))
-        data_e.pack(side=tk.LEFT, padx=1)
-        label_e = tk.Entry(row, width=14, bg=ENTRY_BG, fg=FG_COLOR, insertbackground=FG_COLOR,
-                           relief=tk.FLAT, highlightthickness=1, highlightbackground="#444")
-        label_e.insert(0, c.get("label", ""))
-        label_e.pack(side=tk.LEFT, padx=1)
-        delay_e = tk.Entry(row, width=7, bg=ENTRY_BG, fg=FG_COLOR, insertbackground=FG_COLOR,
-                           relief=tk.FLAT, highlightthickness=1, highlightbackground="#444")
-        delay_e.insert(0, str(c.get("delay_ms", 1000)))
-        delay_e.pack(side=tk.LEFT, padx=1)
-        rd = {"loop": loop_v, "hex": hex_v, "data": data_e, "label": label_e,
-              "delay": delay_e, "frame": row}
-        tk.Button(row, text="发送", width=6, bg=SEND_BG, fg="white", relief=tk.FLAT, bd=0,
+        # 编辑区 (side=BOTTOM, 在 bottom 之上): 选中表格某行后在此改值/发送/删除
+        edit = tk.Frame(container, bg=PANEL_BG, padx=6, pady=4)
+        edit.pack(fill=tk.X, side=tk.BOTTOM)
+        tk.Label(edit, text="选中行:", bg=PANEL_BG, fg="#aaaaaa").pack(side=tk.LEFT)
+        tk.Checkbutton(edit, text="循环", variable=self.edit_loop_var, command=self._apply_edit,
+                       fg=FG_COLOR, bg=PANEL_BG, activebackground=PANEL_BG, activeforeground=FG_COLOR,
+                       selectcolor=BTN_BG, highlightthickness=0, bd=0).pack(side=tk.LEFT)
+        tk.Checkbutton(edit, text="HEX", variable=self.edit_hex_var, command=self._apply_edit,
+                       fg=FG_COLOR, bg=PANEL_BG, activebackground=PANEL_BG, activeforeground=FG_COLOR,
+                       selectcolor=BTN_BG, highlightthickness=0, bd=0).pack(side=tk.LEFT, padx=(0, 4))
+        tk.Label(edit, text="数据", bg=PANEL_BG, fg="#aaaaaa").pack(side=tk.LEFT)
+        dat = tk.Entry(edit, textvariable=self.edit_data_var, bg=ENTRY_BG, fg=FG_COLOR,
+                       insertbackground=FG_COLOR, relief=tk.FLAT, highlightthickness=1,
+                       highlightbackground="#444")
+        dat.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(2, 6), ipady=1)
+        self._edit_bind(dat)
+        tk.Label(edit, text="备注", bg=PANEL_BG, fg="#aaaaaa").pack(side=tk.LEFT)
+        le = tk.Entry(edit, textvariable=self.edit_label_var, width=10, bg=ENTRY_BG, fg=FG_COLOR,
+                      insertbackground=FG_COLOR, relief=tk.FLAT, highlightthickness=1,
+                      highlightbackground="#444")
+        le.pack(side=tk.LEFT, padx=2)
+        self._edit_bind(le)
+        tk.Label(edit, text="延时", bg=PANEL_BG, fg="#aaaaaa").pack(side=tk.LEFT)
+        de = tk.Entry(edit, textvariable=self.edit_delay_var, width=6, bg=ENTRY_BG, fg=FG_COLOR,
+                      insertbackground=FG_COLOR, relief=tk.FLAT, highlightthickness=1,
+                      highlightbackground="#444")
+        de.pack(side=tk.LEFT, padx=2)
+        self._edit_bind(de)
+        tk.Button(edit, text="发送本行", width=8, bg=SEND_BG, fg="white", relief=tk.FLAT, bd=0,
                   activebackground=SEND_ACTIVE, activeforeground="white", cursor="hand2",
-                  font=("", 10, "bold"), command=lambda r=rd: self._send_row(r)).pack(side=tk.LEFT, padx=2)
-        tk.Button(row, text="✕", width=2, bg=BTN_BG, fg="#ff8585", relief=tk.FLAT, bd=0,
+                  font=("", 10, "bold"), command=self._send_selected).pack(side=tk.LEFT, padx=(6, 2))
+        tk.Button(edit, text="✕删除", width=5, bg=BTN_BG, fg="#ff8585", relief=tk.FLAT, bd=0,
                   activebackground=BTN_ACTIVE, cursor="hand2",
-                  command=lambda r=rd: self._delete_row(r)).pack(side=tk.LEFT)
-        self.cmd_rows.append(rd)
-        return rd
+                  command=self._delete_selected).pack(side=tk.LEFT)
+
+        # 命令表: 单个 Treeview 替代几百个逐行控件(切窗恢复重绘 ~550ms -> ~60ms)。最后 pack+expand 吃中间。
+        mid = tk.Frame(container, bg=BG_COLOR)
+        cols = ("loop", "hex", "data", "label", "delay")
+        self.tree = ttk.Treeview(mid, columns=cols, show="headings", selectmode="browse",
+                                 style="Dark.Treeview")
+        self.tree.heading("loop", text="循环")
+        self.tree.column("loop", width=44, anchor="center", stretch=False)
+        self.tree.heading("hex", text="HEX")
+        self.tree.column("hex", width=44, anchor="center", stretch=False)
+        self.tree.heading("data", text="数据")
+        self.tree.column("data", width=240, anchor="w")
+        self.tree.heading("label", text="备注")
+        self.tree.column("label", width=90, anchor="w", stretch=False)
+        self.tree.heading("delay", text="延时ms")
+        self.tree.column("delay", width=56, anchor="center", stretch=False)
+        tvsb = ttk.Scrollbar(mid, orient="vertical", command=self.tree.yview)
+        self.tree.configure(yscrollcommand=tvsb.set)
+        self.tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        tvsb.pack(side=tk.RIGHT, fill=tk.Y)
+        self.tree.bind("<<TreeviewSelect>>", self._on_tree_select)
+        self.tree.bind("<Button-1>", self._on_tree_click)   # 点"循环"/"HEX"列直接勾选(免进编辑区)
+        mid.pack(fill=tk.BOTH, expand=True, padx=6, pady=2)
+
+        self._refresh_tree()
+
+    def _build_lota_panel(self, container, mkbtn):
+        lota = tk.Frame(container, bg=PANEL_BG, padx=6, pady=6)
+        lota.pack(fill=tk.X, side=tk.BOTTOM)
+
+        # 可点击标题栏: 折叠/展开。默认折叠 —— 内容(body)不 pack, 日常缩放/最大化时它不参与整窗
+        # 重绘(实测该面板是 resize 重绘的最大单块)。要烧 US673 时点标题展开。
+        self._lota_collapsed = True
+        self._lota_title = tk.Label(lota, anchor="w", bg=PANEL_BG, fg="#ffc06e",
+                                    font=("", 10, "bold"), cursor="hand2")
+        self._lota_title.pack(fill=tk.X)
+        self._lota_title.bind("<Button-1>", lambda e: self._toggle_lota_panel())
+
+        body = tk.Frame(lota, bg=PANEL_BG)
+        self._lota_body = body   # 默认不 pack(折叠)
+
+        frow = tk.Frame(body, bg=PANEL_BG)
+        frow.pack(fill=tk.X, pady=(4, 0))
+        mkbtn(frow, "选择固件", self._lota_choose_file, width=8).pack(side=tk.LEFT)
+        # 按钮先 side=RIGHT 锚右占位, 文件名 Label 最后 side=LEFT+expand 填中间(长名自动裁切);
+        # 否则长文件名把 Label 请求宽度撑大, 排在其后的按钮会被挤出右边看不见。
+        self._lota_cancel_btn = mkbtn(frow, "取消", self._lota_on_cancel, width=5)
+        self._lota_cancel_btn.config(state=tk.DISABLED)
+        self._lota_cancel_btn.pack(side=tk.RIGHT)
+        self._lota_start_btn = tk.Button(
+            frow, text="开始升级", command=self._lota_start, width=8,
+            bg=TOOL_BG, fg="white", activebackground=TOOL_ACTIVE, activeforeground="white",
+            relief=tk.FLAT, bd=0, highlightthickness=0, cursor="hand2", font=("", 10, "bold"))
+        self._lota_start_btn.pack(side=tk.RIGHT, padx=2)
+        self._lota_file_lbl = tk.Label(frow, text="(未选择 *_ota.bin)", bg=PANEL_BG,
+                                       fg="#888888", anchor="w")
+        self._lota_file_lbl.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=6)
+
+        b1 = tk.Frame(body, bg=PANEL_BG)
+        b1.pack(fill=tk.X, pady=(4, 0))
+        tk.Label(b1, text="PC→US673", bg=PANEL_BG, fg=FG_COLOR, width=11,
+                 anchor="w").pack(side=tk.LEFT)
+        self._lota_bar = ttk.Progressbar(b1, style="LOTA.Horizontal.TProgressbar",
+                                         maximum=100, length=280)
+        self._lota_bar.pack(side=tk.LEFT, fill=tk.X, expand=True)
+
+        self._lota_status = tk.Label(body, text="就绪", bg=PANEL_BG, fg="#aaaaaa", anchor="w")
+        self._lota_status.pack(fill=tk.X, pady=(4, 0))
+
+        self._update_lota_title()
+
+    def _toggle_lota_panel(self):
+        """点标题折叠/展开 US673 面板。收起时 body 不参与 resize 重绘。"""
+        self._lota_collapsed = not self._lota_collapsed
+        if self._lota_collapsed:
+            self._lota_body.pack_forget()
+        else:
+            self._lota_body.pack(fill=tk.X)
+        self._update_lota_title()
+
+    def _update_lota_title(self):
+        if self._lota_collapsed:
+            self._lota_title.config(text="▶ US673 串口透传升级  (点此展开)")
+        else:
+            self._lota_title.config(
+                text="▼ US673 串口透传升级  (选 *_ota.bin, 经ESP32原生USB透传直连US673烧录)")
+
+    # ---- US673 串口透传升级: 帧构造 / 线程安全 UI / worker ----
+    def _lota_frame(self, aid, payload=b""):
+        """AT/spec 帧: 41 54 00 01 <aid BE> <len BE> <payload> <cksum>。仅用于发"进入透传"命令。
+        cksum = 除校验字节外所有字节求和 & 0xFF (与 ESP32 calculate_checksum 一致)。"""
+        n = len(payload)
+        body = bytes([0x41, 0x54, 0x00, 0x01,
+                      (aid >> 8) & 0xFF, aid & 0xFF,
+                      (n >> 8) & 0xFF, n & 0xFF]) + payload
+        return body + bytes([sum(body) & 0xFF])
+
+    def _cias_frame(self, cmd, payload=b""):
+        """CIAS 帧(桥接后直连 US673): magic + checksum(仅数据) + cmd + len + version + fill + data。"""
+        cs = (sum(payload) & 0xFFFF) if payload else 0
+        return struct.pack("<IHHHHI", CIAS_MAGIC, cs, cmd, len(payload),
+                           CIAS_VERSION, CIAS_DEF_FILL) + payload
+
+    def _pt_feed_cias(self, data):
+        """reader 线程: 累积裸字节, 按 CIAS magic 抽帧, OTA 响应帧投递给 worker。"""
+        buf = self._passthru_buf
+        buf.extend(data)
+        magic = struct.pack("<I", CIAS_MAGIC)
+        while True:
+            idx = buf.find(magic)
+            if idx < 0:
+                if len(buf) > 3:      # 留末尾3字节, 防 magic 跨读被切断
+                    del buf[:-3]
+                return
+            if idx > 0:
+                del buf[:idx]         # 丢弃 magic 前的杂字节(可能是静音前漏出的日志尾)
+            if len(buf) < CIAS_HDR_SZ:
+                return
+            _, _, cmd, dl, _, _ = struct.unpack("<IHHHHI", bytes(buf[:CIAS_HDR_SZ]))
+            if dl > 2048:             # 合法载荷 ≤1024; 过大 = 假 magic, 跳1字节重找, 防卡死
+                del buf[:1]
+                continue
+            fl = CIAS_HDR_SZ + dl
+            if len(buf) < fl:
+                return
+            payload = bytes(buf[CIAS_HDR_SZ:fl])
+            del buf[:fl]
+            if cmd in (CIAS_OTA_START, CIAS_OTA_DATA_OK, CIAS_OTA_SUCESS,
+                       CIAS_OTA_FAIL, CIAS_OTA_CHECKSUM_ERR, CIAS_OTA_DATA_FINISH):
+                self._ota_resp_queue.put((cmd, payload))
+
+    def _lota_ui(self, item):
+        """worker 线程 -> 主线程: 更新进度条/状态/收尾 (勿在工作线程碰 tk 控件)。"""
+        self.q.put(("LOTA", item))
+
+    def _on_lota_ui(self, item):
+        key, val = item
+        if key == "bar":
+            self._lota_bar["value"] = val
+        elif key == "status":
+            self._lota_status.config(text=val)
+            self._emit_monitor(f">> US673: {val}")
+        elif key == "done":
+            self._lota_running = False
+            self._lota_start_btn.config(state=tk.NORMAL)
+            self._lota_cancel_btn.config(state=tk.DISABLED)
+            self._set_tool_buttons(True)
+            self.connect_btn.config(state=tk.NORMAL)
+            self._emit_monitor("=== US673 串口透传升级结束 (%s) ===" % ("成功" if val else "失败/中止"))
+
+    def _lota_choose_file(self):
+        path = filedialog.askopenfilename(
+            title="选择 US673 固件 (*_ota.bin)",
+            filetypes=[("US673 OTA bin", "*_ota.bin"), ("bin", "*.bin"), ("all", "*.*")])
+        if path:
+            self._lota_file = path
+            self._lota_file_lbl.config(text=os.path.basename(path), fg=FG_COLOR)
+
+    def _lota_start(self):
+        if self._lota_running:
+            return
+        if self._tool_running:
+            self._emit_monitor("!! 有编译/烧录任务在运行, 请稍候")
+            return
+        if not (self.ser and self.connected):
+            self._emit_monitor("!! 未连接, 无法升级 US673")
+            return
+        if not self._lota_file or not os.path.exists(self._lota_file):
+            self._emit_monitor("!! 请先选择 US673 固件 (*_ota.bin)")
+            return
+        self._lota_running = True
+        self._lota_cancel.clear()
+        self._lota_start_btn.config(state=tk.DISABLED)
+        self._lota_cancel_btn.config(state=tk.NORMAL)
+        self._set_tool_buttons(False)
+        self.connect_btn.config(state=tk.DISABLED)
+        self._lota_bar["value"] = 0
+        threading.Thread(target=self._lota_worker, args=(self._lota_file,), daemon=True).start()
+
+    def _lota_on_cancel(self):
+        if self._lota_running:
+            self._lota_cancel.set()
+            self._emit_monitor("=== 请求取消 US673 升级 ===")
+
+    def _pt_send_cias(self, cmd, payload=b""):
+        try:
+            self.ser.write(self._cias_frame(cmd, payload))
+        except Exception as e:
+            self._lota_ui(("status", f"!! 发送失败: {e}"))
+
+    def _pt_wait_resp(self, timeout):
+        """等 reader 解析出的 OTA 响应帧 (cmd, data); 超时/取消返回 None。"""
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            if self._lota_cancel.is_set():
+                return None
+            try:
+                return self._ota_resp_queue.get(timeout=0.1)
+            except queue.Empty:
+                continue
+        return None
+
+    def _pt_finish(self, ok, msg):
+        """收尾: 发退出魔术字令 ESP32 重启退出桥接。ESP32-S3 的 USB-JTAG 软重启后端口常**不掉线**,
+        没有掉线事件来切回文本模式, 故这里等几秒(仍 discard 吞掉 US673/ESP32 重启过渡期裸字节)后
+        主动切回文本模式, 让重启后的 ESP32 日志能正常显示。端口若真掉线, reader 掉线分支也会切回。"""
+        try:
+            if self.ser and self.connected:
+                self.ser.write(PT_EXIT_MAGIC)
+        except Exception:
+            pass
+        self._lota_ui(("status", msg))
+        if self._passthru_active:
+            time.sleep(3.0)                 # 等 ESP32 重启; 期间裸字节继续被 discard, 不显示成乱码
+            self._passthru_active = False
+            self._passthru_buf.clear()
+        self._lota_ui(("done", ok))
+
+    def _lota_worker(self, path):
+        try:
+            with open(path, "rb") as f:
+                fw = f.read()
+        except Exception as e:
+            self._pt_finish(False, f"读文件失败: {e}")
+            return
+        size = len(fw)
+        if size == 0:
+            self._pt_finish(False, "固件为空")
+            return
+        if size > PT_MAX_SIZE:
+            self._pt_finish(False, f"固件 {size}B 超上限 {PT_MAX_SIZE}B")
+            return
+
+        # 1) 发 AT 进入命令 → reader 切 CIAS 帧模式。ESP32 收到即静音日志+裸转发, 给它一点时间切换。
+        self._lota_ui(("status", "进入 US673 透传桥接…"))
+        try:
+            self.ser.write(self._lota_frame(PT_ENTER_AID, b""))
+        except Exception as e:
+            self._pt_finish(False, f"进入桥接失败: {e}")
+            return
+        while not self._ota_resp_queue.empty():
+            self._ota_resp_queue.get_nowait()
+        self._passthru_buf.clear()   # 清上次中止残留(此刻 active 仍 False, reader 不会并发碰它)
+        self._passthru_active = True
+        time.sleep(0.3)
+
+        try:
+            # 2) OTA_START + size(4B小端)。桥接切换有竞态, START 多试几次。
+            self._lota_ui(("status", f"OTA_START size={size}"))
+            started = False
+            for _ in range(3):
+                if self._lota_cancel.is_set():
+                    self._pt_finish(False, "已取消")
+                    return
+                self._pt_send_cias(CIAS_OTA_START, struct.pack("<I", size))
+                r = self._pt_wait_resp(PT_RESP_TIMEOUT)
+                if r and r[0] == CIAS_OTA_START:
+                    started = True
+                    break
+            if not started:
+                self._pt_finish(False, "OTA_START 无响应 (桥接/US673 未就绪)")
+                return
+            self._lota_ui(("status", "US673 确认 OTA_START, 传输中…"))
+
+            # 3) OTA_DATA: seq(4B小端)+data(≤1020), 逐帧 ack
+            total = (size + PT_PKT_SIZE - 1) // PT_PKT_SIZE
+            seq = 0
+            while seq < total:
+                if self._lota_cancel.is_set():
+                    self._pt_finish(False, "已取消")
+                    return
+                chunk = fw[seq * PT_PKT_SIZE: seq * PT_PKT_SIZE + PT_PKT_SIZE]
+                payload = struct.pack("<I", seq) + chunk
+                ok = False
+                for _ in range(PT_MAX_RETRY):
+                    if self._lota_cancel.is_set():
+                        self._pt_finish(False, "已取消")
+                        return
+                    self._pt_send_cias(CIAS_OTA_DATA, payload)
+                    r = self._pt_wait_resp(PT_RESP_TIMEOUT)
+                    if r is None:
+                        continue                       # 超时重试
+                    if r[0] == CIAS_OTA_DATA_OK:
+                        if len(r[1]) >= 4:
+                            ack = struct.unpack("<I", r[1][:4])[0]
+                            if ack != seq:
+                                seq = ack               # 按设备确认的 seq 对齐
+                        ok = True
+                        break
+                    if r[0] == CIAS_OTA_CHECKSUM_ERR:
+                        continue                       # 校验错重试
+                    if r[0] == CIAS_OTA_FAIL:
+                        self._pt_finish(False, "US673 报告 FAIL")
+                        return
+                if not ok:
+                    self._pt_finish(False, f"seq={seq} 重试 {PT_MAX_RETRY} 次失败")
+                    return
+                seq += 1
+                self._lota_ui(("bar", int(min(seq * PT_PKT_SIZE, size) * 100 / size)))
+
+            # 4) DATA_FINISH → 等 SUCESS
+            self._lota_ui(("status", "发送 DATA_FINISH, 等待 US673 校验…"))
+            self._pt_send_cias(CIAS_OTA_DATA_FINISH, b"")
+            r = self._pt_wait_resp(PT_FINISH_TIMEOUT)
+            if r and r[0] == CIAS_OTA_SUCESS:
+                self._lota_ui(("bar", 100))
+                self._pt_finish(True, "US673 升级成功! 设备将重启")
+            else:
+                self._pt_finish(False, f"升级失败/超时 (resp={hex(r[0]) if r else None})")
+        except Exception as e:
+            self._pt_finish(False, f"透传异常: {e}")
+
+    def _edit_bind(self, entry):
+        """编辑区 Entry: 失焦/回车即把改动写回 self.commands + 刷新对应表格行。"""
+        entry.bind("<FocusOut>", lambda e: self._apply_edit())
+        entry.bind("<Return>", lambda e: self._apply_edit())
+
+    def _row_values(self, c):
+        return ("✓" if c.get("loop") else "", "✓" if c.get("hex") else "",
+                c.get("data", ""), c.get("label", ""), c.get("delay_ms", 1000))
+
+    def _refresh_tree(self):
+        """按 self.commands 全量重建 Treeview 行(iid = 索引字符串)。增/删/导入后调用。"""
+        self.tree.delete(*self.tree.get_children())
+        for i, c in enumerate(self.commands):
+            self.tree.insert("", "end", iid=str(i), values=self._row_values(c))
+
+    def _edit_load(self, idx):
+        """把 commands[idx] 载入编辑区。"""
+        c = self.commands[idx]
+        self.edit_loop_var.set(bool(c.get("loop")))
+        self.edit_hex_var.set(bool(c.get("hex", True)))
+        self.edit_data_var.set(c.get("data", ""))
+        self.edit_label_var.set(c.get("label", ""))
+        self.edit_delay_var.set(str(c.get("delay_ms", 1000)))
+        self._editing_iid = str(idx)
+
+    def _clear_edit(self):
+        self._editing_iid = None
+        self.edit_data_var.set("")
+        self.edit_label_var.set("")
+        self.edit_delay_var.set("1000")
+        self.edit_loop_var.set(False)
+        self.edit_hex_var.set(True)
+
+    def _apply_edit(self):
+        """把编辑区当前值写回 commands[编辑行] 并刷新该行显示。发送/保存/循环/切行前调用。"""
+        iid = self._editing_iid
+        if iid is None:
+            return
+        idx = int(iid)
+        if idx >= len(self.commands):
+            self._editing_iid = None
+            return
+        try:
+            delay = int(self.edit_delay_var.get())
+        except ValueError:
+            delay = 1000
+        self.commands[idx] = {
+            "label": self.edit_label_var.get(),
+            "hex": bool(self.edit_hex_var.get()),
+            "data": self.edit_data_var.get().strip(),
+            "delay_ms": delay,
+            "loop": bool(self.edit_loop_var.get()),
+        }
+        if self.tree.exists(iid):
+            self.tree.item(iid, values=self._row_values(self.commands[idx]))
+
+    def _on_tree_select(self, _evt=None):
+        sel = self.tree.selection()
+        if sel:
+            self._edit_load(int(sel[0]))
+
+    def _on_tree_click(self, e):
+        """点"循环"(#1)/"HEX"(#2)列直接切换该行布尔值, 免去进编辑区; 其它列走正常选中。"""
+        if self.tree.identify_region(e.x, e.y) != "cell":
+            return
+        col = self.tree.identify_column(e.x)
+        row = self.tree.identify_row(e.y)
+        if not row or col not in ("#1", "#2"):
+            return
+        idx = int(row)
+        key = "loop" if col == "#1" else "hex"
+        self.commands[idx][key] = not self.commands[idx].get(key, False)
+        self.tree.item(row, values=self._row_values(self.commands[idx]))
+        if self._editing_iid == row:   # 该行正在编辑区 -> 同步复选框
+            (self.edit_loop_var if key == "loop" else self.edit_hex_var).set(self.commands[idx][key])
 
     def _add_cmd_row(self):
-        self._make_row({"label": "", "hex": True, "data": "", "delay_ms": 1000, "loop": False})
+        self._apply_edit()
+        self.commands.append({"label": "", "hex": True, "data": "", "delay_ms": 1000, "loop": False})
+        self._refresh_tree()
+        iid = str(len(self.commands) - 1)
+        self.tree.selection_set(iid)
+        self.tree.see(iid)
+        self._edit_load(int(iid))
 
-    def _delete_row(self, rd):
-        rd["frame"].destroy()
-        if rd in self.cmd_rows:
-            self.cmd_rows.remove(rd)
-
-    def _sync_rows_to_commands(self):
-        if not self.cmd_rows:
+    def _delete_selected(self):
+        sel = self.tree.selection()
+        if not sel:
+            self._emit_monitor("!! 未选中要删除的命令行")
             return
-        cmds = []
-        for r in self.cmd_rows:
-            try:
-                delay = int(r["delay"].get())
-            except ValueError:
-                delay = 1000
-            cmds.append({
-                "label": r["label"].get(),
-                "hex": bool(r["hex"].get()),
-                "data": r["data"].get().strip(),
-                "delay_ms": delay,
-                "loop": bool(r["loop"].get()),
-            })
-        self.commands = cmds
+        del self.commands[int(sel[0])]
+        self._clear_edit()
+        self._refresh_tree()
 
     def _send_free(self):
         self._tx(self.free_send_var.get(), self.hex_send_var.get(), self.crlf_var.get())
 
-    def _send_row(self, rd):
-        self._tx(rd["data"].get().strip(), bool(rd["hex"].get()))
+    def _send_selected(self):
+        """发送 Treeview 当前选中行(先把编辑区改动写回)。"""
+        self._apply_edit()
+        sel = self.tree.selection()
+        if not sel:
+            self._emit_monitor("!! 未选中要发送的命令行")
+            return
+        c = self.commands[int(sel[0])]
+        self._tx(c.get("data", ""), bool(c.get("hex", True)))
 
     def _toggle_loop(self):
         if self.loop_flag.is_set():
             self.loop_flag.clear()
             self.loop_btn.config(text="循环发送")
         else:
-            self._sync_rows_to_commands()
+            self._apply_edit()
             if not (self.ser and self.connected):
                 self._emit_monitor("!! 未连接, 无法循环发送")
                 return
@@ -836,9 +1668,11 @@ class SerialMonitor(tk.Tk):
                 is_hex, payload = data[idx]
                 if not payload.strip():
                     continue
-                self._make_row({"label": label, "hex": is_hex, "data": payload,
-                                "delay_ms": int(delay) if delay.isdigit() else 1000, "loop": True})
+                self.commands.append({"label": label, "hex": is_hex, "data": payload,
+                                      "delay_ms": int(delay) if delay.isdigit() else 1000, "loop": True})
                 n_new += 1
+            if n_new:
+                self._refresh_tree()
             self._emit_monitor(f"从 ini 导入 {n_new} 条命令 (记得点'保存')")
         except Exception as e:
             self._emit_monitor(f"!! 导入 ini 失败: {e}")
