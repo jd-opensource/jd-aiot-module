@@ -104,7 +104,7 @@ int cJSON_IsInteger(const cJSON *item)
         return -1;
     }
 
-    if (fabs(item->valuedouble) > 1e15) {
+    if (fabs(item->valuedouble) > INT32_MAX) {
         return 0;
     }
 
