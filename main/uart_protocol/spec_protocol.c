@@ -395,7 +395,6 @@ void protocol_prop_change(uint8_t *payload, uint16_t payload_len, void *user_dat
         return;
     }
 
-    joyinside_log_printf_hex(JOYINSIDE_LOG_LEVEL_DEBUG, payload, payload_len);
     uint16_t offset = 0;
     uint8_t count = payload[offset++];
     if (count == 0) {
