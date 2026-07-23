@@ -1,0 +1,9 @@
+idf_component_register(
+    SRCS
+        "src/svc_dev_info.c"
+    INCLUDE_DIRS
+        "include"
+    REQUIRES
+        app_core
+        joyinside_util
+)

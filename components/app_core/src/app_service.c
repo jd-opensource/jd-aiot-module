@@ -1,0 +1,90 @@
+#include "app_service.h"
+#include "app_err.h"
+
+#include <string.h>
+
+#include "esp_log.h"
+
+#define APP_SERVICE_MAX  16
+
+static const char *TAG = "app_service";
+static app_service_t s_services[APP_SERVICE_MAX];
+static size_t s_count;
+
+esp_err_t app_service_register(const app_service_t *svc)
+{
+    if (svc == NULL || svc->name == NULL) {
+        ESP_LOGE(TAG, "Register failed: svc or name is NULL");
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (s_count >= APP_SERVICE_MAX) {
+        ESP_LOGE(TAG, "Register '%s': registry full (%d)", svc->name, APP_SERVICE_MAX);
+        return APP_ERR_REGISTRY_FULL;
+    }
+    s_services[s_count] = *svc;
+    s_count++;
+    ESP_LOGI(TAG, "Register '%s': service added", svc->name);
+    return ESP_OK;
+}
+
+esp_err_t app_service_init_all(void)
+{
+    esp_err_t result = ESP_OK;
+    for (size_t i = 0; i < s_count; i++) {
+        if (s_services[i].init == NULL) {
+            continue;
+        }
+        esp_err_t err = s_services[i].init(s_services[i].ctx);
+        if (err != ESP_OK) {
+            ESP_LOGE(TAG, "Init '%s' failed: %s", s_services[i].name, esp_err_to_name(err));
+            result = ESP_FAIL;
+        }
+    }
+    return result;
+}
+
+esp_err_t app_service_start_all(void)
+{
+    esp_err_t result = ESP_OK;
+    for (size_t i = 0; i < s_count; i++) {
+        if (s_services[i].start == NULL) {
+            continue;
+        }
+        esp_err_t err = s_services[i].start(s_services[i].ctx);
+        if (err != ESP_OK) {
+            ESP_LOGE(TAG, "Start '%s' failed: %s", s_services[i].name, esp_err_to_name(err));
+            result = ESP_FAIL;
+        }
+    }
+    return result;
+}
+
+esp_err_t app_service_stop_all(void)
+{
+    esp_err_t result = ESP_OK;
+    for (size_t i = s_count; i > 0; i--) {
+        app_service_t *svc = &s_services[i - 1];
+        if (svc->stop == NULL) {
+            continue;
+        }
+        esp_err_t err = svc->stop(svc->ctx);
+        if (err != ESP_OK) {
+            ESP_LOGE(TAG, "Stop '%s' failed: %s", svc->name, esp_err_to_name(err));
+            result = ESP_FAIL;
+        }
+    }
+    return result;
+}
+
+const app_service_t *app_service_find(const char *name)
+{
+    if (name == NULL) {
+        return NULL;
+    }
+    for (size_t i = 0; i < s_count; i++) {
+        if (strcmp(s_services[i].name, name) == 0) {
+            return &s_services[i];
+        }
+    }
+    return NULL;
+}

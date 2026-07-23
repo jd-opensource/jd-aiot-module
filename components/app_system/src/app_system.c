@@ -1,0 +1,128 @@
+#include "app_system.h"
+#include "app_event.h"
+
+#include "esp_log.h"
+#include "esp_system.h"
+
+typedef struct {
+    app_sys_state_t state;
+    bool            first_boot;
+} app_system_ctx_t;
+
+static const char *TAG = "app_system";
+static app_system_ctx_t s_sys = {
+    .state = APP_SYS_UNKNOWN,
+    .first_boot = true,
+};
+
+static void sys_set_state(app_system_ctx_t *c, app_sys_state_t next)
+{
+    if (c->state != next) {
+        ESP_LOGI(TAG, "State: %d -> %d", (int)c->state, (int)next);
+        c->state = next;
+    }
+}
+
+static void on_info_check(int event_id, void *ctx)
+{
+    (void)event_id;
+    (void)ctx;
+    ESP_LOGI(TAG, "Info check: dispatched (svc_dev_info decides the branch)");
+}
+
+static void on_wifi_connect_start(int event_id, void *ctx)
+{
+    (void)event_id;
+    app_system_ctx_t *c = (app_system_ctx_t *)ctx;
+    sys_set_state(c, APP_SYS_CONFIGED_NOT_WIFI);
+}
+
+static void on_ble_start(int event_id, void *ctx)
+{
+    (void)event_id;
+    app_system_ctx_t *c = (app_system_ctx_t *)ctx;
+    ESP_LOGI(TAG, "BLE start: entering provisioning (not yet implemented)");
+    sys_set_state(c, APP_SYS_NOT_CONFIG);
+}
+
+static void on_net_ready(int event_id, void *ctx)
+{
+    (void)event_id;
+    app_system_ctx_t *c = (app_system_ctx_t *)ctx;
+    ESP_LOGI(TAG, "Net ready: IP acquired");
+    sys_set_state(c, APP_SYS_WIFI_READY);
+    app_event_post(APP_EVT_CLOUD_CONNECT);
+}
+
+static void on_cloud_connect(int event_id, void *ctx)
+{
+    (void)event_id;
+    app_system_ctx_t *c = (app_system_ctx_t *)ctx;
+    ESP_LOGI(TAG, "Cloud connect: requested");
+    /* Phase 3+: svc_iot_cloud / svc_ai_cloud connect and post *_CONNECTED. */
+    sys_set_state(c, APP_SYS_CLOUD_NOT_CONNECTED);
+}
+
+static void on_wakeup(int event_id, void *ctx)
+{
+    (void)event_id;
+    (void)ctx;
+    ESP_LOGI(TAG, "Wakeup: US673 wake word");
+    /* Phase 2+: drive the dialog/prompt path. */
+}
+
+static void on_reboot(int event_id, void *ctx)
+{
+    (void)event_id;
+    (void)ctx;
+    ESP_LOGW(TAG, "Reboot: restarting");
+    esp_restart();
+}
+
+static void on_factory_reset(int event_id, void *ctx)
+{
+    (void)event_id;
+    (void)ctx;
+    ESP_LOGW(TAG, "Factory reset: clearing config and restarting");
+    /* Phase 2+: clear provisioning keys before restart. */
+    esp_restart();
+}
+
+static esp_err_t app_system_init(void *ctx)
+{
+    app_event_subscribe(APP_EVT_INFO_CHECK, on_info_check, ctx);
+    app_event_subscribe(APP_EVT_WIFI_CONNECT_START, on_wifi_connect_start, ctx);
+    app_event_subscribe(APP_EVT_BLE_START, on_ble_start, ctx);
+    app_event_subscribe(APP_EVT_NET_READY, on_net_ready, ctx);
+    app_event_subscribe(APP_EVT_CLOUD_CONNECT, on_cloud_connect, ctx);
+    app_event_subscribe(APP_EVT_WAKEUP, on_wakeup, ctx);
+    app_event_subscribe(APP_EVT_REBOOT, on_reboot, ctx);
+    app_event_subscribe(APP_EVT_FACTORY_RESET, on_factory_reset, ctx);
+    ESP_LOGI(TAG, "Init 'app_system': state machine subscribed");
+    return ESP_OK;
+}
+
+static esp_err_t app_system_start(void *ctx)
+{
+    (void)ctx;
+    return app_event_post(APP_EVT_INFO_CHECK);
+}
+
+static const app_service_t s_service = {
+    .name = "app_system",
+    .init = app_system_init,
+    .start = app_system_start,
+    .stop = NULL,
+    .deinit = NULL,
+    .ctx = &s_sys,
+};
+
+const app_service_t *app_system_service(void)
+{
+    return &s_service;
+}
+
+app_sys_state_t app_system_get_state(void)
+{
+    return s_sys.state;
+}

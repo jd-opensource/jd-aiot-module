@@ -1,0 +1,188 @@
+#include "http_util.h"
+
+#include <string.h>
+
+#include "esp_log.h"
+#include "esp_http_client.h"
+#include "esp_crt_bundle.h"
+
+#include "app_mem.h"
+
+#define HTTP_UTIL_TIMEOUT_MS   15000
+#define HTTP_UTIL_READ_BUF     4096
+
+static const char *TAG = "http_util";
+
+int http_util_download(const char *url, long range_start, http_util_recv_cb_t cb, void *param)
+{
+    esp_http_client_config_t cfg = {
+        .url               = url,
+        .timeout_ms        = HTTP_UTIL_TIMEOUT_MS,
+        .buffer_size       = HTTP_UTIL_READ_BUF,
+        .crt_bundle_attach = esp_crt_bundle_attach,   /* https TLS via IDF built-in bundle */
+        .keep_alive_enable = false,
+    };
+    esp_http_client_handle_t client = esp_http_client_init(&cfg);
+    if (!client) {
+        ESP_LOGE(TAG, "Download failed: client init");
+        return -1;
+    }
+
+    char *buf = (char *)app_mem_alloc_psram(HTTP_UTIL_READ_BUF);
+    int ret = -1;
+    if (!buf) {
+        ESP_LOGE(TAG, "Download failed: OOM");
+        goto cleanup;
+    }
+
+    if (range_start > 0) {
+        char range[40];
+        snprintf(range, sizeof(range), "bytes=%ld-", range_start);
+        esp_http_client_set_header(client, "Range", range);
+    }
+    if (esp_http_client_open(client, 0) != ESP_OK) {
+        ESP_LOGE(TAG, "Download failed: open");
+        goto cleanup;
+    }
+
+    int64_t clen = esp_http_client_fetch_headers(client);
+    int status = esp_http_client_get_status_code(client);
+    if (status < 200 || status >= 300) {
+        ESP_LOGE(TAG, "Download failed: status=%d", status);
+        goto cleanup;
+    }
+    /* A resume (range_start>0) must hit 206, else the byte offsets desync. */
+    if (range_start > 0 && status != 206) {
+        ESP_LOGE(TAG, "Download failed: resume expected 206 got %d", status);
+        goto cleanup;
+    }
+    if (clen <= 0) {
+        ESP_LOGE(TAG, "Download failed: no Content-Length (clen=%lld)", (long long)clen);
+        goto cleanup;
+    }
+
+    long cur = (range_start > 0) ? range_start : 0;
+    while (1) {
+        int r = esp_http_client_read(client, buf, HTTP_UTIL_READ_BUF);
+        if (r < 0) {
+            ESP_LOGE(TAG, "Download failed: read error");
+            goto cleanup;
+        }
+        if (r == 0) {
+            ret = esp_http_client_is_complete_data_received(client) ? 0 : -1;
+            if (ret != 0) {
+                ESP_LOGE(TAG, "Download failed: connection closed mid-stream");
+            }
+            goto cleanup;
+        }
+        if (cb && cb(param, (unsigned char *)buf, r, (int)cur, (int)clen) != 0) {
+            ESP_LOGW(TAG, "Download aborted by callback");
+            goto cleanup;
+        }
+        cur += r;
+    }
+
+cleanup:
+    if (buf) {
+        app_mem_free(buf);
+    }
+    esp_http_client_close(client);
+    esp_http_client_cleanup(client);
+    return ret;
+}
+
+static void http_util_set_headers(esp_http_client_handle_t client, const char *headers)
+{
+    if (!headers || !headers[0]) {
+        return;
+    }
+    char *h = strdup(headers);
+    if (!h) {
+        ESP_LOGE(TAG, "Set headers failed: OOM");
+        return;
+    }
+    char *save = NULL;
+    for (char *line = strtok_r(h, "\r\n", &save); line; line = strtok_r(NULL, "\r\n", &save)) {
+        char *colon = strchr(line, ':');
+        if (!colon) {
+            continue;
+        }
+        *colon = '\0';
+        char *val = colon + 1;
+        while (*val == ' ') {
+            val++;
+        }
+        esp_http_client_set_header(client, line, val);
+    }
+    free(h);
+}
+
+int http_util_post(const char *url, const char *headers, const char *body, int body_len,
+                   http_util_recv_cb_t cb, void *param)
+{
+    esp_http_client_config_t cfg = {
+        .url               = url,
+        .method            = HTTP_METHOD_POST,
+        .timeout_ms        = HTTP_UTIL_TIMEOUT_MS,
+        .crt_bundle_attach = esp_crt_bundle_attach,
+        .keep_alive_enable = false,
+    };
+    esp_http_client_handle_t client = esp_http_client_init(&cfg);
+    if (!client) {
+        ESP_LOGE(TAG, "Post failed: client init");
+        return -1;
+    }
+
+    int ret = -1;
+    char *resp = NULL;
+
+    http_util_set_headers(client, headers);
+    if (esp_http_client_open(client, body_len) != ESP_OK) {
+        ESP_LOGE(TAG, "Post failed: open");
+        goto cleanup;
+    }
+    if (body_len > 0 && esp_http_client_write(client, body, body_len) != body_len) {
+        ESP_LOGE(TAG, "Post failed: body write");
+        goto cleanup;
+    }
+
+    int64_t clen = esp_http_client_fetch_headers(client);
+    int status = esp_http_client_get_status_code(client);
+    if (status < 200 || status >= 300) {
+        ESP_LOGE(TAG, "Post failed: status=%d", status);
+        goto cleanup;
+    }
+
+    int total = (clen > 0) ? (int)clen : HTTP_UTIL_READ_BUF;
+    resp = (char *)app_mem_alloc_psram(total + 1);
+    if (!resp) {
+        ESP_LOGE(TAG, "Post failed: OOM for %d bytes", total + 1);
+        goto cleanup;
+    }
+
+    int got = 0;
+    while (got < total) {
+        int r = esp_http_client_read(client, resp + got, total - got);
+        if (r < 0) {
+            ESP_LOGE(TAG, "Post failed: read error");
+            goto cleanup;
+        }
+        if (r == 0) {
+            break;
+        }
+        got += r;
+    }
+    resp[got] = '\0';
+    if (cb && got > 0) {
+        cb(param, (unsigned char *)resp, got, 0, got);
+    }
+    ret = 0;
+
+cleanup:
+    if (resp) {
+        app_mem_free(resp);
+    }
+    esp_http_client_close(client);
+    esp_http_client_cleanup(client);
+    return ret;
+}

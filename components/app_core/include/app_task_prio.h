@@ -1,0 +1,62 @@
+/*
+ * app_task_prio.h — the single source of truth for task scheduling.
+ *
+ * Every task's priority, core affinity and stack size is named here so the
+ * whole system's scheduling is visible in one place (the old tree scattered
+ * these as magic numbers across 15 xTaskCreate* sites).
+ *
+ * PRIORITY MAP (higher number = higher priority; FreeRTOS SMP, 2 cores)
+ *
+ *   9  CIAS_TX / AI_SEND   UART egress + WS uplink: must not be starved
+ *   8  CIAS_RX             US673 frame ingress
+ *   5  WS_CLIENT / BOOK_PING
+ *   4  BOOK                deliberately BELOW WS_CLIENT so audiobook download
+ *                          never starves the WS ping/pong keepalive
+ *   1  EVENT_PUMP          runs on the main control task (app_main)
+ *
+ * LOAD-BEARING INVARIANT: BOOK(4) < WS_CLIENT(5) == BOOK_PING(5). The book
+ * downloader must sit below the WS client, or heavy CDN pulls starve keepalive
+ * and the connection drops. Do not reorder without re-reading the rationale.
+ *
+ * CORE AFFINITY: CIAS RX/TX are pinned to core 1 to keep US673 UART timing off
+ * the Wi-Fi/main core. Everything else is unpinned (SMP-scheduled).
+ */
+
+#pragma once
+
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* Priorities */
+#define APP_TASK_PRIO_EVENT_PUMP   (1)
+#define APP_TASK_PRIO_AT_RX        (2)
+#define APP_TASK_PRIO_AT_TX        (2)
+#define APP_TASK_PRIO_BOOK         (4)
+#define APP_TASK_PRIO_WS_CLIENT    (5)
+#define APP_TASK_PRIO_BOOK_PING    (5)
+#define APP_TASK_PRIO_CIAS_PROMPT  (6)
+#define APP_TASK_PRIO_CIAS_RX      (8)
+#define APP_TASK_PRIO_CIAS_TX      (9)
+#define APP_TASK_PRIO_AI_SEND      (9)
+
+/* Core affinity */
+#define APP_TASK_CORE_CIAS         (1)
+#define APP_TASK_CORE_ANY          (tskNO_AFFINITY)
+
+/* Stack sizes (bytes) */
+#define APP_TASK_STACK_AT_RX       (8 * 1024)
+#define APP_TASK_STACK_AT_TX       (6 * 1024)
+#define APP_TASK_STACK_CIAS_RX     (6 * 1024)
+#define APP_TASK_STACK_CIAS_TX     (4 * 1024)
+#define APP_TASK_STACK_CIAS_PROMPT (4 * 1024)
+#define APP_TASK_STACK_BOOK        (12 * 1024)
+#define APP_TASK_STACK_BOOK_PING   (6 * 1024)
+#define APP_TASK_STACK_AI_SEND     (8 * 1024)
+
+#ifdef __cplusplus
+}
+#endif

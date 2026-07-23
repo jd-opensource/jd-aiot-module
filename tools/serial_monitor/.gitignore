@@ -1,0 +1,9 @@
+logs/
+__pycache__/
+*.txt
+
+# PyInstaller 打包产物 (build_exe.bat)
+dist/
+build_pyi/
+*.spec
+count_disconnects.py

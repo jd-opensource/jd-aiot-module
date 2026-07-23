@@ -1,0 +1,13 @@
+idf_component_register(
+    SRCS
+        "src/app_event.c"
+        "src/app_mem.c"
+        "src/app_task.c"
+        "src/app_service.c"
+        "src/app_runtime.c"
+    INCLUDE_DIRS
+        "include"
+    REQUIRES
+        joyinside_util
+        joyinside_log
+)

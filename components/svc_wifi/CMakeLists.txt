@@ -1,0 +1,10 @@
+idf_component_register(
+    SRCS
+        "src/svc_wifi.c"
+    INCLUDE_DIRS
+        "include"
+    REQUIRES
+        app_core
+        wifi_manager
+        svc_dev_info
+)

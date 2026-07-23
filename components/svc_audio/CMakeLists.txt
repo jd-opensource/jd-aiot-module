@@ -1,0 +1,11 @@
+idf_component_register(
+    SRCS
+        "src/svc_audio.c"
+    INCLUDE_DIRS
+        "include"
+    REQUIRES
+        app_core
+        drv_us673
+    PRIV_REQUIRES
+        svc_dev_info
+)

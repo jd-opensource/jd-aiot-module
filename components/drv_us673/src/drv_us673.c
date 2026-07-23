@@ -1,0 +1,1266 @@
+#include "drv_us673.h"
+
+#include <string.h>
+#include <stdio.h>
+
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "freertos/queue.h"
+#include "freertos/semphr.h"
+#include "freertos/idf_additions.h"
+
+#include "esp_log.h"
+#include "esp_timer.h"
+#include "esp_heap_caps.h"
+#include "driver/uart.h"
+#include "driver/gpio.h"
+
+#include "app_mem.h"
+#include "app_task.h"
+#include "app_task_prio.h"
+
+/* ── CIAS wire protocol (US673) ──────────────────────────────────────────── */
+#define CIAS_UART_NUM           UART_NUM_2
+#define CIAS_UART_TX_PIN        17
+#define CIAS_UART_RX_PIN        18
+#define CIAS_UART_BAUD          1000000
+#define CIAS_UART_BUF_SIZE      2048
+
+#define CIAS_STANDARD_MAGIC     0x5A5AA5A5   /* on wire little-endian: A5 A5 5A 5A */
+#define CIAS_MAX_DATA_LEN       1024
+#define CIAS_FRAME_BUF_LEN      (CIAS_MAX_DATA_LEN + 16 + 16)
+#define PLAY_DATA_MAX_LEN       1024
+#define ENCODE_DATA_MAX_LEN     256
+
+#define PLAY_RING_BUF_SIZE      (2 * 1024 * 1024)
+#define PROMPT_BUF_SIZE         (32 * 1024)
+#define PROMPT_PATH_MAX         96
+#define ENCODE_DATA_QUEUE_LEN   50
+#define CIAS_TX_QUEUE_LEN       8
+#define PROMPT_QUEUE_LEN        4
+
+#define PROMPT_START_GET_WAIT_MS  1200
+#define PROMPT_START_RETRY        3
+#define CODEC_HANG_TIMEOUTS       6
+
+#define CIAS_DEC_TYPE_MP3       0x00000001
+#define CIAS_ENC_TYPE_OPUS      0x00100000
+
+/* Fill-data types */
+#define DEF_FILL   0x12345678
+#define MP3_FILL   0x12345688
+
+/* Commands used by this driver (subset of the full CIAS command set) */
+#define BYLE_CODEC_WAKE_UP                  0x0102
+#define BYLE_CODEC_PCM_MIDDLE               0x0105
+#define BYLE_CODEC_PCM_FINISH               0x0106
+#define BYLE_CODEC_VAD_START                0x0108
+#define BYLE_CODEC_VAD_END                  0x0103
+#define BYLE_CODEC_EXIT_WAKE_UP             0x0109
+#define BYLE_CODEC_SET_ENTER_WAKE_UP        0x0114
+#define BYLE_CODEC_SET_AUDIO_VOLUME         0x0117
+#define BYLE_CODEC_SET_ENC_TYPE             0x011D
+#define BYLE_CODEC_SET_DEC_TYPE             0x011E
+#define BYLE_CODEC_SET_WAKE_ENABLE          0x0121
+#define BYLE_CODEC_NET_PLAY_START_CODEC     0x0201
+#define BYLE_CODEC_PLAY_DATA_GET            0x020a
+#define BYLE_CODEC_PLAY_DATA_RECV           0x020b
+#define BYLE_CODEC_PLAY_DATA_END            0x020c
+#define BYLE_CODEC_PLAY_TTS_END             0x020d
+#define BYLE_CODEC_INTERRUPT_TTS_PLAY       0x0217
+#define BYLE_CODEC_CIAS_GET_VERSION         0x0516
+#define BYLE_CODEC_CIAS_AUDIO_SYS_READY     0x0601
+
+#pragma pack(1)
+typedef struct {
+    uint32_t magic;
+    uint16_t checksum;
+    uint16_t type;
+    uint16_t len;
+    uint16_t version;
+    uint32_t fill_data;
+} cias_head_t;
+#pragma pack()
+
+/* Unified player state machine. The three PROMPT_* states are contiguous at
+   the end so play_is_prompt() can test "is a prompt occupying the channel". */
+typedef enum {
+    PLAY_IDLE = 0,
+    PLAY_CLOUD,
+    PLAY_PROMPT_STOP,
+    PLAY_PROMPT_FEED,
+    PLAY_PROMPT_DRAIN,
+} play_state_t;
+
+static inline bool play_is_prompt(play_state_t s) { return s >= PLAY_PROMPT_STOP; }
+
+enum { PARSE_STATE_MAGIC = 0, PARSE_STATE_HEADER, PARSE_STATE_DATA };
+
+typedef struct { int len; uint8_t data[ENCODE_DATA_MAX_LEN]; } encode_packet_t;
+typedef struct { uint16_t total_len; uint8_t frame[CIAS_FRAME_BUF_LEN]; } cias_tx_frame_t;
+
+#define CLOUD_DRAIN_WDT_US      (25 * 1000 * 1000)
+#define CIAS_BOOK_PREBUF_BYTES  (160 * 1024)
+#define BOOK_SILENCE_FRAMES     3
+#define PROMPT_SILENCE_FRAMES   3
+#define US673_POWER_PIN         GPIO_NUM_9
+
+static const char *TAG = "drv_us673";
+
+static struct {
+    bool running;
+
+    struct {
+        uint8_t     buf[CIAS_FRAME_BUF_LEN];
+        uint16_t    index;
+        uint8_t     state;
+        cias_head_t header;
+    } parse;
+
+    QueueHandle_t tx_queue;
+    QueueHandle_t encode_queue;
+
+    SemaphoreHandle_t play_mutex;
+    play_state_t play;
+    bool play_started;
+    struct { uint8_t *buf; int head; int tail; int used; } ring;
+    uint8_t *send_scratch;
+    struct { int in, out, drops; } stat;
+    struct {
+        bool tts_done;
+        bool end_sent;
+        bool parked_get;
+        bool hd_block;
+        bool underrun;
+        bool is_book;
+        bool book_lead_pending;
+        bool prebuffering;
+        bool followup_mic;
+    } cloud;
+    struct { int no_ack; bool reported; } hang;
+    esp_timer_handle_t drain_wdt;
+
+    struct { uint8_t *buf; int len; int read; } prompt;
+
+    SemaphoreHandle_t audio_ready_sem;
+    SemaphoreHandle_t prompt_stop_sem;
+    SemaphoreHandle_t prompt_done_sem;
+    SemaphoreHandle_t prompt_get_sem;
+    QueueHandle_t     prompt_queue;
+
+    TaskHandle_t rx_task;
+    TaskHandle_t prompt_task;
+    TaskHandle_t tx_task;
+} s_g;
+
+static drv_us673_config_t s_cb;
+
+static bool cb_audio_enabled(void)  { return s_cb.audio_enabled  ? s_cb.audio_enabled(s_cb.ctx)  : true; }
+static bool cb_chat_active(void)    { return s_cb.chat_active    ? s_cb.chat_active(s_cb.ctx)    : false; }
+static bool cb_multi_dialogue(void) { return s_cb.multi_dialogue ? s_cb.multi_dialogue(s_cb.ctx) : true; }
+
+static uint16_t cias_checksum(const uint8_t *data, uint16_t data_len)
+{
+    uint32_t sum = 0;
+    for (int i = 0; i < data_len; i++) {
+        sum += data[i];
+    }
+    return (uint16_t)(sum & 0xFFFF);
+}
+
+static void cias_log_frame(const char *dir, uint16_t cmd, const uint8_t *buf, int len)
+{
+    if (len > 0 && buf) {
+        char hex[128] = {0};
+        int copy = len < 32 ? len : 32;
+        for (int i = 0; i < copy; i++) {
+            snprintf(hex + i * 3, sizeof(hex) - i * 3, "%02X ", buf[i]);
+        }
+        ESP_LOGI(TAG, "%s cmd=0x%04X len=%d data=%s", dir, cmd, len, hex);
+    } else {
+        ESP_LOGI(TAG, "%s cmd=0x%04X len=%d", dir, cmd, len);
+    }
+}
+
+static void cias_send(uint16_t cmd, uint32_t fill, int len, const uint8_t *buf)
+{
+    if (!s_g.running) {
+        return;
+    }
+    int total_len = sizeof(cias_head_t) + len;
+    if (total_len > CIAS_FRAME_BUF_LEN) {
+        return;
+    }
+
+    cias_tx_frame_t pkt;
+    cias_head_t *head = (cias_head_t *)pkt.frame;
+    head->magic = CIAS_STANDARD_MAGIC;
+    head->type = cmd;
+    head->len = len;
+    head->version = 0x01;
+    head->fill_data = fill;
+    head->checksum = 0;
+    if (len > 0 && buf) {
+        memcpy(pkt.frame + sizeof(cias_head_t), buf, len);
+        head->checksum = cias_checksum(buf, len);
+    }
+    pkt.total_len = total_len;
+
+    /* Strictly non-blocking: cias_send runs under play_mutex on audio paths,
+       so a blocking enqueue would stall the lock. Full queue drops the frame;
+       US673 re-GETs after ~100 ms and we re-serve, so drops self-heal. */
+    if (xQueueSend(s_g.tx_queue, &pkt, 0) != pdTRUE) {
+        ESP_LOGW(TAG, "TX queue full, dropped frame cmd=0x%04X", cmd);
+    }
+}
+
+static void cias_tx_task(void *arg)
+{
+    (void)arg;
+    cias_tx_frame_t pkt;
+    while (1) {
+        if (xQueueReceive(s_g.tx_queue, &pkt, pdMS_TO_TICKS(50)) != pdTRUE) {
+            if (!s_g.running) {
+                break;
+            }
+            continue;
+        }
+        if (!s_g.running) {
+            break;
+        }
+        uart_write_bytes(CIAS_UART_NUM, pkt.frame, pkt.total_len);
+        cias_head_t *h = (cias_head_t *)pkt.frame;
+        if (h->type != BYLE_CODEC_PLAY_DATA_RECV) {
+            cias_log_frame("TX", h->type, pkt.frame + sizeof(cias_head_t), h->len);
+        }
+    }
+    vTaskDelete(NULL);
+}
+
+void drv_us673_set_volume(uint8_t volume_100)
+{
+    if (volume_100 > 100) {
+        ESP_LOGW(TAG, "Set volume: %d out of range (max 100)", volume_100);
+        return;
+    }
+    cias_send(BYLE_CODEC_SET_AUDIO_VOLUME, DEF_FILL, 1, &volume_100);
+}
+
+/* ── ring buffer (all callers hold play_mutex) ───────────────────────────── */
+
+static void play_ring_reset(void)
+{
+    s_g.ring.head = 0;
+    s_g.ring.tail = 0;
+    s_g.ring.used = 0;
+}
+
+static void play_ring_write(const uint8_t *data, int len)
+{
+    if (s_g.ring.used + len > PLAY_RING_BUF_SIZE) {
+        int discard = s_g.ring.used + len - PLAY_RING_BUF_SIZE;
+        s_g.ring.tail = (s_g.ring.tail + discard) % PLAY_RING_BUF_SIZE;
+        s_g.ring.used -= discard;
+        s_g.stat.drops++;
+        ESP_LOGW(TAG, "Play ring overflow, discarded %d bytes", discard);
+    }
+    int first = PLAY_RING_BUF_SIZE - s_g.ring.head;
+    if (first >= len) {
+        memcpy(s_g.ring.buf + s_g.ring.head, data, len);
+    } else {
+        memcpy(s_g.ring.buf + s_g.ring.head, data, first);
+        memcpy(s_g.ring.buf, data + first, len - first);
+    }
+    s_g.ring.head = (s_g.ring.head + len) % PLAY_RING_BUF_SIZE;
+    s_g.ring.used += len;
+}
+
+static int play_ring_read(uint8_t *buf, int max_len)
+{
+    if (s_g.ring.used == 0) {
+        return 0;
+    }
+    int read_len = s_g.ring.used > max_len ? max_len : s_g.ring.used;
+    int first = PLAY_RING_BUF_SIZE - s_g.ring.tail;
+    if (first >= read_len) {
+        memcpy(buf, s_g.ring.buf + s_g.ring.tail, read_len);
+    } else {
+        memcpy(buf, s_g.ring.buf + s_g.ring.tail, first);
+        memcpy(buf + first, s_g.ring.buf, read_len - first);
+    }
+    s_g.ring.tail = (s_g.ring.tail + read_len) % PLAY_RING_BUF_SIZE;
+    s_g.ring.used -= read_len;
+    return read_len;
+}
+
+static void play_ack_timeout_bump(const char *what)
+{
+    int n;
+    bool report = false;
+    xSemaphoreTake(s_g.play_mutex, portMAX_DELAY);
+    n = ++s_g.hang.no_ack;
+    if (n >= CODEC_HANG_TIMEOUTS && !s_g.hang.reported) {
+        s_g.hang.reported = true;
+        report = true;
+    }
+    xSemaphoreGive(s_g.play_mutex);
+    ESP_LOGW(TAG, "%s (no-ack=%d)", what, n);
+    if (report) {
+        ESP_LOGE(TAG, "US673 play engine unresponsive: %d consecutive play-acks lost, presumed hung",
+                 CODEC_HANG_TIMEOUTS);
+    }
+}
+
+static void cloud_try_release_uplink(void)
+{
+    if (s_g.play == PLAY_IDLE && s_g.cloud.tts_done && s_g.cloud.hd_block) {
+        s_g.cloud.hd_block = false;
+        ESP_LOGI(TAG, "Uplink block cleared: reply done and playback idle");
+    }
+}
+
+static void drain_wdt_arm_locked(void)
+{
+    if (!s_g.drain_wdt) {
+        return;
+    }
+    esp_timer_stop(s_g.drain_wdt);
+    esp_timer_start_once(s_g.drain_wdt, CLOUD_DRAIN_WDT_US);
+}
+
+static void drain_wdt_disarm(void)
+{
+    if (s_g.drain_wdt) {
+        esp_timer_stop(s_g.drain_wdt);
+    }
+}
+
+static int mp3_frame_len(const uint8_t *h)
+{
+    if (h[0] != 0xFF || (h[1] & 0xE0) != 0xE0) {
+        return 0;
+    }
+    int ver = (h[1] >> 3) & 3;
+    int layer = (h[1] >> 1) & 3;
+    int bri = (h[2] >> 4) & 0xF;
+    int sri = (h[2] >> 2) & 3;
+    int pad = (h[2] >> 1) & 1;
+    if (ver == 1 || layer != 1 || bri == 0 || bri == 15 || sri == 3) {
+        return 0;
+    }
+    static const int br1[16] = {0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0};
+    static const int br2[16] = {0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0};
+    static const int sr1[4] = {44100, 48000, 32000, 0};
+    static const int sr2[4] = {22050, 24000, 16000, 0};
+    static const int sr25[4] = {11025, 12000, 8000, 0};
+    int br = (ver == 3 ? br1[bri] : br2[bri]) * 1000;
+    int sr = (ver == 3 ? sr1[sri] : (ver == 2 ? sr2[sri] : sr25[sri]));
+    if (br == 0 || sr == 0) {
+        return 0;
+    }
+    int coef = (ver == 3) ? 144 : 72;
+    return coef * br / sr + pad;
+}
+
+static void play_serve_get_locked(void)
+{
+    if (!s_g.cloud.parked_get) {
+        return;
+    }
+    /* US673 firmware always requests 1024 bytes, so we do not parse its
+       request length and cap at CIAS_MAX_DATA_LEN. */
+    int req = CIAS_MAX_DATA_LEN;
+    int send_len = 0;
+    bool send_end = false;
+
+    if (s_g.play == PLAY_PROMPT_FEED) {
+        int remain = s_g.prompt.len - s_g.prompt.read;
+        if (remain > 0) {
+            send_len = remain > req ? req : remain;
+            memcpy(s_g.send_scratch, s_g.prompt.buf + s_g.prompt.read, send_len);
+            s_g.prompt.read += send_len;
+            if (s_g.prompt.read >= s_g.prompt.len) {
+                s_g.play = PLAY_PROMPT_DRAIN;
+                send_end = true;
+            }
+        }
+    } else if (s_g.play == PLAY_CLOUD) {
+        if (s_g.cloud.prebuffering) {
+            if (s_g.ring.used < CIAS_BOOK_PREBUF_BYTES && !s_g.cloud.tts_done) {
+                return;
+            }
+            s_g.cloud.prebuffering = false;
+            ESP_LOGI(TAG, "Audiobook prebuffer complete (%d bytes), serving", s_g.ring.used);
+        }
+        send_len = play_ring_read(s_g.send_scratch, req);
+        if (send_len > 0) {
+            s_g.stat.out += send_len;
+            if (s_g.cloud.underrun) {
+                s_g.cloud.underrun = false;
+                ESP_LOGI(TAG, "Audiobook pool recovered (underrun end)");
+            }
+        } else if (s_g.cloud.tts_done && !s_g.cloud.end_sent) {
+            s_g.cloud.end_sent = true;
+            send_end = true;
+            drain_wdt_arm_locked();
+        } else if (!s_g.cloud.tts_done && s_g.cloud.is_book && !s_g.cloud.underrun) {
+            s_g.cloud.underrun = true;
+            s_g.cloud.prebuffering = true;
+            ESP_LOGW(TAG, "Audiobook underrun: empty and chapter not done, re-prebuffer %dKB",
+                     CIAS_BOOK_PREBUF_BYTES / 1024);
+        }
+    }
+    /* PROMPT_STOP / PROMPT_DRAIN / IDLE: no source, keep parked_get for later. */
+
+    if (send_len > 0) {
+        s_g.cloud.parked_get = false;
+        cias_send(BYLE_CODEC_PLAY_DATA_RECV, MP3_FILL, send_len, s_g.send_scratch);
+    }
+    if (send_end) {
+        s_g.cloud.parked_get = false;
+        cias_send(BYLE_CODEC_PLAY_DATA_END, DEF_FILL, 0, NULL);
+    }
+}
+
+static int book_write_silence_lead(const uint8_t *data, int len)
+{
+    int fs = 0;
+    while (fs < len - 1 && !(data[fs] == 0xFF && (data[fs + 1] & 0xE0) == 0xE0)) {
+        fs++;
+    }
+    if (fs > len - 4) {
+        play_ring_write(data, len);
+        return len;
+    }
+    int frlen = mp3_frame_len(data + fs);
+    if (frlen <= 0 || frlen > 1024) {
+        play_ring_write(data, len);
+        return len;
+    }
+    if (fs > 0) {
+        play_ring_write(data, fs);
+    }
+    static uint8_t sil[1024];   /* play_mutex held: exclusive, static to save stack */
+    memcpy(sil, data + fs, 4);
+    memset(sil + 4, 0, frlen - 4);
+    for (int i = 0; i < BOOK_SILENCE_FRAMES; i++) {
+        play_ring_write(sil, frlen);
+    }
+    play_ring_write(data + fs, len - fs);
+    return len + frlen * BOOK_SILENCE_FRAMES;
+}
+
+static void play_data_write(const uint8_t *data, int len, bool require_book)
+{
+    if (!s_g.ring.buf || len <= 0 || len > PLAY_DATA_MAX_LEN) {
+        return;
+    }
+
+    xSemaphoreTake(s_g.play_mutex, portMAX_DELAY);
+
+    if (require_book && !s_g.cloud.is_book) {
+        xSemaphoreGive(s_g.play_mutex);
+        return;
+    }
+
+    if (play_is_prompt(s_g.play)) {
+        play_ring_write(data, len);
+        s_g.stat.in += len;
+        xSemaphoreGive(s_g.play_mutex);
+        return;
+    }
+
+    s_g.play = PLAY_CLOUD;
+    if (s_g.cloud.end_sent) {
+        s_g.cloud.end_sent = false;
+        s_g.cloud.tts_done = false;
+        drain_wdt_disarm();
+    }
+    if (!s_g.play_started) {
+        s_g.play_started = true;
+        s_g.stat.in = s_g.stat.out = s_g.stat.drops = 0;
+        s_g.cloud.underrun = false;
+        cias_send(BYLE_CODEC_NET_PLAY_START_CODEC, DEF_FILL, 0, NULL);
+    }
+    if (require_book && s_g.cloud.book_lead_pending) {
+        s_g.cloud.book_lead_pending = false;
+        s_g.stat.in += book_write_silence_lead(data, len);
+    } else {
+        play_ring_write(data, len);
+        s_g.stat.in += len;
+    }
+    play_serve_get_locked();
+
+    xSemaphoreGive(s_g.play_mutex);
+}
+
+void drv_us673_play_feed_book(const uint8_t *data, int len)
+{
+    if (!s_g.cloud.is_book) {
+        return;
+    }
+    play_data_write(data, len, true);
+}
+
+void drv_us673_play_feed(const uint8_t *data, int len)
+{
+    play_data_write(data, len, false);
+}
+
+void drv_us673_play_end(void)
+{
+    xSemaphoreTake(s_g.play_mutex, portMAX_DELAY);
+    drain_wdt_disarm();
+    if (play_is_prompt(s_g.play)) {
+        s_g.play_started = false;
+        xSemaphoreGive(s_g.play_mutex);
+        return;
+    }
+    ESP_LOGI(TAG, "Play stats: in=%d out=%d drops=%d", s_g.stat.in, s_g.stat.out, s_g.stat.drops);
+    s_g.play_started = false;
+    bool send_end = (s_g.play == PLAY_CLOUD) && !s_g.cloud.end_sent;
+    if (s_g.play == PLAY_CLOUD) {
+        s_g.play = PLAY_IDLE;
+        cloud_try_release_uplink();
+        s_g.cloud.tts_done = false;
+        s_g.cloud.end_sent = false;
+        s_g.cloud.parked_get = false;
+    }
+    if (send_end) {
+        cias_send(BYLE_CODEC_PLAY_DATA_END, DEF_FILL, 0, NULL);
+    }
+    xSemaphoreGive(s_g.play_mutex);
+}
+
+/* US673 never sends a ready signal on its own; poll GET_VERSION (every 250 ms,
+   5 s cap) then push the codec config. Reused on boot and factory-exit reset. */
+static void cias_config_after_ready(void)
+{
+    bool ready = false;
+    for (int i = 0; i < 20; i++) {
+        xSemaphoreTake(s_g.audio_ready_sem, 0);
+        cias_send(BYLE_CODEC_CIAS_GET_VERSION, DEF_FILL, 0, NULL);
+        if (xSemaphoreTake(s_g.audio_ready_sem, pdMS_TO_TICKS(250)) == pdTRUE) {
+            ready = true;
+            break;
+        }
+    }
+    if (ready) {
+        ESP_LOGI(TAG, "US673 ready");
+    } else {
+        ESP_LOGW(TAG, "US673 did not answer version query in 5s, pushing config anyway");
+    }
+    uint32_t dec = CIAS_DEC_TYPE_MP3;
+    cias_send(BYLE_CODEC_SET_DEC_TYPE, DEF_FILL, 4, (uint8_t *)&dec);
+    uint32_t enc = CIAS_ENC_TYPE_OPUS;
+    cias_send(BYLE_CODEC_SET_ENC_TYPE, DEF_FILL, 4, (uint8_t *)&enc);
+    cias_send(BYLE_CODEC_EXIT_WAKE_UP, DEF_FILL, 0, NULL);
+    drv_us673_set_wake_enable(cb_audio_enabled());
+}
+
+void drv_us673_play_reset(void)
+{
+    xSemaphoreTake(s_g.play_mutex, portMAX_DELAY);
+    play_ring_reset();
+    xSemaphoreGive(s_g.play_mutex);
+}
+
+void drv_us673_set_book(bool is_book)
+{
+    xSemaphoreTake(s_g.play_mutex, portMAX_DELAY);
+    s_g.cloud.is_book = is_book;
+    s_g.cloud.prebuffering = is_book;
+    s_g.cloud.book_lead_pending = is_book;
+    if (!is_book) {
+        s_g.cloud.underrun = false;
+    }
+    if (is_book) {
+        s_g.cloud.followup_mic = false;
+    }
+    xSemaphoreGive(s_g.play_mutex);
+}
+
+void drv_us673_arm_book_followup(void)
+{
+    xSemaphoreTake(s_g.play_mutex, portMAX_DELAY);
+    s_g.cloud.followup_mic = true;
+    xSemaphoreGive(s_g.play_mutex);
+}
+
+bool drv_us673_is_book(void)
+{
+    return s_g.cloud.is_book;
+}
+
+void drv_us673_set_wake_enable(bool enable)
+{
+    uint8_t v = enable ? 1 : 0;
+    cias_send(BYLE_CODEC_SET_WAKE_ENABLE, DEF_FILL, 1, &v);
+}
+
+void drv_us673_reset_owner(void)
+{
+    bool waiting_prompt;
+    xSemaphoreTake(s_g.play_mutex, portMAX_DELAY);
+    waiting_prompt = play_is_prompt(s_g.play);
+    s_g.play = PLAY_IDLE;
+    s_g.play_started = false;
+    s_g.prompt.len = 0;
+    s_g.prompt.read = 0;
+    play_ring_reset();
+    drain_wdt_disarm();
+    s_g.cloud.is_book = false;
+    s_g.cloud.prebuffering = false;
+    s_g.cloud.underrun = false;
+    s_g.cloud.followup_mic = false;
+    xSemaphoreGive(s_g.play_mutex);
+    if (waiting_prompt) {
+        xSemaphoreGive(s_g.prompt_done_sem);
+    }
+    xSemaphoreGive(s_g.prompt_get_sem);
+}
+
+bool drv_us673_is_playing(void)
+{
+    return s_g.play != PLAY_IDLE || s_g.ring.used > 0;
+}
+
+int drv_us673_pending_bytes(void)
+{
+    int used;
+    xSemaphoreTake(s_g.play_mutex, portMAX_DELAY);
+    used = s_g.ring.used;
+    xSemaphoreGive(s_g.play_mutex);
+    return used;
+}
+
+void drv_us673_uplink_block_begin(void)
+{
+    xSemaphoreTake(s_g.play_mutex, portMAX_DELAY);
+    s_g.cloud.hd_block = true;
+    s_g.cloud.tts_done = false;
+    s_g.cloud.end_sent = false;
+    s_g.cloud.parked_get = false;
+    drain_wdt_disarm();
+    xSemaphoreGive(s_g.play_mutex);
+}
+
+void drv_us673_reply_all_sent(void)
+{
+    xSemaphoreTake(s_g.play_mutex, portMAX_DELAY);
+    s_g.cloud.tts_done = true;
+    play_serve_get_locked();
+    cloud_try_release_uplink();
+    xSemaphoreGive(s_g.play_mutex);
+}
+
+void drv_us673_uplink_block_clear(void)
+{
+    xSemaphoreTake(s_g.play_mutex, portMAX_DELAY);
+    s_g.cloud.hd_block = false;
+    s_g.cloud.tts_done = false;
+    s_g.cloud.end_sent = false;
+    s_g.cloud.parked_get = false;
+    s_g.cloud.followup_mic = false;
+    drain_wdt_disarm();
+    xSemaphoreGive(s_g.play_mutex);
+}
+
+int drv_us673_recv_encode(uint8_t *buf, int buf_len, int timeout_ms)
+{
+    encode_packet_t pkt;
+    if (xQueueReceive(s_g.encode_queue, &pkt, pdMS_TO_TICKS(timeout_ms)) != pdPASS) {
+        return 0;
+    }
+    int copy_len = pkt.len > buf_len ? buf_len : pkt.len;
+    memcpy(buf, pkt.data, copy_len);
+    return copy_len;
+}
+
+void drv_us673_encode_reset(void)
+{
+    if (!s_g.encode_queue) {
+        return;
+    }
+    encode_packet_t pkt;
+    while (xQueueReceive(s_g.encode_queue, &pkt, 0) == pdPASS) {
+    }
+}
+
+/* ── prompt playback ─────────────────────────────────────────────────────── */
+
+static bool prompt_uri_to_path(const char *uri, char *out, int out_size)
+{
+    if (!uri) {
+        return false;
+    }
+    const char *path = uri;
+    if (strncmp(uri, "file://", 7) == 0) {
+        path = uri + 6;   /* keep the leading '/' */
+    }
+    if (path[0] != '/') {
+        return false;
+    }
+    int n = strlen(path);
+    const char *dot = strrchr(path, '.');
+    if (dot) {
+        n = dot - path;
+    }
+    if (n + 4 >= out_size) {
+        return false;
+    }
+    memcpy(out, path, n);
+    memcpy(out + n, ".mp3", 5);
+    return true;
+}
+
+bool drv_us673_play_prompt(const char *uri)
+{
+    if (!s_g.running || !s_g.prompt_queue) {
+        return false;
+    }
+    char path[PROMPT_PATH_MAX];
+    if (!prompt_uri_to_path(uri, path, sizeof(path))) {
+        ESP_LOGW(TAG, "Play prompt: bad uri %s", uri ? uri : "(null)");
+        return false;
+    }
+    if (xQueueSend(s_g.prompt_queue, path, 0) != pdPASS) {
+        ESP_LOGW(TAG, "Play prompt: queue full, dropped %s", path);
+        return false;
+    }
+    return true;
+}
+
+static int prompt_load_file(const char *path)
+{
+    FILE *fp = fopen(path, "rb");
+    if (!fp) {
+        ESP_LOGW(TAG, "Prompt file not found: %s", path);
+        return -1;
+    }
+    int flen = fread(s_g.prompt.buf, 1, PROMPT_BUF_SIZE, fp);
+    fclose(fp);
+    if (flen <= 0) {
+        return -1;
+    }
+    if (flen >= PROMPT_BUF_SIZE) {
+        ESP_LOGW(TAG, "Prompt %s >= %d bytes, truncated", path, PROMPT_BUF_SIZE);
+    }
+
+    int fs = 0;
+    while (fs < flen - 1 && !(s_g.prompt.buf[fs] == 0xFF && (s_g.prompt.buf[fs + 1] & 0xE0) == 0xE0)) {
+        fs++;
+    }
+    int frlen = (fs <= flen - 4) ? mp3_frame_len(s_g.prompt.buf + fs) : 0;
+    if (frlen <= 0) {
+        return flen;
+    }
+    int sil = frlen * PROMPT_SILENCE_FRAMES;
+    if (flen + sil > PROMPT_BUF_SIZE) {
+        return flen;
+    }
+    uint8_t hdr[4];
+    memcpy(hdr, s_g.prompt.buf + fs, 4);
+    memmove(s_g.prompt.buf + fs + sil, s_g.prompt.buf + fs, flen - fs);
+    for (int i = 0; i < PROMPT_SILENCE_FRAMES; i++) {
+        uint8_t *f = s_g.prompt.buf + fs + i * frlen;
+        memcpy(f, hdr, 4);
+        memset(f + 4, 0, frlen - 4);
+    }
+    return flen + sil;
+}
+
+static void cias_prompt_task(void *arg)
+{
+    (void)arg;
+    char path[PROMPT_PATH_MAX];
+    while (s_g.running) {
+        if (xQueueReceive(s_g.prompt_queue, path, portMAX_DELAY) != pdPASS) {
+            continue;
+        }
+        xSemaphoreTake(s_g.prompt_done_sem, 0);
+        xSemaphoreTake(s_g.play_mutex, portMAX_DELAY);
+        bool busy = play_is_prompt(s_g.play);
+        xSemaphoreGive(s_g.play_mutex);
+        if (busy && xSemaphoreTake(s_g.prompt_done_sem, pdMS_TO_TICKS(3000)) != pdTRUE) {
+            play_ack_timeout_bump("prev prompt play-done timeout");
+        }
+
+        int len = prompt_load_file(path);
+        if (len <= 0) {
+            continue;
+        }
+        ESP_LOGI(TAG, "Prompt play: %s (%d bytes)", path, len);
+
+        xSemaphoreTake(s_g.play_mutex, portMAX_DELAY);
+        if (s_g.play == PLAY_CLOUD) {
+            play_ring_reset();
+            s_g.play_started = false;
+        }
+        s_g.play = PLAY_PROMPT_STOP;
+        s_g.prompt.len = len;
+        s_g.prompt.read = 0;
+        xSemaphoreGive(s_g.play_mutex);
+
+        xSemaphoreTake(s_g.prompt_stop_sem, 0);
+        cias_send(BYLE_CODEC_INTERRUPT_TTS_PLAY, DEF_FILL, 0, NULL);
+        if (xSemaphoreTake(s_g.prompt_stop_sem, pdMS_TO_TICKS(400)) != pdTRUE) {
+            play_ack_timeout_bump("prompt stop confirm timeout, start anyway");
+        }
+        xSemaphoreTake(s_g.play_mutex, portMAX_DELAY);
+        s_g.play = PLAY_PROMPT_FEED;
+        xSemaphoreGive(s_g.play_mutex);
+
+        bool started = false;
+        for (int attempt = 0; attempt < PROMPT_START_RETRY; attempt++) {
+            xSemaphoreTake(s_g.prompt_get_sem, 0);
+            cias_send(BYLE_CODEC_NET_PLAY_START_CODEC, DEF_FILL, 0, NULL);
+            if (xSemaphoreTake(s_g.prompt_get_sem, pdMS_TO_TICKS(PROMPT_START_GET_WAIT_MS)) == pdTRUE) {
+                started = true;
+                break;
+            }
+            ESP_LOGW(TAG, "Prompt START got no GET, resending START (attempt %d)", attempt + 1);
+        }
+        if (!started) {
+            ESP_LOGW(TAG, "Prompt START never got GET, US673 declined; back to IDLE");
+            xSemaphoreTake(s_g.play_mutex, portMAX_DELAY);
+            if (s_g.play == PLAY_PROMPT_FEED) {
+                s_g.play = PLAY_IDLE;
+                s_g.play_started = false;
+                s_g.prompt.len = 0;
+                s_g.prompt.read = 0;
+                play_ring_reset();
+            }
+            xSemaphoreGive(s_g.play_mutex);
+        }
+    }
+    vTaskDelete(NULL);
+}
+
+/* ── command handling ────────────────────────────────────────────────────── */
+
+static void play_on_data_get(void)
+{
+    xSemaphoreTake(s_g.play_mutex, portMAX_DELAY);
+    s_g.cloud.parked_get = true;
+    xSemaphoreGive(s_g.prompt_get_sem);
+    if (s_g.play == PLAY_IDLE) {
+        ESP_LOGW(TAG, "RX GET landed in IDLE (parked, not dropped)");
+    }
+    play_serve_get_locked();
+    xSemaphoreGive(s_g.play_mutex);
+}
+
+static void play_on_tts_end(void)
+{
+    bool stop_confirmed = false;
+    bool prompt_done = false;
+    bool start_cloud = false;
+    bool cloud_done = false;
+    bool open_followup_mic = false;
+
+    xSemaphoreTake(s_g.play_mutex, portMAX_DELAY);
+    s_g.hang.no_ack = 0;
+    s_g.hang.reported = false;
+    drain_wdt_disarm();
+
+    switch (s_g.play) {
+        case PLAY_PROMPT_STOP:
+            stop_confirmed = true;
+            break;
+        case PLAY_PROMPT_DRAIN:
+            s_g.prompt.len = 0;
+            s_g.prompt.read = 0;
+            prompt_done = true;
+            if (s_g.ring.used > 0) {
+                s_g.play = PLAY_CLOUD;
+                s_g.play_started = true;
+                start_cloud = true;
+            } else {
+                s_g.play = PLAY_IDLE;
+                s_g.play_started = false;
+                cloud_try_release_uplink();
+            }
+            break;
+        case PLAY_PROMPT_FEED:
+            break;
+        case PLAY_CLOUD:
+        case PLAY_IDLE:
+        default:
+            if (s_g.play == PLAY_CLOUD) {
+                cloud_done = true;
+            }
+            s_g.play_started = false;
+            play_ring_reset();
+            s_g.play = PLAY_IDLE;
+            s_g.cloud.tts_done = false;
+            s_g.cloud.end_sent = false;
+            s_g.cloud.parked_get = false;
+            s_g.cloud.hd_block = false;
+            if (cloud_done && s_g.cloud.followup_mic && !s_g.cloud.is_book) {
+                s_g.cloud.followup_mic = false;
+                open_followup_mic = true;
+            }
+            break;
+    }
+    xSemaphoreGive(s_g.play_mutex);
+
+    if (stop_confirmed) {
+        xSemaphoreGive(s_g.prompt_stop_sem);
+    }
+    if (prompt_done) {
+        xSemaphoreGive(s_g.prompt_done_sem);
+    }
+    if (start_cloud) {
+        cias_send(BYLE_CODEC_NET_PLAY_START_CODEC, DEF_FILL, 0, NULL);
+    }
+    if (open_followup_mic) {
+        cias_send(BYLE_CODEC_SET_ENTER_WAKE_UP, DEF_FILL, 0, NULL);
+        ESP_LOGI(TAG, "Post-book follow-up: mic opened without wake word");
+    }
+    if (cloud_done && s_cb.on_reply_finished) {
+        s_cb.on_reply_finished(s_cb.ctx);
+    }
+}
+
+static void drain_wdt_cb(void *arg)
+{
+    (void)arg;
+    bool recovered = false;
+    if (xSemaphoreTake(s_g.play_mutex, pdMS_TO_TICKS(200)) != pdTRUE) {
+        if (s_g.drain_wdt) {
+            esp_timer_start_once(s_g.drain_wdt, 2 * 1000 * 1000);
+        }
+        return;
+    }
+    if (s_g.play == PLAY_CLOUD && s_g.cloud.end_sent) {
+        play_ring_reset();
+        s_g.play = PLAY_IDLE;
+        s_g.play_started = false;
+        s_g.cloud.tts_done = false;
+        s_g.cloud.end_sent = false;
+        s_g.cloud.parked_get = false;
+        s_g.cloud.hd_block = false;
+        s_g.hang.no_ack = 0;
+        s_g.hang.reported = false;
+        recovered = true;
+    }
+    xSemaphoreGive(s_g.play_mutex);
+    if (recovered) {
+        ESP_LOGE(TAG, "Drain timeout: no 0x020d after END for %ds, forcing round reset",
+                 CLOUD_DRAIN_WDT_US / 1000000);
+        if (s_cb.on_reply_finished) {
+            s_cb.on_reply_finished(s_cb.ctx);
+        }
+    }
+}
+
+static void cias_command_handler(uint16_t cmd, const uint8_t *data, uint16_t len)
+{
+    if (cmd != BYLE_CODEC_PCM_MIDDLE && cmd != BYLE_CODEC_PLAY_DATA_GET) {
+        cias_log_frame("RX", cmd, data, len);
+    }
+
+    switch (cmd) {
+        case BYLE_CODEC_WAKE_UP:
+            if (!cb_audio_enabled()) {
+                cias_send(BYLE_CODEC_EXIT_WAKE_UP, DEF_FILL, 0, NULL);
+                break;
+            }
+            if (s_cb.on_wake) {
+                s_cb.on_wake(s_cb.ctx);
+            }
+            break;
+        case BYLE_CODEC_VAD_START:
+            drv_us673_encode_reset();
+            break;
+        case BYLE_CODEC_PCM_MIDDLE: {
+            if (len > ENCODE_DATA_MAX_LEN) {
+                break;
+            }
+            /* Drop uplink until a dialog session is active (guards against a
+               US673 that kept its mic open across an ESP32-only restart). */
+            if (!cb_chat_active()) {
+                break;
+            }
+            /* Single-turn half-duplex: drop uplink from ASR-final until the
+               reply finishes playing. RX hot path reads one bool unlocked. */
+            if (!cb_multi_dialogue() && s_g.cloud.hd_block) {
+                break;
+            }
+            encode_packet_t pkt;
+            pkt.len = len;
+            memcpy(pkt.data, data, len);
+            if (xQueueSend(s_g.encode_queue, &pkt, 0) == pdPASS && s_cb.on_uplink_ready) {
+                s_cb.on_uplink_ready(s_cb.ctx);
+            }
+            break;
+        }
+        case BYLE_CODEC_PCM_FINISH:
+        case BYLE_CODEC_VAD_END:
+        case BYLE_CODEC_EXIT_WAKE_UP:
+            break;
+        case BYLE_CODEC_PLAY_DATA_GET:
+            play_on_data_get();
+            break;
+        case BYLE_CODEC_PLAY_TTS_END:
+            play_on_tts_end();
+            break;
+        case BYLE_CODEC_CIAS_AUDIO_SYS_READY:
+            if (s_g.audio_ready_sem) {
+                xSemaphoreGive(s_g.audio_ready_sem);
+            }
+            break;
+        case BYLE_CODEC_CIAS_GET_VERSION:
+            if (len > 0) {
+                char ver[64] = {0};
+                int copy = len < (int)sizeof(ver) - 1 ? len : (int)sizeof(ver) - 1;
+                memcpy(ver, data, copy);
+                ESP_LOGI(TAG, "US673 version: %s", ver);
+            }
+            if (s_g.audio_ready_sem) {
+                xSemaphoreGive(s_g.audio_ready_sem);
+            }
+            break;
+        default:
+            break;
+    }
+}
+
+static void cias_frame_feed(const uint8_t *buf, int len)
+{
+    int i = 0;
+    while (i < len) {
+        switch (s_g.parse.state) {
+            case PARSE_STATE_MAGIC:
+                s_g.parse.buf[s_g.parse.index++] = buf[i++];
+                if (s_g.parse.index == 4) {
+                    static const uint8_t magic_le[4] = {0xA5, 0xA5, 0x5A, 0x5A};
+                    if (memcmp(s_g.parse.buf, magic_le, 4) == 0) {
+                        s_g.parse.state = PARSE_STATE_HEADER;
+                    } else {
+                        bool found = false;
+                        for (int k = 1; k < 4; k++) {
+                            if (s_g.parse.buf[k] == 0xA5 || s_g.parse.buf[k] == 0x5A) {
+                                int new_len = 4 - k;
+                                memmove(s_g.parse.buf, &s_g.parse.buf[k], new_len);
+                                s_g.parse.index = new_len;
+                                found = true;
+                                break;
+                            }
+                        }
+                        if (!found) {
+                            s_g.parse.index = 0;
+                        }
+                    }
+                }
+                break;
+            case PARSE_STATE_HEADER:
+                s_g.parse.buf[s_g.parse.index++] = buf[i++];
+                if (s_g.parse.index == sizeof(cias_head_t)) {
+                    memcpy(&s_g.parse.header, s_g.parse.buf, sizeof(cias_head_t));
+                    if (s_g.parse.header.len > CIAS_MAX_DATA_LEN) {
+                        ESP_LOGW(TAG, "RX drop bad len=%u cmd=0x%04X, resync",
+                                 s_g.parse.header.len, s_g.parse.header.type);
+                        s_g.parse.state = PARSE_STATE_MAGIC;
+                        s_g.parse.index = 0;
+                    } else if (s_g.parse.header.len > 0) {
+                        s_g.parse.state = PARSE_STATE_DATA;
+                    } else {
+                        cias_command_handler(s_g.parse.header.type, NULL, 0);
+                        s_g.parse.state = PARSE_STATE_MAGIC;
+                        s_g.parse.index = 0;
+                    }
+                }
+                break;
+            case PARSE_STATE_DATA: {
+                int frame_total = sizeof(cias_head_t) + s_g.parse.header.len;
+                int need = frame_total - s_g.parse.index;
+                int avail = len - i;
+                int take = need < avail ? need : avail;
+                memcpy(s_g.parse.buf + s_g.parse.index, &buf[i], take);
+                s_g.parse.index += take;
+                i += take;
+                if (s_g.parse.index >= frame_total) {
+                    uint8_t *data_ptr = s_g.parse.buf + sizeof(cias_head_t);
+                    uint16_t calc = cias_checksum(data_ptr, s_g.parse.header.len);
+                    if (calc == s_g.parse.header.checksum) {
+                        cias_command_handler(s_g.parse.header.type, data_ptr, s_g.parse.header.len);
+                    } else {
+                        ESP_LOGW(TAG, "RX drop checksum cmd=0x%04X len=%u calc=0x%04X hdr=0x%04X",
+                                 s_g.parse.header.type, s_g.parse.header.len, calc, s_g.parse.header.checksum);
+                    }
+                    s_g.parse.state = PARSE_STATE_MAGIC;
+                    s_g.parse.index = 0;
+                }
+                break;
+            }
+        }
+    }
+}
+
+static void cias_rx_task(void *arg)
+{
+    (void)arg;
+    uint8_t *rx_buf = app_mem_alloc(CIAS_UART_BUF_SIZE);
+    if (!rx_buf) {
+        ESP_LOGE(TAG, "RX task: OOM for rx buffer");
+        vTaskDelete(NULL);
+        return;
+    }
+    while (s_g.running) {
+        int len = uart_read_bytes(CIAS_UART_NUM, rx_buf, CIAS_UART_BUF_SIZE, pdMS_TO_TICKS(10));
+        if (len > 0) {
+            cias_frame_feed(rx_buf, len);
+        }
+    }
+    app_mem_free(rx_buf);
+    vTaskDelete(NULL);
+}
+
+/* ── power control ───────────────────────────────────────────────────────── */
+
+static void us673_power_gpio_init(void)
+{
+    gpio_config_t io_conf = {
+        .pin_bit_mask = 1ULL << US673_POWER_PIN,
+        .mode = GPIO_MODE_OUTPUT,
+        .pull_up_en = GPIO_PULLUP_DISABLE,
+        .pull_down_en = GPIO_PULLDOWN_DISABLE,
+        .intr_type = GPIO_INTR_DISABLE,
+    };
+    gpio_config(&io_conf);
+}
+
+void drv_us673_power_on(void)
+{
+    gpio_hold_dis(US673_POWER_PIN);
+    us673_power_gpio_init();
+    gpio_set_level(US673_POWER_PIN, 0);   /* low = on */
+}
+
+void drv_us673_power_off(void)
+{
+    us673_power_gpio_init();
+    gpio_set_level(US673_POWER_PIN, 1);   /* high = off */
+    gpio_hold_en(US673_POWER_PIN);
+    gpio_deep_sleep_hold_en();
+}
+
+/* ── init / deinit ───────────────────────────────────────────────────────── */
+
+static void cias_free_resources(void)
+{
+    if (s_g.drain_wdt)       { esp_timer_stop(s_g.drain_wdt); esp_timer_delete(s_g.drain_wdt); s_g.drain_wdt = NULL; }
+    if (s_g.prompt_done_sem) { vSemaphoreDelete(s_g.prompt_done_sem); s_g.prompt_done_sem = NULL; }
+    if (s_g.prompt_stop_sem) { vSemaphoreDelete(s_g.prompt_stop_sem); s_g.prompt_stop_sem = NULL; }
+    if (s_g.prompt_get_sem)  { vSemaphoreDelete(s_g.prompt_get_sem);  s_g.prompt_get_sem = NULL; }
+    if (s_g.prompt_queue)    { vQueueDelete(s_g.prompt_queue); s_g.prompt_queue = NULL; }
+    if (s_g.prompt.buf)      { app_mem_free(s_g.prompt.buf); s_g.prompt.buf = NULL; }
+    if (s_g.play_mutex)      { vSemaphoreDelete(s_g.play_mutex); s_g.play_mutex = NULL; }
+    if (s_g.send_scratch)    { app_mem_free(s_g.send_scratch); s_g.send_scratch = NULL; }
+    if (s_g.audio_ready_sem) { vSemaphoreDelete(s_g.audio_ready_sem); s_g.audio_ready_sem = NULL; }
+    if (s_g.tx_queue)        { vQueueDeleteWithCaps(s_g.tx_queue); s_g.tx_queue = NULL; }
+    if (s_g.ring.buf)        { app_mem_free(s_g.ring.buf); s_g.ring.buf = NULL; }
+    if (s_g.encode_queue)    { vQueueDeleteWithCaps(s_g.encode_queue); s_g.encode_queue = NULL; }
+    uart_driver_delete(CIAS_UART_NUM);
+}
+
+esp_err_t drv_us673_init(const drv_us673_config_t *config)
+{
+    if (s_g.running) {
+        ESP_LOGE(TAG, "Init failed: already initialised");
+        return ESP_ERR_INVALID_STATE;
+    }
+    memset(&s_g, 0, sizeof(s_g));
+    memset(&s_cb, 0, sizeof(s_cb));
+    if (config) {
+        s_cb = *config;
+    }
+
+    uart_config_t cfg = {
+        .baud_rate = CIAS_UART_BAUD,
+        .data_bits = UART_DATA_8_BITS,
+        .parity = UART_PARITY_DISABLE,
+        .stop_bits = UART_STOP_BITS_1,
+        .flow_ctrl = UART_HW_FLOWCTRL_DISABLE,
+        .source_clk = UART_SCLK_DEFAULT,
+    };
+    if (uart_driver_install(CIAS_UART_NUM, CIAS_UART_BUF_SIZE * 2, CIAS_UART_BUF_SIZE, 0, NULL, 0) != ESP_OK ||
+        uart_param_config(CIAS_UART_NUM, &cfg) != ESP_OK ||
+        uart_set_pin(CIAS_UART_NUM, CIAS_UART_TX_PIN, CIAS_UART_RX_PIN, -1, -1) != ESP_OK) {
+        ESP_LOGE(TAG, "Init failed: UART2 driver install/config error");
+        cias_free_resources();
+        return ESP_FAIL;
+    }
+
+    s_g.encode_queue = xQueueCreateWithCaps(ENCODE_DATA_QUEUE_LEN, sizeof(encode_packet_t), MALLOC_CAP_SPIRAM);
+    s_g.tx_queue = xQueueCreateWithCaps(CIAS_TX_QUEUE_LEN, sizeof(cias_tx_frame_t), MALLOC_CAP_SPIRAM);
+    s_g.ring.buf = app_mem_alloc_psram(PLAY_RING_BUF_SIZE);
+    s_g.send_scratch = app_mem_alloc_psram(CIAS_MAX_DATA_LEN);
+    s_g.prompt.buf = app_mem_alloc_psram(PROMPT_BUF_SIZE);
+    s_g.audio_ready_sem = xSemaphoreCreateBinary();
+    s_g.play_mutex = xSemaphoreCreateMutex();
+    s_g.prompt_queue = xQueueCreate(PROMPT_QUEUE_LEN, PROMPT_PATH_MAX);
+    s_g.prompt_stop_sem = xSemaphoreCreateBinary();
+    s_g.prompt_done_sem = xSemaphoreCreateBinary();
+    s_g.prompt_get_sem = xSemaphoreCreateBinary();
+    if (!s_g.encode_queue || !s_g.tx_queue || !s_g.ring.buf || !s_g.send_scratch ||
+        !s_g.prompt.buf || !s_g.audio_ready_sem || !s_g.play_mutex || !s_g.prompt_queue ||
+        !s_g.prompt_stop_sem || !s_g.prompt_done_sem || !s_g.prompt_get_sem) {
+        ESP_LOGE(TAG, "Init failed: out of memory for buffers/queues");
+        cias_free_resources();
+        return ESP_ERR_NO_MEM;
+    }
+    app_mem_pool_register("us673_play_ring", s_g.ring.buf, PLAY_RING_BUF_SIZE);
+    app_mem_pool_register("us673_prompt_buf", s_g.prompt.buf, PROMPT_BUF_SIZE);
+
+    esp_timer_create_args_t drain_wdt_args = { .callback = drain_wdt_cb, .name = "us673_drain_wdt" };
+    esp_timer_create(&drain_wdt_args, &s_g.drain_wdt);
+
+    s_g.running = true;
+
+    app_task_spec_t rx_spec = {
+        .name = "cias_rx", .fn = cias_rx_task, .stack_bytes = APP_TASK_STACK_CIAS_RX,
+        .priority = APP_TASK_PRIO_CIAS_RX, .core_id = APP_TASK_CORE_CIAS, .caps = 0,
+    };
+    app_task_spec_t prompt_spec = {
+        .name = "cias_prompt", .fn = cias_prompt_task, .stack_bytes = APP_TASK_STACK_CIAS_PROMPT,
+        .priority = APP_TASK_PRIO_CIAS_PROMPT, .core_id = APP_TASK_CORE_ANY, .caps = 0,
+    };
+    app_task_spec_t tx_spec = {
+        .name = "cias_tx", .fn = cias_tx_task, .stack_bytes = APP_TASK_STACK_CIAS_TX,
+        .priority = APP_TASK_PRIO_CIAS_TX, .core_id = APP_TASK_CORE_CIAS, .caps = 0,
+    };
+    if (app_task_create(&rx_spec, NULL, &s_g.rx_task) != ESP_OK ||
+        app_task_create(&prompt_spec, NULL, &s_g.prompt_task) != ESP_OK ||
+        app_task_create(&tx_spec, NULL, &s_g.tx_task) != ESP_OK) {
+        ESP_LOGE(TAG, "Init failed: could not create CIAS tasks");
+        s_g.running = false;
+        cias_free_resources();
+        return ESP_ERR_NO_MEM;
+    }
+
+    ESP_LOGI(TAG, "Init 'drv_us673': UART2 1Mbps up");
+
+    /* Power-cycle US673 so it cold-boots in lockstep with the ESP32; probe
+       readiness and push codec config. Preserved timing: 100 ms off, then on. */
+    drv_us673_power_off();
+    vTaskDelay(pdMS_TO_TICKS(100));   /* ensure US673 fully powered down */
+    drv_us673_power_on();
+    cias_config_after_ready();
+    return ESP_OK;
+}
+
+void drv_us673_deinit(void)
+{
+    if (!s_g.running) {
+        return;
+    }
+    s_g.running = false;
+    vTaskDelay(pdMS_TO_TICKS(80));   /* > tx_task 50 ms rx timeout: let it observe !running and self-delete */
+    if (s_g.rx_task)     { vTaskDelete(s_g.rx_task); s_g.rx_task = NULL; }
+    if (s_g.prompt_task) { vTaskDelete(s_g.prompt_task); s_g.prompt_task = NULL; }
+    s_g.tx_task = NULL;
+    cias_free_resources();
+}

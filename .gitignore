@@ -1,0 +1,17 @@
+# Build output
+/build/
+sdkconfig.old
+
+# IDF component manager (fetched deps)
+/managed_components/
+dependencies.lock
+
+# Legacy source tree — reference only, to be deleted after rewrite
+/temp_code/
+
+# Editor / tooling
+.vscode/
+.joycode/
+
+# CodeGraph index (rebuilt locally)
+/.codegraph/

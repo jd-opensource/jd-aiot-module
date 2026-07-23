@@ -1,0 +1,130 @@
+/*
+ * drv_us673.h — US673 voice co-processor driver (CIAS protocol over UART2).
+ *
+ * The ESP32 talks to the US673 chip over UART2 (1 Mbps) using framed CIAS
+ * messages. This driver owns that link: frame TX/RX, US673 power, the single
+ * downstream player channel with its ownership arbitration (prompt / cloud TTS
+ * / audiobook are the three producers), the upstream (record) opus queue, and
+ * wake-word reporting.
+ *
+ * OWNERSHIP / ARBITRATION (the project's most delicate concurrency contract):
+ *   There is exactly ONE US673 player. Prompt playback preempts; cloud/book
+ *   feed a 2 MB PSRAM ring that US673 pulls via GET. Every abort/finish entry
+ *   must re-check whether it still owns the channel before resetting it.
+ *   The behavioural rules are preserved verbatim from the original firmware;
+ *   see the project knowledge base (lessons: play-channel ownership, EOF,
+ *   half-duplex, GET pull-loop) before changing any of it.
+ *
+ * DECOUPLING: this driver depends on no cloud/session module. Session-specific
+ * decisions (is a dialog active? full-duplex? mic enabled?) and notifications
+ * (wake, uplink-ready, reply-finished) are supplied by the owner as callbacks
+ * in drv_us673_config_t.
+ */
+
+#pragma once
+
+#include <stdint.h>
+#include <stdbool.h>
+
+#include "esp_err.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/**
+ * @brief  Owner-supplied callbacks (dependency inversion)
+ *
+ *         All callbacks are optional (NULL is treated as a safe default noted
+ *         per field). They run on the driver's RX or player context, so they
+ *         MUST be short and non-blocking.
+ */
+typedef struct {
+    void (*on_wake)(void *ctx);                              /*!< US673 reported a wake word */
+    void (*on_uplink_ready)(void *ctx);                      /*!< One opus packet was queued for uplink */
+    void (*on_reply_finished)(void *ctx);                    /*!< A cloud reply finished playing (0x020d) */
+    bool (*audio_enabled)(void *ctx);                        /*!< Mic/wake enabled? Default (NULL): true */
+    bool (*chat_active)(void *ctx);                          /*!< In a dialog session? Default (NULL): false */
+    bool (*multi_dialogue)(void *ctx);                       /*!< Full-duplex dialog? Default (NULL): true */
+    void  *ctx;                                              /*!< Passed to every callback */
+} drv_us673_config_t;
+
+/**
+ * @brief  Initialise the US673 link: UART2, tasks, buffers, and power US673 up
+ *
+ * @note   Allocates the 2 MB play ring and 32 KB prompt buffer in PSRAM.
+ *         Blocks briefly probing US673 readiness (bounded ~5 s).
+ *
+ * @param[in]  config  Callback set; may be NULL for all-default behaviour.
+ *                     The struct is copied; the caller need not keep it.
+ *
+ * @return
+ *       - ESP_OK               On success
+ *       - ESP_ERR_INVALID_STATE If already initialised
+ *       - ESP_ERR_NO_MEM        If a buffer/queue/task could not be created
+ *       - ESP_FAIL             If the UART driver failed to install
+ */
+esp_err_t drv_us673_init(const drv_us673_config_t *config);
+
+/**
+ * @brief  Tear down the link and free all resources
+ */
+void drv_us673_deinit(void);
+
+/* ── Prompt playback (highest-priority producer) ─────────────────────────── */
+
+/**
+ * @brief  Queue a local prompt for playback (preempts current playback)
+ *
+ * @note   Asynchronous: enqueues the path only, no file IO on the caller.
+ *         uri like "file://v/d/hello.wav" is mapped to "/v/d/hello.mp3".
+ *
+ * @param[in]  uri  Prompt URI; the extension is forced to .mp3
+ *
+ * @return true if enqueued; false if not initialised, bad uri, or queue full
+ */
+bool drv_us673_play_prompt(const char *uri);
+
+/* ── Streaming producers (cloud TTS / audiobook) ─────────────────────────── */
+
+void drv_us673_play_feed(const uint8_t *data, int len);       /*!< Feed cloud TTS mp3 to the ring */
+void drv_us673_play_feed_book(const uint8_t *data, int len);  /*!< Feed audiobook mp3 (dropped if not in book mode) */
+void drv_us673_play_end(void);                                /*!< Signal end of the current stream */
+void drv_us673_play_reset(void);                              /*!< Clear the downstream ring buffer */
+void drv_us673_reset_owner(void);                             /*!< Wake/barge-in: reset player ownership to IDLE */
+bool drv_us673_is_playing(void);                              /*!< True while US673 still has audio to play */
+int  drv_us673_pending_bytes(void);                           /*!< Bytes buffered but not yet pulled (backpressure) */
+void drv_us673_set_book(bool is_book);                        /*!< Mark this playback round as audiobook */
+bool drv_us673_is_book(void);                                 /*!< True if the current round is audiobook */
+void drv_us673_arm_book_followup(void);                       /*!< Arm mic-open after the post-book reply finishes */
+
+/* ── Half-duplex uplink gate + reply-completion signalling ───────────────── */
+
+void drv_us673_uplink_block_begin(void);   /*!< ASR final (single-turn): suppress uplink until reply plays out */
+void drv_us673_reply_all_sent(void);       /*!< TTS complete: reply fully queued; finish once ring drains */
+void drv_us673_uplink_block_clear(void);   /*!< Wake/exit: force-clear the uplink suppression */
+
+/* ── Upstream (record) opus ──────────────────────────────────────────────── */
+
+/**
+ * @brief  Read one queued opus packet from the US673 uplink (blocking w/ timeout)
+ *
+ * @param[out]  buf         Destination buffer
+ * @param[in]   buf_len     Capacity of buf
+ * @param[in]   timeout_ms  Max wait
+ *
+ * @return Bytes copied, or 0 on timeout
+ */
+int  drv_us673_recv_encode(uint8_t *buf, int buf_len, int timeout_ms);
+void drv_us673_encode_reset(void);   /*!< Drain the uplink opus queue */
+
+/* ── Control / power ─────────────────────────────────────────────────────── */
+
+void drv_us673_set_volume(uint8_t volume_100);   /*!< 0..100 passthrough to US673 (>100 rejected) */
+void drv_us673_set_wake_enable(bool enable);      /*!< false suppresses KWS wake on US673 */
+void drv_us673_power_on(void);                    /*!< IO9 low = on */
+void drv_us673_power_off(void);                   /*!< IO9 high = off (latched through deep sleep) */
+
+#ifdef __cplusplus
+}
+#endif

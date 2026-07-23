@@ -1,0 +1,170 @@
+menu "Jingdong IoT configure"
+	
+	help
+		"IoT configure."
+
+choice VENDOR_CHOICE
+	
+	prompt "vendor choice"
+	default VENDOR_DEFAULT
+	help
+		"select the support vendor."
+
+	config VENDOR_DEFAULT
+		bool "default vendor, wakeup word is nihaodongdong"
+	
+	config VENDOR_TONGSHIJIE
+		bool "tongshijie vendor, wakeup word is xiaotongxiaotong"
+
+	config VENDOR_MEILING
+		bool "meiling vendor, wakeup word is nihaodongdong"
+
+	config VENDOR_DEMO
+		bool "joyinisde demo board, wakeup word is nihaodongdong"
+
+	config VENDOR_ZHIHUASHI
+		bool "zhihuashi vendor. wakup word is nihaodongdong"
+
+endchoice
+
+config WAKEUP_WORD
+	string "Wakeup word for ASR filter (must match US673 KWS)"
+	default "你好东东"
+	help
+	  单轮"去唤醒词"用于匹配云端 ASR 文本的唤醒词字符串(UTF-8)。
+	  必须与 US673 KWS 模型实际唤醒词一致; 换唤醒词需同时更换 US673 固件。
+	  须为正常结构多字汉字词(勿用纯单字叠字/日常常用词)。
+
+choice DIALOGUE_MODE
+	prompt "Dialogue Mode"
+	default DIALOGUE_SINGLE
+	help
+		"select the dialogue model"
+	
+	config DIALOGUE_SINGLE
+		bool "Single-turn Dialogue"
+	
+	config DIALOGUE_MULITI
+		bool "Multi-turn Dialogue"
+
+endchoice
+
+choice VOLUME_MODE
+	prompt "volume mode"
+	default USE_VOLUME_DEFALUT_MAP
+	help
+		"select the volume mode"
+
+	config USE_VOLUME_DEFALUT_MAP
+		bool "Default volue map"
+
+	config USE_LOGARITHMIC_FUCTION_MODEL
+		bool "Logarithmic function model"
+
+	config USE_LOGARITHMIC_FUCTION_MODEL_VOL_MAX
+		string "Logarithmic function model max volume"
+		default "00.00"
+		depends on USE_LOGARITHMIC_FUCTION_MODEL
+	
+	config USE_LOGARITHMIC_FUCTION_MODEL_VOL_MIN
+		string "Logarithmic function model min volume"
+		default "-30.00"
+		depends on USE_LOGARITHMIC_FUCTION_MODEL
+	
+	config USE_LOGARITHMIC_FUCTION_MODEL_CURVE_K
+		string "Logarithmic function VOLCURVE_K value"
+		default "3.0"
+		depends on USE_LOGARITHMIC_FUCTION_MODEL
+
+	config USE_CUSTOM_VOLUME_MAP
+		bool "Custon volume map"
+		help
+		  Use the default valume map
+		  Volume 1,   db = -30.00 
+		  Volume 10,  db = -27.00 
+		  Volume 20,  db = -24.00 
+		  Volume 30,  db = -21.00 
+		  Volume 40,  db = -18.00
+		  Volume 50,  db = -15.00 
+		  Volume 60,  db = -12.00  
+		  Volume 70,  db = -09.00  
+		  Volume 80,  db = -06.00  
+		  Volume 90,  db = -03.00  
+		  Volume 100, db = -00.00 
+		
+
+	config CUSTOM_VOLUME_100
+		string "volume 100 dbs"
+		default "-00.00"
+		depends on USE_CUSTOM_VOLUME_MAP
+
+	config CUSTOM_VOLUME_90
+		string "volume 90 dbs"
+		default "-03.00"
+		depends on USE_CUSTOM_VOLUME_MAP
+
+	config CUSTOM_VOLUME_80
+		string "volume 80 dbs"
+		default "-06.00"
+		depends on USE_CUSTOM_VOLUME_MAP
+
+	config CUSTOM_VOLUME_70
+		string "volume 70 dbs"
+		default "-09.00"
+		depends on USE_CUSTOM_VOLUME_MAP
+
+	config CUSTOM_VOLUME_60
+		string "volume 60 dbs"
+		default "-12.00"
+		depends on USE_CUSTOM_VOLUME_MAP
+
+	config CUSTOM_VOLUME_50
+		string "volume 50 dbs"
+		default "-15.00"
+		depends on USE_CUSTOM_VOLUME_MAP
+
+	config CUSTOM_VOLUME_40
+		string "volume 40 dbs"
+		default "-18.00"
+		depends on USE_CUSTOM_VOLUME_MAP
+
+	config CUSTOM_VOLUME_30
+		string "volume 30 dbs"
+		default "-21.00"
+		depends on USE_CUSTOM_VOLUME_MAP
+
+	config CUSTOM_VOLUME_20
+		string "volume 20 dbs"
+		default "-24.00"
+		depends on USE_CUSTOM_VOLUME_MAP
+
+	config CUSTOM_VOLUME_10
+		string "volume 10 dbs"
+		default "-27.00"
+		depends on USE_CUSTOM_VOLUME_MAP
+
+	config CUSTOM_VOLUME_1
+		string "volume 1 dbs"
+		default "-30.00"
+		depends on USE_CUSTOM_VOLUME_MAP
+
+endchoice
+
+config VOICE_PATH
+	string "voice bin path"
+	default "voice/default"
+	help
+	  "Set the voice partition path."
+
+endmenu
+
+menu "Joyinside LCD"
+
+    config JOYINSIDE_LCD_NV3002B_ENABLE
+        bool "Enable NV3002B LCD"
+        default y
+        help
+            Initialize the fixed NV3002B/NV3022B LCD hardware during boot.
+
+endmenu
+

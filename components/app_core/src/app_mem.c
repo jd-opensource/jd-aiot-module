@@ -1,0 +1,111 @@
+#include "app_mem.h"
+#include "app_err.h"
+
+#include <string.h>
+
+#include "esp_log.h"
+#include "esp_heap_caps.h"
+
+#define APP_MEM_POOL_MAX  8
+
+typedef struct {
+    const char *name;
+    void       *ptr;
+    size_t      size;
+} app_mem_resident_t;
+
+static const char *TAG = "app_mem";
+static app_mem_resident_t s_residents[APP_MEM_POOL_MAX];
+static size_t s_resident_count;
+
+void *app_mem_alloc(size_t size)
+{
+    return heap_caps_malloc(size, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+}
+
+void *app_mem_calloc(size_t n, size_t size)
+{
+    return heap_caps_calloc(n, size, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+}
+
+void *app_mem_alloc_psram(size_t size)
+{
+    return heap_caps_malloc(size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+}
+
+void *app_mem_calloc_psram(size_t n, size_t size)
+{
+    return heap_caps_calloc(n, size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+}
+
+void *app_mem_alloc_dma(size_t size)
+{
+    return heap_caps_malloc(size, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+}
+
+char *app_mem_strdup(const char *s)
+{
+    if (s == NULL) {
+        return NULL;
+    }
+    size_t len = strlen(s) + 1;
+    char *out = (char *)app_mem_alloc(len);
+    if (out == NULL) {
+        ESP_LOGE(TAG, "Strdup failed: OOM for %u bytes (internal)", (unsigned)len);
+        return NULL;
+    }
+    memcpy(out, s, len);
+    return out;
+}
+
+char *app_mem_strdup_psram(const char *s)
+{
+    if (s == NULL) {
+        return NULL;
+    }
+    size_t len = strlen(s) + 1;
+    char *out = (char *)app_mem_alloc_psram(len);
+    if (out == NULL) {
+        ESP_LOGE(TAG, "Strdup failed: OOM for %u bytes (psram)", (unsigned)len);
+        return NULL;
+    }
+    memcpy(out, s, len);
+    return out;
+}
+
+void app_mem_free(void *ptr)
+{
+    heap_caps_free(ptr);
+}
+
+esp_err_t app_mem_pool_register(const char *name, void *ptr, size_t size)
+{
+    if (name == NULL || ptr == NULL) {
+        ESP_LOGE(TAG, "Register failed: name or ptr is NULL");
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (s_resident_count >= APP_MEM_POOL_MAX) {
+        ESP_LOGE(TAG, "Register '%s': resident table full (%d)", name, APP_MEM_POOL_MAX);
+        return APP_ERR_REGISTRY_FULL;
+    }
+    s_residents[s_resident_count].name = name;
+    s_residents[s_resident_count].ptr = ptr;
+    s_residents[s_resident_count].size = size;
+    s_resident_count++;
+    ESP_LOGI(TAG, "Register '%s': %u bytes resident", name, (unsigned)size);
+    return ESP_OK;
+}
+
+void app_mem_dump(const char *tag)
+{
+    ESP_LOGI(TAG, "[%s] INTERNAL free=%u largest=%u | DMA free=%u | SPIRAM free=%u largest=%u",
+             tag ? tag : "",
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_DMA),
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
+             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM));
+    for (size_t i = 0; i < s_resident_count; i++) {
+        ESP_LOGI(TAG, "  resident '%s': %u bytes", s_residents[i].name, (unsigned)s_residents[i].size);
+    }
+}

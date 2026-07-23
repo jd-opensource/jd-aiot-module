@@ -1,0 +1,16 @@
+idf_component_register(
+    SRCS
+        "app_main.c"
+    INCLUDE_DIRS
+        "."
+    REQUIRES
+        app_core
+        app_system
+        svc_dev_info
+        svc_wifi
+        svc_at_uart
+        svc_audio
+        svc_ai_cloud
+        svc_iot_cloud
+        esp_driver_gpio
+)

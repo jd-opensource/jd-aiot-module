@@ -1,0 +1,338 @@
+[
+  {
+    "label": "获取MAC",
+    "hex": true,
+    "data": "41 54 00 01 01 01 00 00 98",
+    "delay_ms": 1000,
+    "loop": true
+  },
+  {
+    "label": "获取时间",
+    "hex": true,
+    "data": "41 54 00 01 01 02 00 00 99",
+    "delay_ms": 1000,
+    "loop": true
+  },
+  {
+    "label": "获取版本",
+    "hex": true,
+    "data": "41 54 00 01 01 03 00 00 9A",
+    "delay_ms": 1000,
+    "loop": true
+  },
+  {
+    "label": "获取WiFi状态",
+    "hex": true,
+    "data": "41 54 00 01 01 04 00 00 9B",
+    "delay_ms": 1000,
+    "loop": true
+  },
+  {
+    "label": "获取PID及应用信息",
+    "hex": true,
+    "data": "41 54 00 01 01 05 00 00 9C",
+    "delay_ms": 1000,
+    "loop": true
+  },
+  {
+    "label": "获取蓝牙遥控器绑定状态",
+    "hex": true,
+    "data": "41 54 00 01 01 0B 00 00 A2",
+    "delay_ms": 1000,
+    "loop": true
+  },
+  {
+    "label": "设置PID及应用信息(样例)",
+    "hex": true,
+    "data": "41 54 00 01 02 01 00 4C 00 E1 77 03 00 00 2A 28 18 62 66 66 66 64 65 66 35 63 32 65 61 34 66 30 35 61 61 31 37 35 63 66 64 20 61 35 30 39 62 37 37 35 30 39 32 36 34 33 65 61 62 36 61 34 66 62 37 61 37 39 31 32 31 34 61 37 06 31 30 30 32 39 34 01 00 00 3E",
+    "delay_ms": 1000,
+    "loop": true
+  },
+  {
+    "label": "重启",
+    "hex": true,
+    "data": "41 54 00 01 02 02 00 00 9A",
+    "delay_ms": 1000,
+    "loop": true
+  },
+  {
+    "label": "重置(恢复出厂)",
+    "hex": true,
+    "data": "41 54 00 01 02 03 00 00 9B",
+    "delay_ms": 1000,
+    "loop": true
+  },
+  {
+    "label": "属性变化上报(示例)",
+    "hex": true,
+    "data": "41 54 00 01 03 01 00 0B 01 00 00 03 EE 00 00 00 01 01 01 9A",
+    "delay_ms": 1000,
+    "loop": true
+  },
+  {
+    "label": "事件触发上报(示例)",
+    "hex": true,
+    "data": "41 54 00 01 03 02 00 0F 00 00 03 EA 00 00 00 02 01 00 00 00 01 01 01 9D",
+    "delay_ms": 1000,
+    "loop": true
+  },
+  {
+    "label": "属性通知上报(示例)",
+    "hex": true,
+    "data": "41 54 00 01 03 03 00 15 02 00 00 00 01 00 00 00 01 00 05 00 00 00 02 00 00 00 02 00 0A C8",
+    "delay_ms": 1000,
+    "loop": true
+  },
+  {
+    "label": "属性读(示例)",
+    "hex": true,
+    "data": "41 54 00 01 03 04 00 11 02 00 00 00 01 00 00 00 01 00 00 00 02 00 00 00 02 B6",
+    "delay_ms": 1000,
+    "loop": true
+  },
+  {
+    "label": "属性写(示例)",
+    "hex": true,
+    "data": "41 54 00 01 03 05 00 15 02 00 00 00 01 00 00 00 01 00 05 00 00 00 02 00 00 00 02 00 0A CA",
+    "delay_ms": 1000,
+    "loop": true
+  },
+  {
+    "label": "方法调用(示例)",
+    "hex": true,
+    "data": "41 54 00 01 03 06 00 15 00 00 00 01 00 00 00 01 00 02 00 00 01 00 05 00 00 00 02 00 0A CA",
+    "delay_ms": 1000,
+    "loop": true
+  },
+  {
+    "label": "要求上报所有属性",
+    "hex": true,
+    "data": "41 54 00 01 03 07 00 00 a0",
+    "delay_ms": 1000,
+    "loop": true
+  },
+  {
+    "label": "获取当前音量",
+    "hex": true,
+    "data": "41 54 00 01 04 01 00 00 9B",
+    "delay_ms": 1000,
+    "loop": true
+  },
+  {
+    "label": "设置音量100",
+    "hex": true,
+    "data": "41 54 00 01 04 02 00 01 64 01",
+    "delay_ms": 1000,
+    "loop": true
+  },
+  {
+    "label": "获取当前音色",
+    "hex": true,
+    "data": "41 54 00 01 04 03 00 00 9D",
+    "delay_ms": 1000,
+    "loop": true
+  },
+  {
+    "label": "设置音色(速10量50无角色)",
+    "hex": true,
+    "data": "41 54 00 01 04 04 00 03 0A 32 00 DD",
+    "delay_ms": 1000,
+    "loop": true
+  },
+  {
+    "label": "获取当前对话状态",
+    "hex": true,
+    "data": "41 54 00 01 04 05 00 00 9F",
+    "delay_ms": 1000,
+    "loop": true
+  },
+  {
+    "label": "当前音频打断",
+    "hex": true,
+    "data": "41 54 00 01 04 06 00 00 A0",
+    "delay_ms": 1000,
+    "loop": true
+  },
+  {
+    "label": "音频开(取消静音)",
+    "hex": true,
+    "data": "41 54 00 01 04 09 00 01 01 A5",
+    "delay_ms": 1000,
+    "loop": true
+  },
+  {
+    "label": "音频关(静音)",
+    "hex": true,
+    "data": "41 54 00 01 04 09 00 01 00 A4",
+    "delay_ms": 1000,
+    "loop": true
+  },
+  {
+    "label": "结束当前对话",
+    "hex": true,
+    "data": "41 54 00 01 04 0A 00 00 A4",
+    "delay_ms": 1000,
+    "loop": true
+  },
+  {
+    "label": "流式文本输出开",
+    "hex": true,
+    "data": "41 54 00 01 04 0B 00 01 01 A7",
+    "delay_ms": 1000,
+    "loop": true
+  },
+  {
+    "label": "流式文本输出关",
+    "hex": true,
+    "data": "41 54 00 01 04 0B 00 01 00 A6",
+    "delay_ms": 1000,
+    "loop": true
+  },
+  {
+    "label": "文本转语音-你好",
+    "hex": true,
+    "data": "41 54 00 01 04 0E 00 06 E4 BD A0 E5 A5 BD 36",
+    "delay_ms": 1000,
+    "loop": true
+  },
+  {
+    "label": "时间同步(示例)",
+    "hex": true,
+    "data": "41 54 00 01 01 06 00 04 68 DC 6F 00 54",
+    "delay_ms": 1000,
+    "loop": true
+  },
+  {
+    "label": "设备状态变化同步(状态4)",
+    "hex": true,
+    "data": "41 54 00 01 01 07 00 01 04 A3",
+    "delay_ms": 1000,
+    "loop": true
+  },
+  {
+    "label": "心跳",
+    "hex": true,
+    "data": "41 54 00 01 01 08 00 00 9F",
+    "delay_ms": 1000,
+    "loop": true
+  },
+  {
+    "label": "定时器开关-开",
+    "hex": true,
+    "data": "41 54 00 01 01 09 00 01 01 A2",
+    "delay_ms": 1000,
+    "loop": true
+  },
+  {
+    "label": "模组被重置",
+    "hex": true,
+    "data": "41 54 00 01 01 0A 00 00 A1",
+    "delay_ms": 1000,
+    "loop": true
+  },
+  {
+    "label": "已绑定蓝牙遥控器通知",
+    "hex": true,
+    "data": "41 54 00 01 01 0C 00 06 46 EC 01 E2 93 88 D9",
+    "delay_ms": 1000,
+    "loop": true
+  },
+  {
+    "label": "进入产测",
+    "hex": true,
+    "data": "41 54 00 01 0F 01 00 00 A6",
+    "delay_ms": 1000,
+    "loop": true
+  },
+  {
+    "label": "下发WiFi热点(大南山)",
+    "hex": true,
+    "data": "41 54 00 01 0F 02 00 1C 12 31 37 30 35 E5 A4 A7 E5 8D 97 E5 B1 B1 5F 32 2E 34 47 08 31 32 33 34 35 36 37 38 08",
+    "delay_ms": 1000,
+    "loop": true
+  },
+  {
+    "label": "查询固件版本",
+    "hex": true,
+    "data": "41 54 00 01 0F 03 00 00 A8",
+    "delay_ms": 1000,
+    "loop": true
+  },
+  {
+    "label": "查询WiFi连接状态",
+    "hex": true,
+    "data": "41 54 00 01 0F 04 00 00 A9",
+    "delay_ms": 1000,
+    "loop": true
+  },
+  {
+    "label": "快速产测(无SSID)",
+    "hex": true,
+    "data": "41 54 00 01 0F 05 00 00 AA",
+    "delay_ms": 1000,
+    "loop": true
+  },
+  {
+    "label": "快速产测(SSID=TEST)",
+    "hex": true,
+    "data": "41 54 00 01 0F 05 00 04 54 45 53 54 EE",
+    "delay_ms": 1000,
+    "loop": true
+  },
+  {
+    "label": "熄屏",
+    "hex": true,
+    "data": "41 54 00 01 02 04 00 01 01 9E",
+    "delay_ms": 1000,
+    "loop": true
+  },
+  {
+    "label": "进入sleep",
+    "hex": true,
+    "data": "41 54 00 01 02 04 00 01 00 9D",
+    "delay_ms": 1000,
+    "loop": true
+  },
+  {
+    "label": "播放1K",
+    "hex": true,
+    "data": "41 54 00 01 0f 06 00 01 01 AD",
+    "delay_ms": 1000,
+    "loop": true
+  },
+  {
+    "label": "播放静音",
+    "hex": true,
+    "data": "41 54 00 01 0f 06 00 01 02 AE",
+    "delay_ms": 1000,
+    "loop": true
+  },
+  {
+    "label": "停止播放",
+    "hex": true,
+    "data": "41 54 00 01 0F 06 00 01 00 AC",
+    "delay_ms": 1000,
+    "loop": true
+  },
+  {
+    "label": "声音回环",
+    "hex": true,
+    "data": "41 54 00 01 0F 06 00 01 03 AF",
+    "delay_ms": 1000,
+    "loop": true
+  },
+  {
+    "label": "根据idx播放提示音",
+    "hex": true,
+    "data": "41 54 00 01 0F 07 00 01 02 AF",
+    "delay_ms": 1000,
+    "loop": true
+  },
+  {
+    "label": "有声书ID",
+    "hex": true,
+    "data": "41 54 00 01 02 01 00 4C 00 E1 77 03 00 00 2D 95 18 62 66 66 66 64 65 66 35 63 32 65 61 34 66 30 35 61 61 31 37 35 63 66 64 20 61 35 30 39 62 37 37 35 30 39 32 36 34 33 65 61 62 36 61 34 66 62 37 61 37 39 31 32 31 34 61 37 06 31 30 30 32 39 34 01 00 00 AE",
+    "delay_ms": 1000,
+    "loop": true
+  }
+]

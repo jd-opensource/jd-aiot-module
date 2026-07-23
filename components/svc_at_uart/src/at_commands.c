@@ -1,0 +1,397 @@
+#include "at_commands.h"
+
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+#include "esp_log.h"
+#include "esp_mac.h"
+#include "esp_app_desc.h"
+
+#include "app_event.h"
+#include "app_mem.h"
+#include "app_system.h"
+#include "svc_dev_info.h"
+#include "drv_at_uart.h"
+
+static const char *TAG = "at_cmd";
+
+/* AT control-plane command ids. These values are the on-wire contract fixed by
+   the module/MCU firmware; only the names are re-styled. REQ = module -> us,
+   RSP = us -> module (high bit set). */
+#define AT_CMD_READ_MAC_REQ         0x0101
+#define AT_CMD_READ_MAC_RSP         0x8101
+#define AT_CMD_READ_TIME_REQ        0x0102
+#define AT_CMD_READ_TIME_RSP        0x8102
+#define AT_CMD_READ_VERSION_REQ     0x0103
+#define AT_CMD_READ_VERSION_RSP     0x8103
+#define AT_CMD_READ_STATUS_REQ      0x0104
+#define AT_CMD_READ_STATUS_RSP      0x8104
+#define AT_CMD_READ_PID_REQ         0x0105
+#define AT_CMD_READ_PID_RSP         0x8105
+#define AT_CMD_WRITE_PID_REQ        0x0201
+#define AT_CMD_WRITE_PID_RSP        0x8201
+#define AT_CMD_RESTART_REQ          0x0202
+#define AT_CMD_RESTART_RSP          0x8202
+#define AT_CMD_FACTORY_RESET_REQ    0x0203
+#define AT_CMD_FACTORY_RESET_RSP    0x8203
+#define AT_CMD_SLEEP_REQ            0x0204
+#define AT_CMD_SLEEP_RSP            0x8204
+#define AT_CMD_VOLUME_GET_REQ       0x0401
+#define AT_CMD_VOLUME_GET_RSP       0x8401
+#define AT_CMD_VOLUME_SET_REQ       0x0402
+#define AT_CMD_VOLUME_SET_RSP       0x8402
+#define AT_CMD_TONE_GET_REQ         0x0403
+#define AT_CMD_TONE_GET_RSP         0x8403
+#define AT_CMD_TONE_SET_REQ         0x0404
+#define AT_CMD_TONE_SET_RSP         0x8404
+
+#define AT_STATUS_OK                0x00
+#define AT_STATUS_FAIL              0xFF
+#define AT_STATUS_BAD_ARG           0x01
+
+#define AT_STR_FIELD_MAX            64      /* Per identity string field cap */
+#define AT_VOLUME_DEFAULT           80      /* Fallback when KV has no volume */
+#define AT_VOLUME_MAX               100
+#define AT_TONE_RSP_LEN             32      /* Legacy fixed tone-response size */
+
+/* Big-endian pack/unpack for the identity payload (wire-compatible with the
+   module; kept byte-for-byte identical to the legacy protocol). */
+#define AT_READ_U16_BE(p)  ((uint16_t)((p)[0] << 8 | (p)[1]))
+#define AT_READ_U32_BE(p)  ((uint32_t)((p)[0] << 24 | (p)[1] << 16 | (p)[2] << 8 | (p)[3]))
+#define AT_PUT_U32_BE(buf, off, val)                       \
+    do {                                                   \
+        (buf)[(off)++] = (uint8_t)(((val) >> 24) & 0xFF);  \
+        (buf)[(off)++] = (uint8_t)(((val) >> 16) & 0xFF);  \
+        (buf)[(off)++] = (uint8_t)(((val) >> 8) & 0xFF);   \
+        (buf)[(off)++] = (uint8_t)((val) & 0xFF);          \
+    } while (0)
+
+static void handle_read_mac(const uint8_t *payload, uint16_t len)
+{
+    (void)payload;
+    (void)len;
+    uint8_t mac[6] = {0};
+    esp_err_t err = esp_read_mac(mac, ESP_MAC_BT);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Read MAC failed: %s", esp_err_to_name(err));
+        return;
+    }
+    char str[18] = {0};
+    int n = snprintf(str, sizeof(str), "%02x:%02x:%02x:%02x:%02x:%02x",
+                     mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+    drv_at_uart_raw_send(AT_CMD_READ_MAC_RSP, (const uint8_t *)str, (uint16_t)n);
+}
+
+static void handle_read_time(const uint8_t *payload, uint16_t len)
+{
+    (void)payload;
+    (void)len;
+    time_t now = 0;
+    time(&now);
+    uint8_t buf[4] = {0};
+    uint16_t off = 0;
+    AT_PUT_U32_BE(buf, off, (uint32_t)now);
+    drv_at_uart_raw_send(AT_CMD_READ_TIME_RSP, buf, off);
+}
+
+static void handle_read_version(const uint8_t *payload, uint16_t len)
+{
+    (void)payload;
+    (void)len;
+    const esp_app_desc_t *desc = esp_app_get_description();
+    const char *ver = desc ? desc->version : "";
+    drv_at_uart_raw_send(AT_CMD_READ_VERSION_RSP, (const uint8_t *)ver, (uint16_t)strlen(ver));
+}
+
+static void handle_read_status(const uint8_t *payload, uint16_t len)
+{
+    (void)payload;
+    (void)len;
+    /* app_sys_state_t values 0..5 map 1:1 onto the legacy status byte the
+       module expects (wait-uart/not-config/configed-no-wifi/wifi/no-cloud/
+       cloud); 0xFF = unknown. */
+    uint8_t st = (uint8_t)app_system_get_state();
+    drv_at_uart_raw_send(AT_CMD_READ_STATUS_RSP, &st, 1);
+}
+
+static void handle_read_pid(const uint8_t *payload, uint16_t len)
+{
+    (void)payload;
+    (void)len;
+    uint8_t *buf = (uint8_t *)app_mem_alloc_psram(AT_STR_FIELD_MAX * 5);
+    if (!buf) {
+        ESP_LOGE(TAG, "Read PID failed: OOM");
+        drv_at_uart_raw_send(AT_CMD_READ_PID_RSP, NULL, 0);
+        return;
+    }
+    memset(buf, 0, AT_STR_FIELD_MAX * 5);
+    uint8_t *p = buf;
+
+    int pid = 0;
+    dev_info_get(KV_DEV_PID, (char *)&pid, sizeof(pid));
+    pid = (int)AT_READ_U32_BE((uint8_t *)&pid);
+    memcpy(p, &pid, sizeof(pid));
+    p += sizeof(pid);
+
+    char appid_str[32] = {0};
+    dev_info_get(KV_JOYINSIDE_APPID, appid_str, sizeof(appid_str));
+    int appid = atoi(appid_str);
+    appid = (int)AT_READ_U32_BE((uint8_t *)&appid);
+    memcpy(p, &appid, sizeof(appid));
+    p += sizeof(appid);
+
+    dev_info_get(KV_JOYINSIDE_AK_ID, (char *)p + 1, AT_STR_FIELD_MAX);
+    uint8_t akid_len = (uint8_t)strlen((char *)p + 1);
+    *p = akid_len;
+    p += akid_len + 1;
+
+    dev_info_get(KV_JOYINSIDE_AK_SECRET, (char *)p + 1, AT_STR_FIELD_MAX);
+    uint8_t aksec_len = (uint8_t)strlen((char *)p + 1);
+    *p = aksec_len;
+    p += aksec_len + 1;
+
+    dev_info_get(KV_JOYINSIDE_VENDORID, (char *)p + 1, AT_STR_FIELD_MAX);
+    uint8_t vendor_len = (uint8_t)strlen((char *)p + 1);
+    *p = vendor_len;
+    p += vendor_len + 1;
+
+    uint8_t feature_ver = 0;
+    dev_info_get(KV_DEV_FEATURE_VERSION, (char *)&feature_ver, sizeof(feature_ver));
+    *p = feature_ver;
+    p += 1;
+
+    uint16_t model_id = 0;
+    dev_info_get(KV_DEV_MODEL_ID, (char *)&model_id, sizeof(model_id));
+    model_id = AT_READ_U16_BE((uint8_t *)&model_id);
+    memcpy(p, &model_id, sizeof(model_id));
+    p += sizeof(model_id);
+
+    drv_at_uart_raw_send(AT_CMD_READ_PID_RSP, buf, (uint16_t)(p - buf));
+    app_mem_free(buf);
+}
+
+static void identity_rollback(void)
+{
+    dev_info_del(KV_DEV_MODEL_ID);
+    dev_info_del(KV_DEV_FEATURE_VERSION);
+    dev_info_del(KV_JOYINSIDE_VENDORID);
+    dev_info_del(KV_JOYINSIDE_AK_SECRET);
+    dev_info_del(KV_JOYINSIDE_AK_ID);
+    dev_info_del(KV_JOYINSIDE_APPID);
+    dev_info_del(KV_DEV_PID);
+}
+
+/* Advance/validate the parse cursor; bail to the fail path on overrun. */
+#define AT_NEED(n)                              \
+    do {                                        \
+        if ((uint32_t)off + (n) > len) {        \
+            status = AT_STATUS_FAIL;            \
+            goto out;                           \
+        }                                       \
+    } while (0)
+
+static void handle_write_pid(const uint8_t *payload, uint16_t len)
+{
+    uint8_t status = AT_STATUS_OK;
+    char *scratch = NULL;
+    uint16_t off = 0;
+
+    if (!payload) {
+        status = AT_STATUS_FAIL;
+        goto out;
+    }
+
+    AT_NEED(4);
+    uint32_t pid = AT_READ_U32_BE(&payload[off]);
+    off += 4;
+
+    AT_NEED(4);
+    uint32_t appid = AT_READ_U32_BE(&payload[off]);
+    off += 4;
+
+    scratch = (char *)app_mem_alloc_psram(AT_STR_FIELD_MAX * 3);
+    if (!scratch) {
+        ESP_LOGE(TAG, "Write PID failed: OOM");
+        status = AT_STATUS_FAIL;
+        goto out;
+    }
+    memset(scratch, 0, AT_STR_FIELD_MAX * 3);
+    char *akid = scratch;
+    char *aksec = scratch + AT_STR_FIELD_MAX;
+    char *vendor = scratch + AT_STR_FIELD_MAX * 2;
+
+    AT_NEED(1);
+    uint8_t akid_len = payload[off++];
+    if (akid_len >= AT_STR_FIELD_MAX) {
+        status = AT_STATUS_FAIL;
+        goto out;
+    }
+    AT_NEED(akid_len);
+    memcpy(akid, &payload[off], akid_len);
+    off += akid_len;
+
+    AT_NEED(1);
+    uint8_t aksec_len = payload[off++];
+    if (aksec_len >= AT_STR_FIELD_MAX) {
+        status = AT_STATUS_FAIL;
+        goto out;
+    }
+    AT_NEED(aksec_len);
+    memcpy(aksec, &payload[off], aksec_len);
+    off += aksec_len;
+
+    AT_NEED(1);
+    uint8_t vendor_len = payload[off++];
+    if (vendor_len >= AT_STR_FIELD_MAX) {
+        status = AT_STATUS_FAIL;
+        goto out;
+    }
+    AT_NEED(vendor_len);
+    memcpy(vendor, &payload[off], vendor_len);
+    off += vendor_len;
+
+    AT_NEED(1);
+    uint8_t feature_ver = payload[off++];
+
+    AT_NEED(2);
+    uint16_t model_id = AT_READ_U16_BE(&payload[off]);
+    off += 2;
+
+    ESP_LOGI(TAG, "Write PID: pid=%u appid=%u feature=%u model=%u",
+             (unsigned)pid, (unsigned)appid, (unsigned)feature_ver, (unsigned)model_id);
+
+    /* Persist each field; the byte layout mirrors handle_read_pid so KV and
+       wire stay round-trip compatible with the legacy firmware. */
+    char appid_str[32] = {0};
+    snprintf(appid_str, sizeof(appid_str), "%d", (int)appid);
+    if (dev_info_set(KV_DEV_PID, &pid, sizeof(pid)) != ESP_OK ||
+        dev_info_set(KV_JOYINSIDE_APPID, appid_str, (int)strlen(appid_str)) != ESP_OK ||
+        dev_info_set(KV_JOYINSIDE_AK_ID, akid, akid_len) != ESP_OK ||
+        dev_info_set(KV_JOYINSIDE_AK_SECRET, aksec, aksec_len) != ESP_OK ||
+        dev_info_set(KV_JOYINSIDE_VENDORID, vendor, vendor_len) != ESP_OK ||
+        dev_info_set(KV_DEV_FEATURE_VERSION, &feature_ver, sizeof(feature_ver)) != ESP_OK ||
+        dev_info_set(KV_DEV_MODEL_ID, &model_id, sizeof(model_id)) != ESP_OK) {
+        ESP_LOGE(TAG, "Write PID failed: persisting identity keys");
+        status = AT_STATUS_FAIL;
+    }
+
+out:
+    if (status == AT_STATUS_FAIL) {
+        identity_rollback();
+    }
+    app_event_post(APP_EVT_INFO_CHECK);
+    drv_at_uart_raw_send(AT_CMD_WRITE_PID_RSP, &status, 1);
+    if (scratch) {
+        app_mem_free(scratch);
+    }
+}
+
+#undef AT_NEED
+
+static void handle_restart(const uint8_t *payload, uint16_t len)
+{
+    (void)payload;
+    (void)len;
+    uint8_t status = AT_STATUS_OK;
+    drv_at_uart_raw_send(AT_CMD_RESTART_RSP, &status, 1);
+    app_event_post(APP_EVT_REBOOT);
+}
+
+static void handle_factory_reset(const uint8_t *payload, uint16_t len)
+{
+    (void)payload;
+    (void)len;
+    uint8_t status = AT_STATUS_OK;
+    drv_at_uart_raw_send(AT_CMD_FACTORY_RESET_RSP, &status, 1);
+    app_event_post(APP_EVT_FACTORY_RESET);
+}
+
+static void handle_sleep(const uint8_t *payload, uint16_t len)
+{
+    (void)payload;
+    (void)len;
+    uint8_t status = AT_STATUS_OK;
+    drv_at_uart_raw_send(AT_CMD_SLEEP_RSP, &status, 1);
+    ESP_LOGW(TAG, "Sleep requested: low-power path not yet implemented (no-op)");
+}
+
+static void handle_volume_get(const uint8_t *payload, uint16_t len)
+{
+    (void)payload;
+    (void)len;
+    int vol = AT_VOLUME_DEFAULT;
+    dev_info_get(KV_DEV_VOL, (char *)&vol, sizeof(vol));
+    uint8_t v = (uint8_t)vol;
+    drv_at_uart_raw_send(AT_CMD_VOLUME_GET_RSP, &v, 1);
+}
+
+static void handle_volume_set(const uint8_t *payload, uint16_t len)
+{
+    uint8_t status = AT_STATUS_OK;
+    if (!payload || len < 1) {
+        ESP_LOGW(TAG, "Volume set: empty payload");
+        status = AT_STATUS_BAD_ARG;
+    } else {
+        int vol = payload[0];
+        esp_err_t err = dev_info_set(KV_DEV_VOL, &vol, sizeof(vol));
+        if (err != ESP_OK) {
+            ESP_LOGE(TAG, "Volume set failed: persist %s", esp_err_to_name(err));
+            status = AT_STATUS_BAD_ARG;
+        } else {
+            app_event_post(APP_EVT_VOLUME_CHANGED);
+        }
+    }
+    drv_at_uart_raw_send(AT_CMD_VOLUME_SET_RSP, &status, 1);
+}
+
+static void handle_tone_get(const uint8_t *payload, uint16_t len)
+{
+    (void)payload;
+    (void)len;
+    uint8_t tone[AT_TONE_RSP_LEN] = {0};
+    drv_at_uart_raw_send(AT_CMD_TONE_GET_RSP, tone, sizeof(tone));
+}
+
+static void handle_tone_set(const uint8_t *payload, uint16_t len)
+{
+    (void)payload;
+    (void)len;
+    uint8_t status = AT_STATUS_OK;
+    drv_at_uart_raw_send(AT_CMD_TONE_SET_RSP, &status, 1);
+    ESP_LOGI(TAG, "Tone set: accepted (tone persistence not yet implemented)");
+}
+
+typedef void (*at_cmd_fn_t)(const uint8_t *payload, uint16_t len);
+
+typedef struct {
+    uint16_t    req_id;
+    at_cmd_fn_t handler;
+} at_cmd_entry_t;
+
+static const at_cmd_entry_t s_cmd_table[] = {
+    {AT_CMD_READ_MAC_REQ,       handle_read_mac      },
+    {AT_CMD_READ_TIME_REQ,      handle_read_time     },
+    {AT_CMD_READ_VERSION_REQ,   handle_read_version  },
+    {AT_CMD_READ_STATUS_REQ,    handle_read_status   },
+    {AT_CMD_READ_PID_REQ,       handle_read_pid      },
+    {AT_CMD_WRITE_PID_REQ,      handle_write_pid     },
+    {AT_CMD_RESTART_REQ,        handle_restart       },
+    {AT_CMD_FACTORY_RESET_REQ,  handle_factory_reset },
+    {AT_CMD_SLEEP_REQ,          handle_sleep         },
+    {AT_CMD_VOLUME_GET_REQ,     handle_volume_get    },
+    {AT_CMD_VOLUME_SET_REQ,     handle_volume_set    },
+    {AT_CMD_TONE_GET_REQ,       handle_tone_get      },
+    {AT_CMD_TONE_SET_REQ,       handle_tone_set      },
+};
+
+void at_commands_dispatch(uint16_t action_id, const uint8_t *payload, uint16_t len)
+{
+    for (size_t i = 0; i < sizeof(s_cmd_table) / sizeof(s_cmd_table[0]); i++) {
+        if (s_cmd_table[i].req_id == action_id) {
+            s_cmd_table[i].handler(payload, len);
+            return;
+        }
+    }
+    ESP_LOGW(TAG, "Unhandled command 0x%04X (len=%u)", action_id, (unsigned)len);
+}

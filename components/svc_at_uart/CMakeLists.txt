@@ -1,0 +1,16 @@
+idf_component_register(
+    SRCS
+        "src/svc_at_uart.c"
+        "src/at_commands.c"
+    INCLUDE_DIRS
+        "include"
+    PRIV_INCLUDE_DIRS
+        "src"
+    REQUIRES
+        app_core
+        drv_at_uart
+    PRIV_REQUIRES
+        svc_dev_info
+        app_system
+        esp_app_format
+)
