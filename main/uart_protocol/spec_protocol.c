@@ -432,7 +432,6 @@ void protocol_prop_change(uint8_t *payload, uint16_t payload_len, void *user_dat
         return;
     }
 
-    hal_log_hex_info(payload, payload_len);
     uint16_t offset = 0;
     uint8_t count = payload[offset++];
     if (count == 0) {
@@ -1251,7 +1250,6 @@ void protocol_prop_write(const char *id, xiot_query_write_prop_params_t *write_p
 
     if (protocol_cnt > 0) { //有一部分需要MCU处理，所以需要等MCU的回复后，再发送
         payload[0] = protocol_cnt;
-        hal_log_hex_err(payload, offset);
         if (!uart_protocol_send(PROTOCOL_CMD_METHOD_WEITE, PROTOCOL_CMD_METHOD_WRITE_RSP, 
                 payload, offset, PROTOCOL_PROP_WRITE_RESULT_TIMEOUT, protocol_prop_write_rsp_cb, (void *)p_result)) {
             for ( i = 0; i < prop_cnt; i++) {
