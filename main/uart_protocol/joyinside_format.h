@@ -33,4 +33,8 @@ typedef enum {
 #define UART_PROTOCOL_ERR_UNSUPPORTED_REQ   (-5)
 #define UART_PROTOCOL_ERR_TIMEOUT           (-6)
 
+#define UART_SPEC_RESULT_CODE_SUCCESS       (0x0)
+#define UART_SPEC_RESULT_CODE_FAILED        (0x1)
+#define UART_SPEC_RESULT_CODE_UNKNOWN_ERR   (0xFF)
+
 #endif
