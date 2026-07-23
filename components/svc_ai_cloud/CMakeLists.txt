@@ -2,6 +2,9 @@ idf_component_register(
     SRCS
         "src/svc_ai_cloud.c"
         "src/ai_auth.c"
+        "src/ai_crypto.c"
+        "src/ai_ws_params.c"
+        "src/ai_ws_client.c"
         "src/http_util.c"
     INCLUDE_DIRS
         "include"
@@ -16,4 +19,5 @@ idf_component_register(
         mbedtls
         esp_http_client
         esp-tls
+        esp_websocket_client
 )

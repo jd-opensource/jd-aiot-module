@@ -7,4 +7,5 @@ idf_component_register(
         app_core
         esp_driver_uart
         esp_driver_gpio
+        esp_driver_usb_serial_jtag
 )

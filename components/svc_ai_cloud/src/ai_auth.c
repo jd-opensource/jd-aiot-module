@@ -3,17 +3,14 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <strings.h>
-#include <ctype.h>
 
 #include "esp_log.h"
-#include "mbedtls/md.h"
-#include "mbedtls/md5.h"
 #include "cJSON.h"
 
 #include "app_mem.h"
 #include "svc_dev_info.h"
 #include "joyinside_time.h"
+#include "ai_crypto.h"
 #include "http_util.h"
 
 #define AI_AUTH_JSON_BUF     1024
@@ -25,133 +22,6 @@
 #define AI_AUTH_DEVICE_REGISTER   "https://joyinside.jd.com/device/register"
 
 static const char *TAG = "ai_auth";
-
-static int md5_hex(const char *data, int len, char hash[AI_AUTH_HEX_MD5_LEN])
-{
-    unsigned char digest[16] = {0};
-    mbedtls_md5_context ctx;
-    mbedtls_md5_init(&ctx);
-    mbedtls_md5_starts(&ctx);
-    mbedtls_md5_update(&ctx, (const unsigned char *)data, len);
-    mbedtls_md5_finish(&ctx, digest);
-    mbedtls_md5_free(&ctx);
-    for (int i = 0; i < 16; i++) {
-        sprintf(hash + (i * 2), "%02x", digest[i]);
-    }
-    hash[32] = '\0';
-    return 0;
-}
-
-static int compare_keys(const void *a, const void *b)
-{
-    const char **ia = (const char **)a;
-    const char **ib = (const char **)b;
-    return strcmp(*ia, *ib);
-}
-
-/* HMAC-MD5 over the sorted "key=value&..." parameter string, keyed by the
-   access-key secret. Kept byte-for-byte identical to the legacy signature so
-   the cloud accepts it; botId NULL selects the 4-field getToken variant. */
-static int cloud_signature(char *access_key_id, char *access_key_secret, char *access_nonce,
-                           char *access_timestamp, char *bot_id, char hexdigest[33])
-{
-    if (!access_key_id || !access_key_secret || !access_nonce || !access_timestamp) {
-        return -1;
-    }
-    int calc_count = bot_id ? 5 : 4;
-
-    char *keys[] = {"accessVersion", "accessTimestamp", "accessNonce", "accessKeyId", "botId"};
-    char *values[5];
-    char *lower_keys[5] = {0};
-    char *joint_str = NULL;
-    char *p = NULL;
-    int max_len = 0;
-    int ret = 0;
-    int i;
-    int j;
-
-    values[0] = "V2";
-    values[1] = access_timestamp;
-    values[2] = access_nonce;
-    values[3] = access_key_id;
-    values[4] = bot_id;
-
-    for (i = 0; i < calc_count; i++) {
-        lower_keys[i] = strdup(keys[i]);
-        if (!lower_keys[i]) {
-            ret = -2;
-            goto finish;
-        }
-        for (p = lower_keys[i]; *p; p++) {
-            *p = tolower((unsigned char)*p);
-        }
-        max_len += strlen(keys[i]) + strlen(values[i]) + 2;
-    }
-
-    qsort(lower_keys, calc_count, sizeof(char *), compare_keys);
-
-    joint_str = (char *)malloc(max_len);
-    if (!joint_str) {
-        ret = -2;
-        goto finish;
-    }
-    memset(joint_str, 0x00, max_len);
-
-    for (i = 0; i < calc_count; i++) {
-        for (j = 0; j < calc_count; j++) {
-            if (strcasecmp(keys[j], lower_keys[i]) == 0) {
-                snprintf(joint_str + strlen(joint_str), max_len - strlen(joint_str),
-                         "%s=%s", lower_keys[i], values[j]);
-                if (i < (calc_count - 1)) {
-                    joint_str[strlen(joint_str)] = '&';
-                }
-                break;
-            }
-        }
-    }
-
-    unsigned char digest[16];
-    mbedtls_md_context_t ctx;
-    const mbedtls_md_info_t *md_info;
-
-    mbedtls_md_init(&ctx);
-    md_info = mbedtls_md_info_from_type(MBEDTLS_MD_MD5);
-    if (mbedtls_md_setup(&ctx, md_info, 1) != 0) {
-        ret = -3;
-        goto finish_md;
-    }
-    if (mbedtls_md_hmac_starts(&ctx, (const unsigned char *)access_key_secret,
-                               strlen(access_key_secret)) != 0) {
-        ret = -4;
-        goto finish_md;
-    }
-    if (mbedtls_md_hmac_update(&ctx, (const unsigned char *)joint_str, strlen(joint_str)) != 0) {
-        ret = -5;
-        goto finish_md;
-    }
-    if (mbedtls_md_hmac_finish(&ctx, digest) != 0) {
-        ret = -6;
-        goto finish_md;
-    }
-    for (i = 0; i < 16; i++) {
-        sprintf(hexdigest + 2 * i, "%02x", digest[i]);
-    }
-    hexdigest[32] = '\0';
-
-finish_md:
-    mbedtls_md_free(&ctx);
-
-finish:
-    for (i = 0; i < calc_count; i++) {
-        if (lower_keys[i]) {
-            free(lower_keys[i]);
-        }
-    }
-    if (joint_str) {
-        free(joint_str);
-    }
-    return ret;
-}
 
 static int request_botid_cb(void *param, unsigned char *buf, int len, int offset, int content_length)
 {
@@ -237,7 +107,7 @@ static int get_token_cb(void *param, unsigned char *buf, int len, int offset, in
 
     char did_md5[AI_AUTH_HEX_MD5_LEN] = {0};
     if (did && did[0]) {
-        md5_hex(did, (int)strlen(did), did_md5);
+        ai_crypto_md5_hex(did, (int)strlen(did), did_md5);
     }
     snprintf(request_json, AI_AUTH_JSON_BUF,
              "{\"appId\": \"%s\",\"deviceId\":\"%s#%s\","
@@ -273,7 +143,7 @@ static int request_botid(char *access_key_id, char *access_key_secret, const cha
     joyinside_timestamp_ms_str(timestamp_str);
     joyinside_random_string(nonce, sizeof(nonce) - 1);
 
-    if (cloud_signature(access_key_id, access_key_secret, nonce, timestamp_str, NULL, sign) != 0) {
+    if (ai_crypto_signature(access_key_id, access_key_secret, nonce, timestamp_str, NULL, sign) != 0) {
         ESP_LOGE(TAG, "request botid: signature failed");
         app_mem_free(buf);
         return -1;

@@ -9,8 +9,14 @@
  * Frame layout (big-endian on the wire):
  *   'A' 'T' | version(2) | action_id(2) | payload_len(2) | payload | checksum(1)
  *
- * NOT included here (deferred to later phases): XMODEM firmware transfer, the
- * USB-Serial-JTAG command mirror, and the US673 LOTA bridge.
+ * A USB-Serial-JTAG command mirror is also installed: AT frames sent over the
+ * native USB (VID 303A) are parsed by the same path and dispatched via async_cb,
+ * and replies are echoed back onto USB — so the control channel works with only
+ * a USB cable, no UART1 adapter. Best-effort (disabled if the console owns the
+ * USB-JTAG driver).
+ *
+ * NOT included here (deferred to later phases): XMODEM firmware transfer and the
+ * US673 LOTA bridge.
  */
 
 #pragma once

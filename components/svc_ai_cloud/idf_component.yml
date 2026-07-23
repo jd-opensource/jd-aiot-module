@@ -1,0 +1,5 @@
+## Managed-component dependencies for svc_ai_cloud.
+## esp_websocket_client is not built into IDF; pin the version proven with this
+## toolchain (matches the reference firmware in temp_code/).
+dependencies:
+  espressif/esp_websocket_client: "1.6.0"

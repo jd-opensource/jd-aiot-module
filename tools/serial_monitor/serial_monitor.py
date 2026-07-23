@@ -177,6 +177,45 @@ def parse_level(line):
     return "RAW"
 
 
+# AT 回包解读: payload 的类型由 commands.json 里每条命令的 fmt 字段给出(数据驱动,
+# 以后加命令只改 json 不改本文件)。回包命令字 = 请求命令字 | 0x8000(固件约定)。
+def _req_aid_of(data_str, is_hex):
+    """从一条 TX 命令的 data 取请求命令字(AT 帧字节 [4:6]); 非 AT 帧返回 None。"""
+    if not is_hex:
+        return None
+    try:
+        b = bytes.fromhex(re.sub(r"[\s,]+", "", data_str))
+    except ValueError:
+        return None
+    if len(b) < 8 or b[0] != 0x41 or b[1] != 0x54 or b[2] != 0x00 or b[3] != 0x01:
+        return None
+    return (b[4] << 8) | b[5]
+
+
+def fmt_at_payload(payload, kind):
+    """按类型把 AT 回包 payload 解读成人类可读串。kind: str / u8 / u16 / u32 /
+    status / raw; 缺省或未知走 auto(全可打印→文本, 否则 hex[+十进制])。"""
+    n = len(payload)
+    if kind == "str":
+        return '"' + payload.decode("ascii", "replace") + '"'
+    if kind == "u8" and n >= 1:
+        return str(payload[0])
+    if kind == "u16" and n >= 2:
+        return str(int.from_bytes(payload[:2], "big"))
+    if kind == "u32" and n >= 4:
+        return str(int.from_bytes(payload[:4], "big"))
+    if kind == "status" and n >= 1:
+        return {0x00: "OK", 0xFF: "FAIL", 0x01: "BAD_ARG"}.get(payload[0], f"0x{payload[0]:02X}")
+    if kind == "raw":
+        return payload.hex(" ").upper()
+    # auto 兜底: 全可打印 -> 文本; 1/2/4 字节 -> 十六进制+十进制; 其它 -> hex
+    if n and all(32 <= b < 127 for b in payload):
+        return '"' + payload.decode("ascii") + '"'
+    if n in (1, 2, 4):
+        return f"0x{payload.hex().upper()} ({int.from_bytes(payload, 'big')})"
+    return payload.hex(" ").upper()
+
+
 class SerialMonitor(tk.Tk):
     def __init__(self):
         super().__init__()
@@ -240,6 +279,7 @@ class SerialMonitor(tk.Tk):
 
         # ── 发送面板状态 ──
         self.commands = []            # [{label,hex,data,delay_ms,loop}] 命令表数据 = Treeview 数据源
+        self.at_rsp_spec = {}         # aid(响应字) -> (名称, fmt类型); 由 commands.json 的 fmt 构建
         self.loop_flag = threading.Event()   # 循环发送运行中
         self.hex_send_var = tk.BooleanVar(value=True)      # 自由发送: HEX
         self.crlf_var = tk.BooleanVar(value=False)         # 自由发送: 文本追加\r\n
@@ -637,16 +677,81 @@ class SerialMonitor(tk.Tk):
             if self._passthru_active:
                 self._pt_feed_cias(data)
                 continue
-            # 3) 拆行 -> 落盘 + 入队
+            # 3) 解复用同一条 USB 流: 文本 log 行(\n 分隔) + 二进制 AT 回包帧
+            #    (41 54 00 01 | aid | len | payload | cksum)。AT 回包不带换行, 若只按
+            #    \n 拆行会卡在行缓冲里显示不出来(表现为"发命令没回应"), 故按帧签名+校验
+            #    和把回包抽出来单独显示成 DEV-RX> 行。
             buf += data
-            while b"\n" in buf:
-                raw, buf = buf.split(b"\n", 1)
-                line = raw.decode("utf-8", errors="replace").rstrip("\r")
-                line = _ANSI_RE.sub("", line)
-                ts = datetime.datetime.now().strftime("%H:%M:%S.%f")[:-3]
-                if self.file_logger:
-                    self.file_logger.info(f"[{ts}] {line}")
-                self.q.put(("LINE", ts, line))
+            while True:
+                fi, ftotal, complete = self._find_at_frame(buf)
+                if fi < 0:
+                    buf = self._flush_text_lines(buf)
+                    break
+                self._flush_text_lines(buf[:fi], force=True)
+                if not complete:
+                    buf = buf[fi:]          # 帧头已到、帧未收全, 留到下轮
+                    break
+                self._emit_at_frame(buf[fi:fi + ftotal])
+                buf = buf[fi + ftotal:]
+
+    @staticmethod
+    def _find_at_frame(buf):
+        """在混合流里定位第一个 AT 回包帧(41 54 00 01 | aid2 | len2 | payload | cksum)。
+        返回 (index, total_len, complete):
+          index < 0        -> 没有可信帧;
+          complete=False   -> 帧头可信但整帧未收全, 调用方应留住等后续字节。
+        用版本(00 01)+ payload 长度上限 + 校验和三重判定, 避免把文本里的 'AT' 误判成帧。"""
+        n = len(buf)
+        i = 0
+        while i + 8 <= n:
+            if buf[i] == 0x41 and buf[i + 1] == 0x54 and buf[i + 2] == 0x00 and buf[i + 3] == 0x01:
+                plen = (buf[i + 6] << 8) | buf[i + 7]
+                if plen <= 512:
+                    total = 9 + plen
+                    if i + total <= n:
+                        if (sum(buf[i:i + total - 1]) & 0xFF) == buf[i + total - 1]:
+                            return i, total, True
+                        # 校验和不符 -> 非帧, 继续往后扫
+                    else:
+                        return i, total, False   # 帧头可信、字节不够, 等下一轮
+            i += 1
+        return -1, 0, False
+
+    def _flush_text_lines(self, chunk, force=False):
+        """把 chunk 里以 \\n 分隔的整行落盘+入队; 默认保留末尾残行留待续拼,
+        force=True(其后紧跟一帧)时把残行也作为一整行吐出并返回空。"""
+        while b"\n" in chunk:
+            raw, chunk = chunk.split(b"\n", 1)
+            self._emit_text_line(raw)
+        if force and chunk:
+            self._emit_text_line(chunk)
+            chunk = b""
+        return chunk
+
+    def _emit_text_line(self, raw):
+        line = raw.decode("utf-8", errors="replace").rstrip("\r")
+        line = _ANSI_RE.sub("", line)
+        ts = datetime.datetime.now().strftime("%H:%M:%S.%f")[:-3]
+        if self.file_logger:
+            self.file_logger.info(f"[{ts}] {line}")
+        self.q.put(("LINE", ts, line))
+
+    def _emit_at_frame(self, frame):
+        """把一整帧 AT 回包渲染成 DEV-RX> 行(始终显示, 不受等级过滤), 落盘+入队。
+        payload 类型取自 commands.json(见 _build_rsp_spec): 文本类显示成字符串, 数值/
+        状态类显示成数字/状态词, 避免把二进制时间戳等当 ASCII 显示成乱码; 未登记的走 auto。"""
+        aid = (frame[4] << 8) | frame[5]
+        plen = (frame[6] << 8) | frame[7]
+        payload = frame[8:8 + plen]
+        spec = getattr(self, "at_rsp_spec", {}).get(aid)
+        name = spec[0] if spec else None
+        kind = spec[1] if spec else "auto"
+        detail = fmt_at_payload(payload, kind)
+        head = f"0x{aid:04X}" + (f" {name}" if name else "")
+        msg = f"DEV-RX> {frame.hex(' ').upper()}  | {head} len={plen}"
+        if plen:
+            msg += f" = {detail}"
+        self.q.put(("MONMSG", msg))
 
     # ---------------------------------------------------------------- 主线程消费
     def _drain_queue(self):
@@ -1062,12 +1167,28 @@ class SerialMonitor(tk.Tk):
             c.setdefault("data", "")
             c.setdefault("delay_ms", 1000)
             c.setdefault("loop", True)
+        self._build_rsp_spec()
+
+    def _build_rsp_spec(self):
+        """从命令表构建"回包解读表" aid -> (名称, 类型): 取每条 TX 命令的 fmt 字段(如
+        "u32"/"str"/"status"), 响应命令字 = 请求命令字 | 0x8000。加新命令只需在
+        commands.json 里给该条加 fmt, 不必改本文件。同一响应字多条命中取最后一条。"""
+        spec = {}
+        for c in self.commands:
+            fmt = c.get("fmt")
+            if not fmt:
+                continue
+            req = _req_aid_of(c.get("data", ""), c.get("hex", True))
+            if req is not None:
+                spec[req | 0x8000] = (c.get("label", ""), fmt)
+        self.at_rsp_spec = spec
 
     def _save_commands(self):
         self._apply_edit()
         try:
             with open(self._cmd_file(), "w", encoding="utf-8") as f:
                 json.dump(self.commands, f, ensure_ascii=False, indent=2)
+            self._build_rsp_spec()
             self._emit_monitor(f"命令已保存 ({len(self.commands)} 条) -> commands.json")
         except Exception as e:
             self._emit_monitor(f"!! 保存命令失败: {e}")

@@ -56,6 +56,8 @@ extern "C" {
 #define APP_TASK_STACK_BOOK        (12 * 1024)
 #define APP_TASK_STACK_BOOK_PING   (6 * 1024)
 #define APP_TASK_STACK_AI_SEND     (8 * 1024)
+#define APP_TASK_STACK_WS_CLIENT   (6 * 1024)   /* esp_websocket_client internal task (ws_cfg.task_stack) */
+#define APP_TASK_STACK_WS_CONNECT  (8 * 1024)   /* transient: ensure_botid TLS POSTs + WS connect */
 
 #ifdef __cplusplus
 }

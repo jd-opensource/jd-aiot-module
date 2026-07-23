@@ -11,6 +11,7 @@
 #include "esp_log.h"
 #include "driver/uart.h"
 #include "driver/gpio.h"
+#include "driver/usb_serial_jtag.h"
 
 #include "app_mem.h"
 #include "app_task.h"
@@ -30,6 +31,8 @@
 #define AT_PROTOCOL_HEADER      0x4154
 #define AT_PROTOCOL_VERSION     0x0001
 #define AT_TX_QUEUE_LEN         10
+#define AT_USJ_RX_BUF_SIZE      2048   /* USB-JTAG driver RX buffer */
+#define AT_USJ_STALE_TICKS      75     /* ~1.5s of no bytes -> flush partial frame */
 
 static const char *TAG = "drv_at_uart";
 
@@ -53,6 +56,8 @@ typedef struct {
 static struct {
     bool               running;
     packet_buffer_t    rx_buffer;
+    packet_buffer_t    usj_buffer;
+    bool               usj_installed;
     QueueHandle_t      tx_queue;
     at_uart_cmd_t      current_cmd;
     bool               waiting_rsp;
@@ -126,6 +131,11 @@ static bool at_send_frame(const at_uart_cmd_t *cmd)
     uint8_t checksum = at_checksum(frame, idx);
     frame[idx++] = checksum;
     uart_write_bytes(AT_UART_NUM, frame, idx);
+    /* Mirror the reply onto USB-JTAG too, so a single USB cable sees responses
+       without a UART1 adapter attached. */
+    if (s_g.usj_installed) {
+        usb_serial_jtag_write_bytes(frame, idx, pdMS_TO_TICKS(100));
+    }
     return true;
 }
 
@@ -311,6 +321,54 @@ static void at_recv_task(void *arg)
     vTaskDelete(NULL);
 }
 
+static void at_usj_recv_task(void *arg)
+{
+    (void)arg;
+    uint8_t *temp = app_mem_alloc_psram(AT_UART_RX_BUF_SIZE);
+    uint8_t *pkt = app_mem_alloc_psram(AT_PACKET_BUFFER_SIZE);
+    if (!temp || !pkt) {
+        ESP_LOGE(TAG, "USB-JTAG RX task: OOM");
+        app_mem_free(temp);
+        app_mem_free(pkt);
+        vTaskDelete(NULL);
+        return;
+    }
+    buffer_init(&s_g.usj_buffer);
+    ESP_LOGI(TAG, "USB-JTAG command receiver started");
+    uint32_t stale_ticks = 0;
+    while (s_g.running) {
+        int len = usb_serial_jtag_read_bytes(temp, AT_UART_RX_BUF_SIZE, pdMS_TO_TICKS(20));
+        if (len <= 0) {
+            /* A partial frame with no further bytes (~1.5s): treat as an
+               aborted transfer and flush, else it wedges framing forever. */
+            if (s_g.usj_buffer.data_len > 0 && ++stale_ticks >= AT_USJ_STALE_TICKS) {
+                ESP_LOGW(TAG, "USB-JTAG stale partial frame, flush");
+                buffer_init(&s_g.usj_buffer);
+                stale_ticks = 0;
+            }
+            continue;
+        }
+        stale_ticks = 0;
+        buffer_append(&s_g.usj_buffer, temp, len);
+        uint16_t packet_len = 0;
+        while (find_complete_packet(&s_g.usj_buffer, &packet_len) == 0) {
+            if (buffer_peek(&s_g.usj_buffer, pkt, packet_len) == packet_len) {
+                on_frame_received(pkt, packet_len);
+                buffer_consume(&s_g.usj_buffer, packet_len);
+            } else {
+                break;
+            }
+        }
+        if (s_g.usj_buffer.data_len == AT_PACKET_BUFFER_SIZE) {
+            ESP_LOGW(TAG, "USB-JTAG buffer full, reset");
+            buffer_init(&s_g.usj_buffer);
+        }
+    }
+    app_mem_free(temp);
+    app_mem_free(pkt);
+    vTaskDelete(NULL);
+}
+
 static void at_send_task(void *arg)
 {
     (void)arg;
@@ -435,6 +493,27 @@ esp_err_t drv_at_uart_init(const drv_at_uart_config_t *config)
         ESP_LOGE(TAG, "Init failed: could not create AT tasks");
         s_g.running = false;
         return ESP_ERR_NO_MEM;
+    }
+
+    /* USB-Serial-JTAG command mirror: let a PC send AT command frames over the
+       native USB (VID 303A) so the module control channel works without a
+       UART1 adapter. Best-effort: if the console already owns the driver, the
+       install fails and the mirror is simply disabled (UART1 still works). */
+    usb_serial_jtag_driver_config_t usj_cfg = USB_SERIAL_JTAG_DRIVER_CONFIG_DEFAULT();
+    usj_cfg.rx_buffer_size = AT_USJ_RX_BUF_SIZE;
+    if (usb_serial_jtag_driver_install(&usj_cfg) == ESP_OK) {
+        app_task_spec_t usj_spec = {
+            .name = "at_usj", .fn = at_usj_recv_task, .stack_bytes = APP_TASK_STACK_AT_RX,
+            .priority = APP_TASK_PRIO_AT_RX, .core_id = APP_TASK_CORE_ANY, .caps = 0,
+        };
+        if (app_task_create(&usj_spec, NULL, NULL) == ESP_OK) {
+            s_g.usj_installed = true;
+            ESP_LOGI(TAG, "USB-JTAG command mirror up");
+        } else {
+            ESP_LOGW(TAG, "USB-JTAG command mirror: task create failed, disabled");
+        }
+    } else {
+        ESP_LOGW(TAG, "USB-JTAG driver install failed (console may own it); mirror disabled");
     }
 
     ESP_LOGI(TAG, "Init 'drv_at_uart': UART1 %d up", AT_UART_BAUD);
