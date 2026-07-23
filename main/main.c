@@ -1267,6 +1267,9 @@ void app_main(void)
 #ifdef CONFIG_JOYINSIDE_LCD_CO5300_ENABLE
     display_co5300_init();
 #endif
+
+    //haers_ai_test
+
     cJSON_Hooks hooks = {
         .malloc_fn = psram_malloc,
         .free_fn = heap_caps_free,
