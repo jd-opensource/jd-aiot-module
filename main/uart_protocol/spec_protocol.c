@@ -333,7 +333,7 @@ void protocol_prop_change_speaker_vol(uint8_t vol)
     info.did = global_get_did();
     info.siid = AC_SRV_SPEAKER;
     info.piid = AC_PIID_VOLUNE;
-    val.type = UART_XIOT_FORMAT_UINT8;
+    val.type = XIOT_PROPERTY_TYPE_UINT8;
     val.u = vol;
 
     char ids[21];
@@ -360,7 +360,7 @@ void protocol_prop_change_speaker_enable(int enable)
     info.did = global_get_did();
     info.siid = AC_SRV_SPEAKER;
     info.piid = AC_PIID_AUDIO_ENABLE;
-    val.type = UART_XIOT_FORMAT_BOOL;
+    val.type = XIOT_PROPERTY_TYPE_BOOL;
     val.u = enable?1:0;
 
     char ids[21];
@@ -503,6 +503,7 @@ void protocol_event_notify(uint8_t *payload, uint16_t payload_len, void *user_da
         arg = heap_caps_malloc(count * sizeof(xiot_prop_arg_t), MALLOC_CAP_SPIRAM);
         if (!arg) {
             joyinside_log_err("event notify heap_caps_malloc mem failed");
+            protocol_event_notify_rsp(UART_SPEC_RESULT_CODE_UNKNOWN_ERR);
             return;
         }
         memset(arg, 0, count * sizeof(xiot_prop_arg_t));
@@ -786,14 +787,14 @@ void protocol_prop_read(const char *id, xiot_query_read_prop_params_t *read_prop
     p_result->prop_result = (xiot_prop_result_t *)((uint8_t *)p_result + sizeof(protocol_result_t) + prop_cnt * sizeof(xiot_prop_info_t) );
     p_result->result_type = SPEC_PROTOCOL_RESULT_PROP;
 
-    uint8_t *payload = heap_caps_malloc(PROTOCOL_PAYLOAD_MAX_SZIE, MALLOC_CAP_SPIRAM);
+    uint8_t *payload = heap_caps_malloc(PROTOCOL_PAYLOAD_MAX_SIZE, MALLOC_CAP_SPIRAM);
     if (payload == NULL) {
         joyinside_log_err("protocol_prop_read: malloc failed");
         free(p_result->id);
         heap_caps_free(p_result);
         return;
     }
-    memset(payload, 0, PROTOCOL_PAYLOAD_MAX_SZIE);
+    memset(payload, 0, PROTOCOL_PAYLOAD_MAX_SIZE);
 
     int i;
     uint16_t offset = 0;
@@ -958,7 +959,7 @@ void protocol_prop_read(const char *id, xiot_query_read_prop_params_t *read_prop
         }break;
         default:
             //Set default value
-            if (offset + 8 >= PROTOCOL_PAYLOAD_MAX_SZIE) {
+            if (offset + 8 >= PROTOCOL_PAYLOAD_MAX_SIZE) {
                 joyinside_log_err("prop read payload full, report err siid=%u piid=%u", info->siid, info->piid);
                 if (p_result->index < p_result->cap) {
                     (p_result->infos + p_result->index)->did = global_get_did();
@@ -1071,9 +1072,9 @@ static int16_t value_to_protocol_impl(xiot_prop_val_t *val, uint8_t *payload, ui
         if (cap < 10) return 0;   /* type(1) + bit(1) + 8字节数值 */
         payload[offset++] = UART_XIOT_FORMAT_NUMBER;
         payload[offset++] = 6;
-        uint64_t __value = (uint64_t)(val->f * 1000000);
-        PAYLOAD_SET_UINT32(payload, offset, (uint32_t)(__value >> 32));
-        PAYLOAD_SET_UINT32(payload, offset, (uint32_t)__value);
+        int64_t __value = (int64_t)(val->f * 1000000);
+        PAYLOAD_SET_UINT32(payload, offset, (int32_t)(__value >> 32));
+        PAYLOAD_SET_UINT32(payload, offset, (int32_t)__value);
         //PAYLOAD_SET_DOUBLE(payload, offset, val->f);
         //joyinside_log_debug("Number value: %f, %ld", val->f, val->i64);
         //joyinside_log_printf_hex(JOYINSIDE_LOG_LEVEL_DEBUG, &payload[offset-8], 8);
@@ -1199,14 +1200,14 @@ void protocol_prop_write(const char *id, xiot_query_write_prop_params_t *write_p
     p_result->prop_result = (xiot_prop_result_t *)(((uint8_t *)p_result) + sizeof(protocol_result_t) + prop_cnt * sizeof(xiot_prop_info_t));
     p_result->result_type = SPEC_PROTOCOL_RESULT_PROP;
 
-    uint8_t *payload = heap_caps_malloc(PROTOCOL_PAYLOAD_MAX_SZIE, MALLOC_CAP_SPIRAM);
+    uint8_t *payload = heap_caps_malloc(PROTOCOL_PAYLOAD_MAX_SIZE, MALLOC_CAP_SPIRAM);
     if (payload == NULL) {
         joyinside_log_err("heap_caps_malloc failed");
         free(p_result->id);
         heap_caps_free(p_result);
         return;
     }
-    memset(payload, 0, PROTOCOL_PAYLOAD_MAX_SZIE);
+    memset(payload, 0, PROTOCOL_PAYLOAD_MAX_SIZE);
 
     uint16_t offset = 0;
     uint16_t protocol_cnt = 0;
@@ -1248,7 +1249,7 @@ void protocol_prop_write(const char *id, xiot_query_write_prop_params_t *write_p
             p_result->index += 1;
         } else {
             /* MCU端处理 */
-            if (offset + 8 >= PROTOCOL_PAYLOAD_MAX_SZIE) {
+            if (offset + 8 >= PROTOCOL_PAYLOAD_MAX_SIZE) {
                 joyinside_log_err("prop write payload full, report err siid=%u piid=%u", info->siid, info->piid);
                 if (p_result->index < p_result->cap) {
                     p_result->infos[p_result->index].did = global_get_did();
@@ -1264,7 +1265,7 @@ void protocol_prop_write(const char *id, xiot_query_write_prop_params_t *write_p
             uint16_t hdr = offset;
             PAYLOAD_SET_UINT32(payload, offset, info->siid);
             PAYLOAD_SET_UINT32(payload, offset, info->piid);
-            uint16_t vlen = value_to_protocol(val, &payload[offset], PROTOCOL_PAYLOAD_MAX_SZIE - offset);
+            uint16_t vlen = value_to_protocol(val, &payload[offset], PROTOCOL_PAYLOAD_MAX_SIZE - offset);
             if (vlen == 0) {
                 joyinside_log_err("prop write value not written (full/unsupported)");
                 offset = hdr;
@@ -1459,14 +1460,14 @@ void protocol_invoke_action(const char *id, xiot_query_action_params_t *action_i
     p_result->action_result = NULL;
     p_result->result_type = SPEC_PROTOCOL_RESULT_ACTION;
 
-    uint8_t *payload = heap_caps_malloc(PROTOCOL_PAYLOAD_MAX_SZIE, MALLOC_CAP_SPIRAM);
+    uint8_t *payload = heap_caps_malloc(PROTOCOL_PAYLOAD_MAX_SIZE, MALLOC_CAP_SPIRAM);
     if (payload == NULL) {
         joyinside_log_err("heap_caps_malloc failed");
         free(p_result->id);
         heap_caps_free(p_result);
         return;
     }
-    memset(payload, 0, PROTOCOL_PAYLOAD_MAX_SZIE);
+    memset(payload, 0, PROTOCOL_PAYLOAD_MAX_SIZE);
 
     uint16_t offset = 0;
     PAYLOAD_SET_UINT32(payload, offset, action_in->actions[0].info.siid);
@@ -1480,7 +1481,7 @@ void protocol_invoke_action(const char *id, xiot_query_action_params_t *action_i
     payload[offset++] = (uint8_t)prop_cnt;
     uint8_t written_cnt = 0;
     for (int i = 0; i < prop_cnt; i++) {
-        if (offset + 4 >= PROTOCOL_PAYLOAD_MAX_SZIE) {
+        if (offset + 4 >= PROTOCOL_PAYLOAD_MAX_SIZE) {
             joyinside_log_err("invoke action payload full, drop remaining args");
             break;
         }
@@ -1491,7 +1492,7 @@ void protocol_invoke_action(const char *id, xiot_query_action_params_t *action_i
             offset = hdr;
             continue;
         }
-        uint16_t vlen = value_to_protocol(action_in->actions[0].args[i].vals, &payload[offset], PROTOCOL_PAYLOAD_MAX_SZIE - offset);
+        uint16_t vlen = value_to_protocol(action_in->actions[0].args[i].vals, &payload[offset], PROTOCOL_PAYLOAD_MAX_SIZE - offset);
         if (vlen == 0) {
             joyinside_log_err("invoke action arg value not written (full/unsupported)");
             offset = hdr;
