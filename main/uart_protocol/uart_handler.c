@@ -23,10 +23,9 @@
 #define UART_BAUD_RATE                  (115200)
 #define UART_RX_BUF_SIZE                (1024)
 #define UART_TX_BUF_SIZE                (1024)
-#define PROTOCOL_PAYLOAD_LEN_MAX        (512)
 
 // 数据包缓冲区管理
-#define PACKET_BUFFER_SIZE              (1024)
+#define PACKET_BUFFER_SIZE              (2 * PROTOCOL_MAX_SIZE)
 #define SMALLEST_PACKET_SIZE            (9)
 #define PROTOCOL_HEADER_0               0x41  // 'A'
 #define PROTOCOL_HEADER_1               0x54  // 'T'
@@ -173,9 +172,17 @@ bool uart_protocol_send(uint16_t action_id, uint16_t rsp_action_id, uint8_t *pay
 {
     uart_cmd_t cmd = {0};
     
+    if (payload_len > PROTOCOL_PAYLOAD_MAX_SIZE) {
+        hal_log_err("uart_protocol_send: payload_len %u exceeds max %d",
+                          payload_len, PROTOCOL_PAYLOAD_MAX_SIZE);
+        return false;
+    }
+
     cmd.action_id = action_id;
     cmd.rsp_action_id = rsp_action_id;
-    memcpy(cmd.payload, payload, payload_len);
+    if (payload_len && payload) {
+        memcpy(cmd.payload, payload, payload_len);
+    }
     cmd.payload_len = payload_len;
     cmd.timeout_ms = timeout_ms;
     cmd.rsp_cb = rsp_cb;
@@ -198,8 +205,14 @@ bool uart_protocol_send(uint16_t action_id, uint16_t rsp_action_id, uint8_t *pay
 
 static bool uart_send_frame(uart_cmd_t *cmd)
 {
-    uint8_t frame[512] = {0};
+    uint8_t frame[PROTOCOL_MAX_SIZE] = {0};   /* 8字节头 + 最大payload + 1字节校验 */
     int idx = 0;
+
+    if (cmd->payload_len > (PROTOCOL_PAYLOAD_MAX_SIZE)) {
+        hal_log_err("uart_send_frame: payload_len %u exceeds max %d, drop",
+                          cmd->payload_len, PROTOCOL_PAYLOAD_MAX_SIZE);
+        return false;
+    }
 
     frame[idx++] = PROTOCOL_HEADER_0;
     frame[idx++] = PROTOCOL_HEADER_1;
@@ -226,7 +239,7 @@ static bool uart_send_frame(uart_cmd_t *cmd)
 
 bool uart_protocol_xmodem_send(uint16_t action_id, uint8_t *payload, uint16_t payload_len)
 {
-    if (payload_len > PROTOCOL_PAYLOAD_LEN_MAX) {
+    if (payload_len > PROTOCOL_PAYLOAD_MAX_SIZE) {
         return false;
     }
 
@@ -241,7 +254,7 @@ bool uart_protocol_xmodem_send(uint16_t action_id, uint8_t *payload, uint16_t pa
 
 bool uart_protocol_raw_send(uint16_t action_id, uint8_t *payload, uint16_t payload_len)
 {
-    if (payload_len > PROTOCOL_PAYLOAD_LEN_MAX) {
+    if (payload_len > PROTOCOL_PAYLOAD_MAX_SIZE) {
         return false;
     }
     if (_g_uart->mode == UART_PROTOCOL_MODE_XMODEM) {
@@ -259,7 +272,7 @@ bool uart_protocol_raw_send(uint16_t action_id, uint8_t *payload, uint16_t paylo
 
 bool uart_protocol_raw_limit_send(uint16_t action_id, uint8_t *payload, uint16_t payload_len, int wait_limit)
 {
-    if (payload_len > PROTOCOL_PAYLOAD_LEN_MAX) {
+    if (payload_len > PROTOCOL_PAYLOAD_MAX_SIZE) {
         return false;
     }
     if (_g_uart->mode == UART_PROTOCOL_MODE_XMODEM) {
@@ -313,12 +326,12 @@ static error_code_t on_frame_received(uint8_t *data, uint16_t length)
     }
 
 
-    uint8_t payload[PROTOCOL_PAYLOAD_LEN_MAX];
-    if (payload_len > PROTOCOL_PAYLOAD_LEN_MAX) {
+    uint8_t payload[PROTOCOL_PAYLOAD_MAX_SIZE] = {0x00};
+    if (payload_len > PROTOCOL_PAYLOAD_MAX_SIZE) {
         hal_log_err("Payload length too long: %d bytes", payload_len);
         return ERROR_INVALID_FRAME;
     }
-    if ((payload_len > 0) && (payload_len <= PROTOCOL_PAYLOAD_LEN_MAX)) {
+    if ((payload_len > 0) && (payload_len <= PROTOCOL_PAYLOAD_MAX_SIZE)) {
         memcpy(payload, &data[8], payload_len);
     }
     uint8_t protocol_checksum = data[8 + payload_len];

@@ -508,7 +508,7 @@ void protocol_write_tts_sentence(uint8_t *data, uint16_t len, void *user_data)
 void protocol_read_ota_start(uint8_t *data, uint16_t len, void *user_data)
 {
     // int ret = -1;
-    uint8_t payload[PROTOCOL_PAYLOAD_MAX_SZIE] = {0};
+    uint8_t payload[PROTOCOL_PAYLOAD_MAX_SIZE] = {0};
     uint16_t send_offset = 0;
     xiot_ota_param_t *param = NULL;
 

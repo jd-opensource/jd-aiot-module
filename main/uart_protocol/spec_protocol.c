@@ -537,6 +537,7 @@ void protocol_event_notify(uint8_t *payload, uint16_t payload_len, void *user_da
         arg = calloc(count, sizeof(xiot_prop_arg_t));
         if (!arg) {
             hal_log_err("event notify calloc mem failed");
+            protocol_event_notify_rsp(UART_SPEC_RESULT_CODE_UNKNOWN_ERR);
             return;
         }
     }
@@ -815,7 +816,7 @@ void protocol_prop_read(const char *id, xiot_query_read_prop_params_t *read_prop
     p_result->prop_result = (xiot_prop_result_t *)((uint8_t *)p_result + sizeof(protocol_result_t) + prop_cnt * sizeof(xiot_prop_info_t) );
     p_result->result_type = SPEC_PROTOCOL_RESULT_PROP;
 
-    uint8_t *payload = calloc(PROTOCOL_PAYLOAD_MAX_SZIE, sizeof(uint8_t));
+    uint8_t *payload = calloc(PROTOCOL_PAYLOAD_MAX_SIZE, sizeof(uint8_t));
     if (payload == NULL) {
         hal_log_err("protocol_prop_read: calloc failed");
         free(p_result->id);
@@ -953,7 +954,7 @@ void protocol_prop_read(const char *id, xiot_query_read_prop_params_t *read_prop
         }break;
         default:
             //Set default value
-            if (offset + 8 >= PROTOCOL_PAYLOAD_MAX_SZIE) {
+            if (offset + 8 >= PROTOCOL_PAYLOAD_MAX_SIZE) {
                 hal_log_err("prop read payload full, report err siid=%u piid=%u", info->siid, info->piid);
                 if (p_result->index < p_result->cap) {
                     (p_result->infos + p_result->index)->did = global_did_get();
@@ -1194,7 +1195,7 @@ void protocol_prop_write(const char *id, xiot_query_write_prop_params_t *write_p
     p_result->prop_result = (xiot_prop_result_t *)(((uint8_t *)p_result) + sizeof(protocol_result_t) + prop_cnt * sizeof(xiot_prop_info_t));
     p_result->result_type = SPEC_PROTOCOL_RESULT_PROP;
 
-    uint8_t *payload = calloc(PROTOCOL_PAYLOAD_MAX_SZIE, sizeof(uint8_t));
+    uint8_t *payload = calloc(PROTOCOL_PAYLOAD_MAX_SIZE, sizeof(uint8_t));
     if (payload == NULL) {
         hal_log_err("calloc failed");
         free(p_result->id);
@@ -1221,7 +1222,7 @@ void protocol_prop_write(const char *id, xiot_query_write_prop_params_t *write_p
 
         } else {
             /* MCU端处理 */
-            if (offset + 8 >= PROTOCOL_PAYLOAD_MAX_SZIE) {
+            if (offset + 8 >= PROTOCOL_PAYLOAD_MAX_SIZE) {
                 hal_log_err("prop write payload full, report err siid=%u piid=%u", info->siid, info->piid);
                 if (p_result->index < p_result->cap) {
                     p_result->infos[p_result->index].did = global_did_get();
@@ -1237,7 +1238,7 @@ void protocol_prop_write(const char *id, xiot_query_write_prop_params_t *write_p
             uint16_t hdr = offset;
             PAYLOAD_SET_UINT32(payload, offset, info->siid);
             PAYLOAD_SET_UINT32(payload, offset, info->piid);
-            uint16_t vlen = value_to_protocol(val, &payload[offset], PROTOCOL_PAYLOAD_MAX_SZIE - offset);
+            uint16_t vlen = value_to_protocol(val, &payload[offset], PROTOCOL_PAYLOAD_MAX_SIZE - offset);
             if (vlen == 0) {
                 hal_log_err("prop write value not written (full/unsupported)");
                 offset = hdr;
@@ -1388,7 +1389,7 @@ void protocol_invoke_action(const char *id, xiot_query_action_params_t *action_i
     p_result->action_result = NULL;
     p_result->result_type = SPEC_PROTOCOL_RESULT_ACTION;
 
-    uint8_t *payload = calloc(PROTOCOL_PAYLOAD_MAX_SZIE, sizeof(uint8_t));
+    uint8_t *payload = calloc(PROTOCOL_PAYLOAD_MAX_SIZE, sizeof(uint8_t));
     if (payload == NULL) {
         hal_log_err("calloc failed");
         free(p_result->id);
@@ -1408,7 +1409,7 @@ void protocol_invoke_action(const char *id, xiot_query_action_params_t *action_i
     payload[offset++] = (uint8_t)prop_cnt;
     uint8_t written_cnt = 0;
     for (int i = 0; i < prop_cnt; i++) {
-        if (offset + 4 >= PROTOCOL_PAYLOAD_MAX_SZIE) {
+        if (offset + 4 >= PROTOCOL_PAYLOAD_MAX_SIZE) {
             hal_log_err("invoke action payload full, drop remaining args");
             break;
         }
@@ -1419,7 +1420,7 @@ void protocol_invoke_action(const char *id, xiot_query_action_params_t *action_i
             offset = hdr;
             continue;
         }
-        uint16_t vlen = value_to_protocol(action_in->actions[0].args[i].vals, &payload[offset], PROTOCOL_PAYLOAD_MAX_SZIE - offset);
+        uint16_t vlen = value_to_protocol(action_in->actions[0].args[i].vals, &payload[offset], PROTOCOL_PAYLOAD_MAX_SIZE - offset);
         if (vlen == 0) {
             hal_log_err("invoke action arg value not written (full/unsupported)");
             offset = hdr;

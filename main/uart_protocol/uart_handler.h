@@ -9,7 +9,10 @@
 extern "C" {
 #endif
 
-#define PROTOCOL_PAYLOAD_MAX_SZIE               (512)
+/* 帧开销：头8字节(magic2 + version2 + action2 + len2) + 校验1字节 */
+#define PROTOCOL_FRAME_OVERHEAD                 (9)
+#define PROTOCOL_MAX_SIZE                       (512)
+#define PROTOCOL_PAYLOAD_MAX_SIZE               (PROTOCOL_MAX_SIZE - PROTOCOL_FRAME_OVERHEAD)
 
 typedef enum {
     ERROR_NONE = 0,
@@ -29,7 +32,7 @@ typedef void (*uart_rsp_cb_t)(uint8_t *payload, uint16_t payload_len, void *user
 typedef struct {
     uint16_t action_id;
     uint16_t rsp_action_id;
-    uint8_t payload[PROTOCOL_PAYLOAD_MAX_SZIE];
+    uint8_t payload[PROTOCOL_PAYLOAD_MAX_SIZE];
     uint16_t payload_len;
     uint32_t timeout_ms;
     uart_rsp_cb_t rsp_cb;
