@@ -27,9 +27,11 @@
 - **驱动只依赖 `app_core`**,不依赖服务/其它域——跨域行为用回调 config 注入(见 `drv_us673_config_t` / `drv_at_uart` 的 `async_cb` 范式)。
 - 新域 = 一个 service(`init/start/stop/deinit`),在 `main/app_main.c` 注册。
 
-## 当前状态:基线已提交,真板启动主干验证通过
+## 当前状态:云对话线做到 B3(编译绿),活口在 B4 有声书;测试后置
 
-git `master` 首个基线提交 **`28932ac`**(基线之后的改动**尚未 commit**,在工作区)。**真板已到位并验证**(此前文档写的"无板"已过时):启动→7 服务注册→US673 ready→WiFi+DHCP→状态机走到 `CLOUD_NOT_CONNECTED` 全部正常;**AT 命令链已真板端到端验证**——PC 经原生 USB(303A COM口)发 `41 54 00 01 01 01 00 00 98`(0x0101 READ_MAC)→ 固件执行 `handle_read_mac` → 回 `..81 01..MAC..`,round-trip 正确。USB-JTAG 镜像 install **成功**(log 有 `USB-JTAG command mirror up`),不用接 UART1 串口板。
+> **新会话看这里**:B1 鉴权 → B2 WS 连接主体(真板验证过)→ B2b 会话状态机/TTS下行/心跳/重连 → **B3 opus 上下行 + 唤醒开麦编排 + barge-in 代际闩锁**(编译绿、真板未测)**都已落地在工作区(未 commit)**。**下一步 = B4 有声书**(joyinside_book.c:拉流/断点续传/水位节流/切章看门狗,详见文末 roadmap)。**测试策略:用户要求等整个对话全流程打通后再统一上板测**(B2/B2b/B3 的真板验收项都后置)。工作区改动跨窗口由 git 保留,重开窗口安全。
+
+git `master` 首个基线提交 **`28932ac`**(基线之后的改动**尚未 commit**,在工作区)。**真板已到位并验证**(此前文档写的"无板"已过时):启动→7 服务注册→US673 ready→WiFi+DHCP→状态机走到 `CLOUD_NOT_CONNECTED` 全部正常;**AT 命令链 + B2 WS 连接主体已真板端到端验证**(AT 0x0101 READ_MAC round-trip 正确;WS 连上 JD 云、证书验证、事件上报、重启后重连)。USB-JTAG 镜像 install **成功**,不用接 UART1 串口板。
 
 **已建组件(编译绿、`-Wall -Werror` 净)**:app_core(app_event/app_service/app_task+app_task_prio.h/app_mem/app_err/app_runtime)、app_system、svc_dev_info、svc_wifi、svc_at_uart(+`at_commands` 命令表)、svc_audio、**svc_ai_cloud**(骨架 + ai_auth/ai_crypto/ai_ws_params/http_util)、**svc_iot_cloud**(骨架)、drv_us673、drv_at_uart(+USB-JTAG 命令镜像)、复用件{joyinside_util,joyinside_log,uthash,wifi_manager}。main/app_main.c 注册 7 服务。
 
@@ -37,7 +39,25 @@ git `master` 首个基线提交 **`28932ac`**(基线之后的改动**尚未 comm
 - **A 层 AT 命令表**(`svc_at_uart/src/at_commands.{c,h}`):MAC/时间/版本(esp_app_get_description)/状态/PID读写(BE 打包保真+失败回滚)/复位/音量(存KV+发 APP_EVT_VOLUME_CHANGED→svc_audio 下发US673)/音色(桩)。对话/音频/TTS 命令归 B;Factory/IoT-spec/US673透传更后。
 - **B1 鉴权链**(`svc_ai_cloud/src/ai_auth.c`):HMAC签名→POST /auth/getToken→POST /device/register 拿 botid 存 KV。导出 `ai_auth_ensure_botid()`。
 - **B2 地基**:`ai_crypto`(共享 HMAC-MD5 签名+MD5)+ `ai_ws_params`(WS 认证 URL 生成)。
-- **B2 WS 连接主体**(`svc_ai_cloud/src/ai_ws_client.{c,h}` + `svc_ai_cloud.c` 接线):`esp_websocket_client`(1.6.0 托管件,`components/svc_ai_cloud/idf_component.yml` 声明)。`on_cloud_connect`(总线回调,不阻塞)起瞬时 `connect_task`→`ai_auth_ensure_botid()`(阻塞 HTTPS,故必须在任务里)→`ai_ws_client_connect()`(读 KV 凭据→`ai_ws_generate_auth_params` 拼签名 URL `wss://joyinside.jd.com/soulmate/voiceCall/v4`→set_uri→start)。ws_cfg 九字段逐条保真旧 joyinside.c:1025(prio5/stack6K/buffer16K/ping15s/pingpong60s/disable_pingpong_discon=false/**disable_auto_reconnect=true**/network_timeout5000/crt_bundle)。event handler 把链路状态 post 到总线:CONNECTED→`APP_EVT_AI_CLOUD_CONNECTED`;DISCONNECTED/CLOSED/FINISH(故意合流)→`AI_CLOUD_DISCONNECTED`;ERROR→`AI_CLOUD_ERROR`;DATA→B2b 桩。去重守卫 `ai_ws_client_is_active()`(start 成功→true,终态事件→false)∪ `s_connecting`(护前置窗口)无缝覆盖全程。**编译绿**;`APP_EVT_CLOUD_CONNECT` 由 app_system 在 NET_READY 后投递,故此链路可上板端到端实测(需设备已配 accessKey/vendorid/DID)。
+- **B2 WS 连接主体**(`svc_ai_cloud/src/ai_ws_client.{c,h}` + `svc_ai_cloud.c` 接线):`esp_websocket_client`(1.6.0 托管件,`components/svc_ai_cloud/idf_component.yml` 声明)。`on_cloud_connect`(总线回调,不阻塞)起瞬时 `connect_task`→`ai_auth_ensure_botid()`(阻塞 HTTPS,故必须在任务里)→`ai_ws_client_connect()`(读 KV 凭据→`ai_ws_generate_auth_params` 拼签名 URL `wss://joyinside.jd.com/soulmate/voiceCall/v4`→set_uri→start)。ws_cfg 九字段逐条保真旧 joyinside.c:1025(prio5/stack6K/buffer16K/ping15s/pingpong60s/disable_pingpong_discon=false/**disable_auto_reconnect=true**/network_timeout5000/crt_bundle)。event handler 把链路状态 post 到总线:CONNECTED→`APP_EVT_AI_CLOUD_CONNECTED`;DISCONNECTED/CLOSED/FINISH(故意合流)→`AI_CLOUD_DISCONNECTED`;ERROR→`AI_CLOUD_ERROR`;DATA→B2b 桩。去重守卫 `ai_ws_client_is_active()`(start 成功→true,终态事件→false)∪ `s_connecting`(护前置窗口)无缝覆盖全程。**编译绿 + 真板端到端验证通过**(WS 连上 JD 云、证书验证、事件上报、重启后重连)。
+
+- **B2b 会话状态机 + TTS 下行 + 心跳 + 重连**(dev-cell L 档跑完,编译绿,真板待实测):
+  - `ai_session.{c,h}`:`ai_ws_client` 的 DATA 桩换成 `ai_session_on_ws_data`(仅 WS 单任务跑、免锁)。TEXT 累积进 psram frame buffer(app_mem_pool_register)+ cJSON 多 JSON 循环解析 → `content_process_table`(7 项:event/tts/asr/agent/activity/pong/book)→ `d_event_func` → `event_process_table`(11 个 `e_*_func`)。`chat_ready` 门控:收 `SERVER_VOICE_CHAT_UPDATED` 才置真。BINARY 帧按 `DRV_US673_FEED_MAX_LEN` 分片 `drv_us673_play_feed` + `ai_chat_timer_tick`。d_asr/d_tts 显示文本转发、d_book(B4)、上行 kick 均留桩。
+  - `ai_chat_timer.{c,h}`:15s 静默窗口 = private esp_timer,回调只 `xTaskNotifyGive` 唤醒专用 worker(prio3);worker 判 `drv_us673_is_playing()` 真则重排等播完(不切尾音)、连续 ~30s 判死会话 force-end(lessons #4/#15 已守)。
+  - `ai_reconnect.{c,h}`:订阅 AI_CLOUD_DISCONNECTED/ERROR/CONNECTED,退避 2s→…→60s post `CLOUD_CONNECT`,`ai_ws_client_is_active()` 去重。**已修 finding:ERROR+DISCONNECTED 一次掉线共发→用 `esp_timer_is_active` 按 down-cycle 去重防退避翻倍两次**(见 lessons #23)。
+  - 关键事实:**drv_us673 云 TTS 生产者路径早已完整实现**(`play_feed`/`reply_all_sent`=cias_cloud_tts_done 语义/`play_end` 带 owner 守卫/`reset_owner`/`uplink_block`/PLAY_CLOUD 仲裁/drain 看门狗/0x020d→on_reply_finished),B2b 只是消费它 + 补 `DRV_US673_FEED_MAX_LEN` 常量 + `drv_us673_set_chat_active` setter。
+  - 接线(WO-05):新增 `APP_EVT_AI_REPLY_FINISHED`;`svc_audio` 的 drv_us673_config 填 on_reply_finished;`svc_ai_cloud_init` 串起 ai_session_init/ai_chat_timer_init(on_chat_timeout)/ai_reconnect_init + 订阅 REPLY_FINISHED。
+  - **已知坑(留 B3 barge-in 切片)**:`drv_us673_play_reset`(drv_us673.c:567)无 is-cloud-owner 守卫(play_end 有),当前唯一调用点 e_interrupt 在 WS 任务同步先于新 BINARY 故不触发;真加守卫须按 lesson #1 用持久所有权闩锁(非简单 owner 检查),B3 唤醒打断落地时做。`ai_reconnect_suppress()` 已实现但**零调用**(deinit=NULL、工厂复位走 app_system esp_restart,本片无 deliberate-close 触发点),留 deinit/低功耗钩子接。
+
+- **B3 opus 上下行 + 唤醒开麦编排 + barge-in 代际闩锁完成(手工按已批准 dev-cell L 契约实现,编译绿,真板待实测)**:
+  - **WO-01 `drv_us673`**:①`play_reset` 加**持久代际所有权闩锁**(lesson #1):`s_g.owner_gen`(reset_owner 在 play_mutex 内自增)+ `s_g.round_gen`(新云轮次 play_started 转真时快照=owner_gen);play_reset 仅当 `play==PLAY_CLOUD && round_gen==owner_gen` 才清 ring,否则 no-op——唤醒 barge-in bump 代际后,过期 play_reset 不再清掉新轮次 ring。②新增 `drv_us673_mic_stop()`(发 CIAS EXIT_WAKE_UP 源头停录,lesson #6);③新增 `drv_us673_is_multi_dialogue()`(把 cb_multi_dialogue 暴露给 session 层做单/多轮判据,单一事实源)。
+  - **WO-02 `ai_ws_client`**:新增 `ai_ws_client_send_bin`/`send_text`(内部 while 发满 len,发前 is_connected 判活,**无应用层发送锁**——esp_websocket_client 内部 transport 互斥已串行化,头注释写明)。
+  - **WO-03 `ai_outbound`(新)**:`session_begin`(esp_random 生成 32-hex mid + 发**最小** CLIENT_VOICE_CHAT_UPDATE:input opus/16k、output mp3/16k/frameSizeMs20/enableOpusCbr;**不含 MCP/deviceToken JWT**——决策#2)/`send_interrupt`(CLIENT_INTERRUPT,共用 mid)。
+  - **WO-04 `ai_uplink`(新)**:AI_SEND 上行任务,**优先级保留 9**(决策#1,高于 WS_CLIENT=5;~16kbps opus 上行,lesson #5 flooding 机理不适用)。循环 `recv_encode(100ms)→is_connected && ai_session_is_chat_ready()→send_bin`,opus scratch PSRAM 256B,发失败丢帧不堆积。
+  - **WO-05 `ai_session`**:新增 `ai_session_is_chat_ready()`(volatile 单字节读)+ `ai_session_clear_ready()`;`d_asr_func` IS_FINAL:单轮(`!is_multi_dialogue`)且 `asr_is_wakeword_only`(移植唤醒词判定,默认"你好东东")→`send_interrupt`+return(去重),否则 `uplink_block_begin`;`e_chat_exit_func` 非阻塞拆卸(chat_ready=false+set_chat_active(false)+mic_stop()+**chat_timer_stop**,决策#4)。
+  - **WO-06 `app_system`**:订阅 AI_CLOUD_CONNECTED→`CLOUD_CONNECTED`(state 5);DISCONNECTED/ERROR→回落 WIFI_READY(**仅当 state>WIFI_READY 才回落,不向上误抬**)。
+  - **WO-INT 编排(`svc_ai_cloud.c`)**:`on_wakeup`(事件泵)按 temp_code main.c wake_up_process **顺序 1:1**:encode_reset→play_reset→reset_owner→uplink_block_clear;判 wifi+cloud 未就绪→wifi_connect_failed 提示音+set_chat_active(false)+return;就绪→set_chat_active(true),`s_in_chat` 真→send_interrupt+I_here2,否则→session_begin+s_in_chat=true+I_comeon;末 chat_timer_tick。`on_ai_cloud_connected`:clear_ready(重连重握手)+s_in_chat 真则补发 session_begin(冷连接首句)。`on_chat_timeout`:set_chat_active(false)+mic_stop()+clear_ready+send_interrupt+s_in_chat=false+encode_reset+play_reset。`svc_audio.on_wakeup` 无条件 I_comeon **已移除**(连订阅一并删,提示音选择移交编排器)。CMake 加 ai_outbound.c/ai_uplink.c + app_system 依赖。
+  - **评审**:dev-critic 独立对抗评审 **verdict=pass 无 severe**;4 个 minor,已修 3 个(exit 未 stop 定时器→补 chat_timer_stop;on_ai_cloud_down 无条件抬 state→改仅从高态回落;chat_ready 断连不复位→on_ai_cloud_connected/on_chat_timeout 清 ready);1 个记录不改(s_mid 跨任务读多字节,有界无越界,云端可容忍)。沉淀 lessons #24/#25。
 - **USB-Serial-JTAG 命令镜像**(drv_at_uart):PC 经原生 USB(303A)发 AT 命令帧→与 UART1 共用解析+dispatch,回包镜像回 USB;免接 UART1 串口板。**真板已验证可用**(sdkconfig 是 UART0 主 console + USB-JTAG secondary,driver install 成功、RX 正常)。DTR/RTS 对原生 USB-JTAG 的 RX 无影响。
 
 **串口工具**:`tools/serial_monitor/`(双击 `串口监视器.vbs` 或 `run.ps1`)。看 log + 发命令(带 checksum、预设 `commands.json`),PROJECT_ROOT 自动指向工程根,Build/Flash 按钮直接可用。**已加两项(2026-07-23,工作区未 commit)**:①RX 侧 AT 帧解复用——同一条 USB 流里文本 log 照旧、二进制 AT 回包按帧签名+校验和抽出来显示成 `DEV-RX>` 行(否则回包无换行会被行缓冲吞掉,看着像"发命令没回应");②回包解读数据驱动——`commands.json` 每条命令可加 `fmt` 字段(`str`/`u8`/`u16`/`u32`/`status`/`raw`,缺省 auto),回包字=请求字|0x8000,显示成命令名+解读值(如 `0x8102 获取时间 = 1784794319`)。**加新命令的回包格式只改 commands.json,不用改 py。** 改了 `.py`/`.json` 需重开工具;若用 `build_exe.bat` 打的 exe 则要重打。
@@ -47,15 +67,24 @@ git `master` 首个基线提交 **`28932ac`**(基线之后的改动**尚未 comm
 ```
 . 'C:\Espressif\tools\Microsoft.v5.5.4.PowerShell_profile.ps1'; idf.py build
 ```
-成功标志 `Project build complete.`,给 600000ms 超时。或 `/build` skill。主机单测跑不了(无 host toolchain),烧板需硬件(当前无板)。
+成功标志 `Project build complete.`,给 600000ms 超时。或 `/build` skill。主机单测跑不了(无 host toolchain);**真板已到位**,可 `/flash` + `/monitor`(按 VID_303A 自动探测串口),但**对话全流程的真板验收用户要求打通 B4 后统一测**。
 
 ## 未移植 / 下一步 roadmap
 
-**下一步 = B2b 会话状态机 + 重连消费者**(承接已建的 WS 连接主体):
-- **闭合重连悬空点(优先)**:WS 连接主体 `disable_auto_reconnect=true`(忠实旧码,旧重连由 main.c `schedule_reconnect` 管),event handler 已把 `APP_EVT_AI_CLOUD_DISCONNECTED` 投上总线,但 **clean-room 侧目前无任何模块订阅它** → 现状=掉线后链路静默不复活(正是 lessons #7『挂机久播像死机』的成因链)。B2b/重连切片必须订阅 DISCONNECTED 并接一个重连调度(退避有据),否则真板一旦掉线就再不上云。去重守卫已就绪(`ai_ws_client_is_active()`),重连派发者反复 post `CLOUD_CONNECT` 不会重复 spawn。
-- **会话状态机**(joyinside.c ~1099 行):`joyinside_ws_data_process`(现为 `ai_ws_client.c` 的 DATA 桩)解析服务端事件,ASR/TTS/打断/退出/chat_ready 门控。**命中 lessons #4/5/6/7/15 时序坑,逐条对照**。参照源 `temp_code/main/joyinside_ai_cloud/joyinside.c`。
+**下一步 = B4 有声书**(`joyinside_book.c`,~1000 行,判为 **L 档**:多任务无锁并发控制态 + HTTP 拉流 + 与 CIAS 播放通道深耦合,时序坑最密集的一块)。按研发分诊协议:**先出契约+工单给用户确认再实现**(workflow 卡过,可像 B3 一样主对话手工按契约做)。
 
-**其后**:B3 opus 音频上下行 + record 上行管道(接 drv_us673 `recv_encode`+`on_uplink_ready`;send task/audio_message 属此片)、B4 有声书(`joyinside_book.c`)、B5 xiot 物模型(`xiot_cloud/`,基于 xcp_client)+ OTA/资源/定时器。
+**接手第一步(建议顺序)**:
+1. 读参照源 `temp_code/main/joyinside_ai_cloud/joyinside_book.c`(全文)+ 上行事件 `audio_message.c` 的 `audio_message_book_play/stop/ping`(见其 292-367 行)。
+2. **做前必读**知识库 lessons **#2/#3/#9/#10/#11/#12/#18/#19/#20**(有声书全套坑:EOF 用 cias_cloud_tts_done、断点续传、控制态 4 任务无锁并发、pending-slot 锁、零字节不报 finish、切章 GET 看门狗、唤醒续播断点竞态、双水位 burst 节流)——**这些坑代码里读不出来,不读必重踩**。
+3. 盘点 drv_us673 **已就绪**的 book 生产者路径(无需重写,直接消费):`drv_us673_play_feed_book`/`set_book`/`is_book`/`arm_book_followup`/`pending_bytes`,以及 prebuffer(`CIAS_BOOK_PREBUF_BYTES`)+ underrun 重预缓冲 + drain 看门狗都在 `drv_us673.c`。
+4. **下行**:`ai_session.c` 的 `d_book_func`(现为桩)接 `AUDIO_BOOK` 下行(解析 bookId/chapterId/audioURL → 起拉流任务)。**上行**:新模块(仿 ai_outbound)发 `AUDIO_BOOK_PLAY/STOP/PING`,注意协议要求带时间戳 `t`(epoch ms,见 audio_message.c 注释)。
+5. **HTTP 拉流**:参照 book_task 的断点续传循环 + 双水位 burst;clean-room 用 `esp_http_client`(注意 lesson #8 hal_http 三门槛:只认 2xx/须有 Content-Length/URL≤255,若 CDN 用跳转/chunked 需换更完整客户端)。
+6. **book 心跳**:私有 esp_timer + 专用 worker(**别挂共享 timer 链表**,lesson #12;**网络写别放 esp_timer 回调**,lesson #15),失败连续 N 次自终止(lesson #4 防死会话吊住)。
+7. 编译门 `idf.py build` 绿 → dev-critic 评审 → 沉淀 lessons → 更新本文件。
+
+**其后**:B5 xiot 物模型 + OTA/资源/定时器。
+
+**B3 已完成(编译绿,未 commit,真板待实测)** —— 见"基线之后本轮新增"。B3 真板验收项(打通 B4 后一起测):发话→`SERVER_VOICE_CHAT_UPDATED`→chat_ready 日志→opus 上行;唤醒 barge-in→CLIENT_INTERRUPT+I_here2 不吞首句;单轮 ASR-final 抑制上行至答复播完;会话超时/VOICE_CHAT_EXIT 停录音(mic_stop);断 WiFi 退避重连、重连不抢发 opus;app_system 打印 `State: x -> 5`(CLOUD_CONNECTED)、断开回落 WIFI_READY。
 
 **更后(各驱动/命令的跳过项)**:drv_us673 factory 放音/US673 LOTA 桥接/OTA 帧转发;drv_at_uart XMODEM;AT 命令表的 Factory(0x0Fxx)/IoT spec(0x03xx)/US673 透传(0x0F0B);OTA(`cias_ota.c`)、BLE 配网(`nimble_app`,**注意 `ble_message.c:134` malloc 堆溢出真 bug**)。
 

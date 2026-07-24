@@ -1,0 +1,103 @@
+/*
+ * ai_outbound.c — outbound AI dialog session messages. See ai_outbound.h.
+ *
+ * Clean-room port of audio_init_event_send / audio_interrupt_send
+ * (temp_code/main/joyinside_ai_cloud/audio_message.c). Frames go out through the
+ * ai_ws_client send contract (internally serialised — no send lock here). The
+ * session mid is a 32-hex-char token from esp_random, minted per session_begin.
+ */
+
+#include "ai_outbound.h"
+
+#include <stdio.h>
+#include <string.h>
+
+#include "esp_log.h"
+#include "esp_random.h"
+
+#include "app_mem.h"
+#include "ai_ws_client.h"
+
+static const char *TAG = "ai_outbound";
+
+#define AI_OUTBOUND_JSON_MAX   (4 * 1024)
+#define AI_OUTBOUND_MID_LEN    32          /* 16 random bytes -> 32 hex chars */
+
+/* Written once per session_begin (event-pump/wake task), read by send_interrupt;
+   the wake orchestrator calls begin XOR interrupt per wake, so no concurrent
+   write (contract). */
+static char s_mid[AI_OUTBOUND_MID_LEN + 1];
+
+static void mid_generate(void)
+{
+    static const char hex[] = "0123456789abcdef";
+    for (int i = 0; i < AI_OUTBOUND_MID_LEN / 2; i++) {
+        uint8_t b = (uint8_t)(esp_random() & 0xFF);
+        s_mid[i * 2]     = hex[b >> 4];
+        s_mid[i * 2 + 1] = hex[b & 0x0F];
+    }
+    s_mid[AI_OUTBOUND_MID_LEN] = '\0';
+}
+
+esp_err_t ai_outbound_session_begin(void)
+{
+    mid_generate();
+
+    char *json = (char *)app_mem_alloc_psram(AI_OUTBOUND_JSON_MAX);
+    if (!json) {
+        ESP_LOGE(TAG, "OOM allocating %d B init json", AI_OUTBOUND_JSON_MAX);
+        return ESP_ERR_NO_MEM;
+    }
+
+    /* Minimal CLIENT_VOICE_CHAT_UPDATE: audio config only. MCP/deviceToken block
+       intentionally omitted in B3 (no dev_token/JWT in clean-room KV). */
+    int len = snprintf(json, AI_OUTBOUND_JSON_MAX,
+        "{"
+            "\"mid\":\"%s\","
+            "\"contentType\":\"EVENT\","
+            "\"content\":{"
+                "\"eventType\":\"CLIENT_VOICE_CHAT_UPDATE\","
+                "\"eventData\":{"
+                    "\"audio\":{"
+                        "\"binary\":true,"
+                        "\"output\":{\"codec\":\"mp3\",\"frameSizeMs\":\"20\",\"sampleRate\":\"16000\",\"enableOpusCbr\":true},"
+                        "\"input\":{\"codec\":\"opus\",\"sampleRate\":\"16000\"}"
+                    "}"
+                "}"
+            "}"
+        "}",
+        s_mid);
+
+    esp_err_t err = ESP_FAIL;
+    if (len > 0 && len < AI_OUTBOUND_JSON_MAX) {
+        err = ai_ws_client_send_text(json, len);
+        if (err != ESP_OK) {
+            ESP_LOGE(TAG, "CLIENT_VOICE_CHAT_UPDATE send failed: %s", esp_err_to_name(err));
+        } else {
+            ESP_LOGI(TAG, "Session begin: mid=%s init sent", s_mid);
+        }
+    } else {
+        ESP_LOGE(TAG, "init json truncated (len=%d)", len);
+    }
+
+    app_mem_free(json);
+    return err;
+}
+
+esp_err_t ai_outbound_send_interrupt(void)
+{
+    char json[128];
+    int len = snprintf(json, sizeof(json),
+        "{\"mid\":\"%s\",\"contentType\":\"EVENT\","
+            "\"content\":{\"eventType\":\"CLIENT_INTERRUPT\"}}",
+        s_mid);
+    if (len <= 0 || len >= (int)sizeof(json)) {
+        ESP_LOGE(TAG, "interrupt json truncated (len=%d)", len);
+        return ESP_FAIL;
+    }
+    esp_err_t err = ai_ws_client_send_text(json, len);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "CLIENT_INTERRUPT send failed: %s", esp_err_to_name(err));
+    }
+    return err;
+}

@@ -87,7 +87,13 @@ bool drv_us673_play_prompt(const char *uri);
 
 /* ── Streaming producers (cloud TTS / audiobook) ─────────────────────────── */
 
-void drv_us673_play_feed(const uint8_t *data, int len);       /*!< Feed cloud TTS mp3 to the ring */
+/* Max payload accepted by a single drv_us673_play_feed() call (== the CIAS
+   wire data cap). Producers MUST split larger buffers into chunks of at most
+   this many bytes; over-length feeds are silently dropped. Single source of
+   truth for svc_ai_cloud's BINARY-frame chunking. */
+#define DRV_US673_FEED_MAX_LEN  1024
+
+void drv_us673_play_feed(const uint8_t *data, int len);       /*!< Feed cloud TTS mp3 to the ring (chunks ≤ DRV_US673_FEED_MAX_LEN) */
 void drv_us673_play_feed_book(const uint8_t *data, int len);  /*!< Feed audiobook mp3 (dropped if not in book mode) */
 void drv_us673_play_end(void);                                /*!< Signal end of the current stream */
 void drv_us673_play_reset(void);                              /*!< Clear the downstream ring buffer */
@@ -103,6 +109,28 @@ void drv_us673_arm_book_followup(void);                       /*!< Arm mic-open 
 void drv_us673_uplink_block_begin(void);   /*!< ASR final (single-turn): suppress uplink until reply plays out */
 void drv_us673_reply_all_sent(void);       /*!< TTS complete: reply fully queued; finish once ring drains */
 void drv_us673_uplink_block_clear(void);   /*!< Wake/exit: force-clear the uplink suppression */
+
+/**
+ * @brief  Push the current dialog-session state down to the driver
+ *
+ * @note   Stored as a driver-owned volatile bool and read on the RX hot path
+ *         to gate uplink PCM. When false, upstream PCM from US673 is dropped
+ *         (guards against a US673 whose mic stayed open across an ESP32-only
+ *         restart). Takes priority over the chat_active config callback, which
+ *         remains a fallback. Cheap: single-byte store, no lock.
+ */
+void drv_us673_set_chat_active(bool active);
+
+/**
+ * @brief  Whether the current dialog is full-duplex (multi-turn)
+ *
+ * @note   Reflects the multi_dialogue config callback (default true). Single
+ *         source of truth for the session layer's single-turn wake-word dedup
+ *         (it needs the same notion of "single-turn" the RX uplink gate uses).
+ *
+ * @return true for full-duplex/multi-turn, false for half-duplex single-turn
+ */
+bool drv_us673_is_multi_dialogue(void);
 
 /* ── Upstream (record) opus ──────────────────────────────────────────────── */
 
@@ -122,6 +150,7 @@ void drv_us673_encode_reset(void);   /*!< Drain the uplink opus queue */
 
 void drv_us673_set_volume(uint8_t volume_100);   /*!< 0..100 passthrough to US673 (>100 rejected) */
 void drv_us673_set_wake_enable(bool enable);      /*!< false suppresses KWS wake on US673 */
+void drv_us673_mic_stop(void);                    /*!< Stop recording at the source (CIAS EXIT_WAKE_UP); non-blocking */
 void drv_us673_power_on(void);                    /*!< IO9 low = on */
 void drv_us673_power_off(void);                   /*!< IO9 high = off (latched through deep sleep) */
 

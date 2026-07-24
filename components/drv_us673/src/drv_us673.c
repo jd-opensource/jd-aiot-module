@@ -27,9 +27,9 @@
 #define CIAS_UART_BUF_SIZE      2048
 
 #define CIAS_STANDARD_MAGIC     0x5A5AA5A5   /* on wire little-endian: A5 A5 5A 5A */
-#define CIAS_MAX_DATA_LEN       1024
+#define CIAS_MAX_DATA_LEN       DRV_US673_FEED_MAX_LEN   /* public single source of truth (1024) */
 #define CIAS_FRAME_BUF_LEN      (CIAS_MAX_DATA_LEN + 16 + 16)
-#define PLAY_DATA_MAX_LEN       1024
+#define PLAY_DATA_MAX_LEN       DRV_US673_FEED_MAX_LEN
 #define ENCODE_DATA_MAX_LEN     256
 
 #define PLAY_RING_BUF_SIZE      (2 * 1024 * 1024)
@@ -109,6 +109,7 @@ static const char *TAG = "drv_us673";
 
 static struct {
     bool running;
+    volatile bool chat_active;   /* dialog-session state pushed via drv_us673_set_chat_active; RX hot path reads unlocked */
 
     struct {
         uint8_t     buf[CIAS_FRAME_BUF_LEN];
@@ -123,6 +124,14 @@ static struct {
     SemaphoreHandle_t play_mutex;
     play_state_t play;
     bool play_started;
+    /* Persistent ownership generation (lesson #1). reset_owner (wake barge-in)
+       bumps owner_gen under play_mutex; each cloud round snapshots it into
+       round_gen when it first takes the channel. play_reset only clears the ring
+       while its round still owns the channel (round_gen == owner_gen), so a stale
+       reset that crossed a barge-in becomes a no-op instead of wiping a newer
+       round's buffer. A monotone token, not a transient flag (checklist 并发-2). */
+    uint32_t owner_gen;
+    uint32_t round_gen;
     struct { uint8_t *buf; int head; int tail; int used; } ring;
     uint8_t *send_scratch;
     struct { int in, out, drops; } stat;
@@ -156,8 +165,18 @@ static struct {
 static drv_us673_config_t s_cb;
 
 static bool cb_audio_enabled(void)  { return s_cb.audio_enabled  ? s_cb.audio_enabled(s_cb.ctx)  : true; }
-static bool cb_chat_active(void)    { return s_cb.chat_active    ? s_cb.chat_active(s_cb.ctx)    : false; }
+static bool cb_chat_active(void)    { return s_g.chat_active ? true : (s_cb.chat_active ? s_cb.chat_active(s_cb.ctx) : false); }
 static bool cb_multi_dialogue(void) { return s_cb.multi_dialogue ? s_cb.multi_dialogue(s_cb.ctx) : true; }
+
+void drv_us673_set_chat_active(bool active)
+{
+    s_g.chat_active = active;
+}
+
+bool drv_us673_is_multi_dialogue(void)
+{
+    return cb_multi_dialogue();
+}
 
 static uint16_t cias_checksum(const uint8_t *data, uint16_t data_len)
 {
@@ -478,6 +497,7 @@ static void play_data_write(const uint8_t *data, int len, bool require_book)
     }
     if (!s_g.play_started) {
         s_g.play_started = true;
+        s_g.round_gen = s_g.owner_gen;   /* this round now owns the channel (lesson #1) */
         s_g.stat.in = s_g.stat.out = s_g.stat.drops = 0;
         s_g.cloud.underrun = false;
         cias_send(BYLE_CODEC_NET_PLAY_START_CODEC, DEF_FILL, 0, NULL);
@@ -561,7 +581,19 @@ static void cias_config_after_ready(void)
 void drv_us673_play_reset(void)
 {
     xSemaphoreTake(s_g.play_mutex, portMAX_DELAY);
-    play_ring_reset();
+    /* Owner-guarded (lesson #1): only clear the ring while this cloud round still
+       owns the channel and no wake barge-in has intervened since it started
+       (round_gen == owner_gen). After reset_owner bumped owner_gen the ring was
+       already cleared and any content now belongs to a newer round, so a stale
+       reset that crossed the barge-in is a no-op — it must never wipe a fresh
+       round's buffer. Persistent generation, not a transient flag that a stop
+       path could clear mid-way (checklist 并发-2). */
+    if (s_g.play == PLAY_CLOUD && s_g.round_gen == s_g.owner_gen) {
+        play_ring_reset();
+    } else {
+        ESP_LOGW(TAG, "play_reset ignored: stale round (play=%d round_gen=%u owner_gen=%u)",
+                 (int)s_g.play, (unsigned)s_g.round_gen, (unsigned)s_g.owner_gen);
+    }
     xSemaphoreGive(s_g.play_mutex);
 }
 
@@ -598,11 +630,22 @@ void drv_us673_set_wake_enable(bool enable)
     cias_send(BYLE_CODEC_SET_WAKE_ENABLE, DEF_FILL, 1, &v);
 }
 
+void drv_us673_mic_stop(void)
+{
+    /* Stop recording at the source (lesson #6): EXIT_WAKE_UP halts the US673
+       MIC->UART frames, unlike drv_us673_set_chat_active(false) which only drops
+       already-produced PCM on the ESP32 side. Both are used together — the ESP
+       drop stays as defence in depth. Non-blocking (tx_queue enqueue); safe from
+       the event-pump/WS task. KWS wake detection on US673 is unaffected. */
+    cias_send(BYLE_CODEC_EXIT_WAKE_UP, DEF_FILL, 0, NULL);
+}
+
 void drv_us673_reset_owner(void)
 {
     bool waiting_prompt;
     xSemaphoreTake(s_g.play_mutex, portMAX_DELAY);
     waiting_prompt = play_is_prompt(s_g.play);
+    s_g.owner_gen++;   /* barge-in: retire the current round so its late play_reset no-ops (lesson #1) */
     s_g.play = PLAY_IDLE;
     s_g.play_started = false;
     s_g.prompt.len = 0;

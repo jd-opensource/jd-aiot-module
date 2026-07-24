@@ -15,6 +15,7 @@
 #include "app_task_prio.h"
 #include "svc_dev_info.h"
 #include "ai_ws_params.h"
+#include "ai_session.h"
 
 #define AI_WS_BASE_URI              "wss://joyinside.jd.com/soulmate/voiceCall/v4"
 #define AI_WS_VERSION               "V2"
@@ -45,8 +46,8 @@ static void ws_event_handler(void *args, esp_event_base_t base, int32_t event_id
         app_event_post(APP_EVT_AI_CLOUD_CONNECTED);
         break;
     case WEBSOCKET_EVENT_DATA:
-        /* B2b: session state machine (ASR/TTS/interrupt/audiobook) parses frames
-           here. Stubbed until that work order lands. */
+        /* B2b: session state machine parses the frame (TEXT json / BINARY tts). */
+        ai_session_on_ws_data(data);
         break;
     case WEBSOCKET_EVENT_ERROR:
         s_active = false;
@@ -193,4 +194,54 @@ bool ai_ws_client_is_connected(void)
 bool ai_ws_client_is_active(void)
 {
     return s_active;
+}
+
+#define AI_WS_SEND_TIMEOUT_MS   6000
+
+esp_err_t ai_ws_client_send_bin(const uint8_t *data, int len)
+{
+    if (!data || len <= 0) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (!ai_ws_client_is_connected()) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    int sent = 0;
+    while (sent < len) {
+        int r = esp_websocket_client_send_bin(s_client, (const char *)data + sent, len - sent,
+                                              pdMS_TO_TICKS(AI_WS_SEND_TIMEOUT_MS));
+        if (r <= 0) {
+            break;
+        }
+        sent += r;
+    }
+    if (sent != len) {
+        ESP_LOGW(TAG, "WS send_bin short write %d/%d, drop", sent, len);
+        return ESP_FAIL;
+    }
+    return ESP_OK;
+}
+
+esp_err_t ai_ws_client_send_text(const char *text, int len)
+{
+    if (!text || len <= 0) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (!ai_ws_client_is_connected()) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    int sent = 0;
+    while (sent < len) {
+        int r = esp_websocket_client_send_text(s_client, text + sent, len - sent,
+                                               pdMS_TO_TICKS(AI_WS_SEND_TIMEOUT_MS));
+        if (r <= 0) {
+            break;
+        }
+        sent += r;
+    }
+    if (sent != len) {
+        ESP_LOGW(TAG, "WS send_text short write %d/%d, drop", sent, len);
+        return ESP_FAIL;
+    }
+    return ESP_OK;
 }

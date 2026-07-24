@@ -71,6 +71,26 @@ static void on_wakeup(int event_id, void *ctx)
     /* Phase 2+: drive the dialog/prompt path. */
 }
 
+static void on_ai_cloud_connected(int event_id, void *ctx)
+{
+    (void)event_id;
+    app_system_ctx_t *c = (app_system_ctx_t *)ctx;
+    sys_set_state(c, APP_SYS_CLOUD_CONNECTED);
+}
+
+static void on_ai_cloud_down(int event_id, void *ctx)
+{
+    (void)event_id;
+    app_system_ctx_t *c = (app_system_ctx_t *)ctx;
+    /* AI cloud dropped or errored: fall back to Wi-Fi-ready, but only from a
+       higher (cloud) state — never抬 a lower state (e.g. Wi-Fi already dropped
+       to CONFIGED_NOT_WIFI) back up when a late AI-error arrives after wifi-down.
+       The reconnect consumer schedules the retry. */
+    if (c->state > APP_SYS_WIFI_READY && c->state != APP_SYS_UNKNOWN) {
+        sys_set_state(c, APP_SYS_WIFI_READY);
+    }
+}
+
 static void on_reboot(int event_id, void *ctx)
 {
     (void)event_id;
@@ -95,6 +115,9 @@ static esp_err_t app_system_init(void *ctx)
     app_event_subscribe(APP_EVT_BLE_START, on_ble_start, ctx);
     app_event_subscribe(APP_EVT_NET_READY, on_net_ready, ctx);
     app_event_subscribe(APP_EVT_CLOUD_CONNECT, on_cloud_connect, ctx);
+    app_event_subscribe(APP_EVT_AI_CLOUD_CONNECTED, on_ai_cloud_connected, ctx);
+    app_event_subscribe(APP_EVT_AI_CLOUD_DISCONNECTED, on_ai_cloud_down, ctx);
+    app_event_subscribe(APP_EVT_AI_CLOUD_ERROR, on_ai_cloud_down, ctx);
     app_event_subscribe(APP_EVT_WAKEUP, on_wakeup, ctx);
     app_event_subscribe(APP_EVT_REBOOT, on_reboot, ctx);
     app_event_subscribe(APP_EVT_FACTORY_RESET, on_factory_reset, ctx);

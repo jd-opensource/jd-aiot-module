@@ -5,6 +5,11 @@ idf_component_register(
         "src/ai_crypto.c"
         "src/ai_ws_params.c"
         "src/ai_ws_client.c"
+        "src/ai_session.c"
+        "src/ai_outbound.c"
+        "src/ai_uplink.c"
+        "src/ai_chat_timer.c"
+        "src/ai_reconnect.c"
         "src/http_util.c"
     INCLUDE_DIRS
         "include"
@@ -14,10 +19,12 @@ idf_component_register(
         app_core
     PRIV_REQUIRES
         svc_dev_info
+        app_system
         joyinside_util
         json
         mbedtls
         esp_http_client
         esp-tls
         esp_websocket_client
+        drv_us673
 )

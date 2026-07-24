@@ -46,6 +46,7 @@ typedef enum {
     /* Voice interaction */
     APP_EVT_WAKEUP,               /*!< US673 reported a wake word */
     APP_EVT_VOLUME_CHANGED,       /*!< Speaker volume updated in KV; apply it to US673 */
+    APP_EVT_AI_REPLY_FINISHED,    /*!< A cloud reply finished playing (US673 0x020d) */
 
     /* System control */
     APP_EVT_REBOOT,               /*!< Reboot the device */

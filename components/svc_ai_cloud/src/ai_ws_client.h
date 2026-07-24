@@ -13,6 +13,7 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stdint.h>
 
 #include "esp_err.h"
 
@@ -63,6 +64,40 @@ bool ai_ws_client_is_connected(void);
  * @return true while connecting or connected, false when idle/down
  */
 bool ai_ws_client_is_active(void);
+
+/**
+ * @brief  Send one binary (opus uplink) message over the AI dialog WebSocket
+ *
+ * @note   THREAD SAFETY: esp_websocket_client serialises all senders (this bin
+ *         from the AI_SEND task, text from the event-pump/WS task, and the
+ *         library's own ping) through its internal transport mutex. Do NOT add
+ *         an application-level send lock — it would stack a second lock on the
+ *         library's. Loops internally until all @p len bytes are sent. Blocks up
+ *         to ~6 s; never call from an esp_timer callback (lesson #15). Drops the
+ *         frame (returns non-OK) if the link is not connected.
+ *
+ * @param[in]  data  Buffer to send (owned by caller; copied/sent synchronously)
+ * @param[in]  len   Byte count (> 0)
+ *
+ * @return
+ *       - ESP_OK                 All bytes sent
+ *       - ESP_ERR_INVALID_ARG    data NULL or len <= 0
+ *       - ESP_ERR_INVALID_STATE  Link not connected
+ *       - ESP_FAIL               Short write (partial send)
+ */
+esp_err_t ai_ws_client_send_bin(const uint8_t *data, int len);
+
+/**
+ * @brief  Send one UTF-8 text (control/JSON) message over the AI dialog WebSocket
+ *
+ * @note   Same threading/blocking contract as ai_ws_client_send_bin().
+ *
+ * @param[in]  text  NUL-terminated or length-delimited text (owned by caller)
+ * @param[in]  len   Byte count to send (> 0)
+ *
+ * @return Same codes as ai_ws_client_send_bin()
+ */
+esp_err_t ai_ws_client_send_text(const char *text, int len);
 
 #ifdef __cplusplus
 }

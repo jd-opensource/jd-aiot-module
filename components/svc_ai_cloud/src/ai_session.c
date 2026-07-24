@@ -1,0 +1,517 @@
+/*
+ * ai_session.c — AI dialog session state machine (svc_ai_cloud internal).
+ *
+ * Faithful clean-room port of the reference WS data path
+ * (temp_code/main/joyinside_ai_cloud/joyinside.c): frame accumulation + spliced
+ * JSON parse, contentType dispatch, the 11 EVENT handlers, and BINARY -> player
+ * feed. Cross-boundary actions go through the frozen contracts only:
+ *   - drv_us673_* for the single downstream player channel (WO-01)
+ *   - ai_chat_timer_tick() to refresh the 15 s silence window (WO-03)
+ *
+ * Everything here runs on the single esp_websocket_client task, so the
+ * accumulation buffer and chat-ready gate need no locking.
+ */
+
+#include "ai_session.h"
+
+#include <string.h>
+
+#include "esp_log.h"
+
+#include "cJSON.h"
+
+#include "app_mem.h"
+#include "ai_chat_timer.h"   /* frozen contract (WO-03): ai_chat_timer_tick() */
+#include "ai_outbound.h"     /* frozen contract (WO-03): CLIENT_INTERRUPT (wake-word dedup) */
+#include "drv_us673.h"       /* frozen contract (WO-01): play channel + DRV_US673_FEED_MAX_LEN */
+
+static const char *TAG = "ai_session";
+
+/* Max size of one accumulated WS text stream before it is dropped. Matches the
+   reference WS_FRAME_MAX so oversized/garbled frames self-recover. */
+#define WS_FRAME_MAX (24 * 1024 + 512)
+
+/* Wake word for single-turn dedup. MUST match the US673 KWS model (changing it
+   requires a matching US673 firmware). Ported from the reference default. */
+#define AI_WAKEUP_WORD  "你好东东"
+
+/* contentType tags (top-level "contentType") */
+#define T_EVENT     "EVENT"
+#define T_TTS       "TTS"
+#define T_ASR       "ASR"
+#define T_AGENT     "AGENT"
+#define T_ACTIVITY  "ACTIVITY"
+#define T_PONG      "PONG"
+#define T_BOOK      "AUDIO_BOOK"
+
+/* EVENT eventType tags (content.eventType under contentType=EVENT) */
+#define ET_D_CFG_BOT            "CFG_BOT_EVENT"
+#define ET_D_CHAT_UPDATED       "SERVER_VOICE_CHAT_UPDATED"
+#define ET_D_AGENT_START        "CALL_AGENT_START_EVENT"
+#define ET_D_EMPTY_CONTENT      "EMPTY_CONTENT"
+#define ET_D_TTS_SENTENCE_START "TTS_SENTENCE_START"
+#define ET_D_TTS_COMPLETE       "TTS_COMPLETE"
+#define ET_D_COMPLETE           "COMPLETE"
+#define ET_D_INTERRUPTED        "CALL_AGENT_INTERRUPTED"
+#define ET_D_INTERRUPT          "INTERRUPT"
+#define ET_D_VOICE_CHAT_EXIT    "VOICE_CHAT_EXIT_EVENT"
+#define ET_D_CALL_INTENT_END    "CALL_INTENT_END_EVENT"
+
+typedef struct {
+    const char *name;
+    void (*func)(cJSON *obj);
+} process_table_t;
+
+/* WS-task-private accumulation buffer (single-writer, unlocked — see header). */
+static char *s_text_data;
+static int   s_text_data_len;
+
+/* Session-ready gate: set once SERVER_VOICE_CHAT_UPDATED arrives. Read by the
+   (B3) uplink send path as its go/no-go flag; written only on the WS task. */
+static volatile bool s_chat_ready;
+
+bool ai_session_is_chat_ready(void)
+{
+    return s_chat_ready;
+}
+
+void ai_session_clear_ready(void)
+{
+    s_chat_ready = false;
+}
+
+/* UTF-8 lead byte -> character byte count. */
+static int utf8_clen(unsigned char c)
+{
+    if (c < 0x80) {
+        return 1;
+    }
+    if ((c & 0xE0) == 0xC0) {
+        return 2;
+    }
+    if ((c & 0xF0) == 0xE0) {
+        return 3;
+    }
+    if ((c & 0xF8) == 0xF0) {
+        return 4;
+    }
+    return 1;
+}
+
+/* True when the ASR text, after skipping punctuation/space/ASCII, is nothing but
+   the wake word repeated an integer number of times (>= 1). Only CJK basic-block
+   Han (lead 0xE4..0xE9) participates; anything else is skipped. Ported from the
+   reference asr_is_wakeword_only. */
+static bool asr_is_wakeword_only(const char *text)
+{
+    const char *w = AI_WAKEUP_WORD;
+    int wlen = (int)strlen(w);
+    if (!text || wlen == 0) {
+        return false;
+    }
+    int wi = 0;
+    int full = 0;
+    const unsigned char *p = (const unsigned char *)text;
+    while (*p) {
+        int clen = utf8_clen(*p);
+        for (int k = 1; k < clen; k++) {
+            if (!p[k]) {
+                return false;   /* truncated UTF-8 */
+            }
+        }
+        if (p[0] >= 0xE4 && p[0] <= 0xE9) {
+            if (wi + clen > wlen) {
+                return false;
+            }
+            if (memcmp(p, w + wi, clen) != 0) {
+                return false;
+            }
+            wi += clen;
+            if (wi == wlen) {
+                wi = 0;
+                full++;
+            }
+        }
+        p += clen;
+    }
+    return (full >= 1 && wi == 0);
+}
+
+/* ── EVENT handlers (content.eventType under contentType=EVENT) ───────────── */
+
+static void e_cfg_func(cJSON *eventData_obj)
+{
+    (void)eventData_obj;
+}
+
+static void e_chat_update_func(cJSON *eventData_obj)
+{
+    (void)eventData_obj;
+    /* Session ready: open the gate and mark the dialog active on the driver so it
+       stops discarding uplink PCM. The pre-ready first utterance is held in the
+       driver's encode queue and flushed naturally by the uplink send task
+       (WO-04) once the gate opens — no explicit kick needed. */
+    s_chat_ready = true;
+    drv_us673_set_chat_active(true);
+}
+
+static void e_agent_start_func(cJSON *eventData_obj)
+{
+    (void)eventData_obj;
+}
+
+static void e_empty_content_func(cJSON *eventData_obj)
+{
+    (void)eventData_obj;
+}
+
+static void e_tts_sentence_start_func(cJSON *eventData_obj)
+{
+    if (!eventData_obj) {
+        ESP_LOGE(TAG, "TTS_SENTENCE_START without eventData, drop.");
+        return;
+    }
+    cJSON *text_obj = cJSON_GetObjectItem(eventData_obj, "text");
+    if (!text_obj || !cJSON_IsString(text_obj) || text_obj->valuestring == NULL) {
+        ESP_LOGW(TAG, "TTS_SENTENCE_START text empty.");
+        return;
+    }
+    ESP_LOGD(TAG, "TTS_SENTENCE_START text: %s", text_obj->valuestring);
+    /* TODO(B3): protocol_write_tts_sentence() — push subtitle to US673 screen. */
+}
+
+static void e_tts_complete_func(cJSON *eventData_obj)
+{
+    (void)eventData_obj;
+    ESP_LOGD(TAG, "e_tts_complete_func");
+    /* Reply fully queued: let US673 drain the ring then emit END (lesson #2 —
+       never play_end here). Refresh the silence window on real activity. */
+    drv_us673_reply_all_sent();
+    ai_chat_timer_tick();
+}
+
+static void e_complete_func(cJSON *eventData_obj)
+{
+    (void)eventData_obj;
+    /* Dialog round finished. Audiobook barge-in resume is B4. */
+    /* TODO(B4): audio_book_resume() — resume from the wake-interrupted chapter. */
+}
+
+static void e_interrupted_func(cJSON *eventData_obj)
+{
+    (void)eventData_obj;
+    /* CALL_AGENT_INTERRUPTED: session-internal end state. */
+    s_chat_ready = false;
+    ESP_LOGD(TAG, "chat interrupted (internal end state).");
+}
+
+static void e_interrupt_func(cJSON *eventData_obj)
+{
+    (void)eventData_obj;
+    /* Cloud sends INTERRUPT before each new reply: tear down the previous
+       round's playback. Both entries carry the driver's is-cloud-owner guard
+       (contract / lesson #1), so this never truncates a wake-taken new session. */
+    drv_us673_play_reset();
+    drv_us673_play_end();
+}
+
+static void e_chat_exit_func(cJSON *eventData_obj)
+{
+    (void)eventData_obj;
+    /* VOICE_CHAT_EXIT: tear the turn down in place. All three are non-blocking
+       (single-byte store + CIAS enqueue), so the WS task may run them directly
+       rather than bouncing through the event bus (approved decision #4). */
+    s_chat_ready = false;
+    drv_us673_set_chat_active(false);   /* ESP-side uplink drop (defence in depth) */
+    drv_us673_mic_stop();               /* EXIT_WAKE_UP: stop recording at the source (lesson #6) */
+    ai_chat_timer_stop();               /* extinguish the tick()-armed one-shot so it can't re-fire teardown */
+    ESP_LOGD(TAG, "chat exit: teardown (chat_ready=0, mic stopped).");
+}
+
+static void e_call_end_func(cJSON *eventData_obj)
+{
+    (void)eventData_obj;
+    /* CALL_INTENT_END_EVENT: no-op, faithful to reference. */
+}
+
+static const process_table_t event_process_table[] = {
+    {ET_D_CFG_BOT,            e_cfg_func},
+    {ET_D_CHAT_UPDATED,       e_chat_update_func},
+    {ET_D_AGENT_START,        e_agent_start_func},
+    {ET_D_EMPTY_CONTENT,      e_empty_content_func},
+    {ET_D_TTS_SENTENCE_START, e_tts_sentence_start_func},
+    {ET_D_TTS_COMPLETE,       e_tts_complete_func},
+    {ET_D_COMPLETE,           e_complete_func},
+    {ET_D_INTERRUPTED,        e_interrupted_func},
+    {ET_D_INTERRUPT,          e_interrupt_func},
+    {ET_D_VOICE_CHAT_EXIT,    e_chat_exit_func},
+    {ET_D_CALL_INTENT_END,    e_call_end_func},
+};
+
+/* ── contentType handlers ────────────────────────────────────────────────── */
+
+static void d_event_func(cJSON *content_obj)
+{
+    if (!content_obj) {
+        ESP_LOGE(TAG, "EVENT without content obj, drop.");
+        return;
+    }
+    cJSON *type_obj = cJSON_GetObjectItem(content_obj, "eventType");
+    if (!type_obj || !cJSON_IsString(type_obj) || type_obj->valuestring == NULL) {
+        ESP_LOGD(TAG, "EVENT without eventType, drop.");
+        return;
+    }
+    cJSON *event_data = cJSON_GetObjectItem(content_obj, "eventData");
+    /* roundId lives at content level; log it on the dispatch line so each TTS
+       lines up with the cloud round. */
+    cJSON *roundId_obj = cJSON_GetObjectItem(content_obj, "roundId");
+    const char *round_id = (roundId_obj && cJSON_IsString(roundId_obj) && roundId_obj->valuestring)
+                           ? roundId_obj->valuestring : "";
+
+    for (int i = 0; i < sizeof(event_process_table) / sizeof(process_table_t); i++) {
+        if ((strlen(event_process_table[i].name) == strlen(type_obj->valuestring)) &&
+            (strncmp(type_obj->valuestring, event_process_table[i].name, strlen(event_process_table[i].name)) == 0)) {
+            if (round_id[0]) {
+                ESP_LOGD(TAG, "event %s process. roundId=%s", event_process_table[i].name, round_id);
+            } else {
+                ESP_LOGD(TAG, "event %s process.", event_process_table[i].name);
+            }
+            event_process_table[i].func(event_data);
+        }
+    }
+}
+
+static void d_tts_func(cJSON *audio_obj)
+{
+    /* Inline base64 TTS audio path is unused (streaming TTS arrives as BINARY
+       frames). Parse + log only, faithful to the reference stub. */
+    if (!audio_obj) {
+        ESP_LOGE(TAG, "TTS without content obj, drop.");
+        return;
+    }
+    cJSON *audioBase64 = cJSON_GetObjectItem(audio_obj, "audioBase64");
+    if (!audioBase64 || !cJSON_IsString(audioBase64) || audioBase64->valuestring == NULL) {
+        ESP_LOGD(TAG, "TTS without audioBase64.");
+        return;
+    }
+    ESP_LOGD(TAG, "TTS audioBase64 len=%d (inline path unused).", (int)strlen(audioBase64->valuestring));
+}
+
+static void d_asr_func(cJSON *content_obj)
+{
+    /* Real activity: refresh the silence window. */
+    ai_chat_timer_tick();
+
+    if (!content_obj) {
+        ESP_LOGE(TAG, "ASR without content obj, drop.");
+        return;
+    }
+    cJSON *textType_obj = cJSON_GetObjectItem(content_obj, "textType");
+    if (!textType_obj || !cJSON_IsString(textType_obj) || !textType_obj->valuestring) {
+        ESP_LOGE(TAG, "ASR without textType.");
+        return;
+    }
+    cJSON *text_obj = cJSON_GetObjectItem(content_obj, "text");
+    if (!text_obj || !cJSON_IsString(text_obj) || !text_obj->valuestring || strlen(text_obj->valuestring) == 0) {
+        ESP_LOGW(TAG, "ASR text empty.");
+        return;
+    }
+    cJSON *roundId_obj = cJSON_GetObjectItem(content_obj, "roundId");
+    const char *round_id = (roundId_obj && cJSON_IsString(roundId_obj) && roundId_obj->valuestring)
+                           ? roundId_obj->valuestring : "";
+    ESP_LOGI(TAG, "ASR(%d) roundId=%s: %s", (int)strlen(text_obj->valuestring), round_id, text_obj->valuestring);
+
+    /* IS_FINAL: user finished this utterance. In single-turn (half-duplex) a
+       barge-in also uploads the wake word — if the whole utterance is just the
+       wake word, treat it as a pure interrupt (dedup): send CLIENT_INTERRUPT to
+       cancel the round the cloud just opened and stay listening, no reply. Any
+       real command falls through to uplink_block_begin, which suppresses uplink
+       from now until the reply finishes playing (single-turn half-duplex). */
+    if (strncmp(textType_obj->valuestring, "IS_FINAL", strlen(textType_obj->valuestring)) == 0) {
+        ESP_LOGD(TAG, "ASR IS_FINAL");
+        if (!drv_us673_is_multi_dialogue()) {
+            if (asr_is_wakeword_only(text_obj->valuestring)) {
+                ESP_LOGI(TAG, "single-turn: ASR is wake-word only, pure barge-in, no reply");
+                ai_outbound_send_interrupt();
+                return;
+            }
+            drv_us673_uplink_block_begin();
+        }
+    }
+}
+
+static void d_agent_func(cJSON *content)
+{
+    /* AGENT wrapper of TTS/interrupt events — minimal: recognise the ones we act
+       on, ignore the rest. Full sub-dispatch is deferred to B3. */
+    if (!content) {
+        return;
+    }
+    cJSON *eventType_obj = cJSON_GetObjectItem(content, "eventType");
+    if (!eventType_obj || !cJSON_IsString(eventType_obj) || eventType_obj->valuestring == NULL) {
+        ESP_LOGD(TAG, "AGENT without eventType.");
+        return;
+    }
+    ESP_LOGD(TAG, "AGENT event: %s", eventType_obj->valuestring);
+}
+
+static void d_activity_func(cJSON *content)
+{
+    (void)content;
+}
+
+static void d_pong_func(cJSON *content)
+{
+    (void)content;
+}
+
+static void d_book_func(cJSON *content_obj)
+{
+    (void)content_obj;
+    /* Audiobook down-link (AUDIO_BOOK) is B4. */
+}
+
+static const process_table_t content_process_table[] = {
+    {T_EVENT,    d_event_func},
+    {T_TTS,      d_tts_func},
+    {T_ASR,      d_asr_func},
+    {T_AGENT,    d_agent_func},
+    {T_ACTIVITY, d_activity_func},
+    {T_PONG,     d_pong_func},
+    {T_BOOK,     d_book_func},
+};
+
+static void cloud_recv_process(cJSON *root)
+{
+    cJSON *code = cJSON_GetObjectItem(root, "code");
+    if (!code || !cJSON_IsNumber(code)) {
+        ESP_LOGD(TAG, "no code field.");
+        goto process_end;
+    }
+    if (code->valueint != 200) {
+        ESP_LOGD(TAG, "code != 200: %d", code->valueint);
+        goto process_end;
+    }
+    cJSON *content_type_obj = cJSON_GetObjectItem(root, "contentType");
+    if (!content_type_obj || !cJSON_IsString(content_type_obj) || content_type_obj->valuestring == NULL) {
+        ESP_LOGE(TAG, "no contentType, drop.");
+        goto process_end;
+    }
+    cJSON *content_obj = cJSON_GetObjectItem(root, "content");
+    for (int i = 0; i < sizeof(content_process_table) / sizeof(process_table_t); i++) {
+        if ((strlen(content_process_table[i].name) == strlen(content_type_obj->valuestring)) &&
+            (strncmp(content_process_table[i].name, content_type_obj->valuestring, strlen(content_type_obj->valuestring)) == 0)) {
+            content_process_table[i].func(content_obj);
+            break;
+        }
+    }
+
+process_end:
+    if (root) {
+        cJSON_Delete(root);
+    }
+}
+
+/* ── WS DATA frame entry point ───────────────────────────────────────────── */
+
+static void ws_handle_text(const esp_websocket_event_data_t *data)
+{
+    if (!s_text_data) {
+        ESP_LOGE(TAG, "TEXT frame before ai_session_init, drop.");
+        return;
+    }
+    if (data->payload_len > WS_FRAME_MAX) {
+        ESP_LOGW(TAG, "WS text frame too large (%d > %d), drop.", data->payload_len, WS_FRAME_MAX);
+        return;
+    }
+    if ((data->data_len + s_text_data_len) >= WS_FRAME_MAX) {
+        ESP_LOGW(TAG, "recv json too large, drop accumulated data.");
+        s_text_data_len = 0;
+        return;
+    }
+
+    memcpy(s_text_data + s_text_data_len, data->data_ptr, data->data_len);
+    s_text_data_len += data->data_len;
+    s_text_data[s_text_data_len] = '\0';
+
+    char *parse_ptr = NULL;
+    while (1) {
+        cJSON *root_obj = cJSON_ParseWithOpts((const char *)s_text_data, (const char **)&parse_ptr, 1);
+        if (root_obj) {
+            cloud_recv_process(root_obj);
+            s_text_data_len -= (int)(parse_ptr - s_text_data);
+            if (s_text_data_len > 0) {
+                memmove(s_text_data, parse_ptr, s_text_data_len);
+            } else {
+                break;
+            }
+        } else {
+            if (s_text_data_len == WS_FRAME_MAX) {
+                s_text_data_len = 0;
+            }
+            ESP_LOGD(TAG, "accumulated buffer not yet a complete json.");
+            break;
+        }
+    }
+}
+
+static void ws_handle_binary(const esp_websocket_event_data_t *data)
+{
+    /* Streaming cloud TTS mp3. Refresh the window, then feed the player in
+       chunks bounded by DRV_US673_FEED_MAX_LEN (over-limit is silently dropped
+       by the driver — the split is the caller's responsibility, per contract). */
+    ai_chat_timer_tick();
+
+    const uint8_t *p = (const uint8_t *)data->data_ptr;
+    int remaining = data->data_len;
+    while (remaining > 0) {
+        int chunk = remaining > DRV_US673_FEED_MAX_LEN ? DRV_US673_FEED_MAX_LEN : remaining;
+        drv_us673_play_feed(p, chunk);
+        p += chunk;
+        remaining -= chunk;
+    }
+}
+
+void ai_session_on_ws_data(const esp_websocket_event_data_t *data)
+{
+    if (!data) {
+        return;
+    }
+    switch (data->op_code) {
+    case 0x00:   /* continuation frame */
+        break;
+    case WS_TRANSPORT_OPCODES_TEXT:     /* 0x01 */
+        ws_handle_text(data);
+        break;
+    case WS_TRANSPORT_OPCODES_BINARY:   /* 0x02 */
+        ws_handle_binary(data);
+        break;
+    case WS_TRANSPORT_OPCODES_PING:     /* 0x09 */
+        ESP_LOGI(TAG, "recv ping frame.");
+        break;
+    case WS_TRANSPORT_OPCODES_PONG:     /* 0x0A */
+        break;
+    case 0x08:   /* close */
+        ESP_LOGI(TAG, "recv close frame.");
+        break;
+    default:
+        break;
+    }
+}
+
+esp_err_t ai_session_init(void)
+{
+    s_chat_ready = false;
+    s_text_data_len = 0;
+
+    if (s_text_data) {
+        return ESP_OK;
+    }
+    s_text_data = (char *)app_mem_alloc_psram(WS_FRAME_MAX);
+    if (!s_text_data) {
+        ESP_LOGE(TAG, "OOM allocating %d B WS frame buffer.", WS_FRAME_MAX);
+        return ESP_ERR_NO_MEM;
+    }
+    app_mem_pool_register("ai_session_frame", s_text_data, WS_FRAME_MAX);
+    return ESP_OK;
+}
