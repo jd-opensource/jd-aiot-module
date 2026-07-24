@@ -31,7 +31,7 @@
 
 > **新会话看这里**:B1 鉴权 → B2 WS 连接主体(真板验证过)→ B2b 会话状态机/TTS下行/心跳/重连 → **B3 opus 上下行 + 唤醒开麦编排 + barge-in 代际闩锁** → **B4 有声书(拉流/断点续传/双水位节流/切章看门狗/唤醒续播断点/心跳)**(均编译绿、真板未测)。**下一步 = B5 xiot 物模型 + OTA/资源/定时器**,或用户择机安排整对话全流程真板实测。**测试策略:用户要求等整个对话全流程打通后再统一上板测**(B2/B2b/B3/B4/BLE 的真板验收项都后置)。工作区改动跨窗口由 git 保留,重开窗口安全。
 
-git `master` 首个基线提交 **`28932ac`**(基线之后的改动**尚未 commit**,在工作区)。**真板已到位并验证**(此前文档写的"无板"已过时):启动→7 服务注册→US673 ready→WiFi+DHCP→状态机走到 `CLOUD_NOT_CONNECTED` 全部正常;**AT 命令链 + B2 WS 连接主体已真板端到端验证**(AT 0x0101 READ_MAC round-trip 正确;WS 连上 JD 云、证书验证、事件上报、重启后重连)。USB-JTAG 镜像 install **成功**,不用接 UART1 串口板。
+git `master`:首个基线 `28932ac` → `a2efcd2`(B2b/B3)→ **`5e954e7`(最新,B4 有声书 + BLE 配网,含以下所有"本轮新增")**。**工作区已干净,全部已提交**。**真板已到位并验证**(此前文档写的"无板"已过时):启动→7 服务注册→US673 ready→WiFi+DHCP→状态机走到 `CLOUD_NOT_CONNECTED` 全部正常;**AT 命令链 + B2 WS 连接主体已真板端到端验证**(AT 0x0101 READ_MAC round-trip 正确;WS 连上 JD 云、证书验证、事件上报、重启后重连)。USB-JTAG 镜像 install **成功**,不用接 UART1 串口板。
 
 ## BLE 配网线(2026-07-24 完成,编译绿,真板待实测)—— 放弃 workflow,主对话手工实现 + dev-critic 独立评审
 
@@ -43,7 +43,7 @@ git `master` 首个基线提交 **`28932ac`**(基线之后的改动**尚未 comm
 - **dev-critic 独立评审 verdict=pass 无 severe**:1 major(on_ble_config 跑在 nimble host 任务深栈同步写 NVS——评审判**当前可接受**,唯一 must-fix 触发=上板测 host 任务栈余量 <1KB,已加注释 + 列 pending,详见 lessons #26)、3 minor 全修(落盘顺序对称/model_id 窄化 clamp+warn/DID 缺失补 ESP_LOGW)。risk(BLE_STOP→INFO_CHECK)评审确认**无竞态**(单派发任务 FIFO + nimble_app_stop 同步阻塞至 teardown,见 lessons #27)。
 - **真板待验**(和 B3/B4 一起上板):手机连 `JD.IoT.<mac>` → 下发 ssid/psk → 存 KV → 停 BLE → 重查 → 连 WiFi 全链路;`uxTaskGetStackHighWaterMark(nimble host task)` 余量(定 on_ble_config 是否需甩 app_task)。
 
-git `master` 基线 `28932ac` 之后的改动(含本次 BLE)**尚未 commit**,在工作区。
+git `master` 基线 `28932ac` 之后的改动(含本次 BLE)**已提交于 `5e954e7`**。
 
 ## B4 有声书(2026-07-24 完成,编译绿,真板待实测)—— 主对话手工实现 + dev-critic 独立评审 pass
 
@@ -59,7 +59,7 @@ git `master` 基线 `28932ac` 之后的改动(含本次 BLE)**尚未 commit**,�
 
 **已建组件(编译绿、`-Wall -Werror` 净)**:app_core(app_event/app_service/app_task+app_task_prio.h/app_mem/app_err/app_runtime)、app_system、svc_dev_info、svc_wifi、svc_at_uart(+`at_commands` 命令表)、svc_audio、**svc_ai_cloud**(骨架 + ai_auth/ai_crypto/ai_ws_params/http_util)、**svc_iot_cloud**(骨架)、drv_us673、drv_at_uart(+USB-JTAG 命令镜像)、复用件{joyinside_util,joyinside_log,uthash,wifi_manager}。main/app_main.c 注册 7 服务。
 
-**基线之后本轮新增(未 commit)**:
+**基线 `28932ac` 之后各轮新增(已全部提交,最新 `5e954e7`)**:
 - **A 层 AT 命令表**(`svc_at_uart/src/at_commands.{c,h}`):MAC/时间/版本(esp_app_get_description)/状态/PID读写(BE 打包保真+失败回滚)/复位/音量(存KV+发 APP_EVT_VOLUME_CHANGED→svc_audio 下发US673)/音色(桩)。对话/音频/TTS 命令归 B;Factory/IoT-spec/US673透传更后。
 - **B1 鉴权链**(`svc_ai_cloud/src/ai_auth.c`):HMAC签名→POST /auth/getToken→POST /device/register 拿 botid 存 KV。导出 `ai_auth_ensure_botid()`。
 - **B2 地基**:`ai_crypto`(共享 HMAC-MD5 签名+MD5)+ `ai_ws_params`(WS 认证 URL 生成)。
@@ -84,14 +84,14 @@ git `master` 基线 `28932ac` 之后的改动(含本次 BLE)**尚未 commit**,�
   - **评审**:dev-critic 独立对抗评审 **verdict=pass 无 severe**;4 个 minor,已修 3 个(exit 未 stop 定时器→补 chat_timer_stop;on_ai_cloud_down 无条件抬 state→改仅从高态回落;chat_ready 断连不复位→on_ai_cloud_connected/on_chat_timeout 清 ready);1 个记录不改(s_mid 跨任务读多字节,有界无越界,云端可容忍)。沉淀 lessons #24/#25。
 - **USB-Serial-JTAG 命令镜像**(drv_at_uart):PC 经原生 USB(303A)发 AT 命令帧→与 UART1 共用解析+dispatch,回包镜像回 USB;免接 UART1 串口板。**真板已验证可用**(sdkconfig 是 UART0 主 console + USB-JTAG secondary,driver install 成功、RX 正常)。DTR/RTS 对原生 USB-JTAG 的 RX 无影响。
 
-**串口工具**:`tools/serial_monitor/`(双击 `串口监视器.vbs` 或 `run.ps1`)。看 log + 发命令(带 checksum、预设 `commands.json`),PROJECT_ROOT 自动指向工程根,Build/Flash 按钮直接可用。**已加两项(2026-07-23,工作区未 commit)**:①RX 侧 AT 帧解复用——同一条 USB 流里文本 log 照旧、二进制 AT 回包按帧签名+校验和抽出来显示成 `DEV-RX>` 行(否则回包无换行会被行缓冲吞掉,看着像"发命令没回应");②回包解读数据驱动——`commands.json` 每条命令可加 `fmt` 字段(`str`/`u8`/`u16`/`u32`/`status`/`raw`,缺省 auto),回包字=请求字|0x8000,显示成命令名+解读值(如 `0x8102 获取时间 = 1784794319`)。**加新命令的回包格式只改 commands.json,不用改 py。** 改了 `.py`/`.json` 需重开工具;若用 `build_exe.bat` 打的 exe 则要重打。
+**串口工具**:`tools/serial_monitor/`(双击 `串口监视器.vbs` 或 `run.ps1`)。看 log + 发命令(带 checksum、预设 `commands.json`),PROJECT_ROOT 自动指向工程根,Build/Flash 按钮直接可用。**已加两项(2026-07-23,已提交)**:①RX 侧 AT 帧解复用——同一条 USB 流里文本 log 照旧、二进制 AT 回包按帧签名+校验和抽出来显示成 `DEV-RX>` 行(否则回包无换行会被行缓冲吞掉,看着像"发命令没回应");②回包解读数据驱动——`commands.json` 每条命令可加 `fmt` 字段(`str`/`u8`/`u16`/`u32`/`status`/`raw`,缺省 auto),回包字=请求字|0x8000,显示成命令名+解读值(如 `0x8102 获取时间 = 1784794319`)。**加新命令的回包格式只改 commands.json,不用改 py。** 改了 `.py`/`.json` 需重开工具;若用 `build_exe.bat` 打的 exe 则要重打。
 
 ## 构建 / 验证
 
 ```
 . 'C:\Espressif\tools\Microsoft.v5.5.4.PowerShell_profile.ps1'; idf.py build
 ```
-成功标志 `Project build complete.`,给 600000ms 超时。或 `/build` skill。主机单测跑不了(无 host toolchain);**真板已到位**,可 `/flash` + `/monitor`(按 VID_303A 自动探测串口),但**对话全流程的真板验收用户要求打通 B4 后统一测**。
+成功标志 `Project build complete.`,给 600000ms 超时。或 `/build` skill。主机单测跑不了(无 host toolchain);**真板已到位**,可 `/flash` + `/monitor`(按 VID_303A 自动探测串口)。**B4 已打通,整对话全流程(B2b/B3/B4/BLE)的真板验收攒着一起测——用户择机安排,验收项散见各段"真板待验"。**
 
 ## 未移植 / 下一步 roadmap
 
@@ -101,7 +101,7 @@ git `master` 基线 `28932ac` 之后的改动(含本次 BLE)**尚未 commit**,�
 
 **其后**:B5 xiot 物模型 + OTA/资源/定时器。
 
-**B3 已完成(编译绿,未 commit,真板待实测)** —— 见"基线之后本轮新增"。B3 真板验收项(打通 B4 后一起测):发话→`SERVER_VOICE_CHAT_UPDATED`→chat_ready 日志→opus 上行;唤醒 barge-in→CLIENT_INTERRUPT+I_here2 不吞首句;单轮 ASR-final 抑制上行至答复播完;会话超时/VOICE_CHAT_EXIT 停录音(mic_stop);断 WiFi 退避重连、重连不抢发 opus;app_system 打印 `State: x -> 5`(CLOUD_CONNECTED)、断开回落 WIFI_READY。
+**B3 已完成(编译绿,已提交,真板待实测)** —— 见"基线之后各轮新增"。B3 真板验收项(打通 B4 后一起测):发话→`SERVER_VOICE_CHAT_UPDATED`→chat_ready 日志→opus 上行;唤醒 barge-in→CLIENT_INTERRUPT+I_here2 不吞首句;单轮 ASR-final 抑制上行至答复播完;会话超时/VOICE_CHAT_EXIT 停录音(mic_stop);断 WiFi 退避重连、重连不抢发 opus;app_system 打印 `State: x -> 5`(CLOUD_CONNECTED)、断开回落 WIFI_READY。
 
 **更后(各驱动/命令的跳过项)**:drv_us673 factory 放音/US673 LOTA 桥接/OTA 帧转发;drv_at_uart XMODEM;AT 命令表的 Factory(0x0Fxx)/IoT spec(0x03xx)/US673 透传(0x0F0B);OTA(`cias_ota.c`)。**BLE 配网已完成**(2026-07-24,见上文"BLE 配网线"段;`nimble_app` 按原样搬、`svc_ble` clean-room 新建)。
 
@@ -120,7 +120,7 @@ git `master` 基线 `28932ac` 之后的改动(含本次 BLE)**尚未 commit**,�
 - `app_event` 已是**自实现多订阅者**总线(不再包 joyinside_event);多个服务订阅同一 topic 没问题。
 - `xTaskCreate*WithCaps` / `xQueueCreateWithCaps` 需 `#include "freertos/idf_additions.h"`。
 - `-Werror` 严格:别写 `frame[idx++] = f(frame, idx)` 这类未定序表达式;组件 CMakeLists 的 REQUIRES 要把"公开头里 include 的组件"列为 public REQUIRES(如 wifi_manager 暴露 esp_wifi.h → REQUIRES esp_wifi)。
-- 真 bug 待修(移植 BLE 时):`temp_code` 的 `nimble_app/ble_message.c:134` malloc 只分配一个指针大小却按 piid_count 写入 → 堆溢出。
+- ~~真 bug 待修(移植 BLE 时):`nimble_app/ble_message.c:134` malloc 堆溢出~~ —— **已了结**:BLE 移植时 `ble_message.{c,h}` 被判死代码排除(不在旧 SRCS + 零引用),bug 未带入,无需修。
 - **AT 回包"没反应"多半不是固件**:AT 回包是二进制帧、不带换行,旧版串口工具按行显示会把它吞掉,看着像没执行——已在工具侧修(RX 帧解复用)。要确认固件是否真执行,看回包 hex 或 log,别只看工具行显示。无 GUI 时最快的验证途径:用系统 Python(监视器所用 Python313,带 pyserial)直接开 COM 口 `write(bytes.fromhex(...))` + 读回包。
 - **构建**:用 PowerShell 工具跑 `idf.py build` 前务必 `Set-Location 'D:\Work\joyinside_demo'`——cwd 会漂移,不在工程根会误把子目录当 project dir 报 "CMakeLists.txt not found"。
 - **待处理小尾巴**:①`READ_VERSION`(0x0103)现回 IDF 默认 `"1"`(顶层 CMakeLists 无 project VERSION),要对齐旧 `2.0.3` 需 `project(joyinside VERSION x.y.z)`——**版本号是产品决策(且 ESP32/US673 须成对),等用户定**。②真板 log 报 `wifi_connecting.mp3` not found,但文件在 `voice/default_mp3/d/` 存在→疑 voice SPIFFS 路径映射(`CONFIG_VOICE_PATH` vs 目录名 `default_mp3`)问题,待查。
