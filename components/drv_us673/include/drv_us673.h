@@ -93,6 +93,12 @@ bool drv_us673_play_prompt(const char *uri);
    truth for svc_ai_cloud's BINARY-frame chunking. */
 #define DRV_US673_FEED_MAX_LEN  1024
 
+/* Downstream play ring capacity in bytes (PSRAM). Exposed as the single source
+   of truth so streaming producers (audiobook) can derive their high-water mark
+   from the real ring size instead of hard-coding it. The .c mirrors its internal
+   PLAY_RING_BUF_SIZE onto this. */
+#define DRV_US673_PLAY_RING_BYTES  (2 * 1024 * 1024)
+
 void drv_us673_play_feed(const uint8_t *data, int len);       /*!< Feed cloud TTS mp3 to the ring (chunks ≤ DRV_US673_FEED_MAX_LEN) */
 void drv_us673_play_feed_book(const uint8_t *data, int len);  /*!< Feed audiobook mp3 (dropped if not in book mode) */
 void drv_us673_play_end(void);                                /*!< Signal end of the current stream */

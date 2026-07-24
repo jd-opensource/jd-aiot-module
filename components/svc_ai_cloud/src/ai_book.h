@@ -1,0 +1,99 @@
+/*
+ * ai_book.h — audiobook (AUDIO_BOOK) playback controller (svc_ai_cloud internal).
+ *
+ * Clean-room port of temp_code/main/joyinside_ai_cloud/joyinside_book.c. The
+ * ESP32 streams chapter MP3 over HTTPS (esp_http_client) and feeds it chunk by
+ * chunk into the single US673 play channel via the drv_us673 book-producer path
+ * (drv_us673_play_feed_book) — the same downstream link cloud TTS uses. One
+ * persistent book task, woken by a start semaphore, runs a play cycle; a private
+ * esp_timer + a dedicated worker carry the <=2s AUDIO_BOOK_PING keepalive.
+ *
+ * CONCURRENCY: the control state (state/pending/stop_req/stop_by_wake/resume_*)
+ * is touched by FOUR task contexts — the WS/session task (set_params/play/stop/
+ * resume), the event-pump task (on_wake), the esp_timer worker (ping) and the
+ * book task itself. Every state migration is done inside _b.lock; hot-path reads
+ * in the book task are volatile/unlocked. Read the project knowledge base
+ * lessons #1/2/3/9/10/11/12/18/19/20 before changing anything here — they encode
+ * ownership / timing / watchdog behaviour that is invisible in the code.
+ *
+ * The session mid used by the outbound AUDIO_BOOK events is owned by ai_outbound
+ * (the dialog session), so this module carries no message handle.
+ */
+
+#pragma once
+
+#include <stdbool.h>
+
+#include "esp_err.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/**
+ * @brief  Cache the parameters for the next chapter to play
+ *
+ * @note   Called on the WS task from the AUDIO_BOOK_PLAY down-link handler,
+ *         immediately before ai_book_play(). Lazily creates the book task and
+ *         its resources on first use. Strings are copied.
+ *
+ * @param[in]  id           bookId (required)
+ * @param[in]  chapter_id   chapterId (required)
+ * @param[in]  audio_url    chapter MP3 URL (required)
+ * @param[in]  include_tts  whether a lead-in TTS precedes the chapter
+ *
+ * @return
+ *       - ESP_OK               Parameters cached
+ *       - ESP_ERR_INVALID_ARG  A required string is NULL
+ *       - ESP_FAIL             Lazy init failed
+ */
+esp_err_t ai_book_set_params(const char *id, const char *chapter_id,
+                             const char *audio_url, bool include_tts);
+
+/**
+ * @brief  Start playing the cached chapter (AUDIO_BOOK_PLAY)
+ *
+ * @note   Registers a pending chapter and wakes the book task; whether/what to
+ *         play is decided when the task picks it up, so a stop/wake arriving
+ *         before pickup atomically cancels it. Also (re)starts the keepalive.
+ *
+ * @return ESP_OK on success, ESP_FAIL if lazy init failed
+ */
+esp_err_t ai_book_play(void);
+
+/**
+ * @brief  Stop playback on cloud request (AUDIO_BOOK_STOP)
+ *
+ * @note   Cancels a not-yet-started chapter and aborts an in-flight one; the
+ *         book task cleans up the channel and reports progress itself.
+ *
+ * @return ESP_OK (no-op if never initialised)
+ */
+esp_err_t ai_book_stop(void);
+
+/**
+ * @brief  Wake-word barge-in while a book is playing
+ *
+ * @note   MUST be called before the player ring is reset (drv_us673_play_reset)
+ *         so the resume breakpoint (dl_pos - pending_bytes) reads a valid
+ *         backlog (lesson #19). Aborts the download and snapshots the resume
+ *         context, but never touches the play channel — the wake handler takes
+ *         it over for the new dialog session.
+ */
+void ai_book_on_wake(void);
+
+/**
+ * @brief  Resume the wake-interrupted chapter after the dialog round ends
+ *
+ * @note   Called on the WS task from the dialog COMPLETE handler. If a prior
+ *         wake snapshotted a resume context (and it was not superseded by a new
+ *         play/stop), replays from the breakpoint offset without the lead-in
+ *         TTS. No-op otherwise.
+ *
+ * @return ESP_OK (no-op if nothing to resume)
+ */
+esp_err_t ai_book_resume(void);
+
+#ifdef __cplusplus
+}
+#endif

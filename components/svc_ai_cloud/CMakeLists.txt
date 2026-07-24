@@ -10,6 +10,7 @@ idf_component_register(
         "src/ai_uplink.c"
         "src/ai_chat_timer.c"
         "src/ai_reconnect.c"
+        "src/ai_book.c"
         "src/http_util.c"
     INCLUDE_DIRS
         "include"
@@ -26,5 +27,6 @@ idf_component_register(
         esp_http_client
         esp-tls
         esp_websocket_client
+        esp_wifi
         drv_us673
 )

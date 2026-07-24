@@ -32,7 +32,7 @@
 #define PLAY_DATA_MAX_LEN       DRV_US673_FEED_MAX_LEN
 #define ENCODE_DATA_MAX_LEN     256
 
-#define PLAY_RING_BUF_SIZE      (2 * 1024 * 1024)
+#define PLAY_RING_BUF_SIZE      DRV_US673_PLAY_RING_BYTES   /* public single source of truth (drv_us673.h) */
 #define PROMPT_BUF_SIZE         (32 * 1024)
 #define PROMPT_PATH_MAX         96
 #define ENCODE_DATA_QUEUE_LEN   50
@@ -101,6 +101,7 @@ typedef struct { uint16_t total_len; uint8_t frame[CIAS_FRAME_BUF_LEN]; } cias_t
 
 #define CLOUD_DRAIN_WDT_US      (25 * 1000 * 1000)
 #define CIAS_BOOK_PREBUF_BYTES  (160 * 1024)
+#define CIAS_BOOK_PREBUF_MAX_HOLD_US (700 * 1000)   /* cap the pre-buffer GET hold < US673 ~1s budget (lesson #18) */
 #define BOOK_SILENCE_FRAMES     3
 #define PROMPT_SILENCE_FRAMES   3
 #define US673_POWER_PIN         GPIO_NUM_9
@@ -144,6 +145,7 @@ static struct {
         bool is_book;
         bool book_lead_pending;
         bool prebuffering;
+        int64_t prebuf_since;        /* first parked-GET time (us) during prebuffer; 0 = sentinel (lesson #18) */
         bool followup_mic;
     } cloud;
     struct { int no_ack; bool reported; } hang;
@@ -405,11 +407,24 @@ static void play_serve_get_locked(void)
         }
     } else if (s_g.play == PLAY_CLOUD) {
         if (s_g.cloud.prebuffering) {
-            if (s_g.ring.used < CIAS_BOOK_PREBUF_BYTES && !s_g.cloud.tts_done) {
+            /* Serve once the ring is full enough OR the chapter is done — but never
+               park the GET past CIAS_BOOK_PREBUF_MAX_HOLD_US, or a slow chapter
+               switch blows the US673 GET watchdog budget and jams it permanently
+               (lesson #18). prebuf_since is stamped at the FIRST parked GET of this
+               prebuffer (sentinel 0), not when prebuffering was armed — playserve
+               only runs with a parked GET (see top guard), so this is that moment. */
+            if (s_g.cloud.prebuf_since == 0) {
+                s_g.cloud.prebuf_since = esp_timer_get_time();
+            }
+            bool full = (s_g.ring.used >= CIAS_BOOK_PREBUF_BYTES) || s_g.cloud.tts_done;
+            bool held = (esp_timer_get_time() - s_g.cloud.prebuf_since) >= CIAS_BOOK_PREBUF_MAX_HOLD_US;
+            if (!full && !held) {
                 return;
             }
             s_g.cloud.prebuffering = false;
-            ESP_LOGI(TAG, "Audiobook prebuffer complete (%d bytes), serving", s_g.ring.used);
+            s_g.cloud.prebuf_since = 0;
+            ESP_LOGI(TAG, "Audiobook prebuffer %s (%d bytes), serving",
+                     full ? "complete" : "hold-timeout", s_g.ring.used);
         }
         send_len = play_ring_read(s_g.send_scratch, req);
         if (send_len > 0) {
@@ -425,6 +440,7 @@ static void play_serve_get_locked(void)
         } else if (!s_g.cloud.tts_done && s_g.cloud.is_book && !s_g.cloud.underrun) {
             s_g.cloud.underrun = true;
             s_g.cloud.prebuffering = true;
+            s_g.cloud.prebuf_since = 0;   /* re-arm the hold sentinel for the fresh prebuffer (lesson #18) */
             ESP_LOGW(TAG, "Audiobook underrun: empty and chapter not done, re-prebuffer %dKB",
                      CIAS_BOOK_PREBUF_BYTES / 1024);
         }
@@ -602,6 +618,7 @@ void drv_us673_set_book(bool is_book)
     xSemaphoreTake(s_g.play_mutex, portMAX_DELAY);
     s_g.cloud.is_book = is_book;
     s_g.cloud.prebuffering = is_book;
+    s_g.cloud.prebuf_since = 0;   /* re-arm hold sentinel (lesson #18) */
     s_g.cloud.book_lead_pending = is_book;
     if (!is_book) {
         s_g.cloud.underrun = false;
@@ -654,6 +671,7 @@ void drv_us673_reset_owner(void)
     drain_wdt_disarm();
     s_g.cloud.is_book = false;
     s_g.cloud.prebuffering = false;
+    s_g.cloud.prebuf_since = 0;
     s_g.cloud.underrun = false;
     s_g.cloud.followup_mic = false;
     xSemaphoreGive(s_g.play_mutex);

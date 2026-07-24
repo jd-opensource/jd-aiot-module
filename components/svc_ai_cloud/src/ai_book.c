@@ -1,0 +1,822 @@
+/*
+ * ai_book.c — audiobook playback controller. See ai_book.h.
+ *
+ * Faithful clean-room port of joyinside_book.c. External symbols are mapped onto
+ * the frozen driver / session contracts:
+ *   cias_send_book_data       -> drv_us673_play_feed_book   (is_book-gated drop)
+ *   cias_play_pending_bytes   -> drv_us673_pending_bytes
+ *   cias_play_is_active       -> drv_us673_is_playing
+ *   cias_play_data_reset      -> drv_us673_play_reset       (generation latch, lesson #1)
+ *   cias_send_play_data_end   -> drv_us673_play_end
+ *   cias_cloud_tts_done       -> drv_us673_reply_all_sent   (EOF drain, lesson #2)
+ *   cias_play_set_book        -> drv_us673_set_book
+ *   cias_hd_block_begin       -> drv_us673_uplink_block_begin
+ *   cias_message_send(EXIT..) -> drv_us673_mic_stop         (source stop, lesson #6)
+ *   cias_arm_book_followup    -> drv_us673_arm_book_followup
+ *   audio_message_book_*      -> ai_outbound_book_*         (shares the session mid)
+ *   joyinside_book_ping       -> ai_outbound_book_ping
+ *   set_chat_timer(true)      -> ai_chat_timer_tick
+ *   joyinside_reconnecting    -> ai_reconnect_is_pending
+ */
+
+#include "ai_book.h"
+
+#include <string.h>
+
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "freertos/semphr.h"
+
+#include "esp_log.h"
+#include "esp_timer.h"
+#include "esp_heap_caps.h"
+#include "esp_wifi.h"            /* RSSI for the download-health log */
+#include "esp_http_client.h"     /* chapter MP3 streaming */
+#include "esp_crt_bundle.h"      /* https (360buyimg) TLS via IDF cert bundle */
+
+#include "app_mem.h"
+#include "app_task.h"
+#include "app_task_prio.h"
+
+#include "drv_us673.h"
+#include "ai_outbound.h"
+#include "ai_chat_timer.h"
+#include "ai_reconnect.h"
+#include "ai_ws_client.h"
+
+static const char *TAG = "ai_book";
+
+#define BOOK_PING_INTERVAL_MS   1000        /* keepalive period (protocol requires <=2s) */
+/* Hysteresis burst dual water marks (lesson #20): buffer reaching HIGH tears the
+   HTTP connection down and goes idle (network fully freed); dropping to LOW
+   re-opens a Range burst to refill. HIGH derives from the ring size leaving a
+   128 KB over-shoot margin (one chunk <=1 KB can overrun before the whole-block
+   check); it must stay > the driver pre-buffer threshold. LOW must be < HIGH and
+   leave enough playout to cover reconnect + burst-refill latency. */
+#define BOOK_RING_HIGH_WATER    (DRV_US673_PLAY_RING_BYTES - 128 * 1024)
+#define BOOK_RING_LOW_WATER     (512 * 1024)
+#define BOOK_TTS_WAIT_START_MS  5000        /* max wait for the lead-in TTS to start */
+#define BOOK_TTS_WAIT_END_MS    60000       /* max wait for the lead-in TTS / residual audio to finish */
+/* Max wait for US673 to drain the ring after EOF (upper bound; returns early
+   once drained). Derives from ring depth. */
+#define BOOK_DRAIN_WAIT_MS      ((DRV_US673_PLAY_RING_BYTES / 8192) * 1000 + 20000)
+#define BOOK_POLL_MS            100
+#define BOOK_IDLE_NODRAIN_MS    15000       /* idle no-consumption warn interval (warn only, never hard-stop) */
+#define BOOK_DL_RESUME_DELAY_MS 300         /* back-off before a resume reconnect */
+#define BOOK_DL_MAX_STALL       3           /* consecutive "resume with no progress" limit -> give up */
+/* Active stall reconnect: buffer near-empty + download barely progressing for
+   ABORT_MS -> drop the connection so the outer loop resumes by Range. */
+#define BOOK_DL_STALL_ABORT_MS      4000
+#define BOOK_DL_STALL_PROGRESS_MIN  (16 * 1024)   /* < this in the window (<4KB/s) counts as "no progress" */
+#define BOOK_DL_STALL_LOW_WATER     (16 * 1024)   /* and playout below this (near underrun) to trigger */
+#define BOOK_PING_FAIL_MAX      3           /* consecutive keepalive send failures -> WS session dead, stop */
+
+#define BOOK_DL_LOG_MS          2000        /* download-health log interval (time-driven, not per-read) */
+#define BOOK_DL_READ_BUF        2048
+
+typedef enum {
+    BOOK_IDLE = 0,
+    BOOK_WAIT_TTS,     /* waiting for the lead-in TTS / residual audio to play out */
+    BOOK_STREAMING,    /* HTTP-streaming the chapter body */
+} book_state_t;
+
+/* ── Play control state machine ──
+ * state/pending/stop_req/stop_by_wake are guarded by _b.lock and accessed
+ * concurrently by the WS/event/book contexts, so every transition is done inside
+ * the lock. Exception: the book task hot path reads these as volatile polls
+ * (avoids locking per chunk; worst case one extra poll); and the ping worker may
+ * set stop_req=true lock-free (single bool, one-way, cleared at cycle start). */
+static struct {
+    char *id;
+    char *chapter_id;
+    char *url;
+    bool  include_tts;
+
+    volatile book_state_t state;   /* migrations written inside _b.lock; hot path/ping read only */
+    bool pending;                  /* new chapter queued, book task not yet picked it up */
+    volatile bool stop_req;        /* abort the current playback (wake / cloud stop / chapter switch) */
+    volatile bool stop_by_wake;    /* abort was wake-triggered (channel already taken over — latch) */
+    int  ping_fail;                /* consecutive keepalive send failures */
+    int64_t start_ms;              /* body playback start time (for progress) */
+
+    /* Keepalive: private one-shot esp_timer, re-armed after each send. NOT hung
+       on any shared timer list. The callback only gives ping_sem; the blocking
+       WS write lives on book_ping_task (lesson #15). */
+    esp_timer_handle_t ping_timer;
+    SemaphoreHandle_t  ping_sem;
+    SemaphoreHandle_t  start_sem;  /* wakes the book task to begin a cycle (real work gated by pending) */
+    SemaphoreHandle_t  lock;
+    TaskHandle_t       task;
+    bool inited;
+
+    /* ── Resume-from-breakpoint (wake barge-in -> replay from where playout was) ── */
+    long start_off;                /* this cycle's start byte offset: 0=head, >0=Range resume */
+    volatile long dl_pos;          /* cumulative download position; recv_cb single-writer, on_wake reads only */
+    bool  dl_paused;               /* hysteresis burst pause; book-task-only, no lock */
+    bool  resume_pending;          /* wake-abort left a resume pending (the 3 strings + off guarded by _b.lock) */
+    char *resume_url;
+    char *resume_id;
+    char *resume_cid;
+    long  resume_off;
+} _b;
+
+static void book_ping_rearm(void);
+
+static inline int64_t book_now_ms(void)
+{
+    return esp_timer_get_time() / 1000;
+}
+
+/* app_mem-backed strdup (control-struct strings live in internal RAM). */
+static char *book_strdup(const char *s)
+{
+    if (!s) {
+        return NULL;
+    }
+    size_t n = strlen(s) + 1;
+    char *p = (char *)app_mem_alloc(n);
+    if (p) {
+        memcpy(p, s, n);
+    }
+    return p;
+}
+
+/* ---- Uplink stop report: compute progress and send AUDIO_BOOK_STOP ---- */
+static void book_send_stop(const char *id, const char *cid, bool finish)
+{
+    int progress = (int)((book_now_ms() - _b.start_ms) / 1000);
+    if (progress < 0) {
+        progress = 0;
+    }
+    ai_outbound_book_stop(id, cid, progress, finish);
+    /* Arm a one-shot mic-open: the cloud usually opens a dialog right after a
+       book stops, so once its reply plays out (0x020d) CIAS opens the mic
+       without a wake word. Wake-abort does NOT arm it (US673 is already
+       recording from the KWS wake). */
+    if (!_b.stop_by_wake) {
+        drv_us673_arm_book_followup();
+    }
+}
+
+typedef struct { long pos; int content_len; } book_dl_ctx_t;
+
+/* One download-health line: live rate / buffer margin & trend / WiFi / progress,
+   about once per BOOK_DL_LOG_MS. */
+static void book_dl_health_log(const book_dl_ctx_t *dctx)
+{
+    static int64_t last_ms = 0;
+    static long    last_pos = 0;
+    static int     last_used = -1;
+    int64_t now = book_now_ms();
+    if (last_ms != 0 && now - last_ms < BOOK_DL_LOG_MS) {
+        return;
+    }
+
+    int64_t dt = now - last_ms;
+    long dpos = dctx->pos - last_pos;   /* pos rewind (chapter switch/resume start) -> clamp to 0 */
+    if (dpos < 0) {
+        dpos = 0;
+    }
+    int kbps = (last_ms != 0 && dt > 0) ? (int)((long long)dpos * 1000 / 1024 / (long long)dt) : 0;
+    int used = drv_us673_pending_bytes();
+    const char *trend = (last_used < 0) ? "-" : (used > last_used + 4096 ? "^" : (used < last_used - 4096 ? "v" : "="));
+    /* Health by absolute buffer (~playable seconds), not % of the (2 MB) high water. */
+    const char *health = (used >= 256 * 1024) ? "ok" : (used >= 96 * 1024 ? "low" : "crit");
+    int prog = (dctx->content_len > 0) ? (int)((long long)dctx->pos * 100 / dctx->content_len) : -1;
+    long played = dctx->pos - used;
+    if (played < 0) {
+        played = 0;
+    }
+    int play_prog = (dctx->content_len > 0) ? (int)((long long)played * 100 / dctx->content_len) : -1;
+    wifi_ap_record_t ap = {0};
+    int rssi = (esp_wifi_sta_get_ap_info(&ap) == 0) ? ap.rssi : 0;
+
+    last_ms = now;
+    last_pos = dctx->pos;
+    last_used = used;
+    ESP_LOGI(TAG, "<BOOK-NET> dl %d%% play %d%% (%ld/%dKB) | %dKB/s | buf %dKB/%dKB %s%s | %ddBm",
+             prog, play_prog, dctx->pos / 1024, dctx->content_len / 1024,
+             kbps, used / 1024, BOOK_RING_HIGH_WATER / 1024, trend, health, rssi);
+}
+
+/* ---- HTTP stream callback: feed each chunk (<=DRV_US673_FEED_MAX_LEN) to US673,
+        with backpressure + abort checks ---- */
+static int book_http_recv_cb(book_dl_ctx_t *dctx, unsigned char *buf, int len, int offset, int content_length)
+{
+    int sent = 0;
+    while (sent < len) {
+        if (_b.stop_req) {
+            return -1;   /* wake / stop: abort the stream */
+        }
+        int chunk = (len - sent) > DRV_US673_FEED_MAX_LEN ? DRV_US673_FEED_MAX_LEN : (len - sent);
+        drv_us673_play_feed_book(buf + sent, chunk);   /* is_book-gated: residuals dropped after wake/stop */
+        sent += chunk;
+    }
+    if (dctx) {
+        dctx->pos = (long)offset + len;   /* offset = cumulative start of this block; Range resumes from it */
+        /* Store the raw download position, not "download - backlog": after EOF
+           this cb stops firing, so a stored delta would freeze at the EOF moment
+           (US673 still draining); on_wake computes dl_pos - pending live. */
+        _b.dl_pos = dctx->pos;
+        if (dctx->content_len < 0) {
+            dctx->content_len = offset + content_length;   /* first block gives the true total */
+        }
+        book_dl_health_log(dctx);
+
+        /* Active stall reconnect: buffer near-empty AND download barely
+           progressing -> abort (not stop_req); the outer loop resumes by Range. */
+        static int64_t s_prog_ms = 0;
+        static long    s_prog_pos = 0;
+        int64_t now = book_now_ms();
+        if (dctx->pos < s_prog_pos || (dctx->pos - s_prog_pos) >= BOOK_DL_STALL_PROGRESS_MIN) {
+            s_prog_pos = dctx->pos;   /* real progress (or rewind) -> refresh baseline */
+            s_prog_ms = now;
+        } else if (s_prog_ms && (now - s_prog_ms) >= BOOK_DL_STALL_ABORT_MS &&
+                   drv_us673_pending_bytes() < BOOK_DL_STALL_LOW_WATER) {
+            ESP_LOGW(TAG, "<BOOK> stall detected (buf near-empty, ~no progress %lldms), abort & resume by Range",
+                     (long long)(now - s_prog_ms));
+            s_prog_pos = dctx->pos;
+            s_prog_ms = now;
+            return -1;   /* non-stop_req abort -> book_task takes the Range-resume branch */
+        }
+    }
+    /* Hysteresis burst: buffer hit HIGH -> pause flag + tear the connection down
+       to idle; book_task waits for LOW then Range-bursts to refill. Judged after
+       the whole block (over-shoot <=1 chunk; HIGH's 128 KB margin absorbs it). */
+    if (drv_us673_pending_bytes() >= BOOK_RING_HIGH_WATER) {
+        _b.dl_paused = true;
+        return -1;
+    }
+    return 0;
+}
+
+/* esp_http_client stream: Range-resume from range_start, feed each block to the
+   recv callback. Returns 0 = segment fully downloaded; <0 = connect/read error /
+   aborted by callback -> outer Range-resume reconnect. */
+static int book_http_download(const char *url, long range_start, book_dl_ctx_t *dctx)
+{
+    esp_http_client_config_t cfg = {
+        .url               = url,
+        .timeout_ms        = 15000,
+        .buffer_size       = BOOK_DL_READ_BUF,
+        .crt_bundle_attach = esp_crt_bundle_attach,   /* verify https (360buyimg) via IDF cert bundle */
+        .keep_alive_enable = false,                   /* one connection per segment */
+    };
+    esp_http_client_handle_t client = esp_http_client_init(&cfg);
+    if (!client) {
+        return -1;
+    }
+
+    char *buf = (char *)app_mem_alloc(BOOK_DL_READ_BUF);
+    int ret = -1;
+    if (!buf) {
+        ESP_LOGE(TAG, "<BOOK-NET> OOM read buffer");
+        goto cleanup;
+    }
+
+    if (range_start > 0) {
+        char range[40];
+        snprintf(range, sizeof(range), "bytes=%ld-", range_start);
+        esp_http_client_set_header(client, "Range", range);
+    }
+
+    if (esp_http_client_open(client, 0) != ESP_OK) {
+        ESP_LOGW(TAG, "<BOOK-NET> open failed (from=%ld)", range_start);
+        goto cleanup;
+    }
+
+    int64_t clen = esp_http_client_fetch_headers(client);
+    int status = esp_http_client_get_status_code(client);
+    if (status < 200 || status >= 300) {
+        ESP_LOGW(TAG, "<BOOK-NET> http status=%d (from=%ld)", status, range_start);
+        goto cleanup;
+    }
+    /* A resume MUST get 206: a server ignoring Range and sending 200 from the
+       head would misalign against already-downloaded bytes -> fail, give up. */
+    if (range_start > 0 && status != 206) {
+        ESP_LOGW(TAG, "<BOOK-NET> resume expected 206 but got %d, abort", status);
+        goto cleanup;
+    }
+    if (clen <= 0) {   /* no Content-Length (chunked/unknown): fail (lesson #8) */
+        ESP_LOGW(TAG, "<BOOK-NET> no Content-Length (clen=%lld), abort", (long long)clen);
+        goto cleanup;
+    }
+
+    long cur = (range_start > 0) ? range_start : 0;
+    while (1) {
+        if (_b.stop_req) {
+            goto cleanup;
+        }
+        int r = esp_http_client_read(client, buf, BOOK_DL_READ_BUF);
+        if (r < 0) {
+            goto cleanup;   /* read error/timeout */
+        }
+        if (r == 0) {       /* connection ended: complete = clean EOF; else mid-stream drop */
+            ret = esp_http_client_is_complete_data_received(client) ? 0 : -1;
+            goto cleanup;
+        }
+        if (book_http_recv_cb(dctx, (unsigned char *)buf, r, (int)cur, (int)clen) != 0) {
+            goto cleanup;   /* callback asked to abort (wake/stop/burst/stall) */
+        }
+        cur += r;
+    }
+
+cleanup:
+    if (buf) {
+        app_mem_free(buf);
+    }
+    esp_http_client_close(client);
+    esp_http_client_cleanup(client);
+    return ret;
+}
+
+/* Wait until the player reaches want_active (or timeout / abort). Returns whether
+   the wait was cut short by stop_req. */
+static bool book_wait_until(bool want_active, int timeout_ms)
+{
+    int waited = 0;
+    while (waited < timeout_ms && !_b.stop_req) {
+        if (drv_us673_is_playing() == want_active) {
+            return false;
+        }
+        vTaskDelay(pdMS_TO_TICKS(BOOK_POLL_MS));
+        waited += BOOK_POLL_MS;
+    }
+    return _b.stop_req;
+}
+
+static void book_task(void *arg)
+{
+    (void)arg;
+    for (;;) {
+        xSemaphoreTake(_b.start_sem, portMAX_DELAY);
+
+        /* ── cycle-start: atomically pick up one play request inside _b.lock ──
+           start_sem only means "maybe work"; the real test is pending. Inside one
+           lock: (1) only proceed if pending; (2) consume it (pending=false) and
+           clear stop_req/stop_by_wake; (3) pre-set state=WAIT_TTS (not IDLE) so a
+           later on_wake/stop observes "in progress" and correctly sets stop_req;
+           (4) strdup the params so a concurrent set_params can't free them (UAF). */
+        char *url = NULL, *id = NULL, *cid = NULL;
+        bool inc_tts = true, go;
+        long start_off = 0;
+        xSemaphoreTake(_b.lock, portMAX_DELAY);
+        go = _b.pending;
+        if (go) {
+            _b.pending      = false;
+            _b.stop_req     = false;
+            _b.stop_by_wake = false;
+            _b.state        = BOOK_WAIT_TTS;
+            start_off       = _b.start_off;
+            _b.start_off    = 0;
+            _b.dl_pos       = 0;
+            _b.dl_paused    = false;
+            url = book_strdup(_b.url);
+            id  = book_strdup(_b.id);
+            cid = book_strdup(_b.chapter_id);
+            inc_tts = _b.include_tts;
+        }
+        xSemaphoreGive(_b.lock);
+
+        if (!go) {
+            continue;   /* pending cancelled by stop/wake: empty trigger */
+        }
+
+        if (!url || !id || !cid) {
+            app_mem_free(url);
+            app_mem_free(id);
+            app_mem_free(cid);
+            ESP_LOGE(TAG, "<BOOK> cycle start OOM/params, skip");
+            xSemaphoreTake(_b.lock, portMAX_DELAY);
+            _b.state = BOOK_IDLE;
+            xSemaphoreGive(_b.lock);
+            continue;
+        }
+
+        /* Keepalive safety net: re-arm unconditionally at cycle start. The prior
+           cycle's cb may have stopped re-arming after seeing IDLE/stop_req
+           (chapter switch especially), which would leave the new chapter without
+           keepalive -> server timeout. start_once is idempotent + thread-safe. */
+        book_ping_rearm();
+
+        /* 1) Wait for the lead-in TTS / any residual audio to play out on US673
+              before streaming the body (V2 single player can't run in parallel). */
+        if (inc_tts) {
+            book_wait_until(true, BOOK_TTS_WAIT_START_MS);   /* tolerate never-starting */
+        }
+        book_wait_until(false, BOOK_TTS_WAIT_END_MS);        /* wait for it to finish */
+
+        /* ── establish: atomically "re-check abort + commit STREAMING" in the lock
+              — closes the "checked stop_req, then woken before EXIT_WAKE_UP" gap.
+              A sub-us residual window remains between unlock and the first UART
+              write; a wake exactly there mis-sends EXIT_WAKE_UP+set_book and
+              self-heals via the 15s chat timeout (lesson #12). */
+        bool aborted_early;
+        xSemaphoreTake(_b.lock, portMAX_DELAY);
+        aborted_early = _b.stop_req;
+        if (!aborted_early) {
+            _b.state = BOOK_STREAMING;
+        }
+        xSemaphoreGive(_b.lock);
+
+        if (aborted_early) {   /* woken/stopped before the body: channel still TTS/new session, don't touch it */
+            _b.start_ms = book_now_ms();
+            book_send_stop(id, cid, false);
+            goto cycle_end;
+        }
+
+        /* 2) Uplink open event + HTTP stream the body to US673. */
+        _b.start_ms = book_now_ms();
+        /* Stop US673 recording at the source (lesson #6): otherwise it uploads the
+           book's own audio via the mic as "speech" (pollutes ASR + steals WS
+           bandwidth -> WS write timeout drop). hd_block alone is unreliable (TTS
+           tail clears it / ignored full-duplex); it is only a single-turn belt. */
+        drv_us673_uplink_block_begin();
+        drv_us673_mic_stop();
+        drv_us673_set_book(true);   /* mark this round audiobook: underrun warnings apply */
+        ai_outbound_book_play(id, cid);
+        ESP_LOGI(TAG, "<BOOK> streaming: %s", url);
+
+        book_dl_ctx_t dctx = { .pos = start_off, .content_len = -1 };
+        int ret = 0, stall = 0, attempts = 0, drops = 0;
+        int64_t dl_start = book_now_ms();
+        while (!_b.stop_req) {
+            long before = dctx.pos;
+            attempts++;
+            int64_t seg_t0 = book_now_ms();
+            ESP_LOGI(TAG, "<BOOK-NET> GET#%d start from=%ld/%d", attempts, before, dctx.content_len);
+            ret = book_http_download(url, (dctx.pos == 0) ? 0 : dctx.pos, &dctx);
+            int64_t seg_ms = book_now_ms() - seg_t0;
+            long seg_bytes = dctx.pos - before;
+            int seg_kbps = (seg_ms > 0) ? (int)((long long)seg_bytes * 1000 / 1024 / (long long)seg_ms) : 0;
+            ESP_LOGI(TAG, "<BOOK-NET> GET#%d end ret=%d +%ldB in %lldms (%dKB/s) pos=%ld/%d",
+                     attempts, ret, seg_bytes, (long long)seg_ms, seg_kbps, dctx.pos, dctx.content_len);
+            if (ret == 0 || _b.stop_req) {
+                break;   /* segment done / aborted */
+            }
+            if (dctx.content_len > 0 && dctx.pos >= dctx.content_len) {
+                ret = 0;
+                break;
+            }
+            if (_b.dl_paused) {   /* hysteresis pause (not a drop): free the network, wait for LOW then burst */
+                _b.dl_paused = false;
+                ESP_LOGI(TAG, "<BOOK-NET> buffer full, pause DL; idle until low-water %dKB", BOOK_RING_LOW_WATER / 1024);
+                /* No "buffer dropped to LOW" event source; polling is the existing
+                   pattern. Idle no-drain watchdog: buffer not dropping for
+                   BOOK_IDLE_NODRAIN_MS -> warn only, never hard-stop (a legit
+                   prompt/insert can hold the player >15s; lesson #20). */
+                long idle_ref = drv_us673_pending_bytes();
+                int64_t idle_ms = book_now_ms();
+                int64_t last_plog = 0;
+                while (!_b.stop_req && drv_us673_pending_bytes() > BOOK_RING_LOW_WATER) {
+                    long p = drv_us673_pending_bytes();
+                    int64_t now = book_now_ms();
+                    if (p < idle_ref) {
+                        idle_ref = p;
+                        idle_ms = now;
+                    } else if (now - idle_ms >= BOOK_IDLE_NODRAIN_MS) {
+                        ESP_LOGW(TAG, "<BOOK> idle no-drain %dms (buf ~%ldKB held: US673 stalled or prompt busy), keep waiting",
+                                 BOOK_IDLE_NODRAIN_MS, (long)(p / 1024));
+                        idle_ms = now;
+                    }
+                    if (now - last_plog >= BOOK_DL_LOG_MS) {
+                        last_plog = now;
+                        long played = dctx.pos - p;
+                        if (played < 0) {
+                            played = 0;
+                        }
+                        int pp = (dctx.content_len > 0) ? (int)((long long)played * 100 / dctx.content_len) : -1;
+                        ESP_LOGI(TAG, "<BOOK-NET> idle(DL paused) play %d%% (%ldKB) | buf %ldKB -> drain to low %dKB",
+                                 pp, played / 1024, (long)(p / 1024), BOOK_RING_LOW_WATER / 1024);
+                    }
+                    vTaskDelay(pdMS_TO_TICKS(BOOK_POLL_MS));
+                }
+                continue;   /* dropped to LOW (or stop_req): reopen Range burst / let outer wrap up */
+            }
+            if (dctx.pos > before) {
+                stall = 0;
+            } else {
+                stall++;
+            }
+            drops++;
+            if (stall >= BOOK_DL_MAX_STALL) {
+                ESP_LOGW(TAG, "<BOOK> resume stalled at %ld/%d, give up (drops=%d)", dctx.pos, dctx.content_len, drops);
+                break;
+            }
+            ESP_LOGW(TAG, "<BOOK> stream dropped at %ld/%d, resume by Range (drop#%d)", dctx.pos, dctx.content_len, drops);
+            vTaskDelay(pdMS_TO_TICKS(BOOK_DL_RESUME_DELAY_MS));
+        }
+        int64_t dl_ms = book_now_ms() - dl_start;
+        int avg_kbps = (dl_ms > 0) ? (int)((long long)dctx.pos * 1000 / 1024 / (long long)dl_ms) : 0;
+        ESP_LOGI(TAG, "<BOOK-NET> chapter summary: %ld/%dB attempts=%d drops=%d in %lldms avg=%dKB/s ret=%d aborted=%d",
+                 dctx.pos, dctx.content_len, attempts, drops, (long long)dl_ms, avg_kbps, ret, _b.stop_req);
+
+        if (_b.stop_req) {
+            ESP_LOGI(TAG, "<BOOK> aborted (by_wake=%d)", _b.stop_by_wake);
+            /* Distinguish abort source, else a late-returning stream would emit
+               END/reset onto a channel already taken over by a new session:
+                - wake abort: wake handler owns the channel now; NEVER reset/END.
+                - cloud stop: channel still ours; self-clear + END or play jams. */
+            if (!_b.stop_by_wake) {
+                drv_us673_play_reset();
+                drv_us673_play_end();
+                book_send_stop(id, cid, false);
+            }
+            /* Wake abort: do NOT report AUDIO_BOOK_STOP — let the agent decide the
+               next step from the user's speech intent (stop / chat / next). */
+        } else if (ret != 0) {
+            /* Resume retries still failed (real drop / no Range / bad URL): clean
+               hard-stop, do not drain a failed stream — US673 likely underran and
+               restarted its decoder; feeding misaligned residue plays as noise. */
+            ESP_LOGW(TAG, "<BOOK> http download ret=%d, hard-stop US673 (not-finished)", ret);
+            drv_us673_play_reset();
+            drv_us673_play_end();
+            book_send_stop(id, cid, false);
+        } else if (dctx.pos == 0) {
+            /* Zero-byte completion (empty URL / CL:0 / 200 no body): MUST NOT
+               report finished, or the server advances to the next chapter =
+               skip (lesson #11). Never fed data, so play is not CLOUD: no reset/END. */
+            ESP_LOGW(TAG, "<BOOK> zero-byte download (empty/invalid URL), report not-finished");
+            book_send_stop(id, cid, false);
+        } else {
+            /* Natural EOF: mark all data queued and let US673 drain the ring via
+               GET before it emits END. NOT play_end() — that IDLEs immediately
+               and permanently truncates the ring tail buffered at EOF (lesson #2). */
+            ESP_LOGI(TAG, "<BOOK> download EOF, draining US673");
+            drv_us673_reply_all_sent();
+            book_wait_until(false, BOOK_DRAIN_WAIT_MS);
+            if (_b.stop_by_wake) {
+                /* Woken during drain: same as abort, channel taken over, never
+                   report STOP (deep buffer + burst make the drain window long, so
+                   wake lands here easily; must match the abort wake guard). */
+            } else {
+                /* finish is judged on real drain: book_wait_until can't tell drain
+                   from timeout, so query is_playing directly — still playing means
+                   US673 jammed, report finish=false to avoid a server skip. */
+                bool drained = !drv_us673_is_playing();
+                book_send_stop(id, cid, drained && !_b.stop_req);
+            }
+        }
+
+cycle_end:
+        drv_us673_set_book(false);   /* leave book mode: normal cloud-TTS gaps no longer warn underrun */
+        xSemaphoreTake(_b.lock, portMAX_DELAY);
+        _b.state = BOOK_IDLE;         /* settle inside the lock; ping cb sees IDLE next and stops */
+        xSemaphoreGive(_b.lock);
+        app_mem_free(url);
+        app_mem_free(id);
+        app_mem_free(cid);
+    }
+}
+
+/* Re-arm the keepalive (one-shot esp_timer, re-armed after each send). Safe from
+   any context (esp_timer stop/start_once are internally locked); "send then
+   re-arm" keeps the next ping after the previous WS write returns, never stacked. */
+static void book_ping_rearm(void)
+{
+    esp_timer_stop(_b.ping_timer);   /* idempotent: error when not running, ignored */
+    esp_timer_start_once(_b.ping_timer, (uint64_t)BOOK_PING_INTERVAL_MS * 1000);
+}
+
+/* esp_timer callback (runs on the shared esp_timer task): MUST be short and
+   non-blocking — only gives ping_sem; never do the blocking WS write here. */
+static void book_ping_timer_cb(void *arg)
+{
+    (void)arg;
+    if (_b.ping_sem) {
+        xSemaphoreGive(_b.ping_sem);
+    }
+}
+
+/* Keepalive worker: woken by the esp_timer callback, does one uplink ping and
+   refreshes the silence window, then re-arms. Carried on a dedicated task (not
+   the esp_timer callback) because the WS write can block ~6s (lesson #15). */
+static void book_ping_task(void *arg)
+{
+    (void)arg;
+    for (;;) {
+        if (xSemaphoreTake(_b.ping_sem, portMAX_DELAY) != pdTRUE) {
+            continue;
+        }
+        /* Stop conditions: book truly finished (IDLE, no pending) or truly
+           aborted (stop_req, no pending). A chapter switch sets stop_req+pending
+           together — must NOT stop then (>2s gap would let the server close), so
+           only !pending really stops (lesson #4). */
+        if ((_b.state == BOOK_IDLE || _b.stop_req) && !_b.pending) {
+            continue;
+        }
+        esp_err_t pr = ai_outbound_book_ping();
+        if (pr == ESP_OK) {
+            _b.ping_fail = 0;
+            ai_chat_timer_tick();   /* only refresh when the ping really went out (else a dead session is kept alive) */
+        } else if (!ai_reconnect_is_pending() && !ai_ws_client_is_active() &&
+                   ++_b.ping_fail >= BOOK_PING_FAIL_MAX) {
+            /* Repeated WS write failures = session dead: stop the book and stop
+               re-arming. Do NOT self-terminate while the link may still recover
+               (lesson #4): "recovering" spans two phases and needs both signals —
+               ai_reconnect_is_pending() covers the backoff wait, ai_ws_client_is_active()
+               covers the in-flight connect + established window. (A sub-second gap
+               remains in connect_task before the WS client starts — ensure_botid /
+               set_uri — but a reconnect's botid is already in NVS so that is ~0.)
+               Fate ultimately decided by the reconnect path. */
+            ESP_LOGW(TAG, "<BOOK> ping failed x%d, WS session dead -> stop book", _b.ping_fail);
+            _b.stop_req = true;
+            continue;   /* don't re-arm; keepalive stops */
+        }
+        book_ping_rearm();   /* success / transient / reconnecting: fire again in 1s */
+    }
+}
+
+/* Lazy init (resources created on first play). set_params and play are both
+   called from the WS task in order, no concurrency, so this is safe. */
+static int book_lazy_init(void)
+{
+    if (_b.inited) {
+        return 0;
+    }
+    _b.lock      = xSemaphoreCreateMutex();
+    _b.start_sem = xSemaphoreCreateBinary();
+    _b.ping_sem  = xSemaphoreCreateBinary();
+    esp_timer_create_args_t ping_args = { .callback = book_ping_timer_cb, .name = "book_ping" };
+    if (!_b.lock || !_b.start_sem || !_b.ping_sem ||
+        esp_timer_create(&ping_args, &_b.ping_timer) != ESP_OK) {
+        ESP_LOGE(TAG, "<BOOK> lazy init failed");
+        return -1;
+    }
+    /* Book task at prio BOOK(4), below WS_CLIENT(5): its TLS decrypt + feed must
+       not starve the WS ping/pong (lesson #5). The ring + backpressure cover the
+       CPU it yields. Stack in PSRAM. */
+    const app_task_spec_t book_spec = {
+        .name        = "book",
+        .fn          = book_task,
+        .stack_bytes = APP_TASK_STACK_BOOK,
+        .priority    = APP_TASK_PRIO_BOOK,
+        .core_id     = APP_TASK_CORE_ANY,
+        .caps        = MALLOC_CAP_SPIRAM,
+    };
+    if (app_task_create(&book_spec, NULL, &_b.task) != ESP_OK || !_b.task) {
+        ESP_LOGE(TAG, "<BOOK> create task failed");
+        return -1;
+    }
+    /* Keepalive worker carries the blocking WS write. Prio BOOK_PING(5), above the
+       downloader(4), so the ping is not starved by the pull. */
+    const app_task_spec_t ping_spec = {
+        .name        = "book_ping",
+        .fn          = book_ping_task,
+        .stack_bytes = APP_TASK_STACK_BOOK_PING,
+        .priority    = APP_TASK_PRIO_BOOK_PING,
+        .core_id     = APP_TASK_CORE_ANY,
+        .caps        = MALLOC_CAP_SPIRAM,
+    };
+    if (app_task_create(&ping_spec, NULL, NULL) != ESP_OK) {
+        ESP_LOGE(TAG, "<BOOK> create ping task failed");
+        return -1;
+    }
+    _b.inited = true;
+    return 0;
+}
+
+/* ---- Public interface ---- */
+
+esp_err_t ai_book_set_params(const char *id, const char *chapter_id,
+                             const char *audio_url, bool include_tts)
+{
+    if (!id || !chapter_id || !audio_url) {
+        ESP_LOGE(TAG, "set_params: id/chapter_id/audio_url required");
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (book_lazy_init() != 0) {
+        return ESP_FAIL;
+    }
+
+    xSemaphoreTake(_b.lock, portMAX_DELAY);
+    app_mem_free(_b.id);
+    app_mem_free(_b.chapter_id);
+    app_mem_free(_b.url);
+    _b.id          = book_strdup(id);
+    _b.chapter_id  = book_strdup(chapter_id);
+    _b.url         = book_strdup(audio_url);
+    _b.include_tts = include_tts;
+    xSemaphoreGive(_b.lock);
+    return ESP_OK;
+}
+
+/* Clear the resume context (a new book / explicit stop supersedes it). Must be
+   called inside _b.lock. */
+static void book_resume_ctx_clear_locked(void)
+{
+    if (!_b.resume_pending && !_b.resume_url && !_b.resume_id && !_b.resume_cid) {
+        return;
+    }
+    app_mem_free(_b.resume_url);
+    app_mem_free(_b.resume_id);
+    app_mem_free(_b.resume_cid);
+    _b.resume_url = _b.resume_id = _b.resume_cid = NULL;
+    _b.resume_pending = false;
+}
+
+esp_err_t ai_book_play(void)
+{
+    if (book_lazy_init() != 0) {
+        return ESP_FAIL;
+    }
+    xSemaphoreTake(_b.lock, portMAX_DELAY);
+    if (_b.pending) {   /* fast chapter switch: the later one supersedes */
+        ESP_LOGW(TAG, "<BOOK> new play supersedes a not-yet-started chapter");
+    }
+    book_resume_ctx_clear_locked();   /* explicit new chapter -> void any pending resume */
+    _b.pending = true;
+    if (_b.state != BOOK_IDLE) {   /* still playing the previous chapter: ask it to wrap up */
+        _b.stop_req = true;
+    }
+    xSemaphoreGive(_b.lock);
+
+    _b.ping_fail = 0;
+    book_ping_rearm();
+    xSemaphoreGive(_b.start_sem);
+    return ESP_OK;
+}
+
+esp_err_t ai_book_stop(void)
+{
+    if (!_b.inited) {
+        return ESP_OK;
+    }
+    xSemaphoreTake(_b.lock, portMAX_DELAY);
+    _b.pending = false;   /* cancel a not-yet-started chapter: "PLAY(B) then STOP still plays B" */
+    book_resume_ctx_clear_locked();   /* explicit stop -> void any pending resume */
+    if (_b.state != BOOK_IDLE) {
+        /* Do NOT touch stop_by_wake: it is the "channel taken over by wake" latch,
+           cleared only by book_task at cycle start. Writing false here would erase
+           an earlier wake source -> abort would reset+END a channel already taken
+           by a new session, truncating the reply (lesson #1). */
+        _b.stop_req = true;
+    }
+    xSemaphoreGive(_b.lock);
+    return ESP_OK;
+}
+
+void ai_book_on_wake(void)
+{
+    if (!_b.inited) {
+        return;
+    }
+    xSemaphoreTake(_b.lock, portMAX_DELAY);
+    _b.pending = false;   /* cancel a not-yet-started chapter: channel goes to the new session */
+    if (_b.state != BOOK_IDLE) {
+        /* Set stop_by_wake BEFORE stop_req so any observer that sees stop_req also
+           sees stop_by_wake -> the abort branch never resets/ENDs a taken channel. */
+        _b.stop_by_wake = true;
+        _b.stop_req     = true;
+        /* Snapshot the resume context for a post-dialog resume. Breakpoint = the
+           real playout position, computed now as dl_pos - pending (lesson #19):
+           after EOF recv_cb has stopped and US673 is still draining, so only a
+           live compute is accurate. MUST run before the ring is reset. */
+        app_mem_free(_b.resume_url);
+        app_mem_free(_b.resume_id);
+        app_mem_free(_b.resume_cid);
+        _b.resume_url = book_strdup(_b.url);
+        _b.resume_id  = book_strdup(_b.id);
+        _b.resume_cid = book_strdup(_b.chapter_id);
+        long pp = _b.dl_pos - drv_us673_pending_bytes();
+        _b.resume_off = (pp > 0) ? pp : 0;
+        _b.resume_pending = (_b.resume_url && _b.resume_id && _b.resume_cid);
+    }
+    xSemaphoreGive(_b.lock);
+}
+
+esp_err_t ai_book_resume(void)
+{
+    if (!_b.inited) {
+        return ESP_OK;
+    }
+    long off = 0;
+    int trig = 0;
+    xSemaphoreTake(_b.lock, portMAX_DELAY);
+    if (_b.resume_pending && _b.resume_url && _b.resume_id && _b.resume_cid) {
+        app_mem_free(_b.url);
+        app_mem_free(_b.id);
+        app_mem_free(_b.chapter_id);
+        _b.url = _b.resume_url;   /* hand over ownership, no re-copy */
+        _b.id = _b.resume_id;
+        _b.chapter_id = _b.resume_cid;
+        _b.resume_url = _b.resume_id = _b.resume_cid = NULL;
+        _b.start_off   = _b.resume_off;   /* cycle-start uses this -> first GET Range-resumes from the breakpoint */
+        _b.include_tts = false;           /* local resume has no server lead-in TTS */
+        _b.pending     = true;
+        if (_b.state != BOOK_IDLE) {
+            _b.stop_req = true;   /* belt: usually already IDLE after a wake */
+        }
+        _b.resume_pending = false;
+        off = _b.start_off;
+        trig = 1;
+    }
+    xSemaphoreGive(_b.lock);
+    if (trig) {
+        _b.ping_fail = 0;
+        book_ping_rearm();
+        xSemaphoreGive(_b.start_sem);
+        ESP_LOGI(TAG, "<BOOK> resume from off=%ld", off);
+    }
+    return ESP_OK;
+}

@@ -1,0 +1,12 @@
+idf_component_register(
+    SRCS
+        "src/svc_ble.c"
+    INCLUDE_DIRS
+        "include"
+    REQUIRES
+        app_core
+        nimble_app
+        svc_dev_info
+        drv_us673
+        esp_hw_support
+)

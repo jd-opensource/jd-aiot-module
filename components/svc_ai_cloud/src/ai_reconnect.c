@@ -102,6 +102,11 @@ void ai_reconnect_suppress(bool suppress)
     }
 }
 
+bool ai_reconnect_is_pending(void)
+{
+    return s_backoff_timer != NULL && esp_timer_is_active(s_backoff_timer);
+}
+
 esp_err_t ai_reconnect_init(void)
 {
     const esp_timer_create_args_t args = {

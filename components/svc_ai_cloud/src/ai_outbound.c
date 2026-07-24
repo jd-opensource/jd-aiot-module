@@ -16,6 +16,7 @@
 #include "esp_random.h"
 
 #include "app_mem.h"
+#include "joyinside_time.h"   /* joyinside_timestamp_ms_str: AUDIO_BOOK events require the "t" field */
 #include "ai_ws_client.h"
 
 static const char *TAG = "ai_outbound";
@@ -23,9 +24,11 @@ static const char *TAG = "ai_outbound";
 #define AI_OUTBOUND_JSON_MAX   (4 * 1024)
 #define AI_OUTBOUND_MID_LEN    32          /* 16 random bytes -> 32 hex chars */
 
-/* Written once per session_begin (event-pump/wake task), read by send_interrupt;
-   the wake orchestrator calls begin XOR interrupt per wake, so no concurrent
-   write (contract). */
+/* Written once per session_begin (event-pump/wake task); read by send_interrupt
+   and by the book keepalive worker (ai_book's book_ping_task) via
+   ai_outbound_book_ping. mid_generate always writes all 32 chars + NUL, so a
+   concurrent book_ping read during a mid rotation can at worst see a spliced
+   mid (one rejected ping, self-healing) — never an out-of-bounds read. */
 static char s_mid[AI_OUTBOUND_MID_LEN + 1];
 
 static void mid_generate(void)
@@ -100,4 +103,80 @@ esp_err_t ai_outbound_send_interrupt(void)
         ESP_LOGW(TAG, "CLIENT_INTERRUPT send failed: %s", esp_err_to_name(err));
     }
     return err;
+}
+
+/* ── Audiobook up-link events (AUDIO_BOOK) ─────────────────────────────────── */
+
+esp_err_t ai_outbound_book_play(const char *book_id, const char *chapter_id)
+{
+    if (!book_id || !chapter_id) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (s_mid[0] == '\0') {
+        ESP_LOGW(TAG, "book_play with no session mid, drop");
+        return ESP_ERR_INVALID_STATE;
+    }
+    char ts[32] = {0};
+    joyinside_timestamp_ms_str(ts);
+    char json[320];
+    int len = snprintf(json, sizeof(json),
+        "{\"mid\":\"%s\",\"t\":\"%s\",\"contentType\":\"AUDIO_BOOK\","
+            "\"content\":{\"eventType\":\"AUDIO_BOOK_PLAY\","
+            "\"eventData\":{\"bookId\":\"%s\",\"chapterId\":\"%s\"}}}",
+        s_mid, ts, book_id, chapter_id);
+    if (len <= 0 || len >= (int)sizeof(json)) {
+        ESP_LOGE(TAG, "book_play json truncated (len=%d)", len);
+        return ESP_FAIL;
+    }
+    esp_err_t err = ai_ws_client_send_text(json, len);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "AUDIO_BOOK_PLAY send failed: %s", esp_err_to_name(err));
+    }
+    return err;
+}
+
+esp_err_t ai_outbound_book_stop(const char *book_id, const char *chapter_id, int progress, bool finish)
+{
+    if (!book_id || !chapter_id) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (s_mid[0] == '\0') {
+        ESP_LOGW(TAG, "book_stop with no session mid, drop");
+        return ESP_ERR_INVALID_STATE;
+    }
+    char ts[32] = {0};
+    joyinside_timestamp_ms_str(ts);
+    char json[360];
+    int len = snprintf(json, sizeof(json),
+        "{\"mid\":\"%s\",\"t\":\"%s\",\"contentType\":\"AUDIO_BOOK\","
+            "\"content\":{\"eventType\":\"AUDIO_BOOK_STOP\","
+            "\"eventData\":{\"bookId\":\"%s\",\"chapterId\":\"%s\",\"progress\":%d,\"finish\":%s}}}",
+        s_mid, ts, book_id, chapter_id, progress, finish ? "true" : "false");
+    if (len <= 0 || len >= (int)sizeof(json)) {
+        ESP_LOGE(TAG, "book_stop json truncated (len=%d)", len);
+        return ESP_FAIL;
+    }
+    esp_err_t err = ai_ws_client_send_text(json, len);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "AUDIO_BOOK_STOP send failed: %s", esp_err_to_name(err));
+    }
+    return err;
+}
+
+esp_err_t ai_outbound_book_ping(void)
+{
+    if (s_mid[0] == '\0') {
+        return ESP_ERR_INVALID_STATE;
+    }
+    char ts[32] = {0};
+    joyinside_timestamp_ms_str(ts);
+    char json[128];
+    int len = snprintf(json, sizeof(json),
+        "{\"mid\":\"%s\",\"t\":\"%s\",\"contentType\":\"AUDIO_BOOK\","
+            "\"content\":{\"eventType\":\"AUDIO_BOOK_PING\",\"eventData\":{}}}",
+        s_mid, ts);
+    if (len <= 0 || len >= (int)sizeof(json)) {
+        return ESP_FAIL;
+    }
+    return ai_ws_client_send_text(json, len);
 }

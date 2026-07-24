@@ -17,6 +17,8 @@
 
 #pragma once
 
+#include <stdbool.h>
+
 #include "esp_err.h"
 
 #ifdef __cplusplus
@@ -53,6 +55,40 @@ esp_err_t ai_outbound_session_begin(void);
  *       - ESP_FAIL               Send failed
  */
 esp_err_t ai_outbound_send_interrupt(void);
+
+/* ── Audiobook (AUDIO_BOOK) up-link events ────────────────────────────────────
+ * Sent by ai_book on the current session mid. Each carries the protocol-required
+ * epoch-ms timestamp "t". Return ESP_ERR_INVALID_STATE if no session mid has been
+ * minted yet (no active dialog). */
+
+/**
+ * @brief  Report chapter playback started (AUDIO_BOOK_PLAY)
+ *
+ * @param[in]  book_id     bookId
+ * @param[in]  chapter_id  chapterId
+ *
+ * @return ESP_OK on success, else a send/format/state error code
+ */
+esp_err_t ai_outbound_book_play(const char *book_id, const char *chapter_id);
+
+/**
+ * @brief  Report chapter playback stopped (AUDIO_BOOK_STOP)
+ *
+ * @param[in]  book_id     bookId
+ * @param[in]  chapter_id  chapterId
+ * @param[in]  progress    seconds played
+ * @param[in]  finish      true if the chapter finished naturally (server may advance)
+ *
+ * @return ESP_OK on success, else a send/format/state error code
+ */
+esp_err_t ai_outbound_book_stop(const char *book_id, const char *chapter_id, int progress, bool finish);
+
+/**
+ * @brief  Send one audiobook keepalive (AUDIO_BOOK_PING)
+ *
+ * @return ESP_OK on success, else a send/format/state error code
+ */
+esp_err_t ai_outbound_book_ping(void);
 
 #ifdef __cplusplus
 }

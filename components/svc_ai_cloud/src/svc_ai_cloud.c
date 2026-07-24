@@ -16,6 +16,7 @@
 #include "ai_chat_timer.h"
 #include "ai_reconnect.h"
 #include "drv_us673.h"
+#include "ai_book.h"
 
 static const char *TAG = "svc_ai_cloud";
 
@@ -96,6 +97,12 @@ static void on_wakeup(int event_id, void *ctx)
 {
     (void)event_id;
     (void)ctx;
+
+    /* Book barge-in FIRST, before any player reset: ai_book_on_wake snapshots the
+       resume breakpoint as dl_pos - pending_bytes, and play_reset below clears the
+       ring (pending -> 0). Reading it after the reset would lose the backlog and
+       resume from the wrong offset (lesson #19). No-op if no book is playing. */
+    ai_book_on_wake();
 
     /* 1:1 with wake_up_process: clear uplink, clear the player ring/ownership,
        release the half-duplex uplink block. reset_owner bumps the ownership

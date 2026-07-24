@@ -24,6 +24,7 @@
 #include "ai_chat_timer.h"   /* frozen contract (WO-03): ai_chat_timer_tick() */
 #include "ai_outbound.h"     /* frozen contract (WO-03): CLIENT_INTERRUPT (wake-word dedup) */
 #include "drv_us673.h"       /* frozen contract (WO-01): play channel + DRV_US673_FEED_MAX_LEN */
+#include "ai_book.h"         /* B4: AUDIO_BOOK down-link routing + resume */
 
 static const char *TAG = "ai_session";
 
@@ -193,8 +194,10 @@ static void e_tts_complete_func(cJSON *eventData_obj)
 static void e_complete_func(cJSON *eventData_obj)
 {
     (void)eventData_obj;
-    /* Dialog round finished. Audiobook barge-in resume is B4. */
-    /* TODO(B4): audio_book_resume() — resume from the wake-interrupted chapter. */
+    /* Dialog round finished. If a book was wake-interrupted earlier this round,
+       resume it from the breakpoint (no-op otherwise). Runs on the WS task, same
+       context as ai_book set_params/play, so no extra synchronisation. */
+    ai_book_resume();
 }
 
 static void e_interrupted_func(cJSON *eventData_obj)
@@ -365,10 +368,84 @@ static void d_pong_func(cJSON *content)
     (void)content;
 }
 
+/* ── AUDIO_BOOK sub-event handlers (content.eventType under contentType=AUDIO_BOOK) ── */
+
+#define ET_B_PLAY   "AUDIO_BOOK_PLAY"
+#define ET_B_STOP   "AUDIO_BOOK_STOP"
+#define ET_B_PANG   "AUDIO_BOOK_PANG"   /* server keepalive ack (not PONG) */
+
+static void b_play_func(cJSON *eventData_obj)
+{
+    if (!eventData_obj) {
+        ESP_LOGE(TAG, "book play without eventData, drop.");
+        return;
+    }
+    /* Required: bookId / chapterId / audioURL. Missing any -> drop. */
+    cJSON *id_obj         = cJSON_GetObjectItem(eventData_obj, "bookId");
+    cJSON *chapter_id_obj = cJSON_GetObjectItem(eventData_obj, "chapterId");
+    cJSON *audio_url_obj  = cJSON_GetObjectItem(eventData_obj, "audioURL");
+    if (!cJSON_IsString(id_obj) || !id_obj->valuestring ||
+        !cJSON_IsString(chapter_id_obj) || !chapter_id_obj->valuestring ||
+        !cJSON_IsString(audio_url_obj) || !audio_url_obj->valuestring) {
+        ESP_LOGE(TAG, "book play: bookId/chapterId/audioURL missing, drop.");
+        return;
+    }
+    cJSON *tts_obj = cJSON_GetObjectItem(eventData_obj, "includeTTS");
+    bool include_tts = cJSON_IsBool(tts_obj) ? cJSON_IsTrue(tts_obj) : true;
+
+    cJSON *name_obj  = cJSON_GetObjectItem(eventData_obj, "bookName");
+    cJSON *cname_obj = cJSON_GetObjectItem(eventData_obj, "chapterName");
+    ESP_LOGI(TAG, "book play: %s(%s) chapter=%s(%s) includeTTS=%d",
+             cJSON_IsString(name_obj) ? name_obj->valuestring : "?", id_obj->valuestring,
+             cJSON_IsString(cname_obj) ? cname_obj->valuestring : "?", chapter_id_obj->valuestring,
+             include_tts);
+
+    if (ai_book_set_params(id_obj->valuestring, chapter_id_obj->valuestring,
+                           audio_url_obj->valuestring, include_tts) == ESP_OK) {
+        ai_book_play();
+    }
+}
+
+static void b_stop_func(cJSON *eventData_obj)
+{
+    (void)eventData_obj;
+    ESP_LOGI(TAG, "book stop (from cloud).");
+    ai_book_stop();
+}
+
+static void b_pang_func(cJSON *eventData_obj)
+{
+    (void)eventData_obj;
+    /* Keepalive ack: link alive, nothing to do. */
+}
+
+static const process_table_t book_process_table[] = {
+    {ET_B_PLAY, b_play_func},
+    {ET_B_STOP, b_stop_func},
+    {ET_B_PANG, b_pang_func},
+};
+
 static void d_book_func(cJSON *content_obj)
 {
-    (void)content_obj;
-    /* Audiobook down-link (AUDIO_BOOK) is B4. */
+    /* Audiobook down-link (AUDIO_BOOK): dispatch the sub-event to ai_book. Runs on
+       the WS task, same context ai_book expects for set_params/play/stop. */
+    if (!content_obj) {
+        ESP_LOGE(TAG, "AUDIO_BOOK without content obj, drop.");
+        return;
+    }
+    cJSON *type_obj = cJSON_GetObjectItem(content_obj, "eventType");
+    if (!type_obj || !cJSON_IsString(type_obj) || type_obj->valuestring == NULL) {
+        ESP_LOGD(TAG, "AUDIO_BOOK without eventType, drop.");
+        return;
+    }
+    cJSON *event_data = cJSON_GetObjectItem(content_obj, "eventData");
+    for (int i = 0; i < sizeof(book_process_table) / sizeof(process_table_t); i++) {
+        if ((strlen(book_process_table[i].name) == strlen(type_obj->valuestring)) &&
+            (strncmp(type_obj->valuestring, book_process_table[i].name, strlen(book_process_table[i].name)) == 0)) {
+            book_process_table[i].func(event_data);
+            break;
+        }
+    }
 }
 
 static const process_table_t content_process_table[] = {

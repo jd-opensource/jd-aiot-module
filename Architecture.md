@@ -13,13 +13,13 @@ main/app_main.c        上电 + 注册服务 + 运行
       |
 app_system             系统状态机 + 启动编排(本身是一个 service)
       |
-services               svc_dev_info · svc_wifi · svc_at_uart · svc_audio
+services               svc_dev_info · svc_wifi · svc_ble · svc_at_uart · svc_audio · svc_ai_cloud · svc_iot_cloud
       |
 app_core (框架)         app_event · app_service · app_task · app_mem · app_err · app_runtime
       |
 drivers                drv_us673 (CIAS/UART2) · drv_at_uart (AT 控制面/UART1)
       |
-components (复用)       joyinside_util (kv/timer/mutex/time/err) · joyinside_log · wifi_manager · uthash
+components (复用)       joyinside_util · joyinside_log · wifi_manager · uthash · nimble_app (BLE 栈 + 京东 GATT-over-TLS)
       |
 ESP-IDF
 ```
@@ -43,17 +43,20 @@ ESP-IDF
 ## 驱动
 
 ### drv_us673 —— US673 语音协处理芯片(CIAS over UART2,1 Mbps)
-旧 `cias_uart_codec.c` 的**忠实移植**:单写者 TX 队列、两侧 bound-check 的帧解析、统一播放状态机(提示音 / 云 TTS / 有声书仲裁)、2MB PSRAM 播放 ring + US673 GET 拉取模型、提示音播放、半双工上行门、drain 看门狗、US673 电源(IO9)。跨域耦合已去除:会话判定(是否在对话?全双工?麦是否开?)与通知(唤醒、上行就绪、答复播完)由拥有者经 `drv_us673_config_t` 回调注入。**本轮未移植**(留后续):factory 放音、US673 LOTA 桥接、OTA 帧转发、record 上行消费端。
+旧 `cias_uart_codec.c` 的**忠实移植**:单写者 TX 队列、两侧 bound-check 的帧解析、统一播放状态机(提示音 / 云 TTS / 有声书仲裁)、2MB PSRAM 播放 ring + US673 GET 拉取模型、提示音播放、半双工上行门、drain 看门狗、US673 电源(IO9)。跨域耦合已去除:会话判定(是否在对话?全双工?麦是否开?)与通知(唤醒、上行就绪、答复播完)由拥有者经 `drv_us673_config_t` 回调注入。云 TTS 生产者路径、record 上行消费端已随云对话线(B2b/B3)接入。**仍未移植**(留后续):factory 放音、US673 LOTA 桥接、OTA 帧转发。
 
 ### drv_at_uart —— 模组/MCU 控制通道(AT 帧 over UART1,115200)
-旧 `uart_handler.c` 传输层的**忠实移植**:"AT" 分帧、带重同步的环形缓冲重组、请求-应答匹配、带应答等待的 TX 任务。命令语义经 `async_cb` 注入(依赖倒置)。**修复了旧代码 lost-notify-handle 的 bug**(句柄从 `app_task_create` 取回保存)。**未移植**:XMODEM 传输、USB-Serial-JTAG 命令镜像、完整 `protocol.c` 命令表 + IoT spec。
+旧 `uart_handler.c` 传输层的**忠实移植**:"AT" 分帧、带重同步的环形缓冲重组、请求-应答匹配、带应答等待的 TX 任务。命令语义经 `async_cb` 注入(依赖倒置)。**修复了旧代码 lost-notify-handle 的 bug**(句柄从 `app_task_create` 取回保存)。USB-Serial-JTAG 命令镜像、本地 AT 命令表(MAC/时间/版本/PID/音量/复位)已移植。**仍未移植**:XMODEM 传输、IoT spec 物模型、Factory/US673 透传命令。
 
 ## 服务
 
 - svc_dev_info —— NVS 身份 + 配网校验;`INFO_CHECK` 时投递启动分支(`WIFI_CONNECT_START` / `BLE_START` / 等待)。
 - svc_wifi —— 封装 `wifi_manager`(已解耦:用 `wifi_manager_set_event_cb` 取代其内部 event-post);`WIFI_CONNECT_START` 时连接,拿到 IP 投递 `NET_READY`。
-- svc_at_uart —— 拥有 `drv_at_uart`;打日志(未来命令表的分发接缝)。
+- svc_ble —— BLE 配网;`BLE_START` 时起 nimble_app 广播为 `JD.IoT.<mac>`,配网回调存 Wi-Fi 凭据到 KV(svc_wifi 随后读)→ `BLE_STOP` + `INFO_CHECK` 重查闭环。nimble_app 组件(含京东 GATT-over-TLS 握手)按原样搬。
+- svc_at_uart —— 拥有 `drv_at_uart`;`async_cb` 接本地 AT 命令表(at_commands)分发;USB-JTAG 镜像让 PC 可直连发命令。
 - svc_audio —— 拥有 `drv_us673`;唤醒转成 `APP_EVT_WAKEUP`,spine 事件时放提示音。
+- svc_ai_cloud —— 云对话线(B1-B3);鉴权(getToken/register 拿 botid)→ WS+TLS 握手 → 会话状态机(TTS 下行 / opus 上下行 / 唤醒 barge-in / 心跳 / 重连)。消费 drv_us673 的云 TTS + record 上行路径。
+- svc_iot_cloud —— xiot 物模型控制(骨架,B5 待做)。
 
 ## 启动主干
 
@@ -61,17 +64,20 @@ ESP-IDF
 app_main: 上电 5V(IO8) -> app_runtime_init(kv, event, timer)
         -> 注册服务 -> app_runtime_run(init_all, start_all, 事件循环)
 app_system.start 投递 INFO_CHECK
-  svc_dev_info -> WIFI_CONNECT_START -> svc_wifi 连接;svc_audio 放提示音
-  svc_wifi 拿到 IP -> NET_READY -> app_system -> CLOUD_CONNECT(云:后续轮次)
+  svc_dev_info 校验身份/配网:
+    缺 WiFi 配置 -> BLE_START -> svc_ble 起 nimble 配网;成功存 KV -> BLE_STOP -> INFO_CHECK(重查)
+    已配网       -> WIFI_CONNECT_START -> svc_wifi 连接;svc_audio 放提示音
+  svc_wifi 拿到 IP -> NET_READY -> app_system -> CLOUD_CONNECT
+    -> svc_ai_cloud 鉴权 -> WS 握手 -> 会话状态机(TTS 下行 / opus 上行 / 唤醒 barge-in)
 ```
 
 ## 现状
 
-已实现且编译绿(`idf.py build` -> `Project build complete.`,`-Wall -Werror` 净):app_core、app_system、svc_dev_info、svc_wifi、svc_at_uart、svc_audio、drv_us673(提示音路径 + 仲裁)、drv_at_uart(传输)。
+已实现且编译绿(`idf.py build` -> `Project build complete.`):app_core、app_system、svc_dev_info、svc_wifi、**svc_ble**(BLE 配网:nimble_app 按原样搬 + 京东 GATT-over-TLS)、svc_at_uart(传输 + USB-JTAG 镜像 + 本地 AT 命令表)、svc_audio、**svc_ai_cloud**(云对话线 B1-B3:鉴权 → WS → 会话状态机/TTS 下行/opus 上下行/唤醒 barge-in)、svc_iot_cloud(骨架)、drv_us673(提示音 + 仲裁 + 云 TTS + record 上行)、drv_at_uart。
 
-留后续轮次:云层(AI 对话 WS + IoT/xiot 控制 + 鉴权)、有声书、OTA、BLE 配网、record 上行音频管道、AT 命令表(protocol.c)+ IoT spec、factory 放音、US673 LOTA。
+**留后续**:B4 有声书(`joyinside_book.c`,下一步)、B5 xiot 物模型、OTA(`cias_ota`)、factory 放音、US673 LOTA、AT 的 IoT spec / Factory 命令。
 
-未上板验证(本会话无板);验证终点为编译绿 + 评审。行为验证待上板。
+**真板已到位**(此前"无板"已过时):启动 / 服务注册 / WiFi / AT 命令链 / WS 连接已真板验证;云对话全流程 + BLE 配网 + 有声书的真板实测,用户要求 B4 打通后统一上板做。会话内验证终点 = `idf.py build` 绿 + 独立评审。
 
 ## 构建
 

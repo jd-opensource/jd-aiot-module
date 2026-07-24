@@ -47,6 +47,18 @@ esp_err_t ai_reconnect_init(void);
  */
 void ai_reconnect_suppress(bool suppress);
 
+/**
+ * @brief  Whether a reconnect is currently scheduled (backoff pending)
+ *
+ * @note   True while the backoff timer is armed, i.e. the link is down and a
+ *         reconnect attempt is waiting to fire. Used by ai_book's keepalive to
+ *         hold off declaring the session dead while a reconnect may still bring
+ *         it back (faithful to the reference joyinside_reconnecting guard).
+ *
+ * @return true if a reconnect is pending, false otherwise
+ */
+bool ai_reconnect_is_pending(void);
+
 #ifdef __cplusplus
 }
 #endif

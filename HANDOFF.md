@@ -27,11 +27,35 @@
 - **驱动只依赖 `app_core`**,不依赖服务/其它域——跨域行为用回调 config 注入(见 `drv_us673_config_t` / `drv_at_uart` 的 `async_cb` 范式)。
 - 新域 = 一个 service(`init/start/stop/deinit`),在 `main/app_main.c` 注册。
 
-## 当前状态:云对话线做到 B3(编译绿),活口在 B4 有声书;测试后置
+## 当前状态:云对话线做到 B4 有声书 + BLE 配网线(编译绿),整对话流程真板实测待做
 
-> **新会话看这里**:B1 鉴权 → B2 WS 连接主体(真板验证过)→ B2b 会话状态机/TTS下行/心跳/重连 → **B3 opus 上下行 + 唤醒开麦编排 + barge-in 代际闩锁**(编译绿、真板未测)**都已落地在工作区(未 commit)**。**下一步 = B4 有声书**(joyinside_book.c:拉流/断点续传/水位节流/切章看门狗,详见文末 roadmap)。**测试策略:用户要求等整个对话全流程打通后再统一上板测**(B2/B2b/B3 的真板验收项都后置)。工作区改动跨窗口由 git 保留,重开窗口安全。
+> **新会话看这里**:B1 鉴权 → B2 WS 连接主体(真板验证过)→ B2b 会话状态机/TTS下行/心跳/重连 → **B3 opus 上下行 + 唤醒开麦编排 + barge-in 代际闩锁** → **B4 有声书(拉流/断点续传/双水位节流/切章看门狗/唤醒续播断点/心跳)**(均编译绿、真板未测)。**下一步 = B5 xiot 物模型 + OTA/资源/定时器**,或用户择机安排整对话全流程真板实测。**测试策略:用户要求等整个对话全流程打通后再统一上板测**(B2/B2b/B3/B4/BLE 的真板验收项都后置)。工作区改动跨窗口由 git 保留,重开窗口安全。
 
 git `master` 首个基线提交 **`28932ac`**(基线之后的改动**尚未 commit**,在工作区)。**真板已到位并验证**(此前文档写的"无板"已过时):启动→7 服务注册→US673 ready→WiFi+DHCP→状态机走到 `CLOUD_NOT_CONNECTED` 全部正常;**AT 命令链 + B2 WS 连接主体已真板端到端验证**(AT 0x0101 READ_MAC round-trip 正确;WS 连上 JD 云、证书验证、事件上报、重启后重连)。USB-JTAG 镜像 install **成功**,不用接 UART1 串口板。
+
+## BLE 配网线(2026-07-24 完成,编译绿,真板待实测)—— 放弃 workflow,主对话手工实现 + dev-critic 独立评审
+
+> **工作方式变更(用户拍板)**:dev-cell workflow 判定太低效(resume 失败/编排开销大),**M/L 档改为主对话直接上手改 + 末尾单独启一个 AI 评审 agent**兜底。见 memory `dev-workflow-preference`。本次 BLE 即按此走。
+
+- **搬入 `components/nimble_app/`**(按原样,含京东私有 GATT-over-TLS 握手 gatt_tls/{hkdf_sha256,jd_gatt_tls,lower_tls,upper_tls}),**排除死代码 `ble_message.{c,h}`**(不在旧 CMake SRCS + ble_gatt_tls.c 零引用;那个 `ble_message.c:134` malloc 堆溢出随之不带入,不必再修)。唯一改动:nimble_app.c 原调旧 main.c 的 `print_mem` → 换成组件内 static 堆打印桩(消除对旧上帝文件的隐藏依赖)。sdkconfig BT/NimBLE 已全开、未动。
+- **新建 `components/svc_ble/`**(clean-room):`svc_ble_init` 订阅 `APP_EVT_BLE_START`(esp_read_mac + dev_info_get 取 did/pid/model_id → nimble_app_start,设备名 `JD.IoT.<mac>`)+ `APP_EVT_BLE_STOP`(nimble_app_stop)。配网回调 `on_ble_config` 存 KV_SSID/KV_PSK/KV_CONFIG_REQUEST_URL(顺序 ssid→psk→url,url 幂等最后写、失败不回滚)+ settimeofday + `config_connecting.mp3` 提示音 + **先 post BLE_STOP 再 INFO_CHECK** 闭环(svc_wifi 随后 dev_info_get(KV_SSID) 无缝接上)。app_main 注册 svc_ble_service() + main CMake REQUIRES。
+- **决策**:cert_token 不存(clean-room 鉴权用 accessKeyID/Secret+register 拿 botid,全项目无 cert_token 消费者)。
+- **dev-critic 独立评审 verdict=pass 无 severe**:1 major(on_ble_config 跑在 nimble host 任务深栈同步写 NVS——评审判**当前可接受**,唯一 must-fix 触发=上板测 host 任务栈余量 <1KB,已加注释 + 列 pending,详见 lessons #26)、3 minor 全修(落盘顺序对称/model_id 窄化 clamp+warn/DID 缺失补 ESP_LOGW)。risk(BLE_STOP→INFO_CHECK)评审确认**无竞态**(单派发任务 FIFO + nimble_app_stop 同步阻塞至 teardown,见 lessons #27)。
+- **真板待验**(和 B3/B4 一起上板):手机连 `JD.IoT.<mac>` → 下发 ssid/psk → 存 KV → 停 BLE → 重查 → 连 WiFi 全链路;`uxTaskGetStackHighWaterMark(nimble host task)` 余量(定 on_ble_config 是否需甩 app_task)。
+
+git `master` 基线 `28932ac` 之后的改动(含本次 BLE)**尚未 commit**,在工作区。
+
+## B4 有声书(2026-07-24 完成,编译绿,真板待实测)—— 主对话手工实现 + dev-critic 独立评审 pass
+
+> clean-room 移植 `temp_code/main/joyinside_ai_cloud/joyinside_book.c`。ESP32 经 HTTPS 拉章节 MP3 → 分块喂 US673 单播放通道的 book 生产者路径(`drv_us673_play_feed_book`,与云 TTS 同下游)。**编译门绿**(joyinside.bin 0x12ead0,70% 余量)。
+
+- **新增 `ai_book.{c,h}`(822/99 行)**:一条常驻 book 任务(start 信号量唤醒跑播放周期)+ 私有 esp_timer + 专用 worker 扛 ≤2s `AUDIO_BOOK_PING` 心跳。控制态(state/pending/stop_req/stop_by_wake/resume_*)被 **4 任务**触碰(WS/session 任务 set_params/play/stop/resume、事件泵 on_wake、esp_timer worker ping、book 任务自身),每次迁移在 `_b.lock` 内、热路径 volatile 无锁读。HTTP 用 `esp_http_client`(crt_bundle 校验、要求 Content-Length、续传强制 206 Range)。
+- **下行**(`ai_session.c`):`d_book_func` → `book_process_table`(AUDIO_BOOK_PLAY/STOP/PANG)→ `ai_book_set_params/play/stop`,跑在 WS 任务(ai_book 期望的上下文)。对话轮结束 `e_complete` → `ai_book_resume()`。
+- **上行**(`ai_outbound.{c,h}`):`ai_outbound_book_play/stop/ping`,带协议必需时间戳 `t`(epoch ms)。**用当前对话会话 `s_mid`——与参照源 1:1 保真**(参照源 `_b.msg = _g_joyinside->msg` 就是对话全局会话 msg,ping 注释亦明写"用当前会话 mid";clean-room 让 book 不持 msg 句柄、读 ai_outbound 的 s_mid,barge-in 轮转时一致跟随)。
+- **唤醒 barge-in**(`svc_ai_cloud.c` on_wakeup):`ai_book_on_wake()` 是**首条语句**,严格早于 `drv_us673_play_reset`(lesson #19),断点 `dl_pos - drv_us673_pending_bytes()` 在锁内、ring 清空前现算;被新 play/stop 抢占则 resume no-op。
+- **drv_us673**:导出流式生产者水位单一事实源(`drv_us673_pending_bytes()`),供 book 派生 high-water。
+- **dev-critic 独立对抗评审 verdict=pass 无 severe/major**;3 条 minor **全部核实无需改**:①上行 s_mid 经核参照源确认为 1:1 保真(非分歧);②派发循环有符号 int vs size_t 与既有 content_process_table 同风格(手术式一致);③会话拆卸未 ai_book_stop 兜底,已由 ping_task `!pending && !active` 自终止守卫(s_active 在 `esp_websocket_client_start()` 返回即置真,覆盖 in-flight connect 窗口)+ CDN 独立性覆盖,判非必需。逐条通过核对:4 任务锁序、pending-slot 原子取消/supersede、EOF 走 drain(lesson #2)、零字节不报 finish(lesson #11)、双水位 burst + stall-abort 门控(lesson #20)、prebuffer hold 700ms(lesson #18)、心跳私有 timer+worker 不挂共享链表(lesson #12/#15)。
+- **真板待验**(和 B3/BLE 一起上板):云下发 AUDIO_BOOK_PLAY → 拉流出声;播放中唤醒 barge-in → 断点快照 → 对话轮结束 `ai_book_resume` 从断点续播不带 lead-in TTS;切章 supersede;心跳 ≤2s 不断、失败连续 N 次自终止;停播进度上报。
 
 **已建组件(编译绿、`-Wall -Werror` 净)**:app_core(app_event/app_service/app_task+app_task_prio.h/app_mem/app_err/app_runtime)、app_system、svc_dev_info、svc_wifi、svc_at_uart(+`at_commands` 命令表)、svc_audio、**svc_ai_cloud**(骨架 + ai_auth/ai_crypto/ai_ws_params/http_util)、**svc_iot_cloud**(骨架)、drv_us673、drv_at_uart(+USB-JTAG 命令镜像)、复用件{joyinside_util,joyinside_log,uthash,wifi_manager}。main/app_main.c 注册 7 服务。
 
@@ -71,22 +95,15 @@ git `master` 首个基线提交 **`28932ac`**(基线之后的改动**尚未 comm
 
 ## 未移植 / 下一步 roadmap
 
-**下一步 = B4 有声书**(`joyinside_book.c`,~1000 行,判为 **L 档**:多任务无锁并发控制态 + HTTP 拉流 + 与 CIAS 播放通道深耦合,时序坑最密集的一块)。按研发分诊协议:**先出契约+工单给用户确认再实现**(workflow 卡过,可像 B3 一样主对话手工按契约做)。
+**下一步 = B5 xiot 物模型 + OTA/资源/定时器**(`temp_code/main/xiot_cloud/` cloud.c 656 行 + property_notify + object_model,基于 xcp_client)。B4 有声书**已完成**(2026-07-24,编译绿、dev-critic pass,真板待实测,详见上文"B4 有声书"段)。
 
-**接手第一步(建议顺序)**:
-1. 读参照源 `temp_code/main/joyinside_ai_cloud/joyinside_book.c`(全文)+ 上行事件 `audio_message.c` 的 `audio_message_book_play/stop/ping`(见其 292-367 行)。
-2. **做前必读**知识库 lessons **#2/#3/#9/#10/#11/#12/#18/#19/#20**(有声书全套坑:EOF 用 cias_cloud_tts_done、断点续传、控制态 4 任务无锁并发、pending-slot 锁、零字节不报 finish、切章 GET 看门狗、唤醒续播断点竞态、双水位 burst 节流)——**这些坑代码里读不出来,不读必重踩**。
-3. 盘点 drv_us673 **已就绪**的 book 生产者路径(无需重写,直接消费):`drv_us673_play_feed_book`/`set_book`/`is_book`/`arm_book_followup`/`pending_bytes`,以及 prebuffer(`CIAS_BOOK_PREBUF_BYTES`)+ underrun 重预缓冲 + drain 看门狗都在 `drv_us673.c`。
-4. **下行**:`ai_session.c` 的 `d_book_func`(现为桩)接 `AUDIO_BOOK` 下行(解析 bookId/chapterId/audioURL → 起拉流任务)。**上行**:新模块(仿 ai_outbound)发 `AUDIO_BOOK_PLAY/STOP/PING`,注意协议要求带时间戳 `t`(epoch ms,见 audio_message.c 注释)。
-5. **HTTP 拉流**:参照 book_task 的断点续传循环 + 双水位 burst;clean-room 用 `esp_http_client`(注意 lesson #8 hal_http 三门槛:只认 2xx/须有 Content-Length/URL≤255,若 CDN 用跳转/chunked 需换更完整客户端)。
-6. **book 心跳**:私有 esp_timer + 专用 worker(**别挂共享 timer 链表**,lesson #12;**网络写别放 esp_timer 回调**,lesson #15),失败连续 N 次自终止(lesson #4 防死会话吊住)。
-7. 编译门 `idf.py build` 绿 → dev-critic 评审 → 沉淀 lessons → 更新本文件。
+**B4 有声书接手记录(已完成)**:已按上述 L 档流程走完——参照 `joyinside_book.c` 全文 + `audio_message.c` book 上行,守 lessons #2/#3/#9/#10/#11/#12/#18/#19/#20,消费 drv_us673 已就绪 book 生产者路径(`play_feed_book`/`set_book`/`arm_book_followup`/`pending_bytes` + prebuffer/underrun/drain 看门狗),HTTP 用 `esp_http_client`,心跳私有 esp_timer+worker。编译门绿 → dev-critic pass → 已沉淀 → 见上文"B4 有声书"段。
 
 **其后**:B5 xiot 物模型 + OTA/资源/定时器。
 
 **B3 已完成(编译绿,未 commit,真板待实测)** —— 见"基线之后本轮新增"。B3 真板验收项(打通 B4 后一起测):发话→`SERVER_VOICE_CHAT_UPDATED`→chat_ready 日志→opus 上行;唤醒 barge-in→CLIENT_INTERRUPT+I_here2 不吞首句;单轮 ASR-final 抑制上行至答复播完;会话超时/VOICE_CHAT_EXIT 停录音(mic_stop);断 WiFi 退避重连、重连不抢发 opus;app_system 打印 `State: x -> 5`(CLOUD_CONNECTED)、断开回落 WIFI_READY。
 
-**更后(各驱动/命令的跳过项)**:drv_us673 factory 放音/US673 LOTA 桥接/OTA 帧转发;drv_at_uart XMODEM;AT 命令表的 Factory(0x0Fxx)/IoT spec(0x03xx)/US673 透传(0x0F0B);OTA(`cias_ota.c`)、BLE 配网(`nimble_app`,**注意 `ble_message.c:134` malloc 堆溢出真 bug**)。
+**更后(各驱动/命令的跳过项)**:drv_us673 factory 放音/US673 LOTA 桥接/OTA 帧转发;drv_at_uart XMODEM;AT 命令表的 Factory(0x0Fxx)/IoT spec(0x03xx)/US673 透传(0x0F0B);OTA(`cias_ota.c`)。**BLE 配网已完成**(2026-07-24,见上文"BLE 配网线"段;`nimble_app` 按原样搬、`svc_ble` clean-room 新建)。
 
 ## 移植方法(照此做)
 

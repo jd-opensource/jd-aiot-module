@@ -8,6 +8,7 @@ idf_component_register(
         app_system
         svc_dev_info
         svc_wifi
+        svc_ble
         svc_at_uart
         svc_audio
         svc_ai_cloud

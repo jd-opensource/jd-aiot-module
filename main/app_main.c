@@ -9,6 +9,7 @@
 #include "app_system.h"
 #include "svc_dev_info.h"
 #include "svc_wifi.h"
+#include "svc_ble.h"
 #include "svc_audio.h"
 #include "svc_at_uart.h"
 #include "svc_ai_cloud.h"
@@ -50,6 +51,7 @@ void app_main(void)
     app_service_register(app_system_service());
     app_service_register(svc_dev_info_service());
     app_service_register(svc_wifi_service());
+    app_service_register(svc_ble_service());
     app_service_register(svc_at_uart_service());
     app_service_register(svc_audio_service());
     app_service_register(svc_ai_cloud_service());
