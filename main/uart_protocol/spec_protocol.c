@@ -1418,7 +1418,7 @@ void protocol_invoke_action_rsp_cb(uint8_t *payload, uint16_t payload_len, void 
                 results.action.args[i].val_cnt = 1;
                 if (property_value_set(type, &payload[offset], payload_len - offset, &results.action.args[i].vals[0], &used_len) != 0) {
                     joyinside_log_err("rsp parse value failed at arg %d", i);
-                    results.action.arg_cnt = i + 1;
+                    results.action.arg_cnt = i;
                     break;
                 }
                 offset += used_len;
