@@ -6,4 +6,7 @@ idf_component_register(
     REQUIRES
         app_core
         esp_system
+        svc_dev_info
+        drv_us673
+        drv_at_uart
 )

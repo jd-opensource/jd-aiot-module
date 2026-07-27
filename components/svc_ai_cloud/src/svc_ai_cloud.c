@@ -8,6 +8,7 @@
 #include "app_task.h"
 #include "app_task_prio.h"
 #include "app_system.h"
+#include "svc_at_uart.h"
 #include "ai_auth.h"
 #include "ai_ws_client.h"
 #include "ai_session.h"
@@ -15,19 +16,13 @@
 #include "ai_uplink.h"
 #include "ai_chat_timer.h"
 #include "ai_reconnect.h"
+#include "ai_dialogue.h"
 #include "drv_us673.h"
 #include "ai_book.h"
 
 static const char *TAG = "svc_ai_cloud";
 
 static volatile bool s_connecting;
-
-/* Whether a dialog turn is open on this device. Read/written only on the
-   event-pump task (on_wakeup / on_ai_cloud_connected / on_chat_timeout), so it
-   needs no lock. Distinct from the WS link state and from the session's
-   chat_ready gate: it is the local "user is in a conversation" flag that decides
-   barge-in vs cold session-begin on the next wake. */
-static bool s_in_chat;
 
 static bool wifi_is_ready(void)
 {
@@ -121,15 +116,16 @@ static void on_wakeup(int event_id, void *ctx)
     }
 
     drv_us673_set_chat_active(true);
-    if (s_in_chat) {
+    if (ai_dialogue_is_active()) {
         /* Already in a conversation: tell the agent the user barged in, chirp. */
         ai_outbound_send_interrupt();
         drv_us673_play_prompt("file://v/d/I_here2.mp3");
     } else {
         /* Fresh turn on a hot link: init the session, chirp. (A cold connect
-           still in flight is caught up by on_ai_cloud_connected.) */
+           still in flight is caught up by on_ai_cloud_connected.) The active flag
+           flip also sends WRITE_DIALOGUE_STATUS(START) to the module. */
         ai_outbound_session_begin();
-        s_in_chat = true;
+        ai_dialogue_set_active(true);
         drv_us673_play_prompt("file://v/d/I_comeon.mp3");
     }
     ai_chat_timer_tick();
@@ -144,7 +140,7 @@ static void on_ai_cloud_connected(int event_id, void *ctx)
     /* A fresh link must re-handshake: drop any stale ready gate so the uplink
        task cannot push opus between reconnect and the new SERVER_VOICE_CHAT_UPDATED. */
     ai_session_clear_ready();
-    if (s_in_chat) {
+    if (ai_dialogue_is_active()) {
         ai_outbound_session_begin();
     }
 }
@@ -154,15 +150,11 @@ static void on_ai_cloud_connected(int event_id, void *ctx)
    drained — so it is safe to do blocking WS/CIAS writes here. */
 static void on_chat_timeout(void)
 {
-    /* End the turn: stop honouring uplink (ESP drop + source EXIT_WAKE_UP,
-       lesson #6), tell the cloud, and clear the local player/session state. */
-    drv_us673_set_chat_active(false);
-    drv_us673_mic_stop();
-    ai_session_clear_ready();
-    ai_outbound_send_interrupt();
-    s_in_chat = false;
-    drv_us673_encode_reset();
-    drv_us673_play_reset();
+    /* End the turn through the shared funnel: stop uplink (ESP drop + source
+       EXIT_WAKE_UP, lesson #6), tell the cloud (interrupt), clear the local
+       player/session state, and send WRITE_DIALOGUE_STATUS(OVER). Runs on the
+       chat-timer worker (safe for the interrupt WS send). */
+    ai_dialogue_end_session(true);
     ESP_LOGI(TAG, "AI dialog session timed out; ended");
 }
 
@@ -229,6 +221,10 @@ static esp_err_t svc_ai_cloud_init(void *ctx)
         ESP_LOGE(TAG, "Failed to subscribe APP_EVT_AI_REPLY_FINISHED: %s", esp_err_to_name(err));
         return err;
     }
+
+    /* Route the inbound dialogue/audio-linkage commands (0x0405/0406/0409/040a/
+       040b/040E) here: they act on the dialog session state this service owns. */
+    svc_at_uart_set_dialogue_handler(ai_dialogue_on_at_frame, NULL);
 
     ESP_LOGI(TAG, "Init 'svc_ai_cloud': auth + WebSocket + session/uplink/timer/reconnect wired");
     return ESP_OK;

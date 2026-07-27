@@ -8,4 +8,6 @@ idf_component_register(
         drv_us673
     PRIV_REQUIRES
         svc_dev_info
+        svc_at_uart
+        drv_at_uart
 )

@@ -10,8 +10,8 @@ idf_component_register(
         "src/ai_uplink.c"
         "src/ai_chat_timer.c"
         "src/ai_reconnect.c"
+        "src/ai_dialogue.c"
         "src/ai_book.c"
-        "src/http_util.c"
     INCLUDE_DIRS
         "include"
     PRIV_INCLUDE_DIRS
@@ -21,7 +21,9 @@ idf_component_register(
     PRIV_REQUIRES
         svc_dev_info
         app_system
+        svc_at_uart
         joyinside_util
+        http_util
         json
         mbedtls
         esp_http_client
@@ -29,4 +31,5 @@ idf_component_register(
         esp_websocket_client
         esp_wifi
         drv_us673
+        drv_at_uart
 )

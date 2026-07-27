@@ -56,6 +56,25 @@ esp_err_t ai_outbound_session_begin(void);
  */
 esp_err_t ai_outbound_send_interrupt(void);
 
+/**
+ * @brief  Ask the cloud to speak an arbitrary text (CLIENT_INPUT_TEXT_TO_SPEECH)
+ *
+ * @note   Used by the module's TEXT2SPEECH (0x040E) command. Sends the text on
+ *         the current session mid; the caller is responsible for interrupting any
+ *         in-flight reply first. @p text must be a NUL-terminated UTF-8 string.
+ *         The JSON is built in a transient PSRAM buffer sized to the text.
+ *
+ * @param[in]  text  NUL-terminated text for the cloud to synthesise
+ *
+ * @return
+ *       - ESP_OK                 Frame sent
+ *       - ESP_ERR_INVALID_ARG    text is NULL
+ *       - ESP_ERR_INVALID_STATE  No session mid minted yet
+ *       - ESP_ERR_NO_MEM         JSON buffer allocation failed
+ *       - ESP_FAIL               Send/format failed
+ */
+esp_err_t ai_outbound_text_to_speech(const char *text);
+
 /* ── Audiobook (AUDIO_BOOK) up-link events ────────────────────────────────────
  * Sent by ai_book on the current session mid. Each carries the protocol-required
  * epoch-ms timestamp "t". Return ESP_ERR_INVALID_STATE if no session mid has been

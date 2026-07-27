@@ -19,14 +19,12 @@ static const char *TAG = "svc_ble";
     "https://api.m.jd.com/api?functionId=V1_xiot_getPublicConfig&appid=jdsmart-device-iot"
 
 #define BLE_DID_MAX       64
-#define BLE_NUMSTR_MAX    16
 #define BLE_DEV_NAME_MAX  32
 
 static void on_ble_config(void *usr_data, const char *server_url, const char *cert_token,
                           const char *ssid, const char *psk, const char *timestamp, void *raw_param)
 {
     (void)usr_data;
-    (void)cert_token;
     (void)raw_param;
 
     /* This callback runs on the NimBLE host task (see ble_gatt_tls.c _app_cb),
@@ -63,6 +61,16 @@ static void on_ble_config(void *usr_data, const char *server_url, const char *ce
         ESP_LOGW(TAG, "Config: save config url failed (non-fatal, idempotent)");
     }
 
+    /* Persist the one-shot cert_token (JD cloud hands it over the GATT-TLS link
+       during provisioning). xiot cert activation consumes it once and then
+       deletes it; best-effort here — a failure only defers activation, the
+       Wi-Fi creds already landed, so no rollback. */
+    if (cert_token != NULL) {
+        if (dev_info_set(KV_CERT_TOKEN, cert_token, (int)strlen(cert_token) + 1) != ESP_OK) {
+            ESP_LOGW(TAG, "Config: save cert_token failed (non-fatal, activation deferred)");
+        }
+    }
+
     if (timestamp != NULL) {
         uint64_t ms = strtoull(timestamp, NULL, 10);
         struct timeval tv = {
@@ -94,31 +102,34 @@ static void on_ble_start(int event_id, void *ctx)
         return;
     }
 
-    char did[BLE_DID_MAX] = {0};
-    char num[BLE_NUMSTR_MAX] = {0};
+    char did_buf[BLE_DID_MAX] = {0};
+    const char *did = NULL;   /* NULL when unprovisioned -> service-data flag 0x02, matching legacy global_get_did() */
     uint32_t pid = 0;
     uint16_t model_id = 0;
 
-    if (dev_info_get(KV_DEV_DID, did, sizeof(did)) != ESP_OK) {
-        ESP_LOGW(TAG, "Start: no stored DID, advertising with empty DID");
+    if (dev_info_get(KV_DEV_DID, did_buf, sizeof(did_buf)) == ESP_OK && did_buf[0] != '\0') {
+        did = did_buf;
+    } else {
+        ESP_LOGW(TAG, "Start: no stored DID, advertising as unprovisioned");
     }
-    if (dev_info_get(KV_DEV_PID, num, sizeof(num)) == ESP_OK) {
-        pid = (uint32_t)strtoul(num, NULL, 10);
+    /* PID and model_id are persisted as raw binary by the AT write-PID handler
+       (dev_info_set(&pid)/(&model_id)); they must be read back the same way and
+       match the legacy ble_start path. Parsing them as decimal strings (strtoul)
+       yields garbage, so the JD app cannot match the product from the advertised
+       service data and the device never appears in its scan list. */
+    if (dev_info_get(KV_DEV_PID, (char *)&pid, sizeof(pid)) != ESP_OK) {
+        ESP_LOGW(TAG, "Start: no stored PID");
     }
-    if (dev_info_get(KV_DEV_MODEL_ID, num, sizeof(num)) == ESP_OK) {
-        unsigned long mid = strtoul(num, NULL, 10);
-        if (mid > UINT16_MAX) {
-            ESP_LOGW(TAG, "Start: model_id %lu exceeds uint16, clamping", mid);
-            mid = UINT16_MAX;
-        }
-        model_id = (uint16_t)mid;
+    if (dev_info_get(KV_DEV_MODEL_ID, (char *)&model_id, sizeof(model_id)) != ESP_OK) {
+        ESP_LOGW(TAG, "Start: no stored model_id");
     }
 
     char dev_name[BLE_DEV_NAME_MAX];
     snprintf(dev_name, sizeof(dev_name), "JD.IoT.%02x%02x%02x%02x%02x%02x",
              mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
 
-    ESP_LOGI(TAG, "Start BLE provisioning as '%s'", dev_name);
+    ESP_LOGI(TAG, "Start BLE provisioning as '%s' (pid=%lu model=%u did='%s')",
+             dev_name, (unsigned long)pid, (unsigned)model_id, did ? did : "(none)");
     nimble_app_set_cb(on_ble_config, NULL, 0);
     nimble_app_start(dev_name, did, mac, pid, model_id);
 }

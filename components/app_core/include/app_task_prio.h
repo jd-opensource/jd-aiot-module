@@ -12,6 +12,7 @@
  *   5  WS_CLIENT / BOOK_PING
  *   4  BOOK                deliberately BELOW WS_CLIENT so audiobook download
  *                          never starves the WS ping/pong keepalive
+ *   3  TIMER_SCHED         device-timer worker (scans for due alarms, fires)
  *   1  EVENT_PUMP          runs on the main control task (app_main)
  *
  * LOAD-BEARING INVARIANT: BOOK(4) < WS_CLIENT(5) == BOOK_PING(5). The book
@@ -35,9 +36,12 @@ extern "C" {
 #define APP_TASK_PRIO_EVENT_PUMP   (1)
 #define APP_TASK_PRIO_AT_RX        (2)
 #define APP_TASK_PRIO_AT_TX        (2)
+#define APP_TASK_PRIO_TIMER_SCHED  (3)
 #define APP_TASK_PRIO_BOOK         (4)
+#define APP_TASK_PRIO_US673_OTA    (4)
 #define APP_TASK_PRIO_WS_CLIENT    (5)
 #define APP_TASK_PRIO_BOOK_PING    (5)
+#define APP_TASK_PRIO_IOT_CONNECT  (5)
 #define APP_TASK_PRIO_CIAS_PROMPT  (6)
 #define APP_TASK_PRIO_CIAS_RX      (8)
 #define APP_TASK_PRIO_CIAS_TX      (9)
@@ -58,6 +62,9 @@ extern "C" {
 #define APP_TASK_STACK_AI_SEND     (8 * 1024)
 #define APP_TASK_STACK_WS_CLIENT   (6 * 1024)   /* esp_websocket_client internal task (ws_cfg.task_stack) */
 #define APP_TASK_STACK_WS_CONNECT  (8 * 1024)   /* transient: ensure_botid TLS POSTs + WS connect */
+#define APP_TASK_STACK_IOT_CONNECT (8 * 1024)   /* transient: ensure_cert TLS POST + xcp_client_new/start */
+#define APP_TASK_STACK_US673_OTA   (6 * 1024)   /* US673 CIAS firmware push (reads us673_ota partition) */
+#define APP_TASK_STACK_TIMER_SCHED (6 * 1024)   /* device-timer worker: xcp_client_send on a fired alarm */
 
 #ifdef __cplusplus
 }

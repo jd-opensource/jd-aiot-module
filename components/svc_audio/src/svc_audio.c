@@ -4,6 +4,8 @@
 #include "esp_log.h"
 
 #include "drv_us673.h"
+#include "drv_at_uart.h"
+#include "svc_at_uart.h"
 #include "svc_dev_info.h"
 
 static const char *TAG = "svc_audio";
@@ -46,6 +48,27 @@ static void on_volume_changed(int event_id, void *ctx)
     drv_us673_set_volume((uint8_t)vol);
 }
 
+/* ── Factory ops (registered with svc_at_uart; run on the AT RX task) ─────── */
+
+static int factory_audio_op(int mode, void *ctx)
+{
+    (void)ctx;
+    drv_us673_factory_audio(mode);
+    return 0;
+}
+
+static int play_prompt_op(const char *uri, void *ctx)
+{
+    (void)ctx;
+    return drv_us673_play_prompt(uri) ? 0 : 1;
+}
+
+static void us673_passthrough_op(void *ctx)
+{
+    (void)ctx;
+    drv_us673_bridge_enter();
+}
+
 static esp_err_t svc_audio_init(void *ctx)
 {
     (void)ctx;
@@ -60,6 +83,21 @@ static esp_err_t svc_audio_init(void *ctx)
     }
     app_event_subscribe(APP_EVT_WIFI_CONNECT_START, on_wifi_connect_start, NULL);
     app_event_subscribe(APP_EVT_VOLUME_CHANGED, on_volume_changed, NULL);
+
+    /* Factory (0x0Fxx) US673 actions arrive on the AT UART (svc_at_uart) but
+       drive the US673 we own — register the DI ops seam. */
+    static const svc_at_uart_factory_ops_t factory_ops = {
+        .factory_audio = factory_audio_op,
+        .play_prompt = play_prompt_op,
+        .us673_passthrough = us673_passthrough_op,
+    };
+    svc_at_uart_set_factory_ops(&factory_ops, NULL);
+
+    /* US673 LOTA bridge: wire the two drivers' raw byte pipe (each depends only
+       on app_core; this audio-domain service does the cross-driver wiring). */
+    drv_at_uart_set_raw_passthrough(drv_us673_bridge_active, drv_us673_bridge_forward);
+    drv_us673_set_bridge_host_sink(drv_at_uart_usj_write_raw);
+
     ESP_LOGI(TAG, "Init 'svc_audio': US673 up, prompt path ready");
     return ESP_OK;
 }

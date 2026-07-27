@@ -1,0 +1,10 @@
+idf_component_register(
+    SRCS
+        "src/http_util.c"
+    INCLUDE_DIRS
+        "include"
+    REQUIRES
+        app_core
+        esp_http_client
+        esp-tls
+)

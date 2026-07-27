@@ -2,6 +2,7 @@ idf_component_register(
     SRCS
         "src/svc_at_uart.c"
         "src/at_commands.c"
+        "src/at_factory.c"
     INCLUDE_DIRS
         "include"
     PRIV_INCLUDE_DIRS
@@ -12,5 +13,8 @@ idf_component_register(
     PRIV_REQUIRES
         svc_dev_info
         app_system
+        drv_us673
         esp_app_format
+        wifi_manager
+        esp_wifi
 )

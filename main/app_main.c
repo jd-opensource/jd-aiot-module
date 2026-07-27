@@ -2,6 +2,7 @@
 #include "freertos/task.h"
 
 #include "esp_log.h"
+#include "esp_spiffs.h"
 #include "driver/gpio.h"
 
 #include "app_runtime.h"
@@ -39,12 +40,57 @@ static esp_err_t board_power_on(void)
     return ESP_OK;
 }
 
+/* Mount the data SPIFFS partitions used by the app: "voice" (read-only prompt
+   image at /v, consumed by drv_us673 prompt playback) and "mcu" (writable, at
+   /mcu, the landing area for downloaded external-host firmware before the XMODEM
+   bridge). Mount failures are logged but non-fatal. Ported from the reference
+   flash_mount_init(); part of the device's local (pre-service) init layer. */
+static void flash_mount_init(void)
+{
+    esp_vfs_spiffs_conf_t voice_conf = {
+        .base_path = "/v",
+        .partition_label = "voice",
+        .max_files = 5,
+        .format_if_mount_failed = false,
+    };
+    esp_err_t ret = esp_vfs_spiffs_register(&voice_conf);
+    if (ret != ESP_OK) {
+        ESP_LOGE(TAG, "Failed to mount voice SPIFFS (%s)", esp_err_to_name(ret));
+    }
+
+    esp_vfs_spiffs_conf_t mcu_conf = {
+        .base_path = "/mcu",
+        .partition_label = "mcu",
+        .max_files = 3,
+        .format_if_mount_failed = true,
+    };
+    ret = esp_vfs_spiffs_register(&mcu_conf);
+    if (ret != ESP_OK) {
+        ESP_LOGE(TAG, "Failed to mount mcu SPIFFS (%s)", esp_err_to_name(ret));
+        return;
+    }
+
+    size_t total = 0, used = 0;
+    if (esp_spiffs_info(voice_conf.partition_label, &total, &used) == ESP_OK) {
+        ESP_LOGI(TAG, "Partition %s: total=%d used=%d free=%d",
+                 voice_conf.partition_label, (int)total, (int)used, (int)(total - used));
+    }
+    if (esp_spiffs_info(mcu_conf.partition_label, &total, &used) == ESP_OK) {
+        ESP_LOGI(TAG, "Partition %s: total=%d used=%d free=%d",
+                 mcu_conf.partition_label, (int)total, (int)used, (int)(total - used));
+    }
+}
+
 void app_main(void)
 {
     ESP_ERROR_CHECK(board_power_on());
     ESP_LOGI(TAG, "Boot 'joyinside': starting runtime");
 
     ESP_ERROR_CHECK(app_runtime_init());
+
+    /* Local init: mount the data filesystems before services start (prompt
+       playback and OTA download both need them). */
+    flash_mount_init();
 
     /* Service wiring: the app decides which services exist. Registration
        order is init/start order. */

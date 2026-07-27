@@ -2,6 +2,7 @@
 
 #include <string.h>
 #include <stdio.h>
+#include <stdarg.h>
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -12,6 +13,7 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "esp_heap_caps.h"
+#include "esp_system.h"
 #include "driver/uart.h"
 #include "driver/gpio.h"
 
@@ -45,6 +47,13 @@
 
 #define CIAS_DEC_TYPE_MP3       0x00000001
 #define CIAS_ENC_TYPE_OPUS      0x00100000
+#define CIAS_DEC_TYPE_PCM       0x00000100   /* AUDIO_CODING_PCM: factory tone/loopback (16 kHz/16-bit mono) */
+
+/* Factory audio test modes (drv_us673_factory_audio) */
+#define FACTORY_TONE_OFF        0
+#define FACTORY_TONE_1KHZ       1
+#define FACTORY_TONE_SILENCE    2
+#define FACTORY_LOOPBACK        3   /* MIC->SPK loopback (raw PCM passthrough) */
 
 /* Fill-data types */
 #define DEF_FILL   0x12345678
@@ -111,6 +120,7 @@ static const char *TAG = "drv_us673";
 static struct {
     bool running;
     volatile bool chat_active;   /* dialog-session state pushed via drv_us673_set_chat_active; RX hot path reads unlocked */
+    volatile bool wake_enable;   /* mic/wake-enable SoT (audio_enable); set via drv_us673_set_wake_enable, read unlocked */
 
     struct {
         uint8_t     buf[CIAS_FRAME_BUF_LEN];
@@ -150,6 +160,12 @@ static struct {
     } cloud;
     struct { int no_ack; bool reported; } hang;
     esp_timer_handle_t drain_wdt;
+    /* Factory audio test (play_mutex-protected). factory_tone != OFF makes the
+       GET-serve path generate/loop PCM instead of feeding cloud/prompt data and
+       suppresses wake reporting. factory_phase is the 1 kHz sine table cursor,
+       carried across frames for phase continuity. */
+    int factory_tone;
+    int factory_phase;
 
     struct { uint8_t *buf; int len; int read; } prompt;
 
@@ -165,6 +181,21 @@ static struct {
 } s_g;
 
 static drv_us673_config_t s_cb;
+
+/* US673 OTA frame bridge (registered by iot_us673_ota; see drv_us673.h). */
+static drv_us673_ota_frame_cb_t s_ota_frame_cb;
+static void                    *s_ota_frame_ctx;
+
+/* US673 local-flash bridge (passthrough). Raw byte pipe PC<->US673; see
+   drv_us673.h. Flags are volatile: written by whichever task enters/forwards,
+   read on the RX task hot path. */
+#define BRIDGE_IDLE_TIMEOUT_US  (30 * 1000000)   /* 30 s: covers US673 FINISH/bank-swap silence */
+/* PC sends this 8-byte magic after OTA to exit the bridge in sync with us. */
+static const uint8_t BRIDGE_EXIT_MAGIC[8] = {0x5E, 0x71, 0x3D, 0xB0, 0x0B, 0xE1, 0x17, 0x99};
+static volatile bool     s_bridge_active;
+static volatile int64_t  s_bridge_last_us;
+static uint8_t           s_bridge_exit_match;   /* matched exit-magic prefix len, kept across calls (split-safe) */
+static drv_us673_host_sink_cb_t s_bridge_host_sink;
 
 static bool cb_audio_enabled(void)  { return s_cb.audio_enabled  ? s_cb.audio_enabled(s_cb.ctx)  : true; }
 static bool cb_chat_active(void)    { return s_g.chat_active ? true : (s_cb.chat_active ? s_cb.chat_active(s_cb.ctx) : false); }
@@ -208,6 +239,9 @@ static void cias_send(uint16_t cmd, uint32_t fill, int len, const uint8_t *buf)
     if (!s_g.running) {
         return;
     }
+    if (s_bridge_active) {
+        return;   /* bridged: UART2 carries only raw PC<->US673 bytes, no CIAS frames */
+    }
     int total_len = sizeof(cias_head_t) + len;
     if (total_len > CIAS_FRAME_BUF_LEN) {
         return;
@@ -235,6 +269,75 @@ static void cias_send(uint16_t cmd, uint32_t fill, int len, const uint8_t *buf)
     }
 }
 
+void drv_us673_cias_send_raw(uint16_t cmd, const uint8_t *data, uint16_t len)
+{
+    cias_send(cmd, DEF_FILL, len, data);
+}
+
+void drv_us673_set_ota_frame_handler(drv_us673_ota_frame_cb_t cb, void *ctx)
+{
+    s_ota_frame_cb = cb;
+    s_ota_frame_ctx = ctx;
+}
+
+/* ── US673 local-flash bridge (passthrough) ──────────────────────────────── */
+
+void drv_us673_set_bridge_host_sink(drv_us673_host_sink_cb_t cb)
+{
+    s_bridge_host_sink = cb;
+}
+
+bool drv_us673_bridge_active(void)
+{
+    return s_bridge_active;
+}
+
+/* When bridged the native-USB stream is pure CIAS bytes; any log byte injected
+   into it corrupts the PC-side frame parser, so swallow all ESP_LOG output. */
+static int bridge_silent_vprintf(const char *fmt, va_list ap)
+{
+    (void)fmt;
+    (void)ap;
+    return 0;
+}
+
+void drv_us673_bridge_enter(void)
+{
+    if (s_bridge_active) {
+        return;
+    }
+    esp_log_level_set("*", ESP_LOG_NONE);
+    esp_log_set_vprintf(bridge_silent_vprintf);
+    s_bridge_last_us = esp_timer_get_time();
+    s_bridge_exit_match = 0;
+    s_bridge_active = true;
+    /* Flush queued CIAS frames; the TX task also re-checks s_bridge_active before
+       writing, a double guard against residual frames polluting the byte stream. */
+    if (s_g.tx_queue) {
+        xQueueReset(s_g.tx_queue);
+    }
+}
+
+void drv_us673_bridge_forward(const uint8_t *data, int len)
+{
+    if (!s_bridge_active || len <= 0) {
+        return;
+    }
+    /* Scan for the exit magic; match state persists across calls so a magic split
+       across two reads still lines up. On a full match, restart to leave in sync. */
+    for (int i = 0; i < len; i++) {
+        if (data[i] == BRIDGE_EXIT_MAGIC[s_bridge_exit_match]) {
+            if (++s_bridge_exit_match >= sizeof(BRIDGE_EXIT_MAGIC)) {
+                esp_restart();
+            }
+        } else {
+            s_bridge_exit_match = (data[i] == BRIDGE_EXIT_MAGIC[0]) ? 1 : 0;
+        }
+    }
+    uart_write_bytes(CIAS_UART_NUM, data, len);
+    s_bridge_last_us = esp_timer_get_time();
+}
+
 static void cias_tx_task(void *arg)
 {
     (void)arg;
@@ -248,6 +351,9 @@ static void cias_tx_task(void *arg)
         }
         if (!s_g.running) {
             break;
+        }
+        if (s_bridge_active) {
+            continue;   /* TOCTOU re-check: drop residual frames, keep the byte stream clean */
         }
         uart_write_bytes(CIAS_UART_NUM, pkt.frame, pkt.total_len);
         cias_head_t *h = (cias_head_t *)pkt.frame;
@@ -383,9 +489,49 @@ static int mp3_frame_len(const uint8_t *h)
     return coef * br / sr + pad;
 }
 
+/* Factory 1 kHz sine (16 kHz/16-bit mono, 16 samples/cycle) lookup; phase runs
+   continuously across frames. Silence fills zeros. */
+static const int16_t FACTORY_SINE_1K_16K[16] = {
+    0, 12540, 23170, 30274, 32767, 30274, 23170, 12540,
+    0, -12540, -23170, -30274, -32767, -30274, -23170, -12540,
+};
+
+static int factory_fill_pcm(uint8_t *buf, int cap)   /* build one PCM packet, return byte count */
+{
+    int nsamp = cap / 2;
+    int16_t *s = (int16_t *)buf;
+    if (s_g.factory_tone == FACTORY_TONE_SILENCE) {
+        memset(buf, 0, nsamp * 2);
+    } else {
+        for (int i = 0; i < nsamp; i++) {
+            s[i] = FACTORY_SINE_1K_16K[s_g.factory_phase];
+            s_g.factory_phase = (s_g.factory_phase + 1) & 15;
+        }
+    }
+    return nsamp * 2;
+}
+
 static void play_serve_get_locked(void)
 {
     if (!s_g.cloud.parked_get) {
+        return;
+    }
+    /* Factory tone/loopback: answer each GET on the spot; US673 keeps pulling so
+       playback keeps sounding. Mutually exclusive with the cloud/prompt path. */
+    if (s_g.factory_tone == FACTORY_LOOPBACK) {
+        /* MIC->SPK loopback: feed the speaker from PCM the mic looped back into
+           the ring; empty ring keeps parked_get for when data arrives. */
+        int n = play_ring_read(s_g.send_scratch, CIAS_MAX_DATA_LEN);
+        if (n > 0) {
+            s_g.cloud.parked_get = false;
+            cias_send(BYLE_CODEC_PLAY_DATA_RECV, MP3_FILL, n, s_g.send_scratch);
+        }
+        return;
+    }
+    if (s_g.factory_tone) {   /* 1 kHz / silence: generate on the fly */
+        int n = factory_fill_pcm(s_g.send_scratch, CIAS_MAX_DATA_LEN);
+        s_g.cloud.parked_get = false;
+        cias_send(BYLE_CODEC_PLAY_DATA_RECV, MP3_FILL, n, s_g.send_scratch);
         return;
     }
     /* US673 firmware always requests 1024 bytes, so we do not parse its
@@ -591,7 +737,69 @@ static void cias_config_after_ready(void)
     uint32_t enc = CIAS_ENC_TYPE_OPUS;
     cias_send(BYLE_CODEC_SET_ENC_TYPE, DEF_FILL, 4, (uint8_t *)&enc);
     cias_send(BYLE_CODEC_EXIT_WAKE_UP, DEF_FILL, 0, NULL);
-    drv_us673_set_wake_enable(cb_audio_enabled());
+    drv_us673_set_wake_enable(s_g.wake_enable);
+}
+
+void drv_us673_factory_audio(int mode)
+{
+    if (mode == FACTORY_TONE_OFF) {
+        /* Off: reset local state, then power-cycle US673 (it has no clean stop
+           command; power-cycle is the only reliable way back to the normal state). */
+        xSemaphoreTake(s_g.play_mutex, portMAX_DELAY);
+        s_g.factory_tone     = FACTORY_TONE_OFF;
+        s_g.factory_phase    = 0;
+        s_g.play             = PLAY_IDLE;
+        s_g.play_started     = false;
+        s_g.cloud.parked_get = false;
+        play_ring_reset();
+        xSemaphoreGive(s_g.play_mutex);   /* release before the slow power-cycle */
+
+        ESP_LOGI(TAG, "Factory audio exit: power-cycling US673");
+        drv_us673_power_off();
+        vTaskDelay(pdMS_TO_TICKS(300));
+        drv_us673_power_on();
+        vTaskDelay(pdMS_TO_TICKS(500));   /* let US673 boot */
+        cias_config_after_ready();        /* re-handshake + push MP3/OPUS config */
+        ESP_LOGI(TAG, "Factory audio exit: US673 restarted and reconfigured");
+        return;
+    }
+
+    xSemaphoreTake(s_g.play_mutex, portMAX_DELAY);
+    /* Common start: reset + switch the speaker to PCM decode (16 kHz/16-bit mono). */
+    s_g.factory_phase    = 0;
+    s_g.play             = PLAY_IDLE;   /* not a cloud round; GET served by the factory branch */
+    s_g.play_started     = false;
+    s_g.cloud.parked_get = false;
+    play_ring_reset();
+    uint8_t cfg[12] = {0};
+    uint32_t pcm = CIAS_DEC_TYPE_PCM;
+    uint32_t sr  = 16000;
+    memcpy(cfg,     &pcm, 4);
+    memcpy(cfg + 4, &sr,  4);   /* bit_rate stays 0: US673 PCM is 16-bit mono */
+    cias_send(BYLE_CODEC_SET_DEC_TYPE, DEF_FILL, sizeof(cfg), cfg);
+
+    if (mode == FACTORY_LOOPBACK) {
+        /* MIC->SPK loopback: mic to PCM encode, ENTER_WAKE_UP starts mic capture
+           (bypassing KWS), START lets the speaker pull; mic PCM arrives on
+           PCM_MIDDLE, is written to the ring, and read back on the speaker's GET. */
+        s_g.factory_tone = FACTORY_LOOPBACK;
+        memset(cfg, 0, sizeof(cfg));
+        memcpy(cfg,     &pcm, 4);
+        memcpy(cfg + 4, &sr,  4);
+        cias_send(BYLE_CODEC_SET_ENC_TYPE, DEF_FILL, sizeof(cfg), cfg);
+        cias_send(BYLE_CODEC_SET_ENTER_WAKE_UP, DEF_FILL, 0, NULL);   /* start mic capture */
+        cias_send(BYLE_CODEC_NET_PLAY_START_CODEC, DEF_FILL, 0, NULL);
+        xSemaphoreGive(s_g.play_mutex);
+        ESP_LOGI(TAG, "Factory MIC->SPK loopback started");
+        return;
+    }
+
+    /* 1 kHz / silence */
+    s_g.factory_tone = (mode == FACTORY_TONE_SILENCE) ? FACTORY_TONE_SILENCE : FACTORY_TONE_1KHZ;
+    cias_send(BYLE_CODEC_NET_PLAY_START_CODEC, DEF_FILL, 0, NULL);
+    xSemaphoreGive(s_g.play_mutex);
+    ESP_LOGI(TAG, "Factory audio started: %s",
+             s_g.factory_tone == FACTORY_TONE_1KHZ ? "1kHz" : "silence");
 }
 
 void drv_us673_play_reset(void)
@@ -643,8 +851,14 @@ bool drv_us673_is_book(void)
 
 void drv_us673_set_wake_enable(bool enable)
 {
+    s_g.wake_enable = enable;   /* update SoT before applying; single-byte store, read unlocked by RX task */
     uint8_t v = enable ? 1 : 0;
     cias_send(BYLE_CODEC_SET_WAKE_ENABLE, DEF_FILL, 1, &v);
+}
+
+bool drv_us673_get_wake_enable(void)
+{
+    return s_g.wake_enable;
 }
 
 void drv_us673_mic_stop(void)
@@ -1024,7 +1238,16 @@ static void cias_command_handler(uint16_t cmd, const uint8_t *data, uint16_t len
 
     switch (cmd) {
         case BYLE_CODEC_WAKE_UP:
-            if (!cb_audio_enabled()) {
+            /* Factory audio: suppress wake. Tone (1kHz/silence) tells US673 to
+               stop recording (EXIT_WAKE_UP); loopback must keep mic capture, so
+               just ignore the wake. */
+            if (s_g.factory_tone) {
+                if (s_g.factory_tone != FACTORY_LOOPBACK) {
+                    cias_send(BYLE_CODEC_EXIT_WAKE_UP, DEF_FILL, 0, NULL);
+                }
+                break;
+            }
+            if (!s_g.wake_enable) {
                 cias_send(BYLE_CODEC_EXIT_WAKE_UP, DEF_FILL, 0, NULL);
                 break;
             }
@@ -1036,6 +1259,16 @@ static void cias_command_handler(uint16_t cmd, const uint8_t *data, uint16_t len
             drv_us673_encode_reset();
             break;
         case BYLE_CODEC_PCM_MIDDLE: {
+            /* MIC->SPK loopback: raw mic PCM goes straight to the play ring for
+               readback on the speaker's GET. Placed first, bypassing the dialog
+               gating below (pure PCM passthrough, not a cloud uplink). */
+            if (s_g.factory_tone == FACTORY_LOOPBACK) {
+                xSemaphoreTake(s_g.play_mutex, portMAX_DELAY);
+                play_ring_write(data, len);
+                play_serve_get_locked();   /* flush back immediately if a GET is parked */
+                xSemaphoreGive(s_g.play_mutex);
+                break;
+            }
             if (len > ENCODE_DATA_MAX_LEN) {
                 break;
             }
@@ -1084,6 +1317,9 @@ static void cias_command_handler(uint16_t cmd, const uint8_t *data, uint16_t len
             }
             break;
         default:
+            if (s_ota_frame_cb && (cmd & 0xFF00) == 0x0500) {
+                s_ota_frame_cb(cmd, data, len, s_ota_frame_ctx);
+            }
             break;
     }
 }
@@ -1171,6 +1407,19 @@ static void cias_rx_task(void *arg)
     }
     while (s_g.running) {
         int len = uart_read_bytes(CIAS_UART_NUM, rx_buf, CIAS_UART_BUF_SIZE, pdMS_TO_TICKS(10));
+        if (s_bridge_active) {
+            /* Bridge US673->PC direction: forward raw UART2 bytes to the host sink,
+               no parsing. Restart to exit after ~30 s with no byte activity. */
+            if (len > 0) {
+                if (s_bridge_host_sink) {
+                    s_bridge_host_sink(rx_buf, len);
+                }
+                s_bridge_last_us = esp_timer_get_time();
+            } else if (esp_timer_get_time() - s_bridge_last_us > BRIDGE_IDLE_TIMEOUT_US) {
+                esp_restart();
+            }
+            continue;
+        }
         if (len > 0) {
             cias_frame_feed(rx_buf, len);
         }
@@ -1238,6 +1487,10 @@ esp_err_t drv_us673_init(const drv_us673_config_t *config)
     if (config) {
         s_cb = *config;
     }
+    /* Seed the wake-enable SoT from the owner's default (true if unset). After
+       this, drv_us673_set_wake_enable is the sole mutator and the stored flag is
+       authoritative — the config callback is used only for this initial default. */
+    s_g.wake_enable = cb_audio_enabled();
 
     uart_config_t cfg = {
         .baud_rate = CIAS_UART_BAUD,

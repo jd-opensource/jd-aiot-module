@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 代码位置(最重要)
 
-`D:\Work\joyinside_demo\` **根目录就是 ESP-IDF 工程**(clean-room 重写,进行中):`main/` + `components/`(app_core/app_system/svc_*/drv_* + 复用件)+ sdkconfig/partitions.csv/voice。架构地图见根目录 **`Architecture.md`**(先读它)。
+`D:\Work\joyinside_demo\` **根目录就是 ESP-IDF 工程**(clean-room 重写,进行中):`main/` + `components/`(app_core/app_system/svc_*/drv_* + 复用件)+ sdkconfig/partitions.csv/voice。架构地图 + 进度锚 + 剩余工作见根目录 **`HANDOFF.md`**(单一入口,先读它;已合并原 Architecture.md + REFACTOR-TODO.md)。
 
 `temp_code/` 是**旧代码,仅作重写参照,已 gitignore,重写完删除**——不要在它上面改代码。
 

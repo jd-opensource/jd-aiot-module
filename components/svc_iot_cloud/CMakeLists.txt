@@ -1,8 +1,37 @@
 idf_component_register(
     SRCS
         "src/svc_iot_cloud.c"
+        "src/iot_cloud.c"
+        "src/iot_msg.c"
+        "src/iot_property.c"
+        "src/iot_spec.c"
+        "src/iot_timer.c"
+        "src/iot_color.c"
+        "src/iot_provision.c"
+        "src/iot_us673_ota.c"
+        "src/iot_ota.c"
+        "src/iot_resource.c"
+        "src/iot_xmodem_ota.c"
     INCLUDE_DIRS
         "include"
+    PRIV_INCLUDE_DIRS
+        "src"
     REQUIRES
         app_core
+        xcp_client
+    PRIV_REQUIRES
+        http_util
+        joyinside_util
+        joyinside_ota
+        svc_dev_info
+        svc_at_uart
+        drv_at_uart
+        drv_us673
+        wifi_manager
+        json
+        esp_timer
+        esp_partition
+        esp_system
+        mbedtls
+        xmodem
 )

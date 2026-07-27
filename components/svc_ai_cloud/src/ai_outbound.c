@@ -105,6 +105,39 @@ esp_err_t ai_outbound_send_interrupt(void)
     return err;
 }
 
+esp_err_t ai_outbound_text_to_speech(const char *text)
+{
+    if (!text) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (s_mid[0] == '\0') {
+        ESP_LOGW(TAG, "text_to_speech with no session mid, drop");
+        return ESP_ERR_INVALID_STATE;
+    }
+    size_t cap = 256 + strlen(text);
+    char *json = (char *)app_mem_alloc_psram(cap);
+    if (!json) {
+        ESP_LOGE(TAG, "OOM allocating %u B text-to-speech json", (unsigned)cap);
+        return ESP_ERR_NO_MEM;
+    }
+    int len = snprintf(json, cap,
+        "{\"mid\":\"%s\",\"contentType\":\"EVENT\","
+            "\"content\":{\"eventType\":\"CLIENT_INPUT_TEXT_TO_SPEECH\","
+            "\"eventData\":{\"text\":\"%s\"}}}",
+        s_mid, text);
+    esp_err_t err = ESP_FAIL;
+    if (len > 0 && len < (int)cap) {
+        err = ai_ws_client_send_text(json, len);
+        if (err != ESP_OK) {
+            ESP_LOGW(TAG, "CLIENT_INPUT_TEXT_TO_SPEECH send failed: %s", esp_err_to_name(err));
+        }
+    } else {
+        ESP_LOGE(TAG, "text-to-speech json truncated (len=%d)", len);
+    }
+    app_mem_free(json);
+    return err;
+}
+
 /* ── Audiobook up-link events (AUDIO_BOOK) ─────────────────────────────────── */
 
 esp_err_t ai_outbound_book_play(const char *book_id, const char *chapter_id)

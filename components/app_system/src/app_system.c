@@ -1,8 +1,23 @@
 #include "app_system.h"
 #include "app_event.h"
+#include "svc_dev_info.h"
+#include "drv_us673.h"
+#include "drv_at_uart.h"
+
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 
 #include "esp_log.h"
 #include "esp_system.h"
+
+#define FACTORY_RESET_PROMPT_MS  1500   /* Hold for reset.mp3 to reach US673 before we cut power on restart */
+
+/* Control-plane notify to the module/MCU (device -> host). RESET_NOTIFY announces
+   an imminent factory reset; the module status change is reported on every state
+   transition. Both are fire-and-forget raw frames (no rsp_cb) — like TIMER_SWITCH
+   (batch 4), they must not hold the AT link waiting for a response and stay safe
+   during an XMODEM-exclusive window. */
+#define AT_CMD_RESET_NOTIFY_REQ  0x010a
 
 typedef struct {
     app_sys_state_t state;
@@ -20,6 +35,9 @@ static void sys_set_state(app_system_ctx_t *c, app_sys_state_t next)
     if (c->state != next) {
         ESP_LOGI(TAG, "State: %d -> %d", (int)c->state, (int)next);
         c->state = next;
+        /* Announce the change so svc_at_uart can push MODEL_STATUS_CHANGE to the
+           module (payload-less bus; the subscriber reads app_system_get_state()). */
+        app_event_post(APP_EVT_SYS_STATE_CHANGED);
     }
 }
 
@@ -103,8 +121,21 @@ static void on_factory_reset(int event_id, void *ctx)
 {
     (void)event_id;
     (void)ctx;
-    ESP_LOGW(TAG, "Factory reset: clearing config and restarting");
-    /* Phase 2+: clear provisioning keys before restart. */
+    ESP_LOGW(TAG, "Factory reset: clearing provisioning and restarting");
+    /* Tell the module a reset is happening before we tear anything down (1:1 with
+       the reference system_reset ordering: notify -> clear KV -> prompt -> reboot).
+       Fire-and-forget raw frame; safe even if no MCU is attached. */
+    (void)drv_at_uart_raw_send(AT_CMD_RESET_NOTIFY_REQ, NULL, 0);
+    /* Drop the provisioning identity so the next boot re-enters config mode
+       (svc_dev_info's info-check finds no SSID -> posts BLE_START). Mirrors the
+       legacy system_reset key set, including the device-timer table. */
+    dev_info_del(KV_SSID);
+    dev_info_del(KV_PSK);
+    dev_info_del(KV_JOYINSIDE_BOTID);
+    dev_info_del(KV_DEV_VOL);
+    dev_info_del(KV_TIMER_CONFIG);
+    (void)drv_us673_play_prompt("file://v/d/reset.mp3");
+    vTaskDelay(pdMS_TO_TICKS(FACTORY_RESET_PROMPT_MS));
     esp_restart();
 }
 

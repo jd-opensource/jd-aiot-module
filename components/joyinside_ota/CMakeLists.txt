@@ -1,0 +1,3 @@
+idf_component_register(SRCS "ota.c"
+                        INCLUDE_DIRS "."
+                        REQUIRES joyinside_log app_update esp_partition esp_http_client esp-tls mbedtls)

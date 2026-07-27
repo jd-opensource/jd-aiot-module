@@ -7,4 +7,5 @@ idf_component_register(
         app_core
         wifi_manager
         svc_dev_info
+        lwip
 )

@@ -2,13 +2,59 @@
 #include "app_event.h"
 
 #include <string.h>
+#include <sys/time.h>
+#include <time.h>
 
 #include "esp_log.h"
+#include "esp_sntp.h"
 
 #include "wifi_manager.h"
 #include "svc_dev_info.h"
 
 static const char *TAG = "svc_wifi";
+
+/* SNTP: one active, authoritative time source alongside the passive BLE
+   settimeofday / AT TIME_SYNC paths. Clean-room port of the reference ntp.c —
+   aliyun pool, 1 h resync, smooth apply. On each successful sync it posts
+   APP_EVT_NTP_SYNCED, which svc_at_uart turns into a TIME_SYNC frame to the
+   module and iot_timer uses to fire any alarms missed while the clock was unset. */
+#define SNTP_SERVER          "ntp4.aliyun.com"
+#define SNTP_RESYNC_MS       (3600 * 1000)   /* 1 hour */
+
+static bool s_sntp_started;
+
+static void on_sntp_synced(struct timeval *tv)
+{
+    if (tv) {
+        settimeofday(tv, NULL);
+    }
+    struct tm tm_now = {0};
+    time_t now = tv ? tv->tv_sec : 0;
+    localtime_r(&now, &tm_now);
+    char buf[32] = {0};
+    strftime(buf, sizeof(buf), "%c", &tm_now);
+    ESP_LOGI(TAG, "SNTP time synced: %s", buf);
+    /* Runs on the SNTP/tcpip task; app_event_post is non-blocking. */
+    app_event_post(APP_EVT_NTP_SYNCED);
+}
+
+static void sntp_start_once(void)
+{
+    if (s_sntp_started) {
+        esp_sntp_restart();   /* re-associated: force a fresh sync */
+        return;
+    }
+    setenv("TZ", "CST-8", 1);
+    tzset();
+    esp_sntp_setoperatingmode(SNTP_OPMODE_POLL);
+    esp_sntp_set_sync_interval(SNTP_RESYNC_MS);
+    esp_sntp_setservername(0, SNTP_SERVER);
+    esp_sntp_set_time_sync_notification_cb(on_sntp_synced);
+    esp_sntp_set_sync_mode(SNTP_SYNC_MODE_SMOOTH);
+    esp_sntp_init();
+    s_sntp_started = true;
+    ESP_LOGI(TAG, "SNTP started (server=%s)", SNTP_SERVER);
+}
 
 static void on_wifi_event(wifi_manager_event_t evt, void *ctx)
 {
@@ -16,6 +62,7 @@ static void on_wifi_event(wifi_manager_event_t evt, void *ctx)
     switch (evt) {
         case WIFI_MGR_EVT_GOT_IP:
             ESP_LOGI(TAG, "Wi-Fi: got IP");
+            sntp_start_once();
             app_event_post(APP_EVT_NET_READY);
             break;
         case WIFI_MGR_EVT_CONNECTED:

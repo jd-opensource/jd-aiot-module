@@ -23,6 +23,7 @@
 #include "app_mem.h"
 #include "ai_chat_timer.h"   /* frozen contract (WO-03): ai_chat_timer_tick() */
 #include "ai_outbound.h"     /* frozen contract (WO-03): CLIENT_INTERRUPT (wake-word dedup) */
+#include "ai_dialogue.h"     /* batch 6: subtitle forward + session-end funnel */
 #include "drv_us673.h"       /* frozen contract (WO-01): play channel + DRV_US673_FEED_MAX_LEN */
 #include "ai_book.h"         /* B4: AUDIO_BOOK down-link routing + resume */
 
@@ -178,7 +179,8 @@ static void e_tts_sentence_start_func(cJSON *eventData_obj)
         return;
     }
     ESP_LOGD(TAG, "TTS_SENTENCE_START text: %s", text_obj->valuestring);
-    /* TODO(B3): protocol_write_tts_sentence() — push subtitle to US673 screen. */
+    /* Forward the subtitle to the module screen (gated by TTS_ENABLE). */
+    ai_dialogue_forward_tts(text_obj->valuestring, (int)strlen(text_obj->valuestring));
 }
 
 static void e_tts_complete_func(cJSON *eventData_obj)
@@ -221,14 +223,14 @@ static void e_interrupt_func(cJSON *eventData_obj)
 static void e_chat_exit_func(cJSON *eventData_obj)
 {
     (void)eventData_obj;
-    /* VOICE_CHAT_EXIT: tear the turn down in place. All three are non-blocking
-       (single-byte store + CIAS enqueue), so the WS task may run them directly
-       rather than bouncing through the event bus (approved decision #4). */
-    s_chat_ready = false;
-    drv_us673_set_chat_active(false);   /* ESP-side uplink drop (defence in depth) */
-    drv_us673_mic_stop();               /* EXIT_WAKE_UP: stop recording at the source (lesson #6) */
-    ai_chat_timer_stop();               /* extinguish the tick()-armed one-shot so it can't re-fire teardown */
-    ESP_LOGD(TAG, "chat exit: teardown (chat_ready=0, mic stopped).");
+    /* VOICE_CHAT_EXIT: cloud ended the turn. Route through the shared session-end
+       funnel so s_in_chat clears and WRITE_DIALOGUE_STATUS(OVER) fires (1:1 with
+       the reference, where cloud-exit reaches set_chat_status(false) via the timer).
+       Runs on the WS DATA task, so pass send_interrupt=false — the cloud already
+       exited and a re-entrant WS send here must be avoided. All steps are
+       non-blocking (single-byte stores + CIAS/AT enqueue). */
+    ai_dialogue_end_session(false);
+    ESP_LOGD(TAG, "chat exit: teardown via session-end funnel (chat_ready=0, mic stopped).");
 }
 
 static void e_call_end_func(cJSON *eventData_obj)
@@ -323,6 +325,9 @@ static void d_asr_func(cJSON *content_obj)
     const char *round_id = (roundId_obj && cJSON_IsString(roundId_obj) && roundId_obj->valuestring)
                            ? roundId_obj->valuestring : "";
     ESP_LOGI(TAG, "ASR(%d) roundId=%s: %s", (int)strlen(text_obj->valuestring), round_id, text_obj->valuestring);
+
+    /* Forward the recognised text to the module screen (gated by TTS_ENABLE). */
+    ai_dialogue_forward_asr(text_obj->valuestring, (int)strlen(text_obj->valuestring));
 
     /* IS_FINAL: user finished this utterance. In single-turn (half-duplex) a
        barge-in also uploads the wake word — if the whole utterance is just the

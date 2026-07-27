@@ -14,4 +14,5 @@ idf_component_register(
         svc_ai_cloud
         svc_iot_cloud
         esp_driver_gpio
+        spiffs
 )

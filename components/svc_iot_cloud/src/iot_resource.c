@@ -1,0 +1,124 @@
+#include "iot_resource.h"
+
+#include <stdio.h>
+#include <string.h>
+#include <sys/types.h>
+#include <sys/stat.h>
+#include <fcntl.h>
+#include <unistd.h>
+
+#include "esp_log.h"
+#include "mbedtls/md5.h"
+
+#include "http_util.h"
+
+static const char *TAG = "iot_resource";
+
+typedef struct {
+    int file_fd;
+    int file_size;
+    int download_size;
+    mbedtls_md5_context md5_ctx;
+    bool md5_initialized;
+} download_ctx_t;
+
+static int download_recv_cb(void *param, unsigned char *buf, int len, int offset, int content_length)
+{
+    download_ctx_t *ctx = (download_ctx_t *)param;
+    if (!ctx || ctx->file_fd < 0) {
+        return -1;
+    }
+    if (ctx->file_size != content_length) {
+        ESP_LOGE(TAG, "file size mismatch: expect %d, got %d", ctx->file_size, content_length);
+        return -1;
+    }
+    if (lseek(ctx->file_fd, offset, SEEK_SET) < 0) {
+        ESP_LOGE(TAG, "lseek fail");
+        return -1;
+    }
+    ssize_t wr = write(ctx->file_fd, buf, len);
+    if (wr != len) {
+        ESP_LOGE(TAG, "write fail: ret=%d want=%d", (int)wr, len);
+        return -1;
+    }
+    if (ctx->md5_initialized) {
+        mbedtls_md5_update(&ctx->md5_ctx, buf, len);
+    }
+    ctx->download_size += len;
+    return 0;
+}
+
+int spiffs_delete_if_exist(const char *file_path)
+{
+    struct stat st;
+    if (file_path == NULL) {
+        return -1;
+    }
+    if (stat(file_path, &st) == 0) {
+        if (unlink(file_path) == 0) {
+            ESP_LOGI(TAG, "Deleted file: %s", file_path);
+            return 1;
+        }
+        ESP_LOGE(TAG, "Failed to delete file: %s", file_path);
+        return -1;
+    }
+    ESP_LOGI(TAG, "File not exist: %s", file_path);
+    return 0;
+}
+
+int file_download(const char *url, const char *file_path, int file_size, const char *md5)
+{
+    if (url == NULL || file_path == NULL || md5 == NULL) {
+        ESP_LOGE(TAG, "Invalid param");
+        return -1;
+    }
+
+    /* url/file_path/md5 stay valid for the whole (synchronous) download, so the
+       context just borrows them — no need to copy as the reference did. */
+    download_ctx_t ctx = {0};
+    ctx.file_size = file_size;
+    ctx.download_size = 0;
+
+    ctx.file_fd = open(file_path, O_CREAT | O_RDWR | O_TRUNC, S_IRUSR | S_IWUSR);
+    if (ctx.file_fd < 0) {
+        ESP_LOGE(TAG, "open file(%s) fail", file_path);
+        return -1;
+    }
+
+    if (strlen(md5) == 32) {
+        mbedtls_md5_init(&ctx.md5_ctx);
+        mbedtls_md5_starts(&ctx.md5_ctx);
+        ctx.md5_initialized = true;
+    }
+
+    int ret = http_util_download(url, 0, download_recv_cb, &ctx);
+    if (ret != 0) {
+        ESP_LOGE(TAG, "http download fail");
+        goto exit;
+    }
+
+    if (ctx.md5_initialized) {
+        unsigned char digest[16];
+        char md5_str[33] = {0};
+        mbedtls_md5_finish(&ctx.md5_ctx, digest);
+        for (int i = 0; i < 16; i++) {
+            sprintf(md5_str + (i * 2), "%02x", digest[i]);
+        }
+        if (strcasecmp(md5, md5_str) != 0) {
+            ESP_LOGE(TAG, "MD5 mismatch: expect(%s) actual(%s)", md5, md5_str);
+            ret = -1;
+            goto exit;
+        }
+    }
+
+    ret = 0;
+    ESP_LOGI(TAG, "download success %s", file_path);
+
+exit:
+    if (ctx.md5_initialized) {
+        mbedtls_md5_free(&ctx.md5_ctx);
+    }
+    fsync(ctx.file_fd);
+    close(ctx.file_fd);
+    return ret;
+}
