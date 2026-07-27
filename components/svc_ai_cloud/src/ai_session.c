@@ -72,6 +72,13 @@ static int   s_text_data_len;
    (B3) uplink send path as its go/no-go flag; written only on the WS task. */
 static volatile bool s_chat_ready;
 
+/* Cloud-exit gate: set once VOICE_CHAT_EXIT arrives, cleared on the next
+   SERVER_VOICE_CHAT_UPDATED. While set, the WS down-link drops cloud TTS
+   (binary mp3 frames + TTS_* / COMPLETE / INTERRUPT / ASR events) so the
+   cloud's trailing farewell reply neither plays nor re-arms the silence
+   timer — the turn is already over. WS-task single writer/reader, no lock. */
+static volatile bool s_chat_exited;
+
 bool ai_session_is_chat_ready(void)
 {
     return s_chat_ready;
@@ -154,6 +161,7 @@ static void e_chat_update_func(cJSON *eventData_obj)
        driver's encode queue and flushed naturally by the uplink send task
        (WO-04) once the gate opens — no explicit kick needed. */
     s_chat_ready = true;
+    s_chat_exited = false;   /* new round opens the down-link gate (was closed by a prior VOICE_CHAT_EXIT) */
     drv_us673_set_chat_active(true);
     ESP_LOGI(TAG, "chat_ready opened (SERVER_VOICE_CHAT_UPDATED)");
 }
@@ -170,6 +178,9 @@ static void e_empty_content_func(cJSON *eventData_obj)
 
 static void e_tts_sentence_start_func(cJSON *eventData_obj)
 {
+    if (s_chat_exited) {
+        return;   /* turn already ended (VOICE_CHAT_EXIT): drop the farewell subtitle */
+    }
     if (!eventData_obj) {
         ESP_LOGE(TAG, "TTS_SENTENCE_START without eventData, drop.");
         return;
@@ -187,6 +198,9 @@ static void e_tts_sentence_start_func(cJSON *eventData_obj)
 static void e_tts_complete_func(cJSON *eventData_obj)
 {
     (void)eventData_obj;
+    if (s_chat_exited) {
+        return;   /* turn already ended: don't reply_all_sent, don't re-arm the silence timer */
+    }
     ESP_LOGI(TAG, "TTS_COMPLETE: reply fully queued, let US673 drain");
     /* Reply fully queued: let US673 drain the ring then emit END (lesson #2 —
        never play_end here). Refresh the silence window on real activity. */
@@ -197,6 +211,9 @@ static void e_tts_complete_func(cJSON *eventData_obj)
 static void e_complete_func(cJSON *eventData_obj)
 {
     (void)eventData_obj;
+    if (s_chat_exited) {
+        return;   /* turn already ended: skip book resume / round-end processing */
+    }
     ESP_LOGI(TAG, "COMPLETE: dialog round finished");
     /* Dialog round finished. If a book was wake-interrupted earlier this round,
        resume it from the breakpoint (no-op otherwise). Runs on the WS task, same
@@ -220,6 +237,9 @@ static void e_interrupted_func(cJSON *eventData_obj)
 static void e_interrupt_func(cJSON *eventData_obj)
 {
     (void)eventData_obj;
+    if (s_chat_exited) {
+        return;   /* turn already ended: no previous round playback to tear down */
+    }
     /* Cloud sends INTERRUPT before each new reply: tear down the previous
        round's playback. Both entries carry the driver's is-cloud-owner guard
        (contract / lesson #1), so this never truncates a wake-taken new session. */
@@ -231,14 +251,24 @@ static void e_interrupt_func(cJSON *eventData_obj)
 static void e_chat_exit_func(cJSON *eventData_obj)
 {
     (void)eventData_obj;
-    /* VOICE_CHAT_EXIT: cloud ended the turn. Route through the shared session-end
-       funnel so s_in_chat clears and WRITE_DIALOGUE_STATUS(OVER) fires (1:1 with
-       the reference, where cloud-exit reaches set_chat_status(false) via the timer).
-       Runs on the WS DATA task, so pass send_interrupt=false — the cloud already
-       exited and a re-entrant WS send here must be avoided. All steps are
-       non-blocking (single-byte stores + CIAS/AT enqueue). */
+    /* VOICE_CHAT_EXIT: cloud ended the turn. Close the down-link gate FIRST so the
+       cloud's trailing farewell TTS (binary mp3 + the TTS_SENTENCE_START,
+       TTS_COMPLETE, COMPLETE, INTERRUPT, ASR events that arrive after EXIT) is
+       dropped at the WS entry — neither played nor allowed to re-arm the silence
+       timer (otherwise the turn lingers ~15s until the timeout path fires). Then
+       tear down through the shared funnel so s_in_chat clears and
+       WRITE_DIALOGUE_STATUS(OVER) fires (1:1 with the reference, where cloud-exit
+       reaches set_chat_status(false) via the timer). Runs on the WS DATA task, so
+       pass send_interrupt=false — the cloud already exited and a re-entrant WS
+       send here must be avoided. All steps are non-blocking (single-byte stores +
+       CIAS/AT enqueue). Finally queue the local exit prompt: the prompt task
+       interrupts any in-flight cloud playback and clears the ring itself (same
+       path on_chat_timeout uses), so this lands cleanly even if end_session's
+       play_reset was a no-op (stale round). */
+    s_chat_exited = true;
     ai_dialogue_end_session(false);
-    ESP_LOGI(TAG, "VOICE_CHAT_EXIT: session torn down");
+    drv_us673_play_prompt("file://v/d/voice_exit.mp3");
+    ESP_LOGI(TAG, "VOICE_CHAT_EXIT: session torn down, exit prompt queued");
 }
 
 static void e_call_end_func(cJSON *eventData_obj)
@@ -312,6 +342,9 @@ static void d_tts_func(cJSON *audio_obj)
 
 static void d_asr_func(cJSON *content_obj)
 {
+    if (s_chat_exited) {
+        return;   /* turn already ended: don't refresh the silence window on stale ASR */
+    }
     /* Real activity: refresh the silence window. */
     ai_chat_timer_tick();
 
@@ -552,6 +585,9 @@ static void ws_handle_text(const esp_websocket_event_data_t *data)
 
 static void ws_handle_binary(const esp_websocket_event_data_t *data)
 {
+    if (s_chat_exited) {
+        return;   /* turn already ended (VOICE_CHAT_EXIT): drop the trailing TTS mp3 */
+    }
     /* Streaming cloud TTS mp3. Refresh the window, then feed the player in
        chunks bounded by DRV_US673_FEED_MAX_LEN (over-limit is silently dropped
        by the driver — the split is the caller's responsibility, per contract). */
@@ -597,6 +633,7 @@ void ai_session_on_ws_data(const esp_websocket_event_data_t *data)
 esp_err_t ai_session_init(void)
 {
     s_chat_ready = false;
+    s_chat_exited = false;
     s_text_data_len = 0;
 
     if (s_text_data) {
