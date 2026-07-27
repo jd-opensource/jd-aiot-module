@@ -515,33 +515,40 @@ static void _action_out(void *client, const char *id, xiot_query_action_params_t
                 if (strcasecmp(ota_param.type, XIOT_PIID_FIRMWARE_TYPE_MODEL_STRING) == 0) {
                     ota_start(ota_param.url, cloud_ota_state_report, ota_param.md5, NULL);
                 } else {
-                    
-                    char file_path[XMODEM_OTA_FIREWARE_NAME_MAX_LEN] = {0};
-                    snprintf(file_path, sizeof(file_path), "%s/%s.bin", DOWNLOAD_FILE_PATH, ota_param.version);
-                    
-                    xiot_ota_param_t *last_param = calloc(1, sizeof(xiot_ota_param_t));
-                    get_info_by_key(KV_MCU_OTA_PARAMS, (char *)last_param, sizeof(xiot_ota_param_t));
-                    file_delete_if_exist(last_param->fireware_path);
-                    free(last_param);
-
-                    strncpy(ota_param.fireware_path, file_path, sizeof(ota_param.fireware_path));
-                    xiot_ota_param_t *param = calloc(1, sizeof(xiot_ota_param_t));
-                    memcpy(param, &ota_param, sizeof(ota_param));
-                    
-                    if (file_download(param->url, param->fireware_path, param->fireware_size, param->md5, NULL) != 0) {
+                    if (xmodem_ota_is_running()) {
                         result[i].status = -1;
-                        result[i].description = "MCU firmware download failed";
+                        result[i].description = "MCU OTA already in progress";
+                    } else if (ota_param.fireware_size >= XMODEM_MCU_FIRMWARE_MAX_SIZE) {
+                        result[i].status = -1;
+                        result[i].description = "MCU Firmware Not supported(fireware_size too large)";
                     } else {
-                        if (joyinside_calculate_file_crc32(param->fireware_path, param->fireware_size, &param->crc32) != 0) {
+                        char file_path[XMODEM_OTA_FIREWARE_NAME_MAX_LEN] = {0};
+                        snprintf(file_path, sizeof(file_path), "%s/%s.bin", DOWNLOAD_FILE_PATH, ota_param.version);
+                        
+                        xiot_ota_param_t *last_param = calloc(1, sizeof(xiot_ota_param_t));
+                        get_info_by_key(KV_MCU_OTA_PARAMS, (char *)last_param, sizeof(xiot_ota_param_t));
+                        file_delete_if_exist(last_param->fireware_path);
+                        free(last_param);
+
+                        strncpy(ota_param.fireware_path, file_path, sizeof(ota_param.fireware_path));
+                        xiot_ota_param_t *param = calloc(1, sizeof(xiot_ota_param_t));
+                        memcpy(param, &ota_param, sizeof(ota_param));
+                        
+                        if (file_download(param->url, param->fireware_path, param->fireware_size, param->md5, NULL) != 0) {
                             result[i].status = -1;
-                            result[i].description = "calculate crc32 fail";
+                            result[i].description = "MCU firmware download failed";
                         } else {
-                            hal_log_info("start ota: version=%s, md5=%s, crc32=0x%x", param->version, param->md5, param->crc32);
-                            xmodem_ota_start_at_protocol(param);
+                            if (joyinside_calculate_file_crc32(param->fireware_path, param->fireware_size, &param->crc32) != 0) {
+                                result[i].status = -1;
+                                result[i].description = "calculate crc32 fail";
+                            } else {
+                                hal_log_info("start ota: version=%s, md5=%s, crc32=0x%x", param->version, param->md5, param->crc32);
+                                xmodem_ota_start_at_protocol(param);
+                            }
                         }
-                    }
-                    if (set_info_by_key(KV_MCU_OTA_PARAMS, (char *)&ota_param, sizeof(ota_param)) != HAL_ERR_OK) {
-                        hal_log_err("set mcu ota params fail");
+                        if (set_info_by_key(KV_MCU_OTA_PARAMS, (char *)&ota_param, sizeof(ota_param)) != HAL_ERR_OK) {
+                            hal_log_err("set mcu ota params fail");
+                        }
                     }
                 }
             } else {

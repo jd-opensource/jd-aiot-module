@@ -2,11 +2,15 @@
 #define __XMODEM_OTA_H__
 
 #include <stdint.h>
+#include <stdbool.h>
 #include <string.h>
 #include "xmodem.h"
 #include "xcp_client.h"
 
 void *xmodem_get_handle_ctx(void);
+
+/* 返回当前是否有 MCU OTA(xmodem) 传输正在进行 */
+bool xmodem_ota_is_running(void);
 
 void *xmodem_start(char *fireware_path, size_t fireware_size);
 
@@ -18,6 +22,8 @@ int xmodem_stop(void);
 #define XMODEM_OTA_FIREWARE_NAME_MAX_LEN    (64)
 #define XMODEM_OTA_MD5_MAX_LEN              (32)
 #define XMODEM_OTA_SHA256_MAX_LEN           (64)
+
+#define XMODEM_MCU_FIRMWARE_MAX_SIZE        (1000 * 1000)
 
 typedef struct {
     char url[XMODEM_OTA_URL_MAX_LEN+1];

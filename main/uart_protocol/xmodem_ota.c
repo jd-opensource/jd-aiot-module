@@ -24,10 +24,19 @@
 #include "xmodem.h"
 #include "xmodem_transmitter.h"
 #include "xmodem_ota.h"
+#include "ota.h"
+#include "cloud.h"
 
 
 
 typedef struct {
+    TaskHandle_t xmodem_thread;
+
+    int img_size;        /* 实际固件大小（HTTP Content-Length） */
+    int padded_size;     /* 按 XMODEM_BLOCK_SIZE 对齐后的大小 */
+    int download_size;   /* 已通过 get_data 输出给 xmodem 的字节数 */
+    int last_report_percent;
+
     int ota_file_fd;
     size_t ota_file_size;
     xmodem_handle_t xmodem;
@@ -44,6 +53,73 @@ static xmodem_ota_t *_g_xmodem = NULL;
 void *xmodem_get_handle_ctx(void)
 {
     return _g_xmodem->xmodem;
+}
+
+bool xmodem_ota_is_running(void)
+{
+    return _g_xmodem != NULL;
+}
+
+/* ---- xmodem 文件传输线程 ----
+ * 从本地文件读取固件并通过 xmodem 传输，含进度上报 */
+static void xmodem_file_transmit_thread(void *p)
+{
+    (void)p;
+    bool transmit_success = false;
+
+    if (!_g_xmodem || !_g_xmodem->xmodem) {
+        hal_log_err("xmodem_file_transmit_thread: not initialized");
+        goto file_xmodem_exit;
+    }
+
+    size_t total_size = _g_xmodem->ota_file_size;
+    int last_report_percent = 0;
+
+    while (1) {
+        xmodem_transmit_process(_g_xmodem->xmodem, xTaskGetTickCount() * portTICK_PERIOD_MS);
+        xmodem_transmit_status_t st = xmodem_transmit_state(_g_xmodem->xmodem);
+
+        if (st == XMODEM_TRANSMIT_COMPLETE) {
+            hal_log_info("xmodem file transmit complete");
+            transmit_success = true;
+            break;
+        } else if (st == XMODEM_TRANSMIT_ABOUT_TRANSFER) {
+            hal_log_err("xmodem file transmit aborted");
+            break;
+        }
+
+        if (st == XMODEM_TRANSMIT_WAIT_FOR_C_ACK ||
+            st == XMODEM_TRANSMIT_WAIT_FOR_C ||
+            st == XMODEM_TRANSMIT_WAIT_FOR_EOT_ACK ||
+            st == XMODEM_TRANSMIT_WAIT_FOR_ETB_ACK) {
+            if (total_size > 0) {
+                int fd_pos = (int)lseek(_g_xmodem->ota_file_fd, 0, SEEK_CUR);
+                if (fd_pos > 0) {
+                    int percent = fd_pos * 100 / (int)total_size;
+                    if (percent > 99) percent = 99;
+                    if (percent - last_report_percent >= 5) {
+                        last_report_percent = percent;
+                        cloud_ota_state_report(NULL, OTA_STATE_IN_PROGRESS, 0, percent);
+                    }
+                }
+            }
+            vTaskDelay(pdMS_TO_TICKS(10));
+        } else {
+            vTaskDelay(pdMS_TO_TICKS(10));
+        }
+    }
+
+file_xmodem_exit:
+    uart_exit_xmodem_mode();
+    if (transmit_success) {
+        cloud_ota_state_report(NULL, OTA_STATE_SUCCESS, 0, 100);
+    } else {
+        cloud_ota_state_report(NULL, OTA_STATE_FAIL, OTA_STATE_RESULT_WRITE_FLASH_FAILED, 0);
+    }
+    vTaskDelay(pdMS_TO_TICKS(10000));
+    reset_req_notify_all_timeout(10);
+
+    vTaskDelete(NULL);
 }
 
 void *xmodem_start(char *fireware_path, size_t fireware_size)
@@ -72,7 +148,7 @@ void *xmodem_start(char *fireware_path, size_t fireware_size)
         xmodem_firmware_size = fireware_size + XMODEM_BLOCK_SIZE - mod_num;
     }
 
-    _g_xmodem->xmodem = xmodem_transmit_create(fireware_size);
+    _g_xmodem->xmodem = xmodem_transmit_create(XMODEM_TYPE_128, fireware_size);
     if (!_g_xmodem->xmodem) {
         hal_log_err("create xmodem transmitter failed");
         goto xmodem_start_failed;
@@ -84,7 +160,14 @@ void *xmodem_start(char *fireware_path, size_t fireware_size)
     xmodem_transmitter_set_callback_is_inbound_empty(_g_xmodem->xmodem, xmodem_is_inbound_empty);
     xmodem_transmitter_set_callback_is_outbound_full(_g_xmodem->xmodem, xmdoem_is_outbound_full);
 
-    // xTaskCreate(xmodem_transmitter_task, "xmodem_transmitter_task", 2048, xmodem, 5, NULL);
+    TaskHandle_t xmodem_handle = NULL;
+    BaseType_t xret = xTaskCreate(xmodem_file_transmit_thread, "xmodem_transmitter_task", 4096, NULL, 5, &xmodem_handle);
+    if (xret != pdPASS || xmodem_handle == NULL) {
+        hal_log_err("create xmodem_file_tx task failed");
+        goto xmodem_start_failed;
+    }
+    _g_xmodem->xmodem_thread = xmodem_handle;
+
     return _g_xmodem->xmodem;
 xmodem_start_failed:
     if (_g_xmodem) {
@@ -215,6 +298,8 @@ static void protocol_write_ota_start_rsp(uint8_t *data, uint16_t len, void *user
         //     hal_log_err("enter xmodem mode failed");
         //     // 重试处理
         // }
+    } else {
+        hal_log_info("protocol_write_ota_start_rsp: ota busy");
     }
 
     free(user_data);

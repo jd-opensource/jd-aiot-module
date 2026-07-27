@@ -624,21 +624,7 @@ void uart_receive_task(void *pvParameters)
 
     while (1) {
         if (_g_uart->mode == UART_PROTOCOL_MODE_XMODEM) {
-            xmodem_transmit_process(xmodem_get_handle_ctx(), xTaskGetTickCount() * portTICK_PERIOD_MS);
-            if (xmodem_transmit_state(xmodem_get_handle_ctx()) == XMODEM_TRANSMIT_COMPLETE) {
-                hal_log_info("xmodem transmit complete");
-                uart_exit_xmodem_mode();
-                cloud_ota_state_report(NULL, OTA_STATE_SUCCESS, 0, 100);
-                vTaskDelay(10 * 1000 / portTICK_PERIOD_MS);
-                reset_req_notify_all_timeout(10);
-            } else if (xmodem_transmit_state(xmodem_get_handle_ctx()) == XMODEM_TRANSMIT_ABOUT_TRANSFER) {
-                hal_log_info("xmodem transmit failed ");
-                uart_exit_xmodem_mode();
-                cloud_ota_state_report(NULL, OTA_STATE_FAIL, OTA_STATE_RESULT_WRITE_FLASH_FAILED, 0);
-                vTaskDelay(10 * 1000 / portTICK_PERIOD_MS);
-                reset_req_notify_all_timeout(10);
-            }
-            vTaskDelay(10 / portTICK_PERIOD_MS);
+            vTaskDelay(1000 / portTICK_PERIOD_MS);
             continue;
         } else {
 
