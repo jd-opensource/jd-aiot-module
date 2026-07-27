@@ -27,7 +27,12 @@ typedef struct {
 static const char *TAG = "app_system";
 static app_system_ctx_t s_sys = {
     .state = APP_SYS_UNKNOWN,
-    .first_boot = true,
+    /* first_boot gates the one-shot "net connected" prompt: set true only when
+       we enter BLE provisioning (on_ble_start), cleared the first time Wi-Fi
+       comes up after that. A normal boot with stored creds never sets it, so
+       the prompt plays only after a fresh provisioning round — 1:1 with the
+       legacy _global->fisrt flag. */
+    .first_boot = false,
 };
 
 static void sys_set_state(app_system_ctx_t *c, app_sys_state_t next)
@@ -60,6 +65,9 @@ static void on_ble_start(int event_id, void *ctx)
     (void)event_id;
     app_system_ctx_t *c = (app_system_ctx_t *)ctx;
     ESP_LOGI(TAG, "BLE start: entering provisioning (not yet implemented)");
+    /* Arm the one-shot net-connect-success prompt: plays on the first NET_READY
+       after this provisioning round (legacy fisrt=1 set in ble_config_start). */
+    c->first_boot = true;
     sys_set_state(c, APP_SYS_NOT_CONFIG);
 }
 
@@ -69,6 +77,12 @@ static void on_net_ready(int event_id, void *ctx)
     app_system_ctx_t *c = (app_system_ctx_t *)ctx;
     ESP_LOGI(TAG, "Net ready: IP acquired");
     sys_set_state(c, APP_SYS_WIFI_READY);
+    /* First Wi-Fi-up after a BLE provisioning round: chirp "net connected" once,
+       then drop the flag (legacy prepare_init_task fisrt check). */
+    if (c->first_boot) {
+        (void)drv_us673_play_prompt("file://v/d/net_connect_success.mp3");
+        c->first_boot = false;
+    }
     app_event_post(APP_EVT_CLOUD_CONNECT);
 }
 

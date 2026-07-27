@@ -345,6 +345,11 @@ static void d_asr_func(cJSON *content_obj)
        from now until the reply finishes playing (single-turn half-duplex). */
     if (strncmp(textType_obj->valuestring, "IS_FINAL", strlen(textType_obj->valuestring)) == 0) {
         ESP_LOGD(TAG, "ASR IS_FINAL");
+        /* 1:1 with legacy JOYINISDE_CLOUD_CHAT_ASR_FINAL: chirp the ASR-received
+           prompt (s.mp3) the moment the user's utterance is final. Plays before
+           the wake-word-only barge-in short-circuit below, matching the reference
+           which always plays app_audio_asr_prompt() first. */
+        drv_us673_play_prompt("file://v/d/s.mp3");
         if (!drv_us673_is_multi_dialogue()) {
             if (asr_is_wakeword_only(text_obj->valuestring)) {
                 ESP_LOGI(TAG, "single-turn: ASR is wake-word only, pure barge-in, no reply");

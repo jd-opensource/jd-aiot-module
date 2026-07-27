@@ -186,6 +186,15 @@ void ai_dialogue_on_at_frame(uint16_t action_id, const uint8_t *payload, uint16_
         handle_mic_enable(payload, len);
         break;
     case AT_CMD_AUDIO_STOP_REQ:
+        /* Module-initiated turn stop. The legacy protocol carried a 1-byte
+           payload (notify_voice_num) selecting a numbered voice_exit_N prompt
+           on the subsequent chat-timeout exit; that numbered-prompt mechanism
+           is intentionally NOT ported. Exit prompts are played only on the
+           natural silence-timeout path (on_chat_timeout -> voice_exit.mp3);
+           this AUDIO_STOP and the cloud's VOICE_CHAT_EXIT tear the session down
+           without a prompt, matching the legacy chat_timeout vs CHAT_EXIT split.
+           The AT protocol is already public, so partners may still send a
+           payload byte: we ignore it (never read past len) rather than act on it. */
         if (s_in_chat) {
             ai_dialogue_end_session(true);
         }

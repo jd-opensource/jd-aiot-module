@@ -130,6 +130,11 @@ static void on_ble_start(int event_id, void *ctx)
 
     ESP_LOGI(TAG, "Start BLE provisioning as '%s' (pid=%lu model=%u did='%s')",
              dev_name, (unsigned long)pid, (unsigned)model_id, did ? did : "(none)");
+
+    /* 1:1 with legacy ble_config_start: prompt "please connect" before bringing
+       up the advertising, so the user hears the device is ready for pairing. */
+    (void)drv_us673_play_prompt("file://v/d/please_connect.mp3");
+
     nimble_app_set_cb(on_ble_config, NULL, 0);
     nimble_app_start(dev_name, did, mac, pid, model_id);
 }

@@ -155,6 +155,12 @@ static void on_chat_timeout(void)
        player/session state, and send WRITE_DIALOGUE_STATUS(OVER). Runs on the
        chat-timer worker (safe for the interrupt WS send). */
     ai_dialogue_end_session(true);
+    /* 1:1 with legacy chat_timeout: chirp the exit prompt after teardown. The
+       prompt is async (enqueued to the US673 prompt queue); the prompt task
+       interrupts any in-flight TTS and resets the ring itself, so it lands
+       cleanly regardless of whether end_session's play_reset was a no-op
+       (it is a no-op when the round generation no longer matches the owner). */
+    drv_us673_play_prompt("file://v/d/voice_exit.mp3");
     ESP_LOGI(TAG, "AI dialog session timed out; ended");
 }
 
