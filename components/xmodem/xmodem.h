@@ -5,6 +5,7 @@
 
 typedef enum {
     SOH = 0x01,
+    STX = 0x02,
     EOT = 0x04,
     ACK = 0x06,
     NACK = 0x15,
@@ -14,7 +15,9 @@ typedef enum {
     CRC16 = 0x43
 } xmodem_control_characters_t;
 
-#define XMODEM_BLOCK_SIZE   128
+#define XMODEM_BLOCK_SIZE       1024
+#define XMODEM_128_BLOCK_SIZE   128
+#define XMODEM_1K_BLOCK_SIZE    1024
 
 typedef struct {
     uint8_t preamble;
