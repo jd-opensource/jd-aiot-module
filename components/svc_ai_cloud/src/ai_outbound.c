@@ -17,6 +17,8 @@
 
 #include "app_mem.h"
 #include "joyinside_time.h"   /* joyinside_timestamp_ms_str: AUDIO_BOOK events require the "t" field */
+#include "joyinside_jwt.h"    /* joyinside_jwt_hs256: deviceToken JWT for the session init */
+#include "svc_dev_info.h"     /* did / botid / device_token KV */
 #include "ai_ws_client.h"
 
 static const char *TAG = "ai_outbound";
@@ -52,8 +54,42 @@ esp_err_t ai_outbound_session_begin(void)
         return ESP_ERR_NO_MEM;
     }
 
-    /* Minimal CLIENT_VOICE_CHAT_UPDATE: audio config only. MCP/deviceToken block
-       intentionally omitted in B3 (no dev_token/JWT in clean-room KV). */
+    /* Build the MCP/deviceToken block the JD voiceCall cloud requires to open the
+       dialog session (without it the cloud never returns SERVER_VOICE_CHAT_UPDATED,
+       so the uplink gate never opens). The device token is derived by the xiot
+       control link (iot_msg on get-access-key) and may not be in KV yet on the
+       first turn right after provisioning — in that case fall back to the
+       audio-only init and self-heal on the next wake once the token lands. */
+    char did[64] = {0};
+    char botid[64] = {0};
+    char dev_token[64] = {0};
+    char jwt[JOYINSIDE_JWT_BUFFER_SIZE] = {0};
+    char *features = (char *)app_mem_alloc_psram(AI_OUTBOUND_JSON_MAX);
+    if (!features) {
+        ESP_LOGE(TAG, "OOM allocating features buf");
+        app_mem_free(json);
+        return ESP_ERR_NO_MEM;
+    }
+    features[0] = '\0';
+
+    if (dev_info_get(KV_DEV_DID, did, sizeof(did)) == ESP_OK && did[0] &&
+        dev_info_get(KV_JOYINSIDE_BOTID, botid, sizeof(botid)) == ESP_OK && botid[0] &&
+        dev_info_get(KV_JOYINSIDE_DEVICETOKEN, dev_token, sizeof(dev_token)) == ESP_OK && dev_token[0] &&
+        joyinside_jwt_hs256(did, dev_token, jwt, sizeof(jwt)) == 0) {
+        snprintf(features, AI_OUTBOUND_JSON_MAX,
+            ",\"features\":{"
+                "\"mcp\":{"
+                    "\"serverInfo\":{"
+                        "\"label\":\"jd-iot\","
+                        "\"properties\":{\"did\":\"%s\",\"botId\":\"%s\",\"deviceToken\":\"Bearer %s\"}"
+                    "}"
+                "}"
+            "}",
+            did, botid, jwt);
+    } else {
+        ESP_LOGW(TAG, "device_token/botid/did not ready; sending audio-only init (no deviceToken)");
+    }
+
     int len = snprintf(json, AI_OUTBOUND_JSON_MAX,
         "{"
             "\"mid\":\"%s\","
@@ -66,10 +102,13 @@ esp_err_t ai_outbound_session_begin(void)
                         "\"output\":{\"codec\":\"mp3\",\"frameSizeMs\":\"20\",\"sampleRate\":\"16000\",\"enableOpusCbr\":true},"
                         "\"input\":{\"codec\":\"opus\",\"sampleRate\":\"16000\"}"
                     "}"
+                    "%s"
                 "}"
             "}"
         "}",
-        s_mid);
+        s_mid, features);
+
+    app_mem_free(features);
 
     esp_err_t err = ESP_FAIL;
     if (len > 0 && len < AI_OUTBOUND_JSON_MAX) {

@@ -23,6 +23,7 @@ extern "C" {
 #define KV_JOYINSIDE_VENDORID   "vendorid"
 #define KV_JOYINSIDE_AK_ID      "accessKeyID"
 #define KV_JOYINSIDE_AK_SECRET  "accessKeySecert"
+#define KV_JOYINSIDE_DEVICETOKEN "deviceToken"   /* hex(md5(accessKey)), from xiot get-access-key result */
 #define KV_DEV_PID              "pid"
 #define KV_DEV_VOL              "vol"
 #define KV_DEV_FEATURE_VERSION  "feature_ver"

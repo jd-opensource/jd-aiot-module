@@ -155,6 +155,7 @@ static void e_chat_update_func(cJSON *eventData_obj)
        (WO-04) once the gate opens — no explicit kick needed. */
     s_chat_ready = true;
     drv_us673_set_chat_active(true);
+    ESP_LOGI(TAG, "chat_ready opened (SERVER_VOICE_CHAT_UPDATED)");
 }
 
 static void e_agent_start_func(cJSON *eventData_obj)
@@ -178,7 +179,7 @@ static void e_tts_sentence_start_func(cJSON *eventData_obj)
         ESP_LOGW(TAG, "TTS_SENTENCE_START text empty.");
         return;
     }
-    ESP_LOGD(TAG, "TTS_SENTENCE_START text: %s", text_obj->valuestring);
+    ESP_LOGI(TAG, "TTS: %s", text_obj->valuestring);
     /* Forward the subtitle to the module screen (gated by TTS_ENABLE). */
     ai_dialogue_forward_tts(text_obj->valuestring, (int)strlen(text_obj->valuestring));
 }
@@ -186,7 +187,7 @@ static void e_tts_sentence_start_func(cJSON *eventData_obj)
 static void e_tts_complete_func(cJSON *eventData_obj)
 {
     (void)eventData_obj;
-    ESP_LOGD(TAG, "e_tts_complete_func");
+    ESP_LOGI(TAG, "TTS_COMPLETE: reply fully queued, let US673 drain");
     /* Reply fully queued: let US673 drain the ring then emit END (lesson #2 —
        never play_end here). Refresh the silence window on real activity. */
     drv_us673_reply_all_sent();
@@ -196,6 +197,7 @@ static void e_tts_complete_func(cJSON *eventData_obj)
 static void e_complete_func(cJSON *eventData_obj)
 {
     (void)eventData_obj;
+    ESP_LOGI(TAG, "COMPLETE: dialog round finished");
     /* Dialog round finished. If a book was wake-interrupted earlier this round,
        resume it from the breakpoint (no-op otherwise). Runs on the WS task, same
        context as ai_book set_params/play, so no extra synchronisation. */
@@ -205,9 +207,14 @@ static void e_complete_func(cJSON *eventData_obj)
 static void e_interrupted_func(cJSON *eventData_obj)
 {
     (void)eventData_obj;
-    /* CALL_AGENT_INTERRUPTED: session-internal end state. */
-    s_chat_ready = false;
-    ESP_LOGD(TAG, "chat interrupted (internal end state).");
+    /* CALL_AGENT_INTERRUPTED: cloud signals the previous round was interrupted
+       (e.g. barge-in). Reference only sets a CHAT_INTERRUPT event here and NEVER
+       clears chat_ready — chat_ready is connection-scoped (cleared only on
+       WS down / new connect), not round-scoped. Clearing it here would close the
+       uplink gate mid-session, so the next user utterance (still inside the 15s
+       silence window, mic still open) gets dropped at ai_uplink and never reaches
+       the cloud as ASR — i.e. multi-turn dialogue breaks. */
+    ESP_LOGI(TAG, "CALL_AGENT_INTERRUPTED (round-level; chat_ready left open)");
 }
 
 static void e_interrupt_func(cJSON *eventData_obj)
@@ -216,6 +223,7 @@ static void e_interrupt_func(cJSON *eventData_obj)
     /* Cloud sends INTERRUPT before each new reply: tear down the previous
        round's playback. Both entries carry the driver's is-cloud-owner guard
        (contract / lesson #1), so this never truncates a wake-taken new session. */
+    ESP_LOGI(TAG, "INTERRUPT: reset previous round playback");
     drv_us673_play_reset();
     drv_us673_play_end();
 }
@@ -230,7 +238,7 @@ static void e_chat_exit_func(cJSON *eventData_obj)
        exited and a re-entrant WS send here must be avoided. All steps are
        non-blocking (single-byte stores + CIAS/AT enqueue). */
     ai_dialogue_end_session(false);
-    ESP_LOGD(TAG, "chat exit: teardown via session-end funnel (chat_ready=0, mic stopped).");
+    ESP_LOGI(TAG, "VOICE_CHAT_EXIT: session torn down");
 }
 
 static void e_call_end_func(cJSON *eventData_obj)
@@ -277,9 +285,9 @@ static void d_event_func(cJSON *content_obj)
         if ((strlen(event_process_table[i].name) == strlen(type_obj->valuestring)) &&
             (strncmp(type_obj->valuestring, event_process_table[i].name, strlen(event_process_table[i].name)) == 0)) {
             if (round_id[0]) {
-                ESP_LOGD(TAG, "event %s process. roundId=%s", event_process_table[i].name, round_id);
+                ESP_LOGI(TAG, "event %s roundId=%s", event_process_table[i].name, round_id);
             } else {
-                ESP_LOGD(TAG, "event %s process.", event_process_table[i].name);
+                ESP_LOGI(TAG, "event %s", event_process_table[i].name);
             }
             event_process_table[i].func(event_data);
         }
@@ -559,6 +567,8 @@ void ai_session_on_ws_data(const esp_websocket_event_data_t *data)
     if (!data) {
         return;
     }
+    ESP_LOGI(TAG, "WS frame op=%d data_len=%d payload_len=%d",
+             (int)data->op_code, (int)data->data_len, (int)data->payload_len);
     switch (data->op_code) {
     case 0x00:   /* continuation frame */
         break;

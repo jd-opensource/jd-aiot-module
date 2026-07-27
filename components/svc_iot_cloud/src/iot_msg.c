@@ -7,6 +7,8 @@
 
 #include "esp_log.h"
 
+#include "mbedtls/md5.h"
+
 #include "app_event.h"
 #include "app_mem.h"
 #include "svc_dev_info.h"
@@ -186,6 +188,52 @@ static void on_dev_unbind(const xiot_message_bind_info_t *info)
     app_event_post(APP_EVT_FACTORY_RESET);
 }
 
+/* Derive and persist the AI-cloud device token from a get-access-key result:
+   device_token = lowercase-hex md5(accessKey). Stored to KV as a string, read
+   later by ai_outbound to build the voiceCall init's deviceToken JWT. 1:1 with
+   the reference cloud.c XIOT_MSG_TYPE_IQ_RESULT_GET_ACCESS_KEY handler. */
+static void on_get_access_key(const char *access_key)
+{
+    if (!access_key || !access_key[0]) {
+        ESP_LOGW(TAG, "get-access-key result empty");
+        return;
+    }
+    unsigned char md5[16];
+    if (mbedtls_md5((const unsigned char *)access_key, strlen(access_key), md5) != 0) {
+        ESP_LOGE(TAG, "device_token md5 failed");
+        return;
+    }
+    char token[33] = {0};
+    static const char hex[] = "0123456789abcdef";
+    for (int i = 0; i < 16; i++) {
+        token[i * 2]     = hex[(md5[i] >> 4) & 0x0F];
+        token[i * 2 + 1] = hex[md5[i] & 0x0F];
+    }
+    if (dev_info_set(KV_JOYINSIDE_DEVICETOKEN, token, (int)strlen(token)) != ESP_OK) {
+        ESP_LOGW(TAG, "Save device_token failed");
+        return;
+    }
+    ESP_LOGI(TAG, "device_token provisioned");
+}
+
+/* Ask the cloud for the access key so we can derive the AI-cloud device token.
+   Sent once per connect only when the token is not already in KV. */
+static void request_access_key(void *client)
+{
+    char token[33] = {0};
+    if (dev_info_get(KV_JOYINSIDE_DEVICETOKEN, token, sizeof(token)) == ESP_OK && token[0]) {
+        return;   /* already have it */
+    }
+    char id[21] = {0};
+    xcp_client_get_packet_id(client, id);
+    cJSON *query = xiot_get_access_key_query_iq_create(id);
+    if (query) {
+        xcp_client_send(client, query);
+        cJSON_Delete(query);
+        ESP_LOGI(TAG, "get-access-key query sent (device_token missing)");
+    }
+}
+
 void iot_msg_dispatch(void *ctx, xiot_cloud_msg_t *msg, void *param)
 {
     (void)ctx;
@@ -216,6 +264,9 @@ void iot_msg_dispatch(void *ctx, xiot_cloud_msg_t *msg, void *param)
     case XIOT_MSG_TYPE_MESSAGE_DEV_UNBIND:
         on_dev_unbind(&msg->dev_bind_unbind);
         break;
+    case XIOT_MSG_TYPE_IQ_RESULT_GET_ACCESS_KEY:
+        on_get_access_key(msg->get_key.access_key);
+        break;
     case XIOT_MSG_TYPE_IQ_RESULT_GET_TIMESTAMP:
         /* Time sync via xiot is dormant in the reference (the periodic query is
            never armed); device time comes from BLE/AT. Batch 6 owns the SNTP
@@ -238,6 +289,9 @@ void iot_connect_cb(void *param, int is_connect)
            host. A PROP_NOTIFY from the host later backs the poll off to 3h. */
         iot_property_module_notify(param);
         iot_spec_arm_notify_all(10);
+        /* Fetch the access key (once) to derive the AI-cloud device token, the
+           JWT key the voiceCall session init requires (see ai_outbound). */
+        request_access_key(param);
         app_event_post(APP_EVT_IOT_CLOUD_CONNECTED);
     } else {
         ESP_LOGW(TAG, "xiot control cloud disconnected (xcp_client will retry)");

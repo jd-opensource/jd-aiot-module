@@ -28,12 +28,15 @@ extern "C" {
 /**
  * @brief  Open a dialog turn: mint a new session id and send CLIENT_VOICE_CHAT_UPDATE
  *
- * @note   Generates a fresh mid and sends the minimal audio-config init frame
- *         (input opus/16k, output mp3/16k/frameSizeMs20/enableOpusCbr). The
- *         server answers with SERVER_VOICE_CHAT_UPDATED, which opens the uplink
- *         chat-ready gate. The MCP/deviceToken(JWT) block is intentionally
- *         omitted in B3 (clean-room has no dev_token/JWT provisioning). Uses a
- *         transient 4 KB PSRAM JSON buffer, freed before return.
+ * @note   Generates a fresh mid and sends the audio-config init frame
+ *         (input opus/16k, output mp3/16k/frameSizeMs20/enableOpusCbr) plus the
+ *         MCP/deviceToken(JWT) block the JD voiceCall cloud requires. The server
+ *         answers with SERVER_VOICE_CHAT_UPDATED, which opens the uplink
+ *         chat-ready gate. The deviceToken JWT is keyed by the device token that
+ *         the xiot control link derives (iot_msg on get-access-key); if it is not
+ *         in KV yet (first turn just after provisioning) the frame falls back to
+ *         audio-only and self-heals on the next wake. Uses transient PSRAM JSON
+ *         buffers, freed before return.
  *
  * @return
  *       - ESP_OK                 Init frame sent
