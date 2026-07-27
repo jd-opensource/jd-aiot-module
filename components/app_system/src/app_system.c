@@ -58,6 +58,13 @@ static void on_wifi_connect_start(int event_id, void *ctx)
     (void)event_id;
     app_system_ctx_t *c = (app_system_ctx_t *)ctx;
     sys_set_state(c, APP_SYS_CONFIGED_NOT_WIFI);
+    /* "wifi_connecting" prompt only after a fresh BLE provisioning round
+       (legacy _global->fisrt gate in wifi_connect_start). first_boot is armed
+       in on_ble_start and still true here; a normal boot with stored creds
+       never sets it, so no chirp on routine reconnects. */
+    if (c->first_boot) {
+        (void)drv_us673_play_prompt("file://v/d/wifi_connecting.mp3");
+    }
 }
 
 static void on_ble_start(int event_id, void *ctx)

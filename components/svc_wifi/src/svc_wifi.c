@@ -84,6 +84,14 @@ static void on_connect_start(int event_id, void *ctx)
 {
     (void)event_id;
     (void)ctx;
+    /* Guard against a repeat WIFI_CONNECT_START: if we're already mid-association
+       or hold an IP, leave the link alone. Mirrors the legacy wifi_connect_start
+       early-return — and closes a real gap: wifi_manager_connect() would otherwise
+       esp_wifi_disconnect() a live link on a redundant post and trigger a churn
+       reconnect. */
+    if (wifi_manager_is_connected() || wifi_manager_is_connecting()) {
+        return;
+    }
     char ssid[32] = {0};
     char psk[64] = {0};
     if (dev_info_get(KV_SSID, ssid, sizeof(ssid)) != ESP_OK) {

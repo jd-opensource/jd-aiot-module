@@ -27,13 +27,6 @@ static void on_us673_reply_finished(void *ctx)
     app_event_post(APP_EVT_AI_REPLY_FINISHED);
 }
 
-static void on_wifi_connect_start(int event_id, void *ctx)
-{
-    (void)event_id;
-    (void)ctx;
-    drv_us673_play_prompt("file://v/d/wifi_connecting.mp3");
-}
-
 static void on_volume_changed(int event_id, void *ctx)
 {
     (void)event_id;
@@ -81,7 +74,6 @@ static esp_err_t svc_audio_init(void *ctx)
         ESP_LOGE(TAG, "Init failed: drv_us673_init returned %s", esp_err_to_name(err));
         return err;
     }
-    app_event_subscribe(APP_EVT_WIFI_CONNECT_START, on_wifi_connect_start, NULL);
     app_event_subscribe(APP_EVT_VOLUME_CHANGED, on_volume_changed, NULL);
 
     /* Factory (0x0Fxx) US673 actions arrive on the AT UART (svc_at_uart) but
