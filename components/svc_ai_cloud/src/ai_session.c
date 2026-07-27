@@ -567,8 +567,6 @@ void ai_session_on_ws_data(const esp_websocket_event_data_t *data)
     if (!data) {
         return;
     }
-    ESP_LOGI(TAG, "WS frame op=%d data_len=%d payload_len=%d",
-             (int)data->op_code, (int)data->data_len, (int)data->payload_len);
     switch (data->op_code) {
     case 0x00:   /* continuation frame */
         break;
