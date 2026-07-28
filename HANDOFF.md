@@ -31,25 +31,26 @@ ESP-IDF **v5.5.4**,target **esp32s3**。分支:`S3-2-Master`(激进主线)/ `S3-
 ## 2. 架构地图
 
 ### 分层
+`components/` 下按依赖方向分 5 个物理子目录(顶层 `CMakeLists.txt` 的 `EXTRA_COMPONENT_DIRS` 声明搜索根;ESP-IDF 按组件名解析依赖,子目录仅作可读性分层,不影响 `REQUIRES`)。依赖方向自上而下,无反向依赖。
 ```
-main/app_main.c        上电 + flash 挂载 + 注册服务 + 运行
+main/app_main.c              上电 + flash 挂载 + 注册服务 + 运行
       |
-app_system             系统状态机 + 启动编排(本身是一个 service)
+service/  app_system         系统状态机 + 启动编排(本身是一个 service)
+          svc_dev_info · svc_wifi · svc_ble · svc_at_uart · svc_audio · svc_ai_cloud · svc_iot_cloud
       |
-services               svc_dev_info · svc_wifi · svc_ble · svc_at_uart · svc_audio · svc_ai_cloud · svc_iot_cloud
+net/      wifi_manager · xcp_client (xiot 协议) · http_util · xmodem · nimble_app (BLE 栈+京东 GATT-over-TLS)
       |
-app_core (框架)         app_event · app_service · app_task · app_mem · app_err · app_runtime
+driver/   drv_us673 (CIAS/UART2) · drv_at_uart (AT 控制面/UART1, 含 XMODEM 独占模式)
       |
-drivers                drv_us673 (CIAS/UART2) · drv_at_uart (AT 控制面/UART1, 含 XMODEM 独占模式)
-      |
-components (复用)       joyinside_util · joyinside_log · http_util · joyinside_ota · wifi_manager · uthash ·
-                       nimble_app (BLE 栈+京东 GATT-over-TLS) · xcp_client (xiot 协议) · xmodem
+core/     app_core (框架)     app_event · app_service · app_task · app_mem · app_err · app_runtime
+lib/      joyinside_util · joyinside_log · joyinside_ota · uthash (共享基础库)
       |
 ESP-IDF
 ```
+> 说明:`net/`(通信/协议栈)与 `lib/`(共享基础库)是同层复用件,均只依赖 `core/`;`driver/` 只留真·硬件/协处理器 UART 驱动。`nimble_app` 归 `net/`(BLE 通信栈,非硬件寄存器驱动),`xmodem` 归 `net/`(串口传输协议),`joyinside_ota` 归 `lib/`(跨驱动共享框架)。
 **铁律**:服务之间**绝不直接调用**,只经事件总线 `app_event` 通信;驱动只依赖 `app_core`,绝不依赖服务/其它域(跨域行为由拥有者经回调 config 注入,如 `drv_us673_config_t`、`drv_at_uart` 的 `async_cb`)。跨域二进制帧路由走**注册回调 DI 接缝**(如 svc_at_uart 的 `set_spec_handler`/`set_ota_handler`/`set_dialogue_handler`/`set_factory_ops`)——这是干净的依赖倒置(svc_at_uart 定义接口、云端服务反向注册),**已评估维持不改**:handler 多为阻塞网络发送/同步返回/传输状态耦合,改事件路由会违反总线"不得阻塞"契约或拆散同步语义(详见 memory `event-bus-no-payload-debt`)。
 
-### 四大框架支柱(`components/app_core`)
+### 四大框架支柱(`components/core/app_core`)
 - **app_mem** 内存标杆:三档命名分配器 `app_mem_alloc`(内部,小控制结构)/ `app_mem_alloc_psram`(大/JSON/媒体)/ `app_mem_alloc_dma`(DMA);`app_mem_free` 通用。纪律:一对象一档、一结构一 destroy、alloc/free 对称、大常驻缓冲 `app_mem_pool_register` 登记。
 - **app_task** 任务标准:所有任务经 `app_task_create(spec)`;优先级/核绑定/栈大小集中在 `app_task_prio.h`。承重不变量:`BOOK(4) < WS_CLIENT(5)==BOOK_PING(5)`;CIAS RX/TX 绑 core 1。
 - **app_event** 事件总线:自实现多订阅者;一个 FreeRTOS 队列喂主控制任务上的分发循环;topic=`app_event_id_t`;回调内**不得阻塞**(重活甩到服务自己的任务)。**混合 payload**:`app_event_post_data(id,data,len)` 拷贝调用者数据——`len≤128` 内联进队列元素,`128<len≤2048` 走总线自有 PSRAM 堆块、分发完自动 free;handler 用 `app_event_payload(evt)` 取,指针仅本次分发有效不得留存(见 memory `event-bus-no-payload-debt`、知识库 lessons #37)。旧 `joyinside_event` 死码已删,全工程只此一套。
