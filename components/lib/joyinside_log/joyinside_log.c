@@ -130,24 +130,29 @@ void joyinside_log_printf_hex(int level, const void *buf, int len)
         return;
     }
 
-    /* esp_log_write() does NOT filter by level itself (that gating lives in
-     * the ESP_LOGx macros / the pre-check in joyinside_log_printf_tag), so
-     * gate here on the "hex" tag's runtime level — otherwise hex dumps would
-     * print regardless of the configured level. Build one line at a time on a
-     * small stack buffer (a hex line is bounded: 8 prefix + 48 hex + 2 fences
-     * + 16 ascii << 128B) and forward. */
+    /* Build one line at a time on a small stack buffer. A hex line is bounded:
+     * 8 offset + 48 hex + 2 fences + 16 ascii = ~74B. Prepend the same
+     * "L [time] tag: " prefix as joyinside_log_printf_tag() so hex lines carry
+     * a timestamp and stay visually consistent with normal log lines. With the
+     * ~26B prefix the line fits in 128B, but bump to 160B for headroom. */
     static const char *TAG = "hex";
     esp_log_level_t esp_lvl = level_to_esp(level);
     if (esp_log_level_get(TAG) < esp_lvl) {
         return;
     }
 
+    char time_str[32];
+    joyinside_date_ms_str(time_str);  /* → "07-27 20:08:07.147" */
+    char prefix[48];
+    snprintf(prefix, sizeof(prefix), "%c [%s] %s: ",
+             level_letter(level), time_str, TAG);
+
     int i, j;
     unsigned char *b = (unsigned char *)buf;
-    char outbuf[128] = {0x00};
+    char outbuf[160] = {0x00};
     for (i = 0; i < len; i += BYTES_PER_LINE) {
         memset(outbuf, 0, sizeof(outbuf));
-        snprintf(outbuf, sizeof(outbuf), "%08x  ", i);
+        snprintf(outbuf, sizeof(outbuf), "%s%08x  ", prefix, i);
         for (j = 0; j < BYTES_PER_LINE; j++) {
             if (i + j < len) {
                 snprintf(outbuf + strlen(outbuf),
