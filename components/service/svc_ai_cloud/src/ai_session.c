@@ -488,6 +488,8 @@ static void d_book_func(cJSON *content_obj)
         return;
     }
     cJSON *type_obj = cJSON_GetObjectItem(content_obj, "eventType");
+    joyinside_log_info(TAG, "AUDIO_BOOK recv: eventType=%s",
+             (cJSON_IsString(type_obj) && type_obj->valuestring) ? type_obj->valuestring : "(null)");
     if (!type_obj || !cJSON_IsString(type_obj) || type_obj->valuestring == NULL) {
         joyinside_log_debug(TAG, "AUDIO_BOOK without eventType, drop.");
         return;

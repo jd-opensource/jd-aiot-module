@@ -382,6 +382,8 @@ static void book_task(void *arg)
             continue;   /* pending cancelled by stop/wake: empty trigger */
         }
 
+        joyinside_log_info(TAG, "cycle start: id=%s cid=%s off=%ld inc_tts=%d", id, cid, start_off, inc_tts);
+
         if (!url || !id || !cid) {
             app_mem_free(url);
             app_mem_free(id);
@@ -563,6 +565,7 @@ cycle_end:
         xSemaphoreTake(_b.lock, portMAX_DELAY);
         _b.state = BOOK_IDLE;         /* settle inside the lock; ping cb sees IDLE next and stops */
         xSemaphoreGive(_b.lock);
+        joyinside_log_info(TAG, "cycle end: back to IDLE (id=%s cid=%s)", id, cid);
         app_mem_free(url);
         app_mem_free(id);
         app_mem_free(cid);
@@ -603,12 +606,15 @@ static void book_ping_task(void *arg)
            together — must NOT stop then (>2s gap would let the server close), so
            only !pending really stops (lesson #4). */
         if ((_b.state == BOOK_IDLE || _b.stop_req) && !_b.pending) {
+            joyinside_log_info(TAG, "ping: skip (state=%d stop_req=%d pending=%d) — keepalive stopped",
+                     _b.state, _b.stop_req, _b.pending);
             continue;
         }
         esp_err_t pr = ai_outbound_book_ping();
         if (pr == ESP_OK) {
             _b.ping_fail = 0;
             ai_chat_timer_tick();   /* only refresh when the ping really went out (else a dead session is kept alive) */
+            joyinside_log_info(TAG, "ping: sent OK + tick (state=%d)", _b.state);
         } else if (!ai_reconnect_is_pending() && !ai_ws_client_is_active() &&
                    ++_b.ping_fail >= BOOK_PING_FAIL_MAX) {
             /* Repeated WS write failures = session dead: stop the book and stop
@@ -623,6 +629,8 @@ static void book_ping_task(void *arg)
             _b.stop_req = true;
             continue;   /* don't re-arm; keepalive stops */
         }
+        joyinside_log_warn(TAG, "ping failed (pr=%d, fail=%d, reconnecting=%d active=%d) — re-arm and retry",
+                 pr, _b.ping_fail, ai_reconnect_is_pending(), ai_ws_client_is_active());
         book_ping_rearm();   /* success / transient / reconnecting: fire again in 1s */
     }
 }
@@ -673,6 +681,7 @@ static int book_lazy_init(void)
         return -1;
     }
     _b.inited = true;
+    joyinside_log_info(TAG, "lazy init OK: book+ping tasks + ping timer ready");
     return 0;
 }
 
@@ -734,6 +743,7 @@ esp_err_t ai_book_play(void)
     _b.ping_fail = 0;
     book_ping_rearm();
     xSemaphoreGive(_b.start_sem);
+    joyinside_log_info(TAG, "play: armed + ping re-armed");
     return ESP_OK;
 }
 
@@ -742,6 +752,8 @@ esp_err_t ai_book_stop(void)
     if (!_b.inited) {
         return ESP_OK;
     }
+    book_state_t st;
+    bool pending_v, stop_req_v;
     xSemaphoreTake(_b.lock, portMAX_DELAY);
     _b.pending = false;   /* cancel a not-yet-started chapter: "PLAY(B) then STOP still plays B" */
     book_resume_ctx_clear_locked();   /* explicit stop -> void any pending resume */
@@ -752,7 +764,9 @@ esp_err_t ai_book_stop(void)
            by a new session, truncating the reply (lesson #1). */
         _b.stop_req = true;
     }
+    st = _b.state; pending_v = _b.pending; stop_req_v = _b.stop_req;
     xSemaphoreGive(_b.lock);
+    joyinside_log_info(TAG, "stop: state=%d pending=%d stop_req=%d", st, pending_v, stop_req_v);
     return ESP_OK;
 }
 
@@ -781,6 +795,9 @@ void ai_book_on_wake(void)
         long pp = _b.dl_pos - drv_us673_pending_bytes();
         _b.resume_off = (pp > 0) ? pp : 0;
         _b.resume_pending = (_b.resume_url && _b.resume_id && _b.resume_cid);
+        joyinside_log_info(TAG, "on_wake: abort active book, resume armed off=%ld (state=%d)", _b.resume_off, _b.state);
+    } else {
+        joyinside_log_info(TAG, "on_wake: no active book (state=IDLE)");
     }
     xSemaphoreGive(_b.lock);
 }
