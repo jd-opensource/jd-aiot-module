@@ -16,6 +16,8 @@
 
 #include <string.h>
 
+#include "sdkconfig.h"       /* CONFIG_WAKEUP_WORD */
+
 #include "joyinside_log.h"
 
 #include "cJSON.h"
@@ -34,8 +36,9 @@ static const char *TAG = "ai_session";
 #define WS_FRAME_MAX (24 * 1024 + 512)
 
 /* Wake word for single-turn dedup. MUST match the US673 KWS model (changing it
-   requires a matching US673 firmware). Ported from the reference default. */
-#define AI_WAKEUP_WORD  "你好东东"
+   requires a matching US673 firmware). Single source of truth is CONFIG_WAKEUP_WORD
+   (main/Kconfig.projbuild); do not hardcode the literal here. */
+#define AI_WAKEUP_WORD  CONFIG_WAKEUP_WORD
 
 /* contentType tags (top-level "contentType") */
 #define T_EVENT     "EVENT"
