@@ -606,24 +606,46 @@ static void play_serve_get_locked(void)
     }
 }
 
+/* Prepend BOOK_SILENCE_FRAMES silence frames ahead of the first real MP3 frame
+   so US673 locks the sample rate from a clean frame header. On resume, `data`
+   often starts mid-frame (breakpoint is byte-aligned, not frame-aligned): the
+   first 0xFF Ex hit is then usually a FALSE sync inside audio data, whose
+   header's sample-rate bits are random. US673 locks that wrong rate right after
+   0x0201 -> the whole chapter plays slow / low-pitch. So a candidate sync is
+   trusted only when the NEXT frame header (at sync+frlen) is also a valid frame
+   with matching version/layer/sample-rate index (these are stream-constant).
+   The bytes before the confirmed boundary (a partial frame) are DROPPED, not
+   fed, so US673's first bytes are the silence frame carrying the real header. */
 static int book_write_silence_lead(const uint8_t *data, int len)
 {
     int fs = 0;
-    while (fs < len - 1 && !(data[fs] == 0xFF && (data[fs + 1] & 0xE0) == 0xE0)) {
-        fs++;
+    int frlen = 0;
+    while (fs < len - 1) {
+        if (!(data[fs] == 0xFF && (data[fs + 1] & 0xE0) == 0xE0)) { fs++; continue; }
+        if (fs > len - 4) { break; }   /* not enough bytes for a header here */
+        int f1 = mp3_frame_len(data + fs);
+        if (f1 <= 0 || f1 > 1024) { fs++; continue; }
+        /* 2nd header must be visible in this block to cross-validate; a
+           candidate near the block end can't be proven -> skip, don't gamble
+           on single-frame (that's exactly the false-lock bug). */
+        if (fs + f1 + 3 > len) { fs++; continue; }
+        const uint8_t *h2 = data + fs + f1;
+        if (h2[0] != 0xFF || (h2[1] & 0xE0) != 0xE0) { fs++; continue; }
+        if (mp3_frame_len(h2) <= 0) { fs++; continue; }
+        /* Stream-constant fields across frames: ver+layer (h[1]&0x1E) and
+           sample-rate index (h[2]&0x0C). Bitrate/padding may vary (VBR). */
+        if (((data[fs + 1] & 0x1E) != (h2[1] & 0x1E)) ||
+            ((data[fs + 2] & 0x0C) != (h2[2] & 0x0C))) { fs++; continue; }
+        frlen = f1;
+        break;   /* two self-consistent frames: confirmed real boundary */
     }
-    if (fs > len - 4) {
-        play_ring_write(data, len);
+
+    if (frlen <= 0) {
+        play_ring_write(data, len);   /* no self-consistent pair: write as-is (no worse than before) */
         return len;
     }
-    int frlen = mp3_frame_len(data + fs);
-    if (frlen <= 0 || frlen > 1024) {
-        play_ring_write(data, len);
-        return len;
-    }
-    if (fs > 0) {
-        play_ring_write(data, fs);
-    }
+    /* Drop data[0..fs) (partial frame / ID3 lead): don't feed it, so US673
+       starts from the silence frame's real header and locks the correct rate. */
     static uint8_t sil[1024];   /* play_mutex held: exclusive, static to save stack */
     memcpy(sil, data + fs, 4);
     memset(sil + 4, 0, frlen - 4);
@@ -631,7 +653,7 @@ static int book_write_silence_lead(const uint8_t *data, int len)
         play_ring_write(sil, frlen);
     }
     play_ring_write(data + fs, len - fs);
-    return len + frlen * BOOK_SILENCE_FRAMES;
+    return (len - fs) + frlen * BOOK_SILENCE_FRAMES;
 }
 
 static void play_data_write(const uint8_t *data, int len, bool require_book)
