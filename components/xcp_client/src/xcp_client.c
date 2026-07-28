@@ -5,7 +5,9 @@
 #include <pthread.h>
 #include <unistd.h>
 
-#include "hal_log.h"
+#include "joyinside_log.h"
+#include "joyinside_time.h"
+static const char *TAG = "xcp_client";
 #include "url_parse.h"
 #include "xcp_client.h"
 #include "xcp_transport.h"
@@ -45,7 +47,7 @@ typedef struct {
 void xcp_client_generate_accesskey(char *original, char *accesskey)
 {
     if (original == NULL) {
-        hal_log_err("original == NULL");
+        joyinside_log_err(TAG, "original == NULL");
         return ;
     }
 
@@ -56,12 +58,12 @@ void xcp_client_generate_accesskey(char *original, char *accesskey)
 
     size_t originalLength = strlen(original);
     if (originalLength > (sizeof(originalKey) * 2)) {
-        hal_log_err("original is too long");
+        joyinside_log_err(TAG, "original is too long");
         return ;
     }
 
     if (originalLength % 2 != 0) {
-        hal_log_err("Array length is not even, unable to merge into unsigned char array.\n");
+        joyinside_log_err(TAG, "Array length is not even, unable to merge into unsigned char array.\n");
         return ;
     }
     for (size_t i = 0; i < originalLength; i+=2) {
@@ -79,7 +81,7 @@ void xcp_client_generate_accesskey(char *original, char *accesskey)
     for(int i = 0; i < sizeof(hash); i++) {
         sprintf(hexString + (i * 2), "%02x", hash[i]);
     }
-    hal_log_debug("accessKey: %s", hexString);
+    joyinside_log_debug(TAG, "accessKey: %s", hexString);
 
     strncpy(accesskey, hexString, sizeof(hexString) - 1);
 }
@@ -89,7 +91,7 @@ void *xcp_client_new(const char *did, const char *dev_type, const char *dev_crt,
     xcp_client_ctx_t *ctx = (xcp_client_ctx_t *)calloc(1, sizeof(xcp_client_ctx_t));
 	if(!ctx)
 	{
-		hal_log_err("malloc ctx fail\r\n");
+		joyinside_log_err(TAG, "malloc ctx fail\r\n");
 		return NULL;
 	}
     pthread_mutex_init(&ctx->mux, NULL);
@@ -130,7 +132,7 @@ void xcp_client_set_url(void *p, const char *url, int opt_port)
     free(ctx->url);
     ctx->url = strdup(url);
 
-    hal_log_debug("ws client set url: [%s](%d)", ctx->url, ctx->port);
+    joyinside_log_debug(TAG, "ws client set url: [%s](%d)", ctx->url, ctx->port);
 }
 
 void xcp_client_register_notify(void *p, xcp_msg_cb_t msg_cb, xcp_connect_evt_cb_t connect_cb, void *param)
@@ -153,7 +155,7 @@ static inline void _client_disconnect(xcp_client_ctx_t *ctx)
     pthread_mutex_lock(&ctx->mux);
     xcp_disconnect(ctx->xcp);
     pthread_mutex_unlock(&ctx->mux);
-    ctx->last_connect_timestamp = hal_timestamp_get();
+    ctx->last_connect_timestamp = joyinside_get_tick_ms();
     if (ctx->connect_cb)
         ctx->connect_cb(ctx->param, 0);
 }
@@ -176,7 +178,7 @@ static inline void _dev_update_report(xcp_client_ctx_t *ctx)
 
 static inline void _ping_cnt_clear(xcp_client_ctx_t *ctx)
 {
-    ctx->last_ping_timestamp = hal_timestamp_get();
+    ctx->last_ping_timestamp = joyinside_get_tick_ms();
     ctx->ping_cnt = 0;
 }
 
@@ -196,17 +198,17 @@ static inline void _byebye_result(xcp_client_ctx_t *ctx, const char *id)
 
 static void _ping_handle(xcp_client_ctx_t *ctx)
 {
-    uint32_t timestamp = hal_timestamp_get();
+    uint32_t timestamp = joyinside_get_tick_ms();
     if (timestamp - ctx->last_ping_timestamp < WS_CLIENT_PING_INTERVAL)
         return;
 
     if (ctx->ping_cnt >= WS_CLIENT_PING_MAX_LOST_CNT) {
         ctx->socket_err = 1;
-        hal_log_err("ping timeout(%d), disconnect", ctx->ping_cnt);
+        joyinside_log_err(TAG, "ping timeout(%d), disconnect", ctx->ping_cnt);
         return;
     }
     if (ctx->ping_cnt) {
-        hal_log_warn("ping timeout(%d)", ctx->ping_cnt);
+        joyinside_log_warn(TAG, "ping timeout(%d)", ctx->ping_cnt);
     }
 
     ctx->last_ping_timestamp = timestamp;
@@ -243,7 +245,7 @@ static int _cloud_msg_pre_process(xcp_client_ctx_t *ctx, xiot_cloud_msg_t *msg)
 static void *xcp_client_thread(void *p)
 {
     xcp_client_ctx_t *ctx = (xcp_client_ctx_t *)p;
-    ctx->last_connect_timestamp = hal_timestamp_get() - WS_CLIENT_RECONNECT_TIMER;
+    ctx->last_connect_timestamp = joyinside_get_tick_ms() - WS_CLIENT_RECONNECT_TIMER;
 
     int ret;
     while (ctx->running) {
@@ -255,11 +257,11 @@ static void *xcp_client_thread(void *p)
             memset(ctx->recv_buf, 0, WS_CLIENT_DEFAULT_BUFF_SZ);
             ret = xcp_read(ctx->xcp, ctx->recv_buf, WS_CLIENT_DEFAULT_BUFF_SZ, WS_CLIENT_LOOP_TIMEOUT);
             if (ret < 0) {
-                hal_log_err("ws client read error");
+                joyinside_log_err(TAG, "ws client read error");
                 ctx->socket_err = 1;
             } else if (ret > 0) {
                 ctx->recv_buf[ret] = 0;
-                //hal_log_warn("recv(%d):%s", ret, ctx->recv_buf);
+                //joyinside_log_warn(TAG, "recv(%d):%s", ret, ctx->recv_buf);
                 xiot_cloud_msg_t *cloud_msg = xiot_cloud_msg_parse((char *)ctx->recv_buf, ret);
                 if (cloud_msg) {
                     ret = _cloud_msg_pre_process(ctx, cloud_msg);
@@ -267,13 +269,13 @@ static void *xcp_client_thread(void *p)
                         ctx->msg_cb(ctx, cloud_msg, ctx->param);
                     xiot_cloud_msg_free(cloud_msg);
                 } else {
-                    hal_log_warn("cloud msg parse fail");
+                    joyinside_log_warn(TAG, "cloud msg parse fail");
                 }
             } else {
                 _ping_handle(ctx);
             }
         } else {
-            uint32_t timestamp = hal_timestamp_get();
+            uint32_t timestamp = joyinside_get_tick_ms();
             if (timestamp - ctx->last_connect_timestamp < WS_CLIENT_RECONNECT_TIMER) {
                 usleep(WS_CLIENT_LOOP_TIMEOUT * 1000);
             } else {
@@ -286,8 +288,8 @@ static void *xcp_client_thread(void *p)
                     if (ctx->connect_cb)
                         ctx->connect_cb(ctx->param, 1);
                 } else {
-                    ctx->last_connect_timestamp = hal_timestamp_get();
-                    hal_log_err("ws client connect error, reconnect next %d ms", WS_CLIENT_RECONNECT_TIMER);
+                    ctx->last_connect_timestamp = joyinside_get_tick_ms();
+                    joyinside_log_err(TAG, "ws client connect error, reconnect next %d ms", WS_CLIENT_RECONNECT_TIMER);
                 }
             }
         }
@@ -304,12 +306,12 @@ int xcp_client_start(void *p)
     xcp_client_ctx_t *ctx = (xcp_client_ctx_t *)p;
 
     if (ctx->running) {
-        hal_log_info("client has already running!");
+        joyinside_log_info(TAG, "client has already running!");
         return 0;
     }
 
     if (ctx->url == NULL || !strlen(ctx->url)) {
-        hal_log_err("ws client url is not set");
+        joyinside_log_err(TAG, "ws client url is not set");
         return -1;
     }
 
@@ -339,10 +341,10 @@ int xcp_client_send_raw(void *p, const uint8_t *data, int len)
     pthread_mutex_lock(&ctx->mux);
     if (ctx->running && ctx->connected && !ctx->socket_err) {
         ret = xcp_write(ctx->xcp, data, len, WS_CLIENT_SEND_TIMEOUT);
-        hal_log_verbose("(%d.%d) %s", len, ret, data);
+        joyinside_log_verbose(TAG, "(%d.%d) %s", len, ret, data);
         if (ret != 0) {
             ctx->socket_err = 1;
-            hal_log_err("ws client send err");
+            joyinside_log_err(TAG, "ws client send err");
         }
     }
     pthread_mutex_unlock(&ctx->mux);
@@ -363,14 +365,14 @@ int xcp_client_send(void *p, cJSON *data)
         if (json_data) {
             int len = strlen(json_data);
             ret = xcp_write(ctx->xcp, (uint8_t *)json_data, len, WS_CLIENT_SEND_TIMEOUT);
-            hal_log_warn("(%d.%d) %s", len, ret, json_data);
+            joyinside_log_warn(TAG, "(%d.%d) %s", len, ret, json_data);
             if (ret != 0) {
                 ctx->socket_err = 1;
-                hal_log_err("ws client send err");
+                joyinside_log_err(TAG, "ws client send err");
             }
             cJSON_free(json_data);
         } else {
-            hal_log_err("cJSON to string fail, mem oob");
+            joyinside_log_err(TAG, "cJSON to string fail, mem oob");
             ret = -1;
         }
     }

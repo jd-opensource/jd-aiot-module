@@ -1,6 +1,7 @@
 #include <string.h>
 #include <stdlib.h>
-#include "hal_log.h"
+#include "joyinside_log.h"
+static const char *TAG = "url_parse";
 
 int url_parse(const char *url, char *scheme, int max_scheme_len, char *host, int max_host_len, int *port, char *path, int max_path_len)
 {
@@ -12,7 +13,7 @@ int url_parse(const char *url, char *scheme, int max_scheme_len, char *host, int
     } else {
         int scheme_len = scheme_end_ptr - url;
         if (scheme_len >= max_scheme_len) {
-            hal_log_err("scheme_len is too small, need(%d), real(%d)", scheme_len + 1, max_scheme_len);
+            joyinside_log_err(TAG, "scheme_len is too small, need(%d), real(%d)", scheme_len + 1, max_scheme_len);
             return -1;
         }
         memcpy(scheme, url, scheme_len);
@@ -36,7 +37,7 @@ int url_parse(const char *url, char *scheme, int max_scheme_len, char *host, int
             path_len = fragment_ptr - path_ptr;
         }
         if (path_len >= max_path_len) {
-            hal_log_err("path_len is too small, need(%d), real(%d)", path_len + 1, max_path_len);
+            joyinside_log_err(TAG, "path_len is too small, need(%d), real(%d)", path_len + 1, max_path_len);
             return -1;
         }
         memcpy(path, path_ptr, path_len);
@@ -44,7 +45,7 @@ int url_parse(const char *url, char *scheme, int max_scheme_len, char *host, int
     }
 
     if (host_len >= max_host_len) {
-        hal_log_err("host_len is too small, need(%d), real(%d)", host_len + 1, max_host_len);
+        joyinside_log_err(TAG, "host_len is too small, need(%d), real(%d)", host_len + 1, max_host_len);
         return -1;
     }
     memcpy(host, host_ptr, host_len);

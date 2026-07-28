@@ -6,7 +6,8 @@
 #include <math.h>
 #include <float.h>
 #include "xiot_protocol.h"
-#include "hal_log.h"
+#include "joyinside_log.h"
+static const char *TAG = "xiot";
 
 typedef struct {
     int did_cnt;
@@ -77,7 +78,7 @@ cJSON *root; \
 do { \
     root = cJSON_ParseWithLengthOpts(buf, len, NULL, 0); \
     if (root == NULL || !check_type(root)) { \
-        hal_log_warn("[%s:%d] cJSON parse fail\n", __func__, __LINE__); \
+        joyinside_log_warn(TAG, "[%s:%d] cJSON parse fail\n", __func__, __LINE__); \
         fail_call; \
     } \
 } while (0)
@@ -87,7 +88,7 @@ cJSON *field; \
 do { \
     field = cJSON_GetObjectItem(par, #field); \
     if (field == NULL || !check_type(field)) { \
-        hal_log_warn("[%s:%d] field %s not find or type not match", __func__, __LINE__, #field); \
+        joyinside_log_warn(TAG, "[%s:%d] field %s not find or type not match", __func__, __LINE__, #field); \
         fail_call; \
     } \
 } while (0)
@@ -133,7 +134,7 @@ static const char *did_get(did_vector_t *did_vector, const char *did, int did_le
 
     char *new_did = (char *)malloc(did_len + 1);
     if (new_did == NULL) {
-        hal_log_warn("malloc did(%d) fail", did_len + 1);
+        joyinside_log_warn(TAG, "malloc did(%d) fail", did_len + 1);
         return DID_NULL;
     }
 
@@ -143,7 +144,7 @@ static const char *did_get(did_vector_t *did_vector, const char *did, int did_le
     char **tmp_dids = (char **)realloc(did_vector->dids, (did_vector->did_cnt + 1) * sizeof(char *));
     if (tmp_dids == NULL) {
         free(new_did);
-        hal_log_err("realloc did_vector to (%d) fail", did_vector->did_cnt + 1);
+        joyinside_log_err(TAG, "realloc did_vector to (%d) fail", did_vector->did_cnt + 1);
         return DID_NULL;
     }
 
@@ -177,7 +178,7 @@ static int propstr2info(const char *propstr, xiot_prop_info_t *info, did_vector_
     return 0;
 
 parse_fail:
-    hal_log_err("propstr format error, want(did.siid.piid), real(%s)", propstr);
+    joyinside_log_err(TAG, "propstr format error, want(did.siid.piid), real(%s)", propstr);
     return -1;
 }
 
@@ -204,7 +205,7 @@ static int aidstr2info(const char *aidstr, xiot_action_info_t *info, did_vector_
     return 0;
 
 parse_fail:
-    hal_log_err("aidstr format error, want(did.siid.aiid), real(%s)", aidstr);
+    joyinside_log_err(TAG, "aidstr format error, want(did.siid.aiid), real(%s)", aidstr);
     return -1;
 }
 
@@ -231,7 +232,7 @@ static int get_property_value(cJSON *value, xiot_prop_val_t *val, int has_combin
         xiot_props_t *props = (xiot_props_t *)calloc(1, sizeof(xiot_props_t));
 		if(!props)
 		{
-			hal_log_err("malloc props fail\r\n");
+			joyinside_log_err(TAG, "malloc props fail\r\n");
 			return -1;
 		}		
         val->p = props;
@@ -240,13 +241,13 @@ static int get_property_value(cJSON *value, xiot_prop_val_t *val, int has_combin
             props->infos = (xiot_prop_info_t *)calloc(cnt, sizeof(xiot_prop_info_t));
 			if(!props->infos)
 			{
-				hal_log_err("malloc props->infos fail\r\n");
+				joyinside_log_err(TAG, "malloc props->infos fail\r\n");
 				return -1;
 			}		
             props->vals = (xiot_prop_val_t *)calloc(cnt, sizeof(xiot_prop_val_t));
 			if(!props->vals)
 			{
-				hal_log_err("malloc props->vals fail\r\n");
+				joyinside_log_err(TAG, "malloc props->vals fail\r\n");
 				return -1;
 			}				
         }
@@ -255,7 +256,7 @@ static int get_property_value(cJSON *value, xiot_prop_val_t *val, int has_combin
             cJSON *piid = cJSON_GetObjectItem(p, "piid");
             cJSON *pVal = cJSON_GetObjectItem(p, "value");
             if (!piid || !cJSON_IsNumber(piid) || !pVal) {
-                hal_log_err("combination val item(%d) piid or value err", i);
+                joyinside_log_err(TAG, "combination val item(%d) piid or value err", i);
                 return -1;
             }
             xiot_prop_info_t *info = props->infos + i;
@@ -263,7 +264,7 @@ static int get_property_value(cJSON *value, xiot_prop_val_t *val, int has_combin
             info->piid = cJSON_GetNumberValue(piid);
             int ret = get_property_value(pVal, v, 0);
             if (ret != 0) {
-                hal_log_err("combination val item(%d) get value err", i);
+                joyinside_log_err(TAG, "combination val item(%d) get value err", i);
                 return ret;
             }
             props->prop_cnt ++;
@@ -289,18 +290,18 @@ static int read_prop_parse(cJSON *content, xiot_query_read_prop_params_t *read_p
     read_prop->info = (xiot_prop_info_t *)calloc(prop_cnt, sizeof(xiot_prop_info_t));
 	if(!read_prop->info)
 	{
-		hal_log_err("malloc read_prop->info fail\r\n");
+		joyinside_log_err(TAG, "malloc read_prop->info fail\r\n");
 		return -1;
 	}	
     for (int i = 0; i < prop_cnt; i++) {
         cJSON *property = cJSON_GetArrayItem(properties, i);
         if (!cJSON_IsString(property)) {
-            hal_log_err("read properties array not string type");
+            joyinside_log_err(TAG, "read properties array not string type");
             return -1;
         }
         int ret = propstr2info(cJSON_GetStringValue(property), read_prop->info + i, did_vec);
         if (ret != 0) {
-            hal_log_err("get prop info fail");
+            joyinside_log_err(TAG, "get prop info fail");
             return ret;
         }
         read_prop->prop_cnt ++;
@@ -315,26 +316,26 @@ static int write_prop_parse(cJSON *content, xiot_query_write_prop_params_t *writ
     write_prop->info = (xiot_prop_info_t *)calloc(prop_cnt, sizeof(xiot_prop_info_t));
 	if(!write_prop->info)
 	{
-		hal_log_err("malloc write_prop->info fail\r\n");
+		joyinside_log_err(TAG, "malloc write_prop->info fail\r\n");
 		return -1;
 	}		
     write_prop->vals = (xiot_prop_val_t *)calloc(prop_cnt, sizeof(xiot_prop_val_t));
 	if(!write_prop->vals)
 	{
-		hal_log_err("malloc write_prop->info fail\r\n");
+		joyinside_log_err(TAG, "malloc write_prop->info fail\r\n");
 		return -1;
 	}		
     for (int i = 0; i < prop_cnt; i++) {
         cJSON *property = cJSON_GetArrayItem(properties, i);
         if (!cJSON_IsObject(property)) {
-            hal_log_err("read properties array not object type");
+            joyinside_log_err(TAG, "read properties array not object type");
             return -1;
         }
         CJSON_GET_FIELD_AND_CHECK_TYPE(property, pid, cJSON_IsString, return -1);
         CJSON_GET_FIELD_AND_CHECK_TYPE(property, value, _cjson_is_normal_value, return -1);
         int ret = propstr2info(cJSON_GetStringValue(pid), write_prop->info + i, did_vec);
         if (ret != 0) {
-            hal_log_err("get prop info fail");
+            joyinside_log_err(TAG, "get prop info fail");
             return ret;
         }
         get_property_value(value, write_prop->vals + i, 1);
@@ -349,7 +350,7 @@ static int property_values_parse(cJSON *values, xiot_prop_arg_t *args)
     args->vals = (xiot_prop_val_t *)calloc(value_cnt, sizeof(xiot_prop_val_t));
 	if(!args->vals)
 	{
-		hal_log_err("malloc args->vals fail\r\n");
+		joyinside_log_err(TAG, "malloc args->vals fail\r\n");
 		return -1;
 	}		
     for (int i = 0; i < value_cnt; i++) {
@@ -368,14 +369,14 @@ static int action_in_params_parse(cJSON *in, xiot_action_t *action)
     action->args = (xiot_prop_arg_t *)calloc(arg_cnt, sizeof(xiot_prop_arg_t));
 	if(!action->args)
 	{
-		hal_log_err("malloc action->args fail\r\n");
+		joyinside_log_err(TAG, "malloc action->args fail\r\n");
 		return -1;
 	}
 
     for (int i = 0; i < arg_cnt; i++) {
         cJSON *param = cJSON_GetArrayItem(in, i);
         if (!cJSON_IsObject(param)) {
-            hal_log_err("read in array not object type");
+            joyinside_log_err(TAG, "read in array not object type");
             return -1;
         }
 
@@ -383,7 +384,7 @@ static int action_in_params_parse(cJSON *in, xiot_action_t *action)
         CJSON_GET_FIELD_AND_CHECK_TYPE(param, values, cJSON_IsArray, return -1);
         action->args[i].info.piid = cJSON_GetNumberValue(piid);
         if (property_values_parse(values, action->args + i) != 0) {
-            hal_log_err("parse action values fail");
+            joyinside_log_err(TAG, "parse action values fail");
             return -1;
         }
         action->arg_cnt ++;
@@ -399,31 +400,31 @@ static int action_parse(cJSON *content, xiot_query_action_params_t *action_invok
     action_invoke->actions = (xiot_action_t *)calloc(action_cnt, sizeof(xiot_action_t));
 	if(!action_invoke->actions)
 	{
-		hal_log_err("malloc action_invoke->actions fail\r\n");
+		joyinside_log_err(TAG, "malloc action_invoke->actions fail\r\n");
 		return -1;
 	}
 
     for (int i = 0; i < action_cnt; i++) {
         cJSON *action = cJSON_GetArrayItem(actions, i);
         if (!cJSON_IsObject(action)) {
-            hal_log_err("read actions array not object type");
+            joyinside_log_err(TAG, "read actions array not object type");
             return -1;
         }
         CJSON_GET_FIELD_AND_CHECK_TYPE(action, aid, cJSON_IsString, return -1);
         int ret = aidstr2info(cJSON_GetStringValue(aid), &action_invoke->actions[i].info, did_vector);
         if (ret != 0) {
-            hal_log_err("parse action[%d] aid(%s) fail", i, cJSON_GetStringValue(aid));
+            joyinside_log_err(TAG, "parse action[%d] aid(%s) fail", i, cJSON_GetStringValue(aid));
             return -1;
         }
         cJSON *in = cJSON_GetObjectItem(action, "in");
         if (in) {
             if (!cJSON_IsArray(in)) {
-                hal_log_err("find filed in but type not array");
+                joyinside_log_err(TAG, "find filed in but type not array");
                 return -1;
             }
             ret = action_in_params_parse(in, action_invoke->actions + i);
             if (ret != 0) {
-                hal_log_err("parse action[%d] params fail", i);
+                joyinside_log_err(TAG, "parse action[%d] params fail", i);
                 return -1;
             }
         }
@@ -555,7 +556,7 @@ static int iq_parse(cJSON *iq, _msg_internal_t *msg)
 
     cJSON *content = cJSON_GetObjectItem(iq, FIELD_CONTENT);
     if (content && !cJSON_IsObject(content)) {
-        hal_log_err("find field(%s), but type not object", FIELD_CONTENT);
+        joyinside_log_err(TAG, "find field(%s), but type not object", FIELD_CONTENT);
         return -1;
     }
 
@@ -568,13 +569,13 @@ static int iq_parse(cJSON *iq, _msg_internal_t *msg)
     } else if (!strcmp(cJSON_GetStringValue(type), TYPE_ERROR)) {
         msg->cloud_msg.type = XIOT_MSG_TYPE_IQ_ERROR;
     } else {
-        hal_log_err("iq type(%s) error", cJSON_GetStringValue(type));
+        joyinside_log_err(TAG, "iq type(%s) error", cJSON_GetStringValue(type));
         return -1;
     }
 
     if (msg->cloud_msg.type == XIOT_MSG_TYPE_ERROR) {
         CJSON_GET_FIELD_AND_CHECK_TYPE(iq, method, cJSON_IsString, return -1);
-        hal_log_err("iq type.method(%s.%s) err", cJSON_GetStringValue(type), cJSON_GetStringValue(method));
+        joyinside_log_err(TAG, "iq type.method(%s.%s) err", cJSON_GetStringValue(type), cJSON_GetStringValue(method));
         return -1;
     }
 
@@ -603,18 +604,18 @@ static int message_parse(cJSON *message, _msg_internal_t *msg)
     CJSON_GET_FIELD_AND_CHECK_TYPE(message, payload, cJSON_IsObject, return -1);
 
     if (!strcmp(cJSON_GetStringValue(topic), TOPIC_OWNERSHIP)) {
-        hal_log_info("want topic(%s), real(%s)", TOPIC_OWNERSHIP, cJSON_GetStringValue(topic));
+        joyinside_log_info(TAG, "want topic(%s), real(%s)", TOPIC_OWNERSHIP, cJSON_GetStringValue(topic));
     }
     if (!strcmp(cJSON_GetStringValue(topic), TOPIC_TRANSMISSION)) {
         
-        hal_log_info("want topic(%s), real(%s)", TOPIC_TRANSMISSION, cJSON_GetStringValue(topic));
+        joyinside_log_info(TAG, "want topic(%s), real(%s)", TOPIC_TRANSMISSION, cJSON_GetStringValue(topic));
         if (!strcmp(cJSON_GetStringValue(type), TYPE_SESSION_CREATED)) {
             CJSON_GET_FIELD_AND_CHECK_TYPE(payload, sessionId, cJSON_IsString, return -1);
-            hal_log_info("session-created success, sessionId:%s", cJSON_GetStringValue(sessionId));
+            joyinside_log_info(TAG, "session-created success, sessionId:%s", cJSON_GetStringValue(sessionId));
         } else if (!strcmp(cJSON_GetStringValue(type), TYPE_EXCEPTION)) {
             CJSON_GET_FIELD_AND_CHECK_TYPE(payload, exception, cJSON_IsString, return -1);
             CJSON_GET_FIELD_AND_CHECK_TYPE(payload, sessionId, cJSON_IsString, return -1);
-            hal_log_err("sessionId: %s, exception: %s", cJSON_GetStringValue(sessionId), cJSON_GetStringValue(exception));
+            joyinside_log_err(TAG, "sessionId: %s, exception: %s", cJSON_GetStringValue(sessionId), cJSON_GetStringValue(exception));
         }
         return 0;
     }
@@ -634,7 +635,7 @@ static int message_parse(cJSON *message, _msg_internal_t *msg)
     } else if (!strcmp(TYPE_UNBIND, cJSON_GetStringValue(type))) {
         msg->cloud_msg.type = XIOT_MSG_TYPE_MESSAGE_DEV_UNBIND;
     } else {
-        hal_log_err("message type(%s) error", cJSON_GetStringValue(type));
+        joyinside_log_err(TAG, "message type(%s) error", cJSON_GetStringValue(type));
         return -1;
     }
 
@@ -754,17 +755,17 @@ xiot_cloud_msg_t *xiot_cloud_msg_parse(const char *msg, int len)
 
     cJSON *iq = cJSON_GetObjectItem(root, FIELD_IQ);
     if (iq && !cJSON_IsObject(iq))  {
-        hal_log_err("find field(%s), but type not object", FIELD_IQ);
+        joyinside_log_err(TAG, "find field(%s), but type not object", FIELD_IQ);
         goto parse_fail;
     }
     cJSON *message = cJSON_GetObjectItem(root, FIELD_MESSAGE);
     if (message && !cJSON_IsObject(message)) {
-        hal_log_err("find field(%s), but type not object", FIELD_MESSAGE);
+        joyinside_log_err(TAG, "find field(%s), but type not object", FIELD_MESSAGE);
         goto parse_fail;
     }
 
     if ((!iq && !message) || (iq && message)) {
-        hal_log_err("find field(%s) and field(%s) together", FIELD_IQ, FIELD_MESSAGE);
+        joyinside_log_err(TAG, "find field(%s) and field(%s) together", FIELD_IQ, FIELD_MESSAGE);
         goto parse_fail;
     }
 
@@ -772,7 +773,7 @@ xiot_cloud_msg_t *xiot_cloud_msg_parse(const char *msg, int len)
     _msg_internal_t *_msg = (_msg_internal_t *)calloc(1, sizeof(_msg_internal_t));
 	if(!_msg)
 	{
-		hal_log_err("malloc _msg fail\r\n");
+		joyinside_log_err(TAG, "malloc _msg fail\r\n");
 		goto parse_fail;
 	}	
     if (message) {
@@ -884,12 +885,12 @@ cJSON *xiot_property_change_message_create(const char *id, xiot_prop_info_t info
 {
     cJSON *root = cJSON_CreateObject();
     if (!root) {
-        hal_log_err("Create root error.");
+        joyinside_log_err(TAG, "Create root error.");
         goto xiot_property_change_message_create_err;
     }
     cJSON *message = cJSON_AddObjectToObject(root, FIELD_MESSAGE);
     if (!message) {
-        hal_log_err("add message to root error.");
+        joyinside_log_err(TAG, "add message to root error.");
         goto xiot_property_change_message_create_err;
     }
     cJSON_AddStringToObject(message, FIELD_ID, id);
@@ -897,12 +898,12 @@ cJSON *xiot_property_change_message_create(const char *id, xiot_prop_info_t info
     cJSON_AddStringToObject(message, FIELD_TYPE, TYPE_PROPERTIES_CHANGED);
     cJSON *payload = cJSON_AddObjectToObject(message, FIELD_PAYLOAD);
     if (!payload) {
-        hal_log_err("add payload to root error.");
+        joyinside_log_err(TAG, "add payload to root error.");
         goto xiot_property_change_message_create_err;
     }
     cJSON *properties = cJSON_AddArrayToObject(payload, "properties");
     if (!properties) {
-        hal_log_err("add the properties to root error.");
+        joyinside_log_err(TAG, "add the properties to root error.");
         goto xiot_property_change_message_create_err;
     }
     cJSON_AddNumberToObject(payload, FIELD_TIMESTAMP, time(NULL));
@@ -910,7 +911,7 @@ cJSON *xiot_property_change_message_create(const char *id, xiot_prop_info_t info
     for (int i = 0; i < prop_cnt; i++) {
         cJSON *property = cJSON_CreateObject();
         if (!property) {
-            hal_log_err("add property to root error.");
+            joyinside_log_err(TAG, "add property to root error.");
             goto xiot_property_change_message_create_err;
         }
         cJSON_AddItemToArray(properties, property);
@@ -934,12 +935,12 @@ cJSON *xiot_property_notify_message_create(const char *id, xiot_prop_info_t info
 {
     cJSON *root = cJSON_CreateObject();
     if (!root) {
-		hal_log_err(" cJSON_CreateObject in xiot_property_notify_message_create error.");
+		joyinside_log_err(TAG, " cJSON_CreateObject in xiot_property_notify_message_create error.");
         return NULL;
     }
     cJSON *message = cJSON_AddObjectToObject(root, FIELD_MESSAGE);
     if (!message) {
-		hal_log_err("cJSON_AddObjectToObject(%s) error in %s", FIELD_MESSAGE, __func__);
+		joyinside_log_err(TAG, "cJSON_AddObjectToObject(%s) error in %s", FIELD_MESSAGE, __func__);
 		goto xiot_property_notify_message_create_err;
     }
     cJSON_AddStringToObject(message, FIELD_ID, id);

@@ -13,7 +13,8 @@
 
 #include "netconfig.h"
 #include "cJSON.h"
-#include "hal_log.h"
+#include "joyinside_log.h"
+static const char *TAG = "netconfig";
 #include "mbedtls/base64.h"
 
 #define NETCONFIG_IP_ADDR          "0.0.0.0"
@@ -57,9 +58,9 @@ static int send_discovery_resp(netconfig_ctx_t *ctx, struct sockaddr_in *addr)
     char buf[1024];
     int len = sprintf(buf, msg, ctx->productId, ctx->did);
     int ret = sendto(ctx->fd, buf, len, 0, (struct sockaddr*)addr, sizeof(struct sockaddr_in));
-    hal_log_verbose("send(%d), ret(%d):%s", len, ret, buf);
+    joyinside_log_verbose(TAG, "send(%d), ret(%d):%s", len, ret, buf);
     if (ret != len) {
-        hal_log_err("udp(%d) send err(%d): %s", ctx->fd, ret, strerror(errno));
+        joyinside_log_err(TAG, "udp(%d) send err(%d): %s", ctx->fd, ret, strerror(errno));
         return -1;
     }
     return 0;
@@ -69,36 +70,36 @@ static int device_setup(netconfig_ctx_t *ctx, cJSON *msg, struct sockaddr_in *ad
 {
     cJSON *id = cJSON_GetObjectItem(msg, "id");
     if (id == NULL) {
-        hal_log_warn("no field id");
+        joyinside_log_warn(TAG, "no field id");
         return 0;
     }
     cJSON *params = cJSON_GetObjectItem(msg, "params");
     if (params == NULL) {
-        hal_log_err("no field params");
+        joyinside_log_err(TAG, "no field params");
         return 0;
     }
 
     cJSON *ssid = cJSON_GetObjectItem(params, "ssid");
     if (ssid == NULL || !cJSON_IsString(ssid)) {
-        hal_log_err("no field ssid");
+        joyinside_log_err(TAG, "no field ssid");
         return 0;
     }
 
     cJSON *psk = cJSON_GetObjectItem(params, "psk");
     if (ssid == NULL || !cJSON_IsString(psk)) {
-        hal_log_err("no field psk");
+        joyinside_log_err(TAG, "no field psk");
         return 0;
     }
 
     cJSON *psk64 = cJSON_GetObjectItem(params, "psk64");
     if (psk64 == NULL || !cJSON_IsString(psk64)) {
-        hal_log_err("no field psk64");
+        joyinside_log_err(TAG, "no field psk64");
         psk64 = NULL;
     }
 
     cJSON *domianUrl = cJSON_GetObjectItem(params, "domianUrl");
     if (domianUrl == NULL || !cJSON_IsString(domianUrl)) {
-        hal_log_err("no field domianUrl");
+        joyinside_log_err(TAG, "no field domianUrl");
         domianUrl = NULL;
     }
 
@@ -109,7 +110,7 @@ static int device_setup(netconfig_ctx_t *ctx, cJSON *msg, struct sockaddr_in *ad
         int len = sprintf(buf, ack, _id);
         int ret = sendto(ctx->fd, buf, len, 0, (struct sockaddr*)addr, sizeof(struct sockaddr_in));
         if (ret != len) {
-            hal_log_err("udp(%d) send err(%d): %s", ctx->fd, ret, strerror(errno));
+            joyinside_log_err(TAG, "udp(%d) send err(%d): %s", ctx->fd, ret, strerror(errno));
             return -1;
         }
     }
@@ -127,7 +128,7 @@ static int device_setup(netconfig_ctx_t *ctx, cJSON *msg, struct sockaddr_in *ad
     if(psk64_ && (strcmp(psk64_, psk_) != 0)) {
         ret = mbedtls_base64_decode((uint8_t *)psk_material, sizeof(psk_material), &psk_len_material, (uint8_t *)psk64_, strlen(psk64_));
         if (ret != 0) {
-            hal_log_err("mbedtls_base64_decode psk64 fail");
+            joyinside_log_err(TAG, "mbedtls_base64_decode psk64 fail");
             return -1;
         }
     } else {
@@ -149,7 +150,7 @@ static int device_setup(netconfig_ctx_t *ctx, cJSON *msg, struct sockaddr_in *ad
     size_t ssid_len;
     ret = mbedtls_base64_decode((uint8_t *)ssid_buf, sizeof(ssid_buf), &ssid_len, (uint8_t *)cJSON_GetStringValue(ssid), strlen(cJSON_GetStringValue(ssid)));
     if (ret != 0) {
-        hal_log_err("mbedtls_base64_decode ssid fail");
+        joyinside_log_err(TAG, "mbedtls_base64_decode ssid fail");
         return -1;
     }
     ssid_buf[ssid_len] = 0;
@@ -173,25 +174,25 @@ static int udp_process(netconfig_ctx_t *ctx)
         return 0;
     } else if (len < 0) {
         if (errno == EINTR) {
-            hal_log_info("udp recv EINTR caught");
+            joyinside_log_info(TAG, "udp recv EINTR caught");
             return 0;
         }
-        hal_log_err("udp(%d) recv err(%s)", fd, strerror(errno));
+        joyinside_log_err(TAG, "udp(%d) recv err(%s)", fd, strerror(errno));
         return -1;
     }
 
     buf[len] = 0;
-    hal_log_verbose("udp recv[%s:%d](%d): %s",  inet_ntoa(source_addr.sin_addr), ntohs(source_addr.sin_port), len, buf);
+    joyinside_log_verbose(TAG, "udp recv[%s:%d](%d): %s",  inet_ntoa(source_addr.sin_addr), ntohs(source_addr.sin_port), len, buf);
     cJSON *msg = cJSON_ParseWithLength(buf, len);
     if (msg == NULL) {
-        hal_log_err("cJSON parse fail");
+        joyinside_log_err(TAG, "cJSON parse fail");
         return 0;
     }
 
     int ret = 0;
     cJSON *method = cJSON_GetObjectItem(msg, "method");
     if (method == NULL) {
-        hal_log_warn("msg has no filed method, ignore!");
+        joyinside_log_warn(TAG, "msg has no filed method, ignore!");
         goto end;
     }
 
@@ -210,7 +211,7 @@ static int udp_create_bind(const char *ip, int port)
 {
     int fd = socket(AF_INET, SOCK_DGRAM, 0);
     if (fd < 0) {
-        hal_log_err("socket err(%s)", strerror(errno));
+        joyinside_log_err(TAG, "socket err(%s)", strerror(errno));
         return -1;
     }
 
@@ -220,11 +221,11 @@ static int udp_create_bind(const char *ip, int port)
     saddr.sin_port = htons(port);
 
     if (bind(fd, (struct sockaddr*)&saddr, sizeof(saddr)) < 0) {
-        hal_log_err("bind err(%s)", strerror(errno));
+        joyinside_log_err(TAG, "bind err(%s)", strerror(errno));
         return -1;
     }
 
-    hal_log_info("Create udp server(%s:%d) succes", ip, port);
+    joyinside_log_info(TAG, "Create udp server(%s:%d) succes", ip, port);
     return fd;
 }
 
@@ -242,11 +243,11 @@ static int udp_wait_data(int fd, int timeout_ms)
 
     if (ret < 0) {
         if (errno == EINTR) {
-            hal_log_info("select EINTR be caught");
+            joyinside_log_info(TAG, "select EINTR be caught");
             return 0;
         }
 
-        hal_log_err("select-read error: %s", strerror(errno));
+        joyinside_log_err(TAG, "select-read error: %s", strerror(errno));
         return -1;
     }
 
@@ -261,7 +262,7 @@ static void *net_config_thread(void *param)
         if (ctx->fd < 0) {
             ctx->fd = udp_create_bind(NETCONFIG_IP_ADDR, NETCONFIG_PORT);
             if (ctx->fd < 0) {
-                hal_log_warn("cannot create udp server!");
+                joyinside_log_warn(TAG, "cannot create udp server!");
                 usleep(WAKEUP_INTERVAL * 1000);
                 continue;
             }
@@ -271,7 +272,7 @@ static void *net_config_thread(void *param)
                 ret = udp_process(ctx);
             }
             if (ret < 0) {
-                hal_log_err("udp server error, close fd and recreate");
+                joyinside_log_err(TAG, "udp server error, close fd and recreate");
                 close(ctx->fd);
                 ctx->fd = -1;
             }
@@ -290,7 +291,7 @@ void *net_config_start(const char *did, int productId, netconfig_cb_t cb, void *
 {
     int fd = udp_create_bind(NETCONFIG_IP_ADDR, NETCONFIG_PORT);
     if (fd < 0) {
-        hal_log_err("create udp server fail!");
+        joyinside_log_err(TAG, "create udp server fail!");
         return NULL;
     }
 
@@ -304,7 +305,7 @@ void *net_config_start(const char *did, int productId, netconfig_cb_t cb, void *
 
     int ret = pthread_create(&ctx->pid, NULL, net_config_thread, ctx);
     if (ret != 0) {
-        hal_log_err("pthread_create err(%s)", strerror(errno));
+        joyinside_log_err(TAG, "pthread_create err(%s)", strerror(errno));
         close(fd);
         free(ctx);
         return NULL;

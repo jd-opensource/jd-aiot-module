@@ -1,6 +1,7 @@
 #include "xcp_transport.h"
 #include "hal_websocket.h"
-#include "hal_log.h"
+#include "joyinside_log.h"
+static const char *TAG = "xcp_trans";
 #include "mbedtls/base64.h"
 #include "mbedtls/chachapoly.h"
 #include "xcp_verify_default.h"
@@ -42,23 +43,23 @@ static int _xcp_tls_psk_handshake(xcp_ctx_t *ctx, uint32_t timeout_ms)
     int len = xcp_tls_psk_handshake_message_create((char *)data_buf, sizeof(data_buf), time(NULL), get_did(), DEV_TYPE, DEV_PRODUCT_ID);
     int ret = hal_ws_write_text(ctx->ws, data_buf, len, timeout_ms);
     if (ret != 0) {
-        hal_log_err("send init message fail!");
+        joyinside_log_err(TAG, "send init message fail!");
         return -1;
     }
 	data_buf[len] = 0;
-    hal_log_debug("\r\nsend xcp_tls_psk_handshake message(%d):\n%s", len, (char *)data_buf);
+    joyinside_log_debug(TAG, "\r\nsend xcp_tls_psk_handshake message(%d):\n%s", len, (char *)data_buf);
 	
 	memset(data_buf,0,sizeof(data_buf));
     ret = hal_ws_read(ctx->ws, data_buf, sizeof(data_buf), timeout_ms);
     if (ret <= 0) {
-        hal_log_err("recv xcp_tls_psk_handshake message timeout");
+        joyinside_log_err(TAG, "recv xcp_tls_psk_handshake message timeout");
         return -1;
     }
     data_buf[ret] = 0;
-    hal_log_debug("\r\nrecv xcp_tls_psk_handshake message(%d):\n%s", ret, data_buf);
+    joyinside_log_debug(TAG, "\r\nrecv xcp_tls_psk_handshake message(%d):\n%s", ret, data_buf);
     ret = xcp_tls_psk_handshake_verify_check((char *)data_buf, ret);
     if (ret != 0) {
-        hal_log_err("xcp_tls_psk_handshake_verify_check fail, ret(%d)", ret);
+        joyinside_log_err(TAG, "xcp_tls_psk_handshake_verify_check fail, ret(%d)", ret);
         return ret;
     }
 }
@@ -68,66 +69,66 @@ static int _xcp_tls_psk_handshake(xcp_ctx_t *ctx, uint32_t timeout_ms)
 static int _xcp_verify(xcp_ctx_t *ctx, uint32_t timeout_ms)
 {
     int len = init_message_create((char *)ctx->send_buf, sizeof(ctx->send_buf), time(NULL));
-    hal_log_debug("send init message(%d):\n%s", len, ctx->send_buf);
+    joyinside_log_debug(TAG, "send init message(%d):\n%s", len, ctx->send_buf);
     int ret = hal_ws_write_text(ctx->ws, ctx->send_buf, len, timeout_ms);
     if (ret != 0) {
-        hal_log_err("send init message fail!");
+        joyinside_log_err(TAG, "send init message fail!");
         return -1;
     }
 
     ret = hal_ws_read(ctx->ws, ctx->recv_buf, sizeof(ctx->recv_buf), timeout_ms);
     if (ret <= 0) {
-        hal_log_err("recv server init message timeout");
+        joyinside_log_err(TAG, "recv server init message timeout");
         return -1;
     }
     ctx->recv_buf[ret] = 0;
-    hal_log_debug("recv server init message(%d):\n%s", ret, ctx->recv_buf);
+    joyinside_log_debug(TAG, "recv server init message(%d):\n%s", ret, ctx->recv_buf);
     ret = server_init_message_check((char *)ctx->recv_buf, ret);
     if (ret != 0) {
-        hal_log_err("server_init_message_check fail, ret(%d)", ret);
+        joyinside_log_err(TAG, "server_init_message_check fail, ret(%d)", ret);
         return ret;
     }
 
     unsigned char session_cli_pk[32], session_cli_sk[32];
-    hal_log_debug("server_init_message_check ok, send verify-start message");
+    joyinside_log_debug(TAG, "server_init_message_check ok, send verify-start message");
     curve25519_create_key(session_cli_pk, session_cli_sk);
-    //hal_log_debug("generate curve25519 pair key:");
-    //hal_log_hex_debug(session_cli_pk, sizeof(session_cli_pk));
-    //hal_log_hex_debug(session_cli_sk, sizeof(session_cli_sk));
+    //joyinside_log_debug(TAG, "generate curve25519 pair key:");
+    //joyinside_log_printf_hex(JOYINSIDE_LOG_LEVEL_DEBUG, session_cli_pk, sizeof(session_cli_pk));
+    //joyinside_log_printf_hex(JOYINSIDE_LOG_LEVEL_DEBUG, session_cli_sk, sizeof(session_cli_sk));
 
     unsigned char key_buf[64];
     size_t olen;
     mbedtls_base64_encode(key_buf, sizeof(key_buf), &olen, session_cli_pk, sizeof(session_cli_pk));
     key_buf[olen] = 0;
-    //hal_log_debug("public key(%d): %s", olen, key_buf);
+    //joyinside_log_debug(TAG, "public key(%d): %s", olen, key_buf);
     len = verify_start_message_create((char *)ctx->send_buf, sizeof(ctx->send_buf), time(NULL), (char *)key_buf);
-    hal_log_debug("send verify-start message(%d):\n%s", len, ctx->send_buf);
+    joyinside_log_debug(TAG, "send verify-start message(%d):\n%s", len, ctx->send_buf);
     ret = hal_ws_write_text(ctx->ws, ctx->send_buf, len, timeout_ms);
     if (ret != 0) {
-        hal_log_err("verify-start message send fail, ret(%d)", ret);
+        joyinside_log_err(TAG, "verify-start message send fail, ret(%d)", ret);
         return ret;
     }
 
     ret = hal_ws_read(ctx->ws, ctx->recv_buf, sizeof(ctx->recv_buf), timeout_ms);
     if (ret <= 0) {
-        hal_log_err("recv server verify-start message fail, ret(%d)", ret);
+        joyinside_log_err(TAG, "recv server verify-start message fail, ret(%d)", ret);
         return ret;
     }
     ctx->recv_buf[ret] = 0;
-    hal_log_debug("recv server verify-start message(%d):\n%s", ret, ctx->recv_buf);
+    joyinside_log_debug(TAG, "recv server verify-start message(%d):\n%s", ret, ctx->recv_buf);
     char *server_public_key = NULL;
     char *server_signature = NULL;
     ret = server_verify_start_message_check((char *)ctx->recv_buf, ret, &server_public_key, &server_signature);
     if (ret != 0) {
-        hal_log_err("server_verify_start_message_check fail, ret(%d)", ret);
+        joyinside_log_err(TAG, "server_verify_start_message_check fail, ret(%d)", ret);
         return ret;
     }
-    //hal_log_debug("server_verify_start_message_check success!\nserver_public_key: %s\nserver_signature:%s", server_public_key, server_signature);
+    //joyinside_log_debug(TAG, "server_verify_start_message_check success!\nserver_public_key: %s\nserver_signature:%s", server_public_key, server_signature);
     unsigned char session_srv_pk[32];
     ret = mbedtls_base64_decode(session_srv_pk, sizeof(session_srv_pk), &olen, (uint8_t *)server_public_key, strlen(server_public_key));
     free(server_public_key);
     if (ret != 0 || olen != sizeof(session_srv_pk)) {
-        hal_log_err("server public key error, ret(%d), len(%d)", ret, olen);
+        joyinside_log_err(TAG, "server public key error, ret(%d), len(%d)", ret, olen);
         free(server_signature);
         return -1;
     }
@@ -135,7 +136,7 @@ static int _xcp_verify(xcp_ctx_t *ctx, uint32_t timeout_ms)
     ret = mbedtls_base64_decode(signature, sizeof(signature), &olen, (uint8_t *)server_signature, strlen(server_signature));
     free(server_signature);
     if (ret != 0 || olen != sizeof(signature)) {
-        hal_log_err("server signature error, ret(%d), len(%d)", ret, olen);
+        joyinside_log_err(TAG, "server signature error, ret(%d), len(%d)", ret, olen);
         return -1;
     }
 
@@ -143,30 +144,30 @@ static int _xcp_verify(xcp_ctx_t *ctx, uint32_t timeout_ms)
     curve25519_generate_shared_key(session_cli_sk, session_srv_pk, session_share_key);
     hdkf_sha1_generate_verfiky(session_share_key, session_verify_key);
 
-    //hal_log_debug("session server_public_key, share_key, verify_key");
-    //hal_log_hex_debug(session_srv_pk, sizeof(session_srv_pk));
-    //hal_log_hex_debug(session_share_key, sizeof(session_share_key));
-    //hal_log_hex_debug(session_verify_key, sizeof(session_verify_key));
+    //joyinside_log_debug(TAG, "session server_public_key, share_key, verify_key");
+    //joyinside_log_printf_hex(JOYINSIDE_LOG_LEVEL_DEBUG, session_srv_pk, sizeof(session_srv_pk));
+    //joyinside_log_printf_hex(JOYINSIDE_LOG_LEVEL_DEBUG, session_share_key, sizeof(session_share_key));
+    //joyinside_log_printf_hex(JOYINSIDE_LOG_LEVEL_DEBUG, session_verify_key, sizeof(session_verify_key));
 
     unsigned char dec_signature[64];
     ret = chacha20Poly1305_decode_signature(session_verify_key, signature, dec_signature);
-    //hal_log_debug("server signature & dec_signature, ret(%d)", ret);
-    //hal_log_hex_debug(signature, sizeof(signature));
-    //hal_log_hex_debug(dec_signature, sizeof(dec_signature));
+    //joyinside_log_debug(TAG, "server signature & dec_signature, ret(%d)", ret);
+    //joyinside_log_printf_hex(JOYINSIDE_LOG_LEVEL_DEBUG, signature, sizeof(signature));
+    //joyinside_log_printf_hex(JOYINSIDE_LOG_LEVEL_DEBUG, dec_signature, sizeof(dec_signature));
 
     ret = ed25519_verify_signature(session_cli_pk, session_srv_pk, ctx->srv_pk, dec_signature);
     if (!ret) {
-        hal_log_err("ed25519_verify_signature fail (%d)", ret);
+        joyinside_log_err(TAG, "ed25519_verify_signature fail (%d)", ret);
         return -1;
     }
-    hal_log_debug("ed25519_verify_signature success, start verify-finish step");
+    joyinside_log_debug(TAG, "ed25519_verify_signature success, start verify-finish step");
     ed25519_generate_signature(session_cli_pk, session_srv_pk, ctx->cli_pk, ctx->cli_sk, dec_signature);
     chacha20Poly1305_encode_signature(session_verify_key, dec_signature, signature);
 
     unsigned char signature_base64[128];
     ret = mbedtls_base64_encode(signature_base64, sizeof(signature_base64), &olen, signature, sizeof(signature));
     if (ret != 0 || olen >= sizeof(signature_base64)) {
-        hal_log_err("signature_base64 len(%d) is too long, encode ret(%d)", olen, ret);
+        joyinside_log_err(TAG, "signature_base64 len(%d) is too long, encode ret(%d)", olen, ret);
         return -1;
     }
     signature_base64[olen] = 0;
@@ -177,7 +178,7 @@ static int _xcp_verify(xcp_ctx_t *ctx, uint32_t timeout_ms)
     unsigned char did[128];
     ret = mbedtls_base64_encode(did, sizeof(did), &olen, tmp_buf, did_len + XCP_MAC_LEN);
     if (ret != 0 || olen >= sizeof(did)) {
-        hal_log_err("did len(%d) is too long, encode ret(%d)", olen, ret);
+        joyinside_log_err(TAG, "did len(%d) is too long, encode ret(%d)", olen, ret);
         return -1;
     }
     did[olen] = 0;
@@ -187,25 +188,25 @@ static int _xcp_verify(xcp_ctx_t *ctx, uint32_t timeout_ms)
     unsigned char dev_type[128];
     ret = mbedtls_base64_encode(dev_type, sizeof(dev_type), &olen, tmp_buf, dev_type_len + XCP_MAC_LEN);
     if (ret != 0 || olen >= sizeof(dev_type)) {
-        hal_log_err("dev_type len(%d) is too long, encode ret(%d)", olen, ret);
+        joyinside_log_err(TAG, "dev_type len(%d) is too long, encode ret(%d)", olen, ret);
         return -1;
     }
     dev_type[olen] = 0;
-    //hal_log_debug("\nsignature: %s\ndid: %s\ndid_type: %s\n", signature_base64, did, dev_type);
+    //joyinside_log_debug(TAG, "\nsignature: %s\ndid: %s\ndid_type: %s\n", signature_base64, did, dev_type);
     len = verify_finish_message_create((char *)ctx->send_buf, sizeof(ctx->send_buf), time(NULL), (char *)did, (char *)dev_type, signature_base64);
-    hal_log_debug("send verify-finish message(%d):\n%s", len, ctx->send_buf);
+    joyinside_log_debug(TAG, "send verify-finish message(%d):\n%s", len, ctx->send_buf);
 
     ret = hal_ws_write_text(ctx->ws, ctx->send_buf, len, timeout_ms);
     if (ret != 0) {
-        hal_log_err("send verify-finish error, ret(%d)", ret);
+        joyinside_log_err(TAG, "send verify-finish error, ret(%d)", ret);
         return ret;
     }
 
     unsigned char session_srv_to_cli_key[32], session_cli_to_srv_key[32];
     hdkf_sha1_generate_encrypt_key(session_share_key, session_srv_to_cli_key, session_cli_to_srv_key);
-    //hal_log_debug("session_srv_to_cli_key session_cli_to_srv_key:");
-    //hal_log_hex_debug(session_srv_to_cli_key, sizeof(session_srv_to_cli_key));
-    //hal_log_hex_debug(session_cli_to_srv_key, sizeof(session_cli_to_srv_key));
+    //joyinside_log_debug(TAG, "session_srv_to_cli_key session_cli_to_srv_key:");
+    //joyinside_log_printf_hex(JOYINSIDE_LOG_LEVEL_DEBUG, session_srv_to_cli_key, sizeof(session_srv_to_cli_key));
+    //joyinside_log_printf_hex(JOYINSIDE_LOG_LEVEL_DEBUG, session_cli_to_srv_key, sizeof(session_cli_to_srv_key));
 
     mbedtls_chachapoly_setkey(&ctx->send_ctx, session_cli_to_srv_key);
     mbedtls_chachapoly_setkey(&ctx->recv_ctx, session_srv_to_cli_key);
@@ -215,17 +216,17 @@ static int _xcp_verify(xcp_ctx_t *ctx, uint32_t timeout_ms)
     unsigned char buf[256];
     ret = xcp_read(ctx, buf, sizeof(buf), timeout_ms);
     if (ret <= 0) {
-        hal_log_err("read server verify-finish error, ret(%d)", ret);
+        joyinside_log_err(TAG, "read server verify-finish error, ret(%d)", ret);
         return ret;
     }
     buf[ret] = 0;
-    hal_log_debug("recv server verify-finsh message(%d):\n%s", ret, buf);
+    joyinside_log_debug(TAG, "recv server verify-finsh message(%d):\n%s", ret, buf);
     ret = server_verify_finsh_check((char *)buf, ret);
     if (ret != 0) {
-        hal_log_err("server_verify_finsh_check fail");
+        joyinside_log_err(TAG, "server_verify_finsh_check fail");
         return -1;
     }
-    hal_log_debug("server_verify_finsh_check ok, xcp connect success!");
+    joyinside_log_debug(TAG, "server_verify_finsh_check ok, xcp connect success!");
 
     return 0;
 }
@@ -249,7 +250,7 @@ void *xcp_new(const dev_info_t *dev_info)
     xcp_ctx_t *ctx = (xcp_ctx_t *)calloc(1, sizeof(xcp_ctx_t));
 	if(!ctx)
 	{
-		hal_log_err("malloc ctx fail\r\n");
+		joyinside_log_err(TAG, "malloc ctx fail\r\n");
 		return NULL;
 	}		
     ctx->did = strdup(dev_info->did);
@@ -295,7 +296,7 @@ int xcp_connect(void *p, const char *url, int opt_port, uint32_t timeout_ms)
 		memcpy(psk_id_tmp+strlen(psk_id_tmp),"::device-id",strlen("::device-id"));
 		tls_param.psk_id = psk_id_tmp;
 		tls_param.psk_id_len = strlen(tls_param.psk_id);
-		hal_log_debug("psk = %s,psk_id = %s\r\n",tls_param.psk,tls_param.psk_id);
+		joyinside_log_debug(TAG, "psk = %s,psk_id = %s\r\n",tls_param.psk,tls_param.psk_id);
 	}
 #elif(XCP_CONNECT_MODE == XCP_TLS_CRT_MODE)
 	tls_param.ca_crt = XCP_CA_CRT_PEM;
@@ -312,20 +313,20 @@ int xcp_connect(void *p, const char *url, int opt_port, uint32_t timeout_ms)
 	ws = hal_ws_connect(url, opt_port, &tls_param, timeout_ms);	
 #endif
     if (ws == NULL) {
-        hal_log_err("xcp websocket connect fail!");
+        joyinside_log_err(TAG, "xcp websocket connect fail!");
         return -1;
     }
 	ctx->ws = ws;
 #if(XCP_CONNECT_MODE == XCP_KEY_PAIR_MODE)
     if (_xcp_verify(ctx, timeout_ms) != 0) {
-        hal_log_err("xcp verfy fail, disconnect!");
+        joyinside_log_err(TAG, "xcp verfy fail, disconnect!");
         hal_ws_disconnect(ws);
         ctx->ws = NULL;
         return -1;
     }
 #elif(XCP_CONNECT_MODE == XCP_TLS_PSK_MODE)
     if (_xcp_tls_psk_handshake(ctx, timeout_ms) != 0) {
-        hal_log_err("_xcp_tls_psk_handshake fail, disconnect!");
+        joyinside_log_err(TAG, "_xcp_tls_psk_handshake fail, disconnect!");
         hal_ws_disconnect(ws);
         ctx->ws = NULL;
         return -1;
@@ -345,7 +346,7 @@ void xcp_disconnect(void *p)
 int xcp_write(void *p, const unsigned char *buf, int len, uint32_t timeout_ms)
 {
     if (len > XCP_APP_DATA_LEN) {
-        hal_log_err("app data is too large, maxlen is %d", XCP_APP_DATA_LEN);
+        joyinside_log_err(TAG, "app data is too large, maxlen is %d", XCP_APP_DATA_LEN);
         return -1;
     }
 
@@ -377,7 +378,7 @@ int xcp_read(void *p, unsigned char *buf, int len, uint32_t timeout_ms)
         return ret;
 
     if (ret <= XCP_MAC_LEN) {
-        hal_log_err("xcp recv len(%d) err", ret);
+        joyinside_log_err(TAG, "xcp recv len(%d) err", ret);
         return -1;
     } 
 	
@@ -395,7 +396,7 @@ int xcp_read(void *p, unsigned char *buf, int len, uint32_t timeout_ms)
 
     ret = mbedtls_chachapoly_auth_decrypt(&ctx->recv_ctx, data_len, nonce, NULL, 0, tag, ctx->recv_buf, buf);
     if (ret != 0) {
-        hal_log_err("mbedtls_chachapoly_auth_decrypt ret(%d)", ret);
+        joyinside_log_err(TAG, "mbedtls_chachapoly_auth_decrypt ret(%d)", ret);
         return ret;
     }
 	return data_len;

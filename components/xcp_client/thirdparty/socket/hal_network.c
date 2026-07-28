@@ -4,7 +4,8 @@
 #include "hal_udp.h"
 #include <stdlib.h>
 // #include "aciga/log.h"
-#include "hal_log.h"
+#include "joyinside_log.h"
+static const char *TAG = "hal_net";
 
 //tcp
 typedef struct {
@@ -127,7 +128,7 @@ network_t *network_new(NETWORK_TYPE type)
         network_tcp_t *p       = (network_tcp_t *)calloc(1, sizeof(network_tcp_t));
 		if(!p)
 		{
-			hal_log_err("malloc p fail\r\n");
+			joyinside_log_err(TAG, "malloc p fail\r\n");
 			return NULL;
 		}		
         network_t *pNetwork    = (network_t *)p;
@@ -143,7 +144,7 @@ network_t *network_new(NETWORK_TYPE type)
         network_tls_t *p       = (network_tls_t *)calloc(1, sizeof(network_tls_t));
 		if(!p)
 		{
-			hal_log_err("malloc p fail\r\n");
+			joyinside_log_err(TAG, "malloc p fail\r\n");
 			return NULL;
 		}		
         network_t *pNetwork    = (network_t *)p;
@@ -158,7 +159,7 @@ network_t *network_new(NETWORK_TYPE type)
         network_udp_t *p       = (network_udp_t *)calloc(1, sizeof(network_udp_t));
 		if(!p)
 		{
-			hal_log_err("malloc p fail\r\n");
+			joyinside_log_err(TAG, "malloc p fail\r\n");
 			return NULL;
 		}			
         network_t *pNetwork    = (network_t *)p;

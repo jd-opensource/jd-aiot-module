@@ -3,7 +3,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "hal_log.h"
+#include "joyinside_log.h"
+static const char *TAG = "hal_udp";
 #include <sys/select.h>
 #include <netinet/in.h>
 #include <netdb.h>
@@ -25,10 +26,10 @@ int HAL_UDP_Connect(const char *host, unsigned short port)
     hints.ai_family   = AF_INET;
     hints.ai_protocol = IPPROTO_UDP;
 
-    hal_log_debug("udp connect to [%s:%d]", host, port);
+    joyinside_log_debug(TAG, "udp connect to [%s:%d]", host, port);
 
     if (getaddrinfo(host, port_str, &hints, &addr_list) != 0) {
-        hal_log_err("getaddrinfo error,errno:%s", strerror(errno));
+        joyinside_log_err(TAG, "getaddrinfo error,errno:%s", strerror(errno));
         return -1;
     }
 
@@ -49,9 +50,9 @@ int HAL_UDP_Connect(const char *host, unsigned short port)
     }
 
     if (ret < 0) {
-        hal_log_err("fail to establish udp");
+        joyinside_log_err(TAG, "fail to establish udp");
     } else {
-        hal_log_debug("success to establish udp, fd=%d", ret);
+        joyinside_log_debug(TAG, "success to establish udp, fd=%d", ret);
     }
 
     freeaddrinfo(addr_list);
@@ -87,17 +88,17 @@ int HAL_UDP_ReadTimeout(int fd, unsigned char *p_data, unsigned int datalen, uns
 
     /* Zero fds ready means we timed out */
     if (ret == 0) {
-        hal_log_info("select timeout!");
+        joyinside_log_info(TAG, "select timeout!");
         return 0; /* receive timeout */
     }
 
     if (ret < 0) {
         if (errno == EINTR) {
-            hal_log_info("select EINTR be caught");
+            joyinside_log_info(TAG, "select EINTR be caught");
             return 0; /* want read */
         }
 
-        hal_log_err("select-read error: %s", strerror(errno));
+        joyinside_log_err(TAG, "select-read error: %s", strerror(errno));
         return -1; /* receive failed */
     }
 
@@ -120,10 +121,10 @@ int HAL_UDP_CreateBind(const char *host, unsigned short port)
     hints.ai_family   = AF_INET;
     hints.ai_protocol = IPPROTO_UDP;
 
-    hal_log_debug("establish udp connection with server(host=%s port=%s)", host, port_str);
+    joyinside_log_debug(TAG, "establish udp connection with server(host=%s port=%s)", host, port_str);
 
     if (getaddrinfo(host, port_str, &hints, &addr_list) != 0) {
-        hal_log_err("getaddrinfo error,errno:%s", strerror(errno));
+        joyinside_log_err(TAG, "getaddrinfo error,errno:%s", strerror(errno));
         return -1;
     }
 
@@ -136,13 +137,13 @@ int HAL_UDP_CreateBind(const char *host, unsigned short port)
 
         int iOptval = 1;
         if (setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &iOptval, sizeof(int)) < 0) {
-            hal_log_err("setsockopt SO_REUSEADDR failed", strerror(errno));
+            joyinside_log_err(TAG, "setsockopt SO_REUSEADDR failed", strerror(errno));
         }
         if (setsockopt(fd, SOL_SOCKET, SO_BROADCAST, &iOptval, sizeof(int)) < 0) {
-            hal_log_err("setsockopt SO_BROADCAST failed", strerror(errno));
+            joyinside_log_err(TAG, "setsockopt SO_BROADCAST failed", strerror(errno));
         }
 
-        hal_log_debug("establish udp connection with server(host=%d port=%d)", ((struct sockaddr_in *)cur->ai_addr)->sin_addr,
+        joyinside_log_debug(TAG, "establish udp connection with server(host=%d port=%d)", ((struct sockaddr_in *)cur->ai_addr)->sin_addr,
               ((struct sockaddr_in *)cur->ai_addr)->sin_port);
 
         if (0 == bind(fd, cur->ai_addr, cur->ai_addrlen)) {
@@ -155,14 +156,14 @@ int HAL_UDP_CreateBind(const char *host, unsigned short port)
     }
 
     if (ret < 0) {
-        hal_log_err("fail to establish udp");
+        joyinside_log_err(TAG, "fail to establish udp");
     } else {
-        hal_log_info("success to establish udp, fd=%d", ret);
+        joyinside_log_info(TAG, "success to establish udp, fd=%d", ret);
     }
 
     freeaddrinfo(addr_list);
 
-    hal_log_info("HAL_UDP_Connect fd:%d", ret);
+    joyinside_log_info(TAG, "HAL_UDP_Connect fd:%d", ret);
 
     return ret;
 }
@@ -186,17 +187,17 @@ int HAL_UDP_ReadTimeoutPeerInfo(int fd, unsigned char *p_data, unsigned int data
     ret = select(fd + 1, &read_fds, NULL, NULL, timeout_ms == 0 ? NULL : &tv);
 
     if (ret == 0) {
-        hal_log_info("select timeout!");
+        joyinside_log_info(TAG, "select timeout!");
         return 0; /* receive timeout */
     }
 
     if (ret < 0) {
         if (errno == EINTR) {
-            hal_log_info("select EINTR be caught");
+            joyinside_log_info(TAG, "select EINTR be caught");
             return 0; /* want read */
         }
 
-        hal_log_err("select-read error: %s", strerror(errno));
+        joyinside_log_err(TAG, "select-read error: %s", strerror(errno));
         return -1; /* receive failed */
     }
 
@@ -224,11 +225,11 @@ int HAL_UDP_WriteTo(int fd, const unsigned char *p_data, unsigned int datalen, c
     hints.ai_protocol = IPPROTO_UDP;
 
     if ((rc = getaddrinfo(host, port_str, &hints, &addr_list)) != 0) {
-        hal_log_err("getaddrinfo error,errno:%s, rc:%d", strerror(errno), rc);
+        joyinside_log_err(TAG, "getaddrinfo error,errno:%s, rc:%d", strerror(errno), rc);
         return -1;
     }
 
-    hal_log_debug("(host=%d port=%d)", ((struct sockaddr_in *)addr_list->ai_addr)->sin_addr,
+    joyinside_log_debug(TAG, "(host=%d port=%d)", ((struct sockaddr_in *)addr_list->ai_addr)->sin_addr,
             ((struct sockaddr_in *)addr_list->ai_addr)->sin_port);
 
     rc = sendto(fd, p_data, datalen, 0, addr_list->ai_addr, addr_list->ai_addrlen);

@@ -1,7 +1,8 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "hal_log.h"
+#include "joyinside_log.h"
+static const char *TAG = "xcp_verify";
 
 #include "cJSON.h"
 
@@ -46,7 +47,7 @@ cJSON *root; \
 do { \
     root = cJSON_ParseWithLengthOpts(buf, len, NULL, 0); \
     if (root == NULL || !check_type(root)) { \
-        hal_log_warn("[%s:%d] cJSON parse fail\n", __func__, __LINE__); \
+        joyinside_log_warn(TAG, "[%s:%d] cJSON parse fail\n", __func__, __LINE__); \
         fail_call; \
     } \
 } while (0)
@@ -56,7 +57,7 @@ cJSON *field; \
 do { \
     field = cJSON_GetObjectItem(par, #field); \
     if (field == NULL || !check_type(field)) { \
-        hal_log_warn("[%s:%d] field %s not find or type not match", __func__, __LINE__, #field); \
+        joyinside_log_warn(TAG, "[%s:%d] field %s not find or type not match", __func__, __LINE__, #field); \
         fail_call; \
     } \
 } while (0)
@@ -65,7 +66,7 @@ do { \
 do { \
     child = cJSON_GetObjectItem(par, field_name); \
     if (child == NULL || !check_type(child)) { \
-        hal_log_warn("[%s:%d] field %s not find or type not match", __func__, __LINE__, field_name); \
+        joyinside_log_warn(TAG, "[%s:%d] field %s not find or type not match", __func__, __LINE__, field_name); \
         fail_call; \
     } \
 } while (0)
@@ -110,7 +111,7 @@ int server_init_message_check(const char *buf, int len)
     CJSON_GET_FIELD_AND_CHECK_TYPE(root, iq, cJSON_IsObject, goto end);
     CJSON_GET_FIELD_AND_CHECK_TYPE(iq, method, cJSON_IsString, goto end);
     if (strcmp(cJSON_GetStringValue(method), INIT_METHOD)) {
-        hal_log_warn("method(%s) is not match %s", cJSON_GetStringValue(method), INIT_METHOD);
+        joyinside_log_warn(TAG, "method(%s) is not match %s", cJSON_GetStringValue(method), INIT_METHOD);
         goto end;
     }
 
@@ -146,7 +147,7 @@ int server_verify_start_message_check(const char *buf, int len, char **server_pu
     CJSON_GET_CHILD_AND_CHECK_TYPE(content, public_key, "public-key", cJSON_IsString, goto end);
 
     if (strcmp(cJSON_GetStringValue(method), VERIFY_START_METHOD)) {
-        hal_log_warn("method(%s) is not match %s", cJSON_GetStringValue(method), VERIFY_START_METHOD);
+        joyinside_log_warn(TAG, "method(%s) is not match %s", cJSON_GetStringValue(method), VERIFY_START_METHOD);
         goto end;
     }
 
@@ -176,7 +177,7 @@ int server_verify_finsh_check(const char *buf, int len)
     CJSON_GET_FIELD_AND_CHECK_TYPE(root, iq, cJSON_IsObject, goto end);
     CJSON_GET_FIELD_AND_CHECK_TYPE(iq, method, cJSON_IsString, goto end);
     if (strcmp(cJSON_GetStringValue(method), VERIFY_FINISH_METHOD)) {
-        hal_log_warn("method(%s) is not match %s", cJSON_GetStringValue(method), VERIFY_FINISH_METHOD);
+        joyinside_log_warn(TAG, "method(%s) is not match %s", cJSON_GetStringValue(method), VERIFY_FINISH_METHOD);
         goto end;
     }
 
@@ -203,7 +204,7 @@ int xcp_tls_psk_handshake_verify_check(const char *buf, int len)
     CJSON_GET_FIELD_AND_CHECK_TYPE(root, iq, cJSON_IsObject, goto end);
     CJSON_GET_FIELD_AND_CHECK_TYPE(iq, method, cJSON_IsString, goto end);
     if (strcmp(cJSON_GetStringValue(method), XCP_TLS_PSK_HANDSHAKE_METHOD)) {
-        hal_log_warn("method(%s) is not match %s", cJSON_GetStringValue(method), XCP_TLS_PSK_HANDSHAKE_METHOD);
+        joyinside_log_warn(TAG, "method(%s) is not match %s", cJSON_GetStringValue(method), XCP_TLS_PSK_HANDSHAKE_METHOD);
         goto end;
     }
 

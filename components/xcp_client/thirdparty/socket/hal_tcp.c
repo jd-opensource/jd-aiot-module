@@ -2,7 +2,8 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "hal_log.h"
+#include "joyinside_log.h"
+static const char *TAG = "hal_tcp";
 
 #include <netinet/in.h>
 #include <sys/socket.h>
@@ -23,7 +24,7 @@ static int tcp_connect(int fd, const struct sockaddr *name, socklen_t namelen, u
     }
 
     if (errno != EINPROGRESS) {
-        hal_log_err("sock[%d] connect error: %s", fd, strerror(errno));
+        joyinside_log_err(TAG, "sock[%d] connect error: %s", fd, strerror(errno));
         return -1;
     }
 
@@ -41,17 +42,17 @@ static int tcp_connect(int fd, const struct sockaddr *name, socklen_t namelen, u
 
     int ret = select(fd + 1, NULL, &write_sets, &err_sets, &timeout);
     if (ret < 0) {
-        hal_log_err("sock[%d] select error: %s", fd, strerror(errno));
+        joyinside_log_err(TAG, "sock[%d] select error: %s", fd, strerror(errno));
         return -1;
     } else if (ret == 0) {
-        hal_log_err("sock[%d] connect timeout", fd);
+        joyinside_log_err(TAG, "sock[%d] connect timeout", fd);
         return -1;
     } else {
         if (FD_ISSET(fd, &err_sets)) {
             int sockerr;
             socklen_t len = (socklen_t)sizeof(int);
             getsockopt(fd, SOL_SOCKET, SO_ERROR, (void*)(&sockerr), &len);
-            hal_log_err("sock[%d] error: %s", fd, strerror(sockerr));
+            joyinside_log_err(TAG, "sock[%d] error: %s", fd, strerror(sockerr));
             return -1;
         } else {
             fcntl(fd, F_SETFL, fcntl(fd, F_GETFL, NULL) & ~O_NONBLOCK);
@@ -76,7 +77,7 @@ int hal_tcp_connect(const char *host, uint16_t port, uint32_t timeout_ms)
 
     ret = getaddrinfo(host, port_str, &hints, &addr_list);
     if (ret) {
-        hal_log_err("getaddrinfo(%s:%s) error %s", host, port_str, strerror(errno));
+        joyinside_log_err(TAG, "getaddrinfo(%s:%s) error %s", host, port_str, strerror(errno));
         return -1;
     }
 
@@ -96,9 +97,9 @@ int hal_tcp_connect(const char *host, uint16_t port, uint32_t timeout_ms)
     }
 
     if (ret < 0) {
-        hal_log_err("failed to connect with TCP server: %s:%s", host, port_str);
+        joyinside_log_err(TAG, "failed to connect with TCP server: %s:%s", host, port_str);
     } else {
-        hal_log_info("connected with TCP server: %s:%s", host, port_str);
+        joyinside_log_info(TAG, "connected with TCP server: %s:%s", host, port_str);
     }
 
     freeaddrinfo(addr_list);
@@ -114,14 +115,14 @@ int hal_tcp_disconnect(int fd)
     /* Shutdown both send and receive operations. */
     rc = shutdown(fd, 2);
     if (0 != rc) {
-        hal_log_err("shutdown error: %s", strerror(errno));
+        joyinside_log_err(TAG, "shutdown error: %s", strerror(errno));
         return -1;
     }
 #endif
 
     rc = close(fd);
     if (0 != rc) {
-        hal_log_err("closesocket error: %s", strerror(errno));
+        joyinside_log_err(TAG, "closesocket error: %s", strerror(errno));
         return -1;
     }
 
@@ -149,12 +150,12 @@ int hal_tcp_write(int fd, const unsigned char *buf, uint32_t len, uint32_t timeo
             int sockerr;
             socklen_t len = (socklen_t)sizeof(int);
             getsockopt(fd, SOL_SOCKET, SO_ERROR, (void*)(&sockerr), &len);
-            hal_log_err("sock[%d] error: %s", fd, strerror(sockerr));
+            joyinside_log_err(TAG, "sock[%d] error: %s", fd, strerror(sockerr));
             return -1;
         }
         ret = send(fd, buf, len, 0);
         if (ret < 0) {
-            hal_log_err("sock[%d] send err(%s)", fd, strerror(errno));
+            joyinside_log_err(TAG, "sock[%d] send err(%s)", fd, strerror(errno));
             if (errno == EINTR)
                 return 0;
         }
@@ -163,10 +164,10 @@ int hal_tcp_write(int fd, const unsigned char *buf, uint32_t len, uint32_t timeo
         return 0;
     } else {
         if (EINTR != errno) {
-            hal_log_err("sock[%d] select error: %s", fd, strerror(errno));
+            joyinside_log_err(TAG, "sock[%d] select error: %s", fd, strerror(errno));
             return -1;
         } else {
-            hal_log_info("select EINTR be caught");
+            joyinside_log_info(TAG, "select EINTR be caught");
             return 0;
         }
     }
@@ -193,16 +194,16 @@ int hal_tcp_read(int fd, unsigned char *buf, uint32_t len, uint32_t timeout_ms)
             int sockerr;
             socklen_t len = (socklen_t)sizeof(int);
             getsockopt(fd, SOL_SOCKET, SO_ERROR, (void*)(&sockerr), &len);
-            hal_log_err("sock[%d] error: %s", fd, strerror(sockerr));
+            joyinside_log_err(TAG, "sock[%d] error: %s", fd, strerror(sockerr));
             return -1;
         }
         ret = recv(fd, buf, len, 0);
         if (ret < 0) {
-            hal_log_err("sock[%d] recv err(%s)", fd, strerror(errno));
+            joyinside_log_err(TAG, "sock[%d] recv err(%s)", fd, strerror(errno));
             if (errno == EINTR)
                 return 0;
         } else if (ret == 0) {
-            hal_log_err("sock[%d] recv 0", fd);
+            joyinside_log_err(TAG, "sock[%d] recv 0", fd);
             return -1;
         }
         return ret;
@@ -210,10 +211,10 @@ int hal_tcp_read(int fd, unsigned char *buf, uint32_t len, uint32_t timeout_ms)
         return 0;
     } else {
         if (EINTR != errno) {
-            hal_log_err("sock[%d] select error: %s", fd, strerror(errno));
+            joyinside_log_err(TAG, "sock[%d] select error: %s", fd, strerror(errno));
             return -1;
         } else {
-            hal_log_info("select EINTR be caught");
+            joyinside_log_info(TAG, "select EINTR be caught");
             return 0;
         }
     }

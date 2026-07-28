@@ -38,7 +38,6 @@ set(SOURCES
 set (include_dirs "src")
 
 list(APPEND SOURCES
-    "thirdparty/socket/hal_log.c"
     "thirdparty/socket/hal_http.c"
     "thirdparty/socket/hal_network.c"
     "thirdparty/socket/hal_tcp.c"
@@ -83,7 +82,7 @@ idf_component_register( SRCS
                         INCLUDE_DIRS
                             ${include_dirs}
                         REQUIRES
-                            pthread json mbedtls
+                            pthread json mbedtls joyinside_log joyinside_util
                     )
 
 # Vendored third-party client carried in as-is (ed25519/curve25519/socket HAL +

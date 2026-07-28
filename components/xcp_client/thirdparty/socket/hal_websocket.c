@@ -1,6 +1,7 @@
 #include "hal_websocket.h"
 #include "hal_network.h"
-#include "hal_log.h"
+#include "joyinside_log.h"
+static const char *TAG = "hal_ws";
 #include "url_parse.h"
 
 #include <stdlib.h>
@@ -38,33 +39,33 @@ static int _ws_handshake(network_t *pNetwork, const char *host, int port, char *
                          "Sec-WebSocket-Key: %s\r\n\r\n", path, host, port, "w4v7O6xFTi36lq3RNcgctw==");
 
     if (len >= sizeof(buf)) {
-        hal_log_err("handshake buf size(%d) is too small for header(%d)", sizeof(buf), len);
+        joyinside_log_err(TAG, "handshake buf size(%d) is too small for header(%d)", sizeof(buf), len);
         return -1;
     }
 
     int ret = pNetwork->write(pNetwork, (uint8_t *)buf, len, timeout_ms);
     if (ret != len) {
-        hal_log_err("handshake write fail, ret(%d), want(%d)", ret, len);
+        joyinside_log_err(TAG, "handshake write fail, ret(%d), want(%d)", ret, len);
         return -1;
     }
 
     len = 0;
     do {
         if ((ret = pNetwork->read(pNetwork, (uint8_t *)buf + len, sizeof(buf) - 1 - len, timeout_ms)) <= 0) {
-            hal_log_err("handshake read fail, ret(%d)", ret);
+            joyinside_log_err(TAG, "handshake read fail, ret(%d)", ret);
             return -1;
         }
         len += ret;
         buf[len] = 0;
-        hal_log_debug("handshake recv(%d):\n%s", len, buf);
+        joyinside_log_debug(TAG, "handshake recv(%d):\n%s", len, buf);
     } while (NULL == strstr(buf, "\r\n\r\n") && len < sizeof(buf) - 1);
 
     if (strcasestr(buf, "Sec-WebSocket-Accept:") == NULL) {
-        hal_log_err("handshake Sec-WebSocket-Accept not found");
+        joyinside_log_err(TAG, "handshake Sec-WebSocket-Accept not found");
         return -1;
     }
 
-    hal_log_debug("websocket handshake success");
+    joyinside_log_debug(TAG, "websocket handshake success");
     return 0;
 }
 
@@ -75,7 +76,7 @@ void *hal_ws_connect(const char *url, int opt_port, const tls_param_t *tls_param
     network_t *pNetwork;
 
     if(0 != url_parse(url, scheme, sizeof(scheme), host, sizeof(host), &port, path, sizeof(path))) {
-        hal_log_err("url parse fail! (%s)", url);
+        joyinside_log_err(TAG, "url parse fail! (%s)", url);
         return NULL;
     }
 
@@ -94,7 +95,7 @@ void *hal_ws_connect(const char *url, int opt_port, const tls_param_t *tls_param
     }
 
     if (pNetwork->connect(pNetwork, host, port, timeout_ms) != 0) {
-        hal_log_err("network connect fail");
+        joyinside_log_err(TAG, "network connect fail");
         goto fail;
     }
 
@@ -121,7 +122,7 @@ static int _ws_write(network_t *pNetwork, int opcode, int mask_flag, const uint8
 {
     uint8_t *packet = (uint8_t *)malloc(len + MAX_WEBSOCKET_HEADER_SIZE);
     if (packet == NULL) {
-        hal_log_err("mem oob");
+        joyinside_log_err(TAG, "mem oob");
         return -1;
     }
 
@@ -170,7 +171,7 @@ static int _ws_write(network_t *pNetwork, int opcode, int mask_flag, const uint8
     free(packet);
 
     if (ret != header_len + len) {
-        hal_log_err("websocket write error, want=%d, ret=%d", header_len + len, ret);
+        joyinside_log_err(TAG, "websocket write error, want=%d, ret=%d", header_len + len, ret);
         return -1;
     }
 
@@ -197,46 +198,46 @@ static int _ws_handle_control_frame(network_t *pNetwork, uint32_t timeout_ms, ui
 {
     uint8_t buf[512];
     if (payload_len > sizeof(buf)) {
-        hal_log_err("Not enough room for reading control frames (need=%d, max_allowed=%d)", payload_len, sizeof(buf));
+        joyinside_log_err(TAG, "Not enough room for reading control frames (need=%d, max_allowed=%d)", payload_len, sizeof(buf));
         return -1;
     }
 
     if (payload_len) {
         int ret = network_read_len(pNetwork, buf, payload_len, timeout_ms);
         if (ret != payload_len) {
-            hal_log_err("Control frame (opcode=%d) payload read failed (payload_len=%d, read_len=%d)", opcode, payload_len, ret);
+            joyinside_log_err(TAG, "Control frame (opcode=%d) payload read failed (payload_len=%d, read_len=%d)", opcode, payload_len, ret);
             return -1;
         }
         buf[sizeof(buf) - 1] = 0;
-        hal_log_debug("Control frame (opcode=%d) (payload_len=%d):\n%s", opcode, payload_len, buf);
+        joyinside_log_debug(TAG, "Control frame (opcode=%d) (payload_len=%d):\n%s", opcode, payload_len, buf);
     }
 
     if (opcode == WS_OPCODE_PING) {
         int ret = _ws_write(pNetwork, WS_OPCODE_PONG | WS_FIN, 0, buf, payload_len, timeout_ms);
         if (ret != 0) {
-            hal_log_err("PONG send failed");
+            joyinside_log_err(TAG, "PONG send failed");
             return -1;
         }
-        hal_log_debug("PONG sent correctly (payload_len=%d)", payload_len);
+        joyinside_log_debug(TAG, "PONG sent correctly (payload_len=%d)", payload_len);
         return 0;
     } else if (opcode == WS_OPCODE_CLOSE) {
         // handle CLOSE by the server: send a zero payload frame
         if (payload_len > 0) {     // if some payload, print out the status code
             uint16_t *code = (uint16_t *) buf;
-            hal_log_info("Got CLOSE frame with status code=%u", *code);
+            joyinside_log_info(TAG, "Got CLOSE frame with status code=%u", *code);
         }
 
         if (_ws_write(pNetwork, WS_OPCODE_CLOSE | WS_FIN, 0, NULL,0, timeout_ms) != 0) {
-            hal_log_err("Sending CLOSE frame with 0 payload failed");
+            joyinside_log_err(TAG, "Sending CLOSE frame with 0 payload failed");
             return -1;
         }
-        hal_log_debug("CLOSE frame with no payload sent correctly");
+        joyinside_log_debug(TAG, "CLOSE frame with no payload sent correctly");
         return 1;
     } else if (opcode == WS_OPCODE_PONG) {
-        hal_log_debug("Received PONG frame with payload=%d", payload_len);
+        joyinside_log_debug(TAG, "Received PONG frame with payload=%d", payload_len);
         return 0;
     }
-    hal_log_info("unkown opcode %d", opcode);
+    joyinside_log_info(TAG, "unkown opcode %d", opcode);
     return 0;
 }
 
@@ -252,7 +253,7 @@ int hal_ws_read(void *ctx, uint8_t *buf, int len, uint32_t timeout_ms)
     if (ret == 0) {
         return 0;
     } else if ((ret < 0) || (ret != headerLen)) {
-        hal_log_err("read header err, ret=%d", ret);
+        joyinside_log_err(TAG, "read header err, ret=%d", ret);
         return -1;
     }
 
@@ -266,7 +267,7 @@ int hal_ws_read(void *ctx, uint8_t *buf, int len, uint32_t timeout_ms)
         headerLen = 2;
         ret = pNetwork->read(pNetwork, data_ptr, headerLen, timeout_ms);
         if (ret != headerLen) {
-            hal_log_err("read extend_len(%d) error, ret = %d", headerLen, ret);
+            joyinside_log_err(TAG, "read extend_len(%d) error, ret = %d", headerLen, ret);
             return -1;
         }
         payload_len = data_ptr[0] << 8 | data_ptr[1];
@@ -274,20 +275,20 @@ int hal_ws_read(void *ctx, uint8_t *buf, int len, uint32_t timeout_ms)
         headerLen = 8;
         ret = pNetwork->read(pNetwork, data_ptr, headerLen, timeout_ms);
         if (ret != headerLen) {
-            hal_log_err("read extend_len(%d) error, ret = %d", headerLen, ret);
+            joyinside_log_err(TAG, "read extend_len(%d) error, ret = %d", headerLen, ret);
             return -1;
         }
         if (data_ptr[0] != 0 || data_ptr[1] != 0 || data_ptr[2] != 0 || data_ptr[3] != 0) {
-            hal_log_err("payload_len is too big");
+            joyinside_log_err(TAG, "payload_len is too big");
             return -1;
         } else {
             payload_len = data_ptr[4] << 24 | data_ptr[5] << 16 | data_ptr[6] << 8 | data_ptr[7];
         }
     }
-    //hal_log_debug("Opcode: %d, mask: %d, len: %d", opcode, mask, payload_len);
+    //joyinside_log_debug(TAG, "Opcode: %d, mask: %d, len: %d", opcode, mask, payload_len);
 
     if (mask) {
-        hal_log_err("server -> client, mask flag set");
+        joyinside_log_err(TAG, "server -> client, mask flag set");
         return -1;
     }
 
@@ -299,19 +300,19 @@ int hal_ws_read(void *ctx, uint8_t *buf, int len, uint32_t timeout_ms)
     if (len < payload_len) {
         drop_len = payload_len - len;
         payload_len = len;
-        hal_log_warn("read buf len(%d) too small, drop len %d", len, drop_len);
+        joyinside_log_warn(TAG, "read buf len(%d) too small, drop len %d", len, drop_len);
     }
 
     if (payload_len) {
         ret = network_read_len(pNetwork, buf, payload_len, WS_READ_MAX_TIMEOUT);
         if (ret != payload_len) {
-            hal_log_err("read payload_len err, ret=%d, want=%d", ret, payload_len);
+            joyinside_log_err(TAG, "read payload_len err, ret=%d, want=%d", ret, payload_len);
             return -1;
         }
     }
 
     if (drop_len) {
-        hal_log_warn("need drop data len = %d", drop_len);
+        joyinside_log_warn(TAG, "need drop data len = %d", drop_len);
         uint8_t tmp_buf[512];
         while (drop_len) {
             int len = drop_len;
@@ -319,13 +320,13 @@ int hal_ws_read(void *ctx, uint8_t *buf, int len, uint32_t timeout_ms)
                 len = sizeof(tmp_buf);
             ret = network_read_len(pNetwork, tmp_buf, len, WS_READ_MAX_TIMEOUT);
             if (ret != len) {
-                hal_log_err("read payload_len(drop) err, ret=%d, want=%d", ret, len);
+                joyinside_log_err(TAG, "read payload_len(drop) err, ret=%d, want=%d", ret, len);
                 break;
             }
             drop_len -= len;
         }
         if (drop_len) {
-            hal_log_err("read payload_len(drop) err, remain=%d", drop_len);
+            joyinside_log_err(TAG, "read payload_len(drop) err, remain=%d", drop_len);
             return -1;
         }
     }
@@ -337,7 +338,7 @@ int hal_ws_send_close_frame(void *ctx, uint32_t timeout_ms)
 {
     int ret = _ws_write((network_t *)ctx, WS_OPCODE_CLOSE | WS_FIN, 0, NULL, 0, timeout_ms);
     if (ret != 0) {
-        hal_log_info("ws close frame send fail");
+        joyinside_log_info(TAG, "ws close frame send fail");
     }
     return ret;
 }
@@ -346,7 +347,7 @@ int hal_ws_send_ping_frame(void *ctx, uint32_t timeout_ms)
 {
     int ret = _ws_write((network_t *)ctx, WS_OPCODE_PING | WS_FIN, 0, NULL, 0, timeout_ms);
     if (ret != 0) {
-        hal_log_info("ws ping frame send fail");
+        joyinside_log_info(TAG, "ws ping frame send fail");
     }
     return ret;
 }

@@ -3,7 +3,6 @@ cmake_minimum_required(VERSION 3.5)
 project (hal_socket)
 
 set(SOURCES
-    hal_log.c
     hal_http.c
     hal_network.c
     hal_tcp.c

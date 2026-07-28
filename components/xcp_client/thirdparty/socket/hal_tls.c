@@ -1,6 +1,7 @@
 #include "hal_tcp.h"
 #include "hal_tls.h"
-#include "hal_log.h"
+#include "joyinside_log.h"
+static const char *TAG = "hal_tls";
 #include "esp_heap_caps.h"   // 诊断: 握手失败时打内部堆水位/最大连续块, 判是否内存/碎片所致
 #include <stdlib.h>
 #include <string.h>
@@ -44,7 +45,7 @@ static void _free_mebedtls(tls_ctx_t *tls_ctx)
 #define DEBUG_LEVEL 0
 static void _ssl_debug(void *ctx, int level, const char *file, int line, const char *str)
 {
-    hal_log_debug("[%s]:[%d]: %s\r\n", file, line, str);
+    joyinside_log_debug(TAG, "[%s]:[%d]: %s\r\n", file, line, str);
 }
 #endif
 
@@ -70,21 +71,21 @@ static int _mbedtls_client_init(tls_ctx_t *tls_ctx, const tls_param_t *tls_param
 
     if ((ret = mbedtls_ssl_config_defaults(&(tls_ctx->ssl_conf), MBEDTLS_SSL_IS_CLIENT,
                                            MBEDTLS_SSL_TRANSPORT_STREAM, MBEDTLS_SSL_PRESET_DEFAULT)) != 0) {
-        hal_log_err("mbedtls_ssl_config_defaults failed returned 0x%04x", ret < 0 ? -ret : ret);
+        joyinside_log_err(TAG, "mbedtls_ssl_config_defaults failed returned 0x%04x", ret < 0 ? -ret : ret);
         return ret;
     }
 
     mbedtls_ssl_conf_authmode(&(tls_ctx->ssl_conf), MBEDTLS_SSL_VERIFY_NONE);
 
     if ((ret = mbedtls_ctr_drbg_seed(&(tls_ctx->ctr_drbg), mbedtls_entropy_func, &(tls_ctx->entropy), NULL, 0)) != 0) {
-        hal_log_err("mbedtls_ctr_drbg_seed failed returned 0x%04x", ret < 0 ? -ret : ret);
+        joyinside_log_err(TAG, "mbedtls_ctr_drbg_seed failed returned 0x%04x", ret < 0 ? -ret : ret);
         return ret;
     }
 
     mbedtls_ssl_conf_rng(&(tls_ctx->ssl_conf), mbedtls_ctr_drbg_random, &(tls_ctx->ctr_drbg));
 
     if ((ret = mbedtls_ssl_setup(&(tls_ctx->ssl), &(tls_ctx->ssl_conf))) != 0) {
-        hal_log_err("mbedtls_ssl_setup failed returned 0x%04x", ret < 0 ? -ret : ret);
+        joyinside_log_err(TAG, "mbedtls_ssl_setup failed returned 0x%04x", ret < 0 ? -ret : ret);
         return ret;
     }
 
@@ -95,7 +96,7 @@ static int _mbedtls_client_init(tls_ctx_t *tls_ctx, const tls_param_t *tls_param
 
     if (tls_param->ca_crt != NULL) {
         if ((ret = mbedtls_x509_crt_parse(&(tls_ctx->ca_cert), (const unsigned char *)tls_param->ca_crt, tls_param->ca_crt_len))) {
-            hal_log_err("parse ca crt failed returned 0x%04x", ret < 0 ? -ret : ret);
+            joyinside_log_err(TAG, "parse ca crt failed returned 0x%04x", ret < 0 ? -ret : ret);
             return ret;
         }
         mbedtls_ssl_conf_authmode(&(tls_ctx->ssl_conf), MBEDTLS_SSL_VERIFY_REQUIRED);
@@ -104,13 +105,13 @@ static int _mbedtls_client_init(tls_ctx_t *tls_ctx, const tls_param_t *tls_param
 
     if (tls_param->dev_crt != NULL && tls_param->private_key != NULL) {
         if ((ret = mbedtls_x509_crt_parse(&(tls_ctx->client_cert), (const unsigned char *)tls_param->dev_crt, tls_param->dev_crt_len)) != 0) {
-            hal_log_err("load client cert file failed returned 0x%x", ret < 0 ? -ret : ret);
+            joyinside_log_err(TAG, "load client cert file failed returned 0x%x", ret < 0 ? -ret : ret);
             return ret;
         }
 
         if (tls_param->factory_crt != NULL) {
             if ((ret = mbedtls_x509_crt_parse(&(tls_ctx->client_cert), (const unsigned char *)tls_param->factory_crt, tls_param->factory_crt_len)) != 0) {
-                hal_log_err("load factory cert file failed returned 0x%x", ret < 0 ? -ret : ret);
+                joyinside_log_err(TAG, "load factory cert file failed returned 0x%x", ret < 0 ? -ret : ret);
                 return ret;
             }
         }
@@ -124,27 +125,27 @@ static int _mbedtls_client_init(tls_ctx_t *tls_ctx, const tls_param_t *tls_param
 #endif
 
         if (ret != 0) {
-            hal_log_err("load client key file failed returned 0x%x", ret < 0 ? -ret : ret);
+            joyinside_log_err(TAG, "load client key file failed returned 0x%x", ret < 0 ? -ret : ret);
             return ret;
         }
 
         if ((ret = mbedtls_ssl_conf_own_cert(&(tls_ctx->ssl_conf), &(tls_ctx->client_cert), &(tls_ctx->private_key))) != 0) {
-            hal_log_err("mbedtls_ssl_conf_own_cert failed returned 0x%04x", ret < 0 ? -ret : ret);
+            joyinside_log_err(TAG, "mbedtls_ssl_conf_own_cert failed returned 0x%04x", ret < 0 ? -ret : ret);
             return ret;
         }
     } else {
-        hal_log_debug("cert_file/key_file is empty!");
+        joyinside_log_debug(TAG, "cert_file/key_file is empty!");
     }
 
     if (tls_param->psk != NULL && tls_param->psk_id != NULL) {
         if ((ret = mbedtls_ssl_conf_psk(&(tls_ctx->ssl_conf), (unsigned char *)tls_param->psk,
                                         tls_param->psk_len, (const unsigned char *)tls_param->psk_id, tls_param->psk_id_len)) != 0) {
-            hal_log_err("mbedtls_ssl_conf_psk fail: 0x%x", ret < 0 ? -ret : ret);
+            joyinside_log_err(TAG, "mbedtls_ssl_conf_psk fail: 0x%x", ret < 0 ? -ret : ret);
             return ret;
         }
         mbedtls_ssl_conf_authmode(&(tls_ctx->ssl_conf), MBEDTLS_SSL_VERIFY_REQUIRED);
     } else {
-        hal_log_debug("psk/pskid is empty!");
+        joyinside_log_debug(TAG, "psk/pskid is empty!");
     }
 
     return 0;
@@ -156,7 +157,7 @@ void *hal_tls_connect(const tls_param_t *tls_param, const char *host, int port, 
 
     tls_ctx_t *tls_ctx = (tls_ctx_t *)malloc(sizeof(tls_ctx_t));
     if (tls_ctx == NULL) {
-        hal_log_err("malloc tls_ctx fail\r\n");
+        joyinside_log_err(TAG, "malloc tls_ctx fail\r\n");
         return 0;
     }
     memset(tls_ctx, 0, sizeof(tls_ctx_t));
@@ -168,7 +169,7 @@ void *hal_tls_connect(const tls_param_t *tls_param, const char *host, int port, 
     mbedtls_ssl_conf_read_timeout(&(tls_ctx->ssl_conf), timeout_ms);
 
     if ((ret = mbedtls_ssl_set_hostname(&(tls_ctx->ssl), host)) != 0) {
-        hal_log_err("mbedtls_ssl_set_hostname failed returned 0x%04x", ret < 0 ? -ret : ret);
+        joyinside_log_err(TAG, "mbedtls_ssl_set_hostname failed returned 0x%04x", ret < 0 ? -ret : ret);
         goto error;
     }
 
@@ -180,25 +181,25 @@ void *hal_tls_connect(const tls_param_t *tls_param, const char *host, int port, 
 
     while ((ret = mbedtls_ssl_handshake(&(tls_ctx->ssl))) != 0) {
         if (ret != MBEDTLS_ERR_SSL_WANT_READ && ret != MBEDTLS_ERR_SSL_WANT_WRITE) {
-            hal_log_err("mbedtls_ssl_handshake failed returned 0x%04x", ret < 0 ? -ret : ret);
+            joyinside_log_err(TAG, "mbedtls_ssl_handshake failed returned 0x%04x", ret < 0 ? -ret : ret);
             // 诊断: 握手失败瞬间内部堆水位。0x6800=SSL_TIMEOUT(超时非内存); 若此处 free/largest 仍充裕
             //   => 排除"内存/碎片", 坐实是拥塞/线程饥饿导致握手读超时。
-            hal_log_err("<HEAP> at handshake fail: int free=%u min=%u largest=%u",
+            joyinside_log_err(TAG, "<HEAP> at handshake fail: int free=%u min=%u largest=%u",
                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
                 (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
                 (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
             if (ret == MBEDTLS_ERR_X509_CERT_VERIFY_FAILED) {
-                hal_log_err("Unable to verify the server's certificate");
+                joyinside_log_err(TAG, "Unable to verify the server's certificate");
             }
             goto error;
         }
     }
 
     if ((ret = mbedtls_ssl_get_verify_result(&(tls_ctx->ssl))) != 0) {
-        hal_log_err("mbedtls_ssl_get_verify_result failed returned 0x%04x", ret < 0 ? -ret : ret);
+        joyinside_log_err(TAG, "mbedtls_ssl_get_verify_result failed returned 0x%04x", ret < 0 ? -ret : ret);
     }
 
-    hal_log_debug("ssl connected success with [%s:%d]", host, port);
+    joyinside_log_debug(TAG, "ssl connected success with [%s:%d]", host, port);
     return tls_ctx;
 
 error:
@@ -209,7 +210,7 @@ error:
 void hal_tls_disconnect(void *ctx)
 {
     if (NULL == ctx) {
-        hal_log_err("ctx is NULL");
+        joyinside_log_err(TAG, "ctx is NULL");
         return;
     }
     _free_mebedtls((tls_ctx_t *)ctx);
@@ -233,16 +234,16 @@ int hal_tls_write(void *ctx, const unsigned char *buf, uint32_t len, uint32_t ti
     if (ret > 0) {
         int ret = mbedtls_ssl_write(&(tls_ctx->ssl), buf, len);
         if (ret < 0)
-            hal_log_err("mbedtls_ssl_write failed: 0x%04x", ret < 0 ? -ret : ret);
+            joyinside_log_err(TAG, "mbedtls_ssl_write failed: 0x%04x", ret < 0 ? -ret : ret);
         return ret;
     } else if (0 == ret) {
         return 0;
     } else {
         if (EINTR != errno) {
-            hal_log_err("sock[%d] select error: %s", fd, strerror(errno));
+            joyinside_log_err(TAG, "sock[%d] select error: %s", fd, strerror(errno));
             return -1;
         } else {
-            hal_log_info("select EINTR be caught");
+            joyinside_log_info(TAG, "select EINTR be caught");
             return 0;
         }
     }
@@ -258,7 +259,7 @@ int hal_tls_read(void *ctx, unsigned char *buf, size_t len, uint32_t timeout_ms)
         return ret;
 
     if (ret != MBEDTLS_ERR_SSL_TIMEOUT) {
-        hal_log_err("mbedtls_ssl_read failed: 0x%04x", ret < 0 ? -ret : ret);
+        joyinside_log_err(TAG, "mbedtls_ssl_read failed: 0x%04x", ret < 0 ? -ret : ret);
         return ret;
     }
 
