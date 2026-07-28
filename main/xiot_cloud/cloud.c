@@ -79,22 +79,22 @@ static void timer_combination_write(int piid, xiot_props_t *props)
         xiot_prop_val_t *val = props->vals + i;
         if (info->piid == XIOT_PIID_TIME) {
             if (val->type == XIOT_PROPERTY_TYPE_INT32) {
-                hal_log_info("piid on val-type(%d) not uint32_t: %i", val->type, val->i);
+                hal_log_info("piid on val-type(%d) is int32_t: %i", val->type, val->i);
                 timestamp_sec = val->i;
             }
         } else if (info->piid == XIOT_PIID_SWITCH) {
             if (val->type == XIOT_PROPERTY_TYPE_BOOL) {
-                hal_log_info("piid on val-type(%d) not bool: %d", val->type, val->u);
+                hal_log_info("piid on val-type(%d) is bool: %d", val->type, val->u);
                 on_off = val->u;
             }
         } else if (info->piid == XIOT_PIID_VAL) {
             if (val->type == XIOT_PROPERTY_TYPE_BOOL) {
-                hal_log_info("piid on val-type(%d) not bool: %d", val->type, val->u);
+                hal_log_info("piid on val-type(%d) is bool: %d", val->type, val->u);
                 valid = val->u;
             }
         } else if (info->piid == XIOT_PIID_COUNTDOWN) {
             if (val->type == XIOT_PROPERTY_TYPE_INT32) {
-                hal_log_info("piid on val-type(%d) not uint32_t: %i", val->type, val->i);
+                hal_log_info("piid on val-type(%d) is int32_t: %i", val->type, val->i);
                 countdown_sec = val->i;
             }
         }
@@ -256,6 +256,7 @@ failed:
     result->description = "timer get failed";
 }
 
+#if 0
 static inline void read_result_release(xiot_prop_result_t *result, int result_cnt)
 {
     for (int i = 0; i < result_cnt; i++) {
@@ -276,6 +277,7 @@ static inline void read_result_release(xiot_prop_result_t *result, int result_cn
         }
     }
 }
+#endif
 
 static void _read_prop(void *client, const char *id, xiot_query_read_prop_params_t *read_prop_params, void *param)
 {
@@ -608,7 +610,11 @@ static void xcp_msg(void *ctx, xiot_cloud_msg_t *msg, void *param)
             hal_log_info("accessKey: %s", msg->get_key.access_key);
             uint8_t output[16];
             char device_token[33];
-            mbedtls_md5((const unsigned char *)msg->get_key.access_key, strlen(msg->get_key.access_key), output);
+            if (mbedtls_md5((const unsigned char *)msg->get_key.access_key, strlen(msg->get_key.access_key), output) != 0) {
+                hal_log_err("md5 compute failed");
+
+                return;
+            }
             for (int i = 0; i < 16; i++) {
                 sprintf(&device_token[i * 2], "%02x", output[i]);
             }
@@ -674,7 +680,10 @@ int cloud_start(xcp_connect_evt_cb_t connect_cb)
     cloud_disconnect();
     int ret = HAL_OK;
 
-    
+    if (!_g_cloud_buffer) {
+        ret = HAL_ERR_NOT_INIT;
+        goto iot_cloud_connect_end;
+    }
 
     memset(_g_cloud_buffer, 0x00, BUFFER_MAX);
     char *cert = _g_cloud_buffer;
@@ -775,6 +784,7 @@ int iot_cloud_deinit(void)
     cloud_disconnect();
     if (_g_cloud_buffer) {
         free(_g_cloud_buffer);
+        _g_cloud_buffer = NULL;
     }
     return HAL_OK;
 }
