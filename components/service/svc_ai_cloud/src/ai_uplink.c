@@ -25,6 +25,8 @@
 #include "app_task.h"
 #include "app_task_prio.h"
 
+#include "esp_heap_caps.h"   /* MALLOC_CAP_SPIRAM for the external-memory task stack */
+
 #include "ai_ws_client.h"
 #include "ai_session.h"
 #include "drv_us673.h"
@@ -43,7 +45,7 @@ static void ai_uplink_task(void *arg)
     if (!opus) {
         joyinside_log_err(TAG, "OOM for opus scratch; uplink task exiting");
         s_task = NULL;
-        vTaskDelete(NULL);
+        vTaskDeleteWithCaps(NULL);   /* PSRAM stack (spec.caps): free it on self-delete */
         return;
     }
 
@@ -68,13 +70,17 @@ esp_err_t ai_uplink_init(void)
         return ESP_ERR_INVALID_STATE;
     }
 
+    /* ai_send stack in PSRAM: this task only marshals opus frames between the
+       US673 driver and the WS send contract — no ISR/DMA context — so an
+       external-memory stack is safe and reclaims ~8K internal SRAM (matches the
+       legacy layout, where the equivalent uplink task also lived in PSRAM). */
     const app_task_spec_t spec = {
         .name        = "ai_send",
         .fn          = ai_uplink_task,
         .stack_bytes = APP_TASK_STACK_AI_SEND,
         .priority    = APP_TASK_PRIO_AI_SEND,
         .core_id     = APP_TASK_CORE_ANY,
-        .caps        = 0,
+        .caps        = MALLOC_CAP_SPIRAM,
     };
     esp_err_t err = app_task_create(&spec, NULL, &s_task);
     if (err != ESP_OK) {
