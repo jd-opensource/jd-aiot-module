@@ -23,7 +23,7 @@ extern "C" {
 #define KV_JOYINSIDE_VENDORID   "vendorid"
 #define KV_JOYINSIDE_AK_ID      "accessKeyID"
 #define KV_JOYINSIDE_AK_SECRET  "accessKeySecert"
-#define KV_JOYINSIDE_DEVICETOKEN "deviceToken"   /* hex(md5(accessKey)), from xiot get-access-key result */
+#define KV_JOYINSIDE_DEVICETOKEN "devicetoken"   /* hex(md5(accessKey)), from xiot get-access-key result */
 #define KV_DEV_PID              "pid"
 #define KV_DEV_VOL              "vol"
 #define KV_DEV_FEATURE_VERSION  "feature_ver"
@@ -31,10 +31,10 @@ extern "C" {
 #define KV_CONFIG_REQUEST_URL   "config_url"
 #define KV_CERT_TOKEN           "cert_token"    /* transient: set at BLE provisioning, deleted after xiot cert activation */
 #define KV_DEV_CERT             "dev_cert"      /* xiot device certificate (from cert activation) */
-#define KV_DEV_PRIVATE_KEY      "priv_key"      /* xiot device private key */
+#define KV_DEV_PRIVATE_KEY      "private_key"   /* xiot device private key */
 #define KV_ACCESS_POINT_URL     "access_url"    /* xiot access point base url */
-#define KV_MCU_OTA_PARAMS       "mcu_ota"       /* xiot_ota_param_t blob for the external-host XMODEM OTA */
-#define KV_TIMER_CONFIG         "timer_cfg"     /* device-timer table blob (cleared on factory reset) */
+#define KV_MCU_OTA_PARAMS       "fw_ota"        /* xiot_ota_param_t blob for the external-host XMODEM OTA */
+#define KV_TIMER_CONFIG         "timer_blob"    /* device-timer table blob (cleared on factory reset) */
 
 /**
  * @brief  Provisioning check result
