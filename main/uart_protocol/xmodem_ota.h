@@ -40,4 +40,6 @@ int xmodem_ota_start_at_protocol(void *user_data);
 
 int xiot_check_ota_message(xiot_props_t *p, xiot_ota_param_t *param);
 
+void xmodem_fireware_download_cb(int result, void *user_data);
+
 #endif

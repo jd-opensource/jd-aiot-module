@@ -533,19 +533,13 @@ static void _action_out(void *client, const char *id, xiot_query_action_params_t
                         strncpy(ota_param.fireware_path, file_path, sizeof(ota_param.fireware_path));
                         xiot_ota_param_t *param = calloc(1, sizeof(xiot_ota_param_t));
                         memcpy(param, &ota_param, sizeof(ota_param));
-                        
-                        if (file_download(param->url, param->fireware_path, param->fireware_size, param->md5, NULL) != 0) {
+
+                        if (file_download_thread(param->url, param->fireware_path, param->fireware_size, param->md5, xmodem_fireware_download_cb, param) != 0) {
                             result[i].status = -1;
                             result[i].description = "MCU firmware download failed";
-                        } else {
-                            if (joyinside_calculate_file_crc32(param->fireware_path, param->fireware_size, &param->crc32) != 0) {
-                                result[i].status = -1;
-                                result[i].description = "calculate crc32 fail";
-                            } else {
-                                hal_log_info("start ota: version=%s, md5=%s, crc32=0x%x", param->version, param->md5, param->crc32);
-                                xmodem_ota_start_at_protocol(param);
-                            }
+                            free(param);
                         }
+
                         if (set_info_by_key(KV_MCU_OTA_PARAMS, (char *)&ota_param, sizeof(ota_param)) != HAL_ERR_OK) {
                             hal_log_err("set mcu ota params fail");
                         }

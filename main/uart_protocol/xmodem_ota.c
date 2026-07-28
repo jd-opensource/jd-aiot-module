@@ -384,3 +384,29 @@ int xiot_check_ota_message(xiot_props_t *p, xiot_ota_param_t *param)
     }
     return 0;
 }
+
+void xmodem_fireware_download_cb(int result, void *user_data)
+{
+    xiot_ota_param_t *param = (xiot_ota_param_t *)user_data;
+    if (!param) {
+        hal_log_err("xmodem_fireware_download_cb: param is NULL");
+        return;
+    }
+
+    if (result != 0) {
+        hal_log_err("firmware download failed, version=%s", param->version);
+        cloud_ota_state_report(NULL, OTA_STATE_FAIL, OTA_STATE_RESULT_DOWNLOAD_FAILED, 0);
+        free(param);
+        return;
+    }
+
+    if (joyinside_calculate_file_crc32(param->fireware_path, param->fireware_size, &param->crc32) != 0) {
+        hal_log_err("calculate crc32 fail, path=%s", param->fireware_path);
+        cloud_ota_state_report(NULL, OTA_STATE_FAIL, OTA_STATE_RESULT_VERFICATION_FAILED, 0);
+        free(param);
+        return;
+    }
+
+    hal_log_info("download done, start ota: version=%s, md5=%s, crc32=0x%x", param->version, param->md5, param->crc32);
+    xmodem_ota_start_at_protocol(param);
+}
