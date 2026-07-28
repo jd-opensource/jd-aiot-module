@@ -16,6 +16,7 @@
 #include "driver/uart.h"
 #include "driver/gpio.h"
 #include "driver/usb_serial_jtag.h"
+#include "driver/usb_serial_jtag_vfs.h"
 
 #include "app_mem.h"
 #include "app_task.h"
@@ -168,11 +169,11 @@ static bool at_send_frame(const at_uart_cmd_t *cmd)
     joyinside_log_info(TAG, "TX action=0x%04X len=%d frame=%d", cmd->action_id, cmd->payload_len, idx);
     joyinside_log_printf_hex(JOYINSIDE_LOG_LEVEL_INFO, frame, idx);
     uart_write_bytes(AT_UART_NUM, frame, idx);
-    /* Mirror the reply onto USB-JTAG too, so a single USB cable sees responses
-       without a UART1 adapter attached. */
-    if (s_g.usj_installed) {
-        usb_serial_jtag_write_bytes(frame, idx, pdMS_TO_TICKS(100));
-    }
+    /* NOTE: deliberately NOT mirrored to USB-JTAG. Raw binary can't share the
+       log console — the console VFS write serializes on an internal lock this
+       layer can't reach, so a direct usb_serial_jtag_write_bytes() interleaves
+       mid-line and tears log output on the PC monitor. The frame is already
+       visible as text via the "TX action=..." line and the hex dump above. */
     return true;
 }
 
@@ -576,7 +577,9 @@ static void at_send_task(void *arg)
             }
         }
     }
-    vTaskDelete(NULL);
+    /* Stack lives in PSRAM (tx_spec.caps = MALLOC_CAP_SPIRAM), so self-deletion
+       must free it via the WithCaps variant or the external stack block leaks. */
+    vTaskDeleteWithCaps(NULL);
 }
 
 static bool transceiver_send(const at_uart_cmd_t *cmd)
@@ -746,9 +749,12 @@ esp_err_t drv_at_uart_init(const drv_at_uart_config_t *config)
         .name = "at_rx", .fn = at_recv_task, .stack_bytes = APP_TASK_STACK_AT_RX,
         .priority = APP_TASK_PRIO_AT_RX, .core_id = APP_TASK_CORE_ANY, .caps = 0,
     };
+    /* at_tx stack in PSRAM: it only marshals commands off tx_queue and blocks on
+       notifications — no ISR-context or DMA use — so an external-memory stack is
+       safe and reclaims ~6K internal SRAM (matches the legacy layout). */
     app_task_spec_t tx_spec = {
         .name = "at_tx", .fn = at_send_task, .stack_bytes = APP_TASK_STACK_AT_TX,
-        .priority = APP_TASK_PRIO_AT_TX, .core_id = APP_TASK_CORE_ANY, .caps = 0,
+        .priority = APP_TASK_PRIO_AT_TX, .core_id = APP_TASK_CORE_ANY, .caps = MALLOC_CAP_SPIRAM,
     };
     if (app_task_create(&rx_spec, NULL, NULL) != ESP_OK ||
         app_task_create(&tx_spec, NULL, &s_g.send_task) != ESP_OK) {
@@ -764,8 +770,17 @@ esp_err_t drv_at_uart_init(const drv_at_uart_config_t *config)
     usb_serial_jtag_driver_config_t usj_cfg = USB_SERIAL_JTAG_DRIVER_CONFIG_DEFAULT();
     usj_cfg.rx_buffer_size = AT_USJ_RX_BUF_SIZE;
     if (usb_serial_jtag_driver_install(&usj_cfg) == ESP_OK) {
+        /* Route the console's USB-JTAG *output* through the same driver too.
+           By default the secondary console writes via the no-driver ll path
+           (busy-wait direct to the TX FIFO). With the driver now installed for
+           RX, that direct path races the driver's interrupt on the shared TX
+           FIFO/flush and tears log lines (the PC monitor then sees stray
+           fragments like a lone "92"). Switching the VFS to the driver makes
+           TX interrupt-driven and serialized on the driver's own lock — one
+           coherent path for both read and write. */
+        usb_serial_jtag_vfs_use_driver();
         app_task_spec_t usj_spec = {
-            .name = "at_usj", .fn = at_usj_recv_task, .stack_bytes = APP_TASK_STACK_AT_RX,
+            .name = "at_usj", .fn = at_usj_recv_task, .stack_bytes = APP_TASK_STACK_AT_USJ,
             .priority = APP_TASK_PRIO_AT_RX, .core_id = APP_TASK_CORE_ANY, .caps = 0,
         };
         if (app_task_create(&usj_spec, NULL, NULL) == ESP_OK) {
