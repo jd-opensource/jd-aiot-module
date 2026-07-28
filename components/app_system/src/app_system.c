@@ -46,16 +46,16 @@ static void sys_set_state(app_system_ctx_t *c, app_sys_state_t next)
     }
 }
 
-static void on_info_check(int event_id, void *ctx)
+static void on_info_check(const app_event_t *evt, void *ctx)
 {
-    (void)event_id;
+    (void)evt;
     (void)ctx;
     joyinside_log_info(TAG, "Info check: dispatched (svc_dev_info decides the branch)");
 }
 
-static void on_wifi_connect_start(int event_id, void *ctx)
+static void on_wifi_connect_start(const app_event_t *evt, void *ctx)
 {
-    (void)event_id;
+    (void)evt;
     app_system_ctx_t *c = (app_system_ctx_t *)ctx;
     sys_set_state(c, APP_SYS_CONFIGED_NOT_WIFI);
     /* "wifi_connecting" prompt only after a fresh BLE provisioning round
@@ -67,9 +67,9 @@ static void on_wifi_connect_start(int event_id, void *ctx)
     }
 }
 
-static void on_ble_start(int event_id, void *ctx)
+static void on_ble_start(const app_event_t *evt, void *ctx)
 {
-    (void)event_id;
+    (void)evt;
     app_system_ctx_t *c = (app_system_ctx_t *)ctx;
     joyinside_log_info(TAG, "BLE start: entering provisioning (not yet implemented)");
     /* Arm the one-shot net-connect-success prompt: plays on the first NET_READY
@@ -78,9 +78,9 @@ static void on_ble_start(int event_id, void *ctx)
     sys_set_state(c, APP_SYS_NOT_CONFIG);
 }
 
-static void on_net_ready(int event_id, void *ctx)
+static void on_net_ready(const app_event_t *evt, void *ctx)
 {
-    (void)event_id;
+    (void)evt;
     app_system_ctx_t *c = (app_system_ctx_t *)ctx;
     joyinside_log_info(TAG, "Net ready: IP acquired");
     sys_set_state(c, APP_SYS_WIFI_READY);
@@ -93,33 +93,33 @@ static void on_net_ready(int event_id, void *ctx)
     app_event_post(APP_EVT_CLOUD_CONNECT);
 }
 
-static void on_cloud_connect(int event_id, void *ctx)
+static void on_cloud_connect(const app_event_t *evt, void *ctx)
 {
-    (void)event_id;
+    (void)evt;
     app_system_ctx_t *c = (app_system_ctx_t *)ctx;
     joyinside_log_info(TAG, "Cloud connect: requested");
     /* Phase 3+: svc_iot_cloud / svc_ai_cloud connect and post *_CONNECTED. */
     sys_set_state(c, APP_SYS_CLOUD_NOT_CONNECTED);
 }
 
-static void on_wakeup(int event_id, void *ctx)
+static void on_wakeup(const app_event_t *evt, void *ctx)
 {
-    (void)event_id;
+    (void)evt;
     (void)ctx;
     joyinside_log_info(TAG, "Wakeup: US673 wake word");
     /* Phase 2+: drive the dialog/prompt path. */
 }
 
-static void on_ai_cloud_connected(int event_id, void *ctx)
+static void on_ai_cloud_connected(const app_event_t *evt, void *ctx)
 {
-    (void)event_id;
+    (void)evt;
     app_system_ctx_t *c = (app_system_ctx_t *)ctx;
     sys_set_state(c, APP_SYS_CLOUD_CONNECTED);
 }
 
-static void on_ai_cloud_down(int event_id, void *ctx)
+static void on_ai_cloud_down(const app_event_t *evt, void *ctx)
 {
-    (void)event_id;
+    (void)evt;
     app_system_ctx_t *c = (app_system_ctx_t *)ctx;
     /* AI cloud dropped or errored: fall back to Wi-Fi-ready, but only from a
        higher (cloud) state — never elevate a lower state (e.g. Wi-Fi already dropped
@@ -130,17 +130,17 @@ static void on_ai_cloud_down(int event_id, void *ctx)
     }
 }
 
-static void on_reboot(int event_id, void *ctx)
+static void on_reboot(const app_event_t *evt, void *ctx)
 {
-    (void)event_id;
+    (void)evt;
     (void)ctx;
     joyinside_log_warn(TAG, "Reboot: restarting");
     esp_restart();
 }
 
-static void on_factory_reset(int event_id, void *ctx)
+static void on_factory_reset(const app_event_t *evt, void *ctx)
 {
-    (void)event_id;
+    (void)evt;
     (void)ctx;
     joyinside_log_warn(TAG, "Factory reset: clearing provisioning and restarting");
     /* Tell the module a reset is happening before we tear anything down (1:1 with

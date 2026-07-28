@@ -42,9 +42,9 @@ done:
     vTaskDelete(NULL);
 }
 
-static void on_cloud_connect(int event_id, void *ctx)
+static void on_cloud_connect(const app_event_t *evt, void *ctx)
 {
-    (void)event_id;
+    (void)evt;
     (void)ctx;
 
     /* APP_EVT_CLOUD_CONNECT is shared: app_system posts it once after NET_READY,

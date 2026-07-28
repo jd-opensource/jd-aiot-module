@@ -27,9 +27,9 @@ static void on_us673_reply_finished(void *ctx)
     app_event_post(APP_EVT_AI_REPLY_FINISHED);
 }
 
-static void on_volume_changed(int event_id, void *ctx)
+static void on_volume_changed(const app_event_t *evt, void *ctx)
 {
-    (void)event_id;
+    (void)evt;
     (void)ctx;
     int vol = AUDIO_VOLUME_DEFAULT;
     dev_info_get(KV_DEV_VOL, (char *)&vol, sizeof(vol));

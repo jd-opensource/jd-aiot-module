@@ -100,9 +100,9 @@ done:
     return status;
 }
 
-static void on_info_check(int event_id, void *ctx)
+static void on_info_check(const app_event_t *evt, void *ctx)
 {
-    (void)event_id;
+    (void)evt;
     (void)ctx;
     dev_info_status_t st = dev_info_check();
     switch (st) {

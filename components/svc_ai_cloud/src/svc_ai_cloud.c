@@ -52,9 +52,9 @@ done:
     vTaskDelete(NULL);
 }
 
-static void on_cloud_connect(int event_id, void *ctx)
+static void on_cloud_connect(const app_event_t *evt, void *ctx)
 {
-    (void)event_id;
+    (void)evt;
     (void)ctx;
 
     /* Debounce. s_connecting covers the pre-start window (spawn .. WS start,
@@ -88,9 +88,9 @@ static void on_cloud_connect(int event_id, void *ctx)
    reference wake_up_process (temp_code/main/main.c). The player-channel resets
    run first (fixed order), then the prompt is chosen by connection/session
    state — so reset_owner always precedes the prompt enqueue. */
-static void on_wakeup(int event_id, void *ctx)
+static void on_wakeup(const app_event_t *evt, void *ctx)
 {
-    (void)event_id;
+    (void)evt;
     (void)ctx;
 
     /* Book barge-in FIRST, before any player reset: ai_book_on_wake snapshots the
@@ -133,9 +133,9 @@ static void on_wakeup(int event_id, void *ctx)
 
 /* AI cloud link came up. Runs on the event-pump task. If a wake started a turn
    while the connect was still in flight (cold connect), send the init now. */
-static void on_ai_cloud_connected(int event_id, void *ctx)
+static void on_ai_cloud_connected(const app_event_t *evt, void *ctx)
 {
-    (void)event_id;
+    (void)evt;
     (void)ctx;
     /* A fresh link must re-handshake: drop any stale ready gate so the uplink
        task cannot push opus between reconnect and the new SERVER_VOICE_CHAT_UPDATED. */
@@ -166,9 +166,9 @@ static void on_chat_timeout(void)
 
 /* A cloud reply finished playing (US673 0x020d). Runs on the event-pump task
    (posted from the driver's on_reply_finished). Round-end processing. */
-static void on_reply_finished(int event_id, void *ctx)
+static void on_reply_finished(const app_event_t *evt, void *ctx)
 {
-    (void)event_id;
+    (void)evt;
     (void)ctx;
 
     /* Refresh the silence window: the reply just played out, so the turn is a

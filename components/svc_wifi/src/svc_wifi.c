@@ -80,9 +80,9 @@ static void on_wifi_event(wifi_manager_event_t evt, void *ctx)
     }
 }
 
-static void on_connect_start(int event_id, void *ctx)
+static void on_connect_start(const app_event_t *evt, void *ctx)
 {
-    (void)event_id;
+    (void)evt;
     (void)ctx;
     /* Guard against a repeat WIFI_CONNECT_START: if we're already mid-association
        or hold an IP, leave the link alone. Mirrors the legacy wifi_connect_start

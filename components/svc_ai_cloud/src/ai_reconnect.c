@@ -66,9 +66,9 @@ static void backoff_schedule(void)
 }
 
 /* Event-pump task. DISCONNECTED and ERROR share the reconnect path. */
-static void on_cloud_down(int event_id, void *ctx)
+static void on_cloud_down(const app_event_t *evt, void *ctx)
 {
-    (void)event_id;
+    (void)evt;
     (void)ctx;
 
     if (s_suppress) {
@@ -85,9 +85,9 @@ static void on_cloud_down(int event_id, void *ctx)
 }
 
 /* Event-pump task. Link is up: reset backoff and drop any pending reschedule. */
-static void on_cloud_connected(int event_id, void *ctx)
+static void on_cloud_connected(const app_event_t *evt, void *ctx)
 {
-    (void)event_id;
+    (void)evt;
     (void)ctx;
 
     backoff_cancel();

@@ -1,5 +1,8 @@
 #include "app_event.h"
 #include "app_err.h"
+#include "app_mem.h"
+
+#include <string.h>
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
@@ -25,7 +28,7 @@ esp_err_t app_event_init(void)
     if (s_queue) {
         return ESP_OK;
     }
-    s_queue = xQueueCreate(APP_EVENT_QUEUE_LEN, sizeof(int));
+    s_queue = xQueueCreate(APP_EVENT_QUEUE_LEN, sizeof(app_event_t));
     if (!s_queue) {
         joyinside_log_err(TAG, "Init failed: could not allocate event queue");
         return ESP_ERR_NO_MEM;
@@ -53,13 +56,37 @@ esp_err_t app_event_subscribe(app_event_id_t id, app_event_handler_t handler, vo
 
 esp_err_t app_event_post(app_event_id_t id)
 {
+    return app_event_post_data(id, NULL, 0);
+}
+
+esp_err_t app_event_post_data(app_event_id_t id, const void *data, size_t len)
+{
     if (id <= APP_EVT_NONE || id >= APP_EVT_MAX) {
         joyinside_log_err(TAG, "Post failed: id %d out of range", (int)id);
         return ESP_ERR_INVALID_ARG;
     }
-    int event = (int)id;
-    if (xQueueSend(s_queue, &event, 0) != pdTRUE) {
+    if (len > APP_EVENT_PAYLOAD_HEAP_MAX || (len > 0 && data == NULL)) {
+        joyinside_log_err(TAG, "Post '%d': bad payload (len=%u, data=%p)",
+                          (int)id, (unsigned)len, data);
+        return ESP_ERR_INVALID_ARG;
+    }
+    /* Payload is always copied (caller keeps ownership): inline for small
+       events, else into a transient PSRAM block this bus frees after dispatch. */
+    app_event_t evt = { .id = id, .len = len, .heap = NULL };
+    if (len > APP_EVENT_PAYLOAD_MAX) {
+        evt.heap = app_mem_alloc_psram(len);
+        if (evt.heap == NULL) {
+            joyinside_log_err(TAG, "Post '%d': OOM for %u-byte payload", (int)id, (unsigned)len);
+            return ESP_ERR_NO_MEM;
+        }
+        memcpy(evt.heap, data, len);
+    } else if (len > 0) {
+        memcpy(evt.data, data, len);
+    }
+
+    if (xQueueSend(s_queue, &evt, 0) != pdTRUE) {
         joyinside_log_warn(TAG, "Post '%d': event queue full, event dropped", (int)id);
+        app_mem_free(evt.heap);   /* NULL-safe; releases the spill block if we made one */
         return ESP_ERR_NO_MEM;
     }
     return ESP_OK;
@@ -67,12 +94,14 @@ esp_err_t app_event_post(app_event_id_t id)
 
 void app_event_run(void)
 {
-    int event = 0;
-    while (xQueueReceive(s_queue, &event, portMAX_DELAY) == pdTRUE) {
+    app_event_t evt;
+    while (xQueueReceive(s_queue, &evt, portMAX_DELAY) == pdTRUE) {
         for (size_t i = 0; i < s_sub_count; i++) {
-            if (s_subs[i].id == (app_event_id_t)event) {
-                s_subs[i].handler(event, s_subs[i].ctx);
+            if (s_subs[i].id == evt.id) {
+                s_subs[i].handler(&evt, s_subs[i].ctx);
             }
         }
+        /* Release the spill block (if any) now every subscriber has run. */
+        app_mem_free(evt.heap);
     }
 }

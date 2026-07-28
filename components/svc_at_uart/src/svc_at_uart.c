@@ -120,17 +120,17 @@ static void on_at_command(uint16_t action_id, const uint8_t *payload, uint16_t l
    Each runs on the event-pump task; raw_send only enqueues, so these stay
    non-blocking as event handlers must. */
 
-static void on_sys_state_changed(int event_id, void *ctx)
+static void on_sys_state_changed(const app_event_t *evt, void *ctx)
 {
-    (void)event_id;
+    (void)evt;
     (void)ctx;
     uint8_t st = (uint8_t)app_system_get_state();
     drv_at_uart_raw_send(AT_CMD_MODEL_STATUS_CHANGE, &st, 1);
 }
 
-static void on_ntp_synced(int event_id, void *ctx)
+static void on_ntp_synced(const app_event_t *evt, void *ctx)
 {
-    (void)event_id;
+    (void)evt;
     (void)ctx;
     time_t now = 0;
     time(&now);
@@ -142,9 +142,9 @@ static void on_ntp_synced(int event_id, void *ctx)
     drv_at_uart_raw_send(AT_CMD_TIME_SYNC, buf, sizeof(buf));
 }
 
-static void on_volume_changed(int event_id, void *ctx)
+static void on_volume_changed(const app_event_t *evt, void *ctx)
 {
-    (void)event_id;
+    (void)evt;
     (void)ctx;
     int vol = AT_VOLUME_DEFAULT;
     dev_info_get(KV_DEV_VOL, (char *)&vol, sizeof(vol));
@@ -152,9 +152,9 @@ static void on_volume_changed(int event_id, void *ctx)
     drv_at_uart_raw_send(AT_CMD_VOL_CHANGE_NOTIFY, &v, 1);
 }
 
-static void on_audio_enable_changed(int event_id, void *ctx)
+static void on_audio_enable_changed(const app_event_t *evt, void *ctx)
 {
-    (void)event_id;
+    (void)evt;
     (void)ctx;
     uint8_t en = drv_us673_get_wake_enable() ? 1 : 0;
     drv_at_uart_raw_send(AT_CMD_AUDIO_ENABLE_NOTIFY, &en, 1);

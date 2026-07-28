@@ -91,9 +91,9 @@ static void on_ble_config(void *usr_data, const char *server_url, const char *ce
     app_event_post(APP_EVT_INFO_CHECK);
 }
 
-static void on_ble_start(int event_id, void *ctx)
+static void on_ble_start(const app_event_t *evt, void *ctx)
 {
-    (void)event_id;
+    (void)evt;
     (void)ctx;
 
     uint8_t mac[6] = {0};
@@ -139,9 +139,9 @@ static void on_ble_start(int event_id, void *ctx)
     nimble_app_start(dev_name, did, mac, pid, model_id);
 }
 
-static void on_ble_stop(int event_id, void *ctx)
+static void on_ble_stop(const app_event_t *evt, void *ctx)
 {
-    (void)event_id;
+    (void)evt;
     (void)ctx;
 
     joyinside_log_info(TAG, "Stop BLE provisioning");

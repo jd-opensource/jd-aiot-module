@@ -1,5 +1,4 @@
 idf_component_register(SRCS "joyinside_kv.c"
-                            "joyinside_event.c"
                             "joyinside_time.c"
                             "joyinside_mutex.c"
                             "joyinside_timer.c"

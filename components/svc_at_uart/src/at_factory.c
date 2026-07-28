@@ -243,19 +243,31 @@ static void handle_passthrough(const uint8_t *payload, uint16_t len)
     }
 }
 
+typedef void (*at_factory_fn_t)(const uint8_t *payload, uint16_t len);
+
+typedef struct {
+    uint16_t        req_id;
+    at_factory_fn_t handler;
+} at_factory_entry_t;
+
+static const at_factory_entry_t s_factory_table[] = {
+    {AT_CMD_FACTORY_TEST_START,       handle_test_start      },
+    {AT_CMD_FACTORY_WRITE_WIFI,       handle_write_wifi      },
+    {AT_CMD_FACTORY_READ_VERSION,     handle_read_version    },
+    {AT_CMD_FACTORY_READ_WIFI_STATUS, handle_read_wifi_status},
+    {AT_CMD_FACTORY_RAPID_TEST,       handle_rapid_test      },
+    {AT_CMD_FACTORY_AUDIO_TEST,       handle_audio_test      },
+    {AT_CMD_FACTORY_PLAY_PROMPT,      handle_play_prompt     },
+    {AT_CMD_US673_PASSTHROUGH,        handle_passthrough     },
+};
+
 void at_factory_dispatch(uint16_t action_id, const uint8_t *payload, uint16_t len)
 {
-    switch (action_id) {
-        case AT_CMD_FACTORY_TEST_START:       handle_test_start(payload, len);       break;
-        case AT_CMD_FACTORY_WRITE_WIFI:       handle_write_wifi(payload, len);       break;
-        case AT_CMD_FACTORY_READ_VERSION:     handle_read_version(payload, len);     break;
-        case AT_CMD_FACTORY_READ_WIFI_STATUS: handle_read_wifi_status(payload, len); break;
-        case AT_CMD_FACTORY_RAPID_TEST:       handle_rapid_test(payload, len);       break;
-        case AT_CMD_FACTORY_AUDIO_TEST:       handle_audio_test(payload, len);       break;
-        case AT_CMD_FACTORY_PLAY_PROMPT:      handle_play_prompt(payload, len);      break;
-        case AT_CMD_US673_PASSTHROUGH:        handle_passthrough(payload, len);      break;
-        default:
-            joyinside_log_warn(TAG, "Unhandled factory cmd 0x%04X (len=%u)", action_id, (unsigned)len);
-            break;
+    for (size_t i = 0; i < sizeof(s_factory_table) / sizeof(s_factory_table[0]); i++) {
+        if (s_factory_table[i].req_id == action_id) {
+            s_factory_table[i].handler(payload, len);
+            return;
+        }
     }
+    joyinside_log_warn(TAG, "Unhandled factory cmd 0x%04X (len=%u)", action_id, (unsigned)len);
 }
