@@ -698,7 +698,7 @@ void drv_at_uart_set_raw_passthrough(drv_at_uart_raw_active_cb_t active, drv_at_
 void drv_at_uart_usj_write_raw(const uint8_t *data, int len)
 {
     if (s_g.usj_installed && data && len > 0) {
-        usb_serial_jtag_write_bytes(data, len, pdMS_TO_TICKS(100));
+        write(STDOUT_FILENO, data, len);
     }
 }
 
