@@ -271,6 +271,7 @@ class SerialMonitor(tk.Tk):
 
         self.level_vars = {lv: tk.BooleanVar(value=(lv != "V")) for lv in LEVELS}
         self.autoscroll_var = tk.BooleanVar(value=True)
+        self.wrap_var = tk.BooleanVar(value=True)   # 自动换行: 长行折行显示, 免拖横条
         self.reset_on_connect_var = tk.BooleanVar(value=False)  # 默认连接不复位
         self.search_var = tk.StringVar(value="")
         self.only_match_var = tk.BooleanVar(value=False)  # 搜索是否只显示匹配行(旧行为)
@@ -415,6 +416,11 @@ class SerialMonitor(tk.Tk):
                        fg=FG_COLOR, bg=PANEL_BG, activebackground=PANEL_BG,
                        activeforeground=FG_COLOR, selectcolor=BTN_BG,
                        highlightthickness=0, bd=0).pack(side=tk.LEFT, padx=(10, 0))
+        tk.Checkbutton(lv_frame, text="自动换行", variable=self.wrap_var,
+                       command=self._apply_wrap,
+                       fg=FG_COLOR, bg=PANEL_BG, activebackground=PANEL_BG,
+                       activeforeground=FG_COLOR, selectcolor=BTN_BG,
+                       highlightthickness=0, bd=0).pack(side=tk.LEFT, padx=(4, 0))
         self.pause_btn = mkbtn(lv_frame, "暂停", self._toggle_pause)
         self.pause_btn.pack(side=tk.LEFT, padx=2)
         mkbtn(lv_frame, "清屏", self._clear_view).pack(side=tk.LEFT)
@@ -433,9 +439,10 @@ class SerialMonitor(tk.Tk):
 
         log_frame = tk.Frame(paned, bg=BG_COLOR)
         # 自建 Text + 竖/横两条滚动条 (ScrolledText 只有竖条, 无法横向滚动看长行)
-        self.text = tk.Text(log_frame, wrap=tk.NONE, font=("Consolas", 11),
-                            bg=BG_COLOR, fg=FG_COLOR, insertbackground=FG_COLOR,
-                            relief=tk.FLAT, bd=0)
+        # wrap 默认开: 长行折行显示免拖横条; 关闭则恢复横向滚动看完整行结构。
+        self.text = tk.Text(log_frame, wrap=tk.WORD if self.wrap_var.get() else tk.NONE,
+                            font=("Consolas", 11), bg=BG_COLOR, fg=FG_COLOR,
+                            insertbackground=FG_COLOR, relief=tk.FLAT, bd=0)
         vsb = ttk.Scrollbar(log_frame, orient=tk.VERTICAL, command=self.text.yview)
         hsb = ttk.Scrollbar(log_frame, orient=tk.HORIZONTAL, command=self.text.xview)
         self.text.configure(yscrollcommand=vsb.set, xscrollcommand=hsb.set)
@@ -1006,6 +1013,11 @@ class SerialMonitor(tk.Tk):
         self.hl_legend.config(text="高亮 " + "  ".join(parts))
 
     # ---------------------------------------------------------------- 按钮
+    def _apply_wrap(self):
+        """切换长行折行/不折行。wrap=NONE 时长行只走横滚(看完整行结构), wrap=WORD 折行免拖横条。
+        Text 的 wrap 配置改动后, 已有内容会自动按新模式重排, 无需重渲染。"""
+        self.text.configure(wrap=tk.WORD if self.wrap_var.get() else tk.NONE)
+
     def _toggle_pause(self):
         self.paused = not self.paused
         self.pause_btn.config(text="继续" if self.paused else "暂停")
