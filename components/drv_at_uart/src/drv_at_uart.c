@@ -165,6 +165,8 @@ static bool at_send_frame(const at_uart_cmd_t *cmd)
     }
     uint8_t checksum = at_checksum(frame, idx);
     frame[idx++] = checksum;
+    joyinside_log_info(TAG, "TX action=0x%04X len=%d frame=%d", cmd->action_id, cmd->payload_len, idx);
+    joyinside_log_printf_hex(JOYINSIDE_LOG_LEVEL_INFO, frame, idx);
     uart_write_bytes(AT_UART_NUM, frame, idx);
     /* Mirror the reply onto USB-JTAG too, so a single USB cable sees responses
        without a UART1 adapter attached. */
@@ -298,6 +300,9 @@ static void on_frame_received(const uint8_t *data, uint16_t length)
         joyinside_log_err(TAG, "RX drop: checksum expect 0x%02X got 0x%02X", data[8 + payload_len], got);
         return;
     }
+
+    joyinside_log_info(TAG, "RX action=0x%04X len=%d frame=%d", action_id, payload_len, length);
+    joyinside_log_printf_hex(JOYINSIDE_LOG_LEVEL_INFO, data, length);
 
     const uint8_t *payload = (payload_len > 0) ? &data[8] : NULL;
     at_uart_cmd_t rsp_cmd = {0};
