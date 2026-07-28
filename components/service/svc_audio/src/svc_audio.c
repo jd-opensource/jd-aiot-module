@@ -94,6 +94,21 @@ static esp_err_t svc_audio_init(void *ctx)
     return ESP_OK;
 }
 
+static esp_err_t svc_audio_start(void *ctx)
+{
+    (void)ctx;
+    /* Re-apply the persisted volume on boot. The KV value is the volume SoT
+       (the US673 driver never reads KV, so cias_config_after_ready can't restore
+       it), and svc_dev_info write persists it — but nothing pushes it back after
+       a restart, so US673 would run at its own default. Posting VOLUME_CHANGED
+       replays the normal path: svc_audio -> drv_us673_set_volume (apply) and
+       svc_at_uart -> AT_CMD_VOL_CHANGE_NOTIFY (report to the MCU host). Done in
+       start (not init) so every subscriber is already subscribed and US673 is
+       ready — start_all runs only after all services' init_all completes. */
+    app_event_post(APP_EVT_VOLUME_CHANGED);
+    return ESP_OK;
+}
+
 static esp_err_t svc_audio_deinit(void *ctx)
 {
     (void)ctx;
@@ -104,7 +119,7 @@ static esp_err_t svc_audio_deinit(void *ctx)
 static const app_service_t s_service = {
     .name = "svc_audio",
     .init = svc_audio_init,
-    .start = NULL,
+    .start = svc_audio_start,
     .stop = NULL,
     .deinit = svc_audio_deinit,
     .ctx = NULL,
