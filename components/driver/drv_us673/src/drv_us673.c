@@ -1132,7 +1132,11 @@ static void play_on_data_get(void)
     xSemaphoreTake(s_g.play_mutex, portMAX_DELAY);
     s_g.cloud.parked_get = true;
     xSemaphoreGive(s_g.prompt_get_sem);
-    if (s_g.play == PLAY_IDLE) {
+    /* Factory audio (1kHz/silence/loopback) deliberately runs in PLAY_IDLE — the
+       GET is served on the spot by play_serve_get_locked's factory branch, so a
+       GET-in-IDLE there is expected, not a parked-but-no-source condition. Only
+       warn when there is genuinely no producer behind the channel. */
+    if (s_g.play == PLAY_IDLE && !s_g.factory_tone) {
         joyinside_log_warn(TAG, "RX GET landed in IDLE (parked, not dropped)");
     }
     play_serve_get_locked();
