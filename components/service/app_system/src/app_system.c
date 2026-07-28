@@ -22,6 +22,11 @@
 typedef struct {
     app_sys_state_t state;
     bool            first_boot;
+    /* DI seam: registered by svc_ai_cloud so factory reset can synchronously
+       tear down the cloud/audiobook producers before the reset prompt takes the
+       US673 play channel (prevents the 0x020d storm from a still-alive book
+       download colliding with the prompt). NULL until svc_ai_cloud wires it. */
+    void           (*reset_teardown)(void);
 } app_system_ctx_t;
 
 static const char *TAG = "app_system";
@@ -147,6 +152,16 @@ static void on_factory_reset(const app_event_t *evt, void *ctx)
        the reference system_reset ordering: notify -> clear KV -> prompt -> reboot).
        Fire-and-forget raw frame; safe even if no MCU is attached. */
     (void)drv_at_uart_raw_send(AT_CMD_RESET_NOTIFY_REQ, NULL, 0);
+    /* Synchronously stop the cloud/audiobook producers BEFORE the reset prompt
+       takes the US673 play channel. Without this the still-alive ai_book download
+       keeps writing MP3 into the shared ring and collides with reset.mp3 over the
+       play channel -> US673 0x020d storm during the restart window. The event bus
+       is async and this handler blocks until esp_restart(), so a reset-event
+       subscriber would never be reached — hence the synchronous DI seam
+       (app_system_set_reset_teardown), wired by svc_ai_cloud. No-op if unset. */
+    if (s_sys.reset_teardown) {
+        s_sys.reset_teardown();
+    }
     /* Drop the provisioning identity so the next boot re-enters config mode
        (svc_dev_info's info-check finds no SSID -> posts BLE_START). Mirrors the
        legacy system_reset key set, including the device-timer table. */
@@ -200,4 +215,9 @@ const app_service_t *app_system_service(void)
 app_sys_state_t app_system_get_state(void)
 {
     return s_sys.state;
+}
+
+void app_system_set_reset_teardown(void (*teardown)(void))
+{
+    s_sys.reset_teardown = teardown;
 }

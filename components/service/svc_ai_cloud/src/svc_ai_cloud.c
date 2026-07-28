@@ -178,6 +178,32 @@ static void on_reply_finished(const app_event_t *evt, void *ctx)
     ai_chat_timer_tick();
 }
 
+/* Factory-reset teardown (DI seam, called synchronously from app_system's
+   on_factory_reset). Hard-stops the cloud producers so they stop driving the
+   US673 play channel before reset.mp3 takes it: cancel the audiobook download,
+   inhibit auto-reconnect, and close the WebSocket. Without this the still-alive
+   ai_book download keeps writing MP3 into the shared ring and collides with
+   reset.mp3 over the play channel -> US673 0x020d storm during the restart
+   window (same collision ai_dialogue_end_session's comment warns of).
+
+   Deliberately NOT ai_dialogue_end_session(): that is the graceful end-of-turn
+   funnel — it also sends EXIT_WAKE_UP to US673 and WRITE_DIALOGUE_STATUS(OVER)
+   to the module, which are pointless courtesies right before esp_restart() and
+   whose CIAS TX would race the reset.mp3 prompt's START handshake on the
+   half-duplex US673 TX queue. The US673 play channel itself is left for the
+   prompt task to take (it interrupts TTS + clears the ring + cuts PLAY_PROMPT
+   in its own handshake), so no play_reset here either — that avoids a stale-
+   round WARN when no cloud round owns the channel. Runs on the event-pump task;
+   the brief blocking ws close (5 ms) is fine since the device is about to
+   restart anyway. */
+static void on_reset_teardown(void)
+{
+    ai_book_stop();               /* cancel download: book_task aborts on next chunk */
+    ai_reconnect_suppress(true);  /* deliberate close: don't auto-reconnect */
+    (void)ai_ws_client_disconnect();
+    joyinside_log_info(TAG, "AI cloud torn down for factory reset");
+}
+
 static esp_err_t svc_ai_cloud_init(void *ctx)
 {
     esp_err_t err = app_event_subscribe(APP_EVT_CLOUD_CONNECT, on_cloud_connect, ctx);
@@ -232,6 +258,11 @@ static esp_err_t svc_ai_cloud_init(void *ctx)
        040b/040E) here: they act on the dialog session state this service owns. */
     ai_dialogue_init();   /* restore persisted TTS/ASR subtitle-forward gate before frames can arrive */
     svc_at_uart_set_dialogue_handler(ai_dialogue_on_at_frame, NULL);
+
+    /* Wire the factory-reset teardown DI seam: app_system calls this synchronously
+       from its reset handler so the cloud/audiobook producers stop before the
+       reset prompt takes the US673 play channel (prevents the 0x020d storm). */
+    app_system_set_reset_teardown(on_reset_teardown);
 
     joyinside_log_info(TAG, "Init 'svc_ai_cloud': auth + WebSocket + session/uplink/timer/reconnect wired");
     return ESP_OK;

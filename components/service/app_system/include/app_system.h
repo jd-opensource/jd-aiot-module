@@ -41,6 +41,27 @@ const app_service_t *app_system_service(void);
  */
 app_sys_state_t app_system_get_state(void);
 
+/**
+ * @brief  Register the pre-reset teardown hook (DI seam)
+ *
+ * @note   Factory reset must stop the cloud/audiobook producers BEFORE the
+ *         reset.mp3 prompt takes the US673 play channel, or the still-alive
+ *         book download keeps writing MP3 into the shared ring and collides
+ *         with the prompt over the play channel (US673 0x020d storm). The
+ *         event bus is async/serial on one dispatch task, and app_system's
+ *         own reset handler runs first and blocks until esp_restart(), so a
+ *         reset-event subscriber in svc_ai_cloud would never be reached —
+ *         hence this synchronous DI seam instead (same pattern as
+ *         set_dialogue_handler / set_factory_ops). The owner (svc_ai_cloud)
+ *         registers a teardown that stops the book, ends the session, and
+ *         disconnects the WebSocket. Safe to call with NULL (no-op) if no
+ *         cloud service is wired.
+ *
+ * @param[in]  teardown  Function called synchronously from the reset handler
+ *                       before the reset prompt plays; NULL clears any prior hook
+ */
+void app_system_set_reset_teardown(void (*teardown)(void));
+
 #ifdef __cplusplus
 }
 #endif
