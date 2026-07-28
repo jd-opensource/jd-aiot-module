@@ -8,8 +8,9 @@
  * starve every other soft timer). The worker owns the reschedule state and runs
  * the injected teardown: if US673 is still draining a reply it reschedules and
  * waits (lesson #4: do not cut the tail audio), bounded so a stuck/dead session
- * self-terminates instead of being kept alive forever; otherwise it ends the
- * session via on_timeout.
+ * self-terminates instead of being kept alive forever (an audiobook is exempt: it
+ * plays for minutes and self-watchdogs, so the session must not force-end mid-book);
+ * otherwise it ends the session via on_timeout.
  */
 
 #include "ai_chat_timer.h"
@@ -80,7 +81,19 @@ static void chat_timer_worker(void *arg)
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
 
         if (drv_us673_is_playing()) {
-            if (++s_drain_waits > AI_CHAT_MAX_DRAIN_WAITS) {
+            if (drv_us673_is_book()) {
+                /* An audiobook is playing, not a draining cloud reply. A book runs
+                   for minutes and owns its own stall/abort watchdog, so it must NOT
+                   count toward the drain force-end cap — otherwise the ~30s cap tears
+                   the session down mid-book and end_session() stops playback. The
+                   reference had no cap: chat_timeout rescheduled indefinitely while
+                   any playback was active (temp_code main.c chat_timeout ->
+                   cias_play_is_active() reset-and-return). Mirror that here for the
+                   book case: reschedule without growing s_drain_waits. The session
+                   still ends once the book finishes (is_playing false) or a wake /
+                   cloud-stop / module-stop intervenes. */
+                rearm(AI_CHAT_DRAIN_RECHECK_MS);
+            } else if (++s_drain_waits > AI_CHAT_MAX_DRAIN_WAITS) {
                 joyinside_log_warn(TAG, "reply not draining after %d rechecks; force-ending session",
                          AI_CHAT_MAX_DRAIN_WAITS);
                 end_session();
