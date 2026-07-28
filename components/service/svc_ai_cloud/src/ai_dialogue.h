@@ -67,6 +67,11 @@ void ai_dialogue_end_session(bool send_interrupt);
 void ai_dialogue_set_tts_forward(bool enable);
 
 /**
+ * @brief  Restore the persisted TTS-forward gate from NVS (call once at startup)
+ */
+void ai_dialogue_init(void);
+
+/**
  * @brief  Forward one TTS sentence to the module screen (TTS_SENTENCE 0x0408)
  *
  * @note   No-op unless subtitle forwarding is enabled. Long text is split into

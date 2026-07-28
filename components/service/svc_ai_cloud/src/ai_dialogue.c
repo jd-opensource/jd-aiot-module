@@ -20,6 +20,7 @@
 #include "ai_outbound.h"
 #include "ai_session.h"
 #include "ai_chat_timer.h"
+#include "svc_dev_info.h"
 
 static const char *TAG = "ai_dialogue";
 
@@ -92,6 +93,21 @@ void ai_dialogue_end_session(bool send_interrupt)
 void ai_dialogue_set_tts_forward(bool enable)
 {
     s_tts_forward = enable;
+    /* Persist so the gate survives reboot (reference: audio_tts_enable() ->
+       set_info_by_key(tts_e)). 1-byte uint8, matching the legacy on-flash format
+       so existing units keep their setting across an OTA. */
+    uint8_t v = enable ? 1 : 0;
+    dev_info_set(KV_AUDIO_TTS_ENABLE, &v, sizeof(v));
+}
+
+void ai_dialogue_init(void)
+{
+    /* Restore the persisted gate (reference: boot-time get_info_by_key(tts_e)).
+       Absent key leaves s_tts_forward at its default (off). */
+    uint8_t v = 0;
+    if (dev_info_get(KV_AUDIO_TTS_ENABLE, (char *)&v, sizeof(v)) == ESP_OK) {
+        s_tts_forward = v ? true : false;
+    }
 }
 
 static void subtitle_send(uint16_t cmd, const char *text, int len)

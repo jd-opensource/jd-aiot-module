@@ -230,6 +230,7 @@ static esp_err_t svc_ai_cloud_init(void *ctx)
 
     /* Route the inbound dialogue/audio-linkage commands (0x0405/0406/0409/040a/
        040b/040E) here: they act on the dialog session state this service owns. */
+    ai_dialogue_init();   /* restore persisted TTS/ASR subtitle-forward gate before frames can arrive */
     svc_at_uart_set_dialogue_handler(ai_dialogue_on_at_frame, NULL);
 
     joyinside_log_info(TAG, "Init 'svc_ai_cloud': auth + WebSocket + session/uplink/timer/reconnect wired");

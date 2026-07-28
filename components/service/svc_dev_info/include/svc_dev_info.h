@@ -35,6 +35,7 @@ extern "C" {
 #define KV_ACCESS_POINT_URL     "access_url"    /* xiot access point base url */
 #define KV_MCU_OTA_PARAMS       "fw_ota"        /* xiot_ota_param_t blob for the external-host XMODEM OTA */
 #define KV_TIMER_CONFIG         "timer_blob"    /* device-timer table blob (cleared on factory reset) */
+#define KV_AUDIO_TTS_ENABLE     "tts_e"         /* 1-byte uint8 TTS-forward gate; legacy on-flash key, survives OTA */
 
 /**
  * @brief  Provisioning check result
