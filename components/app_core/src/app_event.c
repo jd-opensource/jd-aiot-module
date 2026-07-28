@@ -6,7 +6,7 @@
 
 #include "joyinside_log.h"
 
-#define APP_EVENT_QUEUE_LEN  16
+#define APP_EVENT_QUEUE_LEN  32
 #define APP_EVENT_MAX_SUBS   32
 
 typedef struct {
