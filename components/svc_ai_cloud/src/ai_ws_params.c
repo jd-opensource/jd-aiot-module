@@ -5,7 +5,7 @@
 #include <string.h>
 #include <strings.h>
 
-#include "esp_log.h"
+#include "joyinside_log.h"
 
 #include "joyinside_time.h"
 #include "ai_crypto.h"
@@ -19,11 +19,11 @@ char *ai_ws_generate_auth_params(const char *access_key_id, const char *access_k
                                  const char *botid, const char *version, char access_sign[33])
 {
     if (!version || !access_key_id || !access_key_secret || !botid) {
-        ESP_LOGE(TAG, "Auth params: NULL argument");
+        joyinside_log_err(TAG, "Auth params: NULL argument");
         return NULL;
     }
     if (strcasecmp(version, "V2") != 0) {
-        ESP_LOGE(TAG, "Auth params: unsupported version '%s' (only V2)", version);
+        joyinside_log_err(TAG, "Auth params: unsupported version '%s' (only V2)", version);
         return NULL;
     }
 
@@ -31,7 +31,7 @@ char *ai_ws_generate_auth_params(const char *access_key_id, const char *access_k
 
     char nonce[WS_NONCE_LEN + 1] = {0};
     if (joyinside_random_string(nonce, sizeof(nonce) - 1) != 0) {
-        ESP_LOGE(TAG, "Auth params: nonce generation failed");
+        joyinside_log_err(TAG, "Auth params: nonce generation failed");
         return NULL;
     }
 
@@ -41,14 +41,14 @@ char *ai_ws_generate_auth_params(const char *access_key_id, const char *access_k
     char signature[33] = {0};
     if (ai_crypto_signature((char *)access_key_id, (char *)access_key_secret, nonce,
                             timestamp_str, (char *)botid, signature) != 0) {
-        ESP_LOGE(TAG, "Auth params: signature failed");
+        joyinside_log_err(TAG, "Auth params: signature failed");
         return NULL;
     }
     strncpy(access_sign, signature, strlen(signature));
 
     char request_id[UUID_STRING_LEN + 1] = {0};
     if (uuid_generate(request_id) != 0) {
-        ESP_LOGE(TAG, "Auth params: requestId generation failed");
+        joyinside_log_err(TAG, "Auth params: requestId generation failed");
         return NULL;
     }
 
@@ -70,7 +70,7 @@ char *ai_ws_generate_auth_params(const char *access_key_id, const char *access_k
 
     params = (char *)malloc(params_len);
     if (!params) {
-        ESP_LOGE(TAG, "Auth params: OOM");
+        joyinside_log_err(TAG, "Auth params: OOM");
         return NULL;
     }
     memset(params, 0x00, params_len);

@@ -6,7 +6,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
-#include "esp_log.h"
+#include "joyinside_log.h"
 #include "esp_heap_caps.h"
 #include "esp_crt_bundle.h"
 #include "esp_websocket_client.h"
@@ -42,7 +42,7 @@ static void ws_event_handler(void *args, esp_event_base_t base, int32_t event_id
 
     switch (event_id) {
     case WEBSOCKET_EVENT_CONNECTED:
-        ESP_LOGI(TAG, "WebSocket connected");
+        joyinside_log_info(TAG, "WebSocket connected");
         app_event_post(APP_EVT_AI_CLOUD_CONNECTED);
         break;
     case WEBSOCKET_EVENT_DATA:
@@ -51,13 +51,13 @@ static void ws_event_handler(void *args, esp_event_base_t base, int32_t event_id
         break;
     case WEBSOCKET_EVENT_ERROR:
         s_active = false;
-        ESP_LOGE(TAG, "WebSocket error: esp_tls=%d mbedtls=%d cert_flags=0x%x",
+        joyinside_log_err(TAG, "WebSocket error: esp_tls=%d mbedtls=%d cert_flags=0x%x",
                  data->error_handle.esp_tls_last_esp_err,
                  data->error_handle.esp_tls_stack_err,
                  data->error_handle.esp_tls_cert_verify_flags);
         /* Heap watermark at the failure edge: separates TLS/protocol faults from
            internal-heap exhaustion/fragmentation (lessons #5/#7). */
-        ESP_LOGE(TAG, "Heap at WS error: int free=%u min=%u largest=%u",
+        joyinside_log_err(TAG, "Heap at WS error: int free=%u min=%u largest=%u",
                  (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
                  (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
                  (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
@@ -69,7 +69,7 @@ static void ws_event_handler(void *args, esp_event_base_t base, int32_t event_id
     case WEBSOCKET_EVENT_CLOSED:
     case WEBSOCKET_EVENT_FINISH:
         s_active = false;
-        ESP_LOGI(TAG, "WebSocket down (event=%d)", (int)event_id);
+        joyinside_log_info(TAG, "WebSocket down (event=%d)", (int)event_id);
         app_event_post(APP_EVT_AI_CLOUD_DISCONNECTED);
         break;
     default:
@@ -97,12 +97,12 @@ static esp_err_t ws_client_lazy_init(void)
 
     s_client = esp_websocket_client_init(&ws_cfg);
     if (!s_client) {
-        ESP_LOGE(TAG, "WebSocket client init failed");
+        joyinside_log_err(TAG, "WebSocket client init failed");
         return ESP_FAIL;
     }
 
     if (esp_websocket_register_events(s_client, WEBSOCKET_EVENT_ANY, ws_event_handler, NULL) != ESP_OK) {
-        ESP_LOGE(TAG, "WebSocket event registration failed");
+        joyinside_log_err(TAG, "WebSocket event registration failed");
         esp_websocket_client_destroy(s_client);
         s_client = NULL;
         return ESP_FAIL;
@@ -119,21 +119,21 @@ static char *build_signed_uri(void)
         dev_info_get(KV_JOYINSIDE_AK_SECRET, ak_secret, sizeof(ak_secret)) != ESP_OK ||
         dev_info_get(KV_JOYINSIDE_BOTID, botid, sizeof(botid)) != ESP_OK ||
         ak_id[0] == '\0' || ak_secret[0] == '\0' || botid[0] == '\0') {
-        ESP_LOGE(TAG, "Missing WS credentials (accessKey/botid)");
+        joyinside_log_err(TAG, "Missing WS credentials (accessKey/botid)");
         return NULL;
     }
 
     char access_sign[33] = {0};
     char *params = ai_ws_generate_auth_params(ak_id, ak_secret, botid, AI_WS_VERSION, access_sign);
     if (!params) {
-        ESP_LOGE(TAG, "WS auth params generation failed");
+        joyinside_log_err(TAG, "WS auth params generation failed");
         return NULL;
     }
 
     size_t uri_len = strlen(AI_WS_BASE_URI) + strlen(params) + 1;
     char *uri = (char *)malloc(uri_len);
     if (!uri) {
-        ESP_LOGE(TAG, "OOM building WS URI");
+        joyinside_log_err(TAG, "OOM building WS URI");
         free(params);
         return NULL;
     }
@@ -148,7 +148,7 @@ esp_err_t ai_ws_client_connect(void)
         return ESP_FAIL;
     }
     if (esp_websocket_client_is_connected(s_client)) {
-        ESP_LOGW(TAG, "WebSocket already connected");
+        joyinside_log_warn(TAG, "WebSocket already connected");
         s_active = true;
         return ESP_OK;
     }
@@ -161,25 +161,25 @@ esp_err_t ai_ws_client_connect(void)
     esp_err_t err = esp_websocket_client_set_uri(s_client, uri);
     free(uri);
     if (err != ESP_OK) {
-        ESP_LOGE(TAG, "WebSocket set_uri failed: %s", esp_err_to_name(err));
+        joyinside_log_err(TAG, "WebSocket set_uri failed: %s", esp_err_to_name(err));
         return err;
     }
 
     err = esp_websocket_client_start(s_client);
     if (err != ESP_OK) {
-        ESP_LOGE(TAG, "WebSocket start failed: %s", esp_err_to_name(err));
+        joyinside_log_err(TAG, "WebSocket start failed: %s", esp_err_to_name(err));
         return err;
     }
 
     s_active = true;
-    ESP_LOGI(TAG, "WebSocket connecting to %s", AI_WS_BASE_URI);
+    joyinside_log_info(TAG, "WebSocket connecting to %s", AI_WS_BASE_URI);
     return ESP_OK;
 }
 
 esp_err_t ai_ws_client_disconnect(void)
 {
     if (!s_client) {
-        ESP_LOGW(TAG, "WebSocket disconnect: no client");
+        joyinside_log_warn(TAG, "WebSocket disconnect: no client");
         return ESP_ERR_INVALID_STATE;
     }
     s_active = false;
@@ -216,7 +216,7 @@ esp_err_t ai_ws_client_send_bin(const uint8_t *data, int len)
         sent += r;
     }
     if (sent != len) {
-        ESP_LOGW(TAG, "WS send_bin short write %d/%d, drop", sent, len);
+        joyinside_log_warn(TAG, "WS send_bin short write %d/%d, drop", sent, len);
         return ESP_FAIL;
     }
     return ESP_OK;
@@ -240,7 +240,7 @@ esp_err_t ai_ws_client_send_text(const char *text, int len)
         sent += r;
     }
     if (sent != len) {
-        ESP_LOGW(TAG, "WS send_text short write %d/%d, drop", sent, len);
+        joyinside_log_warn(TAG, "WS send_text short write %d/%d, drop", sent, len);
         return ESP_FAIL;
     }
     return ESP_OK;

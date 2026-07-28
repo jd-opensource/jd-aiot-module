@@ -1,7 +1,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
-#include "esp_log.h"
+#include "joyinside_log.h"
 #include "esp_spiffs.h"
 #include "driver/gpio.h"
 
@@ -33,7 +33,7 @@ static esp_err_t board_power_on(void)
     };
     esp_err_t ret = gpio_config(&io_conf);
     if (ret != ESP_OK) {
-        ESP_LOGE(TAG, "Power on failed: gpio_config returned %s", esp_err_to_name(ret));
+        joyinside_log_err(TAG, "Power on failed: gpio_config returned %s", esp_err_to_name(ret));
         return ret;
     }
     gpio_set_level(BOARD_DCDC_5V_EN_PIN, 1);
@@ -55,7 +55,7 @@ static void flash_mount_init(void)
     };
     esp_err_t ret = esp_vfs_spiffs_register(&voice_conf);
     if (ret != ESP_OK) {
-        ESP_LOGE(TAG, "Failed to mount voice SPIFFS (%s)", esp_err_to_name(ret));
+        joyinside_log_err(TAG, "Failed to mount voice SPIFFS (%s)", esp_err_to_name(ret));
     }
 
     esp_vfs_spiffs_conf_t mcu_conf = {
@@ -66,25 +66,30 @@ static void flash_mount_init(void)
     };
     ret = esp_vfs_spiffs_register(&mcu_conf);
     if (ret != ESP_OK) {
-        ESP_LOGE(TAG, "Failed to mount mcu SPIFFS (%s)", esp_err_to_name(ret));
+        joyinside_log_err(TAG, "Failed to mount mcu SPIFFS (%s)", esp_err_to_name(ret));
         return;
     }
 
     size_t total = 0, used = 0;
     if (esp_spiffs_info(voice_conf.partition_label, &total, &used) == ESP_OK) {
-        ESP_LOGI(TAG, "Partition %s: total=%d used=%d free=%d",
+        joyinside_log_info(TAG, "Partition %s: total=%d used=%d free=%d",
                  voice_conf.partition_label, (int)total, (int)used, (int)(total - used));
     }
     if (esp_spiffs_info(mcu_conf.partition_label, &total, &used) == ESP_OK) {
-        ESP_LOGI(TAG, "Partition %s: total=%d used=%d free=%d",
+        joyinside_log_info(TAG, "Partition %s: total=%d used=%d free=%d",
                  mcu_conf.partition_label, (int)total, (int)used, (int)(total - used));
     }
 }
 
 void app_main(void)
 {
+    /* 日志级别: INFO 起(V/D 仍关)。之前收尾阶段临时压到 ERROR 曾导致 cias_log_frame 等
+       INFO 日志被过滤看不到, 现恢复。要静默某一路可用 joyinside_log_set_level_tag(tag, level)
+       只压该 TAG, 无需再动这里。 */
+    joyinside_log_set_level(JOYINSIDE_LOG_LEVEL_INFO);
+
     ESP_ERROR_CHECK(board_power_on());
-    ESP_LOGI(TAG, "Boot 'joyinside': starting runtime");
+    joyinside_log_info(TAG, "Boot 'joyinside': starting runtime");
 
     ESP_ERROR_CHECK(app_runtime_init());
 

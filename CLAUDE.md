@@ -42,10 +42,11 @@ ESP-IDF **v5.5.4**,target **esp32s3**。优先用 skills:`/build`、`/flash`、`
 
 ## 架构 / 坑 去哪看(懒加载,别预读)
 
-工程的经验/流程文档**不在本仓库**,在独立知识库 `D:\Work\knowledge-base\projects\joyinside-esp32s3-tk\`,以及 `temp_code/CLAUDE.md`(同为指路薄壳):
+**开工纪律**:新窗口/新任务**只读 `HANDOFF.md`** 一份就够了(架构+进度+剩余工作)。知识库文档(overview/lessons/设备初始化流程)是"卡住了才查"的 FAQ,**禁止开工时整份预读**——lessons 按顶部触发表关键词 **grep 只读命中小节**。结构事实走 codegraph,不翻文档。
 
-- **接手较大任务**:扫一眼 `overview.md`(模块地图 + 核心心智模型:初始化分层/单播放器通道所有权/CIAS 协议/4 任务无锁并发),它短。
-- **触碰播放/音频/网络/并发/OTA/低功耗等风险区**:看 `lessons.md` **顶部触发表**,按关键词命中**只读对应小节**,无关的坑不要读。
+工程的经验/流程文档**不在本仓库**,在独立知识库 `D:\Work\knowledge-base\projects\joyinside-esp32s3-tk\`:
+
+- **卡住/排查/进风险区**(播放/音频/网络/并发/OTA/低功耗)时:扫 `lessons.md` **顶部触发表**,按关键词**只读命中小节**,无关的坑不要读。
 - **排查开机/初始化/上云时序**:读 `设备初始化流程.md`。
 - **符号位置/调用关系/签名**:走 codegraph(不在文档里找);**注意 `.codegraph/` 尚未初始化**,需要时先 `codegraph init -i`。
 - **原子 gotcha/因果**:走 memory。

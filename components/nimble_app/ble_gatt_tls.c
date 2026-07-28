@@ -12,6 +12,8 @@
 #include "common.h"
 #include "ble_gatt_tls.h"
 
+static const char *TAG = "ble_gatt";
+
 #define CONTINUE_HANDSHAKE_FAILE_LIMIT_COUNT (5)
 static uint64_t handshake_fail_time[CONTINUE_HANDSHAKE_FAILE_LIMIT_COUNT];
 static uint64_t last_handshake_time;
@@ -65,13 +67,13 @@ static void update_handshake_fail_time(void)
             min_idx = i;
         }
     }
-    joyinside_log_info("min_idx = %d, time = %lld", min_idx, last_handshake_time);
+    joyinside_log_info(TAG, "min_idx = %d, time = %lld", min_idx, last_handshake_time);
     handshake_fail_time[min_idx] = last_handshake_time;
 }
 
 static void handshake_fail_time_reset(void)
 {
-    joyinside_log_info("handshake_fail_time_reset");
+    joyinside_log_info(TAG, "handshake_fail_time_reset");
     for (int i = 0; i < CONTINUE_HANDSHAKE_FAILE_LIMIT_COUNT; i++) {
         handshake_fail_time[i] = 0;
     }
@@ -88,17 +90,17 @@ static bool check_if_can_connect(void)
 
     uint64_t current = esp_timer_get_time();
     if (min != 0 && current - min < CONTINUE_HANDSHAKE_FAILE_LIMIT_COUNT) {
-        joyinside_log_info("can't connect");
+        joyinside_log_info(TAG, "can't connect");
         return false;
     } else {
-        joyinside_log_info("can connect");
+        joyinside_log_info(TAG, "can connect");
         return true;
     }
 }
 
 static int _tls_chr_notify_cb(uint16_t conn_handle, uint16_t attr_handle, struct ble_gatt_access_ctxt *ctxt, void *arg)
 {
-    joyinside_log_warn("assert 0");
+    joyinside_log_warn(TAG, "assert 0");
     return BLE_ATT_ERR_UNLIKELY;
 }
 
@@ -114,7 +116,7 @@ static int _tls_chr_recv_cb(uint16_t conn_handle, uint16_t attr_handle, struct b
 
     int tag = 0;
     while (om) {
-        joyinside_log_info("[%d] om_len=%d", tag++, om->om_len);
+        joyinside_log_info(TAG, "[%d] om_len=%d", tag++, om->om_len);
         jd_gatt_tls_recv(conn_handle, om->om_data, om->om_len);
         om = SLIST_NEXT(om, om_next);
     }
@@ -221,7 +223,7 @@ static void ble_wifi_config(int conn_id, uint8_t *data, size_t len)
 
     if (len > index)
         ssid_len = data[index++];
-    joyinside_log_info("ssid_len:%d,index:%d",ssid_len,index);
+    joyinside_log_info(TAG, "ssid_len:%d,index:%d",ssid_len,index);
     if (len >= index + ssid_len && ssid_len > 0) {
         memmove(data + index - 1, data + index, ssid_len);
         ssid = (char *)(data + index - 1);
@@ -230,7 +232,7 @@ static void ble_wifi_config(int conn_id, uint8_t *data, size_t len)
     }
     if (len > index)
         psk_len = data[index++];
-    joyinside_log_info("psk_len:%d,index:%d",psk_len,index);
+    joyinside_log_info(TAG, "psk_len:%d,index:%d",psk_len,index);
     if (len >= index + psk_len && psk_len > 0) {
         memmove(data + index - 1, data + index, psk_len);
         psk = (char *)(data + index - 1);
@@ -239,7 +241,7 @@ static void ble_wifi_config(int conn_id, uint8_t *data, size_t len)
     }
     if (len > index)
         token_len = data[index++];
-    joyinside_log_info("token_len:%d,index:%d",token_len,index);
+    joyinside_log_info(TAG, "token_len:%d,index:%d",token_len,index);
     if (len >= index + token_len && token_len > 0) {
         memmove(data + index - 1, data + index, token_len);
         token = (char *)(data + index - 1);
@@ -249,7 +251,7 @@ static void ble_wifi_config(int conn_id, uint8_t *data, size_t len)
 
     if (len > index)
         server_len = data[index++];
-    joyinside_log_info("server_len:%d,index:%d",server_len,index);
+    joyinside_log_info(TAG, "server_len:%d,index:%d",server_len,index);
     if (len >= index + server_len && server_len > 0) {
         memmove(data + index - 1, data + index, server_len);
         server = (char *)(data + index - 1);
@@ -259,7 +261,7 @@ static void ble_wifi_config(int conn_id, uint8_t *data, size_t len)
 
     if (len > index)
         timestamp_len = data[index++];
-    joyinside_log_info("timestamp_len:%d,index:%d",timestamp_len,index);
+    joyinside_log_info(TAG, "timestamp_len:%d,index:%d",timestamp_len,index);
     if (len >= index + timestamp_len && timestamp_len > 0) {
         memmove(data + index - 1, data + index, timestamp_len);
         timestamp = (char *)(data + index - 1);
@@ -267,12 +269,12 @@ static void ble_wifi_config(int conn_id, uint8_t *data, size_t len)
         index = index + timestamp_len;
     }
 
-    joyinside_log_info("Setup infomations:");
-    joyinside_log_info("\t ssid: %s\n", ssid?ssid:"NULL");
-    joyinside_log_info("\t psk: %s\n", psk?psk:"NULL");
-    joyinside_log_info("\t token: %s\n", token?token:"NULL");
-    joyinside_log_info("\t server: %s\n", server?server:"NULL");
-    joyinside_log_info("\t timestamp: %s\n", timestamp?timestamp:"NULL");
+    joyinside_log_info(TAG, "Setup infomations:");
+    joyinside_log_info(TAG, "\t ssid: %s", ssid?ssid:"NULL");
+    joyinside_log_info(TAG, "\t psk: %s", psk?psk:"NULL");
+    joyinside_log_info(TAG, "\t token: %s", token?token:"NULL");
+    joyinside_log_info(TAG, "\t server: %s", server?server:"NULL");
+    joyinside_log_info(TAG, "\t timestamp: %s", timestamp?timestamp:"NULL");
 
     ack[0] = 0;         // ack_type
     ack[1] = data[1];   // msg_id
@@ -288,14 +290,14 @@ static void ble_wifi_config(int conn_id, uint8_t *data, size_t len)
 static void app_data_recv(int conn_id, uint8_t *data, size_t len)
 {
     uint8_t cmd = data[0];
-    joyinside_log_info("data(%d)", len);
+    joyinside_log_info(TAG, "data(%d)", len);
     joyinside_log_printf_hex(JOYINSIDE_LOG_LEVEL_DEBUG, data, len);
 
     if (cmd == JD_DEV_MODEL_CMD_WIFI_UPDATE) {
-        joyinside_log_warn("JD_DEV_MODEL_CMD_WIFI_UPDATE");
+        joyinside_log_warn(TAG, "JD_DEV_MODEL_CMD_WIFI_UPDATE");
         
     } else if (cmd == JD_DEV_MODEL_CMD_WIFI_STATUS_GET) {
-        joyinside_log_warn("JD_DEV_MODEL_CMD_WIFI_STATUS_GET");
+        joyinside_log_warn(TAG, "JD_DEV_MODEL_CMD_WIFI_STATUS_GET");
         uint8_t code = JD_DEV_MODEL_CMD_WIFI_STATUS_REPORT;
     } else if (cmd == JD_DEV_MODEL_CMD_WIFI_CONFIGURE) {
         ble_wifi_config(conn_id, data, len);
@@ -359,7 +361,7 @@ int nimble_server_gap_event(struct ble_gap_event *event, void *arg)
     switch (event->type) {
     case BLE_GAP_EVENT_LINK_ESTAB:
         /* 新连接建立或连接尝试失败 */
-        joyinside_log_info("BLE_GAP_EVENT_LINK_ESTAB: %s; status=%d",
+        joyinside_log_info(TAG, "BLE_GAP_EVENT_LINK_ESTAB: %s; status=%d",
                     event->connect.status == 0 ? "Success" : "Failed",
                     event->connect.status);
 
@@ -375,7 +377,7 @@ int nimble_server_gap_event(struct ble_gap_event *event, void *arg)
         }
         return 0;
     case BLE_GAP_EVENT_DISCONNECT:
-        joyinside_log_info("BLE_GAP_EVENT_DISCONNECT; reason=%d", event->disconnect.reason);
+        joyinside_log_info(TAG, "BLE_GAP_EVENT_DISCONNECT; reason=%d", event->disconnect.reason);
         do_disconnect_action();
         /* 重置GATT TLS连接句柄 */
         ble_gatt_tls_reset_connection();
@@ -388,15 +390,15 @@ int nimble_server_gap_event(struct ble_gap_event *event, void *arg)
 
     case BLE_GAP_EVENT_CONN_UPDATE:
         /* 连接参数更新 */
-        joyinside_log_info("BLE_GAP_EVENT_CONN_UPDATE; status=%d", event->conn_update.status);
+        joyinside_log_info(TAG, "BLE_GAP_EVENT_CONN_UPDATE; status=%d", event->conn_update.status);
         return 0;
 
     case BLE_GAP_EVENT_ADV_COMPLETE:
-        joyinside_log_info("BLE_GAP_EVENT_ADV_COMPLETE; reason=%d", event->adv_complete.reason);
+        joyinside_log_info(TAG, "BLE_GAP_EVENT_ADV_COMPLETE; reason=%d", event->adv_complete.reason);
         return 0;
 
     case BLE_GAP_EVENT_SUBSCRIBE:
-        joyinside_log_info("BLE_GAP_EVENT_SUBSCRIBE; conn_handle=%d attr_handle=%d "
+        joyinside_log_info(TAG, "BLE_GAP_EVENT_SUBSCRIBE; conn_handle=%d attr_handle=%d "
                     "reason=%d prevn=%d curn=%d previ=%d curi=%d\n",
                     event->subscribe.conn_handle,
                     event->subscribe.attr_handle,
@@ -408,7 +410,7 @@ int nimble_server_gap_event(struct ble_gap_event *event, void *arg)
         return 0;
 
     case BLE_GAP_EVENT_MTU:
-        joyinside_log_info("BLE_GAP_EVENT_MTU; conn_handle=%d cid=%d mtu=%d\n",
+        joyinside_log_info(TAG, "BLE_GAP_EVENT_MTU; conn_handle=%d cid=%d mtu=%d",
                     event->mtu.conn_handle,
                     event->mtu.channel_id,
                     event->mtu.value);

@@ -2,12 +2,13 @@
 
 #include <stdio.h>
 #include <string.h>
+#include <stdbool.h>
 #include <sys/types.h>
 #include <sys/stat.h>
 #include <fcntl.h>
 #include <unistd.h>
 
-#include "esp_log.h"
+#include "joyinside_log.h"
 #include "mbedtls/md5.h"
 
 #include "http_util.h"
@@ -29,16 +30,16 @@ static int download_recv_cb(void *param, unsigned char *buf, int len, int offset
         return -1;
     }
     if (ctx->file_size != content_length) {
-        ESP_LOGE(TAG, "file size mismatch: expect %d, got %d", ctx->file_size, content_length);
+        joyinside_log_err(TAG, "file size mismatch: expect %d, got %d", ctx->file_size, content_length);
         return -1;
     }
     if (lseek(ctx->file_fd, offset, SEEK_SET) < 0) {
-        ESP_LOGE(TAG, "lseek fail");
+        joyinside_log_err(TAG, "lseek fail");
         return -1;
     }
     ssize_t wr = write(ctx->file_fd, buf, len);
     if (wr != len) {
-        ESP_LOGE(TAG, "write fail: ret=%d want=%d", (int)wr, len);
+        joyinside_log_err(TAG, "write fail: ret=%d want=%d", (int)wr, len);
         return -1;
     }
     if (ctx->md5_initialized) {
@@ -56,20 +57,20 @@ int spiffs_delete_if_exist(const char *file_path)
     }
     if (stat(file_path, &st) == 0) {
         if (unlink(file_path) == 0) {
-            ESP_LOGI(TAG, "Deleted file: %s", file_path);
+            joyinside_log_info(TAG, "Deleted file: %s", file_path);
             return 1;
         }
-        ESP_LOGE(TAG, "Failed to delete file: %s", file_path);
+        joyinside_log_err(TAG, "Failed to delete file: %s", file_path);
         return -1;
     }
-    ESP_LOGI(TAG, "File not exist: %s", file_path);
+    joyinside_log_info(TAG, "File not exist: %s", file_path);
     return 0;
 }
 
 int file_download(const char *url, const char *file_path, int file_size, const char *md5)
 {
     if (url == NULL || file_path == NULL || md5 == NULL) {
-        ESP_LOGE(TAG, "Invalid param");
+        joyinside_log_err(TAG, "Invalid param");
         return -1;
     }
 
@@ -81,7 +82,7 @@ int file_download(const char *url, const char *file_path, int file_size, const c
 
     ctx.file_fd = open(file_path, O_CREAT | O_RDWR | O_TRUNC, S_IRUSR | S_IWUSR);
     if (ctx.file_fd < 0) {
-        ESP_LOGE(TAG, "open file(%s) fail", file_path);
+        joyinside_log_err(TAG, "open file(%s) fail", file_path);
         return -1;
     }
 
@@ -93,7 +94,7 @@ int file_download(const char *url, const char *file_path, int file_size, const c
 
     int ret = http_util_download(url, 0, download_recv_cb, &ctx);
     if (ret != 0) {
-        ESP_LOGE(TAG, "http download fail");
+        joyinside_log_err(TAG, "http download fail");
         goto exit;
     }
 
@@ -105,14 +106,14 @@ int file_download(const char *url, const char *file_path, int file_size, const c
             sprintf(md5_str + (i * 2), "%02x", digest[i]);
         }
         if (strcasecmp(md5, md5_str) != 0) {
-            ESP_LOGE(TAG, "MD5 mismatch: expect(%s) actual(%s)", md5, md5_str);
+            joyinside_log_err(TAG, "MD5 mismatch: expect(%s) actual(%s)", md5, md5_str);
             ret = -1;
             goto exit;
         }
     }
 
     ret = 0;
-    ESP_LOGI(TAG, "download success %s", file_path);
+    joyinside_log_info(TAG, "download success %s", file_path);
 
 exit:
     if (ctx.md5_initialized) {

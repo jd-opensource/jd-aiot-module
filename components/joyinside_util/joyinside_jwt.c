@@ -16,6 +16,8 @@
 #include "joyinside_time.h"
 #include "joyinside_hmac.h"
 
+static const char *TAG = "jwt";
+
 #define JWT_HEADER        "{\"typ\":\"JWT\",\"alg\":\"HS256\"}"
 #define JWT_PAYLOAD_SIZE  128
 #define JWT_SIG_SIZE      32   /* HMAC-SHA256 digest length */
@@ -65,7 +67,7 @@ int joyinside_jwt_hs256(const char *did, const char *device_token,
 {
     if (did == NULL || device_token == NULL || jwt_out == NULL ||
         jwt_out_cap < JOYINSIDE_JWT_BUFFER_SIZE) {
-        joyinside_log_err("jwt: bad args");
+        joyinside_log_err(TAG, "jwt: bad args");
         return -1;
     }
 
@@ -84,7 +86,7 @@ int joyinside_jwt_hs256(const char *did, const char *device_token,
                         "{\"did\":\"%s\",\"timestamp\": %llu}",
                         did, (unsigned long long)joyinside_get_timestamp_sec());
     if (plen <= 0 || plen >= (int)sizeof(payload)) {
-        joyinside_log_err("jwt: payload truncated (%d)", plen);
+        joyinside_log_err(TAG, "jwt: payload truncated (%d)", plen);
         goto exit;
     }
     payload_b64 = base64url_encode((const unsigned char *)payload, strlen(payload));
@@ -95,14 +97,14 @@ int joyinside_jwt_hs256(const char *did, const char *device_token,
     /* Signing input = "b64url(header).b64url(payload)". */
     int siglen = snprintf(jwt_out, jwt_out_cap, "%s.%s", header_b64, payload_b64);
     if (siglen <= 0 || siglen >= (int)jwt_out_cap) {
-        joyinside_log_err("jwt: signing input truncated (%d)", siglen);
+        joyinside_log_err(TAG, "jwt: signing input truncated (%d)", siglen);
         goto exit;
     }
 
     uint8_t sig[JWT_SIG_SIZE];
     if (hmac_sha256_sign((const unsigned char *)device_token, strlen(device_token),
                          (const unsigned char *)jwt_out, strlen(jwt_out), sig) != JOYINSIDE_OK) {
-        joyinside_log_err("jwt: hmac_sha256_sign failed");
+        joyinside_log_err(TAG, "jwt: hmac_sha256_sign failed");
         goto exit;
     }
     sig_b64 = base64url_encode(sig, sizeof(sig));
@@ -114,7 +116,7 @@ int joyinside_jwt_hs256(const char *did, const char *device_token,
     int len = (int)strlen(jwt_out);
     int r = snprintf(jwt_out + len, jwt_out_cap - len, ".%s", sig_b64);
     if (r <= 0 || r >= (int)(jwt_out_cap - len)) {
-        joyinside_log_err("jwt: assembled token truncated");
+        joyinside_log_err(TAG, "jwt: assembled token truncated");
         goto exit;
     }
     rc = 0;

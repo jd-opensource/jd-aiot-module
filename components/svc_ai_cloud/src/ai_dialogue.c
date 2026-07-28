@@ -12,7 +12,7 @@
 
 #include <string.h>
 
-#include "esp_log.h"
+#include "joyinside_log.h"
 
 #include "app_mem.h"
 #include "drv_at_uart.h"
@@ -129,7 +129,7 @@ static void handle_mic_enable(const uint8_t *payload, uint16_t len)
        cloud-initiated write path (iot_spec) is what emits AUDIO_ENABLE_NOTIFY. */
     drv_at_uart_raw_send(AT_CMD_MIC_ENABLE_RSP, NULL, 0);
     if (!payload || len < 1) {
-        ESP_LOGW(TAG, "MIC_ENABLE: empty payload");
+        joyinside_log_warn(TAG, "MIC_ENABLE: empty payload");
         return;
     }
     bool enable = payload[0] ? true : false;
@@ -137,7 +137,7 @@ static void handle_mic_enable(const uint8_t *payload, uint16_t len)
         return;
     }
     drv_us673_set_wake_enable(enable);
-    ESP_LOGI(TAG, "MIC_ENABLE: audio_enable=%d", (int)enable);
+    joyinside_log_info(TAG, "MIC_ENABLE: audio_enable=%d", (int)enable);
 }
 
 static void handle_text_to_speech(const uint8_t *payload, uint16_t len)
@@ -155,7 +155,7 @@ static void handle_text_to_speech(const uint8_t *payload, uint16_t len)
 
     char *str = (char *)app_mem_alloc_psram((size_t)len + 1);
     if (!str) {
-        ESP_LOGE(TAG, "TEXT2SPEECH: OOM (%u B)", (unsigned)len + 1);
+        joyinside_log_err(TAG, "TEXT2SPEECH: OOM (%u B)", (unsigned)len + 1);
         status = 1;
         drv_at_uart_raw_send(AT_CMD_TEXT2SPEECH_RSP, &status, 1);
         return;
@@ -203,7 +203,7 @@ void ai_dialogue_on_at_frame(uint16_t action_id, const uint8_t *payload, uint16_
     case AT_CMD_TTS_ENABLE_REQ:
         if (payload && len >= 1) {
             ai_dialogue_set_tts_forward(payload[0] ? true : false);
-            ESP_LOGI(TAG, "TTS_ENABLE: subtitle forward=%d", (int)(payload[0] ? 1 : 0));
+            joyinside_log_info(TAG, "TTS_ENABLE: subtitle forward=%d", (int)(payload[0] ? 1 : 0));
         }
         drv_at_uart_raw_send(AT_CMD_TTS_ENABLE_RSP, NULL, 0);
         break;
@@ -211,7 +211,7 @@ void ai_dialogue_on_at_frame(uint16_t action_id, const uint8_t *payload, uint16_
         handle_text_to_speech(payload, len);
         break;
     default:
-        ESP_LOGW(TAG, "Unhandled dialogue command 0x%04X", action_id);
+        joyinside_log_warn(TAG, "Unhandled dialogue command 0x%04X", action_id);
         break;
     }
 }

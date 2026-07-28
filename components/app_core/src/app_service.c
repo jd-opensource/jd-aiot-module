@@ -3,7 +3,7 @@
 
 #include <string.h>
 
-#include "esp_log.h"
+#include "joyinside_log.h"
 
 #define APP_SERVICE_MAX  16
 
@@ -14,16 +14,16 @@ static size_t s_count;
 esp_err_t app_service_register(const app_service_t *svc)
 {
     if (svc == NULL || svc->name == NULL) {
-        ESP_LOGE(TAG, "Register failed: svc or name is NULL");
+        joyinside_log_err(TAG, "Register failed: svc or name is NULL");
         return ESP_ERR_INVALID_ARG;
     }
     if (s_count >= APP_SERVICE_MAX) {
-        ESP_LOGE(TAG, "Register '%s': registry full (%d)", svc->name, APP_SERVICE_MAX);
+        joyinside_log_err(TAG, "Register '%s': registry full (%d)", svc->name, APP_SERVICE_MAX);
         return APP_ERR_REGISTRY_FULL;
     }
     s_services[s_count] = *svc;
     s_count++;
-    ESP_LOGI(TAG, "Register '%s': service added", svc->name);
+    joyinside_log_info(TAG, "Register '%s': service added", svc->name);
     return ESP_OK;
 }
 
@@ -36,7 +36,7 @@ esp_err_t app_service_init_all(void)
         }
         esp_err_t err = s_services[i].init(s_services[i].ctx);
         if (err != ESP_OK) {
-            ESP_LOGE(TAG, "Init '%s' failed: %s", s_services[i].name, esp_err_to_name(err));
+            joyinside_log_err(TAG, "Init '%s' failed: %s", s_services[i].name, esp_err_to_name(err));
             result = ESP_FAIL;
         }
     }
@@ -52,7 +52,7 @@ esp_err_t app_service_start_all(void)
         }
         esp_err_t err = s_services[i].start(s_services[i].ctx);
         if (err != ESP_OK) {
-            ESP_LOGE(TAG, "Start '%s' failed: %s", s_services[i].name, esp_err_to_name(err));
+            joyinside_log_err(TAG, "Start '%s' failed: %s", s_services[i].name, esp_err_to_name(err));
             result = ESP_FAIL;
         }
     }
@@ -69,7 +69,7 @@ esp_err_t app_service_stop_all(void)
         }
         esp_err_t err = svc->stop(svc->ctx);
         if (err != ESP_OK) {
-            ESP_LOGE(TAG, "Stop '%s' failed: %s", svc->name, esp_err_to_name(err));
+            joyinside_log_err(TAG, "Stop '%s' failed: %s", svc->name, esp_err_to_name(err));
             result = ESP_FAIL;
         }
     }

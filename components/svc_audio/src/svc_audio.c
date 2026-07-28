@@ -1,7 +1,7 @@
 #include "svc_audio.h"
 #include "app_event.h"
 
-#include "esp_log.h"
+#include "joyinside_log.h"
 
 #include "drv_us673.h"
 #include "drv_at_uart.h"
@@ -71,7 +71,7 @@ static esp_err_t svc_audio_init(void *ctx)
     };
     esp_err_t err = drv_us673_init(&cfg);
     if (err != ESP_OK) {
-        ESP_LOGE(TAG, "Init failed: drv_us673_init returned %s", esp_err_to_name(err));
+        joyinside_log_err(TAG, "Init failed: drv_us673_init returned %s", esp_err_to_name(err));
         return err;
     }
     app_event_subscribe(APP_EVT_VOLUME_CHANGED, on_volume_changed, NULL);
@@ -90,7 +90,7 @@ static esp_err_t svc_audio_init(void *ctx)
     drv_at_uart_set_raw_passthrough(drv_us673_bridge_active, drv_us673_bridge_forward);
     drv_us673_set_bridge_host_sink(drv_at_uart_usj_write_raw);
 
-    ESP_LOGI(TAG, "Init 'svc_audio': US673 up, prompt path ready");
+    joyinside_log_info(TAG, "Init 'svc_audio': US673 up, prompt path ready");
     return ESP_OK;
 }
 

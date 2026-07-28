@@ -27,7 +27,7 @@
 #include "freertos/task.h"
 #include "freertos/semphr.h"
 
-#include "esp_log.h"
+#include "joyinside_log.h"
 #include "esp_timer.h"
 #include "esp_heap_caps.h"
 #include "esp_wifi.h"            /* RSSI for the download-health log */
@@ -194,7 +194,7 @@ static void book_dl_health_log(const book_dl_ctx_t *dctx)
     last_ms = now;
     last_pos = dctx->pos;
     last_used = used;
-    ESP_LOGI(TAG, "<BOOK-NET> dl %d%% play %d%% (%ld/%dKB) | %dKB/s | buf %dKB/%dKB %s%s | %ddBm",
+    joyinside_log_info(TAG, "<BOOK-NET> dl %d%% play %d%% (%ld/%dKB) | %dKB/s | buf %dKB/%dKB %s%s | %ddBm",
              prog, play_prog, dctx->pos / 1024, dctx->content_len / 1024,
              kbps, used / 1024, BOOK_RING_HIGH_WATER / 1024, trend, health, rssi);
 }
@@ -233,7 +233,7 @@ static int book_http_recv_cb(book_dl_ctx_t *dctx, unsigned char *buf, int len, i
             s_prog_ms = now;
         } else if (s_prog_ms && (now - s_prog_ms) >= BOOK_DL_STALL_ABORT_MS &&
                    drv_us673_pending_bytes() < BOOK_DL_STALL_LOW_WATER) {
-            ESP_LOGW(TAG, "<BOOK> stall detected (buf near-empty, ~no progress %lldms), abort & resume by Range",
+            joyinside_log_warn(TAG, "<BOOK> stall detected (buf near-empty, ~no progress %lldms), abort & resume by Range",
                      (long long)(now - s_prog_ms));
             s_prog_pos = dctx->pos;
             s_prog_ms = now;
@@ -270,7 +270,7 @@ static int book_http_download(const char *url, long range_start, book_dl_ctx_t *
     char *buf = (char *)app_mem_alloc(BOOK_DL_READ_BUF);
     int ret = -1;
     if (!buf) {
-        ESP_LOGE(TAG, "<BOOK-NET> OOM read buffer");
+        joyinside_log_err(TAG, "<BOOK-NET> OOM read buffer");
         goto cleanup;
     }
 
@@ -281,24 +281,24 @@ static int book_http_download(const char *url, long range_start, book_dl_ctx_t *
     }
 
     if (esp_http_client_open(client, 0) != ESP_OK) {
-        ESP_LOGW(TAG, "<BOOK-NET> open failed (from=%ld)", range_start);
+        joyinside_log_warn(TAG, "<BOOK-NET> open failed (from=%ld)", range_start);
         goto cleanup;
     }
 
     int64_t clen = esp_http_client_fetch_headers(client);
     int status = esp_http_client_get_status_code(client);
     if (status < 200 || status >= 300) {
-        ESP_LOGW(TAG, "<BOOK-NET> http status=%d (from=%ld)", status, range_start);
+        joyinside_log_warn(TAG, "<BOOK-NET> http status=%d (from=%ld)", status, range_start);
         goto cleanup;
     }
     /* A resume MUST get 206: a server ignoring Range and sending 200 from the
        head would misalign against already-downloaded bytes -> fail, give up. */
     if (range_start > 0 && status != 206) {
-        ESP_LOGW(TAG, "<BOOK-NET> resume expected 206 but got %d, abort", status);
+        joyinside_log_warn(TAG, "<BOOK-NET> resume expected 206 but got %d, abort", status);
         goto cleanup;
     }
     if (clen <= 0) {   /* no Content-Length (chunked/unknown): fail (lesson #8) */
-        ESP_LOGW(TAG, "<BOOK-NET> no Content-Length (clen=%lld), abort", (long long)clen);
+        joyinside_log_warn(TAG, "<BOOK-NET> no Content-Length (clen=%lld), abort", (long long)clen);
         goto cleanup;
     }
 
@@ -386,7 +386,7 @@ static void book_task(void *arg)
             app_mem_free(url);
             app_mem_free(id);
             app_mem_free(cid);
-            ESP_LOGE(TAG, "<BOOK> cycle start OOM/params, skip");
+            joyinside_log_err(TAG, "<BOOK> cycle start OOM/params, skip");
             xSemaphoreTake(_b.lock, portMAX_DELAY);
             _b.state = BOOK_IDLE;
             xSemaphoreGive(_b.lock);
@@ -435,7 +435,7 @@ static void book_task(void *arg)
         drv_us673_mic_stop();
         drv_us673_set_book(true);   /* mark this round audiobook: underrun warnings apply */
         ai_outbound_book_play(id, cid);
-        ESP_LOGI(TAG, "<BOOK> streaming: %s", url);
+        joyinside_log_info(TAG, "<BOOK> streaming: %s", url);
 
         book_dl_ctx_t dctx = { .pos = start_off, .content_len = -1 };
         int ret = 0, stall = 0, attempts = 0, drops = 0;
@@ -444,12 +444,12 @@ static void book_task(void *arg)
             long before = dctx.pos;
             attempts++;
             int64_t seg_t0 = book_now_ms();
-            ESP_LOGI(TAG, "<BOOK-NET> GET#%d start from=%ld/%d", attempts, before, dctx.content_len);
+            joyinside_log_info(TAG, "<BOOK-NET> GET#%d start from=%ld/%d", attempts, before, dctx.content_len);
             ret = book_http_download(url, (dctx.pos == 0) ? 0 : dctx.pos, &dctx);
             int64_t seg_ms = book_now_ms() - seg_t0;
             long seg_bytes = dctx.pos - before;
             int seg_kbps = (seg_ms > 0) ? (int)((long long)seg_bytes * 1000 / 1024 / (long long)seg_ms) : 0;
-            ESP_LOGI(TAG, "<BOOK-NET> GET#%d end ret=%d +%ldB in %lldms (%dKB/s) pos=%ld/%d",
+            joyinside_log_info(TAG, "<BOOK-NET> GET#%d end ret=%d +%ldB in %lldms (%dKB/s) pos=%ld/%d",
                      attempts, ret, seg_bytes, (long long)seg_ms, seg_kbps, dctx.pos, dctx.content_len);
             if (ret == 0 || _b.stop_req) {
                 break;   /* segment done / aborted */
@@ -460,7 +460,7 @@ static void book_task(void *arg)
             }
             if (_b.dl_paused) {   /* hysteresis pause (not a drop): free the network, wait for LOW then burst */
                 _b.dl_paused = false;
-                ESP_LOGI(TAG, "<BOOK-NET> buffer full, pause DL; idle until low-water %dKB", BOOK_RING_LOW_WATER / 1024);
+                joyinside_log_info(TAG, "<BOOK-NET> buffer full, pause DL; idle until low-water %dKB", BOOK_RING_LOW_WATER / 1024);
                 /* No "buffer dropped to LOW" event source; polling is the existing
                    pattern. Idle no-drain watchdog: buffer not dropping for
                    BOOK_IDLE_NODRAIN_MS -> warn only, never hard-stop (a legit
@@ -475,7 +475,7 @@ static void book_task(void *arg)
                         idle_ref = p;
                         idle_ms = now;
                     } else if (now - idle_ms >= BOOK_IDLE_NODRAIN_MS) {
-                        ESP_LOGW(TAG, "<BOOK> idle no-drain %dms (buf ~%ldKB held: US673 stalled or prompt busy), keep waiting",
+                        joyinside_log_warn(TAG, "<BOOK> idle no-drain %dms (buf ~%ldKB held: US673 stalled or prompt busy), keep waiting",
                                  BOOK_IDLE_NODRAIN_MS, (long)(p / 1024));
                         idle_ms = now;
                     }
@@ -486,7 +486,7 @@ static void book_task(void *arg)
                             played = 0;
                         }
                         int pp = (dctx.content_len > 0) ? (int)((long long)played * 100 / dctx.content_len) : -1;
-                        ESP_LOGI(TAG, "<BOOK-NET> idle(DL paused) play %d%% (%ldKB) | buf %ldKB -> drain to low %dKB",
+                        joyinside_log_info(TAG, "<BOOK-NET> idle(DL paused) play %d%% (%ldKB) | buf %ldKB -> drain to low %dKB",
                                  pp, played / 1024, (long)(p / 1024), BOOK_RING_LOW_WATER / 1024);
                     }
                     vTaskDelay(pdMS_TO_TICKS(BOOK_POLL_MS));
@@ -500,19 +500,19 @@ static void book_task(void *arg)
             }
             drops++;
             if (stall >= BOOK_DL_MAX_STALL) {
-                ESP_LOGW(TAG, "<BOOK> resume stalled at %ld/%d, give up (drops=%d)", dctx.pos, dctx.content_len, drops);
+                joyinside_log_warn(TAG, "<BOOK> resume stalled at %ld/%d, give up (drops=%d)", dctx.pos, dctx.content_len, drops);
                 break;
             }
-            ESP_LOGW(TAG, "<BOOK> stream dropped at %ld/%d, resume by Range (drop#%d)", dctx.pos, dctx.content_len, drops);
+            joyinside_log_warn(TAG, "<BOOK> stream dropped at %ld/%d, resume by Range (drop#%d)", dctx.pos, dctx.content_len, drops);
             vTaskDelay(pdMS_TO_TICKS(BOOK_DL_RESUME_DELAY_MS));
         }
         int64_t dl_ms = book_now_ms() - dl_start;
         int avg_kbps = (dl_ms > 0) ? (int)((long long)dctx.pos * 1000 / 1024 / (long long)dl_ms) : 0;
-        ESP_LOGI(TAG, "<BOOK-NET> chapter summary: %ld/%dB attempts=%d drops=%d in %lldms avg=%dKB/s ret=%d aborted=%d",
+        joyinside_log_info(TAG, "<BOOK-NET> chapter summary: %ld/%dB attempts=%d drops=%d in %lldms avg=%dKB/s ret=%d aborted=%d",
                  dctx.pos, dctx.content_len, attempts, drops, (long long)dl_ms, avg_kbps, ret, _b.stop_req);
 
         if (_b.stop_req) {
-            ESP_LOGI(TAG, "<BOOK> aborted (by_wake=%d)", _b.stop_by_wake);
+            joyinside_log_info(TAG, "<BOOK> aborted (by_wake=%d)", _b.stop_by_wake);
             /* Distinguish abort source, else a late-returning stream would emit
                END/reset onto a channel already taken over by a new session:
                 - wake abort: wake handler owns the channel now; NEVER reset/END.
@@ -528,7 +528,7 @@ static void book_task(void *arg)
             /* Resume retries still failed (real drop / no Range / bad URL): clean
                hard-stop, do not drain a failed stream — US673 likely underran and
                restarted its decoder; feeding misaligned residue plays as noise. */
-            ESP_LOGW(TAG, "<BOOK> http download ret=%d, hard-stop US673 (not-finished)", ret);
+            joyinside_log_warn(TAG, "<BOOK> http download ret=%d, hard-stop US673 (not-finished)", ret);
             drv_us673_play_reset();
             drv_us673_play_end();
             book_send_stop(id, cid, false);
@@ -536,13 +536,13 @@ static void book_task(void *arg)
             /* Zero-byte completion (empty URL / CL:0 / 200 no body): MUST NOT
                report finished, or the server advances to the next chapter =
                skip (lesson #11). Never fed data, so play is not CLOUD: no reset/END. */
-            ESP_LOGW(TAG, "<BOOK> zero-byte download (empty/invalid URL), report not-finished");
+            joyinside_log_warn(TAG, "<BOOK> zero-byte download (empty/invalid URL), report not-finished");
             book_send_stop(id, cid, false);
         } else {
             /* Natural EOF: mark all data queued and let US673 drain the ring via
                GET before it emits END. NOT play_end() — that IDLEs immediately
                and permanently truncates the ring tail buffered at EOF (lesson #2). */
-            ESP_LOGI(TAG, "<BOOK> download EOF, draining US673");
+            joyinside_log_info(TAG, "<BOOK> download EOF, draining US673");
             drv_us673_reply_all_sent();
             book_wait_until(false, BOOK_DRAIN_WAIT_MS);
             if (_b.stop_by_wake) {
@@ -619,7 +619,7 @@ static void book_ping_task(void *arg)
                remains in connect_task before the WS client starts — ensure_botid /
                set_uri — but a reconnect's botid is already in NVS so that is ~0.)
                Fate ultimately decided by the reconnect path. */
-            ESP_LOGW(TAG, "<BOOK> ping failed x%d, WS session dead -> stop book", _b.ping_fail);
+            joyinside_log_warn(TAG, "<BOOK> ping failed x%d, WS session dead -> stop book", _b.ping_fail);
             _b.stop_req = true;
             continue;   /* don't re-arm; keepalive stops */
         }
@@ -640,7 +640,7 @@ static int book_lazy_init(void)
     esp_timer_create_args_t ping_args = { .callback = book_ping_timer_cb, .name = "book_ping" };
     if (!_b.lock || !_b.start_sem || !_b.ping_sem ||
         esp_timer_create(&ping_args, &_b.ping_timer) != ESP_OK) {
-        ESP_LOGE(TAG, "<BOOK> lazy init failed");
+        joyinside_log_err(TAG, "<BOOK> lazy init failed");
         return -1;
     }
     /* Book task at prio BOOK(4), below WS_CLIENT(5): its TLS decrypt + feed must
@@ -655,7 +655,7 @@ static int book_lazy_init(void)
         .caps        = MALLOC_CAP_SPIRAM,
     };
     if (app_task_create(&book_spec, NULL, &_b.task) != ESP_OK || !_b.task) {
-        ESP_LOGE(TAG, "<BOOK> create task failed");
+        joyinside_log_err(TAG, "<BOOK> create task failed");
         return -1;
     }
     /* Keepalive worker carries the blocking WS write. Prio BOOK_PING(5), above the
@@ -669,7 +669,7 @@ static int book_lazy_init(void)
         .caps        = MALLOC_CAP_SPIRAM,
     };
     if (app_task_create(&ping_spec, NULL, NULL) != ESP_OK) {
-        ESP_LOGE(TAG, "<BOOK> create ping task failed");
+        joyinside_log_err(TAG, "<BOOK> create ping task failed");
         return -1;
     }
     _b.inited = true;
@@ -682,7 +682,7 @@ esp_err_t ai_book_set_params(const char *id, const char *chapter_id,
                              const char *audio_url, bool include_tts)
 {
     if (!id || !chapter_id || !audio_url) {
-        ESP_LOGE(TAG, "set_params: id/chapter_id/audio_url required");
+        joyinside_log_err(TAG, "set_params: id/chapter_id/audio_url required");
         return ESP_ERR_INVALID_ARG;
     }
     if (book_lazy_init() != 0) {
@@ -722,7 +722,7 @@ esp_err_t ai_book_play(void)
     }
     xSemaphoreTake(_b.lock, portMAX_DELAY);
     if (_b.pending) {   /* fast chapter switch: the later one supersedes */
-        ESP_LOGW(TAG, "<BOOK> new play supersedes a not-yet-started chapter");
+        joyinside_log_warn(TAG, "<BOOK> new play supersedes a not-yet-started chapter");
     }
     book_resume_ctx_clear_locked();   /* explicit new chapter -> void any pending resume */
     _b.pending = true;
@@ -816,7 +816,7 @@ esp_err_t ai_book_resume(void)
         _b.ping_fail = 0;
         book_ping_rearm();
         xSemaphoreGive(_b.start_sem);
-        ESP_LOGI(TAG, "<BOOK> resume from off=%ld", off);
+        joyinside_log_info(TAG, "<BOOK> resume from off=%ld", off);
     }
     return ESP_OK;
 }

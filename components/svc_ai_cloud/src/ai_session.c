@@ -16,7 +16,7 @@
 
 #include <string.h>
 
-#include "esp_log.h"
+#include "joyinside_log.h"
 
 #include "cJSON.h"
 
@@ -163,7 +163,7 @@ static void e_chat_update_func(cJSON *eventData_obj)
     s_chat_ready = true;
     s_chat_exited = false;   /* new round opens the down-link gate (was closed by a prior VOICE_CHAT_EXIT) */
     drv_us673_set_chat_active(true);
-    ESP_LOGI(TAG, "chat_ready opened (SERVER_VOICE_CHAT_UPDATED)");
+    joyinside_log_info(TAG, "chat_ready opened (SERVER_VOICE_CHAT_UPDATED)");
 }
 
 static void e_agent_start_func(cJSON *eventData_obj)
@@ -182,15 +182,15 @@ static void e_tts_sentence_start_func(cJSON *eventData_obj)
         return;   /* turn already ended (VOICE_CHAT_EXIT): drop the farewell subtitle */
     }
     if (!eventData_obj) {
-        ESP_LOGE(TAG, "TTS_SENTENCE_START without eventData, drop.");
+        joyinside_log_err(TAG, "TTS_SENTENCE_START without eventData, drop.");
         return;
     }
     cJSON *text_obj = cJSON_GetObjectItem(eventData_obj, "text");
     if (!text_obj || !cJSON_IsString(text_obj) || text_obj->valuestring == NULL) {
-        ESP_LOGW(TAG, "TTS_SENTENCE_START text empty.");
+        joyinside_log_warn(TAG, "TTS_SENTENCE_START text empty.");
         return;
     }
-    ESP_LOGI(TAG, "TTS: %s", text_obj->valuestring);
+    joyinside_log_info(TAG, "TTS: %s", text_obj->valuestring);
     /* Forward the subtitle to the module screen (gated by TTS_ENABLE). */
     ai_dialogue_forward_tts(text_obj->valuestring, (int)strlen(text_obj->valuestring));
 }
@@ -201,7 +201,7 @@ static void e_tts_complete_func(cJSON *eventData_obj)
     if (s_chat_exited) {
         return;   /* turn already ended: don't reply_all_sent, don't re-arm the silence timer */
     }
-    ESP_LOGI(TAG, "TTS_COMPLETE: reply fully queued, let US673 drain");
+    joyinside_log_info(TAG, "TTS_COMPLETE: reply fully queued, let US673 drain");
     /* Reply fully queued: let US673 drain the ring then emit END (lesson #2 —
        never play_end here). Refresh the silence window on real activity. */
     drv_us673_reply_all_sent();
@@ -214,7 +214,7 @@ static void e_complete_func(cJSON *eventData_obj)
     if (s_chat_exited) {
         return;   /* turn already ended: skip book resume / round-end processing */
     }
-    ESP_LOGI(TAG, "COMPLETE: dialog round finished");
+    joyinside_log_info(TAG, "COMPLETE: dialog round finished");
     /* Dialog round finished. If a book was wake-interrupted earlier this round,
        resume it from the breakpoint (no-op otherwise). Runs on the WS task, same
        context as ai_book set_params/play, so no extra synchronisation. */
@@ -231,7 +231,7 @@ static void e_interrupted_func(cJSON *eventData_obj)
        uplink gate mid-session, so the next user utterance (still inside the 15s
        silence window, mic still open) gets dropped at ai_uplink and never reaches
        the cloud as ASR — i.e. multi-turn dialogue breaks. */
-    ESP_LOGI(TAG, "CALL_AGENT_INTERRUPTED (round-level; chat_ready left open)");
+    joyinside_log_info(TAG, "CALL_AGENT_INTERRUPTED (round-level; chat_ready left open)");
 }
 
 static void e_interrupt_func(cJSON *eventData_obj)
@@ -243,7 +243,7 @@ static void e_interrupt_func(cJSON *eventData_obj)
     /* Cloud sends INTERRUPT before each new reply: tear down the previous
        round's playback. Both entries carry the driver's is-cloud-owner guard
        (contract / lesson #1), so this never truncates a wake-taken new session. */
-    ESP_LOGI(TAG, "INTERRUPT: reset previous round playback");
+    joyinside_log_info(TAG, "INTERRUPT: reset previous round playback");
     drv_us673_play_reset();
     drv_us673_play_end();
 }
@@ -268,7 +268,7 @@ static void e_chat_exit_func(cJSON *eventData_obj)
     s_chat_exited = true;
     ai_dialogue_end_session(false);
     drv_us673_play_prompt("file://v/d/voice_exit.mp3");
-    ESP_LOGI(TAG, "VOICE_CHAT_EXIT: session torn down, exit prompt queued");
+    joyinside_log_info(TAG, "VOICE_CHAT_EXIT: session torn down, exit prompt queued");
 }
 
 static void e_call_end_func(cJSON *eventData_obj)
@@ -296,12 +296,12 @@ static const process_table_t event_process_table[] = {
 static void d_event_func(cJSON *content_obj)
 {
     if (!content_obj) {
-        ESP_LOGE(TAG, "EVENT without content obj, drop.");
+        joyinside_log_err(TAG, "EVENT without content obj, drop.");
         return;
     }
     cJSON *type_obj = cJSON_GetObjectItem(content_obj, "eventType");
     if (!type_obj || !cJSON_IsString(type_obj) || type_obj->valuestring == NULL) {
-        ESP_LOGD(TAG, "EVENT without eventType, drop.");
+        joyinside_log_debug(TAG, "EVENT without eventType, drop.");
         return;
     }
     cJSON *event_data = cJSON_GetObjectItem(content_obj, "eventData");
@@ -315,9 +315,9 @@ static void d_event_func(cJSON *content_obj)
         if ((strlen(event_process_table[i].name) == strlen(type_obj->valuestring)) &&
             (strncmp(type_obj->valuestring, event_process_table[i].name, strlen(event_process_table[i].name)) == 0)) {
             if (round_id[0]) {
-                ESP_LOGI(TAG, "event %s roundId=%s", event_process_table[i].name, round_id);
+                joyinside_log_info(TAG, "event %s roundId=%s", event_process_table[i].name, round_id);
             } else {
-                ESP_LOGI(TAG, "event %s", event_process_table[i].name);
+                joyinside_log_info(TAG, "event %s", event_process_table[i].name);
             }
             event_process_table[i].func(event_data);
         }
@@ -329,15 +329,15 @@ static void d_tts_func(cJSON *audio_obj)
     /* Inline base64 TTS audio path is unused (streaming TTS arrives as BINARY
        frames). Parse + log only, faithful to the reference stub. */
     if (!audio_obj) {
-        ESP_LOGE(TAG, "TTS without content obj, drop.");
+        joyinside_log_err(TAG, "TTS without content obj, drop.");
         return;
     }
     cJSON *audioBase64 = cJSON_GetObjectItem(audio_obj, "audioBase64");
     if (!audioBase64 || !cJSON_IsString(audioBase64) || audioBase64->valuestring == NULL) {
-        ESP_LOGD(TAG, "TTS without audioBase64.");
+        joyinside_log_debug(TAG, "TTS without audioBase64.");
         return;
     }
-    ESP_LOGD(TAG, "TTS audioBase64 len=%d (inline path unused).", (int)strlen(audioBase64->valuestring));
+    joyinside_log_debug(TAG, "TTS audioBase64 len=%d (inline path unused).", (int)strlen(audioBase64->valuestring));
 }
 
 static void d_asr_func(cJSON *content_obj)
@@ -349,23 +349,23 @@ static void d_asr_func(cJSON *content_obj)
     ai_chat_timer_tick();
 
     if (!content_obj) {
-        ESP_LOGE(TAG, "ASR without content obj, drop.");
+        joyinside_log_err(TAG, "ASR without content obj, drop.");
         return;
     }
     cJSON *textType_obj = cJSON_GetObjectItem(content_obj, "textType");
     if (!textType_obj || !cJSON_IsString(textType_obj) || !textType_obj->valuestring) {
-        ESP_LOGE(TAG, "ASR without textType.");
+        joyinside_log_err(TAG, "ASR without textType.");
         return;
     }
     cJSON *text_obj = cJSON_GetObjectItem(content_obj, "text");
     if (!text_obj || !cJSON_IsString(text_obj) || !text_obj->valuestring || strlen(text_obj->valuestring) == 0) {
-        ESP_LOGW(TAG, "ASR text empty.");
+        joyinside_log_warn(TAG, "ASR text empty.");
         return;
     }
     cJSON *roundId_obj = cJSON_GetObjectItem(content_obj, "roundId");
     const char *round_id = (roundId_obj && cJSON_IsString(roundId_obj) && roundId_obj->valuestring)
                            ? roundId_obj->valuestring : "";
-    ESP_LOGI(TAG, "ASR(%d) roundId=%s: %s", (int)strlen(text_obj->valuestring), round_id, text_obj->valuestring);
+    joyinside_log_info(TAG, "ASR(%d) roundId=%s: %s", (int)strlen(text_obj->valuestring), round_id, text_obj->valuestring);
 
     /* Forward the recognised text to the module screen (gated by TTS_ENABLE). */
     ai_dialogue_forward_asr(text_obj->valuestring, (int)strlen(text_obj->valuestring));
@@ -377,7 +377,7 @@ static void d_asr_func(cJSON *content_obj)
        real command falls through to uplink_block_begin, which suppresses uplink
        from now until the reply finishes playing (single-turn half-duplex). */
     if (strncmp(textType_obj->valuestring, "IS_FINAL", strlen(textType_obj->valuestring)) == 0) {
-        ESP_LOGD(TAG, "ASR IS_FINAL");
+        joyinside_log_debug(TAG, "ASR IS_FINAL");
         /* 1:1 with legacy JOYINISDE_CLOUD_CHAT_ASR_FINAL: chirp the ASR-received
            prompt (s.mp3) the moment the user's utterance is final. Plays before
            the wake-word-only barge-in short-circuit below, matching the reference
@@ -385,7 +385,7 @@ static void d_asr_func(cJSON *content_obj)
         drv_us673_play_prompt("file://v/d/s.mp3");
         if (!drv_us673_is_multi_dialogue()) {
             if (asr_is_wakeword_only(text_obj->valuestring)) {
-                ESP_LOGI(TAG, "single-turn: ASR is wake-word only, pure barge-in, no reply");
+                joyinside_log_info(TAG, "single-turn: ASR is wake-word only, pure barge-in, no reply");
                 ai_outbound_send_interrupt();
                 return;
             }
@@ -403,10 +403,10 @@ static void d_agent_func(cJSON *content)
     }
     cJSON *eventType_obj = cJSON_GetObjectItem(content, "eventType");
     if (!eventType_obj || !cJSON_IsString(eventType_obj) || eventType_obj->valuestring == NULL) {
-        ESP_LOGD(TAG, "AGENT without eventType.");
+        joyinside_log_debug(TAG, "AGENT without eventType.");
         return;
     }
-    ESP_LOGD(TAG, "AGENT event: %s", eventType_obj->valuestring);
+    joyinside_log_debug(TAG, "AGENT event: %s", eventType_obj->valuestring);
 }
 
 static void d_activity_func(cJSON *content)
@@ -428,7 +428,7 @@ static void d_pong_func(cJSON *content)
 static void b_play_func(cJSON *eventData_obj)
 {
     if (!eventData_obj) {
-        ESP_LOGE(TAG, "book play without eventData, drop.");
+        joyinside_log_err(TAG, "book play without eventData, drop.");
         return;
     }
     /* Required: bookId / chapterId / audioURL. Missing any -> drop. */
@@ -438,7 +438,7 @@ static void b_play_func(cJSON *eventData_obj)
     if (!cJSON_IsString(id_obj) || !id_obj->valuestring ||
         !cJSON_IsString(chapter_id_obj) || !chapter_id_obj->valuestring ||
         !cJSON_IsString(audio_url_obj) || !audio_url_obj->valuestring) {
-        ESP_LOGE(TAG, "book play: bookId/chapterId/audioURL missing, drop.");
+        joyinside_log_err(TAG, "book play: bookId/chapterId/audioURL missing, drop.");
         return;
     }
     cJSON *tts_obj = cJSON_GetObjectItem(eventData_obj, "includeTTS");
@@ -446,7 +446,7 @@ static void b_play_func(cJSON *eventData_obj)
 
     cJSON *name_obj  = cJSON_GetObjectItem(eventData_obj, "bookName");
     cJSON *cname_obj = cJSON_GetObjectItem(eventData_obj, "chapterName");
-    ESP_LOGI(TAG, "book play: %s(%s) chapter=%s(%s) includeTTS=%d",
+    joyinside_log_info(TAG, "book play: %s(%s) chapter=%s(%s) includeTTS=%d",
              cJSON_IsString(name_obj) ? name_obj->valuestring : "?", id_obj->valuestring,
              cJSON_IsString(cname_obj) ? cname_obj->valuestring : "?", chapter_id_obj->valuestring,
              include_tts);
@@ -460,7 +460,7 @@ static void b_play_func(cJSON *eventData_obj)
 static void b_stop_func(cJSON *eventData_obj)
 {
     (void)eventData_obj;
-    ESP_LOGI(TAG, "book stop (from cloud).");
+    joyinside_log_info(TAG, "book stop (from cloud).");
     ai_book_stop();
 }
 
@@ -481,12 +481,12 @@ static void d_book_func(cJSON *content_obj)
     /* Audiobook down-link (AUDIO_BOOK): dispatch the sub-event to ai_book. Runs on
        the WS task, same context ai_book expects for set_params/play/stop. */
     if (!content_obj) {
-        ESP_LOGE(TAG, "AUDIO_BOOK without content obj, drop.");
+        joyinside_log_err(TAG, "AUDIO_BOOK without content obj, drop.");
         return;
     }
     cJSON *type_obj = cJSON_GetObjectItem(content_obj, "eventType");
     if (!type_obj || !cJSON_IsString(type_obj) || type_obj->valuestring == NULL) {
-        ESP_LOGD(TAG, "AUDIO_BOOK without eventType, drop.");
+        joyinside_log_debug(TAG, "AUDIO_BOOK without eventType, drop.");
         return;
     }
     cJSON *event_data = cJSON_GetObjectItem(content_obj, "eventData");
@@ -513,16 +513,16 @@ static void cloud_recv_process(cJSON *root)
 {
     cJSON *code = cJSON_GetObjectItem(root, "code");
     if (!code || !cJSON_IsNumber(code)) {
-        ESP_LOGD(TAG, "no code field.");
+        joyinside_log_debug(TAG, "no code field.");
         goto process_end;
     }
     if (code->valueint != 200) {
-        ESP_LOGD(TAG, "code != 200: %d", code->valueint);
+        joyinside_log_debug(TAG, "code != 200: %d", code->valueint);
         goto process_end;
     }
     cJSON *content_type_obj = cJSON_GetObjectItem(root, "contentType");
     if (!content_type_obj || !cJSON_IsString(content_type_obj) || content_type_obj->valuestring == NULL) {
-        ESP_LOGE(TAG, "no contentType, drop.");
+        joyinside_log_err(TAG, "no contentType, drop.");
         goto process_end;
     }
     cJSON *content_obj = cJSON_GetObjectItem(root, "content");
@@ -545,15 +545,15 @@ process_end:
 static void ws_handle_text(const esp_websocket_event_data_t *data)
 {
     if (!s_text_data) {
-        ESP_LOGE(TAG, "TEXT frame before ai_session_init, drop.");
+        joyinside_log_err(TAG, "TEXT frame before ai_session_init, drop.");
         return;
     }
     if (data->payload_len > WS_FRAME_MAX) {
-        ESP_LOGW(TAG, "WS text frame too large (%d > %d), drop.", data->payload_len, WS_FRAME_MAX);
+        joyinside_log_warn(TAG, "WS text frame too large (%d > %d), drop.", data->payload_len, WS_FRAME_MAX);
         return;
     }
     if ((data->data_len + s_text_data_len) >= WS_FRAME_MAX) {
-        ESP_LOGW(TAG, "recv json too large, drop accumulated data.");
+        joyinside_log_warn(TAG, "recv json too large, drop accumulated data.");
         s_text_data_len = 0;
         return;
     }
@@ -577,7 +577,7 @@ static void ws_handle_text(const esp_websocket_event_data_t *data)
             if (s_text_data_len == WS_FRAME_MAX) {
                 s_text_data_len = 0;
             }
-            ESP_LOGD(TAG, "accumulated buffer not yet a complete json.");
+            joyinside_log_debug(TAG, "accumulated buffer not yet a complete json.");
             break;
         }
     }
@@ -618,12 +618,12 @@ void ai_session_on_ws_data(const esp_websocket_event_data_t *data)
         ws_handle_binary(data);
         break;
     case WS_TRANSPORT_OPCODES_PING:     /* 0x09 */
-        ESP_LOGI(TAG, "recv ping frame.");
+        joyinside_log_info(TAG, "recv ping frame.");
         break;
     case WS_TRANSPORT_OPCODES_PONG:     /* 0x0A */
         break;
     case 0x08:   /* close */
-        ESP_LOGI(TAG, "recv close frame.");
+        joyinside_log_info(TAG, "recv close frame.");
         break;
     default:
         break;
@@ -641,7 +641,7 @@ esp_err_t ai_session_init(void)
     }
     s_text_data = (char *)app_mem_alloc_psram(WS_FRAME_MAX);
     if (!s_text_data) {
-        ESP_LOGE(TAG, "OOM allocating %d B WS frame buffer.", WS_FRAME_MAX);
+        joyinside_log_err(TAG, "OOM allocating %d B WS frame buffer.", WS_FRAME_MAX);
         return ESP_ERR_NO_MEM;
     }
     app_mem_pool_register("ai_session_frame", s_text_data, WS_FRAME_MAX);

@@ -11,7 +11,7 @@
 
 #include <stdbool.h>
 
-#include "esp_log.h"
+#include "joyinside_log.h"
 #include "esp_timer.h"
 
 #include "app_event.h"
@@ -54,10 +54,10 @@ static void backoff_schedule(void)
     esp_timer_stop(s_backoff_timer);
     esp_err_t err = esp_timer_start_once(s_backoff_timer, (uint64_t)s_backoff_ms * 1000);
     if (err != ESP_OK) {
-        ESP_LOGE(TAG, "backoff start failed: %s", esp_err_to_name(err));
+        joyinside_log_err(TAG, "backoff start failed: %s", esp_err_to_name(err));
         return;
     }
-    ESP_LOGW(TAG, "AI cloud down; reconnect in %u ms", (unsigned)s_backoff_ms);
+    joyinside_log_warn(TAG, "AI cloud down; reconnect in %u ms", (unsigned)s_backoff_ms);
 
     s_backoff_ms *= 2;
     if (s_backoff_ms > AI_RECONNECT_MAX_MS) {
@@ -72,7 +72,7 @@ static void on_cloud_down(int event_id, void *ctx)
     (void)ctx;
 
     if (s_suppress) {
-        ESP_LOGW(TAG, "AI cloud down but reconnect suppressed (deliberate close)");
+        joyinside_log_warn(TAG, "AI cloud down but reconnect suppressed (deliberate close)");
         return;
     }
     /* One physical disconnect makes esp_websocket_client post ERROR *and*
@@ -117,7 +117,7 @@ esp_err_t ai_reconnect_init(void)
     };
     esp_err_t err = esp_timer_create(&args, &s_backoff_timer);
     if (err != ESP_OK) {
-        ESP_LOGE(TAG, "Failed to create backoff timer: %s", esp_err_to_name(err));
+        joyinside_log_err(TAG, "Failed to create backoff timer: %s", esp_err_to_name(err));
         return err;
     }
 
@@ -134,12 +134,12 @@ esp_err_t ai_reconnect_init(void)
         goto sub_fail;
     }
 
-    ESP_LOGI(TAG, "Init 'ai_reconnect': backoff %d..%d ms",
+    joyinside_log_info(TAG, "Init 'ai_reconnect': backoff %d..%d ms",
              AI_RECONNECT_BASE_MS, AI_RECONNECT_MAX_MS);
     return ESP_OK;
 
 sub_fail:
-    ESP_LOGE(TAG, "Failed to subscribe AI cloud link-state topic: %s", esp_err_to_name(err));
+    joyinside_log_err(TAG, "Failed to subscribe AI cloud link-state topic: %s", esp_err_to_name(err));
     esp_timer_delete(s_backoff_timer);
     s_backoff_timer = NULL;
     return err;

@@ -8,6 +8,8 @@
 
 #include "joyinside_log.h"
 
+static const char *TAG = "lower_tls";
+
 #ifndef container_of
 #define container_of(ptr, type, member) ({                      \
         const typeof( ((type *)0)->member ) *__mptr = (ptr);    \
@@ -118,18 +120,18 @@ static inline void rx_clear(rx_ctx_t *rx)
 
 static void completed_frame_recv(rx_ctx_t *rx)
 {
-    // joyinside_log_info("");
+    // joyinside_log_info(TAG, "");
 
     // uint32_t left = rx->frame_len;
     // uint32_t print_offset = 0;
     // int i = 0;
     // while (left > 0) {
     //     if (left > 40) {
-    //         joyinside_log_err("seg%d %s", i++, bt_hex(rx->buf+print_offset, 40));
+    //         joyinside_log_err(TAG, "seg%d %s", i++, bt_hex(rx->buf+print_offset, 40));
     //         print_offset += 40;
     //         left -= 40;
     //     } else {
-    //         joyinside_log_err("seg%d %s", i++, bt_hex(rx->buf+print_offset, left));
+    //         joyinside_log_err(TAG, "seg%d %s", i++, bt_hex(rx->buf+print_offset, left));
     //         print_offset += left;
     //         left = 0;
     //     }
@@ -145,7 +147,7 @@ static void completed_frame_recv(rx_ctx_t *rx)
 
     uint16_t cal_crc = crc16(payload, payload_len);
     if (cal_crc != expect_crc) {
-        joyinside_log_err("crc check failed, expect: %04x, cal_crc: %04x", expect_crc, cal_crc);
+        joyinside_log_err(TAG, "crc check failed, expect: %04x, cal_crc: %04x", expect_crc, cal_crc);
         goto exit;
     }
 
@@ -165,7 +167,7 @@ static void rx_frame_data_recv(rx_ctx_t *rx, const uint8_t *data, int len)
             completed_frame_recv(rx);
         }
     } else {
-        joyinside_log_warn("invalid frame len, drop it!");
+        joyinside_log_warn(TAG, "invalid frame len, drop it!");
         rx_clear(rx);
     }
 }
@@ -177,14 +179,14 @@ static void rx_new_frame_recv(rx_ctx_t *rx, const uint8_t *data, int len)
         data[1] != 'S' ||
         upper_len > (MAX_TRANS_RX_FRAME_SIZE - LOWER_ADDITION_LEN) ||
         upper_len == 0) {
-        joyinside_log_warn("invalid frame head!");
+        joyinside_log_warn(TAG, "invalid frame head!");
         return;
     }
 
     rx->frame_len = upper_len + LOWER_ADDITION_LEN;
     memcpy(rx->buf, data, len);
 
-    //joyinside_log_warn("rx_new_frame_recv %d,%d",upper_len,len);
+    //joyinside_log_warn(TAG, "rx_new_frame_recv %d,%d",upper_len,len);
     if (upper_len == len - LOWER_ADDITION_LEN) {
         completed_frame_recv(rx);
     } else {
@@ -213,36 +215,36 @@ int lower_trans_open(int conn_id, int mtu, jd_service_send_cb_t send_cb)
     }
 
     if (!channel) {
-        joyinside_log_err("can not find avaliable channel");
+        joyinside_log_err(TAG, "can not find avaliable channel");
         return -1;
     }
 
     channel->rx.buf = malloc(MAX_TRANS_RX_FRAME_SIZE);
     if (!channel->rx.buf) {
-        joyinside_log_err("OOM at %s:%d", __func__, __LINE__);
+        joyinside_log_err(TAG, "OOM at %s:%d", __func__, __LINE__);
         return -1;
     }
-    joyinside_log_info("lower_trans_open: allocated %d bytes for conn_id=%d", MAX_TRANS_RX_FRAME_SIZE, conn_id);
+    joyinside_log_info(TAG, "lower_trans_open: allocated %d bytes for conn_id=%d", MAX_TRANS_RX_FRAME_SIZE, conn_id);
 
     rx_clear(&channel->rx);
     channel->conn_id = conn_id;
     channel->mtu = mtu;
     channel->tx.send_cb = send_cb;
     channel->used = true;
-    joyinside_log_info("channel->used=%d",channel->used);
+    joyinside_log_info(TAG, "channel->used=%d",channel->used);
     return 0;
 }
 
 int lower_trans_close(int conn_id)
 {
-    joyinside_log_info("lower_trans_close, conn_id=%d", conn_id);
+    joyinside_log_info(TAG, "lower_trans_close, conn_id=%d", conn_id);
     lower_tls_channel_t *channel = find_trans_channel(conn_id);
     if (channel) {
         channel->used = false;
-        joyinside_log_info("lower_trans_close: freeing rx.buf=%p for conn_id=%d", channel->rx.buf, conn_id);
+        joyinside_log_info(TAG, "lower_trans_close: freeing rx.buf=%p for conn_id=%d", channel->rx.buf, conn_id);
         free(channel->rx.buf);
         channel->rx.buf = NULL;
-        joyinside_log_info("lower_trans_close: rx.buf freed for conn_id=%d", conn_id);
+        joyinside_log_info(TAG, "lower_trans_close: rx.buf freed for conn_id=%d", conn_id);
     }
 
     return 0;
@@ -266,7 +268,7 @@ int lower_trans_send(int conn_id, uint8_t *data, size_t len)
     int rc = 0;
     lower_tls_channel_t *channel = find_trans_channel(conn_id);
     if (!channel) {
-        joyinside_log_err("can not find lower transport channel, conn_id(%d)", conn_id);
+        joyinside_log_err(TAG, "can not find lower transport channel, conn_id(%d)", conn_id);
         return -1;
     }
 
@@ -275,14 +277,14 @@ int lower_trans_send(int conn_id, uint8_t *data, size_t len)
     uint8_t *payload = data - TRANS_HEAD_LEN;
     size_t size = len + TRANS_HEAD_LEN + TRANS_CRC_LEN;
 
-    joyinside_log_info("data(%d):", size);
+    joyinside_log_info(TAG, "data(%d):", size);
     joyinside_log_printf_hex(JOYINSIDE_LOG_LEVEL_DEBUG, payload, size);
 
     while (size) {
         size_t slice_len = (size > channel->mtu) ? channel->mtu : size;
         rc = channel->tx.send_cb(conn_id, payload, slice_len);
         if (rc) {
-            joyinside_log_err("send_cb failed, rc = %d", rc);
+            joyinside_log_err(TAG, "send_cb failed, rc = %d", rc);
             break;
         }
         payload += slice_len;
@@ -296,7 +298,7 @@ int lower_trans_recv(int conn_id, const uint8_t *data, size_t len)
 {
     lower_tls_channel_t *channel = find_trans_channel(conn_id);
     if (!channel) {
-        joyinside_log_err("can not find lower transport channel, conn_id(%d)", conn_id);
+        joyinside_log_err(TAG, "can not find lower transport channel, conn_id(%d)", conn_id);
         return -1;
     }
 

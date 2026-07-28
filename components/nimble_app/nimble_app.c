@@ -17,6 +17,8 @@
 #include "mbedtls/sha256.h"
 #include "jd_gatt_tls.h"
 
+static const char *TAG = "nimble";
+
 /* ========== 全局变量和数据结构定义 ========== */
 
 
@@ -111,7 +113,7 @@ void start_advertise(void)
 
     rc = ble_gap_adv_set_fields(&fields);
     if (rc != 0) {
-        joyinside_log_err("ble_gap_adv_set_fields Failed; rc=%d\n", rc);
+        joyinside_log_err(TAG, "ble_gap_adv_set_fields Failed; rc=%d", rc);
         return;
     }
 
@@ -123,7 +125,7 @@ void start_advertise(void)
 
     rc = ble_gap_adv_rsp_set_fields(&fields);
     if (rc != 0) {
-        joyinside_log_err("ble_gap_adv_rsp_set_fields Failed; rc=%d\n", rc);
+        joyinside_log_err(TAG, "ble_gap_adv_rsp_set_fields Failed; rc=%d", rc);
         return;
     }
 
@@ -136,11 +138,11 @@ void start_advertise(void)
     rc = ble_gap_adv_start(own_addr_type, NULL, BLE_HS_FOREVER,
                            &adv_params, nimble_server_gap_event, NULL);
     if (rc != 0) {
-        joyinside_log_err("ble_gap_adv_start Failed; rc=%d\n", rc);
+        joyinside_log_err(TAG, "ble_gap_adv_start Failed; rc=%d", rc);
         return;
     }
 
-    joyinside_log_info("ble_gap_adv_start success");
+    joyinside_log_info(TAG, "ble_gap_adv_start success");
 }
 
 /* ========== 初始化和控制函数 ========== */
@@ -159,7 +161,7 @@ static void nimble_on_sync(void)
     /* 确定广播时使用的地址类型（暂不使用隐私保护） */
     rc = ble_hs_id_infer_auto(0, &own_addr_type);
     if (rc != 0) {
-        joyinside_log_err("ble_hs_id_infer_auto failed; rc=%d\n", rc);
+        joyinside_log_err(TAG, "ble_hs_id_infer_auto failed; rc=%d", rc);
         return;
     }
 
@@ -177,11 +179,11 @@ static void nimble_on_sync(void)
  */
 static void nimble_host_task(void *param)
 {
-    joyinside_log_info("NimBLE host start");
+    joyinside_log_info(TAG, "NimBLE host start");
     /* 此函数只有在调用nimble_port_stop()时才会返回 */
     nimble_port_run();
 
-    joyinside_log_info("NimBLE host stop");
+    joyinside_log_info(TAG, "NimBLE host stop");
     nimble_port_freertos_deinit();
 }
 
@@ -200,16 +202,16 @@ static void nimble_host_task(void *param)
 void nimble_app_start(const char *name, const char *did, const uint8_t *mac, uint32_t pid, uint16_t model_id)
 {
     if (_b_running) {
-        joyinside_log_info("NimBLE is running!");
+        joyinside_log_info(TAG, "NimBLE is running!");
         return;
     }
     _b_running = 1;
 
-    joyinside_log_debug("nimble_app_start start: %u.", _b_running);
+    joyinside_log_debug(TAG, "nimble_app_start start: %u.", _b_running);
 
     /* 初始化NimBLE端口 */
     nimble_port_init();
-    joyinside_log_err("NimBLE 3 running: %u", _b_running);
+    joyinside_log_err(TAG, "NimBLE 3 running: %u", _b_running);
     /* 初始化NimBLE主机配置 */
     ble_hs_cfg.sync_cb = nimble_on_sync;
     ble_hs_cfg.store_status_cb = ble_store_util_status_rr;
@@ -221,11 +223,11 @@ void nimble_app_start(const char *name, const char *did, const uint8_t *mac, uin
     /* 初始化GATT TLS服务 */
     int rc = gatt_tls_srv_init();
     assert(rc == 0);
-    joyinside_log_err("NimBLE  1 running: %u", _b_running);
+    joyinside_log_err(TAG, "NimBLE  1 running: %u", _b_running);
     /* 设置服务数据和设备信息 */
     svc_dat_set(_svc_dat, pid, did, mac, model_id);
     memcpy(_dev_mac, mac, 6);
-    joyinside_log_err("NimBLE 2 running: %u", _b_running);
+    joyinside_log_err(TAG, "NimBLE 2 running: %u", _b_running);
 
     /* 设置默认设备名称 */
     rc = ble_svc_gap_device_name_set(name);
@@ -237,9 +239,9 @@ void nimble_app_start(const char *name, const char *did, const uint8_t *mac, uin
     /* 启动NimBLE主机任务 */
     nimble_port_freertos_init(nimble_host_task);
 
-    joyinside_log_info("NimBLE has completed startup");
+    joyinside_log_info(TAG, "NimBLE has completed startup");
 
-    joyinside_log_err("NimBLE app_start running: %u", _b_running);
+    joyinside_log_err(TAG, "NimBLE app_start running: %u", _b_running);
 }
 
 /**
@@ -250,27 +252,27 @@ void nimble_app_start(const char *name, const char *did, const uint8_t *mac, uin
    heap-logging intent without pulling in that dependency. */
 static void print_mem(const char *msg)
 {
-    joyinside_log_info("[mem] %s: free heap=%u, min=%u", msg,
+    joyinside_log_info(TAG, "[mem] %s: free heap=%u, min=%u", msg,
                        (unsigned)esp_get_free_heap_size(),
                        (unsigned)esp_get_minimum_free_heap_size());
 }
 void nimble_app_stop(void)
 {
     print_mem("app stop start");
-    joyinside_log_debug("nimble_app_stop start.");
+    joyinside_log_debug(TAG, "nimble_app_stop start.");
     if ( !_b_running ) {
-        joyinside_log_info("NimBLE is not running: %u", _b_running);
+        joyinside_log_info(TAG, "NimBLE is not running: %u", _b_running);
         return;
     }
-    joyinside_log_err("NimBLE running: %u", _b_running);
+    joyinside_log_err(TAG, "NimBLE running: %u", _b_running);
     _b_running = 0;
-    joyinside_log_err("NimBLE running: %u", _b_running);
+    joyinside_log_err(TAG, "NimBLE running: %u", _b_running);
 
     nimble_adv_stop();
 
     // 记录停止前堆内存
     size_t heap_before = esp_get_free_heap_size();
-    joyinside_log_info("stop nimble_app, heap_before_stop=%u", (unsigned)heap_before);
+    joyinside_log_info(TAG, "stop nimble_app, heap_before_stop=%u", (unsigned)heap_before);
 
     //ble_svc_gatt_deinit();
     //ble_svc_gap_deinit();
@@ -284,7 +286,7 @@ void nimble_app_stop(void)
     // 记录停止后堆内存与差值
     size_t heap_after = esp_get_free_heap_size();
     int heap_diff = (int)heap_after - (int)heap_before;
-    joyinside_log_info("nimble_app stopped, heap_after_stop=%u, diff=%d", (unsigned)heap_after, heap_diff);
+    joyinside_log_info(TAG, "nimble_app stopped, heap_after_stop=%u, diff=%d", (unsigned)heap_after, heap_diff);
 
     print_mem("app stop end");
 }
@@ -300,12 +302,12 @@ const uint8_t* nimble_app_get_mac_address(void)
 
 void nimble_adv_start(void)
 {
-    joyinside_log_err("NimBLE adv start running: %u", _b_running);
+    joyinside_log_err(TAG, "NimBLE adv start running: %u", _b_running);
     start_advertise();
 }
 
 void nimble_adv_stop(void)
 {
-    joyinside_log_err("NimBLE adv stop running: %u", _b_running);
+    joyinside_log_err(TAG, "NimBLE adv stop running: %u", _b_running);
     ble_gap_adv_stop();
 }

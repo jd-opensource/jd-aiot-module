@@ -4,7 +4,7 @@
 #include <string.h>
 #include <time.h>
 
-#include "esp_log.h"
+#include "joyinside_log.h"
 #include "esp_mac.h"
 #include "esp_app_desc.h"
 
@@ -74,7 +74,7 @@ static void handle_read_mac(const uint8_t *payload, uint16_t len)
     uint8_t mac[6] = {0};
     esp_err_t err = esp_read_mac(mac, ESP_MAC_BT);
     if (err != ESP_OK) {
-        ESP_LOGE(TAG, "Read MAC failed: %s", esp_err_to_name(err));
+        joyinside_log_err(TAG, "Read MAC failed: %s", esp_err_to_name(err));
         return;
     }
     char str[18] = {0};
@@ -121,7 +121,7 @@ static void handle_read_pid(const uint8_t *payload, uint16_t len)
     (void)len;
     uint8_t *buf = (uint8_t *)app_mem_alloc_psram(AT_STR_FIELD_MAX * 5);
     if (!buf) {
-        ESP_LOGE(TAG, "Read PID failed: OOM");
+        joyinside_log_err(TAG, "Read PID failed: OOM");
         drv_at_uart_raw_send(AT_CMD_READ_PID_RSP, NULL, 0);
         return;
     }
@@ -212,7 +212,7 @@ static void handle_write_pid(const uint8_t *payload, uint16_t len)
 
     scratch = (char *)app_mem_alloc_psram(AT_STR_FIELD_MAX * 3);
     if (!scratch) {
-        ESP_LOGE(TAG, "Write PID failed: OOM");
+        joyinside_log_err(TAG, "Write PID failed: OOM");
         status = AT_STATUS_FAIL;
         goto out;
     }
@@ -258,7 +258,7 @@ static void handle_write_pid(const uint8_t *payload, uint16_t len)
     uint16_t model_id = AT_READ_U16_BE(&payload[off]);
     off += 2;
 
-    ESP_LOGI(TAG, "Write PID: pid=%u appid=%u feature=%u model=%u",
+    joyinside_log_info(TAG, "Write PID: pid=%u appid=%u feature=%u model=%u",
              (unsigned)pid, (unsigned)appid, (unsigned)feature_ver, (unsigned)model_id);
 
     /* Persist each field; the byte layout mirrors handle_read_pid so KV and
@@ -272,7 +272,7 @@ static void handle_write_pid(const uint8_t *payload, uint16_t len)
         dev_info_set(KV_JOYINSIDE_VENDORID, vendor, vendor_len) != ESP_OK ||
         dev_info_set(KV_DEV_FEATURE_VERSION, &feature_ver, sizeof(feature_ver)) != ESP_OK ||
         dev_info_set(KV_DEV_MODEL_ID, &model_id, sizeof(model_id)) != ESP_OK) {
-        ESP_LOGE(TAG, "Write PID failed: persisting identity keys");
+        joyinside_log_err(TAG, "Write PID failed: persisting identity keys");
         status = AT_STATUS_FAIL;
     }
 
@@ -313,7 +313,7 @@ static void handle_sleep(const uint8_t *payload, uint16_t len)
     (void)len;
     uint8_t status = AT_STATUS_OK;
     drv_at_uart_raw_send(AT_CMD_SLEEP_RSP, &status, 1);
-    ESP_LOGW(TAG, "Sleep requested: low-power path not yet implemented (no-op)");
+    joyinside_log_warn(TAG, "Sleep requested: low-power path not yet implemented (no-op)");
 }
 
 static void handle_volume_get(const uint8_t *payload, uint16_t len)
@@ -330,13 +330,13 @@ static void handle_volume_set(const uint8_t *payload, uint16_t len)
 {
     uint8_t status = AT_STATUS_OK;
     if (!payload || len < 1) {
-        ESP_LOGW(TAG, "Volume set: empty payload");
+        joyinside_log_warn(TAG, "Volume set: empty payload");
         status = AT_STATUS_BAD_ARG;
     } else {
         int vol = payload[0];
         esp_err_t err = dev_info_set(KV_DEV_VOL, &vol, sizeof(vol));
         if (err != ESP_OK) {
-            ESP_LOGE(TAG, "Volume set failed: persist %s", esp_err_to_name(err));
+            joyinside_log_err(TAG, "Volume set failed: persist %s", esp_err_to_name(err));
             status = AT_STATUS_BAD_ARG;
         } else {
             app_event_post(APP_EVT_VOLUME_CHANGED);
@@ -359,7 +359,7 @@ static void handle_tone_set(const uint8_t *payload, uint16_t len)
     (void)len;
     uint8_t status = AT_STATUS_OK;
     drv_at_uart_raw_send(AT_CMD_TONE_SET_RSP, &status, 1);
-    ESP_LOGI(TAG, "Tone set: accepted (tone persistence not yet implemented)");
+    joyinside_log_info(TAG, "Tone set: accepted (tone persistence not yet implemented)");
 }
 
 typedef void (*at_cmd_fn_t)(const uint8_t *payload, uint16_t len);
@@ -393,5 +393,5 @@ void at_commands_dispatch(uint16_t action_id, const uint8_t *payload, uint16_t l
             return;
         }
     }
-    ESP_LOGW(TAG, "Unhandled command 0x%04X (len=%u)", action_id, (unsigned)len);
+    joyinside_log_warn(TAG, "Unhandled command 0x%04X (len=%u)", action_id, (unsigned)len);
 }

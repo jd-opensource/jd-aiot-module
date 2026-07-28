@@ -5,7 +5,7 @@
 #include <string.h>
 #include <strings.h>
 
-#include "esp_log.h"
+#include "joyinside_log.h"
 
 #include "mbedtls/md5.h"
 
@@ -38,11 +38,11 @@ static xiot_prop_val_t *find_action_piid(xiot_action_t *action, int piid, int ty
         xiot_prop_arg_t *arg = action->args + i;
         if (arg->info.piid == piid) {
             if (arg->val_cnt <= 0) {
-                ESP_LOGE(TAG, "action piid(%d) val_cnt=%d", piid, arg->val_cnt);
+                joyinside_log_err(TAG, "action piid(%d) val_cnt=%d", piid, arg->val_cnt);
                 return NULL;
             }
             if (arg->vals->type != type) {
-                ESP_LOGE(TAG, "action piid(%d) type=%d != %d", piid, arg->vals->type, type);
+                joyinside_log_err(TAG, "action piid(%d) type=%d != %d", piid, arg->vals->type, type);
                 return NULL;
             }
             return arg->vals;
@@ -85,7 +85,7 @@ static void ota_action_handle(void *client, const char *id, xiot_query_action_pa
                iot_xmodem_ota_is_running() an in-flight external-host transfer
                whose reboot must not collide with this one. */
             if (ota_is_running() || iot_us673_ota_is_running() || iot_xmodem_ota_is_running()) {
-                ESP_LOGW(TAG, "OTA already in progress, reject duplicate action");
+                joyinside_log_warn(TAG, "OTA already in progress, reject duplicate action");
                 result.status = -1;
                 result.description = "ota busy";
             } else {
@@ -103,7 +103,7 @@ static void ota_action_handle(void *client, const char *id, xiot_query_action_pa
                 /* An OTA (including an in-flight XMODEM transfer that outlives its
                    triggering action) is already running. Reject, so we don't
                    delete the /mcu image being streamed out from under it. */
-                ESP_LOGW(TAG, "OTA already in progress, reject MCU OTA action");
+                joyinside_log_warn(TAG, "OTA already in progress, reject MCU OTA action");
                 result.status = -1;
                 result.description = "ota busy";
             } else {
@@ -123,12 +123,12 @@ static void ota_action_handle(void *client, const char *id, xiot_query_action_pa
 
                 if (file_download(ota_param.url, ota_param.fireware_path,
                                   (int)ota_param.fireware_size, ota_param.md5) != 0) {
-                    ESP_LOGE(TAG, "MCU firmware download failed");
+                    joyinside_log_err(TAG, "MCU firmware download failed");
                     result.status = -1;
                     result.description = "MCU firmware download failed";
                 } else if (joyinside_calculate_file_crc32(ota_param.fireware_path,
                                                           ota_param.fireware_size, &ota_param.crc32) != 0) {
-                    ESP_LOGE(TAG, "MCU firmware crc32 failed");
+                    joyinside_log_err(TAG, "MCU firmware crc32 failed");
                     result.status = -1;
                     result.description = "calculate crc32 fail";
                 } else {
@@ -137,18 +137,18 @@ static void ota_action_handle(void *client, const char *id, xiot_query_action_pa
                     /* Persist the params only after a good download+crc, so a
                        stray READ_OTA_START never serves a failed/half image. */
                     if (dev_info_set(KV_MCU_OTA_PARAMS, &ota_param, sizeof(ota_param)) != ESP_OK) {
-                        ESP_LOGE(TAG, "MCU OTA: persist params failed");
+                        joyinside_log_err(TAG, "MCU OTA: persist params failed");
                     }
                     /* Hand a heap copy to the bridge (it owns and frees it); the
                        READ_OTA_START handler reads the params back from KV. */
                     xiot_ota_param_t *param = (xiot_ota_param_t *)app_mem_calloc_psram(1, sizeof(*param));
                     if (param) {
                         memcpy(param, &ota_param, sizeof(*param));
-                        ESP_LOGI(TAG, "MCU OTA: version=%s crc32=0x%08X",
+                        joyinside_log_info(TAG, "MCU OTA: version=%s crc32=0x%08X",
                                  param->version, (unsigned)param->crc32);
                         iot_xmodem_ota_start_at_protocol(param);
                     } else {
-                        ESP_LOGE(TAG, "MCU OTA: OOM copying params");
+                        joyinside_log_err(TAG, "MCU OTA: OOM copying params");
                     }
                 }
             }
@@ -184,7 +184,7 @@ static void on_dev_unbind(const xiot_message_bind_info_t *info)
        ssid/psk/botid/vol, keeping identity). The reference author flagged this as
        a server-side-bug workaround; it is reversible (re-provision) so it is
        ported as-is. See the S2.4 decision note in the handoff. */
-    ESP_LOGW(TAG, "xiot device unbind for this DID; triggering factory reset");
+    joyinside_log_warn(TAG, "xiot device unbind for this DID; triggering factory reset");
     app_event_post(APP_EVT_FACTORY_RESET);
 }
 
@@ -195,12 +195,12 @@ static void on_dev_unbind(const xiot_message_bind_info_t *info)
 static void on_get_access_key(const char *access_key)
 {
     if (!access_key || !access_key[0]) {
-        ESP_LOGW(TAG, "get-access-key result empty");
+        joyinside_log_warn(TAG, "get-access-key result empty");
         return;
     }
     unsigned char md5[16];
     if (mbedtls_md5((const unsigned char *)access_key, strlen(access_key), md5) != 0) {
-        ESP_LOGE(TAG, "device_token md5 failed");
+        joyinside_log_err(TAG, "device_token md5 failed");
         return;
     }
     char token[33] = {0};
@@ -210,10 +210,10 @@ static void on_get_access_key(const char *access_key)
         token[i * 2 + 1] = hex[md5[i] & 0x0F];
     }
     if (dev_info_set(KV_JOYINSIDE_DEVICETOKEN, token, (int)strlen(token)) != ESP_OK) {
-        ESP_LOGW(TAG, "Save device_token failed");
+        joyinside_log_warn(TAG, "Save device_token failed");
         return;
     }
-    ESP_LOGI(TAG, "device_token provisioned");
+    joyinside_log_info(TAG, "device_token provisioned");
 }
 
 /* Ask the cloud for the access key so we can derive the AI-cloud device token.
@@ -230,14 +230,14 @@ static void request_access_key(void *client)
     if (query) {
         xcp_client_send(client, query);
         cJSON_Delete(query);
-        ESP_LOGI(TAG, "get-access-key query sent (device_token missing)");
+        joyinside_log_info(TAG, "get-access-key query sent (device_token missing)");
     }
 }
 
 void iot_msg_dispatch(void *ctx, xiot_cloud_msg_t *msg, void *param)
 {
     (void)ctx;
-    ESP_LOGI(TAG, "xiot msg type %d", msg->type);
+    joyinside_log_info(TAG, "xiot msg type %d", msg->type);
 
     switch (msg->type) {
     case XIOT_MSG_TYPE_IQ_QUERY_WRITE_PROP:
@@ -259,7 +259,7 @@ void iot_msg_dispatch(void *ctx, xiot_cloud_msg_t *msg, void *param)
         break;
     case XIOT_MSG_TYPE_MESSAGE_DEV_BIND:
         /* TODO(later): persist owner id when the account layer needs it. */
-        ESP_LOGI(TAG, "xiot device bound (owner=%s)", msg->dev_bind_unbind.ownerId ? msg->dev_bind_unbind.ownerId : "");
+        joyinside_log_info(TAG, "xiot device bound (owner=%s)", msg->dev_bind_unbind.ownerId ? msg->dev_bind_unbind.ownerId : "");
         break;
     case XIOT_MSG_TYPE_MESSAGE_DEV_UNBIND:
         on_dev_unbind(&msg->dev_bind_unbind);
@@ -271,10 +271,10 @@ void iot_msg_dispatch(void *ctx, xiot_cloud_msg_t *msg, void *param)
         /* Time sync via xiot is dormant in the reference (the periodic query is
            never armed); device time comes from BLE/AT. Batch 6 owns the SNTP
            evaluation. Logged as informational only. */
-        ESP_LOGI(TAG, "xiot timestamp result received (not consumed)");
+        joyinside_log_info(TAG, "xiot timestamp result received (not consumed)");
         break;
     default:
-        ESP_LOGD(TAG, "xiot msg type %d not handled", msg->type);
+        joyinside_log_debug(TAG, "xiot msg type %d not handled", msg->type);
         break;
     }
 }
@@ -283,7 +283,7 @@ void iot_connect_cb(void *param, int is_connect)
 {
     iot_cloud_set_connected(is_connect != 0);
     if (is_connect) {
-        ESP_LOGI(TAG, "xiot control cloud connected");
+        joyinside_log_info(TAG, "xiot control cloud connected");
         /* Report this device's module properties now (connected == 1 here, so
            the send is valid), then arm the first full-property poll of the MCU
            host. A PROP_NOTIFY from the host later backs the poll off to 3h. */
@@ -294,7 +294,7 @@ void iot_connect_cb(void *param, int is_connect)
         request_access_key(param);
         app_event_post(APP_EVT_IOT_CLOUD_CONNECTED);
     } else {
-        ESP_LOGW(TAG, "xiot control cloud disconnected (xcp_client will retry)");
+        joyinside_log_warn(TAG, "xiot control cloud disconnected (xcp_client will retry)");
         app_event_post(APP_EVT_IOT_CLOUD_DISCONNECTED);
     }
 }

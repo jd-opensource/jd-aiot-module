@@ -7,7 +7,7 @@
 #include "freertos/queue.h"
 #include "freertos/idf_additions.h"
 
-#include "esp_log.h"
+#include "joyinside_log.h"
 #include "esp_system.h"
 #include "esp_timer.h"
 #include "esp_partition.h"
@@ -90,13 +90,13 @@ static int wait_resp(uint16_t *cmd, uint8_t *buf, int buf_len, int timeout_ms)
 static void us673_ota_task(void *arg)
 {
     (void)arg;
-    ESP_LOGI(TAG, "US673 OTA: start, mcu_size=%u", (unsigned)_g.mcu_size);
+    joyinside_log_info(TAG, "US673 OTA: start, mcu_size=%u", (unsigned)_g.mcu_size);
 
     _g.result = -1;
 
     _g.mcu_part = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_SPIFFS, "us673_ota");
     if (!_g.mcu_part) {
-        ESP_LOGE(TAG, "US673 OTA: us673_ota partition not found");
+        joyinside_log_err(TAG, "US673 OTA: us673_ota partition not found");
         goto done;
     }
 
@@ -115,19 +115,19 @@ static void us673_ota_task(void *arg)
         uint8_t resp_buf[64];
         int resp_len = wait_resp(&resp_cmd, resp_buf, sizeof(resp_buf), CIAS_OTA_RESP_TIMEOUT_MS);
         if (resp_len < 0) {
-            ESP_LOGE(TAG, "US673 OTA: OTA_START timeout");
+            joyinside_log_err(TAG, "US673 OTA: OTA_START timeout");
             goto done;
         }
         if (resp_cmd != CIAS_CMD_OTA_START) {
-            ESP_LOGE(TAG, "US673 OTA: OTA_START rejected, cmd=0x%04X", resp_cmd);
+            joyinside_log_err(TAG, "US673 OTA: OTA_START rejected, cmd=0x%04X", resp_cmd);
             goto done;
         }
         if (resp_len > 0) {
-            ESP_LOGI(TAG, "US673 OTA: OTA_START resp payload(%dB): %02x %02x %02x %02x %02x %02x %02x %02x",
+            joyinside_log_info(TAG, "US673 OTA: OTA_START resp payload(%dB): %02x %02x %02x %02x %02x %02x %02x %02x",
                 resp_len, resp_buf[0], resp_buf[1], resp_buf[2], resp_buf[3],
                 resp_buf[4], resp_buf[5], resp_buf[6], resp_buf[7]);
         }
-        ESP_LOGI(TAG, "US673 OTA: device confirmed OTA_START");
+        joyinside_log_info(TAG, "US673 OTA: device confirmed OTA_START");
     }
 
     /* 2. Send the firmware in OTA_DATA packets (seq + data), each acked. */
@@ -139,12 +139,12 @@ static void us673_ota_task(void *arg)
         static uint8_t pkt_buf[4 + CIAS_OTA_PKT_SIZE];   /* static: keep it off the task stack */
         static uint8_t read_buf[CIAS_OTA_PKT_SIZE];
 
-        ESP_LOGI(TAG, "US673 OTA: start sending data, total_pkts=%u, mcu_size=%u",
+        joyinside_log_info(TAG, "US673 OTA: start sending data, total_pkts=%u, mcu_size=%u",
             (unsigned)total_pkts, (unsigned)_g.mcu_size);
         {
             uint8_t verify_buf[16];
             esp_partition_read(_g.mcu_part, 0, verify_buf, sizeof(verify_buf));
-            ESP_LOGI(TAG, "US673 OTA: first 16B from flash: %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x",
+            joyinside_log_info(TAG, "US673 OTA: first 16B from flash: %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x",
                 verify_buf[0], verify_buf[1], verify_buf[2], verify_buf[3],
                 verify_buf[4], verify_buf[5], verify_buf[6], verify_buf[7],
                 verify_buf[8], verify_buf[9], verify_buf[10], verify_buf[11],
@@ -163,7 +163,7 @@ static void us673_ota_task(void *arg)
             }
             esp_err_t err = esp_partition_read(_g.mcu_part, read_offset, read_buf, aligned_read_len);
             if (err != ESP_OK) {
-                ESP_LOGE(TAG, "US673 OTA: read partition fail at offset=%u len=%d", (unsigned)read_offset, read_len);
+                joyinside_log_err(TAG, "US673 OTA: read partition fail at offset=%u len=%d", (unsigned)read_offset, read_len);
                 goto done;
             }
 
@@ -182,7 +182,7 @@ static void us673_ota_task(void *arg)
                 int resp_len = wait_resp(&resp_cmd, resp_buf, sizeof(resp_buf), CIAS_OTA_RESP_TIMEOUT_MS);
                 if (resp_len < 0) {
                     if (retry < 3 || (retry % 20) == 0) {
-                        ESP_LOGW(TAG, "US673 OTA: seq=%u no resp (retry %d)", (unsigned)seq, retry);
+                        joyinside_log_warn(TAG, "US673 OTA: seq=%u no resp (retry %d)", (unsigned)seq, retry);
                     }
                     continue;   /* timeout, retry */
                 }
@@ -190,7 +190,7 @@ static void us673_ota_task(void *arg)
                     if (resp_len >= 4) {
                         uint32_t ack_seq = resp_buf[0] | (resp_buf[1] << 8) | (resp_buf[2] << 16) | (resp_buf[3] << 24);
                         if (ack_seq != seq) {
-                            ESP_LOGW(TAG, "US673 OTA: ack_seq=%u != seq=%u, adjust", (unsigned)ack_seq, (unsigned)seq);
+                            joyinside_log_warn(TAG, "US673 OTA: ack_seq=%u != seq=%u, adjust", (unsigned)ack_seq, (unsigned)seq);
                             seq = ack_seq;
                         }
                     }
@@ -199,26 +199,26 @@ static void us673_ota_task(void *arg)
                 }
                 if (resp_cmd == CIAS_CMD_OTA_CHECKSUM_ERR) {
                     if (retry < 3) {
-                        ESP_LOGW(TAG, "US673 OTA: seq=%u checksum err (retry %d)", (unsigned)seq, retry);
+                        joyinside_log_warn(TAG, "US673 OTA: seq=%u checksum err (retry %d)", (unsigned)seq, retry);
                     }
                     continue;   /* checksum error, retry */
                 }
                 if (resp_cmd == CIAS_CMD_OTA_FAIL) {
                     if (resp_len > 0) {
-                        ESP_LOGE(TAG, "US673 OTA: device reported FAIL, payload(%dB): %02x %02x %02x %02x %02x %02x %02x %02x",
+                        joyinside_log_err(TAG, "US673 OTA: device reported FAIL, payload(%dB): %02x %02x %02x %02x %02x %02x %02x %02x",
                             resp_len, resp_buf[0], resp_buf[1], resp_buf[2], resp_buf[3],
                             resp_buf[4], resp_buf[5], resp_buf[6], resp_buf[7]);
                     } else {
-                        ESP_LOGE(TAG, "US673 OTA: device reported FAIL (no payload)");
+                        joyinside_log_err(TAG, "US673 OTA: device reported FAIL (no payload)");
                     }
                     goto done;
                 }
                 if (retry < 3) {
-                    ESP_LOGW(TAG, "US673 OTA: seq=%u unexpected resp cmd=0x%04X len=%d", (unsigned)seq, resp_cmd, resp_len);
+                    joyinside_log_warn(TAG, "US673 OTA: seq=%u unexpected resp cmd=0x%04X len=%d", (unsigned)seq, resp_cmd, resp_len);
                 }
             }
             if (!ok) {
-                ESP_LOGE(TAG, "US673 OTA: seq=%u retry %d times failed", (unsigned)seq, CIAS_OTA_MAX_RETRY);
+                joyinside_log_err(TAG, "US673 OTA: seq=%u retry %d times failed", (unsigned)seq, CIAS_OTA_MAX_RETRY);
                 goto done;
             }
             seq++;
@@ -226,12 +226,12 @@ static void us673_ota_task(void *arg)
             int pct = (int)((uint64_t)seq * 100 / total_pkts);
             if (pct / 10 != last_pct / 10) {
                 last_pct = pct;
-                ESP_LOGI(TAG, "US673 OTA: %d%% (%u/%u)", pct, (unsigned)seq, (unsigned)total_pkts);
+                joyinside_log_info(TAG, "US673 OTA: %d%% (%u/%u)", pct, (unsigned)seq, (unsigned)total_pkts);
             }
         }
 
         uint32_t elapsed_ms = (uint32_t)((esp_timer_get_time() - t_start) / 1000);
-        ESP_LOGI(TAG, "US673 OTA: data sent in %u.%03us (%u pkts)",
+        joyinside_log_info(TAG, "US673 OTA: data sent in %u.%03us (%u pkts)",
             (unsigned)(elapsed_ms / 1000), (unsigned)(elapsed_ms % 1000), (unsigned)total_pkts);
     }
 
@@ -242,23 +242,23 @@ static void us673_ota_task(void *arg)
         uint8_t resp_buf[64];
         int resp_len = wait_resp(&resp_cmd, resp_buf, sizeof(resp_buf), CIAS_OTA_FINISH_TIMEOUT_MS);
         if (resp_len < 0) {
-            ESP_LOGE(TAG, "US673 OTA: DATA_FINISH timeout");
+            joyinside_log_err(TAG, "US673 OTA: DATA_FINISH timeout");
             goto done;
         }
         if (resp_cmd == CIAS_CMD_OTA_SUCESS) {
-            ESP_LOGI(TAG, "US673 OTA: success!");
+            joyinside_log_info(TAG, "US673 OTA: success!");
             _g.result = 0;
         } else {
-            ESP_LOGE(TAG, "US673 OTA: fail, cmd=0x%04X", resp_cmd);
+            joyinside_log_err(TAG, "US673 OTA: fail, cmd=0x%04X", resp_cmd);
         }
     }
 
 done:
     _g.running = false;
     if (_g.result == 0) {
-        ESP_LOGI(TAG, "US673 OTA success, restart in 3s");
+        joyinside_log_info(TAG, "US673 OTA success, restart in 3s");
     } else {
-        ESP_LOGE(TAG, "US673 OTA fail, restart in 3s");
+        joyinside_log_err(TAG, "US673 OTA fail, restart in 3s");
     }
     vTaskDelay(pdMS_TO_TICKS(3000));
     esp_restart();
@@ -273,7 +273,7 @@ void iot_us673_ota_init(void)
 void iot_us673_ota_start(uint32_t mcu_size)
 {
     if (_g.running) {
-        ESP_LOGW(TAG, "US673 OTA already running");
+        joyinside_log_warn(TAG, "US673 OTA already running");
         return;
     }
     _g.running = true;
@@ -297,7 +297,7 @@ void iot_us673_ota_start(uint32_t mcu_size)
         .caps        = MALLOC_CAP_INTERNAL,
     };
     if (app_task_create(&spec, NULL, &_g.task_handle) != ESP_OK) {
-        ESP_LOGE(TAG, "US673 OTA task create failed");
+        joyinside_log_err(TAG, "US673 OTA task create failed");
         _g.running = false;
     }
 }

@@ -14,6 +14,8 @@
 
 #include "wifi_manager.h"
 
+static const char *TAG = "wifi";
+
 static wifi_manager_event_cb_t s_evt_cb;
 static void                   *s_evt_ctx;
 
@@ -97,7 +99,7 @@ static void wifi_manager_timer_cb(joyinside_timer_t *, void *)
         esp_netif_ip_info_t ip_info;
         esp_netif_get_ip_info(esp_netif_get_handle_from_ifkey("WIFI_STA_DEF"), &ip_info);
         if (ip_info.ip.addr == 0) {
-            joyinside_log_err("WIFI timer Can't find the ip, disconnect and retry connect wifi.");
+            joyinside_log_err(TAG, "WIFI timer Can't find the ip, disconnect and retry connect wifi.");
             esp_wifi_disconnect();
         }        
     } else if (_global_wifi_manager->status == JOYINSIDE_WIFI_STATE_CONNECTING ) {
@@ -113,22 +115,22 @@ void ntp_init();
 joyinside_err_t wifi_manager_init(void)
 {  
     if (_global_wifi_manager) {
-        joyinside_log_warn("wifi manager is already initialized.");
+        joyinside_log_warn(TAG, "wifi manager is already initialized.");
         return JOYINSIDE_ERR_FAIL;
     }
 
-    joyinside_log_info("Init WiFi Manager");
+    joyinside_log_info(TAG, "Init WiFi Manager");
 
     _global_wifi_manager = (wifi_mananger_t *)malloc(sizeof(wifi_mananger_t));
     if (!_global_wifi_manager) {
-        joyinside_log_err("OOM at alloc wifi manager.");
+        joyinside_log_err(TAG, "OOM at alloc wifi manager.");
         return JOYINSIDE_ERR_NO_MEM;
     }
     memset(_global_wifi_manager, 0x00, sizeof(wifi_mananger_t));
 
     _global_wifi_manager->timer = joyinside_timer_create("wifi_timer", 0, wifi_manager_timer_cb, NULL);
     if (!_global_wifi_manager->timer) {
-        joyinside_log_err("Create wifi mananger timer failed.\n");
+        joyinside_log_err(TAG, "Create wifi mananger timer failed.");
         return JOYINSIDE_ERR_FAIL;
     }
     _global_wifi_manager->reconnect_flag = 1; //default reconnect
@@ -172,7 +174,7 @@ joyinside_err_t wifi_manager_init(void)
 
 void wifi_manager_stop(void)
 {
-    joyinside_log_info("wifi_manager_stop");
+    joyinside_log_info(TAG, "wifi_manager_stop");
     esp_event_handler_unregister(WIFI_EVENT, ESP_EVENT_ANY_ID, &wifi_event_handler);
     esp_event_handler_unregister(IP_EVENT, IP_EVENT_STA_GOT_IP, &wifi_event_handler);
     esp_wifi_stop();
@@ -180,7 +182,7 @@ void wifi_manager_stop(void)
 
 void wifi_manager_deinit(void)
 {
-    joyinside_log_info("Deinit WiFi Manager");
+    joyinside_log_info(TAG, "Deinit WiFi Manager");
     wifi_manager_stop();
     esp_wifi_deinit();
 }
@@ -203,7 +205,7 @@ joyinside_err_t wifi_manager_connect(const char *ssid, const char *psk)
     joyinside_timer_stop(_global_wifi_manager->timer);
     _global_wifi_manager->reconnect_flag = 1;
 
-    joyinside_log_debug("start connect wifi: %s, psk: %s", ssid?ssid:"NULL", psk?psk:"NULL");
+    joyinside_log_debug(TAG, "start connect wifi: %s, psk: %s", ssid?ssid:"NULL", psk?psk:"NULL");
     if ( ssid ) {
         memset(_global_wifi_manager->ssid, 0x00, sizeof(_global_wifi_manager->ssid));
         memset(_global_wifi_manager->psk, 0x00, sizeof(_global_wifi_manager->psk));
@@ -217,7 +219,7 @@ joyinside_err_t wifi_manager_connect(const char *ssid, const char *psk)
         return JOYINSIDE_ERR_INVALID_ARG;
     }
 
-    joyinside_log_info("Start to connect wifi: %s", _global_wifi_manager->ssid);
+    joyinside_log_info(TAG, "Start to connect wifi: %s", _global_wifi_manager->ssid);
 
     wifi_config_t wifi_config = {0};
     strncpy((char*)wifi_config.sta.ssid, _global_wifi_manager->ssid, sizeof(wifi_config.sta.ssid));
@@ -242,7 +244,7 @@ joyinside_err_t wifi_manager_connect(const char *ssid, const char *psk)
 
 joyinside_err_t wifi_manager_disconnect()
 {
-    joyinside_log_info("wifi disconnect");
+    joyinside_log_info(TAG, "wifi disconnect");
     if (_global_wifi_manager) {
         joyinside_timer_stop(_global_wifi_manager->timer);
         _global_wifi_manager->reconnect_flag = 0;
@@ -292,19 +294,19 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base, int32_t e
                 
             case WIFI_EVENT_STA_CONNECTED:
                 _global_wifi_manager->retry_count = 0;
-                joyinside_log_info("Wifi connected.");
+                joyinside_log_info(TAG, "Wifi connected.");
                 _global_wifi_manager->status = JOYINSIDE_WIFI_STATE_CONNECTED;
                 wifi_mgr_emit(WIFI_MGR_EVT_CONNECTED);
                 wifi_manager_timer_reset();
                 break;
                 
             case WIFI_EVENT_STA_DISCONNECTED:
-                joyinside_log_info("WIFI disconnect.\n");
+                joyinside_log_info(TAG, "WIFI disconnect.");
                 _global_wifi_manager->status = JOYINSIDE_WIFI_STATE_DISCONNECTED;
                 wifi_mgr_emit(WIFI_MGR_EVT_DISCONNECTED);
                 //wifi_manager_connect(NULL, NULL); //
                 wifi_event_sta_disconnected_t* dis_event = (wifi_event_sta_disconnected_t*) event_data;
-                joyinside_log_err("Wifi connect failed, reason: %d", dis_event->reason);   
+                joyinside_log_err(TAG, "Wifi connect failed, reason: %d", dis_event->reason);   
                 wifi_manager_timer_reset();            
                 break;
 
@@ -328,7 +330,7 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base, int32_t e
                 snprintf(_global_wifi_manager->mask, sizeof(_global_wifi_manager->mask), IPSTR, IP2STR(&event->ip_info.netmask));
                 snprintf(_global_wifi_manager->gw, sizeof(_global_wifi_manager->gw), IPSTR, IP2STR(&event->ip_info.gw));
 
-                joyinside_log_info("DHCP success(ip %s, mask: %s, gw: %s)",
+                joyinside_log_info(TAG, "DHCP success(ip %s, mask: %s, gw: %s)",
                     _global_wifi_manager->ip, _global_wifi_manager->mask, _global_wifi_manager->gw);
 
                 _global_wifi_manager->status = JOYINSIDE_WIFI_STATE_GOT_IP;
@@ -354,7 +356,7 @@ int wifi_manager_is_connected()
 int wifi_scan_target(const char *target_ssid)
 {
     //esp_wifi_start();
-    joyinside_log_info("Start WiFi scan, ssid: %s", target_ssid);
+    joyinside_log_info(TAG, "Start WiFi scan, ssid: %s", target_ssid);
     wifi_scan_config_t scan_config = {
         // .ssid = (uint8_t *)target_ssid,
         .channel = 0,
@@ -373,7 +375,7 @@ int wifi_scan_target(const char *target_ssid)
     wifi_ap_record_t ap_info;
     esp_wifi_scan_get_ap_records(&ap_num, &ap_info);
 
-    joyinside_log_debug("SSID:%s RSSI:%d CH:%d\n",
+    joyinside_log_debug(TAG, "SSID:%s RSSI:%d CH:%d",
         ap_info.ssid,
         ap_info.rssi,
         ap_info.primary);

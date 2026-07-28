@@ -5,6 +5,7 @@ idf_component_register(
         "include"
     REQUIRES
         app_core
+        joyinside_log
         wifi_manager
         svc_dev_info
         lwip

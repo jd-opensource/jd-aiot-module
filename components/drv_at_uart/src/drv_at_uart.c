@@ -12,7 +12,7 @@
 #include "freertos/semphr.h"
 #include "freertos/idf_additions.h"
 
-#include "esp_log.h"
+#include "joyinside_log.h"
 #include "driver/uart.h"
 #include "driver/gpio.h"
 #include "driver/usb_serial_jtag.h"
@@ -193,7 +193,7 @@ static void buffer_append(packet_buffer_t *buf, const uint8_t *data, uint16_t le
     }
     uint16_t available = buffer_available_space(buf);
     if (len > available) {
-        ESP_LOGW(TAG, "RX buffer overflow, dropping %d bytes", len - available);
+        joyinside_log_warn(TAG, "RX buffer overflow, dropping %d bytes", len - available);
         len = available;
     }
     for (uint16_t i = 0; i < len; i++) {
@@ -243,7 +243,7 @@ static int find_complete_packet(packet_buffer_t *buf, uint16_t *packet_len)
         uint8_t v1 = buf->buffer[(peek_pos + 3) % AT_PACKET_BUFFER_SIZE];
         if (v0 != 0x00 || v1 != 0x01) {
             buffer_consume(buf, i + 2);
-            ESP_LOGW(TAG, "Discarded %d bytes: bad version", i + 2);
+            joyinside_log_warn(TAG, "Discarded %d bytes: bad version", i + 2);
             return -1;
         }
         uint16_t len_pos = (peek_pos + 6) % AT_PACKET_BUFFER_SIZE;
@@ -252,7 +252,7 @@ static int find_complete_packet(packet_buffer_t *buf, uint16_t *packet_len)
         uint16_t total = 9 + payload_len;
         if (total > AT_PACKET_BUFFER_SIZE) {
             buffer_consume(buf, 9);
-            ESP_LOGW(TAG, "Discarded oversize packet claim (len=%d)", payload_len);
+            joyinside_log_warn(TAG, "Discarded oversize packet claim (len=%d)", payload_len);
             continue;
         }
         if (available - i >= total) {
@@ -274,28 +274,28 @@ static int find_complete_packet(packet_buffer_t *buf, uint16_t *packet_len)
 static void on_frame_received(const uint8_t *data, uint16_t length)
 {
     if (data == NULL || length < 9) {
-        ESP_LOGE(TAG, "RX drop: frame too short (%d)", length);
+        joyinside_log_err(TAG, "RX drop: frame too short (%d)", length);
         return;
     }
     uint16_t header = (data[0] << 8) | data[1];
     if (header != AT_PROTOCOL_HEADER) {
-        ESP_LOGE(TAG, "RX drop: bad header 0x%04X", header);
+        joyinside_log_err(TAG, "RX drop: bad header 0x%04X", header);
         return;
     }
     uint16_t version = (data[2] << 8) | data[3];
     if (version != AT_PROTOCOL_VERSION) {
-        ESP_LOGE(TAG, "RX drop: unsupported version 0x%04X", version);
+        joyinside_log_err(TAG, "RX drop: unsupported version 0x%04X", version);
         return;
     }
     uint16_t action_id = (data[4] << 8) | data[5];
     uint16_t payload_len = (data[6] << 8) | data[7];
     if (payload_len > AT_UART_PAYLOAD_MAX || length != 9 + payload_len) {
-        ESP_LOGE(TAG, "RX drop: length mismatch (payload=%d, frame=%d)", payload_len, length);
+        joyinside_log_err(TAG, "RX drop: length mismatch (payload=%d, frame=%d)", payload_len, length);
         return;
     }
     uint8_t got = at_checksum(data, length - 1);
     if (got != data[8 + payload_len]) {
-        ESP_LOGE(TAG, "RX drop: checksum expect 0x%02X got 0x%02X", data[8 + payload_len], got);
+        joyinside_log_err(TAG, "RX drop: checksum expect 0x%02X got 0x%02X", data[8 + payload_len], got);
         return;
     }
 
@@ -345,12 +345,12 @@ static int xmodem_get_fireware_data(const uint32_t offset, uint8_t *buffer, size
         return 0;
     }
     if (lseek(s_g.xmodem_fd, (off_t)offset, SEEK_SET) < 0) {
-        ESP_LOGE(TAG, "XMODEM lseek failed, errno=%d", errno);
+        joyinside_log_err(TAG, "XMODEM lseek failed, errno=%d", errno);
         return 0;
     }
     ssize_t ret = read(s_g.xmodem_fd, buffer, buffer_size);
     if (ret < 0) {
-        ESP_LOGE(TAG, "XMODEM read failed, errno=%d", errno);
+        joyinside_log_err(TAG, "XMODEM read failed, errno=%d", errno);
         return 0;
     }
     /* Pad the final short block with CTRL-Z, as XMODEM requires. */
@@ -376,7 +376,7 @@ static esp_err_t xmodem_transmitter_open(const char *fireware_path, size_t firew
 {
     s_g.xmodem_fd = open(fireware_path, O_RDONLY);
     if (s_g.xmodem_fd < 0) {
-        ESP_LOGE(TAG, "XMODEM: open %s failed", fireware_path);
+        joyinside_log_err(TAG, "XMODEM: open %s failed", fireware_path);
         return ESP_FAIL;
     }
     /* Round the transmit size up to a whole XMODEM block. */
@@ -385,7 +385,7 @@ static esp_err_t xmodem_transmitter_open(const char *fireware_path, size_t firew
 
     s_g.xmodem = xmodem_transmit_create(s_g.xmodem_size);
     if (!s_g.xmodem) {
-        ESP_LOGE(TAG, "XMODEM: create transmitter failed");
+        joyinside_log_err(TAG, "XMODEM: create transmitter failed");
         close(s_g.xmodem_fd);
         s_g.xmodem_fd = -1;
         return ESP_FAIL;
@@ -413,7 +413,7 @@ static void xmodem_transmitter_close(void)
 /* Leave XMODEM mode and return to AT framing (runs on the RX task). */
 static void xmodem_exit_mode(void)
 {
-    ESP_LOGI(TAG, "exit XMODEM mode");
+    joyinside_log_info(TAG, "exit XMODEM mode");
     uart_flush_input(AT_UART_NUM);
     xSemaphoreTake(s_g.xmodem_lock, portMAX_DELAY);
     s_g.mode = AT_UART_MODE_AT;
@@ -429,14 +429,14 @@ static void at_recv_task(void *arg)
     uint8_t *temp = app_mem_alloc_psram(AT_UART_RX_BUF_SIZE);
     uint8_t *pkt = app_mem_alloc_psram(AT_PACKET_BUFFER_SIZE);
     if (!temp || !pkt) {
-        ESP_LOGE(TAG, "RX task: OOM");
+        joyinside_log_err(TAG, "RX task: OOM");
         app_mem_free(temp);
         app_mem_free(pkt);
         vTaskDelete(NULL);
         return;
     }
     buffer_init(&s_g.rx_buffer);
-    ESP_LOGI(TAG, "RX task started");
+    joyinside_log_info(TAG, "RX task started");
     while (s_g.running) {
         if (s_g.mode == AT_UART_MODE_XMODEM) {
             /* Exclusive firmware transfer: step the XMODEM state machine and do
@@ -446,7 +446,7 @@ static void at_recv_task(void *arg)
             xmodem_transmit_status_t st = xmodem_transmit_state(s_g.xmodem);
             if (st == XMODEM_TRANSMIT_COMPLETE || st == XMODEM_TRANSMIT_ABOUT_TRANSFER) {
                 bool ok = (st == XMODEM_TRANSMIT_COMPLETE);
-                ESP_LOGI(TAG, "XMODEM transmit %s", ok ? "complete" : "failed");
+                joyinside_log_info(TAG, "XMODEM transmit %s", ok ? "complete" : "failed");
                 xmodem_exit_mode();
                 if (s_g.xmodem_done_cb) {
                     s_g.xmodem_done_cb(ok, s_g.xmodem_done_ctx);
@@ -470,7 +470,7 @@ static void at_recv_task(void *arg)
             }
         }
         if (s_g.rx_buffer.data_len == AT_PACKET_BUFFER_SIZE) {
-            ESP_LOGW(TAG, "RX buffer full, reset");
+            joyinside_log_warn(TAG, "RX buffer full, reset");
             buffer_init(&s_g.rx_buffer);
         }
     }
@@ -485,14 +485,14 @@ static void at_usj_recv_task(void *arg)
     uint8_t *temp = app_mem_alloc_psram(AT_UART_RX_BUF_SIZE);
     uint8_t *pkt = app_mem_alloc_psram(AT_PACKET_BUFFER_SIZE);
     if (!temp || !pkt) {
-        ESP_LOGE(TAG, "USB-JTAG RX task: OOM");
+        joyinside_log_err(TAG, "USB-JTAG RX task: OOM");
         app_mem_free(temp);
         app_mem_free(pkt);
         vTaskDelete(NULL);
         return;
     }
     buffer_init(&s_g.usj_buffer);
-    ESP_LOGI(TAG, "USB-JTAG command receiver started");
+    joyinside_log_info(TAG, "USB-JTAG command receiver started");
     uint32_t stale_ticks = 0;
     while (s_g.running) {
         int len = usb_serial_jtag_read_bytes(temp, AT_UART_RX_BUF_SIZE, pdMS_TO_TICKS(20));
@@ -508,7 +508,7 @@ static void at_usj_recv_task(void *arg)
             /* A partial frame with no further bytes (~1.5s): treat as an
                aborted transfer and flush, else it wedges framing forever. */
             if (s_g.usj_buffer.data_len > 0 && ++stale_ticks >= AT_USJ_STALE_TICKS) {
-                ESP_LOGW(TAG, "USB-JTAG stale partial frame, flush");
+                joyinside_log_warn(TAG, "USB-JTAG stale partial frame, flush");
                 buffer_init(&s_g.usj_buffer);
                 stale_ticks = 0;
             }
@@ -526,7 +526,7 @@ static void at_usj_recv_task(void *arg)
             }
         }
         if (s_g.usj_buffer.data_len == AT_PACKET_BUFFER_SIZE) {
-            ESP_LOGW(TAG, "USB-JTAG buffer full, reset");
+            joyinside_log_warn(TAG, "USB-JTAG buffer full, reset");
             buffer_init(&s_g.usj_buffer);
         }
     }
@@ -559,7 +559,7 @@ static void at_send_task(void *arg)
             ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(s_g.current_cmd.timeout_ms)) == 0) {
             at_uart_cmd_t timeout_cmd = {0};
             if (timeout_claim_rsp(&timeout_cmd)) {
-                ESP_LOGW(TAG, "Action 0x%04X: response timeout", timeout_cmd.action_id);
+                joyinside_log_warn(TAG, "Action 0x%04X: response timeout", timeout_cmd.action_id);
                 if (timeout_cmd.rsp_cb) {
                     /* Invoke the callback once with a NULL payload so the caller
                        releases the pending request (and can answer any upstream
@@ -591,7 +591,7 @@ bool drv_at_uart_send(uint16_t action_id, uint16_t rsp_action_id, const uint8_t 
                       uint16_t len, uint32_t timeout_ms, at_uart_rsp_cb_t rsp_cb, void *user_data)
 {
     if (len > AT_UART_PAYLOAD_MAX) {
-        ESP_LOGE(TAG, "Send failed: payload %d exceeds max %d", len, AT_UART_PAYLOAD_MAX);
+        joyinside_log_err(TAG, "Send failed: payload %d exceeds max %d", len, AT_UART_PAYLOAD_MAX);
         return false;
     }
     at_uart_cmd_t cmd = {0};
@@ -610,7 +610,7 @@ bool drv_at_uart_send(uint16_t action_id, uint16_t rsp_action_id, const uint8_t 
 bool drv_at_uart_raw_send(uint16_t action_id, const uint8_t *payload, uint16_t len)
 {
     if (len > AT_UART_PAYLOAD_MAX) {
-        ESP_LOGE(TAG, "Raw send failed: payload %d exceeds max %d", len, AT_UART_PAYLOAD_MAX);
+        joyinside_log_err(TAG, "Raw send failed: payload %d exceeds max %d", len, AT_UART_PAYLOAD_MAX);
         return false;
     }
     if (s_g.mode == AT_UART_MODE_XMODEM) {
@@ -636,14 +636,14 @@ esp_err_t drv_at_uart_xmodem_prepare(const char *fireware_path, size_t fireware_
     if (!s_g.running) {
         return ESP_ERR_INVALID_STATE;
     }
-    ESP_LOGI(TAG, "XMODEM prepare: %s (%u bytes)", fireware_path, (unsigned)fireware_size);
+    joyinside_log_info(TAG, "XMODEM prepare: %s (%u bytes)", fireware_path, (unsigned)fireware_size);
     /* Serialise check-and-open so two near-simultaneous READ_OTA_START frames
        (one on UART1, one on the USB-JTAG mirror) can't both open a transmitter
        and leak an fd / clobber the handle. */
     xSemaphoreTake(s_g.xmodem_lock, portMAX_DELAY);
     esp_err_t err;
     if (s_g.mode == AT_UART_MODE_XMODEM || s_g.xmodem) {
-        ESP_LOGW(TAG, "XMODEM already active");
+        joyinside_log_warn(TAG, "XMODEM already active");
         err = ESP_ERR_INVALID_STATE;
     } else {
         err = xmodem_transmitter_open(fireware_path, fireware_size);
@@ -657,10 +657,10 @@ void drv_at_uart_xmodem_commit(void)
     xSemaphoreTake(s_g.xmodem_lock, portMAX_DELAY);
     if (!s_g.xmodem) {
         xSemaphoreGive(s_g.xmodem_lock);
-        ESP_LOGE(TAG, "XMODEM commit with nothing prepared");
+        joyinside_log_err(TAG, "XMODEM commit with nothing prepared");
         return;
     }
-    ESP_LOGI(TAG, "enter XMODEM mode");
+    joyinside_log_info(TAG, "enter XMODEM mode");
     /* Let the caller's just-sent start-response frame fully leave the wire, then
        clear RX so the transfer begins from a clean line. */
     uart_wait_tx_done(AT_UART_NUM, portMAX_DELAY);
@@ -697,7 +697,7 @@ void drv_at_uart_usj_write_raw(const uint8_t *data, int len)
 esp_err_t drv_at_uart_init(const drv_at_uart_config_t *config)
 {
     if (s_g.running) {
-        ESP_LOGE(TAG, "Init failed: already initialised");
+        joyinside_log_err(TAG, "Init failed: already initialised");
         return ESP_ERR_INVALID_STATE;
     }
     memset(&s_g, 0, sizeof(s_g));
@@ -719,7 +719,7 @@ esp_err_t drv_at_uart_init(const drv_at_uart_config_t *config)
         uart_set_pin(AT_UART_NUM, AT_UART_TX_PIN, AT_UART_RX_PIN,
                      UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE) != ESP_OK ||
         uart_driver_install(AT_UART_NUM, AT_UART_RX_BUF_SIZE, AT_UART_TX_BUF_SIZE, 0, NULL, 0) != ESP_OK) {
-        ESP_LOGE(TAG, "Init failed: UART1 driver install/config error");
+        joyinside_log_err(TAG, "Init failed: UART1 driver install/config error");
         return ESP_FAIL;
     }
 
@@ -727,7 +727,7 @@ esp_err_t drv_at_uart_init(const drv_at_uart_config_t *config)
     s_g.xmodem_lock = xSemaphoreCreateMutex();
     s_g.tx_queue = xQueueCreateWithCaps(AT_TX_QUEUE_LEN, sizeof(at_uart_cmd_t), MALLOC_CAP_SPIRAM);
     if (!s_g.rsp_lock || !s_g.xmodem_lock || !s_g.tx_queue) {
-        ESP_LOGE(TAG, "Init failed: OOM for lock/queue");
+        joyinside_log_err(TAG, "Init failed: OOM for lock/queue");
         if (s_g.rsp_lock) { vSemaphoreDelete(s_g.rsp_lock); s_g.rsp_lock = NULL; }
         if (s_g.xmodem_lock) { vSemaphoreDelete(s_g.xmodem_lock); s_g.xmodem_lock = NULL; }
         if (s_g.tx_queue) { vQueueDeleteWithCaps(s_g.tx_queue); s_g.tx_queue = NULL; }
@@ -747,7 +747,7 @@ esp_err_t drv_at_uart_init(const drv_at_uart_config_t *config)
     };
     if (app_task_create(&rx_spec, NULL, NULL) != ESP_OK ||
         app_task_create(&tx_spec, NULL, &s_g.send_task) != ESP_OK) {
-        ESP_LOGE(TAG, "Init failed: could not create AT tasks");
+        joyinside_log_err(TAG, "Init failed: could not create AT tasks");
         s_g.running = false;
         return ESP_ERR_NO_MEM;
     }
@@ -765,14 +765,14 @@ esp_err_t drv_at_uart_init(const drv_at_uart_config_t *config)
         };
         if (app_task_create(&usj_spec, NULL, NULL) == ESP_OK) {
             s_g.usj_installed = true;
-            ESP_LOGI(TAG, "USB-JTAG command mirror up");
+            joyinside_log_info(TAG, "USB-JTAG command mirror up");
         } else {
-            ESP_LOGW(TAG, "USB-JTAG command mirror: task create failed, disabled");
+            joyinside_log_warn(TAG, "USB-JTAG command mirror: task create failed, disabled");
         }
     } else {
-        ESP_LOGW(TAG, "USB-JTAG driver install failed (console may own it); mirror disabled");
+        joyinside_log_warn(TAG, "USB-JTAG driver install failed (console may own it); mirror disabled");
     }
 
-    ESP_LOGI(TAG, "Init 'drv_at_uart': UART1 %d up", AT_UART_BAUD);
+    joyinside_log_info(TAG, "Init 'drv_at_uart': UART1 %d up", AT_UART_BAUD);
     return ESP_OK;
 }

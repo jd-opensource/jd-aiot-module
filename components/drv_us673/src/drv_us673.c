@@ -10,7 +10,10 @@
 #include "freertos/semphr.h"
 #include "freertos/idf_additions.h"
 
-#include "esp_log.h"
+#include "joyinside_log.h"
+#include "esp_log.h"      /* esp_log_level_set/esp_log_set_vprintf: bridge_enter silences the
+                             ESP-IDF log pipeline itself (not the joyinside_log_xxx macros) so no
+                             log byte leaks into the CIAS byte stream while bridged. */
 #include "esp_timer.h"
 #include "esp_heap_caps.h"
 #include "esp_system.h"
@@ -228,9 +231,9 @@ static void cias_log_frame(const char *dir, uint16_t cmd, const uint8_t *buf, in
         for (int i = 0; i < copy; i++) {
             snprintf(hex + i * 3, sizeof(hex) - i * 3, "%02X ", buf[i]);
         }
-        ESP_LOGI(TAG, "%s cmd=0x%04X len=%d data=%s", dir, cmd, len, hex);
+        joyinside_log_info(TAG, "%s cmd=0x%04X len=%d data=%s", dir, cmd, len, hex);
     } else {
-        ESP_LOGI(TAG, "%s cmd=0x%04X len=%d", dir, cmd, len);
+        joyinside_log_info(TAG, "%s cmd=0x%04X len=%d", dir, cmd, len);
     }
 }
 
@@ -265,7 +268,7 @@ static void cias_send(uint16_t cmd, uint32_t fill, int len, const uint8_t *buf)
        so a blocking enqueue would stall the lock. Full queue drops the frame;
        US673 re-GETs after ~100 ms and we re-serve, so drops self-heal. */
     if (xQueueSend(s_g.tx_queue, &pkt, 0) != pdTRUE) {
-        ESP_LOGW(TAG, "TX queue full, dropped frame cmd=0x%04X", cmd);
+        joyinside_log_warn(TAG, "TX queue full, dropped frame cmd=0x%04X", cmd);
     }
 }
 
@@ -367,7 +370,7 @@ static void cias_tx_task(void *arg)
 void drv_us673_set_volume(uint8_t volume_100)
 {
     if (volume_100 > 100) {
-        ESP_LOGW(TAG, "Set volume: %d out of range (max 100)", volume_100);
+        joyinside_log_warn(TAG, "Set volume: %d out of range (max 100)", volume_100);
         return;
     }
     cias_send(BYLE_CODEC_SET_AUDIO_VOLUME, DEF_FILL, 1, &volume_100);
@@ -389,7 +392,7 @@ static void play_ring_write(const uint8_t *data, int len)
         s_g.ring.tail = (s_g.ring.tail + discard) % PLAY_RING_BUF_SIZE;
         s_g.ring.used -= discard;
         s_g.stat.drops++;
-        ESP_LOGW(TAG, "Play ring overflow, discarded %d bytes", discard);
+        joyinside_log_warn(TAG, "Play ring overflow, discarded %d bytes", discard);
     }
     int first = PLAY_RING_BUF_SIZE - s_g.ring.head;
     if (first >= len) {
@@ -431,9 +434,9 @@ static void play_ack_timeout_bump(const char *what)
         report = true;
     }
     xSemaphoreGive(s_g.play_mutex);
-    ESP_LOGW(TAG, "%s (no-ack=%d)", what, n);
+    joyinside_log_warn(TAG, "%s (no-ack=%d)", what, n);
     if (report) {
-        ESP_LOGE(TAG, "US673 play engine unresponsive: %d consecutive play-acks lost, presumed hung",
+        joyinside_log_err(TAG, "US673 play engine unresponsive: %d consecutive play-acks lost, presumed hung",
                  CODEC_HANG_TIMEOUTS);
     }
 }
@@ -442,7 +445,7 @@ static void cloud_try_release_uplink(void)
 {
     if (s_g.play == PLAY_IDLE && s_g.cloud.tts_done && s_g.cloud.hd_block) {
         s_g.cloud.hd_block = false;
-        ESP_LOGI(TAG, "Uplink block cleared: reply done and playback idle");
+        joyinside_log_info(TAG, "Uplink block cleared: reply done and playback idle");
     }
 }
 
@@ -569,7 +572,7 @@ static void play_serve_get_locked(void)
             }
             s_g.cloud.prebuffering = false;
             s_g.cloud.prebuf_since = 0;
-            ESP_LOGI(TAG, "Audiobook prebuffer %s (%d bytes), serving",
+            joyinside_log_info(TAG, "Audiobook prebuffer %s (%d bytes), serving",
                      full ? "complete" : "hold-timeout", s_g.ring.used);
         }
         send_len = play_ring_read(s_g.send_scratch, req);
@@ -577,7 +580,7 @@ static void play_serve_get_locked(void)
             s_g.stat.out += send_len;
             if (s_g.cloud.underrun) {
                 s_g.cloud.underrun = false;
-                ESP_LOGI(TAG, "Audiobook pool recovered (underrun end)");
+                joyinside_log_info(TAG, "Audiobook pool recovered (underrun end)");
             }
         } else if (s_g.cloud.tts_done && !s_g.cloud.end_sent) {
             s_g.cloud.end_sent = true;
@@ -587,7 +590,7 @@ static void play_serve_get_locked(void)
             s_g.cloud.underrun = true;
             s_g.cloud.prebuffering = true;
             s_g.cloud.prebuf_since = 0;   /* re-arm the hold sentinel for the fresh prebuffer (lesson #18) */
-            ESP_LOGW(TAG, "Audiobook underrun: empty and chapter not done, re-prebuffer %dKB",
+            joyinside_log_warn(TAG, "Audiobook underrun: empty and chapter not done, re-prebuffer %dKB",
                      CIAS_BOOK_PREBUF_BYTES / 1024);
         }
     }
@@ -698,7 +701,7 @@ void drv_us673_play_end(void)
         xSemaphoreGive(s_g.play_mutex);
         return;
     }
-    ESP_LOGI(TAG, "Play stats: in=%d out=%d drops=%d", s_g.stat.in, s_g.stat.out, s_g.stat.drops);
+    joyinside_log_info(TAG, "Play stats: in=%d out=%d drops=%d", s_g.stat.in, s_g.stat.out, s_g.stat.drops);
     s_g.play_started = false;
     bool send_end = (s_g.play == PLAY_CLOUD) && !s_g.cloud.end_sent;
     if (s_g.play == PLAY_CLOUD) {
@@ -728,9 +731,9 @@ static void cias_config_after_ready(void)
         }
     }
     if (ready) {
-        ESP_LOGI(TAG, "US673 ready");
+        joyinside_log_info(TAG, "US673 ready");
     } else {
-        ESP_LOGW(TAG, "US673 did not answer version query in 5s, pushing config anyway");
+        joyinside_log_warn(TAG, "US673 did not answer version query in 5s, pushing config anyway");
     }
     uint32_t dec = CIAS_DEC_TYPE_MP3;
     cias_send(BYLE_CODEC_SET_DEC_TYPE, DEF_FILL, 4, (uint8_t *)&dec);
@@ -754,13 +757,13 @@ void drv_us673_factory_audio(int mode)
         play_ring_reset();
         xSemaphoreGive(s_g.play_mutex);   /* release before the slow power-cycle */
 
-        ESP_LOGI(TAG, "Factory audio exit: power-cycling US673");
+        joyinside_log_info(TAG, "Factory audio exit: power-cycling US673");
         drv_us673_power_off();
         vTaskDelay(pdMS_TO_TICKS(300));
         drv_us673_power_on();
         vTaskDelay(pdMS_TO_TICKS(500));   /* let US673 boot */
         cias_config_after_ready();        /* re-handshake + push MP3/OPUS config */
-        ESP_LOGI(TAG, "Factory audio exit: US673 restarted and reconfigured");
+        joyinside_log_info(TAG, "Factory audio exit: US673 restarted and reconfigured");
         return;
     }
 
@@ -790,7 +793,7 @@ void drv_us673_factory_audio(int mode)
         cias_send(BYLE_CODEC_SET_ENTER_WAKE_UP, DEF_FILL, 0, NULL);   /* start mic capture */
         cias_send(BYLE_CODEC_NET_PLAY_START_CODEC, DEF_FILL, 0, NULL);
         xSemaphoreGive(s_g.play_mutex);
-        ESP_LOGI(TAG, "Factory MIC->SPK loopback started");
+        joyinside_log_info(TAG, "Factory MIC->SPK loopback started");
         return;
     }
 
@@ -798,7 +801,7 @@ void drv_us673_factory_audio(int mode)
     s_g.factory_tone = (mode == FACTORY_TONE_SILENCE) ? FACTORY_TONE_SILENCE : FACTORY_TONE_1KHZ;
     cias_send(BYLE_CODEC_NET_PLAY_START_CODEC, DEF_FILL, 0, NULL);
     xSemaphoreGive(s_g.play_mutex);
-    ESP_LOGI(TAG, "Factory audio started: %s",
+    joyinside_log_info(TAG, "Factory audio started: %s",
              s_g.factory_tone == FACTORY_TONE_1KHZ ? "1kHz" : "silence");
 }
 
@@ -815,7 +818,7 @@ void drv_us673_play_reset(void)
     if (s_g.play == PLAY_CLOUD && s_g.round_gen == s_g.owner_gen) {
         play_ring_reset();
     } else {
-        ESP_LOGW(TAG, "play_reset ignored: stale round (play=%d round_gen=%u owner_gen=%u)",
+        joyinside_log_warn(TAG, "play_reset ignored: stale round (play=%d round_gen=%u owner_gen=%u)",
                  (int)s_g.play, (unsigned)s_g.round_gen, (unsigned)s_g.owner_gen);
     }
     xSemaphoreGive(s_g.play_mutex);
@@ -996,11 +999,11 @@ bool drv_us673_play_prompt(const char *uri)
     }
     char path[PROMPT_PATH_MAX];
     if (!prompt_uri_to_path(uri, path, sizeof(path))) {
-        ESP_LOGW(TAG, "Play prompt: bad uri %s", uri ? uri : "(null)");
+        joyinside_log_warn(TAG, "Play prompt: bad uri %s", uri ? uri : "(null)");
         return false;
     }
     if (xQueueSend(s_g.prompt_queue, path, 0) != pdPASS) {
-        ESP_LOGW(TAG, "Play prompt: queue full, dropped %s", path);
+        joyinside_log_warn(TAG, "Play prompt: queue full, dropped %s", path);
         return false;
     }
     return true;
@@ -1010,7 +1013,7 @@ static int prompt_load_file(const char *path)
 {
     FILE *fp = fopen(path, "rb");
     if (!fp) {
-        ESP_LOGW(TAG, "Prompt file not found: %s", path);
+        joyinside_log_warn(TAG, "Prompt file not found: %s", path);
         return -1;
     }
     int flen = fread(s_g.prompt.buf, 1, PROMPT_BUF_SIZE, fp);
@@ -1019,7 +1022,7 @@ static int prompt_load_file(const char *path)
         return -1;
     }
     if (flen >= PROMPT_BUF_SIZE) {
-        ESP_LOGW(TAG, "Prompt %s >= %d bytes, truncated", path, PROMPT_BUF_SIZE);
+        joyinside_log_warn(TAG, "Prompt %s >= %d bytes, truncated", path, PROMPT_BUF_SIZE);
     }
 
     int fs = 0;
@@ -1065,7 +1068,7 @@ static void cias_prompt_task(void *arg)
         if (len <= 0) {
             continue;
         }
-        ESP_LOGI(TAG, "Prompt play: %s (%d bytes)", path, len);
+        joyinside_log_info(TAG, "Prompt play: %s (%d bytes)", path, len);
 
         xSemaphoreTake(s_g.play_mutex, portMAX_DELAY);
         if (s_g.play == PLAY_CLOUD) {
@@ -1094,10 +1097,10 @@ static void cias_prompt_task(void *arg)
                 started = true;
                 break;
             }
-            ESP_LOGW(TAG, "Prompt START got no GET, resending START (attempt %d)", attempt + 1);
+            joyinside_log_warn(TAG, "Prompt START got no GET, resending START (attempt %d)", attempt + 1);
         }
         if (!started) {
-            ESP_LOGW(TAG, "Prompt START never got GET, US673 declined; back to IDLE");
+            joyinside_log_warn(TAG, "Prompt START never got GET, US673 declined; back to IDLE");
             xSemaphoreTake(s_g.play_mutex, portMAX_DELAY);
             if (s_g.play == PLAY_PROMPT_FEED) {
                 s_g.play = PLAY_IDLE;
@@ -1120,7 +1123,7 @@ static void play_on_data_get(void)
     s_g.cloud.parked_get = true;
     xSemaphoreGive(s_g.prompt_get_sem);
     if (s_g.play == PLAY_IDLE) {
-        ESP_LOGW(TAG, "RX GET landed in IDLE (parked, not dropped)");
+        joyinside_log_warn(TAG, "RX GET landed in IDLE (parked, not dropped)");
     }
     play_serve_get_locked();
     xSemaphoreGive(s_g.play_mutex);
@@ -1191,7 +1194,7 @@ static void play_on_tts_end(void)
     }
     if (open_followup_mic) {
         cias_send(BYLE_CODEC_SET_ENTER_WAKE_UP, DEF_FILL, 0, NULL);
-        ESP_LOGI(TAG, "Post-book follow-up: mic opened without wake word");
+        joyinside_log_info(TAG, "Post-book follow-up: mic opened without wake word");
     }
     if (cloud_done && s_cb.on_reply_finished) {
         s_cb.on_reply_finished(s_cb.ctx);
@@ -1222,7 +1225,7 @@ static void drain_wdt_cb(void *arg)
     }
     xSemaphoreGive(s_g.play_mutex);
     if (recovered) {
-        ESP_LOGE(TAG, "Drain timeout: no 0x020d after END for %ds, forcing round reset",
+        joyinside_log_err(TAG, "Drain timeout: no 0x020d after END for %ds, forcing round reset",
                  CLOUD_DRAIN_WDT_US / 1000000);
         if (s_cb.on_reply_finished) {
             s_cb.on_reply_finished(s_cb.ctx);
@@ -1310,7 +1313,7 @@ static void cias_command_handler(uint16_t cmd, const uint8_t *data, uint16_t len
                 char ver[64] = {0};
                 int copy = len < (int)sizeof(ver) - 1 ? len : (int)sizeof(ver) - 1;
                 memcpy(ver, data, copy);
-                ESP_LOGI(TAG, "US673 version: %s", ver);
+                joyinside_log_info(TAG, "US673 version: %s", ver);
             }
             if (s_g.audio_ready_sem) {
                 xSemaphoreGive(s_g.audio_ready_sem);
@@ -1357,7 +1360,7 @@ static void cias_frame_feed(const uint8_t *buf, int len)
                 if (s_g.parse.index == sizeof(cias_head_t)) {
                     memcpy(&s_g.parse.header, s_g.parse.buf, sizeof(cias_head_t));
                     if (s_g.parse.header.len > CIAS_MAX_DATA_LEN) {
-                        ESP_LOGW(TAG, "RX drop bad len=%u cmd=0x%04X, resync",
+                        joyinside_log_warn(TAG, "RX drop bad len=%u cmd=0x%04X, resync",
                                  s_g.parse.header.len, s_g.parse.header.type);
                         s_g.parse.state = PARSE_STATE_MAGIC;
                         s_g.parse.index = 0;
@@ -1384,7 +1387,7 @@ static void cias_frame_feed(const uint8_t *buf, int len)
                     if (calc == s_g.parse.header.checksum) {
                         cias_command_handler(s_g.parse.header.type, data_ptr, s_g.parse.header.len);
                     } else {
-                        ESP_LOGW(TAG, "RX drop checksum cmd=0x%04X len=%u calc=0x%04X hdr=0x%04X",
+                        joyinside_log_warn(TAG, "RX drop checksum cmd=0x%04X len=%u calc=0x%04X hdr=0x%04X",
                                  s_g.parse.header.type, s_g.parse.header.len, calc, s_g.parse.header.checksum);
                     }
                     s_g.parse.state = PARSE_STATE_MAGIC;
@@ -1401,7 +1404,7 @@ static void cias_rx_task(void *arg)
     (void)arg;
     uint8_t *rx_buf = app_mem_alloc(CIAS_UART_BUF_SIZE);
     if (!rx_buf) {
-        ESP_LOGE(TAG, "RX task: OOM for rx buffer");
+        joyinside_log_err(TAG, "RX task: OOM for rx buffer");
         vTaskDelete(NULL);
         return;
     }
@@ -1479,7 +1482,7 @@ static void cias_free_resources(void)
 esp_err_t drv_us673_init(const drv_us673_config_t *config)
 {
     if (s_g.running) {
-        ESP_LOGE(TAG, "Init failed: already initialised");
+        joyinside_log_err(TAG, "Init failed: already initialised");
         return ESP_ERR_INVALID_STATE;
     }
     memset(&s_g, 0, sizeof(s_g));
@@ -1503,7 +1506,7 @@ esp_err_t drv_us673_init(const drv_us673_config_t *config)
     if (uart_driver_install(CIAS_UART_NUM, CIAS_UART_BUF_SIZE * 2, CIAS_UART_BUF_SIZE, 0, NULL, 0) != ESP_OK ||
         uart_param_config(CIAS_UART_NUM, &cfg) != ESP_OK ||
         uart_set_pin(CIAS_UART_NUM, CIAS_UART_TX_PIN, CIAS_UART_RX_PIN, -1, -1) != ESP_OK) {
-        ESP_LOGE(TAG, "Init failed: UART2 driver install/config error");
+        joyinside_log_err(TAG, "Init failed: UART2 driver install/config error");
         cias_free_resources();
         return ESP_FAIL;
     }
@@ -1522,7 +1525,7 @@ esp_err_t drv_us673_init(const drv_us673_config_t *config)
     if (!s_g.encode_queue || !s_g.tx_queue || !s_g.ring.buf || !s_g.send_scratch ||
         !s_g.prompt.buf || !s_g.audio_ready_sem || !s_g.play_mutex || !s_g.prompt_queue ||
         !s_g.prompt_stop_sem || !s_g.prompt_done_sem || !s_g.prompt_get_sem) {
-        ESP_LOGE(TAG, "Init failed: out of memory for buffers/queues");
+        joyinside_log_err(TAG, "Init failed: out of memory for buffers/queues");
         cias_free_resources();
         return ESP_ERR_NO_MEM;
     }
@@ -1549,13 +1552,13 @@ esp_err_t drv_us673_init(const drv_us673_config_t *config)
     if (app_task_create(&rx_spec, NULL, &s_g.rx_task) != ESP_OK ||
         app_task_create(&prompt_spec, NULL, &s_g.prompt_task) != ESP_OK ||
         app_task_create(&tx_spec, NULL, &s_g.tx_task) != ESP_OK) {
-        ESP_LOGE(TAG, "Init failed: could not create CIAS tasks");
+        joyinside_log_err(TAG, "Init failed: could not create CIAS tasks");
         s_g.running = false;
         cias_free_resources();
         return ESP_ERR_NO_MEM;
     }
 
-    ESP_LOGI(TAG, "Init 'drv_us673': UART2 1Mbps up");
+    joyinside_log_info(TAG, "Init 'drv_us673': UART2 1Mbps up");
 
     /* Power-cycle US673 so it cold-boots in lockstep with the ESP32; probe
        readiness and push codec config. Preserved timing: 100 ms off, then on. */

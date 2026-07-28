@@ -5,7 +5,7 @@
 #include <stdint.h>
 #include <sys/time.h>
 
-#include "esp_log.h"
+#include "joyinside_log.h"
 #include "esp_mac.h"
 
 #include "app_event.h"
@@ -37,7 +37,7 @@ static void on_ble_config(void *usr_data, const char *server_url, const char *ce
        provisioning round, move the persistence below onto a transient app_task
        (mirror svc_ai_cloud's connect_task) to shed both stack and blocking. */
     if (ssid == NULL) {
-        ESP_LOGE(TAG, "Config: received null SSID, ignoring");
+        joyinside_log_err(TAG, "Config: received null SSID, ignoring");
         return;
     }
 
@@ -45,20 +45,20 @@ static void on_ble_config(void *usr_data, const char *server_url, const char *ce
        URL is written last because it is idempotent and a residual value is
        harmless (overwritten next round), so its failure need not roll back. */
     if (dev_info_set(KV_SSID, ssid, (int)strlen(ssid) + 1) != ESP_OK) {
-        ESP_LOGE(TAG, "Config: save ssid failed");
+        joyinside_log_err(TAG, "Config: save ssid failed");
         return;
     }
 
     const char *pw = (psk != NULL) ? psk : "";
     if (dev_info_set(KV_PSK, pw, (int)strlen(pw) + 1) != ESP_OK) {
-        ESP_LOGE(TAG, "Config: save psk failed, rolling back ssid");
+        joyinside_log_err(TAG, "Config: save psk failed, rolling back ssid");
         (void)dev_info_del(KV_SSID);
         return;
     }
 
     const char *url = (server_url != NULL) ? server_url : BLE_DEFAULT_CONFIG_URL;
     if (dev_info_set(KV_CONFIG_REQUEST_URL, url, (int)strlen(url) + 1) != ESP_OK) {
-        ESP_LOGW(TAG, "Config: save config url failed (non-fatal, idempotent)");
+        joyinside_log_warn(TAG, "Config: save config url failed (non-fatal, idempotent)");
     }
 
     /* Persist the one-shot cert_token (JD cloud hands it over the GATT-TLS link
@@ -67,7 +67,7 @@ static void on_ble_config(void *usr_data, const char *server_url, const char *ce
        Wi-Fi creds already landed, so no rollback. */
     if (cert_token != NULL) {
         if (dev_info_set(KV_CERT_TOKEN, cert_token, (int)strlen(cert_token) + 1) != ESP_OK) {
-            ESP_LOGW(TAG, "Config: save cert_token failed (non-fatal, activation deferred)");
+            joyinside_log_warn(TAG, "Config: save cert_token failed (non-fatal, activation deferred)");
         }
     }
 
@@ -78,11 +78,11 @@ static void on_ble_config(void *usr_data, const char *server_url, const char *ce
             .tv_usec = (suseconds_t)((ms % 1000U) * 1000U),
         };
         if (settimeofday(&tv, NULL) != 0) {
-            ESP_LOGW(TAG, "Config: settimeofday failed");
+            joyinside_log_warn(TAG, "Config: settimeofday failed");
         }
     }
 
-    ESP_LOGI(TAG, "Config received for ssid '%s'; re-checking provisioning", ssid);
+    joyinside_log_info(TAG, "Config received for ssid '%s'; re-checking provisioning", ssid);
     (void)drv_us673_play_prompt("file://v/d/config_connecting.mp3");
 
     /* Stop advertising before Wi-Fi association to avoid BLE/Wi-Fi coexistence
@@ -98,7 +98,7 @@ static void on_ble_start(int event_id, void *ctx)
 
     uint8_t mac[6] = {0};
     if (esp_read_mac(mac, ESP_MAC_WIFI_STA) != ESP_OK) {
-        ESP_LOGE(TAG, "Start: read MAC failed");
+        joyinside_log_err(TAG, "Start: read MAC failed");
         return;
     }
 
@@ -110,7 +110,7 @@ static void on_ble_start(int event_id, void *ctx)
     if (dev_info_get(KV_DEV_DID, did_buf, sizeof(did_buf)) == ESP_OK && did_buf[0] != '\0') {
         did = did_buf;
     } else {
-        ESP_LOGW(TAG, "Start: no stored DID, advertising as unprovisioned");
+        joyinside_log_warn(TAG, "Start: no stored DID, advertising as unprovisioned");
     }
     /* PID and model_id are persisted as raw binary by the AT write-PID handler
        (dev_info_set(&pid)/(&model_id)); they must be read back the same way and
@@ -118,17 +118,17 @@ static void on_ble_start(int event_id, void *ctx)
        yields garbage, so the JD app cannot match the product from the advertised
        service data and the device never appears in its scan list. */
     if (dev_info_get(KV_DEV_PID, (char *)&pid, sizeof(pid)) != ESP_OK) {
-        ESP_LOGW(TAG, "Start: no stored PID");
+        joyinside_log_warn(TAG, "Start: no stored PID");
     }
     if (dev_info_get(KV_DEV_MODEL_ID, (char *)&model_id, sizeof(model_id)) != ESP_OK) {
-        ESP_LOGW(TAG, "Start: no stored model_id");
+        joyinside_log_warn(TAG, "Start: no stored model_id");
     }
 
     char dev_name[BLE_DEV_NAME_MAX];
     snprintf(dev_name, sizeof(dev_name), "JD.IoT.%02x%02x%02x%02x%02x%02x",
              mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
 
-    ESP_LOGI(TAG, "Start BLE provisioning as '%s' (pid=%lu model=%u did='%s')",
+    joyinside_log_info(TAG, "Start BLE provisioning as '%s' (pid=%lu model=%u did='%s')",
              dev_name, (unsigned long)pid, (unsigned)model_id, did ? did : "(none)");
 
     /* 1:1 with legacy ble_config_start: prompt "please connect" before bringing
@@ -144,7 +144,7 @@ static void on_ble_stop(int event_id, void *ctx)
     (void)event_id;
     (void)ctx;
 
-    ESP_LOGI(TAG, "Stop BLE provisioning");
+    joyinside_log_info(TAG, "Stop BLE provisioning");
     nimble_app_stop();
 }
 
@@ -152,15 +152,15 @@ static esp_err_t svc_ble_init(void *ctx)
 {
     esp_err_t ret = app_event_subscribe(APP_EVT_BLE_START, on_ble_start, ctx);
     if (ret != ESP_OK) {
-        ESP_LOGE(TAG, "Init failed: subscribe BLE_START error %s", esp_err_to_name(ret));
+        joyinside_log_err(TAG, "Init failed: subscribe BLE_START error %s", esp_err_to_name(ret));
         return ret;
     }
     ret = app_event_subscribe(APP_EVT_BLE_STOP, on_ble_stop, ctx);
     if (ret != ESP_OK) {
-        ESP_LOGE(TAG, "Init failed: subscribe BLE_STOP error %s", esp_err_to_name(ret));
+        joyinside_log_err(TAG, "Init failed: subscribe BLE_STOP error %s", esp_err_to_name(ret));
         return ret;
     }
-    ESP_LOGI(TAG, "Init 'svc_ble': provisioning ready");
+    joyinside_log_info(TAG, "Init 'svc_ble': provisioning ready");
     return ESP_OK;
 }
 

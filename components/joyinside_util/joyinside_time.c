@@ -12,6 +12,8 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
+static const char *TAG = "js_time";
+
 uint64_t joyinside_get_tick_ms(void)
 {
     uint64_t tick_count = xTaskGetTickCount() * ((int)portTICK_PERIOD_MS); // 返回Tick数
@@ -112,7 +114,7 @@ int joyinside_random_string(char *str, int length)
 // 生成 UUID
 int uuid_generate(char uuid[UUID_STRING_LEN+1])
 {
-    joyinside_log_debug("Starting UUID generation");
+    joyinside_log_debug(TAG, "Starting UUID generation");
     
     // 使用esp_timer获取高精度时间戳
     int64_t timestamp = joyinside_get_timestamp_ms();
@@ -139,7 +141,7 @@ int uuid_generate(char uuid[UUID_STRING_LEN+1])
         }
         node[i] = (uint8_t)(random_value >> ((i % 4) * 8));
     }
-    joyinside_log_debug("UUID generated successfully");
+    joyinside_log_debug(TAG, "UUID generated successfully");
 
     snprintf(uuid, UUID_STRING_LEN+1, "%08"PRIx32"-%04"PRIx16"-%04"PRIx16"-%02x%02x-%02x%02x%02x%02x%02x%02x",
         time_low,

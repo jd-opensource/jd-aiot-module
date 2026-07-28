@@ -3,7 +3,7 @@
 #include <stdint.h>
 #include <string.h>
 
-#include "esp_log.h"
+#include "joyinside_log.h"
 
 #include "app_mem.h"
 #include "svc_dev_info.h"
@@ -56,7 +56,7 @@ esp_err_t iot_cloud_start(void)
 
     s_buf = (char *)app_mem_alloc_psram(IOT_BUF_SIZE);
     if (!s_buf) {
-        ESP_LOGE(TAG, "OOM allocating %d-byte cert buffer", IOT_BUF_SIZE);
+        joyinside_log_err(TAG, "OOM allocating %d-byte cert buffer", IOT_BUF_SIZE);
         return ESP_ERR_NO_MEM;
     }
     memset(s_buf, 0, IOT_BUF_SIZE);
@@ -70,32 +70,32 @@ esp_err_t iot_cloud_start(void)
     if (dev_info_get(KV_DEV_CERT, cert, IOT_DEV_CERT_MAX) != ESP_OK ||
         dev_info_get(KV_DEV_PRIVATE_KEY, key, IOT_DEV_KEY_MAX) != ESP_OK ||
         dev_info_get(KV_ACCESS_POINT_URL, url, IOT_URL_MAX) != ESP_OK) {
-        ESP_LOGW(TAG, "xiot cert material absent; device not provisioned for control cloud");
+        joyinside_log_warn(TAG, "xiot cert material absent; device not provisioned for control cloud");
         goto fail;
     }
 
     char did[IOT_DID_MAX] = {0};
     if (dev_info_get(KV_DEV_DID, did, sizeof(did)) != ESP_OK) {
-        ESP_LOGW(TAG, "No DID; cannot connect xiot cloud");
+        joyinside_log_warn(TAG, "No DID; cannot connect xiot cloud");
         goto fail;
     }
 
     uint32_t pid = 0;
     if (dev_info_get(KV_DEV_PID, (char *)&pid, sizeof(pid)) != ESP_OK) {
-        ESP_LOGW(TAG, "No PID; cannot connect xiot cloud");
+        joyinside_log_warn(TAG, "No PID; cannot connect xiot cloud");
         goto fail;
     }
 
     /* feature_version defaults to 1 when unset, 1:1 with the reference. */
     uint8_t feature_version = 1;
     if (dev_info_get(KV_DEV_FEATURE_VERSION, (char *)&feature_version, sizeof(feature_version)) != ESP_OK) {
-        ESP_LOGW(TAG, "No feature version; using default 1");
+        joyinside_log_warn(TAG, "No feature version; using default 1");
         feature_version = 1;
     }
 
     size_t used = strlen(url);
     snprintf(url + used, IOT_URL_MAX - used, "/%s/%u/%u", did, (unsigned)pid, (unsigned)feature_version);
-    ESP_LOGI(TAG, "Connect xiot cloud url: %s", url);
+    joyinside_log_info(TAG, "Connect xiot cloud url: %s", url);
 
     /* dev_type is passed as (char *)&feature_version, 1:1 with the reference
        (xcp_client_new strdup's it immediately, so the local's lifetime is fine).
@@ -103,7 +103,7 @@ esp_err_t iot_cloud_start(void)
        real JD cloud; see the S2.4 decision note in the handoff. */
     s_ctx = xcp_client_new(did, (const char *)&feature_version, cert, key);
     if (!s_ctx) {
-        ESP_LOGE(TAG, "xcp_client_new failed");
+        joyinside_log_err(TAG, "xcp_client_new failed");
         status = ESP_ERR_NO_MEM;
         goto fail;
     }
@@ -111,7 +111,7 @@ esp_err_t iot_cloud_start(void)
     xcp_client_set_url(s_ctx, url, 0);
     xcp_client_register_notify(s_ctx, iot_msg_dispatch, iot_connect_cb, s_ctx);
     if (xcp_client_start(s_ctx) != 0) {
-        ESP_LOGE(TAG, "xcp_client_start failed");
+        joyinside_log_err(TAG, "xcp_client_start failed");
         xcp_client_delete(s_ctx);
         s_ctx = NULL;
         status = ESP_FAIL;

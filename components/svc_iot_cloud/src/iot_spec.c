@@ -5,7 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "esp_log.h"
+#include "joyinside_log.h"
 #include "esp_timer.h"
 
 #include "app_event.h"
@@ -158,34 +158,32 @@ static void spec_result_release(spec_result_t *p)
     app_mem_free(p);
 }
 
-static void result_code_parse(int code, xiot_prop_result_t *result)
+/* result_code_parse / action_result_code_parse 共用同一套 UART_PROTOCOL_* -> (status, description)
+   映射, 但落在两种不同布局的结构体上(xiot_prop_result_t 的 status 在 offset 0, xiot_action_result_t
+   的 status 在 action 字段之后), 不能靠同偏移合并成一个函数。抽出映射本体, 两个原函数收窄成 wrapper。 */
+static void result_code_lookup(int code, int *status, const char **description)
 {
     switch (code) {
-    case UART_PROTOCOL_SUCCESS:      result->status = 0;  result->description = "OK";                 break;
-    case UART_PROTOCOL_WAIT_EXECUTE: result->status = 0;  result->description = "WAIT EXECUTE";       break;
-    case UART_PROTOCOL_ERR_INTERNAL: result->status = -1; result->description = "INTERNAL";           break;
-    case UART_PROTOCOL_ERR_INVALID_ACCESSKEY: result->status = -1; result->description = "INVALID ACCESSKEY"; break;
-    case UART_PROTOCOL_ERR_DEVICE_NOT_FOUND:  result->status = -1; result->description = "DEVICE NO FOUND";   break;
-    case UART_PROTOCOL_ERR_UNSUPPORTED_REQ:   result->status = -1; result->description = "UNSUPPORTED REQ";   break;
-    case UART_PROTOCOL_ERR_TIMEOUT:  result->status = -1; result->description = "TIMEOUT";            break;
+    case UART_PROTOCOL_SUCCESS:      *status = 0;  *description = "OK";                 break;
+    case UART_PROTOCOL_WAIT_EXECUTE: *status = 0;  *description = "WAIT EXECUTE";       break;
+    case UART_PROTOCOL_ERR_INTERNAL: *status = -1; *description = "INTERNAL";           break;
+    case UART_PROTOCOL_ERR_INVALID_ACCESSKEY: *status = -1; *description = "INVALID ACCESSKEY"; break;
+    case UART_PROTOCOL_ERR_DEVICE_NOT_FOUND:  *status = -1; *description = "DEVICE NOT FOUND";  break;
+    case UART_PROTOCOL_ERR_UNSUPPORTED_REQ:   *status = -1; *description = "UNSUPPORTED REQ";   break;
+    case UART_PROTOCOL_ERR_TIMEOUT:  *status = -1; *description = "TIMEOUT";            break;
     case UART_PROTOCOL_ERR_UNDEFINED:
-    default:                         result->status = -1; result->description = "UNDEFINED";          break;
+    default:                         *status = -1; *description = "UNDEFINED";          break;
     }
+}
+
+static void result_code_parse(int code, xiot_prop_result_t *result)
+{
+    result_code_lookup(code, &result->status, &result->description);
 }
 
 static void action_result_code_parse(int code, xiot_action_result_t *result)
 {
-    switch (code) {
-    case UART_PROTOCOL_SUCCESS:      result->status = 0;  result->description = "OK";                 break;
-    case UART_PROTOCOL_WAIT_EXECUTE: result->status = 0;  result->description = "WAIT EXECUTE";       break;
-    case UART_PROTOCOL_ERR_INTERNAL: result->status = -1; result->description = "INTERNAL";           break;
-    case UART_PROTOCOL_ERR_INVALID_ACCESSKEY: result->status = -1; result->description = "INVALID ACCESSKEY"; break;
-    case UART_PROTOCOL_ERR_DEVICE_NOT_FOUND:  result->status = -1; result->description = "DEVICE NO FOUND";   break;
-    case UART_PROTOCOL_ERR_UNSUPPORTED_REQ:   result->status = -1; result->description = "UNSUPPORTED REQ";   break;
-    case UART_PROTOCOL_ERR_TIMEOUT:  result->status = -1; result->description = "TIMEOUT";            break;
-    case UART_PROTOCOL_ERR_UNDEFINED:
-    default:                         result->status = -1; result->description = "UNDEFINED";          break;
-    }
+    result_code_lookup(code, &result->status, &result->description);
 }
 
 static int property_value_set(uint8_t type, const uint8_t *payload, xiot_prop_val_t *val, uint16_t *used_len)
@@ -438,7 +436,7 @@ static void spec_prop_change(const uint8_t *payload, uint16_t payload_len)
     xiot_prop_info_t *infos = app_mem_calloc_psram(count, sizeof(xiot_prop_info_t));
     xiot_prop_val_t  *vals  = app_mem_calloc_psram(count, sizeof(xiot_prop_val_t));
     if (!infos || !vals) {
-        ESP_LOGE(TAG, "OOM in prop change (%u props)", (unsigned)count);
+        joyinside_log_err(TAG, "OOM in prop change (%u props)", (unsigned)count);
         app_mem_free(infos);
         app_mem_free(vals);
         spec_ack(SPEC_CMD_PROP_CHANGE_REPORT_RSP, 1);
@@ -495,7 +493,7 @@ static void spec_event_notify(const uint8_t *payload, uint16_t payload_len)
     if (count != 0) {
         arg = app_mem_calloc_psram(count, sizeof(xiot_prop_arg_t));
         if (!arg) {
-            ESP_LOGE(TAG, "OOM in event notify (%u args)", (unsigned)count);
+            joyinside_log_err(TAG, "OOM in event notify (%u args)", (unsigned)count);
             spec_ack(SPEC_CMD_EVENT_TRIGGER_REPORT_RSP, 1);
             return;
         }
@@ -554,7 +552,7 @@ static void spec_prop_notify(const uint8_t *payload, uint16_t payload_len)
     xiot_prop_info_t *infos = app_mem_calloc_psram(count, sizeof(xiot_prop_info_t));
     xiot_prop_val_t  *vals  = app_mem_calloc_psram(count, sizeof(xiot_prop_val_t));
     if (!infos || !vals) {
-        ESP_LOGE(TAG, "OOM in prop notify (%u props)", (unsigned)count);
+        joyinside_log_err(TAG, "OOM in prop notify (%u props)", (unsigned)count);
         app_mem_free(infos);
         app_mem_free(vals);
         iot_spec_arm_notify_all(SPEC_NOTIFY_RETRY_SEC);
@@ -600,7 +598,7 @@ static void spec_prop_notify(const uint8_t *payload, uint16_t payload_len)
 static void prop_read_rsp_cb(const uint8_t *payload, uint16_t payload_len, void *user_data)
 {
     if (user_data == NULL) {
-        ESP_LOGE(TAG, "prop_read_rsp_cb: user_data is NULL");
+        joyinside_log_err(TAG, "prop_read_rsp_cb: user_data is NULL");
         return;
     }
     spec_result_t *p = (spec_result_t *)user_data;
@@ -629,7 +627,7 @@ static void prop_read_rsp_cb(const uint8_t *payload, uint16_t payload_len, void 
         /* NULL payload = MCU timed out (or sent a zero-length frame). Answer the
            cloud IQ with the module-side props already in p and release, instead
            of leaking p and leaving the query unanswered (drv_at_uart contract). */
-        ESP_LOGW(TAG, "prop read: no MCU response; replying with module props only");
+        joyinside_log_warn(TAG, "prop read: no MCU response; replying with module props only");
     }
 
     cJSON *reply = xiot_property_read_result_iq_create(p->id, p->infos, p->prop_result, p->index);
@@ -743,7 +741,7 @@ void iot_spec_prop_read(const char *id, xiot_query_read_prop_params_t *read_prop
                                            prop_cnt * sizeof(xiot_prop_info_t) +
                                            prop_cnt * sizeof(xiot_prop_result_t));
     if (!p) {
-        ESP_LOGE(TAG, "OOM allocating read-prop result");
+        joyinside_log_err(TAG, "OOM allocating read-prop result");
         return;
     }
     memset(p, 0, sizeof(spec_result_t) + prop_cnt * sizeof(xiot_prop_info_t) + prop_cnt * sizeof(xiot_prop_result_t));
@@ -755,7 +753,7 @@ void iot_spec_prop_read(const char *id, xiot_query_read_prop_params_t *read_prop
 
     uint8_t *payload = app_mem_alloc_psram(SPEC_PAYLOAD_MAX);
     if (!payload) {
-        ESP_LOGE(TAG, "OOM allocating read-prop payload");
+        joyinside_log_err(TAG, "OOM allocating read-prop payload");
         spec_result_release(p);
         return;
     }
@@ -822,7 +820,7 @@ void iot_spec_prop_read(const char *id, xiot_query_read_prop_params_t *read_prop
 static void prop_write_rsp_cb(const uint8_t *payload, uint16_t payload_len, void *user_data)
 {
     if (user_data == NULL) {
-        ESP_LOGE(TAG, "prop_write_rsp_cb: user_data is NULL");
+        joyinside_log_err(TAG, "prop_write_rsp_cb: user_data is NULL");
         return;
     }
     spec_result_t *p = (spec_result_t *)user_data;
@@ -847,7 +845,7 @@ static void prop_write_rsp_cb(const uint8_t *payload, uint16_t payload_len, void
     } else {
         /* NULL payload = MCU timeout / zero-length frame: reply with the
            module-side results already in p and release (drv_at_uart contract). */
-        ESP_LOGW(TAG, "prop write: no MCU response; replying with module results only");
+        joyinside_log_warn(TAG, "prop write: no MCU response; replying with module results only");
     }
 
     cJSON *reply = xiot_property_write_result_iq_create(p->id, p->infos, p->prop_result, p->index);
@@ -862,14 +860,14 @@ static void module_write_speaker(const xiot_prop_info_t *info, const xiot_prop_v
 {
     if (info->piid == AC_PIID_VOLUNE) {
         int vol = (int)val->i;
-        ESP_LOGI(TAG, "cloud set volume: %d", vol);
+        joyinside_log_info(TAG, "cloud set volume: %d", vol);
         dev_info_set(KV_DEV_VOL, &vol, sizeof(vol));
         app_event_post(APP_EVT_VOLUME_CHANGED);
         /* TODO(batch 1B): also notify the MCU host (VOL_CHANGE_NOTIFY). */
         iot_prop_change_speaker(AC_PIID_VOLUNE, XIOT_PROPERTY_TYPE_UINT8, (uint32_t)vol);
     } else if (info->piid == AC_PIID_AUDIO_ENABLE) {
         bool enable = (bool)val->u;
-        ESP_LOGI(TAG, "cloud set audio_enable: %d", (int)enable);
+        joyinside_log_info(TAG, "cloud set audio_enable: %d", (int)enable);
         /* Apply to US673 (the wake-enable SoT) on a real change, and let the
            module learn via AUDIO_ENABLE_NOTIFY. The post is non-blocking; the
            cloud confirm below runs on this (xcp) task, safe for the socket write. */
@@ -892,7 +890,7 @@ void iot_spec_prop_write(const char *id, xiot_query_write_prop_params_t *write_p
                                            prop_cnt * sizeof(xiot_prop_info_t) +
                                            prop_cnt * sizeof(xiot_prop_result_t));
     if (!p) {
-        ESP_LOGE(TAG, "OOM allocating write-prop result");
+        joyinside_log_err(TAG, "OOM allocating write-prop result");
         return;
     }
     memset(p, 0, sizeof(spec_result_t) + prop_cnt * sizeof(xiot_prop_info_t) + prop_cnt * sizeof(xiot_prop_result_t));
@@ -904,7 +902,7 @@ void iot_spec_prop_write(const char *id, xiot_query_write_prop_params_t *write_p
 
     uint8_t *payload = app_mem_alloc_psram(SPEC_PAYLOAD_MAX);
     if (!payload) {
-        ESP_LOGE(TAG, "OOM allocating write-prop payload");
+        joyinside_log_err(TAG, "OOM allocating write-prop payload");
         spec_result_release(p);
         return;
     }
@@ -935,7 +933,7 @@ void iot_spec_prop_write(const char *id, xiot_query_write_prop_params_t *write_p
             /* MCU-owned property: pack siid/piid + value, guarding the fixed
                payload buffer (drop the prop rather than overrun on a huge value). */
             if (offset + 8 > SPEC_PAYLOAD_MAX) {
-                ESP_LOGW(TAG, "write payload full; dropping MCU prop siid=%d piid=%d",
+                joyinside_log_warn(TAG, "write payload full; dropping MCU prop siid=%d piid=%d",
                          (int)info->siid, (int)info->piid);
                 continue;
             }
@@ -945,7 +943,7 @@ void iot_spec_prop_write(const char *id, xiot_query_write_prop_params_t *write_p
             uint16_t n = value_to_protocol(val, &payload[offset], SPEC_PAYLOAD_MAX - offset);
             if (n == 0) {
                 offset = saved;   /* value did not fit; roll back siid/piid */
-                ESP_LOGW(TAG, "write payload full; dropping MCU prop siid=%d piid=%d",
+                joyinside_log_warn(TAG, "write payload full; dropping MCU prop siid=%d piid=%d",
                          (int)info->siid, (int)info->piid);
                 continue;
             }
@@ -998,7 +996,7 @@ void iot_spec_prop_write(const char *id, xiot_query_write_prop_params_t *write_p
 static void invoke_action_rsp_cb(const uint8_t *payload, uint16_t payload_len, void *user_data)
 {
     if (user_data == NULL) {
-        ESP_LOGE(TAG, "invoke_action_rsp_cb: user_data is NULL");
+        joyinside_log_err(TAG, "invoke_action_rsp_cb: user_data is NULL");
         return;
     }
     spec_result_t *p = (spec_result_t *)user_data;
@@ -1021,7 +1019,7 @@ static void invoke_action_rsp_cb(const uint8_t *payload, uint16_t payload_len, v
         } else {
             results.action.args = app_mem_calloc_psram(results.action.arg_cnt, sizeof(xiot_prop_arg_t));
             if (results.action.args == NULL) {
-                ESP_LOGE(TAG, "OOM in invoke-action response");
+                joyinside_log_err(TAG, "OOM in invoke-action response");
                 spec_result_release(p);
                 return;
             }
@@ -1041,7 +1039,7 @@ static void invoke_action_rsp_cb(const uint8_t *payload, uint16_t payload_len, v
     } else {
         /* NULL payload = MCU timeout / zero-length frame: reply with a timeout
            status (siid/aiid unknown) and release, instead of leaking p. */
-        ESP_LOGW(TAG, "invoke action: no MCU response; replying TIMEOUT");
+        joyinside_log_warn(TAG, "invoke action: no MCU response; replying TIMEOUT");
         results.status = -1;
         results.description = "TIMEOUT";
         results.action.arg_cnt = 0;
@@ -1065,7 +1063,7 @@ void iot_spec_invoke_action(const char *id, xiot_query_action_params_t *action_i
 
     spec_result_t *p = app_mem_alloc_psram(sizeof(spec_result_t));
     if (!p) {
-        ESP_LOGE(TAG, "OOM allocating action result");
+        joyinside_log_err(TAG, "OOM allocating action result");
         return;
     }
     memset(p, 0, sizeof(spec_result_t));
@@ -1077,7 +1075,7 @@ void iot_spec_invoke_action(const char *id, xiot_query_action_params_t *action_i
 
     uint8_t *payload = app_mem_alloc_psram(SPEC_PAYLOAD_MAX);
     if (!payload) {
-        ESP_LOGE(TAG, "OOM allocating action payload");
+        joyinside_log_err(TAG, "OOM allocating action payload");
         spec_result_release(p);
         return;
     }
@@ -1093,7 +1091,7 @@ void iot_spec_invoke_action(const char *id, xiot_query_action_params_t *action_i
     uint8_t packed = 0;
     for (int i = 0; i < arg_cnt; i++) {
         if (offset + 4 > SPEC_PAYLOAD_MAX) {
-            ESP_LOGW(TAG, "action payload full; truncating args at %d/%d", i, arg_cnt);
+            joyinside_log_warn(TAG, "action payload full; truncating args at %d/%d", i, arg_cnt);
             break;
         }
         uint16_t saved = offset;
@@ -1101,7 +1099,7 @@ void iot_spec_invoke_action(const char *id, xiot_query_action_params_t *action_i
         uint16_t n = value_to_protocol(action->args[i].vals, &payload[offset], SPEC_PAYLOAD_MAX - offset);
         if (n == 0) {
             offset = saved;
-            ESP_LOGW(TAG, "action payload full; truncating args at %d/%d", i, arg_cnt);
+            joyinside_log_warn(TAG, "action payload full; truncating args at %d/%d", i, arg_cnt);
             break;
         }
         offset += n;
@@ -1165,7 +1163,7 @@ static void iot_spec_on_at_frame(uint16_t action_id, const uint8_t *payload, uin
 {
     (void)ctx;
     if (!payload || len == 0) {
-        ESP_LOGW(TAG, "empty object-model frame 0x%04X", (unsigned)action_id);
+        joyinside_log_warn(TAG, "empty object-model frame 0x%04X", (unsigned)action_id);
         return;
     }
     switch (action_id) {
@@ -1179,7 +1177,7 @@ static void iot_spec_on_at_frame(uint16_t action_id, const uint8_t *payload, uin
         spec_prop_notify(payload, len);
         break;
     default:
-        ESP_LOGW(TAG, "unrouted object-model frame 0x%04X", (unsigned)action_id);
+        joyinside_log_warn(TAG, "unrouted object-model frame 0x%04X", (unsigned)action_id);
         break;
     }
 }
@@ -1192,9 +1190,9 @@ void iot_spec_init(void)
             .name = "iot_notify_all",
         };
         if (esp_timer_create(&args, &s_poll_timer) != ESP_OK) {
-            ESP_LOGE(TAG, "Failed to create notify-all timer");
+            joyinside_log_err(TAG, "Failed to create notify-all timer");
         }
     }
     svc_at_uart_set_spec_handler(iot_spec_on_at_frame, NULL);
-    ESP_LOGI(TAG, "iot_spec bridge ready (object-model <-> AT)");
+    joyinside_log_info(TAG, "iot_spec bridge ready (object-model <-> AT)");
 }

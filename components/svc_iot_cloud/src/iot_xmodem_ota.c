@@ -2,7 +2,7 @@
 
 #include <string.h>
 
-#include "esp_log.h"
+#include "joyinside_log.h"
 
 #include "app_mem.h"
 #include "svc_dev_info.h"
@@ -60,13 +60,13 @@ static void write_ota_start_rsp(const uint8_t *payload, uint16_t len, void *user
        real transfer is not started here — it begins when the host sends
        READ_OTA_START (the reference likewise only logs this ack). */
     if (payload == NULL) {
-        ESP_LOGW(TAG, "WRITE_OTA_START: host ack timeout");
+        joyinside_log_warn(TAG, "WRITE_OTA_START: host ack timeout");
         s_running = false;
     } else if (payload[0] == 0) {
-        ESP_LOGI(TAG, "WRITE_OTA_START: host accepted");
+        joyinside_log_info(TAG, "WRITE_OTA_START: host accepted");
         /* Keep s_running set: the host will request the image (READ_OTA_START). */
     } else {
-        ESP_LOGW(TAG, "WRITE_OTA_START: host busy (0x%02X)", payload[0]);
+        joyinside_log_warn(TAG, "WRITE_OTA_START: host busy (0x%02X)", payload[0]);
         s_running = false;
     }
     app_mem_free(user_data);
@@ -75,7 +75,7 @@ static void write_ota_start_rsp(const uint8_t *payload, uint16_t len, void *user
 int iot_xmodem_ota_start_at_protocol(void *user_data)
 {
     if (user_data == NULL) {
-        ESP_LOGE(TAG, "start_at_protocol: NULL param");
+        joyinside_log_err(TAG, "start_at_protocol: NULL param");
         return -1;
     }
     xiot_ota_param_t *param = (xiot_ota_param_t *)user_data;
@@ -97,7 +97,7 @@ int iot_xmodem_ota_start_at_protocol(void *user_data)
                           write_ota_start_rsp, param)) {
         /* Not enqueued -> the response callback will never run, so release the
            param here (ownership was transferred to this call) and clear the flag. */
-        ESP_LOGE(TAG, "WRITE_OTA_START enqueue failed");
+        joyinside_log_err(TAG, "WRITE_OTA_START enqueue failed");
         s_running = false;
         app_mem_free(param);
         return -1;
@@ -123,24 +123,24 @@ static void on_read_ota_start(uint16_t action_id, const uint8_t *payload, uint16
     (void)action_id;
     (void)ctx;
     if (payload && len >= 1) {
-        ESP_LOGI(TAG, "READ_OTA_START: host requested (ver_len=%u)", (unsigned)payload[0]);
+        joyinside_log_info(TAG, "READ_OTA_START: host requested (ver_len=%u)", (unsigned)payload[0]);
     }
 
     xiot_ota_param_t *param = (xiot_ota_param_t *)app_mem_calloc_psram(1, sizeof(*param));
     if (!param) {
-        ESP_LOGE(TAG, "READ_OTA_START: OOM");
+        joyinside_log_err(TAG, "READ_OTA_START: OOM");
         read_ota_fail();
         return;
     }
 
     if (dev_info_get(KV_MCU_OTA_PARAMS, (char *)param, sizeof(*param)) != ESP_OK) {
-        ESP_LOGE(TAG, "READ_OTA_START: no stored MCU OTA params");
+        joyinside_log_err(TAG, "READ_OTA_START: no stored MCU OTA params");
         read_ota_fail();
         app_mem_free(param);
         return;
     }
     if (joyinside_calculate_file_crc32(param->fireware_path, param->fireware_size, &param->crc32) != 0) {
-        ESP_LOGE(TAG, "READ_OTA_START: crc32 of %s failed", param->fireware_path);
+        joyinside_log_err(TAG, "READ_OTA_START: crc32 of %s failed", param->fireware_path);
         read_ota_fail();
         app_mem_free(param);
         return;
@@ -149,7 +149,7 @@ static void on_read_ota_start(uint16_t action_id, const uint8_t *payload, uint16
     /* Open the transmitter first (the only fallible step) while still in AT mode,
        so the start-response reflects it and can still be sent. */
     if (drv_at_uart_xmodem_prepare(param->fireware_path, param->fireware_size) != ESP_OK) {
-        ESP_LOGE(TAG, "READ_OTA_START: xmodem prepare failed");
+        joyinside_log_err(TAG, "READ_OTA_START: xmodem prepare failed");
         read_ota_fail();
         app_mem_free(param);
         return;
@@ -169,10 +169,10 @@ static void on_read_ota_start(uint16_t action_id, const uint8_t *payload, uint16
     memcpy(&rsp[off], param->md5, IOT_OTA_MD5_MAX_LEN);
     off += IOT_OTA_MD5_MAX_LEN;
 
-    ESP_LOGI(TAG, "READ_OTA_START: serving %s (%u bytes, crc32=0x%08X)",
+    joyinside_log_info(TAG, "READ_OTA_START: serving %s (%u bytes, crc32=0x%08X)",
              param->fireware_path, (unsigned)param->fireware_size, (unsigned)param->crc32);
     if (!drv_at_uart_raw_send(AT_CMD_READ_OTA_START_RSP, rsp, off)) {
-        ESP_LOGE(TAG, "READ_OTA_START: send response failed; aborting");
+        joyinside_log_err(TAG, "READ_OTA_START: send response failed; aborting");
         drv_at_uart_xmodem_abort();
         read_ota_fail();
         app_mem_free(param);
@@ -188,7 +188,7 @@ static void on_xmodem_done(bool success, void *ctx)
 {
     (void)ctx;
     s_running = false;
-    ESP_LOGI(TAG, "XMODEM OTA %s", success ? "success" : "failed");
+    joyinside_log_info(TAG, "XMODEM OTA %s", success ? "success" : "failed");
     if (success) {
         iot_ota_state_report(NULL, OTA_STATE_SUCCESS, 0, 100);
     } else {

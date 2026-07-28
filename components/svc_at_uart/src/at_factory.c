@@ -3,7 +3,7 @@
 #include <string.h>
 #include <stdio.h>
 
-#include "esp_log.h"
+#include "joyinside_log.h"
 #include "esp_app_desc.h"
 
 #include "app_event.h"
@@ -106,7 +106,7 @@ static bool factory_wifi_takeover(void)
         return true;
     }
     if (wifi_manager_init() != JOYINSIDE_OK) {
-        ESP_LOGE(TAG, "Factory Wi-Fi init failed");
+        joyinside_log_err(TAG, "Factory Wi-Fi init failed");
         return false;
     }
     wifi_manager_set_event_cb(factory_wifi_event, NULL);
@@ -134,13 +134,13 @@ static void handle_write_wifi(const uint8_t *payload, uint16_t len)
     }
     uint8_t ssid_len = payload[0];
     if (ssid_len == 0 || ssid_len > FACTORY_SSID_MAX || len < (uint16_t)(1 + ssid_len + 1)) {
-        ESP_LOGE(TAG, "Invalid SSID length: %u", (unsigned)ssid_len);
+        joyinside_log_err(TAG, "Invalid SSID length: %u", (unsigned)ssid_len);
         rsp = FACTORY_STATUS_FAIL;
         goto out;
     }
     uint8_t password_len = payload[1 + ssid_len];
     if (password_len > FACTORY_PASSWORD_MAX || len < (uint16_t)(1 + ssid_len + 1 + password_len)) {
-        ESP_LOGE(TAG, "Invalid password length: %u", (unsigned)password_len);
+        joyinside_log_err(TAG, "Invalid password length: %u", (unsigned)password_len);
         rsp = FACTORY_STATUS_FAIL;
         goto out;
     }
@@ -153,7 +153,7 @@ static void handle_write_wifi(const uint8_t *payload, uint16_t len)
     }
     wifi_manager_disconnect();
     if (wifi_manager_connect(ssid, password_len ? password : NULL) != JOYINSIDE_OK) {
-        ESP_LOGE(TAG, "Factory Wi-Fi connect failed");
+        joyinside_log_err(TAG, "Factory Wi-Fi connect failed");
         rsp = FACTORY_STATUS_FAIL;
     }
 
@@ -202,7 +202,7 @@ static void handle_audio_test(const uint8_t *payload, uint16_t len)
     uint8_t mode = (payload && len >= 1) ? payload[0] : 0;
     if (mode > 3 || !s_ops.factory_audio) {
         uint8_t rsp = FACTORY_STATUS_FAIL;
-        ESP_LOGE(TAG, "Invalid/unhandled factory audio mode: %u", (unsigned)mode);
+        joyinside_log_err(TAG, "Invalid/unhandled factory audio mode: %u", (unsigned)mode);
         drv_at_uart_raw_send(AT_CMD_FACTORY_AUDIO_TEST_RSP, &rsp, 1);
         return;
     }
@@ -219,13 +219,13 @@ static void handle_play_prompt(const uint8_t *payload, uint16_t len)
     int idx = (payload && len >= 1) ? payload[0] : -1;
     uint8_t rsp = FACTORY_STATUS_OK;
     if (idx < 0 || idx >= prompt_num || !s_ops.play_prompt) {
-        ESP_LOGE(TAG, "Invalid prompt idx: %d (valid 0~%d)", idx, prompt_num - 1);
+        joyinside_log_err(TAG, "Invalid prompt idx: %d (valid 0~%d)", idx, prompt_num - 1);
         rsp = FACTORY_STATUS_FAIL;
     } else {
         char uri[64];
         snprintf(uri, sizeof(uri), "file://v/d/%s.mp3", PROMPT_FILES[idx]);
         if (s_ops.play_prompt(uri, s_ops_ctx) != 0) {
-            ESP_LOGE(TAG, "Factory play prompt failed: %s", uri);
+            joyinside_log_err(TAG, "Factory play prompt failed: %s", uri);
             rsp = FACTORY_STATUS_FAIL;
         }
     }
@@ -255,7 +255,7 @@ void at_factory_dispatch(uint16_t action_id, const uint8_t *payload, uint16_t le
         case AT_CMD_FACTORY_PLAY_PROMPT:      handle_play_prompt(payload, len);      break;
         case AT_CMD_US673_PASSTHROUGH:        handle_passthrough(payload, len);      break;
         default:
-            ESP_LOGW(TAG, "Unhandled factory cmd 0x%04X (len=%u)", action_id, (unsigned)len);
+            joyinside_log_warn(TAG, "Unhandled factory cmd 0x%04X (len=%u)", action_id, (unsigned)len);
             break;
     }
 }

@@ -5,6 +5,7 @@ idf_component_register(
         "include"
     REQUIRES
         app_core
+        joyinside_log
         esp_http_client
         esp-tls
 )

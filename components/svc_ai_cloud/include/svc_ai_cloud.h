@@ -5,10 +5,6 @@
  * WebSocket session state machine (ASR/TTS/interrupt/audiobook), opus audio
  * up/downlink, and the record uplink fed by drv_us673. Reacts to
  * APP_EVT_CLOUD_CONNECT and reports state via APP_EVT_AI_CLOUD_*.
- *
- * NOTE: this is currently a skeleton that wires the service into the boot
- * spine; the auth/WS/session body is ported in a later work order (see the
- * B-layer breakdown in the handoff).
  */
 
 #pragma once

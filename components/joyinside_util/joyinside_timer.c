@@ -21,6 +21,8 @@
 
 #include "joyinside_timer.h"
 
+static const char *TAG = "js_timer";
+
 //typedef struct joyinside_timer joyinside_timer_t;
 //typedef void (*joyinside_timer_timeout_fn)(joyinside_timer_t *, void *);
 
@@ -96,7 +98,7 @@ int joyinside_timer_init()
     }
     global_timer = (struct joyinside_timer_global *)malloc(sizeof(struct joyinside_timer_global));
     if (!global_timer) {
-        joyinside_log_err("OOM at alloc global timer.");
+        joyinside_log_err(TAG, "OOM at alloc global timer.");
         ret = JOYINSIDE_ERR_NO_MEM;
         goto joyinside_timer_init_fail;
     }
@@ -107,7 +109,7 @@ int joyinside_timer_init()
     global_timer->head = NULL;
     global_timer->mutex = joyinside_mutex_create();
     if (!global_timer->mutex) {
-        joyinside_log_err("xSemaphoreCreateMutex err.");
+        joyinside_log_err(TAG, "xSemaphoreCreateMutex err.");
         ret = JOYINSIDE_ERR_FAIL;
         goto joyinside_timer_init_fail;
     }
@@ -120,7 +122,7 @@ int joyinside_timer_init()
 
     ret = esp_timer_create(&timer_args, &global_timer->handle);
     if (ret != ESP_OK) {
-        joyinside_log_err("esp_timer_create create err %d.", ret);
+        joyinside_log_err(TAG, "esp_timer_create create err %d.", ret);
         goto joyinside_timer_init_fail;
     }
 
@@ -218,7 +220,7 @@ int joyinside_timer_stop(joyinside_timer_t *timer)
 int joyinside_timer_reset(joyinside_timer_t *timer, uint64_t delay_ms)
 {
     if (!timer) {
-        joyinside_log_err("Timer reset params invaled");
+        joyinside_log_err(TAG, "Timer reset params invaled");
         return JOYINSIDE_ERR_INVALID_ARG;
     }
     // ★原子 remove+insert: 整段在同一把锁内, 关闭并发 reset 同一节点损坏共享链表的竞态(评审P2/HIGH-1)。
@@ -234,13 +236,13 @@ joyinside_timer_t *joyinside_timer_create(char *name,
         uint64_t delay_ms, joyinside_timer_timeout_fn fn, void *params)
 {
     if (!fn) {
-        joyinside_log_err("joyinside_timer_create not process function.");
+        joyinside_log_err(TAG, "joyinside_timer_create not process function.");
         return NULL;
     }
 
     joyinside_timer_t *timer = (joyinside_timer_t *)malloc(sizeof(struct joyinside_timer));
     if ( !timer ) {
-        joyinside_log_err("OOM at alloc timer :%s", name);
+        joyinside_log_err(TAG, "OOM at alloc timer :%s", name);
         return NULL;
     }
     memset(timer, 0x00, sizeof(joyinside_timer_t));
@@ -272,9 +274,9 @@ void joyinside_timer_free(joyinside_timer_t *timer)
 
 void joyinside_timer_debug_check()
 {
-    joyinside_log_verbose("joyinside_timer_debug_check start.");
+    joyinside_log_verbose(TAG, "joyinside_timer_debug_check start.");
     if ( !global_timer->head ) {
-        joyinside_log_info("Not the timer hander, please check the source code");
+        joyinside_log_info(TAG, "Not the timer hander, please check the source code");
         return;
     }
 
@@ -285,9 +287,9 @@ void joyinside_timer_debug_check()
         if (t->at > now) {
             msec = t->at - now;
         }
-        joyinside_log_verbose("The timer(%s) run after %lldms\n", t->name, msec);
+        joyinside_log_verbose(TAG, "The timer(%s) run after %lldms\n", t->name, msec);
     }
-    joyinside_log_verbose("joyinside_timer_debug_check end.");
+    joyinside_log_verbose(TAG, "joyinside_timer_debug_check end.");
     return;
 }
 

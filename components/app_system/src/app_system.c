@@ -7,7 +7,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
-#include "esp_log.h"
+#include "joyinside_log.h"
 #include "esp_system.h"
 
 #define FACTORY_RESET_PROMPT_MS  1500   /* Hold for reset.mp3 to reach US673 before we cut power on restart */
@@ -38,7 +38,7 @@ static app_system_ctx_t s_sys = {
 static void sys_set_state(app_system_ctx_t *c, app_sys_state_t next)
 {
     if (c->state != next) {
-        ESP_LOGI(TAG, "State: %d -> %d", (int)c->state, (int)next);
+        joyinside_log_info(TAG, "State: %d -> %d", (int)c->state, (int)next);
         c->state = next;
         /* Announce the change so svc_at_uart can push MODEL_STATUS_CHANGE to the
            module (payload-less bus; the subscriber reads app_system_get_state()). */
@@ -50,7 +50,7 @@ static void on_info_check(int event_id, void *ctx)
 {
     (void)event_id;
     (void)ctx;
-    ESP_LOGI(TAG, "Info check: dispatched (svc_dev_info decides the branch)");
+    joyinside_log_info(TAG, "Info check: dispatched (svc_dev_info decides the branch)");
 }
 
 static void on_wifi_connect_start(int event_id, void *ctx)
@@ -71,7 +71,7 @@ static void on_ble_start(int event_id, void *ctx)
 {
     (void)event_id;
     app_system_ctx_t *c = (app_system_ctx_t *)ctx;
-    ESP_LOGI(TAG, "BLE start: entering provisioning (not yet implemented)");
+    joyinside_log_info(TAG, "BLE start: entering provisioning (not yet implemented)");
     /* Arm the one-shot net-connect-success prompt: plays on the first NET_READY
        after this provisioning round (legacy fisrt=1 set in ble_config_start). */
     c->first_boot = true;
@@ -82,7 +82,7 @@ static void on_net_ready(int event_id, void *ctx)
 {
     (void)event_id;
     app_system_ctx_t *c = (app_system_ctx_t *)ctx;
-    ESP_LOGI(TAG, "Net ready: IP acquired");
+    joyinside_log_info(TAG, "Net ready: IP acquired");
     sys_set_state(c, APP_SYS_WIFI_READY);
     /* First Wi-Fi-up after a BLE provisioning round: chirp "net connected" once,
        then drop the flag (legacy prepare_init_task fisrt check). */
@@ -97,7 +97,7 @@ static void on_cloud_connect(int event_id, void *ctx)
 {
     (void)event_id;
     app_system_ctx_t *c = (app_system_ctx_t *)ctx;
-    ESP_LOGI(TAG, "Cloud connect: requested");
+    joyinside_log_info(TAG, "Cloud connect: requested");
     /* Phase 3+: svc_iot_cloud / svc_ai_cloud connect and post *_CONNECTED. */
     sys_set_state(c, APP_SYS_CLOUD_NOT_CONNECTED);
 }
@@ -106,7 +106,7 @@ static void on_wakeup(int event_id, void *ctx)
 {
     (void)event_id;
     (void)ctx;
-    ESP_LOGI(TAG, "Wakeup: US673 wake word");
+    joyinside_log_info(TAG, "Wakeup: US673 wake word");
     /* Phase 2+: drive the dialog/prompt path. */
 }
 
@@ -122,7 +122,7 @@ static void on_ai_cloud_down(int event_id, void *ctx)
     (void)event_id;
     app_system_ctx_t *c = (app_system_ctx_t *)ctx;
     /* AI cloud dropped or errored: fall back to Wi-Fi-ready, but only from a
-       higher (cloud) state — never抬 a lower state (e.g. Wi-Fi already dropped
+       higher (cloud) state — never elevate a lower state (e.g. Wi-Fi already dropped
        to CONFIGED_NOT_WIFI) back up when a late AI-error arrives after wifi-down.
        The reconnect consumer schedules the retry. */
     if (c->state > APP_SYS_WIFI_READY && c->state != APP_SYS_UNKNOWN) {
@@ -134,7 +134,7 @@ static void on_reboot(int event_id, void *ctx)
 {
     (void)event_id;
     (void)ctx;
-    ESP_LOGW(TAG, "Reboot: restarting");
+    joyinside_log_warn(TAG, "Reboot: restarting");
     esp_restart();
 }
 
@@ -142,7 +142,7 @@ static void on_factory_reset(int event_id, void *ctx)
 {
     (void)event_id;
     (void)ctx;
-    ESP_LOGW(TAG, "Factory reset: clearing provisioning and restarting");
+    joyinside_log_warn(TAG, "Factory reset: clearing provisioning and restarting");
     /* Tell the module a reset is happening before we tear anything down (1:1 with
        the reference system_reset ordering: notify -> clear KV -> prompt -> reboot).
        Fire-and-forget raw frame; safe even if no MCU is attached. */
@@ -173,7 +173,7 @@ static esp_err_t app_system_init(void *ctx)
     app_event_subscribe(APP_EVT_WAKEUP, on_wakeup, ctx);
     app_event_subscribe(APP_EVT_REBOOT, on_reboot, ctx);
     app_event_subscribe(APP_EVT_FACTORY_RESET, on_factory_reset, ctx);
-    ESP_LOGI(TAG, "Init 'app_system': state machine subscribed");
+    joyinside_log_info(TAG, "Init 'app_system': state machine subscribed");
     return ESP_OK;
 }
 

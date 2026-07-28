@@ -5,7 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "esp_log.h"
+#include "joyinside_log.h"
 
 #include "xcp_client.h"
 #include "wifi_manager.h"
@@ -80,13 +80,13 @@ static void device_devinfo_notify(void *client, const char *did)
 void iot_property_module_notify(void *client)
 {
     if (!client) {
-        ESP_LOGW(TAG, "module notify skipped: no client");
+        joyinside_log_warn(TAG, "module notify skipped: no client");
         return;
     }
 
     char did[IOT_DID_MAX] = {0};
     if (dev_info_get(KV_DEV_DID, did, sizeof(did)) != ESP_OK) {
-        ESP_LOGW(TAG, "module notify skipped: no DID");
+        joyinside_log_warn(TAG, "module notify skipped: no DID");
         return;
     }
 

@@ -17,7 +17,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
-#include "esp_log.h"
+#include "joyinside_log.h"
 #include "esp_timer.h"
 
 #include "app_task.h"
@@ -52,7 +52,7 @@ static void rearm(uint32_t delay_ms)
     esp_timer_stop(s_timer);
     esp_err_t err = esp_timer_start_once(s_timer, (uint64_t)delay_ms * 1000);
     if (err != ESP_OK) {
-        ESP_LOGW(TAG, "timer rearm (%u ms) failed: %s", (unsigned)delay_ms, esp_err_to_name(err));
+        joyinside_log_warn(TAG, "timer rearm (%u ms) failed: %s", (unsigned)delay_ms, esp_err_to_name(err));
     }
 }
 
@@ -81,7 +81,7 @@ static void chat_timer_worker(void *arg)
 
         if (drv_us673_is_playing()) {
             if (++s_drain_waits > AI_CHAT_MAX_DRAIN_WAITS) {
-                ESP_LOGW(TAG, "reply not draining after %d rechecks; force-ending session",
+                joyinside_log_warn(TAG, "reply not draining after %d rechecks; force-ending session",
                          AI_CHAT_MAX_DRAIN_WAITS);
                 end_session();
             } else {
@@ -96,11 +96,11 @@ static void chat_timer_worker(void *arg)
 esp_err_t ai_chat_timer_init(ai_chat_timer_timeout_cb_t on_timeout)
 {
     if (on_timeout == NULL) {
-        ESP_LOGE(TAG, "on_timeout is NULL");
+        joyinside_log_err(TAG, "on_timeout is NULL");
         return ESP_ERR_INVALID_ARG;
     }
     if (s_worker != NULL) {
-        ESP_LOGE(TAG, "already initialised");
+        joyinside_log_err(TAG, "already initialised");
         return ESP_ERR_INVALID_STATE;
     }
 
@@ -115,7 +115,7 @@ esp_err_t ai_chat_timer_init(ai_chat_timer_timeout_cb_t on_timeout)
     };
     esp_err_t err = esp_timer_create(&args, &s_timer);
     if (err != ESP_OK) {
-        ESP_LOGE(TAG, "Failed to create silence timer: %s", esp_err_to_name(err));
+        joyinside_log_err(TAG, "Failed to create silence timer: %s", esp_err_to_name(err));
         s_on_timeout = NULL;
         return err;
     }
@@ -130,14 +130,14 @@ esp_err_t ai_chat_timer_init(ai_chat_timer_timeout_cb_t on_timeout)
     };
     err = app_task_create(&spec, NULL, &s_worker);
     if (err != ESP_OK) {
-        ESP_LOGE(TAG, "Failed to create worker task: %s", esp_err_to_name(err));
+        joyinside_log_err(TAG, "Failed to create worker task: %s", esp_err_to_name(err));
         esp_timer_delete(s_timer);
         s_timer = NULL;
         s_on_timeout = NULL;
         return err;
     }
 
-    ESP_LOGI(TAG, "Init 'ai_chat_timer': %d ms silence window", AI_CHAT_SILENCE_MS);
+    joyinside_log_info(TAG, "Init 'ai_chat_timer': %d ms silence window", AI_CHAT_SILENCE_MS);
     return ESP_OK;
 }
 

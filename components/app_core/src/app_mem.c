@@ -3,7 +3,7 @@
 
 #include <string.h>
 
-#include "esp_log.h"
+#include "joyinside_log.h"
 #include "esp_heap_caps.h"
 
 #define APP_MEM_POOL_MAX  8
@@ -51,7 +51,7 @@ char *app_mem_strdup(const char *s)
     size_t len = strlen(s) + 1;
     char *out = (char *)app_mem_alloc(len);
     if (out == NULL) {
-        ESP_LOGE(TAG, "Strdup failed: OOM for %u bytes (internal)", (unsigned)len);
+        joyinside_log_err(TAG, "Strdup failed: OOM for %u bytes (internal)", (unsigned)len);
         return NULL;
     }
     memcpy(out, s, len);
@@ -66,7 +66,7 @@ char *app_mem_strdup_psram(const char *s)
     size_t len = strlen(s) + 1;
     char *out = (char *)app_mem_alloc_psram(len);
     if (out == NULL) {
-        ESP_LOGE(TAG, "Strdup failed: OOM for %u bytes (psram)", (unsigned)len);
+        joyinside_log_err(TAG, "Strdup failed: OOM for %u bytes (psram)", (unsigned)len);
         return NULL;
     }
     memcpy(out, s, len);
@@ -81,24 +81,24 @@ void app_mem_free(void *ptr)
 esp_err_t app_mem_pool_register(const char *name, void *ptr, size_t size)
 {
     if (name == NULL || ptr == NULL) {
-        ESP_LOGE(TAG, "Register failed: name or ptr is NULL");
+        joyinside_log_err(TAG, "Register failed: name or ptr is NULL");
         return ESP_ERR_INVALID_ARG;
     }
     if (s_resident_count >= APP_MEM_POOL_MAX) {
-        ESP_LOGE(TAG, "Register '%s': resident table full (%d)", name, APP_MEM_POOL_MAX);
+        joyinside_log_err(TAG, "Register '%s': resident table full (%d)", name, APP_MEM_POOL_MAX);
         return APP_ERR_REGISTRY_FULL;
     }
     s_residents[s_resident_count].name = name;
     s_residents[s_resident_count].ptr = ptr;
     s_residents[s_resident_count].size = size;
     s_resident_count++;
-    ESP_LOGI(TAG, "Register '%s': %u bytes resident", name, (unsigned)size);
+    joyinside_log_info(TAG, "Register '%s': %u bytes resident", name, (unsigned)size);
     return ESP_OK;
 }
 
 void app_mem_dump(const char *tag)
 {
-    ESP_LOGI(TAG, "[%s] INTERNAL free=%u largest=%u | DMA free=%u | SPIRAM free=%u largest=%u",
+    joyinside_log_info(TAG, "[%s] INTERNAL free=%u largest=%u | DMA free=%u | SPIRAM free=%u largest=%u",
              tag ? tag : "",
              (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
              (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
@@ -106,6 +106,6 @@ void app_mem_dump(const char *tag)
              (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
              (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM));
     for (size_t i = 0; i < s_resident_count; i++) {
-        ESP_LOGI(TAG, "  resident '%s': %u bytes", s_residents[i].name, (unsigned)s_residents[i].size);
+        joyinside_log_info(TAG, "  resident '%s': %u bytes", s_residents[i].name, (unsigned)s_residents[i].size);
     }
 }

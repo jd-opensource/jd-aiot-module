@@ -2,7 +2,7 @@
 
 #include <time.h>
 
-#include "esp_log.h"
+#include "joyinside_log.h"
 
 #include "app_event.h"
 #include "app_system.h"
@@ -168,7 +168,7 @@ static esp_err_t svc_at_uart_init(void *ctx)
     };
     esp_err_t err = drv_at_uart_init(&cfg);
     if (err != ESP_OK) {
-        ESP_LOGE(TAG, "Init failed: drv_at_uart_init returned %s", esp_err_to_name(err));
+        joyinside_log_err(TAG, "Init failed: drv_at_uart_init returned %s", esp_err_to_name(err));
         return err;
     }
 
@@ -178,7 +178,7 @@ static esp_err_t svc_at_uart_init(void *ctx)
     app_event_subscribe(APP_EVT_VOLUME_CHANGED, on_volume_changed, NULL);
     app_event_subscribe(APP_EVT_AUDIO_ENABLE_CHANGED, on_audio_enable_changed, NULL);
 
-    ESP_LOGI(TAG, "Init 'svc_at_uart': control-plane UART up");
+    joyinside_log_info(TAG, "Init 'svc_at_uart': control-plane UART up");
     return ESP_OK;
 }
 

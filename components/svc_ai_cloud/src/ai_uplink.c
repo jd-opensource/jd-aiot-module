@@ -19,7 +19,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
-#include "esp_log.h"
+#include "joyinside_log.h"
 
 #include "app_mem.h"
 #include "app_task.h"
@@ -41,7 +41,7 @@ static void ai_uplink_task(void *arg)
     (void)arg;
     uint8_t *opus = (uint8_t *)app_mem_alloc_psram(AI_UPLINK_OPUS_MAX);
     if (!opus) {
-        ESP_LOGE(TAG, "OOM for opus scratch; uplink task exiting");
+        joyinside_log_err(TAG, "OOM for opus scratch; uplink task exiting");
         s_task = NULL;
         vTaskDelete(NULL);
         return;
@@ -56,7 +56,7 @@ static void ai_uplink_task(void *arg)
             continue;   /* not ready: drop this frame, the driver stops enqueuing when idle */
         }
         if (ai_ws_client_send_bin(opus, len) != ESP_OK) {
-            ESP_LOGW(TAG, "opus uplink send failed, dropped %d bytes", len);
+            joyinside_log_warn(TAG, "opus uplink send failed, dropped %d bytes", len);
         }
     }
 }
@@ -64,7 +64,7 @@ static void ai_uplink_task(void *arg)
 esp_err_t ai_uplink_init(void)
 {
     if (s_task != NULL) {
-        ESP_LOGE(TAG, "already initialised");
+        joyinside_log_err(TAG, "already initialised");
         return ESP_ERR_INVALID_STATE;
     }
 
@@ -78,10 +78,10 @@ esp_err_t ai_uplink_init(void)
     };
     esp_err_t err = app_task_create(&spec, NULL, &s_task);
     if (err != ESP_OK) {
-        ESP_LOGE(TAG, "Failed to create uplink task: %s", esp_err_to_name(err));
+        joyinside_log_err(TAG, "Failed to create uplink task: %s", esp_err_to_name(err));
         return err;
     }
 
-    ESP_LOGI(TAG, "Init 'ai_uplink': opus send task up (prio %d)", APP_TASK_PRIO_AI_SEND);
+    joyinside_log_info(TAG, "Init 'ai_uplink': opus send task up (prio %d)", APP_TASK_PRIO_AI_SEND);
     return ESP_OK;
 }

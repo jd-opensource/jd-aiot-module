@@ -133,8 +133,9 @@ PT_EXIT_MAGIC = bytes([0x5E, 0x71, 0x3D, 0xB0, 0x0B, 0xE1, 0x17, 0x99])
 
 
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
-# joyinside: [I][...]  |  ESP_LOG: I (12345) tag:
+# joyinside(旧): [I][...]  |  joyinside(新): I [07-28 01:54:26.338] tag:  |  ESP_LOG: I (12345) tag:
 _JOY_RE = re.compile(r"^\[([VDIWE])\]\[")
+_JOY2_RE = re.compile(r"^([VDIWE]) \[")
 _ESP_RE = re.compile(r"^([VDIWE]) \(\d+\)")
 
 
@@ -169,6 +170,9 @@ def list_ports():
 def parse_level(line):
     """从一行日志解析等级字母, 无法识别归 RAW。"""
     m = _JOY_RE.match(line)
+    if m:
+        return m.group(1)
+    m = _JOY2_RE.match(line)
     if m:
         return m.group(1)
     m = _ESP_RE.match(line)

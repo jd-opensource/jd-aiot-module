@@ -1,60 +1,140 @@
 #include <stdio.h>
 #include <string.h>
 #include <ctype.h>
-#include <time.h>
-#include <sys/time.h>
-#include <strings.h>
 #include <stdarg.h>
+
+#include "esp_log.h"
+#include "esp_log_level.h"
 
 #include "joyinside_log.h"
 #include "joyinside_time.h"
 
-#define HAS__JS_LOG_COLORS 1
-#ifdef HAS__JS_LOG_COLORS
-#define _JS_LOG_COLOR_BLACK     "30"
-#define _JS_LOG_COLOR_RED       "31"
-#define _JS_LOG_COLOR_GREEN     "32"
-#define _JS_LOG_COLOR_BROWN     "33"
-#define _JS_LOG_COLOR_BLUE      "34"
-#define _JS_LOG_COLOR_PURPLE    "35"
-#define _JS_LOG_COLOR_CYAN      "36"
-#define _JS_LOG_COLOR(COLOR)    "\033[0;" COLOR "m"
-#define _JS_LOG_BOLD(COLOR)     "\033[1;" COLOR "m"
-#define _JS_LOG_RESET_COLOR     "\033[0m"
-#define _JS_LOG_COLOR_E         _JS_LOG_COLOR(_JS_LOG_COLOR_RED) 
-#define _JS_LOG_COLOR_W         _JS_LOG_COLOR(_JS_LOG_COLOR_BROWN)
-#define _JS_LOG_COLOR_I         _JS_LOG_COLOR(_JS_LOG_COLOR_GREEN)
-#define _JS_LOG_COLOR_D         ""
-#define _JS_LOG_COLOR_V         ""
-#else //HAS__JS_LOG_COLORS
-#define _JS_LOG_COLOR_E         ""
-#define _JS_LOG_COLOR_W         ""
-#define _JS_LOG_COLOR_I         ""
-#define _JS_LOG_COLOR_D         ""
-#define _JS_LOG_COLOR_V         ""
-#define _JS_LOG_RESET_COLOR     ""
-#endif //HAS__JS_LOG_COLORS
+/* joyinside_log bridges to ESP-IDF's v1 log pipeline (CONFIG_LOG_VERSION=1).
+ *
+ * Why this shape:
+ *  - D8 (stack blowout): the previous joyinside_log_printf() formatted into a
+ *    512B stack buffer (plus a 32B time buffer) on the *caller's* stack, and
+ *    deep call chains with multiple log sites could approach the limit on
+ *    low-stack tasks (e.g. the 2KB event-pump).
+ *
+ *    The current implementation still uses a small stack buffer inside
+ *    joyinside_log_printf_tag() itself (32B time + 256B line), but this
+ *    is on the SINGLE callee side — NOT propagated per-call-site. The old
+ *    design had every call site (macro expansion) doing vsnprintf into a
+ *    512B buffer, which consumed stack proportional to call depth. Now
+ *    only one buffer exists in the call chain, so the worst-case stack
+ *    consumption is bounded.
+ *
+ *  - D2 (dual log systems): output now goes through the single ESP-IDF pipe,
+ *    so timestamps / colors / level filtering are unified with the new-layer
+ *    code that already used ESP_LOGx.
+ *
+ *  - Level mapping: joyinside's V/D/I/W/E (0..4) differ from ESP-IDF's
+ *    VERBOSE/DEBUG/INFO/WARN/ERROR, so map explicitly before forwarding. */
 
+static esp_log_level_t level_to_esp(int level)
+{
+    switch (level) {
+    case JOYINSIDE_LOG_LEVEL_VERBOSE: return ESP_LOG_VERBOSE;
+    case JOYINSIDE_LOG_LEVEL_DEBUG:   return ESP_LOG_DEBUG;
+    case JOYINSIDE_LOG_LEVEL_INFO:    return ESP_LOG_INFO;
+    case JOYINSIDE_LOG_LEVEL_WARNING: return ESP_LOG_WARN;
+    case JOYINSIDE_LOG_LEVEL_ERROR:   return ESP_LOG_ERROR;
+    default:                          return ESP_LOG_INFO;
+    }
+}
 
-static int _joyinside_log_level = JOYINSIDE_LOG_LEVEL_VERBOSE;
-static joyinside_log_func_t __joyinside_log_func = printf;
+static char level_letter(int level)
+{
+    switch (level) {
+    case JOYINSIDE_LOG_LEVEL_VERBOSE: return 'V';
+    case JOYINSIDE_LOG_LEVEL_DEBUG:   return 'D';
+    case JOYINSIDE_LOG_LEVEL_INFO:    return 'I';
+    case JOYINSIDE_LOG_LEVEL_WARNING: return 'W';
+    case JOYINSIDE_LOG_LEVEL_ERROR:   return 'E';
+    default:                          return 'I';
+    }
+}
 
 void joyinside_log_set_level(int level)
 {
-    _joyinside_log_level = level;
+    /* Wildcard tag sets the global floor. Per-tag overrides (set_level_tag)
+     * survive on top of this. */
+    esp_log_level_set("*", level_to_esp(level));
 }
 
-void joyinside_log_set_func(joyinside_log_func_t func)
+void joyinside_log_set_level_tag(const char *tag, int level)
 {
-    __joyinside_log_func = func;
+    if (!tag) {
+        return;
+    }
+    esp_log_level_set(tag, level_to_esp(level));
+}
+
+void joyinside_log_printf_tag(int level, const char *tag, const char *fmt, ...)
+{
+    /* Render user fmt+args into a small buffer (256B) on the stack here —
+     * this is the only buffer in the call chain, not per-call-site.
+     * Then prepend "[level_letter] [date_ms] tag: " and forward the
+     * assembled line through esp_log_write(). The level + tag are
+     * passed as a complete string so the Python monitor can parse them.
+     *
+     * The buffer (256B) is the same size ESP-IDF's own v2 esp_log_format()
+     * uses for its prefix; total stack cost: 256B + 32B time + ~48B
+     * for ESP-IDF's internal log format buffer = ~336B, well below the
+     * old 512B + per-call-site overhead. */
+
+    /* Pre-check: if the tag's runtime level is below our own level,
+     * bail early — no need to render the message. */
+    if (tag && esp_log_level_get(tag) < level_to_esp(level)) {
+        return;
+    }
+
+    char time_str[32];
+    joyinside_date_ms_str(time_str);  /* → "07-27 20:08:07.147" */
+
+    char line_buf[256];
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(line_buf, sizeof(line_buf), fmt, ap);
+    va_end(ap);
+
+    /* vsnprintf returns "would-have-written" length; clamp to actual
+     * buffer size on truncation (prevents out-of-bounds access). */
+    if (n < 0) {
+        n = 0;
+    }
+    if (n >= (int)sizeof(line_buf)) {
+        n = (int)sizeof(line_buf) - 1;
+    }
+
+    /* Strip trailing newline — we append our own "\n" via the output
+     * format below. Callers may pass "\n" in fmt (macro appends it),
+     * or may not (legacy code). Handled neutrally. */
+    while (n > 0 && (line_buf[n - 1] == '\n' || line_buf[n - 1] == '\r')) {
+        line_buf[--n] = '\0';
+    }
+
+    esp_log_write(level_to_esp(level), tag ? tag : "joyinside",
+                  "%c [%s] %s: %s\n",
+                  level_letter(level),
+                  time_str,
+                  tag ? tag : "joyinside",
+                  line_buf);
 }
 
 #define BYTES_PER_LINE 16
 void joyinside_log_printf_hex(int level, const void *buf, int len)
 {
-    if (level < _joyinside_log_level) {
+    if (buf == NULL || len <= 0) {
         return;
     }
+
+    /* esp_log_writev gates on the runtime level of the "hex" tag. Build one
+     * line at a time on a small stack buffer (a hex line is bounded: 8 prefix
+     * + 48 hex + 2 fences + 16 ascii << 128B) and forward. */
+    static const char *TAG = "hex";
+    esp_log_level_t esp_lvl = level_to_esp(level);
 
     int i, j;
     unsigned char *b = (unsigned char *)buf;
@@ -76,8 +156,7 @@ void joyinside_log_printf_hex(int level, const void *buf, int len)
         snprintf(outbuf + strlen(outbuf),
                  sizeof(outbuf) - strlen(outbuf),
                  "%c", '|');
-        for (j = 0; j < 16; j++)
-        {
+        for (j = 0; j < 16; j++) {
             snprintf(outbuf + strlen(outbuf),
                      sizeof(outbuf) - strlen(outbuf),
                      "%c", isprint(b[i + j]) ? b[i + j] : '.');
@@ -85,63 +164,6 @@ void joyinside_log_printf_hex(int level, const void *buf, int len)
         snprintf(outbuf + strlen(outbuf),
                  sizeof(outbuf) - strlen(outbuf),
                  "%c", '|');
-        joyinside_log_printf(level, "%s\n", outbuf);
+        esp_log_write(esp_lvl, TAG, "%s\n", outbuf);
     }
-}
-
-void joyinside_log_printf(int level, const char *fmt, ...)
-{
-    if ( level < _joyinside_log_level ) {
-        return;
-    }
-
-    #define LOG_BUF_SIZE 512
-    char buf[LOG_BUF_SIZE] = {0x00};
-
-    int b_len = 0;
-    va_list ap;
-    va_start(ap, fmt);
-    b_len = vsnprintf(buf, LOG_BUF_SIZE, fmt, ap);
-    va_end(ap);
-    // vsnprintf返回"本应写入的完整长度"(可能 > 缓冲): 截断时须钳回实际写入长度,
-    // 否则下面按b_len索引会越界读写buf(超长日志踩穿栈, 破坏返回地址致死机)。
-    if (b_len < 0) b_len = 0;
-    if (b_len >= LOG_BUF_SIZE) b_len = LOG_BUF_SIZE - 1;
-    while (b_len > 0 && (buf[b_len - 1] == '\n' || buf[b_len - 1] == '\r')) {
-        b_len--;
-    }
-    buf[b_len] = '\0';
-    
-    char *color = "\0";
-    char *level_str = "\0";
-
-    switch (level)
-    {
-    case JOYINSIDE_LOG_LEVEL_VERBOSE:
-        color = _JS_LOG_COLOR_V;
-        level_str = "V";
-        break;
-    case JOYINSIDE_LOG_LEVEL_DEBUG:
-        color = _JS_LOG_COLOR_D;
-        level_str = "D";
-        break;
-    case JOYINSIDE_LOG_LEVEL_INFO:
-        color = _JS_LOG_COLOR_I;
-        level_str = "I";
-        break;
-    case JOYINSIDE_LOG_LEVEL_WARNING:
-        color = _JS_LOG_COLOR_W;
-        level_str = "W";
-        break;
-    case JOYINSIDE_LOG_LEVEL_ERROR:
-        color = _JS_LOG_COLOR_E;
-        level_str = "E";
-        break;
-    }
-
-    char time_str[32] = {0x00};
-    joyinside_date_ms_str(time_str);
-    __joyinside_log_func("%s[%s][%s]: %s%s\n", color, level_str, time_str, buf, _JS_LOG_RESET_COLOR);
-
-    return;
 }

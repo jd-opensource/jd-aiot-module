@@ -18,6 +18,7 @@ idf_component_register(
         "src"
     REQUIRES
         app_core
+        joyinside_log
         xcp_client
     PRIV_REQUIRES
         http_util

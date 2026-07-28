@@ -9,7 +9,7 @@
 #include "freertos/task.h"
 #include "freertos/semphr.h"
 
-#include "esp_log.h"
+#include "joyinside_log.h"
 
 #include "app_mem.h"
 #include "app_task.h"
@@ -67,7 +67,7 @@ static int slot_for_piid(uint32_t piid)
 static void persist_locked(void)
 {
     if (dev_info_set(KV_TIMER_CONFIG, s_timers, sizeof(s_timers)) != ESP_OK) {
-        ESP_LOGE(TAG, "Failed to persist timer table");
+        joyinside_log_err(TAG, "Failed to persist timer table");
     }
 }
 
@@ -75,7 +75,7 @@ static void load_from_kv(void)
 {
     if (dev_info_get(KV_TIMER_CONFIG, (char *)s_timers, sizeof(s_timers)) != ESP_OK) {
         memset(s_timers, 0, sizeof(s_timers));
-        ESP_LOGI(TAG, "No stored timers");
+        joyinside_log_info(TAG, "No stored timers");
     }
 }
 
@@ -87,13 +87,13 @@ static esp_err_t build_timer_combination(const iot_timer_prop_t *tp, xiot_prop_v
 
     xiot_props_t *props = app_mem_calloc_psram(1, sizeof(xiot_props_t));
     if (!props) {
-        ESP_LOGE(TAG, "OOM building timer combination");
+        joyinside_log_err(TAG, "OOM building timer combination");
         return ESP_ERR_NO_MEM;
     }
     props->infos = app_mem_calloc_psram(n, sizeof(xiot_prop_info_t));
     props->vals  = app_mem_calloc_psram(n, sizeof(xiot_prop_val_t));
     if (!props->infos || !props->vals) {
-        ESP_LOGE(TAG, "OOM building timer combination");
+        joyinside_log_err(TAG, "OOM building timer combination");
         app_mem_free(props->infos);
         app_mem_free(props->vals);
         app_mem_free(props);
@@ -171,7 +171,7 @@ static void timer_report_change(const iot_timer_prop_t *snap)
 
 static void timer_fire(const iot_timer_prop_t *snap)
 {
-    ESP_LOGI(TAG, "Timer fired: piid=%u on_off=%d", (unsigned)snap->piid, (int)snap->on_off);
+    joyinside_log_info(TAG, "Timer fired: piid=%u on_off=%d", (unsigned)snap->piid, (int)snap->on_off);
 
     /* Notify the MCU host (fire-and-forget: no ack needed, and this is suppressed
        during an XMODEM transfer, which is the correct time to drop it). */
@@ -185,7 +185,7 @@ static void timer_fire(const iot_timer_prop_t *snap)
 static void timer_worker(void *arg)
 {
     (void)arg;
-    ESP_LOGI(TAG, "Timer worker started");
+    joyinside_log_info(TAG, "Timer worker started");
 
     while (1) {
         time_t now = 0;
@@ -242,7 +242,7 @@ esp_err_t iot_timer_init(void)
 
     s_lock = xSemaphoreCreateMutex();
     if (!s_lock) {
-        ESP_LOGE(TAG, "Failed to create timer mutex");
+        joyinside_log_err(TAG, "Failed to create timer mutex");
         return ESP_ERR_NO_MEM;
     }
 
@@ -257,26 +257,26 @@ esp_err_t iot_timer_init(void)
         .caps        = 0,
     };
     if (app_task_create(&spec, NULL, &s_worker) != ESP_OK) {
-        ESP_LOGE(TAG, "Failed to create timer worker");
+        joyinside_log_err(TAG, "Failed to create timer worker");
         vSemaphoreDelete(s_lock);
         s_lock = NULL;
         return ESP_ERR_NO_MEM;
     }
 
     s_started = true;
-    ESP_LOGI(TAG, "Device timer ready (%d slots)", IOT_TIMER_MAX);
+    joyinside_log_info(TAG, "Device timer ready (%d slots)", IOT_TIMER_MAX);
     return ESP_OK;
 }
 
 int device_set_timer(uint32_t piid, uint32_t timestamp, uint32_t countdown_sec, bool on_off, bool valid)
 {
     if (!s_lock) {
-        ESP_LOGE(TAG, "Set timer: subsystem not started");
+        joyinside_log_err(TAG, "Set timer: subsystem not started");
         return -1;
     }
     int slot = slot_for_piid(piid);
     if (slot < 0) {
-        ESP_LOGW(TAG, "Set timer rejected: invalid piid %u", (unsigned)piid);
+        joyinside_log_warn(TAG, "Set timer rejected: invalid piid %u", (unsigned)piid);
         return -1;
     }
 
@@ -291,7 +291,7 @@ int device_set_timer(uint32_t piid, uint32_t timestamp, uint32_t countdown_sec, 
     persist_locked();
     xSemaphoreGive(s_lock);
 
-    ESP_LOGI(TAG, "Set timer slot=%d piid=%u ts=%u valid=%d", slot, (unsigned)piid, (unsigned)timestamp, (int)valid);
+    joyinside_log_info(TAG, "Set timer slot=%d piid=%u ts=%u valid=%d", slot, (unsigned)piid, (unsigned)timestamp, (int)valid);
 
     /* Wake the worker to recompute its next deadline against the new table. */
     if (s_worker) {
@@ -382,7 +382,7 @@ void iot_timer_prop_write(uint32_t piid, const xiot_prop_val_t *val, xiot_prop_r
         }
     }
 
-    ESP_LOGI(TAG, "Write timer piid=%u ts=%u on_off=%d valid=%d cd=%u",
+    joyinside_log_info(TAG, "Write timer piid=%u ts=%u on_off=%d valid=%d cd=%u",
              (unsigned)piid, (unsigned)timestamp, (int)on_off, (int)valid, (unsigned)countdown);
     if (device_set_timer(piid, timestamp, countdown, on_off, valid) != 0) {
         result->status = -1;
@@ -427,7 +427,7 @@ void iot_timer_notify(void *client)
     xiot_prop_info_t *infos = app_mem_calloc_psram(IOT_TIMER_MAX, sizeof(xiot_prop_info_t));
     xiot_prop_val_t *vals = app_mem_calloc_psram(IOT_TIMER_MAX, sizeof(xiot_prop_val_t));
     if (!infos || !vals) {
-        ESP_LOGE(TAG, "OOM in timer notify");
+        joyinside_log_err(TAG, "OOM in timer notify");
         app_mem_free(infos);
         app_mem_free(vals);
         return;

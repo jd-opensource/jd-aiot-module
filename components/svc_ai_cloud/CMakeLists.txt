@@ -18,6 +18,7 @@ idf_component_register(
         "src"
     REQUIRES
         app_core
+        joyinside_log
     PRIV_REQUIRES
         svc_dev_info
         app_system

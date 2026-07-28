@@ -2,7 +2,7 @@
 
 #include <string.h>
 
-#include "esp_log.h"
+#include "joyinside_log.h"
 #include "esp_http_client.h"
 #include "esp_crt_bundle.h"
 
@@ -24,14 +24,14 @@ int http_util_download(const char *url, long range_start, http_util_recv_cb_t cb
     };
     esp_http_client_handle_t client = esp_http_client_init(&cfg);
     if (!client) {
-        ESP_LOGE(TAG, "Download failed: client init");
+        joyinside_log_err(TAG, "Download failed: client init");
         return -1;
     }
 
     char *buf = (char *)app_mem_alloc_psram(HTTP_UTIL_READ_BUF);
     int ret = -1;
     if (!buf) {
-        ESP_LOGE(TAG, "Download failed: OOM");
+        joyinside_log_err(TAG, "Download failed: OOM");
         goto cleanup;
     }
 
@@ -41,23 +41,23 @@ int http_util_download(const char *url, long range_start, http_util_recv_cb_t cb
         esp_http_client_set_header(client, "Range", range);
     }
     if (esp_http_client_open(client, 0) != ESP_OK) {
-        ESP_LOGE(TAG, "Download failed: open");
+        joyinside_log_err(TAG, "Download failed: open");
         goto cleanup;
     }
 
     int64_t clen = esp_http_client_fetch_headers(client);
     int status = esp_http_client_get_status_code(client);
     if (status < 200 || status >= 300) {
-        ESP_LOGE(TAG, "Download failed: status=%d", status);
+        joyinside_log_err(TAG, "Download failed: status=%d", status);
         goto cleanup;
     }
     /* A resume (range_start>0) must hit 206, else the byte offsets desync. */
     if (range_start > 0 && status != 206) {
-        ESP_LOGE(TAG, "Download failed: resume expected 206 got %d", status);
+        joyinside_log_err(TAG, "Download failed: resume expected 206 got %d", status);
         goto cleanup;
     }
     if (clen <= 0) {
-        ESP_LOGE(TAG, "Download failed: no Content-Length (clen=%lld)", (long long)clen);
+        joyinside_log_err(TAG, "Download failed: no Content-Length (clen=%lld)", (long long)clen);
         goto cleanup;
     }
 
@@ -65,18 +65,18 @@ int http_util_download(const char *url, long range_start, http_util_recv_cb_t cb
     while (1) {
         int r = esp_http_client_read(client, buf, HTTP_UTIL_READ_BUF);
         if (r < 0) {
-            ESP_LOGE(TAG, "Download failed: read error");
+            joyinside_log_err(TAG, "Download failed: read error");
             goto cleanup;
         }
         if (r == 0) {
             ret = esp_http_client_is_complete_data_received(client) ? 0 : -1;
             if (ret != 0) {
-                ESP_LOGE(TAG, "Download failed: connection closed mid-stream");
+                joyinside_log_err(TAG, "Download failed: connection closed mid-stream");
             }
             goto cleanup;
         }
         if (cb && cb(param, (unsigned char *)buf, r, (int)cur, (int)clen) != 0) {
-            ESP_LOGW(TAG, "Download aborted by callback");
+            joyinside_log_warn(TAG, "Download aborted by callback");
             goto cleanup;
         }
         cur += r;
@@ -98,7 +98,7 @@ static void http_util_set_headers(esp_http_client_handle_t client, const char *h
     }
     char *h = strdup(headers);
     if (!h) {
-        ESP_LOGE(TAG, "Set headers failed: OOM");
+        joyinside_log_err(TAG, "Set headers failed: OOM");
         return;
     }
     char *save = NULL;
@@ -129,7 +129,7 @@ int http_util_post(const char *url, const char *headers, const char *body, int b
     };
     esp_http_client_handle_t client = esp_http_client_init(&cfg);
     if (!client) {
-        ESP_LOGE(TAG, "Post failed: client init");
+        joyinside_log_err(TAG, "Post failed: client init");
         return -1;
     }
 
@@ -138,25 +138,25 @@ int http_util_post(const char *url, const char *headers, const char *body, int b
 
     http_util_set_headers(client, headers);
     if (esp_http_client_open(client, body_len) != ESP_OK) {
-        ESP_LOGE(TAG, "Post failed: open");
+        joyinside_log_err(TAG, "Post failed: open");
         goto cleanup;
     }
     if (body_len > 0 && esp_http_client_write(client, body, body_len) != body_len) {
-        ESP_LOGE(TAG, "Post failed: body write");
+        joyinside_log_err(TAG, "Post failed: body write");
         goto cleanup;
     }
 
     int64_t clen = esp_http_client_fetch_headers(client);
     int status = esp_http_client_get_status_code(client);
     if (status < 200 || status >= 300) {
-        ESP_LOGE(TAG, "Post failed: status=%d", status);
+        joyinside_log_err(TAG, "Post failed: status=%d", status);
         goto cleanup;
     }
 
     int total = (clen > 0) ? (int)clen : HTTP_UTIL_READ_BUF;
     resp = (char *)app_mem_alloc_psram(total + 1);
     if (!resp) {
-        ESP_LOGE(TAG, "Post failed: OOM for %d bytes", total + 1);
+        joyinside_log_err(TAG, "Post failed: OOM for %d bytes", total + 1);
         goto cleanup;
     }
 
@@ -164,7 +164,7 @@ int http_util_post(const char *url, const char *headers, const char *body, int b
     while (got < total) {
         int r = esp_http_client_read(client, resp + got, total - got);
         if (r < 0) {
-            ESP_LOGE(TAG, "Post failed: read error");
+            joyinside_log_err(TAG, "Post failed: read error");
             goto cleanup;
         }
         if (r == 0) {

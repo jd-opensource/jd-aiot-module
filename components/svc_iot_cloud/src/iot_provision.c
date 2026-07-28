@@ -1,9 +1,10 @@
 #include "iot_provision.h"
 
 #include <stdlib.h>
+#include <stdbool.h>
 #include <string.h>
 
-#include "esp_log.h"
+#include "joyinside_log.h"
 #include "cJSON.h"
 
 #include "app_mem.h"
@@ -23,20 +24,20 @@ static cJSON *parse_success_data(unsigned char *response, int len)
 {
     cJSON *root = cJSON_ParseWithLength((const char *)response, (size_t)len);
     if (root == NULL || !cJSON_IsObject(root)) {
-        ESP_LOGE(TAG, "Response is not JSON");
+        joyinside_log_err(TAG, "Response is not JSON");
         cJSON_Delete(root);
         return NULL;
     }
     cJSON *code = cJSON_GetObjectItem(root, "code");
     if (!cJSON_IsString(code) || !code->valuestring ||
         strcmp(code->valuestring, "SUCCESS") != 0) {
-        ESP_LOGE(TAG, "Response code not SUCCESS");
+        joyinside_log_err(TAG, "Response code not SUCCESS");
         cJSON_Delete(root);
         return NULL;
     }
     cJSON *data = cJSON_GetObjectItem(root, "data");
     if (!cJSON_IsObject(data)) {
-        ESP_LOGE(TAG, "Response missing data");
+        joyinside_log_err(TAG, "Response missing data");
         cJSON_Delete(root);
         return NULL;
     }
@@ -58,17 +59,17 @@ static int public_config_cb(unsigned char *response, int len, void *user)
 
     cJSON *ap = cJSON_GetObjectItem(data, PROV_KEY_ACCESSPOINT);
     if (!cJSON_IsString(ap) || !ap->valuestring) {
-        ESP_LOGE(TAG, "Missing accesspoint url");
+        joyinside_log_err(TAG, "Missing accesspoint url");
         goto done;
     }
     if (dev_info_set(KV_ACCESS_POINT_URL, ap->valuestring, (int)strlen(ap->valuestring) + 1) != ESP_OK) {
-        ESP_LOGE(TAG, "Save accesspoint url failed");
+        joyinside_log_err(TAG, "Save accesspoint url failed");
         goto done;
     }
 
     cJSON *cert_url = cJSON_GetObjectItem(data, PROV_KEY_CERTOBTAIN);
     if (!cJSON_IsString(cert_url) || !cert_url->valuestring) {
-        ESP_LOGE(TAG, "Missing cert obtain url");
+        joyinside_log_err(TAG, "Missing cert obtain url");
         goto done;
     }
     if (cert_url_out) {
@@ -98,17 +99,17 @@ static int dev_cert_cb(unsigned char *response, int len, void *user)
     if (!cJSON_IsString(did) || !did->valuestring ||
         !cJSON_IsString(cert) || !cert->valuestring ||
         !cJSON_IsString(key) || !key->valuestring) {
-        ESP_LOGE(TAG, "Cert response missing did/cert/key");
+        joyinside_log_err(TAG, "Cert response missing did/cert/key");
         goto done;
     }
 
     if (dev_info_set(KV_DEV_DID, did->valuestring, (int)strlen(did->valuestring) + 1) != ESP_OK ||
         dev_info_set(KV_DEV_CERT, cert->valuestring, (int)strlen(cert->valuestring) + 1) != ESP_OK ||
         dev_info_set(KV_DEV_PRIVATE_KEY, key->valuestring, (int)strlen(key->valuestring) + 1) != ESP_OK) {
-        ESP_LOGE(TAG, "Persist device cert material failed");
+        joyinside_log_err(TAG, "Persist device cert material failed");
         goto done;
     }
-    ESP_LOGI(TAG, "Device certificate activated");
+    joyinside_log_info(TAG, "Device certificate activated");
     ret = 0;
 
 done:
@@ -138,19 +139,19 @@ esp_err_t iot_provision_ensure_cert(void)
 
     char cert_token[PROV_TOKEN_SIZE] = {0};
     if (dev_info_get(KV_CONFIG_REQUEST_URL, scratch, PROV_BUF_SIZE) != ESP_OK) {
-        ESP_LOGW(TAG, "No config-request URL; device not provisioned");
+        joyinside_log_warn(TAG, "No config-request URL; device not provisioned");
         status = ESP_ERR_NOT_FOUND;
         goto out;
     }
     if (dev_info_get(KV_CERT_TOKEN, cert_token, sizeof(cert_token)) != ESP_OK) {
-        ESP_LOGW(TAG, "No cert_token; cannot activate certificate");
+        joyinside_log_warn(TAG, "No cert_token; cannot activate certificate");
         status = ESP_ERR_NOT_FOUND;
         goto out;
     }
 
     char *cert_url = NULL;
     if (iot_color_request(scratch, PROV_CONFIG_BODY, public_config_cb, &cert_url) != ESP_OK || !cert_url) {
-        ESP_LOGE(TAG, "Public config request failed");
+        joyinside_log_err(TAG, "Public config request failed");
         free(cert_url);
         status = ESP_FAIL;
         goto out;
@@ -161,7 +162,7 @@ esp_err_t iot_provision_ensure_cert(void)
     esp_err_t r = iot_color_request(cert_url, body, dev_cert_cb, NULL);
     free(cert_url);
     if (r != ESP_OK) {
-        ESP_LOGE(TAG, "Device cert request failed");
+        joyinside_log_err(TAG, "Device cert request failed");
         status = ESP_FAIL;
         goto out;
     }

@@ -12,7 +12,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "esp_log.h"
+#include "joyinside_log.h"
 #include "esp_random.h"
 
 #include "app_mem.h"
@@ -50,7 +50,7 @@ esp_err_t ai_outbound_session_begin(void)
 
     char *json = (char *)app_mem_alloc_psram(AI_OUTBOUND_JSON_MAX);
     if (!json) {
-        ESP_LOGE(TAG, "OOM allocating %d B init json", AI_OUTBOUND_JSON_MAX);
+        joyinside_log_err(TAG, "OOM allocating %d B init json", AI_OUTBOUND_JSON_MAX);
         return ESP_ERR_NO_MEM;
     }
 
@@ -66,7 +66,7 @@ esp_err_t ai_outbound_session_begin(void)
     char jwt[JOYINSIDE_JWT_BUFFER_SIZE] = {0};
     char *features = (char *)app_mem_alloc_psram(AI_OUTBOUND_JSON_MAX);
     if (!features) {
-        ESP_LOGE(TAG, "OOM allocating features buf");
+        joyinside_log_err(TAG, "OOM allocating features buf");
         app_mem_free(json);
         return ESP_ERR_NO_MEM;
     }
@@ -87,7 +87,7 @@ esp_err_t ai_outbound_session_begin(void)
             "}",
             did, botid, jwt);
     } else {
-        ESP_LOGW(TAG, "device_token/botid/did not ready; sending audio-only init (no deviceToken)");
+        joyinside_log_warn(TAG, "device_token/botid/did not ready; sending audio-only init (no deviceToken)");
     }
 
     int len = snprintf(json, AI_OUTBOUND_JSON_MAX,
@@ -114,12 +114,12 @@ esp_err_t ai_outbound_session_begin(void)
     if (len > 0 && len < AI_OUTBOUND_JSON_MAX) {
         err = ai_ws_client_send_text(json, len);
         if (err != ESP_OK) {
-            ESP_LOGE(TAG, "CLIENT_VOICE_CHAT_UPDATE send failed: %s", esp_err_to_name(err));
+            joyinside_log_err(TAG, "CLIENT_VOICE_CHAT_UPDATE send failed: %s", esp_err_to_name(err));
         } else {
-            ESP_LOGI(TAG, "Session begin: mid=%s init sent", s_mid);
+            joyinside_log_info(TAG, "Session begin: mid=%s init sent", s_mid);
         }
     } else {
-        ESP_LOGE(TAG, "init json truncated (len=%d)", len);
+        joyinside_log_err(TAG, "init json truncated (len=%d)", len);
     }
 
     app_mem_free(json);
@@ -134,12 +134,12 @@ esp_err_t ai_outbound_send_interrupt(void)
             "\"content\":{\"eventType\":\"CLIENT_INTERRUPT\"}}",
         s_mid);
     if (len <= 0 || len >= (int)sizeof(json)) {
-        ESP_LOGE(TAG, "interrupt json truncated (len=%d)", len);
+        joyinside_log_err(TAG, "interrupt json truncated (len=%d)", len);
         return ESP_FAIL;
     }
     esp_err_t err = ai_ws_client_send_text(json, len);
     if (err != ESP_OK) {
-        ESP_LOGW(TAG, "CLIENT_INTERRUPT send failed: %s", esp_err_to_name(err));
+        joyinside_log_warn(TAG, "CLIENT_INTERRUPT send failed: %s", esp_err_to_name(err));
     }
     return err;
 }
@@ -150,13 +150,13 @@ esp_err_t ai_outbound_text_to_speech(const char *text)
         return ESP_ERR_INVALID_ARG;
     }
     if (s_mid[0] == '\0') {
-        ESP_LOGW(TAG, "text_to_speech with no session mid, drop");
+        joyinside_log_warn(TAG, "text_to_speech with no session mid, drop");
         return ESP_ERR_INVALID_STATE;
     }
     size_t cap = 256 + strlen(text);
     char *json = (char *)app_mem_alloc_psram(cap);
     if (!json) {
-        ESP_LOGE(TAG, "OOM allocating %u B text-to-speech json", (unsigned)cap);
+        joyinside_log_err(TAG, "OOM allocating %u B text-to-speech json", (unsigned)cap);
         return ESP_ERR_NO_MEM;
     }
     int len = snprintf(json, cap,
@@ -168,10 +168,10 @@ esp_err_t ai_outbound_text_to_speech(const char *text)
     if (len > 0 && len < (int)cap) {
         err = ai_ws_client_send_text(json, len);
         if (err != ESP_OK) {
-            ESP_LOGW(TAG, "CLIENT_INPUT_TEXT_TO_SPEECH send failed: %s", esp_err_to_name(err));
+            joyinside_log_warn(TAG, "CLIENT_INPUT_TEXT_TO_SPEECH send failed: %s", esp_err_to_name(err));
         }
     } else {
-        ESP_LOGE(TAG, "text-to-speech json truncated (len=%d)", len);
+        joyinside_log_err(TAG, "text-to-speech json truncated (len=%d)", len);
     }
     app_mem_free(json);
     return err;
@@ -185,7 +185,7 @@ esp_err_t ai_outbound_book_play(const char *book_id, const char *chapter_id)
         return ESP_ERR_INVALID_ARG;
     }
     if (s_mid[0] == '\0') {
-        ESP_LOGW(TAG, "book_play with no session mid, drop");
+        joyinside_log_warn(TAG, "book_play with no session mid, drop");
         return ESP_ERR_INVALID_STATE;
     }
     char ts[32] = {0};
@@ -197,12 +197,12 @@ esp_err_t ai_outbound_book_play(const char *book_id, const char *chapter_id)
             "\"eventData\":{\"bookId\":\"%s\",\"chapterId\":\"%s\"}}}",
         s_mid, ts, book_id, chapter_id);
     if (len <= 0 || len >= (int)sizeof(json)) {
-        ESP_LOGE(TAG, "book_play json truncated (len=%d)", len);
+        joyinside_log_err(TAG, "book_play json truncated (len=%d)", len);
         return ESP_FAIL;
     }
     esp_err_t err = ai_ws_client_send_text(json, len);
     if (err != ESP_OK) {
-        ESP_LOGW(TAG, "AUDIO_BOOK_PLAY send failed: %s", esp_err_to_name(err));
+        joyinside_log_warn(TAG, "AUDIO_BOOK_PLAY send failed: %s", esp_err_to_name(err));
     }
     return err;
 }
@@ -213,7 +213,7 @@ esp_err_t ai_outbound_book_stop(const char *book_id, const char *chapter_id, int
         return ESP_ERR_INVALID_ARG;
     }
     if (s_mid[0] == '\0') {
-        ESP_LOGW(TAG, "book_stop with no session mid, drop");
+        joyinside_log_warn(TAG, "book_stop with no session mid, drop");
         return ESP_ERR_INVALID_STATE;
     }
     char ts[32] = {0};
@@ -225,12 +225,12 @@ esp_err_t ai_outbound_book_stop(const char *book_id, const char *chapter_id, int
             "\"eventData\":{\"bookId\":\"%s\",\"chapterId\":\"%s\",\"progress\":%d,\"finish\":%s}}}",
         s_mid, ts, book_id, chapter_id, progress, finish ? "true" : "false");
     if (len <= 0 || len >= (int)sizeof(json)) {
-        ESP_LOGE(TAG, "book_stop json truncated (len=%d)", len);
+        joyinside_log_err(TAG, "book_stop json truncated (len=%d)", len);
         return ESP_FAIL;
     }
     esp_err_t err = ai_ws_client_send_text(json, len);
     if (err != ESP_OK) {
-        ESP_LOGW(TAG, "AUDIO_BOOK_STOP send failed: %s", esp_err_to_name(err));
+        joyinside_log_warn(TAG, "AUDIO_BOOK_STOP send failed: %s", esp_err_to_name(err));
     }
     return err;
 }

@@ -9,6 +9,8 @@
 #include "os/endian.h"
 #include "joyinside_log.h"
 
+static const char *TAG = "upper_tls";
+
 int mbedtls_ccm_decrypt(const uint8_t key[16], uint8_t nonce[13], const uint8_t *enc_msg,
 		   size_t msg_len, const uint8_t *aad, size_t aad_len,
 		   uint8_t *out_msg, size_t mic_size)
@@ -45,7 +47,7 @@ int mbedtls_ccm_encrypt(const uint8_t key[16], uint8_t nonce[13], const uint8_t 
                             128 ) != 0 )
     {
         mbedtls_ccm_free( &ctx );
-        joyinside_log_err("mbedtls_ccm_setkey fail");
+        joyinside_log_err(TAG, "mbedtls_ccm_setkey fail");
         return -1;
     }
 
@@ -95,7 +97,7 @@ int upper_tls_encrypt(gatt_tls_cipher_t *cipher, const uint8_t *in, size_t len, 
         //fill crypto head seq
         put_be32(out, cipher->send_seq);
     } else {
-        joyinside_log_err("aes ccm encrypt failed, rc = %d", rc);
+        joyinside_log_err(TAG, "aes ccm encrypt failed, rc = %d", rc);
     }
 
     cipher->send_seq++;
@@ -133,7 +135,7 @@ int upper_tls_decrypt(gatt_tls_cipher_t *cipher, const uint8_t *in, size_t len, 
     //decrypt
     rc = mbedtls_ccm_decrypt(cipher->key, iv, p_seq + CRYPTO_SEQ_LEN, len - ENCYRPTED_UPPER_ADDITION_LEN, add, ADD_LEN, out, MIC_LEN);
     if (rc != 0) {
-        joyinside_log_err("aes ccm decrypt failed, rc = %d", rc);
+        joyinside_log_err(TAG, "aes ccm decrypt failed, rc = %d", rc);
     }
 
     return rc;

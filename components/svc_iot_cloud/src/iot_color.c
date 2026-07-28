@@ -3,7 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "esp_log.h"
+#include "joyinside_log.h"
 
 #include "app_mem.h"
 #include "http_util.h"
@@ -71,22 +71,22 @@ esp_err_t iot_color_request(const char *url, const char *body, iot_color_resp_fu
     joyinside_timestamp_ms_str(timestamp_str);
 
     if (get_param_value(url, "functionId", functionid, sizeof(functionid)) != 0) {
-        ESP_LOGE(TAG, "Missing functionId in url");
+        joyinside_log_err(TAG, "Missing functionId in url");
         return ESP_ERR_INVALID_ARG;
     }
     if (get_param_value(url, "appid", appid, sizeof(appid)) != 0) {
-        ESP_LOGE(TAG, "Missing appid in url");
+        joyinside_log_err(TAG, "Missing appid in url");
         return ESP_ERR_INVALID_ARG;
     }
     if (strncasecmp(appid, COLOR_GATEWAY_APPID, sizeof(appid)) != 0) {
-        ESP_LOGE(TAG, "Unexpected color gateway appid: %s", appid);
+        joyinside_log_err(TAG, "Unexpected color gateway appid: %s", appid);
         return ESP_ERR_INVALID_ARG;
     }
 
     buff = (char *)app_mem_alloc_psram(COLOR_SIGN_BUF_SIZE);
     full_url = (char *)app_mem_alloc_psram(COLOR_URL_BUF_SIZE);
     if (!buff || !full_url) {
-        ESP_LOGE(TAG, "OOM at color request buffers");
+        joyinside_log_err(TAG, "OOM at color request buffers");
         status = ESP_ERR_NO_MEM;
         goto out;
     }
@@ -97,7 +97,7 @@ esp_err_t iot_color_request(const char *url, const char *body, iot_color_resp_fu
     uint8_t digest[32] = {0};
     if (hmac_sha256_sign((const unsigned char *)COLOR_GATEWAY_SECRET_KEY, strlen(COLOR_GATEWAY_SECRET_KEY),
                          (const unsigned char *)buff, strlen(buff), digest) != JOYINSIDE_OK) {
-        ESP_LOGE(TAG, "hmac_sha256_sign failed");
+        joyinside_log_err(TAG, "hmac_sha256_sign failed");
         status = ESP_FAIL;
         goto out;
     }
@@ -112,7 +112,7 @@ esp_err_t iot_color_request(const char *url, const char *body, iot_color_resp_fu
     color_ctx_t ctx = { .resp = resp, .user = user };
     const char *headers = "Content-Type: application/json;charset=UTF-8\r\n";
     if (http_util_post(full_url, headers, body, (int)strlen(body), color_recv_cb, &ctx) != 0) {
-        ESP_LOGE(TAG, "color gateway POST failed");
+        joyinside_log_err(TAG, "color gateway POST failed");
         status = ESP_FAIL;
     }
 

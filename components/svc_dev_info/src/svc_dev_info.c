@@ -4,7 +4,7 @@
 
 #include <string.h>
 
-#include "esp_log.h"
+#include "joyinside_log.h"
 
 #include "joyinside_kv.h"
 #include "joyinside_err.h"
@@ -16,12 +16,12 @@ static const char *TAG = "svc_dev_info";
 esp_err_t dev_info_get(const char *key, char *buf, int len)
 {
     if (!buf || len <= 0) {
-        ESP_LOGE(TAG, "Get failed: buf NULL or len <= 0");
+        joyinside_log_err(TAG, "Get failed: buf NULL or len <= 0");
         return ESP_ERR_INVALID_ARG;
     }
     char *tmp = (char *)app_mem_alloc(len);
     if (!tmp) {
-        ESP_LOGE(TAG, "Get '%s' failed: OOM for %d bytes", key, len);
+        joyinside_log_err(TAG, "Get '%s' failed: OOM for %d bytes", key, len);
         return ESP_ERR_NO_MEM;
     }
     int glen = len;
@@ -41,12 +41,12 @@ esp_err_t dev_info_get(const char *key, char *buf, int len)
 esp_err_t dev_info_set(const char *key, const void *buf, int len)
 {
     if (!buf || len <= 0) {
-        ESP_LOGE(TAG, "Set failed: buf NULL or len <= 0");
+        joyinside_log_err(TAG, "Set failed: buf NULL or len <= 0");
         return ESP_ERR_INVALID_ARG;
     }
     char *tmp = (char *)app_mem_alloc(len);
     if (!tmp) {
-        ESP_LOGE(TAG, "Set '%s' failed: OOM for %d bytes", key, len);
+        joyinside_log_err(TAG, "Set '%s' failed: OOM for %d bytes", key, len);
         return ESP_ERR_NO_MEM;
     }
     memcpy(tmp, buf, len);
@@ -58,7 +58,7 @@ esp_err_t dev_info_set(const char *key, const void *buf, int len)
 esp_err_t dev_info_del(const char *key)
 {
     if (!key) {
-        ESP_LOGE(TAG, "Del failed: key NULL");
+        joyinside_log_err(TAG, "Del failed: key NULL");
         return ESP_ERR_INVALID_ARG;
     }
     int ret = joyinside_kv_del(key);
@@ -69,7 +69,7 @@ dev_info_status_t dev_info_check(void)
 {
     char *tmp = (char *)app_mem_alloc(DEV_INFO_STR_MAX);
     if (!tmp) {
-        ESP_LOGE(TAG, "Check failed: OOM");
+        joyinside_log_err(TAG, "Check failed: OOM");
         return DEV_INFO_UNKNOWN;
     }
     dev_info_status_t status = DEV_INFO_UNKNOWN;
@@ -107,20 +107,20 @@ static void on_info_check(int event_id, void *ctx)
     dev_info_status_t st = dev_info_check();
     switch (st) {
         case DEV_INFO_OK:
-            ESP_LOGI(TAG, "Info check: provisioned, connecting Wi-Fi");
+            joyinside_log_info(TAG, "Info check: provisioned, connecting Wi-Fi");
             app_event_post(APP_EVT_WIFI_CONNECT_START);
             break;
         case DEV_INFO_NO_WIFI:
         case DEV_INFO_NO_XIOT_INFO:
-            ESP_LOGI(TAG, "Info check: needs provisioning (status %d), starting BLE", (int)st);
+            joyinside_log_info(TAG, "Info check: needs provisioning (status %d), starting BLE", (int)st);
             app_event_post(APP_EVT_BLE_START);
             break;
         case DEV_INFO_NO_JOYINSIDE:
         case DEV_INFO_NO_XIOT_PID:
-            ESP_LOGW(TAG, "Info check: waiting for UART provisioning info (status %d)", (int)st);
+            joyinside_log_warn(TAG, "Info check: waiting for UART provisioning info (status %d)", (int)st);
             break;
         default:
-            ESP_LOGE(TAG, "Info check failed: unexpected status %d", (int)st);
+            joyinside_log_err(TAG, "Info check failed: unexpected status %d", (int)st);
             break;
     }
 }
@@ -128,7 +128,7 @@ static void on_info_check(int event_id, void *ctx)
 static esp_err_t svc_dev_info_init(void *ctx)
 {
     app_event_subscribe(APP_EVT_INFO_CHECK, on_info_check, ctx);
-    ESP_LOGI(TAG, "Init 'svc_dev_info': provisioning check subscribed");
+    joyinside_log_info(TAG, "Init 'svc_dev_info': provisioning check subscribed");
     return ESP_OK;
 }
 

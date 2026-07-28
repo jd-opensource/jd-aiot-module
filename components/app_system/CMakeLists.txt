@@ -5,6 +5,7 @@ idf_component_register(
         "include"
     REQUIRES
         app_core
+        joyinside_log
         esp_system
         svc_dev_info
         drv_us673

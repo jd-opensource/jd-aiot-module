@@ -2,7 +2,7 @@
 
 #include <stdbool.h>
 
-#include "esp_log.h"
+#include "joyinside_log.h"
 
 #include "app_event.h"
 #include "app_task.h"
@@ -27,12 +27,12 @@ static void connect_task(void *arg)
     (void)arg;
 
     if (iot_provision_ensure_cert() != ESP_OK) {
-        ESP_LOGW(TAG, "xiot cert not available; control cloud connect skipped");
+        joyinside_log_warn(TAG, "xiot cert not available; control cloud connect skipped");
         goto done;
     }
 
     if (iot_cloud_start() != ESP_OK) {
-        ESP_LOGW(TAG, "xiot control cloud start failed");
+        joyinside_log_warn(TAG, "xiot control cloud start failed");
     }
     /* On success the xcp_client owns its worker thread + reconnect loop; link
        state now flows from iot_connect_cb as APP_EVT_IOT_CLOUD_* events. */
@@ -55,7 +55,7 @@ static void on_cloud_connect(int event_id, void *ctx)
        it stays "started" for the rest of the boot). This handler runs on the
        single event-pump task, so the flag needs no lock. */
     if (iot_cloud_is_started() || s_connecting) {
-        ESP_LOGW(TAG, "xiot cloud connect ignored: already started/connecting");
+        joyinside_log_warn(TAG, "xiot cloud connect ignored: already started/connecting");
         return;
     }
     s_connecting = true;
@@ -69,7 +69,7 @@ static void on_cloud_connect(int event_id, void *ctx)
         .caps        = 0,
     };
     if (app_task_create(&spec, NULL, NULL) != ESP_OK) {
-        ESP_LOGE(TAG, "Failed to spawn xiot cloud connect task");
+        joyinside_log_err(TAG, "Failed to spawn xiot cloud connect task");
         s_connecting = false;
     }
 }
@@ -78,7 +78,7 @@ static esp_err_t svc_iot_cloud_init(void *ctx)
 {
     esp_err_t err = app_event_subscribe(APP_EVT_CLOUD_CONNECT, on_cloud_connect, ctx);
     if (err != ESP_OK) {
-        ESP_LOGE(TAG, "Failed to subscribe APP_EVT_CLOUD_CONNECT: %s", esp_err_to_name(err));
+        joyinside_log_err(TAG, "Failed to subscribe APP_EVT_CLOUD_CONNECT: %s", esp_err_to_name(err));
         return err;
     }
     /* Create the notify-all poll timer and register the object-model uplink
@@ -96,7 +96,7 @@ static esp_err_t svc_iot_cloud_init(void *ctx)
     iot_xmodem_ota_init();
     /* Start the device-timer worker and restore persisted alarms from NVS. */
     iot_timer_init();
-    ESP_LOGI(TAG, "Init 'svc_iot_cloud': xcp_client control link wired");
+    joyinside_log_info(TAG, "Init 'svc_iot_cloud': xcp_client control link wired");
     return ESP_OK;
 }
 

@@ -2,7 +2,7 @@
 
 #include <string.h>
 
-#include "esp_log.h"
+#include "joyinside_log.h"
 
 #include "svc_dev_info.h"
 #include "xcp_client.h"
@@ -35,7 +35,7 @@ void iot_ota_state_report(void *usr_data, int ota_state, int result, int percent
 
     char did[64] = {0};
     if (dev_info_get(KV_DEV_DID, did, sizeof(did)) != ESP_OK || did[0] == '\0') {
-        ESP_LOGW(TAG, "ota state report: no DID");
+        joyinside_log_warn(TAG, "ota state report: no DID");
         return;
     }
 
@@ -82,7 +82,7 @@ void iot_ota_state_report(void *usr_data, int ota_state, int result, int percent
     cJSON *evt = xiot_event_occurred_message_create(ids, did, AC_SRV_OTA, eiid, args, 2);
     if (evt) {
         if (xcp_client_send(client, evt) == -1) {
-            ESP_LOGW(TAG, "ota state report send failed (state=%d)", ota_state);
+            joyinside_log_warn(TAG, "ota state report send failed (state=%d)", ota_state);
         }
         cJSON_Delete(evt);
     }
@@ -94,7 +94,7 @@ int xiot_check_ota_message(xiot_props_t *p, xiot_ota_param_t *param)
         int piid = p->infos[i].piid;
         if (piid == AC_PIID_UPDATE_FIRM) {
             if (p->vals[i].type != XIOT_PROPERTY_TYPE_STRING) {
-                ESP_LOGE(TAG, "piid(%d) firm_ver not string (%d)", AC_PIID_UPDATE_FIRM, p->vals[i].type);
+                joyinside_log_err(TAG, "piid(%d) firm_ver not string (%d)", AC_PIID_UPDATE_FIRM, p->vals[i].type);
                 return -1;
             }
             strncpy(param->version, p->vals[i].s, sizeof(param->version) - 1);
@@ -102,34 +102,34 @@ int xiot_check_ota_message(xiot_props_t *p, xiot_ota_param_t *param)
         } else if (piid == AC_PIID_MD5) {
             /* Reference tolerates a mistyped md5 (logs, keeps going). */
             if (p->vals[i].type != XIOT_PROPERTY_TYPE_STRING) {
-                ESP_LOGE(TAG, "piid(%d) md5 not string (%d)", AC_PIID_MD5, p->vals[i].type);
+                joyinside_log_err(TAG, "piid(%d) md5 not string (%d)", AC_PIID_MD5, p->vals[i].type);
             } else {
                 strncpy(param->md5, p->vals[i].s, sizeof(param->md5) - 1);
                 param->md5[sizeof(param->md5) - 1] = '\0';
             }
         } else if (piid == AC_PIID_URL) {
             if (p->vals[i].type != XIOT_PROPERTY_TYPE_STRING) {
-                ESP_LOGE(TAG, "piid(%d) url not string (%d)", AC_PIID_URL, p->vals[i].type);
+                joyinside_log_err(TAG, "piid(%d) url not string (%d)", AC_PIID_URL, p->vals[i].type);
                 return -1;
             }
             strncpy(param->url, p->vals[i].s, sizeof(param->url) - 1);
             param->url[sizeof(param->url) - 1] = '\0';
         } else if (piid == AC_PIID_FIRMWARE_TYPE) {
             if (p->vals[i].type != XIOT_PROPERTY_TYPE_STRING) {
-                ESP_LOGE(TAG, "piid(%d) type not string (%d)", AC_PIID_FIRMWARE_TYPE, p->vals[i].type);
+                joyinside_log_err(TAG, "piid(%d) type not string (%d)", AC_PIID_FIRMWARE_TYPE, p->vals[i].type);
                 return -1;
             }
             strncpy(param->type, p->vals[i].s, sizeof(param->type) - 1);
             param->type[sizeof(param->type) - 1] = '\0';
         } else if (piid == AC_PIID_FILE_SIZE) {
             if (p->vals[i].type != XIOT_PROPERTY_TYPE_INT32) {
-                ESP_LOGE(TAG, "piid(%d) size not int32 (%d)", AC_PIID_FILE_SIZE, p->vals[i].type);
+                joyinside_log_err(TAG, "piid(%d) size not int32 (%d)", AC_PIID_FILE_SIZE, p->vals[i].type);
                 return -1;
             }
             param->fireware_size = (uint32_t)p->vals[i].i;
         } else if (piid == AC_PIID_SHA256) {
             if (p->vals[i].type != XIOT_PROPERTY_TYPE_STRING) {
-                ESP_LOGE(TAG, "piid(%d) sha256 not string (%d)", AC_PIID_SHA256, p->vals[i].type);
+                joyinside_log_err(TAG, "piid(%d) sha256 not string (%d)", AC_PIID_SHA256, p->vals[i].type);
                 return -1;
             }
             strncpy(param->sha256, p->vals[i].s, sizeof(param->sha256) - 1);

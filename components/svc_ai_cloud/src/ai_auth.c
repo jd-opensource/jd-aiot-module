@@ -4,7 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "esp_log.h"
+#include "joyinside_log.h"
 #include "cJSON.h"
 
 #include "app_mem.h"
@@ -31,28 +31,28 @@ static int request_botid_cb(void *param, unsigned char *buf, int len, int offset
     int ret = 0;
     cJSON *root = cJSON_Parse((char *)buf);
     if (!root) {
-        ESP_LOGE(TAG, "botid response not JSON");
+        joyinside_log_err(TAG, "botid response not JSON");
         return 0;
     }
     cJSON *state = cJSON_GetObjectItem(root, "state");
     if (!state || !cJSON_IsString(state) || !state->valuestring ||
         strncmp(state->valuestring, "SUCCESS", strlen(state->valuestring)) != 0) {
-        ESP_LOGE(TAG, "botid response state not SUCCESS");
+        joyinside_log_err(TAG, "botid response state not SUCCESS");
         ret = -1;
         goto out;
     }
     cJSON *data = cJSON_GetObjectItem(root, "data");
     if (!data || !cJSON_IsString(data) || !data->valuestring) {
-        ESP_LOGE(TAG, "botid response missing data");
+        joyinside_log_err(TAG, "botid response missing data");
         ret = -1;
         goto out;
     }
     if (dev_info_set(KV_JOYINSIDE_BOTID, data->valuestring, (int)strlen(data->valuestring)) != ESP_OK) {
-        ESP_LOGW(TAG, "Save botid failed");
+        joyinside_log_warn(TAG, "Save botid failed");
         ret = -1;
         goto out;
     }
-    ESP_LOGI(TAG, "Save botid success");
+    joyinside_log_info(TAG, "Save botid success");
 
 out:
     cJSON_Delete(root);
@@ -70,12 +70,12 @@ static int get_token_cb(void *param, unsigned char *buf, int len, int offset, in
 
     cJSON *root = cJSON_Parse((char *)buf);
     if (!root) {
-        ESP_LOGE(TAG, "getToken response not JSON");
+        joyinside_log_err(TAG, "getToken response not JSON");
         return -1;
     }
     cJSON *token = cJSON_GetObjectItem(root, "accessToken");
     if (!token || !cJSON_IsString(token) || !token->valuestring) {
-        ESP_LOGE(TAG, "getToken response missing accessToken");
+        joyinside_log_err(TAG, "getToken response missing accessToken");
         ret = -1;
         goto out;
     }
@@ -83,12 +83,12 @@ static int get_token_cb(void *param, unsigned char *buf, int len, int offset, in
     char appid[32] = {0};
     char vendorid[32] = {0};
     if (dev_info_get(KV_JOYINSIDE_APPID, appid, sizeof(appid)) != ESP_OK) {
-        ESP_LOGE(TAG, "getToken: appid missing");
+        joyinside_log_err(TAG, "getToken: appid missing");
         ret = -1;
         goto out;
     }
     if (dev_info_get(KV_JOYINSIDE_VENDORID, vendorid, sizeof(vendorid)) != ESP_OK) {
-        ESP_LOGE(TAG, "getToken: vendorid missing");
+        joyinside_log_err(TAG, "getToken: vendorid missing");
         ret = -1;
         goto out;
     }
@@ -96,7 +96,7 @@ static int get_token_cb(void *param, unsigned char *buf, int len, int offset, in
     header = (char *)app_mem_alloc_psram(AI_AUTH_JSON_BUF);
     request_json = (char *)app_mem_alloc_psram(AI_AUTH_JSON_BUF);
     if (!header || !request_json) {
-        ESP_LOGE(TAG, "getToken: OOM");
+        joyinside_log_err(TAG, "getToken: OOM");
         ret = -1;
         goto out;
     }
@@ -133,7 +133,7 @@ static int request_botid(char *access_key_id, char *access_key_secret, const cha
 {
     char *buf = (char *)app_mem_alloc_psram(AI_AUTH_JSON_BUF);
     if (!buf) {
-        ESP_LOGE(TAG, "request botid: OOM");
+        joyinside_log_err(TAG, "request botid: OOM");
         return -1;
     }
     char timestamp_str[32] = {0};
@@ -144,7 +144,7 @@ static int request_botid(char *access_key_id, char *access_key_secret, const cha
     joyinside_random_string(nonce, sizeof(nonce) - 1);
 
     if (ai_crypto_signature(access_key_id, access_key_secret, nonce, timestamp_str, NULL, sign) != 0) {
-        ESP_LOGE(TAG, "request botid: signature failed");
+        joyinside_log_err(TAG, "request botid: signature failed");
         app_mem_free(buf);
         return -1;
     }
@@ -165,7 +165,7 @@ esp_err_t ai_auth_ensure_botid(void)
 {
     char botid[64] = {0};
     if (dev_info_get(KV_JOYINSIDE_BOTID, botid, sizeof(botid)) == ESP_OK && strlen(botid) > 0) {
-        ESP_LOGI(TAG, "botid already provisioned");
+        joyinside_log_info(TAG, "botid already provisioned");
         return ESP_OK;
     }
 
@@ -177,7 +177,7 @@ esp_err_t ai_auth_ensure_botid(void)
         dev_info_get(KV_JOYINSIDE_AK_SECRET, ak_secret, sizeof(ak_secret)) != ESP_OK ||
         dev_info_get(KV_JOYINSIDE_VENDORID, vendorid, sizeof(vendorid)) != ESP_OK ||
         dev_info_get(KV_DEV_DID, did, sizeof(did)) != ESP_OK) {
-        ESP_LOGE(TAG, "Ensure botid failed: missing identity keys");
+        joyinside_log_err(TAG, "Ensure botid failed: missing identity keys");
         return ESP_ERR_INVALID_STATE;
     }
 
@@ -185,11 +185,11 @@ esp_err_t ai_auth_ensure_botid(void)
         if (request_botid(ak_id, ak_secret, did, vendorid) == 0) {
             break;
         }
-        ESP_LOGW(TAG, "Request botid attempt %d failed", i + 1);
+        joyinside_log_warn(TAG, "Request botid attempt %d failed", i + 1);
     }
 
     if (dev_info_get(KV_JOYINSIDE_BOTID, botid, sizeof(botid)) != ESP_OK || strlen(botid) == 0) {
-        ESP_LOGE(TAG, "Ensure botid failed: botid not obtained");
+        joyinside_log_err(TAG, "Ensure botid failed: botid not obtained");
         return ESP_FAIL;
     }
     return ESP_OK;

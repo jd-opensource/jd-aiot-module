@@ -13,6 +13,8 @@
 #include "common.h"
 #include "joyinside_log.h"
 
+static const char *TAG = "jd_gatt_tls";
+
 #define USE_MBEDTLS_LIB
 
 #ifdef USE_TINYCRYPT_LIB
@@ -105,7 +107,7 @@ static jd_gatt_tls_channel_t *get_gatt_tls_channel(uint16_t conn_id)
 
 static void client_hello_recv(jd_gatt_tls_channel_t *channel, const uint8_t *random)
 {
-    joyinside_log_info("");
+    joyinside_log_info(TAG, "");
     uint8_t buf[1 + RANDOM_LEN * 2 + GATT_TLS_ADDITION_LEN];
 
     uint32_t salt_len = 2 * RANDOM_LEN;
@@ -134,26 +136,26 @@ static void client_hello_recv(jd_gatt_tls_channel_t *channel, const uint8_t *ran
     custom_hkdf_sha256(salt, salt_len, channel->cipher.key, KEY_LEN, (const unsigned char *)INFO_CLIENT_IV, strlen(INFO_CLIENT_IV), channel->cipher.peer_base_iv, IV_LEN);
     channel->cipher.send_seq = 0;
 #if 0
-    joyinside_log_info("client random: %s", bt_hex(random, RANDOM_LEN));
-    joyinside_log_info("server random: %s", bt_hex(channel->server_random, RANDOM_LEN));
-    joyinside_log_info("salt(%d): %s", salt_len, bt_hex(salt, salt_len));
-    joyinside_log_info("base key: %s", bt_hex(base_key, KEY_LEN));
-    joyinside_log_info("session key: %s", bt_hex(channel->cipher.key, KEY_LEN));
-    joyinside_log_info("local_base_iv: %s", bt_hex(channel->cipher.local_base_iv, IV_LEN));
-    joyinside_log_info("peer_base_iv: %s", bt_hex(channel->cipher.peer_base_iv, IV_LEN));
+    joyinside_log_info(TAG, "client random: %s", bt_hex(random, RANDOM_LEN));
+    joyinside_log_info(TAG, "server random: %s", bt_hex(channel->server_random, RANDOM_LEN));
+    joyinside_log_info(TAG, "salt(%d): %s", salt_len, bt_hex(salt, salt_len));
+    joyinside_log_info(TAG, "base key: %s", bt_hex(base_key, KEY_LEN));
+    joyinside_log_info(TAG, "session key: %s", bt_hex(channel->cipher.key, KEY_LEN));
+    joyinside_log_info(TAG, "local_base_iv: %s", bt_hex(channel->cipher.local_base_iv, IV_LEN));
+    joyinside_log_info(TAG, "peer_base_iv: %s", bt_hex(channel->cipher.peer_base_iv, IV_LEN));
 #endif
     //send server hello
     buf[TRANS_HEAD_LEN] = UPPER_TRANS_MSG_SECRET_SERVER_HELLO;                                                                //type
     memcpy(buf + TRANS_HEAD_LEN + UPPER_MSG_TYPE_LEN, channel->server_random, RANDOM_LEN);                                    //local random
     int rc = upper_tls_encrypt(&channel->cipher, random, RANDOM_LEN, buf + TRANS_HEAD_LEN + UPPER_MSG_TYPE_LEN + RANDOM_LEN); //seq+ciphertext+mic
     if (rc) {
-        joyinside_log_err("server hello encrypt failed, rc = %d", rc);
+        joyinside_log_err(TAG, "server hello encrypt failed, rc = %d", rc);
         return;
     }
 
     rc = lower_trans_send(channel->conn_id, buf + TRANS_HEAD_LEN, RANDOM_LEN * 2 + ENCYRPTED_UPPER_ADDITION_LEN);
     if (rc) {
-        joyinside_log_err("server hello send failed, rc = %d", rc);
+        joyinside_log_err(TAG, "server hello send failed, rc = %d", rc);
         return;
     }
     channel->state = HANDSHAKE_STATE_RECV_HELLO;
@@ -171,14 +173,14 @@ static void client_finish_recv(jd_gatt_tls_channel_t *channel, const uint8_t *da
             channel->state = HANDSHAKE_STATE_FINISHED;
             code = HANDSHAKE_STATUS_SUCCESS;
         } else {
-            joyinside_log_err("loacal random check failed");
+            joyinside_log_err(TAG, "loacal random check failed");
             code = HANDSHAKE_STATUS_SERVER_VERIFY_FAIL;
             channel->state = HANDSHAKE_STATE_INIT;
         }
     } else {
         code = HANDSHAKE_STATUS_SERVER_DECRYPT_FAIL;
         channel->state = HANDSHAKE_STATE_INIT;
-        joyinside_log_err("client finish decrypt failed, rc = %d", rc);
+        joyinside_log_err(TAG, "client finish decrypt failed, rc = %d", rc);
     }
 
     //send server hello
@@ -187,7 +189,7 @@ static void client_finish_recv(jd_gatt_tls_channel_t *channel, const uint8_t *da
 
     rc = lower_trans_send(channel->conn_id, buf + TRANS_HEAD_LEN, 2);
     if (rc) {
-        joyinside_log_err("server finish send failed, rc = %d", rc);
+        joyinside_log_err(TAG, "server finish send failed, rc = %d", rc);
     }
 
     if (channel->ctx.handshake_status_cb) {
@@ -207,7 +209,7 @@ static void jd_gatt_server_tls_handshake_data_recv(jd_gatt_tls_channel_t *channe
     switch (msg_type) {
     case UPPER_TRANS_MSG_SECRET_CLIENT_HELLO:
         if (channel->state != HANDSHAKE_STATE_INIT) {
-            joyinside_log_warn("recv client hello msg, but current state is %d, restart handshake", channel->state);
+            joyinside_log_warn(TAG, "recv client hello msg, but current state is %d, restart handshake", channel->state);
             if (channel->ctx.handshake_status_cb) {
                 channel->ctx.handshake_status_cb(channel->conn_id, HANDSHAKE_STATUS_RESTART);
             }
@@ -216,7 +218,7 @@ static void jd_gatt_server_tls_handshake_data_recv(jd_gatt_tls_channel_t *channe
         if (len == RANDOM_LEN + UPPER_MSG_TYPE_LEN) {
             client_hello_recv(channel, data + UPPER_MSG_TYPE_LEN);
         } else {
-            joyinside_log_err("invalid client hello msg len %d", len);
+            joyinside_log_err(TAG, "invalid client hello msg len %d", len);
         }
         break;
 
@@ -226,10 +228,10 @@ static void jd_gatt_server_tls_handshake_data_recv(jd_gatt_tls_channel_t *channe
             if (len == ENCYRPTED_UPPER_ADDITION_LEN + RANDOM_LEN) {
                 client_finish_recv(channel, data, len);
             } else {
-                joyinside_log_err("invalid client finish msg len %d", len);
+                joyinside_log_err(TAG, "invalid client finish msg len %d", len);
             }
         } else {
-            joyinside_log_err("invalid state, recv client finish msg, but current state is %d", channel->state);
+            joyinside_log_err(TAG, "invalid state, recv client finish msg, but current state is %d", channel->state);
         }
         break;
 
@@ -241,7 +243,7 @@ static void jd_gatt_server_tls_handshake_data_recv(jd_gatt_tls_channel_t *channe
 #if GATT_TLS_CLIENT_SUPPORT
 static void client_hello_send(jd_gatt_tls_channel_t *channel)
 {
-    joyinside_log_info("");
+    joyinside_log_info(TAG, "");
     uint8_t buf[1 + RANDOM_LEN + LOWER_ADDITION_LEN];
 
     jd_platform_gen_random(channel->client_random, RANDOM_LEN);
@@ -252,13 +254,13 @@ static void client_hello_send(jd_gatt_tls_channel_t *channel)
 
     int rc = lower_trans_send(channel->conn_id, buf + TRANS_HEAD_LEN, 1 + RANDOM_LEN);
     if (rc) {
-        joyinside_log_err("client hello send failed, rc = %d", rc);
+        joyinside_log_err(TAG, "client hello send failed, rc = %d", rc);
     }
 }
 
 static int server_hello_recv(jd_gatt_tls_channel_t *channel, const uint8_t *data, size_t len)
 {
-    joyinside_log_info("");
+    joyinside_log_info(TAG, "");
     int rc;
     uint8_t buf[1 + RANDOM_LEN + GATT_TLS_ADDITION_LEN];
     uint32_t salt_len = 2 * RANDOM_LEN;
@@ -271,7 +273,7 @@ static int server_hello_recv(jd_gatt_tls_channel_t *channel, const uint8_t *data
     memcpy(salt + RANDOM_LEN, channel->server_random, RANDOM_LEN);
 
     if (channel->ctx.type != GATT_TLS_TYPE_LOGIN) {
-        joyinside_log_err("client only support login now");
+        joyinside_log_err(TAG, "client only support login now");
         return HANDSHAKE_STATUS_CLIENT_TYPE_NOT_SUPPORT;
     }
 
@@ -282,22 +284,22 @@ static int server_hello_recv(jd_gatt_tls_channel_t *channel, const uint8_t *data
     custom_hkdf_sha256(salt, salt_len, channel->cipher.key, KEY_LEN, (const unsigned char *)INFO_CLIENT_IV, strlen(INFO_CLIENT_IV), channel->cipher.local_base_iv, IV_LEN);
     channel->cipher.send_seq = 0;
 
-    joyinside_log_info("client random: %s", bt_hex(channel->client_random, RANDOM_LEN));
-    joyinside_log_info("server random: %s", bt_hex(channel->server_random, RANDOM_LEN));
-    joyinside_log_info("salt(%d): %s", salt_len, bt_hex(salt, salt_len));
-    joyinside_log_info("base key: %s", bt_hex(base_key, KEY_LEN));
-    joyinside_log_info("session key: %s", bt_hex(channel->cipher.key, KEY_LEN));
-    joyinside_log_info("local_base_iv: %s", bt_hex(channel->cipher.local_base_iv, IV_LEN));
-    joyinside_log_info("peer_base_iv: %s", bt_hex(channel->cipher.peer_base_iv, IV_LEN));
+    joyinside_log_info(TAG, "client random: %s", bt_hex(channel->client_random, RANDOM_LEN));
+    joyinside_log_info(TAG, "server random: %s", bt_hex(channel->server_random, RANDOM_LEN));
+    joyinside_log_info(TAG, "salt(%d): %s", salt_len, bt_hex(salt, salt_len));
+    joyinside_log_info(TAG, "base key: %s", bt_hex(base_key, KEY_LEN));
+    joyinside_log_info(TAG, "session key: %s", bt_hex(channel->cipher.key, KEY_LEN));
+    joyinside_log_info(TAG, "local_base_iv: %s", bt_hex(channel->cipher.local_base_iv, IV_LEN));
+    joyinside_log_info(TAG, "peer_base_iv: %s", bt_hex(channel->cipher.peer_base_iv, IV_LEN));
 
     rc = upper_tls_decrypt(&channel->cipher, data + RANDOM_LEN, len - RANDOM_LEN, recv_random);
     if (rc == 0) {
         if (memcmp(recv_random, channel->client_random, RANDOM_LEN)) {
-            joyinside_log_err("loacal random check failed");
+            joyinside_log_err(TAG, "loacal random check failed");
             return HANDSHAKE_STATUS_CLIENT_VERIFY_FAIL;
         }
     } else {
-        joyinside_log_err("client finish decrypt failed, rc = %d", rc);
+        joyinside_log_err(TAG, "client finish decrypt failed, rc = %d", rc);
         return HANDSHAKE_STATUS_CLIENT_DECRYPT_FAIL;
     }
 
@@ -305,13 +307,13 @@ static int server_hello_recv(jd_gatt_tls_channel_t *channel, const uint8_t *data
     buf[TRANS_HEAD_LEN] = UPPER_TRANS_MSG_SECRET_CLIENT_FINISH;                                                              //type
     rc = upper_tls_encrypt(&channel->cipher, channel->server_random, RANDOM_LEN, buf + TRANS_HEAD_LEN + UPPER_MSG_TYPE_LEN); //seq+ciphertext+mic
     if (rc) {
-        joyinside_log_err("server hello encrypt failed, rc = %d", rc);
+        joyinside_log_err(TAG, "server hello encrypt failed, rc = %d", rc);
         return HANDSHAKE_STATUS_CLIENT_ENCRYPT_FAIL;
     }
 
     rc = lower_trans_send(channel->conn_id, buf + TRANS_HEAD_LEN, RANDOM_LEN + ENCYRPTED_UPPER_ADDITION_LEN);
     if (rc) {
-        joyinside_log_err("server hello send failed, rc = %d", rc);
+        joyinside_log_err(TAG, "server hello send failed, rc = %d", rc);
         return HANDSHAKE_STATUS_CLIENT_SEND_FAIL;
     }
     channel->state = HANDSHAKE_STATE_RECV_HELLO;
@@ -326,7 +328,7 @@ static void jd_gatt_client_tls_handshake_data_recv(jd_gatt_tls_channel_t *channe
     switch (msg_type) {
     case UPPER_TRANS_MSG_SECRET_SERVER_HELLO:
         if (channel->state != HANDSHAKE_STATE_INIT) {
-            joyinside_log_warn("recv server hello msg, but current state is %d, restart handshake", channel->state);
+            joyinside_log_warn(TAG, "recv server hello msg, but current state is %d, restart handshake", channel->state);
             code = HANDSHAKE_STATUS_CLIENT_UNEXPECT_MSG;
             break;
         }
@@ -334,7 +336,7 @@ static void jd_gatt_client_tls_handshake_data_recv(jd_gatt_tls_channel_t *channe
         if (len == ENCYRPTED_UPPER_ADDITION_LEN + RANDOM_LEN * 2) {
             code = server_hello_recv(channel, data, len);
         } else {
-            joyinside_log_err("invalid server hello msg len %d", len);
+            joyinside_log_err(TAG, "invalid server hello msg len %d", len);
             code = HANDSHAKE_STATUS_CLIENT_UNEXPECT_MSG;
         }
         break;
@@ -348,11 +350,11 @@ static void jd_gatt_client_tls_handshake_data_recv(jd_gatt_tls_channel_t *channe
                 }
                 code = data[1];
             } else {
-                joyinside_log_err("invalid server finish msg len %d", len);
+                joyinside_log_err(TAG, "invalid server finish msg len %d", len);
                 code = HANDSHAKE_STATUS_CLIENT_UNEXPECT_MSG;
             }
         } else {
-            joyinside_log_err("invalid state, recv server finish msg, but current state is %d", channel->state);
+            joyinside_log_err(TAG, "invalid state, recv server finish msg, but current state is %d", channel->state);
             code = HANDSHAKE_STATUS_CLIENT_UNEXPECT_MSG;
         }
         break;
@@ -384,8 +386,8 @@ static void ecdh_generate_session_cipher(jd_gatt_tls_channel_t *channel)
     if (g_user_oob_len > 0) {
         memcpy(salt + 2 * RANDOM_LEN, g_user_oob, g_user_oob_len);
         salt_len += g_user_oob_len;
-        joyinside_log_info("salt(%d)", g_user_oob_len);
-        // joyinside_log_info("salt(%d): %s", g_user_oob_len, bt_hex(g_user_oob, g_user_oob_len));
+        joyinside_log_info(TAG, "salt(%d)", g_user_oob_len);
+        // joyinside_log_info(TAG, "salt(%d): %s", g_user_oob_len, bt_hex(g_user_oob, g_user_oob_len));
         for (int i = 0; i < g_user_oob_len; i++) {
             printf("%02x,", g_user_oob[i]);
         }
@@ -394,26 +396,26 @@ static void ecdh_generate_session_cipher(jd_gatt_tls_channel_t *channel)
     //init cipher context
     int rc = custom_hkdf_sha256(salt, salt_len, channel->shared_key, SHARED_KEY_LEN, (const unsigned char *)INFO_PROV_KEY, strlen(INFO_PROV_KEY), channel->cipher.key, KEY_LEN);
     if (rc != 0) {
-        joyinside_log_err("SHARED_KEY_LEN");
+        joyinside_log_err(TAG, "SHARED_KEY_LEN");
     }
     rc = custom_hkdf_sha256(salt, salt_len, channel->cipher.key, KEY_LEN, (const unsigned char *)INFO_SERVER_IV, strlen(INFO_SERVER_IV), channel->cipher.local_base_iv, IV_LEN);
     if (rc != 0) {
-        joyinside_log_err("INFO_SERVER_IV");
+        joyinside_log_err(TAG, "INFO_SERVER_IV");
     }
     rc = custom_hkdf_sha256(salt, salt_len, channel->cipher.key, KEY_LEN, (const unsigned char *)INFO_CLIENT_IV, strlen(INFO_CLIENT_IV), channel->cipher.peer_base_iv, IV_LEN);
     if (rc != 0) {
-        joyinside_log_err("INFO_CLIENT_IV");
+        joyinside_log_err(TAG, "INFO_CLIENT_IV");
     }
     channel->cipher.send_seq = 0;
 
-    // joyinside_log_info("session key: %s", bt_hex(channel->cipher.key, KEY_LEN));
-    // joyinside_log_info("local_base_iv: %s", bt_hex(channel->cipher.local_base_iv, IV_LEN));
-    // joyinside_log_info("peer_base_iv: %s", bt_hex(channel->cipher.peer_base_iv, IV_LEN));
+    // joyinside_log_info(TAG, "session key: %s", bt_hex(channel->cipher.key, KEY_LEN));
+    // joyinside_log_info(TAG, "local_base_iv: %s", bt_hex(channel->cipher.local_base_iv, IV_LEN));
+    // joyinside_log_info(TAG, "peer_base_iv: %s", bt_hex(channel->cipher.peer_base_iv, IV_LEN));
 }
 
 static void ecdh_server_hello_send(jd_gatt_tls_channel_t *channel)
 {
-    joyinside_log_info("");
+    joyinside_log_info(TAG, "");
     int rc;
     uint8_t buf[UPPER_MSG_TYPE_LEN + PUBKEY_LEN + RANDOM_LEN + LOWER_ADDITION_LEN];
 
@@ -425,7 +427,7 @@ static void ecdh_server_hello_send(jd_gatt_tls_channel_t *channel)
 
     rc = lower_trans_send(channel->conn_id, buf + TRANS_HEAD_LEN, UPPER_MSG_TYPE_LEN + PUBKEY_LEN + RANDOM_LEN);
     if (rc) {
-        joyinside_log_err("ecdh server hello send failed, rc = %d", rc);
+        joyinside_log_err(TAG, "ecdh server hello send failed, rc = %d", rc);
         return;
     }
     channel->state = HANDSHAKE_STATE_RECV_HELLO;
@@ -487,7 +489,7 @@ int mbedtls_compute_shared_secret(const uint8_t public_key[64],
     // 2. 设置椭圆曲线为 secp256r1
     ret = mbedtls_ecp_group_load(&grp, MBEDTLS_ECP_DP_SECP256R1);
     if (ret != 0){
-        joyinside_log_err("mbedtls_ecp_group_load err: %d.\n", ret);
+        joyinside_log_err(TAG, "mbedtls_ecp_group_load err: %d.", ret);
         goto cleanup;
     }
 
@@ -495,7 +497,7 @@ int mbedtls_compute_shared_secret(const uint8_t public_key[64],
     // 注意：这仅适用于从已有密钥导入，生产环境应使用随机生成的密钥[citation:10]
     ret = mbedtls_mpi_read_binary(&d, private_key, 32);
     if (ret != 0) {
-        joyinside_log_err("mbedtls_mpi_read_binary err: %d.\n", ret);
+        joyinside_log_err(TAG, "mbedtls_mpi_read_binary err: %d.", ret);
         goto cleanup;
     } 
 
@@ -504,20 +506,20 @@ int mbedtls_compute_shared_secret(const uint8_t public_key[64],
     memcpy(pub_key_full + 1, public_key, 64); // 拼接 X 和 Y 坐标
     ret = mbedtls_ecp_point_read_binary(&grp, &Q, pub_key_full, sizeof(pub_key_full));
     if (ret != 0) {
-        joyinside_log_err("mbedtls_ecp_point_read_binary err: %d.\n", ret);
+        joyinside_log_err(TAG, "mbedtls_ecp_point_read_binary err: %d.", ret);
         goto cleanup;
     } 
     // 5. 【核心】计算共享密钥 z = d * Q
     ret = mbedtls_ecdh_compute_shared(&grp, &z, &Q, &d, mbedtls_ctr_drbg_random, &ctr_drbg );
     if (ret != 0) {
-        joyinside_log_err("mbedtls_ecdh_compute_shared err: %d.\n", ret);
+        joyinside_log_err(TAG, "mbedtls_ecdh_compute_shared err: %d.", ret);
         goto cleanup;
     } 
     // 6. 将共享密钥（大整数）写回你的 32 字节缓冲区
     // 注意：mbedtls_mpi_write_binary 会写入大端序字节，且不会补零
     ret = mbedtls_mpi_write_binary(&z, secret, 32);
     if (ret != 0){
-        joyinside_log_err("mbedtls_mpi_write_binary err: %d.\n", ret);
+        joyinside_log_err(TAG, "mbedtls_mpi_write_binary err: %d.", ret);
         goto cleanup;
     } 
 cleanup:
@@ -533,7 +535,7 @@ cleanup:
 
 static void ecdh_client_hello_recv(jd_gatt_tls_channel_t *channel, const uint8_t *pubkey, const uint8_t *random)
 {
-    joyinside_log_info("ecdh_client_hello_recv");
+    joyinside_log_info(TAG, "ecdh_client_hello_recv");
     int rc;
     
 #if defined USE_TINYCRYPT_LIB
@@ -544,18 +546,18 @@ static void ecdh_client_hello_recv(jd_gatt_tls_channel_t *channel, const uint8_t
 	 */
     rc = uECC_valid_public_key(pubkey, p_curve);
     if (rc != 0) {
-        joyinside_log_err("invalid pub key");
+        joyinside_log_err(TAG, "invalid pub key");
         return;
     }
     rc = uECC_shared_secret(pubkey, local_private_key, channel->shared_key, p_curve);
     if (rc != TC_CRYPTO_SUCCESS) {
-        joyinside_log_err("uECC_shared_secret failed");
+        joyinside_log_err(TAG, "uECC_shared_secret failed");
         return;
     }
 #elif defined USE_MBEDTLS_LIB
     rc = mbedtls_compute_shared_secret(pubkey, local_private_key, channel->shared_key);
     if (rc != 0) {
-        joyinside_log_err("mbedtls_compute_shared_secret failed");
+        joyinside_log_err(TAG, "mbedtls_compute_shared_secret failed");
         return;
     }
 #endif
@@ -563,9 +565,9 @@ static void ecdh_client_hello_recv(jd_gatt_tls_channel_t *channel, const uint8_t
     jd_platform_gen_random(channel->server_random, RANDOM_LEN);
     memcpy(channel->client_random, random, RANDOM_LEN);
 
-    // joyinside_log_info("client random: %s", bt_hex(random, RANDOM_LEN));
-    // joyinside_log_info("server random: %s", bt_hex(channel->server_random, RANDOM_LEN));
-    // joyinside_log_info("dh key: %s", bt_hex(channel->shared_key, SHARED_KEY_LEN));
+    // joyinside_log_info(TAG, "client random: %s", bt_hex(random, RANDOM_LEN));
+    // joyinside_log_info(TAG, "server random: %s", bt_hex(channel->server_random, RANDOM_LEN));
+    // joyinside_log_info(TAG, "dh key: %s", bt_hex(channel->shared_key, SHARED_KEY_LEN));
 
     if (g_user_oob_type == GATT_TLS_OOB_TYPE_NO_OOB ||
         g_user_oob_type == GATT_TLS_OOB_TYPE_STATIC_OOB) {
@@ -605,7 +607,7 @@ static void ecdh_client_hello_recv(jd_gatt_tls_channel_t *channel, const uint8_t
 
 static void ecdh_server_finish_send(jd_gatt_tls_channel_t *channel, uint8_t code)
 {
-    joyinside_log_info("");
+    joyinside_log_info(TAG, "");
     uint8_t buf[1 + RANDOM_LEN + GATT_TLS_ADDITION_LEN];
     int rc;
 
@@ -616,13 +618,13 @@ static void ecdh_server_finish_send(jd_gatt_tls_channel_t *channel, uint8_t code
         memcpy(buf + TRANS_HEAD_LEN + UPPER_MSG_TYPE_LEN, channel->server_random, RANDOM_LEN);                                       //local random
         int rc = upper_tls_encrypt(&channel->cipher, channel->client_random, RANDOM_LEN, buf + TRANS_HEAD_LEN + UPPER_MSG_TYPE_LEN); //seq+ciphertext+mic
         if (rc) {
-            joyinside_log_err("server hello encrypt failed, rc = %d", rc);
+            joyinside_log_err(TAG, "server hello encrypt failed, rc = %d", rc);
             return;
         }
 
         rc = lower_trans_send(channel->conn_id, buf + TRANS_HEAD_LEN, RANDOM_LEN + ENCYRPTED_UPPER_ADDITION_LEN);
         if (rc) {
-            joyinside_log_err("server hello send failed, rc = %d", rc);
+            joyinside_log_err(TAG, "server hello send failed, rc = %d", rc);
             return;
         }
         channel->state = HANDSHAKE_STATE_FINISHED;
@@ -634,14 +636,14 @@ static void ecdh_server_finish_send(jd_gatt_tls_channel_t *channel, uint8_t code
         buf[TRANS_HEAD_LEN + 1] = code;
         rc = lower_trans_send(channel->conn_id, buf + TRANS_HEAD_LEN, 2);
         if (rc) {
-            joyinside_log_err("server finish send failed, rc = %d", rc);
+            joyinside_log_err(TAG, "server finish send failed, rc = %d", rc);
         }
     }
 }
 
 static void ecdh_client_finish_recv(jd_gatt_tls_channel_t *channel, const uint8_t *data, size_t len)
 {
-    joyinside_log_info("");
+    joyinside_log_info(TAG, "");
     uint8_t recv_random[RANDOM_LEN];
     uint8_t code;
 
@@ -657,14 +659,14 @@ static void ecdh_client_finish_recv(jd_gatt_tls_channel_t *channel, const uint8_
             channel->state = HANDSHAKE_STATE_FINISHED;
             code = HANDSHAKE_STATUS_SUCCESS;
         } else {
-            joyinside_log_err("loacal random check failed");
+            joyinside_log_err(TAG, "loacal random check failed");
             code = HANDSHAKE_STATUS_SERVER_VERIFY_FAIL;
             channel->state = HANDSHAKE_STATE_INIT;
         }
     } else {
         code = HANDSHAKE_STATUS_SERVER_DECRYPT_FAIL;
         channel->state = HANDSHAKE_STATE_INIT;
-        joyinside_log_err("client finish decrypt failed, rc = %d", rc);
+        joyinside_log_err(TAG, "client finish decrypt failed, rc = %d", rc);
     }
 
     if (channel->ctx.handshake_status_cb) {
@@ -679,7 +681,7 @@ static void ecdh_handshake_data_recv(jd_gatt_tls_channel_t *channel, const uint8
     switch (msg_type) {
     case UPPER_TRANS_MSG_ECDH_CLIENT_HELLO:
         if (channel->state != HANDSHAKE_STATE_INIT) {
-            joyinside_log_warn("recv ecdh client hello msg, but current state is %d, restart handshake", channel->state);
+            joyinside_log_warn(TAG, "recv ecdh client hello msg, but current state is %d, restart handshake", channel->state);
             if (channel->ctx.handshake_status_cb) {
                 channel->ctx.handshake_status_cb(channel->conn_id, HANDSHAKE_STATUS_RESTART);
             }
@@ -689,7 +691,7 @@ static void ecdh_handshake_data_recv(jd_gatt_tls_channel_t *channel, const uint8
             len == UPPER_MSG_TYPE_LEN + PUBKEY_LEN + RANDOM_LEN) {
             ecdh_client_hello_recv(channel, data + UPPER_MSG_TYPE_LEN, data + UPPER_MSG_TYPE_LEN + PUBKEY_LEN);
         } else {
-            joyinside_log_err("invalid ecdh client hello msg len %d", len);
+            joyinside_log_err(TAG, "invalid ecdh client hello msg len %d", len);
         }
         break;
 
@@ -699,10 +701,10 @@ static void ecdh_handshake_data_recv(jd_gatt_tls_channel_t *channel, const uint8
                 len == ENCYRPTED_UPPER_ADDITION_LEN + RANDOM_LEN) {
                 ecdh_client_finish_recv(channel, data, len);
             } else {
-                joyinside_log_err("invalid client finish msg len %d", len);
+                joyinside_log_err(TAG, "invalid client finish msg len %d", len);
             }
         } else {
-            joyinside_log_err("invalid state, recv client finish msg, but current state is %d", channel->state);
+            joyinside_log_err(TAG, "invalid state, recv client finish msg, but current state is %d", channel->state);
         }
         break;
 
@@ -727,11 +729,11 @@ static bool is_unencrypted_app_msg(uint8_t cmd)
 
 void upper_trans_recv(int conn_id, const uint8_t *data, size_t len)
 {
-    joyinside_log_info("conn id: %d, recv(%d):", conn_id, len);
+    joyinside_log_info(TAG, "conn id: %d, recv(%d):", conn_id, len);
     joyinside_log_printf_hex(JOYINSIDE_LOG_LEVEL_DEBUG, (void *)data, len);
     jd_gatt_tls_channel_t *channel = get_gatt_tls_channel(conn_id);
     if (!channel) {
-        joyinside_log_warn("can not find avaliable channel");
+        joyinside_log_warn(TAG, "can not find avaliable channel");
         return;
     }
 
@@ -741,7 +743,7 @@ void upper_trans_recv(int conn_id, const uint8_t *data, size_t len)
             size_t decrypt_len = len - ENCYRPTED_UPPER_ADDITION_LEN;
             uint8_t *decrypt_buf = malloc(decrypt_len);
             if (!decrypt_buf) {
-                joyinside_log_err("OOM at %s:%d", __func__, __LINE__);
+                joyinside_log_err(TAG, "OOM at %s:%d", __func__, __LINE__);
                 return;
             }
 
@@ -749,11 +751,11 @@ void upper_trans_recv(int conn_id, const uint8_t *data, size_t len)
             if (rc == 0) {
                 jd_gatt_tls_app_data_recv(channel, decrypt_buf, decrypt_len);
             } else {
-                joyinside_log_err("decrypt failed, rc = %d", rc);
+                joyinside_log_err(TAG, "decrypt failed, rc = %d", rc);
             }
             free(decrypt_buf);
         } else {
-            joyinside_log_err("secure gatt channel has not beed established");
+            joyinside_log_err(TAG, "secure gatt channel has not beed established");
         }
     } else if (upper_msg_type == UPPER_TRANS_MSG_UNENCRYPTED_MSG) {
         uint8_t cmd = data[1];
@@ -768,7 +770,7 @@ void upper_trans_recv(int conn_id, const uint8_t *data, size_t len)
             channel->state = HANDSHAKE_STATE_SKIPPED;
             jd_gatt_tls_app_data_recv(channel, data + UPPER_MSG_TYPE_LEN, len - UPPER_MSG_TYPE_LEN);
         } else {
-            joyinside_log_err("invalid unencrypted msg type: %d", upper_msg_type);
+            joyinside_log_err(TAG, "invalid unencrypted msg type: %d", upper_msg_type);
         }
     } else if (channel->ctx.role == GATT_TLS_ROLE_SERVER &&
                (upper_msg_type == UPPER_TRANS_MSG_SECRET_CLIENT_HELLO || upper_msg_type == UPPER_TRANS_MSG_SECRET_CLIENT_FINISH)) {
@@ -782,7 +784,7 @@ void upper_trans_recv(int conn_id, const uint8_t *data, size_t len)
         jd_gatt_client_tls_handshake_data_recv(channel, data, len);
 #endif
     } else {
-        joyinside_log_err("unknown upper transport msg type: %d for role: %d", upper_msg_type, channel->ctx.role);
+        joyinside_log_err(TAG, "unknown upper transport msg type: %d for role: %d", upper_msg_type, channel->ctx.role);
     }
 }
 
@@ -803,12 +805,12 @@ static int esp32_rng(uint8_t *dest, unsigned size) {
 
 int jd_gatt_tls_init(void)
 {
-    joyinside_log_info("jd_gatt_tls_init called - tracking memory allocation");
+    joyinside_log_info(TAG, "jd_gatt_tls_init called - tracking memory allocation");
 
 #ifdef USE_TINYCRYPT_LIB
     uECC_set_rng(esp32_rng);
     if (uECC_make_key(public_key, private_key, &curve_secp256r1) != TC_CRYPTO_SUCCESS) {
-        joyinside_log_err(">>> uECC_make_key failed");
+        joyinside_log_err(TAG, ">>> uECC_make_key failed");
     }
     return 0;
 #elif defined USE_MBEDTLS_LIB
@@ -821,7 +823,7 @@ int jd_gatt_tls_init(void)
     const char *pers = "ecc_keygen_example";
     size_t olen; // 用于接收输出长度
 
-    joyinside_log_info("jd_gatt_tls_init: allocating mbedtls contexts");
+    joyinside_log_info(TAG, "jd_gatt_tls_init: allocating mbedtls contexts");
     mbedtls_ecp_group_init(&grp);
     mbedtls_mpi_init(&d);
     mbedtls_ecp_point_init(&Q);
@@ -832,14 +834,14 @@ int jd_gatt_tls_init(void)
     ret = mbedtls_ctr_drbg_seed(&ctr_drbg, mbedtls_entropy_func, &entropy,
                                 (const unsigned char *)pers, strlen(pers));
     if (ret != 0) {
-        joyinside_log_err("mbedtls_ctr_drbg_seed err: %d", ret);
+        joyinside_log_err(TAG, "mbedtls_ctr_drbg_seed err: %d", ret);
         goto cleanup;
     }
 
     // 3. 加载 secp256r1 曲线参数到密钥对结构中
     ret = mbedtls_ecp_group_load(&grp, MBEDTLS_ECP_DP_SECP256R1);
     if (ret != 0) {
-        joyinside_log_err("mbedtls_ecp_group_load err: %d", ret);
+        joyinside_log_err(TAG, "mbedtls_ecp_group_load err: %d", ret);
         goto cleanup;
     }
 
@@ -847,7 +849,7 @@ int jd_gatt_tls_init(void)
     ret = mbedtls_ecp_gen_keypair(&grp, &d, &Q,
                                   mbedtls_ctr_drbg_random, &ctr_drbg);
     if (ret != 0) {
-        joyinside_log_err("mbedtls_ecp_gen_keypair err: %d", ret);
+        joyinside_log_err(TAG, "mbedtls_ecp_gen_keypair err: %d", ret);
         goto cleanup;
     }
 
@@ -855,7 +857,7 @@ int jd_gatt_tls_init(void)
     // 注意：确保 private_key 缓冲区至少有 mbedtls_mpi_size(&keypair.d) 字节
     ret = mbedtls_mpi_write_binary(&d, local_private_key, sizeof(local_private_key));
     if (ret != 0) {
-        joyinside_log_err("mbedtls_mpi_write_binary err: %d", ret);
+        joyinside_log_err(TAG, "mbedtls_mpi_write_binary err: %d", ret);
         goto cleanup;
     }
 
@@ -867,7 +869,7 @@ int jd_gatt_tls_init(void)
     if (ret != 0 || olen != 65 || pub_buf[0] != 0x04) {
         // 检查输出长度和格式是否正确
         ret = -1;
-        joyinside_log_err("mbedtls_ecp_point_write_binary err: %d", ret);
+        joyinside_log_err(TAG, "mbedtls_ecp_point_write_binary err: %d", ret);
         goto cleanup;
     }
     // 拷贝X和Y坐标到输出缓冲区，跳过第一个字节(0x04)
@@ -888,12 +890,12 @@ cleanup:
 
 int jd_gatt_tls_deinit(void)
 {
-    joyinside_log_info("jd_gatt_tls_deinit: releasing mbedtls contexts and global keys");
+    joyinside_log_info(TAG, "jd_gatt_tls_deinit: releasing mbedtls contexts and global keys");
     // 这里可以添加具体的mbedtls上下文释放逻辑
     // 由于原代码中mbedtls上下文是局部变量，主要泄漏可能来自全局密钥缓冲区
     memset(local_private_key, 0, sizeof(local_private_key));
     memset(local_public_key, 0, sizeof(local_public_key));
-    joyinside_log_info("jd_gatt_tls_deinit: global keys cleared");
+    joyinside_log_info(TAG, "jd_gatt_tls_deinit: global keys cleared");
     return 0;
 }
 
@@ -945,7 +947,7 @@ int jd_gatt_tls_connect(int conn_id, const gatt_tls_ctx_t *ctx)
     if (!ctx ||
         !ctx->send_cb ||
         !ctx->recv_cb) {
-        joyinside_log_err("invalid parameter");
+        joyinside_log_err(TAG, "invalid parameter");
         goto exit;
     }
 
@@ -957,7 +959,7 @@ int jd_gatt_tls_connect(int conn_id, const gatt_tls_ctx_t *ctx)
     }
 
     if (!channel) {
-        joyinside_log_err("can not find avaliable channel");
+        joyinside_log_err(TAG, "can not find avaliable channel");
         goto exit;
     }
 
@@ -986,11 +988,11 @@ int jd_gatt_tls_disconnect(int conn_id)
 {
     jd_gatt_tls_channel_t *channel = get_gatt_tls_channel(conn_id);
     if (!channel) {
-        joyinside_log_warn("can not find avaliable channel");
+        joyinside_log_warn(TAG, "can not find avaliable channel");
         return -1;
     }
 
-    joyinside_log_info("jd_gatt_tls_disconnect: conn_id=%d", conn_id);
+    joyinside_log_info(TAG, "jd_gatt_tls_disconnect: conn_id=%d", conn_id);
     lower_trans_close(conn_id);
     channel->used = false;
 
@@ -1007,18 +1009,18 @@ int jd_gatt_tls_send(int conn_id, const uint8_t *data, size_t len)
     uint8_t cmd = data[0];
 
     joyinside_log_printf_hex(JOYINSIDE_LOG_LEVEL_DEBUG, data, len);
-    // joyinside_log_info("send data(%d): %s", len, bt_hex(data, len));
+    // joyinside_log_info(TAG, "send data(%d): %s", len, bt_hex(data, len));
 
     jd_gatt_tls_channel_t *channel = get_gatt_tls_channel(conn_id);
     if (!channel) {
-        joyinside_log_warn("can not find avaliable channel");
+        joyinside_log_warn(TAG, "can not find avaliable channel");
         return -1;
     }
 
     size_t size = len + GATT_TLS_ADDITION_LEN;
     uint8_t *buf = malloc(size);
     if (!buf) {
-        joyinside_log_err("OOM at %s:%d", __func__, __LINE__);
+        joyinside_log_err(TAG, "OOM at %s:%d", __func__, __LINE__);
         goto exit;
     }
 
@@ -1037,10 +1039,10 @@ int jd_gatt_tls_send(int conn_id, const uint8_t *data, size_t len)
             if (rc == 0) {
                 rc = lower_trans_send(conn_id, buf + TRANS_HEAD_LEN, len + ENCYRPTED_UPPER_ADDITION_LEN);
             } else {
-                joyinside_log_err("app data encrypt failed, rc = %d", rc);
+                joyinside_log_err(TAG, "app data encrypt failed, rc = %d", rc);
             }
         } else {
-            joyinside_log_err("secure gatt channel has not beed established");
+            joyinside_log_err(TAG, "secure gatt channel has not beed established");
         }
     }
 

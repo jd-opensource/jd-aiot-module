@@ -2,7 +2,7 @@
 
 #include <stdbool.h>
 
-#include "esp_log.h"
+#include "joyinside_log.h"
 
 #include "app_event.h"
 #include "app_task.h"
@@ -35,13 +35,13 @@ static void connect_task(void *arg)
     (void)arg;
 
     if (ai_auth_ensure_botid() != ESP_OK) {
-        ESP_LOGE(TAG, "botid provisioning failed; AI cloud connect aborted");
+        joyinside_log_err(TAG, "botid provisioning failed; AI cloud connect aborted");
         app_event_post(APP_EVT_AI_CLOUD_ERROR);
         goto done;
     }
 
     if (ai_ws_client_connect() != ESP_OK) {
-        ESP_LOGE(TAG, "AI cloud WebSocket connect failed");
+        joyinside_log_err(TAG, "AI cloud WebSocket connect failed");
         app_event_post(APP_EVT_AI_CLOUD_ERROR);
         goto done;
     }
@@ -64,7 +64,7 @@ static void on_cloud_connect(int event_id, void *ctx)
        spawns a duplicate connect or re-starts an in-flight client. This handler
        runs on the single event-pump task, so the flag needs no lock. */
     if (ai_ws_client_is_active() || s_connecting) {
-        ESP_LOGW(TAG, "AI cloud connect ignored: already connected/connecting");
+        joyinside_log_warn(TAG, "AI cloud connect ignored: already connected/connecting");
         return;
     }
     s_connecting = true;
@@ -78,7 +78,7 @@ static void on_cloud_connect(int event_id, void *ctx)
         .caps        = 0,
     };
     if (app_task_create(&spec, NULL, NULL) != ESP_OK) {
-        ESP_LOGE(TAG, "Failed to spawn AI cloud connect task");
+        joyinside_log_err(TAG, "Failed to spawn AI cloud connect task");
         s_connecting = false;
     }
 }
@@ -161,7 +161,7 @@ static void on_chat_timeout(void)
        cleanly regardless of whether end_session's play_reset was a no-op
        (it is a no-op when the round generation no longer matches the owner). */
     drv_us673_play_prompt("file://v/d/voice_exit.mp3");
-    ESP_LOGI(TAG, "AI dialog session timed out; ended");
+    joyinside_log_info(TAG, "AI dialog session timed out; ended");
 }
 
 /* A cloud reply finished playing (US673 0x020d). Runs on the event-pump task
@@ -182,49 +182,49 @@ static esp_err_t svc_ai_cloud_init(void *ctx)
 {
     esp_err_t err = app_event_subscribe(APP_EVT_CLOUD_CONNECT, on_cloud_connect, ctx);
     if (err != ESP_OK) {
-        ESP_LOGE(TAG, "Failed to subscribe APP_EVT_CLOUD_CONNECT: %s", esp_err_to_name(err));
+        joyinside_log_err(TAG, "Failed to subscribe APP_EVT_CLOUD_CONNECT: %s", esp_err_to_name(err));
         return err;
     }
 
     err = ai_session_init();
     if (err != ESP_OK) {
-        ESP_LOGE(TAG, "ai_session_init failed: %s", esp_err_to_name(err));
+        joyinside_log_err(TAG, "ai_session_init failed: %s", esp_err_to_name(err));
         return err;
     }
 
     err = ai_uplink_init();
     if (err != ESP_OK) {
-        ESP_LOGE(TAG, "ai_uplink_init failed: %s", esp_err_to_name(err));
+        joyinside_log_err(TAG, "ai_uplink_init failed: %s", esp_err_to_name(err));
         return err;
     }
 
     err = ai_chat_timer_init(on_chat_timeout);
     if (err != ESP_OK) {
-        ESP_LOGE(TAG, "ai_chat_timer_init failed: %s", esp_err_to_name(err));
+        joyinside_log_err(TAG, "ai_chat_timer_init failed: %s", esp_err_to_name(err));
         return err;
     }
 
     err = ai_reconnect_init();
     if (err != ESP_OK) {
-        ESP_LOGE(TAG, "ai_reconnect_init failed: %s", esp_err_to_name(err));
+        joyinside_log_err(TAG, "ai_reconnect_init failed: %s", esp_err_to_name(err));
         return err;
     }
 
     err = app_event_subscribe(APP_EVT_WAKEUP, on_wakeup, ctx);
     if (err != ESP_OK) {
-        ESP_LOGE(TAG, "Failed to subscribe APP_EVT_WAKEUP: %s", esp_err_to_name(err));
+        joyinside_log_err(TAG, "Failed to subscribe APP_EVT_WAKEUP: %s", esp_err_to_name(err));
         return err;
     }
 
     err = app_event_subscribe(APP_EVT_AI_CLOUD_CONNECTED, on_ai_cloud_connected, ctx);
     if (err != ESP_OK) {
-        ESP_LOGE(TAG, "Failed to subscribe APP_EVT_AI_CLOUD_CONNECTED: %s", esp_err_to_name(err));
+        joyinside_log_err(TAG, "Failed to subscribe APP_EVT_AI_CLOUD_CONNECTED: %s", esp_err_to_name(err));
         return err;
     }
 
     err = app_event_subscribe(APP_EVT_AI_REPLY_FINISHED, on_reply_finished, ctx);
     if (err != ESP_OK) {
-        ESP_LOGE(TAG, "Failed to subscribe APP_EVT_AI_REPLY_FINISHED: %s", esp_err_to_name(err));
+        joyinside_log_err(TAG, "Failed to subscribe APP_EVT_AI_REPLY_FINISHED: %s", esp_err_to_name(err));
         return err;
     }
 
@@ -232,7 +232,7 @@ static esp_err_t svc_ai_cloud_init(void *ctx)
        040b/040E) here: they act on the dialog session state this service owns. */
     svc_at_uart_set_dialogue_handler(ai_dialogue_on_at_frame, NULL);
 
-    ESP_LOGI(TAG, "Init 'svc_ai_cloud': auth + WebSocket + session/uplink/timer/reconnect wired");
+    joyinside_log_info(TAG, "Init 'svc_ai_cloud': auth + WebSocket + session/uplink/timer/reconnect wired");
     return ESP_OK;
 }
 
