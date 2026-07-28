@@ -110,7 +110,7 @@ static void on_wakeup(const app_event_t *evt, void *ctx)
 
     if (!wifi_is_ready() || !ai_ws_client_is_connected()) {
         /* Not ready: prompt the failure and make sure recording is off. */
-        drv_us673_play_prompt("file://v/d/wifi_connect_failed.mp3");
+        drv_us673_play_prompt("wifi_connect_failed.mp3");
         drv_us673_set_chat_active(false);
         return;
     }
@@ -119,14 +119,14 @@ static void on_wakeup(const app_event_t *evt, void *ctx)
     if (ai_dialogue_is_active()) {
         /* Already in a conversation: tell the agent the user barged in, chirp. */
         ai_outbound_send_interrupt();
-        drv_us673_play_prompt("file://v/d/I_here2.mp3");
+        drv_us673_play_prompt("I_here2.mp3");
     } else {
         /* Fresh turn on a hot link: init the session, chirp. (A cold connect
            still in flight is caught up by on_ai_cloud_connected.) The active flag
            flip also sends WRITE_DIALOGUE_STATUS(START) to the module. */
         ai_outbound_session_begin();
         ai_dialogue_set_active(true);
-        drv_us673_play_prompt("file://v/d/I_comeon.mp3");
+        drv_us673_play_prompt("I_comeon.mp3");
     }
     ai_chat_timer_tick();
 }
@@ -160,7 +160,7 @@ static void on_chat_timeout(void)
        interrupts any in-flight TTS and resets the ring itself, so it lands
        cleanly regardless of whether end_session's play_reset was a no-op
        (it is a no-op when the round generation no longer matches the owner). */
-    drv_us673_play_prompt("file://v/d/voice_exit.mp3");
+    drv_us673_play_prompt("voice_exit.mp3");
     joyinside_log_info(TAG, "AI dialog session timed out; ended");
 }
 

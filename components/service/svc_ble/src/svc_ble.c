@@ -83,7 +83,7 @@ static void on_ble_config(void *usr_data, const char *server_url, const char *ce
     }
 
     joyinside_log_info(TAG, "Config received for ssid '%s'; re-checking provisioning", ssid);
-    (void)drv_us673_play_prompt("file://v/d/config_connecting.mp3");
+    (void)drv_us673_play_prompt("config_connecting.mp3");
 
     /* Stop advertising before Wi-Fi association to avoid BLE/Wi-Fi coexistence
        contention, then re-run the provisioning check (Wi-Fi creds now exist). */
@@ -133,7 +133,7 @@ static void on_ble_start(const app_event_t *evt, void *ctx)
 
     /* 1:1 with legacy ble_config_start: prompt "please connect" before bringing
        up the advertising, so the user hears the device is ready for pairing. */
-    (void)drv_us673_play_prompt("file://v/d/please_connect.mp3");
+    (void)drv_us673_play_prompt("please_connect.mp3");
 
     nimble_app_set_cb(on_ble_config, NULL, 0);
     nimble_app_start(dev_name, did, mac, pid, model_id);

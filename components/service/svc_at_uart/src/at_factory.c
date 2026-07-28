@@ -223,7 +223,7 @@ static void handle_play_prompt(const uint8_t *payload, uint16_t len)
         rsp = FACTORY_STATUS_FAIL;
     } else {
         char uri[64];
-        snprintf(uri, sizeof(uri), "file://v/d/%s.mp3", PROMPT_FILES[idx]);
+        snprintf(uri, sizeof(uri), "%s.mp3", PROMPT_FILES[idx]);
         if (s_ops.play_prompt(uri, s_ops_ctx) != 0) {
             joyinside_log_err(TAG, "Factory play prompt failed: %s", uri);
             rsp = FACTORY_STATUS_FAIL;

@@ -77,13 +77,14 @@ void drv_us673_deinit(void);
  * @brief  Queue a local prompt for playback (preempts current playback)
  *
  * @note   Asynchronous: enqueues the path only, no file IO on the caller.
- *         uri like "file://v/d/hello.wav" is mapped to "/v/d/hello.mp3".
+ *         The name is a bare file under the voice mount, e.g. "hello.mp3"
+ *         is opened as "/v/hello.mp3".
  *
- * @param[in]  uri  Prompt URI; the extension is forced to .mp3
+ * @param[in]  name  Prompt file name (no path), e.g. "wifi_connecting.mp3"
  *
- * @return true if enqueued; false if not initialised, bad uri, or queue full
+ * @return true if enqueued; false if not initialised, bad name, or queue full
  */
-bool drv_us673_play_prompt(const char *uri);
+bool drv_us673_play_prompt(const char *name);
 
 /* ── Streaming producers (cloud TTS / audiobook) ─────────────────────────── */
 

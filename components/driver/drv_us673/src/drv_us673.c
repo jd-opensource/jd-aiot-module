@@ -967,39 +967,27 @@ void drv_us673_encode_reset(void)
 
 /* ── prompt playback ─────────────────────────────────────────────────────── */
 
-static bool prompt_uri_to_path(const char *uri, char *out, int out_size)
+/* Prompt files live at the root of the "voice" SPIFFS, mounted at /v (see
+   flash_mount_init). Callers pass a bare file name; we prepend the mount base. */
+#define PROMPT_MOUNT_BASE "/v/"
+
+static bool prompt_name_to_path(const char *name, char *out, int out_size)
 {
-    if (!uri) {
+    if (!name || name[0] == '\0' || strchr(name, '/')) {
         return false;
     }
-    const char *path = uri;
-    if (strncmp(uri, "file://", 7) == 0) {
-        path = uri + 6;   /* keep the leading '/' */
-    }
-    if (path[0] != '/') {
-        return false;
-    }
-    int n = strlen(path);
-    const char *dot = strrchr(path, '.');
-    if (dot) {
-        n = dot - path;
-    }
-    if (n + 4 >= out_size) {
-        return false;
-    }
-    memcpy(out, path, n);
-    memcpy(out + n, ".mp3", 5);
-    return true;
+    int n = snprintf(out, out_size, PROMPT_MOUNT_BASE "%s", name);
+    return n > 0 && n < out_size;
 }
 
-bool drv_us673_play_prompt(const char *uri)
+bool drv_us673_play_prompt(const char *name)
 {
     if (!s_g.running || !s_g.prompt_queue) {
         return false;
     }
     char path[PROMPT_PATH_MAX];
-    if (!prompt_uri_to_path(uri, path, sizeof(path))) {
-        joyinside_log_warn(TAG, "Play prompt: bad uri %s", uri ? uri : "(null)");
+    if (!prompt_name_to_path(name, path, sizeof(path))) {
+        joyinside_log_warn(TAG, "Play prompt: bad name %s", name ? name : "(null)");
         return false;
     }
     if (xQueueSend(s_g.prompt_queue, path, 0) != pdPASS) {

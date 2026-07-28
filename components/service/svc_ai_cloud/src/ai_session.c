@@ -270,7 +270,7 @@ static void e_chat_exit_func(cJSON *eventData_obj)
        play_reset was a no-op (stale round). */
     s_chat_exited = true;
     ai_dialogue_end_session(false);
-    drv_us673_play_prompt("file://v/d/voice_exit.mp3");
+    drv_us673_play_prompt("voice_exit.mp3");
     joyinside_log_info(TAG, "VOICE_CHAT_EXIT: session torn down, exit prompt queued");
 }
 
@@ -385,7 +385,7 @@ static void d_asr_func(cJSON *content_obj)
            prompt (s.mp3) the moment the user's utterance is final. Plays before
            the wake-word-only barge-in short-circuit below, matching the reference
            which always plays app_audio_asr_prompt() first. */
-        drv_us673_play_prompt("file://v/d/s.mp3");
+        drv_us673_play_prompt("s.mp3");
         if (!drv_us673_is_multi_dialogue()) {
             if (asr_is_wakeword_only(text_obj->valuestring)) {
                 joyinside_log_info(TAG, "single-turn: ASR is wake-word only, pure barge-in, no reply");

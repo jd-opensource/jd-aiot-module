@@ -63,7 +63,7 @@ static void on_wifi_connect_start(const app_event_t *evt, void *ctx)
        in on_ble_start and still true here; a normal boot with stored creds
        never sets it, so no chirp on routine reconnects. */
     if (c->first_boot) {
-        (void)drv_us673_play_prompt("file://v/d/wifi_connecting.mp3");
+        (void)drv_us673_play_prompt("wifi_connecting.mp3");
     }
 }
 
@@ -87,7 +87,7 @@ static void on_net_ready(const app_event_t *evt, void *ctx)
     /* First Wi-Fi-up after a BLE provisioning round: chirp "net connected" once,
        then drop the flag (legacy prepare_init_task fisrt check). */
     if (c->first_boot) {
-        (void)drv_us673_play_prompt("file://v/d/net_connect_success.mp3");
+        (void)drv_us673_play_prompt("net_connect_success.mp3");
         c->first_boot = false;
     }
     app_event_post(APP_EVT_CLOUD_CONNECT);
@@ -155,7 +155,7 @@ static void on_factory_reset(const app_event_t *evt, void *ctx)
     dev_info_del(KV_JOYINSIDE_BOTID);
     dev_info_del(KV_DEV_VOL);
     dev_info_del(KV_TIMER_CONFIG);
-    (void)drv_us673_play_prompt("file://v/d/reset.mp3");
+    (void)drv_us673_play_prompt("reset.mp3");
     vTaskDelay(pdMS_TO_TICKS(FACTORY_RESET_PROMPT_MS));
     esp_restart();
 }
