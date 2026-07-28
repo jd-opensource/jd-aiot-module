@@ -863,7 +863,8 @@ static void module_write_speaker(const xiot_prop_info_t *info, const xiot_prop_v
         joyinside_log_info(TAG, "cloud set volume: %d", vol);
         dev_info_set(KV_DEV_VOL, &vol, sizeof(vol));
         app_event_post(APP_EVT_VOLUME_CHANGED);
-        /* TODO(batch 1B): also notify the MCU host (VOL_CHANGE_NOTIFY). */
+        /* MCU host is notified via APP_EVT_VOLUME_CHANGED -> svc_at_uart
+           on_volume_changed -> AT_CMD_VOL_CHANGE_NOTIFY (posted just above). */
         iot_prop_change_speaker(AC_PIID_VOLUNE, XIOT_PROPERTY_TYPE_UINT8, (uint32_t)vol);
     } else if (info->piid == AC_PIID_AUDIO_ENABLE) {
         bool enable = (bool)val->u;
