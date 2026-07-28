@@ -130,11 +130,17 @@ void joyinside_log_printf_hex(int level, const void *buf, int len)
         return;
     }
 
-    /* esp_log_writev gates on the runtime level of the "hex" tag. Build one
-     * line at a time on a small stack buffer (a hex line is bounded: 8 prefix
-     * + 48 hex + 2 fences + 16 ascii << 128B) and forward. */
+    /* esp_log_write() does NOT filter by level itself (that gating lives in
+     * the ESP_LOGx macros / the pre-check in joyinside_log_printf_tag), so
+     * gate here on the "hex" tag's runtime level — otherwise hex dumps would
+     * print regardless of the configured level. Build one line at a time on a
+     * small stack buffer (a hex line is bounded: 8 prefix + 48 hex + 2 fences
+     * + 16 ascii << 128B) and forward. */
     static const char *TAG = "hex";
     esp_log_level_t esp_lvl = level_to_esp(level);
+    if (esp_log_level_get(TAG) < esp_lvl) {
+        return;
+    }
 
     int i, j;
     unsigned char *b = (unsigned char *)buf;
