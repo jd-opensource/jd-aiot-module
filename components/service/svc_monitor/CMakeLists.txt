@@ -1,0 +1,9 @@
+idf_component_register(
+    SRCS
+        "src/svc_monitor.c"
+    INCLUDE_DIRS
+        "include"
+    REQUIRES
+        app_core
+        joyinside_log
+)

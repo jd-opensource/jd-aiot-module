@@ -14,6 +14,7 @@ idf_component_register(
         svc_audio
         svc_ai_cloud
         svc_iot_cloud
+        svc_monitor
         esp_driver_gpio
         spiffs
 )
