@@ -33,6 +33,7 @@ extern "C" {
 #endif
 
 /* Priorities */
+#define APP_TASK_PRIO_MONITOR      (1)   /* resource monitor: lowest, must barely perturb the load it samples */
 #define APP_TASK_PRIO_EVENT_PUMP   (1)
 #define APP_TASK_PRIO_AT_RX        (2)
 #define APP_TASK_PRIO_AT_TX        (2)
@@ -53,6 +54,7 @@ extern "C" {
 
 /* Stack sizes (bytes) */
 #define APP_TASK_STACK_AT_RX       (8 * 1024)
+#define APP_TASK_STACK_AT_USJ      (6 * 1024)   /* USB-JTAG cmd mirror: lighter than AT_RX, matches legacy usj_cmd_rx */
 #define APP_TASK_STACK_AT_TX       (6 * 1024)
 #define APP_TASK_STACK_CIAS_RX     (6 * 1024)
 #define APP_TASK_STACK_CIAS_TX     (4 * 1024)
@@ -64,7 +66,8 @@ extern "C" {
 #define APP_TASK_STACK_WS_CONNECT  (8 * 1024)   /* transient: ensure_botid TLS POSTs + WS connect */
 #define APP_TASK_STACK_IOT_CONNECT (8 * 1024)   /* transient: ensure_cert TLS POST + xcp_client_new/start */
 #define APP_TASK_STACK_US673_OTA   (6 * 1024)   /* US673 CIAS firmware push (reads us673_ota partition) */
-#define APP_TASK_STACK_TIMER_SCHED (6 * 1024)   /* device-timer worker: xcp_client_send on a fired alarm */
+#define APP_TASK_STACK_TIMER_SCHED (4 * 1024)   /* device-timer worker: xcp_client_send on a fired alarm */
+#define APP_TASK_STACK_MONITOR     (3 * 1024)   /* resource monitor: uxTaskGetSystemState snapshot is heap-allocated, not on this stack */
 
 #ifdef __cplusplus
 }
