@@ -1,6 +1,7 @@
 #include "drv_at_uart.h"
 
 #include <string.h>
+#include <stdio.h>
 #include <fcntl.h>
 #include <unistd.h>
 #include <errno.h>
@@ -698,7 +699,7 @@ void drv_at_uart_set_raw_passthrough(drv_at_uart_raw_active_cb_t active, drv_at_
 void drv_at_uart_usj_write_raw(const uint8_t *data, int len)
 {
     if (s_g.usj_installed && data && len > 0) {
-        write(STDOUT_FILENO, data, len);
+        fwrite(data, 1, len, stdout);
     }
 }
 
