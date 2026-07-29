@@ -341,7 +341,7 @@ int xcp_client_send_raw(void *p, const uint8_t *data, int len)
     pthread_mutex_lock(&ctx->mux);
     if (ctx->running && ctx->connected && !ctx->socket_err) {
         ret = xcp_write(ctx->xcp, data, len, WS_CLIENT_SEND_TIMEOUT);
-        joyinside_log_verbose(TAG, "(%d.%d) %s", len, ret, data);
+        joyinside_log_info(TAG, "(%d.%d) %s", len, ret, data);
         if (ret != 0) {
             ctx->socket_err = 1;
             joyinside_log_err(TAG, "ws client send err");

@@ -58,7 +58,7 @@ static int send_discovery_resp(netconfig_ctx_t *ctx, struct sockaddr_in *addr)
     char buf[1024];
     int len = sprintf(buf, msg, ctx->productId, ctx->did);
     int ret = sendto(ctx->fd, buf, len, 0, (struct sockaddr*)addr, sizeof(struct sockaddr_in));
-    joyinside_log_verbose(TAG, "send(%d), ret(%d):%s", len, ret, buf);
+    joyinside_log_info(TAG, "send(%d), ret(%d):%s", len, ret, buf);
     if (ret != len) {
         joyinside_log_err(TAG, "udp(%d) send err(%d): %s", ctx->fd, ret, strerror(errno));
         return -1;
@@ -182,7 +182,7 @@ static int udp_process(netconfig_ctx_t *ctx)
     }
 
     buf[len] = 0;
-    joyinside_log_verbose(TAG, "udp recv[%s:%d](%d): %s",  inet_ntoa(source_addr.sin_addr), ntohs(source_addr.sin_port), len, buf);
+    joyinside_log_info(TAG, "udp recv[%s:%d](%d): %s",  inet_ntoa(source_addr.sin_addr), ntohs(source_addr.sin_port), len, buf);
     cJSON *msg = cJSON_ParseWithLength(buf, len);
     if (msg == NULL) {
         joyinside_log_err(TAG, "cJSON parse fail");

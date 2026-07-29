@@ -274,7 +274,7 @@ void joyinside_timer_free(joyinside_timer_t *timer)
 
 void joyinside_timer_debug_check()
 {
-    joyinside_log_verbose(TAG, "joyinside_timer_debug_check start.");
+    joyinside_log_info(TAG, "joyinside_timer_debug_check start.");
     if ( !global_timer->head ) {
         joyinside_log_info(TAG, "Not the timer hander, please check the source code");
         return;
@@ -287,9 +287,9 @@ void joyinside_timer_debug_check()
         if (t->at > now) {
             msec = t->at - now;
         }
-        joyinside_log_verbose(TAG, "The timer(%s) run after %lldms\n", t->name, msec);
+        joyinside_log_info(TAG, "The timer(%s) run after %lldms\n", t->name, msec);
     }
-    joyinside_log_verbose(TAG, "joyinside_timer_debug_check end.");
+    joyinside_log_info(TAG, "joyinside_timer_debug_check end.");
     return;
 }
 

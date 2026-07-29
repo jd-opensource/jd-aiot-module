@@ -44,7 +44,7 @@ int joyinside_kv_get(const char *key, void *buf, int *len)
 int joyinside_kv_del(const char *key)
 {
 #ifdef JOYINSIDE_KV_DEBUG
-    joyinside_log_verbose(TAG, "kv del key:%s", key);
+    joyinside_log_info(TAG, "kv del key:%s", key);
 #endif
     return joyinside_kv_custom_del(NAMESPACE, key);
 }
@@ -88,7 +88,7 @@ int joyinside_kv_custom_get(const char *namespace_name, const char *key, void *b
     } else {
         err = nvs_get_blob(handle, key, buf, &required_size);
         *len = required_size;
-        joyinside_log_verbose(TAG, "get len=%d, val:", required_size);
+        joyinside_log_info(TAG, "get len=%d, val:", required_size);
         //joyinside_log_printf_hex(joyinside_LOG_LEVEL_VERBOSE, buf, required_size);
     }
     nvs_close(handle);
