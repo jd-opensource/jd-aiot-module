@@ -115,8 +115,12 @@ void ntp_init();
 joyinside_err_t wifi_manager_init(void)
 {  
     if (_global_wifi_manager) {
-        joyinside_log_warn(TAG, "wifi manager is already initialized.");
-        return JOYINSIDE_ERR_FAIL;
+        /* Idempotent: a second caller (e.g. factory-test takeover after svc_wifi
+           already brought Wi-Fi up at boot) just wants the manager running, so
+           report success rather than FAIL — the stack is already up and the
+           caller can proceed to (re)claim the event callback / connect. */
+        joyinside_log_warn(TAG, "wifi manager already initialized, reuse");
+        return JOYINSIDE_OK;
     }
 
     joyinside_log_info(TAG, "Init WiFi Manager");

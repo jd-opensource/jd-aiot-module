@@ -170,11 +170,29 @@ static bool at_send_frame(const at_uart_cmd_t *cmd)
     joyinside_log_info(TAG, "TX action=0x%04X len=%d frame=%d", cmd->action_id, cmd->payload_len, idx);
     joyinside_log_printf_hex(JOYINSIDE_LOG_LEVEL_INFO, frame, idx);
     uart_write_bytes(AT_UART_NUM, frame, idx);
-    /* NOTE: deliberately NOT mirrored to USB-JTAG. Raw binary can't share the
-       log console — the console VFS write serializes on an internal lock this
-       layer can't reach, so a direct usb_serial_jtag_write_bytes() interleaves
-       mid-line and tears log output on the PC monitor. The frame is already
-       visible as text via the "TX action=..." line and the hex dump above. */
+    /* Also mirror the frame to USB-JTAG so a PC on the native USB (VID 303A) —
+       which sends command frames via at_usj_recv_task — receives our responses;
+       without this the device->PC direction is dead over USB and the tool can't
+       tell success from failure.
+
+       Best-effort and NON-BLOCKING (timeout 0). This is the base of ALL AT TX
+       (cloud TTS chunk loop, US673 command frames, every RSP), so it must never
+       stall the product path. When no host drains the USB-JTAG TX FIFO (device on
+       a charger, USB not enumerated, port not opened) the driver ringbuffer stays
+       full; a blocking write would burn its whole timeout on *every* frame and
+       drag the dialogue/TTS pipeline into second-long stalls. With timeout 0 the
+       write returns at once, dropping the frame instead. A frame may likewise be
+       dropped/truncated when the ring is momentarily full even with a host
+       attached — acceptable for a debug mirror: UART1 already carried the frame,
+       and the PC's header-scan parser discards a partial frame so the tool just
+       retries. Frames interleave with log lines at chunk boundaries; that parser
+       tolerates it (this is not whole-frame-vs-whole-line atomic — only a single
+       ringbuffer send is atomic under the driver lock). Tearing is a non-issue
+       now that usb_serial_jtag_vfs_use_driver() routes console TX through the
+       same driver ringbuffer rather than the racy direct-FIFO ll path. */
+    if (s_g.usj_installed) {
+        usb_serial_jtag_write_bytes(frame, idx, 0);
+    }
     return true;
 }
 
