@@ -22,6 +22,7 @@
 #include "iot_resource.h"
 #include "object_model.h"
 #include "xmodem.h"          /* joyinside_calculate_file_crc32 */
+#include "esp_timer.h"
 
 static const char *TAG = "iot_msg";
 
@@ -234,6 +235,8 @@ static void request_access_key(void *client)
     }
 }
 
+static void start_property_report(void);
+
 void iot_msg_dispatch(void *ctx, xiot_cloud_msg_t *msg, void *param)
 {
     (void)ctx;
@@ -273,10 +276,69 @@ void iot_msg_dispatch(void *ctx, xiot_cloud_msg_t *msg, void *param)
            evaluation. Logged as informational only. */
         joyinside_log_info(TAG, "xiot timestamp result received (not consumed)");
         break;
+    case XIOT_MSG_TYPE_MESSAGE_CLOUD_READY:
+        joyinside_log_info(TAG, "cloud init ready, start property report");
+        start_property_report();
+        break;
     default:
         joyinside_log_debug(TAG, "xiot msg type %d not handled", msg->type);
         break;
     }
+}
+
+/* --- Cloud-init gated property report -----------------------------------------
+   The cloud finishes an init step after the link comes up; property/event uploads
+   sent before it completes can be dropped. So we hold the initial report until the
+   cloud pushes urn:xiot:connection status-changed(ready=true), with a 5s timeout as
+   a fallback. Whichever fires first reports; s_report_done makes it run exactly once
+   per connect (a late ready after the timeout is ignored). Reset on disconnect so
+   the next connect gates again. */
+#define CLOUD_READY_TIMEOUT_S   10
+
+static bool s_report_done;
+static esp_timer_handle_t s_ready_timeout_timer;
+
+static void start_property_report(void)
+{
+    if (s_report_done) {
+        return;
+    }
+    s_report_done = true;
+    if (s_ready_timeout_timer) {
+        esp_timer_stop(s_ready_timeout_timer);   /* no-op if already fired */
+    }
+    /* Same report as before, only deferred: module props + arm the MCU full-property
+       poll. Uses the live client handle (the timeout path has no param to pass). */
+    void *client = iot_cloud_get_client();
+    iot_property_module_notify(client);
+    iot_spec_arm_notify_all(10);
+}
+
+static void ready_timeout_cb(void *arg)
+{
+    (void)arg;
+    if (!iot_cloud_is_connected()) {
+        return;   /* link dropped before ready; re-gated on next connect */
+    }
+    joyinside_log_warn(TAG, "cloud-ready not received in %ds, report anyway", CLOUD_READY_TIMEOUT_S);
+    start_property_report();
+}
+
+static void arm_ready_timeout(void)
+{
+    if (s_ready_timeout_timer == NULL) {
+        const esp_timer_create_args_t args = {
+            .callback = ready_timeout_cb,
+            .name = "cloud_ready_to",
+        };
+        if (esp_timer_create(&args, &s_ready_timeout_timer) != ESP_OK) {
+            joyinside_log_err(TAG, "create cloud-ready timeout timer failed, report now");
+            start_property_report();   /* degrade to old behavior rather than never report */
+            return;
+        }
+    }
+    esp_timer_stop(s_ready_timeout_timer);
+    esp_timer_start_once(s_ready_timeout_timer, (uint64_t)CLOUD_READY_TIMEOUT_S * 1000000ULL);
 }
 
 void iot_connect_cb(void *param, int is_connect)
@@ -284,17 +346,21 @@ void iot_connect_cb(void *param, int is_connect)
     iot_cloud_set_connected(is_connect != 0);
     if (is_connect) {
         joyinside_log_info(TAG, "xiot control cloud connected");
-        /* Report this device's module properties now (connected == 1 here, so
-           the send is valid), then arm the first full-property poll of the MCU
-           host. A PROP_NOTIFY from the host later backs the poll off to 3h. */
-        iot_property_module_notify(param);
-        iot_spec_arm_notify_all(10);
+        /* Defer the property report until cloud init completes (status-changed
+           ready) or the 5s fallback fires — sending before then can be dropped. */
+        s_report_done = false;
+        arm_ready_timeout();
         /* Fetch the access key (once) to derive the AI-cloud device token, the
-           JWT key the voiceCall session init requires (see ai_outbound). */
+           JWT key the voiceCall session init requires (see ai_outbound). Not a
+           property upload, so it stays here at connect time. */
         request_access_key(param);
         app_event_post(APP_EVT_IOT_CLOUD_CONNECTED);
     } else {
         joyinside_log_warn(TAG, "xiot control cloud disconnected (xcp_client will retry)");
+        if (s_ready_timeout_timer) {
+            esp_timer_stop(s_ready_timeout_timer);
+        }
+        s_report_done = false;
         app_event_post(APP_EVT_IOT_CLOUD_DISCONNECTED);
     }
 }

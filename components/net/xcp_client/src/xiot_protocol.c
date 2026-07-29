@@ -56,6 +56,7 @@ typedef struct {
 #define TYPE_UNBIND                         "ownership-disclaimed"
 #define TYPE_SESSION_CREATED                "session-created"
 #define TYPE_EXCEPTION                      "exception"
+#define TYPE_STATUS_CHANGED                 "status-changed"
 
 #define FIELD_IQ                            "iq"
 #define FIELD_MESSAGE                       "message"
@@ -602,6 +603,20 @@ static int message_parse(cJSON *message, _msg_internal_t *msg)
     CJSON_GET_FIELD_AND_CHECK_TYPE(message, topic, cJSON_IsString, return -1);
     CJSON_GET_FIELD_AND_CHECK_TYPE(message, type, cJSON_IsString, return -1);
     CJSON_GET_FIELD_AND_CHECK_TYPE(message, payload, cJSON_IsObject, return -1);
+
+    /* Cloud init-complete signal (urn:xiot:connection status-changed). Its payload is
+       {ready, timestamp} — none of the appId/ownerId/did that message_parse_payload
+       requires — so consume it here and return before the tail. Only ready==true is a
+       report trigger; anything else is consumed silently (type stays ERROR -> upper
+       layer's dispatch default, harmless). */
+    if (!strcmp(cJSON_GetStringValue(type), TYPE_STATUS_CHANGED)) {
+        cJSON *ready = cJSON_GetObjectItem(payload, "ready");
+        if (cJSON_IsTrue(ready)) {
+            msg->cloud_msg.type = XIOT_MSG_TYPE_MESSAGE_CLOUD_READY;
+            msg->cloud_msg.id = strdup(cJSON_GetStringValue(id));
+        }
+        return 0;
+    }
 
     if (!strcmp(cJSON_GetStringValue(topic), TOPIC_OWNERSHIP)) {
         joyinside_log_info(TAG, "want topic(%s), real(%s)", TOPIC_OWNERSHIP, cJSON_GetStringValue(topic));

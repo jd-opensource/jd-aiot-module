@@ -140,6 +140,7 @@ enum {
     XIOT_MSG_TYPE_IQ_QUERT_GET_TIMESTAMP,
     XIOT_MSG_TYPE_IQ_RESULT_GET_TIMESTAMP,
     XIOT_MSG_TYPE_IQ_ERROR,
+    XIOT_MSG_TYPE_MESSAGE_CLOUD_READY,   /* urn:xiot:connection status-changed, payload.ready==true */
 };
 
 typedef struct {
