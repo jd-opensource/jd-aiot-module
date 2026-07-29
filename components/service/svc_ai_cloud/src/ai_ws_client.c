@@ -235,12 +235,15 @@ esp_err_t ai_ws_client_send_text(const char *text, int len)
         int r = esp_websocket_client_send_text(s_client, text + sent, len - sent,
                                                pdMS_TO_TICKS(AI_WS_SEND_TIMEOUT_MS));
         if (r <= 0) {
+            /* r==0 : tick timeout (internal send queue full / blocked — common when
+               the down-link book stream is hogging the WS task); r<0 : socket error. */
+            joyinside_log_warn(TAG, "WS send_text ret=%d at %d/%d (conn=%d)", r, sent, len,
+                     ai_ws_client_is_connected());
             break;
         }
         sent += r;
     }
     if (sent != len) {
-        joyinside_log_warn(TAG, "WS send_text short write %d/%d, drop", sent, len);
         return ESP_FAIL;
     }
     return ESP_OK;

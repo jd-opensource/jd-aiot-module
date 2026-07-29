@@ -242,7 +242,11 @@ esp_err_t ai_outbound_book_ping(void)
     }
     char ts[32] = {0};
     joyinside_timestamp_ms_str(ts);
-    char json[128];
+    /* 32-char mid + 13-char epoch-ms ts + ~94 fixed skeleton ≈ 140 bytes; 128
+       truncated it (len >= sizeof → ESP_FAIL every call → keepalive never sent
+       → 15s silence timeout ended the session mid-book). 256 matches the legacy
+       heap buffer, with headroom. */
+    char json[256];
     int len = snprintf(json, sizeof(json),
         "{\"mid\":\"%s\",\"t\":\"%s\",\"contentType\":\"AUDIO_BOOK\","
             "\"content\":{\"eventType\":\"AUDIO_BOOK_PING\",\"eventData\":{}}}",

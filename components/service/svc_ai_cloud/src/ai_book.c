@@ -72,7 +72,11 @@ static const char *TAG = "ai_book";
 #define BOOK_PING_FAIL_MAX      3           /* consecutive keepalive send failures -> WS session dead, stop */
 
 #define BOOK_DL_LOG_MS          2000        /* download-health log interval (time-driven, not per-read) */
-#define BOOK_DL_READ_BUF        2048
+/* HTTPS read granularity. 2KB choked TLS throughput: per-read decrypt overhead
+   dominates and the small fetch shrank the TCP recv window so the CDN backed off
+   -> sustained ~10KB/s decay until underrun, full speed only right after each
+   reconnect. 8KB amortizes the decrypt and keeps the window open. */
+#define BOOK_DL_READ_BUF        8192
 
 typedef enum {
     BOOK_IDLE = 0,
@@ -148,6 +152,8 @@ static void book_send_stop(const char *id, const char *cid, bool finish)
     if (progress < 0) {
         progress = 0;
     }
+    joyinside_log_info(TAG, "send STOP: id=%s cid=%s progress=%ds finish=%d (wake=%d)",
+             id, cid, progress, finish, _b.stop_by_wake);
     ai_outbound_book_stop(id, cid, progress, finish);
     /* Arm a one-shot mic-open: the cloud usually opens a dialog right after a
        book stops, so once its reply plays out (0x020d) CIAS opens the mic
@@ -614,7 +620,8 @@ static void book_ping_task(void *arg)
         if (pr == ESP_OK) {
             _b.ping_fail = 0;
             ai_chat_timer_tick();   /* only refresh when the ping really went out (else a dead session is kept alive) */
-            joyinside_log_info(TAG, "ping: sent OK + tick (state=%d)", _b.state);
+            book_ping_rearm();      /* schedule the next 1s keepalive; don't fall through to the failure path */
+            continue;
         } else if (!ai_reconnect_is_pending() && !ai_ws_client_is_active() &&
                    ++_b.ping_fail >= BOOK_PING_FAIL_MAX) {
             /* Repeated WS write failures = session dead: stop the book and stop
