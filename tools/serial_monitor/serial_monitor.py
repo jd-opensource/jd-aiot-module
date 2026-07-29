@@ -30,9 +30,10 @@ import datetime
 import logging
 import logging.handlers
 import subprocess
+from collections import deque
 
 import tkinter as tk
-from tkinter import ttk, filedialog
+from tkinter import ttk, filedialog, messagebox
 
 import serial
 import serial.tools.list_ports
@@ -79,6 +80,12 @@ BTN_BG = "#3c3c3c"      # 按钮底
 BTN_ACTIVE = "#4a4a4a"  # 按钮悬停/按下
 ENTRY_BG = "#333333"    # 输入框/下拉框底
 SEL_BG = "#4a5a7a"      # 选中高亮
+
+# 主界面切换标签栏配色 (调试 / 产测 / 音频测试)
+TAB_BG = "#333333"        # 非激活标签底
+TAB_ACTIVE_BG = "#2f6fb0" # 激活标签底 (与工具按钮同蓝)
+TAB_FG = "#bdbdbd"        # 非激活标签字
+TAB_ACTIVE_FG = "#ffffff" # 激活标签字
 
 # 搜索高亮 (背景色, 叠加在等级前景色之上)
 SEARCH_BG = "#665c00"       # 所有匹配: 暗橄榄底
@@ -130,6 +137,32 @@ PT_MAX_SIZE = 2 * 1024 * 1024
 # "退出桥接"魔术字(8B): OTA 收尾后下发, ESP32 转发路径扫到即重启退出桥接, 两端退出同步(对齐
 # ESP32 cias_uart_codec.c BRIDGE_EXIT_MAGIC)。防 US673 升级后自重启的裸字节泄露成乱码。
 PT_EXIT_MAGIC = bytes([0x5E, 0x71, 0x3D, 0xB0, 0x0B, 0xE1, 0x17, 0x99])
+
+# ---- 产测 (Factory test) AT 命令 (aid); 回包 aid = 请求 aid | 0x8000 ----
+FT_RSP_BIT       = 0x8000
+FT_FACTORY_RESET = 0x0203   # 恢复出厂设置 (会触发重启, 无回包) — 独立按钮手动触发
+FT_ENTER         = 0x0F01   # 进入产测          -> rsp 1B status(0=OK)
+FT_WRITE_WIFI    = 0x0F02   # 下发 WiFi         -> rsp 1B status(0=OK, 仅表示参数合法+已发起连接)
+FT_READ_VERSION  = 0x0F03   # 查固件版本        -> rsp payload = ASCII 版本串
+FT_READ_WIFI     = 0x0F04   # 查 WiFi 连接状态  -> rsp 1B: 0=已连,1=断开,2=连接中,3=失败
+FT_AUDIO         = 0x0F06   # 音频测试          -> rsp 1B status; payload[0]: 0=停,1=播1K,2=静音,3=回环
+# WiFi 状态字 (at_factory.c factory_wifi_status_t)
+FT_WIFI_CONNECTED = 0
+FT_WIFI_FAILED    = 3
+# 音频测试 mode (仅用回环: 同时驱动 MIC+SPK; 1K 纯播放已不再走产测流程)
+FT_AUDIO_STOP = 0x00
+FT_AUDIO_LOOP = 0x03
+# 固件限值 (at_factory.c: FACTORY_SSID_MAX / FACTORY_PASSWORD_MAX)
+FT_SSID_MAX = 31
+FT_PWD_MAX  = 63
+# 产测支持的最低固件版本 (低于此版本缺 USB-JTAG 回传镜像等改动, 产测无法跑通)
+FT_MIN_VERSION     = (2, 1, 1)
+FT_MIN_VERSION_STR = "V2.1.1"
+# 时序
+FT_RESP_TIMEOUT  = 3.0      # 单条命令回包超时 (s)
+FT_WIFI_POLL_SEC = 1.0      # WiFi 状态轮询间隔 (s)
+FT_WIFI_TIMEOUT  = 30.0     # WiFi 连接总超时 (s)
+FT_MANUAL_TIMEOUT = 120.0   # 人工判定超时 (s)
 
 
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
@@ -242,7 +275,7 @@ class SerialMonitor(tk.Tk):
         self.last_activity = time.monotonic()
         self.idle_notified = False
 
-        self.records = []          # [(ts_str, level, text)] 内存(受 MEM_MAX_LINES 限)
+        self.records = deque(maxlen=MEM_MAX_LINES)  # (ts_str, level, text); maxlen 自动丢最旧, 免 O(n) 搬移
         self.pending = []          # 本帧待插入 [(level, text)], drain 末尾一次性刷新
         self.paused = False
         self.rx_count = 0
@@ -261,6 +294,16 @@ class SerialMonitor(tk.Tk):
         self._passthru_active = False         # 桥接激活: reader 改为裸 CIAS 帧解析(而非文本行)
         self._passthru_buf = bytearray()      # reader 线程的 CIAS 帧重组缓冲
         self._ota_resp_queue = queue.Queue()  # reader 解析出的 OTA 响应帧 (cmd,data) 投递给 worker
+
+        # ── 产测状态 ──
+        self._factory_running = False              # 产测进行中 (与编译/烧录/发送/OTA 互斥)
+        self._factory_cancel = threading.Event()   # worker 轮询该标志中止
+        self._factory_resp_queue = queue.Queue()   # reader 投递的 AT 回包 (aid, payload)
+        self._factory_manual_evt = threading.Event()  # 人工判定完成信号
+        self._factory_manual_result = None            # 人工判定结果 (True/False)
+        self.ft_ssid_var = tk.StringVar(value="")
+        self.ft_pwd_var = tk.StringVar(value="")
+        self._load_factory_cfg()
 
         # ── 渲染节流状态 (缩放/最小化更顺滑) ──
         self._visible = True          # 窗口是否可见 (最小化时置 False, 暂停渲染)
@@ -338,6 +381,67 @@ class SerialMonitor(tk.Tk):
         self.configure(bg=PANEL_BG)
         self._init_dark_style()
 
+        # 顶部主界面切换栏 (调试 / 产测 / 音频测试)
+        self._build_view_switcher()
+
+        # 全局状态栏 (三个界面共用, side=BOTTOM 始终在最底)
+        self.status = tk.StringVar(value="未连接")
+        tk.Label(self, textvariable=self.status, bg="#252525", fg="#bdbdbd",
+                 anchor=tk.W, padx=8, pady=3).pack(fill=tk.X, side=tk.BOTTOM)
+
+        # 主界面内容容器: 三页共处一区, 切换时 pack/forget (隐藏页不参与重绘, 省 CPU)
+        self.views = tk.Frame(self, bg=BG_COLOR)
+        self.views.pack(fill=tk.BOTH, expand=True)
+        self.page_debug = tk.Frame(self.views, bg=PANEL_BG)
+        self.page_factory = tk.Frame(self.views, bg=BG_COLOR)
+        self.page_audio = tk.Frame(self.views, bg=BG_COLOR)
+        self._pages = {"debug": self.page_debug, "factory": self.page_factory,
+                       "audio": self.page_audio}
+        self._build_debug_page(self.page_debug)
+        self._build_factory_page(self.page_factory)
+        self._build_placeholder(self.page_audio, "音频测试界面", "音频测试功能开发中……")
+        self._show_view("debug")
+
+    def _build_view_switcher(self):
+        """顶部主界面切换栏: 调试 / 产测 / 音频测试。点按切换下方内容区。"""
+        bar = tk.Frame(self, bg="#1a1a1a")
+        bar.pack(fill=tk.X, side=tk.TOP)
+        self._view_btns = {}
+        for key, label in (("debug", "调试"), ("factory", "产测"), ("audio", "音频测试")):
+            b = tk.Button(bar, text=label, command=lambda k=key: self._show_view(k),
+                          bg=TAB_BG, fg=TAB_FG, activebackground=TAB_ACTIVE_BG,
+                          activeforeground=TAB_ACTIVE_FG, relief=tk.FLAT, bd=0,
+                          highlightthickness=0, cursor="hand2",
+                          font=("", 11), padx=22, pady=6)
+            b.pack(side=tk.LEFT, padx=(0, 2))
+            self._view_btns[key] = b
+
+    def _show_view(self, key):
+        """切换主界面: 显示目标页, 其余 pack_forget (隐藏页不重绘)。"""
+        if key not in self._pages:
+            return
+        self._current_view = key
+        for k, p in self._pages.items():
+            if k == key:
+                p.pack(fill=tk.BOTH, expand=True)
+            else:
+                p.pack_forget()
+        for k, b in self._view_btns.items():
+            active = (k == key)
+            b.config(bg=TAB_ACTIVE_BG if active else TAB_BG,
+                     fg=TAB_ACTIVE_FG if active else TAB_FG,
+                     font=("", 11, "bold") if active else ("", 11))
+
+    def _build_placeholder(self, parent, title, subtitle):
+        """产测/音频页占位: 居中标题 + 副标题 (功能待实现, 先放几个字)。"""
+        box = tk.Frame(parent, bg=BG_COLOR)
+        box.place(relx=0.5, rely=0.5, anchor="center")
+        tk.Label(box, text=title, bg=BG_COLOR, fg=FG_COLOR,
+                 font=("", 20, "bold")).pack(pady=(0, 8))
+        tk.Label(box, text=subtitle, bg=BG_COLOR, fg="#888888",
+                 font=("", 12)).pack()
+
+    def _build_debug_page(self, parent):
         def mkbtn(parent, text, cmd, width=6):
             return tk.Button(parent, text=text, command=cmd, width=width,
                              bg=BTN_BG, fg=FG_COLOR, activebackground=BTN_ACTIVE,
@@ -347,7 +451,7 @@ class SerialMonitor(tk.Tk):
         def mklabel(parent, text):
             return tk.Label(parent, text=text, bg=PANEL_BG, fg=FG_COLOR)
 
-        top = tk.Frame(self, bg=PANEL_BG, padx=6, pady=6)
+        top = tk.Frame(parent, bg=PANEL_BG, padx=6, pady=6)
         top.pack(fill=tk.X)
 
         mklabel(top, "端口:").pack(side=tk.LEFT)
@@ -383,7 +487,7 @@ class SerialMonitor(tk.Tk):
         self.build_btn.pack(side=tk.RIGHT, padx=2)
 
         # 等级过滤复选框
-        lv_frame = tk.Frame(self, bg=PANEL_BG, padx=6, pady=2)
+        lv_frame = tk.Frame(parent, bg=PANEL_BG, padx=6, pady=2)
         lv_frame.pack(fill=tk.X)
         mklabel(lv_frame, "显示等级:").pack(side=tk.LEFT)
         for lv in LEVELS:
@@ -427,13 +531,8 @@ class SerialMonitor(tk.Tk):
         self.hl_legend = tk.Label(lv_frame, text="", bg=PANEL_BG, fg="#888888")
         self.hl_legend.pack(side=tk.LEFT, padx=(10, 0))
 
-        # 状态栏(先pack到底部, 保证始终在最下)
-        self.status = tk.StringVar(value="未连接")
-        tk.Label(self, textvariable=self.status, bg="#252525", fg="#bdbdbd",
-                 anchor=tk.W, padx=8, pady=3).pack(fill=tk.X, side=tk.BOTTOM)
-
         # 左右分栏: 左=log, 右=发送面板 (拖动中间分隔条调整占比)
-        paned = tk.PanedWindow(self, orient=tk.HORIZONTAL, bg=PANEL_BG,
+        paned = tk.PanedWindow(parent, orient=tk.HORIZONTAL, bg=PANEL_BG,
                                sashwidth=6, sashrelief=tk.RAISED, bd=0)
         paned.pack(fill=tk.BOTH, expand=True)
 
@@ -542,6 +641,8 @@ class SerialMonitor(tk.Tk):
 
     def _stop(self):
         self.active = False
+        if self._factory_running:
+            self._factory_cancel.set()   # 断开时主动中止产测, 否则要耗完各步超时才经 finally 退出
         self.stop_flag.set()
         if self.reader_thread:
             self.reader_thread.join(timeout=1.5)
@@ -766,6 +867,9 @@ class SerialMonitor(tk.Tk):
         if plen:
             msg += f" = {detail}"
         self.q.put(("MONMSG", msg))
+        # 产测运行时: 额外把结构化 (aid, payload) 投递给产测 worker 消费 (显示逻辑不变)
+        if self._factory_running:
+            self._factory_resp_queue.put((aid, bytes(payload)))
 
     # ---------------------------------------------------------------- 主线程消费
     def _drain_queue(self):
@@ -791,6 +895,8 @@ class SerialMonitor(tk.Tk):
                     self._on_tool_done()
                 elif kind == "LOTA":         # US673 烧录: worker 线程更新进度/状态/收尾
                     self._on_lota_ui(item[1])
+                elif kind == "FACTORY":      # 产测: worker 线程更新步骤/状态/日志/收尾
+                    self._on_factory_ui(item[1])
                 n += 1
         except queue.Empty:
             pass
@@ -816,9 +922,7 @@ class SerialMonitor(tk.Tk):
 
     def _on_line(self, ts, line):
         level = parse_level(line)
-        self.records.append((ts, level, line))
-        if len(self.records) > MEM_MAX_LINES:
-            del self.records[:len(self.records) - MEM_MAX_LINES]
+        self.records.append((ts, level, line))   # deque(maxlen) 自动丢最旧, 免 O(n) 列表搬移
         self.rx_count += 1
         self.last_activity = time.monotonic()
         self.idle_notified = False
@@ -874,8 +978,13 @@ class SerialMonitor(tk.Tk):
         # 记录新增区块起点, 便于只对新行做高亮叠加 (增量, 不扫全屏)
         self.text.mark_set("ins_start", "end-1c")
         self.text.mark_gravity("ins_start", "left")
+        # 批量插入: 拼成 [文本, tag, 文本, tag, ...] 一次性交给 Tk, 单次 Tcl 调用插完整帧待显行,
+        # 取代逐行 insert 的上百次 Python↔Tcl 跨界 (高频刷屏时这是主要卡顿源)。
+        args = []
         for level, line in self.pending:
-            self.text.insert(tk.END, line + "\n", level)
+            args.append(line + "\n")
+            args.append(level)
+        self.text.insert(tk.END, *args)
         self.pending.clear()
         # 限制文本框行数, 删掉最旧的, 避免长时间运行越滚越卡
         total = int(self.text.index("end-1c").split(".")[0])
@@ -895,8 +1004,12 @@ class SerialMonitor(tk.Tk):
         self.text.delete("1.0", tk.END)
         shown = [(lv, ln) for ts, lv, ln in self.records if self._pass_filter(lv, ln)]
         shown = shown[-MAX_VIEW_LINES:]
+        args = []
         for level, line in shown:
-            self.text.insert(tk.END, line + "\n", level)
+            args.append(line + "\n")
+            args.append(level)
+        if args:
+            self.text.insert(tk.END, *args)   # 批量单次插入, 整屏重建从上千次 insert 降到 1 次
         self.text.configure(state=tk.DISABLED)
         self._reapply_overlays_full()
         if self.autoscroll_var.get():
@@ -1092,6 +1205,9 @@ class SerialMonitor(tk.Tk):
         if self._lota_running:
             self._emit_monitor("!! US673 串口烧录进行中, 请稍候")
             return
+        if self._factory_running:
+            self._emit_monitor("!! 产测进行中, 请稍候")
+            return
         need_port = kind in ("flash", "buildflash")
         port = self.port_cb.get().strip() or (detect_esp32_port() or "")
         if need_port and not port:
@@ -1232,6 +1348,9 @@ class SerialMonitor(tk.Tk):
     def _tx(self, data_str, is_hex, append_crlf=False):
         if self._lota_running:
             self._log_tx("!! US673 串口烧录进行中, 暂停其它发送")
+            return False
+        if self._factory_running:
+            self._log_tx("!! 产测进行中, 暂停其它发送")
             return False
         if not (self.ser and self.connected):
             self._log_tx("!! 未连接, 无法发送")
@@ -1491,6 +1610,9 @@ class SerialMonitor(tk.Tk):
             return
         if self._tool_running:
             self._emit_monitor("!! 有编译/烧录任务在运行, 请稍候")
+            return
+        if self._factory_running:
+            self._emit_monitor("!! 产测进行中, 请稍候")
             return
         if not (self.ser and self.connected):
             self._emit_monitor("!! 未连接, 无法升级 US673")
@@ -1816,6 +1938,425 @@ class SerialMonitor(tk.Tk):
             self._emit_monitor(f"从 ini 导入 {n_new} 条命令 (记得点'保存')")
         except Exception as e:
             self._emit_monitor(f"!! 导入 ini 失败: {e}")
+
+    # ================================================================ 产测
+    # ---- 配置持久化 (factory_config.json, 独立于 commands.json) ----
+    def _factory_cfg_file(self):
+        return os.path.join(app_dir(), "factory_config.json")
+
+    def _load_factory_cfg(self):
+        try:
+            with open(self._factory_cfg_file(), encoding="utf-8") as f:
+                cfg = json.load(f)
+            self.ft_ssid_var.set(str(cfg.get("wifi_ssid", "")))
+            self.ft_pwd_var.set(str(cfg.get("wifi_password", "")))
+        except Exception:
+            pass   # 首次运行无配置文件, 忽略
+
+    def _save_factory_cfg(self):
+        try:
+            with open(self._factory_cfg_file(), "w", encoding="utf-8") as f:
+                json.dump({"wifi_ssid": self.ft_ssid_var.get().strip(),
+                           "wifi_password": self.ft_pwd_var.get()},
+                          f, ensure_ascii=False, indent=2)
+        except Exception as e:
+            self._emit_monitor(f"!! 保存产测配置失败: {e}")
+
+    # ---- UI ----
+    def _build_factory_page(self, parent):
+        parent.configure(bg=BG_COLOR)
+        CARD_BORDER = "#3a3a3a"
+        MUTED = "#9a9a9a"
+        parent.grid_rowconfigure(1, weight=1)
+        parent.grid_columnconfigure(0, weight=0, minsize=360)
+        parent.grid_columnconfigure(1, weight=1)
+
+        def card(par):
+            return tk.Frame(par, bg=PANEL_BG, highlightthickness=1,
+                            highlightbackground=CARD_BORDER, highlightcolor=CARD_BORDER)
+
+        # ── 顶部卡片: 标题 + WiFi 配置 + 启动 + 总判定徽章 ──
+        header = card(parent)
+        header.grid(row=0, column=0, columnspan=2, sticky="ew", padx=12, pady=(12, 6))
+        header.grid_columnconfigure(3, weight=1)   # 中间留白, 把判定徽章推到最右
+
+        tk.Label(header, text="产测", bg=PANEL_BG, fg=FG_COLOR, font=("", 15, "bold")
+                 ).grid(row=0, column=0, rowspan=2, sticky="w", padx=(16, 22), pady=14)
+
+        wifi = tk.Frame(header, bg=PANEL_BG)
+        wifi.grid(row=0, column=1, rowspan=2, sticky="w", pady=12)
+        tk.Label(wifi, text="WiFi名", bg=PANEL_BG, fg=MUTED, font=("", 10)
+                 ).grid(row=0, column=0, sticky="e", padx=(0, 8), pady=3)
+        tk.Entry(wifi, textvariable=self.ft_ssid_var, width=22, bg=ENTRY_BG, fg=FG_COLOR,
+                 insertbackground=FG_COLOR, relief=tk.FLAT, highlightthickness=1,
+                 highlightbackground="#555", highlightcolor=SEND_BG, font=("", 11)
+                 ).grid(row=0, column=1, sticky="w", ipady=3)
+        tk.Label(wifi, text="密码", bg=PANEL_BG, fg=MUTED, font=("", 10)
+                 ).grid(row=1, column=0, sticky="e", padx=(0, 8), pady=3)
+        tk.Entry(wifi, textvariable=self.ft_pwd_var, width=22, bg=ENTRY_BG, fg=FG_COLOR,
+                 insertbackground=FG_COLOR, relief=tk.FLAT, highlightthickness=1,
+                 highlightbackground="#555", highlightcolor=SEND_BG, font=("", 11)
+                 ).grid(row=1, column=1, sticky="w", ipady=3)
+
+        self._ft_start_btn = tk.Button(header, text="启动产测", command=self._factory_start,
+                                       bg=SEND_BG, fg="white", activebackground=SEND_ACTIVE,
+                                       activeforeground="white", relief=tk.FLAT, bd=0,
+                                       highlightthickness=0, cursor="hand2",
+                                       font=("", 13, "bold"), width=10)
+        self._ft_start_btn.grid(row=0, column=2, rowspan=2, padx=24, ipady=10)
+
+        badge = tk.Frame(header, bg=BG_COLOR, highlightthickness=2, highlightbackground="#555")
+        badge.grid(row=0, column=4, rowspan=2, sticky="e", padx=(0, 16), pady=12)
+        self._ft_verdict = tk.Label(badge, text="未测试", bg=BG_COLOR, fg=MUTED,
+                                    font=("", 22, "bold"), width=8, pady=10)
+        self._ft_verdict.pack(padx=4)
+
+        # ── 左列卡片: 步骤 + 人工判定 ──
+        left = card(parent)
+        left.grid(row=1, column=0, sticky="nsew", padx=(12, 6), pady=6)
+        tk.Label(left, text="产测步骤", bg=PANEL_BG, fg=FG_COLOR, font=("", 12, "bold")
+                 ).pack(anchor="w", padx=16, pady=(14, 8))
+
+        steps = tk.Frame(left, bg=PANEL_BG)
+        steps.pack(fill=tk.X, padx=16)
+        steps.grid_columnconfigure(2, weight=1)
+        self._ft_step_lbls = {}
+        self._ft_step_dots = {}
+        step_defs = [("version", "① 固件版本"), ("enter", "② 进入产测"),
+                     ("wifi_send", "③ 下发 WiFi"), ("wifi_conn", "④ WiFi 连接"),
+                     ("loop", "⑤ 回环 (MIC+SPK)")]
+        for i, (key, name) in enumerate(step_defs):
+            dot = tk.Label(steps, text="●", bg=PANEL_BG, fg="#666666", font=("", 11))
+            dot.grid(row=i, column=0, sticky="w", pady=5)
+            tk.Label(steps, text=name, bg=PANEL_BG, fg=FG_COLOR, anchor="w", font=("", 11)
+                     ).grid(row=i, column=1, sticky="w", padx=(8, 16))
+            lbl = tk.Label(steps, text="—", bg=PANEL_BG, fg=MUTED, anchor="w", font=("", 11))
+            lbl.grid(row=i, column=2, sticky="w")
+            self._ft_step_lbls[key] = lbl
+            self._ft_step_dots[key] = dot
+
+        tk.Frame(left, bg=CARD_BORDER, height=1).pack(fill=tk.X, padx=16, pady=(14, 10))
+
+        tk.Label(left, text="人工判定", bg=PANEL_BG, fg=FG_COLOR, font=("", 12, "bold")
+                 ).pack(anchor="w", padx=16)
+        self._ft_manual_hint = tk.Label(left, text="(回环步骤时启用)", bg=PANEL_BG,
+                                        fg=MUTED, font=("", 10), wraplength=320, justify="left")
+        self._ft_manual_hint.pack(anchor="w", padx=16, pady=(4, 10))
+        mbtns = tk.Frame(left, bg=PANEL_BG)
+        mbtns.pack(anchor="w", padx=16, pady=(0, 16))
+        self._ft_ok_btn = tk.Button(mbtns, text="✓ 正常", command=lambda: self._factory_manual(True),
+                                    width=11, bg=SEND_BG, fg="white", relief=tk.FLAT, bd=0,
+                                    activebackground=SEND_ACTIVE, activeforeground="white",
+                                    cursor="hand2", font=("", 11, "bold"), state=tk.DISABLED)
+        self._ft_ok_btn.pack(side=tk.LEFT, padx=(0, 10), ipady=6)
+        self._ft_ng_btn = tk.Button(mbtns, text="✗ 异常", command=lambda: self._factory_manual(False),
+                                    width=11, bg="#b03030", fg="white", relief=tk.FLAT, bd=0,
+                                    activebackground="#c94040", activeforeground="white",
+                                    cursor="hand2", font=("", 11, "bold"), state=tk.DISABLED)
+        self._ft_ng_btn.pack(side=tk.LEFT, ipady=6)
+
+        # ── 维护: 独立的恢复出厂设置 (随时手动触发, 发完即走不等重启) ──
+        tk.Frame(left, bg=CARD_BORDER, height=1).pack(fill=tk.X, padx=16, pady=(4, 10))
+        tk.Label(left, text="维护", bg=PANEL_BG, fg=FG_COLOR, font=("", 12, "bold")
+                 ).pack(anchor="w", padx=16)
+        self._ft_reset_btn = tk.Button(left, text="恢复出厂设置", command=self._factory_reset_now,
+                                       bg="#8a5a1a", fg="white", relief=tk.FLAT, bd=0,
+                                       activebackground="#a66d22", activeforeground="white",
+                                       cursor="hand2", font=("", 11, "bold"))
+        self._ft_reset_btn.pack(anchor="w", padx=16, pady=(6, 16), ipady=6, ipadx=18)
+
+        # ── 右列卡片: 进度日志 ──
+        right = card(parent)
+        right.grid(row=1, column=1, sticky="nsew", padx=(6, 12), pady=6)
+        tk.Label(right, text="产测进度", bg=PANEL_BG, fg=FG_COLOR, font=("", 12, "bold")
+                 ).pack(anchor="w", padx=16, pady=(14, 8))
+        logwrap = tk.Frame(right, bg=PANEL_BG)
+        logwrap.pack(fill=tk.BOTH, expand=True, padx=16, pady=(0, 16))
+        self._ft_log = tk.Text(logwrap, bg="#161616", fg=FG_COLOR, relief=tk.FLAT,
+                               font=("Consolas", 10), state=tk.DISABLED, wrap=tk.WORD,
+                               highlightthickness=1, highlightbackground=CARD_BORDER,
+                               padx=8, pady=6)
+        self._ft_log.pack(fill=tk.BOTH, expand=True)
+
+    def _factory_manual(self, result):
+        """SPK/MIC 人工判定按钮回调 (主线程): 唤醒等待中的 worker。"""
+        self._factory_manual_result = result
+        self._factory_manual_evt.set()
+
+    # ---- 主线程: 消费 worker 投递的 UI 更新 ----
+    def _on_factory_ui(self, item):
+        kind = item[0]
+        if kind == "step":
+            _, key, state, text = item
+            color = {"run": "#ffc06e", "ok": "#8ae68a",
+                     "ng": "#ff8585", "idle": "#888888"}.get(state, "#888888")
+            lbl = self._ft_step_lbls.get(key)
+            if lbl:
+                lbl.config(text=text, fg=color)
+            dot = self._ft_step_dots.get(key)
+            if dot:
+                dot.config(fg=color)
+        elif kind == "verdict":
+            m = {"testing": ("测试中…", "#ffc06e"), "PASS": ("PASS", "#8ae68a"),
+                 "FAIL": ("FAIL", "#ff8585"), "idle": ("未测试", "#888888")}
+            t, c = m.get(item[1], ("?", "#888888"))
+            self._ft_verdict.config(text=t, fg=c)
+        elif kind == "log":
+            ts = datetime.datetime.now().strftime("%H:%M:%S")
+            self._ft_log.configure(state=tk.NORMAL)
+            self._ft_log.insert(tk.END, f"[{ts}] {item[1]}\n")
+            self._ft_log.see(tk.END)
+            self._ft_log.configure(state=tk.DISABLED)
+        elif kind == "manual":
+            self._ft_manual_hint.config(text=item[1])
+            self._ft_ok_btn.config(state=tk.NORMAL)
+            self._ft_ng_btn.config(state=tk.NORMAL)
+        elif kind == "manual_done":
+            self._ft_manual_hint.config(text="")
+            self._ft_ok_btn.config(state=tk.DISABLED)
+            self._ft_ng_btn.config(state=tk.DISABLED)
+        elif kind == "finish":
+            self._factory_running = False
+            self._ft_start_btn.config(text="启动产测", state=tk.NORMAL,
+                                      bg=SEND_BG, activebackground=SEND_ACTIVE)
+
+    def _factory_ui(self, item):
+        """worker 线程 -> 主线程: 所有 UI 更新经队列, worker 不碰 tk 控件。"""
+        self.q.put(("FACTORY", item))
+
+    # ---- 启动 / 停止 (主线程) ----
+    def _factory_start(self):
+        if self._factory_running:      # 运行中再点 = 请求停止
+            self._factory_cancel.set()
+            self._emit_monitor("=== 请求停止产测 ===")
+            return
+        ssid = self.ft_ssid_var.get().strip()
+        pwd = self.ft_pwd_var.get()
+        if not ssid or not pwd:
+            messagebox.showerror("产测", "请先填写 WiFi 名和密码")
+            return
+        if len(ssid.encode("utf-8")) > FT_SSID_MAX:
+            messagebox.showerror("产测", f"WiFi 名超长 (UTF-8 最多 {FT_SSID_MAX} 字节)")
+            return
+        if len(pwd.encode("utf-8")) > FT_PWD_MAX:
+            messagebox.showerror("产测", f"WiFi 密码超长 (最多 {FT_PWD_MAX} 字节)")
+            return
+        if self._tool_running or self._lota_running:
+            messagebox.showwarning("产测", "有编译/烧录/US673 升级任务在运行, 请稍候")
+            return
+        if not (self.ser and self.connected):
+            messagebox.showwarning("产测", "串口未连接, 请先在调试界面连接设备")
+            return
+        if self.loop_flag.is_set():        # 停掉循环发送, 独占串口
+            self.loop_flag.clear()
+            self.loop_btn.config(text="循环发送")
+        self._save_factory_cfg()
+        # 重置 UI (主线程内直接操作)
+        for lbl in self._ft_step_lbls.values():
+            lbl.config(text="—", fg="#888888")
+        for dot in self._ft_step_dots.values():
+            dot.config(fg="#666666")
+        self._ft_verdict.config(text="测试中…", fg="#ffc06e")
+        self._ft_log.configure(state=tk.NORMAL)
+        self._ft_log.delete("1.0", tk.END)
+        self._ft_log.configure(state=tk.DISABLED)
+        self._ft_ok_btn.config(state=tk.DISABLED)
+        self._ft_ng_btn.config(state=tk.DISABLED)
+        self._ft_manual_hint.config(text="")
+        self._factory_running = True
+        self._factory_cancel.clear()
+        self._ft_start_btn.config(text="停止产测", bg=LOOP_BG, activebackground=LOOP_ACTIVE)
+        threading.Thread(target=self._factory_worker, args=(ssid, pwd), daemon=True).start()
+
+    # ---- worker 辅助 ----
+    @staticmethod
+    def _factory_wifi_payload(ssid, pwd):
+        """0F02 payload: [ssid_len][ssid utf-8][pwd_len][pwd utf-8]。"""
+        s = ssid.encode("utf-8")
+        p = pwd.encode("utf-8")
+        return bytes([len(s)]) + s + bytes([len(p)]) + p
+
+    @staticmethod
+    def _parse_version(s):
+        """'2.1.1' / 'V2.1.1-dirty' -> (2,1,1); 解析不出三段版本号返回 None。"""
+        if not s:
+            return None
+        m = re.search(r"(\d+)\.(\d+)\.(\d+)", s)
+        return tuple(int(g) for g in m.groups()) if m else None
+
+    def _factory_send_at(self, aid, payload=b""):
+        try:
+            self.ser.write(self._lota_frame(aid, payload))
+            return True
+        except Exception as e:
+            self._factory_ui(("log", f"!! 发送失败: {e}"))
+            return False
+
+    def _factory_wait_resp(self, expect_aid, timeout):
+        """从回包队列等匹配 expect_aid 的帧, 返回 payload(bytes); 超时/取消返回 None。"""
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            if self._factory_cancel.is_set():
+                return None
+            try:
+                aid, payload = self._factory_resp_queue.get(timeout=0.1)
+            except queue.Empty:
+                continue
+            if aid == expect_aid:
+                return payload
+            # 非期望回包(其它命令/乱序): 忽略, 继续等
+        return None
+
+    def _factory_query(self, req_aid, timeout, payload=b""):
+        """drain 陈旧回帧 -> 发命令 -> 等对应 rsp。发送失败或超时返回 None。
+        每次查询前清空队列, 避免同 aid 命令(如音频 0F06 播/停)串用上一条的回帧。"""
+        while not self._factory_resp_queue.empty():
+            try:
+                self._factory_resp_queue.get_nowait()
+            except queue.Empty:
+                break
+        if not self._factory_send_at(req_aid, payload):
+            return None
+        return self._factory_wait_resp(req_aid | FT_RSP_BIT, timeout)
+
+    def _factory_wait_manual(self, hint, timeout=FT_MANUAL_TIMEOUT):
+        """启用人工判定按钮并阻塞等待; 返回 True/False, 超时或取消返回 None。"""
+        self._factory_manual_evt.clear()
+        self._factory_manual_result = None
+        self._factory_ui(("manual", hint))
+        end = time.monotonic() + timeout
+        result = None
+        while time.monotonic() < end:
+            if self._factory_cancel.is_set():
+                break
+            if self._factory_manual_evt.wait(0.1):
+                result = self._factory_manual_result
+                break
+        self._factory_ui(("manual_done",))
+        return result
+
+    def _factory_sleep(self, sec):
+        """可被取消打断的 sleep。"""
+        end = time.monotonic() + sec
+        while time.monotonic() < end:
+            if self._factory_cancel.is_set():
+                return
+            time.sleep(0.05)
+
+    def _factory_reset_now(self):
+        """独立按钮 (主线程): 手动发一次恢复出厂 (0x0203)。无回包、触发重启,
+        发完即走——不等重启回连 (等重启太慢)。设备会自行重启, reader 线程按需重连。"""
+        if not (self.ser and self.connected):
+            messagebox.showwarning("恢复出厂", "串口未连接, 请先在调试界面连接设备")
+            return
+        if self._factory_running:
+            messagebox.showwarning("恢复出厂", "产测进行中, 请先停止产测再操作")
+            return
+        if not messagebox.askyesno("恢复出厂设置",
+                                   "将向设备下发恢复出厂 (0x0203), 设备会立即重启并清除配置。\n确认执行?"):
+            return
+        try:
+            self.ser.write(self._lota_frame(FT_FACTORY_RESET))
+            self._emit_monitor("=== 已下发恢复出厂设置 (0203), 设备将重启 ===")
+        except Exception as e:
+            messagebox.showerror("恢复出厂", f"发送失败: {e}")
+
+    def _factory_finish(self, results):
+        passed = results["wifi"] and results["loop"]
+        self._factory_ui(("verdict", "PASS" if passed else "FAIL"))
+        self._factory_ui(("log", f"=== 产测结束: {'PASS' if passed else 'FAIL'}"
+                                 f"  (wifi={results['wifi']} loop={results['loop']}) ==="))
+        self._factory_ui(("finish", passed))
+
+    # ---- 产测流程状态机 (worker 线程) ----
+    def _factory_worker(self, ssid, pwd):
+        F = self._factory_ui
+        results = {"wifi": False, "loop": False}
+        try:
+            # ① 读固件版本 + 版本门槛 (低于 FT_MIN_VERSION 不支持, 直接终止)
+            F(("step", "version", "run", "查询中…"))
+            F(("log", "→ 0F03 读固件版本"))
+            r = self._factory_query(FT_READ_VERSION, FT_RESP_TIMEOUT)
+            ver = r.decode("utf-8", "replace").strip() if r is not None else ""
+            v = self._parse_version(ver)
+            if v is None:
+                F(("step", "version", "ng", "无响应/无法解析"))
+                F(("log", f"✗ 未读到有效版本 (需 ≥{FT_MIN_VERSION_STR}), 终止"))
+                return
+            if v < FT_MIN_VERSION:
+                F(("step", "version", "ng", f"{ver} 不支持"))
+                F(("log", f"✗ 固件 {ver} 低于 {FT_MIN_VERSION_STR}, 不支持, 终止"))
+                return
+            F(("step", "version", "ok", ver))
+            F(("log", f"固件版本: {ver}  (≥{FT_MIN_VERSION_STR} OK)"))
+            if self._factory_cancel.is_set():
+                return
+
+            # ② 进入产测
+            F(("step", "enter", "run", "发送中…"))
+            F(("log", "→ 0F01 进入产测"))
+            r = self._factory_query(FT_ENTER, FT_RESP_TIMEOUT)
+            if r is None or len(r) < 1 or r[0] != 0:
+                F(("step", "enter", "ng", "无响应/失败"))
+                F(("log", "✗ 进入产测失败, 终止"))
+                return
+            F(("step", "enter", "ok", "OK"))
+            if self._factory_cancel.is_set():
+                return
+
+            # ③ 下发 WiFi
+            F(("step", "wifi_send", "run", "发送中…"))
+            F(("log", f"→ 0F02 下发 WiFi  ssid={ssid}"))
+            r = self._factory_query(FT_WRITE_WIFI, FT_RESP_TIMEOUT,
+                                    self._factory_wifi_payload(ssid, pwd))
+            if r is None or len(r) < 1 or r[0] != 0:
+                F(("step", "wifi_send", "ng", "参数错/无响应"))
+                F(("log", "✗ 下发 WiFi 失败, 终止"))
+                return
+            F(("step", "wifi_send", "ok", "OK"))
+
+            # ④ 轮询 WiFi 连接状态 (由设备验证密码是否正确)
+            F(("step", "wifi_conn", "run", "连接中…"))
+            F(("log", f"→ 0F04 轮询 WiFi 状态 (最长 {int(FT_WIFI_TIMEOUT)}s)"))
+            end = time.monotonic() + FT_WIFI_TIMEOUT
+            connected = False
+            while time.monotonic() < end and not self._factory_cancel.is_set():
+                r = self._factory_query(FT_READ_WIFI, FT_RESP_TIMEOUT)
+                st = r[0] if (r and len(r) >= 1) else None
+                if st == FT_WIFI_CONNECTED:
+                    connected = True
+                    break
+                if st == FT_WIFI_FAILED:
+                    F(("log", "✗ WiFi 连接失败 (密码或 SSID 错误?)"))
+                    break
+                self._factory_sleep(FT_WIFI_POLL_SEC)   # 2=连接中 / 1=断开 / None: 继续轮询
+            results["wifi"] = connected
+            F(("step", "wifi_conn", "ok" if connected else "ng",
+               "已连接" if connected else "失败/超时"))
+            F(("log", "✓ WiFi 已连接" if connected else "✗ WiFi 未连接"))
+            if self._factory_cancel.is_set():
+                return
+
+            # ⑤ 回环 (MIC+SPK): 直接进回环 (不再先播 1K), 人工确认
+            if not self._factory_cancel.is_set():
+                F(("step", "loop", "run", "回环, 请对 MIC 说话"))
+                F(("log", "→ 0F06 回环, 对 MIC 说话, 听扬声器是否有回放"))
+                self._factory_query(FT_AUDIO, FT_RESP_TIMEOUT, bytes([FT_AUDIO_LOOP]))
+                ok = self._factory_wait_manual("对 MIC 说话是否有回放? 点 正常 / 异常")
+                self._factory_send_at(FT_AUDIO, bytes([FT_AUDIO_STOP]))   # 停回环
+                results["loop"] = bool(ok)
+                F(("step", "loop", "ok" if ok else "ng", "正常" if ok else "异常/未确认"))
+                F(("log", "✓ 回环正常" if ok else "✗ 回环异常/未确认"))
+        except Exception as e:
+            F(("log", f"!! 产测异常: {e}"))
+        finally:
+            # 兜底停播 (中途取消时设备可能仍在播)
+            try:
+                if self.ser and self.connected:
+                    self.ser.write(self._lota_frame(FT_AUDIO, bytes([FT_AUDIO_STOP])))
+            except Exception:
+                pass
+            self._factory_finish(results)
 
 
 if __name__ == "__main__":

@@ -2,6 +2,9 @@ logs/
 __pycache__/
 *.txt
 
+# 运行时保存的产测 WiFi 配置 (不进仓库)
+factory_config.json
+
 # PyInstaller 打包产物 (build_exe.bat)
 dist/
 build_pyi/
