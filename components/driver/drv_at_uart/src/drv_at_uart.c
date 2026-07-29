@@ -634,6 +634,11 @@ bool drv_at_uart_raw_send(uint16_t action_id, const uint8_t *payload, uint16_t l
     return at_send_frame(&cmd);
 }
 
+void drv_at_uart_flush_tx(void)
+{
+    uart_wait_tx_done(AT_UART_NUM, portMAX_DELAY);
+}
+
 void drv_at_uart_set_xmodem_done_cb(at_uart_xmodem_done_cb_t cb, void *ctx)
 {
     s_g.xmodem_done_cb = cb;

@@ -7,6 +7,7 @@ idf_component_register(
         app_core
         joyinside_log
         esp_system
+        esp_driver_gpio
         svc_dev_info
         drv_us673
         drv_at_uart

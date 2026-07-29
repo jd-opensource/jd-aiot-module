@@ -116,6 +116,17 @@ bool drv_at_uart_send(uint16_t action_id, uint16_t rsp_action_id, const uint8_t 
 bool drv_at_uart_raw_send(uint16_t action_id, const uint8_t *payload, uint16_t len);
 
 /**
+ * @brief  Block until all queued TX bytes have physically left the AT UART
+ *
+ * @note   drv_at_uart_raw_send() only copies the frame into the driver's TX ring
+ *         and returns; the bytes are still shifting out on the wire. Call this
+ *         when the caller must guarantee a just-sent frame is fully transmitted
+ *         before something halts the UART clock — e.g. before esp_deep_sleep_start()
+ *         so the SLEEP response isn't truncated mid-frame. Blocks the calling task.
+ */
+void drv_at_uart_flush_tx(void);
+
+/**
  * @brief  XMODEM transfer completion callback
  *
  * @note   Invoked once on the RX task when a transfer that entered via

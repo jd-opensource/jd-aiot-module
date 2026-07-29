@@ -312,7 +312,10 @@ static void handle_sleep(const uint8_t *payload, uint16_t len)
     (void)len;
     uint8_t status = AT_STATUS_OK;
     drv_at_uart_raw_send(AT_CMD_SLEEP_RSP, &status, 1);
-    joyinside_log_warn(TAG, "Sleep requested: low-power path not yet implemented (no-op)");
+    /* Deep sleep is a system power transition (like reboot/factory_reset): ack
+       here, then hand off to app_system so the actual power-off + esp_deep_sleep
+       runs off the AT dispatch task and after the RSP has drained the wire. */
+    app_event_post(APP_EVT_SLEEP);
 }
 
 static void handle_volume_get(const uint8_t *payload, uint16_t len)

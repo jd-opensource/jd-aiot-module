@@ -12,8 +12,16 @@
 
 #include "joyinside_log.h"
 #include "esp_system.h"
+#include "esp_sleep.h"
+#include "driver/rtc_io.h"
 
 #define FACTORY_RESET_PROMPT_MS  1500   /* Hold for reset.mp3 to reach US673 before we cut power on restart */
+
+/* Deep-sleep wake source: a tap that pulls IO2 to GND wakes the chip via EXT1.
+   Wake from deep sleep is a full reset (the boot path re-powers US673 in
+   drv_us673_init). IO2 idles high on an internal RTC pull-up, so ANY_LOW fires
+   only on the tap, not the instant we sleep. */
+#define SLEEP_WAKE_GPIO  GPIO_NUM_2
 
 /* NTP time gate: cloud connect must wait for a synchronised wall clock so the
    AI-cloud auth signature's accessTimestamp isn't 1970 (NTP is async — sntp_init
@@ -279,6 +287,31 @@ static void on_factory_reset(const app_event_t *evt, void *ctx)
     esp_restart();
 }
 
+static void on_sleep(const app_event_t *evt, void *ctx)
+{
+    (void)evt;
+    (void)ctx;
+    joyinside_log_warn(TAG, "Sleep: entering deep sleep, wake by IO%d tap", SLEEP_WAKE_GPIO);
+    /* The SLEEP response was just posted from the AT dispatch task; make sure it
+       has fully left the wire before we stop the UART clock, or the module sees a
+       truncated frame. */
+    drv_at_uart_flush_tx();
+    /* Cut US673 power. drv_us673_power_off() latches its enable pin through deep
+       sleep (gpio_hold_en + gpio_deep_sleep_hold_en), so it stays off while we
+       sleep and is re-powered by drv_us673_init on the wake reset. */
+    drv_us673_power_off();
+    /* Arm the wake source: a tap pulling IO2 low fires EXT1. Idle the pin high on
+       the RTC pull-up so we don't wake ourselves the moment we sleep. The pull-up
+       lives in the RTC_PERIPH power domain, which deep sleep would otherwise cut
+       (leaving IO2 floating -> spurious/no wake); pin it on. Drop the pd_config if
+       the board carries an external pull-up on IO2. */
+    esp_sleep_enable_ext1_wakeup_io(1ULL << SLEEP_WAKE_GPIO, ESP_EXT1_WAKEUP_ANY_LOW);
+    rtc_gpio_pullup_en(SLEEP_WAKE_GPIO);
+    rtc_gpio_pulldown_dis(SLEEP_WAKE_GPIO);
+    esp_sleep_pd_config(ESP_PD_DOMAIN_RTC_PERIPH, ESP_PD_OPTION_ON);
+    esp_deep_sleep_start();  /* does not return */
+}
+
 static esp_err_t app_system_init(void *ctx)
 {
     app_event_subscribe(APP_EVT_INFO_CHECK, on_info_check, ctx);
@@ -293,6 +326,7 @@ static esp_err_t app_system_init(void *ctx)
     app_event_subscribe(APP_EVT_WAKEUP, on_wakeup, ctx);
     app_event_subscribe(APP_EVT_REBOOT, on_reboot, ctx);
     app_event_subscribe(APP_EVT_FACTORY_RESET, on_factory_reset, ctx);
+    app_event_subscribe(APP_EVT_SLEEP, on_sleep, ctx);
 
     app_system_ctx_t *c = (app_system_ctx_t *)ctx;
     const esp_timer_create_args_t args = {

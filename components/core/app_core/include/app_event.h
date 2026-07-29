@@ -56,6 +56,7 @@ typedef enum {
     APP_EVT_SYS_STATE_CHANGED,    /*!< app_system state changed; read app_system_get_state() */
     APP_EVT_REBOOT,               /*!< Reboot the device */
     APP_EVT_FACTORY_RESET,        /*!< Clear config and reboot */
+    APP_EVT_SLEEP,                /*!< Enter deep sleep; wake via IO2 (EXT1) = reset */
 
     APP_EVT_MAX,                  /*!< Sentinel; not a valid topic */
 } app_event_id_t;

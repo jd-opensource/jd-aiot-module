@@ -83,6 +83,14 @@
 #define BYLE_CODEC_CIAS_GET_VERSION         0x0516
 #define BYLE_CODEC_CIAS_AUDIO_SYS_READY     0x0601
 
+/* US673 firmware-OTA data path: one frame per 1KB packet (~1360 each way for a
+   full image). The OTA state machine (iot_us673_ota) already prints a 10%-step
+   progress line, so suppress these two high-frequency frames from cias_log_frame
+   to keep the console readable. Low-frequency OTA frames (START/FINISH/SUCCESS/
+   FAIL) are NOT suppressed. */
+#define BYLE_CODEC_OTA_DATA                 0x0502   /* TX: firmware data packet */
+#define BYLE_CODEC_OTA_DATA_OK              0x0514   /* RX: per-packet ack */
+
 #pragma pack(1)
 typedef struct {
     uint32_t magic;
@@ -372,7 +380,7 @@ static void cias_tx_task(void *arg)
         }
         uart_write_bytes(CIAS_UART_NUM, pkt.frame, pkt.total_len);
         cias_head_t *h = (cias_head_t *)pkt.frame;
-        if (h->type != BYLE_CODEC_PLAY_DATA_RECV) {
+        if (h->type != BYLE_CODEC_PLAY_DATA_RECV && h->type != BYLE_CODEC_OTA_DATA) {
             cias_log_frame("TX", h->type, pkt.frame + sizeof(cias_head_t), h->len);
         }
     }
@@ -1280,7 +1288,8 @@ static void drain_wdt_cb(void *arg)
 
 static void cias_command_handler(uint16_t cmd, const uint8_t *data, uint16_t len)
 {
-    if (cmd != BYLE_CODEC_PCM_MIDDLE && cmd != BYLE_CODEC_PLAY_DATA_GET) {
+    if (cmd != BYLE_CODEC_PCM_MIDDLE && cmd != BYLE_CODEC_PLAY_DATA_GET &&
+        cmd != BYLE_CODEC_OTA_DATA_OK) {
         cias_log_frame("RX", cmd, data, len);
     }
 
