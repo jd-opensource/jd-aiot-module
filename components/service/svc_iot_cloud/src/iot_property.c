@@ -13,7 +13,7 @@
 #include "drv_us673.h"
 #include "object_model.h"
 #include "iot_timer.h"
-#include "iot_version.h"
+#include "version.h"
 
 #define MODULE_PIID_COUNT  9
 #define IOT_DID_MAX        64

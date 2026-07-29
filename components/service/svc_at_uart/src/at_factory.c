@@ -4,7 +4,7 @@
 #include <stdio.h>
 
 #include "joyinside_log.h"
-#include "esp_app_desc.h"
+#include "version.h"
 
 #include "app_event.h"
 #include "wifi_manager.h"
@@ -167,8 +167,7 @@ static void handle_read_version(const uint8_t *payload, uint16_t len)
 {
     (void)payload;
     (void)len;
-    const esp_app_desc_t *desc = esp_app_get_description();
-    const char *ver = desc ? desc->version : "";
+    const char *ver = FIRM_VERSION;
     drv_at_uart_raw_send(AT_CMD_FACTORY_READ_VERSION_RSP, (const uint8_t *)ver, (uint16_t)strlen(ver));
 }
 

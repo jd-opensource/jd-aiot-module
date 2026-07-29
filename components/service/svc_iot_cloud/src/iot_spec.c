@@ -19,7 +19,7 @@
 #include "iot_cloud.h"
 #include "iot_property.h"
 #include "iot_timer.h"
-#include "iot_version.h"
+#include "version.h"
 #include "object_model.h"
 
 static const char *TAG = "iot_spec";

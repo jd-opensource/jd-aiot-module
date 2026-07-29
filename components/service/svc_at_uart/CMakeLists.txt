@@ -10,6 +10,7 @@ idf_component_register(
     REQUIRES
         app_core
         joyinside_log
+        joyinside_util
         drv_at_uart
     PRIV_REQUIRES
         svc_dev_info
