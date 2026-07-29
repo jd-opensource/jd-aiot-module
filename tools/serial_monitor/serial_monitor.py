@@ -698,12 +698,15 @@ class SerialMonitor(tk.Tk):
                 if fi < 0:
                     buf = self._flush_text_lines(buf)
                     break
-                self._flush_text_lines(buf[:fi], force=True)
+                # 帧前的文本按 \n 吐出整行, 但残行(被帧腰斩的半行)不 force 吐出——留住
+                # 等帧后字节拼回。否则一条长 log 行被穿插的 AT 回包帧腰斩时, 帧之后到达的
+                # 尾部字节会断成独立一行(如 "...lrg=4718592" 被断出孤零零的 "92")。
+                residual = self._flush_text_lines(buf[:fi])
                 if not complete:
-                    buf = buf[fi:]          # 帧头已到、帧未收全, 留到下轮
+                    buf = residual + buf[fi:]          # 残行 + 帧头(未收全), 留到下轮
                     break
                 self._emit_at_frame(buf[fi:fi + ftotal])
-                buf = buf[fi + ftotal:]
+                buf = residual + buf[fi + ftotal:]     # 抠掉帧, 残行与帧后文本重组回同一行
 
     @staticmethod
     def _find_at_frame(buf):
