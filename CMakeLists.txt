@@ -17,7 +17,7 @@ set(EXTRA_COMPONENT_DIRS
     "components/lib"
 )
 
-project(joyinside)
+project(joyinside-demo)
 
 # Voice prompt SPIFFS image: built from voice/default_mp3 into the "voice" partition.
 spiffs_create_partition_image(voice voice/default_mp3 FLASH_IN_PROJECT)
