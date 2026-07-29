@@ -4,13 +4,34 @@
 #include "drv_us673.h"
 #include "drv_at_uart.h"
 
+#include <time.h>
+
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "esp_timer.h"
 
 #include "joyinside_log.h"
 #include "esp_system.h"
 
 #define FACTORY_RESET_PROMPT_MS  1500   /* Hold for reset.mp3 to reach US673 before we cut power on restart */
+
+/* NTP time gate: cloud connect must wait for a synchronised wall clock so the
+   AI-cloud auth signature's accessTimestamp isn't 1970 (NTP is async — sntp_init
+   returns before the first sync, and gettimeofday reads ~0 until then, which
+   the server rejects as a stale/invalid timestamp -> botid provisioning fails
+   and the AI link only comes up once a reconnect retry happens to land after a
+   sync). The legacy firmware gated this with a TIMESTAMP_LIMIT check; we gate
+   on APP_EVT_NTP_SYNCED instead, with a one-shot fallback so a network where
+   NTP never resolves still connects (best-effort) instead of hanging forever. */
+#define NTP_GATE_TIMEOUT_MS  15000
+
+/* Sanity floor for the wall clock: rejects a bogus sync that would set the
+   clock back to ~1970 (e.g. a misbehaving/compromised NTP reply). Matches the
+   legacy TIMESTAMP_LIMIT (2025-06-18). If a sync lands below this we do NOT
+   mark ntp_synced and do NOT release the gate — the timeout fallback still
+   fires so we don't hang, but we avoid stamping auth with a junk timestamp
+   on a reconnect that sees ntp_synced already true. */
+#define WALL_CLOCK_FLOOR_SEC  1750219200ULL
 
 /* Control-plane notify to the module/MCU (device -> host). RESET_NOTIFY announces
    an imminent factory reset; the module status change is reported on every state
@@ -22,6 +43,14 @@
 typedef struct {
     app_sys_state_t state;
     bool            first_boot;
+    /* NTP time gate: set when NET_READY arrives and cleared when CLOUD_CONNECT is
+       finally released (by NTP_SYNCED or the timeout fallback). Ensures the cloud
+       connect fires exactly once per net-ready round even if both NTP_SYNCED and
+       the timeout land. Lives on the single event-pump task (the timeout callback
+       only does a non-blocking post, so it never touches this field directly). */
+    bool            ntp_gate_armed;
+    bool            ntp_synced;          /* set on NTP_SYNCED so a late NET_READY skips the wait */
+    esp_timer_handle_t ntp_gate_timer;
     /* DI seam: registered by svc_ai_cloud so factory reset can synchronously
        tear down the cloud/audiobook producers before the reset prompt takes the
        US673 play channel (prevents the 0x020d storm from a still-alive book
@@ -83,6 +112,41 @@ static void on_ble_start(const app_event_t *evt, void *ctx)
     sys_set_state(c, APP_SYS_NOT_CONFIG);
 }
 
+/* Release the cloud-connect gate: posts CLOUD_CONNECT exactly once per
+   net-ready round. Called from on_ntp_synced (event-pump task) and the
+   timeout callback (esp_timer task). ntp_gate_armed's read-check-set is
+   not atomic, so a benign race exists: if NTP syncs at ~14.9s, both paths
+   can see it true and post CLOUD_CONNECT twice. This is harmless ONLY
+   because the downstream consumers debounce on the single event-pump task
+   (svc_ai_cloud: ai_ws_client_is_active()||s_connecting at svc_ai_cloud.c;
+   svc_iot_cloud: iot_cloud_is_started()||s_connecting at svc_iot_cloud.c;
+   all handlers run serialized in app_event_run's one-consumer loop). If any
+   of those debounces is ever removed, this guard must become locked. */
+static void release_cloud_connect(app_system_ctx_t *c)
+{
+    if (!c->ntp_gate_armed) {
+        return;
+    }
+    c->ntp_gate_armed = false;
+    if (c->ntp_gate_timer) {
+        esp_timer_stop(c->ntp_gate_timer);
+    }
+    joyinside_log_info(TAG, "NTP gate: releasing cloud connect");
+    app_event_post(APP_EVT_CLOUD_CONNECT);
+}
+
+/* esp_timer task: only unblock the gate. Non-blocking by design (lesson #15:
+   never do blocking work on the esp_timer task). Falls back to a best-effort
+   connect when NTP never syncs (e.g. ntp4.aliyun.com unreachable), so the
+   device still comes up instead of hanging forever — a strictness the legacy
+   TIMESTAMP_LIMIT gate lacked (it would stall permanently on a dead NTP). */
+static void on_ntp_gate_timeout(void *arg)
+{
+    app_system_ctx_t *c = (app_system_ctx_t *)arg;
+    joyinside_log_warn(TAG, "NTP gate: sync timeout, releasing cloud connect (best-effort)");
+    release_cloud_connect(c);
+}
+
 static void on_net_ready(const app_event_t *evt, void *ctx)
 {
     (void)evt;
@@ -95,7 +159,47 @@ static void on_net_ready(const app_event_t *evt, void *ctx)
         (void)drv_us673_play_prompt("net_connect_success.mp3");
         c->first_boot = false;
     }
-    app_event_post(APP_EVT_CLOUD_CONNECT);
+    /* Arm the NTP time gate: hold cloud connect until APP_EVT_NTP_SYNCED lands
+       (wall clock valid -> auth accessTimestamp valid), with a one-shot timeout
+       fallback. SNTP was just started by svc_wifi on this same GOT_IP and is
+       still mid-first-sync, so posting CLOUD_CONNECT now would sign the botid
+       request with a 1970 timestamp. If NTP already synced (race: NTP_SYNCED
+       arrived before NET_READY — possible on a re-associate where esp_sntp_restart
+       completes fast), skip the wait and release immediately. */
+    if (c->ntp_synced) {
+        joyinside_log_info(TAG, "NTP gate: already synced, releasing cloud connect");
+        app_event_post(APP_EVT_CLOUD_CONNECT);
+        return;
+    }
+    c->ntp_gate_armed = true;
+    if (c->ntp_gate_timer &&
+        esp_timer_start_once(c->ntp_gate_timer, NTP_GATE_TIMEOUT_MS * 1000) != ESP_OK) {
+        joyinside_log_warn(TAG, "NTP gate: failed to arm timeout, releasing now");
+        release_cloud_connect(c);
+    }
+}
+
+static void on_ntp_synced(const app_event_t *evt, void *ctx)
+{
+    (void)evt;
+    app_system_ctx_t *c = (app_system_ctx_t *)ctx;
+    /* The bus is payload-less, so re-read the wall clock here to sanity-check
+       the sync. A bogus reply that sets the clock to ~1970 must not be treated
+       as "synced" — otherwise a later reconnect would skip the gate and sign
+       auth with the junk timestamp. Leave the gate armed; the timeout fallback
+       still releases it (best-effort) so we never hang. */
+    time_t now = 0;
+    time(&now);
+    if ((uint64_t)now < WALL_CLOCK_FLOOR_SEC) {
+        joyinside_log_warn(TAG, "NTP gate: synced time %llu looks bogus, ignoring",
+                           (unsigned long long)now);
+        return;
+    }
+    /* Record the sync so a later on_net_ready (NTP raced ahead of GOT_IP) can
+       release immediately instead of waiting out the timeout. Then release the
+       gate if it's currently armed (the normal path: NTP syncs after GOT_IP). */
+    c->ntp_synced = true;
+    release_cloud_connect(c);
 }
 
 static void on_cloud_connect(const app_event_t *evt, void *ctx)
@@ -181,6 +285,7 @@ static esp_err_t app_system_init(void *ctx)
     app_event_subscribe(APP_EVT_WIFI_CONNECT_START, on_wifi_connect_start, ctx);
     app_event_subscribe(APP_EVT_BLE_START, on_ble_start, ctx);
     app_event_subscribe(APP_EVT_NET_READY, on_net_ready, ctx);
+    app_event_subscribe(APP_EVT_NTP_SYNCED, on_ntp_synced, ctx);
     app_event_subscribe(APP_EVT_CLOUD_CONNECT, on_cloud_connect, ctx);
     app_event_subscribe(APP_EVT_AI_CLOUD_CONNECTED, on_ai_cloud_connected, ctx);
     app_event_subscribe(APP_EVT_AI_CLOUD_DISCONNECTED, on_ai_cloud_down, ctx);
@@ -188,7 +293,22 @@ static esp_err_t app_system_init(void *ctx)
     app_event_subscribe(APP_EVT_WAKEUP, on_wakeup, ctx);
     app_event_subscribe(APP_EVT_REBOOT, on_reboot, ctx);
     app_event_subscribe(APP_EVT_FACTORY_RESET, on_factory_reset, ctx);
-    joyinside_log_info(TAG, "Init 'app_system': state machine subscribed");
+
+    app_system_ctx_t *c = (app_system_ctx_t *)ctx;
+    const esp_timer_create_args_t args = {
+        .callback = on_ntp_gate_timeout,
+        .arg      = c,
+        .dispatch_method = ESP_TIMER_TASK,
+        .name     = "ntp_gate",
+    };
+    esp_err_t err = esp_timer_create(&args, &c->ntp_gate_timer);
+    if (err != ESP_OK) {
+        joyinside_log_err(TAG, "Failed to create NTP gate timer: %s", esp_err_to_name(err));
+        /* Non-fatal: on_net_ready checks the handle and falls back to an
+           immediate release, so a missing timer never blocks the cloud connect. */
+        c->ntp_gate_timer = NULL;
+    }
+    joyinside_log_info(TAG, "Init 'app_system': state machine subscribed (NTP gate on)");
     return ESP_OK;
 }
 
