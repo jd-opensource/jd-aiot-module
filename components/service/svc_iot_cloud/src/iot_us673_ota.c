@@ -255,6 +255,7 @@ static void us673_ota_task(void *arg)
 
 done:
     _g.running = false;
+    drv_us673_set_ota_running(false);   /* clear the SoT (pairs with the start set; the esp_restart below also wipes it) */
     if (_g.result == 0) {
         joyinside_log_info(TAG, "US673 OTA success, restart in 3s");
     } else {
@@ -279,6 +280,7 @@ void iot_us673_ota_start(uint32_t mcu_size)
     _g.running = true;
     _g.mcu_size = mcu_size;
     _g.result = -1;
+    drv_us673_set_ota_running(true);   /* gate wake + prompts for the OTA duration (drv-owned SoT) */
 
     if (!_resp_queue) {
         _resp_queue = xQueueCreate(20, sizeof(ota_resp_msg_t));
@@ -299,6 +301,7 @@ void iot_us673_ota_start(uint32_t mcu_size)
     if (app_task_create(&spec, NULL, &_g.task_handle) != ESP_OK) {
         joyinside_log_err(TAG, "US673 OTA task create failed");
         _g.running = false;
+        drv_us673_set_ota_running(false);   /* never started: clear the SoT we set above */
     }
 }
 

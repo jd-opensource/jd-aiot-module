@@ -124,6 +124,11 @@ static struct {
     bool running;
     volatile bool chat_active;   /* dialog-session state pushed via drv_us673_set_chat_active; RX hot path reads unlocked */
     volatile bool wake_enable;   /* mic/wake-enable SoT (audio_enable); set via drv_us673_set_wake_enable, read unlocked */
+    volatile bool ota_running;   /* US673 OTA-in-progress SoT; set by iot_us673_ota via drv_us673_set_ota_running.
+                                    Suppresses wake + prompt during OTA so their CIAS frames can't interleave
+                                    with the OTA data stream on the shared tx_queue/UART2 (1:1 with the legacy
+                                    cias_uart_codec.c gates at BYLE_CODEC_WAKE_UP and cias_play_wav_prompt).
+                                    RX hot path reads unlocked. */
     volatile bool multi_dialogue; /* full-duplex? SoT; seeded from config cb at init, drv_us673_set_multi_dialogue mutates, RX reads unlocked */
 
     struct {
@@ -846,9 +851,11 @@ void drv_us673_play_reset(void)
        path could clear mid-way (checklist 并发-2). */
     if (s_g.play == PLAY_CLOUD && s_g.round_gen == s_g.owner_gen) {
         play_ring_reset();
-    } else {
+    } else if (s_g.round_gen != s_g.owner_gen) {
         joyinside_log_warn(TAG, "play_reset ignored: stale round (play=%d round_gen=%u owner_gen=%u)",
                  (int)s_g.play, (unsigned)s_g.round_gen, (unsigned)s_g.owner_gen);
+    } else {
+        joyinside_log_debug(TAG, "play_reset no-op: channel idle (play=%d)", (int)s_g.play);
     }
     xSemaphoreGive(s_g.play_mutex);
 }
@@ -891,6 +898,16 @@ void drv_us673_set_wake_enable(bool enable)
 bool drv_us673_get_wake_enable(void)
 {
     return s_g.wake_enable;
+}
+
+void drv_us673_set_ota_running(bool running)
+{
+    s_g.ota_running = running;   /* single-byte store, read unlocked by the CIAS RX task */
+}
+
+bool drv_us673_is_ota_running(void)
+{
+    return s_g.ota_running;
 }
 
 void drv_us673_mic_stop(void)
@@ -1012,6 +1029,13 @@ static bool prompt_name_to_path(const char *name, char *out, int out_size)
 bool drv_us673_play_prompt(const char *name)
 {
     if (!s_g.running || !s_g.prompt_queue) {
+        return false;
+    }
+    /* US673 OTA in progress: drop the prompt. Its CIAS frames would interleave
+       with the OTA data stream on the shared tx_queue/UART2 and disturb the
+       firmware transfer. 1:1 with cias_uart_codec.c:852. */
+    if (s_g.ota_running) {
+        joyinside_log_warn(TAG, "OTA in progress, dropping prompt: %s", name ? name : "(null)");
         return false;
     }
     char path[PROMPT_PATH_MAX];
@@ -1269,6 +1293,16 @@ static void cias_command_handler(uint16_t cmd, const uint8_t *data, uint16_t len
                 if (s_g.factory_tone != FACTORY_LOOPBACK) {
                     cias_send(BYLE_CODEC_EXIT_WAKE_UP, DEF_FILL, 0, NULL);
                 }
+                break;
+            }
+            /* US673 OTA in progress: ignore the wake — don't post APP_EVT_WAKEUP,
+               don't start a dialog, don't play a prompt. Those would emit CIAS
+               frames that interleave with the OTA data stream on the shared
+               tx_queue/UART2 and can corrupt the firmware transfer. Don't reply
+               EXIT_WAKE_UP either (legacy gate did not). 1:1 with
+               cias_uart_codec.c:1146. */
+            if (s_g.ota_running) {
+                joyinside_log_warn(TAG, "OTA in progress, ignoring wake");
                 break;
             }
             if (!s_g.wake_enable) {

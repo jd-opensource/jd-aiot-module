@@ -174,6 +174,8 @@ void drv_us673_encode_reset(void);   /*!< Drain the uplink opus queue */
 void drv_us673_set_volume(uint8_t volume_100);   /*!< 0..100 passthrough to US673 (>100 rejected) */
 void drv_us673_set_wake_enable(bool enable);      /*!< false suppresses KWS wake on US673 */
 bool drv_us673_get_wake_enable(void);             /*!< current mic/wake-enable state (audio_enable SoT) */
+void drv_us673_set_ota_running(bool running);     /*!< mark US673 OTA in progress: suppresses wake + prompts (drv-owned SoT) */
+bool drv_us673_is_ota_running(void);              /*!< current OTA-in-progress state (rx path reads unlocked) */
 void drv_us673_mic_stop(void);                    /*!< Stop recording at the source (CIAS EXIT_WAKE_UP); non-blocking */
 void drv_us673_power_on(void);                    /*!< IO9 low = on */
 void drv_us673_power_off(void);                   /*!< IO9 high = off (latched through deep sleep) */
