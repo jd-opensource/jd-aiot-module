@@ -101,6 +101,7 @@ void joyinside_log_silence_idf_noise(void)
         "transport_base",
         "transport_ws",
         "websocket_client",
+        "HTTP_CLIENT",      /* per-4KB-block DEBUG floods the console during OTA download */
         "RANDOM",
         "spi_flash",
         "heap_init",
