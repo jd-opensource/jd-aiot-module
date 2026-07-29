@@ -10,4 +10,5 @@ idf_component_register(
     REQUIRES
         joyinside_util
         joyinside_log
+        json
 )
