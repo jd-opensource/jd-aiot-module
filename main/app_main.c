@@ -61,10 +61,13 @@ static void flash_mount_init(void)
 
 void app_main(void)
 {
-    /* 日志级别: INFO 起(V/D 仍关)。之前收尾阶段临时压到 ERROR 曾导致 cias_log_frame 等
-       INFO 日志被过滤看不到, 现恢复。要静默某一路可用 joyinside_log_set_level_tag(tag, level)
-       只压该 TAG, 无需再动这里。 */
-    joyinside_log_set_level(JOYINSIDE_LOG_LEVEL_INFO);
+    /* Log floor: VERBOSE so all levels (V/D/I/W/E) are printed. To silence a
+       single module use joyinside_log_set_level_tag(tag, level) instead of
+       touching this global floor. */
+    joyinside_log_set_level(JOYINSIDE_LOG_LEVEL_VERBOSE);
+    /* Mute ESP-IDF's own chatty component logs (nvs/wifi-D/esp_netif/...) so
+       only the project's business logs are verbose. See joyinside_log.c. */
+    joyinside_log_silence_idf_noise();
 
     joyinside_log_info(TAG, "Boot 'joyinside': starting runtime");
 

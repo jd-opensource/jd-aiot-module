@@ -71,6 +71,57 @@ void joyinside_log_set_level_tag(const char *tag, int level)
     esp_log_level_set(tag, level_to_esp(level));
 }
 
+void joyinside_log_silence_idf_noise(void)
+{
+    /* ESP-IDF built-in components whose DEBUG/VERBOSE output floods the console
+     * when the global floor is VERBOSE. Mute each to WARN so genuine failures
+     * (read errors, handshake errors, deauth) still surface. Add/remove tags
+     * here as needed — this is the single place that owns IDF noise control.
+     *
+     * Note: "wifi" is intentionally NOT in this list — it is shared with the
+     * project's own wifi_manager (TAG="wifi"), whose INFO logs (associate /
+     * got-IP / DHCP) are wanted. Raising it would silence those too. */
+    static const char * const noisy_tags[] = {
+        "nvs",
+        "esp_netif_lwip",
+        "esp_netif_handlers",
+        "esp_netif_objects",
+        "wifi_init",
+        "wifi_init_default",
+        "event",
+        "efuse",
+        "efuse_init",
+        "phy_init",
+        "gpio",
+        "intr_alloc",
+        "temperature_sensor",
+        "esp-tls",
+        "esp-tls-mbedtls",
+        "esp-x509-crt-bundle",
+        "transport_base",
+        "transport_ws",
+        "websocket_client",
+        "RANDOM",
+        "spi_flash",
+        "heap_init",
+        "esp_psram",
+        "octal_psram",
+        "mmu_psram",
+        "pp",
+        "net80211",
+        "boot",
+        "esp_image",
+        "qio_mode",
+        "cpu_start",
+        "app_init",
+        "main_task",
+        "sleep_gpio",
+    };
+    for (size_t i = 0; i < sizeof(noisy_tags) / sizeof(noisy_tags[0]); i++) {
+        esp_log_level_set(noisy_tags[i], ESP_LOG_WARN);
+    }
+}
+
 void joyinside_log_printf_tag(int level, const char *tag, const char *fmt, ...)
 {
     /* Render user fmt+args into a small buffer (256B) on the stack here —

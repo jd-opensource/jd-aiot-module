@@ -61,6 +61,16 @@ enum {
 void joyinside_log_set_level(int level);
 void joyinside_log_set_level_tag(const char *tag, int level);
 
+/* Silence ESP-IDF's own chatty component logs (nvs / wifi / esp_netif_lwip /
+ * event / websocket_client / transport_ws / RANDOM / esp-tls / efuse / gpio /
+ * intr_alloc / phy_init / ...). The project runs with the global floor at
+ * VERBOSE so business logs (joyinside_log_*) are fully open; without this,
+ * every IDF component also emits its DEBUG/VERBOSE output and floods the
+ * console. Call once near startup, after joyinside_log_set_level(). Only IDF
+ * built-in tags are muted — to debug a transport, raise that one tag back up
+ * with joyinside_log_set_level_tag() (or a temporary esp_log_level_set()). */
+void joyinside_log_silence_idf_noise(void);
+
 /* Tagged core implementation. Callers should use the macros above rather than
  * calling this directly. */
 void joyinside_log_printf_tag(int level, const char *tag, const char *fmt, ...);
