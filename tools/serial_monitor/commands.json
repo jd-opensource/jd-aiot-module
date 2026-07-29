@@ -67,8 +67,7 @@
     "hex": true,
     "data": "41 54 00 01 02 03 00 00 9B",
     "delay_ms": 1000,
-    "loop": true,
-    "fmt": "status"
+    "loop": true
   },
   {
     "label": "属性变化上报(示例)",
@@ -124,8 +123,7 @@
     "hex": true,
     "data": "41 54 00 01 04 01 00 00 9B",
     "delay_ms": 1000,
-    "loop": true,
-    "fmt": "u8"
+    "loop": true
   },
   {
     "label": "设置音量100",
@@ -349,5 +347,19 @@
     "delay_ms": 1000,
     "loop": true,
     "fmt": "status"
+  },
+  {
+    "label": "多轮对话",
+    "hex": true,
+    "data": "41 54 00 01 0F 08 00 01 01 AF",
+    "delay_ms": 1000,
+    "loop": true
+  },
+  {
+    "label": "单轮对话",
+    "hex": true,
+    "data": "41 54 00 01 0F 08 00 01 00 AE",
+    "delay_ms": 1000,
+    "loop": true
   }
 ]
