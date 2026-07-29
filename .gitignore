@@ -16,8 +16,4 @@ dependencies.lock
 # CodeGraph index (rebuilt locally)
 /.codegraph/
 
-# 评审报告(本地留档,不上传)
-/docs/refactor-review-2026-07-28.md
-
-# 图片资源(本地留档,不上传)
 /images/
