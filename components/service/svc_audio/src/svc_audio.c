@@ -27,6 +27,21 @@ static void on_us673_reply_finished(void *ctx)
     app_event_post(APP_EVT_AI_REPLY_FINISHED);
 }
 
+/* Build-time dialogue mode: CONFIG_DIALOGUE_MULITI -> multi-turn (full-duplex),
+   otherwise single-turn (half-duplex). drv_us673_init seeds this into the
+   driver's SoT; the factory 0x0F08 command overrides it at runtime. This closes
+   the refactor regression where the unregistered callback defaulted to true
+   (multi-turn) even on a CONFIG_DIALOGUE_SINGLE build. */
+static bool on_multi_dialogue(void *ctx)
+{
+    (void)ctx;
+#ifdef CONFIG_DIALOGUE_MULITI
+    return true;
+#else
+    return false;
+#endif
+}
+
 static void on_volume_changed(const app_event_t *evt, void *ctx)
 {
     (void)evt;
@@ -62,12 +77,21 @@ static void us673_passthrough_op(void *ctx)
     drv_us673_bridge_enter();
 }
 
+static void set_dialogue_mode_op(int mode, void *ctx)
+{
+    (void)ctx;
+    /* Factory 0x0F08: toggle single/multi-turn at runtime. mode 0=single(half),
+       1=multi(full). drv_us673_set_multi_dialogue is the sole SoT mutator. */
+    drv_us673_set_multi_dialogue(mode != 0);
+}
+
 static esp_err_t svc_audio_init(void *ctx)
 {
     (void)ctx;
     drv_us673_config_t cfg = {
         .on_wake = on_us673_wake,
         .on_reply_finished = on_us673_reply_finished,
+        .multi_dialogue = on_multi_dialogue,
     };
     esp_err_t err = drv_us673_init(&cfg);
     if (err != ESP_OK) {
@@ -82,6 +106,7 @@ static esp_err_t svc_audio_init(void *ctx)
         .factory_audio = factory_audio_op,
         .play_prompt = play_prompt_op,
         .us673_passthrough = us673_passthrough_op,
+        .set_dialogue_mode = set_dialogue_mode_op,
     };
     svc_at_uart_set_factory_ops(&factory_ops, NULL);
 

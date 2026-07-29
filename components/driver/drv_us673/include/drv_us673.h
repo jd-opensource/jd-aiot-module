@@ -131,13 +131,29 @@ void drv_us673_set_chat_active(bool active);
 /**
  * @brief  Whether the current dialog is full-duplex (multi-turn)
  *
- * @note   Reflects the multi_dialogue config callback (default true). Single
- *         source of truth for the session layer's single-turn wake-word dedup
- *         (it needs the same notion of "single-turn" the RX uplink gate uses).
+ * @note   Reads the driver-owned SoT field s_g.multi_dialogue: seeded from the
+ *         multi_dialogue config callback at init (so a CONFIG_DIALOGUE_MULITI
+ *         build defaults multi-turn, single-turn otherwise), then mutated only
+ *         via drv_us673_set_multi_dialogue(). Single source of truth for the
+ *         session layer's single-turn wake-word dedup (it needs the same notion
+ *         of "single-turn" the RX uplink gate uses).
  *
  * @return true for full-duplex/multi-turn, false for half-duplex single-turn
  */
 bool drv_us673_is_multi_dialogue(void);
+
+/**
+ * @brief  Override the full-duplex/single-turn mode at runtime
+ *
+ * @note   Mirrors the wake-enable SoT pattern: drv_us673_init seeds the mode
+ *         from the config callback (so a CONFIG_DIALOGUE_MULITI build defaults
+ *         multi-turn), and this call is the sole runtime mutator thereafter.
+ *         The factory command 0x0F08 uses it to toggle single/multi-turn on
+ *         the production line without a rebuild. Stored as a driver-owned
+ *         volatile bool read unlocked on the RX hot path (single-byte store).
+ *         Pass true for full-duplex/multi-turn, false for half-duplex single-turn.
+ */
+void drv_us673_set_multi_dialogue(bool multi);
 
 /* ── Upstream (record) opus ──────────────────────────────────────────────── */
 

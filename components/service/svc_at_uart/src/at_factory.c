@@ -14,21 +14,23 @@ static const char *TAG = "at_factory";
 
 /* Factory command ids (on-wire contract fixed by the production tooling; only
    the names are re-styled). REQ = tool -> us, RSP = us -> tool (high bit set). */
-#define AT_CMD_FACTORY_TEST_START           0x0F01
-#define AT_CMD_FACTORY_TEST_START_RSP       0x8F01
-#define AT_CMD_FACTORY_WRITE_WIFI           0x0F02
-#define AT_CMD_FACTORY_WRITE_WIFI_RSP       0x8F02
-#define AT_CMD_FACTORY_READ_VERSION         0x0F03
-#define AT_CMD_FACTORY_READ_VERSION_RSP     0x8F03
-#define AT_CMD_FACTORY_READ_WIFI_STATUS     0x0F04
-#define AT_CMD_FACTORY_READ_WIFI_STATUS_RSP 0x8F04
-#define AT_CMD_FACTORY_RAPID_TEST           0x0F05
-#define AT_CMD_FACTORY_RAPID_TEST_RSP       0x8F05
-#define AT_CMD_FACTORY_AUDIO_TEST           0x0F06
-#define AT_CMD_FACTORY_AUDIO_TEST_RSP       0x8F06
-#define AT_CMD_FACTORY_PLAY_PROMPT          0x0F07
-#define AT_CMD_FACTORY_PLAY_PROMPT_RSP      0x8F07
-#define AT_CMD_US673_PASSTHROUGH            0x0F0B   /* no response: enters the raw bridge */
+#define AT_CMD_FACTORY_TEST_START            0x0F01
+#define AT_CMD_FACTORY_TEST_START_RSP        0x8F01
+#define AT_CMD_FACTORY_WRITE_WIFI            0x0F02
+#define AT_CMD_FACTORY_WRITE_WIFI_RSP        0x8F02
+#define AT_CMD_FACTORY_READ_VERSION          0x0F03
+#define AT_CMD_FACTORY_READ_VERSION_RSP      0x8F03
+#define AT_CMD_FACTORY_READ_WIFI_STATUS      0x0F04
+#define AT_CMD_FACTORY_READ_WIFI_STATUS_RSP  0x8F04
+#define AT_CMD_FACTORY_RAPID_TEST            0x0F05
+#define AT_CMD_FACTORY_RAPID_TEST_RSP        0x8F05
+#define AT_CMD_FACTORY_AUDIO_TEST            0x0F06
+#define AT_CMD_FACTORY_AUDIO_TEST_RSP        0x8F06
+#define AT_CMD_FACTORY_PLAY_PROMPT           0x0F07
+#define AT_CMD_FACTORY_PLAY_PROMPT_RSP       0x8F07
+#define AT_CMD_FACTORY_SET_DIALOGUE_MODE     0x0F08
+#define AT_CMD_FACTORY_SET_DIALOGUE_MODE_RSP 0x8F08
+#define AT_CMD_US673_PASSTHROUGH             0x0F0B   /* no response: enters the raw bridge */
 
 #define FACTORY_STATUS_OK    0x00
 #define FACTORY_STATUS_FAIL  0x01
@@ -243,6 +245,24 @@ static void handle_passthrough(const uint8_t *payload, uint16_t len)
     }
 }
 
+static void handle_set_dialogue_mode(const uint8_t *payload, uint16_t len)
+{
+    uint8_t rsp = FACTORY_STATUS_OK;
+    /* Missing payload -> 0xFF sentinel (falls into the >1 FAIL branch). Unlike
+       handle_audio_test (which defaults missing to 0/"off" — a legal mode),
+       a missing dialogue-mode byte must NOT silently read as 0 (single-turn):
+       it would flip a live session's duplex without the tool's intent. */
+    uint8_t mode = (payload && len >= 1) ? payload[0] : 0xFF;
+    if (mode > 1 || !s_ops.set_dialogue_mode) {
+        joyinside_log_err(TAG, "Invalid/unhandled dialogue mode: %u (expect 0=single/1=multi)",
+                 (unsigned)mode);
+        rsp = FACTORY_STATUS_FAIL;
+    } else {
+        s_ops.set_dialogue_mode((int)mode, s_ops_ctx);
+    }
+    drv_at_uart_raw_send(AT_CMD_FACTORY_SET_DIALOGUE_MODE_RSP, &rsp, 1);
+}
+
 typedef void (*at_factory_fn_t)(const uint8_t *payload, uint16_t len);
 
 typedef struct {
@@ -251,14 +271,15 @@ typedef struct {
 } at_factory_entry_t;
 
 static const at_factory_entry_t s_factory_table[] = {
-    {AT_CMD_FACTORY_TEST_START,       handle_test_start      },
-    {AT_CMD_FACTORY_WRITE_WIFI,       handle_write_wifi      },
-    {AT_CMD_FACTORY_READ_VERSION,     handle_read_version    },
-    {AT_CMD_FACTORY_READ_WIFI_STATUS, handle_read_wifi_status},
-    {AT_CMD_FACTORY_RAPID_TEST,       handle_rapid_test      },
-    {AT_CMD_FACTORY_AUDIO_TEST,       handle_audio_test      },
-    {AT_CMD_FACTORY_PLAY_PROMPT,      handle_play_prompt     },
-    {AT_CMD_US673_PASSTHROUGH,        handle_passthrough     },
+    {AT_CMD_FACTORY_TEST_START,        handle_test_start       },
+    {AT_CMD_FACTORY_WRITE_WIFI,        handle_write_wifi       },
+    {AT_CMD_FACTORY_READ_VERSION,      handle_read_version     },
+    {AT_CMD_FACTORY_READ_WIFI_STATUS,  handle_read_wifi_status },
+    {AT_CMD_FACTORY_RAPID_TEST,        handle_rapid_test       },
+    {AT_CMD_FACTORY_AUDIO_TEST,        handle_audio_test       },
+    {AT_CMD_FACTORY_PLAY_PROMPT,       handle_play_prompt      },
+    {AT_CMD_FACTORY_SET_DIALOGUE_MODE, handle_set_dialogue_mode},
+    {AT_CMD_US673_PASSTHROUGH,         handle_passthrough      },
 };
 
 void at_factory_dispatch(uint16_t action_id, const uint8_t *payload, uint16_t len)

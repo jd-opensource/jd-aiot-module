@@ -124,6 +124,7 @@ static struct {
     bool running;
     volatile bool chat_active;   /* dialog-session state pushed via drv_us673_set_chat_active; RX hot path reads unlocked */
     volatile bool wake_enable;   /* mic/wake-enable SoT (audio_enable); set via drv_us673_set_wake_enable, read unlocked */
+    volatile bool multi_dialogue; /* full-duplex? SoT; seeded from config cb at init, drv_us673_set_multi_dialogue mutates, RX reads unlocked */
 
     struct {
         uint8_t     buf[CIAS_FRAME_BUF_LEN];
@@ -211,7 +212,13 @@ void drv_us673_set_chat_active(bool active)
 
 bool drv_us673_is_multi_dialogue(void)
 {
-    return cb_multi_dialogue();
+    return s_g.multi_dialogue;
+}
+
+void drv_us673_set_multi_dialogue(bool multi)
+{
+    s_g.multi_dialogue = multi;
+    joyinside_log_info(TAG, "dialogue mode -> %s", multi ? "multi-turn(full-duplex)" : "single-turn(half-duplex)");
 }
 
 static uint16_t cias_checksum(const uint8_t *data, uint16_t data_len)
@@ -1296,7 +1303,7 @@ static void cias_command_handler(uint16_t cmd, const uint8_t *data, uint16_t len
             }
             /* Single-turn half-duplex: drop uplink from ASR-final until the
                reply finishes playing. RX hot path reads one bool unlocked. */
-            if (!cb_multi_dialogue() && s_g.cloud.hd_block) {
+            if (!s_g.multi_dialogue && s_g.cloud.hd_block) {
                 break;
             }
             encode_packet_t pkt;
@@ -1508,6 +1515,12 @@ esp_err_t drv_us673_init(const drv_us673_config_t *config)
        this, drv_us673_set_wake_enable is the sole mutator and the stored flag is
        authoritative — the config callback is used only for this initial default. */
     s_g.wake_enable = cb_audio_enabled();
+    /* Seed the dialogue-mode SoT the same way: the config callback returns the
+       build-time default (CONFIG_DIALOGUE_MULITI -> true, else false), and
+       drv_us673_set_multi_dialogue is the sole runtime mutator (factory 0x0F08).
+       Without this seed the driver would default to 0 (single-turn) even on a
+       multi-turn build — the callback is the source of the build-time truth. */
+    s_g.multi_dialogue = cb_multi_dialogue();
 
     uart_config_t cfg = {
         .baud_rate = CIAS_UART_BAUD,

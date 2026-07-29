@@ -79,6 +79,7 @@ typedef struct {
     int  (*factory_audio)(int mode, void *ctx);       /*!< 0=off/1=1kHz/2=silence/3=loopback */
     int  (*play_prompt)(const char *uri, void *ctx);  /*!< play a prompt by uri */
     void (*us673_passthrough)(void *ctx);             /*!< enter US673 LOTA bridge */
+    void (*set_dialogue_mode)(int mode, void *ctx);   /*!< 0=single-turn(half-duplex)/1=multi-turn(full-duplex) */
 } svc_at_uart_factory_ops_t;
 
 /**
