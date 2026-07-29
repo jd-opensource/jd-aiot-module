@@ -7,6 +7,7 @@
 
 #include "joyinside_log.h"
 #include "esp_mac.h"
+#include "esp_timer.h"
 
 #include "app_event.h"
 #include "nimble_app.h"
@@ -20,6 +21,16 @@ static const char *TAG = "svc_ble";
 
 #define BLE_DID_MAX       64
 #define BLE_DEV_NAME_MAX  32
+
+/* Provisioning watchdog: if no App hands credentials over the GATT-TLS link
+   within 30 minutes, stop advertising (radio + coexistence budget) and tell the
+   user it failed. 1:1 with legacy conf_timer (temp_code main.c:514-518,
+   CONFIG_TIMEOUT_SEC = 30*60, ble_config_timeout main.c:484-493). The timer is
+   one-shot and module-private; it is stopped on success (on_ble_config) and on
+   explicit stop (on_ble_stop), so it only fires when provisioning truly stalls. */
+#define BLE_CONFIG_TIMEOUT_MS  (30U * 60U * 1000U)
+
+static esp_timer_handle_t s_config_timer;   /* one-shot; module-private, created in init */
 
 static void on_ble_config(void *usr_data, const char *server_url, const char *cert_token,
                           const char *ssid, const char *psk, const char *timestamp, void *raw_param)
@@ -85,6 +96,12 @@ static void on_ble_config(void *usr_data, const char *server_url, const char *ce
     joyinside_log_info(TAG, "Config received for ssid '%s'; re-checking provisioning", ssid);
     (void)drv_us673_play_prompt("config_connecting.mp3");
 
+    /* Credentials landed — disarm the provisioning watchdog before stopping
+       advertising (mirrors legacy ble_config_cb's timer_free, ble.c:93). */
+    if (s_config_timer != NULL) {
+        esp_timer_stop(s_config_timer);
+    }
+
     /* Stop advertising before Wi-Fi association to avoid BLE/Wi-Fi coexistence
        contention, then re-run the provisioning check (Wi-Fi creds now exist). */
     app_event_post(APP_EVT_BLE_STOP);
@@ -137,6 +154,16 @@ static void on_ble_start(const app_event_t *evt, void *ctx)
 
     nimble_app_set_cb(on_ble_config, NULL, 0);
     nimble_app_start(dev_name, did, mac, pid, model_id);
+
+    /* Arm the provisioning watchdog now that advertising is up — if no App
+       connects within BLE_CONFIG_TIMEOUT_MS, the callback stops the radio and
+       plays the failure prompt (mirrors legacy conf_timer, main.c:515). */
+    if (s_config_timer != NULL) {
+        esp_err_t tret = esp_timer_start_once(s_config_timer, BLE_CONFIG_TIMEOUT_MS * 1000ULL);
+        if (tret != ESP_OK) {
+            joyinside_log_warn(TAG, "Start: config timeout timer arm failed: %s", esp_err_to_name(tret));
+        }
+    }
 }
 
 static void on_ble_stop(const app_event_t *evt, void *ctx)
@@ -145,7 +172,26 @@ static void on_ble_stop(const app_event_t *evt, void *ctx)
     (void)ctx;
 
     joyinside_log_info(TAG, "Stop BLE provisioning");
+    /* Defensive: disarm the watchdog whenever advertising is torn down, so a
+       late timeout cannot fire after a successful stop. esp_timer_stop is a
+       no-op if the timer is not running. */
+    if (s_config_timer != NULL) {
+        esp_timer_stop(s_config_timer);
+    }
     nimble_app_stop();
+}
+
+/* Provisioning watchdog expiry. Runs on the shared esp_timer task; keep it
+   non-blocking (no NimBLE/NVS calls here) — just dispatch via the event bus
+   and enqueue a prompt, same channels the success path uses. The actual
+   advertising teardown happens in on_ble_stop on the app_event dispatch task. */
+static void on_config_timeout(void *arg)
+{
+    (void)arg;
+    joyinside_log_warn(TAG, "Provisioning timed out after %u min; stopping BLE",
+                       (unsigned)(BLE_CONFIG_TIMEOUT_MS / 60000U));
+    (void)drv_us673_play_prompt("wifi_connect_failed.mp3");
+    app_event_post(APP_EVT_BLE_STOP);
 }
 
 static esp_err_t svc_ble_init(void *ctx)
@@ -160,7 +206,24 @@ static esp_err_t svc_ble_init(void *ctx)
         joyinside_log_err(TAG, "Init failed: subscribe BLE_STOP error %s", esp_err_to_name(ret));
         return ret;
     }
-    joyinside_log_info(TAG, "Init 'svc_ble': provisioning ready");
+
+    /* Create (but do not arm) the provisioning watchdog. It is armed per-round
+       in on_ble_start and disarmed on success/stop. Created once here; svc_ble
+       has no deinit, so it lives for the session. */
+    const esp_timer_create_args_t timer_args = {
+        .callback        = on_config_timeout,
+        .arg             = NULL,
+        .dispatch_method = ESP_TIMER_TASK,
+        .name            = "ble_conf_to",
+    };
+    ret = esp_timer_create(&timer_args, &s_config_timer);
+    if (ret != ESP_OK) {
+        joyinside_log_err(TAG, "Init failed: create config timeout timer: %s", esp_err_to_name(ret));
+        return ret;
+    }
+
+    joyinside_log_info(TAG, "Init 'svc_ble': provisioning ready (timeout %u min)",
+                       (unsigned)(BLE_CONFIG_TIMEOUT_MS / 60000U));
     return ESP_OK;
 }
 
