@@ -376,22 +376,23 @@ static void d_asr_func(cJSON *content_obj)
     /* IS_FINAL: user finished this utterance. In single-turn (half-duplex) a
        barge-in also uploads the wake word — if the whole utterance is just the
        wake word, treat it as a pure interrupt (dedup): send CLIENT_INTERRUPT to
-       cancel the round the cloud just opened and stay listening, no reply. Any
+       cancel the round the cloud just opened and stay listening, no reply, and
+       suppress the ASR-received chirp so a repeated wake word stays silent. Any
        real command falls through to uplink_block_begin, which suppresses uplink
        from now until the reply finishes playing (single-turn half-duplex). */
     if (strncmp(textType_obj->valuestring, "IS_FINAL", strlen(textType_obj->valuestring)) == 0) {
         joyinside_log_debug(TAG, "ASR IS_FINAL");
+        if (!drv_us673_is_multi_dialogue() && asr_is_wakeword_only(text_obj->valuestring)) {
+            joyinside_log_info(TAG, "single-turn: ASR is wake-word only, pure barge-in, no reply");
+            ai_outbound_send_interrupt();
+            return;
+        }
         /* 1:1 with legacy JOYINISDE_CLOUD_CHAT_ASR_FINAL: chirp the ASR-received
-           prompt (s.mp3) the moment the user's utterance is final. Plays before
-           the wake-word-only barge-in short-circuit below, matching the reference
-           which always plays app_audio_asr_prompt() first. */
+           prompt (s.mp3) the moment the user's utterance is final. Suppressed
+           for the wake-word-only barge-in above so a repeated wake word doesn't
+           beep; multi-turn always chirps (no wake-word dedup in full-duplex). */
         drv_us673_play_prompt("s.mp3");
         if (!drv_us673_is_multi_dialogue()) {
-            if (asr_is_wakeword_only(text_obj->valuestring)) {
-                joyinside_log_info(TAG, "single-turn: ASR is wake-word only, pure barge-in, no reply");
-                ai_outbound_send_interrupt();
-                return;
-            }
             drv_us673_uplink_block_begin();
         }
     }
