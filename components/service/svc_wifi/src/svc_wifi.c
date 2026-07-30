@@ -1,6 +1,7 @@
 #include "svc_wifi.h"
 #include "app_event.h"
 
+#include <stdint.h>
 #include <string.h>
 #include <sys/time.h>
 #include <time.h>
@@ -29,13 +30,14 @@ static void on_sntp_synced(struct timeval *tv)
         settimeofday(tv, NULL);
     }
     struct tm tm_now = {0};
-    time_t now = tv ? tv->tv_sec : 0;
-    localtime_r(&now, &tm_now);
+    time_t sync_time = tv ? tv->tv_sec : 0;
+    localtime_r(&sync_time, &tm_now);
     char buf[32] = {0};
     strftime(buf, sizeof(buf), "%c", &tm_now);
     joyinside_log_info(TAG, "SNTP time synced: %s", buf);
-    /* Runs on the SNTP/tcpip task; app_event_post is non-blocking. */
-    app_event_post(APP_EVT_NTP_SYNCED);
+    uint64_t now = (uint64_t)sync_time;
+    /* Runs on the SNTP/tcpip task; app_event_post_data is non-blocking. */
+    app_event_post_data(APP_EVT_NTP_SYNCED, &now, sizeof(now));
 }
 
 static void sntp_start_once(void)

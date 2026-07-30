@@ -32,7 +32,7 @@ typedef enum {
     APP_EVT_WIFI_STOP,            /*!< Stop/disconnect Wi-Fi */
     APP_EVT_PREPARE_INIT,         /*!< Fetch certs/botid before cloud connect */
     APP_EVT_NET_READY,            /*!< Got IP; network usable */
-    APP_EVT_NTP_SYNCED,           /*!< NTP time synchronised */
+    APP_EVT_NTP_SYNCED,           /*!< NTP time synchronised; payload is uint64_t unix seconds */
     APP_EVT_CLOUD_CONNECT,        /*!< Begin cloud connect(s) */
 
     /* Cloud state (control-plane + data-plane) */
@@ -49,11 +49,11 @@ typedef enum {
     /* Voice interaction */
     APP_EVT_WAKEUP,               /*!< US673 reported a wake word */
     APP_EVT_VOLUME_CHANGED,       /*!< Speaker volume changed; payload is int volume */
-    APP_EVT_AUDIO_ENABLE_CHANGED, /*!< Mic/audio-enable toggled; read drv_us673_get_wake_enable() */
+    APP_EVT_AUDIO_ENABLE_CHANGED, /*!< Mic/audio-enable changed; payload is uint8_t enabled */
     APP_EVT_AI_REPLY_FINISHED,    /*!< A cloud reply finished playing (US673 0x020d) */
 
     /* System control */
-    APP_EVT_SYS_STATE_CHANGED,    /*!< app_system state changed; read app_system_get_state() */
+    APP_EVT_SYS_STATE_CHANGED,    /*!< app_system state changed; payload is uint8_t app_sys_state_t */
     APP_EVT_REBOOT,               /*!< Reboot the device */
     APP_EVT_FACTORY_RESET,        /*!< Clear config and reboot */
     APP_EVT_SLEEP,                /*!< Enter deep sleep; wake via IO2 (EXT1) = reset */

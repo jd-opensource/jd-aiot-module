@@ -874,7 +874,8 @@ static void module_write_speaker(const xiot_prop_info_t *info, const xiot_prop_v
            cloud confirm below runs on this (xcp) task, safe for the socket write. */
         if (enable != drv_us673_get_wake_enable()) {
             drv_us673_set_wake_enable(enable);
-            app_event_post(APP_EVT_AUDIO_ENABLE_CHANGED);
+            uint8_t enabled = enable ? 1 : 0;
+            app_event_post_data(APP_EVT_AUDIO_ENABLE_CHANGED, &enabled, sizeof(enabled));
         }
         iot_prop_change_speaker(AC_PIID_AUDIO_ENABLE, XIOT_PROPERTY_TYPE_BOOL, enable ? 1 : 0);
     }

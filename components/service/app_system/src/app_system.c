@@ -4,7 +4,8 @@
 #include "drv_us673.h"
 #include "drv_at_uart.h"
 
-#include <time.h>
+#include <stdint.h>
+#include <string.h>
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -82,9 +83,9 @@ static void sys_set_state(app_system_ctx_t *c, app_sys_state_t next)
     if (c->state != next) {
         joyinside_log_info(TAG, "State: %d -> %d", (int)c->state, (int)next);
         c->state = next;
-        /* Announce the change so svc_at_uart can push MODEL_STATUS_CHANGE to the
-           module (payload-less bus; the subscriber reads app_system_get_state()). */
-        app_event_post(APP_EVT_SYS_STATE_CHANGED);
+        /* Announce the change so svc_at_uart can push MODEL_STATUS_CHANGE to the module. */
+        uint8_t state = (uint8_t)c->state;
+        app_event_post_data(APP_EVT_SYS_STATE_CHANGED, &state, sizeof(state));
     }
 }
 
@@ -189,16 +190,15 @@ static void on_net_ready(const app_event_t *evt, void *ctx)
 
 static void on_ntp_synced(const app_event_t *evt, void *ctx)
 {
-    (void)evt;
     app_system_ctx_t *c = (app_system_ctx_t *)ctx;
-    /* The bus is payload-less, so re-read the wall clock here to sanity-check
-       the sync. A bogus reply that sets the clock to ~1970 must not be treated
-       as "synced" — otherwise a later reconnect would skip the gate and sign
-       auth with the junk timestamp. Leave the gate armed; the timeout fallback
-       still releases it (best-effort) so we never hang. */
-    time_t now = 0;
-    time(&now);
-    if ((uint64_t)now < WALL_CLOCK_FLOOR_SEC) {
+    uint64_t now = 0;
+    const void *payload = app_event_payload(evt);
+    if (evt->len != sizeof(now) || payload == NULL) {
+        joyinside_log_warn(TAG, "NTP gate: sync event missing payload, ignoring");
+        return;
+    }
+    memcpy(&now, payload, sizeof(now));
+    if (now < WALL_CLOCK_FLOOR_SEC) {
         joyinside_log_warn(TAG, "NTP gate: synced time %llu looks bogus, ignoring",
                            (unsigned long long)now);
         return;
