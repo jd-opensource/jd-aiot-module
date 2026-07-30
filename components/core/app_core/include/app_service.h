@@ -10,6 +10,7 @@
 #pragma once
 
 #include "esp_err.h"
+#include "joyinside_err.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -41,7 +42,7 @@ typedef struct app_service {
  * @return
  *       - ESP_OK                On success
  *       - ESP_ERR_INVALID_ARG   If svc or svc->name is NULL
- *       - APP_ERR_REGISTRY_FULL If the registry is full
+ *       - JOYINSIDE_ERR_REGISTRY_FULL If the registry is full
  */
 esp_err_t app_service_register(const app_service_t *svc);
 

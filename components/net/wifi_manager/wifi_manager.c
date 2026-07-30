@@ -112,7 +112,7 @@ static void wifi_manager_timer_cb(joyinside_timer_t *, void *)
 }
 
 void ntp_init();
-joyinside_err_t wifi_manager_init(void)
+esp_err_t wifi_manager_init(void)
 {  
     if (_global_wifi_manager) {
         /* Idempotent: a second caller (e.g. factory-test takeover after svc_wifi
@@ -120,7 +120,7 @@ joyinside_err_t wifi_manager_init(void)
            report success rather than FAIL — the stack is already up and the
            caller can proceed to (re)claim the event callback / connect. */
         joyinside_log_warn(TAG, "wifi manager already initialized, reuse");
-        return JOYINSIDE_OK;
+        return ESP_OK;
     }
 
     joyinside_log_info(TAG, "Init WiFi Manager");
@@ -128,14 +128,16 @@ joyinside_err_t wifi_manager_init(void)
     _global_wifi_manager = (wifi_mananger_t *)malloc(sizeof(wifi_mananger_t));
     if (!_global_wifi_manager) {
         joyinside_log_err(TAG, "OOM at alloc wifi manager.");
-        return JOYINSIDE_ERR_NO_MEM;
+        return ESP_ERR_NO_MEM;
     }
     memset(_global_wifi_manager, 0x00, sizeof(wifi_mananger_t));
 
     _global_wifi_manager->timer = joyinside_timer_create("wifi_timer", 0, wifi_manager_timer_cb, NULL);
     if (!_global_wifi_manager->timer) {
         joyinside_log_err(TAG, "Create wifi mananger timer failed.");
-        return JOYINSIDE_ERR_FAIL;
+        free(_global_wifi_manager);
+        _global_wifi_manager = NULL;
+        return ESP_FAIL;
     }
     _global_wifi_manager->reconnect_flag = 1; //default reconnect
 
@@ -191,15 +193,15 @@ void wifi_manager_deinit(void)
     esp_wifi_deinit();
 }
 
-joyinside_err_t wifi_manager_connect(const char *ssid, const char *psk)
+esp_err_t wifi_manager_connect(const char *ssid, const char *psk)
 {
-    joyinside_err_t ret = JOYINSIDE_ERR_INVALID_ARG;
+    esp_err_t ret = ESP_ERR_INVALID_ARG;
     
     if (!_global_wifi_manager) {
-        return JOYINSIDE_ERR_INVALID_ARG;
+        return ESP_ERR_INVALID_STATE;
     }
     if (_global_wifi_manager->status == JOYINSIDE_WIFI_STATE_CONNECTING) {
-        return JOYINSIDE_ERR_OK;
+        return ESP_OK;
     }
 
     if (_global_wifi_manager->status == JOYINSIDE_WIFI_STATE_GOT_IP ||
@@ -220,7 +222,7 @@ joyinside_err_t wifi_manager_connect(const char *ssid, const char *psk)
     }
 
     if (strlen(_global_wifi_manager->ssid) <= 0) {
-        return JOYINSIDE_ERR_INVALID_ARG;
+        return ESP_ERR_INVALID_ARG;
     }
 
     joyinside_log_info(TAG, "Start to connect wifi: %s", _global_wifi_manager->ssid);
@@ -231,7 +233,8 @@ joyinside_err_t wifi_manager_connect(const char *ssid, const char *psk)
     wifi_config.sta.threshold.authmode = 4; // WIFI_AUTH_WPA_WPA2_PSK;
     wifi_config.sta.sae_pwe_h2e = 3; //WPA3_SAE_PWE_BOTH;
     memset(wifi_config.sta.sae_h2e_identifier, 0x00, sizeof(wifi_config.sta.sae_h2e_identifier));
-    if (esp_wifi_set_config(WIFI_IF_STA, &wifi_config) == ESP_OK) {
+    ret = esp_wifi_set_config(WIFI_IF_STA, &wifi_config);
+    if (ret == ESP_OK) {
         ret = esp_wifi_connect();
         if (ret != ESP_OK) {
             _global_wifi_manager->status = JOYINSIDE_WIFI_STATE_FAILED;
@@ -246,7 +249,7 @@ joyinside_err_t wifi_manager_connect(const char *ssid, const char *psk)
     return ret;
 }
 
-joyinside_err_t wifi_manager_disconnect()
+esp_err_t wifi_manager_disconnect()
 {
     joyinside_log_info(TAG, "wifi disconnect");
     if (_global_wifi_manager) {

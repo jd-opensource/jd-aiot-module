@@ -12,6 +12,7 @@
 #include <stdint.h>
 
 #include "esp_err.h"
+#include "joyinside_err.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -152,7 +153,7 @@ esp_err_t app_event_init(void);
  * @return
  *       - ESP_OK                On success
  *       - ESP_ERR_INVALID_ARG   If id is out of range or handler is NULL
- *       - APP_ERR_REGISTRY_FULL  If the subscriber table is full
+ *       - JOYINSIDE_ERR_REGISTRY_FULL  If the subscriber table is full
  */
 esp_err_t app_event_subscribe(app_event_id_t id, app_event_handler_t handler, void *ctx);
 

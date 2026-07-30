@@ -7,7 +7,6 @@
 #include "joyinside_log.h"
 
 #include "joyinside_kv.h"
-#include "joyinside_err.h"
 
 #define DEV_INFO_STR_MAX  1024
 
@@ -26,7 +25,7 @@ esp_err_t dev_info_get(const char *key, char *buf, int len)
     }
     int glen = len;
     int ret = joyinside_kv_get(key, tmp, &glen);
-    if (ret == JOYINSIDE_OK) {
+    if (ret == ESP_OK) {
         memcpy(buf, tmp, glen);
         /* Only NUL-terminate when there is room: fixed-size binary values
            (int pid/vol, keys) fill the buffer exactly and must not be altered. */
@@ -35,7 +34,7 @@ esp_err_t dev_info_get(const char *key, char *buf, int len)
         }
     }
     app_mem_free(tmp);
-    return (ret == JOYINSIDE_OK) ? ESP_OK : ESP_ERR_NOT_FOUND;
+    return (ret == ESP_OK) ? ESP_OK : ESP_ERR_NOT_FOUND;
 }
 
 esp_err_t dev_info_set(const char *key, const void *buf, int len)
@@ -52,7 +51,7 @@ esp_err_t dev_info_set(const char *key, const void *buf, int len)
     memcpy(tmp, buf, len);
     int ret = joyinside_kv_set(key, tmp, len);
     app_mem_free(tmp);
-    return (ret == JOYINSIDE_OK) ? ESP_OK : ESP_FAIL;
+    return (ret == ESP_OK) ? ESP_OK : ESP_FAIL;
 }
 
 esp_err_t dev_info_del(const char *key)
@@ -62,7 +61,7 @@ esp_err_t dev_info_del(const char *key)
         return ESP_ERR_INVALID_ARG;
     }
     int ret = joyinside_kv_del(key);
-    return (ret == JOYINSIDE_OK) ? ESP_OK : ESP_FAIL;
+    return (ret == ESP_OK) ? ESP_OK : ESP_FAIL;
 }
 
 dev_info_status_t dev_info_check(void)

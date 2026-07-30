@@ -25,6 +25,7 @@
 #include <stdint.h>
 
 #include "esp_err.h"
+#include "joyinside_err.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -93,7 +94,7 @@ void app_mem_free(void *ptr);
  * @return
  *       - ESP_OK               On success
  *       - ESP_ERR_INVALID_ARG  If name or ptr is NULL
- *       - APP_ERR_REGISTRY_FULL If the resident table is full
+ *       - JOYINSIDE_ERR_REGISTRY_FULL If the resident table is full
  */
 esp_err_t app_mem_pool_register(const char *name, void *ptr, size_t size);
 

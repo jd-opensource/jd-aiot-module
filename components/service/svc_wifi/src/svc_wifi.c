@@ -107,7 +107,7 @@ static void on_connect_start(const app_event_t *evt, void *ctx)
 
 static esp_err_t svc_wifi_init(void *ctx)
 {
-    if (wifi_manager_init() != JOYINSIDE_OK) {
+    if (wifi_manager_init() != ESP_OK) {
         joyinside_log_err(TAG, "Init failed: wifi_manager_init error");
         return ESP_FAIL;
     }

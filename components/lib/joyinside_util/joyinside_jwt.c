@@ -103,7 +103,7 @@ int joyinside_jwt_hs256(const char *did, const char *device_token,
 
     uint8_t sig[JWT_SIG_SIZE];
     if (hmac_sha256_sign((const unsigned char *)device_token, strlen(device_token),
-                         (const unsigned char *)jwt_out, strlen(jwt_out), sig) != JOYINSIDE_OK) {
+                         (const unsigned char *)jwt_out, strlen(jwt_out), sig) != ESP_OK) {
         joyinside_log_err(TAG, "jwt: hmac_sha256_sign failed");
         goto exit;
     }

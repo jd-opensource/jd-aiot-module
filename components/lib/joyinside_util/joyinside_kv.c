@@ -30,18 +30,18 @@ void joyinside_kv_init(void)
     ESP_ERROR_CHECK( err );
 }
 
-int joyinside_kv_set(const char *key, const void *val, int len)
+esp_err_t joyinside_kv_set(const char *key, const void *val, int len)
 {
     return joyinside_kv_custom_set(NAMESPACE, key, val, len);
 }
 
-int joyinside_kv_get(const char *key, void *buf, int *len)
+esp_err_t joyinside_kv_get(const char *key, void *buf, int *len)
 {
     //joyinside_log_verbose("key:%s, len=%d", key, *len);
     return joyinside_kv_custom_get(NAMESPACE, key, buf, len);
 }
 
-int joyinside_kv_del(const char *key)
+esp_err_t joyinside_kv_del(const char *key)
 {
 #ifdef JOYINSIDE_KV_DEBUG
     joyinside_log_info(TAG, "kv del key:%s", key);
@@ -49,7 +49,7 @@ int joyinside_kv_del(const char *key)
     return joyinside_kv_custom_del(NAMESPACE, key);
 }
 
-int joyinside_kv_custom_set(const char *namespace_name, const char *key, const void *val, int len)
+esp_err_t joyinside_kv_custom_set(const char *namespace_name, const char *key, const void *val, int len)
 {
     //joyinside_log_verbose("key:%s, val:", key);
     //joyinside_log_printf_hex(joyinside_LOG_LEVEL_VERBOSE, val, len);
@@ -59,7 +59,7 @@ int joyinside_kv_custom_set(const char *namespace_name, const char *key, const v
     ESP_ERROR_CHECK(nvs_open(namespace_name, NVS_READWRITE, &handle));
     err = nvs_set_blob(handle, key, val, len);
     if (err == ESP_OK) {
-        nvs_commit(handle);
+        err = nvs_commit(handle);
     }
     nvs_close(handle);
     if (err != ESP_OK) {
@@ -67,7 +67,7 @@ int joyinside_kv_custom_set(const char *namespace_name, const char *key, const v
     }
     return err;
 }
-int joyinside_kv_custom_get(const char *namespace_name, const char *key, void *buf, int *len)
+esp_err_t joyinside_kv_custom_get(const char *namespace_name, const char *key, void *buf, int *len)
 {
     //joyinside_log_verbose("key:%s, len=%d", key, *len);
 
@@ -94,7 +94,7 @@ int joyinside_kv_custom_get(const char *namespace_name, const char *key, void *b
     nvs_close(handle);
     return err;
 }
-int joyinside_kv_custom_del(const char *namespace_name, const char *key)
+esp_err_t joyinside_kv_custom_del(const char *namespace_name, const char *key)
 {
     //joyinside_log_verbose("key:%s", key);
     nvs_handle_t handle;
@@ -108,7 +108,7 @@ int joyinside_kv_custom_del(const char *namespace_name, const char *key)
     return err;
 }
 
-int joyinside_kv_erase()
+esp_err_t joyinside_kv_erase(void)
 {
     return nvs_flash_erase();
 }

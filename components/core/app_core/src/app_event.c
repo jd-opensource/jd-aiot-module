@@ -1,5 +1,5 @@
 #include "app_event.h"
-#include "app_err.h"
+#include "joyinside_err.h"
 #include "app_mem.h"
 
 #include <string.h>
@@ -45,7 +45,7 @@ esp_err_t app_event_subscribe(app_event_id_t id, app_event_handler_t handler, vo
     }
     if (s_sub_count >= APP_EVENT_MAX_SUBS) {
         joyinside_log_err(TAG, "Subscribe '%d': subscriber table full (%d)", (int)id, APP_EVENT_MAX_SUBS);
-        return APP_ERR_REGISTRY_FULL;
+        return JOYINSIDE_ERR_REGISTRY_FULL;
     }
     s_subs[s_sub_count].id = id;
     s_subs[s_sub_count].handler = handler;

@@ -1,6 +1,5 @@
 #include <string.h>
 
-#include "joyinside_err.h"
 
 #define USE_MBEDTLS_LIB
 

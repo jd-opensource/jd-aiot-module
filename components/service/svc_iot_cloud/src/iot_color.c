@@ -96,7 +96,7 @@ esp_err_t iot_color_request(const char *url, const char *body, iot_color_resp_fu
     snprintf(buff, COLOR_SIGN_BUF_SIZE, "%s&%s&%s", appid, functionid, timestamp_str);
     uint8_t digest[32] = {0};
     if (hmac_sha256_sign((const unsigned char *)COLOR_GATEWAY_SECRET_KEY, strlen(COLOR_GATEWAY_SECRET_KEY),
-                         (const unsigned char *)buff, strlen(buff), digest) != JOYINSIDE_OK) {
+                         (const unsigned char *)buff, strlen(buff), digest) != ESP_OK) {
         joyinside_log_err(TAG, "hmac_sha256_sign failed");
         status = ESP_FAIL;
         goto out;

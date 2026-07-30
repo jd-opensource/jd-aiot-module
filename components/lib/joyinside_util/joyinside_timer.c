@@ -11,7 +11,6 @@
 #include "freertos/task.h"
 #include "freertos/semphr.h"
 
-#include "joyinside_err.h"
 #include "joyinside_log.h"
 
 #include "joyinside_mutex.h"
@@ -42,11 +41,11 @@ struct joyinside_timer_global {
 
 struct joyinside_timer_global *global_timer = NULL;
 
-static int timer_update()
+static esp_err_t timer_update()
 {
     uint64_t update_ms = 1;
     if (!global_timer || !global_timer->head) {
-        return 0;
+        return ESP_OK;
     }
     uint64_t now = joyinside_get_tick_ms();
     if ( (global_timer->head)->at >= now ) {
@@ -90,16 +89,16 @@ static void global_timer_callback(void *arg)
     return;
 }
 
-int joyinside_timer_init()
+esp_err_t joyinside_timer_init(void)
 {
-    int ret = JOYINSIDE_OK;
+    esp_err_t ret = ESP_OK;
     if (global_timer) {
         return ret;
     }
-    global_timer = (struct joyinside_timer_global *)malloc(sizeof(struct joyinside_timer_global));
+    global_timer = (struct joyinside_timer_global *)calloc(1, sizeof(struct joyinside_timer_global));
     if (!global_timer) {
         joyinside_log_err(TAG, "OOM at alloc global timer.");
-        ret = JOYINSIDE_ERR_NO_MEM;
+        ret = ESP_ERR_NO_MEM;
         goto joyinside_timer_init_fail;
     }
 
@@ -110,7 +109,7 @@ int joyinside_timer_init()
     global_timer->mutex = joyinside_mutex_create();
     if (!global_timer->mutex) {
         joyinside_log_err(TAG, "xSemaphoreCreateMutex err.");
-        ret = JOYINSIDE_ERR_FAIL;
+        ret = ESP_FAIL;
         goto joyinside_timer_init_fail;
     }
 
@@ -126,16 +125,19 @@ int joyinside_timer_init()
         goto joyinside_timer_init_fail;
     }
 
-    return JOYINSIDE_OK;
+    return ESP_OK;
 
 joyinside_timer_init_fail:
 
-    if (global_timer->mutex) {
-        joyinside_mutex_destory(global_timer->mutex);
-    }
-
     if (global_timer) {
+        if (global_timer->handle) {
+            esp_timer_delete(global_timer->handle);
+        }
+        if (global_timer->mutex) {
+            joyinside_mutex_destory(global_timer->mutex);
+        }
         free(global_timer);
+        global_timer = NULL;
     }
 
     return ret;
@@ -192,10 +194,10 @@ static void timer_insert_locked(joyinside_timer_t *timer, uint64_t delay_ms)
     DL_INSERT_INORDER(global_timer->head, timer, timer_cmp);
 }
 
-int joyinside_timer_start(joyinside_timer_t *timer, uint64_t delay_ms)
+esp_err_t joyinside_timer_start(joyinside_timer_t *timer, uint64_t delay_ms)
 {
     if (!timer) {
-        return JOYINSIDE_ERR_INVALID_ARG;
+        return ESP_ERR_INVALID_ARG;
     }
     joyinside_mutex_lock(global_timer->mutex);
     timer_insert_locked(timer, delay_ms);
@@ -206,10 +208,10 @@ int joyinside_timer_start(joyinside_timer_t *timer, uint64_t delay_ms)
     return timer_update();
 }
 
-int joyinside_timer_stop(joyinside_timer_t *timer)
+esp_err_t joyinside_timer_stop(joyinside_timer_t *timer)
 {
     if (!timer) {
-        return JOYINSIDE_ERR_INVALID_ARG;
+        return ESP_ERR_INVALID_ARG;
     }
     joyinside_mutex_lock(global_timer->mutex);
     timer_remove_locked(timer);
@@ -217,11 +219,11 @@ int joyinside_timer_stop(joyinside_timer_t *timer)
     return timer_update();
 }
 
-int joyinside_timer_reset(joyinside_timer_t *timer, uint64_t delay_ms)
+esp_err_t joyinside_timer_reset(joyinside_timer_t *timer, uint64_t delay_ms)
 {
     if (!timer) {
         joyinside_log_err(TAG, "Timer reset params invaled");
-        return JOYINSIDE_ERR_INVALID_ARG;
+        return ESP_ERR_INVALID_ARG;
     }
     // ★原子 remove+insert: 整段在同一把锁内, 关闭并发 reset 同一节点损坏共享链表的竞态(评审P2/HIGH-1)。
     joyinside_mutex_lock(global_timer->mutex);
@@ -255,7 +257,7 @@ joyinside_timer_t *joyinside_timer_create(char *name,
 
     if (delay_ms > 0) {
         int ret = joyinside_timer_start(timer, delay_ms);
-        if ( ret != JOYINSIDE_ERR_OK ) {
+        if ( ret != ESP_OK ) {
             //free(timer);
             return NULL;
         }

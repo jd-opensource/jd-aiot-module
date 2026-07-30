@@ -7,7 +7,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "joyinside_err.h"
+#include "esp_err.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -22,10 +22,10 @@ extern "C" {
  * @param[in]  data_len  Message length
  * @param[out] output    32-byte digest buffer
  *
- * @return JOYINSIDE_OK on success
+ * @return ESP_OK on success
  */
-joyinside_err_t hmac_sha256_sign(const unsigned char *key, size_t key_len,
-                                 const unsigned char *data, size_t data_len, uint8_t *output);
+esp_err_t hmac_sha256_sign(const unsigned char *key, size_t key_len,
+                             const unsigned char *data, size_t data_len, uint8_t *output);
 
 /**
  * @brief  Lowercase-hex encode a byte buffer into a freshly malloc'd string.

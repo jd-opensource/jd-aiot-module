@@ -5,7 +5,7 @@
 #include "esp_event.h"
 #include "freertos/event_groups.h"
 
-#include "joyinside_err.h"
+#include "esp_err.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -14,7 +14,7 @@ extern "C" {
 /**
  * @brief 初始化 WiFi 管理器
  */
-joyinside_err_t wifi_manager_init(void);
+esp_err_t wifi_manager_init(void);
 
 void wifi_manager_stop(void);
 
@@ -26,12 +26,12 @@ void wifi_manager_deinit(void);
 /**
  * @brief 快速连接 WiFi
  */
-joyinside_err_t wifi_manager_connect(const char *ssid, const char *password);
+esp_err_t wifi_manager_connect(const char *ssid, const char *password);
 
 /**
  * @brief 断开连接
  */
-joyinside_err_t wifi_manager_disconnect(void);
+esp_err_t wifi_manager_disconnect(void);
 
 /**
  * @brief 判断WIFI是否正常连接

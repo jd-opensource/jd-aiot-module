@@ -39,9 +39,10 @@ esp_err_t app_runtime_init(void)
         return err;
     }
 
-    if (joyinside_timer_init() != 0) {
-        joyinside_log_err(TAG, "Init failed: software timer init error");
-        return ESP_FAIL;
+    esp_err_t timer_err = joyinside_timer_init();
+    if (timer_err != ESP_OK) {
+        joyinside_log_err(TAG, "Init failed: software timer init returned %s", esp_err_to_name(timer_err));
+        return timer_err;
     }
 
     app_mem_dump("boot");

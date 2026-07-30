@@ -1,5 +1,5 @@
 #include "app_service.h"
-#include "app_err.h"
+#include "joyinside_err.h"
 
 #include <string.h>
 
@@ -19,7 +19,7 @@ esp_err_t app_service_register(const app_service_t *svc)
     }
     if (s_count >= APP_SERVICE_MAX) {
         joyinside_log_err(TAG, "Register '%s': registry full (%d)", svc->name, APP_SERVICE_MAX);
-        return APP_ERR_REGISTRY_FULL;
+        return JOYINSIDE_ERR_REGISTRY_FULL;
     }
     s_services[s_count] = *svc;
     s_count++;

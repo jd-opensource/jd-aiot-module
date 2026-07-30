@@ -8,15 +8,15 @@
 
 static const char *TAG = "hmac";
 
-joyinside_err_t hmac_sha256_sign(const unsigned char *key, size_t key_len,
-                                 const unsigned char *data, size_t data_len, uint8_t *output)
+esp_err_t hmac_sha256_sign(const unsigned char *key, size_t key_len,
+                             const unsigned char *data, size_t data_len, uint8_t *output)
 {
     mbedtls_md_context_t ctx;
     mbedtls_md_init(&ctx);
     const mbedtls_md_info_t *md_info = mbedtls_md_info_from_type(MBEDTLS_MD_SHA256);
     if (md_info == NULL) {
         joyinside_log_err(TAG, "Failed to get MD info for SHA256");
-        return JOYINSIDE_ERR_INVALID_ARG;
+        return ESP_ERR_INVALID_ARG;
     }
 
     mbedtls_md_setup(&ctx, md_info, 1);
@@ -24,25 +24,25 @@ joyinside_err_t hmac_sha256_sign(const unsigned char *key, size_t key_len,
     if (ret != 0) {
         joyinside_log_err(TAG, "HMAC start failed with error code: %d", ret);
         mbedtls_md_free(&ctx);
-        return JOYINSIDE_ERR_FAIL;
+        return ESP_FAIL;
     }
 
     ret = mbedtls_md_hmac_update(&ctx, data, data_len);
     if (ret != 0) {
         joyinside_log_err(TAG, "HMAC update failed with error code: %d", ret);
         mbedtls_md_free(&ctx);
-        return JOYINSIDE_ERR_FAIL;
+        return ESP_FAIL;
     }
 
     ret = mbedtls_md_hmac_finish(&ctx, output);
     if (ret != 0) {
         joyinside_log_err(TAG, "HMAC finish failed with error code: %d", ret);
         mbedtls_md_free(&ctx);
-        return JOYINSIDE_ERR_FAIL;
+        return ESP_FAIL;
     }
 
     mbedtls_md_free(&ctx);
-    return JOYINSIDE_OK;
+    return ESP_OK;
 }
 
 char *bytes_to_hex(const uint8_t *bytes, int length)

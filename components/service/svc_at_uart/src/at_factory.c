@@ -107,7 +107,7 @@ static bool factory_wifi_takeover(void)
     if (s_wifi_taken_over) {
         return true;
     }
-    if (wifi_manager_init() != JOYINSIDE_OK) {
+    if (wifi_manager_init() != ESP_OK) {
         joyinside_log_err(TAG, "Factory Wi-Fi init failed");
         return false;
     }
@@ -154,7 +154,7 @@ static void handle_write_wifi(const uint8_t *payload, uint16_t len)
         goto out;
     }
     wifi_manager_disconnect();
-    if (wifi_manager_connect(ssid, password_len ? password : NULL) != JOYINSIDE_OK) {
+    if (wifi_manager_connect(ssid, password_len ? password : NULL) != ESP_OK) {
         joyinside_log_err(TAG, "Factory Wi-Fi connect failed");
         rsp = FACTORY_STATUS_FAIL;
     }

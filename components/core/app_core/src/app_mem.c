@@ -1,5 +1,5 @@
 #include "app_mem.h"
-#include "app_err.h"
+#include "joyinside_err.h"
 
 #include <string.h>
 
@@ -86,7 +86,7 @@ esp_err_t app_mem_pool_register(const char *name, void *ptr, size_t size)
     }
     if (s_resident_count >= APP_MEM_POOL_MAX) {
         joyinside_log_err(TAG, "Register '%s': resident table full (%d)", name, APP_MEM_POOL_MAX);
-        return APP_ERR_REGISTRY_FULL;
+        return JOYINSIDE_ERR_REGISTRY_FULL;
     }
     s_residents[s_resident_count].name = name;
     s_residents[s_resident_count].ptr = ptr;
