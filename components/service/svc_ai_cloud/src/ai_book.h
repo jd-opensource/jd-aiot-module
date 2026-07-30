@@ -94,6 +94,23 @@ void ai_book_on_wake(void);
  */
 esp_err_t ai_book_resume(void);
 
+/**
+ * @brief  Notify audiobook worker that a cloud TTS binary frame arrived
+ *
+ * @note   Called from ai_session's WS binary handler after the frame passes the
+ *         down-link gate. Used only as a start gate for includeTTS book rounds;
+ *         actual TTS playback is still fed by ai_session.
+ */
+void ai_book_on_tts_audio(void);
+
+/**
+ * @brief  Notify audiobook worker that US673 reported playback finished
+ *
+ * @note   Called from svc_ai_cloud's APP_EVT_AI_REPLY_FINISHED handler. It only
+ *         wakes the book task; round-end session work remains in svc_ai_cloud.
+ */
+void ai_book_on_reply_finished(void);
+
 #ifdef __cplusplus
 }
 #endif

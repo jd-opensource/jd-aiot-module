@@ -55,7 +55,7 @@ static const char *TAG = "ai_book";
    leave enough playout to cover reconnect + burst-refill latency. */
 #define BOOK_RING_HIGH_WATER    (DRV_US673_PLAY_RING_BYTES - 128 * 1024)
 #define BOOK_RING_LOW_WATER     (512 * 1024)
-#define BOOK_TTS_WAIT_START_MS  5000        /* max wait for the lead-in TTS to start */
+#define BOOK_TTS_WAIT_START_MS  5000        /* protocol grace for the first lead-in TTS frame */
 #define BOOK_TTS_WAIT_END_MS    60000       /* max wait for the lead-in TTS / residual audio to finish */
 /* Max wait for US673 to drain the ring after EOF (upper bound; returns early
    once drained). Derives from ring depth. */
@@ -72,6 +72,11 @@ static const char *TAG = "ai_book";
 #define BOOK_PING_FAIL_MAX      3           /* consecutive keepalive send failures -> WS session dead, stop */
 
 #define BOOK_DL_LOG_MS          2000        /* download-health log interval (time-driven, not per-read) */
+/* Playback-end waits use the real APP_EVT_AI_REPLY_FINISHED notification when it
+   arrives, with a short recheck fallback because that event is posted through a
+   best-effort queue and does not cover prompt-only residual playback. */
+#define BOOK_WAIT_RECHECK_MS    500
+
 /* HTTPS read granularity. 2KB choked TLS throughput: per-read decrypt overhead
    dominates and the small fetch shrank the TCP recv window so the CDN backed off
    -> sustained ~10KB/s decay until underrun, full speed only right after each
@@ -112,6 +117,8 @@ static struct {
     SemaphoreHandle_t  lock;
     TaskHandle_t       task;
     bool inited;
+    volatile uint32_t tts_audio_seq;  /* bumped by each WS binary TTS frame; book task reads lock-free */
+    uint32_t pending_tts_base_seq;     /* tts_audio_seq snapshot when AUDIO_BOOK_PLAY arms a round */
 
     /* ── Resume-from-breakpoint (wake barge-in -> replay from where playout was) ── */
     long start_off;                /* this cycle's start byte offset: 0=head, >0=Range resume */
@@ -145,6 +152,13 @@ static char *book_strdup(const char *s)
     return p;
 }
 
+static void book_wake_waiter(void)
+{
+    if (_b.task) {
+        xTaskNotifyGive(_b.task);
+    }
+}
+
 /* ---- Uplink stop report: compute progress and send AUDIO_BOOK_STOP ---- */
 static void book_send_stop(const char *id, const char *cid, bool finish)
 {
@@ -167,7 +181,7 @@ static void book_send_stop(const char *id, const char *cid, bool finish)
 typedef struct { long pos; int content_len; } book_dl_ctx_t;
 
 /* One download-health line: live rate / buffer margin & trend / WiFi / progress,
-   about once per BOOK_DL_LOG_MS. */
+   about once per BOOK_DL_LOG_MS while HTTP data is arriving. */
 static void book_dl_health_log(const book_dl_ctx_t *dctx)
 {
     static int64_t last_ms = 0;
@@ -336,17 +350,39 @@ cleanup:
     return ret;
 }
 
-/* Wait until the player reaches want_active (or timeout / abort). Returns whether
-   the wait was cut short by stop_req. */
-static bool book_wait_until(bool want_active, int timeout_ms)
+static bool book_wait_tts_audio(uint32_t base_seq, int timeout_ms)
 {
-    int waited = 0;
-    while (waited < timeout_ms && !_b.stop_req) {
-        if (drv_us673_is_playing() == want_active) {
+    int64_t deadline = book_now_ms() + timeout_ms;
+    while (!_b.stop_req && _b.tts_audio_seq == base_seq) {
+        int64_t left = deadline - book_now_ms();
+        if (left <= 0) {
+            break;
+        }
+        TickType_t ticks = pdMS_TO_TICKS((uint32_t)left);
+        (void)ulTaskNotifyTake(pdTRUE, ticks > 0 ? ticks : 1);
+    }
+    return !_b.stop_req && _b.tts_audio_seq != base_seq;
+}
+
+/* Wait until the player becomes inactive (or timeout / abort). Returns whether
+   the wait was cut short by stop_req. Playback-end waits are event-assisted, not
+   event-only: APP_EVT_AI_REPLY_FINISHED wakes immediately when available, while
+   the bounded recheck covers dropped events and prompt-only residual playback. */
+static bool book_wait_inactive(int timeout_ms)
+{
+    (void)ulTaskNotifyTake(pdTRUE, 0);   /* drop stale finish notifications from earlier rounds */
+    int64_t deadline = book_now_ms() + timeout_ms;
+    while (!_b.stop_req) {
+        if (!drv_us673_is_playing()) {
             return false;
         }
-        vTaskDelay(pdMS_TO_TICKS(BOOK_POLL_MS));
-        waited += BOOK_POLL_MS;
+        int64_t left = deadline - book_now_ms();
+        if (left <= 0) {
+            break;
+        }
+        uint32_t wait_ms = (left > BOOK_WAIT_RECHECK_MS) ? BOOK_WAIT_RECHECK_MS : (uint32_t)left;
+        TickType_t ticks = pdMS_TO_TICKS(wait_ms);
+        (void)ulTaskNotifyTake(pdTRUE, ticks > 0 ? ticks : 1);
     }
     return _b.stop_req;
 }
@@ -365,6 +401,7 @@ static void book_task(void *arg)
            (4) strdup the params so a concurrent set_params can't free them (UAF). */
         char *url = NULL, *id = NULL, *cid = NULL;
         bool inc_tts = true, go;
+        uint32_t tts_base_seq = 0;
         long start_off = 0;
         xSemaphoreTake(_b.lock, portMAX_DELAY);
         go = _b.pending;
@@ -381,6 +418,7 @@ static void book_task(void *arg)
             id  = book_strdup(_b.id);
             cid = book_strdup(_b.chapter_id);
             inc_tts = _b.include_tts;
+            tts_base_seq = _b.pending_tts_base_seq;
         }
         xSemaphoreGive(_b.lock);
 
@@ -408,11 +446,20 @@ static void book_task(void *arg)
         book_ping_rearm();
 
         /* 1) Wait for the lead-in TTS / any residual audio to play out on US673
-              before streaming the body (V2 single player can't run in parallel). */
+              before streaming the body (V2 single player can't run in parallel).
+              The start gate keys on THIS round's WS binary TTS sequence, not on
+              drv_us673_is_playing(): a residual prompt/TTS from the previous
+              round would otherwise satisfy the gate, let the body start as soon
+              as that residual drains, and race the real lead-in TTS (arriving
+              later) on the single play channel. If no TTS frame arrives within
+              the grace window, treat includeTTS as advisory and start the body. */
         if (inc_tts) {
-            book_wait_until(true, BOOK_TTS_WAIT_START_MS);   /* tolerate never-starting */
+            bool tts_seen = book_wait_tts_audio(tts_base_seq, BOOK_TTS_WAIT_START_MS);
+            if (!tts_seen && !_b.stop_req && !drv_us673_is_playing()) {
+                joyinside_log_warn(TAG, "includeTTS set but no lead-in TTS audio arrived, start body");
+            }
         }
-        book_wait_until(false, BOOK_TTS_WAIT_END_MS);        /* wait for it to finish */
+        book_wait_inactive(BOOK_TTS_WAIT_END_MS);        /* wait for it to finish */
 
         /* ── establish: atomically "re-check abort + commit STREAMING" in the lock
               — closes the "checked stop_req, then woken before EXIT_WAKE_UP" gap.
@@ -552,7 +599,7 @@ static void book_task(void *arg)
                and permanently truncates the ring tail buffered at EOF (lesson #2). */
             joyinside_log_info(TAG, "download EOF, draining US673");
             drv_us673_reply_all_sent();
-            book_wait_until(false, BOOK_DRAIN_WAIT_MS);
+            book_wait_inactive(BOOK_DRAIN_WAIT_MS);
             if (_b.stop_by_wake) {
                 /* Woken during drain: same as abort, channel taken over, never
                    report STOP (deep buffer + burst make the drain window long, so
@@ -634,6 +681,7 @@ static void book_ping_task(void *arg)
                Fate ultimately decided by the reconnect path. */
             joyinside_log_warn(TAG, "ping failed x%d, WS session dead -> stop book", _b.ping_fail);
             _b.stop_req = true;
+            book_wake_waiter();
             continue;   /* don't re-arm; keepalive stops */
         }
         joyinside_log_warn(TAG, "ping failed (pr=%d, fail=%d, reconnecting=%d active=%d) — re-arm and retry",
@@ -742,8 +790,10 @@ esp_err_t ai_book_play(void)
     }
     book_resume_ctx_clear_locked();   /* explicit new chapter -> void any pending resume */
     _b.pending = true;
+    _b.pending_tts_base_seq = _b.tts_audio_seq;
     if (_b.state != BOOK_IDLE) {   /* still playing the previous chapter: ask it to wrap up */
         _b.stop_req = true;
+        book_wake_waiter();
     }
     xSemaphoreGive(_b.lock);
 
@@ -770,11 +820,29 @@ esp_err_t ai_book_stop(void)
            an earlier wake source -> abort would reset+END a channel already taken
            by a new session, truncating the reply (lesson #1). */
         _b.stop_req = true;
+        book_wake_waiter();
     }
     st = _b.state; pending_v = _b.pending; stop_req_v = _b.stop_req;
     xSemaphoreGive(_b.lock);
     joyinside_log_info(TAG, "stop: state=%d pending=%d stop_req=%d", st, pending_v, stop_req_v);
     return ESP_OK;
+}
+
+void ai_book_on_tts_audio(void)
+{
+    if (_b.inited) {
+        _b.tts_audio_seq++;
+        if (_b.state == BOOK_WAIT_TTS) {
+            book_wake_waiter();
+        }
+    }
+}
+
+void ai_book_on_reply_finished(void)
+{
+    if (_b.inited && _b.state != BOOK_IDLE) {
+        book_wake_waiter();
+    }
 }
 
 void ai_book_on_wake(void)
@@ -788,7 +856,8 @@ void ai_book_on_wake(void)
         /* Set stop_by_wake BEFORE stop_req so any observer that sees stop_req also
            sees stop_by_wake -> the abort branch never resets/ENDs a taken channel. */
         _b.stop_by_wake = true;
-        _b.stop_req     = true;
+        _b.stop_req = true;
+        book_wake_waiter();
         /* Snapshot the resume context for a post-dialog resume. Breakpoint = the
            real playout position, computed now as dl_pos - pending (lesson #19):
            after EOF recv_cb has stopped and US673 is still draining, so only a
@@ -828,8 +897,10 @@ esp_err_t ai_book_resume(void)
         _b.start_off   = _b.resume_off;   /* cycle-start uses this -> first GET Range-resumes from the breakpoint */
         _b.include_tts = false;           /* local resume has no server lead-in TTS */
         _b.pending     = true;
+        _b.pending_tts_base_seq = _b.tts_audio_seq;
         if (_b.state != BOOK_IDLE) {
             _b.stop_req = true;   /* belt: usually already IDLE after a wake */
+            book_wake_waiter();
         }
         _b.resume_pending = false;
         off = _b.start_off;

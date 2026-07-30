@@ -598,7 +598,9 @@ static void ws_handle_binary(const esp_websocket_event_data_t *data)
     }
     /* Streaming cloud TTS mp3. Refresh the window, then feed the player in
        chunks bounded by DRV_US673_FEED_MAX_LEN (over-limit is silently dropped
-       by the driver — the split is the caller's responsibility, per contract). */
+       by the driver — the split is the caller's responsibility, per contract).
+       Notify the audiobook start gate only after the frame has been queued to the
+       player, so the waiter never observes the TTS marker before playable data. */
     ai_chat_timer_tick();
 
     const uint8_t *p = (const uint8_t *)data->data_ptr;
@@ -608,6 +610,9 @@ static void ws_handle_binary(const esp_websocket_event_data_t *data)
         drv_us673_play_feed(p, chunk);
         p += chunk;
         remaining -= chunk;
+    }
+    if (data->data_len > 0) {
+        ai_book_on_tts_audio();
     }
 }
 

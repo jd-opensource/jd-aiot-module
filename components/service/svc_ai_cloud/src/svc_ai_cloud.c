@@ -171,6 +171,8 @@ static void on_reply_finished(const app_event_t *evt, void *ctx)
     (void)evt;
     (void)ctx;
 
+    ai_book_on_reply_finished();
+
     /* Refresh the silence window: the reply just played out, so the turn is a
        genuine activity boundary — arm a fresh 15s window for the next turn.
        (Re-opening the mic without a wake word is deferred per approved
