@@ -1,12 +1,12 @@
 #include "svc_at_uart.h"
 
+#include <string.h>
 #include <time.h>
 
 #include "joyinside_log.h"
 
 #include "app_event.h"
 #include "app_system.h"
-#include "svc_dev_info.h"
 #include "drv_at_uart.h"
 #include "drv_us673.h"
 #include "at_commands.h"
@@ -42,8 +42,6 @@ static const char *TAG = "svc_at_uart";
 #define AT_CMD_MODEL_STATUS_CHANGE   0x0107
 #define AT_CMD_VOL_CHANGE_NOTIFY     0x040D
 #define AT_CMD_AUDIO_ENABLE_NOTIFY   0x040c
-
-#define AT_VOLUME_DEFAULT            80
 
 static at_uart_async_cb_t s_spec_cb;
 static void              *s_spec_ctx;
@@ -144,10 +142,14 @@ static void on_ntp_synced(const app_event_t *evt, void *ctx)
 
 static void on_volume_changed(const app_event_t *evt, void *ctx)
 {
-    (void)evt;
     (void)ctx;
-    int vol = AT_VOLUME_DEFAULT;
-    dev_info_get(KV_DEV_VOL, (char *)&vol, sizeof(vol));
+    int vol = 0;
+    const void *payload = app_event_payload(evt);
+    if (evt->len != sizeof(vol) || payload == NULL) {
+        joyinside_log_warn(TAG, "Volume changed: missing payload");
+        return;
+    }
+    memcpy(&vol, payload, sizeof(vol));
     uint8_t v = (uint8_t)vol;
     drv_at_uart_raw_send(AT_CMD_VOL_CHANGE_NOTIFY, &v, 1);
 }

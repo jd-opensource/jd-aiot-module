@@ -1,4 +1,7 @@
 #include "svc_audio.h"
+
+#include <string.h>
+
 #include "app_event.h"
 
 #include "joyinside_log.h"
@@ -44,10 +47,14 @@ static bool on_multi_dialogue(void *ctx)
 
 static void on_volume_changed(const app_event_t *evt, void *ctx)
 {
-    (void)evt;
     (void)ctx;
-    int vol = AUDIO_VOLUME_DEFAULT;
-    dev_info_get(KV_DEV_VOL, (char *)&vol, sizeof(vol));
+    int vol = 0;
+    const void *payload = app_event_payload(evt);
+    if (evt->len != sizeof(vol) || payload == NULL) {
+        joyinside_log_warn(TAG, "Volume changed: missing payload");
+        return;
+    }
+    memcpy(&vol, payload, sizeof(vol));
     if (vol < 0) {
         vol = 0;
     } else if (vol > AUDIO_VOLUME_MAX) {
@@ -130,7 +137,9 @@ static esp_err_t svc_audio_start(void *ctx)
        svc_at_uart -> AT_CMD_VOL_CHANGE_NOTIFY (report to the MCU host). Done in
        start (not init) so every subscriber is already subscribed and US673 is
        ready — start_all runs only after all services' init_all completes. */
-    app_event_post(APP_EVT_VOLUME_CHANGED);
+    int vol = AUDIO_VOLUME_DEFAULT;
+    dev_info_get(KV_DEV_VOL, (char *)&vol, sizeof(vol));
+    app_event_post_data(APP_EVT_VOLUME_CHANGED, &vol, sizeof(vol));
     return ESP_OK;
 }
 

@@ -341,7 +341,7 @@ static void handle_volume_set(const uint8_t *payload, uint16_t len)
             joyinside_log_err(TAG, "Volume set failed: persist %s", esp_err_to_name(err));
             status = AT_STATUS_BAD_ARG;
         } else {
-            app_event_post(APP_EVT_VOLUME_CHANGED);
+            app_event_post_data(APP_EVT_VOLUME_CHANGED, &vol, sizeof(vol));
         }
     }
     drv_at_uart_raw_send(AT_CMD_VOLUME_SET_RSP, &status, 1);
