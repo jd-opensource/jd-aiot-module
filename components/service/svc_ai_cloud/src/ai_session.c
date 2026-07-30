@@ -270,8 +270,18 @@ static void e_chat_exit_func(cJSON *eventData_obj)
        play_reset was a no-op (stale round). */
     s_chat_exited = true;
     ai_dialogue_end_session(false);
-    drv_us673_play_prompt("voice_exit.mp3");
-    joyinside_log_info(TAG, "VOICE_CHAT_EXIT: session torn down, exit prompt queued");
+    if (ai_book_has_resume_pending()) {
+        /* This turn interrupted a book (wake) and the cloud exited without a new
+           book command: resume the book from the breakpoint instead of the
+           voice_exit chirp. end_session already aborted the download while keeping
+           the resume context (ai_book_abort). s_chat_exited stays true — the WS
+           down-link gate must stay closed for the trailing farewell events; the
+           resumed book streams over its own CDN path, not the WS down-link. */
+        ai_book_resume();
+    } else {
+        drv_us673_play_prompt("voice_exit.mp3");
+    }
+    joyinside_log_info(TAG, "VOICE_CHAT_EXIT: session torn down");
 }
 
 static void e_call_end_func(cJSON *eventData_obj)

@@ -154,13 +154,25 @@ static void on_chat_timeout(void)
        EXIT_WAKE_UP, lesson #6), tell the cloud (interrupt), clear the local
        player/session state, and send WRITE_DIALOGUE_STATUS(OVER). Runs on the
        chat-timer worker (safe for the interrupt WS send). */
-    ai_dialogue_end_session(true);
-    /* 1:1 with legacy chat_timeout: chirp the exit prompt after teardown. The
-       prompt is async (enqueued to the US673 prompt queue); the prompt task
-       interrupts any in-flight TTS and resets the ring itself, so it lands
-       cleanly regardless of whether end_session's play_reset was a no-op
-       (it is a no-op when the round generation no longer matches the owner). */
-    drv_us673_play_prompt("voice_exit.mp3");
+    if (ai_book_has_resume_pending()) {
+        /* A content-less round that interrupted a book (wake, then no cloud
+           reply -> silence timeout): resume the book from the breakpoint
+           instead of tearing it down. end_session aborts the in-flight download
+           but keeps the resume context (ai_book_abort, not stop); the following
+           resume re-arms the book task from the snapshot offset. No voice_exit:
+           the book reclaiming the play channel is itself the "back to audiobook"
+           signal, and the prompt would race the resumed stream over the ring. */
+        ai_dialogue_end_session(true);
+        ai_book_resume();
+    } else {
+        ai_dialogue_end_session(true);
+        /* 1:1 with legacy chat_timeout: chirp the exit prompt after teardown. The
+           prompt is async (enqueued to the US673 prompt queue); the prompt task
+           interrupts any in-flight TTS and resets the ring itself, so it lands
+           cleanly regardless of whether end_session's play_reset was a no-op
+           (it is a no-op when the round generation no longer matches the owner). */
+        drv_us673_play_prompt("voice_exit.mp3");
+    }
     joyinside_log_info(TAG, "AI dialog session timed out; ended");
 }
 

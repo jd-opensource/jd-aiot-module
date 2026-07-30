@@ -65,11 +65,39 @@ esp_err_t ai_book_play(void);
  * @brief  Stop playback on cloud request (AUDIO_BOOK_STOP)
  *
  * @note   Cancels a not-yet-started chapter and aborts an in-flight one; the
- *         book task cleans up the channel and reports progress itself.
+ *         book task cleans up the channel and reports progress itself. This is
+ *         the "explicit stop" entry point — cloud AUDIO_BOOK_STOP, a device-side
+ *         stop (e.g. a hardware key) and factory-reset teardown all call it. It
+ *         voids any wake-armed resume context: the book will NOT come back.
  *
  * @return ESP_OK (no-op if never initialised)
  */
 esp_err_t ai_book_stop(void);
+
+/**
+ * @brief  Abort an in-flight chapter but keep a wake-armed resume context
+ *
+ * @note   Same halt as ai_book_stop but does NOT void the resume context. The
+ *         session teardown funnel (ai_dialogue_end_session) uses this: it must
+ *         reclaim the shared play ring yet still allow a pending resume to fire
+ *         after the dialog round (timeout / VOICE_CHAT_EXIT). A subsequent
+ *         ai_book_resume() picks up the breakpoint.
+ *
+ * @return ESP_OK (no-op if never initialised)
+ */
+esp_err_t ai_book_abort(void);
+
+/**
+ * @brief  Whether a wake-armed resume is pending
+ *
+ * @note   True if a prior wake snapshotted a resume context that has not been
+ *         consumed by ai_book_resume() or voided by a new play / explicit stop.
+ *         The timeout / chat-exit paths use this to decide between resuming the
+ *         book and the ordinary voice_exit teardown.
+ *
+ * @return true if a resume is pending
+ */
+bool ai_book_has_resume_pending(void);
 
 /**
  * @brief  Wake-word barge-in while a book is playing
@@ -85,10 +113,10 @@ void ai_book_on_wake(void);
 /**
  * @brief  Resume the wake-interrupted chapter after the dialog round ends
  *
- * @note   Called on the WS task from the dialog COMPLETE handler. If a prior
- *         wake snapshotted a resume context (and it was not superseded by a new
- *         play/stop), replays from the breakpoint offset without the lead-in
- *         TTS. No-op otherwise.
+ * @note   Called when a dialog round ends (COMPLETE / timeout / VOICE_CHAT_EXIT)
+ *         if a prior wake snapshotted a resume context (and it was not superseded
+ *         by a new play / explicit stop). Replays from the breakpoint offset
+ *         without the lead-in TTS. No-op otherwise.
  *
  * @return ESP_OK (no-op if nothing to resume)
  */

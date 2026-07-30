@@ -804,16 +804,18 @@ esp_err_t ai_book_play(void)
     return ESP_OK;
 }
 
-esp_err_t ai_book_stop(void)
+/* Halt an in-flight chapter: cancel a not-yet-started pending chapter and abort
+   any active download (book_task observes stop_req and wraps up on its next
+   chunk). When clear_resume is true a pending wake-armed resume context is also
+   voided (an explicit stop means "don't come back to the book"); false leaves it
+   intact so the session teardown funnel can still resume after the round.
+   Must be called inside _b.lock. Does NOT touch stop_by_wake (see ai_book_stop). */
+static void book_halt_locked(bool clear_resume)
 {
-    if (!_b.inited) {
-        return ESP_OK;
-    }
-    book_state_t st;
-    bool pending_v, stop_req_v;
-    xSemaphoreTake(_b.lock, portMAX_DELAY);
     _b.pending = false;   /* cancel a not-yet-started chapter: "PLAY(B) then STOP still plays B" */
-    book_resume_ctx_clear_locked();   /* explicit stop -> void any pending resume */
+    if (clear_resume) {
+        book_resume_ctx_clear_locked();   /* explicit stop -> void any pending resume */
+    }
     if (_b.state != BOOK_IDLE) {
         /* Do NOT touch stop_by_wake: it is the "channel taken over by wake" latch,
            cleared only by book_task at cycle start. Writing false here would erase
@@ -822,10 +824,48 @@ esp_err_t ai_book_stop(void)
         _b.stop_req = true;
         book_wake_waiter();
     }
+}
+
+esp_err_t ai_book_stop(void)
+{
+    if (!_b.inited) {
+        return ESP_OK;
+    }
+    book_state_t st;
+    bool pending_v, stop_req_v;
+    xSemaphoreTake(_b.lock, portMAX_DELAY);
+    book_halt_locked(true);   /* explicit stop: abort + void resume */
     st = _b.state; pending_v = _b.pending; stop_req_v = _b.stop_req;
     xSemaphoreGive(_b.lock);
     joyinside_log_info(TAG, "stop: state=%d pending=%d stop_req=%d", st, pending_v, stop_req_v);
     return ESP_OK;
+}
+
+esp_err_t ai_book_abort(void)
+{
+    if (!_b.inited) {
+        return ESP_OK;
+    }
+    book_state_t st;
+    bool pending_v, stop_req_v;
+    xSemaphoreTake(_b.lock, portMAX_DELAY);
+    book_halt_locked(false);   /* session teardown: abort but keep resume context */
+    st = _b.state; pending_v = _b.pending; stop_req_v = _b.stop_req;
+    xSemaphoreGive(_b.lock);
+    joyinside_log_info(TAG, "abort: state=%d pending=%d stop_req=%d", st, pending_v, stop_req_v);
+    return ESP_OK;
+}
+
+bool ai_book_has_resume_pending(void)
+{
+    if (!_b.inited) {
+        return false;
+    }
+    bool v;
+    xSemaphoreTake(_b.lock, portMAX_DELAY);
+    v = _b.resume_pending;
+    xSemaphoreGive(_b.lock);
+    return v;
 }
 
 void ai_book_on_tts_audio(void)

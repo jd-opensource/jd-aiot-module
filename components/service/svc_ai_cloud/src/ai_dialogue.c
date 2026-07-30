@@ -78,12 +78,16 @@ bool ai_dialogue_is_active(void)
 
 void ai_dialogue_end_session(bool send_interrupt)
 {
-    /* Stop the audiobook first: session-end is the shared teardown funnel, and a
+    /* Abort the audiobook first: session-end is the shared teardown funnel, and a
        still-alive book task keeps its 1s download/ping loop writing MP3 into the
        shared US673 play ring — it would collide with the voice_exit prompt over
        the play channel and restart PLAY_CLOUD (US673 0x020d storm). Mirrors the
-       reference's set_chat_status(false) -> audio_book_stop(). */
-    ai_book_stop();
+       reference's set_chat_status(false) -> audio_book_stop(). Use ai_book_abort
+       (not ai_book_stop) so a wake-armed resume context survives — a timeout /
+       chat-exit that ends a content-less round must still be able to resume the
+       book afterwards (ai_book_resume, called by the caller). Mirrors reference
+       intent; the reference cleared ctx here too and lost resume on timeout. */
+    ai_book_abort();
     /* Stop honouring uplink: ESP-side drop + source EXIT_WAKE_UP (lesson #6). */
     drv_us673_set_chat_active(false);
     drv_us673_mic_stop();
