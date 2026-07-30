@@ -1,22 +1,21 @@
 /*
  * ai_book.c — audiobook playback controller. See ai_book.h.
  *
- * Faithful clean-room port of joyinside_book.c. External symbols are mapped onto
- * the frozen driver / session contracts:
- *   cias_send_book_data       -> drv_us673_play_feed_book   (is_book-gated drop)
- *   cias_play_pending_bytes   -> drv_us673_pending_bytes
- *   cias_play_is_active       -> drv_us673_is_playing
- *   cias_play_data_reset      -> drv_us673_play_reset       (generation latch, lesson #1)
- *   cias_send_play_data_end   -> drv_us673_play_end
- *   cias_cloud_tts_done       -> drv_us673_reply_all_sent   (EOF drain, lesson #2)
- *   cias_play_set_book        -> drv_us673_set_book
- *   cias_hd_block_begin       -> drv_us673_uplink_block_begin
- *   cias_message_send(EXIT..) -> drv_us673_mic_stop         (source stop, lesson #6)
- *   cias_arm_book_followup    -> drv_us673_arm_book_followup
- *   audio_message_book_*      -> ai_outbound_book_*         (shares the session mid)
- *   joyinside_book_ping       -> ai_outbound_book_ping
- *   set_chat_timer(true)      -> ai_chat_timer_tick
- *   joyinside_reconnecting    -> ai_reconnect_is_pending
+ * Clean-room port of joyinside_book.c onto the frozen driver/session contracts:
+ *   cias_send_book_data      -> drv_us673_play_feed_book   (is_book-gated)
+ *   cias_play_pending_bytes -> drv_us673_pending_bytes
+ *   cias_play_is_active     -> drv_us673_is_playing
+ *   cias_play_data_reset    -> drv_us673_play_reset       (generation latch, lesson #1)
+ *   cias_send_play_data_end-> drv_us673_play_end
+ *   cias_cloud_tts_done     -> drv_us673_reply_all_sent   (EOF drain, lesson #2)
+ *   cias_play_set_book      -> drv_us673_set_book
+ *   cias_hd_block_begin     -> drv_us673_uplink_block_begin
+ *   cias_message_send(EXIT) -> drv_us673_mic_stop         (source stop, lesson #6)
+ *   cias_arm_book_followup  -> drv_us673_arm_book_followup
+ *   audio_message_book_*    -> ai_outbound_book_*         (shares the session mid)
+ *   joyinside_book_ping     -> ai_outbound_book_ping
+ *   set_chat_timer(true)    -> ai_chat_timer_tick
+ *   joyinside_reconnecting  -> ai_reconnect_is_pending
  */
 
 #include "ai_book.h"
@@ -47,18 +46,15 @@
 static const char *TAG = "ai_book";
 
 #define BOOK_PING_INTERVAL_MS   1000        /* keepalive period (protocol requires <=2s) */
-/* Hysteresis burst dual water marks (lesson #20): buffer reaching HIGH tears the
-   HTTP connection down and goes idle (network fully freed); dropping to LOW
-   re-opens a Range burst to refill. HIGH derives from the ring size leaving a
-   128 KB over-shoot margin (one chunk <=1 KB can overrun before the whole-block
-   check); it must stay > the driver pre-buffer threshold. LOW must be < HIGH and
-   leave enough playout to cover reconnect + burst-refill latency. */
+/* Hysteresis burst dual water marks (lesson #20): HIGH frees the network
+   (go idle); LOW re-opens a Range burst. HIGH leaves a 128 KB over-shoot margin
+   and must stay > driver pre-buffer threshold; LOW must cover reconnect +
+   burst-refill latency. */
 #define BOOK_RING_HIGH_WATER    (DRV_US673_PLAY_RING_BYTES - 128 * 1024)
 #define BOOK_RING_LOW_WATER     (512 * 1024)
 #define BOOK_TTS_WAIT_START_MS  5000        /* protocol grace for the first lead-in TTS frame */
 #define BOOK_TTS_WAIT_END_MS    60000       /* max wait for the lead-in TTS / residual audio to finish */
-/* Max wait for US673 to drain the ring after EOF (upper bound; returns early
-   once drained). Derives from ring depth. */
+/* Max wait for US673 to drain the ring after EOF (upper bound; returns early once drained). */
 #define BOOK_DRAIN_WAIT_MS      ((DRV_US673_PLAY_RING_BYTES / 8192) * 1000 + 20000)
 #define BOOK_POLL_MS            100
 #define BOOK_IDLE_NODRAIN_MS    15000       /* idle no-consumption warn interval (warn only, never hard-stop) */
@@ -72,15 +68,13 @@ static const char *TAG = "ai_book";
 #define BOOK_PING_FAIL_MAX      3           /* consecutive keepalive send failures -> WS session dead, stop */
 
 #define BOOK_DL_LOG_MS          2000        /* download-health log interval (time-driven, not per-read) */
-/* Playback-end waits use the real APP_EVT_AI_REPLY_FINISHED notification when it
-   arrives, with a short recheck fallback because that event is posted through a
-   best-effort queue and does not cover prompt-only residual playback. */
+/* Playback-end waits on APP_EVT_AI_REPLY_FINISHED with a recheck fallback
+   (event is best-effort, doesn't cover prompt-only residual playback). */
 #define BOOK_WAIT_RECHECK_MS    500
 
-/* HTTPS read granularity. 2KB choked TLS throughput: per-read decrypt overhead
-   dominates and the small fetch shrank the TCP recv window so the CDN backed off
-   -> sustained ~10KB/s decay until underrun, full speed only right after each
-   reconnect. 8KB amortizes the decrypt and keeps the window open. */
+/* HTTPS read granularity. 2KB choked TLS: per-read decrypt overhead dominated
+   and shrank the TCP window -> CDN backed off -> ~10KB/s decay until underrun.
+   8KB amortizes decrypt and keeps the window open. */
 #define BOOK_DL_READ_BUF        8192
 
 typedef enum {
@@ -90,11 +84,10 @@ typedef enum {
 } book_state_t;
 
 /* ── Play control state machine ──
- * state/pending/stop_req/stop_by_wake are guarded by _b.lock and accessed
- * concurrently by the WS/event/book contexts, so every transition is done inside
- * the lock. Exception: the book task hot path reads these as volatile polls
- * (avoids locking per chunk; worst case one extra poll); and the ping worker may
- * set stop_req=true lock-free (single bool, one-way, cleared at cycle start). */
+ * state/pending/stop_req/stop_by_wake guarded by _b.lock; every transition
+ * inside the lock. Exceptions: book task hot path reads them as volatile
+ * polls (no per-chunk lock); ping worker may set stop_req=true lock-free
+ * (single bool, one-way, cleared at cycle start). */
 static struct {
     char *id;
     char *chapter_id;
@@ -108,9 +101,8 @@ static struct {
     int  ping_fail;                /* consecutive keepalive send failures */
     int64_t start_ms;              /* body playback start time (for progress) */
 
-    /* Keepalive: private one-shot esp_timer, re-armed after each send. NOT hung
-       on any shared timer list. The callback only gives ping_sem; the blocking
-       WS write lives on book_ping_task (lesson #15). */
+    /* Keepalive: private one-shot esp_timer, re-armed after each send. Callback
+       only gives ping_sem; blocking WS write lives on book_ping_task (lesson #15). */
     esp_timer_handle_t ping_timer;
     SemaphoreHandle_t  ping_sem;
     SemaphoreHandle_t  start_sem;  /* wakes the book task to begin a cycle (real work gated by pending) */
@@ -169,10 +161,9 @@ static void book_send_stop(const char *id, const char *cid, bool finish)
     joyinside_log_info(TAG, "send STOP: id=%s cid=%s progress=%ds finish=%d (wake=%d)",
              id, cid, progress, finish, _b.stop_by_wake);
     ai_outbound_book_stop(id, cid, progress, finish);
-    /* Arm a one-shot mic-open: the cloud usually opens a dialog right after a
-       book stops, so once its reply plays out (0x020d) CIAS opens the mic
-       without a wake word. Wake-abort does NOT arm it (US673 is already
-       recording from the KWS wake). */
+    /* Arm a one-shot mic-open: cloud usually opens a dialog right after a book
+       stops, so once its reply plays out (0x020d) CIAS opens the mic without a
+       wake word. Wake-abort skips it (US673 already recording from KWS). */
     if (!_b.stop_by_wake) {
         drv_us673_arm_book_followup();
     }
@@ -234,9 +225,9 @@ static int book_http_recv_cb(book_dl_ctx_t *dctx, unsigned char *buf, int len, i
     }
     if (dctx) {
         dctx->pos = (long)offset + len;   /* offset = cumulative start of this block; Range resumes from it */
-        /* Store the raw download position, not "download - backlog": after EOF
-           this cb stops firing, so a stored delta would freeze at the EOF moment
-           (US673 still draining); on_wake computes dl_pos - pending live. */
+        /* Store raw download position, not "download - backlog": after EOF this
+           cb stops firing, so a stored delta would freeze at EOF (US673 still
+           draining); on_wake computes dl_pos - pending live. */
         _b.dl_pos = dctx->pos;
         if (dctx->content_len < 0) {
             dctx->content_len = offset + content_length;   /* first block gives the true total */
@@ -260,9 +251,9 @@ static int book_http_recv_cb(book_dl_ctx_t *dctx, unsigned char *buf, int len, i
             return -1;   /* non-stop_req abort -> book_task takes the Range-resume branch */
         }
     }
-    /* Hysteresis burst: buffer hit HIGH -> pause flag + tear the connection down
-       to idle; book_task waits for LOW then Range-bursts to refill. Judged after
-       the whole block (over-shoot <=1 chunk; HIGH's 128 KB margin absorbs it). */
+    /* Hysteresis burst: buffer hit HIGH -> pause + tear connection to idle;
+       book_task waits for LOW then Range-bursts. Judged after the whole block
+       (over-shoot <=1 chunk; HIGH's 128 KB margin absorbs it). */
     if (drv_us673_pending_bytes() >= BOOK_RING_HIGH_WATER) {
         _b.dl_paused = true;
         return -1;
@@ -364,10 +355,9 @@ static bool book_wait_tts_audio(uint32_t base_seq, int timeout_ms)
     return !_b.stop_req && _b.tts_audio_seq != base_seq;
 }
 
-/* Wait until the player becomes inactive (or timeout / abort). Returns whether
-   the wait was cut short by stop_req. Playback-end waits are event-assisted, not
-   event-only: APP_EVT_AI_REPLY_FINISHED wakes immediately when available, while
-   the bounded recheck covers dropped events and prompt-only residual playback. */
+/* Wait until player inactive (or timeout/abort). Returns whether cut short by
+   stop_req. Event-assisted: APP_EVT_AI_REPLY_FINISHED wakes immediately, the
+   bounded recheck covers dropped events + prompt-only residual playback. */
 static bool book_wait_inactive(int timeout_ms)
 {
     (void)ulTaskNotifyTake(pdTRUE, 0);   /* drop stale finish notifications from earlier rounds */
@@ -394,11 +384,11 @@ static void book_task(void *arg)
         xSemaphoreTake(_b.start_sem, portMAX_DELAY);
 
         /* ── cycle-start: atomically pick up one play request inside _b.lock ──
-           start_sem only means "maybe work"; the real test is pending. Inside one
-           lock: (1) only proceed if pending; (2) consume it (pending=false) and
-           clear stop_req/stop_by_wake; (3) pre-set state=WAIT_TTS (not IDLE) so a
-           later on_wake/stop observes "in progress" and correctly sets stop_req;
-           (4) strdup the params so a concurrent set_params can't free them (UAF). */
+           start_sem only means "maybe work"; the real test is pending. In one
+           lock: (1) proceed only if pending; (2) consume it + clear stop_req/
+           stop_by_wake; (3) pre-set state=WAIT_TTS (not IDLE) so a later on_wake/
+           stop sees "in progress" and sets stop_req; (4) strdup params so a
+           concurrent set_params can't free them (UAF). */
         char *url = NULL, *id = NULL, *cid = NULL;
         bool inc_tts = true, go;
         uint32_t tts_base_seq = 0;
@@ -440,19 +430,16 @@ static void book_task(void *arg)
         }
 
         /* Keepalive safety net: re-arm unconditionally at cycle start. The prior
-           cycle's cb may have stopped re-arming after seeing IDLE/stop_req
-           (chapter switch especially), which would leave the new chapter without
-           keepalive -> server timeout. start_once is idempotent + thread-safe. */
+           cycle's cb may have stopped re-arming after IDLE/stop_req (chapter switch),
+           leaving the new chapter without keepalive -> server timeout. */
         book_ping_rearm();
 
-        /* 1) Wait for the lead-in TTS / any residual audio to play out on US673
-              before streaming the body (V2 single player can't run in parallel).
-              The start gate keys on THIS round's WS binary TTS sequence, not on
-              drv_us673_is_playing(): a residual prompt/TTS from the previous
-              round would otherwise satisfy the gate, let the body start as soon
-              as that residual drains, and race the real lead-in TTS (arriving
-              later) on the single play channel. If no TTS frame arrives within
-              the grace window, treat includeTTS as advisory and start the body. */
+        /* 1) Wait for the lead-in TTS / residual audio to play out before
+              streaming the body (single player can't run in parallel). Gate keys
+              on THIS round's WS TTS sequence, not is_playing(): a residual from
+              the previous round would otherwise satisfy the gate and race the
+              real lead-in TTS on the single channel. No TTS frame in the grace
+              window -> treat includeTTS as advisory, start the body. */
         if (inc_tts) {
             bool tts_seen = book_wait_tts_audio(tts_base_seq, BOOK_TTS_WAIT_START_MS);
             if (!tts_seen && !_b.stop_req && !drv_us673_is_playing()) {
@@ -463,9 +450,9 @@ static void book_task(void *arg)
 
         /* ── establish: atomically "re-check abort + commit STREAMING" in the lock
               — closes the "checked stop_req, then woken before EXIT_WAKE_UP" gap.
-              A sub-us residual window remains between unlock and the first UART
-              write; a wake exactly there mis-sends EXIT_WAKE_UP+set_book and
-              self-heals via the 15s chat timeout (lesson #12). */
+              A sub-us window remains between unlock and the first UART write; a
+              wake there mis-sends EXIT_WAKE_UP+set_book, self-heals via the 15s
+              chat timeout (lesson #12). */
         bool aborted_early;
         xSemaphoreTake(_b.lock, portMAX_DELAY);
         aborted_early = _b.stop_req;
@@ -482,10 +469,10 @@ static void book_task(void *arg)
 
         /* 2) Uplink open event + HTTP stream the body to US673. */
         _b.start_ms = book_now_ms();
-        /* Stop US673 recording at the source (lesson #6): otherwise it uploads the
-           book's own audio via the mic as "speech" (pollutes ASR + steals WS
-           bandwidth -> WS write timeout drop). hd_block alone is unreliable (TTS
-           tail clears it / ignored full-duplex); it is only a single-turn belt. */
+        /* Stop US673 recording at the source (lesson #6): else it uploads the
+           book's own audio as "speech" (pollutes ASR + steals WS bandwidth ->
+           WS write timeout). hd_block alone is unreliable (TTS tail clears it /
+           ignored full-duplex); single-turn belt only. */
         drv_us673_uplink_block_begin();
         drv_us673_mic_stop();
         drv_us673_set_book(true);   /* mark this round audiobook: underrun warnings apply */
@@ -516,7 +503,7 @@ static void book_task(void *arg)
             if (_b.dl_paused) {   /* hysteresis pause (not a drop): free the network, wait for LOW then burst */
                 _b.dl_paused = false;
                 joyinside_log_info(TAG, "buffer full, pause DL; idle until low-water %dKB", BOOK_RING_LOW_WATER / 1024);
-                /* No "buffer dropped to LOW" event source; polling is the existing
+                /* No "buffer dropped to LOW" event; polling is the existing
                    pattern. Idle no-drain watchdog: buffer not dropping for
                    BOOK_IDLE_NODRAIN_MS -> warn only, never hard-stop (a legit
                    prompt/insert can hold the player >15s; lesson #20). */
@@ -570,7 +557,7 @@ static void book_task(void *arg)
             joyinside_log_info(TAG, "aborted (by_wake=%d)", _b.stop_by_wake);
             /* Distinguish abort source, else a late-returning stream would emit
                END/reset onto a channel already taken over by a new session:
-                - wake abort: wake handler owns the channel now; NEVER reset/END.
+                - wake abort: wake handler owns the channel; NEVER reset/END.
                 - cloud stop: channel still ours; self-clear + END or play jams. */
             if (!_b.stop_by_wake) {
                 drv_us673_play_reset();
@@ -672,13 +659,10 @@ static void book_ping_task(void *arg)
         } else if (!ai_reconnect_is_pending() && !ai_ws_client_is_active() &&
                    ++_b.ping_fail >= BOOK_PING_FAIL_MAX) {
             /* Repeated WS write failures = session dead: stop the book and stop
-               re-arming. Do NOT self-terminate while the link may still recover
-               (lesson #4): "recovering" spans two phases and needs both signals —
-               ai_reconnect_is_pending() covers the backoff wait, ai_ws_client_is_active()
-               covers the in-flight connect + established window. (A sub-second gap
-               remains in connect_task before the WS client starts — ensure_botid /
-               set_uri — but a reconnect's botid is already in NVS so that is ~0.)
-               Fate ultimately decided by the reconnect path. */
+               re-arming. Don't self-terminate while the link may still recover
+               (lesson #4): "recovering" spans two phases — ai_reconnect_is_pending()
+               covers the backoff wait, ai_ws_client_is_active() covers the
+               in-flight connect + established window. Fate decided by reconnect. */
             joyinside_log_warn(TAG, "ping failed x%d, WS session dead -> stop book", _b.ping_fail);
             _b.stop_req = true;
             book_wake_waiter();
@@ -805,11 +789,10 @@ esp_err_t ai_book_play(void)
 }
 
 /* Halt an in-flight chapter: cancel a not-yet-started pending chapter and abort
-   any active download (book_task observes stop_req and wraps up on its next
-   chunk). When clear_resume is true a pending wake-armed resume context is also
-   voided (an explicit stop means "don't come back to the book"); false leaves it
-   intact so the session teardown funnel can still resume after the round.
-   Must be called inside _b.lock. Does NOT touch stop_by_wake (see ai_book_stop). */
+   any active download (book_task sees stop_req, wraps up next chunk). clear_resume
+   =true voids a pending wake-armed resume (explicit stop = "don't come back");
+   false leaves it for the session teardown funnel to resume after the round.
+   Inside _b.lock. Does NOT touch stop_by_wake (see ai_book_stop). */
 static void book_halt_locked(bool clear_resume)
 {
     _b.pending = false;   /* cancel a not-yet-started chapter: "PLAY(B) then STOP still plays B" */
@@ -817,10 +800,10 @@ static void book_halt_locked(bool clear_resume)
         book_resume_ctx_clear_locked();   /* explicit stop -> void any pending resume */
     }
     if (_b.state != BOOK_IDLE) {
-        /* Do NOT touch stop_by_wake: it is the "channel taken over by wake" latch,
-           cleared only by book_task at cycle start. Writing false here would erase
-           an earlier wake source -> abort would reset+END a channel already taken
-           by a new session, truncating the reply (lesson #1). */
+        /* Don't touch stop_by_wake: it's the "channel taken over by wake" latch,
+           cleared only by book_task at cycle start. Writing false here would
+           erase an earlier wake source -> abort resets+ENDs a channel already
+           taken by a new session, truncating the reply (lesson #1). */
         _b.stop_req = true;
         book_wake_waiter();
     }

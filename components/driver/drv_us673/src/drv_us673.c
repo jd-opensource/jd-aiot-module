@@ -12,8 +12,8 @@
 
 #include "joyinside_log.h"
 #include "esp_log.h"      /* esp_log_level_set/esp_log_set_vprintf: bridge_enter silences the
-                             ESP-IDF log pipeline itself (not the joyinside_log_xxx macros) so no
-                             log byte leaks into the CIAS byte stream while bridged. */
+                             ESP-IDF log pipeline (not joyinside_log_xxx macros) so no log byte
+                             leaks into the CIAS byte stream while bridged. */
 #include "esp_timer.h"
 #include "esp_heap_caps.h"
 #include "esp_system.h"
@@ -84,10 +84,10 @@
 #define BYLE_CODEC_CIAS_AUDIO_SYS_READY     0x0601
 
 /* US673 firmware-OTA data path: one frame per 1KB packet (~1360 each way for a
-   full image). The OTA state machine (iot_us673_ota) already prints a 10%-step
-   progress line, so suppress these two high-frequency frames from cias_log_frame
-   to keep the console readable. Low-frequency OTA frames (START/FINISH/SUCCESS/
-   FAIL) are NOT suppressed. */
+   full image). The OTA state machine (iot_us673_ota) already prints 10%-step
+   progress, so suppress these two high-frequency frames from cias_log_frame
+   to keep the console readable. Low-frequency OTA frames (START/FINISH/
+   SUCCESS/FAIL) are NOT suppressed. */
 #define BYLE_CODEC_OTA_DATA                 0x0502   /* TX: firmware data packet */
 #define BYLE_CODEC_OTA_DATA_OK              0x0514   /* RX: per-packet ack */
 
@@ -132,11 +132,11 @@ static struct {
     bool running;
     volatile bool chat_active;   /* dialog-session state pushed via drv_us673_set_chat_active; RX hot path reads unlocked */
     volatile bool wake_enable;   /* mic/wake-enable SoT (audio_enable); set via drv_us673_set_wake_enable, read unlocked */
-    volatile bool ota_running;   /* US673 OTA-in-progress SoT; set by iot_us673_ota via drv_us673_set_ota_running.
-                                    Suppresses wake + prompt during OTA so their CIAS frames can't interleave
-                                    with the OTA data stream on the shared tx_queue/UART2 (1:1 with the legacy
-                                    cias_uart_codec.c gates at BYLE_CODEC_WAKE_UP and cias_play_wav_prompt).
-                                    RX hot path reads unlocked. */
+    volatile bool ota_running;   /* US673 OTA-in-progress SoT; set by iot_us673_ota via
+                                    drv_us673_set_ota_running. Suppresses wake + prompt during
+                                    OTA so their CIAS frames can't interleave with the OTA data
+                                    stream on the shared tx_queue/UART2 (1:1 with the legacy
+                                    cias_uart_codec.c gates). RX hot path reads unlocked. */
     volatile bool multi_dialogue; /* full-duplex? SoT; seeded from config cb at init, drv_us673_set_multi_dialogue mutates, RX reads unlocked */
 
     struct {
@@ -154,10 +154,10 @@ static struct {
     bool play_started;
     /* Persistent ownership generation (lesson #1). reset_owner (wake barge-in)
        bumps owner_gen under play_mutex; each cloud round snapshots it into
-       round_gen when it first takes the channel. play_reset only clears the ring
-       while its round still owns the channel (round_gen == owner_gen), so a stale
-       reset that crossed a barge-in becomes a no-op instead of wiping a newer
-       round's buffer. A monotone token, not a transient flag (checklist 并发-2). */
+       round_gen when it first takes the channel. play_reset only clears the
+       ring while its round still owns the channel (round_gen == owner_gen),
+       so a stale reset that crossed a barge-in is a no-op instead of wiping a
+       newer round's buffer. Monotone token, not a transient flag (checklist 并发-2). */
     uint32_t owner_gen;
     uint32_t round_gen;
     struct { uint8_t *buf; int head; int tail; int used; } ring;
@@ -177,10 +177,10 @@ static struct {
     } cloud;
     struct { int no_ack; bool reported; } hang;
     esp_timer_handle_t drain_wdt;
-    /* Factory audio test (play_mutex-protected). factory_tone != OFF makes the
-       GET-serve path generate/loop PCM instead of feeding cloud/prompt data and
-       suppresses wake reporting. factory_phase is the 1 kHz sine table cursor,
-       carried across frames for phase continuity. */
+    /* Factory audio test (play_mutex-protected). factory_tone != OFF makes
+       the GET-serve path generate/loop PCM instead of feeding cloud/prompt
+       data and suppresses wake reporting. factory_phase is the 1 kHz sine
+       table cursor, carried across frames for phase continuity. */
     int factory_tone;
     int factory_phase;
 
@@ -284,8 +284,8 @@ static void cias_send(uint16_t cmd, uint32_t fill, int len, const uint8_t *buf)
     }
     pkt.total_len = total_len;
 
-    /* Strictly non-blocking: cias_send runs under play_mutex on audio paths,
-       so a blocking enqueue would stall the lock. Full queue drops the frame;
+    /* Non-blocking: cias_send runs under play_mutex on audio paths, so a
+       blocking enqueue would stall the lock. Full queue drops the frame;
        US673 re-GETs after ~100 ms and we re-serve, so drops self-heal. */
     if (xQueueSend(s_g.tx_queue, &pkt, 0) != pdTRUE) {
         joyinside_log_warn(TAG, "TX queue full, dropped frame cmd=0x%04X", cmd);
@@ -334,8 +334,9 @@ void drv_us673_bridge_enter(void)
     s_bridge_last_us = esp_timer_get_time();
     s_bridge_exit_match = 0;
     s_bridge_active = true;
-    /* Flush queued CIAS frames; the TX task also re-checks s_bridge_active before
-       writing, a double guard against residual frames polluting the byte stream. */
+    /* Flush queued CIAS frames; the TX task also re-checks s_bridge_active
+       before writing — a double guard against residual frames polluting
+       the byte stream. */
     if (s_g.tx_queue) {
         xQueueReset(s_g.tx_queue);
     }
@@ -346,8 +347,9 @@ void drv_us673_bridge_forward(const uint8_t *data, int len)
     if (!s_bridge_active || len <= 0) {
         return;
     }
-    /* Scan for the exit magic; match state persists across calls so a magic split
-       across two reads still lines up. On a full match, restart to leave in sync. */
+    /* Scan for the exit magic; match state persists across calls so a magic
+       split across two reads still lines up. Full match -> restart to leave
+       in sync. */
     for (int i = 0; i < len; i++) {
         if (data[i] == BRIDGE_EXIT_MAGIC[s_bridge_exit_match]) {
             if (++s_bridge_exit_match >= sizeof(BRIDGE_EXIT_MAGIC)) {
@@ -576,12 +578,13 @@ static void play_serve_get_locked(void)
         }
     } else if (s_g.play == PLAY_CLOUD) {
         if (s_g.cloud.prebuffering) {
-            /* Serve once the ring is full enough OR the chapter is done — but never
-               park the GET past CIAS_BOOK_PREBUF_MAX_HOLD_US, or a slow chapter
-               switch blows the US673 GET watchdog budget and jams it permanently
-               (lesson #18). prebuf_since is stamped at the FIRST parked GET of this
-               prebuffer (sentinel 0), not when prebuffering was armed — playserve
-               only runs with a parked GET (see top guard), so this is that moment. */
+            /* Serve once the ring is full enough OR the chapter is done — but
+               never park the GET past CIAS_BOOK_PREBUF_MAX_HOLD_US, or a slow
+               chapter switch blows the US673 GET watchdog budget and jams it
+               permanently (lesson #18). prebuf_since is stamped at the FIRST
+               parked GET of this prebuffer (sentinel 0), not when prebuffering was
+               armed — playserve only runs with a parked GET (top guard), so this
+               is that moment. */
             if (s_g.cloud.prebuf_since == 0) {
                 s_g.cloud.prebuf_since = esp_timer_get_time();
             }
@@ -627,15 +630,15 @@ static void play_serve_get_locked(void)
 }
 
 /* Prepend BOOK_SILENCE_FRAMES silence frames ahead of the first real MP3 frame
-   so US673 locks the sample rate from a clean frame header. On resume, `data`
-   often starts mid-frame (breakpoint is byte-aligned, not frame-aligned): the
-   first 0xFF Ex hit is then usually a FALSE sync inside audio data, whose
-   header's sample-rate bits are random. US673 locks that wrong rate right after
-   0x0201 -> the whole chapter plays slow / low-pitch. So a candidate sync is
+   so US673 locks the sample rate from a clean header. On resume, `data` often
+   starts mid-frame (breakpoint is byte-aligned, not frame-aligned): the first
+   0xFF Ex hit is then usually a FALSE sync inside audio data, whose header's
+   sample-rate bits are random — US673 locks that wrong rate right after
+   0x0201 -> the whole chapter plays slow/low-pitch. So a candidate sync is
    trusted only when the NEXT frame header (at sync+frlen) is also a valid frame
-   with matching version/layer/sample-rate index (these are stream-constant).
-   The bytes before the confirmed boundary (a partial frame) are DROPPED, not
-   fed, so US673's first bytes are the silence frame carrying the real header. */
+   with matching version/layer/sample-rate index (stream-constant). The bytes
+   before the confirmed boundary (a partial frame) are DROPPED, not fed, so
+   US673's first bytes are the silence frame carrying the real header. */
 static int book_write_silence_lead(const uint8_t *data, int len)
 {
     int fs = 0;
@@ -824,9 +827,9 @@ void drv_us673_factory_audio(int mode)
     cias_send(BYLE_CODEC_SET_DEC_TYPE, DEF_FILL, sizeof(cfg), cfg);
 
     if (mode == FACTORY_LOOPBACK) {
-        /* MIC->SPK loopback: mic to PCM encode, ENTER_WAKE_UP starts mic capture
-           (bypassing KWS), START lets the speaker pull; mic PCM arrives on
-           PCM_MIDDLE, is written to the ring, and read back on the speaker's GET. */
+        /* MIC->SPK loopback: mic to PCM encode, ENTER_WAKE_UP starts mic
+           capture (bypassing KWS), START lets the speaker pull; mic PCM
+           arrives on PCM_MIDDLE, written to the ring, read back on GET. */
         s_g.factory_tone = FACTORY_LOOPBACK;
         memset(cfg, 0, sizeof(cfg));
         memcpy(cfg,     &pcm, 4);
@@ -850,13 +853,13 @@ void drv_us673_factory_audio(int mode)
 void drv_us673_play_reset(void)
 {
     xSemaphoreTake(s_g.play_mutex, portMAX_DELAY);
-    /* Owner-guarded (lesson #1): only clear the ring while this cloud round still
-       owns the channel and no wake barge-in has intervened since it started
-       (round_gen == owner_gen). After reset_owner bumped owner_gen the ring was
-       already cleared and any content now belongs to a newer round, so a stale
-       reset that crossed the barge-in is a no-op — it must never wipe a fresh
-       round's buffer. Persistent generation, not a transient flag that a stop
-       path could clear mid-way (checklist 并发-2). */
+    /* Owner-guarded (lesson #1): only clear the ring while this cloud round
+       still owns the channel and no wake barge-in has intervened since it
+       started (round_gen == owner_gen). After reset_owner bumped owner_gen
+       the ring was already cleared and any content now belongs to a newer
+       round, so a stale reset that crossed the barge-in is a no-op — never
+       wipe a fresh round's buffer. Persistent generation, not a transient
+       flag a stop path could clear mid-way (checklist 并发-2). */
     if (s_g.play == PLAY_CLOUD && s_g.round_gen == s_g.owner_gen) {
         play_ring_reset();
     } else if (s_g.round_gen != s_g.owner_gen) {
@@ -920,11 +923,11 @@ bool drv_us673_is_ota_running(void)
 
 void drv_us673_mic_stop(void)
 {
-    /* Stop recording at the source (lesson #6): EXIT_WAKE_UP halts the US673
-       MIC->UART frames, unlike drv_us673_set_chat_active(false) which only drops
-       already-produced PCM on the ESP32 side. Both are used together — the ESP
-       drop stays as defence in depth. Non-blocking (tx_queue enqueue); safe from
-       the event-pump/WS task. KWS wake detection on US673 is unaffected. */
+    /* Stop recording at the source (lesson #6): EXIT_WAKE_UP halts US673
+       MIC->UART frames, unlike drv_us673_set_chat_active(false) which only
+       drops already-produced PCM on the ESP32 side. Both used together — the
+       ESP drop stays as defence in depth. Non-blocking (tx_queue enqueue);
+       safe from the event-pump/WS task. KWS wake detection on US673 unaffected. */
     cias_send(BYLE_CODEC_EXIT_WAKE_UP, DEF_FILL, 0, NULL);
 }
 
@@ -1171,10 +1174,10 @@ static void play_on_data_get(void)
     xSemaphoreTake(s_g.play_mutex, portMAX_DELAY);
     s_g.cloud.parked_get = true;
     xSemaphoreGive(s_g.prompt_get_sem);
-    /* Factory audio (1kHz/silence/loopback) deliberately runs in PLAY_IDLE — the
-       GET is served on the spot by play_serve_get_locked's factory branch, so a
-       GET-in-IDLE there is expected, not a parked-but-no-source condition. Only
-       warn when there is genuinely no producer behind the channel. */
+    /* Factory audio (1kHz/silence/loopback) deliberately runs in PLAY_IDLE —
+       the GET is served on the spot by play_serve_get_locked's factory branch,
+       so a GET-in-IDLE there is expected, not a parked-but-no-source condition.
+       Only warn when there is genuinely no producer behind the channel. */
     if (s_g.play == PLAY_IDLE && !s_g.factory_tone) {
         joyinside_log_warn(TAG, "RX GET landed in IDLE (parked, not dropped)");
     }
@@ -1296,20 +1299,20 @@ static void cias_command_handler(uint16_t cmd, const uint8_t *data, uint16_t len
     switch (cmd) {
         case BYLE_CODEC_WAKE_UP:
             /* Factory audio: suppress wake. Tone (1kHz/silence) tells US673 to
-               stop recording (EXIT_WAKE_UP); loopback must keep mic capture, so
-               just ignore the wake. */
+               stop recording (EXIT_WAKE_UP); loopback must keep mic capture,
+               so just ignore the wake. */
             if (s_g.factory_tone) {
                 if (s_g.factory_tone != FACTORY_LOOPBACK) {
                     cias_send(BYLE_CODEC_EXIT_WAKE_UP, DEF_FILL, 0, NULL);
                 }
                 break;
             }
-            /* US673 OTA in progress: ignore the wake — don't post APP_EVT_WAKEUP,
-               don't start a dialog, don't play a prompt. Those would emit CIAS
-               frames that interleave with the OTA data stream on the shared
-               tx_queue/UART2 and can corrupt the firmware transfer. Don't reply
-               EXIT_WAKE_UP either (legacy gate did not). 1:1 with
-               cias_uart_codec.c:1146. */
+            /* US673 OTA in progress: ignore the wake — don't post
+               APP_EVT_WAKEUP, don't start a dialog, don't play a prompt. Those
+               would emit CIAS frames that interleave with the OTA data stream
+               on the shared tx_queue/UART2 and can corrupt the firmware
+               transfer. Don't reply EXIT_WAKE_UP either (legacy gate did not).
+               1:1 with cias_uart_codec.c:1146. */
             if (s_g.ota_running) {
                 joyinside_log_warn(TAG, "OTA in progress, ignoring wake");
                 break;
@@ -1475,8 +1478,9 @@ static void cias_rx_task(void *arg)
     while (s_g.running) {
         int len = uart_read_bytes(CIAS_UART_NUM, rx_buf, CIAS_UART_BUF_SIZE, pdMS_TO_TICKS(10));
         if (s_bridge_active) {
-            /* Bridge US673->PC direction: forward raw UART2 bytes to the host sink,
-               no parsing. Restart to exit after ~30 s with no byte activity. */
+            /* Bridge US673->PC direction: forward raw UART2 bytes to the
+               host sink, no parsing. Restart to exit after ~30 s with no
+               byte activity. */
             if (len > 0) {
                 if (s_bridge_host_sink) {
                     s_bridge_host_sink(rx_buf, len);
@@ -1554,15 +1558,16 @@ esp_err_t drv_us673_init(const drv_us673_config_t *config)
     if (config) {
         s_cb = *config;
     }
-    /* Seed the wake-enable SoT from the owner's default (true if unset). After
-       this, drv_us673_set_wake_enable is the sole mutator and the stored flag is
-       authoritative — the config callback is used only for this initial default. */
+    /* Seed the wake-enable SoT from the owner's default (true if unset).
+       After this, drv_us673_set_wake_enable is the sole mutator and the
+       stored flag is authoritative — the config callback is used only for
+       this initial default. */
     s_g.wake_enable = cb_audio_enabled();
-    /* Seed the dialogue-mode SoT the same way: the config callback returns the
-       build-time default (CONFIG_DIALOGUE_MULITI -> true, else false), and
+    /* Seed the dialogue-mode SoT the same way: the config callback returns
+       the build-time default (CONFIG_DIALOGUE_MULITI -> true, else false), and
        drv_us673_set_multi_dialogue is the sole runtime mutator (factory 0x0F08).
-       Without this seed the driver would default to 0 (single-turn) even on a
-       multi-turn build — the callback is the source of the build-time truth. */
+       Without this seed the driver defaults to 0 (single-turn) even on a
+       multi-turn build — the callback is the source of build-time truth. */
     s_g.multi_dialogue = cb_multi_dialogue();
 
     uart_config_t cfg = {

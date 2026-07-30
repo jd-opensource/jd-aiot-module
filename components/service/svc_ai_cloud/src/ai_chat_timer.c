@@ -1,16 +1,11 @@
 /*
  * ai_chat_timer.c — dialog silence/timeout watchdog. See ai_chat_timer.h.
  *
- * Mechanism only. The 15s silence window is a private esp_timer (self-locking).
- * tick() re-arms it from the WS task (non-blocking). On expiry the esp_timer
- * callback runs on the shared esp_timer task and does nothing but notify a
- * dedicated low-priority worker (lesson #15: a blocking WS/CIAS write here would
- * starve every other soft timer). The worker owns the reschedule state and runs
- * the injected teardown: if US673 is still draining a reply it reschedules and
- * waits (lesson #4: do not cut the tail audio), bounded so a stuck/dead session
- * self-terminates instead of being kept alive forever (an audiobook is exempt: it
- * plays for minutes and self-watchdogs, so the session must not force-end mid-book);
- * otherwise it ends the session via on_timeout.
+ * 15s silence window (private esp_timer, self-locking); tick() re-arms from
+ * WS task. On expiry the timer only notifies a low-priority worker (lesson
+ * #15: no blocking WS/CIAS write on the esp_timer task); the worker reschedules
+ * while US673 drains (lesson #4: keep the tail), force-ends a stuck session,
+ * and exempts audiobooks (self-watchdogs, runs for minutes).
  */
 
 #include "ai_chat_timer.h"
@@ -28,10 +23,8 @@
 
 static const char *TAG = "ai_chat_timer";
 
-/* 15s of inbound silence ends the turn. While the reply is still draining we
-   re-poll on a shorter interval; MAX consecutive re-polls with US673 still
-   "playing" (and no new tick to reset the count) means a dead session, which we
-   then force-terminate instead of rescheduling forever. */
+/* 15s of inbound silence ends the turn. While the reply drains we re-poll
+   shorter; MAX re-polls still "playing" with no tick = dead session, force-end. */
 #define AI_CHAT_SILENCE_MS        (15 * 1000)
 #define AI_CHAT_DRAIN_RECHECK_MS  (2 * 1000)
 #define AI_CHAT_MAX_DRAIN_WAITS   (15)   /* ~30s cap on draining before force-end */
@@ -82,16 +75,8 @@ static void chat_timer_worker(void *arg)
 
         if (drv_us673_is_playing()) {
             if (drv_us673_is_book()) {
-                /* An audiobook is playing, not a draining cloud reply. A book runs
-                   for minutes and owns its own stall/abort watchdog, so it must NOT
-                   count toward the drain force-end cap — otherwise the ~30s cap tears
-                   the session down mid-book and end_session() stops playback. The
-                   reference had no cap: chat_timeout rescheduled indefinitely while
-                   any playback was active (temp_code main.c chat_timeout ->
-                   cias_play_is_active() reset-and-return). Mirror that here for the
-                   book case: reschedule without growing s_drain_waits. The session
-                   still ends once the book finishes (is_playing false) or a wake /
-                   cloud-stop / module-stop intervenes. */
+                /* Audiobook self-watchdogs and runs for minutes; exempt from the
+                   drain cap so the ~30s force-end doesn't tear it down mid-book. */
                 rearm(AI_CHAT_DRAIN_RECHECK_MS);
             } else if (++s_drain_waits > AI_CHAT_MAX_DRAIN_WAITS) {
                 joyinside_log_warn(TAG, "reply not draining after %d rechecks; force-ending session",
