@@ -305,6 +305,21 @@ class SerialMonitor(tk.Tk):
         self.ft_pwd_var = tk.StringVar(value="")
         self._load_factory_cfg()
 
+        # ── MCU XModem 升级测试状态 ──
+        # 独立于调试页 self.ser 的第二路串口: ESP32 的 UART1 经 USB 转串口单独接到 PC,
+        # 与 USB-JTAG 调试口物理不同, 故这里完全独立打开/读取, 不复用主 reader。
+        self._xser = None                     # 独立串口对象
+        self._xmodem_running = False          # 接收进行中
+        self._xmodem_cancel = threading.Event()  # worker 轮询该标志中止
+        self._xmodem_gen = 0                  # worker 代际: 启动递增, 退出时只在自己是最新的 gen 才投递 DONE
+        self._xmodem_file = None               # 已保存的固件路径 (完成/失败后用于提示)
+        self._xmodem_bytes = 0                 # 已接收字节数
+        self._xmodem_pkts = 0                  # 已接收成功包数
+        self._xmodem_bad = 0                   # CRC/帧错包数
+        self._xmodem_last_id = 0              # 上一个成功包序号 (检测跳号/重复)
+        self._xmodem_fw_size = 0              # 固件总字节数 (AT 握手解出, 0=未知)
+        self._xmodem_total_pkts = 0           # 固件总包数 (由 fw_size 算出, 0=未知)
+
         # ── 渲染节流状态 (缩放/最小化更顺滑) ──
         self._visible = True          # 窗口是否可见 (最小化时置 False, 暂停渲染)
         self._last_resize = 0.0       # 最近一次窗口缩放/拖动时刻 (其后 200ms 内暂缓插入)
@@ -395,10 +410,12 @@ class SerialMonitor(tk.Tk):
         self.page_debug = tk.Frame(self.views, bg=PANEL_BG)
         self.page_factory = tk.Frame(self.views, bg=BG_COLOR)
         self.page_audio = tk.Frame(self.views, bg=BG_COLOR)
+        self.page_mcu = tk.Frame(self.views, bg=BG_COLOR)
         self._pages = {"debug": self.page_debug, "factory": self.page_factory,
-                       "audio": self.page_audio}
+                       "audio": self.page_audio, "mcu": self.page_mcu}
         self._build_debug_page(self.page_debug)
         self._build_factory_page(self.page_factory)
+        self._build_mcu_page(self.page_mcu)
         self._build_placeholder(self.page_audio, "音频测试界面", "音频测试功能开发中……")
         self._show_view("debug")
 
@@ -407,7 +424,8 @@ class SerialMonitor(tk.Tk):
         bar = tk.Frame(self, bg="#1a1a1a")
         bar.pack(fill=tk.X, side=tk.TOP)
         self._view_btns = {}
-        for key, label in (("debug", "调试"), ("factory", "产测"), ("audio", "音频测试")):
+        for key, label in (("debug", "调试"), ("factory", "产测"), ("audio", "音频测试"),
+                           ("mcu", "MCU升级测试")):
             b = tk.Button(bar, text=label, command=lambda k=key: self._show_view(k),
                           bg=TAB_BG, fg=TAB_FG, activebackground=TAB_ACTIVE_BG,
                           activeforeground=TAB_ACTIVE_FG, relief=tk.FLAT, bd=0,
@@ -897,6 +915,8 @@ class SerialMonitor(tk.Tk):
                     self._on_lota_ui(item[1])
                 elif kind == "FACTORY":      # 产测: worker 线程更新步骤/状态/日志/收尾
                     self._on_factory_ui(item[1])
+                elif kind == "XMSG":        # MCU XModem 接收: worker 线程更新日志/状态/收尾
+                    self._on_xmodem_ui(item[1])
                 n += 1
         except queue.Empty:
             pass
@@ -1192,6 +1212,13 @@ class SerialMonitor(tk.Tk):
 
     def _on_close(self):
         self.loop_flag.clear()
+        self._xmodem_cancel.set()        # 先让 XModem worker 退出, 避免关串口时它还在读
+        if self._xser:
+            try:
+                self._xser.close()
+            except Exception:
+                pass
+            self._xser = None
         self._stop()
         self.destroy()
 
@@ -1963,6 +1990,513 @@ class SerialMonitor(tk.Tk):
             self._emit_monitor(f"!! 保存产测配置失败: {e}")
 
     # ---- UI ----
+    # ================================================================ MCU XModem 升级测试
+    # 独立第二路串口 + XMODEM-CRC 接收状态机, 模拟外部 MCU 把 ESP32 发来的固件收下存盘。
+    # 协议对端 = components/net/xmodem/xmodem_transmitter.c (XMODEM-CRC: 收方发 C 启动,
+    #   每包 SOH|id|~id|128B data|crc_hi|crc_lo, 收方 ACK/NACK, 发方 EOT 结束)。
+    def _build_mcu_page(self, parent):
+        parent.configure(bg=BG_COLOR)
+        MUTED = "#9a9a9a"
+
+        # ── 顶部: 独立串口选择 + 打开/关闭 ──
+        top = tk.Frame(parent, bg=PANEL_BG, padx=10, pady=8)
+        top.pack(fill=tk.X)
+        tk.Label(top, text="端口:", bg=PANEL_BG, fg=FG_COLOR).pack(side=tk.LEFT)
+        self._xport_cb = ttk.Combobox(top, width=14, state="readonly", style="Dark.TCombobox")
+        self._xport_cb.pack(side=tk.LEFT, padx=(2, 4))
+        tk.Button(top, text="刷新", command=self._xrefresh_ports, width=5,
+                  bg=BTN_BG, fg=FG_COLOR, activebackground=BTN_ACTIVE, activeforeground=FG_COLOR,
+                  relief=tk.FLAT, bd=0, highlightthickness=0, cursor="hand2"
+                  ).pack(side=tk.LEFT)
+        tk.Label(top, text="波特率:", bg=PANEL_BG, fg=FG_COLOR).pack(side=tk.LEFT, padx=(10, 0))
+        self._xbaud_cb = ttk.Combobox(top, width=9, style="Dark.TCombobox",
+                                       values=["115200", "230400", "460800", "921600", "1000000"])
+        self._xbaud_cb.set("115200")
+        self._xbaud_cb.pack(side=tk.LEFT, padx=(2, 8))
+        self._xopen_btn = tk.Button(top, text="打开串口", command=self._xtoggle_port, width=9,
+                                    bg=SEND_BG, fg="white", activebackground=SEND_ACTIVE,
+                                    activeforeground="white", relief=tk.FLAT, bd=0,
+                                    highlightthickness=0, cursor="hand2", font=("", 10, "bold"))
+        self._xopen_btn.pack(side=tk.LEFT)
+        self._xport_state = tk.Label(top, text="未打开", bg=PANEL_BG, fg=MUTED)
+        self._xport_state.pack(side=tk.LEFT, padx=(10, 0))
+
+        # ── 控制条: 停止接收 / 打开 logs 目录 ──
+        # 打开串口即自动进入接收 (XModem 协议由接收方发 C 主导, 必须自动启动, 否则 ESP32 等不到 C 超时),
+        # 故无"开始接收"按钮; "停止"会同时关闭串口。
+        ctrl = tk.Frame(parent, bg=PANEL_BG, padx=10, pady=4)
+        ctrl.pack(fill=tk.X)
+        self._xstop_btn = tk.Button(ctrl, text="停止接收", command=self._xmodem_stop, width=12,
+                                    bg=BTN_BG, fg=FG_COLOR, activebackground=BTN_ACTIVE,
+                                    activeforeground=FG_COLOR, relief=tk.FLAT, bd=0,
+                                    highlightthickness=0, cursor="hand2", state=tk.DISABLED)
+        self._xstop_btn.pack(side=tk.LEFT)
+        tk.Button(ctrl, text="打开 logs 目录", command=self._xopen_logs_dir, width=14,
+                  bg=BTN_BG, fg=FG_COLOR, activebackground=BTN_ACTIVE, activeforeground=FG_COLOR,
+                  relief=tk.FLAT, bd=0, highlightthickness=0, cursor="hand2"
+                  ).pack(side=tk.LEFT, padx=6)
+
+        # ── 进度 + 统计 ──
+        stat = tk.Frame(parent, bg=PANEL_BG, padx=10, pady=6)
+        stat.pack(fill=tk.X)
+        self._xbar = ttk.Progressbar(stat, style="LOTA.Horizontal.TProgressbar",
+                                     maximum=100, length=420)
+        self._xbar.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        self._xstat_lbl = tk.Label(stat, text="就绪  (0 包 / 0 字节)", bg=PANEL_BG, fg=FG_COLOR,
+                                   anchor=tk.W, font=("", 10))
+        self._xstat_lbl.pack(side=tk.LEFT, padx=(10, 0))
+
+        # ── 接收日志 (只读 Text + 竖滚动条) ──
+        logf = tk.Frame(parent, bg=BG_COLOR)
+        logf.pack(fill=tk.BOTH, expand=True, padx=8, pady=(4, 8))
+        self._xlog = tk.Text(logf, wrap=tk.WORD, font=("Consolas", 10),
+                             bg=BG_COLOR, fg=FG_COLOR, insertbackground=FG_COLOR,
+                             relief=tk.FLAT, bd=0, state=tk.DISABLED)
+        xsb = ttk.Scrollbar(logf, orient=tk.VERTICAL, command=self._xlog.yview)
+        self._xlog.configure(yscrollcommand=xsb.set)
+        self._xlog.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(4, 0), pady=2)
+        xsb.pack(side=tk.LEFT, fill=tk.Y, pady=2)
+        self._xlog.tag_config("ok", foreground="#8ae68a")
+        self._xlog.tag_config("warn", foreground="#ffc06e")
+        self._xlog.tag_config("err", foreground="#ff8585")
+        self._xlog.tag_config("mon", foreground=MON_COLOR)
+
+        self._xrefresh_ports()
+
+    # ---- 独立串口 ----
+    def _xrefresh_ports(self):
+        ports = list_ports()
+        self._xport_cb["values"] = ports
+        if ports and not self._xport_cb.get():
+            self._xport_cb.set(ports[0])
+
+    def _xtoggle_port(self):
+        if self._xser and self._xser.is_open:
+            self._xclose_port()
+        else:
+            self._xopen_port()
+
+    def _xopen_port(self):
+        port = self._xport_cb.get().strip()
+        if not port:
+            self._xlog_put("!! 未选择端口", "err")
+            return
+        try:
+            baud = int(self._xbaud_cb.get())
+        except ValueError:
+            baud = 115200
+        try:
+            ser = serial.Serial()
+            ser.port = port
+            ser.baudrate = baud
+            ser.timeout = 0.2
+            ser.dtr = False
+            ser.rts = False
+            ser.open()
+        except Exception as e:
+            self._xlog_put(f"!! 打开 {port} 失败: {e}", "err")
+            return
+        self._xser = ser
+        self._xopen_btn.config(text="关闭串口", bg=BTN_BG)
+        self._xport_state.config(text=f"已打开 {port} @ {baud}", fg="#8ae68a")
+        self._xlog_put(f"=== 已打开 {port} @ {baud}, 自动进入接收 ===", "mon")
+        # 打开即接收: XModem 协议由接收方发 C 主导, 必须立刻启动 worker, 否则 ESP32 等不到 C 超时。
+        self._xmodem_start()
+
+    def _xclose_port(self):
+        # 先停接收 worker (置 cancel, worker 会在下一轮退出), 再关串口。
+        if self._xmodem_running:
+            self._xmodem_cancel.set()
+            self._xlog_put("=== 停止接收并关闭串口 ===", "warn")
+        if self._xser:
+            try:
+                self._xser.close()
+            except Exception:
+                pass
+            self._xser = None
+        self._xmodem_running = False
+        self._xopen_btn.config(text="打开串口", bg=SEND_BG)
+        self._xport_state.config(text="未打开", fg="#9a9a9a")
+        self._xstop_btn.config(state=tk.DISABLED)
+
+    def _xopen_logs_dir(self):
+        logs_dir = os.path.join(app_dir(), "logs")
+        os.makedirs(logs_dir, exist_ok=True)
+        try:
+            os.startfile(logs_dir)      # Windows: 资源管理器打开
+        except Exception as e:
+            self._xlog_put(f"!! 打开目录失败: {e}", "err")
+
+    # ---- 接收日志输出 (主线程安全) ----
+    def _xlog_put(self, msg, tag=""):
+        """向接收日志框追加一行。仅主线程调用 (worker 经 self.q 投递 XMSG 事件)。"""
+        ts = datetime.datetime.now().strftime("%H:%M:%S")
+        self._xlog.configure(state=tk.NORMAL)
+        self._xlog.insert(tk.END, f"[{ts}] {msg}\n", tag or ())
+        self._xlog.see(tk.END)
+        self._xlog.configure(state=tk.DISABLED)
+
+    # ---- 开始 / 停止 ----
+    def _xmodem_start(self):
+        if self._xmodem_running:
+            return
+        if not (self._xser and self._xser.is_open):
+            self._xlog_put("!! 串口未打开", "err")
+            return
+        # 起一个带时间戳的输出文件; 即便中途失败也保留已收到的部分便于排查
+        logs_dir = os.path.join(app_dir(), "logs")
+        os.makedirs(logs_dir, exist_ok=True)
+        ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+        self._xmodem_file = os.path.join(logs_dir, f"mcu_fw_{ts}.bin")
+        self._xmodem_bytes = 0
+        self._xmodem_pkts = 0
+        self._xmodem_bad = 0
+        self._xmodem_last_id = 0
+        self._xmodem_fw_size = 0
+        self._xmodem_total_pkts = 0
+        self._xmodem_cancel.clear()
+        self._xmodem_gen += 1            # 新一代 worker; 旧 worker 退出时若发现自己过代则不投递 DONE
+        my_gen = self._xmodem_gen
+        self._xmodem_running = True
+        self._xstop_btn.config(state=tk.NORMAL)
+        self._xbar["value"] = 0
+        self._xstat_lbl.config(text="等待 ESP32 发起 OTA…  (0 包 / 0 字节)")
+        self._xlog_put(f"=== 接收就绪 → {os.path.basename(self._xmodem_file)} ===", "mon")
+        self._xlog_put("等待 ESP32 发 WRITE_OTA_START(0x0801)…", "mon")
+        threading.Thread(target=self._xmodem_worker, args=(my_gen,), daemon=True).start()
+
+    def _xmodem_stop(self):
+        # 停止 = 停接收 + 关串口 (打开即接收的对称收尾)。
+        if self._xser and self._xser.is_open:
+            self._xclose_port()
+
+    def _xmodem_ui(self, msg, tag=""):
+        """worker 线程 -> 主线程: 投递日志/状态/收尾 (勿在工作线程碰 tk 控件)。"""
+        self.q.put(("XMSG", (msg, tag)))
+
+    def _on_xmodem_ui(self, item):
+        msg, tag = item
+        # 约定: 以 "STAT:" 开头的是状态栏更新, 其余是日志行
+        if msg.startswith("STAT:"):
+            self._xstat_lbl.config(text=msg[5:])
+            # 同步进度条: 已收包数 / 总包数 (总包数未知时不动进度条)
+            if self._xmodem_total_pkts > 0:
+                pct = min(100, self._xmodem_pkts * 100 // self._xmodem_total_pkts)
+                self._xbar["value"] = pct
+        elif msg == "DONE:ok":
+            self._xmodem_finish(True)
+        elif msg == "DONE:fail":
+            self._xmodem_finish(False)
+        else:
+            self._xlog_put(msg, tag)
+
+    def _xmodem_finish(self, ok):
+        self._xmodem_running = False
+        self._xstop_btn.config(state=tk.DISABLED)
+        if ok:
+            self._xbar["value"] = 100
+            self._xlog_put(
+                f"=== 接收完成: {self._xmodem_pkts} 包 / {self._xmodem_bytes} 字节, "
+                f"坏包 {self._xmodem_bad} → {os.path.basename(self._xmodem_file)} ===", "ok")
+            self._xlog_put("用外部工具和原始下发固件对比 (certutil -hashfile <file> SHA256)", "mon")
+        else:
+            self._xlog_put(
+                f"=== 接收中止: 已收 {self._xmodem_pkts} 包 / {self._xmodem_bytes} 字节 ===", "err")
+
+    # ---- XMODEM-CRC 接收状态机 (worker 线程) ----
+    def _xmodem_worker(self, my_gen):
+        """独立 reader: AT 握手 → XMODEM-CRC 接收。
+
+        两阶段协议 (对端 iot_xmodem_ota.c + xmodem_transmitter.c):
+          阶段1 AT 握手 (帧 = 41 54 00 01 | aid2 | len2 | payload | cksum1, cksum=和&0xFF):
+            a) 等 ESP32 发 WRITE_OTA_START(0x0801): payload = size(4B BE)+ver_len+ver+crc32(4B BE)+md5
+            b) 回 WRITE_OTA_START_RSP(0x8801): payload[0]=0 (接受)
+            c) 发 READ_OTA_START(0x0802): payload 空 (ESP32 不校验内容, 只看来没来)
+            d) 等 READ_OTA_START_RSP(0x8802): payload[0]=1 + size + ver_len + ver + crc32 + md5
+          阶段2 XMODEM-CRC (对端 xmodem_transmitter.c):
+            收方发 C 启动 → 每包 SOH|id|~id|128B|crc_hi|crc_lo (133B) → ACK/NACK → EOT 收尾。
+
+        代际守卫: 用户快速"关闭→打开"会起第二个 worker, 旧 worker 退出时若直接投递 DONE
+        会污染新 worker 的 UI 状态 (_xmodem_running/按钮)。故退出前比对 my_gen 与
+        self._xmodem_gen, 仅当自己是最新一代时才投递 DONE。"""
+        SOH, EOT, ACK, NACK, CAN, C = 0x01, 0x04, 0x06, 0x15, 0x18, 0x43
+        PKT = 128
+        FRAME = 133                       # SOH+id+~id+128B data+crc_hi+crc_lo = 133
+        # AT 帧的固定头 (41 54 00 01) + 校验和 = 9 字节开销
+        AT_HDR = bytes([0x41, 0x54, 0x00, 0x01])
+
+        def at_frame(aid, payload=b""):
+            """构造 AT 帧: 41 54 00 01 | aid(2 BE) | len(2 BE) | payload | cksum(和&0xFF)。"""
+            n = len(payload)
+            body = AT_HDR + bytes([(aid >> 8) & 0xFF, aid & 0xFF,
+                                  (n >> 8) & 0xFF, n & 0xFF]) + payload
+            return body + bytes([sum(body) & 0xFF])
+
+        def done(ok):
+            """代际守卫的收尾: 仅当自己是最新 worker 时才投递 DONE, 避免污染新 worker。"""
+            if my_gen == self._xmodem_gen:
+                self._xmodem_ui("DONE:ok" if ok else "DONE:fail")
+
+        # 打开输出文件 (二进制); 失败直接收尾
+        try:
+            fout = open(self._xmodem_file, "wb")
+        except Exception as e:
+            self._xmodem_ui(f"!! 创建文件失败: {e}", "err")
+            done(False)
+            return
+
+        ser = self._xser
+        buf = bytearray()
+        phase = "at"                        # "at" = AT 握手, "xm" = XMODEM 接收
+        started = False                     # XMODEM 是否已收到首包
+        c_timer = time.monotonic()
+        idle_deadline = time.monotonic() + 60.0   # 握手阶段总等待上限
+        last_rx = time.monotonic()
+        eot_acked = False
+        # 握手状态: 0=等 WRITE_OTA_START, 1=已回 8801 待发 0802, 2=已发 0802 等 8802, 3=握手完成
+        hs = 0
+
+        def send(b):
+            try:
+                ser.write(bytes([b]))
+            except Exception as e:
+                self._xmodem_ui(f"!! 发送失败: {e}", "err")
+
+        def send_frame(frame):
+            try:
+                ser.write(frame)
+            except Exception as e:
+                self._xmodem_ui(f"!! 发送失败: {e}", "err")
+
+        try:
+            while not self._xmodem_cancel.is_set():
+                # ── 启动/空闲节拍 ──
+                now = time.monotonic()
+                if phase == "xm" and not started:
+                    # XMODEM 启动: 每 1s 发 C, 直到收到第一个 SOH
+                    if now - c_timer >= 1.0:
+                        send(C)
+                        c_timer = now
+                    if now > idle_deadline:
+                        self._xmodem_ui("!! 等待 ESP32 超时 (未收到 XMODEM 首包)", "err")
+                        break
+                elif phase == "at" and hs == 1:
+                    # 已回 8801, 主动发 READ_OTA_START(0x0802) 请求固件; ESP32 收到才进 XMODEM 发送
+                    if now - c_timer >= 0.5:
+                        send_frame(at_frame(0x0802, b""))
+                        c_timer = now
+                if now > idle_deadline and not started:
+                    self._xmodem_ui("!! 等待 ESP32 超时 (无 OTA 请求)", "err")
+                    break
+
+                # ── 读字节 (短阻塞) ──
+                try:
+                    n = ser.in_waiting
+                    data = ser.read(n if n else 1)
+                except Exception as e:
+                    self._xmodem_ui(f"!! 串口读失败: {e}", "err")
+                    break
+                if not data:
+                    if started and time.monotonic() - last_rx > 30.0:
+                        self._xmodem_ui("!! 传输中断 (30s 无数据)", "err")
+                        break
+                    continue
+                last_rx = time.monotonic()
+                buf.extend(data)
+                # 原始 RX 字节流展示: 让用户能直接看到这路串口收到了什么 (排查接线/端口是否选对)。
+                # 只显示前 16 字节 hex + 总字节数, 避免大流量时刷屏; 足以判断有没有数据/是不是 AT 帧。
+                preview = " ".join("%02X" % b for b in data[:16])
+                more = "…" if len(data) > 16 else ""
+                self._xmodem_ui(f"RX<{len(data)}B> {preview}{more}", "mon")
+
+                # ── 阶段1: AT 握手 ──
+                if phase == "at":
+                    while True:
+                        fi, ftotal, complete = self._find_at_frame(buf)
+                        if fi < 0:
+                            # 无可信 AT 帧头。OTA 期间 UART1 只有 AT 帧, 字节要么是
+                            # 分片到达的帧头前缀(如先到 1 字节 41), 要么是帧间杂散。
+                            # 关键: 不能逐字节丢——分片帧头(41 / 41 54 / 41 54 00)会被
+                            # 当杂字节丢掉, 后续字节再也拼不回 41 54 00 01, 整帧重组
+                            # 失败, 表现为"收到数据但握手超时"。保留末尾最多 3 字节
+                            # (AT 帧头 41 54 00 01 的最长前缀)等下一轮拼回。
+                            if hs >= 2 and SOH in buf:
+                                # 已发 READ_OTA_START, 对端可能直接进 XMODEM 发 SOH
+                                k = buf.index(SOH)
+                                del buf[:k]
+                                phase = "xm"
+                                idle_deadline = time.monotonic() + 30.0
+                                c_timer = time.monotonic()
+                                self._xmodem_ui("ESP32 进入 XMODEM 发送, 启动接收", "mon")
+                                break
+                            if len(buf) > 3:
+                                del buf[:-3]   # 丢前段杂字节, 留末尾 ≤3 字节作帧头前缀
+                            break             # 等下一轮 read 拼回
+                        if not complete:
+                            break            # 帧未收全, 等下一轮
+                        aid = (buf[fi + 4] << 8) | buf[fi + 5]
+                        plen = (buf[fi + 6] << 8) | buf[fi + 7]
+                        payload = bytes(buf[fi + 8:fi + 8 + plen])
+                        del buf[:fi + ftotal]
+
+                        if aid == 0x0801 and hs == 0:
+                            # WRITE_OTA_START: 解出 size/version/crc32, 回 8801 接受
+                            fw_size = struct.unpack(">I", payload[:4])[0] if len(payload) >= 4 else 0
+                            self._xmodem_fw_size = fw_size
+                            # 总包数 = ceil(fw_size / 128); 0 字节时记 0, UI 显示成 "0 包"
+                            self._xmodem_total_pkts = (fw_size + PKT - 1) // PKT if fw_size > 0 else 0
+                            self._xmodem_ui(
+                                f"STAT:收到 WRITE_OTA_START, 固件 {fw_size} 字节 "
+                                f"({self._xmodem_total_pkts} 包), 回复接受")
+                            send_frame(at_frame(0x8801, bytes([0x00])))
+                            hs = 1
+                            c_timer = time.monotonic()
+                            idle_deadline = time.monotonic() + 60.0
+                        elif aid == 0x8802 and hs >= 1:
+                            # READ_OTA_START_RSP: 握手完成, 切 XMODEM
+                            self._xmodem_ui("收到 READ_OTA_START_RSP, 握手完成", "mon")
+                            hs = 3
+                            phase = "xm"
+                            idle_deadline = time.monotonic() + 30.0
+                            c_timer = time.monotonic()
+                            self._xmodem_ui("等待 XMODEM 首包… (每 1s 发 C)", "mon")
+                            break
+                        else:
+                            self._xmodem_ui(f"!! 握手阶段收到未预期 aid=0x{aid:04X}", "warn")
+                    continue
+
+                # ── 阶段2: XMODEM-CRC 接收 ──
+                # 循环条件用 while buf: 而非 len(buf)>=FRAME —— EOT/CAN 是单字节
+                # 控制符, 最后一个数据包后 buf 里只剩 0x04, 若要求满 133 字节才进循环,
+                # EOT 永远得不到处理, 表现为"收完全部数据却 30s 后报传输中断"。
+                while buf:
+                    head = buf[0]
+                    if head == EOT:
+                        del buf[:1]
+                        send(ACK)             # EOT 回 ACK, 发方据此进入 COMPLETE
+                        eot_acked = True
+                        self._xmodem_ui(
+                            f"STAT:完成 {self._xmodem_pkts} 包 / {self._xmodem_bytes} 字节")
+                        done(True)
+                        fout.close()
+                        return
+                    if head == CAN:
+                        del buf[:1]
+                        self._xmodem_ui("!! 对端 CAN 中止", "err")
+                        fout.close()
+                        done(False)
+                        return
+                    if head != SOH:
+                        # 帧头错位: 丢1字节重新对齐 (可能是线路噪声)
+                        del buf[:1]
+                        continue
+                    if len(buf) < FRAME:
+                        break               # SOH 帧未收全, 等下一轮
+                    # 已确认首字节是 SOH 且收满一帧 -> XMODEM 传输已开始。置 started 并
+                    # 刷新 idle_deadline, 否则启动节拍的 "未收到首包" 30s 超时会误杀
+                    # 正在进行的传输 (分片慢/重发都会让首包校验晚于切阶段后 30s)。
+                    if not started:
+                        started = True
+                        idle_deadline = time.monotonic() + 30.0
+                    pkt = bytes(buf[:FRAME])
+                    pid = pkt[1]
+                    pid_inv = pkt[2]
+                    payload = pkt[3:3 + PKT]
+                    crc_hi = pkt[3 + PKT]
+                    crc_lo = pkt[3 + PKT + 1]
+                    del buf[:FRAME]
+
+                    # 校验: id 互补 + CRC16 (多项式 0x1021, 初值 0, 高字节在前)
+                    if pid_inv != (0xFF - pid) & 0xFF:
+                        self._xmodem_bad += 1
+                        self._xmodem_ui(f"!! 包 {pid}: id 互补校验错, NACK", "err")
+                        send(NACK)
+                        continue
+                    crc = (crc_hi << 8) | crc_lo
+                    calc = self._crc16_xmodem(payload)
+                    if crc != calc:
+                        self._xmodem_bad += 1
+                        self._xmodem_ui(
+                            f"!! 包 {pid}: CRC 错 (收 {crc:04X} 算 {calc:04X}), NACK", "err")
+                        send(NACK)
+                        continue
+
+                    # 序号处理: 首包以收到的 id 为基准; 之后只接受"下一个期望 id",
+                    # 重复则只 ACK 不写。回绕规则必须与发送方 xmodem_transmitter.c:192-196
+                    # 一致: 0xFF -> 0x01 (跳过 0x00), 不是模 256 到 0x00。否则 >255 包
+                    # (>32KB) 的固件在第 256 包处必然 NACK 死循环到发送方 CAN 中止。
+                    if self._xmodem_pkts == 0:
+                        # 发送方首包 id 恒为 1; 若因噪声丢首包而从重发包开始, pid 仍会是 1。
+                        # 若收到 pid!=1 的首包(异常), 记 warn 但仍以其为基准, 避免整体失败。
+                        if pid != 1:
+                            self._xmodem_ui(f"!! 首包 id={pid} (期望 1), 仍以其为基准", "warn")
+                        self._xmodem_last_id = pid
+                        is_dup = False
+                    elif pid == self._xmodem_last_id:
+                        is_dup = True
+                    else:
+                        expect = 0x01 if self._xmodem_last_id == 0xFF else self._xmodem_last_id + 1
+                        if pid == expect:
+                            self._xmodem_last_id = pid
+                            is_dup = False
+                        else:
+                            self._xmodem_bad += 1
+                            self._xmodem_ui(
+                                f"!! 包 {pid}: 序号跳变 (期望 {expect}), NACK", "err")
+                            send(NACK)
+                            continue
+
+                    if not is_dup:
+                        # 末包不足 128 字节时, 发方用 0x1A 填充补齐 (XMODEM 标准行为)。
+                        # 按固件实际大小截断写入, 避免把填充字节写盘导致文件比原始
+                        # 固件多出尾部填充 (实测末包会多 0x1A 0x1A)。fw_size 未知(=0)
+                        # 时退化为全量写。
+                        if self._xmodem_fw_size > 0:
+                            remain = self._xmodem_fw_size - self._xmodem_bytes
+                            if remain <= 0:
+                                send(ACK)
+                                continue
+                            payload = payload[:remain]
+                        fout.write(payload)
+                        self._xmodem_bytes += len(payload)
+                        self._xmodem_pkts += 1
+                        tot = self._xmodem_total_pkts
+                        if tot > 0:
+                            pct = min(100, self._xmodem_pkts * 100 // tot)
+                            self._xmodem_ui(
+                                f"STAT:接收中 {self._xmodem_pkts}/{tot} 包 "
+                                f"({pct}%) / {self._xmodem_bytes} 字节")
+                        else:
+                            self._xmodem_ui(
+                                f"STAT:接收中 {self._xmodem_pkts} 包 / {self._xmodem_bytes} 字节")
+                    send(ACK)
+
+            # 取消或异常退出
+            if not eot_acked:
+                fout.close()
+                done(False)
+        except Exception as e:
+            try:
+                fout.close()
+            except Exception:
+                pass
+            self._xmodem_ui(f"!! 接收异常: {e}", "err")
+            done(False)
+
+    @staticmethod
+    def _crc16_xmodem(data):
+        """XMODEM-CRC16: 多项式 0x1021, 初值 0x0000, 无翻转/无异或输出 (高字节先发)。
+        对齐 xmodem.c xmodem_calculate_crc。"""
+        crc = 0
+        for b in data:
+            crc ^= (b << 8)
+            for _ in range(8):
+                if crc & 0x8000:
+                    crc = ((crc << 1) ^ 0x1021) & 0xFFFF
+                else:
+                    crc = (crc << 1) & 0xFFFF
+        return crc
+
     def _build_factory_page(self, parent):
         parent.configure(bg=BG_COLOR)
         CARD_BORDER = "#3a3a3a"
