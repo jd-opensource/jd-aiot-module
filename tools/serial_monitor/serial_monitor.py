@@ -71,25 +71,32 @@ LEVEL_COLOR = {
     "RAW": "#ededed",   # 近白中性 (无标记裸打印)
 }
 MON_COLOR = "#ffe066"   # 工具自身提示 (连接/断开/等待) - 亮金黄
-BG_COLOR = "#1e1e1e"
-FG_COLOR = "#f5f5f5"    # 默认前景, 整体提亮
+BG_COLOR = "#0a0a0c"    # 主日志区底: 近纯黑 (红黑主题基底)
+FG_COLOR = "#e8e8ea"    # 默认前景: 略冷白
+MUTED_FG = "#8a8a90"    # 次要文字 (提示/占位)
 
-# 深色模式配色 (工具栏/按钮/下拉/输入框/状态栏)
-PANEL_BG = "#2b2b2b"    # 工具栏底
-BTN_BG = "#3c3c3c"      # 按钮底
-BTN_ACTIVE = "#4a4a4a"  # 按钮悬停/按下
-ENTRY_BG = "#333333"    # 输入框/下拉框底
-SEL_BG = "#4a5a7a"      # 选中高亮
+# 红黑主题配色 (分层: 底→面板→控件, 每层略亮一档形成层次; 强调色统一红)
+PANEL_BG = "#141417"    # 工具栏/卡片底: 比日志区亮一档
+CARD_BG = "#1a1a1e"    # 卡片内底 (产测/MCU 页分区)
+BTN_BG = "#242428"      # 按钮底: 再亮一档, 与面板拉开
+BTN_ACTIVE = "#34343a"  # 按钮悬停/按下
+BTN_FG = "#e8e8ea"      # 按钮字
+ENTRY_BG = "#1a1a1e"    # 输入框/下拉框底: 比按钮暗, 凹陷感
+ENTRY_BORDER = "#34343a"  # 输入框边框 (静态)
+ENTRY_BORDER_FOCUS = "#e53935"  # 输入框聚焦边框 (主题红)
+SEL_BG = "#c62828"      # 选中高亮: 主题红
 
-# 主界面切换标签栏配色 (调试 / 产测 / 音频测试)
-TAB_BG = "#333333"        # 非激活标签底
-TAB_ACTIVE_BG = "#2f6fb0" # 激活标签底 (与工具按钮同蓝)
-TAB_FG = "#bdbdbd"        # 非激活标签字
+# 主界面切换标签栏配色 (调试 / 产测 / 音频测试 / MCU升级)
+TAB_BAR_BG = "#060608"    # 标签栏底: 全窗最深, 衬托标签
+TAB_BG = "#141417"        # 非激活标签底 (与面板同, 融入背景)
+TAB_ACTIVE_BG = "#242428"  # 激活标签底: 抬高一档
+TAB_FG = "#8a8a90"        # 非激活标签字: 次要灰
 TAB_ACTIVE_FG = "#ffffff" # 激活标签字
+TAB_ACCENT = "#e53935"    # 激活标签底部高亮条 (红, 强调当前页)
 
 # 搜索高亮 (背景色, 叠加在等级前景色之上)
-SEARCH_BG = "#665c00"       # 所有匹配: 暗橄榄底
-SEARCH_CUR_BG = "#d4a800"   # 当前匹配: 亮金底 (跳转定位处)
+SEARCH_BG = "#5a4a00"       # 所有匹配: 暗橄榄底
+SEARCH_CUR_BG = "#ffd24d"   # 当前匹配: 亮金底 (跳转定位处)
 SEARCH_CUR_FG = "#000000"
 # 数字键 1~9 自定义高亮槽的背景色 (前景统一黑, 保证可读)
 HL_SLOT_COLORS = {
@@ -99,15 +106,15 @@ HL_SLOT_COLORS = {
 HL_SLOT_FG = "#000000"
 SEARCH_DEBOUNCE_MS = 200    # 搜索输入防抖 (键入停顿后才应用, 避免逐键重渲染卡顿)
 
-# 发送按钮醒目配色
-SEND_BG = "#2e9e4f"      # 发送: 醒目绿
-SEND_ACTIVE = "#37bd5e"
-LOOP_BG = "#c0791f"      # 循环发送: 琥珀
+# 发送按钮醒目配色 (亮红主操作色, 红黑主题下最醒目)
+SEND_BG = "#e53935"      # 发送: 亮红
+SEND_ACTIVE = "#ef5350"
+LOOP_BG = "#c0791f"      # 循环发送: 琥珀 (暖色与红协调, 区分于单发)
 LOOP_ACTIVE = "#d98a24"
 
 # 编译/烧录按钮 & 命令
-TOOL_BG = "#2f6fb0"      # 编译/烧录按钮: 蓝
-TOOL_ACTIVE = "#3a86d4"
+TOOL_BG = "#c62828"      # 编译/烧录按钮: 主题红
+TOOL_ACTIVE = "#e53935"
 # 工程根 = tools/serial_monitor 的上两级
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 # ESP-IDF PowerShell profile: dot-source 后一次性设好 IDF_PATH/venv/ninja 并提供 idf.py
@@ -170,6 +177,32 @@ _ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
 _JOY_RE = re.compile(r"^\[([VDIWE])\]\[")
 _JOY2_RE = re.compile(r"^([VDIWE]) \[")
 _ESP_RE = re.compile(r"^([VDIWE]) \(\d+\)")
+
+
+def _now_hms():
+    """当前时间 HH:MM:SS (本地)。高频日志路径用: 比 datetime.now().strftime 少一次
+    datetime 对象构造与一次 strftime 解析, 热路径上每行省一点。"""
+    t = time.time()
+    return time.strftime("%H:%M:%S", time.localtime(t))
+
+
+def _now_hms_ms():
+    """当前时间 HH:MM:SS.mmm (本地, 毫秒)。高频日志路径用: 取代
+    datetime.now().strftime('%H:%M:%S.%f')[:-3] —— 后者要算 6 位微秒再切片, 这里只取
+    整数毫秒拼尾, 省掉微秒格式化与切片两步。"""
+    t = time.time()
+    return time.strftime("%H:%M:%S", time.localtime(t)) + ".%03d" % int((t * 1000) % 1000)
+
+
+# XMODEM-CRC16 查表 (多项式 0x1021, 初值 0)。预计算 256 项, 运行时每字节 1 次查表+异或,
+# 取代逐位 8 次循环 —— 大固件 (几万包×128B) 接收时 CRC 是热点, 查表快约 8 倍。
+_CRC16_XMODEM_TABLE = []
+for _b in range(256):
+    _c = _b << 8
+    for _ in range(8):
+        _c = ((_c << 1) ^ 0x1021) & 0xFFFF if _c & 0x8000 else (_c << 1) & 0xFFFF
+    _CRC16_XMODEM_TABLE.append(_c)
+_CRC16_XMODEM_TABLE = tuple(_CRC16_XMODEM_TABLE)
 
 
 def app_dir():
@@ -323,7 +356,11 @@ class SerialMonitor(tk.Tk):
         # ── 渲染节流状态 (缩放/最小化更顺滑) ──
         self._visible = True          # 窗口是否可见 (最小化时置 False, 暂停渲染)
         self._last_resize = 0.0       # 最近一次窗口缩放/拖动时刻 (其后 200ms 内暂缓插入)
-        self._last_status = None      # 上次状态栏文本 (没变则不重绘)
+        # 状态栏分段去重: 各段文本没变就不 set, 免去 20Hz 无谓重绘
+        self._last_conn = None        # 上次连接态文本
+        self._last_rx = None           # 上次收到行数文本
+        self._last_log = None          # 上次日志文件文本
+        self._last_pause = None        # 上次暂停标记文本
         self._status_size = 0         # 缓存的日志文件大小
         self._status_size_t = 0.0     # 上次查文件大小的时刻
 
@@ -399,10 +436,23 @@ class SerialMonitor(tk.Tk):
         # 顶部主界面切换栏 (调试 / 产测 / 音频测试)
         self._build_view_switcher()
 
-        # 全局状态栏 (三个界面共用, side=BOTTOM 始终在最底)
-        self.status = tk.StringVar(value="未连接")
-        tk.Label(self, textvariable=self.status, bg="#252525", fg="#bdbdbd",
-                 anchor=tk.W, padx=8, pady=3).pack(fill=tk.X, side=tk.BOTTOM)
+        # 全局状态栏 (四个界面共用, side=BOTTOM 始终在最底)
+        # 分段: 连接态 | 收到行数 | 日志文件 | 暂停标记, 各段独立 Label 配色, 比单串拼接更直观
+        sbar = tk.Frame(self, bg=TAB_BAR_BG)
+        sbar.pack(fill=tk.X, side=tk.BOTTOM)
+        tk.Frame(self, bg=ENTRY_BORDER, height=1).pack(fill=tk.X, side=tk.BOTTOM)  # 状态栏顶部分隔线
+        self._status_conn = tk.Label(sbar, text="未连接", bg=TAB_BAR_BG, fg=MUTED_FG,
+                                      anchor=tk.W, padx=10, pady=4, font=("", 10, "bold"))
+        self._status_conn.pack(side=tk.LEFT)
+        self._status_rx = tk.Label(sbar, text="", bg=TAB_BAR_BG, fg=FG_COLOR,
+                                    anchor=tk.W, padx=10, pady=4)
+        self._status_rx.pack(side=tk.LEFT)
+        self._status_log = tk.Label(sbar, text="", bg=TAB_BAR_BG, fg=MUTED_FG,
+                                     anchor=tk.W, padx=10, pady=4)
+        self._status_log.pack(side=tk.LEFT)
+        self._status_pause = tk.Label(sbar, text="", bg=TAB_BAR_BG, fg="#ffc06e",
+                                       anchor=tk.W, padx=10, pady=4, font=("", 10, "bold"))
+        self._status_pause.pack(side=tk.RIGHT)
 
         # 主界面内容容器: 三页共处一区, 切换时 pack/forget (隐藏页不参与重绘, 省 CPU)
         self.views = tk.Frame(self, bg=BG_COLOR)
@@ -420,19 +470,30 @@ class SerialMonitor(tk.Tk):
         self._show_view("debug")
 
     def _build_view_switcher(self):
-        """顶部主界面切换栏: 调试 / 产测 / 音频测试。点按切换下方内容区。"""
-        bar = tk.Frame(self, bg="#1a1a1a")
+        """顶部主界面切换栏: 调试 / 产测 / 音频测试 / MCU升级。
+        每个标签 = 按钮 + 底部 2px 高亮条; 激活时高亮条显主题青, 非激活透明融入背景。
+        鼠标悬停非激活标签时底色抬高一档, 给"可点"的视觉反馈。"""
+        bar = tk.Frame(self, bg=TAB_BAR_BG)
         bar.pack(fill=tk.X, side=tk.TOP)
+        # 标签栏底部一条细分隔线, 与内容区拉开层次
+        tk.Frame(self, bg=ENTRY_BORDER, height=1).pack(fill=tk.X, side=tk.TOP)
         self._view_btns = {}
+        self._view_accents = {}
         for key, label in (("debug", "调试"), ("factory", "产测"), ("audio", "音频测试"),
                            ("mcu", "MCU升级测试")):
-            b = tk.Button(bar, text=label, command=lambda k=key: self._show_view(k),
+            cell = tk.Frame(bar, bg=TAB_BAR_BG)
+            cell.pack(side=tk.LEFT, padx=(0, 2))
+            b = tk.Button(cell, text=label, command=lambda k=key: self._show_view(k),
                           bg=TAB_BG, fg=TAB_FG, activebackground=TAB_ACTIVE_BG,
                           activeforeground=TAB_ACTIVE_FG, relief=tk.FLAT, bd=0,
                           highlightthickness=0, cursor="hand2",
-                          font=("", 11), padx=22, pady=6)
-            b.pack(side=tk.LEFT, padx=(0, 2))
+                          font=("", 11), padx=22, pady=7)
+            b.pack(fill=tk.X)
+            accent = tk.Frame(cell, bg=TAB_BAR_BG, height=2)
+            accent.pack(fill=tk.X)
+            self._hover_button(b, TAB_BG, TAB_ACTIVE_BG)
             self._view_btns[key] = b
+            self._view_accents[key] = accent
 
     def _show_view(self, key):
         """切换主界面: 显示目标页, 其余 pack_forget (隐藏页不重绘)。"""
@@ -449,6 +510,9 @@ class SerialMonitor(tk.Tk):
             b.config(bg=TAB_ACTIVE_BG if active else TAB_BG,
                      fg=TAB_ACTIVE_FG if active else TAB_FG,
                      font=("", 11, "bold") if active else ("", 11))
+        # 激活标签底部高亮条显主题青, 非激活透明融入背景
+        for k, acc in self._view_accents.items():
+            acc.config(bg=TAB_ACCENT if k == key else TAB_BAR_BG)
 
     def _build_placeholder(self, parent, title, subtitle):
         """产测/音频页占位: 居中标题 + 副标题 (功能待实现, 先放几个字)。"""
@@ -456,18 +520,20 @@ class SerialMonitor(tk.Tk):
         box.place(relx=0.5, rely=0.5, anchor="center")
         tk.Label(box, text=title, bg=BG_COLOR, fg=FG_COLOR,
                  font=("", 20, "bold")).pack(pady=(0, 8))
-        tk.Label(box, text=subtitle, bg=BG_COLOR, fg="#888888",
+        tk.Label(box, text=subtitle, bg=BG_COLOR, fg=MUTED_FG,
                  font=("", 12)).pack()
 
     def _build_debug_page(self, parent):
         def mkbtn(parent, text, cmd, width=6):
-            return tk.Button(parent, text=text, command=cmd, width=width,
-                             bg=BTN_BG, fg=FG_COLOR, activebackground=BTN_ACTIVE,
-                             activeforeground=FG_COLOR, relief=tk.FLAT, bd=0,
-                             highlightthickness=0, cursor="hand2")
+            b = tk.Button(parent, text=text, command=cmd, width=width,
+                          bg=BTN_BG, fg=BTN_FG, activebackground=BTN_ACTIVE,
+                          activeforeground=BTN_FG, relief=tk.FLAT, bd=0,
+                          highlightthickness=0, cursor="hand2")
+            self._hover_button(b, BTN_BG, BTN_ACTIVE)
+            return b
 
         def mklabel(parent, text):
-            return tk.Label(parent, text=text, bg=PANEL_BG, fg=FG_COLOR)
+            return tk.Label(parent, text=text, bg=PANEL_BG, fg=MUTED_FG)
 
         top = tk.Frame(parent, bg=PANEL_BG, padx=6, pady=6)
         top.pack(fill=tk.X)
@@ -493,10 +559,12 @@ class SerialMonitor(tk.Tk):
 
         # 编译/烧录 按钮 (靠右; 烧录会先自动断开串口, 烧完自动重连看开机 log)
         def mktoolbtn(text, kind, width):
-            return tk.Button(top, text=text, width=width, command=lambda: self._run_tool(kind),
-                             bg=TOOL_BG, fg="white", activebackground=TOOL_ACTIVE,
-                             activeforeground="white", relief=tk.FLAT, bd=0,
-                             highlightthickness=0, cursor="hand2", font=("", 10, "bold"))
+            b = tk.Button(top, text=text, width=width, command=lambda: self._run_tool(kind),
+                          bg=TOOL_BG, fg="white", activebackground=TOOL_ACTIVE,
+                          activeforeground="white", relief=tk.FLAT, bd=0,
+                          highlightthickness=0, cursor="hand2", font=("", 10, "bold"))
+            self._hover_button(b, TOOL_BG, TOOL_ACTIVE)
+            return b
         self.bf_btn = mktoolbtn("编译+烧录", "buildflash", 9)
         self.bf_btn.pack(side=tk.RIGHT, padx=2)
         self.flash_btn = mktoolbtn("烧录", "flash", 6)
@@ -519,8 +587,8 @@ class SerialMonitor(tk.Tk):
         mklabel(lv_frame, "  搜索:").pack(side=tk.LEFT, padx=(10, 0))
         se = tk.Entry(lv_frame, textvariable=self.search_var, width=22,
                       bg=ENTRY_BG, fg=FG_COLOR, insertbackground=FG_COLOR,
-                      relief=tk.FLAT, highlightthickness=1, highlightbackground="#555",
-                      highlightcolor=SEL_BG)
+                      relief=tk.FLAT, highlightthickness=1, highlightbackground=ENTRY_BORDER,
+                      highlightcolor=ENTRY_BORDER_FOCUS)
         se.pack(side=tk.LEFT, padx=2, ipady=1)
         se.bind("<KeyRelease>", self._on_search_change)
         se.bind("<Return>", lambda e: self._search_nav(1))
@@ -546,12 +614,13 @@ class SerialMonitor(tk.Tk):
         self.pause_btn = mkbtn(lv_frame, "暂停", self._toggle_pause)
         self.pause_btn.pack(side=tk.LEFT, padx=2)
         mkbtn(lv_frame, "清屏", self._clear_view).pack(side=tk.LEFT)
-        self.hl_legend = tk.Label(lv_frame, text="", bg=PANEL_BG, fg="#888888")
+        self.hl_legend = tk.Label(lv_frame, text="", bg=PANEL_BG, fg=MUTED_FG)
         self.hl_legend.pack(side=tk.LEFT, padx=(10, 0))
 
         # 左右分栏: 左=log, 右=发送面板 (拖动中间分隔条调整占比)
         paned = tk.PanedWindow(parent, orient=tk.HORIZONTAL, bg=PANEL_BG,
-                               sashwidth=6, sashrelief=tk.RAISED, bd=0)
+                               sashwidth=4, sashrelief=tk.FLAT, bd=0,
+                               sashpad=2)
         paned.pack(fill=tk.BOTH, expand=True)
 
         log_frame = tk.Frame(paned, bg=BG_COLOR)
@@ -559,7 +628,11 @@ class SerialMonitor(tk.Tk):
         # wrap 默认开: 长行折行显示免拖横条; 关闭则恢复横向滚动看完整行结构。
         self.text = tk.Text(log_frame, wrap=tk.WORD if self.wrap_var.get() else tk.NONE,
                             font=("Consolas", 11), bg=BG_COLOR, fg=FG_COLOR,
-                            insertbackground=FG_COLOR, relief=tk.FLAT, bd=0)
+                            insertbackground=FG_COLOR, relief=tk.FLAT, bd=0,
+                            padx=6, pady=4, spacing1=1, spacing3=1,
+                            selectbackground=SEL_BG, selectforeground=FG_COLOR,
+                            highlightthickness=1, highlightbackground=ENTRY_BORDER,
+                            highlightcolor=ENTRY_BORDER)
         vsb = ttk.Scrollbar(log_frame, orient=tk.VERTICAL, command=self.text.yview)
         hsb = ttk.Scrollbar(log_frame, orient=tk.HORIZONTAL, command=self.text.xview)
         self.text.configure(yscrollcommand=vsb.set, xscrollcommand=hsb.set)
@@ -587,6 +660,25 @@ class SerialMonitor(tk.Tk):
         self._build_send_panel(send_frame)
         paned.add(send_frame, minsize=460, stretch="always", width=560)
 
+    def _hover_button(self, btn, base, hover):
+        """给 tk.Button 绑悬停动效: 鼠标进入变 hover 色, 离开回 base 色。
+        Tk 原生 Button 无 hover 态, 这让扁平按钮"活"起来, 鼠标过哪亮哪。
+        disabled 时不响应 (避免悬停色盖住置灰态)。"""
+        def enter(_e):
+            try:
+                if str(btn["state"]) != "disabled":
+                    btn.config(bg=hover)
+            except Exception:
+                pass
+        def leave(_e):
+            try:
+                btn.config(bg=base)
+            except Exception:
+                pass
+        btn.bind("<Enter>", enter)
+        btn.bind("<Leave>", leave)
+        return btn
+
     def _init_dark_style(self):
         """深色 ttk 样式 (仅下拉框还是 ttk 控件)。"""
         style = ttk.Style()
@@ -595,7 +687,7 @@ class SerialMonitor(tk.Tk):
         except tk.TclError:
             pass
         style.configure("Dark.TCombobox", fieldbackground=ENTRY_BG, background=BTN_BG,
-                        foreground=FG_COLOR, arrowcolor=FG_COLOR, bordercolor="#555",
+                        foreground=FG_COLOR, arrowcolor=FG_COLOR, bordercolor=ENTRY_BORDER,
                         lightcolor=BTN_BG, darkcolor=BTN_BG, selectbackground=SEL_BG,
                         selectforeground=FG_COLOR)
         style.map("Dark.TCombobox",
@@ -608,16 +700,17 @@ class SerialMonitor(tk.Tk):
         self.option_add("*TCombobox*Listbox.foreground", FG_COLOR)
         self.option_add("*TCombobox*Listbox.selectBackground", SEL_BG)
         self.option_add("*TCombobox*Listbox.selectForeground", FG_COLOR)
-        # US673 烧录进度条 (深色槽 + 醒目绿填充)
+        # 进度条 (深色槽 + 青绿填充, 与发送按钮主操作色一致)
         style.configure("LOTA.Horizontal.TProgressbar", troughcolor=ENTRY_BG,
-                        background=SEND_BG, bordercolor="#555",
+                        background=SEND_BG, bordercolor=ENTRY_BORDER,
                         lightcolor=SEND_BG, darkcolor=SEND_BG)
         # 命令表 Treeview 深色样式 (单控件替代逐行控件, 大幅降低切窗恢复重绘)
         style.configure("Dark.Treeview", background=BG_COLOR, fieldbackground=BG_COLOR,
-                        foreground=FG_COLOR, rowheight=22, bordercolor="#555")
+                        foreground=FG_COLOR, rowheight=24, bordercolor=ENTRY_BORDER)
         style.configure("Dark.Treeview.Heading", background=PANEL_BG, foreground=FG_COLOR,
-                        relief="flat")
-        style.map("Dark.Treeview", background=[("selected", SEL_BG)],
+                        relief="flat", font=("", 10, "bold"))
+        style.map("Dark.Treeview",
+                  background=[("selected", SEL_BG), ("!selected", BG_COLOR)],
                   foreground=[("selected", FG_COLOR)])
         style.map("Dark.Treeview.Heading", background=[("active", BTN_ACTIVE)])
 
@@ -642,7 +735,8 @@ class SerialMonitor(tk.Tk):
     def _start(self):
         port = self.port_cb.get().strip()
         if not port:
-            self.status.set("!! 未选择端口")
+            self._status_conn.config(text="!! 未选择端口", fg=LEVEL_COLOR["E"])
+            self._last_conn = "!! 未选择端口"
             return
         try:
             self.baud = int(self.baud_cb.get())
@@ -833,38 +927,46 @@ class SerialMonitor(tk.Tk):
         返回 (index, total_len, complete):
           index < 0        -> 没有可信帧;
           complete=False   -> 帧头可信但整帧未收全, 调用方应留住等后续字节。
-        用版本(00 01)+ payload 长度上限 + 校验和三重判定, 避免把文本里的 'AT' 误判成帧。"""
+        用版本(00 01)+ payload 长度上限 + 校验和三重判定, 避免把文本里的 'AT' 误判成帧。
+        性能: 用 bytes.find 一次跳到候选帧头, 取代逐字节 Python 循环——混合流里文本字节
+        远多于帧, 逐字节扫是高吞吐时的热点; find 走 C 层 Boyer-Moore, 命中前零 Python 开销。"""
+        AT_SIG = b"\x41\x54\x00\x01"
         n = len(buf)
-        i = 0
-        while i + 8 <= n:
-            if buf[i] == 0x41 and buf[i + 1] == 0x54 and buf[i + 2] == 0x00 and buf[i + 3] == 0x01:
-                plen = (buf[i + 6] << 8) | buf[i + 7]
-                if plen <= 512:
-                    total = 9 + plen
-                    if i + total <= n:
-                        if (sum(buf[i:i + total - 1]) & 0xFF) == buf[i + total - 1]:
-                            return i, total, True
-                        # 校验和不符 -> 非帧, 继续往后扫
-                    else:
-                        return i, total, False   # 帧头可信、字节不够, 等下一轮
-            i += 1
+        i = buf.find(AT_SIG)
+        while i >= 0 and i + 8 <= n:
+            plen = (buf[i + 6] << 8) | buf[i + 7]
+            if plen <= 512:
+                total = 9 + plen
+                if i + total <= n:
+                    if (sum(buf[i:i + total - 1]) & 0xFF) == buf[i + total - 1]:
+                        return i, total, True
+                    # 校验和不符 -> 非帧, 从下一字节继续找候选帧头
+                else:
+                    return i, total, False   # 帧头可信、字节不够, 等下一轮
+            i = buf.find(AT_SIG, i + 1)
         return -1, 0, False
 
     def _flush_text_lines(self, chunk, force=False):
         """把 chunk 里以 \\n 分隔的整行落盘+入队; 默认保留末尾残行留待续拼,
-        force=True(其后紧跟一帧)时把残行也作为一整行吐出并返回空。"""
-        while b"\n" in chunk:
-            raw, chunk = chunk.split(b"\n", 1)
+        force=True(其后紧跟一帧)时把残行也作为一整行吐出并返回空。
+        性能: 一次 split 切出所有整行, 取代循环里逐行 split(b'\\n',1)+b'\\n' in 的
+        双重扫描——大块文本(几百行/批)时省掉每行一次子串查找。"""
+        if not chunk:
+            return chunk
+        parts = chunk.split(b"\n")
+        # 末段是无 \n 结尾的残行: force 时作为整行吐出并清空, 否则保留等续拼
+        last = parts.pop()
+        for raw in parts:
             self._emit_text_line(raw)
-        if force and chunk:
-            self._emit_text_line(chunk)
-            chunk = b""
-        return chunk
+        if force and last:
+            self._emit_text_line(last)
+            return b""
+        return last
 
     def _emit_text_line(self, raw):
         line = raw.decode("utf-8", errors="replace").rstrip("\r")
         line = _ANSI_RE.sub("", line)
-        ts = datetime.datetime.now().strftime("%H:%M:%S.%f")[:-3]
+        ts = _now_hms_ms()
         if self.file_logger:
             self.file_logger.info(f"[{ts}] {line}")
         self.q.put(("LINE", ts, line))
@@ -964,7 +1066,7 @@ class SerialMonitor(tk.Tk):
 
     def _emit_monitor(self, msg):
         """工具自身提示: 落盘 + 始终显示 (不受等级/搜索过滤)。"""
-        ts = datetime.datetime.now().strftime("%H:%M:%S.%f")[:-3]
+        ts = _now_hms_ms()
         if self.file_logger:
             self.file_logger.info(f"[{ts}] >>> {msg}")
         self.records.append((ts, "MON", msg))
@@ -1022,10 +1124,18 @@ class SerialMonitor(tk.Tk):
         self.pending.clear()
         self.text.configure(state=tk.NORMAL)
         self.text.delete("1.0", tk.END)
-        shown = [(lv, ln) for ts, lv, ln in self.records if self._pass_filter(lv, ln)]
-        shown = shown[-MAX_VIEW_LINES:]
+        # 文本框最多只显 MAX_VIEW_LINES 行, 故从最新端往左逆序扫, 攒够即停——
+        # 长时间运行 records 满 5 万行时, 全量过滤是 O(5万); 这里降到 O(显示行数)。
+        # 逆序收集后再反转回正序插入 (insert 从上到下)。
+        acc = []
+        for ts, lv, ln in reversed(self.records):
+            if self._pass_filter(lv, ln):
+                acc.append((lv, ln))
+                if len(acc) >= MAX_VIEW_LINES:
+                    break
+        acc.reverse()
         args = []
-        for level, line in shown:
+        for level, line in acc:
             args.append(line + "\n")
             args.append(level)
         if args:
@@ -1171,27 +1281,38 @@ class SerialMonitor(tk.Tk):
         self.match_lbl.config(text="0/0")
 
     def _update_status(self):
-        parts = []
+        # 连接态段: 颜色随状态变 (已连接=绿/等待=琥珀/未连接=灰), 文本不变也重设 fg 以反映状态切换
         if not self.active:
-            parts.append("未连接")
+            conn_txt, conn_fg = "未连接", MUTED_FG
         elif self.connected:
-            parts.append(f"已连接 {self.port}@{self.baud}")
+            conn_txt, conn_fg = f"● 已连接 {self.port}@{self.baud}", LEVEL_COLOR["I"]
         else:
-            parts.append(f"等待 {self.port} 重连…")
-        parts.append(f"收到 {self.rx_count} 行")
+            conn_txt, conn_fg = f"◐ 等待 {self.port} 重连…", LEVEL_COLOR["W"]
+        # 收到行数段
+        rx_txt = f"↓ {self.rx_count} 行"
+        # 日志文件段 (文件大小最多 1 秒查一次, 原来每 50ms 一次 getsize 缩放时挤占主线程)
+        log_txt = ""
         if self.log_path:
-            # 文件大小最多 1 秒查一次 (原来每 50ms 一次 getsize, 缩放时挤占主线程)
             now = time.monotonic()
             if now - self._status_size_t > 1.0:
                 self._status_size = os.path.getsize(self.log_path) if os.path.exists(self.log_path) else 0
                 self._status_size_t = now
-            parts.append(f"日志: {os.path.basename(self.log_path)} ({self._status_size/1024:.0f}KB)")
-        if self.paused:
-            parts.append("[已暂停显示]")
-        s = "   |   ".join(parts)
-        if s != self._last_status:      # 内容没变就不 set, 免去 20Hz 无谓重绘
-            self.status.set(s)
-            self._last_status = s
+            log_txt = f"▤ {os.path.basename(self.log_path)} ({self._status_size/1024:.0f}KB)"
+        # 暂停段
+        pause_txt = "⏸ 已暂停" if self.paused else ""
+        # 各段独立去重: 文本没变就不 set, 免去 20Hz 无谓重绘
+        if conn_txt != self._last_conn:
+            self._status_conn.config(text=conn_txt, fg=conn_fg)
+            self._last_conn = conn_txt
+        if rx_txt != self._last_rx:
+            self._status_rx.config(text=rx_txt)
+            self._last_rx = rx_txt
+        if log_txt != self._last_log:
+            self._status_log.config(text=log_txt)
+            self._last_log = log_txt
+        if pause_txt != self._last_pause:
+            self._status_pause.config(text=pause_txt)
+            self._last_pause = pause_txt
 
     def _on_visibility(self, e):
         """最小化(iconic)时暂停文本渲染; 恢复时一次性重建 (数据一直在 records)。"""
@@ -1397,18 +1518,20 @@ class SerialMonitor(tk.Tk):
 
     def _build_send_panel(self, container):
         def mkbtn(parent, text, cmd, width=6):
-            return tk.Button(parent, text=text, command=cmd, width=width,
-                             bg=BTN_BG, fg=FG_COLOR, activebackground=BTN_ACTIVE,
-                             activeforeground=FG_COLOR, relief=tk.FLAT, bd=0,
-                             highlightthickness=0, cursor="hand2")
+            b = tk.Button(parent, text=text, command=cmd, width=width,
+                          bg=BTN_BG, fg=BTN_FG, activebackground=BTN_ACTIVE,
+                          activeforeground=BTN_FG, relief=tk.FLAT, bd=0,
+                          highlightthickness=0, cursor="hand2")
+            self._hover_button(b, BTN_BG, BTN_ACTIVE)
+            return b
 
         # 自由发送
         free = tk.Frame(container, bg=PANEL_BG, padx=6, pady=6)
         free.pack(fill=tk.X)
-        tk.Label(free, text="自由发送:", bg=PANEL_BG, fg=FG_COLOR).pack(side=tk.LEFT)
+        tk.Label(free, text="自由发送:", bg=PANEL_BG, fg=MUTED_FG).pack(side=tk.LEFT)
         ent = tk.Entry(free, textvariable=self.free_send_var, bg=ENTRY_BG, fg=FG_COLOR,
                        insertbackground=FG_COLOR, relief=tk.FLAT, highlightthickness=1,
-                       highlightbackground="#555", highlightcolor=SEL_BG)
+                       highlightbackground=ENTRY_BORDER, highlightcolor=ENTRY_BORDER_FOCUS)
         ent.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=4, ipady=2)
         ent.bind("<Return>", lambda e: self._send_free())
         tk.Checkbutton(free, text="HEX", variable=self.hex_send_var, fg=FG_COLOR, bg=PANEL_BG,
@@ -1417,10 +1540,12 @@ class SerialMonitor(tk.Tk):
         tk.Checkbutton(free, text="加\\r\\n", variable=self.crlf_var, fg=FG_COLOR, bg=PANEL_BG,
                        activebackground=PANEL_BG, activeforeground=FG_COLOR, selectcolor=BTN_BG,
                        highlightthickness=0, bd=0).pack(side=tk.LEFT)
-        tk.Button(free, text="发 送", command=self._send_free, width=8,
+        send_btn = tk.Button(free, text="发 送", command=self._send_free, width=8,
                   bg=SEND_BG, fg="white", activebackground=SEND_ACTIVE, activeforeground="white",
                   relief=tk.FLAT, bd=0, highlightthickness=0, cursor="hand2",
-                  font=("", 11, "bold")).pack(side=tk.LEFT, padx=4, ipady=2)
+                  font=("", 11, "bold"))
+        self._hover_button(send_btn, SEND_BG, SEND_ACTIVE)
+        send_btn.pack(side=tk.LEFT, padx=4, ipady=2)
 
         # US673 烧录面板 + 底部控制 + 编辑区先以 side=BOTTOM 锚到底部(从下往上: lota -> bottom -> edit),
         # 命令表(Treeview) 最后 expand 吃中间剩余空间。否则 expand 的表格会把底部面板挤出可视区。
@@ -1436,44 +1561,49 @@ class SerialMonitor(tk.Tk):
                                   bg=LOOP_BG, fg="white", activebackground=LOOP_ACTIVE,
                                   activeforeground="white", relief=tk.FLAT, bd=0,
                                   highlightthickness=0, cursor="hand2", font=("", 10, "bold"))
+        self._hover_button(self.loop_btn, LOOP_BG, LOOP_ACTIVE)
         self.loop_btn.pack(side=tk.RIGHT)
         tk.Label(bottom, text="(勾选'循环'列的命令按序反复发)", bg=PANEL_BG,
-                 fg="#888888").pack(side=tk.RIGHT, padx=6)
+                 fg=MUTED_FG).pack(side=tk.RIGHT, padx=6)
 
         # 编辑区 (side=BOTTOM, 在 bottom 之上): 选中表格某行后在此改值/发送/删除
         edit = tk.Frame(container, bg=PANEL_BG, padx=6, pady=4)
         edit.pack(fill=tk.X, side=tk.BOTTOM)
-        tk.Label(edit, text="选中行:", bg=PANEL_BG, fg="#aaaaaa").pack(side=tk.LEFT)
+        tk.Label(edit, text="选中行:", bg=PANEL_BG, fg=MUTED_FG).pack(side=tk.LEFT)
         tk.Checkbutton(edit, text="循环", variable=self.edit_loop_var, command=self._apply_edit,
                        fg=FG_COLOR, bg=PANEL_BG, activebackground=PANEL_BG, activeforeground=FG_COLOR,
                        selectcolor=BTN_BG, highlightthickness=0, bd=0).pack(side=tk.LEFT)
         tk.Checkbutton(edit, text="HEX", variable=self.edit_hex_var, command=self._apply_edit,
                        fg=FG_COLOR, bg=PANEL_BG, activebackground=PANEL_BG, activeforeground=FG_COLOR,
                        selectcolor=BTN_BG, highlightthickness=0, bd=0).pack(side=tk.LEFT, padx=(0, 4))
-        tk.Label(edit, text="数据", bg=PANEL_BG, fg="#aaaaaa").pack(side=tk.LEFT)
+        tk.Label(edit, text="数据", bg=PANEL_BG, fg=MUTED_FG).pack(side=tk.LEFT)
         dat = tk.Entry(edit, textvariable=self.edit_data_var, bg=ENTRY_BG, fg=FG_COLOR,
                        insertbackground=FG_COLOR, relief=tk.FLAT, highlightthickness=1,
-                       highlightbackground="#444")
+                       highlightbackground=ENTRY_BORDER, highlightcolor=ENTRY_BORDER_FOCUS)
         dat.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(2, 6), ipady=1)
         self._edit_bind(dat)
-        tk.Label(edit, text="备注", bg=PANEL_BG, fg="#aaaaaa").pack(side=tk.LEFT)
+        tk.Label(edit, text="备注", bg=PANEL_BG, fg=MUTED_FG).pack(side=tk.LEFT)
         le = tk.Entry(edit, textvariable=self.edit_label_var, width=10, bg=ENTRY_BG, fg=FG_COLOR,
                       insertbackground=FG_COLOR, relief=tk.FLAT, highlightthickness=1,
-                      highlightbackground="#444")
+                      highlightbackground=ENTRY_BORDER, highlightcolor=ENTRY_BORDER_FOCUS)
         le.pack(side=tk.LEFT, padx=2)
         self._edit_bind(le)
-        tk.Label(edit, text="延时", bg=PANEL_BG, fg="#aaaaaa").pack(side=tk.LEFT)
+        tk.Label(edit, text="延时", bg=PANEL_BG, fg=MUTED_FG).pack(side=tk.LEFT)
         de = tk.Entry(edit, textvariable=self.edit_delay_var, width=6, bg=ENTRY_BG, fg=FG_COLOR,
                       insertbackground=FG_COLOR, relief=tk.FLAT, highlightthickness=1,
-                      highlightbackground="#444")
+                      highlightbackground=ENTRY_BORDER, highlightcolor=ENTRY_BORDER_FOCUS)
         de.pack(side=tk.LEFT, padx=2)
         self._edit_bind(de)
-        tk.Button(edit, text="发送本行", width=8, bg=SEND_BG, fg="white", relief=tk.FLAT, bd=0,
+        send_row_btn = tk.Button(edit, text="发送本行", width=8, bg=SEND_BG, fg="white", relief=tk.FLAT, bd=0,
                   activebackground=SEND_ACTIVE, activeforeground="white", cursor="hand2",
-                  font=("", 10, "bold"), command=self._send_selected).pack(side=tk.LEFT, padx=(6, 2))
-        tk.Button(edit, text="✕删除", width=5, bg=BTN_BG, fg="#ff8585", relief=tk.FLAT, bd=0,
-                  activebackground=BTN_ACTIVE, cursor="hand2",
-                  command=self._delete_selected).pack(side=tk.LEFT)
+                  font=("", 10, "bold"), command=self._send_selected)
+        self._hover_button(send_row_btn, SEND_BG, SEND_ACTIVE)
+        send_row_btn.pack(side=tk.LEFT, padx=(6, 2))
+        del_btn = tk.Button(edit, text="✕删除", width=5, bg=BTN_BG, fg=LEVEL_COLOR["E"], relief=tk.FLAT, bd=0,
+                  activebackground=BTN_ACTIVE, activeforeground=LEVEL_COLOR["E"], cursor="hand2",
+                  command=self._delete_selected)
+        self._hover_button(del_btn, BTN_BG, BTN_ACTIVE)
+        del_btn.pack(side=tk.LEFT)
 
         # 命令表: 单个 Treeview 替代几百个逐行控件(切窗恢复重绘 ~550ms -> ~60ms)。最后 pack+expand 吃中间。
         mid = tk.Frame(container, bg=BG_COLOR)
@@ -1507,7 +1637,7 @@ class SerialMonitor(tk.Tk):
         # 可点击标题栏: 折叠/展开。默认折叠 —— 内容(body)不 pack, 日常缩放/最大化时它不参与整窗
         # 重绘(实测该面板是 resize 重绘的最大单块)。要烧 US673 时点标题展开。
         self._lota_collapsed = True
-        self._lota_title = tk.Label(lota, anchor="w", bg=PANEL_BG, fg="#ffc06e",
+        self._lota_title = tk.Label(lota, anchor="w", bg=PANEL_BG, fg=LEVEL_COLOR["W"],
                                     font=("", 10, "bold"), cursor="hand2")
         self._lota_title.pack(fill=tk.X)
         self._lota_title.bind("<Button-1>", lambda e: self._toggle_lota_panel())
@@ -1527,20 +1657,21 @@ class SerialMonitor(tk.Tk):
             frow, text="开始升级", command=self._lota_start, width=8,
             bg=TOOL_BG, fg="white", activebackground=TOOL_ACTIVE, activeforeground="white",
             relief=tk.FLAT, bd=0, highlightthickness=0, cursor="hand2", font=("", 10, "bold"))
+        self._hover_button(self._lota_start_btn, TOOL_BG, TOOL_ACTIVE)
         self._lota_start_btn.pack(side=tk.RIGHT, padx=2)
         self._lota_file_lbl = tk.Label(frow, text="(未选择 *_ota.bin)", bg=PANEL_BG,
-                                       fg="#888888", anchor="w")
+                                       fg=MUTED_FG, anchor="w")
         self._lota_file_lbl.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=6)
 
         b1 = tk.Frame(body, bg=PANEL_BG)
         b1.pack(fill=tk.X, pady=(4, 0))
-        tk.Label(b1, text="PC→US673", bg=PANEL_BG, fg=FG_COLOR, width=11,
+        tk.Label(b1, text="PC→US673", bg=PANEL_BG, fg=MUTED_FG, width=11,
                  anchor="w").pack(side=tk.LEFT)
         self._lota_bar = ttk.Progressbar(b1, style="LOTA.Horizontal.TProgressbar",
                                          maximum=100, length=280)
         self._lota_bar.pack(side=tk.LEFT, fill=tk.X, expand=True)
 
-        self._lota_status = tk.Label(body, text="就绪", bg=PANEL_BG, fg="#aaaaaa", anchor="w")
+        self._lota_status = tk.Label(body, text="就绪", bg=PANEL_BG, fg=MUTED_FG, anchor="w")
         self._lota_status.pack(fill=tk.X, pady=(4, 0))
 
         self._update_lota_title()
@@ -1996,19 +2127,19 @@ class SerialMonitor(tk.Tk):
     #   每包 SOH|id|~id|128B data|crc_hi|crc_lo, 收方 ACK/NACK, 发方 EOT 结束)。
     def _build_mcu_page(self, parent):
         parent.configure(bg=BG_COLOR)
-        MUTED = "#9a9a9a"
 
         # ── 顶部: 独立串口选择 + 打开/关闭 ──
         top = tk.Frame(parent, bg=PANEL_BG, padx=10, pady=8)
         top.pack(fill=tk.X)
-        tk.Label(top, text="端口:", bg=PANEL_BG, fg=FG_COLOR).pack(side=tk.LEFT)
+        tk.Label(top, text="端口:", bg=PANEL_BG, fg=MUTED_FG).pack(side=tk.LEFT)
         self._xport_cb = ttk.Combobox(top, width=14, state="readonly", style="Dark.TCombobox")
         self._xport_cb.pack(side=tk.LEFT, padx=(2, 4))
-        tk.Button(top, text="刷新", command=self._xrefresh_ports, width=5,
-                  bg=BTN_BG, fg=FG_COLOR, activebackground=BTN_ACTIVE, activeforeground=FG_COLOR,
-                  relief=tk.FLAT, bd=0, highlightthickness=0, cursor="hand2"
-                  ).pack(side=tk.LEFT)
-        tk.Label(top, text="波特率:", bg=PANEL_BG, fg=FG_COLOR).pack(side=tk.LEFT, padx=(10, 0))
+        xrefresh_btn = tk.Button(top, text="刷新", command=self._xrefresh_ports, width=5,
+                  bg=BTN_BG, fg=BTN_FG, activebackground=BTN_ACTIVE, activeforeground=BTN_FG,
+                  relief=tk.FLAT, bd=0, highlightthickness=0, cursor="hand2")
+        self._hover_button(xrefresh_btn, BTN_BG, BTN_ACTIVE)
+        xrefresh_btn.pack(side=tk.LEFT)
+        tk.Label(top, text="波特率:", bg=PANEL_BG, fg=MUTED_FG).pack(side=tk.LEFT, padx=(10, 0))
         self._xbaud_cb = ttk.Combobox(top, width=9, style="Dark.TCombobox",
                                        values=["115200", "230400", "460800", "921600", "1000000"])
         self._xbaud_cb.set("115200")
@@ -2017,8 +2148,9 @@ class SerialMonitor(tk.Tk):
                                     bg=SEND_BG, fg="white", activebackground=SEND_ACTIVE,
                                     activeforeground="white", relief=tk.FLAT, bd=0,
                                     highlightthickness=0, cursor="hand2", font=("", 10, "bold"))
+        self._hover_button(self._xopen_btn, SEND_BG, SEND_ACTIVE)
         self._xopen_btn.pack(side=tk.LEFT)
-        self._xport_state = tk.Label(top, text="未打开", bg=PANEL_BG, fg=MUTED)
+        self._xport_state = tk.Label(top, text="未打开", bg=PANEL_BG, fg=MUTED_FG)
         self._xport_state.pack(side=tk.LEFT, padx=(10, 0))
 
         # ── 控制条: 停止接收 / 打开 logs 目录 ──
@@ -2027,14 +2159,16 @@ class SerialMonitor(tk.Tk):
         ctrl = tk.Frame(parent, bg=PANEL_BG, padx=10, pady=4)
         ctrl.pack(fill=tk.X)
         self._xstop_btn = tk.Button(ctrl, text="停止接收", command=self._xmodem_stop, width=12,
-                                    bg=BTN_BG, fg=FG_COLOR, activebackground=BTN_ACTIVE,
-                                    activeforeground=FG_COLOR, relief=tk.FLAT, bd=0,
+                                    bg=BTN_BG, fg=BTN_FG, activebackground=BTN_ACTIVE,
+                                    activeforeground=BTN_FG, relief=tk.FLAT, bd=0,
                                     highlightthickness=0, cursor="hand2", state=tk.DISABLED)
+        self._hover_button(self._xstop_btn, BTN_BG, BTN_ACTIVE)
         self._xstop_btn.pack(side=tk.LEFT)
-        tk.Button(ctrl, text="打开 logs 目录", command=self._xopen_logs_dir, width=14,
-                  bg=BTN_BG, fg=FG_COLOR, activebackground=BTN_ACTIVE, activeforeground=FG_COLOR,
-                  relief=tk.FLAT, bd=0, highlightthickness=0, cursor="hand2"
-                  ).pack(side=tk.LEFT, padx=6)
+        xlogs_btn = tk.Button(ctrl, text="打开 logs 目录", command=self._xopen_logs_dir, width=14,
+                  bg=BTN_BG, fg=BTN_FG, activebackground=BTN_ACTIVE, activeforeground=BTN_FG,
+                  relief=tk.FLAT, bd=0, highlightthickness=0, cursor="hand2")
+        self._hover_button(xlogs_btn, BTN_BG, BTN_ACTIVE)
+        xlogs_btn.pack(side=tk.LEFT, padx=6)
 
         # ── 进度 + 统计 ──
         stat = tk.Frame(parent, bg=PANEL_BG, padx=10, pady=6)
@@ -2043,7 +2177,7 @@ class SerialMonitor(tk.Tk):
                                      maximum=100, length=420)
         self._xbar.pack(side=tk.LEFT, fill=tk.X, expand=True)
         self._xstat_lbl = tk.Label(stat, text="就绪  (0 包 / 0 字节)", bg=PANEL_BG, fg=FG_COLOR,
-                                   anchor=tk.W, font=("", 10))
+                                   anchor=tk.W, font=("", 10, "bold"))
         self._xstat_lbl.pack(side=tk.LEFT, padx=(10, 0))
 
         # ── 接收日志 (只读 Text + 竖滚动条) ──
@@ -2051,14 +2185,18 @@ class SerialMonitor(tk.Tk):
         logf.pack(fill=tk.BOTH, expand=True, padx=8, pady=(4, 8))
         self._xlog = tk.Text(logf, wrap=tk.WORD, font=("Consolas", 10),
                              bg=BG_COLOR, fg=FG_COLOR, insertbackground=FG_COLOR,
-                             relief=tk.FLAT, bd=0, state=tk.DISABLED)
+                             relief=tk.FLAT, bd=0, state=tk.DISABLED,
+                             padx=6, pady=4, spacing1=1, spacing3=1,
+                             selectbackground=SEL_BG, selectforeground=FG_COLOR,
+                             highlightthickness=1, highlightbackground=ENTRY_BORDER,
+                             highlightcolor=ENTRY_BORDER)
         xsb = ttk.Scrollbar(logf, orient=tk.VERTICAL, command=self._xlog.yview)
         self._xlog.configure(yscrollcommand=xsb.set)
         self._xlog.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(4, 0), pady=2)
         xsb.pack(side=tk.LEFT, fill=tk.Y, pady=2)
-        self._xlog.tag_config("ok", foreground="#8ae68a")
-        self._xlog.tag_config("warn", foreground="#ffc06e")
-        self._xlog.tag_config("err", foreground="#ff8585")
+        self._xlog.tag_config("ok", foreground=LEVEL_COLOR["I"])
+        self._xlog.tag_config("warn", foreground=LEVEL_COLOR["W"])
+        self._xlog.tag_config("err", foreground=LEVEL_COLOR["E"])
         self._xlog.tag_config("mon", foreground=MON_COLOR)
 
         self._xrefresh_ports()
@@ -2116,7 +2254,7 @@ class SerialMonitor(tk.Tk):
             self._xser = None
         self._xmodem_running = False
         self._xopen_btn.config(text="打开串口", bg=SEND_BG)
-        self._xport_state.config(text="未打开", fg="#9a9a9a")
+        self._xport_state.config(text="未打开", fg=MUTED_FG)
         self._xstop_btn.config(state=tk.DISABLED)
 
     def _xopen_logs_dir(self):
@@ -2130,7 +2268,7 @@ class SerialMonitor(tk.Tk):
     # ---- 接收日志输出 (主线程安全) ----
     def _xlog_put(self, msg, tag=""):
         """向接收日志框追加一行。仅主线程调用 (worker 经 self.q 投递 XMSG 事件)。"""
-        ts = datetime.datetime.now().strftime("%H:%M:%S")
+        ts = _now_hms()
         self._xlog.configure(state=tk.NORMAL)
         self._xlog.insert(tk.END, f"[{ts}] {msg}\n", tag or ())
         self._xlog.see(tk.END)
@@ -2486,28 +2624,22 @@ class SerialMonitor(tk.Tk):
     @staticmethod
     def _crc16_xmodem(data):
         """XMODEM-CRC16: 多项式 0x1021, 初值 0x0000, 无翻转/无异或输出 (高字节先发)。
-        对齐 xmodem.c xmodem_calculate_crc。"""
+        对齐 xmodem.c xmodem_calculate_crc。查表实现: 每字节 1 次查表+异或, 取代逐位 8 次循环。"""
         crc = 0
+        tbl = _CRC16_XMODEM_TABLE
         for b in data:
-            crc ^= (b << 8)
-            for _ in range(8):
-                if crc & 0x8000:
-                    crc = ((crc << 1) ^ 0x1021) & 0xFFFF
-                else:
-                    crc = (crc << 1) & 0xFFFF
+            crc = ((crc << 8) & 0xFFFF) ^ tbl[(crc >> 8) ^ b]
         return crc
 
     def _build_factory_page(self, parent):
         parent.configure(bg=BG_COLOR)
-        CARD_BORDER = "#3a3a3a"
-        MUTED = "#9a9a9a"
         parent.grid_rowconfigure(1, weight=1)
         parent.grid_columnconfigure(0, weight=0, minsize=360)
         parent.grid_columnconfigure(1, weight=1)
 
         def card(par):
             return tk.Frame(par, bg=PANEL_BG, highlightthickness=1,
-                            highlightbackground=CARD_BORDER, highlightcolor=CARD_BORDER)
+                            highlightbackground=ENTRY_BORDER, highlightcolor=ENTRY_BORDER_FOCUS)
 
         # ── 顶部卡片: 标题 + WiFi 配置 + 启动 + 总判定徽章 ──
         header = card(parent)
@@ -2519,17 +2651,17 @@ class SerialMonitor(tk.Tk):
 
         wifi = tk.Frame(header, bg=PANEL_BG)
         wifi.grid(row=0, column=1, rowspan=2, sticky="w", pady=12)
-        tk.Label(wifi, text="WiFi名", bg=PANEL_BG, fg=MUTED, font=("", 10)
+        tk.Label(wifi, text="WiFi名", bg=PANEL_BG, fg=MUTED_FG, font=("", 10)
                  ).grid(row=0, column=0, sticky="e", padx=(0, 8), pady=3)
         tk.Entry(wifi, textvariable=self.ft_ssid_var, width=22, bg=ENTRY_BG, fg=FG_COLOR,
                  insertbackground=FG_COLOR, relief=tk.FLAT, highlightthickness=1,
-                 highlightbackground="#555", highlightcolor=SEND_BG, font=("", 11)
+                 highlightbackground=ENTRY_BORDER, highlightcolor=ENTRY_BORDER_FOCUS, font=("", 11)
                  ).grid(row=0, column=1, sticky="w", ipady=3)
-        tk.Label(wifi, text="密码", bg=PANEL_BG, fg=MUTED, font=("", 10)
+        tk.Label(wifi, text="密码", bg=PANEL_BG, fg=MUTED_FG, font=("", 10)
                  ).grid(row=1, column=0, sticky="e", padx=(0, 8), pady=3)
         tk.Entry(wifi, textvariable=self.ft_pwd_var, width=22, bg=ENTRY_BG, fg=FG_COLOR,
                  insertbackground=FG_COLOR, relief=tk.FLAT, highlightthickness=1,
-                 highlightbackground="#555", highlightcolor=SEND_BG, font=("", 11)
+                 highlightbackground=ENTRY_BORDER, highlightcolor=ENTRY_BORDER_FOCUS, font=("", 11)
                  ).grid(row=1, column=1, sticky="w", ipady=3)
 
         self._ft_start_btn = tk.Button(header, text="启动产测", command=self._factory_start,
@@ -2537,11 +2669,12 @@ class SerialMonitor(tk.Tk):
                                        activeforeground="white", relief=tk.FLAT, bd=0,
                                        highlightthickness=0, cursor="hand2",
                                        font=("", 13, "bold"), width=10)
+        self._hover_button(self._ft_start_btn, SEND_BG, SEND_ACTIVE)
         self._ft_start_btn.grid(row=0, column=2, rowspan=2, padx=24, ipady=10)
 
-        badge = tk.Frame(header, bg=BG_COLOR, highlightthickness=2, highlightbackground="#555")
+        badge = tk.Frame(header, bg=BG_COLOR, highlightthickness=2, highlightbackground=ENTRY_BORDER)
         badge.grid(row=0, column=4, rowspan=2, sticky="e", padx=(0, 16), pady=12)
-        self._ft_verdict = tk.Label(badge, text="未测试", bg=BG_COLOR, fg=MUTED,
+        self._ft_verdict = tk.Label(badge, text="未测试", bg=BG_COLOR, fg=MUTED_FG,
                                     font=("", 22, "bold"), width=8, pady=10)
         self._ft_verdict.pack(padx=4)
 
@@ -2560,21 +2693,21 @@ class SerialMonitor(tk.Tk):
                      ("wifi_send", "③ 下发 WiFi"), ("wifi_conn", "④ WiFi 连接"),
                      ("loop", "⑤ 回环 (MIC+SPK)")]
         for i, (key, name) in enumerate(step_defs):
-            dot = tk.Label(steps, text="●", bg=PANEL_BG, fg="#666666", font=("", 11))
+            dot = tk.Label(steps, text="●", bg=PANEL_BG, fg=MUTED_FG, font=("", 11))
             dot.grid(row=i, column=0, sticky="w", pady=5)
             tk.Label(steps, text=name, bg=PANEL_BG, fg=FG_COLOR, anchor="w", font=("", 11)
                      ).grid(row=i, column=1, sticky="w", padx=(8, 16))
-            lbl = tk.Label(steps, text="—", bg=PANEL_BG, fg=MUTED, anchor="w", font=("", 11))
+            lbl = tk.Label(steps, text="—", bg=PANEL_BG, fg=MUTED_FG, anchor="w", font=("", 11))
             lbl.grid(row=i, column=2, sticky="w")
             self._ft_step_lbls[key] = lbl
             self._ft_step_dots[key] = dot
 
-        tk.Frame(left, bg=CARD_BORDER, height=1).pack(fill=tk.X, padx=16, pady=(14, 10))
+        tk.Frame(left, bg=ENTRY_BORDER, height=1).pack(fill=tk.X, padx=16, pady=(14, 10))
 
         tk.Label(left, text="人工判定", bg=PANEL_BG, fg=FG_COLOR, font=("", 12, "bold")
                  ).pack(anchor="w", padx=16)
         self._ft_manual_hint = tk.Label(left, text="(回环步骤时启用)", bg=PANEL_BG,
-                                        fg=MUTED, font=("", 10), wraplength=320, justify="left")
+                                        fg=MUTED_FG, font=("", 10), wraplength=320, justify="left")
         self._ft_manual_hint.pack(anchor="w", padx=16, pady=(4, 10))
         mbtns = tk.Frame(left, bg=PANEL_BG)
         mbtns.pack(anchor="w", padx=16, pady=(0, 16))
@@ -2582,21 +2715,24 @@ class SerialMonitor(tk.Tk):
                                     width=11, bg=SEND_BG, fg="white", relief=tk.FLAT, bd=0,
                                     activebackground=SEND_ACTIVE, activeforeground="white",
                                     cursor="hand2", font=("", 11, "bold"), state=tk.DISABLED)
+        self._hover_button(self._ft_ok_btn, SEND_BG, SEND_ACTIVE)
         self._ft_ok_btn.pack(side=tk.LEFT, padx=(0, 10), ipady=6)
         self._ft_ng_btn = tk.Button(mbtns, text="✗ 异常", command=lambda: self._factory_manual(False),
-                                    width=11, bg="#b03030", fg="white", relief=tk.FLAT, bd=0,
+                                    width=11, bg=LEVEL_COLOR["E"], fg="white", relief=tk.FLAT, bd=0,
                                     activebackground="#c94040", activeforeground="white",
                                     cursor="hand2", font=("", 11, "bold"), state=tk.DISABLED)
+        self._hover_button(self._ft_ng_btn, LEVEL_COLOR["E"], "#c94040")
         self._ft_ng_btn.pack(side=tk.LEFT, ipady=6)
 
         # ── 维护: 独立的恢复出厂设置 (随时手动触发, 发完即走不等重启) ──
-        tk.Frame(left, bg=CARD_BORDER, height=1).pack(fill=tk.X, padx=16, pady=(4, 10))
+        tk.Frame(left, bg=ENTRY_BORDER, height=1).pack(fill=tk.X, padx=16, pady=(4, 10))
         tk.Label(left, text="维护", bg=PANEL_BG, fg=FG_COLOR, font=("", 12, "bold")
                  ).pack(anchor="w", padx=16)
         self._ft_reset_btn = tk.Button(left, text="恢复出厂设置", command=self._factory_reset_now,
-                                       bg="#8a5a1a", fg="white", relief=tk.FLAT, bd=0,
-                                       activebackground="#a66d22", activeforeground="white",
+                                       bg=LOOP_BG, fg="white", relief=tk.FLAT, bd=0,
+                                       activebackground=LOOP_ACTIVE, activeforeground="white",
                                        cursor="hand2", font=("", 11, "bold"))
+        self._hover_button(self._ft_reset_btn, LOOP_BG, LOOP_ACTIVE)
         self._ft_reset_btn.pack(anchor="w", padx=16, pady=(6, 16), ipady=6, ipadx=18)
 
         # ── 右列卡片: 进度日志 ──
@@ -2606,10 +2742,12 @@ class SerialMonitor(tk.Tk):
                  ).pack(anchor="w", padx=16, pady=(14, 8))
         logwrap = tk.Frame(right, bg=PANEL_BG)
         logwrap.pack(fill=tk.BOTH, expand=True, padx=16, pady=(0, 16))
-        self._ft_log = tk.Text(logwrap, bg="#161616", fg=FG_COLOR, relief=tk.FLAT,
+        self._ft_log = tk.Text(logwrap, bg=BG_COLOR, fg=FG_COLOR, relief=tk.FLAT,
                                font=("Consolas", 10), state=tk.DISABLED, wrap=tk.WORD,
-                               highlightthickness=1, highlightbackground=CARD_BORDER,
-                               padx=8, pady=6)
+                               highlightthickness=1, highlightbackground=ENTRY_BORDER,
+                               highlightcolor=ENTRY_BORDER_FOCUS,
+                               padx=8, pady=6, spacing1=1, spacing3=1,
+                               selectbackground=SEL_BG, selectforeground=FG_COLOR)
         self._ft_log.pack(fill=tk.BOTH, expand=True)
 
     def _factory_manual(self, result):
@@ -2636,7 +2774,7 @@ class SerialMonitor(tk.Tk):
             t, c = m.get(item[1], ("?", "#888888"))
             self._ft_verdict.config(text=t, fg=c)
         elif kind == "log":
-            ts = datetime.datetime.now().strftime("%H:%M:%S")
+            ts = _now_hms()
             self._ft_log.configure(state=tk.NORMAL)
             self._ft_log.insert(tk.END, f"[{ts}] {item[1]}\n")
             self._ft_log.see(tk.END)
