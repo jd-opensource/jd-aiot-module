@@ -112,7 +112,8 @@ static int get_token_cb(void *param, unsigned char *buf, int len, int offset, in
     snprintf(request_json, AI_AUTH_JSON_BUF,
              "{\"appId\": \"%s\",\"deviceId\":\"%s#%s\","
              "\"type\":\"PHYSICAL_ROBOT\",\"vendorId\":\"%s\","
-             "\"name\":\"JD_AIoT\"}", appid, did ? did : "", did_md5, vendorid);
+             "\"name\":\"JD_AIoT\",\"resourceAuthedList\":[\"WANG_YI_CLOUD\"]}",
+             appid, did ? did : "", did_md5, vendorid);
 
     ret = http_util_post(AI_AUTH_DEVICE_REGISTER, header, request_json,
                          (int)strlen(request_json), request_botid_cb, NULL);
@@ -165,7 +166,7 @@ esp_err_t ai_auth_ensure_botid(void)
 {
     char botid[64] = {0};
     if (dev_info_get(KV_JOYINSIDE_BOTID, botid, sizeof(botid)) == ESP_OK && strlen(botid) > 0) {
-        joyinside_log_info(TAG, "botid already provisioned");
+        joyinside_log_info(TAG, "botid already provisioned: %s", botid);
         return ESP_OK;
     }
 
