@@ -66,7 +66,7 @@ extern "C" {
 #define APP_TASK_STACK_WS_CONNECT  (8 * 1024)   /* transient: ensure_botid TLS POSTs + WS connect */
 #define APP_TASK_STACK_IOT_CONNECT (8 * 1024)   /* transient: ensure_cert TLS POST + xcp_client_new/start */
 #define APP_TASK_STACK_US673_OTA   (6 * 1024)   /* US673 CIAS firmware push (reads us673_ota partition) */
-#define APP_TASK_STACK_TIMER_SCHED (4 * 1024)   /* device-timer worker: xcp_client_send on a fired alarm */
+#define APP_TASK_STACK_TIMER_SCHED (8 * 1024)   /* device-timer worker: xcp_client_send on a fired alarm */
 #define APP_TASK_STACK_MONITOR     (3 * 1024)   /* resource monitor: uxTaskGetSystemState snapshot is heap-allocated, not on this stack */
 
 #ifdef __cplusplus
