@@ -48,6 +48,10 @@ typedef struct {
 } iot_timer_prop_t;
 
 static iot_timer_prop_t  s_timers[IOT_TIMER_MAX];
+/* Due-list scratch for the worker. Only timer_worker touches this (single
+   task), so no lock needed; moved off the stack to cut ~700B from the worker's
+   peak depth during a full-table fire. */
+static iot_timer_prop_t  s_due[IOT_TIMER_MAX];
 static SemaphoreHandle_t s_lock;
 static TaskHandle_t      s_worker;
 static bool              s_started;
@@ -191,7 +195,7 @@ static void timer_worker(void *arg)
         time_t now = 0;
         time(&now);
 
-        iot_timer_prop_t due[IOT_TIMER_MAX];
+        iot_timer_prop_t *due = s_due;
         int due_cnt = 0;
         uint32_t next = UINT32_MAX;
 

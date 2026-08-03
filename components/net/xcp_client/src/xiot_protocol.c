@@ -931,7 +931,7 @@ cJSON *xiot_property_change_message_create(const char *id, xiot_prop_info_t info
         }
         cJSON_AddItemToArray(properties, property);
 
-        char pid[256];
+        char pid[96];
         snprintf(pid, sizeof(pid), "%s.%d.%d", infos[i].did, infos[i].siid, infos[i].piid);
         cJSON_AddStringToObject(property, "pid", pid);
         property_value_add(property, vals + i);
@@ -969,7 +969,7 @@ cJSON *xiot_property_notify_message_create(const char *id, xiot_prop_info_t info
         cJSON *property = cJSON_CreateObject();
         cJSON_AddItemToArray(properties, property);
 
-        char pid[256];
+        char pid[96];
         snprintf(pid, sizeof(pid), "%s.%d.%d", infos[i].did, infos[i].siid, infos[i].piid);
         cJSON_AddStringToObject(property, "pid", pid);
         property_value_add(property, vals + i);
@@ -1131,7 +1131,7 @@ cJSON *xiot_property_write_result_iq_create(const char *id, xiot_prop_info_t inf
         cJSON *property = cJSON_CreateObject();
         cJSON_AddItemToArray(properties, property);
 
-        char pid[256];
+        char pid[96];
         snprintf(pid, sizeof(pid), "%s.%d.%d", info[i].did, info[i].siid, info[i].piid);
         cJSON_AddStringToObject(property, "pid", pid);
         cJSON_AddNumberToObject(property, "status", result[i].status);
@@ -1155,7 +1155,7 @@ cJSON *xiot_property_read_result_iq_create(const char *id, xiot_prop_info_t info
         cJSON *property = cJSON_CreateObject();
         cJSON_AddItemToArray(properties, property);
 
-        char pid[256];
+        char pid[96];
         snprintf(pid, sizeof(pid), "%s.%d.%d", info[i].did, info[i].siid, info[i].piid);
         cJSON_AddStringToObject(property, "pid", pid);
         if (result[i].status != 0) {
