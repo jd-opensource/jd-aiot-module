@@ -70,7 +70,14 @@ static int svc_dat_set(uint8_t *svc_dat, uint32_t pid, const char *did, const ui
 
     // did
     if (did) {
-        memcpy(svc_dat + svc_len, did, 8);
+        size_t dlen = strlen(did);
+        if (dlen > 8) {
+            dlen = 8;   /* 协议字段固定 8 字节, 超长截断 (review B3) */
+        }
+        memcpy(svc_dat + svc_len, did, dlen);
+        if (dlen < 8) {
+            memset(svc_dat + svc_len + dlen, 0, 8 - dlen);
+        }
     } else {
         memset(svc_dat + svc_len, 0, 8);
     }
@@ -156,7 +163,10 @@ static void nimble_on_sync(void)
     int rc;
 
     rc = ble_hs_util_ensure_addr(0);
-    assert(rc == 0);
+    if (rc != 0) {
+        joyinside_log_err(TAG, "ble_hs_util_ensure_addr failed: %d", rc);
+        return;
+    }
 
     /* 确定广播时使用的地址类型（暂不使用隐私保护） */
     rc = ble_hs_id_infer_auto(0, &own_addr_type);
@@ -222,7 +232,10 @@ void nimble_app_start(const char *name, const char *did, const uint8_t *mac, uin
 
     /* 初始化GATT TLS服务 */
     int rc = gatt_tls_srv_init();
-    assert(rc == 0);
+    if (rc != 0) {
+        joyinside_log_err(TAG, "gatt_tls_srv_init failed: %d", rc);
+        return;
+    }
     joyinside_log_info(TAG, "NimBLE  1 running: %u", _b_running);
     /* 设置服务数据和设备信息 */
     svc_dat_set(_svc_dat, pid, did, mac, model_id);
@@ -231,7 +244,10 @@ void nimble_app_start(const char *name, const char *did, const uint8_t *mac, uin
 
     /* 设置默认设备名称 */
     rc = ble_svc_gap_device_name_set(name);
-    assert(rc == 0);
+    if (rc != 0) {
+        joyinside_log_err(TAG, "ble_svc_gap_device_name_set failed: %d", rc);
+        return;
+    }
 
     /* 初始化存储配置 */
     ble_store_config_init();

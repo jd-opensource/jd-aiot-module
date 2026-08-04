@@ -56,7 +56,7 @@ static int send_discovery_resp(netconfig_ctx_t *ctx, struct sockaddr_in *addr)
 {
     const char *msg = "{\"id\":1, \"version\":\"2.0.0\",\"method\":\"discoveryResp\",\"timestamp\":0,\"params\":{\"productId\":%d,\"did\":\"%s\",\"protocol\":\"xcp\",\"bindstatus\":false}}";
     char buf[1024];
-    int len = sprintf(buf, msg, ctx->productId, ctx->did);
+    int len = snprintf(buf, sizeof(buf), msg, ctx->productId, ctx->did);
     int ret = sendto(ctx->fd, buf, len, 0, (struct sockaddr*)addr, sizeof(struct sockaddr_in));
     joyinside_log_info(TAG, "send(%d), ret(%d):%s", len, ret, buf);
     if (ret != len) {
@@ -107,7 +107,7 @@ static int device_setup(netconfig_ctx_t *ctx, cJSON *msg, struct sockaddr_in *ad
         const char *ack = "{\"id\":%d,\"version\":\"2.0.0\",\"method\":\"ack\",\"timestamp\":0}";
         char buf[512];
         int _id = cJSON_GetNumberValue(id);
-        int len = sprintf(buf, ack, _id);
+        int len = snprintf(buf, sizeof(buf), ack, _id);
         int ret = sendto(ctx->fd, buf, len, 0, (struct sockaddr*)addr, sizeof(struct sockaddr_in));
         if (ret != len) {
             joyinside_log_err(TAG, "udp(%d) send err(%d): %s", ctx->fd, ret, strerror(errno));

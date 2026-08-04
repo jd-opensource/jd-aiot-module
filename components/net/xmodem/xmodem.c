@@ -12,13 +12,13 @@ uint8_t xmodem_calculate_crc(const uint8_t *data, const uint32_t size, uint16_t 
     uint16_t crc = 0;
     uint32_t count = size;
     uint8_t status = false;
-    uint8_t i = 0;
+    uint8_t i;
 
     if (data != 0 && result != 0) {
         status = true;
 
         while (count-- > 0) {
-            crc = crc ^ (uint16_t) *data << 8;
+            crc = crc ^ ((uint16_t) *data << 8);
             data++;
             i = 8;
 

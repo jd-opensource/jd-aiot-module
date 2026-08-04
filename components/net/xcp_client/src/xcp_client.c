@@ -79,7 +79,7 @@ void xcp_client_generate_accesskey(char *original, char *accesskey)
     mbedtls_sha512_free(&ctx);
 
     for(int i = 0; i < sizeof(hash); i++) {
-        sprintf(hexString + (i * 2), "%02x", hash[i]);
+        snprintf(hexString + (i * 2), sizeof(hexString) - (i * 2), "%02x", hash[i]);
     }
     joyinside_log_debug(TAG, "accessKey: %s", hexString);
 

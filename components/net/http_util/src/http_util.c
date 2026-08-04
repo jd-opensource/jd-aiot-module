@@ -96,7 +96,7 @@ static void http_util_set_headers(esp_http_client_handle_t client, const char *h
     if (!headers || !headers[0]) {
         return;
     }
-    char *h = strdup(headers);
+    char *h = app_mem_strdup(headers);
     if (!h) {
         joyinside_log_err(TAG, "Set headers failed: OOM");
         return;
@@ -114,7 +114,7 @@ static void http_util_set_headers(esp_http_client_handle_t client, const char *h
         }
         esp_http_client_set_header(client, line, val);
     }
-    free(h);
+    app_mem_free(h);
 }
 
 int http_util_post(const char *url, const char *headers, const char *body, int body_len,
@@ -153,7 +153,7 @@ int http_util_post(const char *url, const char *headers, const char *body, int b
         goto cleanup;
     }
 
-    int total = (clen > 0) ? (int)clen : HTTP_UTIL_READ_BUF;
+    int total = (clen > 0) ? ((clen > INT_MAX) ? HTTP_UTIL_READ_BUF : (int)clen) : HTTP_UTIL_READ_BUF;
     resp = (char *)app_mem_alloc_psram(total + 1);
     if (!resp) {
         joyinside_log_err(TAG, "Post failed: OOM for %d bytes", total + 1);

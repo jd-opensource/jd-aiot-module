@@ -84,7 +84,7 @@ static void wifi_manager_timer_reset()
     //wifi_manager_connect();
     #define RETRY_INTERVAL 5
     #define RETRY_MAX 60
-    int retry_time = ( _global_wifi_manager->retry_count == 0 ) ? 0: _global_wifi_manager->retry_count;
+    int retry_time = ( _global_wifi_manager->retry_count == 0 ) ? 1: _global_wifi_manager->retry_count;
     retry_time = ((retry_time * RETRY_INTERVAL) > (RETRY_MAX)) ? (RETRY_MAX) : (retry_time * RETRY_INTERVAL);
     _global_wifi_manager->retry_count ++;
     joyinside_timer_reset(_global_wifi_manager->timer, retry_time * 1000);
@@ -228,10 +228,14 @@ esp_err_t wifi_manager_connect(const char *ssid, const char *psk)
     joyinside_log_info(TAG, "Start to connect wifi: %s", _global_wifi_manager->ssid);
 
     wifi_config_t wifi_config = {0};
-    strncpy((char*)wifi_config.sta.ssid, _global_wifi_manager->ssid, sizeof(wifi_config.sta.ssid));
-    strncpy((char*)wifi_config.sta.password, _global_wifi_manager->psk, sizeof(wifi_config.sta.password));
-    wifi_config.sta.threshold.authmode = 4; // WIFI_AUTH_WPA_WPA2_PSK;
-    wifi_config.sta.sae_pwe_h2e = 3; //WPA3_SAE_PWE_BOTH;
+    strncpy((char*)wifi_config.sta.ssid, _global_wifi_manager->ssid, sizeof(wifi_config.sta.ssid)-1);
+    strncpy((char*)wifi_config.sta.password, _global_wifi_manager->psk, sizeof(wifi_config.sta.password)-1);
+    /* wifi_config 已 memset 0, 但 strncpy 达到 sizeof-1 时不会 NUL 终止。
+       两行都显式 NUL 终止 (review W6)。 */
+    wifi_config.sta.ssid[sizeof(wifi_config.sta.ssid)-1] = '\0';
+    wifi_config.sta.password[sizeof(wifi_config.sta.password)-1] = '\0';
+    wifi_config.sta.threshold.authmode = WIFI_AUTH_WPA_WPA2_PSK;
+    wifi_config.sta.sae_pwe_h2e = WPA3_SAE_PWE_BOTH;
     memset(wifi_config.sta.sae_h2e_identifier, 0x00, sizeof(wifi_config.sta.sae_h2e_identifier));
     ret = esp_wifi_set_config(WIFI_IF_STA, &wifi_config);
     if (ret == ESP_OK) {
