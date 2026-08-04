@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "joyinside_log.h"
+#include "app_mem.h"
 #include "cJSON.h"
 
 #include "app_mem.h"
@@ -73,7 +74,10 @@ static int public_config_cb(unsigned char *response, int len, void *user)
         goto done;
     }
     if (cert_url_out) {
-        *cert_url_out = strdup(cert_url->valuestring);
+        *cert_url_out = (char *)app_mem_alloc_psram(strlen(cert_url->valuestring) + 1);
+        if (*cert_url_out) {
+            strcpy(*cert_url_out, cert_url->valuestring);
+        }
     }
     ret = 0;
 
@@ -152,7 +156,7 @@ esp_err_t iot_provision_ensure_cert(void)
     char *cert_url = NULL;
     if (iot_color_request(scratch, PROV_CONFIG_BODY, public_config_cb, &cert_url) != ESP_OK || !cert_url) {
         joyinside_log_err(TAG, "Public config request failed");
-        free(cert_url);
+        app_mem_free(cert_url);
         status = ESP_FAIL;
         goto out;
     }

@@ -103,7 +103,7 @@ int file_download(const char *url, const char *file_path, int file_size, const c
         char md5_str[33] = {0};
         mbedtls_md5_finish(&ctx.md5_ctx, digest);
         for (int i = 0; i < 16; i++) {
-            sprintf(md5_str + (i * 2), "%02x", digest[i]);
+            snprintf(md5_str + (i * 2), sizeof(md5_str) - (i * 2), "%02x", digest[i]);
         }
         if (strcasecmp(md5, md5_str) != 0) {
             joyinside_log_err(TAG, "MD5 mismatch: expect(%s) actual(%s)", md5, md5_str);

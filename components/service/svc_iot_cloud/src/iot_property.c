@@ -60,7 +60,7 @@ static void device_devinfo_notify(void *client, const char *did)
     infos[6].did = did; infos[6].siid = AC_SRV_WIFI_CONNECTIVITY; infos[6].piid = AC_PIID_RSSI;
     vals[6].type = XIOT_PROPERTY_TYPE_INT8; vals[6].u = (uint32_t)(int32_t)wifi_manager_get_rssi();
 
-    int vol = 80;
+    int vol = AUDIO_VOLUME_DEFAULT;
     dev_info_get(KV_DEV_VOL, (char *)&vol, sizeof(vol));
     infos[7].did = did; infos[7].siid = AC_SRV_SPEAKER; infos[7].piid = AC_PIID_VOLUNE;
     vals[7].type = XIOT_PROPERTY_TYPE_UINT8; vals[7].u = (uint8_t)vol;
