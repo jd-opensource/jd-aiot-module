@@ -82,6 +82,12 @@ int joyinside_jwt_hs256(const char *did, const char *device_token,
     }
 
     char payload[JWT_PAYLOAD_SIZE] = {0};
+    /* did 来自配网数据, 不可信: JSON 特殊字符会破坏 payload 结构,
+       使签名输入与云端不一致 -> 鉴权失败。拒绝而非转义 (review J2)。 */
+    if (strchr(did, '"') || strchr(did, '\\')) {
+        joyinside_log_err(TAG, "jwt: did contains JSON special chars, reject");
+        goto exit;
+    }
     int plen = snprintf(payload, sizeof(payload),
                         "{\"did\":\"%s\",\"timestamp\": %llu}",
                         did, (unsigned long long)joyinside_get_timestamp_sec());

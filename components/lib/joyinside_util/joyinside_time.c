@@ -85,8 +85,18 @@ void joyinside_date_sec_str(char buf[32])
 
 int joyinside_random_number(int min, int max)
 {
-    uint32_t random_value = esp_random();
-    return min + (random_value % (max - min + 1));
+    if (max <= min) {
+        return min;
+    }
+    /* 拒绝采样消除 modulo 偏差 (review T3): 只接受落在
+       [0, UINT32_MAX - (UINT32_MAX % range)) 的采样, 均匀且不慢。 */
+    uint32_t range = (uint32_t)(max - min + 1);
+    uint32_t limit = UINT32_MAX - (UINT32_MAX % range);
+    uint32_t r;
+    do {
+        r = esp_random();
+    } while (r >= limit);
+    return min + (int)(r % range);
 }
 
 int joyinside_random()
@@ -118,14 +128,11 @@ int uuid_generate(char uuid[UUID_STRING_LEN+1])
 {
     joyinside_log_debug(TAG, "Starting UUID generation");
     
-    // 使用esp_timer获取高精度时间戳
-    int64_t timestamp = joyinside_get_timestamp_ms();
+    // 使用 esp_random 填充 time_low/time_mid (review T2): 时间戳在毫秒级重启时会碰撞,
+    // 同一毫秒启动的两台设备会生成相同 UUID; 既然已是 v4 随机版本, 前 64 位也应随机。
+    uint32_t time_low = joyinside_random();
     
-    // 使用时间戳的低32位作为time_low
-    uint32_t time_low = (uint32_t)(timestamp & 0xFFFFFFFF);
-    
-    // 使用时间戳的高16位作为time_mid
-    uint16_t time_mid = (uint16_t)((timestamp >> 32) & 0xFFFF);
+    uint16_t time_mid = (uint16_t)(joyinside_random() & 0xFFFF);
     
     // 设置version 4 (随机生成)并使用esp_random()作为time_hi
     uint16_t time_hi_and_version = (uint16_t)(joyinside_random() & 0x0FFF) | 0x4000;

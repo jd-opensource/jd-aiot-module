@@ -53,7 +53,11 @@ static esp_err_t timer_update()
         update_ms = (update_ms == 0) ? 1 : update_ms;
     }
     //printf("start once: %llu.\n", update_ms);
-    esp_timer_stop(global_timer->handle);
+    esp_err_t stop_ret = esp_timer_stop(global_timer->handle);
+    if (stop_ret != ESP_OK && stop_ret != ESP_ERR_INVALID_STATE) {
+        /* INVALID_STATE = 未运行,正常; 其他失败不可静默 (review TM2) */
+        joyinside_log_warn(TAG, "timer_update: esp_timer_stop failed %d", stop_ret);
+    }
     return esp_timer_start_once(global_timer->handle, update_ms*1000);
 }
 
@@ -148,7 +152,16 @@ void joyinside_timer_deinit()
     if (!global_timer) {
         return;
     }
-    joyinside_mutex_destroy(global_timer->mutex);
+    if (global_timer->handle) {
+        esp_timer_delete(global_timer->handle);
+        global_timer->handle = NULL;
+    }
+    if (global_timer->mutex) {
+        joyinside_mutex_destroy(global_timer->mutex);
+        global_timer->mutex = NULL;
+    }
+    free(global_timer);
+    global_timer = NULL;
     // 不 esp_timer_deinit(): 子系统由系统持有, 我们没 init 也不应 deinit, 否则会误关系统定时器服务
     return;
 }

@@ -19,7 +19,11 @@ esp_err_t hmac_sha256_sign(const unsigned char *key, size_t key_len,
         return ESP_ERR_INVALID_ARG;
     }
 
-    mbedtls_md_setup(&ctx, md_info, 1);
+    if (mbedtls_md_setup(&ctx, md_info, 1) != 0) {
+        joyinside_log_err(TAG, "mbedtls_md_setup failed (OOM?)");
+        mbedtls_md_free(&ctx);
+        return ESP_FAIL;
+    }
     int ret = mbedtls_md_hmac_starts(&ctx, key, key_len);
     if (ret != 0) {
         joyinside_log_err(TAG, "HMAC start failed with error code: %d", ret);
