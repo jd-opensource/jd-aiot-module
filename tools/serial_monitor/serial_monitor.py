@@ -70,29 +70,33 @@ LEVEL_COLOR = {
     "E":   "#ff8585",   # 亮红
     "RAW": "#ededed",   # 近白中性 (无标记裸打印)
 }
-MON_COLOR = "#ffe066"   # 工具自身提示 (连接/断开/等待) - 亮金黄
-BG_COLOR = "#0a0a0c"    # 主日志区底: 近纯黑 (红黑主题基底)
-FG_COLOR = "#e8e8ea"    # 默认前景: 略冷白
-MUTED_FG = "#8a8a90"    # 次要文字 (提示/占位)
+MON_COLOR = "#f6e27a"   # 工具自身提示 (连接/断开/等待) - 亮金黄
+BG_COLOR = "#242424"    # 主日志区底: 终端暗灰
+FG_COLOR = "#d7e8ee"    # 默认前景: 冷白偏青
+MUTED_FG = "#9ab2bd"    # 次要文字 (提示/占位)
 
-# 红黑主题配色 (分层: 底→面板→控件, 每层略亮一档形成层次; 强调色统一红)
-PANEL_BG = "#141417"    # 工具栏/卡片底: 比日志区亮一档
-CARD_BG = "#1a1a1e"    # 卡片内底 (产测/MCU 页分区)
-BTN_BG = "#242428"      # 按钮底: 再亮一档, 与面板拉开
-BTN_ACTIVE = "#34343a"  # 按钮悬停/按下
-BTN_FG = "#e8e8ea"      # 按钮字
-ENTRY_BG = "#1a1a1e"    # 输入框/下拉框底: 比按钮暗, 凹陷感
-ENTRY_BORDER = "#34343a"  # 输入框边框 (静态)
-ENTRY_BORDER_FOCUS = "#e53935"  # 输入框聚焦边框 (主题红)
-SEL_BG = "#c62828"      # 选中高亮: 主题红
+# TUI 风格配色 (暗灰底 + 青色标题条 + 蓝青边框)
+PANEL_BG = "#2b2b2b"    # 工具栏/卡片底
+CARD_BG = "#252a2b"     # 卡片内底 (产测/MCU 页分区)
+BTN_BG = "#35383a"      # 按钮底: 与面板拉开
+BTN_ACTIVE = "#42575c"  # 按钮悬停/按下
+BTN_FG = "#d7e8ee"      # 按钮字
+ENTRY_BG = "#1f2223"    # 输入框/下拉框底
+ENTRY_BORDER = "#6fa8dc"  # 输入框/卡片边框
+ENTRY_BORDER_FOCUS = "#63d7d9"  # 输入框聚焦边框 (主题青)
+SEL_BG = "#2d6f8f"      # 选中高亮: 深蓝青
 
-# 主界面切换标签栏配色 (调试 / 产测 / 音频测试 / MCU升级)
-TAB_BAR_BG = "#060608"    # 标签栏底: 全窗最深, 衬托标签
-TAB_BG = "#141417"        # 非激活标签底 (与面板同, 融入背景)
-TAB_ACTIVE_BG = "#242428"  # 激活标签底: 抬高一档
-TAB_FG = "#8a8a90"        # 非激活标签字: 次要灰
-TAB_ACTIVE_FG = "#ffffff" # 激活标签字
-TAB_ACCENT = "#e53935"    # 激活标签底部高亮条 (红, 强调当前页)
+# 主界面切换标签栏配色 (调试 / 产测 / 音频 / MCU升级)
+HEADER_BG = "#63d7d9"     # 顶部 TUI 标题条
+HEADER_FG = "#1f2526"
+TAB_BAR_BG = "#202020"    # 标签栏底
+TAB_BG = "#2b2b2b"        # 非激活标签底
+TAB_ACTIVE_BG = "#63d7d9"  # 激活标签底
+TAB_FG = "#9ab2bd"        # 非激活标签字
+TAB_ACTIVE_FG = "#1f2526" # 激活标签字
+TAB_ACCENT = "#8fd7ff"    # 激活标签底部高亮条
+STATUS_BG = "#6fa8dc"     # 底部状态条
+STATUS_FG = "#1f2526"
 
 # 搜索高亮 (背景色, 叠加在等级前景色之上)
 SEARCH_BG = "#5a4a00"       # 所有匹配: 暗橄榄底
@@ -106,15 +110,99 @@ HL_SLOT_COLORS = {
 HL_SLOT_FG = "#000000"
 SEARCH_DEBOUNCE_MS = 200    # 搜索输入防抖 (键入停顿后才应用, 避免逐键重渲染卡顿)
 
-# 发送按钮醒目配色 (亮红主操作色, 红黑主题下最醒目)
-SEND_BG = "#e53935"      # 发送: 亮红
-SEND_ACTIVE = "#ef5350"
-LOOP_BG = "#c0791f"      # 循环发送: 琥珀 (暖色与红协调, 区分于单发)
-LOOP_ACTIVE = "#d98a24"
+# 主操作按钮醒目配色 (青色主操作)
+SEND_BG = "#63d7d9"      # 发送/启动: 主题青
+SEND_ACTIVE = "#7ee7e9"
+LOOP_BG = "#caa24a"      # 循环发送: 琥珀, 与主操作区分
+LOOP_ACTIVE = "#ddb85c"
 
 # 编译/烧录按钮 & 命令
-TOOL_BG = "#c62828"      # 编译/烧录按钮: 主题红
-TOOL_ACTIVE = "#e53935"
+TOOL_BG = "#6fa8dc"      # 编译/烧录按钮: 蓝青
+TOOL_ACTIVE = "#8fd7ff"
+
+DEFAULT_THEME = "slate_blue"
+THEMES = {
+    "industrial_blue": {
+        "label": "工业蓝灰",
+        "colors": {
+            "MON_COLOR": "#f0d77a", "BG_COLOR": "#202225", "FG_COLOR": "#d8e3e7", "MUTED_FG": "#94a6ad",
+            "PANEL_BG": "#2b2f33", "CARD_BG": "#25292d", "BTN_BG": "#343a40", "BTN_ACTIVE": "#41515c",
+            "BTN_FG": "#d8e3e7", "ENTRY_BG": "#1f2326", "ENTRY_BORDER": "#5f7f99", "ENTRY_BORDER_FOCUS": "#5aa6b2",
+            "SEL_BG": "#355f7c", "HEADER_BG": "#5aa6b2", "HEADER_FG": "#172326", "TAB_BAR_BG": "#1b1d20",
+            "TAB_BG": "#2b2f33", "TAB_ACTIVE_BG": "#5aa6b2", "TAB_FG": "#94a6ad", "TAB_ACTIVE_FG": "#172326",
+            "TAB_ACCENT": "#7fb6d6", "STATUS_BG": "#4f6f86", "STATUS_FG": "#edf7fa",
+            "SEND_BG": "#4f9db0", "SEND_ACTIVE": "#65b7c9", "LOOP_BG": "#b58b43", "LOOP_ACTIVE": "#caa157",
+            "TOOL_BG": "#5b7897", "TOOL_ACTIVE": "#7093b8",
+        },
+    },
+    "soft_cyan": {
+        "label": "低饱和蓝青",
+        "colors": {
+            "MON_COLOR": "#e9d985", "BG_COLOR": "#222526", "FG_COLOR": "#d9ecec", "MUTED_FG": "#9bb4b4",
+            "PANEL_BG": "#2b3131", "CARD_BG": "#253030", "BTN_BG": "#334040", "BTN_ACTIVE": "#405757",
+            "BTN_FG": "#d9ecec", "ENTRY_BG": "#1f2929", "ENTRY_BORDER": "#5c8585", "ENTRY_BORDER_FOCUS": "#76b7b7",
+            "SEL_BG": "#31686d", "HEADER_BG": "#76b7b7", "HEADER_FG": "#142222", "TAB_BAR_BG": "#1c2020",
+            "TAB_BG": "#2b3131", "TAB_ACTIVE_BG": "#76b7b7", "TAB_FG": "#9bb4b4", "TAB_ACTIVE_FG": "#142222",
+            "TAB_ACCENT": "#9bd2d2", "STATUS_BG": "#527c82", "STATUS_FG": "#effafa",
+            "SEND_BG": "#69aeb2", "SEND_ACTIVE": "#83c4c8", "LOOP_BG": "#b89a55", "LOOP_ACTIVE": "#cbae6b",
+            "TOOL_BG": "#5a8b94", "TOOL_ACTIVE": "#70a4ae",
+        },
+    },
+    "slate_blue": {
+        "label": "暗灰蓝专业",
+        "colors": {
+            "MON_COLOR": "#dfc978", "BG_COLOR": "#1f2226", "FG_COLOR": "#dbe3ec", "MUTED_FG": "#97a4b2",
+            "PANEL_BG": "#292d33", "CARD_BG": "#242830", "BTN_BG": "#343a44", "BTN_ACTIVE": "#414d5d",
+            "BTN_FG": "#dbe3ec", "ENTRY_BG": "#1e232a", "ENTRY_BORDER": "#536878", "ENTRY_BORDER_FOCUS": "#6f8fab",
+            "SEL_BG": "#354d67", "HEADER_BG": "#506d8a", "HEADER_FG": "#eef5fb", "TAB_BAR_BG": "#1a1d22",
+            "TAB_BG": "#292d33", "TAB_ACTIVE_BG": "#506d8a", "TAB_FG": "#97a4b2", "TAB_ACTIVE_FG": "#eef5fb",
+            "TAB_ACCENT": "#7fa0c2", "STATUS_BG": "#44576d", "STATUS_FG": "#eef5fb",
+            "SEND_BG": "#5b7fa3", "SEND_ACTIVE": "#7196bd", "LOOP_BG": "#aa8748", "LOOP_ACTIVE": "#bf9d5c",
+            "TOOL_BG": "#4f6f91", "TOOL_ACTIVE": "#6687aa",
+        },
+    },
+    "terminal_green": {
+        "label": "复古绿终端",
+        "colors": {
+            "MON_COLOR": "#e5d27a", "BG_COLOR": "#1f241f", "FG_COLOR": "#d7e6d0", "MUTED_FG": "#9dad96",
+            "PANEL_BG": "#293029", "CARD_BG": "#232b23", "BTN_BG": "#343d34", "BTN_ACTIVE": "#425442",
+            "BTN_FG": "#d7e6d0", "ENTRY_BG": "#202820", "ENTRY_BORDER": "#6d8f6a", "ENTRY_BORDER_FOCUS": "#8fbd7c",
+            "SEL_BG": "#426642", "HEADER_BG": "#7fb069", "HEADER_FG": "#152015", "TAB_BAR_BG": "#1b201b",
+            "TAB_BG": "#293029", "TAB_ACTIVE_BG": "#7fb069", "TAB_FG": "#9dad96", "TAB_ACTIVE_FG": "#152015",
+            "TAB_ACCENT": "#9dcc8b", "STATUS_BG": "#5f7f55", "STATUS_FG": "#f0faed",
+            "SEND_BG": "#7fb069", "SEND_ACTIVE": "#95c87e", "LOOP_BG": "#b0904a", "LOOP_ACTIVE": "#c4a45f",
+            "TOOL_BG": "#6c925d", "TOOL_ACTIVE": "#83aa72",
+        },
+    },
+    "warm_amber": {
+        "label": "暖琥珀终端",
+        "colors": {
+            "MON_COLOR": "#ffe08a", "BG_COLOR": "#25221e", "FG_COLOR": "#eadfcd", "MUTED_FG": "#b0a28d",
+            "PANEL_BG": "#302b24", "CARD_BG": "#2a261f", "BTN_BG": "#40382e", "BTN_ACTIVE": "#554838",
+            "BTN_FG": "#eadfcd", "ENTRY_BG": "#28231d", "ENTRY_BORDER": "#96784f", "ENTRY_BORDER_FOCUS": "#c59a55",
+            "SEL_BG": "#745735", "HEADER_BG": "#c59a55", "HEADER_FG": "#21170c", "TAB_BAR_BG": "#211e1a",
+            "TAB_BG": "#302b24", "TAB_ACTIVE_BG": "#c59a55", "TAB_FG": "#b0a28d", "TAB_ACTIVE_FG": "#21170c",
+            "TAB_ACCENT": "#e0bd75", "STATUS_BG": "#806747", "STATUS_FG": "#fff6e8",
+            "SEND_BG": "#bc8d4a", "SEND_ACTIVE": "#d1a25d", "LOOP_BG": "#9d7541", "LOOP_ACTIVE": "#b78b51",
+            "TOOL_BG": "#8f6f4b", "TOOL_ACTIVE": "#aa8559",
+        },
+    },
+    "classic_red": {
+        "label": "经典红黑",
+        "colors": {
+            "MON_COLOR": "#ffe066", "BG_COLOR": "#0a0a0c", "FG_COLOR": "#e8e8ea", "MUTED_FG": "#8a8a90",
+            "PANEL_BG": "#141417", "CARD_BG": "#1a1a1e", "BTN_BG": "#242428", "BTN_ACTIVE": "#34343a",
+            "BTN_FG": "#e8e8ea", "ENTRY_BG": "#1a1a1e", "ENTRY_BORDER": "#34343a", "ENTRY_BORDER_FOCUS": "#e53935",
+            "SEL_BG": "#c62828", "HEADER_BG": "#e53935", "HEADER_FG": "#ffffff", "TAB_BAR_BG": "#060608",
+            "TAB_BG": "#141417", "TAB_ACTIVE_BG": "#242428", "TAB_FG": "#8a8a90", "TAB_ACTIVE_FG": "#ffffff",
+            "TAB_ACCENT": "#e53935", "STATUS_BG": "#c62828", "STATUS_FG": "#ffffff",
+            "SEND_BG": "#e53935", "SEND_ACTIVE": "#ef5350", "LOOP_BG": "#c0791f", "LOOP_ACTIVE": "#d98a24",
+            "TOOL_BG": "#c62828", "TOOL_ACTIVE": "#e53935",
+        },
+    },
+}
+THEME_LABEL_TO_KEY = {v["label"]: k for k, v in THEMES.items()}
+THEME_KEYS = list(THEMES.keys())
 # 工程根 = tools/serial_monitor 的上两级
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 # ESP-IDF PowerShell profile: dot-source 后一次性设好 IDF_PATH/venv/ninja 并提供 idf.py
@@ -338,6 +426,11 @@ class SerialMonitor(tk.Tk):
         self.ft_pwd_var = tk.StringVar(value="")
         self._load_factory_cfg()
 
+        # ── 音频页状态 ──
+        # reader 解析出音量/gain 回包后投递到此队列, 主线程 _drain_queue 消费 -> 更新右侧状态区。
+        # 与 _factory_resp_queue 同模式: 回包统一入口 _emit_at_frame 里按 aid 分发。
+        self._audio_state_queue = queue.Queue()
+
         # ── MCU XModem 升级测试状态 ──
         # 独立于调试页 self.ser 的第二路串口: ESP32 的 UART1 经 USB 转串口单独接到 PC,
         # 与 USB-JTAG 调试口物理不同, 故这里完全独立打开/读取, 不复用主 reader。
@@ -394,6 +487,11 @@ class SerialMonitor(tk.Tk):
         self._editing_iid = None      # 当前编辑区对应的行 iid(= commands 索引字符串)
         self._load_commands()
 
+        self.theme_name = self._load_theme_name()
+        self.theme_var = tk.StringVar(value=THEMES[self.theme_name]["label"])
+        self._apply_theme_globals(self.theme_name)
+
+        self.after(0, self._apply_window_chrome)
         self._build_ui()
         self._refresh_ports(select_esp32=True)
         self.after(REFRESH_MS, self._drain_queue)
@@ -433,25 +531,23 @@ class SerialMonitor(tk.Tk):
         self.configure(bg=PANEL_BG)
         self._init_dark_style()
 
-        # 顶部主界面切换栏 (调试 / 产测 / 音频测试)
+        # 顶部主界面切换栏
         self._build_view_switcher()
 
         # 全局状态栏 (四个界面共用, side=BOTTOM 始终在最底)
-        # 分段: 连接态 | 收到行数 | 日志文件 | 暂停标记, 各段独立 Label 配色, 比单串拼接更直观
-        sbar = tk.Frame(self, bg=TAB_BAR_BG)
-        sbar.pack(fill=tk.X, side=tk.BOTTOM)
-        tk.Frame(self, bg=ENTRY_BORDER, height=1).pack(fill=tk.X, side=tk.BOTTOM)  # 状态栏顶部分隔线
-        self._status_conn = tk.Label(sbar, text="未连接", bg=TAB_BAR_BG, fg=MUTED_FG,
-                                      anchor=tk.W, padx=10, pady=4, font=("", 10, "bold"))
+        self._status_bar = tk.Frame(self, bg=STATUS_BG)
+        self._status_bar.pack(fill=tk.X, side=tk.BOTTOM)
+        self._status_conn = tk.Label(self._status_bar, text="未连接", bg=STATUS_BG, fg=STATUS_FG,
+                                      anchor=tk.W, padx=10, pady=3, font=("Consolas", 11, "bold"))
         self._status_conn.pack(side=tk.LEFT)
-        self._status_rx = tk.Label(sbar, text="", bg=TAB_BAR_BG, fg=FG_COLOR,
-                                    anchor=tk.W, padx=10, pady=4)
+        self._status_rx = tk.Label(self._status_bar, text="", bg=STATUS_BG, fg=STATUS_FG,
+                                    anchor=tk.W, padx=10, pady=3, font=("Consolas", 11, "bold"))
         self._status_rx.pack(side=tk.LEFT)
-        self._status_log = tk.Label(sbar, text="", bg=TAB_BAR_BG, fg=MUTED_FG,
-                                     anchor=tk.W, padx=10, pady=4)
+        self._status_log = tk.Label(self._status_bar, text="", bg=STATUS_BG, fg=STATUS_FG,
+                                     anchor=tk.W, padx=10, pady=3, font=("Consolas", 11, "bold"))
         self._status_log.pack(side=tk.LEFT)
-        self._status_pause = tk.Label(sbar, text="", bg=TAB_BAR_BG, fg="#ffc06e",
-                                       anchor=tk.W, padx=10, pady=4, font=("", 10, "bold"))
+        self._status_pause = tk.Label(self._status_bar, text="", bg=STATUS_BG, fg=STATUS_FG,
+                                       anchor=tk.W, padx=10, pady=3, font=("Consolas", 11, "bold"))
         self._status_pause.pack(side=tk.RIGHT)
 
         # 主界面内容容器: 三页共处一区, 切换时 pack/forget (隐藏页不参与重绘, 省 CPU)
@@ -466,34 +562,47 @@ class SerialMonitor(tk.Tk):
         self._build_debug_page(self.page_debug)
         self._build_factory_page(self.page_factory)
         self._build_mcu_page(self.page_mcu)
-        self._build_placeholder(self.page_audio, "音频测试界面", "音频测试功能开发中……")
+        self._build_audio_page(self.page_audio)
         self._show_view("debug")
 
     def _build_view_switcher(self):
-        """顶部主界面切换栏: 调试 / 产测 / 音频测试 / MCU升级。
-        每个标签 = 按钮 + 底部 2px 高亮条; 激活时高亮条显主题青, 非激活透明融入背景。
-        鼠标悬停非激活标签时底色抬高一档, 给"可点"的视觉反馈。"""
-        bar = tk.Frame(self, bg=TAB_BAR_BG)
-        bar.pack(fill=tk.X, side=tk.TOP)
-        # 标签栏底部一条细分隔线, 与内容区拉开层次
-        tk.Frame(self, bg=ENTRY_BORDER, height=1).pack(fill=tk.X, side=tk.TOP)
+        """顶部主界面切换栏: 调试 / 产测 / 音频 / MCU升级。"""
+        self._tab_bar = tk.Frame(self, bg=TAB_BAR_BG)
+        self._tab_bar.pack(fill=tk.X, side=tk.TOP)
+        self._tab_cells = []
         self._view_btns = {}
         self._view_accents = {}
-        for key, label in (("debug", "调试"), ("factory", "产测"), ("audio", "音频测试"),
+        for key, label in (("debug", "调试"), ("factory", "产测"), ("audio", "音频"),
                            ("mcu", "MCU升级测试")):
-            cell = tk.Frame(bar, bg=TAB_BAR_BG)
+            cell = tk.Frame(self._tab_bar, bg=TAB_BAR_BG)
             cell.pack(side=tk.LEFT, padx=(0, 2))
+            self._tab_cells.append(cell)
             b = tk.Button(cell, text=label, command=lambda k=key: self._show_view(k),
                           bg=TAB_BG, fg=TAB_FG, activebackground=TAB_ACTIVE_BG,
                           activeforeground=TAB_ACTIVE_FG, relief=tk.FLAT, bd=0,
                           highlightthickness=0, cursor="hand2",
-                          font=("", 11), padx=22, pady=7)
+                          font=("Consolas", 11, "bold"), padx=22, pady=6)
             b.pack(fill=tk.X)
             accent = tk.Frame(cell, bg=TAB_BAR_BG, height=2)
             accent.pack(fill=tk.X)
             self._hover_button(b, TAB_BG, TAB_ACTIVE_BG)
             self._view_btns[key] = b
             self._view_accents[key] = accent
+
+        self._theme_box = tk.Frame(self._tab_bar, bg=TAB_BAR_BG)
+        self._theme_box.pack(side=tk.RIGHT, padx=10)
+        self._theme_label = tk.Label(self._theme_box, text="主题:", bg=TAB_BAR_BG, fg=TAB_FG,
+                                     font=("Consolas", 10, "bold"))
+        self._theme_label.pack(side=tk.LEFT, padx=(0, 4), pady=4)
+        self.theme_cb = ttk.Combobox(self._theme_box, width=12, state="readonly",
+                                     textvariable=self.theme_var, style="Dark.TCombobox",
+                                     values=[THEMES[k]["label"] for k in THEME_KEYS])
+        self.theme_cb.pack(side=tk.LEFT, pady=4)
+        self.theme_cb.bind("<<ComboboxSelected>>", self._on_theme_change)
+
+        # 标签栏底部一条细分隔线, 与内容区拉开层次
+        self._tab_sep = tk.Frame(self, bg=ENTRY_BORDER, height=1)
+        self._tab_sep.pack(fill=tk.X, side=tk.TOP)
 
     def _show_view(self, key):
         """切换主界面: 显示目标页, 其余 pack_forget (隐藏页不重绘)。"""
@@ -507,9 +616,14 @@ class SerialMonitor(tk.Tk):
                 p.pack_forget()
         for k, b in self._view_btns.items():
             active = (k == key)
-            b.config(bg=TAB_ACTIVE_BG if active else TAB_BG,
+            base = TAB_ACTIVE_BG if active else TAB_BG
+            b.config(bg=base,
                      fg=TAB_ACTIVE_FG if active else TAB_FG,
-                     font=("", 11, "bold") if active else ("", 11))
+                     activebackground=TAB_ACTIVE_BG,
+                     activeforeground=TAB_ACTIVE_FG,
+                     font=("Consolas", 11, "bold") if active else ("Consolas", 11, "bold"))
+            b._hover_base = base
+            b._hover_active = TAB_ACTIVE_BG
         # 激活标签底部高亮条显主题青, 非激活透明融入背景
         for k, acc in self._view_accents.items():
             acc.config(bg=TAB_ACCENT if k == key else TAB_BAR_BG)
@@ -523,6 +637,159 @@ class SerialMonitor(tk.Tk):
         tk.Label(box, text=subtitle, bg=BG_COLOR, fg=MUTED_FG,
                  font=("", 12)).pack()
 
+    # ---- 音频页 (控制 + 状态) ----
+    # AT 帧格式: 41 54 00 01 <cmd> <plen> <payload...> <cksum>, cksum = sum(bytes) & 0xFF
+    # 回包 aid = 请求 cmd | 0x8000 (固件约定)
+    VOL_SET_CMD   = 0x0402   # 设置音量: payload[0]=vol(0..100)        -> rsp 0x8402 status
+    VOL_GET_CMD   = 0x0401   # 获取音量                              -> rsp 0x8401 u8
+    GAIN_SET_CMD  = 0x0410   # 设置增益: payload=[mic,aec](0..19)     -> rsp 0x8410 status
+    # 回包 aid
+    VOL_RSP   = 0x8401
+    GAIN_RSP  = 0x8410
+
+    def _at_frame(self, cmd, payload=b""):
+        """组装 AT 帧: 魔数+版本+cmd+plen+payload+校验和。返回 hex 串供 _tx。"""
+        b = bytes([0x41, 0x54, 0x00, 0x01,
+                   (cmd >> 8) & 0xFF, cmd & 0xFF,
+                   (len(payload) >> 8) & 0xFF, len(payload) & 0xFF]) + payload
+        return (b + bytes([sum(b) & 0xFF])).hex(" ").upper()
+
+    def _build_audio_page(self, parent):
+        """音频页: 左控制(音量/MIC增益/AEC增益) + 右状态(设备回包实时显示)。
+        左侧用 LabelFrame 分区, 后续加控件只需加新 Frame, 音量不独占。"""
+
+        # 左右两栏: 左控制(可扩展) 右状态(固定宽)
+        left = tk.Frame(parent, bg=BG_COLOR)
+        left.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(10, 5), pady=10)
+        right = tk.Frame(parent, bg=BG_COLOR)
+        right.pack(side=tk.RIGHT, fill=tk.Y, padx=(5, 10), pady=10)
+
+        self._build_audio_ctrl(left)
+        self._build_audio_state(right)
+
+    def _build_audio_ctrl(self, parent):
+        """左栏: 控制区, LabelFrame 分区(音量/增益), 后续可加新区块。"""
+
+        def labelframe(parent, text):
+            f = tk.LabelFrame(parent, text=text, bg=PANEL_BG, fg=FG_COLOR,
+                              bd=1, relief=tk.GROOVE,
+                              highlightbackground=ENTRY_BORDER,
+                              highlightthickness=1,
+                              font=("", 11, "bold"),
+                              labelanchor="nw", padx=14, pady=10)
+            f.pack(fill=tk.X, pady=(0, 10))
+            return f
+
+        # ── 音量区 ──
+        vf = labelframe(parent, "音量")
+        self._vol_val_var = tk.IntVar(value=50)
+        # 大号数值显示
+        self._vol_val_lbl = tk.Label(vf, textvariable=self._vol_val_var,
+                                     bg=PANEL_BG, fg=SEND_BG,
+                                     font=("", 28, "bold"), width=3)
+        self._vol_val_lbl.pack(pady=(0, 6))
+        # 滑动条: 拖动只更新数字, 松手才发送
+        self._vol_scale = ttk.Scale(vf, from_=0, to=100, orient=tk.HORIZONTAL,
+                                     variable=self._vol_val_var,
+                                     style="Vol.Horizontal.TScale",
+                                     command=lambda v: self._vol_val_var.set(int(float(v))))
+        self._vol_scale.set(50)
+        self._vol_scale.pack(fill=tk.X, pady=(2, 0))
+        self._vol_scale.bind("<ButtonRelease-1>", lambda _e: self._vol_apply())
+
+        # ── 增益区 (MIC / AEC, 0..19, level 4 = 0dB) ──
+        gf = labelframe(parent, "增益 (MIC / AEC  0~19, 4=0dB)")
+        self._mic_var = tk.IntVar(value=4)
+        self._aec_var = tk.IntVar(value=4)
+        self._gain_scale(gf, "MIC", self._mic_var)
+        self._gain_scale(gf, "AEC", self._aec_var)
+
+    def _gain_scale(self, parent, name, var):
+        """增益滑条一行: 名称 + 数值 + 滑条(0~19), 松手下发。"""
+        row = tk.Frame(parent, bg=PANEL_BG)
+        row.pack(fill=tk.X, pady=(0, 8))
+        tk.Label(row, text=name, bg=PANEL_BG, fg=FG_COLOR,
+                 font=("", 11, "bold"), width=4).pack(side=tk.LEFT)
+        lbl = tk.Label(row, textvariable=var, bg=PANEL_BG, fg=SEND_BG,
+                       font=("", 13, "bold"), width=3)
+        lbl.pack(side=tk.LEFT, padx=(4, 10))
+        sc = ttk.Scale(row, from_=0, to=19, orient=tk.HORIZONTAL,
+                       variable=var, style="Vol.Horizontal.TScale",
+                       command=lambda v: var.set(int(float(v))))
+        sc.set(var.get())
+        sc.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        sc.bind("<ButtonRelease-1>", lambda _e: self._gain_apply())
+
+    def _build_audio_state(self, parent):
+        """右栏: 设备状态区, 显示回包驱动的音量/gain。"""
+        card = tk.LabelFrame(parent, text="设备状态", bg=CARD_BG, fg=FG_COLOR,
+                             bd=1, relief=tk.GROOVE,
+                             highlightbackground=ENTRY_BORDER,
+                             highlightthickness=1,
+                             font=("", 11, "bold"),
+                             labelanchor="nw", padx=16, pady=12)
+        card.pack(fill=tk.BOTH, expand=True)
+
+        # 刷新按钮: 主动查询音量 (gain 固件无查询命令, 仅音量可主动取)
+        self._audio_refresh_btn = tk.Button(
+            card, text="刷新", command=self._audio_query_all,
+            bg=BTN_BG, fg=BTN_FG, activebackground=BTN_ACTIVE,
+            activeforeground=BTN_FG, relief=tk.FLAT, bd=0,
+            highlightthickness=0, cursor="hand2", width=6)
+        self._audio_refresh_btn.pack(anchor="e", pady=(0, 10))
+        self._hover_button(self._audio_refresh_btn, BTN_BG, BTN_ACTIVE)
+
+        # 状态行: 标签 + 值, 用 StringVar 便于回包更新
+        self._st_vol_var = tk.StringVar(value="--")
+        self._st_mic_var = tk.StringVar(value="--")
+        self._st_aec_var = tk.StringVar(value="--")
+        for label, var in (("音量", self._st_vol_var),
+                           ("MIC 增益", self._st_mic_var),
+                           ("AEC 增益", self._st_aec_var)):
+            r = tk.Frame(card, bg=CARD_BG)
+            r.pack(fill=tk.X, pady=5)
+            tk.Label(r, text=label, bg=CARD_BG, fg=MUTED_FG,
+                     font=("", 11), width=8, anchor="w").pack(side=tk.LEFT)
+            tk.Label(r, textvariable=var, bg=CARD_BG, fg=FG_COLOR,
+                     font=("", 12, "bold"), anchor="w").pack(side=tk.LEFT)
+
+    # ---- 音频页: 下发 ----
+    def _vol_apply(self):
+        """松手时下发当前音量滑块值。"""
+        self._tx(self._at_frame(self.VOL_SET_CMD, bytes([int(self._vol_val_var.get())])), True)
+
+    def _gain_apply(self):
+        """松手时下发 MIC/AEC 增益 (payload 2B)。"""
+        self._tx(self._at_frame(self.GAIN_SET_CMD,
+                               bytes([int(self._mic_var.get()), int(self._aec_var.get())])), True)
+
+    def _audio_query_all(self):
+        """主动查询设备状态: 目前固件仅音量支持主动获取。"""
+        self._tx(self._at_frame(self.VOL_GET_CMD), True)
+
+    # ---- 音频页: 回包消费 (主线程, 由 _drain_queue 调度) ----
+    def _on_audio_state(self, aid, payload):
+        """根据回包 aid 更新右侧状态区。"""
+        if aid == self.VOL_RSP and payload:
+            self._st_vol_var.set(str(payload[0]))
+        elif aid == self.GAIN_RSP and payload:
+            ok = payload[0] == 0x00
+            if ok:
+                self._st_mic_var.set(str(int(self._mic_var.get())))
+                self._st_aec_var.set(str(int(self._aec_var.get())))
+            else:
+                self._st_mic_var.set("失败")
+                self._st_aec_var.set("失败")
+
+    def _drain_audio_state_queue(self):
+        """排空音频状态队列 (在 _drain_queue 主循环里调用)。"""
+        try:
+            while True:
+                aid, payload = self._audio_state_queue.get_nowait()
+                self._on_audio_state(aid, payload)
+        except queue.Empty:
+            pass
+
     def _build_debug_page(self, parent):
         def mkbtn(parent, text, cmd, width=6):
             b = tk.Button(parent, text=text, command=cmd, width=width,
@@ -533,10 +800,11 @@ class SerialMonitor(tk.Tk):
             return b
 
         def mklabel(parent, text):
-            return tk.Label(parent, text=text, bg=PANEL_BG, fg=MUTED_FG)
+            return tk.Label(parent, text=text, bg=PANEL_BG, fg=MUTED_FG, font=("Consolas", 10, "bold"))
 
-        top = tk.Frame(parent, bg=PANEL_BG, padx=6, pady=6)
-        top.pack(fill=tk.X)
+        top = tk.Frame(parent, bg=PANEL_BG, padx=10, pady=8,
+                       highlightthickness=1, highlightbackground=ENTRY_BORDER)
+        top.pack(fill=tk.X, padx=12, pady=(12, 4))
 
         mklabel(top, "端口:").pack(side=tk.LEFT)
         self.port_cb = ttk.Combobox(top, width=12, state="readonly", style="Dark.TCombobox")
@@ -573,8 +841,9 @@ class SerialMonitor(tk.Tk):
         self.build_btn.pack(side=tk.RIGHT, padx=2)
 
         # 等级过滤复选框
-        lv_frame = tk.Frame(parent, bg=PANEL_BG, padx=6, pady=2)
-        lv_frame.pack(fill=tk.X)
+        lv_frame = tk.Frame(parent, bg=PANEL_BG, padx=10, pady=6,
+                            highlightthickness=1, highlightbackground=ENTRY_BORDER)
+        lv_frame.pack(fill=tk.X, padx=12, pady=4)
         mklabel(lv_frame, "显示等级:").pack(side=tk.LEFT)
         for lv in LEVELS:
             cb = tk.Checkbutton(lv_frame, text=LEVEL_LABEL[lv], variable=self.level_vars[lv],
@@ -618,28 +887,31 @@ class SerialMonitor(tk.Tk):
         self.hl_legend.pack(side=tk.LEFT, padx=(10, 0))
 
         # 左右分栏: 左=log, 右=发送面板 (拖动中间分隔条调整占比)
-        paned = tk.PanedWindow(parent, orient=tk.HORIZONTAL, bg=PANEL_BG,
-                               sashwidth=4, sashrelief=tk.FLAT, bd=0,
-                               sashpad=2)
-        paned.pack(fill=tk.BOTH, expand=True)
+        paned = tk.PanedWindow(parent, orient=tk.HORIZONTAL, bg=BG_COLOR,
+                               sashwidth=6, sashrelief=tk.FLAT, bd=0,
+                               sashpad=4)
+        paned.pack(fill=tk.BOTH, expand=True, padx=12, pady=(4, 12))
 
-        log_frame = tk.Frame(paned, bg=BG_COLOR)
+        log_frame = tk.Frame(paned, bg=PANEL_BG, highlightthickness=1,
+                             highlightbackground=ENTRY_BORDER, highlightcolor=ENTRY_BORDER_FOCUS)
+        tk.Label(log_frame, text=" 日志输出 ", bg=PANEL_BG, fg=TAB_ACCENT,
+                 font=("Consolas", 11, "bold"), anchor="w").grid(row=0, column=0, columnspan=2,
+                                                                    sticky="ew", padx=8, pady=(6, 0))
         # 自建 Text + 竖/横两条滚动条 (ScrolledText 只有竖条, 无法横向滚动看长行)
         # wrap 默认开: 长行折行显示免拖横条; 关闭则恢复横向滚动看完整行结构。
         self.text = tk.Text(log_frame, wrap=tk.WORD if self.wrap_var.get() else tk.NONE,
                             font=("Consolas", 11), bg=BG_COLOR, fg=FG_COLOR,
                             insertbackground=FG_COLOR, relief=tk.FLAT, bd=0,
-                            padx=6, pady=4, spacing1=1, spacing3=1,
+                            padx=8, pady=6, spacing1=1, spacing3=1,
                             selectbackground=SEL_BG, selectforeground=FG_COLOR,
-                            highlightthickness=1, highlightbackground=ENTRY_BORDER,
-                            highlightcolor=ENTRY_BORDER)
+                            highlightthickness=0)
         vsb = ttk.Scrollbar(log_frame, orient=tk.VERTICAL, command=self.text.yview)
         hsb = ttk.Scrollbar(log_frame, orient=tk.HORIZONTAL, command=self.text.xview)
         self.text.configure(yscrollcommand=vsb.set, xscrollcommand=hsb.set)
-        self.text.grid(row=0, column=0, sticky="nsew", padx=(6, 0), pady=(4, 0))
-        vsb.grid(row=0, column=1, sticky="ns", pady=(4, 0))
-        hsb.grid(row=1, column=0, sticky="ew", padx=(6, 0))
-        log_frame.rowconfigure(0, weight=1)
+        self.text.grid(row=1, column=0, sticky="nsew", padx=(8, 0), pady=(6, 0))
+        vsb.grid(row=1, column=1, sticky="ns", pady=(6, 0))
+        hsb.grid(row=2, column=0, sticky="ew", padx=(8, 0), pady=(0, 8))
+        log_frame.rowconfigure(1, weight=1)
         log_frame.columnconfigure(0, weight=1)
         for lv in LEVELS:
             self.text.tag_config(lv, foreground=LEVEL_COLOR[lv])
@@ -656,28 +928,227 @@ class SerialMonitor(tk.Tk):
         self.text.configure(state=tk.DISABLED)
         paned.add(log_frame, minsize=420, stretch="always", width=760)
 
-        send_frame = tk.Frame(paned, bg=PANEL_BG)
+        send_frame = tk.Frame(paned, bg=PANEL_BG, highlightthickness=1,
+                              highlightbackground=ENTRY_BORDER, highlightcolor=ENTRY_BORDER_FOCUS)
         self._build_send_panel(send_frame)
         paned.add(send_frame, minsize=460, stretch="always", width=560)
 
     def _hover_button(self, btn, base, hover):
-        """给 tk.Button 绑悬停动效: 鼠标进入变 hover 色, 离开回 base 色。
-        Tk 原生 Button 无 hover 态, 这让扁平按钮"活"起来, 鼠标过哪亮哪。
-        disabled 时不响应 (避免悬停色盖住置灰态)。"""
+        """给 tk.Button 绑悬停动效。主题切换后会更新 _hover_base/_hover_active。"""
+        btn._hover_base = base
+        btn._hover_active = hover
         def enter(_e):
             try:
                 if str(btn["state"]) != "disabled":
-                    btn.config(bg=hover)
+                    btn.config(bg=btn._hover_active)
             except Exception:
                 pass
         def leave(_e):
             try:
-                btn.config(bg=base)
+                btn.config(bg=btn._hover_base)
             except Exception:
                 pass
         btn.bind("<Enter>", enter)
         btn.bind("<Leave>", leave)
         return btn
+
+    def _ui_cfg_file(self):
+        return os.path.join(app_dir(), "serial_monitor_config.json")
+
+    def _load_theme_name(self):
+        try:
+            with open(self._ui_cfg_file(), encoding="utf-8") as f:
+                name = json.load(f).get("theme", DEFAULT_THEME)
+        except Exception:
+            name = DEFAULT_THEME
+        return name if name in THEMES else DEFAULT_THEME
+
+    def _save_theme_name(self):
+        try:
+            with open(self._ui_cfg_file(), "w", encoding="utf-8") as f:
+                json.dump({"theme": self.theme_name}, f, ensure_ascii=False, indent=2)
+        except Exception:
+            pass
+
+    def _apply_theme_globals(self, name):
+        colors = THEMES.get(name, THEMES[DEFAULT_THEME])["colors"]
+        for key, val in colors.items():
+            globals()[key] = val
+
+    def _on_theme_change(self, _evt=None):
+        name = THEME_LABEL_TO_KEY.get(self.theme_var.get(), DEFAULT_THEME)
+        old_colors = THEMES[self.theme_name]["colors"]
+        self.theme_name = name
+        self._apply_theme_globals(name)
+        self._save_theme_name()
+        self._apply_theme_runtime(old_colors)
+
+    def _apply_theme_runtime(self, old_colors=None):
+        self._init_dark_style()
+        self._theme_walk(self, old_colors)
+        self.configure(bg=PANEL_BG)
+        self._apply_window_chrome()
+        if hasattr(self, "_tab_bar"):
+            self._tab_bar.config(bg=TAB_BAR_BG)
+        for cell in getattr(self, "_tab_cells", []):
+            try:
+                cell.config(bg=TAB_BAR_BG)
+            except Exception:
+                pass
+        if hasattr(self, "_theme_box"):
+            self._theme_box.config(bg=TAB_BAR_BG)
+        if hasattr(self, "_theme_label"):
+            self._theme_label.config(bg=TAB_BAR_BG, fg=TAB_FG)
+        if hasattr(self, "_tab_sep"):
+            self._tab_sep.config(bg=ENTRY_BORDER)
+        if hasattr(self, "_status_bar"):
+            self._paint_tree(self._status_bar, STATUS_BG, STATUS_FG)
+        if hasattr(self, "views"):
+            self.views.config(bg=BG_COLOR)
+        for page in ("page_debug", "page_factory", "page_audio", "page_mcu"):
+            if hasattr(self, page):
+                getattr(self, page).config(bg=BG_COLOR if page != "page_debug" else PANEL_BG)
+        self._apply_text_theme()
+        self._show_view(getattr(self, "_current_view", "debug"))
+        self._last_conn = self._last_rx = self._last_log = self._last_pause = None
+        self._update_status()
+
+    def _apply_window_chrome(self):
+        """Windows 11: 让原生标题栏颜色跟随当前主题。"""
+        if os.name != "nt":
+            return
+        try:
+            import ctypes
+            user32 = ctypes.windll.user32
+            user32.GetParent.argtypes = [ctypes.c_void_p]
+            user32.GetParent.restype = ctypes.c_void_p
+            hwnd = user32.GetParent(ctypes.c_void_p(self.winfo_id())) or self.winfo_id()
+            dwm = ctypes.windll.dwmapi
+            dwm.DwmSetWindowAttribute.argtypes = [ctypes.c_void_p, ctypes.c_uint,
+                                                   ctypes.c_void_p, ctypes.c_uint]
+            dwm.DwmSetWindowAttribute.restype = ctypes.c_long
+            dark = ctypes.c_int(1)
+            caption = ctypes.c_int(self._colorref(HEADER_BG))
+            text = ctypes.c_int(self._colorref(HEADER_FG))
+            border = ctypes.c_int(self._colorref(ENTRY_BORDER))
+            dwm.DwmSetWindowAttribute(hwnd, 20, ctypes.byref(dark), ctypes.sizeof(dark))
+            dwm.DwmSetWindowAttribute(hwnd, 35, ctypes.byref(caption), ctypes.sizeof(caption))
+            dwm.DwmSetWindowAttribute(hwnd, 36, ctypes.byref(text), ctypes.sizeof(text))
+            dwm.DwmSetWindowAttribute(hwnd, 34, ctypes.byref(border), ctypes.sizeof(border))
+        except Exception:
+            pass
+
+    @staticmethod
+    def _colorref(hex_color):
+        c = hex_color.lstrip("#")
+        r, g, b = int(c[0:2], 16), int(c[2:4], 16), int(c[4:6], 16)
+        return r | (g << 8) | (b << 16)
+
+    def _paint_tree(self, root, bg, fg):
+        try:
+            root.config(bg=bg)
+        except Exception:
+            pass
+        for w in root.winfo_children():
+            try:
+                if w.winfo_class() in ("Frame", "Label"):
+                    w.config(bg=bg)
+                if w.winfo_class() == "Label":
+                    w.config(fg=fg)
+            except Exception:
+                pass
+            self._paint_tree(w, bg, fg)
+
+    def _theme_walk(self, root, old_colors=None):
+        old_colors = old_colors or {}
+        replacements = {
+            old_colors.get("BG_COLOR"): BG_COLOR,
+            old_colors.get("PANEL_BG"): PANEL_BG,
+            old_colors.get("CARD_BG"): CARD_BG,
+            old_colors.get("FG_COLOR"): FG_COLOR,
+            old_colors.get("MUTED_FG"): MUTED_FG,
+            old_colors.get("BTN_BG"): BTN_BG,
+            old_colors.get("BTN_FG"): BTN_FG,
+            old_colors.get("ENTRY_BG"): ENTRY_BG,
+            old_colors.get("ENTRY_BORDER"): ENTRY_BORDER,
+            old_colors.get("ENTRY_BORDER_FOCUS"): ENTRY_BORDER_FOCUS,
+            old_colors.get("SEL_BG"): SEL_BG,
+            old_colors.get("TAB_BAR_BG"): TAB_BAR_BG,
+            old_colors.get("TAB_BG"): TAB_BG,
+            old_colors.get("TAB_FG"): TAB_FG,
+            old_colors.get("TAB_ACCENT"): TAB_ACCENT,
+            old_colors.get("STATUS_BG"): STATUS_BG,
+            old_colors.get("STATUS_FG"): STATUS_FG,
+            old_colors.get("SEND_BG"): SEND_BG,
+            old_colors.get("TOOL_BG"): TOOL_BG,
+            old_colors.get("LOOP_BG"): LOOP_BG,
+        }
+        replacements.pop(None, None)
+        for w in root.winfo_children():
+            cls = w.winfo_class()
+            try:
+                for opt in ("background", "foreground", "activebackground", "activeforeground",
+                            "selectcolor", "highlightbackground", "highlightcolor"):
+                    try:
+                        current = str(w.cget(opt)).lower()
+                    except tk.TclError:
+                        continue
+                    new = replacements.get(current)
+                    if new:
+                        w.config(**{opt: new})
+                if cls == "Button":
+                    self._theme_button(w)
+                elif cls == "Entry":
+                    w.config(bg=ENTRY_BG, fg=FG_COLOR, insertbackground=FG_COLOR,
+                             highlightbackground=ENTRY_BORDER, highlightcolor=ENTRY_BORDER_FOCUS)
+                elif cls == "Text":
+                    w.config(bg=BG_COLOR, fg=FG_COLOR, insertbackground=FG_COLOR,
+                             selectbackground=SEL_BG, selectforeground=FG_COLOR)
+            except Exception:
+                pass
+            self._theme_walk(w, old_colors)
+
+
+    def _theme_button(self, b):
+        text = str(b.cget("text"))
+        if text in ("发 送", "发送本行", "启动产测", "打开串口", "✓ 正常"):
+            base, hover, fg = SEND_BG, SEND_ACTIVE, HEADER_FG
+        elif text in ("编译", "烧录", "编译+烧录", "开始升级"):
+            base, hover, fg = TOOL_BG, TOOL_ACTIVE, STATUS_FG
+        elif text in ("循环发送", "恢复出厂设置"):
+            base, hover, fg = LOOP_BG, LOOP_ACTIVE, STATUS_FG
+        elif "异常" in text or "删除" in text:
+            base, hover, fg = BTN_BG, BTN_ACTIVE, LEVEL_COLOR["E"]
+        else:
+            base, hover, fg = BTN_BG, BTN_ACTIVE, BTN_FG
+        try:
+            b.config(bg=base, fg=fg, activebackground=hover, activeforeground=fg)
+            b._hover_base = base
+            b._hover_active = hover
+        except Exception:
+            pass
+
+    def _apply_text_theme(self):
+        if hasattr(self, "text"):
+            self.text.config(bg=BG_COLOR, fg=FG_COLOR, insertbackground=FG_COLOR,
+                             selectbackground=SEL_BG, selectforeground=FG_COLOR)
+            for lv in LEVELS:
+                self.text.tag_config(lv, foreground=LEVEL_COLOR[lv])
+            self.text.tag_config("MON", foreground=MON_COLOR)
+            for slot, color in HL_SLOT_COLORS.items():
+                self.text.tag_config(f"hl{slot}", background=color, foreground=HL_SLOT_FG)
+            self.text.tag_config("search", background=SEARCH_BG)
+            self.text.tag_config("search_cur", background=SEARCH_CUR_BG, foreground=SEARCH_CUR_FG)
+        if hasattr(self, "_xlog"):
+            self._xlog.config(bg=BG_COLOR, fg=FG_COLOR, insertbackground=FG_COLOR,
+                              selectbackground=SEL_BG, selectforeground=FG_COLOR)
+            self._xlog.tag_config("ok", foreground=LEVEL_COLOR["I"])
+            self._xlog.tag_config("warn", foreground=LEVEL_COLOR["W"])
+            self._xlog.tag_config("err", foreground=LEVEL_COLOR["E"])
+            self._xlog.tag_config("mon", foreground=MON_COLOR)
+        if hasattr(self, "_ft_log"):
+            self._ft_log.config(bg=BG_COLOR, fg=FG_COLOR, insertbackground=FG_COLOR,
+                                selectbackground=SEL_BG, selectforeground=FG_COLOR)
 
     def _init_dark_style(self):
         """深色 ttk 样式 (仅下拉框还是 ttk 控件)。"""
@@ -704,6 +1175,13 @@ class SerialMonitor(tk.Tk):
         style.configure("LOTA.Horizontal.TProgressbar", troughcolor=ENTRY_BG,
                         background=SEND_BG, bordercolor=ENTRY_BORDER,
                         lightcolor=SEND_BG, darkcolor=SEND_BG)
+        # 音量滑动条 (深色槽 + 主题青滑块)
+        style.configure("Vol.Horizontal.TScale", troughcolor=ENTRY_BG,
+                        background=SEND_BG, bordercolor=ENTRY_BORDER,
+                        lightcolor=SEND_BG, darkcolor=SEND_BG,
+                        arrowcolor=FG_COLOR, sliderlength=18)
+        style.map("Vol.Horizontal.TScale",
+                  background=[("active", SEND_ACTIVE), ("!disabled", SEND_BG)])
         # 命令表 Treeview 深色样式 (单控件替代逐行控件, 大幅降低切窗恢复重绘)
         style.configure("Dark.Treeview", background=BG_COLOR, fieldbackground=BG_COLOR,
                         foreground=FG_COLOR, rowheight=24, bordercolor=ENTRY_BORDER)
@@ -990,6 +1468,9 @@ class SerialMonitor(tk.Tk):
         # 产测运行时: 额外把结构化 (aid, payload) 投递给产测 worker 消费 (显示逻辑不变)
         if self._factory_running:
             self._factory_resp_queue.put((aid, bytes(payload)))
+        # 音频页状态: 音量/gain 回包投递给主线程更新右侧状态区 (无需进入产测模式)
+        if aid in (0x8401, 0x8410):
+            self._audio_state_queue.put((aid, bytes(payload)))
 
     # ---------------------------------------------------------------- 主线程消费
     def _drain_queue(self):
@@ -1019,10 +1500,13 @@ class SerialMonitor(tk.Tk):
                     self._on_factory_ui(item[1])
                 elif kind == "XMSG":        # MCU XModem 接收: worker 线程更新日志/状态/收尾
                     self._on_xmodem_ui(item[1])
+                elif kind == "AUDIOSTATE":  # 音频页: reader 投递的音量/gain 回包
+                    self._on_audio_state(item[1], item[2])
                 n += 1
         except queue.Empty:
             pass
 
+        self._drain_audio_state_queue()   # 音频页状态回包 -> 更新右侧状态区
         self._flush_pending()      # 一帧内一次性插入, 滚动更流畅
 
         # 已连接但长时间无输出 -> 提示等待
@@ -1302,7 +1786,7 @@ class SerialMonitor(tk.Tk):
         pause_txt = "⏸ 已暂停" if self.paused else ""
         # 各段独立去重: 文本没变就不 set, 免去 20Hz 无谓重绘
         if conn_txt != self._last_conn:
-            self._status_conn.config(text=conn_txt, fg=conn_fg)
+            self._status_conn.config(text=conn_txt, fg=STATUS_FG)
             self._last_conn = conn_txt
         if rx_txt != self._last_rx:
             self._status_rx.config(text=rx_txt)
@@ -1526,9 +2010,10 @@ class SerialMonitor(tk.Tk):
             return b
 
         # 自由发送
-        free = tk.Frame(container, bg=PANEL_BG, padx=6, pady=6)
+        free = tk.Frame(container, bg=PANEL_BG, padx=8, pady=8)
         free.pack(fill=tk.X)
-        tk.Label(free, text="自由发送:", bg=PANEL_BG, fg=MUTED_FG).pack(side=tk.LEFT)
+        tk.Label(free, text=" 串口发送 ", bg=PANEL_BG, fg=TAB_ACCENT,
+                 font=("Consolas", 11, "bold")).pack(side=tk.LEFT, padx=(0, 8))
         ent = tk.Entry(free, textvariable=self.free_send_var, bg=ENTRY_BG, fg=FG_COLOR,
                        insertbackground=FG_COLOR, relief=tk.FLAT, highlightthickness=1,
                        highlightbackground=ENTRY_BORDER, highlightcolor=ENTRY_BORDER_FOCUS)
@@ -1566,44 +2051,45 @@ class SerialMonitor(tk.Tk):
         tk.Label(bottom, text="(勾选'循环'列的命令按序反复发)", bg=PANEL_BG,
                  fg=MUTED_FG).pack(side=tk.RIGHT, padx=6)
 
-        # 编辑区 (side=BOTTOM, 在 bottom 之上): 选中表格某行后在此改值/发送/删除
+        # 编辑区 (side=BOTTOM, 在 bottom 之上): 数据列弹性伸缩, 右侧固定列不被挤压
         edit = tk.Frame(container, bg=PANEL_BG, padx=6, pady=4)
         edit.pack(fill=tk.X, side=tk.BOTTOM)
-        tk.Label(edit, text="选中行:", bg=PANEL_BG, fg=MUTED_FG).pack(side=tk.LEFT)
+        edit.grid_columnconfigure(4, weight=1, minsize=80)
+        tk.Label(edit, text="选中行:", bg=PANEL_BG, fg=MUTED_FG).grid(row=0, column=0, sticky="w")
         tk.Checkbutton(edit, text="循环", variable=self.edit_loop_var, command=self._apply_edit,
                        fg=FG_COLOR, bg=PANEL_BG, activebackground=PANEL_BG, activeforeground=FG_COLOR,
-                       selectcolor=BTN_BG, highlightthickness=0, bd=0).pack(side=tk.LEFT)
+                       selectcolor=BTN_BG, highlightthickness=0, bd=0).grid(row=0, column=1)
         tk.Checkbutton(edit, text="HEX", variable=self.edit_hex_var, command=self._apply_edit,
                        fg=FG_COLOR, bg=PANEL_BG, activebackground=PANEL_BG, activeforeground=FG_COLOR,
-                       selectcolor=BTN_BG, highlightthickness=0, bd=0).pack(side=tk.LEFT, padx=(0, 4))
-        tk.Label(edit, text="数据", bg=PANEL_BG, fg=MUTED_FG).pack(side=tk.LEFT)
+                       selectcolor=BTN_BG, highlightthickness=0, bd=0).grid(row=0, column=2, padx=(0, 4))
+        tk.Label(edit, text="数据", bg=PANEL_BG, fg=MUTED_FG).grid(row=0, column=3)
         dat = tk.Entry(edit, textvariable=self.edit_data_var, bg=ENTRY_BG, fg=FG_COLOR,
                        insertbackground=FG_COLOR, relief=tk.FLAT, highlightthickness=1,
                        highlightbackground=ENTRY_BORDER, highlightcolor=ENTRY_BORDER_FOCUS)
-        dat.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(2, 6), ipady=1)
+        dat.grid(row=0, column=4, sticky="ew", padx=(2, 6), ipady=1)
         self._edit_bind(dat)
-        tk.Label(edit, text="备注", bg=PANEL_BG, fg=MUTED_FG).pack(side=tk.LEFT)
+        tk.Label(edit, text="备注", bg=PANEL_BG, fg=MUTED_FG).grid(row=0, column=5)
         le = tk.Entry(edit, textvariable=self.edit_label_var, width=10, bg=ENTRY_BG, fg=FG_COLOR,
                       insertbackground=FG_COLOR, relief=tk.FLAT, highlightthickness=1,
                       highlightbackground=ENTRY_BORDER, highlightcolor=ENTRY_BORDER_FOCUS)
-        le.pack(side=tk.LEFT, padx=2)
+        le.grid(row=0, column=6, padx=2)
         self._edit_bind(le)
-        tk.Label(edit, text="延时", bg=PANEL_BG, fg=MUTED_FG).pack(side=tk.LEFT)
+        tk.Label(edit, text="延时", bg=PANEL_BG, fg=MUTED_FG).grid(row=0, column=7)
         de = tk.Entry(edit, textvariable=self.edit_delay_var, width=6, bg=ENTRY_BG, fg=FG_COLOR,
                       insertbackground=FG_COLOR, relief=tk.FLAT, highlightthickness=1,
                       highlightbackground=ENTRY_BORDER, highlightcolor=ENTRY_BORDER_FOCUS)
-        de.pack(side=tk.LEFT, padx=2)
+        de.grid(row=0, column=8, padx=2)
         self._edit_bind(de)
         send_row_btn = tk.Button(edit, text="发送本行", width=8, bg=SEND_BG, fg="white", relief=tk.FLAT, bd=0,
                   activebackground=SEND_ACTIVE, activeforeground="white", cursor="hand2",
                   font=("", 10, "bold"), command=self._send_selected)
         self._hover_button(send_row_btn, SEND_BG, SEND_ACTIVE)
-        send_row_btn.pack(side=tk.LEFT, padx=(6, 2))
+        send_row_btn.grid(row=0, column=9, padx=(6, 2))
         del_btn = tk.Button(edit, text="✕删除", width=5, bg=BTN_BG, fg=LEVEL_COLOR["E"], relief=tk.FLAT, bd=0,
                   activebackground=BTN_ACTIVE, activeforeground=LEVEL_COLOR["E"], cursor="hand2",
                   command=self._delete_selected)
         self._hover_button(del_btn, BTN_BG, BTN_ACTIVE)
-        del_btn.pack(side=tk.LEFT)
+        del_btn.grid(row=0, column=10)
 
         # 命令表: 单个 Treeview 替代几百个逐行控件(切窗恢复重绘 ~550ms -> ~60ms)。最后 pack+expand 吃中间。
         mid = tk.Frame(container, bg=BG_COLOR)
