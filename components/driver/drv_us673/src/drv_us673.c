@@ -74,6 +74,7 @@
 #define BYLE_CODEC_SET_ENC_TYPE             0x011D
 #define BYLE_CODEC_SET_DEC_TYPE             0x011E
 #define BYLE_CODEC_SET_WAKE_ENABLE          0x0121
+#define BYLE_CODEC_SET_MIC_AEC_GAIN         0x0122
 #define BYLE_CODEC_NET_PLAY_START_CODEC     0x0201
 #define BYLE_CODEC_PLAY_DATA_GET            0x020a
 #define BYLE_CODEC_PLAY_DATA_RECV           0x020b
@@ -123,6 +124,8 @@ typedef struct { uint16_t total_len; uint8_t frame[CIAS_FRAME_BUF_LEN]; } cias_t
 #define CIAS_BOOK_PREBUF_BYTES  (160 * 1024)
 #define CIAS_BOOK_PREBUF_MAX_HOLD_US (700 * 1000)   /* cap the pre-buffer GET hold < US673 ~1s budget (lesson #18) */
 #define BOOK_SILENCE_FRAMES     3
+#define BOOK_MP3_FRAME_MAX      2048    /* frame-length cap (covers 320kbps/44.1k = 1045B); sil buffer sized to this */
+#define BOOK_LEAD_SCAN_MAX      4096    /* stream-head frame-pair scan window (cross-feed accumulate) */
 #define PROMPT_SILENCE_FRAMES   3
 #define US673_POWER_PIN         GPIO_NUM_9
 
@@ -171,6 +174,7 @@ static struct {
         bool underrun;
         bool is_book;
         bool book_lead_pending;
+        int  book_skip;          /* remaining ID3v2 tag bytes to skip (cross-feed) */
         bool prebuffering;
         int64_t prebuf_since;        /* first parked-GET time (us) during prebuffer; 0 = sentinel (lesson #18) */
         bool followup_mic;
@@ -398,6 +402,21 @@ void drv_us673_set_volume(uint8_t volume_100)
     cias_send(BYLE_CODEC_SET_AUDIO_VOLUME, DEF_FILL, 1, &volume_100);
 }
 
+void drv_us673_set_mic_aec_gain(uint8_t mic_gain, uint8_t aec_gain)
+{
+    /* US673 ADC MIC gain: 0(-8dB)~19(30dB), step 2dB, level 4=0dB. Clamp to range. */
+    if (mic_gain > 19) {
+        joyinside_log_warn(TAG, "Set mic gain: %d out of range (max 19)", mic_gain);
+        mic_gain = 19;
+    }
+    if (aec_gain > 19) {
+        joyinside_log_warn(TAG, "Set aec gain: %d out of range (max 19)", aec_gain);
+        aec_gain = 19;
+    }
+    uint8_t payload[2] = { mic_gain, aec_gain };
+    cias_send(BYLE_CODEC_SET_MIC_AEC_GAIN, DEF_FILL, 2, payload);
+}
+
 /* ── ring buffer (all callers hold play_mutex) ───────────────────────────── */
 
 static void play_ring_reset(void)
@@ -521,6 +540,12 @@ static const int16_t FACTORY_SINE_1K_16K[16] = {
     0, -12540, -23170, -30274, -32767, -30274, -23170, -12540,
 };
 
+/* Audiobook stream-head state (play_mutex held): cross-feed accumulate buffer
+   for the frame-pair scan. Fed by book_lead_feed; reset by set_book(true) and
+   drv_us673_book_recover. */
+static uint8_t book_lead_buf[BOOK_LEAD_SCAN_MAX];
+static int     book_lead_len;
+
 static int factory_fill_pcm(uint8_t *buf, int cap)   /* build one PCM packet, return byte count */
 {
     int nsamp = cap / 2;
@@ -637,46 +662,127 @@ static void play_serve_get_locked(void)
    0x0201 -> the whole chapter plays slow/low-pitch. So a candidate sync is
    trusted only when the NEXT frame header (at sync+frlen) is also a valid frame
    with matching version/layer/sample-rate index (stream-constant). The bytes
-   before the confirmed boundary (a partial frame) are DROPPED, not fed, so
-   US673's first bytes are the silence frame carrying the real header. */
-static int book_write_silence_lead(const uint8_t *data, int len)
+   before the confirmed boundary (a partial frame / ID3 lead) are DROPPED, not
+   fed, so US673's first bytes are the silence frame carrying the real header.
+   Stateful across feeds: an ID3v2 tag at stream head (JD audiobooks carry
+   ~5.6 KB, spanning many 1 KB feeds) is parsed once and skipped via
+   cloud.book_skip; the boundary scan accumulates into book_lead_buf until a
+   confirmed pair shows up (window BOOK_LEAD_SCAN_MAX). All state lives under
+   play_mutex (callers hold it); reset by set_book(true) / book_recover. */
+static int book_find_frame_pair(const uint8_t *buf, int len, int *out_fs)
 {
     int fs = 0;
-    int frlen = 0;
     while (fs < len - 1) {
-        if (!(data[fs] == 0xFF && (data[fs + 1] & 0xE0) == 0xE0)) { fs++; continue; }
+        if (!(buf[fs] == 0xFF && (buf[fs + 1] & 0xE0) == 0xE0)) { fs++; continue; }
         if (fs > len - 4) { break; }   /* not enough bytes for a header here */
-        int f1 = mp3_frame_len(data + fs);
-        if (f1 <= 0 || f1 > 1024) { fs++; continue; }
-        /* 2nd header must be visible in this block to cross-validate; a
-           candidate near the block end can't be proven -> skip, don't gamble
-           on single-frame (that's exactly the false-lock bug). */
+        int f1 = mp3_frame_len(buf + fs);
+        if (f1 <= 0 || f1 > BOOK_MP3_FRAME_MAX) { fs++; continue; }
+        /* 2nd header must be visible in this window to cross-validate; a
+           candidate near the end can't be proven -> skip, don't gamble on
+           single-frame (that's exactly the false-lock bug). */
         if (fs + f1 + 3 > len) { fs++; continue; }
-        const uint8_t *h2 = data + fs + f1;
+        const uint8_t *h2 = buf + fs + f1;
         if (h2[0] != 0xFF || (h2[1] & 0xE0) != 0xE0) { fs++; continue; }
         if (mp3_frame_len(h2) <= 0) { fs++; continue; }
         /* Stream-constant fields across frames: ver+layer (h[1]&0x1E) and
            sample-rate index (h[2]&0x0C). Bitrate/padding may vary (VBR). */
-        if (((data[fs + 1] & 0x1E) != (h2[1] & 0x1E)) ||
-            ((data[fs + 2] & 0x0C) != (h2[2] & 0x0C))) { fs++; continue; }
-        frlen = f1;
-        break;   /* two self-consistent frames: confirmed real boundary */
+        if (((buf[fs + 1] & 0x1E) != (h2[1] & 0x1E)) ||
+            ((buf[fs + 2] & 0x0C) != (h2[2] & 0x0C))) { fs++; continue; }
+        *out_fs = fs;
+        return f1;   /* two self-consistent frames: confirmed real boundary */
     }
+    return 0;
+}
 
-    if (frlen <= 0) {
-        play_ring_write(data, len);   /* no self-consistent pair: write as-is (no worse than before) */
-        return len;
+/* ID3v2 tag length (incl. 10-byte header + optional v2.4 footer), or 0 if the
+   head is not ID3v2. v2.2's 3-byte size reads identically under the 4-byte
+   syncsafe parse (its 4th size byte is a reserved 0). */
+static int book_id3v2_len(const uint8_t *data, int len)
+{
+    if (len < 10 || data[0] != 'I' || data[1] != 'D' || data[2] != '3') {
+        return 0;
     }
-    /* Drop data[0..fs) (partial frame / ID3 lead): don't feed it, so US673
-       starts from the silence frame's real header and locks the correct rate. */
-    static uint8_t sil[1024];   /* play_mutex held: exclusive, static to save stack */
-    memcpy(sil, data + fs, 4);
-    memset(sil + 4, 0, frlen - 4);
-    for (int i = 0; i < BOOK_SILENCE_FRAMES; i++) {
-        play_ring_write(sil, frlen);
+    if (data[3] == 0xFF || data[3] < 2) {
+        return 0;
     }
-    play_ring_write(data + fs, len - fs);
-    return (len - fs) + frlen * BOOK_SILENCE_FRAMES;
+    int size = ((data[6] & 0x7F) << 21) | ((data[7] & 0x7F) << 14) |
+               ((data[8] & 0x7F) << 7) | (data[9] & 0x7F);
+    int total = 10 + size;
+    if (data[5] & 0x10) {
+        total += 10;   /* v2.4 footer present */
+    }
+    return total;
+}
+
+/* Stateful stream-head handler, called with play_mutex held (play_data_write
+   book path). Returns bytes written into the ring (incl. silence frames);
+   skipped tag bytes are not counted. */
+static int book_lead_feed(const uint8_t *data, int len)
+{
+    int written = 0;
+
+    /* 1) Stream head: parse one ID3v2 tag, queue it for skipping. */
+    if (s_g.cloud.book_skip == 0 && book_lead_len == 0 && len >= 10) {
+        int tag = book_id3v2_len(data, len);
+        if (tag > 0) {
+            s_g.cloud.book_skip = tag;
+            joyinside_log_info(TAG, "Audiobook ID3v2 tag %d bytes, skip", s_g.cloud.book_skip);
+        }
+    }
+    /* 2) Skip tag bytes (may span several feeds). */
+    if (s_g.cloud.book_skip > 0) {
+        int skip = len > s_g.cloud.book_skip ? s_g.cloud.book_skip : len;
+        data += skip;
+        len -= skip;
+        s_g.cloud.book_skip -= skip;
+        if (len == 0) {
+            return 0;   /* this feed was all tag */
+        }
+    }
+    /* 3) Accumulate into the scan window until a confirmed frame pair shows
+          up; then drop the prefix, prepend silence frames, ring the rest. */
+    while (s_g.cloud.book_lead_pending && len > 0) {
+        int room = BOOK_LEAD_SCAN_MAX - book_lead_len;
+        if (room <= 0) {
+            /* Window exhausted without a pair: stream is not frame-aligned
+               MP3 (or the tag size lied). Feed raw; the no-drain self-heal
+               in ai_book is the safety net. */
+            joyinside_log_warn(TAG, "Audiobook lead scan window exhausted, feed raw");
+            play_ring_write(book_lead_buf, book_lead_len);
+            written += book_lead_len;
+            book_lead_len = 0;
+            s_g.cloud.book_lead_pending = false;
+            break;
+        }
+        int n = len > room ? room : len;
+        memcpy(book_lead_buf + book_lead_len, data, n);
+        book_lead_len += n;
+        data += n;
+        len -= n;
+        int fs = 0;
+        int frlen = book_find_frame_pair(book_lead_buf, book_lead_len, &fs);
+        if (frlen > 0) {
+            /* Drop data[0..fs): don't feed it, so US673 starts from the
+               silence frame's real header and locks the correct rate. */
+            static uint8_t sil[BOOK_MP3_FRAME_MAX];   /* play_mutex held: exclusive */
+            memcpy(sil, book_lead_buf + fs, 4);
+            memset(sil + 4, 0, frlen - 4);
+            for (int i = 0; i < BOOK_SILENCE_FRAMES; i++) {
+                play_ring_write(sil, frlen);
+                written += frlen;
+            }
+            play_ring_write(book_lead_buf + fs, book_lead_len - fs);
+            written += book_lead_len - fs;
+            book_lead_len = 0;
+            s_g.cloud.book_lead_pending = false;
+        }
+    }
+    /* 4) Remaining bytes go straight to the ring. */
+    if (len > 0) {
+        play_ring_write(data, len);
+        written += len;
+    }
+    return written;
 }
 
 static void play_data_write(const uint8_t *data, int len, bool require_book)
@@ -713,8 +819,7 @@ static void play_data_write(const uint8_t *data, int len, bool require_book)
         cias_send(BYLE_CODEC_NET_PLAY_START_CODEC, DEF_FILL, 0, NULL);
     }
     if (require_book && s_g.cloud.book_lead_pending) {
-        s_g.cloud.book_lead_pending = false;
-        s_g.stat.in += book_write_silence_lead(data, len);
+        s_g.stat.in += book_lead_feed(data, len);
     } else {
         play_ring_write(data, len);
         s_g.stat.in += len;
@@ -878,6 +983,8 @@ void drv_us673_set_book(bool is_book)
     s_g.cloud.prebuffering = is_book;
     s_g.cloud.prebuf_since = 0;   /* re-arm hold sentinel (lesson #18) */
     s_g.cloud.book_lead_pending = is_book;
+    s_g.cloud.book_skip = 0;          /* re-arm lead scan for the fresh stream head */
+    book_lead_len = 0;
     if (!is_book) {
         s_g.cloud.underrun = false;
     }
