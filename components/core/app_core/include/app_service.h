@@ -5,6 +5,18 @@
  * with a uniform init/start/stop/deinit lifecycle. The registry lets the app
  * bring services up without hardcoding a call list, and gives low-power code a
  * uniform stop/deinit hook per service.
+ *
+ * LIFECYCLE STATUS (read before relying on stop/deinit):
+ *   init/start are fully wired: app_runtime_run() calls init_all then
+ *   start_all in registration order, and every service implements them.
+ *   stop/deinit are a LOW-POWER PREVIEW, not a live path: app_service_stop_all()
+ *   has no caller in this tree, most services leave stop/deinit NULL, and
+ *   there is no deinit_all loop. Reset/sleep deliberately bypass the registry —
+ *   app_system's handlers go straight to esp_restart()/esp_deep_sleep_start()
+ *   (the event bus is async, so waiting for stop_all before power-off would
+ *   introduce ordering hazards). Do not assume stop/deinit run before
+ *   power-off until a real graceful-shutdown caller exists (e.g. stop services
+ *   before an OTA reboot).
  */
 
 #pragma once
