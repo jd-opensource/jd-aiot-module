@@ -1,22 +1,17 @@
 /*
- * drv_us673.h — US673 voice co-processor driver (CIAS protocol over UART2).
+ * drv_us673.h — US673 voice co-processor driver (CIAS protocol over UART2, 1 Mbps).
  *
- * ESP32 talks to US673 over UART2 (1 Mbps) via framed CIAS messages. This
- * driver owns: frame TX/RX, US673 power, the single downstream player channel
- * with ownership arbitration (prompt / cloud TTS / audiobook producers), the
- * upstream (record) opus queue, and wake-word reporting.
+ * Owns: frame TX/RX, US673 power, the single downstream player channel with
+ * ownership arbitration (prompt / cloud TTS / audiobook), the upstream opus
+ * queue, and wake reporting.
  *
- * OWNERSHIP / ARBITRATION (most delicate concurrency contract): exactly ONE
- * US673 player. Prompt preempts; cloud/book feed a 2 MB PSRAM ring US673 pulls via
- * GET. Every abort/finish entry must re-check it still owns the channel
- * before resetting. Rules preserved verbatim from the original firmware — see
- * the knowledge base (lessons: play-channel ownership, EOF, half-duplex, GET
- * pull-loop) before changing any of it.
+ * ARBITRATION CONTRACT: exactly ONE player; prompt preempts; cloud/book feed a
+ * 2 MB PSRAM ring US673 pulls via GET; every abort/finish re-checks channel
+ * ownership before resetting. See lessons (play-channel ownership, EOF,
+ * half-duplex, GET pull-loop) before changing any of it.
  *
- * DECOUPLING: depends on no cloud/session module. Session-specific decisions
- * (dialog active? full-duplex? mic enabled?) and notifications (wake,
- * uplink-ready, reply-finished) are supplied by the owner as callbacks in
- * drv_us673_config_t.
+ * DECOUPLING: no cloud/session dependencies; session decisions and
+ * notifications are owner callbacks (drv_us673_config_t).
  */
 
 #pragma once
@@ -31,11 +26,8 @@ extern "C" {
 #endif
 
 /**
- * @brief  Owner-supplied callbacks (dependency inversion)
- *
- *         All callbacks are optional (NULL is treated as a safe default noted
- *         per field). They run on the driver's RX or player context, so they
- *         MUST be short and non-blocking.
+ * @brief  Owner-supplied callbacks (dependency inversion); optional, run on the
+ *         driver's RX/player context — MUST be short and non-blocking
  */
 typedef struct {
     void (*on_wake)(void *ctx);                              /*!< US673 reported a wake word */
@@ -48,19 +40,12 @@ typedef struct {
 } drv_us673_config_t;
 
 /**
- * @brief  Initialise the US673 link: UART2, tasks, buffers, and power US673 up
+ * @brief  Initialise the US673 link: UART2, tasks, buffers, power-up
  *
- * @note   Allocates the 2 MB play ring and 32 KB prompt buffer in PSRAM.
- *         Blocks briefly probing US673 readiness (bounded ~5 s).
+ * @note   Allocates the 2 MB play ring and 32 KB prompt buffer in PSRAM;
+ *         blocks briefly probing US673 readiness (bounded ~5 s).
  *
- * @param[in]  config  Callback set; may be NULL for all-default behaviour.
- *                     The struct is copied; the caller need not keep it.
- *
- * @return
- *       - ESP_OK               On success
- *       - ESP_ERR_INVALID_STATE If already initialised
- *       - ESP_ERR_NO_MEM        If a buffer/queue/task could not be created
- *       - ESP_FAIL             If the UART driver failed to install
+ * @return  ESP_OK, ESP_ERR_INVALID_STATE, ESP_ERR_NO_MEM, or ESP_FAIL
  */
 esp_err_t drv_us673_init(const drv_us673_config_t *config);
 
@@ -74,13 +59,10 @@ void drv_us673_deinit(void);
 /**
  * @brief  Queue a local prompt for playback (preempts current playback)
  *
- * @note   Asynchronous: enqueues the path only, no file IO on the caller.
- *         The name is a bare file under the voice mount, e.g. "hello.mp3"
- *         is opened as "/v/hello.mp3".
+ * @note   Async: enqueues the path only, no file IO on the caller. The name is
+ *         a bare file under the voice mount, e.g. "hello.mp3" -> /v/hello.mp3.
  *
- * @param[in]  name  Prompt file name (no path), e.g. "wifi_connecting.mp3"
- *
- * @return true if enqueued; false if not initialised, bad name, or queue full
+ * @return  true if enqueued; false if not initialised, bad name, or queue full
  */
 bool drv_us673_play_prompt(const char *name);
 
@@ -92,8 +74,7 @@ bool drv_us673_play_prompt(const char *name);
 #define DRV_US673_FEED_MAX_LEN  1024
 
 /* Downstream play ring capacity (PSRAM). Single source of truth so streaming
-   producers (audiobook) derive their high-water mark from the real ring size
-   instead of hard-coding. The .c mirrors PLAY_RING_BUF_SIZE onto this. */
+   producers derive their high-water mark from the real ring size. */
 #define DRV_US673_PLAY_RING_BYTES  (2 * 1024 * 1024)
 
 void drv_us673_play_feed(const uint8_t *data, int len);       /*!< Feed cloud TTS mp3 to the ring (chunks ≤ DRV_US673_FEED_MAX_LEN) */
@@ -117,38 +98,28 @@ void drv_us673_uplink_block_clear(void);   /*!< Wake/exit: force-clear the uplin
 /**
  * @brief  Push the current dialog-session state down to the driver
  *
- * @note   Stored as a driver-owned volatile bool, read unlocked on the RX hot
- *         path to gate uplink PCM. When false, upstream PCM from US673 is
- *         dropped (guards against a US673 whose mic stayed open across an
- *         ESP32-only restart). Takes priority over the chat_active config
- *         callback, which remains a fallback. Cheap: single-byte store, no lock.
+ * @note   Driver-owned volatile bool read unlocked on the RX hot path to gate
+ *         uplink PCM (drops upstream audio across an ESP32-only restart with a
+ *         stale open mic); takes priority over the chat_active config callback.
  */
 void drv_us673_set_chat_active(bool active);
 
 /**
  * @brief  Whether the current dialog is full-duplex (multi-turn)
  *
- * @note   Reads the driver-owned SoT s_g.multi_dialogue: seeded from the
- *         multi_dialogue config callback at init (so a CONFIG_DIALOGUE_MULITI
- *         build defaults multi-turn, single-turn otherwise), then mutated
- *         only via drv_us673_set_multi_dialogue(). Single source of truth for
- *         the session layer's single-turn wake-word dedup (same notion of
- *         "single-turn" the RX uplink gate uses).
+ * @note   Reads the driver-owned SoT s_g.multi_dialogue (seeded from the config
+ *         callback at init, mutated only via drv_us673_set_multi_dialogue()).
  *
- * @return true for full-duplex/multi-turn, false for half-duplex single-turn
+ * @return  true for full-duplex/multi-turn, false for half-duplex single-turn
  */
 bool drv_us673_is_multi_dialogue(void);
 
 /**
  * @brief  Override the full-duplex/single-turn mode at runtime
  *
- * @note   Mirrors the wake-enable SoT pattern: drv_us673_init seeds the mode
- *         from the config callback (CONFIG_DIALOGUE_MULITI build defaults
- *         multi-turn), and this is the sole runtime mutator thereafter. The
- *         factory command 0x0F08 toggles single/multi-turn on the production
- *         line without a rebuild. Stored as a driver-owned volatile bool
- *         read unlocked on the RX hot path (single-byte store). Pass true for
- *         full-duplex/multi-turn, false for half-duplex single-turn.
+ * @note   Sole runtime mutator of the driver-owned SoT (seeded at init from the
+ *         config callback); factory 0x0F08 toggles it on the line without a
+ *         rebuild. Single-byte volatile store, no lock.
  */
 void drv_us673_set_multi_dialogue(bool multi);
 
@@ -180,9 +151,9 @@ void drv_us673_power_off(void);                   /*!< IO9 high = off (latched t
 
 /* ── Factory audio test (production line) ────────────────────────────────────
  *
- * Drives the US673 speaker/mic for line testing. Tone/loopback data is
- * generated on demand as US673 GETs pull it (factory branch of the player).
- * Wake reporting is suppressed while a factory mode is active.
+ * Drives the US673 speaker/mic for line testing; tone/loopback data is
+ * generated on demand as US673 GETs pull it. Wake reporting is suppressed
+ * while a factory mode is active.
  */
 
 /**
@@ -192,43 +163,30 @@ void drv_us673_power_off(void);                   /*!< IO9 high = off (latched t
  *         codec config — it blocks ~1 s, so callers should answer any transport
  *         response first. Modes 1-3 return promptly.
  *
- * @param[in]  mode  0=off (restore normal), 1=1 kHz tone, 2=silence (noise
- *                   floor), 3=MIC->SPK loopback
+ * @param[in]  mode  0=off (restore normal), 1=1 kHz tone, 2=silence, 3=MIC->SPK loopback
  */
 void drv_us673_factory_audio(int mode);
 
 /* ── US673 firmware OTA frame bridge (dependency inversion) ──────────────────
  *
- * US673 firmware upgrades over the same CIAS/UART2 link using 0x05xx. The OTA
- * state machine lives in iot_us673_ota, not here — this driver only lends
- * the raw frame channel: send arbitrary CIAS frames
- * (drv_us673_cias_send_raw) and route inbound 0x05xx to a registered handler.
- * Keeps the driver free of esp_ota/partition/OTA-task dependencies.
+ * US673 upgrades ride the same CIAS/UART2 link (0x05xx). The OTA state machine
+ * lives in iot_us673_ota; this driver only lends the raw frame channel
+ * (send raw CIAS frames + route inbound 0x05xx to a registered handler), so
+ * the driver stays free of esp_ota/partition/OTA-task dependencies.
  */
 
 /**
  * @brief  Inbound-frame handler for the US673 OTA command range (0x05xx)
  *
- * @note   Runs on the driver's RX task context, so it MUST be short and
- *         non-blocking (the OTA engine just enqueues the frame to its own queue).
- *
- * @param[in]  cmd   CIAS command id
- * @param[in]  data  Frame payload (valid only during the call), or NULL if none
- * @param[in]  len   Payload length
- * @param[in]  ctx   The ctx passed to drv_us673_set_ota_frame_handler()
+ * @note   Runs on the driver's RX task — MUST be short and non-blocking.
  */
 typedef void (*drv_us673_ota_frame_cb_t)(uint16_t cmd, const uint8_t *data, uint16_t len, void *ctx);
 
 /**
  * @brief  Send a raw CIAS frame (used by the US673 OTA engine)
  *
- * @note   Enqueued to the shared TX queue (multi-producer safe, non-blocking).
- *         A full queue drops the frame; the OTA engine re-sends on its retry
- *         timer, so drops self-heal.
- *
- * @param[in]  cmd   CIAS command id
- * @param[in]  data  Payload bytes (may be NULL if len is 0)
- * @param[in]  len   Payload length (<= DRV_US673_FEED_MAX_LEN)
+ * @note   Enqueued to the shared TX queue (multi-producer safe, non-blocking);
+ *         a full queue drops the frame — the OTA engine's retry self-heals.
  */
 void drv_us673_cias_send_raw(uint16_t cmd, const uint8_t *data, uint16_t len);
 
@@ -242,17 +200,10 @@ void drv_us673_set_ota_frame_handler(drv_us673_ota_frame_cb_t cb, void *ctx);
 
 /* ── US673 local-flash bridge (passthrough) ──────────────────────────────────
  *
- * For upgrading US673 firmware from a PC tool: ESP32 becomes a transparent byte
- * pipe between the PC (native USB, owned by drv_at_uart) and US673 (UART2). While
- * bridged, all ESP32 logging is silenced and this driver's own CIAS frames
- * are suppressed, so both directions carry only raw bytes. Auto-exits
- * (esp_restart) after ~30 s with no byte activity, or when the PC sends the
- * 8-byte exit magic.
- *
- * Directions wired by the owning service (see drv_us673.h / drv_at_uart.h
- * seams), keeping both drivers dependent only on app_core:
- *   PC -> US673:  drv_at_uart's USB-JTAG task -> drv_us673_bridge_forward()
- *   US673 -> PC:  this driver's RX task -> the registered host sink
+ * Upgrades US673 firmware from a PC tool: ESP32 is a transparent byte pipe
+ * between the PC (native USB via drv_at_uart) and US673 (UART2). While bridged,
+ * ESP32 logging is silenced and CIAS frames suppressed (raw bytes only).
+ * Auto-exits (esp_restart) after ~30 s of inactivity or on the 8-byte exit magic.
  */
 
 /**
