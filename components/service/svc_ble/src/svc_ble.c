@@ -83,13 +83,17 @@ static void on_ble_config(void *usr_data, const char *server_url, const char *ce
     }
 
     if (timestamp != NULL) {
-        uint64_t ms = strtoull(timestamp, NULL, 10);
-        struct timeval tv = {
-            .tv_sec = (time_t)(ms / 1000U),
-            .tv_usec = (suseconds_t)((ms % 1000U) * 1000U),
-        };
-        if (settimeofday(&tv, NULL) != 0) {
-            joyinside_log_warn(TAG, "Config: settimeofday failed");
+        if (timestamp[0] < '0' || timestamp[0] > '9') {
+            joyinside_log_warn(TAG, "Config: invalid timestamp '%s'", timestamp);
+        } else {
+            uint64_t ms = strtoull(timestamp, NULL, 10);
+            struct timeval tv = {
+                .tv_sec = (time_t)(ms / 1000U),
+                .tv_usec = (suseconds_t)((ms % 1000U) * 1000U),
+            };
+            if (settimeofday(&tv, NULL) != 0) {
+                joyinside_log_warn(TAG, "Config: settimeofday failed");
+            }
         }
     }
 
