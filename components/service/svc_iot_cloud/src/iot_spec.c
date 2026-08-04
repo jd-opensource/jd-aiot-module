@@ -12,7 +12,7 @@
 #include "app_mem.h"
 #include "drv_at_uart.h"
 #include "drv_us673.h"
-#include "svc_at_uart.h"
+#include "at_uart_service.h"
 #include "svc_dev_info.h"
 #include "wifi_manager.h"
 
@@ -21,24 +21,9 @@
 #include "iot_timer.h"
 #include "version.h"
 #include "object_model.h"
+#include "at_cmd_ids.h"
 
 static const char *TAG = "iot_spec";
-
-/* AT control-plane object-model command ids (on-wire contract, kept 1:1 with the
-   reference protocol.c). REQ high bit set = RSP. */
-#define SPEC_CMD_PROP_CHANGE_REPORT        0x0301
-#define SPEC_CMD_PROP_CHANGE_REPORT_RSP    0x8301
-#define SPEC_CMD_EVENT_TRIGGER_REPORT      0x0302
-#define SPEC_CMD_EVENT_TRIGGER_REPORT_RSP  0x8302
-#define SPEC_CMD_PROP_NOTIFY_REPORT        0x0303
-#define SPEC_CMD_PROP_NOTIFY_REPORT_RSP    0x8303
-#define SPEC_CMD_PROP_READ                 0x0304
-#define SPEC_CMD_PROP_READ_RSP             0x8304
-#define SPEC_CMD_METHOD_WRITE              0x0305
-#define SPEC_CMD_METHOD_WRITE_RSP          0x8305
-#define SPEC_CMD_METHOD_INVOKE_ACTION      0x0306
-#define SPEC_CMD_METHOD_INVOKE_ACTION_RSP  0x8306
-#define SPEC_CMD_REQ_PROP_NOTIFY_ALL       0x0307
 
 /* MCU protocol result codes carried in each per-property reply byte. */
 #define UART_PROTOCOL_SUCCESS               0

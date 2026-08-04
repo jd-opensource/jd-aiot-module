@@ -62,6 +62,17 @@ app_sys_state_t app_system_get_state(void);
  */
 void app_system_set_reset_teardown(void (*teardown)(void));
 
+/**
+ * @brief  Register the pre-reset module notify hook (DI seam)
+ *
+ * @note   Factory reset must tell the AT peer before provisioning keys are cleared
+ *         and reset.mp3 plays. svc_at_uart owns the AT command id and registers the
+ *         notify callback here; app_system only owns reset ordering.
+ *
+ * @param[in]  notify  Function called synchronously before reset teardown; NULL clears it
+ */
+void app_system_set_reset_notify(void (*notify)(void));
+
 #ifdef __cplusplus
 }
 #endif

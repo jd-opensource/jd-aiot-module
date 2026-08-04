@@ -11,7 +11,7 @@
 #include "svc_wifi.h"
 #include "svc_ble.h"
 #include "svc_audio.h"
-#include "svc_at_uart.h"
+#include "at_uart_service.h"
 #include "svc_ai_cloud.h"
 #include "svc_iot_cloud.h"
 #include "svc_monitor.h"

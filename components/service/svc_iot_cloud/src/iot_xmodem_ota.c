@@ -6,9 +6,10 @@
 
 #include "app_mem.h"
 #include "svc_dev_info.h"
-#include "svc_at_uart.h"
+#include "at_uart_service.h"
 #include "drv_at_uart.h"
 #include "xmodem.h"          /* joyinside_calculate_file_crc32 */
+#include "at_cmd_ids.h"
 
 #include "iot_ota.h"         /* xiot_ota_param_t, iot_ota_state_report, OTA_STATE_* */
 #include "iot_spec.h"        /* iot_spec_arm_notify_all */
@@ -28,13 +29,6 @@ bool iot_xmodem_ota_is_running(void)
 {
     return s_running;
 }
-
-/* AT control-plane OTA command ids (module <-> external MCU host). On-wire
-   contract fixed by the host firmware; only the names are re-styled. */
-#define AT_CMD_WRITE_OTA_START      0x0801   /* us -> host: update ready */
-#define AT_CMD_WRITE_OTA_START_RSP  0x8801
-#define AT_CMD_READ_OTA_START       0x0802   /* host -> us: request the image */
-#define AT_CMD_READ_OTA_START_RSP   0x8802
 
 #define READ_OTA_START_SUCCESS      0x01
 #define READ_OTA_START_FAIL         0x00

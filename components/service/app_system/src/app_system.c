@@ -42,13 +42,6 @@
    on a reconnect that sees ntp_synced already true. */
 #define WALL_CLOCK_FLOOR_SEC  1750219200ULL
 
-/* Control-plane notify to the module/MCU (device -> host). RESET_NOTIFY announces
-   an imminent factory reset; the module status change is reported on every state
-   transition. Both are fire-and-forget raw frames (no rsp_cb) — like TIMER_SWITCH
-   (batch 4), they must not hold the AT link waiting for a response and stay safe
-   during an XMODEM-exclusive window. */
-#define AT_CMD_RESET_NOTIFY_REQ  0x010a
-
 typedef struct {
     app_sys_state_t state;
     bool            first_boot;
@@ -60,6 +53,7 @@ typedef struct {
     bool            ntp_gate_armed;
     bool            ntp_synced;          /* set on NTP_SYNCED so a late NET_READY skips the wait */
     esp_timer_handle_t ntp_gate_timer;
+    void           (*reset_notify)(void);
     /* DI seam: registered by svc_ai_cloud so factory reset can synchronously
        tear down the cloud/audiobook producers before the reset prompt takes the
        US673 play channel (prevents the 0x020d storm from a still-alive book
@@ -262,8 +256,11 @@ static void on_factory_reset(const app_event_t *evt, void *ctx)
     joyinside_log_warn(TAG, "Factory reset: clearing provisioning and restarting");
     /* Tell the module a reset is happening before we tear anything down (1:1 with
        the reference system_reset ordering: notify -> clear KV -> prompt -> reboot).
-       Fire-and-forget raw frame; safe even if no MCU is attached. */
-    (void)drv_at_uart_raw_send(AT_CMD_RESET_NOTIFY_REQ, NULL, 0);
+       The AT owner registers this synchronous seam so app_system does not own any
+       AT command ids. No-op if svc_at_uart is not wired. */
+    if (s_sys.reset_notify) {
+        s_sys.reset_notify();
+    }
     /* Synchronously stop the cloud/audiobook producers BEFORE the reset prompt
        takes the US673 play channel. Without this the still-alive ai_book download
        keeps writing MP3 into the shared ring and collides with reset.mp3 over the
@@ -374,4 +371,9 @@ app_sys_state_t app_system_get_state(void)
 void app_system_set_reset_teardown(void (*teardown)(void))
 {
     s_sys.reset_teardown = teardown;
+}
+
+void app_system_set_reset_notify(void (*notify)(void))
+{
+    s_sys.reset_notify = notify;
 }

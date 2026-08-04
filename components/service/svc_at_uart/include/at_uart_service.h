@@ -1,10 +1,9 @@
 /*
- * svc_at_uart.h — control-plane UART service.
+ * at_uart_service.h — AT UART service public API.
  *
- * Owns drv_at_uart and dispatches inbound control commands from the module /
- * MCU. The full command table (port of the legacy protocol.c) is a later
- * phase; this service currently brings up the transport and logs inbound
- * frames, providing the dispatch seam.
+ * Owns drv_at_uart and exposes registration seams for commands whose business
+ * logic belongs to another service. The AT command tables stay in at_commands.c
+ * and at_factory.c.
  */
 
 #pragma once

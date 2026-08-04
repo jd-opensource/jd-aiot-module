@@ -1,4 +1,5 @@
 #include "at_commands.h"
+#include "at_cmd_ids.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -13,46 +14,40 @@
 #include "app_system.h"
 #include "svc_dev_info.h"
 #include "drv_at_uart.h"
+#include "drv_us673.h"
 
 static const char *TAG = "at_cmd";
 
-/* AT control-plane command ids. These values are the on-wire contract fixed by
-   the module/MCU firmware; only the names are re-styled. REQ = module -> us,
-   RSP = us -> module (high bit set). */
-#define AT_CMD_READ_MAC_REQ         0x0101
-#define AT_CMD_READ_MAC_RSP         0x8101
-#define AT_CMD_READ_TIME_REQ        0x0102
-#define AT_CMD_READ_TIME_RSP        0x8102
-#define AT_CMD_READ_VERSION_REQ     0x0103
-#define AT_CMD_READ_VERSION_RSP     0x8103
-#define AT_CMD_READ_STATUS_REQ      0x0104
-#define AT_CMD_READ_STATUS_RSP      0x8104
-#define AT_CMD_READ_PID_REQ         0x0105
-#define AT_CMD_READ_PID_RSP         0x8105
-#define AT_CMD_WRITE_PID_REQ        0x0201
-#define AT_CMD_WRITE_PID_RSP        0x8201
-#define AT_CMD_RESTART_REQ          0x0202
-#define AT_CMD_RESTART_RSP          0x8202
-#define AT_CMD_FACTORY_RESET_REQ    0x0203
-#define AT_CMD_FACTORY_RESET_RSP    0x8203
-#define AT_CMD_SLEEP_REQ            0x0204
-#define AT_CMD_SLEEP_RSP            0x8204
-#define AT_CMD_VOLUME_GET_REQ       0x0401
-#define AT_CMD_VOLUME_GET_RSP       0x8401
-#define AT_CMD_VOLUME_SET_REQ       0x0402
-#define AT_CMD_VOLUME_SET_RSP       0x8402
-#define AT_CMD_TONE_GET_REQ         0x0403
-#define AT_CMD_TONE_GET_RSP         0x8403
-#define AT_CMD_TONE_SET_REQ         0x0404
-#define AT_CMD_TONE_SET_RSP         0x8404
+static at_uart_async_cb_t s_spec_cb;
+static void              *s_spec_ctx;
+static at_uart_async_cb_t s_ota_cb;
+static void              *s_ota_ctx;
+static at_uart_async_cb_t s_dialogue_cb;
+static void              *s_dialogue_ctx;
+
+void at_commands_set_spec_handler(at_uart_async_cb_t cb, void *ctx)
+{
+    s_spec_cb = cb;
+    s_spec_ctx = ctx;
+}
+
+void at_commands_set_ota_handler(at_uart_async_cb_t cb, void *ctx)
+{
+    s_ota_cb = cb;
+    s_ota_ctx = ctx;
+}
+
+void at_commands_set_dialogue_handler(at_uart_async_cb_t cb, void *ctx)
+{
+    s_dialogue_cb = cb;
+    s_dialogue_ctx = ctx;
+}
 
 #define AT_STATUS_OK                0x00
 #define AT_STATUS_FAIL              0xFF
 #define AT_STATUS_BAD_ARG           0x01
 
 #define AT_STR_FIELD_MAX            64      /* Per identity string field cap */
-#define AT_VOLUME_DEFAULT           80      /* Fallback when KV has no volume */
-#define AT_VOLUME_MAX               100
 #define AT_TONE_RSP_LEN             32      /* Legacy fixed tone-response size */
 
 /* Big-endian pack/unpack for the identity payload (wire-compatible with the
@@ -322,7 +317,7 @@ static void handle_volume_get(const uint8_t *payload, uint16_t len)
 {
     (void)payload;
     (void)len;
-    int vol = AT_VOLUME_DEFAULT;
+    int vol = AUDIO_VOLUME_DEFAULT;
     dev_info_get(KV_DEV_VOL, (char *)&vol, sizeof(vol));
     uint8_t v = (uint8_t)vol;
     drv_at_uart_raw_send(AT_CMD_VOLUME_GET_RSP, &v, 1);
@@ -364,6 +359,92 @@ static void handle_tone_set(const uint8_t *payload, uint16_t len)
     joyinside_log_info(TAG, "Tone set: accepted (tone persistence not yet implemented)");
 }
 
+/* AT+SET_GAIN: payload[0]=MIC analog gain, payload[1]=AEC analog gain (0..19).
+ * Forwards to US673 via CIAS 0x0122; US673 applies immediately if mic is open,
+ * else caches for next open. */
+static void handle_set_gain(const uint8_t *payload, uint16_t len)
+{
+    uint8_t status = AT_STATUS_OK;
+    if (!payload || len < 2) {
+        joyinside_log_warn(TAG, "Set gain: bad payload len=%u", (unsigned)len);
+        status = AT_STATUS_BAD_ARG;
+    } else {
+        joyinside_log_info(TAG, "Set gain: mic=%u aec=%u", payload[0], payload[1]);
+        drv_us673_set_mic_aec_gain(payload[0], payload[1]);
+    }
+    drv_at_uart_raw_send(AT_CMD_SET_GAIN_RSP, &status, 1);
+}
+
+static void handle_spec_prop_change(const uint8_t *payload, uint16_t len)
+{
+    if (s_spec_cb) {
+        s_spec_cb(SPEC_CMD_PROP_CHANGE_REPORT, payload, len, s_spec_ctx);
+    }
+}
+
+static void handle_spec_event_trigger(const uint8_t *payload, uint16_t len)
+{
+    if (s_spec_cb) {
+        s_spec_cb(SPEC_CMD_EVENT_TRIGGER_REPORT, payload, len, s_spec_ctx);
+    }
+}
+
+static void handle_spec_prop_notify(const uint8_t *payload, uint16_t len)
+{
+    if (s_spec_cb) {
+        s_spec_cb(SPEC_CMD_PROP_NOTIFY_REPORT, payload, len, s_spec_ctx);
+    }
+}
+
+static void handle_read_ota_start(const uint8_t *payload, uint16_t len)
+{
+    if (s_ota_cb) {
+        s_ota_cb(AT_CMD_READ_OTA_START, payload, len, s_ota_ctx);
+    }
+}
+
+static void handle_dialogue_status(const uint8_t *payload, uint16_t len)
+{
+    if (s_dialogue_cb) {
+        s_dialogue_cb(AT_CMD_DIALOGUE_STATUS_REQ, payload, len, s_dialogue_ctx);
+    }
+}
+
+static void handle_audio_interruption(const uint8_t *payload, uint16_t len)
+{
+    if (s_dialogue_cb) {
+        s_dialogue_cb(AT_CMD_AUDIO_INTERUPTION_REQ, payload, len, s_dialogue_ctx);
+    }
+}
+
+static void handle_mic_enable(const uint8_t *payload, uint16_t len)
+{
+    if (s_dialogue_cb) {
+        s_dialogue_cb(AT_CMD_MIC_ENABLE_REQ, payload, len, s_dialogue_ctx);
+    }
+}
+
+static void handle_audio_stop(const uint8_t *payload, uint16_t len)
+{
+    if (s_dialogue_cb) {
+        s_dialogue_cb(AT_CMD_AUDIO_STOP_REQ, payload, len, s_dialogue_ctx);
+    }
+}
+
+static void handle_tts_enable(const uint8_t *payload, uint16_t len)
+{
+    if (s_dialogue_cb) {
+        s_dialogue_cb(AT_CMD_TTS_ENABLE_REQ, payload, len, s_dialogue_ctx);
+    }
+}
+
+static void handle_text_to_speech(const uint8_t *payload, uint16_t len)
+{
+    if (s_dialogue_cb) {
+        s_dialogue_cb(AT_CMD_TEXT2SPEECH_REQ, payload, len, s_dialogue_ctx);
+    }
+}
+
 typedef void (*at_cmd_fn_t)(const uint8_t *payload, uint16_t len);
 
 typedef struct {
@@ -372,19 +453,30 @@ typedef struct {
 } at_cmd_entry_t;
 
 static const at_cmd_entry_t s_cmd_table[] = {
-    {AT_CMD_READ_MAC_REQ,       handle_read_mac      },
-    {AT_CMD_READ_TIME_REQ,      handle_read_time     },
-    {AT_CMD_READ_VERSION_REQ,   handle_read_version  },
-    {AT_CMD_READ_STATUS_REQ,    handle_read_status   },
-    {AT_CMD_READ_PID_REQ,       handle_read_pid      },
-    {AT_CMD_WRITE_PID_REQ,      handle_write_pid     },
-    {AT_CMD_RESTART_REQ,        handle_restart       },
-    {AT_CMD_FACTORY_RESET_REQ,  handle_factory_reset },
-    {AT_CMD_SLEEP_REQ,          handle_sleep         },
-    {AT_CMD_VOLUME_GET_REQ,     handle_volume_get    },
-    {AT_CMD_VOLUME_SET_REQ,     handle_volume_set    },
-    {AT_CMD_TONE_GET_REQ,       handle_tone_get      },
-    {AT_CMD_TONE_SET_REQ,       handle_tone_set      },
+    {AT_CMD_READ_MAC_REQ,            handle_read_mac          },
+    {AT_CMD_READ_TIME_REQ,           handle_read_time         },
+    {AT_CMD_READ_VERSION_REQ,        handle_read_version      },
+    {AT_CMD_READ_STATUS_REQ,         handle_read_status       },
+    {AT_CMD_READ_PID_REQ,            handle_read_pid          },
+    {AT_CMD_WRITE_PID_REQ,           handle_write_pid         },
+    {AT_CMD_RESTART_REQ,             handle_restart           },
+    {AT_CMD_FACTORY_RESET_REQ,       handle_factory_reset     },
+    {AT_CMD_SLEEP_REQ,               handle_sleep             },
+    {SPEC_CMD_PROP_CHANGE_REPORT,    handle_spec_prop_change  },
+    {SPEC_CMD_EVENT_TRIGGER_REPORT,  handle_spec_event_trigger},
+    {SPEC_CMD_PROP_NOTIFY_REPORT,    handle_spec_prop_notify  },
+    {AT_CMD_VOLUME_GET_REQ,          handle_volume_get        },
+    {AT_CMD_VOLUME_SET_REQ,          handle_volume_set        },
+    {AT_CMD_TONE_GET_REQ,            handle_tone_get          },
+    {AT_CMD_TONE_SET_REQ,            handle_tone_set          },
+    {AT_CMD_DIALOGUE_STATUS_REQ,     handle_dialogue_status   },
+    {AT_CMD_AUDIO_INTERUPTION_REQ,   handle_audio_interruption},
+    {AT_CMD_MIC_ENABLE_REQ,          handle_mic_enable        },
+    {AT_CMD_AUDIO_STOP_REQ,          handle_audio_stop        },
+    {AT_CMD_TTS_ENABLE_REQ,          handle_tts_enable        },
+    {AT_CMD_TEXT2SPEECH_REQ,         handle_text_to_speech    },
+    {AT_CMD_SET_GAIN_REQ,            handle_set_gain          },
+    {AT_CMD_READ_OTA_START,          handle_read_ota_start    },
 };
 
 void at_commands_dispatch(uint16_t action_id, const uint8_t *payload, uint16_t len)

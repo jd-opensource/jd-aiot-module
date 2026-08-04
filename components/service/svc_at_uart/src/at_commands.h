@@ -1,23 +1,39 @@
 /*
  * at_commands.h — AT control-plane command table (svc_at_uart internal).
  *
- * Port of the legacy protocol.c dispatch table, restricted to the local,
- * self-contained commands (identity/version/MAC/volume/status/reset). Each
- * inbound REQ is matched to a handler that replies with its RSP over
- * drv_at_uart. Cloud/dialog, IoT spec, OTA, factory and US673-passthrough
- * commands are deferred to later phases.
+ * Every non-factory inbound AT command is registered in s_cmd_table in
+ * at_commands.c. Commands whose real ownership belongs to another service are
+ * represented here by thin callback handlers, so the AT command table stays in
+ * one place without pulling domain logic into svc_at_uart.
  */
 
 #pragma once
 
 #include <stdint.h>
 
+#include "drv_at_uart.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
 
 /**
- * @brief  Dispatch one inbound AT frame to its command handler
+ * @brief  Register a handler for object-model uplink frames from the MCU host
+ */
+void at_commands_set_spec_handler(at_uart_async_cb_t cb, void *ctx);
+
+/**
+ * @brief  Register a handler for the READ_OTA_START request from the MCU host
+ */
+void at_commands_set_ota_handler(at_uart_async_cb_t cb, void *ctx);
+
+/**
+ * @brief  Register a handler for dialogue / audio-linkage command frames
+ */
+void at_commands_set_dialogue_handler(at_uart_async_cb_t cb, void *ctx);
+
+/**
+ * @brief  Dispatch one inbound non-factory AT frame to its command handler
  *
  * @note   Runs on the drv_at_uart RX task; handlers reply synchronously and
  *         must not block.

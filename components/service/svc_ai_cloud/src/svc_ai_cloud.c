@@ -8,7 +8,7 @@
 #include "app_task.h"
 #include "app_task_prio.h"
 #include "app_system.h"
-#include "svc_at_uart.h"
+#include "at_uart_service.h"
 #include "ai_auth.h"
 #include "ai_ws_client.h"
 #include "ai_session.h"

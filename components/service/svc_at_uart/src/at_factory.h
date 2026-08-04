@@ -10,7 +10,7 @@
 
 #include <stdint.h>
 
-#include "svc_at_uart.h"   /* svc_at_uart_factory_ops_t */
+#include "at_uart_service.h"   /* svc_at_uart_factory_ops_t */
 
 #ifdef __cplusplus
 extern "C" {

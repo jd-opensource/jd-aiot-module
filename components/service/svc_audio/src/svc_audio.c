@@ -8,7 +8,7 @@
 
 #include "drv_us673.h"
 #include "drv_at_uart.h"
-#include "svc_at_uart.h"
+#include "at_uart_service.h"
 #include "svc_dev_info.h"
 
 static const char *TAG = "svc_audio";

@@ -22,27 +22,9 @@
 #include "ai_book.h"
 #include "ai_chat_timer.h"
 #include "svc_dev_info.h"
+#include "at_cmd_ids.h"
 
 static const char *TAG = "ai_dialogue";
-
-/* Inbound REQ / outbound RSP ids (module <-> us). Wire-fixed by the module fw. */
-#define AT_CMD_DIALOGUE_STATUS_REQ   0x0405
-#define AT_CMD_DIALOGUE_STATUS_RSP   0x8405
-#define AT_CMD_AUDIO_INTERUPTION_REQ 0x0406
-#define AT_CMD_AUDIO_INTERUPTION_RSP 0x8406
-#define AT_CMD_MIC_ENABLE_REQ        0x0409
-#define AT_CMD_MIC_ENABLE_RSP        0x8409
-#define AT_CMD_AUDIO_STOP_REQ        0x040a
-#define AT_CMD_AUDIO_STOP_RSP        0x840a
-#define AT_CMD_TTS_ENABLE_REQ        0x040b
-#define AT_CMD_TTS_ENABLE_RSP        0x840b
-#define AT_CMD_TEXT2SPEECH_REQ       0x040E
-#define AT_CMD_TEXT2SPEECH_RSP       0x840E
-
-/* Outbound notify ids (device -> module). */
-#define AT_CMD_WRITE_DIALOGUE_STATUS 0x0407
-#define AT_CMD_TTS_SENTENCE          0x0408
-#define AT_CMD_ASR_TEXT              0x040F
 
 /* WRITE_DIALOGUE_STATUS payload (uart_chat_status_t): OVER=0, START=1. */
 #define AT_CHAT_OVER   0

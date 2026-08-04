@@ -1,4 +1,5 @@
 #include "at_factory.h"
+#include "at_cmd_ids.h"
 
 #include <string.h>
 #include <stdio.h>
@@ -11,26 +12,6 @@
 #include "drv_at_uart.h"
 
 static const char *TAG = "at_factory";
-
-/* Factory command ids (on-wire contract fixed by the production tooling; only
-   the names are re-styled). REQ = tool -> us, RSP = us -> tool (high bit set). */
-#define AT_CMD_FACTORY_TEST_START            0x0F01
-#define AT_CMD_FACTORY_TEST_START_RSP        0x8F01
-#define AT_CMD_FACTORY_WRITE_WIFI            0x0F02
-#define AT_CMD_FACTORY_WRITE_WIFI_RSP        0x8F02
-#define AT_CMD_FACTORY_READ_VERSION          0x0F03
-#define AT_CMD_FACTORY_READ_VERSION_RSP      0x8F03
-#define AT_CMD_FACTORY_READ_WIFI_STATUS      0x0F04
-#define AT_CMD_FACTORY_READ_WIFI_STATUS_RSP  0x8F04
-#define AT_CMD_FACTORY_RAPID_TEST            0x0F05
-#define AT_CMD_FACTORY_RAPID_TEST_RSP        0x8F05
-#define AT_CMD_FACTORY_AUDIO_TEST            0x0F06
-#define AT_CMD_FACTORY_AUDIO_TEST_RSP        0x8F06
-#define AT_CMD_FACTORY_PLAY_PROMPT           0x0F07
-#define AT_CMD_FACTORY_PLAY_PROMPT_RSP       0x8F07
-#define AT_CMD_FACTORY_SET_DIALOGUE_MODE     0x0F08
-#define AT_CMD_FACTORY_SET_DIALOGUE_MODE_RSP 0x8F08
-#define AT_CMD_US673_PASSTHROUGH             0x0F0B   /* no response: enters the raw bridge */
 
 #define FACTORY_STATUS_OK    0x00
 #define FACTORY_STATUS_FAIL  0x01
