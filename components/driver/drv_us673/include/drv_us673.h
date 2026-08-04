@@ -100,6 +100,7 @@ void drv_us673_play_feed(const uint8_t *data, int len);       /*!< Feed cloud TT
 void drv_us673_play_feed_book(const uint8_t *data, int len);  /*!< Feed audiobook mp3 (dropped if not in book mode) */
 void drv_us673_play_end(void);                                /*!< Signal end of the current stream */
 void drv_us673_play_reset(void);                              /*!< Clear the downstream ring buffer */
+bool drv_us673_book_recover(void);                            /*!< Self-heal: restart US673 play engine for an active book round (ai_book no-drain watchdog) */
 void drv_us673_reset_owner(void);                             /*!< Wake/barge-in: reset player ownership to IDLE */
 bool drv_us673_is_playing(void);                              /*!< True while US673 still has audio to play */
 int  drv_us673_pending_bytes(void);                           /*!< Bytes buffered but not yet pulled (backpressure) */
@@ -168,6 +169,7 @@ void drv_us673_encode_reset(void);   /*!< Drain the uplink opus queue */
 /* ── Control / power ─────────────────────────────────────────────────────── */
 
 void drv_us673_set_volume(uint8_t volume_100);   /*!< 0..100 passthrough to US673 (>100 rejected) */
+void drv_us673_set_mic_aec_gain(uint8_t mic_gain, uint8_t aec_gain);  /*!< MIC/AEC analog gain to US673 (0..19, level 4=0dB) */
 void drv_us673_set_wake_enable(bool enable);      /*!< false suppresses KWS wake on US673 */
 bool drv_us673_get_wake_enable(void);             /*!< current mic/wake-enable state (audio_enable SoT) */
 void drv_us673_set_ota_running(bool running);     /*!< mark US673 OTA in progress: suppresses wake + prompts (drv-owned SoT) */

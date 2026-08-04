@@ -976,6 +976,78 @@ void drv_us673_play_reset(void)
     xSemaphoreGive(s_g.play_mutex);
 }
 
+/* Restart the US673 play engine mid-round: reset the local channel state and
+   re-run the prompt-path handshake (INTERRUPT_TTS_PLAY -> TTS_END ack ->
+   NET_PLAY_START_CODEC -> first GET) so a jammed decoder (e.g. fed ID3v2 tag
+   bytes, see book_lead_feed) re-locks from a fresh 0x0201. Used by ai_book's
+   no-drain self-heal. Rules:
+   - Pre-check (locked): only while the book round still owns the channel
+     (is_book && PLAY_CLOUD && round_gen == owner_gen). A prompt / wake
+     takeover must never be disturbed — the prompt has its own 0x0201
+     handshake queued behind us.
+   - Handshake runs lock-free (same semaphores as the prompt task; a prompt
+     racing us wins the ack/GET — then the post-check below detects the
+     takeover and we report failure instead of feeding a foreign round).
+   - State reset keeps is_book + book_lead_pending + book_skip cleared, so
+     the replay goes through the tag-skip / silence-lead path again. */
+bool drv_us673_book_recover(void)
+{
+    bool ok = false;
+    xSemaphoreTake(s_g.play_mutex, portMAX_DELAY);
+    if (s_g.cloud.is_book && s_g.play == PLAY_CLOUD &&
+        s_g.round_gen == s_g.owner_gen) {
+        s_g.play = PLAY_IDLE;
+        s_g.play_started = false;
+        play_ring_reset();
+        drain_wdt_disarm();
+        s_g.cloud.parked_get = false;
+        s_g.cloud.end_sent = false;
+        s_g.cloud.tts_done = false;
+        s_g.cloud.underrun = false;
+        s_g.cloud.prebuffering = true;   /* re-arm: re-prebuffer before serving */
+        s_g.cloud.prebuf_since = 0;
+        s_g.cloud.book_skip = 0;         /* re-parse the stream head (ID3v2 tag) */
+        book_lead_len = 0;
+        s_g.cloud.book_lead_pending = true;
+        ok = true;
+    }
+    xSemaphoreGive(s_g.play_mutex);
+    if (!ok) {
+        joyinside_log_warn(TAG, "book recover skipped: channel not held by book (play=%d gen=%u/%u)",
+                 (int)s_g.play, (unsigned)s_g.round_gen, (unsigned)s_g.owner_gen);
+        return false;
+    }
+
+    joyinside_log_info(TAG, "book recover: restarting US673 play engine");
+    xSemaphoreTake(s_g.prompt_stop_sem, 0);
+    cias_send(BYLE_CODEC_INTERRUPT_TTS_PLAY, DEF_FILL, 0, NULL);
+    if (xSemaphoreTake(s_g.prompt_stop_sem, pdMS_TO_TICKS(400)) != pdTRUE) {
+        joyinside_log_warn(TAG, "book recover: no TTS end ack, start anyway");
+    }
+    bool started = false;
+    for (int attempt = 0; attempt < PROMPT_START_RETRY; attempt++) {
+        xSemaphoreTake(s_g.prompt_get_sem, 0);
+        cias_send(BYLE_CODEC_NET_PLAY_START_CODEC, DEF_FILL, 0, NULL);
+        if (xSemaphoreTake(s_g.prompt_get_sem, pdMS_TO_TICKS(PROMPT_START_GET_WAIT_MS)) == pdTRUE) {
+            started = true;
+            break;
+        }
+        joyinside_log_warn(TAG, "book recover: START got no GET, resending START (attempt %d)", attempt + 1);
+    }
+    /* Post-check (locked): the handshake ran lock-free; if a prompt/wake
+       took the channel meanwhile, report failure so ai_book stops feeding. */
+    xSemaphoreTake(s_g.play_mutex, portMAX_DELAY);
+    ok = started && !play_is_prompt(s_g.play) && s_g.round_gen == s_g.owner_gen;
+    xSemaphoreGive(s_g.play_mutex);
+    if (!ok) {
+        joyinside_log_warn(TAG, "book recover: handshake %s but channel taken over, give up",
+                 started ? "ok" : "failed");
+    } else {
+        joyinside_log_info(TAG, "book recover: play engine restarted");
+    }
+    return ok;
+}
+
 void drv_us673_set_book(bool is_book)
 {
     xSemaphoreTake(s_g.play_mutex, portMAX_DELAY);

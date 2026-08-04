@@ -57,7 +57,9 @@ static const char *TAG = "ai_book";
 /* Max wait for US673 to drain the ring after EOF (upper bound; returns early once drained). */
 #define BOOK_DRAIN_WAIT_MS      ((DRV_US673_PLAY_RING_BYTES / 8192) * 1000 + 20000)
 #define BOOK_POLL_MS            100
-#define BOOK_IDLE_NODRAIN_MS    15000       /* idle no-consumption warn interval (warn only, never hard-stop) */
+#define BOOK_IDLE_NODRAIN_MS    15000       /* idle no-consumption warn interval (warn only) */
+#define BOOK_IDLE_RECOVER_MS    60000       /* idle no-drain hard timeout -> restart US673 play engine (self-heal) */
+#define BOOK_RECOVER_MAX        2           /* self-heal attempts per idle episode, then give up the round */
 #define BOOK_DL_RESUME_DELAY_MS 300         /* back-off before a resume reconnect */
 #define BOOK_DL_MAX_STALL       3           /* consecutive "resume with no progress" limit -> give up */
 /* Active stall reconnect: buffer near-empty + download barely progressing for
@@ -505,21 +507,48 @@ static void book_task(void *arg)
                 joyinside_log_info(TAG, "buffer full, pause DL; idle until low-water %dKB", BOOK_RING_LOW_WATER / 1024);
                 /* No "buffer dropped to LOW" event; polling is the existing
                    pattern. Idle no-drain watchdog: buffer not dropping for
-                   BOOK_IDLE_NODRAIN_MS -> warn only, never hard-stop (a legit
-                   prompt/insert can hold the player >15s; lesson #20). */
+                   BOOK_IDLE_NODRAIN_MS -> warn; for BOOK_IDLE_RECOVER_MS ->
+                   hard self-heal (restart the US673 play engine and replay
+                   from the head, up to BOOK_RECOVER_MAX times; a legit
+                   prompt/insert holds the player only seconds — 60 s without
+                   ANY drain means the chip's decoder is jammed). */
                 long idle_ref = drv_us673_pending_bytes();
-                int64_t idle_ms = book_now_ms();
+                int64_t idle_ms = book_now_ms();   /* last real drain time (progress only) */
+                int64_t last_warn = 0;             /* 15s warn throttle */
                 int64_t last_plog = 0;
+                int recovers = 0;
                 while (!_b.stop_req && drv_us673_pending_bytes() > BOOK_RING_LOW_WATER) {
                     long p = drv_us673_pending_bytes();
                     int64_t now = book_now_ms();
                     if (p < idle_ref) {
                         idle_ref = p;
                         idle_ms = now;
-                    } else if (now - idle_ms >= BOOK_IDLE_NODRAIN_MS) {
-                        joyinside_log_warn(TAG, "idle no-drain %dms (buf ~%ldKB held: US673 stalled or prompt busy), keep waiting",
-                                 BOOK_IDLE_NODRAIN_MS, (long)(p / 1024));
-                        idle_ms = now;
+                    }
+                    if (now - last_warn >= BOOK_IDLE_NODRAIN_MS && now - idle_ms >= BOOK_IDLE_NODRAIN_MS) {
+                        joyinside_log_warn(TAG, "idle no-drain %lldms (buf ~%ldKB held: US673 stalled or prompt busy), keep waiting",
+                                 (long long)(now - idle_ms), (long)(p / 1024));
+                        last_warn = now;
+                    }
+                    /* Hard self-heal. Replay from the head, not from the
+                       exact breakpoint: the stall often lands INSIDE the
+                       ID3v2 tag, so an exact resume would re-feed tag
+                       residue; the tag is a few KB, re-downloading it is
+                       free and the driver re-skips it (book_lead_feed). */
+                    if (recovers < BOOK_RECOVER_MAX && now - idle_ms >= BOOK_IDLE_RECOVER_MS) {
+                        recovers++;
+                        joyinside_log_warn(TAG, "idle no-drain %lldms, self-heal #%d: restart US673 & replay from head",
+                                 (long long)(now - idle_ms), recovers);
+                        if (drv_us673_book_recover()) {
+                            dctx.pos = 0;      /* replay from head */
+                            idle_ms = now;     /* reset no-drain timer for the replay */
+                            last_warn = now;
+                            last_plog = 0;
+                            break;             /* idle loop -> outer loop re-GETs from 0 */
+                        }
+                        joyinside_log_err(TAG, "book recover failed (%d/%d): US673 unresponsive, abort round",
+                                 recovers, BOOK_RECOVER_MAX);
+                        _b.stop_req = true;
+                        break;
                     }
                     if (now - last_plog >= BOOK_DL_LOG_MS) {
                         last_plog = now;
