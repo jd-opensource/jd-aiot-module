@@ -11,9 +11,7 @@
 #include "freertos/idf_additions.h"
 
 #include "joyinside_log.h"
-#include "esp_log.h"      /* esp_log_level_set/esp_log_set_vprintf: bridge_enter silences the
-                             ESP-IDF log pipeline (not joyinside_log_xxx macros) so no log byte
-                             leaks into the CIAS byte stream while bridged. */
+#include "esp_log.h"      /* bridge_enter silences ESP-IDF logging so no log bytes leak into the CIAS stream */
 #include "esp_timer.h"
 #include "esp_heap_caps.h"
 #include "esp_system.h"
@@ -84,11 +82,8 @@
 #define BYLE_CODEC_CIAS_GET_VERSION         0x0516
 #define BYLE_CODEC_CIAS_AUDIO_SYS_READY     0x0601
 
-/* US673 firmware-OTA data path: one frame per 1KB packet (~1360 each way for a
-   full image). The OTA state machine (iot_us673_ota) already prints 10%-step
-   progress, so suppress these two high-frequency frames from cias_log_frame
-   to keep the console readable. Low-frequency OTA frames (START/FINISH/
-   SUCCESS/FAIL) are NOT suppressed. */
+/* Suppress high-frequency OTA data frames from cias_log_frame; the OTA state
+   machine already logs progress. START/FINISH/SUCCESS/FAIL frames are kept. */
 #define BYLE_CODEC_OTA_DATA                 0x0502   /* TX: firmware data packet */
 #define BYLE_CODEC_OTA_DATA_OK              0x0514   /* RX: per-packet ack */
 
@@ -103,8 +98,7 @@ typedef struct {
 } cias_head_t;
 #pragma pack()
 
-/* Unified player state machine. The three PROMPT_* states are contiguous at
-   the end so play_is_prompt() can test "is a prompt occupying the channel". */
+/* PROMPT_* states are contiguous so play_is_prompt() tests "prompt active". */
 typedef enum {
     PLAY_IDLE = 0,
     PLAY_CLOUD,
@@ -122,7 +116,7 @@ typedef struct { uint16_t total_len; uint8_t frame[CIAS_FRAME_BUF_LEN]; } cias_t
 
 #define CLOUD_DRAIN_WDT_US      (25 * 1000 * 1000)
 #define CIAS_BOOK_PREBUF_BYTES  (160 * 1024)
-#define CIAS_BOOK_PREBUF_MAX_HOLD_US (700 * 1000)   /* cap the pre-buffer GET hold < US673 ~1s budget (lesson #18) */
+#define CIAS_BOOK_PREBUF_MAX_HOLD_US (700 * 1000)   /* cap pre-buffer GET hold below US673's ~1s GET budget */
 #define BOOK_SILENCE_FRAMES     3
 #define BOOK_MP3_FRAME_MAX      2048    /* frame-length cap (covers 320kbps/44.1k = 1045B); sil buffer sized to this */
 #define BOOK_LEAD_SCAN_MAX      4096    /* stream-head frame-pair scan window (cross-feed accumulate) */
@@ -135,11 +129,8 @@ static struct {
     bool running;
     volatile bool chat_active;   /* dialog-session state pushed via drv_us673_set_chat_active; RX hot path reads unlocked */
     volatile bool wake_enable;   /* mic/wake-enable SoT (audio_enable); set via drv_us673_set_wake_enable, read unlocked */
-    volatile bool ota_running;   /* US673 OTA-in-progress SoT; set by iot_us673_ota via
-                                    drv_us673_set_ota_running. Suppresses wake + prompt during
-                                    OTA so their CIAS frames can't interleave with the OTA data
-                                    stream on the shared tx_queue/UART2 (1:1 with the legacy
-                                    cias_uart_codec.c gates). RX hot path reads unlocked. */
+    volatile bool ota_running;   /* OTA-in-progress; suppresses wake+prompt so their frames
+                                    can't interleave with the OTA stream on UART2. RX reads unlocked. */
     volatile bool multi_dialogue; /* full-duplex? SoT; seeded from config cb at init, drv_us673_set_multi_dialogue mutates, RX reads unlocked */
 
     struct {
@@ -155,12 +146,9 @@ static struct {
     SemaphoreHandle_t play_mutex;
     play_state_t play;
     bool play_started;
-    /* Persistent ownership generation (lesson #1). reset_owner (wake barge-in)
-       bumps owner_gen under play_mutex; each cloud round snapshots it into
-       round_gen when it first takes the channel. play_reset only clears the
-       ring while its round still owns the channel (round_gen == owner_gen),
-       so a stale reset that crossed a barge-in is a no-op instead of wiping a
-       newer round's buffer. Monotone token, not a transient flag (checklist 并发-2). */
+    /* Ownership generation: reset_owner bumps owner_gen on barge-in; a round
+       snapshots round_gen when it takes the channel. play_reset clears the
+       ring only while round_gen == owner_gen, so stale resets are no-ops. */
     uint32_t owner_gen;
     uint32_t round_gen;
     struct { uint8_t *buf; int head; int tail; int used; } ring;
@@ -176,15 +164,13 @@ static struct {
         bool book_lead_pending;
         int  book_skip;          /* remaining ID3v2 tag bytes to skip (cross-feed) */
         bool prebuffering;
-        int64_t prebuf_since;        /* first parked-GET time (us) during prebuffer; 0 = sentinel (lesson #18) */
+        int64_t prebuf_since;        /* first parked-GET time (us) during prebuffer; 0 = sentinel */
         bool followup_mic;
     } cloud;
     struct { int no_ack; bool reported; } hang;
     esp_timer_handle_t drain_wdt;
-    /* Factory audio test (play_mutex-protected). factory_tone != OFF makes
-       the GET-serve path generate/loop PCM instead of feeding cloud/prompt
-       data and suppresses wake reporting. factory_phase is the 1 kHz sine
-       table cursor, carried across frames for phase continuity. */
+    /* Factory audio test state (play_mutex-protected); tone != OFF makes the
+       GET path generate/loop PCM and suppress wake reporting. */
     int factory_tone;
     int factory_phase;
 
@@ -207,9 +193,8 @@ static drv_us673_config_t s_cb;
 static drv_us673_ota_frame_cb_t s_ota_frame_cb;
 static void                    *s_ota_frame_ctx;
 
-/* US673 local-flash bridge (passthrough). Raw byte pipe PC<->US673; see
-   drv_us673.h. Flags are volatile: written by whichever task enters/forwards,
-   read on the RX task hot path. */
+/* Local-flash bridge: raw byte pipe PC<->US673 (see drv_us673.h). Flags are
+   volatile: written by any task, read on the RX task hot path. */
 #define BRIDGE_IDLE_TIMEOUT_US  (30 * 1000000)   /* 30 s: covers US673 FINISH/bank-swap silence */
 /* PC sends this 8-byte magic after OTA to exit the bridge in sync with us. */
 static const uint8_t BRIDGE_EXIT_MAGIC[8] = {0x5E, 0x71, 0x3D, 0xB0, 0x0B, 0xE1, 0x17, 0x99};
@@ -288,9 +273,8 @@ static void cias_send(uint16_t cmd, uint32_t fill, int len, const uint8_t *buf)
     }
     pkt.total_len = total_len;
 
-    /* Non-blocking: cias_send runs under play_mutex on audio paths, so a
-       blocking enqueue would stall the lock. Full queue drops the frame;
-       US673 re-GETs after ~100 ms and we re-serve, so drops self-heal. */
+    /* Non-blocking (called under play_mutex); full queue drops the frame and
+       US673 re-GETs, so drops self-heal. */
     if (xQueueSend(s_g.tx_queue, &pkt, 0) != pdTRUE) {
         joyinside_log_warn(TAG, "TX queue full, dropped frame cmd=0x%04X", cmd);
     }
@@ -319,8 +303,7 @@ bool drv_us673_bridge_active(void)
     return s_bridge_active;
 }
 
-/* When bridged the native-USB stream is pure CIAS bytes; any log byte injected
-   into it corrupts the PC-side frame parser, so swallow all ESP_LOG output. */
+/* Bridged stream must stay pure CIAS bytes; swallow all ESP_LOG output. */
 static int bridge_silent_vprintf(const char *fmt, va_list ap)
 {
     (void)fmt;
@@ -338,9 +321,7 @@ void drv_us673_bridge_enter(void)
     s_bridge_last_us = esp_timer_get_time();
     s_bridge_exit_match = 0;
     s_bridge_active = true;
-    /* Flush queued CIAS frames; the TX task also re-checks s_bridge_active
-       before writing — a double guard against residual frames polluting
-       the byte stream. */
+    /* Flush queued CIAS frames; TX task also re-checks s_bridge_active. */
     if (s_g.tx_queue) {
         xQueueReset(s_g.tx_queue);
     }
@@ -351,9 +332,7 @@ void drv_us673_bridge_forward(const uint8_t *data, int len)
     if (!s_bridge_active || len <= 0) {
         return;
     }
-    /* Scan for the exit magic; match state persists across calls so a magic
-       split across two reads still lines up. Full match -> restart to leave
-       in sync. */
+    /* Match exit magic across reads (split-safe); full match -> restart. */
     for (int i = 0; i < len; i++) {
         if (data[i] == BRIDGE_EXIT_MAGIC[s_bridge_exit_match]) {
             if (++s_bridge_exit_match >= sizeof(BRIDGE_EXIT_MAGIC)) {
@@ -533,16 +512,13 @@ static int mp3_frame_len(const uint8_t *h)
     return coef * br / sr + pad;
 }
 
-/* Factory 1 kHz sine (16 kHz/16-bit mono, 16 samples/cycle) lookup; phase runs
-   continuously across frames. Silence fills zeros. */
+/* 1 kHz sine lookup (16 kHz/16-bit mono); phase runs across frames. */
 static const int16_t FACTORY_SINE_1K_16K[16] = {
     0, 12540, 23170, 30274, 32767, 30274, 23170, 12540,
     0, -12540, -23170, -30274, -32767, -30274, -23170, -12540,
 };
 
-/* Audiobook stream-head state (play_mutex held): cross-feed accumulate buffer
-   for the frame-pair scan. Fed by book_lead_feed; reset by set_book(true) and
-   drv_us673_book_recover. */
+/* Stream-head scan window (play_mutex held); reset by set_book/book_recover. */
 static uint8_t book_lead_buf[BOOK_LEAD_SCAN_MAX];
 static int     book_lead_len;
 
@@ -566,11 +542,9 @@ static void play_serve_get_locked(void)
     if (!s_g.cloud.parked_get) {
         return;
     }
-    /* Factory tone/loopback: answer each GET on the spot; US673 keeps pulling so
-       playback keeps sounding. Mutually exclusive with the cloud/prompt path. */
+    /* Factory modes answer each GET on the spot; exclusive with cloud/prompt. */
     if (s_g.factory_tone == FACTORY_LOOPBACK) {
-        /* MIC->SPK loopback: feed the speaker from PCM the mic looped back into
-           the ring; empty ring keeps parked_get for when data arrives. */
+        /* Loopback: feed ring PCM back to the speaker; empty ring keeps parked_get. */
         int n = play_ring_read(s_g.send_scratch, CIAS_MAX_DATA_LEN);
         if (n > 0) {
             s_g.cloud.parked_get = false;
@@ -584,8 +558,7 @@ static void play_serve_get_locked(void)
         cias_send(BYLE_CODEC_PLAY_DATA_RECV, MP3_FILL, n, s_g.send_scratch);
         return;
     }
-    /* US673 firmware always requests 1024 bytes, so we do not parse its
-       request length and cap at CIAS_MAX_DATA_LEN. */
+    /* US673 always requests 1024 bytes; cap at CIAS_MAX_DATA_LEN. */
     int req = CIAS_MAX_DATA_LEN;
     int send_len = 0;
     bool send_end = false;
@@ -603,13 +576,9 @@ static void play_serve_get_locked(void)
         }
     } else if (s_g.play == PLAY_CLOUD) {
         if (s_g.cloud.prebuffering) {
-            /* Serve once the ring is full enough OR the chapter is done — but
-               never park the GET past CIAS_BOOK_PREBUF_MAX_HOLD_US, or a slow
-               chapter switch blows the US673 GET watchdog budget and jams it
-               permanently (lesson #18). prebuf_since is stamped at the FIRST
-               parked GET of this prebuffer (sentinel 0), not when prebuffering was
-               armed — playserve only runs with a parked GET (top guard), so this
-               is that moment. */
+            /* Serve when the ring is full OR the chapter is done, but never park
+               the GET past CIAS_BOOK_PREBUF_MAX_HOLD_US (US673 GET watchdog).
+               Stamp prebuf_since at the first parked GET of this prebuffer. */
             if (s_g.cloud.prebuf_since == 0) {
                 s_g.cloud.prebuf_since = esp_timer_get_time();
             }
@@ -637,7 +606,7 @@ static void play_serve_get_locked(void)
         } else if (!s_g.cloud.tts_done && s_g.cloud.is_book && !s_g.cloud.underrun) {
             s_g.cloud.underrun = true;
             s_g.cloud.prebuffering = true;
-            s_g.cloud.prebuf_since = 0;   /* re-arm the hold sentinel for the fresh prebuffer (lesson #18) */
+            s_g.cloud.prebuf_since = 0;   /* re-arm the hold sentinel for the fresh prebuffer */
             joyinside_log_warn(TAG, "Audiobook underrun: empty and chapter not done, re-prebuffer %dKB",
                      CIAS_BOOK_PREBUF_BYTES / 1024);
         }
@@ -654,21 +623,9 @@ static void play_serve_get_locked(void)
     }
 }
 
-/* Prepend BOOK_SILENCE_FRAMES silence frames ahead of the first real MP3 frame
-   so US673 locks the sample rate from a clean header. On resume, `data` often
-   starts mid-frame (breakpoint is byte-aligned, not frame-aligned): the first
-   0xFF Ex hit is then usually a FALSE sync inside audio data, whose header's
-   sample-rate bits are random — US673 locks that wrong rate right after
-   0x0201 -> the whole chapter plays slow/low-pitch. So a candidate sync is
-   trusted only when the NEXT frame header (at sync+frlen) is also a valid frame
-   with matching version/layer/sample-rate index (stream-constant). The bytes
-   before the confirmed boundary (a partial frame / ID3 lead) are DROPPED, not
-   fed, so US673's first bytes are the silence frame carrying the real header.
-   Stateful across feeds: an ID3v2 tag at stream head (JD audiobooks carry
-   ~5.6 KB, spanning many 1 KB feeds) is parsed once and skipped via
-   cloud.book_skip; the boundary scan accumulates into book_lead_buf until a
-   confirmed pair shows up (window BOOK_LEAD_SCAN_MAX). All state lives under
-   play_mutex (callers hold it); reset by set_book(true) / book_recover. */
+/* Find a confirmed frame-pair boundary: a sync candidate is trusted only when
+   the next header (at sync+frlen) is valid with matching stream-constant
+   fields. Returns the first-sync offset, or 0 if unconfirmed. */
 static int book_find_frame_pair(const uint8_t *buf, int len, int *out_fs)
 {
     int fs = 0;
@@ -677,15 +634,12 @@ static int book_find_frame_pair(const uint8_t *buf, int len, int *out_fs)
         if (fs > len - 4) { break; }   /* not enough bytes for a header here */
         int f1 = mp3_frame_len(buf + fs);
         if (f1 <= 0 || f1 > BOOK_MP3_FRAME_MAX) { fs++; continue; }
-        /* 2nd header must be visible in this window to cross-validate; a
-           candidate near the end can't be proven -> skip, don't gamble on
-           single-frame (that's exactly the false-lock bug). */
+        /* 2nd header must be visible in-window to cross-validate; else skip. */
         if (fs + f1 + 3 > len) { fs++; continue; }
         const uint8_t *h2 = buf + fs + f1;
         if (h2[0] != 0xFF || (h2[1] & 0xE0) != 0xE0) { fs++; continue; }
         if (mp3_frame_len(h2) <= 0) { fs++; continue; }
-        /* Stream-constant fields across frames: ver+layer (h[1]&0x1E) and
-           sample-rate index (h[2]&0x0C). Bitrate/padding may vary (VBR). */
+        /* Require matching stream-constant fields: ver+layer, sample-rate index. */
         if (((buf[fs + 1] & 0x1E) != (h2[1] & 0x1E)) ||
             ((buf[fs + 2] & 0x0C) != (h2[2] & 0x0C))) { fs++; continue; }
         *out_fs = fs;
@@ -694,9 +648,7 @@ static int book_find_frame_pair(const uint8_t *buf, int len, int *out_fs)
     return 0;
 }
 
-/* ID3v2 tag length (incl. 10-byte header + optional v2.4 footer), or 0 if the
-   head is not ID3v2. v2.2's 3-byte size reads identically under the 4-byte
-   syncsafe parse (its 4th size byte is a reserved 0). */
+/* ID3v2 tag length incl. header + optional v2.4 footer; 0 if not ID3v2. */
 static int book_id3v2_len(const uint8_t *data, int len)
 {
     if (len < 10 || data[0] != 'I' || data[1] != 'D' || data[2] != '3') {
@@ -714,9 +666,8 @@ static int book_id3v2_len(const uint8_t *data, int len)
     return total;
 }
 
-/* Stateful stream-head handler, called with play_mutex held (play_data_write
-   book path). Returns bytes written into the ring (incl. silence frames);
-   skipped tag bytes are not counted. */
+/* Stream-head handler (play_mutex held); returns ring bytes written,
+   excluding skipped tag bytes. */
 static int book_lead_feed(const uint8_t *data, int len)
 {
     int written = 0;
@@ -739,14 +690,12 @@ static int book_lead_feed(const uint8_t *data, int len)
             return 0;   /* this feed was all tag */
         }
     }
-    /* 3) Accumulate into the scan window until a confirmed frame pair shows
-          up; then drop the prefix, prepend silence frames, ring the rest. */
+    /* 3) Accumulate the scan window; on a confirmed pair drop the prefix,
+          prepend silence frames, ring the rest. */
     while (s_g.cloud.book_lead_pending && len > 0) {
         int room = BOOK_LEAD_SCAN_MAX - book_lead_len;
         if (room <= 0) {
-            /* Window exhausted without a pair: stream is not frame-aligned
-               MP3 (or the tag size lied). Feed raw; the no-drain self-heal
-               in ai_book is the safety net. */
+            /* No pair found in window: feed raw; ai_book self-heal covers it. */
             joyinside_log_warn(TAG, "Audiobook lead scan window exhausted, feed raw");
             play_ring_write(book_lead_buf, book_lead_len);
             written += book_lead_len;
@@ -762,8 +711,7 @@ static int book_lead_feed(const uint8_t *data, int len)
         int fs = 0;
         int frlen = book_find_frame_pair(book_lead_buf, book_lead_len, &fs);
         if (frlen > 0) {
-            /* Drop data[0..fs): don't feed it, so US673 starts from the
-               silence frame's real header and locks the correct rate. */
+            /* Drop the prefix so US673 locks onto the silence frame's header. */
             static uint8_t sil[BOOK_MP3_FRAME_MAX];   /* play_mutex held: exclusive */
             memcpy(sil, book_lead_buf + fs, 4);
             memset(sil + 4, 0, frlen - 4);
@@ -813,7 +761,7 @@ static void play_data_write(const uint8_t *data, int len, bool require_book)
     }
     if (!s_g.play_started) {
         s_g.play_started = true;
-        s_g.round_gen = s_g.owner_gen;   /* this round now owns the channel (lesson #1) */
+        s_g.round_gen = s_g.owner_gen;   /* this round now owns the channel */
         s_g.stat.in = s_g.stat.out = s_g.stat.drops = 0;
         s_g.cloud.underrun = false;
         cias_send(BYLE_CODEC_NET_PLAY_START_CODEC, DEF_FILL, 0, NULL);
@@ -867,8 +815,7 @@ void drv_us673_play_end(void)
     xSemaphoreGive(s_g.play_mutex);
 }
 
-/* US673 never sends a ready signal on its own; poll GET_VERSION (every 250 ms,
-   5 s cap) then push the codec config. Reused on boot and factory-exit reset. */
+/* Poll GET_VERSION (250 ms, 5 s cap) for ready, then push codec config. */
 static void cias_config_after_ready(void)
 {
     bool ready = false;
@@ -896,8 +843,7 @@ static void cias_config_after_ready(void)
 void drv_us673_factory_audio(int mode)
 {
     if (mode == FACTORY_TONE_OFF) {
-        /* Off: reset local state, then power-cycle US673 (it has no clean stop
-           command; power-cycle is the only reliable way back to the normal state). */
+        /* Off: reset local state, then power-cycle US673 (no clean stop cmd). */
         xSemaphoreTake(s_g.play_mutex, portMAX_DELAY);
         s_g.factory_tone     = FACTORY_TONE_OFF;
         s_g.factory_phase    = 0;
@@ -932,9 +878,8 @@ void drv_us673_factory_audio(int mode)
     cias_send(BYLE_CODEC_SET_DEC_TYPE, DEF_FILL, sizeof(cfg), cfg);
 
     if (mode == FACTORY_LOOPBACK) {
-        /* MIC->SPK loopback: mic to PCM encode, ENTER_WAKE_UP starts mic
-           capture (bypassing KWS), START lets the speaker pull; mic PCM
-           arrives on PCM_MIDDLE, written to the ring, read back on GET. */
+        /* Loopback: ENTER_WAKE_UP starts mic capture; mic PCM (PCM_MIDDLE)
+           goes to the ring and is read back on GET. */
         s_g.factory_tone = FACTORY_LOOPBACK;
         memset(cfg, 0, sizeof(cfg));
         memcpy(cfg,     &pcm, 4);
@@ -958,13 +903,9 @@ void drv_us673_factory_audio(int mode)
 void drv_us673_play_reset(void)
 {
     xSemaphoreTake(s_g.play_mutex, portMAX_DELAY);
-    /* Owner-guarded (lesson #1): only clear the ring while this cloud round
-       still owns the channel and no wake barge-in has intervened since it
-       started (round_gen == owner_gen). After reset_owner bumped owner_gen
-       the ring was already cleared and any content now belongs to a newer
-       round, so a stale reset that crossed the barge-in is a no-op — never
-       wipe a fresh round's buffer. Persistent generation, not a transient
-       flag a stop path could clear mid-way (checklist 并发-2). */
+    /* Owner-guarded: clear the ring only while this round still owns the
+       channel (round_gen == owner_gen); a stale reset that crossed a
+       barge-in no-ops instead of wiping a newer round's buffer. */
     if (s_g.play == PLAY_CLOUD && s_g.round_gen == s_g.owner_gen) {
         play_ring_reset();
     } else if (s_g.round_gen != s_g.owner_gen) {
@@ -976,20 +917,9 @@ void drv_us673_play_reset(void)
     xSemaphoreGive(s_g.play_mutex);
 }
 
-/* Restart the US673 play engine mid-round: reset the local channel state and
-   re-run the prompt-path handshake (INTERRUPT_TTS_PLAY -> TTS_END ack ->
-   NET_PLAY_START_CODEC -> first GET) so a jammed decoder (e.g. fed ID3v2 tag
-   bytes, see book_lead_feed) re-locks from a fresh 0x0201. Used by ai_book's
-   no-drain self-heal. Rules:
-   - Pre-check (locked): only while the book round still owns the channel
-     (is_book && PLAY_CLOUD && round_gen == owner_gen). A prompt / wake
-     takeover must never be disturbed — the prompt has its own 0x0201
-     handshake queued behind us.
-   - Handshake runs lock-free (same semaphores as the prompt task; a prompt
-     racing us wins the ack/GET — then the post-check below detects the
-     takeover and we report failure instead of feeding a foreign round).
-   - State reset keeps is_book + book_lead_pending + book_skip cleared, so
-     the replay goes through the tag-skip / silence-lead path again. */
+/* Restart the play engine mid-round: re-run the prompt handshake so a jammed
+   decoder re-locks from a fresh 0x0201. Pre-check (locked): only while the
+   book round owns the channel; post-check detects a prompt/wake takeover. */
 bool drv_us673_book_recover(void)
 {
     bool ok = false;
@@ -1034,8 +964,7 @@ bool drv_us673_book_recover(void)
         }
         joyinside_log_warn(TAG, "book recover: START got no GET, resending START (attempt %d)", attempt + 1);
     }
-    /* Post-check (locked): the handshake ran lock-free; if a prompt/wake
-       took the channel meanwhile, report failure so ai_book stops feeding. */
+    /* Post-check (locked): if a prompt/wake took the channel, report failure. */
     xSemaphoreTake(s_g.play_mutex, portMAX_DELAY);
     ok = started && !play_is_prompt(s_g.play) && s_g.round_gen == s_g.owner_gen;
     xSemaphoreGive(s_g.play_mutex);
@@ -1053,7 +982,7 @@ void drv_us673_set_book(bool is_book)
     xSemaphoreTake(s_g.play_mutex, portMAX_DELAY);
     s_g.cloud.is_book = is_book;
     s_g.cloud.prebuffering = is_book;
-    s_g.cloud.prebuf_since = 0;   /* re-arm hold sentinel (lesson #18) */
+    s_g.cloud.prebuf_since = 0;   /* re-arm hold sentinel */
     s_g.cloud.book_lead_pending = is_book;
     s_g.cloud.book_skip = 0;          /* re-arm lead scan for the fresh stream head */
     book_lead_len = 0;
@@ -1102,11 +1031,8 @@ bool drv_us673_is_ota_running(void)
 
 void drv_us673_mic_stop(void)
 {
-    /* Stop recording at the source (lesson #6): EXIT_WAKE_UP halts US673
-       MIC->UART frames, unlike drv_us673_set_chat_active(false) which only
-       drops already-produced PCM on the ESP32 side. Both used together — the
-       ESP drop stays as defence in depth. Non-blocking (tx_queue enqueue);
-       safe from the event-pump/WS task. KWS wake detection on US673 unaffected. */
+    /* EXIT_WAKE_UP halts MIC->UART frames at the source (chat_active(false)
+       only drops PCM on the ESP32 side). Non-blocking; KWS unaffected. */
     cias_send(BYLE_CODEC_EXIT_WAKE_UP, DEF_FILL, 0, NULL);
 }
 
@@ -1115,7 +1041,7 @@ void drv_us673_reset_owner(void)
     bool waiting_prompt;
     xSemaphoreTake(s_g.play_mutex, portMAX_DELAY);
     waiting_prompt = play_is_prompt(s_g.play);
-    s_g.owner_gen++;   /* barge-in: retire the current round so its late play_reset no-ops (lesson #1) */
+    s_g.owner_gen++;   /* barge-in: retire the round so its late play_reset no-ops */
     s_g.play = PLAY_IDLE;
     s_g.play_started = false;
     s_g.prompt.len = 0;
@@ -1203,8 +1129,7 @@ void drv_us673_encode_reset(void)
 
 /* ── prompt playback ─────────────────────────────────────────────────────── */
 
-/* Prompt files live at the root of the "voice" SPIFFS, mounted at /v (see
-   flash_mount_init). Callers pass a bare file name; we prepend the mount base. */
+/* Prompts live under /v (see flash_mount_init); callers pass a bare name. */
 #define PROMPT_MOUNT_BASE "/v/"
 
 static bool prompt_name_to_path(const char *name, char *out, int out_size)
@@ -1221,9 +1146,8 @@ bool drv_us673_play_prompt(const char *name)
     if (!s_g.running || !s_g.prompt_queue) {
         return false;
     }
-    /* US673 OTA in progress: drop the prompt. Its CIAS frames would interleave
-       with the OTA data stream on the shared tx_queue/UART2 and disturb the
-       firmware transfer. 1:1 with cias_uart_codec.c:852. */
+    /* OTA in progress: drop the prompt so its frames can't interleave with
+       the OTA data stream on UART2. */
     if (s_g.ota_running) {
         joyinside_log_warn(TAG, "OTA in progress, dropping prompt: %s", name ? name : "(null)");
         return false;
@@ -1353,10 +1277,8 @@ static void play_on_data_get(void)
     xSemaphoreTake(s_g.play_mutex, portMAX_DELAY);
     s_g.cloud.parked_get = true;
     xSemaphoreGive(s_g.prompt_get_sem);
-    /* Factory audio (1kHz/silence/loopback) deliberately runs in PLAY_IDLE —
-       the GET is served on the spot by play_serve_get_locked's factory branch,
-       so a GET-in-IDLE there is expected, not a parked-but-no-source condition.
-       Only warn when there is genuinely no producer behind the channel. */
+    /* Factory modes serve GETs in PLAY_IDLE on the spot; warn only when there
+       is genuinely no producer behind the channel. */
     if (s_g.play == PLAY_IDLE && !s_g.factory_tone) {
         joyinside_log_warn(TAG, "RX GET landed in IDLE (parked, not dropped)");
     }
@@ -1479,21 +1401,15 @@ static void cias_command_handler(uint16_t cmd, const uint8_t *data, uint16_t len
 
     switch (cmd) {
         case BYLE_CODEC_WAKE_UP:
-            /* Factory audio: suppress wake. Tone (1kHz/silence) tells US673 to
-               stop recording (EXIT_WAKE_UP); loopback must keep mic capture,
-               so just ignore the wake. */
+            /* Factory audio: tone stops recording (EXIT_WAKE_UP); loopback ignores. */
             if (s_g.factory_tone) {
                 if (s_g.factory_tone != FACTORY_LOOPBACK) {
                     cias_send(BYLE_CODEC_EXIT_WAKE_UP, DEF_FILL, 0, NULL);
                 }
                 break;
             }
-            /* US673 OTA in progress: ignore the wake — don't post
-               APP_EVT_WAKEUP, don't start a dialog, don't play a prompt. Those
-               would emit CIAS frames that interleave with the OTA data stream
-               on the shared tx_queue/UART2 and can corrupt the firmware
-               transfer. Don't reply EXIT_WAKE_UP either (legacy gate did not).
-               1:1 with cias_uart_codec.c:1146. */
+            /* OTA in progress: ignore the wake — no event, dialog, or prompt,
+               whose CIAS frames could corrupt the OTA transfer on UART2. */
             if (s_g.ota_running) {
                 joyinside_log_warn(TAG, "OTA in progress, ignoring wake");
                 break;
@@ -1510,9 +1426,8 @@ static void cias_command_handler(uint16_t cmd, const uint8_t *data, uint16_t len
             drv_us673_encode_reset();
             break;
         case BYLE_CODEC_PCM_MIDDLE: {
-            /* MIC->SPK loopback: raw mic PCM goes straight to the play ring for
-               readback on the speaker's GET. Placed first, bypassing the dialog
-               gating below (pure PCM passthrough, not a cloud uplink). */
+            /* Loopback: raw mic PCM goes straight to the play ring, bypassing
+               the dialog gating below. */
             if (s_g.factory_tone == FACTORY_LOOPBACK) {
                 xSemaphoreTake(s_g.play_mutex, portMAX_DELAY);
                 play_ring_write(data, len);
@@ -1523,13 +1438,11 @@ static void cias_command_handler(uint16_t cmd, const uint8_t *data, uint16_t len
             if (len > ENCODE_DATA_MAX_LEN) {
                 break;
             }
-            /* Drop uplink until a dialog session is active (guards against a
-               US673 that kept its mic open across an ESP32-only restart). */
+            /* Drop uplink until a dialog session is active (mic left open across restart). */
             if (!cb_chat_active()) {
                 break;
             }
-            /* Single-turn half-duplex: drop uplink from ASR-final until the
-               reply finishes playing. RX hot path reads one bool unlocked. */
+            /* Half-duplex: drop uplink from ASR-final until the reply finishes. */
             if (!s_g.multi_dialogue && s_g.cloud.hd_block) {
                 break;
             }
@@ -1659,9 +1572,8 @@ static void cias_rx_task(void *arg)
     while (s_g.running) {
         int len = uart_read_bytes(CIAS_UART_NUM, rx_buf, CIAS_UART_BUF_SIZE, pdMS_TO_TICKS(10));
         if (s_bridge_active) {
-            /* Bridge US673->PC direction: forward raw UART2 bytes to the
-               host sink, no parsing. Restart to exit after ~30 s with no
-               byte activity. */
+            /* Bridged: forward raw UART2 bytes to the host sink, no parsing;
+               restart after ~30 s without byte activity. */
             if (len > 0) {
                 if (s_bridge_host_sink) {
                     s_bridge_host_sink(rx_buf, len);
@@ -1739,16 +1651,11 @@ esp_err_t drv_us673_init(const drv_us673_config_t *config)
     if (config) {
         s_cb = *config;
     }
-    /* Seed the wake-enable SoT from the owner's default (true if unset).
-       After this, drv_us673_set_wake_enable is the sole mutator and the
-       stored flag is authoritative — the config callback is used only for
-       this initial default. */
+    /* Seed wake-enable SoT from the config callback; set_wake_enable is the
+       sole mutator from here on. */
     s_g.wake_enable = cb_audio_enabled();
-    /* Seed the dialogue-mode SoT the same way: the config callback returns
-       the build-time default (CONFIG_DIALOGUE_MULITI -> true, else false), and
-       drv_us673_set_multi_dialogue is the sole runtime mutator (factory 0x0F08).
-       Without this seed the driver defaults to 0 (single-turn) even on a
-       multi-turn build — the callback is the source of build-time truth. */
+    /* Seed dialogue-mode SoT from the config callback (build-time default);
+       drv_us673_set_multi_dialogue is the sole runtime mutator. */
     s_g.multi_dialogue = cb_multi_dialogue();
 
     uart_config_t cfg = {
@@ -1816,8 +1723,7 @@ esp_err_t drv_us673_init(const drv_us673_config_t *config)
 
     joyinside_log_info(TAG, "Init 'drv_us673': UART2 1Mbps up");
 
-    /* Power-cycle US673 so it cold-boots in lockstep with the ESP32; probe
-       readiness and push codec config. Preserved timing: 100 ms off, then on. */
+    /* Power-cycle US673 to cold-boot in lockstep, then push codec config. */
     drv_us673_power_off();
     vTaskDelay(pdMS_TO_TICKS(100));   /* ensure US673 fully powered down */
     drv_us673_power_on();
