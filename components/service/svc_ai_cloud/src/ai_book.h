@@ -15,15 +15,11 @@ extern "C" {
 #endif
 
 /**
- * @brief  Cache the parameters for the next chapter to play
- *
- * @note   WS task, before ai_book_play(); lazy-inits the book task. Strings copied.
- *
+ * @brief  Cache parameters for the next chapter (WS task, strings copied)
  * @param[in]  id           bookId (required)
  * @param[in]  chapter_id   chapterId (required)
  * @param[in]  audio_url    chapter MP3 URL (required)
  * @param[in]  include_tts  whether a lead-in TTS precedes the chapter
- *
  * @return ESP_OK, ESP_ERR_INVALID_ARG (NULL string), or ESP_FAIL (lazy init)
  */
 esp_err_t ai_book_set_params(const char *id, const char *chapter_id,

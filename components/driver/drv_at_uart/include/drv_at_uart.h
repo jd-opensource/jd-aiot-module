@@ -2,12 +2,9 @@
  * drv_at_uart.h — AT-control protocol driver (UART1, 115200).
  *
  * Owns the transport (framing/checksum/RX assembly/TX with response wait);
- * command semantics are supplied by the owner via an async dispatch callback.
+ * command semantics come from an owner async dispatch callback.
  * Frame: 'A' 'T' | ver(2) | action_id(2) | payload_len(2) | payload | chksum(1).
- *
- * Also owns: a USB-JTAG command mirror (AT over native USB, best-effort), an
- * exclusive XMODEM transmit mode (AT sends suppressed while active), and a
- * raw-passthrough seam for the US673 LOTA bridge.
+ * Also owns: USB-JTAG mirror, exclusive XMODEM TX mode, US673 LOTA passthrough.
  */
 
 #pragma once

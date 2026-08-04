@@ -1,17 +1,12 @@
 /*
  * joyinside_ota.h — combined-firmware OTA engine (ESP32 image + US673 image).
  *
- * Downloads the combined OTA package (4K header + ESP32 _ota.bin + US673
- * firmware) over HTTPS, streams the ESP32 part to the app partition and the
- * US673 part to the us673_ota data partition, then hands the US673 push to
- * the registered CIAS callback (implemented in svc_iot_cloud). Also exposes
- * the shared us673_ota-partition aligned-write helpers used by the local
- * serial OTA path.
+ * Downloads the combined package (4K header + ESP32 _ota.bin + US673 firmware)
+ * over HTTPS; ESP32 part streams to the app partition, US673 part to the
+ * us673_ota partition, then the push is handed to the CIAS callback.
  *
- * State model: single-instance engine. joyinside_ota_start() spawns one worker task;
- * joyinside_ota_is_running() is true from spawn until the worker exits (download +
- * flash phase only — the async US673 CIAS push runs after, tracked by the
- * caller via its own is_running).
+ * Single-instance: start() spawns one worker; is_running() covers download +
+ * flash only — the async US673 CIAS push runs after, tracked by the caller.
  */
 
 #ifndef __JOYINSIDE_OTA_H__
@@ -57,16 +52,11 @@ enum {
 typedef void (*ota_cb_t)(void *usr_data, int ota_state, int result, int percent);
 
 /**
- * @brief  Start the combined-firmware OTA download worker (one-shot)
- *
- * @note   Non-blocking: spawns the worker task and returns. No-op if an OTA
- *         is already running. On success the worker either hands the US673
- *         part to the registered CIAS push or schedules the reboot itself.
+ * @brief  Start the combined-firmware OTA download worker (one-shot, non-blocking)
  *
  * @param[in]  url      HTTPS URL of the combined .bin package (copied)
  * @param[in]  cb       Progress callback (may be NULL)
- * @param[in]  md5      Expected MD5 of the whole package, or NULL to skip
- *                      verification (copied)
+ * @param[in]  md5      Expected MD5 of the whole package, or NULL to skip verification
  * @param[in]  usr_data Passed through to @p cb
  */
 void joyinside_ota_start(const char *url, ota_cb_t cb, char *md5, void *usr_data);
@@ -120,18 +110,12 @@ typedef void (*us673_ota_start_fn)(uint32_t mcu_size);
 void joyinside_ota_register_us673_ota(us673_ota_start_fn fn);
 
 /* ---- us673_ota partition aligned-write helpers (shared with serial OTA) ----
- *
- * Unified writer for the us673_ota partition: 4-byte aligned accumulation
- * with 0xFF padding of the tail block; erase is lazy per 4K sector (sequential
- * writes erase a sector only when the write first reaches it), so the begin
- * phase never blocks for a multi-MB synchronous erase.
- *
- * - begin: locate the partition + validate capacity + reset internal
- *   alignment/offset/erase state (no erase); returns 0 on success,
- *   1 = partition not found, 2 = firmware larger than partition.
- * - feed : write @p len bytes in 4-byte-aligned order (lazy sector erase);
- *   returns false if begin failed or an erase/write failed.
- * - flush: pad a trailing partial block with 0xFF and write it.
+ * 4-byte aligned accumulation with 0xFF tail padding; lazy per-4K erase so
+ * begin never blocks on a multi-MB synchronous erase.
+ * - begin: locate + validate capacity + reset state (no erase); 0 ok, 1 = not
+ *   found, 2 = too large.
+ * - feed : write @p len bytes aligned (lazy sector erase); false on failure
+ * - flush: pad trailing partial block with 0xFF and write
  */
 int  joyinside_us673_ota_recv_begin(uint32_t mcu_size);
 bool joyinside_us673_ota_recv_feed(const uint8_t *buf, int len);

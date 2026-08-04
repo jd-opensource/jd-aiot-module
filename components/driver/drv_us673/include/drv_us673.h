@@ -1,17 +1,11 @@
 /*
  * drv_us673.h — US673 voice co-processor driver (CIAS protocol over UART2, 1 Mbps).
  *
- * Owns: frame TX/RX, US673 power, the single downstream player channel with
- * ownership arbitration (prompt / cloud TTS / audiobook), the upstream opus
- * queue, and wake reporting.
+ * Owns frame TX/RX, US673 power, the single downstream player channel, the
+ * upstream opus queue, and wake reporting (no cloud/session deps).
  *
  * ARBITRATION CONTRACT: exactly ONE player; prompt preempts; cloud/book feed a
- * 2 MB PSRAM ring US673 pulls via GET; every abort/finish re-checks channel
- * ownership before resetting. See lessons (play-channel ownership, EOF,
- * half-duplex, GET pull-loop) before changing any of it.
- *
- * DECOUPLING: no cloud/session dependencies; session decisions and
- * notifications are owner callbacks (drv_us673_config_t).
+ * 2 MB PSRAM ring US673 pulls via GET; abort/finish re-checks ownership first.
  */
 
 #pragma once

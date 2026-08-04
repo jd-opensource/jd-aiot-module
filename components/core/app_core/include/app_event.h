@@ -145,14 +145,10 @@ esp_err_t app_event_post(app_event_id_t id);
 /**
  * @brief  Post a topic with a payload (always copied; caller keeps ownership)
  *
- * @note   Payloads up to APP_EVENT_PAYLOAD_MAX travel inline; larger ones go to
- *         a transient PSRAM block the bus frees after dispatch.
- *
  * @param[in]  id    Topic (0 < id < APP_EVT_MAX)
  * @param[in]  data  Payload to copy, or NULL when @p len is 0
  * @param[in]  len   Payload length (0 <= len <= APP_EVENT_PAYLOAD_HEAP_MAX)
- *
- * @return  ESP_OK, ESP_ERR_INVALID_ARG, or ESP_ERR_NO_MEM (heap alloc failed / queue full, dropped)
+ * @return  ESP_OK, ESP_ERR_INVALID_ARG, or ESP_ERR_NO_MEM (heap fail / queue full, dropped)
  */
 esp_err_t app_event_post_data(app_event_id_t id, const void *data, size_t len);
 

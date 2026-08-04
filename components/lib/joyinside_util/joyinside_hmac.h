@@ -14,14 +14,12 @@ extern "C" {
 #endif
 
 /**
- * @brief  HMAC-SHA256 sign (output is 32 raw bytes).
- *
+ * @brief  HMAC-SHA256 sign (output is 32 raw bytes)
  * @param[in]  key       HMAC key
  * @param[in]  key_len   Key length
  * @param[in]  data      Message to sign
  * @param[in]  data_len  Message length
  * @param[out] output    32-byte digest buffer
- *
  * @return ESP_OK on success
  */
 esp_err_t hmac_sha256_sign(const unsigned char *key, size_t key_len,

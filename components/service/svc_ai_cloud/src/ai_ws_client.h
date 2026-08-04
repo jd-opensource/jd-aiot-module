@@ -54,14 +54,11 @@ bool ai_ws_client_is_active(void);
 
 /**
  * @brief  Send one binary (opus uplink) message over the AI dialog WebSocket
- *
- * @note   The library serialises all senders internally — do NOT add an app-level
- *         lock. Blocks up to ~6s; never from an esp_timer callback.
- *
+ * @note   Serialised internally — no app-level lock. Blocks up to ~6s; never
+ *         from an esp_timer callback.
  * @param[in]  data  Buffer to send (copied/sent synchronously)
  * @param[in]  len   Byte count (> 0)
- *
- * @return ESP_OK, ESP_ERR_INVALID_ARG, ESP_ERR_INVALID_STATE (not connected), ESP_FAIL
+ * @return ESP_OK, ESP_ERR_INVALID_ARG, ESP_ERR_INVALID_STATE, ESP_FAIL
  */
 esp_err_t ai_ws_client_send_bin(const uint8_t *data, int len);
 

@@ -10,18 +10,13 @@ extern "C" {
 #endif
 
 /**
- * @brief  HMAC-MD5 signature over the sorted "key=value&..." parameter string
- *
- * @note   Keyed by access_key_secret; cloud-compatible V2 signature. bot_id NULL
- *         selects the 4-field getToken variant, non-NULL the WebSocket handshake.
- *
+ * @brief  HMAC-MD5 V2 signature over the sorted "key=value&..." param string
  * @param[in]   access_key_id      Access key id
  * @param[in]   access_key_secret  Access key secret (HMAC key)
  * @param[in]   access_nonce       Random nonce
  * @param[in]   access_timestamp   Millisecond timestamp string
  * @param[in]   bot_id             Bot id, or NULL for the getToken variant
  * @param[out]  hexdigest          33-byte buffer: 32 hex chars + NUL
- *
  * @return 0 on success; negative on argument/allocation/mbedtls failure
  */
 int ai_crypto_signature(char *access_key_id, char *access_key_secret, char *access_nonce,

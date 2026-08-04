@@ -26,15 +26,13 @@ int http_util_download(const char *url, long range_start, http_util_recv_cb_t cb
 
 /**
  * @brief  POST a body and deliver the full response to cb in one call
- *
  * @param[in]  url       Target URL
- * @param[in]  headers   "K: V\r\nK2: V2\r\n" multi-line header string, or NULL
+ * @param[in]  headers   "K: V\r\nK2: V2\r\n" header string, or NULL
  * @param[in]  body      Request body (may be NULL if body_len is 0)
  * @param[in]  body_len  Request body length
  * @param[in]  cb        Response callback (offset=0, content_length=total)
  * @param[in]  param     Opaque pointer passed to cb
- *
- * @return 0 on HTTP 2xx (cb result does not affect this); <0 on error
+ * @return 0 on HTTP 2xx; <0 on error
  */
 int http_util_post(const char *url, const char *headers, const char *body, int body_len,
                    http_util_recv_cb_t cb, void *param);
