@@ -121,8 +121,8 @@ static void on_ble_start(const app_event_t *evt, void *ctx)
    not atomic, so a benign race exists: if NTP syncs at ~14.9s, both paths
    can see it true and post CLOUD_CONNECT twice. This is harmless ONLY
    because the downstream consumers debounce on the single event-pump task
-   (svc_ai_cloud: ai_ws_client_is_active()||s_connecting at svc_ai_cloud.c;
-   svc_iot_cloud: iot_cloud_is_started()||s_connecting at svc_iot_cloud.c;
+   (ai_cloud: ai_ws_client_is_active()||s_connecting at ai_cloud.c;
+   iot_service: iot_cloud_is_started()||s_connecting at iot_service.c;
    all handlers run serialized in app_event_run's one-consumer loop). If any
    of those debounces is ever removed, this guard must become locked. */
 static void release_cloud_connect(app_system_ctx_t *c)
