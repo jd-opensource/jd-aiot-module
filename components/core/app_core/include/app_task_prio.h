@@ -38,8 +38,10 @@ extern "C" {
 #define APP_TASK_PRIO_AT_RX        (2)
 #define APP_TASK_PRIO_AT_TX        (2)
 #define APP_TASK_PRIO_TIMER_SCHED  (3)
+#define APP_TASK_PRIO_CHAT_TIMER   (3)   /* ai_chat_timer worker (same tier as timer scheduler) */
 #define APP_TASK_PRIO_BOOK         (4)
 #define APP_TASK_PRIO_US673_OTA    (4)
+#define APP_TASK_PRIO_OTA          (4)   /* one-shot ESP32 OTA download worker (same tier as the US673 OTA push) */
 #define APP_TASK_PRIO_WS_CLIENT    (5)
 #define APP_TASK_PRIO_BOOK_PING    (5)
 #define APP_TASK_PRIO_IOT_CONNECT  (5)
@@ -57,7 +59,7 @@ extern "C" {
 #define APP_TASK_STACK_AT_USJ      (6 * 1024)   /* USB-JTAG cmd mirror: lighter than AT_RX, matches legacy usj_cmd_rx */
 #define APP_TASK_STACK_AT_TX       (6 * 1024)
 #define APP_TASK_STACK_CIAS_RX     (6 * 1024)
-#define APP_TASK_STACK_CIAS_TX     (4 * 1024)
+#define APP_TASK_STACK_CIAS_TX     (6 * 1024)   /* US673 UART egress; hwm showed only ~320B free at 4KB */
 #define APP_TASK_STACK_CIAS_PROMPT (4 * 1024)
 #define APP_TASK_STACK_BOOK        (12 * 1024)
 #define APP_TASK_STACK_BOOK_PING   (6 * 1024)
@@ -66,7 +68,9 @@ extern "C" {
 #define APP_TASK_STACK_WS_CONNECT  (8 * 1024)   /* transient: ensure_botid TLS POSTs + WS connect */
 #define APP_TASK_STACK_IOT_CONNECT (8 * 1024)   /* transient: ensure_cert TLS POST + xcp_client_new/start */
 #define APP_TASK_STACK_US673_OTA   (6 * 1024)   /* US673 CIAS firmware push (reads us673_ota partition) */
+#define APP_TASK_STACK_OTA         (4 * 1024)   /* one-shot OTA download worker (matches legacy ota thread) */
 #define APP_TASK_STACK_TIMER_SCHED (8 * 1024)   /* device-timer worker: xcp_client_send on a fired alarm */
+#define APP_TASK_STACK_CHAT_TIMER  (4 * 1024)   /* ai_chat_timer worker: silent-window / force-end dispatch */
 #define APP_TASK_STACK_MONITOR     (3 * 1024)   /* resource monitor: uxTaskGetSystemState snapshot is heap-allocated, not on this stack */
 
 #ifdef __cplusplus
