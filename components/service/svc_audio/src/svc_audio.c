@@ -41,7 +41,7 @@ static bool on_multi_dialogue(void *ctx)
 #ifdef CONFIG_DIALOGUE_MULITI
     return true;
 #else
-    return true;
+    return false;
 #endif
 }
 
