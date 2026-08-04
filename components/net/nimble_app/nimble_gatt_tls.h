@@ -8,14 +8,13 @@ extern "C" {
 #endif
 
 /**
- * 初始化GATT TLS服务
- * @return 0表示成功，其他值表示错误
+ * @brief  Init the GATT TLS service.
+ * @return 0 on success, non-zero on error.
  */
 int gatt_tls_srv_init(void);
 
 /**
- * 重置GATT TLS连接句柄
- * 在连接断开时调用此函数来重置内部连接状态
+ * @brief  Reset the GATT TLS connection handle (call on disconnect).
  */
 void ble_gatt_tls_reset_connection(void);
 

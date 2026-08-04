@@ -1,9 +1,5 @@
 /*
- * joyinside_jwt.c — HS256 JWT. See joyinside_jwt.h.
- *
- * Faithful clean-room port of the reference xiot_jwt_calculation
- * (temp_code/main/joyinside_ai_cloud/jwt.c): self-contained base64url encoder
- * (no padding, '-'/'_' alphabet) + HMAC-SHA256 over "b64url(header).b64url(payload)".
+ * joyinside_jwt.c — HS256 JWT: b64url(header).b64url(payload).b64url(signature).
  */
 
 #include "joyinside_jwt.h"
@@ -22,7 +18,7 @@ static const char *TAG = "jwt";
 #define JWT_PAYLOAD_SIZE  128
 #define JWT_SIG_SIZE      32   /* HMAC-SHA256 digest length */
 
-/* Base64Url alphabet ('-'/'_' for '+'/'/'), no '=' padding — 1:1 with reference. */
+/* Base64url alphabet ('-'/'_'), no '=' padding. */
 static const char base64url_table[] =
     "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
@@ -82,8 +78,7 @@ int joyinside_jwt_hs256(const char *did, const char *device_token,
     }
 
     char payload[JWT_PAYLOAD_SIZE] = {0};
-    /* did 来自配网数据, 不可信: JSON 特殊字符会破坏 payload 结构,
-       使签名输入与云端不一致 -> 鉴权失败。拒绝而非转义 (review J2)。 */
+    /* Reject did containing JSON special chars: they would corrupt the payload. */
     if (strchr(did, '"') || strchr(did, '\\')) {
         joyinside_log_err(TAG, "jwt: did contains JSON special chars, reject");
         goto exit;

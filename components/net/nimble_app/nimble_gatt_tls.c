@@ -18,7 +18,6 @@ static const char *TAG = "ble_gatt";
 static uint64_t handshake_fail_time[CONTINUE_HANDSHAKE_FAILE_LIMIT_COUNT];
 static uint64_t last_handshake_time;
 
-// static const ble_uuid16_t _tls_srv_uuid = BLE_UUID16_INIT(0xACAC);
 static const ble_uuid16_t _tls_srv_uuid = BLE_UUID16_INIT(0xFE70);
 static const ble_uuid16_t _tls_chr_write = BLE_UUID16_INIT(0x0001);
 static const ble_uuid16_t _tls_chr_read = BLE_UUID16_INIT(0x0002);
@@ -120,7 +119,6 @@ static int _tls_chr_recv_cb(uint16_t conn_handle, uint16_t attr_handle, struct b
         jd_gatt_tls_recv(conn_handle, om->om_data, om->om_len);
         om = SLIST_NEXT(om, om_next);
     }
-    //ble_gattc_notify_custom(conn_handle, _notify_handle, om);
     return 0;
 }
 
@@ -360,13 +358,13 @@ int nimble_server_gap_event(struct ble_gap_event *event, void *arg)
 {
     switch (event->type) {
     case BLE_GAP_EVENT_LINK_ESTAB:
-        /* 新连接建立或连接尝试失败 */
+        /* Link established or connect attempt failed */
         joyinside_log_info(TAG, "BLE_GAP_EVENT_LINK_ESTAB: %s; status=%d",
                     event->connect.status == 0 ? "Success" : "Failed",
                     event->connect.status);
 
         if (event->connect.status != 0) {
-            /* 连接失败，重新开始广播 */
+            /* Connect failed: restart advertising */
             start_advertise();
         }
         return 0;
@@ -379,17 +377,17 @@ int nimble_server_gap_event(struct ble_gap_event *event, void *arg)
     case BLE_GAP_EVENT_DISCONNECT:
         joyinside_log_info(TAG, "BLE_GAP_EVENT_DISCONNECT; reason=%d", event->disconnect.reason);
         do_disconnect_action();
-        /* 重置GATT TLS连接句柄 */
+        /* Reset GATT TLS connection handle */
         ble_gatt_tls_reset_connection();
         
         if (!GET_FLAGS(ALWAYS_RUN_BIT) && !GET_FLAGS(HAS_CONFIGERED)) {
-            /* 服务器连接断开，重新开始广播 */
+            /* Disconnected: restart advertising */
             start_advertise();
         }
         return 0;
 
     case BLE_GAP_EVENT_CONN_UPDATE:
-        /* 连接参数更新 */
+        /* Connection parameters updated */
         joyinside_log_info(TAG, "BLE_GAP_EVENT_CONN_UPDATE; status=%d", event->conn_update.status);
         return 0;
 

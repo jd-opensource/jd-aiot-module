@@ -128,7 +128,6 @@ static void client_hello_recv(jd_gatt_tls_channel_t *channel, const uint8_t *ran
         base_key = g_tls_base_key;
         custom_hkdf_sha256(salt, salt_len, base_key, KEY_LEN, (const unsigned char *)INFO_PROV_KEY, strlen(INFO_PROV_KEY), channel->cipher.key, KEY_LEN);
     } else {
-        // base_key = bt_mesh_get_dev_key();
         base_key = g_tls_base_key;
         custom_hkdf_sha256(salt, salt_len, base_key, KEY_LEN, (const unsigned char *)INFO_LOGIN_KEY, strlen(INFO_LOGIN_KEY), channel->cipher.key, KEY_LEN);
     }
@@ -144,7 +143,7 @@ static void client_hello_recv(jd_gatt_tls_channel_t *channel, const uint8_t *ran
     joyinside_log_info(TAG, "local_base_iv: %s", bt_hex(channel->cipher.local_base_iv, IV_LEN));
     joyinside_log_info(TAG, "peer_base_iv: %s", bt_hex(channel->cipher.peer_base_iv, IV_LEN));
 #endif
-    //send server hello
+    // Send server hello
     buf[TRANS_HEAD_LEN] = UPPER_TRANS_MSG_SECRET_SERVER_HELLO;                                                                //type
     memcpy(buf + TRANS_HEAD_LEN + UPPER_MSG_TYPE_LEN, channel->server_random, RANDOM_LEN);                                    //local random
     int rc = upper_tls_encrypt(&channel->cipher, random, RANDOM_LEN, buf + TRANS_HEAD_LEN + UPPER_MSG_TYPE_LEN + RANDOM_LEN); //seq+ciphertext+mic
@@ -183,7 +182,7 @@ static void client_finish_recv(jd_gatt_tls_channel_t *channel, const uint8_t *da
         joyinside_log_err(TAG, "client finish decrypt failed, rc = %d", rc);
     }
 
-    //send server hello
+    // Send server finish
     buf[TRANS_HEAD_LEN] = UPPER_TRANS_MSG_SECRET_SERVER_FINISH; //type
     buf[TRANS_HEAD_LEN + 1] = code;
 
@@ -377,7 +376,6 @@ static void jd_gatt_client_tls_handshake_data_recv(jd_gatt_tls_channel_t *channe
 
 static void ecdh_generate_session_cipher(jd_gatt_tls_channel_t *channel)
 {
-    //uint8_t *base_key;
     uint32_t salt_len = 2 * RANDOM_LEN;
     uint8_t salt[2 * RANDOM_LEN + MAX_USER_OOB_LEN];
 
@@ -387,7 +385,6 @@ static void ecdh_generate_session_cipher(jd_gatt_tls_channel_t *channel)
         memcpy(salt + 2 * RANDOM_LEN, g_user_oob, g_user_oob_len);
         salt_len += g_user_oob_len;
         joyinside_log_info(TAG, "salt(%d)", g_user_oob_len);
-        // joyinside_log_info(TAG, "salt(%d): %s", g_user_oob_len, bt_hex(g_user_oob, g_user_oob_len));
         for (int i = 0; i < g_user_oob_len; i++) {
             printf("%02x,", g_user_oob[i]);
         }
@@ -407,10 +404,6 @@ static void ecdh_generate_session_cipher(jd_gatt_tls_channel_t *channel)
         joyinside_log_err(TAG, "INFO_CLIENT_IV");
     }
     channel->cipher.send_seq = 0;
-
-    // joyinside_log_info(TAG, "session key: %s", bt_hex(channel->cipher.key, KEY_LEN));
-    // joyinside_log_info(TAG, "local_base_iv: %s", bt_hex(channel->cipher.local_base_iv, IV_LEN));
-    // joyinside_log_info(TAG, "peer_base_iv: %s", bt_hex(channel->cipher.peer_base_iv, IV_LEN));
 }
 
 static void ecdh_server_hello_send(jd_gatt_tls_channel_t *channel)
@@ -418,8 +411,6 @@ static void ecdh_server_hello_send(jd_gatt_tls_channel_t *channel)
     joyinside_log_info(TAG, "");
     int rc;
     uint8_t buf[UPPER_MSG_TYPE_LEN + PUBKEY_LEN + RANDOM_LEN + LOWER_ADDITION_LEN];
-
-    //const uint8_t *local_pubkey = public_key;
 
     buf[TRANS_HEAD_LEN] = UPPER_TRANS_MSG_ECDH_SERVER_HELLO;                                            //type
     memcpy(buf + TRANS_HEAD_LEN + UPPER_MSG_TYPE_LEN, local_public_key, PUBKEY_LEN);                        //local pubkey
@@ -464,15 +455,15 @@ int mbedtls_compute_shared_secret(const uint8_t public_key[64],
                                   uint8_t secret[32]) {
     int ret = 0;
     mbedtls_ecp_group grp;
-    mbedtls_mpi z; // 共享密钥（大整数形式）
-    mbedtls_mpi d; // 己方私钥
-    mbedtls_ecp_point Q; // 对方公钥点
+    mbedtls_mpi z; // shared secret (bigint)
+    mbedtls_mpi d; // own private key
+    mbedtls_ecp_point Q; // peer public key point
     mbedtls_entropy_context entropy;
     mbedtls_ctr_drbg_context ctr_drbg;
 
-    unsigned char pub_key_full[65]; // 完整的65字节公钥格式
+    unsigned char pub_key_full[65]; // 65-byte uncompressed public key
 
-    // 1. 初始化所有结构
+    // Init contexts
     mbedtls_ecp_group_init(&grp);
     mbedtls_mpi_init(&z);
     mbedtls_mpi_init(&d);
@@ -481,49 +472,47 @@ int mbedtls_compute_shared_secret(const uint8_t public_key[64],
     mbedtls_entropy_init(&entropy);
     mbedtls_ctr_drbg_init(&ctr_drbg);
 
-    // 2. 初始化随机数生成器
+    // Seed RNG
     char *pers = "create share key";
     ret = mbedtls_ctr_drbg_seed(&ctr_drbg, mbedtls_entropy_func, &entropy,
                                 (const unsigned char *)pers, strlen(pers));
 
-    // 2. 设置椭圆曲线为 secp256r1
+    // Load secp256r1 curve
     ret = mbedtls_ecp_group_load(&grp, MBEDTLS_ECP_DP_SECP256R1);
     if (ret != 0){
         joyinside_log_err(TAG, "mbedtls_ecp_group_load err: %d.", ret);
         goto cleanup;
     }
 
-    // 3. 导入己方私钥（从你的 32 字节缓冲区）
-    // 注意：这仅适用于从已有密钥导入，生产环境应使用随机生成的密钥[citation:10]
+    // Import own private key (32 bytes)
     ret = mbedtls_mpi_read_binary(&d, private_key, 32);
     if (ret != 0) {
         joyinside_log_err(TAG, "mbedtls_mpi_read_binary err: %d.", ret);
         goto cleanup;
     } 
 
-    // 4. 导入对方公钥（需要转换为 Mbed TLS 期望的 65 字节格式：0x04 || X || Y）
-    pub_key_full[0] = 0x04; // 未压缩点标识符
-    memcpy(pub_key_full + 1, public_key, 64); // 拼接 X 和 Y 坐标
+    // Import peer public key as 0x04 || X || Y
+    pub_key_full[0] = 0x04; // uncompressed point marker
+    memcpy(pub_key_full + 1, public_key, 64); // append X and Y coords
     ret = mbedtls_ecp_point_read_binary(&grp, &Q, pub_key_full, sizeof(pub_key_full));
     if (ret != 0) {
         joyinside_log_err(TAG, "mbedtls_ecp_point_read_binary err: %d.", ret);
         goto cleanup;
     } 
-    // 5. 【核心】计算共享密钥 z = d * Q
+    // Compute shared secret z = d * Q
     ret = mbedtls_ecdh_compute_shared(&grp, &z, &Q, &d, mbedtls_ctr_drbg_random, &ctr_drbg );
     if (ret != 0) {
         joyinside_log_err(TAG, "mbedtls_ecdh_compute_shared err: %d.", ret);
         goto cleanup;
     } 
-    // 6. 将共享密钥（大整数）写回你的 32 字节缓冲区
-    // 注意：mbedtls_mpi_write_binary 会写入大端序字节，且不会补零
+    // Export shared secret as 32 big-endian bytes
     ret = mbedtls_mpi_write_binary(&z, secret, 32);
     if (ret != 0){
         joyinside_log_err(TAG, "mbedtls_mpi_write_binary err: %d.", ret);
         goto cleanup;
     } 
 cleanup:
-    // 7. 清理所有资源
+    // Free contexts
     mbedtls_ecp_point_free(&Q);
     mbedtls_mpi_free(&d);
     mbedtls_mpi_free(&z);
@@ -564,10 +553,6 @@ static void ecdh_client_hello_recv(jd_gatt_tls_channel_t *channel, const uint8_t
 
     jd_platform_gen_random(channel->server_random, RANDOM_LEN);
     memcpy(channel->client_random, random, RANDOM_LEN);
-
-    // joyinside_log_info(TAG, "client random: %s", bt_hex(random, RANDOM_LEN));
-    // joyinside_log_info(TAG, "server random: %s", bt_hex(channel->server_random, RANDOM_LEN));
-    // joyinside_log_info(TAG, "dh key: %s", bt_hex(channel->shared_key, SHARED_KEY_LEN));
 
     if (g_user_oob_type == GATT_TLS_OOB_TYPE_NO_OOB ||
         g_user_oob_type == GATT_TLS_OOB_TYPE_STATIC_OOB) {
@@ -611,7 +596,7 @@ static void ecdh_server_finish_send(jd_gatt_tls_channel_t *channel, uint8_t code
     uint8_t buf[1 + RANDOM_LEN + GATT_TLS_ADDITION_LEN];
     int rc;
 
-    //send server hello
+    // Send server finish
     buf[TRANS_HEAD_LEN] = UPPER_TRANS_MSG_ECDH_SERVER_FINISH; //type
 
     if (code == HANDSHAKE_STATUS_SUCCESS) {
@@ -759,9 +744,7 @@ void upper_trans_recv(int conn_id, const uint8_t *data, size_t len)
         }
     } else if (upper_msg_type == UPPER_TRANS_MSG_UNENCRYPTED_MSG) {
         uint8_t cmd = data[1];
-        /* condition for enter unencrypted msg state
-        1. in handshake init state
-        2. recv unecrypted app msg  */
+        /* Unencrypted path: allowed from INIT for unencrypted-capable messages. */
         if ((channel->state == HANDSHAKE_STATE_INIT && is_unencrypted_app_msg(cmd)) ||
             channel->state == HANDSHAKE_STATE_SKIPPED) {
             if (channel->ctx.handshake_status_cb) {
@@ -816,12 +799,12 @@ int jd_gatt_tls_init(void)
 #elif defined USE_MBEDTLS_LIB
     int ret = 0;
     mbedtls_ecp_group grp;
-    mbedtls_mpi d;           // 私钥
-    mbedtls_ecp_point Q;     // 公钥点
+    mbedtls_mpi d;           // private key
+    mbedtls_ecp_point Q;     // public key point
     mbedtls_entropy_context entropy;
     mbedtls_ctr_drbg_context ctr_drbg;
     const char *pers = "ecc_keygen_example";
-    size_t olen; // 用于接收输出长度
+    size_t olen; // output length
 
     joyinside_log_info(TAG, "jd_gatt_tls_init: allocating mbedtls contexts");
     mbedtls_ecp_group_init(&grp);
@@ -830,7 +813,7 @@ int jd_gatt_tls_init(void)
     mbedtls_entropy_init(&entropy);
     mbedtls_ctr_drbg_init(&ctr_drbg);
 
-    // 2. 初始化随机数生成器
+    // Seed RNG
     ret = mbedtls_ctr_drbg_seed(&ctr_drbg, mbedtls_entropy_func, &entropy,
                                 (const unsigned char *)pers, strlen(pers));
     if (ret != 0) {
@@ -838,14 +821,14 @@ int jd_gatt_tls_init(void)
         goto cleanup;
     }
 
-    // 3. 加载 secp256r1 曲线参数到密钥对结构中
+    // Load secp256r1 curve
     ret = mbedtls_ecp_group_load(&grp, MBEDTLS_ECP_DP_SECP256R1);
     if (ret != 0) {
         joyinside_log_err(TAG, "mbedtls_ecp_group_load err: %d", ret);
         goto cleanup;
     }
 
-    // 4. 生成密钥对（私钥 d 和公钥点 Q）
+    // Generate keypair (d, Q)
     ret = mbedtls_ecp_gen_keypair(&grp, &d, &Q,
                                   mbedtls_ctr_drbg_random, &ctr_drbg);
     if (ret != 0) {
@@ -853,32 +836,31 @@ int jd_gatt_tls_init(void)
         goto cleanup;
     }
 
-    // 5. 导出私钥 (32字节大端序)
-    // 注意：确保 private_key 缓冲区至少有 mbedtls_mpi_size(&keypair.d) 字节
+    // Export private key (32-byte big-endian)
     ret = mbedtls_mpi_write_binary(&d, local_private_key, sizeof(local_private_key));
     if (ret != 0) {
         joyinside_log_err(TAG, "mbedtls_mpi_write_binary err: %d", ret);
         goto cleanup;
     }
 
-    // 7. 导出公钥：将点Q写入二进制格式，然后去掉开头的0x04标识符
-    unsigned char pub_buf[65]; // 65 = 1(标识符) + 32(X) + 32(Y)
+    // Export public key, strip the leading 0x04 marker
+    unsigned char pub_buf[65]; // 65 = marker + 32(X) + 32(Y)
     ret = mbedtls_ecp_point_write_binary(&grp, &Q,
                                          MBEDTLS_ECP_PF_UNCOMPRESSED,
                                          &olen, pub_buf, sizeof(pub_buf));
     if (ret != 0 || olen != 65 || pub_buf[0] != 0x04) {
-        // 检查输出长度和格式是否正确
+        // Validate output length and format
         ret = -1;
         joyinside_log_err(TAG, "mbedtls_ecp_point_write_binary err: %d", ret);
         goto cleanup;
     }
-    // 拷贝X和Y坐标到输出缓冲区，跳过第一个字节(0x04)
+    // Copy X/Y, skipping the marker byte
     memcpy(local_public_key, pub_buf + 1, 64); // 64 = 32(X) + 32(Y)
 
     printf("ECC secp256r1 keypair generated and formatted successfully.\n");
 
 cleanup:
-    // 8. 清理资源
+    // Free contexts
     mbedtls_ecp_group_free(&grp);
     mbedtls_mpi_free(&d);
     mbedtls_ecp_point_free(&Q);
@@ -891,8 +873,7 @@ cleanup:
 int jd_gatt_tls_deinit(void)
 {
     joyinside_log_info(TAG, "jd_gatt_tls_deinit: releasing mbedtls contexts and global keys");
-    // 这里可以添加具体的mbedtls上下文释放逻辑
-    // 由于原代码中mbedtls上下文是局部变量，主要泄漏可能来自全局密钥缓冲区
+    // Clear the global key buffers
     memset(local_private_key, 0, sizeof(local_private_key));
     memset(local_public_key, 0, sizeof(local_public_key));
     joyinside_log_info(TAG, "jd_gatt_tls_deinit: global keys cleared");

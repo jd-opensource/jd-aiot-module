@@ -38,7 +38,7 @@ typedef enum {
     JOYINSIDE_WIFI_STATE_DISCONNECTED,
     JOYINSIDE_WIFI_STATE_FAILED,
     JOYINSIDE_WIFI_STATE_CONNECTED,
-    JOYINSIDE_WIFI_STATE_GOT_IP             //WIFI success
+    JOYINSIDE_WIFI_STATE_GOT_IP             // WiFi connected with IP
 } wifi_state_t;
 
 struct wifi_manager  {
@@ -61,7 +61,7 @@ typedef struct wifi_manager wifi_manager_t;
 
 wifi_manager_t *_global_wifi_manager = NULL;
 
-/* 内部函数声明 */
+/* Internal function declarations */
 static void wifi_event_handler(void *arg, esp_event_base_t event_base, int32_t event_id, void *event_data);
 
 #define SUCCESS_RETRY_CHECK_TIME 60
@@ -72,16 +72,15 @@ static void wifi_manager_timer_reset()
         joyinside_timer_reset(_global_wifi_manager->timer, SUCCESS_RETRY_CHECK_TIME * 1000);
         return;
     } else if (_global_wifi_manager->status == JOYINSIDE_WIFI_STATE_CONNECTING ) {
-        //TDB: check the connect time and staus, if too long need to stop it.
+        // TDB: abort the connection attempt if it runs too long
         return;
     }
     if (!_global_wifi_manager->reconnect_flag) {
-        //don't need to reconnect, so don't to reset the timer
+        // No reconnect requested; keep the timer stopped
         joyinside_timer_stop(_global_wifi_manager->timer);
         return;
     }
-    //Disconnect, check to reconnect
-    //wifi_manager_connect();
+    // Disconnected: schedule a reconnect retry
     #define RETRY_INTERVAL 5
     #define RETRY_MAX 60
     int retry_time = ( _global_wifi_manager->retry_count == 0 ) ? 1: _global_wifi_manager->retry_count;
@@ -91,11 +90,11 @@ static void wifi_manager_timer_reset()
     return;
 }
 
-/* ==================== 核心接口实现 ==================== */
+/* ==================== Core API ==================== */
 static void wifi_manager_timer_cb(joyinside_timer_t *, void *)
 {
     if (_global_wifi_manager->status >= JOYINSIDE_WIFI_STATE_CONNECTED ) {
-        // Check has the ip
+        // Verify the IP is still assigned
         esp_netif_ip_info_t ip_info;
         esp_netif_get_ip_info(esp_netif_get_handle_from_ifkey("WIFI_STA_DEF"), &ip_info);
         if (ip_info.ip.addr == 0) {
@@ -103,7 +102,7 @@ static void wifi_manager_timer_cb(joyinside_timer_t *, void *)
             esp_wifi_disconnect();
         }        
     } else if (_global_wifi_manager->status == JOYINSIDE_WIFI_STATE_CONNECTING ) {
-        // do nothings
+        // Connecting: wait
     } else {
         wifi_manager_connect(NULL, NULL);
     }
@@ -115,10 +114,7 @@ void ntp_init();
 esp_err_t wifi_manager_init(void)
 {  
     if (_global_wifi_manager) {
-        /* Idempotent: a second caller (e.g. factory-test takeover after svc_wifi
-           already brought Wi-Fi up at boot) just wants the manager running, so
-           report success rather than FAIL — the stack is already up and the
-           caller can proceed to (re)claim the event callback / connect. */
+        /* Already initialized: reuse the running manager. */
         joyinside_log_warn(TAG, "wifi manager already initialized, reuse");
         return ESP_OK;
     }
@@ -139,36 +135,33 @@ esp_err_t wifi_manager_init(void)
         _global_wifi_manager = NULL;
         return ESP_FAIL;
     }
-    _global_wifi_manager->reconnect_flag = 1; //default reconnect
+    _global_wifi_manager->reconnect_flag = 1; // auto-reconnect by default
 
-    // 初始化 TCP/IP 栈
+    // Init TCP/IP stack
     esp_netif_init();
     ESP_ERROR_CHECK(esp_event_loop_create_default());
     
-    // 创建默认 WiFi STA 网络接口
+    // Create default WiFi STA netif
     esp_netif_create_default_wifi_sta();
     
-    // 初始化 WiFi
+    // Init WiFi driver
     wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
     ESP_ERROR_CHECK(esp_wifi_init(&cfg));
     
-    // 注册事件处理器
+    // Register event handlers
     ESP_ERROR_CHECK(esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, &wifi_event_handler, NULL));
     ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, &wifi_event_handler, NULL));
  
-    // 设置 WiFi 模式
+    // Set STA mode
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
  
     ESP_ERROR_CHECK(esp_wifi_start());
 
-    // 关闭 WiFi 省电(默认 WIFI_PS_MIN_MODEM: modem 周期休眠, AP 按 beacon 间隔攒包批量投递 →
-    // 吞吐被腰斩且投递有间隙, 表现为"HTTPS 下载仅几十KB/s + esp_tls read errno=11 读超时", 而同网 PC 秒下)。
-    // 有声书流式拉取要求持续高吞吐, 故设 WIFI_PS_NONE(modem 常开)换满速。代价: 常开耗电略增,
-    // 本设备使用期一直连云/播放, 可接受; 深睡/关机由 US673 电源控制, 不受此影响。
+    // Disable WiFi power save: modem-sleep halves HTTPS download throughput.
     ESP_ERROR_CHECK(esp_wifi_set_ps(WIFI_PS_NONE));
 
     uint8_t mac[6];
-    esp_err_t err = esp_wifi_get_mac(WIFI_IF_STA, mac); // 或者使用 WIFI_IF_AP 获取AP接口的MAC地址
+    esp_err_t err = esp_wifi_get_mac(WIFI_IF_STA, mac); // STA MAC (use WIFI_IF_AP for AP MAC)
     if (err == ESP_OK) {
         snprintf(_global_wifi_manager->mac,
                 sizeof(_global_wifi_manager->mac),
@@ -230,8 +223,7 @@ esp_err_t wifi_manager_connect(const char *ssid, const char *psk)
     wifi_config_t wifi_config = {0};
     strncpy((char*)wifi_config.sta.ssid, _global_wifi_manager->ssid, sizeof(wifi_config.sta.ssid)-1);
     strncpy((char*)wifi_config.sta.password, _global_wifi_manager->psk, sizeof(wifi_config.sta.password)-1);
-    /* wifi_config 已 memset 0, 但 strncpy 达到 sizeof-1 时不会 NUL 终止。
-       两行都显式 NUL 终止 (review W6)。 */
+    /* wifi_config is zeroed, but strncpy may omit the NUL at sizeof-1; terminate explicitly. */
     wifi_config.sta.ssid[sizeof(wifi_config.sta.ssid)-1] = '\0';
     wifi_config.sta.password[sizeof(wifi_config.sta.password)-1] = '\0';
     wifi_config.sta.threshold.authmode = WIFI_AUTH_WPA_WPA2_PSK;
@@ -293,14 +285,13 @@ char *wifi_manager_get_gw(void)
 }
 
 
-/* ==================== 内部函数实现 ==================== */
+/* ==================== Internal implementation ==================== */
 
 static void wifi_event_handler(void *arg, esp_event_base_t event_base, int32_t event_id, void *event_data)
 {
     if ( event_base == WIFI_EVENT ) {
         switch (event_id) {
             case WIFI_EVENT_STA_START:
-                //joyinside_log_debug("WIFI_EVENT_STA_START");
                 break;
                 
             case WIFI_EVENT_STA_CONNECTED:
@@ -316,7 +307,6 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base, int32_t e
                 joyinside_log_info(TAG, "WIFI disconnect.");
                 _global_wifi_manager->status = JOYINSIDE_WIFI_STATE_DISCONNECTED;
                 wifi_mgr_emit(WIFI_MGR_EVT_DISCONNECTED);
-                //wifi_manager_connect(NULL, NULL); //
                 wifi_event_sta_disconnected_t* dis_event = (wifi_event_sta_disconnected_t*) event_data;
                 joyinside_log_err(TAG, "Wifi connect failed, reason: %d", dis_event->reason);
                 wifi_manager_timer_reset();
@@ -352,7 +342,6 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base, int32_t e
             }break;
         }
     }
-    //wifi_manager_timer_reset();
 
     return;
 }
@@ -368,10 +357,8 @@ int wifi_manager_is_connected()
 
 int wifi_scan_target(const char *target_ssid)
 {
-    //esp_wifi_start();
     joyinside_log_info(TAG, "Start WiFi scan, ssid: %s", target_ssid);
     wifi_scan_config_t scan_config = {
-        // .ssid = (uint8_t *)target_ssid,
         .channel = 0,
         .show_hidden = true,
         .scan_type = WIFI_SCAN_TYPE_ACTIVE,

@@ -20,8 +20,7 @@ void joyinside_kv_init(void)
 {
     esp_err_t err = nvs_flash_init();
     if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
-        // NVS partition was truncated and needs to be erased
-        // Retry nvs_flash_init
+        // Truncated NVS: erase and retry init
         joyinside_log_warn(TAG, "nvs no_free_pages or new_version_found, reset!");
         ESP_ERROR_CHECK(nvs_flash_erase());
         err = nvs_flash_init();
@@ -37,7 +36,6 @@ esp_err_t joyinside_kv_set(const char *key, const void *val, int len)
 
 esp_err_t joyinside_kv_get(const char *key, void *buf, int *len)
 {
-    //joyinside_log_verbose("key:%s, len=%d", key, *len);
     return joyinside_kv_custom_get(NAMESPACE, key, buf, len);
 }
 
@@ -51,9 +49,6 @@ esp_err_t joyinside_kv_del(const char *key)
 
 esp_err_t joyinside_kv_custom_set(const char *namespace_name, const char *key, const void *val, int len)
 {
-    //joyinside_log_verbose("key:%s, val:", key);
-    //joyinside_log_printf_hex(joyinside_LOG_LEVEL_VERBOSE, val, len);
-
     nvs_handle_t handle;
     esp_err_t err;
     ESP_ERROR_CHECK(nvs_open(namespace_name, NVS_READWRITE, &handle));
@@ -69,8 +64,6 @@ esp_err_t joyinside_kv_custom_set(const char *namespace_name, const char *key, c
 }
 esp_err_t joyinside_kv_custom_get(const char *namespace_name, const char *key, void *buf, int *len)
 {
-    //joyinside_log_verbose("key:%s, len=%d", key, *len);
-
     nvs_handle_t handle;
     esp_err_t err;
     size_t required_size = 0;
@@ -84,27 +77,25 @@ esp_err_t joyinside_kv_custom_get(const char *namespace_name, const char *key, v
         joyinside_log_warn(TAG, "key:%s not found", key);
     } else if ((required_size == 0) || (required_size > (size_t)*len)) {
         err = ESP_ERR_NVS_NOT_ENOUGH_SPACE;
-        *len = (int)required_size;   /* 回写所需大小,标准 NVS 用法 (review K1) */
+        *len = (int)required_size;   /* report required size, standard NVS usage */
         joyinside_log_warn(TAG, "key:%s required_size=%d, len=%d", key, required_size, *len);
     } else {
         err = nvs_get_blob(handle, key, buf, &required_size);
         *len = required_size;
         joyinside_log_info(TAG, "get len=%d, val:", required_size);
-        //joyinside_log_printf_hex(joyinside_LOG_LEVEL_VERBOSE, buf, required_size);
     }
     nvs_close(handle);
     return err;
 }
 esp_err_t joyinside_kv_custom_del(const char *namespace_name, const char *key)
 {
-    //joyinside_log_verbose("key:%s", key);
     nvs_handle_t handle;
     esp_err_t err;
     ESP_ERROR_CHECK(nvs_open(namespace_name, NVS_READWRITE, &handle));
     err = nvs_erase_key(handle, key);
     nvs_close(handle);
     if (err != ESP_OK && err != ESP_ERR_NVS_NOT_FOUND) {
-        /* NOT_FOUND 是正常语义; 其他错误(NVS 损坏等)不能吞掉 (review K3) */
+        /* NOT_FOUND is normal; other errors must surface. */
         joyinside_log_warn(TAG, "key:%s del fail. err = %d", key, err);
     }
     return err;

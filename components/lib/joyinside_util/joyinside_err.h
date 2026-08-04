@@ -1,9 +1,6 @@
 /*
  * joyinside_err.h — JoyInside-specific esp_err_t values.
- *
- * Use esp_err_t as the single status type. Prefer ESP_ERR_* when ESP-IDF
- * already expresses the condition; reserve JOYINSIDE_ERR_* for JoyInside
- * domain errors that do not have a standard ESP-IDF equivalent.
+ * Use ESP_ERR_* where IDF covers the condition; JOYINSIDE_ERR_* otherwise.
  */
 
 #pragma once

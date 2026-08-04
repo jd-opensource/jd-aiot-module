@@ -13,7 +13,6 @@ static const char *TAG = "mutex";
 struct joyinside_mutex {
     SemaphoreHandle_t handle;
 };
-//typedef struct joyinside_mutex joyinside_mutex_t;
 
 joyinside_mutex_t *joyinside_mutex_create()
 {

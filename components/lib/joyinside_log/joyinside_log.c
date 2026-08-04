@@ -9,28 +9,8 @@
 #include "joyinside_log.h"
 #include "joyinside_time.h"
 
-/* joyinside_log bridges to ESP-IDF's v1 log pipeline (CONFIG_LOG_VERSION=1).
- *
- * Why this shape:
- *  - D8 (stack blowout): the previous joyinside_log_printf() formatted into a
- *    512B stack buffer (plus a 32B time buffer) on the *caller's* stack, and
- *    deep call chains with multiple log sites could approach the limit on
- *    low-stack tasks (e.g. the 2KB event-pump).
- *
- *    The current implementation still uses a small stack buffer inside
- *    joyinside_log_printf_tag() itself (32B time + 256B line), but this
- *    is on the SINGLE callee side — NOT propagated per-call-site. The old
- *    design had every call site (macro expansion) doing vsnprintf into a
- *    512B buffer, which consumed stack proportional to call depth. Now
- *    only one buffer exists in the call chain, so the worst-case stack
- *    consumption is bounded.
- *
- *  - D2 (dual log systems): output now goes through the single ESP-IDF pipe,
- *    so timestamps / colors / level filtering are unified with the new-layer
- *    code that already used ESP_LOGx.
- *
- *  - Level mapping: joyinside's V/D/I/W/E (0..4) differ from ESP-IDF's
- *    VERBOSE/DEBUG/INFO/WARN/ERROR, so map explicitly before forwarding. */
+/* Bridges joyinside_log to ESP-IDF's v1 log pipe. Maps V/D/I/W/E levels to
+   ESP-IDF levels and renders each line in one small callee-side buffer. */
 
 static esp_log_level_t level_to_esp(int level)
 {
@@ -58,8 +38,7 @@ static char level_letter(int level)
 
 void joyinside_log_set_level(int level)
 {
-    /* Wildcard tag sets the global floor. Per-tag overrides (set_level_tag)
-     * survive on top of this. */
+    /* "*" sets the global floor; per-tag overrides survive on top. */
     esp_log_level_set("*", level_to_esp(level));
 }
 
@@ -73,14 +52,8 @@ void joyinside_log_set_level_tag(const char *tag, int level)
 
 void joyinside_log_silence_idf_noise(void)
 {
-    /* ESP-IDF built-in components whose DEBUG/VERBOSE output floods the console
-     * when the global floor is VERBOSE. Mute each to WARN so genuine failures
-     * (read errors, handshake errors, deauth) still surface. Add/remove tags
-     * here as needed — this is the single place that owns IDF noise control.
-     *
-     * Note: "wifi" is intentionally NOT in this list — it is shared with the
-     * project's own wifi_manager (TAG="wifi"), whose INFO logs (associate /
-     * got-IP / DHCP) are wanted. Raising it would silence those too. */
+    /* Mute noisy IDF components to WARN so real failures surface. "wifi" is
+     * kept on purpose: wifi_manager (TAG="wifi") logs wanted INFO lines. */
     static const char * const noisy_tags[] = {
         "nvs",
         "esp_netif_lwip",
@@ -125,19 +98,10 @@ void joyinside_log_silence_idf_noise(void)
 
 void joyinside_log_printf_tag(int level, const char *tag, const char *fmt, ...)
 {
-    /* Render user fmt+args into a small buffer (256B) on the stack here —
-     * this is the only buffer in the call chain, not per-call-site.
-     * Then prepend "[level_letter] [date_ms] tag: " and forward the
-     * assembled line through esp_log_write(). The level + tag are
-     * passed as a complete string so the Python monitor can parse them.
-     *
-     * The buffer (256B) is the same size ESP-IDF's own v2 esp_log_format()
-     * uses for its prefix; total stack cost: 256B + 32B time + ~48B
-     * for ESP-IDF's internal log format buffer = ~336B, well below the
-     * old 512B + per-call-site overhead. */
+    /* Format into one small stack buffer (the only buffer in the call chain),
+       then forward the assembled line to esp_log_write. */
 
-    /* Pre-check: if the tag's runtime level is below our own level,
-     * bail early — no need to render the message. */
+    /* Skip if the tag's runtime level filters this message out. */
     if (tag && esp_log_level_get(tag) < level_to_esp(level)) {
         return;
     }
@@ -151,8 +115,7 @@ void joyinside_log_printf_tag(int level, const char *tag, const char *fmt, ...)
     int n = vsnprintf(line_buf, sizeof(line_buf), fmt, ap);
     va_end(ap);
 
-    /* vsnprintf returns "would-have-written" length; clamp to actual
-     * buffer size on truncation (prevents out-of-bounds access). */
+    /* Clamp vsnprintf's would-have-written length to the buffer size. */
     if (n < 0) {
         n = 0;
     }
@@ -160,9 +123,7 @@ void joyinside_log_printf_tag(int level, const char *tag, const char *fmt, ...)
         n = (int)sizeof(line_buf) - 1;
     }
 
-    /* Strip trailing newline — we append our own "\n" via the output
-     * format below. Callers may pass "\n" in fmt (macro appends it),
-     * or may not (legacy code). Handled neutrally. */
+    /* Strip trailing newline; the output format appends its own. */
     while (n > 0 && (line_buf[n - 1] == '\n' || line_buf[n - 1] == '\r')) {
         line_buf[--n] = '\0';
     }
@@ -182,11 +143,8 @@ void joyinside_log_printf_hex(int level, const void *buf, int len)
         return;
     }
 
-    /* Build one line at a time on a small stack buffer. A hex line is bounded:
-     * 8 offset + 48 hex + 2 fences + 16 ascii = ~74B. Prepend the same
-     * "L [time] tag: " prefix as joyinside_log_printf_tag() so hex lines carry
-     * a timestamp and stay visually consistent with normal log lines. With the
-     * ~26B prefix the line fits in 128B, but bump to 160B for headroom. */
+    /* Render one hex row per line on a small stack buffer, prefixed like
+       normal log lines. */
     static const char *TAG = "hex";
     esp_log_level_t esp_lvl = level_to_esp(level);
     if (esp_log_level_get(TAG) < esp_lvl) {

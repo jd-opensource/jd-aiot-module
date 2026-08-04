@@ -17,10 +17,9 @@ void joyinside_date_sec_str(char buf[32]);
 int joyinside_random_string(char *str, int length);
 
 /**
- * @brief 生成UUID字符串
- * 
- * @param uuid 用于存储生成的UUID的字符数组，长度应至少为37字节(36个字符+结束符)
- * @return int 成功返回0，失败返回非0值
+ * @brief  Generate a v4 UUID string.
+ * @param[out] uuid  37-byte buffer (36 chars + NUL)
+ * @return 0 on success, non-zero on failure.
  */
 #define UUID_STRING_LEN 36
 int uuid_generate(char uuid[UUID_STRING_LEN+1]);

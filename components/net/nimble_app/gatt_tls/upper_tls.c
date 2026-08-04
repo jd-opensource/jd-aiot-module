@@ -63,38 +63,31 @@ int mbedtls_ccm_encrypt(const uint8_t key[16], uint8_t nonce[13], const uint8_t 
 }
 
 /**
- * \brief           This function encrypts lingdong protocol app data.
- *
- * \param conn_id   gatt connection id.
- * \param in        The buffer holding the input data.
- * \param len       The length of the input data in Bytes.
- * \param out       The buffer holding the output data.
- *                  The caller should malloc a continuous memory to hold additional head and tail, as below
- *                  lower head + crypto seq + out + mic + crc, and \p out point to the beginning of "crypto seq"
- *
- * \return          \c 0 on success.
- * \return          error code on failure.
+ * @brief  Encrypt a protocol app-data frame (AES-CCM).
+ * @param[in]  in   Plaintext
+ * @param[in]  len  Plaintext length
+ * @param[out] out  Output at the crypto-seq position; caller adds lower head/tail
+ * @return 0 on success, error code otherwise.
  */
 int upper_tls_encrypt(gatt_tls_cipher_t *cipher, const uint8_t *in, size_t len, uint8_t *out)
 {
     int rc = 0;
 
-    //cal encrypt iv
+    // Build the encrypt IV: send_seq XOR local_base_iv
     uint8_t iv[IV_LEN] = { 0 };
     put_be32(iv, cipher->send_seq);
     for (int i = 0; i < IV_LEN; i++) {
         iv[i] ^= cipher->local_base_iv[i];
     }
 
-    //generate add data
+    // Build the AAD from send_seq
     uint8_t add[ADD_LEN];
     put_be32(add, cipher->send_seq);
 
-    //encrypt
-    //rc = bt_ccm_encrypt(cipher->key, iv, in, len, add, ADD_LEN, out + CRYPTO_SEQ_LEN, MIC_LEN);
+    // Encrypt
     rc = mbedtls_ccm_encrypt(cipher->key, iv, in, len, add, ADD_LEN, out + CRYPTO_SEQ_LEN, MIC_LEN);
     if (rc == 0) {
-        //fill crypto head seq
+        // Store send_seq in the output header
         put_be32(out, cipher->send_seq);
     } else {
         joyinside_log_err(TAG, "aes ccm encrypt failed, rc = %d", rc);
@@ -105,16 +98,11 @@ int upper_tls_encrypt(gatt_tls_cipher_t *cipher, const uint8_t *in, size_t len, 
 }
 
 /**
- * \brief           This function decrypts data from lower transport layer and outs lingdong protocol app data.
- *
- * \param conn_id   gatt connection id.
- * \param in        The buffer comes from lower transport layer.
- * \param len       The length of the input data in Bytes, includes seq len + decrypted data len + mic len.
- * \param out       The buffer holding the app data.
- *                  out buffer len should equals len - ENCYRPTED_UPPER_ADDITION_LEN.
- *
- * \return          \c 0 on success.
- * \return          error code on failure.
+ * @brief  Decrypt a CCM frame back to app data.
+ * @param[in]  in   Ciphertext (seq + data + MIC)
+ * @param[in]  len  Ciphertext length
+ * @param[out] out  Plaintext buffer (len - ENCYRPTED_UPPER_ADDITION_LEN)
+ * @return 0 on success, error code otherwise.
  */
 int upper_tls_decrypt(gatt_tls_cipher_t *cipher, const uint8_t *in, size_t len, uint8_t *out)
 {
@@ -122,17 +110,17 @@ int upper_tls_decrypt(gatt_tls_cipher_t *cipher, const uint8_t *in, size_t len, 
     const uint8_t *p_seq = in + UPPER_MSG_TYPE_LEN;
     uint32_t peer_seq = get_be32(p_seq);
 
-    //cal decrypt iv
+    // Build the decrypt IV: peer_seq XOR peer_base_iv
     uint8_t iv[IV_LEN] = { 0 };
     put_be32(iv, peer_seq);
     for (int i = 0; i < IV_LEN; i++) {
         iv[i] ^= cipher->peer_base_iv[i];
     }
 
-    //generate add data
+    // AAD = the seq field
     const uint8_t *add = p_seq;
 
-    //decrypt
+    // Decrypt
     rc = mbedtls_ccm_decrypt(cipher->key, iv, p_seq + CRYPTO_SEQ_LEN, len - ENCYRPTED_UPPER_ADDITION_LEN, add, ADD_LEN, out, MIC_LEN);
     if (rc != 0) {
         joyinside_log_err(TAG, "aes ccm decrypt failed, rc = %d", rc);

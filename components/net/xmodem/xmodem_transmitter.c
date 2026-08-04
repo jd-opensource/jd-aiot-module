@@ -16,16 +16,16 @@
 typedef struct {
     xmodem_transmit_status_t state;
 
-    /* 传输相关 */
+    /* Transfer state */
     uint32_t payload_size;
     uint32_t payload_pos;
     uint8_t packet_id;
 
-    /* 当前包 */
+    /* Current packet */
     xmodem_packet_t packet;
     uint8_t data_buffer[XMODEM_BLOCK_SIZE];
 
-    /* 控制 */
+    /* Control */
     uint8_t inbound;
     uint8_t ctrl;
     uint8_t write_success;
@@ -35,7 +35,7 @@ typedef struct {
     uint8_t write_etb_retries;
 
 
-    /* 回调函数 */
+    /* Callbacks */
     xmodem_transmit_write_cb_t  write_cb;
     xmodem_transmit_read_cb_t   read_cb;
     xmodem_transmit_get_block_cb_t    get_block_cb;
@@ -196,10 +196,6 @@ int xmodem_transmit_process(xmodem_handle_t handle, uint32_t current_time)
                 }
                 ctx->payload_pos += XMODEM_BLOCK_SIZE;
                 ctx->state = XMODEM_TRANSMIT_C_ACK_RECEIVED;
-                // int percent = ctx->payload_pos * 100 / ctx->payload_size;
-                // if (percent % 5 == 0) {
-                //     printf("xmodem_transmit_process: send:%d bytes, percent:%d%\n", ctx->payload_pos, percent);
-                // }
             } else if (ctx->inbound == NACK) {
                 ctx->state = XMODEM_TRANSMIT_WRITE_BLOCK_FAILED;
             } 

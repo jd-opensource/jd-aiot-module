@@ -10,7 +10,7 @@
 #include "freertos/task.h"
 #include "esp_system.h"
 
-/* GATT client相关头文件 */
+/* GATT client headers */
 #include "joyinside_log.h"
 #include "nimble_gatt_tls.h"
 #include "nimble_app.h"
@@ -19,32 +19,28 @@
 
 static const char *TAG = "nimble";
 
-/* ========== 全局变量和数据结构定义 ========== */
+/* ========== Globals and data structures ========== */
 
 
 
-/* BLE存储配置初始化 */
+/* BLE store config init */
 void ble_store_config_init(void);
 
-/* Server相关全局变量 */
+/* Server globals */
 
 static uint8_t _b_running = 0;
 
 static uint8_t _svc_dat[24];
 static uint8_t _dev_mac[6];
 
-/* GAP事件处理函数声明 */
+/* GAP event handler declaration */
 static uint8_t own_addr_type = 0;
 
-/* ========== Server功能实现 ========== */
+/* ========== Server implementation ========== */
 
 /**
- * 设置服务数据
- * @param svc_dat 服务数据缓冲区
- * @param pid 产品ID
- * @param did 设备ID
- * @param mac MAC地址
- * @return 服务数据长度
+ * @brief  Build the BLE advertising service-data payload.
+ * @return Payload length
  */
 static int svc_dat_set(uint8_t *svc_dat, uint32_t pid, const char *did, const uint8_t *mac, uint16_t model_id)
 {
@@ -72,7 +68,7 @@ static int svc_dat_set(uint8_t *svc_dat, uint32_t pid, const char *did, const ui
     if (did) {
         size_t dlen = strlen(did);
         if (dlen > 8) {
-            dlen = 8;   /* 协议字段固定 8 字节, 超长截断 (review B3) */
+            dlen = 8;   /* field is fixed at 8 bytes; truncate */
         }
         memcpy(svc_dat + svc_len, did, dlen);
         if (dlen < 8) {
@@ -99,8 +95,7 @@ static int svc_dat_set(uint8_t *svc_dat, uint32_t pid, const char *did, const ui
 }
 
 /**
- * 启动BLE广播
- * 配置为通用可发现模式和无定向可连接模式
+ * @brief  Start BLE advertising (general discoverable, undirected connectable).
  */
 void start_advertise(void)
 {
@@ -111,9 +106,6 @@ void start_advertise(void)
     int rc;
 
     memset(&fields, 0, sizeof fields);
-
-    // fields.flags = BLE_HS_ADV_F_DISC_GEN |
-    //                BLE_HS_ADV_F_BREDR_UNSUP;
 
     fields.svc_data_uuid16 = _svc_dat;
     fields.svc_data_uuid16_len = sizeof(_svc_dat);
@@ -136,8 +128,7 @@ void start_advertise(void)
         return;
     }
 
-    /* 开始广播 */
-    // memset(&adv_params, 0, sizeof adv_params);
+    /* Start advertising */
     adv_params.conn_mode = BLE_GAP_CONN_MODE_UND;
     adv_params.disc_mode = BLE_GAP_DISC_MODE_GEN;
     adv_params.itvl_min = 160;
@@ -152,11 +143,10 @@ void start_advertise(void)
     joyinside_log_info(TAG, "ble_gap_adv_start success");
 }
 
-/* ========== 初始化和控制函数 ========== */
+/* ========== Init and control ========== */
 
 /**
- * NimBLE同步回调函数
- * 当NimBLE主机同步完成后调用
+ * @brief  NimBLE sync callback: called once the host has synced.
  */
 static void nimble_on_sync(void)
 {
@@ -168,46 +158,39 @@ static void nimble_on_sync(void)
         return;
     }
 
-    /* 确定广播时使用的地址类型（暂不使用隐私保护） */
+    /* Resolve address type used for advertising (no privacy). */
     rc = ble_hs_id_infer_auto(0, &own_addr_type);
     if (rc != 0) {
         joyinside_log_err(TAG, "ble_hs_id_infer_auto failed; rc=%d", rc);
         return;
     }
 
-    #define GATT_REMOTE_MTU_MAX             247                     // 远程GATT最大MTU大小
+    #define GATT_REMOTE_MTU_MAX             247                     // Preferred remote GATT MTU size
     ble_att_set_preferred_mtu(GATT_REMOTE_MTU_MAX);
 
    
-    /* 同时启动server广播和client扫描 */
+    /* Start server advertising and client scan. */
     start_advertise();
 }
 
 /**
- * NimBLE主机任务
- * @param param 任务参数（未使用）
+ * @brief  NimBLE host FreeRTOS task.
  */
 static void nimble_host_task(void *param)
 {
     joyinside_log_info(TAG, "NimBLE host start");
-    /* 此函数只有在调用nimble_port_stop()时才会返回 */
+    /* Returns only when nimble_port_stop() is called. */
     nimble_port_run();
 
     joyinside_log_info(TAG, "NimBLE host stop");
     nimble_port_freertos_deinit();
 }
 
-/* ========== 外部接口函数 ========== */
+/* ========== Public API ========== */
 
-/* GATT TLS服务初始化声明 */
+/* GATT TLS service init declaration */
 /**
- * 启动NimBLE应用
- * 同时支持BLE server和client功能
- *
- * @param name 设备名称
- * @param did 设备ID
- * @param mac MAC地址
- * @param pid 产品ID
+ * @brief  Start NimBLE (BLE server + client).
  */
 void nimble_app_start(const char *name, const char *did, const uint8_t *mac, uint32_t pid, uint16_t model_id)
 {
@@ -219,40 +202,40 @@ void nimble_app_start(const char *name, const char *did, const uint8_t *mac, uin
 
     joyinside_log_debug(TAG, "nimble_app_start start: %u.", _b_running);
 
-    /* 初始化NimBLE端口 */
+    /* Init the NimBLE port. */
     nimble_port_init();
     joyinside_log_info(TAG, "NimBLE 3 running: %u", _b_running);
-    /* 初始化NimBLE主机配置 */
+    /* Configure the NimBLE host. */
     ble_hs_cfg.sync_cb = nimble_on_sync;
     ble_hs_cfg.store_status_cb = ble_store_util_status_rr;
 
-    /* 初始化GAP和GATT服务 */
+    /* Init GAP and GATT services. */
     ble_svc_gap_init();
     ble_svc_gatt_init();
 
-    /* 初始化GATT TLS服务 */
+    /* Init the GATT TLS service. */
     int rc = gatt_tls_srv_init();
     if (rc != 0) {
         joyinside_log_err(TAG, "gatt_tls_srv_init failed: %d", rc);
         return;
     }
     joyinside_log_info(TAG, "NimBLE  1 running: %u", _b_running);
-    /* 设置服务数据和设备信息 */
+    /* Build service data and store the device MAC. */
     svc_dat_set(_svc_dat, pid, did, mac, model_id);
     memcpy(_dev_mac, mac, 6);
     joyinside_log_info(TAG, "NimBLE 2 running: %u", _b_running);
 
-    /* 设置默认设备名称 */
+    /* Set the default device name. */
     rc = ble_svc_gap_device_name_set(name);
     if (rc != 0) {
         joyinside_log_err(TAG, "ble_svc_gap_device_name_set failed: %d", rc);
         return;
     }
 
-    /* 初始化存储配置 */
+    /* Init the BLE store config. */
     ble_store_config_init();
 
-    /* 启动NimBLE主机任务 */
+    /* Start the NimBLE host task. */
     nimble_port_freertos_init(nimble_host_task);
 
     joyinside_log_info(TAG, "NimBLE has completed startup");
@@ -261,11 +244,9 @@ void nimble_app_start(const char *name, const char *did, const uint8_t *mac, uin
 }
 
 /**
- * 停止NimBLE应用
+ * @brief  Stop the NimBLE application.
  */
-/* Local heap-trace stub. The original referenced a print_mem() defined in the
-   old monolithic main.c, which is not part of the clean-room tree; keep the
-   heap-logging intent without pulling in that dependency. */
+/* Heap-trace helper: logs free and minimum free heap. */
 static void print_mem(const char *msg)
 {
     joyinside_log_info(TAG, "[mem] %s: free heap=%u, min=%u", msg,
@@ -286,20 +267,14 @@ void nimble_app_stop(void)
 
     nimble_adv_stop();
 
-    // 记录停止前堆内存
+    // Log heap before stopping
     size_t heap_before = esp_get_free_heap_size();
     joyinside_log_info(TAG, "stop nimble_app, heap_before_stop=%u", (unsigned)heap_before);
 
-    //ble_svc_gatt_deinit();
-    //ble_svc_gap_deinit();
-    
-    /* 释放GATT TLS资源 */
-    //jd_gatt_tls_deinit();
-
-    /* 停止NimBLE端口 */
+    /* Stop the NimBLE port. */
     nimble_port_stop();
     nimble_port_deinit();
-    // 记录停止后堆内存与差值
+    // Log heap after stop and diff
     size_t heap_after = esp_get_free_heap_size();
     int heap_diff = (int)heap_after - (int)heap_before;
     joyinside_log_info(TAG, "nimble_app stopped, heap_after_stop=%u, diff=%d", (unsigned)heap_after, heap_diff);
@@ -308,8 +283,8 @@ void nimble_app_stop(void)
 }
 
 /**
- * 获取设备MAC地址
- * @return MAC地址指针（6字节），如果未初始化则返回NULL
+ * @brief  Get the device MAC address.
+ * @return 6-byte MAC, or NULL if unset.
  */
 const uint8_t* nimble_app_get_mac_address(void)
 {

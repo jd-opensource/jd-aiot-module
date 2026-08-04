@@ -120,23 +120,6 @@ static inline void rx_clear(rx_ctx_t *rx)
 
 static void completed_frame_recv(rx_ctx_t *rx)
 {
-    // joyinside_log_info(TAG, "");
-
-    // uint32_t left = rx->frame_len;
-    // uint32_t print_offset = 0;
-    // int i = 0;
-    // while (left > 0) {
-    //     if (left > 40) {
-    //         joyinside_log_err(TAG, "seg%d %s", i++, bt_hex(rx->buf+print_offset, 40));
-    //         print_offset += 40;
-    //         left -= 40;
-    //     } else {
-    //         joyinside_log_err(TAG, "seg%d %s", i++, bt_hex(rx->buf+print_offset, left));
-    //         print_offset += left;
-    //         left = 0;
-    //     }
-    // }
-
     lower_tls_channel_t *channel = NULL;
     int crc_offset = rx->frame_len - 2;
     uint16_t expect_crc = (rx->buf[crc_offset] << 8) | rx->buf[crc_offset + 1];
@@ -186,7 +169,6 @@ static void rx_new_frame_recv(rx_ctx_t *rx, const uint8_t *data, int len)
     rx->frame_len = upper_len + LOWER_ADDITION_LEN;
     memcpy(rx->buf, data, len);
 
-    //joyinside_log_warn(TAG, "rx_new_frame_recv %d,%d",upper_len,len);
     if (upper_len == len - LOWER_ADDITION_LEN) {
         completed_frame_recv(rx);
     } else {

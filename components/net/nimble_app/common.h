@@ -15,12 +15,12 @@
 #endif
 
 enum JD_ERROR_CODE {
-    JD_ERROR_CODE_SUCCESS,     // 操作已成功完成
-    JD_ERROR_CODE_EIO = 5,     // 应用层处理出错
-    JD_ERROR_CODE_EINVAL = 22, // 请求参数无效(siid/piid/aiid/eiid不存在)
-    JD_ERROR_CODE_ENOSPC = 27, // 存储空间不足
-    JD_ERROR_CODE_ENOMSG = 42, // 无法识别的消息类型
-    JD_ERROR_CODE_ETIME = 62,  // 未收到应答，超时
+    JD_ERROR_CODE_SUCCESS,     // operation completed successfully
+    JD_ERROR_CODE_EIO = 5,     // app-layer processing error
+    JD_ERROR_CODE_EINVAL = 22, // invalid request params (bad siid/piid/aiid/eiid)
+    JD_ERROR_CODE_ENOSPC = 27, // insufficient storage
+    JD_ERROR_CODE_ENOMSG = 42, // unrecognized message type
+    JD_ERROR_CODE_ETIME = 62,  // no reply, timed out
 };
 
 enum {
@@ -55,8 +55,6 @@ enum {
     JD_DEV_MODEL_CMD_SCENE_CONFIGURE_RESPONSE = 28,
     JD_DEV_MODEL_CMD_CLOSE_GATT_CONNECTION = 29,
     JD_DEV_MODEL_CMD_MIGRATION_RESULT = 30,
-    // JD_DEV_MODEL_CMD_LIGHTWEIGHT_MODEL = 31,   //YE ADD
-    // JD_DEV_MODEL_CMD_EVENT2 = 32, //YE ADD
     JD_DEV_MODEL_CMD_WIFI_UPDATE = 0x21,
     JD_DEV_MODEL_CMD_WIFI_STATUS_GET,
     JD_DEV_MODEL_CMD_WIFI_STATUS_REPORT,

@@ -1,10 +1,5 @@
 /*
- * joyinside_jwt.h — HS256 JWT for the JD voiceCall deviceToken block.
- *
- * Clean-room port of temp_code/main/joyinside_ai_cloud/jwt.c: builds a compact
- * HS256 JWT (base64url(header).base64url(payload).base64url(HMAC-SHA256)) with
- * payload {"did":<did>,"timestamp":<sec>}, keyed by the device_token. Consumed
- * by the AI cloud session init (features.mcp.serverInfo.properties.deviceToken).
+ * joyinside_jwt.h — HS256 JWT signed with the device_token.
  */
 
 #pragma once
