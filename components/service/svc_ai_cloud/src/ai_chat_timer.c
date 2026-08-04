@@ -1,11 +1,7 @@
 /*
- * ai_chat_timer.c — dialog silence/timeout watchdog. See ai_chat_timer.h.
- *
- * 15s silence window (private esp_timer, self-locking); tick() re-arms from
- * WS task. On expiry the timer only notifies a low-priority worker (lesson
- * #15: no blocking WS/CIAS write on the esp_timer task); the worker reschedules
- * while US673 drains (lesson #4: keep the tail), force-ends a stuck session,
- * and exempts audiobooks (self-watchdogs, runs for minutes).
+ * Dialog silence/timeout watchdog. 15s window re-armed by tick() from the WS
+ * task; on expiry the timer wakes a worker that reschedules while US673 drains
+ * and force-ends a stuck session.
  */
 
 #include "ai_chat_timer.h"
@@ -23,8 +19,7 @@
 
 static const char *TAG = "ai_chat_timer";
 
-/* 15s of inbound silence ends the turn. While the reply drains we re-poll
-   shorter; MAX re-polls still "playing" with no tick = dead session, force-end. */
+/* 15s silence ends the turn; re-poll while draining, force-end after MAX waits. */
 #define AI_CHAT_SILENCE_MS        (15 * 1000)
 #define AI_CHAT_DRAIN_RECHECK_MS  (2 * 1000)
 #define AI_CHAT_MAX_DRAIN_WAITS   (15)   /* ~30s cap on draining before force-end */
@@ -57,7 +52,7 @@ static void end_session(void)
     }
 }
 
-/* esp_timer task: only wake the worker (lesson #15). */
+/* esp_timer task: only wake the worker. */
 static void silence_timer_cb(void *arg)
 {
     (void)arg;
@@ -74,8 +69,7 @@ static void chat_timer_worker(void *arg)
 
         if (drv_us673_is_playing()) {
             if (drv_us673_is_book()) {
-                /* Audiobook self-watchdogs and runs for minutes; exempt from the
-                   drain cap so the ~30s force-end doesn't tear it down mid-book. */
+                /* Audiobooks self-watchdog; exempt from the force-end drain cap. */
                 rearm(AI_CHAT_DRAIN_RECHECK_MS);
             } else if (++s_drain_waits > AI_CHAT_MAX_DRAIN_WAITS) {
                 joyinside_log_warn(TAG, "reply not draining after %d rechecks; force-ending session",

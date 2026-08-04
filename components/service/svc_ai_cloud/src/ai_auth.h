@@ -1,12 +1,6 @@
 /*
- * ai_auth.h — AI cloud authentication (svc_ai_cloud internal).
- *
- * Runs the botid provisioning chain: HMAC-MD5 signature -> POST /auth/getToken
- * -> POST /device/register, persisting the returned botid to NVS. This is the
- * prerequisite for opening the AI dialog WebSocket.
- *
- * BLOCKING: performs synchronous HTTPS requests; call from a service task, not
- * from an event-bus handler.
+ * AI cloud authentication: botid provisioning chain (signature -> getToken ->
+ * register), persisted to NVS. BLOCKING HTTPS — call from a service task.
  */
 
 #pragma once
@@ -20,14 +14,9 @@ extern "C" {
 /**
  * @brief  Ensure a botid is present in NVS, fetching it if absent
  *
- * @note   No-op (returns ESP_OK) when a botid is already stored. Otherwise
- *         reads the identity keys (accessKeyID/secret, vendorId, DID) and runs
- *         the signature -> getToken -> register chain, retrying on failure.
+ * @note   No-op if already stored; otherwise runs the provisioning chain.
  *
- * @return
- *       - ESP_OK                 A botid is present (already stored or freshly fetched)
- *       - ESP_ERR_INVALID_STATE  Missing identity keys (device not provisioned)
- *       - ESP_FAIL               The chain ran but no botid was obtained
+ * @return ESP_OK, ESP_ERR_INVALID_STATE (not provisioned), or ESP_FAIL
  */
 esp_err_t ai_auth_ensure_botid(void);
 

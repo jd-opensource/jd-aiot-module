@@ -1,6 +1,4 @@
-/*
- * ai_ws_params.h — AI dialog WebSocket URL parameter builder (svc_ai_cloud internal).
- */
+/* AI dialog WebSocket URL parameter builder (svc_ai_cloud internal). */
 
 #pragma once
 
@@ -11,8 +9,7 @@ extern "C" {
 /**
  * @brief  Build the query-string of WebSocket auth params for the AI dialog URL
  *
- * @note   Only version "V2" is supported. Generates nonce/timestamp/requestId/
- *         sessionId and the HMAC signature over them.
+ * @note   V2 only: generates nonce/timestamp/requestId/sessionId + HMAC signature.
  *
  * @param[in]   access_key_id      Access key id
  * @param[in]   access_key_secret  Access key secret

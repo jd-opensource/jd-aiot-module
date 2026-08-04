@@ -1,15 +1,7 @@
 /*
- * ai_session.c — AI dialog session state machine (svc_ai_cloud internal).
- *
- * Faithful clean-room port of the reference WS data path
- * (temp_code/main/joyinside_ai_cloud/joyinside.c): frame accumulation + spliced
- * JSON parse, contentType dispatch, the 11 EVENT handlers, and BINARY -> player
- * feed. Cross-boundary actions go through the frozen contracts only:
- *   - drv_us673_* for the single downstream player channel (WO-01)
- *   - ai_chat_timer_tick() to refresh the 15 s silence window (WO-03)
- *
- * Everything here runs on the single esp_websocket_client task, so the
- * accumulation buffer and chat-ready gate need no locking.
+ * AI dialog session state machine: WS frame accumulation + spliced JSON parse,
+ * contentType dispatch, EVENT handlers, BINARY -> player feed. All runs on the
+ * single esp_websocket_client task, so no locking.
  */
 
 #include "ai_session.h"
@@ -23,21 +15,19 @@
 #include "cJSON.h"
 
 #include "app_mem.h"
-#include "ai_chat_timer.h"   /* frozen contract (WO-03): ai_chat_timer_tick() */
-#include "ai_outbound.h"     /* frozen contract (WO-03): CLIENT_INTERRUPT (wake-word dedup) */
-#include "ai_dialogue.h"     /* batch 6: subtitle forward + session-end funnel */
-#include "drv_us673.h"       /* frozen contract (WO-01): play channel + DRV_US673_FEED_MAX_LEN */
-#include "ai_book.h"         /* B4: AUDIO_BOOK down-link routing + resume */
+#include "ai_chat_timer.h"   /* ai_chat_timer_tick() */
+#include "ai_outbound.h"     /* CLIENT_INTERRUPT (wake-word dedup) */
+#include "ai_dialogue.h"     /* subtitle forward + session-end funnel */
+#include "drv_us673.h"       /* play channel + DRV_US673_FEED_MAX_LEN */
+#include "ai_book.h"         /* AUDIO_BOOK down-link routing + resume */
 
 static const char *TAG = "ai_session";
 
-/* Max size of one accumulated WS text stream before it is dropped. Matches the
-   reference WS_FRAME_MAX so oversized/garbled frames self-recover. */
+/* Max accumulated WS text stream; oversized/garbled frames are dropped. */
 #define WS_FRAME_MAX (24 * 1024 + 512)
 
-/* Wake word for single-turn dedup. MUST match the US673 KWS model (changing it
-   requires a matching US673 firmware). Single source of truth is CONFIG_WAKEUP_WORD
-   (main/Kconfig.projbuild); do not hardcode the literal here. */
+/* Wake word for single-turn dedup. MUST match the US673 KWS model.
+   Single source of truth: CONFIG_WAKEUP_WORD in Kconfig.projbuild. */
 #define AI_WAKEUP_WORD  CONFIG_WAKEUP_WORD
 
 /* contentType tags (top-level "contentType") */
@@ -71,15 +61,12 @@ typedef struct {
 static char *s_text_data;
 static int   s_text_data_len;
 
-/* Session-ready gate: set once SERVER_VOICE_CHAT_UPDATED arrives. Read by the
-   (B3) uplink send path as its go/no-go flag; written only on the WS task. */
+/* Chat-ready gate: set on SERVER_VOICE_CHAT_UPDATED; read by the uplink task,
+   written only on the WS task. */
 static volatile bool s_chat_ready;
 
-/* Cloud-exit gate: set once VOICE_CHAT_EXIT arrives, cleared on the next
-   SERVER_VOICE_CHAT_UPDATED. While set, the WS down-link drops cloud TTS
-   (binary mp3 frames + TTS_* / COMPLETE / INTERRUPT / ASR events) so the
-   cloud's trailing farewell reply neither plays nor re-arms the silence
-   timer — the turn is already over. WS-task single writer/reader, no lock. */
+/* Cloud-exit gate: set on VOICE_CHAT_EXIT, cleared on the next SERVER_VOICE_CHAT_UPDATED.
+   While set, the WS down-link drops trailing cloud TTS/events. WS-task only, no lock. */
 static volatile bool s_chat_exited;
 
 bool ai_session_is_chat_ready(void)
@@ -110,10 +97,8 @@ static int utf8_clen(unsigned char c)
     return 1;
 }
 
-/* True when the ASR text, after skipping punctuation/space/ASCII, is nothing but
-   the wake word repeated an integer number of times (>= 1). Only CJK basic-block
-   Han (lead 0xE4..0xE9) participates; anything else is skipped. Ported from the
-   reference asr_is_wakeword_only. */
+/* True if the text is only the wake word repeated >=1 time. Only CJK basic-block
+   Han (lead 0xE4..0xE9) participates; everything else is skipped. */
 static bool asr_is_wakeword_only(const char *text)
 {
     const char *w = AI_WAKEUP_WORD;
@@ -159,10 +144,8 @@ static void e_cfg_func(cJSON *eventData_obj)
 static void e_chat_update_func(cJSON *eventData_obj)
 {
     (void)eventData_obj;
-    /* Session ready: open the gate and mark the dialog active on the driver so it
-       stops discarding uplink PCM. The pre-ready first utterance is held in the
-       driver's encode queue and flushed naturally by the uplink send task
-       (WO-04) once the gate opens — no explicit kick needed. */
+    /* Open the ready gate and mark the dialog active so the driver stops
+       discarding uplink PCM (pre-ready utterance flushes once the gate opens). */
     s_chat_ready = true;
     s_chat_exited = false;   /* new round opens the down-link gate (was closed by a prior VOICE_CHAT_EXIT) */
     drv_us673_set_chat_active(true);
@@ -205,8 +188,8 @@ static void e_tts_complete_func(cJSON *eventData_obj)
         return;   /* turn already ended: don't reply_all_sent, don't re-arm the silence timer */
     }
     joyinside_log_info(TAG, "TTS_COMPLETE: reply fully queued, let US673 drain");
-    /* Reply fully queued: let US673 drain the ring then emit END (lesson #2 —
-       never play_end here). Refresh the silence window on real activity. */
+    /* Reply fully queued: let US673 drain (never play_end here); refresh the
+       silence window on real activity. */
     drv_us673_reply_all_sent();
     ai_chat_timer_tick();
 }
@@ -218,22 +201,17 @@ static void e_complete_func(cJSON *eventData_obj)
         return;   /* turn already ended: skip book resume / round-end processing */
     }
     joyinside_log_info(TAG, "COMPLETE: dialog round finished");
-    /* Dialog round finished. If a book was wake-interrupted earlier this round,
-       resume it from the breakpoint (no-op otherwise). Runs on the WS task, same
-       context as ai_book set_params/play, so no extra synchronisation. */
+    /* Dialog round finished: resume a wake-interrupted book from the breakpoint.
+       Same WS-task context as ai_book set_params/play, so no extra lock. */
     ai_book_resume();
 }
 
 static void e_interrupted_func(cJSON *eventData_obj)
 {
     (void)eventData_obj;
-    /* CALL_AGENT_INTERRUPTED: cloud signals the previous round was interrupted
-       (e.g. barge-in). Reference only sets a CHAT_INTERRUPT event here and NEVER
-       clears chat_ready — chat_ready is connection-scoped (cleared only on
-       WS down / new connect), not round-scoped. Clearing it here would close the
-       uplink gate mid-session, so the next user utterance (still inside the 15s
-       silence window, mic still open) gets dropped at ai_uplink and never reaches
-       the cloud as ASR — i.e. multi-turn dialogue breaks. */
+    /* CALL_AGENT_INTERRUPTED (round-level barge-in): leave chat_ready open — it
+       is connection-scoped, not round-scoped; clearing it would drop the next
+       utterance at the uplink gate. */
     joyinside_log_info(TAG, "CALL_AGENT_INTERRUPTED (round-level; chat_ready left open)");
 }
 
@@ -243,9 +221,7 @@ static void e_interrupt_func(cJSON *eventData_obj)
     if (s_chat_exited) {
         return;   /* turn already ended: no previous round playback to tear down */
     }
-    /* Cloud sends INTERRUPT before each new reply: tear down the previous
-       round's playback. Both entries carry the driver's is-cloud-owner guard
-       (contract / lesson #1), so this never truncates a wake-taken new session. */
+    /* INTERRUPT before a new reply: tear down the previous round's playback. */
     joyinside_log_info(TAG, "INTERRUPT: reset previous round playback");
     drv_us673_play_reset();
     drv_us673_play_end();
@@ -254,29 +230,14 @@ static void e_interrupt_func(cJSON *eventData_obj)
 static void e_chat_exit_func(cJSON *eventData_obj)
 {
     (void)eventData_obj;
-    /* VOICE_CHAT_EXIT: cloud ended the turn. Close the down-link gate FIRST so the
-       cloud's trailing farewell TTS (binary mp3 + the TTS_SENTENCE_START,
-       TTS_COMPLETE, COMPLETE, INTERRUPT, ASR events that arrive after EXIT) is
-       dropped at the WS entry — neither played nor allowed to re-arm the silence
-       timer (otherwise the turn lingers ~15s until the timeout path fires). Then
-       tear down through the shared funnel so s_in_chat clears and
-       WRITE_DIALOGUE_STATUS(OVER) fires (1:1 with the reference, where cloud-exit
-       reaches set_chat_status(false) via the timer). Runs on the WS DATA task, so
-       pass send_interrupt=false — the cloud already exited and a re-entrant WS
-       send here must be avoided. All steps are non-blocking (single-byte stores +
-       CIAS/AT enqueue). Finally queue the local exit prompt: the prompt task
-       interrupts any in-flight cloud playback and clears the ring itself (same
-       path on_chat_timeout uses), so this lands cleanly even if end_session's
-       play_reset was a no-op (stale round). */
+    /* VOICE_CHAT_EXIT: close the down-link gate, tear down via the shared funnel
+       (send_interrupt=false — on the WS task, avoid a re-entrant WS send), then
+       queue the local exit prompt. All steps non-blocking. */
     s_chat_exited = true;
     ai_dialogue_end_session(false);
     if (ai_book_has_resume_pending()) {
-        /* This turn interrupted a book (wake) and the cloud exited without a new
-           book command: resume the book from the breakpoint instead of the
-           voice_exit chirp. end_session already aborted the download while keeping
-           the resume context (ai_book_abort). s_chat_exited stays true — the WS
-           down-link gate must stay closed for the trailing farewell events; the
-           resumed book streams over its own CDN path, not the WS down-link. */
+        /* Cloud exited without a new book command: resume the interrupted book
+           from its breakpoint (end_session kept the resume context). */
         ai_book_resume();
     } else {
         drv_us673_play_prompt("voice_exit.mp3");
@@ -287,7 +248,7 @@ static void e_chat_exit_func(cJSON *eventData_obj)
 static void e_call_end_func(cJSON *eventData_obj)
 {
     (void)eventData_obj;
-    /* CALL_INTENT_END_EVENT: no-op, faithful to reference. */
+    /* CALL_INTENT_END_EVENT: no-op. */
 }
 
 static const process_table_t event_process_table[] = {
@@ -338,8 +299,7 @@ static void d_event_func(cJSON *content_obj)
 
 static void d_tts_func(cJSON *audio_obj)
 {
-    /* Inline base64 TTS audio path is unused (streaming TTS arrives as BINARY
-       frames). Parse + log only, faithful to the reference stub. */
+    /* Inline base64 TTS path unused — streaming TTS arrives as BINARY. Log only. */
     if (!audio_obj) {
         joyinside_log_err(TAG, "TTS without content obj, drop.");
         return;
@@ -382,13 +342,9 @@ static void d_asr_func(cJSON *content_obj)
     /* Forward the recognised text to the module screen (gated by TTS_ENABLE). */
     ai_dialogue_forward_asr(text_obj->valuestring, (int)strlen(text_obj->valuestring));
 
-    /* IS_FINAL: user finished this utterance. In single-turn (half-duplex) a
-       barge-in also uploads the wake word — if the whole utterance is just the
-       wake word, treat it as a pure interrupt (dedup): send CLIENT_INTERRUPT to
-       cancel the round the cloud just opened and stay listening, no reply, and
-       suppress the ASR-received chirp so a repeated wake word stays silent. Any
-       real command falls through to uplink_block_begin, which suppresses uplink
-       from now until the reply finishes playing (single-turn half-duplex). */
+    /* IS_FINAL: utterance done. Single-turn wake-word-only speech is a pure
+       barge-in (send CLIENT_INTERRUPT, no reply). Real commands fall through to
+       uplink_block_begin, which blocks uplink until the reply finishes. */
     if (strncmp(textType_obj->valuestring, "IS_FINAL", strlen(textType_obj->valuestring)) == 0) {
         joyinside_log_debug(TAG, "ASR IS_FINAL");
         if (!drv_us673_is_multi_dialogue() && asr_is_wakeword_only(text_obj->valuestring)) {
@@ -396,10 +352,8 @@ static void d_asr_func(cJSON *content_obj)
             ai_outbound_send_interrupt();
             return;
         }
-        /* 1:1 with legacy JOYINISDE_CLOUD_CHAT_ASR_FINAL: chirp the ASR-received
-           prompt (s.mp3) the moment the user's utterance is final. Suppressed
-           for the wake-word-only barge-in above so a repeated wake word doesn't
-           beep; multi-turn always chirps (no wake-word dedup in full-duplex). */
+        /* Chirp the ASR-received prompt (s.mp3) on a final utterance; suppressed
+           for the wake-word-only barge-in above. */
         drv_us673_play_prompt("s.mp3");
         if (!drv_us673_is_multi_dialogue()) {
             drv_us673_uplink_block_begin();
@@ -409,8 +363,7 @@ static void d_asr_func(cJSON *content_obj)
 
 static void d_agent_func(cJSON *content)
 {
-    /* AGENT wrapper of TTS/interrupt events — minimal: recognise the ones we act
-       on, ignore the rest. Full sub-dispatch is deferred to B3. */
+    /* AGENT wrapper: recognise actionable eventTypes, ignore the rest. */
     if (!content) {
         return;
     }
@@ -491,8 +444,7 @@ static const process_table_t book_process_table[] = {
 
 static void d_book_func(cJSON *content_obj)
 {
-    /* Audiobook down-link (AUDIO_BOOK): dispatch the sub-event to ai_book. Runs on
-       the WS task, same context ai_book expects for set_params/play/stop. */
+    /* Dispatch AUDIO_BOOK sub-events to ai_book. Runs on the WS task, as ai_book expects. */
     if (!content_obj) {
         joyinside_log_err(TAG, "AUDIO_BOOK without content obj, drop.");
         return;
@@ -502,8 +454,7 @@ static void d_book_func(cJSON *content_obj)
         joyinside_log_debug(TAG, "AUDIO_BOOK without eventType, drop.");
         return;
     }
-    /* PANG is the per-second keepalive reply — too noisy to log each one. PLAY/STOP
-       are real state changes and stay logged. */
+    /* PANG fires per-second; log only real state changes (PLAY/STOP). */
     if (strcmp(type_obj->valuestring, "AUDIO_BOOK_PANG") != 0) {
         joyinside_log_info(TAG, "AUDIO_BOOK recv: eventType=%s", type_obj->valuestring);
     }
@@ -604,11 +555,8 @@ static void ws_handle_binary(const esp_websocket_event_data_t *data)
     if (s_chat_exited) {
         return;   /* turn already ended (VOICE_CHAT_EXIT): drop the trailing TTS mp3 */
     }
-    /* Streaming cloud TTS mp3. Refresh the window, then feed the player in
-       chunks bounded by DRV_US673_FEED_MAX_LEN (over-limit is silently dropped
-       by the driver — the split is the caller's responsibility, per contract).
-       Notify the audiobook start gate only after the frame has been queued to the
-       player, so the waiter never observes the TTS marker before playable data. */
+    /* Stream cloud TTS mp3: refresh the silence window, feed the player in
+       DRV_US673_FEED_MAX_LEN chunks, then notify the book start gate. */
     ai_chat_timer_tick();
 
     const uint8_t *p = (const uint8_t *)data->data_ptr;

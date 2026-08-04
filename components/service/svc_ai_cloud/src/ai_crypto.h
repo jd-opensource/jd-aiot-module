@@ -1,8 +1,6 @@
 /*
- * ai_crypto.h — AI cloud signature helpers (svc_ai_cloud internal).
- *
- * HMAC-MD5 request signing and MD5 hex digest, shared by the botid auth chain
- * (ai_auth) and the WebSocket URL builder (ai_ws_params).
+ * AI cloud signature helpers: HMAC-MD5 request signing and MD5 hex digest,
+ * shared by ai_auth and ai_ws_params.
  */
 
 #pragma once
@@ -14,9 +12,8 @@ extern "C" {
 /**
  * @brief  HMAC-MD5 signature over the sorted "key=value&..." parameter string
  *
- * @note   Keyed by access_key_secret. Byte-for-byte compatible with the cloud's
- *         expected V2 signature. bot_id NULL selects the 4-field getToken
- *         variant; non-NULL adds botId for the WebSocket handshake.
+ * @note   Keyed by access_key_secret; cloud-compatible V2 signature. bot_id NULL
+ *         selects the 4-field getToken variant, non-NULL the WebSocket handshake.
  *
  * @param[in]   access_key_id      Access key id
  * @param[in]   access_key_secret  Access key secret (HMAC key)

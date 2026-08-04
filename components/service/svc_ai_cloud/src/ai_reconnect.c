@@ -1,10 +1,6 @@
 /*
- * ai_reconnect.c — AI dialog WebSocket auto-reconnect consumer.
- *
- * See ai_reconnect.h. All backoff state lives on the single event-pump task
- * (the three subscribed handlers), so it needs no lock. The private esp_timer
- * (self-locking) fires on the shared esp_timer task; its callback only does a
- * non-blocking app_event_post (lesson #15: never do blocking work there).
+ * Auto-reconnect consumer. Backoff state lives on the event-pump task (no lock);
+ * the esp_timer callback only posts a non-blocking connect event.
  */
 
 #include "ai_reconnect.h"
@@ -26,9 +22,7 @@ static esp_timer_handle_t s_backoff_timer;      /* one-shot; module-private */
 static uint32_t s_backoff_ms = AI_RECONNECT_BASE_MS;  /* next delay to use */
 static volatile bool s_suppress;                /* deliberate-close flag */
 
-/* esp_timer task context: only post the (non-blocking) connect request. The
-   existing on_cloud_connect debounces via ai_ws_client_is_active()||s_connecting,
-   so this never starts a duplicate connect. */
+/* esp_timer task: post a connect request; on_cloud_connect debounces duplicates. */
 static void backoff_timer_cb(void *arg)
 {
     (void)arg;
@@ -75,9 +69,7 @@ static void on_cloud_down(const app_event_t *evt, void *ctx)
         joyinside_log_warn(TAG, "AI cloud down but reconnect suppressed (deliberate close)");
         return;
     }
-    /* One physical disconnect makes esp_websocket_client post ERROR *and*
-       DISCONNECTED; both land here. If a reconnect is already scheduled for this
-       down-cycle, don't reschedule — that would advance the backoff twice. */
+    /* ERROR + DISCONNECTED both fire per drop; don't reschedule (double backoff). */
     if (s_backoff_timer != NULL && esp_timer_is_active(s_backoff_timer)) {
         return;
     }

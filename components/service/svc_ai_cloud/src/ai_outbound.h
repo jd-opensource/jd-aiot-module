@@ -1,18 +1,7 @@
 /*
- * ai_outbound.h — outbound AI dialog session messages (svc_ai_cloud internal).
- *
- * The client-initiated control frames the AI cloud needs to open and steer a
- * voice turn, ported from the reference audio_message.c
- * (CLIENT_VOICE_CHAT_UPDATE / CLIENT_INTERRUPT). The server only replies with
- * SERVER_VOICE_CHAT_UPDATED — which flips the session's chat-ready gate — after
- * it receives a CLIENT_VOICE_CHAT_UPDATE, so a connected-but-silent client never
- * becomes ready; session_begin() supplies that first frame.
- *
- * All frames are written through the ai_ws_client send contract (WO-02), which
- * is internally serialised; this module adds no send lock. The session id (mid)
- * is written once by session_begin() and only read by send_interrupt(); the wake
- * orchestrator calls them mutually exclusively (begin OR interrupt per wake), so
- * there is no concurrent write.
+ * Outbound AI dialog control frames (CLIENT_VOICE_CHAT_UPDATE / CLIENT_INTERRUPT).
+ * Sent via ai_ws_client's serialised send path — no extra lock. mid is written
+ * once by session_begin() and only read by send_interrupt(), never concurrently.
  */
 
 #pragma once
@@ -28,60 +17,38 @@ extern "C" {
 /**
  * @brief  Open a dialog turn: mint a new session id and send CLIENT_VOICE_CHAT_UPDATE
  *
- * @note   Generates a fresh mid and sends the audio-config init frame
- *         (input opus/16k, output mp3/16k/frameSizeMs20/enableOpusCbr) plus the
- *         MCP/deviceToken(JWT) block the JD voiceCall cloud requires. The server
- *         answers with SERVER_VOICE_CHAT_UPDATED, which opens the uplink
- *         chat-ready gate. The deviceToken JWT is keyed by the device token that
- *         the xiot control link derives (iot_msg on get-access-key); if it is not
- *         in KV yet (first turn just after provisioning) the frame falls back to
- *         audio-only and self-heals on the next wake. Uses transient PSRAM JSON
- *         buffers, freed before return.
+ * @note   Sends the audio-config + deviceToken init frame; the server's
+ *         SERVER_VOICE_CHAT_UPDATED opens the chat-ready gate. Falls back to
+ *         audio-only if the deviceToken JWT is not in KV yet.
  *
- * @return
- *       - ESP_OK                 Init frame sent
- *       - ESP_ERR_NO_MEM         JSON buffer allocation failed
- *       - ESP_ERR_INVALID_STATE  WS link not connected
- *       - ESP_FAIL               Send failed
+ * @return ESP_OK, ESP_ERR_NO_MEM, ESP_ERR_INVALID_STATE (not connected), ESP_FAIL
  */
 esp_err_t ai_outbound_session_begin(void);
 
 /**
  * @brief  Send CLIENT_INTERRUPT for the current session (barge-in / wake-word dedup)
  *
- * @note   Uses the mid minted by the last ai_outbound_session_begin().
+ * @note   Uses the mid from the last ai_outbound_session_begin().
  *
- * @return
- *       - ESP_OK                 Interrupt frame sent
- *       - ESP_ERR_NO_MEM         JSON buffer allocation failed
- *       - ESP_ERR_INVALID_STATE  WS link not connected
- *       - ESP_FAIL               Send failed
+ * @return ESP_OK, ESP_ERR_NO_MEM, ESP_ERR_INVALID_STATE (not connected), ESP_FAIL
  */
 esp_err_t ai_outbound_send_interrupt(void);
 
 /**
  * @brief  Ask the cloud to speak an arbitrary text (CLIENT_INPUT_TEXT_TO_SPEECH)
  *
- * @note   Used by the module's TEXT2SPEECH (0x040E) command. Sends the text on
- *         the current session mid; the caller is responsible for interrupting any
- *         in-flight reply first. @p text must be a NUL-terminated UTF-8 string.
- *         The JSON is built in a transient PSRAM buffer sized to the text.
+ * @note   Uses the current session mid; caller must interrupt in-flight replies.
  *
- * @param[in]  text  NUL-terminated text for the cloud to synthesise
+ * @param[in]  text  NUL-terminated UTF-8 text for the cloud to synthesise
  *
- * @return
- *       - ESP_OK                 Frame sent
- *       - ESP_ERR_INVALID_ARG    text is NULL
- *       - ESP_ERR_INVALID_STATE  No session mid minted yet
- *       - ESP_ERR_NO_MEM         JSON buffer allocation failed
- *       - ESP_FAIL               Send/format failed
+ * @return ESP_OK, ESP_ERR_INVALID_ARG (NULL), ESP_ERR_INVALID_STATE (no mid),
+ *         ESP_ERR_NO_MEM, ESP_FAIL
  */
 esp_err_t ai_outbound_text_to_speech(const char *text);
 
 /* ── Audiobook (AUDIO_BOOK) up-link events ────────────────────────────────────
- * Sent by ai_book on the current session mid. Each carries the protocol-required
- * epoch-ms timestamp "t". Return ESP_ERR_INVALID_STATE if no session mid has been
- * minted yet (no active dialog). */
+ * Sent by ai_book on the current session mid with the epoch-ms "t" timestamp.
+ * ESP_ERR_INVALID_STATE if no mid has been minted yet. */
 
 /**
  * @brief  Report chapter playback started (AUDIO_BOOK_PLAY)

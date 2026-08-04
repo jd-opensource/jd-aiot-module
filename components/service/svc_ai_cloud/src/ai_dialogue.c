@@ -1,11 +1,6 @@
 /*
- * ai_dialogue.c — dialogue/audio-linkage AT bridge. See ai_dialogue.h.
- *
- * Clean-room port of the reference dialogue path split across main.c
- * (set_chat_status / protocol_write_talk_status) and protocol.c
- * (protocol_read_local_dialogue / protocol_inter_local_dialogue / protocol_audio_
- * enable / protocol_audio_stop / protocol_audio_tts_enable / protocol_text_to_
- * speech / protocol_write_tts_sentence / protocol_write_asr_text).
+ * Dialogue/audio-linkage AT bridge. Owns the turn-open flag, subtitle forwards
+ * and the inbound dialogue-command handler. See ai_dialogue.h.
  */
 
 #include "ai_dialogue.h"
@@ -30,16 +25,12 @@ static const char *TAG = "ai_dialogue";
 #define AT_CHAT_OVER   0
 #define AT_CHAT_START  1
 
-/* Per-frame subtitle payload cap. Must not exceed the AT frame limit
-   (AT_UART_PAYLOAD_MAX): drv_at_uart_raw_send silently rejects any len above it,
-   so oversized chunks would be dropped whole. Reused directly to avoid drift
-   (the reference PROTOCOL_PAYLOAD_MAX_SZIE was 512, but this transport caps at
-   500). */
+/* Per-frame subtitle chunk cap: must not exceed AT_UART_PAYLOAD_MAX, or the
+   frame is dropped whole. */
 #define AT_SUBTITLE_CHUNK  AT_UART_PAYLOAD_MAX
 
-/* Dialogue turn open, and subtitle forwarding gate. See header for the threading
-   rationale — both are single-definitive-value writers, no lock. tts_forward
-   defaults off, matching the reference _global->audio_tts_enable = 0. */
+/* Turn-open flag and subtitle gate: single-definitive-value writers, no lock.
+   tts_forward defaults off. */
 static volatile bool s_in_chat;
 static volatile bool s_tts_forward;
 
@@ -60,17 +51,10 @@ bool ai_dialogue_is_active(void)
 
 void ai_dialogue_end_session(bool send_interrupt)
 {
-    /* Abort the audiobook first: session-end is the shared teardown funnel, and a
-       still-alive book task keeps its 1s download/ping loop writing MP3 into the
-       shared US673 play ring — it would collide with the voice_exit prompt over
-       the play channel and restart PLAY_CLOUD (US673 0x020d storm). Mirrors the
-       reference's set_chat_status(false) -> audio_book_stop(). Use ai_book_abort
-       (not ai_book_stop) so a wake-armed resume context survives — a timeout /
-       chat-exit that ends a content-less round must still be able to resume the
-       book afterwards (ai_book_resume, called by the caller). Mirrors reference
-       intent; the reference cleared ctx here too and lost resume on timeout. */
+    /* Abort the audiobook first (shared play ring); use ai_book_abort so a
+       wake-armed resume context survives for ai_book_resume. */
     ai_book_abort();
-    /* Stop honouring uplink: ESP-side drop + source EXIT_WAKE_UP (lesson #6). */
+    /* Stop uplink: ESP-side drop + source EXIT_WAKE_UP. */
     drv_us673_set_chat_active(false);
     drv_us673_mic_stop();
     ai_session_clear_ready();
@@ -86,17 +70,14 @@ void ai_dialogue_end_session(bool send_interrupt)
 void ai_dialogue_set_tts_forward(bool enable)
 {
     s_tts_forward = enable;
-    /* Persist so the gate survives reboot (reference: audio_tts_enable() ->
-       set_info_by_key(tts_e)). 1-byte uint8, matching the legacy on-flash format
-       so existing units keep their setting across an OTA. */
+    /* Persist as 1-byte uint8 (legacy on-flash format) so the gate survives reboot/OTA. */
     uint8_t v = enable ? 1 : 0;
     dev_info_set(KV_AUDIO_TTS_ENABLE, &v, sizeof(v));
 }
 
 void ai_dialogue_init(void)
 {
-    /* Restore the persisted gate (reference: boot-time get_info_by_key(tts_e)).
-       Absent key leaves s_tts_forward at its default (off). */
+    /* Restore the persisted gate; absent key leaves the default (off). */
     uint8_t v = 0;
     if (dev_info_get(KV_AUDIO_TTS_ENABLE, (char *)&v, sizeof(v)) == ESP_OK) {
         s_tts_forward = v ? true : false;
@@ -131,11 +112,8 @@ void ai_dialogue_forward_asr(const char *text, int len)
 
 static void handle_mic_enable(const uint8_t *payload, uint16_t len)
 {
-    /* Ack first (reference order), then apply only on a real change. Mirrors the
-       clean-room volume pattern: a module-initiated write applies locally but is
-       not pushed back to the cloud (the cloud re-reads it on the next notify-all;
-       the reference's notify-back to the module was itself commented out). The
-       cloud-initiated write path (iot_spec) is what emits AUDIO_ENABLE_NOTIFY. */
+    /* Ack first, then apply only on a real change. Module-initiated writes are
+       local only — the cloud re-reads on its next notify-all. */
     drv_at_uart_raw_send(AT_CMD_MIC_ENABLE_RSP, NULL, 0);
     if (!payload || len < 1) {
         joyinside_log_warn(TAG, "MIC_ENABLE: empty payload");
@@ -157,8 +135,7 @@ static void handle_text_to_speech(const uint8_t *payload, uint16_t len)
         drv_at_uart_raw_send(AT_CMD_TEXT2SPEECH_RSP, &status, 1);
         return;
     }
-    /* Interrupt any in-flight reply and clear the player, then ask the cloud to
-       speak the text (1:1 with joyinside_cloud_text_to_speech). */
+    /* Interrupt any in-flight reply, clear the player, ask the cloud to speak. */
     ai_outbound_send_interrupt();
     drv_us673_play_reset();
 
@@ -195,15 +172,9 @@ void ai_dialogue_on_at_frame(uint16_t action_id, const uint8_t *payload, uint16_
         handle_mic_enable(payload, len);
         break;
     case AT_CMD_AUDIO_STOP_REQ:
-        /* Module-initiated turn stop. The legacy protocol carried a 1-byte
-           payload (notify_voice_num) selecting a numbered voice_exit_N prompt
-           on the subsequent chat-timeout exit; that numbered-prompt mechanism
-           is intentionally NOT ported. Exit prompts are played only on the
-           natural silence-timeout path (on_chat_timeout -> voice_exit.mp3);
-           this AUDIO_STOP and the cloud's VOICE_CHAT_EXIT tear the session down
-           without a prompt, matching the legacy chat_timeout vs CHAT_EXIT split.
-           The AT protocol is already public, so partners may still send a
-           payload byte: we ignore it (never read past len) rather than act on it. */
+        /* Module-initiated turn stop: tear the session down without a prompt.
+           Legacy numbered-prompt payload is intentionally not ported; any
+           payload byte is ignored (never read past len). */
         if (s_in_chat) {
             ai_dialogue_end_session(true);
         }
