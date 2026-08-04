@@ -13,6 +13,9 @@
 
 static const char *TAG = "svc_audio";
 
+#define SVC_AUDIO_DEFAULT_MIC_GAIN 10
+#define SVC_AUDIO_DEFAULT_AEC_GAIN 10
+
 static void on_us673_wake(void *ctx)
 {
     (void)ctx;
@@ -38,7 +41,7 @@ static bool on_multi_dialogue(void *ctx)
 #ifdef CONFIG_DIALOGUE_MULITI
     return true;
 #else
-    return false;
+    return true;
 #endif
 }
 
@@ -102,9 +105,9 @@ static esp_err_t svc_audio_init(void *ctx)
         joyinside_log_err(TAG, "Init failed: drv_us673_init returned %s", esp_err_to_name(err));
         return err;
     }
-    /* US673 就绪后下发默认 MIC/AEC 模拟增益(MIC=7, AEC=3)。
+    /* US673 就绪后下发默认 MIC/AEC 模拟增益。
      * mic 未 open 时缓存,下次 byle_mic_open 自动应用。 */
-    drv_us673_set_mic_aec_gain(7, 3);
+    drv_us673_set_mic_aec_gain(SVC_AUDIO_DEFAULT_MIC_GAIN, SVC_AUDIO_DEFAULT_AEC_GAIN);
     app_event_subscribe(APP_EVT_VOLUME_CHANGED, on_volume_changed, NULL);
 
     /* Factory (0x0Fxx) US673 actions arrive on the AT UART (svc_at_uart) but
