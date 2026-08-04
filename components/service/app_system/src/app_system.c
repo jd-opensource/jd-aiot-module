@@ -52,6 +52,13 @@ typedef struct {
        only does a non-blocking post, so it never touches this field directly). */
     bool            ntp_gate_armed;
     bool            ntp_synced;          /* set on NTP_SYNCED so a late NET_READY skips the wait */
+    /* Cloud-connectivity tracking: CLOUD_CONNECTED is reachable from EITHER
+       cloud (AI dialog WS or xiot control link), 1:1 with the legacy state
+       machine where xiot_cloud_connected/disconnected drove set_system_status
+       (temp_code/main/main.c). Both flags are touched only on the single
+       event-pump task, so no lock is needed. */
+    bool            ai_cloud_up;
+    bool            iot_cloud_up;
     esp_timer_handle_t ntp_gate_timer;
     void           (*reset_notify)(void);
     /* DI seam: registered by svc_ai_cloud so factory reset can synchronously
@@ -221,24 +228,58 @@ static void on_wakeup(const app_event_t *evt, void *ctx)
     /* Phase 2+: drive the dialog/prompt path. */
 }
 
+/* Raise the state to CLOUD_CONNECTED when a cloud link comes up. Only from
+   WIFI_READY / CLOUD_NOT_CONNECTED: never lift a lower (unprovisioned / no-Wi-Fi)
+   state — a late cloud event must not paper over a missing Wi-Fi. */
+static void sys_cloud_lift(app_system_ctx_t *c)
+{
+    if (c->state == APP_SYS_WIFI_READY || c->state == APP_SYS_CLOUD_NOT_CONNECTED) {
+        sys_set_state(c, APP_SYS_CLOUD_CONNECTED);
+    }
+}
+
+/* Fall back to WIFI_READY only when BOTH clouds are down, so a late AI-cloud
+   error can never knock a still-connected xiot link out of CLOUD_CONNECTED
+   (and vice versa). The reconnect consumers schedule their own retries. */
+static void sys_cloud_lower(app_system_ctx_t *c)
+{
+    if (!c->ai_cloud_up && !c->iot_cloud_up &&
+        (c->state == APP_SYS_CLOUD_CONNECTED || c->state == APP_SYS_CLOUD_NOT_CONNECTED)) {
+        sys_set_state(c, APP_SYS_WIFI_READY);
+    }
+}
+
 static void on_ai_cloud_connected(const app_event_t *evt, void *ctx)
 {
     (void)evt;
     app_system_ctx_t *c = (app_system_ctx_t *)ctx;
-    sys_set_state(c, APP_SYS_CLOUD_CONNECTED);
+    c->ai_cloud_up = true;
+    sys_cloud_lift(c);
 }
 
 static void on_ai_cloud_down(const app_event_t *evt, void *ctx)
 {
     (void)evt;
     app_system_ctx_t *c = (app_system_ctx_t *)ctx;
-    /* AI cloud dropped or errored: fall back to Wi-Fi-ready, but only from a
-       higher (cloud) state — never elevate a lower state (e.g. Wi-Fi already dropped
-       to CONFIGED_NOT_WIFI) back up when a late AI-error arrives after wifi-down.
-       The reconnect consumer schedules the retry. */
-    if (c->state > APP_SYS_WIFI_READY && c->state != APP_SYS_UNKNOWN) {
-        sys_set_state(c, APP_SYS_WIFI_READY);
-    }
+    /* AI cloud dropped or errored: remember it is down and re-evaluate. */
+    c->ai_cloud_up = false;
+    sys_cloud_lower(c);
+}
+
+static void on_iot_cloud_connected(const app_event_t *evt, void *ctx)
+{
+    (void)evt;
+    app_system_ctx_t *c = (app_system_ctx_t *)ctx;
+    c->iot_cloud_up = true;
+    sys_cloud_lift(c);
+}
+
+static void on_iot_cloud_disconnected(const app_event_t *evt, void *ctx)
+{
+    (void)evt;
+    app_system_ctx_t *c = (app_system_ctx_t *)ctx;
+    c->iot_cloud_up = false;
+    sys_cloud_lower(c);
 }
 
 static void on_reboot(const app_event_t *evt, void *ctx)
@@ -320,6 +361,8 @@ static esp_err_t app_system_init(void *ctx)
     app_event_subscribe(APP_EVT_AI_CLOUD_CONNECTED, on_ai_cloud_connected, ctx);
     app_event_subscribe(APP_EVT_AI_CLOUD_DISCONNECTED, on_ai_cloud_down, ctx);
     app_event_subscribe(APP_EVT_AI_CLOUD_ERROR, on_ai_cloud_down, ctx);
+    app_event_subscribe(APP_EVT_IOT_CLOUD_CONNECTED, on_iot_cloud_connected, ctx);
+    app_event_subscribe(APP_EVT_IOT_CLOUD_DISCONNECTED, on_iot_cloud_disconnected, ctx);
     app_event_subscribe(APP_EVT_WAKEUP, on_wakeup, ctx);
     app_event_subscribe(APP_EVT_REBOOT, on_reboot, ctx);
     app_event_subscribe(APP_EVT_FACTORY_RESET, on_factory_reset, ctx);
