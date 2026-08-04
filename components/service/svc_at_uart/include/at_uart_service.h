@@ -1,9 +1,7 @@
 /*
  * at_uart_service.h — AT UART service public API.
- *
- * Owns drv_at_uart and exposes registration seams for commands whose business
- * logic belongs to another service. The AT command tables stay in at_commands.c
- * and at_factory.c.
+ * Owns drv_at_uart; exposes registration seams for commands owned by other
+ * services. Command tables live in at_commands.c and at_factory.c.
  */
 
 #pragma once
@@ -21,58 +19,38 @@ extern "C" {
 const app_service_t *svc_at_uart_service(void);
 
 /**
- * @brief  Register a handler for object-model uplink frames from the MCU host.
- *
- * @note   Dependency-injection seam: svc_iot_cloud owns the object-model bridge
- *         (it needs the xcp_client handle), but the frames arrive on this UART.
- *         Registered once at init. Inbound PROP_CHANGE/EVENT_TRIGGER/PROP_NOTIFY
- *         report frames (0x0301/0x0302/0x0303) are routed to @p cb instead of
- *         the local command table. Passing NULL clears the handler.
- *
- * @param[in]  cb   Handler invoked on the drv_at_uart RX task, or NULL
- * @param[in]  ctx  Opaque pointer passed back to @p cb
+ * @brief Register a handler for object-model uplink frames from the MCU host.
+ * @note  DI seam: svc_iot_cloud owns the bridge, but the frames arrive here.
+ *        PROP_CHANGE/EVENT_TRIGGER/PROP_NOTIFY (0x0301-0x0303) route to @p cb.
+ *        NULL clears the handler.
+ * @param[in] cb  Handler invoked on the drv_at_uart RX task, or NULL
+ * @param[in] ctx Opaque pointer passed back to @p cb
  */
 void svc_at_uart_set_spec_handler(at_uart_async_cb_t cb, void *ctx);
 
 /**
- * @brief  Register a handler for the READ_OTA_START request from the MCU host.
- *
- * @note   Dependency-injection seam mirroring the spec handler: the XMODEM-OTA
- *         orchestration lives in svc_iot_cloud (it needs the OTA params and the
- *         xmodem transport), but the request arrives on this UART. When the host
- *         sends READ_OTA_START (0x0802) it is routed to @p cb instead of the
- *         local command table. Passing NULL clears the handler.
- *
- * @param[in]  cb   Handler invoked on the drv_at_uart RX task, or NULL
- * @param[in]  ctx  Opaque pointer passed back to @p cb
+ * @brief Register a handler for the READ_OTA_START request from the MCU host.
+ * @note  DI seam like the spec handler; READ_OTA_START (0x0802) routes to @p cb.
+ *        NULL clears the handler.
+ * @param[in] cb  Handler invoked on the drv_at_uart RX task, or NULL
+ * @param[in] ctx Opaque pointer passed back to @p cb
  */
 void svc_at_uart_set_ota_handler(at_uart_async_cb_t cb, void *ctx);
 
 /**
- * @brief  Register a handler for dialogue / audio-linkage command frames.
- *
- * @note   Dependency-injection seam mirroring the spec/OTA handlers: the dialogue
- *         and audio-control commands (DIALOGUE_STATUS 0x0405, AUDIO_INTERUPTION
- *         0x0406, MIC_ENABLE 0x0409, AUDIO_STOP 0x040a, TTS_ENABLE 0x040b,
- *         TEXT2SPEECH 0x040E) arrive on this UART but act on the AI dialog session
- *         state owned by svc_ai_cloud. When any of them arrives it is routed to
- *         @p cb instead of the local command table; the handler sends its own AT
- *         response. Passing NULL clears the handler.
- *
- * @param[in]  cb   Handler invoked on the drv_at_uart RX task, or NULL
- * @param[in]  ctx  Opaque pointer passed back to @p cb
+ * @brief Register a handler for dialogue / audio-linkage command frames.
+ * @note  DI seam: dialogue/audio commands (0x0405/0x0406/0x0409/0x040a/0x040b/
+ *        0x040E) route to @p cb, which sends its own AT response. NULL clears.
+ * @param[in] cb  Handler invoked on the drv_at_uart RX task, or NULL
+ * @param[in] ctx Opaque pointer passed back to @p cb
  */
 void svc_at_uart_set_dialogue_handler(at_uart_async_cb_t cb, void *ctx);
 
 /**
- * @brief  Factory (0x0Fxx) US673 action callbacks
- *
- * @note   Dependency-injection seam like the spec/OTA handlers: the factory
- *         audio-test / prompt / passthrough commands arrive on this UART but
- *         drive the US673, which svc_audio owns. svc_audio registers these; the
- *         factory command handlers invoke them and send the AT response
- *         themselves (keeping AT framing on this side of the seam). Each audio
- *         op returns 0 on success, non-zero on failure.
+ * @brief Factory (0x0Fxx) US673 action callbacks.
+ * @note  DI seam like the spec/OTA handlers: factory audio/prompt/passthrough
+ *        arrive on this UART but drive the US673, owned by svc_audio. Each op
+ *        returns 0 on success, non-zero on failure.
  */
 typedef struct {
     int  (*factory_audio)(int mode, void *ctx);       /*!< 0=off/1=1kHz/2=silence/3=loopback */

@@ -1,13 +1,7 @@
 /*
  * at_cmd_ids.h — AT control-plane command id contract (single source of truth).
- *
- * Every action_id that travels the drv_at_uart wire is defined here, grouped by
- * command page. REQ ids are sent by the originator; RSP ids set the high bit
- * (0x8000). These values are the on-wire contract fixed by the module / MCU
- * firmware — only the names are re-styled.
- *
- * Non-factory inbound commands are listed in at_commands.c:s_cmd_table; factory
- * commands are listed in at_factory.c:s_factory_table.
+ * REQ ids are sent by the originator; RSP ids set the high bit (0x8000). The
+ * values are the on-wire contract — only the names are re-styled.
  */
 #pragma once
 

@@ -35,7 +35,7 @@ static const char *TAG = "iot_spec";
 #define UART_PROTOCOL_ERR_UNSUPPORTED_REQ   (-5)
 #define UART_PROTOCOL_ERR_TIMEOUT           (-6)
 
-/* On-wire value-format tags (joyinside_format.h in the reference). */
+/* On-wire value-format tags. */
 enum {
     UART_XIOT_FORMAT_BOOL = 1,
     UART_XIOT_FORMAT_UINT8,
@@ -61,7 +61,7 @@ enum {
 #define SPEC_NOTIFY_RETRY_SEC        (5 * 60)
 #define SPEC_NOTIFY_OK_SEC           (3 * 60 * 60)
 
-/* Big-endian pack/unpack (joyinside_common.h in the reference). */
+/* Big-endian pack/unpack helpers. */
 #define READ_U16_BE(p)  ((uint16_t)((p)[0] << 8 | (p)[1]))
 #define READ_U32_BE(p)  ((uint32_t)((p)[0] << 24 | (p)[1] << 16 | (p)[2] << 8 | (p)[3]))
 #define READ_I16_BE(p)  ((int16_t)READ_U16_BE(p))
@@ -97,10 +97,7 @@ typedef struct {
 
 static esp_timer_handle_t s_poll_timer;
 
-/* The DID does not change during a boot (set at provisioning, cleared only by a
-   factory reset that reboots), so cache it once and hand out a stable pointer
-   like the reference global_get_did(). xiot_prop_info_t.did must stay valid
-   across the async MCU round-trip, which this pointer does. */
+/* DID is fixed per boot; cache it so the pointer stays valid across MCU round-trips. */
 static char s_did[64];
 
 static const char *iot_spec_did(void)
@@ -143,9 +140,8 @@ static void spec_result_release(spec_result_t *p)
     app_mem_free(p);
 }
 
-/* result_code_parse / action_result_code_parse 共用同一套 UART_PROTOCOL_* -> (status, description)
-   映射, 但落在两种不同布局的结构体上(xiot_prop_result_t 的 status 在 offset 0, xiot_action_result_t
-   的 status 在 action 字段之后), 不能靠同偏移合并成一个函数。抽出映射本体, 两个原函数收窄成 wrapper。 */
+/* Shared UART result-code -> (status, description) map; the two result
+   structs differ in layout, so each keeps a thin wrapper. */
 static void result_code_lookup(int code, int *status, const char **description)
 {
     switch (code) {
@@ -245,7 +241,7 @@ static int property_value_set(uint8_t type, const uint8_t *payload, xiot_prop_va
     }
     case UART_XIOT_FORMAT_COMBINATION:
     case UART_XIOT_FORMAT_ARRAY:
-        /* Combination/array values are not parsed (reference leaves this open). */
+        /* Combination/array values are not parsed. */
         break;
     default:
         return -1;
@@ -308,7 +304,7 @@ static uint16_t value_to_protocol(const xiot_prop_val_t *val, uint8_t *payload, 
         break;
     case XIOT_PROPERTY_TYPE_FLOAT:
     case XIOT_PROPERTY_TYPE_NUMBER: {
-        /* MCU side handles floats as fixed-point numbers, 1:1 with the reference. */
+        /* MCU uses fixed-point numbers scaled by 1e6. */
         if (cap < 10) {
             return 0;
         }
@@ -321,8 +317,7 @@ static uint16_t value_to_protocol(const xiot_prop_val_t *val, uint8_t *payload, 
     }
     case XIOT_PROPERTY_TYPE_STRING: {
         uint16_t str_len = val->s ? (uint16_t)strlen(val->s) : 0;
-        /* tag(1) + length(2) + bytes; drop the whole value if it would overrun
-           the fixed payload buffer rather than corrupt the heap. */
+        /* Drop the value if it would overrun the fixed payload buffer. */
         if ((uint32_t)offset + 3 + str_len > cap) {
             return 0;
         }
@@ -432,9 +427,7 @@ static void spec_prop_change(const uint8_t *payload, uint16_t payload_len)
     }
 
     for (uint8_t i = 0; i < count; i++) {
-        /* 每条属性至少 9 字节: siid(4)+piid(4)+type(1), 之后 property_value_set
-           按 type 再读 used_len 字节。畸形帧 count 与实际长度不符时, 在此截断
-           而非越界读 payload。已解析的条目仍上报。 */
+        /* Each prop needs >=9 bytes; truncate malformed frames instead of overreading. */
         if ((uint32_t)offset + 9 > payload_len) {
             joyinside_log_warn(TAG, "prop change: truncated at prop %u (offset=%u len=%u)",
                                (unsigned)i, (unsigned)offset, (unsigned)payload_len);
@@ -609,8 +602,7 @@ static void prop_read_rsp_cb(const uint8_t *payload, uint16_t payload_len, void 
             xiot_prop_info_t *info = p->infos + index;
             xiot_prop_result_t *result = p->prop_result + index;
 
-            /* 每条至少 10 字节: siid(4)+piid(4)+code(1)+type(1), 之后 read_result_generate
-               按 type 再读 used_len。畸形帧在此截断, 已解析条目仍上报。 */
+            /* Each prop needs >=10 bytes; truncate malformed frames. */
             if ((uint32_t)offset + 10 > payload_len) {
                 joyinside_log_warn(TAG, "prop read: truncated at prop %u (offset=%u len=%u)",
                                    (unsigned)i, (unsigned)offset, (unsigned)payload_len);
@@ -628,9 +620,7 @@ static void prop_read_rsp_cb(const uint8_t *payload, uint16_t payload_len, void 
             offset += used_len;
         }
     } else {
-        /* NULL payload = MCU timed out (or sent a zero-length frame). Answer the
-           cloud IQ with the module-side props already in p and release, instead
-           of leaking p and leaving the query unanswered (drv_at_uart contract). */
+        /* NULL payload = MCU timeout: reply with parsed module props and release. */
         joyinside_log_warn(TAG, "prop read: no MCU response; replying with module props only");
     }
 
@@ -847,8 +837,7 @@ static void prop_write_rsp_cb(const uint8_t *payload, uint16_t payload_len, void
             p->index++;
         }
     } else {
-        /* NULL payload = MCU timeout / zero-length frame: reply with the
-           module-side results already in p and release (drv_at_uart contract). */
+        /* NULL payload = MCU timeout: reply with parsed module results and release. */
         joyinside_log_warn(TAG, "prop write: no MCU response; replying with module results only");
     }
 
@@ -867,15 +856,12 @@ static void module_write_speaker(const xiot_prop_info_t *info, const xiot_prop_v
         joyinside_log_info(TAG, "cloud set volume: %d", vol);
         dev_info_set(KV_DEV_VOL, &vol, sizeof(vol));
         app_event_post_data(APP_EVT_VOLUME_CHANGED, &vol, sizeof(vol));
-        /* MCU host is notified via APP_EVT_VOLUME_CHANGED -> svc_at_uart
-           on_volume_changed -> AT_CMD_VOL_CHANGE_NOTIFY (posted just above). */
+        /* MCU host is notified via APP_EVT_VOLUME_CHANGED -> svc_at_uart. */
         iot_prop_change_speaker(AC_PIID_VOLUNE, XIOT_PROPERTY_TYPE_UINT8, (uint32_t)vol);
     } else if (info->piid == AC_PIID_AUDIO_ENABLE) {
         bool enable = (bool)val->u;
         joyinside_log_info(TAG, "cloud set audio_enable: %d", (int)enable);
-        /* Apply to US673 (the wake-enable SoT) on a real change, and let the
-           module learn via AUDIO_ENABLE_NOTIFY. The post is non-blocking; the
-           cloud confirm below runs on this (xcp) task, safe for the socket write. */
+        /* Apply to US673 on a real change; notify is non-blocking on the xcp task. */
         if (enable != drv_us673_get_wake_enable()) {
             drv_us673_set_wake_enable(enable);
             uint8_t enabled = enable ? 1 : 0;
@@ -936,8 +922,7 @@ void iot_spec_prop_write(const char *id, xiot_query_write_prop_params_t *write_p
             iot_timer_prop_write(info->piid, val, &p->prop_result[p->index]);
             p->index++;
         } else {
-            /* MCU-owned property: pack siid/piid + value, guarding the fixed
-               payload buffer (drop the prop rather than overrun on a huge value). */
+            /* Pack siid/piid + value, guarding the fixed payload buffer. */
             if (offset + 8 > SPEC_PAYLOAD_MAX) {
                 joyinside_log_warn(TAG, "write payload full; dropping MCU prop siid=%d piid=%d",
                          (int)info->siid, (int)info->piid);
@@ -1043,8 +1028,7 @@ static void invoke_action_rsp_cb(const uint8_t *payload, uint16_t payload_len, v
             }
         }
     } else {
-        /* NULL payload = MCU timeout / zero-length frame: reply with a timeout
-           status (siid/aiid unknown) and release, instead of leaking p. */
+        /* NULL payload = MCU timeout: reply TIMEOUT and release. */
         joyinside_log_warn(TAG, "invoke action: no MCU response; replying TIMEOUT");
         results.status = -1;
         results.description = "TIMEOUT";
@@ -1149,8 +1133,7 @@ static void poll_timer_cb(void *arg)
         return;   /* link down: re-armed by iot_connect_cb on the next connect */
     }
     protocol_req_notify_all();
-    /* Faithful 60s retry cadence; a PROP_NOTIFY from the host backs this off to
-       the 3h success interval (see spec_prop_notify). */
+    /* 60s retry; host PROP_NOTIFY backs off to the 3h success interval. */
     iot_spec_arm_notify_all(60);
 }
 

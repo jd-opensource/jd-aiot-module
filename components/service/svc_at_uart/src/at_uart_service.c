@@ -45,8 +45,7 @@ static void on_at_command(uint16_t action_id, const uint8_t *payload, uint16_t l
 }
 
 /* ── Proactive notify (device -> module), driven by app_event topics ──────────
-   Each runs on the event-pump task; raw_send only enqueues, so these stay
-   non-blocking as event handlers must. */
+   Runs on the event-pump task; raw_send only enqueues, so these stay non-blocking. */
 
 static void on_sys_state_changed(const app_event_t *evt, void *ctx)
 {

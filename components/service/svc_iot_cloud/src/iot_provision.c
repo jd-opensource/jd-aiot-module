@@ -42,8 +42,7 @@ static cJSON *parse_success_data(unsigned char *response, int len)
         cJSON_Delete(root);
         return NULL;
     }
-    /* Returns root (which owns data); caller reads data via GetObjectItem then
-       must cJSON_Delete(root). */
+    /* Returns root (owns data); caller must cJSON_Delete(root). */
     return root;
 }
 

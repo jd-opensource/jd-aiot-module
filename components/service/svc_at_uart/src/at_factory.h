@@ -1,9 +1,6 @@
 /*
  * at_factory.h — factory / production-line AT commands (0x0Fxx).
- *
- * A separate translation unit from at_commands.c because these pull in Wi-Fi
- * (production-line takeover) and route US673 audio actions cross-domain, whereas
- * at_commands.c stays focused on the self-contained control-plane commands.
+ * Kept separate from at_commands.c: these take over Wi-Fi and route US673 audio.
  */
 
 #pragma once

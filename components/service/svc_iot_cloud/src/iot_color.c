@@ -91,8 +91,7 @@ esp_err_t iot_color_request(const char *url, const char *body, iot_color_resp_fu
         goto out;
     }
 
-    /* Signature payload is appid & functionId & timestamp, HMAC-SHA256 with the
-       gateway secret, then lowercase-hex — byte-identical to the legacy path. */
+    /* Sign appid & functionId & timestamp with HMAC-SHA256, lowercase-hex. */
     snprintf(buff, COLOR_SIGN_BUF_SIZE, "%s&%s&%s", appid, functionid, timestamp_str);
     uint8_t digest[32] = {0};
     if (hmac_sha256_sign((const unsigned char *)COLOR_GATEWAY_SECRET_KEY, strlen(COLOR_GATEWAY_SECRET_KEY),

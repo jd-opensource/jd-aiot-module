@@ -1,9 +1,7 @@
 /*
  * iot_resource.h — download an external-host firmware image to the /mcu SPIFFS.
- *
- * Clean-room port of the reference resource_download.c. Used by the OTA action's
- * MCU (XMODEM-bridge) path: fetch the firmware over HTTPS into /mcu, verifying
- * MD5, so the XMODEM transmitter can later stream it to the external host.
+ * Used by the OTA action's MCU (XMODEM-bridge) path: fetch the firmware over
+ * HTTPS into /mcu with MD5 verification for the XMODEM transmitter.
  */
 
 #ifndef __IOT_RESOURCE_H__
@@ -25,16 +23,12 @@ extern "C" {
 int spiffs_delete_if_exist(const char *file_path);
 
 /**
- * @brief  Download a firmware image to a file, verifying its MD5
- *
- * @note   Synchronous (blocks until the whole file is fetched). Runs on the
- *         caller's thread. The file is created/truncated at file_path.
- *
- * @param[in]  url        Source URL (https via cert bundle)
- * @param[in]  file_path  Destination path (under /mcu)
- * @param[in]  file_size  Expected size in bytes (must match Content-Length)
- * @param[in]  md5        Expected 32-char lowercase MD5 (verified when 32 chars)
- *
+ * @brief Download a firmware image to a file, verifying its MD5.
+ * @note  Synchronous; runs on the caller's thread.
+ * @param[in] url        Source URL (https via cert bundle)
+ * @param[in] file_path  Destination path (under /mcu)
+ * @param[in] file_size  Expected size in bytes (must match Content-Length)
+ * @param[in] md5        Expected 32-char lowercase MD5 (verified when 32 chars)
  * @return 0 on success, -1 on any failure (open/download/size/MD5 mismatch)
  */
 int file_download(const char *url, const char *file_path, int file_size, const char *md5);

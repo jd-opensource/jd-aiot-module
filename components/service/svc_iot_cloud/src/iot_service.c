@@ -19,9 +19,7 @@ static const char *TAG = "iot_service";
 
 static volatile bool s_connecting;
 
-/* Blocking connect worker: activate the device certificate (if needed) then
-   bring up the xcp_client. Runs off the event-pump task because both steps
-   block (HTTPS cert activation, NVS reads, TLS-capable client creation). */
+/* Blocking connect worker (off the event-pump task): activate the cert, then start the client. */
 static void connect_task(void *arg)
 {
     (void)arg;
@@ -34,8 +32,7 @@ static void connect_task(void *arg)
     if (iot_cloud_start() != ESP_OK) {
         joyinside_log_warn(TAG, "xiot control cloud start failed");
     }
-    /* On success the xcp_client owns its worker thread + reconnect loop; link
-       state now flows from iot_connect_cb as APP_EVT_IOT_CLOUD_* events. */
+    /* After start, link state flows from iot_connect_cb as APP_EVT_IOT_CLOUD_* events. */
 
 done:
     s_connecting = false;
@@ -47,13 +44,8 @@ static void on_cloud_connect(const app_event_t *evt, void *ctx)
     (void)evt;
     (void)ctx;
 
-    /* APP_EVT_CLOUD_CONNECT is shared: app_system posts it once after NET_READY,
-       but the AI-cloud reconnect scheduler re-posts it on every AI link drop.
-       Debounce so those repeats never spawn a duplicate connect or a second
-       xcp_client. s_connecting covers the worker's lifetime; iot_cloud_is_started
-       covers from a successful start onward (the client then self-reconnects, so
-       it stays "started" for the rest of the boot). This handler runs on the
-       single event-pump task, so the flag needs no lock. */
+    /* Debounce the shared APP_EVT_CLOUD_CONNECT (re-posted on AI link drops) so
+       repeats never spawn a duplicate client. Single event-pump task: no lock. */
     if (iot_cloud_is_started() || s_connecting) {
         joyinside_log_warn(TAG, "xiot cloud connect ignored: already started/connecting");
         return;
@@ -81,18 +73,12 @@ static esp_err_t iot_service_init(void *ctx)
         joyinside_log_err(TAG, "Failed to subscribe APP_EVT_CLOUD_CONNECT: %s", esp_err_to_name(err));
         return err;
     }
-    /* Create the notify-all poll timer and register the object-model uplink
-       handler with svc_at_uart (dependency-injection seam). */
+    /* Register the object-model uplink handler with svc_at_uart. */
     iot_spec_init();
-    /* Wire the OTA line: register the US673 CIAS OTA inbound-frame handler with
-       drv_us673, and hand joyinside_ota the US673-push callback so a combined
-       network OTA continues into the US673 chip after the ESP32 image lands. */
+    /* Register the US673 CIAS OTA handler and hand joyinside_ota the US673-push callback. */
     iot_us673_ota_init();
     joyinside_ota_register_us673_ota(iot_us673_ota_start);
-    /* Wire the external-host (MCU) XMODEM OTA bridge: register the READ_OTA_START
-       host handler with svc_at_uart and the XMODEM completion callback with
-       drv_at_uart, so a non-combined firmware push streams to the host and its
-       result is reported to the cloud. */
+    /* Register the external-host XMODEM OTA bridge (READ_OTA_START + completion). */
     iot_xmodem_ota_init();
     /* Start the device-timer worker and restore persisted alarms from NVS. */
     iot_timer_init();

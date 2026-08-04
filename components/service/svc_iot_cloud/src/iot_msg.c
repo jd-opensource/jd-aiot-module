@@ -26,13 +26,10 @@
 
 static const char *TAG = "iot_msg";
 
-/* Object-model queries run on the xcp_client worker thread and reply via param
-   (the client). Property read/write and non-OTA actions are bridged to the MCU
-   host by iot_spec; the OTA action is handled here (combined firmware via
-   joyinside_ota, MCU firmware via the XMODEM bridge); children are answered
-   locally until there are child devices. */
+/* Queries run on the xcp_client worker thread and reply via param. Property
+   read/write and non-OTA actions go through iot_spec; OTA is handled here. */
 
-/* Reference cloud.c helper: find a typed value inside an action's args by piid. */
+/* Find a typed value inside an action's args by piid. */
 static xiot_prop_val_t *find_action_piid(xiot_action_t *action, int piid, int type)
 {
     for (int i = 0; i < action->arg_cnt; i++) {
@@ -52,10 +49,8 @@ static xiot_prop_val_t *find_action_piid(xiot_action_t *action, int piid, int ty
     return NULL;
 }
 
-/* OTA action (siid == AC_SRV_OTA); ported from the reference cloud.c OTA branch.
-   Runs on the xcp_client worker thread. type == "Firmware" -> combined-firmware
-   network OTA (this device + US673); other types -> MCU XMODEM bridge (block B,
-   declined for now). Always replies with a well-formed action-result IQ. */
+/* OTA action (siid == AC_SRV_OTA) on the xcp worker thread. "Firmware" type ->
+   combined-firmware network OTA; other types -> MCU XMODEM bridge. */
 static void ota_action_handle(void *client, const char *id, xiot_query_action_params_t *params)
 {
     xiot_action_result_t result = {0};
@@ -79,12 +74,8 @@ static void ota_action_handle(void *client, const char *id, xiot_query_action_pa
             result.status = -1;
             result.description = "check ota message error";
         } else if (strcasecmp(ota_param.type, AC_PIID_FIRMWARE_TYPE_MODEL_STRING) == 0) {
-            /* Combined firmware: one download carrying the ESP32 image + the
-               US673 image. Reject if any OTA is already running (lesson #16):
-               joyinside_ota_is_running() covers the ESP32 download phase,
-               iot_us673_ota_is_running() the async US673 CIAS push, and
-               iot_xmodem_ota_is_running() an in-flight external-host transfer
-               whose reboot must not collide with this one. */
+            /* Combined firmware: one download with the ESP32 + US673 images.
+               Reject if any OTA phase is already running. */
             if (joyinside_ota_is_running() || iot_us673_ota_is_running() || iot_xmodem_ota_is_running()) {
                 joyinside_log_warn(TAG, "OTA already in progress, reject duplicate action");
                 result.status = -1;
@@ -96,14 +87,10 @@ static void ota_action_handle(void *client, const char *id, xiot_query_action_pa
                 joyinside_ota_start(ota_param.url, iot_ota_state_report, ota_param.md5, NULL);
             }
         } else {
-            /* MCU firmware for an external host: download it to /mcu, then hand
-               it to the XMODEM bridge (ported from the reference cloud.c). The
-               download blocks this xcp worker thread — faithful to the reference,
-               and acceptable because OTA is exclusive. */
+            /* MCU firmware: download to /mcu, then hand to the XMODEM bridge.
+               Blocks this xcp worker thread (OTA is exclusive). */
             if (joyinside_ota_is_running() || iot_us673_ota_is_running() || iot_xmodem_ota_is_running()) {
-                /* An OTA (including an in-flight XMODEM transfer that outlives its
-                   triggering action) is already running. Reject, so we don't
-                   delete the /mcu image being streamed out from under it. */
+                /* Reject: a transfer may be streaming the /mcu image we'd delete. */
                 joyinside_log_warn(TAG, "OTA already in progress, reject MCU OTA action");
                 result.status = -1;
                 result.description = "ota busy";
@@ -111,9 +98,7 @@ static void ota_action_handle(void *client, const char *id, xiot_query_action_pa
                 char file_path[IOT_OTA_FIRMWARE_NAME_MAX_LEN] = {0};
                 snprintf(file_path, sizeof(file_path), "%s/%s.bin", DOWNLOAD_FILE_PATH, ota_param.version);
 
-                /* Delete the previously downloaded image (freeing /mcu space)
-                   before fetching the new one. Safe now: the guard above ensures
-                   no transfer is reading it. */
+                /* Delete the previous image before fetching the new one. */
                 xiot_ota_param_t last = {0};
                 if (dev_info_get(KV_MCU_OTA_PARAMS, (char *)&last, sizeof(last)) == ESP_OK &&
                     last.fireware_path[0] != '\0') {
@@ -136,13 +121,11 @@ static void ota_action_handle(void *client, const char *id, xiot_query_action_pa
                 } else {
                     result.status = 0;
                     result.description = "OK";
-                    /* Persist the params only after a good download+crc, so a
-                       stray READ_OTA_START never serves a failed/half image. */
+                    /* Persist only after a good download+crc, so READ_OTA_START never serves a bad image. */
                     if (dev_info_set(KV_MCU_OTA_PARAMS, &ota_param, sizeof(ota_param)) != ESP_OK) {
                         joyinside_log_err(TAG, "MCU OTA: persist params failed");
                     }
-                    /* Hand a heap copy to the bridge (it owns and frees it); the
-                       READ_OTA_START handler reads the params back from KV. */
+                    /* Heap copy owned by the bridge; READ_OTA_START re-reads params from KV. */
                     xiot_ota_param_t *param = (xiot_ota_param_t *)app_mem_calloc_psram(1, sizeof(*param));
                     if (param) {
                         memcpy(param, &ota_param, sizeof(*param));
@@ -181,19 +164,13 @@ static void on_dev_unbind(const xiot_message_bind_info_t *info)
     if (strcmp(info->did, did) != 0) {
         return;
     }
-    /* Faithful to the reference: an unbind for this device wipes provisioning and
-       reboots back to BLE setup (app_system's factory-reset handler clears
-       ssid/psk/botid/vol, keeping identity). The reference author flagged this as
-       a server-side-bug workaround; it is reversible (re-provision) so it is
-       ported as-is. See the S2.4 decision note in the handoff. */
+    /* Unbind wipes provisioning and reboots to BLE setup (factory reset). */
     joyinside_log_warn(TAG, "xiot device unbind for this DID; triggering factory reset");
     app_event_post(APP_EVT_FACTORY_RESET);
 }
 
-/* Derive and persist the AI-cloud device token from a get-access-key result:
-   device_token = lowercase-hex md5(accessKey). Stored to KV as a string, read
-   later by ai_outbound to build the voiceCall init's deviceToken JWT. 1:1 with
-   the reference cloud.c XIOT_MSG_TYPE_IQ_RESULT_GET_ACCESS_KEY handler. */
+/* Persist device_token = lowercase-hex md5(accessKey); ai_outbound reads it
+   from KV to build the voiceCall init JWT. */
 static void on_get_access_key(const char *access_key)
 {
     if (!access_key || !access_key[0]) {
@@ -218,8 +195,7 @@ static void on_get_access_key(const char *access_key)
     joyinside_log_info(TAG, "device_token provisioned");
 }
 
-/* Ask the cloud for the access key so we can derive the AI-cloud device token.
-   Sent once per connect only when the token is not already in KV. */
+/* Ask for the access key to derive the device token, unless already in KV. */
 static void request_access_key(void *client)
 {
     char token[33] = {0};
@@ -272,9 +248,7 @@ void iot_msg_dispatch(void *ctx, xiot_cloud_msg_t *msg, void *param)
         on_get_access_key(msg->get_key.access_key);
         break;
     case XIOT_MSG_TYPE_IQ_RESULT_GET_TIMESTAMP:
-        /* Time sync via xiot is dormant in the reference (the periodic query is
-           never armed); device time comes from BLE/AT. Batch 6 owns the SNTP
-           evaluation. Logged as informational only. */
+        /* xiot time sync is dormant; device time comes from BLE/AT. */
         joyinside_log_info(TAG, "xiot timestamp result received (not consumed)");
         break;
     case XIOT_MSG_TYPE_MESSAGE_CLOUD_READY:
@@ -288,12 +262,8 @@ void iot_msg_dispatch(void *ctx, xiot_cloud_msg_t *msg, void *param)
 }
 
 /* --- Cloud-init gated property report -----------------------------------------
-   The cloud finishes an init step after the link comes up; property/event uploads
-   sent before it completes can be dropped. So we hold the initial report until the
-   cloud pushes urn:xiot:connection status-changed(ready=true), with a 5s timeout as
-   a fallback. Whichever fires first reports; s_report_done makes it run exactly once
-   per connect (a late ready after the timeout is ignored). Reset on disconnect so
-   the next connect gates again. */
+   Hold the initial report until cloud init is ready (or the timeout fires);
+   runs at most once per connect. */
 #define CLOUD_READY_TIMEOUT_S   10
 
 static bool s_report_done;
@@ -308,8 +278,7 @@ static void start_property_report(void)
     if (s_ready_timeout_timer) {
         esp_timer_stop(s_ready_timeout_timer);   /* no-op if already fired */
     }
-    /* Same report as before, only deferred: module props + arm the MCU full-property
-       poll. Uses the live client handle (the timeout path has no param to pass). */
+    /* Deferred report: module props + arm the MCU full-property poll. */
     void *client = iot_cloud_get_client();
     iot_property_module_notify(client);
     iot_spec_arm_notify_all(10);
@@ -347,13 +316,10 @@ void iot_connect_cb(void *param, int is_connect)
     iot_cloud_set_connected(is_connect != 0);
     if (is_connect) {
         joyinside_log_info(TAG, "xiot control cloud connected");
-        /* Defer the property report until cloud init completes (status-changed
-           ready) or the 5s fallback fires — sending before then can be dropped. */
+        /* Defer the report until cloud init completes or the fallback fires. */
         s_report_done = false;
         arm_ready_timeout();
-        /* Fetch the access key (once) to derive the AI-cloud device token, the
-           JWT key the voiceCall session init requires (see ai_outbound). Not a
-           property upload, so it stays here at connect time. */
+        /* Fetch the access key once to derive the AI-cloud device token. */
         request_access_key(param);
         app_event_post(APP_EVT_IOT_CLOUD_CONNECTED);
     } else {

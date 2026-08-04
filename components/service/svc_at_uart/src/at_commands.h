@@ -1,10 +1,7 @@
 /*
  * at_commands.h — AT control-plane command table (svc_at_uart internal).
- *
- * Every non-factory inbound AT command is registered in s_cmd_table in
- * at_commands.c. Commands whose real ownership belongs to another service are
- * represented here by thin callback handlers, so the AT command table stays in
- * one place without pulling domain logic into svc_at_uart.
+ * Non-factory inbound commands are registered in s_cmd_table; service-owned
+ * commands get thin callback handlers here.
  */
 
 #pragma once

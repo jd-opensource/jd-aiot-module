@@ -20,8 +20,7 @@
 
 static const char *TAG = "iot_property";
 
-/* devinfo reports no COMBINATION props, so only STRING values own heap. Timer
-   COMBINATION values are built and released inside iot_timer. */
+/* Only STRING values own heap here; timer COMBINATIONs are handled in iot_timer. */
 static void devinfo_val_release(xiot_prop_val_t *vals, int cnt)
 {
     for (int i = 0; i < cnt; i++) {

@@ -28,9 +28,7 @@ static const char *TAG = "iot_us673_ota";
 #define CIAS_CMD_OTA_DATA_OK       0x0514
 #define CIAS_CMD_OTA_DATA_FINISH   0x0515
 
-/* Per-packet data size. Payload = seq(4B) + data must stay <= the CIAS wire cap
-   (DRV_US673_FEED_MAX_LEN = 1024), or the receiver drops it as an over-length
-   frame (lesson #17 case ①). 4 + 1020 = 1024 = the cap. */
+/* Payload = seq(4B) + data must fit the CIAS wire cap (DRV_US673_FEED_MAX_LEN = 1024). */
 #define CIAS_OTA_PKT_SIZE          1020
 #define CIAS_OTA_MAX_RETRY         100      /* per-packet retries */
 #define CIAS_OTA_RESP_TIMEOUT_MS   5000     /* per-frame response timeout */

@@ -10,11 +10,8 @@
 #include "xcp_client.h"
 #include "iot_msg.h"
 
-/* Buffer layout mirrors the reference (cloud.c): the certificate, private key
-   and access URL live in one persistent PSRAM block. The xcp_client aliases the
-   cert/key pointers (xcp_new stores them, not a copy) and dereferences them on
-   every (re)connect from its own thread — so this block MUST outlive the client;
-   it is never freed for the life of the link. */
+/* Persistent PSRAM block for cert/key/url: xcp_client aliases these pointers
+   and uses them from its own thread, so the block must outlive the client. */
 #define IOT_DEV_CERT_MAX   1024
 #define IOT_DEV_KEY_MAX    512
 #define IOT_URL_MAX        256
@@ -86,7 +83,7 @@ esp_err_t iot_cloud_start(void)
         goto fail;
     }
 
-    /* feature_version defaults to 1 when unset, 1:1 with the reference. */
+    /* feature_version defaults to 1 when unset. */
     uint8_t feature_version = 1;
     if (dev_info_get(KV_DEV_FEATURE_VERSION, (char *)&feature_version, sizeof(feature_version)) != ESP_OK) {
         joyinside_log_warn(TAG, "No feature version; using default 1");
@@ -97,10 +94,7 @@ esp_err_t iot_cloud_start(void)
     snprintf(url + used, IOT_URL_MAX - used, "/%s/%u/%u", did, (unsigned)pid, (unsigned)feature_version);
     joyinside_log_info(TAG, "Connect xiot cloud url: %s", url);
 
-    /* dev_type is passed as (char *)&feature_version, 1:1 with the reference
-       (xcp_client_new strdup's it immediately, so the local's lifetime is fine).
-       This is a faithful port of a behaviour that cannot be verified without the
-       real JD cloud; see the S2.4 decision note in the handoff. */
+    /* dev_type = (char *)&feature_version; xcp_client_new strdups it immediately. */
     s_ctx = xcp_client_new(did, (const char *)&feature_version, cert, key);
     if (!s_ctx) {
         joyinside_log_err(TAG, "xcp_client_new failed");

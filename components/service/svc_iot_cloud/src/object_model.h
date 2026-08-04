@@ -1,9 +1,6 @@
 /*
  * object_model.h — JD xiot object-model service/property/action id map.
- *
- * Ported as-is from the reference (temp_code/main/xiot_cloud/object_model.h):
- * these siid/piid/aiid/eiid numbers are the wire contract with the JD cloud, so
- * they are kept 1:1. Private to svc_iot_cloud.
+ * siid/piid/aiid/eiid numbers are the wire contract with the JD cloud.
  */
 
 #ifndef __OBJECT_MODEL_H__

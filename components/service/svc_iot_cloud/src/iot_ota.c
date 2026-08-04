@@ -100,7 +100,7 @@ int xiot_check_ota_message(xiot_props_t *p, xiot_ota_param_t *param)
             strncpy(param->version, p->vals[i].s, sizeof(param->version) - 1);
             param->version[sizeof(param->version) - 1] = '\0';
         } else if (piid == AC_PIID_MD5) {
-            /* Reference tolerates a mistyped md5 (logs, keeps going). */
+            /* Tolerate a mistyped md5 (log and keep going). */
             if (p->vals[i].type != XIOT_PROPERTY_TYPE_STRING) {
                 joyinside_log_err(TAG, "piid(%d) md5 not string (%d)", AC_PIID_MD5, p->vals[i].type);
             } else {

@@ -1,13 +1,6 @@
 /*
  * iot_msg.h — xiot control-link callbacks (message dispatch + connect state).
- *
- * These are the two callbacks registered with xcp_client_register_notify. Both
- * run on the xcp_client worker thread, NOT the app event-pump task.
- *
- * S2.4 scope: connection plane + a healthy protocol skeleton. Object-model
- * property/action/children queries are answered with safe empty/decline
- * responses (so the cloud's IQ queries do not hang) but carry no real data yet
- * — S2.5 (object model) and S2.7 (spec protocol) fill in the bodies.
+ * Both callbacks run on the xcp_client worker thread, NOT the event-pump task.
  */
 
 #pragma once

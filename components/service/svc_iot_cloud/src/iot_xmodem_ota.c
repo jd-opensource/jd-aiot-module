@@ -17,12 +17,8 @@
 
 static const char *TAG = "iot_xmodem_ota";
 
-/* True across the whole logical MCU OTA (WRITE_OTA_START sent -> transfer done /
-   declined). The transfer is async and outlives the triggering action, so this
-   guards a second OTA (or a staged-file delete) from disrupting it. Touched from
-   the xcp worker (set), the RX task (cleared on response/transfer-done) and the
-   host handler; a volatile bool suffices — only the xcp worker sets it, and it is
-   the single thread that starts an OTA, so its check-then-set is race-free. */
+/* True across the whole logical MCU OTA; guards a second OTA / file delete.
+   Only the xcp worker sets it, so the check-then-set is race-free (volatile). */
 static volatile bool s_running;
 
 bool iot_xmodem_ota_is_running(void)
@@ -35,7 +31,7 @@ bool iot_xmodem_ota_is_running(void)
 
 #define WRITE_OTA_START_RSP_TIMEOUT_MS  400
 
-/* Big-endian pack (wire byte order matches the reference / the AT command set). */
+/* Big-endian pack (AT command set wire byte order). */
 #define PUT_U32_BE(buf, off, val)                          \
     do {                                                   \
         (buf)[(off)++] = (uint8_t)(((val) >> 24) & 0xFF);  \
@@ -49,10 +45,8 @@ bool iot_xmodem_ota_is_running(void)
 static void write_ota_start_rsp(const uint8_t *payload, uint16_t len, void *user_data)
 {
     (void)len;
-    /* drv_at_uart guarantees exactly one call: payload==NULL means the host did
-       not ack within the timeout. Either way we own user_data and free it. The
-       real transfer is not started here — it begins when the host sends
-       READ_OTA_START (the reference likewise only logs this ack). */
+    /* Exactly one call: NULL payload = ack timeout. The transfer begins when the
+       host sends READ_OTA_START. */
     if (payload == NULL) {
         joyinside_log_warn(TAG, "WRITE_OTA_START: host ack timeout");
         s_running = false;
@@ -89,8 +83,7 @@ int iot_xmodem_ota_start_at_protocol(void *user_data)
     if (!drv_at_uart_send(AT_CMD_WRITE_OTA_START, AT_CMD_WRITE_OTA_START_RSP,
                           payload, off, WRITE_OTA_START_RSP_TIMEOUT_MS,
                           write_ota_start_rsp, param)) {
-        /* Not enqueued -> the response callback will never run, so release the
-           param here (ownership was transferred to this call) and clear the flag. */
+        /* Not enqueued -> callback never runs: free param and clear the flag here. */
         joyinside_log_err(TAG, "WRITE_OTA_START enqueue failed");
         s_running = false;
         app_mem_free(param);
@@ -101,9 +94,7 @@ int iot_xmodem_ota_start_at_protocol(void *user_data)
 
 /* ── host -> us: serve the image over XMODEM (READ_OTA_START) ──────────────── */
 
-/* Terminal failure while answering READ_OTA_START: tell the host the start
-   failed, report the OTA failure to the cloud (so it does not hang pending), and
-   clear the in-progress flag. */
+/* Terminal failure: tell the host the start failed, report OTA failure to the cloud, clear flag. */
 static void read_ota_fail(void)
 {
     uint8_t fail = READ_OTA_START_FAIL;
@@ -140,8 +131,7 @@ static void on_read_ota_start(uint16_t action_id, const uint8_t *payload, uint16
         return;
     }
 
-    /* Open the transmitter first (the only fallible step) while still in AT mode,
-       so the start-response reflects it and can still be sent. */
+    /* Prepare the transmitter (the only fallible step) while still in AT mode. */
     if (drv_at_uart_xmodem_prepare(param->fireware_path, param->fireware_size) != ESP_OK) {
         joyinside_log_err(TAG, "READ_OTA_START: xmodem prepare failed");
         read_ota_fail();
@@ -149,8 +139,7 @@ static void on_read_ota_start(uint16_t action_id, const uint8_t *payload, uint16
         return;
     }
 
-    /* Build and send the success response, then commit (which drains this frame
-       to the wire before the transfer's first byte). */
+    /* Send the success response, then commit (drains this frame to the wire first). */
     uint8_t rsp[128] = {0};
     uint16_t off = 0;
     rsp[off++] = READ_OTA_START_SUCCESS;
@@ -188,9 +177,7 @@ static void on_xmodem_done(bool success, void *ctx)
     } else {
         iot_ota_state_report(NULL, OTA_STATE_FAIL, OTA_STATE_RESULT_WRITE_FLASH_FAILED, 0);
     }
-    /* Re-poll the host's full property set shortly after (the reference delays
-       ~10s then re-arms notify-all; the one-shot timer does the same without
-       blocking the RX task). */
+    /* Re-poll the host's full property set shortly after (one-shot, non-blocking). */
     iot_spec_arm_notify_all(10);
 }
 

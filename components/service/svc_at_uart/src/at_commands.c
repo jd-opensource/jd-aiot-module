@@ -50,8 +50,7 @@ void at_commands_set_dialogue_handler(at_uart_async_cb_t cb, void *ctx)
 #define AT_STR_FIELD_MAX            64      /* Per identity string field cap */
 #define AT_TONE_RSP_LEN             32      /* Legacy fixed tone-response size */
 
-/* Big-endian pack/unpack for the identity payload (wire-compatible with the
-   module; kept byte-for-byte identical to the legacy protocol). */
+/* Big-endian pack/unpack for the identity payload (legacy wire format). */
 #define AT_READ_U16_BE(p)  ((uint16_t)((p)[0] << 8 | (p)[1]))
 #define AT_READ_U32_BE(p)  ((uint32_t)((p)[0] << 24 | (p)[1] << 16 | (p)[2] << 8 | (p)[3]))
 #define AT_PUT_U32_BE(buf, off, val)                       \
@@ -102,9 +101,7 @@ static void handle_read_status(const uint8_t *payload, uint16_t len)
 {
     (void)payload;
     (void)len;
-    /* app_sys_state_t values 0..5 map 1:1 onto the legacy status byte the
-       module expects (wait-uart/not-config/configed-no-wifi/wifi/no-cloud/
-       cloud); 0xFF = unknown. */
+    /* app_sys_state_t 0..5 map onto the legacy status byte; 0xFF = unknown. */
     uint8_t st = (uint8_t)app_system_get_state();
     drv_at_uart_raw_send(AT_CMD_READ_STATUS_RSP, &st, 1);
 }
@@ -255,8 +252,7 @@ static void handle_write_pid(const uint8_t *payload, uint16_t len)
     joyinside_log_info(TAG, "Write PID: pid=%u appid=%u feature=%u model=%u",
              (unsigned)pid, (unsigned)appid, (unsigned)feature_ver, (unsigned)model_id);
 
-    /* Persist each field; the byte layout mirrors handle_read_pid so KV and
-       wire stay round-trip compatible with the legacy firmware. */
+    /* Byte layout mirrors handle_read_pid so KV and wire stay round-trip compatible. */
     char appid_str[32] = {0};
     snprintf(appid_str, sizeof(appid_str), "%d", (int)appid);
     if (dev_info_set(KV_DEV_PID, &pid, sizeof(pid)) != ESP_OK ||
@@ -307,9 +303,7 @@ static void handle_sleep(const uint8_t *payload, uint16_t len)
     (void)len;
     uint8_t status = AT_STATUS_OK;
     drv_at_uart_raw_send(AT_CMD_SLEEP_RSP, &status, 1);
-    /* Deep sleep is a system power transition (like reboot/factory_reset): ack
-       here, then hand off to app_system so the actual power-off + esp_deep_sleep
-       runs off the AT dispatch task and after the RSP has drained the wire. */
+    /* Ack here; the actual power-off runs off the AT dispatch task via APP_EVT_SLEEP. */
     app_event_post(APP_EVT_SLEEP);
 }
 
@@ -359,9 +353,7 @@ static void handle_tone_set(const uint8_t *payload, uint16_t len)
     joyinside_log_info(TAG, "Tone set: accepted (tone persistence not yet implemented)");
 }
 
-/* AT+SET_GAIN: payload[0]=MIC analog gain, payload[1]=AEC analog gain (0..19).
- * Forwards to US673 via CIAS 0x0122; US673 applies immediately if mic is open,
- * else caches for next open. */
+/* SET_GAIN: mic gain (0..19) + AEC gain, forwarded to US673 via CIAS 0x0122. */
 static void handle_set_gain(const uint8_t *payload, uint16_t len)
 {
     uint8_t status = AT_STATUS_OK;

@@ -19,9 +19,7 @@ static const char *TAG = "at_factory";
 #define FACTORY_SSID_MAX     31
 #define FACTORY_PASSWORD_MAX 63
 
-/* Wi-Fi status byte reported by 0x0F04 (wire values fixed by the tooling). The
-   fine-grained password-error / ssid-not-exist states of the legacy firmware are
-   not distinguishable through wifi_manager events, so only 0..3 are produced. */
+/* Wi-Fi status byte for 0x0F04; only 0..3 are produced via wifi_manager events. */
 typedef enum {
     FACTORY_WIFI_CONNECTED = 0,
     FACTORY_WIFI_DISCONNECTED,
@@ -79,9 +77,7 @@ static void factory_wifi_event(wifi_manager_event_t evt, void *ctx)
     }
 }
 
-/* Production-line takeover: stop BLE provisioning and claim wifi_manager's event
-   callback for factory status. Clobbers svc_wifi's callback by design — factory
-   test is an exclusive mode. Idempotent: init happens once. */
+/* Factory mode: stop BLE and claim wifi_manager's event callback (idempotent). */
 static bool factory_wifi_takeover(void)
 {
     app_event_post(APP_EVT_BLE_STOP);
@@ -188,8 +184,7 @@ static void handle_audio_test(const uint8_t *payload, uint16_t len)
         drv_at_uart_raw_send(AT_CMD_FACTORY_AUDIO_TEST_RSP, &rsp, 1);
         return;
     }
-    /* Answer OK first: mode 0 power-cycles US673 (~1 s block) inside the op, so
-       respond before running it to avoid a tool-side RSP timeout. */
+    /* Reply OK first: mode 0 blocks ~1s power-cycling US673 inside the op. */
     uint8_t rsp = FACTORY_STATUS_OK;
     drv_at_uart_raw_send(AT_CMD_FACTORY_AUDIO_TEST_RSP, &rsp, 1);
     s_ops.factory_audio((int)mode, s_ops_ctx);
@@ -218,8 +213,7 @@ static void handle_passthrough(const uint8_t *payload, uint16_t len)
 {
     (void)payload;
     (void)len;
-    /* No AT response: entering the bridge silences logs and the byte stream
-       becomes raw CIAS; an AT frame here would corrupt the tool's parser. */
+    /* No AT response: the byte stream becomes raw CIAS after this. */
     if (s_ops.us673_passthrough) {
         s_ops.us673_passthrough(s_ops_ctx);
     }
@@ -228,10 +222,7 @@ static void handle_passthrough(const uint8_t *payload, uint16_t len)
 static void handle_set_dialogue_mode(const uint8_t *payload, uint16_t len)
 {
     uint8_t rsp = FACTORY_STATUS_OK;
-    /* Missing payload -> 0xFF sentinel (falls into the >1 FAIL branch). Unlike
-       handle_audio_test (which defaults missing to 0/"off" — a legal mode),
-       a missing dialogue-mode byte must NOT silently read as 0 (single-turn):
-       it would flip a live session's duplex without the tool's intent. */
+    /* Missing payload -> 0xFF (FAIL); must not default to 0 and flip duplex. */
     uint8_t mode = (payload && len >= 1) ? payload[0] : 0xFF;
     if (mode > 1 || !s_ops.set_dialogue_mode) {
         joyinside_log_err(TAG, "Invalid/unhandled dialogue mode: %u (expect 0=single/1=multi)",

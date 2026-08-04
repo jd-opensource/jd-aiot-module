@@ -22,19 +22,15 @@
 
 static const char *TAG = "iot_timer";
 
-/* AT control-plane host notify sent when a timer fires (protocol.c 1:1). */
+/* AT control-plane host notify sent when a timer fires. */
 #define IOT_TIMER_SWITCH_CMD        0x0109
 
 #define IOT_TIMER_MAX               (XIOT_PIID_TIMER_MAX - XIOT_PIID_TIMER_1 + 1)   /* 25: slots 0..23 + countdown slot 24 */
 #define IOT_TIMER_COUNTDOWN_SLOT    (IOT_TIMER_MAX - 1)
 #define IOT_DID_MAX                 64
 
-/* Bounded wall-clock re-check while at least one alarm is armed. The wall clock
-   can be adjusted underneath us (BLE settimeofday / AT TIME_SYNC / a restored
-   alarm whose epoch only becomes reachable once the clock is set) and nothing
-   posts an event for that, so the worker re-reads time() at least this often
-   instead of sleeping monotonically all the way to a possibly-stale deadline.
-   With no alarm armed it blocks indefinitely (zero idle wakeups). */
+/* Bounded wall-clock re-check while an alarm is armed (the clock can be
+   adjusted underneath us); blocks indefinitely when no alarm is armed. */
 #define IOT_TIMER_RECHECK_MS        2000
 
 typedef struct {
@@ -48,9 +44,7 @@ typedef struct {
 } iot_timer_prop_t;
 
 static iot_timer_prop_t  s_timers[IOT_TIMER_MAX];
-/* Due-list scratch for the worker. Only timer_worker touches this (single
-   task), so no lock needed; moved off the stack to cut ~700B from the worker's
-   peak depth during a full-table fire. */
+/* Due-list scratch for the worker (single task, no lock); off-stack to cut peak depth. */
 static iot_timer_prop_t  s_due[IOT_TIMER_MAX];
 static SemaphoreHandle_t s_lock;
 static TaskHandle_t      s_worker;
@@ -67,7 +61,7 @@ static int slot_for_piid(uint32_t piid)
     return -1;
 }
 
-/* Persist the whole table. Caller holds s_lock so the blob is consistent. */
+/* Persist the whole table; caller holds s_lock. */
 static void persist_locked(void)
 {
     if (dev_info_set(KV_TIMER_CONFIG, s_timers, sizeof(s_timers)) != ESP_OK) {
@@ -177,8 +171,7 @@ static void timer_fire(const iot_timer_prop_t *snap)
 {
     joyinside_log_info(TAG, "Timer fired: piid=%u on_off=%d", (unsigned)snap->piid, (int)snap->on_off);
 
-    /* Notify the MCU host (fire-and-forget: no ack needed, and this is suppressed
-       during an XMODEM transfer, which is the correct time to drop it). */
+    /* Fire-and-forget host notify (suppressed during XMODEM transfers). */
     uint8_t payload = snap->on_off ? 1 : 0;
     drv_at_uart_raw_send(IOT_TIMER_SWITCH_CMD, &payload, 1);
 
@@ -224,8 +217,7 @@ static void timer_worker(void *arg)
         if (next == UINT32_MAX) {
             wait = portMAX_DELAY;
         } else {
-            /* Sleep exactly to the deadline when it is within one re-check window,
-               otherwise cap at the window so a wall-clock adjustment is noticed. */
+            /* Cap sleep at the re-check window so wall-clock adjustments are noticed. */
             uint32_t delta_sec = (next > (uint32_t)now) ? (next - (uint32_t)now) : 0U;
             uint32_t delta_ms = (delta_sec >= IOT_TIMER_RECHECK_MS / 1000U)
                                     ? IOT_TIMER_RECHECK_MS
@@ -351,12 +343,7 @@ void iot_timer_prop_write(uint32_t piid, const xiot_prop_val_t *val, xiot_prop_r
     bool valid = false;
 
     xiot_props_t *props = val->p;
-    /* TIME/COUNTDOWN are read here as INT32 while build_timer_combination reports
-       them as UINT32. This asymmetry is the on-wire contract (the cloud sends
-       timer TIME/COUNTDOWN as INT32; the type tag is decided on the MCU/spec
-       side), kept 1:1 with the reference cloud.c. Do NOT "align" write to UINT32
-       — that would drop legal writes and leave timestamp 0, firing armed timers
-       immediately. */
+    /* Cloud sends TIME/COUNTDOWN as INT32; keep this asymmetry (on-wire contract). */
     for (int i = 0; i < props->prop_cnt; i++) {
         xiot_prop_info_t *pinfo = props->infos + i;
         xiot_prop_val_t *pval = props->vals + i;
@@ -394,8 +381,7 @@ void iot_timer_prop_write(uint32_t piid, const xiot_prop_val_t *val, xiot_prop_r
         return;
     }
 
-    /* Echo the new state back to the cloud as a property change (1:1 reference).
-       The received combination is reused, so nothing is freed here. */
+    /* Echo the new state back as a property change; combination is reused, not freed. */
     void *client = iot_cloud_get_client();
     if (!client || !iot_cloud_is_connected()) {
         return;

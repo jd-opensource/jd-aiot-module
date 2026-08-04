@@ -74,8 +74,7 @@ int file_download(const char *url, const char *file_path, int file_size, const c
         return -1;
     }
 
-    /* url/file_path/md5 stay valid for the whole (synchronous) download, so the
-       context just borrows them — no need to copy as the reference did. */
+    /* Context borrows url/file_path/md5; they stay valid for the synchronous download. */
     download_ctx_t ctx = {0};
     ctx.file_size = file_size;
     ctx.download_size = 0;
