@@ -43,6 +43,10 @@ void xcp_client_register_notify(void *ctx, xcp_msg_cb_t msg_cb, xcp_connect_evt_
 
 int xcp_client_is_connected(void *ctx);
 
+/**
+ * @brief 由 original(SHA512 hex)生成 accesskey
+ * @note  accesskey 容量必须 >= 129 字节(128 hex 字符 + NUL)。输出始终 NUL 终止。
+ */
 void xcp_client_generate_accesskey(char *original, char *accesskey);
 
 #endif

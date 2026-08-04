@@ -308,14 +308,16 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base, int32_t e
                 break;
                 
             case WIFI_EVENT_STA_DISCONNECTED:
+            {
                 joyinside_log_info(TAG, "WIFI disconnect.");
                 _global_wifi_manager->status = JOYINSIDE_WIFI_STATE_DISCONNECTED;
                 wifi_mgr_emit(WIFI_MGR_EVT_DISCONNECTED);
                 //wifi_manager_connect(NULL, NULL); //
                 wifi_event_sta_disconnected_t* dis_event = (wifi_event_sta_disconnected_t*) event_data;
-                joyinside_log_err(TAG, "Wifi connect failed, reason: %d", dis_event->reason);   
-                wifi_manager_timer_reset();            
+                joyinside_log_err(TAG, "Wifi connect failed, reason: %d", dis_event->reason);
+                wifi_manager_timer_reset();
                 break;
+            }
 
             case WIFI_EVENT_SCAN_DONE:
             

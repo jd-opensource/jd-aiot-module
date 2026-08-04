@@ -83,7 +83,11 @@ void xcp_client_generate_accesskey(char *original, char *accesskey)
     }
     joyinside_log_debug(TAG, "accessKey: %s", hexString);
 
-    strncpy(accesskey, hexString, sizeof(hexString) - 1);
+    /* hexString 恰为 128 hex 字符(SHA512 输出 64 字节 × 2)。strncpy 按源大小
+       截断不保证 NUL 终止, 调用方若把 accesskey 当 C 字符串用会越界读。
+       显式 NUL 终止: 契约要求 accesskey 容量 >= 129 字节(128 hex + NUL)。 */
+    memcpy(accesskey, hexString, 128);
+    accesskey[128] = '\0';
 }
 
 void *xcp_client_new(const char *did, const char *dev_type, const char *dev_crt, const char *dev_key)

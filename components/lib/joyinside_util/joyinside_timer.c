@@ -258,7 +258,10 @@ joyinside_timer_t *joyinside_timer_create(char *name,
     if (delay_ms > 0) {
         int ret = joyinside_timer_start(timer, delay_ms);
         if ( ret != ESP_OK ) {
-            //free(timer);
+            /* start 失败必须释放: 调用方拿不到指针无法自行 free, 否则确定性泄漏
+               一个 struct joyinside_timer。stop 已在 start 失败路径内由 timer_update
+               保守处理, 这里只需 free 控制结构。 */
+            free(timer);
             return NULL;
         }
     }

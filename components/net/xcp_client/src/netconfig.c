@@ -132,8 +132,16 @@ static int device_setup(netconfig_ctx_t *ctx, cJSON *msg, struct sockaddr_in *ad
             return -1;
         }
     } else {
+        /* 明文 PSK 分支: 配网是外部输入, 必须按缓冲区容量截断并 NUL 终止。
+           psk_material[64] 容纳 WPA PSK 最长 63 字节 + NUL; 超长视为非法配网参数。 */
         psk_len_material = strlen(psk_);
-        strcpy(psk_material, psk_);
+        if (psk_len_material >= sizeof(psk_material)) {
+            joyinside_log_err(TAG, "psk too long (%u >= %u)",
+                               psk_len_material, (unsigned)sizeof(psk_material));
+            return -1;
+        }
+        memcpy(psk_material, psk_, psk_len_material);
+        psk_material[psk_len_material] = '\0';
     }
 
     char psk_real[128] = {0x00};

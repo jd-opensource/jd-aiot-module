@@ -16,8 +16,10 @@ static const char *TAG = "js_time";
 
 uint64_t joyinside_get_tick_ms(void)
 {
-    uint64_t tick_count = xTaskGetTickCount() * ((int)portTICK_PERIOD_MS); // 返回Tick数
-    return tick_count;
+    /* 全程 uint64: xTaskGetTickCount() 是 uint32, ~42.9 天(1ms tick)时若先按 32 位
+       乘 portTICK_PERIOD_MS 会溢出。先扩到 uint64 再乘, 消除溢出与 (int) cast 的
+       有符号 UB。这是全工程定时器基准(joyinside_timer 依赖它做到期判断)。 */
+    return ((uint64_t)xTaskGetTickCount()) * portTICK_PERIOD_MS;
 }
 
 uint64_t joyinside_get_timestamp_ms(void)
