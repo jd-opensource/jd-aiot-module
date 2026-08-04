@@ -4,6 +4,9 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+
 #include "joyinside_log.h"
 #include "cJSON.h"
 
@@ -187,6 +190,11 @@ esp_err_t ai_auth_ensure_botid(void)
             break;
         }
         joyinside_log_warn(TAG, "Request botid attempt %d failed", i + 1);
+        if (i + 1 < AI_AUTH_RETRY_MAX) {
+            /* 指数退避?鉴权在 connect_task 阻塞上下文, 简单线性退避比连发
+               三次对上端更宽容 (review S5)。 */
+            vTaskDelay(pdMS_TO_TICKS(500));
+        }
     }
 
     if (dev_info_get(KV_JOYINSIDE_BOTID, botid, sizeof(botid)) != ESP_OK || strlen(botid) == 0) {

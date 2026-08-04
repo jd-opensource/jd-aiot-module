@@ -6,8 +6,9 @@
 #include <strings.h>
 
 #include "joyinside_log.h"
-
 #include "joyinside_time.h"
+
+#include "app_mem.h"
 #include "ai_crypto.h"
 
 #define WS_NONCE_LEN       16
@@ -68,7 +69,7 @@ char *ai_ws_generate_auth_params(const char *access_key_id, const char *access_k
                         strlen("&accessSign=") + strlen(signature) + 1 +
                         strlen("&interruptCleanAsrBuf=true") + 1;
 
-    params = (char *)malloc(params_len);
+    params = (char *)app_mem_alloc(params_len);
     if (!params) {
         joyinside_log_err(TAG, "Auth params: OOM");
         return NULL;

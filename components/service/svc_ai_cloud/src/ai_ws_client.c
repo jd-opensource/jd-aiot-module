@@ -13,6 +13,7 @@
 
 #include "app_event.h"
 #include "app_task_prio.h"
+#include "app_mem.h"
 #include "svc_dev_info.h"
 #include "ai_ws_params.h"
 #include "ai_session.h"
@@ -131,14 +132,14 @@ static char *build_signed_uri(void)
     }
 
     size_t uri_len = strlen(AI_WS_BASE_URI) + strlen(params) + 1;
-    char *uri = (char *)malloc(uri_len);
+    char *uri = (char *)app_mem_alloc(uri_len);
     if (!uri) {
         joyinside_log_err(TAG, "OOM building WS URI");
-        free(params);
+        app_mem_free(params);
         return NULL;
     }
     snprintf(uri, uri_len, "%s%s", AI_WS_BASE_URI, params);
-    free(params);
+    app_mem_free(params);
     return uri;
 }
 
@@ -159,7 +160,7 @@ esp_err_t ai_ws_client_connect(void)
     }
 
     esp_err_t err = esp_websocket_client_set_uri(s_client, uri);
-    free(uri);
+    app_mem_free(uri);
     if (err != ESP_OK) {
         joyinside_log_err(TAG, "WebSocket set_uri failed: %s", esp_err_to_name(err));
         return err;

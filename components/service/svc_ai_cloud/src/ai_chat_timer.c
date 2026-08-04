@@ -30,8 +30,7 @@ static const char *TAG = "ai_chat_timer";
 #define AI_CHAT_MAX_DRAIN_WAITS   (15)   /* ~30s cap on draining before force-end */
 
 /* Worker task: low priority (below WS_CLIENT=5, see app_task_prio.h), unpinned. */
-#define AI_CHAT_WORKER_PRIO       (3)
-#define AI_CHAT_WORKER_STACK      (4 * 1024)
+#define AI_CHAT_WORKER_STACK      APP_TASK_STACK_CHAT_TIMER
 
 static esp_timer_handle_t s_timer;                 /* one-shot; module-private */
 static TaskHandle_t       s_worker;                /* dedicated teardown task */
@@ -122,7 +121,7 @@ esp_err_t ai_chat_timer_init(ai_chat_timer_timeout_cb_t on_timeout)
         .name        = "ai_chat_to",
         .fn          = chat_timer_worker,
         .stack_bytes = AI_CHAT_WORKER_STACK,
-        .priority    = AI_CHAT_WORKER_PRIO,
+        .priority    = APP_TASK_PRIO_CHAT_TIMER,
         .core_id     = APP_TASK_CORE_ANY,
         .caps        = 0,
     };

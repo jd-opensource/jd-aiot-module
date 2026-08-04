@@ -9,6 +9,8 @@
 #include "mbedtls/md.h"
 #include "mbedtls/md5.h"
 
+#include "app_mem.h"
+
 int ai_crypto_md5_hex(const char *data, int len, char hash[33])
 {
     unsigned char digest[16] = {0};
@@ -57,11 +59,12 @@ int ai_crypto_signature(char *access_key_id, char *access_key_secret, char *acce
     values[4] = bot_id;
 
     for (i = 0; i < calc_count; i++) {
-        lower_keys[i] = strdup(keys[i]);
+        lower_keys[i] = (char *)app_mem_alloc(strlen(keys[i]) + 1);
         if (!lower_keys[i]) {
             ret = -2;
             goto finish;
         }
+        strcpy(lower_keys[i], keys[i]);
         for (p = lower_keys[i]; *p; p++) {
             *p = tolower((unsigned char)*p);
         }
@@ -70,7 +73,7 @@ int ai_crypto_signature(char *access_key_id, char *access_key_secret, char *acce
 
     qsort(lower_keys, calc_count, sizeof(char *), compare_keys);
 
-    joint_str = (char *)malloc(max_len);
+    joint_str = (char *)app_mem_alloc(max_len);
     if (!joint_str) {
         ret = -2;
         goto finish;
@@ -124,11 +127,11 @@ finish_md:
 finish:
     for (i = 0; i < calc_count; i++) {
         if (lower_keys[i]) {
-            free(lower_keys[i]);
+            app_mem_free(lower_keys[i]);
         }
     }
     if (joint_str) {
-        free(joint_str);
+        app_mem_free(joint_str);
     }
     return ret;
 }

@@ -325,8 +325,7 @@ static void d_event_func(cJSON *content_obj)
                            ? roundId_obj->valuestring : "";
 
     for (int i = 0; i < sizeof(event_process_table) / sizeof(process_table_t); i++) {
-        if ((strlen(event_process_table[i].name) == strlen(type_obj->valuestring)) &&
-            (strncmp(type_obj->valuestring, event_process_table[i].name, strlen(event_process_table[i].name)) == 0)) {
+        if (strcmp(type_obj->valuestring, event_process_table[i].name) == 0) {
             if (round_id[0]) {
                 joyinside_log_info(TAG, "event %s roundId=%s", event_process_table[i].name, round_id);
             } else {
@@ -510,8 +509,7 @@ static void d_book_func(cJSON *content_obj)
     }
     cJSON *event_data = cJSON_GetObjectItem(content_obj, "eventData");
     for (int i = 0; i < sizeof(book_process_table) / sizeof(process_table_t); i++) {
-        if ((strlen(book_process_table[i].name) == strlen(type_obj->valuestring)) &&
-            (strncmp(type_obj->valuestring, book_process_table[i].name, strlen(book_process_table[i].name)) == 0)) {
+        if (strcmp(type_obj->valuestring, book_process_table[i].name) == 0) {
             book_process_table[i].func(event_data);
             break;
         }
@@ -546,8 +544,7 @@ static void cloud_recv_process(cJSON *root)
     }
     cJSON *content_obj = cJSON_GetObjectItem(root, "content");
     for (int i = 0; i < sizeof(content_process_table) / sizeof(process_table_t); i++) {
-        if ((strlen(content_process_table[i].name) == strlen(content_type_obj->valuestring)) &&
-            (strncmp(content_process_table[i].name, content_type_obj->valuestring, strlen(content_type_obj->valuestring)) == 0)) {
+        if (strcmp(content_process_table[i].name, content_type_obj->valuestring) == 0) {
             content_process_table[i].func(content_obj);
             break;
         }
