@@ -42,7 +42,7 @@ ESP-IDF **v5.5.4**,target **esp32s3**。优先用 skills:`/build`、`/flash`、`
 
 ## 架构 / 坑 去哪看(懒加载,别预读)
 
-**开工纪律**:新窗口/新任务**只读 `HANDOFF.md`** 一份就够了(架构+进度+剩余工作)。知识库文档(overview/lessons/设备初始化流程)是"卡住了才查"的 FAQ,**禁止开工时整份预读**——lessons 按顶部触发表关键词 **grep 只读命中小节**。结构事实走 codegraph,不翻文档。
+**开工纪律**:新窗口。知识库文档(overview/lessons/设备初始化流程)是"卡住了才查"的 FAQ,**禁止开工时整份预读**——lessons 按顶部触发表关键词 **grep 只读命中小节**。结构事实走 codegraph,不翻文档。
 
 工程的经验/流程文档**不在本仓库**,在独立知识库 `D:\Work\knowledge-base\projects\joyinside-esp32s3-tk\`:
 
