@@ -1,9 +1,6 @@
 /*
- * app_task.h — task factory.
- *
- * All tasks are created through one entry point from an explicit spec, so
- * stack/priority/core/caps are always stated together. Named values for the
- * product's tasks live in app_task_prio.h.
+ * app_task.h — task factory: one entry point so stack/priority/core/caps are
+ * always stated together (named values in app_task_prio.h).
  */
 
 #pragma once
@@ -20,10 +17,7 @@ extern "C" {
 #endif
 
 /**
- * @brief  Task creation spec
- *
- *         Fully describes one task. Prefer the named constants in
- *         app_task_prio.h for priority/core/stack rather than literals.
+ * @brief  Task creation spec (prefer app_task_prio.h constants over literals)
  */
 typedef struct {
     const char     *name;         /*!< Task name (for debugger / logs) */
@@ -37,19 +31,10 @@ typedef struct {
 /**
  * @brief  Create a task from a spec
  *
- * @note   When spec->caps is non-zero the task is created with a caps-tagged
- *         stack; such a task MUST delete itself with vTaskDeleteWithCaps().
- *         When caps is 0 the task uses the default heap and deletes with
- *         vTaskDelete(NULL) as usual.
+ * @note   caps != 0 creates a caps-tagged stack; such tasks must delete
+ *         themselves with vTaskDeleteWithCaps().
  *
- * @param[in]   spec        Task description; must be non-NULL with a valid fn
- * @param[in]   arg         Argument passed to the task function
- * @param[out]  out_handle  Optional; receives the created task handle
- *
- * @return
- *       - ESP_OK               On success
- *       - ESP_ERR_INVALID_ARG  If spec, spec->fn or spec->name is NULL
- *       - ESP_ERR_NO_MEM       If the task could not be created
+ * @return  ESP_OK, ESP_ERR_INVALID_ARG, or ESP_ERR_NO_MEM
  */
 esp_err_t app_task_create(const app_task_spec_t *spec, void *arg, TaskHandle_t *out_handle);
 

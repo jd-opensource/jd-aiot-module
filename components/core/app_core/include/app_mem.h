@@ -1,22 +1,12 @@
 /*
- * app_mem.h — memory allocation policy (the project memory standard).
+ * app_mem.h — tiered allocation policy (the project memory standard).
  *
- * One allocation entry point per memory tier, so every allocation states its
- * intent at the call site. Free is tier-agnostic. See DISCIPLINE below.
+ * One entry point per tier (internal/psram/dma) states intent at the call
+ * site; free is tier-agnostic.
  *
- * DISCIPLINE
- *   - An object and every buffer/string it owns live in ONE tier.
- *   - Every struct that owns heap gets exactly one *_destroy(); alloc/free
- *     are symmetric — never express "not freed here" with a comment only.
- *   - Tier choice:
- *       internal  small control structs, anything touched by ISR/DMA-adjacent
- *                 code, short-lived scratch, linked-list nodes.
- *       psram     large or bulk buffers (> ~512 B), media, JSON, protocol
- *                 payloads, per-connection buffers.
- *       dma       buffers handed to a peripheral DMA engine (e.g. LCD).
- *   - Large resident buffers (play ring, prompt, WS frame, decode) are
- *     allocated once at init and registered via app_mem_pool_register() so the
- *     resident footprint is auditable and releasable for low-power.
+ * DISCIPLINE: an object and its buffers live in ONE tier; every heap-owning
+ * struct has exactly one *_destroy() (alloc/free symmetric); large resident
+ * buffers are registered via app_mem_pool_register() for auditability.
  */
 
 #pragma once
@@ -32,11 +22,9 @@ extern "C" {
 #endif
 
 /**
- * @brief  Allocate from internal RAM (default tier: small control structs)
+ * @brief  Allocate from internal RAM (small control structs)
  *
- * @param[in]  size  Bytes to allocate
- *
- * @return Pointer to the block, or NULL on failure (caller must log/handle)
+ * @return  Block pointer, or NULL on failure
  */
 void *app_mem_alloc(size_t size);
 
@@ -61,47 +49,33 @@ void *app_mem_calloc_psram(size_t n, size_t size);
 void *app_mem_alloc_dma(size_t size);
 
 /**
- * @brief  Duplicate a string into internal RAM
+ * @brief  Duplicate a string into internal RAM (NULL-safe)
  *
- * @return New NUL-terminated copy, or NULL (on OOM or NULL input)
+ * @return  New NUL-terminated copy, or NULL on OOM/NULL input
  */
 char *app_mem_strdup(const char *s);
 
 /**
- * @brief  Duplicate a string into PSRAM
+ * @brief  Duplicate a string into PSRAM (NULL-safe)
+ *
+ * @return  New NUL-terminated copy, or NULL on OOM/NULL input
  */
 char *app_mem_strdup_psram(const char *s);
 
 /**
- * @brief  Free a block from any tier
- *
- * @note   Safe on NULL. Works regardless of which app_mem_alloc* produced it.
- *
- * @param[in]  ptr  Block to free, or NULL
+ * @brief  Free a block from any tier (NULL-safe)
  */
 void app_mem_free(void *ptr);
 
 /**
- * @brief  Register a long-lived resident buffer for auditing
+ * @brief  Register a long-lived resident buffer for auditing (metadata only)
  *
- * @note   Records metadata only; does not take ownership. Intended for the few
- *         large buffers that live for the process lifetime.
- *
- * @param[in]  name  Stable label (not copied; use a string literal)
- * @param[in]  ptr   The resident buffer
- * @param[in]  size  Its size in bytes
- *
- * @return
- *       - ESP_OK               On success
- *       - ESP_ERR_INVALID_ARG  If name or ptr is NULL
- *       - JOYINSIDE_ERR_REGISTRY_FULL If the resident table is full
+ * @return  ESP_OK, ESP_ERR_INVALID_ARG, or JOYINSIDE_ERR_REGISTRY_FULL
  */
 esp_err_t app_mem_pool_register(const char *name, void *ptr, size_t size);
 
 /**
- * @brief  Log current heap free/largest per tier plus registered residents
- *
- * @param[in]  tag  Short context label included in the log line
+ * @brief  Log heap free/largest per tier plus registered residents
  */
 void app_mem_dump(const char *tag);
 

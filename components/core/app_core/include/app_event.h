@@ -1,9 +1,8 @@
 /*
- * app_event.h — application event bus.
+ * app_event.h — typed event bus on a FreeRTOS queue.
  *
- * A typed topic layer on its own FreeRTOS queue: the queue feeds a dispatch
- * loop that runs on the main control task. Services decouple by posting/
- * subscribing to topics instead of calling each other.
+ * Services decouple by posting/subscribing to topics; dispatch runs on the
+ * main control task (app_event_run).
  */
 
 #pragma once
@@ -19,10 +18,7 @@ extern "C" {
 #endif
 
 /**
- * @brief  Application event topics
- *
- *         Stable id namespace for the event bus. Values are plain ints on the
- *         wire; keep 0 reserved so an unset event is never dispatched.
+ * @brief  Application event topics (stable ids; 0 reserved as unset)
  */
 typedef enum {
     APP_EVT_NONE = 0,             /*!< Reserved; never posted */
@@ -63,38 +59,27 @@ typedef enum {
 } app_event_id_t;
 
 /**
- * @brief  Max payload carried *inline* (by value) inside the queued event
+ * @brief  Max payload carried inline (by value) in the queue element
  *
- *         Payloads up to this size travel by value in the queue element (copied
- *         at post, readable during dispatch): no heap, no ownership, no lifetime
- *         rules. This covers the common small events (state bytes, volume,
- *         timestamps). Larger payloads spill to a bus-owned heap block instead
- *         (see app_event_post_data / APP_EVENT_PAYLOAD_HEAP_MAX). The queue
- *         element grows by this much; keep it modest.
+ *         Larger payloads spill to a bus-owned heap block instead
+ *         (see app_event_post_data / APP_EVENT_PAYLOAD_HEAP_MAX).
  */
 #define APP_EVENT_PAYLOAD_MAX  128
 
 /**
- * @brief  Hard upper bound on a single event's payload, in bytes
+ * @brief  Hard upper bound on a single event's payload
  *
- *         Payloads in (APP_EVENT_PAYLOAD_MAX, APP_EVENT_PAYLOAD_HEAP_MAX] are
- *         carried in a transient PSRAM block the bus owns and frees after
- *         dispatch. A defensive cap: the largest real payload on this bus is a
- *         ~500 B AT control frame; posts above this are rejected.
+ *         Larger payloads travel in a transient PSRAM block the bus frees
+ *         after dispatch; posts above this cap are rejected.
  */
 #define APP_EVENT_PAYLOAD_HEAP_MAX  2048
 
 /**
- * @brief  A dispatched event: topic id plus an optional payload
+ * @brief  A queued event: topic id plus optional payload
  *
- *         Value type held in the queue. The payload is either inline in @c data
- *         (len <= APP_EVENT_PAYLOAD_MAX) or in a bus-owned heap block at @c heap
- *         (larger). Either way the bus owns the payload storage for its whole
- *         life: copied in at post time, released after dispatch — so the pointer
- *         handed to handlers is valid only for the duration of the call.
- *
- *         Handlers should read the payload via app_event_payload() + @c len and
- *         must not retain the pointer or free anything.
+ *         Payload is inline in @c data or in a bus-owned heap block at @c heap;
+ *         the bus owns it for its whole life, so the pointer handed to
+ *         handlers is valid only for the duration of the call.
  */
 typedef struct {
     app_event_id_t id;    /*!< Topic that was posted */
@@ -106,10 +91,7 @@ typedef struct {
 /**
  * @brief  Payload pointer for an event, regardless of inline/heap storage
  *
- * @param[in]  evt  The dispatched event
- *
- * @return  Pointer to @p evt->len payload bytes, or NULL when there is no
- *          payload. Valid only for the duration of the handler call.
+ * @return  Pointer to @p evt->len payload bytes, or NULL when no payload
  */
 static inline const void *app_event_payload(const app_event_t *evt)
 {
@@ -117,106 +99,65 @@ static inline const void *app_event_payload(const app_event_t *evt)
 }
 
 /**
- * @brief  Event handler callback
+ * @brief  Event handler; invoked on the dispatch task, must not block
  *
- *         Invoked on the event-dispatch (main control) task. Handlers MUST NOT
- *         block: any long/blocking work belongs in a dedicated service task.
- *
- * @param[in]  evt  The dispatched event (topic id + inline payload). Valid only
- *                  for the duration of this call; copy out anything you keep.
- * @param[in]  ctx  The context pointer supplied at subscribe time
+ * @param[in]  evt  Dispatched event; pointer valid only for this call
+ * @param[in]  ctx  Context supplied at subscribe time
  */
 typedef void (*app_event_handler_t)(const app_event_t *evt, void *ctx);
 
 /**
- * @brief  Initialise the event bus (queue + dispatch state)
+ * @brief  Initialise the event bus (queue + dispatch state); call once
  *
- * @note   Call once, before any subscribe/post. Does not create a task; the
- *         dispatch loop runs via app_event_run() on the caller's task.
+ * @note   No task is created; dispatch runs via app_event_run() on the caller's task.
  *
- * @return
- *       - ESP_OK        On success
- *       - ESP_ERR_NO_MEM  If the queue or bus state could not be allocated
+ * @return  ESP_OK, or ESP_ERR_NO_MEM if the queue could not be allocated
  */
 esp_err_t app_event_init(void);
 
 /**
- * @brief  Subscribe a handler to a topic
+ * @brief  Subscribe a handler to a topic; same (id, handler, ctx) is a no-op
  *
- * @note   Multiple handlers may subscribe to the same topic; all are invoked,
- *         in subscription order, on the dispatch task. Subscribing the same
- *         (id, handler, ctx) triple twice is idempotent: the second call is a
- *         no-op, so a re-initialised service never double-dispatches.
- *
- * @param[in]  id       Topic to subscribe to (0 < id < APP_EVT_MAX)
+ * @param[in]  id       Topic (0 < id < APP_EVT_MAX)
  * @param[in]  handler  Callback; must be non-NULL and non-blocking
  * @param[in]  ctx      Opaque context passed back to the handler
  *
- * @return
- *       - ESP_OK                On success (or already subscribed)
- *       - ESP_ERR_INVALID_ARG   If id is out of range or handler is NULL
- *       - JOYINSIDE_ERR_REGISTRY_FULL  If the subscriber table is full
+ * @return  ESP_OK, ESP_ERR_INVALID_ARG, or JOYINSIDE_ERR_REGISTRY_FULL
  */
 esp_err_t app_event_subscribe(app_event_id_t id, app_event_handler_t handler, void *ctx);
 
 /**
- * @brief  Unsubscribe a handler from a topic
+ * @brief  Remove a subscription (must match the subscribe-time triple)
  *
- * @note   Must match the exact (id, handler, ctx) triple used at subscribe
- *         time. Safe to call from outside the dispatch task; the change is
- *         visible to the next dispatched event. Intended for the low-power /
- *         graceful-shutdown path (see app_service stop/deinit).
+ * @note   Visible to the next dispatched event; for the low-power shutdown path.
  *
- * @param[in]  id       Topic to unsubscribe from
- * @param[in]  handler  Handler registered at subscribe time
- * @param[in]  ctx      Context registered at subscribe time
- *
- * @return
- *       - ESP_OK             If the subscription was found and removed
- *       - ESP_ERR_INVALID_ARG  If id is out of range or handler is NULL
- *       - ESP_ERR_NOT_FOUND  If no matching subscription exists
+ * @return  ESP_OK, ESP_ERR_INVALID_ARG, or ESP_ERR_NOT_FOUND
  */
 esp_err_t app_event_unsubscribe(app_event_id_t id, app_event_handler_t handler, void *ctx);
 
 /**
- * @brief  Post a topic to the bus, no payload (non-blocking)
+ * @brief  Post a topic, no payload (non-blocking)
  *
- * @param[in]  id  Topic to post (0 < id < APP_EVT_MAX)
- *
- * @return
- *       - ESP_OK               On success
- *       - ESP_ERR_INVALID_ARG  If id is out of range
- *       - ESP_ERR_NO_MEM       If the event queue is full (event dropped)
+ * @return  ESP_OK, ESP_ERR_INVALID_ARG, or ESP_ERR_NO_MEM if the queue is full (dropped)
  */
 esp_err_t app_event_post(app_event_id_t id);
 
 /**
- * @brief  Post a topic to the bus with a payload (non-blocking)
+ * @brief  Post a topic with a payload (always copied; caller keeps ownership)
  *
- * @note   @p data is always copied — the caller keeps ownership of its buffer
- *         and it need not outlive this call. Payloads up to
- *         APP_EVENT_PAYLOAD_MAX are copied inline into the queued event (no
- *         heap); larger payloads (up to APP_EVENT_PAYLOAD_HEAP_MAX) are copied
- *         into a transient PSRAM block the bus owns and frees after dispatch.
+ * @note   Payloads up to APP_EVENT_PAYLOAD_MAX travel inline; larger ones go to
+ *         a transient PSRAM block the bus frees after dispatch.
  *
- * @param[in]  id    Topic to post (0 < id < APP_EVT_MAX)
+ * @param[in]  id    Topic (0 < id < APP_EVT_MAX)
  * @param[in]  data  Payload to copy, or NULL when @p len is 0
- * @param[in]  len   Payload length in bytes (0 <= len <= APP_EVENT_PAYLOAD_HEAP_MAX)
+ * @param[in]  len   Payload length (0 <= len <= APP_EVENT_PAYLOAD_HEAP_MAX)
  *
- * @return
- *       - ESP_OK               On success
- *       - ESP_ERR_INVALID_ARG  If id is out of range, len > APP_EVENT_PAYLOAD_HEAP_MAX,
- *                              or len > 0 with data == NULL
- *       - ESP_ERR_NO_MEM       If the heap payload could not be allocated, or the
- *                              event queue is full (event dropped)
+ * @return  ESP_OK, ESP_ERR_INVALID_ARG, or ESP_ERR_NO_MEM (heap alloc failed / queue full, dropped)
  */
 esp_err_t app_event_post_data(app_event_id_t id, const void *data, size_t len);
 
 /**
- * @brief  Run the event-dispatch loop on the calling task
- *
- * @note   Blocks forever, delivering events to handlers. Intended to be the
- *         last call in app_main's control task.
+ * @brief  Run the dispatch loop on the calling task (blocks forever)
  */
 void app_event_run(void);
 

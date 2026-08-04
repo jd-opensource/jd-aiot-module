@@ -1,26 +1,20 @@
 /*
- * app_task_prio.h — the single source of truth for task scheduling.
+ * app_task_prio.h — single source of truth for task scheduling (priority /
+ * core affinity / stack size named here instead of scattered literals).
  *
- * Every task's priority, core affinity and stack size is named here so the
- * whole system's scheduling is visible in one place (the old tree scattered
- * these as magic numbers across 15 xTaskCreate* sites).
- *
- * PRIORITY MAP (higher number = higher priority; FreeRTOS SMP, 2 cores)
- *
+ * PRIORITY MAP (higher = higher priority; SMP 2 cores)
  *   9  CIAS_TX / AI_SEND   UART egress + WS uplink: must not be starved
  *   8  CIAS_RX             US673 frame ingress
  *   5  WS_CLIENT / BOOK_PING
- *   4  BOOK                deliberately BELOW WS_CLIENT so audiobook download
- *                          never starves the WS ping/pong keepalive
- *   3  TIMER_SCHED         device-timer worker (scans for due alarms, fires)
- *   1  EVENT_PUMP          runs on the main control task (app_main)
+ *   4  BOOK                below WS_CLIENT so book download never starves keepalive
+ *   3  TIMER_SCHED         device-timer worker
+ *   1  EVENT_PUMP          main control task (app_main)
  *
- * LOAD-BEARING INVARIANT: BOOK(4) < WS_CLIENT(5) == BOOK_PING(5). The book
- * downloader must sit below the WS client, or heavy CDN pulls starve keepalive
- * and the connection drops. Do not reorder without re-reading the rationale.
+ * LOAD-BEARING INVARIANT: BOOK(4) < WS_CLIENT(5) == BOOK_PING(5) — do not
+ * reorder without re-reading the rationale.
  *
- * CORE AFFINITY: CIAS RX/TX are pinned to core 1 to keep US673 UART timing off
- * the Wi-Fi/main core. Everything else is unpinned (SMP-scheduled).
+ * CORE AFFINITY: CIAS RX/TX pinned to core 1 (US673 UART timing off the
+ * Wi-Fi/main core); everything else unpinned.
  */
 
 #pragma once

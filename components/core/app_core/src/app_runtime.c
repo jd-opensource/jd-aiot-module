@@ -13,13 +13,9 @@
 
 static const char *TAG = "app_runtime";
 
-/* Route cJSON's allocator to PSRAM. cJSON has no InitHooks of its own at link
- * time; without this its malloc/free fall back to the default heap, which under
- * CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=0 lands on internal RAM or PSRAM
- * nondeterministically. Pinning it to PSRAM makes large cloud/iot_spec JSON
- * trees land in external RAM deterministically. heap_caps_free is safe on both
- * PSRAM and internal-RAM blocks, so any cJSON node allocated before this runs
- * (there shouldn't be any at this point) still frees correctly. */
+/* Route cJSON allocations to PSRAM so large JSON trees land deterministically
+   in external RAM (default heap placement is nondeterministic under
+   CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=0). heap_caps_free handles both tiers. */
 static void *cjson_psram_malloc(size_t sz)
 {
     return app_mem_alloc_psram(sz);
