@@ -1,6 +1,6 @@
 idf_component_register(
     SRCS
-        "src/svc_iot_cloud.c"
+        "src/iot_service.c"
         "src/iot_cloud.c"
         "src/iot_msg.c"
         "src/iot_property.c"

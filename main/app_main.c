@@ -13,7 +13,7 @@
 #include "svc_audio.h"
 #include "at_uart_service.h"
 #include "ai_cloud.h"
-#include "svc_iot_cloud.h"
+#include "iot_service.h"
 #include "svc_monitor.h"
 
 static const char *TAG = "app_main";
@@ -86,7 +86,7 @@ void app_main(void)
     app_service_register(svc_at_uart_service());
     app_service_register(svc_audio_service());
     app_service_register(ai_cloud_service());
-    app_service_register(svc_iot_cloud_service());
+    app_service_register(iot_service());
     app_service_register(svc_monitor_service());  /* passive diagnostics: register last */
 
     app_runtime_run();  /* does not return */

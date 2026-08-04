@@ -1,4 +1,4 @@
-#include "svc_iot_cloud.h"
+#include "iot_service.h"
 
 #include <stdbool.h>
 
@@ -13,9 +13,9 @@
 #include "iot_timer.h"
 #include "iot_us673_ota.h"
 #include "iot_xmodem_ota.h"
-#include "ota.h"
+#include "joyinside_ota.h"
 
-static const char *TAG = "svc_iot_cloud";
+static const char *TAG = "iot_service";
 
 static volatile bool s_connecting;
 
@@ -74,7 +74,7 @@ static void on_cloud_connect(const app_event_t *evt, void *ctx)
     }
 }
 
-static esp_err_t svc_iot_cloud_init(void *ctx)
+static esp_err_t iot_service_init(void *ctx)
 {
     esp_err_t err = app_event_subscribe(APP_EVT_CLOUD_CONNECT, on_cloud_connect, ctx);
     if (err != ESP_OK) {
@@ -96,20 +96,20 @@ static esp_err_t svc_iot_cloud_init(void *ctx)
     iot_xmodem_ota_init();
     /* Start the device-timer worker and restore persisted alarms from NVS. */
     iot_timer_init();
-    joyinside_log_info(TAG, "Init 'svc_iot_cloud': xcp_client control link wired");
+    joyinside_log_info(TAG, "Init 'iot_service': xcp_client control link wired");
     return ESP_OK;
 }
 
 static const app_service_t s_service = {
-    .name = "svc_iot_cloud",
-    .init = svc_iot_cloud_init,
+    .name = "iot_service",
+    .init = iot_service_init,
     .start = NULL,
     .stop = NULL,
     .deinit = NULL,
     .ctx = NULL,
 };
 
-const app_service_t *svc_iot_cloud_service(void)
+const app_service_t *iot_service(void)
 {
     return &s_service;
 }

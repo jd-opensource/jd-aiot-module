@@ -1,5 +1,5 @@
 /*
- * svc_iot_cloud.h — IoT control cloud service (xiot / xcp_client).
+ * iot_service.h — IoT control cloud service (xiot / xcp_client).
  *
  * Owns the IoT control link: the object-model properties/events, OTA message
  * handling, timers, and resource downloads over xcp_client. Reacts to
@@ -19,7 +19,7 @@ extern "C" {
  *
  * @return Non-NULL pointer to a static descriptor
  */
-const app_service_t *svc_iot_cloud_service(void);
+const app_service_t *iot_service(void);
 
 #ifdef __cplusplus
 }
