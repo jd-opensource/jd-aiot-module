@@ -1,10 +1,6 @@
 /*
  * ai_outbound.c — outbound AI dialog session messages. See ai_outbound.h.
- *
- * Clean-room port of audio_init_event_send / audio_interrupt_send
- * (temp_code/main/joyinside_ai_cloud/audio_message.c). Frames go out through the
- * ai_ws_client send contract (internally serialised — no send lock here). The
- * session mid is a 32-hex-char token from esp_random, minted per session_begin.
+ * Frames go out via the ai_ws_client send contract (internally serialised).
  */
 
 #include "ai_outbound.h"
@@ -26,11 +22,9 @@ static const char *TAG = "ai_outbound";
 #define AI_OUTBOUND_JSON_MAX   (4 * 1024)
 #define AI_OUTBOUND_MID_LEN    32          /* 16 random bytes -> 32 hex chars */
 
-/* Written once per session_begin (event-pump/wake task); read by send_interrupt
-   and by the book keepalive worker (ai_book's book_ping_task) via
-   ai_outbound_book_ping. mid_generate always writes all 32 chars + NUL, so a
-   concurrent book_ping read during a mid rotation can at worst see a spliced
-   mid (one rejected ping, self-healing) — never an out-of-bounds read. */
+/* Written per session_begin; read by send_interrupt and the book keepalive
+   worker. Concurrent reads may see a spliced mid (rejected ping, self-healing),
+   never an out-of-bounds read. */
 static char s_mid[AI_OUTBOUND_MID_LEN + 1];
 
 static void mid_generate(void)
@@ -54,12 +48,8 @@ esp_err_t ai_outbound_session_begin(void)
         return ESP_ERR_NO_MEM;
     }
 
-    /* Build the MCP/deviceToken block the JD voiceCall cloud requires to open the
-       dialog session (without it the cloud never returns SERVER_VOICE_CHAT_UPDATED,
-       so the uplink gate never opens). The device token is derived by the xiot
-       control link (iot_msg on get-access-key) and may not be in KV yet on the
-       first turn right after provisioning — in that case fall back to the
-       audio-only init and self-heal on the next wake once the token lands. */
+    /* Build MCP/deviceToken block; fall back to audio-only init if the token
+       is not in KV yet (self-heals on the next wake). */
     char did[64] = {0};
     char botid[64] = {0};
     char dev_token[64] = {0};
@@ -153,9 +143,7 @@ esp_err_t ai_outbound_text_to_speech(const char *text)
         joyinside_log_warn(TAG, "text_to_speech with no session mid, drop");
         return ESP_ERR_INVALID_STATE;
     }
-    /* text 来自云端 TEXT2SPEECH, 理论上是 TTS 短文本但 wire 上 len 是 uint16,
-       无上限会按 strlen(text) 分配大 PSRAM 块。封顶 4 KB(远超任何合理 TTS 句),
-       超长视为非法输入拒绝, 避免单条 text 耗尽 PSRAM。 */
+    /* Cap TTS text at 4 KB to bound PSRAM allocation (wire len is uint16). */
     size_t text_len = strlen(text);
     if (text_len > 4096) {
         joyinside_log_warn(TAG, "text_to_speech too long (%u B), drop", (unsigned)text_len);
@@ -250,10 +238,7 @@ esp_err_t ai_outbound_book_ping(void)
     }
     char ts[32] = {0};
     joyinside_timestamp_ms_str(ts);
-    /* 32-char mid + 13-char epoch-ms ts + ~94 fixed skeleton ≈ 140 bytes; 128
-       truncated it (len >= sizeof → ESP_FAIL every call → keepalive never sent
-       → 15s silence timeout ended the session mid-book). 256 matches the legacy
-       heap buffer, with headroom. */
+    /* Mid + ts + skeleton ≈ 140 B; 256 leaves headroom for the keepalive frame. */
     char json[256];
     int len = snprintf(json, sizeof(json),
         "{\"mid\":\"%s\",\"t\":\"%s\",\"contentType\":\"AUDIO_BOOK\","

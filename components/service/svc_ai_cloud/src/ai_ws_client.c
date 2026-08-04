@@ -30,9 +30,8 @@ static const char *TAG = "ai_ws_client";
 
 static esp_websocket_client_handle_t s_client;
 
-/* True from a successful start until the next terminal WS event. Owned here (the
-   module that owns the client + its event handler) so a "connecting but not yet
-   connected" link still debounces duplicate connect requests. */
+/* True from a successful start until the next terminal WS event; debounces
+   duplicate connect requests while connecting. */
 static volatile bool s_active;
 
 static void ws_event_handler(void *args, esp_event_base_t base, int32_t event_id, void *event_data)
@@ -47,7 +46,7 @@ static void ws_event_handler(void *args, esp_event_base_t base, int32_t event_id
         app_event_post(APP_EVT_AI_CLOUD_CONNECTED);
         break;
     case WEBSOCKET_EVENT_DATA:
-        /* B2b: session state machine parses the frame (TEXT json / BINARY tts). */
+        /* Session state machine parses the frame (TEXT json / BINARY tts). */
         ai_session_on_ws_data(data);
         break;
     case WEBSOCKET_EVENT_ERROR:
@@ -56,16 +55,14 @@ static void ws_event_handler(void *args, esp_event_base_t base, int32_t event_id
                  data->error_handle.esp_tls_last_esp_err,
                  data->error_handle.esp_tls_stack_err,
                  data->error_handle.esp_tls_cert_verify_flags);
-        /* Heap watermark at the failure edge: separates TLS/protocol faults from
-           internal-heap exhaustion/fragmentation (lessons #5/#7). */
+        /* Heap watermark: separates TLS/protocol faults from heap exhaustion. */
         joyinside_log_err(TAG, "Heap at WS error: int free=%u min=%u largest=%u",
                  (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
                  (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
                  (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
         app_event_post(APP_EVT_AI_CLOUD_ERROR);
         break;
-    /* DISCONNECTED/CLOSED/FINISH all mean "link is down" — one disconnect report,
-       faithful to the reference handler's deliberate fall-through. */
+    /* DISCONNECTED/CLOSED/FINISH all mean "link is down" — report once. */
     case WEBSOCKET_EVENT_DISCONNECTED:
     case WEBSOCKET_EVENT_CLOSED:
     case WEBSOCKET_EVENT_FINISH:
@@ -236,8 +233,7 @@ esp_err_t ai_ws_client_send_text(const char *text, int len)
         int r = esp_websocket_client_send_text(s_client, text + sent, len - sent,
                                                pdMS_TO_TICKS(AI_WS_SEND_TIMEOUT_MS));
         if (r <= 0) {
-            /* r==0 : tick timeout (internal send queue full / blocked — common when
-               the down-link book stream is hogging the WS task); r<0 : socket error. */
+            /* r==0: tick timeout (send queue full); r<0: socket error. */
             joyinside_log_warn(TAG, "WS send_text ret=%d at %d/%d (conn=%d)", r, sent, len,
                      ai_ws_client_is_connected());
             break;

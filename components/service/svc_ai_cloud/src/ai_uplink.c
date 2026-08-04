@@ -1,15 +1,6 @@
 /*
  * ai_uplink.c — opus uplink send task. See ai_uplink.h.
- *
- * Clean-room rewrite of the reference send_task (joyinside.c joyinside_cloud_send_task):
- * the driver gates uplink enqueue at the source by chat_active, so this task
- * needs no event group — it blocks on recv_encode with a short timeout and
- * self-spins when idle. When connected + chat-ready, each opus frame is written
- * through the ai_ws_client send contract (WO-02, internally serialised).
- *
- * Priority is APP_TASK_PRIO_AI_SEND (9): kept above WS_CLIENT so the low-rate
- * (~16 kbps) opus uplink is never starved (per approved decision — lesson #5's
- * flooding mechanism is about high-rate CDN pulls, not this uplink).
+ * Self-spins when idle; prio above WS_CLIENT so the low-rate uplink is never starved.
  */
 
 #include "ai_uplink.h"
@@ -70,10 +61,8 @@ esp_err_t ai_uplink_init(void)
         return ESP_ERR_INVALID_STATE;
     }
 
-    /* ai_send stack in PSRAM: this task only marshals opus frames between the
-       US673 driver and the WS send contract — no ISR/DMA context — so an
-       external-memory stack is safe and reclaims ~8K internal SRAM (matches the
-       legacy layout, where the equivalent uplink task also lived in PSRAM). */
+    /* Task only marshals opus frames (no ISR/DMA context), so a PSRAM stack is
+       safe and reclaims ~8K internal SRAM. */
     const app_task_spec_t spec = {
         .name        = "ai_send",
         .fn          = ai_uplink_task,
