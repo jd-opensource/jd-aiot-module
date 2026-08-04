@@ -13,7 +13,7 @@
 #include "joyinside_log.h"
 #include "esp_ota_ops.h"
 #include "esp_partition.h"
-#include "ota.h"
+#include "joyinside_ota.h"
 
 #include "mbedtls/md5.h"
 
@@ -52,7 +52,7 @@ static int _mcu_align_used;               // 对齐缓冲已用字节数
 static int _mcu_aligned_off;              // 已对齐写入的flash偏移
 static uint32_t _mcu_erased_off;          // 已擦除到的偏移(4K对齐); 顺序写入时按扇区惰性擦
 
-// ---- us673_ota分区对齐写入共享helper (网络OTA与串口本地OTA复用, 声明见ota.h) ----
+// ---- us673_ota分区对齐写入共享helper (网络OTA与串口本地OTA复用, 声明见joyinside_ota.h) ----
 int us673_ota_recv_begin(uint32_t mcu_size)
 {
     _mcu_part = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_SPIFFS, "us673_ota");

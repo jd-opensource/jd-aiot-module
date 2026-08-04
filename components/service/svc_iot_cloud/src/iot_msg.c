@@ -12,7 +12,7 @@
 #include "app_event.h"
 #include "app_mem.h"
 #include "svc_dev_info.h"
-#include "ota.h"
+#include "joyinside_ota.h"
 #include "iot_cloud.h"
 #include "iot_property.h"
 #include "iot_spec.h"

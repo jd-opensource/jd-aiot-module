@@ -14,7 +14,7 @@
 #ifndef __IOT_OTA_H__
 #define __IOT_OTA_H__
 
-#include "ota.h"   /* ota_cb_t signature + OTA_STATE_* codes */
+#include "joyinside_ota.h"   /* ota_cb_t signature + OTA_STATE_* codes */
 
 #include <stdint.h>
 

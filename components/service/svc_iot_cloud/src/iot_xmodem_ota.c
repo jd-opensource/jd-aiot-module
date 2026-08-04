@@ -13,7 +13,7 @@
 
 #include "iot_ota.h"         /* xiot_ota_param_t, iot_ota_state_report, OTA_STATE_* */
 #include "iot_spec.h"        /* iot_spec_arm_notify_all */
-#include "ota.h"             /* OTA_STATE_* codes */
+#include "joyinside_ota.h"         /* OTA_STATE_* codes */
 
 static const char *TAG = "iot_xmodem_ota";
 
