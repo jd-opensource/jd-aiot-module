@@ -1,5 +1,5 @@
 /*
- * svc_ai_cloud.h — AI dialog cloud service (WebSocket).
+ * ai_cloud.h — AI dialog cloud service (WebSocket).
  *
  * Owns the AI conversation link: HMAC auth (getToken -> register/botid), the
  * WebSocket session state machine (ASR/TTS/interrupt/audiobook), opus audio
@@ -20,7 +20,7 @@ extern "C" {
  *
  * @return Non-NULL pointer to a static descriptor
  */
-const app_service_t *svc_ai_cloud_service(void);
+const app_service_t *ai_cloud_service(void);
 
 #ifdef __cplusplus
 }

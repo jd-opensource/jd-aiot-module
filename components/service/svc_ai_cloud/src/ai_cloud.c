@@ -1,4 +1,4 @@
-#include "svc_ai_cloud.h"
+#include "ai_cloud.h"
 
 #include <stdbool.h>
 
@@ -20,7 +20,7 @@
 #include "drv_us673.h"
 #include "ai_book.h"
 
-static const char *TAG = "svc_ai_cloud";
+static const char *TAG = "ai_cloud";
 
 static volatile bool s_connecting;
 
@@ -218,7 +218,7 @@ static void on_reset_teardown(void)
     joyinside_log_info(TAG, "AI cloud torn down for factory reset");
 }
 
-static esp_err_t svc_ai_cloud_init(void *ctx)
+static esp_err_t ai_cloud_init(void *ctx)
 {
     esp_err_t err = app_event_subscribe(APP_EVT_CLOUD_CONNECT, on_cloud_connect, ctx);
     if (err != ESP_OK) {
@@ -278,20 +278,20 @@ static esp_err_t svc_ai_cloud_init(void *ctx)
        reset prompt takes the US673 play channel (prevents the 0x020d storm). */
     app_system_set_reset_teardown(on_reset_teardown);
 
-    joyinside_log_info(TAG, "Init 'svc_ai_cloud': auth + WebSocket + session/uplink/timer/reconnect wired");
+    joyinside_log_info(TAG, "Init 'ai_cloud': auth + WebSocket + session/uplink/timer/reconnect wired");
     return ESP_OK;
 }
 
 static const app_service_t s_service = {
-    .name = "svc_ai_cloud",
-    .init = svc_ai_cloud_init,
+    .name = "ai_cloud",
+    .init = ai_cloud_init,
     .start = NULL,
     .stop = NULL,
     .deinit = NULL,
     .ctx = NULL,
 };
 
-const app_service_t *svc_ai_cloud_service(void)
+const app_service_t *ai_cloud_service(void)
 {
     return &s_service;
 }

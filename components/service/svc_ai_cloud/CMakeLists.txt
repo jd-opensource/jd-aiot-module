@@ -1,6 +1,6 @@
 idf_component_register(
     SRCS
-        "src/svc_ai_cloud.c"
+        "src/ai_cloud.c"
         "src/ai_auth.c"
         "src/ai_crypto.c"
         "src/ai_ws_params.c"
