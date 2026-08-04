@@ -337,8 +337,6 @@ static void on_frame_received(const uint8_t *data, uint16_t length)
 /* Transmitter callbacks (ported from the reference xmodem_ota.c): drive
    UART1 and the open firmware fd directly; the xmodem lib polls them from the RX
    task via xmodem_transmit_process(). */
-   UART1 and the open firmware fd directly; the xmodem lib polls them from the RX
-   task via xmodem_transmit_process(). */
 
 static int xmodem_uart_write(const uint32_t len, uint8_t *data, uint8_t *write_status)
 {
