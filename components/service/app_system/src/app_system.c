@@ -18,64 +18,43 @@
 
 #define FACTORY_RESET_PROMPT_MS  1500   /* Hold for reset.mp3 to reach US673 before we cut power on restart */
 
-/* Deep-sleep wake source: a tap that pulls IO2 to GND wakes the chip via EXT1.
-   Wake from deep sleep is a full reset (the boot path re-powers US673 in
-   drv_us673_init). IO2 idles high on an internal RTC pull-up, so ANY_LOW fires
-   only on the tap, not the instant we sleep. */
+/* Wake source: a tap pulling IO2 low wakes via EXT1 (full reset on wake).
+   IO2 idles high on an RTC pull-up so ANY_LOW fires only on the tap. */
 #define SLEEP_WAKE_GPIO  GPIO_NUM_2
 
-/* NTP time gate: cloud connect must wait for a synchronised wall clock so the
-   AI-cloud auth signature's accessTimestamp isn't 1970 (NTP is async — sntp_init
-   returns before the first sync, and gettimeofday reads ~0 until then, which
-   the server rejects as a stale/invalid timestamp -> botid provisioning fails
-   and the AI link only comes up once a reconnect retry happens to land after a
-   sync). The legacy firmware gated this with a TIMESTAMP_LIMIT check; we gate
-   on APP_EVT_NTP_SYNCED instead, with a one-shot fallback so a network where
-   NTP never resolves still connects (best-effort) instead of hanging forever. */
+/* NTP time gate: hold cloud connect until the wall clock is valid (NTP is
+   async; an unsigned 1970 timestamp breaks the AI-auth signature). One-shot
+   timeout fallback so a dead NTP still connects (best-effort). */
 #define NTP_GATE_TIMEOUT_MS  15000
 
-/* Sanity floor for the wall clock: rejects a bogus sync that would set the
-   clock back to ~1970 (e.g. a misbehaving/compromised NTP reply). Matches the
-   legacy TIMESTAMP_LIMIT (2025-06-18). If a sync lands below this we do NOT
-   mark ntp_synced and do NOT release the gate — the timeout fallback still
-   fires so we don't hang, but we avoid stamping auth with a junk timestamp
-   on a reconnect that sees ntp_synced already true. */
+/* Sanity floor for the wall clock: reject a bogus sync that would set the
+   clock back to ~1970; such a sync is not marked valid and the timeout
+   fallback still fires. */
 #define WALL_CLOCK_FLOOR_SEC  1750219200ULL
 
 typedef struct {
     app_sys_state_t state;
     bool            first_boot;
-    /* NTP time gate: set when NET_READY arrives and cleared when CLOUD_CONNECT is
-       finally released (by NTP_SYNCED or the timeout fallback). Ensures the cloud
-       connect fires exactly once per net-ready round even if both NTP_SYNCED and
-       the timeout land. Lives on the single event-pump task (the timeout callback
-       only does a non-blocking post, so it never touches this field directly). */
+    /* NTP gate state: armed on NET_READY, cleared on release (NTP_SYNCED or
+       timeout); lives on the single event-pump task. */
     bool            ntp_gate_armed;
     bool            ntp_synced;          /* set on NTP_SYNCED so a late NET_READY skips the wait */
-    /* Cloud-connectivity tracking: CLOUD_CONNECTED is reachable from EITHER
-       cloud (AI dialog WS or xiot control link), 1:1 with the legacy state
-       machine where xiot_cloud_connected/disconnected drove set_system_status
-       (temp_code/main/main.c). Both flags are touched only on the single
-       event-pump task, so no lock is needed. */
+    /* Cloud-up flags: CLOUD_CONNECTED is reachable from EITHER cloud (AI WS or
+       xiot link); touched only on the event-pump task, no lock needed. */
     bool            ai_cloud_up;
     bool            iot_cloud_up;
     esp_timer_handle_t ntp_gate_timer;
     void           (*reset_notify)(void);
-    /* DI seam: registered by svc_ai_cloud so factory reset can synchronously
-       tear down the cloud/audiobook producers before the reset prompt takes the
-       US673 play channel (prevents the 0x020d storm from a still-alive book
-       download colliding with the prompt). NULL until svc_ai_cloud wires it. */
+    /* DI seam: factory reset synchronously stops cloud/audiobook producers
+       before the reset prompt takes the US673 play channel. */
     void           (*reset_teardown)(void);
 } app_system_ctx_t;
 
 static const char *TAG = "app_system";
 static app_system_ctx_t s_sys = {
     .state = APP_SYS_UNKNOWN,
-    /* first_boot gates the one-shot "net connected" prompt: set true only when
-       we enter BLE provisioning (on_ble_start), cleared the first time Wi-Fi
-       comes up after that. A normal boot with stored creds never sets it, so
-       the prompt plays only after a fresh provisioning round — 1:1 with the
-       legacy _global->fisrt flag. */
+    /* One-shot "net connected" prompt: armed on BLE provisioning, cleared on
+       the first Wi-Fi-up after it (legacy _global->fisrt gate). */
     .first_boot = false,
 };
 
@@ -122,16 +101,11 @@ static void on_ble_start(const app_event_t *evt, void *ctx)
     sys_set_state(c, APP_SYS_NOT_CONFIG);
 }
 
-/* Release the cloud-connect gate: posts CLOUD_CONNECT exactly once per
-   net-ready round. Called from on_ntp_synced (event-pump task) and the
-   timeout callback (esp_timer task). ntp_gate_armed's read-check-set is
-   not atomic, so a benign race exists: if NTP syncs at ~14.9s, both paths
-   can see it true and post CLOUD_CONNECT twice. This is harmless ONLY
-   because the downstream consumers debounce on the single event-pump task
-   (ai_cloud: ai_ws_client_is_active()||s_connecting at ai_cloud.c;
-   iot_service: iot_cloud_is_started()||s_connecting at iot_service.c;
-   all handlers run serialized in app_event_run's one-consumer loop). If any
-   of those debounces is ever removed, this guard must become locked. */
+/* Release the cloud-connect gate (posts CLOUD_CONNECT once per net-ready
+   round). Called from on_ntp_synced (event-pump task) and the timeout callback
+   (esp_timer task); the read-check-set is not atomic, so a benign race can
+   post twice — harmless ONLY because the downstream consumers debounce on the
+   single event-pump task. If a debounce is ever removed, lock this guard. */
 static void release_cloud_connect(app_system_ctx_t *c)
 {
     if (!c->ntp_gate_armed) {
@@ -145,11 +119,8 @@ static void release_cloud_connect(app_system_ctx_t *c)
     app_event_post(APP_EVT_CLOUD_CONNECT);
 }
 
-/* esp_timer task: only unblock the gate. Non-blocking by design (lesson #15:
-   never do blocking work on the esp_timer task). Falls back to a best-effort
-   connect when NTP never syncs (e.g. ntp4.aliyun.com unreachable), so the
-   device still comes up instead of hanging forever — a strictness the legacy
-   TIMESTAMP_LIMIT gate lacked (it would stall permanently on a dead NTP). */
+/* esp_timer task: only unblock the gate (non-blocking by design). Fallback so
+   a network where NTP never resolves still connects instead of hanging. */
 static void on_ntp_gate_timeout(void *arg)
 {
     app_system_ctx_t *c = (app_system_ctx_t *)arg;
@@ -163,19 +134,14 @@ static void on_net_ready(const app_event_t *evt, void *ctx)
     app_system_ctx_t *c = (app_system_ctx_t *)ctx;
     joyinside_log_info(TAG, "Net ready: IP acquired");
     sys_set_state(c, APP_SYS_WIFI_READY);
-    /* First Wi-Fi-up after a BLE provisioning round: chirp "net connected" once,
-       then drop the flag (legacy prepare_init_task fisrt check). */
+    /* First Wi-Fi-up after provisioning: chirp once, then drop the flag. */
     if (c->first_boot) {
         (void)drv_us673_play_prompt("net_connect_success.mp3");
         c->first_boot = false;
     }
-    /* Arm the NTP time gate: hold cloud connect until APP_EVT_NTP_SYNCED lands
-       (wall clock valid -> auth accessTimestamp valid), with a one-shot timeout
-       fallback. SNTP was just started by svc_wifi on this same GOT_IP and is
-       still mid-first-sync, so posting CLOUD_CONNECT now would sign the botid
-       request with a 1970 timestamp. If NTP already synced (race: NTP_SYNCED
-       arrived before NET_READY — possible on a re-associate where esp_sntp_restart
-       completes fast), skip the wait and release immediately. */
+    /* Arm the NTP gate: hold CLOUD_CONNECT until NTP_SYNCED (SNTP started on
+       this same GOT_IP is mid-first-sync) or the timeout fallback. If NTP
+       already synced, release immediately. */
     if (c->ntp_synced) {
         joyinside_log_info(TAG, "NTP gate: already synced, releasing cloud connect");
         app_event_post(APP_EVT_CLOUD_CONNECT);
@@ -204,9 +170,8 @@ static void on_ntp_synced(const app_event_t *evt, void *ctx)
                            (unsigned long long)now);
         return;
     }
-    /* Record the sync so a later on_net_ready (NTP raced ahead of GOT_IP) can
-       release immediately instead of waiting out the timeout. Then release the
-       gate if it's currently armed (the normal path: NTP syncs after GOT_IP). */
+    /* Record the sync (a later NET_READY can then release immediately), and
+       release the gate if currently armed. */
     c->ntp_synced = true;
     release_cloud_connect(c);
 }
@@ -228,9 +193,8 @@ static void on_wakeup(const app_event_t *evt, void *ctx)
     /* Phase 2+: drive the dialog/prompt path. */
 }
 
-/* Raise the state to CLOUD_CONNECTED when a cloud link comes up. Only from
-   WIFI_READY / CLOUD_NOT_CONNECTED: never lift a lower (unprovisioned / no-Wi-Fi)
-   state — a late cloud event must not paper over a missing Wi-Fi. */
+/* Raise to CLOUD_CONNECTED when a cloud link comes up; never lift a lower
+   (no-Wi-Fi) state — a late cloud event must not paper over a missing Wi-Fi. */
 static void sys_cloud_lift(app_system_ctx_t *c)
 {
     if (c->state == APP_SYS_WIFI_READY || c->state == APP_SYS_CLOUD_NOT_CONNECTED) {
@@ -238,9 +202,8 @@ static void sys_cloud_lift(app_system_ctx_t *c)
     }
 }
 
-/* Fall back to WIFI_READY only when BOTH clouds are down, so a late AI-cloud
-   error can never knock a still-connected xiot link out of CLOUD_CONNECTED
-   (and vice versa). The reconnect consumers schedule their own retries. */
+/* Fall back to WIFI_READY only when BOTH clouds are down, so a late AI error
+   cannot knock a still-connected xiot link out of CLOUD_CONNECTED (or vice versa). */
 static void sys_cloud_lower(app_system_ctx_t *c)
 {
     if (!c->ai_cloud_up && !c->iot_cloud_up &&
@@ -295,26 +258,20 @@ static void on_factory_reset(const app_event_t *evt, void *ctx)
     (void)evt;
     (void)ctx;
     joyinside_log_warn(TAG, "Factory reset: clearing provisioning and restarting");
-    /* Tell the module a reset is happening before we tear anything down (1:1 with
-       the reference system_reset ordering: notify -> clear KV -> prompt -> reboot).
-       The AT owner registers this synchronous seam so app_system does not own any
-       AT command ids. No-op if svc_at_uart is not wired. */
+    /* Notify the module of the reset before tearing anything down (the AT
+       owner registers this synchronous seam; no-op if not wired). */
     if (s_sys.reset_notify) {
         s_sys.reset_notify();
     }
-    /* Synchronously stop the cloud/audiobook producers BEFORE the reset prompt
-       takes the US673 play channel. Without this the still-alive ai_book download
-       keeps writing MP3 into the shared ring and collides with reset.mp3 over the
-       play channel -> US673 0x020d storm during the restart window. The event bus
-       is async and this handler blocks until esp_restart(), so a reset-event
-       subscriber would never be reached — hence the synchronous DI seam
-       (app_system_set_reset_teardown), wired by svc_ai_cloud. No-op if unset. */
+    /* Synchronously stop cloud/audiobook producers BEFORE the reset prompt takes
+       the US673 play channel (a live book download would collide with reset.mp3
+       -> 0x020d storm). The event bus is async and this handler blocks until
+       esp_restart(), hence the synchronous DI seam; no-op if unset. */
     if (s_sys.reset_teardown) {
         s_sys.reset_teardown();
     }
-    /* Drop the provisioning identity so the next boot re-enters config mode
-       (svc_dev_info's info-check finds no SSID -> posts BLE_START). Mirrors the
-       legacy system_reset key set, including the device-timer table. */
+    /* Drop provisioning identity so the next boot re-enters config mode
+       (info-check finds no SSID -> BLE_START). */
     dev_info_del(KV_SSID);
     dev_info_del(KV_PSK);
     dev_info_del(KV_JOYINSIDE_BOTID);
@@ -330,19 +287,13 @@ static void on_sleep(const app_event_t *evt, void *ctx)
     (void)evt;
     (void)ctx;
     joyinside_log_warn(TAG, "Sleep: entering deep sleep, wake by IO%d tap", SLEEP_WAKE_GPIO);
-    /* The SLEEP response was just posted from the AT dispatch task; make sure it
-       has fully left the wire before we stop the UART clock, or the module sees a
-       truncated frame. */
+    /* Let the SLEEP response fully leave the wire before the UART clock stops. */
     drv_at_uart_flush_tx();
-    /* Cut US673 power. drv_us673_power_off() latches its enable pin through deep
-       sleep (gpio_hold_en + gpio_deep_sleep_hold_en), so it stays off while we
-       sleep and is re-powered by drv_us673_init on the wake reset. */
+    /* Cut US673 power; the enable pin is latched through deep sleep and
+       re-powered by drv_us673_init on the wake reset. */
     drv_us673_power_off();
-    /* Arm the wake source: a tap pulling IO2 low fires EXT1. Idle the pin high on
-       the RTC pull-up so we don't wake ourselves the moment we sleep. The pull-up
-       lives in the RTC_PERIPH power domain, which deep sleep would otherwise cut
-       (leaving IO2 floating -> spurious/no wake); pin it on. Drop the pd_config if
-       the board carries an external pull-up on IO2. */
+    /* Arm EXT1 on IO2: idle high on the RTC pull-up (kept alive via
+       RTC_PERIPH pd config) so we do not wake ourselves on sleep. */
     esp_sleep_enable_ext1_wakeup_io(1ULL << SLEEP_WAKE_GPIO, ESP_EXT1_WAKEUP_ANY_LOW);
     rtc_gpio_pullup_en(SLEEP_WAKE_GPIO);
     rtc_gpio_pulldown_dis(SLEEP_WAKE_GPIO);
@@ -378,8 +329,7 @@ static esp_err_t app_system_init(void *ctx)
     esp_err_t err = esp_timer_create(&args, &c->ntp_gate_timer);
     if (err != ESP_OK) {
         joyinside_log_err(TAG, "Failed to create NTP gate timer: %s", esp_err_to_name(err));
-        /* Non-fatal: on_net_ready checks the handle and falls back to an
-           immediate release, so a missing timer never blocks the cloud connect. */
+        /* Non-fatal: on_net_ready falls back to an immediate release. */
         c->ntp_gate_timer = NULL;
     }
     joyinside_log_info(TAG, "Init 'app_system': state machine subscribed (NTP gate on)");
