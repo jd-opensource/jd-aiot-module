@@ -43,6 +43,14 @@ esp_err_t app_event_subscribe(app_event_id_t id, app_event_handler_t handler, vo
         joyinside_log_err(TAG, "Subscribe failed: bad id %d or NULL handler", (int)id);
         return ESP_ERR_INVALID_ARG;
     }
+    /* Idempotent: re-subscribing the same id+handler is a no-op. Guards against
+       a service whose init runs twice (e.g. after a future soft re-init)
+       dispatching its handler twice per event. */
+    for (size_t i = 0; i < s_sub_count; i++) {
+        if (s_subs[i].id == id && s_subs[i].handler == handler && s_subs[i].ctx == ctx) {
+            return ESP_OK;
+        }
+    }
     if (s_sub_count >= APP_EVENT_MAX_SUBS) {
         joyinside_log_err(TAG, "Subscribe '%d': subscriber table full (%d)", (int)id, APP_EVENT_MAX_SUBS);
         return JOYINSIDE_ERR_REGISTRY_FULL;
@@ -52,6 +60,25 @@ esp_err_t app_event_subscribe(app_event_id_t id, app_event_handler_t handler, vo
     s_subs[s_sub_count].ctx = ctx;
     s_sub_count++;
     return ESP_OK;
+}
+
+esp_err_t app_event_unsubscribe(app_event_id_t id, app_event_handler_t handler, void *ctx)
+{
+    if (id <= APP_EVT_NONE || id >= APP_EVT_MAX || handler == NULL) {
+        joyinside_log_err(TAG, "Unsubscribe failed: bad id %d or NULL handler", (int)id);
+        return ESP_ERR_INVALID_ARG;
+    }
+    for (size_t i = 0; i < s_sub_count; i++) {
+        if (s_subs[i].id == id && s_subs[i].handler == handler && s_subs[i].ctx == ctx) {
+            /* Shift the tail down to keep the table compact (dispatch walks it linearly). */
+            for (size_t j = i; j + 1 < s_sub_count; j++) {
+                s_subs[j] = s_subs[j + 1];
+            }
+            s_sub_count--;
+            return ESP_OK;
+        }
+    }
+    return ESP_ERR_NOT_FOUND;
 }
 
 esp_err_t app_event_post(app_event_id_t id)

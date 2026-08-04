@@ -144,18 +144,39 @@ esp_err_t app_event_init(void);
  * @brief  Subscribe a handler to a topic
  *
  * @note   Multiple handlers may subscribe to the same topic; all are invoked,
- *         in subscription order, on the dispatch task.
+ *         in subscription order, on the dispatch task. Subscribing the same
+ *         (id, handler, ctx) triple twice is idempotent: the second call is a
+ *         no-op, so a re-initialised service never double-dispatches.
  *
  * @param[in]  id       Topic to subscribe to (0 < id < APP_EVT_MAX)
  * @param[in]  handler  Callback; must be non-NULL and non-blocking
  * @param[in]  ctx      Opaque context passed back to the handler
  *
  * @return
- *       - ESP_OK                On success
+ *       - ESP_OK                On success (or already subscribed)
  *       - ESP_ERR_INVALID_ARG   If id is out of range or handler is NULL
  *       - JOYINSIDE_ERR_REGISTRY_FULL  If the subscriber table is full
  */
 esp_err_t app_event_subscribe(app_event_id_t id, app_event_handler_t handler, void *ctx);
+
+/**
+ * @brief  Unsubscribe a handler from a topic
+ *
+ * @note   Must match the exact (id, handler, ctx) triple used at subscribe
+ *         time. Safe to call from outside the dispatch task; the change is
+ *         visible to the next dispatched event. Intended for the low-power /
+ *         graceful-shutdown path (see app_service stop/deinit).
+ *
+ * @param[in]  id       Topic to unsubscribe from
+ * @param[in]  handler  Handler registered at subscribe time
+ * @param[in]  ctx      Context registered at subscribe time
+ *
+ * @return
+ *       - ESP_OK             If the subscription was found and removed
+ *       - ESP_ERR_INVALID_ARG  If id is out of range or handler is NULL
+ *       - ESP_ERR_NOT_FOUND  If no matching subscription exists
+ */
+esp_err_t app_event_unsubscribe(app_event_id_t id, app_event_handler_t handler, void *ctx);
 
 /**
  * @brief  Post a topic to the bus, no payload (non-blocking)
