@@ -1,9 +1,7 @@
 /*
  * iot_service.h — IoT control cloud service (xiot / xcp_client).
- *
- * Owns the IoT control link: the object-model properties/events, OTA message
- * handling, timers, and resource downloads over xcp_client. Reacts to
- * APP_EVT_CLOUD_CONNECT and reports state via APP_EVT_IOT_CLOUD_*.
+ * Owns object-model properties/events, OTA handling, timers and downloads.
+ * Reacts to APP_EVT_CLOUD_CONNECT, reports APP_EVT_IOT_CLOUD_*.
  */
 
 #pragma once

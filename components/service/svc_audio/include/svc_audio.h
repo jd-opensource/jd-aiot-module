@@ -1,8 +1,6 @@
 /*
  * svc_audio.h — audio service: owns the US673 driver and prompt playback.
- *
- * Bridges the US673 driver to the event bus: turns wake reports into
- * APP_EVT_WAKEUP, and plays local prompts in response to spine events.
+ * Bridges US673 to the event bus: wake reports -> APP_EVT_WAKEUP, prompt playback.
  */
 
 #pragma once

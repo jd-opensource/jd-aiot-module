@@ -1,9 +1,6 @@
 /*
  * svc_dev_info.h — device identity / provisioning service.
- *
- * Owns the NVS-backed device identity (DID, cloud credentials, Wi-Fi creds)
- * and the provisioning check that decides the boot branch. Provides typed KV
- * accessors reused by other services.
+ * Owns NVS-backed identity + the provisioning boot check; typed KV accessors.
  */
 
 #pragma once
@@ -37,9 +34,8 @@ extern "C" {
 #define KV_TIMER_CONFIG         "timer_blob"    /* device-timer table blob (cleared on factory reset) */
 #define KV_AUDIO_TTS_ENABLE     "tts_e"         /* 1-byte uint8 TTS-forward gate; legacy on-flash key, survives OTA */
 
-/* Audio volume defaults (0..100). Single source of truth shared by svc_audio
-   (boot replay), svc_at_uart (AT volume get/set fallback) and svc_iot_cloud
-   (spec prop read). Avoids the same magic 80 drifting across modules. */
+/* Audio volume defaults (0..100); shared source of truth for svc_audio,
+   svc_at_uart and svc_iot_cloud. */
 #define AUDIO_VOLUME_DEFAULT   80
 #define AUDIO_VOLUME_MAX       100
 
@@ -57,44 +53,28 @@ typedef enum {
 
 /**
  * @brief  Read a value by key from NVS into a caller buffer
- *
- * @param[in]   key  NVS key
- * @param[out]  buf  Destination
- * @param[in]   len  Capacity of buf
- *
- * @return
- *       - ESP_OK               On success (buf NUL-terminated if room remains)
- *       - ESP_ERR_INVALID_ARG  If buf is NULL or len <= 0
- *       - ESP_ERR_NO_MEM       If a scratch buffer could not be allocated
- *       - ESP_ERR_NOT_FOUND    If the key is absent
+ * @param[in]  key  NVS key
+ * @param[out] buf  Destination
+ * @param[in]  len  Capacity of buf
+ * @return ESP_OK on success; ESP_ERR_INVALID_ARG / NO_MEM / NOT_FOUND otherwise
  */
 esp_err_t dev_info_get(const char *key, char *buf, int len);
 
 /**
  * @brief  Write a value by key to NVS
- *
- * @return
- *       - ESP_OK               On success
- *       - ESP_ERR_INVALID_ARG  If buf is NULL or len <= 0
- *       - ESP_ERR_NO_MEM       If a scratch buffer could not be allocated
- *       - ESP_FAIL             If the NVS write failed
+ * @return ESP_OK on success; ESP_ERR_INVALID_ARG / NO_MEM / ESP_FAIL otherwise
  */
 esp_err_t dev_info_set(const char *key, const void *buf, int len);
 
 /**
  * @brief  Delete a value by key from NVS
- *
- * @return
- *       - ESP_OK               On success (or key already absent)
- *       - ESP_ERR_INVALID_ARG  If key is NULL
- *       - ESP_FAIL             If the NVS delete failed
+ * @return ESP_OK on success (or key absent); ESP_ERR_INVALID_ARG / ESP_FAIL otherwise
  */
 esp_err_t dev_info_del(const char *key);
 
 /**
  * @brief  Run the provisioning check
- *
- * @return The dev_info_status_t reflecting what is present in NVS
+ * @return dev_info_status_t reflecting what is present in NVS
  */
 dev_info_status_t dev_info_check(void);
 

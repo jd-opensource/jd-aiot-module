@@ -1,7 +1,6 @@
 /*
  * svc_wifi.h — Wi-Fi service.
- *
- * Wraps the wifi_manager component and bridges its callback to the event bus:
+ * Wraps wifi_manager; bridges its callback to the event bus:
  * connects on APP_EVT_WIFI_CONNECT_START, posts APP_EVT_NET_READY on GOT_IP.
  */
 

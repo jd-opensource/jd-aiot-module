@@ -1,10 +1,7 @@
 /*
  * svc_monitor.h — periodic system resource monitor.
- *
- * A passive, diagnostic-only service. Once started it logs, at a fixed
- * cadence, per-core CPU load (core0/core1) and the internal-SRAM / PSRAM heap
- * figures. It subscribes to no events, publishes no events and mutates no
- * business state — safe to register or drop without affecting behaviour.
+ * Passive diagnostic service: logs per-core CPU load and SRAM/PSRAM heap at a
+ * fixed cadence; subscribes to and publishes no events.
  */
 
 #pragma once

@@ -1,10 +1,7 @@
 /*
  * ai_cloud.h — AI dialog cloud service (WebSocket).
- *
- * Owns the AI conversation link: HMAC auth (getToken -> register/botid), the
- * WebSocket session state machine (ASR/TTS/interrupt/audiobook), opus audio
- * up/downlink, and the record uplink fed by drv_us673. Reacts to
- * APP_EVT_CLOUD_CONNECT and reports state via APP_EVT_AI_CLOUD_*.
+ * HMAC auth, WebSocket session state machine (ASR/TTS/interrupt/audiobook),
+ * opus up/downlink. Reacts to APP_EVT_CLOUD_CONNECT, reports APP_EVT_AI_CLOUD_*.
  */
 
 #pragma once
