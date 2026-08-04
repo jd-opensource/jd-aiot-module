@@ -1,20 +1,23 @@
 #include "svc_monitor.h"
 #include "app_task.h"
 #include "app_task_prio.h"
+#include "app_mem.h"
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/idf_additions.h"   /* xTaskGetIdleTaskHandleForCore() */
 
 #include "esp_heap_caps.h"
+#include "esp_timer.h"
 #include "joyinside_log.h"
 
-#include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
 
 #define NCORES           configNUMBER_OF_CORES
 #define MON_INTERVAL_MS  10000   /* report cadence; also the CPU-averaging window */
+#define STACK_WARN_FREE  512      /* report only when a task's free stack drops below this (bytes) */
+#define STACK_WARN_MS    60000    /* per-report throttle: one warn line max per 60 s */
 
 static const char *TAG = "monitor";
 
@@ -24,6 +27,7 @@ typedef struct {
     uint32_t     prev_total_rt;         /* wall-clock run-time counter at previous sample */
     bool         have_prev;
     TaskHandle_t task;
+    int64_t      last_stack_warn_ms;   /* throttle: last stack-warn line (esp_timer ms) */
 } mon_ctx_t;
 
 static mon_ctx_t s_mon;
@@ -39,7 +43,7 @@ static bool mon_sample_cpu(const mon_ctx_t *c, uint32_t out_idle[], uint32_t *ou
     /* +4 slack: a task may be created between counting and snapshotting; if the
        array is too small uxTaskGetSystemState returns 0 and we skip this tick. */
     UBaseType_t cap = uxTaskGetNumberOfTasks() + 4;
-    TaskStatus_t *arr = malloc(sizeof(TaskStatus_t) * cap);
+    TaskStatus_t *arr = app_mem_alloc(sizeof(TaskStatus_t) * cap);
     if (!arr) {
         return false;
     }
@@ -47,7 +51,7 @@ static bool mon_sample_cpu(const mon_ctx_t *c, uint32_t out_idle[], uint32_t *ou
     uint32_t total = 0;
     UBaseType_t got = uxTaskGetSystemState(arr, cap, &total);
     if (got == 0) {
-        free(arr);
+        app_mem_free(arr);
         return false;
     }
 
@@ -63,8 +67,47 @@ static bool mon_sample_cpu(const mon_ctx_t *c, uint32_t out_idle[], uint32_t *ou
     }
     *out_total = total;
 
-    free(arr);
+    app_mem_free(arr);
     return true;
+}
+
+/* Scan all tasks for the smallest stack margin; warn only when it falls below
+   STACK_WARN_FREE (a task at risk of overflow), throttled to one line per
+   STACK_WARN_MS so a persistently tight task doesn't spam. TaskStatus_t
+   exposes no total stack size (no usStackSize member), so the threshold is
+   absolute free bytes, not a percentage. usStackHighWaterMark is in WORDS
+   (4 B on this target); print bytes. */
+static void mon_check_stacks(mon_ctx_t *c)
+{
+    UBaseType_t cap = uxTaskGetNumberOfTasks() + 4;
+    TaskStatus_t *arr = app_mem_alloc(sizeof(TaskStatus_t) * cap);
+    if (!arr) {
+        return;
+    }
+    uint32_t total = 0;
+    UBaseType_t got = uxTaskGetSystemState(arr, cap, &total);
+    if (got == 0) {
+        app_mem_free(arr);
+        return;
+    }
+    unsigned min_free = (unsigned)-1;
+    const char *min_name = "?";
+    for (UBaseType_t i = 0; i < got; i++) {
+        unsigned free_b = (unsigned)arr[i].usStackHighWaterMark * sizeof(StackType_t);
+        if (free_b < min_free) {
+            min_free = free_b;
+            min_name = arr[i].pcTaskName;
+        }
+    }
+    app_mem_free(arr);
+    if (min_free < STACK_WARN_FREE) {
+        int64_t now = esp_timer_get_time() / 1000;
+        if (now - c->last_stack_warn_ms >= STACK_WARN_MS) {
+            c->last_stack_warn_ms = now;
+            joyinside_log_warn(TAG, "stack warn: '%s' only %u B free (high-water < %d B)",
+                     min_name, min_free, STACK_WARN_FREE);
+        }
+    }
 }
 
 /* One consolidated report line: per-core CPU load over the last interval, then
@@ -129,6 +172,7 @@ static void mon_task(void *arg)
            the lowest priority so it barely perturbs the load it measures. */
         vTaskDelay(pdMS_TO_TICKS(MON_INTERVAL_MS));
         mon_report(c);
+        mon_check_stacks(c);
     }
 }
 
