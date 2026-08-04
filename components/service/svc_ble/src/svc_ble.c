@@ -38,7 +38,7 @@ static void on_ble_config(void *usr_data, const char *server_url, const char *ce
     (void)usr_data;
     (void)raw_param;
 
-    /* This callback runs on the NimBLE host task (see ble_gatt_tls.c _app_cb),
+    /* This callback runs on the NimBLE host task (see nimble_gatt_tls.c _app_cb),
        nested under the GATT-write + TLS-decrypt chain — a deep, *cumulative*
        stack (CONFIG_BT_NIMBLE_HOST_TASK_STACK_SIZE=8192), not the app_event
        dispatch task. Work here is bounded (3 small NVS writes + a non-blocking

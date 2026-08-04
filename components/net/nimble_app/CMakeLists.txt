@@ -1,6 +1,6 @@
 idf_component_register(SRCS 
                     "nimble_app.c"
-                    "ble_gatt_tls.c" 
+                    "nimble_gatt_tls.c" 
                     "gatt_tls/hkdf_sha256.c"       
                     "gatt_tls/jd_gatt_tls.c" 
                     "gatt_tls/lower_tls.c" 

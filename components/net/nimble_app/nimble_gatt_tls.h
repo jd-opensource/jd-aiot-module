@@ -1,5 +1,5 @@
-#ifndef BLE_GATT_TLS_H
-#define BLE_GATT_TLS_H
+#ifndef NIMBLE_GATT_TLS_H
+#define NIMBLE_GATT_TLS_H
 
 #include <stdint.h>
 
@@ -28,4 +28,4 @@ int nimble_server_gap_event(struct ble_gap_event *event, void *arg);
 }
 #endif
 
-#endif /* BLE_GATT_TLS_H */
+#endif /* NIMBLE_GATT_TLS_H */

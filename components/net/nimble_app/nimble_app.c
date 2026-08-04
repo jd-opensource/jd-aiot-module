@@ -12,7 +12,7 @@
 
 /* GATT client相关头文件 */
 #include "joyinside_log.h"
-#include "ble_gatt_tls.h"
+#include "nimble_gatt_tls.h"
 #include "nimble_app.h"
 #include "mbedtls/sha256.h"
 #include "jd_gatt_tls.h"

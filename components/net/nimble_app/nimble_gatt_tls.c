@@ -10,7 +10,7 @@
 #include "nimble_app.h"
 #include "jd_gatt_tls.h"
 #include "common.h"
-#include "ble_gatt_tls.h"
+#include "nimble_gatt_tls.h"
 
 static const char *TAG = "ble_gatt";
 
