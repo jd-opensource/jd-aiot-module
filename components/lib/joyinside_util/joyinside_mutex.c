@@ -8,6 +8,8 @@
 #include "joyinside_mutex.h"
 #include "joyinside_log.h"
 
+#include "app_mem.h"
+
 static const char *TAG = "mutex";
 
 struct joyinside_mutex {
@@ -16,7 +18,7 @@ struct joyinside_mutex {
 
 joyinside_mutex_t *joyinside_mutex_create()
 {
-    joyinside_mutex_t *mutex = (joyinside_mutex_t *)malloc(sizeof(joyinside_mutex_t));
+    joyinside_mutex_t *mutex = (joyinside_mutex_t *)app_mem_alloc(sizeof(joyinside_mutex_t));
     if (!mutex) {
         joyinside_log_err(TAG, "OOM at alloc mutex");
         return NULL;
@@ -24,7 +26,7 @@ joyinside_mutex_t *joyinside_mutex_create()
     mutex->handle = xSemaphoreCreateMutex();
     if (!mutex->handle) {
         joyinside_log_err(TAG, "xSemaphoreCreateMutex create fail.");
-        free(mutex);
+        app_mem_free(mutex);
         return NULL;
     }
     return mutex;
@@ -36,7 +38,7 @@ void joyinside_mutex_destroy(joyinside_mutex_t *mutex)
         return;
     }
     vSemaphoreDelete(mutex->handle);
-    free(mutex);
+    app_mem_free(mutex);
     return;
 }
 

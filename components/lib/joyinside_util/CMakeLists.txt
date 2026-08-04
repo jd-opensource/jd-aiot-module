@@ -5,4 +5,4 @@ idf_component_register(SRCS "joyinside_kv.c"
                             "joyinside_hmac.c"
                             "joyinside_jwt.c"
                         INCLUDE_DIRS "."
-                        REQUIRES joyinside_log uthash nvs_flash esp_timer mbedtls)
+                        REQUIRES joyinside_log app_core uthash nvs_flash esp_timer mbedtls)

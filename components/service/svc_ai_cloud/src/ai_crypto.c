@@ -21,7 +21,7 @@ int ai_crypto_md5_hex(const char *data, int len, char hash[33])
     mbedtls_md5_finish(&ctx, digest);
     mbedtls_md5_free(&ctx);
     for (int i = 0; i < 16; i++) {
-        sprintf(hash + (i * 2), "%02x", digest[i]);
+        snprintf(hash + (i * 2), 33 - (i * 2), "%02x", digest[i]);
     }
     hash[32] = '\0';
     return 0;
@@ -117,7 +117,7 @@ int ai_crypto_signature(char *access_key_id, char *access_key_secret, char *acce
         goto finish_md;
     }
     for (i = 0; i < 16; i++) {
-        sprintf(hexdigest + 2 * i, "%02x", digest[i]);
+        snprintf(hexdigest + 2 * i, 33 - (2 * i), "%02x", digest[i]);
     }
     hexdigest[32] = '\0';
 
