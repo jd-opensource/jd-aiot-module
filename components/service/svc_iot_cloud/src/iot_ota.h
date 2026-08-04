@@ -3,7 +3,7 @@
  *
  * Clean-room port of the reference cloud_ota_state_report
  * (temp_code/main/xiot_cloud/ota_message.c). It is the ota_cb_t handed to
- * joyinside_ota's ota_start(): each progress/success/fail transition is turned
+ * joyinside_ota_start(): each progress/success/fail transition is turned
  * into an AC_SRV_OTA event and sent over the shared xcp_client handle.
  *
  * The reference's ac_check_ota() is intentionally NOT ported: it has no caller
@@ -74,7 +74,7 @@ void iot_ota_state_report(void *usr_data, int ota_state, int result, int percent
 /**
  * @brief  Set the firmware version reported on OTA success
  *
- * @note   Call before ota_start() so the AC_EIID_OTA_SUCCESS event carries the
+ * @note   Call before joyinside_ota_start() so the AC_EIID_OTA_SUCCESS event carries the
  *         new version. Stored in a static buffer; empty until set.
  *
  * @param[in]  ver  Version string (NULL clears it)

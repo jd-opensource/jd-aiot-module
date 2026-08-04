@@ -6,7 +6,7 @@
  * it to the US673 chip frame-by-frame over the CIAS 0x05xx command range (via
  * drv_us673's raw-frame bridge) and reboots on success.
  *
- * Registered as joyinside_ota's us673-start callback (ota_register_us673_ota),
+ * Registered as joyinside_ota's us673-start callback (joyinside_ota_register_us673_ota),
  * and registers its own inbound-frame handler with drv_us673 at init. Ported 1:1
  * from the reference (temp_code/main/uart_protocol/cias_ota.c): the 1020-byte
  * packet size and the retry/timeout budgets are preserved verbatim (kb lessons
@@ -34,7 +34,7 @@ void iot_us673_ota_init(void);
  * @brief  Start pushing the us673_ota partition to the US673 chip over CIAS
  *
  * @note   Signature matches joyinside_ota's us673_ota_start_fn so it can be
- *         registered via ota_register_us673_ota(). Spawns a worker task and
+ *         registered via joyinside_ota_register_us673_ota(). Spawns a worker task and
  *         returns immediately; the device reboots when the push finishes.
  *
  * @param[in]  mcu_size  US673 firmware size in bytes (from the combined header)
@@ -45,7 +45,7 @@ void iot_us673_ota_start(uint32_t mcu_size);
  * @brief  Whether a US673 CIAS OTA push is in progress
  *
  * @note   The second half of the combined-OTA in-progress guard: pair it with
- *         ota_is_running() (which only covers the ESP32 download phase) so a
+ *         joyinside_ota_is_running() (which only covers the ESP32 download phase) so a
  *         duplicate OTA action is rejected across the whole lifecycle (lesson #16).
  */
 bool iot_us673_ota_is_running(void);

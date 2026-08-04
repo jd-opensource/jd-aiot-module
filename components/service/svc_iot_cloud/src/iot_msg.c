@@ -81,11 +81,11 @@ static void ota_action_handle(void *client, const char *id, xiot_query_action_pa
         } else if (strcasecmp(ota_param.type, AC_PIID_FIRMWARE_TYPE_MODEL_STRING) == 0) {
             /* Combined firmware: one download carrying the ESP32 image + the
                US673 image. Reject if any OTA is already running (lesson #16):
-               ota_is_running() covers the ESP32 download phase,
+               joyinside_ota_is_running() covers the ESP32 download phase,
                iot_us673_ota_is_running() the async US673 CIAS push, and
                iot_xmodem_ota_is_running() an in-flight external-host transfer
                whose reboot must not collide with this one. */
-            if (ota_is_running() || iot_us673_ota_is_running() || iot_xmodem_ota_is_running()) {
+            if (joyinside_ota_is_running() || iot_us673_ota_is_running() || iot_xmodem_ota_is_running()) {
                 joyinside_log_warn(TAG, "OTA already in progress, reject duplicate action");
                 result.status = -1;
                 result.description = "ota busy";
@@ -93,14 +93,14 @@ static void ota_action_handle(void *client, const char *id, xiot_query_action_pa
                 result.status = 0;
                 result.description = "OK";
                 iot_ota_set_firm_ver(ota_param.version);
-                ota_start(ota_param.url, iot_ota_state_report, ota_param.md5, NULL);
+                joyinside_ota_start(ota_param.url, iot_ota_state_report, ota_param.md5, NULL);
             }
         } else {
             /* MCU firmware for an external host: download it to /mcu, then hand
                it to the XMODEM bridge (ported from the reference cloud.c). The
                download blocks this xcp worker thread — faithful to the reference,
                and acceptable because OTA is exclusive. */
-            if (ota_is_running() || iot_us673_ota_is_running() || iot_xmodem_ota_is_running()) {
+            if (joyinside_ota_is_running() || iot_us673_ota_is_running() || iot_xmodem_ota_is_running()) {
                 /* An OTA (including an in-flight XMODEM transfer that outlives its
                    triggering action) is already running. Reject, so we don't
                    delete the /mcu image being streamed out from under it. */

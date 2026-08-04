@@ -1,4 +1,3 @@
-#include <assert.h>
 #include <string.h>
 #include <stdbool.h>
 #include "esp_system.h"
@@ -15,11 +14,19 @@
 #include "esp_partition.h"
 #include "joyinside_ota.h"
 
+#include "app_mem.h"
+#include "app_task.h"
+#include "app_task_prio.h"
+
 #include "mbedtls/md5.h"
 
-static const char *TAG = "ota";
+static const char *TAG = "joyinside_ota";
 
-static void *_ota_thread;
+/* Single-instance OTA engine state (same pattern as drv_us673's s_g): the
+   worker task owns these for its lifetime; ota_start/ota_is_running and the
+   recv_* helpers touch them from the caller's task, so only call them while
+   no worker is running (joyinside_ota_is_running() == false). */
+static TaskHandle_t _ota_thread;
 static char *_url;
 static int _img_size;
 static int _download_size;
@@ -34,7 +41,7 @@ static bool _md5_initialized;
 // ---- US673 OTA回调(由外部注册) ----
 static us673_ota_start_fn _us673_ota_fn;
 
-void ota_register_us673_ota(us673_ota_start_fn fn)
+void joyinside_ota_register_us673_ota(us673_ota_start_fn fn)
 {
     _us673_ota_fn = fn;
 }
@@ -43,7 +50,7 @@ void ota_register_us673_ota(us673_ota_start_fn fn)
 static uint8_t _header_buf[OTA_COMBINED_HEADER_SIZE];
 static int _header_received;        // 已接收header字节数
 static bool _header_parsed;         // header已解析
-static ota_combined_header_t _combined_hdr;
+static joyinside_ota_combined_header_t _combined_hdr;
 static int _esp32_written;          // ESP32部分已写字节数
 static int _mcu_written;            // MCU部分已写字节数
 static const esp_partition_t *_mcu_part;  // us673_ota分区
@@ -53,7 +60,7 @@ static int _mcu_aligned_off;              // 已对齐写入的flash偏移
 static uint32_t _mcu_erased_off;          // 已擦除到的偏移(4K对齐); 顺序写入时按扇区惰性擦
 
 // ---- us673_ota分区对齐写入共享helper (网络OTA与串口本地OTA复用, 声明见joyinside_ota.h) ----
-int us673_ota_recv_begin(uint32_t mcu_size)
+int joyinside_us673_ota_recv_begin(uint32_t mcu_size)
 {
     _mcu_part = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_SPIFFS, "us673_ota");
     _mcu_align_used = 0;
@@ -89,7 +96,7 @@ static bool mcu_ensure_erased(uint32_t off)
     return true;
 }
 
-bool us673_ota_recv_feed(const uint8_t *buf, int len)
+bool joyinside_us673_ota_recv_feed(const uint8_t *buf, int len)
 {
     if (!_mcu_part) {
         return false;
@@ -118,7 +125,7 @@ bool us673_ota_recv_feed(const uint8_t *buf, int len)
     return true;
 }
 
-void us673_ota_recv_flush(void)
+void joyinside_us673_ota_recv_flush(void)
 {
     if (!_mcu_part) {
         return;
@@ -161,7 +168,7 @@ static int ota_recv_cb(void *param, unsigned char *buf, int len, int offset, int
 
         if (_header_received >= OTA_COMBINED_HEADER_SIZE) {
             // 解析header
-            memcpy(&_combined_hdr, _header_buf, sizeof(ota_combined_header_t));
+            memcpy(&_combined_hdr, _header_buf, sizeof(joyinside_ota_combined_header_t));
             if (_combined_hdr.magic == OTA_COMBINED_MAGIC) {
                 _header_parsed = true;
                 joyinside_log_info(TAG, "OTA combined header: esp32=%u, mcu=%u, esp32_off=%u, mcu_off=%u",
@@ -173,7 +180,7 @@ static int ota_recv_cb(void *param, unsigned char *buf, int len, int offset, int
                 }
                 // 查找并擦除us673_ota分区(共享helper, 与串口本地OTA同一实现)
                 // 失败时_mcu_part置NULL, 后续MCU写入分支自动跳过
-                int r = us673_ota_recv_begin(_combined_hdr.mcu_size);
+                int r = joyinside_us673_ota_recv_begin(_combined_hdr.mcu_size);
                 if (r != 0) {
                     joyinside_log_warn(TAG, "us673_ota unavailable(r=%d), MCU OTA skipped", r);
                 }
@@ -226,7 +233,7 @@ static int ota_recv_cb(void *param, unsigned char *buf, int len, int offset, int
                 // 写MCU部分(4字节对齐累积由共享helper处理)
                 int mcu_remain = _combined_hdr.mcu_size - _mcu_written;
                 int take = (remaining < mcu_remain) ? remaining : mcu_remain;
-                us673_ota_recv_feed(buf + buf_offset, take);
+                joyinside_us673_ota_recv_feed(buf + buf_offset, take);
                 _mcu_written += take;
                 buf_offset += take;
             } else {
@@ -274,7 +281,7 @@ static int ota_http_download(const char *url, int range_start, void *param)
     esp_http_client_handle_t client = esp_http_client_init(&cfg);
     if (!client) return -1;
 
-    char *buf = malloc(OTA_DL_READ_BUF);
+    char *buf = app_mem_alloc(OTA_DL_READ_BUF);
     int ret = -1;
     if (!buf) goto cleanup;
 
@@ -306,7 +313,7 @@ static int ota_http_download(const char *url, int range_start, void *param)
     }
 
 cleanup:
-    free(buf);
+    app_mem_free(buf);
     esp_http_client_close(client);
     esp_http_client_cleanup(client);
     return ret;
@@ -343,8 +350,15 @@ static int verify_md5_checksum(void)
 
 static void ota_thread(void *p)
 {
+    (void)p;
     const esp_partition_t *part = esp_ota_get_next_update_partition(NULL);
-    assert(part != NULL);
+    if (part == NULL) {
+        joyinside_log_err(TAG, "No next OTA partition found, aborting");
+        _ota_cb(_usr_data, OTA_STATE_FAIL, OTA_STATE_RESULT_WRITE_FLASH_FAILED, _percent);
+        _ota_thread = NULL;
+        vTaskDelete(NULL);
+        return;
+    }
 
     joyinside_log_info(TAG, "ota start, heap_caps_get_free_size(MALLOC_CAP_8BIT) = %d", heap_caps_get_free_size(MALLOC_CAP_8BIT));
 
@@ -361,7 +375,13 @@ static void ota_thread(void *p)
     int result = 0, ret = 0;
     esp_ota_handle_t handle;
     esp_err_t err = esp_ota_begin(part, OTA_WITH_SEQUENTIAL_WRITES, &handle);
-    assert(err == ESP_OK);
+    if (err != ESP_OK) {
+        joyinside_log_err(TAG, "esp_ota_begin failed: %s", esp_err_to_name(err));
+        _ota_cb(_usr_data, OTA_STATE_FAIL, OTA_STATE_RESULT_WRITE_FLASH_FAILED, _percent);
+        _ota_thread = NULL;
+        vTaskDelete(NULL);
+        return;
+    }
 
     if (_url) {
         ret = ota_http_download(_url, 0, (void *)handle);
@@ -426,7 +446,7 @@ static void ota_thread(void *p)
         // 如果有MCU固件, 启动US673串口升级
         if (_combined_hdr.magic == OTA_COMBINED_MAGIC && _combined_hdr.mcu_size > 0 && _us673_ota_fn) {
             // 冲刷MCU写入残余(不足4字节的对齐缓冲, 共享helper处理)
-            us673_ota_recv_flush();
+            joyinside_us673_ota_recv_flush();
             joyinside_log_info(TAG, "Starting US673 UART OTA (mcu_size=%u)...", _combined_hdr.mcu_size);
             _us673_ota_fn(_combined_hdr.mcu_size);
         } else {
@@ -442,7 +462,7 @@ static void ota_thread(void *p)
     }
 
     if (_expected_md5) {
-        free(_expected_md5);
+        app_mem_free(_expected_md5);
         _expected_md5 = NULL;
     }
 
@@ -451,29 +471,34 @@ static void ota_thread(void *p)
         _md5_initialized = false;
     }
 
-    free(_url);
+    app_mem_free(_url);
     _url = NULL;
     _ota_thread = NULL;
     vTaskDelete(NULL);
 }
 
-// OTA 是否进行中(下载/写flash阶段)。注意: 仅覆盖 ESP32 下载阶段——US673 UART OTA 是异步 task,
-// 那阶段本函数已返回 false, 需配合 us673_ota_is_running() 才能覆盖整个组合 OTA 生命周期(见 cloud.c OTA 入口)。
-bool ota_is_running(void)
+/* True while the ESP32 download/flash phase is running. Note: covers only that
+   phase — the US673 UART push is an async task that runs after this returns
+   false; combine with the US673 OTA is_running to cover the whole combined-OTA
+   lifetime (see iot_msg.c OTA entry). */
+bool joyinside_ota_is_running(void)
 {
     return _ota_thread != NULL;
 }
 
-void ota_start(const char *url, ota_cb_t cb, char *md5, void *usr_data)
+void joyinside_ota_start(const char *url, ota_cb_t cb, char *md5, void *usr_data)
 {
     if (_ota_thread)
         return;
 
-    assert(_url == NULL);
-    _url = url?strdup(url):NULL;
+    if (_url != NULL) {
+        joyinside_log_err(TAG, "Start rejected: stale URL from a previous run");
+        return;
+    }
+    _url = url ? app_mem_strdup(url) : NULL;
 
     if (md5 && strlen(md5) == 32) {
-        _expected_md5 = strdup(md5);
+        _expected_md5 = app_mem_strdup(md5);
     } else {
         _expected_md5 = NULL;
         if (md5) {
@@ -487,7 +512,16 @@ void ota_start(const char *url, ota_cb_t cb, char *md5, void *usr_data)
     _md5_initialized = false;
     _ota_cb = cb;
     _usr_data = usr_data;
-    TaskHandle_t handle;
-    xTaskCreatePinnedToCoreWithCaps(ota_thread, "ota", 4 * 1024, NULL, 4, &handle, tskNO_AFFINITY, MALLOC_CAP_INTERNAL);
-    _ota_thread = (void *)handle;
+    const app_task_spec_t spec = {
+        .name        = "ota",
+        .fn          = ota_thread,
+        .stack_bytes = APP_TASK_STACK_OTA,
+        .priority    = APP_TASK_PRIO_OTA,
+        .core_id     = APP_TASK_CORE_ANY,
+        .caps        = MALLOC_CAP_INTERNAL,
+    };
+    if (app_task_create(&spec, NULL, &_ota_thread) != ESP_OK) {
+        joyinside_log_err(TAG, "Failed to spawn OTA worker");
+        _ota_thread = NULL;
+    }
 }

@@ -88,7 +88,7 @@ static esp_err_t iot_service_init(void *ctx)
        drv_us673, and hand joyinside_ota the US673-push callback so a combined
        network OTA continues into the US673 chip after the ESP32 image lands. */
     iot_us673_ota_init();
-    ota_register_us673_ota(iot_us673_ota_start);
+    joyinside_ota_register_us673_ota(iot_us673_ota_start);
     /* Wire the external-host (MCU) XMODEM OTA bridge: register the READ_OTA_START
        host handler with svc_at_uart and the XMODEM completion callback with
        drv_at_uart, so a non-combined firmware push streams to the host and its
