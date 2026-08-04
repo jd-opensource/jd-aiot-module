@@ -407,7 +407,7 @@ static esp_err_t xmodem_transmitter_open(const char *fireware_path, size_t firew
 static void xmodem_transmitter_close(void)
 {
     if (s_g.xmodem) {
-        xmodem_transmit_destory(s_g.xmodem);
+        xmodem_transmit_destroy(s_g.xmodem);
         s_g.xmodem = NULL;
     }
     if (s_g.xmodem_fd >= 0) {
