@@ -3,30 +3,6 @@ menu "Jingdong IoT configure"
 	help
 		"IoT configure."
 
-choice VENDOR_CHOICE
-	
-	prompt "vendor choice"
-	default VENDOR_DEFAULT
-	help
-		"select the support vendor."
-
-	config VENDOR_DEFAULT
-		bool "default vendor, wakeup word is nihaodongdong"
-	
-	config VENDOR_TONGSHIJIE
-		bool "tongshijie vendor, wakeup word is xiaotongxiaotong"
-
-	config VENDOR_MEILING
-		bool "meiling vendor, wakeup word is nihaodongdong"
-
-	config VENDOR_DEMO
-		bool "joyinisde demo board, wakeup word is nihaodongdong"
-
-	config VENDOR_ZHIHUASHI
-		bool "zhihuashi vendor. wakup word is nihaodongdong"
-
-endchoice
-
 config WAKEUP_WORD
 	string "Wakeup word for ASR filter (must match US673 KWS)"
 	default "你好东东"
@@ -155,16 +131,6 @@ config VOICE_PATH
 	default "voice/default"
 	help
 	  "Set the voice partition path."
-
-endmenu
-
-menu "Joyinside LCD"
-
-    config JOYINSIDE_LCD_NV3002B_ENABLE
-        bool "Enable NV3002B LCD"
-        default y
-        help
-            Initialize the fixed NV3002B/NV3022B LCD hardware during boot.
 
 endmenu
 
