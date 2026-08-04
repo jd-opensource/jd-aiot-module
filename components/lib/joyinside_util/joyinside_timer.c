@@ -134,7 +134,7 @@ joyinside_timer_init_fail:
             esp_timer_delete(global_timer->handle);
         }
         if (global_timer->mutex) {
-            joyinside_mutex_destory(global_timer->mutex);
+            joyinside_mutex_destroy(global_timer->mutex);
         }
         free(global_timer);
         global_timer = NULL;
@@ -148,7 +148,7 @@ void joyinside_timer_deinit()
     if (!global_timer) {
         return;
     }
-    joyinside_mutex_destory(global_timer->mutex);
+    joyinside_mutex_destroy(global_timer->mutex);
     // 不 esp_timer_deinit(): 子系统由系统持有, 我们没 init 也不应 deinit, 否则会误关系统定时器服务
     return;
 }

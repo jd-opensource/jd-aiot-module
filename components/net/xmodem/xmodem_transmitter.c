@@ -71,10 +71,10 @@ xmodem_handle_t xmodem_transmit_create(uint32_t size)
     return (xmodem_handle_t)ctx;
 }
 
-void xmodem_transmit_destory(xmodem_handle_t handle)
+void xmodem_transmit_destroy(xmodem_handle_t handle)
 {
     if (!handle) {
-        printf("xmodem_transmit_destory: invalid handle");
+        printf("xmodem_transmit_destroy: invalid handle");
         return;
     }
     free(handle);

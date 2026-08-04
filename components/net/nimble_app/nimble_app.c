@@ -211,7 +211,7 @@ void nimble_app_start(const char *name, const char *did, const uint8_t *mac, uin
 
     /* 初始化NimBLE端口 */
     nimble_port_init();
-    joyinside_log_err(TAG, "NimBLE 3 running: %u", _b_running);
+    joyinside_log_info(TAG, "NimBLE 3 running: %u", _b_running);
     /* 初始化NimBLE主机配置 */
     ble_hs_cfg.sync_cb = nimble_on_sync;
     ble_hs_cfg.store_status_cb = ble_store_util_status_rr;
@@ -223,11 +223,11 @@ void nimble_app_start(const char *name, const char *did, const uint8_t *mac, uin
     /* 初始化GATT TLS服务 */
     int rc = gatt_tls_srv_init();
     assert(rc == 0);
-    joyinside_log_err(TAG, "NimBLE  1 running: %u", _b_running);
+    joyinside_log_info(TAG, "NimBLE  1 running: %u", _b_running);
     /* 设置服务数据和设备信息 */
     svc_dat_set(_svc_dat, pid, did, mac, model_id);
     memcpy(_dev_mac, mac, 6);
-    joyinside_log_err(TAG, "NimBLE 2 running: %u", _b_running);
+    joyinside_log_info(TAG, "NimBLE 2 running: %u", _b_running);
 
     /* 设置默认设备名称 */
     rc = ble_svc_gap_device_name_set(name);
@@ -241,7 +241,7 @@ void nimble_app_start(const char *name, const char *did, const uint8_t *mac, uin
 
     joyinside_log_info(TAG, "NimBLE has completed startup");
 
-    joyinside_log_err(TAG, "NimBLE app_start running: %u", _b_running);
+    joyinside_log_info(TAG, "NimBLE app_start running: %u", _b_running);
 }
 
 /**
@@ -264,9 +264,9 @@ void nimble_app_stop(void)
         joyinside_log_info(TAG, "NimBLE is not running: %u", _b_running);
         return;
     }
-    joyinside_log_err(TAG, "NimBLE running: %u", _b_running);
+    joyinside_log_info(TAG, "NimBLE running: %u", _b_running);
     _b_running = 0;
-    joyinside_log_err(TAG, "NimBLE running: %u", _b_running);
+    joyinside_log_info(TAG, "NimBLE running: %u", _b_running);
 
     nimble_adv_stop();
 
@@ -302,12 +302,12 @@ const uint8_t* nimble_app_get_mac_address(void)
 
 void nimble_adv_start(void)
 {
-    joyinside_log_err(TAG, "NimBLE adv start running: %u", _b_running);
+    joyinside_log_info(TAG, "NimBLE adv start running: %u", _b_running);
     start_advertise();
 }
 
 void nimble_adv_stop(void)
 {
-    joyinside_log_err(TAG, "NimBLE adv stop running: %u", _b_running);
+    joyinside_log_info(TAG, "NimBLE adv stop running: %u", _b_running);
     ble_gap_adv_stop();
 }

@@ -121,6 +121,7 @@ static void ota_action_handle(void *client, const char *id, xiot_query_action_pa
                 }
 
                 strncpy(ota_param.fireware_path, file_path, sizeof(ota_param.fireware_path) - 1);
+                ota_param.fireware_path[sizeof(ota_param.fireware_path) - 1] = '\0';
 
                 if (file_download(ota_param.url, ota_param.fireware_path,
                                   (int)ota_param.fireware_size, ota_param.md5) != 0) {

@@ -31,7 +31,7 @@ joyinside_mutex_t *joyinside_mutex_create()
     return mutex;
 }
 
-void joyinside_mutex_destory(joyinside_mutex_t *mutex)
+void joyinside_mutex_destroy(joyinside_mutex_t *mutex)
 {
     if (!mutex) {
         return;

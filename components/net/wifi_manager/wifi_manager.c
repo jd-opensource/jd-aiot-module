@@ -41,7 +41,7 @@ typedef enum {
     JOYINSIDE_WIFI_STATE_GOT_IP             //WIFI success
 } wifi_state_t;
 
-struct wifi_mananger  {
+struct wifi_manager  {
     char ssid[32];
     char psk[64];
     joyinside_timer_t *timer;
@@ -57,9 +57,9 @@ struct wifi_mananger  {
     char mac[18];
 };
 
-typedef struct wifi_mananger wifi_mananger_t;
+typedef struct wifi_manager wifi_manager_t;
 
-wifi_mananger_t *_global_wifi_manager = NULL;
+wifi_manager_t *_global_wifi_manager = NULL;
 
 /* 内部函数声明 */
 static void wifi_event_handler(void *arg, esp_event_base_t event_base, int32_t event_id, void *event_data);
@@ -125,16 +125,16 @@ esp_err_t wifi_manager_init(void)
 
     joyinside_log_info(TAG, "Init WiFi Manager");
 
-    _global_wifi_manager = (wifi_mananger_t *)malloc(sizeof(wifi_mananger_t));
+    _global_wifi_manager = (wifi_manager_t *)malloc(sizeof(wifi_manager_t));
     if (!_global_wifi_manager) {
         joyinside_log_err(TAG, "OOM at alloc wifi manager.");
         return ESP_ERR_NO_MEM;
     }
-    memset(_global_wifi_manager, 0x00, sizeof(wifi_mananger_t));
+    memset(_global_wifi_manager, 0x00, sizeof(wifi_manager_t));
 
     _global_wifi_manager->timer = joyinside_timer_create("wifi_timer", 0, wifi_manager_timer_cb, NULL);
     if (!_global_wifi_manager->timer) {
-        joyinside_log_err(TAG, "Create wifi mananger timer failed.");
+        joyinside_log_err(TAG, "Create wifi manager timer failed.");
         free(_global_wifi_manager);
         _global_wifi_manager = NULL;
         return ESP_FAIL;

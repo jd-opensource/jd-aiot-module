@@ -418,7 +418,6 @@ static void spec_ack(uint16_t rsp_cmd, uint8_t result)
 
 static void spec_prop_change(const uint8_t *payload, uint16_t payload_len)
 {
-    (void)payload_len;
     if (!iot_spec_link_ready()) {
         spec_ack(SPEC_CMD_PROP_CHANGE_REPORT_RSP, 1);
         return;
@@ -427,6 +426,10 @@ static void spec_prop_change(const uint8_t *payload, uint16_t payload_len)
     const char *did = iot_spec_did();
 
     uint16_t offset = 0;
+    if (payload_len < 1) {
+        spec_ack(SPEC_CMD_PROP_CHANGE_REPORT_RSP, 1);
+        return;
+    }
     uint8_t count = payload[offset++];
     if (count == 0) {
         spec_ack(SPEC_CMD_PROP_CHANGE_REPORT_RSP, 0);
@@ -444,6 +447,15 @@ static void spec_prop_change(const uint8_t *payload, uint16_t payload_len)
     }
 
     for (uint8_t i = 0; i < count; i++) {
+        /* 每条属性至少 9 字节: siid(4)+piid(4)+type(1), 之后 property_value_set
+           按 type 再读 used_len 字节。畸形帧 count 与实际长度不符时, 在此截断
+           而非越界读 payload。已解析的条目仍上报。 */
+        if ((uint32_t)offset + 9 > payload_len) {
+            joyinside_log_warn(TAG, "prop change: truncated at prop %u (offset=%u len=%u)",
+                               (unsigned)i, (unsigned)offset, (unsigned)payload_len);
+            count = i;
+            break;
+        }
         infos[i].did = did;
         infos[i].siid = READ_U32_BE(&payload[offset]);
         offset += 4;
@@ -612,6 +624,13 @@ static void prop_read_rsp_cb(const uint8_t *payload, uint16_t payload_len, void 
             xiot_prop_info_t *info = p->infos + index;
             xiot_prop_result_t *result = p->prop_result + index;
 
+            /* 每条至少 10 字节: siid(4)+piid(4)+code(1)+type(1), 之后 read_result_generate
+               按 type 再读 used_len。畸形帧在此截断, 已解析条目仍上报。 */
+            if ((uint32_t)offset + 10 > payload_len) {
+                joyinside_log_warn(TAG, "prop read: truncated at prop %u (offset=%u len=%u)",
+                                   (unsigned)i, (unsigned)offset, (unsigned)payload_len);
+                break;
+            }
             info->did = iot_spec_did();
             info->siid = READ_U32_BE(&payload[offset]);
             offset += 4;
@@ -673,7 +692,7 @@ static void module_read_fill(spec_result_t *p, const xiot_prop_info_t *info)
     case AC_SRV_SPEAKER:
         switch (info->piid) {
         case AC_PIID_VOLUNE: {
-            int vol = 80;
+            int vol = AUDIO_VOLUME_DEFAULT;
             dev_info_get(KV_DEV_VOL, (char *)&vol, sizeof(vol));
             out->val.type = XIOT_PROPERTY_TYPE_UINT8;
             out->val.i = vol;

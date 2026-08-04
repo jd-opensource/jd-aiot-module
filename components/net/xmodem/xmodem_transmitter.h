@@ -29,7 +29,7 @@ typedef void* xmodem_handle_t;
 xmodem_transmit_status_t xmodem_transmit_state(xmodem_handle_t handle);
 
 xmodem_handle_t xmodem_transmit_create(uint32_t size);
-void xmodem_transmit_destory(xmodem_handle_t handle);
+void xmodem_transmit_destroy(xmodem_handle_t handle);
 int xmodem_transmit_process(xmodem_handle_t handle, uint32_t current_time);
 
 typedef int (*xmodem_transmit_write_cb_t)(const uint32_t requested_size, uint8_t *buffer, uint8_t *write_status);

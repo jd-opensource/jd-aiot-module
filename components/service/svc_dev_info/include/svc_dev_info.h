@@ -37,6 +37,12 @@ extern "C" {
 #define KV_TIMER_CONFIG         "timer_blob"    /* device-timer table blob (cleared on factory reset) */
 #define KV_AUDIO_TTS_ENABLE     "tts_e"         /* 1-byte uint8 TTS-forward gate; legacy on-flash key, survives OTA */
 
+/* Audio volume defaults (0..100). Single source of truth shared by svc_audio
+   (boot replay), svc_at_uart (AT volume get/set fallback) and svc_iot_cloud
+   (spec prop read). Avoids the same magic 80 drifting across modules. */
+#define AUDIO_VOLUME_DEFAULT   80
+#define AUDIO_VOLUME_MAX       100
+
 /**
  * @brief  Provisioning check result
  */

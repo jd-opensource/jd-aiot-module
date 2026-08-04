@@ -153,7 +153,15 @@ esp_err_t ai_outbound_text_to_speech(const char *text)
         joyinside_log_warn(TAG, "text_to_speech with no session mid, drop");
         return ESP_ERR_INVALID_STATE;
     }
-    size_t cap = 256 + strlen(text);
+    /* text 来自云端 TEXT2SPEECH, 理论上是 TTS 短文本但 wire 上 len 是 uint16,
+       无上限会按 strlen(text) 分配大 PSRAM 块。封顶 4 KB(远超任何合理 TTS 句),
+       超长视为非法输入拒绝, 避免单条 text 耗尽 PSRAM。 */
+    size_t text_len = strlen(text);
+    if (text_len > 4096) {
+        joyinside_log_warn(TAG, "text_to_speech too long (%u B), drop", (unsigned)text_len);
+        return ESP_ERR_INVALID_ARG;
+    }
+    size_t cap = 256 + text_len;
     char *json = (char *)app_mem_alloc_psram(cap);
     if (!json) {
         joyinside_log_err(TAG, "OOM allocating %u B text-to-speech json", (unsigned)cap);
