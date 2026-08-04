@@ -169,12 +169,16 @@ static bool at_send_frame(const at_uart_cmd_t *cmd)
     frame[idx++] = checksum;
     joyinside_log_info(TAG, "TX action=0x%04X len=%d frame=%d", cmd->action_id, cmd->payload_len, idx);
     joyinside_log_printf_hex(JOYINSIDE_LOG_LEVEL_INFO, frame, idx);
-    uart_write_bytes(AT_UART_NUM, frame, idx);
-   
+    int wr = uart_write_bytes(AT_UART_NUM, frame, idx);
+    if (wr != idx) {
+        /* Honest result (review D1): a short write means the frame did NOT
+           go out whole — report it instead of pretending success. */
+        joyinside_log_warn(TAG, "TX short write %d/%d, frame dropped", wr, idx);
+    }
     if (s_g.usj_installed) {
         usb_serial_jtag_write_bytes(frame, idx, 0);
     }
-    return true;
+    return wr == idx;
 }
 
 /* ── RX ring buffer ──────────────────────────────────────────────────────── */
@@ -228,50 +232,60 @@ static void buffer_consume(packet_buffer_t *buf, uint16_t len)
 
 static int find_complete_packet(packet_buffer_t *buf, uint16_t *packet_len)
 {
-    uint16_t available = buf->data_len;
-    if (available < AT_MIN_PACKET_SIZE) {
-        return -1;
-    }
-    for (uint16_t i = 0; i <= available - AT_MIN_PACKET_SIZE; i++) {
-        uint16_t peek_pos = (buf->read_pos + i) % AT_PACKET_BUFFER_SIZE;
-        uint8_t h0 = buf->buffer[peek_pos];
-        uint8_t h1 = buf->buffer[(peek_pos + 1) % AT_PACKET_BUFFER_SIZE];
-        if (h0 != AT_HEADER_0 || h1 != AT_HEADER_1) {
-            continue;
-        }
-        if (available - i < 8) {
+    for (;;) {
+        uint16_t available = buf->data_len;
+        if (available < AT_MIN_PACKET_SIZE) {
             return -1;
         }
-        uint8_t v0 = buf->buffer[(peek_pos + 2) % AT_PACKET_BUFFER_SIZE];
-        uint8_t v1 = buf->buffer[(peek_pos + 3) % AT_PACKET_BUFFER_SIZE];
-        if (v0 != 0x00 || v1 != 0x01) {
-            buffer_consume(buf, i + 2);
-            joyinside_log_warn(TAG, "Discarded %d bytes: bad version", i + 2);
-            return -1;
-        }
-        uint16_t len_pos = (peek_pos + 6) % AT_PACKET_BUFFER_SIZE;
-        uint16_t payload_len = (buf->buffer[len_pos] << 8) |
-                               buf->buffer[(len_pos + 1) % AT_PACKET_BUFFER_SIZE];
-        uint16_t total = 9 + payload_len;
-        if (total > AT_PACKET_BUFFER_SIZE) {
-            buffer_consume(buf, 9);
-            joyinside_log_warn(TAG, "Discarded oversize packet claim (len=%d)", payload_len);
-            continue;
-        }
-        if (available - i >= total) {
-            if (i > 0) {
-                buffer_consume(buf, i);
+        uint16_t i = 0;
+        /* 内层扫描。两个 consume 分支 (坏版本/超长声称) 都会改变 read_pos,
+           内层必须 break 后由外层重算 available/peek_pos 重扫——直接在循环内
+           continue 会基于旧 read_pos 错位扫描 (review D2)。 */
+        for (; i <= available - AT_MIN_PACKET_SIZE; i++) {
+            uint16_t peek_pos = (buf->read_pos + i) % AT_PACKET_BUFFER_SIZE;
+            uint8_t h0 = buf->buffer[peek_pos];
+            uint8_t h1 = buf->buffer[(peek_pos + 1) % AT_PACKET_BUFFER_SIZE];
+            if (h0 != AT_HEADER_0 || h1 != AT_HEADER_1) {
+                continue;
             }
-            *packet_len = total;
-            return 0;
+            /* header 到 len 字段结束 = 最小帧长 - checksum */
+            if (available - i < AT_MIN_PACKET_SIZE - 1) {
+                return -1;
+            }
+            uint8_t v0 = buf->buffer[(peek_pos + 2) % AT_PACKET_BUFFER_SIZE];
+            uint8_t v1 = buf->buffer[(peek_pos + 3) % AT_PACKET_BUFFER_SIZE];
+            if (v0 != 0x00 || v1 != 0x01) {
+                buffer_consume(buf, i + 2);   /* 坏版本: 丢到该帧头之后, 重扫 */
+                joyinside_log_warn(TAG, "Discarded %d bytes: bad version", i + 2);
+                break;
+            }
+            uint16_t len_pos = (peek_pos + 6) % AT_PACKET_BUFFER_SIZE;
+            uint16_t payload_len = (buf->buffer[len_pos] << 8) |
+                                   buf->buffer[(len_pos + 1) % AT_PACKET_BUFFER_SIZE];
+            uint16_t total = AT_MIN_PACKET_SIZE + payload_len;
+            if (total > AT_PACKET_BUFFER_SIZE) {
+                buffer_consume(buf, AT_MIN_PACKET_SIZE);   /* 丢弃伪造帧头, 重扫 */
+                joyinside_log_warn(TAG, "Discarded oversize packet claim (len=%d)", payload_len);
+                break;
+            }
+            if (available - i >= total) {
+                if (i > 0) {
+                    buffer_consume(buf, i);
+                }
+                *packet_len = total;
+                return 0;
+            }
+            return -1;   /* incomplete, wait for more */
         }
-        return -1;   /* incomplete, wait for more */
+        if (i > available - AT_MIN_PACKET_SIZE) {
+            /* 内层自然结束: 无 header。保留最后 MIN-1 字节防半帧, 其余丢弃。 */
+            if (available > AT_MIN_PACKET_SIZE - 1) {
+                buffer_consume(buf, available - (AT_MIN_PACKET_SIZE - 1));
+            }
+            return -1;
+        }
+        /* 内层因 consume 而 break: buffer 已更新, 外层重扫。 */
     }
-    /* No header found: keep the last MIN-1 bytes, drop the rest. */
-    if (available > AT_MIN_PACKET_SIZE - 1) {
-        buffer_consume(buf, available - (AT_MIN_PACKET_SIZE - 1));
-    }
-    return -1;
 }
 
 static void on_frame_received(const uint8_t *data, uint16_t length)

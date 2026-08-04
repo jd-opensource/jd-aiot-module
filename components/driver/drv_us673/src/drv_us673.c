@@ -1442,7 +1442,9 @@ static void drain_wdt_cb(void *arg)
     bool recovered = false;
     if (xSemaphoreTake(s_g.play_mutex, pdMS_TO_TICKS(200)) != pdTRUE) {
         if (s_g.drain_wdt) {
-            esp_timer_start_once(s_g.drain_wdt, 2 * 1000 * 1000);
+            if (esp_timer_start_once(s_g.drain_wdt, 2 * 1000 * 1000) != ESP_OK) {
+                joyinside_log_warn(TAG, "drain_wdt re-arm failed (watchdog off!)");
+            }
         }
         return;
     }
@@ -1757,9 +1759,9 @@ esp_err_t drv_us673_init(const drv_us673_config_t *config)
         .flow_ctrl = UART_HW_FLOWCTRL_DISABLE,
         .source_clk = UART_SCLK_DEFAULT,
     };
-    if (uart_driver_install(CIAS_UART_NUM, CIAS_UART_BUF_SIZE * 2, CIAS_UART_BUF_SIZE, 0, NULL, 0) != ESP_OK ||
-        uart_param_config(CIAS_UART_NUM, &cfg) != ESP_OK ||
-        uart_set_pin(CIAS_UART_NUM, CIAS_UART_TX_PIN, CIAS_UART_RX_PIN, -1, -1) != ESP_OK) {
+    if (uart_param_config(CIAS_UART_NUM, &cfg) != ESP_OK ||
+        uart_set_pin(CIAS_UART_NUM, CIAS_UART_TX_PIN, CIAS_UART_RX_PIN, -1, -1) != ESP_OK ||
+        uart_driver_install(CIAS_UART_NUM, CIAS_UART_BUF_SIZE * 2, CIAS_UART_BUF_SIZE, 0, NULL, 0) != ESP_OK) {
         joyinside_log_err(TAG, "Init failed: UART2 driver install/config error");
         cias_free_resources();
         return ESP_FAIL;
