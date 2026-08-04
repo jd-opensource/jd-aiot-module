@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 代码位置(最重要)
 
-`D:\Work\joyinside_demo\` **根目录就是 ESP-IDF 工程**(clean-room 重写,进行中):`main/` + `components/`(app_core/app_system/svc_*/drv_* + 复用件)+ sdkconfig/partitions.csv/voice。架构地图 + 进度锚 + 剩余工作见根目录 **`HANDOFF.md`**(单一入口,先读它;已合并原 Architecture.md + REFACTOR-TODO.md)。
+`D:\Work\joyinside_demo\` **根目录就是 ESP-IDF 工程**(clean-room 重写,进行中):`main/` + `components/`(app_core/app_system/svc_*/drv_* + 复用件)+ sdkconfig/partitions.csv/voice。
 
 `temp_code/` 是**旧代码,仅作重写参照,已 gitignore,重写完删除**——不要在它上面改代码。
 
@@ -28,7 +28,7 @@ ESP-IDF **v5.5.4**,target **esp32s3**。优先用 skills:`/build`、`/flash`、`
 
 - **主机单元测试无法在本机执行**:esp-clang 仅 cross,无 Windows host sysroot;本机也无 host gcc/mingw。会话内的验证终点 = `idf.py build` 变绿(Unity 测试可写、但只能上板跑)。
 - `temp_code/` 顶层脚本:`build_all.sh`(批量构建)、`merge_all.sh`(生成含 US673 固件的组合 OTA 包)。
-- voice 提示音分区来自 SPIFFS:顶层 `CMakeLists.txt` 用 `CONFIG_VOICE_PATH`(定义于 `main/Kconfig.projbuild`,如 `"voice/default"`)。缺 `Kconfig.projbuild` → 该值为空 → `spiffs_voice_bin` 步骤报错。
+- voice 提示音分区来自 SPIFFS:顶层 `CMakeLists.txt` 硬编码 `spiffs_create_partition_image(voice voice/default_mp3 FLASH_IN_PROJECT)`,素材目录为 `voice/default_mp3/`。
 
 ## 双芯片固件 / OTA(发版必读)
 
