@@ -22,12 +22,9 @@ static const char *TAG = "svc_ble";
 #define BLE_DID_MAX       64
 #define BLE_DEV_NAME_MAX  32
 
-/* Provisioning watchdog: if no App hands credentials over the GATT-TLS link
-   within 30 minutes, stop advertising (radio + coexistence budget) and tell the
-   user it failed. 1:1 with legacy conf_timer (temp_code main.c:514-518,
-   CONFIG_TIMEOUT_SEC = 30*60, ble_config_timeout main.c:484-493). The timer is
-   one-shot and module-private; it is stopped on success (on_ble_config) and on
-   explicit stop (on_ble_stop), so it only fires when provisioning truly stalls. */
+/* Provisioning watchdog: no credentials within 30 min -> stop advertising and
+   prompt failure (1:1 with legacy conf_timer). One-shot, module-private;
+   stopped on success and on explicit stop. */
 #define BLE_CONFIG_TIMEOUT_MS  (30U * 60U * 1000U)
 
 static esp_timer_handle_t s_config_timer;   /* one-shot; module-private, created in init */
@@ -38,23 +35,17 @@ static void on_ble_config(void *usr_data, const char *server_url, const char *ce
     (void)usr_data;
     (void)raw_param;
 
-    /* This callback runs on the NimBLE host task (see nimble_gatt_tls.c _app_cb),
-       nested under the GATT-write + TLS-decrypt chain — a deep, *cumulative*
-       stack (CONFIG_BT_NIMBLE_HOST_TASK_STACK_SIZE=8192), not the app_event
-       dispatch task. Work here is bounded (3 small NVS writes + a non-blocking
-       prompt enqueue) and the GATT ACK is already sent before we run, so the
-       brief NVS stall is harmless to the link. On-target action item: if
-       uxTaskGetStackHighWaterMark on the host task shows <1KB headroom after a
-       provisioning round, move the persistence below onto a transient app_task
-       (mirror svc_ai_cloud's connect_task) to shed both stack and blocking. */
+    /* Runs on the NimBLE host task, nested under the GATT-write + TLS-decrypt
+       chain (deep stack); keep work bounded — the GATT ACK is already sent.
+       If host-task headroom drops below ~1KB, move persistence to a transient
+       app_task (mirror svc_ai_cloud's connect_task). */
     if (ssid == NULL) {
         joyinside_log_err(TAG, "Config: received null SSID, ignoring");
         return;
     }
 
-    /* Persist Wi-Fi credentials first (the payload that matters); the config
-       URL is written last because it is idempotent and a residual value is
-       harmless (overwritten next round), so its failure need not roll back. */
+    /* Persist Wi-Fi credentials first; the config URL is idempotent, so its
+       failure needs no rollback. */
     if (dev_info_set(KV_SSID, ssid, (int)strlen(ssid) + 1) != ESP_OK) {
         joyinside_log_err(TAG, "Config: save ssid failed");
         return;
@@ -72,10 +63,8 @@ static void on_ble_config(void *usr_data, const char *server_url, const char *ce
         joyinside_log_warn(TAG, "Config: save config url failed (non-fatal, idempotent)");
     }
 
-    /* Persist the one-shot cert_token (JD cloud hands it over the GATT-TLS link
-       during provisioning). xiot cert activation consumes it once and then
-       deletes it; best-effort here — a failure only defers activation, the
-       Wi-Fi creds already landed, so no rollback. */
+    /* Persist the one-shot cert_token; consumed once by xiot cert activation.
+       Best-effort: failure only defers activation. */
     if (cert_token != NULL) {
         if (dev_info_set(KV_CERT_TOKEN, cert_token, (int)strlen(cert_token) + 1) != ESP_OK) {
             joyinside_log_warn(TAG, "Config: save cert_token failed (non-fatal, activation deferred)");
@@ -100,14 +89,13 @@ static void on_ble_config(void *usr_data, const char *server_url, const char *ce
     joyinside_log_info(TAG, "Config received for ssid '%s'; re-checking provisioning", ssid);
     (void)drv_us673_play_prompt("config_connecting.mp3");
 
-    /* Credentials landed — disarm the provisioning watchdog before stopping
-       advertising (mirrors legacy ble_config_cb's timer_free, ble.c:93). */
+    /* Credentials landed — disarm the watchdog, then stop advertising (avoid
+       BLE/Wi-Fi coexistence contention) and re-run the provisioning check. */
     if (s_config_timer != NULL) {
         esp_timer_stop(s_config_timer);
     }
 
-    /* Stop advertising before Wi-Fi association to avoid BLE/Wi-Fi coexistence
-       contention, then re-run the provisioning check (Wi-Fi creds now exist). */
+    /* Stop advertising before Wi-Fi association, then re-check provisioning. */
     app_event_post(APP_EVT_BLE_STOP);
     app_event_post(APP_EVT_INFO_CHECK);
 }
@@ -133,11 +121,8 @@ static void on_ble_start(const app_event_t *evt, void *ctx)
     } else {
         joyinside_log_warn(TAG, "Start: no stored DID, advertising as unprovisioned");
     }
-    /* PID and model_id are persisted as raw binary by the AT write-PID handler
-       (dev_info_set(&pid)/(&model_id)); they must be read back the same way and
-       match the legacy ble_start path. Parsing them as decimal strings (strtoul)
-       yields garbage, so the JD app cannot match the product from the advertised
-       service data and the device never appears in its scan list. */
+    /* PID/model_id are persisted as raw binary (dev_info_set(&pid)); reading
+       them back as decimal strings would garble the advertised service data. */
     if (dev_info_get(KV_DEV_PID, (char *)&pid, sizeof(pid)) != ESP_OK) {
         joyinside_log_warn(TAG, "Start: no stored PID");
     }
@@ -152,16 +137,13 @@ static void on_ble_start(const app_event_t *evt, void *ctx)
     joyinside_log_info(TAG, "Start BLE provisioning as '%s' (pid=%lu model=%u did='%s')",
              dev_name, (unsigned long)pid, (unsigned)model_id, did ? did : "(none)");
 
-    /* 1:1 with legacy ble_config_start: prompt "please connect" before bringing
-       up the advertising, so the user hears the device is ready for pairing. */
+    /* Prompt before advertising so the user hears pairing is ready (1:1 legacy). */
     (void)drv_us673_play_prompt("please_connect.mp3");
 
     nimble_app_set_cb(on_ble_config, NULL, 0);
     nimble_app_start(dev_name, did, mac, pid, model_id);
 
-    /* Arm the provisioning watchdog now that advertising is up — if no App
-       connects within BLE_CONFIG_TIMEOUT_MS, the callback stops the radio and
-       plays the failure prompt (mirrors legacy conf_timer, main.c:515). */
+    /* Arm the watchdog now that advertising is up. */
     if (s_config_timer != NULL) {
         esp_err_t tret = esp_timer_start_once(s_config_timer, BLE_CONFIG_TIMEOUT_MS * 1000ULL);
         if (tret != ESP_OK) {
@@ -176,19 +158,15 @@ static void on_ble_stop(const app_event_t *evt, void *ctx)
     (void)ctx;
 
     joyinside_log_info(TAG, "Stop BLE provisioning");
-    /* Defensive: disarm the watchdog whenever advertising is torn down, so a
-       late timeout cannot fire after a successful stop. esp_timer_stop is a
-       no-op if the timer is not running. */
+    /* Disarm the watchdog on any teardown so a late timeout cannot fire. */
     if (s_config_timer != NULL) {
         esp_timer_stop(s_config_timer);
     }
     nimble_app_stop();
 }
 
-/* Provisioning watchdog expiry. Runs on the shared esp_timer task; keep it
-   non-blocking (no NimBLE/NVS calls here) — just dispatch via the event bus
-   and enqueue a prompt, same channels the success path uses. The actual
-   advertising teardown happens in on_ble_stop on the app_event dispatch task. */
+/* Watchdog expiry: runs on the esp_timer task, so keep it non-blocking — just
+   post through the event bus; teardown happens in on_ble_stop on the dispatch task. */
 static void on_config_timeout(void *arg)
 {
     (void)arg;
@@ -211,9 +189,8 @@ static esp_err_t svc_ble_init(void *ctx)
         return ret;
     }
 
-    /* Create (but do not arm) the provisioning watchdog. It is armed per-round
-       in on_ble_start and disarmed on success/stop. Created once here; svc_ble
-       has no deinit, so it lives for the session. */
+    /* Create (but do not arm) the watchdog; armed per-round in on_ble_start,
+       disarmed on success/stop. Lives for the session (no deinit). */
     const esp_timer_create_args_t timer_args = {
         .callback        = on_config_timeout,
         .arg             = NULL,

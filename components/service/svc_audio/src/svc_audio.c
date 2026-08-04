@@ -30,11 +30,8 @@ static void on_us673_reply_finished(void *ctx)
     app_event_post(APP_EVT_AI_REPLY_FINISHED);
 }
 
-/* Build-time dialogue mode: CONFIG_DIALOGUE_MULITI -> multi-turn (full-duplex),
-   otherwise single-turn (half-duplex). drv_us673_init seeds this into the
-   driver's SoT; the factory 0x0F08 command overrides it at runtime. This closes
-   the refactor regression where the unregistered callback defaulted to true
-   (multi-turn) even on a CONFIG_DIALOGUE_SINGLE build. */
+/* Build-time dialogue mode: multi-turn vs single-turn (drv_us673 SoT seed;
+   factory 0x0F08 overrides at runtime). */
 static bool on_multi_dialogue(void *ctx)
 {
     (void)ctx;
@@ -105,13 +102,11 @@ static esp_err_t svc_audio_init(void *ctx)
         joyinside_log_err(TAG, "Init failed: drv_us673_init returned %s", esp_err_to_name(err));
         return err;
     }
-    /* US673 就绪后下发默认 MIC/AEC 模拟增益。
-     * mic 未 open 时缓存,下次 byle_mic_open 自动应用。 */
+    /* Apply default MIC/AEC gains (cached by the driver until the mic opens). */
     drv_us673_set_mic_aec_gain(SVC_AUDIO_DEFAULT_MIC_GAIN, SVC_AUDIO_DEFAULT_AEC_GAIN);
     app_event_subscribe(APP_EVT_VOLUME_CHANGED, on_volume_changed, NULL);
 
-    /* Factory (0x0Fxx) US673 actions arrive on the AT UART (svc_at_uart) but
-       drive the US673 we own — register the DI ops seam. */
+    /* Route factory (0x0Fxx) US673 actions from svc_at_uart to drv_us673. */
     static const svc_at_uart_factory_ops_t factory_ops = {
         .factory_audio = factory_audio_op,
         .play_prompt = play_prompt_op,
@@ -120,8 +115,7 @@ static esp_err_t svc_audio_init(void *ctx)
     };
     svc_at_uart_set_factory_ops(&factory_ops, NULL);
 
-    /* US673 LOTA bridge: wire the two drivers' raw byte pipe (each depends only
-       on app_core; this audio-domain service does the cross-driver wiring). */
+    /* Wire the US673 LOTA raw byte pipe between the two drivers. */
     drv_at_uart_set_raw_passthrough(drv_us673_bridge_active, drv_us673_bridge_forward);
     drv_us673_set_bridge_host_sink(drv_at_uart_usj_write_raw);
 
@@ -132,14 +126,9 @@ static esp_err_t svc_audio_init(void *ctx)
 static esp_err_t svc_audio_start(void *ctx)
 {
     (void)ctx;
-    /* Re-apply the persisted volume on boot. The KV value is the volume SoT
-       (the US673 driver never reads KV, so cias_config_after_ready can't restore
-       it), and svc_dev_info write persists it — but nothing pushes it back after
-       a restart, so US673 would run at its own default. Posting VOLUME_CHANGED
-       replays the normal path: svc_audio -> drv_us673_set_volume (apply) and
-       svc_at_uart -> AT_CMD_VOL_CHANGE_NOTIFY (report to the MCU host). Done in
-       start (not init) so every subscriber is already subscribed and US673 is
-       ready — start_all runs only after all services' init_all completes. */
+    /* Re-apply the persisted volume on boot: US673 never reads KV itself, so
+       replay VOLUME_CHANGED through the normal path (apply + notify). Done in
+       start() so every subscriber is registered first. */
     int vol = AUDIO_VOLUME_DEFAULT;
     dev_info_get(KV_DEV_VOL, (char *)&vol, sizeof(vol));
     app_event_post_data(APP_EVT_VOLUME_CHANGED, &vol, sizeof(vol));

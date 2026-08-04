@@ -14,11 +14,8 @@
 
 static const char *TAG = "svc_wifi";
 
-/* SNTP: one active, authoritative time source alongside the passive BLE
-   settimeofday / AT TIME_SYNC paths. Clean-room port of the reference ntp.c —
-   aliyun pool, 1 h resync, smooth apply. On each successful sync it posts
-   APP_EVT_NTP_SYNCED, which svc_at_uart turns into a TIME_SYNC frame to the
-   module and iot_timer uses to fire any alarms missed while the clock was unset. */
+/* SNTP: the active time source (alongside passive BLE settimeofday / AT
+   TIME_SYNC). On each sync posts APP_EVT_NTP_SYNCED. */
 #define SNTP_SERVER          "ntp4.aliyun.com"
 #define SNTP_RESYNC_MS       (3600 * 1000)   /* 1 hour */
 
@@ -86,11 +83,8 @@ static void on_connect_start(const app_event_t *evt, void *ctx)
 {
     (void)evt;
     (void)ctx;
-    /* Guard against a repeat WIFI_CONNECT_START: if we're already mid-association
-       or hold an IP, leave the link alone. Mirrors the legacy wifi_connect_start
-       early-return — and closes a real gap: wifi_manager_connect() would otherwise
-       esp_wifi_disconnect() a live link on a redundant post and trigger a churn
-       reconnect. */
+    /* Guard against a repeat WIFI_CONNECT_START: associating a live link would
+       churn a reconnect (esp_wifi_disconnect). */
     if (wifi_manager_is_connected() || wifi_manager_is_connecting()) {
         return;
     }

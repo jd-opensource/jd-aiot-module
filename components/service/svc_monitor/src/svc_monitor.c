@@ -32,12 +32,9 @@ typedef struct {
 
 static mon_ctx_t s_mon;
 
-/* Capture each per-core idle task's cumulative run-time counter plus the global
- * run-time total. Both come from ONE uxTaskGetSystemState() call so they share
- * the same units — the idle/total ratio is therefore independent of the counter
- * clock/divisor (RUN_TIME_STATS_USING_ESP_TIMER here). The full task array is
- * heap-allocated (not on the caller's stack) and freed before returning.
- * Returns false on transient OOM or if the snapshot came back empty. */
+/* Sample per-core idle run-time + total from ONE uxTaskGetSystemState() call
+   (same units, so the idle/total ratio is clock-independent). Returns false
+   on OOM or an empty snapshot. */
 static bool mon_sample_cpu(const mon_ctx_t *c, uint32_t out_idle[], uint32_t *out_total)
 {
     /* +4 slack: a task may be created between counting and snapshotting; if the
@@ -71,12 +68,8 @@ static bool mon_sample_cpu(const mon_ctx_t *c, uint32_t out_idle[], uint32_t *ou
     return true;
 }
 
-/* Scan all tasks for the smallest stack margin; warn only when it falls below
-   STACK_WARN_FREE (a task at risk of overflow), throttled to one line per
-   STACK_WARN_MS so a persistently tight task doesn't spam. TaskStatus_t
-   exposes no total stack size (no usStackSize member), so the threshold is
-   absolute free bytes, not a percentage. usStackHighWaterMark is in WORDS
-   (4 B on this target); print bytes. */
+/* Warn (throttled) when the smallest task stack margin drops below
+   STACK_WARN_FREE bytes; usStackHighWaterMark is in words (print bytes). */
 static void mon_check_stacks(mon_ctx_t *c)
 {
     UBaseType_t cap = uxTaskGetNumberOfTasks() + 4;
@@ -110,11 +103,8 @@ static void mon_check_stacks(mon_ctx_t *c)
     }
 }
 
-/* One consolidated report line: per-core CPU load over the last interval, then
- * both heaps (free / historical-min / largest-contiguous-block, in bytes). CPU
- * load of core N = 100% - (idle-N run-time delta / wall-clock delta); idle N is
- * pinned to core N, so its delta is exactly core N's idle time. CPU shows "--"
- * until the first full interval has elapsed (or if a sample is dropped on OOM). */
+/* One report line: per-core CPU load over the last interval plus both heaps
+   (free / min / largest). CPU shows "--" until the first full interval. */
 static void mon_report(mon_ctx_t *c)
 {
     uint32_t idle[NCORES], total;
@@ -166,10 +156,7 @@ static void mon_task(void *arg)
 {
     mon_ctx_t *c = (mon_ctx_t *)arg;
     for (;;) {
-        /* Periodic sampling: system-wide CPU/heap figures have no event to block
-           on, so a fixed-cadence poll is the correct model here — this delay is
-           the monitor's sampling interval, not a guard masking a race. Runs at
-           the lowest priority so it barely perturbs the load it measures. */
+        /* Fixed-cadence sampling at the lowest priority (barely perturbs the load). */
         vTaskDelay(pdMS_TO_TICKS(MON_INTERVAL_MS));
         mon_report(c);
         mon_check_stacks(c);
