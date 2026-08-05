@@ -403,7 +403,6 @@ static void system_event_handler(void *handler_args, esp_event_base_t base, int3
         break;
         case SYSTEM_EVENT_WIFI_CONNECTED:
             init_ntp();
-            event_manager_post_event(SYSTEM_EVENT_STOP_BLE_PROV, NULL, 0, portMAX_DELAY);
             set_system_status(SYSTEM_STATUS_CONFIGED_WIFIED_AND_INIT);
         break;
         case SYSTEM_EVENT_WIFI_CONNECT_FAILED:
@@ -424,11 +423,12 @@ static void system_event_handler(void *handler_args, esp_event_base_t base, int3
         case SYSTEM_EVENT_STOP_BLE_PROV:
             wifi_scan_timer_stop();
             config_mode_stop();
-            // event_manager_post_event(SYSTEM_EVENT_INFO_CHECK, NULL, 0, portMAX_DELAY);
+            event_manager_post_event(SYSTEM_EVENT_INFO_CHECK, NULL, 0, portMAX_DELAY);
         break;
         case SYSTEM_EVENT_BLE_NETWORK_SUCCESS:
             // config_mode_stop();
-            event_manager_post_event(SYSTEM_EVENT_INFO_CHECK, NULL, 0, portMAX_DELAY);
+            event_manager_post_event(SYSTEM_EVENT_STOP_BLE_PROV, NULL, 0, portMAX_DELAY);
+            // event_manager_post_event(SYSTEM_EVENT_INFO_CHECK, NULL, 0, portMAX_DELAY);
         break;
         case SYSTEM_EVENT_BLE_NETWORK_TIMEOUT:
             config_mode_stop();

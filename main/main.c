@@ -222,7 +222,7 @@ void app_main(void)
     audio_message_set();
    
     // nimble_app_set_cb(ble_config_cb, NULL);
-    nimble_app_set_cb(ble_config_cb, NULL, 1);
+    nimble_app_set_cb(ble_config_cb, NULL, 0);
 
     set_system_status(SYSTEM_STATUS_UNKNOW);
 
