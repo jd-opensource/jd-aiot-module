@@ -21,9 +21,12 @@ typedef struct {
     uint32_t payload_pos;
     uint8_t packet_id;
 
+    /* Packet geometry: XMODEM_BLOCK_SIZE (SOH) or XMODEM_BLOCK_SIZE_1K (STX) */
+    uint32_t block_size;
+
     /* Current packet */
     xmodem_packet_t packet;
-    uint8_t data_buffer[XMODEM_BLOCK_SIZE];
+    uint8_t data_buffer[XMODEM_BLOCK_SIZE_1K];
 
     /* Control */
     uint8_t inbound;
@@ -53,9 +56,13 @@ xmodem_transmit_status_t xmodem_transmit_state(xmodem_handle_t handle)
     return ctx->state;
 }
 
-xmodem_handle_t xmodem_transmit_create(uint32_t size)
+xmodem_handle_t xmodem_transmit_create(uint32_t size, uint32_t block_size)
 {
     if (size == 0) {
+        return NULL;
+    }
+    if (block_size != XMODEM_BLOCK_SIZE && block_size != XMODEM_BLOCK_SIZE_1K) {
+        printf("xmodem_transmit_create: invalid block_size %u", (unsigned)block_size);
         return NULL;
     }
 
@@ -65,6 +72,7 @@ xmodem_handle_t xmodem_transmit_create(uint32_t size)
     }
 
     ctx->payload_size = size;
+    ctx->block_size = block_size;
     ctx->packet_id = 1;
     ctx->state = XMODEM_TRANSMIT_INITIAL;
 
@@ -153,15 +161,20 @@ int xmodem_transmit_process(xmodem_handle_t handle, uint32_t current_time)
             ctx->state = XMODEM_TRANSMIT_WRITE_BLOCK_TIMEOUT;
             break;
         }
-        ctx->packet.preamble = SOH;
+        ctx->packet.preamble = (ctx->block_size == XMODEM_BLOCK_SIZE_1K) ? STX : SOH;
         ctx->packet.id = ctx->packet_id;
         ctx->packet.id_complement = 0xFF - ctx->packet_id;
-        ctx->get_block_cb(ctx->payload_pos, ctx->data_buffer, XMODEM_BLOCK_SIZE);
-        xmodem_calculate_crc(ctx->data_buffer, XMODEM_BLOCK_SIZE, &ctx->packet.crc);
+        /* A non-zero source return means the payload could not be produced
+           (e.g. a streaming download failed): abort instead of retrying. */
+        if (ctx->get_block_cb(ctx->payload_pos, ctx->data_buffer, ctx->block_size) != 0) {
+            ctx->state = XMODEM_TRANSMIT_ABOUT_TRANSFER;
+            break;
+        }
+        xmodem_calculate_crc(ctx->data_buffer, ctx->block_size, &ctx->packet.crc);
         ctx->write_cb(1, (uint8_t *)&(ctx->packet.preamble), &ctx->write_success);
         ctx->write_cb(1, (uint8_t *)&(ctx->packet.id), &ctx->write_success);
         ctx->write_cb(1, (uint8_t *)&(ctx->packet.id_complement), &ctx->write_success);
-        ctx->write_cb(XMODEM_BLOCK_SIZE, ctx->data_buffer, &ctx->write_success);
+        ctx->write_cb(ctx->block_size, ctx->data_buffer, &ctx->write_success);
 
         uint8_t crc_high = (ctx->packet.crc) >> 8;
         uint8_t crc_low = (ctx->packet.crc) & (0x00FF);
@@ -194,7 +207,7 @@ int xmodem_transmit_process(xmodem_handle_t handle, uint32_t current_time)
                 } else {
                     ctx->packet_id++;
                 }
-                ctx->payload_pos += XMODEM_BLOCK_SIZE;
+                ctx->payload_pos += ctx->block_size;
                 ctx->state = XMODEM_TRANSMIT_C_ACK_RECEIVED;
             } else if (ctx->inbound == NACK) {
                 ctx->state = XMODEM_TRANSMIT_WRITE_BLOCK_FAILED;

@@ -28,7 +28,15 @@ typedef void* xmodem_handle_t;
 
 xmodem_transmit_status_t xmodem_transmit_state(xmodem_handle_t handle);
 
-xmodem_handle_t xmodem_transmit_create(uint32_t size);
+/**
+ * @brief  Create a transmitter
+ * @param[in] size       Total payload bytes to transmit (rounded up to whole
+ *                       blocks by the caller; must be > 0)
+ * @param[in] block_size Block size in bytes: XMODEM_BLOCK_SIZE (128) or
+ *                       XMODEM_BLOCK_SIZE_1K (1024, uses STX preamble)
+ * @return  Handle, or NULL on bad argument / OOM
+ */
+xmodem_handle_t xmodem_transmit_create(uint32_t size, uint32_t block_size);
 void xmodem_transmit_destroy(xmodem_handle_t handle);
 int xmodem_transmit_process(xmodem_handle_t handle, uint32_t current_time);
 
