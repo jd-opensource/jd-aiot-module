@@ -57,6 +57,9 @@ XMODEM_IDLE_TIMEOUT_S = 120
 # 无数据时降到 ~10Hz, 挂机省 CPU(下一批日志最多迟 ~100ms 开始刷, 基本无感)。
 REFRESH_MS = 20
 IDLE_REFRESH_MS = 100
+# 自动滚动 see(END) 限频: 插入后布局脏时 see 会强制全量折行布局(实测 ~50-80ms/次, 与行数无关),
+# 每帧都调是日志一多就卡的元凶; 限到 ~6Hz 后洪峰下平均帧成本降 ~7 倍。
+SEE_THROTTLE_S = 0.15
 IDLE_SEC = 30.0                   # 已连接但静默超过该秒数 -> 提示"等待日志输出"
 RECONNECT_SEC = 1.0               # 断线后重连尝试间隔
 
@@ -90,7 +93,7 @@ ENTRY_BORDER = "#6fa8dc"  # 输入框/卡片边框
 ENTRY_BORDER_FOCUS = "#63d7d9"  # 输入框聚焦边框 (主题青)
 SEL_BG = "#2d6f8f"      # 选中高亮: 深蓝青
 
-# 主界面切换标签栏配色 (调试 / 产测 / 音频 / MCU升级)
+# 主界面切换标签栏配色 (调试 / 产测 / 音频 / MCU升级测试 / 升级)
 HEADER_BG = "#63d7d9"     # 顶部 TUI 标题条
 HEADER_FG = "#1f2526"
 TAB_BAR_BG = "#202020"    # 标签栏底
@@ -413,6 +416,9 @@ class SerialMonitor(tk.Tk):
         except Exception:
             pass
         self._center_window(1360, 740)
+        # 窗口最小尺寸: 实测窗口 <1000px 时发送面板被压到 408px、数据列仅 156px, 无法操作。
+        # 下限 1200x620, 窄屏(<1200 物理宽)时钳制到 屏幕宽-80, 避免最小宽度超出屏幕。
+        self.minsize(max(900, min(1200, self.winfo_screenwidth() - 80)), 620)
 
         self.ser = None
         self.reader_thread = None
@@ -481,6 +487,8 @@ class SerialMonitor(tk.Tk):
         # ── 渲染节流状态 (缩放/最小化更顺滑) ──
         self._visible = True          # 窗口是否可见 (最小化时置 False, 暂停渲染)
         self._last_resize = 0.0       # 最近一次窗口缩放/拖动时刻 (其后 200ms 内暂缓插入)
+        self._at_bottom = True        # 视口是否在底部: 上滚置 False 暂停自动跟随, 免每帧强制布局
+        self._last_see_t = 0.0        # 上次 see(END) 时刻 (自动滚动限频用)
         # 状态栏分段去重: 各段文本没变就不 set, 免去 20Hz 无谓重绘
         self._last_conn = None        # 上次连接态文本
         self._last_rx = None           # 上次收到行数文本
@@ -589,23 +597,26 @@ class SerialMonitor(tk.Tk):
         self.page_factory = tk.Frame(self.views, bg=BG_COLOR)
         self.page_audio = tk.Frame(self.views, bg=BG_COLOR)
         self.page_mcu = tk.Frame(self.views, bg=BG_COLOR)
+        self.page_upgrade = tk.Frame(self.views, bg=BG_COLOR)
         self._pages = {"debug": self.page_debug, "factory": self.page_factory,
-                       "audio": self.page_audio, "mcu": self.page_mcu}
+                       "audio": self.page_audio, "mcu": self.page_mcu,
+                       "upgrade": self.page_upgrade}
         self._build_debug_page(self.page_debug)
         self._build_factory_page(self.page_factory)
         self._build_mcu_page(self.page_mcu)
         self._build_audio_page(self.page_audio)
+        self._build_upgrade_page(self.page_upgrade)
         self._show_view("debug")
 
     def _build_view_switcher(self):
-        """顶部主界面切换栏: 调试 / 产测 / 音频 / MCU升级。"""
+        """顶部主界面切换栏: 调试 / 产测 / 音频 / MCU升级测试 / 升级。"""
         self._tab_bar = tk.Frame(self, bg=TAB_BAR_BG)
         self._tab_bar.pack(fill=tk.X, side=tk.TOP)
         self._tab_cells = []
         self._view_btns = {}
         self._view_accents = {}
         for key, label in (("debug", "调试"), ("factory", "产测"), ("audio", "音频"),
-                           ("mcu", "MCU升级测试")):
+                           ("mcu", "MCU升级测试"), ("upgrade", "升级")):
             cell = tk.Frame(self._tab_bar, bg=TAB_BAR_BG)
             cell.pack(side=tk.LEFT, padx=(0, 2))
             self._tab_cells.append(cell)
@@ -940,6 +951,16 @@ class SerialMonitor(tk.Tk):
         vsb = ttk.Scrollbar(log_frame, orient=tk.VERTICAL, command=self.text.yview)
         hsb = ttk.Scrollbar(log_frame, orient=tk.HORIZONTAL, command=self.text.xview)
         self.text.configure(yscrollcommand=vsb.set, xscrollcommand=hsb.set)
+        # 滚轮/滚动条/翻页键维护 _at_bottom: 上滚=暂停自动跟随, 下滚=恢复 (见 _on_log_wheel)
+        self.text.bind("<MouseWheel>", self._on_log_wheel)
+        self.text.bind("<Button-4>", self._on_log_wheel)   # Linux 上滚
+        self.text.bind("<Button-5>", self._on_log_wheel)   # Linux 下滚
+        self.text.bind("<Prior>", lambda e: setattr(self, "_at_bottom", False))
+        self.text.bind("<Next>", lambda e: setattr(self, "_at_bottom", True))
+        self.text.bind("<Home>", lambda e: setattr(self, "_at_bottom", False))
+        self.text.bind("<End>", lambda e: setattr(self, "_at_bottom", True))
+        vsb.bind("<Button-1>", lambda e: setattr(self, "_at_bottom", False))
+        vsb.bind("<B1-Motion>", lambda e: setattr(self, "_at_bottom", False))
         self.text.grid(row=1, column=0, sticky="nsew", padx=(SP_2, 0), pady=(6, 0))
         vsb.grid(row=1, column=1, sticky="ns", pady=(6, 0))
         hsb.grid(row=2, column=0, sticky="ew", padx=(SP_2, 0), pady=(0, SP_2))
@@ -958,12 +979,14 @@ class SerialMonitor(tk.Tk):
             self.text.bind(f"<Key-{slot}>", lambda e, s=slot: self._on_hl_key(s))
         self.text.bind("<Key-0>", lambda e: self._clear_highlights())
         self.text.configure(state=tk.DISABLED)
-        paned.add(log_frame, minsize=420, stretch="always", width=760)
+        # 分栏: 日志 700 / 发送面板 630 (默认 1360 窗口下正好铺满; 日志最小 360、发送面板最小 540,
+        # 配合窗口 minsize, 保证数据列/编辑框在窗口缩小时仍有可用宽度)
+        paned.add(log_frame, minsize=360, stretch="always", width=700)
 
         send_frame = tk.Frame(paned, bg=PANEL_BG, highlightthickness=1,
                               highlightbackground=ENTRY_BORDER, highlightcolor=ENTRY_BORDER_FOCUS)
         self._build_send_panel(send_frame)
-        paned.add(send_frame, minsize=460, stretch="always", width=560)
+        paned.add(send_frame, minsize=540, stretch="always", width=630)
 
     def _hover_button(self, btn, base, hover):
         """给 tk.Button 绑悬停动效。主题切换后会更新 _hover_base/_hover_active。"""
@@ -1041,11 +1064,14 @@ class SerialMonitor(tk.Tk):
             self._paint_tree(self._status_bar, STATUS_BG, STATUS_FG)
         if hasattr(self, "views"):
             self.views.config(bg=BG_COLOR)
-        for page in ("page_debug", "page_factory", "page_audio", "page_mcu"):
+        for page in ("page_debug", "page_factory", "page_audio", "page_mcu", "page_upgrade"):
             if hasattr(self, page):
                 getattr(self, page).config(bg=BG_COLOR if page != "page_debug" else PANEL_BG)
         self._apply_text_theme()
         self._show_view(getattr(self, "_current_view", "debug"))
+        # 升级页工具导航选中态会被 _theme_walk 重置, 主题切换后重画一遍
+        if hasattr(self, "_upgrade_pages"):
+            self._show_upgrade_tool(getattr(self, "_current_upgrade", "us673"))
         self._last_conn = self._last_rx = self._last_log = self._last_pause = None
         self._update_status()
 
@@ -1646,9 +1672,11 @@ class SerialMonitor(tk.Tk):
                 del self.pending[:len(self.pending) - MAX_VIEW_LINES]
             return
         self.text.configure(state=tk.NORMAL)
-        # 记录新增区块起点, 便于只对新行做高亮叠加 (增量, 不扫全屏)
-        self.text.mark_set("ins_start", "end-1c")
-        self.text.mark_gravity("ins_start", "left")
+        has_overlays = self._has_overlays()
+        # 记录新增区块起点, 便于只对新行做高亮叠加 (增量, 不扫全屏); 无高亮时省两次 mark 操作
+        if has_overlays:
+            self.text.mark_set("ins_start", "end-1c")
+            self.text.mark_gravity("ins_start", "left")
         # 批量插入: 拼成 [文本, tag, 文本, tag, ...] 一次性交给 Tk, 单次 Tcl 调用插完整帧待显行,
         # 取代逐行 insert 的上百次 Python↔Tcl 跨界 (高频刷屏时这是主要卡顿源)。
         args = []
@@ -1661,12 +1689,15 @@ class SerialMonitor(tk.Tk):
         total = int(self.text.index("end-1c").split(".")[0])
         if total > MAX_VIEW_LINES:
             self.text.delete("1.0", f"{total - MAX_VIEW_LINES + 1}.0")
-        # 只对新增区块叠加搜索/自定义高亮 (无激活项时零开销)
-        if self._has_overlays():
+        if has_overlays:
             self._apply_overlays("ins_start", "end-1c")
-        self.text.mark_unset("ins_start")
+            self.text.mark_unset("ins_start")
         self.text.configure(state=tk.DISABLED)
-        if self.autoscroll_var.get():
+        # 自动滚动限频: see(END) 在插入后(布局脏)会强制全量折行布局 ~50-80ms/次,
+        # 每帧都调 = 日志一多就卡的元凶。限到 ~6Hz, 且用户上滚阅读时完全跳过。
+        if (self.autoscroll_var.get() and self._at_bottom
+                and time.monotonic() - self._last_see_t >= SEE_THROTTLE_S):
+            self._last_see_t = time.monotonic()
             self.text.see(tk.END)
 
     def _rerender(self):
@@ -1770,6 +1801,7 @@ class SerialMonitor(tk.Tk):
         self.text.tag_add("search_cur", s, e)
         self.text.tag_raise("search_cur")
         self.autoscroll_var.set(False)   # 停止自动滚动, 否则新日志会把视图拽走
+        self._at_bottom = False          # 搜索跳转后不再自动跟随
         self.text.see(s)
         self.match_lbl.config(text=f"{self.search_idx + 1}/{cnt}")
 
@@ -1828,6 +1860,15 @@ class SerialMonitor(tk.Tk):
         self.search_matches = []
         self.search_idx = -1
         self.match_lbl.config(text="0/0")
+        self._at_bottom = True
+
+    def _on_log_wheel(self, e):
+        """滚轮方向维护 _at_bottom: 上滚=离开底部(暂停自动跟随, 读历史不被拽走),
+        下滚=回到底部(恢复跟随)。默认 Text 滚动行为不受影响 (不返回 break)。"""
+        if e.num == 4 or (e.delta or 0) > 0:
+            self._at_bottom = False
+        elif e.num == 5 or (e.delta or 0) < 0:
+            self._at_bottom = True
 
     def _update_status(self):
         # 连接态段: 颜色随状态变 (已连接=绿/等待=琥珀/未连接=灰), 文本不变也重设 fg 以反映状态切换
@@ -2097,11 +2138,10 @@ class SerialMonitor(tk.Tk):
         self._hover_button(send_btn, SEND_BG, SEND_ACTIVE)
         send_btn.pack(side=tk.LEFT, padx=SP_1, ipady=2)
 
-        # US673 烧录面板 + 底部控制 + 编辑区先以 side=BOTTOM 锚到底部(从下往上: lota -> bottom -> edit),
+        # 底部控制 + 编辑区先以 side=BOTTOM 锚到底部(从下往上: bottom -> edit),
         # 命令表(Treeview) 最后 expand 吃中间剩余空间。否则 expand 的表格会把底部面板挤出可视区。
-        self._build_lota_panel(container, mkbtn)
 
-        # 底部控制 (side=BOTTOM, 在 US673 面板之上)
+        # 底部控制 (side=BOTTOM)
         bottom = tk.Frame(container, bg=PANEL_BG, padx=SP_1, pady=SP_1)
         bottom.pack(fill=tk.X, side=tk.BOTTOM)
         mkbtn(bottom, "＋添加", self._add_cmd_row, width=6).pack(side=tk.LEFT)
@@ -2119,7 +2159,9 @@ class SerialMonitor(tk.Tk):
         # 编辑区 (side=BOTTOM, 在 bottom 之上): 数据列弹性伸缩, 右侧固定列不被挤压
         edit = tk.Frame(container, bg=PANEL_BG, padx=SP_1, pady=SP_1)
         edit.pack(fill=tk.X, side=tk.BOTTOM)
-        edit.grid_columnconfigure(4, weight=1, minsize=80)
+        # 数据/备注列一起弹性伸缩 (数据 2 : 备注 1): 窗口缩小时数据编辑框不会被固定列挤成 ~70px
+        edit.grid_columnconfigure(4, weight=2, minsize=100)
+        edit.grid_columnconfigure(6, weight=1, minsize=40)
         tk.Label(edit, text="选中行:", bg=PANEL_BG, fg=MUTED_FG).grid(row=0, column=0, sticky="w")
         tk.Checkbutton(edit, text="循环", variable=self.edit_loop_var, command=self._apply_edit,
                        fg=FG_COLOR, bg=PANEL_BG, activebackground=PANEL_BG, activeforeground=FG_COLOR,
@@ -2134,13 +2176,13 @@ class SerialMonitor(tk.Tk):
         dat.grid(row=0, column=4, sticky="ew", padx=(2, 6), ipady=1)
         self._edit_bind(dat)
         tk.Label(edit, text="备注", bg=PANEL_BG, fg=MUTED_FG).grid(row=0, column=5)
-        le = tk.Entry(edit, textvariable=self.edit_label_var, width=10, bg=ENTRY_BG, fg=FG_COLOR,
+        le = tk.Entry(edit, textvariable=self.edit_label_var, width=8, bg=ENTRY_BG, fg=FG_COLOR,
                       insertbackground=FG_COLOR, relief=tk.FLAT, highlightthickness=1,
                       highlightbackground=ENTRY_BORDER, highlightcolor=ENTRY_BORDER_FOCUS)
         le.grid(row=0, column=6, padx=2)
         self._edit_bind(le)
         tk.Label(edit, text="延时", bg=PANEL_BG, fg=MUTED_FG).grid(row=0, column=7)
-        de = tk.Entry(edit, textvariable=self.edit_delay_var, width=6, bg=ENTRY_BG, fg=FG_COLOR,
+        de = tk.Entry(edit, textvariable=self.edit_delay_var, width=5, bg=ENTRY_BG, fg=FG_COLOR,
                       insertbackground=FG_COLOR, relief=tk.FLAT, highlightthickness=1,
                       highlightbackground=ENTRY_BORDER, highlightcolor=ENTRY_BORDER_FOCUS)
         de.grid(row=0, column=8, padx=2)
@@ -2166,82 +2208,149 @@ class SerialMonitor(tk.Tk):
         self.tree.heading("hex", text="HEX")
         self.tree.column("hex", width=44, anchor="center", stretch=False)
         self.tree.heading("data", text="数据")
-        self.tree.column("data", width=240, anchor="w")
+        # minwidth: 数据列缩到 240 即触发横向滚动, 不随面板宽度被压成几十 px
+        self.tree.column("data", width=280, minwidth=240, anchor="w")
         self.tree.heading("label", text="备注")
         self.tree.column("label", width=90, anchor="w", stretch=False)
         self.tree.heading("delay", text="延时ms")
         self.tree.column("delay", width=56, anchor="center", stretch=False)
         tvsb = ttk.Scrollbar(mid, orient="vertical", command=self.tree.yview)
-        self.tree.configure(yscrollcommand=tvsb.set)
+        thsb = ttk.Scrollbar(mid, orient="horizontal", command=self.tree.xview)
+        self.tree.configure(yscrollcommand=tvsb.set, xscrollcommand=thsb.set)
         self.tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         tvsb.pack(side=tk.RIGHT, fill=tk.Y)
+        thsb.pack(side=tk.BOTTOM, fill=tk.X)
         self.tree.bind("<<TreeviewSelect>>", self._on_tree_select)
         self.tree.bind("<Button-1>", self._on_tree_click)   # 点"循环"/"HEX"列直接勾选(免进编辑区)
         mid.pack(fill=tk.BOTH, expand=True, padx=6, pady=2)
 
         self._refresh_tree()
 
+    def _build_upgrade_page(self, parent):
+        """升级页: 左侧升级工具导航 + 右侧工具详情。后续新增升级只往 _upgrade_tools 追加一项。"""
+        parent.configure(bg=BG_COLOR)
+        parent.grid_rowconfigure(0, weight=1)
+        parent.grid_columnconfigure(0, weight=0, minsize=210)
+        parent.grid_columnconfigure(1, weight=1)
+
+        def mkbtn(parent, text, cmd, width=6):
+            b = tk.Button(parent, text=text, command=cmd, width=width,
+                          bg=BTN_BG, fg=BTN_FG, activebackground=BTN_ACTIVE,
+                          activeforeground=BTN_FG, relief=tk.FLAT, bd=0,
+                          highlightthickness=0, cursor="hand2")
+            self._hover_button(b, BTN_BG, BTN_ACTIVE)
+            return b
+
+        # ── 左侧: 升级工具导航 ──
+        nav = tk.Frame(parent, bg=PANEL_BG, highlightthickness=1,
+                       highlightbackground=ENTRY_BORDER, highlightcolor=ENTRY_BORDER_FOCUS)
+        nav.grid(row=0, column=0, sticky="nsw", padx=(SP_3, SP_1), pady=SP_3)
+        tk.Label(nav, text="升级工具", bg=PANEL_BG, fg=FG_COLOR,
+                 font=("", 13, "bold")).pack(anchor="w", padx=SP_4, pady=(SP_4, SP_2))
+
+        def mknavbtn(text, key):
+            b = tk.Button(nav, text=text, command=lambda: self._show_upgrade_tool(key),
+                          bg=BTN_BG, fg=BTN_FG, activebackground=BTN_ACTIVE,
+                          activeforeground=BTN_FG, relief=tk.FLAT, bd=0,
+                          highlightthickness=0, cursor="hand2", anchor="w",
+                          padx=SP_3, pady=6, font=F_BODY_B)
+            self._hover_button(b, BTN_BG, BTN_ACTIVE)
+            return b
+
+        # (key, 名称, 说明) — 后续新升级工具在此追加一项即可
+        self._upgrade_tools = [
+            ("us673", "US673 固件升级", "经 ESP32 原生USB 透传直连 US673 跑 CIAS OTA"),
+        ]
+        self._upgrade_btns = {}
+        self._upgrade_pages = {}
+        for key, label, desc in self._upgrade_tools:
+            cell = tk.Frame(nav, bg=PANEL_BG)
+            cell.pack(fill=tk.X, padx=SP_2, pady=2)
+            b = mknavbtn(label, key)
+            b.pack(fill=tk.X)
+            tk.Label(cell, text=desc, bg=PANEL_BG, fg=MUTED_FG, font=F_LABEL,
+                     anchor="w", justify="left", wraplength=170).pack(
+                fill=tk.X, padx=(SP_3, 0), pady=(0, 4))
+            self._upgrade_btns[key] = b
+
+        # ── 右侧: 工具详情区 ──
+        content = tk.Frame(parent, bg=BG_COLOR)
+        content.grid(row=0, column=1, sticky="nsew", padx=(SP_1, SP_3), pady=SP_3)
+        for key, label, _desc in self._upgrade_tools:
+            page = tk.Frame(content, bg=PANEL_BG, highlightthickness=1,
+                            highlightbackground=ENTRY_BORDER,
+                            highlightcolor=ENTRY_BORDER_FOCUS)
+            self._upgrade_pages[key] = page
+        self._build_lota_panel(self._upgrade_pages["us673"], mkbtn)
+        self._show_upgrade_tool("us673")
+
+    def _show_upgrade_tool(self, key):
+        """升级页: 切换左侧工具 -> 右侧详情 (pack/forget, 隐藏页不参与重绘)。"""
+        if key not in self._upgrade_pages:
+            return
+        self._current_upgrade = key
+        for k, p in self._upgrade_pages.items():
+            if k == key:
+                p.pack(fill=tk.BOTH, expand=True)
+            else:
+                p.pack_forget()
+        for k, b in self._upgrade_btns.items():
+            active = (k == key)
+            b.config(bg=SEL_BG if active else BTN_BG,
+                     fg=FG_COLOR if active else BTN_FG,
+                     activebackground=TAB_ACTIVE_BG if active else BTN_ACTIVE,
+                     activeforeground=FG_COLOR if active else BTN_FG)
+            b._hover_base = SEL_BG if active else BTN_BG
+            b._hover_active = TAB_ACTIVE_BG if active else BTN_ACTIVE
+
     def _build_lota_panel(self, container, mkbtn):
-        lota = tk.Frame(container, bg=PANEL_BG, padx=6, pady=6)
-        lota.pack(fill=tk.X, side=tk.BOTTOM)
+        """US673 串口透传升级面板 (升级页右侧详情区): 固件选择 + 进度 + 状态。"""
+        lota = tk.Frame(container, bg=PANEL_BG, padx=SP_4, pady=SP_4)
+        lota.pack(fill=tk.BOTH, expand=True)
 
-        # 可点击标题栏: 折叠/展开。默认折叠 —— 内容(body)不 pack, 日常缩放/最大化时它不参与整窗
-        # 重绘(实测该面板是 resize 重绘的最大单块)。要烧 US673 时点标题展开。
-        self._lota_collapsed = True
-        self._lota_title = tk.Label(lota, anchor="w", bg=PANEL_BG, fg=LEVEL_COLOR["W"],
-                                    font=F_TOOL, cursor="hand2")
-        self._lota_title.pack(fill=tk.X)
-        self._lota_title.bind("<Button-1>", lambda e: self._toggle_lota_panel())
+        # 标题行
+        head = tk.Frame(lota, bg=PANEL_BG)
+        head.pack(fill=tk.X)
+        tk.Label(head, text="US673 固件升级", bg=PANEL_BG, fg=FG_COLOR,
+                 font=("", 15, "bold")).pack(side=tk.LEFT, pady=6)
+        tk.Label(head, text="选 *_ota.bin, 经 ESP32 原生USB 透传直连 US673 烧录 (CIAS OTA)",
+                 bg=PANEL_BG, fg=MUTED_FG, font=F_BODY).pack(side=tk.LEFT, padx=(SP_4, 0), pady=6)
+        tk.Label(head, text="需先在『调试』页连接 ESP32", bg=PANEL_BG, fg=LEVEL_COLOR["W"],
+                 font=F_LABEL).pack(side=tk.RIGHT, pady=6)
 
-        body = tk.Frame(lota, bg=PANEL_BG)
-        self._lota_body = body   # 默认不 pack(折叠)
+        sep = tk.Frame(lota, bg=ENTRY_BORDER, height=1)
+        sep.pack(fill=tk.X, pady=(4, SP_2))
 
-        frow = tk.Frame(body, bg=PANEL_BG)
-        frow.pack(fill=tk.X, pady=(4, 0))
-        mkbtn(frow, "选择固件", self._lota_choose_file, width=8).pack(side=tk.LEFT)
-        # 按钮先 side=RIGHT 锚右占位, 文件名 Label 最后 side=LEFT+expand 填中间(长名自动裁切);
-        # 否则长文件名把 Label 请求宽度撑大, 排在其后的按钮会被挤出右边看不见。
-        self._lota_cancel_btn = mkbtn(frow, "取消", self._lota_on_cancel, width=5)
+        # 固件选择行 (按钮先 side=RIGHT 锚右占位, 文件名 Label 最后 side=LEFT+expand 填中间,
+        # 长名自动裁切; 否则长文件名把 Label 请求宽度撑大, 按钮会被挤出右边看不见)
+        frow = tk.Frame(lota, bg=PANEL_BG)
+        frow.pack(fill=tk.X, pady=(SP_2, 0))
+        mkbtn(frow, "选择固件", self._lota_choose_file, width=10).pack(side=tk.LEFT)
+        self._lota_cancel_btn = mkbtn(frow, "取消", self._lota_on_cancel, width=6)
         self._lota_cancel_btn.config(state=tk.DISABLED)
         self._lota_cancel_btn.pack(side=tk.RIGHT)
         self._lota_start_btn = tk.Button(
-            frow, text="开始升级", command=self._lota_start, width=8,
+            frow, text="开始升级", command=self._lota_start, width=10,
             bg=TOOL_BG, fg="white", activebackground=TOOL_ACTIVE, activeforeground="white",
             relief=tk.FLAT, bd=0, highlightthickness=0, cursor="hand2", font=F_TOOL)
         self._hover_button(self._lota_start_btn, TOOL_BG, TOOL_ACTIVE)
-        self._lota_start_btn.pack(side=tk.RIGHT, padx=2)
+        self._lota_start_btn.pack(side=tk.RIGHT, padx=SP_2)
         self._lota_file_lbl = tk.Label(frow, text="(未选择 *_ota.bin)", bg=PANEL_BG,
-                                       fg=MUTED_FG, anchor="w")
-        self._lota_file_lbl.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=6)
+                                       fg=MUTED_FG, anchor="w", font=F_BODY)
+        self._lota_file_lbl.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=SP_3)
 
-        b1 = tk.Frame(body, bg=PANEL_BG)
-        b1.pack(fill=tk.X, pady=(4, 0))
+        # 进度
+        b1 = tk.Frame(lota, bg=PANEL_BG)
+        b1.pack(fill=tk.X, pady=(SP_4, 0))
         tk.Label(b1, text="PC→US673", bg=PANEL_BG, fg=MUTED_FG, width=11,
-                 anchor="w").pack(side=tk.LEFT)
+                 anchor="w", font=F_BODY).pack(side=tk.LEFT)
         self._lota_bar = ttk.Progressbar(b1, style="LOTA.Horizontal.TProgressbar",
                                          maximum=100, length=280)
         self._lota_bar.pack(side=tk.LEFT, fill=tk.X, expand=True)
 
-        self._lota_status = tk.Label(body, text="就绪", bg=PANEL_BG, fg=MUTED_FG, anchor="w")
-        self._lota_status.pack(fill=tk.X, pady=(4, 0))
-
-        self._update_lota_title()
-
-    def _toggle_lota_panel(self):
-        """点标题折叠/展开 US673 面板。收起时 body 不参与 resize 重绘。"""
-        self._lota_collapsed = not self._lota_collapsed
-        if self._lota_collapsed:
-            self._lota_body.pack_forget()
-        else:
-            self._lota_body.pack(fill=tk.X)
-        self._update_lota_title()
-
-    def _update_lota_title(self):
-        if self._lota_collapsed:
-            self._lota_title.config(text="▶ US673 串口透传升级  (点此展开)")
-        else:
-            self._lota_title.config(
-                text="▼ US673 串口透传升级  (选 *_ota.bin, 经ESP32原生USB透传直连US673烧录)")
+        self._lota_status = tk.Label(lota, text="就绪", bg=PANEL_BG, fg=MUTED_FG,
+                                     anchor="w", font=F_BODY)
+        self._lota_status.pack(fill=tk.X, pady=(SP_3, 0))
 
     # ---- US673 串口透传升级: 帧构造 / 线程安全 UI / worker ----
     def _lota_frame(self, aid, payload=b""):
@@ -2318,16 +2427,16 @@ class SerialMonitor(tk.Tk):
         if self._lota_running:
             return
         if self._tool_running:
-            self._emit_monitor("!! 有编译/烧录任务在运行, 请稍候")
+            self._lota_ui(("status", "!! 有编译/烧录任务在运行, 请稍候"))
             return
         if self._factory_running:
-            self._emit_monitor("!! 产测进行中, 请稍候")
+            self._lota_ui(("status", "!! 产测进行中, 请稍候"))
             return
         if not (self.ser and self.connected):
-            self._emit_monitor("!! 未连接, 无法升级 US673")
+            self._lota_ui(("status", "!! 未连接, 无法升级 US673"))
             return
         if not self._lota_file or not os.path.exists(self._lota_file):
-            self._emit_monitor("!! 请先选择 US673 固件 (*_ota.bin)")
+            self._lota_ui(("status", "!! 请先选择 US673 固件 (*_ota.bin)"))
             return
         self._lota_running = True
         self._lota_cancel.clear()
