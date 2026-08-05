@@ -86,6 +86,31 @@ static void ota_action_handle(void *client, const char *id, xiot_query_action_pa
                 iot_ota_set_firm_ver(ota_param.version);
                 joyinside_ota_start(ota_param.url, iot_ota_state_report, ota_param.md5, NULL);
             }
+        } else if (ota_param.fireware_size > MCU_FW_LOCAL_MAX_SIZE) {
+            /* MCU firmware too large for the 1M /mcu partition: upgrade
+               passthrough — download and push to the host simultaneously,
+               with XMODEM-1K blocks. Runs mostly on its own worker task; the
+               handshake and transfer proceed asynchronously. */
+            if (joyinside_ota_is_running() || iot_us673_ota_is_running() || iot_xmodem_ota_is_running()) {
+                joyinside_log_warn(TAG, "OTA already in progress, reject MCU stream OTA action");
+                result.status = -1;
+                result.description = "ota busy";
+            } else {
+                result.status = 0;
+                result.description = "OK";
+                xiot_ota_param_t *param = (xiot_ota_param_t *)app_mem_calloc_psram(1, sizeof(*param));
+                if (param) {
+                    memcpy(param, &ota_param, sizeof(*param));
+                    if (iot_xmodem_ota_stream_start(param) != 0) {
+                        /* Ownership retained on -1: release it here. */
+                        app_mem_free(param);
+                    }
+                } else {
+                    joyinside_log_err(TAG, "MCU OTA: OOM copying params");
+                    result.status = -1;
+                    result.description = "OOM";
+                }
+            }
         } else {
             /* MCU firmware: download to /mcu, then hand to the XMODEM bridge.
                Blocks this xcp worker thread (OTA is exclusive). */
