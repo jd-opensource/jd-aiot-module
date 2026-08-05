@@ -49,6 +49,10 @@ LOG_BACKUP = 10                   # 额外保留 10 个备份 → 共 ~220M, 够
 MEM_MAX_LINES = 50000             # 内存缓冲上限 (磁盘为全量, 内存仅供重渲染)
 MAX_VIEW_LINES = 6000             # 文本框最多保留行数 (超出删旧行, 保证长时间滚动不卡)
 MAX_PER_TICK = 800                # 每次刷新最多消费的行数 (防爆刷卡顿, 余量下一帧继续)
+XMODEM_LOG_MAX_LINES = 1500       # XModem 接收日志框最多保留行数 (大固件长传会刷上千行, 必须裁剪)
+# ESP32 端断点续传重连窗口最长 60s (STREAM_GET_TIMEOUT_MS), 本端无数据容忍必须更长,
+# 否则 ESP32 还在等重连, PC 端先报"传输中断"放弃 -> 大固件升级必断。120s 留足余量。
+XMODEM_IDLE_TIMEOUT_S = 120
 # 日志刷新帧率: 活跃时 ~50Hz(每帧只追加少量行, see(END) 步进更小, 滚动更丝滑; flush+重绘<2ms 撑得住);
 # 无数据时降到 ~10Hz, 挂机省 CPU(下一批日志最多迟 ~100ms 开始刷, 基本无感)。
 REFRESH_MS = 20
@@ -120,84 +124,110 @@ LOOP_ACTIVE = "#ddb85c"
 TOOL_BG = "#6fa8dc"      # 编译/烧录按钮: 蓝青
 TOOL_ACTIVE = "#8fd7ff"
 
-DEFAULT_THEME = "slate_blue"
+# ── 间距系统: 8pt 网格 (garden-skills craft-quality 纪律: 同类元素间距必须同档) ──
+SP_1 = 4    # 紧凑: 控件内文字与边、相邻小控件
+SP_2 = 8    # 常规: 控件间默认间距
+SP_3 = 12   # 区块: 同区组内分块
+SP_4 = 16   # 分区: 不同功能区之间
+SP_5 = 24   # 大留白: 页面级分区
+
+# ── 字体层级 (≤2 family: 等宽 Consolas 用于日志/数据, 系统无衬线用于标签/按钮) ──
+# 档位: 10(次要标注) / 11(正文) / 13(强调值) / 20(占位大标题) / 28(数值显示)
+FONT_UI = ""                       # 系统默认无衬线 (标签/按钮/复选框)
+FONT_MONO = "Consolas"             # 等宽 (日志/状态栏/端口名)
+F_LABEL = (FONT_UI, 10, "bold")     # 次要标注 (端口:/波特率:)
+F_BODY = (FONT_UI, 11)              # 正文标签
+F_BODY_B = (FONT_UI, 11, "bold")    # 强调标签
+F_VALUE = (FONT_UI, 13, "bold")     # 数值 (增益值)
+F_BIG = (FONT_UI, 20, "bold")       # 占位页大标题
+F_HUGE = (FONT_UI, 28, "bold")      # 音量大数值
+F_LOG = (FONT_MONO, 11)             # 日志正文
+F_LOG_B = (FONT_MONO, 11, "bold")   # 日志标题/状态栏
+F_TAB = (FONT_MONO, 11, "bold")     # 顶部标签
+F_TOOL = (FONT_UI, 10, "bold")     # 工具栏小按钮
+F_TREE_H = (FONT_UI, 10, "bold")   # 表头
+
+# ── 4 个精品主题 (每个对应一个真实设计流派, 配色纪律: 1 主色 + 1 辅色 + 灰阶 4 层) ──
+# linear_noir   — Linear 暖黑:   近黑暖底 + 发丝边框 + 单一紫色强调 (<5% 像素)
+# bloomberg     — Bloomberg 终端: 深海军蓝 + 琥珀主色 + 0 圆角 + 多窗格发丝分隔
+# tufte_paper   — Tufte 纸感:    暖纸底 + 墨色 + 仅 2 数据色 (浅色护眼)
+# raycast_glass — Raycast 玻璃:  炭灰 + 半透面 + 红色强调 + 软圆角
+DEFAULT_THEME = "linear_noir"
 THEMES = {
-    "industrial_blue": {
-        "label": "工业蓝灰",
+    "linear_noir": {
+        "label": "Linear 暖黑",
         "colors": {
-            "MON_COLOR": "#f0d77a", "BG_COLOR": "#202225", "FG_COLOR": "#d8e3e7", "MUTED_FG": "#94a6ad",
-            "PANEL_BG": "#2b2f33", "CARD_BG": "#25292d", "BTN_BG": "#343a40", "BTN_ACTIVE": "#41515c",
-            "BTN_FG": "#d8e3e7", "ENTRY_BG": "#1f2326", "ENTRY_BORDER": "#5f7f99", "ENTRY_BORDER_FOCUS": "#5aa6b2",
-            "SEL_BG": "#355f7c", "HEADER_BG": "#5aa6b2", "HEADER_FG": "#172326", "TAB_BAR_BG": "#1b1d20",
-            "TAB_BG": "#2b2f33", "TAB_ACTIVE_BG": "#5aa6b2", "TAB_FG": "#94a6ad", "TAB_ACTIVE_FG": "#172326",
-            "TAB_ACCENT": "#7fb6d6", "STATUS_BG": "#4f6f86", "STATUS_FG": "#edf7fa",
-            "SEND_BG": "#4f9db0", "SEND_ACTIVE": "#65b7c9", "LOOP_BG": "#b58b43", "LOOP_ACTIVE": "#caa157",
-            "TOOL_BG": "#5b7897", "TOOL_ACTIVE": "#7093b8",
+            # 灰阶 4 层 (暖黑系, 非纯黑)
+            "MON_COLOR": "#c9b6ff", "BG_COLOR": "#08090a", "FG_COLOR": "#f7f8f8", "MUTED_FG": "#6b7280",
+            "PANEL_BG": "#16171c", "CARD_BG": "#1e1f25", "BTN_BG": "#26272e", "BTN_ACTIVE": "#2e2f37",
+            "BTN_FG": "#f7f8f8", "ENTRY_BG": "#16171c", "ENTRY_BORDER": "#26272e", "ENTRY_BORDER_FOCUS": "#5e6ad2",
+            "SEL_BG": "#2a2b33",
+            # 日志等级色 (深底亮字)
+            "LEVEL_COLOR": {"V": "#b5bcc2", "D": "#9cc9ff", "I": "#8ae68a", "W": "#ffc06e", "E": "#ff8585", "RAW": "#ededed"},
+            # 标签栏: 暖黑底, 激活用紫色强调 (唯一饱和色)
+            "HEADER_BG": "#16171c", "HEADER_FG": "#f7f8f8", "TAB_BAR_BG": "#0d0e10",
+            "TAB_BG": "#0d0e10", "TAB_ACTIVE_BG": "#1e1f25", "TAB_FG": "#9ca3af", "TAB_ACTIVE_FG": "#f7f8f8",
+            "TAB_ACCENT": "#5e6ad2", "STATUS_BG": "#16171c", "STATUS_FG": "#9ca3af",
+            # 操作色: 主操作=紫, 工具=紫浅, 循环=琥珀 (与主色区分)
+            "SEND_BG": "#5e6ad2", "SEND_ACTIVE": "#7178de", "LOOP_BG": "#a88f4a", "LOOP_ACTIVE": "#bfa363",
+            "TOOL_BG": "#3a3b42", "TOOL_ACTIVE": "#4a4b54",
         },
     },
-    "soft_cyan": {
-        "label": "低饱和蓝青",
+    "bloomberg": {
+        "label": "Bloomberg 终端",
         "colors": {
-            "MON_COLOR": "#e9d985", "BG_COLOR": "#222526", "FG_COLOR": "#d9ecec", "MUTED_FG": "#9bb4b4",
-            "PANEL_BG": "#2b3131", "CARD_BG": "#253030", "BTN_BG": "#334040", "BTN_ACTIVE": "#405757",
-            "BTN_FG": "#d9ecec", "ENTRY_BG": "#1f2929", "ENTRY_BORDER": "#5c8585", "ENTRY_BORDER_FOCUS": "#76b7b7",
-            "SEL_BG": "#31686d", "HEADER_BG": "#76b7b7", "HEADER_FG": "#142222", "TAB_BAR_BG": "#1c2020",
-            "TAB_BG": "#2b3131", "TAB_ACTIVE_BG": "#76b7b7", "TAB_FG": "#9bb4b4", "TAB_ACTIVE_FG": "#142222",
-            "TAB_ACCENT": "#9bd2d2", "STATUS_BG": "#527c82", "STATUS_FG": "#effafa",
-            "SEND_BG": "#69aeb2", "SEND_ACTIVE": "#83c4c8", "LOOP_BG": "#b89a55", "LOOP_ACTIVE": "#cbae6b",
-            "TOOL_BG": "#5a8b94", "TOOL_ACTIVE": "#70a4ae",
+            # 灰阶: 深海军蓝系
+            "MON_COLOR": "#ffa02f", "BG_COLOR": "#0a0e1a", "FG_COLOR": "#e8ecf4", "MUTED_FG": "#5e6680",
+            "PANEL_BG": "#11172a", "CARD_BG": "#1a2138", "BTN_BG": "#1a2138", "BTN_ACTIVE": "#243049",
+            "BTN_FG": "#e8ecf4", "ENTRY_BG": "#0a0e1a", "ENTRY_BORDER": "#2a3050", "ENTRY_BORDER_FOCUS": "#ffa02f",
+            "SEL_BG": "#2a3050",
+            # 日志等级色 (深蓝底, 琥珀为签名色)
+            "LEVEL_COLOR": {"V": "#8a93b5", "D": "#7fb0e8", "I": "#5fd0a0", "W": "#ffa02f", "E": "#ff6b5e", "RAW": "#e8ecf4"},
+            # 标签栏: 海军蓝底, 激活=琥珀 (Bloomberg 签名色)
+            "HEADER_BG": "#11172a", "HEADER_FG": "#ffa02f", "TAB_BAR_BG": "#070a13",
+            "TAB_BG": "#070a13", "TAB_ACTIVE_BG": "#1a2138", "TAB_FG": "#5e6680", "TAB_ACTIVE_FG": "#ffa02f",
+            "TAB_ACCENT": "#ffa02f", "STATUS_BG": "#11172a", "STATUS_FG": "#ffa02f",
+            # 操作色: 主操作=琥珀, 工具=琥珀浅, 循环=绿 (Bloomberg 涨色)
+            "SEND_BG": "#ffa02f", "SEND_ACTIVE": "#ffb35e", "LOOP_BG": "#00b96b", "LOOP_ACTIVE": "#1dc97f",
+            "TOOL_BG": "#2a3050", "TOOL_ACTIVE": "#3a4366",
         },
     },
-    "slate_blue": {
-        "label": "暗灰蓝专业",
+    "tufte_paper": {
+        "label": "Tufte 纸感",
         "colors": {
-            "MON_COLOR": "#dfc978", "BG_COLOR": "#1f2226", "FG_COLOR": "#dbe3ec", "MUTED_FG": "#97a4b2",
-            "PANEL_BG": "#292d33", "CARD_BG": "#242830", "BTN_BG": "#343a44", "BTN_ACTIVE": "#414d5d",
-            "BTN_FG": "#dbe3ec", "ENTRY_BG": "#1e232a", "ENTRY_BORDER": "#536878", "ENTRY_BORDER_FOCUS": "#6f8fab",
-            "SEL_BG": "#354d67", "HEADER_BG": "#506d8a", "HEADER_FG": "#eef5fb", "TAB_BAR_BG": "#1a1d22",
-            "TAB_BG": "#292d33", "TAB_ACTIVE_BG": "#506d8a", "TAB_FG": "#97a4b2", "TAB_ACTIVE_FG": "#eef5fb",
-            "TAB_ACCENT": "#7fa0c2", "STATUS_BG": "#44576d", "STATUS_FG": "#eef5fb",
-            "SEND_BG": "#5b7fa3", "SEND_ACTIVE": "#7196bd", "LOOP_BG": "#aa8748", "LOOP_ACTIVE": "#bf9d5c",
-            "TOOL_BG": "#4f6f91", "TOOL_ACTIVE": "#6687aa",
+            # 灰阶: 暖纸系 (浅色主题, 墨色文字)
+            "MON_COLOR": "#a6300e", "BG_COLOR": "#fbfaf6", "FG_COLOR": "#1b1b1a", "MUTED_FG": "#5c5550",
+            "PANEL_BG": "#f3f0e8", "CARD_BG": "#ede9df", "BTN_BG": "#e3ded1", "BTN_ACTIVE": "#d6d0bf",
+            "BTN_FG": "#1b1b1a", "ENTRY_BG": "#ffffff", "ENTRY_BORDER": "#d8d2c2", "ENTRY_BORDER_FOCUS": "#a6300e",
+            "SEL_BG": "#d8d2c2",
+            # 日志等级色 (浅底深字: 必须用深色系, 亮色在白纸上会看不清)
+            "LEVEL_COLOR": {"V": "#8a857d", "D": "#2a5db0", "I": "#1f7a3d", "W": "#9a6b00", "E": "#a6300e", "RAW": "#1b1b1a"},
+            # 标签栏: 纸底, 激活=墨色底白字
+            "HEADER_BG": "#f3f0e8", "HEADER_FG": "#1b1b1a", "TAB_BAR_BG": "#ede9df",
+            "TAB_BG": "#ede9df", "TAB_ACTIVE_BG": "#1b1b1a", "TAB_FG": "#5c5550", "TAB_ACTIVE_FG": "#fbfaf6",
+            "TAB_ACCENT": "#a6300e", "STATUS_BG": "#f3f0c8", "STATUS_FG": "#1b1b1a",
+            # 操作色: 主操作=暖红 (Tufte 数据色), 工具=冷岩, 循环=暖红浅
+            "SEND_BG": "#a6300e", "SEND_ACTIVE": "#c04420", "LOOP_BG": "#3e4a5c", "LOOP_ACTIVE": "#566275",
+            "TOOL_BG": "#3e4a5c", "TOOL_ACTIVE": "#566275",
         },
     },
-    "terminal_green": {
-        "label": "复古绿终端",
+    "raycast_glass": {
+        "label": "Raycast 玻璃",
         "colors": {
-            "MON_COLOR": "#e5d27a", "BG_COLOR": "#1f241f", "FG_COLOR": "#d7e6d0", "MUTED_FG": "#9dad96",
-            "PANEL_BG": "#293029", "CARD_BG": "#232b23", "BTN_BG": "#343d34", "BTN_ACTIVE": "#425442",
-            "BTN_FG": "#d7e6d0", "ENTRY_BG": "#202820", "ENTRY_BORDER": "#6d8f6a", "ENTRY_BORDER_FOCUS": "#8fbd7c",
-            "SEL_BG": "#426642", "HEADER_BG": "#7fb069", "HEADER_FG": "#152015", "TAB_BAR_BG": "#1b201b",
-            "TAB_BG": "#293029", "TAB_ACTIVE_BG": "#7fb069", "TAB_FG": "#9dad96", "TAB_ACTIVE_FG": "#152015",
-            "TAB_ACCENT": "#9dcc8b", "STATUS_BG": "#5f7f55", "STATUS_FG": "#f0faed",
-            "SEND_BG": "#7fb069", "SEND_ACTIVE": "#95c87e", "LOOP_BG": "#b0904a", "LOOP_ACTIVE": "#c4a45f",
-            "TOOL_BG": "#6c925d", "TOOL_ACTIVE": "#83aa72",
-        },
-    },
-    "warm_amber": {
-        "label": "暖琥珀终端",
-        "colors": {
-            "MON_COLOR": "#ffe08a", "BG_COLOR": "#25221e", "FG_COLOR": "#eadfcd", "MUTED_FG": "#b0a28d",
-            "PANEL_BG": "#302b24", "CARD_BG": "#2a261f", "BTN_BG": "#40382e", "BTN_ACTIVE": "#554838",
-            "BTN_FG": "#eadfcd", "ENTRY_BG": "#28231d", "ENTRY_BORDER": "#96784f", "ENTRY_BORDER_FOCUS": "#c59a55",
-            "SEL_BG": "#745735", "HEADER_BG": "#c59a55", "HEADER_FG": "#21170c", "TAB_BAR_BG": "#211e1a",
-            "TAB_BG": "#302b24", "TAB_ACTIVE_BG": "#c59a55", "TAB_FG": "#b0a28d", "TAB_ACTIVE_FG": "#21170c",
-            "TAB_ACCENT": "#e0bd75", "STATUS_BG": "#806747", "STATUS_FG": "#fff6e8",
-            "SEND_BG": "#bc8d4a", "SEND_ACTIVE": "#d1a25d", "LOOP_BG": "#9d7541", "LOOP_ACTIVE": "#b78b51",
-            "TOOL_BG": "#8f6f4b", "TOOL_ACTIVE": "#aa8559",
-        },
-    },
-    "classic_red": {
-        "label": "经典红黑",
-        "colors": {
-            "MON_COLOR": "#ffe066", "BG_COLOR": "#0a0a0c", "FG_COLOR": "#e8e8ea", "MUTED_FG": "#8a8a90",
-            "PANEL_BG": "#141417", "CARD_BG": "#1a1a1e", "BTN_BG": "#242428", "BTN_ACTIVE": "#34343a",
-            "BTN_FG": "#e8e8ea", "ENTRY_BG": "#1a1a1e", "ENTRY_BORDER": "#34343a", "ENTRY_BORDER_FOCUS": "#e53935",
-            "SEL_BG": "#c62828", "HEADER_BG": "#e53935", "HEADER_FG": "#ffffff", "TAB_BAR_BG": "#060608",
-            "TAB_BG": "#141417", "TAB_ACTIVE_BG": "#242428", "TAB_FG": "#8a8a90", "TAB_ACTIVE_FG": "#ffffff",
-            "TAB_ACCENT": "#e53935", "STATUS_BG": "#c62828", "STATUS_FG": "#ffffff",
-            "SEND_BG": "#e53935", "SEND_ACTIVE": "#ef5350", "LOOP_BG": "#c0791f", "LOOP_ACTIVE": "#d98a24",
-            "TOOL_BG": "#c62828", "TOOL_ACTIVE": "#e53935",
+            # 灰阶: 炭灰带蓝
+            "MON_COLOR": "#ff6363", "BG_COLOR": "#0f0f11", "FG_COLOR": "#ffffff", "MUTED_FG": "#b0b3b8",
+            "PANEL_BG": "#1a1a1e", "CARD_BG": "#222227", "BTN_BG": "#2a2a30", "BTN_ACTIVE": "#34343c",
+            "BTN_FG": "#ffffff", "ENTRY_BG": "#1a1a1e", "ENTRY_BORDER": "#2a2a30", "ENTRY_BORDER_FOCUS": "#ff6363",
+            "SEL_BG": "#34343c",
+            # 日志等级色 (炭灰底, 红为签名色)
+            "LEVEL_COLOR": {"V": "#9a9fa6", "D": "#7fb8e8", "I": "#62d98c", "W": "#ffb35e", "E": "#ff6363", "RAW": "#ffffff"},
+            # 标签栏: 炭灰底, 激活=红强调 (Raycast 签名红)
+            "HEADER_BG": "#1a1a1e", "HEADER_FG": "#ffffff", "TAB_BAR_BG": "#0c0c0e",
+            "TAB_BG": "#0c0c0e", "TAB_ACTIVE_BG": "#222227", "TAB_FG": "#b0b3b8", "TAB_ACTIVE_FG": "#ffffff",
+            "TAB_ACCENT": "#ff6363", "STATUS_BG": "#1a1a1e", "STATUS_FG": "#b0b3b8",
+            # 操作色: 主操作=红, 工具=红浅, 循环=青 (Raycast 扩展色作小面积强调)
+            "SEND_BG": "#ff6a6a", "SEND_ACTIVE": "#ff8585", "LOOP_BG": "#4dd0e1", "LOOP_ACTIVE": "#6dd9e8",
+            "TOOL_BG": "#34343c", "TOOL_ACTIVE": "#4a4a54",
         },
     },
 }
@@ -445,6 +475,8 @@ class SerialMonitor(tk.Tk):
         self._xmodem_last_id = 0              # 上一个成功包序号 (检测跳号/重复)
         self._xmodem_fw_size = 0              # 固件总字节数 (AT 握手解出, 0=未知)
         self._xmodem_total_pkts = 0           # 固件总包数 (由 fw_size 算出, 0=未知)
+        self._xmodem_block = 0                # 数据块大小 (首包 SOH=128 / STX=1024 时确定, 0=未知)
+        self._xstat_last = ""                 # 上次状态栏文本 (主线程轮询刷新时去重)
 
         # ── 渲染节流状态 (缩放/最小化更顺滑) ──
         self._visible = True          # 窗口是否可见 (最小化时置 False, 暂停渲染)
@@ -538,16 +570,16 @@ class SerialMonitor(tk.Tk):
         self._status_bar = tk.Frame(self, bg=STATUS_BG)
         self._status_bar.pack(fill=tk.X, side=tk.BOTTOM)
         self._status_conn = tk.Label(self._status_bar, text="未连接", bg=STATUS_BG, fg=STATUS_FG,
-                                      anchor=tk.W, padx=10, pady=3, font=("Consolas", 11, "bold"))
+                                      anchor=tk.W, padx=SP_2, pady=3, font=F_LOG_B)
         self._status_conn.pack(side=tk.LEFT)
         self._status_rx = tk.Label(self._status_bar, text="", bg=STATUS_BG, fg=STATUS_FG,
-                                    anchor=tk.W, padx=10, pady=3, font=("Consolas", 11, "bold"))
+                                    anchor=tk.W, padx=SP_2, pady=3, font=F_LOG_B)
         self._status_rx.pack(side=tk.LEFT)
         self._status_log = tk.Label(self._status_bar, text="", bg=STATUS_BG, fg=STATUS_FG,
-                                     anchor=tk.W, padx=10, pady=3, font=("Consolas", 11, "bold"))
+                                     anchor=tk.W, padx=SP_2, pady=3, font=F_LOG_B)
         self._status_log.pack(side=tk.LEFT)
         self._status_pause = tk.Label(self._status_bar, text="", bg=STATUS_BG, fg=STATUS_FG,
-                                       anchor=tk.W, padx=10, pady=3, font=("Consolas", 11, "bold"))
+                                       anchor=tk.W, padx=SP_2, pady=3, font=F_LOG_B)
         self._status_pause.pack(side=tk.RIGHT)
 
         # 主界面内容容器: 三页共处一区, 切换时 pack/forget (隐藏页不参与重绘, 省 CPU)
@@ -581,7 +613,7 @@ class SerialMonitor(tk.Tk):
                           bg=TAB_BG, fg=TAB_FG, activebackground=TAB_ACTIVE_BG,
                           activeforeground=TAB_ACTIVE_FG, relief=tk.FLAT, bd=0,
                           highlightthickness=0, cursor="hand2",
-                          font=("Consolas", 11, "bold"), padx=22, pady=6)
+                          font=F_TAB, padx=SP_3, pady=6)
             b.pack(fill=tk.X)
             accent = tk.Frame(cell, bg=TAB_BAR_BG, height=2)
             accent.pack(fill=tk.X)
@@ -590,10 +622,10 @@ class SerialMonitor(tk.Tk):
             self._view_accents[key] = accent
 
         self._theme_box = tk.Frame(self._tab_bar, bg=TAB_BAR_BG)
-        self._theme_box.pack(side=tk.RIGHT, padx=10)
+        self._theme_box.pack(side=tk.RIGHT, padx=SP_2)
         self._theme_label = tk.Label(self._theme_box, text="主题:", bg=TAB_BAR_BG, fg=TAB_FG,
-                                     font=("Consolas", 10, "bold"))
-        self._theme_label.pack(side=tk.LEFT, padx=(0, 4), pady=4)
+                                     font=F_LABEL)
+        self._theme_label.pack(side=tk.LEFT, padx=(0, SP_1), pady=4)
         self.theme_cb = ttk.Combobox(self._theme_box, width=12, state="readonly",
                                      textvariable=self.theme_var, style="Dark.TCombobox",
                                      values=[THEMES[k]["label"] for k in THEME_KEYS])
@@ -621,7 +653,7 @@ class SerialMonitor(tk.Tk):
                      fg=TAB_ACTIVE_FG if active else TAB_FG,
                      activebackground=TAB_ACTIVE_BG,
                      activeforeground=TAB_ACTIVE_FG,
-                     font=("Consolas", 11, "bold") if active else ("Consolas", 11, "bold"))
+                     font=F_TAB)
             b._hover_base = base
             b._hover_active = TAB_ACTIVE_BG
         # 激活标签底部高亮条显主题青, 非激活透明融入背景
@@ -633,9 +665,9 @@ class SerialMonitor(tk.Tk):
         box = tk.Frame(parent, bg=BG_COLOR)
         box.place(relx=0.5, rely=0.5, anchor="center")
         tk.Label(box, text=title, bg=BG_COLOR, fg=FG_COLOR,
-                 font=("", 20, "bold")).pack(pady=(0, 8))
+                 font=F_BIG).pack(pady=(0, SP_2))
         tk.Label(box, text=subtitle, bg=BG_COLOR, fg=MUTED_FG,
-                 font=("", 12)).pack()
+                 font=F_BODY).pack()
 
     # ---- 音频页 (控制 + 状态) ----
     # AT 帧格式: 41 54 00 01 <cmd> <plen> <payload...> <cksum>, cksum = sum(bytes) & 0xFF
@@ -660,9 +692,9 @@ class SerialMonitor(tk.Tk):
 
         # 左右两栏: 左控制(可扩展) 右状态(固定宽)
         left = tk.Frame(parent, bg=BG_COLOR)
-        left.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(10, 5), pady=10)
+        left.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(SP_2, SP_1), pady=SP_2)
         right = tk.Frame(parent, bg=BG_COLOR)
-        right.pack(side=tk.RIGHT, fill=tk.Y, padx=(5, 10), pady=10)
+        right.pack(side=tk.RIGHT, fill=tk.Y, padx=(SP_1, SP_2), pady=SP_2)
 
         self._build_audio_ctrl(left)
         self._build_audio_state(right)
@@ -675,9 +707,9 @@ class SerialMonitor(tk.Tk):
                               bd=1, relief=tk.GROOVE,
                               highlightbackground=ENTRY_BORDER,
                               highlightthickness=1,
-                              font=("", 11, "bold"),
-                              labelanchor="nw", padx=14, pady=10)
-            f.pack(fill=tk.X, pady=(0, 10))
+                              font=F_BODY_B,
+                              labelanchor="nw", padx=SP_3, pady=SP_2)
+            f.pack(fill=tk.X, pady=(0, SP_2))
             return f
 
         # ── 音量区 ──
@@ -686,8 +718,8 @@ class SerialMonitor(tk.Tk):
         # 大号数值显示
         self._vol_val_lbl = tk.Label(vf, textvariable=self._vol_val_var,
                                      bg=PANEL_BG, fg=SEND_BG,
-                                     font=("", 28, "bold"), width=3)
-        self._vol_val_lbl.pack(pady=(0, 6))
+                                     font=F_HUGE, width=3)
+        self._vol_val_lbl.pack(pady=(0, SP_1))
         # 滑动条: 拖动只更新数字, 松手才发送
         self._vol_scale = ttk.Scale(vf, from_=0, to=100, orient=tk.HORIZONTAL,
                                      variable=self._vol_val_var,
@@ -707,12 +739,12 @@ class SerialMonitor(tk.Tk):
     def _gain_scale(self, parent, name, var):
         """增益滑条一行: 名称 + 数值 + 滑条(0~19), 松手下发。"""
         row = tk.Frame(parent, bg=PANEL_BG)
-        row.pack(fill=tk.X, pady=(0, 8))
+        row.pack(fill=tk.X, pady=(0, SP_2))
         tk.Label(row, text=name, bg=PANEL_BG, fg=FG_COLOR,
-                 font=("", 11, "bold"), width=4).pack(side=tk.LEFT)
+                 font=F_BODY_B, width=4).pack(side=tk.LEFT)
         lbl = tk.Label(row, textvariable=var, bg=PANEL_BG, fg=SEND_BG,
-                       font=("", 13, "bold"), width=3)
-        lbl.pack(side=tk.LEFT, padx=(4, 10))
+                       font=F_VALUE, width=3)
+        lbl.pack(side=tk.LEFT, padx=(SP_1, SP_2))
         sc = ttk.Scale(row, from_=0, to=19, orient=tk.HORIZONTAL,
                        variable=var, style="Vol.Horizontal.TScale",
                        command=lambda v: var.set(int(float(v))))
@@ -726,8 +758,8 @@ class SerialMonitor(tk.Tk):
                              bd=1, relief=tk.GROOVE,
                              highlightbackground=ENTRY_BORDER,
                              highlightthickness=1,
-                             font=("", 11, "bold"),
-                             labelanchor="nw", padx=16, pady=12)
+                             font=F_BODY_B,
+                             labelanchor="nw", padx=SP_4, pady=SP_3)
         card.pack(fill=tk.BOTH, expand=True)
 
         # 刷新按钮: 主动查询音量 (gain 固件无查询命令, 仅音量可主动取)
@@ -736,7 +768,7 @@ class SerialMonitor(tk.Tk):
             bg=BTN_BG, fg=BTN_FG, activebackground=BTN_ACTIVE,
             activeforeground=BTN_FG, relief=tk.FLAT, bd=0,
             highlightthickness=0, cursor="hand2", width=6)
-        self._audio_refresh_btn.pack(anchor="e", pady=(0, 10))
+        self._audio_refresh_btn.pack(anchor="e", pady=(0, SP_2))
         self._hover_button(self._audio_refresh_btn, BTN_BG, BTN_ACTIVE)
 
         # 状态行: 标签 + 值, 用 StringVar 便于回包更新
@@ -749,9 +781,9 @@ class SerialMonitor(tk.Tk):
             r = tk.Frame(card, bg=CARD_BG)
             r.pack(fill=tk.X, pady=5)
             tk.Label(r, text=label, bg=CARD_BG, fg=MUTED_FG,
-                     font=("", 11), width=8, anchor="w").pack(side=tk.LEFT)
+                     font=F_BODY, width=8, anchor="w").pack(side=tk.LEFT)
             tk.Label(r, textvariable=var, bg=CARD_BG, fg=FG_COLOR,
-                     font=("", 12, "bold"), anchor="w").pack(side=tk.LEFT)
+                     font=F_VALUE, anchor="w").pack(side=tk.LEFT)
 
     # ---- 音频页: 下发 ----
     def _vol_apply(self):
@@ -800,22 +832,22 @@ class SerialMonitor(tk.Tk):
             return b
 
         def mklabel(parent, text):
-            return tk.Label(parent, text=text, bg=PANEL_BG, fg=MUTED_FG, font=("Consolas", 10, "bold"))
+            return tk.Label(parent, text=text, bg=PANEL_BG, fg=MUTED_FG, font=F_LABEL)
 
-        top = tk.Frame(parent, bg=PANEL_BG, padx=10, pady=8,
+        top = tk.Frame(parent, bg=PANEL_BG, padx=SP_2, pady=SP_2,
                        highlightthickness=1, highlightbackground=ENTRY_BORDER)
-        top.pack(fill=tk.X, padx=12, pady=(12, 4))
+        top.pack(fill=tk.X, padx=SP_3, pady=(SP_3, SP_1))
 
         mklabel(top, "端口:").pack(side=tk.LEFT)
         self.port_cb = ttk.Combobox(top, width=12, state="readonly", style="Dark.TCombobox")
-        self.port_cb.pack(side=tk.LEFT, padx=(2, 4))
+        self.port_cb.pack(side=tk.LEFT, padx=(SP_1, SP_1))
         mkbtn(top, "刷新", lambda: self._refresh_ports(select_esp32=True), width=5).pack(side=tk.LEFT)
 
-        mklabel(top, "波特率:").pack(side=tk.LEFT, padx=(10, 0))
+        mklabel(top, "波特率:").pack(side=tk.LEFT, padx=(SP_2, 0))
         self.baud_cb = ttk.Combobox(top, width=9, style="Dark.TCombobox", values=[
             "115200", "74880", "230400", "460800", "921600"])
         self.baud_cb.set(str(DEFAULT_BAUD))
-        self.baud_cb.pack(side=tk.LEFT, padx=(2, 8))
+        self.baud_cb.pack(side=tk.LEFT, padx=(SP_1, SP_2))
 
         self.connect_btn = mkbtn(top, "连接", self._toggle_connect)
         self.connect_btn.pack(side=tk.LEFT)
@@ -823,94 +855,94 @@ class SerialMonitor(tk.Tk):
         tk.Checkbutton(top, text="连接时复位", variable=self.reset_on_connect_var,
                        fg=FG_COLOR, bg=PANEL_BG, activebackground=PANEL_BG,
                        activeforeground=FG_COLOR, selectcolor=BTN_BG,
-                       highlightthickness=0, bd=0).pack(side=tk.LEFT, padx=(10, 0))
+                       highlightthickness=0, bd=0).pack(side=tk.LEFT, padx=(SP_2, 0))
 
         # 编译/烧录 按钮 (靠右; 烧录会先自动断开串口, 烧完自动重连看开机 log)
         def mktoolbtn(text, kind, width):
             b = tk.Button(top, text=text, width=width, command=lambda: self._run_tool(kind),
                           bg=TOOL_BG, fg="white", activebackground=TOOL_ACTIVE,
                           activeforeground="white", relief=tk.FLAT, bd=0,
-                          highlightthickness=0, cursor="hand2", font=("", 10, "bold"))
+                          highlightthickness=0, cursor="hand2", font=F_TOOL)
             self._hover_button(b, TOOL_BG, TOOL_ACTIVE)
             return b
         self.bf_btn = mktoolbtn("编译+烧录", "buildflash", 9)
-        self.bf_btn.pack(side=tk.RIGHT, padx=2)
+        self.bf_btn.pack(side=tk.RIGHT, padx=SP_1)
         self.flash_btn = mktoolbtn("烧录", "flash", 6)
-        self.flash_btn.pack(side=tk.RIGHT, padx=2)
+        self.flash_btn.pack(side=tk.RIGHT, padx=SP_1)
         self.build_btn = mktoolbtn("编译", "build", 6)
-        self.build_btn.pack(side=tk.RIGHT, padx=2)
+        self.build_btn.pack(side=tk.RIGHT, padx=SP_1)
 
         # 等级过滤复选框
-        lv_frame = tk.Frame(parent, bg=PANEL_BG, padx=10, pady=6,
+        lv_frame = tk.Frame(parent, bg=PANEL_BG, padx=SP_2, pady=SP_1,
                             highlightthickness=1, highlightbackground=ENTRY_BORDER)
-        lv_frame.pack(fill=tk.X, padx=12, pady=4)
+        lv_frame.pack(fill=tk.X, padx=SP_3, pady=SP_1)
         mklabel(lv_frame, "显示等级:").pack(side=tk.LEFT)
         for lv in LEVELS:
             cb = tk.Checkbutton(lv_frame, text=LEVEL_LABEL[lv], variable=self.level_vars[lv],
                                 command=self._rerender,
                                 fg=LEVEL_COLOR[lv], bg=PANEL_BG,
                                 activebackground=PANEL_BG, activeforeground=LEVEL_COLOR[lv],
-                                selectcolor=BTN_BG, highlightthickness=0, bd=0, padx=5)
+                                selectcolor=BTN_BG, highlightthickness=0, bd=0, padx=SP_1)
             cb.pack(side=tk.LEFT, padx=1)
 
-        mklabel(lv_frame, "  搜索:").pack(side=tk.LEFT, padx=(10, 0))
+        mklabel(lv_frame, "  搜索:").pack(side=tk.LEFT, padx=(SP_2, 0))
         se = tk.Entry(lv_frame, textvariable=self.search_var, width=22,
                       bg=ENTRY_BG, fg=FG_COLOR, insertbackground=FG_COLOR,
                       relief=tk.FLAT, highlightthickness=1, highlightbackground=ENTRY_BORDER,
                       highlightcolor=ENTRY_BORDER_FOCUS)
-        se.pack(side=tk.LEFT, padx=2, ipady=1)
+        se.pack(side=tk.LEFT, padx=SP_1, ipady=1)
         se.bind("<KeyRelease>", self._on_search_change)
         se.bind("<Return>", lambda e: self._search_nav(1))
-        mkbtn(lv_frame, "▲上", lambda: self._search_nav(-1), width=4).pack(side=tk.LEFT, padx=(2, 0))
-        mkbtn(lv_frame, "▼下", lambda: self._search_nav(1), width=4).pack(side=tk.LEFT, padx=(0, 2))
+        mkbtn(lv_frame, "▲上", lambda: self._search_nav(-1), width=4).pack(side=tk.LEFT, padx=(SP_1, 0))
+        mkbtn(lv_frame, "▼下", lambda: self._search_nav(1), width=4).pack(side=tk.LEFT, padx=(0, SP_1))
         self.match_lbl = mklabel(lv_frame, "0/0")
         self.match_lbl.pack(side=tk.LEFT)
         tk.Checkbutton(lv_frame, text="仅匹配", variable=self.only_match_var,
                        command=self._toggle_only_match,
                        fg=FG_COLOR, bg=PANEL_BG, activebackground=PANEL_BG,
                        activeforeground=FG_COLOR, selectcolor=BTN_BG,
-                       highlightthickness=0, bd=0).pack(side=tk.LEFT, padx=(4, 0))
+                       highlightthickness=0, bd=0).pack(side=tk.LEFT, padx=(SP_1, 0))
 
         tk.Checkbutton(lv_frame, text="自动滚动", variable=self.autoscroll_var,
                        fg=FG_COLOR, bg=PANEL_BG, activebackground=PANEL_BG,
                        activeforeground=FG_COLOR, selectcolor=BTN_BG,
-                       highlightthickness=0, bd=0).pack(side=tk.LEFT, padx=(10, 0))
+                       highlightthickness=0, bd=0).pack(side=tk.LEFT, padx=(SP_2, 0))
         tk.Checkbutton(lv_frame, text="自动换行", variable=self.wrap_var,
                        command=self._apply_wrap,
                        fg=FG_COLOR, bg=PANEL_BG, activebackground=PANEL_BG,
                        activeforeground=FG_COLOR, selectcolor=BTN_BG,
-                       highlightthickness=0, bd=0).pack(side=tk.LEFT, padx=(4, 0))
+                       highlightthickness=0, bd=0).pack(side=tk.LEFT, padx=(SP_1, 0))
         self.pause_btn = mkbtn(lv_frame, "暂停", self._toggle_pause)
-        self.pause_btn.pack(side=tk.LEFT, padx=2)
+        self.pause_btn.pack(side=tk.LEFT, padx=SP_1)
         mkbtn(lv_frame, "清屏", self._clear_view).pack(side=tk.LEFT)
         self.hl_legend = tk.Label(lv_frame, text="", bg=PANEL_BG, fg=MUTED_FG)
-        self.hl_legend.pack(side=tk.LEFT, padx=(10, 0))
+        self.hl_legend.pack(side=tk.LEFT, padx=(SP_2, 0))
 
         # 左右分栏: 左=log, 右=发送面板 (拖动中间分隔条调整占比)
         paned = tk.PanedWindow(parent, orient=tk.HORIZONTAL, bg=BG_COLOR,
                                sashwidth=6, sashrelief=tk.FLAT, bd=0,
                                sashpad=4)
-        paned.pack(fill=tk.BOTH, expand=True, padx=12, pady=(4, 12))
+        paned.pack(fill=tk.BOTH, expand=True, padx=SP_3, pady=(SP_1, SP_3))
 
         log_frame = tk.Frame(paned, bg=PANEL_BG, highlightthickness=1,
                              highlightbackground=ENTRY_BORDER, highlightcolor=ENTRY_BORDER_FOCUS)
         tk.Label(log_frame, text=" 日志输出 ", bg=PANEL_BG, fg=TAB_ACCENT,
-                 font=("Consolas", 11, "bold"), anchor="w").grid(row=0, column=0, columnspan=2,
-                                                                    sticky="ew", padx=8, pady=(6, 0))
+                 font=F_LOG_B, anchor="w").grid(row=0, column=0, columnspan=2,
+                                                                    sticky="ew", padx=SP_2, pady=(6, 0))
         # 自建 Text + 竖/横两条滚动条 (ScrolledText 只有竖条, 无法横向滚动看长行)
         # wrap 默认开: 长行折行显示免拖横条; 关闭则恢复横向滚动看完整行结构。
         self.text = tk.Text(log_frame, wrap=tk.WORD if self.wrap_var.get() else tk.NONE,
-                            font=("Consolas", 11), bg=BG_COLOR, fg=FG_COLOR,
+                            font=F_LOG, bg=BG_COLOR, fg=FG_COLOR,
                             insertbackground=FG_COLOR, relief=tk.FLAT, bd=0,
-                            padx=8, pady=6, spacing1=1, spacing3=1,
+                            padx=SP_2, pady=6, spacing1=1, spacing3=1,
                             selectbackground=SEL_BG, selectforeground=FG_COLOR,
                             highlightthickness=0)
         vsb = ttk.Scrollbar(log_frame, orient=tk.VERTICAL, command=self.text.yview)
         hsb = ttk.Scrollbar(log_frame, orient=tk.HORIZONTAL, command=self.text.xview)
         self.text.configure(yscrollcommand=vsb.set, xscrollcommand=hsb.set)
-        self.text.grid(row=1, column=0, sticky="nsew", padx=(8, 0), pady=(6, 0))
+        self.text.grid(row=1, column=0, sticky="nsew", padx=(SP_2, 0), pady=(6, 0))
         vsb.grid(row=1, column=1, sticky="ns", pady=(6, 0))
-        hsb.grid(row=2, column=0, sticky="ew", padx=(8, 0), pady=(0, 8))
+        hsb.grid(row=2, column=0, sticky="ew", padx=(SP_2, 0), pady=(0, SP_2))
         log_frame.rowconfigure(1, weight=1)
         log_frame.columnconfigure(0, weight=1)
         for lv in LEVELS:
@@ -973,7 +1005,11 @@ class SerialMonitor(tk.Tk):
     def _apply_theme_globals(self, name):
         colors = THEMES.get(name, THEMES[DEFAULT_THEME])["colors"]
         for key, val in colors.items():
-            globals()[key] = val
+            if key == "LEVEL_COLOR":
+                # 日志等级色是全局 dict, 合并更新 (不能 globals()[key] = val 覆盖)
+                LEVEL_COLOR.update(val)
+            else:
+                globals()[key] = val
 
     def _on_theme_change(self, _evt=None):
         name = THEME_LABEL_TO_KEY.get(self.theme_var.get(), DEFAULT_THEME)
@@ -1083,6 +1119,12 @@ class SerialMonitor(tk.Tk):
             old_colors.get("TOOL_BG"): TOOL_BG,
             old_colors.get("LOOP_BG"): LOOP_BG,
         }
+        # 日志等级色: 旧主题值 -> 新主题值。已创建的控件 (等级复选框/状态/按钮) 的字色
+        # 是创建时写死的, 必须映射替换, 否则切浅色主题后深色主题的亮字会看不清。
+        old_levels = old_colors.get("LEVEL_COLOR", {})
+        for lv in LEVELS:
+            if lv in old_levels and old_levels[lv] != LEVEL_COLOR.get(lv):
+                replacements[old_levels[lv]] = LEVEL_COLOR[lv]
         replacements.pop(None, None)
         for w in root.winfo_children():
             cls = w.winfo_class()
@@ -1186,7 +1228,7 @@ class SerialMonitor(tk.Tk):
         style.configure("Dark.Treeview", background=BG_COLOR, fieldbackground=BG_COLOR,
                         foreground=FG_COLOR, rowheight=24, bordercolor=ENTRY_BORDER)
         style.configure("Dark.Treeview.Heading", background=PANEL_BG, foreground=FG_COLOR,
-                        relief="flat", font=("", 10, "bold"))
+                        relief="flat", font=F_TREE_H)
         style.map("Dark.Treeview",
                   background=[("selected", SEL_BG), ("!selected", BG_COLOR)],
                   foreground=[("selected", FG_COLOR)])
@@ -1473,6 +1515,28 @@ class SerialMonitor(tk.Tk):
             self._audio_state_queue.put((aid, bytes(payload)))
 
     # ---------------------------------------------------------------- 主线程消费
+    def _xmodem_tick(self):
+        """XModem 接收页实时进度: 主线程每帧轮询 worker 的计数器刷新状态栏/进度条。
+
+        worker 每收一块只更新普通 int 变量 (GIL 下读写原子), 不再逐块投递 UI 消息;
+        否则大固件上千块 = 上千条队列消息, 主线程逐条改控件必然卡。
+        按帧率合并刷新后, 传输再快 UI 更新频率也封顶在刷新帧率。"""
+        if not self._xmodem_running:
+            return
+        pkts = self._xmodem_pkts
+        tot = self._xmodem_total_pkts
+        if tot > 0:
+            pct = min(100, pkts * 100 // tot)
+            txt = f"接收中 {pkts}/{tot} 包 ({pct}%) / {self._xmodem_bytes} 字节"
+        else:
+            pct = 0
+            txt = f"接收中 {pkts} 包 / {self._xmodem_bytes} 字节"
+        if txt != self._xstat_last:
+            self._xstat_last = txt
+            self._xstat_lbl.config(text=txt)
+            if tot > 0:
+                self._xbar["value"] = pct
+
     def _drain_queue(self):
         n = 0
         try:
@@ -1516,6 +1580,7 @@ class SerialMonitor(tk.Tk):
                 self.idle_notified = True
 
         self._update_status()
+        self._xmodem_tick()   # XModem 接收页进度: 轮询刷新, 不走消息队列 (大固件不卡)
         # 调度下一帧: 缩放/最大化/恢复的瞬间(_last_resize 很近)拉大间隔, 把主线程让给整窗重绘一次
         # 画完, 避免高频渲染循环打断重绘导致"界面一块块出来"; 否则活跃高频求丝滑, 空闲降频省 CPU。
         if time.monotonic() - self._last_resize < 0.3:
@@ -2010,49 +2075,49 @@ class SerialMonitor(tk.Tk):
             return b
 
         # 自由发送
-        free = tk.Frame(container, bg=PANEL_BG, padx=8, pady=8)
+        free = tk.Frame(container, bg=PANEL_BG, padx=SP_2, pady=SP_2)
         free.pack(fill=tk.X)
         tk.Label(free, text=" 串口发送 ", bg=PANEL_BG, fg=TAB_ACCENT,
-                 font=("Consolas", 11, "bold")).pack(side=tk.LEFT, padx=(0, 8))
+                 font=F_LOG_B).pack(side=tk.LEFT, padx=(0, SP_2))
         ent = tk.Entry(free, textvariable=self.free_send_var, bg=ENTRY_BG, fg=FG_COLOR,
                        insertbackground=FG_COLOR, relief=tk.FLAT, highlightthickness=1,
                        highlightbackground=ENTRY_BORDER, highlightcolor=ENTRY_BORDER_FOCUS)
-        ent.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=4, ipady=2)
+        ent.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=SP_1, ipady=2)
         ent.bind("<Return>", lambda e: self._send_free())
         tk.Checkbutton(free, text="HEX", variable=self.hex_send_var, fg=FG_COLOR, bg=PANEL_BG,
                        activebackground=PANEL_BG, activeforeground=FG_COLOR, selectcolor=BTN_BG,
-                       highlightthickness=0, bd=0).pack(side=tk.LEFT, padx=(6, 0))
+                       highlightthickness=0, bd=0).pack(side=tk.LEFT, padx=(SP_1, 0))
         tk.Checkbutton(free, text="加\\r\\n", variable=self.crlf_var, fg=FG_COLOR, bg=PANEL_BG,
                        activebackground=PANEL_BG, activeforeground=FG_COLOR, selectcolor=BTN_BG,
                        highlightthickness=0, bd=0).pack(side=tk.LEFT)
         send_btn = tk.Button(free, text="发 送", command=self._send_free, width=8,
                   bg=SEND_BG, fg="white", activebackground=SEND_ACTIVE, activeforeground="white",
                   relief=tk.FLAT, bd=0, highlightthickness=0, cursor="hand2",
-                  font=("", 11, "bold"))
+                  font=F_BODY_B)
         self._hover_button(send_btn, SEND_BG, SEND_ACTIVE)
-        send_btn.pack(side=tk.LEFT, padx=4, ipady=2)
+        send_btn.pack(side=tk.LEFT, padx=SP_1, ipady=2)
 
         # US673 烧录面板 + 底部控制 + 编辑区先以 side=BOTTOM 锚到底部(从下往上: lota -> bottom -> edit),
         # 命令表(Treeview) 最后 expand 吃中间剩余空间。否则 expand 的表格会把底部面板挤出可视区。
         self._build_lota_panel(container, mkbtn)
 
         # 底部控制 (side=BOTTOM, 在 US673 面板之上)
-        bottom = tk.Frame(container, bg=PANEL_BG, padx=6, pady=6)
+        bottom = tk.Frame(container, bg=PANEL_BG, padx=SP_1, pady=SP_1)
         bottom.pack(fill=tk.X, side=tk.BOTTOM)
         mkbtn(bottom, "＋添加", self._add_cmd_row, width=6).pack(side=tk.LEFT)
-        mkbtn(bottom, "保存", self._save_commands, width=6).pack(side=tk.LEFT, padx=4)
+        mkbtn(bottom, "保存", self._save_commands, width=6).pack(side=tk.LEFT, padx=SP_1)
         mkbtn(bottom, "导入ini", self._import_ini, width=7).pack(side=tk.LEFT)
         self.loop_btn = tk.Button(bottom, text="循环发送", command=self._toggle_loop, width=10,
                                   bg=LOOP_BG, fg="white", activebackground=LOOP_ACTIVE,
                                   activeforeground="white", relief=tk.FLAT, bd=0,
-                                  highlightthickness=0, cursor="hand2", font=("", 10, "bold"))
+                                  highlightthickness=0, cursor="hand2", font=F_TOOL)
         self._hover_button(self.loop_btn, LOOP_BG, LOOP_ACTIVE)
         self.loop_btn.pack(side=tk.RIGHT)
         tk.Label(bottom, text="(勾选'循环'列的命令按序反复发)", bg=PANEL_BG,
-                 fg=MUTED_FG).pack(side=tk.RIGHT, padx=6)
+                 fg=MUTED_FG).pack(side=tk.RIGHT, padx=SP_1)
 
         # 编辑区 (side=BOTTOM, 在 bottom 之上): 数据列弹性伸缩, 右侧固定列不被挤压
-        edit = tk.Frame(container, bg=PANEL_BG, padx=6, pady=4)
+        edit = tk.Frame(container, bg=PANEL_BG, padx=SP_1, pady=SP_1)
         edit.pack(fill=tk.X, side=tk.BOTTOM)
         edit.grid_columnconfigure(4, weight=1, minsize=80)
         tk.Label(edit, text="选中行:", bg=PANEL_BG, fg=MUTED_FG).grid(row=0, column=0, sticky="w")
@@ -2082,7 +2147,7 @@ class SerialMonitor(tk.Tk):
         self._edit_bind(de)
         send_row_btn = tk.Button(edit, text="发送本行", width=8, bg=SEND_BG, fg="white", relief=tk.FLAT, bd=0,
                   activebackground=SEND_ACTIVE, activeforeground="white", cursor="hand2",
-                  font=("", 10, "bold"), command=self._send_selected)
+                  font=F_TOOL, command=self._send_selected)
         self._hover_button(send_row_btn, SEND_BG, SEND_ACTIVE)
         send_row_btn.grid(row=0, column=9, padx=(6, 2))
         del_btn = tk.Button(edit, text="✕删除", width=5, bg=BTN_BG, fg=LEVEL_COLOR["E"], relief=tk.FLAT, bd=0,
@@ -2124,7 +2189,7 @@ class SerialMonitor(tk.Tk):
         # 重绘(实测该面板是 resize 重绘的最大单块)。要烧 US673 时点标题展开。
         self._lota_collapsed = True
         self._lota_title = tk.Label(lota, anchor="w", bg=PANEL_BG, fg=LEVEL_COLOR["W"],
-                                    font=("", 10, "bold"), cursor="hand2")
+                                    font=F_TOOL, cursor="hand2")
         self._lota_title.pack(fill=tk.X)
         self._lota_title.bind("<Button-1>", lambda e: self._toggle_lota_panel())
 
@@ -2142,7 +2207,7 @@ class SerialMonitor(tk.Tk):
         self._lota_start_btn = tk.Button(
             frow, text="开始升级", command=self._lota_start, width=8,
             bg=TOOL_BG, fg="white", activebackground=TOOL_ACTIVE, activeforeground="white",
-            relief=tk.FLAT, bd=0, highlightthickness=0, cursor="hand2", font=("", 10, "bold"))
+            relief=tk.FLAT, bd=0, highlightthickness=0, cursor="hand2", font=F_TOOL)
         self._hover_button(self._lota_start_btn, TOOL_BG, TOOL_ACTIVE)
         self._lota_start_btn.pack(side=tk.RIGHT, padx=2)
         self._lota_file_lbl = tk.Label(frow, text="(未选择 *_ota.bin)", bg=PANEL_BG,
@@ -2610,7 +2675,8 @@ class SerialMonitor(tk.Tk):
     # ================================================================ MCU XModem 升级测试
     # 独立第二路串口 + XMODEM-CRC 接收状态机, 模拟外部 MCU 把 ESP32 发来的固件收下存盘。
     # 协议对端 = components/net/xmodem/xmodem_transmitter.c (XMODEM-CRC: 收方发 C 启动,
-    #   每包 SOH|id|~id|128B data|crc_hi|crc_lo, 收方 ACK/NACK, 发方 EOT 结束)。
+    #   每包 SOH|id|~id|128B data|crc_hi|crc_lo (128B 块) 或 STX|id|~id|1024B data|crc_hi|crc_lo
+    #   (XMODEM-1K, >1M 固件用), 收方 ACK/NACK, 发方 EOT 结束)。
     def _build_mcu_page(self, parent):
         parent.configure(bg=BG_COLOR)
 
@@ -2633,7 +2699,7 @@ class SerialMonitor(tk.Tk):
         self._xopen_btn = tk.Button(top, text="打开串口", command=self._xtoggle_port, width=9,
                                     bg=SEND_BG, fg="white", activebackground=SEND_ACTIVE,
                                     activeforeground="white", relief=tk.FLAT, bd=0,
-                                    highlightthickness=0, cursor="hand2", font=("", 10, "bold"))
+                                    highlightthickness=0, cursor="hand2", font=F_TOOL)
         self._hover_button(self._xopen_btn, SEND_BG, SEND_ACTIVE)
         self._xopen_btn.pack(side=tk.LEFT)
         self._xport_state = tk.Label(top, text="未打开", bg=PANEL_BG, fg=MUTED_FG)
@@ -2663,7 +2729,7 @@ class SerialMonitor(tk.Tk):
                                      maximum=100, length=420)
         self._xbar.pack(side=tk.LEFT, fill=tk.X, expand=True)
         self._xstat_lbl = tk.Label(stat, text="就绪  (0 包 / 0 字节)", bg=PANEL_BG, fg=FG_COLOR,
-                                   anchor=tk.W, font=("", 10, "bold"))
+                                   anchor=tk.W, font=F_LABEL)
         self._xstat_lbl.pack(side=tk.LEFT, padx=(10, 0))
 
         # ── 接收日志 (只读 Text + 竖滚动条) ──
@@ -2753,10 +2819,16 @@ class SerialMonitor(tk.Tk):
 
     # ---- 接收日志输出 (主线程安全) ----
     def _xlog_put(self, msg, tag=""):
-        """向接收日志框追加一行。仅主线程调用 (worker 经 self.q 投递 XMSG 事件)。"""
+        """向接收日志框追加一行。仅主线程调用 (worker 经 self.q 投递 XMSG 事件)。
+
+        行数超 XMODEM_LOG_MAX_LINES 时删头部旧行 —— Tk Text 的 insert/see 是 O(行数),
+        大固件一次升级上千行日志不裁剪会越插越卡。"""
         ts = _now_hms()
         self._xlog.configure(state=tk.NORMAL)
         self._xlog.insert(tk.END, f"[{ts}] {msg}\n", tag or ())
+        lines = int(self._xlog.index("end-1c").split(".")[0])
+        if lines > XMODEM_LOG_MAX_LINES:
+            self._xlog.delete("1.0", f"{lines - XMODEM_LOG_MAX_LINES + 1}.0")
         self._xlog.see(tk.END)
         self._xlog.configure(state=tk.DISABLED)
 
@@ -2778,12 +2850,14 @@ class SerialMonitor(tk.Tk):
         self._xmodem_last_id = 0
         self._xmodem_fw_size = 0
         self._xmodem_total_pkts = 0
+        self._xmodem_block = 0
         self._xmodem_cancel.clear()
         self._xmodem_gen += 1            # 新一代 worker; 旧 worker 退出时若发现自己过代则不投递 DONE
         my_gen = self._xmodem_gen
         self._xmodem_running = True
         self._xstop_btn.config(state=tk.NORMAL)
         self._xbar["value"] = 0
+        self._xstat_last = ""
         self._xstat_lbl.config(text="等待 ESP32 发起 OTA…  (0 包 / 0 字节)")
         self._xlog_put(f"=== 接收就绪 → {os.path.basename(self._xmodem_file)} ===", "mon")
         self._xlog_put("等待 ESP32 发 WRITE_OTA_START(0x0801)…", "mon")
@@ -2800,13 +2874,10 @@ class SerialMonitor(tk.Tk):
 
     def _on_xmodem_ui(self, item):
         msg, tag = item
-        # 约定: 以 "STAT:" 开头的是状态栏更新, 其余是日志行
+        # 约定: "STAT:" 开头的是里程碑/事件 -> 进日志框 (tag ok); 高频的实时进度
+        # 由主线程 _xmodem_tick 轮询计数器刷新, 不再经消息队列, 大固件不刷屏。
         if msg.startswith("STAT:"):
-            self._xstat_lbl.config(text=msg[5:])
-            # 同步进度条: 已收包数 / 总包数 (总包数未知时不动进度条)
-            if self._xmodem_total_pkts > 0:
-                pct = min(100, self._xmodem_pkts * 100 // self._xmodem_total_pkts)
-                self._xbar["value"] = pct
+            self._xlog_put(msg[5:], "ok")
         elif msg == "DONE:ok":
             self._xmodem_finish(True)
         elif msg == "DONE:fail":
@@ -2819,11 +2890,13 @@ class SerialMonitor(tk.Tk):
         self._xstop_btn.config(state=tk.DISABLED)
         if ok:
             self._xbar["value"] = 100
+            self._xstat_lbl.config(text=f"接收完成 {self._xmodem_pkts} 包 / {self._xmodem_bytes} 字节")
             self._xlog_put(
                 f"=== 接收完成: {self._xmodem_pkts} 包 / {self._xmodem_bytes} 字节, "
                 f"坏包 {self._xmodem_bad} → {os.path.basename(self._xmodem_file)} ===", "ok")
             self._xlog_put("用外部工具和原始下发固件对比 (certutil -hashfile <file> SHA256)", "mon")
         else:
+            self._xstat_lbl.config(text=f"接收中止 {self._xmodem_pkts} 包 / {self._xmodem_bytes} 字节")
             self._xlog_put(
                 f"=== 接收中止: 已收 {self._xmodem_pkts} 包 / {self._xmodem_bytes} 字节 ===", "err")
 
@@ -2834,18 +2907,22 @@ class SerialMonitor(tk.Tk):
         两阶段协议 (对端 iot_xmodem_ota.c + xmodem_transmitter.c):
           阶段1 AT 握手 (帧 = 41 54 00 01 | aid2 | len2 | payload | cksum1, cksum=和&0xFF):
             a) 等 ESP32 发 WRITE_OTA_START(0x0801): payload = size(4B BE)+ver_len+ver+crc32(4B BE)+md5
+               (流式透传 >1M 固件时 crc32 字段为 0 = 下载未完成尚不可知, 以 md5 校验为准)
             b) 回 WRITE_OTA_START_RSP(0x8801): payload[0]=0 (接受)
             c) 发 READ_OTA_START(0x0802): payload 空 (ESP32 不校验内容, 只看来没来)
             d) 等 READ_OTA_START_RSP(0x8802): payload[0]=1 + size + ver_len + ver + crc32 + md5
           阶段2 XMODEM-CRC (对端 xmodem_transmitter.c):
-            收方发 C 启动 → 每包 SOH|id|~id|128B|crc_hi|crc_lo (133B) → ACK/NACK → EOT 收尾。
+            收方发 C 启动 → 数据帧 SOH|id|~id|128B|crc_hi|crc_lo (133B, ≤1M 固件) 或
+            STX|id|~id|1024B|crc_hi|crc_lo (1029B, XMODEM-1K, >1M 固件) → ACK/NACK → EOT 收尾。
+            块大小由首包帧头决定, 收到首包后按实际块大小修正总包数。
 
         代际守卫: 用户快速"关闭→打开"会起第二个 worker, 旧 worker 退出时若直接投递 DONE
         会污染新 worker 的 UI 状态 (_xmodem_running/按钮)。故退出前比对 my_gen 与
         self._xmodem_gen, 仅当自己是最新一代时才投递 DONE。"""
-        SOH, EOT, ACK, NACK, CAN, C = 0x01, 0x04, 0x06, 0x15, 0x18, 0x43
-        PKT = 128
-        FRAME = 133                       # SOH+id+~id+128B data+crc_hi+crc_lo = 133
+        SOH, STX, EOT, ACK, NACK, CAN, C = 0x01, 0x02, 0x04, 0x06, 0x15, 0x18, 0x43
+        PKT = 128                          # 握手阶段先按 128B 估总包数; 首包到达后按实际块大小修正
+        # SOH+id+~id+128B data+crc_hi+crc_lo = 133; STX+id+~id+1024B data+crc_hi+crc_lo = 1029
+        FRAME_BY_HEAD = {SOH: 133, STX: 1029}
         # AT 帧的固定头 (41 54 00 01) + 校验和 = 9 字节开销
         AT_HDR = bytes([0x41, 0x54, 0x00, 0x01])
 
@@ -2876,6 +2953,8 @@ class SerialMonitor(tk.Tk):
         c_timer = time.monotonic()
         idle_deadline = time.monotonic() + 60.0   # 握手阶段总等待上限
         last_rx = time.monotonic()
+        last_preview = 0.0                  # RX 原始字节预览节流: 传输开始后 1s 最多 1 条
+        last_pct = -1                       # 进度日志节流: 百分比变化才投一条 (1% 粒度)
         eot_acked = False
         # 握手状态: 0=等 WRITE_OTA_START, 1=已回 8801 待发 0802, 2=已发 0802 等 8802, 3=握手完成
         hs = 0
@@ -2921,17 +3000,23 @@ class SerialMonitor(tk.Tk):
                     self._xmodem_ui(f"!! 串口读失败: {e}", "err")
                     break
                 if not data:
-                    if started and time.monotonic() - last_rx > 30.0:
-                        self._xmodem_ui("!! 传输中断 (30s 无数据)", "err")
+                    # 无数据容忍: 必须覆盖 ESP32 断点续传重连窗口 (60s), 详见
+                    # XMODEM_IDLE_TIMEOUT_S 注释。期间进度不动是正常的, 不要误报中断。
+                    if started and time.monotonic() - last_rx > XMODEM_IDLE_TIMEOUT_S:
+                        self._xmodem_ui(f"!! 传输中断 ({XMODEM_IDLE_TIMEOUT_S}s 无数据)", "err")
                         break
                     continue
                 last_rx = time.monotonic()
                 buf.extend(data)
                 # 原始 RX 字节流展示: 让用户能直接看到这路串口收到了什么 (排查接线/端口是否选对)。
-                # 只显示前 16 字节 hex + 总字节数, 避免大流量时刷屏; 足以判断有没有数据/是不是 AT 帧。
+                # 只显示前 16 字节 hex + 总字节数。握手阶段每条都显示 (确认数据在走);
+                # XMODEM 传输开始后降频到 1s 最多 1 条, 否则每块一条会把 UI 队列灌满。
                 preview = " ".join("%02X" % b for b in data[:16])
                 more = "…" if len(data) > 16 else ""
-                self._xmodem_ui(f"RX<{len(data)}B> {preview}{more}", "mon")
+                t_now = time.monotonic()
+                if not started or t_now - last_preview >= 1.0:
+                    last_preview = t_now
+                    self._xmodem_ui(f"RX<{len(data)}B> {preview}{more}", "mon")
 
                 # ── 阶段1: AT 握手 ──
                 if phase == "at":
@@ -2942,19 +3027,29 @@ class SerialMonitor(tk.Tk):
                             # 分片到达的帧头前缀(如先到 1 字节 41), 要么是帧间杂散。
                             # 关键: 不能逐字节丢——分片帧头(41 / 41 54 / 41 54 00)会被
                             # 当杂字节丢掉, 后续字节再也拼不回 41 54 00 01, 整帧重组
-                            # 失败, 表现为"收到数据但握手超时"。保留末尾最多 3 字节
-                            # (AT 帧头 41 54 00 01 的最长前缀)等下一轮拼回。
-                            if hs >= 2 and SOH in buf:
-                                # 已发 READ_OTA_START, 对端可能直接进 XMODEM 发 SOH
-                                k = buf.index(SOH)
-                                del buf[:k]
-                                phase = "xm"
-                                idle_deadline = time.monotonic() + 30.0
-                                c_timer = time.monotonic()
-                                self._xmodem_ui("ESP32 进入 XMODEM 发送, 启动接收", "mon")
-                                break
-                            if len(buf) > 3:
-                                del buf[:-3]   # 丢前段杂字节, 留末尾 ≤3 字节作帧头前缀
+                            # 失败, 表现为"收到数据但握手超时"。保留末尾最多 4 字节
+                            # (完整 AT 帧头 41 54 00 01)等下一轮拼回。
+                            if hs >= 2:
+                                # 已发 READ_OTA_START, 对端可能直接进 XMODEM 发数据帧;
+                                # SOH=128B 块 (≤1M 固件), STX=1024B 块 (XMODEM-1K, >1M 固件)。
+                                # 防误判: 大固件握手帧 payload 可能含 0x01/0x02 (如 16MB
+                                # size=0x01000000 首字节就是 0x01)。若该字节前面有 AT 帧头
+                                # 41 54, 说明它是 AT 帧的一部分, 不能切阶段。
+                                idx_soh = buf.find(SOH) if SOH in buf else -1
+                                idx_stx = buf.find(STX) if STX in buf else -1
+                                if idx_soh >= 0 or idx_stx >= 0:
+                                    k = (idx_soh if (idx_soh >= 0 and
+                                                     (idx_stx < 0 or idx_soh < idx_stx))
+                                         else idx_stx)
+                                    if b"\x41\x54" not in buf[:k]:
+                                        del buf[:k]
+                                        phase = "xm"
+                                        idle_deadline = time.monotonic() + 60.0
+                                        c_timer = time.monotonic()
+                                        self._xmodem_ui("ESP32 进入 XMODEM 发送, 启动接收", "mon")
+                                        break
+                            if len(buf) > 4:
+                                del buf[:-4]   # 丢前段杂字节, 留末尾 ≤4 字节作帧头前缀
                             break             # 等下一轮 read 拼回
                         if not complete:
                             break            # 帧未收全, 等下一轮
@@ -2981,7 +3076,7 @@ class SerialMonitor(tk.Tk):
                             self._xmodem_ui("收到 READ_OTA_START_RSP, 握手完成", "mon")
                             hs = 3
                             phase = "xm"
-                            idle_deadline = time.monotonic() + 30.0
+                            idle_deadline = time.monotonic() + 60.0
                             c_timer = time.monotonic()
                             self._xmodem_ui("等待 XMODEM 首包… (每 1s 发 C)", "mon")
                             break
@@ -3010,25 +3105,36 @@ class SerialMonitor(tk.Tk):
                         fout.close()
                         done(False)
                         return
-                    if head != SOH:
+                    if head not in FRAME_BY_HEAD:
                         # 帧头错位: 丢1字节重新对齐 (可能是线路噪声)
                         del buf[:1]
                         continue
-                    if len(buf) < FRAME:
-                        break               # SOH 帧未收全, 等下一轮
-                    # 已确认首字节是 SOH 且收满一帧 -> XMODEM 传输已开始。置 started 并
+                    frame_len = FRAME_BY_HEAD[head]
+                    if len(buf) < frame_len:
+                        break               # 数据帧未收全, 等下一轮
+                    # 已确认首字节是 SOH/STX 且收满一帧 -> XMODEM 传输已开始。置 started 并
                     # 刷新 idle_deadline, 否则启动节拍的 "未收到首包" 30s 超时会误杀
                     # 正在进行的传输 (分片慢/重发都会让首包校验晚于切阶段后 30s)。
                     if not started:
                         started = True
-                        idle_deadline = time.monotonic() + 30.0
-                    pkt = bytes(buf[:FRAME])
+                        idle_deadline = time.monotonic() + 60.0
+                    # 块大小由帧头定: SOH=128B / STX=1024B (XMODEM-1K, >1M 固件)。
+                    # 首包确定后修正总包数 (握手时是按 128B 估的, 进度百分比才准)。
+                    pkt_len = 128 if head == SOH else 1024
+                    if pkt_len != self._xmodem_block:
+                        self._xmodem_block = pkt_len
+                        if self._xmodem_fw_size > 0:
+                            self._xmodem_total_pkts = (self._xmodem_fw_size + pkt_len - 1) // pkt_len
+                        self._xmodem_ui(
+                            f"XMODEM-{'1K' if pkt_len == 1024 else '128'} 模式 "
+                            f"(块 {pkt_len}B, 共 {self._xmodem_total_pkts} 包)", "mon")
+                    pkt = bytes(buf[:frame_len])
                     pid = pkt[1]
                     pid_inv = pkt[2]
-                    payload = pkt[3:3 + PKT]
-                    crc_hi = pkt[3 + PKT]
-                    crc_lo = pkt[3 + PKT + 1]
-                    del buf[:FRAME]
+                    payload = pkt[3:3 + pkt_len]
+                    crc_hi = pkt[3 + pkt_len]
+                    crc_lo = pkt[3 + pkt_len + 1]
+                    del buf[:frame_len]
 
                     # 校验: id 互补 + CRC16 (多项式 0x1021, 初值 0, 高字节在前)
                     if pid_inv != (0xFF - pid) & 0xFF:
@@ -3084,12 +3190,17 @@ class SerialMonitor(tk.Tk):
                         fout.write(payload)
                         self._xmodem_bytes += len(payload)
                         self._xmodem_pkts += 1
+                        # 进度里程碑: 只投百分比变化的条目 (最多 ~101 条/次升级)。
+                        # 状态栏/进度条的实时刷新由主线程 _xmodem_tick 轮询计数器,
+                        # 不占消息队列, 大固件不会把 UI 线程拖卡。
                         tot = self._xmodem_total_pkts
                         if tot > 0:
                             pct = min(100, self._xmodem_pkts * 100 // tot)
-                            self._xmodem_ui(
-                                f"STAT:接收中 {self._xmodem_pkts}/{tot} 包 "
-                                f"({pct}%) / {self._xmodem_bytes} 字节")
+                            if pct != last_pct:
+                                last_pct = pct
+                                self._xmodem_ui(
+                                    f"STAT:接收中 {self._xmodem_pkts}/{tot} 包 "
+                                    f"({pct}%) / {self._xmodem_bytes} 字节")
                         else:
                             self._xmodem_ui(
                                 f"STAT:接收中 {self._xmodem_pkts} 包 / {self._xmodem_bytes} 字节")
