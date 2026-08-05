@@ -109,9 +109,47 @@ void drv_at_uart_set_xmodem_done_cb(at_uart_xmodem_done_cb_t cb, void *ctx);
  *         caller can still send the start-response frame, then commit. Undo a
  *         prepare you will not commit with drv_at_uart_xmodem_abort().
  *
+ * @param[in]  fireware_path   Image file (read on demand)
+ * @param[in]  fireware_size   Image size in bytes
+ * @param[in]  block_size      XMODEM_BLOCK_SIZE (128) or XMODEM_BLOCK_SIZE_1K (1024)
+ *
  * @return  ESP_OK (call commit next), ESP_ERR_INVALID_STATE, or ESP_FAIL (stays in AT mode)
  */
-esp_err_t drv_at_uart_xmodem_prepare(const char *fireware_path, size_t fireware_size);
+esp_err_t drv_at_uart_xmodem_prepare(const char *fireware_path, size_t fireware_size, size_t block_size);
+
+/**
+ * @brief  Streaming block-source callback for a prepared XMODEM transfer
+ *
+ * @note   Fills @p buffer with @p len bytes (padding a final partial block with
+ *         CTRL_Z as XMODEM requires) and returns 0; returns non-zero to abort
+ *         the transfer (source failure, e.g. a download error). May block
+ *         (bounded) waiting for data; runs on the UART1 RX task.
+ *
+ * @param[in]  offset   Byte position of the block in the image
+ * @param[out] buffer   Block buffer to fill
+ * @param[in]  len      Bytes to fill (always a whole block)
+ * @param[in]  ctx      Opaque context from prepare_stream
+ * @return 0 on success, non-zero on failure
+ */
+typedef int (*at_uart_xmodem_stream_cb_t)(uint32_t offset, uint8_t *buffer, size_t len, void *ctx);
+
+/**
+ * @brief  Prepare an XMODEM transfer sourcing blocks from a callback
+ *
+ * @note   Same prepare/commit/abort contract as drv_at_uart_xmodem_prepare(),
+ *         but no file is opened: each block is pulled through @p cb. Used for
+ *         upgrade passthrough (firmware too large for a local partition:
+ *         blocks are streamed straight from the network download).
+ *
+ * @param[in]  fireware_size   Image size in bytes
+ * @param[in]  block_size      XMODEM_BLOCK_SIZE (128) or XMODEM_BLOCK_SIZE_1K (1024)
+ * @param[in]  cb              Block source; NULL disables the streaming path
+ * @param[in]  ctx             Passed back to @p cb
+ *
+ * @return  ESP_OK (call commit next), ESP_ERR_INVALID_STATE, or ESP_FAIL (stays in AT mode)
+ */
+esp_err_t drv_at_uart_xmodem_prepare_stream(size_t fireware_size, size_t block_size,
+                                            at_uart_xmodem_stream_cb_t cb, void *ctx);
 
 /**
  * @brief  Commit a prepared XMODEM transfer and take over the UART
