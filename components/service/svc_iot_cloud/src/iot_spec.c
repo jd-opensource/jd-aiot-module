@@ -87,6 +87,7 @@ enum {
 typedef struct {
     char             *id;
     int               index;
+    int               prop_cnt;   /* capacity of infos/prop_result (guards callback writes) */
     xiot_prop_info_t *infos;
     int               result_type;
     union {
@@ -465,7 +466,6 @@ static void spec_prop_change(const uint8_t *payload, uint16_t payload_len)
 
 static void spec_event_notify(const uint8_t *payload, uint16_t payload_len)
 {
-    (void)payload_len;
     if (!iot_spec_link_ready()) {
         spec_ack(SPEC_CMD_EVENT_TRIGGER_REPORT_RSP, 1);
         return;
@@ -473,6 +473,11 @@ static void spec_event_notify(const uint8_t *payload, uint16_t payload_len)
     void *client = iot_cloud_get_client();
 
     uint16_t offset = 0;
+    if (payload_len < 9) {
+        joyinside_log_warn(TAG, "event notify: truncated header (len=%u)", (unsigned)payload_len);
+        spec_ack(SPEC_CMD_EVENT_TRIGGER_REPORT_RSP, 1);
+        return;
+    }
     uint32_t siid = READ_U32_BE(&payload[offset]);
     offset += 4;
     uint32_t eiid = READ_U32_BE(&payload[offset]);
@@ -490,6 +495,13 @@ static void spec_event_notify(const uint8_t *payload, uint16_t payload_len)
     }
 
     for (int i = 0; i < count; i++) {
+        /* Each arg needs >=5 bytes (piid + type); truncate malformed frames. */
+        if ((uint32_t)offset + 5 > payload_len) {
+            joyinside_log_warn(TAG, "event notify: truncated at arg %d (offset=%u len=%u)",
+                               i, (unsigned)offset, (unsigned)payload_len);
+            count = (uint8_t)i;
+            break;
+        }
         arg[i].info.piid = READ_U32_BE(&payload[offset]);
         offset += 4;
         uint8_t type = payload[offset++];
@@ -523,7 +535,6 @@ static void spec_event_notify(const uint8_t *payload, uint16_t payload_len)
 
 static void spec_prop_notify(const uint8_t *payload, uint16_t payload_len)
 {
-    (void)payload_len;
     if (!iot_spec_link_ready()) {
         spec_ack(SPEC_CMD_PROP_NOTIFY_REPORT_RSP, 1);
         return;
@@ -532,6 +543,11 @@ static void spec_prop_notify(const uint8_t *payload, uint16_t payload_len)
     const char *did = iot_spec_did();
 
     uint16_t offset = 0;
+    if (payload_len < 1) {
+        joyinside_log_warn(TAG, "prop notify: empty payload");
+        spec_ack(SPEC_CMD_PROP_NOTIFY_REPORT_RSP, 1);
+        return;
+    }
     uint8_t count = payload[offset++];
     if (count == 0) {
         spec_ack(SPEC_CMD_PROP_NOTIFY_REPORT_RSP, 0);
@@ -550,6 +566,13 @@ static void spec_prop_notify(const uint8_t *payload, uint16_t payload_len)
     }
 
     for (uint8_t i = 0; i < count; i++) {
+        /* Each prop needs >=9 bytes (siid + piid + type); truncate malformed frames. */
+        if ((uint32_t)offset + 9 > payload_len) {
+            joyinside_log_warn(TAG, "prop notify: truncated at prop %u (offset=%u len=%u)",
+                               (unsigned)i, (unsigned)offset, (unsigned)payload_len);
+            count = i;
+            break;
+        }
         infos[i].did = did;
         infos[i].siid = READ_U32_BE(&payload[offset]);
         offset += 4;
@@ -598,7 +621,12 @@ static void prop_read_rsp_cb(const uint8_t *payload, uint16_t payload_len, void 
         uint16_t offset = 0;
         uint8_t count = payload[offset++];
         for (uint8_t i = 0; i < count; i++) {
-            int index = p->index++;
+            int index = p->index;
+            if (index >= p->prop_cnt) {
+                joyinside_log_warn(TAG, "prop read: MCU count %u exceeds request %d, truncate",
+                                   (unsigned)count, p->prop_cnt);
+                break;
+            }
             xiot_prop_info_t *info = p->infos + index;
             xiot_prop_result_t *result = p->prop_result + index;
 
@@ -618,6 +646,7 @@ static void prop_read_rsp_cb(const uint8_t *payload, uint16_t payload_len, void 
             uint16_t used_len = 0;
             read_result_generate(code, type, &payload[offset], result, &used_len);
             offset += used_len;
+            p->index++;
         }
     } else {
         /* NULL payload = MCU timeout: reply with parsed module props and release. */
@@ -741,6 +770,7 @@ void iot_spec_prop_read(const char *id, xiot_query_read_prop_params_t *read_prop
     memset(p, 0, sizeof(spec_result_t) + prop_cnt * sizeof(xiot_prop_info_t) + prop_cnt * sizeof(xiot_prop_result_t));
     p->id = app_mem_strdup(id);
     p->index = 0;
+    p->prop_cnt = prop_cnt;
     p->infos = (xiot_prop_info_t *)((uint8_t *)p + sizeof(spec_result_t));
     p->prop_result = (xiot_prop_result_t *)((uint8_t *)p + sizeof(spec_result_t) + prop_cnt * sizeof(xiot_prop_info_t));
     p->result_type = SPEC_RESULT_PROP;
@@ -825,6 +855,17 @@ static void prop_write_rsp_cb(const uint8_t *payload, uint16_t payload_len, void
         uint8_t count = payload[offset++];
         for (uint8_t i = 0; i < count; i++) {
             int index = p->index;
+            if (index >= p->prop_cnt) {
+                joyinside_log_warn(TAG, "prop write: MCU count %u exceeds request %d, truncate",
+                                   (unsigned)count, p->prop_cnt);
+                break;
+            }
+            /* Each prop needs >=9 bytes; truncate malformed frames. */
+            if ((uint32_t)offset + 9 > payload_len) {
+                joyinside_log_warn(TAG, "prop write: truncated at prop %u (offset=%u len=%u)",
+                                   (unsigned)i, (unsigned)offset, (unsigned)payload_len);
+                break;
+            }
             xiot_prop_info_t *info = p->infos + index;
             xiot_prop_result_t *result = p->prop_result + index;
             info->did = iot_spec_did();
@@ -888,6 +929,7 @@ void iot_spec_prop_write(const char *id, xiot_query_write_prop_params_t *write_p
     memset(p, 0, sizeof(spec_result_t) + prop_cnt * sizeof(xiot_prop_info_t) + prop_cnt * sizeof(xiot_prop_result_t));
     p->id = app_mem_strdup(id);
     p->index = 0;
+    p->prop_cnt = prop_cnt;
     p->infos = (xiot_prop_info_t *)((uint8_t *)p + sizeof(spec_result_t));
     p->prop_result = (xiot_prop_result_t *)((uint8_t *)p + sizeof(spec_result_t) + prop_cnt * sizeof(xiot_prop_info_t));
     p->result_type = SPEC_RESULT_PROP;
@@ -997,6 +1039,14 @@ static void invoke_action_rsp_cb(const uint8_t *payload, uint16_t payload_len, v
     results.action.info.did = iot_spec_did();
 
     if (payload != NULL && payload_len > 0) {
+        if (payload_len < 9) {
+            joyinside_log_warn(TAG, "invoke action: truncated header (len=%u)", (unsigned)payload_len);
+            results.status = -1;
+            results.description = "TIMEOUT";
+            results.action.arg_cnt = 0;
+            results.action.args = NULL;
+            goto invoke_reply;
+        }
         uint16_t offset = 0;
         results.action.info.siid = READ_U32_BE(&payload[offset]);
         offset += 4;
@@ -1015,6 +1065,13 @@ static void invoke_action_rsp_cb(const uint8_t *payload, uint16_t payload_len, v
                 return;
             }
             for (int i = 0; i < results.action.arg_cnt; i++) {
+                /* Each arg needs >=5 bytes (piid + type); truncate malformed frames. */
+                if ((uint32_t)offset + 5 > payload_len) {
+                    joyinside_log_warn(TAG, "invoke action: truncated at arg %d (offset=%u len=%u)",
+                                       i, (unsigned)offset, (unsigned)payload_len);
+                    results.action.arg_cnt = (uint8_t)i;
+                    break;
+                }
                 results.action.args[i].info.piid = READ_U32_BE(&payload[offset]);
                 offset += 4;
                 uint8_t type = payload[offset++];
@@ -1036,6 +1093,7 @@ static void invoke_action_rsp_cb(const uint8_t *payload, uint16_t payload_len, v
         results.action.args = NULL;
     }
 
+invoke_reply:
     cJSON *reply = xiot_action_result_iq_create(p->id, &results, 1);
     if (client && reply) {
         xcp_client_send(client, reply);

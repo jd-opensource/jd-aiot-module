@@ -349,7 +349,7 @@ static void ota_thread(void *p)
         joyinside_log_err(TAG, "No next OTA partition found, aborting");
         _ota_cb(_usr_data, OTA_STATE_FAIL, OTA_STATE_RESULT_WRITE_FLASH_FAILED, _percent);
         _ota_thread = NULL;
-        vTaskDelete(NULL);
+        vTaskDeleteWithCaps(NULL);   /* caps-tagged stack (MALLOC_CAP_INTERNAL) */
         return;
     }
 
@@ -372,7 +372,7 @@ static void ota_thread(void *p)
         joyinside_log_err(TAG, "esp_ota_begin failed: %s", esp_err_to_name(err));
         _ota_cb(_usr_data, OTA_STATE_FAIL, OTA_STATE_RESULT_WRITE_FLASH_FAILED, _percent);
         _ota_thread = NULL;
-        vTaskDelete(NULL);
+        vTaskDeleteWithCaps(NULL);   /* caps-tagged stack (MALLOC_CAP_INTERNAL) */
         return;
     }
 
@@ -467,7 +467,7 @@ static void ota_thread(void *p)
     app_mem_free(_url);
     _url = NULL;
     _ota_thread = NULL;
-    vTaskDelete(NULL);
+    vTaskDeleteWithCaps(NULL);   /* caps-tagged stack (MALLOC_CAP_INTERNAL) */
 }
 
 /* True only while the ESP32 download/flash phase runs; the US673 UART push

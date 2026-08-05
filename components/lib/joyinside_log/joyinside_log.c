@@ -177,10 +177,16 @@ void joyinside_log_printf_hex(int level, const void *buf, int len)
         snprintf(outbuf + strlen(outbuf),
                  sizeof(outbuf) - strlen(outbuf),
                  "%c", '|');
-        for (j = 0; j < 16; j++) {
-            snprintf(outbuf + strlen(outbuf),
-                     sizeof(outbuf) - strlen(outbuf),
-                     "%c", isprint(b[i + j]) ? b[i + j] : '.');
+        for (j = 0; j < BYTES_PER_LINE; j++) {
+            if (i + j < len) {
+                snprintf(outbuf + strlen(outbuf),
+                         sizeof(outbuf) - strlen(outbuf),
+                         "%c", isprint(b[i + j]) ? b[i + j] : '.');
+            } else {
+                snprintf(outbuf + strlen(outbuf),
+                         sizeof(outbuf) - strlen(outbuf),
+                         " ");
+            }
         }
         snprintf(outbuf + strlen(outbuf),
                  sizeof(outbuf) - strlen(outbuf),
