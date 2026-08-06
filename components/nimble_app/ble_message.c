@@ -38,7 +38,7 @@ static struct _ble_message_global *____message_global = NULL;
 int ble_message_reset(int conn_id)
 {
     if (!____message_global) {
-        ____message_global = (struct _ble_message_global *)malloc(sizeof(struct _ble_message_global));
+        ____message_global = (struct _ble_message_global *)heap_caps_malloc(sizeof(struct _ble_message_global), MALLOC_CAP_SPIRAM);
         if (!____message_global) {
             joyinside_log_err("OOM at alloc global ble message.");
             return JOYINSIDE_ERR_NO_MEM;
@@ -131,7 +131,7 @@ static int service_data_unpack(uint8_t *data, struct service *s)
     uint8_t *ptr = data;
     s->siid = *ptr; ptr ++;
     s->piid_count = *ptr; ptr ++;
-    s->properties = (struct property *)malloc(sizeof(struct property *));
+    s->properties = (struct property *)heap_caps_malloc(sizeof(struct property *), MALLOC_CAP_SPIRAM);
     if (!s->properties) {
         joyinside_log_err("OOM at alloc service propertis");
         return 0;

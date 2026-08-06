@@ -265,7 +265,11 @@ esp_err_t timer_manager_init(void)
     g_timer_manager.initialized = true;
 
     joyinside_log_info("Timer manager initialized with utlist sorted management");
-    xTaskCreate(timer_scheduler_task, "timer_scheduler_task", 4096, NULL, 5, NULL);
+    //xTaskCreate(timer_scheduler_task, "timer_scheduler_task", 4096, NULL, 5, NULL);
+    if (xTaskCreatePinnedToCoreWithCaps(timer_scheduler_task, "timer_s", 
+            4 * 1024, NULL, 5, NULL, tskNO_AFFINITY, MALLOC_CAP_SPIRAM) != pdPASS) {
+                joyinside_log_err("Failed to create timer_scheduler task");
+    }
     return ESP_OK;
 }
 

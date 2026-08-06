@@ -47,7 +47,7 @@ joyinside_err_t joyinside_event_register(int event, joyinside_event_cb_t cb, voi
         return JOYINSIDE_ERR_INVALID_ARG;
     }
 
-    process = (joyinside_event_process_t *)malloc(sizeof(joyinside_event_process_t));
+    process = (joyinside_event_process_t *)heap_caps_malloc(sizeof(joyinside_event_process_t), MALLOC_CAP_SPIRAM);
     if (!process) {
         return ESP_ERR_NO_MEM;
     }
@@ -121,7 +121,7 @@ static void joyinside_event_process_task(void *params)
 joyinside_err_t joyinside_event_init(int new_task)
 {
     if (!g_event) {
-        g_event = malloc(sizeof(struct joyinside_event));
+        g_event = heap_caps_malloc(sizeof(struct joyinside_event), MALLOC_CAP_SPIRAM);
         if (!g_event) {
             joyinside_log_err("OOM at alloc joyinside_event");
             return JOYINSIDE_ERR_NO_MEM;

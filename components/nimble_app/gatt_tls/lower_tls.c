@@ -217,7 +217,7 @@ int lower_trans_open(int conn_id, int mtu, jd_service_send_cb_t send_cb)
         return -1;
     }
 
-    channel->rx.buf = malloc(MAX_TRANS_RX_FRAME_SIZE);
+    channel->rx.buf = heap_caps_malloc(MAX_TRANS_RX_FRAME_SIZE, MALLOC_CAP_SPIRAM);
     if (!channel->rx.buf) {
         joyinside_log_err("OOM at %s:%d", __func__, __LINE__);
         return -1;
