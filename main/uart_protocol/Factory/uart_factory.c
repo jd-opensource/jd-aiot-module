@@ -86,6 +86,7 @@ void uart_factory_initialize(uint8_t *payload, uint16_t payload_len, void *user_
         int ret = esp_wifi_start();
         
         if (ret == ESP_OK ) {
+            ret = esp_wifi_set_ps(WIFI_PS_NONE);
             uart_factory_initialize_rsp(0);
             return;
         } else {
