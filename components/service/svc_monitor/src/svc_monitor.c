@@ -13,10 +13,15 @@
 
 #include <string.h>
 #include <stdio.h>
+#include <stdlib.h>
 
 #define NCORES           configNUMBER_OF_CORES
 #define MON_INTERVAL_MS  10000   /* report cadence; also the CPU-averaging window */
+#define MON_STEADY_MS    30000    /* steady-state heartbeat: emit even if nothing changed */
+#define MON_CPU_PCT       5      /* per-core CPU% delta that warrants an immediate line */
+#define MON_MEM_PCT       5      /* heap free % delta that warrants an immediate line */
 #define STACK_WARN_FREE  512      /* report only when a task's free stack drops below this (bytes) */
+#define STACK_WARN_DEDUP_B 32     /* re-warn only if the tightest task's high-water worsens by more than this */
 #define STACK_WARN_MS    60000    /* per-report throttle: one warn line max per 60 s */
 
 static const char *TAG = "monitor";
@@ -28,6 +33,15 @@ typedef struct {
     bool         have_prev;
     TaskHandle_t task;
     int64_t      last_stack_warn_ms;   /* throttle: last stack-warn line (esp_timer ms) */
+    char         last_warn_name[configMAX_TASK_NAME_LEN]; /* last warned task */
+    unsigned     last_warn_free;       /* last warned free-bytes; re-warn only on worsening */
+    /* Steady-state report suppression: emit only on meaningful change, or a
+       MON_STEADY_MS heartbeat. First sample always emits. */
+    int64_t      last_report_ms;
+    unsigned     last_load[NCORES];
+    int          last_sram_free;
+    int          last_psram_free;
+    bool         report_inited;
 } mon_ctx_t;
 
 static mon_ctx_t s_mon;
@@ -93,13 +107,28 @@ static void mon_check_stacks(mon_ctx_t *c)
         }
     }
     app_mem_free(arr);
-    if (min_free < STACK_WARN_FREE) {
-        int64_t now = esp_timer_get_time() / 1000;
-        if (now - c->last_stack_warn_ms >= STACK_WARN_MS) {
-            c->last_stack_warn_ms = now;
-            joyinside_log_warn(TAG, "stack warn: '%s' only %u B free (high-water < %d B)",
-                     min_name, min_free, STACK_WARN_FREE);
-        }
+    if (min_free >= STACK_WARN_FREE) {
+        return;
+    }
+    /* Re-warn only when the tightest task worsens beyond the dedup band:
+       either a different task became the tightest, or the same task's
+       high-water dropped by more than STACK_WARN_DEDUP_B since last time.
+       A stuck high-water (the common steady case) stays silent. */
+    bool same_task = (c->last_warn_name[0] != '\0' &&
+                      strncmp(c->last_warn_name, min_name, sizeof(c->last_warn_name)) == 0);
+    bool worsened = (c->last_warn_free == 0) ||
+                    (min_free + STACK_WARN_DEDUP_B < c->last_warn_free);
+    if (same_task && !worsened) {
+        return;
+    }
+    int64_t now = esp_timer_get_time() / 1000;
+    if (now - c->last_stack_warn_ms >= STACK_WARN_MS) {
+        c->last_stack_warn_ms = now;
+        strncpy(c->last_warn_name, min_name, sizeof(c->last_warn_name) - 1);
+        c->last_warn_name[sizeof(c->last_warn_name) - 1] = '\0';
+        c->last_warn_free = min_free;
+        joyinside_log_warn(TAG, "stack warn: '%s' only %u B free (high-water < %d B)",
+                 min_name, min_free, STACK_WARN_FREE);
     }
 }
 
@@ -141,13 +170,36 @@ static void mon_report(mon_ctx_t *c)
     } else {
         snprintf(cpu, sizeof(cpu), "c0=-- c1=--");
     }
+    int sram_free  = (int)heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+    int psram_free = (int)heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+
+    /* Steady-state suppression: emit on meaningful CPU/memory change, or a
+       MON_STEADY_MS heartbeat. First sample always emits. */
+    int64_t now_ms = esp_timer_get_time() / 1000;
+    bool cpu_changed = !c->report_inited
+        || (have_cpu && (abs((int)load0 - (int)c->last_load[0]) >= MON_CPU_PCT
+                      || abs((int)load1 - (int)c->last_load[1]) >= MON_CPU_PCT));
+    bool mem_changed = !c->report_inited
+        || (c->last_sram_free  > 0 && abs(sram_free  - c->last_sram_free)  * 100 / c->last_sram_free  >= MON_MEM_PCT)
+        || (c->last_psram_free > 0 && abs(psram_free - c->last_psram_free) * 100 / c->last_psram_free >= MON_MEM_PCT);
+    bool heartbeat = !c->report_inited || (now_ms - c->last_report_ms >= MON_STEADY_MS);
+    if (!(cpu_changed || mem_changed || heartbeat)) {
+        return;
+    }
+    c->last_report_ms   = now_ms;
+    c->last_load[0]     = load0;
+    c->last_load[1]     = load1;
+    c->last_sram_free   = sram_free;
+    c->last_psram_free  = psram_free;
+    c->report_inited    = true;
+
     joyinside_log_info(TAG,
                        "CPU %s | SRAM free=%d min=%d lrg=%d | PSRAM free=%d min=%d lrg=%d",
                        cpu,
-                       (int)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                       sram_free,
                        (int)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
                        (int)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
-                       (int)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
+                       psram_free,
                        (int)heap_caps_get_minimum_free_size(MALLOC_CAP_SPIRAM),
                        (int)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM));
 }
