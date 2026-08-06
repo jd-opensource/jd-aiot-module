@@ -249,7 +249,7 @@ joyinside_err_t board_init()
     _g_board->input_enabled = false;
     _g_board->output_enabled = false;
     _g_board->output_volume = 90;
-    _g_board->input_gain = 34.0f;
+    _g_board->input_gain = 29.5f;
 
     joyinside_log_info("Initializing board");
     i2c_master_bus_config_t i2c_bus_cfg ={
@@ -476,6 +476,16 @@ joyinside_err_t board_init()
         ESP_LOGE("AUDIO", "Failed to set volume curve");
     }
 
+    #if 1
+    esp_codec_dev_set_out_vol(_g_board->output_dev, 0);
+    char *buf = malloc(960);
+    memset(buf, 0xff, 960);
+    //int i = 0;
+    for (i = 0; i < 50; i++) {   //20ms * 50
+        esp_codec_dev_write(_g_board->output_dev, buf, 960);
+    }
+    free(buf);
+    #endif
     joyinside_log_info("Audio codec initialized success.");
     
     return JOYINSIDE_OK;
@@ -604,6 +614,7 @@ void board_enable_output(bool enable) {
     //TODO: add the task mutex lock
     if (enable == _g_board->output_enabled) {
         //TODO: add the task mutex unlock
+        joyinside_log_debug(">>>>>Thi oputput enable is some(%s), do not change.", enable?"true":"false");
         return;
     }
     if (enable) {
