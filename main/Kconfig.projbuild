@@ -136,8 +136,9 @@ config NEAR_WAKE_ENABLE_DEFAULT
 	bool "Near-wake arbitration default state"
 	default n
 	help
-	  就近唤醒功能编译开关(唯一开关,无运行时切换入口)。
-	  默认关闭;联调/测试需要时本地临时开启,勿提交。
+	  Compile-time switch for the near-wake arbitration feature (single
+	  switch, no runtime toggle). Default off; enable locally only for
+	  joint debugging/testing, do not commit.
 
 endmenu
 
