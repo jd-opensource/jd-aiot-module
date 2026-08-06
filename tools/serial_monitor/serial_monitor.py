@@ -57,9 +57,19 @@ XMODEM_IDLE_TIMEOUT_S = 120
 # 无数据时降到 ~10Hz, 挂机省 CPU(下一批日志最多迟 ~100ms 开始刷, 基本无感)。
 REFRESH_MS = 20
 IDLE_REFRESH_MS = 100
-# 自动滚动 see(END) 限频: 插入后布局脏时 see 会强制全量折行布局(实测 ~50-80ms/次, 与行数无关),
-# 每帧都调是日志一多就卡的元凶; 限到 ~6Hz 后洪峰下平均帧成本降 ~7 倍。
-SEE_THROTTLE_S = 0.15
+# 渲染节拍: 脏帧的 idle 绘制(视口在底部时全量折行布局)实测 ~100-150ms, 与批量大小无关 ——
+# 每帧都插 = 每帧都付 = 帧率塌到 5-8fps (日志一多就卡)。故跟随模式按 [行数 | 时间] 双阈值
+# 攒批: 攒够 FLUSH_MIN_LINES 行且距上次 ≥FLUSH_MIN_S 才刷, 或距上次 ≥FLUSH_MAX_S 强制刷。
+# 低速率(≤300行/s)时 ~1.7Hz 刷新, CPU ~20%; 高速率下限频 ~6.7Hz。
+# 上滚阅读中降到 ~1Hz: 期间布局保持干净, 滚动事件只花 ~2-7ms; 否则每个滚动事件
+# 付一次全量布局 = "滑动困难"的根源。
+FLUSH_MIN_LINES = 400
+FLUSH_MIN_S = 0.15
+FLUSH_MAX_S = 0.6
+FLUSH_READ_INTERVAL_S = 1.0
+# 状态栏刷新限频: rx 计数每帧都变, 每帧 set 标签会触发整窗重绘 (~100ms/次, 见
+# _update_status 注释), 是可见窗口帧率塌陷的元凶之一; 2Hz 刷新感知无差。
+STATUS_INTERVAL_S = 0.5
 IDLE_SEC = 30.0                   # 已连接但静默超过该秒数 -> 提示"等待日志输出"
 RECONNECT_SEC = 1.0               # 断线后重连尝试间隔
 
@@ -488,7 +498,8 @@ class SerialMonitor(tk.Tk):
         self._visible = True          # 窗口是否可见 (最小化时置 False, 暂停渲染)
         self._last_resize = 0.0       # 最近一次窗口缩放/拖动时刻 (其后 200ms 内暂缓插入)
         self._at_bottom = True        # 视口是否在底部: 上滚置 False 暂停自动跟随, 免每帧强制布局
-        self._last_see_t = 0.0        # 上次 see(END) 时刻 (自动滚动限频用)
+        self._last_flush_t = 0.0      # 上次真正插入文本的时刻 (渲染节拍限频用)
+        self._last_status_t = 0.0     # 上次状态栏刷新时刻 (状态栏限频用)
         # 状态栏分段去重: 各段文本没变就不 set, 免去 20Hz 无谓重绘
         self._last_conn = None        # 上次连接态文本
         self._last_rx = None           # 上次收到行数文本
@@ -1671,6 +1682,18 @@ class SerialMonitor(tk.Tk):
             elif len(self.pending) > MAX_VIEW_LINES:
                 del self.pending[:len(self.pending) - MAX_VIEW_LINES]
             return
+        now = time.monotonic()
+        # 渲染节拍: 跟随模式按 [行数|时间] 双阈值攒批 (见 FLUSH_MIN_LINES 注释),
+        # 阅读中降到 ~1Hz。积压超上限时强制立即插入, 防极端洪峰下 pending 无限增长。
+        if self._at_bottom:
+            flush_ok = (len(self.pending) >= FLUSH_MIN_LINES
+                        and now - self._last_flush_t >= FLUSH_MIN_S) \
+                       or now - self._last_flush_t >= FLUSH_MAX_S
+        else:
+            flush_ok = now - self._last_flush_t >= FLUSH_READ_INTERVAL_S
+        if not flush_ok and len(self.pending) <= MAX_VIEW_LINES:
+            return
+        self._last_flush_t = now
         self.text.configure(state=tk.NORMAL)
         has_overlays = self._has_overlays()
         # 记录新增区块起点, 便于只对新行做高亮叠加 (增量, 不扫全屏); 无高亮时省两次 mark 操作
@@ -1693,12 +1716,12 @@ class SerialMonitor(tk.Tk):
             self._apply_overlays("ins_start", "end-1c")
             self.text.mark_unset("ins_start")
         self.text.configure(state=tk.DISABLED)
-        # 自动滚动限频: see(END) 在插入后(布局脏)会强制全量折行布局 ~50-80ms/次,
-        # 每帧都调 = 日志一多就卡的元凶。限到 ~6Hz, 且用户上滚阅读时完全跳过。
-        if (self.autoscroll_var.get() and self._at_bottom
-                and time.monotonic() - self._last_see_t >= SEE_THROTTLE_S):
-            self._last_see_t = time.monotonic()
+        # 插入后立即结算布局: 跟随模式 see(END) 滚底 (与插入同拍 ~6Hz);
+        # 阅读中/不跟随 yview_scroll(0) 原地清布局, 让用户的滚动事件落在干净布局上。
+        if self.autoscroll_var.get() and self._at_bottom:
             self.text.see(tk.END)
+        else:
+            self.text.yview_scroll(0, "units")
 
     def _rerender(self):
         self.pending.clear()
@@ -1871,6 +1894,13 @@ class SerialMonitor(tk.Tk):
             self._at_bottom = True
 
     def _update_status(self):
+        # 状态栏限频 (~2Hz): rx 计数每帧都变, 若每帧都 set 会触发整窗重绘 —— 实测含大文本
+        # 控件的整窗重绘 ~100ms/次, 帧率直接被拖到 ~8fps。限频后计数标签 2Hz 刷新,
+        # 连接态等低频信息最多延迟 0.5s 显示, 感知无差。
+        now = time.monotonic()
+        if now - self._last_status_t < STATUS_INTERVAL_S:
+            return
+        self._last_status_t = now
         # 连接态段: 颜色随状态变 (已连接=绿/等待=琥珀/未连接=灰), 文本不变也重设 fg 以反映状态切换
         if not self.active:
             conn_txt, conn_fg = "未连接", MUTED_FG
