@@ -691,6 +691,7 @@ void uart_handler(void)
     
     #endif
     StaticQueue_t *queue_buffer = (StaticQueue_t *)heap_caps_malloc(sizeof(StaticQueue_t), MALLOC_CAP_SPIRAM);
+    //StaticQueue_t *queue_buffer = (StaticQueue_t *)heap_caps_malloc(sizeof(StaticQueue_t), MALLOC_CAP_INTERNAL);
     if (!queue_buffer) {
         // 错误处理：内存分配失败
         joyinside_log_err("OOM at alloc queue buffer.");
@@ -698,6 +699,7 @@ void uart_handler(void)
     }
 
     uint8_t *queue_storage = (uint8_t *)heap_caps_malloc((UART_TX_QUEUE_SIZE*sizeof(uart_cmd_t)), MALLOC_CAP_SPIRAM);
+    //uint8_t *queue_storage = (uint8_t *)heap_caps_malloc((UART_TX_QUEUE_SIZE*sizeof(uart_cmd_t)), MALLOC_CAP_INTERNAL);
     if (!queue_storage) {
         joyinside_log_err("OOM at alloc queue storage.");
     }
