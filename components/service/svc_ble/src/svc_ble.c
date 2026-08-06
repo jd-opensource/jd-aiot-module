@@ -29,6 +29,13 @@ static const char *TAG = "svc_ble";
 
 static esp_timer_handle_t s_config_timer;   /* one-shot; module-private, created in init */
 
+static bool s_provisioning;                  /* BLE host owned by provisioning (adv active) */
+
+bool svc_ble_is_provisioning(void)
+{
+    return s_provisioning;
+}
+
 static void on_ble_config(void *usr_data, const char *server_url, const char *cert_token,
                           const char *ssid, const char *psk, const char *timestamp, void *raw_param)
 {
@@ -105,6 +112,8 @@ static void on_ble_start(const app_event_t *evt, void *ctx)
     (void)evt;
     (void)ctx;
 
+    s_provisioning = true;
+
     uint8_t mac[6] = {0};
     if (esp_read_mac(mac, ESP_MAC_WIFI_STA) != ESP_OK) {
         joyinside_log_err(TAG, "Start: read MAC failed");
@@ -156,6 +165,8 @@ static void on_ble_stop(const app_event_t *evt, void *ctx)
 {
     (void)evt;
     (void)ctx;
+
+    s_provisioning = false;
 
     joyinside_log_info(TAG, "Stop BLE provisioning");
     /* Disarm the watchdog on any teardown so a late timeout cannot fire. */
