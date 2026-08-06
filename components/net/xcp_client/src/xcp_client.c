@@ -369,7 +369,14 @@ int xcp_client_send(void *p, cJSON *data)
         if (json_data) {
             int len = strlen(json_data);
             ret = xcp_write(ctx->xcp, (uint8_t *)json_data, len, WS_CLIENT_SEND_TIMEOUT);
-            joyinside_log_debug(TAG, "(%d.%d) %s", len, ret, json_data);
+            /* Periodic ping is high-frequency and low-signal: log only length +
+               result, not the full JSON. Other messages (property notify, etc.)
+               are rare and diagnostic — keep their full payload. */
+            if (strstr(json_data, "urn:xiot:ping") != NULL) {
+                joyinside_log_debug(TAG, "ping (%d.%d)", len, ret);
+            } else {
+                joyinside_log_debug(TAG, "(%d.%d) %s", len, ret, json_data);
+            }
             if (ret != 0) {
                 ctx->socket_err = 1;
                 joyinside_log_err(TAG, "ws client send err");
