@@ -792,6 +792,13 @@ void joyinside_cloud_chat_interrupt()
     }
 }
 
+void joyinside_cloud_chat_audio_finish()
+{
+    if (joyinside_cloud_is_conneced()) {
+        audio_finish_event_send(NULL, _g_joyinside->msg);
+    }
+}
+
 void joyinside_cloud_text_input(char *text)
 {
 

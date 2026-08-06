@@ -30,6 +30,7 @@ int joyinside_cloud_connect();
 int joyinside_cloud_disconnect();
 
 void joyinside_cloud_chat_interrupt();
+void joyinside_cloud_chat_audio_finish();
 
 int joyinside_cloud_chat_update();
 
