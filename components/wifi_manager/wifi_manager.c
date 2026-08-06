@@ -15,6 +15,8 @@
 
 #include "wifi_manager.h"
 
+#include "udp_sender.h"
+
 #include "state.h"
 
 typedef enum {
@@ -139,6 +141,7 @@ joyinside_err_t wifi_manager_init(void)
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
  
     ESP_ERROR_CHECK(esp_wifi_start());
+    ESP_ERROR_CHECK(esp_wifi_set_ps(WIFI_PS_NONE));
 
     uint8_t mac[6];
     esp_err_t err = esp_wifi_get_mac(WIFI_IF_STA, mac); // 或者使用 WIFI_IF_AP 获取AP接口的MAC地址
@@ -149,6 +152,7 @@ joyinside_err_t wifi_manager_init(void)
                 mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
     }
     ntp_init();
+    udp_sender_open();
     return ESP_OK;
 }
 
@@ -158,6 +162,7 @@ void wifi_manager_stop(void)
     esp_event_handler_unregister(WIFI_EVENT, ESP_EVENT_ANY_ID, &wifi_event_handler);
     esp_event_handler_unregister(IP_EVENT, IP_EVENT_STA_GOT_IP, &wifi_event_handler);
     esp_wifi_stop();
+    udp_sender_close();
 }
 
 void wifi_manager_deinit(void)

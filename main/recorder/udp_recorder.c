@@ -300,7 +300,7 @@ void udp_recorder_init(void)
     }
     started = true;
     /* 任务栈放 PSRAM，省内部 RAM */
-    if (xTaskCreatePinnedToCoreWithCaps(manager_task, "rec_mgr", 4096, NULL, 4, NULL,
+    if (xTaskCreatePinnedToCoreWithCaps(manager_task, "rec_mgr", 8192, NULL, 4, NULL,
                                         tskNO_AFFINITY, MALLOC_CAP_SPIRAM) != pdPASS) {
         REC_LOG_E("udp_recorder: create manager task failed");
         started = false;
