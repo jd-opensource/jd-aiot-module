@@ -1,11 +1,19 @@
 #include "task_monitor.h"
 #include <stdio.h>
 #include <string.h>
+#include <errno.h>
 #include <esp_timer.h>
+#include <esp_log.h>
+
+#include <fcntl.h>
+#include <sys/socket.h>
+#include <lwip/sockets.h>
 
 #include "freertos/idf_additions.h"
 
 #include "esp_gmf_oal_sys.h"
+
+static const char *SOCK_TAG = "sock_monitor";
 
 esp_err_t get_tasks_info(task_info_t *info_array, size_t *num_tasks)
 {
@@ -129,6 +137,49 @@ void print_tasks_info(void)
     free(info);
     #else
     //printf(">>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>\n");
-    //esp_gmf_oal_sys_get_real_time_stats(30000, false);
+    esp_gmf_oal_sys_get_real_time_stats(3000, false);
     #endif
+}
+
+void print_socket_info(void)
+{
+    /* LWIP 的 socket fd 从 LWIP_SOCKET_OFFSET 开始，共 CONFIG_LWIP_MAX_SOCKETS 个。
+     * 遍历这段区间，用 getsockopt(SO_TYPE) 判断该 fd 是否为一个有效 socket。 */
+    const int start_fd = LWIP_SOCKET_OFFSET;
+    const int max_num  = CONFIG_LWIP_MAX_SOCKETS;
+
+    int used = 0;
+    int tcp_cnt = 0;
+    int udp_cnt = 0;
+    int other_cnt = 0;
+    char used_list[max_num * 4 + 1];   /* 记录已用 socket 的相对索引，便于观察泄漏 */
+    int list_len = 0;
+    used_list[0] = '\0';
+
+    for (int i = 0; i < max_num; i++) {
+        int fd = start_fd + i;
+        int type = 0;
+        socklen_t optlen = sizeof(type);
+        /* 有效 socket 才能成功获取 SO_TYPE，否则返回 -1(errno=EBADF/ENOTSOCK) */
+        if (lwip_getsockopt(fd, SOL_SOCKET, SO_TYPE, &type, &optlen) == 0) {
+            used++;
+            if (type == SOCK_STREAM) {
+                tcp_cnt++;
+            } else if (type == SOCK_DGRAM) {
+                udp_cnt++;
+            } else {
+                other_cnt++;
+            }
+            list_len += snprintf(used_list + list_len,
+                                 sizeof(used_list) - list_len,
+                                 "%d ", fd);
+            if (list_len >= (int)sizeof(used_list) - 1) {
+                break;
+            }
+        }
+    }
+
+    ESP_LOGI(SOCK_TAG,
+             "lwip sockets: used=%d/%d (tcp=%d udp=%d other=%d), used_fds=[%s]",
+             used, max_num, tcp_cnt, udp_cnt, other_cnt, used_list);
 }

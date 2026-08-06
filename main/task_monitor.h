@@ -30,4 +30,10 @@ esp_err_t get_tasks_info(task_info_t *info_array, size_t *num_tasks);
  */
 void print_tasks_info(void);
 
+/**
+ * @brief 打印当前 LWIP 已占用的 socket 数量及 fd 列表
+ *        用于排查 socket/fd 泄漏（观察 used 是否随时间单调增长）
+ */
+void print_socket_info(void);
+
 #endif // TASK_MONITOR_H
