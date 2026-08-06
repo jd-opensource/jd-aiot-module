@@ -82,8 +82,7 @@ char* ws_generate_auth_params(const char *accessKeyID,      // 应用标识
                        strlen("&accessTimestamp=") + strlen(timestamp_str) +
                        strlen("&accessNonce=") + strlen(nonce) +
                        strlen("&accessVersion=") + strlen(version) +
-                       strlen("&accessSign=") + strlen((char *)signature) + 1 + 
-                       strlen("&interruptCleanAsrBuf=true") + 1;
+                       strlen("&accessSign=") + strlen((char *)signature) + 1;
 
     params = (char*)malloc(params_len);
     if (!params) {
@@ -95,7 +94,7 @@ char* ws_generate_auth_params(const char *accessKeyID,      // 应用标识
     // 构造URL参数字符串
     snprintf(params, params_len,
              "?interruptCleanAsrBuf=true&feature=AUDIO_BOOK_V2&botId=%s&sessionId=%s&requestId=%s&accessKeyId=%s"
-             "&accessTimestamp=%s&accessNonce=%s&accessVersion=%s&accessSign=%s&interruptCleanAsrBuf=true",
+             "&accessTimestamp=%s&accessNonce=%s&accessVersion=%s&accessSign=%s",
              botid, session_id, request_id, accessKeyID,
              timestamp_str, nonce, version, signature);
 

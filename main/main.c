@@ -36,8 +36,6 @@
 
 #include "state.h"
 
-#include "afe.h"
-
 #include "wifi_manager.h"
 
 //#include "esp_board_init.h"
@@ -62,8 +60,7 @@
 
 #include "version.h"
 
-#include "udp_recorder.h"
-
+#include "joyinside_book.h"
 
 #define AIOT_PID 14776067
 
@@ -108,7 +105,7 @@ typedef struct {
 //static void *g_cloud = NULL;
 joyinside_global_t *_global = NULL;
 
-extern void set_capture_status(uint16_t capture);
+extern void set_capture_status(bool);
 
 bool multi_dialogue_enable(bool enable)
 {
@@ -133,13 +130,19 @@ bool get_chat_status() {
 }
 
 #define CHAT_TIMEOUT (15*1000)          //15s
-#define CHAT_WSS_TIMEOUT (30*(60*1000)) //30m
 
 void reset_chat_timer()
 {
+    //joyinside_log_warn(">>>>>>>>>>>>>>>>>>>>>>>>>>>>>>> reset_chat_timer");
+    if(_global->chat_timer && get_chat_status()) {
+        joyinside_timer_reset(_global->chat_timer, CHAT_TIMEOUT); 
+    }
+}
+
+void stop_chat_timer()
+{
     if(_global->chat_timer) {
-        //joyinside_timer_stop(_global->chat_timer);
-        joyinside_timer_reset(_global->chat_timer, CHAT_WSS_TIMEOUT); 
+        joyinside_timer_stop(_global->chat_timer); 
     }
 }
 
@@ -150,61 +153,19 @@ void set_chat_exit_voice_num(int num)
     }
 }
 
-void set_chat_timer(bool value)
-{
-    if (!get_chat_status()) {
-        return;
-    }
-    if( !_global->chat_timer ) {
-        return;
-    }
-    if (value) {
-        joyinside_timer_reset(_global->chat_timer, CHAT_TIMEOUT);
-    } else {
-        joyinside_timer_reset(_global->chat_timer, 1);
-    }
-}
-
 void set_chat_status(bool chat) 
 {
     if (!_global) {
         return;
     }
     _global->chat = chat;
-    protocol_write_talk_status(chat);
-
-    if (chat) {
-        set_capture_status(1);
-    } else {
-        set_capture_status(0);
-        //Clear the input data
-        app_audio_record_reset();
-        //Clear the output data
-        app_audio_play_reset();
-    }
-    
+    protocol_write_talk_status(chat);    
 }
 
 static void chat_timeout(joyinside_timer_t *timer, void *param)
 {
     if (get_chat_status()) {
-        joyinside_cloud_chat_interrupt();
-        set_chat_status(false);
-        joyinside_timer_reset(_global->chat_timer, CHAT_WSS_TIMEOUT);
-
-        if (_global && _global->notify_voice_num > 0) {
-            char __file[64] = {0x00};
-            snprintf(__file, sizeof(__file), "file://v/d/voice_exit_%d.wav",
-                    _global->notify_voice_num-1);
-            joyinside_log_debug("output file: %s", __file);
-            app_audio_play_prompt_wav(__file);
-            _global->notify_voice_num = 0;
-        } else {
-            app_audio_play_prompt_wav("file://v/d/voice_exit.wav");
-        }
-    } else {
-        joyinside_cloud_disconnect();
-        joyinside_timer_stop(_global->chat_timer);
+        joyinside_set_event(JOYINSIDE_EVENT_CHAT_EXIT);
     }
 }
 
@@ -299,44 +260,37 @@ static void flash_mount_init()
     return;
 }
 
-void afe_status_process(int status, void *user_ptr)
-{
-    switch (status) {
-        case AFE_STATUS_VAD_WAKEUPE:
-            joyinside_set_event(JOYINSIDE_WAKEUP_EVENT);
-            break;
-        case AFE_STATUS_VAD_SILENCE:
-            break;
-        default:
-            break;
-    }
-}
-
 extern void joyinside_cloud_audio_send_start();
 static void wake_up_process(int state, void *arg)
 {
     //Clear the input data
-    app_audio_record_reset();
+    //app_audio_record_reset();
     //Clear the output data
-    app_audio_play_reset();
-
     if (wifi_manager_is_connected()) {
-        if (joyinside_cloud_is_conneced()) {
+        if (joyinside_cloud_is_connected()) {
             goto wifi_and_joyinside_cloud_ready;
         } else {
             int ret = joyinside_cloud_connect();
             if (ret == JOYINSIDE_OK || ret == JOYINSIDE_ERR_BUSY) {
                  goto wifi_and_joyinside_cloud_ready;
             } else {
+                joyinside_log_debug(">>>>joyinside cloud connect failed.");
                 goto wifi_or_cloud_failed;
             }
         }
     } else {
+        joyinside_log_debug(">>>>Wifi not connect.");
         goto wifi_or_cloud_failed;
     }
 
 wifi_and_joyinside_cloud_ready:
+    if (joyinside_book_is_download() || joyinside_book_is_playing()) {
+        audio_book_stop();
+    }
+    app_audio_play_reset();
+    //joyinside_cloud_tts_rb_reset();
     if (get_chat_status()) {
+        joyinside_cloud_chat_audio_finish();
         joyinside_cloud_chat_interrupt();
         if (file_exists("/v/d/I_here2.wav")) {
             app_audio_play_prompt_wav("file://v/d/I_here2.wav");
@@ -345,11 +299,11 @@ wifi_and_joyinside_cloud_ready:
         } else {
             joyinside_log_err("Not the I_here and I_here2 wav files");
         }
-        set_chat_timer(true); 
+        reset_chat_timer(); 
     } else {
         joyinside_cloud_chat_update();
         set_chat_status(true);
-        set_chat_timer(true);        
+        reset_chat_timer();        
         app_audio_play_prompt_wav("file://v/d/I_comeon.wav");
     }  
     return;
@@ -372,6 +326,7 @@ void print_mem(char *msg)
 }
 
 extern void print_tasks_info(void);
+extern void print_socket_info(void);
 void print_task(char *msg)
 {
     print_tasks_info();
@@ -401,12 +356,27 @@ void print_task(char *msg)
 
 static void global_timer(joyinside_timer_t *timer, void *param)
 {
-    print_mem("timer");
-    print_task("timer");
-
     req_notify_all(GLOBAL_TIMER_RESET_SEC);
     joyinside_timer_reset(timer, 10*1000);
+}
 
+/* 系统监控任务:独立低优先级任务周期打印内存统计。
+ * 重要:严禁在此调用 print_task(esp_gmf_oal_sys_get_real_time_stats)。
+ * 该统计函数内部有大量超宽 UTF-8 表格 ESP_LOGI,格式化栈消耗极大,
+ * 即便 24K 栈也会被撑爆(CANARY 报 sys_mon 栈溢出);且栈溢出会踩坏
+ * 相邻 PSRAM 堆元数据,表现为 print_mem 遍历堆时 LoadProhibited(曾被
+ * 误判为 heap corruption)。CPU 统计属纯调试功能,非生产必需,故移除。
+ * 仅保留轻量安全的 print_mem。 */
+static void sys_monitor_task(void *param)
+{
+    while (1) {
+        vTaskDelay(pdMS_TO_TICKS(10 * 1000));
+        print_mem("monitor");
+        print_task("monitor");
+        print_socket_info();
+    }
+    vTaskDelete(NULL);
+    return;
 }
 
 static void joyinside_info_check(int event, void *params)
@@ -457,7 +427,7 @@ extern void joyinside_cloud_event(int event, void *usr_ptr);
 
 static void wifi_connect_start(int event, void *params)
 {
-    afe_init(afe_status_process, NULL);
+    //afe_init(afe_status_process, NULL);
     wifi_manager_init();  
     joyinside_cloud_init(joyinside_cloud_event, NULL);
     joyinside_iot_cloud_init();    
@@ -777,6 +747,12 @@ static void system_reset(int event, void *params)
     joyinside_kv_del(JOYINSIDE_KV_JOYINSIDE_BOTID);
     joyinside_kv_del(JOYINSIDE_KV_DEV_VOL);
 
+    joyinside_kv_del(JOYINSIDE_KV_TIMER_CONFIG);
+    joyinside_kv_del(JOYINSIDE_KV_JOYINSIDE_MUTLI_DIALOG);
+    joyinside_kv_del(JOYINSIDE_KV_JOYINSIDE_TALK_TIMEOUT);
+    joyinside_kv_del(JOYINSIDE_KV_JOYINSIDE_AUDIO_TTS_ENABLE);
+    joyinside_kv_del(JOYINSDIE_KV_USER_ID);
+
     app_audio_play_prompt_wav("file://v/d/reset.wav");
     vTaskDelay(1500/portTICK_PERIOD_MS);
     board_enable(false);
@@ -788,12 +764,51 @@ extern int audio_book_stop();
 
 static void joyinside_cloud_book_play(int event, void *params)
 {
-    audio_book_play();
+    //audio_book_play();
+    //set_chat_timer(0);
+    //reset_chat_timer
+    joyinside_log_info("Start to play the book audio, stop the chat.");
+    set_chat_status(false);
+    stop_chat_timer();
 }
 
 static void joyinside_cloud_book_stop(int event, void *params)
 {
     audio_book_stop();
+}
+
+static void joyinside_chat_asr(int event, void *params)
+{
+    app_audio_asr_prompt();
+}
+
+extern bool app_audio_exit_prompt(int num);
+static void joyinside_chat_exit(int event, void *params)
+{
+    //set_chat_exit_voice_num(0);
+    set_chat_status(false);
+    if (joyinside_book_is_playing() || joyinside_book_is_playing()) {
+        //joyinside_cloud_timer_reset(1);
+        return;
+    } else {
+        joyinside_cloud_timer_reset(0);
+    }
+
+    app_audio_exit_prompt(_global->notify_voice_num);
+    _global->notify_voice_num = 0;
+
+    #if 0
+    if (_global && _global->notify_voice_num > 0) {
+        char __file[64] = {0x00};
+        snprintf(__file, sizeof(__file), "file://v/d/voice_exit_%d.wav",
+                _global->notify_voice_num-1);
+        joyinside_log_debug("output file: %s", __file);
+        app_audio_play_prompt_wav(__file);
+        _global->notify_voice_num = 0;
+    } else {
+        app_audio_play_prompt_wav("file://v/d/voice_exit.wav");
+    } 
+    #endif
 }
 
 #if 0
@@ -998,6 +1013,8 @@ struct event_hander events[] = {
     {JOYINSIDE_EVENT_AI_CLOUD_CONNECT_ERR, joyinside_cloud_connect_err},
     {JOYINSIDE_EVENT_AI_CLOUD_BOOK_PLAY, joyinside_cloud_book_play},
     {JOYINSIDE_EVENT_AI_CLOUD_BOOK_STOP, joyinside_cloud_book_stop},
+    {JOYINSIDE_EVENT_CHAT_EXIT, joyinside_chat_exit},
+    {JOYINSIDE_EVENT_AI_CLOUD_CHAT_ASR, joyinside_chat_asr},
     //{JOYINSIDE_EVENT_WIFI_CONNECT_FAILED, NULL},              //WIFI连接失败，不处理，由WIFI模块继续重连
     {JOYINSIDE_EVENT_STOP_WIFI, wifi_connect_stop},             //停止和断开WIFI连接       
     {JOYINSIDE_EVENT_START_BLE, ble_config_start},              //开始启动ble server
@@ -1163,18 +1180,19 @@ void joyinside_cloud_event(int state, void *usr_ptr)
 
         //set_capture_status(0);
         
-        joyinside_cloud_audio_send_stop();
+        //joyinside_cloud_audio_send_stop();
 
         app_audio_record_reset();
         app_audio_play_reset();
-        
+        //joyinside_cloud_tts_rb_reset();
+
         set_chat_exit_voice_num(0);
-        set_chat_timer(false);
+        //set_chat_timer(false);
         
     break;
     case JOYINSIDE_CLOUD_TTS_COMPLETE:
         if (!multi_dialogue_is_enable() && get_chat_status()) {
-            set_capture_status(1);
+            //set_capture_status(true);
         }
     break;
     case JOYINSIDE_CLOUD_CHAT_ASR:
@@ -1183,7 +1201,7 @@ void joyinside_cloud_event(int state, void *usr_ptr)
         if (get_chat_status()) {
             app_audio_asr_prompt();
             if (!multi_dialogue_is_enable()) {
-                set_capture_status(0);
+                set_capture_status(false);
             }
         }
         break;
@@ -1268,6 +1286,8 @@ extern void set_default_product_info();
 extern void botton_init();
 #endif
 
+extern int joyinside_book_init();
+
 void app_main(void)
 {   
     joyinside_log_info("Joyinside S3 model version: %s", FIRM_VERSION);
@@ -1315,6 +1335,8 @@ void app_main(void)
     _global->multi_dialogue = true;
     #endif
 
+    _global->multi_dialogue = false;
+
     #if 0
     get_info_by_key(JOYINSIDE_KV_JOYINSIDE_MUTLI_DIALOG, 
         (char *)&_global->multi_dialogue, sizeof(_global->multi_dialogue));
@@ -1338,8 +1360,7 @@ void app_main(void)
     joyinside_timer_init();    
     joyinside_event_init(0);
     //joyinside_player_init();
-    audio_init();
-    
+
     #if 0
     int t_vol = 100;
     while(1) {
@@ -1352,14 +1373,17 @@ void app_main(void)
     }
     #endif
 
-    afe_init(afe_status_process, NULL);
+    //afe_init(afe_status_process, NULL);
+
+    audio_init();
     //wifi_manager_init();
+    joyinside_book_init();
     joyinside_event_register(JOYINSIDE_WAKEUP_EVENT, wake_up_process, NULL);
-    opus_init();
+    //opus_init();
     uart_init();
     uart_handler();
 
-    udp_recorder_init();
+    //udp_recorder_init();
 
 #if 0
     while(1) {
@@ -1370,8 +1394,15 @@ void app_main(void)
 #endif
 
     set_default_vol();
-
+    
     joyinside_timer_create("global_timer", 3000, global_timer, NULL);
+
+    /* 系统监控:独立任务承载重度统计,不再挂在 esp_timer 回调上,
+     * 避免撑爆 timer_s 8K 栈并阻塞所有定时器。栈放 PSRAM 不占内部 RAM。 */
+    #if 1
+    xTaskCreatePinnedToCoreWithCaps(sys_monitor_task, "sys_mon",
+            32 * 1024, NULL, 1, NULL, tskNO_AFFINITY, MALLOC_CAP_SPIRAM);
+    #endif
 
     _global->chat_timer = joyinside_timer_create("chat_timer", 0, chat_timeout, NULL);
     if (!_global->chat_timer) {
@@ -1409,7 +1440,7 @@ void app_main(void)
         joyinside_event_run();
     }
     joyinside_event_finish();
-
+    
     return;
 }
 
@@ -1425,7 +1456,6 @@ void audio_enable(bool enable)
     if (_global) {
         _global->audio_enable = enable;
     }
-    afe_enable(enable);
     board_enable(enable);
     
     #if 0
@@ -1457,6 +1487,7 @@ int get_audio_tts_enable()
 
 void set_default_product_info()
 {
+    return;
     int pid = 0;
     //if (get_info_by_key(JOYINSIDE_KV_DEV_PID, (char *)&pid, sizeof(pid)) != JOYINSIDE_ERR_OK) {
         pid = DEV_PID;

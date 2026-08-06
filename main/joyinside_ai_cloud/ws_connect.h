@@ -25,21 +25,20 @@ char *get_botid();
 char *get_dev_token();
 char *get_uid();
 
+int joyinside_cloud_timer_reset(int);
+
 int joyinside_cloud_init(joyinside_cloud_event_cb event_cb, void *user_ptr);
 void joyinside_cloud_deinit();
-int joyinside_cloud_is_conneced();
+int joyinside_cloud_is_connected();
 int joyinside_cloud_connect();
 int joyinside_cloud_disconnect();
 
 void joyinside_cloud_chat_interrupt();
-
+void joyinside_cloud_chat_audio_finish();
 int joyinside_cloud_chat_update();
-
 int joyinside_cloud_chat_reset();
 
 int joyinside_cloud_text_to_speech(char *text);
 
-void joyinside_cloud_audio_send_stop();
-void joyinside_cloud_audio_send_start();
 
 #endif

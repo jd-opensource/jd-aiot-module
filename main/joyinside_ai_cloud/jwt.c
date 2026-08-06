@@ -124,7 +124,7 @@ int xiot_jwt_calculation(const char *did, const char *device_token, char *jwt_da
     }
 
     char buff[BOTID_REGISTER_BUFFER_SIZE] = {0x00};
-    ret = snprintf(buff, BOTID_REGISTER_BUFFER_SIZE, "%s.%s", header_base64, payload_base64);
+    snprintf(buff, BOTID_REGISTER_BUFFER_SIZE, "%s.%s", header_base64, payload_base64);
 
     uint8_t output[SIGNATURE_MAX_SIZE];
     joyinside_err_t err = hmac_sha256_sign((const unsigned char *)device_token, strlen(device_token), (uint8_t *)buff, strlen(buff), output);
@@ -141,7 +141,7 @@ int xiot_jwt_calculation(const char *did, const char *device_token, char *jwt_da
 
 
     int len = strlen(buff);
-    ret = snprintf(buff + len, BOTID_REGISTER_BUFFER_SIZE - len, ".%s", signature_base64);
+    snprintf(buff + len, BOTID_REGISTER_BUFFER_SIZE - len, ".%s", signature_base64);
     joyinside_log_debug("botid_register jwt: %s", buff);
     strcpy(jwt_data, buff);
 
