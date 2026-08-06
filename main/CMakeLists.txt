@@ -48,7 +48,7 @@ idf_component_register(
         "audio/audio.c"
         "audio/udp_sender.c"
         "recorder/udp_recorder.c"
-        "ws_stack_ext.c"
+        #"ws_stack_ext.c"
         ${_SRCS}
     INCLUDE_DIRS
         "./"
