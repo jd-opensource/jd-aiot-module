@@ -371,7 +371,6 @@ void protocol_write_local_volume(uint8_t *data, uint16_t len, void *user_data)
         int o_vol = 0;
         board_get_output_volume(&o_vol);
         int n_vol = (int)data[0];
-        //esp_audio_set_play_vol(vol);
         if (o_vol != n_vol) {
             joyinside_set_vol(n_vol);
             protocol_prop_change_speaker_vol(n_vol);
@@ -459,8 +458,12 @@ void protocol_audio_stop(uint8_t *data, uint16_t len, void *user_data)
     if (get_chat_status()) {
 #ifndef CONFIG_VENDOR_MEILING
         set_chat_exit_voice_num(notify_num);
+<<<<<<< HEAD
         set_chat_status(false);
         stop_chat_timer();
+=======
+        set_chat_timer(false);
+>>>>>>> origin/v1.5.0
 #endif
     }
     uart_protocol_raw_send(PROTOCOL_CMD_AUDIO_STOP_RSP, NULL, 0);
@@ -555,11 +558,11 @@ void protocol_write_tts_sentence(uint8_t *data, uint16_t len, void *user_data)
         return;
     }
     int i = 0, slen = 0;
-    for (i = 0; i <= (len/PROTOCOL_PAYLOAD_MAX_SZIE); i++) {
-        slen = len-(i*PROTOCOL_PAYLOAD_MAX_SZIE);
-        slen = (slen > PROTOCOL_PAYLOAD_MAX_SZIE)?PROTOCOL_PAYLOAD_MAX_SZIE:slen;
+    for (i = 0; i <= (len/PROTOCOL_PAYLOAD_MAX_SIZE); i++) {
+        slen = len-(i*PROTOCOL_PAYLOAD_MAX_SIZE);
+        slen = (slen > PROTOCOL_PAYLOAD_MAX_SIZE)?PROTOCOL_PAYLOAD_MAX_SIZE:slen;
         uart_protocol_send(PROTOCOL_CMD_TTS_SENTENCE, PROTOCOL_CMD_TTS_SENTENCE_RSP, 
-                data+(i*PROTOCOL_PAYLOAD_MAX_SZIE), slen, 1000, NULL, NULL);
+                data+(i*PROTOCOL_PAYLOAD_MAX_SIZE), slen, 1000, NULL, NULL);
     }
 }
 
@@ -569,11 +572,11 @@ void protocol_write_asr_text(uint8_t *data, uint16_t len, void *user_data)
         return;
     }
     int i = 0, slen = 0;
-    for (i = 0; i <= (len/PROTOCOL_PAYLOAD_MAX_SZIE); i++) {
-        slen = len-(i*PROTOCOL_PAYLOAD_MAX_SZIE);
-        slen = (slen > PROTOCOL_PAYLOAD_MAX_SZIE)?PROTOCOL_PAYLOAD_MAX_SZIE:slen;
+    for (i = 0; i <= (len/PROTOCOL_PAYLOAD_MAX_SIZE); i++) {
+        slen = len-(i*PROTOCOL_PAYLOAD_MAX_SIZE);
+        slen = (slen > PROTOCOL_PAYLOAD_MAX_SIZE)?PROTOCOL_PAYLOAD_MAX_SIZE:slen;
         uart_protocol_send(PROTOCOL_CMD_ASR_TEXT_REQ, PROTOCOL_CMD_ASR_TEXT_RSP, 
-                data+(i*PROTOCOL_PAYLOAD_MAX_SZIE), slen, 1000, NULL, NULL);
+                data+(i*PROTOCOL_PAYLOAD_MAX_SIZE), slen, 1000, NULL, NULL);
     }
 }
 
@@ -611,7 +614,7 @@ void protocol_text_to_speech(uint8_t *data, uint16_t len, void *user_data)
 void protocol_read_ota_start(uint8_t *data, uint16_t len, void *user_data)
 {
     int ret = -1;
-    uint8_t payload[PROTOCOL_PAYLOAD_MAX_SZIE] = {0};
+    uint8_t payload[PROTOCOL_PAYLOAD_MAX_SIZE] = {0};
     uint16_t send_offset = 0;
 
     uint8_t version_len = 0;

@@ -607,7 +607,11 @@ CONFIG_DIALOGUE_MULITI=y
 CONFIG_USE_VOLUME_DEFALUT_MAP=y
 # CONFIG_USE_LOGARITHMIC_FUCTION_MODEL is not set
 # CONFIG_USE_CUSTOM_VOLUME_MAP is not set
+<<<<<<< HEAD
 CONFIG_VOICE_PATH="voice/default"
+=======
+CONFIG_VOICE_PATH="voice/haotaitai"
+>>>>>>> origin/v1.5.0
 # end of Jingdong IoT configure
 
 #

@@ -29,16 +29,18 @@
 #define UART_BAUD_RATE                  115200
 #define UART_RX_BUF_SIZE                (1024)
 #define UART_TX_BUF_SIZE                (1024)
-#define PROTOCOL_PAYLOAD_LEN_MAX        (500)
 
 // 数据包缓冲区管理
-#define PACKET_BUFFER_SIZE              (1024)
+#define PACKET_BUFFER_SIZE              (2 * PROTOCOL_MAX_SIZE)
 #define MIN_PACKET_SIZE                 (9)
 #define PROTOCOL_HEADER_0               0x41  // 'A'
 #define PROTOCOL_HEADER_1               0x54  // 'T'
 
 #define UART_TX_PIN                     GPIO_NUM_11
 #define UART_RX_PIN                     GPIO_NUM_12
+
+#define UART_STANDBY_BAUD_ENABLE_IO     GPIO_NUM_1
+#define UART_STANDBY_BAUD_RATE          (9600)
 
 #define FRAME_HEADER_LEN                (2)
 #define UART_PROTOCOL_HEADER            0x4154
@@ -175,10 +177,18 @@ static uint8_t calculate_checksum(const uint8_t *data, uint16_t length)
 bool uart_protocol_send(uint16_t action_id, uint16_t rsp_action_id, uint8_t *payload, uint16_t payload_len, uint32_t timeout_ms, uart_rsp_cb_t rsp_cb, void *user_data)
 {
     uart_cmd_t cmd = {0};
-    
+
+    if (payload_len > PROTOCOL_PAYLOAD_MAX_SIZE) {
+        joyinside_log_err("uart_protocol_send: payload_len %u exceeds max %d",
+                          payload_len, PROTOCOL_PAYLOAD_MAX_SIZE);
+        return false;
+    }
+
     cmd.action_id = action_id;
     cmd.rsp_action_id = rsp_action_id;
-    memcpy(cmd.payload, payload, payload_len);
+    if (payload_len && payload) {
+        memcpy(cmd.payload, payload, payload_len);
+    }
     cmd.payload_len = payload_len;
     cmd.timeout_ms = timeout_ms;
     cmd.rsp_cb = rsp_cb;
@@ -201,8 +211,14 @@ bool uart_protocol_send(uint16_t action_id, uint16_t rsp_action_id, uint8_t *pay
 
 static bool uart_send_frame(uart_cmd_t *cmd)
 {
-    uint8_t frame[512] = {0};
+    uint8_t frame[PROTOCOL_MAX_SIZE] = {0};   /* 8字节头 + 最大payload + 1字节校验 */
     int idx = 0;
+
+    if (cmd->payload_len > (PROTOCOL_PAYLOAD_MAX_SIZE)) {
+        joyinside_log_err("uart_send_frame: payload_len %u exceeds max %d, drop",
+                          cmd->payload_len, PROTOCOL_PAYLOAD_MAX_SIZE);
+        return false;
+    }
 
     frame[idx++] = PROTOCOL_HEADER_0;
     frame[idx++] = PROTOCOL_HEADER_1;
@@ -229,7 +245,7 @@ static bool uart_send_frame(uart_cmd_t *cmd)
 
 bool uart_protocol_xmodem_send(uint16_t action_id, uint8_t *payload, uint16_t payload_len)
 {
-    if (payload_len > PROTOCOL_PAYLOAD_LEN_MAX) {
+    if (payload_len > PROTOCOL_PAYLOAD_MAX_SIZE) {
         return false;
     }
 
@@ -244,7 +260,7 @@ bool uart_protocol_xmodem_send(uint16_t action_id, uint8_t *payload, uint16_t pa
 
 bool uart_protocol_raw_send(uint16_t action_id, uint8_t *payload, uint16_t payload_len)
 {
-    if (payload_len > PROTOCOL_PAYLOAD_LEN_MAX) {
+    if (payload_len > PROTOCOL_PAYLOAD_MAX_SIZE) {
         return false;
     }
     if (_g_uart->mode == UART_PROTOCOL_MODE_XMODEM) {
@@ -262,7 +278,7 @@ bool uart_protocol_raw_send(uint16_t action_id, uint8_t *payload, uint16_t paylo
 
 bool uart_protocol_raw_limit_send(uint16_t action_id, uint8_t *payload, uint16_t payload_len, int wait_limit)
 {
-    if (payload_len > PROTOCOL_PAYLOAD_LEN_MAX) {
+    if (payload_len > PROTOCOL_PAYLOAD_MAX_SIZE) {
         return false;
     }
     if (_g_uart->mode == UART_PROTOCOL_MODE_XMODEM) {
@@ -315,12 +331,12 @@ static error_code_t on_frame_received(uint8_t *data, uint16_t length)
         return ERROR_INVALID_FRAME;
     }
 
-    uint8_t payload[PROTOCOL_PAYLOAD_LEN_MAX] = {0x00};
-    if (payload_len > PROTOCOL_PAYLOAD_LEN_MAX) {
+    uint8_t payload[PROTOCOL_PAYLOAD_MAX_SIZE] = {0x00};
+    if (payload_len > PROTOCOL_PAYLOAD_MAX_SIZE) {
         joyinside_log_err("Payload length too long: %d bytes", payload_len);
         return ERROR_INVALID_FRAME;
     }
-    if ((payload_len > 0) && (payload_len <= PROTOCOL_PAYLOAD_LEN_MAX)) {
+    if ((payload_len > 0) && (payload_len <= PROTOCOL_PAYLOAD_MAX_SIZE)) {
         memcpy(payload, &data[8], payload_len);
     }
     uint8_t protocol_checksum = data[8 + payload_len];
@@ -557,6 +573,21 @@ static int find_complete_packet(packet_buffer_t *buf, uint16_t *packet_len)
 
 #include "joyinside_common.h"
 
+int gpio_init_and_read(gpio_num_t gpio, bool pullup)
+{
+    gpio_config_t cfg = {
+        .pin_bit_mask = 1ULL << gpio,
+        .mode = GPIO_MODE_INPUT,
+        .pull_up_en = pullup ? GPIO_PULLUP_ENABLE : GPIO_PULLUP_DISABLE,
+        .pull_down_en = pullup ? GPIO_PULLDOWN_DISABLE : GPIO_PULLDOWN_ENABLE,
+    };
+
+    gpio_config(&cfg);
+
+    vTaskDelay(pdMS_TO_TICKS(10));
+    return gpio_get_level(gpio);
+}
+
 void uart_init(void)
 {
     _g_uart = (uart_t *)heap_caps_malloc(sizeof(uart_t), MALLOC_CAP_SPIRAM);
@@ -576,8 +607,15 @@ void uart_init(void)
     _g_uart->waiting_rsp = false;
     _g_uart->async_cb = protocol_async_process;
 
+    int standby_baud_enable = gpio_init_and_read(UART_STANDBY_BAUD_ENABLE_IO, true);
+
+    int baud_rate = UART_BAUD_RATE;
+    if (!standby_baud_enable) {
+        baud_rate = UART_STANDBY_BAUD_RATE;
+    }
+
     uart_config_t uart_config = {
-        .baud_rate = UART_BAUD_RATE,
+        .baud_rate = baud_rate,
         .data_bits = UART_DATA_8_BITS,
         .parity = UART_PARITY_DISABLE,
         .stop_bits = UART_STOP_BITS_1,

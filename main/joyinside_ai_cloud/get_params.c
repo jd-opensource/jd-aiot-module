@@ -52,7 +52,7 @@ request_botid_cb_end:
     if (root_obj) {
         cJSON_Delete(root_obj);
     }
-    return (ret == 0)?len:0;
+    return ret; // (ret == 0)?len:0;
 }
 
 static int get_token_cb(void *param, unsigned char *buf, int len, int offset, int content_length)
@@ -126,7 +126,7 @@ static int get_token_cb(void *param, unsigned char *buf, int len, int offset, in
 
     ret = hal_http_post(DEVICE_REGISTER, 0, header, request_json, strlen(request_json), request_botid_cb, NULL);
     if (ret == JOYINSIDE_OK) {
-        ret = len;
+        ret = 0;
     } else {
         ret = -1; //error
     }
