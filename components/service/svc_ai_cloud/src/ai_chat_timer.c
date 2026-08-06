@@ -112,7 +112,7 @@ esp_err_t ai_chat_timer_init(ai_chat_timer_timeout_cb_t on_timeout)
     }
 
     const app_task_spec_t spec = {
-        .name        = "ai_chat_to",
+        .name        = "ai_chat_timer",
         .fn          = chat_timer_worker,
         .stack_bytes = AI_CHAT_WORKER_STACK,
         .priority    = APP_TASK_PRIO_CHAT_TIMER,
