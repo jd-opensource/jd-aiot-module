@@ -58,6 +58,7 @@ int audio_message_send(void *ctx, audio_message_t *msg,
     size_t json_len = snprintf(msg->send_buffer, msg->send_buffer_len, 
         "{\"mid\":\"%s\",\"contentType\":\"AUDIO\","
         "\"content\":{\"index\":%d,\"audioBase64\":\"", msg->mid, msg->index);
+    
     //printf("json(%d): %s\n", json_len, msg->send_buffer);
     // Base64编码音频数据
     size_t olen = 0;
@@ -140,7 +141,7 @@ int audio_init_event_send(void *ctx, audio_message_t *msg)
                     "\"eventData\":{"
                         "\"audio\":{"
                             "\"binary\": true,"
-                            "\"output\":{\"codec\":\"opus\",\"frameSizeMs\":\"60\",\"sampleRate\":\"16000\",\"enableOpusCbr\":true},"
+                            "\"output\":{\"codec\":\"mp3\",\"frameSizeMs\":\"60\",\"sampleRate\":\"16000\",\"enableOpusCbr\":true},"
                             "\"input\":{\"codec\":\"%s\",\"sampleRate\":\"16000\"}"
                         "},"
                         "\"features\":{"
@@ -199,7 +200,7 @@ int audio_finish_event_send(void *ctx, audio_message_t *msg)
         "{\"mid\": \"%s\",\"contentType\": \"EVENT\","
         "\"content\": {\"eventType\": \"CLIENT_AUDIO_FINISH\"}}", 
         msg->mid);
-
+    printf("audio finish: %s", json_str);
     int ret = joyinside_ws_write_text((char *)json_str, strlen((char *)json_str));
     if (ret != 0) {
         heap_caps_free(json_str);
@@ -231,7 +232,7 @@ int audio_interrupt_send(void *ctx, audio_message_t *msg)
     return 0;
 }
 
-int audio_text_input_send(audio_message_t *msg, char *text)
+int audio_text_input_send(void *ctx, audio_message_t *msg, char *text)
 {
     if (!msg || !text) {
         return -1;
@@ -257,7 +258,7 @@ int audio_text_input_send(audio_message_t *msg, char *text)
     return ret;
 }
 
-int audio_text_to_speech(audio_message_t *msg, char *text)
+int audio_text_to_speech(void *ctx, audio_message_t *msg, char *text)
 {
     if (!msg || !text) {
         return -1;
@@ -287,18 +288,18 @@ int audio_text_to_speech(audio_message_t *msg, char *text)
 int audio_message_book_play(audio_message_t *msg, char *bookid, char *chapterid)
 {
     if ( !msg ) {
+        joyinside_log_err("audio_message_book_play invaled message.");
         return -1;
     }
-    char *json_str = (char *)heap_caps_malloc(256, MALLOC_CAP_SPIRAM);
+    char *json_str = (char *)heap_caps_malloc(512, MALLOC_CAP_SPIRAM);
     if (!json_str) {
         return -1;
     }
-        
-    snprintf((char *)json_str, 256,
-                "{\"mid\":\"%s\",\"contentType\":\"AUDIO_BOOK\","
+    snprintf((char *)json_str, 512,
+                "{\"mid\":\"%s\",\"t\":%llu,\"contentType\":\"AUDIO_BOOK\","
                     "\"content\":{\"eventType\":\"AUDIO_BOOK_PLAY\","
                     "\"eventData\": {\"bookId\":\"%s\",\"chapterId\":\"%s\"}}}",
-            msg->mid, bookid, chapterid);
+            msg->mid, joyinside_get_timestamp_ms(), bookid, chapterid);
     printf("audio_message_mp3_play: %s\n", json_str);
     int ret = joyinside_ws_write_text(json_str, strlen((char *)json_str));
     if (ret != 0) {
@@ -327,13 +328,12 @@ int audio_message_book_stop(audio_message_t *msg, char *bookid, char *chapterid,
     char *json_str = (char *)heap_caps_malloc(512, MALLOC_CAP_SPIRAM);
     if (!json_str) {
         return -1;
-    }
-        
+    }    
     snprintf((char *)json_str, 512,
-                "{\"mid\":\"%s\",\"contentType\":\"AUDIO_BOOK\","
+                "{\"mid\":\"%s\",\"t\":%llu,\"contentType\":\"AUDIO_BOOK\","
                     "\"content\":{\"eventType\":\"AUDIO_BOOK_STOP\","
-                    "\"eventData\": {\"bookId\":\"%s\",\"chapterId\":\"%s\",\"progress\":\"%d\", \"finish\":%s}}}",
-            msg->mid, bookid, chapterid, progress, finish?"true":"false");
+                    "\"eventData\": {\"bookId\":\"%s\",\"chapterId\":\"%s\",\"progress\":%d, \"finish\":%s}}}",
+            msg->mid, joyinside_get_timestamp_ms(), bookid, chapterid, progress, finish?"true":"false");
     printf("audio_message_mp3_play: %s\n", json_str);
     int ret = joyinside_ws_write_text(json_str, strlen((char *)json_str));
     if (ret != 0) {
@@ -360,8 +360,8 @@ int audio_message_book_ping(audio_message_t *msg)
     snprintf((char *)json_str, 256,
                 "{\"mid\":\"%s\",\"contentType\":\"AUDIO_BOOK\","
                     "\"content\":{\"eventType\":\"AUDIO_BOOK_PING\","
-                    "\"eventData\": {}}}",
-            msg->mid);
+                    "\"eventData\": {}}, \"t\":%llu}",
+            msg->mid, joyinside_get_timestamp_ms());
     printf("audio_message_mp3_ping: %s\n", json_str);
     int ret = joyinside_ws_write_text(json_str, strlen((char *)json_str));
     if (ret != 0) {
