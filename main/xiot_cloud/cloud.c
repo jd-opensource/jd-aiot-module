@@ -311,7 +311,7 @@ static void _read_prop(void *client, const char *id, xiot_query_read_prop_params
 {
     protocol_prop_read(id, read_prop_params);
 }
-extern int joyinside_cloud_disconnect(int wait, int notify);
+
 static void _action_out(void *client, const char *id, xiot_query_action_params_t *action_in)
 {
     int i = 0;
