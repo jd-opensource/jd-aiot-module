@@ -43,10 +43,12 @@ idf_component_register(
         "scheduler/device_timer.c"
         "scheduler/timer_scheduler.c"
         "hardware/board.c"
-        "opus_encodec_decodec.c"
+        #"opus_encodec_decodec.c"
         "task_monitor.c"
         "audio/audio.c"
+        "audio/udp_sender.c"
         "recorder/udp_recorder.c"
+        "ws_stack_ext.c"
         ${_SRCS}
     INCLUDE_DIRS
         "./"
