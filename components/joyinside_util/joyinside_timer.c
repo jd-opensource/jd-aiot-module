@@ -38,43 +38,43 @@ struct joyinside_timer_global {
     joyinside_mutex_t *mutex;
 };
 
-struct joyinside_timer_global *global_timer = NULL;
+static struct joyinside_timer_global *_global_timer = NULL;
 
 static int timer_update()
 {
     uint64_t update_ms = 1;
-    if (!global_timer || !global_timer->head) {
+    if (!_global_timer || !_global_timer->head) {
         return 0;
     }
     uint64_t now = joyinside_get_tick_ms();
-    if ( (global_timer->head)->at >= now ) {
-        update_ms = global_timer->head->at - now;
+    if ( (_global_timer->head)->at >= now ) {
+        update_ms = _global_timer->head->at - now;
         update_ms = (update_ms == 0) ? 1 : update_ms;
     }
     //printf("start once: %llu.\n", update_ms);
-    esp_timer_stop(global_timer->handle);
-    return esp_timer_start_once(global_timer->handle, update_ms*1000);
+    esp_timer_stop(_global_timer->handle);
+    return esp_timer_start_once(_global_timer->handle, update_ms*1000);
 }
 
-static void global_timer_callback(void *arg)
+static void _global_timer_callback(void *arg)
 {
     joyinside_timer_t *t, *tmp;
     uint64_t now = 0;
     joyinside_timer_t *call_head = NULL;
-    joyinside_mutex_lock(global_timer->mutex);
-    DL_FOREACH_SAFE(global_timer->head, t, tmp) {
+    joyinside_mutex_lock(_global_timer->mutex);
+    DL_FOREACH_SAFE(_global_timer->head, t, tmp) {
         now = joyinside_get_tick_ms();
         if (t->at > now) {
             break;
         }
 
         if (t->fn) {
-            DL_DELETE(global_timer->head, t);
+            DL_DELETE(_global_timer->head, t);
             t->prev = t->next = NULL;
             LL_APPEND(call_head, t);
         }
     }
-    joyinside_mutex_unlock(global_timer->mutex);
+    joyinside_mutex_unlock(_global_timer->mutex);
 
     LL_FOREACH_SAFE(call_head, t, tmp) {
         t->next = t->prev = NULL;
@@ -91,32 +91,33 @@ static void global_timer_callback(void *arg)
 int joyinside_timer_init()
 {
     int ret = JOYINSIDE_OK;
-    if (global_timer) {
+    if (_global_timer) {
         return ret;
     }
-    global_timer = (struct joyinside_timer_global *)malloc(sizeof(struct joyinside_timer_global));
-    if (!global_timer) {
+    //_global_timer = (struct joyinside_timer_global *)malloc(sizeof(struct joyinside_timer_global));
+    _global_timer = (struct joyinside_timer_global *)heap_caps_malloc(sizeof(struct joyinside_timer_global), MALLOC_CAP_SPIRAM);
+    if (!_global_timer) {
         joyinside_log_err("OOM at alloc global timer.");
         ret = JOYINSIDE_ERR_NO_MEM;
         goto joyinside_timer_init_fail;
     }
 
     esp_timer_init();
-    global_timer->head = NULL;
-    global_timer->mutex = joyinside_mutex_create();
-    if (!global_timer->mutex) {
+    _global_timer->head = NULL;
+    _global_timer->mutex = joyinside_mutex_create();
+    if (!_global_timer->mutex) {
         joyinside_log_err("xSemaphoreCreateMutex err.");
         ret = JOYINSIDE_ERR_FAIL;
         goto joyinside_timer_init_fail;
     }
 
     esp_timer_create_args_t timer_args = {
-        .callback = &global_timer_callback, // 设置回调函数
+        .callback = &_global_timer_callback, // 设置回调函数
         .arg = NULL,                 // 可向回调函数传递参数
-        .name = "global_timer"  // 定时器名称（可选，调试用）
+        .name = "_global_timer"  // 定时器名称（可选，调试用）
     };
 
-    ret = esp_timer_create(&timer_args, &global_timer->handle);
+    ret = esp_timer_create(&timer_args, &_global_timer->handle);
     if (ret != ESP_OK) {
         joyinside_log_err("esp_timer_create create err %d.", ret);
         goto joyinside_timer_init_fail;
@@ -126,12 +127,12 @@ int joyinside_timer_init()
 
 joyinside_timer_init_fail:
 
-    if (global_timer->mutex) {
-        joyinside_mutex_destory(global_timer->mutex);
+    if (_global_timer->mutex) {
+        joyinside_mutex_destory(_global_timer->mutex);
     }
 
-    if (global_timer) {
-        free(global_timer);
+    if (_global_timer) {
+        free(_global_timer);
     }
 
     return ret;
@@ -139,10 +140,10 @@ joyinside_timer_init_fail:
 
 void joyinside_timer_deinit()
 {
-    if (!global_timer) {
+    if (!_global_timer) {
         return;
     }
-    joyinside_mutex_destory(global_timer->mutex);
+    joyinside_mutex_destory(_global_timer->mutex);
     esp_timer_deinit();
     return;
 }
@@ -165,14 +166,19 @@ int joyinside_timer_start(joyinside_timer_t *timer, uint64_t delay_ms)
     }
 
     timer->at = joyinside_get_tick_ms() + delay_ms;
+
+    /* 全程持锁:若 timer 已在链表中,先摘除再重新按序插入,
+     * 避免锁外清零 prev/next 与并发操作造成链表断裂或重复插入。 */
+    joyinside_mutex_lock(_global_timer->mutex);
+    if (_global_timer->head && timer->prev != NULL) {
+        DL_DELETE(_global_timer->head, timer);
+    }
     timer->prev = NULL;
     timer->next = NULL;
+    DL_INSERT_INORDER((_global_timer->head), timer, timer_cmp);
+    joyinside_mutex_unlock(_global_timer->mutex);
 
-    joyinside_mutex_lock(global_timer->mutex);
-    DL_INSERT_INORDER((global_timer->head), timer, timer_cmp);
-    joyinside_mutex_unlock(global_timer->mutex);
-
-    if (global_timer->head == timer) {
+    if (_global_timer->head == timer) {
         return timer_update();
     }
     return JOYINSIDE_OK;
@@ -186,15 +192,18 @@ int joyinside_timer_stop(joyinside_timer_t *timer)
     
     int update = 0;
     int ret = 0;
-    if (timer == global_timer->head) {
+
+    /* 判断与摘除必须在同一临界区内,避免与 _global_timer_callback 并发时
+     * 二次删除已摘除节点破坏链表。 */
+    joyinside_mutex_lock(_global_timer->mutex);
+    if (timer == _global_timer->head) {
         update = 1;
     }
-    if (global_timer->head && timer->prev != NULL) {
-        joyinside_mutex_lock(global_timer->mutex);
-        DL_DELETE(global_timer->head, timer);
-        joyinside_mutex_unlock(global_timer->mutex);
+    if (_global_timer->head && timer->prev != NULL) {
+        DL_DELETE(_global_timer->head, timer);
         timer->prev = timer->next = NULL;
     }
+    joyinside_mutex_unlock(_global_timer->mutex);
 
     if (update) {
         joyinside_log_verbose(">>>> timer stop updata...");
@@ -211,33 +220,36 @@ int joyinside_timer_reset(joyinside_timer_t *timer, uint64_t delay_ms)
     }
     
     int update = 0, ret = 0;
-    if (timer == global_timer->head) {
+
+    /* 判断与摘除必须在同一临界区内完成,否则与 _global_timer_callback
+     * 等其他线程并发时,锁外判断"节点在链表中"通过后节点可能已被摘除,
+     * 随后二次 DL_DELETE 已摘除节点会破坏链表指针,导致野指针崩溃。 */
+    joyinside_mutex_lock(_global_timer->mutex);
+    if (timer == _global_timer->head) {
         update = 1;
     }
-    
-    if (global_timer->head && timer->prev != NULL) {
-        joyinside_mutex_lock(global_timer->mutex);
-        DL_DELETE(global_timer->head, timer);
-        joyinside_mutex_unlock(global_timer->mutex);
+    if (_global_timer->head && timer->prev != NULL) {
+        DL_DELETE(_global_timer->head, timer);
         timer->prev = timer->next = NULL;
-    }   
+    }
+    joyinside_mutex_unlock(_global_timer->mutex);
 
     if (delay_ms <= 0) {
         timer->at = joyinside_get_tick_ms();
-        joyinside_mutex_lock(global_timer->mutex);
-        DL_INSERT_INORDER(global_timer->head, timer, timer_cmp);
-        joyinside_mutex_unlock(global_timer->mutex);
+        joyinside_mutex_lock(_global_timer->mutex);
+        DL_INSERT_INORDER(_global_timer->head, timer, timer_cmp);
+        joyinside_mutex_unlock(_global_timer->mutex);
         update = 1;
     } else {
         ret = joyinside_timer_start(timer, delay_ms);
-        if (timer == global_timer->head) {
+        if (timer == _global_timer->head) {
             update = 0;
         }
     }
     if (!ret && update) {
         ret = timer_update();
     }
-    //joyinside_mutex_unlock(global_timer->mutex);
+    //joyinside_mutex_unlock(_global_timer->mutex);
     //joyinside_timer_debug_check();
     return ret;
 }
@@ -250,7 +262,8 @@ joyinside_timer_t *joyinside_timer_create(char *name,
         return NULL;
     }
 
-    joyinside_timer_t *timer = (joyinside_timer_t *)malloc(sizeof(struct joyinside_timer));
+    //joyinside_timer_t *timer = (joyinside_timer_t *)malloc(sizeof(struct joyinside_timer));
+    joyinside_timer_t *timer = (joyinside_timer_t *)heap_caps_malloc(sizeof(struct joyinside_timer), MALLOC_CAP_SPIRAM);
     if ( !timer ) {
         joyinside_log_err("OOM at alloc timer :%s", name);
         return NULL;
@@ -285,14 +298,14 @@ void joyinside_timer_free(joyinside_timer_t *timer)
 void joyinside_timer_debug_check()
 {
     joyinside_log_verbose("joyinside_timer_debug_check start.");
-    if ( !global_timer->head ) {
+    if ( !_global_timer->head ) {
         joyinside_log_info("Not the timer hander, please check the source code");
         return;
     }
 
     uint64_t now = joyinside_get_tick_ms(), msec = 0;
-    joyinside_timer_t *t = global_timer->head;
-    DL_FOREACH(global_timer->head, t) {
+    joyinside_timer_t *t = _global_timer->head;
+    DL_FOREACH(_global_timer->head, t) {
         msec = 0;
         if (t->at > now) {
             msec = t->at - now;
