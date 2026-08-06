@@ -11,6 +11,9 @@
 #include "svc_wifi.h"
 #include "svc_ble.h"
 #include "svc_audio.h"
+#ifdef CONFIG_NEAR_WAKE_ENABLE_DEFAULT
+#include "svc_near_wake.h"
+#endif
 #include "at_uart_service.h"
 #include "ai_cloud.h"
 #include "iot_service.h"
@@ -85,6 +88,9 @@ void app_main(void)
     app_service_register(svc_ble_service());
     app_service_register(svc_at_uart_service());
     app_service_register(svc_audio_service());
+#ifdef CONFIG_NEAR_WAKE_ENABLE_DEFAULT
+    app_service_register(svc_near_wake_service());
+#endif
     app_service_register(ai_cloud_service());
     app_service_register(iot_service());
     app_service_register(svc_monitor_service());  /* passive diagnostics: register last */

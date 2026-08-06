@@ -132,5 +132,12 @@ config VOICE_PATH
 	help
 	  "Set the voice partition path."
 
+config NEAR_WAKE_ENABLE_DEFAULT
+	bool "Near-wake arbitration default state"
+	default y
+	help
+	  就近唤醒功能编译开关(唯一开关,无运行时切换入口)。
+	  当前默认开启以便联调/测试;量产前若未完成 RMS 标定应改为 n。
+
 endmenu
 

@@ -137,6 +137,7 @@ void drv_us673_set_volume(uint8_t volume_100);   /*!< 0..100 passthrough to US67
 void drv_us673_set_mic_aec_gain(uint8_t mic_gain, uint8_t aec_gain);  /*!< MIC/AEC analog gain to US673 (0..19, level 4=0dB) */
 void drv_us673_set_wake_enable(bool enable);      /*!< false suppresses KWS wake on US673 */
 bool drv_us673_get_wake_enable(void);             /*!< current mic/wake-enable state (audio_enable SoT) */
+bool drv_us673_get_last_wake_rms(float *rms);     /*!< 0x0102 wake-energy RMS (normalized 0..1); false if US673 sent none */
 void drv_us673_set_ota_running(bool running);     /*!< mark US673 OTA in progress: suppresses wake + prompts (drv-owned SoT) */
 bool drv_us673_is_ota_running(void);              /*!< current OTA-in-progress state (rx path reads unlocked) */
 void drv_us673_mic_stop(void);                    /*!< Stop recording at the source (CIAS EXIT_WAKE_UP); non-blocking */

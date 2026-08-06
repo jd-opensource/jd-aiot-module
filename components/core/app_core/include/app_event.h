@@ -45,6 +45,7 @@ typedef enum {
 
     /* Voice interaction */
     APP_EVT_WAKEUP,               /*!< US673 reported a wake word */
+    APP_EVT_NEAR_WAKE_WIN,        /*!< Nearest-wake arbitration won (or bypassed); respond */
     APP_EVT_VOLUME_CHANGED,       /*!< Speaker volume changed; payload is int volume */
     APP_EVT_AUDIO_ENABLE_CHANGED, /*!< Mic/audio-enable changed; payload is uint8_t enabled */
     APP_EVT_AI_REPLY_FINISHED,    /*!< A cloud reply finished playing (US673 0x020d) */

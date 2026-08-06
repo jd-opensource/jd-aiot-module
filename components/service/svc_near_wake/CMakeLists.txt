@@ -1,0 +1,24 @@
+idf_component_register(
+    SRCS
+        "src/svc_near_wake.c"
+        "src/prox_wakeup_udp.c"
+        "src/prox_wakeup_udp_dev.c"
+        "src/prox_wakeup_ble.c"
+        "src/prox_wakeup_ble_dev.c"
+    INCLUDE_DIRS
+        "include"
+        "src"
+    REQUIRES
+        app_core
+        joyinside_log
+        joyinside_util
+        drv_us673
+        wifi_manager
+        svc_ble
+        uthash
+        bt
+        lwip
+        esp_hw_support
+    PRIV_REQUIRES
+        svc_dev_info
+)

@@ -132,6 +132,8 @@ static struct {
     volatile bool ota_running;   /* OTA-in-progress; suppresses wake+prompt so their frames
                                     can't interleave with the OTA stream on UART2. RX reads unlocked. */
     volatile bool multi_dialogue; /* full-duplex? SoT; seeded from config cb at init, drv_us673_set_multi_dialogue mutates, RX reads unlocked */
+    volatile bool  wake_rms_valid; /* 0x0102 carried a wake-energy RMS (prox wakeup) */
+    float          wake_rms;       /* wake-word energy RMS, normalized 0..1 */
 
     struct {
         uint8_t     buf[CIAS_FRAME_BUF_LEN];
@@ -1392,6 +1394,15 @@ static void drain_wdt_cb(void *arg)
     }
 }
 
+bool drv_us673_get_last_wake_rms(float *rms)
+{
+    if (!rms || !s_g.wake_rms_valid) {
+        return false;
+    }
+    *rms = s_g.wake_rms;
+    return true;
+}
+
 static void cias_command_handler(uint16_t cmd, const uint8_t *data, uint16_t len)
 {
     if (cmd != BYLE_CODEC_PCM_MIDDLE && cmd != BYLE_CODEC_PLAY_DATA_GET &&
@@ -1417,6 +1428,12 @@ static void cias_command_handler(uint16_t cmd, const uint8_t *data, uint16_t len
             if (!s_g.wake_enable) {
                 cias_send(BYLE_CODEC_EXIT_WAKE_UP, DEF_FILL, 0, NULL);
                 break;
+            }
+            /* Prox wakeup: new US673 firmware carries the wake-word energy RMS
+               as a 4-byte float32 payload; old fw sends len=0 -> invalid. */
+            s_g.wake_rms_valid = (len == sizeof(float));
+            if (s_g.wake_rms_valid) {
+                memcpy(&s_g.wake_rms, data, sizeof(float));
             }
             if (s_cb.on_wake) {
                 s_cb.on_wake(s_cb.ctx);

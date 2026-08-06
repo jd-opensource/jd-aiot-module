@@ -80,9 +80,10 @@ static void on_cloud_connect(const app_event_t *evt, void *ctx)
     }
 }
 
-/* US673 wake word, on the event-pump task. Player-channel resets run first
-   (fixed order), then the prompt is chosen by connection/session state. */
-static void on_wakeup(const app_event_t *evt, void *ctx)
+/* Nearest-wake arbitration won (or bypassed), on the event-pump task.
+   Player-channel resets run first (fixed order), then the prompt is chosen
+   by connection/session state. svc_near_wake gates the raw US673 wake. */
+static void on_near_wake_win(const app_event_t *evt, void *ctx)
 {
     (void)evt;
     (void)ctx;
@@ -208,7 +209,12 @@ static esp_err_t ai_cloud_init(void *ctx)
         return err;
     }
 
-    err = app_event_subscribe(APP_EVT_WAKEUP, on_wakeup, ctx);
+#ifdef CONFIG_NEAR_WAKE_ENABLE_DEFAULT
+    err = app_event_subscribe(APP_EVT_NEAR_WAKE_WIN, on_near_wake_win, ctx);
+#else
+    /* Near-wake not compiled in: respond directly to the US673 wake (legacy path). */
+    err = app_event_subscribe(APP_EVT_WAKEUP, on_near_wake_win, ctx);
+#endif
     if (err != ESP_OK) {
         joyinside_log_err(TAG, "Failed to subscribe APP_EVT_WAKEUP: %s", esp_err_to_name(err));
         return err;

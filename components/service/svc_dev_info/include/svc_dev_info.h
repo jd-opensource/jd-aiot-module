@@ -33,6 +33,10 @@ extern "C" {
 #define KV_MCU_OTA_PARAMS       "fw_ota"        /* xiot_ota_param_t blob for the external-host XMODEM OTA */
 #define KV_TIMER_CONFIG         "timer_blob"    /* device-timer table blob (cleared on factory reset) */
 #define KV_AUDIO_TTS_ENABLE     "tts_e"         /* 1-byte uint8 TTS-forward gate; legacy on-flash key, survives OTA */
+#define KV_RMS_FUNC_TYPE        "func_type"    /* 1-byte uint8 wake-energy fit type (0=linear) */
+#define KV_RMS_PARAM1           "param1"       /* int32 fit slope k (colleague-compatible KV) */
+#define KV_RMS_PARAM2           "param2"       /* int32 fit offset b, x100 fixed point */
+#define KV_RMS_PARAM3           "param3"       /* int32 reserved (parabola) */
 
 /* Audio volume defaults (0..100); shared source of truth for svc_audio,
    svc_at_uart and svc_iot_cloud. */

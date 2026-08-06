@@ -10,7 +10,9 @@
 #include "joyinside_log.h"
 
 #define APP_EVENT_QUEUE_LEN  32
-#define APP_EVENT_MAX_SUBS   32
+/* Subscription slots. 33+ services currently subscribe (app_system 15,
+   ai_cloud+reconnect 7, at_uart 4, ...); keep headroom for future services. */
+#define APP_EVENT_MAX_SUBS   64
 
 typedef struct {
     app_event_id_t      id;
