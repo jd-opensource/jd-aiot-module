@@ -17,7 +17,6 @@
 
 #include "joyinside_event.h"
 #include "state.h"
-#include "afe.h"
 #include "xmodem_ota.h"
 #include "uart_factory.h"
 
@@ -25,8 +24,8 @@
 
 extern bool get_chat_status();
 extern void set_chat_status(bool);
-extern void set_chat_timer(bool);
 extern void reset_chat_timer();
+extern void stop_chat_timer();
 extern void set_chat_exit_voice_num(int);
 
 /**
@@ -39,7 +38,7 @@ void protocol_read_mac(uint8_t *data, uint16_t len, void *user_data)
 {
     uint8_t mac[6];
     ESP_ERROR_CHECK(esp_read_mac(mac, ESP_MAC_BT));
-    char payload[18] = {0};
+    char payload[30] = {0};
     int actual_len = snprintf(payload, sizeof(payload), "%02x:%02x:%02x:%02x:%02x:%02x", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
 
     uart_protocol_raw_send(PROTOCOL_CMD_RAED_MAC_RSP, (uint8_t *)payload, actual_len);
@@ -198,7 +197,7 @@ void protocol_write_pid(uint8_t *data, uint16_t len, void *user_data)
     joyinside_log_debug("\tvendorid(%d): %s\n", vendor_id_len, vendor_id);
     joyinside_log_debug("\tfeture_version: %d", feature_vesrion);
     joyinside_log_debug("\tmodel_id: %d", model_id);
-
+#if 0
     int _pid = 0, _need_write = 1;
     ret = get_info_by_key(JOYINSIDE_KV_DEV_PID, (char *)&_pid, sizeof(_pid));
     if ( ret == JOYINSIDE_OK && _pid == pid ) {
@@ -307,6 +306,7 @@ void protocol_write_pid(uint8_t *data, uint16_t len, void *user_data)
             goto protocol_write_pid_exit;
         }
     }
+#endif
 
 protocol_write_pid_exit:
 
@@ -361,6 +361,7 @@ void protocol_read_local_volume(uint8_t *data, uint16_t len, void *user_data)
 }
 
 extern void protocol_prop_change_speaker_vol(int vol);
+extern void joyinside_set_vol(int vol);
 void protocol_write_local_volume(uint8_t *data, uint16_t len, void *user_data)
 {
     uint8_t payload[1] = {0x00};
@@ -372,7 +373,7 @@ void protocol_write_local_volume(uint8_t *data, uint16_t len, void *user_data)
         int n_vol = (int)data[0];
         //esp_audio_set_play_vol(vol);
         if (o_vol != n_vol) {
-            board_set_output_volume(n_vol);
+            joyinside_set_vol(n_vol);
             protocol_prop_change_speaker_vol(n_vol);
         }
     }
@@ -458,7 +459,8 @@ void protocol_audio_stop(uint8_t *data, uint16_t len, void *user_data)
     if (get_chat_status()) {
 #ifndef CONFIG_VENDOR_MEILING
         set_chat_exit_voice_num(notify_num);
-        set_chat_timer(false);
+        set_chat_status(false);
+        stop_chat_timer();
 #endif
     }
     uart_protocol_raw_send(PROTOCOL_CMD_AUDIO_STOP_RSP, NULL, 0);
@@ -579,9 +581,10 @@ void protocol_text_to_speech(uint8_t *data, uint16_t len, void *user_data)
 {
     uint8_t payload[1] = {0x00};
     if (get_chat_status()) {
+        //reset_chat_timer();
         set_chat_status(false);
-    }
-    reset_chat_timer();
+        stop_chat_timer();
+    } 
 
     char *str = malloc(len+1);
     if (!str) {

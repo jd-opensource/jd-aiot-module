@@ -16,7 +16,6 @@
 #include "wifi_manager.h"
 //#include "esp_board_init.h"
 #include "board.h"
-#include "afe.h"
 
 #include "object_model.h"
 
@@ -168,8 +167,9 @@ static int property_value_set(uint8_t type, uint8_t *payload, xiot_prop_val_t *v
         val->type = XIOT_PROPERTY_TYPE_STRING;
         uint8_t len = payload[0];
         val->s = heap_caps_malloc(len + 1, MALLOC_CAP_SPIRAM);
-        memset(val->s, 0, len + 1);
-        if (!val->s) return -1;
+        if (!val->s) 
+            return -1;
+        memset(val->s, 0, len + 1);        
         memcpy(val->s, payload + 1, len);
         val->s[len] = '\0';
         *used_len = 1 + len;
@@ -371,7 +371,7 @@ void protocol_event_notify(uint8_t *payload, uint16_t payload_len, void *user_da
         offset += 4;
         uint8_t type = payload[offset++];
         uint16_t used_len = 0;
-        (arg + i)->vals = heap_caps_malloc(1 * sizeof(xiot_prop_arg_t), MALLOC_CAP_SPIRAM);
+        (arg + i)->vals = heap_caps_malloc(1 * sizeof(xiot_prop_val_t), MALLOC_CAP_SPIRAM);
         property_value_set(type, &payload[offset], (arg + i)->vals, &used_len);
         (arg + i)->val_cnt = 1;
         offset += used_len;
@@ -386,7 +386,12 @@ void protocol_event_notify(uint8_t *payload, uint16_t payload_len, void *user_da
     }
 
     for (int i = 0; i < count; i++) {
-        heap_caps_free((arg + i)->vals);
+        if ((arg + i)->vals) {
+            if (((arg + i)->vals->type == UART_XIOT_FORMAT_STRING) && ((arg + i)->vals->s)) {
+                heap_caps_free((arg + i)->vals->s);
+            }
+            heap_caps_free((arg + i)->vals);
+        }
     }
     if (arg) {
         heap_caps_free(arg);
@@ -458,6 +463,7 @@ void protocol_prop_notify(uint8_t *payload, uint16_t payload_len, void *user_dat
     }
 
     for (int i = 0; i < count; i++) {
+        //property_val_release();
         if (vals[i].type == XIOT_PROPERTY_TYPE_STRING) {
             heap_caps_free(vals[i].s);
         }
@@ -828,7 +834,7 @@ uint16_t value_to_protocol(xiot_prop_val_t *val, uint8_t *payload)
         payload[offset++] = UART_XIOT_FORMAT_NUMBER;
         payload[offset++] = 6;
         uint64_t __value = (uint64_t)(val->f * 1000000);
-        PAYLOAD_SET_UINT32(payload, offset, (__value >> 32) & 0xFFFFFFFF);
+        PAYLOAD_SET_UINT32(payload, offset, ((__value >> 32) & 0xFFFFFFFF));
         PAYLOAD_SET_UINT32(payload, offset, __value & 0xFFFFFFFF);
         //PAYLOAD_SET_DOUBLE(payload, offset, val->f);
         //joyinside_log_debug("Number value: %f, %ld", val->f, val->i64);

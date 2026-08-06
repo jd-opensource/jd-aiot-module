@@ -103,6 +103,11 @@ void joyinside_log_printf(int level, const char *fmt, ...)
     va_start(ap, fmt);
     b_len += vsnprintf(buf + b_len, LOG_BUF_SIZE - b_len - 1, fmt, ap);
     va_end(ap);
+    if (b_len < 0) {
+        return;
+    }
+    if (b_len >= LOG_BUF_SIZE ) 
+        b_len = LOG_BUF_SIZE -1;
     while (buf[b_len - 1] == '\n' || buf[b_len - 1] == '\r') {
         b_len--;
     }
