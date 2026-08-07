@@ -12,6 +12,11 @@
 
 static const char *TAG = "svc_dev_info";
 
+/* 内置默认产品身份灌入开关。
+   默认 0:身份一律由外部 MCU 经 WRITE_PID(0x0201)烧录,空片只等待 UART;
+   输出 demo / 无 MCU 板卡时置 1:开机自动灌入下方默认身份进入配网/连云流程。 */
+#define DEV_INFO_SEED_DEFAULTS  0
+
 /* 无外部 MCU 烧录时的默认产品身份(来自工厂 WRITE_PID 命令 0x0201)。 */
 #define DEFAULT_DEV_PID          14776067
 #define DEFAULT_ACCESSKEY_ID     "bfffdef5c2ea4f05aa175cfd"
@@ -154,6 +159,7 @@ static void on_info_check(const app_event_t *evt, void *ctx)
             break;
         case DEV_INFO_NO_JOYINSIDE:
         case DEV_INFO_NO_XIOT_PID:
+#if DEV_INFO_SEED_DEFAULTS
             /* 无外部 MCU 烧录身份时灌默认值,再按新状态走配网/连云流程。 */
             if (dev_info_ensure_defaults() == ESP_OK) {
                 st = dev_info_check();
@@ -167,6 +173,10 @@ static void on_info_check(const app_event_t *evt, void *ctx)
             } else {
                 joyinside_log_warn(TAG, "Info check: still waiting for UART provisioning info (status %d)", (int)st);
             }
+#else
+            /* 默认不灌默认身份:身份由外部 MCU 经 WRITE_PID 烧录,空片等待 UART。 */
+            joyinside_log_warn(TAG, "Info check: waiting for UART provisioning info (status %d)", (int)st);
+#endif
             break;
         default:
             joyinside_log_err(TAG, "Info check failed: unexpected status %d", (int)st);
