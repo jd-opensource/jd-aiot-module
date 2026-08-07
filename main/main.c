@@ -427,13 +427,11 @@ static void joyinside_info_check(int event, void *params)
     return;
 }
 
-extern void joyinside_cloud_event(int event, void *usr_ptr);
-
 static void wifi_connect_start(int event, void *params)
 {
     //afe_init(afe_status_process, NULL);
     wifi_manager_init();  
-    joyinside_cloud_init(joyinside_cloud_event, NULL);
+    joyinside_cloud_init(NULL, NULL);
     joyinside_iot_cloud_init();    
 
     if (wifi_manager_is_connected() || wifi_manager_is_connecting()) {
@@ -750,6 +748,8 @@ static void system_reset(int event, void *params)
     joyinside_kv_del(JOYINSIDE_KV_PSK);
     joyinside_kv_del(JOYINSIDE_KV_JOYINSIDE_BOTID);
     joyinside_kv_del(JOYINSIDE_KV_DEV_VOL);
+
+    joyinside_kv_del(JOYINSIDE_KV_JOYINSIDE_BOTID);
     
 	joyinside_kv_del(JOYINSIDE_KV_TIMER_CONFIG);
 	joyinside_kv_del(JOYINSIDE_KV_JOYINSIDE_MUTLI_DIALOG);
@@ -1159,113 +1159,6 @@ void set_system_status(int status)
 void *psram_malloc(size_t sz)
 {
     return heap_caps_malloc(sz, MALLOC_CAP_SPIRAM);
-}
-
-void joyinside_cloud_event(int state, void *usr_ptr)
-{
-    switch (state)
-    {
-    case JOYINSIDE_CLOUD_CLIENT_EVENT_INIT:
-    break;
-    case JOYINSIDE_CLOUD_CLIENT_EVENT_INFO_CHECK:
-        joyinside_set_event(JOYINSIDE_EVENT_INFO_CHECK);
-    break;
-    case JOYINSIDE_CLOUD_CLIENT_EVENT_CONNETTINT:
-        joyinside_log_debug(">>>>joyinside ai cloud connecting.");
-    break;
-    case JOYINSIDE_CLOUD_CLIENT_EVENT_CONNECTED:
-        joyinside_set_event(JOYINSIDE_EVENT_AI_CLOUD_CONNECTED);
-        //set_talk_status(1);
-        //protocol_write_talk_status(NULL, 0, NULL);
-    break;
-    case JOYINSIDE_CLOUD_CLIENT_EVENT_DISCONNECTED:
-        joyinside_set_event(JOYINSIDE_EVENT_AI_CLOUD_DISCONNECT);
-    break;
-    case JOYINSIDE_CLOUD_CLIENT_EVENT_ERROR:
-        joyinside_set_event(JOYINSIDE_EVENT_AI_CLOUD_CONNECT_ERR);
-    break;
-    case JOYINSIDE_CLOUD_CHAT_INTERRUPT:
-    break;
-    case JOYINSIDE_CLOUD_CHAT_EXIT:
-
-        //set_capture_status(0);
-        
-        //joyinside_cloud_audio_send_stop();
-
-        app_audio_record_reset();
-        app_audio_play_reset();
-        //joyinside_cloud_tts_rb_reset();
-
-        set_chat_exit_voice_num(0);
-        //set_chat_timer(false);
-        
-    break;
-    case JOYINSIDE_CLOUD_TTS_COMPLETE:
-        if (!multi_dialogue_is_enable() && get_chat_status()) {
-            //set_capture_status(true);
-        }
-    break;
-    case JOYINSIDE_CLOUD_CHAT_ASR:
-    break;
-    case JOYINSIDE_CLOUD_CHAT_ASR_FINAL:
-        if (get_chat_status()) {
-            app_audio_asr_prompt();
-            if (!multi_dialogue_is_enable()) {
-                set_capture_status(false);
-            }
-        }
-        break;
-    case JOYINSIDE_CLOUD_BOOK_PLAY:
-        joyinside_set_event(JOYINSIDE_EVENT_AI_CLOUD_BOOK_PLAY);
-        //audio_book_play();
-    break;
-    case JOYINSIDE_CLOUD_BOOK_STOP:
-        //audio_book_stop();
-        joyinside_set_event(JOYINSIDE_EVENT_AI_CLOUD_BOOK_STOP);
-    break;
-    default:
-    break;
-
-#if 0
-    case JOYINSIDE_CLOUD_EVENT_INIT:
-        break;
-    case JOYINSIDE_CLOUD_EVENT_INFO_CHECK:
-        joyinside_set_event(JOYINSIDE_EVENT_PROPARE_INIT);
-        break;
-    case JOYINSIDE_AI_CLOUD_STATE_START_CONNECT:
-        //joyinside_set_event(JOYINSIDE_EVENT_AI_CLOUD_CONNECTED);
-        break;
-    case JOYINSIDE_AI_CLOUD_STATE_CONNECT_SUCCESS:
-        joyinside_set_event(JOYINSIDE_EVENT_AI_CLOUD_CONNECTED);
-        //set_talk_status(1);
-        protocol_write_talk_status(NULL, 0, NULL);
-        break;
-    case JOYINSIDE_AI_CLOUD_STATE_DISCONNECT:
-    case JOYINSIDE_AI_CLOUD_STATE_DISCONNECT_NOTICY_0:
-    case JOYINSIDE_AI_CLOUD_STATE_DISCONNECT_NOTICY_1:
-
-        joyinside_set_event(JOYINSIDE_EVENT_AI_CLOUD_DISCONNECT);
-        set_talk_status(0);
-        protocol_write_talk_status(NULL, 0, NULL);
-
-        if (state == JOYINSIDE_AI_CLOUD_STATE_DISCONNECT) {
-            app_audio_play_prompt_wav("file://v/d/voice_exit.wav");
-        }
-        else {
-            char __file[64] = {0x00};
-            snprintf(__file, sizeof(__file), "file://v/d/voice_exit_%d.wav", 
-                    state-JOYINSIDE_AI_CLOUD_STATE_DISCONNECT_NOTICY_0);
-            joyinside_log_debug("output file: %s", __file);
-            app_audio_play_prompt_wav(__file);
-        }
-        break;
-    case JOYINSIDE_AI_CLOUD_STATE_WANT_CLOSE:
-        joyinside_set_event(JOYINSIDE_EVENT_AI_CLOUD_WANT_DISCONNECT);
-        break;
-    default:
-        break;
-#endif
-    }
 }
 
 void joyinside_set_vol(int vol)

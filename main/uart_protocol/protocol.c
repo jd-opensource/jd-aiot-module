@@ -458,12 +458,8 @@ void protocol_audio_stop(uint8_t *data, uint16_t len, void *user_data)
     if (get_chat_status()) {
 #ifndef CONFIG_VENDOR_MEILING
         set_chat_exit_voice_num(notify_num);
-<<<<<<< HEAD
         set_chat_status(false);
         stop_chat_timer();
-=======
-        set_chat_timer(false);
->>>>>>> origin/v1.5.0
 #endif
     }
     uart_protocol_raw_send(PROTOCOL_CMD_AUDIO_STOP_RSP, NULL, 0);
