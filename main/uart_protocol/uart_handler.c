@@ -642,7 +642,7 @@ void uart_init(void)
 
     int standby_baud_enable = gpio_init_and_read(UART_STANDBY_BAUD_ENABLE_IO, true);
 
-    int baud_rate = UART_BAUD_RATE;
+    int baud_rate = baudrate;
     if (!standby_baud_enable) {
         baud_rate = UART_STANDBY_BAUD_RATE;
     }
@@ -686,28 +686,9 @@ void uart_recvive_task(void *pvParameters)
     joyinside_log_info("UART receive task started with buffer management");
 
     while (1) {
-<<<<<<< HEAD
-        if (_g_uart->mode == UART_PROTOCOL_MODE_XMODEM) {
-            xmodem_transmit_process(xmodem_get_handle_ctx(), xTaskGetTickCount() * portTICK_PERIOD_MS);
-            if (xmodem_transmit_state(xmodem_get_handle_ctx()) == XMODEM_TRANSMIT_COMPLETE) {
-                joyinside_log_info("xmodem transmit complete");
-                uart_exit_xmodem_mode();
-                cloud_ota_state_report(NULL, OTA_STATE_SUCCESS, 0, 100);
-                vTaskDelay(10 * 1000 / portTICK_PERIOD_MS);
-                reset_req_notify_all_timeout(10, false);
-            } else if (xmodem_transmit_state(xmodem_get_handle_ctx()) == XMODEM_TRANSMIT_ABOUT_TRANSFER) {
-                joyinside_log_info("xmodem transmit failed ");
-                uart_exit_xmodem_mode();
-                cloud_ota_state_report(NULL, OTA_STATE_FAIL, OTA_STATE_RESULT_WRITE_FLASH_FAILED, 0);
-                vTaskDelay(10 * 1000 / portTICK_PERIOD_MS);
-                reset_req_notify_all_timeout(10, false);
-            }
-            vTaskDelay(10 / portTICK_PERIOD_MS);
-=======
         if (_g_uart->mode == UART_PROTOCOL_MODE_XMODEM_NET || _g_uart->mode == UART_PROTOCOL_MODE_XMODEM) {
             /* 网络xmodem模式: 传输由独立线程驱动，主循环仅等待完成 */
             vTaskDelay(1000 / portTICK_PERIOD_MS);
->>>>>>> v1.6.0
             continue;
         } else {
             /* AT协议 */
@@ -768,7 +749,6 @@ void uart_handler(void)
     
     #endif
     StaticQueue_t *queue_buffer = (StaticQueue_t *)heap_caps_malloc(sizeof(StaticQueue_t), MALLOC_CAP_SPIRAM);
-    //StaticQueue_t *queue_buffer = (StaticQueue_t *)heap_caps_malloc(sizeof(StaticQueue_t), MALLOC_CAP_INTERNAL);
     if (!queue_buffer) {
         // 错误处理：内存分配失败
         joyinside_log_err("OOM at alloc queue buffer.");
@@ -776,7 +756,6 @@ void uart_handler(void)
     }
 
     uint8_t *queue_storage = (uint8_t *)heap_caps_malloc((UART_TX_QUEUE_SIZE*sizeof(uart_cmd_t)), MALLOC_CAP_SPIRAM);
-    //uint8_t *queue_storage = (uint8_t *)heap_caps_malloc((UART_TX_QUEUE_SIZE*sizeof(uart_cmd_t)), MALLOC_CAP_INTERNAL);
     if (!queue_storage) {
         joyinside_log_err("OOM at alloc queue storage.");
     }

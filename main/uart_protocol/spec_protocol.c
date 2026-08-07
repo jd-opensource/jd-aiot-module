@@ -275,7 +275,6 @@ static int property_value_set_impl(uint8_t type, uint8_t *payload, uint16_t rema
     return 0;
 }
 
-<<<<<<< HEAD
 static int property_value_set(uint8_t type, uint8_t *payload, uint16_t remain, xiot_prop_val_t *val, uint16_t *used_len)
 {
     return property_value_set_impl(type, payload, remain, val, used_len, 0);
@@ -322,8 +321,6 @@ static int64_t prop_val_to_int(const xiot_prop_val_t *val)
     }
 }
 
-=======
->>>>>>> v1.6.0
 void protocol_prop_change_speaker_vol(uint8_t vol)
 {
     if (!joyinside_iot_cloud_is_connected() || !global_get_did()) {
