@@ -353,7 +353,7 @@ int audio_message_book_ping(audio_message_t *msg)
     snprintf((char *)json_str, 1024,
                 "{\"mid\":\"%s\",\"contentType\":\"AUDIO_BOOK\","
                     "\"content\":{\"eventType\":\"AUDIO_BOOK_PING\","
-                    "\"eventData\": {}}", msg->mid);
+                    "\"eventData\": {}}}", msg->mid);
     printf("audio_message_mp3_ping: %s\n", json_str);
     int ret = joyinside_ws_write_text(json_str, strlen((char *)json_str));
     if (ret != 0) {
