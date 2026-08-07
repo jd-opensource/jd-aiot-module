@@ -19,6 +19,7 @@
 #include "state.h"
 #include "xmodem_ota.h"
 #include "uart_factory.h"
+#include "ota.h"
 
 #define UART_PROTOCOL_DELAY_TIME        (1000)
 
@@ -629,10 +630,12 @@ void protocol_read_ota_start(uint8_t *data, uint16_t len, void *user_data)
         goto protocol_read_ota_start_exit;
     }
 
-    if (joyinside_calculate_file_crc32(param->fireware_path, param->fireware_size, &param->crc32) != 0){
-        payload[0] = READ_OTA_START_FAIL;
-        send_offset = 1;
-        goto protocol_read_ota_start_exit;
+    if (param->fireware_size < 1000 * 1000) {
+        if (joyinside_calculate_file_crc32(param->fireware_path, param->fireware_size, &param->crc32) != 0){
+            payload[0] = READ_OTA_START_FAIL;
+            send_offset = 1;
+            goto protocol_read_ota_start_exit;
+        }
     }
 
     payload[send_offset++] = READ_OTA_START_SUCEESS;
@@ -647,11 +650,21 @@ void protocol_read_ota_start(uint8_t *data, uint16_t len, void *user_data)
     send_offset += XMODEM_OTA_MD5_MAX_LEN;
 
     joyinside_log_info("ota start success, fireware size: %d, crc32: %u, md5: %s", param->fireware_size, param->crc32, param->md5);
-    if (uart_enter_xmodem_mode(param->fireware_path, param->fireware_size) != JOYINSIDE_ERR_OK) {
-        joyinside_log_err("enter xmodem mode fail");
-        payload[0] = READ_OTA_START_FAIL;
-        send_offset = 1;
-        goto protocol_read_ota_start_exit;
+    ota_active_type_set(OTA_TYPE_MCU);
+    if (param->fireware_size >= 1000 * 1000) {
+        if (uart_enter_xmodem_1k_mode(param->url, param->md5) != 0) {
+            joyinside_log_err("enter xmodem mode fail");
+            payload[0] = READ_OTA_START_FAIL;
+            send_offset = 1;
+            goto protocol_read_ota_start_exit;
+        }
+    } else {
+        if (uart_enter_xmodem_mode(param->fireware_path, param->fireware_size) != JOYINSIDE_ERR_OK) {
+            joyinside_log_err("enter xmodem mode fail");
+            payload[0] = READ_OTA_START_FAIL;
+            send_offset = 1;
+            goto protocol_read_ota_start_exit;
+        }
     }
 
 protocol_read_ota_start_exit:

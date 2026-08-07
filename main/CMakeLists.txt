@@ -47,8 +47,9 @@ idf_component_register(
         "task_monitor.c"
         "audio/audio.c"
         "audio/udp_sender.c"
-        "recorder/udp_recorder.c"
-        #"ws_stack_ext.c"
+        "prox_wakeup/udp/prox_wakeup_udp.c"
+        "prox_wakeup/udp/prox_wakeup_udp_dev.c"
+        "prox_wakeup/mic/prox_wakeup_mic.c"
         ${_SRCS}
     INCLUDE_DIRS
         "./"
@@ -62,4 +63,6 @@ idf_component_register(
         "./audio"
         "./recorder"
         "../third_party/images"
+        "./prox_wakeup/mic/"
+        "./prox_wakeup/udp/"
 )

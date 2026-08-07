@@ -34,4 +34,10 @@ int xmodem_ota_start_at_protocol(void *user_data);
 
 int xiot_check_ota_message(xiot_props_t *p, xiot_ota_param_t *param);
 
+int xmodem_serial_net_start(const char *url, char *md5, void *usr_data);
+
+int xmodem_serial_net_stop(void);
+
+void xmodem_fireware_download_cb(int result, void *user_data);
+
 #endif

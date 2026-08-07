@@ -163,3 +163,11 @@ menu "Joyinside LCD"
 
 endmenu
 
+menu "Joyinside UART"
+	config JOYINSIDE_UART_BAUDRATE
+		string "MCU Serial port baud rate"
+		default "115200"
+		help
+			"Set MCU Serial Port Baud rate of communication protocol"
+endmenu
+

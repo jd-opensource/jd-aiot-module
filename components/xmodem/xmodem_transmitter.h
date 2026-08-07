@@ -24,11 +24,16 @@ typedef enum {
     XMODEM_TRANSMIT_UNKNOWN
 } xmodem_transmit_status_t;
 
+typedef enum {
+    XMODEM_TYPE_128 = 0,
+    XMODEM_TYPE_1K 
+} xmodem_type_t;
+
 typedef void* xmodem_handle_t;
 
 xmodem_transmit_status_t xmodem_transmit_state(xmodem_handle_t handle);
 
-xmodem_handle_t xmodem_transmit_create(uint32_t size);
+xmodem_handle_t xmodem_transmit_create(xmodem_type_t type, uint32_t size);
 void xmodem_transmit_destory(xmodem_handle_t handle);
 int xmodem_transmit_process(xmodem_handle_t handle, uint32_t current_time);
 
