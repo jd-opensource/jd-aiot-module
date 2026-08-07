@@ -83,6 +83,14 @@ esp_err_t dev_info_del(const char *key);
 dev_info_status_t dev_info_check(void);
 
 /**
+ * @brief  Seed built-in default product identity when no external MCU has
+ *         provisioned one (pid absent). Writes pid/appid/accessKey/secret/
+ *         vendorid/feature_ver/model_id. No-op once a pid is present.
+ * @return ESP_OK on success, ESP_FAIL on NVS write failure
+ */
+esp_err_t dev_info_ensure_defaults(void);
+
+/**
  * @brief  Get this service's lifecycle descriptor for registration
  */
 const app_service_t *svc_dev_info_service(void);

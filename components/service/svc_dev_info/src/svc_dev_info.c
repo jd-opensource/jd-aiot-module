@@ -12,6 +12,15 @@
 
 static const char *TAG = "svc_dev_info";
 
+/* 无外部 MCU 烧录时的默认产品身份(来自工厂 WRITE_PID 命令 0x0201)。 */
+#define DEFAULT_DEV_PID          14776067
+#define DEFAULT_ACCESSKEY_ID     "bfffdef5c2ea4f05aa175cfd"
+#define DEFAULT_ACCESSKEY_SECRET "a509b775092643eab6a4fb7a791214a7"
+#define DEFAULT_APPID            "11669"
+#define DEFAULT_VENDORID          "100294"
+#define DEFAULT_FEATURE_VERSION   1
+#define DEFAULT_MODEL_ID          0
+
 esp_err_t dev_info_get(const char *key, char *buf, int len)
 {
     if (!buf || len <= 0) {
@@ -99,6 +108,35 @@ done:
     return status;
 }
 
+esp_err_t dev_info_ensure_defaults(void)
+{
+    /* pid 已存在则不覆盖。 */
+    int pid = 0;
+    if (dev_info_get(KV_DEV_PID, (char *)&pid, sizeof(pid)) == ESP_OK) {
+        return ESP_OK;
+    }
+
+    pid = DEFAULT_DEV_PID;
+    uint8_t feature_ver = DEFAULT_FEATURE_VERSION;
+    uint16_t model_id = DEFAULT_MODEL_ID;
+
+    joyinside_log_info(TAG, "No product info; seeding built-in defaults");
+
+    /* 其余键先落盘,pid 最后写:任一键失败时 pid 尚未写入,
+       下次调用仍会整体重灌,避免"pid 在而其余键缺失"的半配置状态。 */
+    if (dev_info_set(KV_JOYINSIDE_APPID, DEFAULT_APPID, (int)strlen(DEFAULT_APPID)) != ESP_OK ||
+        dev_info_set(KV_JOYINSIDE_AK_ID, DEFAULT_ACCESSKEY_ID, (int)strlen(DEFAULT_ACCESSKEY_ID)) != ESP_OK ||
+        dev_info_set(KV_JOYINSIDE_AK_SECRET, DEFAULT_ACCESSKEY_SECRET, (int)strlen(DEFAULT_ACCESSKEY_SECRET)) != ESP_OK ||
+        dev_info_set(KV_JOYINSIDE_VENDORID, DEFAULT_VENDORID, (int)strlen(DEFAULT_VENDORID)) != ESP_OK ||
+        dev_info_set(KV_DEV_FEATURE_VERSION, &feature_ver, sizeof(feature_ver)) != ESP_OK ||
+        dev_info_set(KV_DEV_MODEL_ID, &model_id, sizeof(model_id)) != ESP_OK ||
+        dev_info_set(KV_DEV_PID, &pid, sizeof(pid)) != ESP_OK) {
+        joyinside_log_err(TAG, "Seeding default product info failed");
+        return ESP_FAIL;
+    }
+    return ESP_OK;
+}
+
 static void on_info_check(const app_event_t *evt, void *ctx)
 {
     (void)evt;
@@ -116,7 +154,19 @@ static void on_info_check(const app_event_t *evt, void *ctx)
             break;
         case DEV_INFO_NO_JOYINSIDE:
         case DEV_INFO_NO_XIOT_PID:
-            joyinside_log_warn(TAG, "Info check: waiting for UART provisioning info (status %d)", (int)st);
+            /* 无外部 MCU 烧录身份时灌默认值,再按新状态走配网/连云流程。 */
+            if (dev_info_ensure_defaults() == ESP_OK) {
+                st = dev_info_check();
+            }
+            if (st == DEV_INFO_OK) {
+                joyinside_log_info(TAG, "Info check: defaults applied, connecting Wi-Fi");
+                app_event_post(APP_EVT_WIFI_CONNECT_START);
+            } else if (st == DEV_INFO_NO_WIFI || st == DEV_INFO_NO_XIOT_INFO) {
+                joyinside_log_info(TAG, "Info check: needs provisioning (status %d), starting BLE", (int)st);
+                app_event_post(APP_EVT_BLE_START);
+            } else {
+                joyinside_log_warn(TAG, "Info check: still waiting for UART provisioning info (status %d)", (int)st);
+            }
             break;
         default:
             joyinside_log_err(TAG, "Info check failed: unexpected status %d", (int)st);

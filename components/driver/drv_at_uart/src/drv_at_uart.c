@@ -847,14 +847,6 @@ esp_err_t drv_at_uart_init(const drv_at_uart_config_t *config)
     usb_serial_jtag_driver_config_t usj_cfg = USB_SERIAL_JTAG_DRIVER_CONFIG_DEFAULT();
     usj_cfg.rx_buffer_size = AT_USJ_RX_BUF_SIZE;
     if (usb_serial_jtag_driver_install(&usj_cfg) == ESP_OK) {
-        /* Route the console's USB-JTAG *output* through the same driver too.
-           By default the secondary console writes via the no-driver ll path
-           (busy-wait direct to the TX FIFO). With the driver now installed for
-           RX, that direct path races the driver's interrupt on the shared TX
-           FIFO/flush and tears log lines (the PC monitor then sees stray
-           fragments like a lone "92"). Switching the VFS to the driver makes
-           TX interrupt-driven and serialized on the driver's own lock — one
-           coherent path for both read and write. */
         usb_serial_jtag_vfs_use_driver();
         app_task_spec_t usj_spec = {
             .name = "at_usj", .fn = at_usj_recv_task, .stack_bytes = APP_TASK_STACK_AT_USJ,
