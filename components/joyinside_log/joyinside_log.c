@@ -39,6 +39,11 @@
 static int _joyinside_log_level = JOYINSIDE_LOG_LEVEL_VERBOSE;
 static joyinside_log_func_t __joyinside_log_func = printf;
 
+int joyinside_log_get_level(void)
+{
+    return _joyinside_log_level;
+}
+
 void joyinside_log_set_level(int level)
 {
     _joyinside_log_level = level;

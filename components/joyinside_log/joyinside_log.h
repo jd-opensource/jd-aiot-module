@@ -12,6 +12,8 @@ enum {
     JOYINSIDE_LOG_LEVEL_ERROR,
 };
 
+#define JOYINSIDE_KV_LOG_LEVEL      "log_level"
+
 #ifndef joyinside_log_verbose
 #define joyinside_log_verbose(fmt, ...) joyinside_log_printf(JOYINSIDE_LOG_LEVEL_VERBOSE, fmt, ##__VA_ARGS__)
 #endif
@@ -31,6 +33,8 @@ enum {
 #ifndef joyinside_log_err
 #define joyinside_log_err(fmt, ...) joyinside_log_printf(JOYINSIDE_LOG_LEVEL_ERROR, fmt, ##__VA_ARGS__)
 #endif
+
+int joyinside_log_get_level(void);
 
 void joyinside_log_set_level(int level);
 
