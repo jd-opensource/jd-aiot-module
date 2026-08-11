@@ -22,11 +22,26 @@ typedef struct {
     int file_size;
     int download_size;
     int file_fd;
+    int last_progress;
 
     char *md5;
     mbedtls_md5_context md5_ctx;
     bool md5_initialized;
 } download_handle_t;
+
+/* 下载进度打印，每提升 10% 打印一次，完成时打印 100% */
+static void print_download_progress(int downloaded, int total, int *last_progress)
+{
+    if (total <= 0) {
+        return;
+    }
+
+    int percent = (int)((int64_t)downloaded * 100 / total);
+    if (percent >= *last_progress + 10 || percent >= 100) {
+        printf("download progress: %d%% (%d/%d)\n", percent, downloaded, total);
+        *last_progress = percent;
+    }
+}
 
 static int download_recv_cb(void *param, unsigned char *buf, int len, int offset, int content_length)
 {
@@ -58,6 +73,7 @@ static int download_recv_cb(void *param, unsigned char *buf, int len, int offset
     }
 
     handle->download_size += len;
+    print_download_progress(handle->download_size, content_length, &handle->last_progress);
     return 0;
 }
 
@@ -159,6 +175,68 @@ exit:
         free(handle);
     }
     return ret;
+}
+
+
+/* 简易下载：只根据 URL 下载到指定文件，不校验文件大小与 MD5 */
+typedef struct {
+    int fd;
+    int download_size;
+    int last_progress;
+} simple_download_ctx_t;
+
+static int simple_download_recv_cb(void *param, unsigned char *buf, int len, int offset, int content_length)
+{
+    simple_download_ctx_t *ctx = (simple_download_ctx_t *)param;
+
+    if (!ctx || ctx->fd < 0) {
+        return -1;
+    }
+
+    if (lseek(ctx->fd, offset, SEEK_SET) < 0) {
+        joyinside_log_err("lseek fail");
+        return -1;
+    }
+
+    ssize_t ret = write(ctx->fd, buf, len);
+    if (ret != len) {
+        joyinside_log_err("write fail, ret(%d), want(%d)", ret, len);
+        return -1;
+    }
+
+    ctx->download_size += len;
+    print_download_progress(ctx->download_size, content_length, &ctx->last_progress);
+    return 0;
+}
+
+int simple_file_download(char *url, char *file_path)
+{
+    int ret = -1;
+    simple_download_ctx_t ctx = { .fd = -1, .download_size = 0, .last_progress = 0 };
+
+    if (url == NULL || file_path == NULL) {
+        joyinside_log_err("Invalid param");
+        return -1;
+    }
+
+    ctx.fd = open(file_path, O_CREAT | O_RDWR | O_TRUNC, S_IRUSR | S_IWUSR);
+    if (ctx.fd < 0) {
+        joyinside_log_err("open file(%s) fail", file_path);
+        return -1;
+    }
+
+    ret = hal_http_download(url, 0, -1, -1, simple_download_recv_cb, (void *)&ctx);
+
+    fsync(ctx.fd);
+    close(ctx.fd);
+
+    if (ret != 0) {
+        joyinside_log_err("http download fail");
+        return -1;
+    }
+
+    joyinside_log_info("download success %s", file_path);
+    return 0;
 }
 
 
