@@ -602,8 +602,9 @@ CONFIG_VENDOR_DEFAULT=y
 # CONFIG_VENDOR_MEILING is not set
 # CONFIG_VENDOR_DEMO is not set
 # CONFIG_VENDOR_ZHIHUASHI is not set
-# CONFIG_DIALOGUE_SINGLE is not set
-CONFIG_DIALOGUE_MULITI=y
+# CONFIG_VENDOR_XIANGSHAN is not set
+CONFIG_DIALOGUE_SINGLE=y
+# CONFIG_DIALOGUE_MULITI is not set
 CONFIG_USE_VOLUME_DEFALUT_MAP=y
 # CONFIG_USE_LOGARITHMIC_FUCTION_MODEL is not set
 # CONFIG_USE_CUSTOM_VOLUME_MAP is not set
@@ -2754,13 +2755,6 @@ CONFIG_WIFI_PROV_STA_ALL_CHANNEL_SCAN=y
 # end of Wi-Fi Provisioning Manager
 
 #
-# Audio/Video Processor Configuration
-#
-# CONFIG_AUDIO_AFE_ENABLE is not set
-# CONFIG_MEDIA_DUMP_ENABLE is not set
-# end of Audio/Video Processor Configuration
-
-#
 # IoT Button
 #
 CONFIG_BUTTON_PERIOD_TIME_MS=5
@@ -3088,6 +3082,13 @@ CONFIG_ESP_WS_CLIENT_ENABLE_DYNAMIC_BUFFER=y
 CONFIG_UVC_INTERVAL_ARRAY_SIZE=3
 # CONFIG_UVC_CHECK_PAYLOAD_HEADER_EOH is not set
 # end of USB HOST UVC
+
+#
+# Audio/Video Processor Configuration
+#
+# CONFIG_AUDIO_AFE_ENABLE is not set
+# CONFIG_MEDIA_DUMP_ENABLE is not set
+# end of Audio/Video Processor Configuration
 # end of Component config
 
 CONFIG_IDF_EXPERIMENTAL_FEATURES=y
