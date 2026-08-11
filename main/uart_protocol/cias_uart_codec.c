@@ -46,6 +46,11 @@
 // US673 播放引擎失联判定阈值: 连续这么多次收不到 0x020d 即告警(不自动复位); 收到任意 0x020d 清零。
 #define CODEC_HANG_TIMEOUTS     6
 
+// 有声书流头 MP3 帧长上限(覆盖 320kbps/44.1k = 1045B); 静音缓冲按此尺寸, 帧对扫描窗按 BOOK_LEAD_SCAN_MAX。
+#define BOOK_MP3_FRAME_MAX      2048
+// 流头帧对定位的跨 feed 累积扫描窗。JD 有声书头带 ~5.6KB ID3v2 标签跨多个喂块, 须累积到此窗口才能找到帧对。
+#define BOOK_LEAD_SCAN_MAX      4096
+
 // US673编解码类型(init时各设一次): 下行mp3解码 / 上行opus编码
 #define CIAS_DEC_TYPE_MP3       0x00000001
 #define CIAS_ENC_TYPE_OPUS      0x00100000
@@ -109,6 +114,7 @@ static struct {
         bool underrun;                  // 有声书欠载中(缓冲空且本章未下完), 仅日志
         bool is_book;                   // 本轮 PLAY_CLOUD 是有声书(ESP32 拉流)而非云 TTS; 决定欠载是否告警
         bool book_lead_pending;         // 有声书首块前置静音帧待消费(见 play_data_write)
+        int  book_skip;                 // 流头 ID3v2 标签剩余待跳过字节(跨喂块); 0=不在跳过态
         bool prebuffering;              // 有声书开播预缓冲中: 攒够门槛前扣住 GET 不供数(见 play_serve_get_locked)
         bool followup_mic;              // 有声书结束后待"免唤醒开麦"(0x0114); 一次性, 唤醒/退出/新章开播即清
     } cloud;
@@ -482,23 +488,125 @@ static void play_serve_get_locked(void)
 static void play_data_write(const uint8_t *data, int len, bool require_book);
 static int mp3_frame_len(const uint8_t *h);   // 前向声明(定义在后)
 
+// 有声书流头状态(play_mutex 内): 帧对扫描的跨喂块累积缓冲, 由 book_lead_feed 喂入,
+// 由 set_book(true) / book_recover 复位。整轮一条流只复位一次, 标签字节经 book_skip 单独跳过。
+static uint8_t book_lead_buf[BOOK_LEAD_SCAN_MAX];
+static int     book_lead_len;
+
 // 有声书首块前置静音帧: 首个MP3帧前插 N 帧静音, 让 US673 解码器起播/续播先锁干净静音帧, 消除启播一声杂音。
-// 帧头复制自本流首帧(自适应采样率/码率), 负载全0=静音。须在 play_mutex 内调用。找不到同步头则原样写、不前置。
+// 帧头复制自本流首帧(自适应采样率/码率), 负载全0=静音。须在 play_mutex 内调用。
+// 单帧候选须靠"下一帧(跨过 frlen)也是同 ver/layer/采样率的合法帧"交叉确认才信, 否则 ID3 标签里
+// 偶发 0xFFEx 会被误当帧头错锁码率(慢放/变调)。确认边界前的引导字节(ID3/半帧)丢而不喂,
+// 让 US673 首个字节就是带真帧头的静音帧。跨喂块有状态: 流头 ID3v2 标签(JD 有声书 ~5.6KB)
+// 解析一次后经 book_skip 跳过; 帧对扫描累积进 book_lead_buf 直至命中(窗口 BOOK_LEAD_SCAN_MAX)。
 #define BOOK_SILENCE_FRAMES 3
-static int book_write_silence_lead(const uint8_t *data, int len)
+// 在给定窗口内定位"自相洽帧对", 命中返回首帧长并把帧头偏移写进 *out_fs; 找不到返回 0。
+static int book_find_frame_pair(const uint8_t *buf, int len, int *out_fs)
 {
     int fs = 0;
-    while (fs < len - 1 && !(data[fs] == 0xFF && (data[fs + 1] & 0xE0) == 0xE0)) { fs++; }
-    if (fs > len - 4) { play_ring_write(data, len); return len; }        // 本块无同步头: 原样写
-    int frlen = mp3_frame_len(data + fs);
-    if (frlen <= 0 || frlen > 1024) { play_ring_write(data, len); return len; }
-    if (fs > 0) { play_ring_write(data, fs); }                            // 首帧前引导字节(ID3/半帧)原样保留
-    static uint8_t sil[1024];                                            // play_mutex 内独占, 静态省栈
-    memcpy(sil, data + fs, 4);                                           // 帧头 copy 自本流首帧
-    memset(sil + 4, 0, frlen - 4);                                       // 负载清零=静音
-    for (int i = 0; i < BOOK_SILENCE_FRAMES; i++) { play_ring_write(sil, frlen); }
-    play_ring_write(data + fs, len - fs);                                // 首帧起的真实帧数据
-    return len + frlen * BOOK_SILENCE_FRAMES;
+    while (fs < len - 1) {
+        if (!(buf[fs] == 0xFF && (buf[fs + 1] & 0xE0) == 0xE0)) { fs++; continue; }
+        if (fs > len - 4) { break; }                                   // 此处凑不齐一个帧头
+        int f1 = mp3_frame_len(buf + fs);
+        if (f1 <= 0 || f1 > BOOK_MP3_FRAME_MAX) { fs++; continue; }
+        // 第二帧头须也在本窗口内才能交叉验证; 候选贴窗尾证实不了 → 跳过, 不赌单帧(正是误锁的那个bug)。
+        if (fs + f1 + 3 > len) { fs++; continue; }
+        const uint8_t *h2 = buf + fs + f1;
+        if (h2[0] != 0xFF || (h2[1] & 0xE0) != 0xE0) { fs++; continue; }
+        if (mp3_frame_len(h2) <= 0) { fs++; continue; }
+        // 跨帧恒定字段: ver+layer(h[1]&0x1E) 与 采样率索引(h[2]&0x0C); 码率/填充可随 VBR 变。
+        if (((buf[fs + 1] & 0x1E) != (h2[1] & 0x1E)) ||
+            ((buf[fs + 2] & 0x0C) != (h2[2] & 0x0C))) { fs++; continue; }
+        *out_fs = fs;
+        return f1;   // 两帧自相洽: 确认是真帧界
+    }
+    return 0;
+}
+
+// 流头 ID3v2 标签总长(含 10B 头 + v2.4 可选 10B footer), 非 ID3v2 返回 0。
+// v2.2 的 3 字节大小在 4 字节 syncsafe 解析下读法一致(其第 4 个 size 字节是保留 0)。
+static int book_id3v2_len(const uint8_t *data, int len)
+{
+    if (len < 10 || data[0] != 'I' || data[1] != 'D' || data[2] != '3') {
+        return 0;
+    }
+    if (data[3] == 0xFF || data[3] < 2) {
+        return 0;
+    }
+    int size = ((data[6] & 0x7F) << 21) | ((data[7] & 0x7F) << 14) |
+               ((data[8] & 0x7F) << 7) | (data[9] & 0x7F);
+    int total = 10 + size;
+    if (data[5] & 0x10) {
+        total += 10;   // v2.4 有 footer
+    }
+    return total;
+}
+
+// 有声书流头有状态处理(play_mutex 内, book 下行路径调用)。返回实际入环字节(含静音帧);
+// 跳过的标签字节不计入。
+static int book_lead_feed(const uint8_t *data, int len)
+{
+    int written = 0;
+
+    // 1) 流头: 解析一次 ID3v2 标签并入队待跳过。
+    if (_g.cloud.book_skip == 0 && book_lead_len == 0 && len >= 10) {
+        int tag = book_id3v2_len(data, len);
+        if (tag > 0) {
+            _g.cloud.book_skip = tag;
+            joyinside_log_info("<CIAS> 有声书 ID3v2 标签 %d 字节, 跳过", _g.cloud.book_skip);
+        }
+    }
+    // 2) 跳过标签字节(可跨多个喂块)。
+    if (_g.cloud.book_skip > 0) {
+        int skip = len > _g.cloud.book_skip ? _g.cloud.book_skip : len;
+        data += skip;
+        len -= skip;
+        _g.cloud.book_skip -= skip;
+        if (len == 0) {
+            return 0;   // 本块全是标签
+        }
+    }
+    // 3) 累积进扫描窗直至命中帧对; 命中则丢前缀、前置静音帧、把余下入环。
+    while (_g.cloud.book_lead_pending && len > 0) {
+        int room = BOOK_LEAD_SCAN_MAX - book_lead_len;
+        if (room <= 0) {
+            // 窗口耗尽仍无帧对: 流不是按帧对齐的 MP3(或标签长度撒谎)。原样喂,
+            // ai_book 的 no-drain 自愈是兜底。
+            joyinside_log_warn("<CIAS> 有声书流头扫描窗耗尽未命中帧对, 原样喂(依赖no-drain自愈兜底)");
+            play_ring_write(book_lead_buf, book_lead_len);
+            written += book_lead_len;
+            book_lead_len = 0;
+            _g.cloud.book_lead_pending = false;
+            break;
+        }
+        int n = len > room ? room : len;
+        memcpy(book_lead_buf + book_lead_len, data, n);
+        book_lead_len += n;
+        data += n;
+        len -= n;
+        int fs = 0;
+        int frlen = book_find_frame_pair(book_lead_buf, book_lead_len, &fs);
+        if (frlen > 0) {
+            // 丢 data[0..fs): 不喂, 让 US673 从带真帧头的静音帧起锁正确码率。
+            static uint8_t sil[BOOK_MP3_FRAME_MAX];   // play_mutex 内独占, 静态省栈
+            memcpy(sil, book_lead_buf + fs, 4);
+            memset(sil + 4, 0, frlen - 4);
+            for (int i = 0; i < BOOK_SILENCE_FRAMES; i++) {
+                play_ring_write(sil, frlen);
+                written += frlen;
+            }
+            play_ring_write(book_lead_buf + fs, book_lead_len - fs);
+            written += book_lead_len - fs;
+            book_lead_len = 0;
+            _g.cloud.book_lead_pending = false;
+        }
+    }
+    // 4) 余下字节直接入环。
+    if (len > 0) {
+        play_ring_write(data, len);
+        written += len;
+    }
+    return written;
 }
 
 // 有声书专用下行发送(与云TTS区分)。中止(唤醒/停播清 is_book)后残留 chunk 直接丢弃, 不发给 US673。
@@ -550,9 +658,8 @@ static void play_data_write(const uint8_t *data, int len, bool require_book)
         cias_message_send(BYLE_CODEC_NET_PLAY_START_CODEC, DEF_FILL, 0, NULL);
     }
     if (require_book && _g.cloud.book_lead_pending) {
-        // 有声书本轮首块: 前置静音帧(消除启播/续播杂音), 只做一次。
-        _g.cloud.book_lead_pending = false;
-        _g.stat.in += book_write_silence_lead(data, len);
+        // 有声书流头处理(跨喂块有状态: 跳ID3v2标签 + 帧对定位 + 前置静音), 别再预清 pending, 交 feed 状态机自身管理。
+        _g.stat.in += book_lead_feed(data, len);
     } else {
         play_ring_write(data, len);
         _g.stat.in += len;
@@ -695,6 +802,10 @@ void cias_play_set_book(bool is_book)
     _g.cloud.is_book = is_book;
     _g.cloud.prebuffering = is_book;   // 有声书: 进入开播预缓冲; 退出有声书态: 清
     _g.cloud.book_lead_pending = is_book;   // 有声书本轮首块前置静音帧(消除启播/续播杂音); 退出态清零
+    if (is_book) {
+        _g.cloud.book_skip = 0;              // 新一轮: 复位流头ID3v2跳过状态, 重扫流头
+        book_lead_len = 0;
+    }
     if (!is_book) _g.cloud.underrun = false;   // 退出有声书: 清欠载日志状态
     if (is_book) _g.cloud.followup_mic = false;   // 新一章正文开播(非对话): 撤销待免唤醒开麦, 免章间误开麦
     xSemaphoreGive(_g.play_mutex);
