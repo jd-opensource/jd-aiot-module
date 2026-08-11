@@ -311,9 +311,9 @@ static uint16_t value_to_protocol(const xiot_prop_val_t *val, uint8_t *payload, 
         }
         payload[offset++] = UART_XIOT_FORMAT_NUMBER;
         payload[offset++] = 6;
-        uint64_t scaled = (uint64_t)(val->f * 1000000);
-        PAYLOAD_SET_UINT32(payload, offset, (uint32_t)(scaled >> 32));
-        PAYLOAD_SET_UINT32(payload, offset, (uint32_t)scaled);
+        uint64_t scaled = (uint64_t)(int64_t)(val->f * 1000000);
+        PAYLOAD_SET_I32(payload, offset, (int32_t)(scaled >> 32));
+        PAYLOAD_SET_I32(payload, offset, (int32_t)scaled);
         break;
     }
     case XIOT_PROPERTY_TYPE_STRING: {

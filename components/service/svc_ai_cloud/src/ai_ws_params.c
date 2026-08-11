@@ -66,8 +66,7 @@ char *ai_ws_generate_auth_params(const char *access_key_id, const char *access_k
                         strlen("&accessTimestamp=") + strlen(timestamp_str) +
                         strlen("&accessNonce=") + strlen(nonce) +
                         strlen("&accessVersion=") + strlen(version) +
-                        strlen("&accessSign=") + strlen(signature) + 1 +
-                        strlen("&interruptCleanAsrBuf=true") + 1;
+                        strlen("&accessSign=") + strlen(signature) + 1;
 
     params = (char *)app_mem_alloc(params_len);
     if (!params) {
@@ -78,7 +77,7 @@ char *ai_ws_generate_auth_params(const char *access_key_id, const char *access_k
 
     snprintf(params, params_len,
              "?interruptCleanAsrBuf=true&feature=AUDIO_BOOK_V2&botId=%s&sessionId=%s&requestId=%s&accessKeyId=%s"
-             "&accessTimestamp=%s&accessNonce=%s&accessVersion=%s&accessSign=%s&interruptCleanAsrBuf=true",
+             "&accessTimestamp=%s&accessNonce=%s&accessVersion=%s&accessSign=%s",
              botid, session_id, request_id, access_key_id,
              timestamp_str, nonce, version, signature);
 
