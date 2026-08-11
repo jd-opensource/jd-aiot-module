@@ -44,6 +44,8 @@ extern bool joyinside_reconnecting(void);  // main.c: WS 是否正在重连
 #define BOOK_DRAIN_WAIT_MS      ((PLAY_RING_BUF_SIZE / 8192) * 1000 + 20000)
 #define BOOK_POLL_MS            100
 #define BOOK_IDLE_NODRAIN_MS    15000       // 突发滞回空闲期无消耗告警间隔: 缓冲这么久不降只告警(不硬停, 防合法插播误杀), US673恢复拉取即自愈
+#define BOOK_IDLE_RECOVER_MS    60000       // 空闲期缓冲这么久没有任何消耗 → 硬超时自愈(重启US673播放引擎+从头重播); 合法插播/提示音只持几秒,60s无任何消耗即解码器卡死
+#define BOOK_RECOVER_MAX        2           // 每次空闲卡死episode最多自愈重播轮数, 超过放弃本章
 #define BOOK_DL_RESUME_DELAY_MS 300         // 断点续传重连前退避
 #define BOOK_DL_MAX_STALL       3           // 连续"重连无进展"上限: 判定真失败则放弃
 // 卡死主动重连: 缓冲近空 + 下载持续几乎无进展达 ABORT_MS → 主动掐连接交外层 Range 续传, 缩短卡死静音。
@@ -371,22 +373,44 @@ static void book_task(void *arg)
                 _b.dl_paused = false;
                 joyinside_log_info("<BOOK-NET> buffer full, pause DL; idle until low-water %dKB", BOOK_RING_LOW_WATER / 1024);
                 // 无"缓冲降到低水位"事件源, 轮询是既有模式(同 book_wait_until, BOOK_POLL_MS 节拍)。
-                //   无消耗看门狗: 缓冲 BOOK_IDLE_NODRAIN_MS 内不下降=US673 挂死 → 硬停, 不无限空等(lessons #18)。
+                //   无消耗看门狗: 缓冲 BOOK_IDLE_NODRAIN_MS 内不下降先告警(不硬停,防合法插播误杀);
+                //   达 BOOK_IDLE_RECOVER_MS 仍无任何消耗 → 硬超时自愈: 重启 US673 播放引擎并从头重播(最多 BOOK_RECOVER_MAX 次,
+                //   合法插播/提示音只持几秒,60s零消耗即解码器卡死)。15s告警节流与最后排空计时拆分, 保证硬超时不被告警刷新破坏。
                 long     idle_ref = cias_play_pending_bytes();
-                uint64_t idle_ms  = joyinside_get_tick_ms();
+                uint64_t idle_ms  = joyinside_get_tick_ms();   // 最后一次真实消耗时刻(仅进度刷新)
+                uint64_t last_warn = 0;                        // 15s 告警节流
                 uint64_t last_plog = 0;
+                int      recovers = 0;
                 while (!_b.stop_req && cias_play_pending_bytes() > BOOK_RING_LOW_WATER) {
                     long p = cias_play_pending_bytes();
                     uint64_t now = joyinside_get_tick_ms();
                     if (p < idle_ref) {                              // 有消耗: 刷新基线
                         idle_ref = p; idle_ms = now;
-                    } else if (now - idle_ms >= BOOK_IDLE_NODRAIN_MS) {
+                    } else if (now - idle_ms >= BOOK_IDLE_NODRAIN_MS && now - last_warn >= BOOK_IDLE_NODRAIN_MS) {
                         // 缓冲长时间不降: US673 暂时没在拉 book ring —— 可能挂死, 也可能被提示音/插播等更高优先级源
-                        //   合法占用播放器。★不硬停(否则合法插播 >15s 会误杀本章 not-finished), 只告警并重置基线继续等;
-                        //   US673 恢复拉取(缓冲重新下降)即自动续 burst; 真·永久挂死则静默等到 stop_req/重唤醒(US673 侧有自身 GET 看门狗)。
-                        joyinside_log_warn("<BOOK> idle no-drain %dms (buf ~%ldKB held: US673 stalled or prompt busy), keep waiting",
-                                           BOOK_IDLE_NODRAIN_MS, (long)(p / 1024));
-                        idle_ms = now;
+                        //   合法占用播放器。★告警但不刷新"最后消耗"基线(只刷新告警节流), 让 RECOVER 硬超时语义稳定; 15s只告警。
+                        joyinside_log_warn("<BOOK> idle no-drain %llums (buf ~%ldKB held: US673 stalled or prompt busy), keep waiting",
+                                           (unsigned long long)(now - idle_ms), (long)(p / 1024));
+                        last_warn = now;
+                    }
+                    // 硬超时自愈: 60s 缓冲没任何真实消耗 → 重启 US673 播放引擎 + 从头重播本章。
+                    //   ★从头而非精确断点: 卡死点常落在 ID3v2 标签中间流头, 精确续播会重喂标签残留再卡;
+                    //   标签只几KB, 重下载代价近零, 驱动会重新剥除(book_lead_feed)。
+                    if (recovers < BOOK_RECOVER_MAX && now - idle_ms >= BOOK_IDLE_RECOVER_MS) {
+                        recovers++;
+                        joyinside_log_warn("<BOOK> idle no-drain %llums, 自愈#%d: 重启US673播放引擎并从头重播本章",
+                                           (unsigned long long)(now - idle_ms), recovers);
+                        if (cias_book_recover()) {
+                            dctx.pos  = 0;                           // 从头重播
+                            idle_ms   = now;                         // 重播复位 no-drain 计时
+                            last_warn = now;
+                            last_plog = 0;
+                            break;                                   // 出 idle 环 → 外层 while 从 pos=0 重新 GET
+                        }
+                        joyinside_log_err("<BOOK> book recover 失败(%d/%d): US673无响应/道被占, 放弃本轮",
+                                          recovers, BOOK_RECOVER_MAX);
+                        _b.stop_req = true;
+                        break;
                     }
                     // 空闲期下载暂停、只有播放在推进: 定期打播放进度(与下载健康日志同 BOOK_DL_LOG_MS 节拍), 否则空闲期无任何进度可见。
                     if (now - last_plog >= BOOK_DL_LOG_MS) {

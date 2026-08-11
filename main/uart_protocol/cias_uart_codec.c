@@ -795,6 +795,66 @@ void cias_play_data_reset(void)
     xSemaphoreGive(_g.play_mutex);
 }
 
+// 有声书 no-drain 自愈: 本轮 ring 长时间不被 US673 拉取(缓冲不降)时, 重启其播放引擎让解码器
+// 重新从干净 0x0201 锁定(常因流头喂进了 ID3v2 标签残留卡死解码器, 见 book_lead_feed)。流程:
+//   前置(锁内) 仅当书轮仍持道(is_book && PLAY_CLOUD)才动手 —— 提示音/唤醒各占其道, 不可打扰;
+//   复位本地道(play/ring/收尾/预缓冲/流头跳过态清空) → 书回放到头会被 set_book 重新arm;
+//   握手免锁(与提示音任务同套信号量; 若提示音抢道赢, 后置复查检出并报告失败, 不跨道喂数)。
+// 返回 true=引擎已重启(书任务接着从头重播), false=本轮已不持道/握手失败(放弃本轮)。
+bool cias_book_recover(void)
+{
+    xSemaphoreTake(_g.play_mutex, portMAX_DELAY);
+    if (!(_g.cloud.is_book && _g.play == PLAY_CLOUD)) {
+        int p = _g.play;
+        xSemaphoreGive(_g.play_mutex);
+        joyinside_log_warn("<CIAS> book recover 跳过: 道不在书轮(play=%d is_book=0)", p);
+        return false;
+    }
+    // 复位本地道状态(保持 is_book, 让书任务能继续); 重arm预缓冲+流头跳过, 回放会重走剥标签/静音前置。
+    _g.play = PLAY_IDLE;
+    _g.play_started = false;
+    play_ring_reset();
+    drain_wdt_disarm();
+    _g.cloud.parked_get = false;
+    _g.cloud.end_sent = false;
+    _g.cloud.tts_done = false;
+    _g.cloud.underrun = false;
+    _g.cloud.prebuffering = true;   // 重arm: 回放前重新预缓冲
+    _g.cloud.book_skip = 0;         // 重新解析流头(ID3v2 标签)
+    book_lead_len = 0;
+    _g.cloud.book_lead_pending = true;
+    bool was_book = _g.cloud.is_book;   // 恒true(上面已查), 留作断言意图
+    xSemaphoreGive(_g.play_mutex);
+
+    joyinside_log_info("<CIAS> book recover: 重启 US673 播放引擎(等TTS停止确认+START握手)");
+    xSemaphoreTake(_g.prompt_stop_sem, 0);   // 清陈旧
+    cias_message_send(BYLE_CODEC_INTERRUPT_TTS_PLAY, DEF_FILL, 0, NULL);
+    if (xSemaphoreTake(_g.prompt_stop_sem, pdMS_TO_TICKS(400)) != pdTRUE) {
+        joyinside_log_warn("<CIAS> book recover: 未收TTS停止确认, 仍尝试START");
+    }
+    bool started = false;
+    for (int attempt = 0; attempt < PROMPT_START_RETRY; attempt++) {
+        xSemaphoreTake(_g.prompt_get_sem, 0);   // 清陈旧
+        cias_message_send(BYLE_CODEC_NET_PLAY_START_CODEC, DEF_FILL, 0, NULL);
+        if (xSemaphoreTake(_g.prompt_get_sem, pdMS_TO_TICKS(PROMPT_START_GET_WAIT_MS)) == pdTRUE) {
+            started = true;
+            break;
+        }
+        joyinside_log_warn("<CIAS> book recover: START无GET确认, 重发START(第%d次)", attempt + 1);
+    }
+    // 后置复查(锁内): 握手免锁期间若被提示音/唤醒抢道, 报告失败让书任务停止喂数。
+    xSemaphoreTake(_g.play_mutex, portMAX_DELAY);
+    bool ok = started && !play_is_prompt(_g.play) && was_book;
+    xSemaphoreGive(_g.play_mutex);
+    if (!ok) {
+        joyinside_log_warn("<CIAS> book recover: 握手%s但道被抢占, 放弃本轮",
+                           started ? "成功" : "失败");
+    } else {
+        joyinside_log_info("<CIAS> book recover: 播放引擎已重启");
+    }
+    return ok;
+}
+
 // 标记本轮下行播放是否为有声书(ESP32从CDN拉流)。开播置1、收尾/中止置0; 用于区分有声书欠载与云TTS瞬时空缓冲。
 void cias_play_set_book(bool is_book)
 {
