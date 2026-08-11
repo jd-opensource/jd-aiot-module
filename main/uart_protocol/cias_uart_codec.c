@@ -806,8 +806,9 @@ bool cias_book_recover(void)
     xSemaphoreTake(_g.play_mutex, portMAX_DELAY);
     if (!(_g.cloud.is_book && _g.play == PLAY_CLOUD)) {
         int p = _g.play;
+        bool bk = _g.cloud.is_book;
         xSemaphoreGive(_g.play_mutex);
-        joyinside_log_warn("<CIAS> book recover 跳过: 道不在书轮(play=%d is_book=0)", p);
+        joyinside_log_warn("<CIAS> book recover 跳过: 道不在书轮(play=%d is_book=%d)", p, bk);
         return false;
     }
     // 复位本地道状态(保持 is_book, 让书任务能继续); 重arm预缓冲+流头跳过, 回放会重走剥标签/静音前置。
@@ -823,7 +824,6 @@ bool cias_book_recover(void)
     _g.cloud.book_skip = 0;         // 重新解析流头(ID3v2 标签)
     book_lead_len = 0;
     _g.cloud.book_lead_pending = true;
-    bool was_book = _g.cloud.is_book;   // 恒true(上面已查), 留作断言意图
     xSemaphoreGive(_g.play_mutex);
 
     joyinside_log_info("<CIAS> book recover: 重启 US673 播放引擎(等TTS停止确认+START握手)");
@@ -842,9 +842,10 @@ bool cias_book_recover(void)
         }
         joyinside_log_warn("<CIAS> book recover: START无GET确认, 重发START(第%d次)", attempt + 1);
     }
-    // 后置复查(锁内): 握手免锁期间若被提示音/唤醒抢道, 报告失败让书任务停止喂数。
+    // 后置复查(锁内): 握手免锁期间若被提示音抢道(play_is_prompt)或书轮被唤醒/停播中止(is_book清),
+    // 报告失败让书任务停止喂数(不跨道喂)。
     xSemaphoreTake(_g.play_mutex, portMAX_DELAY);
-    bool ok = started && !play_is_prompt(_g.play) && was_book;
+    bool ok = started && !play_is_prompt(_g.play) && _g.cloud.is_book;
     xSemaphoreGive(_g.play_mutex);
     if (!ok) {
         joyinside_log_warn("<CIAS> book recover: 握手%s但道被抢占, 放弃本轮",
