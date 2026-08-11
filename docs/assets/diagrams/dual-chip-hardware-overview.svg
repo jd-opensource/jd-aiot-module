@@ -1,0 +1,109 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 520" role="img" aria-labelledby="title desc" font-family="'Segoe UI','Microsoft YaHei',sans-serif">
+  <title id="title">ESP32-S3 与 US673 双芯片硬件结构</title>
+  <desc id="desc">ESP32-S3 负责运算、存储和联网，US673 负责本地唤醒与音频编解码；两颗芯片通过 UART2 上的 CIAS 协议通信，并分别连接 PC、MCU host、麦克风和扬声器。</desc>
+
+  <defs>
+    <linearGradient id="espBg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#e8f1fb"/>
+      <stop offset="1" stop-color="#cfe2f7"/>
+    </linearGradient>
+    <linearGradient id="usBg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fdeede"/>
+      <stop offset="1" stop-color="#f9d9b8"/>
+    </linearGradient>
+    <linearGradient id="deviceBg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#eef2f7"/>
+      <stop offset="1" stop-color="#dce4ee"/>
+    </linearGradient>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#5a6473"/>
+    </marker>
+  </defs>
+
+  <rect width="980" height="520" fill="#fafbfc"/>
+  <text x="490" y="30" text-anchor="middle" font-size="19" font-weight="700" fill="#1a202c">ESP32-S3 + US673 双芯片硬件结构</text>
+  <text x="490" y="50" text-anchor="middle" font-size="12" fill="#6b7280">通用运算与联网 · 实时语音处理 · 独立固件协同</text>
+
+  <!-- ESP32-S3 -->
+  <rect x="40" y="74" width="410" height="338" rx="14" fill="url(#espBg)" stroke="#2b6cb0" stroke-width="2"/>
+  <text x="245" y="102" text-anchor="middle" font-size="16" font-weight="700" fill="#1a4a82">ESP32-S3 主控</text>
+
+  <rect x="60" y="120" width="180" height="78" rx="8" fill="#ffffff" stroke="#2b6cb0" stroke-width="1.2"/>
+  <text x="150" y="145" text-anchor="middle" font-size="13" font-weight="700" fill="#1a4a82">双核 Xtensa LX7</text>
+  <text x="150" y="166" text-anchor="middle" font-size="11" fill="#3a6ea5">最高 240 MHz</text>
+  <text x="150" y="183" text-anchor="middle" font-size="10" fill="#5a7ea5">业务逻辑 · 协议栈</text>
+
+  <rect x="250" y="120" width="180" height="78" rx="8" fill="#ffffff" stroke="#2b6cb0" stroke-width="1.2"/>
+  <text x="340" y="145" text-anchor="middle" font-size="13" font-weight="700" fill="#1a4a82">存储</text>
+  <text x="340" y="166" text-anchor="middle" font-size="11" fill="#3a6ea5">Flash 16 MB</text>
+  <text x="340" y="183" text-anchor="middle" font-size="10" fill="#5a7ea5">PSRAM 8 MB · Octal 80 MHz</text>
+
+  <rect x="60" y="210" width="180" height="72" rx="8" fill="#ffffff" stroke="#2b6cb0" stroke-width="1.2"/>
+  <text x="150" y="236" text-anchor="middle" font-size="13" font-weight="700" fill="#1a4a82">无线连接</text>
+  <text x="150" y="259" text-anchor="middle" font-size="11" fill="#3a6ea5">Wi-Fi 2.4 GHz · BLE</text>
+
+  <rect x="250" y="210" width="180" height="72" rx="8" fill="#ffffff" stroke="#2b6cb0" stroke-width="1.2"/>
+  <text x="340" y="236" text-anchor="middle" font-size="13" font-weight="700" fill="#1a4a82">外部接口</text>
+  <text x="340" y="255" text-anchor="middle" font-size="10" fill="#3a6ea5">原生 USB / USB-JTAG</text>
+  <text x="340" y="270" text-anchor="middle" font-size="10" fill="#3a6ea5">UART1 @ 115200</text>
+
+  <rect x="60" y="300" width="370" height="82" rx="8" fill="#ffffff" stroke="#c97a3a" stroke-width="1.2" stroke-dasharray="4 3"/>
+  <text x="245" y="326" text-anchor="middle" font-size="13" font-weight="700" fill="#a35a1f">CIAS 驱动与音频路由</text>
+  <text x="245" y="348" text-anchor="middle" font-size="11" fill="#a35a1f">唤醒上报 · 上下行音频 · 播放数据 · OTA</text>
+  <text x="245" y="366" text-anchor="middle" font-size="10" fill="#c97a3a">US673 通道的唯一拥有者</text>
+
+  <!-- US673 -->
+  <rect x="530" y="74" width="410" height="338" rx="14" fill="url(#usBg)" stroke="#c97a3a" stroke-width="2"/>
+  <text x="735" y="102" text-anchor="middle" font-size="16" font-weight="700" fill="#8a4a1a">US673 语音协处理器</text>
+
+  <rect x="550" y="120" width="180" height="78" rx="8" fill="#ffffff" stroke="#c97a3a" stroke-width="1.2"/>
+  <text x="640" y="146" text-anchor="middle" font-size="13" font-weight="700" fill="#8a4a1a">本地唤醒 KWS</text>
+  <text x="640" y="168" text-anchor="middle" font-size="11" fill="#a35a1f">离线检测 · 持续监听</text>
+  <text x="640" y="184" text-anchor="middle" font-size="10" fill="#c47a3a">唤醒事件上报 ESP32</text>
+
+  <rect x="740" y="120" width="180" height="78" rx="8" fill="#ffffff" stroke="#c97a3a" stroke-width="1.2"/>
+  <text x="830" y="146" text-anchor="middle" font-size="13" font-weight="700" fill="#8a4a1a">音频编解码</text>
+  <text x="830" y="168" text-anchor="middle" font-size="11" fill="#a35a1f">MP3 解码</text>
+  <text x="830" y="184" text-anchor="middle" font-size="10" fill="#c47a3a">OPUS 编码</text>
+
+  <rect x="550" y="210" width="180" height="72" rx="8" fill="#ffffff" stroke="#c97a3a" stroke-width="1.2"/>
+  <text x="640" y="236" text-anchor="middle" font-size="13" font-weight="700" fill="#8a4a1a">麦克风采集</text>
+  <text x="640" y="259" text-anchor="middle" font-size="11" fill="#a35a1f">拾音 · AEC</text>
+
+  <rect x="740" y="210" width="180" height="72" rx="8" fill="#ffffff" stroke="#c97a3a" stroke-width="1.2"/>
+  <text x="830" y="236" text-anchor="middle" font-size="13" font-weight="700" fill="#8a4a1a">扬声器驱动</text>
+  <text x="830" y="259" text-anchor="middle" font-size="11" fill="#a35a1f">语音与提示音播放</text>
+
+  <rect x="550" y="300" width="370" height="82" rx="8" fill="#ffffff" stroke="#c97a3a" stroke-width="1.2" stroke-dasharray="4 3"/>
+  <text x="735" y="327" text-anchor="middle" font-size="13" font-weight="700" fill="#8a4a1a">独立语音固件</text>
+  <text x="735" y="349" text-anchor="middle" font-size="11" fill="#a35a1f">实时音频处理不受 Wi-Fi / TLS 抖动影响</text>
+  <text x="735" y="367" text-anchor="middle" font-size="10" fill="#c97a3a">与 ESP32 固件版本匹配 · 成对升级</text>
+
+  <!-- Inter-chip link -->
+  <line x1="450" y1="341" x2="530" y2="341" stroke="#5a6473" stroke-width="2.2" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
+  <rect x="457" y="299" width="66" height="33" rx="6" fill="#fafbfc"/>
+  <text x="490" y="311" text-anchor="middle" font-size="9" font-weight="700" fill="#3a4252">UART2</text>
+  <text x="490" y="324" text-anchor="middle" font-size="9" fill="#5a6473">1 Mbps · CIAS</text>
+
+  <!-- External devices -->
+  <rect x="40" y="446" width="190" height="52" rx="9" fill="url(#deviceBg)" stroke="#5a6473" stroke-width="1.2"/>
+  <text x="135" y="468" text-anchor="middle" font-size="12" font-weight="700" fill="#3a4252">PC</text>
+  <text x="135" y="485" text-anchor="middle" font-size="10" fill="#5a6473">原生 USB / USB-JTAG</text>
+
+  <rect x="260" y="446" width="190" height="52" rx="9" fill="url(#deviceBg)" stroke="#5a6473" stroke-width="1.2"/>
+  <text x="355" y="468" text-anchor="middle" font-size="12" font-weight="700" fill="#3a4252">MCU host</text>
+  <text x="355" y="485" text-anchor="middle" font-size="10" fill="#5a6473">UART1 · AT 帧</text>
+
+  <rect x="530" y="446" width="190" height="52" rx="9" fill="url(#deviceBg)" stroke="#5a6473" stroke-width="1.2"/>
+  <text x="625" y="468" text-anchor="middle" font-size="12" font-weight="700" fill="#3a4252">麦克风阵列</text>
+  <text x="625" y="485" text-anchor="middle" font-size="10" fill="#5a6473">采集语音</text>
+
+  <rect x="750" y="446" width="190" height="52" rx="9" fill="url(#deviceBg)" stroke="#5a6473" stroke-width="1.2"/>
+  <text x="845" y="468" text-anchor="middle" font-size="12" font-weight="700" fill="#3a4252">扬声器</text>
+  <text x="845" y="485" text-anchor="middle" font-size="10" fill="#5a6473">播放音频</text>
+
+  <line x1="135" y1="412" x2="135" y2="446" stroke="#5a6473" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <line x1="355" y1="412" x2="355" y2="446" stroke="#5a6473" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <line x1="625" y1="446" x2="625" y2="412" stroke="#5a6473" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <line x1="845" y1="412" x2="845" y2="446" stroke="#5a6473" stroke-width="1.6" marker-end="url(#arrow)"/>
+</svg>

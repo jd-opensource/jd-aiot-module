@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 360" role="img" aria-labelledby="title desc" font-family="'Segoe UI','Microsoft YaHei',sans-serif">
+  <title id="title">Kconfig 配置影响范围</title>
+  <desc id="desc">Kconfig 项编译为 CONFIG_* 宏决定固件行为:WAKEUP_WORD 须同步换 US673 KWS 模型固件,DIALOGUE_MODE 运行时也可经 AT 改,NEAR_WAKE_ENABLE_DEFAULT 控制多设备仲裁(默认关)。</desc>
+
+  <defs>
+    <linearGradient id="kBg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#e8f1fb"/>
+      <stop offset="1" stop-color="#cfe2f7"/>
+    </linearGradient>
+    <linearGradient id="cBg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#eef2f7"/>
+      <stop offset="1" stop-color="#dce4ee"/>
+    </linearGradient>
+    <linearGradient id="bBg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#eaf7ee"/>
+      <stop offset="1" stop-color="#cdebd6"/>
+    </linearGradient>
+    <linearGradient id="wBg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fdeede"/>
+      <stop offset="1" stop-color="#f9d9b8"/>
+    </linearGradient>
+    <linearGradient id="dBg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f1ecfe"/>
+      <stop offset="1" stop-color="#e0d4fb"/>
+    </linearGradient>
+    <linearGradient id="nBg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fdeede"/>
+      <stop offset="1" stop-color="#f9d9b8"/>
+    </linearGradient>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#5a6473"/>
+    </marker>
+  </defs>
+
+  <rect width="880" height="360" fill="#fafbfc"/>
+  <text x="440" y="30" text-anchor="middle" font-size="19" font-weight="700" fill="#1a202c">Kconfig 配置影响范围</text>
+  <text x="440" y="50" text-anchor="middle" font-size="12" fill="#6b7280">编译期宏 CONFIG_* 决定固件行为</text>
+
+  <!-- Kconfig -->
+  <rect x="40" y="150" width="160" height="60" rx="10" fill="url(#kBg)" stroke="#2b6cb0" stroke-width="1.8"/>
+  <text x="120" y="178" text-anchor="middle" font-size="13" font-weight="700" fill="#1a4a82">Kconfig 项</text>
+  <text x="120" y="196" text-anchor="middle" font-size="10" fill="#3a6ea5">menuconfig</text>
+
+  <!-- CONFIG_* -->
+  <rect x="280" y="150" width="160" height="60" rx="10" fill="url(#cBg)" stroke="#5a6473" stroke-width="1.6"/>
+  <text x="360" y="178" text-anchor="middle" font-size="13" font-weight="700" fill="#3a4252">编译期宏</text>
+  <text x="360" y="196" text-anchor="middle" font-size="11" fill="#5a6473">CONFIG_*</text>
+
+  <!-- 固件行为 -->
+  <rect x="520" y="150" width="160" height="60" rx="10" fill="url(#bBg)" stroke="#4a9d63" stroke-width="1.8"/>
+  <text x="600" y="178" text-anchor="middle" font-size="13" font-weight="700" fill="#2f6b43">固件行为</text>
+  <text x="600" y="196" text-anchor="middle" font-size="10" fill="#3d6b50">build 时定</text>
+
+  <!-- main arrows -->
+  <line x1="200" y1="180" x2="280" y2="180" stroke="#5a6473" stroke-width="1.8" marker-end="url(#arrow)"/>
+  <line x1="440" y1="180" x2="520" y2="180" stroke="#5a6473" stroke-width="1.8" marker-end="url(#arrow)"/>
+
+  <!-- dashed branches from Kconfig -->
+  <!-- WAKEUP_WORD -> US673 KWS -->
+  <path d="M120 150 C 120 110, 760 60, 760 100" fill="none" stroke="#c97a3a" stroke-width="1.4" stroke-dasharray="5 4" marker-end="url(#arrow)"/>
+  <rect x="690" y="90" width="180" height="50" rx="8" fill="url(#wBg)" stroke="#c97a3a" stroke-width="1.3"/>
+  <text x="780" y="112" text-anchor="middle" font-size="11" font-weight="700" fill="#8a4a1a">US673 KWS 模型</text>
+  <text x="780" y="128" text-anchor="middle" font-size="10" fill="#a35a1f">必须同步换固件</text>
+  <text x="400" y="80" text-anchor="middle" font-size="10" fill="#a35a1f">WAKEUP_WORD</text>
+
+  <!-- DIALOGUE_MODE -> 运行时 AT -->
+  <path d="M120 210 C 120 280, 760 280, 780 250" fill="none" stroke="#7c3aed" stroke-width="1.4" stroke-dasharray="5 4" marker-end="url(#arrow)"/>
+  <rect x="690" y="220" width="180" height="50" rx="8" fill="url(#dBg)" stroke="#7c3aed" stroke-width="1.3"/>
+  <text x="780" y="242" text-anchor="middle" font-size="11" font-weight="700" fill="#6d28d9">运行时 AT 0x0F08</text>
+  <text x="780" y="258" text-anchor="middle" font-size="10" fill="#7c3aed">也可切单/多轮</text>
+  <text x="400" y="300" text-anchor="middle" font-size="10" fill="#7c3aed">DIALOGUE_MODE</text>
+
+  <!-- NEAR_WAKE -> 多设备仲裁 -->
+  <path d="M120 210 C 200 330, 500 340, 600 300" fill="none" stroke="#c97a3a" stroke-width="1.4" stroke-dasharray="5 4" marker-end="url(#arrow)"/>
+  <rect x="520" y="280" width="160" height="50" rx="8" fill="url(#nBg)" stroke="#c97a3a" stroke-width="1.3"/>
+  <text x="600" y="302" text-anchor="middle" font-size="11" font-weight="700" fill="#8a4a1a">多设备仲裁</text>
+  <text x="600" y="318" text-anchor="middle" font-size="10" fill="#a35a1f">默认关</text>
+  <text x="300" y="345" text-anchor="middle" font-size="10" fill="#a35a1f">NEAR_WAKE_ENABLE_DEFAULT</text>
+
+  <text x="440" y="350" text-anchor="middle" font-size="11" fill="#6b7280">实线 = 编译期决定 · 虚线 = 各项特有约束</text>
+</svg>

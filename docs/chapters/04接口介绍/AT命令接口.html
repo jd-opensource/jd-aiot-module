@@ -1,0 +1,3159 @@
+
+<!doctype html>
+<html lang="zh" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="ESP32-S3 主控 + US673 语音协处理芯片的 AI 音箱 / 有声书固件文档">
+      
+      
+      
+      
+        <link rel="prev" href="%E4%BA%8B%E4%BB%B6%E6%80%BB%E7%BA%BFAPI.html">
+      
+      
+        <link rel="next" href="%E7%89%A9%E6%A8%A1%E5%9E%8B%E4%B8%8EIoT%E4%BA%91.html">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.7.7">
+    
+    
+      
+        <title>4.2 AT 命令接口 - Joyinside ESP32-S3 固件文档</title>
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/stylesheets/main.ec1eaa64.min.css">
+      
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/palette.ab4e12ef.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        
+        <link rel="stylesheet" href="../../assets/external/fonts.googleapis.com/css.49ea35f2.css">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/stylesheets/extra-v3.css">
+    
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#42-at" class="md-skip">
+          跳转至
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="页眉">
+    <a href="../../index.html" title="Joyinside ESP32-S3 固件文档" class="md-header__button md-logo" aria-label="Joyinside ESP32-S3 固件文档" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M6 4h12v1h3v2h-3v2h3v2h-3v2h3v2h-3v2h3v2h-3v1H6v-1H3v-2h3v-2H3v-2h3v-2H3V9h3V7H3V5h3zm5 11v3h1v-3zm2 0v3h1v-3zm2 0v3h1v-3z"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            Joyinside ESP32-S3 固件文档
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              4.2 AT 命令接口
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="切换到深色模式"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="切换到深色模式" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m17.75 4.09-2.53 1.94.91 3.06-2.63-1.81-2.63 1.81.91-3.06-2.53-1.94L12.44 4l1.06-3 1.06 3zm3.5 6.91-1.64 1.25.59 1.98-1.7-1.17-1.7 1.17.59-1.98L15.75 11l2.06-.05L18.5 9l.69 1.95zm-2.28 4.95c.83-.08 1.72 1.1 1.19 1.85-.32.45-.66.87-1.08 1.27C15.17 23 8.84 23 4.94 19.07c-3.91-3.9-3.91-10.24 0-14.14.4-.4.82-.76 1.27-1.08.75-.53 1.93.36 1.85 1.19-.27 2.86.69 5.83 2.89 8.02a9.96 9.96 0 0 0 8.02 2.89m-1.64 2.02a12.08 12.08 0 0 1-7.8-3.47c-2.17-2.19-3.33-5-3.49-7.82-2.81 3.14-2.7 7.96.31 10.98 3.02 3.01 7.84 3.12 10.98.31"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="切换到浅色模式"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="切换到浅色模式" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 7a5 5 0 0 1 5 5 5 5 0 0 1-5 5 5 5 0 0 1-5-5 5 5 0 0 1 5-5m0 2a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3m0-7 2.39 3.42C13.65 5.15 12.84 5 12 5s-1.65.15-2.39.42zM3.34 7l4.16-.35A7.2 7.2 0 0 0 5.94 8.5c-.44.74-.69 1.5-.83 2.29zm.02 10 1.76-3.77a7.131 7.131 0 0 0 2.38 4.14zM20.65 7l-1.77 3.79a7.02 7.02 0 0 0-2.38-4.15zm-.01 10-4.14.36c.59-.51 1.12-1.14 1.54-1.86.42-.73.69-1.5.83-2.29zM12 22l-2.41-3.44c.74.27 1.55.44 2.41.44.82 0 1.63-.17 2.37-.44z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="搜索" placeholder="搜索" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="查找">
+        
+        <button type="reset" class="md-search__icon md-icon" title="清空当前内容" aria-label="清空当前内容" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            正在初始化搜索引擎
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="导航栏" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../../index.html" title="Joyinside ESP32-S3 固件文档" class="md-nav__button md-logo" aria-label="Joyinside ESP32-S3 固件文档" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M6 4h12v1h3v2h-3v2h3v2h-3v2h3v2h-3v2h3v2h-3v1H6v-1H3v-2h3v-2H3v-2h3v-2H3V9h3V7H3V5h3zm5 11v3h1v-3zm2 0v3h1v-3zm2 0v3h1v-3z"/></svg>
+
+    </a>
+    Joyinside ESP32-S3 固件文档
+  </label>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../index.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    首页
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_2" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../01%E6%A6%82%E8%BF%B0/index.html" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    第 1 章 · 概述
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_2" id="__nav_2_label" tabindex="">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    第 1 章 · 概述
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../01%E6%A6%82%E8%BF%B0/%E4%BA%A7%E5%93%81%E5%AE%9A%E4%BD%8D.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    1.1 产品定位
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../01%E6%A6%82%E8%BF%B0/%E7%A1%AC%E4%BB%B6%E5%BD%A2%E6%80%81.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    1.2 硬件形态
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../01%E6%A6%82%E8%BF%B0/%E5%8A%9F%E8%83%BD%E7%89%B9%E6%80%A7.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    1.3 功能特性
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_3" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../02%E5%BF%AB%E9%80%9F%E5%85%A5%E9%97%A8/index.html" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    第 2 章 · 快速入门
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_3" id="__nav_3_label" tabindex="">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    第 2 章 · 快速入门
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../02%E5%BF%AB%E9%80%9F%E5%85%A5%E9%97%A8/%E7%8E%AF%E5%A2%83%E6%90%AD%E5%BB%BA.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    2.1 环境搭建
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../02%E5%BF%AB%E9%80%9F%E5%85%A5%E9%97%A8/%E7%BC%96%E8%AF%91%E5%9B%BA%E4%BB%B6.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    2.2 编译固件
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../02%E5%BF%AB%E9%80%9F%E5%85%A5%E9%97%A8/ESP32%E7%83%A7%E5%BD%95%E4%B8%8E%E6%97%A5%E5%BF%97.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    2.3 ESP32 烧录与日志
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../02%E5%BF%AB%E9%80%9F%E5%85%A5%E9%97%A8/US673%E7%83%A7%E5%BD%95%E4%B8%8E%E6%97%A5%E5%BF%97.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    2.4 US673 烧录与日志
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../02%E5%BF%AB%E9%80%9F%E5%85%A5%E9%97%A8/%E9%A6%96%E6%AC%A1%E9%85%8D%E7%BD%91.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    2.5 首次配网
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_4" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../03%E7%B3%BB%E7%BB%9F%E6%A1%86%E6%9E%B6/index.html" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    第 3 章 · 系统框架
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_4" id="__nav_4_label" tabindex="">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    第 3 章 · 系统框架
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../03%E7%B3%BB%E7%BB%9F%E6%A1%86%E6%9E%B6/%E5%8F%8C%E8%8A%AF%E7%89%87%E6%9E%B6%E6%9E%84%E6%80%BB%E8%A7%88.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    3.1 双芯片架构总览
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../03%E7%B3%BB%E7%BB%9F%E6%A1%86%E6%9E%B6/%E6%9C%8D%E5%8A%A1%E6%B3%A8%E5%86%8C%E4%B8%8E%E7%94%9F%E5%91%BD%E5%91%A8%E6%9C%9F.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    3.2 服务注册与生命周期
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../03%E7%B3%BB%E7%BB%9F%E6%A1%86%E6%9E%B6/%E4%BA%8B%E4%BB%B6%E6%80%BB%E7%BA%BF.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    3.3 事件总线
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../03%E7%B3%BB%E7%BB%9F%E6%A1%86%E6%9E%B6/%E4%BB%BB%E5%8A%A1%E4%B8%8E%E5%B9%B6%E5%8F%91%E6%A8%A1%E5%9E%8B.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    3.4 任务与并发模型
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../03%E7%B3%BB%E7%BB%9F%E6%A1%86%E6%9E%B6/%E5%88%86%E5%8C%BA%E4%B8%8E%E5%AD%98%E5%82%A8.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    3.5 分区与存储
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../03%E7%B3%BB%E7%BB%9F%E6%A1%86%E6%9E%B6/CIAS%E5%8D%8F%E8%AE%AE%E4%B8%8EUS673%E9%80%9A%E4%BF%A1.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    3.6 CIAS 协议与 US673 通信
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../03%E7%B3%BB%E7%BB%9F%E6%A1%86%E6%9E%B6/%E5%90%AF%E5%8A%A8%E6%B5%81%E7%A8%8B.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    3.7 启动流程
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" checked>
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="index.html" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    第 4 章 · 接口介绍
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_5" id="__nav_5_label" tabindex="">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    第 4 章 · 接口介绍
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="%E4%BA%8B%E4%BB%B6%E6%80%BB%E7%BA%BFAPI.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    4.1 事件总线 API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    4.2 AT 命令接口
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="AT%E5%91%BD%E4%BB%A4%E6%8E%A5%E5%8F%A3.html" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    4.2 AT 命令接口
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="目录">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      目录
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#_1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        物理层
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#_2" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        帧格式
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#_3" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        命令目录
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="命令目录">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#0x01xx" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        0x01xx — 身份 / 状态读 + 主动上报
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#0x02xx" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        0x02xx — 写入 / 系统控制
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#0x03xx-xiot" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        0x03xx — 物模型（透传至 xiot）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#0x04xx" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        0x04xx — 音频 / 对话控制 + 上报
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#0x08xx-mcu-host-ota" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        0x08xx — MCU host OTA
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#0x0fxx" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        0x0Fxx — 产线测试
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#_4" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        处理模型
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#_5" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        依赖反转接缝
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#demo" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        demo 帧
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="demo 帧">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#mac" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        读 MAC 地址
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#_6" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        读固件版本
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#_7" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        设置音量
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#micaec" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        设置 MIC/AEC 增益
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#_8" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        重启
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#_9" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        恢复出厂设置
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#_10" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        深睡
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#write_pid" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        写产品身份（WRITE_PID）
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#_11" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        下一步
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="%E7%89%A9%E6%A8%A1%E5%9E%8B%E4%B8%8EIoT%E4%BA%91.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    4.3 物模型与 IoT 云
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="%E7%BB%84%E4%BB%B6%E9%97%B4C%E6%8E%A5%E5%8F%A3.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    4.4 组件间 C 接口
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_6" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../05%E9%85%8D%E7%BD%AE%E9%A1%B9%E8%AF%B4%E6%98%8E/index.html" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    第 5 章 · 配置项说明
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_6" id="__nav_6_label" tabindex="">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    第 5 章 · 配置项说明
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../05%E9%85%8D%E7%BD%AE%E9%A1%B9%E8%AF%B4%E6%98%8E/Kconfig%E9%85%8D%E7%BD%AE%E6%80%BB%E8%A7%88.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    5.1 Kconfig 配置总览
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../05%E9%85%8D%E7%BD%AE%E9%A1%B9%E8%AF%B4%E6%98%8E/%E5%94%A4%E9%86%92%E8%AF%8D%E4%B8%8E%E5%AF%B9%E8%AF%9D%E6%A8%A1%E5%BC%8F.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    5.2 唤醒词与对话模式
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../05%E9%85%8D%E7%BD%AE%E9%A1%B9%E8%AF%B4%E6%98%8E/%E5%B0%B1%E8%BF%91%E5%94%A4%E9%86%92%E4%B8%8E%E6%8F%90%E7%A4%BA%E9%9F%B3.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    5.3 就近唤醒与提示音
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_7" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../06%E5%8D%87%E7%BA%A7%E4%B8%8E%E5%8F%91%E5%B8%83%E6%96%B0%E7%89%88%E6%9C%AC/index.html" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    第 6 章 · 升级与发布新版本
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_7" id="__nav_7_label" tabindex="">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_7_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    第 6 章 · 升级与发布新版本
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../06%E5%8D%87%E7%BA%A7%E4%B8%8E%E5%8F%91%E5%B8%83%E6%96%B0%E7%89%88%E6%9C%AC/%E5%86%85%E5%AD%98%E5%88%86%E5%B8%83%E4%B8%8E%E5%88%86%E5%8C%BA.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    6.1 内存分布与分区
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../06%E5%8D%87%E7%BA%A7%E4%B8%8E%E5%8F%91%E5%B8%83%E6%96%B0%E7%89%88%E6%9C%AC/%E7%BB%84%E5%90%88OTA%E5%8C%85%E6%A0%BC%E5%BC%8F.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    6.2 组合 OTA 包格式
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../06%E5%8D%87%E7%BA%A7%E4%B8%8E%E5%8F%91%E5%B8%83%E6%96%B0%E7%89%88%E6%9C%AC/OTA%E5%8D%87%E7%BA%A7%E6%B5%81%E7%A8%8B.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    6.3 OTA 升级流程
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../06%E5%8D%87%E7%BA%A7%E4%B8%8E%E5%8F%91%E5%B8%83%E6%96%B0%E7%89%88%E6%9C%AC/US673%E6%9C%AC%E5%9C%B0%E7%83%A7%E5%BD%95.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    6.4 US673 本地烧录
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../06%E5%8D%87%E7%BA%A7%E4%B8%8E%E5%8F%91%E5%B8%83%E6%96%B0%E7%89%88%E6%9C%AC/%E5%8F%91%E7%89%88%E6%B5%81%E7%A8%8B.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    6.5 发版流程
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_8" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../07%E7%89%88%E6%9C%AC%E6%9B%B4%E6%96%B0/index.html" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    第 7 章 · 版本更新
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_8" id="__nav_8_label" tabindex="">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_8_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_8">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    第 7 章 · 版本更新
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../07%E7%89%88%E6%9C%AC%E6%9B%B4%E6%96%B0/%E7%89%88%E6%9C%AC%E6%9B%B4%E6%96%B0%E8%AF%B4%E6%98%8E.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    7.1 版本更新说明
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../07%E7%89%88%E6%9C%AC%E6%9B%B4%E6%96%B0/%E6%96%87%E6%A1%A3%E6%9B%B4%E6%96%B0%E8%AE%B0%E5%BD%95.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    7.2 文档更新记录
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_9" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../08FAQ%E4%B8%8E%E8%B8%A9%E5%9D%91/index.html" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    第 8 章 · FAQ 与踩坑
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_9" id="__nav_9_label" tabindex="">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_9_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_9">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    第 8 章 · FAQ 与踩坑
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../08FAQ%E4%B8%8E%E8%B8%A9%E5%9D%91/%E8%87%AA%E9%97%AE%E8%87%AA%E7%AD%94%E5%A4%84%E7%90%86%E6%96%B9%E6%B3%95.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    8.1 自问自答处理方法(确认US673麦克风增益是否合理)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../08FAQ%E4%B8%8E%E8%B8%A9%E5%9D%91/%E4%B8%B2%E5%8F%A3%E5%B7%A5%E5%85%B7%E4%BD%BF%E7%94%A8%E8%AF%B4%E6%98%8E.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    8.2 串口工具使用说明
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="目录">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      目录
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#_1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        物理层
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#_2" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        帧格式
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#_3" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        命令目录
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="命令目录">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#0x01xx" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        0x01xx — 身份 / 状态读 + 主动上报
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#0x02xx" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        0x02xx — 写入 / 系统控制
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#0x03xx-xiot" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        0x03xx — 物模型（透传至 xiot）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#0x04xx" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        0x04xx — 音频 / 对话控制 + 上报
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#0x08xx-mcu-host-ota" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        0x08xx — MCU host OTA
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#0x0fxx" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        0x0Fxx — 产线测试
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#_4" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        处理模型
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#_5" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        依赖反转接缝
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#demo" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        demo 帧
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="demo 帧">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#mac" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        读 MAC 地址
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#_6" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        读固件版本
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#_7" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        设置音量
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#micaec" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        设置 MIC/AEC 增益
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#_8" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        重启
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#_9" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        恢复出厂设置
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#_10" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        深睡
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#write_pid" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        写产品身份（WRITE_PID）
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#_11" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        下一步
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+
+<h1 id="42-at">4.2 AT 命令接口<a class="headerlink" href="#42-at" title="Permanent link">&para;</a></h1>
+<p>AT 命令是 ESP32 与外部 MCU host 之间的控制协议，运行在 UART1 @ 115200 上。本节面向 MCU host 集成方：讲清帧格式、命令目录、处理模型，并给出可上手的字节级 demo 帧。</p>
+<div class="admonition note">
+<p class="admonition-title">AT 与 CIAS 是两套独立协议</p>
+<p>AT 命令（ESP32↔MCU host，<code>0x01xx</code>–<code>0x0Fxx</code>）与 CIAS 命令（ESP32↔US673，<code>0x01xx</code>–<code>0x06xx</code>）命令字数值有重叠但分属两条串口、两套语义，<strong>不可混淆</strong>。CIAS 见 <a href="../03%E7%B3%BB%E7%BB%9F%E6%A1%86%E6%9E%B6/CIAS%E5%8D%8F%E8%AE%AE%E4%B8%8EUS673%E9%80%9A%E4%BF%A1.html">3.6 CIAS 协议与 US673 通信</a>。</p>
+</div>
+<h2 id="_1">物理层<a class="headerlink" href="#_1" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>项</th>
+<th>值</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>UART</td>
+<td>UART1</td>
+</tr>
+<tr>
+<td>波特率</td>
+<td>115200</td>
+</tr>
+<tr>
+<td>配置</td>
+<td>8N1，无流控</td>
+</tr>
+<tr>
+<td>单帧 payload 上限</td>
+<td>500 字节（<code>AT_UART_PAYLOAD_MAX</code>）</td>
+</tr>
+<tr>
+<td>镜像</td>
+<td>同帧同时写 USB-JTAG（原生 USB 口可发 AT，免 UART1 转接）</td>
+</tr>
+</tbody>
+</table>
+<h2 id="_2">帧格式<a class="headerlink" href="#_2" title="Permanent link">&para;</a></h2>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>&#39;A&#39; &#39;T&#39; | ver(2B) | action_id(2B BE) | payload_len(2B BE) | payload | chksum(1B)
+</code></pre></div>
+<ul>
+<li>帧头固定 <code>0x41 0x54</code>（'A''T'），版本固定 <code>0x00 0x01</code>。</li>
+<li><code>action_id</code>：命令字，大端。请求字与响应字成对：<strong>响应字 = 请求字 | 0x8000</strong>（高位置 1）。</li>
+<li><code>payload_len</code>：payload 字节数，大端，≤ 500。</li>
+<li><code>chksum</code>：从帧头到 payload 末尾所有字节求和取低 8 位，即 <code>sum(frame[0:8+plen]) &amp; 0xFF</code>。</li>
+</ul>
+<p>接收侧三重校验：帧头 + 版本 + payload_len ≤ 512 + 校验和，任一不符丢帧。组帧逻辑见 <code>drv_at_uart.c</code> <code>at_send_frame()</code>，解析见 <code>on_frame_received()</code>。</p>
+<h2 id="_3">命令目录<a class="headerlink" href="#_3" title="Permanent link">&para;</a></h2>
+<p>命令字集中在 <code>at_cmd_ids.h</code>，处理函数表在 <code>at_commands.c</code> <code>s_cmd_table</code>。按段归类：</p>
+<h3 id="0x01xx">0x01xx — 身份 / 状态读 + 主动上报<a class="headerlink" href="#0x01xx" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>命令</th>
+<th>值</th>
+<th>方向</th>
+<th>含义</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>READ_MAC</code></td>
+<td>0x0101 / 0x8101</td>
+<td>REQ/RSP</td>
+<td>读 BT MAC，回 ASCII <code>aa:bb:cc:dd:ee:ff</code></td>
+</tr>
+<tr>
+<td><code>READ_TIME</code></td>
+<td>0x0102 / 0x8102</td>
+<td>REQ/RSP</td>
+<td>读当前时间，回 4B BE Unix 秒</td>
+</tr>
+<tr>
+<td><code>READ_VERSION</code></td>
+<td>0x0103 / 0x8103</td>
+<td>REQ/RSP</td>
+<td>读固件版本，回 ASCII 版本串</td>
+</tr>
+<tr>
+<td><code>READ_STATUS</code></td>
+<td>0x0104 / 0x8104</td>
+<td>REQ/RSP</td>
+<td>读系统状态，回 1B（<code>app_sys_state_t</code> 0..5，0xFF=未知）</td>
+</tr>
+<tr>
+<td><code>READ_PID</code></td>
+<td>0x0105 / 0x8105</td>
+<td>REQ/RSP</td>
+<td>读产品身份（pid/appid/ak/secret/vendor/feature/model）</td>
+</tr>
+<tr>
+<td><code>TIME_SYNC</code></td>
+<td>0x0106</td>
+<td>上报</td>
+<td>设备→host：时间同步通知</td>
+</tr>
+<tr>
+<td><code>MODEL_STATUS_CHANGE</code></td>
+<td>0x0107</td>
+<td>上报</td>
+<td>设备→host：模块状态变化</td>
+</tr>
+<tr>
+<td><code>RESET_NOTIFY</code></td>
+<td>0x010a</td>
+<td>上报</td>
+<td>设备→host：复位通知</td>
+</tr>
+</tbody>
+</table>
+<h3 id="0x02xx">0x02xx — 写入 / 系统控制<a class="headerlink" href="#0x02xx" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>命令</th>
+<th>值</th>
+<th>方向</th>
+<th>含义</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>WRITE_PID</code></td>
+<td>0x0201 / 0x8201</td>
+<td>REQ/RSP</td>
+<td>写产品身份，回 1B status</td>
+</tr>
+<tr>
+<td><code>RESTART</code></td>
+<td>0x0202 / 0x8202</td>
+<td>REQ/RSP</td>
+<td>重启，回 1B status 后触发 <code>APP_EVT_REBOOT</code></td>
+</tr>
+<tr>
+<td><code>FACTORY_RESET</code></td>
+<td>0x0203 / 0x8203</td>
+<td>REQ/RSP</td>
+<td>恢复出厂，回 1B status 后触发 <code>APP_EVT_FACTORY_RESET</code></td>
+</tr>
+<tr>
+<td><code>SLEEP</code></td>
+<td>0x0204 / 0x8204</td>
+<td>REQ/RSP</td>
+<td>深睡，回 1B status 后触发 <code>APP_EVT_SLEEP</code></td>
+</tr>
+</tbody>
+</table>
+<h3 id="0x03xx-xiot">0x03xx — 物模型（透传至 xiot）<a class="headerlink" href="#0x03xx-xiot" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>命令</th>
+<th>值</th>
+<th>方向</th>
+<th>含义</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>PROP_CHANGE_REPORT</code></td>
+<td>0x0301</td>
+<td>REQ</td>
+<td>属性变化上报</td>
+</tr>
+<tr>
+<td><code>EVENT_TRIGGER_REPORT</code></td>
+<td>0x0302</td>
+<td>REQ</td>
+<td>事件触发上报</td>
+</tr>
+<tr>
+<td><code>PROP_NOTIFY_REPORT</code></td>
+<td>0x0303</td>
+<td>REQ</td>
+<td>属性通知上报</td>
+</tr>
+<tr>
+<td><code>PROP_READ</code></td>
+<td>0x0304</td>
+<td>REQ</td>
+<td>属性读</td>
+</tr>
+<tr>
+<td><code>METHOD_WRITE</code></td>
+<td>0x0305</td>
+<td>REQ</td>
+<td>方法写</td>
+</tr>
+<tr>
+<td><code>METHOD_INVOKE_ACTION</code></td>
+<td>0x0306</td>
+<td>REQ</td>
+<td>方法调用</td>
+</tr>
+<tr>
+<td><code>REQ_PROP_NOTIFY_ALL</code></td>
+<td>0x0307</td>
+<td>REQ</td>
+<td>请求全量属性通知</td>
+</tr>
+</tbody>
+</table>
+<p>0x03xx 命令由 <code>at_commands.c</code> 转交 <code>s_spec_cb</code>（即 <code>iot_spec</code>），不直接处理，详见 <a href="%E7%89%A9%E6%A8%A1%E5%9E%8B%E4%B8%8EIoT%E4%BA%91.html">4.3 物模型与 IoT 云</a>。</p>
+<h3 id="0x04xx">0x04xx — 音频 / 对话控制 + 上报<a class="headerlink" href="#0x04xx" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>命令</th>
+<th>值</th>
+<th>方向</th>
+<th>含义</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>VOLUME_GET</code></td>
+<td>0x0401 / 0x8401</td>
+<td>REQ/RSP</td>
+<td>读音量，回 1B u8</td>
+</tr>
+<tr>
+<td><code>VOLUME_SET</code></td>
+<td>0x0402 / 0x8402</td>
+<td>REQ/RSP</td>
+<td>设音量 0..100，回 1B status</td>
+</tr>
+<tr>
+<td><code>TONE_GET</code> / <code>TONE_SET</code></td>
+<td>0x0403 / 0x0404</td>
+<td>REQ/RSP</td>
+<td>提示音读/写（占位实现）</td>
+</tr>
+<tr>
+<td><code>DIALOGUE_STATUS</code></td>
+<td>0x0405</td>
+<td>REQ</td>
+<td>查对话状态，转 <code>s_dialogue_cb</code></td>
+</tr>
+<tr>
+<td><code>AUDIO_INTERUPTION</code></td>
+<td>0x0406</td>
+<td>REQ</td>
+<td>打断当前对话</td>
+</tr>
+<tr>
+<td><code>MIC_ENABLE</code></td>
+<td>0x0409</td>
+<td>REQ</td>
+<td>麦克风使能</td>
+</tr>
+<tr>
+<td><code>AUDIO_STOP</code></td>
+<td>0x040a</td>
+<td>REQ</td>
+<td>停止播放</td>
+</tr>
+<tr>
+<td><code>TTS_ENABLE</code></td>
+<td>0x040b</td>
+<td>REQ</td>
+<td>TTS 转发开关</td>
+</tr>
+<tr>
+<td><code>TEXT2SPEECH</code></td>
+<td>0x040e</td>
+<td>REQ</td>
+<td>文本转语音</td>
+</tr>
+<tr>
+<td><code>SET_GAIN</code></td>
+<td>0x0410 / 0x8410</td>
+<td>REQ/RSP</td>
+<td>设 MIC/AEC 增益（0..19，4=0dB），回 1B status</td>
+</tr>
+<tr>
+<td><code>WRITE_DIALOGUE_STATUS</code></td>
+<td>0x0407</td>
+<td>上报</td>
+<td>设备→host：对话状态</td>
+</tr>
+<tr>
+<td><code>TTS_SENTENCE</code></td>
+<td>0x0408</td>
+<td>上报</td>
+<td>设备→host：TTS 句子</td>
+</tr>
+<tr>
+<td><code>AUDIO_ENABLE_NOTIFY</code></td>
+<td>0x040c</td>
+<td>上报</td>
+<td>设备→host：麦克风使能变化</td>
+</tr>
+<tr>
+<td><code>VOL_CHANGE_NOTIFY</code></td>
+<td>0x040D</td>
+<td>上报</td>
+<td>设备→host：音量变化</td>
+</tr>
+<tr>
+<td><code>ASR_TEXT</code></td>
+<td>0x040F</td>
+<td>上报</td>
+<td>设备→host：识别文本</td>
+</tr>
+</tbody>
+</table>
+<h3 id="0x08xx-mcu-host-ota">0x08xx — MCU host OTA<a class="headerlink" href="#0x08xx-mcu-host-ota" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>命令</th>
+<th>值</th>
+<th>方向</th>
+<th>含义</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>WRITE_OTA_START</code></td>
+<td>0x0801</td>
+<td>上报</td>
+<td>ESP32→host：有新固件可升级</td>
+</tr>
+<tr>
+<td><code>READ_OTA_START</code></td>
+<td>0x0802</td>
+<td>REQ</td>
+<td>host→ESP32：请求拉取镜像，触发 XMODEM 推送</td>
+</tr>
+</tbody>
+</table>
+<h3 id="0x0fxx">0x0Fxx — 产线测试<a class="headerlink" href="#0x0fxx" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>命令</th>
+<th>值</th>
+<th>方向</th>
+<th>含义</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>FACTORY_TEST_START</code></td>
+<td>0x0F01</td>
+<td>REQ</td>
+<td>进入产测</td>
+</tr>
+<tr>
+<td><code>FACTORY_WRITE_WIFI</code></td>
+<td>0x0F02</td>
+<td>REQ</td>
+<td>产测下发 Wi-Fi</td>
+</tr>
+<tr>
+<td><code>FACTORY_READ_VERSION</code></td>
+<td>0x0F03</td>
+<td>REQ</td>
+<td>产测读版本</td>
+</tr>
+<tr>
+<td><code>FACTORY_READ_WIFI_STATUS</code></td>
+<td>0x0F04</td>
+<td>REQ</td>
+<td>产测读 Wi-Fi 状态</td>
+</tr>
+<tr>
+<td><code>FACTORY_RAPID_TEST</code></td>
+<td>0x0F05</td>
+<td>REQ</td>
+<td>产测快速测试</td>
+</tr>
+<tr>
+<td><code>FACTORY_AUDIO_TEST</code></td>
+<td>0x0F06</td>
+<td>REQ</td>
+<td>产测音频测试</td>
+</tr>
+<tr>
+<td><code>FACTORY_PLAY_PROMPT</code></td>
+<td>0x0F07</td>
+<td>REQ</td>
+<td>产测播放提示音</td>
+</tr>
+<tr>
+<td><code>FACTORY_SET_DIALOGUE_MODE</code></td>
+<td>0x0F08</td>
+<td>REQ</td>
+<td>产测设对话模式</td>
+</tr>
+<tr>
+<td><code>US673_PASSTHROUGH</code></td>
+<td>0x0F0B</td>
+<td>REQ</td>
+<td>进入 US673 透传桥（无回包）</td>
+</tr>
+</tbody>
+</table>
+<h2 id="_4">处理模型<a class="headerlink" href="#_4" title="Permanent link">&para;</a></h2>
+<figure class="figure-wide">
+<p><img alt="AT 命令处理模型" loading="lazy" src="../../assets/diagrams/at-command-dispatch.svg" style="width:100%" />
+  </p>
+<figcaption>at_commands_dispatch 查 s_cmd_table:命中同步处理,0x03xx/0x04xx/0x0802 经注册回调转交</figcaption>
+</figure>
+<ul>
+<li><strong>同步派发</strong>：<code>at_commands_dispatch()</code> 在 UART1 RX 任务上查表调 handler，handler 内同步处理并 <code>drv_at_uart_raw_send()</code> 回 RSP。</li>
+<li><strong>异步转交</strong>：物模型（0x03xx）、对话控制（部分 0x04xx）、MCU OTA（0x0802）通过预注册的回调 <code>s_spec_cb</code> / <code>s_dialogue_cb</code> / <code>s_ota_cb</code> 转交对应服务，AT 层不解释其 payload。</li>
+<li><strong>事件桥接</strong>：<code>RESTART</code> / <code>FACTORY_RESET</code> / <code>SLEEP</code> 等控制类 handler 先回 RSP，再 <code>app_event_post()</code> 对应事件，由事件总线驱动后续流程（见 <a href="%E4%BA%8B%E4%BB%B6%E6%80%BB%E7%BA%BFAPI.html">4.1 事件总线 API</a>）。</li>
+<li><strong>XMODEM 独占</strong>：MCU OTA 期间 UART1 切入 XMODEM 模式，AT 帧发送被抑制，避免污染 XMODEM 字节流。</li>
+</ul>
+<h2 id="_5">依赖反转接缝<a class="headerlink" href="#_5" title="Permanent link">&para;</a></h2>
+<p>跨层命令通过注册回调注入，避免双向依赖：</p>
+<table>
+<thead>
+<tr>
+<th>注册函数</th>
+<th>注册者</th>
+<th>用途</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>at_commands_set_spec_handler</code></td>
+<td><code>svc_iot_cloud</code></td>
+<td>物模型帧（0x0301-0x0303）转发</td>
+</tr>
+<tr>
+<td><code>at_commands_set_ota_handler</code></td>
+<td><code>svc_iot_cloud</code></td>
+<td><code>READ_OTA_START</code>（0x0802）处理</td>
+</tr>
+<tr>
+<td><code>at_commands_set_dialogue_handler</code></td>
+<td><code>svc_ai_cloud</code></td>
+<td>对话 / 音频命令（0x0405-0x040E）</td>
+</tr>
+</tbody>
+</table>
+<h2 id="demo">demo 帧<a class="headerlink" href="#demo" title="Permanent link">&para;</a></h2>
+<p>以下 demo 帧均可在串口助手中以 HEX 发送（见 <code>tools/serial_monitor/</code>）。校验和已按组帧规则算好。</p>
+<h3 id="mac">读 MAC 地址<a class="headerlink" href="#mac" title="Permanent link">&para;</a></h3>
+<div class="admonition example">
+<p class="admonition-title">READ_MAC（0x0101）请求帧</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>41 54 00 01 01 01 00 00 98
+</code></pre></div>
+<table>
+<thead>
+<tr>
+<th>偏移</th>
+<th>字节</th>
+<th>字段</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>0-1</td>
+<td><code>41 54</code></td>
+<td>帧头 'A''T'</td>
+</tr>
+<tr>
+<td>2-3</td>
+<td><code>00 01</code></td>
+<td>版本</td>
+</tr>
+<tr>
+<td>4-5</td>
+<td><code>01 01</code></td>
+<td>action_id = 0x0101（READ_MAC_REQ）</td>
+</tr>
+<tr>
+<td>6-7</td>
+<td><code>00 00</code></td>
+<td>payload_len = 0</td>
+</tr>
+<tr>
+<td>8</td>
+<td><code>98</code></td>
+<td>chksum = (0x41+0x54+0x00+0x01+0x01+0x01+0x00+0x00) &amp; 0xFF</td>
+</tr>
+</tbody>
+</table>
+<p>回包 <code>81 01 00 01 01 01 00 11 &lt;17B ASCII "aa:bb:..."&gt; &lt;chksum&gt;</code>，payload 为 17 字节 MAC 字符串。</p>
+</div>
+<h3 id="_6">读固件版本<a class="headerlink" href="#_6" title="Permanent link">&para;</a></h3>
+<div class="admonition example">
+<p class="admonition-title">READ_VERSION（0x0103）请求帧</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>41 54 00 01 01 03 00 00 9A
+</code></pre></div>
+<p>回包 payload 为 ASCII 版本串（如 <code>V2.1.2</code>）。</p>
+</div>
+<h3 id="_7">设置音量<a class="headerlink" href="#_7" title="Permanent link">&para;</a></h3>
+<div class="admonition example">
+<p class="admonition-title">VOLUME_SET（0x0402）设音量 50</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>41 54 00 01 04 02 00 01 32 CF
+</code></pre></div>
+<table>
+<thead>
+<tr>
+<th>偏移</th>
+<th>字节</th>
+<th>字段</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>4-5</td>
+<td><code>04 02</code></td>
+<td>action_id = 0x0402</td>
+</tr>
+<tr>
+<td>6-7</td>
+<td><code>00 01</code></td>
+<td>payload_len = 1</td>
+</tr>
+<tr>
+<td>8</td>
+<td><code>32</code></td>
+<td>payload = 50（0x32）</td>
+</tr>
+<tr>
+<td>9</td>
+<td><code>CF</code></td>
+<td>chksum</td>
+</tr>
+</tbody>
+</table>
+<p>回包 <code>... 84 02 00 01 00 &lt;chksum&gt;</code>，payload 1B status（0x00=OK）。</p>
+</div>
+<h3 id="micaec">设置 MIC/AEC 增益<a class="headerlink" href="#micaec" title="Permanent link">&para;</a></h3>
+<div class="admonition example">
+<p class="admonition-title">SET_GAIN（0x0410）MIC=4 AEC=4（均 0dB）</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>41 54 00 01 04 10 00 02 04 04 B4
+</code></pre></div>
+<p>payload 2 字节：<code>[mic_gain, aec_gain]</code>，范围 0..19，4 = 0dB。回包 1B status。</p>
+</div>
+<h3 id="_8">重启<a class="headerlink" href="#_8" title="Permanent link">&para;</a></h3>
+<div class="admonition example">
+<p class="admonition-title">RESTART（0x0202）请求帧</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>41 54 00 01 02 02 00 00 9A
+</code></pre></div>
+<p>回包 <code>... 82 02 00 01 00 &lt;chksum&gt;</code> 后触发 <code>APP_EVT_REBOOT</code> 重启。</p>
+</div>
+<h3 id="_9">恢复出厂设置<a class="headerlink" href="#_9" title="Permanent link">&para;</a></h3>
+<div class="admonition example">
+<p class="admonition-title">FACTORY_RESET（0x0203）请求帧</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a>41 54 00 01 02 03 00 00 9B
+</code></pre></div>
+<p>回包 <code>... 82 03 00 01 00 &lt;chksum&gt;</code> 后触发 <code>APP_EVT_FACTORY_RESET</code>，清空 NVS 配置并重启。配网异常时可用此帧清空重来。</p>
+</div>
+<h3 id="_10">深睡<a class="headerlink" href="#_10" title="Permanent link">&para;</a></h3>
+<div class="admonition example">
+<p class="admonition-title">SLEEP（0x0204）请求帧</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a>41 54 00 01 02 04 00 00 9C
+</code></pre></div>
+<p>回包 <code>... 82 04 00 01 00 &lt;chksum&gt;</code> 后触发 <code>APP_EVT_SLEEP</code>，进入深睡（IO2 EXT1 唤醒 = 复位）。</p>
+</div>
+<h3 id="write_pid">写产品身份（WRITE_PID）<a class="headerlink" href="#write_pid" title="Permanent link">&para;</a></h3>
+<p><code>WRITE_PID</code>（0x0201）payload 较复杂，是首次配网的关键帧，结构如下：</p>
+<table>
+<thead>
+<tr>
+<th>字段</th>
+<th>长度</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>pid</td>
+<td>4B BE</td>
+<td>产品 ID</td>
+</tr>
+<tr>
+<td>appid</td>
+<td>4B BE</td>
+<td>Joyinside appid（数值）</td>
+</tr>
+<tr>
+<td>akid_len</td>
+<td>1B</td>
+<td>accessKeyID 长度</td>
+</tr>
+<tr>
+<td>akid</td>
+<td>akid_len B</td>
+<td>accessKeyID 字符串</td>
+</tr>
+<tr>
+<td>aksec_len</td>
+<td>1B</td>
+<td>accessKeySecret 长度</td>
+</tr>
+<tr>
+<td>aksec</td>
+<td>aksec_len B</td>
+<td>accessKeySecret 字符串</td>
+</tr>
+<tr>
+<td>vendor_len</td>
+<td>1B</td>
+<td>vendorid 长度</td>
+</tr>
+<tr>
+<td>vendor</td>
+<td>vendor_len B</td>
+<td>vendorid 字符串</td>
+</tr>
+<tr>
+<td>feature_ver</td>
+<td>1B</td>
+<td>feature 版本</td>
+</tr>
+<tr>
+<td>model_id</td>
+<td>2B BE</td>
+<td>model ID</td>
+</tr>
+</tbody>
+</table>
+<div class="admonition example">
+<p class="admonition-title">WRITE_PID（0x0201）示例帧</p>
+<p>以下示例写入 <code>pid=0x00E17703</code>、<code>appid=0x00002D95</code>、<code>accessKeyID</code>(24B)、<code>accessKeySecret</code>(32B)、<code>vendorid</code>(6B "100294")、<code>feature_ver=1</code>、<code>model_id=0</code>:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a>41 54 00 01 02 01 00 4C
+<a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a>00 E1 77 03
+<a id="__codelineno-8-3" name="__codelineno-8-3" href="#__codelineno-8-3"></a>00 00 2D 95
+<a id="__codelineno-8-4" name="__codelineno-8-4" href="#__codelineno-8-4"></a>18
+<a id="__codelineno-8-5" name="__codelineno-8-5" href="#__codelineno-8-5"></a>62 66 66 66 64 65 66 35 63 32 65 61 34 66 30 35 61 61 31 37 35 63 66 64 20 61 35 30 39 62 37 37 35 30 39 32 36 34 33 65 61 62 36 61 34 66 62 37 61 37 39 31 32 31 34 61 37
+<a id="__codelineno-8-6" name="__codelineno-8-6" href="#__codelineno-8-6"></a>20
+<a id="__codelineno-8-7" name="__codelineno-8-7" href="#__codelineno-8-7"></a>61 35 30 39 62 37 37 35 30 39 32 36 34 33 65 61 62 36 61 34 66 62 37 61 37 39 31 32 31 34 61 37
+<a id="__codelineno-8-8" name="__codelineno-8-8" href="#__codelineno-8-8"></a>06
+<a id="__codelineno-8-9" name="__codelineno-8-9" href="#__codelineno-8-9"></a>31 30 30 32 39 34
+<a id="__codelineno-8-10" name="__codelineno-8-10" href="#__codelineno-8-10"></a>01
+<a id="__codelineno-8-11" name="__codelineno-8-11" href="#__codelineno-8-11"></a>00 00
+<a id="__codelineno-8-12" name="__codelineno-8-12" href="#__codelineno-8-12"></a>AE
+</code></pre></div>
+<table>
+<thead>
+<tr>
+<th>段</th>
+<th>字节</th>
+<th>含义</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>帧头</td>
+<td><code>41 54 00 01</code></td>
+<td>'A''T' + 版本</td>
+</tr>
+<tr>
+<td>action_id</td>
+<td><code>02 01</code></td>
+<td>0x0201</td>
+</tr>
+<tr>
+<td>payload_len</td>
+<td><code>00 4C</code></td>
+<td>76 字节</td>
+</tr>
+<tr>
+<td>pid</td>
+<td><code>00 E1 77 03</code></td>
+<td>0x00E17703(4B BE)</td>
+</tr>
+<tr>
+<td>appid</td>
+<td><code>00 00 2D 95</code></td>
+<td>0x2D95 = 11669(4B BE)</td>
+</tr>
+<tr>
+<td>akid_len</td>
+<td><code>18</code></td>
+<td>24</td>
+</tr>
+<tr>
+<td>akid</td>
+<td><code>62 66 ... 61 37</code></td>
+<td>24B accessKeyID(ASCII)</td>
+</tr>
+<tr>
+<td>aksec_len</td>
+<td><code>20</code></td>
+<td>32</td>
+</tr>
+<tr>
+<td>aksec</td>
+<td><code>61 35 ... 61 37</code></td>
+<td>32B accessKeySecret(ASCII)</td>
+</tr>
+<tr>
+<td>vendor_len</td>
+<td><code>06</code></td>
+<td>6</td>
+</tr>
+<tr>
+<td>vendor</td>
+<td><code>31 30 30 32 39 34</code></td>
+<td>"100294"(6B ASCII)</td>
+</tr>
+<tr>
+<td>feature_ver</td>
+<td><code>01</code></td>
+<td>1</td>
+</tr>
+<tr>
+<td>model_id</td>
+<td><code>00 00</code></td>
+<td>0(2B BE)</td>
+</tr>
+<tr>
+<td>chksum</td>
+<td><code>AE</code></td>
+<td>body 求和 &amp; 0xFF</td>
+</tr>
+</tbody>
+</table>
+<p>回包 <code>... 82 01 00 01 00 &lt;chksum&gt;</code>(status=0 成功)。写入后固件 post <code>APP_EVT_INFO_CHECK</code> 重新走配网检查。完整 demo 与字段分解见 <a href="../02%E5%BF%AB%E9%80%9F%E5%85%A5%E9%97%A8/%E9%A6%96%E6%AC%A1%E9%85%8D%E7%BD%91.html">2.5 首次配网</a>。</p>
+</div>
+<h2 id="_11">下一步<a class="headerlink" href="#_11" title="Permanent link">&para;</a></h2>
+<p>进入 <a href="%E7%89%A9%E6%A8%A1%E5%9E%8B%E4%B8%8EIoT%E4%BA%91.html">4.3 物模型与 IoT 云</a> 了解 xiot 物模型与 xcp_client 协议。</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      Joyinside ESP32-S3 固件文档 · 文档版本 V1.1.0
+    </div>
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["navigation.tracking", "navigation.sections", "navigation.expand", "navigation.indexes", "content.action.view", "content.code.copy", "content.tooltips", "search.highlight", "search.suggest"], "search": "../../assets/javascripts/workers/search.2c215733.min.js", "tags": null, "translations": {"clipboard.copied": "\u5df2\u590d\u5236", "clipboard.copy": "\u590d\u5236", "search.result.more.one": "\u5728\u8be5\u9875\u4e0a\u8fd8\u6709 1 \u4e2a\u7b26\u5408\u6761\u4ef6\u7684\u7ed3\u679c", "search.result.more.other": "\u5728\u8be5\u9875\u4e0a\u8fd8\u6709 # \u4e2a\u7b26\u5408\u6761\u4ef6\u7684\u7ed3\u679c", "search.result.none": "\u6ca1\u6709\u627e\u5230\u7b26\u5408\u6761\u4ef6\u7684\u7ed3\u679c", "search.result.one": "\u627e\u5230 1 \u4e2a\u7b26\u5408\u6761\u4ef6\u7684\u7ed3\u679c", "search.result.other": "# \u4e2a\u7b26\u5408\u6761\u4ef6\u7684\u7ed3\u679c", "search.result.placeholder": "\u952e\u5165\u4ee5\u5f00\u59cb\u641c\u7d22", "search.result.term.missing": "\u7f3a\u5c11", "select.version": "\u9009\u62e9\u5f53\u524d\u7248\u672c"}, "version": null}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.d7400e89.min.js"></script>
+      
+        <script src="../../assets/javascripts/offline-file-fix.js"></script>
+      
+        <script src="../../assets/external/unpkg.com/mermaid@11/dist/mermaid.min.js"></script>
+      
+    
+  </body>
+</html>

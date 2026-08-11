@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 380" role="img" aria-labelledby="title desc" font-family="'Segoe UI','Microsoft YaHei',sans-serif">
+  <title id="title">CIAS GET 拉取播放模型</title>
+  <desc id="desc">US673 主动通过 PLAY_DATA_GET 拉取 1024 字节,ESP32 从 2MB PSRAM 环形缓冲回送,US673 解码后放音;ring 空且流尽时 ESP32 发 PLAY_DATA_END。</desc>
+
+  <defs>
+    <linearGradient id="espBg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#e8f1fb"/>
+      <stop offset="1" stop-color="#cfe2f7"/>
+    </linearGradient>
+    <linearGradient id="usBg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fdeede"/>
+      <stop offset="1" stop-color="#f9d9b8"/>
+    </linearGradient>
+    <linearGradient id="spkBg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#eaf7ee"/>
+      <stop offset="1" stop-color="#cdebd6"/>
+    </linearGradient>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#5a6473"/>
+    </marker>
+  </defs>
+
+  <rect width="920" height="380" fill="#fafbfc"/>
+  <text x="460" y="30" text-anchor="middle" font-size="19" font-weight="700" fill="#1a202c">CIAS GET 拉取播放模型</text>
+  <text x="460" y="50" text-anchor="middle" font-size="12" fill="#6b7280">US673 主动拉 · ESP32 被动喂 · 非推送</text>
+
+  <!-- ESP32 -->
+  <rect x="40" y="90" width="380" height="220" rx="14" fill="url(#espBg)" stroke="#2b6cb0" stroke-width="2"/>
+  <text x="230" y="118" text-anchor="middle" font-size="15" font-weight="700" fill="#1a4a82">ESP32</text>
+
+  <rect x="60" y="140" width="340" height="70" rx="8" fill="#ffffff" stroke="#2b6cb0" stroke-width="1.2"/>
+  <text x="230" y="168" text-anchor="middle" font-size="13" font-weight="700" fill="#1a4a82">2MB PSRAM 环形缓冲</text>
+  <text x="230" y="190" text-anchor="middle" font-size="11" fill="#3a6ea5">云端 TTS mp3 喂入 · 溢出丢最旧</text>
+
+  <rect x="60" y="225" width="340" height="65" rx="8" fill="#ffffff" stroke="#c97a3a" stroke-width="1.2" stroke-dasharray="4 3"/>
+  <text x="230" y="252" text-anchor="middle" font-size="13" font-weight="700" fill="#a35a1f">drv_us673</text>
+  <text x="230" y="272" text-anchor="middle" font-size="11" fill="#a35a1f">PLAY_DATA_RECV 0x020B · 1024B</text>
+
+  <!-- US673 -->
+  <rect x="500" y="90" width="240" height="220" rx="14" fill="url(#usBg)" stroke="#c97a3a" stroke-width="2"/>
+  <text x="620" y="118" text-anchor="middle" font-size="15" font-weight="700" fill="#8a4a1a">US673</text>
+
+  <rect x="520" y="140" width="200" height="60" rx="8" fill="#ffffff" stroke="#c97a3a" stroke-width="1.2"/>
+  <text x="620" y="166" text-anchor="middle" font-size="13" font-weight="700" fill="#8a4a1a">PLAY_DATA_GET</text>
+  <text x="620" y="186" text-anchor="middle" font-size="11" fill="#a35a1f">0x020A · 拉 1024B</text>
+
+  <rect x="520" y="215" width="200" height="60" rx="8" fill="#ffffff" stroke="#c97a3a" stroke-width="1.2"/>
+  <text x="620" y="241" text-anchor="middle" font-size="13" font-weight="700" fill="#8a4a1a">MP3 解码</text>
+  <text x="620" y="261" text-anchor="middle" font-size="11" fill="#a35a1f">解码后送扬声器</text>
+
+  <!-- Speaker -->
+  <rect x="780" y="160" width="110" height="80" rx="10" fill="url(#spkBg)" stroke="#4a9d63" stroke-width="1.6"/>
+  <text x="835" y="195" text-anchor="middle" font-size="13" font-weight="700" fill="#2f6b43">扬声器</text>
+  <text x="835" y="215" text-anchor="middle" font-size="11" fill="#3d6b50">放音</text>
+
+  <!-- US673 -> ESP32: GET -->
+  <line x1="520" y1="170" x2="400" y2="170" stroke="#c97a3a" stroke-width="2" marker-end="url(#arrow)"/>
+  <text x="460" y="160" text-anchor="middle" font-size="10" font-weight="600" fill="#a35a1f">GET 0x020A</text>
+
+  <!-- ESP32 -> US673: RECV -->
+  <line x1="400" y1="255" x2="520" y2="255" stroke="#2b6cb0" stroke-width="2" marker-end="url(#arrow)"/>
+  <text x="460" y="248" text-anchor="middle" font-size="10" font-weight="600" fill="#1a4a82">RECV 0x020B</text>
+
+  <!-- US673 -> Speaker -->
+  <line x1="720" y1="245" x2="780" y2="200" stroke="#4a9d63" stroke-width="1.8" marker-end="url(#arrow)"/>
+
+  <!-- ring empty -> END -->
+  <rect x="60" y="320" width="340" height="0" fill="none"/>
+  <text x="230" y="340" text-anchor="middle" font-size="11" fill="#b91c1c">ring 空且流尽 → ESP32 发 PLAY_DATA_END(0x020C)</text>
+  <text x="460" y="362" text-anchor="middle" font-size="11" fill="#6b7280">预缓冲门控:ring 满 160KB 或 TTS 完成 或 持续 700ms 才服务</text>
+</svg>

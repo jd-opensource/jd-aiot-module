@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 940 460" role="img" aria-labelledby="title desc" font-family="'Segoe UI','Microsoft YaHei',sans-serif">
+  <title id="title">扬声器:云端写 → 本地执行 → 上报变化</title>
+  <desc id="desc">以 AC_SRV_SPEAKER 写音量为例:云端 IQ_QUERY_WRITE_PROP 经 iot_msg_dispatch 到 iot_spec_prop_write,命中 siid==AC_SRV_SPEAKER 调 module_write_speaker:dev_info_set(KV_DEV_VOL) 持久化、app_event_post_data(APP_EVT_VOLUME_CHANGED) 通知事件总线、iot_prop_change_speaker 构造 xiot_property_change_message_create 经 xcp_client_send 上报变化回云端。</desc>
+
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#5a6473"/>
+    </marker>
+    <marker id="arrG" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#4a9d63"/>
+    </marker>
+  </defs>
+
+  <rect width="940" height="460" fill="#fafbfc"/>
+  <text x="470" y="28" text-anchor="middle" font-size="18" font-weight="700" fill="#1a202c">扬声器写音量:云端写 → 本地执行 → 上报变化</text>
+  <text x="470" y="48" text-anchor="middle" font-size="12" fill="#6b7280">AC_SRV_SPEAKER / AC_PIID_VOLUNE · module_write_speaker 三步:持久化 + 事件总线 + 上报</text>
+
+  <!-- 4 条生命线 -->
+  <line x1="110" y1="80" x2="110" y2="430" stroke="#4a9d63" stroke-width="1.4" stroke-dasharray="4 3"/>
+  <line x1="350" y1="80" x2="350" y2="430" stroke="#2b6cb0" stroke-width="1.4" stroke-dasharray="4 3"/>
+  <line x1="590" y1="80" x2="590" y2="430" stroke="#5a6473" stroke-width="1.4" stroke-dasharray="4 3"/>
+  <line x1="820" y1="80" x2="820" y2="430" stroke="#7c3aed" stroke-width="1.4" stroke-dasharray="4 3"/>
+
+  <rect x="60" y="60" width="100" height="30" rx="6" fill="#eaf7ee" stroke="#4a9d63" stroke-width="1.3"/>
+  <text x="110" y="80" text-anchor="middle" font-size="12" font-weight="700" fill="#2f6b43">IoT 云</text>
+
+  <rect x="290" y="60" width="120" height="30" rx="6" fill="#e8f1fb" stroke="#2b6cb0" stroke-width="1.3"/>
+  <text x="350" y="80" text-anchor="middle" font-size="12" font-weight="700" fill="#1a4a82">iot_spec</text>
+
+  <rect x="525" y="60" width="130" height="30" rx="6" fill="#eef2f7" stroke="#5a6473" stroke-width="1.3"/>
+  <text x="590" y="80" text-anchor="middle" font-size="11" font-weight="700" fill="#3a4252">module_write_speaker</text>
+
+  <rect x="760" y="60" width="120" height="30" rx="6" fill="#f3e8fb" stroke="#7c3aed" stroke-width="1.3"/>
+  <text x="820" y="80" text-anchor="middle" font-size="11" font-weight="700" fill="#6d28d9">事件总线/xcp</text>
+
+  <!-- 1. 云 → iot_spec: WRITE_PROP -->
+  <line x1="110" y1="115" x2="350" y2="115" stroke="#4a9d63" stroke-width="1.6" marker-end="url(#arrG)"/>
+  <text x="230" y="108" text-anchor="middle" font-size="10" fill="#2f6b43">① IQ_QUERY_WRITE_PROP(siid=129, piid=1, val=60)</text>
+
+  <!-- iot_spec 自激活框 -->
+  <rect x="345" y="115" width="10" height="60" fill="#cfe2f7" stroke="#2b6cb0" stroke-width="1"/>
+  <text x="360" y="135" font-size="9" fill="#1a4a82">iot_spec_prop_write</text>
+  <text x="360" y="148" font-size="9" fill="#1a4a82">siid==AC_SRV_SPEAKER</text>
+  <text x="360" y="161" font-size="9" fill="#1a4a82">→ module_write_speaker</text>
+
+  <!-- 2. iot_spec → module_write_speaker -->
+  <line x1="350" y1="185" x2="590" y2="185" stroke="#2b6cb0" stroke-width="1.6" marker-end="url(#arr)"/>
+  <text x="470" y="178" text-anchor="middle" font-size="10" fill="#1a4a82">② 调用 module_write_speaker(info, val)</text>
+
+  <!-- module_write_speaker 自激活 -->
+  <rect x="585" y="185" width="10" height="150" fill="#dce4ee" stroke="#5a6473" stroke-width="1"/>
+
+  <!-- 3. dev_info_set -->
+  <line x1="595" y1="210" x2="820" y2="210" stroke="#5a6473" stroke-width="1.5" marker-end="url(#arr)"/>
+  <text x="707" y="203" text-anchor="middle" font-size="10" fill="#3a4252">③ dev_info_set(KV_DEV_VOL, 60) 持久化到 NVS</text>
+
+  <!-- 4. app_event_post_data -->
+  <line x1="595" y1="250" x2="820" y2="250" stroke="#5a6473" stroke-width="1.5" marker-end="url(#arr)"/>
+  <text x="707" y="243" text-anchor="middle" font-size="10" fill="#3a4252">④ app_event_post_data(APP_EVT_VOLUME_CHANGED, 60)</text>
+  <text x="707" y="262" text-anchor="middle" font-size="9" fill="#6b7280">svc_at_uart 等订阅者非阻塞收</text>
+
+  <!-- 5. iot_prop_change_speaker 上报 -->
+  <line x1="595" y1="300" x2="110" y2="300" stroke="#4a9d63" stroke-width="1.6" marker-end="url(#arrG)"/>
+  <text x="350" y="293" text-anchor="middle" font-size="10" fill="#2f6b43">⑤ iot_prop_change_speaker 上报变化</text>
+  <text x="350" y="312" text-anchor="middle" font-size="9" fill="#6b7280">xiot_property_change_message_create → xcp_client_send</text>
+
+  <!-- 6. iot_spec 回 result iq -->
+  <line x1="350" y1="370" x2="110" y2="370" stroke="#4a9d63" stroke-width="1.6" marker-end="url(#arrG)"/>
+  <text x="230" y="363" text-anchor="middle" font-size="10" fill="#2f6b43">⑥ xiot_property_write_result_iq_create(status=0 "OK")</text>
+
+  <text x="470" y="410" text-anchor="middle" font-size="11" fill="#6b7280">写唤醒使能(AC_PIID_AUDIO_ENABLE)同构:drv_us673_set_wake_enable + APP_EVT_AUDIO_ENABLE_CHANGED + 上报</text>
+  <text x="470" y="430" text-anchor="middle" font-size="11" fill="#6b7280">设备主动变化(如物理按键调音量)走同一条 iot_prop_change_* 上报,不经云端写</text>
+  <text x="470" y="450" text-anchor="middle" font-size="11" fill="#6b7280">读属性:module_read_fill 填 KV_DEV_VOL 当前值 → xiot_property_read_result_iq_create 回云</text>
+</svg>

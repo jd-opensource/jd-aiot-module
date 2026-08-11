@@ -1,0 +1,97 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 660" role="img" aria-labelledby="title desc" font-family="'Segoe UI','Microsoft YaHei',sans-serif">
+  <title id="title">xcp_client 收发主循环</title>
+  <desc id="desc">xcp_client_thread 主循环:若 socket_err 且 connected 先 _client_disconnect(connect_cb 0);connected 则 xcp_read 400ms,ret&lt;0 置 socket_err=1、ret=0 跑 _ping_handle、ret&gt;0 走 xiot_cloud_msg_parse 回调;未连接且距上次≥10s 走 xcp_connect,成功置 connected=1。各分支汇入左侧总线回到循环顶,线程不退出。</desc>
+
+  <defs>
+    <linearGradient id="startBg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e8f1fb"/><stop offset="1" stop-color="#cfe2f7"/></linearGradient>
+    <linearGradient id="discBg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fdeede"/><stop offset="1" stop-color="#f9d9b8"/></linearGradient>
+    <linearGradient id="connBg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#eaf7ee"/><stop offset="1" stop-color="#cdebd6"/></linearGradient>
+    <linearGradient id="readBg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#eef2f7"/><stop offset="1" stop-color="#dce4ee"/></linearGradient>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#5a6473"/></marker>
+  </defs>
+
+  <rect width="840" height="660" fill="#fafbfc"/>
+  <text x="420" y="28" text-anchor="middle" font-size="19" font-weight="700" fill="#1a202c">xcp_client 收发主循环</text>
+  <text x="420" y="47" text-anchor="middle" font-size="12" fill="#6b7280">重连退避固定 10s · ping 20s · 读超时 400ms · 连续 3 次丢 ping 置 socket_err 断连</text>
+
+  <!-- ════════ 主链 y=120 ════════ -->
+  <!-- thread -->
+  <rect x="100" y="85" width="160" height="70" rx="10" fill="url(#startBg)" stroke="#2b6cb0" stroke-width="1.6"/>
+  <text x="180" y="116" text-anchor="middle" font-size="12.5" font-weight="700" fill="#1a4a82">循环顶部</text>
+  <text x="180" y="135" text-anchor="middle" font-size="10.5" fill="#1a4a82">xcp_client_thread</text>
+
+  <!-- check1 -->
+  <polygon points="347,75 422,120 347,165 272,120" fill="#ffffff" stroke="#7c3aed" stroke-width="1.6"/>
+  <text x="347" y="115" text-anchor="middle" font-size="10.5" font-weight="700" fill="#6d28d9">socket_err</text>
+  <text x="347" y="131" text-anchor="middle" font-size="10.5" font-weight="700" fill="#6d28d9">且 connected?</text>
+  <line x1="260" y1="120" x2="272" y2="120" stroke="#5a6473" stroke-width="1.6" marker-end="url(#arrow)"/>
+
+  <!-- check1 是 → 断连 -->
+  <rect x="267" y="218" width="160" height="52" rx="10" fill="url(#discBg)" stroke="#c97a3a" stroke-width="1.6"/>
+  <text x="347" y="240" text-anchor="middle" font-size="11" font-weight="700" fill="#8a4a1a">_client_disconnect</text>
+  <text x="347" y="258" text-anchor="middle" font-size="10" fill="#a35a1f">connect_cb 0</text>
+  <line x1="347" y1="165" x2="347" y2="218" stroke="#c97a3a" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <text x="363" y="196" text-anchor="start" font-size="11" fill="#a35a1f">是</text>
+
+  <!-- check2 -->
+  <polygon points="560,75 635,120 560,165 485,120" fill="#ffffff" stroke="#7c3aed" stroke-width="1.6"/>
+  <text x="560" y="125" text-anchor="middle" font-size="11" font-weight="700" fill="#6d28d9">connected?</text>
+  <line x1="422" y1="120" x2="485" y2="120" stroke="#7c3aed" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <text x="453" y="108" text-anchor="middle" font-size="11" fill="#7c3aed">否</text>
+
+  <!-- check2 否 → 重连 -->
+  <rect x="480" y="218" width="160" height="52" rx="10" fill="url(#connBg)" stroke="#4a9d63" stroke-width="1.6"/>
+  <text x="560" y="238" text-anchor="middle" font-size="11" font-weight="700" fill="#2f6b43">xcp_connect</text>
+  <text x="560" y="256" text-anchor="middle" font-size="9" fill="#3d6b50">距上次≥10s · 成功 connected=1</text>
+  <line x1="560" y1="165" x2="560" y2="218" stroke="#4a9d63" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <text x="576" y="196" text-anchor="start" font-size="11" fill="#4a9d63">否</text>
+
+  <!-- check2 是 → 读 -->
+  <rect x="670" y="85" width="120" height="70" rx="10" fill="url(#readBg)" stroke="#5a6473" stroke-width="1.6"/>
+  <text x="730" y="116" text-anchor="middle" font-size="12" font-weight="700" fill="#3a4252">xcp_read</text>
+  <text x="730" y="135" text-anchor="middle" font-size="10" fill="#5a6473">400ms</text>
+  <line x1="635" y1="120" x2="670" y2="120" stroke="#4a9d63" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <text x="652" y="108" text-anchor="middle" font-size="11" fill="#4a9d63">是</text>
+
+  <!-- ════════ ret 判定(下移,与 read 留空) ════════ -->
+  <polygon points="730,195 785,235 730,275 675,235" fill="#ffffff" stroke="#7c3aed" stroke-width="1.6"/>
+  <text x="730" y="231" text-anchor="middle" font-size="11" font-weight="700" fill="#6d28d9">ret?</text>
+  <text x="730" y="246" text-anchor="middle" font-size="9" fill="#6d28d9">读返回</text>
+  <line x1="730" y1="155" x2="730" y2="195" stroke="#5a6473" stroke-width="1.6" marker-end="url(#arrow)"/>
+
+  <!-- ════════ 三分支(水平带 y=440~494),正交不撞框 ════════ -->
+  <!-- ret>0(左):左顶点下绕 y=315 清晰带,入框顶心 265 -->
+  <rect x="170" y="440" width="190" height="54" rx="10" fill="url(#connBg)" stroke="#4a9d63" stroke-width="1.4"/>
+  <text x="265" y="460" text-anchor="middle" font-size="10" font-weight="700" fill="#2f6b43">xiot_cloud_msg_parse</text>
+  <text x="265" y="479" text-anchor="middle" font-size="10" fill="#3d6b50">msg_cb · ret &gt; 0</text>
+  <polyline points="675,235 675,315 265,315 265,440" fill="none" stroke="#4a9d63" stroke-width="1.4" marker-end="url(#arrow)" opacity="0.9"/>
+  <text x="280" y="309" text-anchor="start" font-size="10" fill="#4a9d63">ret &gt; 0</text>
+
+  <!-- ret=0(中):底顶点下绕 y=340,入框顶心 475 -->
+  <rect x="390" y="440" width="170" height="54" rx="10" fill="url(#connBg)" stroke="#4a9d63" stroke-width="1.4"/>
+  <text x="475" y="462" text-anchor="middle" font-size="11" font-weight="700" fill="#2f6b43">_ping_handle</text>
+  <text x="475" y="481" text-anchor="middle" font-size="10" fill="#3d6b50">ret = 0 · 心跳</text>
+  <polyline points="730,275 730,340 475,340 475,440" fill="none" stroke="#4a9d63" stroke-width="1.4" marker-end="url(#arrow)" opacity="0.9"/>
+  <text x="486" y="334" text-anchor="start" font-size="10" fill="#4a9d63">ret = 0</text>
+
+  <!-- ret<0(右):右顶点下绕 y=389,入框顶心 690 -->
+  <rect x="600" y="440" width="180" height="54" rx="10" fill="url(#discBg)" stroke="#b91c1c" stroke-width="1.4"/>
+  <text x="690" y="462" text-anchor="middle" font-size="11" font-weight="700" fill="#b91c1c">socket_err = 1</text>
+  <text x="690" y="481" text-anchor="middle" font-size="10" fill="#b91c1c">ret &lt; 0</text>
+  <polyline points="785,235 785,389 690,389 690,440" fill="none" stroke="#b91c1c" stroke-width="1.4" marker-end="url(#arrow)"/>
+  <text x="701" y="383" text-anchor="start" font-size="10" fill="#b91c1c">ret &lt; 0</text>
+
+  <!-- ════════ 左总线(x=58):五个分支下行汇入,上行回循环顶 ════════ -->
+  <!-- 汇流行 -->
+  <polyline points="347,270 347,322 58,322" fill="none" stroke="#5a6473" stroke-width="1.3" stroke-dasharray="4 3" opacity="0.55"/>
+  <polyline points="560,270 560,340 58,340" fill="none" stroke="#5a6473" stroke-width="1.3" stroke-dasharray="4 3" opacity="0.55"/>
+  <polyline points="265,494 265,524 58,524" fill="none" stroke="#5a6473" stroke-width="1.3" stroke-dasharray="4 3" opacity="0.55"/>
+  <polyline points="475,494 475,558 58,558" fill="none" stroke="#5a6473" stroke-width="1.3" stroke-dasharray="4 3" opacity="0.55"/>
+  <polyline points="690,494 690,598 58,598" fill="none" stroke="#5a6473" stroke-width="1.3" stroke-dasharray="4 3" opacity="0.55"/>
+  <!-- 总线竖轨(贯穿左缘) -->
+  <line x1="58" y1="598" x2="58" y2="120" stroke="#5a6473" stroke-width="1.4" stroke-dasharray="4 3" opacity="0.6"/>
+  <line x1="58" y1="120" x2="100" y2="120" stroke="#5a6473" stroke-width="1.4" stroke-dasharray="4 3" opacity="0.6" marker-end="url(#arrow)"/>
+  <text x="40" y="72" text-anchor="start" font-size="10" fill="#6b7280">回循环顶</text>
+
+  <text x="420" y="648" text-anchor="middle" font-size="10.5" fill="#6b7280">所有分支处理完均回到循环顶部(xcp_client_thread 不退出)· 连接失败记 last_connect_timestamp</text>
+</svg>

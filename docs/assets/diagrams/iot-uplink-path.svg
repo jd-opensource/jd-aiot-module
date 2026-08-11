@@ -1,0 +1,75 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 940 320" role="img" aria-labelledby="title desc" font-family="'Segoe UI','Microsoft YaHei',sans-serif">
+  <title id="title">物模型上行路径</title>
+  <desc id="desc">MCU host 发 AT 0x0301/0x0302/0x0303 到 drv_at_uart RX,经 at_commands_dispatch 与 s_spec_cb(iot_spec_on_at_frame)分发到 spec_prop_change / spec_event_notify / spec_prop_notify,构造 xiot 消息后 xcp_client_send 上行 IoT 云。</desc>
+
+  <defs>
+    <linearGradient id="hostBg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#eef2f7"/>
+      <stop offset="1" stop-color="#dce4ee"/>
+    </linearGradient>
+    <linearGradient id="espBg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#e8f1fb"/>
+      <stop offset="1" stop-color="#cfe2f7"/>
+    </linearGradient>
+    <linearGradient id="cloudBg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#eaf7ee"/>
+      <stop offset="1" stop-color="#cdebd6"/>
+    </linearGradient>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#5a6473"/>
+    </marker>
+  </defs>
+
+  <rect width="940" height="320" fill="#fafbfc"/>
+  <text x="470" y="30" text-anchor="middle" font-size="19" font-weight="700" fill="#1a202c">物模型上行路径(设备 → 云)</text>
+  <text x="470" y="50" text-anchor="middle" font-size="12" fill="#6b7280">AT 0x0301/0x0302/0x0303 → iot_spec → xcp_client_send → IoT 云</text>
+
+  <!-- MCU host -->
+  <rect x="20" y="120" width="110" height="70" rx="10" fill="url(#hostBg)" stroke="#5a6473" stroke-width="1.6"/>
+  <text x="75" y="150" text-anchor="middle" font-size="12" font-weight="700" fill="#3a4252">MCU host</text>
+  <text x="75" y="170" text-anchor="middle" font-size="10" fill="#5a6473">AT 帧</text>
+
+  <!-- ESP32 cluster -->
+  <rect x="160" y="80" width="620" height="160" rx="14" fill="url(#espBg)" stroke="#2b6cb0" stroke-width="1.8"/>
+  <text x="470" y="106" text-anchor="middle" font-size="13" font-weight="700" fill="#1a4a82">ESP32</text>
+
+  <rect x="180" y="120" width="130" height="50" rx="8" fill="#ffffff" stroke="#2b6cb0" stroke-width="1.2"/>
+  <text x="245" y="143" text-anchor="middle" font-size="11" font-weight="700" fill="#1a4a82">drv_at_uart</text>
+  <text x="245" y="160" text-anchor="middle" font-size="9" fill="#3a6ea5">RX</text>
+
+  <rect x="330" y="120" width="140" height="50" rx="8" fill="#ffffff" stroke="#2b6cb0" stroke-width="1.2"/>
+  <text x="400" y="143" text-anchor="middle" font-size="11" font-weight="700" fill="#1a4a82">at_commands</text>
+  <text x="400" y="160" text-anchor="middle" font-size="9" fill="#3a6ea5">dispatch</text>
+
+  <rect x="490" y="120" width="130" height="50" rx="8" fill="#ffffff" stroke="#4a9d63" stroke-width="1.2"/>
+  <text x="555" y="143" text-anchor="middle" font-size="11" font-weight="700" fill="#2f6b43">s_spec_cb</text>
+  <text x="555" y="160" text-anchor="middle" font-size="9" fill="#3d6b50">iot_spec_on_at_frame</text>
+
+  <rect x="640" y="120" width="120" height="50" rx="8" fill="#ffffff" stroke="#4a9d63" stroke-width="1.2"/>
+  <text x="700" y="140" text-anchor="middle" font-size="10" font-weight="700" fill="#2f6b43">spec_prop_change</text>
+  <text x="700" y="155" text-anchor="middle" font-size="9" fill="#3d6b50">spec_event_notify</text>
+  <text x="700" y="168" text-anchor="middle" font-size="9" fill="#3d6b50">spec_prop_notify</text>
+
+  <!-- Cloud -->
+  <rect x="810" y="120" width="110" height="70" rx="10" fill="url(#cloudBg)" stroke="#4a9d63" stroke-width="1.6"/>
+  <text x="865" y="150" text-anchor="middle" font-size="12" font-weight="700" fill="#2f6b43">IoT 云</text>
+  <text x="865" y="170" text-anchor="middle" font-size="10" fill="#3d6b50">WebSocket</text>
+
+  <!-- Arrows -->
+  <line x1="130" y1="155" x2="180" y2="145" stroke="#5a6473" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <text x="150" y="135" text-anchor="middle" font-size="9" fill="#5a6473">0x0301/02/03</text>
+
+  <line x1="310" y1="145" x2="330" y2="145" stroke="#2b6cb0" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <line x1="470" y1="145" x2="490" y2="145" stroke="#2b6cb0" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <line x1="620" y1="145" x2="640" y2="145" stroke="#4a9d63" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+  <line x1="700" y1="170" x2="700" y2="195" stroke="#4a9d63" stroke-width="1.4" marker-end="url(#arrow)"/>
+  <rect x="640" y="195" width="120" height="30" rx="6" fill="#ffffff" stroke="#4a9d63" stroke-width="1.1"/>
+  <text x="700" y="214" text-anchor="middle" font-size="10" font-weight="600" fill="#2f6b43">xiot_*_message_create</text>
+
+  <line x1="760" y1="210" x2="810" y2="155" stroke="#4a9d63" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <text x="800" y="200" text-anchor="middle" font-size="9" fill="#2f6b43">xcp_client_send</text>
+
+  <text x="470" y="280" text-anchor="middle" font-size="11" fill="#6b7280">属性变化回 ACK 0x8301 · 模块本地上报不经 MCU(iot_property_module_notify)</text>
+  <text x="470" y="300" text-anchor="middle" font-size="11" fill="#6b7280">连接就绪后上报模块属性(dev_info/wifi/speaker,9 项)</text>
+</svg>

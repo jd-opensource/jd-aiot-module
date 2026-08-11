@@ -1,0 +1,109 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 940 560" role="img" aria-labelledby="title desc" font-family="'Segoe UI','Microsoft YaHei',sans-serif">
+  <title id="title">ESP32 自身 OTA 流程</title>
+  <desc id="desc">ota_thread 取下一个 OTA 分区后 esp_ota_begin,HTTPS 流式下载;失败按 Range 断点续传最多 4 次间隔 4s;成功 esp_ota_end + set_boot_partition 切 bank,若 mcu_size>0 推 US673,否则 3s 后 esp_restart。</desc>
+
+  <defs>
+    <linearGradient id="startBg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#e8f1fb"/>
+      <stop offset="1" stop-color="#cfe2f7"/>
+    </linearGradient>
+    <linearGradient id="stepBg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#eef2f7"/>
+      <stop offset="1" stop-color="#dce4ee"/>
+    </linearGradient>
+    <linearGradient id="resumeBg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fdeede"/>
+      <stop offset="1" stop-color="#f9d9b8"/>
+    </linearGradient>
+    <linearGradient id="endBg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#eaf7ee"/>
+      <stop offset="1" stop-color="#cdebd6"/>
+    </linearGradient>
+    <linearGradient id="usBg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fdeede"/>
+      <stop offset="1" stop-color="#f9d9b8"/>
+    </linearGradient>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#5a6473"/>
+    </marker>
+  </defs>
+
+  <rect width="940" height="560" fill="#fafbfc"/>
+  <text x="470" y="30" text-anchor="middle" font-size="19" font-weight="700" fill="#1a202c">ESP32 自身 OTA 流程(esp_ota_*)</text>
+  <text x="470" y="50" text-anchor="middle" font-size="12" fill="#6b7280">HTTPS 流式下载 · 断点续传 · bank 切换</text>
+
+  <!-- ota_thread -->
+  <rect x="60" y="80" width="180" height="50" rx="10" fill="url(#startBg)" stroke="#2b6cb0" stroke-width="1.6"/>
+  <text x="150" y="110" text-anchor="middle" font-size="13" font-weight="700" fill="#1a4a82">ota_thread</text>
+
+  <!-- get_next_update_partition -->
+  <rect x="60" y="150" width="280" height="50" rx="10" fill="url(#stepBg)" stroke="#5a6473" stroke-width="1.4"/>
+  <text x="200" y="172" text-anchor="middle" font-size="11" font-weight="700" fill="#3a4252">esp_ota_get_next_update_partition</text>
+  <text x="200" y="188" text-anchor="middle" font-size="10" fill="#5a6473">取下一个 OTA 分区</text>
+
+  <!-- esp_ota_begin -->
+  <rect x="60" y="220" width="280" height="50" rx="10" fill="url(#stepBg)" stroke="#5a6473" stroke-width="1.4"/>
+  <text x="200" y="242" text-anchor="middle" font-size="11" font-weight="700" fill="#3a4252">esp_ota_begin</text>
+  <text x="200" y="258" text-anchor="middle" font-size="10" fill="#5a6473">OTA_WITH_SEQUENTIAL_WRITES</text>
+
+  <!-- ota_http_download -->
+  <rect x="60" y="290" width="280" height="50" rx="10" fill="url(#stepBg)" stroke="#5a6473" stroke-width="1.4"/>
+  <text x="200" y="312" text-anchor="middle" font-size="11" font-weight="700" fill="#3a4252">ota_http_download</text>
+  <text x="200" y="328" text-anchor="middle" font-size="10" fill="#5a6473">HTTPS 流式下载</text>
+
+  <!-- 失败? -->
+  <polygon points="200,360 320,400 200,440 80,400" fill="#ffffff" stroke="#7c3aed" stroke-width="1.6"/>
+  <text x="200" y="396" text-anchor="middle" font-size="12" font-weight="700" fill="#6d28d9">失败?</text>
+
+  <!-- 断点续传 -->
+  <rect x="380" y="375" width="220" height="50" rx="10" fill="url(#resumeBg)" stroke="#c97a3a" stroke-width="1.4"/>
+  <text x="490" y="397" text-anchor="middle" font-size="11" font-weight="700" fill="#8a4a1a">Range: bytes=&lt;downloaded&gt;-</text>
+  <text x="490" y="413" text-anchor="middle" font-size="10" fill="#a35a1f">断点续传 · 最多 4 次 · 间隔 4s</text>
+
+  <!-- esp_ota_end -->
+  <rect x="60" y="460" width="180" height="50" rx="10" fill="url(#endBg)" stroke="#4a9d63" stroke-width="1.4"/>
+  <text x="150" y="482" text-anchor="middle" font-size="12" font-weight="700" fill="#2f6b43">esp_ota_end</text>
+  <text x="150" y="498" text-anchor="middle" font-size="10" fill="#3d6b50">成功</text>
+
+  <!-- set_boot_partition -->
+  <rect x="280" y="460" width="200" height="50" rx="10" fill="url(#endBg)" stroke="#4a9d63" stroke-width="1.4"/>
+  <text x="380" y="482" text-anchor="middle" font-size="12" font-weight="700" fill="#2f6b43">esp_ota_set_boot_partition</text>
+  <text x="380" y="498" text-anchor="middle" font-size="10" fill="#3d6b50">切 bank</text>
+
+  <!-- mcu_size > 0? -->
+  <polygon points="640,460 760,490 640,520 520,490" fill="#ffffff" stroke="#7c3aed" stroke-width="1.6"/>
+  <text x="640" y="486" text-anchor="middle" font-size="11" font-weight="700" fill="#6d28d9">mcu_size &gt; 0?</text>
+
+  <!-- 推 US673 -->
+  <rect x="800" y="465" width="120" height="50" rx="10" fill="url(#usBg)" stroke="#c97a3a" stroke-width="1.4"/>
+  <text x="860" y="487" text-anchor="middle" font-size="11" font-weight="700" fill="#8a4a1a">推 US673</text>
+  <text x="860" y="503" text-anchor="middle" font-size="9" fill="#a35a1f">_us673_ota_fn</text>
+
+  <!-- 3s esp_restart -->
+  <rect x="520" y="540" width="280" height="0" fill="none"/>
+
+  <!-- Arrows -->
+  <line x1="150" y1="130" x2="150" y2="150" stroke="#5a6473" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <line x1="200" y1="200" x2="200" y2="220" stroke="#5a6473" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <line x1="200" y1="270" x2="200" y2="290" stroke="#5a6473" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <line x1="200" y1="340" x2="200" y2="360" stroke="#5a6473" stroke-width="1.6" marker-end="url(#arrow)"/>
+
+  <line x1="320" y1="400" x2="380" y2="400" stroke="#c97a3a" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <text x="350" y="392" text-anchor="middle" font-size="10" fill="#a35a1f">是</text>
+
+  <!-- resume -> back to download -->
+  <path d="M490 375 C 490 340, 200 340, 200 340" fill="none" stroke="#c97a3a" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#arrow)"/>
+  <text x="360" y="332" text-anchor="middle" font-size="10" fill="#a35a1f">重试(resume 须返回 206)</text>
+
+  <line x1="200" y1="440" x2="150" y2="460" stroke="#4a9d63" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <text x="165" y="452" text-anchor="middle" font-size="10" fill="#2f6b43">否</text>
+
+  <line x1="240" y1="485" x2="280" y2="485" stroke="#4a9d63" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <line x1="480" y1="485" x2="520" y2="490" stroke="#4a9d63" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+  <line x1="640" y1="520" x2="640" y2="540" stroke="#5a6473" stroke-width="1.4" marker-end="url(#arrow)"/>
+  <line x1="760" y1="490" x2="800" y2="490" stroke="#c97a3a" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <text x="780" y="482" text-anchor="middle" font-size="10" fill="#a35a1f">是</text>
+
+  <text x="470" y="548" text-anchor="middle" font-size="11" fill="#6b7280">成功 / 失败 / 推完 US673 均 3s 后 esp_restart()</text>
+</svg>

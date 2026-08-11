@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 360" role="img" aria-labelledby="title desc" font-family="'Segoe UI','Microsoft YaHei',sans-serif">
+  <title id="title">服务注册与生命周期流程</title>
+  <desc id="desc">app_main 注册 10 个服务后调用 app_runtime_run，框架按注册顺序依次 init_all 与 start_all，最后进入 app_event_run 事件循环不返回。</desc>
+
+  <defs>
+    <linearGradient id="stepBg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#e8f1fb"/>
+      <stop offset="1" stop-color="#cfe2f7"/>
+    </linearGradient>
+    <linearGradient id="loopBg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#eaf7ee"/>
+      <stop offset="1" stop-color="#cdebd6"/>
+    </linearGradient>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#5a6473"/>
+    </marker>
+  </defs>
+
+  <rect width="900" height="360" fill="#fafbfc"/>
+  <text x="450" y="30" text-anchor="middle" font-size="19" font-weight="700" fill="#1a202c">服务注册与生命周期</text>
+  <text x="450" y="50" text-anchor="middle" font-size="12" fill="#6b7280">注册顺序 = init / start 调用顺序</text>
+
+  <!-- Step 1 -->
+  <rect x="40" y="80" width="150" height="70" rx="10" fill="url(#stepBg)" stroke="#2b6cb0" stroke-width="1.6"/>
+  <text x="115" y="108" text-anchor="middle" font-size="14" font-weight="700" fill="#1a4a82">app_main</text>
+  <text x="115" y="128" text-anchor="middle" font-size="11" fill="#3a6ea5">入口</text>
+
+  <!-- Step 2 -->
+  <rect x="230" y="80" width="180" height="70" rx="10" fill="url(#stepBg)" stroke="#2b6cb0" stroke-width="1.6"/>
+  <text x="320" y="108" text-anchor="middle" font-size="14" font-weight="700" fill="#1a4a82">app_service_register</text>
+  <text x="320" y="128" text-anchor="middle" font-size="11" fill="#3a6ea5">× 10 个服务</text>
+
+  <!-- Step 3 -->
+  <rect x="450" y="80" width="170" height="70" rx="10" fill="url(#stepBg)" stroke="#2b6cb0" stroke-width="1.6"/>
+  <text x="535" y="108" text-anchor="middle" font-size="14" font-weight="700" fill="#1a4a82">app_runtime_run</text>
+  <text x="535" y="128" text-anchor="middle" font-size="11" fill="#3a6ea5">不返回</text>
+
+  <!-- Step 4: init_all -->
+  <rect x="660" y="80" width="200" height="70" rx="10" fill="url(#stepBg)" stroke="#2b6cb0" stroke-width="1.6"/>
+  <text x="760" y="108" text-anchor="middle" font-size="14" font-weight="700" fill="#1a4a82">app_service_init_all</text>
+  <text x="760" y="128" text-anchor="middle" font-size="11" fill="#3a6ea5">按注册顺序调 init()</text>
+
+  <!-- Arrows row 1 -->
+  <line x1="190" y1="115" x2="230" y2="115" stroke="#5a6473" stroke-width="1.8" marker-end="url(#arrow)"/>
+  <line x1="410" y1="115" x2="450" y2="115" stroke="#5a6473" stroke-width="1.8" marker-end="url(#arrow)"/>
+  <line x1="620" y1="115" x2="660" y2="115" stroke="#5a6473" stroke-width="1.8" marker-end="url(#arrow)"/>
+
+  <!-- Step 5: start_all -->
+  <rect x="660" y="200" width="200" height="70" rx="10" fill="url(#stepBg)" stroke="#2b6cb0" stroke-width="1.6"/>
+  <text x="760" y="228" text-anchor="middle" font-size="14" font-weight="700" fill="#1a4a82">app_service_start_all</text>
+  <text x="760" y="248" text-anchor="middle" font-size="11" fill="#3a6ea5">按注册顺序调 start()</text>
+
+  <!-- Step 6: event loop -->
+  <rect x="430" y="200" width="190" height="70" rx="10" fill="url(#loopBg)" stroke="#4a9d63" stroke-width="1.8"/>
+  <text x="525" y="228" text-anchor="middle" font-size="14" font-weight="700" fill="#2f6b43">app_event_run</text>
+  <text x="525" y="248" text-anchor="middle" font-size="11" fill="#3d6b50">事件循环 · 永久阻塞</text>
+
+  <!-- Arrows row 2 -->
+  <line x1="760" y1="150" x2="760" y2="200" stroke="#5a6473" stroke-width="1.8" marker-end="url(#arrow)"/>
+  <line x1="660" y1="235" x2="620" y2="235" stroke="#5a6473" stroke-width="1.8" marker-end="url(#arrow)"/>
+
+  <!-- Lifecycle note -->
+  <rect x="40" y="200" width="360" height="70" rx="10" fill="#ffffff" stroke="#7c3aed" stroke-width="1.2" stroke-dasharray="4 3"/>
+  <text x="220" y="226" text-anchor="middle" font-size="13" font-weight="700" fill="#6d28d9">生命周期四阶段</text>
+  <text x="220" y="248" text-anchor="middle" font-size="11" fill="#7c3aed">init → start → stop → deinit</text>
+  <text x="220" y="263" text-anchor="middle" font-size="10" fill="#8b5cf6">stop / deinit 当前为低功耗预留</text>
+
+  <!-- connector from init_all down to lifecycle (dashed, conceptual) -->
+  <line x1="760" y1="200" x2="400" y2="235" stroke="#7c3aed" stroke-width="1.2" stroke-dasharray="4 4" opacity="0.5"/>
+
+  <text x="450" y="320" text-anchor="middle" font-size="11" fill="#6b7280">app_system 最先注册(编排启动链) · svc_monitor 最后注册(被动诊断)</text>
+  <text x="450" y="338" text-anchor="middle" font-size="11" fill="#6b7280">svc_near_wake 为条件注册(仅 CONFIG_NEAR_WAKE_ENABLE_DEFAULT 开启时)</text>
+</svg>
