@@ -303,21 +303,21 @@ static void on_sleep(const app_event_t *evt, void *ctx)
 
 static esp_err_t app_system_init(void *ctx)
 {
-    app_event_subscribe(APP_EVT_INFO_CHECK, on_info_check, ctx);
-    app_event_subscribe(APP_EVT_WIFI_CONNECT_START, on_wifi_connect_start, ctx);
-    app_event_subscribe(APP_EVT_BLE_START, on_ble_start, ctx);
-    app_event_subscribe(APP_EVT_NET_READY, on_net_ready, ctx);
-    app_event_subscribe(APP_EVT_NTP_SYNCED, on_ntp_synced, ctx);
-    app_event_subscribe(APP_EVT_CLOUD_CONNECT, on_cloud_connect, ctx);
-    app_event_subscribe(APP_EVT_AI_CLOUD_CONNECTED, on_ai_cloud_connected, ctx);
-    app_event_subscribe(APP_EVT_AI_CLOUD_DISCONNECTED, on_ai_cloud_down, ctx);
-    app_event_subscribe(APP_EVT_AI_CLOUD_ERROR, on_ai_cloud_down, ctx);
-    app_event_subscribe(APP_EVT_IOT_CLOUD_CONNECTED, on_iot_cloud_connected, ctx);
-    app_event_subscribe(APP_EVT_IOT_CLOUD_DISCONNECTED, on_iot_cloud_disconnected, ctx);
-    app_event_subscribe(APP_EVT_WAKEUP, on_wakeup, ctx);
-    app_event_subscribe(APP_EVT_REBOOT, on_reboot, ctx);
-    app_event_subscribe(APP_EVT_FACTORY_RESET, on_factory_reset, ctx);
-    app_event_subscribe(APP_EVT_SLEEP, on_sleep, ctx);
+    app_event_subscribe(APP_EVT_INFO_CHECK,                 on_info_check, ctx);
+    app_event_subscribe(APP_EVT_WIFI_CONNECT_START,         on_wifi_connect_start, ctx);
+    app_event_subscribe(APP_EVT_BLE_START,                  on_ble_start, ctx);
+    app_event_subscribe(APP_EVT_NET_READY,                  on_net_ready, ctx);
+    app_event_subscribe(APP_EVT_NTP_SYNCED,                 on_ntp_synced, ctx);
+    app_event_subscribe(APP_EVT_CLOUD_CONNECT,              on_cloud_connect, ctx);
+    app_event_subscribe(APP_EVT_AI_CLOUD_CONNECTED,         on_ai_cloud_connected, ctx);
+    app_event_subscribe(APP_EVT_AI_CLOUD_DISCONNECTED,      on_ai_cloud_down, ctx);
+    app_event_subscribe(APP_EVT_AI_CLOUD_ERROR,             on_ai_cloud_down, ctx);
+    app_event_subscribe(APP_EVT_IOT_CLOUD_CONNECTED,        on_iot_cloud_connected, ctx);
+    app_event_subscribe(APP_EVT_IOT_CLOUD_DISCONNECTED,     on_iot_cloud_disconnected, ctx);
+    app_event_subscribe(APP_EVT_WAKEUP,                     on_wakeup, ctx);
+    app_event_subscribe(APP_EVT_REBOOT,                     on_reboot, ctx);
+    app_event_subscribe(APP_EVT_FACTORY_RESET,              on_factory_reset, ctx);
+    app_event_subscribe(APP_EVT_SLEEP,                      on_sleep, ctx);
 
     app_system_ctx_t *c = (app_system_ctx_t *)ctx;
     const esp_timer_create_args_t args = {
