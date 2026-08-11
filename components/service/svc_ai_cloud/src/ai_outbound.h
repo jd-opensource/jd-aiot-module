@@ -28,7 +28,10 @@ esp_err_t ai_outbound_session_begin(void);
 /**
  * @brief  Send CLIENT_INTERRUPT for the current session (barge-in / wake-word dedup)
  *
- * @note   Uses the mid from the last ai_outbound_session_begin().
+ * @note   Uses the mid from the last ai_outbound_session_begin(). Sends a
+ *         CLIENT_AUDIO_FINISH first so the cloud drops any buffered audio
+ *         for this session; the FINISH is best-effort and never blocks the
+ *         INTERRUPT.
  *
  * @return ESP_OK, ESP_ERR_NO_MEM, ESP_ERR_INVALID_STATE (not connected), ESP_FAIL
  */

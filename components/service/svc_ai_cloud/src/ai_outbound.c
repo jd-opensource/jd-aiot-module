@@ -118,6 +118,20 @@ esp_err_t ai_outbound_session_begin(void)
 
 esp_err_t ai_outbound_send_interrupt(void)
 {
+    /* Tell the cloud to drop any buffered audio for this session before
+       interrupting. Best-effort: a failed FINISH must not block INTERRUPT. */
+    char finish[128];
+    int flen = snprintf(finish, sizeof(finish),
+        "{\"mid\":\"%s\",\"contentType\":\"EVENT\","
+            "\"content\":{\"eventType\":\"CLIENT_AUDIO_FINISH\"}}",
+        s_mid);
+    if (flen > 0 && flen < (int)sizeof(finish)) {
+        esp_err_t ferr = ai_ws_client_send_text(finish, flen);
+        if (ferr != ESP_OK) {
+            joyinside_log_warn(TAG, "CLIENT_AUDIO_FINISH send failed: %s", esp_err_to_name(ferr));
+        }
+    }
+
     char json[128];
     int len = snprintf(json, sizeof(json),
         "{\"mid\":\"%s\",\"contentType\":\"EVENT\","
