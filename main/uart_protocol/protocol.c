@@ -198,7 +198,7 @@ void protocol_write_pid(uint8_t *data, uint16_t len, void *user_data)
     joyinside_log_debug("\tvendorid(%d): %s\n", vendor_id_len, vendor_id);
     joyinside_log_debug("\tfeture_version: %d", feature_vesrion);
     joyinside_log_debug("\tmodel_id: %d", model_id);
-#if 0
+
     int _pid = 0, _need_write = 1;
     ret = get_info_by_key(JOYINSIDE_KV_DEV_PID, (char *)&_pid, sizeof(_pid));
     if ( ret == JOYINSIDE_OK && _pid == pid ) {
@@ -307,7 +307,6 @@ void protocol_write_pid(uint8_t *data, uint16_t len, void *user_data)
             goto protocol_write_pid_exit;
         }
     }
-#endif
 
 protocol_write_pid_exit:
 

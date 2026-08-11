@@ -699,7 +699,7 @@ void ble_server_disconnect_safe(void)
     }
 }
 
-#ifdef RT_USING_FINSH
+#if 0
 
 #include "rt_shell.h"
 int cmd_ble_send(int argn, char **argv)
