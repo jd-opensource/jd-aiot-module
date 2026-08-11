@@ -2020,10 +2020,10 @@
 
 <h1 id="62-ota">6.2 组合 OTA 包格式<a class="headerlink" href="#62-ota" title="Permanent link">&para;</a></h1>
 <p>组合 OTA 包把 ESP32 固件与 US673 固件打成一个文件,保证双芯片成对升级。</p>
-<div class="admonition abstract">
-<p class="admonition-title">本节导读</p>
+<blockquote>
+<p>📖 <strong>本节导读</strong></p>
 <p>组合包 = 4K header(magic <code>0x55673341</code>)+ ESP32 镜像 + US673 镜像。本节给出 header 结构体、字段偏移、解包与校验流程,以及 US673 镜像写入 us673_ota 分区的对齐/擦除细节。</p>
-</div>
+</blockquote>
 <h2 id="_1">包布局<a class="headerlink" href="#_1" title="Permanent link">&para;</a></h2>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>┌─────────────────────────────────┐  offset 0
 <a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>│  4K header (magic 0x55673341)     │

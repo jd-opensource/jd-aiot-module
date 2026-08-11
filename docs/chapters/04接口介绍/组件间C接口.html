@@ -2720,10 +2720,10 @@
 
 <h1 id="44-c">4.4 组件间 C 接口<a class="headerlink" href="#44-c" title="Permanent link">&para;</a></h1>
 <p>本节是固件内部开发者的速查表——按组件列出公开头文件里的 C API。组件按 <code>drv_/svc_/app_</code> 前缀分布在 <code>components/{driver,service,core,lib,net}/</code> 下。</p>
-<div class="admonition abstract">
-<p class="admonition-title">本节导读</p>
+<blockquote>
+<p>📖 <strong>本节导读</strong></p>
 <p>本节按组件罗列公开 C API,供内部开发查阅:drv_us673(语音协处理器)、drv_at_uart(AT 串口)、svc_dev_info(设备身份)、云服务、app_runtime(服务框架)、基础原语(kv/timer/log/time/err)。每个 API 的签名、约束、所属头文件均与代码对齐。</p>
-</div>
+</blockquote>
 <h2 id="drv_us673-us673">drv_us673 — US673 语音协处理器驱动<a class="headerlink" href="#drv_us673-us673" title="Permanent link">&para;</a></h2>
 <p>头文件：<code>components/driver/drv_us673/include/drv_us673.h</code></p>
 <h3 id="_1">配置结构体（依赖反转回调）<a class="headerlink" href="#_1" title="Permanent link">&para;</a></h3>
@@ -2760,10 +2760,10 @@
 <a id="__codelineno-2-14" name="__codelineno-2-14" href="#__codelineno-2-14"></a><span class="kt">bool</span><span class="w"> </span><span class="nf">drv_us673_is_book</span><span class="p">(</span><span class="kt">void</span><span class="p">);</span>
 <a id="__codelineno-2-15" name="__codelineno-2-15" href="#__codelineno-2-15"></a><span class="kt">void</span><span class="w"> </span><span class="nf">drv_us673_arm_book_followup</span><span class="p">(</span><span class="kt">void</span><span class="p">);</span><span class="w">         </span><span class="c1">// 有声书后回复播完时 arm 开麦</span>
 </code></pre></div>
-<div class="admonition warning">
-<p class="admonition-title">play_prompt 异步契约</p>
+<blockquote>
+<p>⚠️ <strong>play_prompt 异步契约</strong></p>
 <p><code>drv_us673_play_prompt()</code> 仅 <code>xQueueSend</code> 进 <code>prompt_queue</code> 后立即返回，<strong>返回 true ≠ 已播放</strong>，仅入队成功。调用方只需在正确时机入队，prompt task 自行 <code>INTERRUPT_TTS_PLAY</code> + reset ring，不依赖调用方前置 <code>play_reset</code>。</p>
-</div>
+</blockquote>
 <h3 id="_3">半双工上行门控 + 回复完成<a class="headerlink" href="#_3" title="Permanent link">&para;</a></h3>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="kt">void</span><span class="w"> </span><span class="nf">drv_us673_uplink_block_begin</span><span class="p">(</span><span class="kt">void</span><span class="p">);</span><span class="w">   </span><span class="c1">// ASR final（单轮）：抑制上行直到回复播完</span>
 <a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="kt">void</span><span class="w"> </span><span class="nf">drv_us673_reply_all_sent</span><span class="p">(</span><span class="kt">void</span><span class="p">);</span><span class="w">       </span><span class="c1">// TTS 完成：回复已全入环，环排空后收尾</span>
@@ -3035,10 +3035,10 @@
 <a id="__codelineno-19-4" name="__codelineno-19-4" href="#__codelineno-19-4"></a><span class="n">esp_err_t</span><span class="w"> </span><span class="nf">app_service_stop_all</span><span class="p">(</span><span class="kt">void</span><span class="p">);</span>
 <a id="__codelineno-19-5" name="__codelineno-19-5" href="#__codelineno-19-5"></a><span class="k">const</span><span class="w"> </span><span class="n">app_service_t</span><span class="w"> </span><span class="o">*</span><span class="nf">app_service_find</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="kt">char</span><span class="w"> </span><span class="o">*</span><span class="n">name</span><span class="p">);</span>
 </code></pre></div>
-<div class="admonition note">
-<p class="admonition-title">stop/deinit 为低功耗预览</p>
+<blockquote>
+<p>📝 <strong>stop/deinit 为低功耗预览</strong></p>
 <p>头文件明确注释 <code>stop/deinit</code> 为低功耗预览，<code>stop_all</code> 无调用者，reset/sleep 直接走 <code>esp_restart()</code>/<code>esp_deep_sleep_start()</code>。</p>
-</div>
+</blockquote>
 <h3 id="_11">运行时<a class="headerlink" href="#_11" title="Permanent link">&para;</a></h3>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-20-1" name="__codelineno-20-1" href="#__codelineno-20-1"></a><span class="n">esp_err_t</span><span class="w"> </span><span class="nf">app_runtime_init</span><span class="p">(</span><span class="kt">void</span><span class="p">);</span><span class="w">   </span><span class="c1">// cJSON→PSRAM→KV→event bus→timer</span>
 <a id="__codelineno-20-2" name="__codelineno-20-2" href="#__codelineno-20-2"></a><span class="kt">void</span><span class="w"> </span><span class="nf">app_runtime_run</span><span class="p">(</span><span class="kt">void</span><span class="p">);</span><span class="w">          </span><span class="c1">// init_all→start_all→event_run，不返回</span>

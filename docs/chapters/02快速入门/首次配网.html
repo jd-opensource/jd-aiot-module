@@ -2165,11 +2165,8 @@
 <h1 id="25">2.5 首次配网<a class="headerlink" href="#25" title="Permanent link">&para;</a></h1>
 <p>本节说明开发板从上电到可对话的配网流程,涵盖配网信息检查、BLE 配网、联网上云三阶段,以及 PID 写入与恢复出厂两个操作。</p>
 <h2 id="_1">配网流程总览<a class="headerlink" href="#_1" title="Permanent link">&para;</a></h2>
-<figure class="figure-wide">
-<p><img alt="首次配网流程" loading="lazy" src="../../assets/diagrams/first-provision-flow.svg" style="width:100%" />
-  </p>
-<figcaption>配网信息检查分流:缺 PID/身份等 UART1 写入,缺 WiFi 启动 BLE 配网,齐全则联网上云</figcaption>
-</figure>
+<p><img alt="首次配网流程" src="../../assets/diagrams/first-provision-flow.png" /></p>
+<p><em>配网信息检查分流:缺 PID/身份等 UART1 写入,缺 WiFi 启动 BLE 配网,齐全则联网上云</em></p>
 <h2 id="_2">配网信息检查<a class="headerlink" href="#_2" title="Permanent link">&para;</a></h2>
 <p><code>svc_dev_info</code> 在 <code>APP_EVT_INFO_CHECK</code> 事件中调用 <code>dev_info_check()</code>,按以下顺序检查 NVS 中的配网信息,返回 <code>dev_info_status_t</code> 决定下一步:</p>
 <table>
@@ -2208,10 +2205,10 @@
 </tr>
 </tbody>
 </table>
-<div class="admonition warning">
-<p class="admonition-title">缺 PID 或 Joyinside 身份时不进 BLE 配网</p>
+<blockquote>
+<p>⚠️ <strong>缺 PID 或 Joyinside 身份时不进 BLE 配网</strong></p>
 <p><code>DEV_INFO_NO_JOYINSIDE</code> 与 <code>DEV_INFO_NO_XIOT_PID</code> 两种状态下,<code>svc_dev_info</code> 仅打印 warn 日志等待,<strong>不</strong> post <code>APP_EVT_BLE_START</code>。BLE 配网只能下发 Wi-Fi 凭据,无法下发 PID 与 Joyinside 身份,故此两项必须经 UART1 写入。</p>
-</div>
+</blockquote>
 <h2 id="pid">设备身份字段与 PID<a class="headerlink" href="#pid" title="Permanent link">&para;</a></h2>
 <p>配网检查中的"Joyinside 身份"由四个字段组成,与 PID 一起构成设备上云所需的完整产品身份。全部经 UART1 的 <code>WRITE_PID</code>(0x0201)写入 NVS,含义如下:</p>
 <table>
@@ -2256,10 +2253,10 @@
 </tr>
 </tbody>
 </table>
-<div class="admonition warning">
-<p class="admonition-title">accessKeySecret 与口令等价</p>
+<blockquote>
+<p>⚠️ <strong>accessKeySecret 与口令等价</strong></p>
 <p><code>accessKeySecret</code> 是私密凭证,签名 <code>accessSign</code> 由它参与计算(见 <code>ai_auth.c</code> <code>request_botid</code>)。泄露 accessKeySecret 等于把设备身份交给他人,量产信息须妥善保管。</p>
-</div>
+</blockquote>
 <h3 id="pid_1">PID 是什么<a class="headerlink" href="#pid_1" title="Permanent link">&para;</a></h3>
 <p>PID(Product ID,产品 ID)是 4 字节大端整数,标识这台设备属于<strong>哪一款产品/型号</strong>。它是 IoT 云(xiot)侧的硬件身份,与 appid/accessKeyID 等"软件身份"相互独立:同一套 AI 应用身份可以对应多个 PID,不同 PID 的产品在云端拥有不同的物模型与配置。</p>
 <h3 id="pid_2">为什么要写 PID<a class="headerlink" href="#pid_2" title="Permanent link">&para;</a></h3>
@@ -2281,8 +2278,7 @@
 <li><strong>PC 上位机</strong>(<code>tools/serial_monitor/serial_monitor.py</code>):在产测界面填写 PID 等字段后下发,由上位机组帧。</li>
 <li><strong>手动经 UART1 发送</strong>:按上述帧格式自行组帧,通过 USB 转串口接入 UART1 发送。</li>
 </ul>
-<div class="admonition example">
-<p class="admonition-title">WRITE_PID demo 帧</p>
+<p>🧪 <strong>WRITE_PID demo 帧</strong></p>
 <p>以下示例写入 <code>pid=0x00E17703</code>、<code>appid=0x00002D95</code>、<code>accessKeyID</code>(24B)、<code>accessKeySecret</code>(32B)、<code>vendorid="100294"</code>(6B)、<code>feature_ver=1</code>、<code>model_id=0</code>:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>41 54 00 01 02 01 00 4C
 <a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>00 E1 77 03
@@ -2368,7 +2364,6 @@
 </tr>
 </tbody>
 </table>
-</div>
 <h2 id="ble">BLE 配网<a class="headerlink" href="#ble" title="Permanent link">&para;</a></h2>
 <p>配网信息检查判定 <code>DEV_INFO_NO_WIFI</code> 或 <code>DEV_INFO_NO_XIOT_INFO</code> 时,<code>app_system</code> post <code>APP_EVT_BLE_START</code>,<code>svc_ble</code> 启动 BLE 配网:</p>
 <ul>
@@ -2377,10 +2372,10 @@
 <li>下发 SSID / PSK,<code>svc_ble</code> 接收后存入 NVS(<code>KV_SSID</code> / <code>KV_PSK</code>)。</li>
 <li>存储完成后重新 post <code>APP_EVT_INFO_CHECK</code>,进入连 Wi-Fi 阶段。</li>
 </ul>
-<div class="admonition warning">
-<p class="admonition-title">Wi-Fi 须为 2.4GHz</p>
+<blockquote>
+<p>⚠️ <strong>Wi-Fi 须为 2.4GHz</strong></p>
 <p>ESP32-S3 仅支持 2.4GHz Wi-Fi,<strong>无法连接 5GHz</strong>。双频合一路由器需分离出独立 2.4GHz SSID,或使用手机热点(2.4GHz)配网。</p>
-</div>
+</blockquote>
 <h2 id="_3">联网上云<a class="headerlink" href="#_3" title="Permanent link">&para;</a></h2>
 <p><code>DEV_INFO_OK</code> 后进入联网上云阶段,由 <code>svc_wifi</code> → <code>iot_provision</code> → <code>ai_cloud</code> / <code>iot_service</code> 依次处理:</p>
 <ol>
@@ -2401,15 +2396,15 @@
 <a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a>app_system state -&gt; APP_SYS_CLOUD_CONNECTED    # 系统状态机进入&quot;云已连&quot;(app_system)
 </code></pre></div>
 <p>上述日志全部出现后,唤醒词"你好东东"可触发云端回复,即配网完成。</p>
-<div class="admonition note">
-<p class="admonition-title">"就绪"有三个级别</p>
+<blockquote>
+<p>📝 <strong>"就绪"有三个级别</strong></p>
 <ul>
 <li><strong>Wi-Fi 就绪</strong>:拿到 IP(<code>NET_READY</code>),能联网,但还不能对话。</li>
 <li><strong>云连接就绪</strong>:WS 握手完(<code>AI/IOT_CLOUD_CONNECTED</code>),还不能对话。</li>
 <li><strong>会话就绪</strong>:<code>chat_update</code> 发完(<code>s_chat_ready</code>),能对话。</li>
 </ul>
 <p>唤醒能对话依赖后两级,比 Wi-Fi 就绪晚数秒。</p>
-</div>
+</blockquote>
 <h2 id="_5">配网失败排查<a class="headerlink" href="#_5" title="Permanent link">&para;</a></h2>
 <table>
 <thead>
@@ -2455,8 +2450,7 @@
 <h2 id="_6">恢复出厂<a class="headerlink" href="#_6" title="Permanent link">&para;</a></h2>
 <p>恢复出厂用于清空配置重新配网。触发后清除 <code>KV_SSID</code> / <code>KV_PSK</code> / <code>KV_JOYINSIDE_BOTID</code> / <code>KV_DEV_VOL</code> / <code>KV_TIMER_CONFIG</code>,播放 <code>reset.mp3</code>,延时 1.5 秒后 <code>esp_restart()</code>(<code>app_system.c</code> <code>on_factory_reset</code>)。</p>
 <p>触发方式为下发 AT 命令 <code>FACTORY_RESET</code>(<code>0x0203</code>)。该命令无 payload,处理流程:<code>at_commands.c</code> <code>handle_factory_reset</code> 回复 RSP <code>0x8203</code> 后 post <code>APP_EVT_FACTORY_RESET</code>,触发重启清配置。</p>
-<div class="admonition example">
-<p class="admonition-title">FACTORY_RESET demo 帧</p>
+<p>🧪 <strong>FACTORY_RESET demo 帧</strong></p>
 <p><code>0x0203</code> 无 payload(<code>len=0</code>),完整帧 9 字节:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>41 54 00 01 02 03 00 00 9B
 </code></pre></div>
@@ -2491,7 +2485,6 @@
 </tr>
 </tbody>
 </table>
-</div>
 <p>三种触发途径:</p>
 <ul>
 <li><strong>PC 上位机</strong>:<code>tools/serial_monitor/serial_monitor.py</code> 提供独立按钮,点击即发送 <code>0x0203</code> 帧。</li>

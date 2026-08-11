@@ -2074,10 +2074,10 @@
 </tr>
 </tbody>
 </table>
-<div class="admonition note">
-<p class="admonition-title">voice 分区偏移为自动计算结果</p>
+<blockquote>
+<p>📝 <strong>voice 分区偏移为自动计算结果</strong></p>
 <p><code>partitions.csv</code> 中 <code>voice</code> 行的 Offset 留空,表示由工具按前序分区大小累加自动计算,结果约 <code>0x820000</code>。该值随分区表变化而变,<strong>禁止在代码中硬编此地址</strong>。实际值以编译日志或 <code>build/partition_table/</code> 输出为准。</p>
-</div>
+</blockquote>
 <h2 id="_5">常见编译问题<a class="headerlink" href="#_5" title="Permanent link">&para;</a></h2>
 <table>
 <thead>
@@ -2115,10 +2115,10 @@
 </tr>
 </tbody>
 </table>
-<div class="admonition note">
-<p class="admonition-title">主机单元测试不可本机执行</p>
+<blockquote>
+<p>📝 <strong>主机单元测试不可本机执行</strong></p>
 <p>本工程使用 esp-clang 交叉编译器,本机无 host 运行环境,<strong>主机单元测试无法在本机执行</strong>,仅可上板运行。会话内编译验证终点为 <code>idf.py build</code> 输出 <code>Project build complete.</code>,主机单元测试失败可忽略。</p>
-</div>
+</blockquote>
 <h2 id="_6">下一步<a class="headerlink" href="#_6" title="Permanent link">&para;</a></h2>
 <p>编译成功后,进入 <a href="ESP32%E7%83%A7%E5%BD%95%E4%B8%8E%E6%97%A5%E5%BF%97.html">2.3 ESP32 烧录与日志</a>。</p>
 

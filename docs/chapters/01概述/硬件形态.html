@@ -2076,17 +2076,11 @@
 
 <h1 id="12">1.2 硬件形态<a class="headerlink" href="#12" title="Permanent link">&para;</a></h1>
 <h2 id="_1">双芯片结构<a class="headerlink" href="#_1" title="Permanent link">&para;</a></h2>
-<figure class="figure-wide">
-<p><img alt="ESP32-S3 与 US673 双芯片硬件结构" loading="lazy" src="../../assets/diagrams/dual-chip-hardware-overview.svg" style="width:100%" />
-  </p>
-<figcaption>ESP32-S3 负责通用运算、存储与联网，US673 负责实时语音处理</figcaption>
-</figure>
+<p><img alt="ESP32-S3 与 US673 双芯片硬件结构" src="../../assets/diagrams/dual-chip-hardware-overview.png" /></p>
+<p><em>ESP32-S3 负责通用运算、存储与联网，US673 负责实时语音处理</em></p>
 <h2 id="_2">板卡主要器件布局<a class="headerlink" href="#_2" title="Permanent link">&para;</a></h2>
-<figure class="figure-wide">
-<p><img alt="US673A 板卡主要器件布局" loading="lazy" src="../../assets/diagrams/us673a-board-layout.svg" />
-  </p>
-<figcaption>US673A 板卡顶视简图，仅保留 ESP32 模组、US673A、三个座子、两个排针及必要结构特征</figcaption>
-</figure>
+<p><img alt="US673A 板卡主要器件布局" src="../../assets/diagrams/us673a-board-layout.png" /></p>
+<p><em>US673A 板卡顶视简图，仅保留 ESP32 模组、US673A、三个座子、两个排针及必要结构特征</em></p>
 <h3 id="_3">器件功能说明<a class="headerlink" href="#_3" title="Permanent link">&para;</a></h3>
 <table>
 <thead>
@@ -2161,10 +2155,10 @@
 </tr>
 </tbody>
 </table>
-<div class="admonition info">
-<p class="admonition-title">术语:XIP</p>
+<blockquote>
+<p>ℹ️ <strong>术语:XIP</strong></p>
 <p>XIP = eXecute In Place,片上执行。指代码不必拷到 RAM 即可在 Flash/PSRAM 里直接运行。本工程开启 <code>XIP from PSRAM</code>,把指令和只读数据放到 PSRAM 执行,腾出宝贵的内部 RAM 给实时任务。</p>
-</div>
+</blockquote>
 <h2 id="us673">语音协处理器:US673<a class="headerlink" href="#us673" title="Permanent link">&para;</a></h2>
 <p>US673 是一颗<strong>独立</strong>的语音芯片,不是 ESP32-S3 的外设。关键点:</p>
 <ul>

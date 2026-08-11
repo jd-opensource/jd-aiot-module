@@ -2043,11 +2043,8 @@
 <h1 id="32">3.2 服务注册与生命周期<a class="headerlink" href="#32" title="Permanent link">&para;</a></h1>
 <h2 id="_1">服务注册模型<a class="headerlink" href="#_1" title="Permanent link">&para;</a></h2>
 <p>本工程以<strong>服务注册表</strong>组织代码:每个功能模块封装为一个 <code>app_service_t</code> 描述符,在 <code>app_main</code> 中按顺序注册,框架统一调用其生命周期回调。</p>
-<figure class="figure-wide">
-<p><img alt="服务注册与生命周期流程" loading="lazy" src="../../assets/diagrams/service-registration-flow.svg" style="width:100%" />
-  </p>
-<figcaption>app_main 注册 10 个服务后由 app_runtime_run 按注册顺序依次 init / start,最后进入事件循环</figcaption>
-</figure>
+<p><img alt="服务注册与生命周期流程" src="../../assets/diagrams/service-registration-flow.png" /></p>
+<p><em>app_main 注册 10 个服务后由 app_runtime_run 按注册顺序依次 init / start,最后进入事件循环</em></p>
 <h2 id="_2">服务描述符<a class="headerlink" href="#_2" title="Permanent link">&para;</a></h2>
 <p><code>app_service_t</code>(<code>app_service.h</code>):</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="k">typedef</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">app_service</span><span class="w"> </span><span class="p">{</span>
@@ -2123,11 +2120,11 @@
 </tr>
 </tbody>
 </table>
-<div class="admonition important">
-<p class="admonition-title">顺序即契约</p>
+<blockquote>
+<p>⭐ <strong>顺序即契约</strong></p>
 <p>注册顺序即 <code>init</code> / <code>start</code> 调用顺序。<code>app_system</code> 必须最先(订阅事件、编排启动链),<code>svc_monitor</code> 必须最后(被动诊断,不可干扰业务)。调整顺序前须厘清依赖。</p>
 <p><code>svc_near_wake</code> 为条件注册:仅当 <code>CONFIG_NEAR_WAKE_ENABLE_DEFAULT</code> 开启时才注册(见 <a href="../05%E9%85%8D%E7%BD%AE%E9%A1%B9%E8%AF%B4%E6%98%8E/%E5%B0%B1%E8%BF%91%E5%94%A4%E9%86%92%E4%B8%8E%E6%8F%90%E7%A4%BA%E9%9F%B3.html">5.3 就近唤醒与提示音</a>)。</p>
-</div>
+</blockquote>
 <h2 id="_3">生命周期现状<a class="headerlink" href="#_3" title="Permanent link">&para;</a></h2>
 <p><code>app_service.h</code> 头注释明确:</p>
 <ul>
@@ -2172,17 +2169,17 @@
 </table>
 <p><strong>稳态抑制</strong>：仅在 CPU 变化 ≥ <code>MON_CPU_PCT=5%</code>、heap 变化 ≥ <code>MON_MEM_PCT=5%</code>、或 <code>MON_STEADY_MS=30s</code> 心跳时输出一行,避免日志刷屏。首采样必输出。</p>
 <p><strong>栈告警去抖</strong>：仅当最紧任务的高水位恶化超过 <code>STACK_WARN_DEDUP_B=32B</code> 或换了一个更紧的任务时才重新告警,且每 60s 最多一行——卡住的高水位（常见稳态）保持静默。</p>
-<div class="admonition note">
-<p class="admonition-title">idle 句柄在 init 阶段取</p>
+<blockquote>
+<p>📝 <strong>idle 句柄在 init 阶段取</strong></p>
 <p><code>svc_monitor_init</code> 调 <code>xTaskGetIdleTaskHandleForCore</code> 取每核 idle 句柄。调度器此时已运行,句柄在设备生命周期内稳定。</p>
-</div>
+</blockquote>
 <h2 id="_4">服务之间怎么通信<a class="headerlink" href="#_4" title="Permanent link">&para;</a></h2>
 <p><strong>服务之间不直接调用</strong>。通过事件总线(<code>app_event</code>)解耦:一个服务 <code>post</code> 事件,其他服务 <code>subscribe</code> 处理。此为整个架构的核心解耦机制,详见 <a href="%E4%BA%8B%E4%BB%B6%E6%80%BB%E7%BA%BF.html">3.3 事件总线</a>。</p>
 <p>唯一例外是<strong>依赖反转接缝</strong>(DI seam):部分跨层回调经注册函数注入(如 <code>svc_at_uart_set_factory_ops</code>、<code>drv_us673_set_ota_frame_handler</code>),但仍为单向"注册回调",非双向依赖。</p>
-<div class="admonition info">
-<p class="admonition-title">术语:DI seam</p>
+<blockquote>
+<p>ℹ️ <strong>术语:DI seam</strong></p>
 <p>DI = Dependency Injection,依赖注入。seam(接缝)指代码中可以注入不同实现的位置。本工程的 DI seam 指上层服务把回调函数注册给下层驱动,下层在特定时机回调,从而避免下层反向依赖上层。</p>
-</div>
+</blockquote>
 <h2 id="_5">下一步<a class="headerlink" href="#_5" title="Permanent link">&para;</a></h2>
 <p>服务模型明确后,进入 <a href="%E4%BA%8B%E4%BB%B6%E6%80%BB%E7%BA%BF.html">3.3 事件总线</a> 了解服务间通信机制。</p>
 

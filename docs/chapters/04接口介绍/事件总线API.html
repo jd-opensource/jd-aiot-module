@@ -2220,10 +2220,10 @@
 
 <h1 id="41-api">4.1 事件总线 API<a class="headerlink" href="#41-api" title="Permanent link">&para;</a></h1>
 <p>事件总线(<code>app_event</code>)是固件内部解耦机制。本节介绍其 C API 与事件目录。机制本身见 <a href="../03%E7%B3%BB%E7%BB%9F%E6%A1%86%E6%9E%B6/%E4%BA%8B%E4%BB%B6%E6%80%BB%E7%BA%BF.html">3.3 事件总线</a>。</p>
-<div class="admonition abstract">
-<p class="admonition-title">本节导读</p>
+<blockquote>
+<p>📖 <strong>本节导读</strong></p>
 <p>事件总线是服务间通信的唯一通道。本节给出可直接使用的 C API:订阅/发布/派发,以及 payload 大小约束与返回码。事件目录按用途归类,完整表见 3.3。</p>
-</div>
+</blockquote>
 <h2 id="_1">头文件<a class="headerlink" href="#_1" title="Permanent link">&para;</a></h2>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="cp">#include</span><span class="w"> </span><span class="cpf">&quot;app_event.h&quot;</span>
 </code></pre></div>
@@ -2469,10 +2469,10 @@
 </tr>
 </tbody>
 </table>
-<div class="admonition warning">
-<p class="admonition-title">handler 必须非阻塞</p>
+<blockquote>
+<p>⚠️ <strong>handler 必须非阻塞</strong></p>
 <p>派发在单个 dispatch task 上串行执行。handler 中禁止阻塞——需要阻塞操作时给信号量 / 队列，交由专门任务处理。</p>
-</div>
+</blockquote>
 <h2 id="_12">下一步<a class="headerlink" href="#_12" title="Permanent link">&para;</a></h2>
 <p>进入 <a href="AT%E5%91%BD%E4%BB%A4%E6%8E%A5%E5%8F%A3.html">4.2 AT 命令接口</a> 了解对外集成协议。</p>
 

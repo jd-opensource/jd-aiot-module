@@ -2098,23 +2098,17 @@
 
 <h1 id="63-ota">6.3 OTA 升级流程<a class="headerlink" href="#63-ota" title="Permanent link">&para;</a></h1>
 <p>本节讲三条 OTA 路径:ESP32 自身 OTA、US673 固件 OTA(CIAS)、MCU host OTA(XMODEM)。</p>
-<div class="admonition abstract">
-<p class="admonition-title">本节导读</p>
+<blockquote>
+<p>📖 <strong>本节导读</strong></p>
 <p>三条路径由云端 OTA 动作(siid=AC_SRV_OTA)分发:组合网络 OTA(ESP32 esp_ota + US673 CIAS 0x05xx 成对)、MCU host XMODEM(经 UART1)。本节讲清每条路径的流程、断点续传、bank 切换、成对升级的原子性与回滚现状。</p>
-</div>
+</blockquote>
 <h2 id="_1">三条路径总览<a class="headerlink" href="#_1" title="Permanent link">&para;</a></h2>
-<figure class="figure-wide">
-<p><img alt="OTA 三条路径总览" loading="lazy" src="../../assets/diagrams/ota-paths-overview.svg" style="width:100%" />
-  </p>
-<figcaption>云端 OTA 动作经 ota_action_handle 按 ota_param.type 分发:Firmware 走组合网络 OTA(ESP32 + US673 成对),其它走 MCU XMODEM 桥</figcaption>
-</figure>
+<p><img alt="OTA 三条路径总览" src="../../assets/diagrams/ota-paths-overview.png" /></p>
+<p><em>云端 OTA 动作经 ota_action_handle 按 ota_param.type 分发:Firmware 走组合网络 OTA(ESP32 + US673 成对),其它走 MCU XMODEM 桥</em></p>
 <h2 id="esp32-otaesp_ota_-api">ESP32 自身 OTA（esp_ota_* API）<a class="headerlink" href="#esp32-otaesp_ota_-api" title="Permanent link">&para;</a></h2>
 <p><code>joyinside_ota.c</code> <code>ota_thread()</code>：</p>
-<figure class="figure-wide">
-<p><img alt="ESP32 自身 OTA 流程" loading="lazy" src="../../assets/diagrams/esp32-ota-flow.svg" style="width:100%" />
-  </p>
-<figcaption>ota_thread:HTTPS 流式下载,失败按 Range 断点续传最多 4 次;成功切 bank,mcu_size&gt;0 则推 US673,否则 3s 后 esp_restart</figcaption>
-</figure>
+<p><img alt="ESP32 自身 OTA 流程" src="../../assets/diagrams/esp32-ota-flow.png" /></p>
+<p><em>ota_thread:HTTPS 流式下载,失败按 Range 断点续传最多 4 次;成功切 bank,mcu_size&gt;0 则推 US673,否则 3s 后 esp_restart</em></p>
 <ul>
 <li><strong>HTTPS 下载</strong>：<code>esp_http_client</code> + <code>esp_crt_bundle_attach</code>，4096 字节读缓冲。</li>
 <li><strong>断点续传</strong>：失败后 <code>Range: bytes=&lt;downloaded&gt;-</code> 重试，最多 4 次，每次间隔 4s；resume 必须返回 206 否则报错。</li>
@@ -2144,10 +2138,10 @@
 <li><strong>OTA_DATA_FINISH</strong>（<code>0x0515</code>）：等 <code>0x0503</code> (SUCESS) 确认，超时 120s（US673 校验/换 bank）。</li>
 <li>成功/失败均 3s 后 <code>esp_restart()</code>。</li>
 </ol>
-<div class="admonition note">
-<p class="admonition-title">包大小 1020 而非 1024</p>
+<blockquote>
+<p>📝 <strong>包大小 1020 而非 1024</strong></p>
 <p>每包 <code>seq(4B) + data</code>，CIAS wire cap 1024，故 data ≤ 1020。早期用 1024 致超长丢帧。</p>
-</div>
+</blockquote>
 <h2 id="_2">双芯片成对升级 / 原子性<a class="headerlink" href="#_2" title="Permanent link">&para;</a></h2>
 <ul>
 <li><strong>成对同版本</strong>：ESP32 与 US673 固件须成对同版本升级，避免协议/命令字不匹配。</li>
@@ -2185,8 +2179,7 @@
 </table>
 <h3 id="write_ota_start0x0801">WRITE_OTA_START（0x0801）<a class="headerlink" href="#write_ota_start0x0801" title="Permanent link">&para;</a></h3>
 <p>payload = <code>fireware_size(4B BE) + ver_len(1B) + version + crc32(4B BE) + md5(32B)</code>，发 <code>0x0801</code> 等 <code>0x8801</code> 回包（400ms 超时）。回包 <code>payload[0]==0</code> 接受，非 0 忙碌，NULL 超时。</p>
-<div class="admonition example">
-<p class="admonition-title">WRITE_OTA_START（0x0801）示例帧（固件 1MB / 版本 V2.1.2）</p>
+<p>🧪 <strong>WRITE_OTA_START（0x0801）示例帧（固件 1MB / 版本 V2.1.2）</strong></p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>41 54 00 01 08 01 00 2F
 <a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>00 10 00 00
 <a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a>06
@@ -2251,11 +2244,9 @@
 </tr>
 </tbody>
 </table>
-</div>
 <h3 id="read_ota_start0x0802">READ_OTA_START（0x0802）<a class="headerlink" href="#read_ota_start0x0802" title="Permanent link">&para;</a></h3>
 <p>host 发 <code>0x0802</code> 请求镜像。响应 <code>0x8802</code> payload = <code>success(1B) + fireware_size(4B BE) + ver_len + version + crc32(4B BE) + md5(32B)</code>，随后 <code>drv_at_uart_xmodem_prepare[_stream]</code> + <code>drv_at_uart_xmodem_commit()</code> 接管 UART1 走 XMODEM。</p>
-<div class="admonition example">
-<p class="admonition-title">READ_OTA_START（0x0802）请求帧</p>
+<p>🧪 <strong>READ_OTA_START（0x0802）请求帧</strong></p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>41 54 00 01 08 02 00 00 A0
 </code></pre></div>
 <table>
@@ -2290,7 +2281,6 @@
 </tbody>
 </table>
 <p>回包 <code>... 88 02 00 &lt;len&gt; &lt;success&gt; &lt;fireware_size&gt; &lt;ver_len&gt; &lt;version&gt; &lt;crc32&gt; &lt;md5&gt; &lt;chksum&gt;</code>。</p>
-</div>
 <p><code>MCU_FW_LOCAL_MAX_SIZE = 1024*1024</code>。</p>
 <h3 id="iot_resource-md5">iot_resource — 固件下载 + MD5 校验<a class="headerlink" href="#iot_resource-md5" title="Permanent link">&para;</a></h3>
 <p>本地暂存模式的下载环节由 <code>iot_resource.c</code> 的 <code>file_download</code> 实现（<code>iot_msg.c</code> MCU OTA 分支调用）：</p>
@@ -2302,14 +2292,12 @@
 <li><strong>收尾</strong>：<code>fsync</code> + <code>close</code>。</li>
 </ul>
 <p><code>spiffs_delete_if_exist</code>（同文件）在下载前删除上一版本镜像,避免残留。</p>
-<div class="admonition note">
-<p class="admonition-title">下载成功后才持久化 OTA 参数</p>
+<blockquote>
+<p>📝 <strong>下载成功后才持久化 OTA 参数</strong></p>
 <p><code>iot_msg.c</code> 在 <code>file_download</code> 成功 + CRC32 计算成功后才 <code>dev_info_set(KV_MCU_OTA_PARAMS)</code>,确保 <code>READ_OTA_START</code> 不会取到坏镜像。</p>
-</div>
-<div class="admonition warning">
-<p class="admonition-title">XMODEM 收发对齐陷阱</p>
+<p>⚠️ <strong>XMODEM 收发对齐陷阱</strong></p>
 <p>XMODEM 块号回绕、进度计数、CTRL-Z 填充等两侧必须 1:1 对齐。</p>
-</div>
+</blockquote>
 <h2 id="_3">下一步<a class="headerlink" href="#_3" title="Permanent link">&para;</a></h2>
 <p>接下来看 US673 本地烧录：<a href="US673%E6%9C%AC%E5%9C%B0%E7%83%A7%E5%BD%95.html">6.4 US673 本地烧录</a>。</p>
 

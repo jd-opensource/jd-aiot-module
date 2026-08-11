@@ -1931,10 +1931,10 @@
 
 
 <h1 id="53">5.3 就近唤醒与提示音<a class="headerlink" href="#53" title="Permanent link">&para;</a></h1>
-<div class="admonition abstract">
-<p class="admonition-title">本节导读</p>
+<blockquote>
+<p>📖 <strong>本节导读</strong></p>
 <p>两项辅助 Kconfig:<code>NEAR_WAKE_ENABLE_DEFAULT</code>(就近唤醒仲裁,默认关,不建议提交)与 <code>VOICE_PATH</code>(提示音镜像源目录)。本节讲清就近唤醒的仲裁机制、为何默认关,以及提示音素材的替换方法。</p>
-</div>
+</blockquote>
 <h2 id="near_wake_enable_default">NEAR_WAKE_ENABLE_DEFAULT<a class="headerlink" href="#near_wake_enable_default" title="Permanent link">&para;</a></h2>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>config NEAR_WAKE_ENABLE_DEFAULT
 <a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    bool &quot;Near-wake arbitration default state&quot;
@@ -1952,11 +1952,8 @@
 <li><strong>默认关，且不建议提交开启</strong>：help 文本明确"enable locally only for joint debugging/testing, do not commit"。原因：会和 BLE 配网抢 NimBLE 主机的 adv/scan 通道（<code>svc_ble_is_provisioning()</code> 期间不能开就近唤醒）。</li>
 <li>开启后，唤醒事件经 <code>APP_EVT_NEAR_WAKE_WIN</code> 仲裁后再触发对话，而非直接 <code>APP_EVT_WAKEUP</code>。</li>
 </ul>
-<figure class="figure-wide">
-<p><img alt="就近唤醒仲裁流程" loading="lazy" src="../../assets/diagrams/near-wake-arbitration.svg" style="width:100%" />
-  </p>
-<figcaption>NEAR_WAKE 开启时唤醒经仲裁,赢者对话输者静默;关闭时直接对话</figcaption>
-</figure>
+<p><img alt="就近唤醒仲裁流程" src="../../assets/diagrams/near-wake-arbitration.png" /></p>
+<p><em>NEAR_WAKE 开启时唤醒经仲裁,赢者对话输者静默;关闭时直接对话</em></p>
 <h2 id="voice_path">VOICE_PATH<a class="headerlink" href="#voice_path" title="Permanent link">&para;</a></h2>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>config VOICE_PATH
 <a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>    string &quot;voice bin path&quot;
@@ -1966,10 +1963,10 @@
 </code></pre></div>
 <p><strong>含义</strong>：提示音分区镜像的源目录路径。顶层 <code>CMakeLists.txt</code> 用它通过 <code>spiffs_create_partition_image(voice ...)</code> 生成 <code>voice.bin</code>（写入 Flash 的 <code>voice</code> 分区）。</p>
 <p><strong>改的场景</strong>：换一套提示音素材时，把新素材放到新目录（如 <code>voice/custom/</code>），改 <code>VOICE_PATH=voice/custom</code>，重新编译。素材本身是 <code>/v</code> 挂载下的 MP3 文件，由 <code>drv_us673_play_prompt()</code> 按名字播放（见 <a href="../03%E7%B3%BB%E7%BB%9F%E6%A1%86%E6%9E%B6/CIAS%E5%8D%8F%E8%AE%AE%E4%B8%8EUS673%E9%80%9A%E4%BF%A1.html">3.6 CIAS 协议</a> 的提示音部分）。</p>
-<div class="admonition note">
-<p class="admonition-title">提示音文件命名</p>
+<blockquote>
+<p>📝 <strong>提示音文件命名</strong></p>
 <p><code>drv_us673_play_prompt(name)</code> 把名字拼成 <code>/v/&lt;name&gt;</code>。所以 <code>voice/default/</code> 下的文件名就是播放时传的名字（如 <code>hello.mp3</code> → 播放时传 <code>hello.mp3</code>）。改名要同步改调用方。</p>
-</div>
+</blockquote>
 
 
 

@@ -2120,10 +2120,10 @@
 
 <h1 id="64-us673">6.4 US673 本地烧录<a class="headerlink" href="#64-us673" title="Permanent link">&para;</a></h1>
 <p>PC 工具经 ESP32 原生 USB(USB-Serial-JTAG)升级 US673 固件时,ESP32 是 PC↔US673 的透明字节管道——LOTA 透传桥(LOTA = Local OTA,本地串口烧录)。</p>
-<div class="admonition abstract">
-<p class="admonition-title">本节导读</p>
+<blockquote>
+<p>📖 <strong>本节导读</strong></p>
 <p>LOTA 桥把 ESP32 变成 PC↔US673 的裸字节管道:进入时静默所有日志(防泄漏),PC→US673 扫描 8 字节退出 magic,US673→PC 直写 USB-JTAG,空闲 30s 自动重启退出。本节讲清桥的双向实现与连接接缝。</p>
-</div>
+</blockquote>
 <h2 id="_1">桥的实现<a class="headerlink" href="#_1" title="Permanent link">&para;</a></h2>
 <p><code>drv_us673.c</code> 常量：</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="cp">#define BRIDGE_IDLE_TIMEOUT_US  (30 * 1000000)   </span><span class="cm">/* 30s: covers US673 FINISH/bank-swap silence */</span>
@@ -2162,8 +2162,7 @@
 <h2 id="_2">进入条件<a class="headerlink" href="#_2" title="Permanent link">&para;</a></h2>
 <p>进入命令：<code>AT_CMD_US673_PASSTHROUGH = 0x0F0B</code>（无响应：raw bridge）。</p>
 <p><code>at_factory.c</code> <code>handle_passthrough()</code>：无 AT 回包，调 <code>s_ops.us673_passthrough()</code> → <code>drv_us673_bridge_enter()</code>。</p>
-<div class="admonition example">
-<p class="admonition-title">US673_PASSTHROUGH（0x0F0B）进入透传桥</p>
+<p>🧪 <strong>US673_PASSTHROUGH（0x0F0B）进入透传桥</strong></p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>41 54 00 01 0F 0B 00 00 B0
 </code></pre></div>
 <table>
@@ -2198,7 +2197,6 @@
 </tbody>
 </table>
 <p>发送后无 AT 回包，ESP32 进入透传桥，之后 PC 工具直接说 CIAS 协议烧 US673。OTA 收尾后下发 8 字节退出魔术字 <code>5E 71 3D B0 0B E1 17 99</code> 退出桥接。</p>
-</div>
 <h2 id="_3">工厂音频测试<a class="headerlink" href="#_3" title="Permanent link">&para;</a></h2>
 <p><code>drv_us673_factory_audio(mode)</code>：mode 0=off（power-cycle US673 + 重新握手）、1=1kHz、2=silence、3=MIC→SPK loopback。工厂模式期间抑制唤醒。</p>
 <h2 id="pc_1">PC 工具侧<a class="headerlink" href="#pc_1" title="Permanent link">&para;</a></h2>
@@ -2210,10 +2208,10 @@
 <a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a><span class="n">PT_EXIT_MAGIC</span> <span class="o">=</span> <span class="nb">bytes</span><span class="p">([</span><span class="mh">0x5E</span><span class="p">,</span> <span class="mh">0x71</span><span class="p">,</span> <span class="mh">0x3D</span><span class="p">,</span> <span class="mh">0xB0</span><span class="p">,</span> <span class="mh">0x0B</span><span class="p">,</span> <span class="mh">0xE1</span><span class="p">,</span> <span class="mh">0x17</span><span class="p">,</span> <span class="mh">0x99</span><span class="p">])</span>
 </code></pre></div>
 <p>退出桥接魔术字（8B）：OTA 收尾后下发，ESP32 转发路径扫到即重启退出桥接，两端退出同步，防 US673 升级后自重启的裸字节泄露成乱码。</p>
-<div class="admonition warning">
-<p class="admonition-title">USB-JTAG 镜像 XMODEM 死锁</p>
+<blockquote>
+<p>⚠️ <strong>USB-JTAG 镜像 XMODEM 死锁</strong></p>
 <p>别用 USB-JTAG 镜像跑 XMODEM（console + AT 镜像 + XMODEM 三路复用会死锁）。MCU 固件升级改走真实 UART1 串口。</p>
-</div>
+</blockquote>
 <h2 id="_4">下一步<a class="headerlink" href="#_4" title="Permanent link">&para;</a></h2>
 <p>接下来看发版流程：<a href="%E5%8F%91%E7%89%88%E6%B5%81%E7%A8%8B.html">6.5 发版流程</a>。</p>
 

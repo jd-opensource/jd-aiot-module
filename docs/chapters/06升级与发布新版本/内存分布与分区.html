@@ -2157,20 +2157,17 @@
 </tr>
 </tbody>
 </table>
-<figure class="figure-wide">
-<p><img alt="Flash 分区映射" loading="lazy" src="../../assets/diagrams/flash-partition-map.svg" />
-  </p>
-<figcaption>16MB Flash 分区布局：bootloader + 分区表 + nvs/otadata/phy_init + ota_0/ota_1 双 bank + voice/mcu/us673_ota 三个 SPIFFS</figcaption>
-</figure>
+<p><img alt="Flash 分区映射" src="../../assets/diagrams/flash-partition-map.png" /></p>
+<p><em>16MB Flash 分区布局：bootloader + 分区表 + nvs/otadata/phy_init + ota_0/ota_1 双 bank + voice/mcu/us673_ota 三个 SPIFFS</em></p>
 <ul>
 <li><code>CONFIG_PARTITION_TABLE_CUSTOM=y</code>，<code>CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"</code>，<code>CONFIG_PARTITION_TABLE_OFFSET=0x8000</code>。</li>
 <li><code>voice</code> 分区镜像由顶层 <code>CMakeLists.txt</code> 生成：<code>spiffs_create_partition_image(voice voice/default_mp3 FLASH_IN_PROJECT)</code>。</li>
 <li>合计 ≈ 16.1MB，贴满 16MB。</li>
 </ul>
-<div class="admonition note">
-<p class="admonition-title">voice/mcu/us673_ota 的 Offset 为自动计算</p>
+<blockquote>
+<p>📝 <strong>voice/mcu/us673_ota 的 Offset 为自动计算</strong></p>
 <p><code>partitions.csv</code> 中后三个 SPIFFS 分区的 Offset 留空，由工具按前序分区大小累加自动计算（voice 约 0x820000、mcu 约 0xB20000、us673_ota 约 0xC20000）。实际值以编译日志或 <code>build/partition_table/</code> 输出为准，<strong>禁止在代码中硬编这些地址</strong>。</p>
-</div>
+</blockquote>
 <h2 id="psram8mboctal-80mhz">PSRAM：8MB（Octal, 80MHz）<a class="headerlink" href="#psram8mboctal-80mhz" title="Permanent link">&para;</a></h2>
 <p><code>sdkconfig</code> 关键配置：</p>
 <table>
@@ -2329,10 +2326,10 @@
 </tbody>
 </table>
 <p>OTA worker 与 US673 OTA worker 均用 <code>MALLOC_CAP_INTERNAL</code>（内部 RAM 栈）。系统/IDF 栈：MAIN 8192、TIMER 8192、IDLE 1536、LWIP TCPIP 3072、NimBLE 8192、IPC 1280。</p>
-<div class="admonition warning">
-<p class="admonition-title">PSRAM 栈任务删除须用 vTaskDeleteWithCaps</p>
+<blockquote>
+<p>⚠️ <strong>PSRAM 栈任务删除须用 vTaskDeleteWithCaps</strong></p>
 <p>任务栈在 PSRAM 的任务，删除时必须用 <code>vTaskDeleteWithCaps()</code> 而非 <code>vTaskDelete()</code>，否则 PSRAM 栈内存泄漏。</p>
-</div>
+</blockquote>
 <h2 id="_3">下一步<a class="headerlink" href="#_3" title="Permanent link">&para;</a></h2>
 <p>接下来看组合 OTA 包格式：<a href="%E7%BB%84%E5%90%88OTA%E5%8C%85%E6%A0%BC%E5%BC%8F.html">6.2 组合 OTA 包格式</a>。</p>
 

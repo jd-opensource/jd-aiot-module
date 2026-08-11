@@ -2155,10 +2155,10 @@
 <h1 id="81-us673">8.1 自问自答处理方法(确认US673麦克风增益是否合理)<a class="headerlink" href="#81-us673" title="Permanent link">&para;</a></h1>
 <h2 id="_1">背景<a class="headerlink" href="#_1" title="Permanent link">&para;</a></h2>
 <p>将 <code>DIALOGUE_MODE</code> 配置设置为<strong>全双工模式</strong>后,设备出现<strong>自问自答</strong>:AI 讲话时总是打断自己的喇叭输出。</p>
-<div class="admonition note">
-<p class="admonition-title">全双工模式说明</p>
+<blockquote>
+<p>📝 <strong>全双工模式说明</strong></p>
 <p>全双工模式的含义是:<strong>随时可以打断 AI 讲话,不需要"你好东东"唤醒词</strong>。因此一旦回声消除不到位,AI 自己的喇叭声音被麦克风拾入,就会把自己"打断",表现为自问自答。</p>
-</div>
+</blockquote>
 <h2 id="_2">主要原因<a class="headerlink" href="#_2" title="Permanent link">&para;</a></h2>
 <p><strong>喇叭声音传入麦克风,回声消除(AEC)不到位</strong>。</p>
 <p>US673 本身自带 AEC 算法。通常回声消除不到位,需要确认以下两处增益是否符合算法厂家要求:</p>
@@ -2184,31 +2184,27 @@
 <li>将录入文件放入 <strong>Cool Edit Pro</strong>,查看 <strong>smpl(振幅)</strong> 是否达到 <strong>32K</strong> 且<strong>没有削波</strong>;或</li>
 <li>在 <strong>Audacity</strong> 中查看 <strong>dB 值</strong>是否接近 <strong>0 dB</strong> 且没有削波</li>
 </ul>
-<div class="admonition tip">
-<p class="admonition-title">判定结论</p>
+<blockquote>
+<p>💡 <strong>判定结论</strong></p>
 <p>尽可能接近 <strong>32K(或 0 dB)但不削波</strong>,即是合理数值。</p>
-</div>
-<div class="admonition warning">
-<p class="admonition-title">扬声器区分</p>
+<p>⚠️ <strong>扬声器区分</strong></p>
 <ul>
 <li><strong>麦克风模拟增益</strong>:使用<strong>外部喇叭</strong>测试(外界音源播放 pink_noise)</li>
 <li><strong>AEC 输入模拟增益</strong>:使用<strong>机器本身喇叭</strong>测试(US673 UAC 枚举出的喇叭)</li>
 </ul>
-</div>
+</blockquote>
 <h2 id="aec">确认 AEC 输入模拟增益<a class="headerlink" href="#aec" title="Permanent link">&para;</a></h2>
 <ol>
 <li>使用 <strong>Audacity</strong> 或电脑本身软件,通过 US673 的 <strong>UAC 功能</strong>,选中 US673 枚举出来的<strong>喇叭</strong>播放</li>
 <li>确认麦克风旁边的声压计处于 <strong>65 dB</strong></li>
 <li>此时录音,确认录到的声音在 <strong>1000 smpl</strong> 或 <strong>-30 dB</strong> 左右</li>
 </ol>
-<div class="admonition tip">
-<p class="admonition-title">判定结论</p>
+<blockquote>
+<p>💡 <strong>判定结论</strong></p>
 <p>录到的声音在 <strong>1000 smpl(或 -30 dB)</strong> 左右,即是合理的 AEC 输入参考模拟增益。</p>
-</div>
-<div class="admonition warning">
-<p class="admonition-title">录音时 AEC 那路没有录到?</p>
+<p>⚠️ <strong>录音时 AEC 那路没有录到?</strong></p>
 <p>录音时若发现 <strong>AEC 那路没有录到声音</strong>,可以使用<strong>"你好东东"唤醒词唤醒</strong>——因为要唤醒后,AEC 输入参考才会开始输入。</p>
-</div>
+</blockquote>
 <h2 id="_6">确认底噪<a class="headerlink" href="#_6" title="Permanent link">&para;</a></h2>
 <p>设备<strong>自身不播放任何声音</strong>,使用设备本身 MIC 录音:</p>
 <ul>
@@ -2218,11 +2214,8 @@
 <p>确认出合理数值后,可通过以下两种方式设置麦克风模拟增益与 AEC 输入参考模拟增益:</p>
 <h3 id="_8">方法一:上位机音频界面滑动条(动态调试)<a class="headerlink" href="#_8" title="Permanent link">&para;</a></h3>
 <p>打开串口上位机的<strong>音频界面</strong>,通过<strong>滑动条</strong>动态修改增益,<strong>一边改一边录音</strong>,实时观察是否达到目标数值:</p>
-<figure class="figure-wide">
-<p><img alt="上位机音频界面增益滑动条" loading="lazy" src="../../assets/images/%E4%B8%B2%E5%8F%A3%E8%B0%83%E8%AF%95%E5%B7%A5%E5%85%B7%E9%9F%B3%E9%A2%91%E7%95%8C%E9%9D%A2.png" />
-  </p>
-<figcaption>上位机音频界面:滑动条动态调整 MIC / AEC 增益</figcaption>
-</figure>
+<p><img alt="上位机音频界面增益滑动条" src="../../assets/images/%E4%B8%B2%E5%8F%A3%E8%B0%83%E8%AF%95%E5%B7%A5%E5%85%B7%E9%9F%B3%E9%A2%91%E7%95%8C%E9%9D%A2.png" /></p>
+<p><em>上位机音频界面:滑动条动态调整 MIC / AEC 增益</em></p>
 <h3 id="_9">方法二:代码设置(固化默认值)<a class="headerlink" href="#_9" title="Permanent link">&para;</a></h3>
 <p>使用 <code>drv_us673_set_mic_aec_gain()</code> 函数修改,会在<strong>刚开机时</strong>设置默认值(<code>svc_audio.c</code>):</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="cm">/* svc_audio.c —— 开机应用默认 MIC/AEC 增益 */</span>
@@ -2249,14 +2242,12 @@
 <a id="__codelineno-1-13" name="__codelineno-1-13" href="#__codelineno-1-13"></a><span class="w">    </span><span class="n">cias_send</span><span class="p">(</span><span class="n">BYLE_CODEC_SET_MIC_AEC_GAIN</span><span class="p">,</span><span class="w"> </span><span class="n">DEF_FILL</span><span class="p">,</span><span class="w"> </span><span class="mi">2</span><span class="p">,</span><span class="w"> </span><span class="n">payload</span><span class="p">);</span>
 <a id="__codelineno-1-14" name="__codelineno-1-14" href="#__codelineno-1-14"></a><span class="p">}</span>
 </code></pre></div>
-<div class="admonition note">
-<p class="admonition-title">增益取值范围</p>
+<blockquote>
+<p>📝 <strong>增益取值范围</strong></p>
 <p>MIC / AEC 模拟增益取值范围 <strong>0..19</strong>:<code>0</code> 对应 -8 dB,<code>19</code> 对应 +30 dB,步进 2 dB,<code>4</code> 对应 0 dB。超出范围会被驱动钳制到 19。</p>
-</div>
-<div class="admonition note">
-<p class="admonition-title">运行时也可经 AT 命令调整</p>
+<p>📝 <strong>运行时也可经 AT 命令调整</strong></p>
 <p>除开机默认值外,<code>handle_set_gain</code>(<code>at_commands.c</code>)支持运行时经 AT 命令设置 MIC/AEC 增益(<code>SET_GAIN</code>,payload 为 mic + aec 两字节),便于产测动态标定。</p>
-</div>
+</blockquote>
 
 
 

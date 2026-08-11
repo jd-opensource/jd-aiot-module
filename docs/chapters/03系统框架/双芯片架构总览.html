@@ -2042,11 +2042,8 @@
 
 <h1 id="31">3.1 双芯片架构总览<a class="headerlink" href="#31" title="Permanent link">&para;</a></h1>
 <h2 id="_1">一张图看懂<a class="headerlink" href="#_1" title="Permanent link">&para;</a></h2>
-<figure class="figure-wide">
-<p><img alt="双芯片架构总览" loading="lazy" src="../../assets/diagrams/architecture-overview.svg" style="width:100%" />
-  </p>
-<figcaption>ESP32-S3 + US673 双芯片架构</figcaption>
-</figure>
+<p><img alt="双芯片架构总览" src="../../assets/diagrams/architecture-overview.png" /></p>
+<p><em>ESP32-S3 + US673 双芯片架构</em></p>
 <h2 id="_2">分工<a class="headerlink" href="#_2" title="Permanent link">&para;</a></h2>
 <table>
 <thead>
@@ -2111,11 +2108,8 @@
 </table>
 <h2 id="_3">通信通道<a class="headerlink" href="#_3" title="Permanent link">&para;</a></h2>
 <p>两颗芯片之间<strong>仅一条通道</strong>:UART2 @ 1 Mbps 上的 CIAS 协议。</p>
-<figure class="figure-wide">
-<p><img alt="ESP32 与 US673 通信通道" loading="lazy" src="../../assets/diagrams/esp32-us673-channel.svg" style="width:100%" />
-  </p>
-<figcaption>两芯片仅一条通道:UART2 @ 1 Mbps 上的 CIAS 协议,drv_us673 为通道唯一拥有者</figcaption>
-</figure>
+<p><img alt="ESP32 与 US673 通信通道" src="../../assets/diagrams/esp32-us673-channel.png" /></p>
+<p><em>两芯片仅一条通道:UART2 @ 1 Mbps 上的 CIAS 协议,drv_us673 为通道唯一拥有者</em></p>
 <p>ESP32 侧的 <code>drv_us673</code> 组件是该通道的<strong>唯一拥有者</strong>:管理帧收发、US673 电源、播放通道、上行 opus 队列、唤醒上报。上层服务(<code>svc_audio</code>、<code>svc_ai_cloud</code>、<code>iot_service</code>)通过 <code>drv_us673</code> 的 API 与回调同 US673 交互,<strong>不直接访问 UART2</strong>。</p>
 <h2 id="_4">三条对外通道<a class="headerlink" href="#_4" title="Permanent link">&para;</a></h2>
 <p>除到 US673 的 UART2,ESP32 另有两条对外通道:</p>
@@ -2153,10 +2147,10 @@
 <li><strong>ESP32 ↔ MCU host</strong>:AT 帧协议,物模型经此上下行(见 <a href="../04%E6%8E%A5%E5%8F%A3%E4%BB%8B%E7%BB%8D/AT%E5%91%BD%E4%BB%A4%E6%8E%A5%E5%8F%A3.html">4.2 AT 命令接口</a>)。</li>
 <li><strong>ESP32 ↔ 云端</strong>:双云——AI 对话云(WebSocket)+ IoT 控制云(xiot),独立连接、独立状态(见 <a href="../04%E6%8E%A5%E5%8F%A3%E4%BB%8B%E7%BB%8D/%E7%89%A9%E6%A8%A1%E5%9E%8B%E4%B8%8EIoT%E4%BA%91.html">4.3 物模型与 IoT 云</a>)。</li>
 </ol>
-<div class="admonition info">
-<p class="admonition-title">术语:wire contract</p>
+<blockquote>
+<p>ℹ️ <strong>术语:wire contract</strong></p>
 <p>wire contract(线上契约)指通信双方在传输线路上共同遵守的字节级约定——帧头、字段顺序、字节序、校验规则。一旦两端版本不一致,契约就破坏,通信异常。这就是为什么 ESP32 与 US673 固件必须成对升级。</p>
-</div>
+</blockquote>
 <h2 id="_6">为什么这样分<a class="headerlink" href="#_6" title="Permanent link">&para;</a></h2>
 <p>语音交互对实时性敏感(唤醒延迟、回声消除),联网与云端对话需完整协议栈和 TLS。单颗 ESP32-S3 同时承担两者,CPU 与时序均吃紧。拆分后:</p>
 <ul>

@@ -1953,10 +1953,10 @@
 
 
 <h1 id="52">5.2 唤醒词与对话模式<a class="headerlink" href="#52" title="Permanent link">&para;</a></h1>
-<div class="admonition abstract">
-<p class="admonition-title">本节导读</p>
+<blockquote>
+<p>📖 <strong>本节导读</strong></p>
 <p>两项最常改的 Kconfig:<code>WAKEUP_WORD</code>(唤醒词,须与 US673 KWS 模型成对换)与 <code>DIALOGUE_MODE</code>(单轮半双工 / 多轮全双工)。本节讲清两者的约束、运行时切换方式,以及单轮模式的上行门控时序。</p>
-</div>
+</blockquote>
 <h2 id="wakeup_word">WAKEUP_WORD<a class="headerlink" href="#wakeup_word" title="Permanent link">&para;</a></h2>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>config WAKEUP_WORD
 <a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    string &quot;Wakeup word for ASR filter (must match US673 KWS)&quot;
@@ -1969,10 +1969,10 @@
 <li>换唤醒词 = <strong>同时更换 US673 固件</strong>（KWS 模型在 US673 侧）。只改 ESP32 这边的字符串、不换 US673 固件，会导致 ASR 过滤错位。</li>
 <li>须为正常结构的多字汉字词，<strong>勿用</strong>纯单字叠词或日常常用词（易误唤醒）。</li>
 </ul>
-<div class="admonition danger">
-<p class="admonition-title">成对升级</p>
+<blockquote>
+<p>❌ <strong>成对升级</strong></p>
 <p>改 <code>WAKEUP_WORD</code> 必须配套更新 US673 固件并成对发版。这是双芯片协议一致性的硬约束，详见 <a href="../06%E5%8D%87%E7%BA%A7%E4%B8%8E%E5%8F%91%E5%B8%83%E6%96%B0%E7%89%88%E6%9C%AC/%E5%8F%91%E7%89%88%E6%B5%81%E7%A8%8B.html">6.5 发版流程</a>。</p>
-</div>
+</blockquote>
 <h2 id="dialogue_mode">DIALOGUE_MODE<a class="headerlink" href="#dialogue_mode" title="Permanent link">&para;</a></h2>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>choice DIALOGUE_MODE
 <a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>    prompt &quot;Dialogue Mode&quot;
@@ -2008,17 +2008,14 @@
 </tbody>
 </table>
 <p><strong>运行时也可改</strong>：工厂 AT 命令 <code>0x0F08</code>（<code>set_dialogue_mode</code>）可在不重新编译的情况下切换单/多轮。驱动侧由 <code>drv_us673_set_multi_dialogue()</code> 实现，是驱动自有的运行时状态（SoT），见 <a href="../04%E6%8E%A5%E5%8F%A3%E4%BB%8B%E7%BB%8D/%E7%BB%84%E4%BB%B6%E9%97%B4C%E6%8E%A5%E5%8F%A3.html">4.4 组件间 C 接口</a>。</p>
-<div class="admonition note">
-<p class="admonition-title">拼写</p>
+<blockquote>
+<p>📝 <strong>拼写</strong></p>
 <p>源码中多轮模式配置名为 <code>DIALOGUE_MULITI</code>（原样拼写，非 <code>MULTI</code>）。menuconfig 里看到的也是这个。</p>
-</div>
+</blockquote>
 <h2 id="_1">单轮半双工的上行门控<a class="headerlink" href="#_1" title="Permanent link">&para;</a></h2>
 <p>单轮模式下，上行录音不是一直开的。时序：</p>
-<figure class="figure-wide">
-<p><img alt="单轮半双工上行门控时序" loading="lazy" src="../../assets/diagrams/single-turn-uplink-gate.svg" style="width:100%" />
-  </p>
-<figcaption>ASR final 后 hd_block 抑制上行,回复播完恢复上行</figcaption>
-</figure>
+<p><img alt="单轮半双工上行门控时序" src="../../assets/diagrams/single-turn-uplink-gate.png" /></p>
+<p><em>ASR final 后 hd_block 抑制上行,回复播完恢复上行</em></p>
 <p><code>hd_block</code> 由 <code>drv_us673_uplink_block_begin()</code> 在 ASR final 时置位，<code>drv_us673_reply_all_sent()</code> + 通道空闲时清除。详见 <a href="../03%E7%B3%BB%E7%BB%9F%E6%A1%86%E6%9E%B6/CIAS%E5%8D%8F%E8%AE%AE%E4%B8%8EUS673%E9%80%9A%E4%BF%A1.html">3.6 CIAS 协议</a>。</p>
 
 

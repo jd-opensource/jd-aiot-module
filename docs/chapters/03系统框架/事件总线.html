@@ -1999,11 +1999,8 @@
 <h1 id="33">3.3 事件总线<a class="headerlink" href="#33" title="Permanent link">&para;</a></h1>
 <h2 id="_1">机制<a class="headerlink" href="#_1" title="Permanent link">&para;</a></h2>
 <p>事件总线(<code>app_event</code>)是本工程的<strong>核心解耦机制</strong>。服务之间不直接调用,而是通过事件总线发布 / 订阅。</p>
-<figure class="figure-wide">
-<p><img alt="事件总线机制" loading="lazy" src="../../assets/diagrams/event-bus-overview.svg" style="width:100%" />
-  </p>
-<figcaption>生产者 post 事件入 FreeRTOS queue,dispatch task 串行派发给订阅的消费者</figcaption>
-</figure>
+<p><img alt="事件总线机制" src="../../assets/diagrams/event-bus-overview.png" /></p>
+<p><em>生产者 post 事件入 FreeRTOS queue,dispatch task 串行派发给订阅的消费者</em></p>
 <ul>
 <li><strong>队列</strong>:FreeRTOS queue,事件结构体 <code>{ id, len, heap, data[128] }</code>。</li>
 <li><strong>派发</strong>:在主控制任务(<code>app_event_run</code>)上派发,<strong>单任务串行</strong>——故 handler 必须非阻塞。</li>
@@ -2232,14 +2229,12 @@
 <a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a><span class="cm">/* 在调用任务上运行派发循环(永久阻塞) */</span>
 <a id="__codelineno-0-14" name="__codelineno-0-14" href="#__codelineno-0-14"></a><span class="kt">void</span><span class="w"> </span><span class="nf">app_event_run</span><span class="p">(</span><span class="kt">void</span><span class="p">);</span>
 </code></pre></div>
-<div class="admonition danger">
-<p class="admonition-title">handler 必须非阻塞</p>
+<blockquote>
+<p>❌ <strong>handler 必须非阻塞</strong></p>
 <p>派发在单个 dispatch task 上<strong>串行</strong>执行。一个 handler 阻塞将卡住所有后续事件。需要阻塞操作时,在 handler 中给信号量 / 队列,交由专门任务处理。</p>
-</div>
-<div class="admonition warning">
-<p class="admonition-title">终态 handler 阻塞到 restart 会饿死后置订阅者</p>
+<p>⚠️ <strong>终态 handler 阻塞到 restart 会饿死后置订阅者</strong></p>
 <p>若某 handler 阻塞到 <code>esp_restart()</code>(如 <code>on_factory_reset</code>),它后面排队的同事件订阅者<strong>永远轮不到</strong>。"让下游服务订阅 reset 事件来做预清理"在此架构下失效——须改用注册进 reset handler 的同步 DI 钩子。</p>
-</div>
+</blockquote>
 <h2 id="_3">下一步<a class="headerlink" href="#_3" title="Permanent link">&para;</a></h2>
 <p>事件总线明确后,进入 <a href="%E4%BB%BB%E5%8A%A1%E4%B8%8E%E5%B9%B6%E5%8F%91%E6%A8%A1%E5%9E%8B.html">3.4 任务与并发模型</a> 了解任务调度。</p>
 

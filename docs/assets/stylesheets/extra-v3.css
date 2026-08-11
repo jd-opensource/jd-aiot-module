@@ -800,3 +800,31 @@
     overflow-y: auto;
   }
 }
+
+/* ============ 标准 Markdown 适配(源文件不再用 mkdocs 扩展语法)============ */
+
+/* 提示框(由 !!! admonition 转来的 blockquote):浅蓝底 + 主蓝左边框 */
+.md-typeset blockquote {
+  border-left: 0.2rem solid var(--b-primary);
+  background-color: var(--b-blue-50);
+  border-radius: 0 0.3rem 0.3rem 0;
+  padding: 0.6em 1em;
+  margin: 1em 0;
+}
+[data-md-color-scheme="slate"] .md-typeset blockquote {
+  background-color: rgba(232, 239, 249, 0.35);
+}
+
+/* 图片居中显示(标准 md 图片语法) */
+.md-typeset p img {
+  display: block;
+  margin: 0 auto;
+  max-width: 100%;
+}
+
+/* 图注(图片后紧跟的独立斜体段落)居中 */
+.md-typeset p:has(> em:only-child) {
+  text-align: center;
+  color: var(--b-ink-mute);
+  font-size: 0.9em;
+}

@@ -2092,11 +2092,8 @@
 <li><strong>PSRAM</strong>:8 MB 八线(Octal)@ 80 MHz,XIP from PSRAM</li>
 </ul>
 <h2 id="_1">分区布局<a class="headerlink" href="#_1" title="Permanent link">&para;</a></h2>
-<figure class="figure-wide">
-<p><img alt="Flash 分区布局" loading="lazy" src="../../assets/diagrams/flash-partition-map.svg" style="width:100%" />
-  </p>
-<figcaption>16 MB Flash 分区布局(按 offset 累加,单位字节)</figcaption>
-</figure>
+<p><img alt="Flash 分区布局" src="../../assets/diagrams/flash-partition-map.png" /></p>
+<p><em>16 MB Flash 分区布局(按 offset 累加,单位字节)</em></p>
 <h2 id="partitionscsv">分区表(partitions.csv)<a class="headerlink" href="#partitionscsv" title="Permanent link">&para;</a></h2>
 <table>
 <thead>
@@ -2185,10 +2182,10 @@
 </tr>
 </tbody>
 </table>
-<div class="admonition note">
-<p class="admonition-title">voice/mcu/us673_ota 的 Offset 为自动计算</p>
+<blockquote>
+<p>📝 <strong>voice/mcu/us673_ota 的 Offset 为自动计算</strong></p>
 <p><code>partitions.csv</code> 中后三个 SPIFFS 分区的 Offset 留空,由工具按前序分区大小累加自动计算(voice 约 0x820000、mcu 约 0xB20000、us673_ota 约 0xC20000)。实际值以编译日志或 <code>build/partition_table/</code> 输出为准,<strong>禁止在代码中硬编这些地址</strong>。</p>
-</div>
+</blockquote>
 <h2 id="bank-ota">双 bank OTA<a class="headerlink" href="#bank-ota" title="Permanent link">&para;</a></h2>
 <p><code>ota_0</code>(0x20000, 4M)与 <code>ota_1</code>(0x420000, 4M)构成 <strong>A/B 双 bank</strong>,共 8 MB。<code>esp_ota_get_next_update_partition(NULL)</code> 在两者间轮换——新固件写入非运行 bank,写完切换启动指针,下次启动从新 bank 运行。详见 <a href="../06%E5%8D%87%E7%BA%A7%E4%B8%8E%E5%8F%91%E5%B8%83%E6%96%B0%E7%89%88%E6%9C%AC/OTA%E5%8D%87%E7%BA%A7%E6%B5%81%E7%A8%8B.html">6.3 OTA 升级流程</a>。</p>
 <h2 id="spiffs">SPIFFS 分区<a class="headerlink" href="#spiffs" title="Permanent link">&para;</a></h2>
@@ -2223,10 +2220,10 @@
 </tr>
 </tbody>
 </table>
-<div class="admonition warning">
-<p class="admonition-title">us673_ota 不是文件系统</p>
+<blockquote>
+<p>⚠️ <strong>us673_ota 不是文件系统</strong></p>
 <p><code>us673_ota</code> 虽然 subtype 是 <code>spiffs</code>,但代码中<strong>不挂载为文件系统</strong>,而是用 <code>esp_partition_find_first(SPIFFS, "us673_ota")</code> 定位后直接 <code>esp_partition_write/erase</code> 原始擦写。仅 <code>voice</code> 与 <code>mcu</code> 经 <code>esp_vfs_spiffs_register</code> 挂载。</p>
-</div>
+</blockquote>
 <h2 id="nvs">NVS<a class="headerlink" href="#nvs" title="Permanent link">&para;</a></h2>
 <p><code>nvs</code> 分区(80 KB)存放所有键值配置。键名集中于 <code>svc_dev_info.h</code>,重要的有:</p>
 <table>

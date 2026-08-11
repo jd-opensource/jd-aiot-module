@@ -2184,11 +2184,8 @@
 <ul>
 <li>官方下载:<a href="https://docs.espressif.com/projects/esp-test-tools/zh_CN/latest/esp32s3/production_stage/tools/flash_download_tool.html">Espressif 官方文档页</a>——下载 <code>flash_download_tool.zip</code> 后解压,运行 <code>flash_download_tool.exe</code>:</li>
 </ul>
-<figure class="figure-wide">
-<p><img alt="flash_download_tool 解压目录" loading="lazy" src="../../assets/images/flash-tool-dir.svg" />
-  </p>
-<figcaption>解压后目录:运行 flash_download_tool.exe</figcaption>
-</figure>
+<p><img alt="flash_download_tool 解压目录" src="../../assets/images/flash-tool-dir.png" /></p>
+<p><em>解压后目录:运行 flash_download_tool.exe</em></p>
 <h3 id="_5">接线<a class="headerlink" href="#_5" title="Permanent link">&para;</a></h3>
 <p>两种接入方式,<strong>建议采用 USB</strong>:</p>
 <table>
@@ -2212,49 +2209,34 @@
 </tr>
 </tbody>
 </table>
-<figure class="figure-wide">
-<p><img alt="接线示意图" loading="lazy" src="../../assets/images/wiring.svg" />
-  </p>
-<figcaption>烧录接线示意图</figcaption>
-</figure>
+<p><img alt="接线示意图" src="../../assets/images/wiring.png" /></p>
+<p><em>烧录接线示意图</em></p>
 <h3 id="_6">烧录步骤<a class="headerlink" href="#_6" title="Permanent link">&para;</a></h3>
 <ol>
 <li>打开 <code>flash_download_tool.exe</code></li>
 <li>芯片类型选择 <strong>ESP32-S3</strong>;<strong>调测使用 Develop,量产使用 Factory</strong>;<strong>LoadMode 选择 UART</strong>:</li>
 </ol>
-<figure class="figure-wide">
-<p><img alt="芯片类型配置" loading="lazy" src="../../assets/images/chip-config.svg" />
-  </p>
-<figcaption>芯片类型 ESP32-S3 · 调测 Develop / 量产 Factory · LoadMode UART</figcaption>
-</figure>
+<p><img alt="芯片类型配置" src="../../assets/images/chip-config.png" /></p>
+<p><em>芯片类型 ESP32-S3 · 调测 Develop / 量产 Factory · LoadMode UART</em></p>
 <ol>
 <li>选择固件并勾选:文件选择 <strong><code>xxx_all.bin</code></strong>,烧录地址填 <strong><code>0x0</code></strong>:</li>
 </ol>
-<figure class="figure-wide">
-<p><img alt="选择固件" loading="lazy" src="../../assets/images/file-select.svg" />
-  </p>
-<figcaption>选择 xxx_all.bin,烧录地址 0x0,勾选后准备下载</figcaption>
-</figure>
+<p><img alt="选择固件" src="../../assets/images/file-select.png" /></p>
+<p><em>选择 xxx_all.bin,烧录地址 0x0,勾选后准备下载</em></p>
 <ol>
 <li>选择使用的串口,点击 <strong>START</strong> 开始烧录:</li>
 </ol>
-<figure class="figure-wide">
-<p><img alt="烧录进行中" loading="lazy" src="../../assets/images/downloading.svg" />
-  </p>
-<figcaption>点击 START 后开始下载烧录</figcaption>
-</figure>
+<p><img alt="烧录进行中" src="../../assets/images/downloading.png" /></p>
+<p><em>点击 START 后开始下载烧录</em></p>
 <ol>
 <li>烧录完成显示 <strong>FINISH</strong>;失败显示 <strong>FAILED</strong>:</li>
 </ol>
-<figure class="figure-wide">
-<p><img alt="烧录完成" loading="lazy" src="../../assets/images/finish.svg" />
-  </p>
-<figcaption>烧录完成:FINISH</figcaption>
-</figure>
-<div class="admonition note">
-<p class="admonition-title">组合包文件选择</p>
+<p><img alt="烧录完成" src="../../assets/images/finish.png" /></p>
+<p><em>烧录完成:FINISH</em></p>
+<blockquote>
+<p>📝 <strong>组合包文件选择</strong></p>
 <p>组合 OTA 包解压后选择 <code>xxx_all.bin</code>(含 bootloader/分区表/应用的整体镜像),偏移地址从 <code>0x0</code> 开始。各文件与地址对应关系见 <a href="../06%E5%8D%87%E7%BA%A7%E4%B8%8E%E5%8F%91%E5%B8%83%E6%96%B0%E7%89%88%E6%9C%AC/%E7%BB%84%E5%90%88OTA%E5%8C%85%E6%A0%BC%E5%BC%8F.html">6.2 组合 OTA 包格式</a>。</p>
-</div>
+</blockquote>
 <h2 id="_7">日志查看<a class="headerlink" href="#_7" title="Permanent link">&para;</a></h2>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="n">idf</span><span class="p">.</span><span class="n">py</span> <span class="n">monitor</span>
 </code></pre></div>
@@ -2264,20 +2246,20 @@
 <p>烧录并查看日志一步到位:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="n">idf</span><span class="p">.</span><span class="n">py</span> <span class="n">flash</span> <span class="n">monitor</span>
 </code></pre></div>
-<div class="admonition danger">
-<p class="admonition-title">退出 monitor 用 Ctrl + ],禁止 Ctrl + C</p>
+<blockquote>
+<p>❌ <strong>退出 monitor 用 Ctrl + ],禁止 Ctrl + C</strong></p>
 <p><code>idf.py monitor</code> 使用 <code>Ctrl + ]</code> 退出。<strong>禁止按 <code>Ctrl + C</code></strong>——该组合会触发开发板重启,导致刚烧录的固件重新运行。</p>
-</div>
+</blockquote>
 <h2 id="_8">日志特性<a class="headerlink" href="#_8" title="Permanent link">&para;</a></h2>
 <ul>
 <li><strong>日志底板</strong>:<code>app_main</code> 中 <code>joyinside_log_set_level(VERBOSE)</code>,全级别(V/D/I/W/E)打印。</li>
 <li><strong>IDF 噪声静音</strong>:<code>joyinside_log_silence_idf_noise()</code> 静音 nvs/wifi-D/esp_netif 等 IDF 自身噪声,仅保留业务日志。</li>
 <li><strong>单模块调级</strong>:静音单个模块使用 <code>joyinside_log_set_level_tag(tag, level)</code>,<strong>禁止</strong>修改全局底板。</li>
 </ul>
-<div class="admonition tip">
-<p class="admonition-title">日志看不到先查级别</p>
+<blockquote>
+<p>💡 <strong>日志看不到先查级别</strong></p>
 <p>任何"这处 log 怎么不打印"先看 <code>app_main()</code> 开头的 <code>joyinside_log_set_level(...)</code> 当前设的级别,而不是去查函数/模块是不是改坏了。要单独调试某一路又不想全局刷屏,用 <code>joyinside_log_set_level_tag(tag, level)</code> 只开那个 TAG。</p>
-</div>
+</blockquote>
 <h2 id="_9">串口无输出排查<a class="headerlink" href="#_9" title="Permanent link">&para;</a></h2>
 <table>
 <thead>

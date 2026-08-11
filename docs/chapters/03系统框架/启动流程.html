@@ -2109,11 +2109,8 @@
 <h1 id="37">3.7 启动流程<a class="headerlink" href="#37" title="Permanent link">&para;</a></h1>
 <h2 id="_1">总览<a class="headerlink" href="#_1" title="Permanent link">&para;</a></h2>
 <p>从上电到可对话,分两层:<strong>本地初始化</strong>(同步,毫秒级)+ <strong>联网上云</strong>(异步事件驱动,秒级)。</p>
-<figure class="figure-wide">
-<p><img alt="启动流程总览" loading="lazy" src="../../assets/diagrams/boot-flow-overview.svg" style="width:100%" />
-  </p>
-<figcaption>本地初始化(同步,毫秒级)+ 联网上云(异步事件驱动,秒级)</figcaption>
-</figure>
+<p><img alt="启动流程总览" src="../../assets/diagrams/boot-flow-overview.png" /></p>
+<p><em>本地初始化(同步,毫秒级)+ 联网上云(异步事件驱动,秒级)</em></p>
 <h2 id="app_main">app_main(入口)<a class="headerlink" href="#app_main" title="Permanent link">&para;</a></h2>
 <p><code>app_main.c</code> <code>app_main()</code>,顺序:</p>
 <ol>
@@ -2189,11 +2186,8 @@
 <a id="__codelineno-1-7" name="__codelineno-1-7" href="#__codelineno-1-7"></a><span class="n">APP_SYS_UNKNOWN</span><span class="w">           </span><span class="c1">// 初始</span>
 </code></pre></div>
 <p>状态转换:</p>
-<figure class="figure-wide">
-<p><img alt="app_system 状态机" loading="lazy" src="../../assets/diagrams/app-system-state-machine.svg" style="width:100%" />
-  </p>
-<figcaption>app_system 从 UNKNOWN 经配网、联网到 CLOUD_CONNECTED,双云独立升降</figcaption>
-</figure>
+<p><img alt="app_system 状态机" src="../../assets/diagrams/app-system-state-machine.png" /></p>
+<p><em>app_system 从 UNKNOWN 经配网、联网到 CLOUD_CONNECTED,双云独立升降</em></p>
 <p><strong>关键设计</strong>:</p>
 <ul>
 <li><code>sys_cloud_lift</code>:仅当当前为 <code>WIFI_READY</code> 或 <code>CLOUD_NOT_CONNECTED</code> 时才升至 <code>CLOUD_CONNECTED</code>——防止晚到的云事件掩盖缺 Wi-Fi 的低态。</li>

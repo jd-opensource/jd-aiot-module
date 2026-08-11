@@ -2043,14 +2043,12 @@
 <li><strong>问题定界</strong>:按芯片域划分职责,产测与故障排查边界清晰</li>
 </ul>
 <p>接口与分工细节见 <a href="../03%E7%B3%BB%E7%BB%9F%E6%A1%86%E6%9E%B6/%E5%8F%8C%E8%8A%AF%E7%89%87%E6%9E%B6%E6%9E%84%E6%80%BB%E8%A7%88.html">3.1 双芯片架构总览</a>。</p>
-<div class="admonition info">
-<p class="admonition-title">术语:KWS</p>
+<blockquote>
+<p>ℹ️ <strong>术语:KWS</strong></p>
 <p>KWS = Keyword Spotting,关键词检测/唤醒词识别。指设备一直在听、听到特定词就"醒来"的能力。本工程的 KWS 跑在 US673 上,是本地的、离线的——不依赖云端。</p>
-</div>
-<div class="admonition important">
-<p class="admonition-title">成对升级</p>
+<p>⭐ <strong>成对升级</strong></p>
 <p>ESP32 与 US673 固件为<strong>匹配对</strong>,必须成对同版本升级——CIAS 协议的命令字随版本演进,版本不匹配将导致通信异常。此为发版高危约束,详见 <a href="../06%E5%8D%87%E7%BA%A7%E4%B8%8E%E5%8F%91%E5%B8%83%E6%96%B0%E7%89%88%E6%9C%AC/index.html">第 6 章 · 升级与发布新版本</a>。</p>
-</div>
+</blockquote>
 <h2 id="_4">目标读者<a class="headerlink" href="#_4" title="Permanent link">&para;</a></h2>
 <p>本文档面向<strong>固件开发者</strong>:</p>
 <ul>

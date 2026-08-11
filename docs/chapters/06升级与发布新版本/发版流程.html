@@ -2019,10 +2019,10 @@
 
 
 <h1 id="65">6.5 发版流程<a class="headerlink" href="#65" title="Permanent link">&para;</a></h1>
-<div class="admonition abstract">
-<p class="admonition-title">本节导读</p>
+<blockquote>
+<p>📖 <strong>本节导读</strong></p>
 <p>发版由 <code>merge_all.sh</code> 驱动:解析 <code>version.h</code> 的 <code>FIRM_VERSION</code>,产出 16MB 全量包与组合 OTA 包。本节讲清打包脚本、版本号单一真源、US673 固件产物命名、发版产物目录结构,以及版本更新说明的同步。</p>
-</div>
+</blockquote>
 <h2 id="_1">打包工具<a class="headerlink" href="#_1" title="Permanent link">&para;</a></h2>
 <p><code>merge_all.sh</code>（顶层脚本）：</p>
 <ul>
@@ -2039,10 +2039,10 @@
 <a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="cp">#define FIRM_VERSION &quot;2.1.2&quot;</span>
 </code></pre></div>
 <p>单一真源，被 <code>merge_all.sh</code> 解析、<code>svc_iot_cloud</code>/<code>svc_at_uart</code> AT READ_VERSION 引用。<code>HW_OEM="JD"</code>、<code>HW_VERSION="V2"</code>。</p>
-<div class="admonition note">
-<p class="admonition-title">成对同版本</p>
+<blockquote>
+<p>📝 <strong>成对同版本</strong></p>
 <p><code>version.h</code> 注释：Bump in lockstep with the US673 co-processor firmware — the two are a matched pair and must upgrade together。</p>
-</div>
+</blockquote>
 <h2 id="us673">US673 固件产物<a class="headerlink" href="#us673" title="Permanent link">&para;</a></h2>
 <p><code>main/bin/</code>（两份）：</p>
 <ul>

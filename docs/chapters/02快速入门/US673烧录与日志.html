@@ -2041,28 +2041,26 @@
 
 
 <h1 id="24-us673">2.4 US673 烧录与日志<a class="headerlink" href="#24-us673" title="Permanent link">&para;</a></h1>
-<div class="admonition abstract">
-<p class="admonition-title">本节导读</p>
+<blockquote>
+<p>📖 <strong>本节导读</strong></p>
 <p>本节说明 US673 语音协处理器的固件烧录与日志查看方式。US673 是<strong>独立</strong>语音芯片,拥有自己的固件镜像,与 ESP32 固件<strong>成对发布</strong>——两者版本必须匹配(见 <a href="../06%E5%8D%87%E7%BA%A7%E4%B8%8E%E5%8F%91%E5%B8%83%E6%96%B0%E7%89%88%E6%9C%AC/%E5%8F%91%E7%89%88%E6%B5%81%E7%A8%8B.html">6.5 发版流程</a>)。</p>
-</div>
+</blockquote>
 <h2 id="_1">前置准备<a class="headerlink" href="#_1" title="Permanent link">&para;</a></h2>
 <ul>
 <li>
 <p><strong>杰理烧录器</strong>(JL USB Updater)一个,用于把固件烧进 US673:</p>
-<p><figure markdown class="figure-wide">
-  <img alt="杰理烧录器" loading="lazy" src="../../assets/diagrams/jieli-burner.svg" />
-  <figcaption>杰理烧录器(JL USB Updater):PC 端接电脑,样机端接 US673</figcaption>
-</figure></p>
+<p><img alt="杰理烧录器" src="../../assets/diagrams/jieli-burner.png" /></p>
 </li>
-<li>
-<p><strong>上位机烧录工具</strong>(Windows):<a href="../../assets/downloads/%E7%83%A7%E5%BD%95%E5%B7%A5%E5%85%B7.exe">下载 烧录工具.exe</a>(约 7 MB)</p>
-</li>
+</ul>
+<p><em>杰理烧录器(JL USB Updater):PC 端接电脑,样机端接 US673</em></p>
+<ul>
+<li><strong>上位机烧录工具</strong>(Windows):<a href="../../assets/downloads/%E7%83%A7%E5%BD%95%E5%B7%A5%E5%85%B7.exe">下载 烧录工具.exe</a>(约 7 MB)</li>
 <li>USB 数据线(烧录器 → 电脑、烧录器 → US673)</li>
 </ul>
-<div class="admonition note">
-<p class="admonition-title">下载说明</p>
+<blockquote>
+<p>📝 <strong>下载说明</strong></p>
 <p>若浏览器直接打开了 exe 而非下载,请右键链接 → "链接另存为"。exe 为 Windows 程序,需在 Windows 上运行。</p>
-</div>
+</blockquote>
 <h2 id="_2">接线<a class="headerlink" href="#_2" title="Permanent link">&para;</a></h2>
 <ol>
 <li>杰理烧录器 <strong>PC 端</strong>(USB-A 公头)连接电脑 USB 口</li>
@@ -2075,11 +2073,8 @@
 <li>按下烧录器上的 <strong>Update 按键</strong>,绿灯熄灭</li>
 <li>打开上位机烧录工具,此时<strong>升级按钮亮起</strong>,即可开始升级</li>
 </ol>
-<figure class="figure-wide">
-<p><img alt="杰理烧录工具界面" loading="lazy" src="../../assets/images/%E6%9D%B0%E7%90%86%E7%83%A7%E5%BD%95%E5%B7%A5%E5%85%B7%E7%95%8C%E9%9D%A2.png" />
-  </p>
-<figcaption>杰理烧录工具界面:绿灯熄灭、升级按钮亮起后可点击升级</figcaption>
-</figure>
+<p><img alt="杰理烧录工具界面" src="../../assets/images/%E6%9D%B0%E7%90%86%E7%83%A7%E5%BD%95%E5%B7%A5%E5%85%B7%E7%95%8C%E9%9D%A2.png" /></p>
+<p><em>杰理烧录工具界面:绿灯熄灭、升级按钮亮起后可点击升级</em></p>
 <!-- TODO(内容待补充):选择固件、开始升级、等待完成的具体操作 -->
 
 <h2 id="_4">日志查看<a class="headerlink" href="#_4" title="Permanent link">&para;</a></h2>
@@ -2090,20 +2085,14 @@
 <li><strong>原理</strong>:ESP32 的 USB 模拟串口,把电脑发来的固件数据<strong>透传到 ESP32 与 US673 之间的 UART2 串口</strong>,由 ESP32 转发给 US673 完成升级(即 LOTA 透传桥,详见 <a href="../06%E5%8D%87%E7%BA%A7%E4%B8%8E%E5%8F%91%E5%B8%83%E6%96%B0%E7%89%88%E6%9C%AC/US673%E6%9C%AC%E5%9C%B0%E7%83%A7%E5%BD%95.html">6.4 US673 本地烧录</a>)。</li>
 <li><strong>接线</strong>:电脑 USB 连接 ESP32 的 USB 口(USB-JTAG / 原生 USB),无需拆机、无需杰理烧录器。</li>
 </ul>
-<div class="admonition warning">
-<p class="admonition-title">前提:US673 内须已有固件</p>
+<blockquote>
+<p>⚠️ <strong>前提:US673 内须已有固件</strong></p>
 <p>便捷烧录是<strong>升级</strong>路径,前提是 US673 内<strong>已烧录过固件</strong>、系统能正常运行——经 ESP32 透传仅负责更新固件,无法写入 US673 出厂所需的初始固件/KEY。<strong>空片(从未烧录过)必须用杰理烧录器直烧</strong>,否则 US673 无法启动,透传升级无从谈起。</p>
-</div>
-<figure class="figure-wide">
-<p><img alt="串口调试助手界面" loading="lazy" src="../../assets/images/%E4%B8%B2%E5%8F%A3%E8%B0%83%E8%AF%95%E5%8A%A9%E6%89%8B%E7%95%8C%E9%9D%A2.png" />
-  </p>
-<figcaption>串口调试助手:经 ESP32 USB 串口连接,选择固件并发送</figcaption>
-</figure>
-<figure class="figure-wide">
-<p><img alt="US673 升级界面" loading="lazy" src="../../assets/images/us673%E5%8D%87%E7%BA%A7%E7%95%8C%E9%9D%A2.png" />
-  </p>
-<figcaption>US673 升级界面:固件透传发送完成后,US673 侧完成写入</figcaption>
-</figure>
+</blockquote>
+<p><img alt="串口调试助手界面" src="../../assets/images/%E4%B8%B2%E5%8F%A3%E8%B0%83%E8%AF%95%E5%8A%A9%E6%89%8B%E7%95%8C%E9%9D%A2.png" /></p>
+<p><em>串口调试助手:经 ESP32 USB 串口连接,选择固件并发送</em></p>
+<p><img alt="US673 升级界面" src="../../assets/images/us673%E5%8D%87%E7%BA%A7%E7%95%8C%E9%9D%A2.png" /></p>
+<p><em>US673 升级界面:固件透传发送完成后,US673 侧完成写入</em></p>
 <h2 id="_5">常见问题<a class="headerlink" href="#_5" title="Permanent link">&para;</a></h2>
 <!-- TODO(内容待补充):烧录失败、日志无输出等常见问题排查 -->
 

@@ -2652,16 +2652,13 @@
 
 <h1 id="43-iot">4.3 物模型与 IoT 云<a class="headerlink" href="#43-iot" title="Permanent link">&para;</a></h1>
 <p>本节面向云端对接方,讲清 xiot 物模型、xcp_client 传输层、上下行路径。物模型是设备与 IoT 云之间的语义层——属性、事件、动作的标准化表达。</p>
-<div class="admonition abstract">
-<p class="admonition-title">本节导读</p>
+<blockquote>
+<p>📖 <strong>本节导读</strong></p>
 <p>IoT 控制云(xiot)走 WebSocket+TLS,与 AI 对话云是两条独立链路。本节自底向上:传输层(xcp_client)→ 物模型数据结构 → 上下行路径 → 服务注册与接缝。物模型 siid/piid 是与 JD 云的线上契约,改动需谨慎。</p>
-</div>
+</blockquote>
 <h2 id="_1">协议栈分层<a class="headerlink" href="#_1" title="Permanent link">&para;</a></h2>
-<figure class="figure-wide">
-<p><img alt="xiot 协议栈分层" loading="lazy" src="../../assets/diagrams/xiot-protocol-stack.svg" style="width:100%" />
-  </p>
-<figcaption>应用层 → xiot 协议层 → xcp_client → xcp_transport → hal_ws</figcaption>
-</figure>
+<p><img alt="xiot 协议栈分层" src="../../assets/diagrams/xiot-protocol-stack.png" /></p>
+<p><em>应用层 → xiot 协议层 → xcp_client → xcp_transport → hal_ws</em></p>
 <ul>
 <li><strong>应用层</strong>：<code>iot_spec</code>（属性读写/动作）、<code>iot_msg</code>（消息分发）、<code>iot_property</code>（模块属性上报）。</li>
 <li><strong>xiot 协议层</strong>：把物模型操作序列化成 JSON 消息。</li>
@@ -2762,11 +2759,8 @@
 </tbody>
 </table>
 <h3 id="_5">收发主循环<a class="headerlink" href="#_5" title="Permanent link">&para;</a></h3>
-<figure class="figure-wide">
-<p><img alt="xcp_client 收发主循环" loading="lazy" src="../../assets/diagrams/xcp-client-main-loop.svg" style="width:100%" />
-  </p>
-<figcaption>xcp_client_thread 按 connected 与 ret 分支:读、ping、解析或重连</figcaption>
-</figure>
+<p><img alt="xcp_client 收发主循环" src="../../assets/diagrams/xcp-client-main-loop.png" /></p>
+<p><em>xcp_client_thread 按 connected 与 ret 分支:读、ping、解析或重连</em></p>
 <ul>
 <li><strong>重连退避固定 10s</strong>（<code>WS_CLIENT_RECONNECT_TIMER</code>），非指数。</li>
 <li><strong>Ping 心跳</strong>：每 20s 发 <code>xiot_ping_iq_create</code>，连续 3 次无响应置 <code>socket_err=1</code> 触发断连。</li>
@@ -2899,11 +2893,8 @@
 <p>OTA 动作 <code>AC_AIID_OTA_ACTION=1</code>、<code>AC_AIID_OTA_GET_FIRM=2</code>；OTA 事件 <code>AC_EIID_OTA_SUCCESS=1</code> / <code>FAIL=2</code> / <code>PROGRESS=3</code>。</p>
 <h2 id="_10">上下行路径<a class="headerlink" href="#_10" title="Permanent link">&para;</a></h2>
 <h3 id="_11">上行（设备 → 云）<a class="headerlink" href="#_11" title="Permanent link">&para;</a></h3>
-<figure class="figure-wide">
-<p><img alt="物模型上行路径" loading="lazy" src="../../assets/diagrams/iot-uplink-path.svg" style="width:100%" />
-  </p>
-<figcaption>AT 0x0301/0x0302/0x0303 经 iot_spec 构造 xiot 消息上行 IoT 云</figcaption>
-</figure>
+<p><img alt="物模型上行路径" src="../../assets/diagrams/iot-uplink-path.png" /></p>
+<p><em>AT 0x0301/0x0302/0x0303 经 iot_spec 构造 xiot 消息上行 IoT 云</em></p>
 <p>物模型上行 AT 命令：</p>
 <table>
 <thead>
@@ -2944,11 +2935,8 @@
 <li><strong>模块本地上报</strong>（不经 MCU）：<code>iot_prop_change_speaker</code> 直接构造发送（云端写音量后的回执）；<code>iot_property_module_notify</code> 在连接就绪后上报模块属性（dev_info/wifi/speaker，9 项）。</li>
 </ul>
 <h3 id="_12">下行（云 → 设备）<a class="headerlink" href="#_12" title="Permanent link">&para;</a></h3>
-<figure class="figure-wide">
-<p><img alt="物模型下行路径" loading="lazy" src="../../assets/diagrams/iot-downlink-path.svg" style="width:100%" />
-  </p>
-<figcaption>iot_msg_dispatch 按 msg type 分发:本地服务直接处理,其余转发 MCU</figcaption>
-</figure>
+<p><img alt="物模型下行路径" src="../../assets/diagrams/iot-downlink-path.png" /></p>
+<p><em>iot_msg_dispatch 按 msg type 分发:本地服务直接处理,其余转发 MCU</em></p>
 <p><code>iot_msg_dispatch</code> 按 <code>msg-&gt;type</code> 分发：</p>
 <table>
 <thead>
@@ -3026,19 +3014,16 @@
 <li><strong>读属性</strong>：模块本地服务由 <code>module_read_fill</code> 直接填值；其余打包 <code>siid(4)+piid(4)</code> 经 <code>drv_at_uart_send(0x0304, 0x8304, ...)</code> 转发 MCU，MCU 响应在 <code>prop_read_rsp_cb</code> 解析后回 <code>xiot_property_read_result_iq_create</code>。MCU 忙回 <code>status=-7 "Busy"</code>。</li>
 <li><strong>调用动作</strong>：打包 <code>siid(4)+aiid(4)+arg_cnt(1)+[piid(4)+value]</code> 经 <code>drv_at_uart_send(0x0306, 0x8306, ...)</code> 转发 MCU。OTA 动作（<code>siid==AC_SRV_OTA=5</code>）在 <code>ota_action_handle</code> 本地处理（combined firmware / MCU XMODEM 流式 / MCU XMODEM 落盘三分支），不转发 MCU。</li>
 </ul>
-<div class="admonition note">
-<p class="admonition-title">对话控制不在物模型下行路径</p>
+<blockquote>
+<p>📝 <strong>对话控制不在物模型下行路径</strong></p>
 <p>音量/唤醒使能是物模型属性（<code>AC_SRV_SPEAKER</code>），写后通过 <code>APP_EVT_VOLUME_CHANGED</code> / <code>APP_EVT_AUDIO_ENABLE_CHANGED</code> 事件总线通知 <code>svc_at_uart</code>。对话/音频链路命令（<code>0x0405</code>-<code>0x040E</code>）走独立的 <code>at_commands_set_dialogue_handler</code> 接缝，与 xiot 物模型分离。</p>
-</div>
+</blockquote>
 <h2 id="_13">如何新增物模型服务（开发指南）<a class="headerlink" href="#_13" title="Permanent link">&para;</a></h2>
 <p>后续一个明显的开发任务是"添加其他物模型逻辑"。本节把新增一个物模型服务要动的接缝点讲细，以现有 <code>AC_SRV_SPEAKER</code>（扬声器）为范例，<code>XIOT_SRV_TIMER</code>（设备定时器）为第二个完整范例。</p>
 <h3 id="mcu">先定归属：本地服务还是转发 MCU<a class="headerlink" href="#mcu" title="Permanent link">&para;</a></h3>
 <p>物模型服务按<strong>属性归属</strong>分两类，决定要改几处代码：</p>
-<figure class="figure-wide">
-<p><img alt="新增物模型服务的接缝点" loading="lazy" src="../../assets/diagrams/iot-add-service-seams.svg" style="width:100%" />
-  </p>
-<figcaption>本地服务改 4 处接缝;转发 MCU 服务只需 object_model.h 加宏,siid 不进本地分支即自动转发</figcaption>
-</figure>
+<p><img alt="新增物模型服务的接缝点" src="../../assets/diagrams/iot-add-service-seams.png" /></p>
+<p><em>本地服务改 4 处接缝;转发 MCU 服务只需 object_model.h 加宏,siid 不进本地分支即自动转发</em></p>
 <ul>
 <li><strong>本地服务</strong>（ESP32 拥有属性）：如 <code>AC_SRV_SPEAKER</code>（音量/唤醒使能）、<code>XIOT_SRV_TIMER</code>（设备定时器）、<code>AC_SRV_DEV_INFO</code>（固件版本）、<code>AC_SRV_WIFI_CONNECTIVITY</code>（IP/MAC）。读写都在 ESP32 侧完成，不经过 MCU。</li>
 <li><strong>转发 MCU 服务</strong>（MCU host 拥有属性）：ESP32 只做帧桥接，把 <code>siid+piid+value</code> 打包经 <code>drv_at_uart_send</code> 转给 MCU，MCU 回包后在 <code>prop_read_rsp_cb</code> / <code>prop_write_rsp_cb</code> 解析。</li>
@@ -3064,10 +3049,10 @@
 <a id="__codelineno-7-18" name="__codelineno-7-18" href="#__codelineno-7-18"></a><span class="w">    </span><span class="cm">/* 打包 siid(4)+piid(4)+value 转发 MCU */</span>
 <a id="__codelineno-7-19" name="__codelineno-7-19" href="#__codelineno-7-19"></a><span class="p">}</span>
 </code></pre></div>
-<div class="admonition warning">
-<p class="admonition-title">读写本地集合不对称</p>
+<blockquote>
+<p>⚠️ <strong>读写本地集合不对称</strong></p>
 <p>读的本地集合是 4 个（<code>DEV_INFO</code>/<code>SPEAKER</code>/<code>WIFI</code>/<code>TIMER</code>），写的本地集合只有 2 个（<code>SPEAKER</code>/<code>TIMER</code>）。<code>DEV_INFO</code>（固件版本）和 <code>WIFI_CONNECTIVITY</code>（IP/MAC）在 ESP32 侧<strong>只读</strong>——云端写这两个服务会走 else 分支打包转发 MCU,由 MCU 决定。新增只在 ESP32 侧读、不本地处理写的服务时,只在 <code>iot_spec_prop_read</code> 加分支,不要在 <code>prop_write</code> 加本地分支（否则会被当 MCU 服务转发）。</p>
-</div>
+</blockquote>
 <h3 id="_14">本地服务：四步接缝<a class="headerlink" href="#_14" title="Permanent link">&para;</a></h3>
 <p>以新增一个本地服务 <code>AC_SRV_XXX</code> 为例：</p>
 <p><strong>① <code>object_model.h</code> 加 siid/piid 宏</strong>（线上契约，与 JD 云协商的数值）：</p>
@@ -3097,11 +3082,8 @@
 <p>写处理若逻辑简单可直接内联进 <code>iot_spec_prop_write</code> 的分支（像 <code>module_write_speaker</code> 那样单独抽函数是为了复用和可读性）。</p>
 <p><strong>④ <code>iot_property_module_notify</code> 加初始上报</strong>（可选，<code>iot_property.c</code>）：连接就绪后云端会拉一次全量属性，若新服务的属性需要在上电首报里带上，在这里加。<code>AC_SRV_SPEAKER</code> 的音量/唤醒使能就在这 9 项首报里。</p>
 <h3 id="_15">范例：扬声器写音量的完整流程<a class="headerlink" href="#_15" title="Permanent link">&para;</a></h3>
-<figure class="figure-wide">
-<p><img alt="扬声器写音量流程" loading="lazy" src="../../assets/diagrams/iot-speaker-write-flow.svg" style="width:100%" />
-  </p>
-<figcaption>module_write_speaker 三步:持久化 KV + post 事件总线 + 上报变化回云</figcaption>
-</figure>
+<p><img alt="扬声器写音量流程" src="../../assets/diagrams/iot-speaker-write-flow.png" /></p>
+<p><em>module_write_speaker 三步:持久化 KV + post 事件总线 + 上报变化回云</em></p>
 <p>云端写音量（<code>siid=129, piid=1, val=60</code>）的完整路径：</p>
 <ol>
 <li><strong>云端下发</strong>：<code>IQ_QUERY_WRITE_PROP</code> 经 <code>xcp_client</code> → <code>xiot_cloud_msg_parse</code> → <code>iot_msg_dispatch</code>（<code>iot_msg.c</code> 按 <code>msg-&gt;type</code> 分发）→ <code>iot_spec_prop_write</code>。</li>
@@ -3153,10 +3135,10 @@
 <li><strong>读</strong>（<code>iot_timer_prop_read_fill</code>）：取槽快照构造 <code>COMBINATION</code> 回云。</li>
 <li><strong>首报</strong>（<code>iot_timer_notify</code>）：连接就绪后 25 槽全量上报。</li>
 </ul>
-<div class="admonition note">
-<p class="admonition-title">COMBINATION 类型的内存约定</p>
+<blockquote>
+<p>📝 <strong>COMBINATION 类型的内存约定</strong></p>
 <p><code>XIOT_PROPERTY_TYPE_COMBINATION</code> 的 <code>xiot_prop_val_t.p</code> 指向 <code>xiot_props_t</code>（PSRAM 分配的 infos/vals 数组）。发送后<strong>必须释放</strong>：<code>iot_timer</code> 提供 <code>iot_timer_combination_release</code> 逐槽释放。新增 combination 属性时照此提供 release 函数，避免 PSRAM 泄漏。</p>
-</div>
+</blockquote>
 <h3 id="mcu_1">转发 MCU 服务：只加宏<a class="headerlink" href="#mcu_1" title="Permanent link">&para;</a></h3>
 <p>若新服务属性归 MCU host 拥有（ESP32 不持有状态），只需 <strong>① <code>object_model.h</code> 加 siid/piid 宏</strong>，<strong>不进本地分支</strong>——<code>iot_spec_prop_read</code>/<code>prop_write</code> 的 <code>else</code> 分支会自动打包 <code>siid(4)+piid(4)[+value]</code> 经 <code>drv_at_uart_send(0x0304/0x0305, 0x8304/0x8305)</code> 转发 MCU。MCU 侧实现读写逻辑，回包由 <code>prop_read_rsp_cb</code> / <code>prop_write_rsp_cb</code> 解析后回云。MCU 忙时 ESP32 回 <code>status=-7 "Busy"</code>。</p>
 <h3 id="_16">接缝点速查表<a class="headerlink" href="#_16" title="Permanent link">&para;</a></h3>
@@ -3202,10 +3184,10 @@
 </tr>
 </tbody>
 </table>
-<div class="admonition tip">
-<p class="admonition-title">先看云端物模型定义再动手</p>
+<blockquote>
+<p>💡 <strong>先看云端物模型定义再动手</strong></p>
 <p>siid/piid 是与 JD 云的线上契约，数值由云端物模型定义决定。动手前先确认云端物模型里该服务的 siid/piid 编号、属性类型、可读可写性，再在 <code>object_model.h</code> 对齐宏值。编号写错会导致云端读写打到错误属性。</p>
-</div>
+</blockquote>
 <h2 id="svc_iot_cloud">svc_iot_cloud 服务<a class="headerlink" href="#svc_iot_cloud" title="Permanent link">&para;</a></h2>
 <h3 id="_17">服务注册<a class="headerlink" href="#_17" title="Permanent link">&para;</a></h3>
 <p><code>iot_service.c</code>：<code>s_service</code>（<code>name="iot_service"</code>，<code>init=iot_service_init</code>，<code>start/stop/deinit=NULL</code>）。</p>
@@ -3287,10 +3269,10 @@
 <p><strong>证书激活链</strong>（<code>iot_provision.c</code>）：读 <code>KV_CERT_TOKEN</code> → POST <code>{"certToken":"&lt;token&gt;"}</code> → 响应解析后写 <code>KV_DEV_DID</code>/<code>KV_DEV_CERT</code>/<code>KV_DEV_PRIVATE_KEY</code>。三者皆在 NVS 即视为已激活。</p>
 <p><strong>连接 URL 拼装</strong>：<code>&lt;KV_ACCESS_POINT_URL&gt;/&lt;did&gt;/&lt;pid&gt;/&lt;feature_version&gt;</code>，<code>feature_version</code> 默认 1。</p>
 <p><strong>device token 派生</strong>：云端 <code>get-access-key</code> 结果 → <code>mbedtls_md5(access_key)</code> → 小写 hex 32 字符 → <code>KV_JOYINSIDE_DEVICETOKEN</code>。</p>
-<div class="admonition note">
-<p class="admonition-title">非阿里云式 productKey/deviceSecret</p>
+<blockquote>
+<p>📝 <strong>非阿里云式 productKey/deviceSecret</strong></p>
 <p>本项目用 <code>pid</code> + <code>did</code> + 设备证书/私钥 + access point URL 的组合，而非阿里云式的 productKey/deviceSecret。<code>productId</code>/<code>productVersion</code> 仅作为 JSON 字段名出现在 summary 消息里。</p>
-</div>
+</blockquote>
 <h2 id="iot_color-jd-color-gateway-http">iot_color — JD color gateway 签名 HTTP<a class="headerlink" href="#iot_color-jd-color-gateway-http" title="Permanent link">&para;</a></h2>
 <p>物模型走 xcp_client(WebSocket+TLS),但部分能力(如设备授权、能力查询)走 JD color gateway 的 HTTPS REST 接口,由 <code>iot_color.c</code> 封装。</p>
 <p><strong>请求签名</strong>（<code>iot_color_request</code>）：</p>
@@ -3304,10 +3286,10 @@
 <a id="__codelineno-11-2" name="__codelineno-11-2" href="#__codelineno-11-2"></a><span class="cp">#define COLOR_GATEWAY_SECRET_KEY  &quot;&lt;网关密钥&gt;&quot;   </span><span class="cm">/* 内嵌常量 */</span>
 </code></pre></div>
 <p><strong>响应</strong>：流式回调 <code>color_recv_cb</code> → 调用方注入的 <code>resp(buf, len, user)</code>,不缓存整包。</p>
-<div class="admonition warning">
-<p class="admonition-title">SECRET_KEY 内嵌</p>
+<blockquote>
+<p>⚠️ <strong>SECRET_KEY 内嵌</strong></p>
 <p><code>COLOR_GATEWAY_SECRET_KEY</code> 为编译期内嵌常量(非设备唯一),属网关级共享密钥。改动需评估泄露面,不要在日志/错误回报里打印 sign 或密钥。</p>
-</div>
+</blockquote>
 <h2 id="_19">下一步<a class="headerlink" href="#_19" title="Permanent link">&para;</a></h2>
 <p>进入 <a href="%E7%BB%84%E4%BB%B6%E9%97%B4C%E6%8E%A5%E5%8F%A3.html">4.4 组件间 C 接口</a> 了解 drv_us673 / drv_at_uart / svc_dev_info 等组件 API。</p>
 

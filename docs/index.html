@@ -304,100 +304,6 @@
     </span>
   </a>
   
-    <nav class="md-nav" aria-label="文档地图">
-      <ul class="md-nav__list">
-        
-          <li class="md-nav__item">
-  <a href="#1" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        第 1 章 · 概述
-      
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#2" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        第 2 章 · 快速入门
-      
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#3" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        第 3 章 · 系统框架
-      
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#4" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        第 4 章 · 接口介绍
-      
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#5" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        第 5 章 · 配置项说明
-      
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#6" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        第 6 章 · 升级与发布新版本
-      
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#7" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        第 7 章 · 版本更新
-      
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#8-faq" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        第 8 章 · FAQ 与踩坑
-      
-    </span>
-  </a>
-  
-</li>
-        
-      </ul>
-    </nav>
-  
 </li>
       
         <li class="md-nav__item">
@@ -1992,100 +1898,6 @@
     </span>
   </a>
   
-    <nav class="md-nav" aria-label="文档地图">
-      <ul class="md-nav__list">
-        
-          <li class="md-nav__item">
-  <a href="#1" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        第 1 章 · 概述
-      
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#2" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        第 2 章 · 快速入门
-      
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#3" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        第 3 章 · 系统框架
-      
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#4" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        第 4 章 · 接口介绍
-      
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#5" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        第 5 章 · 配置项说明
-      
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#6" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        第 6 章 · 升级与发布新版本
-      
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#7" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        第 7 章 · 版本更新
-      
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#8-faq" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        第 8 章 · FAQ 与踩坑
-      
-    </span>
-  </a>
-  
-</li>
-        
-      </ul>
-    </nav>
-  
 </li>
       
         <li class="md-nav__item">
@@ -2121,57 +1933,25 @@
 <p>ESP32-S3 主控 + US673 语音协处理芯片的 AI 音箱 / 有声书固件。</p>
 </blockquote>
 <p>本站是面向<strong>开发者</strong>的固件技术文档。目标：让新加入的工程师在<strong>一个工作日内</strong>掌握整套固件——知道这块板子是什么、怎么编怎么烧、内部怎么跑、怎么对接、怎么升级、踩过哪些坑。</p>
-<div class="admonition abstract">
-<p class="admonition-title">两把钥匙</p>
+<blockquote>
+<p>📖 <strong>两把钥匙</strong></p>
 <p>深入任何一章前，先记住这两条——它们是理解整个工程的两把钥匙：</p>
 <ol>
 <li><strong>双芯片分工</strong>：ESP32-S3 负责联网、云端对话、有声书拉流；US673 负责本地唤醒、音频编解码、放音。两者经 UART2 上的 CIAS 协议通信。</li>
 <li><strong>单播放器所有权</strong>：US673 侧只有一个播放器，ESP32 侧三个生产者（云 TTS / 提示音 / 有声书）竞争它，必须仲裁。改任何播放相关代码前先理解所有权模型（见 <a href="chapters/03%E7%B3%BB%E7%BB%9F%E6%A1%86%E6%9E%B6/CIAS%E5%8D%8F%E8%AE%AE%E4%B8%8EUS673%E9%80%9A%E4%BF%A1.html">3.6 CIAS 协议</a>）。</li>
 </ol>
-</div>
+</blockquote>
 <h2 id="_1">文档地图<a class="headerlink" href="#_1" title="Permanent link">&para;</a></h2>
-<div class="grid">
-<div class="card c-overview">
-<h3 id="1"><a href="chapters/01%E6%A6%82%E8%BF%B0/index.html">第 1 章 · 概述</a><a class="headerlink" href="#1" title="Permanent link">&para;</a></h3>
-<p><strong>产品是什么、硬件长什么样、能做什么。</strong>
-所有人先读这一章,建立整体认知。</p>
-</div>
-<div class="card c-quickstart">
-<h3 id="2"><a href="chapters/02%E5%BF%AB%E9%80%9F%E5%85%A5%E9%97%A8/index.html">第 2 章 · 快速入门</a><a class="headerlink" href="#2" title="Permanent link">&para;</a></h3>
-<p><strong>从零到一块能说话的板子。</strong>
-环境搭建 → 编译 → 烧录 → 配网,第一次接手本工程照此走。</p>
-</div>
-<div class="card c-framework">
-<h3 id="3"><a href="chapters/03%E7%B3%BB%E7%BB%9F%E6%A1%86%E6%9E%B6/index.html">第 3 章 · 系统框架</a><a class="headerlink" href="#3" title="Permanent link">&para;</a></h3>
-<p><strong>双芯片架构、事件总线、并发模型、CIAS 协议、启动流程。</strong>
-要改固件逻辑必读,读完能在脑中画出运行时数据流。</p>
-</div>
-<div class="card c-api">
-<h3 id="4"><a href="chapters/04%E6%8E%A5%E5%8F%A3%E4%BB%8B%E7%BB%8D/index.html">第 4 章 · 接口介绍</a><a class="headerlink" href="#4" title="Permanent link">&para;</a></h3>
-<p><strong>事件总线 API、AT 命令、物模型、组件间 C 接口。</strong>
-要对接或扩展功能时查阅。</p>
-</div>
-<div class="card c-config">
-<h3 id="5"><a href="chapters/05%E9%85%8D%E7%BD%AE%E9%A1%B9%E8%AF%B4%E6%98%8E/index.html">第 5 章 · 配置项说明</a><a class="headerlink" href="#5" title="Permanent link">&para;</a></h3>
-<p><strong>Kconfig 各项含义、换唤醒词 / 调音量 / 开就近唤醒。</strong>
-编译前配置,改完须重新编译。</p>
-</div>
-<div class="card c-ota">
-<h3 id="6"><a href="chapters/06%E5%8D%87%E7%BA%A7%E4%B8%8E%E5%8F%91%E5%B8%83%E6%96%B0%E7%89%88%E6%9C%AC/index.html">第 6 章 · 升级与发布新版本</a><a class="headerlink" href="#6" title="Permanent link">&para;</a></h3>
-<p><strong>内存分布、组合 OTA 包、升级流程、US673 本地烧录。</strong>
-发版 / 量产 / OTA 排查时阅读。</p>
-</div>
-<div class="card c-version">
-<h3 id="7"><a href="chapters/07%E7%89%88%E6%9C%AC%E6%9B%B4%E6%96%B0/index.html">第 7 章 · 版本更新</a><a class="headerlink" href="#7" title="Permanent link">&para;</a></h3>
-<p><strong>面向使用者的版本更新记录。</strong>
-看每个版本改了什么。</p>
-</div>
-<div class="card c-faq">
-<h3 id="8-faq"><a href="chapters/08FAQ%E4%B8%8E%E8%B8%A9%E5%9D%91/index.html">第 8 章 · FAQ 与踩坑</a><a class="headerlink" href="#8-faq" title="Permanent link">&para;</a></h3>
-<p><strong>常见问题自问自答。</strong>
-卡住了先来这里按现象找答案。</p>
-</div>
-</div>
+<ul>
+<li><strong><a href="chapters/01%E6%A6%82%E8%BF%B0/index.html">第 1 章 · 概述</a></strong> — 产品是什么、硬件长什么样、能做什么。所有人先读这一章,建立整体认知。</li>
+<li><strong><a href="chapters/02%E5%BF%AB%E9%80%9F%E5%85%A5%E9%97%A8/index.html">第 2 章 · 快速入门</a></strong> — 从零到一块能说话的板子。环境搭建 → 编译 → 烧录 → 配网,第一次接手本工程照此走。</li>
+<li><strong><a href="chapters/03%E7%B3%BB%E7%BB%9F%E6%A1%86%E6%9E%B6/index.html">第 3 章 · 系统框架</a></strong> — 双芯片架构、事件总线、并发模型、CIAS 协议、启动流程。要改固件逻辑必读,读完能在脑中画出运行时数据流。</li>
+<li><strong><a href="chapters/04%E6%8E%A5%E5%8F%A3%E4%BB%8B%E7%BB%8D/index.html">第 4 章 · 接口介绍</a></strong> — 事件总线 API、AT 命令、物模型、组件间 C 接口。要对接或扩展功能时查阅。</li>
+<li><strong><a href="chapters/05%E9%85%8D%E7%BD%AE%E9%A1%B9%E8%AF%B4%E6%98%8E/index.html">第 5 章 · 配置项说明</a></strong> — Kconfig 各项含义、换唤醒词 / 调音量 / 开就近唤醒。编译前配置,改完须重新编译。</li>
+<li><strong><a href="chapters/06%E5%8D%87%E7%BA%A7%E4%B8%8E%E5%8F%91%E5%B8%83%E6%96%B0%E7%89%88%E6%9C%AC/index.html">第 6 章 · 升级与发布新版本</a></strong> — 内存分布、组合 OTA 包、升级流程、US673 本地烧录。发版 / 量产 / OTA 排查时阅读。</li>
+<li><strong><a href="chapters/07%E7%89%88%E6%9C%AC%E6%9B%B4%E6%96%B0/index.html">第 7 章 · 版本更新</a></strong> — 面向使用者的版本更新记录。看每个版本改了什么。</li>
+<li><strong><a href="chapters/08FAQ%E4%B8%8E%E8%B8%A9%E5%9D%91/index.html">第 8 章 · FAQ 与踩坑</a></strong> — 常见问题自问自答。卡住了先来这里按现象找答案。</li>
+</ul>
 <h2 id="_2">阅读建议<a class="headerlink" href="#_2" title="Permanent link">&para;</a></h2>
 <table>
 <thead>
@@ -2204,14 +1984,12 @@
 </tr>
 </tbody>
 </table>
-<div class="admonition note">
-<p class="admonition-title">阅读说明</p>
+<blockquote>
+<p>📝 <strong>阅读说明</strong></p>
 <p>线下双击打开时,除<strong>站内搜索</strong>外全部功能可用;部署到服务器后搜索自动恢复。</p>
-</div>
-<div class="admonition tip">
-<p class="admonition-title">图例</p>
+<p>💡 <strong>图例</strong></p>
 <p>架构图、帧格式图采用 draw.io 风格绘制(SVG),时序图与状态机用 Mermaid 内联渲染。所有图均可点击放大。</p>
-</div>
+</blockquote>
 
 
 

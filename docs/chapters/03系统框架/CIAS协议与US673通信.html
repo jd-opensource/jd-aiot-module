@@ -2284,28 +2284,22 @@
 <a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a><span class="w">    </span><span class="kt">uint32_t</span><span class="w"> </span><span class="n">fill_data</span><span class="p">;</span><span class="w">   </span><span class="cm">/* 命令相关填充 */</span>
 <a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a><span class="p">}</span><span class="w"> </span><span class="n">cias_head_t</span><span class="p">;</span>
 </code></pre></div>
-<figure class="figure-wide">
-<p><img alt="CIAS 帧格式" loading="lazy" src="../../assets/diagrams/cias-frame-format.svg" />
-  </p>
-<figcaption>CIAS 帧布局:16 字节头 + payload。checksum 覆盖 payload,无 payload 时为 0</figcaption>
-</figure>
-<div class="admonition danger">
-<p class="admonition-title">header.len 不可信</p>
+<p><img alt="CIAS 帧格式" src="../../assets/diagrams/cias-frame-format.png" /></p>
+<p><em>CIAS 帧布局:16 字节头 + payload。checksum 覆盖 payload,无 payload 时为 0</em></p>
+<blockquote>
+<p>❌ <strong>header.len 不可信</strong></p>
 <p>接收端<strong>不信任对端 header.len</strong>,自行做长度校验:超过 <code>CIAS_MAX_DATA_LEN</code>(1024)一律丢帧并重新同步。此为协议安全关键——接收侧禁止假设对端所发 len 合法。</p>
-</div>
+</blockquote>
 <h2 id="rx">RX 解析状态机<a class="headerlink" href="#rx" title="Permanent link">&para;</a></h2>
 <p>接收端三态机(<code>drv_us673.c</code> RX 解析):</p>
-<figure class="figure-wide">
-<p><img alt="CIAS RX 解析状态机" loading="lazy" src="../../assets/diagrams/cias-rx-state-machine.svg" style="width:100%" />
-  </p>
-<figcaption>接收端三态机:MAGIC 扫描同步、HEADER 解析帧头、DATA 收集 payload</figcaption>
-</figure>
+<p><img alt="CIAS RX 解析状态机" src="../../assets/diagrams/cias-rx-state-machine.png" /></p>
+<p><em>接收端三态机:MAGIC 扫描同步、HEADER 解析帧头、DATA 收集 payload</em></p>
 <h2 id="_3">命令字目录<a class="headerlink" href="#_3" title="Permanent link">&para;</a></h2>
 <p>CIAS 命令字为 <strong>US673 私有协议</strong>,与 AT 命令(ESP32↔MCU host,0x01xx–0x0Fxx)是两套独立协议,不可混淆。方向以 ESP32 为视角:TX = ESP32 发往 US673,RX = ESP32 接收来自 US673。</p>
-<div class="admonition warning">
-<p class="admonition-title">AT 与 CIAS 命令字数值重叠</p>
+<blockquote>
+<p>⚠️ <strong>AT 与 CIAS 命令字数值重叠</strong></p>
 <p>CIAS 的 <code>0x01xx</code>–<code>0x06xx</code> 与 AT 的 <code>0x01xx</code>–<code>0x0Fxx</code> 在数值上有重叠,但分属两条串口、两套语义,<strong>不可混淆</strong>。判断依据:看走哪条 UART——UART2 上的就是 CIAS,UART1 上的就是 AT。</p>
-</div>
+</blockquote>
 <h3 id="0x01xx">0x01xx — 唤醒 / 编解码<a class="headerlink" href="#0x01xx" title="Permanent link">&para;</a></h3>
 <table>
 <thead>
@@ -2522,11 +2516,8 @@
 </table>
 <h2 id="get">GET 拉取播放模型<a class="headerlink" href="#get" title="Permanent link">&para;</a></h2>
 <p>播放并非 ESP32 推送给 US673,而是 <strong>US673 主动 GET 拉</strong>。此为 CIAS 最核心的设计。</p>
-<figure class="figure-wide">
-<p><img alt="CIAS GET 拉取播放模型" loading="lazy" src="../../assets/diagrams/cias-get-play-model.svg" style="width:100%" />
-  </p>
-<figcaption>US673 主动 GET 拉取 1024 字节,ESP32 从 2MB PSRAM 环形缓冲回送</figcaption>
-</figure>
+<p><img alt="CIAS GET 拉取播放模型" src="../../assets/diagrams/cias-get-play-model.png" /></p>
+<p><em>US673 主动 GET 拉取 1024 字节,ESP32 从 2MB PSRAM 环形缓冲回送</em></p>
 <ul>
 <li><strong>2 MB PSRAM 环形缓冲</strong>(<code>DRV_US673_PLAY_RING_BYTES</code>):溢出时<strong>丢弃最旧数据</strong>(不阻塞生产者)。</li>
 <li><strong>US673 总是请求 1024 字节</strong>:<code>req = CIAS_MAX_DATA_LEN</code>。</li>
@@ -2535,11 +2526,8 @@
 </ul>
 <h2 id="_4">单播放器所有权仲裁<a class="headerlink" href="#_4" title="Permanent link">&para;</a></h2>
 <p>US673 侧<strong>只有一个播放器</strong>。ESP32 侧三个生产者竞争它:</p>
-<figure class="figure-wide">
-<p><img alt="单播放器所有权仲裁" loading="lazy" src="../../assets/diagrams/cias-play-ownership.svg" style="width:100%" />
-  </p>
-<figcaption>三个生产者竞争 US673 唯一播放器,提示音优先级最高可抢占</figcaption>
-</figure>
+<p><img alt="单播放器所有权仲裁" src="../../assets/diagrams/cias-play-ownership.png" /></p>
+<p><em>三个生产者竞争 US673 唯一播放器,提示音优先级最高可抢占</em></p>
 <p><strong>优先级</strong>:提示音最高(preempt 当前播放)。</p>
 <p><strong>状态机</strong>(<code>drv_us673.c</code> <code>play_state_t</code>):</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>PLAY_IDLE → PLAY_CLOUD → PLAY_PROMPT_STOP → PLAY_PROMPT_FEED → PLAY_PROMPT_DRAIN → PLAY_IDLE
@@ -2550,20 +2538,15 @@
 <li><code>round_gen</code>:某轮拿到通道时快照。</li>
 <li><strong>中止 / 收尾须重新确认所有权</strong>:动通道前先检查 <code>round_gen == owner_gen</code>,不匹配则 no-op——避免异步任务延迟返回后抹掉新轮的缓冲。</li>
 </ul>
-<div class="admonition info">
-<p class="admonition-title">术语:barge-in</p>
+<blockquote>
+<p>ℹ️ <strong>术语:barge-in</strong></p>
 <p>barge-in(插嘴/打断)指用户在设备播放中直接开口说话、打断当前播放的行为。本工程中,唤醒词会触发 barge-in,抢占当前播放通道。</p>
-</div>
-<div class="admonition danger">
-<p class="admonition-title">修改播放代码前必读</p>
+<p>❌ <strong>修改播放代码前必读</strong></p>
 <p>任何"中止 / 收尾"入口动通道前,须先确认自身此刻是否仍为通道所有者。异步任务延迟返回后尤须重新确认,<strong>禁止无条件对通道发 END / reset</strong>。此为全项目最核心的并发概念。</p>
-</div>
+</blockquote>
 <h2 id="opus">上行 opus 录音<a class="headerlink" href="#opus" title="Permanent link">&para;</a></h2>
-<figure class="figure-wide">
-<p><img alt="上行 opus 录音流程" loading="lazy" src="../../assets/diagrams/cias-uplink-opus.svg" style="width:100%" />
-  </p>
-<figcaption>麦克风经 US673 编码为 opus,入 encode_queue 后由 ai_uplink_task 上行 AI 云</figcaption>
-</figure>
+<p><img alt="上行 opus 录音流程" src="../../assets/diagrams/cias-uplink-opus.png" /></p>
+<p><em>麦克风经 US673 编码为 opus,入 encode_queue 后由 ai_uplink_task 上行 AI 云</em></p>
 <ul>
 <li><code>encode_queue</code>:深度 50,每帧 256 字节(<code>ENCODE_DATA_MAX_LEN</code>)。</li>
 <li><strong>入队门控</strong>(<code>cias_command_handler</code> 的 <code>PCM_MIDDLE</code> 分支):loopback 直通;超 256B 丢弃;<code>!chat_active()</code> 丢弃(防 ESP32 单独重启后陈旧开麦上传);半双工单轮 <code>hd_block</code> 时丢弃。</li>
@@ -2576,10 +2559,10 @@
 <li>文件加载时在首个 MP3 帧前插入 3 个静音帧,帮 US673 解码器锁定。</li>
 <li>preempt 当前播放:发 <code>INTERRUPT_TTS_PLAY</code>(0x0217)打断,清 ring,重发 <code>NET_PLAY_START_CODEC</code>。</li>
 </ul>
-<div class="admonition note">
-<p class="admonition-title">提示音异步播放契约</p>
+<blockquote>
+<p>📝 <strong>提示音异步播放契约</strong></p>
 <p><code>drv_us673_play_prompt()</code> 内部仅 <code>xQueueSend</code> 进 <code>prompt_queue</code> 后立即返回,<strong>返回 true ≠ 已播放</strong>,仅入队成功。prompt task 消费时自行 <code>INTERRUPT_TTS_PLAY</code> + reset ring,<strong>不依赖调用方前置 <code>play_reset</code></strong>。调用方只需"在正确时机入队"。</p>
-</div>
+</blockquote>
 <h2 id="_6">电源管理<a class="headerlink" href="#_6" title="Permanent link">&para;</a></h2>
 <table>
 <thead>

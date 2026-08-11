@@ -1851,20 +1851,20 @@
 
 
 <h1 id="5">第 5 章 · 配置项说明<a class="headerlink" href="#5" title="Permanent link">&para;</a></h1>
-<div class="admonition abstract">
-<p class="admonition-title">本章导读</p>
+<blockquote>
+<p>📖 <strong>本章导读</strong></p>
 <p>本章讲编译期配置（Kconfig）：每一项的含义、默认值、改了会影响什么。这些项在 <code>main/Kconfig.projbuild</code> 里定义，用 <code>idf.py menuconfig</code> 修改，<strong>改完要重新编译</strong>。</p>
-</div>
+</blockquote>
 <h2 id="_1">本章小节<a class="headerlink" href="#_1" title="Permanent link">&para;</a></h2>
 <ul>
 <li><a href="Kconfig%E9%85%8D%E7%BD%AE%E6%80%BB%E8%A7%88.html">5.1 Kconfig 配置总览</a> — 所有配置项一览表 + 修改方法</li>
 <li><a href="%E5%94%A4%E9%86%92%E8%AF%8D%E4%B8%8E%E5%AF%B9%E8%AF%9D%E6%A8%A1%E5%BC%8F.html">5.2 唤醒词与对话模式</a> — <code>WAKEUP_WORD</code> / <code>DIALOGUE_MODE</code></li>
 <li><a href="%E5%B0%B1%E8%BF%91%E5%94%A4%E9%86%92%E4%B8%8E%E6%8F%90%E7%A4%BA%E9%9F%B3.html">5.3 就近唤醒与提示音</a> — <code>NEAR_WAKE_ENABLE_DEFAULT</code> / <code>VOICE_PATH</code></li>
 </ul>
-<div class="admonition warning">
-<p class="admonition-title">改配置 = 重编译</p>
+<blockquote>
+<p>⚠️ <strong>改配置 = 重编译</strong></p>
 <p>Kconfig 是编译期配置，改完必须 <code>idf.py build</code> 重新编译。运行时改不了——运行时可调的（如音量、对话模式）走 AT 命令或物模型，见 <a href="../04%E6%8E%A5%E5%8F%A3%E4%BB%8B%E7%BB%8D/index.html">第 4 章</a>。</p>
-</div>
+</blockquote>
 
 
 

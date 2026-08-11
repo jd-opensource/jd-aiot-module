@@ -1998,10 +1998,10 @@
 
 <h1 id="51-kconfig">5.1 Kconfig 配置总览<a class="headerlink" href="#51-kconfig" title="Permanent link">&para;</a></h1>
 <p>所有面向工程的配置项集中在 <code>main/Kconfig.projbuild</code>,位于 menuconfig 的 <strong>Jingdong IoT configure</strong> 菜单下。</p>
-<div class="admonition abstract">
-<p class="admonition-title">本节导读</p>
+<blockquote>
+<p>📖 <strong>本节导读</strong></p>
 <p>本节给出全部 Kconfig 项的一览表(类型/默认值/说明)、修改方法、影响范围,以及编译期与运行时配置的边界。后续 5.2–5.3 逐项展开。</p>
-</div>
+</blockquote>
 <h2 id="_1">配置项一览<a class="headerlink" href="#_1" title="Permanent link">&para;</a></h2>
 <table>
 <thead>
@@ -2045,29 +2045,24 @@
 </tr>
 </tbody>
 </table>
-<div class="admonition note">
-<p class="admonition-title">VOLUME_MODE 定义保留但当前固件未消费</p>
+<blockquote>
+<p>📝 <strong>VOLUME_MODE 定义保留但当前固件未消费</strong></p>
 <p><code>VOLUME_MODE</code> choice（默认音量表 / 对数函数曲线 + <code>VOL_MAX</code>/<code>VOL_MIN</code>/<code>CURVE_K</code> 三个子项）仍留在 <code>Kconfig.projbuild</code>，但当前固件 C 代码<strong>没有任何 <code>CONFIG_USE_*</code> 宏引用</strong>——音量 0..100 由物模型 / AT 实时下发,ESP32 侧<strong>原样直通</strong> US673(<code>drv_us673_set_volume()</code> 经 CIAS 命令 <code>BYLE_CODEC_SET_AUDIO_VOLUME</code> 透传),不做 dB 映射。该 choice 现为历史遗留占位,若后续要引入编译期音量曲线需重新接线消费这些宏。</p>
-</div>
+</blockquote>
 <h2 id="_2">怎么改<a class="headerlink" href="#_2" title="Permanent link">&para;</a></h2>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>idf.py<span class="w"> </span>menuconfig
 <a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="c1"># 进入：Jingdong IoT configure → 修改对应项</span>
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>idf.py<span class="w"> </span>build
 <a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>idf.py<span class="w"> </span>flash
 </code></pre></div>
-<div class="admonition note">
-<p class="admonition-title">PowerShell 环境</p>
+<p>📝 <strong>PowerShell 环境</strong></p>
 <p>手动跑 <code>idf.py</code> 时，每次新 PowerShell 调用都要先 dot-source ESP-IDF 环境（shell 状态不持久）：
 <div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="p">.</span> <span class="s1">&#39;C:\Espressif\tools\Microsoft.v5.5.4.PowerShell_profile.ps1&#39;</span><span class="p">;</span> <span class="n">idf</span><span class="p">.</span><span class="n">py</span> <span class="n">menuconfig</span>
 </code></pre></div>
 优先用 skills：<code>/build</code>、<code>/flash</code>、<code>/monitor</code>。</p>
-</div>
 <h2 id="_3">改配置的影响范围<a class="headerlink" href="#_3" title="Permanent link">&para;</a></h2>
-<figure class="figure-wide">
-<p><img alt="Kconfig 配置影响范围" loading="lazy" src="../../assets/diagrams/kconfig-impact.svg" style="width:100%" />
-  </p>
-<figcaption>Kconfig 项编译为 CONFIG_* 宏决定固件行为,各项另有特有约束</figcaption>
-</figure>
+<p><img alt="Kconfig 配置影响范围" src="../../assets/diagrams/kconfig-impact.png" /></p>
+<p><em>Kconfig 项编译为 CONFIG_</em> 宏决定固件行为,各项另有特有约束*</p>
 <h2 id="_4">与运行时配置的边界<a class="headerlink" href="#_4" title="Permanent link">&para;</a></h2>
 <table>
 <thead>

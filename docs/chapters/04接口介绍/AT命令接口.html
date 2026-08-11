@@ -2374,10 +2374,10 @@
 
 <h1 id="42-at">4.2 AT 命令接口<a class="headerlink" href="#42-at" title="Permanent link">&para;</a></h1>
 <p>AT 命令是 ESP32 与外部 MCU host 之间的控制协议，运行在 UART1 @ 115200 上。本节面向 MCU host 集成方：讲清帧格式、命令目录、处理模型，并给出可上手的字节级 demo 帧。</p>
-<div class="admonition note">
-<p class="admonition-title">AT 与 CIAS 是两套独立协议</p>
+<blockquote>
+<p>📝 <strong>AT 与 CIAS 是两套独立协议</strong></p>
 <p>AT 命令（ESP32↔MCU host，<code>0x01xx</code>–<code>0x0Fxx</code>）与 CIAS 命令（ESP32↔US673，<code>0x01xx</code>–<code>0x06xx</code>）命令字数值有重叠但分属两条串口、两套语义，<strong>不可混淆</strong>。CIAS 见 <a href="../03%E7%B3%BB%E7%BB%9F%E6%A1%86%E6%9E%B6/CIAS%E5%8D%8F%E8%AE%AE%E4%B8%8EUS673%E9%80%9A%E4%BF%A1.html">3.6 CIAS 协议与 US673 通信</a>。</p>
-</div>
+</blockquote>
 <h2 id="_1">物理层<a class="headerlink" href="#_1" title="Permanent link">&para;</a></h2>
 <table>
 <thead>
@@ -2771,11 +2771,8 @@
 </tbody>
 </table>
 <h2 id="_4">处理模型<a class="headerlink" href="#_4" title="Permanent link">&para;</a></h2>
-<figure class="figure-wide">
-<p><img alt="AT 命令处理模型" loading="lazy" src="../../assets/diagrams/at-command-dispatch.svg" style="width:100%" />
-  </p>
-<figcaption>at_commands_dispatch 查 s_cmd_table:命中同步处理,0x03xx/0x04xx/0x0802 经注册回调转交</figcaption>
-</figure>
+<p><img alt="AT 命令处理模型" src="../../assets/diagrams/at-command-dispatch.png" /></p>
+<p><em>at_commands_dispatch 查 s_cmd_table:命中同步处理,0x03xx/0x04xx/0x0802 经注册回调转交</em></p>
 <ul>
 <li><strong>同步派发</strong>：<code>at_commands_dispatch()</code> 在 UART1 RX 任务上查表调 handler，handler 内同步处理并 <code>drv_at_uart_raw_send()</code> 回 RSP。</li>
 <li><strong>异步转交</strong>：物模型（0x03xx）、对话控制（部分 0x04xx）、MCU OTA（0x0802）通过预注册的回调 <code>s_spec_cb</code> / <code>s_dialogue_cb</code> / <code>s_ota_cb</code> 转交对应服务，AT 层不解释其 payload。</li>
@@ -2813,8 +2810,7 @@
 <h2 id="demo">demo 帧<a class="headerlink" href="#demo" title="Permanent link">&para;</a></h2>
 <p>以下 demo 帧均可在串口助手中以 HEX 发送（见 <code>tools/serial_monitor/</code>）。校验和已按组帧规则算好。</p>
 <h3 id="mac">读 MAC 地址<a class="headerlink" href="#mac" title="Permanent link">&para;</a></h3>
-<div class="admonition example">
-<p class="admonition-title">READ_MAC（0x0101）请求帧</p>
+<p>🧪 <strong>READ_MAC（0x0101）请求帧</strong></p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>41 54 00 01 01 01 00 00 98
 </code></pre></div>
 <table>
@@ -2854,17 +2850,13 @@
 </tbody>
 </table>
 <p>回包 <code>81 01 00 01 01 01 00 11 &lt;17B ASCII "aa:bb:..."&gt; &lt;chksum&gt;</code>，payload 为 17 字节 MAC 字符串。</p>
-</div>
 <h3 id="_6">读固件版本<a class="headerlink" href="#_6" title="Permanent link">&para;</a></h3>
-<div class="admonition example">
-<p class="admonition-title">READ_VERSION（0x0103）请求帧</p>
+<p>🧪 <strong>READ_VERSION（0x0103）请求帧</strong></p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>41 54 00 01 01 03 00 00 9A
 </code></pre></div>
 <p>回包 payload 为 ASCII 版本串（如 <code>V2.1.2</code>）。</p>
-</div>
 <h3 id="_7">设置音量<a class="headerlink" href="#_7" title="Permanent link">&para;</a></h3>
-<div class="admonition example">
-<p class="admonition-title">VOLUME_SET（0x0402）设音量 50</p>
+<p>🧪 <strong>VOLUME_SET（0x0402）设音量 50</strong></p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>41 54 00 01 04 02 00 01 32 CF
 </code></pre></div>
 <table>
@@ -2899,35 +2891,26 @@
 </tbody>
 </table>
 <p>回包 <code>... 84 02 00 01 00 &lt;chksum&gt;</code>，payload 1B status（0x00=OK）。</p>
-</div>
 <h3 id="micaec">设置 MIC/AEC 增益<a class="headerlink" href="#micaec" title="Permanent link">&para;</a></h3>
-<div class="admonition example">
-<p class="admonition-title">SET_GAIN（0x0410）MIC=4 AEC=4（均 0dB）</p>
+<p>🧪 <strong>SET_GAIN（0x0410）MIC=4 AEC=4（均 0dB）</strong></p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>41 54 00 01 04 10 00 02 04 04 B4
 </code></pre></div>
 <p>payload 2 字节：<code>[mic_gain, aec_gain]</code>，范围 0..19，4 = 0dB。回包 1B status。</p>
-</div>
 <h3 id="_8">重启<a class="headerlink" href="#_8" title="Permanent link">&para;</a></h3>
-<div class="admonition example">
-<p class="admonition-title">RESTART（0x0202）请求帧</p>
+<p>🧪 <strong>RESTART（0x0202）请求帧</strong></p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>41 54 00 01 02 02 00 00 9A
 </code></pre></div>
 <p>回包 <code>... 82 02 00 01 00 &lt;chksum&gt;</code> 后触发 <code>APP_EVT_REBOOT</code> 重启。</p>
-</div>
 <h3 id="_9">恢复出厂设置<a class="headerlink" href="#_9" title="Permanent link">&para;</a></h3>
-<div class="admonition example">
-<p class="admonition-title">FACTORY_RESET（0x0203）请求帧</p>
+<p>🧪 <strong>FACTORY_RESET（0x0203）请求帧</strong></p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a>41 54 00 01 02 03 00 00 9B
 </code></pre></div>
 <p>回包 <code>... 82 03 00 01 00 &lt;chksum&gt;</code> 后触发 <code>APP_EVT_FACTORY_RESET</code>，清空 NVS 配置并重启。配网异常时可用此帧清空重来。</p>
-</div>
 <h3 id="_10">深睡<a class="headerlink" href="#_10" title="Permanent link">&para;</a></h3>
-<div class="admonition example">
-<p class="admonition-title">SLEEP（0x0204）请求帧</p>
+<p>🧪 <strong>SLEEP（0x0204）请求帧</strong></p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a>41 54 00 01 02 04 00 00 9C
 </code></pre></div>
 <p>回包 <code>... 82 04 00 01 00 &lt;chksum&gt;</code> 后触发 <code>APP_EVT_SLEEP</code>，进入深睡（IO2 EXT1 唤醒 = 复位）。</p>
-</div>
 <h3 id="write_pid">写产品身份（WRITE_PID）<a class="headerlink" href="#write_pid" title="Permanent link">&para;</a></h3>
 <p><code>WRITE_PID</code>（0x0201）payload 较复杂，是首次配网的关键帧，结构如下：</p>
 <table>
@@ -2991,8 +2974,7 @@
 </tr>
 </tbody>
 </table>
-<div class="admonition example">
-<p class="admonition-title">WRITE_PID（0x0201）示例帧</p>
+<p>🧪 <strong>WRITE_PID（0x0201）示例帧</strong></p>
 <p>以下示例写入 <code>pid=0x00E17703</code>、<code>appid=0x00002D95</code>、<code>accessKeyID</code>(24B)、<code>accessKeySecret</code>(32B)、<code>vendorid</code>(6B "100294")、<code>feature_ver=1</code>、<code>model_id=0</code>:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a>41 54 00 01 02 01 00 4C
 <a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a>00 E1 77 03
@@ -3089,7 +3071,6 @@
 </tbody>
 </table>
 <p>回包 <code>... 82 01 00 01 00 &lt;chksum&gt;</code>(status=0 成功)。写入后固件 post <code>APP_EVT_INFO_CHECK</code> 重新走配网检查。完整 demo 与字段分解见 <a href="../02%E5%BF%AB%E9%80%9F%E5%85%A5%E9%97%A8/%E9%A6%96%E6%AC%A1%E9%85%8D%E7%BD%91.html">2.5 首次配网</a>。</p>
-</div>
 <h2 id="_11">下一步<a class="headerlink" href="#_11" title="Permanent link">&para;</a></h2>
 <p>进入 <a href="%E7%89%A9%E6%A8%A1%E5%9E%8B%E4%B8%8EIoT%E4%BA%91.html">4.3 物模型与 IoT 云</a> 了解 xiot 物模型与 xcp_client 协议。</p>
 

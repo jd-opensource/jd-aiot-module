@@ -1862,10 +1862,10 @@
 
 
 <h1 id="6">第 6 章 · 升级与发布新版本<a class="headerlink" href="#6" title="Permanent link">&para;</a></h1>
-<div class="admonition abstract">
-<p class="admonition-title">本章导读</p>
+<blockquote>
+<p>📖 <strong>本章导读</strong></p>
 <p>本章讲固件的升级机制与发版流程：内存分布与分区（6.1）、组合 OTA 包格式（6.2）、OTA 升级流程（6.3）、US673 本地烧录（6.4）、发版流程（6.5）。双芯片成对升级是本章的核心约束——ESP32 与 US673 固件必须同版本，避免协议/命令字不匹配。</p>
-</div>
+</blockquote>
 <h2 id="_1">本章小节<a class="headerlink" href="#_1" title="Permanent link">&para;</a></h2>
 <ul>
 <li><a href="%E5%86%85%E5%AD%98%E5%88%86%E5%B8%83%E4%B8%8E%E5%88%86%E5%8C%BA.html">6.1 内存分布与分区</a> — 16MB Flash / 8MB PSRAM / 分区表</li>
@@ -1875,11 +1875,8 @@
 <li><a href="%E5%8F%91%E7%89%88%E6%B5%81%E7%A8%8B.html">6.5 发版流程</a> — 打包脚本 / 版本号 / 产物目录</li>
 </ul>
 <h2 id="_2">核心约束<a class="headerlink" href="#_2" title="Permanent link">&para;</a></h2>
-<figure class="figure-wide">
-<p><img alt="双芯片成对升级约束" loading="lazy" src="../../assets/diagrams/paired-upgrade-constraint.svg" style="width:100%" />
-  </p>
-<figcaption>组合 OTA 包内 ESP32 app 与 US673 固件成对同版本升级,避免协议/命令字不匹配</figcaption>
-</figure>
+<p><img alt="双芯片成对升级约束" src="../../assets/diagrams/paired-upgrade-constraint.png" /></p>
+<p><em>组合 OTA 包内 ESP32 app 与 US673 固件成对同版本升级,避免协议/命令字不匹配</em></p>
 <p>ESP32 与 US673 固件须成对同版本升级——两者是匹配的一对，必须一起升级，避免协议/命令字不匹配。</p>
 
 
