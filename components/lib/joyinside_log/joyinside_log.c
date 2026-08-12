@@ -16,6 +16,42 @@
    well under the UART/console line budget so a single frame floods cleanly. */
 #define JOYINSIDE_LOG_RAW_CHUNK 200
 
+/* Number of bytes the UTF-8 sequence starting at `lead` occupies (1 if the
+   byte is ASCII or not a valid lead). */
+static int utf8_seq_len(unsigned char lead)
+{
+    if (lead >= 0xF0) {
+        return 4;
+    }
+    if (lead >= 0xE0) {
+        return 3;
+    }
+    if (lead >= 0xC0) {
+        return 2;
+    }
+    return 1;
+}
+
+/* Given a chunk [start, end), back off `end` to the start of the multi-byte
+   UTF-8 char whose tail would cross the boundary. Returns the adjusted end.
+   Scans backward from `end`: continuation bytes (0x80..0xBF) are skipped, then
+   the lead byte decides the char length; if that length reaches past `end`,
+   the cut moves to the char start so no half char lands on either line. */
+static int utf8_chunk_align(const char *data, int start, int end)
+{
+    int i = end;
+    while (i > start && ((unsigned char)data[i - 1] & 0xC0) == 0x80) {
+        i--;   /* skip continuation bytes, find the lead */
+    }
+    if (i > start) {
+        int len = utf8_seq_len((unsigned char)data[i - 1]);
+        if (i - 1 + len > end) {
+            return i - 1;   /* char would straddle the cut: start it next line */
+        }
+    }
+    return end;
+}
+
 static esp_log_level_t level_to_esp(int level)
 {
     switch (level) {
@@ -162,6 +198,14 @@ void joyinside_log_write_raw(int level, const char *tag, const char *data, int l
     int off = 0;
     do {
         int chunk = (len - off) > JOYINSIDE_LOG_RAW_CHUNK ? JOYINSIDE_LOG_RAW_CHUNK : (len - off);
+        /* Don't split a multi-byte UTF-8 char across chunk lines: back off to
+           the start of a char whose tail would cross the boundary, or the
+           console shows a stray lead/continuation byte as garbage (��). */
+        int aligned = utf8_chunk_align(data, off, off + chunk);
+        chunk = aligned - off;
+        if (chunk < 1) {
+            chunk = 1;   /* malformed UTF-8 safety net: always make progress */
+        }
         char body[JOYINSIDE_LOG_RAW_CHUNK + 1];
         memcpy(body, data + off, chunk);
         body[chunk] = '\0';
