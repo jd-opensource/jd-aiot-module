@@ -17,6 +17,7 @@
 #include "svc_dev_info.h"
 #include "ai_ws_params.h"
 #include "ai_session.h"
+#include "joyinside_json_dump.h"
 
 #define AI_WS_BASE_URI              "wss://joyinside.jd.com/soulmate/voiceCall/v4"
 #define AI_WS_VERSION               "V2"
@@ -228,6 +229,7 @@ esp_err_t ai_ws_client_send_text(const char *text, int len)
     if (!ai_ws_client_is_connected()) {
         return ESP_ERR_INVALID_STATE;
     }
+    joyinside_json_dump(TAG, text);
     int sent = 0;
     while (sent < len) {
         int r = esp_websocket_client_send_text(s_client, text + sent, len - sent,

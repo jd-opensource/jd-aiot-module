@@ -11,6 +11,7 @@ static const char *TAG = "xcp_client";
 #include "url_parse.h"
 #include "xcp_client.h"
 #include "xcp_transport.h"
+#include "joyinside_json_dump.h"
 #include "mbedtls/sha512.h"
 
 #define WS_CLIENT_RECONNECT_TIMER               10000
@@ -265,7 +266,7 @@ static void *xcp_client_thread(void *p)
                 ctx->socket_err = 1;
             } else if (ret > 0) {
                 ctx->recv_buf[ret] = 0;
-                //joyinside_log_warn(TAG, "recv(%d):%s", ret, ctx->recv_buf);
+                joyinside_json_dump(TAG, (char *)ctx->recv_buf);
                 xiot_cloud_msg_t *cloud_msg = xiot_cloud_msg_parse((char *)ctx->recv_buf, ret);
                 if (cloud_msg) {
                     ret = _cloud_msg_pre_process(ctx, cloud_msg);
@@ -369,13 +370,11 @@ int xcp_client_send(void *p, cJSON *data)
         if (json_data) {
             int len = strlen(json_data);
             ret = xcp_write(ctx->xcp, (uint8_t *)json_data, len, WS_CLIENT_SEND_TIMEOUT);
-            /* Periodic ping is high-frequency and low-signal: log only length +
-               result, not the full JSON. Other messages (property notify, etc.)
-               are rare and diagnostic — keep their full payload. */
-            if (strstr(json_data, "urn:xiot:ping") != NULL) {
-                joyinside_log_debug(TAG, "ping (%d.%d)", len, ret);
-            } else {
-                joyinside_log_debug(TAG, "(%d.%d) %s", len, ret, json_data);
+            /* Ping frames are high-frequency + low-signal: stay silent; failures
+               surface via the ping-timeout path and the send-err log below. All
+               other messages dump the complete frame, repeat-masked. */
+            if (strstr(json_data, "urn:xiot:ping") == NULL) {
+                joyinside_json_dump(TAG, json_data);
             }
             if (ret != 0) {
                 ctx->socket_err = 1;

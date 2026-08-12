@@ -12,6 +12,10 @@
 /* Bridges joyinside_log to ESP-IDF's v1 log pipe. Maps V/D/I/W/E levels to
    ESP-IDF levels and renders each line in one small callee-side buffer. */
 
+/* Body bytes per continuation line emitted by joyinside_log_write_raw(). Kept
+   well under the UART/console line budget so a single frame floods cleanly. */
+#define JOYINSIDE_LOG_RAW_CHUNK 200
+
 static esp_log_level_t level_to_esp(int level)
 {
     switch (level) {
@@ -134,6 +138,36 @@ void joyinside_log_printf_tag(int level, const char *tag, const char *fmt, ...)
                   time_str,
                   tag ? tag : "joyinside",
                   line_buf);
+}
+
+void joyinside_log_write_raw(int level, const char *tag, const char *data, int len)
+{
+    /* Long-frame bypass: print `data` in fixed-size chunks so a multi-KB JSON
+       frame is never clamped by line_buf. Timestamp is stamped once per call
+       and reused on every continuation line (elapsed time within a call is
+       sub-ms). One non-empty chunk is always emitted, even for len<=0. */
+    if (!data) {
+        return;
+    }
+    if (len < 0) {
+        len = (int)strlen(data);
+    }
+    esp_log_level_t esp_lvl = level_to_esp(level);
+    if (esp_log_level_get(tag) < esp_lvl) {
+        return;
+    }
+    char time_str[32];
+    joyinside_date_ms_str(time_str);
+
+    int off = 0;
+    do {
+        int chunk = (len - off) > JOYINSIDE_LOG_RAW_CHUNK ? JOYINSIDE_LOG_RAW_CHUNK : (len - off);
+        char body[JOYINSIDE_LOG_RAW_CHUNK + 1];
+        memcpy(body, data + off, chunk);
+        body[chunk] = '\0';
+        esp_log_write(esp_lvl, tag, "I [%s] %s: %s\n", time_str, tag, body);
+        off += chunk;
+    } while (off < len);
 }
 
 #define BYTES_PER_LINE 16

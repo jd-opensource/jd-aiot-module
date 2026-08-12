@@ -20,6 +20,7 @@
 #include "ai_dialogue.h"     /* subtitle forward + session-end funnel */
 #include "drv_us673.h"       /* play channel + DRV_US673_FEED_MAX_LEN */
 #include "ai_book.h"         /* AUDIO_BOOK down-link routing + resume */
+#include "joyinside_json_dump.h" /* complete+masked RX frame dump */
 
 static const char *TAG = "ai_session";
 
@@ -279,19 +280,11 @@ static void d_event_func(cJSON *content_obj)
         return;
     }
     cJSON *event_data = cJSON_GetObjectItem(content_obj, "eventData");
-    /* roundId lives at content level; log it on the dispatch line so each TTS
-       lines up with the cloud round. */
-    cJSON *roundId_obj = cJSON_GetObjectItem(content_obj, "roundId");
-    const char *round_id = (roundId_obj && cJSON_IsString(roundId_obj) && roundId_obj->valuestring)
-                           ? roundId_obj->valuestring : "";
-
+    /* The full frame (roundId included) is dumped just above, so the per-event
+       line stays a compact event marker without re-printing the roundId. */
     for (int i = 0; i < sizeof(event_process_table) / sizeof(process_table_t); i++) {
         if (strcmp(type_obj->valuestring, event_process_table[i].name) == 0) {
-            if (round_id[0]) {
-                joyinside_log_info(TAG, "event %s roundId=%s", event_process_table[i].name, round_id);
-            } else {
-                joyinside_log_info(TAG, "event %s", event_process_table[i].name);
-            }
+            joyinside_log_info(TAG, "event %s", event_process_table[i].name);
             event_process_table[i].func(event_data);
         }
     }
@@ -334,10 +327,8 @@ static void d_asr_func(cJSON *content_obj)
         joyinside_log_warn(TAG, "ASR text empty.");
         return;
     }
-    cJSON *roundId_obj = cJSON_GetObjectItem(content_obj, "roundId");
-    const char *round_id = (roundId_obj && cJSON_IsString(roundId_obj) && roundId_obj->valuestring)
-                           ? roundId_obj->valuestring : "";
-    joyinside_log_info(TAG, "ASR(%d) roundId=%s: %s", (int)strlen(text_obj->valuestring), round_id, text_obj->valuestring);
+    /* roundId is in the dumped frame above; keep the ASR line to text only. */
+    joyinside_log_info(TAG, "ASR(%d): %s", (int)strlen(text_obj->valuestring), text_obj->valuestring);
 
     /* Forward the recognised text to the module screen (gated by TTS_ENABLE). */
     ai_dialogue_forward_asr(text_obj->valuestring, (int)strlen(text_obj->valuestring));
@@ -533,6 +524,11 @@ static void ws_handle_text(const esp_websocket_event_data_t *data)
     while (1) {
         cJSON *root_obj = cJSON_ParseWithOpts((const char *)s_text_data, (const char **)&parse_ptr, 1);
         if (root_obj) {
+            /* Dump the exact wire bytes of this one frame before consuming them. */
+            char saved = *parse_ptr;
+            *parse_ptr = '\0';
+            joyinside_json_dump(TAG, s_text_data);
+            *parse_ptr = saved;
             cloud_recv_process(root_obj);
             s_text_data_len -= (int)(parse_ptr - s_text_data);
             if (s_text_data_len > 0) {
