@@ -1316,6 +1316,10 @@ static void play_on_tts_end(void)
             } else {
                 s_g.play = PLAY_IDLE;
                 s_g.play_started = false;
+                /* 单轮提示音期上行抑制: 提示音播完回 IDLE 即恢复收音。
+                   cloud_try_release_uplink 需 tts_done 才清 hd_block, 提示音路径不设它,
+                   故在此直接清; 多轮不看 hd_block, 置 false 无副作用。 */
+                s_g.cloud.hd_block = false;
                 cloud_try_release_uplink();
             }
             break;
