@@ -141,6 +141,7 @@ bool drv_us673_get_last_wake_rms(float *rms);     /*!< 0x0102 wake-energy RMS (n
 void drv_us673_set_ota_running(bool running);     /*!< mark US673 OTA in progress: suppresses wake + prompts (drv-owned SoT) */
 bool drv_us673_is_ota_running(void);              /*!< current OTA-in-progress state (rx path reads unlocked) */
 void drv_us673_mic_stop(void);                    /*!< Stop recording at the source (CIAS EXIT_WAKE_UP); non-blocking */
+void drv_us673_prompt_mute_begin(void);           /*!< single-turn: drop uplink during wake prompt (cleared on prompt done/interrupt) */
 void drv_us673_power_on(void);                    /*!< IO9 low = on */
 void drv_us673_power_off(void);                   /*!< IO9 high = off (latched through deep sleep) */
 

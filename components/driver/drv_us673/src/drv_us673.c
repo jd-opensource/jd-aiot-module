@@ -129,6 +129,7 @@ static struct {
     bool running;
     volatile bool chat_active;   /* dialog-session state pushed via drv_us673_set_chat_active; RX hot path reads unlocked */
     volatile bool wake_enable;   /* mic/wake-enable SoT (audio_enable); set via drv_us673_set_wake_enable, read unlocked */
+    volatile bool prompt_mute;   /* single-turn: drop uplink during wake prompt (I_comeon) to prevent self-QA echo */
     volatile bool ota_running;   /* OTA-in-progress; suppresses wake+prompt so their frames
                                     can't interleave with the OTA stream on UART2. RX reads unlocked. */
     volatile bool multi_dialogue; /* full-duplex? SoT; seeded from config cb at init, drv_us673_set_multi_dialogue mutates, RX reads unlocked */
@@ -1104,8 +1105,14 @@ void drv_us673_uplink_block_clear(void)
     s_g.cloud.end_sent = false;
     s_g.cloud.parked_get = false;
     s_g.cloud.followup_mic = false;
+    s_g.prompt_mute = false;   /* wake interrupt also clears prompt mute */
     drain_wdt_disarm();
     xSemaphoreGive(s_g.play_mutex);
+}
+
+void drv_us673_prompt_mute_begin(void)
+{
+    s_g.prompt_mute = true;   /* single-byte store, read unlocked by RX hot path */
 }
 
 int drv_us673_recv_encode(uint8_t *buf, int buf_len, int timeout_ms)
@@ -1316,10 +1323,10 @@ static void play_on_tts_end(void)
             } else {
                 s_g.play = PLAY_IDLE;
                 s_g.play_started = false;
-                /* 单轮提示音期上行抑制: 提示音播完回 IDLE 即恢复收音。
-                   cloud_try_release_uplink 需 tts_done 才清 hd_block, 提示音路径不设它,
-                   故在此直接清; 多轮不看 hd_block, 置 false 无副作用。 */
-                s_g.cloud.hd_block = false;
+                /* Any prompt done: clear prompt_mute (only I_comeon sets it; others
+                   no-op). hd_block untouched — s.mp3 done must NOT clear it, the
+                   following AI reply still needs uplink blocked. */
+                s_g.prompt_mute = false;
                 cloud_try_release_uplink();
             }
             break;
@@ -1465,6 +1472,10 @@ static void cias_command_handler(uint16_t cmd, const uint8_t *data, uint16_t len
             }
             /* Half-duplex: drop uplink from ASR-final until the reply finishes. */
             if (!s_g.multi_dialogue && s_g.cloud.hd_block) {
+                break;
+            }
+            /* Single-turn: drop uplink during wake prompt (I_comeon) to prevent echo. */
+            if (!s_g.multi_dialogue && s_g.prompt_mute) {
                 break;
             }
             encode_packet_t pkt;

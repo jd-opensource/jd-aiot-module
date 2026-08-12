@@ -117,9 +117,9 @@ static void on_near_wake_win(const app_event_t *evt, void *ctx)
         ai_outbound_session_begin();
         ai_dialogue_set_active(true);
         /* 单轮: 播唤醒提示音期间屏蔽上行, 防大声时提示音被收音上云成自问自答;
-           提示音播完由 play_on_tts_end 清 hd_block 恢复收音(见 drv_us673.c)。 */
+           提示音播完由 play_on_tts_end 清 prompt_mute 恢复收音(见 drv_us673.c)。 */
         if (!drv_us673_is_multi_dialogue()) {
-            drv_us673_uplink_block_begin();
+            drv_us673_prompt_mute_begin();
         }
         drv_us673_play_prompt("I_comeon.mp3");
     }
