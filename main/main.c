@@ -1322,7 +1322,7 @@ void app_main(void)
     //afe_init(afe_status_process, NULL);
 
     audio_init();
-    wifi_manager_init();
+    // wifi_manager_init();
     joyinside_book_init();
     joyinside_event_register(JOYINSIDE_WAKEUP_EVENT, wake_up_process, NULL);
     //opus_init();
