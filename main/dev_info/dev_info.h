@@ -45,6 +45,11 @@ extern "C" {
 #define JOYINSIDE_KV_MCU_OTA_PARAMS             "fw_ota"
 #endif
 
+#define JOYINSDIE_KV_RMS_FUNC_TYPE               "func_type"
+#define JOYINSDIE_KV_RMS_PARAM1                  "param1"
+#define JOYINSDIE_KV_RMS_PARAM2                  "param2"
+#define JOYINSDIE_KV_RMS_PARAM3                  "param3"
+
 int get_info_by_key(char *key, char *buf, int len);
 int set_info_by_key(char *key, char *buf, int len);
 

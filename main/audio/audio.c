@@ -29,6 +29,10 @@
 
 #include "udp_sender.h"
 
+#include "wifi_manager.h"
+#include "prox_wakeup_udp.h"
+#include "prox_wakeup_mic.h"
+
 #undef USE_AUDIO_AUTO_SPEED
 //#define USE_AUDIO_AUTO_SPEED 1
 
@@ -159,13 +163,24 @@ void audio_finish()
     _g_audio = NULL;
 }
 
+
+
 static uint64_t reco_frame_count = 0;
 static esp_err_t audio_reco_read_cb(uint8_t *data, int data_size, void *ctx)
 {
+    esp_err_t ret = ESP_OK;
+
     if (++reco_frame_count % 100 == 0) {
         joyinside_log_debug(">>>>recorder pcm frame len: %llu", reco_frame_count);
     }
-    return board_input_data((int16_t *)data, data_size);
+
+    ret = board_input_data((int16_t *)data, data_size);
+    if (ret == ESP_OK && wifi_manager_is_connected()) {
+        int chunk_size = data_size / (PLAY_FRAME_CHANNEL * sizeof(int16_t));
+        prox_wakeup_mic_update_rms((int16_t *)data, (chunk_size * PLAY_FRAME_CHANNEL), PLAY_FRAME_CHANNEL);
+    }
+
+    return ret;
 }
 
 static esp_err_t audio_reco_write_cb(uint8_t *data, int data_size, void *ctx)
@@ -232,10 +247,19 @@ static esp_err_t pcm_output_cb(void *ctx, const void *data, size_t size,
     return ESP_OK;
 }
 
-extern bool get_chat_status();
 extern void set_chat_status(bool);
 
 #define JOYINSIDE_WAKEUP_EVENT 0x10000
+static void wakeup_det_result_cb(bool need_wakeup)
+{
+    joyinside_log_info("wakeup result:%d\n", need_wakeup);
+    if (need_wakeup) {
+        set_capture_status(true);
+        set_chat_status(true);            
+        joyinside_set_event(JOYINSIDE_WAKEUP_EVENT); 
+    }
+}
+
 static void audio_recorder_event_cb(audio_recorder_handle_t recorder, void *event, void *ctx)
 {
     (void)recorder;
@@ -248,11 +272,17 @@ static void audio_recorder_event_cb(audio_recorder_handle_t recorder, void *even
     }
 
     switch (afe_event->type) {
-        case ESP_GMF_AFE_EVT_WAKEUP_START:
+        case ESP_GMF_AFE_EVT_WAKEUP_START: {
             joyinside_log_info("AFE event: WAKEUP_START");
-            set_capture_status(true);
-            set_chat_status(true);            
-            joyinside_set_event(JOYINSIDE_WAKEUP_EVENT);            
+            if (wifi_manager_is_connected()) {
+                prox_wakeup_udp_set_local_rms(PROX_DEV_TYPE_S3_MODULE, true, prox_wakeup_mic_get_fixed_rms());
+                prox_wakeup_udp_start_det_window(wakeup_det_result_cb);
+            } else {
+                set_capture_status(true);
+                set_chat_status(true);            
+                joyinside_set_event(JOYINSIDE_WAKEUP_EVENT); 
+            }
+        }
             break;
         case ESP_GMF_AFE_EVT_WAKEUP_END:
             joyinside_log_info("AFE event: WAKEUP_END");
@@ -272,7 +302,7 @@ static void audio_recorder_event_cb(audio_recorder_handle_t recorder, void *even
     }
 }
 
-
+extern bool get_chat_status();
 extern int joyinside_ws_write_bin(unsigned char *bin, int len);
 
 static void recorder_drain_task(void *arg)

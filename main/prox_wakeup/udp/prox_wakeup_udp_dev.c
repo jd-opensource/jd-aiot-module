@@ -33,7 +33,7 @@ static inline void del_prox_dev(prox_wakeup_udp_dev_t *dev)
     free(dev);
 }
 
-prox_wakeup_udp_dev_t *prox_wakeup_udp_dev_add(const char *ip_addr, uint8_t priority, float rsm)
+prox_wakeup_udp_dev_t *prox_wakeup_udp_dev_add(const char *ip_addr, uint8_t priority, int32_t rms)
 {
     prox_wakeup_udp_dev_t *dev = NULL;
 
@@ -65,11 +65,11 @@ prox_wakeup_udp_dev_t *prox_wakeup_udp_dev_add(const char *ip_addr, uint8_t prio
         dev->ip_addr[len] = '\0';
 
         append_prox_dev(dev);
-        joyinside_log_info("add new wakeup udp dev, pri:%d, rsm:%.2f, ip_addr:%s\n", priority, rsm, ip_addr);
+        joyinside_log_info("add new wakeup udp dev, pri:%d, rms:%d, ip_addr:%s\n", priority, rms, ip_addr);
     }
 
     dev->priority = priority;
-    dev->rsm = rsm;
+    dev->rms = rms;
 
 exit:
     joyinside_mutex_unlock(dev_mutex);

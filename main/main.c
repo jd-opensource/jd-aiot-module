@@ -447,6 +447,8 @@ static void wifi_connect_start(int event, void *params)
     joyinside_cloud_init(NULL, NULL);
     joyinside_iot_cloud_init();    
 
+    prox_wakeup_udp_init();
+
     if (wifi_manager_is_connected() || wifi_manager_is_connecting()) {
         return;
     }
@@ -1326,8 +1328,6 @@ void app_main(void)
     //opus_init();
     uart_init();
     uart_handler();
-    
-    // prox_wakeup_udp_init();
 
     //udp_recorder_init();
 

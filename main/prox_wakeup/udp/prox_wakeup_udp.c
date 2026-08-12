@@ -36,38 +36,32 @@ static struct {
     int recv_fd;
     bool det_timer_started;
     uint8_t local_priority;
-    float local_rsm;
+    float local_rms;
     uint8_t my_priority_to_compare;
-    float my_rsm_to_compare;
+    int32_t my_rms_to_compare;
     joyinside_timer_t *det_timer;
     joyinside_timer_t *del_timer;
     det_result_cb_t cb;
 } s_prox_udp_params;
 
 // 强制转换为大端字节序
-static void float_to_bytes_be(float value, uint8_t bytes[4]) 
+static void put_be32_int(int32_t value, uint8_t buf[4])
 {
-    uint32_t raw;
-    memcpy(&raw, &value, sizeof(float));
+    uint32_t uvalue = (uint32_t)value;
 
-    // 总是输出大端序
-    bytes[0] = (raw >> 24) & 0xFF;
-    bytes[1] = (raw >> 16) & 0xFF;
-    bytes[2] = (raw >> 8) & 0xFF;
-    bytes[3] = raw & 0xFF;
+    buf[0] = (uvalue >> 24) & 0xFF;  // 最高字节
+    buf[1] = (uvalue >> 16) & 0xFF;
+    buf[2] = (uvalue >> 8) & 0xFF;
+    buf[3] = uvalue & 0xFF;          // 最低字节
 }
 
-// 从大端字节序恢复 float
-static float bytes_to_float_be(const uint8_t bytes[4]) 
+int32_t get_be32_int(const uint8_t buf[4]) 
 {
-    uint32_t raw = ((uint32_t)bytes[0] << 24) |
-        ((uint32_t)bytes[1] << 16) |
-        ((uint32_t)bytes[2] << 8) |
-        ((uint32_t)bytes[3]);
-
-    float value;
-    memcpy(&value, &raw, sizeof(float));
-    return value;
+    uint32_t uvalue = ((uint32_t)buf[0] << 24) |
+                      ((uint32_t)buf[1] << 16) |
+                      ((uint32_t)buf[2] << 8)  |
+                      ((uint32_t)buf[3]);
+    return (int32_t)uvalue;
 }
 
 static int udp_sender_init(void)
@@ -184,8 +178,8 @@ static void parse_nge_msg(const char *ip_addr, const uint8_t *data, uint8_t len)
     joyinside_log_info("recv nge data\n");
 
     if (len == NEG_MSG_DATA_LEN) {
-        float rms = bytes_to_float_be(data + VOL_VAL_IDX);
-        joyinside_log_info("get rms:%.2f\n", rms);
+        int32_t rms = get_be32_int(data + VOL_VAL_IDX);
+        joyinside_log_info("get rms:%d\n", rms);
 
         prox_wakeup_udp_dev_t *dev = prox_wakeup_udp_dev_add(ip_addr, data[PRIORITY_IDX], rms);
         if (!dev) {
@@ -268,17 +262,17 @@ static void del_timer_cb(joyinside_timer_t *, void *)
 static void get_wakeup_dev(prox_wakeup_udp_dev_t *dev, void *arg)
 {
     uint32_t *count = (uint32_t*)arg;
-    joyinside_log_info("dev rsm:%.2f, priority:%d", dev->rsm, dev->priority);
+    joyinside_log_info("dev rms:%d, priority:%d", dev->rms, dev->priority);
 
-    // 先比较rsm
-    if (s_prox_udp_params.my_rsm_to_compare > dev->rsm) {
+    // 先比较rms
+    if (s_prox_udp_params.my_rms_to_compare > dev->rms) {
         return;
-    } else if (s_prox_udp_params.my_rsm_to_compare < dev->rsm) {
+    } else if (s_prox_udp_params.my_rms_to_compare < dev->rms) {
         *count += 1;
         return;
     }
 
-    // rsm相同，比较priority
+    // rms相同，比较priority
     if (s_prox_udp_params.my_priority_to_compare > dev->priority) {
         return;
     } else if (s_prox_udp_params.my_priority_to_compare < dev->priority) {
@@ -286,7 +280,7 @@ static void get_wakeup_dev(prox_wakeup_udp_dev_t *dev, void *arg)
         return;
     }
 
-    // rsm和priority都相同，认为本地节点最大
+    // rms和priority都相同，认为本地节点最大
 }
 
 static bool need_local_need_wakeup(void)
@@ -298,7 +292,7 @@ static bool need_local_need_wakeup(void)
 
 static void wakeup_det_timer_cb(joyinside_timer_t *, void *)
 {
-    joyinside_log_info("det timer timeout, my rsm:%.2f, priority:%d\n", s_prox_udp_params.my_rsm_to_compare, s_prox_udp_params.my_priority_to_compare);
+    joyinside_log_info("det timer timeout, my rms:%d, priority:%d\n", s_prox_udp_params.my_rms_to_compare, s_prox_udp_params.my_priority_to_compare);
 
     s_prox_udp_params.det_timer_started = false;
     if (s_prox_udp_params.cb) {
@@ -417,13 +411,14 @@ static uint8_t get_nge_data(uint8_t *data)
 {
     uint8_t *p = data;
 
-    *p++ = s_prox_udp_params.local_priority;
-    float_to_bytes_be(s_prox_udp_params.local_rsm, p);
-    p += sizeof(float);
-
     s_prox_udp_params.my_priority_to_compare = s_prox_udp_params.local_priority;
-    s_prox_udp_params.my_rsm_to_compare = s_prox_udp_params.local_rsm;
-    joyinside_log_info("cache rms:%.2f of udp send\n", s_prox_udp_params.my_rsm_to_compare);
+    s_prox_udp_params.my_rms_to_compare = (int32_t)s_prox_udp_params.local_rms;
+
+    *p++ = s_prox_udp_params.local_priority;
+    put_be32_int(s_prox_udp_params.my_rms_to_compare, p);
+    p += sizeof(int32_t);
+
+    joyinside_log_info("cache rms:%d of udp send\n", s_prox_udp_params.my_rms_to_compare);
 
     return (p - data);
 }
@@ -444,7 +439,7 @@ static int send_nge_msg(void)
 
 extern int joyinside_random();
 #define MAX_RAND_SCORE (10)
-void prox_wakeup_udp_set_local_rsm(int dev_type, bool net_avai, float rsm)
+void prox_wakeup_udp_set_local_rms(int dev_type, bool net_avai, float rms)
 {
     uint8_t score = 0;
     switch (dev_type)
@@ -468,7 +463,7 @@ void prox_wakeup_udp_set_local_rsm(int dev_type, bool net_avai, float rsm)
     score += (esp_random() % MAX_RAND_SCORE + 1);      //1-10
 
     s_prox_udp_params.local_priority = score;
-    s_prox_udp_params.local_rsm = rsm;
+    s_prox_udp_params.local_rms = rms;
 }
 
 int prox_wakeup_udp_start_det_window(det_result_cb_t cb)
