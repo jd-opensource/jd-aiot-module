@@ -39,6 +39,11 @@
 static void * _global_iot_ctx = NULL;
 static char *_cloud_buffer = NULL;
 
+/* MCU firmware OTA download-phase guard: set before spawning the worker and
+   cleared when the worker finishes (successful handoff or failure). Together
+   with xmodem_ota_is_running() it rejects a duplicate MCU OTA action. */
+static volatile bool s_mcu_ota_running;
+
 static int32_t __prop_notify_all_time = 0;
 static bool __prop_noify_self = false;
 
@@ -313,6 +318,56 @@ static void _read_prop(void *client, const char *id, xiot_query_read_prop_params
     protocol_prop_read(id, read_prop_params);
 }
 extern int joyinside_cloud_disconnect(int wait, int notify);
+
+/* MCU firmware OTA worker: download + CRC run on a dedicated task so the
+   invoke-actions reply is not held up (the cloud requires a reply within 3s).
+   Failures are reported via the OTA state event, not the action reply. */
+static void mcu_ota_worker(void *arg)
+{
+    xiot_ota_param_t *param = (xiot_ota_param_t *)arg;
+
+    /* Delete the previous image before fetching the new one. */
+    xiot_ota_param_t *last = heap_caps_calloc(1, sizeof(*last), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (last) {
+        get_info_by_key(JOYINSIDE_KV_MCU_OTA_PARAMS, (char *)last, sizeof(*last));
+        if (last->fireware_path[0] != '\0') {
+            spiffs_delete_if_exist(last->fireware_path);
+        }
+        heap_caps_free(last);
+    }
+
+    if (file_download(param->url, param->fireware_path, param->fireware_size, param->md5, NULL) != 0) {
+        joyinside_log_err("MCU firmware download failed");
+        cloud_ota_state_report(NULL, OTA_STATE_FAIL, OTA_STATE_RESULT_DOWNLOAD_FAILED, 0);
+    } else if (joyinside_calculate_file_crc32(param->fireware_path, param->fireware_size, &param->crc32) != 0) {
+        joyinside_log_err("MCU firmware crc32 failed");
+        cloud_ota_state_report(NULL, OTA_STATE_FAIL, OTA_STATE_RESULT_VERFICATION_FAILED, 0);
+    } else {
+        /* Persist only after a good download+crc, so READ_OTA_START never serves a bad image. */
+        if (set_info_by_key(JOYINSIDE_KV_MCU_OTA_PARAMS, (char *)param, sizeof(*param)) != JOYINSIDE_OK) {
+            joyinside_log_err("MCU OTA: persist params failed");
+        }
+        joyinside_log_info("MCU OTA: version=%s md5=%s crc32=0x%x", param->version, param->md5, param->crc32);
+        if (xmodem_ota_start_at_protocol(param) != JOYINSIDE_ERR_OK) {
+            /* Enqueue failed: ownership stays here, release it. */
+            joyinside_log_err("MCU OTA: start_at_protocol failed");
+            cloud_ota_state_report(NULL, OTA_STATE_FAIL, OTA_STATE_RESULT_UPDATE_FAILED, 0);
+            s_mcu_ota_running = false;
+            free(param);
+            vTaskDelete(NULL);
+            return;
+        }
+        /* Ownership transferred to the protocol ack callback; the XMODEM
+           transfer (xmodem_ota_is_running) now guards re-entry. */
+        s_mcu_ota_running = false;
+        vTaskDelete(NULL);
+        return;
+    }
+    s_mcu_ota_running = false;
+    free(param);
+    vTaskDelete(NULL);
+}
+
 static void _action_out(void *client, const char *id, xiot_query_action_params_t *action_in)
 {
     int i = 0;
@@ -374,34 +429,39 @@ static void _action_out(void *client, const char *id, xiot_query_action_params_t
                         ota_start(ota_param.url, cloud_ota_state_report, ota_param.md5, NULL);
                     }
                 } else {
-                    char file_path[XMODEM_OTA_FIREWARE_NAME_MAX_LEN] = {0};
-                    snprintf(file_path, sizeof(file_path), "%s/%s.bin", DOWNLOAD_FILE_PATH, ota_param.version);
-                    
-                    xiot_ota_param_t *last_param = heap_caps_calloc(1, sizeof(xiot_ota_param_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-                    get_info_by_key(JOYINSIDE_KV_MCU_OTA_PARAMS, (char *)last_param, sizeof(xiot_ota_param_t));
-                    spiffs_delete_if_exist(last_param->fireware_path);
-                    heap_caps_free(last_param);
-
-                    strncpy(ota_param.fireware_path, file_path, sizeof(ota_param.fireware_path));
-                    xiot_ota_param_t *param = calloc(1, sizeof(xiot_ota_param_t));
-                    memcpy(param, &ota_param, sizeof(ota_param));
-                    
-                    if (file_download(param->url, param->fireware_path, param->fireware_size, param->md5, NULL) != 0) {
+                    /* MCU firmware: reply OK immediately (cloud requires a reply
+                       within 3s), then download + CRC + hand to the XMODEM bridge
+                       on a dedicated worker task. Failures surface via the OTA
+                       state event, not the action reply. */
+                    if (ota_is_running() || us673_ota_is_running() || xmodem_ota_is_running() || s_mcu_ota_running) {
+                        joyinside_log_warn("OTA already in progress, reject MCU OTA action");
                         result[i].status = -1;
-                        result[i].description = "MCU firmware download failed";
+                        result[i].description = "ota busy";
                     } else {
-                        if (joyinside_calculate_file_crc32(param->fireware_path, param->fireware_size, &param->crc32) != 0) {
-                            result[i].status = -1;
-                            result[i].description = "calculate crc32 fail";
+                        result[i].status = 0;
+                        result[i].description = "OK";
+                        xiot_ota_param_t *param = calloc(1, sizeof(xiot_ota_param_t));
+                        if (param) {
+                            memcpy(param, &ota_param, sizeof(*param));
+                            char file_path[XMODEM_OTA_FIREWARE_NAME_MAX_LEN] = {0};
+                            snprintf(file_path, sizeof(file_path), "%s/%s.bin", DOWNLOAD_FILE_PATH, ota_param.version);
+                            strncpy(param->fireware_path, file_path, sizeof(param->fireware_path) - 1);
+                            param->fireware_path[sizeof(param->fireware_path) - 1] = '\0';
+
+                            s_mcu_ota_running = true;
+                            TaskHandle_t handle = NULL;
+                            if (xTaskCreatePinnedToCoreWithCaps(mcu_ota_worker, "mcu_ota", 6 * 1024, param, 4, &handle, tskNO_AFFINITY, MALLOC_CAP_INTERNAL) != pdPASS) {
+                                joyinside_log_err("MCU OTA: worker task create failed");
+                                s_mcu_ota_running = false;
+                                cloud_ota_state_report(NULL, OTA_STATE_FAIL, OTA_STATE_RESULT_DOWNLOAD_FAILED, 0);
+                                free(param);
+                            }
                         } else {
-                            joyinside_log_info("start ota: version=%s, md5=%s, crc32=0x%x", param->version, param->md5, param->crc32);
-                            xmodem_ota_start_at_protocol(param);
+                            joyinside_log_err("MCU OTA: OOM copying params");
+                            result[i].status = -1;
+                            result[i].description = "OOM";
                         }
                     }
-                    if (set_info_by_key(JOYINSIDE_KV_MCU_OTA_PARAMS, (char *)&ota_param, sizeof(ota_param)) != JOYINSIDE_OK) {
-                        joyinside_log_err("set mcu ota params fail");
-                    }
-                        
                 }
             } else {
                 result[i].status = -1;

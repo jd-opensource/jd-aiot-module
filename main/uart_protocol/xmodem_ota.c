@@ -47,6 +47,11 @@ void *xmodem_get_handle_ctx(void)
     return _g_xmodem->xmodem;
 }
 
+bool xmodem_ota_is_running(void)
+{
+    return _g_xmodem != NULL;
+}
+
 void *xmodem_start(char *fireware_path, size_t fireware_size)
 {
     if (_g_xmodem) {
@@ -239,13 +244,18 @@ int xmodem_ota_start_at_protocol(void *user_data)
     memcpy((payload + offset), param->md5, XMODEM_OTA_MD5_MAX_LEN);
     offset += XMODEM_OTA_MD5_MAX_LEN;
 
-    uart_protocol_send(PROTOCOL_CMD_WRITE_OTA_START,
-                        PROTOCOL_CMD_WRITE_OTA_START_RSP,
-                        payload,
-                        offset,
-                        PROTOCOL_PROP_OTA_START_RSP_TIMEOUT_MS,
-                        protocol_write_ota_start_rsp,
-                        user_data);
+    if (!uart_protocol_send(PROTOCOL_CMD_WRITE_OTA_START,
+                            PROTOCOL_CMD_WRITE_OTA_START_RSP,
+                            payload,
+                            offset,
+                            PROTOCOL_PROP_OTA_START_RSP_TIMEOUT_MS,
+                            protocol_write_ota_start_rsp,
+                            user_data)) {
+        /* Not enqueued -> the ack callback never runs, so the caller keeps
+           ownership of user_data and must free it. */
+        joyinside_log_err("WRITE_OTA_START enqueue failed");
+        return JOYINSIDE_ERR_FAIL;
+    }
     return JOYINSIDE_ERR_OK;
 }
 
