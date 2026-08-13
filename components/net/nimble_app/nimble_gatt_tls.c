@@ -15,6 +15,7 @@
 static const char *TAG = "ble_gatt";
 
 #define CONTINUE_HANDSHAKE_FAILE_LIMIT_COUNT (5)
+#define CONTINUE_HANDSHAKE_FAIL_COOLDOWN_US (30 * 1000 * 1000LL)
 static uint64_t handshake_fail_time[CONTINUE_HANDSHAKE_FAILE_LIMIT_COUNT];
 static uint64_t last_handshake_time;
 
@@ -88,7 +89,7 @@ static bool check_if_can_connect(void)
     }
 
     uint64_t current = esp_timer_get_time();
-    if (min != 0 && current - min < CONTINUE_HANDSHAKE_FAILE_LIMIT_COUNT) {
+    if (min != 0 && current - min < CONTINUE_HANDSHAKE_FAIL_COOLDOWN_US) {
         joyinside_log_info(TAG, "can't connect");
         return false;
     } else {
