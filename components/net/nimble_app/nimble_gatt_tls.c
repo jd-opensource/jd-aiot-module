@@ -14,11 +14,6 @@
 
 static const char *TAG = "ble_gatt";
 
-#define CONTINUE_HANDSHAKE_FAILE_LIMIT_COUNT (5)
-#define CONTINUE_HANDSHAKE_FAIL_COOLDOWN_US (30 * 1000 * 1000LL)
-static uint64_t handshake_fail_time[CONTINUE_HANDSHAKE_FAILE_LIMIT_COUNT];
-static uint64_t last_handshake_time;
-
 static const ble_uuid16_t _tls_srv_uuid = BLE_UUID16_INIT(0xFE70);
 static const ble_uuid16_t _tls_chr_write = BLE_UUID16_INIT(0x0001);
 static const ble_uuid16_t _tls_chr_read = BLE_UUID16_INIT(0x0002);
@@ -55,47 +50,6 @@ void nimble_app_set_cb(nimble_app_cb_t cb, void *user_data, int always_run)
 void ble_gatt_tls_reset_connection(void)
 {
     _current_conn_handle = BLE_HS_CONN_HANDLE_NONE;
-}
-
-static void update_handshake_fail_time(void)
-{
-    int min_idx;
-    uint64_t min = 0xffffffffffffffff;
-    for (int i = 0; i < CONTINUE_HANDSHAKE_FAILE_LIMIT_COUNT; i++) {
-        if (handshake_fail_time[i] < min) {
-            min = handshake_fail_time[i];
-            min_idx = i;
-        }
-    }
-    joyinside_log_info(TAG, "min_idx = %d, time = %lld", min_idx, last_handshake_time);
-    handshake_fail_time[min_idx] = last_handshake_time;
-}
-
-static void handshake_fail_time_reset(void)
-{
-    joyinside_log_info(TAG, "handshake_fail_time_reset");
-    for (int i = 0; i < CONTINUE_HANDSHAKE_FAILE_LIMIT_COUNT; i++) {
-        handshake_fail_time[i] = 0;
-    }
-}
-
-static bool check_if_can_connect(void)
-{
-    uint64_t min = 0xffffffffffffffff;
-    for (int i = 0; i < CONTINUE_HANDSHAKE_FAILE_LIMIT_COUNT; i++) {
-        if (handshake_fail_time[i] < min) {
-            min = handshake_fail_time[i];
-        }
-    }
-
-    uint64_t current = esp_timer_get_time();
-    if (min != 0 && current - min < CONTINUE_HANDSHAKE_FAIL_COOLDOWN_US) {
-        joyinside_log_info(TAG, "can't connect");
-        return false;
-    } else {
-        joyinside_log_info(TAG, "can connect");
-        return true;
-    }
 }
 
 static int _tls_chr_notify_cb(uint16_t conn_handle, uint16_t attr_handle, struct ble_gatt_access_ctxt *ctxt, void *arg)
@@ -154,33 +108,6 @@ static void channel_established_success(int conn_id, uint16_t mtu)
 
 static void channel_destroyed(int conn_id)
 {
-}
-
-
-static bool handshake_succeed = false;
-static void handshake_status_recv(int conn_id, gatt_handshake_status_t code)
-{
-    switch (code) {
-    case HANDSHAKE_STATUS_SUCCESS:
-    case HANDSHAKE_STATUS_SKIPPED:
-        handshake_succeed = true;
-        handshake_fail_time_reset();
-        break;
-    case HANDSHAKE_STATUS_RESTART:
-        if (!handshake_succeed) {
-            update_handshake_fail_time();
-        }
-        last_handshake_time = esp_timer_get_time();
-        handshake_succeed = false;
-        break;
-    case HANDSHAKE_STATUS_CLIENT_DECRYPT_FAIL:
-    case HANDSHAKE_STATUS_CLIENT_VERIFY_FAIL:
-        update_handshake_fail_time();
-        break;
-    default:
-        break;
-
-    }
 }
 
 typedef enum {
@@ -307,11 +234,6 @@ static void do_disconnect_action(void)
 {
     jd_gatt_tls_disconnect(current_conn);
     current_conn = INVALID_CONN_ID;
-
-    if (!handshake_succeed) {
-        update_handshake_fail_time();
-    }
-    handshake_succeed = false;
 }
 
 int ble_service_notify(int conn_id, const uint8_t *data, size_t len)
@@ -371,9 +293,6 @@ int nimble_server_gap_event(struct ble_gap_event *event, void *arg)
         return 0;
     case BLE_GAP_EVENT_CONNECT:
         current_conn = event->connect.conn_handle;
-        if (!check_if_can_connect()) {
-            return 0;
-        }
         return 0;
     case BLE_GAP_EVENT_DISCONNECT:
         joyinside_log_info(TAG, "BLE_GAP_EVENT_DISCONNECT; reason=%d", event->disconnect.reason);
@@ -421,11 +340,9 @@ int nimble_server_gap_event(struct ble_gap_event *event, void *arg)
         ctx.recv_cb = app_data_recv;
         ctx.channel_destroyed_cb = channel_destroyed;
         ctx.channel_established_cb = channel_established_success;
-        ctx.handshake_status_cb = handshake_status_recv;
+        ctx.handshake_status_cb = NULL;
         _current_conn_handle = event->mtu.conn_handle;
         jd_gatt_tls_connect(event->mtu.conn_handle, &ctx);
-        last_handshake_time = esp_timer_get_time();
-        handshake_succeed = false;
         return 0;
     }
 
