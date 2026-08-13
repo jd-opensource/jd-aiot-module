@@ -16,4 +16,8 @@ dependencies.lock
 # CodeGraph index (rebuilt locally)
 /.codegraph/
 
+# Reasonix (agent tooling)
+/.reasonix/
+/reasonix.toml
+
 /images/
