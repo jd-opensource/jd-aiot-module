@@ -852,7 +852,7 @@ esp_err_t drv_at_uart_init(const drv_at_uart_config_t *config)
         usb_serial_jtag_vfs_use_driver();
         app_task_spec_t usj_spec = {
             .name = "at_usj", .fn = at_usj_recv_task, .stack_bytes = APP_TASK_STACK_AT_USJ,
-            .priority = APP_TASK_PRIO_AT_RX, .core_id = APP_TASK_CORE_ANY, .caps = 0,
+            .priority = APP_TASK_PRIO_AT_RX, .core_id = APP_TASK_CORE_ANY, .caps = MALLOC_CAP_SPIRAM,   /* PSRAM stack */
         };
         if (app_task_create(&usj_spec, NULL, NULL) == ESP_OK) {
             s_g.usj_installed = true;

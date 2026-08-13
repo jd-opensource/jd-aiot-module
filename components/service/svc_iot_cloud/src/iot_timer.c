@@ -10,6 +10,7 @@
 #include "freertos/semphr.h"
 
 #include "joyinside_log.h"
+#include "esp_heap_caps.h"
 
 #include "app_mem.h"
 #include "app_task.h"
@@ -250,7 +251,7 @@ esp_err_t iot_timer_init(void)
         .stack_bytes = APP_TASK_STACK_TIMER_SCHED,
         .priority    = APP_TASK_PRIO_TIMER_SCHED,
         .core_id     = APP_TASK_CORE_ANY,
-        .caps        = 0,
+        .caps        = MALLOC_CAP_SPIRAM,   /* PSRAM stack */
     };
     if (app_task_create(&spec, NULL, &s_worker) != ESP_OK) {
         joyinside_log_err(TAG, "Failed to create timer worker");

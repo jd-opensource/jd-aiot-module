@@ -236,7 +236,7 @@ static esp_err_t svc_monitor_start(void *ctx)
         .stack_bytes = APP_TASK_STACK_MONITOR,
         .priority    = APP_TASK_PRIO_MONITOR,
         .core_id     = APP_TASK_CORE_ANY,
-        .caps        = 0,
+        .caps        = MALLOC_CAP_SPIRAM,   /* PSRAM stack */
     };
     return app_task_create(&spec, c, &c->task);
 }

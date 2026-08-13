@@ -250,7 +250,7 @@ static int book_http_download(const char *url, long range_start, book_dl_ctx_t *
         return -1;
     }
 
-    char *buf = (char *)app_mem_alloc(BOOK_DL_READ_BUF);
+    char *buf = (char *)app_mem_alloc_psram(BOOK_DL_READ_BUF);   /* PSRAM read buf */
     int ret = -1;
     if (!buf) {
         joyinside_log_err(TAG, "OOM read buffer");

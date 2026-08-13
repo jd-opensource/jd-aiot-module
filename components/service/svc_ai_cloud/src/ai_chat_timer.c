@@ -11,6 +11,7 @@
 
 #include "joyinside_log.h"
 #include "esp_timer.h"
+#include "esp_heap_caps.h"
 
 #include "app_task.h"
 #include "app_task_prio.h"
@@ -117,7 +118,7 @@ esp_err_t ai_chat_timer_init(ai_chat_timer_timeout_cb_t on_timeout)
         .stack_bytes = AI_CHAT_WORKER_STACK,
         .priority    = APP_TASK_PRIO_CHAT_TIMER,
         .core_id     = APP_TASK_CORE_ANY,
-        .caps        = 0,
+        .caps        = MALLOC_CAP_SPIRAM,   /* PSRAM stack */
     };
     err = app_task_create(&spec, NULL, &s_worker);
     if (err != ESP_OK) {

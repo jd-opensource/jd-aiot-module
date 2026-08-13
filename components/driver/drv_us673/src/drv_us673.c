@@ -1738,7 +1738,7 @@ esp_err_t drv_us673_init(const drv_us673_config_t *config)
     };
     app_task_spec_t prompt_spec = {
         .name = "cias_prompt", .fn = cias_prompt_task, .stack_bytes = APP_TASK_STACK_CIAS_PROMPT,
-        .priority = APP_TASK_PRIO_CIAS_PROMPT, .core_id = APP_TASK_CORE_ANY, .caps = 0,
+        .priority = APP_TASK_PRIO_CIAS_PROMPT, .core_id = APP_TASK_CORE_ANY, .caps = MALLOC_CAP_SPIRAM,   /* PSRAM stack */
     };
     app_task_spec_t tx_spec = {
         .name = "cias_tx", .fn = cias_tx_task, .stack_bytes = APP_TASK_STACK_CIAS_TX,

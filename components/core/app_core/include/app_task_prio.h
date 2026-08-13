@@ -65,7 +65,7 @@ extern "C" {
 #define APP_TASK_STACK_OTA         (4 * 1024)   /* one-shot OTA download worker (matches legacy ota thread) */
 #define APP_TASK_STACK_TIMER_SCHED (8 * 1024)   /* device-timer worker: xcp_client_send on a fired alarm */
 #define APP_TASK_STACK_CHAT_TIMER  (4 * 1024)   /* ai_chat_timer worker: silent-window / force-end dispatch */
-#define APP_TASK_STACK_MONITOR     (3 * 1024)   /* resource monitor: uxTaskGetSystemState snapshot is heap-allocated, not on this stack */
+#define APP_TASK_STACK_MONITOR     (4 * 1024)   /* resource monitor: 3K high-water hit ~380B free, +1K headroom */
 
 #ifdef __cplusplus
 }

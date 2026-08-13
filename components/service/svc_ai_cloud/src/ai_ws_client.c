@@ -229,7 +229,10 @@ esp_err_t ai_ws_client_send_text(const char *text, int len)
     if (!ai_ws_client_is_connected()) {
         return ESP_ERR_INVALID_STATE;
     }
-    joyinside_json_dump(TAG, text);
+    /* skip the 1 msg/s audiobook keepalive from the wire log */
+    if (!strstr(text, "AUDIO_BOOK_PING")) {
+        joyinside_json_dump(TAG, text);
+    }
     int sent = 0;
     while (sent < len) {
         int r = esp_websocket_client_send_text(s_client, text + sent, len - sent,
