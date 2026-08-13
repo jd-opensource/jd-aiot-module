@@ -70,8 +70,9 @@ void *xmodem_start(char *fireware_path, size_t fireware_size)
         joyinside_log_err("open file %s failed", fireware_path);
         goto xmodem_start_failed;
     }
-    size_t mod_num = fireware_size % XMODEM_BLOCK_SIZE;
-    _g_xmodem->ota_file_size = fireware_size + XMODEM_BLOCK_SIZE - mod_num;
+    /* 向上取整到整块; mod==0(恰好整块)时不能再加一整块,否则会多发一包全 0x1A。 */
+    _g_xmodem->ota_file_size =
+        ((fireware_size + XMODEM_BLOCK_SIZE - 1) / XMODEM_BLOCK_SIZE) * XMODEM_BLOCK_SIZE;
 
     _g_xmodem->xmodem = xmodem_transmit_create(_g_xmodem->ota_file_size);
     if (!_g_xmodem->xmodem) {
