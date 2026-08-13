@@ -409,9 +409,10 @@ static esp_err_t xmodem_transmitter_open(const char *fireware_path, size_t firew
         joyinside_log_err(TAG, "XMODEM: open %s failed", fireware_path);
         return ESP_FAIL;
     }
-    /* Round the transmit size up to a whole XMODEM block. */
-    size_t mod = fireware_size % block_size;
-    s_g.xmodem_size = fireware_size + block_size - mod;
+    /* Round the transmit size up to a whole XMODEM block. Guard against an
+       exact multiple (mod==0), which would otherwise add one whole extra block
+       and transmit a spurious all-CTRL-Z (0x1A) packet. */
+    s_g.xmodem_size = ((fireware_size + block_size - 1) / block_size) * block_size;
 
     s_g.xmodem = xmodem_transmit_create(s_g.xmodem_size, block_size);
     if (!s_g.xmodem) {
@@ -437,9 +438,10 @@ static esp_err_t xmodem_transmitter_open_stream(size_t fireware_size, size_t blo
         return ESP_FAIL;
     }
     s_g.xmodem_fd = -1;
-    /* Round the transmit size up to a whole XMODEM block. */
-    size_t mod = fireware_size % block_size;
-    s_g.xmodem_size = fireware_size + block_size - mod;
+    /* Round the transmit size up to a whole XMODEM block. Guard against an
+       exact multiple (mod==0), which would otherwise add one whole extra block
+       and transmit a spurious all-CTRL-Z (0x1A) packet. */
+    s_g.xmodem_size = ((fireware_size + block_size - 1) / block_size) * block_size;
 
     s_g.xmodem = xmodem_transmit_create(s_g.xmodem_size, block_size);
     if (!s_g.xmodem) {
