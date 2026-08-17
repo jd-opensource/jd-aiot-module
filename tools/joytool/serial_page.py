@@ -1447,9 +1447,9 @@ class SerialPage(tk.Frame):
     def _apply_view_filter(self):
         """把等级复选框 + 仅匹配开关同步到虚拟列表 (等级/搜索过滤变化共用入口)。"""
         allowed = {lv for lv in LEVELS if self.level_vars[lv].get()}
-        self.logview.set_level_filter(allowed)
         term = self.search_var.get().strip()
-        self.logview.set_search(term, filter_mode=self.only_match_var.get())
+        self.logview.set_filter(allowed, term,
+                                filter_mode=self.only_match_var.get())
         self._update_match_label()
 
     def _update_match_label(self):

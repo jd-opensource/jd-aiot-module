@@ -22,7 +22,7 @@ VirtualLogView —— Canvas 虚拟日志列表。
   set_autoscroll(bool)                     自动跟随
 """
 
-from collections import OrderedDict
+from collections import OrderedDict, deque
 import tkinter as tk
 from tkinter import font as tkfont
 
@@ -43,7 +43,7 @@ class VirtualLogView(tk.Canvas):
         self._levels = []          # list[str] 日志等级
         self._texts = []           # list[str] 原始逻辑行
         self._visible = []         # list[int] 过滤后逻辑行号
-        self._pending = []         # 待消化 (level, text)
+        self._pending = deque()    # 待消化 (level, text)
         self._top = 0              # _visible 顶部逻辑行索引
         self._top_seg = 0          # 顶部逻辑行内的折行段索引
         self._font = tkfont.Font(root=self, family=font[0], size=font[1])
@@ -71,6 +71,7 @@ class VirtualLogView(tk.Canvas):
         self._n_vis = 1
         self._dirty = True
         self._after_id = None
+        self._resize_after = None
         self._vsb = None
 
         self.bind("<Configure>", self._on_configure)
@@ -102,7 +103,7 @@ class VirtualLogView(tk.Canvas):
         self._levels = []
         self._texts = []
         self._visible = []
-        self._pending = []
+        self._pending.clear()
         self._top = 0
         self._top_seg = 0
         self._wrap_cache.clear()
@@ -113,20 +114,28 @@ class VirtualLogView(tk.Canvas):
         self._redraw()
 
     def set_level_filter(self, levels):
-        self._level_filter = levels
-        self._rebuild_visible()
-        self._rebuild_matches()
-        self._dirty = True
-        self._redraw()
+        self.set_filter(levels, self._search_term, self._search_filter)
 
     def set_search(self, term, filter_mode=False):
-        old_filter = self._search_filter
+        self.set_filter(self._level_filter, term, filter_mode)
+
+    def set_filter(self, levels, term, filter_mode=False):
+        search_lower = term.lower()
+        search_filter = bool(filter_mode and term)
+        old_filter_term = self._search_lower if self._search_filter else ""
+        new_filter_term = search_lower if search_filter else ""
+        rebuild_visible = (levels != self._level_filter
+                           or old_filter_term != new_filter_term)
+        was_at_bottom = rebuild_visible and self._autoscroll and self.at_bottom
+        self._level_filter = levels
         self._search_term = term
-        self._search_lower = term.lower()
-        self._search_filter = bool(filter_mode and term)
-        if old_filter or self._search_filter:
+        self._search_lower = search_lower
+        self._search_filter = search_filter
+        if rebuild_visible:
             self._rebuild_visible()
         self._rebuild_matches()
+        if was_at_bottom:
+            self._top, self._top_seg = self._bottom_position()
         self._dirty = True
         self._redraw()
 
@@ -136,8 +145,11 @@ class VirtualLogView(tk.Canvas):
         n = len(self._search_matches)
         self._search_cur = (self._search_cur + direction) % n
         vis_idx = self._search_matches[self._search_cur]
+        line_idx = self._visible[vis_idx]
+        match_pos = self._texts[line_idx].lower().find(self._search_lower)
+        seg_idx = self._segment_for_offset(vis_idx, match_pos)
         self._top, self._top_seg = self._move_position(
-            vis_idx, 0, -(self._n_vis // 2))
+            vis_idx, seg_idx, -(self._n_vis // 2))
         self._clamp_top()
         self._sync_scrollbar()
         self._dirty = True
@@ -240,6 +252,17 @@ class VirtualLogView(tk.Canvas):
             self._wrap_cache.popitem(last=False)
         return segments
 
+    def _segment_for_offset(self, vis_idx, offset):
+        if offset <= 0:
+            return 0
+        consumed = 0
+        segments = self._segments_at(vis_idx)
+        for seg_idx, segment in enumerate(segments):
+            consumed += len(segment)
+            if offset < consumed:
+                return seg_idx
+        return len(segments) - 1
+
     def _wrap_text(self, text):
         limit = self._wrap_width
         result = []
@@ -328,29 +351,27 @@ class VirtualLogView(tk.Canvas):
 
     # ------------------------------------------------------------------ 内部
     def _on_configure(self, event):
+        new_width = max(1, event.width - self._pad_x * 2)
+        new_height = event.height
+        if self._resize_after is not None:
+            self.after_cancel(self._resize_after)
+        self._resize_after = self.after(
+            40, lambda w=new_width, h=new_height: self._apply_resize(w, h))
+
+    def _apply_resize(self, new_width, new_height):
+        self._resize_after = None
         was_at_bottom = self._autoscroll and self.at_bottom
         old_offset = 0
         if self._visible and self._top < len(self._visible):
             old_offset = sum(len(s) for s in self._segments_at(self._top)[:self._top_seg])
 
-        new_width = max(1, event.width - self._pad_x * 2)
-        width_changed = new_width != self._wrap_width
-        if width_changed:
+        if new_width != self._wrap_width:
             self._wrap_width = new_width
             self._wrap_cache.clear()
             if self._visible and not was_at_bottom:
-                segments = self._segments_at(self._top)
-                consumed = 0
-                self._top_seg = 0
-                for i, segment in enumerate(segments):
-                    if consumed + len(segment) > old_offset:
-                        self._top_seg = i
-                        break
-                    consumed += len(segment)
-                else:
-                    self._top_seg = len(segments) - 1
+                self._top_seg = self._segment_for_offset(self._top, old_offset)
 
-        usable_h = max(0, event.height - self._pad_y * 2)
+        usable_h = max(0, new_height - self._pad_y * 2)
         self._n_vis = max(1, usable_h // self._row_h)
         if was_at_bottom:
             self._top, self._top_seg = self._bottom_position()
@@ -370,8 +391,7 @@ class VirtualLogView(tk.Canvas):
 
     def _consume_pending(self):
         n = min(len(self._pending), MAX_PER_TICK)
-        batch = self._pending[:n]
-        del self._pending[:n]
+        batch = [self._pending.popleft() for _ in range(n)]
         was_at_bottom = self._autoscroll and self.at_bottom
         start = len(self._levels)
         self._levels.extend(level for level, _ in batch)
@@ -381,9 +401,11 @@ class VirtualLogView(tk.Canvas):
         for idx, (level, text) in enumerate(batch, start):
             if level != "MON" and filt is not None and level not in filt:
                 continue
-            if filter_term and filter_term not in text.lower():
+            if level != "MON" and filter_term and filter_term not in text.lower():
                 continue
             self._visible.append(idx)
+            if self._search_lower and self._search_lower in text.lower():
+                self._search_matches.append(len(self._visible) - 1)
         if was_at_bottom:
             self._top, self._top_seg = self._bottom_position()
         self._sync_scrollbar()
@@ -396,8 +418,9 @@ class VirtualLogView(tk.Canvas):
         else:
             self._visible = [
                 i for i, level in enumerate(self._levels)
-                if (level == "MON" or filt is None or level in filt)
-                and (not term or term in self._texts[i].lower())
+                if level == "MON" or (
+                    (filt is None or level in filt)
+                    and (not term or term in self._texts[i].lower()))
             ]
         self._top = 0
         self._top_seg = 0
