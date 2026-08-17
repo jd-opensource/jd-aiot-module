@@ -213,6 +213,11 @@ int hal_tls_write(void *ctx, const unsigned char *buf, uint32_t len, uint32_t ti
     tls_ctx_t *tls_ctx = (tls_ctx_t *)ctx;
 
     int fd = tls_ctx->socket_fd.fd;
+    if (fd < 0 || fd >= FD_SETSIZE) {
+        hal_log_err("sock[%d] is outside select range", fd);
+        return -1;
+    }
+
     fd_set write_sets;
     FD_ZERO(&write_sets);
     FD_SET(fd, &write_sets);

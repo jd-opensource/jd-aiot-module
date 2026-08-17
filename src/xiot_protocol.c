@@ -5,6 +5,9 @@
 #include <stdio.h>
 #include <math.h>
 #include <float.h>
+#include <errno.h>
+#include <ctype.h>
+#include <stdint.h>
 #include "xiot_protocol.h"
 #include "hal_log.h"
 
@@ -17,8 +20,6 @@ typedef struct {
     xiot_cloud_msg_t cloud_msg;
     did_vector_t did_vector;
 } _msg_internal_t;
-
-#define DID_NULL        ""
 
 #define XIOT_METHOD_RPC                     "urn:xiot:rpc"
 #define XIOT_METHOD_PING                    "urn:xiot:ping"
@@ -134,7 +135,7 @@ static const char *did_get(did_vector_t *did_vector, const char *did, int did_le
     char *new_did = (char *)malloc(did_len + 1);
     if (new_did == NULL) {
         hal_log_warn("malloc did(%d) fail", did_len + 1);
-        return DID_NULL;
+        return NULL;
     }
 
     memcpy(new_did, did, did_len);
@@ -144,7 +145,7 @@ static const char *did_get(did_vector_t *did_vector, const char *did, int did_le
     if (tmp_dids == NULL) {
         free(new_did);
         hal_log_err("realloc did_vector to (%d) fail", did_vector->did_cnt + 1);
-        return DID_NULL;
+        return NULL;
     }
 
     tmp_dids[did_vector->did_cnt] = new_did;
@@ -152,6 +153,36 @@ static const char *did_get(did_vector_t *did_vector, const char *did, int did_le
     did_vector->did_cnt ++;
 
     return new_did;
+}
+
+/**
+ * @brief 解析 [start, end) 区间内的十进制无符号整数，写入 uint16_t
+ *
+ * 严格校验：拒绝空字段、正负号、前导空白、非数字字符及尾随垃圾，
+ * 并检测溢出与目标类型(uint16_t)范围。
+ *
+ * @return int 0: 成功，-1: 格式非法
+ */
+static int parse_u16_field(const char *start, const char *end, uint16_t *out)
+{
+    /* 拒绝空字段，并要求首字符为数字(排除符号和前导空白) */
+    if (start >= end || !isdigit((unsigned char)*start))
+        return -1;
+
+    errno = 0;
+    char *endptr = NULL;
+    unsigned long val = strtoul(start, &endptr, 10);
+
+    /* 必须恰好消费到字段边界，不能有尾随垃圾 */
+    if (endptr != end)
+        return -1;
+
+    /* 溢出 / 目标类型范围校验 */
+    if (errno == ERANGE || val > UINT16_MAX)
+        return -1;
+
+    *out = (uint16_t)val;
+    return 0;
 }
 
 static int propstr2info(const char *propstr, xiot_prop_info_t *info, did_vector_t *did_vector)
@@ -167,12 +198,26 @@ static int propstr2info(const char *propstr, xiot_prop_info_t *info, did_vector_
         goto parse_fail;
 
     const char *piid_str_start = siid_str_end + 1;
-    if (strlen(piid_str_start) == 0)
+    const char *piid_str_end = piid_str_start + strlen(piid_str_start);
+
+    /* did must be non-empty */
+    if (did_str_end == did_str_start)
         goto parse_fail;
 
-    info->siid = atoi(siid_str_start);
-    info->piid = atoi(piid_str_start);
-    info->did = did_get(did_vector, did_str_start, did_str_end - did_str_start);
+    uint16_t siid, piid;
+    if (parse_u16_field(siid_str_start, siid_str_end, &siid) != 0)
+        goto parse_fail;
+    if (parse_u16_field(piid_str_start, piid_str_end, &piid) != 0)
+        goto parse_fail;
+
+    /* resolve did last; treat allocation failure as a parse failure */
+    const char *did = did_get(did_vector, did_str_start, did_str_end - did_str_start);
+    if (did == NULL)
+        goto parse_fail;
+
+    info->siid = siid;
+    info->piid = piid;
+    info->did = did;
 
     return 0;
 
@@ -194,12 +239,26 @@ static int aidstr2info(const char *aidstr, xiot_action_info_t *info, did_vector_
         goto parse_fail;
 
     const char *aiid_str_start = siid_str_end + 1;
-    if (strlen(aiid_str_start) == 0)
+    const char *aiid_str_end = aiid_str_start + strlen(aiid_str_start);
+
+    /* did must be non-empty */
+    if (did_str_end == did_str_start)
         goto parse_fail;
 
-    info->siid = atoi(siid_str_start);
-    info->aiid = atoi(aiid_str_start);
-    info->did = did_get(did_vector, did_str_start, did_str_end - did_str_start);
+    uint16_t siid, aiid;
+    if (parse_u16_field(siid_str_start, siid_str_end, &siid) != 0)
+        goto parse_fail;
+    if (parse_u16_field(aiid_str_start, aiid_str_end, &aiid) != 0)
+        goto parse_fail;
+
+    /* resolve did last; treat allocation failure as a parse failure */
+    const char *did = did_get(did_vector, did_str_start, did_str_end - did_str_start);
+    if (did == NULL)
+        goto parse_fail;
+
+    info->siid = siid;
+    info->aiid = aiid;
+    info->did = did;
 
     return 0;
 
@@ -214,8 +273,13 @@ static int get_property_value(cJSON *value, xiot_prop_val_t *val, int has_combin
         val->type = XIOT_PROPERTY_TYPE_BOOL;
         val->u = cJSON_IsTrue(value);
     } else if (cJSON_IsString(value)) {
+        char *s = strdup(cJSON_GetStringValue(value));
+        if (!s) {
+            hal_log_err("strdup string val fail\r\n");
+            return -1;
+        }
         val->type = XIOT_PROPERTY_TYPE_STRING;
-        val->s = strdup(cJSON_GetStringValue(value));
+        val->s = s;
     } else if (cJSON_IsNumber(value)) {
         if (cJSON_IsInteger(value) == 1) {
             val->type = XIOT_PROPERTY_TYPE_INT32;
@@ -227,47 +291,59 @@ static int get_property_value(cJSON *value, xiot_prop_val_t *val, int has_combin
     } else if (cJSON_IsArray(value)) {
         if (!has_combination)
             return -1;
-        val->type = XIOT_PROPERTY_TYPE_COMBINATION;
+
         xiot_props_t *props = (xiot_props_t *)calloc(1, sizeof(xiot_props_t));
-		if(!props)
-		{
-			hal_log_err("malloc props fail\r\n");
-			return -1;
-		}		
-        val->p = props;
+        if (!props) {
+            hal_log_err("malloc props fail\r\n");
+            return -1;
+        }
+
         int cnt = cJSON_GetArraySize(value);
         if (cnt > 0) {
             props->infos = (xiot_prop_info_t *)calloc(cnt, sizeof(xiot_prop_info_t));
-			if(!props->infos)
-			{
-				hal_log_err("malloc props->infos fail\r\n");
-				return -1;
-			}		
-            props->vals = (xiot_prop_val_t *)calloc(cnt, sizeof(xiot_prop_val_t));
-			if(!props->vals)
-			{
-				hal_log_err("malloc props->vals fail\r\n");
-				return -1;
-			}				
+            props->vals  = (xiot_prop_val_t *)calloc(cnt, sizeof(xiot_prop_val_t));
+            if (!props->infos || !props->vals) {
+                hal_log_err("malloc props infos/vals fail\r\n");
+                goto fail;
+            }
         }
+
         for (int i = 0; i < cnt; i++) {
             cJSON *p = cJSON_GetArrayItem(value, i);
             cJSON *piid = cJSON_GetObjectItem(p, "piid");
             cJSON *pVal = cJSON_GetObjectItem(p, "value");
             if (!piid || !cJSON_IsNumber(piid) || !pVal) {
                 hal_log_err("combination val item(%d) piid or value err", i);
-                return -1;
+                goto fail;
             }
             xiot_prop_info_t *info = props->infos + i;
             xiot_prop_val_t *v = props->vals + i;
             info->piid = cJSON_GetNumberValue(piid);
-            int ret = get_property_value(pVal, v, 0);
-            if (ret != 0) {
+            if (get_property_value(pVal, v, 0) != 0) {
                 hal_log_err("combination val item(%d) get value err", i);
-                return ret;
+                goto fail;
             }
             props->prop_cnt ++;
         }
+
+        /* commit only after the whole combination parsed successfully */
+        val->type = XIOT_PROPERTY_TYPE_COMBINATION;
+        val->p = props;
+        return 0;
+
+    fail:
+        /* sub-items are parsed with has_combination=0, so they can only be
+         * scalar/string values; release the strings parsed so far, then the
+         * arrays and props itself. */
+        for (int i = 0; i < props->prop_cnt; i++) {
+            xiot_prop_val_t *v = props->vals + i;
+            if (v->type == XIOT_PROPERTY_TYPE_STRING)
+                free(v->s);
+        }
+        free(props->infos);
+        free(props->vals);
+        free(props);
+        return -1;
     } else {
         return -1;
     }
@@ -337,7 +413,11 @@ static int write_prop_parse(cJSON *content, xiot_query_write_prop_params_t *writ
             hal_log_err("get prop info fail");
             return ret;
         }
-        get_property_value(value, write_prop->vals + i, 1);
+        ret = get_property_value(value, write_prop->vals + i, 1);
+        if (ret != 0) {
+            hal_log_err("get property value fail");
+            return ret;
+        }
         write_prop->prop_cnt ++;
     }
     return 0;
@@ -354,7 +434,9 @@ static int property_values_parse(cJSON *values, xiot_prop_arg_t *args)
 	}		
     for (int i = 0; i < value_cnt; i++) {
         cJSON *value = cJSON_GetArrayItem(values, i);
-        if (get_property_value(value, args->vals + i, 1)) {
+        if (get_property_value(value, args->vals + i, 1) != 0) {
+            hal_log_err("get property value fail");
+            free(args->vals);
             return -1;
         }
         args->val_cnt ++;

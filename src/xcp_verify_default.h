@@ -5,14 +5,16 @@
 
 int init_message_create(char *buf, int len, unsigned int timestamp);
 int verify_start_message_create(char *buf, int len, unsigned int timestamp, const char *publick_key);
-int verify_finish_message_create(char *buf, int len, unsigned int timestamp, const char *did, const char *dev_type, unsigned char signature[64]);
+int verify_finish_message_create(char *buf, int len, unsigned int timestamp, const char *did, const char *dev_type, const char *signature_base64);
 int xcp_tls_psk_handshake_message_create(char *buf, int len, unsigned int timestamp, const char *did, const char *dev_type, int product_id);
 
 int server_init_message_check(const char *buf, int len);
+/* On success (ret 0), *server_pub_key and *server_signature are heap strings the
+ * caller must free(). On failure both are set to NULL and nothing is allocated. */
 int server_verify_start_message_check(const char *buf, int len, char **server_pub_key, char **server_signature);
 int server_verify_finsh_check(const char *buf, int len);
 
-void curve25519_create_key(unsigned char public_key[32], unsigned char secret_key[32]);
+int curve25519_create_key(unsigned char public_key[32], unsigned char secret_key[32]);
 void curve25519_generate_shared_key(unsigned char secret_key[32], const unsigned char server_pub_key[32], unsigned char share_key[32]);
 void hdkf_sha1_generate_verfiky(const unsigned char share_key[32], unsigned char verify_key[32]);
 

@@ -40,6 +40,10 @@ static int _xcp_tls_psk_handshake(xcp_ctx_t *ctx, uint32_t timeout_ms)
 {
 	uint8_t data_buf[1024] = {0};
     int len = xcp_tls_psk_handshake_message_create((char *)data_buf, sizeof(data_buf), time(NULL), get_did(), DEV_TYPE, DEV_PRODUCT_ID);
+    if (len < 0 || (size_t)len >= sizeof(data_buf)) {
+        hal_log_err("create xcp_tls_psk_handshake message failed, len*%d", len);
+        return -1;
+    }
     int ret = hal_ws_write_text(ctx->ws, data_buf, len, timeout_ms);
     if (ret != 0) {
         hal_log_err("send init message fail!");
@@ -49,9 +53,10 @@ static int _xcp_tls_psk_handshake(xcp_ctx_t *ctx, uint32_t timeout_ms)
     hal_log_debug("\r\nsend xcp_tls_psk_handshake message(%d):\n%s", len, (char *)data_buf);
 	
 	memset(data_buf,0,sizeof(data_buf));
-    ret = hal_ws_read(ctx->ws, data_buf, sizeof(data_buf), timeout_ms);
-    if (ret <= 0) {
-        hal_log_err("recv xcp_tls_psk_handshake message timeout");
+    ret = hal_ws_read(ctx->ws, data_buf, sizeof(data_buf) - 1, timeout_ms);
+    if (ret <= 0 || (size_t)ret >= sizeof(data_buf)) {
+        // hal_log_err("recv xcp_tls_psk_handshake message timeout");
+        hal_log_err("recv xcp_tls_psk_handshake message failed, ret(%d)", ret);
         return -1;
     }
     data_buf[ret] = 0;
@@ -61,6 +66,7 @@ static int _xcp_tls_psk_handshake(xcp_ctx_t *ctx, uint32_t timeout_ms)
         hal_log_err("xcp_tls_psk_handshake_verify_check fail, ret(%d)", ret);
         return ret;
     }
+    return 0;
 }
 #endif
 
@@ -68,6 +74,10 @@ static int _xcp_tls_psk_handshake(xcp_ctx_t *ctx, uint32_t timeout_ms)
 static int _xcp_verify(xcp_ctx_t *ctx, uint32_t timeout_ms)
 {
     int len = init_message_create((char *)ctx->send_buf, sizeof(ctx->send_buf), time(NULL));
+    if (len < 0) {
+        hal_log_err("create init message failed");
+        return -1;
+    }
     hal_log_debug("send init message(%d):\n%s", len, ctx->send_buf);
     int ret = hal_ws_write_text(ctx->ws, ctx->send_buf, len, timeout_ms);
     if (ret != 0) {
@@ -90,7 +100,11 @@ static int _xcp_verify(xcp_ctx_t *ctx, uint32_t timeout_ms)
 
     unsigned char session_cli_pk[32], session_cli_sk[32];
     hal_log_debug("server_init_message_check ok, send verify-start message");
-    curve25519_create_key(session_cli_pk, session_cli_sk);
+    ret = curve25519_create_key(session_cli_pk, session_cli_sk);
+    if (ret != 0) {
+        hal_log_err("curve25519_create_key fail, ret(%d)", ret);
+        return ret;
+    }
     //hal_log_debug("generate curve25519 pair key:");
     //hal_log_hex_debug(session_cli_pk, sizeof(session_cli_pk));
     //hal_log_hex_debug(session_cli_sk, sizeof(session_cli_sk));
@@ -101,6 +115,10 @@ static int _xcp_verify(xcp_ctx_t *ctx, uint32_t timeout_ms)
     key_buf[olen] = 0;
     //hal_log_debug("public key(%d): %s", olen, key_buf);
     len = verify_start_message_create((char *)ctx->send_buf, sizeof(ctx->send_buf), time(NULL), (char *)key_buf);
+    if (len < 0) {
+        hal_log_err("create verify-start message failed");
+        return -1;
+    }
     hal_log_debug("send verify-start message(%d):\n%s", len, ctx->send_buf);
     ret = hal_ws_write_text(ctx->ws, ctx->send_buf, len, timeout_ms);
     if (ret != 0) {
@@ -150,6 +168,10 @@ static int _xcp_verify(xcp_ctx_t *ctx, uint32_t timeout_ms)
 
     unsigned char dec_signature[64];
     ret = chacha20Poly1305_decode_signature(session_verify_key, signature, dec_signature);
+    if (ret != 0) {
+        hal_log_err("decode server signature failed, ret(%d)", ret);
+        return ret;
+    }
     //hal_log_debug("server signature & dec_signature, ret(%d)", ret);
     //hal_log_hex_debug(signature, sizeof(signature));
     //hal_log_hex_debug(dec_signature, sizeof(dec_signature));
@@ -173,7 +195,11 @@ static int _xcp_verify(xcp_ctx_t *ctx, uint32_t timeout_ms)
 
     unsigned char *tmp_buf = ctx->recv_buf;
     int did_len = strlen(ctx->did);
-    chacha20Poly1305_encode_did(session_verify_key, (uint8_t *)ctx->did, did_len, tmp_buf);
+    if (did_len > sizeof(ctx->recv_buf) - XCP_MAC_LEN || did_len > INT_MAX) {
+        hal_log_err("did is too long");
+        return -1;
+    }
+    chacha20Poly1305_encode_did(session_verify_key, (uint8_t *)ctx->did, (int)did_len, tmp_buf);
     unsigned char did[128];
     ret = mbedtls_base64_encode(did, sizeof(did), &olen, tmp_buf, did_len + XCP_MAC_LEN);
     if (ret != 0 || olen >= sizeof(did)) {
@@ -192,7 +218,11 @@ static int _xcp_verify(xcp_ctx_t *ctx, uint32_t timeout_ms)
     }
     dev_type[olen] = 0;
     //hal_log_debug("\nsignature: %s\ndid: %s\ndid_type: %s\n", signature_base64, did, dev_type);
-    len = verify_finish_message_create((char *)ctx->send_buf, sizeof(ctx->send_buf), time(NULL), (char *)did, (char *)dev_type, signature_base64);
+    len = verify_finish_message_create((char *)ctx->send_buf, sizeof(ctx->send_buf), time(NULL), (char *)did, (char *)dev_type, (char *)signature_base64);
+    if (len < 0) {
+        hal_log_err("create verify-finish message failed");
+        return -1;
+    }
     hal_log_debug("send verify-finish message(%d):\n%s", len, ctx->send_buf);
 
     ret = hal_ws_write_text(ctx->ws, ctx->send_buf, len, timeout_ms);
@@ -251,9 +281,19 @@ void *xcp_new(const dev_info_t *dev_info)
 	{
 		hal_log_err("malloc ctx fail\r\n");
 		return NULL;
-	}		
+	}
+    if (dev_info == NULL || dev_info->did == NULL || dev_info->dev_type == NULL) {
+        free(ctx);
+        return NULL;
+    }
     ctx->did = strdup(dev_info->did);
     ctx->dev_type = strdup(dev_info->dev_type);
+    if (ctx->did == NULL || ctx->dev_type == NULL) {
+        free(ctx->dev_type);
+        free(ctx->did);
+        free(ctx);
+        return NULL;
+    }
 
     ctx->dev_cert = dev_info->dev_cert;
     ctx->dev_key = dev_info->dev_prvi_key;
@@ -291,10 +331,15 @@ int xcp_connect(void *p, const char *url, int opt_port, uint32_t timeout_ms)
 		tls_param.psk = info.key;
 		tls_param.psk_len = strlen(tls_param.psk);
 		char psk_id_tmp[50] = {0};
-		memcpy(psk_id_tmp,info.did,strlen(info.did));
-		memcpy(psk_id_tmp+strlen(psk_id_tmp),"::device-id",strlen("::device-id"));
+        int psk_id_len = snprintf(psk_id_tmp, sizeof(psk_id_tmp), "%s::device-id", info.did);
+        if (psk_id_len < 0 || (size_t)psk_id_len >= sizeof(psk_id_tmp)) {
+            hal_log_err("PSK identity is too long");
+            return -1;
+        }
+		// memcpy(psk_id_tmp,info.did,strlen(info.did));
+		// memcpy(psk_id_tmp+strlen(psk_id_tmp),"::device-id",strlen("::device-id"));
 		tls_param.psk_id = psk_id_tmp;
-		tls_param.psk_id_len = strlen(tls_param.psk_id);
+		tls_param.psk_id_len = psk_id_len;
 		hal_log_debug("psk = %s,psk_id = %s\r\n",tls_param.psk,tls_param.psk_id);
 	}
 #elif(XCP_CONNECT_MODE == XCP_TLS_CRT_MODE)
@@ -344,12 +389,16 @@ void xcp_disconnect(void *p)
 
 int xcp_write(void *p, const unsigned char *buf, int len, uint32_t timeout_ms)
 {
-    if (len > XCP_APP_DATA_LEN) {
-        hal_log_err("app data is too large, maxlen is %d", XCP_APP_DATA_LEN);
+    // if (len > XCP_APP_DATA_LEN) {
+    //     hal_log_err("app data is too large, maxlen is %d", XCP_APP_DATA_LEN);
+    //     return -1;
+    // }
+    xcp_ctx_t *ctx = (xcp_ctx_t *)p;
+    if (ctx == NULL || ctx->ws == NULL || (buf == NULL && len != 0) || len < 0 || len > XCP_APP_DATA_LEN) {
+        hal_log_err("invalid xcp_write arguments, len(%d)", len);
         return -1;
     }
 
-    xcp_ctx_t *ctx = (xcp_ctx_t *)p;
 #if(XCP_CONNECT_MODE == XCP_KEY_PAIR_MODE)
     unsigned char *tag = ctx->send_buf + len;
 
@@ -383,6 +432,10 @@ int xcp_read(void *p, unsigned char *buf, int len, uint32_t timeout_ms)
 	
 	
 	int data_len = ret - XCP_MAC_LEN;
+    if (buf == NULL || len < 0 || data_len > len) {
+        hal_log_err("receive buffer too small, need(%d), capacity(%d)", data_len, len);
+        return -1;
+    }
     unsigned char *tag = ctx->recv_buf + data_len;
 
     unsigned char nonce[12] = {0};

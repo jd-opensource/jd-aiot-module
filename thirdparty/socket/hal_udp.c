@@ -75,6 +75,11 @@ int HAL_UDP_Read(int fd, unsigned char *p_data, unsigned int datalen)
 
 int HAL_UDP_ReadTimeout(int fd, unsigned char *p_data, unsigned int datalen, unsigned int timeout_ms)
 {
+    if (fd < 0 || fd >= FD_SETSIZE) {
+        hal_log_err("sock[%d] is outside select range", fd);
+        return -1;
+    }
+
     fd_set         read_fds;
     FD_ZERO(&read_fds);
     FD_SET(fd, &read_fds);
@@ -170,6 +175,11 @@ int HAL_UDP_CreateBind(const char *host, unsigned short port)
 int HAL_UDP_ReadTimeoutPeerInfo(int fd, unsigned char *p_data, unsigned int datalen, unsigned int timeout_ms,
                                 char *recv_ip_addr, unsigned char recv_addr_len, unsigned short *recv_port)
 {
+    if (fd < 0 || fd >= FD_SETSIZE) {
+        hal_log_err("sock[%d] is outside select range", fd);
+        return -1;
+    }
+
     int                ret;
     struct timeval     tv;
     fd_set             read_fds;

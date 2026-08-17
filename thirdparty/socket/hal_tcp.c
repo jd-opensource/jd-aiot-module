@@ -3,8 +3,10 @@
 #include <string.h>
 
 #include "hal_log.h"
+#include "lwip/sockets.h"
 
 #include <netinet/in.h>
+#include <sys/_default_fcntl.h>
 #include <sys/socket.h>
 #include <sys/types.h>
 #include <sys/select.h>
@@ -15,7 +17,17 @@
 
 static int tcp_connect(int fd, const struct sockaddr *name, socklen_t namelen, uint32_t timeout_ms)
 {
-    fcntl(fd, F_SETFL, fcntl(fd, F_GETFL, NULL) | O_NONBLOCK);
+    if (fd < 0 || fd >= FD_SETSIZE) {
+        hal_log_err("sock[%d] is outside select range", fd);
+        return -1;
+    }
+
+    // fcntl(fd, F_SETFL, fcntl(fd, F_GETFL, NULL) | O_NONBLOCK);
+    int original_flags = fcntl(fd, F_GETFL, 0);
+    if (original_flags < 0 || fcntl(fd, F_SETFL, original_flags | O_NONBLOCK) < 0) {
+        hal_log_err("sock[%d] fcntl error: %s", fd, strerror(errno));
+        return -1;
+    }
 
     if (0 == connect(fd, name, namelen)) {
         fcntl(fd, F_SETFL, fcntl(fd, F_GETFL, NULL) & ~O_NONBLOCK);
@@ -47,16 +59,21 @@ static int tcp_connect(int fd, const struct sockaddr *name, socklen_t namelen, u
         hal_log_err("sock[%d] connect timeout", fd);
         return -1;
     } else {
-        if (FD_ISSET(fd, &err_sets)) {
-            int sockerr;
-            socklen_t len = (socklen_t)sizeof(int);
-            getsockopt(fd, SOL_SOCKET, SO_ERROR, (void*)(&sockerr), &len);
-            hal_log_err("sock[%d] error: %s", fd, strerror(sockerr));
+        int sockerr = 0;
+        socklen_t len = (socklen_t)sizeof(int);
+        if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &sockerr, &len) < 0) {
+            hal_log_err("sock[%d] getsockopt error: %s", fd, strerror(errno));
             return -1;
-        } else {
-            fcntl(fd, F_SETFL, fcntl(fd, F_GETFL, NULL) & ~O_NONBLOCK);
-            return 0;
         }
+        if (sockerr != 0) {
+            hal_log_err("sock[%d] connect error: %s", fd, strerror(sockerr));
+            return -1;
+        }
+        if (fcntl(fd, F_SETFL, original_flags) < 0) {
+            hal_log_err("sock[%d] restore flags error: %s", fd, strerror(errno));
+            return -1;
+        }
+        return 0;
     }
 }
 
@@ -130,6 +147,11 @@ int hal_tcp_disconnect(int fd)
 
 int hal_tcp_write(int fd, const unsigned char *buf, uint32_t len, uint32_t timeout_ms)
 {
+    if (fd < 0 || fd >= FD_SETSIZE) {
+        hal_log_err("sock[%d] is outside select range", fd);
+        return -1;
+    }
+
     fd_set write_sets;
     FD_ZERO(&write_sets);
     FD_SET(fd, &write_sets);
@@ -152,7 +174,7 @@ int hal_tcp_write(int fd, const unsigned char *buf, uint32_t len, uint32_t timeo
             hal_log_err("sock[%d] error: %s", fd, strerror(sockerr));
             return -1;
         }
-        ret = send(fd, buf, len, 0);
+        ret = send(fd, buf, len, MSG_NOSIGNAL);
         if (ret < 0) {
             hal_log_err("sock[%d] send err(%s)", fd, strerror(errno));
             if (errno == EINTR)
@@ -174,6 +196,11 @@ int hal_tcp_write(int fd, const unsigned char *buf, uint32_t len, uint32_t timeo
 
 int hal_tcp_read(int fd, unsigned char *buf, uint32_t len, uint32_t timeout_ms)
 {
+    if (fd < 0 || fd >= FD_SETSIZE) {
+        hal_log_err("sock[%d] is outside select range", fd);
+        return -1;
+    }
+
     fd_set read_sets;
     FD_ZERO(&read_sets);
     FD_SET(fd, &read_sets);

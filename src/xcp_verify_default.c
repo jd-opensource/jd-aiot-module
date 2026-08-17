@@ -12,6 +12,7 @@
 
 #include "mbedtls/hkdf.h"
 #include "mbedtls/chachapoly.h"
+#include "mbedtls/platform_util.h"
 
 #include "curve25519_dh.h"
 #include "ed25519.h"
@@ -72,25 +73,57 @@ do { \
 
 int init_message_create(char *buf, int len, unsigned int timestamp)
 {
-    return snprintf(buf, len, INIT_MESSAGE, timestamp);
+    if (buf == NULL || len <= 0) {
+        return -1;
+    }
+    int ret = snprintf(buf, len, INIT_MESSAGE, timestamp);
+    if (ret < 0 || ret >= len) {
+        hal_log_warn("snprintf truncated (ret=%d, len=%d)", ret, len);
+        return -1;
+    }
+    return ret;
 }
 
 int verify_start_message_create(char *buf, int len, unsigned int timestamp, const char *publick_key)
 {
-    return snprintf(buf, len, VERIFY_START, timestamp, publick_key);
+    if (buf == NULL || len <= 0 || publick_key == NULL) {
+        return -1;
+    }
+    int ret = snprintf(buf, len, VERIFY_START, timestamp, publick_key);
+    if (ret < 0 || ret >= len) {
+        hal_log_warn("snprintf truncated (ret=%d, len=%d)", ret, len);
+        return -1;
+    }
+    return ret;
 }
 
-int verify_finish_message_create(char *buf, int len, unsigned int timestamp, const char *did, const char *dev_type, unsigned char signature[64])
+int verify_finish_message_create(char *buf, int len, unsigned int timestamp, const char *did, const char *dev_type, const char *signature_base64)
 {
-    return snprintf(buf, len, VERIFY_FINISH, timestamp, did, dev_type, signature);
+    if (buf == NULL || len <= 0 || did == NULL || dev_type == NULL || signature_base64 == NULL) {
+        return -1;
+    }
+    int ret = snprintf(buf, len, VERIFY_FINISH, timestamp, did, dev_type, signature_base64);
+    if (ret < 0 || ret >= len) {
+        hal_log_warn("snprintf truncated (ret=%d, len=%d)", ret, len);
+        return -1;
+    }
+    return ret;
 }
 
 #if(XCP_CONNECT_MODE == XCP_TLS_PSK_MODE)
 int xcp_tls_psk_handshake_message_create(char *buf, int len, unsigned int timestamp, const char *did, const char *dev_type, int product_id)
 {
 	char product_id_str[10] = {0};
+	if (buf == NULL || len <= 0 || did == NULL || dev_type == NULL) {
+		return -1;
+	}
 	snprintf(product_id_str, sizeof(product_id_str), "%d", product_id);
-    return snprintf(buf, len, XCP_TLS_PSK_HANDSHAKE, timestamp, did, dev_type, product_id_str);
+    int ret = snprintf(buf, len, XCP_TLS_PSK_HANDSHAKE, timestamp, did, dev_type, product_id_str);
+    if (ret < 0 || ret >= len) {
+        hal_log_warn("[%s:%d] snprintf truncated (ret=%d, len=%d)", __func__, __LINE__, ret, len);
+        return -1;
+    }
+    return ret;
 }
 #endif
 
@@ -137,6 +170,16 @@ end:
 int server_verify_start_message_check(const char *buf, int len, char **server_pub_key, char **server_signature)
 {
     int ret = -1;
+    if (server_pub_key == NULL || server_signature == NULL) {
+        hal_log_err("invalid output parameter");
+        return -1;
+    }
+    *server_pub_key = NULL;
+    *server_signature = NULL;
+
+    char *pub_key_dup = NULL;
+    char *signature_dup = NULL;
+
     CJSON_PARSE_AND_CHECK(buf, len, cJSON_IsObject, return -1);
     CJSON_GET_FIELD_AND_CHECK_TYPE(root, iq, cJSON_IsObject, goto end);
     CJSON_GET_FIELD_AND_CHECK_TYPE(iq, method, cJSON_IsString, goto end);
@@ -150,8 +193,18 @@ int server_verify_start_message_check(const char *buf, int len, char **server_pu
         goto end;
     }
 
-    *server_pub_key = strdup(cJSON_GetStringValue(public_key));
-    *server_signature = strdup(cJSON_GetStringValue(signature));
+    pub_key_dup = strdup(cJSON_GetStringValue(public_key));
+    signature_dup = strdup(cJSON_GetStringValue(signature));
+    if (pub_key_dup == NULL || signature_dup == NULL) {
+        hal_log_err("strdup fail");
+        free(pub_key_dup);
+        free(signature_dup);
+        goto end;
+    }
+
+    /* commit to caller only after both allocations succeed; caller frees both */
+    *server_pub_key = pub_key_dup;
+    *server_signature = signature_dup;
     ret = 0;
 
 end:
@@ -214,7 +267,7 @@ end:
 }
 #endif
 
-void curve25519_create_key(unsigned char public_key[32], unsigned char secret_key[32])
+int curve25519_create_key(unsigned char public_key[32], unsigned char secret_key[32])
 {
 #if 0
     mbedtls_ecdh_context ctx;
@@ -236,11 +289,38 @@ void curve25519_create_key(unsigned char public_key[32], unsigned char secret_ke
     mbedtls_ctr_drbg_free(&ctr_drbg);
     mbedtls_entropy_free(&entropy);
     mbedtls_ecdh_free(&ctx);
+    return 0;
 #else
-    for (int i = 0; i < 32; i++) {
-        secret_key[i] = random();
+    mbedtls_entropy_context entropy;
+    mbedtls_ctr_drbg_context ctr_drbg;
+    int ret;
+
+    mbedtls_entropy_init(&entropy);
+    mbedtls_ctr_drbg_init(&ctr_drbg);
+
+    ret = mbedtls_ctr_drbg_seed(&ctr_drbg, mbedtls_entropy_func, &entropy, NULL, 0);
+    if (ret != 0) {
+        hal_log_err("mbedtls_ctr_drbg_seed fail, ret(-0x%04x)", -ret);
+        goto fail;
     }
+
+    ret = mbedtls_ctr_drbg_random(&ctr_drbg, secret_key, 32);
+    if (ret != 0) {
+        hal_log_err("mbedtls_ctr_drbg_random fail, ret(-0x%04x)", -ret);
+        goto fail;
+    }
+
+    mbedtls_ctr_drbg_free(&ctr_drbg);
+    mbedtls_entropy_free(&entropy);
     curve25519_dh_CalculatePublicKey(public_key, secret_key);
+    return 0;
+
+fail:
+    mbedtls_platform_zeroize(secret_key, 32);
+    mbedtls_platform_zeroize(public_key, 32);
+    mbedtls_ctr_drbg_free(&ctr_drbg);
+    mbedtls_entropy_free(&entropy);
+    return ret;
 #endif
 }
 

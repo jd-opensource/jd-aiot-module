@@ -18,7 +18,7 @@ void hal_log_printf_hex(int level, const void *buf, int len)
     if (level < _hal_log_level)
         return;
 
-    if (len == 0)
+    if (buf == NULL || len <= 0)
         return;
 
     const unsigned char *ptr = (const unsigned char *)buf;

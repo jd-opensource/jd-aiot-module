@@ -1,4 +1,5 @@
 #include <netinet/in.h>
+#include <stddef.h>
 #include <sys/socket.h>
 #include <arpa/inet.h>
 
@@ -55,7 +56,11 @@ static int send_discovery_resp(netconfig_ctx_t *ctx, struct sockaddr_in *addr)
 {
     const char *msg = "{\"id\":1, \"version\":\"2.0.0\",\"method\":\"discoveryResp\",\"timestamp\":0,\"params\":{\"productId\":%d,\"did\":\"%s\",\"protocol\":\"xcp\",\"bindstatus\":false}}";
     char buf[1024];
-    int len = sprintf(buf, msg, ctx->productId, ctx->did);
+    int len = snprintf(buf, sizeof(buf), msg, ctx->productId, ctx->did);
+    if (len < 0 || (size_t)len >= sizeof(buf)) {
+        hal_log_err("discovery response is too long");
+        return -1;
+    }
     int ret = sendto(ctx->fd, buf, len, 0, (struct sockaddr*)addr, sizeof(struct sockaddr_in));
     hal_log_verbose("send(%d), ret(%d):%s", len, ret, buf);
     if (ret != len) {
@@ -85,7 +90,7 @@ static int device_setup(netconfig_ctx_t *ctx, cJSON *msg, struct sockaddr_in *ad
     }
 
     cJSON *psk = cJSON_GetObjectItem(params, "psk");
-    if (ssid == NULL || !cJSON_IsString(psk)) {
+    if (psk == NULL || !cJSON_IsString(psk)) {
         hal_log_err("no field psk");
         return 0;
     }
@@ -115,8 +120,8 @@ static int device_setup(netconfig_ctx_t *ctx, cJSON *msg, struct sockaddr_in *ad
     }
 
     int ret;
-    unsigned int psk_len_material = 0;
-    char psk_material[64] = {0x00};
+    size_t psk_len_material = 0;
+    char psk_material[64] = {0};
 
     char *psk_ = cJSON_GetStringValue(psk);
     char *psk64_ = psk64 ? cJSON_GetStringValue(psk64) : NULL;
@@ -132,7 +137,11 @@ static int device_setup(netconfig_ctx_t *ctx, cJSON *msg, struct sockaddr_in *ad
         }
     } else {
         psk_len_material = strlen(psk_);
-        strcpy(psk_material, psk_);
+        if (psk_len_material > sizeof(psk_material)) {
+            hal_log_err("psk is too long");
+            return -1;
+        }
+        memcpy(psk_material, psk_, psk_len_material);
     }
 
     char psk_real[128] = {0x00};
@@ -147,12 +156,12 @@ static int device_setup(netconfig_ctx_t *ctx, cJSON *msg, struct sockaddr_in *ad
 
     char ssid_buf[128];
     size_t ssid_len;
-    ret = mbedtls_base64_decode((uint8_t *)ssid_buf, sizeof(ssid_buf), &ssid_len, (uint8_t *)cJSON_GetStringValue(ssid), strlen(cJSON_GetStringValue(ssid)));
+    ret = mbedtls_base64_decode((uint8_t *)ssid_buf, sizeof(ssid_buf) - 1, &ssid_len, (uint8_t *)cJSON_GetStringValue(ssid), strlen(cJSON_GetStringValue(ssid)));
     if (ret != 0) {
         hal_log_err("mbedtls_base64_decode ssid fail");
         return -1;
     }
-    ssid_buf[ssid_len] = 0;
+    ssid_buf[ssid_len] = '\0';
 
     if (ctx->cb)
         ctx->cb(ctx->user_data, domianUrl? cJSON_GetStringValue(domianUrl): NULL, ssid_buf, psk_real, msg);
@@ -195,9 +204,14 @@ static int udp_process(netconfig_ctx_t *ctx)
         goto end;
     }
 
-    if (!strcmp(cJSON_GetStringValue(method), "discoveryReq")) {
+    if (!cJSON_IsString(method)) {
+        hal_log_warn("field method is not a string, ignore");
+        goto end;
+    }
+    const char *method_value = cJSON_GetStringValue(method);
+    if (strcmp(method_value, "discoveryReq") == 0) {
         ret = send_discovery_resp(ctx, &source_addr);
-    } else if (!strcmp(cJSON_GetStringValue(method), "deviceSetup")) {
+    } else if (strcmp(method_value, "deviceSetup") == 0) {
         ret = device_setup(ctx, msg, &source_addr);
     }
 
@@ -230,6 +244,11 @@ static int udp_create_bind(const char *ip, int port)
 
 static int udp_wait_data(int fd, int timeout_ms)
 {
+    if (fd < 0 || fd >= FD_SETSIZE) {
+        hal_log_err("sock[%d] is outside select range", fd);
+        return -1;
+    }
+
     fd_set read_fds;
     FD_ZERO(&read_fds);
     FD_SET(fd, &read_fds);
@@ -295,6 +314,11 @@ void *net_config_start(const char *did, int productId, netconfig_cb_t cb, void *
     }
 
     netconfig_ctx_t *ctx = malloc(sizeof(netconfig_ctx_t));
+    if (ctx == NULL) {
+        hal_log_err("allocate netconfig context failed");
+        close(fd);
+        return NULL;
+    }
     ctx->fd = fd;
     ctx->productId = productId;
     ctx->did = did;

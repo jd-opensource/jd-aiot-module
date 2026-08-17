@@ -15,10 +15,19 @@ typedef struct {
 static int network_tcp_connect(network_t *pNetwork, const char *host, int port, uint32_t timeout_ms)
 {
     network_tcp_t *p = (network_tcp_t *)pNetwork;
-    p->fd = hal_tcp_connect(host, port, timeout_ms);
-    if (p->fd < 0) {
+    // p->fd = hal_tcp_connect(host, port, timeout_ms);
+    // if (p->fd < 0) {
+    //     return -1;
+    // }
+    // return 0;
+    int fd = hal_tcp_connect(host,  port, timeout_ms);
+    if (fd < 0) {
         return -1;
     }
+    if (p->fd >= 0) {
+        hal_tcp_disconnect(p->fd);
+    }
+    p->fd = fd;
     return 0;
 }
 
@@ -61,14 +70,22 @@ static int network_udp_connect(network_t *pNetwork, const char *host, int port, 
 
 static int network_udp_read(network_t *pNetwork, uint8_t *buf, int len, uint32_t timeout_ms)
 {
+    if (len < 0 || (len > 0 && buf == NULL)) {
+        return -1;
+    }
+
     network_udp_t *p = (network_udp_t *) pNetwork;
-    return HAL_UDP_ReadTimeout(p->fd, buf, len, timeout_ms);
+    return HAL_UDP_ReadTimeout(p->fd, buf, (unsigned int)len, timeout_ms);
 }
 
 static int network_udp_write(network_t *pNetwork, const uint8_t *buf, int len, uint32_t timeout_ms)
 {
+    if (len < 0 || (len > 0 && buf == NULL)) {
+        return -1;
+    }
+
     network_udp_t *p = (network_udp_t *) pNetwork;
-    return HAL_UDP_Write(p->fd, buf, len);
+    return HAL_UDP_Write(p->fd, buf, (unsigned int)len);
 }
 
 static void network_udp_disconnect(network_t *pNetwork)
@@ -179,20 +196,41 @@ network_t *network_new(NETWORK_TYPE type)
 
 void network_delete(network_t *pNetwork)
 {
+    if (pNetwork == NULL) {
+        return;
+    }
+    if (pNetwork->disconnect != NULL) {
+        pNetwork->disconnect(pNetwork);
+    }
     free(pNetwork);
 }
 
 int network_read_len(network_t *pNetwork, uint8_t *buf, int len, uint32_t timeout_ms)
 {
-    int ret;
     int recv_len = 0;
 
-    do {
-        ret = pNetwork->read(pNetwork, buf + recv_len, len - recv_len, timeout_ms);
-    } while (ret > 0 && (recv_len += ret) < len);
+    if (len == 0) {
+        return 0;
+    }
+    if (len < 0 || pNetwork == NULL || pNetwork->read == NULL || buf == NULL) {
+        return -1;
+    }
 
-    if (ret < 0)
-        return ret;
+    while (recv_len < len) {
+        int remaining = len - recv_len;
+        int ret = pNetwork->read(pNetwork, buf + recv_len, remaining, timeout_ms);
+
+        if (ret < 0) {
+            return ret;
+        }
+        if (ret == 0) {
+            break;
+        }
+        if (ret > remaining) {
+            return -1;
+        }
+        recv_len += ret;
+    }
 
     return recv_len;
 }

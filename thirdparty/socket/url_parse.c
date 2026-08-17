@@ -4,6 +4,13 @@
 
 int url_parse(const char *url, char *scheme, int max_scheme_len, char *host, int max_host_len, int *port, char *path, int max_path_len)
 {
+    if (url == NULL || scheme == NULL || max_scheme_len <= 0 ||
+        host == NULL || max_host_len <= 0 || port == NULL ||
+        path == NULL || max_path_len < 2) {
+        hal_log_err("invalid url_parse arguments");
+        return -1;
+    }
+
     const char *scheme_end_ptr = strstr(url, "://");
     const char *host_ptr;
     if (scheme_end_ptr == NULL) {

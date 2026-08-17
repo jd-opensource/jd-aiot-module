@@ -28,7 +28,7 @@
 void *xcp_client_new(const char *did, const char *dev_type, const char *dev_crt, const char *dev_key);
 void xcp_client_delete(void *ctx);
 
-void xcp_client_set_url(void *ctx, const char *url, int opt_port);
+int xcp_client_set_url(void *ctx, const char *url, int opt_port);
 
 int xcp_client_start(void *ctx);
 void xcp_client_stop(void *ctx);
@@ -43,6 +43,6 @@ void xcp_client_register_notify(void *ctx, xcp_msg_cb_t msg_cb, xcp_connect_evt_
 
 int xcp_client_is_connected(void *ctx);
 
-void xcp_client_generate_accesskey(char *original, char *accesskey);
+void xcp_client_generate_accesskey(char *original, char *accesskey, size_t accesskey_size);
 
 #endif

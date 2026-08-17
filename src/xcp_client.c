@@ -42,10 +42,21 @@ typedef struct {
     uint8_t recv_buf[WS_CLIENT_DEFAULT_BUFF_SZ + 1];
 } xcp_client_ctx_t;
 
-void xcp_client_generate_accesskey(char *original, char *accesskey)
+static int hex_to_nibble(char c)
 {
-    if (original == NULL) {
-        hal_log_err("original == NULL");
+    if (c >= '0' && c <= '9')
+        return c - '0';
+    if (c >= 'A' && c <= 'F')
+        return c - 'A' + 10;
+    if (c >= 'a' && c <= 'f')
+        return c - 'a' + 10;
+    return -1;      
+}
+
+void xcp_client_generate_accesskey(char *original, char *accesskey, size_t accesskey_size)
+{
+    if (original == NULL || accesskey == NULL) {
+        hal_log_err("invalid arguments");
         return ;
     }
 
@@ -55,7 +66,8 @@ void xcp_client_generate_accesskey(char *original, char *accesskey)
     char hexString[129] = {0};            //哈希值的十六进制字符串 
 
     size_t originalLength = strlen(original);
-    if (originalLength > (sizeof(originalKey) * 2)) {
+    // if (originalLength > (sizeof(originalKey) * 2)) {
+    if (originalLength / 2 > sizeof(originalKey)) {
         hal_log_err("original is too long");
         return ;
     }
@@ -65,23 +77,36 @@ void xcp_client_generate_accesskey(char *original, char *accesskey)
         return ;
     }
     for (size_t i = 0; i < originalLength; i+=2) {
-        originalKey[i/2] = ((uint8_t)original[i] << 4) | ((uint8_t)original[i+1]);
+        // originalKey[i/2] = ((uint8_t)original[i] << 4) | ((uint8_t)original[i+1]);
+        // originalKey[i/2] = (hex_to_nibble(original[i]) << 4) | hex_to_nibble(original[i+1]);
+        int high = hex_to_nibble(original[i]);
+        int low = hex_to_nibble(original[i + 1]);
+        if (high < 0 || low > 0) {
+            hal_log_err("original contains non-hexadecimal characters");
+            return;
+        }
     }
 
     mbedtls_sha512_init(&ctx);
 
     mbedtls_sha512_starts(&ctx, 0);
-    mbedtls_sha512_update(&ctx, originalKey, originalLength);
+    mbedtls_sha512_update(&ctx, originalKey, originalLength / 2);
     mbedtls_sha512_finish(&ctx, hash);
 
     mbedtls_sha512_free(&ctx);
 
     for(int i = 0; i < sizeof(hash); i++) {
-        sprintf(hexString + (i * 2), "%02x", hash[i]);
+        // sprintf(hexString + (i * 2), "%02x", hash[i]);
+        snprintf(hexString + (i * 2), sizeof(hexString) - (i * 2), "%02x", hash[i]);
     }
     hal_log_debug("accessKey: %s", hexString);
 
-    strncpy(accesskey, hexString, sizeof(hexString) - 1);
+    // strncpy(accesskey, hexString, accesskey_size);
+    if (accesskey_size < sizeof(hexString)) {
+        hal_log_err("accesskey buffer is too small");
+        return;
+    }
+    memcpy(accesskey, hexString, sizeof(hexString));
 }
 
 void *xcp_client_new(const char *did, const char *dev_type, const char *dev_crt, const char *dev_key)
@@ -95,6 +120,13 @@ void *xcp_client_new(const char *did, const char *dev_type, const char *dev_crt,
     pthread_mutex_init(&ctx->mux, NULL);
     ctx->did = strdup(did);
     ctx->dev_type = strdup(dev_type);
+    if (!ctx->did || !ctx->dev_type) {
+        free(ctx->did);
+        free(ctx->dev_type);
+        pthread_mutex_destroy(&ctx->mux);
+        free(ctx);
+        return NULL;
+    }
     dev_info_t dev_info = {
         .did = did,
         .dev_type = dev_type,
@@ -107,6 +139,14 @@ void *xcp_client_new(const char *did, const char *dev_type, const char *dev_crt,
 #endif
     };
     ctx->xcp = xcp_new(&dev_info);
+    if (!ctx->xcp) {
+        hal_log_err("xcp_new failed, return value is NULL");
+        free(ctx->did);
+        free(ctx->dev_type);
+        pthread_mutex_destroy(&ctx->mux);
+        free(ctx);
+        return NULL;
+    }
     return ctx;
 }
 
@@ -118,19 +158,30 @@ void xcp_client_delete(void *p)
     xcp_free(ctx->xcp);
     free(ctx->did);
     free(ctx->dev_type);
+    free(ctx->url);
     free(ctx);
 }
 
-void xcp_client_set_url(void *p, const char *url, int opt_port)
+int xcp_client_set_url(void *p, const char *url, int opt_port)
 {
     xcp_client_ctx_t *ctx = (xcp_client_ctx_t *)p;
+    if (!ctx || !url) {
+        hal_log_err("invalid arguments");
+        return -1;
+    }
 
-    ctx->port = opt_port;
+    char *new_url = strdup(url);
+    if (!new_url) {
+        hal_log_err("failed to copy ws client url");
+        return -1;
+    }
 
     free(ctx->url);
-    ctx->url = strdup(url);
+    ctx->url = new_url;
+    ctx->port = opt_port;
 
     hal_log_debug("ws client set url: [%s](%d)", ctx->url, ctx->port);
+    return 0;
 }
 
 void xcp_client_register_notify(void *p, xcp_msg_cb_t msg_cb, xcp_connect_evt_cb_t connect_cb, void *param)
@@ -314,7 +365,13 @@ int xcp_client_start(void *p)
     }
 
     ctx->running = 1;
-    pthread_create(&ctx->pid, NULL, xcp_client_thread, ctx);
+    // pthread_create(&ctx->pid, NULL, xcp_client_thread, ctx);
+    int err = pthread_create(&ctx->pid, NULL, xcp_client_thread, ctx);
+    if (err != 0) {
+        ctx->running = 0;
+        hal_log_err("create client thread failed : %d", err);
+        return -1;
+    }
     return 0;
 }
 
@@ -326,7 +383,15 @@ void xcp_client_stop(void *p)
         return;
 
     ctx->running = 0;
-    pthread_join(ctx->pid, NULL);
+
+    if (pthread_equal(pthread_self(), ctx->pid)) {
+        hal_log_info("xcp_client_stop called from client thread, deferring join");
+        return;
+    }
+
+    int err = pthread_join(ctx->pid, NULL);
+    if (err != 0)
+        hal_log_err("join client thread failed : %d", err);
 }
 
 int xcp_client_send_raw(void *p, const uint8_t *data, int len)
@@ -339,7 +404,8 @@ int xcp_client_send_raw(void *p, const uint8_t *data, int len)
     pthread_mutex_lock(&ctx->mux);
     if (ctx->running && ctx->connected && !ctx->socket_err) {
         ret = xcp_write(ctx->xcp, data, len, WS_CLIENT_SEND_TIMEOUT);
-        hal_log_verbose("(%d.%d) %s", len, ret, data);
+        // hal_log_verbose("(%d.%d) %s", len, ret, data);
+        hal_log_verbose("(%d.%d) %.*s", len, ret, len, (const char *)data);
         if (ret != 0) {
             ctx->socket_err = 1;
             hal_log_err("ws client send err");
@@ -389,8 +455,15 @@ int xcp_client_get_packet_id(void *p, char id[21])
     pthread_mutex_lock(&ctx->mux);
     if (ctx->running && ctx->connected && !ctx->socket_err) {
         ret = 0;
-        int len = snprintf(id, 20, "%u#%ld", (unsigned int)time(NULL), ++ ctx->packet_cnt);
-        id[len] = 0;
+        int len = snprintf(id, 20, "%u#%u", (unsigned int)time(NULL), ++ ctx->packet_cnt);
+        if (len < 0 || len >= 20) {
+            ret = -1;
+            id[21] = 0;
+        } else {
+            ret = 0;
+            id[len] = 0;
+        }
+        
     }
     pthread_mutex_unlock(&ctx->mux);
     return ret;

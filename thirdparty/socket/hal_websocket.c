@@ -7,6 +7,12 @@
 #include <string.h>
 #include <stdio.h>
 #include <ctype.h>
+#include <limits.h>
+
+#include "mbedtls/base64.h"
+#include "mbedtls/ctr_drbg.h"
+#include "mbedtls/entropy.h"
+#include "mbedtls/sha1.h"
 
 
 #define WS_FIN                      0x80
@@ -26,23 +32,232 @@
 #define WS_READ_MAX_TIMEOUT         5000 //ms
 
 
+#define WS_HANDSHAKE_KEY_LEN        24
+#define WS_HANDSHAKE_ACCEPT_LEN     28
+#define WS_HANDSHAKE_GUID           "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+
+static int _ws_case_equal(const char *value, size_t value_len, const char *expected)
+{
+    size_t expected_len = strlen(expected);
+
+    if (value_len != expected_len)
+        return 0;
+
+    for (size_t i = 0; i < value_len; ++i) {
+        if (tolower((unsigned char)value[i]) != tolower((unsigned char)expected[i]))
+            return 0;
+    }
+
+    return 1;
+}
+
+static int _ws_value_has_token(const char *value, size_t value_len, const char *expected)
+{
+    const char *end = value + value_len;
+
+    while (value < end) {
+        const char *token_end = value;
+
+        while (value < end && (*value == ' ' || *value == '\t'))
+            ++value;
+        token_end = value;
+        while (token_end < end && *token_end != ',')
+            ++token_end;
+
+        const char *trimmed_end = token_end;
+        while (trimmed_end > value && (trimmed_end[-1] == ' ' || trimmed_end[-1] == '\t'))
+            --trimmed_end;
+
+        if (_ws_case_equal(value, (size_t)(trimmed_end - value), expected))
+            return 1;
+
+        value = token_end < end ? token_end + 1 : end;
+    }
+
+    return 0;
+}
+
+static int _ws_is_header_name_char(unsigned char c)
+{
+    return isalnum(c) || c == '!' || c == '#' || c == '$' || c == '%' || c == '&' ||
+           c == '\'' || c == '*' || c == '+' || c == '-' || c == '.' || c == '^' ||
+           c == '_' || c == '`' || c == '|' || c == '~';
+}
+
+static int _ws_create_handshake_values(char key[WS_HANDSHAKE_KEY_LEN + 1],
+                                       char accept[WS_HANDSHAKE_ACCEPT_LEN + 1])
+{
+    static const unsigned char personalization[] = "xcp-websocket-handshake";
+    unsigned char nonce[16];
+    unsigned char digest[20];
+    char accept_source[WS_HANDSHAKE_KEY_LEN + sizeof(WS_HANDSHAKE_GUID)];
+    mbedtls_entropy_context entropy;
+    mbedtls_ctr_drbg_context ctr_drbg;
+    size_t output_len;
+    int ret;
+
+    mbedtls_entropy_init(&entropy);
+    mbedtls_ctr_drbg_init(&ctr_drbg);
+
+    ret = mbedtls_ctr_drbg_seed(&ctr_drbg, mbedtls_entropy_func, &entropy,
+                                personalization, sizeof(personalization) - 1);
+    if (ret != 0) {
+        hal_log_err("handshake random seed failed, ret(-0x%04x)", -ret);
+        goto end;
+    }
+
+    ret = mbedtls_ctr_drbg_random(&ctr_drbg, nonce, sizeof(nonce));
+    if (ret != 0) {
+        hal_log_err("handshake random generation failed, ret(-0x%04x)", -ret);
+        goto end;
+    }
+
+    ret = mbedtls_base64_encode((unsigned char *)key, WS_HANDSHAKE_KEY_LEN + 1,
+                                &output_len, nonce, sizeof(nonce));
+    if (ret != 0 || output_len != WS_HANDSHAKE_KEY_LEN) {
+        hal_log_err("handshake key encoding failed, ret(-0x%04x)", -ret);
+        ret = -1;
+        goto end;
+    }
+
+    ret = snprintf(accept_source, sizeof(accept_source), "%s%s", key, WS_HANDSHAKE_GUID);
+    if (ret < 0 || (size_t)ret >= sizeof(accept_source)) {
+        ret = -1;
+        goto end;
+    }
+
+    ret = mbedtls_sha1((const unsigned char *)accept_source, (size_t)ret, digest);
+    if (ret != 0) {
+        hal_log_err("handshake accept hash failed, ret(-0x%04x)", -ret);
+        goto end;
+    }
+
+    ret = mbedtls_base64_encode((unsigned char *)accept, WS_HANDSHAKE_ACCEPT_LEN + 1,
+                                &output_len, digest, sizeof(digest));
+    if (ret != 0 || output_len != WS_HANDSHAKE_ACCEPT_LEN) {
+        hal_log_err("handshake accept encoding failed, ret(-0x%04x)", -ret);
+        ret = -1;
+        goto end;
+    }
+
+    ret = 0;
+
+end:
+    mbedtls_ctr_drbg_free(&ctr_drbg);
+    mbedtls_entropy_free(&entropy);
+    return ret;
+}
+
+static int _ws_validate_handshake_response(char *response, const char *expected_accept)
+{
+    char *headers_end = strstr(response, "\r\n\r\n");
+    char *line_end;
+    char *line;
+    int has_upgrade = 0;
+    int has_connection_upgrade = 0;
+    int has_accept = 0;
+
+    if (headers_end == NULL) {
+        hal_log_err("handshake response headers incomplete");
+        return -1;
+    }
+
+    line_end = strstr(response, "\r\n");
+    if (line_end == NULL || line_end - response < 13 ||
+        memcmp(response, "HTTP/1.1 101", 12) != 0 || response[12] != ' ') {
+        hal_log_err("handshake HTTP status is not 101");
+        return -1;
+    }
+
+    line = line_end + 2;
+    while (line < headers_end) {
+        char *colon;
+        char *value;
+        char *value_end;
+        size_t name_len;
+
+        line_end = strstr(line, "\r\n");
+        if (line_end == NULL || line_end > headers_end) {
+            hal_log_err("handshake response header is malformed");
+            return -1;
+        }
+
+        colon = memchr(line, ':', (size_t)(line_end - line));
+        if (colon == NULL || colon == line) {
+            hal_log_err("handshake response header is malformed");
+            return -1;
+        }
+
+        name_len = (size_t)(colon - line);
+        for (size_t i = 0; i < name_len; ++i) {
+            if (!_ws_is_header_name_char((unsigned char)line[i])) {
+                hal_log_err("handshake response header name is malformed");
+                return -1;
+            }
+        }
+
+        value = colon + 1;
+        while (value < line_end && (*value == ' ' || *value == '\t'))
+            ++value;
+        value_end = line_end;
+        while (value_end > value && (value_end[-1] == ' ' || value_end[-1] == '\t'))
+            --value_end;
+
+        if (_ws_case_equal(line, name_len, "Upgrade")) {
+            has_upgrade |= _ws_value_has_token(value, (size_t)(value_end - value), "websocket");
+        } else if (_ws_case_equal(line, name_len, "Connection")) {
+            has_connection_upgrade |= _ws_value_has_token(value, (size_t)(value_end - value), "Upgrade");
+        } else if (_ws_case_equal(line, name_len, "Sec-WebSocket-Accept")) {
+            if (has_accept || (size_t)(value_end - value) != WS_HANDSHAKE_ACCEPT_LEN ||
+                memcmp(value, expected_accept, WS_HANDSHAKE_ACCEPT_LEN) != 0) {
+                hal_log_err("handshake Sec-WebSocket-Accept is invalid");
+                return -1;
+            }
+            has_accept = 1;
+        }
+
+        line = line_end + 2;
+    }
+
+    if (!has_upgrade) {
+        hal_log_err("handshake Upgrade header is invalid");
+        return -1;
+    }
+    if (!has_connection_upgrade) {
+        hal_log_err("handshake Connection header is invalid");
+        return -1;
+    }
+    if (!has_accept) {
+        hal_log_err("handshake Sec-WebSocket-Accept not found");
+        return -1;
+    }
+
+    return 0;
+}
+
 static int _ws_handshake(network_t *pNetwork, const char *host, int port, char *path, uint32_t timeout_ms)
 {
+    char key[WS_HANDSHAKE_KEY_LEN + 1];
+    char expected_accept[WS_HANDSHAKE_ACCEPT_LEN + 1];
     char buf[512];
-    int len = snprintf(buf, sizeof(buf),
-                         "GET %s HTTP/1.1\r\n"
-                         "Connection: Upgrade\r\n"
-                         "host: %s:%d\r\n"
-                         "Upgrade: websocket\r\n"
-                         "Sec-WebSocket-Version: 13\r\n"
-                         "Sec-WebSocket-Key: %s\r\n\r\n", path, host, port, "w4v7O6xFTi36lq3RNcgctw==");
+    int ret = _ws_create_handshake_values(key, expected_accept);
+    if (ret != 0)
+        return -1;
 
-    if (len >= sizeof(buf)) {
+    int len = snprintf(buf, sizeof(buf),
+                       "GET %s HTTP/1.1\r\n"
+                       "Connection: Upgrade\r\n"
+                       "Host: %s:%d\r\n"
+                       "Upgrade: websocket\r\n"
+                       "Sec-WebSocket-Version: 13\r\n"
+                       "Sec-WebSocket-Key: %s\r\n\r\n", path, host, port, key);
+
+    if (len < 0 || (size_t)len >= sizeof(buf)) {
         hal_log_err("handshake buf size(%d) is too small for header(%d)", sizeof(buf), len);
         return -1;
     }
 
-    int ret = pNetwork->write(pNetwork, (uint8_t *)buf, len, timeout_ms);
+    ret = pNetwork->write(pNetwork, (uint8_t *)buf, len, timeout_ms);
     if (ret != len) {
         hal_log_err("handshake write fail, ret(%d), want(%d)", ret, len);
         return -1;
@@ -50,19 +265,18 @@ static int _ws_handshake(network_t *pNetwork, const char *host, int port, char *
 
     len = 0;
     do {
-        if ((ret = pNetwork->read(pNetwork, (uint8_t *)buf + len, sizeof(buf) - 1 - len, timeout_ms)) <= 0) {
+        ret = pNetwork->read(pNetwork, (uint8_t *)buf + len, sizeof(buf) - 1 - len, timeout_ms);
+        if (ret <= 0) {
             hal_log_err("handshake read fail, ret(%d)", ret);
             return -1;
         }
         len += ret;
         buf[len] = 0;
         hal_log_debug("handshake recv(%d):\n%s", len, buf);
-    } while (NULL == strstr(buf, "\r\n\r\n") && len < sizeof(buf) - 1);
+    } while (strstr(buf, "\r\n\r\n") == NULL && (size_t)len < sizeof(buf) - 1);
 
-    if (strcasestr(buf, "Sec-WebSocket-Accept:") == NULL) {
-        hal_log_err("handshake Sec-WebSocket-Accept not found");
+    if (_ws_validate_handshake_response(buf, expected_accept) != 0)
         return -1;
-    }
 
     hal_log_debug("websocket handshake success");
     return 0;
@@ -84,6 +298,10 @@ void *hal_ws_connect(const char *url, int opt_port, const tls_param_t *tls_param
 
     if (tls_param || !strcmp(scheme, "wss")) {
         pNetwork = network_new(NETWORK_TLS);
+        if (pNetwork == NULL) {
+            hal_log_err("network allocation failed");
+            return NULL;
+        }
         network_tls_set_params(pNetwork, tls_param);
         if (port == 0)
             port = 443;
@@ -119,7 +337,18 @@ void hal_ws_disconnect(void *ctx)
 
 static int _ws_write(network_t *pNetwork, int opcode, int mask_flag, const uint8_t *buffer, int len, uint32_t timeout_ms)
 {
-    uint8_t *packet = (uint8_t *)malloc(len + MAX_WEBSOCKET_HEADER_SIZE);
+    if (len < 0 || (len > 0 && buffer == NULL)) {
+        hal_log_err("invalid websocket write buffer or length");
+        return -1;
+    }
+    if ((size_t)len > SIZE_MAX - MAX_WEBSOCKET_HEADER_SIZE ||
+        len > INT_MAX - MAX_WEBSOCKET_HEADER_SIZE) {
+        hal_log_err("websocket write length is too large");
+        return -1;
+    }
+
+    size_t packet_size = (size_t)len + MAX_WEBSOCKET_HEADER_SIZE;
+    uint8_t *packet = (uint8_t *)malloc(packet_size);
     if (packet == NULL) {
         hal_log_err("mem oob");
         return -1;
@@ -162,8 +391,8 @@ static int _ws_write(network_t *pNetwork, int opcode, int mask_flag, const uint8
         uint8_t *pbuf = packet + header_len;
         for (int i = 0; i < len; ++i)
             pbuf[i] = (buffer[i] ^ mask[i % 4]);
-    } else {
-        memcpy(packet + header_len, buffer, len);
+    } else if (len > 0) {
+        memcpy(packet + header_len, buffer, (size_t)len);
     }
 
     int ret = pNetwork->write(pNetwork, packet, header_len + len, timeout_ms);
@@ -242,16 +471,21 @@ static int _ws_handle_control_frame(network_t *pNetwork, uint32_t timeout_ms, ui
 
 int hal_ws_read(void *ctx, uint8_t *buf, int len, uint32_t timeout_ms)
 {
+    if (ctx == NULL || len < 0 || (len > 0 && buf == NULL)) {
+        hal_log_err("invalid websocket read context, buffer, or length");
+        return -1;
+    }
+
     network_t *pNetwork = (network_t *)ctx;
 
     uint8_t ws_header[MAX_WEBSOCKET_HEADER_SIZE];
     uint8_t *data_ptr = ws_header;
 
-    int headerLen = 2;
-    int ret = pNetwork->read(pNetwork, ws_header, headerLen, timeout_ms);
+    int header_len = 2;
+    int ret = network_read_len(pNetwork, ws_header, header_len, timeout_ms);
     if (ret == 0) {
         return 0;
-    } else if ((ret < 0) || (ret != headerLen)) {
+    } else if (ret != header_len) {
         hal_log_err("read header err, ret=%d", ret);
         return -1;
     }
@@ -260,21 +494,21 @@ int hal_ws_read(void *ctx, uint8_t *buf, int len, uint32_t timeout_ms)
     uint8_t mask = (ws_header[1] >> 7) & 0x01;
     uint32_t payload_len = ws_header[1] & 0x7f;
 
-    data_ptr += headerLen;
+    data_ptr += header_len;
 
     if (payload_len == 126) {
-        headerLen = 2;
-        ret = pNetwork->read(pNetwork, data_ptr, headerLen, timeout_ms);
-        if (ret != headerLen) {
-            hal_log_err("read extend_len(%d) error, ret = %d", headerLen, ret);
+        header_len = 2;
+        ret = pNetwork->read(pNetwork, data_ptr, header_len, timeout_ms);
+        if (ret != header_len) {
+            hal_log_err("read extend_len(%d) error, ret = %d", header_len, ret);
             return -1;
         }
         payload_len = data_ptr[0] << 8 | data_ptr[1];
     } else if (payload_len == 127) {
-        headerLen = 8;
-        ret = pNetwork->read(pNetwork, data_ptr, headerLen, timeout_ms);
-        if (ret != headerLen) {
-            hal_log_err("read extend_len(%d) error, ret = %d", headerLen, ret);
+        header_len = 8;
+        ret = pNetwork->read(pNetwork, data_ptr, header_len, timeout_ms);
+        if (ret != header_len) {
+            hal_log_err("read extend_len(%d) error, ret = %d", header_len, ret);
             return -1;
         }
         if (data_ptr[0] != 0 || data_ptr[1] != 0 || data_ptr[2] != 0 || data_ptr[3] != 0) {
