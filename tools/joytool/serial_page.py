@@ -828,11 +828,10 @@ class SerialPage(tk.Frame):
                                       mon_color=MON_COLOR, bg=BG_COLOR, fg=FG_COLOR,
                                       select_bg=SEL_BG, hl_bg=SEARCH_BG, font=F_LOG)
         vsb = ttk.Scrollbar(log_frame, orient=tk.VERTICAL)
-        hsb = ttk.Scrollbar(log_frame, orient=tk.HORIZONTAL)
-        self.logview.attach_scrollbars(vsb, hsb)
-        self.logview.grid(row=1, column=0, sticky="nsew", padx=(SP_2, 0), pady=(6, 0))
-        vsb.grid(row=1, column=1, sticky="ns", pady=(6, 0))
-        hsb.grid(row=2, column=0, sticky="ew", padx=(SP_2, 0), pady=(0, SP_2))
+        self.logview.attach_scrollbar(vsb)
+        self.logview.grid(row=1, column=0, sticky="nsew", padx=(SP_2, 0),
+                          pady=(6, SP_2))
+        vsb.grid(row=1, column=1, sticky="ns", pady=(6, SP_2))
         log_frame.rowconfigure(1, weight=1)
         log_frame.columnconfigure(0, weight=1)
         # 分栏: 日志 700 / 发送面板 630 (默认 1360 窗口下正好铺满; 日志最小 360、发送面板最小 540,

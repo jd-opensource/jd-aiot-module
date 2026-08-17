@@ -2,16 +2,15 @@
 """
 VirtualLogView —— Canvas 虚拟日志列表。
 
-核心思路: 数据全量存内存 (百万行), 只把「视口可见行」画到 Canvas。
-追加/滚动/过滤都只触达 O(可见行数) 的绘制, 与总行数无关, 百万行不卡。
+数据全量存内存，只绘制视口内的折行段。原始日志始终按逻辑行保存，
+选择、搜索和复制不会受屏幕折行影响。
 
 性能设计:
-  - append() 只进 pending 缓冲, 由内部 ~30Hz 的 _tick 批量消化 (每 tick 上限
-    MAX_PER_TICK 行), 高频实时日志或一次性灌入百万行都不会冻结主线程。
-  - 重绘仅 delete + create_text × 可见行 (~50 行), 单帧 <2ms。
-  - 数据用两个平行 list (_levels/_texts): 等级是单字符 (interned), 内存开销小。
+  - append() 只进 pending 缓冲，由内部 ~30Hz 的 _tick 批量消化。
+  - 折行只计算当前视口附近的逻辑行，并使用有界 LRU 缓存。
+  - 重绘仅 delete + create_text × 可见行，与日志总量无关。
 
-对外接口 (serial_page / cloud_page 使用):
+对外接口 (serial_page 使用):
   append(level, text) / append_many(seq)   追加
   clear()                                  清空
   set_level_filter(set_or_None)            等级过滤 (None = 全显)
@@ -23,13 +22,15 @@ VirtualLogView —— Canvas 虚拟日志列表。
   set_autoscroll(bool)                     自动跟随
 """
 
+from collections import OrderedDict
 import tkinter as tk
 from tkinter import font as tkfont
 
-MAX_PER_TICK = 4000        # 每帧最多消化的 pending 行数 (灌百万行时分帧, UI 不冻结)
+MAX_PER_TICK = 4000        # 每帧最多消化的 pending 行数
 TICK_MS = 30               # 渲染节拍 (~33fps)
-ROW_HEIGHT = 18            # 行高 (px)
-PAD_X = 8                  # 文本左留白
+ROW_HEIGHT = 18            # 最小行高 (px)
+WRAP_CACHE_SIZE = 2048     # 仅缓存近期访问行
+PAD_X = 8
 PAD_Y = 3
 
 
@@ -39,40 +40,37 @@ class VirtualLogView(tk.Canvas):
                  hl_bg="#3a3a1f", font=("Consolas", 10), **kw):
         super().__init__(parent, bg=bg, highlightthickness=0, bd=0,
                          cursor="xterm", **kw)
-        self._levels = []          # list[str] 单字符等级 (V/D/I/W/E/RAW/MON)
-        self._texts = []           # list[str] 每行文本
-        self._visible = []         # list[int] 过滤后行号 (指向 _levels/_texts)
+        self._levels = []          # list[str] 日志等级
+        self._texts = []           # list[str] 原始逻辑行
+        self._visible = []         # list[int] 过滤后逻辑行号
         self._pending = []         # 待消化 (level, text)
-        self._top = 0              # _visible 顶部索引
+        self._top = 0              # _visible 顶部逻辑行索引
+        self._top_seg = 0          # 顶部逻辑行内的折行段索引
         self._font = tkfont.Font(root=self, family=font[0], size=font[1])
-        self._char_w = self._font.measure("0")  # 等宽字体: 每字符像素宽
-        self._row_h = ROW_HEIGHT
+        self._row_h = max(ROW_HEIGHT, self._font.metrics("linespace"))
         self._pad_x = PAD_X
         self._pad_y = PAD_Y
+        self._wrap_width = 1
+        self._wrap_cache = OrderedDict()
+        self._glyph_widths = {}
         self._autoscroll = True
-        self._level_filter = None  # set[str] or None
+        self._level_filter = None
         self._search_term = ""
         self._search_lower = ""
-        self._search_filter = False  # 搜索词是否参与过滤 (仅匹配模式)
-        # 颜色
+        self._search_filter = False
         self._level_colors = level_colors or {}
         self._mon_color = mon_color
         self._fg = fg
         self._select_bg = select_bg
         self._hl_bg = hl_bg
-        # 选中区间 (在 _visible 中的行号, 含两端)
         self._sel_start = None
         self._sel_end = None
         self._drag_anchor = None
-        # 搜索定位
-        self._search_matches = []  # list[int] 行号 (指向 _visible 或 _lines?)
-        self._search_cur = -1      # 当前匹配在 _search_matches 中的索引
-        # 渲染
-        self._n_vis = 0
+        self._search_matches = []
+        self._search_cur = -1
+        self._n_vis = 1
         self._dirty = True
         self._after_id = None
-        self._xoff = 0
-        self._hsb = None
         self._vsb = None
 
         self.bind("<Configure>", self._on_configure)
@@ -88,7 +86,6 @@ class VirtualLogView(tk.Canvas):
         self.bind("<Next>", lambda e: self._scroll_lines(self._n_vis))
         self.bind("<Home>", lambda e: self.jump_to_top())
         self.bind("<End>", lambda e: self.jump_to_bottom())
-        self.bind("<Shift-MouseWheel>", self._on_hwheel)
 
         self._tick()
 
@@ -107,6 +104,8 @@ class VirtualLogView(tk.Canvas):
         self._visible = []
         self._pending = []
         self._top = 0
+        self._top_seg = 0
+        self._wrap_cache.clear()
         self._search_matches = []
         self._search_cur = -1
         self._sel_start = self._sel_end = None
@@ -114,34 +113,33 @@ class VirtualLogView(tk.Canvas):
         self._redraw()
 
     def set_level_filter(self, levels):
-        """levels: set[str] 允许的等级, None = 全部显示。重建可见索引。"""
         self._level_filter = levels
         self._rebuild_visible()
+        self._rebuild_matches()
         self._dirty = True
         self._redraw()
 
     def set_search(self, term, filter_mode=False):
-        """搜索: term 为空取消; filter_mode=True 时过滤只显示匹配行 (仅匹配模式)。"""
+        old_filter = self._search_filter
         self._search_term = term
         self._search_lower = term.lower()
         self._search_filter = bool(filter_mode and term)
-        if self._search_filter:
+        if old_filter or self._search_filter:
             self._rebuild_visible()
         self._rebuild_matches()
         self._dirty = True
         self._redraw()
 
     def search_next(self, direction=1):
-        """跳到下一个/上一个搜索匹配。返回 (当前索引, 总数) 或 None。"""
         if not self._search_matches:
             return None
         n = len(self._search_matches)
         self._search_cur = (self._search_cur + direction) % n
-        # 滚动到匹配行
         vis_idx = self._search_matches[self._search_cur]
-        if vis_idx < self._top or vis_idx >= self._top + self._n_vis:
-            self._top = max(0, vis_idx - self._n_vis // 2)
-            self._sync_scrollbar()
+        self._top, self._top_seg = self._move_position(
+            vis_idx, 0, -(self._n_vis // 2))
+        self._clamp_top()
+        self._sync_scrollbar()
         self._dirty = True
         self._redraw()
         return self._search_cur, n
@@ -187,45 +185,180 @@ class VirtualLogView(tk.Canvas):
 
     @property
     def at_bottom(self):
-        return self._top >= max(0, len(self._visible) - self._n_vis)
+        if not self._visible:
+            return True
+        return (self._top, self._top_seg) == self._bottom_position()
 
     # ------------------------------------------------------------------ 滚动
     def jump_to_bottom(self):
-        self._top = max(0, len(self._visible) - self._n_vis)
+        self._top, self._top_seg = self._bottom_position()
         self._sync_scrollbar()
         self._dirty = True
         self._redraw()
 
     def jump_to_top(self):
         self._top = 0
+        self._top_seg = 0
         self._sync_scrollbar()
         self._dirty = True
         self._redraw()
 
     def scroll_to_fraction(self, frac):
         total = len(self._visible)
-        max_top = max(0, total - self._n_vis)
-        self._top = int(frac * max_top)
+        if total == 0 or frac <= 0:
+            self.jump_to_top()
+            return
+        if frac >= 1:
+            self.jump_to_bottom()
+            return
+        scaled = frac * total
+        vis_idx = min(total - 1, int(scaled))
+        segments = self._segments_at(vis_idx)
+        seg_idx = min(len(segments) - 1,
+                      int((scaled - vis_idx) * len(segments)))
+        self._top, self._top_seg = vis_idx, seg_idx
+        self._clamp_top()
         self._sync_scrollbar()
         self._dirty = True
         self._redraw()
 
-    def attach_scrollbars(self, vsb, hsb):
-        """挂接外部滚动条 (ttk.Scrollbar)。"""
+    def attach_scrollbar(self, vsb):
         self._vsb = vsb
-        self._hsb = hsb
         vsb.configure(command=self._on_vscroll_cmd)
-        hsb.configure(command=self._on_hscroll_cmd)
         self._sync_scrollbar()
 
+    # ------------------------------------------------------------------ 折行
+    def _segments_at(self, vis_idx):
+        line_idx = self._visible[vis_idx]
+        cached = self._wrap_cache.pop(line_idx, None)
+        if cached is not None:
+            self._wrap_cache[line_idx] = cached
+            return cached
+        segments = self._wrap_text(self._texts[line_idx])
+        self._wrap_cache[line_idx] = segments
+        if len(self._wrap_cache) > WRAP_CACHE_SIZE:
+            self._wrap_cache.popitem(last=False)
+        return segments
+
+    def _wrap_text(self, text):
+        limit = self._wrap_width
+        result = []
+        for part in text.split("\n"):
+            if not part:
+                result.append("")
+                continue
+            start = 0
+            width = 0
+            for pos, ch in enumerate(part):
+                char_width = self._glyph_widths.get(ch)
+                if char_width is None:
+                    measured = "    " if ch == "\t" else ch
+                    char_width = max(0, self._font.measure(measured))
+                    self._glyph_widths[ch] = char_width
+                if pos > start and width + char_width > limit:
+                    result.append(part[start:pos])
+                    start = pos
+                    width = 0
+                width += char_width
+            result.append(part[start:])
+        return tuple(result) or ("",)
+
+    def _move_position(self, vis_idx, seg_idx, delta):
+        total = len(self._visible)
+        if total == 0:
+            return 0, 0
+        vis_idx = max(0, min(total - 1, vis_idx))
+        seg_idx = max(0, min(len(self._segments_at(vis_idx)) - 1, seg_idx))
+        if delta > 0:
+            remaining = delta
+            while remaining:
+                seg_count = len(self._segments_at(vis_idx))
+                to_next_line = seg_count - seg_idx
+                if vis_idx == total - 1 and remaining >= to_next_line:
+                    return vis_idx, seg_count - 1
+                if remaining < to_next_line:
+                    return vis_idx, seg_idx + remaining
+                remaining -= to_next_line
+                vis_idx += 1
+                seg_idx = 0
+        elif delta < 0:
+            remaining = -delta
+            while remaining:
+                if remaining <= seg_idx:
+                    return vis_idx, seg_idx - remaining
+                if vis_idx == 0:
+                    return 0, 0
+                remaining -= seg_idx + 1
+                vis_idx -= 1
+                seg_idx = len(self._segments_at(vis_idx)) - 1
+        return vis_idx, seg_idx
+
+    def _bottom_position(self):
+        if not self._visible:
+            return 0, 0
+        last = len(self._visible) - 1
+        last_seg = len(self._segments_at(last)) - 1
+        return self._move_position(last, last_seg, -(self._n_vis - 1))
+
+    def _clamp_top(self):
+        if not self._visible:
+            self._top = self._top_seg = 0
+            return
+        self._top = max(0, min(len(self._visible) - 1, self._top))
+        self._top_seg = max(0, min(len(self._segments_at(self._top)) - 1,
+                                   self._top_seg))
+        bottom = self._bottom_position()
+        if (self._top, self._top_seg) > bottom:
+            self._top, self._top_seg = bottom
+
+    def _iter_rows(self, limit=None):
+        total = len(self._visible)
+        if total == 0:
+            return
+        vis_idx, seg_idx = self._top, self._top_seg
+        count = 0
+        while vis_idx < total and (limit is None or count < limit):
+            segments = self._segments_at(vis_idx)
+            yield vis_idx, seg_idx, segments[seg_idx]
+            count += 1
+            seg_idx += 1
+            if seg_idx >= len(segments):
+                vis_idx += 1
+                seg_idx = 0
+
     # ------------------------------------------------------------------ 内部
-    def _on_configure(self, _e):
-        h = self.winfo_height()
-        self._n_vis = max(1, h // self._row_h + 1)
+    def _on_configure(self, event):
+        was_at_bottom = self._autoscroll and self.at_bottom
+        old_offset = 0
+        if self._visible and self._top < len(self._visible):
+            old_offset = sum(len(s) for s in self._segments_at(self._top)[:self._top_seg])
+
+        new_width = max(1, event.width - self._pad_x * 2)
+        width_changed = new_width != self._wrap_width
+        if width_changed:
+            self._wrap_width = new_width
+            self._wrap_cache.clear()
+            if self._visible and not was_at_bottom:
+                segments = self._segments_at(self._top)
+                consumed = 0
+                self._top_seg = 0
+                for i, segment in enumerate(segments):
+                    if consumed + len(segment) > old_offset:
+                        self._top_seg = i
+                        break
+                    consumed += len(segment)
+                else:
+                    self._top_seg = len(segments) - 1
+
+        usable_h = max(0, event.height - self._pad_y * 2)
+        self._n_vis = max(1, usable_h // self._row_h)
+        if was_at_bottom:
+            self._top, self._top_seg = self._bottom_position()
+        else:
+            self._clamp_top()
         self._dirty = True
 
     def _tick(self):
-        """渲染主循环: 消化 pending -> 重绘。上限封顶, 保证灌数据时不冻结。"""
         try:
             if self._pending:
                 self._consume_pending()
@@ -241,28 +374,18 @@ class VirtualLogView(tk.Canvas):
         del self._pending[:n]
         was_at_bottom = self._autoscroll and self.at_bottom
         start = len(self._levels)
-        lv = self._levels
-        tx = self._texts
-        vis = self._visible
+        self._levels.extend(level for level, _ in batch)
+        self._texts.extend(text for _, text in batch)
         filt = self._level_filter
-        term = self._search_lower
-        for level, text in batch:
-            lv.append(level)
-            tx.append(text)
-        # 过滤判定一次批量完成 (避免逐行函数调用); MON(工具提示) 始终可见
-        filter_term = term if self._search_filter else ""
-        idx = start
-        for level, text in batch:
+        filter_term = self._search_lower if self._search_filter else ""
+        for idx, (level, text) in enumerate(batch, start):
             if level != "MON" and filt is not None and level not in filt:
-                idx += 1
                 continue
             if filter_term and filter_term not in text.lower():
-                idx += 1
                 continue
-            vis.append(idx)
-            idx += 1
-        if was_at_bottom and len(vis) > self._n_vis:
-            self._top = max(0, len(vis) - self._n_vis)
+            self._visible.append(idx)
+        if was_at_bottom:
+            self._top, self._top_seg = self._bottom_position()
         self._sync_scrollbar()
 
     def _rebuild_visible(self):
@@ -270,19 +393,15 @@ class VirtualLogView(tk.Canvas):
         term = self._search_lower if self._search_filter else ""
         if filt is None and not term:
             self._visible = list(range(len(self._levels)))
-            return
-        lv = self._levels
-        tx = self._texts
-        vis = []
-        ap = vis.append
-        for i in range(len(lv)):
-            if lv[i] != "MON" and filt is not None and lv[i] not in filt:
-                continue
-            if term and term not in tx[i].lower():
-                continue
-            ap(i)
-        self._visible = vis
+        else:
+            self._visible = [
+                i for i, level in enumerate(self._levels)
+                if (level == "MON" or filt is None or level in filt)
+                and (not term or term in self._texts[i].lower())
+            ]
         self._top = 0
+        self._top_seg = 0
+        self._sel_start = self._sel_end = None
 
     def _rebuild_matches(self):
         term = self._search_lower
@@ -290,169 +409,130 @@ class VirtualLogView(tk.Canvas):
             self._search_matches = []
             self._search_cur = -1
             return
-        # 匹配列表在 _visible 坐标系 (便于跳转)
-        tx = self._texts
-        self._search_matches = [vi for vi, li in enumerate(self._visible)
-                                if term in tx[li].lower()]
+        self._search_matches = [
+            vi for vi, line_idx in enumerate(self._visible)
+            if term in self._texts[line_idx].lower()
+        ]
         self._search_cur = -1
 
     def _line_idx(self, y):
-        return self._top + (y - self._pad_y) // self._row_h
+        if y < self._pad_y:
+            return -1
+        target = (y - self._pad_y) // self._row_h
+        for offset, (vis_idx, _seg_idx, _text) in enumerate(
+                self._iter_rows(self._n_vis)):
+            if offset == target:
+                return vis_idx
+        return len(self._visible)
 
     def _redraw(self):
         self.delete("all")
-        c = self._level_colors
-        fg = self._fg
-        total = len(self._visible)
-        if total == 0:
+        if not self._visible:
+            self._sync_scrollbar()
             return
-        max_top = max(0, total - self._n_vis)
-        if self._top > max_top:
-            self._top = max_top
-        w = self.winfo_width()
-        if w <= 1:
-            w = 800
-        # 选中行区间 (在 _visible 坐标系)
+        self._clamp_top()
+        width = max(1, self.winfo_width())
         sel_a, sel_b = self._sel_range()
-        # 当前搜索匹配行号 (在 _visible 坐标系)
-        cur_vis = self._search_matches[self._search_cur] if 0 <= self._search_cur < len(self._search_matches) else -1
+        cur_vis = (self._search_matches[self._search_cur]
+                   if 0 <= self._search_cur < len(self._search_matches) else -1)
         y = self._pad_y
-        x = self._pad_x - self._xoff
-        for i in range(self._top, min(total, self._top + self._n_vis)):
-            line_idx = self._visible[i]
+        for vis_idx, _seg_idx, text in self._iter_rows(self._n_vis):
+            line_idx = self._visible[vis_idx]
             level = self._levels[line_idx]
-            text = self._texts[line_idx]
             bg = None
-            if i == cur_vis:
+            if vis_idx == cur_vis:
                 bg = self._hl_bg
-            elif sel_a <= i <= sel_b:
+            elif sel_a <= vis_idx <= sel_b:
                 bg = self._select_bg
             if bg is not None:
-                self.create_rectangle(0, y, w, y + self._row_h, fill=bg,
-                                      outline="", width=0)
-            color = self._mon_color if level == "MON" else c.get(level, fg)
-            self.create_text(x, y, text=text, anchor="nw", fill=color,
-                             font=self._font)
+                self.create_rectangle(0, y, width, y + self._row_h,
+                                      fill=bg, outline="", width=0)
+            color = (self._mon_color if level == "MON"
+                     else self._level_colors.get(level, self._fg))
+            self.create_text(self._pad_x, y, text=text, anchor="nw",
+                             fill=color, font=self._font)
             y += self._row_h
         self._sync_scrollbar()
-        self._update_hscroll()
 
     def _sel_range(self):
         if self._sel_start is None or self._sel_end is None:
             return -1, -2
-        a, b = self._sel_start, self._sel_end
-        return min(a, b), max(a, b)
+        return (min(self._sel_start, self._sel_end),
+                max(self._sel_start, self._sel_end))
 
     def _sync_scrollbar(self):
         if self._vsb is None:
             return
         total = len(self._visible)
-        vis = self._n_vis
-        if total <= vis:
+        rows = list(self._iter_rows(self._n_vis)) if total else []
+        if not rows:
             self._vsb.set(0.0, 1.0)
-        else:
-            first = self._top / total
-            last = min(1.0, (self._top + vis) / total)
-            self._vsb.set(first, last)
-
-    def _update_hscroll(self):
-        if self._hsb is None:
             return
-        w = self.winfo_width()
-        # 等宽字体: 用字符数×字符宽估算内容宽 (免逐行 font.measure 的 Tcl 调用)
-        cw = self._char_w
-        maxw = 0
-        total = len(self._visible)
-        for i in range(self._top, min(total, self._top + self._n_vis)):
-            maxw = max(maxw, len(self._texts[self._visible[i]]) * cw)
-        maxw += self._pad_x * 2
-        if maxw <= w:
-            self._xoff = 0
-            self._hsb.set(0.0, 1.0)
-        else:
-            self._hsb.set(self._xoff / maxw, (self._xoff + w) / maxw)
+        first_idx, first_seg, _ = rows[0]
+        last_idx, last_seg, _ = rows[-1]
+        first_count = len(self._segments_at(first_idx))
+        last_count = len(self._segments_at(last_idx))
+        first = (first_idx + first_seg / first_count) / total
+        last = (last_idx + (last_seg + 1) / last_count) / total
+        self._vsb.set(first, min(1.0, last))
 
     def _on_vscroll_cmd(self, cmd, *args):
-        total = len(self._visible)
         if cmd == "moveto":
             self.scroll_to_fraction(float(args[0]))
         elif cmd == "scroll":
-            n = int(args[0])
+            amount = int(args[0])
             if args[1] == "units":
-                self._scroll_lines(n)
+                self._scroll_lines(amount)
             else:
-                self._scroll_lines(n * self._n_vis)
+                self._scroll_lines(amount * self._n_vis)
 
-    def _on_hscroll_cmd(self, cmd, *args):
-        maxw = self._content_width()
-        w = self.winfo_width()
-        span = max(0, maxw - w)
-        if cmd == "moveto":
-            self._xoff = int(float(args[0]) * span)
-        elif cmd == "scroll":
-            self._xoff += int(args[0]) * 40
-        self._xoff = max(0, min(self._xoff, span))
-        self._dirty = True
-        self._redraw()
-
-    def _content_width(self):
-        cw = self._char_w
-        maxw = 0
-        total = len(self._visible)
-        for i in range(self._top, min(total, self._top + self._n_vis)):
-            maxw = max(maxw, len(self._texts[self._visible[i]]) * cw)
-        return maxw + self._pad_x * 2
-
-    def _scroll_lines(self, n):
-        total = len(self._visible)
-        max_top = max(0, total - self._n_vis)
-        self._top = max(0, min(max_top, self._top + n))
+    def _scroll_lines(self, amount):
+        if not self._visible:
+            return
+        new_pos = self._move_position(self._top, self._top_seg, amount)
+        bottom = self._bottom_position()
+        self._top, self._top_seg = min(new_pos, bottom)
         self._sync_scrollbar()
         self._dirty = True
         self._redraw()
 
-    def _on_wheel(self, e):
-        delta = -1 if e.delta > 0 else 1
-        # 大步幅: 一次滚 3 行, 长时间滚动手感一致
-        self._scroll_lines(delta * 3)
-
-    def _on_hwheel(self, e):
-        self._xoff += (4 if e.delta > 0 else -4) * 4
-        self._xoff = max(0, self._xoff)
-        self._dirty = True
-        self._redraw()
+    def _on_wheel(self, event):
+        self._scroll_lines((-1 if event.delta > 0 else 1) * 3)
 
     # ------------------------------------------------------------------ 选中 / 复制
-    def _on_press(self, e):
+    def _on_press(self, event):
         self.focus_set()
-        i = self._line_idx(e.y)
-        total = len(self._visible)
-        if 0 <= i < total:
-            self._sel_start = i
-            self._sel_end = i
-            self._drag_anchor = i
+        index = self._line_idx(event.y)
+        if 0 <= index < len(self._visible):
+            self._sel_start = index
+            self._sel_end = index
+            self._drag_anchor = index
             self._dirty = True
             self._redraw()
 
-    def _on_drag(self, e):
-        if self._drag_anchor is None:
+    def _on_drag(self, event):
+        if self._drag_anchor is None or not self._visible:
             return
-        i = self._line_idx(e.y)
-        total = len(self._visible)
-        i = max(0, min(total - 1, i))
+        if event.y < self._pad_y:
+            index = self._top
+        elif event.y >= self.winfo_height() - self._pad_y:
+            rows = list(self._iter_rows(self._n_vis))
+            index = rows[-1][0] if rows else self._top
+        else:
+            index = self._line_idx(event.y)
+        index = max(0, min(len(self._visible) - 1, index))
         self._sel_start = self._drag_anchor
-        self._sel_end = i
+        self._sel_end = index
         self._dirty = True
         self._redraw()
 
-    def _on_release(self, _e):
+    def _on_release(self, _event):
         self._drag_anchor = None
 
-    def _select_all(self, _e=None):
-        total = len(self._visible)
-        if total:
+    def _select_all(self, _event=None):
+        if self._visible:
             self._sel_start = 0
-            self._sel_end = total - 1
+            self._sel_end = len(self._visible) - 1
             self._dirty = True
             self._redraw()
         return "break"
@@ -460,18 +540,17 @@ class VirtualLogView(tk.Canvas):
     def selected_text(self):
         if self._sel_start is None or self._sel_end is None:
             return ""
-        a, b = self._sel_range()
-        if a < 0:
+        start, end = self._sel_range()
+        if start < 0:
             return ""
-        parts = []
-        for i in range(a, b + 1):
-            if i < len(self._visible):
-                parts.append(self._texts[self._visible[i]])
-        return "\n".join(parts)
+        return "\n".join(
+            self._texts[self._visible[i]]
+            for i in range(start, min(end + 1, len(self._visible)))
+        )
 
-    def _copy(self, _e=None):
-        txt = self.selected_text()
-        if txt:
+    def _copy(self, _event=None):
+        text = self.selected_text()
+        if text:
             self.clipboard_clear()
-            self.clipboard_append(txt)
+            self.clipboard_append(text)
         return "break"

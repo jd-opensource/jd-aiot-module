@@ -32,6 +32,7 @@ class JoyToolApp(tk.Tk):
         except Exception:
             pass
         theme.apply_style(self)
+        self.after_idle(lambda: theme.apply_window_chrome(self))
 
         self._current_page = None
         self._nav_btns = {}
@@ -165,6 +166,7 @@ class JoyToolApp(tk.Tk):
         serial_old = self._pages["serial"].snapshot_palette()
         theme.set(new)
         theme.apply_style(self)
+        theme.apply_window_chrome(self)
         self._pages["serial"].apply_theme(serial_old)
         self._pages["cloud"].apply_theme()
         self._refresh_sidebar()

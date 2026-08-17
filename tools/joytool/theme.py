@@ -15,6 +15,8 @@ JOYTOOL 主题系统 —— 全新现代配色 (深色默认 + 浅色可选)。
   theme.set("dark"|"light") # 切换当前主题 (调用方负责 apply_style + 刷新自绘控件)
 """
 
+import ctypes
+import sys
 import tkinter as tk
 from tkinter import ttk
 
@@ -141,6 +143,30 @@ def mon_color():
 def level_color(lv):
     c = level_colors()
     return c.get(lv, c.get("RAW"))
+
+
+def apply_window_chrome(root):
+    """让 Windows 原生标题栏跟随当前深浅主题，失败时保留系统样式。"""
+    if sys.platform != "win32":
+        return
+    try:
+        root.update_idletasks()
+        get_parent = ctypes.windll.user32.GetParent
+        get_parent.argtypes = (ctypes.c_void_p,)
+        get_parent.restype = ctypes.c_void_p
+        hwnd = get_parent(root.winfo_id()) or root.winfo_id()
+        enabled = ctypes.c_int(1 if _current == "dark" else 0)
+        dwm = ctypes.windll.dwmapi.DwmSetWindowAttribute
+        dwm.argtypes = (ctypes.c_void_p, ctypes.c_uint,
+                        ctypes.c_void_p, ctypes.c_uint)
+        dwm.restype = ctypes.c_long
+        for attribute in (20, 19):
+            result = dwm(hwnd, attribute, ctypes.byref(enabled),
+                         ctypes.sizeof(enabled))
+            if result == 0:
+                break
+    except (AttributeError, OSError, tk.TclError):
+        pass
 
 
 # ---------------------------------------------------------------------------
