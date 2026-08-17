@@ -16,11 +16,12 @@ import sys
 
 
 def app_dir():
-    """数据目录: 源码运行 = 脚本目录; exe 运行 = exe 所在目录。
-    凭据/mp3 等数据文件必须放这里, 否则打包后写入临时解压目录会丢失。"""
+    """数据目录: 源码运行 = joytool 根目录; exe 运行 = exe 所在目录。
+    凭据/mp3 等数据文件必须放这里, 否则打包后写入临时解压目录会丢失。
+    本文件位于 joytool/joyinside/ 下, 源码运行需返回到 joytool/ 根目录。"""
     if getattr(sys, "frozen", False):
         return os.path.dirname(sys.executable)
-    return os.path.dirname(os.path.abspath(__file__))
+    return os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 CONFIG_PATH = os.path.join(app_dir(), "credentials.json")

@@ -20,7 +20,7 @@ import threading
 import requests
 import websocket  # websocket-client
 
-import crypto
+from joyinside import crypto
 
 GET_TOKEN_URL = "https://joyinside.jd.com/auth/getToken"
 DEVICE_REGISTER_URL = "https://joyinside.jd.com/device/register"

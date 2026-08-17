@@ -1,15 +1,10 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-JOYINSIDE 模拟器上位机
+JOYTOOL JOYINSIDE 页 —— 模拟 ESP32 连接 JOYINSIDE AI 对话云。
 
-模拟 ESP32 连接 JOYINSIDE AI 对话云, 用于无真机时验证云端协议/排查掉线/调试对话。
-**只连 JOYINSIDE** —— deviceId 用设备 SN (空片场景填 MAC)。
-
-一键连接: 有 botId 直接连+自动开始会话; 没有则先 getToken 拿 botId 再连。
-连上后文字框输入回车即发 (CLIENT_INPUT_TEXT_TO_SPEECH)。
-
-依赖: pip install requests websocket-client
+作为 CloudPage(tk.Frame) 嵌入主窗口, 与串口助手页融合为一个工具。
+只连 JOYINSIDE: deviceId 用设备 SN (空片场景填 MAC)。依赖 requests + websocket-client。
 """
 
 import os
@@ -24,9 +19,9 @@ import time
 import tkinter as tk
 from tkinter import ttk, messagebox
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import config as cfg_mod
-from joyinside_client import JoyinsideClient
+import theme
+from joyinside import config as cfg_mod
+from joyinside.joyinside_client import JoyinsideClient
 
 REFRESH_MS = 50
 LOG_MAX_LINES = 8000
@@ -290,21 +285,11 @@ JOYINSIDE_FIELDS = [
 ]
 
 
-class CloudSimApp:
-    def __init__(self, root):
-        self.root = root
-        root.title("JOYINSIDE 模拟器")
-        root.geometry("960x740")
-        root.minsize(860, 640)
-        root.configure(bg="#f5f6fa")
-        _here = os.path.dirname(os.path.abspath(__file__))
-        _icon = os.path.join(_here, "app.ico")
-        if os.path.exists(_icon):
-            try:
-                root.iconbitmap(_icon)
-            except Exception:
-                pass
-
+class CloudPage(tk.Frame):
+    def __init__(self, app, parent=None, **kw):
+        super().__init__(parent, **kw)
+        self.app = app
+        self.root = app
         self.cfg = cfg_mod.load()
         self.event_q = queue.Queue()
         self.joy = None
@@ -332,92 +317,78 @@ class CloudSimApp:
         if not self.player.available:
             self._log("对话", "sys",
                       "TTS 播放不可用: %s (pip install pygame 后 AI 声音可播放)" % self.player.error)
-        self.root.after(REFRESH_MS, self._pump_queue)
+        self.after(REFRESH_MS, self._pump_queue)
 
     # =====================================================================
     # UI
     # =====================================================================
     def _setup_style(self):
-        """分区配色主题: 连接区=青, 对话区=绿, 合成区=紫, 日志区=橙, 背景=浅灰。"""
+        """分区配色主题 (对齐 theme): 连接区=青, 对话区=绿, 合成区=紫, 日志区=橙。"""
         try:
-            style = ttk.Style()
-            style.theme_use("clam")
-            # 全局字体 + 浅灰背景
-            style.configure(".", font=("Microsoft YaHei UI", 9))
-            style.configure("TFrame", background="#f5f6fa")
-            style.configure("TLabel", background="#f5f6fa")
-            style.configure("TEntry", padding=(4, 3))
-            style.configure("TCombobox", padding=(4, 3))
-            style.configure("TLabelframe", background="#f5f6fa", bordercolor="#d5dae3")
-            style.configure("TLabelframe.Label", background="#f5f6fa",
-                            font=("Microsoft YaHei UI", 9, "bold"))
-            # 通用按钮
-            style.configure("TButton", padding=(10, 4),
-                            background="#eef1f6", foreground="#333333")
-            style.map("TButton", background=[("active", "#dde3ee")])
+            theme.apply_style(self)   # 通用深色/浅色 ttk 样式
+            style = ttk.Style(self)
+            c = theme.colors()
             # ---- 连接区: 青 (teal) ----
             style.configure("Teal.TButton", background="#0f9d8e", foreground="white",
                             font=("Microsoft YaHei UI", 9, "bold"), padding=(14, 5))
             style.map("Teal.TButton",
-                      background=[("active", "#0c8578"), ("disabled", "#8fd0c8")],
-                      foreground=[("disabled", "#eafaf8")])
-            style.configure("Con.TLabelframe", bordercolor="#7fc4bd")
-            style.configure("Con.TLabelframe.Label", foreground="#0f9d8e")
+                      background=[("active", "#0c8578"), ("disabled", c["card"])],
+                      foreground=[("disabled", c["muted"])])
+            style.configure("Con.TLabelframe", bordercolor="#2a6f68")
+            style.configure("Con.TLabelframe.Label", foreground="#2fd1c1")
             # ---- 对话区: 绿 ----
             style.configure("Green.TButton", background="#2e9e4f", foreground="white",
                             font=("Microsoft YaHei UI", 9, "bold"), padding=(14, 5))
             style.map("Green.TButton",
-                      background=[("active", "#268a45"), ("disabled", "#9ccfb0")],
-                      foreground=[("disabled", "#ecf7f0")])
-            style.configure("Chat.TLabelframe", bordercolor="#9ccfb0")
-            style.configure("Chat.TLabelframe.Label", foreground="#2e9e4f")
+                      background=[("active", "#268a45"), ("disabled", c["card"])],
+                      foreground=[("disabled", c["muted"])])
+            style.configure("Chat.TLabelframe", bordercolor="#2a5f3f")
+            style.configure("Chat.TLabelframe.Label", foreground="#3ecf7e")
             # ---- 合成区: 紫 ----
             style.configure("Purple.TButton", background="#7c4dff", foreground="white",
                             font=("Microsoft YaHei UI", 9, "bold"), padding=(12, 5))
             style.map("Purple.TButton",
-                      background=[("active", "#6a3ef0"), ("disabled", "#b9a4f5")],
-                      foreground=[("disabled", "#f2edfe")])
-            style.configure("Synth.TLabelframe", bordercolor="#b9a4f5")
-            style.configure("Synth.TLabelframe.Label", foreground="#7c4dff")
+                      background=[("active", "#6a3ef0"), ("disabled", c["card"])],
+                      foreground=[("disabled", c["muted"])])
+            style.configure("Synth.TLabelframe", bordercolor="#5b4a9e")
+            style.configure("Synth.TLabelframe.Label", foreground="#b09cff")
             # ---- 日志区: 橙 ----
-            style.configure("Log.TLabelframe", bordercolor="#f0c08a")
-            style.configure("Log.TLabelframe.Label", foreground="#e67e22")
-            # ---- 日志区: 橙 (Notebook 选中 tab) ----
-            style.configure("TNotebook", tabmargins=(4, 4, 4, 0), background="#f5f6fa")
-            style.configure("TNotebook.Tab", padding=(14, 5),
-                            font=("Microsoft YaHei UI", 9), background="#e8ebf2")
+            style.configure("Log.TLabelframe", bordercolor="#7a5a2e")
+            style.configure("Log.TLabelframe.Label", foreground="#f0b53d")
             style.map("TNotebook.Tab",
-                      background=[("selected", "#e67e22")],
-                      foreground=[("selected", "white")])
+                      background=[("selected", c["card"])],
+                      foreground=[("selected", "#f0b53d")],
+                      bordercolor=[("selected", "#f0b53d")])
         except Exception:
             pass
 
     def _build_ui(self):
+        c = theme.colors()
         # 顶部: 凭据区 (可折叠) + 连接控制
-        top = ttk.Frame(self.root)
+        top = ttk.Frame(self)
         top.pack(side=tk.TOP, fill=tk.X, padx=6, pady=4)
         self._build_credential_area(top)
 
         # 中部: 文字对话框
-        mid = ttk.Frame(self.root)
+        mid = ttk.Frame(self)
         mid.pack(side=tk.TOP, fill=tk.X, padx=6, pady=4)
         self._build_chat_area(mid)
 
         # 中部偏下: TTS 合成区
-        syn = ttk.Frame(self.root)
+        syn = ttk.Frame(self)
         syn.pack(side=tk.TOP, fill=tk.X, padx=6, pady=4)
         self._build_synth_area(syn)
 
         # 底部: 日志区 (占大头, 橙色标签)
-        log = ttk.Labelframe(self.root, text="日志", style="Log.TLabelframe")
+        log = ttk.Labelframe(self, text="日志", style="Log.TLabelframe")
         log.pack(side=tk.TOP, fill=tk.BOTH, expand=True, padx=6, pady=(2, 4))
         self._build_log_area(log)
 
         # 状态栏 (背景色表示连接状态: 绿=已连接/就绪, 黄=连接中, 红=错误)
         self.status_var = tk.StringVar(value="就绪")
-        self.status_label = tk.Label(self.root, textvariable=self.status_var,
+        self.status_label = tk.Label(self, textvariable=self.status_var,
                                      relief=tk.SUNKEN, anchor=tk.W,
-                                     bg="#f5f6fa", fg="#333333",
+                                     bg=c["status_bg"], fg=c["muted"],
                                      font=("Microsoft YaHei UI", 9))
         self.status_label.pack(side=tk.BOTTOM, fill=tk.X)
 
@@ -435,7 +406,7 @@ class CloudSimApp:
                   font=("Microsoft YaHei UI", 12)).pack(side=tk.LEFT, padx=(6, 2))
         self.joy_token_var = tk.StringVar(value="botId: 未获取")
         ttk.Label(ctrl, textvariable=self.joy_token_var,
-                  foreground="#555555").pack(side=tk.LEFT, padx=6)
+                  foreground=theme.get("muted")).pack(side=tk.LEFT, padx=6)
         # 凭据折叠开关
         self._cred_visible = tk.BooleanVar(value=False)
         ttk.Checkbutton(ctrl, text="显示凭据", variable=self._cred_visible,
@@ -458,7 +429,7 @@ class CloudSimApp:
         ttk.Button(btns, text="重新加载", command=self._reload_creds).pack(side=tk.LEFT, padx=4)
         ttk.Button(btns, text="清除 botId", command=self._clear_botid).pack(side=tk.LEFT, padx=4)
         ttk.Label(btns, text="换产品时需清除旧 botId 重新获取",
-                  foreground="#999999").pack(side=tk.LEFT, padx=8)
+                  foreground=theme.get("muted")).pack(side=tk.LEFT, padx=8)
 
     def _toggle_creds(self):
         if self._cred_visible.get():
@@ -510,8 +481,11 @@ class CloudSimApp:
         row.pack(fill=tk.X, padx=6, pady=6)
         self.text_input = tk.Text(row, height=3, wrap=tk.WORD,
                                   font=("Microsoft YaHei UI", 10),
+                                  bg=theme.get("elevated"), fg=theme.get("text"),
+                                  insertbackground=theme.get("text"),
                                   relief=tk.FLAT, bd=1, highlightthickness=1,
-                                  highlightbackground="#d5dae3", highlightcolor="#9ccfb0")
+                                  highlightbackground=theme.get("border"),
+                                  highlightcolor="#3ecf7e")
         self.text_input.pack(side=tk.LEFT, fill=tk.X, expand=True)
         # 回车发送 (Shift+回车换行)
         self.text_input.bind("<Return>", self._on_text_return)
@@ -537,11 +511,14 @@ class CloudSimApp:
         f.pack(fill=tk.X)
         self.synth_text = tk.Text(f, height=3, wrap=tk.WORD,
                                   font=("Microsoft YaHei UI", 10),
+                                  bg=theme.get("elevated"), fg=theme.get("text"),
+                                  insertbackground=theme.get("text"),
                                   relief=tk.FLAT, bd=1, highlightthickness=1,
-                                  highlightbackground="#d5dae3", highlightcolor="#b9a4f5")
+                                  highlightbackground=theme.get("border"),
+                                  highlightcolor="#b09cff")
         self.synth_text.pack(fill=tk.X, padx=6, pady=(6, 2))
         ttk.Label(f, text="批量合成: 每行一条文本, 逐条合成保存",
-                  foreground="#888888").pack(anchor=tk.W, padx=6)
+                  foreground=theme.get("muted")).pack(anchor=tk.W, padx=6)
         p = ttk.Frame(f)
         p.pack(fill=tk.X, padx=6, pady=2)
         # 行 0: 音色下拉 (中文名) / 音量 / 语速 / 采样率
@@ -575,7 +552,7 @@ class CloudSimApp:
                      values=tuple("%s (%s)" % (n, i) for i, n in EMOTIONS.items()),
                      width=12).grid(row=1, column=3, padx=(0, 10), sticky=tk.W, pady=(4, 0))
         ttk.Label(p, text="(音调/情绪为官方引擎参数, WS 协议未公开, 可能不生效)",
-                  foreground="#999").grid(row=1, column=4, columnspan=4, sticky=tk.W, pady=(4, 0))
+                  foreground=theme.get("faint")).grid(row=1, column=4, columnspan=4, sticky=tk.W, pady=(4, 0))
         btns = ttk.Frame(f)
         btns.pack(fill=tk.X, padx=6, pady=(2, 6))
         ttk.Button(btns, text="合成", style="Purple.TButton",
@@ -585,7 +562,7 @@ class CloudSimApp:
         ttk.Button(btns, text="试听", command=self._on_synth_preview).pack(side=tk.LEFT)
         self.synth_status_var = tk.StringVar(value="")
         ttk.Label(btns, textvariable=self.synth_status_var,
-                  foreground="#7c4dff").pack(side=tk.LEFT, padx=8)
+                  foreground="#b09cff").pack(side=tk.LEFT, padx=8)
 
     def _synth_read_params(self):
         import re as _re
@@ -698,22 +675,27 @@ class CloudSimApp:
 
     # ---- 日志区 ----------------------------------------------------------
     def _build_log_area(self, parent):
+        c = theme.colors()
         nb = ttk.Notebook(parent)
         nb.pack(fill=tk.BOTH, expand=True)
         self.log_tabs = {}
         for name in ("对话", "原始帧"):
             f = ttk.Frame(nb)
             nb.add(f, text=name)
-            txt = tk.Text(f, wrap=tk.WORD, state=tk.DISABLED)
+            txt = tk.Text(f, wrap=tk.WORD, state=tk.DISABLED, bg=c["card"],
+                          fg=c["text"], insertbackground=c["text"],
+                          selectbackground=c["select"], selectforeground=c["text"],
+                          relief=tk.FLAT, bd=0, highlightthickness=0,
+                          font=("Consolas", 10), padx=6, pady=4)
             sb_y = ttk.Scrollbar(f, orient=tk.VERTICAL, command=txt.yview)
             txt.configure(yscrollcommand=sb_y.set)
             txt.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
             sb_y.pack(side=tk.RIGHT, fill=tk.Y)
             self.log_tabs[name] = txt
-        # 对话 Tab 用颜色区分: 我=蓝, AI=绿
-        self.log_tabs["对话"].tag_config("me", foreground="#0066cc")
-        self.log_tabs["对话"].tag_config("ai", foreground="#008800")
-        self.log_tabs["对话"].tag_config("sys", foreground="#888888")
+        # 对话 Tab 用颜色区分: 我=蓝, AI=绿, 系统=灰
+        self.log_tabs["对话"].tag_config("me", foreground="#5ab0ff")
+        self.log_tabs["对话"].tag_config("ai", foreground="#31c48d")
+        self.log_tabs["对话"].tag_config("sys", foreground=c["muted"])
 
     # =====================================================================
     # 一键连接
@@ -831,7 +813,7 @@ class CloudSimApp:
         if self._synth_active and time.time() - self._synth_last_ts > 5:
             self._log("对话", "sys", "合成[%d] 超时(5s 无音频), 结束本条" % self._synth_seq)
             self._synth_finish_current()
-        self.root.after(REFRESH_MS, self._pump_queue)
+        self.after(REFRESH_MS, self._pump_queue)
 
     def _handle_event(self, evt):
         t = evt.get("type")
@@ -1131,40 +1113,40 @@ class CloudSimApp:
         txt.configure(state=tk.DISABLED)
         txt.see(tk.END)
 
-    _STATUS_BG = {"ok": "#d4edda", "busy": "#fff3cd", "err": "#f8d7da", "idle": "#f0f0f0"}
-
     def _set_status(self, msg, tone=None):
         self.status_var.set(msg)
-        bg = self._STATUS_BG.get(tone)
+        c = theme.colors()
+        bg = {"ok": c["ok_soft"], "busy": c["warn_soft"], "err": c["danger_soft"],
+              "idle": c["status_bg"]}.get(tone)
+        fg = {"ok": c["ok"], "busy": c["warn"], "err": c["danger"],
+              "idle": c["muted"]}.get(tone)
         try:
-            self.status_label.config(bg=bg)
+            self.status_label.config(bg=bg, fg=fg)
         except Exception:
             pass
 
+    def apply_theme(self):
+        """主题切换后刷新本页 tk 自绘控件 (main.py 调用)。"""
+        self._setup_style()
+        c = theme.colors()
+        for txt in (self.text_input, self.synth_text):
+            txt.config(bg=c["elevated"], fg=c["text"], insertbackground=c["text"],
+                       highlightbackground=c["border"])
+        for txt in self.log_tabs.values():
+            txt.config(bg=c["card"], fg=c["text"], insertbackground=c["text"],
+                       selectbackground=c["select"], selectforeground=c["text"])
+        self.log_tabs["对话"].tag_config("sys", foreground=c["muted"])
+        self.status_label.config(bg=c["status_bg"], fg=c["muted"])
 
-def main():
-    # pythonw (无窗口) 运行时 stdout/stderr 为 None: 重定向到 devnull,
-    # 否则 pygame banner 等 print 会抛 AttributeError 静默闪退
-    if sys.stdout is None:
-        sys.stdout = open(os.devnull, "w", encoding="utf-8")
-    if sys.stderr is None:
-        sys.stderr = open(os.devnull, "w", encoding="utf-8")
-    try:
-        root = tk.Tk()
-        app = CloudSimApp(root)
-        root.mainloop()
-    except Exception:
-        # 任何未捕获异常写入日志文件 (pythonw 下无控制台, 靠这个排查)
-        import traceback
+    def shutdown(self):
+        """主窗口关闭时调用: 断开连接并停播。"""
+        if self.joy:
+            try:
+                self.joy.disconnect()
+            except Exception:
+                pass
+            self.joy = None
         try:
-            log_path = os.path.join(cfg_mod.app_dir(), "cloud_sim.log")
-            with open(log_path, "a", encoding="utf-8") as f:
-                f.write("\n=== %s ===\n" % datetime.datetime.now())
-                traceback.print_exc(file=f)
+            self.player.stop()
         except Exception:
             pass
-        raise
-
-
-if __name__ == "__main__":
-    main()

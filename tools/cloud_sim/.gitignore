@@ -1,7 +1,0 @@
-credentials.json
-__pycache__/
-*.pyc
-mp3/
-build_pyi/
-dist/
-*.log
