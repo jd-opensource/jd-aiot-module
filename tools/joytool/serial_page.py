@@ -560,10 +560,10 @@ class SerialPage(tk.Frame):
     # 回包 aid = 请求 cmd | 0x8000 (固件约定)
     VOL_SET_CMD   = 0x0402   # 设置音量: payload[0]=vol(0..100)        -> rsp 0x8402 status
     VOL_GET_CMD   = 0x0401   # 获取音量                              -> rsp 0x8401 u8
-    GAIN_SET_CMD  = 0x0410   # 设置增益: payload=[mic,aec](0..19)     -> rsp 0x8410 status
+    GAIN_SET_CMD  = 0x0411   # 设置增益: payload=[mic,aec](0..19)     -> rsp 0x8411 status
     # 回包 aid
     VOL_RSP   = 0x8401
-    GAIN_RSP  = 0x8410
+    GAIN_RSP  = 0x8411
 
     def _at_frame(self, cmd, payload=b""):
         """组装 AT 帧: 魔数+版本+cmd+plen+payload+校验和。返回 hex 串供 _tx。"""
@@ -1328,7 +1328,7 @@ class SerialPage(tk.Frame):
         if self._factory_running:
             self._factory_resp_queue.put((aid, bytes(payload)))
         # 音频页状态: 音量/gain 回包投递给主线程更新右侧状态区 (无需进入产测模式)
-        if aid in (0x8401, 0x8410):
+        if aid in (0x8401, 0x8411):
             self._audio_state_queue.put((aid, bytes(payload)))
 
     # ---------------------------------------------------------------- 主线程消费

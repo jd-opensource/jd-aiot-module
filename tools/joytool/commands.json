@@ -290,7 +290,7 @@
   {
     "label": "熄屏",
     "hex": true,
-    "data": "41 54 00 01 02 04 00 01 01 9E",
+    "data": "41 54 00 01 02 FF 00 01 01 99",
     "delay_ms": 1000,
     "loop": true,
     "fmt": "status"
@@ -298,7 +298,7 @@
   {
     "label": "进入sleep",
     "hex": true,
-    "data": "41 54 00 01 02 04 00 01 00 9D",
+    "data": "41 54 00 01 02 FF 00 01 00 98",
     "delay_ms": 1000,
     "loop": true,
     "fmt": "status"

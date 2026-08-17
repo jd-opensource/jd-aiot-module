@@ -33,8 +33,8 @@ extern "C" {
 #define AT_CMD_RESTART_RSP                   0x8202
 #define AT_CMD_FACTORY_RESET_REQ             0x0203
 #define AT_CMD_FACTORY_RESET_RSP             0x8203
-#define AT_CMD_SLEEP_REQ                     0x0204
-#define AT_CMD_SLEEP_RSP                     0x8204
+#define AT_CMD_SLEEP_REQ                     0x02FF
+#define AT_CMD_SLEEP_RSP                     0x82FF
 
 /* ── 0x03xx — object model ───────────────────────────────────────────────── */
 #define SPEC_CMD_PROP_CHANGE_REPORT          0x0301
@@ -77,8 +77,8 @@ extern "C" {
 #define AT_CMD_TEXT2SPEECH_REQ               0x040E
 #define AT_CMD_TEXT2SPEECH_RSP               0x840E
 #define AT_CMD_ASR_TEXT                      0x040F  /* outbound notify: device -> module */
-#define AT_CMD_SET_GAIN_REQ                  0x0410
-#define AT_CMD_SET_GAIN_RSP                  0x8410
+#define AT_CMD_SET_GAIN_REQ                  0x0411
+#define AT_CMD_SET_GAIN_RSP                  0x8411
 
 /* ── 0x08xx — MCU host OTA ───────────────────────────────────────────────── */
 #define AT_CMD_WRITE_OTA_START               0x0801  /* us -> host: update ready */
