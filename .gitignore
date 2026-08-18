@@ -9,6 +9,10 @@ dependencies.lock
 # Legacy source tree — reference only, to be deleted after rewrite
 /temp_code/
 
+# PC-side cloud simulator (dev tool, not part of firmware)
+/tools/cloud_sim/
+/tools/serial_monitor/logs/
+
 # Editor / tooling
 .vscode/
 .joycode/
