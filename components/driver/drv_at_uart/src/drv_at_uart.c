@@ -70,9 +70,10 @@ typedef struct {
     uint16_t         rsp_action_id;
     uint8_t          payload[AT_UART_PAYLOAD_MAX];
     uint16_t         payload_len;
-    uint32_t         timeout_ms;
-    at_uart_rsp_cb_t rsp_cb;
-    void            *user_data;
+    uint32_t              timeout_ms;
+    at_uart_pre_send_cb_t pre_send;
+    at_uart_rsp_cb_t      rsp_cb;
+    void                 *user_data;
 } at_uart_cmd_t;
 
 static struct {
@@ -605,6 +606,16 @@ static void at_send_task(void *arg)
         /* XMODEM owns UART1 exclusively; drop anything that slipped through
            the enqueue guard so a stray AT frame can't corrupt the transfer. */
         if (s_g.mode == AT_UART_MODE_XMODEM) {
+            if (s_g.current_cmd.rsp_cb) {
+                s_g.current_cmd.rsp_cb(NULL, 0, s_g.current_cmd.user_data);
+            }
+            continue;
+        }
+        if (s_g.current_cmd.pre_send &&
+            !s_g.current_cmd.pre_send(s_g.current_cmd.user_data)) {
+            if (s_g.current_cmd.rsp_cb) {
+                s_g.current_cmd.rsp_cb(NULL, 0, s_g.current_cmd.user_data);
+            }
             continue;
         }
         (void)ulTaskNotifyTake(pdTRUE, 0);
@@ -648,8 +659,10 @@ static bool transceiver_send(const at_uart_cmd_t *cmd)
 
 /* ── public API ──────────────────────────────────────────────────────────── */
 
-bool drv_at_uart_send(uint16_t action_id, uint16_t rsp_action_id, const uint8_t *payload,
-                      uint16_t len, uint32_t timeout_ms, at_uart_rsp_cb_t rsp_cb, void *user_data)
+bool drv_at_uart_send_guarded(uint16_t action_id, uint16_t rsp_action_id,
+                              const uint8_t *payload, uint16_t len,
+                              uint32_t timeout_ms, at_uart_pre_send_cb_t pre_send,
+                              at_uart_rsp_cb_t rsp_cb, void *user_data)
 {
     if (len > AT_UART_PAYLOAD_MAX) {
         joyinside_log_err(TAG, "Send failed: payload %d exceeds max %d", len, AT_UART_PAYLOAD_MAX);
@@ -660,12 +673,20 @@ bool drv_at_uart_send(uint16_t action_id, uint16_t rsp_action_id, const uint8_t 
     cmd.rsp_action_id = rsp_action_id;
     cmd.payload_len = len;
     cmd.timeout_ms = timeout_ms;
+    cmd.pre_send = pre_send;
     cmd.rsp_cb = rsp_cb;
     cmd.user_data = user_data;
     if (len > 0 && payload) {
         memcpy(cmd.payload, payload, len);
     }
     return transceiver_send(&cmd);
+}
+
+bool drv_at_uart_send(uint16_t action_id, uint16_t rsp_action_id, const uint8_t *payload,
+                      uint16_t len, uint32_t timeout_ms, at_uart_rsp_cb_t rsp_cb, void *user_data)
+{
+    return drv_at_uart_send_guarded(action_id, rsp_action_id, payload, len,
+                                    timeout_ms, NULL, rsp_cb, user_data);
 }
 
 bool drv_at_uart_raw_send(uint16_t action_id, const uint8_t *payload, uint16_t len)

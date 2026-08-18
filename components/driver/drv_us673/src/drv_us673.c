@@ -73,6 +73,8 @@
 #define BYLE_CODEC_SET_DEC_TYPE             0x011E
 #define BYLE_CODEC_SET_WAKE_ENABLE          0x0121
 #define BYLE_CODEC_SET_MIC_AEC_GAIN         0x0122
+#define BYLE_CODEC_SEND_ASR_TIMEOUT         0x0120
+#define BYLE_CODEC_CIAS_SEND_KEY_WORD       0x0309
 #define BYLE_CODEC_NET_PLAY_START_CODEC     0x0201
 #define BYLE_CODEC_PLAY_DATA_GET            0x020a
 #define BYLE_CODEC_PLAY_DATA_RECV           0x020b
@@ -1032,11 +1034,27 @@ bool drv_us673_is_ota_running(void)
     return s_g.ota_running;
 }
 
-void drv_us673_mic_stop(void)
+bool drv_us673_mic_stop(void)
 {
-    /* EXIT_WAKE_UP halts MIC->UART frames at the source (chat_active(false)
-       only drops PCM on the ESP32 side). Non-blocking; KWS unaffected. */
-    cias_send(BYLE_CODEC_EXIT_WAKE_UP, DEF_FILL, 0, NULL);
+    /* EXIT_WAKE_UP is a one-shot control frame: unlike playback data, US673
+       cannot request it again, so wait for queue capacity instead of dropping it. */
+    if (!s_g.running || s_bridge_active || !s_g.tx_queue) {
+        return false;
+    }
+
+    cias_tx_frame_t pkt = {0};
+    cias_head_t *head = (cias_head_t *)pkt.frame;
+    head->magic = CIAS_STANDARD_MAGIC;
+    head->type = BYLE_CODEC_EXIT_WAKE_UP;
+    head->version = 0x01;
+    head->fill_data = DEF_FILL;
+    pkt.total_len = sizeof(cias_head_t);
+
+    if (xQueueSend(s_g.tx_queue, &pkt, pdMS_TO_TICKS(50)) != pdTRUE) {
+        joyinside_log_warn(TAG, "TX queue full, MIC stop not queued");
+        return false;
+    }
+    return true;
 }
 
 void drv_us673_reset_owner(void)
@@ -1489,6 +1507,17 @@ static void cias_command_handler(uint16_t cmd, const uint8_t *data, uint16_t len
         case BYLE_CODEC_PCM_FINISH:
         case BYLE_CODEC_VAD_END:
         case BYLE_CODEC_EXIT_WAKE_UP:
+            break;
+        case BYLE_CODEC_SEND_ASR_TIMEOUT:
+            if (s_cb.on_offline_asr_timeout) {
+                s_cb.on_offline_asr_timeout(s_cb.ctx);
+            }
+            break;
+        case BYLE_CODEC_CIAS_SEND_KEY_WORD:
+            if (s_cb.on_offline_keyword && data && len > 0) {
+                joyinside_log_info(TAG, "Offline keyword: %.*s", (int)len, (const char *)data);
+                s_cb.on_offline_keyword(data, len, s_cb.ctx);
+            }
             break;
         case BYLE_CODEC_PLAY_DATA_GET:
             play_on_data_get();

@@ -20,8 +20,31 @@ static void on_us673_wake(void *ctx)
 {
     (void)ctx;
     /* Runs on the driver RX task; post is non-blocking. */
-    app_event_post(APP_EVT_WAKEUP);
+    if (app_event_post(APP_EVT_WAKEUP) != ESP_OK) {
+        joyinside_log_warn(TAG, "Wake event dropped");
+    }
 }
+
+#ifdef CONFIG_OFFLINE_KEYWORD_ENABLE
+static void on_us673_offline_keyword(const uint8_t *data, uint16_t len, void *ctx)
+{
+    (void)ctx;
+    if (app_event_post_data(APP_EVT_OFFLINE_KEYWORD, data, len) != ESP_OK) {
+        joyinside_log_warn(TAG, "Offline keyword event dropped");
+    }
+}
+
+static void on_us673_offline_asr_timeout(void *ctx)
+{
+    (void)ctx;
+    if (app_event_post(APP_EVT_OFFLINE_ASR_TIMEOUT) != ESP_OK) {
+        joyinside_log_warn(TAG, "Offline ASR timeout event dropped");
+        if (!drv_us673_mic_stop()) {
+            joyinside_log_warn(TAG, "Failed to queue offline MIC stop");
+        }
+    }
+}
+#endif
 
 static void on_us673_reply_finished(void *ctx)
 {
@@ -94,6 +117,10 @@ static esp_err_t svc_audio_init(void *ctx)
     (void)ctx;
     drv_us673_config_t cfg = {
         .on_wake = on_us673_wake,
+#ifdef CONFIG_OFFLINE_KEYWORD_ENABLE
+        .on_offline_keyword = on_us673_offline_keyword,
+        .on_offline_asr_timeout = on_us673_offline_asr_timeout,
+#endif
         .on_reply_finished = on_us673_reply_finished,
         .multi_dialogue = on_multi_dialogue,
     };

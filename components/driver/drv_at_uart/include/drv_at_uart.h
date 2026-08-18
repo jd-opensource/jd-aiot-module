@@ -31,6 +31,14 @@ extern "C" {
 typedef void (*at_uart_rsp_cb_t)(const uint8_t *payload, uint16_t len, void *user_data);
 
 /**
+ * @brief  Optional last-moment eligibility check for a queued command
+ *
+ * @note   Runs on the AT TX task immediately before writing the frame. Returning
+ *         false cancels the command and completes rsp_cb with (NULL, 0).
+ */
+typedef bool (*at_uart_pre_send_cb_t)(void *user_data);
+
+/**
  * @brief  Async dispatch callback for unsolicited / unmatched frames
  *
  * @param[in]  action_id  Frame action id
@@ -65,6 +73,17 @@ esp_err_t drv_at_uart_init(const drv_at_uart_config_t *config);
  */
 bool drv_at_uart_send(uint16_t action_id, uint16_t rsp_action_id, const uint8_t *payload,
                       uint16_t len, uint32_t timeout_ms, at_uart_rsp_cb_t rsp_cb, void *user_data);
+
+/**
+ * @brief  Send a command only if @p pre_send still allows it at TX time
+ *
+ * @note   Same response contract as drv_at_uart_send(). If the queued command is
+ *         cancelled by @p pre_send, rsp_cb is invoked once with (NULL, 0).
+ */
+bool drv_at_uart_send_guarded(uint16_t action_id, uint16_t rsp_action_id,
+                              const uint8_t *payload, uint16_t len,
+                              uint32_t timeout_ms, at_uart_pre_send_cb_t pre_send,
+                              at_uart_rsp_cb_t rsp_cb, void *user_data);
 
 /**
  * @brief  Send a fire-and-forget frame (no response tracking)

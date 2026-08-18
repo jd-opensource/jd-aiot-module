@@ -25,6 +25,8 @@ extern "C" {
  */
 typedef struct {
     void (*on_wake)(void *ctx);                              /*!< US673 reported a wake word */
+    void (*on_offline_keyword)(const uint8_t *data, uint16_t len, void *ctx); /*!< Local ASR text (0x0309) */
+    void (*on_offline_asr_timeout)(void *ctx);                /*!< Local ASR window ended (0x0120) */
     void (*on_uplink_ready)(void *ctx);                      /*!< One opus packet was queued for uplink */
     void (*on_reply_finished)(void *ctx);                    /*!< A cloud reply finished playing (0x020d) */
     bool (*audio_enabled)(void *ctx);                        /*!< Mic/wake enabled? Default (NULL): true */
@@ -140,7 +142,7 @@ bool drv_us673_get_wake_enable(void);             /*!< current mic/wake-enable s
 bool drv_us673_get_last_wake_rms(float *rms);     /*!< 0x0102 wake-energy RMS (normalized 0..1); false if US673 sent none */
 void drv_us673_set_ota_running(bool running);     /*!< mark US673 OTA in progress: suppresses wake + prompts (drv-owned SoT) */
 bool drv_us673_is_ota_running(void);              /*!< current OTA-in-progress state (rx path reads unlocked) */
-void drv_us673_mic_stop(void);                    /*!< Stop recording at the source (CIAS EXIT_WAKE_UP); non-blocking */
+bool drv_us673_mic_stop(void);                    /*!< Queue CIAS EXIT_WAKE_UP to stop recording at the source */
 void drv_us673_prompt_mute_begin(void);           /*!< single-turn: drop uplink during wake prompt (cleared on prompt done/interrupt) */
 void drv_us673_power_on(void);                    /*!< IO9 low = on */
 void drv_us673_power_off(void);                   /*!< IO9 high = off (latched through deep sleep) */

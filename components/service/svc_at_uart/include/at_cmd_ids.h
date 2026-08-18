@@ -77,6 +77,8 @@ extern "C" {
 #define AT_CMD_TEXT2SPEECH_REQ               0x040E
 #define AT_CMD_TEXT2SPEECH_RSP               0x840E
 #define AT_CMD_ASR_TEXT                      0x040F  /* outbound notify: device -> module */
+#define AT_CMD_OFFLINE_KEYWORD_REQ           0x0410  /* outbound request: raw UTF-8 keyword */
+#define AT_CMD_OFFLINE_KEYWORD_RSP           0x841F  /* product protocol exception: not REQ | 0x8000 */
 #define AT_CMD_SET_GAIN_REQ                  0x0411
 #define AT_CMD_SET_GAIN_RSP                  0x8411
 

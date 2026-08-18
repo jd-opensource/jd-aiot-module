@@ -17,12 +17,16 @@
 #include "ai_chat_timer.h"
 #include "ai_reconnect.h"
 #include "ai_dialogue.h"
+#include "ai_offline_keyword.h"
 #include "drv_us673.h"
 #include "ai_book.h"
 
 static const char *TAG = "ai_cloud";
 
 static volatile bool s_connecting;
+#ifdef CONFIG_OFFLINE_KEYWORD_ENABLE
+static bool s_offline_keyword_ready;
+#endif
 
 static bool wifi_is_ready(void)
 {
@@ -99,8 +103,24 @@ static void on_near_wake_win(const app_event_t *evt, void *ctx)
     drv_us673_reset_owner();
     drv_us673_uplink_block_clear();
 
-    if (!wifi_is_ready() || !ai_ws_client_is_connected()) {
-        /* Not ready: prompt the failure and make sure recording is off. */
+    bool offline = !wifi_is_ready() || !ai_ws_client_is_connected();
+#ifdef CONFIG_OFFLINE_KEYWORD_ENABLE
+    if (s_offline_keyword_ready) {
+        ai_offline_keyword_on_wake(offline);
+        if (offline) {
+            /* Close stale cloud state without EXIT_WAKE_UP: US673 must keep its local
+               ASR session alive until the 0x0120 window-end report. */
+            drv_us673_set_chat_active(false);
+            ai_session_clear_ready();
+            ai_dialogue_set_active(false);
+            ai_chat_timer_stop();
+            drv_us673_play_prompt("I_comeon.mp3");
+            return;
+        }
+    }
+#endif
+    if (offline) {
+        /* Feature disabled/unavailable: preserve the legacy wake behavior. */
         drv_us673_play_prompt("wifi_connect_failed.mp3");
         drv_us673_set_chat_active(false);
         return;
@@ -207,6 +227,16 @@ static esp_err_t ai_cloud_init(void *ctx)
         joyinside_log_err(TAG, "ai_chat_timer_init failed: %s", esp_err_to_name(err));
         return err;
     }
+
+#ifdef CONFIG_OFFLINE_KEYWORD_ENABLE
+    err = ai_offline_keyword_init();
+    if (err != ESP_OK) {
+        joyinside_log_err(TAG, "ai_offline_keyword_init failed, using legacy offline wake: %s",
+                          esp_err_to_name(err));
+    } else {
+        s_offline_keyword_ready = true;
+    }
+#endif
 
     err = ai_reconnect_init();
     if (err != ESP_OK) {

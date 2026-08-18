@@ -11,6 +11,7 @@ idf_component_register(
         "src/ai_chat_timer.c"
         "src/ai_reconnect.c"
         "src/ai_dialogue.c"
+        "src/ai_offline_keyword.c"
         "src/ai_book.c"
     INCLUDE_DIRS
         "include"

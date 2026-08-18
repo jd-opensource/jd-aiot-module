@@ -49,6 +49,8 @@ typedef enum {
     APP_EVT_VOLUME_CHANGED,       /*!< Speaker volume changed; payload is int volume */
     APP_EVT_AUDIO_ENABLE_CHANGED, /*!< Mic/audio-enable changed; payload is uint8_t enabled */
     APP_EVT_AI_REPLY_FINISHED,    /*!< A cloud reply finished playing (US673 0x020d) */
+    APP_EVT_OFFLINE_KEYWORD,      /*!< US673 local ASR text (0x0309); payload is raw UTF-8 bytes */
+    APP_EVT_OFFLINE_ASR_TIMEOUT,  /*!< US673 local ASR window ended (0x0120) */
 
     /* System control */
     APP_EVT_SYS_STATE_CHANGED,    /*!< app_system state changed; payload is uint8_t app_sys_state_t */
