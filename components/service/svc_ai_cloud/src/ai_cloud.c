@@ -24,9 +24,7 @@
 static const char *TAG = "ai_cloud";
 
 static volatile bool s_connecting;
-#ifdef CONFIG_OFFLINE_KEYWORD_ENABLE
 static bool s_offline_keyword_ready;
-#endif
 
 static bool wifi_is_ready(void)
 {
@@ -104,7 +102,6 @@ static void on_near_wake_win(const app_event_t *evt, void *ctx)
     drv_us673_uplink_block_clear();
 
     bool offline = !wifi_is_ready() || !ai_ws_client_is_connected();
-#ifdef CONFIG_OFFLINE_KEYWORD_ENABLE
     if (s_offline_keyword_ready) {
         ai_offline_keyword_on_wake(offline);
         if (offline) {
@@ -118,9 +115,8 @@ static void on_near_wake_win(const app_event_t *evt, void *ctx)
             return;
         }
     }
-#endif
     if (offline) {
-        /* Feature disabled/unavailable: preserve the legacy wake behavior. */
+        /* Init failed: preserve the legacy wake behavior. */
         drv_us673_play_prompt("wifi_connect_failed.mp3");
         drv_us673_set_chat_active(false);
         return;
@@ -223,7 +219,6 @@ static esp_err_t ai_cloud_init(void *ctx)
         return err;
     }
 
-#ifdef CONFIG_OFFLINE_KEYWORD_ENABLE
     err = ai_offline_keyword_init();
     if (err != ESP_OK) {
         joyinside_log_err(TAG, "ai_offline_keyword_init failed, using legacy offline wake: %s",
@@ -231,7 +226,6 @@ static esp_err_t ai_cloud_init(void *ctx)
     } else {
         s_offline_keyword_ready = true;
     }
-#endif
 
     err = ai_reconnect_init();
     if (err != ESP_OK) {

@@ -60,13 +60,6 @@ config VOICE_PATH
 	help
 	  "Set the voice partition path."
 
-config OFFLINE_KEYWORD_ENABLE
-	bool "Enable US673 offline keyword forwarding"
-	default n
-	help
-	  Enable handling supported US673 offline keywords locally or by the MCU.
-	  When disabled, offline wake keeps the legacy network-failure flow.
-
 config NEAR_WAKE_ENABLE_DEFAULT
 	bool "Near-wake arbitration default state"
 	default n

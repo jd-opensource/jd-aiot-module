@@ -25,7 +25,6 @@ static void on_us673_wake(void *ctx)
     }
 }
 
-#ifdef CONFIG_OFFLINE_KEYWORD_ENABLE
 static void on_us673_offline_keyword(const uint8_t *data, uint16_t len, void *ctx)
 {
     (void)ctx;
@@ -44,7 +43,6 @@ static void on_us673_offline_asr_timeout(void *ctx)
         }
     }
 }
-#endif
 
 static void on_us673_reply_finished(void *ctx)
 {
@@ -117,10 +115,8 @@ static esp_err_t svc_audio_init(void *ctx)
     (void)ctx;
     drv_us673_config_t cfg = {
         .on_wake = on_us673_wake,
-#ifdef CONFIG_OFFLINE_KEYWORD_ENABLE
         .on_offline_keyword = on_us673_offline_keyword,
         .on_offline_asr_timeout = on_us673_offline_asr_timeout,
-#endif
         .on_reply_finished = on_us673_reply_finished,
         .multi_dialogue = on_multi_dialogue,
     };
