@@ -20,4 +20,7 @@ dependencies.lock
 /.reasonix/
 /reasonix.toml
 
+# Claude (agent tooling, incl. worktrees)
+/.claude/
+
 /images/
