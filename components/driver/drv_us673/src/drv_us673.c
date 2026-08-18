@@ -114,7 +114,11 @@ static inline bool play_is_prompt(play_state_t s) { return s >= PLAY_PROMPT_STOP
 enum { PARSE_STATE_MAGIC = 0, PARSE_STATE_HEADER, PARSE_STATE_DATA };
 
 typedef struct { int len; uint8_t data[ENCODE_DATA_MAX_LEN]; } encode_packet_t;
-typedef struct { uint16_t total_len; uint8_t frame[CIAS_FRAME_BUF_LEN]; } cias_tx_frame_t;
+typedef struct {
+    uint16_t total_len;
+    bool ota_allowed;
+    uint8_t frame[CIAS_FRAME_BUF_LEN];
+} cias_tx_frame_t;
 typedef struct { uint32_t owner_gen; char path[PROMPT_PATH_MAX]; } prompt_request_t;
 
 #define CLOUD_DRAIN_WDT_US      (25 * 1000 * 1000)
@@ -147,6 +151,7 @@ static struct {
 
     QueueHandle_t tx_queue;
     QueueHandle_t encode_queue;
+    SemaphoreHandle_t tx_mutex;
 
     SemaphoreHandle_t play_mutex;
     volatile play_state_t play;   /* RX hot path reads unlocked for prompt uplink gating */
@@ -178,6 +183,7 @@ static struct {
        GET path generate/loop PCM and suppress wake reporting. */
     int factory_tone;
     int factory_phase;
+    bool factory_transition;
 
     struct { uint8_t *buf; int len; int read; } prompt;
 
@@ -211,6 +217,7 @@ static drv_us673_host_sink_cb_t s_bridge_host_sink;
 static bool cb_audio_enabled(void)  { return s_cb.audio_enabled  ? s_cb.audio_enabled(s_cb.ctx)  : true; }
 static bool cb_chat_active(void)    { return s_g.chat_active ? true : (s_cb.chat_active ? s_cb.chat_active(s_cb.ctx) : false); }
 static bool cb_multi_dialogue(void) { return s_cb.multi_dialogue ? s_cb.multi_dialogue(s_cb.ctx) : true; }
+static bool cias_queue_mic_stop(bool ota_allowed);
 
 void drv_us673_set_chat_active(bool active)
 {
@@ -251,43 +258,52 @@ static void cias_log_frame(const char *dir, uint16_t cmd, const uint8_t *buf, in
     }
 }
 
-static void cias_send(uint16_t cmd, uint32_t fill, int len, const uint8_t *buf)
+static bool cias_send_ex(uint16_t cmd, uint32_t fill, int len, const uint8_t *buf, bool ota_allowed)
 {
-    if (!s_g.running) {
-        return;
+    if (!s_g.running || s_bridge_active) {
+        return false;
     }
-    if (s_bridge_active) {
-        return;   /* bridged: UART2 carries only raw PC<->US673 bytes, no CIAS frames */
+    if (s_g.ota_running && !ota_allowed) {
+        return false;
     }
-    int total_len = sizeof(cias_head_t) + len;
-    if (total_len > CIAS_FRAME_BUF_LEN) {
-        return;
+    if (len < 0 || len > CIAS_MAX_DATA_LEN || (len > 0 && !buf)) {
+        joyinside_log_warn(TAG, "TX reject invalid frame cmd=0x%04X len=%d", cmd, len);
+        return false;
     }
 
-    cias_tx_frame_t pkt;
+    int total_len = sizeof(cias_head_t) + len;
+    cias_tx_frame_t pkt = {0};
     cias_head_t *head = (cias_head_t *)pkt.frame;
     head->magic = CIAS_STANDARD_MAGIC;
     head->type = cmd;
     head->len = len;
     head->version = 0x01;
     head->fill_data = fill;
-    head->checksum = 0;
-    if (len > 0 && buf) {
+    if (len > 0) {
         memcpy(pkt.frame + sizeof(cias_head_t), buf, len);
         head->checksum = cias_checksum(buf, len);
     }
     pkt.total_len = total_len;
+    pkt.ota_allowed = ota_allowed;
 
-    /* Non-blocking (called under play_mutex); full queue drops the frame and
-       US673 re-GETs, so drops self-heal. */
+    /* Non-blocking: retryable play/OTA data is re-requested by the peer; OTA
+       takeover empties the queue before its boundary commands are enqueued. */
     if (xQueueSend(s_g.tx_queue, &pkt, 0) != pdTRUE) {
         joyinside_log_warn(TAG, "TX queue full, dropped frame cmd=0x%04X", cmd);
+        return false;
     }
+    return true;
+}
+
+static void cias_send(uint16_t cmd, uint32_t fill, int len, const uint8_t *buf)
+{
+    (void)cias_send_ex(cmd, fill, len, buf, false);
 }
 
 void drv_us673_cias_send_raw(uint16_t cmd, const uint8_t *data, uint16_t len)
 {
-    cias_send(cmd, DEF_FILL, len, data);
+    bool ota_frame = (cmd & 0xFF00) == 0x0500;
+    cias_send_ex(cmd, DEF_FILL, len, data, ota_frame);
 }
 
 void drv_us673_set_ota_frame_handler(drv_us673_ota_frame_cb_t cb, void *ctx)
@@ -318,7 +334,12 @@ static int bridge_silent_vprintf(const char *fmt, va_list ap)
 
 void drv_us673_bridge_enter(void)
 {
-    if (s_bridge_active) {
+    if (!s_g.tx_mutex) {
+        return;
+    }
+    xSemaphoreTake(s_g.tx_mutex, portMAX_DELAY);
+    if (s_bridge_active || s_g.ota_running || s_g.factory_transition) {
+        xSemaphoreGive(s_g.tx_mutex);
         return;
     }
     esp_log_level_set("*", ESP_LOG_NONE);
@@ -326,10 +347,11 @@ void drv_us673_bridge_enter(void)
     s_bridge_last_us = esp_timer_get_time();
     s_bridge_exit_match = 0;
     s_bridge_active = true;
-    /* Flush queued CIAS frames; TX task also re-checks s_bridge_active. */
+    /* Flush queued CIAS frames while the TX task is excluded. */
     if (s_g.tx_queue) {
         xQueueReset(s_g.tx_queue);
     }
+    xSemaphoreGive(s_g.tx_mutex);
 }
 
 void drv_us673_bridge_forward(const uint8_t *data, int len)
@@ -362,14 +384,18 @@ static void cias_tx_task(void *arg)
             }
             continue;
         }
+        xSemaphoreTake(s_g.tx_mutex, portMAX_DELAY);
         if (!s_g.running) {
+            xSemaphoreGive(s_g.tx_mutex);
             break;
         }
-        if (s_bridge_active) {
-            continue;   /* TOCTOU re-check: drop residual frames, keep the byte stream clean */
+        cias_head_t *h = (cias_head_t *)pkt.frame;
+        if (s_bridge_active || (s_g.ota_running && !pkt.ota_allowed)) {
+            xSemaphoreGive(s_g.tx_mutex);
+            continue;
         }
         uart_write_bytes(CIAS_UART_NUM, pkt.frame, pkt.total_len);
-        cias_head_t *h = (cias_head_t *)pkt.frame;
+        xSemaphoreGive(s_g.tx_mutex);
         if (h->type != BYLE_CODEC_PLAY_DATA_RECV && h->type != BYLE_CODEC_OTA_DATA) {
             cias_log_frame("TX", h->type, pkt.frame + sizeof(cias_head_t), h->len);
         }
@@ -746,12 +772,17 @@ static void play_data_write(const uint8_t *data, int len, bool require_book)
 
     xSemaphoreTake(s_g.play_mutex, portMAX_DELAY);
 
+    if (s_g.ota_running) {
+        xSemaphoreGive(s_g.play_mutex);
+        return;
+    }
     if (require_book && !s_g.cloud.is_book) {
         xSemaphoreGive(s_g.play_mutex);
         return;
     }
 
     if (play_is_prompt(s_g.play)) {
+        s_g.round_gen = s_g.owner_gen;   /* buffered stream belongs to the current post-wake round */
         play_ring_write(data, len);
         s_g.stat.in += len;
         xSemaphoreGive(s_g.play_mutex);
@@ -845,8 +876,27 @@ static void cias_config_after_ready(void)
     drv_us673_set_wake_enable(s_g.wake_enable);
 }
 
+static void factory_transition_end(void)
+{
+    xSemaphoreTake(s_g.tx_mutex, portMAX_DELAY);
+    s_g.factory_transition = false;
+    xSemaphoreGive(s_g.tx_mutex);
+}
+
 void drv_us673_factory_audio(int mode)
 {
+    if (!s_g.tx_mutex) {
+        return;
+    }
+    xSemaphoreTake(s_g.tx_mutex, portMAX_DELAY);
+    if (s_bridge_active || s_g.ota_running || s_g.factory_transition) {
+        xSemaphoreGive(s_g.tx_mutex);
+        joyinside_log_warn(TAG, "Factory audio ignored during bridge/OTA/transition");
+        return;
+    }
+    s_g.factory_transition = true;
+    xSemaphoreGive(s_g.tx_mutex);
+
     if (mode == FACTORY_TONE_OFF) {
         /* Off: reset local state, then power-cycle US673 (no clean stop cmd). */
         xSemaphoreTake(s_g.play_mutex, portMAX_DELAY);
@@ -865,6 +915,7 @@ void drv_us673_factory_audio(int mode)
         vTaskDelay(pdMS_TO_TICKS(500));   /* let US673 boot */
         cias_config_after_ready();        /* re-handshake + push MP3/OPUS config */
         joyinside_log_info(TAG, "Factory audio exit: US673 restarted and reconfigured");
+        factory_transition_end();
         return;
     }
 
@@ -894,6 +945,7 @@ void drv_us673_factory_audio(int mode)
         cias_send(BYLE_CODEC_NET_PLAY_START_CODEC, DEF_FILL, 0, NULL);
         xSemaphoreGive(s_g.play_mutex);
         joyinside_log_info(TAG, "Factory MIC->SPK loopback started");
+        factory_transition_end();
         return;
     }
 
@@ -903,6 +955,7 @@ void drv_us673_factory_audio(int mode)
     xSemaphoreGive(s_g.play_mutex);
     joyinside_log_info(TAG, "Factory audio started: %s",
              s_g.factory_tone == FACTORY_TONE_1KHZ ? "1kHz" : "silence");
+    factory_transition_end();
 }
 
 void drv_us673_play_reset(void)
@@ -1024,9 +1077,78 @@ bool drv_us673_get_wake_enable(void)
     return s_g.wake_enable;
 }
 
-void drv_us673_set_ota_running(bool running)
+esp_err_t drv_us673_ota_begin(void)
 {
-    s_g.ota_running = running;   /* single-byte store, read unlocked by the CIAS RX task */
+    if (!s_g.running || !s_g.play_mutex || !s_g.tx_mutex || !s_g.tx_queue) {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    /* First acquire the physical transport. Until this block commits, no
+       playback state is destroyed, so every failure can cleanly reopen CIAS. */
+    xSemaphoreTake(s_g.tx_mutex, portMAX_DELAY);
+    if (s_bridge_active || s_g.ota_running || s_g.factory_transition) {
+        xSemaphoreGive(s_g.tx_mutex);
+        return ESP_ERR_INVALID_STATE;
+    }
+    s_g.ota_running = true;
+    xQueueReset(s_g.tx_queue);
+    esp_err_t err = uart_wait_tx_done(CIAS_UART_NUM, pdMS_TO_TICKS(100));
+    if (err != ESP_OK) {
+        s_g.ota_running = false;
+        xSemaphoreGive(s_g.tx_mutex);
+        joyinside_log_err(TAG, "OTA begin: UART did not quiesce: %s", esp_err_to_name(err));
+        return err;
+    }
+    bool mic_queued = cias_queue_mic_stop(true);
+    bool stop_queued = cias_send_ex(BYLE_CODEC_INTERRUPT_TTS_PLAY, DEF_FILL, 0, NULL, true);
+    if (!mic_queued || !stop_queued) {
+        xQueueReset(s_g.tx_queue);
+        s_g.ota_running = false;
+        xSemaphoreGive(s_g.tx_mutex);
+        joyinside_log_err(TAG, "OTA begin: failed to queue quiesce controls");
+        return ESP_FAIL;
+    }
+
+    xSemaphoreTake(s_g.play_mutex, portMAX_DELAY);
+    bool waiting_prompt = play_is_prompt(s_g.play);
+    s_g.owner_gen++;
+    s_g.play = PLAY_IDLE;
+    s_g.play_started = false;
+    s_g.prompt.len = 0;
+    s_g.prompt.read = 0;
+    s_g.factory_tone = FACTORY_TONE_OFF;
+    play_ring_reset();
+    drain_wdt_disarm();
+    s_g.cloud.tts_done = false;
+    s_g.cloud.end_sent = false;
+    s_g.cloud.parked_get = false;
+    s_g.cloud.hd_block = false;
+    s_g.cloud.underrun = false;
+    s_g.cloud.is_book = false;
+    s_g.cloud.prebuffering = false;
+    s_g.cloud.prebuf_since = 0;
+    s_g.cloud.followup_mic = false;
+    s_g.cloud.book_lead_pending = false;
+    s_g.cloud.book_skip = 0;
+    book_lead_len = 0;
+    xSemaphoreGive(s_g.play_mutex);
+    xSemaphoreGive(s_g.tx_mutex);
+
+    if (s_g.prompt_queue) {
+        xQueueReset(s_g.prompt_queue);
+    }
+    if (waiting_prompt) {
+        xSemaphoreGive(s_g.prompt_done_sem);
+    }
+    xSemaphoreGive(s_g.prompt_get_sem);
+    drv_us673_encode_reset();
+    joyinside_log_info(TAG, "US673 CIAS channel reserved for OTA; stop controls queued");
+    return ESP_OK;
+}
+
+void drv_us673_ota_abort(void)
+{
+    s_g.ota_running = false;
 }
 
 bool drv_us673_is_ota_running(void)
@@ -1034,12 +1156,15 @@ bool drv_us673_is_ota_running(void)
     return s_g.ota_running;
 }
 
-bool drv_us673_mic_stop(void)
+static bool cias_queue_mic_stop(bool ota_allowed)
 {
     /* EXIT_WAKE_UP is a one-shot control frame: unlike playback data, US673
        cannot request it again, so wait for queue capacity instead of dropping it. */
     if (!s_g.running || s_bridge_active || !s_g.tx_queue) {
         return false;
+    }
+    if (s_g.ota_running && !ota_allowed) {
+        return true;   /* OTA takeover already queued the definitive MIC stop */
     }
 
     cias_tx_frame_t pkt = {0};
@@ -1049,12 +1174,18 @@ bool drv_us673_mic_stop(void)
     head->version = 0x01;
     head->fill_data = DEF_FILL;
     pkt.total_len = sizeof(cias_head_t);
+    pkt.ota_allowed = ota_allowed;
 
     if (xQueueSend(s_g.tx_queue, &pkt, pdMS_TO_TICKS(50)) != pdTRUE) {
         joyinside_log_warn(TAG, "TX queue full, MIC stop not queued");
         return false;
     }
     return true;
+}
+
+bool drv_us673_mic_stop(void)
+{
+    return cias_queue_mic_stop(false);
 }
 
 void drv_us673_reset_owner(void)
@@ -1182,6 +1313,11 @@ bool drv_us673_play_prompt(const char *name)
     /* Linearize enqueue with reset_owner: a wake after this point retires the
        queued request by advancing owner_gen. */
     xSemaphoreTake(s_g.play_mutex, portMAX_DELAY);
+    if (s_g.ota_running) {
+        xSemaphoreGive(s_g.play_mutex);
+        joyinside_log_warn(TAG, "OTA started while queuing prompt, dropped %s", req.path);
+        return false;
+    }
     req.owner_gen = s_g.owner_gen;
     BaseType_t queued = xQueueSend(s_g.prompt_queue, &req, 0);
     xSemaphoreGive(s_g.play_mutex);
@@ -1572,7 +1708,9 @@ static void cias_command_handler(uint16_t cmd, const uint8_t *data, uint16_t len
             }
             break;
         case BYLE_CODEC_PLAY_DATA_GET:
-            play_on_data_get();
+            if (!s_g.ota_running) {
+                play_on_data_get();
+            }
             break;
         case BYLE_CODEC_PLAY_TTS_END:
             play_on_tts_end();
@@ -1745,6 +1883,7 @@ static void cias_free_resources(void)
     if (s_g.prompt_queue)    { vQueueDelete(s_g.prompt_queue); s_g.prompt_queue = NULL; }
     if (s_g.prompt.buf)      { app_mem_free(s_g.prompt.buf); s_g.prompt.buf = NULL; }
     if (s_g.play_mutex)      { vSemaphoreDelete(s_g.play_mutex); s_g.play_mutex = NULL; }
+    if (s_g.tx_mutex)        { vSemaphoreDelete(s_g.tx_mutex); s_g.tx_mutex = NULL; }
     if (s_g.send_scratch)    { app_mem_free(s_g.send_scratch); s_g.send_scratch = NULL; }
     if (s_g.audio_ready_sem) { vSemaphoreDelete(s_g.audio_ready_sem); s_g.audio_ready_sem = NULL; }
     if (s_g.tx_queue)        { vQueueDeleteWithCaps(s_g.tx_queue); s_g.tx_queue = NULL; }
@@ -1794,13 +1933,14 @@ esp_err_t drv_us673_init(const drv_us673_config_t *config)
     s_g.prompt.buf = app_mem_alloc_psram(PROMPT_BUF_SIZE);
     s_g.audio_ready_sem = xSemaphoreCreateBinary();
     s_g.play_mutex = xSemaphoreCreateMutex();
+    s_g.tx_mutex = xSemaphoreCreateMutex();
     s_g.prompt_queue = xQueueCreate(PROMPT_QUEUE_LEN, sizeof(prompt_request_t));
     s_g.prompt_stop_sem = xSemaphoreCreateBinary();
     s_g.prompt_done_sem = xSemaphoreCreateBinary();
     s_g.prompt_get_sem = xSemaphoreCreateBinary();
     if (!s_g.encode_queue || !s_g.tx_queue || !s_g.ring.buf || !s_g.send_scratch ||
-        !s_g.prompt.buf || !s_g.audio_ready_sem || !s_g.play_mutex || !s_g.prompt_queue ||
-        !s_g.prompt_stop_sem || !s_g.prompt_done_sem || !s_g.prompt_get_sem) {
+        !s_g.prompt.buf || !s_g.audio_ready_sem || !s_g.play_mutex || !s_g.tx_mutex ||
+        !s_g.prompt_queue || !s_g.prompt_stop_sem || !s_g.prompt_done_sem || !s_g.prompt_get_sem) {
         joyinside_log_err(TAG, "Init failed: out of memory for buffers/queues");
         cias_free_resources();
         return ESP_ERR_NO_MEM;

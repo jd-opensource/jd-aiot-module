@@ -140,8 +140,9 @@ void drv_us673_set_mic_aec_gain(uint8_t mic_gain, uint8_t aec_gain);  /*!< MIC/A
 void drv_us673_set_wake_enable(bool enable);      /*!< false suppresses KWS wake on US673 */
 bool drv_us673_get_wake_enable(void);             /*!< current mic/wake-enable state (audio_enable SoT) */
 bool drv_us673_get_last_wake_rms(float *rms);     /*!< 0x0102 wake-energy RMS (normalized 0..1); false if US673 sent none */
-void drv_us673_set_ota_running(bool running);     /*!< mark US673 OTA in progress: suppresses wake + prompts (drv-owned SoT) */
-bool drv_us673_is_ota_running(void);              /*!< current OTA-in-progress state (rx path reads unlocked) */
+esp_err_t drv_us673_ota_begin(void);               /*!< Exclusively quiesce CIAS audio and enter US673 OTA mode */
+void drv_us673_ota_abort(void);                     /*!< Clear the OTA gate only when the OTA worker never started */
+bool drv_us673_is_ota_running(void);               /*!< current OTA-in-progress state (rx path reads unlocked) */
 bool drv_us673_mic_stop(void);                    /*!< Queue CIAS EXIT_WAKE_UP to stop recording at the source */
 void drv_us673_power_on(void);                    /*!< IO9 low = on */
 void drv_us673_power_off(void);                   /*!< IO9 high = off (latched through deep sleep) */
