@@ -15,6 +15,8 @@
 #include <stdint.h>
 #include <stdbool.h>
 
+#include "esp_err.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -70,6 +72,9 @@ void joyinside_ota_start(const char *url, ota_cb_t cb, char *md5, void *usr_data
  */
 bool joyinside_ota_is_running(void);
 
+/** Restore and verify the currently running app as the next boot target. */
+esp_err_t joyinside_ota_restore_running_boot(void);
+
 /* ---- Combined-firmware header ---- */
 
 #define OTA_COMBINED_MAGIC       0x55673341
@@ -98,8 +103,9 @@ typedef struct {
  * @brief  US673-push callback; registered by the owner of the CIAS OTA path
  *
  * @param[in]  mcu_size  US673 firmware size in bytes
+ * @return ESP_OK once the asynchronous push worker owns the channel
  */
-typedef void (*us673_ota_start_fn)(uint32_t mcu_size);
+typedef esp_err_t (*us673_ota_start_fn)(uint32_t mcu_size);
 
 /**
  * @brief  Register the US673 CIAS OTA push callback

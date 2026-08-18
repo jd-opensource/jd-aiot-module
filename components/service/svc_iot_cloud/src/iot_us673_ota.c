@@ -16,6 +16,8 @@
 #include "app_task.h"
 #include "app_task_prio.h"
 #include "drv_us673.h"
+#include "iot_ota.h"
+#include "joyinside_ota.h"
 
 static const char *TAG = "iot_us673_ota";
 
@@ -252,12 +254,19 @@ static void us673_ota_task(void *arg)
     }
 
 done:
-    _g.running = false;
-    drv_us673_set_ota_running(false);   /* clear the SoT (pairs with the start set; the esp_restart below also wipes it) */
+    /* Keep both gates asserted until restart: reopening CIAS audio during this
+       final delay could inject normal frames into the OTA boot transition. */
     if (_g.result == 0) {
         joyinside_log_info(TAG, "US673 OTA success, restart in 3s");
+        iot_ota_state_report(NULL, OTA_STATE_SUCCESS, 0, 100);
     } else {
-        joyinside_log_err(TAG, "US673 OTA fail, restart in 3s");
+        joyinside_log_err(TAG, "US673 OTA fail, rolling back ESP32 boot target");
+        esp_err_t rollback_err;
+        while ((rollback_err = joyinside_ota_restore_running_boot()) != ESP_OK) {
+            joyinside_log_err(TAG, "ESP32 boot rollback failed: %s; retrying", esp_err_to_name(rollback_err));
+            vTaskDelay(pdMS_TO_TICKS(1000));
+        }
+        iot_ota_state_report(NULL, OTA_STATE_FAIL, OTA_STATE_RESULT_UPDATE_FAILED, 100);
     }
     vTaskDelay(pdMS_TO_TICKS(3000));
     esp_restart();
@@ -269,23 +278,32 @@ void iot_us673_ota_init(void)
     drv_us673_set_ota_frame_handler(iot_us673_ota_on_rx_frame, NULL);
 }
 
-void iot_us673_ota_start(uint32_t mcu_size)
+esp_err_t iot_us673_ota_start(uint32_t mcu_size)
 {
     if (_g.running) {
         joyinside_log_warn(TAG, "US673 OTA already running");
-        return;
+        return ESP_ERR_INVALID_STATE;
     }
+    if (!_resp_queue) {
+        _resp_queue = xQueueCreate(20, sizeof(ota_resp_msg_t));
+        if (!_resp_queue) {
+            joyinside_log_err(TAG, "US673 OTA response queue allocation failed");
+            return ESP_ERR_NO_MEM;
+        }
+    }
+    /* Drain any residue from a previous run before enabling RX callbacks. */
+    ota_resp_msg_t dummy;
+    while (xQueueReceive(_resp_queue, &dummy, 0) == pdPASS) {
+    }
+
     _g.running = true;
     _g.mcu_size = mcu_size;
     _g.result = -1;
-    drv_us673_set_ota_running(true);   /* gate wake + prompts for the OTA duration (drv-owned SoT) */
-
-    if (!_resp_queue) {
-        _resp_queue = xQueueCreate(20, sizeof(ota_resp_msg_t));
-    }
-    /* Drain any residue from a previous run. */
-    ota_resp_msg_t dummy;
-    while (_resp_queue && xQueueReceive(_resp_queue, &dummy, 0) == pdPASS) {
+    esp_err_t err = drv_us673_ota_begin();
+    if (err != ESP_OK) {
+        joyinside_log_err(TAG, "US673 OTA channel takeover failed: %s", esp_err_to_name(err));
+        _g.running = false;
+        return err;
     }
 
     app_task_spec_t spec = {
@@ -299,8 +317,10 @@ void iot_us673_ota_start(uint32_t mcu_size)
     if (app_task_create(&spec, NULL, &_g.task_handle) != ESP_OK) {
         joyinside_log_err(TAG, "US673 OTA task create failed");
         _g.running = false;
-        drv_us673_set_ota_running(false);   /* never started: clear the SoT we set above */
+        drv_us673_ota_abort();   /* never started: reopen the channel */
+        return ESP_ERR_NO_MEM;
     }
+    return ESP_OK;
 }
 
 bool iot_us673_ota_is_running(void)

@@ -434,15 +434,27 @@ static void ota_thread(void *p)
     }
 
     if (ret == 0) {
-        _ota_cb(_usr_data, OTA_STATE_SUCCESS, 0, 100);
-
-        // MCU part present: run the US673 UART OTA
-        if (_combined_hdr.magic == OTA_COMBINED_MAGIC && _combined_hdr.mcu_size > 0 && _us673_ota_fn) {
-            // Flush remaining MCU bytes
+        /* MCU part present: hand off to the asynchronous US673 UART OTA. Its
+           worker reports the final combined success/failure before restart. */
+        if (_combined_hdr.magic == OTA_COMBINED_MAGIC && _combined_hdr.mcu_size > 0) {
             joyinside_us673_ota_recv_flush();
             joyinside_log_info(TAG, "Starting US673 UART OTA (mcu_size=%u)...", _combined_hdr.mcu_size);
-            _us673_ota_fn(_combined_hdr.mcu_size);
+            esp_err_t us673_err = _us673_ota_fn
+                    ? _us673_ota_fn(_combined_hdr.mcu_size)
+                    : ESP_ERR_INVALID_STATE;
+            if (us673_err != ESP_OK) {
+                joyinside_log_err(TAG, "US673 UART OTA start failed: %s", esp_err_to_name(us673_err));
+                esp_err_t rollback_err;
+                while ((rollback_err = joyinside_ota_restore_running_boot()) != ESP_OK) {
+                    joyinside_log_err(TAG, "ESP32 boot rollback failed: %s; retrying", esp_err_to_name(rollback_err));
+                    vTaskDelay(pdMS_TO_TICKS(1000));
+                }
+                _ota_cb(_usr_data, OTA_STATE_FAIL, OTA_STATE_RESULT_UPDATE_FAILED, 100);
+                vTaskDelay(pdMS_TO_TICKS(3000));
+                esp_restart();
+            }
         } else {
+            _ota_cb(_usr_data, OTA_STATE_SUCCESS, 0, 100);
             joyinside_log_info(TAG, "ota success, wait system restart after 3 seconds");
             vTaskDelay(pdMS_TO_TICKS(3000));
             esp_restart();
@@ -468,6 +480,20 @@ static void ota_thread(void *p)
     _url = NULL;
     _ota_thread = NULL;
     vTaskDeleteWithCaps(NULL);   /* caps-tagged stack (MALLOC_CAP_INTERNAL) */
+}
+
+esp_err_t joyinside_ota_restore_running_boot(void)
+{
+    const esp_partition_t *running = esp_ota_get_running_partition();
+    if (!running) {
+        return ESP_ERR_NOT_FOUND;
+    }
+    esp_err_t err = esp_ota_set_boot_partition(running);
+    if (err != ESP_OK) {
+        return err;
+    }
+    const esp_partition_t *boot = esp_ota_get_boot_partition();
+    return (boot && boot->address == running->address) ? ESP_OK : ESP_FAIL;
 }
 
 /* True only while the ESP32 download/flash phase runs; the US673 UART push

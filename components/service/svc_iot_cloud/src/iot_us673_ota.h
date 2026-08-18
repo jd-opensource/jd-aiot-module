@@ -10,6 +10,8 @@
 #include <stdint.h>
 #include <stdbool.h>
 
+#include "esp_err.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -25,8 +27,9 @@ void iot_us673_ota_init(void);
  * @note  Signature matches joyinside_ota's us673_ota_start_fn. Spawns a worker
  *        task and returns immediately; the device reboots when the push finishes.
  * @param[in] mcu_size US673 firmware size in bytes (from the combined header)
+ * @return ESP_OK once the worker owns the channel, otherwise a startup error
  */
-void iot_us673_ota_start(uint32_t mcu_size);
+esp_err_t iot_us673_ota_start(uint32_t mcu_size);
 
 /**
  * @brief Whether a US673 CIAS OTA push is in progress.
