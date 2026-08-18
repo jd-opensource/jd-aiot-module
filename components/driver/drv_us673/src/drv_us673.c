@@ -115,6 +115,7 @@ enum { PARSE_STATE_MAGIC = 0, PARSE_STATE_HEADER, PARSE_STATE_DATA };
 
 typedef struct { int len; uint8_t data[ENCODE_DATA_MAX_LEN]; } encode_packet_t;
 typedef struct { uint16_t total_len; uint8_t frame[CIAS_FRAME_BUF_LEN]; } cias_tx_frame_t;
+typedef struct { uint32_t owner_gen; char path[PROMPT_PATH_MAX]; } prompt_request_t;
 
 #define CLOUD_DRAIN_WDT_US      (25 * 1000 * 1000)
 #define CIAS_BOOK_PREBUF_BYTES  (160 * 1024)
@@ -1172,13 +1173,20 @@ bool drv_us673_play_prompt(const char *name)
         joyinside_log_warn(TAG, "OTA in progress, dropping prompt: %s", name ? name : "(null)");
         return false;
     }
-    char path[PROMPT_PATH_MAX];
-    if (!prompt_name_to_path(name, path, sizeof(path))) {
+    prompt_request_t req = {0};
+    if (!prompt_name_to_path(name, req.path, sizeof(req.path))) {
         joyinside_log_warn(TAG, "Play prompt: bad name %s", name ? name : "(null)");
         return false;
     }
-    if (xQueueSend(s_g.prompt_queue, path, 0) != pdPASS) {
-        joyinside_log_warn(TAG, "Play prompt: queue full, dropped %s", path);
+
+    /* Linearize enqueue with reset_owner: a wake after this point retires the
+       queued request by advancing owner_gen. */
+    xSemaphoreTake(s_g.play_mutex, portMAX_DELAY);
+    req.owner_gen = s_g.owner_gen;
+    BaseType_t queued = xQueueSend(s_g.prompt_queue, &req, 0);
+    xSemaphoreGive(s_g.play_mutex);
+    if (queued != pdPASS) {
+        joyinside_log_warn(TAG, "Play prompt: queue full, dropped %s", req.path);
         return false;
     }
     return true;
@@ -1226,26 +1234,44 @@ static int prompt_load_file(const char *path)
 static void cias_prompt_task(void *arg)
 {
     (void)arg;
-    char path[PROMPT_PATH_MAX];
+    prompt_request_t req;
     while (s_g.running) {
-        if (xQueueReceive(s_g.prompt_queue, path, portMAX_DELAY) != pdPASS) {
+        if (xQueueReceive(s_g.prompt_queue, &req, portMAX_DELAY) != pdPASS) {
             continue;
         }
         xSemaphoreTake(s_g.prompt_done_sem, 0);
         xSemaphoreTake(s_g.play_mutex, portMAX_DELAY);
+        bool stale = req.owner_gen != s_g.owner_gen;
         bool busy = play_is_prompt(s_g.play);
         xSemaphoreGive(s_g.play_mutex);
+        if (stale) {
+            joyinside_log_info(TAG, "Prompt canceled before start: %s", req.path);
+            continue;
+        }
         if (busy && xSemaphoreTake(s_g.prompt_done_sem, pdMS_TO_TICKS(3000)) != pdTRUE) {
             play_ack_timeout_bump("prev prompt play-done timeout");
         }
 
-        int len = prompt_load_file(path);
+        xSemaphoreTake(s_g.play_mutex, portMAX_DELAY);
+        stale = req.owner_gen != s_g.owner_gen;
+        xSemaphoreGive(s_g.play_mutex);
+        if (stale) {
+            joyinside_log_info(TAG, "Prompt canceled while queued: %s", req.path);
+            continue;
+        }
+
+        int len = prompt_load_file(req.path);
         if (len <= 0) {
             continue;
         }
-        joyinside_log_info(TAG, "Prompt play: %s (%d bytes)", path, len);
+        joyinside_log_info(TAG, "Prompt play: %s (%d bytes)", req.path, len);
 
         xSemaphoreTake(s_g.play_mutex, portMAX_DELAY);
+        if (req.owner_gen != s_g.owner_gen) {
+            xSemaphoreGive(s_g.play_mutex);
+            joyinside_log_info(TAG, "Prompt canceled while loading: %s", req.path);
+            continue;
+        }
         if (s_g.play == PLAY_CLOUD) {
             play_ring_reset();
             s_g.play_started = false;
@@ -1261,23 +1287,60 @@ static void cias_prompt_task(void *arg)
             play_ack_timeout_bump("prompt stop confirm timeout, start anyway");
         }
         xSemaphoreTake(s_g.play_mutex, portMAX_DELAY);
-        s_g.play = PLAY_PROMPT_FEED;
+        bool current = req.owner_gen == s_g.owner_gen && s_g.play == PLAY_PROMPT_STOP;
+        if (current) {
+            s_g.play = PLAY_PROMPT_FEED;
+        }
         xSemaphoreGive(s_g.play_mutex);
+        if (!current) {
+            joyinside_log_info(TAG, "Prompt canceled while stopping: %s", req.path);
+            continue;
+        }
 
         bool started = false;
+        bool canceled = false;
         for (int attempt = 0; attempt < PROMPT_START_RETRY; attempt++) {
+            xSemaphoreTake(s_g.play_mutex, portMAX_DELAY);
             xSemaphoreTake(s_g.prompt_get_sem, 0);
-            cias_send(BYLE_CODEC_NET_PLAY_START_CODEC, DEF_FILL, 0, NULL);
+            current = req.owner_gen == s_g.owner_gen && s_g.play == PLAY_PROMPT_FEED;
+            if (current) {
+                cias_send(BYLE_CODEC_NET_PLAY_START_CODEC, DEF_FILL, 0, NULL);
+            }
+            xSemaphoreGive(s_g.play_mutex);
+            if (!current) {
+                canceled = true;
+                break;
+            }
+
             if (xSemaphoreTake(s_g.prompt_get_sem, pdMS_TO_TICKS(PROMPT_START_GET_WAIT_MS)) == pdTRUE) {
-                started = true;
+                xSemaphoreTake(s_g.play_mutex, portMAX_DELAY);
+                current = req.owner_gen == s_g.owner_gen;
+                xSemaphoreGive(s_g.play_mutex);
+                if (!current) {
+                    canceled = true;
+                } else {
+                    started = true;
+                }
+                break;
+            }
+
+            xSemaphoreTake(s_g.play_mutex, portMAX_DELAY);
+            current = req.owner_gen == s_g.owner_gen && s_g.play == PLAY_PROMPT_FEED;
+            xSemaphoreGive(s_g.play_mutex);
+            if (!current) {
+                canceled = true;
                 break;
             }
             joyinside_log_warn(TAG, "Prompt START got no GET, resending START (attempt %d)", attempt + 1);
         }
+        if (canceled) {
+            joyinside_log_info(TAG, "Prompt canceled while starting: %s", req.path);
+            continue;
+        }
         if (!started) {
             joyinside_log_warn(TAG, "Prompt START never got GET, US673 declined; back to IDLE");
             xSemaphoreTake(s_g.play_mutex, portMAX_DELAY);
-            if (s_g.play == PLAY_PROMPT_FEED) {
+            if (req.owner_gen == s_g.owner_gen && s_g.play == PLAY_PROMPT_FEED) {
                 s_g.play = PLAY_IDLE;
                 s_g.play_started = false;
                 s_g.prompt.len = 0;
@@ -1731,7 +1794,7 @@ esp_err_t drv_us673_init(const drv_us673_config_t *config)
     s_g.prompt.buf = app_mem_alloc_psram(PROMPT_BUF_SIZE);
     s_g.audio_ready_sem = xSemaphoreCreateBinary();
     s_g.play_mutex = xSemaphoreCreateMutex();
-    s_g.prompt_queue = xQueueCreate(PROMPT_QUEUE_LEN, PROMPT_PATH_MAX);
+    s_g.prompt_queue = xQueueCreate(PROMPT_QUEUE_LEN, sizeof(prompt_request_t));
     s_g.prompt_stop_sem = xSemaphoreCreateBinary();
     s_g.prompt_done_sem = xSemaphoreCreateBinary();
     s_g.prompt_get_sem = xSemaphoreCreateBinary();
