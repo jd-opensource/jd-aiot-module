@@ -37,8 +37,10 @@ class JoyToolApp(tk.Tk):
         self._current_page = None
         self._nav_btns = {}
         self._nav_accents = {}
+        self._sidebar_visible = False
 
         self._build_sidebar()
+        self._build_sidebar_toggle()
         self._build_content()
         self._build_statusbar()
 
@@ -69,7 +71,6 @@ class JoyToolApp(tk.Tk):
     def _build_sidebar(self):
         c = theme.colors()
         self.sidebar = tk.Frame(self, bg=c["panel"], width=196)
-        self.sidebar.pack(side=tk.LEFT, fill=tk.Y)
         self.sidebar.pack_propagate(False)
 
         # Logo
@@ -94,6 +95,28 @@ class JoyToolApp(tk.Tk):
                                   font=theme.F["label_b"], cursor="hand2")
         self.theme_btn.pack(fill=tk.X)
         self.theme_btn.bind("<Button-1>", lambda e: self._toggle_theme())
+
+    def _build_sidebar_toggle(self):
+        """保留一条窄边栏，用于随时展开或收起主导航。"""
+        c = theme.colors()
+        self._sidebar_toggle_rail = tk.Frame(self, bg=c["panel"], width=34)
+        self._sidebar_toggle_rail.pack(side=tk.LEFT, fill=tk.Y)
+        self._sidebar_toggle_rail.pack_propagate(False)
+        self._sidebar_toggle_btn = tk.Button(
+            self._sidebar_toggle_rail, text="☰", command=self._toggle_sidebar,
+            bg=c["panel"], fg=c["muted"], activebackground=c["nav_active_bg"],
+            activeforeground=c["text"], relief=tk.FLAT, bd=0,
+            highlightthickness=0, cursor="hand2", font=("Segoe UI Symbol", 13))
+        self._sidebar_toggle_btn.pack(fill=tk.X, pady=8)
+
+    def _toggle_sidebar(self):
+        self._sidebar_visible = not self._sidebar_visible
+        if self._sidebar_visible:
+            self.sidebar.pack(side=tk.LEFT, fill=tk.Y, before=self._sidebar_toggle_rail)
+            self._sidebar_toggle_btn.config(text="◀")
+        else:
+            self.sidebar.pack_forget()
+            self._sidebar_toggle_btn.config(text="☰")
 
     def _make_nav_item(self, key, label, icon):
         c = theme.colors()
@@ -182,6 +205,10 @@ class JoyToolApp(tk.Tk):
         self._theme_box.config(bg=c["panel"])
         self.theme_btn.config(bg=c["elevated"], fg=c["muted"],
                               text="◐ 浅色模式" if theme._current == "dark" else "◑ 深色模式")
+        self._sidebar_toggle_rail.config(bg=c["panel"])
+        self._sidebar_toggle_btn.config(
+            bg=c["panel"], fg=c["muted"],
+            activebackground=c["nav_active_bg"], activeforeground=c["text"])
         self._show_page(self._current_page)
 
     def _refresh_statusbar(self):
