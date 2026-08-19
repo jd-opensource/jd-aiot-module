@@ -64,7 +64,7 @@ extern "C" {
 #define APP_TASK_STACK_US673_OTA   (6 * 1024)   /* US673 CIAS firmware push (reads us673_ota partition) */
 #define APP_TASK_STACK_OTA         (4 * 1024)   /* one-shot OTA download worker (matches legacy ota thread) */
 #define APP_TASK_STACK_TIMER_SCHED (8 * 1024)   /* device-timer worker: xcp_client_send on a fired alarm */
-#define APP_TASK_STACK_CHAT_TIMER  (4 * 1024)   /* ai_chat_timer worker: silent-window / force-end dispatch */
+#define APP_TASK_STACK_CHAT_TIMER  (5 * 1024)   /* timeout teardown HWM reached 348B free at 4KB */
 #define APP_TASK_STACK_MONITOR     (4 * 1024)   /* resource monitor: 3K high-water hit ~380B free, +1K headroom */
 
 #ifdef __cplusplus
