@@ -122,8 +122,7 @@ typedef struct {
 typedef struct { uint32_t owner_gen; char path[PROMPT_PATH_MAX]; } prompt_request_t;
 
 #define CLOUD_DRAIN_WDT_US      (25 * 1000 * 1000)
-#define CIAS_BOOK_PREBUF_BYTES  (160 * 1024)
-#define CIAS_BOOK_PREBUF_MAX_HOLD_US (700 * 1000)   /* cap pre-buffer GET hold below US673's ~1s GET budget */
+#define CIAS_BOOK_PREBUF_MAX_HOLD_US     (20 * 1000 * 1000)  /* 降级起播上限；US673 GET 看门狗约 31 秒 */
 #define BOOK_SILENCE_FRAMES     3
 #define BOOK_MP3_FRAME_MAX      2048    /* frame-length cap (covers 320kbps/44.1k = 1045B); sil buffer sized to this */
 #define BOOK_LEAD_SCAN_MAX      4096    /* stream-head frame-pair scan window (cross-feed accumulate) */
@@ -174,6 +173,7 @@ static struct {
         bool book_lead_pending;
         int  book_skip;          /* remaining ID3v2 tag bytes to skip (cross-feed) */
         bool prebuffering;
+        int  prebuffer_target;       /* playable-byte gate owned by ESP32; US673 only has a 40KB decoder cbuffer */
         int64_t prebuf_since;        /* first parked-GET time (us) during prebuffer; 0 = sentinel */
         bool followup_mic;
     } cloud;
@@ -607,21 +607,24 @@ static void play_serve_get_locked(void)
         }
     } else if (s_g.play == PLAY_CLOUD) {
         if (s_g.cloud.prebuffering) {
-            /* Serve when the ring is full OR the chapter is done, but never park
-               the GET past CIAS_BOOK_PREBUF_MAX_HOLD_US (US673 GET watchdog).
-               Stamp prebuf_since at the first parked GET of this prebuffer. */
+            /* 0x0201 establishes the stream; audible start is gated here by
+               keeping US673's GET parked until ESP32 owns enough playable MP3. */
             if (s_g.cloud.prebuf_since == 0) {
                 s_g.cloud.prebuf_since = esp_timer_get_time();
             }
-            bool full = (s_g.ring.used >= CIAS_BOOK_PREBUF_BYTES) || s_g.cloud.tts_done;
+            int target = s_g.cloud.prebuffer_target > 0
+                       ? s_g.cloud.prebuffer_target : DRV_US673_BOOK_PREBUFFER_FALLBACK_BYTES;
+            bool full = s_g.ring.used >= target;
             bool held = (esp_timer_get_time() - s_g.cloud.prebuf_since) >= CIAS_BOOK_PREBUF_MAX_HOLD_US;
-            if (!full && !held) {
+            bool degraded = held && s_g.ring.used > 0;
+            if (!full && !s_g.cloud.tts_done && !degraded) {
                 return;
             }
             s_g.cloud.prebuffering = false;
             s_g.cloud.prebuf_since = 0;
-            joyinside_log_info(TAG, "Audiobook prebuffer %s (%d bytes), serving",
-                     full ? "complete" : "hold-timeout", s_g.ring.used);
+            joyinside_log_info(TAG, "Audiobook prebuffer %s (%d/%d bytes), serving",
+                     full ? "ready" : (s_g.cloud.tts_done ? "EOF" : "timeout-degraded"),
+                     s_g.ring.used, target);
         }
         send_len = play_ring_read(s_g.send_scratch, req);
         if (send_len > 0) {
@@ -638,8 +641,9 @@ static void play_serve_get_locked(void)
             s_g.cloud.underrun = true;
             s_g.cloud.prebuffering = true;
             s_g.cloud.prebuf_since = 0;   /* re-arm the hold sentinel for the fresh prebuffer */
-            joyinside_log_warn(TAG, "Audiobook underrun: empty and chapter not done, re-prebuffer %dKB",
-                     CIAS_BOOK_PREBUF_BYTES / 1024);
+            joyinside_log_warn(TAG, "Audiobook underrun: empty and chapter not done, rebuffer to %dKB",
+                     (s_g.cloud.prebuffer_target > 0 ? s_g.cloud.prebuffer_target
+                                                     : DRV_US673_BOOK_PREBUFFER_FALLBACK_BYTES) / 1024);
         }
     }
     /* PROMPT_STOP / PROMPT_DRAIN / IDLE: no source, keep parked_get for later. */
@@ -1040,6 +1044,7 @@ void drv_us673_set_book(bool is_book)
     xSemaphoreTake(s_g.play_mutex, portMAX_DELAY);
     s_g.cloud.is_book = is_book;
     s_g.cloud.prebuffering = is_book;
+    s_g.cloud.prebuffer_target = is_book ? DRV_US673_BOOK_PREBUFFER_FALLBACK_BYTES : 0;
     s_g.cloud.prebuf_since = 0;   /* re-arm hold sentinel */
     s_g.cloud.book_lead_pending = is_book;
     s_g.cloud.book_skip = 0;          /* re-arm lead scan for the fresh stream head */
@@ -1049,6 +1054,20 @@ void drv_us673_set_book(bool is_book)
     }
     if (is_book) {
         s_g.cloud.followup_mic = false;
+    }
+    xSemaphoreGive(s_g.play_mutex);
+}
+
+void drv_us673_set_book_prebuffer_bytes(int bytes)
+{
+    if (bytes <= 0) {
+        bytes = DRV_US673_BOOK_PREBUFFER_FALLBACK_BYTES;
+    } else if (bytes > DRV_US673_PLAY_RING_HIGH_WATER_BYTES) {
+        bytes = DRV_US673_PLAY_RING_HIGH_WATER_BYTES;
+    }
+    xSemaphoreTake(s_g.play_mutex, portMAX_DELAY);
+    if (s_g.cloud.is_book) {
+        s_g.cloud.prebuffer_target = bytes;
     }
     xSemaphoreGive(s_g.play_mutex);
 }

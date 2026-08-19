@@ -69,9 +69,12 @@ bool drv_us673_play_prompt(const char *name);
    Single source of truth for svc_ai_cloud's BINARY-frame chunking. */
 #define DRV_US673_FEED_MAX_LEN  1024
 
-/* Downstream play ring capacity (PSRAM). Single source of truth so streaming
-   producers derive their high-water mark from the real ring size. */
-#define DRV_US673_PLAY_RING_BYTES  (2 * 1024 * 1024)
+/* 下游播放环形缓冲区容量，以及服务层和驱动层共用的安全高水位。 */
+#define DRV_US673_PLAY_RING_BYTES             (2 * 1024 * 1024)
+#define DRV_US673_PLAY_RING_HIGH_WATER_BYTES  (DRV_US673_PLAY_RING_BYTES - 128 * 1024)
+
+/* 无法根据文件大小和时长计算时，使用约 10 秒的 128kbps MP3 作为回退水位。 */
+#define DRV_US673_BOOK_PREBUFFER_FALLBACK_BYTES  (160 * 1024)
 
 void drv_us673_play_feed(const uint8_t *data, int len);       /*!< Feed cloud TTS mp3 to the ring (chunks ≤ DRV_US673_FEED_MAX_LEN) */
 void drv_us673_play_feed_book(const uint8_t *data, int len);  /*!< Feed audiobook mp3 (dropped if not in book mode) */
@@ -82,6 +85,7 @@ void drv_us673_reset_owner(void);                             /*!< Wake/barge-in
 bool drv_us673_is_playing(void);                              /*!< True while US673 still has audio to play */
 int  drv_us673_pending_bytes(void);                           /*!< Bytes buffered but not yet pulled (backpressure) */
 void drv_us673_set_book(bool is_book);                        /*!< Mark this playback round as audiobook */
+void drv_us673_set_book_prebuffer_bytes(int bytes);           /*!< Set ESP-side playable-byte gate before audiobook starts */
 bool drv_us673_is_book(void);                                 /*!< True if the current round is audiobook */
 void drv_us673_arm_book_followup(void);                       /*!< Arm mic-open after the post-book reply finishes */
 

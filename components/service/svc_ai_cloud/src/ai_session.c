@@ -188,6 +188,11 @@ static void e_tts_complete_func(cJSON *eventData_obj)
     if (s_chat_exited) {
         return;   /* turn already ended: don't reply_all_sent, don't re-arm the silence timer */
     }
+    if (ai_book_body_is_streaming()) {
+        joyinside_log_info(TAG, "TTS_COMPLETE: book body owns player, ignore stale reply completion");
+        ai_chat_timer_tick();
+        return;
+    }
     joyinside_log_info(TAG, "TTS_COMPLETE: reply fully queued, let US673 drain");
     /* Reply fully queued: let US673 drain (never play_end here); refresh the
        silence window on real activity. */
@@ -400,16 +405,19 @@ static void b_play_func(cJSON *eventData_obj)
     }
     cJSON *tts_obj = cJSON_GetObjectItem(eventData_obj, "includeTTS");
     bool include_tts = cJSON_IsBool(tts_obj) ? cJSON_IsTrue(tts_obj) : true;
+    cJSON *duration_obj = cJSON_GetObjectItem(eventData_obj, "totalLength");
+    int duration_s = cJSON_IsNumber(duration_obj) && duration_obj->valueint > 0
+                   ? duration_obj->valueint : 0;
 
     cJSON *name_obj  = cJSON_GetObjectItem(eventData_obj, "bookName");
     cJSON *cname_obj = cJSON_GetObjectItem(eventData_obj, "chapterName");
-    joyinside_log_info(TAG, "book play: %s(%s) chapter=%s(%s) includeTTS=%d",
+    joyinside_log_info(TAG, "book play: %s(%s) chapter=%s(%s) includeTTS=%d duration=%ds",
              cJSON_IsString(name_obj) ? name_obj->valuestring : "?", id_obj->valuestring,
              cJSON_IsString(cname_obj) ? cname_obj->valuestring : "?", chapter_id_obj->valuestring,
-             include_tts);
+             include_tts, duration_s);
 
     if (ai_book_set_params(id_obj->valuestring, chapter_id_obj->valuestring,
-                           audio_url_obj->valuestring, include_tts) == ESP_OK) {
+                           audio_url_obj->valuestring, include_tts, duration_s) == ESP_OK) {
         ai_book_play();
     }
 }

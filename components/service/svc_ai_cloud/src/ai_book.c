@@ -30,33 +30,35 @@
 
 static const char *TAG = "ai_book";
 
-#define BOOK_PING_INTERVAL_MS   1000        /* keepalive period (protocol requires <=2s) */
-/* Hysteresis burst water marks: HIGH frees the network (idle), LOW re-opens
-   a Range burst. HIGH leaves a 128 KB over-shoot margin above pre-buffer. */
-#define BOOK_RING_HIGH_WATER    (DRV_US673_PLAY_RING_BYTES - 128 * 1024)
-#define BOOK_RING_LOW_WATER     (512 * 1024)
-#define BOOK_TTS_WAIT_START_MS  5000        /* protocol grace for the first lead-in TTS frame */
-#define BOOK_TTS_WAIT_END_MS    60000       /* max wait for the lead-in TTS / residual audio to finish */
-/* Max wait for US673 to drain the ring after EOF (upper bound; returns early once drained). */
-#define BOOK_DRAIN_WAIT_MS      ((DRV_US673_PLAY_RING_BYTES / 8192) * 1000 + 20000)
-#define BOOK_POLL_MS            100
-#define BOOK_IDLE_NODRAIN_MS    15000       /* idle no-consumption warn interval (warn only) */
-#define BOOK_IDLE_RECOVER_MS    60000       /* idle no-drain hard timeout -> restart US673 play engine (self-heal) */
-#define BOOK_RECOVER_MAX        2           /* self-heal attempts per idle episode, then give up the round */
-#define BOOK_DL_RESUME_DELAY_MS 300         /* back-off before a resume reconnect */
-#define BOOK_DL_MAX_STALL       3           /* consecutive "resume with no progress" limit -> give up */
-/* Active stall reconnect: near-empty buffer + no progress -> drop and resume by Range. */
+/* 云端保活。协议要求间隔不超过 2 秒。 */
+#define BOOK_PING_INTERVAL_MS       1000
+#define BOOK_PING_FAIL_MAX          3
+
+/* 下载突发滞回：缓冲达到高水位时断开 HTTP，降到低水位后用 Range 续传。 */
+#define BOOK_RING_LOW_WATER         (512 * 1024)
+#define BOOK_DL_RESUME_DELAY_MS     300
+#define BOOK_DL_MAX_STALL           3
+
+/* 近空缓冲且 4 秒内下载不足 16KB 时，判定连接卡住并触发 Range 重连。 */
 #define BOOK_DL_STALL_ABORT_MS      4000
-#define BOOK_DL_STALL_PROGRESS_MIN  (16 * 1024)   /* < this in the window (<4KB/s) counts as "no progress" */
-#define BOOK_DL_STALL_LOW_WATER     (16 * 1024)   /* and playout below this (near underrun) to trigger */
-#define BOOK_PING_FAIL_MAX      3           /* consecutive keepalive send failures -> WS session dead, stop */
+#define BOOK_DL_STALL_PROGRESS_MIN  (16 * 1024)
+#define BOOK_DL_STALL_LOW_WATER     (16 * 1024)
 
-#define BOOK_DL_LOG_MS          2000        /* download-health log interval (time-driven, not per-read) */
-/* Wait on APP_EVT_AI_REPLY_FINISHED with a bounded recheck fallback. */
-#define BOOK_WAIT_RECHECK_MS    500
+/* 前导 TTS 与播放收尾等待。 */
+#define BOOK_TTS_WAIT_START_MS      5000
+#define BOOK_TTS_WAIT_END_MS        60000
+#define BOOK_DRAIN_WAIT_MS          ((DRV_US673_PLAY_RING_BYTES / 8192) * 1000 + 20000)
+#define BOOK_WAIT_RECHECK_MS        500
 
-/* HTTPS read buffer: 8KB amortizes TLS decrypt and keeps the TCP window open. */
-#define BOOK_DL_READ_BUF        8192
+/* 高水位空闲期的无消耗检测与自恢复。 */
+#define BOOK_POLL_MS                100
+#define BOOK_IDLE_NODRAIN_MS        15000
+#define BOOK_IDLE_RECOVER_MS        60000
+#define BOOK_RECOVER_MAX            2
+
+/* HTTPS 单次读取大小，以及正常起播需要预存的可播放时长。 */
+#define BOOK_DL_READ_BUF            8192
+#define BOOK_PREBUFFER_SECONDS      10
 
 typedef enum {
     BOOK_IDLE = 0,
@@ -72,6 +74,7 @@ static struct {
     char *chapter_id;
     char *url;
     bool  include_tts;
+    int   duration_s;                /* cloud totalLength; converts 10s of playable MP3 to bytes */
 
     volatile book_state_t state;   /* migrations written inside _b.lock; hot path/ping read only */
     bool pending;                  /* new chapter queued, book task not yet picked it up */
@@ -99,6 +102,7 @@ static struct {
     char *resume_id;
     char *resume_cid;
     long  resume_off;
+    int   resume_duration_s;
 } _b;
 
 static void book_ping_rearm(void);
@@ -106,6 +110,20 @@ static void book_ping_rearm(void);
 static inline int64_t book_now_ms(void)
 {
     return esp_timer_get_time() / 1000;
+}
+
+static int book_prebuffer_bytes(int content_len, int duration_s)
+{
+    if (content_len <= 0 || duration_s <= 0) {
+        return DRV_US673_BOOK_PREBUFFER_FALLBACK_BYTES;
+    }
+    int64_t bytes = ((int64_t)content_len * BOOK_PREBUFFER_SECONDS + duration_s - 1) / duration_s;
+    if (bytes < DRV_US673_FEED_MAX_LEN * 2) {
+        bytes = DRV_US673_FEED_MAX_LEN * 2;
+    } else if (bytes > DRV_US673_PLAY_RING_HIGH_WATER_BYTES) {
+        bytes = DRV_US673_PLAY_RING_HIGH_WATER_BYTES;
+    }
+    return (int)bytes;
 }
 
 /* app_mem-backed strdup (control-struct strings live in internal RAM). */
@@ -146,17 +164,49 @@ static void book_send_stop(const char *id, const char *cid, bool finish)
     }
 }
 
-typedef struct { long pos; int content_len; } book_dl_ctx_t;
+typedef struct {
+    long pos;
+    int content_len;
+    int duration_s;
+    int last_play_pct;
+} book_dl_ctx_t;
 
-/* One download-health line: live rate / buffer margin & trend / WiFi / progress,
-   about once per BOOK_DL_LOG_MS while HTTP data is arriving. */
-static void book_dl_health_log(const book_dl_ctx_t *dctx)
+static bool book_play_progress_changed(book_dl_ctx_t *dctx, long pending,
+                                       int *play_pct, long *played)
+{
+    if (!dctx || dctx->content_len <= 0) {
+        return false;
+    }
+    long done = dctx->pos - pending;
+    if (done < 0) {
+        done = 0;
+    } else if (done > dctx->content_len) {
+        done = dctx->content_len;
+    }
+    int pct = (int)((long long)done * 100 / dctx->content_len);
+    if (pct == dctx->last_play_pct) {
+        return false;
+    }
+    dctx->last_play_pct = pct;
+    if (play_pct) {
+        *play_pct = pct;
+    }
+    if (played) {
+        *played = done;
+    }
+    return true;
+}
+
+/* One download-health line whenever integer playback progress changes. */
+static void book_dl_health_log(book_dl_ctx_t *dctx)
 {
     static int64_t last_ms = 0;
     static long    last_pos = 0;
     static int     last_used = -1;
     int64_t now = book_now_ms();
-    if (last_ms != 0 && now - last_ms < BOOK_DL_LOG_MS) {
+    int used = drv_us673_pending_bytes();
+    int play_prog;
+    if (!book_play_progress_changed(dctx, used, &play_prog, NULL)) {
         return;
     }
 
@@ -166,16 +216,10 @@ static void book_dl_health_log(const book_dl_ctx_t *dctx)
         dpos = 0;
     }
     int kbps = (last_ms != 0 && dt > 0) ? (int)((long long)dpos * 1000 / 1024 / (long long)dt) : 0;
-    int used = drv_us673_pending_bytes();
     const char *trend = (last_used < 0) ? "-" : (used > last_used + 4096 ? "^" : (used < last_used - 4096 ? "v" : "="));
     /* Health by absolute buffer (~playable seconds), not % of the (2 MB) high water. */
     const char *health = (used >= 256 * 1024) ? "ok" : (used >= 96 * 1024 ? "low" : "crit");
-    int prog = (dctx->content_len > 0) ? (int)((long long)dctx->pos * 100 / dctx->content_len) : -1;
-    long played = dctx->pos - used;
-    if (played < 0) {
-        played = 0;
-    }
-    int play_prog = (dctx->content_len > 0) ? (int)((long long)played * 100 / dctx->content_len) : -1;
+    int prog = (int)((long long)dctx->pos * 100 / dctx->content_len);
     wifi_ap_record_t ap = {0};
     int rssi = (esp_wifi_sta_get_ap_info(&ap) == 0) ? ap.rssi : 0;
 
@@ -184,7 +228,7 @@ static void book_dl_health_log(const book_dl_ctx_t *dctx)
     last_used = used;
     joyinside_log_info(TAG, "dl %d%% play %d%% (%ld/%dKB) | %dKB/s | buf %dKB/%dKB %s%s | %ddBm",
              prog, play_prog, dctx->pos / 1024, dctx->content_len / 1024,
-             kbps, used / 1024, BOOK_RING_HIGH_WATER / 1024, trend, health, rssi);
+             kbps, used / 1024, DRV_US673_PLAY_RING_HIGH_WATER_BYTES / 1024, trend, health, rssi);
 }
 
 /* ---- HTTP stream callback: feed each chunk (<=DRV_US673_FEED_MAX_LEN) to US673,
@@ -226,7 +270,7 @@ static int book_http_recv_cb(book_dl_ctx_t *dctx, unsigned char *buf, int len, i
         }
     }
     /* Buffer hit HIGH: pause and drop the connection; resume by Range at LOW. */
-    if (drv_us673_pending_bytes() >= BOOK_RING_HIGH_WATER) {
+    if (drv_us673_pending_bytes() >= DRV_US673_PLAY_RING_HIGH_WATER_BYTES) {
         _b.dl_paused = true;
         return -1;
     }
@@ -283,6 +327,19 @@ static int book_http_download(const char *url, long range_start, book_dl_ctx_t *
         joyinside_log_warn(TAG, "no Content-Length (clen=%lld), abort", (long long)clen);
         goto cleanup;
     }
+    if (dctx && dctx->content_len < 0) {
+        int64_t total = (int64_t)range_start + clen;
+        if (total > INT32_MAX) {
+            joyinside_log_warn(TAG, "content too large (%lld), abort", (long long)total);
+            goto cleanup;
+        }
+        dctx->content_len = (int)total;
+        int target = book_prebuffer_bytes(dctx->content_len, dctx->duration_s);
+        drv_us673_set_book_prebuffer_bytes(target);
+        joyinside_log_info(TAG, "prebuffer target: %dKB (~%ds audio, total=%dKB/%ds)",
+                 target / 1024, BOOK_PREBUFFER_SECONDS,
+                 dctx->content_len / 1024, dctx->duration_s);
+    }
 
     long cur = (range_start > 0) ? range_start : 0;
     while (1) {
@@ -328,11 +385,20 @@ static bool book_wait_tts_audio(uint32_t base_seq, int timeout_ms)
 
 /* Wait until the player is inactive (or timeout/abort); returns whether cut
    short by stop_req. Event-assisted with a bounded recheck fallback. */
-static bool book_wait_inactive(int timeout_ms)
+static bool book_wait_inactive(int timeout_ms, book_dl_ctx_t *dctx)
 {
     (void)ulTaskNotifyTake(pdTRUE, 0);   /* drop stale finish notifications from earlier rounds */
     int64_t deadline = book_now_ms() + timeout_ms;
     while (!_b.stop_req) {
+        if (dctx) {
+            long pending = drv_us673_pending_bytes();
+            int play_pct;
+            long played;
+            if (book_play_progress_changed(dctx, pending, &play_pct, &played)) {
+                joyinside_log_info(TAG, "draining play %d%% (%ldKB) | buf %ldKB",
+                         play_pct, played / 1024, pending / 1024);
+            }
+        }
         if (!drv_us673_is_playing()) {
             return false;
         }
@@ -358,6 +424,7 @@ static void book_task(void *arg)
            so a concurrent set_params can't free them. */
         char *url = NULL, *id = NULL, *cid = NULL;
         bool inc_tts = true, go;
+        int duration_s = 0;
         uint32_t tts_base_seq = 0;
         long start_off = 0;
         xSemaphoreTake(_b.lock, portMAX_DELAY);
@@ -375,6 +442,7 @@ static void book_task(void *arg)
             id  = book_strdup(_b.id);
             cid = book_strdup(_b.chapter_id);
             inc_tts = _b.include_tts;
+            duration_s = _b.duration_s;
             tts_base_seq = _b.pending_tts_base_seq;
         }
         xSemaphoreGive(_b.lock);
@@ -408,7 +476,7 @@ static void book_task(void *arg)
                 joyinside_log_warn(TAG, "includeTTS set but no lead-in TTS audio arrived, start body");
             }
         }
-        book_wait_inactive(BOOK_TTS_WAIT_END_MS);        /* wait for it to finish */
+        book_wait_inactive(BOOK_TTS_WAIT_END_MS, NULL);  /* wait for it to finish */
 
         /* ── establish: atomically re-check abort + commit STREAMING in the lock ──
            Closes the "checked stop_req, then woken before EXIT_WAKE_UP" gap. */
@@ -436,7 +504,12 @@ static void book_task(void *arg)
         ai_outbound_book_play(id, cid);
         joyinside_log_info(TAG, "streaming: %s", url);
 
-        book_dl_ctx_t dctx = { .pos = start_off, .content_len = -1 };
+        book_dl_ctx_t dctx = {
+            .pos = start_off,
+            .content_len = -1,
+            .duration_s = duration_s,
+            .last_play_pct = -1,
+        };
         int ret = 0, stall = 0, attempts = 0, drops = 0;
         int64_t dl_start = book_now_ms();
         while (!_b.stop_req) {
@@ -466,7 +539,6 @@ static void book_task(void *arg)
                 long idle_ref = drv_us673_pending_bytes();
                 int64_t idle_ms = book_now_ms();   /* last real drain time (progress only) */
                 int64_t last_warn = 0;             /* 15s warn throttle */
-                int64_t last_plog = 0;
                 int recovers = 0;
                 while (!_b.stop_req && drv_us673_pending_bytes() > BOOK_RING_LOW_WATER) {
                     long p = drv_us673_pending_bytes();
@@ -490,7 +562,6 @@ static void book_task(void *arg)
                             dctx.pos = 0;      /* replay from head */
                             idle_ms = now;     /* reset no-drain timer for the replay */
                             last_warn = now;
-                            last_plog = 0;
                             break;             /* idle loop -> outer loop re-GETs from 0 */
                         }
                         joyinside_log_err(TAG, "book recover failed (%d/%d): US673 unresponsive, abort round",
@@ -498,15 +569,11 @@ static void book_task(void *arg)
                         _b.stop_req = true;
                         break;
                     }
-                    if (now - last_plog >= BOOK_DL_LOG_MS) {
-                        last_plog = now;
-                        long played = dctx.pos - p;
-                        if (played < 0) {
-                            played = 0;
-                        }
-                        int pp = (dctx.content_len > 0) ? (int)((long long)played * 100 / dctx.content_len) : -1;
+                    int play_pct;
+                    long played;
+                    if (book_play_progress_changed(&dctx, p, &play_pct, &played)) {
                         joyinside_log_info(TAG, "idle(DL paused) play %d%% (%ldKB) | buf %ldKB -> drain to low %dKB",
-                                 pp, played / 1024, (long)(p / 1024), BOOK_RING_LOW_WATER / 1024);
+                                 play_pct, played / 1024, p / 1024, BOOK_RING_LOW_WATER / 1024);
                     }
                     vTaskDelay(pdMS_TO_TICKS(BOOK_POLL_MS));
                 }
@@ -557,7 +624,7 @@ static void book_task(void *arg)
                Not play_end() — that truncates the buffered ring tail. */
             joyinside_log_info(TAG, "download EOF, draining US673");
             drv_us673_reply_all_sent();
-            book_wait_inactive(BOOK_DRAIN_WAIT_MS);
+            book_wait_inactive(BOOK_DRAIN_WAIT_MS, &dctx);
             if (_b.stop_by_wake) {
                 /* Woken during drain: channel taken over — never report STOP. */
             } else {
@@ -682,7 +749,7 @@ static int book_lazy_init(void)
 /* ---- Public interface ---- */
 
 esp_err_t ai_book_set_params(const char *id, const char *chapter_id,
-                             const char *audio_url, bool include_tts)
+                             const char *audio_url, bool include_tts, int duration_s)
 {
     if (!id || !chapter_id || !audio_url) {
         joyinside_log_err(TAG, "set_params: id/chapter_id/audio_url required");
@@ -700,6 +767,7 @@ esp_err_t ai_book_set_params(const char *id, const char *chapter_id,
     _b.chapter_id  = book_strdup(chapter_id);
     _b.url         = book_strdup(audio_url);
     _b.include_tts = include_tts;
+    _b.duration_s  = duration_s > 0 ? duration_s : 0;
     xSemaphoreGive(_b.lock);
     return ESP_OK;
 }
@@ -714,6 +782,7 @@ static void book_resume_ctx_clear_locked(void)
     app_mem_free(_b.resume_id);
     app_mem_free(_b.resume_cid);
     _b.resume_url = _b.resume_id = _b.resume_cid = NULL;
+    _b.resume_duration_s = 0;
     _b.resume_pending = false;
 }
 
@@ -801,6 +870,11 @@ bool ai_book_has_resume_pending(void)
     return v;
 }
 
+bool ai_book_body_is_streaming(void)
+{
+    return _b.inited && _b.state == BOOK_STREAMING;
+}
+
 void ai_book_on_tts_audio(void)
 {
     if (_b.inited) {
@@ -839,6 +913,7 @@ void ai_book_on_wake(void)
         _b.resume_url = book_strdup(_b.url);
         _b.resume_id  = book_strdup(_b.id);
         _b.resume_cid = book_strdup(_b.chapter_id);
+        _b.resume_duration_s = _b.duration_s;
         long pp = _b.dl_pos - drv_us673_pending_bytes();
         _b.resume_off = (pp > 0) ? pp : 0;
         _b.resume_pending = (_b.resume_url && _b.resume_id && _b.resume_cid);
@@ -865,6 +940,8 @@ esp_err_t ai_book_resume(void)
         _b.id = _b.resume_id;
         _b.chapter_id = _b.resume_cid;
         _b.resume_url = _b.resume_id = _b.resume_cid = NULL;
+        _b.duration_s  = _b.resume_duration_s;
+        _b.resume_duration_s = 0;
         _b.start_off   = _b.resume_off;   /* cycle-start uses this -> first GET Range-resumes from the breakpoint */
         _b.include_tts = false;           /* local resume has no server lead-in TTS */
         _b.pending     = true;

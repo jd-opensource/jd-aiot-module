@@ -20,10 +20,11 @@ extern "C" {
  * @param[in]  chapter_id   chapterId (required)
  * @param[in]  audio_url    chapter MP3 URL (required)
  * @param[in]  include_tts  whether a lead-in TTS precedes the chapter
+ * @param[in]  duration_s   chapter duration in seconds; <=0 uses 160KB fallback
  * @return ESP_OK, ESP_ERR_INVALID_ARG (NULL string), or ESP_FAIL (lazy init)
  */
 esp_err_t ai_book_set_params(const char *id, const char *chapter_id,
-                             const char *audio_url, bool include_tts);
+                             const char *audio_url, bool include_tts, int duration_s);
 
 /**
  * @brief  Start playing the cached chapter (AUDIO_BOOK_PLAY)
@@ -82,6 +83,13 @@ void ai_book_on_wake(void);
  * @return ESP_OK (no-op if nothing to resume)
  */
 esp_err_t ai_book_resume(void);
+
+/**
+ * @brief  Whether the audiobook body currently owns the shared play channel
+ *
+ * @return true while the chapter body is streaming
+ */
+bool ai_book_body_is_streaming(void);
 
 /**
  * @brief  Notify audiobook worker that a cloud TTS binary frame arrived
