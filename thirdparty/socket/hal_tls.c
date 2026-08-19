@@ -20,7 +20,6 @@ typedef struct {
     mbedtls_ssl_config          ssl_conf;
 
     mbedtls_x509_crt            ca_cert;
-    mbedtls_x509_crt            factory_cert;
     mbedtls_x509_crt            client_cert;
     mbedtls_pk_context          private_key;
 } tls_ctx_t;
@@ -56,7 +55,6 @@ static int _mbedtls_client_init(tls_ctx_t *tls_ctx, const tls_param_t *tls_param
     mbedtls_ssl_config_init(&(tls_ctx->ssl_conf));
     mbedtls_ctr_drbg_init(&(tls_ctx->ctr_drbg));
     mbedtls_x509_crt_init(&(tls_ctx->ca_cert));
-    mbedtls_x509_crt_init(&(tls_ctx->factory_cert));
     mbedtls_x509_crt_init(&(tls_ctx->client_cert));
     mbedtls_pk_init(&(tls_ctx->private_key));
 
