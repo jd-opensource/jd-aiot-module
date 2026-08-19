@@ -820,9 +820,12 @@ class SerialPage(tk.Frame):
 
         log_frame = tk.Frame(paned, bg=PANEL_BG, highlightthickness=1,
                              highlightbackground=ENTRY_BORDER, highlightcolor=ENTRY_BORDER_FOCUS)
-        tk.Label(log_frame, text=" 日志输出 ", bg=PANEL_BG, fg=TAB_ACCENT,
-                 font=F_LOG_B, anchor="w").grid(row=0, column=0, columnspan=2,
-                                                                    sticky="ew", padx=SP_2, pady=(6, 0))
+        log_header = tk.Frame(log_frame, bg=PANEL_BG)
+        log_header.grid(row=0, column=0, columnspan=2, sticky="ew", padx=SP_2, pady=(6, 0))
+        tk.Label(log_header, text=" 日志输出 ", bg=PANEL_BG, fg=TAB_ACCENT,
+                 font=F_LOG_B, anchor="w").pack(side=tk.LEFT)
+        self._send_panel_btn = mkbtn(log_header, "显示发送面板", self._toggle_send_panel, width=12)
+        self._send_panel_btn.pack(side=tk.RIGHT)
         # 虚拟日志列表: 只渲染视口可见行, 百万行不卡
         self.logview = VirtualLogView(log_frame, level_colors=LEVEL_COLOR,
                                       mon_color=MON_COLOR, bg=BG_COLOR, fg=FG_COLOR,
@@ -842,7 +845,21 @@ class SerialPage(tk.Frame):
         send_frame = tk.Frame(paned, bg=PANEL_BG, highlightthickness=1,
                               highlightbackground=ENTRY_BORDER, highlightcolor=ENTRY_BORDER_FOCUS)
         self._build_send_panel(send_frame)
-        paned.add(send_frame, minsize=540, stretch="always", width=630)
+        # 默认只显示日志；需要发送命令时可从日志标题栏展开右侧面板。
+        self._debug_paned = paned
+        self._send_frame = send_frame
+        self._send_panel_visible = False
+
+    def _toggle_send_panel(self):
+        """展开或收起监视页右侧发送面板。"""
+        self._send_panel_visible = not self._send_panel_visible
+        if self._send_panel_visible:
+            self._debug_paned.add(self._send_frame, minsize=540,
+                                  stretch="always", width=630)
+            self._send_panel_btn.config(text="隐藏发送面板")
+        else:
+            self._debug_paned.forget(self._send_frame)
+            self._send_panel_btn.config(text="显示发送面板")
 
     def _hover_button(self, btn, base, hover):
         """给 tk.Button 绑悬停动效。主题切换后会更新 _hover_base/_hover_active。"""
