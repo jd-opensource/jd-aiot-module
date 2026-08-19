@@ -29,6 +29,7 @@ typedef struct {
     void (*on_offline_asr_timeout)(void *ctx);                /*!< Local ASR window ended (0x0120) */
     void (*on_uplink_ready)(void *ctx);                      /*!< One opus packet was queued for uplink */
     void (*on_reply_finished)(void *ctx);                    /*!< A cloud reply finished playing (0x020d) */
+    void (*on_restarted)(void *ctx);                          /*!< US673 unexpectedly re-initialized (unsolicited 0x050C) */
     bool (*audio_enabled)(void *ctx);                        /*!< Mic/wake enabled? Default (NULL): true */
     bool (*chat_active)(void *ctx);                          /*!< In a dialog session? Default (NULL): false */
     bool (*multi_dialogue)(void *ctx);                       /*!< Full-duplex dialog? Default (NULL): true */
@@ -81,14 +82,17 @@ void drv_us673_play_feed_book(const uint8_t *data, int len);  /*!< Feed audioboo
 void drv_us673_play_end(void);                                /*!< Signal end of the current stream */
 void drv_us673_play_reset(void);                              /*!< Clear the downstream ring buffer */
 bool drv_us673_book_recover(void);                            /*!< Self-heal: restart US673 play engine for an active book round (ai_book no-drain watchdog) */
+bool drv_us673_book_force_end(void);                          /*!< Atomically reset/end only if the current book round still owns the player */
 void drv_us673_book_all_sent(void);                           /*!< Audiobook EOF: chapter body fully queued (book-mode counterpart of reply_all_sent) */
 bool drv_us673_book_restart_pending(void);                    /*!< One-shot: true if US673 re-initialized mid-session (unsolicited 0x050C) */
+bool drv_us673_book_drain_timed_out(void);                    /*!< True if the current book drain was forced idle by watchdog */
 void drv_us673_reset_owner(void);                             /*!< Wake/barge-in: reset player ownership to IDLE */
 bool drv_us673_is_playing(void);                              /*!< True while US673 still has audio to play */
 int  drv_us673_pending_bytes(void);                           /*!< Bytes buffered but not yet pulled (backpressure) */
 void drv_us673_set_book(bool is_book);                        /*!< Mark this playback round as audiobook */
 void drv_us673_set_book_prebuffer_bytes(int bytes);           /*!< Set ESP-side playable-byte gate before audiobook starts */
 bool drv_us673_is_book(void);                                 /*!< True if the current round is audiobook */
+bool drv_us673_book_owns_player(void);                         /*!< True only while the active player owner is the current book round */
 void drv_us673_arm_book_followup(void);                       /*!< Arm mic-open after the post-book reply finishes */
 
 /* ── Half-duplex uplink gate + reply-completion signalling ───────────────── */

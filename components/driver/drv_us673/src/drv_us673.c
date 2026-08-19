@@ -117,6 +117,8 @@ typedef struct { int len; uint8_t data[ENCODE_DATA_MAX_LEN]; } encode_packet_t;
 typedef struct {
     uint16_t total_len;
     bool ota_allowed;
+    bool owner_guarded;
+    uint32_t owner_gen;
     uint8_t frame[CIAS_FRAME_BUF_LEN];
 } cias_tx_frame_t;
 typedef struct { uint32_t owner_gen; char path[PROMPT_PATH_MAX]; } prompt_request_t;
@@ -162,7 +164,7 @@ static struct {
     /* Ownership generation: reset_owner bumps owner_gen on barge-in; a round
        snapshots round_gen when it takes the channel. play_reset clears the
        ring only while round_gen == owner_gen, so stale resets are no-ops. */
-    uint32_t owner_gen;
+    volatile uint32_t owner_gen;
     uint32_t round_gen;
     struct { uint8_t *buf; int head; int tail; int used; } ring;
     uint8_t *send_scratch;
@@ -174,6 +176,7 @@ static struct {
         bool parked_get;
         bool hd_block;
         bool underrun;
+        bool drain_timed_out;
         bool is_book;
         bool book_lead_pending;
         int  book_skip;          /* remaining ID3v2 tag bytes to skip (cross-feed) */
@@ -184,6 +187,7 @@ static struct {
     } cloud;
     struct { int no_ack; bool reported; } hang;
     esp_timer_handle_t drain_wdt;
+    esp_timer_handle_t prebuf_timer;
     /* Factory audio test state (play_mutex-protected); tone != OFF makes the
        GET path generate/loop PCM and suppress wake reporting. */
     int factory_tone;
@@ -204,6 +208,7 @@ static struct {
 } s_g;
 
 static drv_us673_config_t s_cb;
+static portMUX_TYPE s_restart_mux = portMUX_INITIALIZER_UNLOCKED;
 
 /* US673 OTA frame bridge (registered by iot_us673_ota; see drv_us673.h). */
 static drv_us673_ota_frame_cb_t s_ota_frame_cb;
@@ -223,6 +228,7 @@ static bool cb_audio_enabled(void)  { return s_cb.audio_enabled  ? s_cb.audio_en
 static bool cb_chat_active(void)    { return s_g.chat_active ? true : (s_cb.chat_active ? s_cb.chat_active(s_cb.ctx) : false); }
 static bool cb_multi_dialogue(void) { return s_cb.multi_dialogue ? s_cb.multi_dialogue(s_cb.ctx) : true; }
 static bool cias_queue_mic_stop(bool ota_allowed);
+static bool play_serve_get_locked(void);
 
 void drv_us673_set_chat_active(bool active)
 {
@@ -298,6 +304,38 @@ static bool cias_send_ex(uint16_t cmd, uint32_t fill, int len, const uint8_t *bu
         return false;
     }
     return true;
+}
+
+static bool cias_send_control_wait(uint16_t cmd, TickType_t wait_ticks)
+{
+    if (!s_g.running || s_bridge_active || s_g.ota_running || !s_g.tx_queue) {
+        return false;
+    }
+    cias_tx_frame_t pkt = {0};
+    cias_head_t *head = (cias_head_t *)pkt.frame;
+    head->magic = CIAS_STANDARD_MAGIC;
+    head->type = cmd;
+    head->version = 0x01;
+    head->fill_data = DEF_FILL;
+    pkt.total_len = sizeof(cias_head_t);
+    return xQueueSend(s_g.tx_queue, &pkt, wait_ticks) == pdTRUE;
+}
+
+static bool cias_send_owner_control(uint16_t cmd, uint32_t owner_gen)
+{
+    if (!s_g.running || s_bridge_active || s_g.ota_running || !s_g.tx_queue) {
+        return false;
+    }
+    cias_tx_frame_t pkt = {0};
+    cias_head_t *head = (cias_head_t *)pkt.frame;
+    head->magic = CIAS_STANDARD_MAGIC;
+    head->type = cmd;
+    head->version = 0x01;
+    head->fill_data = DEF_FILL;
+    pkt.total_len = sizeof(cias_head_t);
+    pkt.owner_guarded = true;
+    pkt.owner_gen = owner_gen;
+    return xQueueSend(s_g.tx_queue, &pkt, 0) == pdTRUE;
 }
 
 static void cias_send(uint16_t cmd, uint32_t fill, int len, const uint8_t *buf)
@@ -395,7 +433,8 @@ static void cias_tx_task(void *arg)
             break;
         }
         cias_head_t *h = (cias_head_t *)pkt.frame;
-        if (s_bridge_active || (s_g.ota_running && !pkt.ota_allowed)) {
+        if (s_bridge_active || (s_g.ota_running && !pkt.ota_allowed) ||
+            (pkt.owner_guarded && pkt.owner_gen != s_g.owner_gen)) {
             xSemaphoreGive(s_g.tx_mutex);
             continue;
         }
@@ -461,7 +500,7 @@ static void play_ring_write(const uint8_t *data, int len)
     s_g.ring.used += len;
 }
 
-static int play_ring_read(uint8_t *buf, int max_len)
+static int play_ring_peek(uint8_t *buf, int max_len)
 {
     if (s_g.ring.used == 0) {
         return 0;
@@ -474,9 +513,16 @@ static int play_ring_read(uint8_t *buf, int max_len)
         memcpy(buf, s_g.ring.buf + s_g.ring.tail, first);
         memcpy(buf + first, s_g.ring.buf, read_len - first);
     }
-    s_g.ring.tail = (s_g.ring.tail + read_len) % PLAY_RING_BUF_SIZE;
-    s_g.ring.used -= read_len;
     return read_len;
+}
+
+static void play_ring_drop(int len)
+{
+    if (len > s_g.ring.used) {
+        len = s_g.ring.used;
+    }
+    s_g.ring.tail = (s_g.ring.tail + len) % PLAY_RING_BUF_SIZE;
+    s_g.ring.used -= len;
 }
 
 static void play_ack_timeout_bump(const char *what)
@@ -519,6 +565,55 @@ static void drain_wdt_disarm(void)
     if (s_g.drain_wdt) {
         esp_timer_stop(s_g.drain_wdt);
     }
+}
+
+static void prebuf_timer_disarm_locked(void)
+{
+    if (s_g.prebuf_timer) {
+        esp_timer_stop(s_g.prebuf_timer);
+    }
+}
+
+static void prebuf_timer_arm_locked(void)
+{
+    if (!s_g.prebuf_timer) {
+        return;
+    }
+    esp_timer_stop(s_g.prebuf_timer);
+    if (esp_timer_start_once(s_g.prebuf_timer, CIAS_BOOK_PREBUF_MAX_HOLD_US) != ESP_OK) {
+        joyinside_log_warn(TAG, "Audiobook prebuffer timer start failed");
+    }
+}
+
+static void play_retry_arm_locked(void)
+{
+    if (!s_g.prebuf_timer) {
+        return;
+    }
+    esp_timer_stop(s_g.prebuf_timer);
+    esp_timer_start_once(s_g.prebuf_timer, 200 * 1000);
+}
+
+static void prebuf_timer_cb(void *arg)
+{
+    (void)arg;
+    if (!s_g.play_mutex || xSemaphoreTake(s_g.play_mutex, pdMS_TO_TICKS(200)) != pdTRUE) {
+        if (s_g.prebuf_timer) {
+            esp_timer_start_once(s_g.prebuf_timer, 200 * 1000);
+        }
+        return;
+    }
+    bool retry = false;
+    bool owner_current = s_g.play == PLAY_PROMPT_FEED ||
+                         s_g.round_gen == s_g.owner_gen;
+    if (s_g.cloud.parked_get && owner_current &&
+        (s_g.play == PLAY_PROMPT_FEED || s_g.play == PLAY_CLOUD)) {
+        retry = !play_serve_get_locked() && s_g.cloud.parked_get;
+    }
+    if (retry) {
+        play_retry_arm_locked();
+    }
+    xSemaphoreGive(s_g.play_mutex);
 }
 
 static int mp3_frame_len(const uint8_t *h)
@@ -573,49 +668,70 @@ static int factory_fill_pcm(uint8_t *buf, int cap)   /* build one PCM packet, re
     return nsamp * 2;
 }
 
-static void play_serve_get_locked(void)
+static bool play_serve_get_locked(void)
 {
     if (!s_g.cloud.parked_get) {
-        return;
+        return false;
     }
     /* Factory modes answer each GET on the spot; exclusive with cloud/prompt. */
     if (s_g.factory_tone == FACTORY_LOOPBACK) {
         /* Loopback: feed ring PCM back to the speaker; empty ring keeps parked_get. */
-        int n = play_ring_read(s_g.send_scratch, CIAS_MAX_DATA_LEN);
-        if (n > 0) {
+        int n = play_ring_peek(s_g.send_scratch, CIAS_MAX_DATA_LEN);
+        if (n > 0 && cias_send_ex(BYLE_CODEC_PLAY_DATA_RECV, MP3_FILL, n,
+                                  s_g.send_scratch, false)) {
+            play_ring_drop(n);
             s_g.cloud.parked_get = false;
-            cias_send(BYLE_CODEC_PLAY_DATA_RECV, MP3_FILL, n, s_g.send_scratch);
+            return true;
         }
-        return;
+        return false;
     }
     if (s_g.factory_tone) {   /* 1 kHz / silence: generate on the fly */
         int n = factory_fill_pcm(s_g.send_scratch, CIAS_MAX_DATA_LEN);
+        if (!cias_send_ex(BYLE_CODEC_PLAY_DATA_RECV, MP3_FILL, n,
+                          s_g.send_scratch, false)) {
+            return false;
+        }
         s_g.cloud.parked_get = false;
-        cias_send(BYLE_CODEC_PLAY_DATA_RECV, MP3_FILL, n, s_g.send_scratch);
-        return;
+        return true;
     }
     /* US673 always requests 1024 bytes; cap at CIAS_MAX_DATA_LEN. */
     int req = CIAS_MAX_DATA_LEN;
     int send_len = 0;
     bool send_end = false;
+    bool ring_data = false;
 
     if (s_g.play == PLAY_PROMPT_FEED) {
         int remain = s_g.prompt.len - s_g.prompt.read;
         if (remain > 0) {
-            send_len = remain > req ? req : remain;
-            memcpy(s_g.send_scratch, s_g.prompt.buf + s_g.prompt.read, send_len);
-            s_g.prompt.read += send_len;
-            if (s_g.prompt.read >= s_g.prompt.len) {
-                s_g.play = PLAY_PROMPT_DRAIN;
-                send_end = true;
+            int prompt_len = remain > req ? req : remain;
+            memcpy(s_g.send_scratch, s_g.prompt.buf + s_g.prompt.read, prompt_len);
+            if (!cias_send_ex(BYLE_CODEC_PLAY_DATA_RECV, MP3_FILL, prompt_len,
+                              s_g.send_scratch, false)) {
+                play_retry_arm_locked();
+                return false;
             }
+            s_g.cloud.parked_get = false;
+            s_g.prompt.read += prompt_len;
+            if (s_g.prompt.read >= s_g.prompt.len &&
+                cias_send_ex(BYLE_CODEC_PLAY_DATA_END, DEF_FILL, 0, NULL, false)) {
+                s_g.play = PLAY_PROMPT_DRAIN;
+            }
+            return true;
         }
+        if (cias_send_ex(BYLE_CODEC_PLAY_DATA_END, DEF_FILL, 0, NULL, false)) {
+            s_g.cloud.parked_get = false;
+            s_g.play = PLAY_PROMPT_DRAIN;
+            return true;
+        }
+        play_retry_arm_locked();
+        return false;
     } else if (s_g.play == PLAY_CLOUD) {
         if (s_g.cloud.prebuffering) {
             /* 0x0201 establishes the stream; audible start is gated here by
                keeping US673's GET parked until ESP32 owns enough playable MP3. */
             if (s_g.cloud.prebuf_since == 0) {
                 s_g.cloud.prebuf_since = esp_timer_get_time();
+                prebuf_timer_arm_locked();
             }
             int target = s_g.cloud.prebuffer_target > 0
                        ? s_g.cloud.prebuffer_target : DRV_US673_BOOK_PREBUFFER_FALLBACK_BYTES;
@@ -627,28 +743,25 @@ static void play_serve_get_locked(void)
                end a book stream early. */
             bool src_eof = s_g.cloud.is_book ? s_g.cloud.book_eof : s_g.cloud.tts_done;
             if (!full && !src_eof && !degraded) {
-                return;
+                return false;
             }
             s_g.cloud.prebuffering = false;
             s_g.cloud.prebuf_since = 0;
+            prebuf_timer_disarm_locked();
             joyinside_log_info(TAG, "Audiobook prebuffer %s (%d/%d bytes), serving",
                      full ? "ready" : (src_eof ? "EOF" : "timeout-degraded"),
                      s_g.ring.used, target);
         }
-        send_len = play_ring_read(s_g.send_scratch, req);
+        send_len = play_ring_peek(s_g.send_scratch, req);
         if (send_len > 0) {
-            s_g.stat.out += send_len;
-            if (s_g.cloud.underrun) {
-                s_g.cloud.underrun = false;
-                joyinside_log_info(TAG, "Audiobook pool recovered (underrun end)");
-            }
+            ring_data = true;
         /* END only on the source that actually finished: for a book round a
            dialog-round tts_done must never terminate the still-streaming body. */
         } else if (!s_g.cloud.end_sent && (s_g.cloud.is_book ? s_g.cloud.book_eof : s_g.cloud.tts_done)) {
-            s_g.cloud.end_sent = true;
             send_end = true;
-            drain_wdt_arm_locked();
-        } else if (!s_g.cloud.tts_done && !s_g.cloud.book_eof && s_g.cloud.is_book && !s_g.cloud.underrun) {
+        } else if (s_g.cloud.is_book && !s_g.cloud.book_eof && !s_g.cloud.underrun) {
+            /* Dialog tts_done is unrelated to an active book body. Only the
+               book-scoped EOF may suppress audiobook rebuffering. */
             s_g.cloud.underrun = true;
             s_g.cloud.prebuffering = true;
             s_g.cloud.prebuf_since = 0;   /* re-arm the hold sentinel for the fresh prebuffer */
@@ -659,14 +772,36 @@ static void play_serve_get_locked(void)
     }
     /* PROMPT_STOP / PROMPT_DRAIN / IDLE: no source, keep parked_get for later. */
 
+    bool served = false;
     if (send_len > 0) {
-        s_g.cloud.parked_get = false;
-        cias_send(BYLE_CODEC_PLAY_DATA_RECV, MP3_FILL, send_len, s_g.send_scratch);
+        if (cias_send_ex(BYLE_CODEC_PLAY_DATA_RECV, MP3_FILL, send_len,
+                         s_g.send_scratch, false)) {
+            if (ring_data) {
+                play_ring_drop(send_len);
+                s_g.stat.out += send_len;
+                if (s_g.cloud.underrun) {
+                    s_g.cloud.underrun = false;
+                    joyinside_log_info(TAG, "Audiobook pool recovered (underrun end)");
+                }
+            }
+            s_g.cloud.parked_get = false;
+            served = true;
+        }
     }
     if (send_end) {
-        s_g.cloud.parked_get = false;
-        cias_send(BYLE_CODEC_PLAY_DATA_END, DEF_FILL, 0, NULL);
+        if (cias_send_ex(BYLE_CODEC_PLAY_DATA_END, DEF_FILL, 0, NULL, false)) {
+            if (s_g.play == PLAY_CLOUD) {
+                s_g.cloud.end_sent = true;
+                drain_wdt_arm_locked();
+            }
+            s_g.cloud.parked_get = false;
+            served = true;
+        }
     }
+    if (!served && s_g.cloud.parked_get && (send_len > 0 || send_end)) {
+        play_retry_arm_locked();
+    }
+    return served;
 }
 
 /* Find a confirmed frame-pair boundary: a sync candidate is trusted only when
@@ -846,6 +981,7 @@ void drv_us673_play_end(void)
 {
     xSemaphoreTake(s_g.play_mutex, portMAX_DELAY);
     drain_wdt_disarm();
+    prebuf_timer_disarm_locked();
     if (play_is_prompt(s_g.play)) {
         s_g.play_started = false;
         xSemaphoreGive(s_g.play_mutex);
@@ -874,13 +1010,20 @@ static void cias_config_after_ready(void)
     bool ready = false;
     for (int i = 0; i < 20; i++) {
         xSemaphoreTake(s_g.audio_ready_sem, 0);
-        s_g.version_query_pending = true;   /* arm: the next 0x050C belongs to this handshake */
+        taskENTER_CRITICAL(&s_restart_mux);
+        s_g.version_query_pending = true;   /* the next 0x050C belongs to this handshake */
+        taskEXIT_CRITICAL(&s_restart_mux);
         cias_send(BYLE_CODEC_CIAS_GET_VERSION, DEF_FILL, 0, NULL);
         if (xSemaphoreTake(s_g.audio_ready_sem, pdMS_TO_TICKS(250)) == pdTRUE) {
             ready = true;
             break;
         }
     }
+    /* The version-query window is over even when no 0x050C arrived. Leaving
+       this armed would misclassify the first real restart as a handshake frame. */
+    taskENTER_CRITICAL(&s_restart_mux);
+    s_g.version_query_pending = false;
+    taskEXIT_CRITICAL(&s_restart_mux);
     if (ready) {
         joyinside_log_info(TAG, "US673 ready");
     } else {
@@ -993,19 +1136,55 @@ void drv_us673_play_reset(void)
     xSemaphoreGive(s_g.play_mutex);
 }
 
+bool drv_us673_book_force_end(void)
+{
+    xSemaphoreTake(s_g.play_mutex, portMAX_DELAY);
+    if (!s_g.cloud.is_book || s_g.play != PLAY_CLOUD ||
+        s_g.round_gen != s_g.owner_gen) {
+        xSemaphoreGive(s_g.play_mutex);
+        return false;
+    }
+    bool need_end = !s_g.cloud.end_sent;
+    if (need_end && !cias_send_control_wait(BYLE_CODEC_PLAY_DATA_END,
+                                             pdMS_TO_TICKS(100))) {
+        xSemaphoreGive(s_g.play_mutex);
+        joyinside_log_warn(TAG, "Book force-end deferred: END queue remained full");
+        return false;
+    }
+    play_ring_reset();
+    drain_wdt_disarm();
+    prebuf_timer_disarm_locked();
+    s_g.play = PLAY_IDLE;
+    s_g.play_started = false;
+    s_g.cloud.is_book = false;
+    s_g.cloud.prebuffering = false;
+    s_g.cloud.prebuf_since = 0;
+    s_g.cloud.parked_get = false;
+    s_g.cloud.underrun = false;
+    s_g.cloud.tts_done = false;
+    s_g.cloud.book_eof = false;
+    s_g.cloud.end_sent = false;
+    s_g.cloud.hd_block = false;
+    xSemaphoreGive(s_g.play_mutex);
+    return true;
+}
+
 /* Restart the play engine mid-round: re-run the prompt handshake so a jammed
    decoder re-locks from a fresh 0x0201. Pre-check (locked): only while the
    book round owns the channel; post-check detects a prompt/wake takeover. */
 bool drv_us673_book_recover(void)
 {
     bool ok = false;
+    uint32_t recover_gen = 0;
     xSemaphoreTake(s_g.play_mutex, portMAX_DELAY);
     if (s_g.cloud.is_book && s_g.play == PLAY_CLOUD &&
         s_g.round_gen == s_g.owner_gen) {
+        recover_gen = s_g.owner_gen;
         s_g.play = PLAY_IDLE;
         s_g.play_started = false;
         play_ring_reset();
         drain_wdt_disarm();
+        prebuf_timer_disarm_locked();
         s_g.cloud.parked_get = false;
         s_g.cloud.end_sent = false;
         s_g.cloud.tts_done = false;
@@ -1027,14 +1206,14 @@ bool drv_us673_book_recover(void)
 
     joyinside_log_info(TAG, "book recover: restarting US673 play engine");
     xSemaphoreTake(s_g.prompt_stop_sem, 0);
-    cias_send(BYLE_CODEC_INTERRUPT_TTS_PLAY, DEF_FILL, 0, NULL);
+    cias_send_owner_control(BYLE_CODEC_INTERRUPT_TTS_PLAY, recover_gen);
     if (xSemaphoreTake(s_g.prompt_stop_sem, pdMS_TO_TICKS(400)) != pdTRUE) {
         joyinside_log_warn(TAG, "book recover: no TTS end ack, start anyway");
     }
     bool started = false;
     for (int attempt = 0; attempt < PROMPT_START_RETRY; attempt++) {
         xSemaphoreTake(s_g.prompt_get_sem, 0);
-        cias_send(BYLE_CODEC_NET_PLAY_START_CODEC, DEF_FILL, 0, NULL);
+        cias_send_owner_control(BYLE_CODEC_NET_PLAY_START_CODEC, recover_gen);
         if (xSemaphoreTake(s_g.prompt_get_sem, pdMS_TO_TICKS(PROMPT_START_GET_WAIT_MS)) == pdTRUE) {
             started = true;
             break;
@@ -1043,7 +1222,8 @@ bool drv_us673_book_recover(void)
     }
     /* Post-check (locked): if a prompt/wake took the channel, report failure. */
     xSemaphoreTake(s_g.play_mutex, portMAX_DELAY);
-    ok = started && !play_is_prompt(s_g.play) && s_g.round_gen == s_g.owner_gen;
+    ok = started && !play_is_prompt(s_g.play) &&
+         s_g.round_gen == recover_gen && s_g.owner_gen == recover_gen;
     xSemaphoreGive(s_g.play_mutex);
     if (!ok) {
         joyinside_log_warn(TAG, "book recover: handshake %s but channel taken over, give up",
@@ -1057,6 +1237,7 @@ bool drv_us673_book_recover(void)
 void drv_us673_set_book(bool is_book)
 {
     xSemaphoreTake(s_g.play_mutex, portMAX_DELAY);
+    prebuf_timer_disarm_locked();
     s_g.cloud.is_book = is_book;
     s_g.cloud.prebuffering = is_book;
     s_g.cloud.prebuffer_target = is_book ? DRV_US673_BOOK_PREBUFFER_FALLBACK_BYTES : 0;
@@ -1064,12 +1245,17 @@ void drv_us673_set_book(bool is_book)
     s_g.cloud.book_lead_pending = is_book;
     s_g.cloud.book_skip = 0;          /* re-arm lead scan for the fresh stream head */
     book_lead_len = 0;
+    if (is_book) {
+        s_g.cloud.drain_timed_out = false;
+    }
     if (!is_book) {
         s_g.cloud.underrun = false;
     }
     if (is_book) {
         s_g.cloud.followup_mic = false;
+        taskENTER_CRITICAL(&s_restart_mux);
         s_g.us673_restarted = false;   /* fresh book round: forget a stale restart record */
+        taskEXIT_CRITICAL(&s_restart_mux);
     }
     xSemaphoreGive(s_g.play_mutex);
 }
@@ -1098,6 +1284,16 @@ void drv_us673_arm_book_followup(void)
 bool drv_us673_is_book(void)
 {
     return s_g.cloud.is_book;
+}
+
+bool drv_us673_book_owns_player(void)
+{
+    bool owns;
+    xSemaphoreTake(s_g.play_mutex, portMAX_DELAY);
+    owns = s_g.cloud.is_book && s_g.play == PLAY_CLOUD &&
+           s_g.round_gen == s_g.owner_gen;
+    xSemaphoreGive(s_g.play_mutex);
+    return owns;
 }
 
 void drv_us673_set_wake_enable(bool enable)
@@ -1154,6 +1350,7 @@ esp_err_t drv_us673_ota_begin(void)
     s_g.factory_tone = FACTORY_TONE_OFF;
     play_ring_reset();
     drain_wdt_disarm();
+    prebuf_timer_disarm_locked();
     s_g.cloud.tts_done = false;
     s_g.cloud.book_eof = false;
     s_g.cloud.end_sent = false;
@@ -1236,6 +1433,7 @@ void drv_us673_reset_owner(void)
     s_g.prompt.read = 0;
     play_ring_reset();
     drain_wdt_disarm();
+    prebuf_timer_disarm_locked();
     s_g.cloud.is_book = false;
     s_g.cloud.prebuffering = false;
     s_g.cloud.prebuf_since = 0;
@@ -1298,9 +1496,20 @@ void drv_us673_book_all_sent(void)
    last check (or since the book round started); consumes the record. */
 bool drv_us673_book_restart_pending(void)
 {
+    taskENTER_CRITICAL(&s_restart_mux);
     bool r = s_g.us673_restarted;
     s_g.us673_restarted = false;
+    taskEXIT_CRITICAL(&s_restart_mux);
     return r;
+}
+
+bool drv_us673_book_drain_timed_out(void)
+{
+    bool timed_out;
+    xSemaphoreTake(s_g.play_mutex, portMAX_DELAY);
+    timed_out = s_g.cloud.drain_timed_out;
+    xSemaphoreGive(s_g.play_mutex);
+    return timed_out;
 }
 
 void drv_us673_uplink_block_clear(void)
@@ -1444,6 +1653,8 @@ static void cias_prompt_task(void *arg)
         }
         if (busy && xSemaphoreTake(s_g.prompt_done_sem, pdMS_TO_TICKS(3000)) != pdTRUE) {
             play_ack_timeout_bump("prev prompt play-done timeout");
+            joyinside_log_warn(TAG, "Prompt dropped while previous buffer is still active: %s", req.path);
+            continue;
         }
 
         xSemaphoreTake(s_g.play_mutex, portMAX_DELAY);
@@ -1482,9 +1693,6 @@ static void cias_prompt_task(void *arg)
         }
         xSemaphoreTake(s_g.play_mutex, portMAX_DELAY);
         bool current = req.owner_gen == s_g.owner_gen && s_g.play == PLAY_PROMPT_STOP;
-        if (current) {
-            s_g.play = PLAY_PROMPT_FEED;
-        }
         xSemaphoreGive(s_g.play_mutex);
         if (!current) {
             joyinside_log_info(TAG, "Prompt canceled while stopping: %s", req.path);
@@ -1497,13 +1705,18 @@ static void cias_prompt_task(void *arg)
             bool served_parked = false;
             xSemaphoreTake(s_g.play_mutex, portMAX_DELAY);
             xSemaphoreTake(s_g.prompt_get_sem, 0);
-            current = req.owner_gen == s_g.owner_gen && s_g.play == PLAY_PROMPT_FEED;
+            current = req.owner_gen == s_g.owner_gen &&
+                      (s_g.play == PLAY_PROMPT_STOP || s_g.play == PLAY_PROMPT_FEED);
             if (current) {
-                cias_send(BYLE_CODEC_NET_PLAY_START_CODEC, DEF_FILL, 0, NULL);
+                bool start_queued = cias_send_ex(BYLE_CODEC_NET_PLAY_START_CODEC,
+                                                 DEF_FILL, 0, NULL, false);
                 /* A GET can land in IDLE between the old stream's END and this
-                   prompt takeover; serve that parked request after START. */
-                served_parked = s_g.cloud.parked_get;
-                play_serve_get_locked();
+                   prompt takeover; only count it when START and its response
+                   were both actually queued. */
+                if (start_queued) {
+                    s_g.play = PLAY_PROMPT_FEED;
+                    served_parked = play_serve_get_locked();
+                }
             }
             xSemaphoreGive(s_g.play_mutex);
             if (!current) {
@@ -1517,18 +1730,24 @@ static void cias_prompt_task(void *arg)
 
             if (xSemaphoreTake(s_g.prompt_get_sem, pdMS_TO_TICKS(PROMPT_START_GET_WAIT_MS)) == pdTRUE) {
                 xSemaphoreTake(s_g.play_mutex, portMAX_DELAY);
-                current = req.owner_gen == s_g.owner_gen;
+                current = req.owner_gen == s_g.owner_gen && s_g.play == PLAY_PROMPT_FEED;
+                bool served = current && (!s_g.cloud.parked_get || play_serve_get_locked());
                 xSemaphoreGive(s_g.play_mutex);
                 if (!current) {
                     canceled = true;
-                } else {
-                    started = true;
+                    break;
                 }
-                break;
+                if (served) {
+                    started = true;
+                    break;
+                }
+                joyinside_log_warn(TAG, "Prompt GET response queue full, retrying START");
+                continue;
             }
 
             xSemaphoreTake(s_g.play_mutex, portMAX_DELAY);
-            current = req.owner_gen == s_g.owner_gen && s_g.play == PLAY_PROMPT_FEED;
+            current = req.owner_gen == s_g.owner_gen &&
+                      (s_g.play == PLAY_PROMPT_STOP || s_g.play == PLAY_PROMPT_FEED);
             xSemaphoreGive(s_g.play_mutex);
             if (!current) {
                 canceled = true;
@@ -1543,7 +1762,8 @@ static void cias_prompt_task(void *arg)
         if (!started) {
             joyinside_log_warn(TAG, "Prompt START never got GET, US673 declined; back to IDLE");
             xSemaphoreTake(s_g.play_mutex, portMAX_DELAY);
-            if (req.owner_gen == s_g.owner_gen && s_g.play == PLAY_PROMPT_FEED) {
+            if (req.owner_gen == s_g.owner_gen &&
+                (s_g.play == PLAY_PROMPT_STOP || s_g.play == PLAY_PROMPT_FEED)) {
                 s_g.play = PLAY_IDLE;
                 s_g.play_started = false;
                 s_g.prompt.len = 0;
@@ -1658,6 +1878,7 @@ static void drain_wdt_cb(void *arg)
         return;
     }
     if (s_g.play == PLAY_CLOUD && s_g.cloud.end_sent) {
+        s_g.cloud.drain_timed_out = s_g.cloud.is_book;
         play_ring_reset();
         s_g.play = PLAY_IDLE;
         s_g.play_started = false;
@@ -1800,16 +2021,24 @@ static void cias_command_handler(uint16_t cmd, const uint8_t *data, uint16_t len
                 xSemaphoreGive(s_g.audio_ready_sem);
             }
             break;
-        case 0x050C:   /* US673 AT-version report "2.0.9" (only sent by byle_codec_init) */
+        case 0x050C: { /* US673 AT-version report "2.0.9" (only sent by byle_codec_init) */
+            bool restarted = false;
+            taskENTER_CRITICAL(&s_restart_mux);
             if (s_g.version_query_pending) {
                 s_g.version_query_pending = false;   /* boot handshake: expected */
             } else {
-                /* Unsolicited re-init mid-session: the US673 play engine state
-                   is gone; ai_book will recover at once on its next idle poll. */
                 s_g.us673_restarted = true;
+                restarted = true;
+            }
+            taskEXIT_CRITICAL(&s_restart_mux);
+            if (restarted) {
                 joyinside_log_warn(TAG, "US673 re-initialized mid-session (unsolicited 0x050C): play engine state lost");
+                if (s_cb.on_restarted) {
+                    s_cb.on_restarted(s_cb.ctx);
+                }
             }
             break;
+        }
         default:
             if (s_ota_frame_cb && (cmd & 0xFF00) == 0x0500) {
                 s_ota_frame_cb(cmd, data, len, s_ota_frame_ctx);
@@ -1956,6 +2185,7 @@ void drv_us673_power_off(void)
 static void cias_free_resources(void)
 {
     if (s_g.drain_wdt)       { esp_timer_stop(s_g.drain_wdt); esp_timer_delete(s_g.drain_wdt); s_g.drain_wdt = NULL; }
+    if (s_g.prebuf_timer)    { esp_timer_stop(s_g.prebuf_timer); esp_timer_delete(s_g.prebuf_timer); s_g.prebuf_timer = NULL; }
     if (s_g.prompt_done_sem) { vSemaphoreDelete(s_g.prompt_done_sem); s_g.prompt_done_sem = NULL; }
     if (s_g.prompt_stop_sem) { vSemaphoreDelete(s_g.prompt_stop_sem); s_g.prompt_stop_sem = NULL; }
     if (s_g.prompt_get_sem)  { vSemaphoreDelete(s_g.prompt_get_sem);  s_g.prompt_get_sem = NULL; }
@@ -2028,7 +2258,13 @@ esp_err_t drv_us673_init(const drv_us673_config_t *config)
     app_mem_pool_register("us673_prompt_buf", s_g.prompt.buf, PROMPT_BUF_SIZE);
 
     esp_timer_create_args_t drain_wdt_args = { .callback = drain_wdt_cb, .name = "us673_drain_wdt" };
-    esp_timer_create(&drain_wdt_args, &s_g.drain_wdt);
+    esp_timer_create_args_t prebuf_timer_args = { .callback = prebuf_timer_cb, .name = "us673_prebuf" };
+    if (esp_timer_create(&drain_wdt_args, &s_g.drain_wdt) != ESP_OK ||
+        esp_timer_create(&prebuf_timer_args, &s_g.prebuf_timer) != ESP_OK) {
+        joyinside_log_err(TAG, "Init failed: could not create playback timers");
+        cias_free_resources();
+        return ESP_FAIL;
+    }
 
     s_g.running = true;
 
