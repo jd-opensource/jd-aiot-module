@@ -96,6 +96,7 @@ static struct {
     /* ── Resume-from-breakpoint (wake barge-in -> replay from where playout was) ── */
     long start_off;                /* this cycle's start byte offset: 0=head, >0=Range resume */
     volatile long dl_pos;          /* cumulative download position; recv_cb single-writer, on_wake reads only */
+    volatile long content_len;     /* chapter total bytes (known after first GET headers); for STOP progress */
     bool  dl_paused;               /* hysteresis burst pause; book-task-only, no lock */
     bool  resume_pending;          /* wake-abort left a resume pending (the 3 strings + off guarded by _b.lock) */
     char *resume_url;
@@ -150,9 +151,33 @@ static void book_wake_waiter(void)
 /* ---- Uplink stop report: compute progress and send AUDIO_BOOK_STOP ---- */
 static void book_send_stop(const char *id, const char *cid, bool finish)
 {
-    int progress = (int)((book_now_ms() - _b.start_ms) / 1000);
-    if (progress < 0) {
-        progress = 0;
+    int progress;
+    /* Absolute playout position in seconds = (download pos - unplayed backlog)
+       × duration / total bytes. Byte-based, so a resume cycle reports the true
+       chapter position instead of seconds-since-resume. Falls back to elapsed
+       time when the chapter length is not (yet) known. */
+    if (_b.duration_s > 0 && _b.content_len > 0) {
+        long played;
+        if (_b.stop_by_wake && _b.resume_off > 0) {
+            /* Wake abort: the ring is reset by the wake flow right after
+               on_wake, so dl_pos-pending would over-report the download
+               position. resume_off was snapshotted under lock before that
+               reset — the true playout position. */
+            played = _b.resume_off;
+        } else {
+            played = _b.dl_pos - drv_us673_pending_bytes();
+        }
+        if (played < 0) {
+            played = 0;
+        } else if (played > _b.content_len) {
+            played = _b.content_len;
+        }
+        progress = (int)((long long)played * _b.duration_s / _b.content_len);
+    } else {
+        progress = (int)((book_now_ms() - _b.start_ms) / 1000);
+        if (progress < 0) {
+            progress = 0;
+        }
     }
     joyinside_log_info(TAG, "send STOP: id=%s cid=%s progress=%ds finish=%d (wake=%d)",
              id, cid, progress, finish, _b.stop_by_wake);
@@ -251,6 +276,7 @@ static int book_http_recv_cb(book_dl_ctx_t *dctx, unsigned char *buf, int len, i
         if (dctx->content_len < 0) {
             dctx->content_len = offset + content_length;   /* first block gives the true total */
         }
+        _b.content_len = dctx->content_len;
         book_dl_health_log(dctx);
 
         /* Near-empty buffer + no progress -> abort; outer loop resumes by Range. */
@@ -334,6 +360,7 @@ static int book_http_download(const char *url, long range_start, book_dl_ctx_t *
             goto cleanup;
         }
         dctx->content_len = (int)total;
+        _b.content_len = dctx->content_len;
         int target = book_prebuffer_bytes(dctx->content_len, dctx->duration_s);
         drv_us673_set_book_prebuffer_bytes(target);
         joyinside_log_info(TAG, "prebuffer target: %dKB (~%ds audio, total=%dKB/%ds)",
@@ -437,6 +464,7 @@ static void book_task(void *arg)
             start_off       = _b.start_off;
             _b.start_off    = 0;
             _b.dl_pos       = 0;
+            _b.content_len  = 0;
             _b.dl_paused    = false;
             url = book_strdup(_b.url);
             id  = book_strdup(_b.id);
@@ -616,14 +644,17 @@ static void book_task(void *arg)
 
         if (_b.stop_req) {
             joyinside_log_info(TAG, "aborted (by_wake=%d)", _b.stop_by_wake);
-            /* Wake abort: channel taken over — never reset/END.
-               Cloud stop: channel ours — self-clear + END. */
+            /* Cloud stop: channel ours — self-clear + END, then report progress.
+               Wake abort: channel taken over — never reset/END, but still report
+               AUDIO_BOOK_STOP(progress=breakpoint, finish=false) so the server
+               records where the chapter stopped (协议: 唤醒时须上行停播同步进度). */
             if (!_b.stop_by_wake) {
                 drv_us673_play_reset();
                 drv_us673_play_end();
                 book_send_stop(id, cid, false);
+            } else {
+                book_send_stop(id, cid, false);
             }
-            /* Wake abort: don't report AUDIO_BOOK_STOP — let the agent decide from intent. */
         } else if (ret != 0) {
             /* All resume retries failed: hard-stop; a failed stream would play
                misaligned residue as noise after US673 underran. */
@@ -643,7 +674,9 @@ static void book_task(void *arg)
             drv_us673_book_all_sent();   /* book-scoped EOF: never END a book stream on a dialog TTS_COMPLETE */
             book_wait_inactive(BOOK_DRAIN_WAIT_MS, &dctx);
             if (_b.stop_by_wake) {
-                /* Woken during drain: channel taken over — never report STOP. */
+                /* Woken during drain: channel taken over — never reset/END, but
+                   report STOP(progress=breakpoint) so the server has the position. */
+                book_send_stop(id, cid, false);
             } else {
                 /* finish on real drain: still playing = US673 jammed -> finish=false. */
                 bool drained = !drv_us673_is_playing();
