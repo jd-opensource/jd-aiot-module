@@ -1887,6 +1887,9 @@ static void play_on_tts_end(void)
         case PLAY_PROMPT_DRAIN:
             s_g.prompt.len = 0;
             s_g.prompt.read = 0;
+            if (s_g.cloud.prebuffering) {
+                s_g.cloud.prebuf_since = 0;
+            }
             prompt_done = true;
             if (s_g.ring.used > 0) {
                 s_g.play = PLAY_CLOUD;
