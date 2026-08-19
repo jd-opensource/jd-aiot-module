@@ -81,6 +81,7 @@ void drv_us673_play_feed_book(const uint8_t *data, int len);  /*!< Feed audioboo
 void drv_us673_play_end(void);                                /*!< Signal end of the current stream */
 void drv_us673_play_reset(void);                              /*!< Clear the downstream ring buffer */
 bool drv_us673_book_recover(void);                            /*!< Self-heal: restart US673 play engine for an active book round (ai_book no-drain watchdog) */
+void drv_us673_book_all_sent(void);                           /*!< Audiobook EOF: chapter body fully queued (book-mode counterpart of reply_all_sent) */
 void drv_us673_reset_owner(void);                             /*!< Wake/barge-in: reset player ownership to IDLE */
 bool drv_us673_is_playing(void);                              /*!< True while US673 still has audio to play */
 int  drv_us673_pending_bytes(void);                           /*!< Bytes buffered but not yet pulled (backpressure) */

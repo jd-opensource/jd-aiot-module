@@ -165,6 +165,7 @@ static struct {
     struct { int in, out, drops; } stat;
     struct {
         bool tts_done;
+        bool book_eof;       /* audiobook body fully queued (set by book_all_sent only) */
         bool end_sent;
         bool parked_get;
         bool hd_block;
@@ -494,7 +495,7 @@ static void play_ack_timeout_bump(const char *what)
 
 static void cloud_try_release_uplink(void)
 {
-    if (s_g.play == PLAY_IDLE && s_g.cloud.tts_done && s_g.cloud.hd_block) {
+    if (s_g.play == PLAY_IDLE && (s_g.cloud.tts_done || s_g.cloud.book_eof) && s_g.cloud.hd_block) {
         s_g.cloud.hd_block = false;
         joyinside_log_info(TAG, "Uplink block cleared: reply done and playback idle");
     }
@@ -617,13 +618,17 @@ static void play_serve_get_locked(void)
             bool full = s_g.ring.used >= target;
             bool held = (esp_timer_get_time() - s_g.cloud.prebuf_since) >= CIAS_BOOK_PREBUF_MAX_HOLD_US;
             bool degraded = held && s_g.ring.used > 0;
-            if (!full && !s_g.cloud.tts_done && !degraded) {
+            /* tts_done is dialog-round scoped and may be set while the book body
+               is still streaming; only book_eof (set at true chapter EOF) may
+               end a book stream early. */
+            bool src_eof = s_g.cloud.is_book ? s_g.cloud.book_eof : s_g.cloud.tts_done;
+            if (!full && !src_eof && !degraded) {
                 return;
             }
             s_g.cloud.prebuffering = false;
             s_g.cloud.prebuf_since = 0;
             joyinside_log_info(TAG, "Audiobook prebuffer %s (%d/%d bytes), serving",
-                     full ? "ready" : (s_g.cloud.tts_done ? "EOF" : "timeout-degraded"),
+                     full ? "ready" : (src_eof ? "EOF" : "timeout-degraded"),
                      s_g.ring.used, target);
         }
         send_len = play_ring_read(s_g.send_scratch, req);
@@ -633,11 +638,13 @@ static void play_serve_get_locked(void)
                 s_g.cloud.underrun = false;
                 joyinside_log_info(TAG, "Audiobook pool recovered (underrun end)");
             }
-        } else if (s_g.cloud.tts_done && !s_g.cloud.end_sent) {
+        /* END only on the source that actually finished: for a book round a
+           dialog-round tts_done must never terminate the still-streaming body. */
+        } else if (!s_g.cloud.end_sent && (s_g.cloud.is_book ? s_g.cloud.book_eof : s_g.cloud.tts_done)) {
             s_g.cloud.end_sent = true;
             send_end = true;
             drain_wdt_arm_locked();
-        } else if (!s_g.cloud.tts_done && s_g.cloud.is_book && !s_g.cloud.underrun) {
+        } else if (!s_g.cloud.tts_done && !s_g.cloud.book_eof && s_g.cloud.is_book && !s_g.cloud.underrun) {
             s_g.cloud.underrun = true;
             s_g.cloud.prebuffering = true;
             s_g.cloud.prebuf_since = 0;   /* re-arm the hold sentinel for the fresh prebuffer */
@@ -797,6 +804,7 @@ static void play_data_write(const uint8_t *data, int len, bool require_book)
     if (s_g.cloud.end_sent) {
         s_g.cloud.end_sent = false;
         s_g.cloud.tts_done = false;
+        s_g.cloud.book_eof = false;
         drain_wdt_disarm();
     }
     if (!s_g.play_started) {
@@ -846,6 +854,7 @@ void drv_us673_play_end(void)
         s_g.play = PLAY_IDLE;
         cloud_try_release_uplink();
         s_g.cloud.tts_done = false;
+        s_g.cloud.book_eof = false;
         s_g.cloud.end_sent = false;
         s_g.cloud.parked_get = false;
     }
@@ -995,6 +1004,7 @@ bool drv_us673_book_recover(void)
         s_g.cloud.parked_get = false;
         s_g.cloud.end_sent = false;
         s_g.cloud.tts_done = false;
+        s_g.cloud.book_eof = false;
         s_g.cloud.underrun = false;
         s_g.cloud.prebuffering = true;   /* re-arm: re-prebuffer before serving */
         s_g.cloud.prebuf_since = 0;
@@ -1139,6 +1149,7 @@ esp_err_t drv_us673_ota_begin(void)
     play_ring_reset();
     drain_wdt_disarm();
     s_g.cloud.tts_done = false;
+    s_g.cloud.book_eof = false;
     s_g.cloud.end_sent = false;
     s_g.cloud.parked_get = false;
     s_g.cloud.hd_block = false;
@@ -1250,6 +1261,7 @@ void drv_us673_uplink_block_begin(void)
     xSemaphoreTake(s_g.play_mutex, portMAX_DELAY);
     s_g.cloud.hd_block = true;
     s_g.cloud.tts_done = false;
+    s_g.cloud.book_eof = false;
     s_g.cloud.end_sent = false;
     s_g.cloud.parked_get = false;
     drain_wdt_disarm();
@@ -1265,11 +1277,23 @@ void drv_us673_reply_all_sent(void)
     xSemaphoreGive(s_g.play_mutex);
 }
 
+/* Audiobook counterpart of reply_all_sent: marks the chapter body fully queued.
+   Kept separate so a dialog-round TTS_COMPLETE can never END a book stream. */
+void drv_us673_book_all_sent(void)
+{
+    xSemaphoreTake(s_g.play_mutex, portMAX_DELAY);
+    s_g.cloud.book_eof = true;
+    play_serve_get_locked();
+    cloud_try_release_uplink();
+    xSemaphoreGive(s_g.play_mutex);
+}
+
 void drv_us673_uplink_block_clear(void)
 {
     xSemaphoreTake(s_g.play_mutex, portMAX_DELAY);
     s_g.cloud.hd_block = false;
     s_g.cloud.tts_done = false;
+    s_g.cloud.book_eof = false;
     s_g.cloud.end_sent = false;
     s_g.cloud.parked_get = false;
     s_g.cloud.followup_mic = false;
@@ -1567,6 +1591,7 @@ static void play_on_tts_end(void)
             play_ring_reset();
             s_g.play = PLAY_IDLE;
             s_g.cloud.tts_done = false;
+            s_g.cloud.book_eof = false;
             s_g.cloud.end_sent = false;
             s_g.cloud.parked_get = false;
             s_g.cloud.hd_block = false;
@@ -1613,6 +1638,7 @@ static void drain_wdt_cb(void *arg)
         s_g.play = PLAY_IDLE;
         s_g.play_started = false;
         s_g.cloud.tts_done = false;
+        s_g.cloud.book_eof = false;
         s_g.cloud.end_sent = false;
         s_g.cloud.parked_get = false;
         s_g.cloud.hd_block = false;

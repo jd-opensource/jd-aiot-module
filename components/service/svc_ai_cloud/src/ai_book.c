@@ -623,7 +623,7 @@ static void book_task(void *arg)
             /* Natural EOF: mark all data queued and let US673 drain before END.
                Not play_end() — that truncates the buffered ring tail. */
             joyinside_log_info(TAG, "download EOF, draining US673");
-            drv_us673_reply_all_sent();
+            drv_us673_book_all_sent();   /* book-scoped EOF: never END a book stream on a dialog TTS_COMPLETE */
             book_wait_inactive(BOOK_DRAIN_WAIT_MS, &dctx);
             if (_b.stop_by_wake) {
                 /* Woken during drain: channel taken over — never report STOP. */
