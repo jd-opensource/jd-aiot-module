@@ -6,6 +6,8 @@
 
 #pragma once
 
+#include <stdbool.h>
+
 #include "app_service.h"
 
 #ifdef __cplusplus
@@ -18,6 +20,13 @@ extern "C" {
  * @return Non-NULL pointer to a static descriptor
  */
 const app_service_t *ai_cloud_service(void);
+
+/**
+ * @brief  Report whether AI cloud connection setup is still in progress
+ *
+ * @return true during auth, client start, or WebSocket handshake
+ */
+bool ai_cloud_is_connecting(void);
 
 #ifdef __cplusplus
 }

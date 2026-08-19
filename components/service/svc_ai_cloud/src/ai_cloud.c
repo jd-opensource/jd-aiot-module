@@ -26,6 +26,12 @@ static const char *TAG = "ai_cloud";
 static volatile bool s_connecting;
 static bool s_offline_keyword_ready;
 
+bool ai_cloud_is_connecting(void)
+{
+    return s_connecting ||
+           (ai_ws_client_is_active() && !ai_ws_client_is_connected());
+}
+
 static bool wifi_is_ready(void)
 {
     return app_system_get_state() >= APP_SYS_WIFI_READY &&
