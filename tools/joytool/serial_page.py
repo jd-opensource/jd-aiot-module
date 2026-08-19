@@ -518,6 +518,13 @@ class SerialPage(tk.Frame):
             self._view_btns[key] = b
             self._view_accents[key] = accent
 
+        self._loop_global_btn = tk.Button(
+            self._tab_bar, text="停止循环", command=self._toggle_loop,
+            bg=LOOP_BG, fg="#1a1a1a", activebackground=LOOP_ACTIVE,
+            activeforeground="#1a1a1a", relief=tk.FLAT, bd=0,
+            highlightthickness=0, cursor="hand2", font=F_TAB, padx=SP_3, pady=5)
+        self._hover_button(self._loop_global_btn, LOOP_BG, LOOP_ACTIVE)
+
         # 标签栏底部一条细分隔线, 与内容区拉开层次
         self._tab_sep = tk.Frame(self, bg=ENTRY_BORDER, height=1)
         self._tab_sep.pack(fill=tk.X, side=tk.TOP)
@@ -852,14 +859,31 @@ class SerialPage(tk.Frame):
 
     def _toggle_send_panel(self):
         """展开或收起监视页右侧发送面板。"""
-        self._send_panel_visible = not self._send_panel_visible
-        if self._send_panel_visible:
+        self._set_send_panel_visible(not self._send_panel_visible)
+
+    def _can_share_with_sidebar(self):
+        """两面板至少 914px，加 24px 外边距、196px sidebar 与 34px rail。"""
+        return self.app.winfo_width() >= 1168
+
+    def _set_send_panel_visible(self, visible):
+        """幂等切换发送面板；循环发送时保留唯一的停止入口。"""
+        visible = bool(visible)
+        if visible == self._send_panel_visible:
+            return True
+        if not visible and self.loop_flag.is_set():
+            self._emit_monitor("!! 循环发送中，请先停止循环")
+            return False
+        if visible and getattr(self.app, "_sidebar_visible", False) and not self._can_share_with_sidebar():
+            self.app._set_sidebar_visible(False)
+        if visible:
             self._debug_paned.add(self._send_frame, minsize=540,
                                   stretch="always", width=630)
             self._send_panel_btn.config(text="隐藏发送面板")
         else:
             self._debug_paned.forget(self._send_frame)
             self._send_panel_btn.config(text="显示发送面板")
+        self._send_panel_visible = visible
+        return True
 
     def _hover_button(self, btn, base, hover):
         """给 tk.Button 绑悬停动效。主题切换后会更新 _hover_base/_hover_active。"""
@@ -993,7 +1017,7 @@ class SerialPage(tk.Frame):
             base, hover, fg = SEND_BG, SEND_ACTIVE, HEADER_FG
         elif text in ("编译", "烧录", "编译+烧录", "开始升级"):
             base, hover, fg = TOOL_BG, TOOL_ACTIVE, STATUS_FG
-        elif text in ("循环发送", "恢复出厂设置"):
+        elif text in ("循环发送", "停止循环", "恢复出厂设置"):
             base, hover, fg = LOOP_BG, LOOP_ACTIVE, STATUS_FG
         elif "异常" in text or "删除" in text:
             base, hover, fg = BTN_BG, BTN_ACTIVE, LEVEL_COLOR["E"]
@@ -1386,10 +1410,7 @@ class SerialPage(tk.Frame):
                     self._emit_monitor(item[1])
                 elif kind == "LOOPSTOP":     # 循环发送结束, 主线程复位按钮
                     self._emit_monitor("=== 循环发送已停止 ===")
-                    try:
-                        self.loop_btn.config(text="循环发送")
-                    except Exception:
-                        pass
+                    self._sync_loop_controls()
                 elif kind == "TOOLDONE":     # 编译/烧录子进程结束, 主线程收尾
                     self._on_tool_done()
                 elif kind == "LOTA":         # US673 烧录: worker 线程更新进度/状态/收尾
@@ -1581,9 +1602,13 @@ class SerialPage(tk.Frame):
             self.app.set_status(full)
 
     def _on_configure(self, e):
-        """记录窗口缩放/拖动时刻。"""
+        """记录窗口缩放，并在变窄后优先保留发送/停止区域。"""
         if e.widget is self:
             self._last_resize = time.monotonic()
+            if (self._send_panel_visible and
+                    getattr(self.app, "_sidebar_visible", False) and
+                    not self._can_share_with_sidebar()):
+                self.app._set_sidebar_visible(False)
 
     def shutdown(self):
         """主窗口关闭时调用: 停止所有 worker 并释放串口。"""
@@ -2351,17 +2376,27 @@ class SerialPage(tk.Frame):
         c = self.commands[int(sel[0])]
         self._tx(c.get("data", ""), bool(c.get("hex", True)))
 
+    def _sync_loop_controls(self):
+        running = self.loop_flag.is_set()
+        if hasattr(self, "loop_btn"):
+            self.loop_btn.config(text="停止循环" if running else "循环发送")
+        if running:
+            if not self._loop_global_btn.winfo_manager():
+                self._loop_global_btn.pack(side=tk.RIGHT, padx=SP_2, pady=2)
+        else:
+            self._loop_global_btn.pack_forget()
+
     def _toggle_loop(self):
         if self.loop_flag.is_set():
             self.loop_flag.clear()
-            self.loop_btn.config(text="循环发送")
+            self._sync_loop_controls()
         else:
             self._apply_edit()
             if not (self.ser and self.connected):
                 self._emit_monitor("!! 未连接, 无法循环发送")
                 return
             self.loop_flag.set()
-            self.loop_btn.config(text="停止循环")
+            self._sync_loop_controls()
             threading.Thread(target=self._loop_worker, daemon=True).start()
 
     def _loop_worker(self):
@@ -3192,7 +3227,7 @@ class SerialPage(tk.Frame):
             return
         if self.loop_flag.is_set():        # 停掉循环发送, 独占串口
             self.loop_flag.clear()
-            self.loop_btn.config(text="循环发送")
+            self._sync_loop_controls()
         self._save_factory_cfg()
         # 重置 UI (主线程内直接操作)
         for lbl in self._ft_step_lbls.values():

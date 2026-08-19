@@ -110,13 +110,27 @@ class JoyToolApp(tk.Tk):
         self._sidebar_toggle_btn.pack(fill=tk.X, pady=8)
 
     def _toggle_sidebar(self):
-        self._sidebar_visible = not self._sidebar_visible
-        if self._sidebar_visible:
+        self._set_sidebar_visible(not self._sidebar_visible)
+
+    def _set_sidebar_visible(self, visible):
+        """幂等切换导航；窄窗口下与发送面板互斥。"""
+        visible = bool(visible)
+        if visible == self._sidebar_visible:
+            return True
+        if visible and hasattr(self, "_pages"):
+            serial = self._pages.get("serial")
+            if (serial and serial._send_panel_visible and
+                    not serial._can_share_with_sidebar() and
+                    not serial._set_send_panel_visible(False)):
+                return False
+        self._sidebar_visible = visible
+        if visible:
             self.sidebar.pack(side=tk.LEFT, fill=tk.Y, before=self._sidebar_toggle_rail)
             self._sidebar_toggle_btn.config(text="◀")
         else:
             self.sidebar.pack_forget()
             self._sidebar_toggle_btn.config(text="☰")
+        return True
 
     def _make_nav_item(self, key, label, icon):
         c = theme.colors()
