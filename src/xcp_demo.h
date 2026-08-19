@@ -1,30 +1,37 @@
 #ifndef __XCP_DEMO_H__
 #define __XCP_DEMO_H__
 
-#define DEV_PRODUCT_ID      			4895308
+#define DEV_DID                             "00@10wBV"
 
-#define DEV_TYPE    					"urn:jd-spec:device:air-conditioner:00000005:jd:mhbkwy0521013515cw:1"
+#define DEV_PRODUCT_ID                      14776067
 
-//device public key
-#define DEVICELTPK  					"fcJyEayYX489d15jCjPwi3394iiP3YivjCyrJQ5e9MA="
+#define DEV_TYPE                            "urn:jd-spec:device:speaker:0000a015:jd:jdzhj01jg:1"
 
-//device private key
-#define DEVICELTSK  					"gGxnk89EcpPVS3/ebclVlnUhisCySL9vznkjxll05VU="
+/* Device thing-model feature version, matches the trailing version of the cloud URN */
+#define DEV_FEATURE_VERSION                 1
 
-//server public key
-#define SERVERLTPK  					"/8meBcfecxNl7pMIO0Zxbhx70A4DSGio7C2H7VzZLB8="
+/* Device certificate request token (issued by factory test / provisioning flow; demo value here) */
+#define DEV_CERT_TOKEN                      "00000000000000000000000000000000"
 
-#if(XCP_CONNECT_MODE == XCP_KEY_PAIR_MODE)
-#define TEST_SERVER_URL             	"test-keypair-xiot-device-accesspoint.jd.com:2000"
-#elif(XCP_CONNECT_MODE == XCP_TLS_PSK_MODE)
-#define TEST_SERVER_URL             	"124.71.33.163:32520/endpoint"
-#elif(XCP_CONNECT_MODE == XCP_TLS_CRT_MODE)
-#define TEST_SERVER_URL_HOST            "test-cert-xiot-device-accesspoint.jd.com:2000"
-#define TEST_SERVER_URL					TEST_SERVER_URL_HOST "/" DEV_DID "/" DEV_TYPE
+/* Device certificate request address (full https URL, default address) */
+#define TEST_CERT_REQUEST_URL               "https://beta-api.m.jd.com/api?functionId=V1_xiot_getCert&appid=jdsmart-device-iot"
+#define CERT_REQUEST_URL                    "https://api.m.jd.com/api?functionId=V1_xiot_getCert&appid=jdsmart-device-iot"
+
+#if (XCP_CONNECT_MODE == XCP_KEY_PAIR_MODE)
+#define TEST_SERVER_URL                     "test-keypair-xiot-device-accesspoint.jd.com:2000"
+#elif (XCP_CONNECT_MODE == XCP_TLS_PSK_MODE)
+#define TEST_SERVER_URL                     "124.71.33.163:32520/endpoint"
+#elif (XCP_CONNECT_MODE == XCP_TLS_CRT_MODE)
+#define TEST_SERVER_URL_HOST                "test-cert-xiot-device-accesspoint.jd.com:2000"
+#define TEST_SERVER_URL                     TEST_SERVER_URL_HOST "/" DEV_DID "/" DEV_TYPE
+/* Certificate mode: did is returned in the certificate response; the access point URL is built at
+ * runtime with the following format */
+#define TEST_CERT_SERVER_URL_FMT            TEST_SERVER_URL_HOST "/%s/%d/%d"
 #endif
 
-#define SERVER_URL              		"cert-xiot-device-accesspoint.jd.com:2000"
+#define SERVER_URL                          "cert-xiot-device-accesspoint.jd.com:2000"
 
-
+/* URL concatenation buffer length */
+#define DEMO_URL_MAX_LEN                    512
 
 #endif
