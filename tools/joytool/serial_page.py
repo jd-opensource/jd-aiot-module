@@ -450,6 +450,7 @@ class SerialPage(tk.Frame):
         self.commands = []            # [{label,hex,data,delay_ms,loop}] 命令表数据 = Treeview 数据源
         self.at_rsp_spec = {}         # aid(响应字) -> (名称, fmt类型); 由 commands.json 的 fmt 构建
         self.loop_flag = threading.Event()   # 循环发送运行中
+        self._loop_thread = None             # 产测接管串口前等待旧循环线程退出
         self.hex_send_var = tk.BooleanVar(value=True)      # 自由发送: HEX
         self.crlf_var = tk.BooleanVar(value=False)         # 自由发送: 文本追加\r\n
         self.free_send_var = tk.StringVar(value="")
@@ -2387,6 +2388,9 @@ class SerialPage(tk.Frame):
             self._loop_global_btn.pack_forget()
 
     def _toggle_loop(self):
+        if self._factory_running:
+            self._emit_monitor("!! 产测进行中, 无法启动循环发送")
+            return
         if self.loop_flag.is_set():
             self.loop_flag.clear()
             self._sync_loop_controls()
@@ -2397,7 +2401,8 @@ class SerialPage(tk.Frame):
                 return
             self.loop_flag.set()
             self._sync_loop_controls()
-            threading.Thread(target=self._loop_worker, daemon=True).start()
+            self._loop_thread = threading.Thread(target=self._loop_worker, daemon=True)
+            self._loop_thread.start()
 
     def _loop_worker(self):
         while self.loop_flag.is_set():
@@ -3228,6 +3233,12 @@ class SerialPage(tk.Frame):
         if self.loop_flag.is_set():        # 停掉循环发送, 独占串口
             self.loop_flag.clear()
             self._sync_loop_controls()
+        loop_thread = self._loop_thread
+        if loop_thread and loop_thread.is_alive():
+            loop_thread.join(timeout=1.0)
+            if loop_thread.is_alive():
+                messagebox.showwarning("产测", "循环发送线程尚未退出, 请稍后重试")
+                return
         self._save_factory_cfg()
         # 重置 UI (主线程内直接操作)
         for lbl in self._ft_step_lbls.values():
