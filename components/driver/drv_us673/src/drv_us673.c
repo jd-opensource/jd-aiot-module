@@ -1494,15 +1494,24 @@ static void cias_prompt_task(void *arg)
         bool started = false;
         bool canceled = false;
         for (int attempt = 0; attempt < PROMPT_START_RETRY; attempt++) {
+            bool served_parked = false;
             xSemaphoreTake(s_g.play_mutex, portMAX_DELAY);
             xSemaphoreTake(s_g.prompt_get_sem, 0);
             current = req.owner_gen == s_g.owner_gen && s_g.play == PLAY_PROMPT_FEED;
             if (current) {
                 cias_send(BYLE_CODEC_NET_PLAY_START_CODEC, DEF_FILL, 0, NULL);
+                /* A GET can land in IDLE between the old stream's END and this
+                   prompt takeover; serve that parked request after START. */
+                served_parked = s_g.cloud.parked_get;
+                play_serve_get_locked();
             }
             xSemaphoreGive(s_g.play_mutex);
             if (!current) {
                 canceled = true;
+                break;
+            }
+            if (served_parked) {
+                started = true;
                 break;
             }
 
