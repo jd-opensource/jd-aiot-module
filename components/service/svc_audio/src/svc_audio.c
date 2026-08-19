@@ -21,6 +21,7 @@ static void on_us673_wake(void *ctx)
     (void)ctx;
     /* Runs on the driver RX task; post is non-blocking. */
     if (app_event_post(APP_EVT_WAKEUP) != ESP_OK) {
+        drv_us673_wake_acknowledge();
         joyinside_log_warn(TAG, "Wake event dropped");
     }
 }

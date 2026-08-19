@@ -77,6 +77,14 @@ static float fit_rms(float rms)
     return (float)s_fit_k * rms + (float)s_fit_b / 100.0f;
 }
 
+static void post_near_wake_win(void)
+{
+    if (app_event_post(APP_EVT_NEAR_WAKE_WIN) != ESP_OK) {
+        drv_us673_wake_acknowledge();
+        joyinside_log_warn(TAG, "Near-wake event dropped");
+    }
+}
+
 /* ── Arbitration result (timer context; must stay non-blocking) ──────────── */
 static void on_det_result(bool need_wakeup)
 {
@@ -89,8 +97,9 @@ static void on_det_result(bool need_wakeup)
 
     if (need_wakeup) {
         joyinside_log_info(TAG, "Arbitration won: this device is the nearest, respond");
-        app_event_post(APP_EVT_NEAR_WAKE_WIN);
+        post_near_wake_win();
     } else {
+        drv_us673_wake_acknowledge();
         joyinside_log_info(TAG, "Arbitration lost: another device is nearer, stay silent");
     }
 }
@@ -103,7 +112,7 @@ static void on_wakeup(const app_event_t *evt, void *ctx)
 
     /* Bypass paths behave exactly like the pre-feature firmware: respond now. */
     if (!s_enabled) {
-        app_event_post(APP_EVT_NEAR_WAKE_WIN);
+        post_near_wake_win();
         return;
     }
     if (s_det_pending) {
@@ -112,7 +121,7 @@ static void on_wakeup(const app_event_t *evt, void *ctx)
     }
     if (!wifi_manager_is_connected()) {
         joyinside_log_info(TAG, "WiFi down: skip arbitration, respond directly");
-        app_event_post(APP_EVT_NEAR_WAKE_WIN);
+        post_near_wake_win();
         return;
     }
 
@@ -120,7 +129,7 @@ static void on_wakeup(const app_event_t *evt, void *ctx)
     if (!drv_us673_get_last_wake_rms(&rms) || rms <= 0.0f) {
         /* Old US673 firmware (0x0102 without payload): cannot arbitrate. */
         joyinside_log_warn(TAG, "No US673 wake RMS; skip arbitration, respond directly");
-        app_event_post(APP_EVT_NEAR_WAKE_WIN);
+        post_near_wake_win();
         return;
     }
 
@@ -132,7 +141,7 @@ static void on_wakeup(const app_event_t *evt, void *ctx)
     prox_wakeup_udp_set_local_rms(PROX_DEV_TYPE_S3_2, true, fitted);
     if (prox_wakeup_udp_start_det_window(on_det_result) < 0) {
         joyinside_log_warn(TAG, "UDP arbitration start failed; respond directly");
-        app_event_post(APP_EVT_NEAR_WAKE_WIN);
+        post_near_wake_win();
         return;
     }
     s_det_pending = true;

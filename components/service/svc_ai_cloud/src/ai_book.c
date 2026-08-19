@@ -153,14 +153,15 @@ static void book_wake_waiter(void)
     }
 }
 
-static void book_force_end_owned(void)
+static bool book_force_end_owned(void)
 {
     for (int attempt = 0; attempt < 3; attempt++) {
         if (drv_us673_book_force_end() || !drv_us673_book_owns_player()) {
-            return;
+            return true;
         }
     }
     joyinside_log_err(TAG, "book force-end could not queue END after retries");
+    return false;
 }
 
 /* Snapshot the absolute played-byte position before any ring reset or owner change. */
@@ -271,15 +272,17 @@ static bool book_recover_restart(book_dl_ctx_t *dctx, int *recovers)
     (*recovers)++;
     joyinside_log_warn(TAG, "US673 restarted, self-heal #%d: restart player & replay from head",
                        *recovers);
+    dctx->pos = 0;
+    dctx->last_play_pct = -1;
+    xSemaphoreTake(_b.lock, portMAX_DELAY);
+    _b.dl_pos = 0;
+    xSemaphoreGive(_b.lock);
     if (!drv_us673_book_recover()) {
         joyinside_log_err(TAG, "US673 restart recovery failed (%d/%d)",
                           *recovers, BOOK_RECOVER_MAX);
         _b.stop_req = true;
         return false;
     }
-    dctx->pos = 0;
-    dctx->last_play_pct = -1;
-    _b.dl_pos = 0;
     return true;
 }
 
@@ -424,9 +427,12 @@ static int book_http_download(const char *url, long range_start, book_dl_ctx_t *
     int64_t response_total = clen;
     if (status == 206) {
         const char *content_range = response.content_range;
+        char range_unit[16] = {0};
         long long cr_start = -1, cr_end = -1, cr_total = -1;
         if (content_range[0] == '\0' ||
-            sscanf(content_range, "bytes %lld-%lld/%lld", &cr_start, &cr_end, &cr_total) != 3 ||
+            sscanf(content_range, "%15s %lld-%lld/%lld", range_unit,
+                   &cr_start, &cr_end, &cr_total) != 4 ||
+            strcasecmp(range_unit, "bytes") != 0 ||
             cr_start != range_start || cr_end < cr_start ||
             cr_end - cr_start + 1 != clen || cr_total <= cr_end ||
             (dctx && dctx->content_len > 0 && cr_total != dctx->content_len)) {
@@ -502,6 +508,9 @@ static bool book_wait_inactive(int timeout_ms, book_dl_ctx_t *dctx)
     (void)ulTaskNotifyTake(pdTRUE, 0);   /* drop stale finish notifications from earlier rounds */
     int64_t deadline = book_now_ms() + timeout_ms;
     while (!_b.stop_req) {
+        if (drv_us673_book_restart_pending()) {
+            _b.restart_req = true;
+        }
         if (_b.restart_req) {
             break;
         }
@@ -602,7 +611,7 @@ static void book_task(void *arg)
            Closes the "checked stop_req, then woken before EXIT_WAKE_UP" gap. */
         bool aborted_early;
         xSemaphoreTake(_b.lock, portMAX_DELAY);
-        aborted_early = _b.stop_req;
+        aborted_early = _b.stop_req || drv_us673_wake_pending();
         if (!aborted_early) {
             _b.state = BOOK_STREAMING;
             _b.start_ms = book_now_ms();
@@ -656,8 +665,17 @@ stream_again:
                 stall = 0;
                 continue;
             }
-            if (ret == 0 || _b.stop_req) {
-                break;   /* segment done / aborted */
+            if (_b.stop_req) {
+                break;
+            }
+            if (ret == 0) {
+                if (dctx.content_len > 0 && dctx.pos < dctx.content_len) {
+                    joyinside_log_info(TAG, "partial segment complete at %ld/%d, continue Range",
+                                       dctx.pos, dctx.content_len);
+                    stall = 0;
+                    continue;
+                }
+                break;
             }
             if (dctx.content_len > 0 && dctx.pos >= dctx.content_len) {
                 ret = 0;
@@ -961,6 +979,16 @@ esp_err_t ai_book_start(const char *id, const char *chapter_id,
 
     bool wake = false;
     xSemaphoreTake(_b.lock, portMAX_DELAY);
+    if (_b.state != BOOK_IDLE) {
+        _b.stop_req = true;
+        wake = true;
+        if (drv_us673_book_owns_player()) {
+            long played = _b.dl_pos - drv_us673_pending_bytes();
+            if (book_force_end_owned()) {
+                _b.dl_pos = played > 0 ? played : 0;
+            }
+        }
+    }
     app_mem_free(_b.id);
     app_mem_free(_b.chapter_id);
     app_mem_free(_b.url);
@@ -974,10 +1002,6 @@ esp_err_t ai_book_start(const char *id, const char *chapter_id,
     _b.start_content_len = 0;
     _b.pending = true;
     _b.pending_tts_base_seq = _b.tts_audio_seq;
-    if (_b.state != BOOK_IDLE) {
-        _b.stop_req = true;
-        wake = true;
-    }
     xSemaphoreGive(_b.lock);
 
     if (wake) {

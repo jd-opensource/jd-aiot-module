@@ -161,6 +161,7 @@ static struct {
        (0x050C outside the version-query handshake) as a mid-session restart. */
     volatile bool version_query_pending;   /* 0x0516 handshake in progress */
     volatile bool us673_restarted;         /* one-shot; cleared by set_book/restart_pending */
+    volatile bool wake_pending;            /* set in RX before async wake event; cleared by owner reset */
     /* Ownership generation: reset_owner bumps owner_gen on barge-in; a round
        snapshots round_gen when it takes the channel. play_reset clears the
        ring only while round_gen == owner_gen, so stale resets are no-ops. */
@@ -296,6 +297,13 @@ static bool cias_send_ex(uint16_t cmd, uint32_t fill, int len, const uint8_t *bu
     }
     pkt.total_len = total_len;
     pkt.ota_allowed = ota_allowed;
+    if (cmd == BYLE_CODEC_NET_PLAY_START_CODEC ||
+        cmd == BYLE_CODEC_INTERRUPT_TTS_PLAY ||
+        cmd == BYLE_CODEC_PLAY_DATA_RECV ||
+        cmd == BYLE_CODEC_PLAY_DATA_END) {
+        pkt.owner_guarded = true;
+        pkt.owner_gen = s_g.owner_gen;
+    }
 
     /* Non-blocking: retryable play/OTA data is re-requested by the peer; OTA
        takeover empties the queue before its boundary commands are enqueued. */
@@ -318,6 +326,8 @@ static bool cias_send_control_wait(uint16_t cmd, TickType_t wait_ticks)
     head->version = 0x01;
     head->fill_data = DEF_FILL;
     pkt.total_len = sizeof(cias_head_t);
+    pkt.owner_guarded = true;
+    pkt.owner_gen = s_g.owner_gen;
     return xQueueSend(s_g.tx_queue, &pkt, wait_ticks) == pdTRUE;
 }
 
@@ -428,17 +438,31 @@ static void cias_tx_task(void *arg)
             continue;
         }
         xSemaphoreTake(s_g.tx_mutex, portMAX_DELAY);
+        bool owner_locked = false;
+        if (pkt.owner_guarded) {
+            xSemaphoreTake(s_g.play_mutex, portMAX_DELAY);
+            owner_locked = true;
+        }
         if (!s_g.running) {
+            if (owner_locked) {
+                xSemaphoreGive(s_g.play_mutex);
+            }
             xSemaphoreGive(s_g.tx_mutex);
             break;
         }
         cias_head_t *h = (cias_head_t *)pkt.frame;
         if (s_bridge_active || (s_g.ota_running && !pkt.ota_allowed) ||
             (pkt.owner_guarded && pkt.owner_gen != s_g.owner_gen)) {
+            if (owner_locked) {
+                xSemaphoreGive(s_g.play_mutex);
+            }
             xSemaphoreGive(s_g.tx_mutex);
             continue;
         }
         uart_write_bytes(CIAS_UART_NUM, pkt.frame, pkt.total_len);
+        if (owner_locked) {
+            xSemaphoreGive(s_g.play_mutex);
+        }
         xSemaphoreGive(s_g.tx_mutex);
         if (h->type != BYLE_CODEC_PLAY_DATA_RECV && h->type != BYLE_CODEC_OTA_DATA) {
             cias_log_frame("TX", h->type, pkt.frame + sizeof(cias_head_t), h->len);
@@ -947,11 +971,12 @@ static void play_data_write(const uint8_t *data, int len, bool require_book)
         drain_wdt_disarm();
     }
     if (!s_g.play_started) {
-        s_g.play_started = true;
-        s_g.round_gen = s_g.owner_gen;   /* this round now owns the channel */
-        s_g.stat.in = s_g.stat.out = s_g.stat.drops = 0;
-        s_g.cloud.underrun = false;
-        cias_send(BYLE_CODEC_NET_PLAY_START_CODEC, DEF_FILL, 0, NULL);
+        if (cias_send_ex(BYLE_CODEC_NET_PLAY_START_CODEC, DEF_FILL, 0, NULL, false)) {
+            s_g.play_started = true;
+            s_g.round_gen = s_g.owner_gen;   /* this round now owns the channel */
+            s_g.stat.in = s_g.stat.out = s_g.stat.drops = 0;
+            s_g.cloud.underrun = false;
+        }
     }
     if (require_book && s_g.cloud.book_lead_pending) {
         s_g.stat.in += book_lead_feed(data, len);
@@ -1213,7 +1238,23 @@ bool drv_us673_book_recover(void)
     bool started = false;
     for (int attempt = 0; attempt < PROMPT_START_RETRY; attempt++) {
         xSemaphoreTake(s_g.prompt_get_sem, 0);
-        cias_send_owner_control(BYLE_CODEC_NET_PLAY_START_CODEC, recover_gen);
+        xSemaphoreTake(s_g.play_mutex, portMAX_DELAY);
+        bool current = s_g.cloud.is_book && s_g.owner_gen == recover_gen;
+        bool start_queued = current &&
+            cias_send_owner_control(BYLE_CODEC_NET_PLAY_START_CODEC, recover_gen);
+        if (start_queued) {
+            s_g.play = PLAY_CLOUD;
+            s_g.play_started = true;
+            s_g.round_gen = recover_gen;
+        }
+        xSemaphoreGive(s_g.play_mutex);
+        if (!current) {
+            break;
+        }
+        if (!start_queued) {
+            vTaskDelay(pdMS_TO_TICKS(50));
+            continue;
+        }
         if (xSemaphoreTake(s_g.prompt_get_sem, pdMS_TO_TICKS(PROMPT_START_GET_WAIT_MS)) == pdTRUE) {
             started = true;
             break;
@@ -1222,7 +1263,7 @@ bool drv_us673_book_recover(void)
     }
     /* Post-check (locked): if a prompt/wake took the channel, report failure. */
     xSemaphoreTake(s_g.play_mutex, portMAX_DELAY);
-    ok = started && !play_is_prompt(s_g.play) &&
+    ok = started && s_g.play == PLAY_CLOUD &&
          s_g.round_gen == recover_gen && s_g.owner_gen == recover_gen;
     xSemaphoreGive(s_g.play_mutex);
     if (!ok) {
@@ -1439,6 +1480,9 @@ void drv_us673_reset_owner(void)
     s_g.cloud.prebuf_since = 0;
     s_g.cloud.underrun = false;
     s_g.cloud.followup_mic = false;
+    taskENTER_CRITICAL(&s_restart_mux);
+    s_g.wake_pending = false;
+    taskEXIT_CRITICAL(&s_restart_mux);
     xSemaphoreGive(s_g.play_mutex);
     if (waiting_prompt) {
         xSemaphoreGive(s_g.prompt_done_sem);
@@ -1494,6 +1538,21 @@ void drv_us673_book_all_sent(void)
 
 /* One-shot restart report: true if US673 re-initialized mid-session since the
    last check (or since the book round started); consumes the record. */
+bool drv_us673_wake_pending(void)
+{
+    taskENTER_CRITICAL(&s_restart_mux);
+    bool pending = s_g.wake_pending;
+    taskEXIT_CRITICAL(&s_restart_mux);
+    return pending;
+}
+
+void drv_us673_wake_acknowledge(void)
+{
+    taskENTER_CRITICAL(&s_restart_mux);
+    s_g.wake_pending = false;
+    taskEXIT_CRITICAL(&s_restart_mux);
+}
+
 bool drv_us673_book_restart_pending(void)
 {
     taskENTER_CRITICAL(&s_restart_mux);
@@ -1687,7 +1746,7 @@ static void cias_prompt_task(void *arg)
         xSemaphoreGive(s_g.play_mutex);
 
         xSemaphoreTake(s_g.prompt_stop_sem, 0);
-        cias_send(BYLE_CODEC_INTERRUPT_TTS_PLAY, DEF_FILL, 0, NULL);
+        cias_send_owner_control(BYLE_CODEC_INTERRUPT_TTS_PLAY, req.owner_gen);
         if (xSemaphoreTake(s_g.prompt_stop_sem, pdMS_TO_TICKS(400)) != pdTRUE) {
             play_ack_timeout_bump("prompt stop confirm timeout, start anyway");
         }
@@ -1703,13 +1762,14 @@ static void cias_prompt_task(void *arg)
         bool canceled = false;
         for (int attempt = 0; attempt < PROMPT_START_RETRY; attempt++) {
             bool served_parked = false;
+            bool start_queued = false;
             xSemaphoreTake(s_g.play_mutex, portMAX_DELAY);
             xSemaphoreTake(s_g.prompt_get_sem, 0);
             current = req.owner_gen == s_g.owner_gen &&
                       (s_g.play == PLAY_PROMPT_STOP || s_g.play == PLAY_PROMPT_FEED);
             if (current) {
-                bool start_queued = cias_send_ex(BYLE_CODEC_NET_PLAY_START_CODEC,
-                                                 DEF_FILL, 0, NULL, false);
+                start_queued = cias_send_ex(BYLE_CODEC_NET_PLAY_START_CODEC,
+                                             DEF_FILL, 0, NULL, false);
                 /* A GET can land in IDLE between the old stream's END and this
                    prompt takeover; only count it when START and its response
                    were both actually queued. */
@@ -1722,6 +1782,10 @@ static void cias_prompt_task(void *arg)
             if (!current) {
                 canceled = true;
                 break;
+            }
+            if (!start_queued) {
+                vTaskDelay(pdMS_TO_TICKS(50));
+                continue;
             }
             if (served_parked) {
                 started = true;
@@ -1757,6 +1821,17 @@ static void cias_prompt_task(void *arg)
         }
         if (canceled) {
             joyinside_log_info(TAG, "Prompt canceled while starting: %s", req.path);
+            xSemaphoreTake(s_g.play_mutex, portMAX_DELAY);
+            if (req.owner_gen == s_g.owner_gen &&
+                (s_g.play == PLAY_PROMPT_STOP || s_g.play == PLAY_PROMPT_FEED)) {
+                s_g.play = PLAY_IDLE;
+                s_g.play_started = false;
+                s_g.prompt.len = 0;
+                s_g.prompt.read = 0;
+                s_g.cloud.parked_get = false;
+                play_ring_reset();
+            }
+            xSemaphoreGive(s_g.play_mutex);
             continue;
         }
         if (!started) {
@@ -1942,6 +2017,9 @@ static void cias_command_handler(uint16_t cmd, const uint8_t *data, uint16_t len
             if (s_g.wake_rms_valid) {
                 memcpy(&s_g.wake_rms, data, sizeof(float));
             }
+            taskENTER_CRITICAL(&s_restart_mux);
+            s_g.wake_pending = true;
+            taskEXIT_CRITICAL(&s_restart_mux);
             if (s_cb.on_wake) {
                 s_cb.on_wake(s_cb.ctx);
             }

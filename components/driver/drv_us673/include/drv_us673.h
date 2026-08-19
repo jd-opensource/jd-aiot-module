@@ -85,6 +85,8 @@ bool drv_us673_book_recover(void);                            /*!< Self-heal: re
 bool drv_us673_book_force_end(void);                          /*!< Atomically reset/end only if the current book round still owns the player */
 void drv_us673_book_all_sent(void);                           /*!< Audiobook EOF: chapter body fully queued (book-mode counterpart of reply_all_sent) */
 bool drv_us673_book_restart_pending(void);                    /*!< One-shot: true if US673 re-initialized mid-session (unsolicited 0x050C) */
+bool drv_us673_wake_pending(void);                            /*!< Non-consuming: wake RX arrived but deferred owner reset has not completed */
+void drv_us673_wake_acknowledge(void);                        /*!< Clear wake latch when arbitration/event handling intentionally declines ownership reset */
 bool drv_us673_book_drain_timed_out(void);                    /*!< True if the current book drain was forced idle by watchdog */
 void drv_us673_reset_owner(void);                             /*!< Wake/barge-in: reset player ownership to IDLE */
 bool drv_us673_is_playing(void);                              /*!< True while US673 still has audio to play */
