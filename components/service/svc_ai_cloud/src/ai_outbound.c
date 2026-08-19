@@ -12,7 +12,7 @@
 #include "esp_random.h"
 
 #include "app_mem.h"
-#include "joyinside_time.h"   /* joyinside_timestamp_ms_str: AUDIO_BOOK events require the "t" field */
+#include "joyinside_time.h"   /* joyinside_get_timestamp_ms: AUDIO_BOOK "t" field is a long (ms epoch) */
 #include "joyinside_jwt.h"    /* joyinside_jwt_hs256: deviceToken JWT for the session init */
 #include "svc_dev_info.h"     /* did / botid / device_token KV */
 #include "ai_ws_client.h"
@@ -198,14 +198,13 @@ esp_err_t ai_outbound_book_play(const char *book_id, const char *chapter_id)
         joyinside_log_warn(TAG, "book_play with no session mid, drop");
         return ESP_ERR_INVALID_STATE;
     }
-    char ts[32] = {0};
-    joyinside_timestamp_ms_str(ts);
+    uint64_t ts = joyinside_get_timestamp_ms();
     char json[320];
     int len = snprintf(json, sizeof(json),
-        "{\"mid\":\"%s\",\"t\":\"%s\",\"contentType\":\"AUDIO_BOOK\","
+        "{\"mid\":\"%s\",\"t\":%llu,\"contentType\":\"AUDIO_BOOK\","
             "\"content\":{\"eventType\":\"AUDIO_BOOK_PLAY\","
             "\"eventData\":{\"bookId\":\"%s\",\"chapterId\":\"%s\"}}}",
-        s_mid, ts, book_id, chapter_id);
+        s_mid, (unsigned long long)ts, book_id, chapter_id);
     if (len <= 0 || len >= (int)sizeof(json)) {
         joyinside_log_err(TAG, "book_play json truncated (len=%d)", len);
         return ESP_FAIL;
@@ -226,14 +225,13 @@ esp_err_t ai_outbound_book_stop(const char *book_id, const char *chapter_id, int
         joyinside_log_warn(TAG, "book_stop with no session mid, drop");
         return ESP_ERR_INVALID_STATE;
     }
-    char ts[32] = {0};
-    joyinside_timestamp_ms_str(ts);
+    uint64_t ts = joyinside_get_timestamp_ms();
     char json[360];
     int len = snprintf(json, sizeof(json),
-        "{\"mid\":\"%s\",\"t\":\"%s\",\"contentType\":\"AUDIO_BOOK\","
+        "{\"mid\":\"%s\",\"t\":%llu,\"contentType\":\"AUDIO_BOOK\","
             "\"content\":{\"eventType\":\"AUDIO_BOOK_STOP\","
             "\"eventData\":{\"bookId\":\"%s\",\"chapterId\":\"%s\",\"progress\":%d,\"finish\":%s}}}",
-        s_mid, ts, book_id, chapter_id, progress, finish ? "true" : "false");
+        s_mid, (unsigned long long)ts, book_id, chapter_id, progress, finish ? "true" : "false");
     if (len <= 0 || len >= (int)sizeof(json)) {
         joyinside_log_err(TAG, "book_stop json truncated (len=%d)", len);
         return ESP_FAIL;
@@ -250,14 +248,13 @@ esp_err_t ai_outbound_book_ping(void)
     if (s_mid[0] == '\0') {
         return ESP_ERR_INVALID_STATE;
     }
-    char ts[32] = {0};
-    joyinside_timestamp_ms_str(ts);
+    uint64_t ts = joyinside_get_timestamp_ms();
     /* Mid + ts + skeleton ≈ 140 B; 256 leaves headroom for the keepalive frame. */
     char json[256];
     int len = snprintf(json, sizeof(json),
-        "{\"mid\":\"%s\",\"t\":\"%s\",\"contentType\":\"AUDIO_BOOK\","
+        "{\"mid\":\"%s\",\"t\":%llu,\"contentType\":\"AUDIO_BOOK\","
             "\"content\":{\"eventType\":\"AUDIO_BOOK_PING\",\"eventData\":{}}}",
-        s_mid, ts);
+        s_mid, (unsigned long long)ts);
     if (len <= 0 || len >= (int)sizeof(json)) {
         return ESP_FAIL;
     }
