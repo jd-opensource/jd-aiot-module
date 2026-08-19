@@ -170,8 +170,8 @@ static void timer_report_change(const iot_timer_prop_t *snap)
 
 static void timer_fire(const iot_timer_prop_t *snap)
 {
-    joyinside_log_info(TAG, "Timer fired: piid=%u on_off=%d", (unsigned)snap->piid, (int)snap->on_off);
-
+    joyinside_log_warn(TAG, "========== TIMER FIRED: piid=%u switch=%s ==========",
+                       (unsigned)snap->piid, snap->on_off ? "ON" : "OFF");
     /* Fire-and-forget host notify (suppressed during XMODEM transfers). */
     uint8_t payload = snap->on_off ? 1 : 0;
     drv_at_uart_raw_send(IOT_TIMER_SWITCH_CMD, &payload, 1);
