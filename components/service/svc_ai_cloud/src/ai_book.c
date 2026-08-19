@@ -5,7 +5,9 @@
 
 #include "ai_book.h"
 
+#include <stdio.h>
 #include <string.h>
+#include <strings.h>
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -200,6 +202,22 @@ static void book_send_stop(const char *id, const char *cid, int duration_s,
 }
 
 typedef struct {
+    char content_range[96];
+} book_http_response_t;
+
+static esp_err_t book_http_event(esp_http_client_event_t *evt)
+{
+    if (evt && evt->event_id == HTTP_EVENT_ON_HEADER && evt->user_data &&
+        evt->header_key && evt->header_value &&
+        strcasecmp(evt->header_key, "Content-Range") == 0) {
+        book_http_response_t *response = (book_http_response_t *)evt->user_data;
+        snprintf(response->content_range, sizeof(response->content_range),
+                 "%s", evt->header_value);
+    }
+    return ESP_OK;
+}
+
+typedef struct {
     long pos;
     int content_len;
     int duration_s;
@@ -355,12 +373,15 @@ static int book_http_recv_cb(book_dl_ctx_t *dctx, unsigned char *buf, int len, i
    aborted by callback -> outer Range-resume reconnect. */
 static int book_http_download(const char *url, long range_start, book_dl_ctx_t *dctx)
 {
+    book_http_response_t response = {0};
     esp_http_client_config_t cfg = {
         .url               = url,
         .timeout_ms        = 15000,
         .buffer_size       = BOOK_DL_READ_BUF,
         .crt_bundle_attach = esp_crt_bundle_attach,   /* verify https (360buyimg) via IDF cert bundle */
         .keep_alive_enable = false,                   /* one connection per segment */
+        .event_handler     = book_http_event,
+        .user_data         = &response,
     };
     esp_http_client_handle_t client = esp_http_client_init(&cfg);
     if (!client) {
@@ -402,10 +423,9 @@ static int book_http_download(const char *url, long range_start, book_dl_ctx_t *
     }
     int64_t response_total = clen;
     if (status == 206) {
-        char *content_range = NULL;
+        const char *content_range = response.content_range;
         long long cr_start = -1, cr_end = -1, cr_total = -1;
-        if (esp_http_client_get_header(client, "Content-Range", &content_range) != ESP_OK ||
-            !content_range ||
+        if (content_range[0] == '\0' ||
             sscanf(content_range, "bytes %lld-%lld/%lld", &cr_start, &cr_end, &cr_total) != 3 ||
             cr_start != range_start || cr_end < cr_start ||
             cr_end - cr_start + 1 != clen || cr_total <= cr_end ||
