@@ -155,6 +155,10 @@ static struct {
     SemaphoreHandle_t play_mutex;
     volatile play_state_t play;   /* RX hot path reads unlocked for prompt uplink gating */
     bool play_started;
+    /* US673 restart detection: the RX path flags an unsolicited boot sequence
+       (0x050C outside the version-query handshake) as a mid-session restart. */
+    volatile bool version_query_pending;   /* 0x0516 handshake in progress */
+    volatile bool us673_restarted;         /* one-shot; cleared by set_book/restart_pending */
     /* Ownership generation: reset_owner bumps owner_gen on barge-in; a round
        snapshots round_gen when it takes the channel. play_reset clears the
        ring only while round_gen == owner_gen, so stale resets are no-ops. */
@@ -870,6 +874,7 @@ static void cias_config_after_ready(void)
     bool ready = false;
     for (int i = 0; i < 20; i++) {
         xSemaphoreTake(s_g.audio_ready_sem, 0);
+        s_g.version_query_pending = true;   /* arm: the next 0x050C belongs to this handshake */
         cias_send(BYLE_CODEC_CIAS_GET_VERSION, DEF_FILL, 0, NULL);
         if (xSemaphoreTake(s_g.audio_ready_sem, pdMS_TO_TICKS(250)) == pdTRUE) {
             ready = true;
@@ -1064,6 +1069,7 @@ void drv_us673_set_book(bool is_book)
     }
     if (is_book) {
         s_g.cloud.followup_mic = false;
+        s_g.us673_restarted = false;   /* fresh book round: forget a stale restart record */
     }
     xSemaphoreGive(s_g.play_mutex);
 }
@@ -1286,6 +1292,15 @@ void drv_us673_book_all_sent(void)
     play_serve_get_locked();
     cloud_try_release_uplink();
     xSemaphoreGive(s_g.play_mutex);
+}
+
+/* One-shot restart report: true if US673 re-initialized mid-session since the
+   last check (or since the book round started); consumes the record. */
+bool drv_us673_book_restart_pending(void)
+{
+    bool r = s_g.us673_restarted;
+    s_g.us673_restarted = false;
+    return r;
 }
 
 void drv_us673_uplink_block_clear(void)
@@ -1774,6 +1789,16 @@ static void cias_command_handler(uint16_t cmd, const uint8_t *data, uint16_t len
             }
             if (s_g.audio_ready_sem) {
                 xSemaphoreGive(s_g.audio_ready_sem);
+            }
+            break;
+        case 0x050C:   /* US673 AT-version report "2.0.9" (only sent by byle_codec_init) */
+            if (s_g.version_query_pending) {
+                s_g.version_query_pending = false;   /* boot handshake: expected */
+            } else {
+                /* Unsolicited re-init mid-session: the US673 play engine state
+                   is gone; ai_book will recover at once on its next idle poll. */
+                s_g.us673_restarted = true;
+                joyinside_log_warn(TAG, "US673 re-initialized mid-session (unsolicited 0x050C): play engine state lost");
             }
             break;
         default:

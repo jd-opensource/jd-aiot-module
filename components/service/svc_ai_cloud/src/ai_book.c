@@ -543,6 +543,23 @@ static void book_task(void *arg)
                 while (!_b.stop_req && drv_us673_pending_bytes() > BOOK_RING_LOW_WATER) {
                     long p = drv_us673_pending_bytes();
                     int64_t now = book_now_ms();
+                    /* US673 re-initialized mid-stream (crash): recover at once
+                       instead of waiting out the no-drain timer. */
+                    if (recovers < BOOK_RECOVER_MAX && drv_us673_book_restart_pending()) {
+                        recovers++;
+                        joyinside_log_warn(TAG, "US673 restarted mid-play, self-heal #%d: restart US673 & replay from head",
+                                 recovers);
+                        if (drv_us673_book_recover()) {
+                            dctx.pos = 0;      /* replay from head */
+                            idle_ms = now;     /* reset no-drain timer for the replay */
+                            last_warn = now;
+                            break;             /* idle loop -> outer loop re-GETs from 0 */
+                        }
+                        joyinside_log_err(TAG, "book recover failed (%d/%d): US673 unresponsive, abort round",
+                                 recovers, BOOK_RECOVER_MAX);
+                        _b.stop_req = true;
+                        break;
+                    }
                     if (p < idle_ref) {
                         idle_ref = p;
                         idle_ms = now;
