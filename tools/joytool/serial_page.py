@@ -827,7 +827,8 @@ class SerialPage(tk.Frame):
         self.logview = VirtualLogView(log_frame, level_colors=LEVEL_COLOR,
                                       mon_color=MON_COLOR, bg=BG_COLOR, fg=FG_COLOR,
                                       select_bg=SEL_BG, hl_bg=SEARCH_BG, font=F_LOG)
-        vsb = ttk.Scrollbar(log_frame, orient=tk.VERTICAL)
+        vsb = ttk.Scrollbar(log_frame, orient=tk.VERTICAL,
+                            style="Log.Vertical.TScrollbar")
         self.logview.attach_scrollbar(vsb)
         self.logview.grid(row=1, column=0, sticky="nsew", padx=(SP_2, 0),
                           pady=(6, SP_2))
@@ -2497,7 +2498,8 @@ class SerialPage(tk.Frame):
                              selectbackground=SEL_BG, selectforeground=FG_COLOR,
                              highlightthickness=1, highlightbackground=ENTRY_BORDER,
                              highlightcolor=ENTRY_BORDER)
-        xsb = ttk.Scrollbar(logf, orient=tk.VERTICAL, command=self._xlog.yview)
+        xsb = ttk.Scrollbar(logf, orient=tk.VERTICAL, command=self._xlog.yview,
+                            style="Log.Vertical.TScrollbar")
         self._xlog.configure(yscrollcommand=xsb.set)
         self._xlog.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(4, 0), pady=2)
         xsb.pack(side=tk.LEFT, fill=tk.Y, pady=2)

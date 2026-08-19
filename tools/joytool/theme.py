@@ -247,6 +247,11 @@ def apply_style(root):
     s.configure("Horizontal.TScrollbar", background=c["elevated"], troughcolor=c["card"],
                 bordercolor=c["card"], arrowcolor=c["muted"], relief="flat")
     s.map("Horizontal.TScrollbar", background=[("active", c["border"])])
+    # 日志区使用更亮的滑块，避免在深色终端背景中难以定位。
+    s.configure("Log.Vertical.TScrollbar", background=c["faint"], troughcolor=c["bg"],
+                bordercolor=c["bg"], arrowcolor=c["muted"], relief="flat")
+    s.map("Log.Vertical.TScrollbar",
+          background=[("pressed", c["accent"]), ("active", c["muted"])])
 
     # 表格
     s.configure("Treeview", background=c["card"], fieldbackground=c["card"],

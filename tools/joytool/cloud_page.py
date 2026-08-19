@@ -687,7 +687,8 @@ class CloudPage(tk.Frame):
                           selectbackground=c["select"], selectforeground=c["text"],
                           relief=tk.FLAT, bd=0, highlightthickness=0,
                           font=("Consolas", 10), padx=6, pady=4)
-            sb_y = ttk.Scrollbar(f, orient=tk.VERTICAL, command=txt.yview)
+            sb_y = ttk.Scrollbar(f, orient=tk.VERTICAL, command=txt.yview,
+                                 style="Log.Vertical.TScrollbar")
             txt.configure(yscrollcommand=sb_y.set)
             txt.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
             sb_y.pack(side=tk.RIGHT, fill=tk.Y)
