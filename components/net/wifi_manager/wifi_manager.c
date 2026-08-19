@@ -14,7 +14,7 @@
 
 #include "wifi_manager.h"
 
-static const char *TAG = "wifi";
+static const char *TAG = "wifi_manager";
 
 static wifi_manager_event_cb_t s_evt_cb;
 static void                   *s_evt_ctx;
