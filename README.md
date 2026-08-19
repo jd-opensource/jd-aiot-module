@@ -22,6 +22,7 @@ xcp_client/
 │   ├── xcp_client.{c,h}        # 客户端核心：连接线程、重连、心跳、收发 API（业务主要使用这一层）
 │   ├── xcp_transport.{c,h}     # 传输层：WebSocket + TLS/密钥对握手与加解密
 │   ├── xcp_verify_default.{c,h}# 密钥对模式（XCP_KEY_PAIR_MODE）的认证消息构造与校验
+│   ├── xcp_cert_request.{c,h}  # 证书模式（XCP_TLS_CRT_MODE）的设备证书申请（HTTP 请求 + 响应解析）
 │   ├── xiot_protocol.{c,h}     # XIOT JSON 协议消息的构造与解析
 │   ├── netconfig.{c,h}         # 局域网 UDP 配网服务
 │   └── xcp_demo.{c,h}          # Linux 平台使用示例（含测试服务器地址、设备标识等宏定义）
@@ -153,6 +154,76 @@ cJSON_Delete(msg);
 | `xcp_client_generate_accesskey(original, out, size)` | 由原始密钥生成 SHA-512 AccessKey |
 | `xcp_client_delete(ctx)` | 销毁客户端并释放资源 |
 
+证书申请（证书模式）：`xcp_cert_request_dev_cert(cert_token, url, info)` 通过 HTTP 申请设备证书，`xcp_cert_request_info_dump(info)` 打印证书信息（debug 级别日志），详见下节。
+
+## 设备证书申请（xcp_cert_request）
+
+`xcp_cert_request.c` 为 **证书模式（`XCP_TLS_CRT_MODE`）** 提供设备证书的申请能力：在建立 XCP 连接之前，通过 HTTPS 向证书服务发起 POST 请求，用产测/配网流程下发的 `certToken` 换取设备证书（did、设备证书、设备私钥），随后即可用这些凭证调用 `xcp_client_new()` 建立双向 TLS 连接。
+
+### API
+
+| API | 说明 |
+|---|---|
+| `xcp_cert_request_dev_cert(cert_token, url, info)` | 用 certToken 向 `url`（https 完整地址）申请设备证书，结果写入 `info`；返回 `XCP_CERT_OK(0)` / `XCP_CERT_ERR(-1)` |
+| `xcp_cert_request_info_dump(info)` | 以 `hal_log_debug` 打印证书信息（did、证书、私钥） |
+
+证书信息结构体 `xcp_cert_info_t`（见 `src/xcp_cert_request.h`）：
+
+```c
+typedef struct {
+    char did[XCP_CERT_DID_MAX_LEN];           /* 设备标识 */
+    char cert[XCP_CERT_PEM_MAX_LEN];          /* 设备证书（PEM） */
+    char private_key[XCP_CERT_PEM_MAX_LEN];   /* 设备私钥（PEM） */
+} xcp_cert_info_t;
+```
+
+### 请求与响应格式
+
+请求为 JSON POST（`Content-Type: application/json`）：
+
+```json
+{"certToken": "<产测/配网流程下发的 token>"}
+```
+
+响应为 JSON，模块会校验 `code` 字段为 `"SUCCESS"` 后提取 `data` 中的三个字段：
+
+```json
+{
+    "code": "SUCCESS",
+    "data": {
+        "did": "...",
+        "deviceCertificate": "-----BEGIN CERTIFICATE-----...",
+        "privateKey": "-----BEGIN PRIVATE KEY-----..."
+    }
+}
+```
+
+### 实现要点
+
+- 内部通过 `hal_http_post()` 发送请求，`_cert_response_process()` 作为接收回调解析响应，`_parse_response_head()` 负责 JSON 解析、`code == SUCCESS` 校验并把 `data` 从 root 中脱离（`cJSON_DetachItemViaPointer`）以转移所有权，避免悬空指针
+- 所有字段写入 `info` 前均做长度校验，防止缓冲区溢出；任一字段缺失或为空均返回 `XCP_CERT_ERR`
+- 调用成功后可将 `info->cert` / `info->private_key` 直接传给 `xcp_client_new()`，`info->did` 用于拼接接入点 URL
+
+### 使用示例
+
+```c
+xcp_cert_info_t cert;
+
+/* 1. 申请设备证书（url 例：https://api.m.jd.com/api?functionId=V1_xiot_getCert&appid=...） */
+if (xcp_cert_request_dev_cert(DEV_CERT_TOKEN, TEST_CERT_REQUEST_URL, &cert) != XCP_CERT_OK) {
+    return -1;
+}
+xcp_cert_request_info_dump(&cert);   /* debug 日志打印证书信息 */
+
+/* 2. 用证书建立 XCP 连接（接入点 url 需带上 did） */
+char url[128];
+snprintf(url, sizeof(url), "cert-xiot-device-accesspoint.jd.com:2000/%s/%d/%d",
+         cert.did, DEV_PRODUCT_ID, DEV_FEATURE_VERSION);
+
+void *client = xcp_client_new(cert.did, DEV_TYPE, cert.cert, cert.private_key);
+xcp_client_set_url(client, url, 0);
+```
+
 配网（可选）：`net_config_start(did, productId, cb, user_data)` 启动 UDP 配网服务，App 下发配网信息后回调 `(url, ssid, psk, raw_msg)`，业务侧拿到 SSID/密码后连接 Wi-Fi，再启动云连接。
 
 ## 连接模式配置
@@ -165,7 +236,7 @@ cJSON_Delete(msg);
 
 | 模式 | 认证方式 | 需要的凭证 | 说明 |
 |---|---|---|---|
-| `XCP_TLS_CRT_MODE`（默认） | TLS 双向证书 | 设备证书 + 设备私钥（`xcp_client_new` 传入），CA 证书内置（`XCP_CA_CRT_PEM`） | 生产推荐 |
+| `XCP_TLS_CRT_MODE`（默认） | TLS 双向证书 | 设备证书 + 设备私钥（`xcp_client_new` 传入），CA 证书内置（`XCP_CA_CRT_PEM`） | 生产推荐；设备证书可通过 [设备证书申请](#设备证书申请xcp_cert_request) 模块获取 |
 | `XCP_TLS_PSK_MODE` | TLS-PSK | 设备侧通过 `dev_did_info_get()` 获取 did/key |  |
 | `XCP_KEY_PAIR_MODE` | 应用层 Curve25519+Ed25519 握手 | 设备公私钥对 `DEVICELTPK`/`DEVICELTSK` + 服务端公钥 `SERVERLTPK`（见 `xcp_demo.h`），握手后 ChaCha20-Poly1305 加密通道 |  |
 

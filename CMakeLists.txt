@@ -30,6 +30,7 @@ else()
 set(SOURCES
     "src/xcp_client.c"
     "src/xcp_verify_default.c"
+    "src/xcp_cert_request.c"
     "src/xcp_transport.c"
     "src/xiot_protocol.c"
     "src/netconfig.c"

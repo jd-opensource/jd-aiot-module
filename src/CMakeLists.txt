@@ -5,6 +5,7 @@ project (xcp)
 set(SOURCES
     xcp_client.c
     xcp_verify_default.c
+    xcp_cert_request.c
     xcp_transport.c
     xiot_protocol.c
     netconfig.c
