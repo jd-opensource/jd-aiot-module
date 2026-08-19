@@ -187,6 +187,13 @@ static void on_reply_finished(const app_event_t *evt, void *ctx)
     ai_chat_timer_tick();
 }
 
+static void on_us673_restarted(const app_event_t *evt, void *ctx)
+{
+    (void)evt;
+    (void)ctx;
+    ai_book_on_us673_restart();
+}
+
 /* Factory-reset teardown (called synchronously by app_system): stop the book
    download, suppress reconnect, close the WS so cloud producers don't collide
    with reset.mp3 over the play channel. Deliberately not end_session() — the
@@ -259,6 +266,12 @@ static esp_err_t ai_cloud_init(void *ctx)
     err = app_event_subscribe(APP_EVT_AI_REPLY_FINISHED, on_reply_finished, ctx);
     if (err != ESP_OK) {
         joyinside_log_err(TAG, "Failed to subscribe APP_EVT_AI_REPLY_FINISHED: %s", esp_err_to_name(err));
+        return err;
+    }
+
+    err = app_event_subscribe(APP_EVT_US673_RESTARTED, on_us673_restarted, ctx);
+    if (err != ESP_OK) {
+        joyinside_log_err(TAG, "Failed to subscribe APP_EVT_US673_RESTARTED: %s", esp_err_to_name(err));
         return err;
     }
 

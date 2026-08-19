@@ -80,6 +80,7 @@ static struct {
     bool pending;                  /* new chapter queued, book task not yet picked it up */
     volatile bool stop_req;        /* abort the current playback (wake / cloud stop / chapter switch) */
     volatile bool stop_by_wake;    /* abort was wake-triggered (channel already taken over — latch) */
+    volatile bool restart_req;     /* US673 restarted; book task must recover from the head */
     int  ping_fail;                /* consecutive keepalive send failures */
     int64_t start_ms;              /* body playback start time (for progress) */
 
@@ -95,14 +96,16 @@ static struct {
 
     /* ── Resume-from-breakpoint (wake barge-in -> replay from where playout was) ── */
     long start_off;                /* this cycle's start byte offset: 0=head, >0=Range resume */
+    int  start_content_len;        /* total bytes restored with start_off for a resume cycle */
     volatile long dl_pos;          /* cumulative download position; recv_cb single-writer, on_wake reads only */
     volatile long content_len;     /* chapter total bytes (known after first GET headers); for STOP progress */
     bool  dl_paused;               /* hysteresis burst pause; book-task-only, no lock */
-    bool  resume_pending;          /* wake-abort left a resume pending (the 3 strings + off guarded by _b.lock) */
+    bool  resume_pending;          /* wake-abort left a resume pending (the 3 strings + metadata guarded by _b.lock) */
     char *resume_url;
     char *resume_id;
     char *resume_cid;
     long  resume_off;
+    int   resume_content_len;
     int   resume_duration_s;
 } _b;
 
@@ -148,31 +151,38 @@ static void book_wake_waiter(void)
     }
 }
 
-/* ---- Uplink stop report: compute progress and send AUDIO_BOOK_STOP ---- */
-static void book_send_stop(const char *id, const char *cid, bool finish)
+static void book_force_end_owned(void)
+{
+    for (int attempt = 0; attempt < 3; attempt++) {
+        if (drv_us673_book_force_end() || !drv_us673_book_owns_player()) {
+            return;
+        }
+    }
+    joyinside_log_err(TAG, "book force-end could not queue END after retries");
+}
+
+/* Snapshot the absolute played-byte position before any ring reset or owner change. */
+static long book_played_bytes_snapshot(void)
+{
+    if (_b.stop_by_wake) {
+        return _b.resume_off;   /* zero is a valid wake breakpoint */
+    }
+    long played = _b.dl_pos - drv_us673_pending_bytes();
+    return played > 0 ? played : 0;
+}
+
+/* ---- Uplink stop report: compute progress from immutable cycle metadata ---- */
+static void book_send_stop(const char *id, const char *cid, int duration_s,
+                           int content_len, long played, bool finish)
 {
     int progress;
-    /* Absolute playout position in seconds = (download pos - unplayed backlog)
-       × duration / total bytes. Byte-based, so a resume cycle reports the true
-       chapter position instead of seconds-since-resume. Falls back to elapsed
-       time when the chapter length is not (yet) known. */
-    if (_b.duration_s > 0 && _b.content_len > 0) {
-        long played;
-        if (_b.stop_by_wake && _b.resume_off > 0) {
-            /* Wake abort: the ring is reset by the wake flow right after
-               on_wake, so dl_pos-pending would over-report the download
-               position. resume_off was snapshotted under lock before that
-               reset — the true playout position. */
-            played = _b.resume_off;
-        } else {
-            played = _b.dl_pos - drv_us673_pending_bytes();
-        }
+    if (duration_s > 0 && content_len > 0) {
         if (played < 0) {
             played = 0;
-        } else if (played > _b.content_len) {
-            played = _b.content_len;
+        } else if (played > content_len) {
+            played = content_len;
         }
-        progress = (int)((long long)played * _b.duration_s / _b.content_len);
+        progress = (int)((long long)played * duration_s / content_len);
     } else {
         progress = (int)((book_now_ms() - _b.start_ms) / 1000);
         if (progress < 0) {
@@ -222,6 +232,39 @@ static bool book_play_progress_changed(book_dl_ctx_t *dctx, long pending,
     return true;
 }
 
+static bool book_recover_restart(book_dl_ctx_t *dctx, int *recovers)
+{
+    bool driver_pending = drv_us673_book_restart_pending();
+    bool pending = _b.restart_req || driver_pending;
+    if (!pending) {
+        return false;
+    }
+    _b.restart_req = false;
+    if (!drv_us673_book_owns_player()) {
+        joyinside_log_info(TAG, "US673 restart preceded book player ownership; start body fresh");
+        return false;
+    }
+    if (*recovers >= BOOK_RECOVER_MAX) {
+        joyinside_log_err(TAG, "US673 restart recovery exhausted (%d/%d)",
+                          *recovers, BOOK_RECOVER_MAX);
+        _b.stop_req = true;
+        return false;
+    }
+    (*recovers)++;
+    joyinside_log_warn(TAG, "US673 restarted, self-heal #%d: restart player & replay from head",
+                       *recovers);
+    if (!drv_us673_book_recover()) {
+        joyinside_log_err(TAG, "US673 restart recovery failed (%d/%d)",
+                          *recovers, BOOK_RECOVER_MAX);
+        _b.stop_req = true;
+        return false;
+    }
+    dctx->pos = 0;
+    dctx->last_play_pct = -1;
+    _b.dl_pos = 0;
+    return true;
+}
+
 /* One download-health line whenever integer playback progress changes. */
 static void book_dl_health_log(book_dl_ctx_t *dctx)
 {
@@ -261,22 +304,26 @@ static void book_dl_health_log(book_dl_ctx_t *dctx)
 static int book_http_recv_cb(book_dl_ctx_t *dctx, unsigned char *buf, int len, int offset, int content_length)
 {
     int sent = 0;
+    xSemaphoreTake(_b.lock, portMAX_DELAY);
     while (sent < len) {
-        if (_b.stop_req) {
-            return -1;   /* wake / stop: abort the stream */
+        if (_b.stop_req || _b.restart_req) {
+            xSemaphoreGive(_b.lock);
+            return -1;   /* wake / stop / US673 restart: abort the stream */
         }
         int chunk = (len - sent) > DRV_US673_FEED_MAX_LEN ? DRV_US673_FEED_MAX_LEN : (len - sent);
-        drv_us673_play_feed_book(buf + sent, chunk);   /* is_book-gated: residuals dropped after wake/stop */
+        drv_us673_play_feed_book(buf + sent, chunk);   /* lock order: book -> driver */
         sent += chunk;
     }
     if (dctx) {
         dctx->pos = (long)offset + len;   /* offset = cumulative start of this block; Range resumes from it */
-        /* Store raw download position (not minus backlog): on_wake computes the live delta. */
-        _b.dl_pos = dctx->pos;
         if (dctx->content_len < 0) {
             dctx->content_len = offset + content_length;   /* first block gives the true total */
         }
+        _b.dl_pos = dctx->pos;
         _b.content_len = dctx->content_len;
+    }
+    xSemaphoreGive(_b.lock);
+    if (dctx) {
         book_dl_health_log(dctx);
 
         /* Near-empty buffer + no progress -> abort; outer loop resumes by Range. */
@@ -353,14 +400,32 @@ static int book_http_download(const char *url, long range_start, book_dl_ctx_t *
         joyinside_log_warn(TAG, "no Content-Length (clen=%lld), abort", (long long)clen);
         goto cleanup;
     }
+    int64_t response_total = clen;
+    if (status == 206) {
+        char *content_range = NULL;
+        long long cr_start = -1, cr_end = -1, cr_total = -1;
+        if (esp_http_client_get_header(client, "Content-Range", &content_range) != ESP_OK ||
+            !content_range ||
+            sscanf(content_range, "bytes %lld-%lld/%lld", &cr_start, &cr_end, &cr_total) != 3 ||
+            cr_start != range_start || cr_end < cr_start ||
+            cr_end - cr_start + 1 != clen || cr_total <= cr_end ||
+            (dctx && dctx->content_len > 0 && cr_total != dctx->content_len)) {
+            joyinside_log_warn(TAG, "invalid Content-Range '%s' (from=%ld len=%lld), abort",
+                               content_range ? content_range : "", range_start, (long long)clen);
+            goto cleanup;
+        }
+        response_total = cr_total;
+    }
     if (dctx && dctx->content_len < 0) {
-        int64_t total = (int64_t)range_start + clen;
+        int64_t total = response_total;
         if (total > INT32_MAX) {
             joyinside_log_warn(TAG, "content too large (%lld), abort", (long long)total);
             goto cleanup;
         }
         dctx->content_len = (int)total;
+        xSemaphoreTake(_b.lock, portMAX_DELAY);
         _b.content_len = dctx->content_len;
+        xSemaphoreGive(_b.lock);
         int target = book_prebuffer_bytes(dctx->content_len, dctx->duration_s);
         drv_us673_set_book_prebuffer_bytes(target);
         joyinside_log_info(TAG, "prebuffer target: %dKB (~%ds audio, total=%dKB/%ds)",
@@ -370,7 +435,7 @@ static int book_http_download(const char *url, long range_start, book_dl_ctx_t *
 
     long cur = (range_start > 0) ? range_start : 0;
     while (1) {
-        if (_b.stop_req) {
+        if (_b.stop_req || _b.restart_req) {
             goto cleanup;
         }
         int r = esp_http_client_read(client, buf, BOOK_DL_READ_BUF);
@@ -399,7 +464,7 @@ cleanup:
 static bool book_wait_tts_audio(uint32_t base_seq, int timeout_ms)
 {
     int64_t deadline = book_now_ms() + timeout_ms;
-    while (!_b.stop_req && _b.tts_audio_seq == base_seq) {
+    while (!_b.stop_req && !_b.restart_req && _b.tts_audio_seq == base_seq) {
         int64_t left = deadline - book_now_ms();
         if (left <= 0) {
             break;
@@ -417,6 +482,9 @@ static bool book_wait_inactive(int timeout_ms, book_dl_ctx_t *dctx)
     (void)ulTaskNotifyTake(pdTRUE, 0);   /* drop stale finish notifications from earlier rounds */
     int64_t deadline = book_now_ms() + timeout_ms;
     while (!_b.stop_req) {
+        if (_b.restart_req) {
+            break;
+        }
         if (dctx) {
             long pending = drv_us673_pending_bytes();
             int play_pct;
@@ -452,6 +520,7 @@ static void book_task(void *arg)
         char *url = NULL, *id = NULL, *cid = NULL;
         bool inc_tts = true, go;
         int duration_s = 0;
+        int start_content_len = 0;
         uint32_t tts_base_seq = 0;
         long start_off = 0;
         xSemaphoreTake(_b.lock, portMAX_DELAY);
@@ -460,11 +529,14 @@ static void book_task(void *arg)
             _b.pending      = false;
             _b.stop_req     = false;
             _b.stop_by_wake = false;
+            _b.restart_req  = false;
             _b.state        = BOOK_WAIT_TTS;
             start_off       = _b.start_off;
+            start_content_len = _b.start_content_len;
             _b.start_off    = 0;
-            _b.dl_pos       = 0;
-            _b.content_len  = 0;
+            _b.start_content_len = 0;
+            _b.dl_pos       = start_off;
+            _b.content_len  = start_content_len;
             _b.dl_paused    = false;
             url = book_strdup(_b.url);
             id  = book_strdup(_b.id);
@@ -513,34 +585,43 @@ static void book_task(void *arg)
         aborted_early = _b.stop_req;
         if (!aborted_early) {
             _b.state = BOOK_STREAMING;
+            _b.start_ms = book_now_ms();
+            drv_us673_uplink_block_begin();
+            drv_us673_mic_stop();
+            drv_us673_set_book(true);
         }
         xSemaphoreGive(_b.lock);
 
         if (aborted_early) {   /* woken/stopped before the body: channel still TTS/new session, don't touch it */
             _b.start_ms = book_now_ms();
-            book_send_stop(id, cid, false);
+            book_send_stop(id, cid, duration_s, (int)_b.content_len,
+                           book_played_bytes_snapshot(), false);
             goto cycle_end;
         }
 
         /* 2) Uplink open event + HTTP stream the body to US673. */
-        _b.start_ms = book_now_ms();
-        /* Stop US673 recording at the source so book audio isn't uploaded as
-           speech; hd_block alone is unreliable. */
-        drv_us673_uplink_block_begin();
-        drv_us673_mic_stop();
-        drv_us673_set_book(true);   /* mark this round audiobook: underrun warnings apply */
         ai_outbound_book_play(id, cid);
         joyinside_log_info(TAG, "streaming: %s", url);
 
         book_dl_ctx_t dctx = {
             .pos = start_off,
-            .content_len = -1,
+            .content_len = start_content_len > 0 ? start_content_len : -1,
             .duration_s = duration_s,
             .last_play_pct = -1,
         };
-        int ret = 0, stall = 0, attempts = 0, drops = 0;
+        if (dctx.content_len > 0) {
+            drv_us673_set_book_prebuffer_bytes(book_prebuffer_bytes(dctx.content_len, duration_s));
+        }
+        int ret = 0, stall = 0, attempts = 0, drops = 0, recovers = 0;
         int64_t dl_start = book_now_ms();
+stream_again:
         while (!_b.stop_req) {
+            if (book_recover_restart(&dctx, &recovers)) {
+                stall = 0;
+            }
+            if (_b.stop_req) {
+                break;
+            }
             long before = dctx.pos;
             attempts++;
             int64_t seg_t0 = book_now_ms();
@@ -551,6 +632,10 @@ static void book_task(void *arg)
             int seg_kbps = (seg_ms > 0) ? (int)((long long)seg_bytes * 1000 / 1024 / (long long)seg_ms) : 0;
             joyinside_log_info(TAG, "GET#%d end ret=%d +%ldB in %lldms (%dKB/s) pos=%ld/%d",
                      attempts, ret, seg_bytes, (long long)seg_ms, seg_kbps, dctx.pos, dctx.content_len);
+            if (book_recover_restart(&dctx, &recovers)) {
+                stall = 0;
+                continue;
+            }
             if (ret == 0 || _b.stop_req) {
                 break;   /* segment done / aborted */
             }
@@ -567,25 +652,12 @@ static void book_task(void *arg)
                 long idle_ref = drv_us673_pending_bytes();
                 int64_t idle_ms = book_now_ms();   /* last real drain time (progress only) */
                 int64_t last_warn = 0;             /* 15s warn throttle */
-                int recovers = 0;
                 while (!_b.stop_req && drv_us673_pending_bytes() > BOOK_RING_LOW_WATER) {
                     long p = drv_us673_pending_bytes();
                     int64_t now = book_now_ms();
-                    /* US673 re-initialized mid-stream (crash): recover at once
-                       instead of waiting out the no-drain timer. */
-                    if (recovers < BOOK_RECOVER_MAX && drv_us673_book_restart_pending()) {
-                        recovers++;
-                        joyinside_log_warn(TAG, "US673 restarted mid-play, self-heal #%d: restart US673 & replay from head",
-                                 recovers);
-                        if (drv_us673_book_recover()) {
-                            dctx.pos = 0;      /* replay from head */
-                            idle_ms = now;     /* reset no-drain timer for the replay */
-                            last_warn = now;
-                            break;             /* idle loop -> outer loop re-GETs from 0 */
-                        }
-                        joyinside_log_err(TAG, "book recover failed (%d/%d): US673 unresponsive, abort round",
-                                 recovers, BOOK_RECOVER_MAX);
-                        _b.stop_req = true;
+                    if (book_recover_restart(&dctx, &recovers)) {
+                        idle_ms = now;
+                        last_warn = now;
                         break;
                     }
                     if (p < idle_ref) {
@@ -605,6 +677,8 @@ static void book_task(void *arg)
                                  (long long)(now - idle_ms), recovers);
                         if (drv_us673_book_recover()) {
                             dctx.pos = 0;      /* replay from head */
+                            dctx.last_play_pct = -1;
+                            _b.dl_pos = 0;
                             idle_ms = now;     /* reset no-drain timer for the replay */
                             last_warn = now;
                             break;             /* idle loop -> outer loop re-GETs from 0 */
@@ -635,52 +709,58 @@ static void book_task(void *arg)
                 break;
             }
             joyinside_log_warn(TAG, "stream dropped at %ld/%d, resume by Range (drop#%d)", dctx.pos, dctx.content_len, drops);
-            vTaskDelay(pdMS_TO_TICKS(BOOK_DL_RESUME_DELAY_MS));
+            (void)ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(BOOK_DL_RESUME_DELAY_MS));
         }
         int64_t dl_ms = book_now_ms() - dl_start;
         int avg_kbps = (dl_ms > 0) ? (int)((long long)dctx.pos * 1000 / 1024 / (long long)dl_ms) : 0;
         joyinside_log_info(TAG, "chapter summary: %ld/%dB attempts=%d drops=%d in %lldms avg=%dKB/s ret=%d aborted=%d",
                  dctx.pos, dctx.content_len, attempts, drops, (long long)dl_ms, avg_kbps, ret, _b.stop_req);
 
+        int stop_content_len = dctx.content_len > 0 ? dctx.content_len : (int)_b.content_len;
         if (_b.stop_req) {
             joyinside_log_info(TAG, "aborted (by_wake=%d)", _b.stop_by_wake);
-            /* Cloud stop: channel ours — self-clear + END, then report progress.
-               Wake abort: channel taken over — never reset/END, but still report
-               AUDIO_BOOK_STOP(progress=breakpoint, finish=false) so the server
-               records where the chapter stopped (协议: 唤醒时须上行停播同步进度). */
+            long played = book_played_bytes_snapshot();
+            /* Cloud stop: channel ours — self-clear + END. Wake abort: the
+               new session owns the channel, so report only the saved snapshot. */
             if (!_b.stop_by_wake) {
-                drv_us673_play_reset();
-                drv_us673_play_end();
-                book_send_stop(id, cid, false);
-            } else {
-                book_send_stop(id, cid, false);
+                book_force_end_owned();
             }
+            book_send_stop(id, cid, duration_s, stop_content_len, played, false);
         } else if (ret != 0) {
             /* All resume retries failed: hard-stop; a failed stream would play
                misaligned residue as noise after US673 underran. */
             joyinside_log_warn(TAG, "http download ret=%d, hard-stop US673 (not-finished)", ret);
-            drv_us673_play_reset();
-            drv_us673_play_end();
-            book_send_stop(id, cid, false);
+            long played = book_played_bytes_snapshot();
+            book_force_end_owned();
+            book_send_stop(id, cid, duration_s, stop_content_len, played, false);
         } else if (dctx.pos == 0) {
             /* Zero-byte completion: don't report finished or the server advances
                to the next chapter; no data fed, so no reset/END. */
             joyinside_log_warn(TAG, "zero-byte download (empty/invalid URL), report not-finished");
-            book_send_stop(id, cid, false);
+            book_send_stop(id, cid, duration_s, stop_content_len,
+                           book_played_bytes_snapshot(), false);
         } else {
-            /* Natural EOF: mark all data queued and let US673 drain before END.
-               Not play_end() — that truncates the buffered ring tail. */
+            /* Natural EOF: mark all data queued and let US673 drain before END. */
             joyinside_log_info(TAG, "download EOF, draining US673");
-            drv_us673_book_all_sent();   /* book-scoped EOF: never END a book stream on a dialog TTS_COMPLETE */
+            drv_us673_book_all_sent();
             book_wait_inactive(BOOK_DRAIN_WAIT_MS, &dctx);
+            if (book_recover_restart(&dctx, &recovers)) {
+                ret = 0;
+                goto stream_again;
+            }
+            long played = book_played_bytes_snapshot();
             if (_b.stop_by_wake) {
-                /* Woken during drain: channel taken over — never reset/END, but
-                   report STOP(progress=breakpoint) so the server has the position. */
-                book_send_stop(id, cid, false);
+                book_send_stop(id, cid, duration_s, stop_content_len, played, false);
             } else {
-                /* finish on real drain: still playing = US673 jammed -> finish=false. */
-                bool drained = !drv_us673_is_playing();
-                book_send_stop(id, cid, drained && !_b.stop_req);
+                bool drain_timed_out = drv_us673_book_drain_timed_out();
+                bool drained = !drv_us673_is_playing() && !drain_timed_out;
+                if (!drained || _b.stop_req) {
+                    joyinside_log_warn(TAG, "book drain did not finish%s, force-ending player",
+                                       drain_timed_out ? " (watchdog timeout)" : "");
+                    book_force_end_owned();
+                }
+                book_send_stop(id, cid, duration_s, stop_content_len, played,
+                               drained && !_b.stop_req);
             }
         }
 
@@ -825,6 +905,8 @@ esp_err_t ai_book_set_params(const char *id, const char *chapter_id,
 /* Clear the resume context; must hold _b.lock. */
 static void book_resume_ctx_clear_locked(void)
 {
+    _b.start_off = 0;
+    _b.start_content_len = 0;
     if (!_b.resume_pending && !_b.resume_url && !_b.resume_id && !_b.resume_cid) {
         return;
     }
@@ -832,8 +914,60 @@ static void book_resume_ctx_clear_locked(void)
     app_mem_free(_b.resume_id);
     app_mem_free(_b.resume_cid);
     _b.resume_url = _b.resume_id = _b.resume_cid = NULL;
+    _b.resume_off = 0;
+    _b.resume_content_len = 0;
     _b.resume_duration_s = 0;
     _b.resume_pending = false;
+}
+
+esp_err_t ai_book_start(const char *id, const char *chapter_id,
+                        const char *audio_url, bool include_tts, int duration_s)
+{
+    if (!id || !chapter_id || !audio_url) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (book_lazy_init() != 0) {
+        return ESP_FAIL;
+    }
+    char *new_id = book_strdup(id);
+    char *new_cid = book_strdup(chapter_id);
+    char *new_url = book_strdup(audio_url);
+    if (!new_id || !new_cid || !new_url) {
+        app_mem_free(new_id);
+        app_mem_free(new_cid);
+        app_mem_free(new_url);
+        return ESP_ERR_NO_MEM;
+    }
+
+    bool wake = false;
+    xSemaphoreTake(_b.lock, portMAX_DELAY);
+    app_mem_free(_b.id);
+    app_mem_free(_b.chapter_id);
+    app_mem_free(_b.url);
+    _b.id = new_id;
+    _b.chapter_id = new_cid;
+    _b.url = new_url;
+    _b.include_tts = include_tts;
+    _b.duration_s = duration_s > 0 ? duration_s : 0;
+    book_resume_ctx_clear_locked();
+    _b.start_off = 0;
+    _b.start_content_len = 0;
+    _b.pending = true;
+    _b.pending_tts_base_seq = _b.tts_audio_seq;
+    if (_b.state != BOOK_IDLE) {
+        _b.stop_req = true;
+        wake = true;
+    }
+    xSemaphoreGive(_b.lock);
+
+    if (wake) {
+        book_wake_waiter();
+    }
+    _b.ping_fail = 0;
+    book_ping_rearm();
+    xSemaphoreGive(_b.start_sem);
+    joyinside_log_info(TAG, "start: params applied atomically + play armed");
+    return ESP_OK;
 }
 
 esp_err_t ai_book_play(void)
@@ -846,6 +980,8 @@ esp_err_t ai_book_play(void)
         joyinside_log_warn(TAG, "new play supersedes a not-yet-started chapter");
     }
     book_resume_ctx_clear_locked();   /* explicit new chapter -> void any pending resume */
+    _b.start_off = 0;
+    _b.start_content_len = 0;
     _b.pending = true;
     _b.pending_tts_base_seq = _b.tts_audio_seq;
     if (_b.state != BOOK_IDLE) {   /* still playing the previous chapter: ask it to wrap up */
@@ -922,7 +1058,7 @@ bool ai_book_has_resume_pending(void)
 
 bool ai_book_body_is_streaming(void)
 {
-    return _b.inited && _b.state == BOOK_STREAMING;
+    return _b.inited && drv_us673_book_owns_player();
 }
 
 void ai_book_on_tts_audio(void)
@@ -942,18 +1078,36 @@ void ai_book_on_reply_finished(void)
     }
 }
 
+void ai_book_on_us673_restart(void)
+{
+    if (_b.inited && _b.state != BOOK_IDLE) {
+        if (drv_us673_book_restart_pending()) {
+            _b.restart_req = true;
+        }
+        book_wake_waiter();
+    }
+}
+
 void ai_book_on_wake(void)
 {
     if (!_b.inited) {
         return;
     }
+    bool notify = false;
     xSemaphoreTake(_b.lock, portMAX_DELAY);
+    bool superseded = _b.pending;
     _b.pending = false;   /* cancel a not-yet-started chapter: channel goes to the new session */
-    if (_b.state != BOOK_IDLE) {
-        /* Set stop_by_wake before stop_req so the abort branch never resets a taken channel. */
+    if (_b.state != BOOK_IDLE && !_b.stop_by_wake) {
+        /* Latch the first wake before the player ring can be reset. */
         _b.stop_by_wake = true;
         _b.stop_req = true;
-        book_wake_waiter();
+        if (superseded) {
+            book_resume_ctx_clear_locked();
+            _b.start_off = 0;
+            _b.start_content_len = 0;
+            notify = true;
+            joyinside_log_info(TAG, "on_wake: pending replacement canceled; outgoing chapter not resumable");
+        } else {
         /* Snapshot the resume context. Breakpoint = dl_pos - pending, computed
            live (recv_cb stops at EOF while US673 still drains). MUST run before
            the ring is reset. */
@@ -964,14 +1118,22 @@ void ai_book_on_wake(void)
         _b.resume_id  = book_strdup(_b.id);
         _b.resume_cid = book_strdup(_b.chapter_id);
         _b.resume_duration_s = _b.duration_s;
+        _b.resume_content_len = (int)_b.content_len;
         long pp = _b.dl_pos - drv_us673_pending_bytes();
         _b.resume_off = (pp > 0) ? pp : 0;
         _b.resume_pending = (_b.resume_url && _b.resume_id && _b.resume_cid);
-        joyinside_log_info(TAG, "on_wake: abort active book, resume armed off=%ld (state=%d)", _b.resume_off, _b.state);
-    } else {
+            notify = true;
+            joyinside_log_info(TAG, "on_wake: abort active book, resume armed off=%ld (state=%d)", _b.resume_off, _b.state);
+        }
+    } else if (_b.state == BOOK_IDLE) {
         joyinside_log_info(TAG, "on_wake: no active book (state=IDLE)");
+    } else {
+        joyinside_log_info(TAG, "on_wake: duplicate wake ignored (state=%d)", _b.state);
     }
     xSemaphoreGive(_b.lock);
+    if (notify) {
+        book_wake_waiter();
+    }
 }
 
 esp_err_t ai_book_resume(void)
@@ -993,6 +1155,8 @@ esp_err_t ai_book_resume(void)
         _b.duration_s  = _b.resume_duration_s;
         _b.resume_duration_s = 0;
         _b.start_off   = _b.resume_off;   /* cycle-start uses this -> first GET Range-resumes from the breakpoint */
+        _b.start_content_len = _b.resume_content_len;
+        _b.resume_content_len = 0;
         _b.include_tts = false;           /* local resume has no server lead-in TTS */
         _b.pending     = true;
         _b.pending_tts_base_seq = _b.tts_audio_seq;

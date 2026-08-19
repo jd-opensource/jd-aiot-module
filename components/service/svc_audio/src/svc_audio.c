@@ -51,6 +51,14 @@ static void on_us673_reply_finished(void *ctx)
     app_event_post(APP_EVT_AI_REPLY_FINISHED);
 }
 
+static void on_us673_restarted(void *ctx)
+{
+    (void)ctx;
+    if (app_event_post(APP_EVT_US673_RESTARTED) != ESP_OK) {
+        joyinside_log_warn(TAG, "US673 restart event dropped");
+    }
+}
+
 /* Build-time dialogue mode: multi-turn vs single-turn (drv_us673 SoT seed;
    factory 0x0F08 overrides at runtime). */
 static bool on_multi_dialogue(void *ctx)
@@ -118,6 +126,7 @@ static esp_err_t svc_audio_init(void *ctx)
         .on_offline_keyword = on_us673_offline_keyword,
         .on_offline_asr_timeout = on_us673_offline_asr_timeout,
         .on_reply_finished = on_us673_reply_finished,
+        .on_restarted = on_us673_restarted,
         .multi_dialogue = on_multi_dialogue,
     };
     esp_err_t err = drv_us673_init(&cfg);

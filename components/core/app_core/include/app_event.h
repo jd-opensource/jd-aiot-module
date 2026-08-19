@@ -58,6 +58,7 @@ typedef enum {
     APP_EVT_FACTORY_RESET,        /*!< Clear config and reboot */
     APP_EVT_SLEEP,                /*!< Enter deep sleep; wake via IO2 (EXT1) = reset */
 
+    APP_EVT_US673_RESTARTED,      /*!< US673 unexpectedly re-initialized mid-session */
     APP_EVT_MAX,                  /*!< Sentinel; not a valid topic */
 } app_event_id_t;
 

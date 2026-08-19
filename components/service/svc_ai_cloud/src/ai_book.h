@@ -15,7 +15,7 @@ extern "C" {
 #endif
 
 /**
- * @brief  Cache parameters for the next chapter (WS task, strings copied)
+ * @brief  Atomically copy chapter parameters and arm playback
  * @param[in]  id           bookId (required)
  * @param[in]  chapter_id   chapterId (required)
  * @param[in]  audio_url    chapter MP3 URL (required)
@@ -23,6 +23,10 @@ extern "C" {
  * @param[in]  duration_s   chapter duration in seconds; <=0 uses 160KB fallback
  * @return ESP_OK, ESP_ERR_INVALID_ARG (NULL string), or ESP_FAIL (lazy init)
  */
+esp_err_t ai_book_start(const char *id, const char *chapter_id,
+                        const char *audio_url, bool include_tts, int duration_s);
+
+/** Cache parameters without arming playback. Prefer ai_book_start for cloud commands. */
 esp_err_t ai_book_set_params(const char *id, const char *chapter_id,
                              const char *audio_url, bool include_tts, int duration_s);
 
@@ -104,6 +108,11 @@ void ai_book_on_tts_audio(void);
  * @note   Wakes the book task only; round-end work stays in svc_ai_cloud.
  */
 void ai_book_on_reply_finished(void);
+
+/**
+ * @brief Notify the book worker that US673 lost its playback engine state
+ */
+void ai_book_on_us673_restart(void);
 
 #ifdef __cplusplus
 }

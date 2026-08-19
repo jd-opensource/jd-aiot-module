@@ -416,10 +416,8 @@ static void b_play_func(cJSON *eventData_obj)
              cJSON_IsString(cname_obj) ? cname_obj->valuestring : "?", chapter_id_obj->valuestring,
              include_tts, duration_s);
 
-    if (ai_book_set_params(id_obj->valuestring, chapter_id_obj->valuestring,
-                           audio_url_obj->valuestring, include_tts, duration_s) == ESP_OK) {
-        ai_book_play();
-    }
+    ai_book_start(id_obj->valuestring, chapter_id_obj->valuestring,
+                  audio_url_obj->valuestring, include_tts, duration_s);
 }
 
 static void b_stop_func(cJSON *eventData_obj)
