@@ -504,6 +504,18 @@ process_end:
     }
 }
 
+static bool is_audio_book_pang(const cJSON *root)
+{
+    const cJSON *content_type = cJSON_GetObjectItem(root, "contentType");
+    const cJSON *content = cJSON_GetObjectItem(root, "content");
+    const cJSON *event_type = cJSON_GetObjectItem(content, "eventType");
+
+    return cJSON_IsString(content_type) && content_type->valuestring &&
+           strcmp(content_type->valuestring, T_BOOK) == 0 &&
+           cJSON_IsString(event_type) && event_type->valuestring &&
+           strcmp(event_type->valuestring, ET_B_PANG) == 0;
+}
+
 /* ── WS DATA frame entry point ───────────────────────────────────────────── */
 
 static void ws_handle_text(const esp_websocket_event_data_t *data)
@@ -530,10 +542,12 @@ static void ws_handle_text(const esp_websocket_event_data_t *data)
     while (1) {
         cJSON *root_obj = cJSON_ParseWithOpts((const char *)s_text_data, (const char **)&parse_ptr, 1);
         if (root_obj) {
-            /* Dump the exact wire bytes of this one frame before consuming them. */
+            /* Dump this frame except the per-second AUDIO_BOOK_PANG heartbeat. */
             char saved = *parse_ptr;
             *parse_ptr = '\0';
-            joyinside_json_dump(TAG, s_text_data);
+            if (!is_audio_book_pang(root_obj)) {
+                joyinside_json_dump(TAG, s_text_data);
+            }
             *parse_ptr = saved;
             cloud_recv_process(root_obj);
             s_text_data_len -= (int)(parse_ptr - s_text_data);
