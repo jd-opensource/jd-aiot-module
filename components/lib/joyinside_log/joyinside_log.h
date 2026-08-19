@@ -55,9 +55,8 @@ void joyinside_log_printf_tag(int level, const char *tag, const char *fmt, ...);
 /* Hex dump helper; emits under the fixed tag "hex". */
 void joyinside_log_printf_hex(int level, const void *buf, int len);
 
-/* Print a long buffer (e.g. a multi-KB WS JSON frame) without the 256B clamp:
-   splits it into fixed-size continuation lines. len<0 means strlen(data).
-   Always emits at least one line (even for len==0). */
+/* Print a long buffer (e.g. a multi-KB WS JSON frame) as one log record,
+   bypassing the 256B formatting buffer. len<0 means strlen(data). */
 void joyinside_log_write_raw(int level, const char *tag, const char *data, int len);
 
 #endif

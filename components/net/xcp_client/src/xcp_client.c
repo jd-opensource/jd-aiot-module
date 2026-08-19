@@ -266,7 +266,9 @@ static void *xcp_client_thread(void *p)
                 ctx->socket_err = 1;
             } else if (ret > 0) {
                 ctx->recv_buf[ret] = 0;
-                joyinside_json_dump(TAG, (char *)ctx->recv_buf);
+                if (strstr((char *)ctx->recv_buf, "urn:xiot:ping") == NULL) {
+                    joyinside_json_dump(TAG, (char *)ctx->recv_buf);
+                }
                 xiot_cloud_msg_t *cloud_msg = xiot_cloud_msg_parse((char *)ctx->recv_buf, ret);
                 if (cloud_msg) {
                     ret = _cloud_msg_pre_process(ctx, cloud_msg);
@@ -371,8 +373,7 @@ int xcp_client_send(void *p, cJSON *data)
             int len = strlen(json_data);
             ret = xcp_write(ctx->xcp, (uint8_t *)json_data, len, WS_CLIENT_SEND_TIMEOUT);
             /* Ping frames are high-frequency + low-signal: stay silent; failures
-               surface via the ping-timeout path and the send-err log below. All
-               other messages dump the complete frame, repeat-masked. */
+               surface via the ping-timeout path and the send-err log below. */
             if (strstr(json_data, "urn:xiot:ping") == NULL) {
                 joyinside_json_dump(TAG, json_data);
             }

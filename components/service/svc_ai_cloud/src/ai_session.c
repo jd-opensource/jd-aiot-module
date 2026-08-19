@@ -20,7 +20,7 @@
 #include "ai_dialogue.h"     /* subtitle forward + session-end funnel */
 #include "drv_us673.h"       /* play channel + DRV_US673_FEED_MAX_LEN */
 #include "ai_book.h"         /* AUDIO_BOOK down-link routing + resume */
-#include "joyinside_json_dump.h" /* complete+masked RX frame dump */
+#include "joyinside_json_dump.h" /* complete RX frame dump */
 
 static const char *TAG = "ai_session";
 
@@ -527,10 +527,7 @@ static void ws_handle_text(const esp_websocket_event_data_t *data)
             /* Dump the exact wire bytes of this one frame before consuming them. */
             char saved = *parse_ptr;
             *parse_ptr = '\0';
-            /* skip the per-second audiobook keepalive ack from the wire log */
-            if (!strstr(s_text_data, "AUDIO_BOOK_PANG")) {
-                joyinside_json_dump(TAG, s_text_data);
-            }
+            joyinside_json_dump(TAG, s_text_data);
             *parse_ptr = saved;
             cloud_recv_process(root_obj);
             s_text_data_len -= (int)(parse_ptr - s_text_data);
