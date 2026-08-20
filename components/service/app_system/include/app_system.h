@@ -48,9 +48,8 @@ void app_system_set_reset_teardown(void (*teardown)(void));
 
 /**
  * @brief  Register the pre-reset module notify hook (DI seam)
- * @note   Tells the AT peer before keys are cleared and reset.mp3 plays;
- *         svc_at_uart owns the AT id and registers here.
- * @param[in]  notify  Called synchronously before reset teardown; NULL clears it
+ * @note   reset.mp3 播放等待结束后、ESP32 重启前通知 AT 对端
+ * @param[in]  notify  同步通知回调；NULL 表示清除
  */
 void app_system_set_reset_notify(void (*notify)(void));
 

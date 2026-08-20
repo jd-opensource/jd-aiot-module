@@ -258,15 +258,7 @@ static void on_factory_reset(const app_event_t *evt, void *ctx)
     (void)evt;
     (void)ctx;
     joyinside_log_warn(TAG, "Factory reset: clearing provisioning and restarting");
-    /* Notify the module of the reset before tearing anything down (the AT
-       owner registers this synchronous seam; no-op if not wired). */
-    if (s_sys.reset_notify) {
-        s_sys.reset_notify();
-    }
-    /* Synchronously stop cloud/audiobook producers BEFORE the reset prompt takes
-       the US673 play channel (a live book download would collide with reset.mp3
-       -> 0x020d storm). The event bus is async and this handler blocks until
-       esp_restart(), hence the synchronous DI seam; no-op if unset. */
+    /* 先停止有声书和云连接，避免占用提示音通道和复位等待时间。 */
     if (s_sys.reset_teardown) {
         s_sys.reset_teardown();
     }
@@ -279,6 +271,11 @@ static void on_factory_reset(const app_event_t *evt, void *ctx)
     dev_info_del(KV_TIMER_CONFIG);
     (void)drv_us673_play_prompt("reset.mp3");
     vTaskDelay(pdMS_TO_TICKS(FACTORY_RESET_PROMPT_MS));
+    /* 提示音结束后再通知对端复位，避免 US673 提前重启。 */
+    if (s_sys.reset_notify) {
+        s_sys.reset_notify();
+        drv_at_uart_flush_tx();
+    }
     esp_restart();
 }
 
