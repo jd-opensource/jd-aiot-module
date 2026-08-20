@@ -1,273 +1,350 @@
-#include "xcp_transport.h"
-#include "hal_websocket.h"
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
 #include "hal_log.h"
+#include "hal_websocket.h"
 #include "mbedtls/base64.h"
 #include "mbedtls/chachapoly.h"
-#include "xcp_verify_default.h"
-#include <assert.h>
-#include <time.h>
-#include <string.h>
-#include <stdlib.h>
 
 #include "xcp_client.h"
+#include "xcp_transport.h"
+#include "xcp_verify_default.h"
 
-#define XCP_MAX_PACKET_LEN      4096
-#define XCP_MAC_LEN             16
-#define XCP_APP_DATA_LEN        (XCP_MAX_PACKET_LEN - XCP_MAC_LEN)
-#define XCP_RECV_MIN_LEN        XCP_MAC_LEN
+#define XCP_MAX_PACKET_LEN          4096
+#define XCP_MAC_LEN                 16
+#define XCP_KEY_LEN                 32
+#define XCP_NONCE_LEN               12
+#define XCP_NONCE_CTR_OFFSET        4
+#define XCP_SIGNATURE_LEN           64
+#define XCP_SIGNATURE_BUF_LEN       80
+#define XCP_BASE64_KEY_BUF_LEN      64
+#define XCP_BASE64_FIELD_LEN        128
 
+/**
+ * @brief  XCP transport context
+ *
+ *         Holds the websocket handle and the session state of the compiled
+ *         connection mode. In key-pair mode the ChaCha20-Poly1305 contexts
+ *         and the packet counters form the secure channel established by
+ *         the verify handshake.
+ */
 typedef struct {
-    void *ws;
-    char *did;
-    char *dev_type;
-    const char *dev_cert;
-    const char *dev_key;
-#if(XCP_CONNECT_MODE == XCP_KEY_PAIR_MODE)	
-    unsigned char cli_pk[32];
-    unsigned char cli_sk[32];
-    unsigned char srv_pk[32];
-    uint32_t send_cnt;
-    uint32_t recv_cnt;
-    mbedtls_chachapoly_context send_ctx;
-    mbedtls_chachapoly_context recv_ctx;
-    unsigned char send_buf[XCP_MAX_PACKET_LEN];
-    unsigned char recv_buf[XCP_MAX_PACKET_LEN];
-#endif	
+    void        *ws;               /*!< WebSocket handle, NULL while disconnected */
+    char        *did;              /*!< Heap copy of the device id */
+    char        *dev_type;         /*!< Heap copy of the device type URN */
+    const char  *dev_cert;         /*!< Device certificate PEM, borrowed from dev_info */
+    const char  *dev_key;          /*!< Device private key PEM, borrowed from dev_info */
+#if (XCP_CONNECT_MODE == XCP_KEY_PAIR_MODE)
+    unsigned char              cli_pk[XCP_KEY_LEN];              /*!< Device long-term public key */
+    unsigned char              cli_sk[XCP_KEY_LEN];              /*!< Device long-term secret key */
+    unsigned char              srv_pk[XCP_KEY_LEN];              /*!< Server long-term public key */
+    uint32_t                   send_cnt;                         /*!< Sent packet counter, feeds the nonce */
+    uint32_t                   recv_cnt;                         /*!< Received packet counter, feeds the nonce */
+    mbedtls_chachapoly_context send_ctx;                         /*!< Client-to-server session cipher */
+    mbedtls_chachapoly_context recv_ctx;                         /*!< Server-to-client session cipher */
+    unsigned char              send_buf[XCP_MAX_PACKET_LEN];     /*!< Encrypt-then-MAC staging buffer */
+    unsigned char              recv_buf[XCP_MAX_PACKET_LEN];     /*!< Receive staging buffer */
+#endif
+#if (XCP_CONNECT_MODE == XCP_TLS_PSK_MODE)
+    const char  *psk;              /*!< Pre-shared key, borrowed from dev_info */
+    const char  *psk_id;           /*!< PSK identity, borrowed from dev_info */
+    int          product_id;       /*!< Product id of the handshake message */
+#endif
 } xcp_ctx_t;
 
-#if(XCP_CONNECT_MODE == XCP_TLS_PSK_MODE)
-static int _xcp_tls_psk_handshake(xcp_ctx_t *ctx, uint32_t timeout_ms)
+#if (XCP_CONNECT_MODE == XCP_TLS_PSK_MODE)
+
+static int _psk_handshake(xcp_ctx_t *ctx, uint32_t timeout_ms)
 {
-	uint8_t data_buf[1024] = {0};
-    int len = xcp_tls_psk_handshake_message_create((char *)data_buf, sizeof(data_buf), time(NULL), get_did(), DEV_TYPE, DEV_PRODUCT_ID);
+    uint8_t data_buf[1024] = {0};
+
+    int len = xcp_tls_psk_handshake_message_create((char *)data_buf, sizeof(data_buf), time(NULL), ctx->did,
+                                                   ctx->dev_type, ctx->product_id);
     if (len < 0 || (size_t)len >= sizeof(data_buf)) {
-        hal_log_err("create xcp_tls_psk_handshake message failed, len*%d", len);
+        hal_log_err("Create handshake message failed, len(%d)", len);
         return -1;
     }
+
     int ret = hal_ws_write_text(ctx->ws, data_buf, len, timeout_ms);
     if (ret != 0) {
-        hal_log_err("send init message fail!");
+        hal_log_err("Send handshake message failed, ret(%d)", ret);
         return -1;
     }
-	data_buf[len] = 0;
-    hal_log_debug("\r\nsend xcp_tls_psk_handshake message(%d):\n%s", len, (char *)data_buf);
-	
-	memset(data_buf,0,sizeof(data_buf));
+    data_buf[len] = 0;
+    hal_log_debug("Send handshake message(%d): %s", len, (char *)data_buf);
+
+    memset(data_buf, 0, sizeof(data_buf));
     ret = hal_ws_read(ctx->ws, data_buf, sizeof(data_buf) - 1, timeout_ms);
     if (ret <= 0 || (size_t)ret >= sizeof(data_buf)) {
-        // hal_log_err("recv xcp_tls_psk_handshake message timeout");
-        hal_log_err("recv xcp_tls_psk_handshake message failed, ret(%d)", ret);
+        hal_log_err("Receive handshake result failed, ret(%d)", ret);
         return -1;
     }
     data_buf[ret] = 0;
-    hal_log_debug("\r\nrecv xcp_tls_psk_handshake message(%d):\n%s", ret, data_buf);
+    hal_log_debug("Receive handshake result(%d): %s", ret, (char *)data_buf);
+
     ret = xcp_tls_psk_handshake_verify_check((char *)data_buf, ret);
     if (ret != 0) {
-        hal_log_err("xcp_tls_psk_handshake_verify_check fail, ret(%d)", ret);
+        hal_log_err("Handshake result check failed, ret(%d)", ret);
         return ret;
     }
     return 0;
 }
+
 #endif
 
-#if(XCP_CONNECT_MODE == XCP_KEY_PAIR_MODE)	
-static int _xcp_verify(xcp_ctx_t *ctx, uint32_t timeout_ms)
+#if (XCP_CONNECT_MODE == XCP_KEY_PAIR_MODE)
+
+static int _ws_write_msg(xcp_ctx_t *ctx, const char *msg, int len, uint32_t timeout_ms)
 {
+    int ret = hal_ws_write_text(ctx->ws, (const uint8_t *)msg, len, timeout_ms);
+    if (ret != 0) {
+        hal_log_err("Send message failed, ret(%d)", ret);
+        return -1;
+    }
+    return 0;
+}
+
+static int _ws_read_msg(xcp_ctx_t *ctx, uint32_t timeout_ms)
+{
+    int ret = hal_ws_read(ctx->ws, ctx->recv_buf, sizeof(ctx->recv_buf), timeout_ms);
+    if (ret <= 0) {
+        hal_log_err("Receive message failed, ret(%d)", ret);
+        return -1;
+    }
+    ctx->recv_buf[ret] = 0;
+    hal_log_debug("Receive message(%d): %s", ret, (char *)ctx->recv_buf);
+    return ret;
+}
+
+static int _decode_base64_fixed(unsigned char *out, size_t out_len, const char *in, const char *what)
+{
+    size_t olen = 0;
+    int ret = mbedtls_base64_decode(out, out_len, &olen, (const uint8_t *)in, strlen(in));
+    if (ret != 0 || olen != out_len) {
+        hal_log_err("Decode %s failed, ret(%d), len(%u)", what, ret, (unsigned int)olen);
+        return -1;
+    }
+    return 0;
+}
+
+static int _encode_field(const unsigned char *in, size_t in_len, char *out, size_t out_size, const char *what)
+{
+    size_t olen = 0;
+    int ret = mbedtls_base64_encode((unsigned char *)out, out_size - 1, &olen, in, in_len);
+    if (ret != 0 || olen >= out_size - 1) {
+        hal_log_err("Encode %s failed, ret(%d), len(%u)", what, ret, (unsigned int)olen);
+        return -1;
+    }
+    out[olen] = 0;
+    return 0;
+}
+
+static void _nonce_from_cnt(uint32_t cnt, unsigned char nonce[XCP_NONCE_LEN])
+{
+    memset(nonce, 0, XCP_NONCE_LEN);
+    nonce[XCP_NONCE_CTR_OFFSET + 0] = (unsigned char)(cnt & 0xff);
+    nonce[XCP_NONCE_CTR_OFFSET + 1] = (unsigned char)((cnt >> 8) & 0xff);
+    nonce[XCP_NONCE_CTR_OFFSET + 2] = (unsigned char)((cnt >> 16) & 0xff);
+    nonce[XCP_NONCE_CTR_OFFSET + 3] = (unsigned char)((cnt >> 24) & 0xff);
+}
+
+static int _encrypt_field(unsigned char *key, const unsigned char *in, int len, unsigned char *out)
+{
+    int ret = chacha20Poly1305_encode_did(key, in, len, out);
+    if (ret != 0) {
+        hal_log_err("Encrypt field failed, ret(%d)", ret);
+    }
+    return ret;
+}
+
+static int _verify_exchange(xcp_ctx_t *ctx, uint32_t timeout_ms)
+{
+    unsigned char session_cli_pk[XCP_KEY_LEN];
+    unsigned char session_cli_sk[XCP_KEY_LEN];
+    unsigned char session_srv_pk[XCP_KEY_LEN];
+    unsigned char session_share_key[XCP_KEY_LEN];
+    unsigned char session_verify_key[XCP_KEY_LEN];
+    unsigned char signature[XCP_SIGNATURE_BUF_LEN];
+    unsigned char dec_signature[XCP_SIGNATURE_LEN];
+    char key_buf[XCP_BASE64_KEY_BUF_LEN];
+    char signature_base64[XCP_BASE64_FIELD_LEN];
+    char did_buf[XCP_BASE64_FIELD_LEN];
+    char dev_type_buf[XCP_BASE64_FIELD_LEN];
+    int ret;
+
     int len = init_message_create((char *)ctx->send_buf, sizeof(ctx->send_buf), time(NULL));
     if (len < 0) {
-        hal_log_err("create init message failed");
+        hal_log_err("Create init message failed");
         return -1;
     }
-    hal_log_debug("send init message(%d):\n%s", len, ctx->send_buf);
-    int ret = hal_ws_write_text(ctx->ws, ctx->send_buf, len, timeout_ms);
+    hal_log_debug("Send init message(%d): %s", len, (char *)ctx->send_buf);
+    ret = _ws_write_msg(ctx, (const char *)ctx->send_buf, len, timeout_ms);
     if (ret != 0) {
-        hal_log_err("send init message fail!");
-        return -1;
-    }
-
-    ret = hal_ws_read(ctx->ws, ctx->recv_buf, sizeof(ctx->recv_buf), timeout_ms);
-    if (ret <= 0) {
-        hal_log_err("recv server init message timeout");
-        return -1;
-    }
-    ctx->recv_buf[ret] = 0;
-    hal_log_debug("recv server init message(%d):\n%s", ret, ctx->recv_buf);
-    ret = server_init_message_check((char *)ctx->recv_buf, ret);
-    if (ret != 0) {
-        hal_log_err("server_init_message_check fail, ret(%d)", ret);
         return ret;
     }
 
-    unsigned char session_cli_pk[32], session_cli_sk[32];
-    hal_log_debug("server_init_message_check ok, send verify-start message");
+    ret = _ws_read_msg(ctx, timeout_ms);
+    if (ret < 0) {
+        return ret;
+    }
+    ret = server_init_message_check((const char *)ctx->recv_buf, ret);
+    if (ret != 0) {
+        hal_log_err("Server init message check failed, ret(%d)", ret);
+        return ret;
+    }
+
     ret = curve25519_create_key(session_cli_pk, session_cli_sk);
     if (ret != 0) {
-        hal_log_err("curve25519_create_key fail, ret(%d)", ret);
+        hal_log_err("Create session key pair failed, ret(%d)", ret);
         return ret;
     }
-    //hal_log_debug("generate curve25519 pair key:");
-    //hal_log_hex_debug(session_cli_pk, sizeof(session_cli_pk));
-    //hal_log_hex_debug(session_cli_sk, sizeof(session_cli_sk));
 
-    unsigned char key_buf[64];
-    size_t olen;
-    mbedtls_base64_encode(key_buf, sizeof(key_buf), &olen, session_cli_pk, sizeof(session_cli_pk));
-    key_buf[olen] = 0;
-    //hal_log_debug("public key(%d): %s", olen, key_buf);
-    len = verify_start_message_create((char *)ctx->send_buf, sizeof(ctx->send_buf), time(NULL), (char *)key_buf);
+    ret = _encode_field(session_cli_pk, sizeof(session_cli_pk), key_buf, sizeof(key_buf), "session public key");
+    if (ret != 0) {
+        return ret;
+    }
+    len = verify_start_message_create((char *)ctx->send_buf, sizeof(ctx->send_buf), time(NULL), key_buf);
     if (len < 0) {
-        hal_log_err("create verify-start message failed");
+        hal_log_err("Create verify-start message failed");
         return -1;
     }
-    hal_log_debug("send verify-start message(%d):\n%s", len, ctx->send_buf);
-    ret = hal_ws_write_text(ctx->ws, ctx->send_buf, len, timeout_ms);
+    hal_log_debug("Send verify-start message(%d): %s", len, (char *)ctx->send_buf);
+    ret = _ws_write_msg(ctx, (const char *)ctx->send_buf, len, timeout_ms);
     if (ret != 0) {
-        hal_log_err("verify-start message send fail, ret(%d)", ret);
         return ret;
     }
 
-    ret = hal_ws_read(ctx->ws, ctx->recv_buf, sizeof(ctx->recv_buf), timeout_ms);
-    if (ret <= 0) {
-        hal_log_err("recv server verify-start message fail, ret(%d)", ret);
+    ret = _ws_read_msg(ctx, timeout_ms);
+    if (ret < 0) {
         return ret;
     }
-    ctx->recv_buf[ret] = 0;
-    hal_log_debug("recv server verify-start message(%d):\n%s", ret, ctx->recv_buf);
     char *server_public_key = NULL;
     char *server_signature = NULL;
-    ret = server_verify_start_message_check((char *)ctx->recv_buf, ret, &server_public_key, &server_signature);
+    ret = server_verify_start_message_check((const char *)ctx->recv_buf, ret, &server_public_key, &server_signature);
     if (ret != 0) {
-        hal_log_err("server_verify_start_message_check fail, ret(%d)", ret);
+        hal_log_err("Server verify-start message check failed, ret(%d)", ret);
         return ret;
     }
-    //hal_log_debug("server_verify_start_message_check success!\nserver_public_key: %s\nserver_signature:%s", server_public_key, server_signature);
-    unsigned char session_srv_pk[32];
-    ret = mbedtls_base64_decode(session_srv_pk, sizeof(session_srv_pk), &olen, (uint8_t *)server_public_key, strlen(server_public_key));
+
+    ret = _decode_base64_fixed(session_srv_pk, sizeof(session_srv_pk), server_public_key, "server public key");
     free(server_public_key);
-    if (ret != 0 || olen != sizeof(session_srv_pk)) {
-        hal_log_err("server public key error, ret(%d), len(%d)", ret, olen);
+    if (ret != 0) {
         free(server_signature);
-        return -1;
+        return ret;
     }
-    unsigned char signature[80];
-    ret = mbedtls_base64_decode(signature, sizeof(signature), &olen, (uint8_t *)server_signature, strlen(server_signature));
+    ret = _decode_base64_fixed(signature, sizeof(signature), server_signature, "server signature");
     free(server_signature);
-    if (ret != 0 || olen != sizeof(signature)) {
-        hal_log_err("server signature error, ret(%d), len(%d)", ret, olen);
-        return -1;
+    if (ret != 0) {
+        return ret;
     }
 
-    unsigned char session_share_key[32], session_verify_key[32];
     curve25519_generate_shared_key(session_cli_sk, session_srv_pk, session_share_key);
     hdkf_sha1_generate_verfiky(session_share_key, session_verify_key);
 
-    //hal_log_debug("session server_public_key, share_key, verify_key");
-    //hal_log_hex_debug(session_srv_pk, sizeof(session_srv_pk));
-    //hal_log_hex_debug(session_share_key, sizeof(session_share_key));
-    //hal_log_hex_debug(session_verify_key, sizeof(session_verify_key));
-
-    unsigned char dec_signature[64];
     ret = chacha20Poly1305_decode_signature(session_verify_key, signature, dec_signature);
     if (ret != 0) {
-        hal_log_err("decode server signature failed, ret(%d)", ret);
+        hal_log_err("Decode server signature failed, ret(%d)", ret);
         return ret;
     }
-    //hal_log_debug("server signature & dec_signature, ret(%d)", ret);
-    //hal_log_hex_debug(signature, sizeof(signature));
-    //hal_log_hex_debug(dec_signature, sizeof(dec_signature));
 
-    ret = ed25519_verify_signature(session_cli_pk, session_srv_pk, ctx->srv_pk, dec_signature);
-    if (!ret) {
-        hal_log_err("ed25519_verify_signature fail (%d)", ret);
+    if (!ed25519_verify_signature(session_cli_pk, session_srv_pk, ctx->srv_pk, dec_signature)) {
+        hal_log_err("Verify server signature failed");
         return -1;
     }
-    hal_log_debug("ed25519_verify_signature success, start verify-finish step");
+
     ed25519_generate_signature(session_cli_pk, session_srv_pk, ctx->cli_pk, ctx->cli_sk, dec_signature);
-    chacha20Poly1305_encode_signature(session_verify_key, dec_signature, signature);
-
-    unsigned char signature_base64[128];
-    ret = mbedtls_base64_encode(signature_base64, sizeof(signature_base64), &olen, signature, sizeof(signature));
-    if (ret != 0 || olen >= sizeof(signature_base64)) {
-        hal_log_err("signature_base64 len(%d) is too long, encode ret(%d)", olen, ret);
-        return -1;
+    ret = chacha20Poly1305_encode_signature(session_verify_key, dec_signature, signature);
+    if (ret != 0) {
+        hal_log_err("Encode device signature failed, ret(%d)", ret);
+        return ret;
     }
-    signature_base64[olen] = 0;
 
-    unsigned char *tmp_buf = ctx->recv_buf;
+    ret = _encode_field(signature, sizeof(signature), signature_base64, sizeof(signature_base64), "signature");
+    if (ret != 0) {
+        return ret;
+    }
+
     int did_len = strlen(ctx->did);
-    if (did_len > sizeof(ctx->recv_buf) - XCP_MAC_LEN || did_len > INT_MAX) {
-        hal_log_err("did is too long");
+    if (did_len <= 0 || (size_t)did_len > sizeof(ctx->recv_buf) - XCP_MAC_LEN) {
+        hal_log_err("Did length(%d) is out of range", did_len);
         return -1;
     }
-    chacha20Poly1305_encode_did(session_verify_key, (uint8_t *)ctx->did, (int)did_len, tmp_buf);
-    unsigned char did[128];
-    ret = mbedtls_base64_encode(did, sizeof(did), &olen, tmp_buf, did_len + XCP_MAC_LEN);
-    if (ret != 0 || olen >= sizeof(did)) {
-        hal_log_err("did len(%d) is too long, encode ret(%d)", olen, ret);
-        return -1;
+    ret = _encrypt_field(session_verify_key, (const unsigned char *)ctx->did, did_len, ctx->recv_buf);
+    if (ret != 0) {
+        return ret;
     }
-    did[olen] = 0;
+    ret = _encode_field(ctx->recv_buf, did_len + XCP_MAC_LEN, did_buf, sizeof(did_buf), "did");
+    if (ret != 0) {
+        return ret;
+    }
 
     int dev_type_len = strlen(ctx->dev_type);
-    chacha20Poly1305_encode_did(session_verify_key, (uint8_t *)ctx->dev_type, dev_type_len, tmp_buf);
-    unsigned char dev_type[128];
-    ret = mbedtls_base64_encode(dev_type, sizeof(dev_type), &olen, tmp_buf, dev_type_len + XCP_MAC_LEN);
-    if (ret != 0 || olen >= sizeof(dev_type)) {
-        hal_log_err("dev_type len(%d) is too long, encode ret(%d)", olen, ret);
+    if (dev_type_len <= 0 || (size_t)dev_type_len > sizeof(ctx->recv_buf) - XCP_MAC_LEN) {
+        hal_log_err("Dev type length(%d) is out of range", dev_type_len);
         return -1;
     }
-    dev_type[olen] = 0;
-    //hal_log_debug("\nsignature: %s\ndid: %s\ndid_type: %s\n", signature_base64, did, dev_type);
-    len = verify_finish_message_create((char *)ctx->send_buf, sizeof(ctx->send_buf), time(NULL), (char *)did, (char *)dev_type, (char *)signature_base64);
-    if (len < 0) {
-        hal_log_err("create verify-finish message failed");
-        return -1;
-    }
-    hal_log_debug("send verify-finish message(%d):\n%s", len, ctx->send_buf);
-
-    ret = hal_ws_write_text(ctx->ws, ctx->send_buf, len, timeout_ms);
+    ret = _encrypt_field(session_verify_key, (const unsigned char *)ctx->dev_type, dev_type_len, ctx->recv_buf);
     if (ret != 0) {
-        hal_log_err("send verify-finish error, ret(%d)", ret);
+        return ret;
+    }
+    ret = _encode_field(ctx->recv_buf, dev_type_len + XCP_MAC_LEN, dev_type_buf, sizeof(dev_type_buf), "dev type");
+    if (ret != 0) {
         return ret;
     }
 
-    unsigned char session_srv_to_cli_key[32], session_cli_to_srv_key[32];
+    len = verify_finish_message_create((char *)ctx->send_buf, sizeof(ctx->send_buf), time(NULL), did_buf, dev_type_buf,
+                                       signature_base64);
+    if (len < 0) {
+        hal_log_err("Create verify-finish message failed");
+        return -1;
+    }
+    hal_log_debug("Send verify-finish message(%d): %s", len, (char *)ctx->send_buf);
+    ret = _ws_write_msg(ctx, (const char *)ctx->send_buf, len, timeout_ms);
+    if (ret != 0) {
+        return ret;
+    }
+
+    unsigned char session_srv_to_cli_key[XCP_KEY_LEN];
+    unsigned char session_cli_to_srv_key[XCP_KEY_LEN];
     hdkf_sha1_generate_encrypt_key(session_share_key, session_srv_to_cli_key, session_cli_to_srv_key);
-    //hal_log_debug("session_srv_to_cli_key session_cli_to_srv_key:");
-    //hal_log_hex_debug(session_srv_to_cli_key, sizeof(session_srv_to_cli_key));
-    //hal_log_hex_debug(session_cli_to_srv_key, sizeof(session_cli_to_srv_key));
 
     mbedtls_chachapoly_setkey(&ctx->send_ctx, session_cli_to_srv_key);
     mbedtls_chachapoly_setkey(&ctx->recv_ctx, session_srv_to_cli_key);
-    ctx->recv_cnt = 0;
     ctx->send_cnt = 0;
+    ctx->recv_cnt = 0;
 
     unsigned char buf[256];
     ret = xcp_read(ctx, buf, sizeof(buf), timeout_ms);
     if (ret <= 0) {
-        hal_log_err("read server verify-finish error, ret(%d)", ret);
+        hal_log_err("Receive server verify-finish result failed, ret(%d)", ret);
         return ret;
     }
     buf[ret] = 0;
-    hal_log_debug("recv server verify-finsh message(%d):\n%s", ret, buf);
-    ret = server_verify_finsh_check((char *)buf, ret);
+    hal_log_debug("Receive server verify-finish result(%d): %s", ret, (char *)buf);
+    ret = server_verify_finsh_check((const char *)buf, ret);
     if (ret != 0) {
-        hal_log_err("server_verify_finsh_check fail");
+        hal_log_err("Server verify-finish check failed, ret(%d)", ret);
         return -1;
     }
-    hal_log_debug("server_verify_finsh_check ok, xcp connect success!");
+    hal_log_debug("Verify handshake ok, XCP connected");
 
     return 0;
 }
+
 #endif
 
 void xcp_free(void *p)
 {
     xcp_ctx_t *ctx = (xcp_ctx_t *)p;
+    if (ctx == NULL) {
+        return;
+    }
+
     xcp_disconnect(ctx);
     free(ctx->dev_type);
     free(ctx->did);
-#if(XCP_CONNECT_MODE == XCP_KEY_PAIR_MODE)
+#if (XCP_CONNECT_MODE == XCP_KEY_PAIR_MODE)
     mbedtls_chachapoly_free(&ctx->send_ctx);
     mbedtls_chachapoly_free(&ctx->recv_ctx);
 #endif
@@ -276,103 +353,119 @@ void xcp_free(void *p)
 
 void *xcp_new(const dev_info_t *dev_info)
 {
-    xcp_ctx_t *ctx = (xcp_ctx_t *)calloc(1, sizeof(xcp_ctx_t));
-	if(!ctx)
-	{
-		hal_log_err("malloc ctx fail\r\n");
-		return NULL;
-	}
     if (dev_info == NULL || dev_info->did == NULL || dev_info->dev_type == NULL) {
-        free(ctx);
+        hal_log_err("Create transport failed: dev_info, did or dev_type is NULL");
         return NULL;
     }
+#if (XCP_CONNECT_MODE == XCP_KEY_PAIR_MODE)
+    if (dev_info->DeviceLTPK == NULL || dev_info->DeviceLTSK == NULL || dev_info->ServerLTPK == NULL) {
+        hal_log_err("Create transport failed: long-term key is NULL");
+        return NULL;
+    }
+#elif (XCP_CONNECT_MODE == XCP_TLS_CRT_MODE)
+    if (dev_info->dev_cert == NULL || dev_info->dev_prvi_key == NULL) {
+        hal_log_err("Create transport failed: dev_cert or dev_prvi_key is NULL");
+        return NULL;
+    }
+#elif (XCP_CONNECT_MODE == XCP_TLS_PSK_MODE)
+    if (dev_info->psk == NULL || dev_info->psk_id == NULL) {
+        hal_log_err("Create transport failed: psk or psk_id is NULL");
+        return NULL;
+    }
+#endif
+
+    xcp_ctx_t *ctx = (xcp_ctx_t *)calloc(1, sizeof(xcp_ctx_t));
+    if (ctx == NULL) {
+        hal_log_err("Create transport failed: no memory for ctx");
+        return NULL;
+    }
+
     ctx->did = strdup(dev_info->did);
     ctx->dev_type = strdup(dev_info->dev_type);
     if (ctx->did == NULL || ctx->dev_type == NULL) {
-        free(ctx->dev_type);
-        free(ctx->did);
-        free(ctx);
-        return NULL;
+        hal_log_err("Create transport failed: no memory for did or dev_type");
+        goto new_fail;
     }
 
     ctx->dev_cert = dev_info->dev_cert;
     ctx->dev_key = dev_info->dev_prvi_key;
-	
-#if(XCP_CONNECT_MODE == XCP_KEY_PAIR_MODE)
-    size_t olen;
-    int ret;
-    ret = mbedtls_base64_decode(ctx->cli_pk, sizeof(ctx->cli_pk), &olen, (const uint8_t *)dev_info->DeviceLTPK, strlen(dev_info->DeviceLTPK));
-    assert(ret == 0 && olen == sizeof(ctx->cli_pk));
-    ret = mbedtls_base64_decode(ctx->cli_sk, sizeof(ctx->cli_sk), &olen, (const uint8_t *)dev_info->DeviceLTSK, strlen(dev_info->DeviceLTSK));
-    assert(ret == 0 && olen == sizeof(ctx->cli_sk));
-    ret = mbedtls_base64_decode(ctx->srv_pk, sizeof(ctx->srv_pk), &olen, (const uint8_t *)dev_info->ServerLTPK, strlen(dev_info->ServerLTPK));
-    assert(ret == 0 && olen == sizeof(ctx->srv_pk));
 
+#if (XCP_CONNECT_MODE == XCP_KEY_PAIR_MODE)
+    if (_decode_base64_fixed(ctx->cli_pk, sizeof(ctx->cli_pk), dev_info->DeviceLTPK, "device public key") != 0 ||
+        _decode_base64_fixed(ctx->cli_sk, sizeof(ctx->cli_sk), dev_info->DeviceLTSK, "device secret key") != 0 ||
+        _decode_base64_fixed(ctx->srv_pk, sizeof(ctx->srv_pk), dev_info->ServerLTPK, "server public key") != 0) {
+        goto new_fail;
+    }
     mbedtls_chachapoly_init(&ctx->send_ctx);
     mbedtls_chachapoly_init(&ctx->recv_ctx);
+#elif (XCP_CONNECT_MODE == XCP_TLS_PSK_MODE)
+    ctx->psk = dev_info->psk;
+    ctx->psk_id = dev_info->psk_id;
+    ctx->product_id = dev_info->product_id;
 #endif
 
     return ctx;
+
+new_fail:
+    free(ctx->dev_type);
+    free(ctx->did);
+    free(ctx);
+    return NULL;
 }
+
+#if (XCP_CONNECT_MODE == XCP_TLS_PSK_MODE) || (XCP_CONNECT_MODE == XCP_TLS_CRT_MODE)
+
+static void _tls_param_fill(xcp_ctx_t *ctx, tls_param_t *tls_param)
+{
+    memset(tls_param, 0, sizeof(*tls_param));
+#if (XCP_CONNECT_MODE == XCP_TLS_PSK_MODE)
+    tls_param->psk = ctx->psk;
+    tls_param->psk_len = strlen(ctx->psk);
+    tls_param->psk_id = ctx->psk_id;
+    tls_param->psk_id_len = strlen(ctx->psk_id);
+#else
+    tls_param->ca_crt = XCP_CA_CRT_PEM;
+    tls_param->ca_crt_len = strlen(XCP_CA_CRT_PEM) + 1;
+    tls_param->dev_crt = ctx->dev_cert;
+    tls_param->dev_crt_len = strlen(ctx->dev_cert) + 1;
+    tls_param->private_key = ctx->dev_key;
+    tls_param->private_key_len = strlen(ctx->dev_key) + 1;
+#endif
+}
+
+#endif
 
 int xcp_connect(void *p, const char *url, int opt_port, uint32_t timeout_ms)
 {
     xcp_ctx_t *ctx = (xcp_ctx_t *)p;
-	void *ws = NULL;
-#if(XCP_CONNECT_MODE == XCP_KEY_PAIR_MODE)
-    ws = hal_ws_connect(url, opt_port, NULL, timeout_ms);
+    if (ctx == NULL || url == NULL) {
+        hal_log_err("Connect failed: ctx or url is NULL");
+        return -1;
+    }
+
+#if (XCP_CONNECT_MODE == XCP_KEY_PAIR_MODE)
+    void *ws = hal_ws_connect(url, opt_port, NULL, timeout_ms);
 #else
-	tls_param_t tls_param = {0};
-#if(XCP_CONNECT_MODE == XCP_TLS_PSK_MODE)    
-	dev_did_info_t info = {0};
-    int ret = dev_did_info_get(&info);
-	if(ret == 0)	
-	{
-		tls_param.psk = info.key;
-		tls_param.psk_len = strlen(tls_param.psk);
-		char psk_id_tmp[50] = {0};
-        int psk_id_len = snprintf(psk_id_tmp, sizeof(psk_id_tmp), "%s::device-id", info.did);
-        if (psk_id_len < 0 || (size_t)psk_id_len >= sizeof(psk_id_tmp)) {
-            hal_log_err("PSK identity is too long");
-            return -1;
-        }
-		// memcpy(psk_id_tmp,info.did,strlen(info.did));
-		// memcpy(psk_id_tmp+strlen(psk_id_tmp),"::device-id",strlen("::device-id"));
-		tls_param.psk_id = psk_id_tmp;
-		tls_param.psk_id_len = psk_id_len;
-		hal_log_debug("psk = %s,psk_id = %s\r\n",tls_param.psk,tls_param.psk_id);
-	}
-#elif(XCP_CONNECT_MODE == XCP_TLS_CRT_MODE)
-	tls_param.ca_crt = XCP_CA_CRT_PEM;
-	tls_param.ca_crt_len = strlen(XCP_CA_CRT_PEM) + 1;
-
-    tls_param.factory_crt = NULL;
-    tls_param.factory_crt_len = 0;
-
-    tls_param.dev_crt = ctx->dev_cert;
-    tls_param.dev_crt_len = strlen(ctx->dev_cert) + 1;
-    tls_param.private_key = ctx->dev_key;
-    tls_param.private_key_len = strlen(ctx->dev_key) + 1;
-#endif	
-	ws = hal_ws_connect(url, opt_port, &tls_param, timeout_ms);	
+    tls_param_t tls_param;
+    _tls_param_fill(ctx, &tls_param);
+    void *ws = hal_ws_connect(url, opt_port, &tls_param, timeout_ms);
 #endif
     if (ws == NULL) {
-        hal_log_err("xcp websocket connect fail!");
+        hal_log_err("Connect failed: websocket connect failed");
         return -1;
     }
-	ctx->ws = ws;
-#if(XCP_CONNECT_MODE == XCP_KEY_PAIR_MODE)
-    if (_xcp_verify(ctx, timeout_ms) != 0) {
-        hal_log_err("xcp verfy fail, disconnect!");
-        hal_ws_disconnect(ws);
-        ctx->ws = NULL;
+    ctx->ws = ws;
+
+#if (XCP_CONNECT_MODE == XCP_KEY_PAIR_MODE)
+    if (_verify_exchange(ctx, timeout_ms) != 0) {
+        hal_log_err("Connect failed: verify handshake failed");
+        xcp_disconnect(ctx);
         return -1;
     }
-#elif(XCP_CONNECT_MODE == XCP_TLS_PSK_MODE)
-    if (_xcp_tls_psk_handshake(ctx, timeout_ms) != 0) {
-        hal_log_err("_xcp_tls_psk_handshake fail, disconnect!");
-        hal_ws_disconnect(ws);
-        ctx->ws = NULL;
+#elif (XCP_CONNECT_MODE == XCP_TLS_PSK_MODE)
+    if (_psk_handshake(ctx, timeout_ms) != 0) {
+        hal_log_err("Connect failed: PSK handshake failed");
+        xcp_disconnect(ctx);
         return -1;
     }
 #endif
@@ -382,79 +475,74 @@ int xcp_connect(void *p, const char *url, int opt_port, uint32_t timeout_ms)
 void xcp_disconnect(void *p)
 {
     xcp_ctx_t *ctx = (xcp_ctx_t *)p;
-    if (ctx->ws != NULL)
+    if (ctx == NULL) {
+        return;
+    }
+    if (ctx->ws != NULL) {
         hal_ws_disconnect(ctx->ws);
-    ctx->ws = NULL;
+        ctx->ws = NULL;
+    }
 }
 
 int xcp_write(void *p, const unsigned char *buf, int len, uint32_t timeout_ms)
 {
-    // if (len > XCP_APP_DATA_LEN) {
-    //     hal_log_err("app data is too large, maxlen is %d", XCP_APP_DATA_LEN);
-    //     return -1;
-    // }
     xcp_ctx_t *ctx = (xcp_ctx_t *)p;
-    if (ctx == NULL || ctx->ws == NULL || (buf == NULL && len != 0) || len < 0 || len > XCP_APP_DATA_LEN) {
-        hal_log_err("invalid xcp_write arguments, len(%d)", len);
+    if (ctx == NULL || ctx->ws == NULL || (buf == NULL && len != 0) || len < 0 || len > XCP_MAX_PAYLOAD_LEN) {
+        hal_log_err("Write failed: invalid arguments, len(%d)", len);
         return -1;
     }
 
-#if(XCP_CONNECT_MODE == XCP_KEY_PAIR_MODE)
+#if (XCP_CONNECT_MODE == XCP_KEY_PAIR_MODE)
+    unsigned char nonce[XCP_NONCE_LEN];
+    _nonce_from_cnt(ctx->send_cnt++, nonce);
+
     unsigned char *tag = ctx->send_buf + len;
-
-    unsigned char nonce[12] = {0};
-    int index = 4;
-    nonce[index ++] = ctx->send_cnt & 0xff;
-    nonce[index ++] = (ctx->send_cnt >> 8) & 0xff;
-    nonce[index ++] = (ctx->send_cnt >> 16) & 0xff;
-    nonce[index ++] = (ctx->send_cnt >> 24) & 0xff;
-    ctx->send_cnt ++;
-
-    mbedtls_chachapoly_encrypt_and_tag(&ctx->send_ctx, len, nonce, NULL, 0, buf, ctx->send_buf, tag);
-	return hal_ws_write(ctx->ws, ctx->send_buf, len + XCP_MAC_LEN, timeout_ms);
+    int ret = mbedtls_chachapoly_encrypt_and_tag(&ctx->send_ctx, len, nonce, NULL, 0, buf, ctx->send_buf, tag);
+    if (ret != 0) {
+        hal_log_err("Write failed: encrypt failed, ret(%d)", ret);
+        return -1;
+    }
+    return hal_ws_write(ctx->ws, ctx->send_buf, len + XCP_MAC_LEN, timeout_ms) == 0 ? 0 : -1;
 #else
-	return hal_ws_write_text(ctx->ws, buf, len, timeout_ms);
+    return hal_ws_write_text(ctx->ws, buf, len, timeout_ms) == 0 ? 0 : -1;
 #endif
 }
 
 int xcp_read(void *p, unsigned char *buf, int len, uint32_t timeout_ms)
 {
-#if(XCP_CONNECT_MODE == XCP_KEY_PAIR_MODE)
     xcp_ctx_t *ctx = (xcp_ctx_t *)p;
-    int ret = hal_ws_read(ctx->ws, ctx->recv_buf, sizeof(ctx->recv_buf), timeout_ms);
-    if (ret <= 0)
-        return ret;
-
-    if (ret <= XCP_MAC_LEN) {
-        hal_log_err("xcp recv len(%d) err", ret);
-        return -1;
-    } 
-	
-	
-	int data_len = ret - XCP_MAC_LEN;
-    if (buf == NULL || len < 0 || data_len > len) {
-        hal_log_err("receive buffer too small, need(%d), capacity(%d)", data_len, len);
+    if (ctx == NULL || ctx->ws == NULL || (buf == NULL && len != 0) || len < 0) {
+        hal_log_err("Read failed: invalid arguments, len(%d)", len);
         return -1;
     }
+
+#if (XCP_CONNECT_MODE == XCP_KEY_PAIR_MODE)
+    int ret = hal_ws_read(ctx->ws, ctx->recv_buf, sizeof(ctx->recv_buf), timeout_ms);
+    if (ret <= 0) {
+        return ret;
+    }
+    if (ret <= XCP_MAC_LEN) {
+        hal_log_err("Read failed: frame too short, len(%d)", ret);
+        return -1;
+    }
+
+    int data_len = ret - XCP_MAC_LEN;
+    if (data_len > len) {
+        hal_log_err("Read failed: buffer too small, need(%d), capacity(%d)", data_len, len);
+        return -1;
+    }
+
+    unsigned char nonce[XCP_NONCE_LEN];
+    _nonce_from_cnt(ctx->recv_cnt++, nonce);
+
     unsigned char *tag = ctx->recv_buf + data_len;
-
-    unsigned char nonce[12] = {0};
-    int index = 4;
-    nonce[index ++] = ctx->recv_cnt & 0xff;
-    nonce[index ++] = (ctx->recv_cnt >> 8) & 0xff;
-    nonce[index ++] = (ctx->recv_cnt >> 16) & 0xff;
-    nonce[index ++] = (ctx->recv_cnt >> 24) & 0xff;
-    ctx->recv_cnt ++;
-
     ret = mbedtls_chachapoly_auth_decrypt(&ctx->recv_ctx, data_len, nonce, NULL, 0, tag, ctx->recv_buf, buf);
     if (ret != 0) {
-        hal_log_err("mbedtls_chachapoly_auth_decrypt ret(%d)", ret);
+        hal_log_err("Read failed: decrypt failed, ret(%d)", ret);
         return ret;
     }
-	return data_len;
+    return data_len;
 #else
-    xcp_ctx_t *ctx = (xcp_ctx_t *)p;
-    int ret = hal_ws_read(ctx->ws, buf, len, timeout_ms);
-        return ret;	
-#endif	
+    return hal_ws_read(ctx->ws, buf, len, timeout_ms);
+#endif
 }

@@ -7,6 +7,7 @@ int init_message_create(char *buf, int len, unsigned int timestamp);
 int verify_start_message_create(char *buf, int len, unsigned int timestamp, const char *publick_key);
 int verify_finish_message_create(char *buf, int len, unsigned int timestamp, const char *did, const char *dev_type, const char *signature_base64);
 int xcp_tls_psk_handshake_message_create(char *buf, int len, unsigned int timestamp, const char *did, const char *dev_type, int product_id);
+int xcp_tls_psk_handshake_verify_check(const char *buf, int len);
 
 int server_init_message_check(const char *buf, int len);
 /* On success (ret 0), *server_pub_key and *server_signature are heap strings the
