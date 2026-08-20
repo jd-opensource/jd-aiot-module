@@ -25,18 +25,7 @@ static const char *TAG = "ai_cloud";
 
 static volatile bool s_connecting;
 static bool s_offline_keyword_ready;
-
-bool ai_cloud_is_connecting(void)
-{
-    return s_connecting ||
-           (ai_ws_client_is_active() && !ai_ws_client_is_connected());
-}
-
-static bool wifi_is_ready(void)
-{
-    return app_system_get_state() >= APP_SYS_WIFI_READY &&
-           app_system_get_state() != APP_SYS_UNKNOWN;
-}
+static bool s_offline_failure_announced;
 
 static void connect_task(void *arg)
 {
@@ -107,23 +96,29 @@ static void on_near_wake_win(const app_event_t *evt, void *ctx)
     drv_us673_reset_owner();
     drv_us673_uplink_block_clear();
 
-    bool offline = !wifi_is_ready() || !ai_ws_client_is_connected();
+    bool offline = !ai_ws_client_is_connected();
     if (s_offline_keyword_ready) {
         ai_offline_keyword_on_wake(offline);
         if (offline) {
-            /* Close stale cloud state without EXIT_WAKE_UP: US673 must keep its local
-               ASR session alive until the 0x0120 window-end report. */
             drv_us673_set_chat_active(false);
             ai_session_clear_ready();
             ai_dialogue_set_active(false);
             ai_chat_timer_stop();
-            drv_us673_play_prompt("I_comeon.mp3");
+            if (!s_offline_failure_announced) {
+                s_offline_failure_announced = true;
+                drv_us673_play_prompt("wifi_connect_failed.mp3");
+            } else {
+                drv_us673_play_prompt("I_comeon.mp3");
+            }
             return;
         }
     }
     if (offline) {
-        /* Init failed: preserve the legacy wake behavior. */
-        drv_us673_play_prompt("wifi_connect_failed.mp3");
+        /* 离线模块不可用时，网络失败也只提示一次。 */
+        if (!s_offline_failure_announced) {
+            s_offline_failure_announced = true;
+            drv_us673_play_prompt("wifi_connect_failed.mp3");
+        }
         drv_us673_set_chat_active(false);
         return;
     }
@@ -148,7 +143,8 @@ static void on_ai_cloud_connected(const app_event_t *evt, void *ctx)
 {
     (void)evt;
     (void)ctx;
-    /* Drop any stale ready gate so uplink can't push opus before re-handshake. */
+    /* 云端恢复后，下一次离线允许重新提示网络失败。 */
+    s_offline_failure_announced = false;
     ai_session_clear_ready();
     if (ai_dialogue_is_active()) {
         ai_outbound_session_begin();
