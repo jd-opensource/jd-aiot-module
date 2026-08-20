@@ -6,7 +6,6 @@
 #include "joyinside_log.h"
 
 #include "app_event.h"
-#include "ai_cloud.h"
 #include "ai_ws_client.h"
 #include "at_cmd_ids.h"
 #include "drv_at_uart.h"
@@ -391,13 +390,6 @@ static void on_asr_timeout(const app_event_t *evt, void *ctx)
 
     if (local_mode && !drv_us673_mic_stop()) {
         joyinside_log_warn(TAG, "Failed to queue offline MIC stop");
-    }
-    /* A provisioning wake may end its local-ASR window while cloud auth/WS
-       setup is still progressing. Do not enqueue a failure prompt that would
-       play later, after the success prompts already queued ahead of it. */
-    if (local_mode && !matched && !ai_ws_client_is_connected() &&
-        !ai_cloud_is_connecting()) {
-        drv_us673_play_prompt("wifi_connect_failed.mp3");
     }
     joyinside_log_info(TAG, "Offline ASR window ended: matched=%d", matched);
 }
