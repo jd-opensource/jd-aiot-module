@@ -1,7 +1,7 @@
 /*
- * Dialog silence/timeout watchdog. tick() re-arms a 15s window from the WS task;
- * on expiry a worker reschedules while the reply drains (bounded) or invokes the
- * injected on_timeout to end the session.
+ * Dialog silence/timeout watchdog. tick() re-arms a 15s window from the WS or
+ * uplink task; on expiry a worker reschedules while the reply drains (bounded)
+ * or invokes the injected on_timeout to end the session.
  */
 
 #pragma once
@@ -32,7 +32,7 @@ esp_err_t ai_chat_timer_init(ai_chat_timer_timeout_cb_t on_timeout);
 /**
  * @brief  (Re)arm the 15s silence window
  *
- * @note   Non-blocking; call on genuine inbound activity only.
+ * @note   Non-blocking; call on genuine dialog activity only.
  */
 void ai_chat_timer_tick(void);
 

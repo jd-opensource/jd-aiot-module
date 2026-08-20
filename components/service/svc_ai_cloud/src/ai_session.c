@@ -80,6 +80,11 @@ void ai_session_clear_ready(void)
     s_chat_ready = false;
 }
 
+void ai_session_set_chat_exited(bool exited)
+{
+    s_chat_exited = exited;
+}
+
 /* UTF-8 lead byte -> character byte count. */
 static int utf8_clen(unsigned char c)
 {

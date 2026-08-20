@@ -20,6 +20,8 @@
 
 #include "ai_ws_client.h"
 #include "ai_session.h"
+#include "ai_dialogue.h"
+#include "ai_chat_timer.h"
 #include "drv_us673.h"
 
 static const char *TAG = "ai_uplink";
@@ -44,6 +46,10 @@ static void ai_uplink_task(void *arg)
         int len = drv_us673_recv_encode(opus, AI_UPLINK_OPUS_MAX, AI_UPLINK_RECV_WAIT_MS);
         if (len <= 0) {
             continue;
+        }
+        /* 用户正在说话:对话期间刷新静默窗口,防止 ASR 往返过久导致会话误超时 */
+        if (ai_dialogue_is_active()) {
+            ai_chat_timer_tick();
         }
         if (!ai_ws_client_is_connected() || !ai_session_is_chat_ready()) {
             continue;   /* not ready: drop this frame, the driver stops enqueuing when idle */

@@ -49,6 +49,16 @@ bool ai_session_is_chat_ready(void);
  */
 void ai_session_clear_ready(void);
 
+/**
+ * @brief  Set/clear the WS down-link gate (drop trailing frames of an ended round)
+ *
+ * @note   Set on any session end; cleared internally by the next
+ *         SERVER_VOICE_CHAT_UPDATED. WS-task and teardown tasks, unlocked.
+ *
+ * @param[in]  exited  true to close the gate, false to open it
+ */
+void ai_session_set_chat_exited(bool exited);
+
 #ifdef __cplusplus
 }
 #endif

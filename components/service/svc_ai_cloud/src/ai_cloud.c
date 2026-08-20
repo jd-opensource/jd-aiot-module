@@ -151,21 +151,17 @@ static void on_ai_cloud_connected(const app_event_t *evt, void *ctx)
     }
 }
 
-/* Session-timeout teardown. Runs on the chat-timer worker after playback drained,
-   so blocking WS/CIAS writes are safe here. */
+/* 会话静默超时收尾。运行于 chat-timer worker(播放已排空),可安全阻塞写 WS/CIAS。 */
 static void on_chat_timeout(void)
 {
-    /* End the turn through the shared funnel: stop uplink, tell the cloud,
-       clear local state, send WRITE_DIALOGUE_STATUS(OVER). */
+    /* 走统一收尾漏斗:停上行、通知云端、清本地状态、发 WRITE_DIALOGUE_STATUS(OVER)。 */
     if (ai_book_has_resume_pending()) {
-        /* Content-less round interrupted a book: resume it from the breakpoint
-           instead of the voice_exit teardown (end_session kept the resume ctx). */
+        /* 无内容轮打断了有声书:从断点续播,不走 voice_exit 收尾(end_session 保留续播上下文)。 */
         ai_dialogue_end_session(true);
         ai_book_resume();
     } else {
         ai_dialogue_end_session(true);
-        /* Chirp the exit prompt after teardown; async, so it lands even if
-           end_session's play_reset was a no-op. */
+        /* 收尾后异步播退出提示音;即使 end_session 的 play_reset 是 no-op 也能播。 */
         drv_us673_play_prompt("voice_exit.mp3");
     }
     joyinside_log_info(TAG, "AI dialog session timed out; ended");

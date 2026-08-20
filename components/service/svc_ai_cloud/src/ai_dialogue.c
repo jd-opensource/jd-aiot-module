@@ -58,6 +58,8 @@ void ai_dialogue_end_session(bool send_interrupt)
     drv_us673_set_chat_active(false);
     drv_us673_mic_stop();
     ai_session_clear_ready();
+    /* 关下行门:丢弃已结束轮的迟到 ASR/TTS/音频帧(下次 SERVER_VOICE_CHAT_UPDATED 重开) */
+    ai_session_set_chat_exited(true);
     if (send_interrupt) {
         ai_outbound_send_interrupt();
     }
