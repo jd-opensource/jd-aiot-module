@@ -2,6 +2,7 @@
 #include "freertos/task.h"
 
 #include "joyinside_log.h"
+#include "version.h"
 #include "esp_spiffs.h"
 
 #include "app_runtime.h"
@@ -72,6 +73,13 @@ void app_main(void)
        only the project's business logs are verbose. See joyinside_log.c. */
     joyinside_log_silence_idf_noise();
 
+    joyinside_log_info(TAG, "+------------------------------------------------+");
+    joyinside_log_info(TAG, "|              JOYINSIDE DEVICE                  |");
+    joyinside_log_info(TAG, "+------------------------------------------------+");
+    joyinside_log_info(TAG, "| Firmware Version : %-27s |", FIRM_VERSION);
+    joyinside_log_info(TAG, "| Hardware OEM    : %-27s |", HW_OEM);
+    joyinside_log_info(TAG, "| Hardware Version : %-27s |", HW_VERSION);
+    joyinside_log_info(TAG, "+------------------------------------------------+");
     joyinside_log_info(TAG, "Boot 'joyinside': starting runtime");
 
     ESP_ERROR_CHECK(app_runtime_init());

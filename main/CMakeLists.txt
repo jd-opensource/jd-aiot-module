@@ -19,6 +19,7 @@ idf_component_register(
     REQUIRES
         app_core
         joyinside_log
+        joyinside_util
         app_system
         svc_dev_info
         svc_wifi
