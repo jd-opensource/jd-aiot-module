@@ -8,7 +8,7 @@
    pair and must upgrade together. */
 
 #undef FIRM_VERSION
-#define FIRM_VERSION "2.1.5"
+#define FIRM_VERSION "2.1.6"
 
 #define HW_OEM        "JD"
 #define HW_VERSION    "V2"
