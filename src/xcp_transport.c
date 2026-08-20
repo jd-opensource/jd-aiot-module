@@ -151,7 +151,7 @@ static void _nonce_from_cnt(uint32_t cnt, unsigned char nonce[XCP_NONCE_LEN])
 
 static int _encrypt_field(unsigned char *key, const unsigned char *in, int len, unsigned char *out)
 {
-    int ret = chacha20Poly1305_encode_did(key, in, len, out);
+    int ret = chacha20Poly1305_encode_field(key, in, len, out);
     if (ret != 0) {
         hal_log_err("Encrypt field failed, ret(%d)", ret);
     }
