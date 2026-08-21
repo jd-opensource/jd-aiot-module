@@ -43,6 +43,8 @@
 #define PROMPT_QUEUE_LEN        4
 
 #define PROMPT_START_GET_WAIT_MS  1200
+#define PROMPT_STOP_WAIT_MS       1200
+#define PROMPT_DRAIN_WAIT_MS      10000
 #define PROMPT_START_RETRY        3
 #define CODEC_HANG_TIMEOUTS       6
 
@@ -121,7 +123,12 @@ typedef struct {
     uint32_t owner_gen;
     uint8_t frame[CIAS_FRAME_BUF_LEN];
 } cias_tx_frame_t;
-typedef struct { uint32_t owner_gen; char path[PROMPT_PATH_MAX]; } prompt_request_t;
+typedef struct {
+    uint32_t owner_gen;
+    bool took_book;
+    uint32_t takeover_id;
+    char path[PROMPT_PATH_MAX];
+} prompt_request_t;
 
 #define CLOUD_DRAIN_WDT_US      (25 * 1000 * 1000)
 #define CIAS_BOOK_PREBUF_MAX_HOLD_US     (20 * 1000 * 1000)  /* 降级起播上限；US673 GET 看门狗约 31 秒 */
@@ -185,6 +192,7 @@ static struct {
         int  prebuffer_target;       /* playable-byte gate owned by ESP32; US673 only has a 40KB decoder cbuffer */
         int64_t prebuf_since;        /* first parked-GET time (us) during prebuffer; 0 = sentinel */
         bool followup_mic;
+        bool prompt_follow_feed;   /* 提示音播放期间云 TTS 已写入 ring:播完可无缝续播,否则清残留防空流 */
     } cloud;
     struct { int no_ack; bool reported; } hang;
     esp_timer_handle_t drain_wdt;
@@ -201,7 +209,13 @@ static struct {
     SemaphoreHandle_t prompt_stop_sem;
     SemaphoreHandle_t prompt_done_sem;
     SemaphoreHandle_t prompt_get_sem;
+    SemaphoreHandle_t prompt_idle_sem;
     QueueHandle_t     prompt_queue;
+    SemaphoreHandle_t prompt_arb_mutex;
+    uint32_t          prompt_takeover_seq;
+    uint32_t          prompt_takeover_active;
+    int               prompt_takeover_pending;
+    int               prompt_pending;
 
     TaskHandle_t rx_task;
     TaskHandle_t prompt_task;
@@ -209,6 +223,9 @@ static struct {
 } s_g;
 
 static drv_us673_config_t s_cb;
+static drv_us673_prompt_takeover_cb_t s_prompt_takeover_cb;
+static drv_us673_prompt_done_cb_t s_prompt_done_cb;
+static void *s_prompt_cb_ctx;
 static portMUX_TYPE s_restart_mux = portMUX_INITIALIZER_UNLOCKED;
 
 /* US673 OTA frame bridge (registered by iot_us673_ota; see drv_us673.h). */
@@ -230,6 +247,7 @@ static bool cb_chat_active(void)    { return s_g.chat_active ? true : (s_cb.chat
 static bool cb_multi_dialogue(void) { return s_cb.multi_dialogue ? s_cb.multi_dialogue(s_cb.ctx) : true; }
 static bool cias_queue_mic_stop(bool ota_allowed);
 static bool play_serve_get_locked(void);
+static void prompt_cancel_queued(void);
 
 void drv_us673_set_chat_active(bool active)
 {
@@ -959,6 +977,7 @@ static void play_data_write(const uint8_t *data, int len, bool require_book)
         s_g.round_gen = s_g.owner_gen;   /* buffered stream belongs to the current post-wake round */
         play_ring_write(data, len);
         s_g.stat.in += len;
+        s_g.cloud.prompt_follow_feed = true;   /* 云 TTS 数据在提示音期间进 ring:播完允许无缝续播 */
         xSemaphoreGive(s_g.play_mutex);
         return;
     }
@@ -1044,11 +1063,10 @@ static void cias_config_after_ready(void)
             break;
         }
     }
-    /* The version-query window is over even when no 0x050C arrived. Leaving
-       this armed would misclassify the first real restart as a handshake frame. */
-    taskENTER_CRITICAL(&s_restart_mux);
-    s_g.version_query_pending = false;
-    taskEXIT_CRITICAL(&s_restart_mux);
+    /* version_query_pending 不在此清零:0x0516/0x0601 应答会喂满 ready_sem 触发
+       上方 break,但 US673 完成 init 的真标志是紧随其后的 0x050C(byle_codec_init
+       必发)。pending 留给 0x050C 消费清零——否则 0x0516 先关窗,迟到的 0x050C 落
+       窗外被误判为 mid-session 重启(挂 stale us673_restarted,书开播误触发自愈)。 */
     if (ready) {
         joyinside_log_info(TAG, "US673 ready");
     } else {
@@ -1294,6 +1312,7 @@ void drv_us673_set_book(bool is_book)
     }
     if (is_book) {
         s_g.cloud.followup_mic = false;
+        s_g.cloud.prompt_follow_feed = false;
         taskENTER_CRITICAL(&s_restart_mux);
         s_g.us673_restarted = false;   /* fresh book round: forget a stale restart record */
         taskEXIT_CRITICAL(&s_restart_mux);
@@ -1319,6 +1338,13 @@ void drv_us673_arm_book_followup(void)
 {
     xSemaphoreTake(s_g.play_mutex, portMAX_DELAY);
     s_g.cloud.followup_mic = true;
+    xSemaphoreGive(s_g.play_mutex);
+}
+
+void drv_us673_clear_book_followup(void)
+{
+    xSemaphoreTake(s_g.play_mutex, portMAX_DELAY);
+    s_g.cloud.followup_mic = false;
     xSemaphoreGive(s_g.play_mutex);
 }
 
@@ -1409,7 +1435,7 @@ esp_err_t drv_us673_ota_begin(void)
     xSemaphoreGive(s_g.tx_mutex);
 
     if (s_g.prompt_queue) {
-        xQueueReset(s_g.prompt_queue);
+        prompt_cancel_queued();
     }
     if (waiting_prompt) {
         xSemaphoreGive(s_g.prompt_done_sem);
@@ -1480,6 +1506,7 @@ void drv_us673_reset_owner(void)
     s_g.cloud.prebuf_since = 0;
     s_g.cloud.underrun = false;
     s_g.cloud.followup_mic = false;
+    s_g.cloud.prompt_follow_feed = false;
     taskENTER_CRITICAL(&s_restart_mux);
     s_g.wake_pending = false;
     taskEXIT_CRITICAL(&s_restart_mux);
@@ -1580,6 +1607,7 @@ void drv_us673_uplink_block_clear(void)
     s_g.cloud.end_sent = false;
     s_g.cloud.parked_get = false;
     s_g.cloud.followup_mic = false;
+    s_g.cloud.prompt_follow_feed = false;
     drain_wdt_disarm();
     xSemaphoreGive(s_g.play_mutex);
 }
@@ -1606,6 +1634,82 @@ void drv_us673_encode_reset(void)
 }
 
 /* ── prompt playback ─────────────────────────────────────────────────────── */
+
+void drv_us673_set_prompt_callbacks(drv_us673_prompt_takeover_cb_t takeover,
+                                    drv_us673_prompt_done_cb_t done,
+                                    void *ctx)
+{
+    s_prompt_takeover_cb = takeover;
+    s_prompt_done_cb = done;
+    s_prompt_cb_ctx = ctx;
+}
+
+static bool prompt_takeover_join(prompt_request_t *req)
+{
+    xSemaphoreTake(s_g.prompt_arb_mutex, portMAX_DELAY);
+    bool joined = s_g.prompt_takeover_active != 0;
+    if (joined) {
+        req->took_book = true;
+        req->takeover_id = s_g.prompt_takeover_active;
+        s_g.prompt_takeover_pending++;
+    }
+    xSemaphoreGive(s_g.prompt_arb_mutex);
+    return joined;
+}
+
+static bool prompt_takeover_begin(prompt_request_t *req)
+{
+    xSemaphoreTake(s_g.prompt_arb_mutex, portMAX_DELAY);
+    bool begun = s_g.prompt_takeover_active == 0;
+    if (begun) {
+        s_g.prompt_takeover_active = ++s_g.prompt_takeover_seq;
+        req->took_book = true;
+        req->takeover_id = s_g.prompt_takeover_active;
+        s_g.prompt_takeover_pending = 1;
+    }
+    xSemaphoreGive(s_g.prompt_arb_mutex);
+    return begun;
+}
+
+static void prompt_notify_done(const prompt_request_t *req,
+                               drv_us673_prompt_done_reason_t reason)
+{
+    bool notify = false;
+    bool idle = false;
+    xSemaphoreTake(s_g.prompt_arb_mutex, portMAX_DELAY);
+    if (req->took_book && req->takeover_id != 0 &&
+        req->takeover_id == s_g.prompt_takeover_active) {
+        if (s_g.prompt_takeover_pending > 0) {
+            s_g.prompt_takeover_pending--;
+        }
+        if (s_g.prompt_takeover_pending == 0) {
+            s_g.prompt_takeover_active = 0;
+            notify = true;
+        }
+    }
+    if (s_g.prompt_pending > 0) {
+        s_g.prompt_pending--;
+        idle = s_g.prompt_pending == 0;
+    }
+    xSemaphoreGive(s_g.prompt_arb_mutex);
+    if (notify && s_prompt_done_cb) {
+        s_prompt_done_cb(true, reason, s_prompt_cb_ctx);
+    }
+    if (idle) {
+        xSemaphoreGive(s_g.prompt_idle_sem);
+    }
+}
+
+static void prompt_cancel_queued(void)
+{
+    if (!s_g.prompt_queue) {
+        return;
+    }
+    prompt_request_t req;
+    while (xQueueReceive(s_g.prompt_queue, &req, 0) == pdPASS) {
+        prompt_notify_done(&req, DRV_US673_PROMPT_DONE_CANCELED);
+    }
+}
 
 /* Prompts live under /v (see flash_mount_init); callers pass a bare name. */
 #define PROMPT_MOUNT_BASE "/v/"
@@ -1636,22 +1740,72 @@ bool drv_us673_play_prompt(const char *name)
         return false;
     }
 
+    bool joined = prompt_takeover_join(&req);
+    bool book_owner = false;
+    if (!joined) {
+        xSemaphoreTake(s_g.play_mutex, portMAX_DELAY);
+        book_owner = s_g.cloud.is_book && s_g.play == PLAY_CLOUD &&
+                     s_g.round_gen == s_g.owner_gen;
+        xSemaphoreGive(s_g.play_mutex);
+    }
+
+    if (book_owner && s_prompt_takeover_cb) {
+        if (!s_prompt_takeover_cb(s_prompt_cb_ctx)) {
+            joyinside_log_warn(TAG, "Audiobook takeover had no resumable context: %s", req.path);
+        } else if (!prompt_takeover_begin(&req)) {
+            (void)prompt_takeover_join(&req);
+        }
+    }
+
     /* Linearize enqueue with reset_owner: a wake after this point retires the
        queued request by advancing owner_gen. */
     xSemaphoreTake(s_g.play_mutex, portMAX_DELAY);
     if (s_g.ota_running) {
         xSemaphoreGive(s_g.play_mutex);
         joyinside_log_warn(TAG, "OTA started while queuing prompt, dropped %s", req.path);
+        prompt_notify_done(&req, DRV_US673_PROMPT_DONE_CANCELED);
         return false;
     }
     req.owner_gen = s_g.owner_gen;
+    xSemaphoreTake(s_g.prompt_arb_mutex, portMAX_DELAY);
+    bool was_idle = s_g.prompt_pending == 0;
+    s_g.prompt_pending++;
+    if (was_idle) {
+        xSemaphoreTake(s_g.prompt_idle_sem, 0);
+    }
+    xSemaphoreGive(s_g.prompt_arb_mutex);
     BaseType_t queued = xQueueSend(s_g.prompt_queue, &req, 0);
     xSemaphoreGive(s_g.play_mutex);
     if (queued != pdPASS) {
         joyinside_log_warn(TAG, "Play prompt: queue full, dropped %s", req.path);
+        prompt_notify_done(&req, DRV_US673_PROMPT_DONE_CANCELED);
         return false;
     }
     return true;
+}
+
+bool drv_us673_wait_prompts_idle(uint32_t timeout_ms)
+{
+    if (!s_g.running || !s_g.prompt_arb_mutex || !s_g.prompt_idle_sem) {
+        return false;
+    }
+
+    TickType_t started = xTaskGetTickCount();
+    TickType_t timeout = pdMS_TO_TICKS(timeout_ms);
+    for (;;) {
+        xSemaphoreTake(s_g.prompt_arb_mutex, portMAX_DELAY);
+        bool idle = s_g.prompt_pending == 0;
+        xSemaphoreGive(s_g.prompt_arb_mutex);
+        if (idle) {
+            return true;
+        }
+
+        TickType_t elapsed = xTaskGetTickCount() - started;
+        if (elapsed >= timeout ||
+            xSemaphoreTake(s_g.prompt_idle_sem, timeout - elapsed) != pdTRUE) {
+            return false;
+        }
+    }
 }
 
 static int prompt_load_file(const char *path)
@@ -1704,28 +1858,16 @@ static void cias_prompt_task(void *arg)
         xSemaphoreTake(s_g.prompt_done_sem, 0);
         xSemaphoreTake(s_g.play_mutex, portMAX_DELAY);
         bool stale = req.owner_gen != s_g.owner_gen;
-        bool busy = play_is_prompt(s_g.play);
         xSemaphoreGive(s_g.play_mutex);
         if (stale) {
             joyinside_log_info(TAG, "Prompt canceled before start: %s", req.path);
-            continue;
-        }
-        if (busy && xSemaphoreTake(s_g.prompt_done_sem, pdMS_TO_TICKS(3000)) != pdTRUE) {
-            play_ack_timeout_bump("prev prompt play-done timeout");
-            joyinside_log_warn(TAG, "Prompt dropped while previous buffer is still active: %s", req.path);
-            continue;
-        }
-
-        xSemaphoreTake(s_g.play_mutex, portMAX_DELAY);
-        stale = req.owner_gen != s_g.owner_gen;
-        xSemaphoreGive(s_g.play_mutex);
-        if (stale) {
-            joyinside_log_info(TAG, "Prompt canceled while queued: %s", req.path);
+            prompt_notify_done(&req, DRV_US673_PROMPT_DONE_CANCELED);
             continue;
         }
 
         int len = prompt_load_file(req.path);
         if (len <= 0) {
+            prompt_notify_done(&req, DRV_US673_PROMPT_DONE_FAILED);
             continue;
         }
         joyinside_log_info(TAG, "Prompt play: %s (%d bytes)", req.path, len);
@@ -1734,6 +1876,7 @@ static void cias_prompt_task(void *arg)
         if (req.owner_gen != s_g.owner_gen) {
             xSemaphoreGive(s_g.play_mutex);
             joyinside_log_info(TAG, "Prompt canceled while loading: %s", req.path);
+            prompt_notify_done(&req, DRV_US673_PROMPT_DONE_CANCELED);
             continue;
         }
         if (s_g.play == PLAY_CLOUD) {
@@ -1745,16 +1888,40 @@ static void cias_prompt_task(void *arg)
         s_g.prompt.read = 0;
         xSemaphoreGive(s_g.play_mutex);
 
-        xSemaphoreTake(s_g.prompt_stop_sem, 0);
-        cias_send_owner_control(BYLE_CODEC_INTERRUPT_TTS_PLAY, req.owner_gen);
-        if (xSemaphoreTake(s_g.prompt_stop_sem, pdMS_TO_TICKS(400)) != pdTRUE) {
-            play_ack_timeout_bump("prompt stop confirm timeout, start anyway");
-        }
         xSemaphoreTake(s_g.play_mutex, portMAX_DELAY);
         bool current = req.owner_gen == s_g.owner_gen && s_g.play == PLAY_PROMPT_STOP;
         xSemaphoreGive(s_g.play_mutex);
         if (!current) {
             joyinside_log_info(TAG, "Prompt canceled while stopping: %s", req.path);
+            prompt_notify_done(&req, DRV_US673_PROMPT_DONE_CANCELED);
+            continue;
+        }
+
+        xSemaphoreTake(s_g.prompt_stop_sem, 0);
+        if (!cias_send_owner_control(BYLE_CODEC_INTERRUPT_TTS_PLAY, req.owner_gen)) {
+            joyinside_log_warn(TAG, "Prompt stop control queue full: %s", req.path);
+        }
+        if (xSemaphoreTake(s_g.prompt_stop_sem,
+                           pdMS_TO_TICKS(PROMPT_STOP_WAIT_MS)) != pdTRUE) {
+            play_ack_timeout_bump("prompt stop confirm timeout");
+            xSemaphoreTake(s_g.play_mutex, portMAX_DELAY);
+            if (req.owner_gen == s_g.owner_gen && s_g.play == PLAY_PROMPT_STOP) {
+                s_g.play = PLAY_IDLE;
+                s_g.play_started = false;
+                s_g.prompt.len = 0;
+                s_g.prompt.read = 0;
+                s_g.cloud.parked_get = false;
+            }
+            xSemaphoreGive(s_g.play_mutex);
+            prompt_notify_done(&req, DRV_US673_PROMPT_DONE_FAILED);
+            continue;
+        }
+        xSemaphoreTake(s_g.play_mutex, portMAX_DELAY);
+        current = req.owner_gen == s_g.owner_gen && s_g.play == PLAY_PROMPT_STOP;
+        xSemaphoreGive(s_g.play_mutex);
+        if (!current) {
+            joyinside_log_info(TAG, "Prompt canceled after stop confirm: %s", req.path);
+            prompt_notify_done(&req, DRV_US673_PROMPT_DONE_CANCELED);
             continue;
         }
 
@@ -1832,6 +1999,7 @@ static void cias_prompt_task(void *arg)
                 play_ring_reset();
             }
             xSemaphoreGive(s_g.play_mutex);
+            prompt_notify_done(&req, DRV_US673_PROMPT_DONE_CANCELED);
             continue;
         }
         if (!started) {
@@ -1846,6 +2014,31 @@ static void cias_prompt_task(void *arg)
                 play_ring_reset();
             }
             xSemaphoreGive(s_g.play_mutex);
+            prompt_notify_done(&req, DRV_US673_PROMPT_DONE_FAILED);
+            continue;
+        }
+        if (xSemaphoreTake(s_g.prompt_done_sem,
+                           pdMS_TO_TICKS(PROMPT_DRAIN_WAIT_MS)) == pdTRUE) {
+            xSemaphoreTake(s_g.play_mutex, portMAX_DELAY);
+            bool completed = req.owner_gen == s_g.owner_gen &&
+                             !play_is_prompt(s_g.play);
+            xSemaphoreGive(s_g.play_mutex);
+            prompt_notify_done(&req, completed ? DRV_US673_PROMPT_DONE_PLAYED
+                                                : DRV_US673_PROMPT_DONE_CANCELED);
+        } else {
+            play_ack_timeout_bump("prompt play-done timeout");
+            xSemaphoreTake(s_g.play_mutex, portMAX_DELAY);
+            bool canceled = req.owner_gen != s_g.owner_gen;
+            if (!canceled && play_is_prompt(s_g.play)) {
+                s_g.play = PLAY_IDLE;
+                s_g.play_started = false;
+                s_g.prompt.len = 0;
+                s_g.prompt.read = 0;
+                s_g.cloud.parked_get = false;
+            }
+            xSemaphoreGive(s_g.play_mutex);
+            prompt_notify_done(&req, canceled ? DRV_US673_PROMPT_DONE_CANCELED
+                                              : DRV_US673_PROMPT_DONE_FAILED);
         }
     }
     vTaskDelete(NULL);
@@ -1891,15 +2084,17 @@ static void play_on_tts_end(void)
                 s_g.cloud.prebuf_since = 0;
             }
             prompt_done = true;
-            if (s_g.ring.used > 0) {
+            if (s_g.ring.used > 0 && s_g.cloud.prompt_follow_feed) {
                 s_g.play = PLAY_CLOUD;
                 s_g.play_started = true;
                 start_cloud = true;
             } else {
+                play_ring_reset();   /* 无云 TTS 生产者:清残留,防空流(0x0201→0x020C 空转) */
                 s_g.play = PLAY_IDLE;
                 s_g.play_started = false;
                 cloud_try_release_uplink();
             }
+            s_g.cloud.prompt_follow_feed = false;
             break;
         case PLAY_PROMPT_FEED:
             break;
@@ -2270,7 +2465,9 @@ static void cias_free_resources(void)
     if (s_g.prompt_done_sem) { vSemaphoreDelete(s_g.prompt_done_sem); s_g.prompt_done_sem = NULL; }
     if (s_g.prompt_stop_sem) { vSemaphoreDelete(s_g.prompt_stop_sem); s_g.prompt_stop_sem = NULL; }
     if (s_g.prompt_get_sem)  { vSemaphoreDelete(s_g.prompt_get_sem);  s_g.prompt_get_sem = NULL; }
+    if (s_g.prompt_idle_sem) { vSemaphoreDelete(s_g.prompt_idle_sem); s_g.prompt_idle_sem = NULL; }
     if (s_g.prompt_queue)    { vQueueDelete(s_g.prompt_queue); s_g.prompt_queue = NULL; }
+    if (s_g.prompt_arb_mutex) { vSemaphoreDelete(s_g.prompt_arb_mutex); s_g.prompt_arb_mutex = NULL; }
     if (s_g.prompt.buf)      { app_mem_free(s_g.prompt.buf); s_g.prompt.buf = NULL; }
     if (s_g.play_mutex)      { vSemaphoreDelete(s_g.play_mutex); s_g.play_mutex = NULL; }
     if (s_g.tx_mutex)        { vSemaphoreDelete(s_g.tx_mutex); s_g.tx_mutex = NULL; }
@@ -2325,12 +2522,15 @@ esp_err_t drv_us673_init(const drv_us673_config_t *config)
     s_g.play_mutex = xSemaphoreCreateMutex();
     s_g.tx_mutex = xSemaphoreCreateMutex();
     s_g.prompt_queue = xQueueCreate(PROMPT_QUEUE_LEN, sizeof(prompt_request_t));
+    s_g.prompt_arb_mutex = xSemaphoreCreateMutex();
     s_g.prompt_stop_sem = xSemaphoreCreateBinary();
     s_g.prompt_done_sem = xSemaphoreCreateBinary();
     s_g.prompt_get_sem = xSemaphoreCreateBinary();
+    s_g.prompt_idle_sem = xSemaphoreCreateBinary();
     if (!s_g.encode_queue || !s_g.tx_queue || !s_g.ring.buf || !s_g.send_scratch ||
         !s_g.prompt.buf || !s_g.audio_ready_sem || !s_g.play_mutex || !s_g.tx_mutex ||
-        !s_g.prompt_queue || !s_g.prompt_stop_sem || !s_g.prompt_done_sem || !s_g.prompt_get_sem) {
+        !s_g.prompt_queue || !s_g.prompt_arb_mutex || !s_g.prompt_stop_sem ||
+        !s_g.prompt_done_sem || !s_g.prompt_get_sem || !s_g.prompt_idle_sem) {
         joyinside_log_err(TAG, "Init failed: out of memory for buffers/queues");
         cias_free_resources();
         return ESP_ERR_NO_MEM;
@@ -2385,6 +2585,7 @@ void drv_us673_deinit(void)
     if (!s_g.running) {
         return;
     }
+    drv_us673_set_prompt_callbacks(NULL, NULL, NULL);
     s_g.running = false;
     vTaskDelay(pdMS_TO_TICKS(80));   /* > tx_task 50 ms rx timeout: let it observe !running and self-delete */
     if (s_g.rx_task)     { vTaskDelete(s_g.rx_task); s_g.rx_task = NULL; }

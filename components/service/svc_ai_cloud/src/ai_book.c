@@ -582,6 +582,10 @@ static void book_task(void *arg)
 
         joyinside_log_info(TAG, "cycle start: id=%s cid=%s off=%ld inc_tts=%d", id, cid, start_off, inc_tts);
 
+        /* 书流接管:取消 book_send_stop 武装的收尾开麦,防切章/重启时
+           对话 TTS 播完 0x020D 误开麦 → US673 录音态播放卡死。 */
+        drv_us673_clear_book_followup();
+
         if (!url || !id || !cid) {
             app_mem_free(url);
             app_mem_free(id);

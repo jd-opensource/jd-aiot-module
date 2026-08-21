@@ -53,15 +53,51 @@ void drv_us673_deinit(void);
 
 /* ── Prompt playback (highest-priority producer) ─────────────────────────── */
 
+typedef enum {
+    DRV_US673_PROMPT_DONE_PLAYED = 0,
+    DRV_US673_PROMPT_DONE_FAILED,
+    DRV_US673_PROMPT_DONE_CANCELED,
+} drv_us673_prompt_done_reason_t;
+
+typedef bool (*drv_us673_prompt_takeover_cb_t)(void *ctx);
+typedef void (*drv_us673_prompt_done_cb_t)(bool took_book,
+                                           drv_us673_prompt_done_reason_t reason,
+                                           void *ctx);
+
+/**
+ * @brief  Register prompt/book arbitration callbacks
+ *
+ * @note   takeover runs on the caller that queues a prompt, before player state
+ *         is changed; it returns true only when it paused a resumable audiobook.
+ *         It must still retire the old player owner when no resume context can
+ *         be created. done runs on the prompt task after the request reaches a
+ *         terminal state. Both callbacks run without the driver play mutex held.
+ */
+void drv_us673_set_prompt_callbacks(drv_us673_prompt_takeover_cb_t takeover,
+                                    drv_us673_prompt_done_cb_t done,
+                                    void *ctx);
+
 /**
  * @brief  Queue a local prompt for playback (preempts current playback)
  *
  * @note   Async: enqueues the path only, no file IO on the caller. The name is
  *         a bare file under the voice mount, e.g. "hello.mp3" -> /v/hello.mp3.
+ *         If an audiobook owns the channel, the registered takeover callback
+ *         pauses it before the request is queued.
  *
  * @return  true if enqueued; false if not initialised, bad name, or queue full
  */
 bool drv_us673_play_prompt(const char *name);
+
+/**
+ * @brief  Wait until every prompt accepted before this call reaches a terminal state
+ *
+ * @note   Uses prompt terminal-state signalling, not a playback timing delay.
+ *         A concurrently queued later prompt may extend the wait.
+ *
+ * @return true when no prompt remains; false on timeout or when not initialised
+ */
+bool drv_us673_wait_prompts_idle(uint32_t timeout_ms);
 
 /* ── Streaming producers (cloud TTS / audiobook) ─────────────────────────── */
 
@@ -96,6 +132,7 @@ void drv_us673_set_book_prebuffer_bytes(int bytes);           /*!< Set ESP-side 
 bool drv_us673_is_book(void);                                 /*!< True if the current round is audiobook */
 bool drv_us673_book_owns_player(void);                         /*!< True only while the active player owner is the current book round */
 void drv_us673_arm_book_followup(void);                       /*!< Arm mic-open after the post-book reply finishes */
+void drv_us673_clear_book_followup(void);                     /*!< Cancel the armed mic-open (book cycle takeover) */
 
 /* ── Half-duplex uplink gate + reply-completion signalling ───────────────── */
 
