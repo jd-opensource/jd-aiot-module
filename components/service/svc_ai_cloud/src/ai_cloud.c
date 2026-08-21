@@ -237,37 +237,12 @@ static void on_mcu_ota_end(const app_event_t *evt, void *ctx)
     app_event_post(APP_EVT_CLOUD_CONNECT);
 }
 
-static bool on_prompt_takeover(void *ctx)
-{
-    (void)ctx;
-    ai_book_on_wake();
-    /* 旧书流收尾交给提示音的 0x0217:新 US673 固件打断时真正关闭解码器。 */
-    drv_us673_reset_owner();
-    return ai_book_has_resume_pending();
-}
-
-static void on_prompt_done(bool took_book,
-                           drv_us673_prompt_done_reason_t reason,
-                           void *ctx)
-{
-    (void)ctx;
-    if (!took_book || drv_us673_is_ota_running()) {
-        return;
-    }
-    if (reason != DRV_US673_PROMPT_DONE_PLAYED) {
-        joyinside_log_warn(TAG, "Book-preempting prompt ended with reason=%d; resuming from saved breakpoint",
-                           (int)reason);
-    }
-    ai_book_resume();
-}
-
 /* Factory-reset teardown (called synchronously by app_system): stop the book
    download, suppress reconnect, close the WS so cloud producers don't collide
    with reset.mp3 over the play channel. Deliberately not end_session() — the
    EXIT_WAKE_UP/OVER courtesies are pointless right before esp_restart(). */
 static void on_reset_teardown(void)
 {
-    drv_us673_set_prompt_callbacks(NULL, NULL, NULL);
     ai_book_stop();               /* cancel download and void any resume context */
     drv_us673_reset_owner();      /* retire the old book owner before reset.mp3 is queued */
     ai_reconnect_suppress(true);  /* deliberate close: don't auto-reconnect */
@@ -357,8 +332,6 @@ static esp_err_t ai_cloud_init(void *ctx)
     /* Route inbound dialogue commands to the handler this service owns. */
     ai_dialogue_init();   /* restore persisted TTS/ASR subtitle-forward gate before frames can arrive */
     svc_at_uart_set_dialogue_handler(ai_dialogue_on_at_frame, NULL);
-
-    drv_us673_set_prompt_callbacks(on_prompt_takeover, on_prompt_done, NULL);
 
     /* Wire the factory-reset teardown DI seam so producers stop before the
        reset prompt takes the play channel. */

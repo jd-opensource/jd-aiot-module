@@ -536,9 +536,7 @@ void play_data_write(const uint8_t *data, int len, bool require_book)
         s_g.round_gen = s_g.owner_gen;   /* buffered stream belongs to the current post-wake round */
         play_ring_write(data, len);
         s_g.stat.in += len;
-        /* 仅云 TTS 数据(require_book=false)允许提示音播完无缝续播;书流残留
-           (require_book=true,提示音未接管书时误入)不得触发续播——否则提示音
-           播完会以 0x0201 续播书流中间段,再打断易致 US673 死机。 */
+        /* 云 TTS 按数据到达恢复；书流由显式接管状态恢复。 */
         if (!require_book) {
             s_g.cloud.prompt_follow_feed = true;
         }
@@ -990,17 +988,11 @@ bool drv_us673_play_prompt(const char *name)
     }
 
     bool joined = prompt_takeover_join(&req);
-    bool book_owner = false;
     if (!joined) {
-        /* volatile 读(引擎串行写),无需 play_mutex。 */
-        book_owner = s_g.cloud.is_book && s_g.play == PLAY_CLOUD &&
-                     s_g.round_gen == s_g.owner_gen;
-    }
-
-    if (book_owner && s_prompt_takeover_cb) {
-        if (!s_prompt_takeover_cb(s_prompt_cb_ctx)) {
-            joyinside_log_warn(TAG, "Audiobook takeover had no resumable context: %s", req.path);
-        } else if (!prompt_takeover_begin(&req)) {
+        /* 普通提示音只临时抢占书流，不按用户唤醒中止下载。 */
+        bool book_owner = s_g.cloud.is_book && s_g.play == PLAY_CLOUD &&
+                          s_g.round_gen == s_g.owner_gen;
+        if (book_owner && !prompt_takeover_begin(&req)) {
             (void)prompt_takeover_join(&req);
         }
     }
@@ -1098,8 +1090,14 @@ static int prompt_load_file(const char *path)
    提示音播放为引擎内阶段状态机;云流/书流 feed 与 GET 响应沿用
    play_data_write/play_serve_get_locked(引擎内调用,无并发竞争)。 */
 
+#define PROMPT_DEFERRED_MAX 4
+
 static prompt_stage_t   s_prompt_stage = PST_IDLE;
 static prompt_request_t s_prompt_req;
+static prompt_request_t s_prompt_deferred[PROMPT_DEFERRED_MAX];
+static int              s_prompt_deferred_head;
+static int              s_prompt_deferred_tail;
+static int              s_prompt_deferred_count;
 static int              s_prompt_start_attempts;
 static int64_t          s_prompt_stage_since;
 
@@ -1145,6 +1143,18 @@ void engine_prompt_notify(prompt_request_t *req,
     }
 }
 
+static bool engine_prompt_defer(const prompt_request_t *req)
+{
+    if (s_prompt_deferred_count >= PROMPT_DEFERRED_MAX) {
+        joyinside_log_warn(TAG, "Prompt deferred queue full: %s", req->path);
+        return false;
+    }
+    s_prompt_deferred[s_prompt_deferred_tail] = *req;
+    s_prompt_deferred_tail = (s_prompt_deferred_tail + 1) % PROMPT_DEFERRED_MAX;
+    s_prompt_deferred_count++;
+    return true;
+}
+
 /* 引擎收到 PM_PROMPT:加载提示音文件并开始 0x0217 打断握手 */
 static void engine_prompt_begin(prompt_request_t *req)
 {
@@ -1163,8 +1173,18 @@ static void engine_prompt_begin(prompt_request_t *req)
         engine_prompt_notify(req, DRV_US673_PROMPT_DONE_CANCELED);
         return;
     }
+    bool resume_book = req->took_book && s_g.cloud.is_book &&
+                       s_g.round_gen == s_g.owner_gen;
     if (s_g.play == PLAY_CLOUD) {
-        play_ring_reset();
+        if (resume_book) {
+            /* 保留书缓冲，提示音期间继续下载并预缓冲。 */
+            s_g.cloud.prompt_resume_book = true;
+            s_g.cloud.prebuffering = true;
+            s_g.cloud.prebuf_since = 0;
+            prebuf_timer_disarm_locked();
+        } else {
+            play_ring_reset();
+        }
         s_g.play_started = false;
     }
     s_g.play = PLAY_PROMPT_STOP;
@@ -1176,6 +1196,48 @@ static void engine_prompt_begin(prompt_request_t *req)
     if (!cias_send_owner_control(BYLE_CODEC_INTERRUPT_TTS_PLAY, req->owner_gen)) {
         joyinside_log_warn(TAG, "Prompt stop control queue full: %s", req->path);
     }
+}
+
+static bool engine_restore_book_after_prompt(void)
+{
+    bool restore = s_g.cloud.prompt_resume_book && s_g.cloud.is_book;
+    s_g.cloud.prompt_resume_book = false;
+    if (!restore) {
+        return false;
+    }
+
+    s_g.play_started = s_g.ring.used > 0;
+    s_g.play = s_g.play_started ? PLAY_CLOUD : PLAY_IDLE;
+    if (s_g.play_started) {
+        cias_send(BYLE_CODEC_NET_PLAY_START_CODEC, DEF_FILL, 0, NULL);
+    }
+    return true;
+}
+
+static bool engine_prompt_start_next(void)
+{
+    while (s_prompt_deferred_count > 0) {
+        prompt_request_t next = s_prompt_deferred[s_prompt_deferred_head];
+        s_prompt_deferred_head = (s_prompt_deferred_head + 1) % PROMPT_DEFERRED_MAX;
+        s_prompt_deferred_count--;
+        engine_prompt_begin(&next);
+        if (engine_prompt_active()) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void engine_prompt_cancel_deferred(void)
+{
+    while (s_prompt_deferred_count > 0) {
+        prompt_request_t req = s_prompt_deferred[s_prompt_deferred_head];
+        s_prompt_deferred_head = (s_prompt_deferred_head + 1) % PROMPT_DEFERRED_MAX;
+        s_prompt_deferred_count--;
+        engine_prompt_notify(&req, DRV_US673_PROMPT_DONE_CANCELED);
+    }
+    s_prompt_deferred_head = 0;
+    s_prompt_deferred_tail = 0;
 }
 
 /* 引擎消息入队(非阻塞;RX 任务与控制 API 共用) */
@@ -1248,15 +1310,22 @@ static void engine_on_tts_end(void)
             if (s_g.cloud.prebuffering) {
                 s_g.cloud.prebuf_since = 0;
             }
-            if (s_g.ring.used > 0 && s_g.cloud.prompt_follow_feed) {
-                s_g.play = PLAY_CLOUD;
-                s_g.play_started = true;
-                start_cloud = true;
-            } else {
-                play_ring_reset();
-                s_g.play = PLAY_IDLE;
-                s_g.play_started = false;
-                cloud_try_release_uplink();
+            engine_prompt_notify(&s_prompt_req, DRV_US673_PROMPT_DONE_PLAYED);
+            prompt_played = false;
+            if (engine_prompt_start_next()) {
+                break;
+            }
+            if (!engine_restore_book_after_prompt()) {
+                if (s_g.ring.used > 0 && s_g.cloud.prompt_follow_feed) {
+                    s_g.play = PLAY_CLOUD;
+                    s_g.play_started = true;
+                    start_cloud = true;
+                } else {
+                    play_ring_reset();
+                    s_g.play = PLAY_IDLE;
+                    s_g.play_started = false;
+                    cloud_try_release_uplink();
+                }
             }
             s_g.cloud.prompt_follow_feed = false;
             break;
@@ -1317,11 +1386,12 @@ static void engine_ctrl(uint16_t ctrl, uint32_t arg)
         s_g.cloud.prebuf_since = 0;
         s_g.cloud.book_lead_pending = is_book;
         s_g.cloud.book_skip = 0;
+        s_g.cloud.prompt_follow_feed = false;
+        s_g.cloud.prompt_resume_book = false;
         book_lead_len = 0;
         if (is_book) {
             s_g.cloud.drain_timed_out = false;
             s_g.cloud.followup_mic = false;
-            s_g.cloud.prompt_follow_feed = false;
             s_g.us673_restarted = false;
         } else {
             s_g.cloud.underrun = false;
@@ -1333,6 +1403,7 @@ static void engine_ctrl(uint16_t ctrl, uint32_t arg)
             engine_prompt_notify(&s_prompt_req, DRV_US673_PROMPT_DONE_CANCELED);
             prompt_stage_set(PST_IDLE);
         }
+        engine_prompt_cancel_deferred();
         s_g.owner_gen++;
         s_g.play = PLAY_IDLE;
         s_g.play_started = false;
@@ -1347,6 +1418,7 @@ static void engine_ctrl(uint16_t ctrl, uint32_t arg)
         s_g.cloud.underrun = false;
         s_g.cloud.followup_mic = false;
         s_g.cloud.prompt_follow_feed = false;
+        s_g.cloud.prompt_resume_book = false;
         s_g.wake_pending = false;
         break;
     case PC_PLAY_END:
@@ -1401,6 +1473,7 @@ static void engine_ctrl(uint16_t ctrl, uint32_t arg)
         s_g.cloud.parked_get = false;
         s_g.cloud.followup_mic = false;
         s_g.cloud.prompt_follow_feed = false;
+        s_g.cloud.prompt_resume_book = false;
         drain_wdt_disarm();
         break;
     case PC_REPLY_ALL_SENT:
@@ -1432,6 +1505,7 @@ static void engine_ctrl(uint16_t ctrl, uint32_t arg)
         s_g.play = PLAY_IDLE;
         s_g.play_started = false;
         s_g.cloud.is_book = false;
+        s_g.cloud.prompt_resume_book = false;
         s_g.cloud.prebuffering = false;
         s_g.cloud.prebuf_since = 0;
         s_g.cloud.parked_get = false;
@@ -1489,6 +1563,7 @@ static void engine_ctrl(uint16_t ctrl, uint32_t arg)
             engine_prompt_notify(&s_prompt_req, DRV_US673_PROMPT_DONE_CANCELED);
             prompt_stage_set(PST_IDLE);
         }
+        engine_prompt_cancel_deferred();
         s_g.owner_gen++;
         s_g.play = PLAY_IDLE;
         s_g.play_started = false;
@@ -1505,6 +1580,7 @@ static void engine_ctrl(uint16_t ctrl, uint32_t arg)
         s_g.cloud.hd_block = false;
         s_g.cloud.underrun = false;
         s_g.cloud.is_book = false;
+        s_g.cloud.prompt_resume_book = false;
         s_g.cloud.prebuffering = false;
         s_g.cloud.prebuf_since = 0;
         s_g.cloud.followup_mic = false;
@@ -1535,6 +1611,9 @@ static void engine_tick(void)
             s_g.cloud.parked_get = false;
             prompt_stage_set(PST_IDLE);
             engine_prompt_notify(&s_prompt_req, DRV_US673_PROMPT_DONE_FAILED);
+            if (!engine_prompt_start_next()) {
+                (void)engine_restore_book_after_prompt();
+            }
         }
         break;
     case PST_STARTING:
@@ -1551,9 +1630,12 @@ static void engine_tick(void)
                 s_g.play_started = false;
                 s_g.prompt.len = 0;
                 s_g.prompt.read = 0;
-                play_ring_reset();
                 prompt_stage_set(PST_IDLE);
                 engine_prompt_notify(&s_prompt_req, DRV_US673_PROMPT_DONE_FAILED);
+                if (!engine_prompt_start_next() &&
+                    !engine_restore_book_after_prompt()) {
+                    play_ring_reset();
+                }
             }
         }
         break;
@@ -1567,6 +1649,9 @@ static void engine_tick(void)
             s_g.cloud.parked_get = false;
             prompt_stage_set(PST_IDLE);
             engine_prompt_notify(&s_prompt_req, DRV_US673_PROMPT_DONE_FAILED);
+            if (!engine_prompt_start_next()) {
+                (void)engine_restore_book_after_prompt();
+            }
         }
         break;
     default:
@@ -1596,9 +1681,15 @@ static void play_engine_task(void *arg)
         case PM_CTRL:
             engine_ctrl(msg.ctrl, msg.arg);
             break;
-        case PM_PROMPT:
-            engine_prompt_begin((prompt_request_t *)msg.data);
+        case PM_PROMPT: {
+            prompt_request_t *req = (prompt_request_t *)msg.data;
+            if (!engine_prompt_active()) {
+                engine_prompt_begin(req);
+            } else if (!engine_prompt_defer(req)) {
+                engine_prompt_notify(req, DRV_US673_PROMPT_DONE_CANCELED);
+            }
             break;
+        }
         default:
             break;
         }
@@ -1653,6 +1744,11 @@ esp_err_t drv_us673_init(const drv_us673_config_t *config)
     }
     memset(&s_g, 0, sizeof(s_g));
     memset(&s_cb, 0, sizeof(s_cb));
+    memset(&s_prompt_req, 0, sizeof(s_prompt_req));
+    s_prompt_stage = PST_IDLE;
+    s_prompt_deferred_head = 0;
+    s_prompt_deferred_tail = 0;
+    s_prompt_deferred_count = 0;
     if (config) {
         s_cb = *config;
     }

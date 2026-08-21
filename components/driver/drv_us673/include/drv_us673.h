@@ -474,7 +474,8 @@ typedef struct {
         int  prebuffer_target;       /* playable-byte gate owned by ESP32; US673 only has a 40KB decoder cbuffer */
         int64_t prebuf_since;        /* first parked-GET time (us) during prebuffer; 0 = sentinel */
         bool followup_mic;
-        bool prompt_follow_feed;   /* 提示音播放期间云 TTS 已写入 ring:播完可无缝续播,否则清残留防空流 */
+        bool prompt_follow_feed;   /* 提示音期间收到云 TTS，播完后续播 */
+        bool prompt_resume_book;   /* 提示音临时抢占书流，播完后恢复 */
     } cloud;
     struct { int no_ack; bool reported; } hang;
     esp_timer_handle_t drain_wdt;
