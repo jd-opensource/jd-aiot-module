@@ -54,7 +54,7 @@ extern "C" {
 #define APP_TASK_STACK_AT_TX       (6 * 1024)
 #define APP_TASK_STACK_CIAS_RX     (6 * 1024)
 #define APP_TASK_STACK_CIAS_TX     (6 * 1024)   /* US673 UART egress; hwm showed only ~320B free at 4KB */
-#define APP_TASK_STACK_CIAS_PROMPT (4 * 1024)
+#define APP_TASK_STACK_CIAS_PROMPT (5 * 1024)   /* play_engine; hwm showed only ~380B free at 4KB, +1K */
 #define APP_TASK_STACK_BOOK        (12 * 1024)
 #define APP_TASK_STACK_BOOK_PING   (6 * 1024)
 #define APP_TASK_STACK_AI_SEND     (8 * 1024)
