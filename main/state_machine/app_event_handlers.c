@@ -458,6 +458,7 @@ static void system_event_handler(void *handler_args, esp_event_base_t base, int3
                         if (request_botid_login(botid_url, global_device_token_get()) != HAL_OK) {
                             vTaskDelay(10000 / portTICK_PERIOD_MS);
                             event_manager_post_event(SYSTEM_EVENT_XIOT_CLOUD_CONNECTED, NULL, 0, portMAX_DELAY);
+                            break;
                         }
                     }
                 }

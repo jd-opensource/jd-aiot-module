@@ -2,6 +2,7 @@
 #include <stdint.h>
 #include <string.h>
 #include <time.h>
+#include "cloud.h"
 #include "sys/time.h"
 // #include "esp_err.h"
 #include "esp_mac.h"
@@ -350,14 +351,10 @@ void protocol_restart(uint8_t *data, uint16_t len, void *user_data)
 }
 void protocol_factory_reset(uint8_t *data, uint16_t len, void *user_data)
 {
-    esp_err_t err = event_manager_post_event(SYSTEM_EVENT_RESET, NULL, 0, portMAX_DELAY);
+    // esp_err_t err = event_manager_post_event(SYSTEM_EVENT_RESET, NULL, 0, portMAX_DELAY);
     uint8_t payload[1] = {0x00};
-    if (err == ESP_OK) {
-        payload[0] = 0x00;
-    } else {
-        payload[0] = 0xff;
-    }
     uart_protocol_raw_send(PROTOCOL_CMD_FACTORY_RESET_RSP, payload, 1);
+    system_factory();
 }
 
 void protocol_read_local_volume(uint8_t *data, uint16_t len, void *user_data)
