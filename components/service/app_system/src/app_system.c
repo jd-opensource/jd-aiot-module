@@ -7,8 +7,6 @@
 #include <stdint.h>
 #include <string.h>
 
-#include "freertos/FreeRTOS.h"
-#include "freertos/task.h"
 #include "esp_timer.h"
 
 #include "joyinside_log.h"
@@ -16,7 +14,7 @@
 #include "esp_sleep.h"
 #include "driver/rtc_io.h"
 
-#define FACTORY_RESET_PROMPT_MS  1500   /* Hold for reset.mp3 to reach US673 before we cut power on restart */
+#define FACTORY_RESET_PROMPT_WAIT_MS  12000  /* Bounded fault fallback; normal path wakes on prompt completion */
 
 /* Wake source: a tap pulling IO2 low wakes via EXT1 (full reset on wake).
    IO2 idles high on an RTC pull-up so ANY_LOW fires only on the tap. */
@@ -269,9 +267,12 @@ static void on_factory_reset(const app_event_t *evt, void *ctx)
     dev_info_del(KV_JOYINSIDE_BOTID);
     dev_info_del(KV_DEV_VOL);
     dev_info_del(KV_TIMER_CONFIG);
-    (void)drv_us673_play_prompt("reset.mp3");
-    vTaskDelay(pdMS_TO_TICKS(FACTORY_RESET_PROMPT_MS));
-    /* 提示音结束后再通知对端复位，避免 US673 提前重启。 */
+    bool reset_prompt_queued = drv_us673_play_prompt("reset.mp3");
+    if (reset_prompt_queued &&
+        !drv_us673_wait_prompts_idle(FACTORY_RESET_PROMPT_WAIT_MS)) {
+        joyinside_log_warn(TAG, "Factory reset prompt completion timed out");
+    }
+    /* 提示音达到终态后再通知对端复位，避免 US673 提前重启。 */
     if (s_sys.reset_notify) {
         s_sys.reset_notify();
         drv_at_uart_flush_tx();
