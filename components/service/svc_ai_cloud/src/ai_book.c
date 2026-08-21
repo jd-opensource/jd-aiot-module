@@ -238,6 +238,9 @@ static bool book_play_progress_changed(book_dl_ctx_t *dctx, long pending,
         done = dctx->content_len;
     }
     int pct = (int)((long long)done * 100 / dctx->content_len);
+    if (pct < dctx->last_play_pct) {
+        pct = dctx->last_play_pct;   /* 缓冲重填瞬间 pending 突增使净值回跳:只进不退 */
+    }
     if (pct == dctx->last_play_pct) {
         return false;
     }
