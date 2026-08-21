@@ -12,8 +12,16 @@
 
 #include <stdint.h>
 #include <stdbool.h>
+#include <string.h>
 
 #include "esp_err.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "freertos/queue.h"
+#include "freertos/semphr.h"
+#include "esp_timer.h"
+#include "driver/uart.h"
+#include "driver/gpio.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -265,6 +273,275 @@ void drv_us673_bridge_enter(void);                            /*!< Enter passthr
 bool drv_us673_bridge_active(void);                           /*!< True while bridged */
 void drv_us673_bridge_forward(const uint8_t *data, int len);  /*!< Forward PC bytes to US673 (UART2); scans exit magic */
 void drv_us673_set_bridge_host_sink(drv_us673_host_sink_cb_t cb);  /*!< Register the US673->PC sink */
+
+/* ── 以下为驱动内部实现(CIAS 协议常量/播放引擎状态/内部函数),与公共 API 同头 ── */
+
+/* ── CIAS wire protocol (US673) ──────────────────────────────────────────── */
+#define CIAS_UART_NUM           UART_NUM_2
+#define CIAS_UART_TX_PIN        17
+#define CIAS_UART_RX_PIN        18
+#define CIAS_UART_BAUD          1000000
+#define CIAS_UART_BUF_SIZE      2048
+
+#define CIAS_STANDARD_MAGIC     0x5A5AA5A5   /* on wire little-endian: A5 A5 5A 5A */
+#define CIAS_MAX_DATA_LEN       DRV_US673_FEED_MAX_LEN   /* public single source of truth (1024) */
+#define CIAS_FRAME_BUF_LEN      (CIAS_MAX_DATA_LEN + 16 + 16)
+#define PLAY_DATA_MAX_LEN       DRV_US673_FEED_MAX_LEN
+#define ENCODE_DATA_MAX_LEN     256
+
+#define PLAY_RING_BUF_SIZE      DRV_US673_PLAY_RING_BYTES   /* public single source of truth */
+#define PROMPT_BUF_SIZE         (32 * 1024)
+#define PROMPT_PATH_MAX         96
+#define ENCODE_DATA_QUEUE_LEN   50
+#define CIAS_TX_QUEUE_LEN       8
+
+#define PROMPT_START_GET_WAIT_MS  1200
+#define PROMPT_STOP_WAIT_MS       1200
+#define PROMPT_DRAIN_WAIT_MS      10000
+#define PROMPT_START_RETRY        3
+#define CODEC_HANG_TIMEOUTS       6
+
+#define CIAS_DEC_TYPE_MP3       0x00000001
+#define CIAS_ENC_TYPE_OPUS      0x00100000
+#define CIAS_DEC_TYPE_PCM       0x00000100   /* AUDIO_CODING_PCM: factory tone/loopback (16 kHz/16-bit mono) */
+
+/* Factory audio test modes (drv_us673_factory_audio) */
+#define FACTORY_TONE_OFF        0
+#define FACTORY_TONE_1KHZ       1
+#define FACTORY_TONE_SILENCE    2
+#define FACTORY_LOOPBACK        3   /* MIC->SPK loopback (raw PCM passthrough) */
+
+/* Fill-data types */
+#define DEF_FILL   0x12345678
+#define MP3_FILL   0x12345688
+
+/* Commands used by this driver (subset of the full CIAS command set) */
+#define BYLE_CODEC_WAKE_UP                  0x0102
+#define BYLE_CODEC_PCM_MIDDLE               0x0105
+#define BYLE_CODEC_PCM_FINISH               0x0106
+#define BYLE_CODEC_VAD_START                0x0108
+#define BYLE_CODEC_VAD_END                  0x0103
+#define BYLE_CODEC_EXIT_WAKE_UP             0x0109
+#define BYLE_CODEC_SET_ENTER_WAKE_UP        0x0114
+#define BYLE_CODEC_SET_AUDIO_VOLUME         0x0117
+#define BYLE_CODEC_SET_ENC_TYPE             0x011D
+#define BYLE_CODEC_SET_DEC_TYPE             0x011E
+#define BYLE_CODEC_SET_WAKE_ENABLE          0x0121
+#define BYLE_CODEC_SET_MIC_AEC_GAIN         0x0122
+#define BYLE_CODEC_SEND_ASR_TIMEOUT         0x0120
+#define BYLE_CODEC_CIAS_SEND_KEY_WORD       0x0309
+#define BYLE_CODEC_NET_PLAY_START_CODEC     0x0201
+#define BYLE_CODEC_PLAY_DATA_GET            0x020a
+#define BYLE_CODEC_PLAY_DATA_RECV           0x020b
+#define BYLE_CODEC_PLAY_DATA_END            0x020c
+#define BYLE_CODEC_PLAY_TTS_END             0x020d
+#define BYLE_CODEC_INTERRUPT_TTS_PLAY       0x0217
+#define BYLE_CODEC_CIAS_GET_VERSION         0x0516
+#define BYLE_CODEC_CIAS_AUDIO_SYS_READY     0x0601
+
+/* Suppress high-frequency OTA data frames from cias_log_frame; the OTA state
+   machine already logs progress. START/FINISH/SUCCESS/FAIL frames are kept. */
+#define BYLE_CODEC_OTA_DATA                 0x0502   /* TX: firmware data packet */
+#define BYLE_CODEC_OTA_DATA_OK              0x0514   /* RX: per-packet ack */
+
+#pragma pack(1)
+typedef struct {
+    uint32_t magic;
+    uint16_t checksum;
+    uint16_t type;
+    uint16_t len;
+    uint16_t version;
+    uint32_t fill_data;
+} cias_head_t;
+#pragma pack()
+
+/* PROMPT_* states are contiguous so play_is_prompt() tests "prompt active". */
+typedef enum {
+    PLAY_IDLE = 0,
+    PLAY_CLOUD,
+    PLAY_PROMPT_STOP,
+    PLAY_PROMPT_FEED,
+    PLAY_PROMPT_DRAIN,
+} play_state_t;
+
+static inline bool play_is_prompt(play_state_t s) { return s >= PLAY_PROMPT_STOP; }
+
+enum { PARSE_STATE_MAGIC = 0, PARSE_STATE_HEADER, PARSE_STATE_DATA };
+
+typedef struct { int len; uint8_t data[ENCODE_DATA_MAX_LEN]; } encode_packet_t;
+typedef struct {
+    uint16_t total_len;
+    bool ota_allowed;
+    bool owner_guarded;
+    uint32_t owner_gen;
+    uint8_t frame[CIAS_FRAME_BUF_LEN];
+} cias_tx_frame_t;
+typedef struct {
+    uint32_t owner_gen;
+    bool took_book;
+    uint32_t takeover_id;
+    char path[PROMPT_PATH_MAX];
+} prompt_request_t;
+
+/* 播放引擎消息:引擎任务(play_engine_task)串行处理所有播放事件,
+   外部生产者(RX/云流/书流/控制 API)只发消息、不直接访问播放状态。 */
+enum {
+    PM_GET = 1,      /* US673 请求播放数据(0x020a) */
+    PM_TTS_END,      /* 0x020d */
+    PM_FEED,         /* 云流/书流数据 */
+    PM_CTRL,         /* 控制动作 */
+    PM_PROMPT,       /* 提示音请求(data 为 prompt_request_t) */
+};
+enum {
+    PC_SET_BOOK, PC_RESET_OWNER, PC_PLAY_END, PC_PLAY_RESET,
+    PC_FORCE_END, PC_ARM_FOLLOWUP, PC_CLEAR_FOLLOWUP,
+    PC_UPLINK_BEGIN, PC_UPLINK_CLEAR, PC_REPLY_ALL_SENT,
+    PC_BOOK_ALL_SENT, PC_SET_PREBUF, PC_RECOVER, PC_DRAIN_TIMEOUT, PC_OTA_BEGIN,
+};
+typedef struct {
+    uint8_t  type;
+    uint16_t len;
+    uint16_t ctrl;
+    uint32_t arg;
+    uint8_t  data[PLAY_DATA_MAX_LEN];
+} play_msg_t;
+#define PLAY_MSG_QUEUE_LEN  16
+
+/* 播放引擎提示音阶段(状态机) */
+typedef enum {
+    PST_IDLE = 0,
+    PST_STOPPING,   /* 已发 0x0217,等 0x020D */
+    PST_STARTING,   /* 已发 0x0201,等 GET */
+    PST_FEEDING,    /* 提示音数据喂送中 */
+    PST_DRAINING,   /* 已发 0x020C,等 0x020D */
+} prompt_stage_t;
+
+#define CLOUD_DRAIN_WDT_US      (25 * 1000 * 1000)
+#define CIAS_BOOK_PREBUF_MAX_HOLD_US     (20 * 1000 * 1000)  /* 降级起播上限；US673 GET 看门狗约 31 秒 */
+#define BOOK_SILENCE_FRAMES     3
+#define BOOK_MP3_FRAME_MAX      2048    /* frame-length cap (covers 320kbps/44.1k = 1045B); sil buffer sized to this */
+#define BOOK_LEAD_SCAN_MAX      4096    /* stream-head frame-pair scan window (cross-feed accumulate) */
+#define PROMPT_SILENCE_FRAMES   3
+#define US673_POWER_PIN         GPIO_NUM_9
+
+/* ── 全局状态(定义在 drv_us673.c) ──────────────────────────────────────── */
+typedef struct {
+    bool running;
+    volatile bool chat_active;   /* dialog-session state pushed via drv_us673_set_chat_active; RX hot path reads unlocked */
+    volatile bool wake_enable;   /* mic/wake-enable SoT (audio_enable); set via drv_us673_set_wake_enable, read unlocked */
+    volatile bool ota_running;   /* OTA-in-progress; suppresses wake+prompt so their frames
+                                    can't interleave with the OTA stream on UART2. RX reads unlocked. */
+    volatile bool multi_dialogue; /* full-duplex? SoT; seeded from config cb at init, drv_us673_set_multi_dialogue mutates, RX reads unlocked */
+    volatile bool  wake_rms_valid; /* 0x0102 carried a wake-energy RMS (prox wakeup) */
+    float          wake_rms;       /* wake-word energy RMS, normalized 0..1 */
+
+    struct {
+        uint8_t     buf[CIAS_FRAME_BUF_LEN];
+        uint16_t    index;
+        uint8_t     state;
+        cias_head_t header;
+    } parse;
+
+    QueueHandle_t tx_queue;
+    QueueHandle_t encode_queue;
+    QueueHandle_t play_msg_queue;
+    SemaphoreHandle_t tx_mutex;
+
+    SemaphoreHandle_t play_mutex;   /* 仅工厂音频/回环路径使用(播放引擎内不取) */
+    volatile play_state_t play;   /* RX hot path reads unlocked for prompt uplink gating */
+    bool play_started;
+    volatile bool version_query_pending;   /* 0x0516 handshake in progress */
+    volatile bool us673_restarted;         /* one-shot; cleared by set_book/restart_pending */
+    volatile bool wake_pending;            /* set in RX before async wake event; cleared by owner reset */
+    volatile uint32_t owner_gen;
+    volatile uint32_t round_gen;
+    struct { uint8_t *buf; int head; int tail; volatile int used; } ring;
+    uint8_t *send_scratch;
+    struct { int in, out, drops; } stat;
+    struct {
+        bool tts_done;
+        bool book_eof;       /* audiobook body fully queued (set by book_all_sent only) */
+        bool end_sent;
+        bool parked_get;
+        bool hd_block;
+        bool underrun;
+        bool drain_timed_out;
+        volatile bool is_book;   /* 调用方线程(play_feed_book/is_book)读,引擎写 */
+        bool book_lead_pending;
+        int  book_skip;          /* remaining ID3v2 tag bytes to skip (cross-feed) */
+        bool prebuffering;
+        int  prebuffer_target;       /* playable-byte gate owned by ESP32; US673 only has a 40KB decoder cbuffer */
+        int64_t prebuf_since;        /* first parked-GET time (us) during prebuffer; 0 = sentinel */
+        bool followup_mic;
+        bool prompt_follow_feed;   /* 提示音播放期间云 TTS 已写入 ring:播完可无缝续播,否则清残留防空流 */
+    } cloud;
+    struct { int no_ack; bool reported; } hang;
+    esp_timer_handle_t drain_wdt;
+    esp_timer_handle_t prebuf_timer;
+    /* Factory audio test state (play_mutex-protected); tone != OFF makes the
+       GET path generate/loop PCM and suppress wake reporting. */
+    int factory_tone;
+    int factory_phase;
+    bool factory_transition;
+
+    struct { uint8_t *buf; int len; int read; } prompt;
+
+    SemaphoreHandle_t audio_ready_sem;
+    SemaphoreHandle_t prompt_idle_sem;
+    SemaphoreHandle_t prompt_arb_mutex;
+    uint32_t          prompt_takeover_seq;
+    uint32_t          prompt_takeover_active;
+    int               prompt_takeover_pending;
+    int               prompt_pending;
+
+    TaskHandle_t rx_task;
+    TaskHandle_t prompt_task;
+    TaskHandle_t tx_task;
+} drv_us673_state_t;
+
+extern drv_us673_state_t s_g;
+extern drv_us673_config_t s_cb;
+extern drv_us673_prompt_takeover_cb_t s_prompt_takeover_cb;
+extern drv_us673_prompt_done_cb_t s_prompt_done_cb;
+extern void *s_prompt_cb_ctx;
+
+/* US673 OTA frame bridge (registered by iot_us673_ota). */
+extern drv_us673_ota_frame_cb_t s_ota_frame_cb;
+extern void                    *s_ota_frame_ctx;
+
+/* Local-flash bridge state. */
+#define BRIDGE_IDLE_TIMEOUT_US  (30 * 1000000)   /* 30 s: covers US673 FINISH/bank-swap silence */
+extern const uint8_t BRIDGE_EXIT_MAGIC[8];
+extern volatile bool     s_bridge_active;
+extern volatile int64_t  s_bridge_last_us;
+extern uint8_t           s_bridge_exit_match;
+extern drv_us673_host_sink_cb_t s_bridge_host_sink;
+
+/* 播放引擎内部(定义在 drv_us673.c):供 cias_command_handler 等前置使用 */
+void prompt_stage_set(prompt_stage_t st);
+bool engine_post(uint8_t type, uint16_t ctrl, uint32_t arg,
+                 const uint8_t *data, uint16_t len);
+void engine_prompt_notify(prompt_request_t *req, drv_us673_prompt_done_reason_t reason);
+bool play_serve_get_locked(void);
+void play_data_write(const uint8_t *data, int len, bool require_book);
+void play_ring_write(const uint8_t *data, int len);
+bool cb_chat_active(void);
+void drv_us673_encode_reset(void);
+bool drv_us673_is_playing(void);
+
+/* CIAS 协议层(定义在 drv_us673_cias.c) */
+bool cias_tx(uint16_t cmd, uint32_t fill, int len, const uint8_t *buf,
+             bool ota_allowed, uint32_t owner_gen, TickType_t wait_ticks);
+void cias_send(uint16_t cmd, uint32_t fill, int len, const uint8_t *buf);
+bool cias_send_ex(uint16_t cmd, uint32_t fill, int len, const uint8_t *buf, bool ota_allowed);
+bool cias_send_control_wait(uint16_t cmd, TickType_t wait_ticks);
+bool cias_send_owner_control(uint16_t cmd, uint32_t owner_gen);
+void cias_config_after_ready(void);
+bool cias_queue_mic_stop(bool ota_allowed);
+void cias_tx_task(void *arg);
+void cias_rx_task(void *arg);
+void drv_us673_power_on(void);
+void drv_us673_power_off(void);
 
 #ifdef __cplusplus
 }

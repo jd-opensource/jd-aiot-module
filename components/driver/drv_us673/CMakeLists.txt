@@ -1,6 +1,7 @@
 idf_component_register(
     SRCS
         "src/drv_us673.c"
+        "src/drv_us673_cias.c"
     INCLUDE_DIRS
         "include"
     REQUIRES
