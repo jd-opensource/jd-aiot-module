@@ -6,6 +6,7 @@ idf_component_register(
     REQUIRES
         app_core
         joyinside_log
+        joyinside_util
         esp_system
         esp_driver_gpio
         svc_dev_info

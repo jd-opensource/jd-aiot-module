@@ -3,6 +3,7 @@
 #include <stdbool.h>
 
 #include "joyinside_log.h"
+#include "joyinside_time.h"
 
 #include "app_event.h"
 #include "app_task.h"
@@ -59,6 +60,10 @@ static void on_cloud_connect(const app_event_t *evt, void *ctx)
        event-pump task — flag needs no lock. */
     if (ai_ws_client_is_active() || s_connecting) {
         joyinside_log_warn(TAG, "AI cloud connect ignored: already connected/connecting");
+        return;
+    }
+    if (!joyinside_time_is_valid()) {
+        joyinside_log_warn(TAG, "System time invalid, waiting for time sync");
         return;
     }
     s_connecting = true;

@@ -8,5 +8,6 @@ idf_component_register(
         joyinside_log
         wifi_manager
         svc_dev_info
+        joyinside_util
         lwip
 )

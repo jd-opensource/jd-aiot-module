@@ -10,6 +10,7 @@
 #include "esp_timer.h"
 
 #include "joyinside_log.h"
+#include "joyinside_time.h"
 #include "esp_system.h"
 #include "esp_sleep.h"
 #include "driver/rtc_io.h"
@@ -24,11 +25,6 @@
    async; an unsigned 1970 timestamp breaks the AI-auth signature). One-shot
    timeout fallback so a dead NTP still connects (best-effort). */
 #define NTP_GATE_TIMEOUT_MS  15000
-
-/* Sanity floor for the wall clock: reject a bogus sync that would set the
-   clock back to ~1970; such a sync is not marked valid and the timeout
-   fallback still fires. */
-#define WALL_CLOCK_FLOOR_SEC  1750219200ULL
 
 typedef struct {
     app_sys_state_t state;
@@ -163,15 +159,18 @@ static void on_ntp_synced(const app_event_t *evt, void *ctx)
         return;
     }
     memcpy(&now, payload, sizeof(now));
-    if (now < WALL_CLOCK_FLOOR_SEC) {
+    if (!joyinside_time_is_valid()) {
         joyinside_log_warn(TAG, "NTP gate: synced time %llu looks bogus, ignoring",
                            (unsigned long long)now);
         return;
     }
-    /* Record the sync (a later NET_READY can then release immediately), and
-       release the gate if currently armed. */
+    bool gate_was_armed = c->ntp_gate_armed;
     c->ntp_synced = true;
     release_cloud_connect(c);
+    if (!gate_was_armed && !c->ai_cloud_up) {
+        joyinside_log_info(TAG, "Late time sync: reconnecting AI cloud");
+        app_event_post(APP_EVT_CLOUD_CONNECT);
+    }
 }
 
 static void on_cloud_connect(const app_event_t *evt, void *ctx)
@@ -179,8 +178,10 @@ static void on_cloud_connect(const app_event_t *evt, void *ctx)
     (void)evt;
     app_system_ctx_t *c = (app_system_ctx_t *)ctx;
     joyinside_log_info(TAG, "Cloud connect: requested");
-    /* Phase 3+: svc_iot_cloud / svc_ai_cloud connect and post *_CONNECTED. */
-    sys_set_state(c, APP_SYS_CLOUD_NOT_CONNECTED);
+    /* 控制云仍在线时保持云连接状态。 */
+    if (!c->ai_cloud_up && !c->iot_cloud_up) {
+        sys_set_state(c, APP_SYS_CLOUD_NOT_CONNECTED);
+    }
 }
 
 static void on_wakeup(const app_event_t *evt, void *ctx)

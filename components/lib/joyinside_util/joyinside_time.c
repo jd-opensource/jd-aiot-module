@@ -14,6 +14,8 @@
 
 static const char *TAG = "js_time";
 
+#define WALL_CLOCK_FLOOR_SEC 1750219200ULL
+
 uint64_t joyinside_get_tick_ms(void)
 {
     /* Widen to uint64 before scaling: 32-bit tick * period overflows at ~42.9 days. */
@@ -31,6 +33,11 @@ uint64_t joyinside_get_timestamp_ms(void)
 uint64_t joyinside_get_timestamp_sec(void)
 {
     return joyinside_get_timestamp_ms()/1000;
+}
+
+bool joyinside_time_is_valid(void)
+{
+    return joyinside_get_timestamp_sec() >= WALL_CLOCK_FLOOR_SEC;
 }
 
 void joyinside_timestamp_ms_str(char buf[32])

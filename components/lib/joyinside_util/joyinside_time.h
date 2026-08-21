@@ -1,12 +1,14 @@
 #ifndef __JOYINSIDE_H
 #define __JOYINSIDE_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 uint64_t joyinside_get_tick_ms(void);
 
 uint64_t joyinside_get_timestamp_ms(void);
 uint64_t joyinside_get_timestamp_sec(void);
+bool joyinside_time_is_valid(void);
 
 void joyinside_timestamp_ms_str(char buf[32]);
 void joyinside_timestamp_sec_str(char buf[32]);

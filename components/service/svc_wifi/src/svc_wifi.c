@@ -7,6 +7,7 @@
 #include <time.h>
 
 #include "joyinside_log.h"
+#include "joyinside_time.h"
 #include "esp_sntp.h"
 
 #include "wifi_manager.h"
@@ -79,6 +80,16 @@ static void on_wifi_event(wifi_manager_event_t evt, void *ctx)
     }
 }
 
+static void on_iot_cloud_connected(const app_event_t *evt, void *ctx)
+{
+    (void)evt;
+    (void)ctx;
+    if (s_sntp_started && !joyinside_time_is_valid()) {
+        joyinside_log_info(TAG, "Control cloud restored, restarting SNTP");
+        esp_sntp_restart();
+    }
+}
+
 static void on_connect_start(const app_event_t *evt, void *ctx)
 {
     (void)evt;
@@ -107,6 +118,7 @@ static esp_err_t svc_wifi_init(void *ctx)
     }
     wifi_manager_set_event_cb(on_wifi_event, NULL);
     app_event_subscribe(APP_EVT_WIFI_CONNECT_START, on_connect_start, ctx);
+    app_event_subscribe(APP_EVT_IOT_CLOUD_CONNECTED, on_iot_cloud_connected, ctx);
     joyinside_log_info(TAG, "Init 'svc_wifi': wifi manager up");
     return ESP_OK;
 }
