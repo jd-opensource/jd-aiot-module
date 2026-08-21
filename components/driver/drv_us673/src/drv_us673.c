@@ -536,7 +536,12 @@ void play_data_write(const uint8_t *data, int len, bool require_book)
         s_g.round_gen = s_g.owner_gen;   /* buffered stream belongs to the current post-wake round */
         play_ring_write(data, len);
         s_g.stat.in += len;
-        s_g.cloud.prompt_follow_feed = true;   /* 云 TTS 数据在提示音期间进 ring:播完允许无缝续播 */
+        /* 仅云 TTS 数据(require_book=false)允许提示音播完无缝续播;书流残留
+           (require_book=true,提示音未接管书时误入)不得触发续播——否则提示音
+           播完会以 0x0201 续播书流中间段,再打断易致 US673 死机。 */
+        if (!require_book) {
+            s_g.cloud.prompt_follow_feed = true;
+        }
         return;
     }
 
