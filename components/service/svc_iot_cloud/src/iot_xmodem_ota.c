@@ -10,6 +10,7 @@
 
 #include "joyinside_log.h"
 
+#include "app_event.h"
 #include "app_mem.h"
 #include "app_task.h"
 #include "app_task_prio.h"
@@ -663,6 +664,7 @@ static void on_read_ota_start(uint16_t action_id, const uint8_t *payload, uint16
     if (payload && len >= 1) {
         joyinside_log_info(TAG, "READ_OTA_START: host requested (ver_len=%u)", (unsigned)payload[0]);
     }
+    app_event_post(APP_EVT_OTA_START);   /* stop audiobook before MCU XMODEM OTA */
 
     /* Streaming session active: serve the image straight from the download ring.
        The session context is published by the xcp worker and freed only by the

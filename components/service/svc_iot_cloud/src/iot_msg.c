@@ -145,6 +145,7 @@ static void ota_action_handle(void *client, const char *id, xiot_query_action_pa
                 result.status = 0;
                 result.description = "OK";
                 iot_ota_set_firm_ver(ota_param.version);
+                app_event_post(APP_EVT_OTA_START);   /* stop audiobook before flashing */
                 joyinside_ota_start(ota_param.url, iot_ota_state_report, ota_param.md5, NULL);
             }
         } else if (ota_param.fireware_size > MCU_FW_LOCAL_MAX_SIZE) {
@@ -160,6 +161,7 @@ static void ota_action_handle(void *client, const char *id, xiot_query_action_pa
             } else {
                 result.status = 0;
                 result.description = "OK";
+                app_event_post(APP_EVT_OTA_START);   /* stop audiobook before MCU stream OTA */
                 xiot_ota_param_t *param = (xiot_ota_param_t *)app_mem_calloc_psram(1, sizeof(*param));
                 if (param) {
                     memcpy(param, &ota_param, sizeof(*param));
@@ -195,6 +197,7 @@ static void ota_action_handle(void *client, const char *id, xiot_query_action_pa
             } else {
                 result.status = 0;
                 result.description = "OK";
+                app_event_post(APP_EVT_OTA_START);   /* stop audiobook before MCU local OTA */
                 xiot_ota_param_t *param = (xiot_ota_param_t *)app_mem_calloc_psram(1, sizeof(*param));
                 if (param) {
                     memcpy(param, &ota_param, sizeof(*param));

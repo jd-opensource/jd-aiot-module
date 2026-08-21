@@ -54,6 +54,7 @@ typedef enum {
 
     /* System control */
     APP_EVT_SYS_STATE_CHANGED,    /*!< app_system state changed; payload is uint8_t app_sys_state_t */
+    APP_EVT_OTA_START,            /*!< OTA requested (combined/MCU); stop audiobook before flashing */
     APP_EVT_REBOOT,               /*!< Reboot the device */
     APP_EVT_FACTORY_RESET,        /*!< Clear config and reboot */
     APP_EVT_SLEEP,                /*!< Enter deep sleep; wake via IO2 (EXT1) = reset */

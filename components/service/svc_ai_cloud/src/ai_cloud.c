@@ -186,6 +186,15 @@ static void on_us673_restarted(const app_event_t *evt, void *ctx)
     ai_book_on_us673_restart();
 }
 
+/* OTA 即将刷写 ESP32/US673:停掉有声书(下载+播放),避免升级期间书流
+   继续 feed / 占用 CIAS 通道。停在事件泵任务,ai_book_stop 内部有锁。 */
+static void on_ota_start(const app_event_t *evt, void *ctx)
+{
+    (void)evt;
+    (void)ctx;
+    ai_book_stop();
+}
+
 static bool on_prompt_takeover(void *ctx)
 {
     (void)ctx;
@@ -290,6 +299,12 @@ static esp_err_t ai_cloud_init(void *ctx)
     err = app_event_subscribe(APP_EVT_US673_RESTARTED, on_us673_restarted, ctx);
     if (err != ESP_OK) {
         joyinside_log_err(TAG, "Failed to subscribe APP_EVT_US673_RESTARTED: %s", esp_err_to_name(err));
+        return err;
+    }
+
+    err = app_event_subscribe(APP_EVT_OTA_START, on_ota_start, ctx);
+    if (err != ESP_OK) {
+        joyinside_log_err(TAG, "Failed to subscribe APP_EVT_OTA_START: %s", esp_err_to_name(err));
         return err;
     }
 
