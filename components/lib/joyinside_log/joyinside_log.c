@@ -52,19 +52,29 @@ void joyinside_log_set_level_tag(const char *tag, int level)
 
 void joyinside_log_silence_idf_noise(void)
 {
-    /* Mute noisy IDF components to WARN so real failures surface. "wifi" is
-     * kept on purpose: wifi_manager (TAG="wifi") logs wanted INFO lines. */
+    /* Wi-Fi 协议栈全部静音(所有 wifi 协议栈日志都不打):D 级日志
+       (bcnd/eb 等)在 UART0 115200 下刷屏,阻塞 Wi-Fi 任务拖慢下载。 */
+    static const char * const wifi_stack_tags[] = {
+        "wifi",
+        "wifi_init",
+        "wifi_init_default",
+        "pp",
+        "net80211",
+        "phy_init",
+    };
+    for (size_t i = 0; i < sizeof(wifi_stack_tags) / sizeof(wifi_stack_tags[0]); i++) {
+        esp_log_level_set(wifi_stack_tags[i], ESP_LOG_NONE);
+    }
+
+    /* 其余 noisy IDF 组件压到 WARN,真实故障仍可见。 */
     static const char * const noisy_tags[] = {
         "nvs",
         "esp_netif_lwip",
         "esp_netif_handlers",
         "esp_netif_objects",
-        "wifi_init",
-        "wifi_init_default",
         "event",
         "efuse",
         "efuse_init",
-        "phy_init",
         "gpio",
         "intr_alloc",
         "temperature_sensor",
@@ -81,8 +91,6 @@ void joyinside_log_silence_idf_noise(void)
         "esp_psram",
         "octal_psram",
         "mmu_psram",
-        "pp",
-        "net80211",
         "boot",
         "esp_image",
         "qio_mode",
