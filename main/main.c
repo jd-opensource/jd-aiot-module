@@ -145,7 +145,7 @@ static void ble_config_cb(void *usr_data, const char *server_url, const char *ce
     }
 
     if ((ssid != NULL) && (psk != NULL)) {
-        if (wifi_manager_save_config(ssid, psk) != HAL_OK) {
+        if (wifi_manager_save_config(ssid, psk) != ESP_OK) {
             hal_log_err("save ssid/psk to nvs failed");
             wifi_manager_clear_config();
             event_manager_post_event(SYSTEM_EVENT_REBOOT, NULL, 0, portMAX_DELAY);

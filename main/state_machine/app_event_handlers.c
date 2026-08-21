@@ -10,6 +10,7 @@
 #include "hal_kv_db.h"
 
 #include "esp_err.h"
+#include "esp_wifi.h"
 #include "nimble_app.h"
 #include "nimble_client.h"
 #include "esp_mac.h"
@@ -146,13 +147,7 @@ static void wifi_connect_start(void)
     if (wifi_manager_is_connected()) {
         return;
     }
-    if (wifi_manager_is_connecting()) {
-        hal_log_warn("wifi is connecting, Disconnecting!");
-        // event_manager_post_event(SYSTEM_EVENT_WIFI_CONNECT_FAILED, NULL, 0, portMAX_DELAY);
-        // return;
-        stop_reconnect_timer();
-        esp_wifi_disconnect();
-    }
+    /* wifi_manager_connect tears down an in-progress connection itself */
 
     esp_err_t err = esp_wifi_set_ps(WIFI_PS_NONE);
     if (err != ESP_OK) {
@@ -277,7 +272,7 @@ static uint8_t g_adv_running = 0;
 static void config_mode_timeout(void *p) 
 {
     hal_log_warn("ble pairing timeout!, trigger SYSTEM_EVENT_BLE_NETWORK_TIMEOUT event");
-    if (wifi_manager_clear_config()) {
+    if (wifi_manager_clear_config() != ESP_OK) {
         hal_log_err("wifi_manager_clear_config failed");
     }
     event_manager_post_event(SYSTEM_EVENT_BLE_NETWORK_TIMEOUT, NULL, 0, portMAX_DELAY);
@@ -463,7 +458,6 @@ static void system_event_handler(void *handler_args, esp_event_base_t base, int3
                     }
                 }
 
-                protocol_req_notify_all();
                 // event_manager_post_event(SYSTEM_EVENT_STOP_BLE_PROV, NULL, 0, portMAX_DELAY);
             }
         break;

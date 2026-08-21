@@ -2,11 +2,11 @@
 #include <stdlib.h>
 #include <sys/time.h>
 #include "esp_system.h"
+#include "esp_wifi.h"
 #include "wifi_manager.h"
 #include "dev_info.h"
 #include "hal_log.h"
 #include "uart_factory.h"
-#include "wifi_manager.h"
 #include "object_model.h"
 
 #include "version.h"
@@ -207,7 +207,7 @@ void uart_factory_rapid_test_cmd(uint8_t *payload, uint16_t payload_len, void *u
     memcpy(ssid, payload, payload_len);
     ssid[payload_len] = '\0';  // 确保字符串结尾
 
-    int rssi = wifi_scan_target(ssid);
+    int rssi = wifi_manager_scan_target(ssid);
     if (rssi == -127) {
         hal_log_warn("SSID not found");
         rssi = 0;
