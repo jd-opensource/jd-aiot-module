@@ -32,8 +32,8 @@ static const char *TAG = "iot_xmodem_ota";
 /* True across the whole logical MCU OTA; guards a second OTA / file delete.
    Set by the xcp worker (check-then-set is race-free on that single thread);
    cleared by the handshake callback, the transfer-end callback (RX task) or
-   the streaming download worker when it aborts. Volatile bool writes are
-   atomic, so a late clear from another task is safe. */
+   the streaming download worker when it aborts. Worker cleanup must confirm
+   it still owns s_stream before clearing a later session. */
 static volatile bool s_running;
 
 static bool stream_is_active(void);
@@ -202,22 +202,25 @@ static int stream_get_block(uint32_t offset, uint8_t *buffer, size_t len, void *
         return XMODEM_BLOCK_ERROR;
     }
 
+    xSemaphoreTake(c->lock, portMAX_DELAY);
+    if (c->abort || (c->download_done && !c->download_ok)) {
+        xSemaphoreGive(c->lock);
+        joyinside_log_err(TAG, "stream: source failed");
+        return XMODEM_BLOCK_ERROR;
+    }
     /* 主机重试时返回同一块数据。 */
     if (c->last_block_valid && offset == c->last_block_offset) {
         memcpy(buffer, c->last_block, len);
+        xSemaphoreGive(c->lock);
         return XMODEM_BLOCK_READY;
     }
 
-    xSemaphoreTake(c->lock, portMAX_DELAY);
     size_t remaining = c->params.fireware_size - c->delivered;
     size_t need = (len < remaining) ? len : remaining;
-    bool have = (c->count >= need) && (need == len || c->download_done);
+    bool final_block = remaining <= len;
+    bool have = (c->count >= need) && (!final_block || c->download_done);
     if (!have) {
         xSemaphoreGive(c->lock);
-        if (c->abort || (c->download_done && !c->download_ok)) {
-            joyinside_log_err(TAG, "stream: source failed");
-            return XMODEM_BLOCK_ERROR;
-        }
         return XMODEM_BLOCK_PENDING;
     }
     for (size_t i = 0; i < need; i++) {
@@ -290,6 +293,13 @@ static int stream_recv_cb(void *param, unsigned char *buf, int len, int offset, 
     }
     if (stream_ring_push(c, buf, (size_t)len) != 0) {
         return -1;
+    }
+    uint32_t downloaded = (uint32_t)(offset + len);
+    uint32_t progress = (uint32_t)((uint64_t)downloaded * 100 / c->params.fireware_size);
+    uint32_t previous = (uint32_t)((uint64_t)offset * 100 / c->params.fireware_size);
+    if (progress == 100 || progress / 10 != previous / 10) {
+        joyinside_log_info(TAG, "stream: download progress %u%% (%u/%u bytes)",
+                           progress, downloaded, (unsigned)c->params.fireware_size);
     }
     xSemaphoreGive(c->data_sem);   /* wake hint for the consumer */
     return 0;
@@ -375,8 +385,10 @@ static void stream_download_task(void *arg)
     if (c->md5_init) {
         mbedtls_md5_free(&c->md5_ctx);
     }
+    xSemaphoreTake(c->lock, portMAX_DELAY);
     c->download_ok = (ret == 0);
     c->download_done = true;
+    xSemaphoreGive(c->lock);
     xSemaphoreGive(c->data_sem);   /* wake the consumer: stream ended (ok or not) */
 
     joyinside_log_info(TAG, "stream: download %s (%u bytes, crc32=0x%08X)",
@@ -417,10 +429,10 @@ static void stream_download_task(void *arg)
        never-started watchdog above. */
     xSemaphoreTake(s_stream_lock, portMAX_DELAY);
     if (s_stream == c) {
+        s_running = false;
         s_stream = NULL;
     }
     xSemaphoreGive(s_stream_lock);
-    s_running = false;
     vSemaphoreDelete(c->lock);
     vSemaphoreDelete(c->data_sem);
     vSemaphoreDelete(c->space_sem);

@@ -46,6 +46,12 @@ static int download_recv_cb(void *param, unsigned char *buf, int len, int offset
         mbedtls_md5_update(&ctx->md5_ctx, buf, len);
     }
     ctx->download_size += len;
+    int progress = (offset + len) * 100 / content_length;
+    int previous = offset * 100 / content_length;
+    if (progress == 100 || progress / 10 != previous / 10) {
+        joyinside_log_info(TAG, "download progress %d%% (%d/%d bytes)",
+                           progress, offset + len, content_length);
+    }
     return 0;
 }
 
