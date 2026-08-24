@@ -598,6 +598,12 @@ void ai_session_on_ws_data(const esp_websocket_event_data_t *data)
     if (!data) {
         return;
     }
+    if (drv_us673_is_ota_running() &&
+        (data->op_code == 0x00 || data->op_code == WS_TRANSPORT_OPCODES_TEXT ||
+         data->op_code == WS_TRANSPORT_OPCODES_BINARY)) {
+        s_text_data_len = 0;
+        return;
+    }
     switch (data->op_code) {
     case 0x00:   /* continuation frame */
         break;

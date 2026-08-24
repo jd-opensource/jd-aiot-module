@@ -299,11 +299,13 @@ esp_err_t iot_us673_ota_start(uint32_t mcu_size)
     _g.running = true;
     _g.mcu_size = mcu_size;
     _g.result = -1;
-    esp_err_t err = drv_us673_ota_begin();
-    if (err != ESP_OK) {
-        joyinside_log_err(TAG, "US673 OTA channel takeover failed: %s", esp_err_to_name(err));
-        _g.running = false;
-        return err;
+    if (!drv_us673_is_ota_running()) {
+        esp_err_t err = drv_us673_ota_begin();
+        if (err != ESP_OK) {
+            joyinside_log_err(TAG, "US673 OTA channel takeover failed: %s", esp_err_to_name(err));
+            _g.running = false;
+            return err;
+        }
     }
 
     app_task_spec_t spec = {
@@ -317,7 +319,6 @@ esp_err_t iot_us673_ota_start(uint32_t mcu_size)
     if (app_task_create(&spec, NULL, &_g.task_handle) != ESP_OK) {
         joyinside_log_err(TAG, "US673 OTA task create failed");
         _g.running = false;
-        drv_us673_ota_abort();   /* never started: reopen the channel */
         return ESP_ERR_NO_MEM;
     }
     return ESP_OK;

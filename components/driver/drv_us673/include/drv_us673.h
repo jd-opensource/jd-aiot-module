@@ -199,7 +199,7 @@ bool drv_us673_get_wake_enable(void);             /*!< current mic/wake-enable s
 void drv_us673_ota_resume(void);                   /*!< MCU OTA 结束后恢复唤醒开关 */
 bool drv_us673_get_last_wake_rms(float *rms);     /*!< 0x0102 wake-energy RMS (normalized 0..1); false if US673 sent none */
 esp_err_t drv_us673_ota_begin(void);               /*!< Exclusively quiesce CIAS audio and enter US673 OTA mode */
-void drv_us673_ota_abort(void);                     /*!< 组合 OTA 异常时保持静默等待重启 */
+void drv_us673_ota_abort(void);                     /*!< OTA worker 未启动时解除通道占用 */
 bool drv_us673_is_ota_running(void);               /*!< current OTA-in-progress state (rx path reads unlocked) */
 bool drv_us673_mic_stop(void);                    /*!< Queue CIAS EXIT_WAKE_UP to stop recording at the source */
 void drv_us673_power_on(void);                    /*!< IO9 low = on */

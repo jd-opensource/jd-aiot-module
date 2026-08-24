@@ -757,11 +757,7 @@ esp_err_t drv_us673_ota_begin(void)
     }
 
     xSemaphoreTake(s_g.tx_mutex, portMAX_DELAY);
-    if (s_g.ota_running) {
-        xSemaphoreGive(s_g.tx_mutex);
-        return ESP_OK;
-    }
-    if (s_bridge_active || s_g.factory_transition) {
+    if (s_bridge_active || s_g.ota_running || s_g.factory_transition) {
         xSemaphoreGive(s_g.tx_mutex);
         return ESP_ERR_INVALID_STATE;
     }
@@ -771,6 +767,7 @@ esp_err_t drv_us673_ota_begin(void)
     if (err != ESP_OK) {
         s_g.ota_running = false;
         xSemaphoreGive(s_g.tx_mutex);
+        joyinside_log_err(TAG, "OTA 静默等待 UART 失败: %s", esp_err_to_name(err));
         return err;
     }
     uint8_t disabled = 0;
@@ -778,13 +775,16 @@ esp_err_t drv_us673_ota_begin(void)
     bool mic_queued = cias_queue_mic_stop(true);
     bool stop_queued = cias_send_ex(BYLE_CODEC_INTERRUPT_TTS_PLAY, DEF_FILL, 0, NULL, true);
     if (!wake_queued || !mic_queued || !stop_queued) {
+        xQueueReset(s_g.tx_queue);
         s_g.ota_running = false;
         xSemaphoreGive(s_g.tx_mutex);
+        joyinside_log_err(TAG, "OTA 静默控制入队失败");
         return ESP_FAIL;
     }
     engine_post(PM_CTRL, PC_OTA_BEGIN, 0, NULL, 0);
     xSemaphoreGive(s_g.tx_mutex);
     drv_us673_encode_reset();
+    joyinside_log_info(TAG, "US673 CIAS 已进入 OTA 静默");
     return ESP_OK;
 }
 
@@ -798,7 +798,7 @@ void drv_us673_ota_resume(void)
 
 void drv_us673_ota_abort(void)
 {
-    /* 组合 OTA 失败后保持静默等待重启。 */
+    s_g.ota_running = false;
 }
 
 bool drv_us673_is_ota_running(void)

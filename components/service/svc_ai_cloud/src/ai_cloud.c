@@ -160,7 +160,6 @@ static void on_ai_cloud_connected(const app_event_t *evt, void *ctx)
     (void)evt;
     (void)ctx;
     if (drv_us673_is_ota_running()) {
-        (void)ai_ws_client_disconnect();
         return;
     }
     /* 云端恢复后，下一次离线允许重新提示网络失败。 */
@@ -220,14 +219,13 @@ static void on_ota_start(const app_event_t *evt, void *ctx)
 {
     (void)evt;
     (void)ctx;
-    if (drv_us673_ota_begin() != ESP_OK) {
+    if (!drv_us673_is_ota_running() && drv_us673_ota_begin() != ESP_OK) {
         joyinside_log_err(TAG, "OTA voice quiesce failed");
     }
     ai_offline_keyword_on_wake(false);
     ai_reconnect_suppress(true);
     ai_dialogue_end_session(false);
     ai_book_stop();
-    (void)ai_ws_client_disconnect();
 }
 
 static void on_mcu_ota_end(const app_event_t *evt, void *ctx)
