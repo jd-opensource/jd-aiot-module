@@ -1198,6 +1198,29 @@ static void engine_prompt_begin(prompt_request_t *req)
     }
 }
 
+static void book_ring_align_resume(void)
+{
+    int scan_len = s_g.ring.used;
+    if (scan_len > BOOK_LEAD_SCAN_MAX) {
+        scan_len = BOOK_LEAD_SCAN_MAX;
+    }
+    if (scan_len < 8) {
+        return;
+    }
+
+    scan_len = play_ring_peek(s_g.prompt.buf, scan_len);
+    int fs = 0;
+    int frame_len = book_find_frame_pair(s_g.prompt.buf, scan_len, &fs);
+    if (frame_len <= 0) {
+        joyinside_log_warn(TAG, "Audiobook resume frame not found, feed raw");
+        return;
+    }
+    if (fs > 0) {
+        play_ring_drop(fs);
+    }
+    joyinside_log_info(TAG, "Audiobook resume aligned, drop=%d frame=%d", fs, frame_len);
+}
+
 static bool engine_restore_book_after_prompt(void)
 {
     bool restore = s_g.cloud.prompt_resume_book && s_g.cloud.is_book;
@@ -1206,6 +1229,9 @@ static bool engine_restore_book_after_prompt(void)
         return false;
     }
 
+    if (s_g.ring.used > 0) {
+        book_ring_align_resume();
+    }
     s_g.play_started = s_g.ring.used > 0;
     s_g.play = s_g.play_started ? PLAY_CLOUD : PLAY_IDLE;
     if (s_g.play_started) {
