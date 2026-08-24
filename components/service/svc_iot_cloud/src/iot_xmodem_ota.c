@@ -18,6 +18,7 @@
 #include "at_uart_service.h"
 #include "drv_at_uart.h"
 #include "xmodem.h"          /* joyinside_calculate_file_crc32 */
+#include "xmodem_transmitter.h" /* 流式块源返回状态 */
 #include "http_util.h"       /* streaming download */
 #include "mbedtls/md5.h"
 #include "at_cmd_ids.h"
@@ -80,7 +81,6 @@ bool iot_xmodem_ota_is_running(void)
 #define STREAM_RING_SIZE_FALLBACK (64 * 1024)  /* OOM 时降级 */
 #define STREAM_BLOCK_SIZE        1024          /* XMODEM-1K block for >1M firmware */
 #define STREAM_PUSH_TIMEOUT_MS   30000         /* producer: ring full this long -> abort */
-#define STREAM_GET_TIMEOUT_MS    60000         /* consumer: no data this long -> abort (含续传重连窗口) */
 #define STREAM_NO_REQUEST_MS     30000         /* downloaded but host never requested -> abort */
 #define STREAM_DL_MAX_RETRY      8             /* 下载失败重试次数 (断点续传) */
 #define STREAM_DL_RETRY_DELAY_MS 1000          /* 重试间隔 */
@@ -102,7 +102,7 @@ typedef struct {
     volatile bool     transfer_started;  /* READ_OTA_START served and committed */
     uint32_t          dl_range_start;   /* 本次下载请求的起始偏移 (0=全量, >0=Range 续传) */
     uint32_t          skip;        /* 全量重下时丢弃的前缀字节数 (= 已推送 delivered) */
-    bool              range_supported;  /* 服务器是否支持 Range (206) */
+    bool              range_unsupported; /* 服务器已明确忽略 Range */
     uint32_t          crc;         /* running CRC32 (init 0xFFFFFFFF, final ^0xFFFFFFFF) */
     /* 最近一块的副本: XMODEM 主机 NACK / ACK 超时会重试同一块 (再次 get_block 同偏移)。
        环形缓冲是流式的, 已 pop 的数据无法重取, 所以必须缓存副本供重试, 否则重试时
@@ -175,42 +175,6 @@ static int stream_ring_push(mcu_stream_ctx_t *c, const uint8_t *data, size_t len
     return 0;
 }
 
-/* Wait until `need` bytes are available; require_done additionally waits for the
-   download to finish (used for the final partial block, so the 0x1A padding is
-   only applied at true end of stream). 0 ok, -1 on abort/failure/timeout. */
-static int stream_wait_data(mcu_stream_ctx_t *c, size_t need, bool require_done,
-                            TickType_t deadline)
-{
-    for (;;) {
-        if (c->abort || (c->download_done && !c->download_ok)) {
-            joyinside_log_err(TAG, "stream: source failed");
-            return -1;
-        }
-        xSemaphoreTake(c->lock, portMAX_DELAY);
-        bool have = (c->count >= need) && (!require_done || c->download_done);
-        xSemaphoreGive(c->lock);
-        if (have) {
-            return 0;
-        }
-        if (xTaskGetTickCount() > deadline) {
-            joyinside_log_err(TAG, "stream: data wait timeout");
-            return -1;
-        }
-        xSemaphoreTake(c->data_sem, pdMS_TO_TICKS(50));
-    }
-}
-
-static void stream_ring_pop(mcu_stream_ctx_t *c, uint8_t *out, size_t len)
-{
-    xSemaphoreTake(c->lock, portMAX_DELAY);
-    for (size_t i = 0; i < len; i++) {
-        out[i] = c->ring[c->tail];
-        c->tail = (c->tail + 1) % c->ring_size;
-    }
-    c->count -= len;
-    xSemaphoreGive(c->lock);
-}
-
 /* 清空环形缓冲。续传/重下前必须调用: ring 里残留的是旧下载的数据, 不清空的话
    消费端先消费残留、再消费续传推入的同一段数据 -> 接收端把一段写两次 ->
    固件内容错位 (实测: 16MB 固件续传后插入 473KB 重复段, 尾部全错位)。 */
@@ -223,36 +187,46 @@ static void stream_ring_reset(mcu_stream_ctx_t *c)
     xSemaphoreGive(c->lock);
 }
 
-/* XMODEM block source (drv_at_uart streaming prepare): runs on the UART1 RX task,
-   blocks (bounded) until the download worker has produced the block. */
+/* XMODEM 块源无数据时立即返回，保证 UART 任务能处理取消字节。 */
 static int stream_get_block(uint32_t offset, uint8_t *buffer, size_t len, void *ctx)
 {
     mcu_stream_ctx_t *c = (mcu_stream_ctx_t *)ctx;
     if (!c || c->abort) {
-        return -1;
+        return XMODEM_BLOCK_ERROR;
     }
     if (len > STREAM_BLOCK_SIZE) {
         joyinside_log_err(TAG, "stream: get_block len %u > %u", (unsigned)len,
                           (unsigned)STREAM_BLOCK_SIZE);
-        return -1;
+        return XMODEM_BLOCK_ERROR;
     }
 
-    /* 主机 NACK / ACK 超时后的重试: 同一偏移再次请求 -> 返回副本, 不重取环形缓冲。 */
+    /* 主机重试时返回同一块数据。 */
     if (c->last_block_valid && offset == c->last_block_offset) {
         memcpy(buffer, c->last_block, len);
-        return 0;
+        return XMODEM_BLOCK_READY;
     }
 
-    TickType_t deadline = xTaskGetTickCount() + pdMS_TO_TICKS(STREAM_GET_TIMEOUT_MS);
+    xSemaphoreTake(c->lock, portMAX_DELAY);
     size_t remaining = c->params.fireware_size - c->delivered;
     size_t need = (len < remaining) ? len : remaining;
-    if (stream_wait_data(c, need, need < len, deadline) != 0) {
-        return -1;
+    bool have = (c->count >= need) && (need == len || c->download_done);
+    if (!have) {
+        xSemaphoreGive(c->lock);
+        if (c->abort || (c->download_done && !c->download_ok)) {
+            joyinside_log_err(TAG, "stream: source failed");
+            return XMODEM_BLOCK_ERROR;
+        }
+        return XMODEM_BLOCK_PENDING;
     }
-    if (need > 0) {
-        stream_ring_pop(c, buffer, need);
-        c->delivered += need;
+    for (size_t i = 0; i < need; i++) {
+        buffer[i] = c->ring[c->tail];
+        c->tail = (c->tail + 1) % c->ring_size;
     }
+    c->count -= need;
+    c->delivered += need;
+    xSemaphoreGive(c->lock);
+    xSemaphoreGive(c->space_sem);
+
     if (need < len) {
         /* Final short block: pad with CTRL-Z as XMODEM requires. */
         memset(buffer + need, CTRL_Z, len - need);
@@ -261,7 +235,7 @@ static int stream_get_block(uint32_t offset, uint8_t *buffer, size_t len, void *
     c->last_block_offset = offset;
     c->last_block_valid = true;
     memcpy(c->last_block, buffer, len);
-    return 0;
+    return XMODEM_BLOCK_READY;
 }
 
 /* ── download worker (owns and frees the ctx) ───────────────────────────── */
@@ -280,7 +254,7 @@ static int stream_recv_cb(void *param, unsigned char *buf, int len, int offset, 
         if (c->dl_range_start > 0) {
             joyinside_log_warn(TAG, "stream: server ignores Range, full re-download, skip %u",
                                (unsigned)c->delivered);
-            c->range_supported = false;
+            c->range_unsupported = true;
             c->skip = (uint32_t)c->delivered;
         }
     } else if ((uint32_t)content_length == c->params.fireware_size - c->dl_range_start) {
@@ -371,7 +345,10 @@ static void stream_download_task(void *arg)
         if (ret == 0 || c->abort) {
             break;
         }
-        full = !c->range_supported;   /* 服务器无 Range -> 转全量重下; 否则续传 */
+        if (ret == HTTP_UTIL_ERR_RANGE_UNSUPPORTED) {
+            c->range_unsupported = true;
+        }
+        full = c->range_unsupported || c->delivered == 0;
         joyinside_log_warn(TAG, "stream: download failed (attempt %d): %s, retry in %dms",
                  attempt, full ? "server has no Range support" : "will resume from offset",
                  STREAM_DL_RETRY_DELAY_MS);
