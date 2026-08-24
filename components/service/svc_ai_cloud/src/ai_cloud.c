@@ -38,6 +38,9 @@ static void connect_task(void *arg)
         goto done;
     }
 
+    if (drv_us673_is_ota_running()) {
+        goto done;
+    }
     if (ai_ws_client_connect() != ESP_OK) {
         joyinside_log_err(TAG, "AI cloud WebSocket connect failed");
         app_event_post(APP_EVT_AI_CLOUD_ERROR);
@@ -55,6 +58,9 @@ static void on_cloud_connect(const app_event_t *evt, void *ctx)
     (void)evt;
     (void)ctx;
 
+    if (drv_us673_is_ota_running()) {
+        return;
+    }
     /* Debounce: s_connecting + ai_ws_client_is_active() cover the whole window,
        so a repeated CLOUD_CONNECT never spawns a duplicate connect. Runs on the
        event-pump task — flag needs no lock. */
@@ -89,6 +95,11 @@ static void on_near_wake_win(const app_event_t *evt, void *ctx)
 {
     (void)evt;
     (void)ctx;
+
+    if (drv_us673_is_ota_running()) {
+        drv_us673_wake_acknowledge();
+        return;
+    }
 
     /* Book barge-in before any player reset: the resume breakpoint must be
        snapshotted while the ring backlog is still intact. */
@@ -148,6 +159,10 @@ static void on_ai_cloud_connected(const app_event_t *evt, void *ctx)
 {
     (void)evt;
     (void)ctx;
+    if (drv_us673_is_ota_running()) {
+        (void)ai_ws_client_disconnect();
+        return;
+    }
     /* 云端恢复后，下一次离线允许重新提示网络失败。 */
     s_offline_failure_announced = false;
     ai_session_clear_ready();
@@ -159,6 +174,9 @@ static void on_ai_cloud_connected(const app_event_t *evt, void *ctx)
 /* 会话静默超时收尾。运行于 chat-timer worker(播放已排空),可安全阻塞写 WS/CIAS。 */
 static void on_chat_timeout(void)
 {
+    if (drv_us673_is_ota_running()) {
+        return;
+    }
     /* 走统一收尾漏斗:停上行、通知云端、清本地状态、发 WRITE_DIALOGUE_STATUS(OVER)。 */
     if (ai_book_has_resume_pending()) {
         /* 无内容轮打断了有声书:从断点续播,不走 voice_exit 收尾(end_session 保留续播上下文)。 */
@@ -178,6 +196,9 @@ static void on_reply_finished(const app_event_t *evt, void *ctx)
     (void)evt;
     (void)ctx;
 
+    if (drv_us673_is_ota_running()) {
+        return;
+    }
     ai_book_on_reply_finished();
 
     /* Reply played out = activity boundary: arm a fresh 15s silence window. */
@@ -188,16 +209,34 @@ static void on_us673_restarted(const app_event_t *evt, void *ctx)
 {
     (void)evt;
     (void)ctx;
+    if (drv_us673_is_ota_running()) {
+        return;
+    }
     ai_book_on_us673_restart();
 }
 
-/* OTA 即将刷写 ESP32/US673:停掉有声书(下载+播放),避免升级期间书流
-   继续 feed / 占用 CIAS 通道。停在事件泵任务,ai_book_stop 内部有锁。 */
+/* OTA 开始后统一关闭语音链路。 */
 static void on_ota_start(const app_event_t *evt, void *ctx)
 {
     (void)evt;
     (void)ctx;
+    if (drv_us673_ota_begin() != ESP_OK) {
+        joyinside_log_err(TAG, "OTA voice quiesce failed");
+    }
+    ai_offline_keyword_on_wake(false);
+    ai_reconnect_suppress(true);
+    ai_dialogue_end_session(false);
     ai_book_stop();
+    (void)ai_ws_client_disconnect();
+}
+
+static void on_mcu_ota_end(const app_event_t *evt, void *ctx)
+{
+    (void)evt;
+    (void)ctx;
+    drv_us673_ota_resume();
+    ai_reconnect_suppress(false);
+    app_event_post(APP_EVT_CLOUD_CONNECT);
 }
 
 static bool on_prompt_takeover(void *ctx)
@@ -214,7 +253,7 @@ static void on_prompt_done(bool took_book,
                            void *ctx)
 {
     (void)ctx;
-    if (!took_book) {
+    if (!took_book || drv_us673_is_ota_running()) {
         return;
     }
     if (reason != DRV_US673_PROMPT_DONE_PLAYED) {
@@ -310,6 +349,10 @@ static esp_err_t ai_cloud_init(void *ctx)
     err = app_event_subscribe(APP_EVT_OTA_START, on_ota_start, ctx);
     if (err != ESP_OK) {
         joyinside_log_err(TAG, "Failed to subscribe APP_EVT_OTA_START: %s", esp_err_to_name(err));
+        return err;
+    }
+    err = app_event_subscribe(APP_EVT_MCU_OTA_END, on_mcu_ota_end, ctx);
+    if (err != ESP_OK) {
         return err;
     }
 

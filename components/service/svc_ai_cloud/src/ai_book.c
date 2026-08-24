@@ -968,6 +968,9 @@ static void book_resume_ctx_clear_locked(void)
 esp_err_t ai_book_start(const char *id, const char *chapter_id,
                         const char *audio_url, bool include_tts, int duration_s)
 {
+    if (drv_us673_is_ota_running()) {
+        return ESP_ERR_INVALID_STATE;
+    }
     if (!id || !chapter_id || !audio_url) {
         return ESP_ERR_INVALID_ARG;
     }
@@ -1023,6 +1026,9 @@ esp_err_t ai_book_start(const char *id, const char *chapter_id,
 
 esp_err_t ai_book_play(void)
 {
+    if (drv_us673_is_ota_running()) {
+        return ESP_ERR_INVALID_STATE;
+    }
     if (book_lazy_init() != 0) {
         return ESP_FAIL;
     }
@@ -1189,6 +1195,9 @@ void ai_book_on_wake(void)
 
 esp_err_t ai_book_resume(void)
 {
+    if (drv_us673_is_ota_running()) {
+        return ESP_ERR_INVALID_STATE;
+    }
     if (!_b.inited) {
         return ESP_OK;
     }

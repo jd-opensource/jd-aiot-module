@@ -35,6 +35,11 @@ static const char *TAG = "iot_xmodem_ota";
    atomic, so a late clear from another task is safe. */
 static volatile bool s_running;
 
+static void mcu_ota_end(void)
+{
+    app_event_post(APP_EVT_MCU_OTA_END);
+}
+
 bool iot_xmodem_ota_is_running(void)
 {
     return s_running;
@@ -411,6 +416,7 @@ static void stream_download_task(void *arg)
                 joyinside_log_err(TAG, "stream: download failed before the host requested");
                 iot_ota_state_report(NULL, OTA_STATE_FAIL, OTA_STATE_RESULT_DOWNLOAD_FAILED, 0);
                 s_running = false;
+                mcu_ota_end();
                 c->abort = true;
                 break;
             }
@@ -418,6 +424,7 @@ static void stream_download_task(void *arg)
                 joyinside_log_warn(TAG, "stream: host never requested the image, aborting");
                 iot_ota_state_report(NULL, OTA_STATE_FAIL, OTA_STATE_RESULT_DOWNLOAD_FAILED, 0);
                 s_running = false;
+                mcu_ota_end();
                 c->abort = true;
                 break;
             }
@@ -455,6 +462,7 @@ static void write_ota_start_rsp(const uint8_t *payload, uint16_t len, void *user
     if (payload == NULL) {
         joyinside_log_warn(TAG, "WRITE_OTA_START: host ack timeout");
         s_running = false;
+        mcu_ota_end();
         if (stream_is_active()) {
             /* Streaming: the download worker keeps pulling into the ring; stop it
                and report, or it would hang forever waiting for a request. */
@@ -467,6 +475,7 @@ static void write_ota_start_rsp(const uint8_t *payload, uint16_t len, void *user
     } else {
         joyinside_log_warn(TAG, "WRITE_OTA_START: host busy (0x%02X)", payload[0]);
         s_running = false;
+        mcu_ota_end();
         if (stream_is_active()) {
             iot_ota_state_report(NULL, OTA_STATE_FAIL, OTA_STATE_RESULT_UPDATE_FAILED, 0);
             stream_cancel();
@@ -654,6 +663,7 @@ static void read_ota_fail(void)
     drv_at_uart_raw_send(AT_CMD_READ_OTA_START_RSP, &fail, 1);
     iot_ota_state_report(NULL, OTA_STATE_FAIL, OTA_STATE_RESULT_WRITE_FLASH_FAILED, 0);
     s_running = false;
+    mcu_ota_end();
     stream_cancel();   /* no-op unless a streaming session is published */
 }
 
@@ -770,6 +780,7 @@ static void on_xmodem_done(bool success, void *ctx)
 {
     (void)ctx;
     s_running = false;
+    mcu_ota_end();
     /* Streaming session: stop the download worker (it frees the ctx). Runs after
        the transmitter closed, so this is the last touch of the session state. */
     stream_cancel();

@@ -27,6 +27,13 @@
 #include "esp_timer.h"
 
 static const char *TAG = "iot_msg";
+static volatile bool s_mcu_preparing;
+
+static void mcu_ota_end(void)
+{
+    s_mcu_preparing = false;
+    app_event_post(APP_EVT_MCU_OTA_END);
+}
 
 /* Queries run on the xcp_client worker thread and reply via param. Property
    read/write and non-OTA actions go through iot_spec; OTA is handled here. */
@@ -70,10 +77,12 @@ static void mcu_local_ota_worker(void *arg)
                       (int)param->fireware_size, param->md5) != 0) {
         joyinside_log_err(TAG, "MCU firmware download failed");
         iot_ota_state_report(NULL, OTA_STATE_FAIL, OTA_STATE_RESULT_DOWNLOAD_FAILED, 0);
+        mcu_ota_end();
     } else if (joyinside_calculate_file_crc32(param->fireware_path,
                                               param->fireware_size, &param->crc32) != 0) {
         joyinside_log_err(TAG, "MCU firmware crc32 failed");
         iot_ota_state_report(NULL, OTA_STATE_FAIL, OTA_STATE_RESULT_VERFICATION_FAILED, 0);
+        mcu_ota_end();
     } else {
         /* Persist only after a good download+crc, so READ_OTA_START never serves a bad image. */
         if (dev_info_set(KV_MCU_OTA_PARAMS, param, sizeof(*param)) != ESP_OK) {
@@ -84,12 +93,15 @@ static void mcu_local_ota_worker(void *arg)
                  param->version, (unsigned)param->crc32);
         if (iot_xmodem_ota_start_at_protocol(param) == 0) {
             /* Ownership transferred to the bridge. */
+            s_mcu_preparing = false;
             vTaskDelete(NULL);
             return;
         }
         joyinside_log_err(TAG, "MCU OTA: start_at_protocol failed");
         iot_ota_state_report(NULL, OTA_STATE_FAIL, OTA_STATE_RESULT_UPDATE_FAILED, 0);
+        mcu_ota_end();
     }
+    s_mcu_preparing = false;
     app_mem_free(param);
     vTaskDelete(NULL);
 }
@@ -104,9 +116,11 @@ static void mcu_stream_ota_worker(void *arg)
         /* Ownership retained on -1: release it here. */
         joyinside_log_err(TAG, "MCU stream OTA start failed");
         iot_ota_state_report(NULL, OTA_STATE_FAIL, OTA_STATE_RESULT_UPDATE_FAILED, 0);
+        mcu_ota_end();
         app_mem_free(param);
     }
     /* On success the stream session owns param (released by its callbacks). */
+    s_mcu_preparing = false;
     vTaskDelete(NULL);
 }
 
@@ -137,7 +151,8 @@ static void ota_action_handle(void *client, const char *id, xiot_query_action_pa
         } else if (strcasecmp(ota_param.type, AC_PIID_FIRMWARE_TYPE_MODEL_STRING) == 0) {
             /* Combined firmware: one download with the ESP32 + US673 images.
                Reject if any OTA phase is already running. */
-            if (joyinside_ota_is_running() || iot_us673_ota_is_running() || iot_xmodem_ota_is_running()) {
+            if (joyinside_ota_is_running() || iot_us673_ota_is_running() ||
+                iot_xmodem_ota_is_running() || s_mcu_preparing) {
                 joyinside_log_warn(TAG, "OTA already in progress, reject duplicate action");
                 result.status = -1;
                 result.description = "ota busy";
@@ -154,13 +169,15 @@ static void ota_action_handle(void *client, const char *id, xiot_query_action_pa
                within 3s); the session setup + download + WRITE_OTA_START run
                on a dedicated worker. Failures surface via the OTA state
                event (iot_ota_state_report), not the action reply. */
-            if (joyinside_ota_is_running() || iot_us673_ota_is_running() || iot_xmodem_ota_is_running()) {
+            if (joyinside_ota_is_running() || iot_us673_ota_is_running() ||
+                iot_xmodem_ota_is_running() || s_mcu_preparing) {
                 joyinside_log_warn(TAG, "OTA already in progress, reject MCU stream OTA action");
                 result.status = -1;
                 result.description = "ota busy";
             } else {
                 result.status = 0;
                 result.description = "OK";
+                s_mcu_preparing = true;
                 app_event_post(APP_EVT_OTA_START);   /* stop audiobook before MCU stream OTA */
                 xiot_ota_param_t *param = (xiot_ota_param_t *)app_mem_calloc_psram(1, sizeof(*param));
                 if (param) {
@@ -176,10 +193,12 @@ static void ota_action_handle(void *client, const char *id, xiot_query_action_pa
                     if (app_task_create(&spec, param, NULL) != ESP_OK) {
                         joyinside_log_err(TAG, "MCU OTA: stream worker task create failed");
                         iot_ota_state_report(NULL, OTA_STATE_FAIL, OTA_STATE_RESULT_UPDATE_FAILED, 0);
+                        mcu_ota_end();
                         app_mem_free(param);
                     }
                 } else {
                     joyinside_log_err(TAG, "MCU OTA: OOM copying params");
+                    mcu_ota_end();
                     result.status = -1;
                     result.description = "OOM";
                 }
@@ -189,7 +208,8 @@ static void ota_action_handle(void *client, const char *id, xiot_query_action_pa
                within 3s), then download + CRC + hand to the XMODEM bridge on
                a dedicated worker task. Failures surface via the OTA state
                event (iot_ota_state_report), not the action reply. */
-            if (joyinside_ota_is_running() || iot_us673_ota_is_running() || iot_xmodem_ota_is_running()) {
+            if (joyinside_ota_is_running() || iot_us673_ota_is_running() ||
+                iot_xmodem_ota_is_running() || s_mcu_preparing) {
                 /* Reject: a transfer may be streaming the /mcu image we'd delete. */
                 joyinside_log_warn(TAG, "OTA already in progress, reject MCU OTA action");
                 result.status = -1;
@@ -197,6 +217,7 @@ static void ota_action_handle(void *client, const char *id, xiot_query_action_pa
             } else {
                 result.status = 0;
                 result.description = "OK";
+                s_mcu_preparing = true;
                 app_event_post(APP_EVT_OTA_START);   /* stop audiobook before MCU local OTA */
                 xiot_ota_param_t *param = (xiot_ota_param_t *)app_mem_calloc_psram(1, sizeof(*param));
                 if (param) {
@@ -217,10 +238,12 @@ static void ota_action_handle(void *client, const char *id, xiot_query_action_pa
                     if (app_task_create(&spec, param, NULL) != ESP_OK) {
                         joyinside_log_err(TAG, "MCU OTA: worker task create failed");
                         iot_ota_state_report(NULL, OTA_STATE_FAIL, OTA_STATE_RESULT_DOWNLOAD_FAILED, 0);
+                        mcu_ota_end();
                         app_mem_free(param);
                     }
                 } else {
                     joyinside_log_err(TAG, "MCU OTA: OOM copying params");
+                    mcu_ota_end();
                     result.status = -1;
                     result.description = "OOM";
                 }

@@ -317,6 +317,9 @@ static void cias_command_handler(uint16_t cmd, const uint8_t *data, uint16_t len
             drv_us673_encode_reset();
             break;
         case BYLE_CODEC_PCM_MIDDLE: {
+            if (s_g.ota_running) {
+                break;
+            }
             /* Loopback: raw mic PCM goes straight to the play ring, bypassing
                the dialog gating below. */
             if (s_g.factory_tone == FACTORY_LOOPBACK) {
@@ -354,12 +357,12 @@ static void cias_command_handler(uint16_t cmd, const uint8_t *data, uint16_t len
         case BYLE_CODEC_EXIT_WAKE_UP:
             break;
         case BYLE_CODEC_SEND_ASR_TIMEOUT:
-            if (s_cb.on_offline_asr_timeout) {
+            if (!s_g.ota_running && s_cb.on_offline_asr_timeout) {
                 s_cb.on_offline_asr_timeout(s_cb.ctx);
             }
             break;
         case BYLE_CODEC_CIAS_SEND_KEY_WORD:
-            if (s_cb.on_offline_keyword && data && len > 0) {
+            if (!s_g.ota_running && s_cb.on_offline_keyword && data && len > 0) {
                 joyinside_log_info(TAG, "Offline keyword: %.*s", (int)len, (const char *)data);
                 s_cb.on_offline_keyword(data, len, s_cb.ctx);
             }
@@ -370,7 +373,9 @@ static void cias_command_handler(uint16_t cmd, const uint8_t *data, uint16_t len
             }
             break;
         case BYLE_CODEC_PLAY_TTS_END:
-            engine_post(PM_TTS_END, 0, 0, NULL, 0);
+            if (!s_g.ota_running) {
+                engine_post(PM_TTS_END, 0, 0, NULL, 0);
+            }
             break;
         case BYLE_CODEC_CIAS_AUDIO_SYS_READY:
             if (s_g.audio_ready_sem) {

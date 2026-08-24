@@ -571,7 +571,7 @@ void play_data_write(const uint8_t *data, int len, bool require_book)
 
 void drv_us673_play_feed_book(const uint8_t *data, int len)
 {
-    if (!s_g.cloud.is_book || len <= 0 || len > PLAY_DATA_MAX_LEN) {
+    if (s_g.ota_running || !s_g.cloud.is_book || len <= 0 || len > PLAY_DATA_MAX_LEN) {
         return;
     }
     engine_post(PM_FEED, 1, 0, data, (uint16_t)len);
@@ -579,7 +579,7 @@ void drv_us673_play_feed_book(const uint8_t *data, int len)
 
 void drv_us673_play_feed(const uint8_t *data, int len)
 {
-    if (len <= 0 || len > PLAY_DATA_MAX_LEN) {
+    if (s_g.ota_running || len <= 0 || len > PLAY_DATA_MAX_LEN) {
         return;
     }
     engine_post(PM_FEED, 0, 0, data, (uint16_t)len);
@@ -737,6 +737,9 @@ bool drv_us673_book_owns_player(void)
 
 void drv_us673_set_wake_enable(bool enable)
 {
+    if (s_g.ota_running) {
+        return;
+    }
     s_g.wake_enable = enable;   /* update SoT before applying; single-byte store, read unlocked by RX task */
     uint8_t v = enable ? 1 : 0;
     cias_send(BYLE_CODEC_SET_WAKE_ENABLE, DEF_FILL, 1, &v);
@@ -753,10 +756,12 @@ esp_err_t drv_us673_ota_begin(void)
         return ESP_ERR_INVALID_STATE;
     }
 
-    /* First acquire the physical transport. Until this block commits, no
-       playback state is destroyed, so every failure can cleanly reopen CIAS. */
     xSemaphoreTake(s_g.tx_mutex, portMAX_DELAY);
-    if (s_bridge_active || s_g.ota_running || s_g.factory_transition) {
+    if (s_g.ota_running) {
+        xSemaphoreGive(s_g.tx_mutex);
+        return ESP_OK;
+    }
+    if (s_bridge_active || s_g.factory_transition) {
         xSemaphoreGive(s_g.tx_mutex);
         return ESP_ERR_INVALID_STATE;
     }
@@ -766,30 +771,34 @@ esp_err_t drv_us673_ota_begin(void)
     if (err != ESP_OK) {
         s_g.ota_running = false;
         xSemaphoreGive(s_g.tx_mutex);
-        joyinside_log_err(TAG, "OTA begin: UART did not quiesce: %s", esp_err_to_name(err));
         return err;
     }
+    uint8_t disabled = 0;
+    bool wake_queued = cias_send_ex(BYLE_CODEC_SET_WAKE_ENABLE, DEF_FILL, 1, &disabled, true);
     bool mic_queued = cias_queue_mic_stop(true);
     bool stop_queued = cias_send_ex(BYLE_CODEC_INTERRUPT_TTS_PLAY, DEF_FILL, 0, NULL, true);
-    if (!mic_queued || !stop_queued) {
-        xQueueReset(s_g.tx_queue);
+    if (!wake_queued || !mic_queued || !stop_queued) {
         s_g.ota_running = false;
         xSemaphoreGive(s_g.tx_mutex);
-        joyinside_log_err(TAG, "OTA begin: failed to queue quiesce controls");
         return ESP_FAIL;
     }
-
-    /* 播放状态重置 + 取消排队提示音由引擎串行处理(OTA 期间引擎空闲)。 */
     engine_post(PM_CTRL, PC_OTA_BEGIN, 0, NULL, 0);
     xSemaphoreGive(s_g.tx_mutex);
     drv_us673_encode_reset();
-    joyinside_log_info(TAG, "US673 CIAS channel reserved for OTA; stop controls queued");
     return ESP_OK;
+}
+
+void drv_us673_ota_resume(void)
+{
+    if (s_g.ota_running) {
+        s_g.ota_running = false;
+        drv_us673_set_wake_enable(s_g.wake_enable);
+    }
 }
 
 void drv_us673_ota_abort(void)
 {
-    s_g.ota_running = false;
+    /* 组合 OTA 失败后保持静默等待重启。 */
 }
 
 bool drv_us673_is_ota_running(void)
@@ -1295,6 +1304,9 @@ static void engine_feed(uint16_t feed_flags, const uint8_t *data, int len)
 /* 引擎收到 PM_CTRL:播放控制动作 */
 static void engine_ctrl(uint16_t ctrl, uint32_t arg)
 {
+    if (s_g.ota_running && ctrl != PC_OTA_BEGIN) {
+        return;
+    }
     switch (ctrl) {
     case PC_SET_BOOK: {
         bool is_book = arg != 0;
