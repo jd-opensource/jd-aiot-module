@@ -122,10 +122,10 @@ static int _cloud_msg_pre_process(xcp_client_ctx_t *ctx, xiot_cloud_msg_t *msg)
         case XIOT_MSG_TYPE_ERROR:
         case XIOT_MSG_TYPE_IQ_RESULT_BYEBYE:
             break;
-        case XIOT_MSG_TYPE_IQ_QUERT_PING:
+        case XIOT_MSG_TYPE_IQ_QUERY_PING:
             _ping_result(ctx, msg->id);
             break;
-        case XIOT_MSG_TYPE_IO_QUERY_BYEBYE:
+        case XIOT_MSG_TYPE_IQ_QUERY_BYEBYE:
             _byebye_result(ctx, msg->id);
             break;
         case XIOT_MSG_TYPE_IQ_RESULT_PING:

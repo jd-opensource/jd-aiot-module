@@ -1,1307 +1,1993 @@
-#include <string.h>
-#include <assert.h>
-#include <time.h>
-#include <stdlib.h>
-#include <stdio.h>
-#include <math.h>
-#include <float.h>
-#include <errno.h>
 #include <ctype.h>
 #include <stdint.h>
-#include "xiot_protocol.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <inttypes.h>
+#include <limits.h>
+#include <math.h>
+
+#include <time.h>
+
 #include "hal_log.h"
+#include "xiot_protocol.h"
 
-typedef struct {
-    int did_cnt;
-    char **dids;
-} did_vector_t;
+#define XIOT_INSTANCE_ID_BUFFER_SIZE    (256)
+#define XIOT_INT64_BUFFER_SIZE          (21)
+#define XIOT_DID_VECTOR_INITIAL_SIZE    (8)
+#define XIOT_MAX_JSON_TOKENS            (2 * XIOT_PROTOCOL_MAX_COLLECTION_ITEMS)
+#define XIOT_LOG_STRING_MAX_LENGTH      (96)
+#define XIOT_MAX_SAFE_JSON_INTEGER      (9007199254740991.0)
 
-typedef struct {
-    xiot_cloud_msg_t cloud_msg;
-    did_vector_t did_vector;
-} _msg_internal_t;
+#define XIOT_METHOD_RPC                 "urn:xiot:rpc"
+#define XIOT_METHOD_PING                "urn:xiot:ping"
+#define XIOT_METHOD_BYEBYE              "urn:xiot:bye-bye"
+#define XIOT_METHOD_GET_PROP            "urn:xiot:get-properties"
+#define XIOT_METHOD_SET_PROP            "urn:xiot:set-properties"
+#define XIOT_METHOD_ACTION              "urn:xiot:invoke-actions"
+#define XIOT_METHOD_GET_CHILD           "urn:xiot:get-children"
+#define XIOT_METHOD_GET_ACCESS_KEY      "urn:xiot:get-access-key"
+#define XIOT_METHOD_SET_ACCESS_KEY      "urn:xiot:set-access-key"
+#define XIOT_METHOD_START_TRANSMISSION  "urn:xiot:start-transmission"
+#define XIOT_METHOD_TRANSMIT            "urn:xiot:transmit"
+#define XIOT_METHOD_STOP_TRANSMISSION   "urn:xiot:stop-transmission"
+#define XIOT_METHOD_GET_TIMESTAMP       "urn:xiot:get-timestamp"
 
-#define XIOT_METHOD_RPC                     "urn:xiot:rpc"
-#define XIOT_METHOD_PING                    "urn:xiot:ping"
-#define XIOT_METHOD_BYEBYE                  "urn:xiot:bye-bye"
-#define XIOT_METHOD_GET_PROP                "urn:xiot:get-properties"
-#define XIOT_METHOD_SET_PROP                "urn:xiot:set-properties"
-#define XIOT_METHOD_ACTION                  "urn:xiot:invoke-actions"
-#define XIOT_METHOD_GET_CHILD               "urn:xiot:get-children"
-#define XIOT_METHOD_GET_ACCESS_KEY          "urn:xiot:get-access-key"
-#define XIOT_METHOD_SET_ACCESS_KEY          "urn:xiot:set-access-key"
+#define XIOT_TOPIC_DEVICE               "urn:xiot:device"
+#define XIOT_TOPIC_OWNERSHIP            "urn:xiot:ownership"
+#define XIOT_TOPIC_TRANSMISSION         "urn:xiot:transmission"
 
-#define XIOT_METHOD_START_TRANSMISSION      "urn:xiot:start-transmission"
-#define XIOT_METHOD_TRANSMIT                "urn:xiot:transmit"
-#define XIOT_METHOD_STOP_TRANSMISSION       "urn:xiot:stop-transmission"
+#define XIOT_TYPE_QUERY                 "query"
+#define XIOT_TYPE_RESULT                "result"
+#define XIOT_TYPE_ERROR                 "error"
+#define XIOT_TYPE_CHILD_ADD             "children-added"
+#define XIOT_TYPE_CHILD_REMOVE          "children-removed"
+#define XIOT_TYPE_PROPERTIES_CHANGED    "properties-changed"
+#define XIOT_TYPE_PROPERTIES_NOTIFY     "properties-notify"
+#define XIOT_TYPE_EVENT_OCCURRED        "event-occurred"
+#define XIOT_TYPE_SUMMARY_CHANGED       "summary-changed"
+#define XIOT_TYPE_BIND                  "ownership-taken"
+#define XIOT_TYPE_UNBIND                "ownership-disclaimed"
+#define XIOT_TYPE_SESSION_CREATED       "session-created"
+#define XIOT_TYPE_EXCEPTION             "exception"
 
-#define XIOT_METHOD_GET_TIMESTAMP           "urn:xiot:get-timestamp"
+#define XIOT_FIELD_IQ                   "iq"
+#define XIOT_FIELD_MESSAGE              "message"
+#define XIOT_FIELD_ID                   "id"
+#define XIOT_FIELD_TYPE                 "type"
+#define XIOT_FIELD_METHOD               "method"
+#define XIOT_FIELD_TIMESTAMP            "timestamp"
+#define XIOT_FIELD_CONTENT              "content"
+#define XIOT_FIELD_PAYLOAD              "payload"
+#define XIOT_FIELD_TOPIC                "topic"
+#define XIOT_FIELD_DID                  "did"
+#define XIOT_FIELD_PRODUCT_ID           "productId"
+#define XIOT_FIELD_PRODUCT_VERSION      "productVersion"
+#define XIOT_FIELD_VALUE                "value"
 
-#define TOPIC_DEVICE                        "urn:xiot:device"
-#define TOPIC_OWNERSHIP                     "urn:xiot:ownership"
-#define TOPIC_TRANSMISSION                  "urn:xiot:transmission"
-
-#define TYPE_QUERY                          "query"
-#define TYPE_RESULT                         "result"
-#define TYPE_ERROR                          "error"
-#define TYPE_CHILD_ADD                      "children-added"
-#define TYPE_CHILD_REMOVE                   "children-removed"
-#define TYPE_PROPERTIES_CHANGED             "properties-changed"
-#define TYPE_PROPERTY_CHANGED               "property-changed"
-#define TYPE_PROPERTIES_NOTIFY              "properties-notify"
-#define TYPE_PROPERTY_NOTIFY                "property-notify"
-#define TYPE_EVNT_OCCUR                     "event-occurred"
-#define TYPE_SUMMARY_CHANGE                 "summary-changed"
-#define TYPE_BIND                           "ownership-taken"
-#define TYPE_UNBIND                         "ownership-disclaimed"
-#define TYPE_SESSION_CREATED                "session-created"
-#define TYPE_EXCEPTION                      "exception"
-
-#define FIELD_IQ                            "iq"
-#define FIELD_MESSAGE                       "message"
-#define FIELD_ID                            "id"
-#define FIELD_TYPE                          "type"
-#define FIELD_METHOD                        "method"
-#define FIELD_TIMESTAMP                     "timestamp"
-#define FIELD_CONTENT                       "content"
-#define FIELD_PAYLOAD                       "payload"
-#define FIELD_TOPIC                         "topic"
-#define FIELD_DID                           "did"
-#define FIELD_PID                           "productId"
-#define FIELD_MODEL_VERSION                 "productVersion"
-
-
-#define FIELD_VALUE                         "value"
-
-#define CJSON_PARSE_AND_CHECK(buf, len, check_type, fail_call) \
-cJSON *root; \
-do { \
-    root = cJSON_ParseWithLengthOpts(buf, len, NULL, 0); \
-    if (root == NULL || !check_type(root)) { \
-        hal_log_warn("[%s:%d] cJSON parse fail\n", __func__, __LINE__); \
-        fail_call; \
-    } \
-} while (0)
-
-#define CJSON_GET_FIELD_AND_CHECK_TYPE(par, field, check_type, fail_call) \
-cJSON *field; \
-do { \
-    field = cJSON_GetObjectItem(par, #field); \
-    if (field == NULL || !check_type(field)) { \
-        hal_log_warn("[%s:%d] field %s not find or type not match", __func__, __LINE__, #field); \
-        fail_call; \
-    } \
-} while (0)
+#define XIOT_FIELD_PROPERTIES           "properties"
+#define XIOT_FIELD_PID                  "pid"
+#define XIOT_FIELD_PIID                 "piid"
+#define XIOT_FIELD_VALUES               "values"
+#define XIOT_FIELD_ACTIONS              "actions"
+#define XIOT_FIELD_AID                  "aid"
+#define XIOT_FIELD_INPUT                "in"
+#define XIOT_FIELD_OUTPUT               "out"
+#define XIOT_FIELD_ARGUMENTS            "arguments"
+#define XIOT_FIELD_EVENT                "event"
+#define XIOT_FIELD_EID                  "eid"
+#define XIOT_FIELD_OID                  "oid"
+#define XIOT_FIELD_CHILDREN             "children"
+#define XIOT_FIELD_SUMMARY              "summary"
+#define XIOT_FIELD_ONLINE               "online"
+#define XIOT_FIELD_PROTOCOL             "protocol"
+#define XIOT_FIELD_PARENT_ID            "parentId"
+#define XIOT_FIELD_STATUS               "status"
+#define XIOT_FIELD_DESCRIPTION          "description"
+#define XIOT_FIELD_KEY                  "key"
+#define XIOT_FIELD_ORIGINATE            "originate"
+#define XIOT_FIELD_RECEIVE              "receive"
+#define XIOT_FIELD_TRANSMIT             "transmit"
+#define XIOT_FIELD_SESSION_ID           "sessionId"
+#define XIOT_FIELD_EXCEPTION            "exception"
+#define XIOT_FIELD_APP_ID               "appId"
+#define XIOT_FIELD_OWNER_ID             "ownerId"
+#define XIOT_FIELD_DATA                 "data"
 
 /**
- * @brief 判断cJSON数值节点是否为整数
- * 
- * @param item cJSON数值节点
- * @return int 1: 是整数，0: 是浮点数， -1: 不是数值类型
+ * @brief  Interned device identifier collection
  */
-int cJSON_IsInteger(const cJSON *item)
+typedef struct {
+    size_t  count;     /*!< Number of identifiers */
+    size_t  capacity;  /*!< Number of allocated pointer slots */
+    char  **items;     /*!< Owned identifier strings */
+} xiot_did_vector_t;
+
+/**
+ * @brief  Parsed message storage with private ownership metadata
+ */
+typedef struct {
+    xiot_cloud_msg_t  message;     /*!< Public message; must remain the first member */
+    xiot_did_vector_t did_vector;  /*!< Interned identifiers referenced by the public message */
+} xiot_message_internal_t;
+
+typedef cJSON_bool (*xiot_json_type_check_t)(const cJSON *item);
+
+/**
+ * @brief  Protocol method-to-message mapping entry
+ */
+typedef struct {
+    const char      *method;  /*!< Wire method string */
+    xiot_msg_type_t  type;    /*!< Parsed message type */
+} xiot_method_map_t;
+
+/**
+ * @brief  Protocol message type mapping entry
+ */
+typedef struct {
+    const char      *name;  /*!< Wire type string */
+    xiot_msg_type_t  type;  /*!< Parsed message type */
+} xiot_message_type_map_t;
+
+static const xiot_method_map_t s_query_method_map[] = {
+    {XIOT_METHOD_GET_PROP,  XIOT_MSG_TYPE_IQ_QUERY_READ_PROP},
+    {XIOT_METHOD_SET_PROP,  XIOT_MSG_TYPE_IQ_QUERY_WRITE_PROP},
+    {XIOT_METHOD_ACTION,    XIOT_MSG_TYPE_IQ_QUERY_INVOKE_ACTIONS},
+    {XIOT_METHOD_GET_CHILD, XIOT_MSG_TYPE_IQ_QUERY_READ_CHILDS},
+    {XIOT_METHOD_BYEBYE,    XIOT_MSG_TYPE_IQ_QUERY_BYEBYE},
+    {XIOT_METHOD_PING,      XIOT_MSG_TYPE_IQ_QUERY_PING},
+    {XIOT_METHOD_RPC,       XIOT_MSG_TYPE_IQ_QUERY_RPC},
+};
+
+static const xiot_method_map_t s_result_method_map[] = {
+    {XIOT_METHOD_GET_ACCESS_KEY,     XIOT_MSG_TYPE_IQ_RESULT_GET_ACCESS_KEY},
+    {XIOT_METHOD_SET_ACCESS_KEY,     XIOT_MSG_TYPE_IQ_RESULT_SET_ACCESS_KEY},
+    {XIOT_METHOD_BYEBYE,             XIOT_MSG_TYPE_IQ_RESULT_BYEBYE},
+    {XIOT_METHOD_PING,               XIOT_MSG_TYPE_IQ_RESULT_PING},
+    {XIOT_METHOD_START_TRANSMISSION, XIOT_MSG_TYPE_IQ_RESULT_START_TRANSMISSION},
+    {XIOT_METHOD_TRANSMIT,           XIOT_MSG_TYPE_IQ_RESULT_TRANSMIT},
+    {XIOT_METHOD_STOP_TRANSMISSION,  XIOT_MSG_TYPE_IQ_RESULT_STOP_TRANSMISSION},
+    {XIOT_METHOD_GET_TIMESTAMP,      XIOT_MSG_TYPE_IQ_RESULT_GET_TIMESTAMP},
+};
+
+static const xiot_message_type_map_t s_message_type_map[] = {
+    {XIOT_TYPE_CHILD_ADD,          XIOT_MSG_TYPE_MESSAGE_CHILDREN_ADDED},
+    {XIOT_TYPE_CHILD_REMOVE,       XIOT_MSG_TYPE_MESSAGE_CHILDREN_REMOVED},
+    {XIOT_TYPE_PROPERTIES_CHANGED, XIOT_MSG_TYPE_MESSAGE_PROPERTIES_CHANGED},
+    {XIOT_TYPE_EVENT_OCCURRED,     XIOT_MSG_TYPE_MESSAGE_EVENT_OCCURRED},
+    {XIOT_TYPE_SUMMARY_CHANGED,    XIOT_MSG_TYPE_MESSAGE_SUMMARY_CHANGED},
+    {XIOT_TYPE_BIND,               XIOT_MSG_TYPE_MESSAGE_DEV_BIND},
+    {XIOT_TYPE_UNBIND,             XIOT_MSG_TYPE_MESSAGE_DEV_UNBIND},
+};
+
+static char *xiot_string_duplicate(const char *source)
 {
-    if (!cJSON_IsNumber(item)) {
-        return -1;
-    }
-
-    if (fabs(item->valuedouble) > INT32_MAX) {
-        return 0;
-    }
-
-    if (fabs(item->valuedouble - (double)item->valueint) < DBL_EPSILON) {
-        return 1;
-    }
-
-    return 0;
-}
-
-static void did_vector_release(did_vector_t *did_vector)
-{
-    for (int i = 0; i < did_vector->did_cnt; i++)
-        free(did_vector->dids[i]);
-
-    free(did_vector->dids);
-}
-
-static const char *did_get(did_vector_t *did_vector, const char *did, int did_len)
-{
-    for (int i = 0; i < did_vector->did_cnt; i++) {
-        char *exist_did = did_vector->dids[i];
-        if (strlen(exist_did) == did_len && !strncmp(did, exist_did, did_len))
-            return exist_did;
-    }
-
-    char *new_did = (char *)malloc(did_len + 1);
-    if (new_did == NULL) {
-        hal_log_warn("malloc did(%d) fail", did_len + 1);
+    if (source == NULL) {
         return NULL;
     }
 
-    memcpy(new_did, did, did_len);
-    new_did[did_len] = 0;
+    size_t length = strlen(source) + 1;
+    char *copy = malloc(length);
+    if (copy != NULL) {
+        memcpy(copy, source, length);
+    }
+    return copy;
+}
 
-    char **tmp_dids = (char **)realloc(did_vector->dids, (did_vector->did_cnt + 1) * sizeof(char *));
-    if (tmp_dids == NULL) {
-        free(new_did);
-        hal_log_err("realloc did_vector to (%d) fail", did_vector->did_cnt + 1);
+static bool xiot_string_is_empty(const char *value)
+{
+    return value == NULL || value[0] == '\0';
+}
+
+static bool xiot_json_input_is_within_limits(const char *message, size_t length)
+{
+    size_t depth = 0;
+    size_t token_count = 0;
+    bool in_string = false;
+    bool escaped = false;
+
+    for (size_t i = 0; i < length; ++i) {
+        char character = message[i];
+        if (in_string) {
+            if (escaped) {
+                escaped = false;
+            } else if (character == '\\') {
+                escaped = true;
+            } else if (character == '"') {
+                in_string = false;
+            }
+            continue;
+        }
+
+        if (character == '"') {
+            in_string = true;
+        } else if (character == '{' || character == '[') {
+            ++depth;
+            ++token_count;
+            if (depth > XIOT_PROTOCOL_MAX_JSON_DEPTH || token_count > XIOT_MAX_JSON_TOKENS) {
+                return false;
+            }
+        } else if (character == '}' || character == ']') {
+            if (depth == 0) {
+                return false;
+            }
+            --depth;
+        } else if (character == ':' || character == ',') {
+            ++token_count;
+            if (token_count > XIOT_MAX_JSON_TOKENS) {
+                return false;
+            }
+        }
+    }
+
+    return !in_string && depth == 0;
+}
+
+static int xiot_json_array_count_get(const cJSON *array, const char *name)
+{
+    int count = cJSON_GetArraySize(array);
+    if (count > XIOT_PROTOCOL_MAX_COLLECTION_ITEMS) {
+        hal_log_err("Parse message failed: array '%s' exceeds %d items", name, XIOT_PROTOCOL_MAX_COLLECTION_ITEMS);
+        return -1;
+    }
+    return count;
+}
+
+static bool xiot_collection_args_are_valid(const void *items, int count)
+{
+    return count >= 0 && count <= XIOT_PROTOCOL_MAX_COLLECTION_ITEMS && (count == 0 || items != NULL);
+}
+
+static bool xiot_json_add_owned_item_to_object(cJSON *object, const char *name, cJSON *item)
+{
+    if (item == NULL) {
+        return false;
+    }
+    if (!cJSON_AddItemToObject(object, name, item)) {
+        cJSON_Delete(item);
+        return false;
+    }
+    return true;
+}
+
+static bool xiot_json_add_owned_item_to_array(cJSON *array, cJSON *item)
+{
+    if (item == NULL) {
+        return false;
+    }
+    if (!cJSON_AddItemToArray(array, item)) {
+        cJSON_Delete(item);
+        return false;
+    }
+    return true;
+}
+
+static cJSON *xiot_iq_create(const char *id, const char *type, const char *method, bool with_content,
+                             cJSON **content_out)
+{
+    cJSON *root = cJSON_CreateObject();
+    if (root == NULL) {
         return NULL;
     }
 
-    tmp_dids[did_vector->did_cnt] = new_did;
-    did_vector->dids = tmp_dids;
-    did_vector->did_cnt ++;
-
-    return new_did;
-}
-
-/**
- * @brief 解析 [start, end) 区间内的十进制无符号整数，写入 uint16_t
- *
- * 严格校验：拒绝空字段、正负号、前导空白、非数字字符及尾随垃圾，
- * 并检测溢出与目标类型(uint16_t)范围。
- *
- * @return int 0: 成功，-1: 格式非法
- */
-static int parse_u16_field(const char *start, const char *end, uint16_t *out)
-{
-    /* 拒绝空字段，并要求首字符为数字(排除符号和前导空白) */
-    if (start >= end || !isdigit((unsigned char)*start))
-        return -1;
-
-    errno = 0;
-    char *endptr = NULL;
-    unsigned long val = strtoul(start, &endptr, 10);
-
-    /* 必须恰好消费到字段边界，不能有尾随垃圾 */
-    if (endptr != end)
-        return -1;
-
-    /* 溢出 / 目标类型范围校验 */
-    if (errno == ERANGE || val > UINT16_MAX)
-        return -1;
-
-    *out = (uint16_t)val;
-    return 0;
-}
-
-static int propstr2info(const char *propstr, xiot_prop_info_t *info, did_vector_t *did_vector)
-{
-    const char *did_str_start = propstr;
-    const char *did_str_end = strchr(did_str_start, '.');
-    if (did_str_end == NULL)
-        goto parse_fail;
-
-    const char *siid_str_start = did_str_end + 1;
-    const char *siid_str_end = strchr(siid_str_start, '.');
-    if (siid_str_end == NULL)
-        goto parse_fail;
-
-    const char *piid_str_start = siid_str_end + 1;
-    const char *piid_str_end = piid_str_start + strlen(piid_str_start);
-
-    /* did must be non-empty */
-    if (did_str_end == did_str_start)
-        goto parse_fail;
-
-    uint16_t siid, piid;
-    if (parse_u16_field(siid_str_start, siid_str_end, &siid) != 0)
-        goto parse_fail;
-    if (parse_u16_field(piid_str_start, piid_str_end, &piid) != 0)
-        goto parse_fail;
-
-    /* resolve did last; treat allocation failure as a parse failure */
-    const char *did = did_get(did_vector, did_str_start, did_str_end - did_str_start);
-    if (did == NULL)
-        goto parse_fail;
-
-    info->siid = siid;
-    info->piid = piid;
-    info->did = did;
-
-    return 0;
-
-parse_fail:
-    hal_log_err("propstr format error, want(did.siid.piid), real(%s)", propstr);
-    return -1;
-}
-
-static int aidstr2info(const char *aidstr, xiot_action_info_t *info, did_vector_t *did_vector)
-{
-    const char *did_str_start = aidstr;
-    const char *did_str_end = strchr(did_str_start, '.');
-    if (did_str_end == NULL)
-        goto parse_fail;
-
-    const char *siid_str_start = did_str_end + 1;
-    const char *siid_str_end = strchr(siid_str_start, '.');
-    if (siid_str_end == NULL)
-        goto parse_fail;
-
-    const char *aiid_str_start = siid_str_end + 1;
-    const char *aiid_str_end = aiid_str_start + strlen(aiid_str_start);
-
-    /* did must be non-empty */
-    if (did_str_end == did_str_start)
-        goto parse_fail;
-
-    uint16_t siid, aiid;
-    if (parse_u16_field(siid_str_start, siid_str_end, &siid) != 0)
-        goto parse_fail;
-    if (parse_u16_field(aiid_str_start, aiid_str_end, &aiid) != 0)
-        goto parse_fail;
-
-    /* resolve did last; treat allocation failure as a parse failure */
-    const char *did = did_get(did_vector, did_str_start, did_str_end - did_str_start);
-    if (did == NULL)
-        goto parse_fail;
-
-    info->siid = siid;
-    info->aiid = aiid;
-    info->did = did;
-
-    return 0;
-
-parse_fail:
-    hal_log_err("aidstr format error, want(did.siid.aiid), real(%s)", aidstr);
-    return -1;
-}
-
-static int get_property_value(cJSON *value, xiot_prop_val_t *val, int has_combination)
-{
-    if (cJSON_IsBool(value)) {
-        val->type = XIOT_PROPERTY_TYPE_BOOL;
-        val->u = cJSON_IsTrue(value);
-    } else if (cJSON_IsString(value)) {
-        char *s = strdup(cJSON_GetStringValue(value));
-        if (!s) {
-            hal_log_err("strdup string val fail\r\n");
-            return -1;
-        }
-        val->type = XIOT_PROPERTY_TYPE_STRING;
-        val->s = s;
-    } else if (cJSON_IsNumber(value)) {
-        if (cJSON_IsInteger(value) == 1) {
-            val->type = XIOT_PROPERTY_TYPE_INT32;
-            val->i = value->valueint;
-        } else {
-            val->type = XIOT_PROPERTY_TYPE_NUMBER;
-            val->f = cJSON_GetNumberValue(value);
-        }
-    } else if (cJSON_IsArray(value)) {
-        if (!has_combination)
-            return -1;
-
-        xiot_props_t *props = (xiot_props_t *)calloc(1, sizeof(xiot_props_t));
-        if (!props) {
-            hal_log_err("malloc props fail\r\n");
-            return -1;
-        }
-
-        int cnt = cJSON_GetArraySize(value);
-        if (cnt > 0) {
-            props->infos = (xiot_prop_info_t *)calloc(cnt, sizeof(xiot_prop_info_t));
-            props->vals  = (xiot_prop_val_t *)calloc(cnt, sizeof(xiot_prop_val_t));
-            if (!props->infos || !props->vals) {
-                hal_log_err("malloc props infos/vals fail\r\n");
-                goto fail;
-            }
-        }
-
-        for (int i = 0; i < cnt; i++) {
-            cJSON *p = cJSON_GetArrayItem(value, i);
-            cJSON *piid = cJSON_GetObjectItem(p, "piid");
-            cJSON *pVal = cJSON_GetObjectItem(p, "value");
-            if (!piid || !cJSON_IsNumber(piid) || !pVal) {
-                hal_log_err("combination val item(%d) piid or value err", i);
-                goto fail;
-            }
-            xiot_prop_info_t *info = props->infos + i;
-            xiot_prop_val_t *v = props->vals + i;
-            info->piid = cJSON_GetNumberValue(piid);
-            if (get_property_value(pVal, v, 0) != 0) {
-                hal_log_err("combination val item(%d) get value err", i);
-                goto fail;
-            }
-            props->prop_cnt ++;
-        }
-
-        /* commit only after the whole combination parsed successfully */
-        val->type = XIOT_PROPERTY_TYPE_COMBINATION;
-        val->p = props;
-        return 0;
-
-    fail:
-        /* sub-items are parsed with has_combination=0, so they can only be
-         * scalar/string values; release the strings parsed so far, then the
-         * arrays and props itself. */
-        for (int i = 0; i < props->prop_cnt; i++) {
-            xiot_prop_val_t *v = props->vals + i;
-            if (v->type == XIOT_PROPERTY_TYPE_STRING)
-                free(v->s);
-        }
-        free(props->infos);
-        free(props->vals);
-        free(props);
-        return -1;
-    } else {
-        return -1;
+    cJSON *iq = cJSON_AddObjectToObject(root, XIOT_FIELD_IQ);
+    if (iq == NULL || cJSON_AddStringToObject(iq, XIOT_FIELD_ID, id) == NULL ||
+        cJSON_AddStringToObject(iq, XIOT_FIELD_TYPE, type) == NULL ||
+        cJSON_AddStringToObject(iq, XIOT_FIELD_METHOD, method) == NULL) {
+        cJSON_Delete(root);
+        return NULL;
     }
 
-    return 0;
-}
-
-static int _cjson_is_normal_value(cJSON *value)
-{
-    if (cJSON_IsObject(value))
-        return 0;
-    return 1;
-}
-
-static int read_prop_parse(cJSON *content, xiot_query_read_prop_params_t *read_prop, did_vector_t *did_vec)
-{
-    CJSON_GET_FIELD_AND_CHECK_TYPE(content, properties, cJSON_IsArray, return -1);
-    int prop_cnt = cJSON_GetArraySize(properties);
-    read_prop->info = (xiot_prop_info_t *)calloc(prop_cnt, sizeof(xiot_prop_info_t));
-	if(!read_prop->info)
-	{
-		hal_log_err("malloc read_prop->info fail\r\n");
-		return -1;
-	}	
-    for (int i = 0; i < prop_cnt; i++) {
-        cJSON *property = cJSON_GetArrayItem(properties, i);
-        if (!cJSON_IsString(property)) {
-            hal_log_err("read properties array not string type");
-            return -1;
+    if (with_content) {
+        cJSON *content = cJSON_AddObjectToObject(iq, XIOT_FIELD_CONTENT);
+        if (content == NULL) {
+            cJSON_Delete(root);
+            return NULL;
         }
-        int ret = propstr2info(cJSON_GetStringValue(property), read_prop->info + i, did_vec);
-        if (ret != 0) {
-            hal_log_err("get prop info fail");
-            return ret;
+        if (content_out != NULL) {
+            *content_out = content;
         }
-        read_prop->prop_cnt ++;
-    }
-    return 0;
-}
-
-static int write_prop_parse(cJSON *content, xiot_query_write_prop_params_t *write_prop, did_vector_t *did_vec)
-{
-    CJSON_GET_FIELD_AND_CHECK_TYPE(content, properties, cJSON_IsArray, return -1);
-    int prop_cnt = cJSON_GetArraySize(properties);
-    write_prop->info = (xiot_prop_info_t *)calloc(prop_cnt, sizeof(xiot_prop_info_t));
-	if(!write_prop->info)
-	{
-		hal_log_err("malloc write_prop->info fail\r\n");
-		return -1;
-	}		
-    write_prop->vals = (xiot_prop_val_t *)calloc(prop_cnt, sizeof(xiot_prop_val_t));
-	if(!write_prop->vals)
-	{
-		hal_log_err("malloc write_prop->info fail\r\n");
-		return -1;
-	}		
-    for (int i = 0; i < prop_cnt; i++) {
-        cJSON *property = cJSON_GetArrayItem(properties, i);
-        if (!cJSON_IsObject(property)) {
-            hal_log_err("read properties array not object type");
-            return -1;
-        }
-        CJSON_GET_FIELD_AND_CHECK_TYPE(property, pid, cJSON_IsString, return -1);
-        CJSON_GET_FIELD_AND_CHECK_TYPE(property, value, _cjson_is_normal_value, return -1);
-        int ret = propstr2info(cJSON_GetStringValue(pid), write_prop->info + i, did_vec);
-        if (ret != 0) {
-            hal_log_err("get prop info fail");
-            return ret;
-        }
-        ret = get_property_value(value, write_prop->vals + i, 1);
-        if (ret != 0) {
-            hal_log_err("get property value fail");
-            return ret;
-        }
-        write_prop->prop_cnt ++;
-    }
-    return 0;
-}
-
-static int property_values_parse(cJSON *values, xiot_prop_arg_t *args)
-{
-    int value_cnt = cJSON_GetArraySize(values);
-    args->vals = (xiot_prop_val_t *)calloc(value_cnt, sizeof(xiot_prop_val_t));
-	if(!args->vals)
-	{
-		hal_log_err("malloc args->vals fail\r\n");
-		return -1;
-	}		
-    for (int i = 0; i < value_cnt; i++) {
-        cJSON *value = cJSON_GetArrayItem(values, i);
-        if (get_property_value(value, args->vals + i, 1) != 0) {
-            hal_log_err("get property value fail");
-            free(args->vals);
-            return -1;
-        }
-        args->val_cnt ++;
-    }
-    return 0;
-}
-
-static int action_in_params_parse(cJSON *in, xiot_action_t *action)
-{
-    int arg_cnt = cJSON_GetArraySize(in);
-    action->args = (xiot_prop_arg_t *)calloc(arg_cnt, sizeof(xiot_prop_arg_t));
-	if(!action->args)
-	{
-		hal_log_err("malloc action->args fail\r\n");
-		return -1;
-	}
-
-    for (int i = 0; i < arg_cnt; i++) {
-        cJSON *param = cJSON_GetArrayItem(in, i);
-        if (!cJSON_IsObject(param)) {
-            hal_log_err("read in array not object type");
-            return -1;
-        }
-
-        CJSON_GET_FIELD_AND_CHECK_TYPE(param, piid, cJSON_IsNumber, return -1);
-        CJSON_GET_FIELD_AND_CHECK_TYPE(param, values, cJSON_IsArray, return -1);
-        action->args[i].info.piid = cJSON_GetNumberValue(piid);
-        if (property_values_parse(values, action->args + i) != 0) {
-            hal_log_err("parse action values fail");
-            return -1;
-        }
-        action->arg_cnt ++;
     }
 
-    return 0;
+    return root;
 }
 
-static int action_parse(cJSON *content, xiot_query_action_params_t *action_invoke, did_vector_t *did_vector)
+static cJSON *xiot_message_create(const char *id, const char *type, cJSON **payload_out)
 {
-    CJSON_GET_FIELD_AND_CHECK_TYPE(content, actions, cJSON_IsArray, return -1);
-    int action_cnt = cJSON_GetArraySize(actions);
-    action_invoke->actions = (xiot_action_t *)calloc(action_cnt, sizeof(xiot_action_t));
-	if(!action_invoke->actions)
-	{
-		hal_log_err("malloc action_invoke->actions fail\r\n");
-		return -1;
-	}
+    cJSON *root = cJSON_CreateObject();
+    if (root == NULL) {
+        return NULL;
+    }
 
-    for (int i = 0; i < action_cnt; i++) {
-        cJSON *action = cJSON_GetArrayItem(actions, i);
-        if (!cJSON_IsObject(action)) {
-            hal_log_err("read actions array not object type");
-            return -1;
+    cJSON *message = cJSON_AddObjectToObject(root, XIOT_FIELD_MESSAGE);
+    if (message == NULL || cJSON_AddStringToObject(message, XIOT_FIELD_ID, id) == NULL ||
+        cJSON_AddStringToObject(message, XIOT_FIELD_TOPIC, XIOT_TOPIC_DEVICE) == NULL ||
+        cJSON_AddStringToObject(message, XIOT_FIELD_TYPE, type) == NULL) {
+        cJSON_Delete(root);
+        return NULL;
+    }
+
+    cJSON *payload = cJSON_AddObjectToObject(message, XIOT_FIELD_PAYLOAD);
+    if (payload == NULL || cJSON_AddNumberToObject(payload, XIOT_FIELD_TIMESTAMP, (double)time(NULL)) == NULL) {
+        cJSON_Delete(root);
+        return NULL;
+    }
+
+    if (payload_out != NULL) {
+        *payload_out = payload;
+    }
+    return root;
+}
+
+static bool xiot_device_summary_is_valid(const xiot_dev_summary_t *summary)
+{
+    return summary != NULL && !xiot_string_is_empty(summary->did) && !xiot_string_is_empty(summary->protocol) &&
+           !xiot_string_is_empty(summary->parentId);
+}
+
+static bool xiot_device_summary_add(cJSON *object, const xiot_dev_summary_t *device, bool include_did)
+{
+    if (include_did && cJSON_AddStringToObject(object, XIOT_FIELD_DID, device->did) == NULL) {
+        return false;
+    }
+
+    cJSON *summary = cJSON_AddObjectToObject(object, XIOT_FIELD_SUMMARY);
+    if (summary == NULL) {
+        return false;
+    }
+
+    if (device->dev_type != NULL) {
+        if (cJSON_AddStringToObject(summary, XIOT_FIELD_TYPE, device->dev_type) == NULL) {
+            return false;
         }
-        CJSON_GET_FIELD_AND_CHECK_TYPE(action, aid, cJSON_IsString, return -1);
-        int ret = aidstr2info(cJSON_GetStringValue(aid), &action_invoke->actions[i].info, did_vector);
-        if (ret != 0) {
-            hal_log_err("parse action[%d] aid(%s) fail", i, cJSON_GetStringValue(aid));
-            return -1;
-        }
-        cJSON *in = cJSON_GetObjectItem(action, "in");
-        if (in) {
-            if (!cJSON_IsArray(in)) {
-                hal_log_err("find filed in but type not array");
-                return -1;
-            }
-            ret = action_in_params_parse(in, action_invoke->actions + i);
-            if (ret != 0) {
-                hal_log_err("parse action[%d] params fail", i);
-                return -1;
-            }
-        }
-        action_invoke->action_cnt ++;
+    } else if (cJSON_AddNumberToObject(summary, XIOT_FIELD_PRODUCT_ID, device->pid) == NULL ||
+               cJSON_AddNumberToObject(summary, XIOT_FIELD_PRODUCT_VERSION, device->feature_version) == NULL) {
+        return false;
     }
 
-    return 0;
+    return cJSON_AddBoolToObject(summary, XIOT_FIELD_ONLINE, device->online != 0) != NULL &&
+           cJSON_AddStringToObject(summary, XIOT_FIELD_PROTOCOL, device->protocol) != NULL &&
+           cJSON_AddStringToObject(summary, XIOT_FIELD_PARENT_ID, device->parentId) != NULL;
 }
 
-static int read_child_parse(cJSON *content, xiot_query_child_params_t *query_child)
+static bool xiot_instance_id_format(char *buffer, size_t buffer_size, const char *did, uint16_t siid, uint16_t iid)
 {
-    CJSON_GET_FIELD_AND_CHECK_TYPE(content, did, cJSON_IsString, return -1);
-    query_child->parent_did = strdup(cJSON_GetStringValue(did));
-    return 0;
-}
-
-static int result_get_access_key_parse(cJSON *content, xiot_result_get_access_key_t *get_key)
-{
-    CJSON_GET_FIELD_AND_CHECK_TYPE(content, key, cJSON_IsString, return -1);
-    get_key->access_key = strdup(cJSON_GetStringValue(key));
-    return 0;
-}
-
-static int result_get_timestamp_parse(cJSON *content, xiot_result_get_timestamp_t *get_timestamp)
-{
-    CJSON_GET_FIELD_AND_CHECK_TYPE(content, receive, cJSON_IsString, return -1);
-    CJSON_GET_FIELD_AND_CHECK_TYPE(content, transmit, cJSON_IsString, return -1);
-    get_timestamp->receive = strdup(cJSON_GetStringValue(receive));
-    get_timestamp->transmit = strdup(cJSON_GetStringValue(transmit));
-    return 0;
-}
-
-static int rpc_parse(cJSON *content, xiot_query_rpc_params_t *rpc)
-{
-    CJSON_GET_FIELD_AND_CHECK_TYPE(content, did, cJSON_IsString, return -1);
-    CJSON_GET_FIELD_AND_CHECK_TYPE(content, data, cJSON_IsObject, return -1);
-    rpc->did = strdup(cJSON_GetStringValue(did));
-    rpc->data = cJSON_Duplicate(data, 1);
-    return 0;
-}
-
-static int iq_parse_content(cJSON *content, xiot_cloud_msg_t *msg, did_vector_t *did_vector)
-{
-    switch(msg->type) {
-    case XIOT_MSG_TYPE_IQ_RESULT_PING:
-    case XIOT_MSG_TYPE_IQ_QUERT_PING:
-    case XIOT_MSG_TYPE_IO_QUERY_BYEBYE:
-    case XIOT_MSG_TYPE_IQ_RESULT_BYEBYE:
-    case XIOT_MSG_TYPE_IQ_RESULT_SET_ACCESS_KEY:
-    case XIOT_MSG_TYPE_IQ_RESULT_START_TRANSMISSION:
-    case XIOT_MSG_TYPE_IQ_RESULT_TRANSMIT:
-    case XIOT_MSG_TYPE_IQ_RESULT_STOP_TRANSMISSION:
-    case XIOT_MSG_TYPE_IQ_ERROR:
-        return 0;
+    if (buffer == NULL || buffer_size == 0U || xiot_string_is_empty(did)) {
+        return false;
     }
 
-    if (content == NULL)
-        return -1;
-
-    switch (msg->type) {
-    case XIOT_MSG_TYPE_IQ_QUERY_WRITE_PROP:
-        return write_prop_parse(content, &msg->write_prop, did_vector);
-    case XIOT_MSG_TYPE_IQ_QUERY_READ_PROP:
-        return read_prop_parse(content, &msg->read_prop, did_vector);
-    case XIOT_MSG_TYPE_IQ_QUERY_INVOKE_ACTIONS:
-        return action_parse(content, &msg->action_invoke, did_vector);
-    case XIOT_MSG_TYPE_IQ_QUERY_READ_CHILDS:
-        return read_child_parse(content, &msg->query_child);
-    case XIOT_MSG_TYPE_IQ_RESULT_GET_ACCESS_KEY:
-        return result_get_access_key_parse(content, &msg->get_key);
-    case XIOT_MSG_TYPE_IQ_RESULT_GET_TIMESTAMP:
-        return result_get_timestamp_parse(content, &msg->get_timestamp);
-    case XIOT_MSG_TYPE_IO_QUERY_RPC:
-        return rpc_parse(content, &msg->rpc);
-    }
-
-    return -1;
+    int written = snprintf(buffer, buffer_size, "%s.%" PRIu16 ".%" PRIu16, did, siid, iid);
+    return written >= 0 && (size_t)written < buffer_size;
 }
 
-static int iq_get_query_msg_type(cJSON *method)
+static void xiot_property_value_release(xiot_prop_val_t *value);
+
+static void xiot_property_value_array_release(xiot_prop_val_t *values, int count)
 {
-    const char *str = cJSON_GetStringValue(method);
-    if (!strcmp(str, XIOT_METHOD_GET_PROP))
-        return XIOT_MSG_TYPE_IQ_QUERY_READ_PROP;
-    if (!strcmp(str, XIOT_METHOD_SET_PROP))
-        return XIOT_MSG_TYPE_IQ_QUERY_WRITE_PROP;
-    if (!strcmp(str, XIOT_METHOD_ACTION))
-        return XIOT_MSG_TYPE_IQ_QUERY_INVOKE_ACTIONS;
-    if (!strcmp(str, XIOT_METHOD_GET_CHILD))
-        return XIOT_MSG_TYPE_IQ_QUERY_READ_CHILDS;
-    if (!strcmp(str, XIOT_METHOD_BYEBYE))
-        return XIOT_MSG_TYPE_IO_QUERY_BYEBYE;
-    if (!strcmp(str, XIOT_METHOD_PING))
-        return XIOT_MSG_TYPE_IQ_QUERT_PING;
-    if (!strcmp(str, XIOT_METHOD_RPC))
-        return XIOT_MSG_TYPE_IO_QUERY_RPC;
-
-    return XIOT_MSG_TYPE_ERROR;
-}
-
-static int iq_get_result_type(cJSON *method)
-{
-    const char *str = cJSON_GetStringValue(method);
-    if (!strcmp(str, XIOT_METHOD_GET_ACCESS_KEY))
-        return XIOT_MSG_TYPE_IQ_RESULT_GET_ACCESS_KEY;
-    if (!strcmp(str, XIOT_METHOD_SET_ACCESS_KEY))
-        return XIOT_MSG_TYPE_IQ_RESULT_SET_ACCESS_KEY;
-    if (!strcmp(str, XIOT_METHOD_BYEBYE))
-        return XIOT_MSG_TYPE_IQ_RESULT_BYEBYE;
-    if (!strcmp(str, XIOT_METHOD_PING))
-        return XIOT_MSG_TYPE_IQ_RESULT_PING;
-    if (!strcmp(str, XIOT_METHOD_START_TRANSMISSION))
-        return XIOT_MSG_TYPE_IQ_RESULT_START_TRANSMISSION;
-    if (!strcmp(str, XIOT_METHOD_TRANSMIT))
-        return XIOT_MSG_TYPE_IQ_RESULT_TRANSMIT;
-    if (!strcmp(str, XIOT_METHOD_STOP_TRANSMISSION))
-        return XIOT_MSG_TYPE_IQ_RESULT_STOP_TRANSMISSION;
-    if (!strcmp(str, XIOT_METHOD_GET_TIMESTAMP))
-        return XIOT_MSG_TYPE_IQ_RESULT_GET_TIMESTAMP;
-
-    return XIOT_MSG_TYPE_ERROR;
-}
-
-static int iq_parse(cJSON *iq, _msg_internal_t *msg)
-{
-    CJSON_GET_FIELD_AND_CHECK_TYPE(iq, id, cJSON_IsString, return -1);
-    CJSON_GET_FIELD_AND_CHECK_TYPE(iq, type, cJSON_IsString, return -1);
-    // CJSON_GET_FIELD_AND_CHECK_TYPE(iq, method, cJSON_IsString, return -1);
-
-    cJSON *content = cJSON_GetObjectItem(iq, FIELD_CONTENT);
-    if (content && !cJSON_IsObject(content)) {
-        hal_log_err("find field(%s), but type not object", FIELD_CONTENT);
-        return -1;
-    }
-
-    if (!strcmp(cJSON_GetStringValue(type), TYPE_QUERY)) {
-        CJSON_GET_FIELD_AND_CHECK_TYPE(iq, method, cJSON_IsString, return -1);
-        msg->cloud_msg.type = iq_get_query_msg_type(method);
-    } else if (!strcmp(cJSON_GetStringValue(type), TYPE_RESULT)) {
-        CJSON_GET_FIELD_AND_CHECK_TYPE(iq, method, cJSON_IsString, return -1);
-        msg->cloud_msg.type = iq_get_result_type(method);
-    } else if (!strcmp(cJSON_GetStringValue(type), TYPE_ERROR)) {
-        msg->cloud_msg.type = XIOT_MSG_TYPE_IQ_ERROR;
-    } else {
-        hal_log_err("iq type(%s) error", cJSON_GetStringValue(type));
-        return -1;
-    }
-
-    if (msg->cloud_msg.type == XIOT_MSG_TYPE_ERROR) {
-        CJSON_GET_FIELD_AND_CHECK_TYPE(iq, method, cJSON_IsString, return -1);
-        hal_log_err("iq type.method(%s.%s) err", cJSON_GetStringValue(type), cJSON_GetStringValue(method));
-        return -1;
-    }
-
-    msg->cloud_msg.id = strdup(cJSON_GetStringValue(id));
-    return iq_parse_content(content, &msg->cloud_msg, &msg->did_vector);
-}
-
-static int message_parse_payload(cJSON *payload, xiot_message_bind_info_t *info)
-{
-    CJSON_GET_FIELD_AND_CHECK_TYPE(payload, appId, cJSON_IsString, return -1);
-    CJSON_GET_FIELD_AND_CHECK_TYPE(payload, ownerId, cJSON_IsString, return -1);
-    CJSON_GET_FIELD_AND_CHECK_TYPE(payload, did, cJSON_IsString, return -1);
-
-    info->appId = strdup(cJSON_GetStringValue(appId));
-    info->ownerId = strdup(cJSON_GetStringValue(ownerId));
-    info->did = strdup(cJSON_GetStringValue(did));
-
-    return 0;
-}
-
-static int message_parse(cJSON *message, _msg_internal_t *msg)
-{
-    CJSON_GET_FIELD_AND_CHECK_TYPE(message, id, cJSON_IsString, return -1);
-    CJSON_GET_FIELD_AND_CHECK_TYPE(message, topic, cJSON_IsString, return -1);
-    CJSON_GET_FIELD_AND_CHECK_TYPE(message, type, cJSON_IsString, return -1);
-    CJSON_GET_FIELD_AND_CHECK_TYPE(message, payload, cJSON_IsObject, return -1);
-
-    if (!strcmp(cJSON_GetStringValue(topic), TOPIC_OWNERSHIP)) {
-        hal_log_info("want topic(%s), real(%s)", TOPIC_OWNERSHIP, cJSON_GetStringValue(topic));
-    }
-    if (!strcmp(cJSON_GetStringValue(topic), TOPIC_TRANSMISSION)) {
-        
-        hal_log_info("want topic(%s), real(%s)", TOPIC_TRANSMISSION, cJSON_GetStringValue(topic));
-        if (!strcmp(cJSON_GetStringValue(type), TYPE_SESSION_CREATED)) {
-            CJSON_GET_FIELD_AND_CHECK_TYPE(payload, sessionId, cJSON_IsString, return -1);
-            hal_log_info("session-created success, sessionId:%s", cJSON_GetStringValue(sessionId));
-        } else if (!strcmp(cJSON_GetStringValue(type), TYPE_EXCEPTION)) {
-            CJSON_GET_FIELD_AND_CHECK_TYPE(payload, exception, cJSON_IsString, return -1);
-            CJSON_GET_FIELD_AND_CHECK_TYPE(payload, sessionId, cJSON_IsString, return -1);
-            hal_log_err("sessionId: %s, exception: %s", cJSON_GetStringValue(sessionId), cJSON_GetStringValue(exception));
-        }
-        return 0;
-    }
-
-    if (!strcmp(TYPE_CHILD_ADD, cJSON_GetStringValue(type))) {
-        msg->cloud_msg.type = XIOT_MSG_TYPE_MESSAGE_CHILDREN_ADDED;
-    } else if (!strcmp(TYPE_CHILD_REMOVE, cJSON_GetStringValue(type))) {
-        msg->cloud_msg.type = XIOT_MSG_TYPE_MESSAGE_CHILDREN_REMOVED;
-    } else if (!strcmp(TYPE_PROPERTIES_CHANGED, cJSON_GetStringValue(type))) {
-        msg->cloud_msg.type = XIOT_MSG_TYPE_MESSAGE_PROPERTIES_CHANGED;
-    } else if (!strcmp(TYPE_EVNT_OCCUR, cJSON_GetStringValue(type))) {
-        msg->cloud_msg.type = XIOT_MSG_TYPE_MESSAGE_EVENT_OCCURRED;
-    } else if (!strcmp(TYPE_SUMMARY_CHANGE, cJSON_GetStringValue(type))) {
-        msg->cloud_msg.type = XIOT_MSG_TYPE_MESSAGE_SUMMARY_CHANGED;
-    } else if (!strcmp(TYPE_BIND, cJSON_GetStringValue(type))) {
-        msg->cloud_msg.type = XIOT_MSG_TYPE_MESSAGE_DEV_BIND;
-    } else if (!strcmp(TYPE_UNBIND, cJSON_GetStringValue(type))) {
-        msg->cloud_msg.type = XIOT_MSG_TYPE_MESSAGE_DEV_UNBIND;
-    } else {
-        hal_log_err("message type(%s) error", cJSON_GetStringValue(type));
-        return -1;
-    }
-
-    msg->cloud_msg.id = strdup(cJSON_GetStringValue(id));
-
-    return message_parse_payload(payload, &msg->cloud_msg.dev_bind_unbind);
-}
-
-static inline void property_val_release(xiot_prop_val_t *val)
-{
-    if (val->type == XIOT_PROPERTY_TYPE_COMBINATION) {
-        xiot_props_t *p = val->p;
-        for (int i = 0; i < p->prop_cnt; i++) {
-            xiot_prop_val_t *v = p->vals + i;
-            property_val_release(v);
-        }
-        free(p->infos); p->infos = NULL;
-        free(p->vals); p->vals = NULL;
-        free(p); val->p = NULL;
+    if (values == NULL) {
         return;
     }
 
-    if (val->type == XIOT_PROPERTY_TYPE_STRING) {
-        free(val->s);
-        val->s = NULL;
+    for (int i = 0; i < count; ++i) {
+        xiot_property_value_release(&values[i]);
+    }
+    free(values);
+}
+
+static void xiot_property_value_release(xiot_prop_val_t *value)
+{
+    if (value == NULL) {
+        return;
+    }
+
+    if (value->type == XIOT_PROPERTY_TYPE_COMBINATION) {
+        xiot_props_t *properties = value->p;
+        if (properties != NULL) {
+            xiot_property_value_array_release(properties->vals, properties->prop_cnt);
+            free(properties->infos);
+            free(properties);
+        }
+        value->p = NULL;
+    } else if (value->type == XIOT_PROPERTY_TYPE_STRING) {
+        free(value->s);
+        value->s = NULL;
+    }
+    value->type = XIOT_PROPERTY_TYPE_UNKNOWN;
+}
+
+static void xiot_action_release(xiot_action_t *action)
+{
+    if (action == NULL) {
+        return;
+    }
+
+    for (int i = 0; i < action->arg_cnt; ++i) {
+        xiot_property_value_array_release(action->args[i].vals, action->args[i].val_cnt);
+        action->args[i].vals = NULL;
+        action->args[i].val_cnt = 0;
+    }
+    free(action->args);
+    action->args = NULL;
+    action->arg_cnt = 0;
+}
+
+static void xiot_action_array_release(xiot_action_t *actions, int count)
+{
+    if (actions == NULL) {
+        return;
+    }
+
+    for (int i = 0; i < count; ++i) {
+        xiot_action_release(&actions[i]);
+    }
+    free(actions);
+}
+
+static void xiot_did_vector_release(xiot_did_vector_t *vector)
+{
+    if (vector == NULL) {
+        return;
+    }
+
+    for (size_t i = 0; i < vector->count; ++i) {
+        free(vector->items[i]);
+    }
+    free(vector->items);
+    vector->items = NULL;
+    vector->count = 0;
+    vector->capacity = 0;
+}
+
+static bool xiot_did_vector_reserve(xiot_did_vector_t *vector)
+{
+    if (vector->count < vector->capacity) {
+        return true;
+    }
+
+    size_t new_capacity = vector->capacity == 0U ? XIOT_DID_VECTOR_INITIAL_SIZE : vector->capacity * 2U;
+    if (new_capacity < vector->capacity || new_capacity > XIOT_PROTOCOL_MAX_COLLECTION_ITEMS) {
+        new_capacity = XIOT_PROTOCOL_MAX_COLLECTION_ITEMS;
+    }
+    if (vector->count >= new_capacity) {
+        hal_log_err("Intern device identifier failed: identifier limit reached");
+        return false;
+    }
+
+    char **new_items = realloc(vector->items, new_capacity * sizeof(*vector->items));
+    if (new_items == NULL) {
+        hal_log_err("Intern device identifier failed: no memory for index");
+        return false;
+    }
+
+    vector->items = new_items;
+    vector->capacity = new_capacity;
+    return true;
+}
+
+static const char *xiot_did_get(xiot_did_vector_t *vector, const char *did, size_t did_length)
+{
+    for (size_t i = 0; i < vector->count; ++i) {
+        if (strlen(vector->items[i]) == did_length && memcmp(vector->items[i], did, did_length) == 0) {
+            return vector->items[i];
+        }
+    }
+
+    if (did_length == SIZE_MAX || !xiot_did_vector_reserve(vector)) {
+        return NULL;
+    }
+
+    char *new_did = malloc(did_length + 1U);
+    if (new_did == NULL) {
+        hal_log_err("Intern device identifier failed: no memory for %u bytes", (unsigned)(did_length + 1U));
+        return NULL;
+    }
+    memcpy(new_did, did, did_length);
+    new_did[did_length] = '\0';
+
+    vector->items[vector->count] = new_did;
+    ++vector->count;
+    return new_did;
+}
+
+static bool xiot_u16_span_parse(const char *start, const char *end, uint16_t *value_out)
+{
+    if (start == NULL || end == NULL || value_out == NULL || start >= end) {
+        return false;
+    }
+
+    uint32_t value = 0;
+    for (const char *cursor = start; cursor < end; ++cursor) {
+        if (*cursor < '0' || *cursor > '9') {
+            return false;
+        }
+        uint32_t digit = (uint32_t)(*cursor - '0');
+        if (value > (UINT16_MAX - digit) / 10) {
+            return false;
+        }
+        value = value * 10 + digit;
+    }
+
+    *value_out = (uint16_t)value;
+    return true;
+}
+
+static int xiot_instance_id_parse(const char *instance_id, xiot_did_vector_t *did_vector, const char **did_out,
+                                  uint16_t *siid_out, uint16_t *iid_out)
+{
+    if (instance_id == NULL || did_vector == NULL || did_out == NULL || siid_out == NULL || iid_out == NULL) {
+        hal_log_err("Parse instance identifier failed: invalid arguments");
+        return -1;
+    }
+
+    const char *did_end = strchr(instance_id, '.');
+    const char *siid_start = did_end == NULL ? NULL : did_end + 1;
+    const char *siid_end = siid_start == NULL ? NULL : strchr(siid_start, '.');
+    const char *iid_start = siid_end == NULL ? NULL : siid_end + 1;
+    const char *iid_end = iid_start == NULL ? NULL : iid_start + strlen(iid_start);
+
+    uint16_t siid = 0;
+    uint16_t iid = 0;
+    if (did_end == NULL || did_end == instance_id || siid_end == NULL ||
+        !xiot_u16_span_parse(siid_start, siid_end, &siid) || !xiot_u16_span_parse(iid_start, iid_end, &iid)) {
+        hal_log_err("Parse instance identifier failed: expected did.siid.iid, got '%.*s'",
+                    XIOT_LOG_STRING_MAX_LENGTH, instance_id);
+        return -1;
+    }
+
+    const char *did = xiot_did_get(did_vector, instance_id, (size_t)(did_end - instance_id));
+    if (did == NULL) {
+        return -1;
+    }
+
+    *did_out = did;
+    *siid_out = siid;
+    *iid_out = iid;
+    return 0;
+}
+
+static int xiot_property_id_parse(const char *property_id, xiot_prop_info_t *info, xiot_did_vector_t *did_vector)
+{
+    return xiot_instance_id_parse(property_id, did_vector, &info->did, &info->siid, &info->piid);
+}
+
+static int xiot_action_id_parse(const char *action_id, xiot_action_info_t *info, xiot_did_vector_t *did_vector)
+{
+    return xiot_instance_id_parse(action_id, did_vector, &info->did, &info->siid, &info->aiid);
+}
+
+static int xiot_json_get_field(const cJSON *parent, const char *name, xiot_json_type_check_t type_check,
+                               cJSON **field_out)
+{
+    cJSON *field = cJSON_GetObjectItemCaseSensitive(parent, name);
+    if (field == NULL || (type_check != NULL && !type_check(field))) {
+        hal_log_err("Parse message failed: field '%s' is missing or has an invalid type", name);
+        return -1;
+    }
+
+    *field_out = field;
+    return 0;
+}
+
+static cJSON_bool xiot_json_is_property_value(const cJSON *item)
+{
+    return item != NULL && !cJSON_IsObject(item) && !cJSON_IsNull(item);
+}
+
+static bool xiot_json_number_to_u16(const cJSON *item, uint16_t *value_out)
+{
+    double value = cJSON_GetNumberValue(item);
+    if (!isfinite(value) || value < 0.0 || value > UINT16_MAX || floor(value) != value) {
+        return false;
+    }
+
+    *value_out = (uint16_t)value;
+    return true;
+}
+
+static int xiot_property_value_parse(const cJSON *json_value, xiot_prop_val_t *value, bool allow_combination)
+{
+    if (cJSON_IsBool(json_value)) {
+        value->type = XIOT_PROPERTY_TYPE_BOOL;
+        value->u = (uint32_t)cJSON_IsTrue(json_value);
+        return 0;
+    }
+
+    if (cJSON_IsString(json_value)) {
+        value->s = xiot_string_duplicate(cJSON_GetStringValue(json_value));
+        if (value->s == NULL) {
+            hal_log_err("Parse property value failed: no memory for string");
+            return -1;
+        }
+        value->type = XIOT_PROPERTY_TYPE_STRING;
+        return 0;
+    }
+
+    if (cJSON_IsNumber(json_value)) {
+        double number = cJSON_GetNumberValue(json_value);
+        if (!isfinite(number)) {
+            hal_log_err("Parse property value failed: number is not finite");
+            return -1;
+        }
+
+        if (floor(number) != number) {
+            value->type = XIOT_PROPERTY_TYPE_NUMBER;
+            value->f = number;
+        } else if (number >= INT32_MIN && number <= INT32_MAX) {
+            value->type = XIOT_PROPERTY_TYPE_INT32;
+            value->i = (int32_t)number;
+        } else if (number >= -XIOT_MAX_SAFE_JSON_INTEGER && number <= XIOT_MAX_SAFE_JSON_INTEGER) {
+            value->type = XIOT_PROPERTY_TYPE_INT64;
+            value->i64 = (int64_t)number;
+        } else {
+            hal_log_err("Parse property value failed: integer exceeds exact JSON range");
+            return -1;
+        }
+        return 0;
+    }
+
+    if (!cJSON_IsArray(json_value) || !allow_combination) {
+        hal_log_err("Parse property value failed: unsupported JSON value type");
+        return -1;
+    }
+
+    xiot_props_t *properties = calloc(1, sizeof(*properties));
+    if (properties == NULL) {
+        hal_log_err("Parse property value failed: no memory for combination");
+        return -1;
+    }
+
+    int count = xiot_json_array_count_get(json_value, XIOT_FIELD_VALUE);
+    if (count < 0) {
+        goto fail;
+    }
+    if (count > 0) {
+        properties->infos = calloc((size_t)count, sizeof(*properties->infos));
+        properties->vals = calloc((size_t)count, sizeof(*properties->vals));
+        if (properties->infos == NULL || properties->vals == NULL) {
+            hal_log_err("Parse property value failed: no memory for combination entries");
+            goto fail;
+        }
+    }
+
+    int index = 0;
+    cJSON *entry = NULL;
+    cJSON_ArrayForEach(entry, json_value) {
+        cJSON *piid = NULL;
+        cJSON *entry_value = NULL;
+        if (!cJSON_IsObject(entry)) {
+            hal_log_err("Parse property combination failed: entry %d is not an object", index);
+            goto fail;
+        }
+        if (xiot_json_get_field(entry, XIOT_FIELD_PIID, cJSON_IsNumber, &piid) != 0 ||
+            xiot_json_get_field(entry, XIOT_FIELD_VALUE, xiot_json_is_property_value, &entry_value) != 0) {
+            goto fail;
+        }
+        if (!xiot_json_number_to_u16(piid, &properties->infos[index].piid)) {
+            hal_log_err("Parse property combination failed: piid at index %d is out of range", index);
+            goto fail;
+        }
+        if (xiot_property_value_parse(entry_value, &properties->vals[index], false) != 0) {
+            goto fail;
+        }
+        ++properties->prop_cnt;
+        ++index;
+    }
+
+    value->type = XIOT_PROPERTY_TYPE_COMBINATION;
+    value->p = properties;
+    return 0;
+
+fail:
+    xiot_property_value_array_release(properties->vals, properties->prop_cnt);
+    free(properties->infos);
+    free(properties);
+    return -1;
+}
+
+static int xiot_read_properties_parse(const cJSON *content, xiot_query_read_prop_params_t *read_properties,
+                                      xiot_did_vector_t *did_vector)
+{
+    cJSON *properties = NULL;
+    if (xiot_json_get_field(content, XIOT_FIELD_PROPERTIES, cJSON_IsArray, &properties) != 0) {
+        return -1;
+    }
+
+    int count = xiot_json_array_count_get(properties, XIOT_FIELD_PROPERTIES);
+    if (count < 0) {
+        return -1;
+    }
+    if (count > 0) {
+        read_properties->info = calloc((size_t)count, sizeof(*read_properties->info));
+        if (read_properties->info == NULL) {
+            hal_log_err("Parse property read query failed: no memory for properties");
+            return -1;
+        }
+    }
+
+    int index = 0;
+    cJSON *property = NULL;
+    cJSON_ArrayForEach(property, properties) {
+        if (!cJSON_IsString(property)) {
+            hal_log_err("Parse property read query failed: property %d is not a string", index);
+            return -1;
+        }
+        if (xiot_property_id_parse(cJSON_GetStringValue(property), &read_properties->info[index], did_vector) != 0) {
+            return -1;
+        }
+        ++read_properties->prop_cnt;
+        ++index;
+    }
+    return 0;
+}
+
+static int xiot_write_properties_parse(const cJSON *content, xiot_query_write_prop_params_t *write_properties,
+                                       xiot_did_vector_t *did_vector)
+{
+    cJSON *properties = NULL;
+    if (xiot_json_get_field(content, XIOT_FIELD_PROPERTIES, cJSON_IsArray, &properties) != 0) {
+        return -1;
+    }
+
+    int count = xiot_json_array_count_get(properties, XIOT_FIELD_PROPERTIES);
+    if (count < 0) {
+        return -1;
+    }
+    if (count > 0) {
+        write_properties->info = calloc((size_t)count, sizeof(*write_properties->info));
+        write_properties->vals = calloc((size_t)count, sizeof(*write_properties->vals));
+        if (write_properties->info == NULL || write_properties->vals == NULL) {
+            hal_log_err("Parse property write query failed: no memory for properties");
+            return -1;
+        }
+    }
+
+    int index = 0;
+    cJSON *property = NULL;
+    cJSON_ArrayForEach(property, properties) {
+        cJSON *pid = NULL;
+        cJSON *json_value = NULL;
+        if (!cJSON_IsObject(property)) {
+            hal_log_err("Parse property write query failed: property %d is not an object", index);
+            return -1;
+        }
+        if (xiot_json_get_field(property, XIOT_FIELD_PID, cJSON_IsString, &pid) != 0 ||
+            xiot_json_get_field(property, XIOT_FIELD_VALUE, xiot_json_is_property_value, &json_value) != 0) {
+            return -1;
+        }
+        if (xiot_property_id_parse(cJSON_GetStringValue(pid), &write_properties->info[index], did_vector) != 0 ||
+            xiot_property_value_parse(json_value, &write_properties->vals[index], true) != 0) {
+            return -1;
+        }
+        ++write_properties->prop_cnt;
+        ++index;
+    }
+    return 0;
+}
+
+static int xiot_property_values_parse(const cJSON *json_values, xiot_prop_arg_t *argument)
+{
+    int count = xiot_json_array_count_get(json_values, XIOT_FIELD_VALUES);
+    if (count < 0) {
+        return -1;
+    }
+    if (count > 0) {
+        argument->vals = calloc((size_t)count, sizeof(*argument->vals));
+        if (argument->vals == NULL) {
+            hal_log_err("Parse action argument failed: no memory for values");
+            return -1;
+        }
+    }
+
+    cJSON *json_value = NULL;
+    cJSON_ArrayForEach(json_value, json_values) {
+        if (xiot_property_value_parse(json_value, &argument->vals[argument->val_cnt], true) != 0) {
+            xiot_property_value_array_release(argument->vals, argument->val_cnt);
+            argument->vals = NULL;
+            argument->val_cnt = 0;
+            return -1;
+        }
+        ++argument->val_cnt;
+    }
+    return 0;
+}
+
+static int xiot_action_arguments_parse(const cJSON *json_arguments, xiot_action_t *action)
+{
+    int count = xiot_json_array_count_get(json_arguments, XIOT_FIELD_INPUT);
+    if (count < 0) {
+        return -1;
+    }
+    if (count > 0) {
+        action->args = calloc((size_t)count, sizeof(*action->args));
+        if (action->args == NULL) {
+            hal_log_err("Parse action failed: no memory for arguments");
+            return -1;
+        }
+    }
+
+    int index = 0;
+    cJSON *json_argument = NULL;
+    cJSON_ArrayForEach(json_argument, json_arguments) {
+        cJSON *piid = NULL;
+        cJSON *values = NULL;
+        if (!cJSON_IsObject(json_argument)) {
+            hal_log_err("Parse action failed: argument %d is not an object", index);
+            xiot_action_release(action);
+            return -1;
+        }
+        if (xiot_json_get_field(json_argument, XIOT_FIELD_PIID, cJSON_IsNumber, &piid) != 0 ||
+            xiot_json_get_field(json_argument, XIOT_FIELD_VALUES, cJSON_IsArray, &values) != 0) {
+            xiot_action_release(action);
+            return -1;
+        }
+        if (!xiot_json_number_to_u16(piid, &action->args[index].info.piid)) {
+            hal_log_err("Parse action failed: piid at index %d is out of range", index);
+            xiot_action_release(action);
+            return -1;
+        }
+        if (xiot_property_values_parse(values, &action->args[index]) != 0) {
+            xiot_action_release(action);
+            return -1;
+        }
+        ++action->arg_cnt;
+        ++index;
+    }
+    return 0;
+}
+
+static int xiot_actions_parse(const cJSON *content, xiot_query_action_params_t *action_query,
+                              xiot_did_vector_t *did_vector)
+{
+    cJSON *actions = NULL;
+    if (xiot_json_get_field(content, XIOT_FIELD_ACTIONS, cJSON_IsArray, &actions) != 0) {
+        return -1;
+    }
+
+    int count = xiot_json_array_count_get(actions, XIOT_FIELD_ACTIONS);
+    if (count < 0) {
+        return -1;
+    }
+    if (count > 0) {
+        action_query->actions = calloc((size_t)count, sizeof(*action_query->actions));
+        if (action_query->actions == NULL) {
+            hal_log_err("Parse action query failed: no memory for actions");
+            return -1;
+        }
+    }
+
+    int index = 0;
+    cJSON *json_action = NULL;
+    cJSON_ArrayForEach(json_action, actions) {
+        cJSON *aid = NULL;
+        if (!cJSON_IsObject(json_action)) {
+            hal_log_err("Parse action query failed: action %d is not an object", index);
+            return -1;
+        }
+        if (xiot_json_get_field(json_action, XIOT_FIELD_AID, cJSON_IsString, &aid) != 0 ||
+            xiot_action_id_parse(cJSON_GetStringValue(aid), &action_query->actions[index].info, did_vector) != 0) {
+            return -1;
+        }
+
+        cJSON *input = cJSON_GetObjectItemCaseSensitive(json_action, XIOT_FIELD_INPUT);
+        if (input != NULL && !cJSON_IsArray(input)) {
+            hal_log_err("Parse action query failed: input at index %d is not an array", index);
+            return -1;
+        }
+        if (input != NULL && xiot_action_arguments_parse(input, &action_query->actions[index]) != 0) {
+            return -1;
+        }
+        ++action_query->action_cnt;
+        ++index;
+    }
+    return 0;
+}
+
+static int xiot_child_query_parse(const cJSON *content, xiot_query_child_params_t *child_query)
+{
+    cJSON *did = NULL;
+    if (xiot_json_get_field(content, XIOT_FIELD_DID, cJSON_IsString, &did) != 0) {
+        return -1;
+    }
+
+    const char *did_value = cJSON_GetStringValue(did);
+    if (did_value[0] == '\0') {
+        hal_log_err("Parse child query failed: device identifier is empty");
+        return -1;
+    }
+    child_query->parent_did = xiot_string_duplicate(did_value);
+    if (child_query->parent_did == NULL) {
+        hal_log_err("Parse child query failed: no memory for device identifier");
+        return -1;
+    }
+    return 0;
+}
+
+static int xiot_access_key_result_parse(const cJSON *content, xiot_result_get_access_key_t *access_key_result)
+{
+    cJSON *key = NULL;
+    if (xiot_json_get_field(content, XIOT_FIELD_KEY, cJSON_IsString, &key) != 0) {
+        return -1;
+    }
+
+    const char *key_value = cJSON_GetStringValue(key);
+    if (key_value[0] == '\0') {
+        hal_log_err("Parse access-key result failed: key is empty");
+        return -1;
+    }
+    access_key_result->access_key = xiot_string_duplicate(key_value);
+    if (access_key_result->access_key == NULL) {
+        hal_log_err("Parse access-key result failed: no memory for key");
+        return -1;
+    }
+    return 0;
+}
+
+static int xiot_timestamp_result_parse(const cJSON *content, xiot_result_get_timestamp_t *timestamp_result)
+{
+    cJSON *receive = NULL;
+    cJSON *transmit = NULL;
+    if (xiot_json_get_field(content, XIOT_FIELD_RECEIVE, cJSON_IsString, &receive) != 0 ||
+        xiot_json_get_field(content, XIOT_FIELD_TRANSMIT, cJSON_IsString, &transmit) != 0) {
+        return -1;
+    }
+
+    const char *receive_value = cJSON_GetStringValue(receive);
+    const char *transmit_value = cJSON_GetStringValue(transmit);
+    if (receive_value[0] == '\0' || transmit_value[0] == '\0') {
+        hal_log_err("Parse timestamp result failed: timestamp is empty");
+        return -1;
+    }
+
+    timestamp_result->receive = xiot_string_duplicate(receive_value);
+    timestamp_result->transmit = xiot_string_duplicate(transmit_value);
+    if (timestamp_result->receive == NULL || timestamp_result->transmit == NULL) {
+        free(timestamp_result->receive);
+        free(timestamp_result->transmit);
+        timestamp_result->receive = NULL;
+        timestamp_result->transmit = NULL;
+        hal_log_err("Parse timestamp result failed: no memory for timestamps");
+        return -1;
+    }
+    return 0;
+}
+
+static int xiot_rpc_query_parse(cJSON *content, xiot_query_rpc_params_t *rpc_query)
+{
+    cJSON *did = NULL;
+    cJSON *data = NULL;
+    if (xiot_json_get_field(content, XIOT_FIELD_DID, cJSON_IsString, &did) != 0 ||
+        xiot_json_get_field(content, XIOT_FIELD_DATA, cJSON_IsObject, &data) != 0) {
+        return -1;
+    }
+
+    const char *did_value = cJSON_GetStringValue(did);
+    if (did_value[0] == '\0') {
+        hal_log_err("Parse RPC query failed: device identifier is empty");
+        return -1;
+    }
+
+    rpc_query->did = xiot_string_duplicate(did_value);
+    if (rpc_query->did == NULL) {
+        hal_log_err("Parse RPC query failed: no memory for device identifier");
+        return -1;
+    }
+
+    rpc_query->data = cJSON_DetachItemViaPointer(content, data);
+    if (rpc_query->data == NULL) {
+        free(rpc_query->did);
+        rpc_query->did = NULL;
+        hal_log_err("Parse RPC query failed: could not detach data payload");
+        return -1;
+    }
+    return 0;
+}
+
+static int xiot_iq_content_parse(cJSON *content, xiot_cloud_msg_t *message, xiot_did_vector_t *did_vector)
+{
+    switch (message->type) {
+        case XIOT_MSG_TYPE_IQ_RESULT_PING:
+        case XIOT_MSG_TYPE_IQ_QUERY_PING:
+        case XIOT_MSG_TYPE_IQ_QUERY_BYEBYE:
+        case XIOT_MSG_TYPE_IQ_RESULT_BYEBYE:
+        case XIOT_MSG_TYPE_IQ_RESULT_SET_ACCESS_KEY:
+        case XIOT_MSG_TYPE_IQ_RESULT_START_TRANSMISSION:
+        case XIOT_MSG_TYPE_IQ_RESULT_TRANSMIT:
+        case XIOT_MSG_TYPE_IQ_RESULT_STOP_TRANSMISSION:
+        case XIOT_MSG_TYPE_IQ_ERROR:
+            return 0;
+        default:
+            break;
+    }
+
+    if (content == NULL) {
+        hal_log_err("Parse IQ message failed: content is missing");
+        return -1;
+    }
+
+    switch (message->type) {
+        case XIOT_MSG_TYPE_IQ_QUERY_WRITE_PROP:
+            return xiot_write_properties_parse(content, &message->write_prop, did_vector);
+        case XIOT_MSG_TYPE_IQ_QUERY_READ_PROP:
+            return xiot_read_properties_parse(content, &message->read_prop, did_vector);
+        case XIOT_MSG_TYPE_IQ_QUERY_INVOKE_ACTIONS:
+            return xiot_actions_parse(content, &message->action_invoke, did_vector);
+        case XIOT_MSG_TYPE_IQ_QUERY_READ_CHILDS:
+            return xiot_child_query_parse(content, &message->query_child);
+        case XIOT_MSG_TYPE_IQ_RESULT_GET_ACCESS_KEY:
+            return xiot_access_key_result_parse(content, &message->get_key);
+        case XIOT_MSG_TYPE_IQ_RESULT_GET_TIMESTAMP:
+            return xiot_timestamp_result_parse(content, &message->get_timestamp);
+        case XIOT_MSG_TYPE_IQ_QUERY_RPC:
+            return xiot_rpc_query_parse(content, &message->rpc);
+        default:
+            hal_log_err("Parse IQ message failed: unsupported message type %d", message->type);
+            return -1;
     }
 }
 
-static inline void property_val_array_free(xiot_prop_val_t vals[], int cnt)
+static xiot_msg_type_t xiot_method_type_find(const char *method, const xiot_method_map_t *map, size_t map_size)
 {
-    for (int i = 0; i < cnt; i++)
-        property_val_release(vals + i);
-
-    free(vals); vals = NULL;
+    for (size_t i = 0; i < map_size; ++i) {
+        if (strcmp(method, map[i].method) == 0) {
+            return map[i].type;
+        }
+    }
+    return XIOT_MSG_TYPE_ERROR;
 }
 
-static inline void action_release(xiot_action_t *action)
+static int xiot_iq_parse(const cJSON *iq, xiot_message_internal_t *internal_message)
 {
-    for (int i = 0; i < action->arg_cnt; i++)
-        property_val_array_free(action->args[i].vals, action->args[i].val_cnt);
+    cJSON *id = NULL;
+    cJSON *type = NULL;
+    if (xiot_json_get_field(iq, XIOT_FIELD_ID, cJSON_IsString, &id) != 0 ||
+        xiot_json_get_field(iq, XIOT_FIELD_TYPE, cJSON_IsString, &type) != 0) {
+        return -1;
+    }
 
-    free(action->args);
-    action->args = NULL;
+    cJSON *content = cJSON_GetObjectItemCaseSensitive(iq, XIOT_FIELD_CONTENT);
+    if (content != NULL && !cJSON_IsObject(content)) {
+        hal_log_err("Parse IQ message failed: content has an invalid type");
+        return -1;
+    }
+
+    const char *type_name = cJSON_GetStringValue(type);
+    if (strcmp(type_name, XIOT_TYPE_ERROR) == 0) {
+        internal_message->message.type = XIOT_MSG_TYPE_IQ_ERROR;
+    } else {
+        cJSON *method = NULL;
+        if (xiot_json_get_field(iq, XIOT_FIELD_METHOD, cJSON_IsString, &method) != 0) {
+            return -1;
+        }
+
+        const char *method_name = cJSON_GetStringValue(method);
+        if (strcmp(type_name, XIOT_TYPE_QUERY) == 0) {
+            internal_message->message.type = xiot_method_type_find(
+                method_name, s_query_method_map, sizeof(s_query_method_map) / sizeof(s_query_method_map[0]));
+        } else if (strcmp(type_name, XIOT_TYPE_RESULT) == 0) {
+            internal_message->message.type = xiot_method_type_find(
+                method_name, s_result_method_map, sizeof(s_result_method_map) / sizeof(s_result_method_map[0]));
+        } else {
+            hal_log_err("Parse IQ message failed: unsupported type '%.*s'", XIOT_LOG_STRING_MAX_LENGTH, type_name);
+            return -1;
+        }
+
+        if (internal_message->message.type == XIOT_MSG_TYPE_ERROR) {
+            hal_log_err("Parse IQ message failed: unsupported method '%.*s' for type '%.*s'",
+                        XIOT_LOG_STRING_MAX_LENGTH, method_name, XIOT_LOG_STRING_MAX_LENGTH, type_name);
+            return -1;
+        }
+    }
+
+    const char *id_value = cJSON_GetStringValue(id);
+    if (id_value[0] == '\0') {
+        hal_log_err("Parse IQ message failed: identifier is empty");
+        return -1;
+    }
+    internal_message->message.id = xiot_string_duplicate(id_value);
+    if (internal_message->message.id == NULL) {
+        hal_log_err("Parse IQ message failed: no memory for identifier");
+        return -1;
+    }
+
+    return xiot_iq_content_parse(content, &internal_message->message, &internal_message->did_vector);
 }
 
-static inline void action_array_free(xiot_action_t actions[], int cnt)
+static int xiot_bind_payload_parse(const cJSON *payload, xiot_message_bind_info_t *bind_info)
 {
-    for (int i = 0; i < cnt; i++)
-        action_release(actions + i);
+    cJSON *app_id = NULL;
+    cJSON *owner_id = NULL;
+    cJSON *did = NULL;
+    if (xiot_json_get_field(payload, XIOT_FIELD_APP_ID, cJSON_IsString, &app_id) != 0 ||
+        xiot_json_get_field(payload, XIOT_FIELD_OWNER_ID, cJSON_IsString, &owner_id) != 0 ||
+        xiot_json_get_field(payload, XIOT_FIELD_DID, cJSON_IsString, &did) != 0) {
+        return -1;
+    }
 
-    free(actions);
+    const char *app_id_value = cJSON_GetStringValue(app_id);
+    const char *owner_id_value = cJSON_GetStringValue(owner_id);
+    const char *did_value = cJSON_GetStringValue(did);
+    if (app_id_value[0] == '\0' || owner_id_value[0] == '\0' || did_value[0] == '\0') {
+        hal_log_err("Parse ownership message failed: identifier is empty");
+        return -1;
+    }
+
+    bind_info->appId = xiot_string_duplicate(app_id_value);
+    bind_info->ownerId = xiot_string_duplicate(owner_id_value);
+    bind_info->did = xiot_string_duplicate(did_value);
+    if (bind_info->appId == NULL || bind_info->ownerId == NULL || bind_info->did == NULL) {
+        free(bind_info->appId);
+        free(bind_info->ownerId);
+        free(bind_info->did);
+        bind_info->appId = NULL;
+        bind_info->ownerId = NULL;
+        bind_info->did = NULL;
+        hal_log_err("Parse ownership message failed: no memory for payload");
+        return -1;
+    }
+    return 0;
+}
+
+static xiot_msg_type_t xiot_message_type_find(const char *type_name)
+{
+    for (size_t i = 0; i < sizeof(s_message_type_map) / sizeof(s_message_type_map[0]); ++i) {
+        if (strcmp(type_name, s_message_type_map[i].name) == 0) {
+            return s_message_type_map[i].type;
+        }
+    }
+    return XIOT_MSG_TYPE_ERROR;
+}
+
+static int xiot_transmission_message_parse(const cJSON *payload, const char *type_name, xiot_cloud_msg_t *message)
+{
+    cJSON *session_id = NULL;
+    if (xiot_json_get_field(payload, XIOT_FIELD_SESSION_ID, cJSON_IsString, &session_id) != 0) {
+        return -1;
+    }
+
+    const char *session_value = cJSON_GetStringValue(session_id);
+    if (session_value[0] == '\0') {
+        hal_log_err("Parse transmission message failed: session identifier is empty");
+        return -1;
+    }
+
+    message->transmission.session_id = xiot_string_duplicate(session_value);
+    if (message->transmission.session_id == NULL) {
+        hal_log_err("Parse transmission message failed: no memory for session identifier");
+        return -1;
+    }
+
+    if (strcmp(type_name, XIOT_TYPE_SESSION_CREATED) == 0) {
+        message->type = XIOT_MSG_TYPE_MESSAGE_SESSION_CREATED;
+        return 0;
+    }
+
+    if (strcmp(type_name, XIOT_TYPE_EXCEPTION) == 0) {
+        cJSON *exception = NULL;
+        if (xiot_json_get_field(payload, XIOT_FIELD_EXCEPTION, cJSON_IsString, &exception) != 0) {
+            goto fail;
+        }
+        message->transmission.exception = xiot_string_duplicate(cJSON_GetStringValue(exception));
+        if (message->transmission.exception == NULL) {
+            hal_log_err("Parse transmission message failed: no memory for exception");
+            goto fail;
+        }
+        message->type = XIOT_MSG_TYPE_MESSAGE_TRANSMISSION_ERROR;
+        return 0;
+    }
+
+    hal_log_err("Parse transmission message failed: unsupported type '%.*s'", XIOT_LOG_STRING_MAX_LENGTH, type_name);
+
+fail:
+    free(message->transmission.session_id);
+    free(message->transmission.exception);
+    message->transmission.session_id = NULL;
+    message->transmission.exception = NULL;
+    return -1;
+}
+
+static int xiot_message_parse(const cJSON *json_message, xiot_message_internal_t *internal_message)
+{
+    cJSON *topic = NULL;
+    cJSON *type = NULL;
+    cJSON *payload = NULL;
+    if (xiot_json_get_field(json_message, XIOT_FIELD_TOPIC, cJSON_IsString, &topic) != 0 ||
+        xiot_json_get_field(json_message, XIOT_FIELD_TYPE, cJSON_IsString, &type) != 0 ||
+        xiot_json_get_field(json_message, XIOT_FIELD_PAYLOAD, cJSON_IsObject, &payload) != 0) {
+        return -1;
+    }
+
+    const char *topic_name = cJSON_GetStringValue(topic);
+    const char *type_name = cJSON_GetStringValue(type);
+    bool is_transmission = strcmp(topic_name, XIOT_TOPIC_TRANSMISSION) == 0;
+
+    cJSON *id = cJSON_GetObjectItemCaseSensitive(json_message, XIOT_FIELD_ID);
+    if (id != NULL && !cJSON_IsString(id)) {
+        hal_log_err("Parse message failed: field 'id' has an invalid type");
+        return -1;
+    }
+    if (id == NULL && !is_transmission) {
+        hal_log_err("Parse message failed: field 'id' is missing");
+        return -1;
+    }
+    if (id != NULL) {
+        const char *id_value = cJSON_GetStringValue(id);
+        if (id_value[0] == '\0') {
+            hal_log_err("Parse message failed: identifier is empty");
+            return -1;
+        }
+        internal_message->message.id = xiot_string_duplicate(id_value);
+        if (internal_message->message.id == NULL) {
+            hal_log_err("Parse message failed: no memory for identifier");
+            return -1;
+        }
+    }
+
+    if (is_transmission) {
+        return xiot_transmission_message_parse(payload, type_name, &internal_message->message);
+    }
+
+    internal_message->message.type = xiot_message_type_find(type_name);
+    if (internal_message->message.type == XIOT_MSG_TYPE_ERROR) {
+        hal_log_err("Parse message failed: unsupported type '%.*s'", XIOT_LOG_STRING_MAX_LENGTH, type_name);
+        return -1;
+    }
+
+    bool is_ownership_type = internal_message->message.type == XIOT_MSG_TYPE_MESSAGE_DEV_BIND ||
+                             internal_message->message.type == XIOT_MSG_TYPE_MESSAGE_DEV_UNBIND;
+    if (strcmp(topic_name, XIOT_TOPIC_OWNERSHIP) == 0) {
+        if (!is_ownership_type) {
+            hal_log_err("Parse message failed: type does not belong to ownership topic");
+            return -1;
+        }
+        return xiot_bind_payload_parse(payload, &internal_message->message.dev_bind_unbind);
+    }
+
+    if (strcmp(topic_name, XIOT_TOPIC_DEVICE) != 0 || is_ownership_type) {
+        hal_log_err("Parse message failed: topic and type do not match");
+        return -1;
+    }
+    return 0;
+}
+
+static cJSON *xiot_combination_value_create(const xiot_props_t *properties, size_t depth);
+
+static cJSON *xiot_int64_value_create(int64_t value)
+{
+    char buffer[XIOT_INT64_BUFFER_SIZE];
+    int written = snprintf(buffer, sizeof(buffer), "%" PRId64, value);
+    if (written < 0 || (size_t)written >= sizeof(buffer)) {
+        return NULL;
+    }
+    return cJSON_CreateRaw(buffer);
+}
+
+static cJSON *xiot_property_value_create_at_depth(const xiot_prop_val_t *value, size_t depth)
+{
+    if (value == NULL) {
+        return NULL;
+    }
+
+    switch (value->type) {
+        case XIOT_PROPERTY_TYPE_BOOL:
+            return cJSON_CreateBool(value->u != 0U);
+        case XIOT_PROPERTY_TYPE_UINT8:
+            return value->u <= UINT8_MAX ? cJSON_CreateNumber(value->u) : NULL;
+        case XIOT_PROPERTY_TYPE_UINT16:
+            return value->u <= UINT16_MAX ? cJSON_CreateNumber(value->u) : NULL;
+        case XIOT_PROPERTY_TYPE_UINT32:
+            return cJSON_CreateNumber(value->u);
+        case XIOT_PROPERTY_TYPE_INT8:
+            return value->i >= INT8_MIN && value->i <= INT8_MAX ? cJSON_CreateNumber(value->i) : NULL;
+        case XIOT_PROPERTY_TYPE_INT16:
+            return value->i >= INT16_MIN && value->i <= INT16_MAX ? cJSON_CreateNumber(value->i) : NULL;
+        case XIOT_PROPERTY_TYPE_INT32:
+            return cJSON_CreateNumber(value->i);
+        case XIOT_PROPERTY_TYPE_INT64:
+            return xiot_int64_value_create(value->i64);
+        case XIOT_PROPERTY_TYPE_FLOAT:
+        case XIOT_PROPERTY_TYPE_NUMBER:
+            return isfinite(value->f) ? cJSON_CreateNumber(value->f) : NULL;
+        case XIOT_PROPERTY_TYPE_STRING:
+            return value->s == NULL ? NULL : cJSON_CreateString(value->s);
+        case XIOT_PROPERTY_TYPE_COMBINATION:
+            return xiot_combination_value_create(value->p, depth);
+        default:
+            return NULL;
+    }
+}
+
+static cJSON *xiot_property_value_create(const xiot_prop_val_t *value)
+{
+    return xiot_property_value_create_at_depth(value, 0U);
+}
+
+static cJSON *xiot_combination_value_create(const xiot_props_t *properties, size_t depth)
+{
+    if (depth >= XIOT_PROTOCOL_MAX_JSON_DEPTH || properties == NULL ||
+        !xiot_collection_args_are_valid(properties->infos, properties->prop_cnt) ||
+        (properties->prop_cnt > 0 && properties->vals == NULL)) {
+        return NULL;
+    }
+
+    cJSON *array = cJSON_CreateArray();
+    if (array == NULL) {
+        return NULL;
+    }
+
+    for (int i = 0; i < properties->prop_cnt; ++i) {
+        cJSON *entry = cJSON_CreateObject();
+        if (entry == NULL || cJSON_AddNumberToObject(entry, XIOT_FIELD_PIID, properties->infos[i].piid) == NULL ||
+            !xiot_json_add_owned_item_to_object(
+                entry, XIOT_FIELD_VALUE, xiot_property_value_create_at_depth(&properties->vals[i], depth + 1U)) ||
+            !cJSON_AddItemToArray(array, entry)) {
+            cJSON_Delete(entry);
+            cJSON_Delete(array);
+            return NULL;
+        }
+    }
+    return array;
+}
+
+static bool xiot_property_value_add(cJSON *property, const xiot_prop_val_t *value)
+{
+    return xiot_json_add_owned_item_to_object(property, XIOT_FIELD_VALUE, xiot_property_value_create(value));
+}
+
+static cJSON *xiot_property_argument_create(const xiot_prop_arg_t *argument)
+{
+    if (argument == NULL || !xiot_collection_args_are_valid(argument->vals, argument->val_cnt)) {
+        return NULL;
+    }
+
+    cJSON *property = cJSON_CreateObject();
+    if (property == NULL || cJSON_AddNumberToObject(property, XIOT_FIELD_PIID, argument->info.piid) == NULL) {
+        cJSON_Delete(property);
+        return NULL;
+    }
+
+    cJSON *values = cJSON_AddArrayToObject(property, XIOT_FIELD_VALUES);
+    if (values == NULL) {
+        cJSON_Delete(property);
+        return NULL;
+    }
+
+    for (int i = 0; i < argument->val_cnt; ++i) {
+        if (!xiot_json_add_owned_item_to_array(values, xiot_property_value_create(&argument->vals[i]))) {
+            cJSON_Delete(property);
+            return NULL;
+        }
+    }
+    return property;
+}
+
+static cJSON *xiot_property_message_create(const char *id, const char *type, const xiot_prop_info_t infos[],
+                                           const xiot_prop_val_t values[], int property_count)
+{
+    cJSON *payload = NULL;
+    cJSON *root = xiot_message_create(id, type, &payload);
+    if (root == NULL) {
+        return NULL;
+    }
+
+    cJSON *properties = cJSON_AddArrayToObject(payload, XIOT_FIELD_PROPERTIES);
+    if (properties == NULL) {
+        cJSON_Delete(root);
+        return NULL;
+    }
+
+    for (int i = 0; i < property_count; ++i) {
+        char property_id[XIOT_INSTANCE_ID_BUFFER_SIZE];
+        cJSON *property = cJSON_CreateObject();
+        if (property == NULL ||
+            !xiot_instance_id_format(property_id, sizeof(property_id), infos[i].did, infos[i].siid, infos[i].piid) ||
+            cJSON_AddStringToObject(property, XIOT_FIELD_PID, property_id) == NULL ||
+            !xiot_property_value_add(property, &values[i]) || !cJSON_AddItemToArray(properties, property)) {
+            cJSON_Delete(property);
+            cJSON_Delete(root);
+            return NULL;
+        }
+    }
+    return root;
+}
+
+static bool xiot_property_array_args_are_valid(const xiot_prop_info_t infos[], const xiot_prop_val_t values[],
+                                               int property_count)
+{
+    if (!xiot_collection_args_are_valid(infos, property_count) || (property_count > 0 && values == NULL)) {
+        return false;
+    }
+    for (int i = 0; i < property_count; ++i) {
+        if (infos[i].did == NULL || infos[i].did[0] == '\0') {
+            return false;
+        }
+    }
+    return true;
 }
 
 void xiot_action_result_release(xiot_action_result_t *result)
 {
-    if (!result) return;
-    xiot_prop_arg_t *args = result->action.args;
-    int arg_cnt = result->action.arg_cnt;
-    for (int i = 0; i < arg_cnt; i++) {
-        xiot_prop_arg_t *arg = args + i;
-        for (int j = 0; arg && j < arg->val_cnt; j++) {
-            xiot_prop_val_t *val = arg->vals + j;
-            property_val_release(val);
-        }
-        free(arg->vals);
-        arg->vals = NULL;
+    if (result == NULL) {
+        return;
     }
-    free(args);
-    result->action.args = NULL;
+    xiot_action_release(&result->action);
 }
 
-void xiot_cloud_msg_free(xiot_cloud_msg_t *msg)
+void xiot_cloud_msg_free(xiot_cloud_msg_t *message)
 {
-    free(msg->id);
-    switch(msg->type) {
-    case XIOT_MSG_TYPE_IQ_QUERY_WRITE_PROP:
-        property_val_array_free(msg->write_prop.vals, msg->write_prop.prop_cnt);
-        free(msg->write_prop.info);
-        break;
-    case XIOT_MSG_TYPE_IQ_QUERY_READ_PROP:
-        free(msg->read_prop.info);
-        break;
-    case XIOT_MSG_TYPE_IQ_QUERY_INVOKE_ACTIONS:
-        action_array_free(msg->action_invoke.actions, msg->action_invoke.action_cnt);
-        break;
-    case XIOT_MSG_TYPE_IQ_QUERY_READ_CHILDS:
-        free(msg->query_child.parent_did);
-        break;
-    case XIOT_MSG_TYPE_IQ_RESULT_GET_ACCESS_KEY:
-        free(msg->get_key.access_key);
-        break;
-    case XIOT_MSG_TYPE_IQ_RESULT_GET_TIMESTAMP:
-        free(msg->get_timestamp.receive);
-        free(msg->get_timestamp.transmit);
-        break;
-    case XIOT_MSG_TYPE_MESSAGE_DEV_BIND:
-    case XIOT_MSG_TYPE_MESSAGE_DEV_UNBIND:
-        free(msg->dev_bind_unbind.appId);
-        free(msg->dev_bind_unbind.ownerId);
-        free(msg->dev_bind_unbind.did);
-        break;
-    case XIOT_MSG_TYPE_IO_QUERY_RPC:
-        free(msg->rpc.did);
-        cJSON_Delete(msg->rpc.data);
-        break;
+    if (message == NULL) {
+        return;
     }
 
-    _msg_internal_t *_msg = (_msg_internal_t *)msg;
-    did_vector_release(&_msg->did_vector);
+    free(message->id);
+    message->id = NULL;
+    switch (message->type) {
+        case XIOT_MSG_TYPE_IQ_QUERY_WRITE_PROP:
+            xiot_property_value_array_release(message->write_prop.vals, message->write_prop.prop_cnt);
+            free(message->write_prop.info);
+            break;
+        case XIOT_MSG_TYPE_IQ_QUERY_READ_PROP:
+            free(message->read_prop.info);
+            break;
+        case XIOT_MSG_TYPE_IQ_QUERY_INVOKE_ACTIONS:
+            xiot_action_array_release(message->action_invoke.actions, message->action_invoke.action_cnt);
+            break;
+        case XIOT_MSG_TYPE_IQ_QUERY_READ_CHILDS:
+            free(message->query_child.parent_did);
+            break;
+        case XIOT_MSG_TYPE_IQ_RESULT_GET_ACCESS_KEY:
+            free(message->get_key.access_key);
+            break;
+        case XIOT_MSG_TYPE_IQ_RESULT_GET_TIMESTAMP:
+            free(message->get_timestamp.receive);
+            free(message->get_timestamp.transmit);
+            break;
+        case XIOT_MSG_TYPE_MESSAGE_DEV_BIND:
+        case XIOT_MSG_TYPE_MESSAGE_DEV_UNBIND:
+            free(message->dev_bind_unbind.appId);
+            free(message->dev_bind_unbind.ownerId);
+            free(message->dev_bind_unbind.did);
+            break;
+        case XIOT_MSG_TYPE_IQ_QUERY_RPC:
+            free(message->rpc.did);
+            cJSON_Delete(message->rpc.data);
+            break;
+        case XIOT_MSG_TYPE_MESSAGE_SESSION_CREATED:
+        case XIOT_MSG_TYPE_MESSAGE_TRANSMISSION_ERROR:
+            free(message->transmission.session_id);
+            free(message->transmission.exception);
+            break;
+        default:
+            break;
+    }
 
-    free(msg);
+    xiot_message_internal_t *internal_message = (xiot_message_internal_t *)message;
+    xiot_did_vector_release(&internal_message->did_vector);
+    free(internal_message);
 }
 
-xiot_cloud_msg_t *xiot_cloud_msg_parse(const char *msg, int len)
+xiot_cloud_msg_t *xiot_cloud_msg_parse(const char *message, int length)
 {
-    CJSON_PARSE_AND_CHECK(msg, len, cJSON_IsObject, return NULL);
-
-    cJSON *iq = cJSON_GetObjectItem(root, FIELD_IQ);
-    if (iq && !cJSON_IsObject(iq))  {
-        hal_log_err("find field(%s), but type not object", FIELD_IQ);
-        goto parse_fail;
-    }
-    cJSON *message = cJSON_GetObjectItem(root, FIELD_MESSAGE);
-    if (message && !cJSON_IsObject(message)) {
-        hal_log_err("find field(%s), but type not object", FIELD_MESSAGE);
-        goto parse_fail;
-    }
-
-    if ((!iq && !message) || (iq && message)) {
-        hal_log_err("find field(%s) and field(%s) together", FIELD_IQ, FIELD_MESSAGE);
-        goto parse_fail;
-    }
-
-    int ret = -1;
-    _msg_internal_t *_msg = (_msg_internal_t *)calloc(1, sizeof(_msg_internal_t));
-	if(!_msg)
-	{
-		hal_log_err("malloc _msg fail\r\n");
-		goto parse_fail;
-	}	
-    if (message) {
-        ret = message_parse(message, _msg);
-    } else {
-        ret = iq_parse(iq, _msg);
-    }
-
-    cJSON_Delete(root);
-
-    if (ret != 0) {
-        xiot_cloud_msg_free((xiot_cloud_msg_t *)_msg);
+    if (message == NULL || length <= 0) {
+        hal_log_err("Parse cloud message failed: message is NULL or length is invalid");
         return NULL;
     }
 
-    return (xiot_cloud_msg_t *)_msg;
+    size_t json_length = (size_t)length;
+    if (json_length > XIOT_PROTOCOL_MAX_MESSAGE_SIZE) {
+        hal_log_err("Parse cloud message failed: message exceeds %u bytes", XIOT_PROTOCOL_MAX_MESSAGE_SIZE);
+        return NULL;
+    }
+    if (message[json_length - 1] == '\0') {
+        --json_length;
+    }
+    if (json_length == 0 || !xiot_json_input_is_within_limits(message, json_length)) {
+        hal_log_err("Parse cloud message failed: JSON structure exceeds protocol limits");
+        return NULL;
+    }
 
-parse_fail:
+    const char *parse_end = NULL;
+    cJSON *root = cJSON_ParseWithLengthOpts(message, json_length, &parse_end, false);
+    if (root == NULL || !cJSON_IsObject(root)) {
+        hal_log_warn("Parse cloud message failed: root is not a valid JSON object");
+        cJSON_Delete(root);
+        return NULL;
+    }
+
+    const char *buffer_end = message + json_length;
+    while (parse_end != NULL && parse_end < buffer_end && isspace((unsigned char)*parse_end)) {
+        ++parse_end;
+    }
+    if (parse_end == NULL || parse_end != buffer_end) {
+        hal_log_warn("Parse cloud message failed: trailing data after JSON object");
+        cJSON_Delete(root);
+        return NULL;
+    }
+
+    cJSON *iq = cJSON_GetObjectItemCaseSensitive(root, XIOT_FIELD_IQ);
+    cJSON *json_message = cJSON_GetObjectItemCaseSensitive(root, XIOT_FIELD_MESSAGE);
+    if ((iq == NULL && json_message == NULL) || (iq != NULL && json_message != NULL) ||
+        (iq != NULL && !cJSON_IsObject(iq)) || (json_message != NULL && !cJSON_IsObject(json_message))) {
+        hal_log_err("Parse cloud message failed: exactly one object field 'iq' or 'message' is required");
+        cJSON_Delete(root);
+        return NULL;
+    }
+
+    xiot_message_internal_t *internal_message = calloc(1, sizeof(*internal_message));
+    if (internal_message == NULL) {
+        hal_log_err("Parse cloud message failed: no memory for result");
+        cJSON_Delete(root);
+        return NULL;
+    }
+
+    int result = json_message != NULL ? xiot_message_parse(json_message, internal_message)
+                                      : xiot_iq_parse(iq, internal_message);
     cJSON_Delete(root);
-    return NULL;
+    if (result != 0) {
+        xiot_cloud_msg_free(&internal_message->message);
+        return NULL;
+    }
+    return &internal_message->message;
 }
 
-
-static cJSON *property_value_create(xiot_prop_val_t *val);
-static void property_value_add(cJSON *property, xiot_prop_val_t *val)
+cJSON *xiot_property_change_message_create(const char *id, const xiot_prop_info_t infos[],
+                                           const xiot_prop_val_t values[], int property_count)
 {
-    switch (val->type) {
-    case XIOT_PROPERTY_TYPE_BOOL:
-        cJSON_AddBoolToObject(property, FIELD_VALUE, val->u);
-        break;
-    case XIOT_PROPERTY_TYPE_UINT8:
-    case XIOT_PROPERTY_TYPE_UINT16:
-    case XIOT_PROPERTY_TYPE_UINT32:
-        cJSON_AddNumberToObject(property, FIELD_VALUE, val->u);
-        break;
-    case XIOT_PROPERTY_TYPE_INT8:
-    case XIOT_PROPERTY_TYPE_INT16:
-    case XIOT_PROPERTY_TYPE_INT32:
-        cJSON_AddNumberToObject(property, FIELD_VALUE, val->i);
-        break;
-    case XIOT_PROPERTY_TYPE_FLOAT:
-    case XIOT_PROPERTY_TYPE_NUMBER:
-        cJSON_AddNumberToObject(property, FIELD_VALUE, val->f);
-        break;
-    case XIOT_PROPERTY_TYPE_STRING:
-        cJSON_AddStringToObject(property, FIELD_VALUE, val->s);
-        break;
-    case XIOT_PROPERTY_TYPE_COMBINATION:
-        cJSON_AddItemToObject(property, FIELD_VALUE, property_value_create(val));
-        break;
-    default:
-        break;
-    }
-}
-
-
-static cJSON *combination_value_create(xiot_props_t *p)
-{
-    cJSON *par = cJSON_CreateArray();
-    for (int i = 0; i < p->prop_cnt; i ++) {
-        xiot_prop_val_t *val = p->vals + i;
-        xiot_prop_info_t *info = p->infos + i;
-        cJSON *obj = cJSON_CreateObject();
-        cJSON_AddNumberToObject(obj, "piid", info->piid);
-        cJSON_AddItemToObject(obj, "value", property_value_create(val));
-        cJSON_AddItemToArray(par, obj);
-    }
-    return par;
-}
-
-static cJSON *property_value_create(xiot_prop_val_t *val)
-{
-    switch (val->type) {
-    case XIOT_PROPERTY_TYPE_BOOL:
-        return cJSON_CreateBool(val->u);
-    case XIOT_PROPERTY_TYPE_UINT8:
-    case XIOT_PROPERTY_TYPE_UINT16:
-    case XIOT_PROPERTY_TYPE_UINT32:
-        return cJSON_CreateNumber(val->u);
-    case XIOT_PROPERTY_TYPE_INT8:
-    case XIOT_PROPERTY_TYPE_INT16:
-    case XIOT_PROPERTY_TYPE_INT32:
-        return cJSON_CreateNumber(val->i);
-    case XIOT_PROPERTY_TYPE_FLOAT:
-    case XIOT_PROPERTY_TYPE_NUMBER:
-        return cJSON_CreateNumber(val->f);
-    case XIOT_PROPERTY_TYPE_STRING:
-        return cJSON_CreateString(val->s);
-    case XIOT_PROPERTY_TYPE_COMBINATION:
-        return combination_value_create(val->p);
+    if (xiot_string_is_empty(id) || !xiot_property_array_args_are_valid(infos, values, property_count)) {
+        hal_log_err("Create properties-changed message failed: invalid arguments");
+        return NULL;
     }
 
-    return NULL;
-}
-
-static cJSON *property_args_obj_create(const xiot_prop_arg_t *arg)
-{
-    cJSON *property = cJSON_CreateObject();
-    cJSON_AddNumberToObject(property, "piid", arg->info.piid);
-    cJSON *values = cJSON_AddArrayToObject(property, "values");
-    for (int i = 0; i < arg->val_cnt; i++) {
-        cJSON_AddItemToArray(values, property_value_create(arg->vals + i));
+    cJSON *root = xiot_property_message_create(id, XIOT_TYPE_PROPERTIES_CHANGED, infos, values, property_count);
+    if (root == NULL) {
+        hal_log_err("Create properties-changed message failed: serialization or allocation failed");
     }
-
-    return property;
-}
-
-cJSON *xiot_property_change_message_create(const char *id, xiot_prop_info_t infos[], xiot_prop_val_t vals[], int prop_cnt)
-{
-    cJSON *root = cJSON_CreateObject();
-    cJSON *message = cJSON_AddObjectToObject(root, FIELD_MESSAGE);
-    cJSON_AddStringToObject(message, FIELD_ID, id);
-    cJSON_AddStringToObject(message, FIELD_TOPIC, TOPIC_DEVICE);
-    cJSON_AddStringToObject(message, FIELD_TYPE, TYPE_PROPERTIES_CHANGED);
-    cJSON *payload = cJSON_AddObjectToObject(message, FIELD_PAYLOAD);
-    cJSON *properties = cJSON_AddArrayToObject(payload, "properties");
-    cJSON_AddNumberToObject(payload, FIELD_TIMESTAMP, time(NULL));
-
-    for (int i = 0; i < prop_cnt; i++) {
-        cJSON *property = cJSON_CreateObject();
-        cJSON_AddItemToArray(properties, property);
-
-        char pid[256];
-        snprintf(pid, sizeof(pid), "%s.%d.%d", infos[i].did, infos[i].siid, infos[i].piid);
-        cJSON_AddStringToObject(property, "pid", pid);
-        property_value_add(property, vals + i);
-    }
-
     return root;
 }
 
-cJSON *xiot_property_notify_message_create(const char *id, xiot_prop_info_t infos[], xiot_prop_val_t vals[], int prop_cnt)
+cJSON *xiot_property_notify_message_create(const char *id, const xiot_prop_info_t infos[],
+                                           const xiot_prop_val_t values[], int property_count)
 {
-    cJSON *root = cJSON_CreateObject();
-    cJSON *message = cJSON_AddObjectToObject(root, FIELD_MESSAGE);
-    cJSON_AddStringToObject(message, FIELD_ID, id);
-    cJSON_AddStringToObject(message, FIELD_TOPIC, TOPIC_DEVICE);
-    cJSON_AddStringToObject(message, FIELD_TYPE, TYPE_PROPERTIES_NOTIFY);
-    cJSON *payload = cJSON_AddObjectToObject(message, FIELD_PAYLOAD);
-    cJSON *properties = cJSON_AddArrayToObject(payload, "properties");
-    cJSON_AddNumberToObject(payload, FIELD_TIMESTAMP, time(NULL));
-
-    for (int i = 0; i < prop_cnt; i++) {
-        cJSON *property = cJSON_CreateObject();
-        cJSON_AddItemToArray(properties, property);
-
-        char pid[256];
-        snprintf(pid, sizeof(pid), "%s.%d.%d", infos[i].did, infos[i].siid, infos[i].piid);
-        cJSON_AddStringToObject(property, "pid", pid);
-        property_value_add(property, vals + i);
+    if (xiot_string_is_empty(id) || !xiot_property_array_args_are_valid(infos, values, property_count)) {
+        hal_log_err("Create properties-notify message failed: invalid arguments");
+        return NULL;
     }
 
+    cJSON *root = xiot_property_message_create(id, XIOT_TYPE_PROPERTIES_NOTIFY, infos, values, property_count);
+    if (root == NULL) {
+        hal_log_err("Create properties-notify message failed: serialization or allocation failed");
+    }
     return root;
 }
 
-cJSON *xiot_event_occurred_message_create(const char *id, const char *did, uint16_t siid, uint16_t eiid, const xiot_prop_arg_t args[], int args_cnt)
+cJSON *xiot_event_occurred_message_create(const char *id, const char *did, uint16_t siid, uint16_t eiid,
+                                          const xiot_prop_arg_t arguments[], int argument_count)
 {
-    cJSON *root = cJSON_CreateObject();
-    cJSON *message = cJSON_AddObjectToObject(root, FIELD_MESSAGE);
-    cJSON_AddStringToObject(message, FIELD_ID, id);
-    cJSON_AddStringToObject(message, FIELD_TOPIC, TOPIC_DEVICE);
-    cJSON_AddStringToObject(message, FIELD_TYPE, TYPE_EVNT_OCCUR);
-    cJSON *payload = cJSON_AddObjectToObject(message, FIELD_PAYLOAD);
-    cJSON *event = cJSON_AddObjectToObject(payload, "event");
-    cJSON_AddNumberToObject(payload, FIELD_TIMESTAMP, time(NULL));
-    {
-        char eid[256];
-        snprintf(eid, sizeof(eid), "%s.%d.%d", did, siid, eiid);
-        cJSON_AddStringToObject(event, "eid", eid);
-        cJSON_AddStringToObject(event, "oid", "");
-    }
-    cJSON *arguments = cJSON_AddArrayToObject(event, "arguments");
-
-    for (int i = 0; i < args_cnt; i++) {
-        cJSON *property = property_args_obj_create(args + i);
-        cJSON_AddItemToArray(arguments, property);
+    if (xiot_string_is_empty(id) || xiot_string_is_empty(did) ||
+        !xiot_collection_args_are_valid(arguments, argument_count)) {
+        hal_log_err("Create event-occurred message failed: invalid arguments");
+        return NULL;
     }
 
-    return root;
-}
-
-cJSON *xiot_summary_change_message_create(const char *id, xiot_dev_summary_t *dev_summary)
-{
-    cJSON *root = cJSON_CreateObject();
-    cJSON *message = cJSON_AddObjectToObject(root, FIELD_MESSAGE);
-    cJSON_AddStringToObject(message, FIELD_ID, id);
-    cJSON_AddStringToObject(message, FIELD_TOPIC, TOPIC_DEVICE);
-    cJSON_AddStringToObject(message, FIELD_TYPE, TYPE_SUMMARY_CHANGE);
-    cJSON *payload = cJSON_AddObjectToObject(message, FIELD_PAYLOAD);
-    cJSON_AddStringToObject(payload, FIELD_DID, dev_summary->did);
-    cJSON *summary = cJSON_AddObjectToObject(payload, "summary");
-    cJSON_AddNumberToObject(payload, FIELD_TIMESTAMP, time(NULL));
-
-    if (dev_summary->dev_type != NULL) {
-        cJSON_AddStringToObject(summary, FIELD_TYPE, dev_summary->dev_type);
-    } else {
-        cJSON_AddNumberToObject(summary, FIELD_PID, dev_summary->pid);
-        cJSON_AddNumberToObject(summary, FIELD_MODEL_VERSION, dev_summary->feature_version);
+    cJSON *payload = NULL;
+    cJSON *root = xiot_message_create(id, XIOT_TYPE_EVENT_OCCURRED, &payload);
+    cJSON *event = root == NULL ? NULL : cJSON_AddObjectToObject(payload, XIOT_FIELD_EVENT);
+    char event_id[XIOT_INSTANCE_ID_BUFFER_SIZE];
+    if (event == NULL || !xiot_instance_id_format(event_id, sizeof(event_id), did, siid, eiid) ||
+        cJSON_AddStringToObject(event, XIOT_FIELD_EID, event_id) == NULL ||
+        cJSON_AddStringToObject(event, XIOT_FIELD_OID, "") == NULL) {
+        cJSON_Delete(root);
+        hal_log_err("Create event-occurred message failed: serialization or allocation failed");
+        return NULL;
     }
-    
-    cJSON_AddBoolToObject(summary, "online", dev_summary->online);
-    cJSON_AddStringToObject(summary, "protocol", dev_summary->protocol);
-    cJSON_AddStringToObject(summary, "parentId", dev_summary->parentId);
 
-    return root;
-}
+    cJSON *json_arguments = cJSON_AddArrayToObject(event, XIOT_FIELD_ARGUMENTS);
+    if (json_arguments == NULL) {
+        cJSON_Delete(root);
+        hal_log_err("Create event-occurred message failed: no memory for arguments");
+        return NULL;
+    }
 
-cJSON *xiot_child_add_message_create(const char *id, const char *parent_did, xiot_dev_summary_t dev_summary[], int dev_summary_cnt)
-{
-    cJSON *root = cJSON_CreateObject();
-    cJSON *message = cJSON_AddObjectToObject(root, FIELD_MESSAGE);
-    cJSON_AddStringToObject(message, FIELD_ID, id);
-    cJSON_AddStringToObject(message, FIELD_TOPIC, TOPIC_DEVICE);
-    cJSON_AddStringToObject(message, FIELD_TYPE, TYPE_CHILD_ADD);
-    cJSON *payload = cJSON_AddObjectToObject(message, FIELD_PAYLOAD);
-    cJSON_AddStringToObject(payload, FIELD_DID, parent_did);
-    cJSON *children = cJSON_AddArrayToObject(payload, "children");
-    cJSON_AddNumberToObject(payload, FIELD_TIMESTAMP, time(NULL));
-
-    for (int i = 0; i < dev_summary_cnt; i ++) {
-        cJSON *child = cJSON_CreateObject();
-        cJSON_AddItemToArray(children, child);
-
-        cJSON_AddStringToObject(child, FIELD_DID, dev_summary[i].did);
-        cJSON *summary = cJSON_AddObjectToObject(child, "summary");
-        if (dev_summary[i].dev_type != NULL) {
-            cJSON_AddStringToObject(summary, FIELD_TYPE, dev_summary[i].dev_type);
-        } else {
-            cJSON_AddNumberToObject(summary, FIELD_PID, dev_summary[i].pid);
-            cJSON_AddNumberToObject(summary, FIELD_MODEL_VERSION, dev_summary[i].feature_version);
+    for (int i = 0; i < argument_count; ++i) {
+        if (!xiot_json_add_owned_item_to_array(json_arguments, xiot_property_argument_create(&arguments[i]))) {
+            cJSON_Delete(root);
+            hal_log_err("Create event-occurred message failed: invalid argument at index %d", i);
+            return NULL;
         }
-        cJSON_AddBoolToObject(summary, "online", dev_summary[i].online);
-        cJSON_AddStringToObject(summary, "protocol", dev_summary[i].protocol);
-        cJSON_AddStringToObject(summary, "parentId", dev_summary[i].parentId);
     }
-
     return root;
 }
 
-cJSON *xiot_child_remove_message_create(const char *id, const char *parent_did, const char *dev_did[], int dev_cnt)
+cJSON *xiot_summary_change_message_create(const char *id, const xiot_dev_summary_t *device_summary)
 {
-    cJSON *root = cJSON_CreateObject();
-    cJSON *message = cJSON_AddObjectToObject(root, FIELD_MESSAGE);
-    cJSON_AddStringToObject(message, FIELD_ID, id);
-    cJSON_AddStringToObject(message, FIELD_TOPIC, TOPIC_DEVICE);
-    cJSON_AddStringToObject(message, FIELD_TYPE, TYPE_CHILD_REMOVE);
-    cJSON *payload = cJSON_AddObjectToObject(message, FIELD_PAYLOAD);
-    cJSON_AddStringToObject(payload, FIELD_DID, parent_did);
-    cJSON *children = cJSON_AddArrayToObject(payload, "children");
-    cJSON_AddNumberToObject(payload, FIELD_TIMESTAMP, time(NULL));
-
-    for (int i = 0; i < dev_cnt; i ++) {
-        cJSON *dev = cJSON_CreateString(dev_did[i]);
-        cJSON_AddItemToArray(children, dev);
+    if (xiot_string_is_empty(id) || !xiot_device_summary_is_valid(device_summary)) {
+        hal_log_err("Create summary-changed message failed: invalid arguments");
+        return NULL;
     }
 
+    cJSON *payload = NULL;
+    cJSON *root = xiot_message_create(id, XIOT_TYPE_SUMMARY_CHANGED, &payload);
+    if (root == NULL || cJSON_AddStringToObject(payload, XIOT_FIELD_DID, device_summary->did) == NULL ||
+        !xiot_device_summary_add(payload, device_summary, false)) {
+        cJSON_Delete(root);
+        hal_log_err("Create summary-changed message failed: serialization or allocation failed");
+        return NULL;
+    }
     return root;
 }
 
-cJSON *xiot_action_result_iq_create(const char *id, xiot_action_result_t result[], int result_cnt)
+cJSON *xiot_child_add_message_create(const char *id, const char *parent_did,
+                                     const xiot_dev_summary_t device_summaries[], int device_count)
 {
-    cJSON *root = cJSON_CreateObject();
-    cJSON *iq = cJSON_AddObjectToObject(root, FIELD_IQ);
-    cJSON_AddStringToObject(iq, FIELD_ID, id);
-    cJSON_AddStringToObject(iq, FIELD_TYPE, TYPE_RESULT);
-    cJSON_AddStringToObject(iq, FIELD_METHOD, XIOT_METHOD_ACTION);
-    cJSON *content = cJSON_AddObjectToObject(iq, FIELD_CONTENT);
-    cJSON *actions = cJSON_AddArrayToObject(content, "actions");
-    for (int i = 0; i < result_cnt; i++) {
+    if (xiot_string_is_empty(id) || xiot_string_is_empty(parent_did) ||
+        !xiot_collection_args_are_valid(device_summaries, device_count)) {
+        hal_log_err("Create children-added message failed: invalid arguments");
+        return NULL;
+    }
+    for (int i = 0; i < device_count; ++i) {
+        if (!xiot_device_summary_is_valid(&device_summaries[i])) {
+            hal_log_err("Create children-added message failed: invalid device at index %d", i);
+            return NULL;
+        }
+    }
+
+    cJSON *payload = NULL;
+    cJSON *root = xiot_message_create(id, XIOT_TYPE_CHILD_ADD, &payload);
+    cJSON *children = root == NULL ? NULL : cJSON_AddArrayToObject(payload, XIOT_FIELD_CHILDREN);
+    if (children == NULL || cJSON_AddStringToObject(payload, XIOT_FIELD_DID, parent_did) == NULL) {
+        cJSON_Delete(root);
+        hal_log_err("Create children-added message failed: serialization or allocation failed");
+        return NULL;
+    }
+
+    for (int i = 0; i < device_count; ++i) {
+        cJSON *child = cJSON_CreateObject();
+        if (child == NULL || !xiot_device_summary_add(child, &device_summaries[i], true) ||
+            !cJSON_AddItemToArray(children, child)) {
+            cJSON_Delete(child);
+            cJSON_Delete(root);
+            hal_log_err("Create children-added message failed: serialization failed at index %d", i);
+            return NULL;
+        }
+    }
+    return root;
+}
+
+cJSON *xiot_child_remove_message_create(const char *id, const char *parent_did,
+                                        const char *const device_ids[], int device_count)
+{
+    if (xiot_string_is_empty(id) || xiot_string_is_empty(parent_did) ||
+        !xiot_collection_args_are_valid(device_ids, device_count)) {
+        hal_log_err("Create children-removed message failed: invalid arguments");
+        return NULL;
+    }
+    for (int i = 0; i < device_count; ++i) {
+        if (device_ids[i] == NULL || device_ids[i][0] == '\0') {
+            hal_log_err("Create children-removed message failed: device identifier %d is empty", i);
+            return NULL;
+        }
+    }
+
+    cJSON *payload = NULL;
+    cJSON *root = xiot_message_create(id, XIOT_TYPE_CHILD_REMOVE, &payload);
+    cJSON *children = root == NULL ? NULL : cJSON_AddArrayToObject(payload, XIOT_FIELD_CHILDREN);
+    if (children == NULL || cJSON_AddStringToObject(payload, XIOT_FIELD_DID, parent_did) == NULL) {
+        cJSON_Delete(root);
+        hal_log_err("Create children-removed message failed: serialization or allocation failed");
+        return NULL;
+    }
+
+    for (int i = 0; i < device_count; ++i) {
+        if (!xiot_json_add_owned_item_to_array(children, cJSON_CreateString(device_ids[i]))) {
+            cJSON_Delete(root);
+            hal_log_err("Create children-removed message failed: no memory at index %d", i);
+            return NULL;
+        }
+    }
+    return root;
+}
+
+cJSON *xiot_action_result_iq_create(const char *id, const xiot_action_result_t results[], int result_count)
+{
+    if (xiot_string_is_empty(id) || !xiot_collection_args_are_valid(results, result_count)) {
+        hal_log_err("Create action result IQ failed: invalid arguments");
+        return NULL;
+    }
+
+    cJSON *content = NULL;
+    cJSON *root = xiot_iq_create(id, XIOT_TYPE_RESULT, XIOT_METHOD_ACTION, true, &content);
+    cJSON *actions = root == NULL ? NULL : cJSON_AddArrayToObject(content, XIOT_FIELD_ACTIONS);
+    if (actions == NULL) {
+        cJSON_Delete(root);
+        hal_log_err("Create action result IQ failed: no memory for actions");
+        return NULL;
+    }
+
+    for (int i = 0; i < result_count; ++i) {
+        if (results[i].action.info.did == NULL || results[i].action.info.did[0] == '\0' ||
+            !xiot_collection_args_are_valid(results[i].action.args, results[i].action.arg_cnt)) {
+            cJSON_Delete(root);
+            hal_log_err("Create action result IQ failed: invalid result at index %d", i);
+            return NULL;
+        }
+
+        char action_id[XIOT_INSTANCE_ID_BUFFER_SIZE];
         cJSON *action = cJSON_CreateObject();
-        cJSON_AddItemToArray(actions, action);
+        if (action == NULL ||
+            !xiot_instance_id_format(action_id, sizeof(action_id), results[i].action.info.did,
+                                     results[i].action.info.siid, results[i].action.info.aiid) ||
+            cJSON_AddStringToObject(action, XIOT_FIELD_AID, action_id) == NULL ||
+            cJSON_AddNumberToObject(action, XIOT_FIELD_STATUS, results[i].status) == NULL ||
+            (results[i].description != NULL &&
+             cJSON_AddStringToObject(action, XIOT_FIELD_DESCRIPTION, results[i].description) == NULL)) {
+            cJSON_Delete(action);
+            cJSON_Delete(root);
+            hal_log_err("Create action result IQ failed: invalid result at index %d", i);
+            return NULL;
+        }
 
-        char aid[256];
-        snprintf(aid, sizeof(aid), "%s.%d.%d", result[i].action.info.did, result[i].action.info.siid, result[i].action.info.aiid);
-        cJSON_AddStringToObject(action, "aid", aid);
-        cJSON_AddNumberToObject(action, "status", result[i].status);
-        if (result[i].description)
-            cJSON_AddStringToObject(action, "description", result[i].description);
-
-        cJSON *out = cJSON_AddArrayToObject(action, "out");
-        for (int j = 0; j < result[i].action.arg_cnt; j++) {
-            cJSON *property = property_args_obj_create(result[i].action.args + j);
-            cJSON_AddItemToArray(out, property);
+        cJSON *output = cJSON_AddArrayToObject(action, XIOT_FIELD_OUTPUT);
+        if (output == NULL) {
+            cJSON_Delete(action);
+            cJSON_Delete(root);
+            hal_log_err("Create action result IQ failed: no memory for output at index %d", i);
+            return NULL;
+        }
+        for (int j = 0; j < results[i].action.arg_cnt; ++j) {
+            if (!xiot_json_add_owned_item_to_array(output,
+                                                   xiot_property_argument_create(&results[i].action.args[j]))) {
+                cJSON_Delete(action);
+                cJSON_Delete(root);
+                hal_log_err("Create action result IQ failed: invalid output %d for result %d", j, i);
+                return NULL;
+            }
+        }
+        if (!cJSON_AddItemToArray(actions, action)) {
+            cJSON_Delete(action);
+            cJSON_Delete(root);
+            hal_log_err("Create action result IQ failed: no memory at index %d", i);
+            return NULL;
         }
     }
-
     return root;
 }
 
-cJSON *xiot_property_write_result_iq_create(const char *id, xiot_prop_info_t info[], xiot_prop_result_t result[], int prop_cnt)
+cJSON *xiot_property_write_result_iq_create(const char *id, const xiot_prop_info_t infos[],
+                                            const xiot_prop_result_t results[], int property_count)
 {
-    cJSON *root = cJSON_CreateObject();
-    cJSON *iq = cJSON_AddObjectToObject(root, FIELD_IQ);
-    cJSON_AddStringToObject(iq, FIELD_ID, id);
-    cJSON_AddStringToObject(iq, FIELD_TYPE, TYPE_RESULT);
-    cJSON_AddStringToObject(iq, FIELD_METHOD, XIOT_METHOD_SET_PROP);
-    cJSON *content = cJSON_AddObjectToObject(iq, FIELD_CONTENT);
-    cJSON *properties = cJSON_AddArrayToObject(content, "properties");
-    for (int i = 0; i < prop_cnt; i++) {
-        cJSON *property = cJSON_CreateObject();
-        cJSON_AddItemToArray(properties, property);
-
-        char pid[256];
-        snprintf(pid, sizeof(pid), "%s.%d.%d", info[i].did, info[i].siid, info[i].piid);
-        cJSON_AddStringToObject(property, "pid", pid);
-        cJSON_AddNumberToObject(property, "status", result[i].status);
-        if (result[i].description)
-            cJSON_AddStringToObject(property, "description", result[i].description);
+    if (xiot_string_is_empty(id) || !xiot_collection_args_are_valid(infos, property_count) ||
+        (property_count > 0 && results == NULL)) {
+        hal_log_err("Create property write result IQ failed: invalid arguments");
+        return NULL;
     }
 
+    cJSON *content = NULL;
+    cJSON *root = xiot_iq_create(id, XIOT_TYPE_RESULT, XIOT_METHOD_SET_PROP, true, &content);
+    cJSON *properties = root == NULL ? NULL : cJSON_AddArrayToObject(content, XIOT_FIELD_PROPERTIES);
+    if (properties == NULL) {
+        cJSON_Delete(root);
+        hal_log_err("Create property write result IQ failed: no memory for properties");
+        return NULL;
+    }
+
+    for (int i = 0; i < property_count; ++i) {
+        char property_id[XIOT_INSTANCE_ID_BUFFER_SIZE];
+        cJSON *property = cJSON_CreateObject();
+        if (property == NULL ||
+            !xiot_instance_id_format(property_id, sizeof(property_id), infos[i].did, infos[i].siid, infos[i].piid) ||
+            cJSON_AddStringToObject(property, XIOT_FIELD_PID, property_id) == NULL ||
+            cJSON_AddNumberToObject(property, XIOT_FIELD_STATUS, results[i].status) == NULL ||
+            (results[i].description != NULL &&
+             cJSON_AddStringToObject(property, XIOT_FIELD_DESCRIPTION, results[i].description) == NULL) ||
+            !cJSON_AddItemToArray(properties, property)) {
+            cJSON_Delete(property);
+            cJSON_Delete(root);
+            hal_log_err("Create property write result IQ failed: invalid result at index %d", i);
+            return NULL;
+        }
+    }
     return root;
 }
 
-cJSON *xiot_property_read_result_iq_create(const char *id, xiot_prop_info_t info[], xiot_prop_result_t result[], int prop_cnt)
+cJSON *xiot_property_read_result_iq_create(const char *id, const xiot_prop_info_t infos[],
+                                           const xiot_prop_result_t results[], int property_count)
 {
-    cJSON *root = cJSON_CreateObject();
-    cJSON *iq = cJSON_AddObjectToObject(root, FIELD_IQ);
-    cJSON_AddStringToObject(iq, FIELD_ID, id);
-    cJSON_AddStringToObject(iq, FIELD_TYPE, TYPE_RESULT);
-    cJSON_AddStringToObject(iq, FIELD_METHOD, XIOT_METHOD_GET_PROP);
-    cJSON *content = cJSON_AddObjectToObject(iq, FIELD_CONTENT);
-    cJSON *properties = cJSON_AddArrayToObject(content, "properties");
-    for (int i = 0; i < prop_cnt; i++) {
-        cJSON *property = cJSON_CreateObject();
-        cJSON_AddItemToArray(properties, property);
+    if (xiot_string_is_empty(id) || !xiot_collection_args_are_valid(infos, property_count) ||
+        (property_count > 0 && results == NULL)) {
+        hal_log_err("Create property read result IQ failed: invalid arguments");
+        return NULL;
+    }
 
-        char pid[256];
-        snprintf(pid, sizeof(pid), "%s.%d.%d", info[i].did, info[i].siid, info[i].piid);
-        cJSON_AddStringToObject(property, "pid", pid);
-        if (result[i].status != 0) {
-            cJSON_AddNumberToObject(property, "status", result[i].status);
+    cJSON *content = NULL;
+    cJSON *root = xiot_iq_create(id, XIOT_TYPE_RESULT, XIOT_METHOD_GET_PROP, true, &content);
+    cJSON *properties = root == NULL ? NULL : cJSON_AddArrayToObject(content, XIOT_FIELD_PROPERTIES);
+    if (properties == NULL) {
+        cJSON_Delete(root);
+        hal_log_err("Create property read result IQ failed: no memory for properties");
+        return NULL;
+    }
+
+    for (int i = 0; i < property_count; ++i) {
+        char property_id[XIOT_INSTANCE_ID_BUFFER_SIZE];
+        cJSON *property = cJSON_CreateObject();
+        if (property == NULL ||
+            !xiot_instance_id_format(property_id, sizeof(property_id), infos[i].did, infos[i].siid, infos[i].piid) ||
+            cJSON_AddStringToObject(property, XIOT_FIELD_PID, property_id) == NULL) {
+            cJSON_Delete(property);
+            cJSON_Delete(root);
+            hal_log_err("Create property read result IQ failed: invalid identifier at index %d", i);
+            return NULL;
+        }
+
+        bool result_added;
+        if (results[i].status != 0) {
+            result_added = cJSON_AddNumberToObject(property, XIOT_FIELD_STATUS, results[i].status) != NULL &&
+                           (results[i].description == NULL ||
+                            cJSON_AddStringToObject(property, XIOT_FIELD_DESCRIPTION, results[i].description) != NULL);
         } else {
-            property_value_add(property,  &result[i].val);
+            result_added = xiot_property_value_add(property, &results[i].val);
+        }
+        if (!result_added || !cJSON_AddItemToArray(properties, property)) {
+            cJSON_Delete(property);
+            cJSON_Delete(root);
+            hal_log_err("Create property read result IQ failed: invalid result at index %d", i);
+            return NULL;
         }
     }
-
     return root;
 }
 
-cJSON *xiot_get_children_result_iq_create(const char *id, xiot_dev_summary_t dev_summary[], int dev_summary_cnt)
+cJSON *xiot_get_children_result_iq_create(const char *id, const xiot_dev_summary_t device_summaries[],
+                                          int device_count)
 {
-    cJSON *root = cJSON_CreateObject();
-    cJSON *iq = cJSON_AddObjectToObject(root, FIELD_IQ);
-    cJSON_AddStringToObject(iq, FIELD_ID, id);
-    cJSON_AddStringToObject(iq, FIELD_TYPE, TYPE_RESULT);
-    cJSON_AddStringToObject(iq, FIELD_METHOD, XIOT_METHOD_GET_CHILD);
-    cJSON *content = cJSON_AddObjectToObject(iq, FIELD_CONTENT);
-    cJSON *children = cJSON_AddArrayToObject(content, "children");
+    if (xiot_string_is_empty(id) || !xiot_collection_args_are_valid(device_summaries, device_count)) {
+        hal_log_err("Create child query result IQ failed: invalid arguments");
+        return NULL;
+    }
+    for (int i = 0; i < device_count; ++i) {
+        if (!xiot_device_summary_is_valid(&device_summaries[i])) {
+            hal_log_err("Create child query result IQ failed: invalid device at index %d", i);
+            return NULL;
+        }
+    }
 
-    for (int i = 0; i < dev_summary_cnt; i ++) {
+    cJSON *content = NULL;
+    cJSON *root = xiot_iq_create(id, XIOT_TYPE_RESULT, XIOT_METHOD_GET_CHILD, true, &content);
+    cJSON *children = root == NULL ? NULL : cJSON_AddArrayToObject(content, XIOT_FIELD_CHILDREN);
+    if (children == NULL) {
+        cJSON_Delete(root);
+        hal_log_err("Create child query result IQ failed: no memory for children");
+        return NULL;
+    }
+
+    for (int i = 0; i < device_count; ++i) {
         cJSON *child = cJSON_CreateObject();
-        cJSON_AddItemToArray(children, child);
-
-        cJSON_AddStringToObject(child, FIELD_DID, dev_summary[i].did);
-        cJSON *summary = cJSON_AddObjectToObject(child, "summary");
-        if (dev_summary[i].dev_type != NULL) {
-            cJSON_AddStringToObject(summary, FIELD_TYPE, dev_summary[i].dev_type);
-        } else {
-            cJSON_AddNumberToObject(summary, FIELD_PID, dev_summary[i].pid);
-            cJSON_AddNumberToObject(summary, FIELD_MODEL_VERSION, dev_summary[i].feature_version);
+        if (child == NULL || !xiot_device_summary_add(child, &device_summaries[i], true) ||
+            !cJSON_AddItemToArray(children, child)) {
+            cJSON_Delete(child);
+            cJSON_Delete(root);
+            hal_log_err("Create child query result IQ failed: serialization failed at index %d", i);
+            return NULL;
         }
-        
-        cJSON_AddBoolToObject(summary, "online", dev_summary[i].online);
-        cJSON_AddStringToObject(summary, "protocol", dev_summary[i].protocol);
-        cJSON_AddStringToObject(summary, "parentId", dev_summary[i].parentId);
     }
-
     return root;
 }
 
 cJSON *xiot_get_access_key_query_iq_create(const char *id)
 {
-    cJSON *root = cJSON_CreateObject();
-    cJSON *iq = cJSON_AddObjectToObject(root, FIELD_IQ);
-    cJSON_AddStringToObject(iq, FIELD_ID, id);
-    cJSON_AddStringToObject(iq, FIELD_TYPE, TYPE_QUERY);
-    cJSON_AddStringToObject(iq, FIELD_METHOD, XIOT_METHOD_GET_ACCESS_KEY);
+    if (xiot_string_is_empty(id)) {
+        hal_log_err("Create access-key query IQ failed: id is NULL");
+        return NULL;
+    }
 
+    cJSON *root = xiot_iq_create(id, XIOT_TYPE_QUERY, XIOT_METHOD_GET_ACCESS_KEY, false, NULL);
+    if (root == NULL) {
+        hal_log_err("Create access-key query IQ failed: allocation failed");
+    }
     return root;
 }
 
 cJSON *xiot_set_access_key_query_iq_create(const char *id, const char *key)
 {
-    cJSON *root = cJSON_CreateObject();
-    cJSON *iq = cJSON_AddObjectToObject(root, FIELD_IQ);
-    cJSON_AddStringToObject(iq, FIELD_ID, id);
-    cJSON_AddStringToObject(iq, FIELD_TYPE, TYPE_QUERY);
-    cJSON_AddStringToObject(iq, FIELD_METHOD, XIOT_METHOD_SET_ACCESS_KEY);
-    cJSON *content = cJSON_AddObjectToObject(iq, FIELD_CONTENT);
-    cJSON_AddStringToObject(content, "key", key);
+    if (xiot_string_is_empty(id) || xiot_string_is_empty(key)) {
+        hal_log_err("Create access-key update IQ failed: invalid arguments");
+        return NULL;
+    }
 
+    cJSON *content = NULL;
+    cJSON *root = xiot_iq_create(id, XIOT_TYPE_QUERY, XIOT_METHOD_SET_ACCESS_KEY, true, &content);
+    if (root == NULL || cJSON_AddStringToObject(content, XIOT_FIELD_KEY, key) == NULL) {
+        cJSON_Delete(root);
+        hal_log_err("Create access-key update IQ failed: serialization or allocation failed");
+        return NULL;
+    }
     return root;
 }
 
 cJSON *xiot_get_timestamp_query_iq_create(const char *id, const char *timestamp)
 {
-    cJSON *root = cJSON_CreateObject();
-    cJSON *iq = cJSON_AddObjectToObject(root, FIELD_IQ);
-    cJSON_AddStringToObject(iq, FIELD_ID, id);
-    cJSON_AddStringToObject(iq, FIELD_TYPE, TYPE_QUERY);
-    cJSON_AddStringToObject(iq, FIELD_METHOD, XIOT_METHOD_GET_TIMESTAMP);
-    cJSON *content = cJSON_AddObjectToObject(iq, FIELD_CONTENT);
-    cJSON_AddStringToObject(content, "originate", timestamp);
+    if (xiot_string_is_empty(id) || xiot_string_is_empty(timestamp)) {
+        hal_log_err("Create timestamp query IQ failed: invalid arguments");
+        return NULL;
+    }
+
+    cJSON *content = NULL;
+    cJSON *root = xiot_iq_create(id, XIOT_TYPE_QUERY, XIOT_METHOD_GET_TIMESTAMP, true, &content);
+    if (root == NULL || cJSON_AddStringToObject(content, XIOT_FIELD_ORIGINATE, timestamp) == NULL) {
+        cJSON_Delete(root);
+        hal_log_err("Create timestamp query IQ failed: serialization or allocation failed");
+        return NULL;
+    }
     return root;
 }
 
 cJSON *xiot_stop_transmission_query_iq_create(const char *id, const char *session_id)
 {
-    cJSON *root = cJSON_CreateObject();
-    cJSON *iq = cJSON_AddObjectToObject(root, FIELD_IQ);
-    cJSON_AddStringToObject(iq, FIELD_ID, id);
-    cJSON_AddStringToObject(iq, FIELD_TYPE, TYPE_QUERY);
-    cJSON_AddStringToObject(iq, FIELD_METHOD, XIOT_METHOD_STOP_TRANSMISSION);
-    cJSON *content = cJSON_AddObjectToObject(iq, FIELD_CONTENT);
-    cJSON_AddStringToObject(content, "sessionId", session_id);
+    if (xiot_string_is_empty(id) || xiot_string_is_empty(session_id)) {
+        hal_log_err("Create stop-transmission query IQ failed: invalid arguments");
+        return NULL;
+    }
 
+    cJSON *content = NULL;
+    cJSON *root = xiot_iq_create(id, XIOT_TYPE_QUERY, XIOT_METHOD_STOP_TRANSMISSION, true, &content);
+    if (root == NULL || cJSON_AddStringToObject(content, XIOT_FIELD_SESSION_ID, session_id) == NULL) {
+        cJSON_Delete(root);
+        hal_log_err("Create stop-transmission query IQ failed: serialization or allocation failed");
+        return NULL;
+    }
     return root;
 }
 
 cJSON *xiot_ping_iq_create(const char *id, int query)
 {
-    cJSON *root = cJSON_CreateObject();
-    cJSON *iq = cJSON_AddObjectToObject(root, FIELD_IQ);
-    cJSON_AddStringToObject(iq, FIELD_ID, id);
-    cJSON_AddStringToObject(iq, FIELD_TYPE, query ? TYPE_QUERY: TYPE_RESULT);
-    cJSON_AddStringToObject(iq, FIELD_METHOD, XIOT_METHOD_PING);
+    if (xiot_string_is_empty(id)) {
+        hal_log_err("Create ping IQ failed: id is NULL");
+        return NULL;
+    }
+
+    cJSON *root = xiot_iq_create(id, query != 0 ? XIOT_TYPE_QUERY : XIOT_TYPE_RESULT, XIOT_METHOD_PING, false, NULL);
+    if (root == NULL) {
+        hal_log_err("Create ping IQ failed: allocation failed");
+    }
     return root;
 }
 
 cJSON *xiot_byebye_iq_create(const char *id, int query)
 {
-    cJSON *root = cJSON_CreateObject();
-    cJSON *iq = cJSON_AddObjectToObject(root, FIELD_IQ);
-    cJSON_AddStringToObject(iq, FIELD_ID, id);
-    cJSON_AddStringToObject(iq, FIELD_TYPE, query ? TYPE_QUERY: TYPE_RESULT);
-    cJSON_AddStringToObject(iq, FIELD_METHOD, XIOT_METHOD_BYEBYE);
+    if (xiot_string_is_empty(id)) {
+        hal_log_err("Create disconnect IQ failed: id is NULL");
+        return NULL;
+    }
+
+    cJSON *root =
+        xiot_iq_create(id, query != 0 ? XIOT_TYPE_QUERY : XIOT_TYPE_RESULT, XIOT_METHOD_BYEBYE, false, NULL);
+    if (root == NULL) {
+        hal_log_err("Create disconnect IQ failed: allocation failed");
+    }
     return root;
 }
 
-cJSON *xiot_rpc_result_iq_create(const char *id, cJSON *data)
+cJSON *xiot_rpc_result_iq_create(const char *id, const cJSON *data)
 {
-    cJSON *root = cJSON_CreateObject();
-    cJSON *iq = cJSON_AddObjectToObject(root, FIELD_IQ);
-    cJSON_AddStringToObject(iq, FIELD_ID, id);
-    cJSON_AddStringToObject(iq, FIELD_TYPE, TYPE_RESULT);
-    cJSON_AddStringToObject(iq, FIELD_METHOD, XIOT_METHOD_RPC);
-    cJSON *content = cJSON_AddObjectToObject(iq, FIELD_CONTENT);
-    cJSON_AddItemToObject(content, "data", data);
+    if (xiot_string_is_empty(id) || data == NULL) {
+        hal_log_err("Create RPC result IQ failed: invalid arguments");
+        return NULL;
+    }
+
+    cJSON *data_copy = cJSON_Duplicate(data, true);
+    if (data_copy == NULL) {
+        hal_log_err("Create RPC result IQ failed: could not copy data");
+        return NULL;
+    }
+
+    cJSON *content = NULL;
+    cJSON *root = xiot_iq_create(id, XIOT_TYPE_RESULT, XIOT_METHOD_RPC, true, &content);
+    if (root == NULL || !cJSON_AddItemToObject(content, XIOT_FIELD_DATA, data_copy)) {
+        cJSON_Delete(data_copy);
+        cJSON_Delete(root);
+        hal_log_err("Create RPC result IQ failed: serialization or allocation failed");
+        return NULL;
+    }
     return root;
 }

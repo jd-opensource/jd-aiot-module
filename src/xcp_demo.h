@@ -1,6 +1,10 @@
 #ifndef __XCP_DEMO_H__
 #define __XCP_DEMO_H__
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #define DEV_DID                             "00@10wBV"
 
 #define DEV_PRODUCT_ID                      14776067
@@ -33,5 +37,10 @@
 
 /* URL concatenation buffer length */
 #define DEMO_URL_MAX_LEN                    512
+
+#ifdef __cplusplus
+}
+#endif
+
 
 #endif
