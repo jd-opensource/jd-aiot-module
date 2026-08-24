@@ -8,6 +8,7 @@
 #include "mbedtls/chachapoly.h"
 
 #include "xcp_client.h"
+#include "xcp_mem.h"
 #include "xcp_transport.h"
 #include "xcp_verify_default.h"
 
@@ -228,13 +229,13 @@ static int _verify_exchange(xcp_ctx_t *ctx, uint32_t timeout_ms)
     }
 
     ret = _decode_base64_fixed(session_srv_pk, sizeof(session_srv_pk), server_public_key, "server public key");
-    free(server_public_key);
+    xcp_mem_free(server_public_key);
     if (ret != 0) {
-        free(server_signature);
+        xcp_mem_free(server_signature);
         return ret;
     }
     ret = _decode_base64_fixed(signature, sizeof(signature), server_signature, "server signature");
-    free(server_signature);
+    xcp_mem_free(server_signature);
     if (ret != 0) {
         return ret;
     }
@@ -342,13 +343,13 @@ void xcp_free(void *p)
     }
 
     xcp_disconnect(ctx);
-    free(ctx->dev_type);
-    free(ctx->did);
+    xcp_mem_free(ctx->dev_type);
+    xcp_mem_free(ctx->did);
 #if (XCP_CONNECT_MODE == XCP_KEY_PAIR_MODE)
     mbedtls_chachapoly_free(&ctx->send_ctx);
     mbedtls_chachapoly_free(&ctx->recv_ctx);
 #endif
-    free(ctx);
+    xcp_mem_free(ctx);
 }
 
 void *xcp_new(const dev_info_t *dev_info)
@@ -374,14 +375,14 @@ void *xcp_new(const dev_info_t *dev_info)
     }
 #endif
 
-    xcp_ctx_t *ctx = (xcp_ctx_t *)calloc(1, sizeof(xcp_ctx_t));
+    xcp_ctx_t *ctx = (xcp_ctx_t *)xcp_mem_calloc(1, sizeof(xcp_ctx_t));
     if (ctx == NULL) {
         hal_log_err("Create transport failed: no memory for ctx");
         return NULL;
     }
 
-    ctx->did = strdup(dev_info->did);
-    ctx->dev_type = strdup(dev_info->dev_type);
+    ctx->did = xcp_mem_strdup(dev_info->did);
+    ctx->dev_type = xcp_mem_strdup(dev_info->dev_type);
     if (ctx->did == NULL || ctx->dev_type == NULL) {
         hal_log_err("Create transport failed: no memory for did or dev_type");
         goto new_fail;
@@ -407,9 +408,9 @@ void *xcp_new(const dev_info_t *dev_info)
     return ctx;
 
 new_fail:
-    free(ctx->dev_type);
-    free(ctx->did);
-    free(ctx);
+    xcp_mem_free(ctx->dev_type);
+    xcp_mem_free(ctx->did);
+    xcp_mem_free(ctx);
     return NULL;
 }
 

@@ -9,6 +9,7 @@
 #include "mbedtls/sha512.h"
 
 #include "xcp_client.h"
+#include "xcp_mem.h"
 #include "xcp_transport.h"
 
 #define WS_CLIENT_RECONNECT_TIMER           10000
@@ -205,15 +206,15 @@ void *xcp_client_new(const char *did, const char *dev_type, const char *dev_crt,
         return NULL;
     }
 
-    xcp_client_ctx_t *ctx = (xcp_client_ctx_t *)calloc(1, sizeof(xcp_client_ctx_t));
+    xcp_client_ctx_t *ctx = (xcp_client_ctx_t *)xcp_mem_calloc(1, sizeof(xcp_client_ctx_t));
     if (!ctx) {
         hal_log_err("Create client failed: no memory for ctx");
         return NULL;
     }
 
     pthread_mutex_init(&ctx->mux, NULL);
-    ctx->did = strdup(did);
-    ctx->dev_type = strdup(dev_type);
+    ctx->did = xcp_mem_strdup(did);
+    ctx->dev_type = xcp_mem_strdup(dev_type);
     if (!ctx->did || !ctx->dev_type) {
         hal_log_err("Create client failed: no memory for did or dev_type");
         goto new_fail;
@@ -239,10 +240,10 @@ void *xcp_client_new(const char *did, const char *dev_type, const char *dev_crt,
     return ctx;
 
 new_fail:
-    free(ctx->did);
-    free(ctx->dev_type);
+    xcp_mem_free(ctx->did);
+    xcp_mem_free(ctx->dev_type);
     pthread_mutex_destroy(&ctx->mux);
-    free(ctx);
+    xcp_mem_free(ctx);
     return NULL;
 }
 
@@ -256,10 +257,10 @@ void xcp_client_delete(void *p)
     xcp_client_stop(ctx);
     pthread_mutex_destroy(&ctx->mux);
     xcp_free(ctx->xcp);
-    free(ctx->did);
-    free(ctx->dev_type);
-    free(ctx->url);
-    free(ctx);
+    xcp_mem_free(ctx->did);
+    xcp_mem_free(ctx->dev_type);
+    xcp_mem_free(ctx->url);
+    xcp_mem_free(ctx);
 }
 
 int xcp_client_set_url(void *p, const char *url, int opt_port)
@@ -270,13 +271,13 @@ int xcp_client_set_url(void *p, const char *url, int opt_port)
         return -1;
     }
 
-    char *new_url = strdup(url);
+    char *new_url = xcp_mem_strdup(url);
     if (!new_url) {
         hal_log_err("Set url failed: no memory for url copy");
         return -1;
     }
 
-    free(ctx->url);
+    xcp_mem_free(ctx->url);
     ctx->url = new_url;
     ctx->port = opt_port;
 

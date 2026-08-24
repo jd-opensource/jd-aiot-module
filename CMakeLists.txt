@@ -29,6 +29,7 @@ else()
 
 set(SOURCES
     "src/xcp_client.c"
+    "src/xcp_mem.c"
     "src/xcp_verify_default.c"
     "src/xcp_cert_request.c"
     "src/xcp_transport.c"

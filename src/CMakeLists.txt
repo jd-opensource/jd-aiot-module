@@ -4,6 +4,7 @@ project (xcp)
 
 set(SOURCES
     xcp_client.c
+    xcp_mem.c
     xcp_verify_default.c
     xcp_cert_request.c
     xcp_transport.c

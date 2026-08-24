@@ -17,6 +17,7 @@
 #include "ed25519.h"
 
 #include "xcp_client.h"
+#include "xcp_mem.h"
 #include "xcp_verify_default.h"
 
 #define INIT_MESSAGE             \
@@ -218,12 +219,12 @@ int server_verify_start_message_check(const char *buf, int len, char **server_pu
         goto end;
     }
 
-    char *pub_key_dup = strdup(cJSON_GetStringValue(public_key));
-    char *signature_dup = strdup(cJSON_GetStringValue(signature));
+    char *pub_key_dup = xcp_mem_strdup(cJSON_GetStringValue(public_key));
+    char *signature_dup = xcp_mem_strdup(cJSON_GetStringValue(signature));
     if (pub_key_dup == NULL || signature_dup == NULL) {
         hal_log_err("Verify-start check failed: no memory for output copy");
-        free(pub_key_dup);
-        free(signature_dup);
+        xcp_mem_free(pub_key_dup);
+        xcp_mem_free(signature_dup);
         goto end;
     }
 

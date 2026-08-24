@@ -12,6 +12,7 @@
 #include <time.h>
 
 #include "hal_log.h"
+#include "xcp_mem.h"
 #include "xiot_protocol.h"
 
 #define XIOT_INSTANCE_ID_BUFFER_SIZE    (256)
@@ -164,16 +165,7 @@ static const xiot_message_type_map_t s_message_type_map[] = {
 
 static char *xiot_string_duplicate(const char *source)
 {
-    if (source == NULL) {
-        return NULL;
-    }
-
-    size_t length = strlen(source) + 1;
-    char *copy = malloc(length);
-    if (copy != NULL) {
-        memcpy(copy, source, length);
-    }
-    return copy;
+    return xcp_mem_strdup(source);
 }
 
 static bool xiot_string_is_empty(const char *value)
@@ -373,7 +365,7 @@ static void xiot_property_value_array_release(xiot_prop_val_t *values, int count
     for (int i = 0; i < count; ++i) {
         xiot_property_value_release(&values[i]);
     }
-    free(values);
+    xcp_mem_free(values);
 }
 
 static void xiot_property_value_release(xiot_prop_val_t *value)
@@ -386,12 +378,12 @@ static void xiot_property_value_release(xiot_prop_val_t *value)
         xiot_props_t *properties = value->p;
         if (properties != NULL) {
             xiot_property_value_array_release(properties->vals, properties->prop_cnt);
-            free(properties->infos);
-            free(properties);
+            xcp_mem_free(properties->infos);
+            xcp_mem_free(properties);
         }
         value->p = NULL;
     } else if (value->type == XIOT_PROPERTY_TYPE_STRING) {
-        free(value->s);
+        xcp_mem_free(value->s);
         value->s = NULL;
     }
     value->type = XIOT_PROPERTY_TYPE_UNKNOWN;
@@ -408,7 +400,7 @@ static void xiot_action_release(xiot_action_t *action)
         action->args[i].vals = NULL;
         action->args[i].val_cnt = 0;
     }
-    free(action->args);
+    xcp_mem_free(action->args);
     action->args = NULL;
     action->arg_cnt = 0;
 }
@@ -422,7 +414,7 @@ static void xiot_action_array_release(xiot_action_t *actions, int count)
     for (int i = 0; i < count; ++i) {
         xiot_action_release(&actions[i]);
     }
-    free(actions);
+    xcp_mem_free(actions);
 }
 
 static void xiot_did_vector_release(xiot_did_vector_t *vector)
@@ -432,9 +424,9 @@ static void xiot_did_vector_release(xiot_did_vector_t *vector)
     }
 
     for (size_t i = 0; i < vector->count; ++i) {
-        free(vector->items[i]);
+        xcp_mem_free(vector->items[i]);
     }
-    free(vector->items);
+    xcp_mem_free(vector->items);
     vector->items = NULL;
     vector->count = 0;
     vector->capacity = 0;
@@ -455,7 +447,8 @@ static bool xiot_did_vector_reserve(xiot_did_vector_t *vector)
         return false;
     }
 
-    char **new_items = realloc(vector->items, new_capacity * sizeof(*vector->items));
+    char **new_items = xcp_mem_realloc_copy(vector->items, vector->capacity * sizeof(*vector->items),
+                                            new_capacity * sizeof(*vector->items));
     if (new_items == NULL) {
         hal_log_err("Intern device identifier failed: no memory for index");
         return false;
@@ -478,7 +471,7 @@ static const char *xiot_did_get(xiot_did_vector_t *vector, const char *did, size
         return NULL;
     }
 
-    char *new_did = malloc(did_length + 1U);
+    char *new_did = xcp_mem_malloc(did_length + 1U);
     if (new_did == NULL) {
         hal_log_err("Intern device identifier failed: no memory for %u bytes", (unsigned)(did_length + 1U));
         return NULL;
@@ -632,7 +625,7 @@ static int xiot_property_value_parse(const cJSON *json_value, xiot_prop_val_t *v
         return -1;
     }
 
-    xiot_props_t *properties = calloc(1, sizeof(*properties));
+    xiot_props_t *properties = xcp_mem_calloc(1, sizeof(*properties));
     if (properties == NULL) {
         hal_log_err("Parse property value failed: no memory for combination");
         return -1;
@@ -643,8 +636,8 @@ static int xiot_property_value_parse(const cJSON *json_value, xiot_prop_val_t *v
         goto fail;
     }
     if (count > 0) {
-        properties->infos = calloc((size_t)count, sizeof(*properties->infos));
-        properties->vals = calloc((size_t)count, sizeof(*properties->vals));
+        properties->infos = xcp_mem_calloc((size_t)count, sizeof(*properties->infos));
+        properties->vals = xcp_mem_calloc((size_t)count, sizeof(*properties->vals));
         if (properties->infos == NULL || properties->vals == NULL) {
             hal_log_err("Parse property value failed: no memory for combination entries");
             goto fail;
@@ -681,8 +674,8 @@ static int xiot_property_value_parse(const cJSON *json_value, xiot_prop_val_t *v
 
 fail:
     xiot_property_value_array_release(properties->vals, properties->prop_cnt);
-    free(properties->infos);
-    free(properties);
+    xcp_mem_free(properties->infos);
+    xcp_mem_free(properties);
     return -1;
 }
 
@@ -699,7 +692,7 @@ static int xiot_read_properties_parse(const cJSON *content, xiot_query_read_prop
         return -1;
     }
     if (count > 0) {
-        read_properties->info = calloc((size_t)count, sizeof(*read_properties->info));
+        read_properties->info = xcp_mem_calloc((size_t)count, sizeof(*read_properties->info));
         if (read_properties->info == NULL) {
             hal_log_err("Parse property read query failed: no memory for properties");
             return -1;
@@ -735,8 +728,8 @@ static int xiot_write_properties_parse(const cJSON *content, xiot_query_write_pr
         return -1;
     }
     if (count > 0) {
-        write_properties->info = calloc((size_t)count, sizeof(*write_properties->info));
-        write_properties->vals = calloc((size_t)count, sizeof(*write_properties->vals));
+        write_properties->info = xcp_mem_calloc((size_t)count, sizeof(*write_properties->info));
+        write_properties->vals = xcp_mem_calloc((size_t)count, sizeof(*write_properties->vals));
         if (write_properties->info == NULL || write_properties->vals == NULL) {
             hal_log_err("Parse property write query failed: no memory for properties");
             return -1;
@@ -773,7 +766,7 @@ static int xiot_property_values_parse(const cJSON *json_values, xiot_prop_arg_t 
         return -1;
     }
     if (count > 0) {
-        argument->vals = calloc((size_t)count, sizeof(*argument->vals));
+        argument->vals = xcp_mem_calloc((size_t)count, sizeof(*argument->vals));
         if (argument->vals == NULL) {
             hal_log_err("Parse action argument failed: no memory for values");
             return -1;
@@ -800,7 +793,7 @@ static int xiot_action_arguments_parse(const cJSON *json_arguments, xiot_action_
         return -1;
     }
     if (count > 0) {
-        action->args = calloc((size_t)count, sizeof(*action->args));
+        action->args = xcp_mem_calloc((size_t)count, sizeof(*action->args));
         if (action->args == NULL) {
             hal_log_err("Parse action failed: no memory for arguments");
             return -1;
@@ -850,7 +843,7 @@ static int xiot_actions_parse(const cJSON *content, xiot_query_action_params_t *
         return -1;
     }
     if (count > 0) {
-        action_query->actions = calloc((size_t)count, sizeof(*action_query->actions));
+        action_query->actions = xcp_mem_calloc((size_t)count, sizeof(*action_query->actions));
         if (action_query->actions == NULL) {
             hal_log_err("Parse action query failed: no memory for actions");
             return -1;
@@ -943,8 +936,8 @@ static int xiot_timestamp_result_parse(const cJSON *content, xiot_result_get_tim
     timestamp_result->receive = xiot_string_duplicate(receive_value);
     timestamp_result->transmit = xiot_string_duplicate(transmit_value);
     if (timestamp_result->receive == NULL || timestamp_result->transmit == NULL) {
-        free(timestamp_result->receive);
-        free(timestamp_result->transmit);
+        xcp_mem_free(timestamp_result->receive);
+        xcp_mem_free(timestamp_result->transmit);
         timestamp_result->receive = NULL;
         timestamp_result->transmit = NULL;
         hal_log_err("Parse timestamp result failed: no memory for timestamps");
@@ -976,7 +969,7 @@ static int xiot_rpc_query_parse(cJSON *content, xiot_query_rpc_params_t *rpc_que
 
     rpc_query->data = cJSON_DetachItemViaPointer(content, data);
     if (rpc_query->data == NULL) {
-        free(rpc_query->did);
+        xcp_mem_free(rpc_query->did);
         rpc_query->did = NULL;
         hal_log_err("Parse RPC query failed: could not detach data payload");
         return -1;
@@ -1117,9 +1110,9 @@ static int xiot_bind_payload_parse(const cJSON *payload, xiot_message_bind_info_
     bind_info->ownerId = xiot_string_duplicate(owner_id_value);
     bind_info->did = xiot_string_duplicate(did_value);
     if (bind_info->appId == NULL || bind_info->ownerId == NULL || bind_info->did == NULL) {
-        free(bind_info->appId);
-        free(bind_info->ownerId);
-        free(bind_info->did);
+        xcp_mem_free(bind_info->appId);
+        xcp_mem_free(bind_info->ownerId);
+        xcp_mem_free(bind_info->did);
         bind_info->appId = NULL;
         bind_info->ownerId = NULL;
         bind_info->did = NULL;
@@ -1180,8 +1173,8 @@ static int xiot_transmission_message_parse(const cJSON *payload, const char *typ
     hal_log_err("Parse transmission message failed: unsupported type '%.*s'", XIOT_LOG_STRING_MAX_LENGTH, type_name);
 
 fail:
-    free(message->transmission.session_id);
-    free(message->transmission.exception);
+    xcp_mem_free(message->transmission.session_id);
+    xcp_mem_free(message->transmission.exception);
     message->transmission.session_id = NULL;
     message->transmission.exception = NULL;
     return -1;
@@ -1420,43 +1413,43 @@ void xiot_cloud_msg_free(xiot_cloud_msg_t *message)
         return;
     }
 
-    free(message->id);
+    xcp_mem_free(message->id);
     message->id = NULL;
     switch (message->type) {
         case XIOT_MSG_TYPE_IQ_QUERY_WRITE_PROP:
             xiot_property_value_array_release(message->write_prop.vals, message->write_prop.prop_cnt);
-            free(message->write_prop.info);
+            xcp_mem_free(message->write_prop.info);
             break;
         case XIOT_MSG_TYPE_IQ_QUERY_READ_PROP:
-            free(message->read_prop.info);
+            xcp_mem_free(message->read_prop.info);
             break;
         case XIOT_MSG_TYPE_IQ_QUERY_INVOKE_ACTIONS:
             xiot_action_array_release(message->action_invoke.actions, message->action_invoke.action_cnt);
             break;
         case XIOT_MSG_TYPE_IQ_QUERY_READ_CHILDS:
-            free(message->query_child.parent_did);
+            xcp_mem_free(message->query_child.parent_did);
             break;
         case XIOT_MSG_TYPE_IQ_RESULT_GET_ACCESS_KEY:
-            free(message->get_key.access_key);
+            xcp_mem_free(message->get_key.access_key);
             break;
         case XIOT_MSG_TYPE_IQ_RESULT_GET_TIMESTAMP:
-            free(message->get_timestamp.receive);
-            free(message->get_timestamp.transmit);
+            xcp_mem_free(message->get_timestamp.receive);
+            xcp_mem_free(message->get_timestamp.transmit);
             break;
         case XIOT_MSG_TYPE_MESSAGE_DEV_BIND:
         case XIOT_MSG_TYPE_MESSAGE_DEV_UNBIND:
-            free(message->dev_bind_unbind.appId);
-            free(message->dev_bind_unbind.ownerId);
-            free(message->dev_bind_unbind.did);
+            xcp_mem_free(message->dev_bind_unbind.appId);
+            xcp_mem_free(message->dev_bind_unbind.ownerId);
+            xcp_mem_free(message->dev_bind_unbind.did);
             break;
         case XIOT_MSG_TYPE_IQ_QUERY_RPC:
-            free(message->rpc.did);
+            xcp_mem_free(message->rpc.did);
             cJSON_Delete(message->rpc.data);
             break;
         case XIOT_MSG_TYPE_MESSAGE_SESSION_CREATED:
         case XIOT_MSG_TYPE_MESSAGE_TRANSMISSION_ERROR:
-            free(message->transmission.session_id);
-            free(message->transmission.exception);
+            xcp_mem_free(message->transmission.session_id);
+            xcp_mem_free(message->transmission.exception);
             break;
         default:
             break;
@@ -1464,7 +1457,7 @@ void xiot_cloud_msg_free(xiot_cloud_msg_t *message)
 
     xiot_message_internal_t *internal_message = (xiot_message_internal_t *)message;
     xiot_did_vector_release(&internal_message->did_vector);
-    free(internal_message);
+    xcp_mem_free(internal_message);
 }
 
 xiot_cloud_msg_t *xiot_cloud_msg_parse(const char *message, int length)
@@ -1514,7 +1507,7 @@ xiot_cloud_msg_t *xiot_cloud_msg_parse(const char *message, int length)
         return NULL;
     }
 
-    xiot_message_internal_t *internal_message = calloc(1, sizeof(*internal_message));
+    xiot_message_internal_t *internal_message = xcp_mem_calloc(1, sizeof(*internal_message));
     if (internal_message == NULL) {
         hal_log_err("Parse cloud message failed: no memory for result");
         cJSON_Delete(root);

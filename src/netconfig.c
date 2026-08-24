@@ -13,6 +13,7 @@
 #include <stdlib.h>
 
 #include "netconfig.h"
+#include "xcp_mem.h"
 #include "cJSON.h"
 #include "hal_log.h"
 #include "mbedtls/base64.h"
@@ -300,7 +301,7 @@ static void *net_config_thread(void *param)
     if (ctx->fd >= 0)
         close(ctx->fd);
 
-    free(ctx);
+    xcp_mem_free(ctx);
     pthread_detach(pthread_self());
     return NULL;
 }
@@ -313,7 +314,7 @@ void *net_config_start(const char *did, int productId, netconfig_cb_t cb, void *
         return NULL;
     }
 
-    netconfig_ctx_t *ctx = malloc(sizeof(netconfig_ctx_t));
+    netconfig_ctx_t *ctx = (netconfig_ctx_t *)xcp_mem_malloc(sizeof(netconfig_ctx_t));
     if (ctx == NULL) {
         hal_log_err("allocate netconfig context failed");
         close(fd);
@@ -330,7 +331,7 @@ void *net_config_start(const char *did, int productId, netconfig_cb_t cb, void *
     if (ret != 0) {
         hal_log_err("pthread_create err(%s)", strerror(errno));
         close(fd);
-        free(ctx);
+        xcp_mem_free(ctx);
         return NULL;
     }
 

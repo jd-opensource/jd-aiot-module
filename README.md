@@ -153,6 +153,7 @@ cJSON_Delete(msg);
 | `xcp_client_is_connected(ctx)` | 查询连接状态 |
 | `xcp_client_generate_accesskey(original, out, size)` | 由原始密钥生成 SHA-512 AccessKey |
 | `xcp_client_delete(ctx)` | 销毁客户端并释放资源 |
+| `xcp_mem_register(malloc_fn, free_fn)` | 注册自定义内存分配函数；库内所有内存操作改走注册的分配器，未注册时使用 libc 默认 malloc/free。须在任何客户端/消息创建之前调用 |
 
 证书申请（证书模式）：`xcp_cert_request_dev_cert(cert_token, url, info)` 通过 HTTP 申请设备证书，`xcp_cert_request_info_dump(info)` 打印证书信息（debug 级别日志），详见下节。
 
