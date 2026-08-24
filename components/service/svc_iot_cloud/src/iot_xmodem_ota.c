@@ -36,6 +36,8 @@ static const char *TAG = "iot_xmodem_ota";
    atomic, so a late clear from another task is safe. */
 static volatile bool s_running;
 
+static bool stream_is_active(void);
+
 static void mcu_ota_end(void)
 {
     app_event_post(APP_EVT_MCU_OTA_END);
@@ -43,7 +45,7 @@ static void mcu_ota_end(void)
 
 bool iot_xmodem_ota_is_running(void)
 {
-    return s_running;
+    return s_running || stream_is_active();
 }
 
 #define READ_OTA_START_SUCCESS      0x01
@@ -418,6 +420,7 @@ static void stream_download_task(void *arg)
         s_stream = NULL;
     }
     xSemaphoreGive(s_stream_lock);
+    s_running = false;
     vSemaphoreDelete(c->lock);
     vSemaphoreDelete(c->data_sem);
     vSemaphoreDelete(c->space_sem);
@@ -659,6 +662,11 @@ static void on_read_ota_start(uint16_t action_id, const uint8_t *payload, uint16
     xSemaphoreTake(s_stream_lock, portMAX_DELAY);
     mcu_stream_ctx_t *c = s_stream;
     if (c && !c->abort) {
+        if (c->transfer_started) {
+            joyinside_log_warn(TAG, "READ_OTA_START: duplicate request ignored");
+            xSemaphoreGive(s_stream_lock);
+            return;
+        }
         c->transfer_started = true;   /* tell the watchdog the host is here */
         uint8_t rsp[128] = {0};
         uint16_t off = 0;
@@ -756,7 +764,10 @@ static void on_read_ota_start(uint16_t action_id, const uint8_t *payload, uint16
 static void on_xmodem_done(bool success, void *ctx)
 {
     (void)ctx;
-    s_running = false;
+    bool streaming = stream_is_active();
+    if (!streaming) {
+        s_running = false;
+    }
     mcu_ota_end();
     /* Streaming session: stop the download worker (it frees the ctx). Runs after
        the transmitter closed, so this is the last touch of the session state. */
