@@ -7,10 +7,6 @@
 typedef struct {
     const char *ca_crt;
     size_t      ca_crt_len;
-
-    const char *factory_crt;
-    size_t      factory_crt_len;
-
     const char *dev_crt;
     size_t      dev_crt_len;
     const char *private_key;

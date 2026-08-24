@@ -105,13 +105,6 @@ static int _mbedtls_client_init(tls_ctx_t *tls_ctx, const tls_param_t *tls_param
             return ret;
         }
 
-        if (tls_param->factory_crt != NULL) {
-            if ((ret = mbedtls_x509_crt_parse(&(tls_ctx->client_cert), (const unsigned char *)tls_param->factory_crt, tls_param->factory_crt_len)) != 0) {
-                hal_log_err("load factory cert file failed returned 0x%x", ret < 0 ? -ret : ret);
-                return ret;
-            }
-        }
-
 #if (MBEDTLS_VERSION_NUMBER >= 0x03000000)
         ret = mbedtls_pk_parse_key(&(tls_ctx->private_key), (const unsigned char *)tls_param->private_key,
                                    tls_param->private_key_len, (const unsigned char *)"", 0, NULL, NULL);
