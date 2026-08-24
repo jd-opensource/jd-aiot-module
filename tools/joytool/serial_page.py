@@ -422,6 +422,13 @@ class SerialPage(tk.Frame):
         self._xmodem_total_pkts = 0           # 固件总包数 (由 fw_size 算出, 0=未知)
         self._xmodem_block = 0                # 数据块大小 (首包 SOH=128 / STX=1024 时确定, 0=未知)
         self._xstat_last = ""                 # 上次状态栏文本 (主线程轮询刷新时去重)
+        self._xf_can = threading.Event()       # 发送双 CAN 并退出
+        self._xf_drop_ack = threading.Event()  # 持续丢弃数据 ACK
+        self._xf_pid_reboot = threading.Event() # 模拟 MCU 重启后发送 PID 帧
+        self._xf_eot_nack = threading.Event()  # 下一次 EOT 回复 NACK
+        self._xf_eot_no_ack = threading.Event() # 持续丢弃 EOT ACK
+        self._xf_nack_once = threading.Event() # 下一包回复 NACK
+        self._xf_buttons = []
 
         # ── 渲染节流状态 (缩放/最小化更顺滑) ──
         self._visible = True          # 窗口是否可见 (最小化时置 False, 暂停渲染)
@@ -2535,6 +2542,27 @@ class SerialPage(tk.Frame):
         self._hover_button(xlogs_btn, BTN_BG, BTN_ACTIVE)
         xlogs_btn.pack(side=tk.LEFT, padx=6)
 
+        fault = tk.Frame(parent, bg=PANEL_BG, padx=10, pady=4)
+        fault.pack(fill=tk.X)
+        tk.Label(fault, text="异常模拟:", bg=PANEL_BG, fg=MUTED_FG).pack(side=tk.LEFT)
+        fault_defs = [
+            ("CAN 中止", self._xfault_can),
+            ("丢 ACK 至超时", self._xfault_drop_ack),
+            ("MCU 重启/PID 干扰", self._xfault_pid_reboot),
+            ("EOT 首次 NACK", self._xfault_eot_nack),
+            ("EOT 不 ACK", self._xfault_eot_no_ack),
+            ("下一包 NACK", self._xfault_nack_once),
+        ]
+        self._xf_buttons = []
+        for text, command in fault_defs:
+            btn = tk.Button(fault, text=text, command=command, bg=BTN_BG, fg=BTN_FG,
+                            activebackground=BTN_ACTIVE, activeforeground=BTN_FG,
+                            relief=tk.FLAT, bd=0, highlightthickness=0,
+                            cursor="hand2", state=tk.DISABLED)
+            self._hover_button(btn, BTN_BG, BTN_ACTIVE)
+            btn.pack(side=tk.LEFT, padx=(6, 0))
+            self._xf_buttons.append(btn)
+
         # ── 进度 + 统计 ──
         stat = tk.Frame(parent, bg=PANEL_BG, padx=10, pady=6)
         stat.pack(fill=tk.X)
@@ -2566,6 +2594,53 @@ class SerialPage(tk.Frame):
         self._xlog.tag_config("mon", foreground=MON_COLOR)
 
         self._xrefresh_ports()
+
+    def _xfault_can(self):
+        self._xf_can.set()
+        self._xlog_put("已触发：发送双 CAN 并退出", "warn")
+
+    def _xfault_drop_ack(self):
+        if self._xf_drop_ack.is_set():
+            self._xf_drop_ack.clear()
+            self._xf_buttons[1].config(text="丢 ACK 至超时")
+            self._xlog_put("已恢复数据 ACK", "mon")
+        else:
+            self._xf_drop_ack.set()
+            self._xf_buttons[1].config(text="恢复 ACK")
+            self._xlog_put("已触发：持续丢弃数据 ACK", "warn")
+
+    def _xfault_pid_reboot(self):
+        self._xf_pid_reboot.set()
+        self._xlog_put("已触发：模拟 MCU 重启并发送 PID 干扰", "warn")
+
+    def _xfault_eot_nack(self):
+        self._xf_eot_no_ack.clear()
+        self._xf_eot_nack.set()
+        self._xf_buttons[4].config(text="EOT 不 ACK")
+        self._xlog_put("已触发：下一个 EOT 回复 NACK", "warn")
+
+    def _xfault_eot_no_ack(self):
+        if self._xf_eot_no_ack.is_set():
+            self._xf_eot_no_ack.clear()
+            self._xf_buttons[4].config(text="EOT 不 ACK")
+            self._xlog_put("已恢复 EOT ACK", "mon")
+        else:
+            self._xf_eot_nack.clear()
+            self._xf_eot_no_ack.set()
+            self._xf_buttons[4].config(text="恢复 EOT ACK")
+            self._xlog_put("已触发：持续丢弃 EOT ACK", "warn")
+
+    def _xfault_nack_once(self):
+        self._xf_nack_once.set()
+        self._xlog_put("已触发：下一包回复 NACK", "warn")
+
+    def _xfault_reset(self):
+        for event in (self._xf_can, self._xf_drop_ack, self._xf_pid_reboot,
+                      self._xf_eot_nack, self._xf_eot_no_ack, self._xf_nack_once):
+            event.clear()
+        if self._xf_buttons:
+            self._xf_buttons[1].config(text="丢 ACK 至超时")
+            self._xf_buttons[4].config(text="EOT 不 ACK")
 
     # ---- 独立串口 ----
     def _xrefresh_ports(self):
@@ -2622,6 +2697,9 @@ class SerialPage(tk.Frame):
         self._xopen_btn.config(text="打开串口", bg=SEND_BG)
         self._xport_state.config(text="未打开", fg=MUTED_FG)
         self._xstop_btn.config(state=tk.DISABLED)
+        self._xfault_reset()
+        for btn in self._xf_buttons:
+            btn.config(state=tk.DISABLED)
 
     def _xopen_logs_dir(self):
         logs_dir = os.path.join(app_dir(), "logs")
@@ -2666,6 +2744,7 @@ class SerialPage(tk.Frame):
         self._xmodem_total_pkts = 0
         self._xmodem_block = 0
         self._xmodem_cancel.clear()
+        self._xfault_reset()
         self._xmodem_gen += 1            # 新一代 worker; 旧 worker 退出时若发现自己过代则不投递 DONE
         my_gen = self._xmodem_gen
         self._xmodem_running = True
@@ -2692,6 +2771,9 @@ class SerialPage(tk.Frame):
         # 由主线程 _xmodem_tick 轮询计数器刷新, 不再经消息队列, 大固件不刷屏。
         if msg.startswith("STAT:"):
             self._xlog_put(msg[5:], "ok")
+        elif msg == "FAULT:on":
+            for btn in self._xf_buttons:
+                btn.config(state=tk.NORMAL)
         elif msg == "DONE:ok":
             self._xmodem_finish(True)
         elif msg == "DONE:fail":
@@ -2702,6 +2784,9 @@ class SerialPage(tk.Frame):
     def _xmodem_finish(self, ok):
         self._xmodem_running = False
         self._xstop_btn.config(state=tk.DISABLED)
+        for btn in self._xf_buttons:
+            btn.config(state=tk.DISABLED)
+        self._xfault_reset()
         if ok:
             self._xbar["value"] = 100
             self._xstat_lbl.config(text=f"接收完成 {self._xmodem_pkts} 包 / {self._xmodem_bytes} 字节")
@@ -2770,6 +2855,9 @@ class SerialPage(tk.Frame):
         last_preview = 0.0                  # RX 原始字节预览节流: 传输开始后 1s 最多 1 条
         last_pct = -1                       # 进度日志节流: 百分比变化才投一条 (1% 粒度)
         eot_acked = False
+        reboot_mode = False
+        pid_timer = 0.0
+        last_drop_log = 0.0
         # 握手状态: 0=等 WRITE_OTA_START, 1=已回 8801 待发 0802, 2=已发 0802 等 8802, 3=握手完成
         hs = 0
 
@@ -2785,10 +2873,38 @@ class SerialPage(tk.Frame):
             except Exception as e:
                 self._xmodem_ui(f"!! 发送失败: {e}", "err")
 
+        def send_data_ack():
+            nonlocal last_drop_log
+            if self._xf_drop_ack.is_set():
+                now = time.monotonic()
+                if now - last_drop_log >= 1.0:
+                    last_drop_log = now
+                    self._xmodem_ui("故障注入：已丢弃数据 ACK", "warn")
+                return
+            send(ACK)
+
         try:
             while not self._xmodem_cancel.is_set():
                 # ── 启动/空闲节拍 ──
                 now = time.monotonic()
+                if self._xf_can.is_set():
+                    self._xf_can.clear()
+                    send(CAN)
+                    send(CAN)
+                    self._xmodem_ui("故障注入：已发送双 CAN", "warn")
+                    fout.close()
+                    done(False)
+                    return
+                if self._xf_pid_reboot.is_set():
+                    self._xf_pid_reboot.clear()
+                    reboot_mode = True
+                    buf.clear()
+                    pid_timer = 0.0
+                    self._xmodem_ui("故障注入：MCU 重启，开始发送 PID 干扰帧", "warn")
+                if reboot_mode and now - pid_timer >= 0.5:
+                    # READ_PID 带 0x06 载荷，无写身份副作用，用于验证假 ACK 防护。
+                    send_frame(at_frame(0x0105, b"\x06"))
+                    pid_timer = now
                 if phase == "xm" and not started:
                     # XMODEM 启动: 每 1s 发 C, 直到收到第一个 SOH
                     if now - c_timer >= 1.0:
@@ -2821,7 +2937,6 @@ class SerialPage(tk.Frame):
                         break
                     continue
                 last_rx = time.monotonic()
-                buf.extend(data)
                 # 原始 RX 字节流展示: 让用户能直接看到这路串口收到了什么 (排查接线/端口是否选对)。
                 # 只显示前 16 字节 hex + 总字节数。握手阶段每条都显示 (确认数据在走);
                 # XMODEM 传输开始后降频到 1s 最多 1 条, 否则每块一条会把 UI 队列灌满。
@@ -2831,6 +2946,9 @@ class SerialPage(tk.Frame):
                 if not started or t_now - last_preview >= 1.0:
                     last_preview = t_now
                     self._xmodem_ui(f"RX<{len(data)}B> {preview}{more}", "mon")
+                if reboot_mode:
+                    continue
+                buf.extend(data)
 
                 # ── 阶段1: AT 握手 ──
                 if phase == "at":
@@ -2860,6 +2978,7 @@ class SerialPage(tk.Frame):
                                         phase = "xm"
                                         idle_deadline = time.monotonic() + 60.0
                                         c_timer = time.monotonic()
+                                        self._xmodem_ui("FAULT:on")
                                         self._xmodem_ui("ESP32 进入 XMODEM 发送, 启动接收", "mon")
                                         break
                             if len(buf) > 4:
@@ -2892,6 +3011,7 @@ class SerialPage(tk.Frame):
                             phase = "xm"
                             idle_deadline = time.monotonic() + 60.0
                             c_timer = time.monotonic()
+                            self._xmodem_ui("FAULT:on")
                             self._xmodem_ui("等待 XMODEM 首包… (每 1s 发 C)", "mon")
                             break
                         else:
@@ -2906,7 +3026,15 @@ class SerialPage(tk.Frame):
                     head = buf[0]
                     if head == EOT:
                         del buf[:1]
-                        send(ACK)             # EOT 回 ACK, 发方据此进入 COMPLETE
+                        if self._xf_eot_nack.is_set():
+                            self._xf_eot_nack.clear()
+                            send(NACK)
+                            self._xmodem_ui("故障注入：首次 EOT 已回复 NACK", "warn")
+                            continue
+                        if self._xf_eot_no_ack.is_set():
+                            self._xmodem_ui("故障注入：已丢弃 EOT ACK", "warn")
+                            continue
+                        send(ACK)
                         eot_acked = True
                         self._xmodem_ui(
                             f"STAT:完成 {self._xmodem_pkts} 包 / {self._xmodem_bytes} 字节")
@@ -2964,6 +3092,12 @@ class SerialPage(tk.Frame):
                             f"!! 包 {pid}: CRC 错 (收 {crc:04X} 算 {calc:04X}), NACK", "err")
                         send(NACK)
                         continue
+                    if self._xf_nack_once.is_set():
+                        self._xf_nack_once.clear()
+                        self._xmodem_bad += 1
+                        self._xmodem_ui(f"故障注入：包 {pid} 已回复 NACK", "warn")
+                        send(NACK)
+                        continue
 
                     # 序号处理: 首包以收到的 id 为基准; 之后只接受"下一个期望 id",
                     # 重复则只 ACK 不写。回绕规则必须与发送方 xmodem_transmitter.c:192-196
@@ -2998,7 +3132,7 @@ class SerialPage(tk.Frame):
                         if self._xmodem_fw_size > 0:
                             remain = self._xmodem_fw_size - self._xmodem_bytes
                             if remain <= 0:
-                                send(ACK)
+                                send_data_ack()
                                 continue
                             payload = payload[:remain]
                         fout.write(payload)
@@ -3018,7 +3152,7 @@ class SerialPage(tk.Frame):
                         else:
                             self._xmodem_ui(
                                 f"STAT:接收中 {self._xmodem_pkts} 包 / {self._xmodem_bytes} 字节")
-                    send(ACK)
+                    send_data_ack()
 
             # 取消或异常退出
             if not eot_acked:
