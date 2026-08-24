@@ -10,6 +10,7 @@
 #define TRANSFER_ETB_TIMEOUT            10000
 #define WRITE_BLOCK_TIMEOUT             60000
 #define WRITE_BLOCK_MAX_RETRIES         5
+#define WRITE_EOT_MAX_RETRIES           5
 #define WRITE_ETB_MAX_RETRIES           5
 
 
@@ -35,7 +36,9 @@ typedef struct {
 
     uint32_t write_block_timer;
     uint8_t write_block_retries;
+    uint8_t write_eot_retries;
     uint8_t write_etb_retries;
+    bool allow_late_ack;
 
 
     /* Callbacks */
@@ -124,10 +127,26 @@ void xmodem_transmitter_set_callback_is_inbound_empty(xmodem_handle_t handle, is
     }
 }
 
+static void xmodem_abort(xmodem_ctx_t *ctx)
+{
+    uint8_t cancel[2] = {CAN, CAN};
+    ctx->write_cb(sizeof(cancel), cancel, &ctx->write_success);
+    ctx->state = XMODEM_TRANSMIT_ABOUT_TRANSFER;
+}
+
+static void xmodem_accept_ack(xmodem_ctx_t *ctx)
+{
+    ctx->packet_id = (ctx->packet_id == 0xFF) ? 0x01 : ctx->packet_id + 1;
+    ctx->payload_pos += ctx->block_size;
+    ctx->allow_late_ack = false;
+    ctx->state = XMODEM_TRANSMIT_C_ACK_RECEIVED;
+}
+
 int xmodem_transmit_process(xmodem_handle_t handle, uint32_t current_time)
 {
     xmodem_ctx_t *ctx = (xmodem_ctx_t *)handle;
     uint32_t returned_size = 0;
+    int block_result = XMODEM_BLOCK_READY;
 
     if (!ctx) {
         printf("xmodem_transmit_process: invalid handle");
@@ -138,38 +157,61 @@ int xmodem_transmit_process(xmodem_handle_t handle, uint32_t current_time)
         ctx->packet_id = 1;
         ctx->payload_pos = 0;
         ctx->write_block_retries = 0;
+        ctx->write_eot_retries = 0;
         ctx->write_etb_retries = 0;
+        ctx->allow_late_ack = false;
         ctx->write_block_timer = current_time;
         ctx->state = XMODEM_TRANSMIT_WAIT_FOR_C;
         break;
     case XMODEM_TRANSMIT_WAIT_FOR_C:
         if (current_time - ctx->write_block_timer >= WRITE_BLOCK_TIMEOUT) {
-            ctx->state = XMODEM_TRANSMIT_WRITE_BLOCK_TIMEOUT;
+            xmodem_abort(ctx);
             break;
         }
         if (!ctx->is_inbound_empty_cb()) {
             ctx->read_cb(1, &ctx->inbound, &returned_size);
-            if (returned_size && ctx->inbound == CRC16) {
+            if (!returned_size) {
+                break;
+            }
+            if (ctx->inbound == CRC16) {
                 printf("xmodem_transmit_process: CRC16\n");
                 ctx->state = XMODEM_TRANSMIT_WRITE_BLOCK;
                 ctx->write_block_timer = current_time;
+            } else {
+                printf("xmodem_transmit_process: unexpected start byte 0x%02X\n", ctx->inbound);
+                xmodem_abort(ctx);
             }
         }
         break;
     case XMODEM_TRANSMIT_WRITE_BLOCK:
+        if (!ctx->is_inbound_empty_cb()) {
+            ctx->read_cb(1, &ctx->inbound, &returned_size);
+            if (returned_size && ctx->inbound == ACK && ctx->allow_late_ack) {
+                xmodem_accept_ack(ctx);
+                break;
+            }
+            if (returned_size && ctx->inbound != CRC16 && ctx->inbound != NACK) {
+                printf("xmodem_transmit_process: peer stopped, byte=0x%02X\n", ctx->inbound);
+                xmodem_abort(ctx);
+                break;
+            }
+        }
         if (current_time - ctx->write_block_timer > WRITE_BLOCK_TIMEOUT) {
-            ctx->state = XMODEM_TRANSMIT_WRITE_BLOCK_TIMEOUT;
+            xmodem_abort(ctx);
             break;
         }
         ctx->packet.preamble = (ctx->block_size == XMODEM_BLOCK_SIZE_1K) ? STX : SOH;
         ctx->packet.id = ctx->packet_id;
         ctx->packet.id_complement = 0xFF - ctx->packet_id;
-        /* A non-zero source return means the payload could not be produced
-           (e.g. a streaming download failed): abort instead of retrying. */
-        if (ctx->get_block_cb(ctx->payload_pos, ctx->data_buffer, ctx->block_size) != 0) {
-            ctx->state = XMODEM_TRANSMIT_ABOUT_TRANSFER;
+        block_result = ctx->get_block_cb(ctx->payload_pos, ctx->data_buffer, ctx->block_size);
+        if (block_result == XMODEM_BLOCK_PENDING) {
             break;
         }
+        if (block_result != XMODEM_BLOCK_READY) {
+            xmodem_abort(ctx);
+            break;
+        }
+        ctx->allow_late_ack = false;
         xmodem_calculate_crc(ctx->data_buffer, ctx->block_size, &ctx->packet.crc);
         ctx->write_cb(1, (uint8_t *)&(ctx->packet.preamble), &ctx->write_success);
         ctx->write_cb(1, (uint8_t *)&(ctx->packet.id), &ctx->write_success);
@@ -184,14 +226,16 @@ int xmodem_transmit_process(xmodem_handle_t handle, uint32_t current_time)
         if (ctx->write_success) {
             ctx->state = XMODEM_TRANSMIT_WAIT_FOR_C_ACK;
             ctx->write_block_timer = current_time;
+            printf("xmodem_transmit_process: WRITE_BLOCK packet_id:%d, send:%d bytes\n",
+                   ctx->packet.id, ctx->payload_pos);
         }
-        printf("xmodem_transmit_process: WRITE_BLOCK success packet_id:%d, send:%d bytes\n", ctx->packet.id, ctx->payload_pos);
         break;
     case XMODEM_TRANSMIT_WRITE_BLOCK_TIMEOUT:
-        ctx->state = XMODEM_TRANSMIT_WRITE_BLOCK_FAILED;
+        xmodem_abort(ctx);
         break;
     case XMODEM_TRANSMIT_WAIT_FOR_C_ACK:
         if (current_time - ctx->write_block_timer > TRANSFER_ACK_TIMEOUT) {
+            ctx->allow_late_ack = true;
             ctx->state = XMODEM_TRANSMIT_WRITE_BLOCK_FAILED;
             break;
         }
@@ -202,21 +246,19 @@ int xmodem_transmit_process(xmodem_handle_t handle, uint32_t current_time)
             }
 
             if (ctx->inbound == ACK) {
-                if (ctx->packet_id == 0xFF) {
-                    ctx->packet_id = 0x01;
-                } else {
-                    ctx->packet_id++;
-                }
-                ctx->payload_pos += ctx->block_size;
-                ctx->state = XMODEM_TRANSMIT_C_ACK_RECEIVED;
+                xmodem_accept_ack(ctx);
             } else if (ctx->inbound == NACK) {
+                ctx->allow_late_ack = false;
                 ctx->state = XMODEM_TRANSMIT_WRITE_BLOCK_FAILED;
-            } 
+            } else {
+                printf("xmodem_transmit_process: unexpected ACK byte 0x%02X\n", ctx->inbound);
+                xmodem_abort(ctx);
+            }
         }
         break;
     case XMODEM_TRANSMIT_WRITE_BLOCK_FAILED:
-        if (ctx->write_block_retries > WRITE_BLOCK_MAX_RETRIES) {
-            ctx->state = XMODEM_TRANSMIT_ABOUT_TRANSFER;
+        if (ctx->write_block_retries >= WRITE_BLOCK_MAX_RETRIES) {
+            xmodem_abort(ctx);
         } else {
             ctx->write_block_retries++;
             ctx->state = XMODEM_TRANSMIT_WRITE_BLOCK;
@@ -224,8 +266,6 @@ int xmodem_transmit_process(xmodem_handle_t handle, uint32_t current_time)
         }
         break;
     case XMODEM_TRANSMIT_ABOUT_TRANSFER:
-        ctx->ctrl = CAN;
-        ctx->write_cb(1, &ctx->ctrl, &ctx->write_success);
         break;
     case XMODEM_TRANSMIT_C_ACK_RECEIVED:
         if (ctx->payload_pos >= ctx->payload_size) {
@@ -233,6 +273,7 @@ int xmodem_transmit_process(xmodem_handle_t handle, uint32_t current_time)
         } else {
             ctx->write_block_retries = 0;
             ctx->state = XMODEM_TRANSMIT_WRITE_BLOCK;
+            ctx->write_block_timer = current_time;
         }
         break;
     case XMODEM_TRANSMIT_WRITE_EOT:
@@ -241,22 +282,44 @@ int xmodem_transmit_process(xmodem_handle_t handle, uint32_t current_time)
         if (ctx->write_success) {
             ctx->write_block_timer = current_time;
             ctx->state = XMODEM_TRANSMIT_WAIT_FOR_EOT_ACK;
+        } else if (ctx->write_eot_retries >= WRITE_EOT_MAX_RETRIES) {
+            xmodem_abort(ctx);
+        } else {
+            ctx->write_eot_retries++;
         }
         break;
     case XMODEM_TRANSMIT_WAIT_FOR_EOT_ACK:
         if (current_time - ctx->write_block_timer > TRANSFER_EOT_TIMEOUT) {
-            ctx->state = XMODEM_TRANSMIT_ABOUT_TRANSFER;
+            if (ctx->write_eot_retries >= WRITE_EOT_MAX_RETRIES) {
+                xmodem_abort(ctx);
+            } else {
+                ctx->write_eot_retries++;
+                ctx->state = XMODEM_TRANSMIT_WRITE_EOT;
+            }
             break;
         }
         if (!ctx->is_inbound_empty_cb()) {
             ctx->read_cb(1, &ctx->inbound, &returned_size);
-            if (returned_size && ctx->inbound == ACK) {
+            if (!returned_size) {
+                break;
+            }
+            if (ctx->inbound == ACK) {
                 ctx->state = XMODEM_TRANSMIT_COMPLETE;
+            } else if (ctx->inbound == NACK) {
+                if (ctx->write_eot_retries >= WRITE_EOT_MAX_RETRIES) {
+                    xmodem_abort(ctx);
+                } else {
+                    ctx->write_eot_retries++;
+                    ctx->state = XMODEM_TRANSMIT_WRITE_EOT;
+                }
+            } else {
+                printf("xmodem_transmit_process: unexpected EOT byte 0x%02X\n", ctx->inbound);
+                xmodem_abort(ctx);
             }
         }
         break;
     case XMODEM_TRANSMIT_TIMEOUT_EOT:
-        ctx->state = XMODEM_TRANSMIT_ABOUT_TRANSFER;    
+        xmodem_abort(ctx);
         break;
     case XMODEM_TRANSMIT_WRITE_ETB:
         ctx->ctrl = ETB;
@@ -277,10 +340,10 @@ int xmodem_transmit_process(xmodem_handle_t handle, uint32_t current_time)
     case XMODEM_TRANSMIT_COMPLETE:
         break;
     case XMODEM_TRANSMIT_UNKNOWN:
-        ctx->state = XMODEM_TRANSMIT_ABOUT_TRANSFER;
+        xmodem_abort(ctx);
         break;
     default:
-        ctx->state = XMODEM_TRANSMIT_UNKNOWN;
+        xmodem_abort(ctx);
         break;
     }
 
