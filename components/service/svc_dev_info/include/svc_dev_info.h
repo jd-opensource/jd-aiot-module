@@ -11,32 +11,32 @@
 extern "C" {
 #endif
 
-/* NVS keys (namespace defaults to "storage") */
-#define KV_SSID                 "ssid"
-#define KV_PSK                  "psk"
-#define KV_DEV_DID              "did"
-#define KV_JOYINSIDE_BOTID      "botid"
-#define KV_JOYINSIDE_APPID      "appid"
-#define KV_JOYINSIDE_VENDORID   "vendorid"
-#define KV_JOYINSIDE_AK_ID      "accessKeyID"
-#define KV_JOYINSIDE_AK_SECRET  "accessKeySecert"
-#define KV_JOYINSIDE_DEVICETOKEN "devicetoken"   /* hex(md5(accessKey)), from xiot get-access-key result */
-#define KV_DEV_PID              "pid"
-#define KV_DEV_VOL              "vol"
-#define KV_DEV_FEATURE_VERSION  "feature_ver"
-#define KV_DEV_MODEL_ID         "model_id"
-#define KV_CONFIG_REQUEST_URL   "config_url"
-#define KV_CERT_TOKEN           "cert_token"    /* transient: set at BLE provisioning, deleted after xiot cert activation */
-#define KV_DEV_CERT             "dev_cert"      /* xiot device certificate (from cert activation) */
-#define KV_DEV_PRIVATE_KEY      "private_key"   /* xiot device private key */
-#define KV_ACCESS_POINT_URL     "access_url"    /* xiot access point base url */
-#define KV_MCU_OTA_PARAMS       "fw_ota"        /* xiot_ota_param_t blob for the external-host XMODEM OTA */
-#define KV_TIMER_CONFIG         "timer_blob"    /* device-timer table blob (cleared on factory reset) */
-#define KV_AUDIO_TTS_ENABLE     "tts_e"         /* 1-byte uint8 TTS-forward gate; legacy on-flash key, survives OTA */
-#define KV_RMS_FUNC_TYPE        "func_type"    /* 1-byte uint8 wake-energy fit type (0=linear) */
-#define KV_RMS_PARAM1           "param1"       /* int32 fit slope k (colleague-compatible KV) */
-#define KV_RMS_PARAM2           "param2"       /* int32 fit offset b, x100 fixed point */
-#define KV_RMS_PARAM3           "param3"       /* int32 reserved (parabola) */
+/* NVS 键名，默认命名空间为 "storage" */
+#define KV_SSID                  "ssid"          /* Wi-Fi 名称 */
+#define KV_PSK                   "psk"           /* Wi-Fi 密码 */
+#define KV_DEV_DID               "did"           /* 设备 DID */
+#define KV_JOYINSIDE_BOTID       "botid"         /* 智慧树机器人 ID */
+#define KV_JOYINSIDE_APPID       "appid"         /* 应用 ID */
+#define KV_JOYINSIDE_VENDORID    "vendorid"      /* 厂商 ID */
+#define KV_JOYINSIDE_AK_ID       "accessKeyID"   /* 访问密钥 ID */
+#define KV_JOYINSIDE_AK_SECRET   "accessKeySecert" /* 访问密钥 */
+#define KV_JOYINSIDE_DEVICETOKEN "devicetoken"   /* accessKey 的 MD5 十六进制值 */
+#define KV_DEV_PID               "pid"           /* 设备产品 ID */
+#define KV_DEV_VOL               "vol"           /* 设备音量 */
+#define KV_DEV_FEATURE_VERSION   "feature_ver"   /* 功能版本 */
+#define KV_DEV_MODEL_ID          "model_id"      /* 设备型号 ID */
+#define KV_CONFIG_REQUEST_URL    "config_url"    /* 配置请求地址 */
+#define KV_CERT_TOKEN            "cert_token"    /* 蓝牙配网写入，证书激活后删除 */
+#define KV_DEV_CERT             "dev_cert"      /* XIOT 设备证书 */
+#define KV_DEV_PRIVATE_KEY      "private_key"   /* XIOT 设备私钥 */
+#define KV_ACCESS_POINT_URL     "access_url"    /* XIOT 接入点地址 */
+#define KV_MCU_OTA_PARAMS       "fw_ota"        /* 外部 MCU XMODEM OTA 参数 */
+#define KV_TIMER_CONFIG         "timer_blob"    /* 定时任务表，恢复出厂时清除 */
+#define KV_AUDIO_TTS_ENABLE     "tts_e"         /* TTS 转发开关，升级后保留 */
+#define KV_RMS_FUNC_TYPE        "func_type"     /* 唤醒能量拟合类型，0 为线性 */
+#define KV_RMS_PARAM1           "param1"        /* 拟合斜率 k */
+#define KV_RMS_PARAM2           "param2"        /* 拟合偏移 b，放大 100 倍 */
+#define KV_RMS_PARAM3           "param3"        /* 二次拟合预留参数 */
 
 /* Audio volume defaults (0..100); shared source of truth for svc_audio,
    svc_at_uart and svc_iot_cloud. */
@@ -44,15 +44,15 @@ extern "C" {
 #define AUDIO_VOLUME_MAX       100
 
 /**
- * @brief  Provisioning check result
+ * @brief 配置信息检查结果
  */
 typedef enum {
-    DEV_INFO_OK = 0,             /*!< Fully provisioned */
-    DEV_INFO_NO_JOYINSIDE,       /*!< Missing appid/accesskey/vendorid */
-    DEV_INFO_NO_WIFI,            /*!< Missing Wi-Fi credentials */
-    DEV_INFO_NO_XIOT_PID,        /*!< Missing device PID */
-    DEV_INFO_NO_XIOT_INFO,       /*!< Missing config-request URL */
-    DEV_INFO_UNKNOWN = 0xFF,     /*!< Fatal / unexpected */
+    DEV_INFO_OK = 0,             /*!< 配置信息完整 */
+    DEV_INFO_NO_JOYINSIDE,       /*!< 缺少 appid、访问密钥或 vendorid */
+    DEV_INFO_NO_WIFI,            /*!< 缺少 Wi-Fi 配置信息 */
+    DEV_INFO_NO_XIOT_PID,        /*!< 缺少设备 PID */
+    DEV_INFO_NO_XIOT_INFO,       /*!< 缺少配置请求地址 */
+    DEV_INFO_UNKNOWN = 0xFF,     /*!< 严重或未知异常 */
 } dev_info_status_t;
 
 /**

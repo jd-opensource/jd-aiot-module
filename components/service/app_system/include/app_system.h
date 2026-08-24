@@ -12,16 +12,16 @@ extern "C" {
 #endif
 
 /**
- * @brief  Top-level device state
+ * @brief 设备主状态
  */
 typedef enum {
-    APP_SYS_WAIT_UART_INFO = 0,   /*!< Waiting for provisioning info over UART */
-    APP_SYS_NOT_CONFIG,           /*!< Not provisioned (needs BLE config) */
-    APP_SYS_CONFIGED_NOT_WIFI,    /*!< Provisioned, Wi-Fi not yet connected */
-    APP_SYS_WIFI_READY,           /*!< Wi-Fi connected (has IP) */
-    APP_SYS_CLOUD_NOT_CONNECTED,  /*!< Wi-Fi up, cloud not connected */
-    APP_SYS_CLOUD_CONNECTED,      /*!< Cloud connected */
-    APP_SYS_UNKNOWN = 0xFF,       /*!< Initial/unknown */
+    APP_SYS_WAIT_UART_INFO = 0,   /*!< 等待串口下发设备信息 */
+    APP_SYS_NOT_CONFIG,           /*!< 设备未配网，需要蓝牙配网 */
+    APP_SYS_CONFIGED_NOT_WIFI,    /*!< 已配网，Wi-Fi 尚未连接 */
+    APP_SYS_WIFI_READY,           /*!< Wi-Fi 已连接并获取 IP */
+    APP_SYS_CLOUD_NOT_CONNECTED,  /*!< Wi-Fi 已连接，云服务未连接 */
+    APP_SYS_CLOUD_CONNECTED,      /*!< 云服务已连接 */
+    APP_SYS_UNKNOWN = 0xFF,       /*!< 初始或未知状态 */
 } app_sys_state_t;
 
 /**

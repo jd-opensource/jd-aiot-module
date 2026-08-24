@@ -62,9 +62,9 @@ void drv_us673_deinit(void);
 /* ── Prompt playback (highest-priority producer) ─────────────────────────── */
 
 typedef enum {
-    DRV_US673_PROMPT_DONE_PLAYED = 0,
-    DRV_US673_PROMPT_DONE_FAILED,
-    DRV_US673_PROMPT_DONE_CANCELED,
+    DRV_US673_PROMPT_DONE_PLAYED = 0,  /*!< 提示音播放完成 */
+    DRV_US673_PROMPT_DONE_FAILED,      /*!< 提示音播放失败 */
+    DRV_US673_PROMPT_DONE_CANCELED,    /*!< 提示音播放已取消 */
 } drv_us673_prompt_done_reason_t;
 
 typedef bool (*drv_us673_prompt_takeover_cb_t)(void *ctx);

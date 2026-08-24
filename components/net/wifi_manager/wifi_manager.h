@@ -57,14 +57,14 @@ int wifi_scan_target(const char *target_ssid);
 int wifi_manager_is_connecting();
 
 /**
- * @brief  Wi-Fi lifecycle events reported to the owner
+ * @brief Wi-Fi 连接状态事件
  */
 typedef enum {
-    WIFI_MGR_EVT_CONNECTING = 0,   /*!< Association started */
-    WIFI_MGR_EVT_CONNECTED,        /*!< Associated (no IP yet) */
-    WIFI_MGR_EVT_DISCONNECTED,     /*!< Disconnected */
-    WIFI_MGR_EVT_FAILED,           /*!< Connect attempt failed */
-    WIFI_MGR_EVT_GOT_IP,           /*!< DHCP done; network usable */
+    WIFI_MGR_EVT_CONNECTING = 0,   /*!< 开始连接 */
+    WIFI_MGR_EVT_CONNECTED,        /*!< 已关联，尚未获取 IP */
+    WIFI_MGR_EVT_DISCONNECTED,     /*!< 连接已断开 */
+    WIFI_MGR_EVT_FAILED,           /*!< 连接失败 */
+    WIFI_MGR_EVT_GOT_IP,           /*!< 已获取 IP，网络可用 */
 } wifi_manager_event_t;
 
 /**

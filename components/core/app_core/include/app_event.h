@@ -18,50 +18,50 @@ extern "C" {
 #endif
 
 /**
- * @brief  Application event topics (stable ids; 0 reserved as unset)
+ * @brief 应用事件类型，0 保留为未设置
  */
 typedef enum {
-    APP_EVT_NONE = 0,             /*!< Reserved; never posted */
+    APP_EVT_NONE = 0,             /*!< 保留值，不发布 */
 
-    /* Boot / provisioning spine */
-    APP_EVT_INFO_CHECK,           /*!< Validate device identity/provisioning info */
-    APP_EVT_WIFI_CONNECT_START,   /*!< Begin Wi-Fi association */
-    APP_EVT_WIFI_STOP,            /*!< Stop/disconnect Wi-Fi */
-    APP_EVT_PREPARE_INIT,         /*!< Fetch certs/botid before cloud connect */
-    APP_EVT_NET_READY,            /*!< Got IP; network usable */
-    APP_EVT_NTP_SYNCED,           /*!< NTP time synchronised; payload is uint64_t unix seconds */
-    APP_EVT_CLOUD_CONNECT,        /*!< Begin cloud connect(s) */
+    /* 启动与配网 */
+    APP_EVT_INFO_CHECK,           /*!< 校验设备身份和配置信息 */
+    APP_EVT_WIFI_CONNECT_START,   /*!< 开始连接 Wi-Fi */
+    APP_EVT_WIFI_STOP,            /*!< 停止并断开 Wi-Fi */
+    APP_EVT_PREPARE_INIT,         /*!< 云连接前获取证书和 botid */
+    APP_EVT_NET_READY,            /*!< 已获取 IP，网络可用 */
+    APP_EVT_NTP_SYNCED,           /*!< NTP 时间已同步，数据为 uint64_t Unix 秒数 */
+    APP_EVT_CLOUD_CONNECT,        /*!< 开始连接云服务 */
 
-    /* Cloud state (control-plane + data-plane) */
-    APP_EVT_IOT_CLOUD_CONNECTED,     /*!< IoT (xiot) cloud connected */
-    APP_EVT_IOT_CLOUD_DISCONNECTED,  /*!< IoT cloud disconnected */
-    APP_EVT_AI_CLOUD_CONNECTED,      /*!< AI dialog (WS) cloud connected */
-    APP_EVT_AI_CLOUD_DISCONNECTED,   /*!< AI cloud disconnected */
-    APP_EVT_AI_CLOUD_ERROR,          /*!< AI cloud connect error */
+    /* 云端连接状态 */
+    APP_EVT_IOT_CLOUD_CONNECTED,     /*!< IoT 云已连接 */
+    APP_EVT_IOT_CLOUD_DISCONNECTED,  /*!< IoT 云已断开 */
+    APP_EVT_AI_CLOUD_CONNECTED,      /*!< AI 对话云已连接 */
+    APP_EVT_AI_CLOUD_DISCONNECTED,   /*!< AI 对话云已断开 */
+    APP_EVT_AI_CLOUD_ERROR,          /*!< AI 对话云连接异常 */
 
-    /* BLE provisioning */
-    APP_EVT_BLE_START,            /*!< Start BLE provisioning server */
-    APP_EVT_BLE_STOP,             /*!< Stop BLE provisioning server */
+    /* 蓝牙配网 */
+    APP_EVT_BLE_START,            /*!< 启动蓝牙配网服务 */
+    APP_EVT_BLE_STOP,             /*!< 停止蓝牙配网服务 */
 
-    /* Voice interaction */
-    APP_EVT_WAKEUP,               /*!< US673 reported a wake word */
-    APP_EVT_NEAR_WAKE_WIN,        /*!< Nearest-wake arbitration won (or bypassed); respond */
-    APP_EVT_VOLUME_CHANGED,       /*!< Speaker volume changed; payload is int volume */
-    APP_EVT_AUDIO_ENABLE_CHANGED, /*!< Mic/audio-enable changed; payload is uint8_t enabled */
-    APP_EVT_AI_REPLY_FINISHED,    /*!< A cloud reply finished playing (US673 0x020d) */
-    APP_EVT_OFFLINE_KEYWORD,      /*!< US673 local ASR text (0x0309); payload is raw UTF-8 bytes */
-    APP_EVT_OFFLINE_ASR_TIMEOUT,  /*!< US673 local ASR window ended (0x0120) */
+    /* 语音交互 */
+    APP_EVT_WAKEUP,               /*!< US673 上报唤醒词 */
+    APP_EVT_NEAR_WAKE_WIN,        /*!< 就近唤醒胜出或无需仲裁，开始响应 */
+    APP_EVT_VOLUME_CHANGED,       /*!< 音量已变化，数据为 int 音量值 */
+    APP_EVT_AUDIO_ENABLE_CHANGED, /*!< 麦克风使能状态已变化，数据为 uint8_t */
+    APP_EVT_AI_REPLY_FINISHED,    /*!< 云端回复播放完成，US673 命令 0x020D */
+    APP_EVT_OFFLINE_KEYWORD,      /*!< US673 上报离线命令词，数据为 UTF-8 原始字节 */
+    APP_EVT_OFFLINE_ASR_TIMEOUT,  /*!< US673 离线识别窗口结束，命令 0x0120 */
 
-    /* System control */
-    APP_EVT_SYS_STATE_CHANGED,    /*!< app_system state changed; payload is uint8_t app_sys_state_t */
-    APP_EVT_OTA_START,            /*!< OTA requested (combined/MCU); stop audiobook before flashing */
+    /* 系统控制 */
+    APP_EVT_SYS_STATE_CHANGED,    /*!< 系统状态已变化，数据为 uint8_t app_sys_state_t */
+    APP_EVT_OTA_START,            /*!< 开始组合或 MCU OTA，升级前停止有声书 */
     APP_EVT_MCU_OTA_END,          /*!< MCU OTA 结束，恢复语音状态 */
-    APP_EVT_REBOOT,               /*!< Reboot the device */
-    APP_EVT_FACTORY_RESET,        /*!< Clear config and reboot */
-    APP_EVT_SLEEP,                /*!< Enter deep sleep; wake via IO2 (EXT1) = reset */
+    APP_EVT_REBOOT,               /*!< 重启设备 */
+    APP_EVT_FACTORY_RESET,        /*!< 清除配置并重启 */
+    APP_EVT_SLEEP,                /*!< 进入深度睡眠，通过 IO2（EXT1）唤醒并复位 */
 
-    APP_EVT_US673_RESTARTED,      /*!< US673 unexpectedly re-initialized mid-session */
-    APP_EVT_MAX,                  /*!< Sentinel; not a valid topic */
+    APP_EVT_US673_RESTARTED,      /*!< US673 在运行期间异常重新初始化 */
+    APP_EVT_MAX,                  /*!< 边界值，不是有效事件 */
 } app_event_id_t;
 
 /**
