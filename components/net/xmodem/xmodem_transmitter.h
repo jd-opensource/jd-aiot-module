@@ -51,6 +51,12 @@ void xmodem_transmitter_set_callback_is_inbound_empty(xmodem_handle_t handle, is
 typedef int (*is_outbound_full_cb_t)(void);
 void xmodem_transmitter_set_callback_is_outbound_full(xmodem_handle_t handle, is_outbound_full_cb_t cb);
 
+typedef enum {
+    XMODEM_BLOCK_ERROR = -1,
+    XMODEM_BLOCK_READY = 0,
+    XMODEM_BLOCK_PENDING = 1,
+} xmodem_block_result_t;
+
 typedef int (*xmodem_transmit_get_block_cb_t)(const uint32_t position, uint8_t *buffer, size_t buffer_size);
 void xmodem_transmitter_set_callback_get_buffer(xmodem_handle_t handle, xmodem_transmit_get_block_cb_t cb);
 

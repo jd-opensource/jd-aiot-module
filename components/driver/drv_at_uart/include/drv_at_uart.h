@@ -139,16 +139,15 @@ esp_err_t drv_at_uart_xmodem_prepare(const char *fireware_path, size_t fireware_
 /**
  * @brief  Streaming block-source callback for a prepared XMODEM transfer
  *
- * @note   Fills @p buffer with @p len bytes (padding a final partial block with
- *         CTRL_Z as XMODEM requires) and returns 0; returns non-zero to abort
- *         the transfer (source failure, e.g. a download error). May block
- *         (bounded) waiting for data; runs on the UART1 RX task.
+ * @note   Fills @p buffer with @p len bytes and returns XMODEM_BLOCK_READY.
+ *         Return XMODEM_BLOCK_PENDING when streaming data is not ready yet, or
+ *         XMODEM_BLOCK_ERROR on source failure. The callback must not block.
  *
  * @param[in]  offset   Byte position of the block in the image
  * @param[out] buffer   Block buffer to fill
  * @param[in]  len      Bytes to fill (always a whole block)
  * @param[in]  ctx      Opaque context from prepare_stream
- * @return 0 on success, non-zero on failure
+ * @return xmodem_block_result_t
  */
 typedef int (*at_uart_xmodem_stream_cb_t)(uint32_t offset, uint8_t *buffer, size_t len, void *ctx);
 
