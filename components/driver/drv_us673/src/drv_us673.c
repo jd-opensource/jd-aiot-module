@@ -121,6 +121,24 @@ void play_ring_write(const uint8_t *data, int len)
     s_g.ring.used += len;
 }
 
+static bool play_ring_prepend(const uint8_t *data, int len)
+{
+    if (len <= 0 || s_g.ring.used + len > PLAY_RING_BUF_SIZE) {
+        return false;
+    }
+    int tail = (s_g.ring.tail - len + PLAY_RING_BUF_SIZE) % PLAY_RING_BUF_SIZE;
+    int first = PLAY_RING_BUF_SIZE - tail;
+    if (first >= len) {
+        memcpy(s_g.ring.buf + tail, data, len);
+    } else {
+        memcpy(s_g.ring.buf + tail, data, first);
+        memcpy(s_g.ring.buf, data + first, len - first);
+    }
+    s_g.ring.tail = tail;
+    s_g.ring.used += len;
+    return true;
+}
+
 static int play_ring_peek(uint8_t *buf, int max_len)
 {
     if (s_g.ring.used == 0) {
@@ -1215,10 +1233,25 @@ static void book_ring_align_resume(void)
         joyinside_log_warn(TAG, "Audiobook resume frame not found, feed raw");
         return;
     }
+    uint8_t hdr[4];
+    memcpy(hdr, s_g.prompt.buf + fs, sizeof(hdr));
     if (fs > 0) {
         play_ring_drop(fs);
     }
-    joyinside_log_info(TAG, "Audiobook resume aligned, drop=%d frame=%d", fs, frame_len);
+
+    int silence_len = frame_len * BOOK_SILENCE_FRAMES;
+    for (int i = 0; i < BOOK_SILENCE_FRAMES; i++) {
+        uint8_t *frame = s_g.prompt.buf + i * frame_len;
+        memcpy(frame, hdr, sizeof(hdr));
+        memset(frame + sizeof(hdr), 0, frame_len - sizeof(hdr));
+    }
+    if (!play_ring_prepend(s_g.prompt.buf, silence_len)) {
+        joyinside_log_warn(TAG, "Audiobook resume silence prepend failed");
+        return;
+    }
+    s_g.stat.in += silence_len;
+    joyinside_log_info(TAG, "Audiobook resume aligned, drop=%d frame=%d silence=%d",
+                       fs, frame_len, BOOK_SILENCE_FRAMES);
 }
 
 static bool engine_restore_book_after_prompt(void)
