@@ -1,6 +1,9 @@
 #include "http_util.h"
 
+#include <stdbool.h>
+#include <stdio.h>
 #include <string.h>
+#include <strings.h>
 
 #include "joyinside_log.h"
 #include "esp_http_client.h"
@@ -13,14 +16,35 @@
 
 static const char *TAG = "http_util";
 
+typedef struct {
+    bool seen;
+    long start;
+    long end;
+    long total;
+} http_range_meta_t;
+
+static esp_err_t http_download_event(esp_http_client_event_t *evt)
+{
+    http_range_meta_t *meta = (http_range_meta_t *)evt->user_data;
+    if (meta && evt->event_id == HTTP_EVENT_ON_HEADER && evt->header_key && evt->header_value &&
+        strcasecmp(evt->header_key, "Content-Range") == 0) {
+        meta->seen = sscanf(evt->header_value, "bytes %ld-%ld/%ld",
+                            &meta->start, &meta->end, &meta->total) == 3;
+    }
+    return ESP_OK;
+}
+
 int http_util_download(const char *url, long range_start, http_util_recv_cb_t cb, void *param)
 {
+    http_range_meta_t range_meta = {0};
     esp_http_client_config_t cfg = {
         .url               = url,
         .timeout_ms        = HTTP_UTIL_TIMEOUT_MS,
         .buffer_size       = HTTP_UTIL_READ_BUF,
         .crt_bundle_attach = esp_crt_bundle_attach,   /* https TLS via IDF built-in bundle */
         .keep_alive_enable = false,
+        .event_handler     = http_download_event,
+        .user_data         = &range_meta,
     };
     esp_http_client_handle_t client = esp_http_client_init(&cfg);
     if (!client) {
@@ -47,6 +71,12 @@ int http_util_download(const char *url, long range_start, http_util_recv_cb_t cb
 
     int64_t clen = esp_http_client_fetch_headers(client);
     int status = esp_http_client_get_status_code(client);
+    /* Range 请求返回 200 表示服务器忽略续传。 */
+    if (range_start > 0 && status == 200) {
+        joyinside_log_warn(TAG, "Download failed: server ignored Range");
+        ret = HTTP_UTIL_ERR_RANGE_UNSUPPORTED;
+        goto cleanup;
+    }
     if (status < 200 || status >= 300) {
         joyinside_log_err(TAG, "Download failed: status=%d", status);
         goto cleanup;
@@ -54,6 +84,13 @@ int http_util_download(const char *url, long range_start, http_util_recv_cb_t cb
     /* A resume (range_start>0) must hit 206, else the byte offsets desync. */
     if (range_start > 0 && status != 206) {
         joyinside_log_err(TAG, "Download failed: resume expected 206 got %d", status);
+        goto cleanup;
+    }
+    if (range_start > 0 &&
+        (!range_meta.seen || range_meta.start != range_start ||
+         range_meta.end < range_meta.start || range_meta.total != range_meta.end + 1 ||
+         range_meta.end - range_meta.start + 1 != clen)) {
+        joyinside_log_err(TAG, "Download failed: invalid Content-Range");
         goto cleanup;
     }
     if (clen <= 0) {

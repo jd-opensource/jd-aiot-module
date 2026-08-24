@@ -8,6 +8,10 @@
 extern "C" {
 #endif
 
+#define HTTP_UTIL_OK                     0
+#define HTTP_UTIL_ERR                   (-1)
+#define HTTP_UTIL_ERR_RANGE_UNSUPPORTED (-2)
+
 /* Receive callback: invoked with a chunk of the response body. Return 0 to
    continue, non-zero to abort the transfer. */
 typedef int (*http_util_recv_cb_t)(void *param, unsigned char *buf, int len, int offset, int content_length);
@@ -20,7 +24,8 @@ typedef int (*http_util_recv_cb_t)(void *param, unsigned char *buf, int len, int
  * @param[in]  cb           Per-chunk callback (non-zero return aborts)
  * @param[in]  param        Opaque pointer passed to cb
  *
- * @return 0 on complete download; <0 on connect/read error or callback abort
+ * @return HTTP_UTIL_OK on completion; HTTP_UTIL_ERR_RANGE_UNSUPPORTED when a
+ *         Range request gets HTTP 200; HTTP_UTIL_ERR on other failures
  */
 int http_util_download(const char *url, long range_start, http_util_recv_cb_t cb, void *param);
 
