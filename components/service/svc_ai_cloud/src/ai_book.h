@@ -72,9 +72,8 @@ bool ai_book_has_resume_pending(void);
 /**
  * @brief  Wake-word barge-in while a book is playing
  *
- * @note   MUST run before drv_us673_play_reset() so the breakpoint
- *         (dl_pos - pending_bytes) is still valid. Aborts the download and
- *         snapshots the resume context; never touches the play channel.
+ * @note   必须在 drv_us673_play_reset() 前调用，确保续播断点有效；
+ *         中止下载并保存续播上下文，不触碰已被唤醒接管的播放通道。
  */
 void ai_book_on_wake(void);
 

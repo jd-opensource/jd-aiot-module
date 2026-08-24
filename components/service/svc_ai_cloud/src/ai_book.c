@@ -630,8 +630,10 @@ static void book_task(void *arg)
 
         if (aborted_early) {   /* woken/stopped before the body: channel still TTS/new session, don't touch it */
             _b.start_ms = book_now_ms();
-            book_send_stop(id, cid, duration_s, (int)_b.content_len,
-                           book_played_bytes_snapshot(), false);
+            if (!_b.stop_by_wake) {
+                book_send_stop(id, cid, duration_s, (int)_b.content_len,
+                               book_played_bytes_snapshot(), false);
+            }
             goto cycle_end;
         }
 
@@ -764,13 +766,12 @@ stream_again:
         int stop_content_len = dctx.content_len > 0 ? dctx.content_len : (int)_b.content_len;
         if (_b.stop_req) {
             joyinside_log_info(TAG, "aborted (by_wake=%d)", _b.stop_by_wake);
-            long played = book_played_bytes_snapshot();
-            /* Cloud stop: channel ours — self-clear + END. Wake abort: the
-               new session owns the channel, so report only the saved snapshot. */
+            /* 云端停播时清通道并上报；唤醒时等待云端根据用户意图下发播控。 */
             if (!_b.stop_by_wake) {
+                long played = book_played_bytes_snapshot();
                 book_force_end_owned();
+                book_send_stop(id, cid, duration_s, stop_content_len, played, false);
             }
-            book_send_stop(id, cid, duration_s, stop_content_len, played, false);
         } else if (ret != 0) {
             /* All resume retries failed: hard-stop; a failed stream would play
                misaligned residue as noise after US673 underran. */
@@ -795,7 +796,7 @@ stream_again:
             }
             long played = book_played_bytes_snapshot();
             if (_b.stop_by_wake) {
-                book_send_stop(id, cid, duration_s, stop_content_len, played, false);
+                /* 排空期被唤醒时不主动上报，等待云端播控决定停播或续播。 */
             } else {
                 bool drain_timed_out = drv_us673_book_drain_timed_out();
                 bool drained = !drv_us673_is_playing() && !drain_timed_out;
@@ -1165,22 +1166,21 @@ void ai_book_on_wake(void)
             notify = true;
             joyinside_log_info(TAG, "on_wake: pending replacement canceled; outgoing chapter not resumable");
         } else {
-        /* Snapshot the resume context. Breakpoint = dl_pos - pending, computed
-           live (recv_cb stops at EOF while US673 still drains). MUST run before
-           the ring is reset. */
-        app_mem_free(_b.resume_url);
-        app_mem_free(_b.resume_id);
-        app_mem_free(_b.resume_cid);
-        _b.resume_url = book_strdup(_b.url);
-        _b.resume_id  = book_strdup(_b.id);
-        _b.resume_cid = book_strdup(_b.chapter_id);
-        _b.resume_duration_s = _b.duration_s;
-        _b.resume_content_len = (int)_b.content_len;
-        long pp = _b.dl_pos - drv_us673_pending_bytes();
-        _b.resume_off = (pp > 0) ? pp : 0;
-        _b.resume_pending = (_b.resume_url && _b.resume_id && _b.resume_cid);
+            /* 唤醒前保存断点和章节上下文，供对话结束后续播。 */
+            app_mem_free(_b.resume_url);
+            app_mem_free(_b.resume_id);
+            app_mem_free(_b.resume_cid);
+            _b.resume_url = book_strdup(_b.url);
+            _b.resume_id  = book_strdup(_b.id);
+            _b.resume_cid = book_strdup(_b.chapter_id);
+            _b.resume_duration_s = _b.duration_s;
+            _b.resume_content_len = (int)_b.content_len;
+            long pp = _b.dl_pos - drv_us673_pending_bytes();
+            _b.resume_off = (pp > 0) ? pp : 0;
+            _b.resume_pending = (_b.resume_url && _b.resume_id && _b.resume_cid);
             notify = true;
-            joyinside_log_info(TAG, "on_wake: abort active book, resume armed off=%ld (state=%d)", _b.resume_off, _b.state);
+            joyinside_log_info(TAG, "on_wake: abort active book, resume armed off=%ld (state=%d)",
+                               _b.resume_off, _b.state);
         }
     } else if (_b.state == BOOK_IDLE) {
         joyinside_log_info(TAG, "on_wake: no active book (state=IDLE)");
