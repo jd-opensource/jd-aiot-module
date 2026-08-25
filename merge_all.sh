@@ -23,6 +23,7 @@ _b_partition_table="build/partition_table/partition-table.bin"
 _b_ota_data="build/ota_data_initial.bin"
 _b_app="build/joyinside-demo.bin"
 _b_voice="build/voice.bin"
+_b_images="build/images.bin"
 
 
 
@@ -51,6 +52,11 @@ if [ ! -f ${_b_voice} ]; then
     exit 0;
 fi
 
+if [ ! -f ${_b_images} ]; then
+    echo "Not the build images bin file."
+    exit 0;
+fi
+
 if [ -d ${IMAGE_DIR}/$VERSION/${TARGET_DIR} ]; then
     rm -rvf ${IMAGE_DIR}/$VERSION/${TARGET_DIR}
 fi
@@ -62,6 +68,7 @@ partition_table="${IMAGE_DIR}/$VERSION/${TARGET_DIR}/partition_table.bin"
 ota_data_bin="${IMAGE_DIR}/$VERSION/${TARGET_DIR}/ota_data.bin"
 app_bin="${IMAGE_DIR}/$VERSION/${TARGET_DIR}/app.bin"
 voice_bin="${IMAGE_DIR}/$VERSION/${TARGET_DIR}/voice.bin"
+images_bin="${IMAGE_DIR}/$VERSION/${TARGET_DIR}/images.bin"
 
 
 cp -rvf ${_b_bootloader} ${bootload_bin}
@@ -69,6 +76,7 @@ cp -rvf ${_b_partition_table} ${partition_table}
 cp -rvf ${_b_ota_data} ${ota_data_bin}
 cp -rvf ${_b_app} ${app_bin}
 cp -rvf ${_b_voice} ${voice_bin}
+cp -rvf ${_b_images} ${images_bin}
 
 cp -rvf ${_b_app} ${OTA_FILE}
 
@@ -159,9 +167,13 @@ echo "  - ota_data_initial.bin write success (offset 0x20000)"
 dd if=${app_bin} of=$OUTPUT_FILE bs=1 seek=$((0x20000)) conv=notrunc 2>/dev/null
 echo "  write app.bin success (offset 0x20000)"
 
-# 4. 写入 voice.bin 到 voice 分区偏移量 0x820000 (紧跟 ota_1 之后)
-dd if=${voice_bin} of=$OUTPUT_FILE bs=1 seek=$((0x820000)) conv=notrunc 2>/dev/null
-echo "  - voice.bin write success (offset 0x820000)"
+# 4. 写入 voice.bin 到 voice 分区偏移量 0x620000
+dd if=${voice_bin} of=$OUTPUT_FILE bs=1 seek=$((0x620000)) conv=notrunc 2>/dev/null
+echo "  - voice.bin write success (offset 0x620000)"
+
+# 5. 写入 images.bin 到 images 分区偏移量 0xA20000
+dd if=${images_bin} of=$OUTPUT_FILE bs=1 seek=$((0xA20000)) conv=notrunc 2>/dev/null
+echo "  - images.bin write success (offset 0xA20000)"
 
 echo ""
 echo "Create ${OUTPUT_FILE} success. "

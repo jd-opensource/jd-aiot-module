@@ -17,3 +17,5 @@ ai_docs/
 # Reasonix agent 本地状态/配置,不入库
 .reasonix/
 reasonix.toml
+
+.dsh-meow/
