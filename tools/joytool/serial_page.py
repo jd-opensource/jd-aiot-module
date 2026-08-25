@@ -575,10 +575,15 @@ class SerialPage(tk.Frame):
     # 回包 aid = 请求 cmd | 0x8000 (固件约定)
     VOL_SET_CMD   = 0x0402   # 设置音量: payload[0]=vol(0..100)        -> rsp 0x8402 status
     VOL_GET_CMD   = 0x0401   # 获取音量                              -> rsp 0x8401 u8
-    GAIN_SET_CMD  = 0x0411   # 设置增益: payload=[mic,aec](0..19)     -> rsp 0x8411 status
+    VOICE_PARAM_SET_CMD = 0x0204  # MIC/AEC 浮点增益 + RMS 默认参数
     # 回包 aid
-    VOL_RSP   = 0x8401
-    GAIN_RSP  = 0x8411
+    VOL_RSP         = 0x8401
+    VOICE_PARAM_RSP = 0x8204
+
+    RMS_TYPE_DEFAULT = 1
+    RMS_P1_DEFAULT = 120900
+    RMS_P2_DEFAULT = -168956
+    RMS_P3_DEFAULT = 0
 
     def _at_frame(self, cmd, payload=b""):
         """组装 AT 帧: 魔数+版本+cmd+plen+payload+校验和。返回 hex 串供 _tx。"""
@@ -692,9 +697,12 @@ class SerialPage(tk.Frame):
         self._tx(self._at_frame(self.VOL_SET_CMD, bytes([int(self._vol_val_var.get())])), True)
 
     def _gain_apply(self):
-        """松手时下发 MIC/AEC 增益 (payload 2B)。"""
-        self._tx(self._at_frame(self.GAIN_SET_CMD,
-                               bytes([int(self._mic_var.get()), int(self._aec_var.get())])), True)
+        """下发 MIC/AEC 增益和本地默认 RMS 参数。"""
+        payload = struct.pack(">ffBiiiB",
+                              float(self._mic_var.get()), float(self._aec_var.get()),
+                              self.RMS_TYPE_DEFAULT, self.RMS_P1_DEFAULT,
+                              self.RMS_P2_DEFAULT, self.RMS_P3_DEFAULT, 0)
+        self._tx(self._at_frame(self.VOICE_PARAM_SET_CMD, payload), True)
 
     def _audio_query_all(self):
         """主动查询设备状态: 目前固件仅音量支持主动获取。"""
@@ -705,7 +713,7 @@ class SerialPage(tk.Frame):
         """根据回包 aid 更新右侧状态区。"""
         if aid == self.VOL_RSP and payload:
             self._st_vol_var.set(str(payload[0]))
-        elif aid == self.GAIN_RSP and payload:
+        elif aid == self.VOICE_PARAM_RSP and payload:
             ok = payload[0] == 0x00
             if ok:
                 self._st_mic_var.set(str(int(self._mic_var.get())))
@@ -1377,7 +1385,7 @@ class SerialPage(tk.Frame):
         if self._factory_running:
             self._factory_resp_queue.put((aid, bytes(payload)))
         # 音频页状态: 音量/gain 回包投递给主线程更新右侧状态区 (无需进入产测模式)
-        if aid in (0x8401, 0x8411):
+        if aid in (0x8401, 0x8204):
             self._audio_state_queue.put((aid, bytes(payload)))
 
     # ---------------------------------------------------------------- 主线程消费
