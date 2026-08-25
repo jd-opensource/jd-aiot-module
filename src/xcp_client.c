@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
+#include <errno.h>
 #include <pthread.h>
 #include <unistd.h>
 
@@ -344,12 +345,11 @@ void xcp_client_stop(void *p)
 
     ctx->running = 0;
 
-    if (pthread_equal(pthread_self(), ctx->pid)) {
+    int err = pthread_join(ctx->pid, NULL);
+    if (err == EDEADLK) {
         hal_log_info("Stop called from client thread, join deferred");
         return;
     }
-
-    int err = pthread_join(ctx->pid, NULL);
     if (err != 0) {
         hal_log_err("Join client thread failed: %d", err);
     }
