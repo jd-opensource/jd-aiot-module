@@ -51,6 +51,24 @@ if [ ! -f ${_b_voice} ]; then
     exit 0;
 fi
 
+if ! compgen -G "main/bin/US673A6*.fw" > /dev/null || ! compgen -G "main/bin/US673A6*_byle_ota.bin" > /dev/null; then
+    echo "Not the US673 firmware files."
+    exit 1;
+fi
+
+if [ ! -f docs/版本更新说明.md ]; then
+    echo "Not the release notes file."
+    exit 1;
+fi
+
+# 打包最新上位机
+printf '\n' | cmd.exe //d //c tools\\joytool\\build_exe.bat
+
+if [ ! -f tools/joytool/dist/JOYTOOL.exe ]; then
+    echo "Not the JOYTOOL exe file."
+    exit 1;
+fi
+
 if [ -d ${IMAGE_DIR}/$VERSION/${TARGET_DIR} ]; then
     rm -rvf ${IMAGE_DIR}/$VERSION/${TARGET_DIR}
 fi
@@ -69,6 +87,10 @@ cp -rvf ${_b_partition_table} ${partition_table}
 cp -rvf ${_b_ota_data} ${ota_data_bin}
 cp -rvf ${_b_app} ${app_bin}
 cp -rvf ${_b_voice} ${voice_bin}
+cp -rvf main/bin/US673A6*.fw ${IMAGE_DIR}/$VERSION/${TARGET_DIR}/
+cp -rvf main/bin/US673A6*_byle_ota.bin ${IMAGE_DIR}/$VERSION/${TARGET_DIR}/
+cp -rvf tools/joytool/dist/JOYTOOL.exe ${IMAGE_DIR}/$VERSION/${TARGET_DIR}/
+cp -rvf docs/版本更新说明.md ${IMAGE_DIR}/$VERSION/${TARGET_DIR}/
 
 cp -rvf ${_b_app} ${OTA_FILE}
 
