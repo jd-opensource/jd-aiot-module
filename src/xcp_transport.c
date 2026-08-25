@@ -3,7 +3,6 @@
 #include <time.h>
 
 #include "hal_log.h"
-#include "hal_websocket.h"
 #include "mbedtls/base64.h"
 #include "mbedtls/chachapoly.h"
 
@@ -11,6 +10,7 @@
 #include "xcp_mem.h"
 #include "xcp_transport.h"
 #include "xcp_verify_default.h"
+#include "xcp_ws.h"
 
 #define XCP_MAX_PACKET_LEN          4096
 #define XCP_MAC_LEN                 16
@@ -67,7 +67,7 @@ static int _psk_handshake(xcp_ctx_t *ctx, uint32_t timeout_ms)
         return -1;
     }
 
-    int ret = hal_ws_write_text(ctx->ws, data_buf, len, timeout_ms);
+    int ret = xcp_ws_write_text(ctx->ws, data_buf, len, timeout_ms);
     if (ret != 0) {
         hal_log_err("Send handshake message failed, ret(%d)", ret);
         return -1;
@@ -76,7 +76,7 @@ static int _psk_handshake(xcp_ctx_t *ctx, uint32_t timeout_ms)
     hal_log_debug("Send handshake message(%d): %s", len, (char *)data_buf);
 
     memset(data_buf, 0, sizeof(data_buf));
-    ret = hal_ws_read(ctx->ws, data_buf, sizeof(data_buf) - 1, timeout_ms);
+    ret = xcp_ws_read(ctx->ws, data_buf, sizeof(data_buf) - 1, timeout_ms);
     if (ret <= 0 || (size_t)ret >= sizeof(data_buf)) {
         hal_log_err("Receive handshake result failed, ret(%d)", ret);
         return -1;
@@ -98,7 +98,7 @@ static int _psk_handshake(xcp_ctx_t *ctx, uint32_t timeout_ms)
 
 static int _ws_write_msg(xcp_ctx_t *ctx, const char *msg, int len, uint32_t timeout_ms)
 {
-    int ret = hal_ws_write_text(ctx->ws, (const uint8_t *)msg, len, timeout_ms);
+    int ret = xcp_ws_write_text(ctx->ws, (const uint8_t *)msg, len, timeout_ms);
     if (ret != 0) {
         hal_log_err("Send message failed, ret(%d)", ret);
         return -1;
@@ -108,7 +108,7 @@ static int _ws_write_msg(xcp_ctx_t *ctx, const char *msg, int len, uint32_t time
 
 static int _ws_read_msg(xcp_ctx_t *ctx, uint32_t timeout_ms)
 {
-    int ret = hal_ws_read(ctx->ws, ctx->recv_buf, sizeof(ctx->recv_buf), timeout_ms);
+    int ret = xcp_ws_read(ctx->ws, ctx->recv_buf, sizeof(ctx->recv_buf), timeout_ms);
     if (ret <= 0) {
         hal_log_err("Receive message failed, ret(%d)", ret);
         return -1;
@@ -416,7 +416,7 @@ new_fail:
 
 #if (XCP_CONNECT_MODE == XCP_TLS_PSK_MODE) || (XCP_CONNECT_MODE == XCP_TLS_CRT_MODE)
 
-static void _tls_param_fill(xcp_ctx_t *ctx, tls_param_t *tls_param)
+static void _tls_param_fill(xcp_ctx_t *ctx, xcp_ws_tls_param_t *tls_param)
 {
     memset(tls_param, 0, sizeof(*tls_param));
 #if (XCP_CONNECT_MODE == XCP_TLS_PSK_MODE)
@@ -445,11 +445,11 @@ int xcp_connect(void *p, const char *url, int opt_port, uint32_t timeout_ms)
     }
 
 #if (XCP_CONNECT_MODE == XCP_KEY_PAIR_MODE)
-    void *ws = hal_ws_connect(url, opt_port, NULL, timeout_ms);
+    void *ws = xcp_ws_connect(url, opt_port, NULL, timeout_ms);
 #else
-    tls_param_t tls_param;
+    xcp_ws_tls_param_t tls_param;
     _tls_param_fill(ctx, &tls_param);
-    void *ws = hal_ws_connect(url, opt_port, &tls_param, timeout_ms);
+    void *ws = xcp_ws_connect(url, opt_port, &tls_param, timeout_ms);
 #endif
     if (ws == NULL) {
         hal_log_err("Connect failed: websocket connect failed");
@@ -480,7 +480,7 @@ void xcp_disconnect(void *p)
         return;
     }
     if (ctx->ws != NULL) {
-        hal_ws_disconnect(ctx->ws);
+        xcp_ws_disconnect(ctx->ws);
         ctx->ws = NULL;
     }
 }
@@ -503,9 +503,9 @@ int xcp_write(void *p, const unsigned char *buf, int len, uint32_t timeout_ms)
         hal_log_err("Write failed: encrypt failed, ret(%d)", ret);
         return -1;
     }
-    return hal_ws_write(ctx->ws, ctx->send_buf, len + XCP_MAC_LEN, timeout_ms) == 0 ? 0 : -1;
+    return xcp_ws_write(ctx->ws, ctx->send_buf, len + XCP_MAC_LEN, timeout_ms) == 0 ? 0 : -1;
 #else
-    return hal_ws_write_text(ctx->ws, buf, len, timeout_ms) == 0 ? 0 : -1;
+    return xcp_ws_write_text(ctx->ws, buf, len, timeout_ms) == 0 ? 0 : -1;
 #endif
 }
 
@@ -518,7 +518,7 @@ int xcp_read(void *p, unsigned char *buf, int len, uint32_t timeout_ms)
     }
 
 #if (XCP_CONNECT_MODE == XCP_KEY_PAIR_MODE)
-    int ret = hal_ws_read(ctx->ws, ctx->recv_buf, sizeof(ctx->recv_buf), timeout_ms);
+    int ret = xcp_ws_read(ctx->ws, ctx->recv_buf, sizeof(ctx->recv_buf), timeout_ms);
     if (ret <= 0) {
         return ret;
     }
@@ -544,6 +544,6 @@ int xcp_read(void *p, unsigned char *buf, int len, uint32_t timeout_ms)
     }
     return data_len;
 #else
-    return hal_ws_read(ctx->ws, buf, len, timeout_ms);
+    return xcp_ws_read(ctx->ws, buf, len, timeout_ms);
 #endif
 }
