@@ -369,7 +369,15 @@ static void cias_command_handler(uint16_t cmd, const uint8_t *data, uint16_t len
             break;
         case BYLE_CODEC_PLAY_DATA_GET:
             if (!s_g.ota_running) {
-                engine_post(PM_GET, 0, 0, NULL, 0);
+                if (s_g.factory_tone == FACTORY_LOOPBACK) {
+                    /* 回环与PCM共用锁，避免并发操作播放环形缓冲。 */
+                    xSemaphoreTake(s_g.play_mutex, portMAX_DELAY);
+                    s_g.cloud.parked_get = true;
+                    play_serve_get_locked();
+                    xSemaphoreGive(s_g.play_mutex);
+                } else {
+                    engine_post(PM_GET, 0, 0, NULL, 0);
+                }
             }
             break;
         case BYLE_CODEC_PLAY_TTS_END:
