@@ -13,6 +13,313 @@
 #include "xcp_demo.h"
 #include "xcp_cert_request.h"
 
+/*
+ * Route the demo's websocket transport through esp_websocket_client (ESP-IDF)
+ * instead of the built-in hal_websocket implementation. Enable when porting
+ * this demo onto an ESP-IDF project; the POSIX build keeps it at 0.
+ */
+#ifndef XCP_DEMO_USE_ESP_WEBSOCKET
+#define XCP_DEMO_USE_ESP_WEBSOCKET    0
+#endif
+
+#if XCP_DEMO_USE_ESP_WEBSOCKET
+
+#include "xcp_ws.h"
+#include "esp_websocket_client.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
+
+/*
+ * esp_websocket_client adapter for the xcp_ws abstraction layer.
+ */
+#define ESP_WS_RX_RING_SIZE         (8192)
+#define ESP_WS_FRAME_BUFFER_SIZE    (4096)
+#define ESP_WS_TASK_STACK_SIZE      (6144)
+#define ESP_WS_CONNECT_MARGIN_MS    (3000)
+
+typedef struct {
+    esp_websocket_client_handle_t client;
+    SemaphoreHandle_t connect_sem;      /*!< Given once the connect attempt settles */
+    SemaphoreHandle_t rx_sem;           /*!< Given per received chunk pending in the ring */
+    SemaphoreHandle_t rx_mutex;         /*!< Protects the ring */
+    uint8_t           ring[ESP_WS_RX_RING_SIZE];
+    size_t            rd;
+    size_t            wr;
+    size_t            count;
+    volatile int      connect_ok;
+    volatile int      err;
+} esp_ws_ctx_t;
+
+static void _esp_ws_ring_push(esp_ws_ctx_t *ctx, const uint8_t *data, int len)
+{
+    xSemaphoreTake(ctx->rx_mutex, portMAX_DELAY);
+
+    size_t space = ESP_WS_RX_RING_SIZE - ctx->count;
+    if ((size_t)len > space) {
+        hal_log_warn("esp ws rx ring full, drop %d bytes", len - (int)space);
+        len = (int)space;
+    }
+
+    size_t first = ESP_WS_RX_RING_SIZE - ctx->wr;
+    if (first > (size_t)len) {
+        first = (size_t)len;
+    }
+    memcpy(ctx->ring + ctx->wr, data, first);
+    memcpy(ctx->ring, data + first, (size_t)len - first);
+    ctx->wr = (ctx->wr + len) % ESP_WS_RX_RING_SIZE;
+    ctx->count += (size_t)len;
+
+    xSemaphoreGive(ctx->rx_mutex);
+}
+
+static void _esp_ws_event(void *arg, esp_event_base_t base, int32_t event_id, void *event_data)
+{
+    esp_ws_ctx_t *ctx = (esp_ws_ctx_t *)arg;
+    esp_websocket_event_data_t *data = (esp_websocket_event_data_t *)event_data;
+
+    switch (event_id) {
+    case WEBSOCKET_EVENT_CONNECTED:
+        ctx->connect_ok = 1;
+        xSemaphoreGive(ctx->connect_sem);
+        break;
+    case WEBSOCKET_EVENT_DISCONNECTED:
+    case WEBSOCKET_EVENT_CLOSED:
+        ctx->err = 1;
+        if (!ctx->connect_ok) {
+            xSemaphoreGive(ctx->connect_sem);
+        }
+        break;
+    case WEBSOCKET_EVENT_ERROR:
+        ctx->err = 1;
+        if (!ctx->connect_ok) {
+            xSemaphoreGive(ctx->connect_sem);
+        }
+        break;
+    case WEBSOCKET_EVENT_DATA:
+        /* Text(1) / binary(2) payloads, plus continuation(0) chunks of frames
+         * larger than the configured buffer. Ping/pong/close stay internal. */
+        if ((data->op_code == 0x0 || data->op_code == 0x1 || data->op_code == 0x2) &&
+            data->data_len > 0) {
+            _esp_ws_ring_push(ctx, (const uint8_t *)data->data_ptr, data->data_len);
+            xSemaphoreGive(ctx->rx_sem);
+        }
+        break;
+    default:
+        break;
+    }
+}
+
+static char *_esp_ws_uri_build(const char *url, int opt_port, const xcp_ws_tls_param_t *tls_param)
+{
+    size_t cap = strlen(url) + 16;  /* room for "wss://" and ":65535" */
+    char *uri = (char *)malloc(cap);
+    if (uri == NULL) {
+        return NULL;
+    }
+
+    if (strstr(url, "://") != NULL) {
+        snprintf(uri, cap, "%s", url);
+    } else {
+        snprintf(uri, cap, "%s%s", tls_param != NULL ? "wss://" : "ws://", url);
+    }
+
+    if (opt_port > 0) {
+        const char *scheme_end = strstr(uri, "://");
+        const char *host = scheme_end != NULL ? scheme_end + 3 : uri;
+        const char *path = strchr(host, '/');
+        const char *port = strchr(host, ':');
+        if (port == NULL || (path != NULL && port > path)) {
+            size_t host_len = path != NULL ? (size_t)(path - host) : strlen(host);
+            size_t path_len = path != NULL ? strlen(path) : 0;
+            char *tmp = (char *)malloc(host_len + path_len + 8);
+            if (tmp != NULL) {
+                snprintf(tmp, host_len + path_len + 8, "%.*s:%d%s", (int)host_len, host,
+                         opt_port, path != NULL ? path : "");
+                free(uri);
+                uri = tmp;
+            }
+        }
+    }
+    return uri;
+}
+
+static void _esp_ws_ctx_free(esp_ws_ctx_t *ctx)
+{
+    if (ctx->client != NULL) {
+        esp_websocket_client_destroy(ctx->client);
+    }
+    if (ctx->connect_sem != NULL) {
+        vSemaphoreDelete(ctx->connect_sem);
+    }
+    if (ctx->rx_sem != NULL) {
+        vSemaphoreDelete(ctx->rx_sem);
+    }
+    if (ctx->rx_mutex != NULL) {
+        vSemaphoreDelete(ctx->rx_mutex);
+    }
+    free(ctx);
+}
+
+static void *_esp_ws_connect(const char *url, int opt_port, const xcp_ws_tls_param_t *tls_param,
+                             uint32_t timeout_ms)
+{
+    if (tls_param != NULL && tls_param->psk != NULL && tls_param->dev_crt == NULL) {
+        hal_log_err("esp websocket adapter does not support PSK mode");
+        return NULL;
+    }
+
+    char *uri = _esp_ws_uri_build(url, opt_port, tls_param);
+    if (uri == NULL) {
+        hal_log_err("esp ws connect failed: no memory for uri");
+        return NULL;
+    }
+
+    esp_ws_ctx_t *ctx = (esp_ws_ctx_t *)calloc(1, sizeof(esp_ws_ctx_t));
+    if (ctx == NULL) {
+        hal_log_err("esp ws connect failed: no memory for ctx");
+        free(uri);
+        return NULL;
+    }
+    ctx->connect_sem = xSemaphoreCreateBinary();
+    ctx->rx_sem = xSemaphoreCreateCounting(ESP_WS_RX_RING_SIZE, 0);
+    ctx->rx_mutex = xSemaphoreCreateMutex();
+    if (ctx->connect_sem == NULL || ctx->rx_sem == NULL || ctx->rx_mutex == NULL) {
+        hal_log_err("esp ws connect failed: create semaphores failed");
+        goto fail;
+    }
+
+    esp_websocket_client_config_t cfg = {
+        .uri = uri,
+        .buffer_size = ESP_WS_FRAME_BUFFER_SIZE,
+        .network_timeout_ms = timeout_ms,
+        .task_stack = ESP_WS_TASK_STACK_SIZE,
+        .disable_auto_reconnect = true,
+    };
+    if (tls_param != NULL) {
+        cfg.cert_pem = tls_param->ca_crt;
+        cfg.cert_len = tls_param->ca_crt_len;
+        cfg.client_cert = tls_param->dev_crt;
+        cfg.client_cert_len = tls_param->dev_crt_len;
+        cfg.client_key = tls_param->private_key;
+        cfg.client_key_len = tls_param->private_key_len;
+    }
+
+    ctx->client = esp_websocket_client_init(&cfg);
+    if (ctx->client == NULL) {
+        hal_log_err("esp ws connect failed: client init failed");
+        goto fail;
+    }
+    esp_websocket_register_events(ctx->client, WEBSOCKET_EVENT_ANY, _esp_ws_event, ctx);
+
+    if (esp_websocket_client_start(ctx->client) != ESP_OK) {
+        hal_log_err("esp ws connect failed: client start failed");
+        goto fail;
+    }
+
+    TickType_t wait = pdMS_TO_TICKS(timeout_ms + ESP_WS_CONNECT_MARGIN_MS);
+    if (xSemaphoreTake(ctx->connect_sem, wait) != pdTRUE || !ctx->connect_ok) {
+        hal_log_err("esp ws connect failed: handshake timeout or rejected");
+        goto fail;
+    }
+
+    hal_log_debug("esp ws connected: %s", uri);
+    free(uri);
+    return ctx;
+
+fail:
+    free(uri);
+    _esp_ws_ctx_free(ctx);
+    return NULL;
+}
+
+static void _esp_ws_disconnect(void *p)
+{
+    esp_ws_ctx_t *ctx = (esp_ws_ctx_t *)p;
+    if (ctx == NULL) {
+        return;
+    }
+    _esp_ws_ctx_free(ctx);
+}
+
+static int _esp_ws_write_bin(void *p, const uint8_t *buf, int len, uint32_t timeout_ms)
+{
+    esp_ws_ctx_t *ctx = (esp_ws_ctx_t *)p;
+    if (ctx == NULL || buf == NULL || len < 0) {
+        return -1;
+    }
+    if (len == 0) {
+        return 0;
+    }
+
+    int ret = esp_websocket_client_send_bin(ctx->client, (const char *)buf, len,
+                                            pdMS_TO_TICKS(timeout_ms));
+    return ret == len ? 0 : -1;
+}
+
+static int _esp_ws_write_text(void *p, const uint8_t *buf, int len, uint32_t timeout_ms)
+{
+    esp_ws_ctx_t *ctx = (esp_ws_ctx_t *)p;
+    if (ctx == NULL || buf == NULL || len < 0) {
+        return -1;
+    }
+    if (len == 0) {
+        return 0;
+    }
+
+    int ret = esp_websocket_client_send_text(ctx->client, (const char *)buf, len,
+                                             pdMS_TO_TICKS(timeout_ms));
+    return ret == len ? 0 : -1;
+}
+
+static int _esp_ws_read(void *p, uint8_t *buf, int len, uint32_t timeout_ms)
+{
+    esp_ws_ctx_t *ctx = (esp_ws_ctx_t *)p;
+    if (ctx == NULL || buf == NULL || len <= 0) {
+        return -1;
+    }
+
+    if (ctx->err && ctx->count == 0) {
+        return -1;
+    }
+
+    TickType_t ticks = pdMS_TO_TICKS(timeout_ms);
+    if (ticks == 0) {
+        ticks = 1;
+    }
+    if (xSemaphoreTake(ctx->rx_sem, ticks) != pdTRUE) {
+        return ctx->err ? -1 : 0;
+    }
+
+    xSemaphoreTake(ctx->rx_mutex, portMAX_DELAY);
+    size_t copy = ctx->count < (size_t)len ? ctx->count : (size_t)len;
+    if (copy > 0) {
+        size_t first = ESP_WS_RX_RING_SIZE - ctx->rd;
+        if (first > copy) {
+            first = copy;
+        }
+        memcpy(buf, ctx->ring + ctx->rd, first);
+        memcpy(buf + first, ctx->ring, copy - first);
+        ctx->rd = (ctx->rd + copy) % ESP_WS_RX_RING_SIZE;
+        ctx->count -= copy;
+    }
+    if (ctx->count > 0) {
+        xSemaphoreGive(ctx->rx_sem);
+    }
+    xSemaphoreGive(ctx->rx_mutex);
+
+    return (int)copy;
+}
+
+static const xcp_ws_hooks_t g_esp_ws_hooks = {
+    .connect = _esp_ws_connect,
+    .disconnect = _esp_ws_disconnect,
+    .write = _esp_ws_write_bin,
+    .write_text = _esp_ws_write_text,
+    .read = _esp_ws_read,
+};
+
+#endif /* XCP_DEMO_USE_ESP_WEBSOCKET */
+
 static int g_running = 1;
 static const char *g_demo_did = DEV_DID;
 
@@ -205,6 +512,13 @@ int main(void)
     const char *key = NULL;
 
     signal(SIGINT, _demo_sig_handler);
+
+#if XCP_DEMO_USE_ESP_WEBSOCKET
+    if (xcp_ws_hooks_register(&g_esp_ws_hooks) != 0) {
+        hal_log_err("Register esp websocket hooks failed");
+        return -1;
+    }
+#endif
 
 #if (XCP_CONNECT_MODE == XCP_TLS_CRT_MODE)
     /* Certificate mode: request the device certificate via HTTP first, then establish the XCP connection */
