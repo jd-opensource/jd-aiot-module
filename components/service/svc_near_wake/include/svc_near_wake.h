@@ -11,6 +11,7 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stdint.h>
 
 #include "app_service.h"
 
@@ -22,6 +23,9 @@ extern "C" {
  * @brief  Get this service's lifecycle descriptor for registration
  */
 const app_service_t *svc_near_wake_service(void);
+
+esp_err_t svc_near_wake_set_rms_params(uint8_t type, int32_t param1,
+                                       int32_t param2, int32_t param3);
 
 #ifdef __cplusplus
 }

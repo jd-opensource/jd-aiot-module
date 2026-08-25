@@ -40,7 +40,7 @@ static bool s_det_pending;   /* an arbitration window is open; drop concurrent w
  * same "distance" domain the v1.6.0 fleet broadcasts, so cross-product
  * comparison stays meaningful. Params come from NVS (same key names as the
  * colleague's KV, so the shared calibration tooling can write them):
- *   "func_type" : 0 = linear (only linear is implemented)
+ *   "func_type" : 1 = linear (only linear is implemented)
  *   "param1"    : int32 slope k
  *   "param2"    : int32 offset b, x100 fixed point
  *   "param3"    : reserved (parabola, unsupported)
@@ -51,6 +51,7 @@ static bool s_det_pending;   /* an arbitration window is open; drop concurrent w
  *          = 120900×rms − 1689.56
  * NVS overrides still win when the calibration service writes param1/param2.
  */
+#define RMS_FIT_LINEAR       1
 #define RMS_FIT_DEFAULT_K    120900
 #define RMS_FIT_DEFAULT_B    (-168956)  /* x100 fixed point: -1689.56 */
 
@@ -70,6 +71,26 @@ static void load_fit_params(void)
         s_fit_b = RMS_FIT_DEFAULT_B;
     }
     joyinside_log_info(TAG, "RMS fit params: k=%d b=%d", (int)s_fit_k, (int)s_fit_b);
+}
+
+esp_err_t svc_near_wake_set_rms_params(uint8_t type, int32_t param1,
+                                       int32_t param2, int32_t param3)
+{
+    if (type != RMS_FIT_LINEAR) {
+        return ESP_ERR_NOT_SUPPORTED;
+    }
+    if (dev_info_set(KV_RMS_FUNC_TYPE, &type, sizeof(type)) != ESP_OK ||
+        dev_info_set(KV_RMS_PARAM1, &param1, sizeof(param1)) != ESP_OK ||
+        dev_info_set(KV_RMS_PARAM2, &param2, sizeof(param2)) != ESP_OK ||
+        dev_info_set(KV_RMS_PARAM3, &param3, sizeof(param3)) != ESP_OK) {
+        return ESP_FAIL;
+    }
+
+    s_fit_k = param1;
+    s_fit_b = param2;
+    joyinside_log_info(TAG, "RMS params updated: type=%u p1=%d p2=%d p3=%d",
+                       type, (int)param1, (int)param2, (int)param3);
+    return ESP_OK;
 }
 
 static float fit_rms(float rms)

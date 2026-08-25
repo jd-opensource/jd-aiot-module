@@ -33,6 +33,8 @@ extern "C" {
 #define AT_CMD_RESTART_RSP                   0x8202  /* 重启响应 */
 #define AT_CMD_FACTORY_RESET_REQ             0x0203  /* 恢复出厂请求 */
 #define AT_CMD_FACTORY_RESET_RSP             0x8203  /* 恢复出厂响应 */
+#define AT_CMD_VOICE_PARAM_SET_REQ           0x0204  /* 设置模组语音参数请求 */
+#define AT_CMD_VOICE_PARAM_SET_RSP           0x8204  /* 设置模组语音参数响应 */
 #define AT_CMD_SLEEP_REQ                     0x02FF  /* 休眠请求 */
 #define AT_CMD_SLEEP_RSP                     0x82FF  /* 休眠响应 */
 
@@ -79,8 +81,6 @@ extern "C" {
 #define AT_CMD_ASR_TEXT                      0x040F  /* 设备主动通知模块 ASR 文本 */
 #define AT_CMD_OFFLINE_KEYWORD_REQ           0x0410  /* 转发 UTF-8 离线命令词请求 */
 #define AT_CMD_OFFLINE_KEYWORD_RSP           0x841F  /* 协议特例：响应 ID 非请求 ID 或 0x8000 */
-#define AT_CMD_SET_GAIN_REQ                  0x0411  /* 设置增益请求 */
-#define AT_CMD_SET_GAIN_RSP                  0x8411  /* 设置增益响应 */
 
 /* ── 0x08xx：外部 MCU OTA ────────────────────────────────────────────── */
 #define AT_CMD_WRITE_OTA_START               0x0801  /* 本机通知外部 MCU 准备升级 */

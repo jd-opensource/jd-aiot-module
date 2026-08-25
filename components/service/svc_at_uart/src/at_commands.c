@@ -1,6 +1,7 @@
 #include "at_commands.h"
 #include "at_cmd_ids.h"
 
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -15,6 +16,9 @@
 #include "svc_dev_info.h"
 #include "drv_at_uart.h"
 #include "drv_us673.h"
+#ifdef CONFIG_NEAR_WAKE_ENABLE_DEFAULT
+#include "svc_near_wake.h"
+#endif
 
 static const char *TAG = "at_cmd";
 
@@ -52,7 +56,8 @@ void at_commands_set_dialogue_handler(at_uart_async_cb_t cb, void *ctx)
 
 /* Big-endian pack/unpack for the identity payload (legacy wire format). */
 #define AT_READ_U16_BE(p)  ((uint16_t)((p)[0] << 8 | (p)[1]))
-#define AT_READ_U32_BE(p)  ((uint32_t)((p)[0] << 24 | (p)[1] << 16 | (p)[2] << 8 | (p)[3]))
+#define AT_READ_U32_BE(p)  ((uint32_t)((uint32_t)(p)[0] << 24 | (uint32_t)(p)[1] << 16 | \
+                                      (uint32_t)(p)[2] << 8 | (uint32_t)(p)[3]))
 #define AT_PUT_U32_BE(buf, off, val)                       \
     do {                                                   \
         (buf)[(off)++] = (uint8_t)(((val) >> 24) & 0xFF);  \
@@ -353,18 +358,64 @@ static void handle_tone_set(const uint8_t *payload, uint16_t len)
     joyinside_log_info(TAG, "Tone set: accepted (tone persistence not yet implemented)");
 }
 
-/* SET_GAIN: mic gain (0..19) + AEC gain, forwarded to US673 via CIAS 0x0122. */
-static void handle_set_gain(const uint8_t *payload, uint16_t len)
+static float read_f32_be(const uint8_t *data)
 {
-    uint8_t status = AT_STATUS_OK;
-    if (!payload || len < 2) {
-        joyinside_log_warn(TAG, "Set gain: bad payload len=%u", (unsigned)len);
-        status = AT_STATUS_BAD_ARG;
-    } else {
-        joyinside_log_info(TAG, "Set gain: mic=%u aec=%u", payload[0], payload[1]);
-        drv_us673_set_mic_aec_gain(payload[0], payload[1]);
+    uint32_t bits = AT_READ_U32_BE(data);
+    float value;
+    memcpy(&value, &bits, sizeof(value));
+    return value;
+}
+
+static bool gain_to_level(float gain, uint8_t *level)
+{
+    if (!isfinite(gain)) {
+        return false;
     }
-    drv_at_uart_raw_send(AT_CMD_SET_GAIN_RSP, &status, 1);
+    if (gain < 0.0f) {
+        gain = 0.0f;
+    } else if (gain > 19.0f) {
+        gain = 19.0f;
+    }
+    *level = (uint8_t)(gain + 0.5f);
+    return true;
+}
+
+static void handle_voice_param_set(const uint8_t *payload, uint16_t len)
+{
+    const uint16_t expected_len = 22;
+    uint8_t status = AT_STATUS_OK;
+
+    if (!payload || len != expected_len || payload[21] != 0) {
+        joyinside_log_warn(TAG, "Voice params: bad payload len=%u speaker_type=%u",
+                           (unsigned)len, (payload && len > 21) ? payload[21] : 0xFF);
+        status = AT_STATUS_FAIL;
+    } else {
+        float mic = read_f32_be(&payload[0]);
+        float aec = read_f32_be(&payload[4]);
+        uint8_t mic_level;
+        uint8_t aec_level;
+        uint8_t rms_type = payload[8];
+        int32_t rms_p1 = (int32_t)AT_READ_U32_BE(&payload[9]);
+        int32_t rms_p2 = (int32_t)AT_READ_U32_BE(&payload[13]);
+        int32_t rms_p3 = (int32_t)AT_READ_U32_BE(&payload[17]);
+
+        if (!gain_to_level(mic, &mic_level) || !gain_to_level(aec, &aec_level)) {
+            status = AT_STATUS_FAIL;
+        }
+#ifdef CONFIG_NEAR_WAKE_ENABLE_DEFAULT
+        else if (svc_near_wake_set_rms_params(rms_type, rms_p1, rms_p2, rms_p3) != ESP_OK) {
+            status = AT_STATUS_FAIL;
+        }
+#endif
+        else {
+            drv_us673_set_mic_aec_gain(mic_level, aec_level);
+            joyinside_log_info(TAG, "Voice params: mic=%.2f/%u aec=%.2f/%u rms=%u,%d,%d,%d",
+                               (double)mic, mic_level, (double)aec, aec_level, rms_type,
+                               (int)rms_p1, (int)rms_p2, (int)rms_p3);
+        }
+    }
+
+    drv_at_uart_raw_send(AT_CMD_VOICE_PARAM_SET_RSP, &status, 1);
 }
 
 static void handle_spec_prop_change(const uint8_t *payload, uint16_t len)
@@ -453,6 +504,7 @@ static const at_cmd_entry_t s_cmd_table[] = {
     {AT_CMD_WRITE_PID_REQ,           handle_write_pid         },
     {AT_CMD_RESTART_REQ,             handle_restart           },
     {AT_CMD_FACTORY_RESET_REQ,       handle_factory_reset     },
+    {AT_CMD_VOICE_PARAM_SET_REQ,     handle_voice_param_set    },
     {AT_CMD_SLEEP_REQ,               handle_sleep             },
     {SPEC_CMD_PROP_CHANGE_REPORT,    handle_spec_prop_change  },
     {SPEC_CMD_EVENT_TRIGGER_REPORT,  handle_spec_event_trigger},
@@ -467,7 +519,6 @@ static const at_cmd_entry_t s_cmd_table[] = {
     {AT_CMD_AUDIO_STOP_REQ,          handle_audio_stop        },
     {AT_CMD_TTS_ENABLE_REQ,          handle_tts_enable        },
     {AT_CMD_TEXT2SPEECH_REQ,         handle_text_to_speech    },
-    {AT_CMD_SET_GAIN_REQ,            handle_set_gain          },
     {AT_CMD_READ_OTA_START,          handle_read_ota_start    },
 };
 
