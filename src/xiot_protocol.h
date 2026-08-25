@@ -2,6 +2,7 @@
 #define __XIOT_PROTOCOL_H__
 
 #include <stdint.h>
+#include <stdbool.h>
 
 #include "cJSON.h"
 
@@ -239,6 +240,14 @@ typedef struct {
 } xiot_message_bind_info_t;
 
 /**
+ * @brief XIot init status changed information
+ * 
+ */
+ typedef struct {
+    bool ready;
+ } xiot_message_status_changed_t;
+
+/**
  * @brief  Parsed XIOT cloud message
  *
  *         Instances are created by xiot_cloud_msg_parse() and must be released with
@@ -258,6 +267,7 @@ typedef struct {
         xiot_query_rpc_params_t          rpc;              /*!< RPC query */
         xiot_result_get_timestamp_t      get_timestamp;    /*!< Timestamp result */
         xiot_message_transmission_info_t transmission;     /*!< Transmission notification */
+        xiot_message_status_changed_t    status_changed;   /*!< Status changed */
     };
 } xiot_cloud_msg_t;
 

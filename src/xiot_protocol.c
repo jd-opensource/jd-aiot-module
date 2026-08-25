@@ -11,6 +11,7 @@
 
 #include <time.h>
 
+#include "cJSON.h"
 #include "hal_log.h"
 #include "xcp_mem.h"
 #include "xiot_protocol.h"
@@ -20,6 +21,10 @@
 #define XIOT_DID_VECTOR_INITIAL_SIZE    (8)
 #define XIOT_MAX_JSON_TOKENS            (2 * XIOT_PROTOCOL_MAX_COLLECTION_ITEMS)
 #define XIOT_LOG_STRING_MAX_LENGTH      (96)
+/* Largest integer an IEEE 754 double represents exactly (2^53 - 1). cJSON
+ * stores every JSON number as a double, so integers beyond this limit lose
+ * precision before reaching the parser; they are rejected rather than
+ * silently rounded. */
 #define XIOT_MAX_SAFE_JSON_INTEGER      (9007199254740991.0)
 
 #define XIOT_METHOD_RPC                 "urn:xiot:rpc"
@@ -39,6 +44,7 @@
 #define XIOT_TOPIC_DEVICE               "urn:xiot:device"
 #define XIOT_TOPIC_OWNERSHIP            "urn:xiot:ownership"
 #define XIOT_TOPIC_TRANSMISSION         "urn:xiot:transmission"
+#define XIOT_TOPIC_CONNECTION           "urn:xiot:connection"
 
 #define XIOT_TYPE_QUERY                 "query"
 #define XIOT_TYPE_RESULT                "result"
@@ -53,6 +59,7 @@
 #define XIOT_TYPE_UNBIND                "ownership-disclaimed"
 #define XIOT_TYPE_SESSION_CREATED       "session-created"
 #define XIOT_TYPE_EXCEPTION             "exception"
+#define XIOT_TYPE_STATUS_CHANGED        "status-changed"
 
 #define XIOT_FIELD_IQ                   "iq"
 #define XIOT_FIELD_MESSAGE              "message"
@@ -96,6 +103,7 @@
 #define XIOT_FIELD_APP_ID               "appId"
 #define XIOT_FIELD_OWNER_ID             "ownerId"
 #define XIOT_FIELD_DATA                 "data"
+#define XIOT_FIELD_READY                "ready"
 
 /**
  * @brief  Interned device identifier collection
@@ -161,6 +169,7 @@ static const xiot_message_type_map_t s_message_type_map[] = {
     {XIOT_TYPE_SUMMARY_CHANGED,    XIOT_MSG_TYPE_MESSAGE_SUMMARY_CHANGED},
     {XIOT_TYPE_BIND,               XIOT_MSG_TYPE_MESSAGE_DEV_BIND},
     {XIOT_TYPE_UNBIND,             XIOT_MSG_TYPE_MESSAGE_DEV_UNBIND},
+    {XIOT_TYPE_STATUS_CHANGED,     XIOT_MSG_TYPE_MESSAGE_STATUS_CHANGED},
 };
 
 static char *xiot_string_duplicate(const char *source)
@@ -1122,6 +1131,17 @@ static int xiot_bind_payload_parse(const cJSON *payload, xiot_message_bind_info_
     return 0;
 }
 
+static int xiot_status_changed_payload_parse(const cJSON *payload, xiot_message_status_changed_t *status_changed)
+{
+    cJSON *ready = NULL;
+    if (xiot_json_get_field(payload, XIOT_FIELD_READY, cJSON_IsBool, &ready) != 0) {
+        return -1;
+    }
+
+    status_changed->ready = (bool)cJSON_IsTrue(ready);
+    return 0;
+}
+
 static xiot_msg_type_t xiot_message_type_find(const char *type_name)
 {
     for (size_t i = 0; i < sizeof(s_message_type_map) / sizeof(s_message_type_map[0]); ++i) {
@@ -1180,6 +1200,76 @@ fail:
     return -1;
 }
 
+static int xiot_message_id_parse(const cJSON *json_message, bool is_transmission, xiot_cloud_msg_t *message)
+{
+    const cJSON *id = cJSON_GetObjectItemCaseSensitive(json_message, XIOT_FIELD_ID);
+    if (id != NULL && !cJSON_IsString(id)) {
+        hal_log_err("Parse message failed: field 'id' has an invalid type");
+        return -1;
+    }
+    if (id == NULL && !is_transmission) {
+        hal_log_err("Parse message failed: field 'id' is missing");
+        return -1;
+    }
+    if (id == NULL) {
+        return 0;
+    }
+
+    const char *id_value = cJSON_GetStringValue(id);
+    if (id_value[0] == '\0') {
+        hal_log_err("Parse message failed: identifier is empty");
+        return -1;
+    }
+    message->id = xiot_string_duplicate(id_value);
+    if (message->id == NULL) {
+        hal_log_err("Parse message failed: no memory for identifier");
+        return -1;
+    }
+    return 0;
+}
+
+static int xiot_ownership_message_parse(const char *type_name, const cJSON *payload, xiot_cloud_msg_t *message)
+{
+    message->type = xiot_message_type_find(type_name);
+    bool is_ownership_type = message->type == XIOT_MSG_TYPE_MESSAGE_DEV_BIND ||
+                             message->type == XIOT_MSG_TYPE_MESSAGE_DEV_UNBIND;
+    if (!is_ownership_type) {
+        hal_log_err("Parse message failed: type does not belong to ownership topic");
+        return -1;
+    }
+
+    return xiot_bind_payload_parse(payload, &message->dev_bind_unbind);
+}
+
+static int xiot_connection_message_parse(const char *type_name, const cJSON *payload, xiot_cloud_msg_t *message)
+{
+    message->type = xiot_message_type_find(type_name);
+    if (message->type != XIOT_MSG_TYPE_MESSAGE_STATUS_CHANGED) {
+        hal_log_err("Parse message failed: type does not belong to connection topic");
+        return -1;
+    }
+
+    return xiot_status_changed_payload_parse(payload, &message->status_changed);
+}
+
+static int xiot_device_message_parse(const char *type_name, xiot_cloud_msg_t *message)
+{
+    message->type = xiot_message_type_find(type_name);
+    if (message->type == XIOT_MSG_TYPE_ERROR) {
+        hal_log_err("Parse message failed: unsupported type '%.*s'", XIOT_LOG_STRING_MAX_LENGTH, type_name);
+        return -1;
+    }
+
+    bool is_ownership_type = message->type == XIOT_MSG_TYPE_MESSAGE_DEV_BIND ||
+                             message->type == XIOT_MSG_TYPE_MESSAGE_DEV_UNBIND;
+    if (is_ownership_type) {
+        hal_log_err("Parse message failed: type does not belong to device topic");
+        return -1;
+    }
+    /* Device-topic messages carry no payload beyond the shared fields. */
+    return 0;
+}
+
 static int xiot_message_parse(const cJSON *json_message, xiot_message_internal_t *internal_message)
 {
     cJSON *topic = NULL;
@@ -1195,53 +1285,25 @@ static int xiot_message_parse(const cJSON *json_message, xiot_message_internal_t
     const char *type_name = cJSON_GetStringValue(type);
     bool is_transmission = strcmp(topic_name, XIOT_TOPIC_TRANSMISSION) == 0;
 
-    cJSON *id = cJSON_GetObjectItemCaseSensitive(json_message, XIOT_FIELD_ID);
-    if (id != NULL && !cJSON_IsString(id)) {
-        hal_log_err("Parse message failed: field 'id' has an invalid type");
+    if (xiot_message_id_parse(json_message, is_transmission, &internal_message->message) != 0) {
         return -1;
-    }
-    if (id == NULL && !is_transmission) {
-        hal_log_err("Parse message failed: field 'id' is missing");
-        return -1;
-    }
-    if (id != NULL) {
-        const char *id_value = cJSON_GetStringValue(id);
-        if (id_value[0] == '\0') {
-            hal_log_err("Parse message failed: identifier is empty");
-            return -1;
-        }
-        internal_message->message.id = xiot_string_duplicate(id_value);
-        if (internal_message->message.id == NULL) {
-            hal_log_err("Parse message failed: no memory for identifier");
-            return -1;
-        }
     }
 
     if (is_transmission) {
         return xiot_transmission_message_parse(payload, type_name, &internal_message->message);
     }
-
-    internal_message->message.type = xiot_message_type_find(type_name);
-    if (internal_message->message.type == XIOT_MSG_TYPE_ERROR) {
-        hal_log_err("Parse message failed: unsupported type '%.*s'", XIOT_LOG_STRING_MAX_LENGTH, type_name);
-        return -1;
-    }
-
-    bool is_ownership_type = internal_message->message.type == XIOT_MSG_TYPE_MESSAGE_DEV_BIND ||
-                             internal_message->message.type == XIOT_MSG_TYPE_MESSAGE_DEV_UNBIND;
     if (strcmp(topic_name, XIOT_TOPIC_OWNERSHIP) == 0) {
-        if (!is_ownership_type) {
-            hal_log_err("Parse message failed: type does not belong to ownership topic");
-            return -1;
-        }
-        return xiot_bind_payload_parse(payload, &internal_message->message.dev_bind_unbind);
+        return xiot_ownership_message_parse(type_name, payload, &internal_message->message);
+    }
+    if (strcmp(topic_name, XIOT_TOPIC_CONNECTION) == 0) {
+        return xiot_connection_message_parse(type_name, payload, &internal_message->message);
+    }
+    if (strcmp(topic_name, XIOT_TOPIC_DEVICE) == 0) {
+        return xiot_device_message_parse(type_name, &internal_message->message);
     }
 
-    if (strcmp(topic_name, XIOT_TOPIC_DEVICE) != 0 || is_ownership_type) {
-        hal_log_err("Parse message failed: topic and type do not match");
-        return -1;
-    }
-    return 0;
+    hal_log_err("Parse message failed: unsupported topic '%.*s'", XIOT_LOG_STRING_MAX_LENGTH, topic_name);
+    return -1;
 }
 
 static cJSON *xiot_combination_value_create(const xiot_props_t *properties, size_t depth);
