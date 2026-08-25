@@ -193,7 +193,7 @@ static void handle_audio_test(const uint8_t *payload, uint16_t len)
 static void handle_play_prompt(const uint8_t *payload, uint16_t len)
 {
     const int prompt_num = sizeof(PROMPT_FILES) / sizeof(PROMPT_FILES[0]);
-    int idx = (payload && len >= 1) ? payload[0] : -1;
+    int idx = (payload && len == 2) ? ((int)payload[0] << 8 | payload[1]) : -1;
     uint8_t rsp = FACTORY_STATUS_OK;
     if (idx < 0 || idx >= prompt_num || !s_ops.play_prompt) {
         joyinside_log_err(TAG, "Invalid prompt idx: %d (valid 0~%d)", idx, prompt_num - 1);
