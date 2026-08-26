@@ -61,12 +61,18 @@ if [ ! -f docs/版本更新说明.md ]; then
     exit 1;
 fi
 
-# 打包最新上位机
-printf '\n' | cmd.exe //d //c tools\\joytool\\build_exe.bat
-
-if [ ! -f tools/joytool/dist/JOYTOOL.exe ]; then
-    echo "Not the JOYTOOL exe file."
-    exit 1;
+# Windows 下尝试打包上位机，失败不阻塞固件打包
+JOYTOOL_EXE="tools/joytool/dist/JOYTOOL.exe"
+JOYTOOL_READY=0
+if command -v cmd.exe >/dev/null 2>&1; then
+    rm -f "${JOYTOOL_EXE}"
+    if printf '\n' | cmd.exe //d //c tools\\joytool\\build_exe.bat && [ -f "${JOYTOOL_EXE}" ]; then
+        JOYTOOL_READY=1
+    else
+        echo "WARNING: JOYTOOL.exe 打包失败，继续打包固件。"
+    fi
+else
+    echo "WARNING: 当前平台不支持 Windows EXE 打包，跳过 JOYTOOL.exe。"
 fi
 
 if [ -d ${IMAGE_DIR}/$VERSION/${TARGET_DIR} ]; then
@@ -89,7 +95,9 @@ cp -rvf ${_b_app} ${app_bin}
 cp -rvf ${_b_voice} ${voice_bin}
 cp -rvf main/bin/US673A6*.fw ${IMAGE_DIR}/$VERSION/${TARGET_DIR}/
 cp -rvf main/bin/US673A6*_byle_ota.bin ${IMAGE_DIR}/$VERSION/${TARGET_DIR}/
-cp -rvf tools/joytool/dist/JOYTOOL.exe ${IMAGE_DIR}/$VERSION/${TARGET_DIR}/
+if [ "${JOYTOOL_READY}" -eq 1 ]; then
+    cp -rvf "${JOYTOOL_EXE}" ${IMAGE_DIR}/$VERSION/${TARGET_DIR}/
+fi
 cp -rvf docs/版本更新说明.md ${IMAGE_DIR}/$VERSION/${TARGET_DIR}/
 
 cp -rvf ${_b_app} ${OTA_FILE}
