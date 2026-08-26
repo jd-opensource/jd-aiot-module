@@ -1,0 +1,506 @@
+#include <stdio.h>
+#include <stdlib.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <errno.h>
+#include <stdio.h>
+#include <string.h>
+#include <strings.h>
+#include <stdbool.h>
+#include <unistd.h>
+
+#include "joyinside_err.h"
+#include "joyinside_log.h"
+
+#include "esp_cron.h"
+
+#include "ws_connect.h"
+
+#include "audio.h"
+
+#define ARALRM_JOB_FILE_DIR "/v/a"
+#define ALARM_JOB_MAX 24
+#define ALARM_SCHEDULE_MAX 32
+
+#define ALARM_SYSTEM_VOICE "/v/a/alarm.mp3"
+
+typedef enum {
+    ALARM_PLAY_MODE_SYSTEM_RINGTONE = 0,
+    ALARM_PLAY_MODE_VOICE_REMINDER,
+}alarm_play_mode_t;
+
+typedef enum {
+    ALARM_TIME_MODE_FIXED = 1,
+    ALARM_TIME_MODE_INTERVAL = 2,
+}alarm_time_mode_t;
+
+typedef struct alarm_job {
+    int index;
+    cron_job *cron;
+    char schedule[ALARM_SCHEDULE_MAX];
+    bool enable;
+    bool used;
+    alarm_play_mode_t play_mode;
+    alarm_time_mode_t time_mode;    
+    int _alarm_text_len;
+    char *_alarm_text;
+}alarm_job_t;
+
+typedef struct _alarm {
+    alarm_job_t jobs[ALARM_JOB_MAX];
+    bool play_flag;
+}alarm_t;
+
+static alarm_t *_g_alarm = NULL;
+
+char *alarm_job_get_schedule(int job_index)
+{
+    return _g_alarm?(_g_alarm->jobs[job_index]).schedule:NULL;
+}
+
+bool alarm_job_get_enable(int job_index)
+{
+    return _g_alarm?(_g_alarm->jobs[job_index]).enable:false;
+}
+
+char *alarm_job_get_text(int job_index)
+{
+    return _g_alarm?(_g_alarm->jobs[job_index])._alarm_text:NULL;
+}
+
+bool alarm_job_get_used(int job_index)
+{
+    return _g_alarm?(_g_alarm->jobs[job_index]).used:false;
+}
+
+int alarm_job_get_mode(int job_index)
+{
+    return _g_alarm?(_g_alarm->jobs[job_index]).time_mode:0;
+}
+
+int alarm_job_get_play_mode(int job_index)
+{
+    return _g_alarm?(_g_alarm->jobs[job_index]).play_mode:0;
+}
+
+void alarm_play_stop()
+{
+    if (!_g_alarm->play_flag) {
+        return;
+    }
+    _g_alarm->play_flag = false;
+    return;
+}
+static void alarm_file_play()
+{
+    FILE *fp = fopen(ALARM_SYSTEM_VOICE, "r");
+    if (!fp) {
+        joyinside_log_err("Open alarm file(%s) error(%d): %s", 
+            ALARM_SYSTEM_VOICE, errno, strerror(errno));
+        return;
+    }
+#define PLAY_BUF_SIZE 512
+    char *buf = heap_caps_malloc(PLAY_BUF_SIZE, MALLOC_CAP_SPIRAM);
+    if (!buf) {
+        joyinside_log_err("OOM at alloc alarm file play.");
+        fclose(fp);
+        return;
+    }
+    int ret = 0;
+    _g_alarm->play_flag = true;
+    while(!feof(fp) && _g_alarm->play_flag == true) {
+        memset(buf, 0x00, PLAY_BUF_SIZE);
+        ret = fread(buf, 1, PLAY_BUF_SIZE, fp);
+        if ( ret <= 0) {
+            break;
+        }
+        app_audio_play((uint8_t *)buf, ret);
+        return;
+    }
+    _g_alarm->play_flag = false;
+    fclose(fp);
+    free(buf);
+    return;
+}
+
+static joyinside_err_t write_spec_job(alarm_job_t *job)
+{
+    if (!job) {
+        return JOYINSIDE_ERR_INVALID_ARG;
+    }   
+    char path[64] = {0x00};
+    snprintf(path, sizeof(path), "%s/alarm_%d.job", ARALRM_JOB_FILE_DIR, job->index);
+    FILE *fp = fopen(path, "wb+");
+    if (!fp) {
+        joyinside_log_err("open file(%s) error(%d): %s", path, errno, strerror(errno));
+        return JOYINSIDE_ERR_FAIL;
+    }
+
+    int ret = 0;
+    ret = fwrite(job->schedule, sizeof(job->schedule), 1, fp);
+    if (ret <= 0) {
+        joyinside_log_err("write file(%s) schedule(%s) error(%d): %s", 
+                path, job->schedule, errno, strerror(errno));
+        ret = JOYINSIDE_ERR_FAIL;
+        goto write_spec_job_end;
+    }
+
+    ret = fwrite((void *)&(job->enable), sizeof(job->enable), 1, fp);
+    if (ret <= 0) {
+        joyinside_log_err("write file(%s) enable(%s) error(%d): %s", 
+                path, job->enable?"true":"false", errno, strerror(errno));
+        ret = JOYINSIDE_ERR_FAIL;
+        goto write_spec_job_end;
+    }
+
+    ret = fwrite((void *)&(job->used), sizeof(job->used), 1, fp);
+    if (ret <= 0) {
+        joyinside_log_err("write file(%s) used(%s) error(%d): %s", 
+                path, job->used?"true":"false", errno, strerror(errno));
+        ret = JOYINSIDE_ERR_FAIL;
+        goto write_spec_job_end;
+    }
+
+    ret = fwrite((void *)&(job->play_mode), sizeof(job->play_mode), 1, fp);
+    if (ret <= 0) {
+        joyinside_log_err("write file(%s) play mode(%d) error(%d): %s", 
+                path, job->play_mode, errno, strerror(errno));
+        ret = JOYINSIDE_ERR_FAIL;
+        goto write_spec_job_end;
+    }
+
+    ret = fwrite((void *)&(job->time_mode), sizeof(job->time_mode), 1, fp);
+    if (ret <= 0) {
+        joyinside_log_err("write file(%s) time_mode(%d) error(%d): %s", 
+                path, job->time_mode, errno, strerror(errno));
+        ret = JOYINSIDE_ERR_FAIL;
+        goto write_spec_job_end;
+    }
+
+    ret = fwrite((void *)&(job->_alarm_text_len), sizeof(job->_alarm_text_len), 1, fp);
+    if (ret <= 0) {
+        joyinside_log_err("write file(%s) alarm text len(%d) error(%d): %s", 
+                path, job->_alarm_text_len, errno, strerror(errno));
+        ret = JOYINSIDE_ERR_FAIL;
+        goto write_spec_job_end;
+    }
+
+    ret = fwrite(job->_alarm_text, job->_alarm_text_len, 1, fp);
+    if (ret <= 0) {
+        joyinside_log_err("write file(%s) alarm text(%d) error(%d): %s. (%s)", 
+                path, job->_alarm_text_len, errno, strerror(errno), job->_alarm_text);
+        ret = JOYINSIDE_ERR_FAIL;
+        goto write_spec_job_end;
+    }
+
+    ret = 0;
+write_spec_job_end:
+    if (fp) {
+        fclose(fp);
+    }
+    return ret;
+}
+
+static joyinside_err_t read_spec_job(int i, alarm_job_t *job)
+{
+    if (!job || i > ALARM_JOB_MAX || i < 0) {
+        return JOYINSIDE_ERR_INVALID_ARG;
+    }
+    job->index = i;
+
+    char path[64] = {0x00};
+    snprintf(path, sizeof(path), "%s/alarm_%d.job", ARALRM_JOB_FILE_DIR, i);
+    FILE *fp = fopen(path, "rb+");
+    if (!fp) {
+        joyinside_log_err("open file(%s) error(%d): %s", path, errno, strerror(errno));
+        return JOYINSIDE_ERR_STORAGE;
+    }
+    
+    int ret = 0;
+    ret = fread(job->schedule, sizeof(job->schedule), 1, fp);
+    if (ret <= 0) {
+        joyinside_log_err("read file(%s) error(%d): %s", 
+                path, errno, strerror(errno));
+        ret = JOYINSIDE_ERR_FAIL;
+        goto read_spec_job_end;
+    }
+
+    ret = fread((void *)&(job->enable), sizeof(job->enable), 1, fp);
+    if (ret <= 0) {
+        joyinside_log_err("read file(%s) enable(%s) error(%d): %s", 
+                path, job->enable?"true":"false", errno, strerror(errno));
+        ret = JOYINSIDE_ERR_FAIL;
+        goto read_spec_job_end;
+    }
+
+    ret = fread((void *)&(job->used), sizeof(job->used), 1, fp);
+    if (ret <= 0) {
+        joyinside_log_err("read file(%s) used(%s) error(%d): %s", 
+                path, job->used?"true":"false", errno, strerror(errno));
+        ret = JOYINSIDE_ERR_FAIL;
+        goto read_spec_job_end;
+    }
+
+    ret = fread((void *)&(job->play_mode), sizeof(job->play_mode), 1, fp);
+    if (ret <= 0) {
+        joyinside_log_err("read file(%s) play mode(%d) error(%d): %s", 
+                path, job->play_mode, errno, strerror(errno));
+        ret = JOYINSIDE_ERR_FAIL;
+        goto read_spec_job_end;
+    }
+
+    ret = fread((void *)&(job->time_mode), sizeof(job->time_mode), 1, fp);
+    if (ret <= 0) {
+        joyinside_log_err("read file(%s) time_mode(%d) error(%d): %s", 
+                path, job->time_mode, errno, strerror(errno));
+        ret = JOYINSIDE_ERR_FAIL;
+        goto read_spec_job_end;
+    }
+
+    ret = fread((void *)&(job->_alarm_text_len), sizeof(job->_alarm_text_len), 1, fp);
+    if (ret <= 0) {
+        joyinside_log_err("read file(%s) alarm text len(%d) error(%d): %s", 
+                path, job->_alarm_text_len, errno, strerror(errno));
+        ret = JOYINSIDE_ERR_FAIL;
+        goto read_spec_job_end;
+    }
+    if (job->_alarm_text_len > 0) {
+        job->_alarm_text = heap_caps_malloc(job->_alarm_text_len+1, MALLOC_CAP_SPIRAM);
+        if (!job->_alarm_text) {
+            joyinside_log_err("OOM at alloc alarm text(%d).", job->_alarm_text_len);
+            ret = JOYINSIDE_ERR_NO_MEM;
+            goto read_spec_job_end;
+        }
+        memset(job->_alarm_text, 0x00, job->_alarm_text_len+1);
+        ret = fread(job->_alarm_text, job->_alarm_text_len, 1, fp);
+        if (ret <= 0) {
+            joyinside_log_err("read file(%s) alarm text(%d) error(%d): %s. (%s)", 
+                    path, job->_alarm_text_len, errno, strerror(errno), job->_alarm_text);
+            ret = JOYINSIDE_ERR_FAIL;
+            goto read_spec_job_end;
+        }
+    }
+
+    joyinside_log_debug("job index: %d, alarm_text: %s", job->index, job->_alarm_text);
+
+    ret = JOYINSIDE_ERR_OK;
+read_spec_job_end:
+    if (fp) {
+        fclose(fp);
+    }
+    if (ret != JOYINSIDE_ERR_OK) {
+        if (job->_alarm_text) {
+            heap_caps_free(job->_alarm_text);
+            //job->_alarm_text = NULL;
+        }
+        memset(job, 0x00, sizeof(alarm_job_t));
+        job->enable = false;
+    }
+    return ret;
+}
+
+extern void audio_chat_exit(int);
+
+static void cron_job_trigger_callback(cron_job *job)
+{
+    alarm_job_t *alarm_job = (alarm_job_t *)(job->data);
+    joyinside_log_debug("job %d triggered at %lu\n", alarm_job->index, esp_timer_get_time() / 1000);
+    
+    int ret = 0;
+
+    if (alarm_job->play_mode == ALARM_PLAY_MODE_SYSTEM_RINGTONE) {
+        audio_chat_exit(-1);
+        alarm_file_play();
+    } else {
+        if (joyinside_cloud_is_connected()) {
+            audio_chat_exit(-1);
+            joyinside_cloud_text_to_speech(alarm_job->_alarm_text);
+        } else {
+            ret = joyinside_cloud_connect();
+            if (ret != JOYINSIDE_ERR_OK) {
+                joyinside_log_err("Joyinside cloud connect error(%d), drop this times.", ret);
+                return;
+            }
+        #define WAIT_MAX_MS (10*1000)   //10s
+        #define WAIT_ONCE_MS (500)
+            int wait_ms = 0;
+            while(wait_ms < WAIT_MAX_MS) {
+                if (joyinside_cloud_is_connected()) {
+                    joyinside_cloud_text_to_speech(alarm_job->_alarm_text);
+                    break;
+                }
+                vTaskDelay(pdMS_TO_TICKS(WAIT_ONCE_MS));
+                wait_ms += WAIT_ONCE_MS;
+            }
+        }
+    }
+    if (!alarm_job->used) {
+        alarm_job->used = true;
+        write_spec_job(alarm_job);
+        //Spec notify
+    }
+}
+
+static joyinside_err_t ___alarm_job_cron_option(int index)
+{
+    if (index >= ALARM_JOB_MAX || index < 0) {
+        joyinside_log_err("cron option index invalid: %d", index);
+        return JOYINSIDE_ERR_INVALID_ARG;
+    }
+    int ret = JOYINSIDE_OK;
+    alarm_job_t *job = &(_g_alarm->jobs[index]);
+    
+    if (!job->cron && job->enable) {
+        //1. 没有创建过，但需要使能
+        job->cron = cron_job_create(job->schedule, 
+                    cron_job_trigger_callback, (void *)job);
+        if (!job->cron) {
+            joyinside_log_err("cron_job_create error.");
+            ret = JOYINSIDE_ERR_FAIL;
+        }
+    } else if (job->cron && !job->enable) {
+        //2. 创建过，但需要停止使能
+        cron_job_destroy(job->cron);
+    } else if (job->cron && job->enable) {
+        //3. 创建过，但需要使能
+        if (cron_job_has_loaded(job->cron)) {
+            //3.1 加载运行过，或者正在运行中，但需要使能
+            cron_job_load_expression(job->cron, job->schedule);
+        } else {
+            //3.1 异常情况下，没有schedule记录了，需要重新创建一次
+            cron_job_destroy(job->cron);
+            job->cron = cron_job_create(job->schedule, 
+                    cron_job_trigger_callback, (void *)job);
+            if (!job->cron) {
+                joyinside_log_err("cron_job_create in no schedule error.");
+                ret = JOYINSIDE_ERR_FAIL;
+            }
+        }
+    }  /* else if (!job->cron && !job->enable) {
+        //4 没有创建过，也不便能的情况
+        此情况不需要处理
+    }
+    */
+    return ret;
+}
+
+joyinside_err_t cron_alarm_job_modify(int index, 
+                                        char *schedule,
+                                        bool enable,
+                                        bool used,
+                                        uint8_t play_mode,
+                                        uint8_t time_mode,
+                                        int _alarm_text_len,
+                                        char *_alarm_text)
+{
+    if (index >= ALARM_JOB_MAX || index < 0) {
+        joyinside_log_err("cron job modify index invalid.");
+        return JOYINSIDE_ERR_INVALID_ARG;
+    }
+    if (enable && !schedule) {
+        joyinside_log_err("cron job not find the schedule.");
+        return JOYINSIDE_ERR_INVALID_ARG;
+    }
+    joyinside_log_debug("alarm job index = %d", index);
+    alarm_job_t *job = &(_g_alarm->jobs[index]);
+    memset(job->schedule, 0x00, sizeof(job->schedule));
+    if (schedule) {
+        strncpy(job->schedule, schedule, sizeof(job->schedule));
+    }
+
+    job->index = index;
+    job->enable = enable;
+    job->used = used;
+    job->play_mode = play_mode;
+    job->time_mode = time_mode;
+    if (job->_alarm_text) {
+        heap_caps_free(job->_alarm_text);
+        job->_alarm_text = NULL;
+    }
+    if (_alarm_text_len > 0 && _alarm_text) {
+        job->_alarm_text = (char *)heap_caps_malloc(_alarm_text_len + 1, MALLOC_CAP_SPIRAM);
+        if (!job->_alarm_text) {
+            joyinside_log_err("OOM at alloc alarm text buffer(%d)", _alarm_text_len);
+            return JOYINSIDE_ERR_NO_MEM;
+        }
+        memset(job->_alarm_text, 0x00, _alarm_text_len + 1);
+        strncpy(job->_alarm_text, _alarm_text, _alarm_text_len);
+        job->_alarm_text_len = _alarm_text_len;
+    }
+
+    int ret = write_spec_job(job);
+    if (ret != JOYINSIDE_OK) {
+        joyinside_log_err("Save the alarm to file error.");
+        return ret;
+    }
+
+    return ___alarm_job_cron_option(index);
+}
+
+joyinside_err_t cron_alarm_init()
+{
+    int i = 0;
+    struct stat st = {0x00};     
+    if (stat(ARALRM_JOB_FILE_DIR, &st) == 0) {
+        if (!S_ISDIR(st.st_mode)) {
+            unlink(ARALRM_JOB_FILE_DIR);
+        }
+    }
+
+    if (stat(ARALRM_JOB_FILE_DIR, &st) != 0) {
+        mkdir(ARALRM_JOB_FILE_DIR, 0755);
+    }
+
+    _g_alarm = (alarm_t *)heap_caps_malloc(sizeof(alarm_t), MALLOC_CAP_SPIRAM);
+    if (!_g_alarm) {
+        joyinside_log_err("OOM at allobc alarm job global infomation.");
+        return JOYINSIDE_ERR_NO_MEM;
+    }
+    memset(_g_alarm, 0x00, sizeof(alarm_t));
+    _g_alarm->play_flag = false;
+
+    for (i = 0; i < ALARM_JOB_MAX; i ++) {
+        _g_alarm->jobs[i].index = i;
+        read_spec_job(i, &(_g_alarm->jobs[i]));
+        ___alarm_job_cron_option(i);
+    }
+
+    cron_start();
+
+    return JOYINSIDE_OK;
+}
+
+joyinside_err_t cron_alarm_deinit()
+{
+    int i = 0;
+    cron_stop();
+    cron_job_clear_all();
+
+    for (i = 0; i < ALARM_JOB_MAX; i ++) {
+        #if 0
+        if ((_g_alarm->jobs[i]).cron) {
+            cron_job_destroy((_g_alarm->jobs[i]).cron);
+            (_g_alarm->jobs[i]).cron = NULL;
+        }
+        #endif
+        if ((_g_alarm->jobs[i])._alarm_text) {
+            if ((_g_alarm->jobs[i])._alarm_text) {
+                heap_caps_free((_g_alarm->jobs[i])._alarm_text);
+                (_g_alarm->jobs[i])._alarm_text = NULL;
+            }
+        }
+    }
+
+    return JOYINSIDE_OK;
+}
+
+joyinside_err_t cron_alarm_file_remove_all()
+{
+    int i;
+    for (i = 0; i < ALARM_JOB_MAX; i ++) {
+        char path[64] = {0x00};
+        snprintf(path, sizeof(path), "%s/alarm_%d.job", ARALRM_JOB_FILE_DIR, i);
+        unlink(path);
+    }
+    return JOYINSIDE_OK;
+}
