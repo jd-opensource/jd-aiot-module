@@ -32,8 +32,6 @@ void timer_prop_read(const char *id, int siid, int piid, xiot_prop_result_t *res
 
 void device_timer_notify(void *ctx); 
 
-void module_propites_notify(void *ctx);
-
 void timer_prop_notify_set(int piid, xiot_prop_val_t *val);
 
 #ifdef __cplusplus

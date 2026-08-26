@@ -371,42 +371,42 @@ int xmodem_ota_start_at_protocol(void *user_data)
 int xiot_check_ota_message(xiot_props_t *p, xiot_ota_param_t *param)
 {
     for (int i = 0; i < p->prop_cnt; i++) {
-        if (p->infos[i].piid == AC_PIID_UPDATE_FIRM) {
+        if (p->infos[i].piid == SRV_OTA_PROP_FIRE_VERSION_ID) { 
             if (p->vals[i].type != XIOT_PROPERTY_TYPE_STRING) {
-                joyinside_log_err("piid(%d)->firm_ver val_type(%d) not string", AC_PIID_UPDATE_FIRM, p->vals[i].type);
+                joyinside_log_err("piid(%d)->firm_ver val_type(%d) not string", SRV_OTA_PROP_FIRE_VERSION_ID, p->vals[i].type);
                 return -1;
             }
             strncpy(param->version, p->vals[i].s, sizeof(param->version) - 1);
             param->version[XMODEM_OTA_VERSION_MAX_LEN] = '\0';
-        } else if (p->infos[i].piid == AC_PIID_MD5) {
+        } else if (p->infos[i].piid == SRV_OTA_PROP_MD5_ID) { 
             if (p->vals[i].type != XIOT_PROPERTY_TYPE_STRING) {
-                joyinside_log_err("piid(%d)->md5 val_type(%d) not string", AC_PIID_MD5, p->vals[i].type);
+                joyinside_log_err("piid(%d)->md5 val_type(%d) not string", SRV_OTA_PROP_MD5_ID, p->vals[i].type);
             }
             strncpy(param->md5, p->vals[i].s, sizeof(param->md5) - 1);
             param->md5[XMODEM_OTA_MD5_MAX_LEN] = '\0';
-        } else if (p->infos[i].piid == AC_PIID_URL) {
+        } else if (p->infos[i].piid == SRV_OTA_PROP_FIRE_URL_ID) { 
             if (p->vals[i].type != XIOT_PROPERTY_TYPE_STRING) {
-                joyinside_log_err("piid(%d)->firm_url val_type(%d) not string", AC_PIID_URL, p->vals[i].type);
+                joyinside_log_err("piid(%d)->firm_url val_type(%d) not string", SRV_OTA_PROP_FIRE_URL_ID, p->vals[i].type);
                 return -1;
             }
             strncpy(param->url, p->vals[i].s, sizeof(param->url) - 1);
             param->url[XMODEM_OTA_URL_MAX_LEN] = '\0';
-        } else if (p->infos[i].piid == AC_PIID_FIRMWARE_TYPE) {
+        } else if (p->infos[i].piid == SRV_OTA_PROP_FIRE_TYPE_ID) { 
             if (p->vals[i].type != XIOT_PROPERTY_TYPE_STRING) {
-                joyinside_log_err("piid(%d)->type val_type(%d) not string", AC_PIID_FIRMWARE_TYPE, p->vals[i].type);
+                joyinside_log_err("piid(%d)->type val_type(%d) not string", SRV_OTA_PROP_FIRE_TYPE_ID, p->vals[i].type);
                 return -1;
             }
             strncpy(param->type, p->vals[i].s, sizeof(param->type) - 1);
             param->type[XMODEM_OTA_TYPE_MAX_LEN] = '\0';
-        } else if (p->infos[i].piid == AC_PIID_FILE_SIZE) {
+        } else if (p->infos[i].piid == SRV_OTA_PROP_FILE_SIZE_ID) { 
             if (p->vals[i].type != XIOT_PROPERTY_TYPE_INT32) {
-                joyinside_log_err("piid(%d)->size val_type(%d) not int32", AC_PIID_FILE_SIZE, p->vals[i].type);
+                joyinside_log_err("piid(%d)->size val_type(%d) not int32", SRV_OTA_PROP_FILE_SIZE_ID, p->vals[i].type);
                 return -1;
             }
             param->fireware_size = p->vals[i].i;
-        } else if (p->infos[i].piid == AC_PIID_SHA256) {
+        } else if (p->infos[i].piid == SRV_OTA_PROP_SHA256_ID) {
             if (p->vals[i].type != XIOT_PROPERTY_TYPE_STRING) {
-                joyinside_log_err("piid(%d)->sha256 val_type(%d) not string", AC_PIID_SHA256, p->vals[i].type);
+                joyinside_log_err("piid(%d)->sha256 val_type(%d) not string", SRV_OTA_PROP_SHA256_ID, p->vals[i].type);
                 return -1;
             }
             strncpy(param->sha256, p->vals[i].s, sizeof(param->sha256) - 1);
