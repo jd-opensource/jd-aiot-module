@@ -320,6 +320,161 @@ static const xcp_ws_hooks_t g_esp_ws_hooks = {
 
 #endif /* XCP_DEMO_USE_ESP_WEBSOCKET */
 
+/*
+ * Route the demo's HTTP POST requests (certificate request flow) through
+ * esp_http_client (ESP-IDF). Independent of the websocket switch: on ESP-IDF
+ * both are typically enabled, but porting one at a time also works.
+ */
+#ifndef XCP_DEMO_USE_ESP_HTTP
+#define XCP_DEMO_USE_ESP_HTTP           0
+#endif
+
+#if XCP_DEMO_USE_ESP_HTTP
+
+#include "xcp_http.h"
+#include "esp_http_client.h"
+#include "esp_crt_bundle.h"
+
+/*
+ * esp_http_client adapter for the xcp_http hooks.
+ *
+ * Server verification uses the IDF certificate bundle: enable
+ * CONFIG_MBEDTLS_CERTIFICATE_BUNDLE in sdkconfig, otherwise esp-tls refuses
+ * the TLS setup (esp_crt_bundle_attach resolves to nothing and the request
+ * fails with ESP_ERR_MBEDTLS_SSL_SETUP_FAILED). The JD cert gateways chain
+ * to GlobalSign Root CA - R3, which the default bundle carries.
+ */
+#define DEMO_HTTP_RX_CHUNK           (1024)
+#define DEMO_HTTP_TIMEOUT_MS         (10000)
+#define DEMO_HTTP_RESP_MARGIN        (64)
+
+static int _demo_http_post(const char *url, int opt_port, const char *headers,
+                           const char *body, int body_len,
+                           xcp_http_recv_cb_t recv_cb, void *param)
+{
+    if (url == NULL) {
+        return -1;
+    }
+
+    esp_http_client_config_t cfg = {
+        .url = url,
+        .port = opt_port > 0 ? opt_port : 0,
+        .method = HTTP_METHOD_POST,
+        .timeout_ms = DEMO_HTTP_TIMEOUT_MS,
+        .buffer_size = DEMO_HTTP_RX_CHUNK,
+        .crt_bundle_attach = esp_crt_bundle_attach,
+    };
+
+    esp_http_client_handle_t client = esp_http_client_init(&cfg);
+    if (client == NULL) {
+        hal_log_err("esp http init failed");
+        return -1;
+    }
+
+    int ret = -1;
+    char *resp = NULL;
+
+    /* Extra headers: the built-in hal_http takes raw "Key: value\r\n" lines;
+     * esp_http_client wants one header per call with the colon stripped. */
+    if (headers != NULL) {
+        const char *line = headers;
+        while (line != NULL && *line != '\0') {
+            const char *eol = strstr(line, "\r\n");
+            size_t line_len = eol != NULL ? (size_t)(eol - line) : strlen(line);
+            const char *colon = memchr(line, ':', line_len);
+            if (colon != NULL) {
+                char key[64] = {0};
+                char value[256] = {0};
+                size_t key_len = colon - line;
+                size_t val_len = line_len - key_len - 1;
+                if (key_len < sizeof(key) && val_len < sizeof(value)) {
+                    memcpy(key, line, key_len);
+                    memcpy(value, colon + 1, val_len);
+                    if (value[0] == ' ') {
+                        memmove(value, value + 1, val_len);
+                    }
+                    esp_http_client_set_header(client, key, value);
+                }
+            }
+            line = eol != NULL ? eol + 2 : NULL;
+        }
+    }
+
+    if (esp_http_client_open(client, body_len) != ESP_OK) {
+        hal_log_err("esp http open failed");
+        goto exit;
+    }
+
+    if (body != NULL && body_len > 0) {
+        int written = esp_http_client_write(client, body, body_len);
+        if (written != body_len) {
+            hal_log_err("esp http write body failed, written(%d) want(%d)", written, body_len);
+            goto exit;
+        }
+    }
+
+    int content_length = esp_http_client_fetch_headers(client);
+    int status = esp_http_client_get_status_code(client);
+    if (status < 200 || status >= 300) {
+        hal_log_err("esp http response status(%d)", status);
+        goto exit;
+    }
+
+    /* content_length is -1 for chunked responses; read until EOF then */
+    size_t cap = content_length > 0 ? (size_t)content_length + DEMO_HTTP_RESP_MARGIN
+                                    : DEMO_HTTP_RX_CHUNK;
+    resp = (char *)malloc(cap);
+    if (resp == NULL) {
+        hal_log_err("esp http response alloc failed");
+        goto exit;
+    }
+
+    size_t total = 0;
+    while (1) {
+        if (total == cap) {
+            char *grown = (char *)realloc(resp, cap * 2);
+            if (grown == NULL) {
+                hal_log_err("esp http response grow failed");
+                goto exit;
+            }
+            resp = grown;
+            cap *= 2;
+        }
+        int n = esp_http_client_read(client, resp + total, cap - total);
+        if (n < 0) {
+            hal_log_err("esp http read failed");
+            goto exit;
+        }
+        if (n == 0) {
+            break;
+        }
+        total += n;
+    }
+
+    if (recv_cb != NULL && total > 0) {
+        if (recv_cb(param, (unsigned char *)resp, (int)total, 0, (int)total) != 0) {
+            hal_log_err("esp http recv_cb failed");
+            goto exit;
+        }
+    }
+
+    ret = 0;
+
+exit:
+    if (resp != NULL) {
+        free(resp);
+    }
+    esp_http_client_close(client);
+    esp_http_client_cleanup(client);
+    return ret;
+}
+
+static const xcp_http_hooks_t g_esp_http_hooks = {
+    .post = _demo_http_post,
+};
+
+#endif /* XCP_DEMO_USE_ESP_HTTP */
+
 static int g_running = 1;
 static const char *g_demo_did = DEV_DID;
 
@@ -516,6 +671,13 @@ int main(void)
 #if XCP_DEMO_USE_ESP_WEBSOCKET
     if (xcp_ws_hooks_register(&g_esp_ws_hooks) != 0) {
         hal_log_err("Register esp websocket hooks failed");
+        return -1;
+    }
+#endif
+
+#if XCP_DEMO_USE_ESP_HTTP
+    if (xcp_http_hooks_register(&g_esp_http_hooks) != 0) {
+        hal_log_err("Register esp http hooks failed");
         return -1;
     }
 #endif
