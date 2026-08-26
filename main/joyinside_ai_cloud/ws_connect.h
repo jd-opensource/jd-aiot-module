@@ -40,5 +40,6 @@ int joyinside_cloud_chat_reset();
 
 int joyinside_cloud_text_to_speech(char *text);
 
+int joyinside_cloud_text_input(char *text);
 
 #endif

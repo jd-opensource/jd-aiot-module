@@ -26,6 +26,7 @@ struct book_info {
     char *id;
     char *chapter_id;
     char *url;
+    int total_length;
     uint64_t play_start_time;   //ms
     uint64_t play_end_time;
     audio_message_t *msg;
@@ -47,7 +48,7 @@ static struct book_info *_g_book = NULL;
 
 #define BOOK_RB_SIZE (1024*1024)
 
-int audio_book_play(audio_message_t *msg, char *id, char *chapter_id, char *audio_url, int progress)
+int audio_book_play(audio_message_t *msg, char *id, char *chapter_id, char *audio_url, int total_length, int progress)
 {
     if (!_g_book) {
         return -1;
@@ -100,6 +101,7 @@ int audio_book_play(audio_message_t *msg, char *id, char *chapter_id, char *audi
     if (progress == 0) {
         _g_book->file_play_len = 0;
     }
+    _g_book->total_length = total_length;
 
     if (audio_message_book_play(_g_book->msg, _g_book->id, _g_book->chapter_id) != 0) {
         joyinside_log_err("audio_message_book_play send error.");
@@ -125,6 +127,9 @@ int audio_book_stop()
     }
 
     int progress = (_g_book->play_end_time - _g_book->play_start_time) / 1000 ;
+    if (progress > _g_book->total_length) {
+        progress = _g_book->total_length;
+    }
     bool finish = false;
     if (_g_book->file_play_len != 0 && _g_book->file_total_len != 0 && 
         _g_book->file_play_len == _g_book->file_total_len) {
@@ -443,7 +448,7 @@ int joyinside_book_init()
         "book_p", 4 * 1024, NULL, 5, NULL, 1, MALLOC_CAP_SPIRAM);
 
     xTaskCreatePinnedToCoreWithCaps(book_download_task, 
-        "book_d", 16 * 1024, NULL, 8, NULL, 1, MALLOC_CAP_SPIRAM);
+        "book_d", 16 * 1024, NULL, 5, NULL, 1, MALLOC_CAP_SPIRAM);
 
 joyinside_book_init_end:
     if (ret != JOYINSIDE_OK) {

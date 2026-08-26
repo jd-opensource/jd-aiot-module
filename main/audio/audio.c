@@ -32,6 +32,7 @@
 #include "wifi_manager.h"
 #include "prox_wakeup_udp.h"
 #include "prox_wakeup_mic.h"
+#include "joyinside_global.h"
 
 #undef USE_AUDIO_AUTO_SPEED
 //#define USE_AUDIO_AUTO_SPEED 1
@@ -62,8 +63,6 @@ typedef struct audio{
 
     int http_play_len;
 
-    bool mic_capture;
-
 #ifdef USE_AUDIO_AUTO_SPEED
     elastic_pcm_buffer_t *ebuffer;
 #endif
@@ -88,29 +87,6 @@ audio_t *_g_audio = NULL;
 #define USE_CACHE
 #define CACHE_SIZE 5
 
-extern bool multi_dialogue_is_enable();
-void set_capture_status(bool enable)
-{
-    if (!_g_audio) {
-        return;
-    }
-    if (multi_dialogue_is_enable()) {
-        _g_audio->mic_capture = true;
-        joyinside_log_debug(">>>>>multi_dialogue_is_enable set_capture_status: %s", enable?"true":"false");
-    } else {
-        joyinside_log_debug(">>>>>set_capture_status: %s", enable?"true":"false");
-        _g_audio->mic_capture = enable;
-    }
-    return;
-}
-
-bool get_capture_status()
-{
-    if (_g_audio ) {
-        return _g_audio->mic_capture;
-    }
-    return true;
-}
 
 static void prompt_play_event_cb(audio_play_state_t state, void *ctx)
 {
@@ -247,7 +223,8 @@ static esp_err_t pcm_output_cb(void *ctx, const void *data, size_t size,
     return ESP_OK;
 }
 
-extern void set_chat_status(bool);
+extern bool chat_status_get();
+extern void chat_status_set(bool);
 
 #define JOYINSIDE_WAKEUP_EVENT 0x10000
 static void wakeup_det_result_cb(bool need_wakeup)
@@ -274,15 +251,15 @@ static void audio_recorder_event_cb(audio_recorder_handle_t recorder, void *even
     switch (afe_event->type) {
         case ESP_GMF_AFE_EVT_WAKEUP_START: {
             joyinside_log_info("AFE event: WAKEUP_START");
-            if (wifi_manager_is_connected()) {
-                prox_wakeup_udp_set_local_rms(PROX_DEV_TYPE_S3_MODULE, true, prox_wakeup_mic_get_fixed_rms());
-                prox_wakeup_udp_start_det_window(wakeup_det_result_cb);
-            } else {
-                set_capture_status(true);
-                set_chat_status(true);            
-                joyinside_set_event(JOYINSIDE_WAKEUP_EVENT); 
+            if (voice_wakeup_get()) {
+                if (wifi_manager_is_connected()) {
+                    prox_wakeup_udp_set_local_rms(PROX_DEV_TYPE_S3_MODULE, true, prox_wakeup_mic_get_fixed_rms());
+                    prox_wakeup_udp_start_det_window(wakeup_det_result_cb);
+                }
+                chat_status_set(true);
+                chat_capture_set(true);            
+                joyinside_set_event(JOYINSIDE_WAKEUP_EVENT);            
             }
-        }
             break;
         case ESP_GMF_AFE_EVT_WAKEUP_END:
             joyinside_log_info("AFE event: WAKEUP_END");
@@ -322,11 +299,11 @@ static void recorder_drain_task(void *arg)
     while (_g_audio->running) {
         int len = audio_recorder_read_data(_g_audio->recorder, audio_data, DRAIN_BUF_SIZE);   //60ms/1frame
         if (len > 0) {
-            if (get_chat_status() && joyinside_cloud_is_connected() && get_capture_status()) {
+            if (joyinside_cloud_is_connected() && chat_capture_get()) {
                 if (joyinside_ws_write_bin(audio_data, len) == JOYINSIDE_OK) {
                     udp_sender_send(audio_data, len);
                     if ((++send_count % 100) == 0) {
-                        joyinside_log_info("recorder send_cloud=%" PRIu32 " last_bytes=%d", read_count, len);
+                        joyinside_log_debug("recorder send cloud=%" PRIu32 " last_bytes=%d", read_count, len);
                     }
                 } else {
                     joyinside_log_err(">>>>>>>> joyinside_ws_write_bin error.");
@@ -334,7 +311,7 @@ static void recorder_drain_task(void *arg)
             }
 
             if ((++read_count % 300) == 0) {
-                joyinside_log_info("recorder read_count=%" PRIu32 " last_bytes=%d", read_count, len);
+                joyinside_log_debug("recorder read_count=%" PRIu32 " last_bytes=%d", read_count, len);
             }
         } else if (len <= 0) {
             vTaskDelay(pdMS_TO_TICKS(30));
@@ -402,7 +379,7 @@ int audio_init()
     memset(_g_audio, 0x00, sizeof(audio_t));
     _g_audio->running = true;
 
-    set_capture_status(true);
+    //capture_status_set(true);
 
     _g_audio->audio_play_mutex = joyinside_mutex_create();
     if (!_g_audio->audio_play_mutex) {
@@ -651,18 +628,13 @@ bool app_audio_play_prompt_wav(const char *uri)
         joyinside_log_warn("Audio not initialized");
         return false;
     }
-    //audio_processor_ramp_control(AUDIO_MIXER_FOCUS_PLAYBACK);
-    //audio_playback_stop(_g_audio->prompt);
-    //audio_processor_ramp_control(AUDIO_MIXER_FOCUS_BALANCED);
     _g_audio->output_enable = true;
-    board_enable_output(true);    
+    board_enable_output(true);
 
     if (audio_playback_play(_g_audio->prompt, uri) != ESP_OK) {
         joyinside_log_err("Failed to play prompt: %s (error)", uri);
         return false;
     }
-    //audio_processor_ramp_control(AUDIO_MIXER_FOCUS_FEEDER);
-    //vTaskDelay(pdMS_TO_TICKS(100));
         
     joyinside_log_info("Prompt started: %s", uri);
     return true;
@@ -702,21 +674,14 @@ void app_audio_play_reset()
         elastic_pcm_buffer_session_end(_g_audio->ebuffer, ELASTIC_PCM_BUFFER_STOP_MODE_DISCARD);
     }
 #endif
-    joyinside_cloud_tts_rb_reset();
-
-    if (_g_audio && _g_audio->mp3) {
-        //audio_feeder_stop(_g_audio->mp3);
-        //audio_feeder_start(_g_audio->mp3);
-        audio_feeder_drain(_g_audio->mp3, 20);
-    }   
-    
+    joyinside_cloud_tts_rb_reset();   
 
 #ifdef USE_AUDIO_AUTO_SPEED
     if (_g_audio && _g_audio->ebuffer) {
         elastic_pcm_buffer_session_begin(_g_audio->ebuffer);
         char buf[640] = {0x00};
         for (int i = 0; i < 1; i++) {
-            elastic_pcm_buffer_push(_g_audio->ebuffer, buf, sizeof(buf), _g_audio->seq++);
+            //elastic_pcm_buffer_push(_g_audio->ebuffer, buf, sizeof(buf), _g_audio->seq++);
         }
     }
 #endif

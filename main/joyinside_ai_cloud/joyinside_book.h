@@ -16,7 +16,7 @@ void joyinside_book_download_start();
 void joyinside_book_download_stop();
 bool joyinside_book_is_download();
 bool joyinside_book_is_playing();
-int audio_book_play(audio_message_t *msg, char *id, char *chapter_id, char *audio_url, int progress);
+int audio_book_play(audio_message_t *msg, char *id, char *chapter_id, char *audio_url, int total_length, int progress);
 
 int joyinside_book_finish();
 int joyinside_book_init();

@@ -36,10 +36,13 @@
 #include "state.h"
 #include "joyinside_book.h"
 
+#include "joyinside_global.h"
+
 #include "ringbuf.h"
 
-extern bool multi_dialogue_is_enable();
-extern bool get_chat_status();
+#include "board.h"
+
+extern bool chat_status_get();
 extern void set_chat_exit_voice_num(int);
 extern bool app_audio_asr_prompt(); 
 
@@ -126,7 +129,7 @@ static void joyinside_cloud_timer_callback(joyinside_timer_t *timer, void *arg)
         joyinside_cloud_timer_reset(JOYINSIDE_CLOUD_TIMER_BOOK_FLAG);
         return;
     } else {
-        if (get_chat_status()) {
+        if (chat_status_get()) {
             joyinside_cloud_timer_reset(JOYINSIDE_CLOUD_TIMER_CONNECT_FLAG);
         }else {
             joyinside_cloud_disconnect();
@@ -208,7 +211,6 @@ static char *generate_cloud_uri()
 /* -----------------event message------ */
 static void e_cfg_func(cJSON *eventData_obj)
 {
-    
     return;
 }
 
@@ -219,8 +221,10 @@ static void e_chat_update_func(cJSON *eventData_obj)
 
 static void e_agent_start_func(cJSON *eventData_obj)
 {
-    if (_g_joyinside)
-        _g_joyinside->tts_complete = false;
+    
+    if (_g_joyinside) {
+        //_g_joyinside->tts_complete = false;
+    }
 }
 
 static void e_empty_content_func(cJSON *eventData_obj)
@@ -230,11 +234,17 @@ static void e_empty_content_func(cJSON *eventData_obj)
 
 static void e_tts_sentence_start_func(cJSON *eventData_obj)
 {
-    reset_chat_timer();
     if (!eventData_obj) {
         joyinside_log_err("TTS_SENTENCE_START not the eventData obj, drop this mesage.");
         return;
     }
+
+    if (chat_persistent_dialogue_get() > 0) {
+        reset_chat_timer_by_persistent();
+    } else {
+        reset_chat_wakeup_timer();
+    }
+
     cJSON *text_obj = cJSON_GetObjectItem(eventData_obj, "text");
     if (!text_obj || !cJSON_IsString(text_obj) || text_obj->valuestring == NULL) {
         joyinside_log_warn("The TTS_SENTENCE_START text is empty.");
@@ -242,30 +252,18 @@ static void e_tts_sentence_start_func(cJSON *eventData_obj)
     }
     int text_len = strlen(text_obj->valuestring);
 
-    //_g_joyinside->tts_complete = false;
+    _g_joyinside->tts_complete = false;
+    board_enable_output(true);
     //joyinside_log_debug("TTS_SENTENCE_START text is(%d): %s\n", strlen(text_obj->valuestring), text_obj->valuestring);
     joyinside_log_debug("TTS_SENTENCE_START text is: %s\n", text_obj->valuestring);
 
     protocol_write_tts_sentence((uint8_t *)text_obj->valuestring, text_len, NULL);
 }
 
-extern void stop_chat_timer();
-extern void set_chat_status(bool);
+extern void chat_status_set(bool);
 static void e_tts_complete_func(cJSON *eventData_obj)
 {   
     _g_joyinside->tts_complete = true;
-
-    #if 0
-    if (!multi_dialogue_is_enable() && get_chat_status()) {
-        //set_capture_status(1);
-    }
-
-    if (joyinside_book_is_download() && !joyinside_book_is_playing()) {
-        joyinside_book_play_start();
-        set_chat_status(false);
-        stop_chat_timer();
-    }
-    #endif
 }
 
 static void e_complete_func(cJSON *eventData_obj)
@@ -277,14 +275,10 @@ static void e_interrupted_func(cJSON *eventData_obj)
 {
     joyinside_set_event(JOYINSIDE_EVENT_AI_CLOUD_CHAT_INTERRUPT);
 }
-
+extern void audio_chat_exit(int);
 static void e_chat_exit_func(cJSON *eventData_obj)
 {
-    //set_event(JOYINSIDE_CLOUD_CHAT_EXIT);
-    joyinside_cloud_chat_audio_finish();
-    joyinside_cloud_chat_interrupt();
-    set_chat_exit_voice_num(0);
-    joyinside_set_event(JOYINSIDE_EVENT_CHAT_EXIT);
+    audio_chat_exit(0);
 }
 
 static void e_call_end_func(cJSON *eventData_obj)
@@ -366,14 +360,19 @@ static void d_tts_func(cJSON *audio_obj)
 }
 
 extern void protocol_write_asr_text(uint8_t *data, uint16_t len, void *user_data);
-extern void set_capture_status(bool);
+
 static void d_asr_func(cJSON *content_obj)
 {
     //set_chat_timer(true);
-    reset_chat_timer();
     if (!content_obj) {
         joyinside_log_err("ASR not the content obj, drop this message.");
         return;
+    }
+
+    if (chat_persistent_dialogue_get() > 0) {
+        reset_chat_timer_by_persistent();
+    } else {
+        reset_chat_wakeup_timer();
     }
 
     cJSON *textType_obj = cJSON_GetObjectItem(content_obj, "textType");
@@ -394,7 +393,7 @@ static void d_asr_func(cJSON *content_obj)
         strstr(text_obj->valuestring, "我在呢") != NULL ||
         strstr(text_obj->valuestring, "我来了") != NULL) {
         joyinside_log_debug("The word is propmt world, drop it.");
-        joyinside_cloud_tts_rb_reset();
+        app_audio_play_reset();
         joyinside_cloud_chat_audio_finish();
         joyinside_cloud_chat_interrupt();
         return;
@@ -404,11 +403,11 @@ static void d_asr_func(cJSON *content_obj)
 
     if (strncmp(textType_obj->valuestring, "IS_FINAL", strlen(textType_obj->valuestring)) == 0) {
         joyinside_log_info("ASR IS_FINAL");
-        if (get_chat_status()) {
+        if (chat_status_get()) {
             //app_audio_asr_prompt();
             joyinside_set_event(JOYINSIDE_EVENT_AI_CLOUD_CHAT_ASR);
-            if (!multi_dialogue_is_enable()) {
-                set_capture_status(false);
+            if (!chat_full_duplex_get()) {
+                chat_capture_set(false);
             }
         }
     }
@@ -430,8 +429,6 @@ static void d_pong_func(cJSON *content)
 #define ET_B_PLAY   "AUDIO_BOOK_PLAY"
 #define ET_B_STOP   "AUDIO_BOOK_STOP"
 #define ET_B_PANG   "AUDIO_BOOK_PANG"
-
-extern int audio_book_play(audio_message_t *msg, char *id, char *chapter_id, char *audio_url, int progress);
 
 static void b_play_func(cJSON *eventData_obj)
 {
@@ -480,6 +477,7 @@ static void b_play_func(cJSON *eventData_obj)
         joyinside_log_warn("The total length is empty.");
         //return;
     }
+    int total_length = (int)cJSON_GetNumberValue(length_obj);
 
     cJSON *audio_url_obj = cJSON_GetObjectItem(eventData_obj, "audioURL");
     if (!audio_url_obj || !cJSON_IsString(audio_url_obj) || audio_url_obj->valuestring == NULL) {
@@ -508,7 +506,7 @@ static void b_play_func(cJSON *eventData_obj)
             length_obj->valueint, progress_obj->valueint
     );
     
-    audio_book_play(_g_joyinside->msg, id, chapter_id, audio_url, progress);
+    audio_book_play(_g_joyinside->msg, id, chapter_id, audio_url, total_length, progress);
 
     //set_event(JOYINSIDE_CLOUD_BOOK_PLAY);
     joyinside_set_event(JOYINSIDE_EVENT_AI_CLOUD_BOOK_PLAY);
@@ -591,6 +589,9 @@ const static process_table_t content_process_table[] = {
 
 static void cloud_recv_process(cJSON *root)
 {
+    if (!root) {
+        return;
+    }
     char *json = cJSON_PrintUnformatted(root);
     if (json) {
         printf("cloud recv process:\n%s\n", json);
@@ -932,11 +933,12 @@ void joyinside_cloud_chat_audio_finish()
     }
 }
 
-void joyinside_cloud_text_input(char *text)
+int joyinside_cloud_text_input(char *text)
 {
     if (joyinside_cloud_is_connected()) {
-        audio_text_input_send(NULL, _g_joyinside->msg, text);
+        return audio_text_input_send(NULL, _g_joyinside->msg, text);
     }
+    return -1;
 }
 
 int joyinside_cloud_text_to_speech(char *text)
@@ -952,9 +954,6 @@ int joyinside_cloud_text_to_speech(char *text)
     return -1;
 }
 
-extern bool get_capture_status();
-extern void set_capture_status(bool);
-
 static void tts_play_task(void *arg)
 {
     (void)arg;
@@ -966,28 +965,55 @@ static void tts_play_task(void *arg)
         return;
     }
     int ret = 0;
-    int single_play_timeout_count = 0;
+    int play_timeout_count = 0;
     while (_g_joyinside->running) {
         ret = rb_read(_g_joyinside->rb, buf, BUF_SIZE, pdMS_TO_TICKS(20));
         if (ret > 0) {
-            reset_chat_timer();
+            if (chat_persistent_dialogue_get() > 0) {
+                reset_chat_timer_by_persistent();
+            } else {
+                reset_chat_wakeup_timer();
+            }
             app_audio_play((uint8_t *)buf, ret);
             //joyinside_log_debug("set single_play_timeout_count = %d", single_play_timeout_count);
-            single_play_timeout_count = 0;
+            play_timeout_count = 0;
         } else {
             vTaskDelay(pdMS_TO_TICKS(20));
-            if (get_chat_status() && !multi_dialogue_is_enable()) {
-                if (get_capture_status() == false && _g_joyinside->tts_complete == true) {
-                    joyinside_log_debug("single_play_timeout_count = %d", single_play_timeout_count);
-                    if (single_play_timeout_count++ > 15) { //600
-                        set_capture_status(true);
+            if ( chat_status_get() && _g_joyinside->tts_complete == true) {
+                if (play_timeout_count++ > 10 ) {    //(20+20)*10
+                    play_timeout_count = 0;
+                    if (!chat_full_duplex_get()) {
+                        if (!chat_capture_get()) {
+                            if (chat_persistent_dialogue_get() > 0) {
+                                chat_capture_set(true);
+                            }
+                        }
+                    }
+                    _g_joyinside->tts_complete = false;
+                    board_enable_output(false);
+                    reset_chat_timer_by_persistent();
+                }
+            } else {
+                play_timeout_count = 0;
+            }
+            #if 0
+            if (chat_status_get() && !chat_full_duplex_get()) {
+                if (chat_capture_get() == false && _g_joyinside->tts_complete == true) {
+                    //joyinside_log_debug("single_play_timeout_count = %d", single_play_timeout_count);
+                    if (single_play_timeout_count++ > 10 ) {
                         single_play_timeout_count = 0;
+                        reset_chat_timer_by_persistent();
+                        if (chat_persistent_dialogue_get() > 0) {
+                            chat_capture_set(true);
+                        }
                     }
                 } else {
                     //joyinside_log_debug("clear single_play_timeout_count = %d", single_play_timeout_count);
                     single_play_timeout_count = 0;
+                    
                 }
             }
+            #endif
         }
     }
     vTaskDelete(NULL);
@@ -1001,6 +1027,7 @@ int joyinside_cloud_tts_rb_size()
 
 int joyinside_cloud_tts_rb_reset()
 {
+    joyinside_log_debug(">>>>>>>>>>>>> Joyinside TTS audio clear.");
     return _g_joyinside?(_g_joyinside->rb?rb_reset(_g_joyinside->rb):-1):-1;
 }
 
@@ -1068,7 +1095,7 @@ int joyinside_cloud_init(joyinside_cloud_event_cb statuscb, void *user_ptr)
     }
 
     if (!_g_joyinside->msg) {
-        _g_joyinside->msg = audio_message_create(global_get_did());
+        _g_joyinside->msg = audio_message_create(did_get());
         if (!_g_joyinside->msg) {
             joyinside_log_err("audio_message_create failed.\n");
             joyinside_cloud_deinit();
