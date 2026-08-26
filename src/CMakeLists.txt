@@ -9,6 +9,7 @@ set(SOURCES
     xcp_cert_request.c
     xcp_transport.c
     xcp_ws.c
+    xcp_http.c
     xiot_protocol.c
     netconfig.c
 )

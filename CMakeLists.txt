@@ -34,6 +34,7 @@ set(SOURCES
     "src/xcp_cert_request.c"
     "src/xcp_transport.c"
     "src/xcp_ws.c"
+    "src/xcp_http.c"
     "src/xiot_protocol.c"
     "src/netconfig.c"
 )
