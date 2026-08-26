@@ -4,6 +4,9 @@
 #include <ctype.h>
 #include <time.h>
 #include <stdint.h>
+
+#include <esp_heap_caps.h>
+
 #include "cJSON.h"
 #include "mbedtls/md.h"
 
@@ -21,7 +24,9 @@
 
 #include "dev_info.h"
 
-#include <esp_heap_caps.h>
+#include "joyinside_global.h"
+
+
 
 #define COLOR_API_URL(buf, len, server, timestamp_str, sign) \
     snprintf(buf, len, "%s&t=%s&sign=%s", server, timestamp_str, sign);
@@ -104,7 +109,7 @@ static int request_cert_process(unsigned char *response, int len, void *params)
         goto request_cert_process_end;
     }
     print_mem("request_cert_process 3");
-    if (global_set_did(did->valuestring) != JOYINSIDE_OK) {
+    if (did_set(did->valuestring) != JOYINSIDE_OK) {
         joyinside_log_err("Failed to save did field");
         ret = -JOYINSIDE_ERR_FAIL;
         goto request_cert_process_end;
@@ -226,9 +231,9 @@ static int public_config_process(unsigned char *response, int len, void *params)
     }
 
     #if 0
-    if ( global_get_cert_token()) {     
+    if ( cert_token_get()) {     
 
-        if (request_dev_cert(global_get_cert_token(), cert_url_obj->valuestring) != JOYINSIDE_OK) {
+        if (request_dev_cert(cert_token_get(), cert_url_obj->valuestring) != JOYINSIDE_OK) {
             joyinside_log_err("Failed to request the dev cert");
             ret = -JOYINSIDE_ERR_FAIL;
             goto post_public_config_cb_end;

@@ -12,6 +12,7 @@
 #include "joyinside_err.h"
 
 #include "joyinside_hmac.h"
+#include "joyinside_global.h"
 
 #include "jwt.h"
 
@@ -94,7 +95,7 @@ extern char *get_botid();
 int audio_init_event_send(void *ctx, audio_message_t *msg)
 {
     int ret = 0;
-    char *did = global_get_did();
+    char *did = did_get();
     char *dev_token = get_dev_token();
     char *botid = get_botid();
  

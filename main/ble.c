@@ -21,6 +21,8 @@
 //#include "joyinside_player.h"
 #include "audio.h"
 
+#include "joyinside_global.h"
+
 void ble_stop()
 {
     joyinside_log_debug(">>> ble stop");
@@ -49,7 +51,7 @@ static void ble_config_cb(void *usr_data, const char *server_url,
     }
 
     if (cert_token != NULL) {
-        int ret = global_set_cert_token(cert_token);
+        int ret = cert_token_set(cert_token);
         if (ret != 0) {
             joyinside_log_warn("save cert token: %s failed, ret = %d", cert_token, ret);
         }

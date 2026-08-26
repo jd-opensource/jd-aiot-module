@@ -12,6 +12,7 @@
 #include "dev_info.h"
 #include "joyinside_err.h"
 #include "joyinside_hmac.h"
+#include "joyinside_global.h"
 
 #include "cJSON.h"
 
@@ -107,7 +108,7 @@ static int get_token_cb(void *param, unsigned char *buf, int len, int offset, in
             "Content-Type: application/json; charset=utf-8", token_obj->valuestring);
 
     char _did_md5[33] = {0x00};
-    char *_did = global_get_did();
+    char *_did = did_get();
     if (_did) {
         md5_sum(_did, strlen(_did), _did_md5);
     }
