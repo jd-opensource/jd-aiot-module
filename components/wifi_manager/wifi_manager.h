@@ -30,6 +30,7 @@ typedef struct {
 typedef struct {
     uint32_t total_duration_ms;   /**< 总扫描时长（毫秒），0 表示无限制 */
     uint32_t interval_ms;         /**< 每次扫描间隔（毫秒） */
+    uint32_t scan_ms;             /**< 已扫描时长 */
     uint16_t max_ap_num;          /**< 最大保存 AP 数量 */
 } wifi_mgr_scan_config_t;
 

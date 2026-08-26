@@ -56,9 +56,8 @@ struct wifi_mananger  {
     char mac[18];
 
     
-    /* 扫描相关字段 */
-    TimerHandle_t scan_timer;          /* 扫描间隔定时器 */
-    TimerHandle_t scan_total_timer;    /* 扫描总时长定时器 */
+    joyinside_timer_t *scan_timer;
+    wifi_mgr_scan_config_t scan_cfg;
     wifi_mgr_ap_info_t *scan_results;  /* 缓存的扫描结果（堆内存） */
     uint16_t scan_result_count;        /* 缓存的 AP 数量 */
     uint16_t scan_max_ap_num;          /* 最大 AP 数量 */
@@ -72,8 +71,7 @@ wifi_mananger_t *_global_wifi_manager = NULL;
 /* 内部函数声明 */
 static void wifi_event_handler(void *arg, esp_event_base_t event_base, int32_t event_id, void *event_data);
 
-static void scan_interval_timer_callback(TimerHandle_t timer);
-static void scan_total_timer_callback(TimerHandle_t timer);
+static void scan_interval_timer_callback(joyinside_timer_t *t, void *p);
 static void do_one_scan(void);
 static void free_scan_results(void);
 
@@ -396,10 +394,10 @@ int wifi_manager_is_connected()
 
 esp_err_t wifi_manager_start_scan(const wifi_mgr_scan_config_t *config)
 {
-    if (config == NULL) {
+    if (config == NULL || !_global_wifi_manager) {
         return ESP_ERR_INVALID_ARG;
     }
-
+    memcpy(&_global_wifi_manager->scan_cfg, config, sizeof(wifi_mgr_scan_config_t));
     /* 阻塞扫描进行中，不允许启动定时扫描 */
     if (_global_wifi_manager->scan_mode == SCAN_MODE_BLOCKING) {
         joyinside_log_err("wifi_scan_target is in progress, cannot start periodic scan");
@@ -426,6 +424,10 @@ esp_err_t wifi_manager_start_scan(const wifi_mgr_scan_config_t *config)
     // 立即触发第一次扫描
     do_one_scan();
 
+    _global_wifi_manager->scan_timer = joyinside_timer_create("bws", 
+                                        config->interval_ms, scan_interval_timer_callback, NULL);
+
+    #if 0
     // 创建扫描间隔定时器（自动重载）
     if (_global_wifi_manager->scan_timer != NULL) {
         xTimerDelete(_global_wifi_manager->scan_timer, 0);
@@ -447,7 +449,8 @@ esp_err_t wifi_manager_start_scan(const wifi_mgr_scan_config_t *config)
                                                     pdFALSE, NULL, scan_total_timer_callback);
         xTimerStart(_global_wifi_manager->scan_total_timer, 0);
     }
-
+    #endif
+    
     return ESP_OK;
 }
 
@@ -459,19 +462,8 @@ esp_err_t wifi_manager_stop_scan(void)
 
     _global_wifi_manager->scan_mode = SCAN_MODE_NONE;
 
-    // 停止并删除间隔定时器
-    if (_global_wifi_manager->scan_timer != NULL) {
-        xTimerStop(_global_wifi_manager->scan_timer, 0);
-        xTimerDelete(_global_wifi_manager->scan_timer, 0);
-        _global_wifi_manager->scan_timer = NULL;
-    }
-
-    // 停止并删除总时长定时器
-    if (_global_wifi_manager->scan_total_timer != NULL) {
-        xTimerStop(_global_wifi_manager->scan_total_timer, 0);
-        xTimerDelete(_global_wifi_manager->scan_total_timer, 0);
-        _global_wifi_manager->scan_total_timer = NULL;
-    }
+    joyinside_timer_stop(_global_wifi_manager->scan_timer);
+    joyinside_timer_free(_global_wifi_manager->scan_timer);
 
     // 停止正在进行的 WiFi 扫描（忽略返回值）
     esp_wifi_scan_stop();
@@ -505,8 +497,8 @@ int wifi_scan_target(const char *target_ssid)
     if (periodic_was_active) {
         /* 暂停定时扫描定时器（不删除，保留剩余时长恢复后继续） */
         if (_global_wifi_manager->scan_timer != NULL) {
-            xTimerStop(_global_wifi_manager->scan_timer, 0);
-        }
+            joyinside_timer_stop(_global_wifi_manager->scan_timer);
+        }        
         /* 等待当前可能正在进行的异步扫描结束，再启动阻塞扫描 */
         esp_wifi_scan_stop();
         /* 标记为"定时扫描被阻塞扫描暂停"模式 */
@@ -549,7 +541,7 @@ int wifi_scan_target(const char *target_ssid)
         /* 恢复定时扫描：重新启动定时器 */
         _global_wifi_manager->scan_mode = SCAN_MODE_PERIODIC;
         if (_global_wifi_manager->scan_timer != NULL) {
-            xTimerStart(_global_wifi_manager->scan_timer, 0);
+            joyinside_timer_reset(_global_wifi_manager->scan_timer, _global_wifi_manager->scan_cfg.interval_ms);
         }
         joyinside_log_info("Periodic scan resumed after blocking scan");
     } else {
@@ -572,29 +564,31 @@ int wifi_manager_is_connecting()
     return 0;
 }
 
-static void scan_interval_timer_callback(TimerHandle_t timer)
+static void scan_interval_timer_callback(joyinside_timer_t *t, void *p)
 {
-    if (_global_wifi_manager->scan_mode != SCAN_MODE_PERIODIC) {
+    if (!_global_wifi_manager || _global_wifi_manager->scan_mode != SCAN_MODE_PERIODIC) {
+        wifi_manager_stop_scan();
         return;
     }
     do_one_scan();
-}
-
-static void scan_total_timer_callback(TimerHandle_t timer)
-{
-    joyinside_log_info("WiFi scan total duration expired, stopping scan");
-    wifi_manager_stop_scan();
-    // if (g_wifi_ctx.event_callback) {
-    //     g_wifi_ctx.event_callback(WIFI_MGR_EVENT_SCAN_DONE, NULL);
-    // }
+    if (_global_wifi_manager->scan_cfg.total_duration_ms > 0) {
+        _global_wifi_manager->scan_cfg.scan_ms += _global_wifi_manager->scan_cfg.interval_ms;
+        if (_global_wifi_manager->scan_cfg.scan_ms < _global_wifi_manager->scan_cfg.total_duration_ms) {
+            joyinside_timer_reset(t, _global_wifi_manager->scan_cfg.interval_ms);
+        } else {
+            wifi_manager_stop_scan();
+        }
+    }
 }
 
 static void do_one_scan(void)
 {
-    if (_global_wifi_manager->scan_mode != SCAN_MODE_PERIODIC) {
+    if (!_global_wifi_manager || _global_wifi_manager->scan_mode != SCAN_MODE_PERIODIC) {
         return;
     }
+
     joyinside_log_info("Triggering WiFi scan");
+
     wifi_scan_config_t scan_cfg = {
         .channel = 0,
         .show_hidden = true,
