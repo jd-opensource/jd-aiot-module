@@ -12,10 +12,10 @@ if (CONFIG_JOYINSIDE_LCD_NV3002B_ENABLE)
 			"../third_party/images/demo_rgb565.c")
 endif()
 
-
 idf_component_register(
     SRCS
         "main.c"
+        "joyinside_global.c"
         "ntp.c"
         "ble.c"
         "xiot_cloud/cloud.c"
@@ -24,7 +24,7 @@ idf_component_register(
         "xiot_cloud/timestamp_calc.c"
         "xiot_cloud/ota_message.c"
         "xiot_cloud/resource_download.c"
-        "xiot_cloud/property_notify.c"
+        "xiot_cloud/module_spec.c"
         "joyinside_ai_cloud/ws_params.c"
         "joyinside_ai_cloud/hmac_signature.c"
         #"joyinside_ai_cloud/ws_connect.c"
@@ -50,6 +50,7 @@ idf_component_register(
         "prox_wakeup/udp/prox_wakeup_udp.c"
         "prox_wakeup/udp/prox_wakeup_udp_dev.c"
         "prox_wakeup/mic/prox_wakeup_mic.c"
+        "cron_alarm.c"
         ${_SRCS}
     INCLUDE_DIRS
         "./"
