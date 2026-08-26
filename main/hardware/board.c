@@ -25,8 +25,8 @@
 #define AUDIO_OUTPUT_SAMPLE_RATE 16000
 
 // I2S DMA Configuration
-#define AUDIO_CODEC_DMA_DESC_NUM  10
-#define AUDIO_CODEC_DMA_FRAME_NUM 240
+#define AUDIO_CODEC_DMA_DESC_NUM  6
+#define AUDIO_CODEC_DMA_FRAME_NUM 128
 
 #define AUDIO_I2S_GPIO_MCLK GPIO_NUM_16
 #define AUDIO_I2S_GPIO_WS   GPIO_NUM_45
@@ -39,6 +39,8 @@
 #define AUDIO_CODEC_I2C_SCL_PIN  GPIO_NUM_18
 #define AUDIO_CODEC_ES8311_ADDR  ES8311_CODEC_DEFAULT_ADDR
 #define AUDIO_CODEC_ES7210_ADDR  ES7210_CODEC_DEFAULT_ADDR
+
+#define BOARD_INPUT_DEFAULT_GAIN 29.5
 
 typedef struct board {
     i2c_master_bus_handle_t i2c_bus;
@@ -69,6 +71,7 @@ typedef struct board {
     int output_sample_rate;
     int output_volume ;
     float input_gain;
+
 }board_t;
 
 static board_t *_g_board =NULL;
@@ -87,48 +90,7 @@ void *board_get_input_dev()
     return (_g_board?(void *)_g_board->input_dev:NULL);
 }
 
-static esp_codec_dev_vol_map_t volume_maps[] = {
-#if 0
-#ifdef CONFIG_VENDOR_MEILING
-    { .vol = 1,   .db_value = -30.00f},
-    { .vol = 10,  .db_value = -17.95 },
-    { .vol = 20,  .db_value = -14.32 },
-    { .vol = 30,  .db_value = -12.20 },
-    { .vol = 40,  .db_value = -10.70 }, //box max to -10.5db
-    { .vol = 50,  .db_value = -9.53  },
-    { .vol = 60,  .db_value = -8.57  },
-    { .vol = 70,  .db_value = -7.77  },
-    { .vol = 80,  .db_value = -7.07  },
-    { .vol = 90,  .db_value = -6.45  },
-    { .vol = 100, .db_value = -5.90  }
-#elif defined CONFIG_VENDOR_DEMO
-    { .vol = 1,   .db_value = -33.00f},
-    { .vol = 10,  .db_value = -30 },
-    { .vol = 20,  .db_value = -27 },
-    { .vol = 30,  .db_value = -24 },
-    { .vol = 40,  .db_value = -18.0 },
-    { .vol = 50,  .db_value = -15  },
-    { .vol = 60,  .db_value = -12  },
-    { .vol = 70,  .db_value = -9  },
-    { .vol = 80,  .db_value = -6  },
-    { .vol = 90,  .db_value = -3  },
-    { .vol = 100, .db_value = -0  }
-#if 0
-    { .vol = 1,   .db_value = -30.00f},
-	{ .vol = 10,  .db_value = -20.25f },  
-    { .vol = 20,  .db_value = -17.32f },  
-    { .vol = 30,  .db_value = -15.59f },  
-    { .vol = 40,  .db_value = -14.38f },  
-    { .vol = 50,  .db_value = -13.43f },  
-    { .vol = 60,  .db_value = -12.66f },  
-    { .vol = 70,  .db_value = -12.01f },  
-    { .vol = 80,  .db_value = -11.44f },  
-    { .vol = 90,  .db_value = -10.94f },  
-    { .vol = 100, .db_value = -10.50f }
-#endif
-#else
-#endif
-#endif
+static esp_codec_dev_vol_map_t default_volume_maps[] = {
     { .vol = 1,   .db_value = -30.00f}, 
     { .vol = 10,  .db_value = -16.94 },
     { .vol = 20,  .db_value = -13.01 },
@@ -142,53 +104,14 @@ static esp_codec_dev_vol_map_t volume_maps[] = {
     { .vol = 100, .db_value = -3.88  }
 };
 
-#ifdef CONFIG_USE_CUSTOM_VOLUME_MAP
-static float __get_vol_db(char *vol_db)
-{
-    float value = 00.00;
-    if (!vol_db) {
-        return value;
-    }
-    char *endptr;
-    value = strtof(vol_db, &endptr);
-    return value;
-}
-static void _calc_cust_volume_map()
-{
-    volume_maps[0].db_value = __get_vol_db(CONFIG_CUSTOM_VOLUME_1);
-    volume_maps[1].db_value = __get_vol_db(CONFIG_CUSTOM_VOLUME_10);
-    volume_maps[2].db_value = __get_vol_db(CONFIG_CUSTOM_VOLUME_20);
-    volume_maps[3].db_value = __get_vol_db(CONFIG_CUSTOM_VOLUME_30);
-    volume_maps[4].db_value = __get_vol_db(CONFIG_CUSTOM_VOLUME_40);
-    volume_maps[5].db_value = __get_vol_db(CONFIG_CUSTOM_VOLUME_50);
-    volume_maps[6].db_value = __get_vol_db(CONFIG_CUSTOM_VOLUME_60);
-    volume_maps[7].db_value = __get_vol_db(CONFIG_CUSTOM_VOLUME_70);
-    volume_maps[8].db_value = __get_vol_db(CONFIG_CUSTOM_VOLUME_80);
-    volume_maps[9].db_value = __get_vol_db(CONFIG_CUSTOM_VOLUME_90);
-    volume_maps[10].db_value = __get_vol_db(CONFIG_CUSTOM_VOLUME_100);
-}
-#endif
-
-#ifdef CONFIG_USE_LOGARITHMIC_FUCTION_MODEL
-static float __get_vol_db(char *vol_db)
-{
-    float value = 00.00;
-    if (!vol_db) {
-        return value;
-    }
-    char *endptr;
-    value = strtof(vol_db, &endptr);
-    return value;
-}
 #define VOL_MAX             100     /* 音量最大档位：0 ~ 100 */
 #define VOL_CURVE_K         3.0     /* 曲线强度，越大低音量越细腻 */
-static double calc_db_log_fine_low(int vol, double minDb, double maxDb)
+
+static double calc_db_log_fine_low(int vol, double minDb, double maxDb, double k)
 {
     double t;
     double f;
     double db;
-
-    double k = __get_vol_db(CONFIG_USE_LOGARITHMIC_FUCTION_MODEL_CURVE_K);
 
     if (vol <= 1) {
         return minDb;
@@ -215,24 +138,12 @@ static double calc_db_log_fine_low(int vol, double minDb, double maxDb)
      * - t 接近 1，也就是高音量区域时，f 增长较快；
      * - 适合低音量区域精细调节。
      */
-    f = 1.0 - log1p(VOL_CURVE_K * (1.0 - t)) / log1p(VOL_CURVE_K);
+    f = 1.0 - log1p(k * (1.0 - t)) / log1p(k);
 
     db = minDb + f * (maxDb - minDb);
 
     return db;
 }
-
-static void _calc_logarithmic_fuction_model_vol_map()
-{
-    int i = 0;
-    float max = __get_vol_db(CONFIG_USE_LOGARITHMIC_FUCTION_MODEL_VOL_MAX);
-    float min = __get_vol_db(CONFIG_USE_LOGARITHMIC_FUCTION_MODEL_VOL_MIN);
-
-    for ( i = 0; i <= 10; i ++) {
-        volume_maps[i].db_value = calc_db_log_fine_low(volume_maps[i].vol, min, max);
-    }
-}
-#endif
 
 joyinside_err_t board_init() 
 {
@@ -249,7 +160,7 @@ joyinside_err_t board_init()
     _g_board->input_enabled = false;
     _g_board->output_enabled = false;
     _g_board->output_volume = 90;
-    _g_board->input_gain = 29.5f;
+    _g_board->input_gain = BOARD_INPUT_DEFAULT_GAIN; //29.5f;
 
     joyinside_log_info("Initializing board");
     i2c_master_bus_config_t i2c_bus_cfg ={
@@ -451,22 +362,14 @@ joyinside_err_t board_init()
     _g_board->input_dev = esp_codec_dev_new(&dev_cfg);
     assert(_g_board->input_dev != NULL);
 
-#ifdef CONFIG_USE_CUSTOM_VOLUME_MAP 
-    _calc_cust_volume_map();
-#endif
-
-#ifdef CONFIG_USE_LOGARITHMIC_FUCTION_MODEL
-    _calc_logarithmic_fuction_model_vol_map();
-#endif
-
     esp_codec_dev_vol_curve_t vol_curve = {
-        .count = sizeof(volume_maps)/sizeof(esp_codec_dev_vol_map_t),
-        .vol_map = volume_maps,
+        .count = sizeof(default_volume_maps)/sizeof(esp_codec_dev_vol_map_t),
+        .vol_map = default_volume_maps,
     };
 
     int i = 0;
     for ( i = 0; i < vol_curve.count; i ++) {
-        joyinside_log_debug("vol = %d, db = %.2f", volume_maps[i].vol, volume_maps[i].db_value);
+        joyinside_log_debug("vol = %d, db = %.2f", default_volume_maps[i].vol, default_volume_maps[i].db_value);
     }
 
     // 设置自定义音量曲线
@@ -546,7 +449,7 @@ int board_start() {
     joyinside_log_info("I2S channels enabled");
 
     board_enable_input(true);
-    board_enable_output(true);
+    //board_enable_output(true);
     //short buf[1024] = {0x00};
     //board_output_data(buf, sizeof(buf));
 
@@ -633,6 +536,16 @@ void board_enable_output(bool enable) {
         joyinside_log_info("Output disabled");
     }
     _g_board->output_enabled = enable;
+}
+
+bool board_output_is_enable()
+{
+    return _g_board?_g_board->output_enabled:false;
+}
+
+bool board_input_is_enable()
+{
+    return _g_board?_g_board->input_enabled:false;
 }
 
 bool board_is_enable()
@@ -725,3 +638,66 @@ void board_output_data_by_speed(int16_t *data, int size, float speed) //0.5 //2�
     return;
 }
 #endif
+
+void board_input_set_gain(float gain)
+{
+    if (!_g_board || !_g_board->input_dev || _g_board->input_gain == gain) {
+        return;
+    }
+    _g_board->input_gain = gain;
+    esp_codec_dev_set_in_gain(_g_board->input_dev, _g_board->input_gain);
+    return;
+}
+
+int board_input_get_gain()
+{
+    return _g_board?_g_board->input_gain:BOARD_INPUT_DEFAULT_GAIN;
+}
+
+int board_output_set_volume_map(volume_map_params_t *params)
+{
+    if (!params || !_g_board || !_g_board->output_dev) {
+        return -1;
+    }
+
+    if (params->type != VOLUME_MAP_TYPE_CUSTOM || params->type != VOLUME_MAP_TYPE_LOGARITHMIC_FUNCTION) {
+        return -1;
+    }
+
+    int i = 0;
+    esp_codec_dev_vol_map_t volume_maps[11] = {0x00};
+    volume_maps[0].vol = 1;
+    for (i = 1; i <= 10; i++) {
+        volume_maps[i].vol = i * 10;
+    }
+
+    if (params->type != VOLUME_MAP_TYPE_CUSTOM) {
+        for (i = 0; i <= 10; i++) {
+            volume_maps[i].db_value = params->custome_db_value[i];
+        }
+    } else if (params->type != VOLUME_MAP_TYPE_LOGARITHMIC_FUNCTION) {
+        for ( i = 0; i <= 10; i ++) {
+            volume_maps[i].db_value = calc_db_log_fine_low(volume_maps[i].vol, 
+                params->logarithmic.min, params->logarithmic.max, params->logarithmic.k);
+        }
+    }
+
+    esp_codec_dev_vol_curve_t vol_curve = {
+        .count = sizeof(va_list)/sizeof(esp_codec_dev_vol_map_t),
+        .vol_map = volume_maps,
+    };
+    
+    joyinside_log_info("volume map:\n");
+    for ( i = 0; i < vol_curve.count; i ++) {
+        joyinside_log_info("vol %d, db %.2f", volume_maps[i].vol, volume_maps[i].db_value);
+    }
+
+    int ret = esp_codec_dev_set_vol_curve(_g_board->output_dev, &vol_curve);
+    if (ret != ESP_OK) {
+        // 处理错误，例如打印日志
+        ESP_LOGE("AUDIO", "Failed to set volume curve");
+        return -1;
+    }
+
+    return 0;
+}
