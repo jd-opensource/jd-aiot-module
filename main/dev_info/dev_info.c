@@ -19,6 +19,8 @@
 
 #include "dev_info.h"
 
+#include "joyinside_global.h"
+
 #ifdef TEST
 #define TEST_DEVICE_TOKEN       "a99f55c00d28xa8f81Va16e34l9fed76"
 #define TEST_BOTID              "0f37e151f3a64452863803195da98dfd\0"
@@ -61,6 +63,7 @@ int get_info_by_key(char *key, char *buf, int len)
         joyinside_log_err("OOM at alloc get info (%d).", len);
         return JOYINSIDE_ERR_NO_MEM;
     }
+    memset(_tmp, 0x00, len);
     int g_len = len;
 
     ret = joyinside_kv_get(key, _tmp, &g_len);
@@ -102,26 +105,16 @@ static int generate_self_did(char *did, int len)
 info_status_t devinfo_check()
 {
     info_status_t status = JOYINSIDE_INFO_STATE_UNKONW;
-    #define STRING_MAX 1024
+    #define STRING_MAX 128
     char *tmp = malloc(STRING_MAX);
     if (!tmp) {
         joyinside_log_err("OOM at alloc devinfo tmp buffer.");
         goto devinfo_check_end;
     }
-    #if 0
-    //memst(tmp, 0x00, STRING_MAX);
-    if (!global_get_did()) {
-        if (generate_self_did(tmp, 9) != JOYINSIDE_ERR_OK) {
-            joyinside_log_err("Generate 8 bytes did error.");
-            status = JOYINSIDE_INFO_STATE_NOT_DID;
-            goto devinfo_check_end;
-        }
-        global_set_did(tmp);
-    }
-    #endif
 
-    joyinside_log_info("did: %s", global_get_did()?global_get_did():"NULL");
+    joyinside_log_info("did: %s", did_get()?did_get():"NULL");
     
+    memset(tmp, 0x00, STRING_MAX);
     if (get_info_by_key(JOYINSIDE_KV_JOYINSIDE_APPID, tmp, STRING_MAX) != JOYINSIDE_OK) {
         joyinside_log_info("Get the appid info faied");
         status = JOYINSIDE_INFO_STATE_NOT_JOYINSIDE_INFO;
@@ -129,32 +122,35 @@ info_status_t devinfo_check()
     }
     joyinside_log_info("appid: %s", tmp);
 
-
+    memset(tmp, 0x00, STRING_MAX);
     if (get_info_by_key(JOYINSIDE_KV_JOYINSIDE_ACCESSKEY_ID, tmp, STRING_MAX) != JOYINSIDE_OK) {
         joyinside_log_info("Get the accesskeyid info faied");
         status = JOYINSIDE_INFO_STATE_NOT_JOYINSIDE_INFO;
         goto devinfo_check_end;
     }
 
+    memset(tmp, 0x00, STRING_MAX);
     if (get_info_by_key(JOYINSIDE_KV_JOYINSIDE_ACCESSKEY_SECERT, tmp, STRING_MAX) != JOYINSIDE_OK) {
         joyinside_log_info("Get the accesskeysecert info faied");
         status = JOYINSIDE_INFO_STATE_NOT_JOYINSIDE_INFO;
         goto devinfo_check_end;
     }
 
+    memset(tmp, 0x00, STRING_MAX);
     if (get_info_by_key(JOYINSIDE_KV_JOYINSIDE_VENDORID, tmp, STRING_MAX) != JOYINSIDE_OK) {
         joyinside_log_info("Get the vendorid info faied");
         status = JOYINSIDE_INFO_STATE_NOT_JOYINSIDE_INFO;
         goto devinfo_check_end;
     }
 
-    //memst(tmp, 0x00, STRING_MAX);
+    memset(tmp, 0x00, STRING_MAX);
     if (get_info_by_key(JOYINSIDE_KV_SSID, tmp, STRING_MAX) != JOYINSIDE_OK) {
         joyinside_log_info("Get the wifi info faied.");
         status = JOYINSIDE_INFO_STATE_NOT_WIFI;
         goto devinfo_check_end;
     }
 
+    memset(tmp, 0x00, STRING_MAX);
     if (get_info_by_key(JOYINSIDE_KV_DEV_PID, tmp, STRING_MAX) != JOYINSIDE_OK ) {
         joyinside_log_info("Get the device pid info faied");
         status = JOYINSIDE_INFO_STATE_NOT_XIOT_PID;
@@ -162,6 +158,7 @@ info_status_t devinfo_check()
     }
     joyinside_log_info("pid: %d", *((int *)tmp));
 
+    memset(tmp, 0x00, STRING_MAX);
     if (get_info_by_key(JOYINSIDE_KV_CONFIG_REQUEST_URL, tmp, STRING_MAX) != JOYINSIDE_OK ) {
         status = JOYINSIDE_INFO_STATE_NOT_XIOT_INFO;
         goto devinfo_check_end;

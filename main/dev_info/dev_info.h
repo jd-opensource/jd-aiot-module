@@ -20,11 +20,22 @@ extern "C" {
 
 
 #define JOYINSIDE_KV_TIMER_CONFIG               "timer_blob"
-#define JOYINSIDE_KV_JOYINSIDE_MUTLI_DIALOG     "mutli"
-#define JOYINSIDE_KV_JOYINSIDE_TALK_TIMEOUT     "tk_to"     //talk timeout
 #define JOYINSIDE_KV_JOYINSIDE_AUDIO_TTS_ENABLE "tts_e"
 
+#define JOYINSIDE_KV_AUDIO_ENABLE               "ae"
+#define JOYINSIDE_KV_MIC_ENABLE                 "me"
+#define JOYINSIDE_KV_SPEAKER_ENABLE             "se"
+
+#define JOYINSIDE_KV_CHAT_FULL_DUPLEX           "fd"
+#define jOYINSIDE_KV_CHAT_PERSISTENT_DIALOGUE   "pd"
+//#define jOYINSIDE_KV_CHAT_TIMEOUT               "ct"
+
+#define JOYINSIDE_KV_VOICE_WAKEUP               "vw"
+#define JOYINSIDE_KV_NEAEBY_WAKEUP              "nw"
+
+#define JOYINSIDE_KV_DEV_MIC_GAIN               "mic_g"
 #define JOYINSIDE_KV_DEV_VOL                    "vol"
+#define JOYINSIDE_KV_DEV_VOLUME_MAPS            "vol_m"
 
 #ifdef USE_XIOT_CLOUD
 #define JOYINSIDE_KV_DEV_PID                    "pid"
@@ -52,16 +63,6 @@ extern "C" {
 
 int get_info_by_key(char *key, char *buf, int len);
 int set_info_by_key(char *key, char *buf, int len);
-
-int get_system_status();
-void set_system_status(int state);
-
-char *global_get_did();
-int global_set_did(char *did);
-
-char *global_get_cert_token();
-int global_set_cert_token(char *token);
-void global_free_token();
 
 typedef enum {
     JOYINSIDE_INFO_STATE_SUCCESS = 0,
