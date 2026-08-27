@@ -53,6 +53,7 @@ static bool              s_started;
 
 static int slot_for_piid(uint32_t piid)
 {
+    /* 将定时器属性映射到存储槽位。 */
     if (piid == XIOT_PIID_COUNTDOWN_TIMER) {
         return IOT_TIMER_COUNTDOWN_SLOT;
     }
@@ -65,6 +66,7 @@ static int slot_for_piid(uint32_t piid)
 /* Persist the whole table; caller holds s_lock. */
 static void persist_locked(void)
 {
+    /* 持锁保存完整定时器表。 */
     if (dev_info_set(KV_TIMER_CONFIG, s_timers, sizeof(s_timers)) != ESP_OK) {
         joyinside_log_err(TAG, "Failed to persist timer table");
     }
@@ -72,6 +74,7 @@ static void persist_locked(void)
 
 static void load_from_kv(void)
 {
+    /* 从持久化存储恢复定时器表。 */
     if (dev_info_get(KV_TIMER_CONFIG, (char *)s_timers, sizeof(s_timers)) != ESP_OK) {
         memset(s_timers, 0, sizeof(s_timers));
         joyinside_log_info(TAG, "No stored timers");
@@ -82,6 +85,7 @@ static void load_from_kv(void)
 
 static esp_err_t build_timer_combination(const iot_timer_prop_t *tp, xiot_prop_val_t *out_val)
 {
+    /* 分配组合属性容器。 */
     int n = tp->is_countdown ? COUNTDOWN_COMBINATION_NUM : TIMER_COMBINATION_NUM;
 
     xiot_props_t *props = app_mem_calloc_psram(1, sizeof(xiot_props_t));
@@ -100,6 +104,7 @@ static esp_err_t build_timer_combination(const iot_timer_prop_t *tp, xiot_prop_v
     }
     props->prop_cnt = n;
 
+    /* 填充时间、开关、有效位及可选倒计时。 */
     props->infos[TIMER_COMBINATION_TIME].piid = XIOT_PIID_TIME;
     props->vals[TIMER_COMBINATION_TIME].type  = XIOT_PROPERTY_TYPE_UINT32;
     props->vals[TIMER_COMBINATION_TIME].u     = tp->timestamp_sec;
@@ -125,6 +130,7 @@ static esp_err_t build_timer_combination(const iot_timer_prop_t *tp, xiot_prop_v
 
 void iot_timer_combination_release(xiot_prop_val_t *val)
 {
+    /* 校验并释放组合属性内存。 */
     if (!val || val->type != XIOT_PROPERTY_TYPE_COMBINATION || !val->p) {
         return;
     }
@@ -138,6 +144,7 @@ void iot_timer_combination_release(xiot_prop_val_t *val)
 
 static void timer_report_change(const iot_timer_prop_t *snap)
 {
+    /* 校验云链路并读取设备标识。 */
     void *client = iot_cloud_get_client();
     if (!client || !iot_cloud_is_connected()) {
         return;
@@ -148,6 +155,7 @@ static void timer_report_change(const iot_timer_prop_t *snap)
         return;
     }
 
+    /* 构造并上报定时器组合属性。 */
     xiot_prop_val_t val = {0};
     if (build_timer_combination(snap, &val) != ESP_OK) {
         return;
@@ -170,18 +178,20 @@ static void timer_report_change(const iot_timer_prop_t *snap)
 
 static void timer_fire(const iot_timer_prop_t *snap)
 {
+    /* 记录定时器到期状态。 */
     joyinside_log_warn(TAG, "========== TIMER FIRED: piid=%u switch=%s ==========",
                        (unsigned)snap->piid, snap->on_off ? "ON" : "OFF");
-    /* Fire-and-forget host notify (suppressed during XMODEM transfers). */
+    /* 异步通知主机，XMODEM 传输期间由底层抑制。 */
     uint8_t payload = snap->on_off ? 1 : 0;
     drv_at_uart_raw_send(IOT_TIMER_SWITCH_CMD, &payload, 1);
 
-    /* Report the (now-cleared) alarm state to the cloud. */
+    /* 向云端上报已清除的闹钟状态。 */
     timer_report_change(snap);
 }
 
 static void timer_worker(void *arg)
 {
+    /* 循环扫描并消费到期定时器。 */
     (void)arg;
     joyinside_log_info(TAG, "Timer worker started");
 
@@ -199,7 +209,7 @@ static void timer_worker(void *arg)
                 continue;
             }
             if (s_timers[i].timestamp_sec <= (uint32_t)now) {
-                s_timers[i].valid = false;      /* consume before firing so it fires once */
+                s_timers[i].valid = false;      /* 触发前消费，确保仅执行一次 */
                 due[due_cnt++] = s_timers[i];
             } else if (s_timers[i].timestamp_sec < next) {
                 next = s_timers[i].timestamp_sec;
@@ -210,15 +220,17 @@ static void timer_worker(void *arg)
         }
         xSemaphoreGive(s_lock);
 
+        /* 锁外触发到期任务。 */
         for (int i = 0; i < due_cnt; i++) {
             timer_fire(&due[i]);
         }
 
+        /* 按最近期限计算下一次唤醒。 */
         TickType_t wait;
         if (next == UINT32_MAX) {
             wait = portMAX_DELAY;
         } else {
-            /* Cap sleep at the re-check window so wall-clock adjustments are noticed. */
+            /* 限制休眠窗口，以感知系统时间调整。 */
             uint32_t delta_sec = (next > (uint32_t)now) ? (next - (uint32_t)now) : 0U;
             uint32_t delta_ms = (delta_sec >= IOT_TIMER_RECHECK_MS / 1000U)
                                     ? IOT_TIMER_RECHECK_MS
@@ -233,6 +245,7 @@ static void timer_worker(void *arg)
 
 esp_err_t iot_timer_init(void)
 {
+    /* 检查初始化状态并创建互斥锁。 */
     if (s_started) {
         return ESP_ERR_INVALID_STATE;
     }
@@ -243,6 +256,7 @@ esp_err_t iot_timer_init(void)
         return ESP_ERR_NO_MEM;
     }
 
+    /* 恢复配置并启动调度任务。 */
     load_from_kv();
 
     const app_task_spec_t spec = {
@@ -251,7 +265,7 @@ esp_err_t iot_timer_init(void)
         .stack_bytes = APP_TASK_STACK_TIMER_SCHED,
         .priority    = APP_TASK_PRIO_TIMER_SCHED,
         .core_id     = APP_TASK_CORE_ANY,
-        .caps        = MALLOC_CAP_SPIRAM,   /* PSRAM stack */
+        .caps        = MALLOC_CAP_SPIRAM,   /* 使用 PSRAM 栈 */
     };
     if (app_task_create(&spec, NULL, &s_worker) != ESP_OK) {
         joyinside_log_err(TAG, "Failed to create timer worker");
@@ -267,6 +281,7 @@ esp_err_t iot_timer_init(void)
 
 int device_set_timer(uint32_t piid, uint32_t timestamp, uint32_t countdown_sec, bool on_off, bool valid)
 {
+    /* 校验子系统状态与属性槽位。 */
     if (!s_lock) {
         joyinside_log_err(TAG, "Set timer: subsystem not started");
         return -1;
@@ -277,6 +292,7 @@ int device_set_timer(uint32_t piid, uint32_t timestamp, uint32_t countdown_sec, 
         return -1;
     }
 
+    /* 持锁更新并保存定时器。 */
     xSemaphoreTake(s_lock, portMAX_DELAY);
     s_timers[slot].is_countdown  = (piid == XIOT_PIID_COUNTDOWN_TIMER);
     s_timers[slot].timestamp_sec = timestamp;
@@ -290,7 +306,7 @@ int device_set_timer(uint32_t piid, uint32_t timestamp, uint32_t countdown_sec, 
 
     joyinside_log_info(TAG, "Set timer slot=%d piid=%u ts=%u valid=%d", slot, (unsigned)piid, (unsigned)timestamp, (int)valid);
 
-    /* Wake the worker to recompute its next deadline against the new table. */
+    /* 唤醒任务并按新配置重算最近期限。 */
     if (s_worker) {
         xTaskNotifyGive(s_worker);
     }
@@ -299,6 +315,7 @@ int device_set_timer(uint32_t piid, uint32_t timestamp, uint32_t countdown_sec, 
 
 void iot_timer_prop_read_fill(uint32_t piid, xiot_prop_result_t *out)
 {
+    /* 校验输出参数与定时器槽位。 */
     if (!out) {
         return;
     }
@@ -316,6 +333,7 @@ void iot_timer_prop_read_fill(uint32_t piid, xiot_prop_result_t *out)
         return;
     }
 
+    /* 获取快照并构造组合属性。 */
     xSemaphoreTake(s_lock, portMAX_DELAY);
     iot_timer_prop_t snap = s_timers[slot];
     xSemaphoreGive(s_lock);
@@ -329,6 +347,7 @@ void iot_timer_prop_read_fill(uint32_t piid, xiot_prop_result_t *out)
 
 void iot_timer_prop_write(uint32_t piid, const xiot_prop_val_t *val, xiot_prop_result_t *result)
 {
+    /* 校验组合属性输入。 */
     if (!val || !result) {
         return;
     }
@@ -338,13 +357,14 @@ void iot_timer_prop_write(uint32_t piid, const xiot_prop_val_t *val, xiot_prop_r
         return;
     }
 
+    /* 解析定时器各字段并写入配置。 */
     uint32_t timestamp = 0;
     uint32_t countdown = 0;
     bool on_off = false;
     bool valid = false;
 
     xiot_props_t *props = val->p;
-    /* Cloud sends TIME/COUNTDOWN as INT32; keep this asymmetry (on-wire contract). */
+    /* 云端按协议以 INT32 下发时间与倒计时。 */
     for (int i = 0; i < props->prop_cnt; i++) {
         xiot_prop_info_t *pinfo = props->infos + i;
         xiot_prop_val_t *pval = props->vals + i;
@@ -382,7 +402,7 @@ void iot_timer_prop_write(uint32_t piid, const xiot_prop_val_t *val, xiot_prop_r
         return;
     }
 
-    /* Echo the new state back as a property change; combination is reused, not freed. */
+    /* 复用组合值向云端回报最新状态。 */
     void *client = iot_cloud_get_client();
     if (!client || !iot_cloud_is_connected()) {
         return;
@@ -406,6 +426,7 @@ void iot_timer_prop_write(uint32_t piid, const xiot_prop_val_t *val, xiot_prop_r
 
 void iot_timer_notify(void *client)
 {
+    /* 校验客户端并获取定时器快照。 */
     if (!client || !s_lock) {
         return;
     }
@@ -415,6 +436,7 @@ void iot_timer_notify(void *client)
     memcpy(snap, s_timers, sizeof(snap));
     xSemaphoreGive(s_lock);
 
+    /* 构造全部定时器属性通知。 */
     xiot_prop_info_t *infos = app_mem_calloc_psram(IOT_TIMER_MAX, sizeof(xiot_prop_info_t));
     xiot_prop_val_t *vals = app_mem_calloc_psram(IOT_TIMER_MAX, sizeof(xiot_prop_val_t));
     if (!infos || !vals) {
@@ -443,6 +465,7 @@ void iot_timer_notify(void *client)
         cJSON_Delete(notify);
     }
 
+    /* 释放通知使用的组合属性。 */
     for (int i = 0; i < IOT_TIMER_MAX; i++) {
         iot_timer_combination_release(&vals[i]);
     }

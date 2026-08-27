@@ -17,6 +17,7 @@ static char g_ota_firm_ver[IOT_OTA_FIRM_VER_MAX];
 
 void iot_ota_set_firm_ver(const char *ver)
 {
+    /* 保存 OTA 成功上报使用的固件版本。 */
     if (!ver) {
         g_ota_firm_ver[0] = '\0';
         return;
@@ -27,6 +28,7 @@ void iot_ota_set_firm_ver(const char *ver)
 
 void iot_ota_state_report(void *usr_data, int ota_state, int result, int percent)
 {
+    /* 根据 OTA 状态组装并发送对应云端事件。 */
     (void)usr_data;
     void *client = iot_cloud_get_client();
     if (!client || !iot_cloud_is_connected()) {
@@ -53,6 +55,7 @@ void iot_ota_state_report(void *usr_data, int ota_state, int result, int percent
     args[1].vals = &vals[1];
     args[1].val_cnt = 1;
 
+    /* 按失败、进度或成功状态填写事件参数。 */
     int eiid;
     switch (ota_state) {
     case OTA_STATE_FAIL:
@@ -90,6 +93,7 @@ void iot_ota_state_report(void *usr_data, int ota_state, int result, int percent
 
 int xiot_check_ota_message(xiot_props_t *p, xiot_ota_param_t *param)
 {
+    /* 遍历并校验 OTA 属性，填充升级参数。 */
     for (int i = 0; i < p->prop_cnt; i++) {
         int piid = p->infos[i].piid;
         if (piid == AC_PIID_UPDATE_FIRM) {
@@ -100,7 +104,7 @@ int xiot_check_ota_message(xiot_props_t *p, xiot_ota_param_t *param)
             strncpy(param->version, p->vals[i].s, sizeof(param->version) - 1);
             param->version[sizeof(param->version) - 1] = '\0';
         } else if (piid == AC_PIID_MD5) {
-            /* Tolerate a mistyped md5 (log and keep going). */
+            /* MD5 类型错误仅记录，不中止其余字段解析。 */
             if (p->vals[i].type != XIOT_PROPERTY_TYPE_STRING) {
                 joyinside_log_err(TAG, "piid(%d) md5 not string (%d)", AC_PIID_MD5, p->vals[i].type);
             } else {

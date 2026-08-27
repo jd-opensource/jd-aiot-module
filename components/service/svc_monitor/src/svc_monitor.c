@@ -51,8 +51,8 @@ static mon_ctx_t s_mon;
    on OOM or an empty snapshot. */
 static bool mon_sample_cpu(const mon_ctx_t *c, uint32_t out_idle[], uint32_t *out_total)
 {
-    /* +4 slack: a task may be created between counting and snapshotting; if the
-       array is too small uxTaskGetSystemState returns 0 and we skip this tick. */
+    /* 一次快照采集各核心空闲计数和总运行时间。 */
+    /* 预留任务新增余量，快照空间不足时跳过本轮。 */
     UBaseType_t cap = uxTaskGetNumberOfTasks() + 4;
     TaskStatus_t *arr = app_mem_alloc(sizeof(TaskStatus_t) * cap);
     if (!arr) {
@@ -86,6 +86,7 @@ static bool mon_sample_cpu(const mon_ctx_t *c, uint32_t out_idle[], uint32_t *ou
    STACK_WARN_FREE bytes; usStackHighWaterMark is in words (print bytes). */
 static void mon_check_stacks(mon_ctx_t *c)
 {
+    /* 查找栈余量最小的任务，并按恶化程度限频告警。 */
     UBaseType_t cap = uxTaskGetNumberOfTasks() + 4;
     TaskStatus_t *arr = app_mem_alloc(sizeof(TaskStatus_t) * cap);
     if (!arr) {
@@ -110,10 +111,7 @@ static void mon_check_stacks(mon_ctx_t *c)
     if (min_free >= STACK_WARN_FREE) {
         return;
     }
-    /* Re-warn only when the tightest task worsens beyond the dedup band:
-       either a different task became the tightest, or the same task's
-       high-water dropped by more than STACK_WARN_DEDUP_B since last time.
-       A stuck high-water (the common steady case) stays silent. */
+    /* 仅在最紧张任务变化或余量明显恶化时重新告警。 */
     bool same_task = (c->last_warn_name[0] != '\0' &&
                       strncmp(c->last_warn_name, min_name, sizeof(c->last_warn_name)) == 0);
     bool worsened = (c->last_warn_free == 0) ||
@@ -136,17 +134,18 @@ static void mon_check_stacks(mon_ctx_t *c)
    (free / min / largest). CPU shows "--" until the first full interval. */
 static void mon_report(mon_ctx_t *c)
 {
+    /* 计算采样窗口内的 CPU 负载和当前内存状态。 */
     uint32_t idle[NCORES], total;
     unsigned load0 = 0, load1 = 0;
     bool have_cpu = false;
     if (mon_sample_cpu(c, idle, &total)) {
         if (c->have_prev) {
-            uint32_t d_total = total - c->prev_total_rt;  /* unsigned: wrap-safe across the ~71min U32 rollover */
+            uint32_t d_total = total - c->prev_total_rt;  /* 无符号差值可跨越计数回绕 */
             if (d_total > 0) {
                 unsigned load[NCORES];
                 for (int core = 0; core < NCORES; core++) {
                     uint32_t d_idle = idle[core] - c->prev_idle_rt[core];
-                    /* d_idle can nudge past d_total by rounding at near-idle; clamp to 0% load. */
+                    /* 空闲计数因舍入超过总量时按 0% 负载处理。 */
                     load[core] = (d_idle >= d_total) ? 0u : (100u - (unsigned)((uint64_t)d_idle * 100u / d_total));
                 }
                 load0 = load[0];
@@ -156,9 +155,7 @@ static void mon_report(mon_ctx_t *c)
                 have_cpu = true;
             }
         }
-        /* Roll the baseline forward ONLY on a good sample; on a dropped sample
-           idle[]/total are undefined, so the next good tick just measures over a
-           longer window against the last valid baseline (ratio stays correct). */
+        /* 仅在有效采样后更新基线，失败时保留上次有效窗口。 */
         memcpy(c->prev_idle_rt, idle, sizeof(c->prev_idle_rt));
         c->prev_total_rt = total;
         c->have_prev = true;
@@ -173,8 +170,7 @@ static void mon_report(mon_ctx_t *c)
     int sram_free  = (int)heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
     int psram_free = (int)heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
 
-    /* Steady-state suppression: emit on meaningful CPU/memory change, or a
-       MON_STEADY_MS heartbeat. First sample always emits. */
+    /* 指标明显变化或到达心跳周期时才输出。 */
     int64_t now_ms = esp_timer_get_time() / 1000;
     bool cpu_changed = !c->report_inited
         || (have_cpu && (abs((int)load0 - (int)c->last_load[0]) >= MON_CPU_PCT
@@ -206,9 +202,9 @@ static void mon_report(mon_ctx_t *c)
 
 static void mon_task(void *arg)
 {
+    /* 以固定低频周期采集系统负载和任务栈余量。 */
     mon_ctx_t *c = (mon_ctx_t *)arg;
     for (;;) {
-        /* Fixed-cadence sampling at the lowest priority (barely perturbs the load). */
         vTaskDelay(pdMS_TO_TICKS(MON_INTERVAL_MS));
         mon_report(c);
         mon_check_stacks(c);
@@ -217,9 +213,9 @@ static void mon_task(void *arg)
 
 static esp_err_t svc_monitor_init(void *ctx)
 {
+    /* 缓存各核心空闲任务句柄作为 CPU 负载基线。 */
     mon_ctx_t *c = (mon_ctx_t *)ctx;
-    /* Idle tasks exist by the time services init (scheduler already running).
-       Handles are stable for the device's lifetime. */
+    /* 服务初始化时调度器已运行，空闲任务句柄保持稳定。 */
     for (int core = 0; core < NCORES; core++) {
         c->idle[core] = xTaskGetIdleTaskHandleForCore(core);
     }
@@ -229,6 +225,7 @@ static esp_err_t svc_monitor_init(void *ctx)
 
 static esp_err_t svc_monitor_start(void *ctx)
 {
+    /* 创建运行于 PSRAM 栈的低优先级监控任务。 */
     mon_ctx_t *c = (mon_ctx_t *)ctx;
     const app_task_spec_t spec = {
         .name        = "monitor",
@@ -236,7 +233,7 @@ static esp_err_t svc_monitor_start(void *ctx)
         .stack_bytes = APP_TASK_STACK_MONITOR,
         .priority    = APP_TASK_PRIO_MONITOR,
         .core_id     = APP_TASK_CORE_ANY,
-        .caps        = MALLOC_CAP_SPIRAM,   /* PSRAM stack */
+        .caps        = MALLOC_CAP_SPIRAM,   /* PSRAM 栈 */
     };
     return app_task_create(&spec, c, &c->task);
 }
@@ -252,5 +249,6 @@ static const app_service_t s_service = {
 
 const app_service_t *svc_monitor_service(void)
 {
+    /* 返回系统监控服务注册信息。 */
     return &s_service;
 }

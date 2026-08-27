@@ -27,26 +27,31 @@ static bool s_connected; /* link up/down; set from iot_msg's connect callback */
 
 bool iot_cloud_is_started(void)
 {
+    /* 返回云客户端启动状态。 */
     return s_started;
 }
 
 void *iot_cloud_get_client(void)
 {
+    /* 返回云客户端句柄。 */
     return s_ctx;
 }
 
 bool iot_cloud_is_connected(void)
 {
+    /* 返回云链路连接状态。 */
     return s_connected;
 }
 
 void iot_cloud_set_connected(bool connected)
 {
+    /* 更新云链路连接状态。 */
     s_connected = connected;
 }
 
 esp_err_t iot_cloud_start(void)
 {
+    /* 检查重复启动并分配持久连接参数。 */
     if (s_started) {
         return ESP_OK;
     }
@@ -58,6 +63,7 @@ esp_err_t iot_cloud_start(void)
     }
     memset(s_buf, 0, IOT_BUF_SIZE);
 
+    /* 读取设备身份与证书配置。 */
     char *cert = s_buf;
     char *key  = s_buf + IOT_DEV_CERT_MAX;
     char *url  = s_buf + IOT_DEV_CERT_MAX + IOT_DEV_KEY_MAX;
@@ -83,7 +89,7 @@ esp_err_t iot_cloud_start(void)
         goto fail;
     }
 
-    /* feature_version defaults to 1 when unset. */
+    /* 未配置时使用默认特性版本 1。 */
     uint8_t feature_version = 1;
     if (dev_info_get(KV_DEV_FEATURE_VERSION, (char *)&feature_version, sizeof(feature_version)) != ESP_OK) {
         joyinside_log_warn(TAG, "No feature version; using default 1");
@@ -94,7 +100,8 @@ esp_err_t iot_cloud_start(void)
     snprintf(url + used, IOT_URL_MAX - used, "/%s/%u/%u", did, (unsigned)pid, (unsigned)feature_version);
     joyinside_log_info(TAG, "Connect xiot cloud url: %s", url);
 
-    /* dev_type = (char *)&feature_version; xcp_client_new strdups it immediately. */
+    /* feature_version 的地址暂作 dev_type，客户端创建时立即复制。 */
+    /* 创建并启动云客户端。 */
     s_ctx = xcp_client_new(did, (const char *)&feature_version, cert, key);
     if (!s_ctx) {
         joyinside_log_err(TAG, "xcp_client_new failed");
@@ -116,6 +123,7 @@ esp_err_t iot_cloud_start(void)
     return ESP_OK;
 
 fail:
+    /* 失败时释放持久缓冲区。 */
     app_mem_free(s_buf);
     s_buf = NULL;
     return status;

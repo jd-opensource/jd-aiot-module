@@ -21,6 +21,7 @@ const char *TAG = "drv_us673";
 
 static uint16_t cias_checksum(const uint8_t *data, uint16_t data_len)
 {
+    /* 累加负载字节并截取低 16 位作为校验值。 */
     uint32_t sum = 0;
     for (int i = 0; i < data_len; i++) {
         sum += data[i];
@@ -30,6 +31,7 @@ static uint16_t cias_checksum(const uint8_t *data, uint16_t data_len)
 
 static void cias_log_frame(const char *dir, uint16_t cmd, const uint8_t *buf, int len)
 {
+    /* 有负载时最多格式化前 32 字节，避免日志过长。 */
     if (len > 0 && buf) {
         char hex[128] = {0};
         int copy = len < 32 ? len : 32;
@@ -48,6 +50,7 @@ static void cias_log_frame(const char *dir, uint16_t cmd, const uint8_t *buf, in
 bool cias_tx(uint16_t cmd, uint32_t fill, int len, const uint8_t *buf,
              bool ota_allowed, uint32_t owner_gen, TickType_t wait_ticks)
 {
+    /* 先检查运行状态、OTA 限制和帧参数，拒绝无效发送。 */
     if (!s_g.running || s_bridge_active || !s_g.tx_queue) {
         return false;
     }
@@ -59,6 +62,7 @@ bool cias_tx(uint16_t cmd, uint32_t fill, int len, const uint8_t *buf,
         return false;
     }
 
+    /* 组装 CIAS 帧头、负载及播放所有权信息。 */
     int total_len = sizeof(cias_head_t) + len;
     cias_tx_frame_t pkt = {0};
     cias_head_t *head = (cias_head_t *)pkt.frame;
@@ -92,6 +96,7 @@ bool cias_tx(uint16_t cmd, uint32_t fill, int len, const uint8_t *buf,
 
 void cias_send(uint16_t cmd, uint32_t fill, int len, const uint8_t *buf)
 {
+    /* 以当前 owner 非阻塞发送普通 CIAS 帧。 */
     (void)cias_tx(cmd, fill, len, buf, false, UINT32_MAX, 0);
 }
 
@@ -99,27 +104,32 @@ void cias_send(uint16_t cmd, uint32_t fill, int len, const uint8_t *buf)
    owner 指定控制帧。核心逻辑均在 cias_tx。 */
 bool cias_send_ex(uint16_t cmd, uint32_t fill, int len, const uint8_t *buf, bool ota_allowed)
 {
+    /* 按调用方指定的 OTA 放行策略发送普通帧。 */
     return cias_tx(cmd, fill, len, buf, ota_allowed, UINT32_MAX, 0);
 }
 
 bool cias_send_control_wait(uint16_t cmd, TickType_t wait_ticks)
 {
+    /* 在限定时间内等待控制帧进入发送队列。 */
     return cias_tx(cmd, DEF_FILL, 0, NULL, false, UINT32_MAX, wait_ticks);
 }
 
 bool cias_send_owner_control(uint16_t cmd, uint32_t owner_gen)
 {
+    /* 使用指定 owner 代次非阻塞发送控制帧。 */
     return cias_tx(cmd, DEF_FILL, 0, NULL, false, owner_gen, 0);
 }
 
 void drv_us673_cias_send_raw(uint16_t cmd, const uint8_t *data, uint16_t len)
 {
+    /* 按命令字识别 OTA 帧并转入统一发送路径。 */
     bool ota_frame = (cmd & 0xFF00) == 0x0500;
     cias_send_ex(cmd, DEF_FILL, len, data, ota_frame);
 }
 
 void drv_us673_set_ota_frame_handler(drv_us673_ota_frame_cb_t cb, void *ctx)
 {
+    /* 保存 OTA 帧回调及其上下文。 */
     s_ota_frame_cb = cb;
     s_ota_frame_ctx = ctx;
 }
@@ -128,17 +138,20 @@ void drv_us673_set_ota_frame_handler(drv_us673_ota_frame_cb_t cb, void *ctx)
 
 void drv_us673_set_bridge_host_sink(drv_us673_host_sink_cb_t cb)
 {
+    /* 保存桥接数据的主机接收回调。 */
     s_bridge_host_sink = cb;
 }
 
 bool drv_us673_bridge_active(void)
 {
+    /* 返回当前桥接透传状态。 */
     return s_bridge_active;
 }
 
 /* Bridged stream must stay pure CIAS bytes; swallow all ESP_LOG output. */
 static int bridge_silent_vprintf(const char *fmt, va_list ap)
 {
+    /* 丢弃桥接期间的全部 ESP 日志输出。 */
     (void)fmt;
     (void)ap;
     return 0;
@@ -146,6 +159,7 @@ static int bridge_silent_vprintf(const char *fmt, va_list ap)
 
 void drv_us673_bridge_enter(void)
 {
+    /* 串行检查桥接、OTA 和工厂模式，避免切换冲突。 */
     if (!s_g.tx_mutex) {
         return;
     }
@@ -154,12 +168,13 @@ void drv_us673_bridge_enter(void)
         xSemaphoreGive(s_g.tx_mutex);
         return;
     }
+    /* 关闭日志并初始化桥接状态，保持 UART 字节流纯净。 */
     esp_log_level_set("*", ESP_LOG_NONE);
     esp_log_set_vprintf(bridge_silent_vprintf);
     s_bridge_last_us = esp_timer_get_time();
     s_bridge_exit_match = 0;
     s_bridge_active = true;
-    /* Flush queued CIAS frames while the TX task is excluded. */
+    /* TX 任务被互斥锁隔离时清空待发 CIAS 帧。 */
     if (s_g.tx_queue) {
         xQueueReset(s_g.tx_queue);
     }
@@ -168,10 +183,11 @@ void drv_us673_bridge_enter(void)
 
 void drv_us673_bridge_forward(const uint8_t *data, int len)
 {
+    /* 仅在桥接有效且存在数据时执行透传。 */
     if (!s_bridge_active || len <= 0) {
         return;
     }
-    /* Match exit magic across reads (split-safe); full match -> restart. */
+    /* 跨分片匹配退出魔数，完整命中后重启。 */
     for (int i = 0; i < len; i++) {
         if (data[i] == BRIDGE_EXIT_MAGIC[s_bridge_exit_match]) {
             if (++s_bridge_exit_match >= sizeof(BRIDGE_EXIT_MAGIC)) {
@@ -181,12 +197,14 @@ void drv_us673_bridge_forward(const uint8_t *data, int len)
             s_bridge_exit_match = (data[i] == BRIDGE_EXIT_MAGIC[0]) ? 1 : 0;
         }
     }
+    /* 将原始数据写入 UART，并刷新桥接活动时间。 */
     uart_write_bytes(CIAS_UART_NUM, data, len);
     s_bridge_last_us = esp_timer_get_time();
 }
 
 void cias_tx_task(void *arg)
 {
+    /* 持续从队列取帧，停止运行时退出任务。 */
     (void)arg;
     cias_tx_frame_t pkt;
     while (1) {
@@ -196,6 +214,7 @@ void cias_tx_task(void *arg)
             }
             continue;
         }
+        /* 串行校验桥接、OTA 和 owner 状态，丢弃已失效帧。 */
         xSemaphoreTake(s_g.tx_mutex, portMAX_DELAY);
         if (!s_g.running) {
             xSemaphoreGive(s_g.tx_mutex);
@@ -208,6 +227,7 @@ void cias_tx_task(void *arg)
             xSemaphoreGive(s_g.tx_mutex);
             continue;
         }
+        /* 通过 UART 发出有效帧，数据类高频帧不打印日志。 */
         uart_write_bytes(CIAS_UART_NUM, pkt.frame, pkt.total_len);
         xSemaphoreGive(s_g.tx_mutex);
         if (h->type != BYLE_CODEC_PLAY_DATA_RECV && h->type != BYLE_CODEC_OTA_DATA) {
@@ -220,25 +240,24 @@ void cias_tx_task(void *arg)
 /* Poll GET_VERSION (250 ms, 5 s cap) for ready, then push codec config. */
 void cias_config_after_ready(void)
 {
+    /* 周期查询版本，最多等待 5 秒确认 US673 就绪。 */
     bool ready = false;
     for (int i = 0; i < 20; i++) {
         xSemaphoreTake(s_g.audio_ready_sem, 0);
-        s_g.version_query_pending = true;   /* the next 0x050C belongs to this handshake */
+        s_g.version_query_pending = true;   /* 下一条 0x050C 属于本次握手 */
         cias_send(BYLE_CODEC_CIAS_GET_VERSION, DEF_FILL, 0, NULL);
         if (xSemaphoreTake(s_g.audio_ready_sem, pdMS_TO_TICKS(250)) == pdTRUE) {
             ready = true;
             break;
         }
     }
-    /* version_query_pending 不在此清零:0x0516/0x0601 应答会喂满 ready_sem 触发
-       上方 break,但 US673 完成 init 的真标志是紧随其后的 0x050C(byle_codec_init
-       必发)。pending 留给 0x050C 消费清零——否则 0x0516 先关窗,迟到的 0x050C 落
-       窗外被误判为 mid-session 重启(挂 stale us673_restarted,书开播误触发自愈)。 */
+    /* pending 留给 0x050C 清零，避免其他就绪应答先到时将迟到的 0x050C 误判为运行中重启。 */
     if (ready) {
         joyinside_log_info(TAG, "US673 ready");
     } else {
         joyinside_log_warn(TAG, "US673 did not answer version query in 5s, pushing config anyway");
     }
+    /* 无论握手结果如何，下发编解码配置并恢复唤醒设置。 */
     uint32_t dec = CIAS_DEC_TYPE_MP3;
     cias_send(BYLE_CODEC_SET_DEC_TYPE, DEF_FILL, 4, (uint8_t *)&dec);
     uint32_t enc = CIAS_ENC_TYPE_OPUS;
@@ -249,15 +268,15 @@ void cias_config_after_ready(void)
 
 bool cias_queue_mic_stop(bool ota_allowed)
 {
-    /* EXIT_WAKE_UP is a one-shot control frame: unlike playback data, US673
-       cannot request it again, so wait for queue capacity instead of dropping it. */
+    /* EXIT_WAKE_UP 是不可重发的一次性控制帧，需等待队列容量而非直接丢弃。 */
     if (!s_g.running || s_bridge_active || !s_g.tx_queue) {
         return false;
     }
     if (s_g.ota_running && !ota_allowed) {
-        return true;   /* OTA takeover already queued the definitive MIC stop */
+        return true;   /* OTA 接管流程已排入最终的麦克风停止帧 */
     }
 
+    /* 构造允许按需穿越 OTA 状态的停止采集帧。 */
     cias_tx_frame_t pkt = {0};
     cias_head_t *head = (cias_head_t *)pkt.frame;
     head->magic = CIAS_STANDARD_MAGIC;
@@ -278,6 +297,7 @@ bool cias_queue_mic_stop(bool ota_allowed)
 
 static void cias_command_handler(uint16_t cmd, const uint8_t *data, uint16_t len)
 {
+    /* 过滤高频数据帧后记录命令，并按类型分发处理。 */
     if (cmd != BYLE_CODEC_PCM_MIDDLE && cmd != BYLE_CODEC_PLAY_DATA_GET &&
         cmd != BYLE_CODEC_OTA_DATA_OK) {
         cias_log_frame("RX", cmd, data, len);
@@ -285,15 +305,14 @@ static void cias_command_handler(uint16_t cmd, const uint8_t *data, uint16_t len
 
     switch (cmd) {
         case BYLE_CODEC_WAKE_UP:
-            /* Factory audio: tone stops recording (EXIT_WAKE_UP); loopback ignores. */
+            /* 工厂音频模式下，提示音停止录音，回环模式保持录音。 */
             if (s_g.factory_tone) {
                 if (s_g.factory_tone != FACTORY_LOOPBACK) {
                     cias_send(BYLE_CODEC_EXIT_WAKE_UP, DEF_FILL, 0, NULL);
                 }
                 break;
             }
-            /* OTA in progress: ignore the wake — no event, dialog, or prompt,
-               whose CIAS frames could corrupt the OTA transfer on UART2. */
+            /* OTA 期间忽略唤醒，避免事件和提示音帧干扰 UART2 传输。 */
             if (s_g.ota_running) {
                 joyinside_log_warn(TAG, "OTA in progress, ignoring wake");
                 break;
@@ -302,8 +321,7 @@ static void cias_command_handler(uint16_t cmd, const uint8_t *data, uint16_t len
                 cias_send(BYLE_CODEC_EXIT_WAKE_UP, DEF_FILL, 0, NULL);
                 break;
             }
-            /* Prox wakeup: new US673 firmware carries the wake-word energy RMS
-               as a 4-byte float32 payload; old fw sends len=0 -> invalid. */
+            /* 新固件用 4 字节 float32 携带唤醒词能量，旧固件无负载。 */
             s_g.wake_rms_valid = (len == sizeof(float));
             if (s_g.wake_rms_valid) {
                 memcpy(&s_g.wake_rms, data, sizeof(float));
@@ -320,27 +338,26 @@ static void cias_command_handler(uint16_t cmd, const uint8_t *data, uint16_t len
             if (s_g.ota_running) {
                 break;
             }
-            /* Loopback: raw mic PCM goes straight to the play ring, bypassing
-               the dialog gating below. */
+            /* 回环模式将麦克风 PCM 直接写入播放环，跳过对话门控。 */
             if (s_g.factory_tone == FACTORY_LOOPBACK) {
                 xSemaphoreTake(s_g.play_mutex, portMAX_DELAY);
                 play_ring_write(data, len);
-                play_serve_get_locked();   /* flush back immediately if a GET is parked */
+                play_serve_get_locked();   /* 若已有 GET 等待则立即回送 */
                 xSemaphoreGive(s_g.play_mutex);
                 break;
             }
             if (len > ENCODE_DATA_MAX_LEN) {
                 break;
             }
-            /* Drop uplink until a dialog session is active (mic left open across restart). */
+            /* 对话未激活时丢弃上行，避免重启后残留的麦克风数据。 */
             if (!cb_chat_active()) {
                 break;
             }
-            /* Half-duplex: drop uplink from ASR-final until the reply finishes. */
+            /* 半双工模式从 ASR 结束到回复完成期间禁止上行。 */
             if (!s_g.multi_dialogue && s_g.cloud.hd_block) {
                 break;
             }
-            /* Single-turn: suppress MIC uplink while any local prompt owns the player. */
+            /* 单轮模式播放本地提示音时禁止麦克风上行。 */
             if (!s_g.multi_dialogue && play_is_prompt(s_g.play)) {
                 break;
             }
@@ -401,10 +418,10 @@ static void cias_command_handler(uint16_t cmd, const uint8_t *data, uint16_t len
                 xSemaphoreGive(s_g.audio_ready_sem);
             }
             break;
-        case 0x050C: { /* US673 AT-version report "2.0.9" (only sent by byle_codec_init) */
+        case 0x050C: { /* US673 AT 版本上报“2.0.9”，仅由 byle_codec_init 发送 */
             bool restarted = false;
             if (s_g.version_query_pending) {
-                s_g.version_query_pending = false;   /* boot handshake: expected */
+                s_g.version_query_pending = false;   /* 启动握手的预期应答 */
             } else {
                 s_g.us673_restarted = true;
                 restarted = true;
@@ -427,10 +444,12 @@ static void cias_command_handler(uint16_t cmd, const uint8_t *data, uint16_t len
 
 static void cias_frame_feed(const uint8_t *buf, int len)
 {
+    /* 按解析状态逐段消费 UART 输入。 */
     int i = 0;
     while (i < len) {
         switch (s_g.parse.state) {
             case PARSE_STATE_MAGIC:
+                /* 搜索完整魔数，并保留可能的跨分片前缀。 */
                 s_g.parse.buf[s_g.parse.index++] = buf[i++];
                 if (s_g.parse.index == 4) {
                     static const uint8_t magic_le[4] = {0xA5, 0xA5, 0x5A, 0x5A};
@@ -454,6 +473,7 @@ static void cias_frame_feed(const uint8_t *buf, int len)
                 }
                 break;
             case PARSE_STATE_HEADER:
+                /* 收齐帧头后校验长度，并选择直接分发或继续收负载。 */
                 s_g.parse.buf[s_g.parse.index++] = buf[i++];
                 if (s_g.parse.index == sizeof(cias_head_t)) {
                     memcpy(&s_g.parse.header, s_g.parse.buf, sizeof(cias_head_t));
@@ -472,6 +492,7 @@ static void cias_frame_feed(const uint8_t *buf, int len)
                 }
                 break;
             case PARSE_STATE_DATA: {
+                /* 分片收齐负载，校验通过后分发并复位解析器。 */
                 int frame_total = sizeof(cias_head_t) + s_g.parse.header.len;
                 int need = frame_total - s_g.parse.index;
                 int avail = len - i;
@@ -499,6 +520,7 @@ static void cias_frame_feed(const uint8_t *buf, int len)
 
 void cias_rx_task(void *arg)
 {
+    /* 分配 UART 接收缓冲，失败则结束任务。 */
     (void)arg;
     uint8_t *rx_buf = app_mem_alloc(CIAS_UART_BUF_SIZE);
     if (!rx_buf) {
@@ -506,11 +528,11 @@ void cias_rx_task(void *arg)
         vTaskDelete(NULL);
         return;
     }
+    /* 持续读取 UART；桥接模式透传，否则交给 CIAS 解析器。 */
     while (s_g.running) {
         int len = uart_read_bytes(CIAS_UART_NUM, rx_buf, CIAS_UART_BUF_SIZE, pdMS_TO_TICKS(10));
         if (s_bridge_active) {
-            /* Bridged: forward raw UART2 bytes to the host sink, no parsing;
-               restart after ~30 s without byte activity. */
+            /* 桥接时原样转发 UART2 数据，约 30 秒无字节活动则重启。 */
             if (len > 0) {
                 if (s_bridge_host_sink) {
                     s_bridge_host_sink(rx_buf, len);
@@ -533,6 +555,7 @@ void cias_rx_task(void *arg)
 
 static void us673_power_gpio_init(void)
 {
+    /* 将 US673 电源引脚配置为无上下拉的普通输出。 */
     gpio_config_t io_conf = {
         .pin_bit_mask = 1ULL << US673_POWER_PIN,
         .mode = GPIO_MODE_OUTPUT,
@@ -545,15 +568,17 @@ static void us673_power_gpio_init(void)
 
 void drv_us673_power_on(void)
 {
+    /* 解除保持并拉低电源控制脚，开启 US673。 */
     gpio_hold_dis(US673_POWER_PIN);
     us673_power_gpio_init();
-    gpio_set_level(US673_POWER_PIN, 0);   /* low = on */
+    gpio_set_level(US673_POWER_PIN, 0);   /* 低电平开启 */
 }
 
 void drv_us673_power_off(void)
 {
+    /* 拉高电源控制脚，并在深睡期间保持关机电平。 */
     us673_power_gpio_init();
-    gpio_set_level(US673_POWER_PIN, 1);   /* high = off */
+    gpio_set_level(US673_POWER_PIN, 1);   /* 高电平关闭 */
     gpio_hold_en(US673_POWER_PIN);
     gpio_deep_sleep_hold_en();
 }

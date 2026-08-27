@@ -37,80 +37,73 @@
 
 #define AT_PACKET_BUFFER_SIZE   1024
 #define AT_MIN_PACKET_SIZE      9
-#define AT_HEADER_0             0x41   /* 'A' */
-#define AT_HEADER_1             0x54   /* 'T' */
+#define AT_HEADER_0             0x41   /* 字符 'A' */
+#define AT_HEADER_1             0x54   /* 字符 'T' */
 #define AT_PROTOCOL_HEADER      0x4154
 #define AT_PROTOCOL_VERSION     0x0001
 #define AT_TX_QUEUE_LEN         10
-#define AT_USJ_RX_BUF_SIZE      2048   /* USB-JTAG driver RX buffer */
-#define AT_USJ_STALE_TICKS      75     /* ~1.5s of no bytes -> flush partial frame */
+#define AT_USJ_RX_BUF_SIZE      2048   /* USB-JTAG 驱动接收缓冲区容量 */
+#define AT_USJ_STALE_TICKS      75     /* 连续约 1.5 秒无数据时刷新残帧 */
 
-/* XMODEM transmit-mode poll cadence: the transmitter is a poll-driven state
-   machine, so the RX task steps it in a loop; 10 ms matches the wire time of
-   one 128-byte block at 115200 baud (1K blocks take ~89 ms, so ACKs are
-   picked up with ample margin). */
+/* 发送器由接收任务轮询推进，10 ms 兼顾 128 字节块线速和 ACK 响应。 */
 #define AT_XMODEM_POLL_MS       10
 
 static const char *TAG = "drv_at_uart";
 
 typedef enum {
-    AT_UART_MODE_AT = 0,   /*!< Normal framed AT command traffic */
-    AT_UART_MODE_XMODEM,   /*!< Exclusive XMODEM firmware transmit */
+    AT_UART_MODE_AT = 0,   /*!< 普通 AT 协议帧模式 */
+    AT_UART_MODE_XMODEM,   /*!< XMODEM 固件独占发送模式 */
 } at_uart_mode_t;
 
 typedef struct {
-    uint8_t  buffer[AT_PACKET_BUFFER_SIZE];
-    uint16_t write_pos;
-    uint16_t read_pos;
-    uint16_t data_len;
+    uint8_t  buffer[AT_PACKET_BUFFER_SIZE]; /* 环形接收缓冲区 */
+    uint16_t write_pos;                     /* 下一字节写入位置 */
+    uint16_t read_pos;                      /* 下一字节读取位置 */
+    uint16_t data_len;                      /* 当前有效数据长度 */
 } packet_buffer_t;
 
 typedef struct {
-    uint16_t         action_id;
-    uint16_t         rsp_action_id;
-    uint8_t          payload[AT_UART_PAYLOAD_MAX];
-    uint16_t         payload_len;
-    uint32_t              timeout_ms;
-    at_uart_pre_send_cb_t pre_send;
-    at_uart_rsp_cb_t      rsp_cb;
-    void                 *user_data;
+    uint16_t         action_id;     /* 待发送命令 ID */
+    uint16_t         rsp_action_id; /* 期望响应命令 ID */
+    uint8_t          payload[AT_UART_PAYLOAD_MAX]; /* 命令载荷 */
+    uint16_t         payload_len;   /* 命令载荷长度 */
+    uint32_t              timeout_ms; /* 响应等待超时时间 */
+    at_uart_pre_send_cb_t pre_send; /* 发送前回调 */
+    at_uart_rsp_cb_t      rsp_cb;   /* 响应结果回调 */
+    void                 *user_data; /* 回调上下文 */
 } at_uart_cmd_t;
 
 static struct {
-    bool               running;
-    packet_buffer_t    rx_buffer;
-    packet_buffer_t    usj_buffer;
-    bool               usj_installed;
-    QueueHandle_t      tx_queue;
-    at_uart_cmd_t      current_cmd;
-    bool               waiting_rsp;
-    at_uart_async_cb_t async_cb;
-    void              *async_ctx;
-    TaskHandle_t       send_task;
-    SemaphoreHandle_t  rsp_lock;
-    /* XMODEM transmit mode: `mode` is read locklessly on TX paths (aligned enum
-       read is atomic); transitions and the transmitter handle are serialised by
-       xmodem_lock, because the enter handler can run on either RX task (UART1 or
-       the USB-JTAG mirror). The transfer loop itself runs only on the UART1 task. */
-    volatile at_uart_mode_t   mode;
-    SemaphoreHandle_t         xmodem_lock;
-    int                       xmodem_fd;
-    size_t                    xmodem_size;   /* block-aligned transmit size */
-    xmodem_handle_t           xmodem;
-    /* Streaming source (upgrade passthrough): when set, blocks come from the
-       callback instead of the file; valid only while xmodem is active. */
-    at_uart_xmodem_stream_cb_t xmodem_stream_cb;
-    void                      *xmodem_stream_ctx;
-    at_uart_xmodem_done_cb_t  xmodem_done_cb;
-    void                     *xmodem_done_ctx;
-    /* US673 LOTA bridge: while raw_active() the USB-JTAG task forwards raw PC
-       bytes to raw_sink (-> US673 UART2) instead of AT-framing. */
-    drv_at_uart_raw_active_cb_t raw_active;
-    drv_at_uart_raw_sink_cb_t   raw_sink;
+    bool               running;      /* 收发任务运行标志 */
+    packet_buffer_t    rx_buffer;    /* UART 接收环形缓冲区 */
+    packet_buffer_t    usj_buffer;   /* USB-JTAG 接收环形缓冲区 */
+    bool               usj_installed; /* USB-JTAG 驱动是否已安装 */
+    QueueHandle_t      tx_queue;      /* AT 命令发送队列 */
+    at_uart_cmd_t      current_cmd;   /* 当前等待响应的命令 */
+    bool               waiting_rsp;   /* 是否正在等待命令响应 */
+    at_uart_async_cb_t async_cb;      /* 异步消息回调 */
+    void              *async_ctx;     /* 异步消息回调上下文 */
+    TaskHandle_t       send_task;     /* AT 命令发送任务 */
+    SemaphoreHandle_t  rsp_lock;      /* 响应等待状态互斥锁 */
+    /* 模式由发送路径无锁读取，切换和发送器句柄由 xmodem_lock 串行保护。 */
+    volatile at_uart_mode_t   mode;             /* 当前传输模式 */
+    SemaphoreHandle_t         xmodem_lock;      /* XMODEM 状态互斥锁 */
+    int                       xmodem_fd;        /* 本地固件文件描述符 */
+    size_t                    xmodem_size;      /* 按块对齐的发送长度 */
+    xmodem_handle_t           xmodem;           /* XMODEM 发送器句柄 */
+    /* 设置流回调后从回调按块取数，仅在 XMODEM 运行期间有效。 */
+    at_uart_xmodem_stream_cb_t xmodem_stream_cb; /* 流式固件读取回调 */
+    void                      *xmodem_stream_ctx; /* 流式读取上下文 */
+    at_uart_xmodem_done_cb_t  xmodem_done_cb;   /* 传输完成回调 */
+    void                     *xmodem_done_ctx;   /* 传输完成回调上下文 */
+    /* 本地刷机桥接期间，USB-JTAG 原始数据直接转发到 US673 UART。 */
+    drv_at_uart_raw_active_cb_t raw_active;      /* 原始透传状态回调 */
+    drv_at_uart_raw_sink_cb_t   raw_sink;        /* 原始透传数据接收回调 */
 } s_g;
 
 static uint8_t at_checksum(const uint8_t *data, uint16_t length)
 {
+    /* 累加数据字节并截取低八位。 */
     uint8_t sum = 0;
     for (int i = 0; i < length; i++) {
         sum += data[i];
@@ -118,10 +111,11 @@ static uint8_t at_checksum(const uint8_t *data, uint16_t length)
     return sum & 0xFF;
 }
 
-/* ── request/response bookkeeping (rsp_lock protects waiting_rsp/current_cmd) ─ */
+/* ── 请求/响应状态（rsp_lock 保护 waiting_rsp 和 current_cmd）─────────────── */
 
 static bool claim_pending_rsp(uint16_t action_id, at_uart_cmd_t *cmd_out)
 {
+    /* 在锁内认领匹配响应并清除等待状态。 */
     bool claimed = false;
     xSemaphoreTake(s_g.rsp_lock, portMAX_DELAY);
     if (s_g.waiting_rsp && action_id == s_g.current_cmd.rsp_action_id) {
@@ -139,6 +133,7 @@ static bool claim_pending_rsp(uint16_t action_id, at_uart_cmd_t *cmd_out)
 
 static bool timeout_claim_rsp(at_uart_cmd_t *cmd_out)
 {
+    /* 在锁内认领超时请求并清除等待状态。 */
     bool claimed = false;
     xSemaphoreTake(s_g.rsp_lock, portMAX_DELAY);
     if (s_g.waiting_rsp) {
@@ -156,6 +151,7 @@ static bool timeout_claim_rsp(at_uart_cmd_t *cmd_out)
 
 static bool at_send_frame(const at_uart_cmd_t *cmd)
 {
+    /* 按协议字段组装完整 AT 帧。 */
     uint8_t frame[AT_UART_PAYLOAD_MAX + 16] = {0};
     int idx = 0;
     frame[idx++] = AT_HEADER_0;
@@ -176,8 +172,7 @@ static bool at_send_frame(const at_uart_cmd_t *cmd)
     joyinside_log_printf_hex(JOYINSIDE_LOG_LEVEL_INFO, frame, idx);
     int wr = uart_write_bytes(AT_UART_NUM, frame, idx);
     if (wr != idx) {
-        /* Honest result (review D1): a short write means the frame did NOT
-           go out whole — report it instead of pretending success. */
+        /* 短写表示帧未完整发出，必须如实报告失败。 */
         joyinside_log_warn(TAG, "TX short write %d/%d, frame dropped", wr, idx);
     }
     if (s_g.usj_installed) {
@@ -186,20 +181,23 @@ static bool at_send_frame(const at_uart_cmd_t *cmd)
     return wr == idx;
 }
 
-/* ── RX ring buffer ──────────────────────────────────────────────────────── */
+/* ── 接收环形缓冲区 ─────────────────────────────────────────────────────── */
 
 static void buffer_init(packet_buffer_t *buf)
 {
+    /* 清空环形缓冲区状态。 */
     memset(buf, 0, sizeof(packet_buffer_t));
 }
 
 static uint16_t buffer_available_space(packet_buffer_t *buf)
 {
+    /* 返回环形缓冲区剩余容量。 */
     return AT_PACKET_BUFFER_SIZE - buf->data_len;
 }
 
 static void buffer_append(packet_buffer_t *buf, const uint8_t *data, uint16_t len)
 {
+    /* 按剩余容量裁剪后写入环形缓冲区。 */
     if (len == 0) {
         return;
     }
@@ -217,6 +215,7 @@ static void buffer_append(packet_buffer_t *buf, const uint8_t *data, uint16_t le
 
 static uint16_t buffer_peek(packet_buffer_t *buf, uint8_t *data, uint16_t max_len)
 {
+    /* 从读指针复制数据但不消费。 */
     uint16_t to_read = (max_len < buf->data_len) ? max_len : buf->data_len;
     uint16_t pos = buf->read_pos;
     for (uint16_t i = 0; i < to_read; i++) {
@@ -228,6 +227,7 @@ static uint16_t buffer_peek(packet_buffer_t *buf, uint8_t *data, uint16_t max_le
 
 static void buffer_consume(packet_buffer_t *buf, uint16_t len)
 {
+    /* 推进读指针并扣减有效数据长度。 */
     if (len > buf->data_len) {
         len = buf->data_len;
     }
@@ -237,14 +237,14 @@ static void buffer_consume(packet_buffer_t *buf, uint16_t len)
 
 static int find_complete_packet(packet_buffer_t *buf, uint16_t *packet_len)
 {
+    /* 循环扫描帧头，遇到无效声明时消费数据后重新同步。 */
     for (;;) {
         uint16_t available = buf->data_len;
         if (available < AT_MIN_PACKET_SIZE) {
             return -1;
         }
         uint16_t i = 0;
-        /* Inner scan; both consume branches (bad version / oversize claim) move
-           read_pos, so break and let the outer loop rescan with fresh state. */
+        /* 内层分支消费数据后，外层按新读指针重新扫描。 */
         for (; i <= available - AT_MIN_PACKET_SIZE; i++) {
             uint16_t peek_pos = (buf->read_pos + i) % AT_PACKET_BUFFER_SIZE;
             uint8_t h0 = buf->buffer[peek_pos];
@@ -252,14 +252,14 @@ static int find_complete_packet(packet_buffer_t *buf, uint16_t *packet_len)
             if (h0 != AT_HEADER_0 || h1 != AT_HEADER_1) {
                 continue;
             }
-            /* Header to len field end = min frame size - checksum. */
+            /* 帧头至长度字段末尾比最小帧少一个校验字节。 */
             if (available - i < AT_MIN_PACKET_SIZE - 1) {
                 return -1;
             }
             uint8_t v0 = buf->buffer[(peek_pos + 2) % AT_PACKET_BUFFER_SIZE];
             uint8_t v1 = buf->buffer[(peek_pos + 3) % AT_PACKET_BUFFER_SIZE];
             if (v0 != 0x00 || v1 != 0x01) {
-                buffer_consume(buf, i + 2);   /* bad version: drop past this header, rescan */
+                buffer_consume(buf, i + 2);   /* 版本错误：越过帧头后重扫 */
                 joyinside_log_warn(TAG, "Discarded %d bytes: bad version", i + 2);
                 break;
             }
@@ -268,7 +268,7 @@ static int find_complete_packet(packet_buffer_t *buf, uint16_t *packet_len)
                                    buf->buffer[(len_pos + 1) % AT_PACKET_BUFFER_SIZE];
             uint16_t total = AT_MIN_PACKET_SIZE + payload_len;
             if (total > AT_PACKET_BUFFER_SIZE) {
-                buffer_consume(buf, AT_MIN_PACKET_SIZE);   /* bogus header: drop it, rescan */
+                buffer_consume(buf, AT_MIN_PACKET_SIZE);   /* 长度非法：丢弃伪帧头后重扫 */
                 joyinside_log_warn(TAG, "Discarded oversize packet claim (len=%d)", payload_len);
                 break;
             }
@@ -279,22 +279,22 @@ static int find_complete_packet(packet_buffer_t *buf, uint16_t *packet_len)
                 *packet_len = total;
                 return 0;
             }
-            return -1;   /* incomplete, wait for more */
+            return -1;   /* 帧未收全，等待后续数据 */
         }
         if (i > available - AT_MIN_PACKET_SIZE) {
-            /* Inner loop ended with no header: keep the last MIN-1 bytes (a
-               possible partial frame), drop the rest. */
+            /* 无帧头时仅保留可能构成半帧头的末尾字节。 */
             if (available > AT_MIN_PACKET_SIZE - 1) {
                 buffer_consume(buf, available - (AT_MIN_PACKET_SIZE - 1));
             }
             return -1;
         }
-        /* Inner loop broke on a consume: buffer updated, rescan from the top. */
+        /* 已消费无效数据，回到顶部重新扫描。 */
     }
 }
 
 static void on_frame_received(const uint8_t *data, uint16_t length)
 {
+    /* 校验帧头、版本、长度和校验和，再分发响应。 */
     if (data == NULL || length < 9) {
         joyinside_log_err(TAG, "RX drop: frame too short (%d)", length);
         return;
@@ -324,6 +324,7 @@ static void on_frame_received(const uint8_t *data, uint16_t length)
     joyinside_log_info(TAG, "RX action=0x%04X len=%d frame=%d", action_id, payload_len, length);
     joyinside_log_printf_hex(JOYINSIDE_LOG_LEVEL_INFO, data, length);
 
+    /* 匹配待响应命令；未匹配时按异步事件分发。 */
     const uint8_t *payload = (payload_len > 0) ? &data[8] : NULL;
     at_uart_cmd_t rsp_cmd = {0};
     if (claim_pending_rsp(action_id, &rsp_cmd)) {
@@ -340,14 +341,14 @@ static void on_frame_received(const uint8_t *data, uint16_t length)
     }
 }
 
-/* ── XMODEM transmit mode ────────────────────────────────────────────────── */
+/* ── XMODEM 发送模式 ────────────────────────────────────────────────────── */
 
-/* Transmitter callbacks (ported from the reference xmodem_ota.c): drive
-   UART1 and the open firmware fd directly; the xmodem lib polls them from the RX
-   task via xmodem_transmit_process(). */
+/* 发送器回调直接操作 UART1 和已打开的固件文件，接收任务通过
+   xmodem_transmit_process() 轮询驱动。 */
 
 static int xmodem_uart_write(const uint32_t len, uint8_t *data, uint8_t *write_status)
 {
+    /* 向 UART 写入 XMODEM 数据并返回完整写入状态。 */
     int ret = uart_write_bytes(AT_UART_NUM, (const char *)data, len);
     *write_status = (ret == (int)len);
     return ret;
@@ -355,6 +356,7 @@ static int xmodem_uart_write(const uint32_t len, uint8_t *data, uint8_t *write_s
 
 static int xmodem_uart_read(const uint32_t len, uint8_t *data, uint32_t *read_size)
 {
+    /* 按轮询周期读取 XMODEM 应答数据。 */
     int ret = uart_read_bytes(AT_UART_NUM, data, len, pdMS_TO_TICKS(AT_XMODEM_POLL_MS));
     if (ret > 0) {
         *read_size = ret;
@@ -366,8 +368,7 @@ static int xmodem_uart_read(const uint32_t len, uint8_t *data, uint32_t *read_si
 
 static int xmodem_get_fireware_data(const uint32_t offset, uint8_t *buffer, size_t buffer_size)
 {
-    /* Streaming source (upgrade passthrough): the callback fills the block
-       (waiting for download data as needed) and reports source failures. */
+    /* 优先从流回调按需取块，否则读取固件文件并补齐末块。 */
     if (s_g.xmodem_stream_cb) {
         return s_g.xmodem_stream_cb(offset, buffer, buffer_size, s_g.xmodem_stream_ctx);
     }
@@ -383,7 +384,7 @@ static int xmodem_get_fireware_data(const uint32_t offset, uint8_t *buffer, size
         joyinside_log_err(TAG, "XMODEM read failed, errno=%d", errno);
         return -1;
     }
-    /* Pad the final short block with CTRL-Z, as XMODEM requires. */
+    /* 按 XMODEM 要求用 CTRL-Z 补齐最后一个短块。 */
     if ((size_t)ret < buffer_size) {
         memset(buffer + ret, CTRL_Z, buffer_size - ret);
     }
@@ -392,6 +393,7 @@ static int xmodem_get_fireware_data(const uint32_t offset, uint8_t *buffer, size
 
 static int xmodem_is_inbound_empty(void)
 {
+    /* 检查 UART 接收缓冲区是否为空。 */
     size_t size = 0;
     uart_get_buffered_data_len(AT_UART_NUM, &size);
     return size == 0;
@@ -399,20 +401,20 @@ static int xmodem_is_inbound_empty(void)
 
 static int xmodem_is_outbound_full(void)
 {
+    /* 告知发送器当前输出通道可写。 */
     return false;
 }
 
 static esp_err_t xmodem_transmitter_open(const char *fireware_path, size_t fireware_size,
                                          size_t block_size)
 {
+    /* 打开固件文件并创建、配置 XMODEM 发送器。 */
     s_g.xmodem_fd = open(fireware_path, O_RDONLY);
     if (s_g.xmodem_fd < 0) {
         joyinside_log_err(TAG, "XMODEM: open %s failed", fireware_path);
         return ESP_FAIL;
     }
-    /* Round the transmit size up to a whole XMODEM block. Guard against an
-       exact multiple (mod==0), which would otherwise add one whole extra block
-       and transmit a spurious all-CTRL-Z (0x1A) packet. */
+    /* 将发送长度向上对齐到整块，避免整除时额外发送全 CTRL-Z 块。 */
     s_g.xmodem_size = ((fireware_size + block_size - 1) / block_size) * block_size;
 
     s_g.xmodem = xmodem_transmit_create(s_g.xmodem_size, block_size);
@@ -430,18 +432,17 @@ static esp_err_t xmodem_transmitter_open(const char *fireware_path, size_t firew
     return ESP_OK;
 }
 
-/* Streaming variant: no file; each block is pulled through the caller's cb. */
+/* 流式模式不打开文件，每个数据块由调用方回调提供。 */
 static esp_err_t xmodem_transmitter_open_stream(size_t fireware_size, size_t block_size,
                                                 at_uart_xmodem_stream_cb_t cb, void *ctx)
 {
+    /* 绑定流式数据源并创建、配置 XMODEM 发送器。 */
     if (!cb) {
         joyinside_log_err(TAG, "XMODEM: prepare_stream with NULL cb");
         return ESP_FAIL;
     }
     s_g.xmodem_fd = -1;
-    /* Round the transmit size up to a whole XMODEM block. Guard against an
-       exact multiple (mod==0), which would otherwise add one whole extra block
-       and transmit a spurious all-CTRL-Z (0x1A) packet. */
+    /* 将发送长度向上对齐到整块，避免整除时额外发送全 CTRL-Z 块。 */
     s_g.xmodem_size = ((fireware_size + block_size - 1) / block_size) * block_size;
 
     s_g.xmodem = xmodem_transmit_create(s_g.xmodem_size, block_size);
@@ -461,6 +462,7 @@ static esp_err_t xmodem_transmitter_open_stream(size_t fireware_size, size_t blo
 
 static void xmodem_transmitter_close(void)
 {
+    /* 销毁发送器并释放文件及流式来源。 */
     if (s_g.xmodem) {
         xmodem_transmit_destroy(s_g.xmodem);
         s_g.xmodem = NULL;
@@ -473,9 +475,10 @@ static void xmodem_transmitter_close(void)
     s_g.xmodem_stream_ctx = NULL;
 }
 
-/* Leave XMODEM mode and return to AT framing (runs on the RX task). */
+/* 退出 XMODEM 并恢复 AT 分帧，由接收任务执行。 */
 static void xmodem_exit_mode(void)
 {
+    /* 清空串口输入并在锁内恢复 AT 模式。 */
     joyinside_log_info(TAG, "exit XMODEM mode");
     uart_flush_input(AT_UART_NUM);
     xSemaphoreTake(s_g.xmodem_lock, portMAX_DELAY);
@@ -484,10 +487,11 @@ static void xmodem_exit_mode(void)
     xSemaphoreGive(s_g.xmodem_lock);
 }
 
-/* ── tasks ───────────────────────────────────────────────────────────────── */
+/* ── 后台任务 ───────────────────────────────────────────────────────────── */
 
 static void at_recv_task(void *arg)
 {
+    /* 分配接收缓冲区并持续处理 UART 数据。 */
     (void)arg;
     uint8_t *temp = app_mem_alloc_psram(AT_UART_RX_BUF_SIZE);
     uint8_t *pkt = app_mem_alloc_psram(AT_PACKET_BUFFER_SIZE);
@@ -502,8 +506,7 @@ static void at_recv_task(void *arg)
     joyinside_log_info(TAG, "RX task started");
     while (s_g.running) {
         if (s_g.mode == AT_UART_MODE_XMODEM) {
-            /* Exclusive transfer: step the XMODEM state machine, no AT framing;
-               on a terminal state leave the mode and notify the cloud layer. */
+            /* 独占推进 XMODEM 状态机，结束后退出该模式并通知上层。 */
             xmodem_transmit_process(s_g.xmodem, xTaskGetTickCount() * portTICK_PERIOD_MS);
             xmodem_transmit_status_t st = xmodem_transmit_state(s_g.xmodem);
             if (st == XMODEM_TRANSMIT_COMPLETE || st == XMODEM_TRANSMIT_ABOUT_TRANSFER) {
@@ -517,6 +520,7 @@ static void at_recv_task(void *arg)
             vTaskDelay(pdMS_TO_TICKS(AT_XMODEM_POLL_MS));
             continue;
         }
+        /* 累积普通 UART 数据并逐帧解析。 */
         int len = uart_read_bytes(AT_UART_NUM, temp, AT_UART_RX_BUF_SIZE, pdMS_TO_TICKS(20));
         if (len <= 0) {
             continue;
@@ -543,6 +547,7 @@ static void at_recv_task(void *arg)
 
 static void at_usj_recv_task(void *arg)
 {
+    /* 接收 USB-JTAG 数据并按透传或 AT 帧路径处理。 */
     (void)arg;
     uint8_t *temp = app_mem_alloc_psram(AT_UART_RX_BUF_SIZE);
     uint8_t *pkt = app_mem_alloc_psram(AT_PACKET_BUFFER_SIZE);
@@ -558,7 +563,7 @@ static void at_usj_recv_task(void *arg)
     uint32_t stale_ticks = 0;
     while (s_g.running) {
         int len = usb_serial_jtag_read_bytes(temp, AT_UART_RX_BUF_SIZE, pdMS_TO_TICKS(20));
-        /* LOTA bridge: forward raw PC bytes to US673, skip AT framing. */
+        /* LOTA 透传时将 PC 原始数据转发至 US673，不进行 AT 组帧。 */
         if (s_g.raw_active && s_g.raw_active()) {
             if (len > 0 && s_g.raw_sink) {
                 s_g.raw_sink(temp, len);
@@ -566,8 +571,7 @@ static void at_usj_recv_task(void *arg)
             continue;
         }
         if (len <= 0) {
-            /* No bytes for ~1.5 s with a partial frame buffered: treat as an
-               aborted transfer and flush, else framing wedges forever. */
+            /* 半帧约 1.5 秒无新数据则视为中止并清空，避免解析停滞。 */
             if (s_g.usj_buffer.data_len > 0 && ++stale_ticks >= AT_USJ_STALE_TICKS) {
                 joyinside_log_warn(TAG, "USB-JTAG stale partial frame, flush");
                 buffer_init(&s_g.usj_buffer);
@@ -598,13 +602,13 @@ static void at_usj_recv_task(void *arg)
 
 static void at_send_task(void *arg)
 {
+    /* 串行取出待发命令并管理响应等待与超时。 */
     (void)arg;
     while (s_g.running) {
         if (xQueueReceive(s_g.tx_queue, &s_g.current_cmd, pdMS_TO_TICKS(100)) != pdTRUE) {
             continue;
         }
-        /* XMODEM owns UART1 exclusively; drop anything that slipped through
-           the enqueue guard so a stray AT frame can't corrupt the transfer. */
+        /* XMODEM 独占 UART1，丢弃漏过入队检查的命令以免破坏传输。 */
         if (s_g.mode == AT_UART_MODE_XMODEM) {
             if (s_g.current_cmd.rsp_cb) {
                 s_g.current_cmd.rsp_cb(NULL, 0, s_g.current_cmd.user_data);
@@ -632,22 +636,19 @@ static void at_send_task(void *arg)
             if (timeout_claim_rsp(&timeout_cmd)) {
                 joyinside_log_warn(TAG, "Action 0x%04X: response timeout", timeout_cmd.action_id);
                 if (timeout_cmd.rsp_cb) {
-                    /* Fire the callback once with NULL payload so the caller
-                       releases the pending request instead of leaking it; the
-                       rsp_lock claim guarantees exactly one of timeout / response
-                       paths invokes it. */
+                    /* 以空载荷回调一次释放挂起请求，锁保证超时与响应仅一方触发。 */
                     timeout_cmd.rsp_cb(NULL, 0, timeout_cmd.user_data);
                 }
             }
         }
     }
-    /* Stack lives in PSRAM (tx_spec.caps), so self-deletion must use the
-       WithCaps variant or the external stack block leaks. */
+    /* 任务栈位于 PSRAM，须用 WithCaps 接口自删以释放外部栈。 */
     vTaskDeleteWithCaps(NULL);
 }
 
 static bool transceiver_send(const at_uart_cmd_t *cmd)
 {
+    /* 检查队列及模式后提交发送命令。 */
     if (!s_g.tx_queue || uxQueueSpacesAvailable(s_g.tx_queue) == 0) {
         return false;
     }
@@ -657,13 +658,14 @@ static bool transceiver_send(const at_uart_cmd_t *cmd)
     return xQueueSend(s_g.tx_queue, cmd, pdMS_TO_TICKS(1000)) == pdTRUE;
 }
 
-/* ── public API ──────────────────────────────────────────────────────────── */
+/* ── 公共接口 ───────────────────────────────────────────────────────────── */
 
 bool drv_at_uart_send_guarded(uint16_t action_id, uint16_t rsp_action_id,
                               const uint8_t *payload, uint16_t len,
                               uint32_t timeout_ms, at_uart_pre_send_cb_t pre_send,
                               at_uart_rsp_cb_t rsp_cb, void *user_data)
 {
+    /* 校验并封装带发送前置检查的异步命令。 */
     if (len > AT_UART_PAYLOAD_MAX) {
         joyinside_log_err(TAG, "Send failed: payload %d exceeds max %d", len, AT_UART_PAYLOAD_MAX);
         return false;
@@ -685,12 +687,14 @@ bool drv_at_uart_send_guarded(uint16_t action_id, uint16_t rsp_action_id,
 bool drv_at_uart_send(uint16_t action_id, uint16_t rsp_action_id, const uint8_t *payload,
                       uint16_t len, uint32_t timeout_ms, at_uart_rsp_cb_t rsp_cb, void *user_data)
 {
+    /* 复用受保护发送接口提交普通命令。 */
     return drv_at_uart_send_guarded(action_id, rsp_action_id, payload, len,
                                     timeout_ms, NULL, rsp_cb, user_data);
 }
 
 bool drv_at_uart_raw_send(uint16_t action_id, const uint8_t *payload, uint16_t len)
 {
+    /* 校验并直接组帧发送无响应命令。 */
     if (len > AT_UART_PAYLOAD_MAX) {
         joyinside_log_err(TAG, "Raw send failed: payload %d exceeds max %d", len, AT_UART_PAYLOAD_MAX);
         return false;
@@ -709,24 +713,26 @@ bool drv_at_uart_raw_send(uint16_t action_id, const uint8_t *payload, uint16_t l
 
 void drv_at_uart_flush_tx(void)
 {
+    /* 阻塞等待 UART 发送完成。 */
     uart_wait_tx_done(AT_UART_NUM, portMAX_DELAY);
 }
 
 void drv_at_uart_set_xmodem_done_cb(at_uart_xmodem_done_cb_t cb, void *ctx)
 {
+    /* 保存 XMODEM 完成回调及上下文。 */
     s_g.xmodem_done_cb = cb;
     s_g.xmodem_done_ctx = ctx;
 }
 
 esp_err_t drv_at_uart_xmodem_prepare(const char *fireware_path, size_t fireware_size, size_t block_size)
 {
+    /* 在锁内从固件文件准备 XMODEM 发送器。 */
     if (!s_g.running) {
         return ESP_ERR_INVALID_STATE;
     }
     joyinside_log_info(TAG, "XMODEM prepare: %s (%u bytes, %uB blocks)",
              fireware_path, (unsigned)fireware_size, (unsigned)block_size);
-    /* Serialise check-and-open so near-simultaneous READ_OTA_START frames (UART1
-       + USB-JTAG mirror) can't both open a transmitter and leak an fd. */
+    /* 串行化检查与打开，避免两路同时启动导致重复发送器和文件泄漏。 */
     xSemaphoreTake(s_g.xmodem_lock, portMAX_DELAY);
     esp_err_t err;
     if (s_g.mode == AT_UART_MODE_XMODEM || s_g.xmodem) {
@@ -742,12 +748,13 @@ esp_err_t drv_at_uart_xmodem_prepare(const char *fireware_path, size_t fireware_
 esp_err_t drv_at_uart_xmodem_prepare_stream(size_t fireware_size, size_t block_size,
                                             at_uart_xmodem_stream_cb_t cb, void *ctx)
 {
+    /* 在锁内从流式来源准备 XMODEM 发送器。 */
     if (!s_g.running) {
         return ESP_ERR_INVALID_STATE;
     }
     joyinside_log_info(TAG, "XMODEM prepare_stream: %u bytes, %uB blocks",
              (unsigned)fireware_size, (unsigned)block_size);
-    /* Same serialisation as the file prepare (UART1 + USB-JTAG mirror). */
+    /* 与文件准备路径一致，串行化两路入口。 */
     xSemaphoreTake(s_g.xmodem_lock, portMAX_DELAY);
     esp_err_t err;
     if (s_g.mode == AT_UART_MODE_XMODEM || s_g.xmodem) {
@@ -762,6 +769,7 @@ esp_err_t drv_at_uart_xmodem_prepare_stream(size_t fireware_size, size_t block_s
 
 void drv_at_uart_xmodem_commit(void)
 {
+    /* 确认发送器已准备后切换至 XMODEM 模式。 */
     xSemaphoreTake(s_g.xmodem_lock, portMAX_DELAY);
     if (!s_g.xmodem) {
         xSemaphoreGive(s_g.xmodem_lock);
@@ -769,8 +777,7 @@ void drv_at_uart_xmodem_commit(void)
         return;
     }
     joyinside_log_info(TAG, "enter XMODEM mode");
-    /* Let the caller's just-sent start-response frame fully leave the wire, then
-       clear RX so the transfer begins from a clean line. */
+    /* 等启动响应完整发出后清空接收区，确保从干净链路开始传输。 */
     uart_wait_tx_done(AT_UART_NUM, portMAX_DELAY);
     uart_flush_input(AT_UART_NUM);
     s_g.mode = AT_UART_MODE_XMODEM;
@@ -779,24 +786,27 @@ void drv_at_uart_xmodem_commit(void)
 
 void drv_at_uart_xmodem_abort(void)
 {
+    /* 撤销尚未提交的 XMODEM 发送器。 */
     xSemaphoreTake(s_g.xmodem_lock, portMAX_DELAY);
     if (s_g.mode != AT_UART_MODE_XMODEM) {
-        xmodem_transmitter_close();   /* prepared-but-not-committed: undo it */
+        xmodem_transmitter_close();   /* 撤销已准备但未提交的发送器 */
     }
-    /* else: committed already; the RX task owns teardown */
+    /* 已提交时由接收任务负责收尾。 */
     xSemaphoreGive(s_g.xmodem_lock);
 }
 
-/* ── US673 LOTA bridge (raw passthrough) ─────────────────────────────────── */
+/* ── US673 本地刷机桥接（原始透传）──────────────────────────────────────── */
 
 void drv_at_uart_set_raw_passthrough(drv_at_uart_raw_active_cb_t active, drv_at_uart_raw_sink_cb_t sink)
 {
+    /* 设置原始透传状态及数据接收回调。 */
     s_g.raw_active = active;
     s_g.raw_sink = sink;
 }
 
 void drv_at_uart_usj_write_raw(const uint8_t *data, int len)
 {
+    /* 通过已安装的 USB-JTAG 驱动发送原始数据。 */
     if (s_g.usj_installed && data && len > 0) {
         usb_serial_jtag_write_bytes(data, len, pdMS_TO_TICKS(100));
     }
@@ -804,6 +814,7 @@ void drv_at_uart_usj_write_raw(const uint8_t *data, int len)
 
 esp_err_t drv_at_uart_init(const drv_at_uart_config_t *config)
 {
+    /* 初始化全局状态、通信资源和收发任务。 */
     if (s_g.running) {
         joyinside_log_err(TAG, "Init failed: already initialised");
         return ESP_ERR_INVALID_STATE;
@@ -849,9 +860,7 @@ esp_err_t drv_at_uart_init(const drv_at_uart_config_t *config)
         .name = "at_rx", .fn = at_recv_task, .stack_bytes = APP_TASK_STACK_AT_RX,
         .priority = APP_TASK_PRIO_AT_RX, .core_id = APP_TASK_CORE_ANY, .caps = 0,
     };
-    /* at_tx stack in PSRAM: it only marshals commands off tx_queue and blocks on
-       notifications — no ISR-context or DMA use — so an external-memory stack is
-       safe and reclaims ~6K internal SRAM (matches the legacy layout). */
+    /* 发送任务仅处理队列并等待通知，栈可安全放入 PSRAM 以节省内部内存。 */
     app_task_spec_t tx_spec = {
         .name = "at_tx", .fn = at_send_task, .stack_bytes = APP_TASK_STACK_AT_TX,
         .priority = APP_TASK_PRIO_AT_TX, .core_id = APP_TASK_CORE_ANY, .caps = MALLOC_CAP_SPIRAM,
@@ -863,17 +872,14 @@ esp_err_t drv_at_uart_init(const drv_at_uart_config_t *config)
         return ESP_ERR_NO_MEM;
     }
 
-    /* USB-Serial-JTAG command mirror: let a PC send AT command frames over the
-       native USB (VID 303A) so the module control channel works without a
-       UART1 adapter. Best-effort: if the console already owns the driver, the
-       install fails and the mirror is simply disabled (UART1 still works). */
+    /* 尝试启用 USB-JTAG AT 镜像；驱动被占用时仅禁用镜像，不影响 UART1。 */
     usb_serial_jtag_driver_config_t usj_cfg = USB_SERIAL_JTAG_DRIVER_CONFIG_DEFAULT();
     usj_cfg.rx_buffer_size = AT_USJ_RX_BUF_SIZE;
     if (usb_serial_jtag_driver_install(&usj_cfg) == ESP_OK) {
         usb_serial_jtag_vfs_use_driver();
         app_task_spec_t usj_spec = {
             .name = "at_usj", .fn = at_usj_recv_task, .stack_bytes = APP_TASK_STACK_AT_USJ,
-            .priority = APP_TASK_PRIO_AT_RX, .core_id = APP_TASK_CORE_ANY, .caps = MALLOC_CAP_SPIRAM,   /* PSRAM stack */
+            .priority = APP_TASK_PRIO_AT_RX, .core_id = APP_TASK_CORE_ANY, .caps = MALLOC_CAP_SPIRAM,   /* PSRAM 栈 */
         };
         if (app_task_create(&usj_spec, NULL, NULL) == ESP_OK) {
             s_g.usj_installed = true;

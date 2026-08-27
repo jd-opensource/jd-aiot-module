@@ -31,22 +31,24 @@ static TaskHandle_t s_task;
 
 static void ai_uplink_task(void *arg)
 {
+    /* 分配 Opus 暂存区，失败则结束任务。 */
     (void)arg;
     uint8_t *opus = (uint8_t *)app_mem_alloc_psram(AI_UPLINK_OPUS_MAX);
     if (!opus) {
         joyinside_log_err(TAG, "OOM for opus scratch; uplink task exiting");
         s_task = NULL;
-        vTaskDeleteWithCaps(NULL);   /* PSRAM stack (spec.caps): free it on self-delete */
+        vTaskDeleteWithCaps(NULL);   /* 自删时释放外部内存任务栈 */
         return;
     }
 
+    /* 持续接收编码帧，仅在会话就绪时上行。 */
     for (;;) {
         int len = drv_us673_recv_encode(opus, AI_UPLINK_OPUS_MAX, AI_UPLINK_RECV_WAIT_MS);
         if (len <= 0) {
             continue;
         }
         if (!ai_ws_client_is_connected() || !ai_session_is_chat_ready()) {
-            continue;   /* not ready: drop this frame, the driver stops enqueuing when idle */
+            continue;   /* 未就绪时丢帧，空闲后驱动会停止入队 */
         }
         if (ai_ws_client_send_bin(opus, len) != ESP_OK) {
             joyinside_log_warn(TAG, "opus uplink send failed, dropped %d bytes", len);
@@ -56,13 +58,13 @@ static void ai_uplink_task(void *arg)
 
 esp_err_t ai_uplink_init(void)
 {
+    /* 拒绝重复初始化。 */
     if (s_task != NULL) {
         joyinside_log_err(TAG, "already initialised");
         return ESP_ERR_INVALID_STATE;
     }
 
-    /* Task only marshals opus frames (no ISR/DMA context), so a PSRAM stack is
-       safe and reclaims ~8K internal SRAM. */
+    /* 任务只转发 Opus 帧，不涉及 ISR/DMA，可使用外部内存栈。 */
     const app_task_spec_t spec = {
         .name        = "ai_send",
         .fn          = ai_uplink_task,

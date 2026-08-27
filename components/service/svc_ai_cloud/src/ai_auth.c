@@ -28,6 +28,7 @@ static const char *TAG = "ai_auth";
 
 static int request_botid_cb(void *param, unsigned char *buf, int len, int offset, int content_length)
 {
+    /* 解析设备注册响应，校验结果并保存 botid。 */
     (void)param;
     (void)offset;
     (void)content_length;
@@ -37,6 +38,7 @@ static int request_botid_cb(void *param, unsigned char *buf, int len, int offset
         joyinside_log_err(TAG, "botid response not JSON");
         return 0;
     }
+    /* 校验业务状态并提取注册结果。 */
     cJSON *state = cJSON_GetObjectItem(root, "state");
     if (!state || !cJSON_IsString(state) || !state->valuestring ||
         strncmp(state->valuestring, "SUCCESS", strlen(state->valuestring)) != 0) {
@@ -50,6 +52,7 @@ static int request_botid_cb(void *param, unsigned char *buf, int len, int offset
         ret = -1;
         goto out;
     }
+    /* 持久化 botid，并释放 JSON 对象。 */
     if (dev_info_set(KV_JOYINSIDE_BOTID, data->valuestring, (int)strlen(data->valuestring)) != ESP_OK) {
         joyinside_log_warn(TAG, "Save botid failed");
         ret = -1;
@@ -64,6 +67,7 @@ out:
 
 static int get_token_cb(void *param, unsigned char *buf, int len, int offset, int content_length)
 {
+    /* 解析令牌响应并校验设备身份信息。 */
     (void)offset;
     (void)content_length;
     const char *did = (const char *)param;
@@ -96,6 +100,7 @@ static int get_token_cb(void *param, unsigned char *buf, int len, int offset, in
         goto out;
     }
 
+    /* 准备注册请求头和设备描述。 */
     header = (char *)app_mem_alloc_psram(AI_AUTH_JSON_BUF);
     request_json = (char *)app_mem_alloc_psram(AI_AUTH_JSON_BUF);
     if (!header || !request_json) {
@@ -118,11 +123,13 @@ static int get_token_cb(void *param, unsigned char *buf, int len, int offset, in
              "\"name\":\"JD_AIoT\",\"resourceAuthedList\":[\"WANG_YI_CLOUD\"]}",
              appid, did ? did : "", did_md5, vendorid);
 
+    /* 携带令牌发起设备注册。 */
     ret = http_util_post(AI_AUTH_DEVICE_REGISTER, header, request_json,
                          (int)strlen(request_json), request_botid_cb, NULL);
     ret = (ret == 0) ? len : -1;
 
 out:
+    /* 统一释放响应解析和请求缓冲。 */
     if (header) {
         app_mem_free(header);
     }
@@ -135,6 +142,7 @@ out:
 
 static int request_botid(char *access_key_id, char *access_key_secret, const char *did, char *vendorid)
 {
+    /* 分配请求缓冲并生成签名要素。 */
     char *buf = (char *)app_mem_alloc_psram(AI_AUTH_JSON_BUF);
     if (!buf) {
         joyinside_log_err(TAG, "request botid: OOM");
@@ -153,6 +161,7 @@ static int request_botid(char *access_key_id, char *access_key_secret, const cha
         return -1;
     }
 
+    /* 组装鉴权请求并换取访问令牌。 */
     snprintf(buf, AI_AUTH_JSON_BUF,
              "{\"accessVersion\":\"V2\",\"accessTimestamp\":\"%s\","
              "\"accessNonce\":\"%s\",\"accessKeyId\":\"%s\",\"accessSign\":\"%s\","
@@ -167,12 +176,14 @@ static int request_botid(char *access_key_id, char *access_key_secret, const cha
 
 esp_err_t ai_auth_ensure_botid(void)
 {
+    /* 已配置 botid 时直接复用。 */
     char botid[64] = {0};
     if (dev_info_get(KV_JOYINSIDE_BOTID, botid, sizeof(botid)) == ESP_OK && strlen(botid) > 0) {
         joyinside_log_info(TAG, "botid already provisioned: %s", botid);
         return ESP_OK;
     }
 
+    /* 校验注册所需的设备身份。 */
     char ak_id[64] = {0};
     char ak_secret[64] = {0};
     char vendorid[32] = {0};
@@ -185,13 +196,14 @@ esp_err_t ai_auth_ensure_botid(void)
         return ESP_ERR_INVALID_STATE;
     }
 
+    /* 限次重试注册请求并线性退避。 */
     for (int i = 0; i < AI_AUTH_RETRY_MAX; i++) {
         if (request_botid(ak_id, ak_secret, did, vendorid) == 0) {
             break;
         }
         joyinside_log_warn(TAG, "Request botid attempt %d failed", i + 1);
         if (i + 1 < AI_AUTH_RETRY_MAX) {
-            /* Linear backoff: gentler on the server than 3 rapid requests. */
+            /* 线性退避，避免连续冲击服务端。 */
             vTaskDelay(pdMS_TO_TICKS(500));
         }
     }

@@ -25,6 +25,7 @@ typedef struct {
 
 static int get_param_value(const char *url, const char *param_name, char *result, size_t result_size)
 {
+    /* 从 URL 查询串中提取指定参数值。 */
     char search_str[32];
     snprintf(search_str, sizeof(search_str), "%s=", param_name);
 
@@ -45,6 +46,7 @@ static int get_param_value(const char *url, const char *param_name, char *result
 
 static int color_recv_cb(void *param, unsigned char *buf, int len, int offset, int content_length)
 {
+    /* 将 HTTP 响应数据转交调用方回调。 */
     (void)offset;
     (void)content_length;
     color_ctx_t *ctx = (color_ctx_t *)param;
@@ -56,6 +58,7 @@ static int color_recv_cb(void *param, unsigned char *buf, int len, int offset, i
 
 esp_err_t iot_color_request(const char *url, const char *body, iot_color_resp_func_t resp, void *user)
 {
+    /* 校验请求参数并生成带签名的网关请求。 */
     if (!url || !body || !resp) {
         return ESP_ERR_INVALID_ARG;
     }
@@ -91,7 +94,7 @@ esp_err_t iot_color_request(const char *url, const char *body, iot_color_resp_fu
         goto out;
     }
 
-    /* Sign appid & functionId & timestamp with HMAC-SHA256, lowercase-hex. */
+    /* 使用 HMAC-SHA256 签名应用、接口和时间戳。 */
     snprintf(buff, COLOR_SIGN_BUF_SIZE, "%s&%s&%s", appid, functionid, timestamp_str);
     uint8_t digest[32] = {0};
     if (hmac_sha256_sign((const unsigned char *)COLOR_GATEWAY_SECRET_KEY, strlen(COLOR_GATEWAY_SECRET_KEY),
@@ -116,6 +119,7 @@ esp_err_t iot_color_request(const char *url, const char *body, iot_color_resp_fu
     }
 
 out:
+    /* 统一释放签名和请求缓冲区。 */
     if (sign) {
         free(sign);
     }

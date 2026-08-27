@@ -55,6 +55,7 @@ static bool s_wifi_taken_over;   /* wifi_manager init + event cb claimed once */
 
 void at_factory_set_ops(const svc_at_uart_factory_ops_t *ops, void *ctx)
 {
+    /* 保存或清空产测操作回调。 */
     if (ops) {
         s_ops = *ops;
     } else {
@@ -66,6 +67,7 @@ void at_factory_set_ops(const svc_at_uart_factory_ops_t *ops, void *ctx)
 /* Runs on the esp_event task; the aligned 4-byte enum store is atomic on xtensa. */
 static void factory_wifi_event(wifi_manager_event_t evt, void *ctx)
 {
+    /* 将 Wi-Fi 管理事件映射为可查询的产测状态。 */
     (void)ctx;
     switch (evt) {
         case WIFI_MGR_EVT_CONNECTING:   s_wifi_status = FACTORY_WIFI_CONNECTING;    break;
@@ -80,6 +82,7 @@ static void factory_wifi_event(wifi_manager_event_t evt, void *ctx)
 /* Factory mode: stop BLE and claim wifi_manager's event callback (idempotent). */
 static bool factory_wifi_takeover(void)
 {
+    /* 先释放蓝牙资源，再按需初始化并接管 Wi-Fi。 */
     app_event_post(APP_EVT_BLE_STOP);
     if (s_wifi_taken_over) {
         return true;
@@ -88,6 +91,7 @@ static bool factory_wifi_takeover(void)
         joyinside_log_err(TAG, "Factory Wi-Fi init failed");
         return false;
     }
+    /* 注册一次状态回调，避免重复接管。 */
     wifi_manager_set_event_cb(factory_wifi_event, NULL);
     s_wifi_taken_over = true;
     return true;
@@ -95,6 +99,7 @@ static bool factory_wifi_takeover(void)
 
 static void handle_test_start(const uint8_t *payload, uint16_t len)
 {
+    /* 启动产测网络环境并返回结果。 */
     (void)payload;
     (void)len;
     uint8_t rsp = factory_wifi_takeover() ? FACTORY_STATUS_OK : FACTORY_STATUS_FAIL;
@@ -103,10 +108,12 @@ static void handle_test_start(const uint8_t *payload, uint16_t len)
 
 static void handle_write_wifi(const uint8_t *payload, uint16_t len)
 {
+    /* 解析产测 Wi-Fi 参数并发起连接。 */
     uint8_t rsp = FACTORY_STATUS_OK;
     char ssid[FACTORY_SSID_MAX + 1] = {0};
     char password[FACTORY_PASSWORD_MAX + 1] = {0};
 
+    /* 校验并提取长度前缀格式的账号密码。 */
     if (!payload || len < 2) {
         rsp = FACTORY_STATUS_FAIL;
         goto out;
@@ -126,6 +133,7 @@ static void handle_write_wifi(const uint8_t *payload, uint16_t len)
     memcpy(ssid, &payload[1], ssid_len);
     memcpy(password, &payload[1 + ssid_len + 1], password_len);
 
+    /* 接管网络后断开旧连接并使用新凭据重连。 */
     if (!factory_wifi_takeover()) {
         rsp = FACTORY_STATUS_FAIL;
         goto out;
@@ -137,11 +145,13 @@ static void handle_write_wifi(const uint8_t *payload, uint16_t len)
     }
 
 out:
+    /* 统一返回写入及连接受理结果。 */
     drv_at_uart_raw_send(AT_CMD_FACTORY_WRITE_WIFI_RSP, &rsp, 1);
 }
 
 static void handle_read_version(const uint8_t *payload, uint16_t len)
 {
+    /* 返回产测固件版本。 */
     (void)payload;
     (void)len;
     const char *ver = FIRM_VERSION;
@@ -150,6 +160,7 @@ static void handle_read_version(const uint8_t *payload, uint16_t len)
 
 static void handle_read_wifi_status(const uint8_t *payload, uint16_t len)
 {
+    /* 返回当前产测 Wi-Fi 状态。 */
     (void)payload;
     (void)len;
     uint8_t st = (uint8_t)s_wifi_status;
@@ -158,6 +169,7 @@ static void handle_read_wifi_status(const uint8_t *payload, uint16_t len)
 
 static void handle_rapid_test(const uint8_t *payload, uint16_t len)
 {
+    /* 扫描目标热点并返回信号强度。 */
     int8_t rssi = 0;
     if (payload && len > 0) {
         char ssid[FACTORY_SSID_MAX + 2] = {0};
@@ -165,7 +177,7 @@ static void handle_rapid_test(const uint8_t *payload, uint16_t len)
         memcpy(ssid, payload, n);
         if (factory_wifi_takeover()) {
             int r = wifi_scan_target(ssid);
-            if (r == -127) {   /* not found */
+            if (r == -127) {   /* 未扫描到目标热点 */
                 r = 0;
             }
             rssi = (int8_t)r;
@@ -177,6 +189,7 @@ static void handle_rapid_test(const uint8_t *payload, uint16_t len)
 
 static void handle_audio_test(const uint8_t *payload, uint16_t len)
 {
+    /* 校验并执行产测音频模式。 */
     uint8_t mode = (payload && len >= 1) ? payload[0] : 0;
     if (mode > 3 || !s_ops.factory_audio) {
         uint8_t rsp = FACTORY_STATUS_FAIL;
@@ -184,7 +197,7 @@ static void handle_audio_test(const uint8_t *payload, uint16_t len)
         drv_at_uart_raw_send(AT_CMD_FACTORY_AUDIO_TEST_RSP, &rsp, 1);
         return;
     }
-    /* Reply OK first: mode 0 blocks ~1s power-cycling US673 inside the op. */
+    /* 模式 0 会阻塞约 1 秒重启 US673，因此先返回成功。 */
     uint8_t rsp = FACTORY_STATUS_OK;
     drv_at_uart_raw_send(AT_CMD_FACTORY_AUDIO_TEST_RSP, &rsp, 1);
     s_ops.factory_audio((int)mode, s_ops_ctx);
@@ -192,13 +205,16 @@ static void handle_audio_test(const uint8_t *payload, uint16_t len)
 
 static void handle_play_prompt(const uint8_t *payload, uint16_t len)
 {
+    /* 校验序号并播放对应产测提示音。 */
     const int prompt_num = sizeof(PROMPT_FILES) / sizeof(PROMPT_FILES[0]);
+    /* 按大端序解析提示音索引并校验回调。 */
     int idx = (payload && len == 2) ? ((int)payload[0] << 8 | payload[1]) : -1;
     uint8_t rsp = FACTORY_STATUS_OK;
     if (idx < 0 || idx >= prompt_num || !s_ops.play_prompt) {
         joyinside_log_err(TAG, "Invalid prompt idx: %d (valid 0~%d)", idx, prompt_num - 1);
         rsp = FACTORY_STATUS_FAIL;
     } else {
+        /* 拼接资源名并调用上层播放。 */
         char uri[64];
         snprintf(uri, sizeof(uri), "%s.mp3", PROMPT_FILES[idx]);
         if (s_ops.play_prompt(uri, s_ops_ctx) != 0) {
@@ -211,9 +227,10 @@ static void handle_play_prompt(const uint8_t *payload, uint16_t len)
 
 static void handle_passthrough(const uint8_t *payload, uint16_t len)
 {
+    /* 将后续串口数据切换为 US673 透传。 */
     (void)payload;
     (void)len;
-    /* No AT response: the byte stream becomes raw CIAS after this. */
+    /* 切换后字节流直接承载 CIAS，不再发送 AT 响应。 */
     if (s_ops.us673_passthrough) {
         s_ops.us673_passthrough(s_ops_ctx);
     }
@@ -221,8 +238,9 @@ static void handle_passthrough(const uint8_t *payload, uint16_t len)
 
 static void handle_set_dialogue_mode(const uint8_t *payload, uint16_t len)
 {
+    /* 校验并设置产测对话模式。 */
     uint8_t rsp = FACTORY_STATUS_OK;
-    /* Missing payload -> 0xFF (FAIL); must not default to 0 and flip duplex. */
+    /* 缺少载荷时置为失败值，避免误切换单双工模式。 */
     uint8_t mode = (payload && len >= 1) ? payload[0] : 0xFF;
     if (mode > 1 || !s_ops.set_dialogue_mode) {
         joyinside_log_err(TAG, "Invalid/unhandled dialogue mode: %u (expect 0=single/1=multi)",
@@ -255,6 +273,7 @@ static const at_factory_entry_t s_factory_table[] = {
 
 void at_factory_dispatch(uint16_t action_id, const uint8_t *payload, uint16_t len)
 {
+    /* 查表分发产测 AT 命令。 */
     for (size_t i = 0; i < sizeof(s_factory_table) / sizeof(s_factory_table[0]); i++) {
         if (s_factory_table[i].req_id == action_id) {
             s_factory_table[i].handler(payload, len);

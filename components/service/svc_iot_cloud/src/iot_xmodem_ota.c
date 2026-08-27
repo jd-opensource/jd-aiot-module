@@ -40,11 +40,13 @@ static bool stream_is_active(void);
 
 static void mcu_ota_end(void)
 {
+    /* 发布 MCU OTA 结束事件。 */
     app_event_post(APP_EVT_MCU_OTA_END);
 }
 
 bool iot_xmodem_ota_is_running(void)
 {
+    /* 返回本地或流式 MCU OTA 状态。 */
     return s_running || stream_is_active();
 }
 
@@ -123,12 +125,13 @@ static mcu_stream_ctx_t *s_stream;
 
 static void stream_cancel(void)
 {
+    /* 标记流式会话中止并唤醒阻塞任务。 */
     mcu_stream_ctx_t *c;
     xSemaphoreTake(s_stream_lock, portMAX_DELAY);
     c = s_stream;
     if (c) {
         c->abort = true;
-        /* Wake the worker if it is blocked on ring space / data. */
+        /* 唤醒等待数据或空间的下载任务。 */
         xSemaphoreGive(c->data_sem);
         xSemaphoreGive(c->space_sem);
     }
@@ -138,6 +141,7 @@ static void stream_cancel(void)
 /* True while a streaming session is published (lock-protected read). */
 static bool stream_is_active(void)
 {
+    /* 加锁读取流式会话是否存在。 */
     bool active;
     xSemaphoreTake(s_stream_lock, portMAX_DELAY);
     active = (s_stream != NULL);
@@ -150,6 +154,7 @@ static bool stream_is_active(void)
 /* Push len bytes; blocks (polling abort) while the ring is full. 0 ok, -1 abort/timeout. */
 static int stream_ring_push(mcu_stream_ctx_t *c, const uint8_t *data, size_t len)
 {
+    /* 等待足够空间或中止、超时。 */
     TickType_t deadline = xTaskGetTickCount() + pdMS_TO_TICKS(STREAM_PUSH_TIMEOUT_MS);
     for (;;) {
         if (c->abort) {
@@ -167,6 +172,7 @@ static int stream_ring_push(mcu_stream_ctx_t *c, const uint8_t *data, size_t len
         }
         xSemaphoreTake(c->space_sem, pdMS_TO_TICKS(50));
     }
+    /* 加锁写入环形缓冲。 */
     xSemaphoreTake(c->lock, portMAX_DELAY);
     for (size_t i = 0; i < len; i++) {
         c->ring[c->head] = data[i];
@@ -182,6 +188,7 @@ static int stream_ring_push(mcu_stream_ctx_t *c, const uint8_t *data, size_t len
    固件内容错位 (实测: 16MB 固件续传后插入 473KB 重复段, 尾部全错位)。 */
 static void stream_ring_reset(mcu_stream_ctx_t *c)
 {
+    /* 清空重试前的旧下载数据。 */
     xSemaphoreTake(c->lock, portMAX_DELAY);
     c->head = 0;
     c->tail = 0;
@@ -192,6 +199,7 @@ static void stream_ring_reset(mcu_stream_ctx_t *c)
 /* XMODEM 块源无数据时立即返回，保证 UART 任务能处理取消字节。 */
 static int stream_get_block(uint32_t offset, uint8_t *buffer, size_t len, void *ctx)
 {
+    /* 校验会话和请求块大小。 */
     mcu_stream_ctx_t *c = (mcu_stream_ctx_t *)ctx;
     if (!c || c->abort) {
         return XMODEM_BLOCK_ERROR;
@@ -208,7 +216,7 @@ static int stream_get_block(uint32_t offset, uint8_t *buffer, size_t len, void *
         joyinside_log_err(TAG, "stream: source failed");
         return XMODEM_BLOCK_ERROR;
     }
-    /* 主机重试时返回同一块数据。 */
+    /* 主机重试时复用上一块数据。 */
     if (c->last_block_valid && offset == c->last_block_offset) {
         memcpy(buffer, c->last_block, len);
         xSemaphoreGive(c->lock);
@@ -233,10 +241,10 @@ static int stream_get_block(uint32_t offset, uint8_t *buffer, size_t len, void *
     xSemaphoreGive(c->space_sem);
 
     if (need < len) {
-        /* Final short block: pad with CTRL-Z as XMODEM requires. */
+        /* 末块按 XMODEM 要求填充 CTRL-Z。 */
         memset(buffer + need, CTRL_Z, len - need);
     }
-    /* 缓存副本: 若这一块发出去后被 NACK, 重试必须给出同样的数据。 */
+    /* 缓存本块供 NACK 或超时重试。 */
     c->last_block_offset = offset;
     c->last_block_valid = true;
     memcpy(c->last_block, buffer, len);
@@ -247,14 +255,12 @@ static int stream_get_block(uint32_t offset, uint8_t *buffer, size_t len, void *
 
 static int stream_recv_cb(void *param, unsigned char *buf, int len, int offset, int content_length)
 {
+    /* 校验下载会话及响应长度语义。 */
     mcu_stream_ctx_t *c = (mcu_stream_ctx_t *)param;
     if (!c || c->abort) {
         return -1;
     }
-    /* Content-Length 语义:
-       - 全量响应 (range_start=0, 或服务器忽略 Range 给了全量): == fireware_size
-       - 206 续传: == fireware_size - dl_range_start
-       服务器忽略 Range 时自动降级: 全量重下并丢弃已推送给主机的部分。 */
+    /* 识别全量、续传及忽略 Range 的响应。 */
     if ((uint32_t)content_length == c->params.fireware_size) {
         if (c->dl_range_start > 0) {
             joyinside_log_warn(TAG, "stream: server ignores Range, full re-download, skip %u",
@@ -263,17 +269,17 @@ static int stream_recv_cb(void *param, unsigned char *buf, int len, int offset, 
             c->skip = (uint32_t)c->delivered;
         }
     } else if ((uint32_t)content_length == c->params.fireware_size - c->dl_range_start) {
-        /* 正常: 全量首下或 206 续传, skip 保持任务设置 */
+        /* 全量首下或正常续传。 */
     } else {
         joyinside_log_err(TAG, "stream: size mismatch: expect %u, got %d",
                           (unsigned)(c->params.fireware_size - c->dl_range_start), content_length);
         return -1;
     }
 
-    /* 全量重下模式: 丢弃已推送给主机的部分 (offset 是文件内偏移)。 */
+    /* 全量重下时跳过已推送前缀。 */
     if (c->skip > 0) {
         if (offset + len <= (int)c->skip) {
-            return 0;   /* 整段都在已推送范围内 */
+            return 0;   /* 整段均已推送 */
         }
         if (offset < (int)c->skip) {
             int drop = (int)c->skip - offset;
@@ -287,6 +293,7 @@ static int stream_recv_cb(void *param, unsigned char *buf, int len, int offset, 
                           offset, len, (unsigned)c->params.fireware_size);
         return -1;
     }
+    /* 更新校验值并将有效数据写入环形缓冲。 */
     c->crc = joyinside_calculate_crc32(c->crc, buf, (uint32_t)len);
     if (c->md5_init) {
         mbedtls_md5_update(&c->md5_ctx, buf, (size_t)len);
@@ -301,26 +308,21 @@ static int stream_recv_cb(void *param, unsigned char *buf, int len, int offset, 
         joyinside_log_info(TAG, "stream: download progress %u%% (%u/%u bytes)",
                            progress, downloaded, (unsigned)c->params.fireware_size);
     }
-    xSemaphoreGive(c->data_sem);   /* wake hint for the consumer */
+    xSemaphoreGive(c->data_sem);   /* 通知消费端 */
     return 0;
 }
 
 static void stream_download_task(void *arg)
 {
+    /* 循环下载，失败时按服务端能力续传或重下。 */
     mcu_stream_ctx_t *c = (mcu_stream_ctx_t *)arg;
 
-    /* 下载主循环: 失败自动续传/重下。大固件 + 115200 慢速推送 = 一次升级 20+ 分钟,
-       长连接中途被断 (errno 128 之类) 是常态, 必须能从断点继续, 否则整个 OTA 白费。
-       - 首次: 全量下载 (md5/crc 完整, 可做最终校验)
-       - 失败后: Range 续传 (从已推送给主机的 delivered 处继续), md5/crc 不再完整 -> 跳过校验
-       - 服务器不支持 Range: 全量重下, 丢弃已推送部分 (cb 按 content_length 自动识别) */
+    /* 首次全量校验；失败后续传，不支持 Range 时全量重下。 */
     int ret = -1;
-    bool full = true;   /* 本次从头全量下载 */
+    bool full = true;   /* 本轮是否全量下载 */
     for (int attempt = 0; attempt <= STREAM_DL_MAX_RETRY && !c->abort; attempt++) {
         if (attempt > 0) {
-            /* 重下前清掉旧下载的残留, 并把 consumed 语义统一到 delivered:
-               之后 skip/续传起点 = delivered 才是稳定快照 (ring 空则消费端不会推进它),
-               否则续传数据与残留重叠 -> 接收端重复写入同一段, 固件错位。 */
+            /* 重试前清空残留，以已推送位置作为稳定断点。 */
             stream_ring_reset(c);
         }
         if (full) {
@@ -338,7 +340,7 @@ static void stream_download_task(void *arg)
                 }
                 c->crc = 0xFFFFFFFF;
             } else {
-                /* 重下会跳过已推送部分, md5/crc 不再完整, 不校验 */
+                /* 跳过前缀后不再执行全量校验。 */
                 if (c->md5_init) {
                     mbedtls_md5_free(&c->md5_ctx);
                     c->md5_init = false;
@@ -347,7 +349,7 @@ static void stream_download_task(void *arg)
         } else {
             c->dl_range_start = (uint32_t)c->delivered;
             c->skip = 0;
-            c->md5_init = false;   /* 续传后 md5/crc 不完整, 跳过校验 */
+            c->md5_init = false;   /* 续传后跳过全量校验 */
         }
         joyinside_log_info(TAG, "stream: download attempt %d, offset=%u%s",
                  attempt, (unsigned)c->dl_range_start,
@@ -389,18 +391,17 @@ static void stream_download_task(void *arg)
     c->download_ok = (ret == 0);
     c->download_done = true;
     xSemaphoreGive(c->lock);
-    xSemaphoreGive(c->data_sem);   /* wake the consumer: stream ended (ok or not) */
+    xSemaphoreGive(c->data_sem);   /* 通知消费端下载结束 */
 
     joyinside_log_info(TAG, "stream: download %s (%u bytes, crc32=0x%08X)",
              c->download_ok ? "done" : "failed", (unsigned)c->params.fireware_size,
              (unsigned)(c->crc ^ 0xFFFFFFFF));
 
-    /* Watchdog: if the host never requested the image (or the download died
-       before any request), nobody else will tear this session down. */
+    /* 等待传输启动，失败或超时则终止无人接管的会话。 */
     TickType_t no_req_deadline = xTaskGetTickCount() + pdMS_TO_TICKS(STREAM_NO_REQUEST_MS);
     for (;;) {
         if (c->abort) {
-            break;   /* teardown requested elsewhere (transfer end / handshake reject) */
+            break;   /* 其他路径已请求清理 */
         }
         if (!c->transfer_started) {
             if (c->download_done && !c->download_ok) {
@@ -423,10 +424,7 @@ static void stream_download_task(void *arg)
         vTaskDelay(pdMS_TO_TICKS(200));
     }
 
-    /* The worker is the ctx owner: unpublish and free. Safe because abort was
-       set by (or just now in) a path where the RX task no longer touches the
-       ctx: handshake reject, transfer end (after the done callback), or the
-       never-started watchdog above. */
+    /* 下载任务撤销会话并释放其持有的全部资源。 */
     xSemaphoreTake(s_stream_lock, portMAX_DELAY);
     if (s_stream == c) {
         s_running = false;
@@ -439,8 +437,7 @@ static void stream_download_task(void *arg)
     app_mem_free(c->ring);
     app_mem_free(c);
     joyinside_log_info(TAG, "stream: session cleaned up");
-    /* 任务由 app_task_create(caps=0) 创建 (普通堆栈), 必须用 vTaskDelete 自删;
-       vTaskDeleteWithCaps 只适用于 caps!=0 的任务, 对普通任务会 assert 崩溃。 */
+    /* 普通堆栈任务使用 vTaskDelete 自删。 */
     vTaskDelete(NULL);
 }
 
@@ -448,22 +445,21 @@ static void stream_download_task(void *arg)
 
 static void write_ota_start_rsp(const uint8_t *payload, uint16_t len, void *user_data)
 {
+    /* 处理升级通知应答并收敛失败会话。 */
     (void)len;
-    /* Exactly one call: NULL payload = ack timeout. The transfer begins when the
-       host sends READ_OTA_START. */
+    /* 空载荷表示应答超时，传输需等待主机请求。 */
     if (payload == NULL) {
         joyinside_log_warn(TAG, "WRITE_OTA_START: host ack timeout");
         s_running = false;
         mcu_ota_end();
         if (stream_is_active()) {
-            /* Streaming: the download worker keeps pulling into the ring; stop it
-               and report, or it would hang forever waiting for a request. */
+            /* 停止仍在下载且无人请求的流式会话。 */
             iot_ota_state_report(NULL, OTA_STATE_FAIL, OTA_STATE_RESULT_UPDATE_FAILED, 0);
             stream_cancel();
         }
     } else if (payload[0] == 0) {
         joyinside_log_info(TAG, "WRITE_OTA_START: host accepted");
-        /* Keep s_running set: the host will request the image (READ_OTA_START). */
+        /* 保持运行标志，等待主机请求镜像。 */
     } else {
         joyinside_log_warn(TAG, "WRITE_OTA_START: host busy (0x%02X)", payload[0]);
         s_running = false;
@@ -478,6 +474,7 @@ static void write_ota_start_rsp(const uint8_t *payload, uint16_t len, void *user
 
 int iot_xmodem_ota_start_at_protocol(void *user_data)
 {
+    /* 校验参数并封装本地升级通知载荷。 */
     if (user_data == NULL) {
         joyinside_log_err(TAG, "start_at_protocol: NULL param");
         return -1;
@@ -495,11 +492,12 @@ int iot_xmodem_ota_start_at_protocol(void *user_data)
     memcpy(&payload[off], param->md5, IOT_OTA_MD5_MAX_LEN);
     off += IOT_OTA_MD5_MAX_LEN;
 
+    /* 标记运行并异步发送升级通知。 */
     s_running = true;
     if (!drv_at_uart_send(AT_CMD_WRITE_OTA_START, AT_CMD_WRITE_OTA_START_RSP,
                           payload, off, WRITE_OTA_START_RSP_TIMEOUT_MS,
                           write_ota_start_rsp, param)) {
-        /* Not enqueued -> callback never runs: free param and clear the flag here. */
+        /* 入队失败时回收参数并清除运行标志。 */
         joyinside_log_err(TAG, "WRITE_OTA_START enqueue failed");
         s_running = false;
         app_mem_free(param);
@@ -512,6 +510,7 @@ int iot_xmodem_ota_start_at_protocol(void *user_data)
 
 static void stream_ctx_free(mcu_stream_ctx_t *c)
 {
+    /* 释放未发布流式上下文的全部资源。 */
     if (!c) {
         return;
     }
@@ -532,6 +531,7 @@ static void stream_ctx_free(mcu_stream_ctx_t *c)
 
 int iot_xmodem_ota_stream_start(void *user_data)
 {
+    /* 校验固件大小和流式会话初始化状态。 */
     if (user_data == NULL) {
         joyinside_log_err(TAG, "stream_start: NULL param");
         return -1;
@@ -540,13 +540,14 @@ int iot_xmodem_ota_stream_start(void *user_data)
     if (param->fireware_size <= MCU_FW_LOCAL_MAX_SIZE) {
         joyinside_log_err(TAG, "stream_start: size %u fits locally, use start_at_protocol",
                           (unsigned)param->fireware_size);
-        return -1;   /* ownership stays with the caller */
+        return -1;   /* 参数仍归调用方 */
     }
     if (!s_stream_lock) {
         joyinside_log_err(TAG, "stream_start: not initialised");
         return -1;
     }
 
+    /* 分配上下文、环形缓冲与同步对象。 */
     mcu_stream_ctx_t *c = (mcu_stream_ctx_t *)app_mem_calloc_psram(1, sizeof(*c));
     if (!c) {
         joyinside_log_err(TAG, "stream_start: OOM (ctx)");
@@ -583,7 +584,7 @@ int iot_xmodem_ota_stream_start(void *user_data)
         c->md5_init = true;
     }
 
-    /* Publish the session before anything can answer on its behalf. */
+    /* 启动任务前发布会话，避免应答无主。 */
     xSemaphoreTake(s_stream_lock, portMAX_DELAY);
     if (s_stream != NULL) {
         xSemaphoreGive(s_stream_lock);
@@ -616,8 +617,7 @@ int iot_xmodem_ota_stream_start(void *user_data)
         return -1;
     }
 
-    /* WRITE_OTA_START: crc32=0 (unknown until the download ends; the md5 in the
-       same frame is what the host can verify against). */
+    /* 下载完成前 CRC 未知，以 MD5 供主机校验。 */
     uint8_t payload[128] = {0};
     uint16_t off = 0;
     PUT_U32_BE(payload, off, param->fireware_size);
@@ -634,8 +634,7 @@ int iot_xmodem_ota_stream_start(void *user_data)
     if (!drv_at_uart_send(AT_CMD_WRITE_OTA_START, AT_CMD_WRITE_OTA_START_RSP,
                           payload, off, WRITE_OTA_START_RSP_TIMEOUT_MS,
                           write_ota_start_rsp, param)) {
-        /* Not enqueued -> the response callback never runs (per the API contract
-           the param stays with the caller); stop the worker, which frees the ctx. */
+        /* 入队失败时中止任务，由任务释放上下文。 */
         joyinside_log_err(TAG, "WRITE_OTA_START enqueue failed");
         s_running = false;
         c->abort = true;
@@ -651,26 +650,26 @@ int iot_xmodem_ota_stream_start(void *user_data)
 /* Terminal failure: tell the host the start failed, report OTA failure to the cloud, clear flag. */
 static void read_ota_fail(void)
 {
+    /* 向主机及云端报告启动失败并终止流式会话。 */
     uint8_t fail = READ_OTA_START_FAIL;
     drv_at_uart_raw_send(AT_CMD_READ_OTA_START_RSP, &fail, 1);
     iot_ota_state_report(NULL, OTA_STATE_FAIL, OTA_STATE_RESULT_WRITE_FLASH_FAILED, 0);
     s_running = false;
     mcu_ota_end();
-    stream_cancel();   /* no-op unless a streaming session is published */
+    stream_cancel();   /* 无流式会话时无副作用 */
 }
 
 static void on_read_ota_start(uint16_t action_id, const uint8_t *payload, uint16_t len, void *ctx)
 {
+    /* 记录主机请求并暂停有声书业务。 */
     (void)action_id;
     (void)ctx;
     if (payload && len >= 1) {
         joyinside_log_info(TAG, "READ_OTA_START: host requested (ver_len=%u)", (unsigned)payload[0]);
     }
-    app_event_post(APP_EVT_OTA_START);   /* stop audiobook before MCU XMODEM OTA */
+    app_event_post(APP_EVT_OTA_START);   /* MCU 升级前停止有声书 */
 
-    /* Streaming session active: serve the image straight from the download ring.
-       The session context is published by the xcp worker and freed only by the
-       download worker after abort, so it is valid while we hold the lock here. */
+    /* 流式会话直接从下载环读取并启动 XMODEM。 */
     xSemaphoreTake(s_stream_lock, portMAX_DELAY);
     mcu_stream_ctx_t *c = s_stream;
     if (c && !c->abort) {
@@ -679,7 +678,7 @@ static void on_read_ota_start(uint16_t action_id, const uint8_t *payload, uint16
             xSemaphoreGive(s_stream_lock);
             return;
         }
-        c->transfer_started = true;   /* tell the watchdog the host is here */
+        c->transfer_started = true;   /* 通知看门狗主机已请求 */
         uint8_t rsp[128] = {0};
         uint16_t off = 0;
         rsp[off++] = READ_OTA_START_SUCCESS;
@@ -688,7 +687,7 @@ static void on_read_ota_start(uint16_t action_id, const uint8_t *payload, uint16
         rsp[off++] = ver_len;
         memcpy(&rsp[off], c->params.version, ver_len);
         off += ver_len;
-        PUT_U32_BE(rsp, off, 0);   /* streaming: CRC unknown until the download ends */
+        PUT_U32_BE(rsp, off, 0);   /* 流式下载完成前 CRC 未知 */
         memcpy(&rsp[off], c->params.md5, IOT_OTA_MD5_MAX_LEN);
         off += IOT_OTA_MD5_MAX_LEN;
 
@@ -715,6 +714,7 @@ static void on_read_ota_start(uint16_t action_id, const uint8_t *payload, uint16
     }
     xSemaphoreGive(s_stream_lock);
 
+    /* 本地模式读取并校验已缓存固件。 */
     xiot_ota_param_t *param = (xiot_ota_param_t *)app_mem_calloc_psram(1, sizeof(*param));
     if (!param) {
         joyinside_log_err(TAG, "READ_OTA_START: OOM");
@@ -735,8 +735,7 @@ static void on_read_ota_start(uint16_t action_id, const uint8_t *payload, uint16
         return;
     }
 
-    /* Prepare the transmitter (the only fallible step) while still in AT mode.
-       Local mode serves <=1M firmware, so XMODEM-128 blocks are used. */
+    /* AT 模式下以 XMODEM-128 准备本地固件发送。 */
     if (drv_at_uart_xmodem_prepare(param->fireware_path, param->fireware_size,
                                    XMODEM_BLOCK_SIZE) != ESP_OK) {
         joyinside_log_err(TAG, "READ_OTA_START: xmodem prepare failed");
@@ -745,7 +744,7 @@ static void on_read_ota_start(uint16_t action_id, const uint8_t *payload, uint16
         return;
     }
 
-    /* Send the success response, then commit (drains this frame to the wire first). */
+    /* 先发送成功响应，再提交传输。 */
     uint8_t rsp[128] = {0};
     uint16_t off = 0;
     rsp[off++] = READ_OTA_START_SUCCESS;
@@ -775,14 +774,14 @@ static void on_read_ota_start(uint16_t action_id, const uint8_t *payload, uint16
 
 static void on_xmodem_done(bool success, void *ctx)
 {
+    /* 收敛传输状态并终止流式下载。 */
     (void)ctx;
     bool streaming = stream_is_active();
     if (!streaming) {
         s_running = false;
     }
     mcu_ota_end();
-    /* Streaming session: stop the download worker (it frees the ctx). Runs after
-       the transmitter closed, so this is the last touch of the session state. */
+    /* 发送器关闭后通知下载任务释放会话。 */
     stream_cancel();
     joyinside_log_info(TAG, "XMODEM OTA %s", success ? "success" : "failed");
     if (success) {
@@ -790,12 +789,13 @@ static void on_xmodem_done(bool success, void *ctx)
     } else {
         iot_ota_state_report(NULL, OTA_STATE_FAIL, OTA_STATE_RESULT_WRITE_FLASH_FAILED, 0);
     }
-    /* Re-poll the host's full property set shortly after (one-shot, non-blocking). */
+    /* 稍后异步刷新主机全量属性。 */
     iot_spec_arm_notify_all(10);
 }
 
 void iot_xmodem_ota_init(void)
 {
+    /* 创建会话锁并注册升级与完成回调。 */
     s_stream_lock = xSemaphoreCreateMutex();
     svc_at_uart_set_ota_handler(on_read_ota_start, NULL);
     drv_at_uart_set_xmodem_done_cb(on_xmodem_done, NULL);

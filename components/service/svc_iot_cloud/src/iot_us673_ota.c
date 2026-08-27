@@ -56,6 +56,7 @@ static QueueHandle_t _resp_queue;
 /* Registered with drv_us673 (RX task context): enqueue OTA acks for wait_resp. */
 static void iot_us673_ota_on_rx_frame(uint16_t cmd, const uint8_t *data, uint16_t len, void *ctx)
 {
+    /* 过滤 OTA 应答并投递到响应队列。 */
     (void)ctx;
     if (!_g.running || !_resp_queue) {
         return;
@@ -75,9 +76,10 @@ static void iot_us673_ota_on_rx_frame(uint16_t cmd, const uint8_t *data, uint16_
 
 static int wait_resp(uint16_t *cmd, uint8_t *buf, int buf_len, int timeout_ms)
 {
+    /* 限时等待响应并复制有效载荷。 */
     ota_resp_msg_t msg;
     if (xQueueReceive(_resp_queue, &msg, pdMS_TO_TICKS(timeout_ms)) != pdPASS) {
-        return -1;   /* timeout */
+        return -1;   /* 等待超时 */
     }
     *cmd = msg.cmd;
     int copy = (msg.len < buf_len) ? msg.len : buf_len;
@@ -89,6 +91,7 @@ static int wait_resp(uint16_t *cmd, uint8_t *buf, int buf_len, int timeout_ms)
 
 static void us673_ota_task(void *arg)
 {
+    /* 定位升级分区并初始化传输状态。 */
     (void)arg;
     joyinside_log_info(TAG, "US673 OTA: start, mcu_size=%u", (unsigned)_g.mcu_size);
 
@@ -100,7 +103,7 @@ static void us673_ota_task(void *arg)
         goto done;
     }
 
-    /* 1. Announce OTA_START with the firmware size (4B little-endian). */
+    /* 发送固件大小并确认升级握手。 */
     {
         uint8_t payload[4];
         payload[0] = _g.mcu_size & 0xFF;
@@ -130,13 +133,13 @@ static void us673_ota_task(void *arg)
         joyinside_log_info(TAG, "US673 OTA: device confirmed OTA_START");
     }
 
-    /* 2. Send the firmware in OTA_DATA packets (seq + data), each acked. */
+    /* 分包读取固件，逐包发送并校验应答。 */
     {
         uint32_t total_pkts = (_g.mcu_size + CIAS_OTA_PKT_SIZE - 1) / CIAS_OTA_PKT_SIZE;
         uint32_t seq = 0;
         int last_pct = -1;
         int64_t t_start = esp_timer_get_time();
-        static uint8_t pkt_buf[4 + CIAS_OTA_PKT_SIZE];   /* static: keep it off the task stack */
+        static uint8_t pkt_buf[4 + CIAS_OTA_PKT_SIZE];   /* 静态分配，避免占用任务栈 */
         static uint8_t read_buf[CIAS_OTA_PKT_SIZE];
 
         joyinside_log_info(TAG, "US673 OTA: start sending data, total_pkts=%u, mcu_size=%u",
@@ -156,7 +159,7 @@ static void us673_ota_task(void *arg)
             if (read_offset + read_len > _g.mcu_size) {
                 read_len = _g.mcu_size - read_offset;
             }
-            /* esp_partition_read wants a 4-byte-aligned length; round the last packet up. */
+            /* 末包读取长度按四字节对齐。 */
             int aligned_read_len = (read_len + 3) & ~3;
             if (aligned_read_len > CIAS_OTA_PKT_SIZE) {
                 aligned_read_len = CIAS_OTA_PKT_SIZE;
@@ -184,7 +187,7 @@ static void us673_ota_task(void *arg)
                     if (retry < 3 || (retry % 20) == 0) {
                         joyinside_log_warn(TAG, "US673 OTA: seq=%u no resp (retry %d)", (unsigned)seq, retry);
                     }
-                    continue;   /* timeout, retry */
+                    continue;   /* 超时重试 */
                 }
                 if (resp_cmd == CIAS_CMD_OTA_DATA_OK) {
                     if (resp_len >= 4) {
@@ -201,7 +204,7 @@ static void us673_ota_task(void *arg)
                     if (retry < 3) {
                         joyinside_log_warn(TAG, "US673 OTA: seq=%u checksum err (retry %d)", (unsigned)seq, retry);
                     }
-                    continue;   /* checksum error, retry */
+                    continue;   /* 校验失败重试 */
                 }
                 if (resp_cmd == CIAS_CMD_OTA_FAIL) {
                     if (resp_len > 0) {
@@ -235,7 +238,7 @@ static void us673_ota_task(void *arg)
             (unsigned)(elapsed_ms / 1000), (unsigned)(elapsed_ms % 1000), (unsigned)total_pkts);
     }
 
-    /* 3. Commit with OTA_DATA_FINISH and wait for the success confirmation. */
+    /* 提交传输并等待最终确认。 */
     drv_us673_cias_send_raw(CIAS_CMD_OTA_DATA_FINISH, NULL, 0);
     {
         uint16_t resp_cmd;
@@ -254,8 +257,7 @@ static void us673_ota_task(void *arg)
     }
 
 done:
-    /* Keep both gates asserted until restart: reopening CIAS audio during this
-       final delay could inject normal frames into the OTA boot transition. */
+    /* 保持升级通道独占，失败时回滚启动目标，随后重启。 */
     if (_g.result == 0) {
         joyinside_log_info(TAG, "US673 OTA success, restart in 3s");
         iot_ota_state_report(NULL, OTA_STATE_SUCCESS, 0, 100);
@@ -275,11 +277,13 @@ done:
 
 void iot_us673_ota_init(void)
 {
+    /* 注册 US673 OTA 帧接收处理器。 */
     drv_us673_set_ota_frame_handler(iot_us673_ota_on_rx_frame, NULL);
 }
 
 esp_err_t iot_us673_ota_start(uint32_t mcu_size)
 {
+    /* 检查运行状态并准备响应队列。 */
     if (_g.running) {
         joyinside_log_warn(TAG, "US673 OTA already running");
         return ESP_ERR_INVALID_STATE;
@@ -291,11 +295,12 @@ esp_err_t iot_us673_ota_start(uint32_t mcu_size)
             return ESP_ERR_NO_MEM;
         }
     }
-    /* Drain any residue from a previous run before enabling RX callbacks. */
+    /* 清空上次升级遗留的响应。 */
     ota_resp_msg_t dummy;
     while (xQueueReceive(_resp_queue, &dummy, 0) == pdPASS) {
     }
 
+    /* 接管 OTA 通道并启动传输任务。 */
     _g.running = true;
     _g.mcu_size = mcu_size;
     _g.result = -1;
@@ -326,5 +331,6 @@ esp_err_t iot_us673_ota_start(uint32_t mcu_size)
 
 bool iot_us673_ota_is_running(void)
 {
+    /* 返回 US673 OTA 运行状态。 */
     return _g.running;
 }

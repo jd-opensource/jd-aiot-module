@@ -75,6 +75,7 @@ static StackType_t s_work_task_stack[OFFLINE_WORK_STACK_SIZE];
 
 static void notify_worker(void)
 {
+    /* 唤醒离线指令工作任务。 */
     TaskHandle_t task = s_work_task;
     if (task) {
         xTaskNotifyGive(task);
@@ -83,17 +84,20 @@ static void notify_worker(void)
 
 static bool word_equals(const uint8_t *data, uint16_t len, const char *word)
 {
+    /* 按长度和内容匹配关键词。 */
     size_t word_len = strlen(word);
     return len == word_len && memcmp(data, word, word_len) == 0;
 }
 
 static bool is_wake_word(const uint8_t *data, uint16_t len)
 {
+    /* 判断是否为配置的唤醒词。 */
     return word_equals(data, len, CONFIG_WAKEUP_WORD);
 }
 
 static const offline_action_desc_t *find_action(const uint8_t *data, uint16_t len)
 {
+    /* 查找关键词对应的离线动作。 */
     for (size_t i = 0; i < sizeof(s_actions) / sizeof(s_actions[0]); i++) {
         if (word_equals(data, len, s_actions[i].word)) {
             return &s_actions[i];
@@ -104,6 +108,7 @@ static const offline_action_desc_t *find_action(const uint8_t *data, uint16_t le
 
 static int clamp_volume(int volume)
 {
+    /* 将音量限制在有效范围。 */
     if (volume < 0) {
         return 0;
     }
@@ -115,6 +120,7 @@ static int clamp_volume(int volume)
 
 static esp_err_t set_volume(int value, bool relative)
 {
+    /* 读取并计算目标音量。 */
     int stored_volume = AUDIO_VOLUME_DEFAULT;
     esp_err_t err = dev_info_get(KV_DEV_VOL, (char *)&stored_volume,
                                  sizeof(stored_volume));
@@ -125,6 +131,7 @@ static esp_err_t set_volume(int value, bool relative)
 
     int current_volume = clamp_volume(stored_volume);
     int target_volume = clamp_volume(relative ? current_volume + value : value);
+    /* 持久化变化并发布音量事件。 */
     if (stored_volume != target_volume) {
         err = dev_info_set(KV_DEV_VOL, &target_volume, sizeof(target_volume));
         if (err != ESP_OK) {
@@ -144,27 +151,32 @@ static esp_err_t set_volume(int value, bool relative)
 
 static esp_err_t volume_up(void)
 {
+    /* 将音量提高一级。 */
     return set_volume(10, true);
 }
 
 static esp_err_t volume_down(void)
 {
+    /* 将音量降低一级。 */
     return set_volume(-10, true);
 }
 
 static esp_err_t volume_max(void)
 {
+    /* 将音量设为最大。 */
     return set_volume(AUDIO_VOLUME_MAX, false);
 }
 
 static esp_err_t volume_min(void)
 {
+    /* 将音量设为最小。 */
     return set_volume(0, false);
 }
 
 /* Runs on the AT RX task or AT TX timeout path; only snapshots and notifies. */
 static void on_action_response(const uint8_t *payload, uint16_t len, void *user_data)
 {
+    /* 解析并快照异步动作响应。 */
     (void)user_data;
     offline_action_result_t result = {
         .timeout = payload == NULL,
@@ -185,6 +197,7 @@ static void on_action_response(const uint8_t *payload, uint16_t len, void *user_
 
 static bool take_pending_action(const offline_action_desc_t **action)
 {
+    /* 原子领取待执行动作并标记处理中。 */
     bool taken = false;
     portENTER_CRITICAL(&s_state.lock);
     if (s_state.local_mode && !s_state.in_flight && s_state.pending) {
@@ -202,6 +215,7 @@ static bool take_pending_action(const offline_action_desc_t **action)
 
 static void complete_local_action(esp_err_t err)
 {
+    /* 将本地执行结果写入共享状态。 */
     portENTER_CRITICAL(&s_state.lock);
     if (s_state.in_flight) {
         s_state.response = (offline_action_result_t) {
@@ -214,6 +228,7 @@ static void complete_local_action(esp_err_t err)
 
 static void release_failed_action(void)
 {
+    /* 清理失败动作状态并唤醒工作任务。 */
     portENTER_CRITICAL(&s_state.lock);
     s_state.in_flight = false;
     s_state.suppress_result = false;
@@ -224,6 +239,7 @@ static void release_failed_action(void)
 
 static bool take_action_result(offline_action_result_t *result)
 {
+    /* 原子提取结果并释放执行状态。 */
     bool ready = false;
     portENTER_CRITICAL(&s_state.lock);
     if (s_state.in_flight && s_state.response_ready) {
@@ -242,6 +258,7 @@ static bool take_action_result(offline_action_result_t *result)
 
 static bool can_dispatch_action(void *user_data)
 {
+    /* 确认动作仍处于可离线派发状态。 */
     (void)user_data;
     bool allowed;
     portENTER_CRITICAL(&s_state.lock);
@@ -256,6 +273,7 @@ static bool can_dispatch_action(void *user_data)
 
 static bool send_action(const uint8_t *data, uint16_t len)
 {
+    /* 将离线动作请求排入 MCU 通道。 */
     if (!drv_at_uart_send_guarded(AT_CMD_OFFLINE_KEYWORD_REQ,
                                   AT_CMD_OFFLINE_KEYWORD_RSP,
                                   data, len,
@@ -272,6 +290,7 @@ static bool send_action(const uint8_t *data, uint16_t len)
 
 static void handle_action_result(const offline_action_result_t *result)
 {
+    /* 校验动作结果并按需播放反馈。 */
     if (result->timeout) {
         joyinside_log_warn(TAG, "MCU request timed out or was cancelled");
     } else if (result->status == UINT8_MAX) {
@@ -292,6 +311,7 @@ static void handle_action_result(const offline_action_result_t *result)
 
 static void offline_work_task(void *arg)
 {
+    /* 等待并领取最新离线动作。 */
     (void)arg;
     const offline_action_desc_t *action;
     offline_action_result_t result;
@@ -305,6 +325,7 @@ static void offline_work_task(void *arg)
             release_failed_action();
             continue;
         }
+        /* 按动作归属在本机执行或转发 MCU。 */
         if (action->target == OFFLINE_ACTION_TARGET_ESP32) {
             if (!can_dispatch_action(NULL)) {
                 release_failed_action();
@@ -319,6 +340,7 @@ static void offline_work_task(void *arg)
         while (!take_action_result(&result)) {
             ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
         }
+        /* 消费结果并继续处理后续动作。 */
         handle_action_result(&result);
         notify_worker();
     }
@@ -326,6 +348,7 @@ static void offline_work_task(void *arg)
 
 static void on_keyword(const app_event_t *evt, void *ctx)
 {
+    /* 校验关键词事件载荷。 */
     (void)ctx;
     const uint8_t *data = (const uint8_t *)app_event_payload(evt);
     uint16_t len = (uint16_t)evt->len;
@@ -336,6 +359,7 @@ static void on_keyword(const app_event_t *evt, void *ctx)
     }
 
     bool accept_keyword;
+    /* 确认离线识别窗口仍可接收指令。 */
     portENTER_CRITICAL(&s_state.lock);
     accept_keyword = s_state.local_mode && s_state.offline_window;
     portEXIT_CRITICAL(&s_state.lock);
@@ -352,6 +376,7 @@ static void on_keyword(const app_event_t *evt, void *ctx)
         return;
     }
 
+    /* 记录最新动作并唤醒工作任务。 */
     bool queued = false;
     portENTER_CRITICAL(&s_state.lock);
     if (s_state.local_mode && s_state.offline_window) {
@@ -374,6 +399,7 @@ static void on_keyword(const app_event_t *evt, void *ctx)
 
 static void on_asr_timeout(const app_event_t *evt, void *ctx)
 {
+    /* 关闭离线识别窗口并快照匹配状态。 */
     (void)evt;
     (void)ctx;
     bool matched;
@@ -388,6 +414,7 @@ static void on_asr_timeout(const app_event_t *evt, void *ctx)
     local_mode = s_state.local_mode;
     portEXIT_CRITICAL(&s_state.lock);
 
+    /* 停止麦克风并记录窗口结束。 */
     if (local_mode && !drv_us673_mic_stop()) {
         joyinside_log_warn(TAG, "Failed to queue offline MIC stop");
     }
@@ -396,6 +423,7 @@ static void on_asr_timeout(const app_event_t *evt, void *ctx)
 
 static bool disable_local_mode(void)
 {
+    /* 关闭本地模式并清理待处理动作。 */
     bool stop_mic;
     portENTER_CRITICAL(&s_state.lock);
     stop_mic = s_state.local_mode && s_state.offline_window;
@@ -412,6 +440,7 @@ static bool disable_local_mode(void)
 
 static void on_cloud_connected(const app_event_t *evt, void *ctx)
 {
+    /* 云端连接后退出本地识别模式。 */
     (void)evt;
     (void)ctx;
     if (disable_local_mode() && !drv_us673_mic_stop()) {
@@ -421,6 +450,7 @@ static void on_cloud_connected(const app_event_t *evt, void *ctx)
 
 void ai_offline_keyword_on_wake(bool offline)
 {
+    /* 按联网状态切换离线识别窗口。 */
     if (!offline) {
         disable_local_mode();
         return;
@@ -436,6 +466,7 @@ void ai_offline_keyword_on_wake(bool offline)
 
 esp_err_t ai_offline_keyword_init(void)
 {
+    /* 重置离线关键词运行状态。 */
     portENTER_CRITICAL(&s_state.lock);
     s_state.local_mode = false;
     s_state.offline_window = false;
@@ -447,6 +478,7 @@ esp_err_t ai_offline_keyword_init(void)
     s_state.pending_action = NULL;
     portEXIT_CRITICAL(&s_state.lock);
 
+    /* 订阅离线识别相关事件。 */
     esp_err_t err = app_event_subscribe(APP_EVT_OFFLINE_KEYWORD, on_keyword, NULL);
     if (err != ESP_OK) {
         return err;
@@ -460,6 +492,7 @@ esp_err_t ai_offline_keyword_init(void)
         goto fail_connected;
     }
 
+    /* 创建工作任务，失败时逆序退订。 */
     s_work_task = xTaskCreateStatic(offline_work_task, "offkw", OFFLINE_WORK_STACK_SIZE,
                                     NULL, OFFLINE_WORK_TASK_PRIO, s_work_task_stack,
                                     &s_work_task_storage);

@@ -72,22 +72,26 @@ static volatile bool s_chat_exited;
 
 bool ai_session_is_chat_ready(void)
 {
+    /* 返回当前上行就绪状态。 */
     return s_chat_ready;
 }
 
 void ai_session_clear_ready(void)
 {
+    /* 关闭上行就绪门。 */
     s_chat_ready = false;
 }
 
 void ai_session_set_chat_exited(bool exited)
 {
+    /* 更新云端会话退出门。 */
     s_chat_exited = exited;
 }
 
 /* UTF-8 lead byte -> character byte count. */
 static int utf8_clen(unsigned char c)
 {
+    /* 按 UTF-8 首字节判断字符长度。 */
     if (c < 0x80) {
         return 1;
     }
@@ -107,11 +111,13 @@ static int utf8_clen(unsigned char c)
    Han (lead 0xE4..0xE9) participates; everything else is skipped. */
 static bool asr_is_wakeword_only(const char *text)
 {
+    /* 校验唤醒词配置与输入。 */
     const char *w = AI_WAKEUP_WORD;
     int wlen = (int)strlen(w);
     if (!text || wlen == 0) {
         return false;
     }
+    /* 遍历中文字符并逐段匹配重复唤醒词。 */
     int wi = 0;
     int full = 0;
     const unsigned char *p = (const unsigned char *)text;
@@ -119,7 +125,7 @@ static bool asr_is_wakeword_only(const char *text)
         int clen = utf8_clen(*p);
         for (int k = 1; k < clen; k++) {
             if (!p[k]) {
-                return false;   /* truncated UTF-8 */
+                return false;   /* UTF-8 字符被截断 */
             }
         }
         if (p[0] >= 0xE4 && p[0] <= 0xE9) {
@@ -137,6 +143,7 @@ static bool asr_is_wakeword_only(const char *text)
         }
         p += clen;
     }
+    /* 确认至少完整匹配一次且无残缺尾段。 */
     return (full >= 1 && wi == 0);
 }
 
@@ -144,34 +151,37 @@ static bool asr_is_wakeword_only(const char *text)
 
 static void e_cfg_func(cJSON *eventData_obj)
 {
+    /* 接收配置事件，当前无需处理。 */
     (void)eventData_obj;
 }
 
 static void e_chat_update_func(cJSON *eventData_obj)
 {
+    /* 打开上下行会话门并通知驱动进入对话态。 */
     (void)eventData_obj;
-    /* Open the ready gate and mark the dialog active so the driver stops
-       discarding uplink PCM (pre-ready utterance flushes once the gate opens). */
     s_chat_ready = true;
-    s_chat_exited = false;   /* new round opens the down-link gate (was closed by a prior VOICE_CHAT_EXIT) */
+    s_chat_exited = false;   /* 新一轮重新打开此前关闭的下行门 */
     drv_us673_set_chat_active(true);
     joyinside_log_info(TAG, "chat_ready opened (SERVER_VOICE_CHAT_UPDATED)");
 }
 
 static void e_agent_start_func(cJSON *eventData_obj)
 {
+    /* 接收智能体启动事件，当前无需处理。 */
     (void)eventData_obj;
 }
 
 static void e_empty_content_func(cJSON *eventData_obj)
 {
+    /* 接收空内容事件，当前无需处理。 */
     (void)eventData_obj;
 }
 
 static void e_tts_sentence_start_func(cJSON *eventData_obj)
 {
+    /* 过滤已结束会话并校验字幕文本。 */
     if (s_chat_exited) {
-        return;   /* turn already ended (VOICE_CHAT_EXIT): drop the farewell subtitle */
+        return;   /* 会话已结束，丢弃告别字幕 */
     }
     if (!eventData_obj) {
         joyinside_log_err(TAG, "TTS_SENTENCE_START without eventData, drop.");
@@ -182,57 +192,54 @@ static void e_tts_sentence_start_func(cJSON *eventData_obj)
         joyinside_log_warn(TAG, "TTS_SENTENCE_START text empty.");
         return;
     }
+    /* 记录并向模组屏幕转发字幕。 */
     joyinside_log_info(TAG, "TTS: %s", text_obj->valuestring);
-    /* Forward the subtitle to the module screen (gated by TTS_ENABLE). */
     ai_dialogue_forward_tts(text_obj->valuestring, (int)strlen(text_obj->valuestring));
 }
 
 static void e_tts_complete_func(cJSON *eventData_obj)
 {
+    /* 过滤已结束会话及有声书占用期的旧回复。 */
     (void)eventData_obj;
     if (s_chat_exited) {
-        return;   /* turn already ended: don't reply_all_sent, don't re-arm the silence timer */
+        return;   /* 会话已结束，不上报发送完成或重启静默计时 */
     }
     if (ai_book_body_is_streaming()) {
         joyinside_log_info(TAG, "TTS_COMPLETE: book body owns player, ignore stale reply completion");
         ai_chat_timer_tick();
         return;
     }
+    /* 通知回复已入队并刷新静默窗口。 */
     joyinside_log_info(TAG, "TTS_COMPLETE: reply fully queued, let US673 drain");
-    /* Reply fully queued: let US673 drain (never play_end here); refresh the
-       silence window on real activity. */
     drv_us673_reply_all_sent();
     ai_chat_timer_tick();
 }
 
 static void e_complete_func(cJSON *eventData_obj)
 {
+    /* 忽略已结束会话，否则在轮次完成后恢复有声书。 */
     (void)eventData_obj;
     if (s_chat_exited) {
-        return;   /* turn already ended: skip book resume / round-end processing */
+        return;   /* 会话已结束，跳过恢复和轮次收尾 */
     }
     joyinside_log_info(TAG, "COMPLETE: dialog round finished");
-    /* Dialog round finished: resume a wake-interrupted book from the breakpoint.
-       Same WS-task context as ai_book set_params/play, so no extra lock. */
     ai_book_resume();
 }
 
 static void e_interrupted_func(cJSON *eventData_obj)
 {
+    /* 轮次打断时保留连接级就绪门。 */
     (void)eventData_obj;
-    /* CALL_AGENT_INTERRUPTED (round-level barge-in): leave chat_ready open — it
-       is connection-scoped, not round-scoped; clearing it would drop the next
-       utterance at the uplink gate. */
     joyinside_log_info(TAG, "CALL_AGENT_INTERRUPTED (round-level; chat_ready left open)");
 }
 
 static void e_interrupt_func(cJSON *eventData_obj)
 {
+    /* 会话仍有效时清理上一轮播放。 */
     (void)eventData_obj;
     if (s_chat_exited) {
-        return;   /* turn already ended: no previous round playback to tear down */
+        return;   /* 会话已结束，无需清理上一轮播放 */
     }
-    /* INTERRUPT before a new reply: tear down the previous round's playback. */
     joyinside_log_info(TAG, "INTERRUPT: reset previous round playback");
     drv_us673_play_reset();
     drv_us673_play_end();
@@ -240,15 +247,12 @@ static void e_interrupt_func(cJSON *eventData_obj)
 
 static void e_chat_exit_func(cJSON *eventData_obj)
 {
+    /* 关闭下行门并通过统一入口结束会话。 */
     (void)eventData_obj;
-    /* VOICE_CHAT_EXIT: close the down-link gate, tear down via the shared funnel
-       (send_interrupt=false — on the WS task, avoid a re-entrant WS send), then
-       queue the local exit prompt. All steps non-blocking. */
     s_chat_exited = true;
     ai_dialogue_end_session(false);
+    /* 按上下文恢复有声书或播放退出提示。 */
     if (ai_book_has_resume_pending()) {
-        /* Cloud exited without a new book command: resume the interrupted book
-           from its breakpoint (end_session kept the resume context). */
         ai_book_resume();
     } else {
         drv_us673_play_prompt("voice_exit.mp3");
@@ -258,8 +262,8 @@ static void e_chat_exit_func(cJSON *eventData_obj)
 
 static void e_call_end_func(cJSON *eventData_obj)
 {
+    /* 接收意图结束事件，当前无需处理。 */
     (void)eventData_obj;
-    /* CALL_INTENT_END_EVENT: no-op. */
 }
 
 static const process_table_t event_process_table[] = {
@@ -280,6 +284,7 @@ static const process_table_t event_process_table[] = {
 
 static void d_event_func(cJSON *content_obj)
 {
+    /* 校验并提取事件类型及数据。 */
     if (!content_obj) {
         joyinside_log_err(TAG, "EVENT without content obj, drop.");
         return;
@@ -290,8 +295,7 @@ static void d_event_func(cJSON *content_obj)
         return;
     }
     cJSON *event_data = cJSON_GetObjectItem(content_obj, "eventData");
-    /* The full frame (roundId included) is dumped just above, so the per-event
-       line stays a compact event marker without re-printing the roundId. */
+    /* 匹配事件处理器并记录精简事件标记。 */
     for (int i = 0; i < sizeof(event_process_table) / sizeof(process_table_t); i++) {
         if (strcmp(type_obj->valuestring, event_process_table[i].name) == 0) {
             joyinside_log_info(TAG, "event %s", event_process_table[i].name);
@@ -302,7 +306,7 @@ static void d_event_func(cJSON *content_obj)
 
 static void d_tts_func(cJSON *audio_obj)
 {
-    /* Inline base64 TTS path unused — streaming TTS arrives as BINARY. Log only. */
+    /* 校验内联 TTS 数据，仅记录未启用的 Base64 路径。 */
     if (!audio_obj) {
         joyinside_log_err(TAG, "TTS without content obj, drop.");
         return;
@@ -317,12 +321,13 @@ static void d_tts_func(cJSON *audio_obj)
 
 static void d_asr_func(cJSON *content_obj)
 {
+    /* 过滤已结束会话并刷新有效活动计时。 */
     if (s_chat_exited) {
-        return;   /* turn already ended: don't refresh the silence window on stale ASR */
+        return;   /* 会话已结束，不因迟到 ASR 刷新静默窗口 */
     }
-    /* Real activity: refresh the silence window. */
     ai_chat_timer_tick();
 
+    /* 校验识别类型和文本。 */
     if (!content_obj) {
         joyinside_log_err(TAG, "ASR without content obj, drop.");
         return;
@@ -337,15 +342,11 @@ static void d_asr_func(cJSON *content_obj)
         joyinside_log_warn(TAG, "ASR text empty.");
         return;
     }
-    /* roundId is in the dumped frame above; keep the ASR line to text only. */
+    /* 记录并向模组屏幕转发识别文本。 */
     joyinside_log_info(TAG, "ASR(%d): %s", (int)strlen(text_obj->valuestring), text_obj->valuestring);
-
-    /* Forward the recognised text to the module screen (gated by TTS_ENABLE). */
     ai_dialogue_forward_asr(text_obj->valuestring, (int)strlen(text_obj->valuestring));
 
-    /* IS_FINAL: utterance done. Single-turn wake-word-only speech is a pure
-       barge-in (send CLIENT_INTERRUPT, no reply). Real commands fall through to
-       uplink_block_begin, which blocks uplink until the reply finishes. */
+    /* 最终文本按唤醒词打断或正常指令分流。 */
     if (strncmp(textType_obj->valuestring, "IS_FINAL", strlen(textType_obj->valuestring)) == 0) {
         joyinside_log_debug(TAG, "ASR IS_FINAL");
         if (!drv_us673_is_multi_dialogue() && asr_is_wakeword_only(text_obj->valuestring)) {
@@ -353,8 +354,7 @@ static void d_asr_func(cJSON *content_obj)
             ai_outbound_send_interrupt();
             return;
         }
-        /* Chirp the ASR-received prompt (s.mp3) on a final utterance; suppressed
-           for the wake-word-only barge-in above. */
+        /* 正常最终文本播放确认音，并按模式阻塞上行。 */
         drv_us673_play_prompt("s.mp3");
         if (!drv_us673_is_multi_dialogue()) {
             drv_us673_uplink_block_begin();
@@ -364,7 +364,7 @@ static void d_asr_func(cJSON *content_obj)
 
 static void d_agent_func(cJSON *content)
 {
-    /* AGENT wrapper: recognise actionable eventTypes, ignore the rest. */
+    /* 校验并记录可识别的智能体事件类型。 */
     if (!content) {
         return;
     }
@@ -378,11 +378,13 @@ static void d_agent_func(cJSON *content)
 
 static void d_activity_func(cJSON *content)
 {
+    /* 接收活动消息，当前无需处理。 */
     (void)content;
 }
 
 static void d_pong_func(cJSON *content)
 {
+    /* 接收 PONG 消息，当前无需处理。 */
     (void)content;
 }
 
@@ -394,11 +396,11 @@ static void d_pong_func(cJSON *content)
 
 static void b_play_func(cJSON *eventData_obj)
 {
+    /* 校验播放事件及必需字段。 */
     if (!eventData_obj) {
         joyinside_log_err(TAG, "book play without eventData, drop.");
         return;
     }
-    /* Required: bookId / chapterId / audioURL. Missing any -> drop. */
     cJSON *id_obj         = cJSON_GetObjectItem(eventData_obj, "bookId");
     cJSON *chapter_id_obj = cJSON_GetObjectItem(eventData_obj, "chapterId");
     cJSON *audio_url_obj  = cJSON_GetObjectItem(eventData_obj, "audioURL");
@@ -408,6 +410,7 @@ static void b_play_func(cJSON *eventData_obj)
         joyinside_log_err(TAG, "book play: bookId/chapterId/audioURL missing, drop.");
         return;
     }
+    /* 解析可选播放参数并记录书籍信息。 */
     cJSON *tts_obj = cJSON_GetObjectItem(eventData_obj, "includeTTS");
     bool include_tts = cJSON_IsBool(tts_obj) ? cJSON_IsTrue(tts_obj) : true;
     cJSON *duration_obj = cJSON_GetObjectItem(eventData_obj, "totalLength");
@@ -421,12 +424,14 @@ static void b_play_func(cJSON *eventData_obj)
              cJSON_IsString(cname_obj) ? cname_obj->valuestring : "?", chapter_id_obj->valuestring,
              include_tts, duration_s);
 
+    /* 启动有声书播放。 */
     ai_book_start(id_obj->valuestring, chapter_id_obj->valuestring,
                   audio_url_obj->valuestring, include_tts, duration_s);
 }
 
 static void b_stop_func(cJSON *eventData_obj)
 {
+    /* 处理云端有声书停止事件。 */
     (void)eventData_obj;
     joyinside_log_info(TAG, "book stop (from cloud).");
     ai_book_stop();
@@ -434,8 +439,8 @@ static void b_stop_func(cJSON *eventData_obj)
 
 static void b_pang_func(cJSON *eventData_obj)
 {
+    /* 确认链路存活，无需额外处理。 */
     (void)eventData_obj;
-    /* Keepalive ack: link alive, nothing to do. */
 }
 
 static const process_table_t book_process_table[] = {
@@ -446,7 +451,7 @@ static const process_table_t book_process_table[] = {
 
 static void d_book_func(cJSON *content_obj)
 {
-    /* Dispatch AUDIO_BOOK sub-events to ai_book. Runs on the WS task, as ai_book expects. */
+    /* 校验有声书子事件类型。 */
     if (!content_obj) {
         joyinside_log_err(TAG, "AUDIO_BOOK without content obj, drop.");
         return;
@@ -456,7 +461,7 @@ static void d_book_func(cJSON *content_obj)
         joyinside_log_debug(TAG, "AUDIO_BOOK without eventType, drop.");
         return;
     }
-    /* PANG fires per-second; log only real state changes (PLAY/STOP). */
+    /* 降噪记录状态事件并分派处理器。 */
     if (strcmp(type_obj->valuestring, "AUDIO_BOOK_PANG") != 0) {
         joyinside_log_info(TAG, "AUDIO_BOOK recv: eventType=%s", type_obj->valuestring);
     }
@@ -481,6 +486,7 @@ static const process_table_t content_process_table[] = {
 
 static void cloud_recv_process(cJSON *root)
 {
+    /* 校验响应状态和内容类型。 */
     cJSON *code = cJSON_GetObjectItem(root, "code");
     if (!code || !cJSON_IsNumber(code)) {
         joyinside_log_debug(TAG, "no code field.");
@@ -495,6 +501,7 @@ static void cloud_recv_process(cJSON *root)
         joyinside_log_err(TAG, "no contentType, drop.");
         goto process_end;
     }
+    /* 按内容类型分派消息。 */
     cJSON *content_obj = cJSON_GetObjectItem(root, "content");
     for (int i = 0; i < sizeof(content_process_table) / sizeof(process_table_t); i++) {
         if (strcmp(content_process_table[i].name, content_type_obj->valuestring) == 0) {
@@ -504,6 +511,7 @@ static void cloud_recv_process(cJSON *root)
     }
 
 process_end:
+    /* 统一释放 JSON 根对象。 */
     if (root) {
         cJSON_Delete(root);
     }
@@ -511,6 +519,7 @@ process_end:
 
 static bool is_audio_book_pang(const cJSON *root)
 {
+    /* 判断消息是否为有声书心跳确认。 */
     const cJSON *content_type = cJSON_GetObjectItem(root, "contentType");
     const cJSON *content = cJSON_GetObjectItem(root, "content");
     const cJSON *event_type = cJSON_GetObjectItem(content, "eventType");
@@ -525,6 +534,7 @@ static bool is_audio_book_pang(const cJSON *root)
 
 static void ws_handle_text(const esp_websocket_event_data_t *data)
 {
+    /* 校验接收缓冲区和帧长度。 */
     if (!s_text_data) {
         joyinside_log_err(TAG, "TEXT frame before ai_session_init, drop.");
         return;
@@ -539,15 +549,17 @@ static void ws_handle_text(const esp_websocket_event_data_t *data)
         return;
     }
 
+    /* 追加分片并保持字符串终止。 */
     memcpy(s_text_data + s_text_data_len, data->data_ptr, data->data_len);
     s_text_data_len += data->data_len;
     s_text_data[s_text_data_len] = '\0';
 
+    /* 循环解析并分派缓冲区中的完整 JSON。 */
     char *parse_ptr = NULL;
     while (1) {
         cJSON *root_obj = cJSON_ParseWithOpts((const char *)s_text_data, (const char **)&parse_ptr, 1);
         if (root_obj) {
-            /* Dump this frame except the per-second AUDIO_BOOK_PANG heartbeat. */
+            /* 除每秒有声书心跳外，输出完整帧。 */
             char saved = *parse_ptr;
             *parse_ptr = '\0';
             if (!is_audio_book_pang(root_obj)) {
@@ -562,6 +574,7 @@ static void ws_handle_text(const esp_websocket_event_data_t *data)
                 break;
             }
         } else {
+            /* 保留未完成 JSON，满缓冲时清空。 */
             if (s_text_data_len == WS_FRAME_MAX) {
                 s_text_data_len = 0;
             }
@@ -573,11 +586,11 @@ static void ws_handle_text(const esp_websocket_event_data_t *data)
 
 static void ws_handle_binary(const esp_websocket_event_data_t *data)
 {
+    /* 过滤会话结束后的迟到音频。 */
     if (s_chat_exited) {
-        return;   /* turn already ended (VOICE_CHAT_EXIT): drop the trailing TTS mp3 */
+        return;   /* 会话已结束，丢弃尾随 TTS MP3 */
     }
-    /* Stream cloud TTS mp3: refresh the silence window, feed the player in
-       DRV_US673_FEED_MAX_LEN chunks, then notify the book start gate. */
+    /* 刷新静默窗口并分块送入播放器。 */
     ai_chat_timer_tick();
 
     const uint8_t *p = (const uint8_t *)data->data_ptr;
@@ -588,6 +601,7 @@ static void ws_handle_binary(const esp_websocket_event_data_t *data)
         p += chunk;
         remaining -= chunk;
     }
+    /* 有音频时通知有声书启动门。 */
     if (data->data_len > 0) {
         ai_book_on_tts_audio();
     }
@@ -595,6 +609,7 @@ static void ws_handle_binary(const esp_websocket_event_data_t *data)
 
 void ai_session_on_ws_data(const esp_websocket_event_data_t *data)
 {
+    /* 校验事件，并在 OTA 期间丢弃数据帧。 */
     if (!data) {
         return;
     }
@@ -604,21 +619,22 @@ void ai_session_on_ws_data(const esp_websocket_event_data_t *data)
         s_text_data_len = 0;
         return;
     }
+    /* 按 WebSocket 操作码分派数据。 */
     switch (data->op_code) {
-    case 0x00:   /* continuation frame */
+    case 0x00:   /* 续帧 */
         break;
-    case WS_TRANSPORT_OPCODES_TEXT:     /* 0x01 */
+    case WS_TRANSPORT_OPCODES_TEXT:     /* 文本帧 0x01 */
         ws_handle_text(data);
         break;
-    case WS_TRANSPORT_OPCODES_BINARY:   /* 0x02 */
+    case WS_TRANSPORT_OPCODES_BINARY:   /* 二进制帧 0x02 */
         ws_handle_binary(data);
         break;
-    case WS_TRANSPORT_OPCODES_PING:     /* 0x09 */
+    case WS_TRANSPORT_OPCODES_PING:     /* PING 帧 0x09 */
         joyinside_log_info(TAG, "recv ping frame.");
         break;
-    case WS_TRANSPORT_OPCODES_PONG:     /* 0x0A */
+    case WS_TRANSPORT_OPCODES_PONG:     /* PONG 帧 0x0A */
         break;
-    case 0x08:   /* close */
+    case 0x08:   /* 关闭帧 */
         joyinside_log_info(TAG, "recv close frame.");
         break;
     default:
@@ -628,10 +644,12 @@ void ai_session_on_ws_data(const esp_websocket_event_data_t *data)
 
 esp_err_t ai_session_init(void)
 {
+    /* 重置会话门和接收长度。 */
     s_chat_ready = false;
     s_chat_exited = false;
     s_text_data_len = 0;
 
+    /* 复用既有缓冲区，否则分配并登记内存池。 */
     if (s_text_data) {
         return ESP_OK;
     }

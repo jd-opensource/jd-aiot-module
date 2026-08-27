@@ -13,6 +13,7 @@
 
 int ai_crypto_md5_hex(const char *data, int len, char hash[33])
 {
+    /* 计算 MD5 并输出小写十六进制摘要。 */
     unsigned char digest[16] = {0};
     mbedtls_md5_context ctx;
     mbedtls_md5_init(&ctx);
@@ -29,6 +30,7 @@ int ai_crypto_md5_hex(const char *data, int len, char hash[33])
 
 static int compare_keys(const void *a, const void *b)
 {
+    /* 按字符串字典序比较参数键。 */
     const char **ia = (const char **)a;
     const char **ib = (const char **)b;
     return strcmp(*ia, *ib);
@@ -37,6 +39,7 @@ static int compare_keys(const void *a, const void *b)
 int ai_crypto_signature(char *access_key_id, char *access_key_secret, char *access_nonce,
                         char *access_timestamp, char *bot_id, char hexdigest[33])
 {
+    /* 校验必需参数并确定参与签名的字段。 */
     if (!access_key_id || !access_key_secret || !access_nonce || !access_timestamp) {
         return -1;
     }
@@ -58,6 +61,7 @@ int ai_crypto_signature(char *access_key_id, char *access_key_secret, char *acce
     values[3] = access_key_id;
     values[4] = bot_id;
 
+    /* 规范化并排序字段名，拼接待签名串。 */
     for (i = 0; i < calc_count; i++) {
         lower_keys[i] = (char *)app_mem_alloc(strlen(keys[i]) + 1);
         if (!lower_keys[i]) {
@@ -93,6 +97,7 @@ int ai_crypto_signature(char *access_key_id, char *access_key_secret, char *acce
         }
     }
 
+    /* 使用密钥执行 HMAC-MD5 并编码摘要。 */
     unsigned char digest[16];
     mbedtls_md_context_t ctx;
     const mbedtls_md_info_t *md_info;
@@ -125,6 +130,7 @@ finish_md:
     mbedtls_md_free(&ctx);
 
 finish:
+    /* 统一释放签名过程中的动态缓冲。 */
     for (i = 0; i < calc_count; i++) {
         if (lower_keys[i]) {
             app_mem_free(lower_keys[i]);

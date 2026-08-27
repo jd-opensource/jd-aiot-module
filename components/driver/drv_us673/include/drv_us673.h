@@ -254,26 +254,24 @@ void drv_us673_cias_send_raw(uint16_t cmd, const uint8_t *data, uint16_t len);
  */
 void drv_us673_set_ota_frame_handler(drv_us673_ota_frame_cb_t cb, void *ctx);
 
-/* ── US673 local-flash bridge (passthrough) ──────────────────────────────────
+/* ── US673 本地刷机桥接（透传）─────────────────────────────────────────────
  *
- * Upgrades US673 firmware from a PC tool: ESP32 is a transparent byte pipe
- * between the PC (native USB via drv_at_uart) and US673 (UART2). While bridged,
- * ESP32 logging is silenced and CIAS frames suppressed (raw bytes only).
- * Auto-exits (esp_restart) after ~30 s of inactivity or on the 8-byte exit magic.
+ * ESP32 在 PC 工具（drv_at_uart 原生 USB）与 US673（UART2）之间透传原始字节。
+ * 桥接期间关闭 ESP32 日志并暂停 CIAS 分帧；空闲约 30 秒或收到 8 字节退出魔数后重启退出。
  */
 
 /**
- * @brief  Raw byte sink toward the PC (native USB), registered by the owner
+ * @brief 注册面向 PC 原生 USB 的原始字节接收回调
  *
- * @param[in]  data  Bytes read from US673 (UART2) to forward to the PC
- * @param[in]  len   Byte count
+ * @param[in] data 从 US673（UART2）读取并转发给 PC 的数据
+ * @param[in] len  数据长度
  */
 typedef void (*drv_us673_host_sink_cb_t)(const uint8_t *data, int len);
 
-void drv_us673_bridge_enter(void);                            /*!< Enter passthrough (silence logs, flush TX) */
-bool drv_us673_bridge_active(void);                           /*!< True while bridged */
-void drv_us673_bridge_forward(const uint8_t *data, int len);  /*!< Forward PC bytes to US673 (UART2); scans exit magic */
-void drv_us673_set_bridge_host_sink(drv_us673_host_sink_cb_t cb);  /*!< Register the US673->PC sink */
+void drv_us673_bridge_enter(void);                            /*!< 进入透传并关闭日志、清空发送队列 */
+bool drv_us673_bridge_active(void);                           /*!< 返回当前是否处于桥接状态 */
+void drv_us673_bridge_forward(const uint8_t *data, int len);  /*!< 向 US673 转发 PC 数据并匹配退出魔数 */
+void drv_us673_set_bridge_host_sink(drv_us673_host_sink_cb_t cb);  /*!< 注册 US673 至 PC 的数据回调 */
 
 /* ── 以下为驱动内部实现(CIAS 协议常量/播放引擎状态/内部函数),与公共 API 同头 ── */
 
@@ -507,17 +505,17 @@ extern drv_us673_prompt_takeover_cb_t s_prompt_takeover_cb;
 extern drv_us673_prompt_done_cb_t s_prompt_done_cb;
 extern void *s_prompt_cb_ctx;
 
-/* US673 OTA frame bridge (registered by iot_us673_ota). */
+/* US673 OTA 帧桥接回调，由 iot_us673_ota 注册。 */
 extern drv_us673_ota_frame_cb_t s_ota_frame_cb;
 extern void                    *s_ota_frame_ctx;
 
-/* Local-flash bridge state. */
-#define BRIDGE_IDLE_TIMEOUT_US  (30 * 1000000)   /* 30 s: covers US673 FINISH/bank-swap silence */
-extern const uint8_t BRIDGE_EXIT_MAGIC[8];
-extern volatile bool     s_bridge_active;
-extern volatile int64_t  s_bridge_last_us;
-extern uint8_t           s_bridge_exit_match;
-extern drv_us673_host_sink_cb_t s_bridge_host_sink;
+/* 本地刷机桥接状态。 */
+#define BRIDGE_IDLE_TIMEOUT_US  (30 * 1000000)   /* 覆盖 US673 完成及切换分区的最长静默时间 */
+extern const uint8_t BRIDGE_EXIT_MAGIC[8];       /* 完整匹配后重启退出桥接 */
+extern volatile bool     s_bridge_active;         /* 当前是否处于桥接状态 */
+extern volatile int64_t  s_bridge_last_us;        /* 最近一次桥接收发时间 */
+extern uint8_t           s_bridge_exit_match;     /* 已匹配的退出魔数前缀长度 */
+extern drv_us673_host_sink_cb_t s_bridge_host_sink; /* US673 至 PC 的数据回调 */
 
 /* 播放引擎内部(定义在 drv_us673.c):供 cias_command_handler 等前置使用 */
 void prompt_stage_set(prompt_stage_t st);

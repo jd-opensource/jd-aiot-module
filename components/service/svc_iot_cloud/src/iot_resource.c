@@ -25,6 +25,7 @@ typedef struct {
 
 static int download_recv_cb(void *param, unsigned char *buf, int len, int offset, int content_length)
 {
+    /* 校验下载上下文、文件大小和写入位置。 */
     download_ctx_t *ctx = (download_ctx_t *)param;
     if (!ctx || ctx->file_fd < 0) {
         return -1;
@@ -37,6 +38,7 @@ static int download_recv_cb(void *param, unsigned char *buf, int len, int offset
         joyinside_log_err(TAG, "lseek fail");
         return -1;
     }
+    /* 写入分片并累计摘要、进度。 */
     ssize_t wr = write(ctx->file_fd, buf, len);
     if (wr != len) {
         joyinside_log_err(TAG, "write fail: ret=%d want=%d", (int)wr, len);
@@ -57,6 +59,7 @@ static int download_recv_cb(void *param, unsigned char *buf, int len, int offset
 
 int spiffs_delete_if_exist(const char *file_path)
 {
+    /* 检查并删除指定文件，区分不存在与删除失败。 */
     struct stat st;
     if (file_path == NULL) {
         return -1;
@@ -75,12 +78,13 @@ int spiffs_delete_if_exist(const char *file_path)
 
 int file_download(const char *url, const char *file_path, int file_size, const char *md5)
 {
+    /* 校验下载参数并初始化文件上下文。 */
     if (url == NULL || file_path == NULL || md5 == NULL) {
         joyinside_log_err(TAG, "Invalid param");
         return -1;
     }
 
-    /* Context borrows url/file_path/md5; they stay valid for the synchronous download. */
+    /* 同步下载期间仅借用参数指针。 */
     download_ctx_t ctx = {0};
     ctx.file_size = file_size;
     ctx.download_size = 0;
@@ -97,6 +101,7 @@ int file_download(const char *url, const char *file_path, int file_size, const c
         ctx.md5_initialized = true;
     }
 
+    /* 执行下载并按需校验 MD5。 */
     int ret = http_util_download(url, 0, download_recv_cb, &ctx);
     if (ret != 0) {
         joyinside_log_err(TAG, "http download fail");
@@ -121,6 +126,7 @@ int file_download(const char *url, const char *file_path, int file_size, const c
     joyinside_log_info(TAG, "download success %s", file_path);
 
 exit:
+    /* 释放摘要上下文并落盘关闭文件。 */
     if (ctx.md5_initialized) {
         mbedtls_md5_free(&ctx.md5_ctx);
     }

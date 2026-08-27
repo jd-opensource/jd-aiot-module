@@ -24,6 +24,7 @@ static bool s_sntp_started;
 
 static void on_sntp_synced(struct timeval *tv)
 {
+    /* 应用同步时间并通过事件总线通知系统。 */
     if (tv) {
         settimeofday(tv, NULL);
     }
@@ -34,14 +35,15 @@ static void on_sntp_synced(struct timeval *tv)
     strftime(buf, sizeof(buf), "%c", &tm_now);
     joyinside_log_info(TAG, "SNTP time synced: %s", buf);
     uint64_t now = (uint64_t)sync_time;
-    /* Runs on the SNTP/tcpip task; app_event_post_data is non-blocking. */
+    /* SNTP 任务中仅投递非阻塞事件。 */
     app_event_post_data(APP_EVT_NTP_SYNCED, &now, sizeof(now));
 }
 
 static void sntp_start_once(void)
 {
+    /* 首次初始化 SNTP，重连时仅触发重新同步。 */
     if (s_sntp_started) {
-        esp_sntp_restart();   /* re-associated: force a fresh sync */
+        esp_sntp_restart();   /* Wi-Fi 重连后强制重新同步 */
         return;
     }
     setenv("TZ", "CST-8", 1);
@@ -58,6 +60,7 @@ static void sntp_start_once(void)
 
 static void on_wifi_event(wifi_manager_event_t evt, void *ctx)
 {
+    /* 将 Wi-Fi 状态变化转换为日志和应用事件。 */
     (void)ctx;
     switch (evt) {
         case WIFI_MGR_EVT_GOT_IP:
@@ -82,6 +85,7 @@ static void on_wifi_event(wifi_manager_event_t evt, void *ctx)
 
 static void on_iot_cloud_connected(const app_event_t *evt, void *ctx)
 {
+    /* 控制云恢复后在本地时间无效时重启同步。 */
     (void)evt;
     (void)ctx;
     if (s_sntp_started && !joyinside_time_is_valid()) {
@@ -92,10 +96,9 @@ static void on_iot_cloud_connected(const app_event_t *evt, void *ctx)
 
 static void on_connect_start(const app_event_t *evt, void *ctx)
 {
+    /* 使用持久化凭据发起连接，已有连接流程时忽略重复事件。 */
     (void)evt;
     (void)ctx;
-    /* Guard against a repeat WIFI_CONNECT_START: associating a live link would
-       churn a reconnect (esp_wifi_disconnect). */
     if (wifi_manager_is_connected() || wifi_manager_is_connecting()) {
         return;
     }
@@ -112,6 +115,7 @@ static void on_connect_start(const app_event_t *evt, void *ctx)
 
 static esp_err_t svc_wifi_init(void *ctx)
 {
+    /* 初始化 Wi-Fi 管理器并订阅联网事件。 */
     if (wifi_manager_init() != ESP_OK) {
         joyinside_log_err(TAG, "Init failed: wifi_manager_init error");
         return ESP_FAIL;
@@ -134,5 +138,6 @@ static const app_service_t s_service = {
 
 const app_service_t *svc_wifi_service(void)
 {
+    /* 返回 Wi-Fi 服务注册信息。 */
     return &s_service;
 }

@@ -37,6 +37,7 @@ static volatile bool s_active;
 
 static void ws_event_handler(void *args, esp_event_base_t base, int32_t event_id, void *event_data)
 {
+    /* 按事件类型分发连接、数据和异常状态。 */
     (void)args;
     (void)base;
     esp_websocket_event_data_t *data = (esp_websocket_event_data_t *)event_data;
@@ -47,7 +48,7 @@ static void ws_event_handler(void *args, esp_event_base_t base, int32_t event_id
         app_event_post(APP_EVT_AI_CLOUD_CONNECTED);
         break;
     case WEBSOCKET_EVENT_DATA:
-        /* Session state machine parses the frame (TEXT json / BINARY tts). */
+        /* 会话状态机解析文本 JSON 或二进制 TTS 帧。 */
         ai_session_on_ws_data(data);
         break;
     case WEBSOCKET_EVENT_ERROR:
@@ -56,14 +57,14 @@ static void ws_event_handler(void *args, esp_event_base_t base, int32_t event_id
                  data->error_handle.esp_tls_last_esp_err,
                  data->error_handle.esp_tls_stack_err,
                  data->error_handle.esp_tls_cert_verify_flags);
-        /* Heap watermark: separates TLS/protocol faults from heap exhaustion. */
+        /* 堆水位用于区分 TLS、协议和内存耗尽故障。 */
         joyinside_log_err(TAG, "Heap at WS error: int free=%u min=%u largest=%u",
                  (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
                  (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
                  (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
         app_event_post(APP_EVT_AI_CLOUD_ERROR);
         break;
-    /* DISCONNECTED/CLOSED/FINISH all mean "link is down" — report once. */
+    /* 断开、关闭和结束均表示链路已断，仅上报一次。 */
     case WEBSOCKET_EVENT_DISCONNECTED:
     case WEBSOCKET_EVENT_CLOSED:
     case WEBSOCKET_EVENT_FINISH:
@@ -78,22 +79,25 @@ static void ws_event_handler(void *args, esp_event_base_t base, int32_t event_id
 
 static esp_err_t ws_client_lazy_init(void)
 {
+    /* 已初始化时直接复用客户端。 */
     if (s_client) {
         return ESP_OK;
     }
 
     esp_websocket_client_config_t ws_cfg = {
+        /* 配置连接、心跳和证书参数。 */
         .task_prio               = APP_TASK_PRIO_WS_CLIENT,
         .task_stack              = APP_TASK_STACK_WS_CLIENT,
         .buffer_size             = AI_WS_BUFFER_SIZE,
         .ping_interval_sec       = AI_WS_PING_INTERVAL_SEC,
         .pingpong_timeout_sec    = AI_WS_PINGPONG_TIMEOUT_SEC,
-        .disable_pingpong_discon = false,   /* keep the no-PONG dead-link safety net */
-        .disable_auto_reconnect  = true,    /* reconnect is scheduled by the owner, not the library */
+        .disable_pingpong_discon = false,   /* 保留无 PONG 时断开死链的保护 */
+        .disable_auto_reconnect  = true,    /* 由所属模块调度重连，不使用库内重连 */
         .network_timeout_ms      = AI_WS_CONNECT_TIMEOUT_MS,
         .crt_bundle_attach       = esp_crt_bundle_attach,
     };
 
+    /* 创建客户端并注册统一事件处理器。 */
     s_client = esp_websocket_client_init(&ws_cfg);
     if (!s_client) {
         joyinside_log_err(TAG, "WebSocket client init failed");
@@ -111,6 +115,7 @@ static esp_err_t ws_client_lazy_init(void)
 
 static char *build_signed_uri(void)
 {
+    /* 读取并校验 WebSocket 凭据。 */
     char ak_id[AI_WS_ID_LEN] = {0};
     char ak_secret[AI_WS_ID_LEN] = {0};
     char botid[AI_WS_ID_LEN] = {0};
@@ -123,6 +128,7 @@ static char *build_signed_uri(void)
     }
 
     char access_sign[33] = {0};
+    /* 生成鉴权参数并拼接签名 URI。 */
     char *params = ai_ws_generate_auth_params(ak_id, ak_secret, botid, AI_WS_VERSION, access_sign);
     if (!params) {
         joyinside_log_err(TAG, "WS auth params generation failed");
@@ -143,6 +149,7 @@ static char *build_signed_uri(void)
 
 esp_err_t ai_ws_client_connect(void)
 {
+    /* 初始化客户端并跳过重复连接。 */
     if (ws_client_lazy_init() != ESP_OK) {
         return ESP_FAIL;
     }
@@ -153,6 +160,7 @@ esp_err_t ai_ws_client_connect(void)
     }
 
     char *uri = build_signed_uri();
+    /* 生成并设置本次连接的签名地址。 */
     if (!uri) {
         return ESP_ERR_INVALID_STATE;
     }
@@ -164,6 +172,7 @@ esp_err_t ai_ws_client_connect(void)
         return err;
     }
 
+    /* 启动客户端并标记连接活动。 */
     err = esp_websocket_client_start(s_client);
     if (err != ESP_OK) {
         joyinside_log_err(TAG, "WebSocket start failed: %s", esp_err_to_name(err));
@@ -177,6 +186,7 @@ esp_err_t ai_ws_client_connect(void)
 
 esp_err_t ai_ws_client_disconnect(void)
 {
+    /* 清除活动标记并关闭客户端。 */
     if (!s_client) {
         joyinside_log_warn(TAG, "WebSocket disconnect: no client");
         return ESP_ERR_INVALID_STATE;
@@ -187,11 +197,13 @@ esp_err_t ai_ws_client_disconnect(void)
 
 bool ai_ws_client_is_connected(void)
 {
+    /* 查询 WebSocket 实际连接状态。 */
     return s_client && esp_websocket_client_is_connected(s_client);
 }
 
 bool ai_ws_client_is_active(void)
 {
+    /* 查询连接流程是否处于活动期。 */
     return s_active;
 }
 
@@ -199,12 +211,14 @@ bool ai_ws_client_is_active(void)
 
 esp_err_t ai_ws_client_send_bin(const uint8_t *data, int len)
 {
+    /* 校验二进制数据和连接状态。 */
     if (!data || len <= 0) {
         return ESP_ERR_INVALID_ARG;
     }
     if (!ai_ws_client_is_connected()) {
         return ESP_ERR_INVALID_STATE;
     }
+    /* 循环发送直至完整写入或失败。 */
     int sent = 0;
     while (sent < len) {
         int r = esp_websocket_client_send_bin(s_client, (const char *)data + sent, len - sent,
@@ -223,22 +237,24 @@ esp_err_t ai_ws_client_send_bin(const uint8_t *data, int len)
 
 esp_err_t ai_ws_client_send_text(const char *text, int len)
 {
+    /* 校验文本数据和连接状态。 */
     if (!text || len <= 0) {
         return ESP_ERR_INVALID_ARG;
     }
     if (!ai_ws_client_is_connected()) {
         return ESP_ERR_INVALID_STATE;
     }
-    /* skip the 1 msg/s audiobook keepalive from the wire log */
+    /* 不记录每秒一次的有声书保活消息。 */
     if (!strstr(text, "AUDIO_BOOK_PING")) {
         joyinside_json_dump(TAG, text);
     }
+    /* 循环发送并记录超时或套接字错误。 */
     int sent = 0;
     while (sent < len) {
         int r = esp_websocket_client_send_text(s_client, text + sent, len - sent,
                                                pdMS_TO_TICKS(AI_WS_SEND_TIMEOUT_MS));
         if (r <= 0) {
-            /* r==0: tick timeout (send queue full); r<0: socket error. */
+            /* r==0 表示发送队列满导致超时，r<0 表示套接字错误。 */
             joyinside_log_warn(TAG, "WS send_text ret=%d at %d/%d (conn=%d)", r, sent, len,
                      ai_ws_client_is_connected());
             break;

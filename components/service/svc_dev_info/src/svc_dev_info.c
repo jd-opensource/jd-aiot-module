@@ -28,6 +28,7 @@ static const char *TAG = "svc_dev_info";
 
 esp_err_t dev_info_get(const char *key, char *buf, int len)
 {
+    /* 通过临时缓冲读取键值，避免失败时污染调用方缓冲区。 */
     if (!buf || len <= 0) {
         joyinside_log_err(TAG, "Get failed: buf NULL or len <= 0");
         return ESP_ERR_INVALID_ARG;
@@ -41,8 +42,7 @@ esp_err_t dev_info_get(const char *key, char *buf, int len)
     int ret = joyinside_kv_get(key, tmp, &glen);
     if (ret == ESP_OK) {
         memcpy(buf, tmp, glen);
-        /* Only NUL-terminate when there is room: fixed-size binary values
-           (int pid/vol, keys) fill the buffer exactly and must not be altered. */
+        /* 仅在有剩余空间时补结束符，避免改写定长二进制值。 */
         if (glen < len) {
             buf[glen] = '\0';
         }
@@ -53,6 +53,7 @@ esp_err_t dev_info_get(const char *key, char *buf, int len)
 
 esp_err_t dev_info_set(const char *key, const void *buf, int len)
 {
+    /* 复制调用方数据后写入持久化键值。 */
     if (!buf || len <= 0) {
         joyinside_log_err(TAG, "Set failed: buf NULL or len <= 0");
         return ESP_ERR_INVALID_ARG;
@@ -70,6 +71,7 @@ esp_err_t dev_info_set(const char *key, const void *buf, int len)
 
 esp_err_t dev_info_del(const char *key)
 {
+    /* 校验键名后删除持久化数据。 */
     if (!key) {
         joyinside_log_err(TAG, "Del failed: key NULL");
         return ESP_ERR_INVALID_ARG;
@@ -80,6 +82,7 @@ esp_err_t dev_info_del(const char *key)
 
 dev_info_status_t dev_info_check(void)
 {
+    /* 按身份、网络和控制云配置顺序检查设备资料完整性。 */
     char *tmp = (char *)app_mem_alloc(DEV_INFO_STR_MAX);
     if (!tmp) {
         joyinside_log_err(TAG, "Check failed: OOM");
@@ -115,6 +118,7 @@ done:
 
 esp_err_t dev_info_ensure_defaults(void)
 {
+    /* 产品身份缺失时按完整顺序写入内置默认值。 */
     /* pid 已存在则不覆盖。 */
     int pid = 0;
     if (dev_info_get(KV_DEV_PID, (char *)&pid, sizeof(pid)) == ESP_OK) {
@@ -144,6 +148,7 @@ esp_err_t dev_info_ensure_defaults(void)
 
 static void on_info_check(const app_event_t *evt, void *ctx)
 {
+    /* 根据资料完整性进入联网、配网或等待外部烧录流程。 */
     (void)evt;
     (void)ctx;
     dev_info_status_t st = dev_info_check();
@@ -186,6 +191,7 @@ static void on_info_check(const app_event_t *evt, void *ctx)
 
 static esp_err_t svc_dev_info_init(void *ctx)
 {
+    /* 订阅设备资料检查事件。 */
     app_event_subscribe(APP_EVT_INFO_CHECK, on_info_check, ctx);
     joyinside_log_info(TAG, "Init 'svc_dev_info': provisioning check subscribed");
     return ESP_OK;
@@ -202,5 +208,6 @@ static const app_service_t s_service = {
 
 const app_service_t *svc_dev_info_service(void)
 {
+    /* 返回设备资料服务注册信息。 */
     return &s_service;
 }

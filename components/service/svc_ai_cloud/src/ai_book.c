@@ -115,11 +115,13 @@ static void book_ping_rearm(void);
 
 static inline int64_t book_now_ms(void)
 {
+    /* 返回当前单调时钟的毫秒值。 */
     return esp_timer_get_time() / 1000;
 }
 
 static int book_prebuffer_bytes(int content_len, int duration_s)
 {
+    /* 按总长度和时长计算并约束预缓冲量。 */
     if (content_len <= 0 || duration_s <= 0) {
         return DRV_US673_BOOK_PREBUFFER_FALLBACK_BYTES;
     }
@@ -135,6 +137,7 @@ static int book_prebuffer_bytes(int content_len, int duration_s)
 /* app_mem-backed strdup (control-struct strings live in internal RAM). */
 static char *book_strdup(const char *s)
 {
+    /* 在内部内存复制控制字符串。 */
     if (!s) {
         return NULL;
     }
@@ -148,6 +151,7 @@ static char *book_strdup(const char *s)
 
 static void book_wake_waiter(void)
 {
+    /* 唤醒有声书任务处理状态变化。 */
     if (_b.task) {
         xTaskNotifyGive(_b.task);
     }
@@ -155,6 +159,7 @@ static void book_wake_waiter(void)
 
 static bool book_force_end_owned(void)
 {
+    /* 限次请求结束当前播放器所有权。 */
     for (int attempt = 0; attempt < 3; attempt++) {
         if (drv_us673_book_force_end() || !drv_us673_book_owns_player()) {
             return true;
@@ -167,8 +172,9 @@ static bool book_force_end_owned(void)
 /* Snapshot the absolute played-byte position before any ring reset or owner change. */
 static long book_played_bytes_snapshot(void)
 {
+    /* 在通道重置前计算已播放字节位置。 */
     if (_b.stop_by_wake) {
-        return _b.resume_off;   /* zero is a valid wake breakpoint */
+        return _b.resume_off;   /* 零也是有效的唤醒断点 */
     }
     long played = _b.dl_pos - drv_us673_pending_bytes();
     return played > 0 ? played : 0;
@@ -178,6 +184,7 @@ static long book_played_bytes_snapshot(void)
 static void book_send_stop(const char *id, const char *cid, int duration_s,
                            int content_len, long played, bool finish)
 {
+    /* 按字节进度换算时长并上报停播。 */
     int progress;
     if (duration_s > 0 && content_len > 0) {
         if (played < 0) {
@@ -195,8 +202,7 @@ static void book_send_stop(const char *id, const char *cid, int duration_s,
     joyinside_log_info(TAG, "send STOP: id=%s cid=%s progress=%ds finish=%d (wake=%d)",
              id, cid, progress, finish, _b.stop_by_wake);
     ai_outbound_book_stop(id, cid, progress, finish);
-    /* Arm a one-shot mic-open after the reply plays out; skipped on wake-abort
-       (US673 is already recording from KWS). */
+    /* 回复播放完后仅武装一次开麦；唤醒中断时 US673 已在录音。 */
     if (!_b.stop_by_wake) {
         drv_us673_arm_book_followup();
     }
@@ -208,6 +214,7 @@ typedef struct {
 
 static esp_err_t book_http_event(esp_http_client_event_t *evt)
 {
+    /* 捕获响应中的 Content-Range 头。 */
     if (evt && evt->event_id == HTTP_EVENT_ON_HEADER && evt->user_data &&
         evt->header_key && evt->header_value &&
         strcasecmp(evt->header_key, "Content-Range") == 0) {
@@ -228,6 +235,7 @@ typedef struct {
 static bool book_play_progress_changed(book_dl_ctx_t *dctx, long pending,
                                        int *play_pct, long *played)
 {
+    /* 计算单调递增的播放百分比。 */
     if (!dctx || dctx->content_len <= 0) {
         return false;
     }
@@ -256,6 +264,7 @@ static bool book_play_progress_changed(book_dl_ctx_t *dctx, long pending,
 
 static bool book_recover_restart(book_dl_ctx_t *dctx, int *recovers)
 {
+    /* 检测 US673 重启并限次从头恢复播放。 */
     bool driver_pending = drv_us673_book_restart_pending();
     bool pending = _b.restart_req || driver_pending;
     if (!pending) {
@@ -292,6 +301,7 @@ static bool book_recover_restart(book_dl_ctx_t *dctx, int *recovers)
 /* One download-health line whenever integer playback progress changes. */
 static void book_dl_health_log(book_dl_ctx_t *dctx)
 {
+    /* 播放进度变化时记录下载与缓冲健康度。 */
     static int64_t last_ms = 0;
     static long    last_pos = 0;
     static int     last_used = -1;
@@ -303,13 +313,13 @@ static void book_dl_health_log(book_dl_ctx_t *dctx)
     }
 
     int64_t dt = now - last_ms;
-    long dpos = dctx->pos - last_pos;   /* pos rewind (chapter switch/resume start) -> clamp to 0 */
+    long dpos = dctx->pos - last_pos;   /* 章节切换或续播回退时归零 */
     if (dpos < 0) {
         dpos = 0;
     }
     int kbps = (last_ms != 0 && dt > 0) ? (int)((long long)dpos * 1000 / 1024 / (long long)dt) : 0;
     const char *trend = (last_used < 0) ? "-" : (used > last_used + 4096 ? "^" : (used < last_used - 4096 ? "v" : "="));
-    /* Health by absolute buffer (~playable seconds), not % of the (2 MB) high water. */
+    /* 按绝对缓冲量评估健康度，不使用高水位占比。 */
     const char *health = (used >= 256 * 1024) ? "ok" : (used >= 96 * 1024 ? "low" : "crit");
     int prog = (int)((long long)dctx->pos * 100 / dctx->content_len);
     wifi_ap_record_t ap = {0};
@@ -327,21 +337,22 @@ static void book_dl_health_log(book_dl_ctx_t *dctx)
         with backpressure + abort checks ---- */
 static int book_http_recv_cb(book_dl_ctx_t *dctx, unsigned char *buf, int len, int offset, int content_length)
 {
+    /* 分块送入播放器，并响应停止或重启请求。 */
     int sent = 0;
     xSemaphoreTake(_b.lock, portMAX_DELAY);
     while (sent < len) {
         if (_b.stop_req || _b.restart_req) {
             xSemaphoreGive(_b.lock);
-            return -1;   /* wake / stop / US673 restart: abort the stream */
+            return -1;   /* 唤醒、停播或 US673 重启时中止流 */
         }
         int chunk = (len - sent) > DRV_US673_FEED_MAX_LEN ? DRV_US673_FEED_MAX_LEN : (len - sent);
-        drv_us673_play_feed_book(buf + sent, chunk);   /* lock order: book -> driver */
+        drv_us673_play_feed_book(buf + sent, chunk);   /* 加锁顺序：book -> driver */
         sent += chunk;
     }
     if (dctx) {
-        dctx->pos = (long)offset + len;   /* offset = cumulative start of this block; Range resumes from it */
+        dctx->pos = (long)offset + len;   /* offset 为本块起始累计位置，Range 从此续传 */
         if (dctx->content_len < 0) {
-            dctx->content_len = offset + content_length;   /* first block gives the true total */
+            dctx->content_len = offset + content_length;   /* 首块确定真实总长度 */
         }
         _b.dl_pos = dctx->pos;
         _b.content_len = dctx->content_len;
@@ -350,12 +361,12 @@ static int book_http_recv_cb(book_dl_ctx_t *dctx, unsigned char *buf, int len, i
     if (dctx) {
         book_dl_health_log(dctx);
 
-        /* Near-empty buffer + no progress -> abort; outer loop resumes by Range. */
+        /* 缓冲将空且长期无进展时中止，由外层 Range 续传。 */
         static int64_t s_prog_ms = 0;
         static long    s_prog_pos = 0;
         int64_t now = book_now_ms();
         if (dctx->pos < s_prog_pos || (dctx->pos - s_prog_pos) >= BOOK_DL_STALL_PROGRESS_MIN) {
-            s_prog_pos = dctx->pos;   /* real progress (or rewind) -> refresh baseline */
+            s_prog_pos = dctx->pos;   /* 有实际进展或回退时刷新基线 */
             s_prog_ms = now;
         } else if (s_prog_ms && (now - s_prog_ms) >= BOOK_DL_STALL_ABORT_MS &&
                    drv_us673_pending_bytes() < BOOK_DL_STALL_LOW_WATER) {
@@ -363,10 +374,10 @@ static int book_http_recv_cb(book_dl_ctx_t *dctx, unsigned char *buf, int len, i
                      (long long)(now - s_prog_ms));
             s_prog_pos = dctx->pos;
             s_prog_ms = now;
-            return -1;   /* non-stop_req abort -> book_task takes the Range-resume branch */
+            return -1;   /* 非停播中止，交由 book_task 执行 Range 续传 */
         }
     }
-    /* Buffer hit HIGH: pause and drop the connection; resume by Range at LOW. */
+    /* 达到高水位时断开连接，降至低水位后续传。 */
     if (drv_us673_pending_bytes() >= DRV_US673_PLAY_RING_HIGH_WATER_BYTES) {
         _b.dl_paused = true;
         return -1;
@@ -379,13 +390,14 @@ static int book_http_recv_cb(book_dl_ctx_t *dctx, unsigned char *buf, int len, i
    aborted by callback -> outer Range-resume reconnect. */
 static int book_http_download(const char *url, long range_start, book_dl_ctx_t *dctx)
 {
+    /* 建立 HTTPS 分段请求并校验响应元数据。 */
     book_http_response_t response = {0};
     esp_http_client_config_t cfg = {
         .url               = url,
         .timeout_ms        = 15000,
         .buffer_size       = BOOK_DL_READ_BUF,
-        .crt_bundle_attach = esp_crt_bundle_attach,   /* verify https (360buyimg) via IDF cert bundle */
-        .keep_alive_enable = false,                   /* one connection per segment */
+        .crt_bundle_attach = esp_crt_bundle_attach,   /* 使用 IDF 证书包校验 HTTPS */
+        .keep_alive_enable = false,                   /* 每个分段独立连接 */
         .event_handler     = book_http_event,
         .user_data         = &response,
     };
@@ -394,7 +406,7 @@ static int book_http_download(const char *url, long range_start, book_dl_ctx_t *
         return -1;
     }
 
-    char *buf = (char *)app_mem_alloc_psram(BOOK_DL_READ_BUF);   /* PSRAM read buf */
+    char *buf = (char *)app_mem_alloc_psram(BOOK_DL_READ_BUF);   /* 外部内存读取缓冲 */
     int ret = -1;
     if (!buf) {
         joyinside_log_err(TAG, "OOM read buffer");
@@ -418,12 +430,12 @@ static int book_http_download(const char *url, long range_start, book_dl_ctx_t *
         joyinside_log_warn(TAG, "http status=%d (from=%ld)", status, range_start);
         goto cleanup;
     }
-    /* Resume must get 206; a 200 from the head would misalign -> abort. */
+    /* 续传必须返回 206，避免从头响应导致位置错乱。 */
     if (range_start > 0 && status != 206) {
         joyinside_log_warn(TAG, "resume expected 206 but got %d, abort", status);
         goto cleanup;
     }
-    if (clen <= 0) {   /* no Content-Length (chunked/unknown): fail */
+    if (clen <= 0) {   /* 缺少 Content-Length 时失败 */
         joyinside_log_warn(TAG, "no Content-Length (clen=%lld), abort", (long long)clen);
         goto cleanup;
     }
@@ -462,6 +474,7 @@ static int book_http_download(const char *url, long range_start, book_dl_ctx_t *
                  dctx->content_len / 1024, dctx->duration_s);
     }
 
+    /* 循环读取响应体并交给回调送入播放器。 */
     long cur = (range_start > 0) ? range_start : 0;
     while (1) {
         if (_b.stop_req || _b.restart_req) {
@@ -469,19 +482,20 @@ static int book_http_download(const char *url, long range_start, book_dl_ctx_t *
         }
         int r = esp_http_client_read(client, buf, BOOK_DL_READ_BUF);
         if (r < 0) {
-            goto cleanup;   /* read error/timeout */
+            goto cleanup;   /* 读取错误或超时 */
         }
-        if (r == 0) {       /* connection ended: complete = clean EOF; else mid-stream drop */
+        if (r == 0) {       /* 连接结束时区分完整 EOF 与中途断开 */
             ret = esp_http_client_is_complete_data_received(client) ? 0 : -1;
             goto cleanup;
         }
         if (book_http_recv_cb(dctx, (unsigned char *)buf, r, (int)cur, (int)clen) != 0) {
-            goto cleanup;   /* callback asked to abort (wake/stop/burst/stall) */
+            goto cleanup;   /* 回调因唤醒、停播、缓冲或卡顿要求中止 */
         }
         cur += r;
     }
 
 cleanup:
+    /* 统一释放 HTTP 与读取资源。 */
     if (buf) {
         app_mem_free(buf);
     }
@@ -492,6 +506,7 @@ cleanup:
 
 static bool book_wait_tts_audio(uint32_t base_seq, int timeout_ms)
 {
+    /* 等待本轮首个 TTS 音频或超时中止。 */
     int64_t deadline = book_now_ms() + timeout_ms;
     while (!_b.stop_req && !_b.restart_req && _b.tts_audio_seq == base_seq) {
         int64_t left = deadline - book_now_ms();
@@ -508,7 +523,8 @@ static bool book_wait_tts_audio(uint32_t base_seq, int timeout_ms)
    short by stop_req. Event-assisted with a bounded recheck fallback. */
 static bool book_wait_inactive(int timeout_ms, book_dl_ctx_t *dctx)
 {
-    (void)ulTaskNotifyTake(pdTRUE, 0);   /* drop stale finish notifications from earlier rounds */
+    /* 清理旧通知并等待播放器空闲。 */
+    (void)ulTaskNotifyTake(pdTRUE, 0);   /* 丢弃前序轮次遗留的完成通知 */
     int64_t deadline = book_now_ms() + timeout_ms;
     while (!_b.stop_req) {
         if (drv_us673_book_restart_pending()) {
@@ -542,13 +558,12 @@ static bool book_wait_inactive(int timeout_ms, book_dl_ctx_t *dctx)
 
 static void book_task(void *arg)
 {
+    /* 循环消费播放请求并驱动完整章节生命周期。 */
     (void)arg;
     for (;;) {
         xSemaphoreTake(_b.start_sem, portMAX_DELAY);
 
-        /* ── cycle-start: atomically pick up one play request inside _b.lock ──
-           Consume pending, clear stop flags, pre-set WAIT_TTS, strdup params
-           so a concurrent set_params can't free them. */
+        /* 周期开始：在锁内原子接收请求并复制参数，避免并发释放。 */
         char *url = NULL, *id = NULL, *cid = NULL;
         bool inc_tts = true, go;
         int duration_s = 0;
@@ -580,7 +595,7 @@ static void book_task(void *arg)
         xSemaphoreGive(_b.lock);
 
         if (!go) {
-            continue;   /* pending cancelled by stop/wake: empty trigger */
+            continue;   /* 待播请求已被停播或唤醒取消 */
         }
 
         joyinside_log_info(TAG, "cycle start: id=%s cid=%s off=%ld inc_tts=%d", id, cid, start_off, inc_tts);
@@ -600,22 +615,19 @@ static void book_task(void *arg)
             continue;
         }
 
-        /* Re-arm keepalive unconditionally: the prior cycle may have stopped it. */
+        /* 每轮都重启保活，避免沿用前一轮的停止状态。 */
         book_ping_rearm();
 
-        /* 1) Wait for the lead-in TTS to play out before streaming the body.
-           Gate on this round's WS TTS sequence so residual audio from the
-           previous round can't satisfy it; absent TTS -> start body anyway. */
+        /* 等待本轮前导 TTS 播完；未收到 TTS 时仍继续正文。 */
         if (inc_tts) {
             bool tts_seen = book_wait_tts_audio(tts_base_seq, BOOK_TTS_WAIT_START_MS);
             if (!tts_seen && !_b.stop_req && !drv_us673_is_playing()) {
                 joyinside_log_warn(TAG, "includeTTS set but no lead-in TTS audio arrived, start body");
             }
         }
-        book_wait_inactive(BOOK_TTS_WAIT_END_MS, NULL);  /* wait for it to finish */
+        book_wait_inactive(BOOK_TTS_WAIT_END_MS, NULL);  /* 等待 TTS 播放结束 */
 
-        /* ── establish: atomically re-check abort + commit STREAMING in the lock ──
-           Closes the "checked stop_req, then woken before EXIT_WAKE_UP" gap. */
+        /* 建立阶段：锁内复核中止状态并提交 STREAMING。 */
         bool aborted_early;
         xSemaphoreTake(_b.lock, portMAX_DELAY);
         aborted_early = _b.stop_req || drv_us673_wake_pending();
@@ -628,7 +640,7 @@ static void book_task(void *arg)
         }
         xSemaphoreGive(_b.lock);
 
-        if (aborted_early) {   /* woken/stopped before the body: channel still TTS/new session, don't touch it */
+        if (aborted_early) {   /* 正文前中止时不操作仍归新会话所有的通道 */
             _b.start_ms = book_now_ms();
             if (!_b.stop_by_wake) {
                 book_send_stop(id, cid, duration_s, (int)_b.content_len,
@@ -637,7 +649,7 @@ static void book_task(void *arg)
             goto cycle_end;
         }
 
-        /* 2) Uplink open event + HTTP stream the body to US673. */
+        /* 上报开播并通过 HTTP 向 US673 流式送入正文。 */
         ai_outbound_book_play(id, cid);
         joyinside_log_info(TAG, "streaming: %s", url);
 
@@ -690,15 +702,13 @@ stream_again:
                 ret = 0;
                 break;
             }
-            if (_b.dl_paused) {   /* hysteresis pause (not a drop): free the network, wait for LOW then burst */
+            if (_b.dl_paused) {   /* 高水位暂停并等待降至低水位 */
                 _b.dl_paused = false;
                 joyinside_log_info(TAG, "buffer full, pause DL; idle until low-water %dKB", BOOK_RING_LOW_WATER / 1024);
-                /* Idle no-drain watchdog: warn after BOOK_IDLE_NODRAIN_MS, then
-                   self-heal (restart US673 + replay from head) after
-                   BOOK_IDLE_RECOVER_MS, up to BOOK_RECOVER_MAX times. */
+                /* 空闲无消耗时先告警，超时后限次重启并从头播放。 */
                 long idle_ref = drv_us673_pending_bytes();
-                int64_t idle_ms = book_now_ms();   /* last real drain time (progress only) */
-                int64_t last_warn = 0;             /* 15s warn throttle */
+                int64_t idle_ms = book_now_ms();   /* 最近一次实际消耗时间 */
+                int64_t last_warn = 0;             /* 15 秒告警节流 */
                 while (!_b.stop_req && drv_us673_pending_bytes() > BOOK_RING_LOW_WATER) {
                     long p = drv_us673_pending_bytes();
                     int64_t now = book_now_ms();
@@ -716,19 +726,18 @@ stream_again:
                                  (long long)(now - idle_ms), (long)(p / 1024));
                         last_warn = now;
                     }
-                    /* Replay from the head: the stall often lands inside the
-                       ID3v2 tag, so an exact resume would re-feed tag residue. */
+                    /* 卡顿常发生在 ID3v2 标签内，故从头重播而非精确续传。 */
                     if (recovers < BOOK_RECOVER_MAX && now - idle_ms >= BOOK_IDLE_RECOVER_MS) {
                         recovers++;
                         joyinside_log_warn(TAG, "idle no-drain %lldms, self-heal #%d: restart US673 & replay from head",
                                  (long long)(now - idle_ms), recovers);
                         if (drv_us673_book_recover()) {
-                            dctx.pos = 0;      /* replay from head */
+                            dctx.pos = 0;      /* 从头重播 */
                             dctx.last_play_pct = -1;
                             _b.dl_pos = 0;
-                            idle_ms = now;     /* reset no-drain timer for the replay */
+                            idle_ms = now;     /* 重置重播后的无消耗计时 */
                             last_warn = now;
-                            break;             /* idle loop -> outer loop re-GETs from 0 */
+                            break;             /* 退出空闲循环并从零重新请求 */
                         }
                         joyinside_log_err(TAG, "book recover failed (%d/%d): US673 unresponsive, abort round",
                                  recovers, BOOK_RECOVER_MAX);
@@ -743,7 +752,7 @@ stream_again:
                     }
                     vTaskDelay(pdMS_TO_TICKS(BOOK_POLL_MS));
                 }
-                continue;   /* dropped to LOW (or stop_req): reopen Range burst / let outer wrap up */
+                continue;   /* 降至低水位后重新 Range 请求，中止则由外层收尾 */
             }
             if (dctx.pos > before) {
                 stall = 0;
@@ -773,20 +782,18 @@ stream_again:
                 book_send_stop(id, cid, duration_s, stop_content_len, played, false);
             }
         } else if (ret != 0) {
-            /* All resume retries failed: hard-stop; a failed stream would play
-               misaligned residue as noise after US673 underran. */
+            /* 续传全部失败后强制停播，避免欠载残留噪声。 */
             joyinside_log_warn(TAG, "http download ret=%d, hard-stop US673 (not-finished)", ret);
             long played = book_played_bytes_snapshot();
             book_force_end_owned();
             book_send_stop(id, cid, duration_s, stop_content_len, played, false);
         } else if (dctx.pos == 0) {
-            /* Zero-byte completion: don't report finished or the server advances
-               to the next chapter; no data fed, so no reset/END. */
+            /* 零字节完成不得上报结束，避免服务端跳至下一章。 */
             joyinside_log_warn(TAG, "zero-byte download (empty/invalid URL), report not-finished");
             book_send_stop(id, cid, duration_s, stop_content_len,
                            book_played_bytes_snapshot(), false);
         } else {
-            /* Natural EOF: mark all data queued and let US673 drain before END. */
+            /* 正常 EOF 后标记数据已送完，并等待 US673 排空。 */
             joyinside_log_info(TAG, "download EOF, draining US673");
             drv_us673_book_all_sent();
             book_wait_inactive(BOOK_DRAIN_WAIT_MS, &dctx);
@@ -811,9 +818,9 @@ stream_again:
         }
 
 cycle_end:
-        drv_us673_set_book(false);   /* leave book mode: normal cloud-TTS gaps no longer warn underrun */
+        drv_us673_set_book(false);   /* 退出有声书模式，不再将普通 TTS 间隙视为欠载 */
         xSemaphoreTake(_b.lock, portMAX_DELAY);
-        _b.state = BOOK_IDLE;         /* settle inside the lock; ping cb sees IDLE next and stops */
+        _b.state = BOOK_IDLE;         /* 锁内归稳，保活回调随后停止 */
         xSemaphoreGive(_b.lock);
         joyinside_log_info(TAG, "cycle end: back to IDLE (id=%s cid=%s)", id, cid);
         app_mem_free(url);
@@ -826,13 +833,15 @@ cycle_end:
    locked); "send then re-arm" never stacks pings. */
 static void book_ping_rearm(void)
 {
-    esp_timer_stop(_b.ping_timer);   /* idempotent: error when not running, ignored */
+    /* 重启一次性保活定时器。 */
+    esp_timer_stop(_b.ping_timer);   /* 未运行时的错误可忽略 */
     esp_timer_start_once(_b.ping_timer, (uint64_t)BOOK_PING_INTERVAL_MS * 1000);
 }
 
 /* esp_timer task: only give ping_sem — never the blocking WS write here. */
 static void book_ping_timer_cb(void *arg)
 {
+    /* 定时器仅投递保活信号量。 */
     (void)arg;
     if (_b.ping_sem) {
         xSemaphoreGive(_b.ping_sem);
@@ -843,13 +852,13 @@ static void book_ping_timer_cb(void *arg)
    the WS write can block ~6s. */
 static void book_ping_task(void *arg)
 {
+    /* 串行发送保活并根据链路状态决定重试或停播。 */
     (void)arg;
     for (;;) {
         if (xSemaphoreTake(_b.ping_sem, portMAX_DELAY) != pdTRUE) {
             continue;
         }
-        /* Stop only when truly done (IDLE or stop_req) AND nothing pending —
-           a chapter switch sets stop_req+pending together and must keep pinging. */
+        /* 仅在确已结束且无待播请求时停止保活。 */
         if ((_b.state == BOOK_IDLE || _b.stop_req) && !_b.pending) {
             joyinside_log_info(TAG, "ping: skip (state=%d stop_req=%d pending=%d) — keepalive stopped",
                      _b.state, _b.stop_req, _b.pending);
@@ -858,30 +867,31 @@ static void book_ping_task(void *arg)
         esp_err_t pr = ai_outbound_book_ping();
         if (pr == ESP_OK) {
             _b.ping_fail = 0;
-            ai_chat_timer_tick();   /* only refresh when the ping really went out (else a dead session is kept alive) */
-            book_ping_rearm();      /* schedule the next 1s keepalive; don't fall through to the failure path */
+            ai_chat_timer_tick();   /* 仅发送成功才刷新会话计时 */
+            book_ping_rearm();      /* 安排下一次一秒保活 */
             continue;
         } else if (!ai_reconnect_is_pending() && !ai_ws_client_is_active() &&
                    ++_b.ping_fail >= BOOK_PING_FAIL_MAX) {
-            /* WS write failures = session dead: stop the book and re-arming.
-               Don't self-terminate while reconnect may still bring the link back. */
+            /* WebSocket 会话失效时停播；重连期间仍保留恢复机会。 */
             joyinside_log_warn(TAG, "ping failed x%d, WS session dead -> stop book", _b.ping_fail);
             _b.stop_req = true;
             book_wake_waiter();
-            continue;   /* don't re-arm; keepalive stops */
+            continue;   /* 不再重启保活 */
         }
         joyinside_log_warn(TAG, "ping failed (pr=%d, fail=%d, reconnecting=%d active=%d) — re-arm and retry",
                  pr, _b.ping_fail, ai_reconnect_is_pending(), ai_ws_client_is_active());
-        book_ping_rearm();   /* success / transient / reconnecting: fire again in 1s */
+        book_ping_rearm();   /* 成功、瞬态失败或重连中均继续保活 */
     }
 }
 
 /* Lazy init on first play; called from the WS task, no concurrency. */
 static int book_lazy_init(void)
 {
+    /* 已初始化时直接返回。 */
     if (_b.inited) {
         return 0;
     }
+    /* 创建同步对象、定时器及工作任务。 */
     _b.lock      = xSemaphoreCreateMutex();
     _b.start_sem = xSemaphoreCreateBinary();
     _b.ping_sem  = xSemaphoreCreateBinary();
@@ -891,7 +901,7 @@ static int book_lazy_init(void)
         joyinside_log_err(TAG, "lazy init failed");
         return -1;
     }
-    /* Book task prio below WS_CLIENT so TLS decrypt can't starve WS ping/pong. */
+    /* 有声书任务优先级低于 WS_CLIENT，避免阻塞 TLS 解密与心跳。 */
     const app_task_spec_t book_spec = {
         .name        = "book",
         .fn          = book_task,
@@ -904,7 +914,7 @@ static int book_lazy_init(void)
         joyinside_log_err(TAG, "create task failed");
         return -1;
     }
-    /* Ping worker prio above the downloader so the ping is not starved. */
+    /* 保活任务优先于下载任务，避免发送饥饿。 */
     const app_task_spec_t ping_spec = {
         .name        = "book_ping",
         .fn          = book_ping_task,
@@ -927,6 +937,7 @@ static int book_lazy_init(void)
 esp_err_t ai_book_set_params(const char *id, const char *chapter_id,
                              const char *audio_url, bool include_tts, int duration_s)
 {
+    /* 校验并原子更新待播放章节参数。 */
     if (!id || !chapter_id || !audio_url) {
         joyinside_log_err(TAG, "set_params: id/chapter_id/audio_url required");
         return ESP_ERR_INVALID_ARG;
@@ -951,6 +962,7 @@ esp_err_t ai_book_set_params(const char *id, const char *chapter_id,
 /* Clear the resume context; must hold _b.lock. */
 static void book_resume_ctx_clear_locked(void)
 {
+    /* 在持锁状态下清空断点续播上下文。 */
     _b.start_off = 0;
     _b.start_content_len = 0;
     if (!_b.resume_pending && !_b.resume_url && !_b.resume_id && !_b.resume_cid) {
@@ -969,6 +981,7 @@ static void book_resume_ctx_clear_locked(void)
 esp_err_t ai_book_start(const char *id, const char *chapter_id,
                         const char *audio_url, bool include_tts, int duration_s)
 {
+    /* 校验运行状态与播放参数。 */
     if (drv_us673_is_ota_running()) {
         return ESP_ERR_INVALID_STATE;
     }
@@ -978,6 +991,7 @@ esp_err_t ai_book_start(const char *id, const char *chapter_id,
     if (book_lazy_init() != 0) {
         return ESP_FAIL;
     }
+    /* 预先复制新章节参数，确保切换过程可回滚。 */
     char *new_id = book_strdup(id);
     char *new_cid = book_strdup(chapter_id);
     char *new_url = book_strdup(audio_url);
@@ -988,6 +1002,7 @@ esp_err_t ai_book_start(const char *id, const char *chapter_id,
         return ESP_ERR_NO_MEM;
     }
 
+    /* 锁内结束旧章节并提交新请求。 */
     bool wake = false;
     xSemaphoreTake(_b.lock, portMAX_DELAY);
     if (_b.state != BOOK_IDLE) {
@@ -1015,6 +1030,7 @@ esp_err_t ai_book_start(const char *id, const char *chapter_id,
     _b.pending_tts_base_seq = _b.tts_audio_seq;
     xSemaphoreGive(_b.lock);
 
+    /* 唤醒任务并重启保活。 */
     if (wake) {
         book_wake_waiter();
     }
@@ -1027,6 +1043,7 @@ esp_err_t ai_book_start(const char *id, const char *chapter_id,
 
 esp_err_t ai_book_play(void)
 {
+    /* 校验状态并武装当前章节播放。 */
     if (drv_us673_is_ota_running()) {
         return ESP_ERR_INVALID_STATE;
     }
@@ -1034,15 +1051,15 @@ esp_err_t ai_book_play(void)
         return ESP_FAIL;
     }
     xSemaphoreTake(_b.lock, portMAX_DELAY);
-    if (_b.pending) {   /* fast chapter switch: the later one supersedes */
+    if (_b.pending) {   /* 快速切章时以后到请求为准 */
         joyinside_log_warn(TAG, "new play supersedes a not-yet-started chapter");
     }
-    book_resume_ctx_clear_locked();   /* explicit new chapter -> void any pending resume */
+    book_resume_ctx_clear_locked();   /* 显式新章节使待续播上下文失效 */
     _b.start_off = 0;
     _b.start_content_len = 0;
     _b.pending = true;
     _b.pending_tts_base_seq = _b.tts_audio_seq;
-    if (_b.state != BOOK_IDLE) {   /* still playing the previous chapter: ask it to wrap up */
+    if (_b.state != BOOK_IDLE) {   /* 请求上一章节收尾 */
         _b.stop_req = true;
         book_wake_waiter();
     }
@@ -1060,13 +1077,13 @@ esp_err_t ai_book_play(void)
    funnel. Inside _b.lock; does NOT touch stop_by_wake. */
 static void book_halt_locked(bool clear_resume)
 {
-    _b.pending = false;   /* cancel a not-yet-started chapter: "PLAY(B) then STOP still plays B" */
+    /* 取消待播请求，并按需清除续播上下文。 */
+    _b.pending = false;   /* 取消尚未开始的章节 */
     if (clear_resume) {
-        book_resume_ctx_clear_locked();   /* explicit stop -> void any pending resume */
+        book_resume_ctx_clear_locked();   /* 显式停播使续播上下文失效 */
     }
     if (_b.state != BOOK_IDLE) {
-        /* Leave stop_by_wake: the wake latch, cleared only at cycle start.
-           Clearing it here would let abort reset a channel a new session owns. */
+        /* 保留唤醒锁存，仅在下一播放周期开始时清除。 */
         _b.stop_req = true;
         book_wake_waiter();
     }
@@ -1074,13 +1091,14 @@ static void book_halt_locked(bool clear_resume)
 
 esp_err_t ai_book_stop(void)
 {
+    /* 显式停播并清除续播上下文。 */
     if (!_b.inited) {
         return ESP_OK;
     }
     book_state_t st;
     bool pending_v, stop_req_v;
     xSemaphoreTake(_b.lock, portMAX_DELAY);
-    book_halt_locked(true);   /* explicit stop: abort + void resume */
+    book_halt_locked(true);   /* 显式停播：中止并清除续播 */
     st = _b.state; pending_v = _b.pending; stop_req_v = _b.stop_req;
     xSemaphoreGive(_b.lock);
     joyinside_log_info(TAG, "stop: state=%d pending=%d stop_req=%d", st, pending_v, stop_req_v);
@@ -1089,13 +1107,14 @@ esp_err_t ai_book_stop(void)
 
 esp_err_t ai_book_abort(void)
 {
+    /* 会话收尾时中止播放但保留续播上下文。 */
     if (!_b.inited) {
         return ESP_OK;
     }
     book_state_t st;
     bool pending_v, stop_req_v;
     xSemaphoreTake(_b.lock, portMAX_DELAY);
-    book_halt_locked(false);   /* session teardown: abort but keep resume context */
+    book_halt_locked(false);   /* 会话收尾：中止但保留续播上下文 */
     st = _b.state; pending_v = _b.pending; stop_req_v = _b.stop_req;
     xSemaphoreGive(_b.lock);
     joyinside_log_info(TAG, "abort: state=%d pending=%d stop_req=%d", st, pending_v, stop_req_v);
@@ -1104,6 +1123,7 @@ esp_err_t ai_book_abort(void)
 
 bool ai_book_has_resume_pending(void)
 {
+    /* 查询是否存在待续播上下文。 */
     if (!_b.inited) {
         return false;
     }
@@ -1116,11 +1136,13 @@ bool ai_book_has_resume_pending(void)
 
 bool ai_book_body_is_streaming(void)
 {
+    /* 查询正文播放器是否仍由有声书持有。 */
     return _b.inited && drv_us673_book_owns_player();
 }
 
 void ai_book_on_tts_audio(void)
 {
+    /* 记录 TTS 帧并唤醒等待任务。 */
     if (_b.inited) {
         _b.tts_audio_seq++;
         if (_b.state == BOOK_WAIT_TTS) {
@@ -1131,6 +1153,7 @@ void ai_book_on_tts_audio(void)
 
 void ai_book_on_reply_finished(void)
 {
+    /* 回复播放结束时唤醒有声书状态机。 */
     if (_b.inited && _b.state != BOOK_IDLE) {
         book_wake_waiter();
     }
@@ -1138,6 +1161,7 @@ void ai_book_on_reply_finished(void)
 
 void ai_book_on_us673_restart(void)
 {
+    /* 记录播放芯片重启并唤醒恢复流程。 */
     if (_b.inited && _b.state != BOOK_IDLE) {
         if (drv_us673_book_restart_pending()) {
             _b.restart_req = true;
@@ -1148,15 +1172,16 @@ void ai_book_on_us673_restart(void)
 
 void ai_book_on_wake(void)
 {
+    /* 用户唤醒时中止当前书流并保存可续播断点。 */
     if (!_b.inited) {
         return;
     }
     bool notify = false;
     xSemaphoreTake(_b.lock, portMAX_DELAY);
     bool superseded = _b.pending;
-    _b.pending = false;   /* cancel a not-yet-started chapter: channel goes to the new session */
+    _b.pending = false;   /* 取消待播章节，将通道交给新会话 */
     if (_b.state != BOOK_IDLE && !_b.stop_by_wake) {
-        /* Latch the first wake before the player ring can be reset. */
+        /* 在播放器环形缓冲清空前锁存首次唤醒。 */
         _b.stop_by_wake = true;
         _b.stop_req = true;
         if (superseded) {
@@ -1195,6 +1220,7 @@ void ai_book_on_wake(void)
 
 esp_err_t ai_book_resume(void)
 {
+    /* 恢复保存的章节上下文并从断点重新启动书流。 */
     if (drv_us673_is_ota_running()) {
         return ESP_ERR_INVALID_STATE;
     }
@@ -1208,20 +1234,20 @@ esp_err_t ai_book_resume(void)
         app_mem_free(_b.url);
         app_mem_free(_b.id);
         app_mem_free(_b.chapter_id);
-        _b.url = _b.resume_url;   /* hand over ownership, no re-copy */
+        _b.url = _b.resume_url;   /* 转移所有权，无需重新复制 */
         _b.id = _b.resume_id;
         _b.chapter_id = _b.resume_cid;
         _b.resume_url = _b.resume_id = _b.resume_cid = NULL;
         _b.duration_s  = _b.resume_duration_s;
         _b.resume_duration_s = 0;
-        _b.start_off   = _b.resume_off;   /* cycle-start uses this -> first GET Range-resumes from the breakpoint */
+        _b.start_off   = _b.resume_off;   /* 下一周期首次 GET 从断点续传 */
         _b.start_content_len = _b.resume_content_len;
         _b.resume_content_len = 0;
-        _b.include_tts = false;           /* local resume has no server lead-in TTS */
+        _b.include_tts = false;           /* 本地续播不包含云端前导 TTS */
         _b.pending     = true;
         _b.pending_tts_base_seq = _b.tts_audio_seq;
         if (_b.state != BOOK_IDLE) {
-            _b.stop_req = true;   /* belt: usually already IDLE after a wake */
+            _b.stop_req = true;   /* 唤醒后通常已处于空闲，此处作为兜底 */
             book_wake_waiter();
         }
         _b.resume_pending = false;

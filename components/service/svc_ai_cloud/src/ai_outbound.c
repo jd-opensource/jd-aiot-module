@@ -29,6 +29,7 @@ static char s_mid[AI_OUTBOUND_MID_LEN + 1];
 
 static void mid_generate(void)
 {
+    /* 生成会话消息使用的随机十六进制 MID。 */
     static const char hex[] = "0123456789abcdef";
     for (int i = 0; i < AI_OUTBOUND_MID_LEN / 2; i++) {
         uint8_t b = (uint8_t)(esp_random() & 0xFF);
@@ -40,6 +41,7 @@ static void mid_generate(void)
 
 esp_err_t ai_outbound_session_begin(void)
 {
+    /* 生成新会话 MID 并分配初始化报文。 */
     mid_generate();
 
     char *json = (char *)app_mem_alloc_psram(AI_OUTBOUND_JSON_MAX);
@@ -48,8 +50,7 @@ esp_err_t ai_outbound_session_begin(void)
         return ESP_ERR_NO_MEM;
     }
 
-    /* Build MCP/deviceToken block; fall back to audio-only init if the token
-       is not in KV yet (self-heals on the next wake). */
+    /* 读取设备凭据并构造可选 MCP 特性。 */
     char did[64] = {0};
     char botid[64] = {0};
     char dev_token[64] = {0};
@@ -100,6 +101,7 @@ esp_err_t ai_outbound_session_begin(void)
 
     app_mem_free(features);
 
+    /* 发送有效报文并统一释放缓冲区。 */
     esp_err_t err = ESP_FAIL;
     if (len > 0 && len < AI_OUTBOUND_JSON_MAX) {
         err = ai_ws_client_send_text(json, len);
@@ -118,8 +120,7 @@ esp_err_t ai_outbound_session_begin(void)
 
 esp_err_t ai_outbound_send_interrupt(void)
 {
-    /* Tell the cloud to drop any buffered audio for this session before
-       interrupting. Best-effort: a failed FINISH must not block INTERRUPT. */
+    /* 尽力通知云端结束当前音频，失败不阻塞打断。 */
     char finish[128];
     int flen = snprintf(finish, sizeof(finish),
         "{\"mid\":\"%s\",\"contentType\":\"EVENT\","
@@ -132,6 +133,7 @@ esp_err_t ai_outbound_send_interrupt(void)
         }
     }
 
+    /* 构造并发送会话打断事件。 */
     char json[128];
     int len = snprintf(json, sizeof(json),
         "{\"mid\":\"%s\",\"contentType\":\"EVENT\","
@@ -150,6 +152,7 @@ esp_err_t ai_outbound_send_interrupt(void)
 
 esp_err_t ai_outbound_text_to_speech(const char *text)
 {
+    /* 校验文本、会话状态和长度。 */
     if (!text) {
         return ESP_ERR_INVALID_ARG;
     }
@@ -157,12 +160,13 @@ esp_err_t ai_outbound_text_to_speech(const char *text)
         joyinside_log_warn(TAG, "text_to_speech with no session mid, drop");
         return ESP_ERR_INVALID_STATE;
     }
-    /* Cap TTS text at 4 KB to bound PSRAM allocation (wire len is uint16). */
+    /* 文本上限为 4 KB，约束 PSRAM 分配和线长。 */
     size_t text_len = strlen(text);
     if (text_len > 4096) {
         joyinside_log_warn(TAG, "text_to_speech too long (%u B), drop", (unsigned)text_len);
         return ESP_ERR_INVALID_ARG;
     }
+    /* 分配并组装文本播报事件。 */
     size_t cap = 256 + text_len;
     char *json = (char *)app_mem_alloc_psram(cap);
     if (!json) {
@@ -174,6 +178,7 @@ esp_err_t ai_outbound_text_to_speech(const char *text)
             "\"content\":{\"eventType\":\"CLIENT_INPUT_TEXT_TO_SPEECH\","
             "\"eventData\":{\"text\":\"%s\"}}}",
         s_mid, text);
+    /* 发送报文并释放临时缓冲区。 */
     esp_err_t err = ESP_FAIL;
     if (len > 0 && len < (int)cap) {
         err = ai_ws_client_send_text(json, len);
@@ -191,6 +196,7 @@ esp_err_t ai_outbound_text_to_speech(const char *text)
 
 esp_err_t ai_outbound_book_play(const char *book_id, const char *chapter_id)
 {
+    /* 校验书籍标识和会话状态。 */
     if (!book_id || !chapter_id) {
         return ESP_ERR_INVALID_ARG;
     }
@@ -198,6 +204,7 @@ esp_err_t ai_outbound_book_play(const char *book_id, const char *chapter_id)
         joyinside_log_warn(TAG, "book_play with no session mid, drop");
         return ESP_ERR_INVALID_STATE;
     }
+    /* 组装并发送有声书播放事件。 */
     uint64_t ts = joyinside_get_timestamp_ms();
     char json[320];
     int len = snprintf(json, sizeof(json),
@@ -218,6 +225,7 @@ esp_err_t ai_outbound_book_play(const char *book_id, const char *chapter_id)
 
 esp_err_t ai_outbound_book_stop(const char *book_id, const char *chapter_id, int progress, bool finish)
 {
+    /* 校验书籍标识和会话状态。 */
     if (!book_id || !chapter_id) {
         return ESP_ERR_INVALID_ARG;
     }
@@ -225,6 +233,7 @@ esp_err_t ai_outbound_book_stop(const char *book_id, const char *chapter_id, int
         joyinside_log_warn(TAG, "book_stop with no session mid, drop");
         return ESP_ERR_INVALID_STATE;
     }
+    /* 组装并发送带进度的停止事件。 */
     uint64_t ts = joyinside_get_timestamp_ms();
     char json[360];
     int len = snprintf(json, sizeof(json),
@@ -245,11 +254,12 @@ esp_err_t ai_outbound_book_stop(const char *book_id, const char *chapter_id, int
 
 esp_err_t ai_outbound_book_ping(void)
 {
+    /* 校验会话状态并发送有声书保活事件。 */
     if (s_mid[0] == '\0') {
         return ESP_ERR_INVALID_STATE;
     }
     uint64_t ts = joyinside_get_timestamp_ms();
-    /* Mid + ts + skeleton ≈ 140 B; 256 leaves headroom for the keepalive frame. */
+    /* 256 字节为保活报文预留充足空间。 */
     char json[256];
     int len = snprintf(json, sizeof(json),
         "{\"mid\":\"%s\",\"t\":%llu,\"contentType\":\"AUDIO_BOOK\","

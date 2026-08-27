@@ -35,6 +35,7 @@ static int s_drain_waits;                          /* worker-owned; reset by tic
 
 static void rearm(uint32_t delay_ms)
 {
+    /* 按指定延迟重启单次定时器。 */
     if (s_timer == NULL) {
         return;
     }
@@ -47,6 +48,7 @@ static void rearm(uint32_t delay_ms)
 
 static void end_session(void)
 {
+    /* 清零排空计数并触发会话超时。 */
     s_drain_waits = 0;
     if (s_on_timeout != NULL) {
         s_on_timeout();
@@ -56,6 +58,7 @@ static void end_session(void)
 /* esp_timer task: only wake the worker. */
 static void silence_timer_cb(void *arg)
 {
+    /* 定时到期后仅唤醒收尾任务。 */
     (void)arg;
     if (s_worker != NULL) {
         xTaskNotifyGive(s_worker);
@@ -64,13 +67,15 @@ static void silence_timer_cb(void *arg)
 
 static void chat_timer_worker(void *arg)
 {
+    /* 等待静默定时器通知。 */
     (void)arg;
     for (;;) {
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
 
         if (drv_us673_is_playing()) {
+            /* 播放未排空时延期检查，超限则强制结束。 */
             if (drv_us673_is_book()) {
-                /* Audiobooks self-watchdog; exempt from the force-end drain cap. */
+                /* 有声书自行看门，不受强制结束上限约束。 */
                 rearm(AI_CHAT_DRAIN_RECHECK_MS);
             } else if (++s_drain_waits > AI_CHAT_MAX_DRAIN_WAITS) {
                 joyinside_log_warn(TAG, "reply not draining after %d rechecks; force-ending session",
@@ -87,6 +92,7 @@ static void chat_timer_worker(void *arg)
 
 esp_err_t ai_chat_timer_init(ai_chat_timer_timeout_cb_t on_timeout)
 {
+    /* 校验回调和初始化状态。 */
     if (on_timeout == NULL) {
         joyinside_log_err(TAG, "on_timeout is NULL");
         return ESP_ERR_INVALID_ARG;
@@ -99,6 +105,7 @@ esp_err_t ai_chat_timer_init(ai_chat_timer_timeout_cb_t on_timeout)
     s_on_timeout = on_timeout;
     s_drain_waits = 0;
 
+    /* 创建静默定时器。 */
     const esp_timer_create_args_t args = {
         .callback        = silence_timer_cb,
         .arg             = NULL,
@@ -118,8 +125,9 @@ esp_err_t ai_chat_timer_init(ai_chat_timer_timeout_cb_t on_timeout)
         .stack_bytes = AI_CHAT_WORKER_STACK,
         .priority    = APP_TASK_PRIO_CHAT_TIMER,
         .core_id     = APP_TASK_CORE_ANY,
-        .caps        = MALLOC_CAP_SPIRAM,   /* PSRAM stack */
+        .caps        = MALLOC_CAP_SPIRAM,   /* PSRAM 栈 */
     };
+    /* 创建负责排空检查和收尾的工作任务。 */
     err = app_task_create(&spec, NULL, &s_worker);
     if (err != ESP_OK) {
         joyinside_log_err(TAG, "Failed to create worker task: %s", esp_err_to_name(err));
@@ -135,12 +143,14 @@ esp_err_t ai_chat_timer_init(ai_chat_timer_timeout_cb_t on_timeout)
 
 void ai_chat_timer_tick(void)
 {
+    /* 刷新会话静默窗口。 */
     s_drain_waits = 0;
     rearm(AI_CHAT_SILENCE_MS);
 }
 
 void ai_chat_timer_stop(void)
 {
+    /* 停止计时并清零排空计数。 */
     if (s_timer != NULL) {
         esp_timer_stop(s_timer);
     }

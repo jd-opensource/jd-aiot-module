@@ -19,6 +19,7 @@ static const char *TAG = "ai_ws_params";
 char *ai_ws_generate_auth_params(const char *access_key_id, const char *access_key_secret,
                                  const char *botid, const char *version, char access_sign[33])
 {
+    /* 校验鉴权参数和协议版本。 */
     if (!version || !access_key_id || !access_key_secret || !botid) {
         joyinside_log_err(TAG, "Auth params: NULL argument");
         return NULL;
@@ -30,6 +31,7 @@ char *ai_ws_generate_auth_params(const char *access_key_id, const char *access_k
 
     char *params = NULL;
 
+    /* 生成随机数、时间戳和鉴权签名。 */
     char nonce[WS_NONCE_LEN + 1] = {0};
     if (joyinside_random_string(nonce, sizeof(nonce) - 1) != 0) {
         joyinside_log_err(TAG, "Auth params: nonce generation failed");
@@ -47,6 +49,7 @@ char *ai_ws_generate_auth_params(const char *access_key_id, const char *access_k
     }
     strncpy(access_sign, signature, strlen(signature));
 
+    /* 生成请求标识并组合会话标识。 */
     char request_id[UUID_STRING_LEN + 1] = {0};
     if (uuid_generate(request_id) != 0) {
         joyinside_log_err(TAG, "Auth params: requestId generation failed");
@@ -58,7 +61,7 @@ char *ai_ws_generate_auth_params(const char *access_key_id, const char *access_k
     snprintf(session_id, session_id_len, "%s-%s", request_id, timestamp_str);
     session_id[session_id_len - 1] = '\0';
 
-    /* feature=AUDIO_BOOK_V2 lets the server push AUDIO_BOOK events. */
+    /* AUDIO_BOOK_V2 特性允许服务端推送有声书事件。 */
     size_t params_len = strlen("?interruptCleanAsrBuf=true&feature=AUDIO_BOOK_V2&botId=") + strlen(botid) +
                         strlen("&sessionId=") + strlen(session_id) +
                         strlen("&requestId=") + strlen(request_id) +
@@ -68,6 +71,7 @@ char *ai_ws_generate_auth_params(const char *access_key_id, const char *access_k
                         strlen("&accessVersion=") + strlen(version) +
                         strlen("&accessSign=") + strlen(signature) + 1;
 
+    /* 分配并拼接 WebSocket 查询参数。 */
     params = (char *)app_mem_alloc(params_len);
     if (!params) {
         joyinside_log_err(TAG, "Auth params: OOM");

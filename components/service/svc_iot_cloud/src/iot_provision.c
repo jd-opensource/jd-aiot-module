@@ -23,6 +23,7 @@ static const char *TAG = "iot_prov";
 
 static cJSON *parse_success_data(unsigned char *response, int len)
 {
+    /* 解析响应并校验成功状态及数据对象。 */
     cJSON *root = cJSON_ParseWithLength((const char *)response, (size_t)len);
     if (root == NULL || !cJSON_IsObject(root)) {
         joyinside_log_err(TAG, "Response is not JSON");
@@ -42,12 +43,13 @@ static cJSON *parse_success_data(unsigned char *response, int len)
         cJSON_Delete(root);
         return NULL;
     }
-    /* Returns root (owns data); caller must cJSON_Delete(root). */
+    /* 返回持有 data 的根节点，由调用方释放。 */
     return root;
 }
 
 static int public_config_cb(unsigned char *response, int len, void *user)
 {
+    /* 解析公共配置并保存接入点与证书申请地址。 */
     char **cert_url_out = (char **)user;
     int ret = -1;
 
@@ -87,6 +89,7 @@ done:
 
 static int dev_cert_cb(unsigned char *response, int len, void *user)
 {
+    /* 校验证书响应并持久化设备证书材料。 */
     (void)user;
     int ret = -1;
 
@@ -122,6 +125,7 @@ done:
 
 static bool cert_material_present(char *scratch, int scratch_len)
 {
+    /* 检查证书、私钥和接入点地址是否齐备。 */
     return dev_info_get(KV_DEV_CERT, scratch, scratch_len) == ESP_OK &&
            dev_info_get(KV_DEV_PRIVATE_KEY, scratch, scratch_len) == ESP_OK &&
            dev_info_get(KV_ACCESS_POINT_URL, scratch, scratch_len) == ESP_OK;
@@ -129,6 +133,7 @@ static bool cert_material_present(char *scratch, int scratch_len)
 
 esp_err_t iot_provision_ensure_cert(void)
 {
+    /* 分配工作缓冲并优先复用已有证书。 */
     char *scratch = (char *)app_mem_alloc_psram(PROV_BUF_SIZE);
     if (!scratch) {
         return ESP_ERR_NO_MEM;
@@ -140,6 +145,7 @@ esp_err_t iot_provision_ensure_cert(void)
         goto out;
     }
 
+    /* 读取配网凭据并依次获取配置与设备证书。 */
     char cert_token[PROV_TOKEN_SIZE] = {0};
     if (dev_info_get(KV_CONFIG_REQUEST_URL, scratch, PROV_BUF_SIZE) != ESP_OK) {
         joyinside_log_warn(TAG, "No config-request URL; device not provisioned");
@@ -170,10 +176,11 @@ esp_err_t iot_provision_ensure_cert(void)
         goto out;
     }
 
-    /* One-shot token consumed; drop it so it is never reused. */
+    /* 删除已消费的一次性令牌。 */
     dev_info_del(KV_CERT_TOKEN);
 
 out:
+    /* 统一释放工作缓冲并返回结果。 */
     app_mem_free(scratch);
     return status;
 }

@@ -33,26 +33,24 @@ static bool s_provisioning;                  /* BLE host owned by provisioning (
 
 bool svc_ble_is_provisioning(void)
 {
+    /* 返回 BLE 配网是否正在运行。 */
     return s_provisioning;
 }
 
 static void on_ble_config(void *usr_data, const char *server_url, const char *cert_token,
                           const char *ssid, const char *psk, const char *timestamp, void *raw_param)
 {
+    /* 在 NimBLE 任务中校验并保存配网数据。 */
     (void)usr_data;
     (void)raw_param;
 
-    /* Runs on the NimBLE host task, nested under the GATT-write + TLS-decrypt
-       chain (deep stack); keep work bounded — the GATT ACK is already sent.
-       If host-task headroom drops below ~1KB, move persistence to a transient
-       app_task (mirror svc_ai_cloud's connect_task). */
+    /* 回调位于深调用栈，仅执行有界操作。 */
     if (ssid == NULL) {
         joyinside_log_err(TAG, "Config: received null SSID, ignoring");
         return;
     }
 
-    /* Persist Wi-Fi credentials first; the config URL is idempotent, so its
-       failure needs no rollback. */
+    /* 先保存 Wi-Fi 凭据，密码失败时回滚 SSID。 */
     if (dev_info_set(KV_SSID, ssid, (int)strlen(ssid) + 1) != ESP_OK) {
         joyinside_log_err(TAG, "Config: save ssid failed");
         return;
@@ -70,8 +68,7 @@ static void on_ble_config(void *usr_data, const char *server_url, const char *ce
         joyinside_log_warn(TAG, "Config: save config url failed (non-fatal, idempotent)");
     }
 
-    /* Persist the one-shot cert_token; consumed once by xiot cert activation.
-       Best-effort: failure only defers activation. */
+    /* 保存一次性证书令牌，失败时仅延后激活。 */
     if (cert_token != NULL) {
         if (dev_info_set(KV_CERT_TOKEN, cert_token, (int)strlen(cert_token) + 1) != ESP_OK) {
             joyinside_log_warn(TAG, "Config: save cert_token failed (non-fatal, activation deferred)");
@@ -96,19 +93,19 @@ static void on_ble_config(void *usr_data, const char *server_url, const char *ce
     joyinside_log_info(TAG, "Config received for ssid '%s'; re-checking provisioning", ssid);
     (void)drv_us673_play_prompt("config_connecting.mp3");
 
-    /* Credentials landed — disarm the watchdog, then stop advertising (avoid
-       BLE/Wi-Fi coexistence contention) and re-run the provisioning check. */
+    /* 配网完成后关闭超时看门狗，并停止广播再重新检查资料。 */
     if (s_config_timer != NULL) {
         esp_timer_stop(s_config_timer);
     }
 
-    /* Stop advertising before Wi-Fi association, then re-check provisioning. */
+    /* 在 Wi-Fi 连接前停止 BLE 广播。 */
     app_event_post(APP_EVT_BLE_STOP);
     app_event_post(APP_EVT_INFO_CHECK);
 }
 
 static void on_ble_start(const app_event_t *evt, void *ctx)
 {
+    /* 读取设备身份并启动 BLE 配网广播。 */
     (void)evt;
     (void)ctx;
 
@@ -121,7 +118,7 @@ static void on_ble_start(const app_event_t *evt, void *ctx)
     }
 
     char did_buf[BLE_DID_MAX] = {0};
-    const char *did = NULL;   /* NULL when unprovisioned -> service-data flag 0x02, matching legacy global_get_did() */
+    const char *did = NULL;   /* 未配网时保持空值，沿用旧协议的 0x02 标志 */
     uint32_t pid = 0;
     uint16_t model_id = 0;
 
@@ -130,8 +127,7 @@ static void on_ble_start(const app_event_t *evt, void *ctx)
     } else {
         joyinside_log_warn(TAG, "Start: no stored DID, advertising as unprovisioned");
     }
-    /* PID/model_id are persisted as raw binary (dev_info_set(&pid)); reading
-       them back as decimal strings would garble the advertised service data. */
+    /* PID 和型号以原始二进制保存，读取时保持相同格式。 */
     if (dev_info_get(KV_DEV_PID, (char *)&pid, sizeof(pid)) != ESP_OK) {
         joyinside_log_warn(TAG, "Start: no stored PID");
     }
@@ -146,13 +142,13 @@ static void on_ble_start(const app_event_t *evt, void *ctx)
     joyinside_log_info(TAG, "Start BLE provisioning as '%s' (pid=%lu model=%u did='%s')",
              dev_name, (unsigned long)pid, (unsigned)model_id, did ? did : "(none)");
 
-    /* Prompt before advertising so the user hears pairing is ready (1:1 legacy). */
+    /* 广播前播放提示音，告知用户设备可配网。 */
     (void)drv_us673_play_prompt("please_connect.mp3");
 
     nimble_app_set_cb(on_ble_config, NULL, 0);
     nimble_app_start(dev_name, did, mac, pid, model_id);
 
-    /* Arm the watchdog now that advertising is up. */
+    /* 广播启动后开启本轮配网超时看门狗。 */
     if (s_config_timer != NULL) {
         esp_err_t tret = esp_timer_start_once(s_config_timer, BLE_CONFIG_TIMEOUT_MS * 1000ULL);
         if (tret != ESP_OK) {
@@ -163,13 +159,14 @@ static void on_ble_start(const app_event_t *evt, void *ctx)
 
 static void on_ble_stop(const app_event_t *evt, void *ctx)
 {
+    /* 停止配网广播并关闭本轮超时看门狗。 */
     (void)evt;
     (void)ctx;
 
     s_provisioning = false;
 
     joyinside_log_info(TAG, "Stop BLE provisioning");
-    /* Disarm the watchdog on any teardown so a late timeout cannot fire. */
+    /* 任意退出路径都先停表，避免迟到的超时事件。 */
     if (s_config_timer != NULL) {
         esp_timer_stop(s_config_timer);
     }
@@ -180,6 +177,7 @@ static void on_ble_stop(const app_event_t *evt, void *ctx)
    post through the event bus; teardown happens in on_ble_stop on the dispatch task. */
 static void on_config_timeout(void *arg)
 {
+    /* 定时器任务仅播放失败提示并投递非阻塞停止事件。 */
     (void)arg;
     joyinside_log_warn(TAG, "Provisioning timed out after %u min; stopping BLE",
                        (unsigned)(BLE_CONFIG_TIMEOUT_MS / 60000U));
@@ -189,6 +187,7 @@ static void on_config_timeout(void *arg)
 
 static esp_err_t svc_ble_init(void *ctx)
 {
+    /* 订阅配网启停事件并创建超时看门狗。 */
     esp_err_t ret = app_event_subscribe(APP_EVT_BLE_START, on_ble_start, ctx);
     if (ret != ESP_OK) {
         joyinside_log_err(TAG, "Init failed: subscribe BLE_START error %s", esp_err_to_name(ret));
@@ -200,8 +199,7 @@ static esp_err_t svc_ble_init(void *ctx)
         return ret;
     }
 
-    /* Create (but do not arm) the watchdog; armed per-round in on_ble_start,
-       disarmed on success/stop. Lives for the session (no deinit). */
+    /* 定时器常驻但按配网轮次启停。 */
     const esp_timer_create_args_t timer_args = {
         .callback        = on_config_timeout,
         .arg             = NULL,
@@ -230,5 +228,6 @@ static const app_service_t s_service = {
 
 const app_service_t *svc_ble_service(void)
 {
+    /* 返回 BLE 配网服务注册信息。 */
     return &s_service;
 }

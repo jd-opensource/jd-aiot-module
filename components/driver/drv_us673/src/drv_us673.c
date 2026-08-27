@@ -13,7 +13,7 @@ extern const char *TAG;   /* 定义在 drv_us673_cias.c */
 #include "freertos/idf_additions.h"
 
 #include "joyinside_log.h"
-#include "esp_log.h"      /* bridge_enter silences ESP-IDF logging so no log bytes leak into the CIAS stream */
+#include "esp_log.h"      /* 桥接期间关闭 ESP-IDF 日志，避免日志字节混入 CIAS 数据流 */
 #include "esp_timer.h"
 #include "esp_heap_caps.h"
 #include "esp_system.h"
@@ -34,35 +34,37 @@ drv_us673_prompt_takeover_cb_t s_prompt_takeover_cb;
 drv_us673_prompt_done_cb_t s_prompt_done_cb;
 void *s_prompt_cb_ctx;
 
-/* US673 OTA frame bridge (registered by iot_us673_ota; see drv_us673.h). */
+/* US673 OTA 帧桥接回调，由 iot_us673_ota 注册。 */
 drv_us673_ota_frame_cb_t s_ota_frame_cb;
 void                    *s_ota_frame_ctx;
 
-/* Local-flash bridge: raw byte pipe PC<->US673 (see drv_us673.h). Flags are
-   volatile: written by any task, read on the RX task hot path. */
-const uint8_t BRIDGE_EXIT_MAGIC[8] = {0x5E, 0x71, 0x3D, 0xB0, 0x0B, 0xE1, 0x17, 0x99};
-volatile bool     s_bridge_active;
-volatile int64_t  s_bridge_last_us;
-uint8_t           s_bridge_exit_match;   /* matched exit-magic prefix len, kept across calls (split-safe) */
-drv_us673_host_sink_cb_t s_bridge_host_sink;
+/* 本地刷机桥接将 PC 原始字节透传至 US673；状态由任务写入、接收热路径读取。 */
+const uint8_t BRIDGE_EXIT_MAGIC[8] = {0x5E, 0x71, 0x3D, 0xB0, 0x0B, 0xE1, 0x17, 0x99}; /* 完整匹配后重启退出桥接 */
+volatile bool     s_bridge_active;         /* 当前是否处于桥接状态 */
+volatile int64_t  s_bridge_last_us;        /* 最近一次桥接收发时间 */
+uint8_t           s_bridge_exit_match;     /* 跨分片保留已匹配的退出魔数前缀长度 */
+drv_us673_host_sink_cb_t s_bridge_host_sink; /* US673 至 PC 的数据回调 */
 
-static bool cb_audio_enabled(void)  { return s_cb.audio_enabled  ? s_cb.audio_enabled(s_cb.ctx)  : true; }
-bool cb_chat_active(void)    { return s_g.chat_active ? true : (s_cb.chat_active ? s_cb.chat_active(s_cb.ctx) : false); }
-static bool cb_multi_dialogue(void) { return s_cb.multi_dialogue ? s_cb.multi_dialogue(s_cb.ctx) : true; }
+static bool cb_audio_enabled(void)  { /* 读取音频使能配置，缺省为开启。 */ return s_cb.audio_enabled  ? s_cb.audio_enabled(s_cb.ctx)  : true; }
+bool cb_chat_active(void)    { /* 汇总本地与回调的对话活跃状态。 */ return s_g.chat_active ? true : (s_cb.chat_active ? s_cb.chat_active(s_cb.ctx) : false); }
+static bool cb_multi_dialogue(void) { /* 读取多轮对话配置，缺省为开启。 */ return s_cb.multi_dialogue ? s_cb.multi_dialogue(s_cb.ctx) : true; }
 bool play_serve_get_locked(void);
 
 void drv_us673_set_chat_active(bool active)
 {
+    /* 更新本地对话活跃状态。 */
     s_g.chat_active = active;
 }
 
 bool drv_us673_is_multi_dialogue(void)
 {
+    /* 返回当前多轮对话模式。 */
     return s_g.multi_dialogue;
 }
 
 void drv_us673_set_multi_dialogue(bool multi)
 {
+    /* 更新并记录多轮对话模式。 */
     s_g.multi_dialogue = multi;
     joyinside_log_info(TAG, "dialogue mode -> %s", multi ? "multi-turn(full-duplex)" : "single-turn(half-duplex)");
 }
@@ -70,6 +72,7 @@ void drv_us673_set_multi_dialogue(bool multi)
 
 void drv_us673_set_volume(uint8_t volume_100)
 {
+    /* 校验音量范围后下发配置。 */
     if (volume_100 > 100) {
         joyinside_log_warn(TAG, "Set volume: %d out of range (max 100)", volume_100);
         return;
@@ -79,7 +82,7 @@ void drv_us673_set_volume(uint8_t volume_100)
 
 void drv_us673_set_mic_aec_gain(uint8_t mic_gain, uint8_t aec_gain)
 {
-    /* US673 ADC MIC gain: 0(-8dB)~19(30dB), step 2dB, level 4=0dB. Clamp to range. */
+    /* 将麦克风与 AEC 增益限制到芯片支持范围。 */
     if (mic_gain > 19) {
         joyinside_log_warn(TAG, "Set mic gain: %d out of range (max 19)", mic_gain);
         mic_gain = 19;
@@ -96,6 +99,7 @@ void drv_us673_set_mic_aec_gain(uint8_t mic_gain, uint8_t aec_gain)
 
 static void play_ring_reset(void)
 {
+    /* 清空播放环形缓冲区。 */
     s_g.ring.head = 0;
     s_g.ring.tail = 0;
     s_g.ring.used = 0;
@@ -103,6 +107,7 @@ static void play_ring_reset(void)
 
 void play_ring_write(const uint8_t *data, int len)
 {
+    /* 写入环形缓冲区，溢出时淘汰最旧数据。 */
     if (s_g.ring.used + len > PLAY_RING_BUF_SIZE) {
         int discard = s_g.ring.used + len - PLAY_RING_BUF_SIZE;
         s_g.ring.tail = (s_g.ring.tail + discard) % PLAY_RING_BUF_SIZE;
@@ -123,6 +128,7 @@ void play_ring_write(const uint8_t *data, int len)
 
 static bool play_ring_prepend(const uint8_t *data, int len)
 {
+    /* 在容量允许时向环形缓冲区头部前插数据。 */
     if (len <= 0 || s_g.ring.used + len > PLAY_RING_BUF_SIZE) {
         return false;
     }
@@ -141,6 +147,7 @@ static bool play_ring_prepend(const uint8_t *data, int len)
 
 static int play_ring_peek(uint8_t *buf, int max_len)
 {
+    /* 读取环形缓冲区数据但不移动读指针。 */
     if (s_g.ring.used == 0) {
         return 0;
     }
@@ -157,6 +164,7 @@ static int play_ring_peek(uint8_t *buf, int max_len)
 
 static void play_ring_drop(int len)
 {
+    /* 从环形缓冲区丢弃指定长度的数据。 */
     if (len > s_g.ring.used) {
         len = s_g.ring.used;
     }
@@ -166,6 +174,7 @@ static void play_ring_drop(int len)
 
 static void play_ack_timeout_bump(const char *what)
 {
+    /* 累计播放确认超时并在达到阈值时上报卡死。 */
     int n = ++s_g.hang.no_ack;
     bool report = n >= CODEC_HANG_TIMEOUTS && !s_g.hang.reported;
     if (report) {
@@ -180,6 +189,7 @@ static void play_ack_timeout_bump(const char *what)
 
 static void cloud_try_release_uplink(void)
 {
+    /* 在播放收尾后解除上行阻塞。 */
     if (s_g.play == PLAY_IDLE && (s_g.cloud.tts_done || s_g.cloud.book_eof) && s_g.cloud.hd_block) {
         s_g.cloud.hd_block = false;
         joyinside_log_info(TAG, "Uplink block cleared: reply done and playback idle");
@@ -188,6 +198,7 @@ static void cloud_try_release_uplink(void)
 
 static void drain_wdt_arm_locked(void)
 {
+    /* 重新启动播放排空看门狗。 */
     if (!s_g.drain_wdt) {
         return;
     }
@@ -197,6 +208,7 @@ static void drain_wdt_arm_locked(void)
 
 static void drain_wdt_disarm(void)
 {
+    /* 停止播放排空看门狗。 */
     if (s_g.drain_wdt) {
         esp_timer_stop(s_g.drain_wdt);
     }
@@ -204,6 +216,7 @@ static void drain_wdt_disarm(void)
 
 static void prebuf_timer_disarm_locked(void)
 {
+    /* 停止书流预缓冲定时器。 */
     if (s_g.prebuf_timer) {
         esp_timer_stop(s_g.prebuf_timer);
     }
@@ -211,6 +224,7 @@ static void prebuf_timer_disarm_locked(void)
 
 static void prebuf_timer_arm_locked(void)
 {
+    /* 重新启动书流预缓冲定时器。 */
     if (!s_g.prebuf_timer) {
         return;
     }
@@ -222,6 +236,7 @@ static void prebuf_timer_arm_locked(void)
 
 static void play_retry_arm_locked(void)
 {
+    /* 安排短延时重试待响应的 GET。 */
     if (!s_g.prebuf_timer) {
         return;
     }
@@ -231,13 +246,14 @@ static void play_retry_arm_locked(void)
 
 static void prebuf_timer_cb(void *arg)
 {
+    /* 将预缓冲超时转换为引擎 GET 消息。 */
     (void)arg;
-    /* 引擎串行处理:定时器只发 GET 重试信号,不直接访问播放状态。 */
     engine_post(PM_GET, 0, 0, NULL, 0);
 }
 
 static int mp3_frame_len(const uint8_t *h)
 {
+    /* 校验 MP3 帧头并计算帧长度。 */
     if (h[0] != 0xFF || (h[1] & 0xE0) != 0xE0) {
         return 0;
     }
@@ -249,6 +265,7 @@ static int mp3_frame_len(const uint8_t *h)
     if (ver == 1 || layer != 1 || bri == 0 || bri == 15 || sri == 3) {
         return 0;
     }
+    /* 按 MPEG 版本选择码率、采样率及帧长系数。 */
     static const int br1[16] = {0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0};
     static const int br2[16] = {0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0};
     static const int sr1[4] = {44100, 48000, 32000, 0};
@@ -275,6 +292,7 @@ static int     book_lead_len;
 
 static int factory_fill_pcm(uint8_t *buf, int cap)   /* build one PCM packet, return byte count */
 {
+    /* 生成一包工厂测试 PCM 数据。 */
     int nsamp = cap / 2;
     int16_t *s = (int16_t *)buf;
     if (s_g.factory_tone == FACTORY_TONE_SILENCE) {
@@ -290,12 +308,12 @@ static int factory_fill_pcm(uint8_t *buf, int cap)   /* build one PCM packet, re
 
 bool play_serve_get_locked(void)
 {
+    /* 按当前播放源响应 US673 的取数请求。 */
     if (!s_g.cloud.parked_get) {
         return false;
     }
-    /* Factory modes answer each GET on the spot; exclusive with cloud/prompt. */
+    /* 工厂模式即时响应 GET，并与云流、提示音互斥。 */
     if (s_g.factory_tone == FACTORY_LOOPBACK) {
-        /* Loopback: feed ring PCM back to the speaker; empty ring keeps parked_get. */
         int n = play_ring_peek(s_g.send_scratch, CIAS_MAX_DATA_LEN);
         if (n > 0 && cias_send_ex(BYLE_CODEC_PLAY_DATA_RECV, MP3_FILL, n,
                                   s_g.send_scratch, false)) {
@@ -305,7 +323,7 @@ bool play_serve_get_locked(void)
         }
         return false;
     }
-    if (s_g.factory_tone) {   /* 1 kHz / silence: generate on the fly */
+    if (s_g.factory_tone) {
         int n = factory_fill_pcm(s_g.send_scratch, CIAS_MAX_DATA_LEN);
         if (!cias_send_ex(BYLE_CODEC_PLAY_DATA_RECV, MP3_FILL, n,
                           s_g.send_scratch, false)) {
@@ -314,7 +332,7 @@ bool play_serve_get_locked(void)
         s_g.cloud.parked_get = false;
         return true;
     }
-    /* US673 always requests 1024 bytes; cap at CIAS_MAX_DATA_LEN. */
+    /* 提示音和云流按 CIAS 单帧上限分段发送。 */
     int req = CIAS_MAX_DATA_LEN;
     int send_len = 0;
     bool send_end = false;
@@ -349,8 +367,7 @@ bool play_serve_get_locked(void)
         return false;
     } else if (s_g.play == PLAY_CLOUD) {
         if (s_g.cloud.prebuffering) {
-            /* 0x0201 establishes the stream; audible start is gated here by
-               keeping US673's GET parked until ESP32 owns enough playable MP3. */
+            /* 建流后暂存 GET，达到预缓冲门限再出声。 */
             if (s_g.cloud.prebuf_since == 0) {
                 s_g.cloud.prebuf_since = esp_timer_get_time();
                 prebuf_timer_arm_locked();
@@ -360,9 +377,7 @@ bool play_serve_get_locked(void)
             bool full = s_g.ring.used >= target;
             bool held = (esp_timer_get_time() - s_g.cloud.prebuf_since) >= CIAS_BOOK_PREBUF_MAX_HOLD_US;
             bool degraded = held && s_g.ring.used > 0;
-            /* tts_done is dialog-round scoped and may be set while the book body
-               is still streaming; only book_eof (set at true chapter EOF) may
-               end a book stream early. */
+            /* 书流仅以章节 EOF 判断结束，忽略对话轮次的 TTS 完成。 */
             bool src_eof = s_g.cloud.is_book ? s_g.cloud.book_eof : s_g.cloud.tts_done;
             if (!full && !src_eof && !degraded) {
                 return false;
@@ -377,23 +392,18 @@ bool play_serve_get_locked(void)
         send_len = play_ring_peek(s_g.send_scratch, req);
         if (send_len > 0) {
             ring_data = true;
-        /* END only on the source that actually finished: for a book round a
-           dialog-round tts_done must never terminate the still-streaming body. */
+        /* 仅在当前数据源真正结束后发送 END。 */
         } else if (!s_g.cloud.end_sent && (s_g.cloud.is_book ? s_g.cloud.book_eof : s_g.cloud.tts_done)) {
             send_end = true;
         } else if (s_g.cloud.is_book && !s_g.cloud.book_eof && !s_g.cloud.underrun) {
-            /* Dialog tts_done is unrelated to an active book body. Only the
-               book-scoped EOF may suppress audiobook rebuffering. */
             s_g.cloud.underrun = true;
             s_g.cloud.prebuffering = true;
-            s_g.cloud.prebuf_since = 0;   /* re-arm the hold sentinel for the fresh prebuffer */
+            s_g.cloud.prebuf_since = 0;
             joyinside_log_warn(TAG, "Audiobook underrun: empty and chapter not done, rebuffer to %dKB",
                      (s_g.cloud.prebuffer_target > 0 ? s_g.cloud.prebuffer_target
                                                      : DRV_US673_BOOK_PREBUFFER_FALLBACK_BYTES) / 1024);
         }
     }
-    /* PROMPT_STOP / PROMPT_DRAIN / IDLE: no source, keep parked_get for later. */
-
     bool served = false;
     if (send_len > 0) {
         if (cias_send_ex(BYLE_CODEC_PLAY_DATA_RECV, MP3_FILL, send_len,
@@ -431,22 +441,23 @@ bool play_serve_get_locked(void)
    fields. Returns the first-sync offset, or 0 if unconfirmed. */
 static int book_find_frame_pair(const uint8_t *buf, int len, int *out_fs)
 {
+    /* 通过连续两帧校验定位可靠的 MP3 边界。 */
     int fs = 0;
     while (fs < len - 1) {
         if (!(buf[fs] == 0xFF && (buf[fs + 1] & 0xE0) == 0xE0)) { fs++; continue; }
-        if (fs > len - 4) { break; }   /* not enough bytes for a header here */
+        if (fs > len - 4) { break; }
         int f1 = mp3_frame_len(buf + fs);
         if (f1 <= 0 || f1 > BOOK_MP3_FRAME_MAX) { fs++; continue; }
-        /* 2nd header must be visible in-window to cross-validate; else skip. */
+        /* 第二帧头必须完整落在窗口内，才能交叉校验。 */
         if (fs + f1 + 3 > len) { fs++; continue; }
         const uint8_t *h2 = buf + fs + f1;
         if (h2[0] != 0xFF || (h2[1] & 0xE0) != 0xE0) { fs++; continue; }
         if (mp3_frame_len(h2) <= 0) { fs++; continue; }
-        /* Require matching stream-constant fields: ver+layer, sample-rate index. */
+        /* 要求版本、层和采样率等流固定字段一致。 */
         if (((buf[fs + 1] & 0x1E) != (h2[1] & 0x1E)) ||
             ((buf[fs + 2] & 0x0C) != (h2[2] & 0x0C))) { fs++; continue; }
         *out_fs = fs;
-        return f1;   /* two self-consistent frames: confirmed real boundary */
+        return f1;
     }
     return 0;
 }
@@ -454,6 +465,7 @@ static int book_find_frame_pair(const uint8_t *buf, int len, int *out_fs)
 /* ID3v2 tag length incl. header + optional v2.4 footer; 0 if not ID3v2. */
 static int book_id3v2_len(const uint8_t *data, int len)
 {
+    /* 解析并返回 ID3v2 标签总长度。 */
     if (len < 10 || data[0] != 'I' || data[1] != 'D' || data[2] != '3') {
         return 0;
     }
@@ -464,7 +476,7 @@ static int book_id3v2_len(const uint8_t *data, int len)
                ((data[8] & 0x7F) << 7) | (data[9] & 0x7F);
     int total = 10 + size;
     if (data[5] & 0x10) {
-        total += 10;   /* v2.4 footer present */
+        total += 10;   /* 计入 v2.4 尾部。 */
     }
     return total;
 }
@@ -473,9 +485,10 @@ static int book_id3v2_len(const uint8_t *data, int len)
    excluding skipped tag bytes. */
 static int book_lead_feed(const uint8_t *data, int len)
 {
+    /* 清理书流头部并将可播放数据写入环形缓冲区。 */
     int written = 0;
 
-    /* 1) Stream head: parse one ID3v2 tag, queue it for skipping. */
+    /* 1) 解析流头 ID3v2 标签并记录待跳过长度。 */
     if (s_g.cloud.book_skip == 0 && book_lead_len == 0 && len >= 10) {
         int tag = book_id3v2_len(data, len);
         if (tag > 0) {
@@ -483,22 +496,21 @@ static int book_lead_feed(const uint8_t *data, int len)
             joyinside_log_info(TAG, "Audiobook ID3v2 tag %d bytes, skip", s_g.cloud.book_skip);
         }
     }
-    /* 2) Skip tag bytes (may span several feeds). */
+    /* 2) 跨多次输入跳过标签数据。 */
     if (s_g.cloud.book_skip > 0) {
         int skip = len > s_g.cloud.book_skip ? s_g.cloud.book_skip : len;
         data += skip;
         len -= skip;
         s_g.cloud.book_skip -= skip;
         if (len == 0) {
-            return 0;   /* this feed was all tag */
+            return 0;
         }
     }
-    /* 3) Accumulate the scan window; on a confirmed pair drop the prefix,
-          prepend silence frames, ring the rest. */
+    /* 3) 累积扫描窗口，确认帧边界后丢弃前缀并插入静音帧。 */
     while (s_g.cloud.book_lead_pending && len > 0) {
         int room = BOOK_LEAD_SCAN_MAX - book_lead_len;
         if (room <= 0) {
-            /* No pair found in window: feed raw; ai_book self-heal covers it. */
+            /* 扫描窗口内未找到帧边界时原样送入，由上层自愈。 */
             joyinside_log_warn(TAG, "Audiobook lead scan window exhausted, feed raw");
             play_ring_write(book_lead_buf, book_lead_len);
             written += book_lead_len;
@@ -514,8 +526,8 @@ static int book_lead_feed(const uint8_t *data, int len)
         int fs = 0;
         int frlen = book_find_frame_pair(book_lead_buf, book_lead_len, &fs);
         if (frlen > 0) {
-            /* Drop the prefix so US673 locks onto the silence frame's header. */
-            static uint8_t sil[BOOK_MP3_FRAME_MAX];   /* play_mutex held: exclusive */
+            /* 从静音帧头开始送入，使 US673 重新锁定。 */
+            static uint8_t sil[BOOK_MP3_FRAME_MAX];
             memcpy(sil, book_lead_buf + fs, 4);
             memset(sil + 4, 0, frlen - 4);
             for (int i = 0; i < BOOK_SILENCE_FRAMES; i++) {
@@ -528,7 +540,7 @@ static int book_lead_feed(const uint8_t *data, int len)
             s_g.cloud.book_lead_pending = false;
         }
     }
-    /* 4) Remaining bytes go straight to the ring. */
+    /* 4) 将剩余数据直接写入环形缓冲区。 */
     if (len > 0) {
         play_ring_write(data, len);
         written += len;
@@ -540,6 +552,7 @@ void play_data_write(const uint8_t *data, int len, bool require_book)
 {
     /* 引擎内调用(play_engine_task 串行),无需 play_mutex。 */
     if (!s_g.ring.buf || len <= 0 || len > PLAY_DATA_MAX_LEN) {
+    /* 校验播放数据并接入当前云流或书流。 */
         return;
     }
 
@@ -551,7 +564,7 @@ void play_data_write(const uint8_t *data, int len, bool require_book)
     }
 
     if (play_is_prompt(s_g.play)) {
-        s_g.round_gen = s_g.owner_gen;   /* buffered stream belongs to the current post-wake round */
+        s_g.round_gen = s_g.owner_gen;   /* 缓冲数据归属当前唤醒轮次。 */
         play_ring_write(data, len);
         s_g.stat.in += len;
         /* 云 TTS 按数据到达恢复；书流由显式接管状态恢复。 */
@@ -571,7 +584,7 @@ void play_data_write(const uint8_t *data, int len, bool require_book)
     if (!s_g.play_started) {
         if (cias_send_ex(BYLE_CODEC_NET_PLAY_START_CODEC, DEF_FILL, 0, NULL, false)) {
             s_g.play_started = true;
-            s_g.round_gen = s_g.owner_gen;   /* this round now owns the channel */
+            s_g.round_gen = s_g.owner_gen;   /* 当前轮次取得播放通道。 */
             s_g.stat.in = s_g.stat.out = s_g.stat.drops = 0;
             s_g.cloud.underrun = false;
         }
@@ -587,6 +600,7 @@ void play_data_write(const uint8_t *data, int len, bool require_book)
 
 void drv_us673_play_feed_book(const uint8_t *data, int len)
 {
+    /* 将书流数据投递给播放引擎。 */
     if (s_g.ota_running || !s_g.cloud.is_book || len <= 0 || len > PLAY_DATA_MAX_LEN) {
         return;
     }
@@ -595,6 +609,7 @@ void drv_us673_play_feed_book(const uint8_t *data, int len)
 
 void drv_us673_play_feed(const uint8_t *data, int len)
 {
+    /* 将云端播放数据投递给播放引擎。 */
     if (s_g.ota_running || len <= 0 || len > PLAY_DATA_MAX_LEN) {
         return;
     }
@@ -603,6 +618,7 @@ void drv_us673_play_feed(const uint8_t *data, int len)
 
 void drv_us673_play_end(void)
 {
+    /* 通知播放引擎结束当前播放。 */
     engine_post(PM_CTRL, PC_PLAY_END, 0, NULL, 0);
 }
 
@@ -610,6 +626,7 @@ void drv_us673_play_end(void)
 
 static void factory_transition_end(void)
 {
+    /* 在互斥保护下结束工厂音频切换。 */
     xSemaphoreTake(s_g.tx_mutex, portMAX_DELAY);
     s_g.factory_transition = false;
     xSemaphoreGive(s_g.tx_mutex);
@@ -617,6 +634,7 @@ static void factory_transition_end(void)
 
 void drv_us673_factory_audio(int mode)
 {
+    /* 切换工厂测试音、静音或麦克风回环模式。 */
     if (!s_g.tx_mutex) {
         return;
     }
@@ -630,7 +648,7 @@ void drv_us673_factory_audio(int mode)
     xSemaphoreGive(s_g.tx_mutex);
 
     if (mode == FACTORY_TONE_OFF) {
-        /* Off: reset local state, then power-cycle US673 (no clean stop cmd). */
+        /* 关闭时复位本地状态，并通过断电重启退出工厂模式。 */
         xSemaphoreTake(s_g.play_mutex, portMAX_DELAY);
         s_g.factory_tone     = FACTORY_TONE_OFF;
         s_g.factory_phase    = 0;
@@ -638,23 +656,23 @@ void drv_us673_factory_audio(int mode)
         s_g.play_started     = false;
         s_g.cloud.parked_get = false;
         play_ring_reset();
-        xSemaphoreGive(s_g.play_mutex);   /* release before the slow power-cycle */
+        xSemaphoreGive(s_g.play_mutex);
 
         joyinside_log_info(TAG, "Factory audio exit: power-cycling US673");
         drv_us673_power_off();
         vTaskDelay(pdMS_TO_TICKS(300));
         drv_us673_power_on();
-        vTaskDelay(pdMS_TO_TICKS(500));   /* let US673 boot */
-        cias_config_after_ready();        /* re-handshake + push MP3/OPUS config */
+        vTaskDelay(pdMS_TO_TICKS(500));
+        cias_config_after_ready();
         joyinside_log_info(TAG, "Factory audio exit: US673 restarted and reconfigured");
         factory_transition_end();
         return;
     }
 
     xSemaphoreTake(s_g.play_mutex, portMAX_DELAY);
-    /* Common start: reset + switch the speaker to PCM decode (16 kHz/16-bit mono). */
+    /* 公共启动阶段复位状态，并切换到 16 kHz 单声道 PCM 解码。 */
     s_g.factory_phase    = 0;
-    s_g.play             = PLAY_IDLE;   /* not a cloud round; GET served by the factory branch */
+    s_g.play             = PLAY_IDLE;
     s_g.play_started     = false;
     s_g.cloud.parked_get = false;
     play_ring_reset();
@@ -662,18 +680,17 @@ void drv_us673_factory_audio(int mode)
     uint32_t pcm = CIAS_DEC_TYPE_PCM;
     uint32_t sr  = 16000;
     memcpy(cfg,     &pcm, 4);
-    memcpy(cfg + 4, &sr,  4);   /* bit_rate stays 0: US673 PCM is 16-bit mono */
+    memcpy(cfg + 4, &sr,  4);
     cias_send(BYLE_CODEC_SET_DEC_TYPE, DEF_FILL, sizeof(cfg), cfg);
 
     if (mode == FACTORY_LOOPBACK) {
-        /* Loopback: ENTER_WAKE_UP starts mic capture; mic PCM (PCM_MIDDLE)
-           goes to the ring and is read back on GET. */
+        /* 回环模式采集麦克风 PCM，经环形缓冲区回送扬声器。 */
         s_g.factory_tone = FACTORY_LOOPBACK;
         memset(cfg, 0, sizeof(cfg));
         memcpy(cfg,     &pcm, 4);
         memcpy(cfg + 4, &sr,  4);
         cias_send(BYLE_CODEC_SET_ENC_TYPE, DEF_FILL, sizeof(cfg), cfg);
-        cias_send(BYLE_CODEC_SET_ENTER_WAKE_UP, DEF_FILL, 0, NULL);   /* start mic capture */
+        cias_send(BYLE_CODEC_SET_ENTER_WAKE_UP, DEF_FILL, 0, NULL);
         cias_send(BYLE_CODEC_NET_PLAY_START_CODEC, DEF_FILL, 0, NULL);
         xSemaphoreGive(s_g.play_mutex);
         joyinside_log_info(TAG, "Factory MIC->SPK loopback started");
@@ -681,7 +698,7 @@ void drv_us673_factory_audio(int mode)
         return;
     }
 
-    /* 1 kHz / silence */
+    /* 启动 1 kHz 测试音或静音数据源。 */
     s_g.factory_tone = (mode == FACTORY_TONE_SILENCE) ? FACTORY_TONE_SILENCE : FACTORY_TONE_1KHZ;
     cias_send(BYLE_CODEC_NET_PLAY_START_CODEC, DEF_FILL, 0, NULL);
     xSemaphoreGive(s_g.play_mutex);
@@ -692,19 +709,22 @@ void drv_us673_factory_audio(int mode)
 
 void drv_us673_play_reset(void)
 {
+    /* 请求播放引擎清空当前轮数据。 */
     engine_post(PM_CTRL, PC_PLAY_RESET, 0, NULL, 0);
 }
 
 bool drv_us673_book_force_end(void)
 {
+    /* 请求播放引擎强制结束书流。 */
     engine_post(PM_CTRL, PC_FORCE_END, 0, NULL, 0);
-    return true;   /* 入队即视为已请求(引擎内幂等执行) */
+    return true;
 }
 
 /* Restart the play engine mid-round: 引擎内重建书流(0x0217+0x0201),清空
    残留状态并重 arm 预缓冲,使卡死的解码器从新 0x0201 重新锁定。 */
 bool drv_us673_book_recover(void)
 {
+    /* 校验书流归属后请求重建播放链路。 */
     if (!(s_g.cloud.is_book && s_g.play == PLAY_CLOUD &&
           s_g.round_gen == s_g.owner_gen)) {
         joyinside_log_warn(TAG, "book recover skipped: channel not held by book (play=%d gen=%u/%u)",
@@ -717,11 +737,13 @@ bool drv_us673_book_recover(void)
 
 void drv_us673_set_book(bool is_book)
 {
+    /* 切换播放引擎的书流模式。 */
     engine_post(PM_CTRL, PC_SET_BOOK, is_book ? 1 : 0, NULL, 0);
 }
 
 void drv_us673_set_book_prebuffer_bytes(int bytes)
 {
+    /* 限制并更新书流预缓冲阈值。 */
     if (bytes <= 0) {
         bytes = DRV_US673_BOOK_PREBUFFER_FALLBACK_BYTES;
     } else if (bytes > DRV_US673_PLAY_RING_HIGH_WATER_BYTES) {
@@ -732,46 +754,54 @@ void drv_us673_set_book_prebuffer_bytes(int bytes)
 
 void drv_us673_arm_book_followup(void)
 {
+    /* 启用书流结束后的免唤醒续聊。 */
     engine_post(PM_CTRL, PC_ARM_FOLLOWUP, 0, NULL, 0);
 }
 
 void drv_us673_clear_book_followup(void)
 {
+    /* 取消书流结束后的免唤醒续聊。 */
     engine_post(PM_CTRL, PC_CLEAR_FOLLOWUP, 0, NULL, 0);
 }
 
 bool drv_us673_is_book(void)
 {
+    /* 返回当前是否处于书流模式。 */
     return s_g.cloud.is_book;
 }
 
 bool drv_us673_book_owns_player(void)
 {
+    /* 判断当前书流是否持有播放器。 */
     return s_g.cloud.is_book && s_g.play == PLAY_CLOUD &&
            s_g.round_gen == s_g.owner_gen;
 }
 
 void drv_us673_set_wake_enable(bool enable)
 {
+    /* 更新唤醒开关并同步到 US673。 */
     if (s_g.ota_running) {
         return;
     }
-    s_g.wake_enable = enable;   /* update SoT before applying; single-byte store, read unlocked by RX task */
+    s_g.wake_enable = enable;
     uint8_t v = enable ? 1 : 0;
     cias_send(BYLE_CODEC_SET_WAKE_ENABLE, DEF_FILL, 1, &v);
 }
 
 bool drv_us673_get_wake_enable(void)
 {
+    /* 返回当前唤醒开关状态。 */
     return s_g.wake_enable;
 }
 
 esp_err_t drv_us673_ota_begin(void)
 {
+    /* 校验运行状态并将 CIAS 切换为 OTA 静默模式。 */
     if (!s_g.running || !s_g.play_mutex || !s_g.tx_mutex || !s_g.tx_queue) {
         return ESP_ERR_INVALID_STATE;
     }
 
+    /* 取得发送互斥并排空待发帧，避免切换期间混入普通数据。 */
     xSemaphoreTake(s_g.tx_mutex, portMAX_DELAY);
     if (s_bridge_active || s_g.ota_running || s_g.factory_transition) {
         xSemaphoreGive(s_g.tx_mutex);
@@ -786,6 +816,7 @@ esp_err_t drv_us673_ota_begin(void)
         joyinside_log_err(TAG, "OTA 静默等待 UART 失败: %s", esp_err_to_name(err));
         return err;
     }
+    /* 连续入队关闭唤醒、停止采集和打断播放命令。 */
     uint8_t disabled = 0;
     bool wake_queued = cias_send_ex(BYLE_CODEC_SET_WAKE_ENABLE, DEF_FILL, 1, &disabled, true);
     bool mic_queued = cias_queue_mic_stop(true);
@@ -806,6 +837,7 @@ esp_err_t drv_us673_ota_begin(void)
 
 void drv_us673_ota_resume(void)
 {
+    /* 退出 OTA 静默并恢复唤醒配置。 */
     if (s_g.ota_running) {
         s_g.ota_running = false;
         drv_us673_set_wake_enable(s_g.wake_enable);
@@ -814,41 +846,49 @@ void drv_us673_ota_resume(void)
 
 void drv_us673_ota_abort(void)
 {
+    /* 清除 OTA 运行标记。 */
     s_g.ota_running = false;
 }
 
 bool drv_us673_is_ota_running(void)
 {
+    /* 返回 OTA 是否正在进行。 */
     return s_g.ota_running;
 }
 
 bool drv_us673_mic_stop(void)
 {
+    /* 请求停止麦克风编码。 */
     return cias_queue_mic_stop(false);
 }
 
 void drv_us673_reset_owner(void)
 {
+    /* 请求播放引擎切换所有权代次。 */
     engine_post(PM_CTRL, PC_RESET_OWNER, 0, NULL, 0);
 }
 
 bool drv_us673_is_playing(void)
 {
+    /* 判断播放器或缓冲区是否仍有数据。 */
     return s_g.play != PLAY_IDLE || s_g.ring.used > 0;
 }
 
 int drv_us673_pending_bytes(void)
 {
+    /* 返回播放环形缓冲区待播字节数。 */
     return s_g.ring.used;
 }
 
 void drv_us673_uplink_block_begin(void)
 {
+    /* 请求播放引擎阻塞上行。 */
     engine_post(PM_CTRL, PC_UPLINK_BEGIN, 0, NULL, 0);
 }
 
 void drv_us673_reply_all_sent(void)
 {
+    /* 标记本轮云 TTS 数据已全部入队。 */
     engine_post(PM_CTRL, PC_REPLY_ALL_SENT, 0, NULL, 0);
 }
 
@@ -856,6 +896,7 @@ void drv_us673_reply_all_sent(void)
    Kept separate so a dialog-round TTS_COMPLETE can never END a book stream. */
 void drv_us673_book_all_sent(void)
 {
+    /* 标记本章书流数据已全部入队。 */
     engine_post(PM_CTRL, PC_BOOK_ALL_SENT, 0, NULL, 0);
 }
 
@@ -863,16 +904,19 @@ void drv_us673_book_all_sent(void)
    last check (or since the book round started); consumes the record. */
 bool drv_us673_wake_pending(void)
 {
+    /* 返回是否有待确认的唤醒事件。 */
     return s_g.wake_pending;
 }
 
 void drv_us673_wake_acknowledge(void)
 {
+    /* 确认并清除待处理唤醒事件。 */
     s_g.wake_pending = false;
 }
 
 bool drv_us673_book_restart_pending(void)
 {
+    /* 读取并消费 US673 重启标记。 */
     bool r = s_g.us673_restarted;
     s_g.us673_restarted = false;
     return r;
@@ -880,16 +924,19 @@ bool drv_us673_book_restart_pending(void)
 
 bool drv_us673_book_drain_timed_out(void)
 {
+    /* 返回书流排空是否超时。 */
     return s_g.cloud.drain_timed_out;
 }
 
 void drv_us673_uplink_block_clear(void)
 {
+    /* 请求播放引擎解除上行阻塞。 */
     engine_post(PM_CTRL, PC_UPLINK_CLEAR, 0, NULL, 0);
 }
 
 int drv_us673_recv_encode(uint8_t *buf, int buf_len, int timeout_ms)
 {
+    /* 等待编码数据并按调用方容量复制。 */
     encode_packet_t pkt;
     if (xQueueReceive(s_g.encode_queue, &pkt, pdMS_TO_TICKS(timeout_ms)) != pdPASS) {
         return 0;
@@ -901,6 +948,7 @@ int drv_us673_recv_encode(uint8_t *buf, int buf_len, int timeout_ms)
 
 void drv_us673_encode_reset(void)
 {
+    /* 清空编码数据队列。 */
     if (!s_g.encode_queue) {
         return;
     }
@@ -915,6 +963,7 @@ void drv_us673_set_prompt_callbacks(drv_us673_prompt_takeover_cb_t takeover,
                                     drv_us673_prompt_done_cb_t done,
                                     void *ctx)
 {
+    /* 注册提示音抢占与完成回调。 */
     s_prompt_takeover_cb = takeover;
     s_prompt_done_cb = done;
     s_prompt_cb_ctx = ctx;
@@ -922,6 +971,7 @@ void drv_us673_set_prompt_callbacks(drv_us673_prompt_takeover_cb_t takeover,
 
 static bool prompt_takeover_join(prompt_request_t *req)
 {
+    /* 将提示音请求加入现有书流抢占批次。 */
     xSemaphoreTake(s_g.prompt_arb_mutex, portMAX_DELAY);
     bool joined = s_g.prompt_takeover_active != 0;
     if (joined) {
@@ -935,6 +985,7 @@ static bool prompt_takeover_join(prompt_request_t *req)
 
 static bool prompt_takeover_begin(prompt_request_t *req)
 {
+    /* 为提示音请求创建书流抢占批次。 */
     xSemaphoreTake(s_g.prompt_arb_mutex, portMAX_DELAY);
     bool begun = s_g.prompt_takeover_active == 0;
     if (begun) {
@@ -950,8 +1001,10 @@ static bool prompt_takeover_begin(prompt_request_t *req)
 static void prompt_notify_done(const prompt_request_t *req,
                                drv_us673_prompt_done_reason_t reason)
 {
+    /* 更新提示音仲裁计数并发送完成通知。 */
     bool notify = false;
     bool idle = false;
+    /* 锁内结算抢占批次和待处理请求数。 */
     xSemaphoreTake(s_g.prompt_arb_mutex, portMAX_DELAY);
     if (req->took_book && req->takeover_id != 0 &&
         req->takeover_id == s_g.prompt_takeover_active) {
@@ -981,6 +1034,7 @@ static void prompt_notify_done(const prompt_request_t *req,
 
 static bool prompt_name_to_path(const char *name, char *out, int out_size)
 {
+    /* 校验提示音文件名并拼接挂载路径。 */
     if (!name || name[0] == '\0' || strchr(name, '/')) {
         return false;
     }
@@ -990,11 +1044,11 @@ static bool prompt_name_to_path(const char *name, char *out, int out_size)
 
 bool drv_us673_play_prompt(const char *name)
 {
+    /* 校验并投递提示音播放请求。 */
     if (!s_g.running || !s_g.play_msg_queue) {
         return false;
     }
-    /* OTA in progress: drop the prompt so its frames can't interleave with
-       the OTA data stream on UART2. */
+    /* OTA 期间丢弃提示音，避免与 UART2 升级数据交错。 */
     if (s_g.ota_running) {
         joyinside_log_warn(TAG, "OTA in progress, dropping prompt: %s", name ? name : "(null)");
         return false;
@@ -1015,8 +1069,7 @@ bool drv_us673_play_prompt(const char *name)
         }
     }
 
-    /* Linearize enqueue with reset_owner: a wake after this point retires the
-       queued request by advancing owner_gen. */
+    /* 记录所有权代次，使后续唤醒可淘汰已排队请求。 */
     if (s_g.ota_running) {
         joyinside_log_warn(TAG, "OTA started while queuing prompt, dropped %s", req.path);
         prompt_notify_done(&req, DRV_US673_PROMPT_DONE_CANCELED);
@@ -1041,6 +1094,7 @@ bool drv_us673_play_prompt(const char *name)
 
 bool drv_us673_wait_prompts_idle(uint32_t timeout_ms)
 {
+    /* 等待全部提示音请求处理完成。 */
     if (!s_g.running || !s_g.prompt_arb_mutex || !s_g.prompt_idle_sem) {
         return false;
     }
@@ -1065,6 +1119,7 @@ bool drv_us673_wait_prompts_idle(uint32_t timeout_ms)
 
 static int prompt_load_file(const char *path)
 {
+    /* 加载提示音并在首个 MP3 帧前插入静音帧。 */
     FILE *fp = fopen(path, "rb");
     if (!fp) {
         joyinside_log_warn(TAG, "Prompt file not found: %s", path);
@@ -1079,6 +1134,7 @@ static int prompt_load_file(const char *path)
         joyinside_log_warn(TAG, "Prompt %s >= %d bytes, truncated", path, PROMPT_BUF_SIZE);
     }
 
+    /* 定位首个有效 MP3 帧并计算静音前导长度。 */
     int fs = 0;
     while (fs < flen - 1 && !(s_g.prompt.buf[fs] == 0xFF && (s_g.prompt.buf[fs + 1] & 0xE0) == 0xE0)) {
         fs++;
@@ -1091,6 +1147,7 @@ static int prompt_load_file(const char *path)
     if (flen + sil > PROMPT_BUF_SIZE) {
         return flen;
     }
+    /* 腾出空间并构造静音帧前导。 */
     uint8_t hdr[4];
     memcpy(hdr, s_g.prompt.buf + fs, 4);
     memmove(s_g.prompt.buf + fs + sil, s_g.prompt.buf + fs, flen - fs);
@@ -1121,12 +1178,14 @@ static int64_t          s_prompt_stage_since;
 
 void prompt_stage_set(prompt_stage_t st)
 {
+    /* 更新提示音阶段及其起始时间。 */
     s_prompt_stage = st;
     s_prompt_stage_since = esp_timer_get_time();
 }
 
 static bool engine_prompt_active(void)
 {
+    /* 判断提示音状态机是否忙碌。 */
     return s_prompt_stage != PST_IDLE;
 }
 
@@ -1135,8 +1194,10 @@ static bool engine_prompt_active(void)
 void engine_prompt_notify(prompt_request_t *req,
                                  drv_us673_prompt_done_reason_t reason)
 {
+    /* 在引擎内完成提示音仲裁与通知。 */
     bool notify = false;
     bool idle = false;
+    /* 锁内结算抢占批次和待处理请求数。 */
     xSemaphoreTake(s_g.prompt_arb_mutex, portMAX_DELAY);
     if (req->took_book && req->takeover_id != 0 &&
         req->takeover_id == s_g.prompt_takeover_active) {
@@ -1163,6 +1224,7 @@ void engine_prompt_notify(prompt_request_t *req,
 
 static bool engine_prompt_defer(const prompt_request_t *req)
 {
+    /* 将提示音请求加入引擎延后队列。 */
     if (s_prompt_deferred_count >= PROMPT_DEFERRED_MAX) {
         joyinside_log_warn(TAG, "Prompt deferred queue full: %s", req->path);
         return false;
@@ -1176,6 +1238,7 @@ static bool engine_prompt_defer(const prompt_request_t *req)
 /* 引擎收到 PM_PROMPT:加载提示音文件并开始 0x0217 打断握手 */
 static void engine_prompt_begin(prompt_request_t *req)
 {
+    /* 校验并启动提示音打断流程。 */
     if (req->owner_gen != s_g.owner_gen) {
         joyinside_log_info(TAG, "Prompt canceled before start: %s", req->path);
         engine_prompt_notify(req, DRV_US673_PROMPT_DONE_CANCELED);
@@ -1218,6 +1281,7 @@ static void engine_prompt_begin(prompt_request_t *req)
 
 static void book_ring_align_resume(void)
 {
+    /* 对齐待恢复书流并前插静音帧。 */
     int scan_len = s_g.ring.used;
     if (scan_len > BOOK_LEAD_SCAN_MAX) {
         scan_len = BOOK_LEAD_SCAN_MAX;
@@ -1226,6 +1290,7 @@ static void book_ring_align_resume(void)
         return;
     }
 
+    /* 扫描双帧边界并丢弃残缺前缀。 */
     scan_len = play_ring_peek(s_g.prompt.buf, scan_len);
     int fs = 0;
     int frame_len = book_find_frame_pair(s_g.prompt.buf, scan_len, &fs);
@@ -1239,6 +1304,7 @@ static void book_ring_align_resume(void)
         play_ring_drop(fs);
     }
 
+    /* 在恢复位置前插入静音帧，帮助解码器重新锁定。 */
     int silence_len = frame_len * BOOK_SILENCE_FRAMES;
     for (int i = 0; i < BOOK_SILENCE_FRAMES; i++) {
         uint8_t *frame = s_g.prompt.buf + i * frame_len;
@@ -1256,12 +1322,14 @@ static void book_ring_align_resume(void)
 
 static bool engine_restore_book_after_prompt(void)
 {
+    /* 提示音结束后恢复被抢占的书流。 */
     bool restore = s_g.cloud.prompt_resume_book && s_g.cloud.is_book;
     s_g.cloud.prompt_resume_book = false;
     if (!restore) {
         return false;
     }
 
+    /* 对齐剩余缓冲并按数据量恢复播放状态。 */
     if (s_g.ring.used > 0) {
         book_ring_align_resume();
     }
@@ -1275,6 +1343,7 @@ static bool engine_restore_book_after_prompt(void)
 
 static bool engine_prompt_start_next(void)
 {
+    /* 从延后队列启动下一条提示音。 */
     while (s_prompt_deferred_count > 0) {
         prompt_request_t next = s_prompt_deferred[s_prompt_deferred_head];
         s_prompt_deferred_head = (s_prompt_deferred_head + 1) % PROMPT_DEFERRED_MAX;
@@ -1289,6 +1358,7 @@ static bool engine_prompt_start_next(void)
 
 static void engine_prompt_cancel_deferred(void)
 {
+    /* 取消并清空所有延后提示音请求。 */
     while (s_prompt_deferred_count > 0) {
         prompt_request_t req = s_prompt_deferred[s_prompt_deferred_head];
         s_prompt_deferred_head = (s_prompt_deferred_head + 1) % PROMPT_DEFERRED_MAX;
@@ -1303,6 +1373,7 @@ static void engine_prompt_cancel_deferred(void)
 bool engine_post(uint8_t type, uint16_t ctrl, uint32_t arg,
                         const uint8_t *data, uint16_t len)
 {
+    /* 非阻塞投递播放引擎消息。 */
     if (!s_g.play_msg_queue) {
         return false;
     }
@@ -1321,6 +1392,7 @@ bool engine_post(uint8_t type, uint16_t ctrl, uint32_t arg,
 /* 引擎收到 PM_GET:推进提示音阶段并服务数据请求 */
 static void engine_on_get(void)
 {
+    /* 推进提示音状态并响应取数请求。 */
     if (s_prompt_stage == PST_STARTING) {
         prompt_stage_set(PST_FEEDING);
         s_g.play = PLAY_PROMPT_FEED;
@@ -1335,6 +1407,7 @@ static void engine_on_get(void)
 /* 引擎收到 PM_TTS_END:推进提示音阶段;否则云流/收尾处理(原 play_on_tts_end) */
 static void engine_on_tts_end(void)
 {
+    /* 处理播放结束确认及后续状态恢复。 */
     if (s_prompt_stage == PST_STOPPING) {
         /* 0x0217 确认:发 0x0201 起提示音 */
         prompt_stage_set(PST_STARTING);
@@ -1426,12 +1499,14 @@ static void engine_on_tts_end(void)
 /* 引擎收到 PM_FEED:云流/书流数据(msg.ctrl bit0=require_book) */
 static void engine_feed(uint16_t feed_flags, const uint8_t *data, int len)
 {
+    /* 将引擎消息中的数据写入对应播放流。 */
     play_data_write(data, len, (feed_flags & 1) != 0);
 }
 
 /* 引擎收到 PM_CTRL:播放控制动作 */
 static void engine_ctrl(uint16_t ctrl, uint32_t arg)
 {
+    /* 串行执行播放控制命令。 */
     if (s_g.ota_running && ctrl != PC_OTA_BEGIN) {
         return;
     }
@@ -1589,7 +1664,7 @@ static void engine_ctrl(uint16_t ctrl, uint32_t arg)
         s_g.cloud.tts_done = false;
         s_g.cloud.book_eof = false;
         s_g.cloud.underrun = false;
-        s_g.cloud.prebuffering = true;   /* re-arm: re-prebuffer before serving */
+        s_g.cloud.prebuffering = true;   /* 恢复发送前的预缓冲。 */
         s_g.cloud.prebuf_since = 0;
         s_g.cloud.book_skip = 0;
         book_lead_len = 0;
@@ -1655,10 +1730,12 @@ static void engine_ctrl(uint16_t ctrl, uint32_t arg)
 /* 引擎定时检查:提示音阶段超时推进 */
 static void engine_tick(void)
 {
+    /* 处理提示音各阶段的超时与恢复。 */
     if (s_prompt_stage == PST_IDLE) {
         return;
     }
     int64_t elapsed_ms = (esp_timer_get_time() - s_prompt_stage_since) / 1000;
+    /* 按停止、启动和排空阶段执行对应超时策略。 */
     switch (s_prompt_stage) {
     case PST_STOPPING:
         if (elapsed_ms >= PROMPT_STOP_WAIT_MS) {
@@ -1720,6 +1797,7 @@ static void engine_tick(void)
 
 static void play_engine_task(void *arg)
 {
+    /* 串行消费播放消息并推进状态机。 */
     (void)arg;
     play_msg_t msg;
     while (s_g.running) {
@@ -1761,13 +1839,14 @@ static void play_engine_task(void *arg)
 
 static void drain_wdt_cb(void *arg)
 {
+    /* 将排空超时转换为引擎控制消息。 */
     (void)arg;
-    /* 引擎串行处理:看门狗只发超时消息,不直接访问播放状态。 */
     engine_post(PM_CTRL, PC_DRAIN_TIMEOUT, 0, NULL, 0);
 }
 
 bool drv_us673_get_last_wake_rms(float *rms)
 {
+    /* 读取最近一次有效唤醒的 RMS。 */
     if (!rms || !s_g.wake_rms_valid) {
         return false;
     }
@@ -1779,6 +1858,7 @@ bool drv_us673_get_last_wake_rms(float *rms)
 
 static void cias_free_resources(void)
 {
+    /* 释放 CIAS 创建的全部资源。 */
     if (s_g.drain_wdt)       { esp_timer_stop(s_g.drain_wdt); esp_timer_delete(s_g.drain_wdt); s_g.drain_wdt = NULL; }
     if (s_g.prebuf_timer)    { esp_timer_stop(s_g.prebuf_timer); esp_timer_delete(s_g.prebuf_timer); s_g.prebuf_timer = NULL; }
     if (s_g.prompt_idle_sem) { vSemaphoreDelete(s_g.prompt_idle_sem); s_g.prompt_idle_sem = NULL; }
@@ -1797,6 +1877,7 @@ static void cias_free_resources(void)
 
 esp_err_t drv_us673_init(const drv_us673_config_t *config)
 {
+    /* 初始化 CIAS 状态、资源、任务和 US673。 */
     if (s_g.running) {
         joyinside_log_err(TAG, "Init failed: already initialised");
         return ESP_ERR_INVALID_STATE;
@@ -1811,11 +1892,9 @@ esp_err_t drv_us673_init(const drv_us673_config_t *config)
     if (config) {
         s_cb = *config;
     }
-    /* Seed wake-enable SoT from the config callback; set_wake_enable is the
-       sole mutator from here on. */
+    /* 从配置初始化唤醒开关的单一事实源。 */
     s_g.wake_enable = cb_audio_enabled();
-    /* Seed dialogue-mode SoT from the config callback (build-time default);
-       drv_us673_set_multi_dialogue is the sole runtime mutator. */
+    /* 从配置初始化对话模式的单一事实源。 */
     s_g.multi_dialogue = cb_multi_dialogue();
 
     uart_config_t cfg = {
@@ -1872,7 +1951,7 @@ esp_err_t drv_us673_init(const drv_us673_config_t *config)
     };
     app_task_spec_t prompt_spec = {
         .name = "play_engine", .fn = play_engine_task, .stack_bytes = APP_TASK_STACK_CIAS_PROMPT,
-        .priority = APP_TASK_PRIO_CIAS_PROMPT, .core_id = APP_TASK_CORE_ANY, .caps = MALLOC_CAP_SPIRAM,   /* PSRAM stack */
+        .priority = APP_TASK_PRIO_CIAS_PROMPT, .core_id = APP_TASK_CORE_ANY, .caps = MALLOC_CAP_SPIRAM,
     };
     app_task_spec_t tx_spec = {
         .name = "cias_tx", .fn = cias_tx_task, .stack_bytes = APP_TASK_STACK_CIAS_TX,
@@ -1889,9 +1968,9 @@ esp_err_t drv_us673_init(const drv_us673_config_t *config)
 
     joyinside_log_info(TAG, "Init 'drv_us673': UART2 1Mbps up");
 
-    /* Power-cycle US673 to cold-boot in lockstep, then push codec config. */
+    /* 冷启动 US673 后下发编解码配置。 */
     drv_us673_power_off();
-    vTaskDelay(pdMS_TO_TICKS(100));   /* ensure US673 fully powered down */
+    vTaskDelay(pdMS_TO_TICKS(100));   /* 等待芯片完全断电。 */
     drv_us673_power_on();
     cias_config_after_ready();
     return ESP_OK;
@@ -1899,12 +1978,13 @@ esp_err_t drv_us673_init(const drv_us673_config_t *config)
 
 void drv_us673_deinit(void)
 {
+    /* 停止任务并释放 CIAS 资源。 */
     if (!s_g.running) {
         return;
     }
     drv_us673_set_prompt_callbacks(NULL, NULL, NULL);
     s_g.running = false;
-    vTaskDelay(pdMS_TO_TICKS(80));   /* > tx_task 50 ms rx timeout: let it observe !running and self-delete */
+    vTaskDelay(pdMS_TO_TICKS(80));   /* 等待 TX 任务观察停止状态并自行退出。 */
     if (s_g.rx_task)     { vTaskDelete(s_g.rx_task); s_g.rx_task = NULL; }
     if (s_g.prompt_task) { vTaskDelete(s_g.prompt_task); s_g.prompt_task = NULL; }
     s_g.tx_task = NULL;

@@ -15,49 +15,39 @@
 #include "esp_sleep.h"
 #include "driver/rtc_io.h"
 
-#define FACTORY_RESET_PROMPT_WAIT_MS  12000  /* Bounded fault fallback; normal path wakes on prompt completion */
+#define FACTORY_RESET_PROMPT_WAIT_MS  12000  /* 提示完成为正常路径，超时仅作故障兜底 */
 
-/* Wake source: a tap pulling IO2 low wakes via EXT1 (full reset on wake).
-   IO2 idles high on an RTC pull-up so ANY_LOW fires only on the tap. */
+/* IO2 由 RTC 上拉保持高电平，按键拉低后通过 EXT1 唤醒并复位启动。 */
 #define SLEEP_WAKE_GPIO  GPIO_NUM_2
 
-/* NTP time gate: hold cloud connect until the wall clock is valid (NTP is
-   async; an unsigned 1970 timestamp breaks the AI-auth signature). One-shot
-   timeout fallback so a dead NTP still connects (best-effort). */
+/* 等待 NTP 校准系统时间后再连接云端，超时则兜底放行。 */
 #define NTP_GATE_TIMEOUT_MS  15000
 
 typedef struct {
-    app_sys_state_t state;
-    bool            first_boot;
-    /* NTP gate state: armed on NET_READY, cleared on release (NTP_SYNCED or
-       timeout); lives on the single event-pump task. */
-    bool            ntp_gate_armed;
-    bool            ntp_synced;          /* set on NTP_SYNCED so a late NET_READY skips the wait */
-    /* Cloud-up flags: CLOUD_CONNECTED is reachable from EITHER cloud (AI WS or
-       xiot link); touched only on the event-pump task, no lock needed. */
-    bool            ai_cloud_up;
-    bool            iot_cloud_up;
-    esp_timer_handle_t ntp_gate_timer;
-    void           (*reset_notify)(void);
-    /* DI seam: factory reset synchronously stops cloud/audiobook producers
-       before the reset prompt takes the US673 play channel. */
-    void           (*reset_teardown)(void);
+    app_sys_state_t state;                 /* 当前系统状态 */
+    bool            first_boot;            /* 标记配网后的首次联网提示 */
+    bool            ntp_gate_armed;        /* NTP 云连接门禁是否已开启 */
+    bool            ntp_synced;            /* 系统时间是否已同步 */
+    bool            ai_cloud_up;           /* AI 云链路是否在线 */
+    bool            iot_cloud_up;          /* 控制云链路是否在线 */
+    esp_timer_handle_t ntp_gate_timer;      /* NTP 同步超时定时器 */
+    void           (*reset_notify)(void);   /* 恢复出厂前通知对端复位 */
+    void           (*reset_teardown)(void); /* 恢复出厂前停止云端和有声书业务 */
 } app_system_ctx_t;
 
 static const char *TAG = "app_system";
 static app_system_ctx_t s_sys = {
     .state = APP_SYS_UNKNOWN,
-    /* One-shot "net connected" prompt: armed on BLE provisioning, cleared on
-       the first Wi-Fi-up after it (legacy _global->fisrt gate). */
+    /* BLE 配网后置位，首次联网成功后清除。 */
     .first_boot = false,
 };
 
 static void sys_set_state(app_system_ctx_t *c, app_sys_state_t next)
 {
+    /* 状态变化时同步通知串口服务。 */
     if (c->state != next) {
         joyinside_log_info(TAG, "State: %d -> %d", (int)c->state, (int)next);
         c->state = next;
-        /* Announce the change so svc_at_uart can push MODEL_STATUS_CHANGE to the module. */
         uint8_t state = (uint8_t)c->state;
         app_event_post_data(APP_EVT_SYS_STATE_CHANGED, &state, sizeof(state));
     }
@@ -65,6 +55,7 @@ static void sys_set_state(app_system_ctx_t *c, app_sys_state_t next)
 
 static void on_info_check(const app_event_t *evt, void *ctx)
 {
+    /* 设备信息服务负责根据配网信息选择启动分支。 */
     (void)evt;
     (void)ctx;
     joyinside_log_info(TAG, "Info check: dispatched (svc_dev_info decides the branch)");
@@ -75,10 +66,7 @@ static void on_wifi_connect_start(const app_event_t *evt, void *ctx)
     (void)evt;
     app_system_ctx_t *c = (app_system_ctx_t *)ctx;
     sys_set_state(c, APP_SYS_CONFIGED_NOT_WIFI);
-    /* "wifi_connecting" prompt only after a fresh BLE provisioning round
-       (legacy _global->fisrt gate in wifi_connect_start). first_boot is armed
-       in on_ble_start and still true here; a normal boot with stored creds
-       never sets it, so no chirp on routine reconnects. */
+    /* 仅在本轮 BLE 配网后播放一次联网提示音。 */
     if (c->first_boot) {
         (void)drv_us673_play_prompt("wifi_connecting.mp3");
     }
@@ -89,19 +77,16 @@ static void on_ble_start(const app_event_t *evt, void *ctx)
     (void)evt;
     app_system_ctx_t *c = (app_system_ctx_t *)ctx;
     joyinside_log_info(TAG, "BLE start: entering provisioning (not yet implemented)");
-    /* Arm the one-shot net-connect-success prompt: plays on the first NET_READY
-       after this provisioning round (legacy fisrt=1 set in ble_config_start). */
+    /* 标记本轮配网，联网成功后播放一次提示音。 */
     c->first_boot = true;
     sys_set_state(c, APP_SYS_NOT_CONFIG);
 }
 
-/* Release the cloud-connect gate (posts CLOUD_CONNECT once per net-ready
-   round). Called from on_ntp_synced (event-pump task) and the timeout callback
-   (esp_timer task); the read-check-set is not atomic, so a benign race can
-   post twice — harmless ONLY because the downstream consumers debounce on the
-   single event-pump task. If a debounce is ever removed, lock this guard. */
+/* 每轮网络就绪仅释放一次云连接门禁。该函数可能由事件任务和定时器任务并发调用，
+   下游事件任务会过滤重复请求；若取消过滤，需为此处加锁。 */
 static void release_cloud_connect(app_system_ctx_t *c)
 {
+    /* 每轮网络就绪只释放一次云连接门禁。 */
     if (!c->ntp_gate_armed) {
         return;
     }
@@ -113,10 +98,10 @@ static void release_cloud_connect(app_system_ctx_t *c)
     app_event_post(APP_EVT_CLOUD_CONNECT);
 }
 
-/* esp_timer task: only unblock the gate (non-blocking by design). Fallback so
-   a network where NTP never resolves still connects instead of hanging. */
+/* 定时器任务仅负责非阻塞放行，避免 NTP 失效时云连接永久等待。 */
 static void on_ntp_gate_timeout(void *arg)
 {
+    /* NTP 超时后放行云连接，避免设备一直等待。 */
     app_system_ctx_t *c = (app_system_ctx_t *)arg;
     joyinside_log_warn(TAG, "NTP gate: sync timeout, releasing cloud connect (best-effort)");
     release_cloud_connect(c);
@@ -128,14 +113,12 @@ static void on_net_ready(const app_event_t *evt, void *ctx)
     app_system_ctx_t *c = (app_system_ctx_t *)ctx;
     joyinside_log_info(TAG, "Net ready: IP acquired");
     sys_set_state(c, APP_SYS_WIFI_READY);
-    /* First Wi-Fi-up after provisioning: chirp once, then drop the flag. */
+    /* 配网后的首次联网成功只播放一次提示音。 */
     if (c->first_boot) {
         (void)drv_us673_play_prompt("net_connect_success.mp3");
         c->first_boot = false;
     }
-    /* Arm the NTP gate: hold CLOUD_CONNECT until NTP_SYNCED (SNTP started on
-       this same GOT_IP is mid-first-sync) or the timeout fallback. If NTP
-       already synced, release immediately. */
+    /* 等待 NTP 同步后连接云端，超时则由定时器兜底放行。 */
     if (c->ntp_synced) {
         joyinside_log_info(TAG, "NTP gate: already synced, releasing cloud connect");
         app_event_post(APP_EVT_CLOUD_CONNECT);
@@ -151,6 +134,7 @@ static void on_net_ready(const app_event_t *evt, void *ctx)
 
 static void on_ntp_synced(const app_event_t *evt, void *ctx)
 {
+    /* 校验同步时间后释放云连接门禁。 */
     app_system_ctx_t *c = (app_system_ctx_t *)ctx;
     uint64_t now = 0;
     const void *payload = app_event_payload(evt);
@@ -167,6 +151,7 @@ static void on_ntp_synced(const app_event_t *evt, void *ctx)
     bool gate_was_armed = c->ntp_gate_armed;
     c->ntp_synced = true;
     release_cloud_connect(c);
+    /* 门禁已提前释放时，重新触发尚未建立的 AI 云连接。 */
     if (!gate_was_armed && !c->ai_cloud_up) {
         joyinside_log_info(TAG, "Late time sync: reconnecting AI cloud");
         app_event_post(APP_EVT_CLOUD_CONNECT);
@@ -175,10 +160,10 @@ static void on_ntp_synced(const app_event_t *evt, void *ctx)
 
 static void on_cloud_connect(const app_event_t *evt, void *ctx)
 {
+    /* 两路云均离线时进入云未连接状态。 */
     (void)evt;
     app_system_ctx_t *c = (app_system_ctx_t *)ctx;
     joyinside_log_info(TAG, "Cloud connect: requested");
-    /* 控制云仍在线时保持云连接状态。 */
     if (!c->ai_cloud_up && !c->iot_cloud_up) {
         sys_set_state(c, APP_SYS_CLOUD_NOT_CONNECTED);
     }
@@ -186,25 +171,25 @@ static void on_cloud_connect(const app_event_t *evt, void *ctx)
 
 static void on_wakeup(const app_event_t *evt, void *ctx)
 {
+    /* 记录 US673 唤醒事件，后续阶段接入对话流程。 */
     (void)evt;
     (void)ctx;
     joyinside_log_info(TAG, "Wakeup: US673 wake word");
-    /* Phase 2+: drive the dialog/prompt path. */
 }
 
-/* Raise to CLOUD_CONNECTED when a cloud link comes up; never lift a lower
-   (no-Wi-Fi) state — a late cloud event must not paper over a missing Wi-Fi. */
+/* 云链路上线时仅提升已有网络连接的状态，忽略迟到的云事件。 */
 static void sys_cloud_lift(app_system_ctx_t *c)
 {
+    /* 仅在网络已就绪时提升为云连接状态。 */
     if (c->state == APP_SYS_WIFI_READY || c->state == APP_SYS_CLOUD_NOT_CONNECTED) {
         sys_set_state(c, APP_SYS_CLOUD_CONNECTED);
     }
 }
 
-/* Fall back to WIFI_READY only when BOTH clouds are down, so a late AI error
-   cannot knock a still-connected xiot link out of CLOUD_CONNECTED (or vice versa). */
+/* 两路云均离线时才回退状态，避免一路断开覆盖另一路在线状态。 */
 static void sys_cloud_lower(app_system_ctx_t *c)
 {
+    /* 两路云均离线后才回退到网络就绪状态。 */
     if (!c->ai_cloud_up && !c->iot_cloud_up &&
         (c->state == APP_SYS_CLOUD_CONNECTED || c->state == APP_SYS_CLOUD_NOT_CONNECTED)) {
         sys_set_state(c, APP_SYS_WIFI_READY);
@@ -213,6 +198,7 @@ static void sys_cloud_lower(app_system_ctx_t *c)
 
 static void on_ai_cloud_connected(const app_event_t *evt, void *ctx)
 {
+    /* 记录 AI 云上线并提升系统状态。 */
     (void)evt;
     app_system_ctx_t *c = (app_system_ctx_t *)ctx;
     c->ai_cloud_up = true;
@@ -221,15 +207,16 @@ static void on_ai_cloud_connected(const app_event_t *evt, void *ctx)
 
 static void on_ai_cloud_down(const app_event_t *evt, void *ctx)
 {
+    /* 记录 AI 云离线并重新评估系统状态。 */
     (void)evt;
     app_system_ctx_t *c = (app_system_ctx_t *)ctx;
-    /* AI cloud dropped or errored: remember it is down and re-evaluate. */
     c->ai_cloud_up = false;
     sys_cloud_lower(c);
 }
 
 static void on_iot_cloud_connected(const app_event_t *evt, void *ctx)
 {
+    /* 记录控制云上线并提升系统状态。 */
     (void)evt;
     app_system_ctx_t *c = (app_system_ctx_t *)ctx;
     c->iot_cloud_up = true;
@@ -238,6 +225,7 @@ static void on_iot_cloud_connected(const app_event_t *evt, void *ctx)
 
 static void on_iot_cloud_disconnected(const app_event_t *evt, void *ctx)
 {
+    /* 记录控制云离线并重新评估系统状态。 */
     (void)evt;
     app_system_ctx_t *c = (app_system_ctx_t *)ctx;
     c->iot_cloud_up = false;
@@ -246,6 +234,7 @@ static void on_iot_cloud_disconnected(const app_event_t *evt, void *ctx)
 
 static void on_reboot(const app_event_t *evt, void *ctx)
 {
+    /* 收到重启事件后立即复位芯片。 */
     (void)evt;
     (void)ctx;
     joyinside_log_warn(TAG, "Reboot: restarting");
@@ -254,6 +243,7 @@ static void on_reboot(const app_event_t *evt, void *ctx)
 
 static void on_factory_reset(const app_event_t *evt, void *ctx)
 {
+    /* 清除设备身份并在提示完成后重启。 */
     (void)evt;
     (void)ctx;
     joyinside_log_warn(TAG, "Factory reset: clearing provisioning and restarting");
@@ -261,8 +251,7 @@ static void on_factory_reset(const app_event_t *evt, void *ctx)
     if (s_sys.reset_teardown) {
         s_sys.reset_teardown();
     }
-    /* Drop provisioning identity so the next boot re-enters config mode
-       (info-check finds no SSID -> BLE_START). */
+    /* 删除配网身份，使下次启动因无 SSID 重新进入 BLE 配网。 */
     dev_info_del(KV_SSID);
     dev_info_del(KV_PSK);
     dev_info_del(KV_JOYINSIDE_BOTID);
@@ -283,25 +272,24 @@ static void on_factory_reset(const app_event_t *evt, void *ctx)
 
 static void on_sleep(const app_event_t *evt, void *ctx)
 {
+    /* 等待响应发送完成，再断电并进入 IO2 唤醒的深度睡眠。 */
     (void)evt;
     (void)ctx;
     joyinside_log_warn(TAG, "Sleep: entering deep sleep, wake by IO%d tap", SLEEP_WAKE_GPIO);
-    /* Let the SLEEP response fully leave the wire before the UART clock stops. */
     drv_at_uart_flush_tx();
-    /* Cut US673 power; the enable pin is latched through deep sleep and
-       re-powered by drv_us673_init on the wake reset. */
+    /* 关闭 US673，唤醒复位后由初始化流程重新上电。 */
     drv_us673_power_off();
-    /* Arm EXT1 on IO2: idle high on the RTC pull-up (kept alive via
-       RTC_PERIPH pd config) so we do not wake ourselves on sleep. */
+    /* 配置 IO2 低电平唤醒，并保持 RTC 上拉避免误唤醒。 */
     esp_sleep_enable_ext1_wakeup_io(1ULL << SLEEP_WAKE_GPIO, ESP_EXT1_WAKEUP_ANY_LOW);
     rtc_gpio_pullup_en(SLEEP_WAKE_GPIO);
     rtc_gpio_pulldown_dis(SLEEP_WAKE_GPIO);
     esp_sleep_pd_config(ESP_PD_DOMAIN_RTC_PERIPH, ESP_PD_OPTION_ON);
-    esp_deep_sleep_start();  /* does not return */
+    esp_deep_sleep_start();  /* 进入后不返回 */
 }
 
 static esp_err_t app_system_init(void *ctx)
 {
+    /* 订阅系统状态机处理的全部应用事件。 */
     app_event_subscribe(APP_EVT_INFO_CHECK,                 on_info_check, ctx);
     app_event_subscribe(APP_EVT_WIFI_CONNECT_START,         on_wifi_connect_start, ctx);
     app_event_subscribe(APP_EVT_BLE_START,                  on_ble_start, ctx);
@@ -318,6 +306,7 @@ static esp_err_t app_system_init(void *ctx)
     app_event_subscribe(APP_EVT_FACTORY_RESET,              on_factory_reset, ctx);
     app_event_subscribe(APP_EVT_SLEEP,                      on_sleep, ctx);
 
+    /* 创建 NTP 门禁超时定时器，失败时由联网事件直接放行。 */
     app_system_ctx_t *c = (app_system_ctx_t *)ctx;
     const esp_timer_create_args_t args = {
         .callback = on_ntp_gate_timeout,
@@ -328,7 +317,7 @@ static esp_err_t app_system_init(void *ctx)
     esp_err_t err = esp_timer_create(&args, &c->ntp_gate_timer);
     if (err != ESP_OK) {
         joyinside_log_err(TAG, "Failed to create NTP gate timer: %s", esp_err_to_name(err));
-        /* Non-fatal: on_net_ready falls back to an immediate release. */
+        /* 定时器失败不阻断启动，联网后立即放行。 */
         c->ntp_gate_timer = NULL;
     }
     joyinside_log_info(TAG, "Init 'app_system': state machine subscribed (NTP gate on)");
@@ -337,6 +326,7 @@ static esp_err_t app_system_init(void *ctx)
 
 static esp_err_t app_system_start(void *ctx)
 {
+    /* 启动后触发设备信息检查。 */
     (void)ctx;
     return app_event_post(APP_EVT_INFO_CHECK);
 }
@@ -352,20 +342,24 @@ static const app_service_t s_service = {
 
 const app_service_t *app_system_service(void)
 {
+    /* 返回系统服务注册信息。 */
     return &s_service;
 }
 
 app_sys_state_t app_system_get_state(void)
 {
+    /* 返回当前系统状态。 */
     return s_sys.state;
 }
 
 void app_system_set_reset_teardown(void (*teardown)(void))
 {
+    /* 注册恢复出厂前的业务收尾回调。 */
     s_sys.reset_teardown = teardown;
 }
 
 void app_system_set_reset_notify(void (*notify)(void))
 {
+    /* 注册恢复出厂前的对端通知回调。 */
     s_sys.reset_notify = notify;
 }

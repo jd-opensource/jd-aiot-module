@@ -60,6 +60,7 @@ static int32_t s_fit_b = RMS_FIT_DEFAULT_B;
 
 static void load_fit_params(void)
 {
+    /* 从持久化配置加载 RMS 拟合参数，缺失时使用默认值。 */
     int32_t v;
 
     if (dev_info_get(KV_RMS_PARAM1, (char *)&s_fit_k, sizeof(s_fit_k)) != ESP_OK) {
@@ -76,6 +77,7 @@ static void load_fit_params(void)
 esp_err_t svc_near_wake_set_rms_params(uint8_t type, int32_t param1,
                                        int32_t param2, int32_t param3)
 {
+    /* 校验并持久化线性 RMS 拟合参数。 */
     if (type != RMS_FIT_LINEAR) {
         return ESP_ERR_NOT_SUPPORTED;
     }
@@ -95,11 +97,13 @@ esp_err_t svc_near_wake_set_rms_params(uint8_t type, int32_t param1,
 
 static float fit_rms(float rms)
 {
+    /* 将原始 RMS 映射到跨设备比较域。 */
     return (float)s_fit_k * rms + (float)s_fit_b / 100.0f;
 }
 
 static void post_near_wake_win(void)
 {
+    /* 投递近场唤醒胜出事件，失败时释放唤醒状态。 */
     if (app_event_post(APP_EVT_NEAR_WAKE_WIN) != ESP_OK) {
         drv_us673_wake_acknowledge();
         joyinside_log_warn(TAG, "Near-wake event dropped");
@@ -109,8 +113,9 @@ static void post_near_wake_win(void)
 /* ── Arbitration result (timer context; must stay non-blocking) ──────────── */
 static void on_det_result(bool need_wakeup)
 {
+    /* 首个通道结果结束本轮仲裁，并决定是否响应唤醒。 */
     if (!s_det_pending) {
-        /* Another channel (UDP vs BLE) already decided this wake. */
+        /* UDP 或 BLE 另一通道已完成本轮决策。 */
         return;
     }
     s_det_pending = false;
@@ -128,10 +133,11 @@ static void on_det_result(bool need_wakeup)
 /* ── Wake gate (event-pump task) ─────────────────────────────────────────── */
 static void on_wakeup(const app_event_t *evt, void *ctx)
 {
+    /* 根据开关、网络和 RMS 条件决定直通或启动近场仲裁。 */
     (void)evt;
     (void)ctx;
 
-    /* Bypass paths behave exactly like the pre-feature firmware: respond now. */
+    /* 不满足仲裁条件时保持旧固件的直接响应行为。 */
     if (!s_enabled) {
         post_near_wake_win();
         return;
@@ -148,7 +154,7 @@ static void on_wakeup(const app_event_t *evt, void *ctx)
 
     float rms = 0.0f;
     if (!drv_us673_get_last_wake_rms(&rms) || rms <= 0.0f) {
-        /* Old US673 firmware (0x0102 without payload): cannot arbitrate. */
+        /* 旧版 US673 无 RMS 负载，无法参与仲裁。 */
         joyinside_log_warn(TAG, "No US673 wake RMS; skip arbitration, respond directly");
         post_near_wake_win();
         return;
@@ -157,8 +163,7 @@ static void on_wakeup(const app_event_t *evt, void *ctx)
     float fitted = fit_rms(rms);
     joyinside_log_info(TAG, "Wake: us673 rms=%.4f fitted=%.1f", (double)rms, (double)fitted);
 
-    /* UDP multicast channel (colleague-compatible). 0 = started, <0 = failed
-       (v1.6.0 returns the sendto byte count on success, so never test != 0). */
+    /* UDP 多播通道启动成功返回非负值，失败时直接响应。 */
     prox_wakeup_udp_set_local_rms(PROX_DEV_TYPE_S3_2, true, fitted);
     if (prox_wakeup_udp_start_det_window(on_det_result) < 0) {
         joyinside_log_warn(TAG, "UDP arbitration start failed; respond directly");
@@ -167,9 +172,7 @@ static void on_wakeup(const app_event_t *evt, void *ctx)
     }
     s_det_pending = true;
 
-    /* BLE adv/scan channel: participates only when the nimble host is up AND
-       provisioning is not holding it (svc_ble_is_provisioning); failure is
-       non-fatal — the UDP channel alone still decides. */
+    /* BLE 通道仅在未配网占用时参与，失败不影响 UDP 仲裁。 */
     if (!svc_ble_is_provisioning() && prox_wakeup_ble_start() == 0) {
         prox_wakeup_ble_set_local_volume(PROX_VOL_UNIT_TYPE_100, PROX_DEV_TYPE_S3_2, true, fitted);
         (void)prox_wakeup_ble_start_det_window(on_det_result);
@@ -179,6 +182,7 @@ static void on_wakeup(const app_event_t *evt, void *ctx)
 /* ── Feature switch (compile-time only; no runtime entry) ────────────────── */
 static esp_err_t svc_near_wake_init(void *ctx)
 {
+    /* 加载拟合参数并初始化 UDP、BLE 仲裁通道。 */
     (void)ctx;
 
     load_fit_params();
@@ -197,6 +201,7 @@ static esp_err_t svc_near_wake_init(void *ctx)
 
 static esp_err_t svc_near_wake_deinit(void *ctx)
 {
+    /* 停止 BLE 仲裁并释放 UDP 通道。 */
     (void)ctx;
     (void)prox_wakeup_ble_stop();
     (void)prox_wakeup_udp_deinit();
@@ -214,5 +219,6 @@ static const app_service_t s_service = {
 
 const app_service_t *svc_near_wake_service(void)
 {
+    /* 返回近场唤醒服务注册信息。 */
     return &s_service;
 }

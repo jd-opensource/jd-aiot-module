@@ -83,12 +83,13 @@ static prox_wake_params_t wake_params;
 
 static bool get_volume(uint8_t unit, const uint8_t *val, float *volume)
 {
+    /* 校验单位并将大端定点值换算为音量。 */
     if (unit < PROX_VOL_UNIT_TYPE_10 || unit > PROX_VOL_UNIT_TYPE_100) {
         return false;
     }
 
     int multi = (unit == PROX_VOL_UNIT_TYPE_10) ? VOL_MULTI_10 : VOL_MULTI_100;
-    /* Big-endian int32, then divide back to float. */
+    /* 将大端 int32 还原后按单位倍率转换为浮点值。 */
     int32_t raw_val = (int32_t)(
         ((uint32_t)val[0] << 24) |
         ((uint32_t)val[1] << 16) |
@@ -102,6 +103,7 @@ static bool get_volume(uint8_t unit, const uint8_t *val, float *volume)
 
 static int start_dev_del_timer(uint64_t to_ms)
 {
+    /* 重置设备清理定时器并返回执行结果。 */
     int rc = joyinside_timer_reset(wake_params.del_timer, to_ms);
     if (rc != 0) {
         joyinside_log_err(TAG, "Start dev del timer failed, rc:%d.\n", rc);
@@ -115,6 +117,7 @@ static int start_dev_del_timer(uint64_t to_ms)
 #define VOL_VAL_IDX (2)
 static void parse_nge_msg(const uint8_t *mac, const uint8_t *data, uint8_t len)
 {
+    /* 校验接收状态与协商消息长度。 */
     joyinside_log_debug(TAG, "recv nge data\n");
     if (!wake_params.need_cache_adv) {
         joyinside_log_err(TAG, "invalid state\n");
@@ -141,6 +144,7 @@ static void parse_nge_msg(const uint8_t *mac, const uint8_t *data, uint8_t len)
 
 static void parse_msg(const uint8_t *mac, uint8_t type, const uint8_t *data, uint8_t len)
 {
+    /* 按消息类型分派 BLE 广播载荷。 */
     switch (type)
     {
         case NGE_MSG_ID:
@@ -154,6 +158,7 @@ static void parse_msg(const uint8_t *mac, uint8_t type, const uint8_t *data, uin
 
 static void parse_adv_data(const uint8_t *mac, const uint8_t *adv_data, uint8_t len)
 {
+    /* 校验服务标识并解析邻近唤醒广播。 */
     if (!adv_data || len < MIN_MSG_LEN) {
         return;
     }
@@ -168,6 +173,7 @@ static void parse_adv_data(const uint8_t *mac, const uint8_t *adv_data, uint8_t 
 
 static int ble_client_gap_event_cb(struct ble_gap_event *event, void *arg)
 {
+    /* 处理扫描事件并提取广播数据。 */
     switch (event->type)
     {
         case BLE_GAP_EVENT_DISC:
@@ -186,6 +192,7 @@ static int ble_client_gap_event_cb(struct ble_gap_event *event, void *arg)
 
 static int ble_server_gap_event_cb(struct ble_gap_event *event, void *arg)
 {
+    /* 处理广播完成事件。 */
     switch (event->type)
     {
         case BLE_GAP_EVENT_ADV_COMPLETE:
@@ -199,6 +206,7 @@ static int ble_server_gap_event_cb(struct ble_gap_event *event, void *arg)
 
 static void start_scan(uint8_t own_addr_type)
 {
+    /* 配置并启动持续被动扫描。 */
     struct ble_gap_disc_params disc_params;
 
     disc_params.filter_duplicates = 1;
@@ -225,6 +233,7 @@ static void start_scan(uint8_t own_addr_type)
    reading sync_cb (set by nimble_app_start) is safe in any state. */
 static int ble_stack_init(void)
 {
+    /* 接入已运行的 NimBLE 主机并启动扫描。 */
     if (wake_params.stack_inited) {
         return 0;
     }
@@ -248,10 +257,11 @@ static int ble_stack_init(void)
 
 static void get_wakeup_dev(prox_wakeup_ble_dev_t *dev, void *arg)
 {
+    /* 比较本机与邻近设备的音量和优先级。 */
     uint32_t *count = (uint32_t *)arg;
     joyinside_log_debug(TAG, "dev volume:%.2f, priority:%d", dev->volume, dev->priority);
 
-    /* Compare volume first, then priority. */
+    /* 先比较音量，再比较优先级。 */
     if (wake_params.my_volume_to_compare > dev->volume) {
         return;
     } else if (wake_params.my_volume_to_compare < dev->volume) {
@@ -266,11 +276,12 @@ static void get_wakeup_dev(prox_wakeup_ble_dev_t *dev, void *arg)
         return;
     }
 
-    /* volume and priority both equal: local node wins. */
+    /* 音量和优先级均相同时由本机胜出。 */
 }
 
 static bool need_local_need_wakeup(void)
 {
+    /* 遍历邻近设备并判断本机是否胜出。 */
     uint32_t count = 0;
     prox_wakeup_ble_dev_foreach(get_wakeup_dev, &count);
     return (count == 0);
@@ -285,6 +296,7 @@ typedef struct {
 
 static void dump_wakeup_dev(prox_wakeup_ble_dev_t *dev, void *arg)
 {
+    /* 将设备仲裁信息追加到日志缓冲区。 */
     prox_dump_t *d = (prox_dump_t *)arg;
     int n = snprintf(d->buf + d->len, sizeof(d->buf) - (size_t)d->len,
                      " [%02x:%02x:%02x:%02x:%02x:%02x vol=%.2f pri=%d]",
@@ -297,6 +309,7 @@ static void dump_wakeup_dev(prox_wakeup_ble_dev_t *dev, void *arg)
 
 static int send_adv(const uint8_t *adv, uint8_t len, int32_t duration)
 {
+    /* 设置广播数据并启动限时广播。 */
     struct ble_gap_adv_params adv_params;
 
     int rc = ble_gap_adv_set_data(adv, len);
@@ -323,15 +336,17 @@ static int send_adv(const uint8_t *adv, uint8_t len, int32_t duration)
 
 static void del_timer_cb(joyinside_timer_t *, void *)
 {
+    /* 清空过期的 BLE 邻近设备。 */
     prox_wakeup_ble_dev_del_all();
 }
 
 static void wakeup_det_timer_cb(joyinside_timer_t *, void *)
 {
+    /* 汇总仲裁结果、回调并清理本轮设备。 */
     joyinside_log_debug(TAG, "det timer timeout, my volume:%.2f, priority:%d\n",
                        wake_params.my_volume_to_compare, wake_params.my_priority_to_compare);
 
-    /* Manual verification: local + all peers that joined this arbitration. */
+    /* 输出本机及本轮参与仲裁的全部邻近设备。 */
     prox_dump_t dump = {0};
     prox_wakeup_ble_dev_foreach(dump_wakeup_dev, &dump);
     joyinside_log_info(TAG, "arbitration: local vol=%.2f pri=%d | peers:%s",
@@ -351,6 +366,7 @@ static void wakeup_det_timer_cb(joyinside_timer_t *, void *)
 
 static float float_round(float value, int multi)
 {
+    /* 按指定倍率对浮点值四舍五入。 */
     double scaled = (double)value * multi;
 
     int64_t rounded;
@@ -365,10 +381,11 @@ static float float_round(float value, int multi)
 
 static uint8_t get_nge_data(uint8_t *data)
 {
+    /* 编码本机优先级与音量协商数据。 */
     uint8_t *p = data;
     int multi = wake_params.vol_unit == PROX_VOL_UNIT_TYPE_10 ? VOL_MULTI_10 : VOL_MULTI_100;
 
-    /* Fixed-point encode with rounding + int32 clamp, big-endian. */
+    /* 四舍五入并限制到 int32 范围后按大端编码。 */
     double scaled = (double)wake_params.local_volume * multi;
 
     int64_t rounded;
@@ -403,18 +420,19 @@ static uint8_t get_nge_data(uint8_t *data)
 #define NEG_MSG_LEN (11)
 static int send_nge_msg(int32_t duration)
 {
+    /* 组装并发送 BLE 协商广播。 */
     uint8_t adv[NEG_MSG_LEN];
     uint8_t *p = adv;
 
-    /* adv len field */
+    /* 广播数据长度。 */
     *p++ = NEG_MSG_LEN - 1;
-    /* adv type field */
+    /* 广播数据类型。 */
     *p++ = ADV_TYPE_SVC_UUID;
-    /* LSB of 16 bit UUID field */
+    /* 16 位 UUID 低字节。 */
     *p++ = (uint8_t)SVC_UUID;
-    /* MSB of 16 bit UUID field */
+    /* 16 位 UUID 高字节。 */
     *p++ = (uint8_t)(SVC_UUID >> 8);
-    /* type of neg msg */
+    /* 协商消息类型。 */
     *p++ = NGE_MSG_ID;
 
     p += get_nge_data(p);
@@ -424,6 +442,7 @@ static int send_nge_msg(int32_t duration)
 
 int prox_wakeup_ble_init(void)
 {
+    /* 创建定时器并初始化 BLE 设备表。 */
     wake_params.det_timer = joyinside_timer_create("wake_det", 0, wakeup_det_timer_cb, NULL);
     if (!wake_params.det_timer) {
         joyinside_log_err(TAG, "Create prox wakeup det timer failed.\n");
@@ -441,6 +460,7 @@ int prox_wakeup_ble_init(void)
 
 int prox_wakeup_ble_start(void)
 {
+    /* 接入 BLE 栈并开启邻近唤醒检测。 */
     if (wake_params.wakeup_det_started) {
         return 0;
     }
@@ -458,6 +478,7 @@ int prox_wakeup_ble_start(void)
 
 int prox_wakeup_ble_stop(void)
 {
+    /* 停止扫描并清理 BLE 检测状态。 */
     if (!wake_params.wakeup_det_started) {
         return 0;
     }
@@ -473,6 +494,7 @@ int prox_wakeup_ble_stop(void)
 #define MAX_RAND_SCORE (10)
 void prox_wakeup_ble_set_local_volume(int vol_unit, int dev_type, bool net_avai, float volume)
 {
+    /* 计算本机优先级并保存音量参数。 */
     uint8_t score = 0;
     switch (dev_type)
     {
@@ -502,6 +524,7 @@ void prox_wakeup_ble_set_local_volume(int vol_unit, int dev_type, bool net_avai,
 
 int prox_wakeup_ble_start_det_window(det_result_cb_t cb)
 {
+    /* 启动仲裁窗口并广播本机数据。 */
     joyinside_log_debug(TAG, "start det window\n");
     if (wake_params.det_timer_started) {
         joyinside_log_err(TAG, "Prox wakeup timer already started.\n");
