@@ -7,6 +7,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/types.h>
+#include <dirent.h>
 #include <unistd.h>
 #include <errno.h>
 
@@ -60,6 +62,8 @@
 
 #include "opus_encodec_decodec.h"
 
+#include "resource_download.h"
+
 #include "version.h"
 
 #include "joyinside_book.h"
@@ -67,9 +71,7 @@
 
 #include "hal_log.h"
 
-#ifdef  RT_USING_FINSH
-#include "rt_shell.h"
-#endif
+#include "esp_console.h"
 
 #define AIOT_PID 14776067
 
@@ -83,6 +85,7 @@ extern bool app_audio_asr_prompt();
 static void wifi_scan_timer_start(void);
 static void wifi_scan_timer_stop(void);
 static void all_log_set(int log_level);
+static void console_repl_start(void);
 
 typedef enum  {
     JOYINSIDE_SYSTEM_STATUS_WAIT_UART_INFO, //APPID+ACCESSKEY+ACCESSSECERT+PID
@@ -1322,7 +1325,7 @@ void app_main(void)
     //afe_init(afe_status_process, NULL);
 
     audio_init();
-    // wifi_manager_init();
+    wifi_manager_init();
     joyinside_book_init();
     joyinside_event_register(JOYINSIDE_WAKEUP_EVENT, wake_up_process, NULL);
     //opus_init();
@@ -1379,9 +1382,7 @@ void app_main(void)
     print_mem("event");
     joyinside_set_event(JOYINSIDE_EVENT_INFO_CHECK);
 
-#ifdef RT_USING_FINSH
-    finsh_system_init();
-#endif
+    console_repl_start();
 
     while (1) {
         //timer_callback();   
@@ -1478,27 +1479,23 @@ static void all_log_set(int log_level)
     }
 }
 
-#ifdef RT_USING_FINSH
-
-static int cmd_version(int argn, char **argv)
+static int cmd_version(int argc, char **argv)
 {
     joyinside_log_info("Joyinside S3 model version: %s", FIRM_VERSION);
     return 0;
 }
-MSH_CMD_EXPORT_ALIAS(cmd_version, version, Joyinside S3 Module Firmware Version. );
 
-static int cmd_ps(int argn, char **argv)
+static int cmd_ps(int argc, char **argv)
 {
     print_mem("monitor");
     print_task("monitor");
     return 0;
 }
-MSH_CMD_EXPORT_ALIAS(cmd_ps, ps, Memory Usage And Task Usage);
 
-static int cmd_log_level(int argn, char **argv)
+static int cmd_log_level(int argc, char **argv)
 {
-    if (argn < 2) {
-        printf("usage: %s gpio_num gpio_level\n", argv[0]);
+    if (argc < 2) {
+        printf("usage: %s <level> verbose:0 debug:1 info:2 warning:3 error:4\n", argv[0]);
         return 0;
     }
 
@@ -1509,18 +1506,9 @@ static int cmd_log_level(int argn, char **argv)
     }
     all_log_set(log_level);
     set_info_by_key(JOYINSIDE_KV_LOG_LEVEL, (char *)&log_level, sizeof(int));
-    
+
     return 0;
 }
-MSH_CMD_EXPORT_ALIAS(cmd_log_level, log_level, Set Log Printf Level verbose:0 debug:1 info:2 warning:3 error:4);
-
-#include <sys/types.h>
-#include <sys/stat.h>
-#include <fcntl.h>
-#include <unistd.h>
-#include <dirent.h>
-#include <string.h>
-#include <errno.h>
 
 static char cur_dir[128] = "/v";
 static void get_ab_path(const char *path, char ab_path[256])
@@ -1533,10 +1521,10 @@ static void get_ab_path(const char *path, char ab_path[256])
     printf("path: %s\n", ab_path);
 }
 
-static int cmd_ls(int argn, char **argv)
+static int cmd_ls(int argc, char **argv)
 {
     char ab_path[256];
-    if (argn < 2) {
+    if (argc < 2) {
         get_ab_path(cur_dir, ab_path);
     } else {
         get_ab_path(argv[1], ab_path);
@@ -1561,20 +1549,16 @@ static int cmd_ls(int argn, char **argv)
 
     return 0;
 }
-MSH_CMD_EXPORT_ALIAS(cmd_ls, ls, show dir info.);
 
-static int cmd_pwd(int argn, char **argv)
+static int cmd_pwd(int argc, char **argv)
 {
     printf("%s\n", cur_dir);
     return 0;
 }
-MSH_CMD_EXPORT_ALIAS(cmd_pwd, pwd, show current dir.);
 
-#include "resource_download.h"
-
-static int cmd_download(int argn, char **argv)
+static int cmd_download(int argc, char **argv)
 {
-    if (argn < 4) {
+    if (argc < 4) {
         printf("usage: %s <url> <file_path> <file_size> [md5]\n", argv[0]);
         printf("  md5 optional, 32 hex chars enables verification\n");
         return -1;
@@ -1585,7 +1569,7 @@ static int cmd_download(int argn, char **argv)
 
     int file_size = atoi(argv[3]);
     /* md5 length != 32 skips verification (see file_download) */
-    char *md5 = (argn >= 5) ? argv[4] : "";
+    char *md5 = (argc >= 5) ? argv[4] : "";
 
     printf("downloading %s -> %s (size=%d, md5=%s)\n",
            argv[1], ab_path, file_size, (md5[0] ? md5 : "none"));
@@ -1599,17 +1583,16 @@ static int cmd_download(int argn, char **argv)
     printf("download success: %s\n", ab_path);
     return 0;
 }
-MSH_CMD_EXPORT_ALIAS(cmd_download, download, download file: download <url> <file_path> <file_size> [md5]);
 
-static int cmd_wget(int argn, char **argv)
+static int cmd_wget(int argc, char **argv)
 {
-    if (argn < 2) {
+    if (argc < 2) {
         printf("usage: %s <url> [file_path]\n", argv[0]);
         return -1;
     }
 
     char ab_path[256];
-    if (argn >= 3) {
+    if (argc >= 3) {
         get_ab_path(argv[2], ab_path);
     } else {
         /* 未指定路径时，取 URL 最后一段作为文件名 */
@@ -1629,17 +1612,15 @@ static int cmd_wget(int argn, char **argv)
     printf("download success: %s\n", ab_path);
     return 0;
 }
-MSH_CMD_EXPORT_ALIAS(cmd_wget, wget, simple download: wget <url> [file_path]);
-
-static int cmd_rm(int argn, char **argv)
+static int cmd_rm(int argc, char **argv)
 {
-    if (argn < 2) {
+    if (argc < 2) {
         printf("usage: %s <file_path>\n", argv[0]);
         return -1;
     }
 
     int ret = 0;
-    for (int i = 1; i < argn; i++) {
+    for (int i = 1; i < argc; i++) {
         char ab_path[256];
         get_ab_path(argv[i], ab_path);
 
@@ -1653,11 +1634,10 @@ static int cmd_rm(int argn, char **argv)
 
     return ret;
 }
-MSH_CMD_EXPORT_ALIAS(cmd_rm, rm, remove file: rm <file_path> [file_path ...]);
 
-static int cmd_wifi(int argn, char **argv)
+static int cmd_wifi(int argc, char **argv)
 {
-    if (argn < 2) {
+    if (argc < 2) {
         printf("usage:\n");
         printf("  %s connect <ssid> [password]\n", argv[0]);
         printf("  %s disconnect\n", argv[0]);
@@ -1666,12 +1646,12 @@ static int cmd_wifi(int argn, char **argv)
     }
 
     if (strcmp(argv[1], "connect") == 0) {
-        if (argn < 3) {
+        if (argc < 3) {
             printf("usage: %s connect <ssid> [password]\n", argv[0]);
             return -1;
         }
         const char *ssid = argv[2];
-        const char *password = (argn >= 4) ? argv[3] : "";
+        const char *password = (argc >= 4) ? argv[3] : "";
 
         printf("connecting to \"%s\" ...\n", ssid);
         joyinside_err_t ret = wifi_manager_connect(ssid, password);
@@ -1707,27 +1687,24 @@ static int cmd_wifi(int argn, char **argv)
 
     return 0;
 }
-MSH_CMD_EXPORT_ALIAS(cmd_wifi, wifi, wifi control: wifi connect <ssid> [password] | disconnect | status);
 
-static int cmd_reboot(int argn, char **argv)
+static int cmd_reboot(int argc, char **argv)
 {
     printf("rebooting ...\n");
     system_reboot(0, NULL);
     return 0;
 }
-MSH_CMD_EXPORT_ALIAS(cmd_reboot, reboot, reboot the device.);
 
-static int cmd_reset(int argn, char **argv)
+static int cmd_reset(int argc, char **argv)
 {
     printf("factory reset, clearing config and rebooting ...\n");
     system_reset(0, NULL);
     return 0;
 }
-MSH_CMD_EXPORT_ALIAS(cmd_reset, reset, factory reset: clear config and reboot.);
 
-static int cmd_vol(int argn, char **argv)
+static int cmd_vol(int argc, char **argv)
 {
-    if (argn < 2) {
+    if (argc < 2) {
         int vol = PLAYER_DEFAULT_VOLUME;
         get_info_by_key(JOYINSIDE_KV_DEV_VOL, (char *)&vol, sizeof(int));
         printf("current volume: %d\n", vol);
@@ -1745,19 +1722,17 @@ static int cmd_vol(int argn, char **argv)
     printf("volume set: %d\n", vol);
     return 0;
 }
-MSH_CMD_EXPORT_ALIAS(cmd_vol, vol, set/get output volume: vol [0-100]);
 
-static int cmd_wakeup(int argn, char **argv)
+static int cmd_wakeup(int argc, char **argv)
 {
     printf("wake up!");
 
     return 0;
 }
-MSH_CMD_EXPORT_ALIAS(cmd_wakeup, wake_up, wake word test);
 
-static int cmd_tts(int argn, char **argv)
+static int cmd_tts(int argc, char **argv)
 {
-    if (argn < 2) {
+    if (argc < 2) {
         printf("usage: %s <text> [text ...]\n", argv[0]);
         return -1;
     }
@@ -1765,7 +1740,7 @@ static int cmd_tts(int argn, char **argv)
     /* 将多个参数用空格拼接成一句话 */
     char text[256] = {0};
     int off = 0;
-    for (int i = 1; i < argn && off < (int)sizeof(text) - 1; i++) {
+    for (int i = 1; i < argc && off < (int)sizeof(text) - 1; i++) {
         off += snprintf(text + off, sizeof(text) - off, "%s%s",
                         (i > 1) ? " " : "", argv[i]);
     }
@@ -1779,9 +1754,8 @@ static int cmd_tts(int argn, char **argv)
     printf("tts requested\n");
     return 0;
 }
-MSH_CMD_EXPORT_ALIAS(cmd_tts, tts, text to speech: tts <text>);
 
-static int cmd_pid(int argn, char **argv)
+static int cmd_pid(int argc, char **argv)
 {
     int pid = 0, model_id = 0;
     uint8_t feature_version = 0;
@@ -1813,11 +1787,9 @@ static int cmd_pid(int argn, char **argv)
 
     return 0;
 }
-MSH_CMD_EXPORT_ALIAS(cmd_pid, pid, show device pid info.);
-
-static int cmd_setpid(int argn, char **argv)
+static int cmd_setpid(int argc, char **argv)
 {
-    if (argn < 6) {
+    if (argc < 6) {
         printf("usage: %s <pid> <appid> <accesskey_id> <accesskey_secret> <vendorid> [feature_version] [model_id]\n", argv[0]);
         return -1;
     }
@@ -1827,8 +1799,8 @@ static int cmd_setpid(int argn, char **argv)
     char *accesskey_id = argv[3];
     char *accesskey_secret = argv[4];
     char *vendorid = argv[5];
-    uint8_t feature_version = (argn >= 7) ? (uint8_t)atoi(argv[6]) : 0;
-    uint16_t model_id = (argn >= 8) ? (uint16_t)atoi(argv[7]) : 0;
+    uint8_t feature_version = (argc >= 7) ? (uint8_t)atoi(argv[6]) : 0;
+    uint16_t model_id = (argc >= 8) ? (uint16_t)atoi(argv[7]) : 0;
 
     int ok = 1;
     ok &= (set_info_by_key(JOYINSIDE_KV_DEV_PID, (char *)&pid, sizeof(pid)) == JOYINSIDE_OK);
@@ -1855,6 +1827,62 @@ static int cmd_setpid(int argn, char **argv)
     printf("setpid success\n");
     return 0;
 }
-MSH_CMD_EXPORT_ALIAS(cmd_setpid, setpid, set device pid: setpid <pid> <appid> <accesskey_id> <accesskey_secret> <vendorid> [feature_version] [model_id]);
 
-#endif
+static void console_register_commands(void)
+{
+    const struct {
+        const char *name;
+        const char *help;
+        const char *hint;
+        int (*func)(int argc, char **argv);
+    } cmds[] = {
+        { "version",  "Print firmware version",                  NULL,                         cmd_version },
+        { "ps",       "Memory usage and task list",              NULL,                         cmd_ps },
+        { "log_level", "Set log printf level",                   "verbose:0 debug:1 info:2 warning:3 error:4", cmd_log_level },
+        { "ls",       "Show dir info",                           "<path>",                     cmd_ls },
+        { "pwd",      "Show current dir",                        NULL,                         cmd_pwd },
+        { "download", "Download file with size/md5 verification", "<url> <file_path> <file_size> [md5]", cmd_download },
+        { "wget",     "Simple download",                         "<url> [file_path]",          cmd_wget },
+        { "rm",       "Remove file",                             "<file_path> [file_path ...]", cmd_rm },
+        { "wifi",     "Wifi control",                            "connect <ssid> [password] | disconnect | status", cmd_wifi },
+        { "reboot",   "Reboot the device",                       NULL,                         cmd_reboot },
+        { "reset",    "Factory reset: clear config and reboot",  NULL,                         cmd_reset },
+        { "vol",      "Set/get output volume",                   "[0-100]",                    cmd_vol },
+        { "wake_up",  "Wake word test",                          NULL,                         cmd_wakeup },
+        { "tts",      "Text to speech",                          "<text>",                     cmd_tts },
+        { "pid",      "Show device pid info",                    NULL,                         cmd_pid },
+        { "setpid",   "Set device pid info",                     "<pid> <appid> <accesskey_id> <accesskey_secret> <vendorid> [feature_version] [model_id]", cmd_setpid },
+    };
+
+    for (size_t i = 0; i < sizeof(cmds) / sizeof(cmds[0]); i++) {
+        const esp_console_cmd_t cmd = {
+            .command = cmds[i].name,
+            .help = cmds[i].help,
+            .hint = cmds[i].hint,
+            .func = cmds[i].func,
+        };
+        ESP_ERROR_CHECK(esp_console_cmd_register(&cmd));
+    }
+}
+#include "driver/usb_serial_jtag.h"
+#include "driver/usb_serial_jtag_vfs.h"
+static void console_repl_start(void)
+{
+    usb_serial_jtag_driver_config_t cfg = USB_SERIAL_JTAG_DRIVER_CONFIG_DEFAULT();
+    usb_serial_jtag_driver_install(&cfg);
+    usb_serial_jtag_vfs_use_driver();
+
+    esp_console_repl_t *repl = NULL;
+    esp_console_repl_config_t repl_config = ESP_CONSOLE_REPL_CONFIG_DEFAULT();
+    repl_config.prompt = "joyinside>";
+    repl_config.max_cmdline_length = 512;
+    /* tts/setpid 等长命令行需要更大的栈 */
+    repl_config.task_stack_size = 8192;
+
+    console_register_commands();
+
+    esp_console_dev_uart_config_t hw_config = ESP_CONSOLE_DEV_UART_CONFIG_DEFAULT();
+    ESP_ERROR_CHECK(esp_console_new_repl_uart(&hw_config, &repl_config, &repl));
+
+    ESP_ERROR_CHECK(esp_console_start_repl(repl));
+}

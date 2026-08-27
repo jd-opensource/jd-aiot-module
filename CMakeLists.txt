@@ -4,7 +4,6 @@ cmake_minimum_required(VERSION 3.5)
 
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 
-add_definitions("-DRT_USING_FINSH")
 
 if (NOT RELEASE)
   add_definitions("-g -O0")
