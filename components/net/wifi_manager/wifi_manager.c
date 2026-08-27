@@ -390,8 +390,9 @@ int wifi_scan_target(const char *target_ssid)
 
 int wifi_manager_is_connecting()
 {
-    if (_global_wifi_manager && 
-        _global_wifi_manager->status == JOYINSIDE_WIFI_STATE_CONNECTING) {
+    if (_global_wifi_manager &&
+        (_global_wifi_manager->status == JOYINSIDE_WIFI_STATE_CONNECTING ||
+         _global_wifi_manager->status == JOYINSIDE_WIFI_STATE_CONNECTED)) {
         return 1;
     }
     return 0;

@@ -53,23 +53,45 @@ static void sys_set_state(app_system_ctx_t *c, app_sys_state_t next)
     }
 }
 
+static void sys_cancel_ntp_gate(app_system_ctx_t *c)
+{
+    c->ntp_gate_armed = false;
+    if (c->ntp_gate_timer) {
+        esp_timer_stop(c->ntp_gate_timer);
+    }
+}
+
 static void on_info_check(const app_event_t *evt, void *ctx)
 {
-    /* 设备信息服务负责根据配网信息选择启动分支。 */
+    /* 身份缺失时进入等待串口信息状态。 */
     (void)evt;
-    (void)ctx;
-    joyinside_log_info(TAG, "Info check: dispatched (svc_dev_info decides the branch)");
+    app_system_ctx_t *c = (app_system_ctx_t *)ctx;
+    dev_info_status_t st = dev_info_check();
+    if (st == DEV_INFO_NO_JOYINSIDE || st == DEV_INFO_NO_XIOT_PID) {
+        sys_cancel_ntp_gate(c);
+        sys_set_state(c, APP_SYS_WAIT_UART_INFO);
+    }
 }
 
 static void on_wifi_connect_start(const app_event_t *evt, void *ctx)
 {
     (void)evt;
     app_system_ctx_t *c = (app_system_ctx_t *)ctx;
-    sys_set_state(c, APP_SYS_CONFIGED_NOT_WIFI);
     /* 仅在本轮 BLE 配网后播放一次联网提示音。 */
     if (c->first_boot) {
         (void)drv_us673_play_prompt("wifi_connecting.mp3");
     }
+}
+
+static void on_wifi_not_ready(const app_event_t *evt, void *ctx)
+{
+    /* 真实网络不可用时回到等待 Wi-Fi 状态。 */
+    (void)evt;
+    app_system_ctx_t *c = (app_system_ctx_t *)ctx;
+    sys_cancel_ntp_gate(c);
+    c->ai_cloud_up = false;
+    c->iot_cloud_up = false;
+    sys_set_state(c, APP_SYS_CONFIGED_NOT_WIFI);
 }
 
 static void on_ble_start(const app_event_t *evt, void *ctx)
@@ -112,11 +134,20 @@ static void on_net_ready(const app_event_t *evt, void *ctx)
     (void)evt;
     app_system_ctx_t *c = (app_system_ctx_t *)ctx;
     joyinside_log_info(TAG, "Net ready: IP acquired");
+    if (c->state == APP_SYS_WIFI_READY ||
+        c->state == APP_SYS_CLOUD_NOT_CONNECTED ||
+        c->state == APP_SYS_CLOUD_CONNECTED) {
+        return;
+    }
     sys_set_state(c, APP_SYS_WIFI_READY);
     /* 配网后的首次联网成功只播放一次提示音。 */
     if (c->first_boot) {
         (void)drv_us673_play_prompt("net_connect_success.mp3");
         c->first_boot = false;
+    }
+    if (c->ai_cloud_up || c->iot_cloud_up) {
+        sys_set_state(c, APP_SYS_CLOUD_CONNECTED);
+        return;
     }
     /* 等待 NTP 同步后连接云端，超时则由定时器兜底放行。 */
     if (c->ntp_synced) {
@@ -125,7 +156,7 @@ static void on_net_ready(const app_event_t *evt, void *ctx)
         return;
     }
     c->ntp_gate_armed = true;
-    if (c->ntp_gate_timer &&
+    if (c->ntp_gate_timer == NULL ||
         esp_timer_start_once(c->ntp_gate_timer, NTP_GATE_TIMEOUT_MS * 1000) != ESP_OK) {
         joyinside_log_warn(TAG, "NTP gate: failed to arm timeout, releasing now");
         release_cloud_connect(c);
@@ -151,8 +182,11 @@ static void on_ntp_synced(const app_event_t *evt, void *ctx)
     bool gate_was_armed = c->ntp_gate_armed;
     c->ntp_synced = true;
     release_cloud_connect(c);
-    /* 门禁已提前释放时，重新触发尚未建立的 AI 云连接。 */
-    if (!gate_was_armed && !c->ai_cloud_up) {
+    /* 门禁已提前释放且网络有效时，重新触发尚未建立的 AI 云连接。 */
+    if (!gate_was_armed && !c->ai_cloud_up &&
+        (c->state == APP_SYS_WIFI_READY ||
+         c->state == APP_SYS_CLOUD_NOT_CONNECTED ||
+         c->state == APP_SYS_CLOUD_CONNECTED)) {
         joyinside_log_info(TAG, "Late time sync: reconnecting AI cloud");
         app_event_post(APP_EVT_CLOUD_CONNECT);
     }
@@ -164,7 +198,8 @@ static void on_cloud_connect(const app_event_t *evt, void *ctx)
     (void)evt;
     app_system_ctx_t *c = (app_system_ctx_t *)ctx;
     joyinside_log_info(TAG, "Cloud connect: requested");
-    if (!c->ai_cloud_up && !c->iot_cloud_up) {
+    if (!c->ai_cloud_up && !c->iot_cloud_up &&
+        (c->state == APP_SYS_WIFI_READY || c->state == APP_SYS_CLOUD_NOT_CONNECTED)) {
         sys_set_state(c, APP_SYS_CLOUD_NOT_CONNECTED);
     }
 }
@@ -189,18 +224,20 @@ static void sys_cloud_lift(app_system_ctx_t *c)
 /* 两路云均离线时才回退状态，避免一路断开覆盖另一路在线状态。 */
 static void sys_cloud_lower(app_system_ctx_t *c)
 {
-    /* 两路云均离线后才回退到网络就绪状态。 */
-    if (!c->ai_cloud_up && !c->iot_cloud_up &&
-        (c->state == APP_SYS_CLOUD_CONNECTED || c->state == APP_SYS_CLOUD_NOT_CONNECTED)) {
-        sys_set_state(c, APP_SYS_WIFI_READY);
+    /* Wi-Fi 有效且两路云均离线时进入状态 4。 */
+    if (!c->ai_cloud_up && !c->iot_cloud_up && c->state == APP_SYS_CLOUD_CONNECTED) {
+        sys_set_state(c, APP_SYS_CLOUD_NOT_CONNECTED);
     }
 }
 
 static void on_ai_cloud_connected(const app_event_t *evt, void *ctx)
 {
-    /* 记录 AI 云上线并提升系统状态。 */
+    /* 无 Wi-Fi 时忽略迟到事件，等待配置时仅保留连接事实。 */
     (void)evt;
     app_system_ctx_t *c = (app_system_ctx_t *)ctx;
+    if (c->state == APP_SYS_CONFIGED_NOT_WIFI || c->state == APP_SYS_UNKNOWN) {
+        return;
+    }
     c->ai_cloud_up = true;
     sys_cloud_lift(c);
 }
@@ -216,9 +253,12 @@ static void on_ai_cloud_down(const app_event_t *evt, void *ctx)
 
 static void on_iot_cloud_connected(const app_event_t *evt, void *ctx)
 {
-    /* 记录控制云上线并提升系统状态。 */
+    /* 无 Wi-Fi 时忽略迟到事件，等待配置时仅保留连接事实。 */
     (void)evt;
     app_system_ctx_t *c = (app_system_ctx_t *)ctx;
+    if (c->state == APP_SYS_CONFIGED_NOT_WIFI || c->state == APP_SYS_UNKNOWN) {
+        return;
+    }
     c->iot_cloud_up = true;
     sys_cloud_lift(c);
 }
@@ -292,6 +332,7 @@ static esp_err_t app_system_init(void *ctx)
     /* 订阅系统状态机处理的全部应用事件。 */
     app_event_subscribe(APP_EVT_INFO_CHECK,                 on_info_check, ctx);
     app_event_subscribe(APP_EVT_WIFI_CONNECT_START,         on_wifi_connect_start, ctx);
+    app_event_subscribe(APP_EVT_WIFI_NOT_READY,             on_wifi_not_ready, ctx);
     app_event_subscribe(APP_EVT_BLE_START,                  on_ble_start, ctx);
     app_event_subscribe(APP_EVT_NET_READY,                  on_net_ready, ctx);
     app_event_subscribe(APP_EVT_NTP_SYNCED,                 on_ntp_synced, ctx);

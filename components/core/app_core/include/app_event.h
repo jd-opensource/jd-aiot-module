@@ -26,6 +26,7 @@ typedef enum {
     /* 启动与配网 */
     APP_EVT_INFO_CHECK,           /*!< 校验设备身份和配置信息 */
     APP_EVT_WIFI_CONNECT_START,   /*!< 开始连接 Wi-Fi */
+    APP_EVT_WIFI_NOT_READY,       /*!< Wi-Fi 正在连接、断开或连接失败 */
     APP_EVT_WIFI_STOP,            /*!< 停止并断开 Wi-Fi */
     APP_EVT_PREPARE_INIT,         /*!< 云连接前获取证书和 botid */
     APP_EVT_NET_READY,            /*!< 已获取 IP，网络可用 */

@@ -73,11 +73,15 @@ static void on_wifi_event(wifi_manager_event_t evt, void *ctx)
             break;
         case WIFI_MGR_EVT_DISCONNECTED:
             joyinside_log_warn(TAG, "Wi-Fi: disconnected");
+            app_event_post(APP_EVT_WIFI_NOT_READY);
             break;
         case WIFI_MGR_EVT_FAILED:
             joyinside_log_warn(TAG, "Wi-Fi: connect failed");
+            app_event_post(APP_EVT_WIFI_NOT_READY);
             break;
         case WIFI_MGR_EVT_CONNECTING:
+            app_event_post(APP_EVT_WIFI_NOT_READY);
+            break;
         default:
             break;
     }
@@ -99,7 +103,11 @@ static void on_connect_start(const app_event_t *evt, void *ctx)
     /* 使用持久化凭据发起连接，已有连接流程时忽略重复事件。 */
     (void)evt;
     (void)ctx;
-    if (wifi_manager_is_connected() || wifi_manager_is_connecting()) {
+    if (wifi_manager_is_connected()) {
+        app_event_post(APP_EVT_NET_READY);
+        return;
+    }
+    if (wifi_manager_is_connecting()) {
         return;
     }
     char ssid[32] = {0};
@@ -110,7 +118,11 @@ static void on_connect_start(const app_event_t *evt, void *ctx)
     }
     bool has_psk = (dev_info_get(KV_PSK, psk, sizeof(psk)) == ESP_OK);
     joyinside_log_info(TAG, "Connect: associating with '%s'", ssid);
-    wifi_manager_connect(ssid, has_psk ? psk : NULL);
+    esp_err_t err = wifi_manager_connect(ssid, has_psk ? psk : NULL);
+    if (err != ESP_OK) {
+        joyinside_log_warn(TAG, "Connect: start failed: %s", esp_err_to_name(err));
+        app_event_post(APP_EVT_WIFI_NOT_READY);
+    }
 }
 
 static esp_err_t svc_wifi_init(void *ctx)
