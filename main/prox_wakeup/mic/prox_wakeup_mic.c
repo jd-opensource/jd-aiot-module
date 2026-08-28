@@ -11,9 +11,9 @@
 #define DET_PCM_FRAME_CNT (8)
 
 #define DEFAULT_FUNC_TYPE RMS_FUNC_TYPE_LINEAR
-#define DEFAULT_P1 (62000.0)
-#define DEFAULT_P2 (-523.10)
-#define DEFAULT_P3 (0.0)
+#define DEFAULT_P1 (62000)
+#define DEFAULT_P2 (-52310) //-523.10
+#define DEFAULT_P3 (00)
 
 typedef struct 
 {
@@ -117,7 +117,7 @@ static float get_ave_vol(float *vol, uint8_t len)
 static float get_fitting_rms(float rms)
 {
     if (prox_wake_mic_params.rms_params.fcun_type == RMS_FUNC_TYPE_LINEAR) {        //直线
-        float k = prox_wake_mic_params.rms_params.param1, b = prox_wake_mic_params.rms_params.param2;
+        float k = prox_wake_mic_params.rms_params.param1 / 1.0, b = prox_wake_mic_params.rms_params.param2 / 100.0;
         double result = k * rms + b;
         return (float)result;
     } else {        //抛物线，暂没有产品支持
@@ -133,53 +133,19 @@ static void update_rmses(float rms1, float rms2)
 
 static void set_rms_params(void)
 {
-    uint8_t func_type = 0;
-    int ret = get_info_by_key(JOYINSDIE_KV_RMS_FUNC_TYPE, (char *)&func_type, sizeof(func_type));
-    if (ret != JOYINSIDE_OK) {
-        joyinside_log_err("Get rms func type failed.\n");
-        goto set_default;
-    }
-
-    int32_t p1 = 0;
-    ret = get_info_by_key(JOYINSDIE_KV_RMS_PARAM1, (char *)&p1, sizeof(p1));
-    if (ret != JOYINSIDE_OK) {
-        joyinside_log_err("Get rms p1 failed.\n");
-        goto set_default;
-    }
-
-    int32_t p2 = 0;
-    ret = get_info_by_key(JOYINSDIE_KV_RMS_PARAM2, (char *)&p2, sizeof(p2));
-    if (ret != JOYINSIDE_OK) {
-        joyinside_log_err("Get rms p2 failed.\n");
-        goto set_default;
-    }
-
-    int32_t p3 = 0;
-    ret = get_info_by_key(JOYINSDIE_KV_RMS_PARAM3, (char *)&p3, sizeof(p3));
-    if (ret != JOYINSIDE_OK) {
-        joyinside_log_err("Get rms p3 failed.\n");
-        goto set_default;
-    }
-
-    prox_wake_mic_params.rms_params.fcun_type = func_type;
-    prox_wake_mic_params.rms_params.param1 = p1 * 1.0;
-    prox_wake_mic_params.rms_params.param2 = GET_FLOAT(p2);
-    prox_wake_mic_params.rms_params.param3 = GET_FLOAT(p3);
-
-    joyinside_log_info("Set rms params from kv, type:%d, p1:%0.2f, p2:%0.2f, p3:%0.2f\n", 
-                        prox_wake_mic_params.rms_params.fcun_type, prox_wake_mic_params.rms_params.param1, 
-                        prox_wake_mic_params.rms_params.param2, prox_wake_mic_params.rms_params.param3);
-    return;
-
-set_default:
     prox_wake_mic_params.rms_params.fcun_type = DEFAULT_FUNC_TYPE;
     prox_wake_mic_params.rms_params.param1 = DEFAULT_P1;
     prox_wake_mic_params.rms_params.param2 = DEFAULT_P2;
     prox_wake_mic_params.rms_params.param3 = DEFAULT_P3;
-
-    joyinside_log_info("Set default rms params, type:%d, p1:%0.2f, p2:%0.2f, p3:%0.2f\n", 
-                        prox_wake_mic_params.rms_params.fcun_type, prox_wake_mic_params.rms_params.param1, 
-                        prox_wake_mic_params.rms_params.param2, prox_wake_mic_params.rms_params.param3);
+    
+    get_info_by_key(JOYINSIDE_KV_DEV_MIC_RMS, 
+        (char *)&(prox_wake_mic_params.rms_params),
+        sizeof(prox_wake_mic_params.rms_params));
+    
+    joyinside_log_info("Set rms params from kv, type:%d, p1:%0.2f, p2:%0.2f, p3:%0.2f\n", 
+                        prox_wake_mic_params.rms_params.fcun_type, prox_wake_mic_params.rms_params.param1 / 1.0, 
+                        prox_wake_mic_params.rms_params.param2 / 100.0, prox_wake_mic_params.rms_params.param3 / 100.0);
+    return;
 }
 
 int prox_wakeup_mic_init(void)
@@ -271,6 +237,11 @@ float prox_wakeup_mic_get_fixed_rms(void)
 
 void prox_wakeup_mic_set_rms_params(const prox_wakeup_rms_params *params)
 {
-    prox_wake_mic_params.rms_params = *params;
-    joyinside_log_info("set rms type:%d, p1:%0.2f, p2:%0.2f, p3:%0.2f\n", params->fcun_type, params->param1, params->param2, params->param3);
+    if (memcmp(&prox_wake_mic_params.rms_params, params, sizeof(prox_wakeup_rms_params)) != 0) {
+        prox_wake_mic_params.rms_params = *params;
+        set_info_by_key(JOYINSIDE_KV_DEV_MIC_RMS, (char *)params, sizeof(prox_wakeup_rms_params));
+    }
+    
+    joyinside_log_info("set rms type:%d, p1:%0.2f, p2:%0.2f, p3:%0.2f\n", params->fcun_type, 
+                        params->param1/1.0, params->param2/100.0, params->param3/100.0);
 }

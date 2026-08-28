@@ -27,8 +27,6 @@
 #define PROTOCOL_CMD_FACTORY_RESET_REQ          (0x0203)
 #define PROTOCOL_CMD_FACTORY_RESET_RSP          (0x8203)
 
-#define PROTOCOL_CMD_CONF_VOICE_REQ             (0x0204)
-#define PROTOCOL_CMD_CONF_VOICE_RSP             (0x8204)
 #define PROTOCOL_CMD_AUDIO_PARAMS_REQ           (0x0204)
 #define PROTOCOL_CMD_AUDIO_PARAMS_RSP           (0x8204)
 
@@ -112,7 +110,8 @@
 #define PROTOCOL_CMD_CHAT_TEXT_REQ              (0x0411)
 #define PROTOCOL_CMD_CHAT_TEXT_RSP              (0x8411)
 
-
+#define PROTOCOL_CMD_CHAT_EMOTION_REQ           (0x0412)
+#define PROTOCOL_CMD_CHAT_EMOTION_RSP           (0x8412)
 /**
  * @brief OTA
  * 

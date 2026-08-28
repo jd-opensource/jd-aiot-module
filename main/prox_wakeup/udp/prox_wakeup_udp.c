@@ -360,7 +360,7 @@ int prox_wakeup_udp_init(void)
         goto err;
     }
 
-    if (xTaskCreatePinnedToCoreWithCaps(udp_task, "udp", 4 * 1024, NULL, 1, NULL, 1, MALLOC_CAP_SPIRAM) != pdPASS) {
+    if (xTaskCreatePinnedToCoreWithCaps(udp_task, "udp", 16 * 1024, NULL, 1, NULL, 1, MALLOC_CAP_SPIRAM) != pdPASS) {
         joyinside_log_err("create udp task failed.\n");
         goto err;
     }

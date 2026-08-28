@@ -12,9 +12,9 @@ enum {
 
 typedef struct {
     uint8_t fcun_type;
-    float param1;
-    float param2;
-    float param3;
+    int32_t param1;
+    int32_t param2;
+    int32_t param3;
 } prox_wakeup_rms_params;
 
 /** Init of data of mic.
