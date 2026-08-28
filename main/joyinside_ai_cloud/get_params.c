@@ -113,9 +113,10 @@ static int get_token_cb(void *param, unsigned char *buf, int len, int offset, in
         md5_sum(_did, strlen(_did), _did_md5);
     }
     snprintf(request_json, 1024,
-            "{\"appId\": \"%s\",\"deviceId\":\"%s#%s\","
+            "{\"appId\":\"%s\",\"productId\":\"%s\",\"deviceId\":\"%s#%s\","
              "\"type\":\"PHYSICAL_ROBOT\",\"vendorId\":\"%s\","
-             "\"name\":\"JD_AIoT\", \"resourceAuthedList\":[\"WANG_YI_CLOUD\"]}", appid, _did, _did_md5, vendorid);
+             "\"name\":\"JD_AIoT\", \"resourceAuthedList\":[\"WANG_YI_CLOUD\"]}", 
+             appid, appid, _did, _did_md5, vendorid);
 
     printf("reqeuest botid json: %s\n", request_json);
 
