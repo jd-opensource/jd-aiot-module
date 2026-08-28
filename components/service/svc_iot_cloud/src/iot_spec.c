@@ -97,6 +97,7 @@ typedef struct {
 } spec_result_t;
 
 static esp_timer_handle_t s_poll_timer;
+static bool s_notify_module_on_poll;
 
 /* DID is fixed per boot; cache it so the pointer stays valid across MCU round-trips. */
 static char s_did[64];
@@ -570,6 +571,7 @@ static void spec_prop_notify(const uint8_t *payload, uint16_t payload_len)
     if (count == 0) {
         spec_ack(SPEC_CMD_PROP_NOTIFY_REPORT_RSP, 0);
         iot_spec_arm_notify_all(SPEC_NOTIFY_OK_SEC);
+        s_notify_module_on_poll = true;
         return;
     }
 
@@ -611,6 +613,7 @@ static void spec_prop_notify(const uint8_t *payload, uint16_t payload_len)
         iot_spec_arm_notify_all(SPEC_NOTIFY_RETRY_SEC);   /* 通知失败，尽快重试 */
     } else {
         iot_spec_arm_notify_all(SPEC_NOTIFY_OK_SEC);       /* 通知成功，延长间隔 */
+        s_notify_module_on_poll = true;
     }
 
     for (uint8_t i = 0; i < count; i++) {
@@ -1225,6 +1228,10 @@ static void poll_timer_cb(void *arg)
     if (!iot_cloud_is_connected()) {
         return;   /* 链路断开，重连回调会重新启动 */
     }
+    if (s_notify_module_on_poll) {
+        s_notify_module_on_poll = false;
+        iot_property_module_notify(iot_cloud_get_client());
+    }
     protocol_req_notify_all();
     /* 60 秒后重试，主机通知成功后延长至 3 小时。 */
     iot_spec_arm_notify_all(60);
@@ -1236,6 +1243,7 @@ void iot_spec_arm_notify_all(int32_t timeout_sec)
     if (!s_poll_timer) {
         return;
     }
+    s_notify_module_on_poll = false;
     esp_timer_stop(s_poll_timer);   /* 未运行时忽略无效状态错误 */
     esp_timer_start_once(s_poll_timer, (uint64_t)timeout_sec * 1000000ULL);
 }
