@@ -152,9 +152,10 @@ static void joyinside_cloud_timer_callback(joyinside_timer_t *timer, void *arg)
 #define ET_D_TTS_SENTENCE_START "TTS_SENTENCE_START"
 #define ET_D_TTS_COMPLETE       "TTS_COMPLETE"
 #define ET_D_COMPLETE           "COMPLETE"
-#define ET_D_INTERRUPTED         "CALL_AGENT_INTERRUPTED"
+#define ET_D_INTERRUPTED        "CALL_AGENT_INTERRUPTED"
 #define ET_D_VOICE_CHAT_EXIT    "VOICE_CHAT_EXIT_EVENT"
 #define ET_D_CALL_INTENT_END    "CALL_INTENT_END_EVENT"
+#define ET_D_SKILL              "CALL_SKILL_EVENT"
 
 typedef void (*process_func)(cJSON *obj);
 
@@ -253,7 +254,7 @@ static void e_tts_sentence_start_func(cJSON *eventData_obj)
     int text_len = strlen(text_obj->valuestring);
 
     _g_joyinside->tts_complete = false;
-    board_enable_output(true);
+    //board_enable_output(true);
     //joyinside_log_debug("TTS_SENTENCE_START text is(%d): %s\n", strlen(text_obj->valuestring), text_obj->valuestring);
     joyinside_log_debug("TTS_SENTENCE_START text is: %s\n", text_obj->valuestring);
 
@@ -284,6 +285,81 @@ static void e_chat_exit_func(cJSON *eventData_obj)
 static void e_call_end_func(cJSON *eventData_obj)
 {
 }
+extern void protocol_write_emotion_text(uint8_t *data, uint16_t len, void *user_data);
+static void e_call_skill(cJSON *eventData_obj)
+{
+    if (!eventData_obj) {
+        return;
+    }
+    /*
+    "eventData": {
+            "msg": "技能调用事件",
+            "data": {
+                "args": {
+                    "EMOTION": "exciting_1"
+                },
+                "intentClassify": "其他指令"
+            },
+    */
+    char *emotion_string[] = {
+
+        "happy",                //开心
+        "inquisitive",          //好奇
+        "coquetry",             //撒娇
+        "shy",                  //害羞
+        "exciting",             //兴奋
+        "expect",               //期待
+
+        "peace",                //平静
+        "anxious",              //担忧
+        "sorrowful",            //悲伤
+        "wronged",              //委屈
+        "disappoint",           //失望
+        "shock",                //震惊
+        "sad",                  //伤心
+        "confused",             //疑惑
+        "hesitate",             //犹豫
+
+        "angry",                //愤怒
+        "fear",                 //恐惧
+        "hate",                 //厌恶
+        "blamed",               //谴责
+        "sick",                 //厌倦
+        "disdainful",           //鄙视
+        
+        "disagree",             //摇头
+        "nod",                  //点头
+    };
+    
+    cJSON *data_obj = cJSON_GetObjectItem(eventData_obj, "data");
+    if (!data_obj) {
+        joyinside_log_warn("In skill event not find the eventData.data object.");
+        return;
+    }
+    cJSON *args_obj = cJSON_GetObjectItem(data_obj, "args");
+    if (!args_obj) {
+        joyinside_log_warn("In skill event not find the eventData.data.args object.");
+        return;
+    }
+    cJSON *emoiton_obj = cJSON_GetObjectItem(data_obj, "EMOTION");
+    if (emoiton_obj && cJSON_IsString(emoiton_obj)) {
+        int i = 0, emotion_count = sizeof(emotion_string)/sizeof(char*);
+        for (i = 0; i < emotion_count; i ++) {
+            if (strstr(emoiton_obj->valuestring, emotion_string[i])) {
+                break;
+            }
+        }
+
+        if (i < emotion_count) {
+            protocol_write_emotion_text((uint8_t *)(emotion_string[i]), strlen(emotion_string[i]), NULL);
+        } else {
+            joyinside_log_err("The emotion(%s) not support in this, drop send to the mcu.", emoiton_obj->valuestring);
+        }
+    }
+
+
+    return;
+}
 
 const static process_table_t event_process_table[] = {
     {ET_D_CFG_BOT,              e_cfg_func},
@@ -296,6 +372,7 @@ const static process_table_t event_process_table[] = {
     {ET_D_INTERRUPTED,          e_interrupted_func},
     {ET_D_VOICE_CHAT_EXIT,      e_chat_exit_func},
     {ET_D_CALL_INTENT_END,      e_call_end_func},
+    {ET_D_SKILL,                e_call_skill}
 };
 
 static void d_event_func(cJSON *content_obj)
@@ -990,7 +1067,7 @@ static void tts_play_task(void *arg)
                         }
                     }
                     _g_joyinside->tts_complete = false;
-                    board_enable_output(false);
+                    //board_enable_output(false);
                     reset_chat_timer_by_persistent();
                 }
             } else {
