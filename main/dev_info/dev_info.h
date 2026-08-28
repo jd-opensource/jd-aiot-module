@@ -34,8 +34,11 @@ extern "C" {
 #define JOYINSIDE_KV_NEAEBY_WAKEUP              "nw"
 
 #define JOYINSIDE_KV_DEV_MIC_GAIN               "mic_g"
+#define JOYINSIDE_KV_DEV_MIC_RMS                "mic_r"
 #define JOYINSIDE_KV_DEV_VOL                    "vol"
 #define JOYINSIDE_KV_DEV_VOLUME_MAPS            "vol_m"
+
+#define JOYINSIDE_KV_LOG_LEVEL                  "log_l"
 
 #ifdef USE_XIOT_CLOUD
 #define JOYINSIDE_KV_DEV_PID                    "pid"
