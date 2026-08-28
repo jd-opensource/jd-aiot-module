@@ -154,8 +154,11 @@ static esp_err_t audio_reco_read_cb(uint8_t *data, int data_size, void *ctx)
     if (ret == ESP_OK && wifi_manager_is_connected()) {
         int chunk_size = data_size / (PLAY_FRAME_CHANNEL * sizeof(int16_t));
         prox_wakeup_mic_update_rms((int16_t *)data, (chunk_size * PLAY_FRAME_CHANNEL), PLAY_FRAME_CHANNEL);
+    } else {
+        memset(data, 0x00, data_size);
+        ret = ESP_OK;
     }
-
+    
     return ret;
 }
 
@@ -223,16 +226,13 @@ static esp_err_t pcm_output_cb(void *ctx, const void *data, size_t size,
     return ESP_OK;
 }
 
-extern bool chat_status_get();
-extern void chat_status_set(bool);
-
 #define JOYINSIDE_WAKEUP_EVENT 0x10000
 static void wakeup_det_result_cb(bool need_wakeup)
 {
     joyinside_log_info("wakeup result:%d\n", need_wakeup);
     if (need_wakeup) {
-        set_capture_status(true);
-        set_chat_status(true);            
+        chat_status_set(true);
+        chat_capture_set(true);            
         joyinside_set_event(JOYINSIDE_WAKEUP_EVENT); 
     }
 }
@@ -252,15 +252,22 @@ static void audio_recorder_event_cb(audio_recorder_handle_t recorder, void *even
         case ESP_GMF_AFE_EVT_WAKEUP_START: {
             joyinside_log_info("AFE event: WAKEUP_START");
             if (voice_wakeup_get()) {
-                if (wifi_manager_is_connected()) {
-                    prox_wakeup_udp_set_local_rms(PROX_DEV_TYPE_S3_MODULE, true, prox_wakeup_mic_get_fixed_rms());
-                    prox_wakeup_udp_start_det_window(wakeup_det_result_cb);
+                if (voice_wakeup_nearby_get()) {
+                    if (wifi_manager_is_connected()) {
+                        prox_wakeup_udp_set_local_rms(PROX_DEV_TYPE_S3_MODULE, true, prox_wakeup_mic_get_fixed_rms());
+                        prox_wakeup_udp_start_det_window(wakeup_det_result_cb);
+                    } else {
+                        chat_status_set(true);
+                        chat_capture_set(true);            
+                        joyinside_set_event(JOYINSIDE_WAKEUP_EVENT); 
+                    }
+                } else {
+                    chat_status_set(true);
+                    chat_capture_set(true);            
+                    joyinside_set_event(JOYINSIDE_WAKEUP_EVENT); 
                 }
-                chat_status_set(true);
-                chat_capture_set(true);            
-                joyinside_set_event(JOYINSIDE_WAKEUP_EVENT);            
             }
-            break;
+        }break;
         case ESP_GMF_AFE_EVT_WAKEUP_END:
             joyinside_log_info("AFE event: WAKEUP_END");
             break;
