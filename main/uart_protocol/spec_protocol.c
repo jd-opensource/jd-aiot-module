@@ -1171,6 +1171,7 @@ void protocol_prop_write(const char *id, xiot_query_write_prop_params_t *write_p
                     break;
                 case TIMER_CHANGE_INDEX:
                     service_timer_change(service_change_count[i], timer_prop_change);
+                    break;
                 case JOYINSIDE_CHANGE_INDEX:
                     service_joyinside_change(service_change_count[i], joyinside_prop_change);
                     break;
