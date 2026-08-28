@@ -42,11 +42,11 @@ typedef enum  {
 typedef struct  {
     voleme_map_type_t type;
     union {
-        float custome_db_value[11];
+        int32_t custome_db_value[11];
         struct {
-            float min;
-            float max;
-            float k;
+            int32_t min;
+            int32_t max;
+            int32_t k;
         }logarithmic;
     };
 }volume_map_params_t;

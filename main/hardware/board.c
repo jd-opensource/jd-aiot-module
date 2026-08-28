@@ -671,14 +671,14 @@ int board_output_set_volume_map(volume_map_params_t *params)
         volume_maps[i].vol = i * 10;
     }
 
-    if (params->type != VOLUME_MAP_TYPE_CUSTOM) {
+    if (params->type == VOLUME_MAP_TYPE_CUSTOM) {
         for (i = 0; i <= 10; i++) {
-            volume_maps[i].db_value = params->custome_db_value[i];
+            volume_maps[i].db_value = params->custome_db_value[i] / 100.0;
         }
-    } else if (params->type != VOLUME_MAP_TYPE_LOGARITHMIC_FUNCTION) {
+    } else if (params->type == VOLUME_MAP_TYPE_LOGARITHMIC_FUNCTION) {
         for ( i = 0; i <= 10; i ++) {
             volume_maps[i].db_value = calc_db_log_fine_low(volume_maps[i].vol, 
-                params->logarithmic.min, params->logarithmic.max, params->logarithmic.k);
+                params->logarithmic.min / 100.0, params->logarithmic.max / 100.0, params->logarithmic.k / 100.0);
         }
     }
 
@@ -686,7 +686,7 @@ int board_output_set_volume_map(volume_map_params_t *params)
         .count = sizeof(va_list)/sizeof(esp_codec_dev_vol_map_t),
         .vol_map = volume_maps,
     };
-    
+
     joyinside_log_info("volume map:\n");
     for ( i = 0; i < vol_curve.count; i ++) {
         joyinside_log_info("vol %d, db %.2f", volume_maps[i].vol, volume_maps[i].db_value);
