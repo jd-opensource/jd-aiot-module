@@ -905,6 +905,10 @@ static void read_init_info()
         board_output_set_volume_map(&vm_p);
     }
 
+    int log_level = JOYINSIDE_LOG_LEVEL_INFO;
+    log_level = JOYINSIDE_LOG_LEVEL_VERBOSE;
+    get_info_by_key(JOYINSIDE_KV_LOG_LEVEL, (char *)&log_level, sizeof(int));
+    all_log_set(log_level);
     return;
 }
 
@@ -959,32 +963,6 @@ void app_main(void)
     cJSON_InitHooks(&hooks);
 
     joyinside_kv_init();
-
-    int log_level = JOYINSIDE_LOG_LEVEL_VERBOSE;
-    if (get_info_by_key(JOYINSIDE_KV_LOG_LEVEL, (char *)&log_level, sizeof(int)) == JOYINSIDE_OK) {
-        all_log_set(log_level);
-    } else {
-        all_log_set(JOYINSIDE_LOG_LEVEL_INFO);
-    }
-
-
-    _global->multi_dialogue = false;
-    #ifdef CONFIG_DIALOGUE_MULITI
-    _global->multi_dialogue = true;
-    #endif
-
-    _global->multi_dialogue = false;
-
-    #if 0
-    get_info_by_key(JOYINSIDE_KV_JOYINSIDE_MUTLI_DIALOG, 
-        (char *)&_global->multi_dialogue, sizeof(_global->multi_dialogue));
-    #endif
-    
-    _global->audio_tts_enable = 0;
-    get_info_by_key(JOYINSIDE_KV_JOYINSIDE_AUDIO_TTS_ENABLE, 
-        (char *)&_global->audio_tts_enable, sizeof(_global->audio_tts_enable));
-
-    _global->audio_enable = true;
 
     flash_mount_init();
 
@@ -1153,7 +1131,7 @@ static int cmd_version(int argc, char **argv)
 static int cmd_ps(int argc, char **argv)
 {
     print_mem("monitor");
-    print_task("monitor");
+    print_tasks_info();
     return 0;
 }
 
