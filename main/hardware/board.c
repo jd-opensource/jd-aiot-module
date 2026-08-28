@@ -91,6 +91,79 @@ void *board_get_input_dev()
 }
 
 static esp_codec_dev_vol_map_t default_volume_maps[] = {
+#ifdef CONFIG_VENDOR_MEILING
+    { .vol = 100, .db_value = -05.90},
+    { .vol = 90,  .db_value = -06.45},
+    { .vol = 80,  .db_value = -07.07},
+    { .vol = 70,  .db_value = -07.77},
+    { .vol = 60,  .db_value = -08.57}, 
+    { .vol = 50,  .db_value = -09.53}, 
+    { .vol = 50,  .db_value = -10.70},
+    { .vol = 30,  .db_value = -12.20},
+    { .vol = 20,  .db_value = -14.32},
+    { .vol = 10,  .db_value = -17.95},
+    { .vol = 1,   .db_value = -30.00} 
+#elifdef CONFIG_VENDOR_TONGSHIJIE
+    { .vol = 1,   .db_value = -30.00f}, 
+    { .vol = 10,  .db_value = -16.94 },
+    { .vol = 20,  .db_value = -13.01 },
+    { .vol = 30,  .db_value = -10.61 },
+    { .vol = 40,  .db_value = -9.08  },
+    { .vol = 50,  .db_value = -7.81  },
+    { .vol = 60,  .db_value = -6.78  },
+    { .vol = 70,  .db_value = -5.90  },
+    { .vol = 80,  .db_value = -5.14  }, 
+    { .vol = 90,  .db_value = -4.60  },
+    { .vol = 100, .db_value = -3.00  } 
+#elifdef CONFIG_VENDOR_XIANGSHAN
+    { .vol = 1,   .db_value = -30.00f}, 
+    { .vol = 10,  .db_value = -20.94 },
+    { .vol = 20,  .db_value = -17.01 },
+    { .vol = 30,  .db_value = -15.61 },
+    { .vol = 40,  .db_value = -12.08 },
+    { .vol = 50,  .db_value = -10.81 },
+    { .vol = 60,  .db_value = -9.78  },
+    { .vol = 70,  .db_value = -8.90  },
+    { .vol = 80,  .db_value = -7.14  }, 
+    { .vol = 90,  .db_value = -6.60  },
+    { .vol = 100, .db_value = -5.00  } 
+#elifdef CONFIG_VENDOR_AILISHITE
+    { .vol = 1,   .db_value = -30.00f}, 
+    { .vol = 10,  .db_value = -20.94 },
+    { .vol = 20,  .db_value = -17.01 },
+    { .vol = 30,  .db_value = -15.61 },
+    { .vol = 40,  .db_value = -13.08 },
+    { .vol = 50,  .db_value = -12.81 },
+    { .vol = 60,  .db_value = -11.78  },
+    { .vol = 70,  .db_value = -10.90  },
+    { .vol = 80,  .db_value = -9.14  }, 
+    { .vol = 90,  .db_value = -8.60  },
+    { .vol = 100, .db_value = -7.00  } 
+#elifdef CONFIG_VENDOR_HUIDA
+    { .vol = 1,   .db_value = -15.00f}, 
+    { .vol = 10,  .db_value = -10.94 },
+    { .vol = 20,  .db_value = -7.01 },
+    { .vol = 30,  .db_value = -5.61 },
+    { .vol = 40,  .db_value = -3.08 },
+    { .vol = 50,  .db_value = -1.81 },
+    { .vol = 60,  .db_value = -0.78  },
+    { .vol = 70,  .db_value = 0.90  },
+    { .vol = 80,  .db_value = 1.14  }, 
+    { .vol = 90,  .db_value = 1.60  },
+    { .vol = 100, .db_value = 2.00  } 
+#elifdef CONFIG_VENDOR_ZHIHUASHI
+    { .vol = 1,   .db_value = -30.00f}, 
+    { .vol = 10,  .db_value = -28.94 },
+    { .vol = 20,  .db_value = -27.01 },
+    { .vol = 30,  .db_value = -25.61 },
+    { .vol = 40,  .db_value = -23.08 },
+    { .vol = 50,  .db_value = -21.81 },
+    { .vol = 60,  .db_value = -20.78 },
+    { .vol = 70,  .db_value = -19.90 },
+    { .vol = 80,  .db_value = -18.14 }, 
+    { .vol = 90,  .db_value = -17.60 },
+    { .vol = 100, .db_value = -16.00 } 
+#else
     { .vol = 1,   .db_value = -30.00f}, 
     { .vol = 10,  .db_value = -16.94 },
     { .vol = 20,  .db_value = -13.01 },
@@ -101,7 +174,8 @@ static esp_codec_dev_vol_map_t default_volume_maps[] = {
     { .vol = 70,  .db_value = -5.90  },
     { .vol = 80,  .db_value = -5.14  }, 
     { .vol = 90,  .db_value = -4.48  },
-    { .vol = 100, .db_value = -3.88  }
+    { .vol = 100, .db_value = -3.88  } 
+#endif
 };
 
 #define VOL_MAX             100     /* 音量最大档位：0 ~ 100 */
