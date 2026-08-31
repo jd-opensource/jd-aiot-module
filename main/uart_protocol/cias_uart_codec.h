@@ -126,6 +126,8 @@ typedef enum {
 #define BYLE_CODEC_NET_CONFIG_FALI                 0x040c
 #define BYLE_CODEC_NET_CONFIG_CLEAN                0x040d
 
+/* US673 启动时由 AT 子系统主动上报的版本帧（"2.0.9"），可用于识别中途重启。 */
+#define BYLE_CODEC_CIAS_AT_VERSION                 0x050C
 /* 获取版本信息 */
 #define BYLE_CODEC_CIAS_GET_VERSION                0x0516
 
@@ -179,10 +181,14 @@ int cias_play_pending_bytes(void);
 // 标记本轮下行播放是否为有声书(区分有声书欠载告警 vs 云TTS正常分段空缓冲)
 void cias_play_set_book(bool is_book);
 
-// 有声书 no-drain 自愈: 重启 US673 播放引擎(INTERRUPT_TTS 0x0217 + START 0x0201 握手),
-// 仅在书轮仍持道(is_book && PLAY_CLOUD)时执行; 引擎重启后由 joyinside_book 从头重播(标签由驱动重剥)。
-// 返回 true=已重启可重播, false=道已不在书轮/握手失败, 调用方放弃本轮。
+// 有声书 no-drain 自愈: 重启 US673 播放引擎(INTERRUPT_TTS 0x0217 + START 0x0201 握手)。
+// 正常只在 PLAY_CLOUD 执行；存在 recover pending 时也可从 IDLE 接手。提示音占道时返回 false 并保留 pending。
+// 返回 true=已重启可重播，false=暂时占道或握手失败。
 bool cias_book_recover(void);
+
+// 非主动上电期间收到 US673 0x050C，或插播恢复无法找到合法MP3帧边界时置位。
+// 书流未被提示音占道时返回 true；标志只由 cias_book_recover 真正接手后消费。
+bool cias_book_restart_pending(void);
 
 // 有声书结束/停播(非唤醒打断)时 arm: 云端常紧接着起一轮对话(如"已到最新一集, 要不要换一个"),
 // 该对话答复真正播完(0x020d)时自动发 0x0114 让 US673 免唤醒进录音态, 用户可直接回话AI的追问,

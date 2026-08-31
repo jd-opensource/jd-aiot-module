@@ -49,7 +49,7 @@
 // 有声书流头 MP3 帧长上限(覆盖 320kbps/44.1k = 1045B); 静音缓冲按此尺寸, 帧对扫描窗按 BOOK_LEAD_SCAN_MAX。
 #define BOOK_MP3_FRAME_MAX      2048
 // 流头帧对定位的跨 feed 累积扫描窗。JD 有声书头带 ~5.6KB ID3v2 标签跨多个喂块, 须累积到此窗口才能找到帧对。
-#define BOOK_LEAD_SCAN_MAX      4096
+#define BOOK_LEAD_SCAN_MAX      (2 * BOOK_MP3_FRAME_MAX + 4)
 
 // US673编解码类型(init时各设一次): 下行mp3解码 / 上行opus编码
 #define CIAS_DEC_TYPE_MP3       0x00000001
@@ -114,9 +114,13 @@ static struct {
         bool underrun;                  // 有声书欠载中(缓冲空且本章未下完), 仅日志
         bool is_book;                   // 本轮 PLAY_CLOUD 是有声书(ESP32 拉流)而非云 TTS; 决定欠载是否告警
         bool book_lead_pending;         // 有声书首块前置静音帧待消费(见 play_data_write)
+        bool book_resume_scan;          // 提示音后 ring 为空的中途帧扫描；失败必须章头自愈，禁止 raw feed
         int  book_skip;                 // 流头 ID3v2 标签剩余待跳过字节(跨喂块); 0=不在跳过态
         bool prebuffering;              // 有声书开播预缓冲中: 攒够门槛前扣住 GET 不供数(见 play_serve_get_locked)
         bool followup_mic;              // 有声书结束后待"免唤醒开麦"(0x0114); 一次性, 唤醒/退出/新章开播即清
+        bool prompt_resume_book;         // 当前提示音临时抢占书流，结束后需安全恢复
+        bool expected_boot_report;        // 主动上电后等待 0x050C；用于区分正常启动与中途异常重启
+        bool book_recover_pending;        // 书流需从章头自愈，book 任务在安全状态下一次性消费
     } cloud;
     struct {                            // US673 播放通路失联检测(仅告警)
         int  no_ack;                    // 连续收不到 0x020d 的次数, 收到任意 0x020d 清零
@@ -329,6 +333,42 @@ static int play_ring_read(uint8_t *buf, int max_len)
     _g.ring.tail = (_g.ring.tail + read_len) % PLAY_RING_BUF_SIZE;
     _g.ring.used -= read_len;
     return read_len;
+}
+
+static int play_ring_peek(uint8_t *buf, int max_len)
+{
+    int len = _g.ring.used > max_len ? max_len : _g.ring.used;
+    int first = PLAY_RING_BUF_SIZE - _g.ring.tail;
+    if (first >= len) {
+        memcpy(buf, _g.ring.buf + _g.ring.tail, len);
+    } else {
+        memcpy(buf, _g.ring.buf + _g.ring.tail, first);
+        memcpy(buf + first, _g.ring.buf, len - first);
+    }
+    return len;
+}
+
+static void play_ring_drop(int len)
+{
+    if (len > _g.ring.used) len = _g.ring.used;
+    _g.ring.tail = (_g.ring.tail + len) % PLAY_RING_BUF_SIZE;
+    _g.ring.used -= len;
+}
+
+static bool play_ring_prepend(const uint8_t *data, int len)
+{
+    if (len <= 0 || _g.ring.used + len > PLAY_RING_BUF_SIZE) return false;
+    int tail = (_g.ring.tail - len + PLAY_RING_BUF_SIZE) % PLAY_RING_BUF_SIZE;
+    int first = PLAY_RING_BUF_SIZE - tail;
+    if (first >= len) {
+        memcpy(_g.ring.buf + tail, data, len);
+    } else {
+        memcpy(_g.ring.buf + tail, data, first);
+        memcpy(_g.ring.buf, data + first, len - first);
+    }
+    _g.ring.tail = tail;
+    _g.ring.used += len;
+    return true;
 }
 
 // 0x020d 超时累计, 达阈值判播放引擎挂死(仅告警, 不复位)。收到任意 0x020d 由 play_on_tts_end 清零。
@@ -570,8 +610,15 @@ static int book_lead_feed(const uint8_t *data, int len)
     while (_g.cloud.book_lead_pending && len > 0) {
         int room = BOOK_LEAD_SCAN_MAX - book_lead_len;
         if (room <= 0) {
-            // 窗口耗尽仍无帧对: 流不是按帧对齐的 MP3(或标签长度撒谎)。原样喂,
-            // ai_book 的 no-drain 自愈是兜底。
+            if (_g.cloud.book_resume_scan) {
+                joyinside_log_warn("<CIAS> 有声书插播恢复扫描窗耗尽未命中帧对, 转章头自愈");
+                book_lead_len = 0;
+                _g.cloud.book_lead_pending = false;
+                _g.cloud.book_resume_scan = false;
+                _g.cloud.book_recover_pending = true;
+                return written;
+            }
+            // 正常章头异常仍沿用旧策略；no-drain 自愈兜底。
             joyinside_log_warn("<CIAS> 有声书流头扫描窗耗尽未命中帧对, 原样喂(依赖no-drain自愈兜底)");
             play_ring_write(book_lead_buf, book_lead_len);
             written += book_lead_len;
@@ -599,6 +646,7 @@ static int book_lead_feed(const uint8_t *data, int len)
             written += book_lead_len - fs;
             book_lead_len = 0;
             _g.cloud.book_lead_pending = false;
+            _g.cloud.book_resume_scan = false;
         }
     }
     // 4) 余下字节直接入环。
@@ -607,6 +655,42 @@ static int book_lead_feed(const uint8_t *data, int len)
         written += len;
     }
     return written;
+}
+
+// 提示音临时抢占书流后，ring 尾通常落在 MP3 帧中间。恢复前重新找双帧边界并补静音帧，
+// 避免 US673 在新的 0x0201 后用随机载荷建解码器而异常复位。须持 play_mutex。
+static bool book_ring_align_resume(void)
+{
+    int scan_len = _g.ring.used;
+    if (scan_len > BOOK_LEAD_SCAN_MAX) scan_len = BOOK_LEAD_SCAN_MAX;
+    if (scan_len < 8) return false;
+
+    scan_len = play_ring_peek(_g.prompt.buf, scan_len);
+    int fs = 0;
+    int frame_len = book_find_frame_pair(_g.prompt.buf, scan_len, &fs);
+    if (frame_len <= 0) {
+        joyinside_log_warn("<CIAS> 有声书插播恢复未找到MP3帧对, 转章头自愈");
+        return false;
+    }
+
+    uint8_t hdr[4];
+    memcpy(hdr, _g.prompt.buf + fs, sizeof(hdr));
+    play_ring_drop(fs);
+
+    int silence_len = frame_len * BOOK_SILENCE_FRAMES;
+    for (int i = 0; i < BOOK_SILENCE_FRAMES; i++) {
+        uint8_t *frame = _g.prompt.buf + i * frame_len;
+        memcpy(frame, hdr, sizeof(hdr));
+        memset(frame + sizeof(hdr), 0, frame_len - sizeof(hdr));
+    }
+    if (!play_ring_prepend(_g.prompt.buf, silence_len)) {
+        joyinside_log_warn("<CIAS> 有声书插播恢复静音帧插入失败, 已保留帧对齐");
+    } else {
+        _g.stat.in += silence_len;
+    }
+    joyinside_log_info("<CIAS> 有声书插播恢复已对齐: 丢弃%dB 帧长%dB 静音%d帧",
+                       fs, frame_len, BOOK_SILENCE_FRAMES);
+    return true;
 }
 
 // 有声书专用下行发送(与云TTS区分)。中止(唤醒/停播清 is_book)后残留 chunk 直接丢弃, 不发给 US673。
@@ -725,6 +809,13 @@ static void cias_us673_config_after_ready(void)
     // 同步唤醒使能: US673 (重)启后默认恢复正常唤醒, 若此刻用户处于关麦态需补发抑制。
     extern bool get_audio_enable(void);
     cias_set_wake_enable(get_audio_enable());
+    // 已完成最长5s握手窗口仍未见0x050C时撤销预期标志，避免永久吞掉下一次真实重启。
+    xSemaphoreTake(_g.play_mutex, portMAX_DELAY);
+    bool missed_boot_report = _g.cloud.expected_boot_report;
+    _g.cloud.expected_boot_report = false;
+    xSemaphoreGive(_g.play_mutex);
+    if (missed_boot_report)
+        joyinside_log_warn("<CIAS> 主动上电未收到0x050C启动报告, 已关闭预期窗口");
 }
 
 // 产测放音: mode 0=停止(断电重启US673) / 1=1kHz正弦 / 2=静音(测底噪) / 3=MIC->SPK回环。
@@ -797,20 +888,25 @@ void cias_play_data_reset(void)
 
 // 有声书 no-drain 自愈: 本轮 ring 长时间不被 US673 拉取(缓冲不降)时, 重启其播放引擎让解码器
 // 重新从干净 0x0201 锁定(常因流头喂进了 ID3v2 标签残留卡死解码器, 见 book_lead_feed)。流程:
-//   前置(锁内) 仅当书轮仍持道(is_book && PLAY_CLOUD)才动手 —— 提示音/唤醒各占其道, 不可打扰;
+//   前置(锁内) 仅当书轮仍持道，或 recover pending 且已回到 IDLE 时才接手；提示音占道则保留 pending 延后;
 //   复位本地道(play/ring/收尾/预缓冲/流头跳过态清空) → 书回放到头会被 set_book 重新arm;
 //   握手免锁(与提示音任务同套信号量; 若提示音抢道赢, 后置复查检出并报告失败, 不跨道喂数)。
 // 返回 true=引擎已重启(书任务接着从头重播), false=本轮已不持道/握手失败(放弃本轮)。
 bool cias_book_recover(void)
 {
     xSemaphoreTake(_g.play_mutex, portMAX_DELAY);
-    if (!(_g.cloud.is_book && _g.play == PLAY_CLOUD)) {
+    bool pending_recover = _g.cloud.book_recover_pending;
+    bool owns_book = _g.cloud.is_book &&
+                     (_g.play == PLAY_CLOUD || (pending_recover && _g.play == PLAY_IDLE));
+    if (!owns_book) {
         int p = _g.play;
         bool bk = _g.cloud.is_book;
         xSemaphoreGive(_g.play_mutex);
-        joyinside_log_warn("<CIAS> book recover 跳过: 道不在书轮(play=%d is_book=%d)", p, bk);
+        joyinside_log_warn("<CIAS> book recover 延后: 道不在书轮(play=%d is_book=%d)", p, bk);
         return false;
     }
+    // 只有真正接手恢复后才消费 pending，避免提示音在查询与 recover 之间抢道导致事件丢失。
+    _g.cloud.book_recover_pending = false;
     // 复位本地道状态(保持 is_book, 让书任务能继续); 重arm预缓冲+流头跳过, 回放会重走剥标签/静音前置。
     _g.play = PLAY_IDLE;
     _g.play_started = false;
@@ -820,10 +916,12 @@ bool cias_book_recover(void)
     _g.cloud.end_sent = false;
     _g.cloud.tts_done = false;
     _g.cloud.underrun = false;
+    _g.cloud.prompt_resume_book = false;
     _g.cloud.prebuffering = true;   // 重arm: 回放前重新预缓冲
     _g.cloud.book_skip = 0;         // 重新解析流头(ID3v2 标签)
     book_lead_len = 0;
     _g.cloud.book_lead_pending = true;
+    _g.cloud.book_resume_scan = false;
     xSemaphoreGive(_g.play_mutex);
 
     joyinside_log_info("<CIAS> book recover: 重启 US673 播放引擎(等TTS停止确认+START握手)");
@@ -846,14 +944,24 @@ bool cias_book_recover(void)
     // 报告失败让书任务停止喂数(不跨道喂)。
     xSemaphoreTake(_g.play_mutex, portMAX_DELAY);
     bool ok = started && !play_is_prompt(_g.play) && _g.cloud.is_book;
+    if (!ok && _g.cloud.is_book) _g.cloud.book_recover_pending = true;
     xSemaphoreGive(_g.play_mutex);
     if (!ok) {
-        joyinside_log_warn("<CIAS> book recover: 握手%s但道被抢占, 放弃本轮",
+        joyinside_log_warn("<CIAS> book recover: 握手%s但道被抢占/未响应, 保留pending等待重试",
                            started ? "成功" : "失败");
     } else {
         joyinside_log_info("<CIAS> book recover: 播放引擎已重启");
     }
     return ok;
+}
+
+bool cias_book_restart_pending(void)
+{
+    xSemaphoreTake(_g.play_mutex, portMAX_DELAY);
+    bool pending = _g.cloud.book_recover_pending &&
+                   _g.cloud.is_book && !play_is_prompt(_g.play);
+    xSemaphoreGive(_g.play_mutex);
+    return pending;
 }
 
 // 标记本轮下行播放是否为有声书(ESP32从CDN拉流)。开播置1、收尾/中止置0; 用于区分有声书欠载与云TTS瞬时空缓冲。
@@ -863,6 +971,9 @@ void cias_play_set_book(bool is_book)
     _g.cloud.is_book = is_book;
     _g.cloud.prebuffering = is_book;   // 有声书: 进入开播预缓冲; 退出有声书态: 清
     _g.cloud.book_lead_pending = is_book;   // 有声书本轮首块前置静音帧(消除启播/续播杂音); 退出态清零
+    _g.cloud.book_resume_scan = false;
+    _g.cloud.prompt_resume_book = false;
+    _g.cloud.book_recover_pending = false;
     if (is_book) {
         _g.cloud.book_skip = 0;              // 新一轮: 复位流头ID3v2跳过状态, 重扫流头
         book_lead_len = 0;
@@ -912,6 +1023,9 @@ void cias_play_reset_owner(void)
     _g.cloud.prebuffering = false;   // 离开有声书态: 清预缓冲, 避免残留门槛扣住后续云TTS的GET
     _g.cloud.underrun = false;
     _g.cloud.followup_mic = false;   // 唤醒打断: US673 已在录音, 撤销待免唤醒开麦
+    _g.cloud.prompt_resume_book = false;
+    _g.cloud.book_resume_scan = false;
+    _g.cloud.book_recover_pending = false;
     xSemaphoreGive(_g.play_mutex);
     // prompt任务可能正卡在"等上一提示音0x020d"(最多3s), 放行避免本次唤醒提示音被无谓串行等待。
     if (waiting_prompt) xSemaphoreGive(_g.prompt_done_sem);
@@ -973,6 +1087,7 @@ void cias_hd_block_clear(void)
     _g.cloud.end_sent = false;
     _g.cloud.parked_get = false;
     _g.cloud.followup_mic = false;   // 退出对话: 撤销待免唤醒开麦
+    _g.cloud.prompt_resume_book = false;
     drain_wdt_disarm();   // 退出对话/强制解除: 停陈旧收尾看门狗, 防其下一轮误复位
     xSemaphoreGive(_g.play_mutex);
 }
@@ -1118,9 +1233,14 @@ static void cias_prompt_task(void *arg)
         joyinside_log_info("<CIAS> prompt play: %s (%dB)", path, len);
 
         xSemaphoreTake(_g.play_mutex, portMAX_DELAY);
+        bool resume_book = _g.cloud.is_book;
+        _g.cloud.prompt_resume_book = resume_book;
+        if (resume_book) {
+            _g.cloud.prebuffering = true;
+        }
         if (_g.play == PLAY_CLOUD) {
-            // 云正在播: 丢弃当前云缓冲, 提示音抢占
-            play_ring_reset();
+            // 云TTS被提示音抢占后丢弃旧答复；有声书则保留 ring，提示音结束后从帧边界恢复。
+            if (!resume_book) play_ring_reset();
             _g.play_started = false;
         }
         // 正常上一个提示音已播完(IDLE或CLOUD); 仍处 PROMPT_* 仅在其 play-done 超时时出现, 此时也保留云缓存。
@@ -1157,11 +1277,17 @@ static void cias_prompt_task(void *arg)
             joyinside_log_warn("<CIAS> 提示音START连续无GET, US673未接受播放, 放弃回IDLE");
             xSemaphoreTake(_g.play_mutex, portMAX_DELAY);
             if (_g.play == PLAY_PROMPT_FEED) {   // 仅当仍是本次启动(未被wake/新请求改写)才复位
-                _g.play         = PLAY_IDLE;
+                bool recover_book = _g.cloud.prompt_resume_book && _g.cloud.is_book;
+                _g.play = recover_book ? PLAY_CLOUD : PLAY_IDLE;
                 _g.play_started = false;
-                _g.prompt.len   = 0;
-                _g.prompt.read  = 0;
-                play_ring_reset();               // US673没拉数据, 清掉缓存安全, 不丢正在播的音频
+                _g.prompt.len = 0;
+                _g.prompt.read = 0;
+                _g.cloud.prompt_resume_book = false;
+                if (recover_book) {
+                    _g.cloud.book_recover_pending = true;
+                } else {
+                    play_ring_reset();
+                }
             }
             xSemaphoreGive(_g.play_mutex);
         }
@@ -1216,22 +1342,44 @@ static void play_on_tts_end(void)
     case PLAY_PROMPT_STOP:
         stop_confirmed = true;   // 陈旧give无害
         break;
-    case PLAY_PROMPT_DRAIN:
-        // 提示音正常播完: 有缓存的云数据则续播, 否则置空闲
+    case PLAY_PROMPT_DRAIN: {
+        // 提示音正常播完: 书流仅在确认仍有效且完成帧对齐后恢复；普通云TTS维持原续播语义。
+        bool resume_book = _g.cloud.prompt_resume_book && _g.cloud.is_book;
+        _g.cloud.prompt_resume_book = false;
         _g.prompt.len = 0;
         _g.prompt.read = 0;
         prompt_done = true;
-        if (_g.ring.used > 0) {
+        if (resume_book && _g.ring.used > 0) {
+            if (book_ring_align_resume()) {
+                _g.play = PLAY_CLOUD;
+                _g.play_started = true;
+                // 状态提交与 START 入队保持同一临界区，避免 wake/STOP 插入陈旧恢复帧。
+                cias_message_send(BYLE_CODEC_NET_PLAY_START_CODEC, DEF_FILL, 0, NULL);
+            } else {
+                _g.play = PLAY_CLOUD;
+                _g.play_started = false;
+                _g.cloud.book_recover_pending = true;
+            }
+        } else if (resume_book) {
+            // 插播期间尚无新书数据：下一批数据重新走帧对扫描，禁止从任意字节直接续播。
+            _g.play = PLAY_IDLE;
+            _g.play_started = false;
+            _g.cloud.prebuffering = true;
+            _g.cloud.book_skip = 0;
+            _g.cloud.book_lead_pending = true;
+            _g.cloud.book_resume_scan = true;
+            book_lead_len = 0;
+        } else if (_g.ring.used > 0) {
             _g.play = PLAY_CLOUD;
             _g.play_started = true;
             start_cloud = true;
         } else {
             _g.play = PLAY_IDLE;
             _g.play_started = false;
-            // 提示音收尾后已无云缓存: 若该轮云答复已下发完(tts_done), 本轮再无音频, 解除上行抑制
             cloud_try_release_uplink();
         }
         break;
+    }
     case PLAY_PROMPT_FEED:
         // 数据尚未发完却收到结束, 视为杂散事件, 忽略
         break;
@@ -1366,6 +1514,23 @@ static void cias_command_handler(uint16_t cmd, const uint8_t *data, uint16_t len
     case BYLE_CODEC_PLAY_TTS_END:
         play_on_tts_end();
         break;
+    case BYLE_CODEC_CIAS_AT_VERSION: {
+        bool expected;
+        bool book_active;
+        xSemaphoreTake(_g.play_mutex, portMAX_DELAY);
+        expected = _g.cloud.expected_boot_report;
+        book_active = _g.cloud.is_book;
+        _g.cloud.expected_boot_report = false;
+        if (!expected && book_active) {
+            _g.cloud.book_recover_pending = true;
+        }
+        xSemaphoreGive(_g.play_mutex);
+        if (!expected) {
+            joyinside_log_warn("<CIAS> US673 中途重新初始化(0x050C)%s",
+                               book_active ? ", 有声书等待自愈" : "");
+        }
+        break;
+    }
     case BYLE_CODEC_CIAS_AUDIO_SYS_READY:
         if (_g.audio_ready_sem) xSemaphoreGive(_g.audio_ready_sem);
         break;
@@ -1611,6 +1776,12 @@ static void us673_power_gpio_init(void)
 
 void cias_us673_power_on(void)
 {
+    // 在释放电源前武装启动报告窗口，避免 0x050C 早于版本查询到达而被误判为中途重启。
+    if (_g.play_mutex) {
+        xSemaphoreTake(_g.play_mutex, portMAX_DELAY);
+        _g.cloud.expected_boot_report = true;
+        xSemaphoreGive(_g.play_mutex);
+    }
     // 新固件: US673_POWER_PIN 低=开机 / 高=关机。开机 = 一直拉低并保持。
     gpio_hold_dis(US673_POWER_PIN);         // 释放深睡电平锁存(深睡唤醒重启后 IO9 仍被 latch 在高)
     us673_power_gpio_init();
