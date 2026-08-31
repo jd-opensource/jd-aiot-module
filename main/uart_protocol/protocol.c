@@ -186,7 +186,7 @@ void protocol_write_pid(uint8_t *data, uint16_t len, void *user_data)
     offset += vendor_id_len;
     OFFSET_CHECK(offset, len);
 
-    uint8_t feature_vesrion = data[offset++];
+    uint8_t feature_version = data[offset++];
 
     uint16_t model_id = READ_U16_BE(&data[offset]);
     offset += 2;
@@ -194,11 +194,11 @@ void protocol_write_pid(uint8_t *data, uint16_t len, void *user_data)
 
     int ret = JOYINSIDE_OK;
 
-    joyinside_log_debug("Set info\n\tpid: %d, appid: %d, feature_version: %d", pid, appid, feature_vesrion);
+    joyinside_log_debug("Set info\n\tpid: %d, appid: %d, feature_version: %d", pid, appid, feature_version);
     joyinside_log_debug("\taccesskey_id(%d): %s\n", accesskey_id_len, accesskey_id);
     joyinside_log_debug("\taccesskey_secert(%d): %s\n", accesskey_secert_len, accesskey_secert);
     joyinside_log_debug("\tvendorid(%d): %s\n", vendor_id_len, vendor_id);
-    joyinside_log_debug("\tfeture_version: %d", feature_vesrion);
+    joyinside_log_debug("\tfeture_version: %d", feature_version);
     joyinside_log_debug("\tmodel_id: %d", model_id);
 
 #ifndef USE_TEST_PID
@@ -282,14 +282,14 @@ void protocol_write_pid(uint8_t *data, uint16_t len, void *user_data)
     _need_write = default_write;
     uint8_t old_version = 0;
     if (get_info_by_key(JOYINSIDE_KV_DEV_FEATURE_VERSION, (char *)&old_version, sizeof(old_version)) == JOYINSIDE_OK) {
-        if (old_version == feature_vesrion) {
+        if (old_version == feature_version) {
             _need_write = 0;
         }
     }
     if (_need_write) {
         if (set_info_by_key(JOYINSIDE_KV_DEV_FEATURE_VERSION, 
-                (char *)&feature_vesrion, sizeof(feature_vesrion)) != JOYINSIDE_OK) {
-            joyinside_log_err("Save feature_vesrion error.");
+                (char *)&feature_version, sizeof(feature_version)) != JOYINSIDE_OK) {
+            joyinside_log_err("Save feature_version error.");
             payload[0] = 0xFF;
             goto protocol_exit;
         }
@@ -297,7 +297,7 @@ void protocol_write_pid(uint8_t *data, uint16_t len, void *user_data)
     
     _need_write = default_write;
     uint16_t old_model_id = 0;
-    if (get_info_by_key(JOYINSIDE_KV_DEV_FEATURE_VERSION, (char *)&old_model_id, sizeof(old_model_id)) == JOYINSIDE_OK) {
+    if (get_info_by_key(JOYINSIDE_KV_DEV_MODEL_ID, (char *)&old_model_id, sizeof(old_model_id)) == JOYINSIDE_OK) {
         if (old_model_id == model_id) {
             _need_write = 0;
         }
@@ -358,19 +358,19 @@ void protocol_factory_reset(uint8_t *data, uint16_t len, void *user_data)
 void protocol_audio_params(uint8_t *data, uint16_t len, void *user_data)
 {
     int offset = 0, i;
-    int32_t i_gain = (int32_t)(READ_U32_BE(data+offset)); offset += 4;
+    int32_t i_gain = (int32_t)(READ_I32_BE(data+offset)); offset += 4;
     if (i_gain != 0) {
         float mic_gain = i_gain / 100.0;
         board_input_set_gain(mic_gain);
         set_info_by_key(JOYINSIDE_KV_DEV_MIC_GAIN, (char *)&mic_gain, sizeof(mic_gain));
     }
 
-    int32_t aec_params = (int32_t)(READ_U32_BE(data+offset)); offset += 4;
+    int32_t aec_params = (int32_t)(READ_I32_BE(data+offset)); offset += 4;
     prox_wakeup_rms_params params = {0x00};
     params.fcun_type = data[offset]; offset += 1;;
-    params.param1 = (int32_t)(READ_U32_BE(data+offset)); offset += 4;
-    params.param2 = (int32_t)(READ_U32_BE(data+offset)); offset += 4;
-    params.param3 = (int32_t)(READ_U32_BE(data+offset)); offset += 4;
+    params.param1 = (int32_t)(READ_I32_BE(data+offset)); offset += 4;
+    params.param2 = (int32_t)(READ_I32_BE(data+offset)); offset += 4;
+    params.param3 = (int32_t)(READ_I32_BE(data+offset)); offset += 4;
     prox_wakeup_mic_set_rms_params(&params);
 
     int8_t speaker_type = data[offset]; offset += 1;
@@ -396,7 +396,7 @@ void protocol_audio_params(uint8_t *data, uint16_t len, void *user_data)
     }
 
     uint8_t payload[1] = {0x00};
-    uart_protocol_raw_send(PROTOCOL_CMD_RESTART_RSP, payload, 1);
+    uart_protocol_raw_send(PROTOCOL_CMD_AUDIO_PARAMS_RSP, payload, 1);
 }
 
 #include "board.h"
@@ -448,19 +448,21 @@ void protocol_write_local_tone(uint8_t *data, uint16_t len, void *user_data)
     uint8_t voice_speed = data[offset++];
     uint8_t voice_volume = data[offset++];
     uint8_t role_code_len = data[offset++];
-    char *role_code = heap_caps_malloc(role_code_len, MALLOC_CAP_SPIRAM);
-    if (!role_code) {
-        joyinside_log_err("OOM at alloc role code string");
-        payload[0] = 0xFF;
-        goto protocol_write_local_tone_exit;
+    if (role_code_len > 0) {
+        char *role_code = heap_caps_malloc(role_code_len, MALLOC_CAP_SPIRAM);
+        if (!role_code) {
+            joyinside_log_err("OOM at alloc role code string");
+            payload[0] = 0xFF;
+            goto protocol_write_local_tone_exit;
+        }
+        memset(role_code, 0x00, role_code_len);
+        memcpy(role_code, &data[offset], role_code_len);
+        offset += role_code_len;
+        free(role_code);
     }
-    memset(role_code, 0x00, role_code_len);
-    memcpy(role_code, &data[offset], role_code_len);
-    offset += role_code_len;
 
 protocol_write_local_tone_exit:
     uart_protocol_raw_send(PROTOCOL_CMD_TONE_SET_RSP, payload, 1);
-
     return;
 }
 
@@ -557,7 +559,7 @@ void protocol_write_talk_status(uart_chat_status_t status)
 {
     uint8_t payload[1] = {0};
     payload[0] = status;
-    uart_protocol_send(PROTOCOL_CMD_WRITE_DIALOGUE_STATUS, PROTOCOL_CMD_WRITE_DIALOGUE_STATUS_RSP, payload, 1, PROTOCOL_CMD_RESET_NOTIFY_REQ, NULL, NULL);
+    uart_protocol_send(PROTOCOL_CMD_WRITE_DIALOGUE_STATUS, PROTOCOL_CMD_WRITE_DIALOGUE_STATUS_RSP, payload, 1, UART_PROTOCOL_DELAY_TIME, NULL, NULL);
     //uart_protocol_raw_send(PROTOCOL_CMD_WRITE_DIALOGUE_STATUS, payload, 1);
 }
 
@@ -663,17 +665,18 @@ void protocol_chat_text(uint8_t *data, uint16_t len, void *user_data)
     } 
 
     char *str = malloc(len+1);
-    if (!str) {
-        joyinside_log_err("OOM at alloc text to speech.");
-        return;
+    if (str) {
+        memcpy(str, data, len);
+        str[len] = '\0';
+        if (joyinside_cloud_text_input(str) != 0) {
+            payload[0] = 1;
+        }
+        free(str);
+    } else {
+        joyinside_log_err("OOM at in the protocol chat exit.");
+        payload[0] = 255;
     }
-    memcpy(str, data, len);
-    str[len] = '\0';
     
-    if (joyinside_cloud_text_input(str) != 0) {
-        payload[0] = 1;
-    }
-    free(str);
     uart_protocol_raw_send(PROTOCOL_CMD_CHAT_TEXT_RSP, payload, 1);
 }
 
@@ -693,11 +696,16 @@ void protocol_read_ota_start(uint8_t *data, uint16_t len, void *user_data)
     uint8_t version_len = 0;
     version_len = data[0];
     char version[XMODEM_OTA_VERSION_MAX_LEN] = {0};
-    memset(version, 0x00, version_len);
-    memcpy(version, &data[1], version_len - 1);
-
+    memset(version, 0x00, XMODEM_OTA_VERSION_MAX_LEN);
+    memcpy(version, &data[1], version_len<XMODEM_OTA_VERSION_MAX_LEN?version_len:XMODEM_OTA_VERSION_MAX_LEN-1);
     
     xiot_ota_param_t *param = heap_caps_malloc(sizeof(xiot_ota_param_t), MALLOC_CAP_SPIRAM);
+    if (!param) {
+        joyinside_log_err("OOM at alloc params in read ota start.");
+        payload[0] = READ_OTA_START_FAIL;
+        send_offset = 1;
+        goto protocol_read_ota_start_exit;
+    }
     memset(param, 0x00, sizeof(xiot_ota_param_t));
     if (get_info_by_key(JOYINSIDE_KV_MCU_OTA_PARAMS, (char *)param, sizeof(xiot_ota_param_t)) != JOYINSIDE_ERR_OK) {
         joyinside_log_err("get ota param fail");
