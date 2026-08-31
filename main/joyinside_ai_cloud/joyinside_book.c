@@ -95,6 +95,7 @@ static struct {
                                  //   ★存原始下载位置而非"下载-积压": EOF 后 recv_cb 不再调用, 存差值会冻结在
                                  //   EOF 那刻; 唤醒时现算 dl_pos-pending 才是真实播放位置。
     bool  dl_paused;             // 突发下载滞回: recv_cb 缓冲达高水位置真、book_task 消费后清零。仅 book_task 上下文读写, 无需锁。
+    bool  restart_req;           // US673 中途重启/恢复对齐失败：终止当前HTTP并从章头自愈
     bool  resume_pending;        // 唤醒中止后待续播(下面 3 串 + off 一并由 _b.lock 保护)
     char *resume_url;            // 续播上下文快照: 唤醒时锁内 strdup, resume 时移交给 _b.url(不再 strdup)
     char *resume_id;
@@ -158,6 +159,10 @@ static int book_http_recv_cb(void *param, unsigned char *buf, int len, int offse
     book_dl_ctx_t *dctx = (book_dl_ctx_t *)param;
     int sent = 0;
     while (sent < len) {
+        if (cias_book_restart_pending()) {
+            _b.restart_req = true;
+            return -1;
+        }
         if (_b.stop_req) return -1;   // 被唤醒/停播: 中止拉流
         int chunk = (len - sent) > PLAY_DATA_MAX_LEN ? PLAY_DATA_MAX_LEN : (len - sent);
         cias_send_book_data(buf + sent, chunk);   // 有声书专用: 唤醒/停播后自动丢弃残留, 不喂US673(防杂音)
@@ -353,8 +358,10 @@ static void book_task(void *arg)
 
         // 断点续传拉流: 中途断开则用 Range 从已下位置重连续拉; 连续 BOOK_DL_MAX_STALL 次无进展才放弃。
         book_dl_ctx_t dctx = { .pos = start_off, .content_len = -1 };
-        int ret = 0, stall = 0, attempts = 0, drops = 0;
+        int ret = 0, stall = 0, attempts = 0, drops = 0, restart_recovers = 0;
+        _b.restart_req = false;
         uint64_t dl_start = joyinside_get_tick_ms();
+restart_download:
         while (!_b.stop_req) {
             long before = dctx.pos;
             attempts++;
@@ -367,6 +374,35 @@ static void book_task(void *arg)
             // 本次连接结果: ret=0 干净下完; ret!=0 = 断开/失败。附本段增量/耗时/速率。
             joyinside_log_info("<BOOK-NET> GET#%d end ret=%d +%ldB in %llums (%dKB/s) pos=%ld/%d",
                     attempts, ret, seg_bytes, (unsigned long long)seg_ms, seg_kbps, dctx.pos, dctx.content_len);
+            if (_b.restart_req) {
+                _b.restart_req = false;
+                if (restart_recovers >= BOOK_RECOVER_MAX) {
+                    joyinside_log_err("<BOOK> US673重启自愈已达上限(%d), 放弃本轮", BOOK_RECOVER_MAX);
+                    _b.stop_req = true;
+                    break;
+                }
+                joyinside_log_warn("<BOOK> US673中途重启, 尝试自愈#%d: 重启播放引擎并从章头重播",
+                                   restart_recovers + 1);
+                if (cias_book_recover()) {
+                    restart_recovers++;
+                    dctx.pos = 0;
+                    _b.dl_pos = 0;
+                    stall = 0;
+                    continue;
+                }
+                if (cias_book_restart_pending()) {
+                    restart_recovers++;   // 非提示音瞬时抢道，确实完成了一次失败尝试
+                }
+                if (restart_recovers >= BOOK_RECOVER_MAX || !cias_play_is_book()) {
+                    joyinside_log_err("<BOOK> US673重启自愈失败(%d/%d), 放弃本轮",
+                                       restart_recovers, BOOK_RECOVER_MAX);
+                    _b.stop_req = true;
+                    break;
+                }
+                joyinside_log_warn("<BOOK> US673自愈被提示音/瞬时占道延后");
+                vTaskDelay(pdMS_TO_TICKS(BOOK_POLL_MS));
+                continue;
+            }
             if (ret == 0 || _b.stop_req) break;                       // 整段下完 / 被中止
             if (dctx.content_len > 0 && dctx.pos >= dctx.content_len) { ret = 0; break; }
             if (_b.dl_paused) {                                       // 突发滞回暂停(非断开): 空出网络, 等消耗到低水位再 burst
@@ -380,10 +416,38 @@ static void book_task(void *arg)
                 uint64_t idle_ms  = joyinside_get_tick_ms();   // 最后一次真实消耗时刻(仅进度刷新)
                 uint64_t last_warn = 0;                        // 15s 告警节流
                 uint64_t last_plog = 0;
-                int      recovers = 0;
+                int      recovers = 0;                          // 本次普通 no-drain episode 的恢复次数
                 while (!_b.stop_req && cias_play_pending_bytes() > BOOK_RING_LOW_WATER) {
                     long p = cias_play_pending_bytes();
                     uint64_t now = joyinside_get_tick_ms();
+                    if (cias_book_restart_pending()) {
+                        if (restart_recovers >= BOOK_RECOVER_MAX) {
+                            joyinside_log_err("<BOOK> US673重启自愈已达上限(%d), 放弃本轮", BOOK_RECOVER_MAX);
+                            _b.stop_req = true;
+                            break;
+                        }
+                        joyinside_log_warn("<BOOK> US673中途重启, 尝试自愈#%d: 重启播放引擎并从章头重播",
+                                           restart_recovers + 1);
+                        if (cias_book_recover()) {
+                            restart_recovers++;
+                            dctx.pos = 0;
+                            _b.dl_pos = 0;
+                            stall = 0;
+                            idle_ms = now;
+                            last_warn = now;
+                            last_plog = 0;
+                            break;
+                        }
+                        if (cias_book_restart_pending()) restart_recovers++;
+                        if (restart_recovers >= BOOK_RECOVER_MAX || !cias_play_is_book()) {
+                            joyinside_log_err("<BOOK> US673重启自愈失败(%d/%d), 放弃本轮",
+                                               restart_recovers, BOOK_RECOVER_MAX);
+                            _b.stop_req = true;
+                            break;
+                        }
+                        vTaskDelay(pdMS_TO_TICKS(BOOK_POLL_MS));
+                        continue;
+                    }
                     if (p < idle_ref) {                              // 有消耗: 刷新基线
                         idle_ref = p; idle_ms = now;
                     } else if (now - idle_ms >= BOOK_IDLE_NODRAIN_MS && now - last_warn >= BOOK_IDLE_NODRAIN_MS) {
@@ -396,13 +460,20 @@ static void book_task(void *arg)
                     // 硬超时自愈: 60s 缓冲没任何真实消耗 → 重启 US673 播放引擎 + 从头重播本章。
                     //   ★从头而非精确断点: 卡死点常落在 ID3v2 标签中间流头, 精确续播会重喂标签残留再卡;
                     //   标签只几KB, 重下载代价近零, 驱动会重新剥除(book_lead_feed)。
-                    if (recovers < BOOK_RECOVER_MAX && now - idle_ms >= BOOK_IDLE_RECOVER_MS) {
+                    if (now - idle_ms >= BOOK_IDLE_RECOVER_MS) {
+                        if (recovers >= BOOK_RECOVER_MAX) {
+                            joyinside_log_err("<BOOK> idle no-drain 自愈已达上限(%d), 放弃本轮", BOOK_RECOVER_MAX);
+                            _b.stop_req = true;
+                            break;
+                        }
                         recovers++;
                         joyinside_log_warn("<BOOK> idle no-drain %llums, 自愈#%d: 重启US673播放引擎并从头重播本章",
                                            (unsigned long long)(now - idle_ms), recovers);
                         if (cias_book_recover()) {
-                            dctx.pos  = 0;                           // 从头重播
-                            idle_ms   = now;                         // 重播复位 no-drain 计时
+                            dctx.pos = 0;
+                            _b.dl_pos = 0;
+                            stall = 0;
+                            idle_ms = now;
                             last_warn = now;
                             last_plog = 0;
                             break;                                   // 出 idle 环 → 外层 while 从 pos=0 重新 GET
@@ -469,7 +540,35 @@ static void book_task(void *arg)
             //   EOF 时仍缓冲在 ring 里的尾段(可达数十秒)。
             joyinside_log_info("<BOOK> download EOF, draining US673");
             cias_cloud_tts_done();
-            book_wait_until(false, BOOK_DRAIN_WAIT_MS);
+            uint64_t drain_start = joyinside_get_tick_ms();
+            bool restart_drain = false;
+            while (!_b.stop_req && cias_play_is_active() &&
+                   joyinside_get_tick_ms() - drain_start < BOOK_DRAIN_WAIT_MS) {
+                if (cias_book_restart_pending()) {
+                    if (restart_recovers >= BOOK_RECOVER_MAX) {
+                        joyinside_log_err("<BOOK> EOF排空期 US673自愈已达上限(%d)", BOOK_RECOVER_MAX);
+                        _b.stop_req = true;
+                        break;
+                    }
+                    joyinside_log_warn("<BOOK> EOF排空期检测到US673重启, 尝试自愈#%d", restart_recovers + 1);
+                    if (cias_book_recover()) {
+                        restart_recovers++;
+                        dctx.pos = 0;
+                        _b.dl_pos = 0;
+                        stall = 0;
+                        ret = -1;
+                        restart_drain = true;
+                        break;
+                    }
+                    if (cias_book_restart_pending()) restart_recovers++;
+                    if (restart_recovers >= BOOK_RECOVER_MAX || !cias_play_is_book()) {
+                        _b.stop_req = true;
+                        break;
+                    }
+                }
+                vTaskDelay(pdMS_TO_TICKS(BOOK_POLL_MS));
+            }
+            if (restart_drain) goto restart_download;
             if (_b.stop_by_wake) {
                 // ★排空期被唤醒打断: 同 abort 分支, 通道已被新会话接管, 绝不上报 STOP,
                 //   交智能体据用户语音意图决定(停/续/下一章)。深缓冲+burst 下下载早完、排空期长, 唤醒极易落此处,
