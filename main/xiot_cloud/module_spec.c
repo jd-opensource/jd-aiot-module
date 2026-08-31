@@ -101,7 +101,7 @@ static void service_timer_prop_val_set(int piid, xiot_prop_val_t *val)
         props->vals[2].type = XIOT_PROPERTY_TYPE_BOOL;
         props->vals[2].u = timer_prop->valid;
 
-        props->infos[3].piid = SRV_TIMER_PROP_COUNTDONW_TIMER_ID;
+        props->infos[3].piid = SRV_TIMER_PROP_COUNTDOWN_TIMER_ID;
         props->vals[3].type = XIOT_PROPERTY_TYPE_UINT32;
         props->vals[3].u = timer_prop->countdown_sec;
     } else {
@@ -146,7 +146,7 @@ void service_timer_notify()
         infos[i].siid = SRV_TIMER_ID;
         infos[i].piid = i + SRV_TIMER_PROP_TIMER_1_ID;
         if (i == (info_cnt-1)) {
-            infos[i].piid = SRV_TIMER_PROP_COUNTDONW_TIMER_ID;            
+            infos[i].piid = SRV_TIMER_PROP_COUNTDOWN_TIMER_ID;            
         }
         service_timer_prop_val_set(infos[i].piid, vals + i);
     }  
@@ -314,7 +314,7 @@ static void timer_combination_write(int piid, xiot_props_t *props)
 
 void service_timer_write(int piid, xiot_prop_val_t *val, xiot_prop_result_t *result)
 {
-    if ((piid == SRV_TIMER_PROP_COUNTDONW_TIMER_ID) || 
+    if ((piid == SRV_TIMER_PROP_COUNTDOWN_TIMER_ID) || 
         (piid >= SRV_TIMER_PROP_TIMER_1_ID && piid <= SRV_TIMER_PROP_TIMER_24_ID)) {
         if (val->type != XIOT_PROPERTY_TYPE_COMBINATION) {
             result->status = -1;

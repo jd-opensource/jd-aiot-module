@@ -145,7 +145,7 @@ int timer_props_reset(void)
 int device_set_timer(uint32_t piid, uint32_t timestamp, uint32_t countdown_sec, bool on_off, bool valid)
 {
     timer_task_t *task = NULL;
-    if (piid == SRV_TIMER_PROP_COUNTDONW_TIMER_ID) {
+    if (piid == SRV_TIMER_PROP_COUNTDOWN_TIMER_ID) {
         delete_oneshot_task(timer_props[TIMER_PROP_MAX_NUM - 1].timer_id);
         timer_props[TIMER_PROP_MAX_NUM - 1].is_countdown = true;
         timer_props[TIMER_PROP_MAX_NUM - 1].timestamp_sec = timestamp;
@@ -196,7 +196,7 @@ timer_prop_t *device_get_timer(uint32_t piid)
 {
     if ((piid <= SRV_TIMER_PROP_TIMER_24_ID) && (piid >= SRV_TIMER_PROP_TIMER_1_ID)) {
         return &timer_props[piid - SRV_TIMER_PROP_TIMER_1_ID];
-    } else if (piid == SRV_TIMER_PROP_COUNTDONW_TIMER_ID) {
+    } else if (piid == SRV_TIMER_PROP_COUNTDOWN_TIMER_ID) {
         return &timer_props[TIMER_PROP_MAX_NUM - 1];
     } else {
         return NULL;
