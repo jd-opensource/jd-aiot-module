@@ -407,7 +407,7 @@ class VirtualLogView(tk.Canvas):
     def _consume_pending(self):
         n = min(len(self._pending), MAX_PER_TICK)
         batch = [self._pending.popleft() for _ in range(n)]
-        was_at_bottom = self._autoscroll and self.at_bottom
+        follow_bottom = self._autoscroll
         start = len(self._levels)
         self._levels.extend(level for level, _ in batch)
         self._texts.extend(text for _, text in batch)
@@ -421,7 +421,7 @@ class VirtualLogView(tk.Canvas):
             self._visible.append(idx)
             if self._search_lower and self._search_lower in text.lower():
                 self._search_matches.append(len(self._visible) - 1)
-        if was_at_bottom:
+        if follow_bottom:
             self._top, self._top_seg = self._bottom_position()
         self._sync_scrollbar()
 

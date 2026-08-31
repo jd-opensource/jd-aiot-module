@@ -121,10 +121,10 @@ TOOL_BG = "#6fa8dc"      # 编译/烧录按钮: 蓝青
 TOOL_ACTIVE = "#8fd7ff"
 
 # ── 间距系统: 8pt 网格 (garden-skills craft-quality 纪律: 同类元素间距必须同档) ──
-SP_1 = 4    # 紧凑: 控件内文字与边、相邻小控件
-SP_2 = 8    # 常规: 控件间默认间距
-SP_3 = 12   # 区块: 同区组内分块
-SP_4 = 16   # 分区: 不同功能区之间
+SP_1 = 5    # 紧凑: 控件内文字与边、相邻小控件
+SP_2 = 10   # 常规: 控件间默认间距
+SP_3 = 14   # 区块: 同区组内分块
+SP_4 = 18   # 分区: 不同功能区之间
 SP_5 = 24   # 大留白: 页面级分区
 
 # ── 字体层级 (≤2 family: 等宽 Consolas 用于日志/数据, 系统无衬线用于标签/按钮) ──
@@ -183,8 +183,20 @@ def _load_palette():
     g["LOOP_ACTIVE"] = c["warn"]
     g["TOOL_BG"] = c["elevated"]
     g["TOOL_ACTIVE"] = c["border"]
-# 工程根 = tools/serial_monitor 的上两级
-PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+def _default_project_root():
+    """从源码或 exe 位置向上查找 ESP-IDF 工程根。"""
+    base = os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else os.path.dirname(os.path.abspath(__file__))
+    path = os.path.abspath(base)
+    while True:
+        if os.path.isfile(os.path.join(path, "CMakeLists.txt")) and os.path.isdir(os.path.join(path, "main")):
+            return path
+        parent = os.path.dirname(path)
+        if parent == path:
+            return os.path.abspath(os.path.join(base, "..", ".."))
+        path = parent
+
+
+PROJECT_ROOT = _default_project_root()
 # ESP-IDF PowerShell profile: dot-source 后一次性设好 IDF_PATH/venv/ninja 并提供 idf.py
 IDF_PROFILE = r"C:\Espressif\tools\Microsoft.v5.5.4.PowerShell_profile.ps1"
 TOOL_LABEL = {"build": "编译", "flash": "烧录", "buildflash": "编译+烧录"}
@@ -448,6 +460,7 @@ class SerialPage(tk.Frame):
         self.autoscroll_var = tk.BooleanVar(value=True)
         self.reset_on_connect_var = tk.BooleanVar(value=False)  # 默认连接不复位
         self.search_var = tk.StringVar(value="")
+        self.project_root_var = tk.StringVar(value="")  # 留空使用默认工程目录
         self.only_match_var = tk.BooleanVar(value=False)  # 搜索是否只显示匹配行(旧行为)
 
         # ── 搜索状态 ──
@@ -780,6 +793,18 @@ class SerialPage(tk.Frame):
         self.flash_btn.pack(side=tk.RIGHT, padx=SP_1)
         self.build_btn = mktoolbtn("编译", "build", 6)
         self.build_btn.pack(side=tk.RIGHT, padx=SP_1)
+
+        project_bar = tk.Frame(parent, bg=PANEL_BG, padx=SP_2, pady=SP_1)
+        project_bar.pack(fill=tk.X, padx=SP_3, pady=(0, SP_1))
+        mklabel(project_bar, "工程目录:").pack(side=tk.LEFT)
+        self.project_root_entry = tk.Entry(
+            project_bar, textvariable=self.project_root_var,
+            bg=ENTRY_BG, fg=FG_COLOR, insertbackground=FG_COLOR,
+            relief=tk.FLAT, highlightthickness=1,
+            highlightbackground=ENTRY_BORDER, highlightcolor=ENTRY_BORDER_FOCUS)
+        self.project_root_entry.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=SP_1, ipady=1)
+        mkbtn(project_bar, "选择目录", self._choose_project_root, width=8).pack(side=tk.LEFT)
+        mklabel(project_bar, "留空使用默认目录").pack(side=tk.LEFT, padx=(SP_2, 0))
 
         # 当前日志文件 (名称可选中复制 / 一键复制完整路径)
         loginfo = tk.Frame(parent, bg=PANEL_BG, padx=SP_2, pady=SP_1)
@@ -1639,6 +1664,16 @@ class SerialPage(tk.Frame):
         self._stop()
 
     # ================================================================ 编译/烧录
+    def _choose_project_root(self):
+        current = self.project_root_var.get().strip() or PROJECT_ROOT
+        path = filedialog.askdirectory(title="选择 ESP-IDF 工程目录", initialdir=current)
+        if path:
+            self.project_root_var.set(os.path.normpath(path))
+
+    def _get_project_root(self):
+        path = self.project_root_var.get().strip()
+        return os.path.abspath(os.path.expanduser(path)) if path else PROJECT_ROOT
+
     def _run_tool(self, kind):
         """启动 编译/烧录/编译+烧录 子进程 (后台线程, 输出流式进日志)。
         烧录类任务需要串口, 而监视器正占着口 -> 先自动断开, 烧完再自动重连。"""
@@ -1650,6 +1685,11 @@ class SerialPage(tk.Frame):
             return
         if self._factory_running:
             self._emit_monitor("!! 产测进行中, 请稍候")
+            return
+        project_root = self._get_project_root()
+        if not os.path.isfile(os.path.join(project_root, "CMakeLists.txt")):
+            self._emit_monitor(f"!! 不是 ESP-IDF 工程目录: {project_root}")
+            messagebox.showwarning("工程目录", "所选目录中没有 CMakeLists.txt，请重新选择工程根目录。")
             return
         need_port = kind in ("flash", "buildflash")
         port = self.port_cb.get().strip() or (detect_esp32_port() or "")
@@ -1667,7 +1707,7 @@ class SerialPage(tk.Frame):
             self.connect_btn.config(state=tk.DISABLED)
 
         cmd = self._tool_cmd(kind, port)
-        threading.Thread(target=self._tool_worker, args=(kind, cmd), daemon=True).start()
+        threading.Thread(target=self._tool_worker, args=(kind, cmd, project_root), daemon=True).start()
 
     def _tool_cmd(self, kind, port):
         prof = f". '{IDF_PROFILE}'; "
@@ -1677,14 +1717,14 @@ class SerialPage(tk.Frame):
             return prof + f"idf.py -p {port} flash"
         return prof + f"idf.py -p {port} build flash"   # buildflash: 显式先编译再烧
 
-    def _tool_worker(self, kind, cmd):
+    def _tool_worker(self, kind, cmd, project_root):
         label = TOOL_LABEL[kind]
-        self.q.put(("MONMSG", f"=== 开始{label}  (cwd={PROJECT_ROOT}) ==="))
+        self.q.put(("MONMSG", f"=== 开始{label}  (cwd={project_root}) ==="))
         try:
             flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
             proc = subprocess.Popen(
                 ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", cmd],
-                cwd=PROJECT_ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                cwd=project_root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                 text=True, encoding="utf-8", errors="replace", bufsize=1, creationflags=flags)
             for line in proc.stdout:
                 self.q.put(("MONMSG", line.rstrip("\r\n")))

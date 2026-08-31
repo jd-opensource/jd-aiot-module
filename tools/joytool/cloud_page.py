@@ -8,6 +8,7 @@ JOYTOOL JOYINSIDE 页 —— 模拟 ESP32 连接 JOYINSIDE AI 对话云。
 """
 
 import os
+import re
 import sys
 import json
 import queue
@@ -26,6 +27,19 @@ from joyinside.joyinside_client import JoyinsideClient
 REFRESH_MS = 50
 LOG_MAX_LINES = 8000
 MAX_VIEW_LINES = 6000
+
+
+def _synth_output_path(out_dir, text):
+    """按合成文本生成不冲突的 mp3 文件路径。"""
+    name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", text).strip().rstrip(" .") or "tts"
+    stem = name[:-4] if name.lower().endswith(".mp3") else name
+    path = os.path.join(out_dir, stem + ".mp3")
+    index = 2
+    while os.path.exists(path):
+        path = os.path.join(out_dir, f"{stem}_{index}.mp3")
+        index += 1
+    return path
+
 
 # 边收边播预缓冲: 收集到该字节数 (约 2.5s mp3) 才开始播放。
 # 太小 -> SDL 读到文件 EOF 提前停, 重启会重复开头; 太大 -> 首字延迟升高。
@@ -305,8 +319,9 @@ class CloudPage(tk.Frame):
         self._synth_active = False      # 合成模式中 (BINARY 帧写入文件而非播放)
         self._synth_queue = []          # 批量队列
         self._synth_buf = bytearray()   # 当前条音频
+        self._synth_text = ""           # 当前条文本，用作输出文件名
         self._synth_seq = 0             # 当前条序号
-        self._synth_completed = False   # 当前条是否已收尾 (防 TTS_COMPLETE/COMPLETE 双触发)
+        self._synth_completed = False   # 当前条是否已收尾
         self._synth_last_ts = 0.0       # 最近一帧时间 (超时兜底)
         self._last_synth_path = ""      # 试听用
         self._mp3_dir = os.path.join(cfg_mod.app_dir(), "mp3")
@@ -323,42 +338,27 @@ class CloudPage(tk.Frame):
     # UI
     # =====================================================================
     def _setup_style(self):
-        """分区配色主题 (对齐 theme): 连接区=青, 对话区=绿, 合成区=紫, 日志区=橙。"""
+        """统一云模拟页的蓝灰主题。"""
         try:
-            theme.apply_style(self)   # 通用深色/浅色 ttk 样式
+            theme.apply_style(self)
             style = ttk.Style(self)
             c = theme.colors()
-            # ---- 连接区: 青 (teal) ----
-            style.configure("Teal.TButton", background="#0f9d8e", foreground="white",
-                            font=("Microsoft YaHei UI", 9, "bold"), padding=(14, 5))
-            style.map("Teal.TButton",
-                      background=[("active", "#0c8578"), ("disabled", c["card"])],
-                      foreground=[("disabled", c["muted"])])
-            style.configure("Con.TLabelframe", bordercolor="#2a6f68")
-            style.configure("Con.TLabelframe.Label", foreground="#2fd1c1")
-            # ---- 对话区: 绿 ----
-            style.configure("Green.TButton", background="#2e9e4f", foreground="white",
-                            font=("Microsoft YaHei UI", 9, "bold"), padding=(14, 5))
-            style.map("Green.TButton",
-                      background=[("active", "#268a45"), ("disabled", c["card"])],
-                      foreground=[("disabled", c["muted"])])
-            style.configure("Chat.TLabelframe", bordercolor="#2a5f3f")
-            style.configure("Chat.TLabelframe.Label", foreground="#3ecf7e")
-            # ---- 合成区: 紫 ----
-            style.configure("Purple.TButton", background="#7c4dff", foreground="white",
-                            font=("Microsoft YaHei UI", 9, "bold"), padding=(12, 5))
-            style.map("Purple.TButton",
-                      background=[("active", "#6a3ef0"), ("disabled", c["card"])],
-                      foreground=[("disabled", c["muted"])])
-            style.configure("Synth.TLabelframe", bordercolor="#5b4a9e")
-            style.configure("Synth.TLabelframe.Label", foreground="#b09cff")
-            # ---- 日志区: 橙 ----
-            style.configure("Log.TLabelframe", bordercolor="#7a5a2e")
-            style.configure("Log.TLabelframe.Label", foreground="#f0b53d")
+            for name in ("Teal.TButton", "Green.TButton", "Purple.TButton"):
+                style.configure(name, background=c["accent"], foreground=c["accent_fg"],
+                                font=theme.F["body_b"], padding=(16, 7))
+                style.map(name,
+                          background=[("active", c["accent_hover"]),
+                                      ("pressed", c["accent_hover"]),
+                                      ("disabled", c["accent_soft"])],
+                          foreground=[("disabled", c["muted"])])
+            for name in ("Con.TLabelframe", "Chat.TLabelframe",
+                         "Synth.TLabelframe", "Log.TLabelframe"):
+                style.configure(name, bordercolor=c["border"])
+                style.configure(name + ".Label", foreground=c["accent"])
             style.map("TNotebook.Tab",
                       background=[("selected", c["card"])],
-                      foreground=[("selected", "#f0b53d")],
-                      bordercolor=[("selected", "#f0b53d")])
+                      foreground=[("selected", c["accent"])],
+                      bordercolor=[("selected", c["accent"])])
         except Exception:
             pass
 
@@ -366,22 +366,22 @@ class CloudPage(tk.Frame):
         c = theme.colors()
         # 顶部: 凭据区 (可折叠) + 连接控制
         top = ttk.Frame(self)
-        top.pack(side=tk.TOP, fill=tk.X, padx=6, pady=4)
+        top.pack(side=tk.TOP, fill=tk.X, padx=10, pady=(10, 6))
         self._build_credential_area(top)
 
         # 中部: 文字对话框
         mid = ttk.Frame(self)
-        mid.pack(side=tk.TOP, fill=tk.X, padx=6, pady=4)
+        mid.pack(side=tk.TOP, fill=tk.X, padx=10, pady=6)
         self._build_chat_area(mid)
 
         # 中部偏下: TTS 合成区
         syn = ttk.Frame(self)
-        syn.pack(side=tk.TOP, fill=tk.X, padx=6, pady=4)
+        syn.pack(side=tk.TOP, fill=tk.X, padx=10, pady=6)
         self._build_synth_area(syn)
 
-        # 底部: 日志区 (占大头, 橙色标签)
+        # 底部日志区
         log = ttk.Labelframe(self, text="日志", style="Log.TLabelframe")
-        log.pack(side=tk.TOP, fill=tk.BOTH, expand=True, padx=6, pady=(2, 4))
+        log.pack(side=tk.TOP, fill=tk.BOTH, expand=True, padx=10, pady=(6, 10))
         self._build_log_area(log)
 
         # 状态栏 (背景色表示连接状态: 绿=已连接/就绪, 黄=连接中, 红=错误)
@@ -394,7 +394,7 @@ class CloudPage(tk.Frame):
 
     # ---- 凭据区 (折叠) + 连接按钮 ---------------------------------------
     def _build_credential_area(self, parent):
-        # 第一行: 连接控制 (青色主题)
+        # 第一行: 连接控制
         ctrl = ttk.Frame(parent)
         ctrl.pack(fill=tk.X)
         self.connect_btn = ttk.Button(ctrl, text="连接", style="Teal.TButton",
@@ -412,7 +412,7 @@ class CloudPage(tk.Frame):
         ttk.Checkbutton(ctrl, text="显示凭据", variable=self._cred_visible,
                         command=self._toggle_creds).pack(side=tk.RIGHT, padx=6)
 
-        # 凭据面板 (默认隐藏, 青色边框)
+        # 凭据面板
         self.cred_frame = ttk.LabelFrame(parent, text="JOYINSIDE 凭据",
                                          style="Con.TLabelframe")
         self.joy_entries = {}
@@ -473,7 +473,7 @@ class CloudPage(tk.Frame):
 
     # ---- 文字对话框 ------------------------------------------------------
     def _build_chat_area(self, parent):
-        # 绿色主题: 对话区
+        # 文字对话区
         f = ttk.LabelFrame(parent, text="💬 文字对话 (回车发送, Shift+回车换行)",
                            style="Chat.TLabelframe")
         f.pack(fill=tk.X)
@@ -485,7 +485,7 @@ class CloudPage(tk.Frame):
                                   insertbackground=theme.get("text"),
                                   relief=tk.FLAT, bd=1, highlightthickness=1,
                                   highlightbackground=theme.get("border"),
-                                  highlightcolor="#3ecf7e")
+                                  highlightcolor=theme.get("accent"))
         self.text_input.pack(side=tk.LEFT, fill=tk.X, expand=True)
         # 回车发送 (Shift+回车换行)
         self.text_input.bind("<Return>", self._on_text_return)
@@ -505,7 +505,7 @@ class CloudPage(tk.Frame):
 
     # ---- TTS 合成区 (请求音频合成) ---------------------------------------
     def _build_synth_area(self, parent):
-        # 紫色主题: TTS 合成区
+        # TTS 合成区
         f = ttk.LabelFrame(parent, text="🎙 TTS 合成 (结果保存到 mp3/ 目录)",
                            style="Synth.TLabelframe")
         f.pack(fill=tk.X)
@@ -515,7 +515,7 @@ class CloudPage(tk.Frame):
                                   insertbackground=theme.get("text"),
                                   relief=tk.FLAT, bd=1, highlightthickness=1,
                                   highlightbackground=theme.get("border"),
-                                  highlightcolor="#b09cff")
+                                  highlightcolor=theme.get("accent"))
         self.synth_text.pack(fill=tk.X, padx=6, pady=(6, 2))
         ttk.Label(f, text="批量合成: 每行一条文本, 逐条合成保存",
                   foreground=theme.get("muted")).pack(anchor=tk.W, padx=6)
@@ -562,7 +562,7 @@ class CloudPage(tk.Frame):
         ttk.Button(btns, text="试听", command=self._on_synth_preview).pack(side=tk.LEFT)
         self.synth_status_var = tk.StringVar(value="")
         ttk.Label(btns, textvariable=self.synth_status_var,
-                  foreground="#b09cff").pack(side=tk.LEFT, padx=8)
+                  foreground=theme.get("accent")).pack(side=tk.LEFT, padx=8)
 
     def _synth_read_params(self):
         import re as _re
@@ -612,6 +612,7 @@ class CloudPage(tk.Frame):
             self._log("对话", "sys", "合成完成, 文件目录: %s" % self._mp3_dir)
             return
         text = self._synth_queue.pop(0)
+        self._synth_text = text
         self._synth_seq += 1
         self._synth_active = True
         self._synth_completed = False
@@ -630,8 +631,7 @@ class CloudPage(tk.Frame):
         self.synth_status_var.set("合成中 %d: %s ..." % (self._synth_seq, text[:18]))
 
     def _synth_finish_current(self):
-        """当前条收尾: 保存 mp3 -> 下一条。TTS_COMPLETE/COMPLETE/超时都会调,
-        _synth_completed 防重复。"""
+        """当前条收尾: 保存 mp3 -> 下一条。TTS_COMPLETE/超时都会调用。"""
         if not self._synth_active or self._synth_completed:
             return
         self._synth_completed = True
@@ -643,8 +643,8 @@ class CloudPage(tk.Frame):
             os.makedirs(self._mp3_dir, exist_ok=True)
         except Exception:
             pass
-        name = "tts_%s_%03d.mp3" % (datetime.datetime.now().strftime("%Y%m%d_%H%M%S"), self._synth_seq)
-        path = os.path.join(self._mp3_dir, name)
+        path = _synth_output_path(self._mp3_dir, self._synth_text)
+        name = os.path.basename(path)
         try:
             with open(path, "wb") as f:
                 f.write(bytes(self._synth_buf))
@@ -924,14 +924,13 @@ class CloudPage(tk.Frame):
                 if self._book and not self._book.get("started"):
                     self._start_book()
         elif ct == "EVENT" and et == "COMPLETE":
-            self._reply_inflight = False
             if self._synth_active:
-                self._synth_finish_current()   # 合成模式兜底 (TTS_COMPLETE 未触发时)
-            else:
-                # 兜底: 音频晚到 (TTS_COMPLETE 时还没收完) 的情况在此补播
-                if self.player.play():
-                    self._log("对话", "sys", "(TTS 音频播放中 ...)")
-                self._set_status("🟢 会话就绪, 可以发文字了", "ok")
+                return  # 合成只由 TTS_COMPLETE 或超时收尾
+            self._reply_inflight = False
+            # 兜底: 音频晚到 (TTS_COMPLETE 时还没收完) 的情况在此补播
+            if self.player.play():
+                self._log("对话", "sys", "(TTS 音频播放中 ...)")
+            self._set_status("🟢 会话就绪, 可以发文字了", "ok")
         elif ct == "EVENT" and et == "CALL_AGENT_INTERRUPTED":
             self._log("对话", "sys", "-- AI 回复被打断 (服务端) --")
         elif ct == "EVENT" and et == "INTERRUPT":
@@ -1132,10 +1131,12 @@ class CloudPage(tk.Frame):
         c = theme.colors()
         for txt in (self.text_input, self.synth_text):
             txt.config(bg=c["elevated"], fg=c["text"], insertbackground=c["text"],
-                       highlightbackground=c["border"])
+                       highlightbackground=c["border"], highlightcolor=c["accent"])
         for txt in self.log_tabs.values():
             txt.config(bg=c["card"], fg=c["text"], insertbackground=c["text"],
                        selectbackground=c["select"], selectforeground=c["text"])
+        self.log_tabs["对话"].tag_config("me", foreground=c["info"])
+        self.log_tabs["对话"].tag_config("ai", foreground=c["ok"])
         self.log_tabs["对话"].tag_config("sys", foreground=c["muted"])
         self.status_label.config(bg=c["status_bg"], fg=c["muted"])
 

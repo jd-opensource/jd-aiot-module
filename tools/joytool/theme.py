@@ -49,32 +49,32 @@ LEVEL_LABEL = {
 THEMES = {
     "dark": {
         "label": "深色",
-        # 中性灰阶 (5 层抬升)
-        "bg":       "#0d1016",   # 内容区页面底
-        "panel":    "#12161f",   # 侧边栏
-        "card":     "#161b26",   # 卡片 / 工具区
-        "elevated": "#1b2130",   # 输入框 / 悬浮
-        "border":   "#252c3b",   # 边框
-        "text":     "#e7ecf5",   # 主文字
-        "muted":    "#8b96a8",   # 次要文字
-        "faint":    "#5a6474",   # 更弱
+        # 深色蓝灰层级
+        "bg":       "#0b1120",   # 页面底色
+        "panel":    "#0f172a",   # 导航与状态区
+        "card":     "#131d30",   # 卡片与工具区
+        "elevated": "#1b283d",   # 输入框与悬浮层
+        "border":   "#2b3a52",   # 分隔边框
+        "text":     "#e6edf7",   # 主文字
+        "muted":    "#94a3b8",   # 次要文字
+        "faint":    "#64748b",   # 弱提示
         # 主色 + 语义色
-        "accent":      "#4d7cfe",
-        "accent_hover": "#6b92ff",
+        "accent":      "#3b82f6",
+        "accent_hover": "#60a5fa",
         "accent_fg":   "#ffffff",
-        "accent_soft": "#22315a",
-        "ok":          "#31c48d",
-        "ok_soft":     "#143a30",
-        "warn":        "#f0b53d",
-        "warn_soft":   "#423418",
-        "danger":      "#f25f5c",
-        "danger_soft": "#431f24",
-        "info":        "#5ab0ff",
-        "on_accent":   "#0d1016",
-        "select":      "#253147",
-        "status_bg":   "#12161f",
-        "nav_active_bg": "#1a2130",
-        "nav_active_bar": "#4d7cfe",
+        "accent_soft": "#172f55",
+        "ok":          "#34d399",
+        "ok_soft":     "#12382f",
+        "warn":        "#fbbf24",
+        "warn_soft":   "#3d3015",
+        "danger":      "#fb7185",
+        "danger_soft": "#421e2a",
+        "info":        "#38bdf8",
+        "on_accent":   "#ffffff",
+        "select":      "#1e3a5f",
+        "status_bg":   "#0f172a",
+        "nav_active_bg": "#17233a",
+        "nav_active_bar": "#3b82f6",
     },
     "light": {
         "label": "浅色",
@@ -127,8 +127,8 @@ def level_colors():
     """日志等级颜色 (深底亮字 / 浅底深字)。"""
     if _current == "dark":
         return {
-            "V": "#8b96a8", "D": "#5ab0ff", "I": "#31c48d",
-            "W": "#f0b53d", "E": "#f25f5c", "RAW": "#e7ecf5",
+            "V": "#94a3b8", "D": "#38bdf8", "I": "#34d399",
+            "W": "#fbbf24", "E": "#fb7185", "RAW": "#e6edf7",
         }
     return {
         "V": "#8b96a8", "D": "#2f7fd0", "I": "#179e6f",
@@ -137,7 +137,7 @@ def level_colors():
 
 
 def mon_color():
-    return "#c4a6ff" if _current == "dark" else "#7c5cd6"
+    return "#a78bfa" if _current == "dark" else "#7c5cd6"
 
 
 def level_color(lv):
@@ -192,11 +192,11 @@ def apply_style(root):
     # 输入框 / 下拉
     s.configure("TEntry", fieldbackground=c["elevated"], foreground=c["text"],
                 insertcolor=c["text"], bordercolor=c["border"],
-                lightcolor=c["border"], darkcolor=c["border"], padding=(6, 4))
+                lightcolor=c["border"], darkcolor=c["border"], padding=(8, 5))
     s.map("TEntry", bordercolor=[("focus", c["accent"])], lightcolor=[("focus", c["accent"])])
     s.configure("TCombobox", fieldbackground=c["elevated"], foreground=c["text"],
                 background=c["card"], arrowcolor=c["muted"], bordercolor=c["border"],
-                lightcolor=c["border"], darkcolor=c["border"], padding=(6, 4))
+                lightcolor=c["border"], darkcolor=c["border"], padding=(8, 5))
     s.map("TCombobox",
           fieldbackground=[("readonly", c["elevated"])],
           selectbackground=[("readonly", c["elevated"])],
@@ -206,7 +206,7 @@ def apply_style(root):
     # 按钮 (通用)
     s.configure("TButton", background=c["card"], foreground=c["text"],
                 bordercolor=c["border"], lightcolor=c["card"], darkcolor=c["card"],
-                padding=(12, 6), focusthickness=0, focuscolor=c["card"])
+                padding=(14, 7), focusthickness=0, focuscolor=c["card"])
     s.map("TButton",
           background=[("active", c["elevated"]), ("pressed", c["elevated"]),
                       ("disabled", c["card"])],
@@ -256,7 +256,7 @@ def apply_style(root):
     # 表格
     s.configure("Treeview", background=c["card"], fieldbackground=c["card"],
                 foreground=c["text"], bordercolor=c["border"],
-                lightcolor=c["card"], darkcolor=c["card"], rowheight=26)
+                lightcolor=c["card"], darkcolor=c["card"], rowheight=28)
     s.map("Treeview",
           background=[("selected", c["select"])],
           foreground=[("selected", c["text"])])
@@ -268,7 +268,7 @@ def apply_style(root):
     s.configure("TNotebook", background=c["bg"], bordercolor=c["border"],
                 tabmargins=(4, 4, 4, 0))
     s.configure("TNotebook.Tab", background=c["card"], foreground=c["muted"],
-                bordercolor=c["card"], padding=(14, 6), font=F["body"])
+                bordercolor=c["card"], padding=(16, 8), font=F["body"])
     s.map("TNotebook.Tab",
           background=[("selected", c["card"])],
           foreground=[("selected", c["accent"])],
@@ -276,7 +276,7 @@ def apply_style(root):
 
     # 分组框
     s.configure("TLabelframe", background=c["card"], bordercolor=c["border"],
-                relief="solid")
+                relief="solid", padding=(8, 6))
     s.configure("TLabelframe.Label", background=c["card"], foreground=c["muted"],
                 font=F["label_b"])
 
