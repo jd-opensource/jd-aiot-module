@@ -353,7 +353,7 @@ void service_devinfo_notify()
     }
     xiot_prop_val_t *vals = heap_caps_malloc((devinfo_prop_count) * sizeof(xiot_prop_val_t), MALLOC_CAP_SPIRAM);
     if (!vals) {
-        free(vals);
+        free(infos);
         return;
     }
     memset(infos, 0, devinfo_prop_count * sizeof(xiot_prop_info_t));
@@ -428,7 +428,7 @@ void service_wifi_notify()
     }
     xiot_prop_val_t *vals = heap_caps_malloc((wifi_porp_count) * sizeof(xiot_prop_val_t), MALLOC_CAP_SPIRAM);
     if (!vals) {
-        free(vals);
+        free(infos);
         return;
     }
     memset(infos, 0, wifi_porp_count * sizeof(xiot_prop_info_t));
@@ -1071,14 +1071,14 @@ void service_joyinside_write(int piid, xiot_prop_val_t *val, xiot_prop_result_t 
 #define  ALARM_COMBIN_PROP_COUNT 6
 void service_alarm_notify()
 {
-    int i, j, count = 0, prop_count = SRV_ALARM_PROP_ALARM_24_ID - SRV_ALARM_PROP_ALARM_1_ID;
+    int i, j, count = 0, prop_count = SRV_ALARM_PROP_ALARM_24_ID - SRV_ALARM_PROP_ALARM_1_ID + 1;
     xiot_prop_info_t *infos = heap_caps_malloc((prop_count) * sizeof(xiot_prop_info_t), MALLOC_CAP_SPIRAM);
     if (!infos) {
         return;
     }
     xiot_prop_val_t *vals = heap_caps_malloc((prop_count) * sizeof(xiot_prop_val_t), MALLOC_CAP_SPIRAM);
     if (!vals) {
-        free(vals);
+        free(infos);
         return;
     }
     memset(infos, 0, prop_count * sizeof(xiot_prop_info_t));
@@ -1144,7 +1144,7 @@ void service_alarm_notify()
 
     for (i = 0; i < count; i++) {
         infos[i].did = did_get();
-        infos[i].siid = SRV_JOYINSIDE_ID;
+        infos[i].siid = SRV_ALARM_ID;
     }
 
     char ids[XIOT_CLOUD_MSG_ID_STRING_SIZE] = {0};
