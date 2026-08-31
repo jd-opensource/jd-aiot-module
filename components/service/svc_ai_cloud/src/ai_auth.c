@@ -118,10 +118,10 @@ static int get_token_cb(void *param, unsigned char *buf, int len, int offset, in
         ai_crypto_md5_hex(did, (int)strlen(did), did_md5);
     }
     snprintf(request_json, AI_AUTH_JSON_BUF,
-             "{\"productId\":\"%s\",\"deviceId\":\"%s#%s\","
+             "{\"appId\":\"%s\",\"productId\":\"%s\",\"deviceId\":\"%s#%s\","
              "\"type\":\"PHYSICAL_ROBOT\",\"vendorId\":\"%s\","
              "\"name\":\"JD_AIoT\",\"resourceAuthedList\":[\"WANG_YI_CLOUD\"]}",
-             appid, did ? did : "", did_md5, vendorid);
+             appid, appid, did ? did : "", did_md5, vendorid);
 
     /* 携带令牌发起设备注册。 */
     ret = http_util_post(AI_AUTH_DEVICE_REGISTER, header, request_json,
