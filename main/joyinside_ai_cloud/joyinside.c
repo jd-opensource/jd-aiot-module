@@ -1,5 +1,23 @@
 
 
+/**
+ * @file joyinside.c
+ * @brief JoyInside AI 云服务连接模块实现
+ *
+ * 本模块负责设备与 JoyInside AI 云端的 WebSocket 通信，是语音交互链路的核心：
+ *  - 建立 / 维护 WSS 连接（JWT + HMAC 鉴权）
+ *  - 解析云端下发的各类协议消息（EVENT / TTS / ASR / AGENT / ACTIVITY / PONG / AUDIO_BOOK）
+ *  - 上行音频（OPUS/PCM）与下行 TTS 音频的收发
+ *  - 有声书（AUDIO_BOOK）播放控制
+ *  - 通过事件总线（joyinside_event）向应用层广播连接状态与业务事件
+ *
+ * 消息处理采用「分发表」模式：contentType -> 处理函数，eventType -> 处理函数，
+ * 便于扩展新的协议类型而无需改动主流程。
+ *
+ * @copyright Copyright (c) JoyInside. All rights reserved.
+ * @license Apache-2.0
+ */
+
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/event_groups.h"
@@ -48,45 +66,55 @@ extern bool app_audio_asr_prompt();
 
 extern void reset_chat_timer();
 
+/** @brief 单帧 WebSocket 文本/二进制最大长度（16KB） */
 #define WS_FRAME_MAX (16*1024)
 
+/** @brief WSS 空闲断连超时（30 分钟，毫秒） */
 #define WSS_DISCONECT_TIMEOUT (30*60*1000)
+/** @brief WSS 建连超时（5 秒，毫秒） */
 #define JOYINSDIE_CONNECT_TIMEOUT_MS (5*1000)
 
 extern int joyinside_cloud_tts_rb_reset();
 
+/**
+ * @brief JoyInside 云连接上下文（单例，全局 _g_joyinside）
+ */
 struct joyinside {
-    joyinside_cloud_event_cb event_cb;
-    void *user_ptr;
-    int status;
+    joyinside_cloud_event_cb event_cb;  /**< 连接/业务事件回调，向应用层上报状态 */
+    void *user_ptr;                     /**< 回调透传的用户指针 */
+    int status;                         /**< 当前连接状态（预留） */
 
-    audio_message_t *msg;
-    esp_websocket_client_handle_t client;
+    audio_message_t *msg;               /**< 音频消息封装（携带 mid / uid 等协议字段） */
+    esp_websocket_client_handle_t client; /**< WebSocket 客户端句柄 */
 
-    char *text_data;
-    int text_data_len;
+    char *text_data;                    /**< 文本帧接收缓冲区（PSRAM） */
+    int text_data_len;                  /**< 文本缓冲区当前有效字节数 */
 
-    char botid[64];
-    char accesskey_id[64];
-    char accesskey_secert[64];
-    char device_token[64];
+    char botid[64];                     /**< 机器人/智能体 ID（鉴权参数） */
+    char accesskey_id[64];              /**< 访问密钥 ID（鉴权参数） */
+    char accesskey_secert[64];          /**< 访问密钥 Secret（鉴权参数，注意拼写应为 secret） */
+    char device_token[64];              /**< 设备令牌（JWT） */
 
-    joyinside_timer_t *timer;
+    joyinside_timer_t *timer;           /**< 连接保活/断连超时定时器 */
 
-    uint64_t bin_recv_count;
-    uint64_t bin_send_count;
+    uint64_t bin_recv_count;            /**< 已接收二进制音频字节数（统计） */
+    uint64_t bin_send_count;            /**< 已发送二进制音频字节数（统计） */
 
-    ringbuf_handle_t rb;
+    ringbuf_handle_t rb;                /**< 下行 TTS 音频环形缓冲（供播放任务消费） */
 
-    bool tts_complete;
-
-    bool running;
+    bool tts_complete;                  /**< 当前 TTS 是否已播报完成 */
+    bool running;                       /**< 模块运行标志，控制 tts_play_task 退出 */
 };
 
+/** @brief JoyInside 云连接全局单例 */
 struct joyinside *_g_joyinside = NULL;
 
 //joyinside_timer_reset(_g_joyinside->timer, WSS_DISCONECT_TIMEOUT);
 
+/**
+ * @brief 停止云连接保活定时器
+ * @return JOYINSIDE_ERR_OK 成功，JOYINSIDE_ERR_NOT_INIT 未初始化
+ */
 int joyinside_cloud_timer_stop()
 {
     if (!_g_joyinside) {
@@ -95,11 +123,17 @@ int joyinside_cloud_timer_stop()
     return joyinside_timer_stop(_g_joyinside->timer);
 }
 
+/** @brief 云定时器用途枚举 */
 enum {
-    JOYINSIDE_CLOUD_TIMER_CONNECT_FLAG = 0,
-    JOYINSIDE_CLOUD_TIMER_BOOK_FLAG = 1,
+    JOYINSIDE_CLOUD_TIMER_CONNECT_FLAG = 0, /**< WSS 空闲断连超时 */
+    JOYINSIDE_CLOUD_TIMER_BOOK_FLAG = 1,    /**< 有声书 ping 保活超时 */
 };
 
+/**
+ * @brief 重置云连接定时器（按用途选择超时时长）
+ * @param flag 定时器用途，取值见 @ref JOYINSIDE_CLOUD_TIMER_CONNECT_FLAG / BOOK_FLAG
+ * @return JOYINSIDE_ERR_OK 成功，JOYINSIDE_ERR_NOT_INIT 未初始化
+ */
 int joyinside_cloud_timer_reset(int flag)
 {
     if (!_g_joyinside) {
@@ -118,6 +152,12 @@ int joyinside_cloud_timer_reset(int flag)
     return joyinside_timer_reset(_g_joyinside->timer, ms);
 }
 
+/**
+ * @brief 云连接定时器回调：处理 WSS 保活与断连
+ *
+ * 有声书播放/下载期间按 BOOK 周期 ping 保活；否则若处于对话状态则续期，
+ * 空闲则主动断开 WSS 以节省资源。
+ */
 static void joyinside_cloud_timer_callback(joyinside_timer_t *timer, void *arg)
 {
     if (joyinside_book_is_playing() || joyinside_book_is_download()) {
@@ -137,6 +177,7 @@ static void joyinside_cloud_timer_callback(joyinside_timer_t *timer, void *arg)
     }
 }
 
+/** @brief 协议 contentType 取值（顶层消息类型） */
 #define T_EVENT                 "EVENT"
 #define T_TTS                   "TTS"
 #define T_ASR                   "ASR"
@@ -145,6 +186,7 @@ static void joyinside_cloud_timer_callback(joyinside_timer_t *timer, void *arg)
 #define T_PONG                  "PONG"
 #define T_BOOK                  "AUDIO_BOOK"
 
+/** @brief EVENT 消息的 eventType 取值 */
 #define ET_D_CFG_BOT            "CFG_BOT_EVENT"
 #define ET_D_CHAT_UPDATED       "SERVER_VOICE_CHAT_UPDATED"
 #define ET_D_AGENT_START        "CALL_AGENT_START_EVENT"
@@ -157,23 +199,41 @@ static void joyinside_cloud_timer_callback(joyinside_timer_t *timer, void *arg)
 #define ET_D_CALL_INTENT_END    "CALL_INTENT_END_EVENT"
 #define ET_D_SKILL              "CALL_SKILL_EVENT"
 
+/** @brief 消息处理函数原型：接收已解析的 JSON 对象 */
 typedef void (*process_func)(cJSON *obj);
 
+/** @brief 分发表条目：事件名 -> 处理函数 */
 typedef struct {
-    char *name;
-    process_func func;
+    char *name;       /**< 事件名（contentType / eventType） */
+    process_func func;/**< 对应的处理函数 */
 }process_table_t;
 
+/**
+ * @brief 获取当前机器人/智能体 ID
+ * @return botid 字符串指针，未初始化返回 NULL
+ */
 char *get_botid()
 {
     return _g_joyinside?_g_joyinside->botid:NULL;
 }
 
+/**
+ * @brief 获取当前设备令牌（JWT）
+ * @return device_token 字符串指针，未初始化返回 NULL
+ */
 char *get_dev_token()
 {
     return _g_joyinside?_g_joyinside->device_token:NULL;
 }
 
+/**
+ * @brief 生成带鉴权参数的 WSS 连接 URI
+ *
+ * 通过 accesskey_id + accesskey_secret + botid 计算 HMAC 签名，拼接到
+ * 固定云服务地址之后。返回的 URI 由调用方负责 free。
+ *
+ * @return 新分配的 URI 字符串，失败返回 NULL
+ */
 static char *generate_cloud_uri()
 {
     char access_sign[33] = {0x00};
@@ -193,7 +253,8 @@ static char *generate_cloud_uri()
         return NULL;
     }
 #define JOYINSIDE_CLOUD_URI "wss://joyinside.jd.com/soulmate/voiceCall/v4\0"
-    printf("uri_params(%d): %s\n", strlen(uri_params), uri_params);
+    // 注意：uri_params 含鉴权签名，禁止打印明文
+    joyinside_log_debug("uri_params len: %d", strlen(uri_params));
     int uri_len = strlen(uri_params) + strlen(JOYINSIDE_CLOUD_URI) + 1;
     joyinside_log_debug(">>>>uri len : %d", uri_len);
     char *uri = (char *)malloc(uri_len);
@@ -210,16 +271,27 @@ static char *generate_cloud_uri()
 }
 
 /* -----------------event message------ */
+/* 以下为 EVENT 类消息的 eventType 处理函数，由 event_process_table 分发 */
+
+/**
+ * @brief CFG_BOT_EVENT：机器人配置事件（当前未使用）
+ */
 static void e_cfg_func(cJSON *eventData_obj)
 {
     return;
 }
 
+/**
+ * @brief SERVER_VOICE_CHAT_UPDATED：对话状态更新事件（当前未使用）
+ */
 static void e_chat_update_func(cJSON *eventData_obj)
 {
 
 }
 
+/**
+ * @brief CALL_AGENT_START_EVENT：智能体开始应答事件
+ */
 static void e_agent_start_func(cJSON *eventData_obj)
 {
     
@@ -228,11 +300,19 @@ static void e_agent_start_func(cJSON *eventData_obj)
     }
 }
 
+/**
+ * @brief EMPTY_CONTENT：空内容事件（当前未使用）
+ */
 static void e_empty_content_func(cJSON *eventData_obj)
 {
 
 }
 
+/**
+ * @brief TTS_SENTENCE_START：TTS 单句开始事件
+ *
+ * 重置对话/唤醒定时器，并将待播报文本通过 UART 协议下发 MCU。
+ */
 static void e_tts_sentence_start_func(cJSON *eventData_obj)
 {
     if (!eventData_obj) {
@@ -262,47 +342,84 @@ static void e_tts_sentence_start_func(cJSON *eventData_obj)
 }
 
 extern void chat_status_set(bool);
+/**
+ * @brief TTS_COMPLETE：TTS 播报完成事件，置位 tts_complete 标志
+ */
 static void e_tts_complete_func(cJSON *eventData_obj)
 {   
     _g_joyinside->tts_complete = true;
 }
 
+/**
+ * @brief COMPLETE：整轮对话完成事件（当前未使用）
+ */
 static void e_complete_func(cJSON *eventData_obj)
 {
 
 }
 
+/**
+ * @brief CALL_AGENT_INTERRUPTED：智能体被中断事件，广播中断事件
+ */
 static void e_interrupted_func(cJSON *eventData_obj)
 {
     joyinside_set_event(JOYINSIDE_EVENT_AI_CLOUD_CHAT_INTERRUPT);
 }
 extern void audio_chat_exit(int);
+/**
+ * @brief VOICE_CHAT_EXIT_EVENT：语音对话退出事件，触发音频退出
+ */
 static void e_chat_exit_func(cJSON *eventData_obj)
 {
     audio_chat_exit(0);
 }
 
+/**
+ * @brief CALL_INTENT_END_EVENT：意图结束事件（当前未使用）
+ */
 static void e_call_end_func(cJSON *eventData_obj)
 {
 }
-extern void protocol_write_emotion_text(uint8_t *data, uint16_t len, void *user_data);
-static void e_call_skill(cJSON *eventData_obj)
+
+
+static void e_call_skill_exit_chat(cJSON *data_obj)
 {
-    if (!eventData_obj) {
+    audio_chat_exit(0);
+}
+
+static void e_call_skill_check_battery(cJSON *data_obj)
+{
+
+}
+static void e_call_skill_volume_up(cJSON *data_obj)
+{
+
+}
+static void e_call_skill_volume_down(cJSON *data_obj)
+{
+
+}
+static void e_call_skill_volume_set(cJSON *data_obj)
+{
+
+}
+static void e_call_skill_volume_max(cJSON *data_obj)
+{
+
+}
+
+static void e_call_skill_volume_min(cJSON *data_obj)
+{
+
+}
+
+extern void protocol_write_emotion_text(uint8_t *data, uint16_t len, void *user_data);
+static void e_call_skill_emotion(cJSON *emotion_obj)
+{
+    if (!emotion_obj || !cJSON_IsString(emotion_obj)) {
         return;
     }
-    /*
-    "eventData": {
-            "msg": "技能调用事件",
-            "data": {
-                "args": {
-                    "EMOTION": "exciting_1"
-                },
-                "intentClassify": "其他指令"
-            },
-    */
     char *emotion_string[] = {
-
         "happy",                //开心
         "inquisitive",          //好奇
         "coquetry",             //撒娇
@@ -330,37 +447,102 @@ static void e_call_skill(cJSON *eventData_obj)
         "disagree",             //摇头
         "nod",                  //点头
     };
+
+    int i = 0, emotion_count = sizeof(emotion_string)/sizeof(char*);
+    for (i = 0; i < emotion_count; i ++) {
+        if (strstr(emotion_obj->valuestring, emotion_string[i])) {
+            break;
+        }
+    }
+
+    if (i < emotion_count) {
+        protocol_write_emotion_text((uint8_t *)(emotion_string[i]), strlen(emotion_string[i]), NULL);
+    } else {
+        joyinside_log_err("The emotion(%s) not support in this, drop send to the mcu.", emotion_obj->valuestring);
+    }
+}
+
+static void e_call_skill_other(cJSON *data_obj)
+{
+    cJSON *args_obj = cJSON_GetObjectItem(data_obj, "args");
+    if (!args_obj || !cJSON_IsObject(args_obj)) {
+        joyinside_log_warn("In skill event not find the eventData.data.args object.");
+        return;
+    }
+    cJSON *emotion_obj = cJSON_GetObjectItem(data_obj, "EMOTION");
+    if (emotion_obj && cJSON_IsString(emotion_obj)) {
+        e_call_skill_emotion(emotion_obj);
+    }
+}
+
+#define ET_SKILL_EXIT_CHAT      "EXIT_CHAT"
+#define ET_SKILL_CHECK_BATTERY  "CHECK_BATTERY"
+#define ET_SKILL_VOLUME_UP      "VOLUME_UP"
+#define ET_SKILL_VOLUME_DOWN    "VOLUME_DOWN"
+#define ET_SKILL_VOLUME_SET     "VOLUME_SET"
+#define ET_SKILL_VOLUME_MAX     "VOLUME_MAX"
+#define ET_SKILL_VOLUME_MIN     "VOLUME_MIN"
+
+/** @brief EVENT 类消息的 eventType -> 处理函数分发表 */
+const static process_table_t skill_event_process_table[] = {
+    {ET_SKILL_EXIT_CHAT,        e_call_skill_exit_chat},
+    {ET_SKILL_CHECK_BATTERY,    e_call_skill_check_battery},
+    {ET_SKILL_VOLUME_UP,        e_call_skill_volume_up},
+    {ET_SKILL_VOLUME_DOWN,      e_call_skill_volume_down},
+    {ET_SKILL_VOLUME_SET,       e_call_skill_volume_set},
+    {ET_SKILL_VOLUME_MAX,       e_call_skill_volume_max},
+    {ET_SKILL_VOLUME_MIN,       e_call_skill_volume_min},
+};
+
+/**
+ * @brief CALL_SKILL_EVENT：技能调用事件
+ *
+ * 解析 eventData.data.args.EMOTION 情绪字段，匹配本地支持的情绪词表后，
+ * 通过 UART 协议下发 MCU 以驱动表情/动作。
+ */
+static void e_call_skill(cJSON *eventData_obj)
+{
+    if (!eventData_obj) {
+        return;
+    }
+    /*
+    "eventData": {
+            "msg": "技能调用事件",
+            "data": {
+                "args": {
+                    "EMOTION": "exciting_1"
+                },
+                "intentClassify": "其他指令"
+            },
+    */
+
     
+
     cJSON *data_obj = cJSON_GetObjectItem(eventData_obj, "data");
     if (!data_obj) {
         joyinside_log_warn("In skill event not find the eventData.data object.");
         return;
     }
-    cJSON *args_obj = cJSON_GetObjectItem(data_obj, "args");
-    if (!args_obj) {
-        joyinside_log_warn("In skill event not find the eventData.data.args object.");
-        return;
-    }
-    cJSON *emoiton_obj = cJSON_GetObjectItem(data_obj, "EMOTION");
-    if (emoiton_obj && cJSON_IsString(emoiton_obj)) {
-        int i = 0, emotion_count = sizeof(emotion_string)/sizeof(char*);
-        for (i = 0; i < emotion_count; i ++) {
-            if (strstr(emoiton_obj->valuestring, emotion_string[i])) {
-                break;
+
+    cJSON *intentCode_obj = cJSON_GetObjectItem(eventData_obj, "intentCode");
+    if (intentCode_obj) {
+        if (cJSON_IsString(intentCode_obj)) {
+        int i = 0;    
+            for (i = 0; i < sizeof(skill_event_process_table) / sizeof(process_table_t); i++) {
+                if ((strlen(skill_event_process_table[i].name) == strlen(intentCode_obj->valuestring)) &&
+                    (strncmp(intentCode_obj->valuestring, skill_event_process_table[i].name, strlen(skill_event_process_table[i].name)) == 0)) {
+                        joyinside_log_debug("skill_event_process_table %s process.", skill_event_process_table[i].name);
+                        skill_event_process_table[i].func(data_obj);
+                }
             }
         }
-
-        if (i < emotion_count) {
-            protocol_write_emotion_text((uint8_t *)(emotion_string[i]), strlen(emotion_string[i]), NULL);
-        } else {
-            joyinside_log_err("The emotion(%s) not support in this, drop send to the mcu.", emoiton_obj->valuestring);
-        }
+    } else {
+        e_call_skill_other(data_obj);
     }
-
-
     return;
 }
 
+/** @brief EVENT 类消息的 eventType -> 处理函数分发表 */
 const static process_table_t event_process_table[] = {
     {ET_D_CFG_BOT,              e_cfg_func},
     {ET_D_CHAT_UPDATED,         e_chat_update_func},
@@ -375,6 +557,9 @@ const static process_table_t event_process_table[] = {
     {ET_D_SKILL,                e_call_skill}
 };
 
+/**
+ * @brief 处理 contentType=EVENT 的消息：按 eventType 分发到对应处理函数
+ */
 static void d_event_func(cJSON *content_obj)
 {
     if (!content_obj) {
@@ -400,8 +585,15 @@ static void d_event_func(cJSON *content_obj)
     return;
 }
 
+/** @brief TTS 音频 base64 解码缓冲区大小（8KB，PSRAM） */
 #define AUDIO_DECODE_SIZE (1024*8)
+/** @brief TTS base64 解码缓冲区（惰性分配，进程内复用） */
 static unsigned char *__tts_decode_buf = NULL;
+/**
+ * @brief 处理 contentType=TTS 的消息：解码 audioBase64 音频数据
+ *
+ * @note 当前解码后未接入播放管线（原 opus 播放逻辑已注释），仅完成解码。
+ */
 static void d_tts_func(cJSON *audio_obj)
 {
     if (!audio_obj) {
@@ -438,6 +630,12 @@ static void d_tts_func(cJSON *audio_obj)
 
 extern void protocol_write_asr_text(uint8_t *data, uint16_t len, void *user_data);
 
+/**
+ * @brief 处理 contentType=ASR 的消息：语音识别结果
+ *
+ * 重置对话定时器，过滤提示词（如"你好东东"），将识别文本下发 MCU；
+ * 当 textType 为 IS_FINAL 时标记本轮识别完成并广播 ASR 事件。
+ */
 static void d_asr_func(cJSON *content_obj)
 {
     //set_chat_timer(true);
@@ -490,23 +688,38 @@ static void d_asr_func(cJSON *content_obj)
     }
 }
 
+/**
+ * @brief 处理 contentType=AGENT 的消息（当前未使用）
+ */
 static void d_agent_func(cJSON *content)
 {
 }
 
+/**
+ * @brief 处理 contentType=ACTIVITY 的消息（当前未使用）
+ */
 static void d_activity_func(cJSON *content)
 {
 
 }
 
+/**
+ * @brief 处理 contentType=PONG 的消息（当前未使用）
+ */
 static void d_pong_func(cJSON *content)
 {
 }
 
+/** @brief AUDIO_BOOK 消息的 eventType 取值 */
 #define ET_B_PLAY   "AUDIO_BOOK_PLAY"
 #define ET_B_STOP   "AUDIO_BOOK_STOP"
 #define ET_B_PANG   "AUDIO_BOOK_PANG"
 
+/**
+ * @brief AUDIO_BOOK_PLAY：有声书播放事件
+ *
+ * 解析书籍/章节/进度/音频 URL 等字段，触发有声书播放并广播播放事件。
+ */
 static void b_play_func(cJSON *eventData_obj)
 {
     if (!eventData_obj) {
@@ -579,8 +792,8 @@ static void b_play_func(cJSON *eventData_obj)
 
     joyinside_log_info("book play: %s(%s) %s(%s): %d - %d", 
             cJSON_GetStringValue(name_obj), id,
-            cJSON_GetStringValue(chapter_name_obj), chapter_id_obj,
-            length_obj->valueint, progress_obj->valueint
+            cJSON_GetStringValue(chapter_name_obj), chapter_id,
+            total_length, progress
     );
     
     audio_book_play(_g_joyinside->msg, id, chapter_id, audio_url, total_length, progress);
@@ -618,17 +831,24 @@ static void b_stop_func(cJSON *eventData_obj)
     
 }
 
+/**
+ * @brief AUDIO_BOOK_PANG：有声书 ping 回应事件（当前仅记录日志）
+ */
 static void b_pang_func(cJSON *eventData_obj)
 {
     joyinside_log_info("recv th pang.");
 }
 
+/** @brief AUDIO_BOOK 消息的 eventType -> 处理函数分发表 */
 const static process_table_t book_process_table[] = {
     {ET_B_PLAY,     b_play_func},
     {ET_B_STOP,     b_stop_func},
     {ET_B_PANG,     b_pang_func},    
 };
 
+/**
+ * @brief 处理 contentType=AUDIO_BOOK 的消息：按 eventType 分发到有声书处理函数
+ */
 static void d_book_func(cJSON *content_obj)
 {
     if (!content_obj) {
@@ -654,6 +874,7 @@ static void d_book_func(cJSON *content_obj)
     return;
 }
 
+/** @brief 顶层 contentType -> 处理函数分发表 */
 const static process_table_t content_process_table[] = {
     {T_EVENT,       d_event_func},
     {T_TTS,         d_tts_func},
@@ -664,14 +885,23 @@ const static process_table_t content_process_table[] = {
     {T_BOOK,        d_book_func},
 };
 
+/**
+ * @brief 处理云端下发的一条完整 JSON 消息
+ *
+ * 校验 code==200 与 contentType 字段，按 contentType 分发到对应处理函数，
+ * 处理完毕后释放 root。
+ *
+ * @param root 已解析的 JSON 根对象（本函数负责其生命周期）
+ */
 static void cloud_recv_process(cJSON *root)
 {
     if (!root) {
         return;
     }
+    // 完整 JSON 含业务数据，仅按需 debug 打印，避免泄露
     char *json = cJSON_PrintUnformatted(root);
     if (json) {
-        printf("cloud recv process:\n%s\n", json);
+        joyinside_log_debug("cloud recv process:\n%s\n", json);
         cJSON_free(json);
     }
 
@@ -713,6 +943,15 @@ audio_process_end:
     }
 }
 
+/**
+ * @brief WebSocket 数据帧处理入口
+ *
+ * 文本帧：累积到 text_data 缓冲，按 JSON 边界逐条解析并分发；
+ * 二进制帧：写入 TTS 环形缓冲供播放任务消费；
+ * 控制帧（ping/pong/close）仅记录日志。
+ *
+ * @param data WebSocket 事件数据
+ */
 static void joyinside_ws_data_process(esp_websocket_event_data_t *data)
 {
     switch(data->op_code) {
@@ -792,11 +1031,22 @@ static void joyinside_ws_data_process(esp_websocket_event_data_t *data)
         joyinside_log_info("Recv the joyinside close frame.");
         break;
     default:
-        printf("WSS data: %s\n", data->data_ptr);
+        joyinside_log_debug("WSS unknown opcode: 0x%x", data->op_code);
         break;
     }
 }
 
+/**
+ * @brief WebSocket 客户端事件回调
+ *
+ * 将底层连接事件（连接/数据/错误/断开/关闭/结束）映射为 JoyInside 事件，
+ * 通过 joyinside_set_event 广播给应用层。
+ *
+ * @param handler_args 注册时传入的参数
+ * @param event_base   事件基（未使用）
+ * @param event_id     WebSocket 事件 ID
+ * @param event_data   事件数据（esp_websocket_event_data_t）
+ */
 static void joyinside_event_handler(void *handler_args, esp_event_base_t event_base,
                                   int32_t event_id, void *event_data)
 {
@@ -813,7 +1063,7 @@ static void joyinside_event_handler(void *handler_args, esp_event_base_t event_b
 
             
         case WEBSOCKET_EVENT_ERROR:
-            joyinside_log_err("WebSocket erroe event");
+            joyinside_log_err("WebSocket error event");
             joyinside_log_err("SSL err: %d", data->error_handle.esp_tls_last_esp_err);
             joyinside_log_err("SSL mbedtls err: %d", data->error_handle.esp_tls_stack_err);
             joyinside_log_err("SSL mbedtls flags: 0x%x", data->error_handle.esp_tls_cert_verify_flags);
@@ -822,18 +1072,35 @@ static void joyinside_event_handler(void *handler_args, esp_event_base_t event_b
             break;
 
         case WEBSOCKET_EVENT_DISCONNECTED:
-            joyinside_log_info("WebSocket disconnect");
-            
+            joyinside_log_info("WebSocket disconnected");
+            joyinside_set_event(JOYINSIDE_EVENT_AI_CLOUD_DISCONNECT);
+            break;
+
         case WEBSOCKET_EVENT_CLOSED:
-            joyinside_log_info("WebSocket cloesed.");
+            joyinside_log_info("WebSocket closed.");
+            joyinside_set_event(JOYINSIDE_EVENT_AI_CLOUD_DISCONNECT);
+            break;
+
         case WEBSOCKET_EVENT_FINISH:
             joyinside_log_info("WebSocket client finished.");
             joyinside_set_event(JOYINSIDE_EVENT_AI_CLOUD_DISCONNECT);
+            break;
+
         default:
             break;
     }
 }
 
+/**
+ * @brief 建立与 JoyInside AI 云端的 WSS 连接
+ *
+ * 依次完成：时间校验 -> 连接状态检查 -> 鉴权参数加载（accesskey/botid/device_token）
+ * -> 生成签名 URI -> 启动 WebSocket 客户端。
+ *
+ * @return JOYINSIDE_ERR_OK 成功；JOYINSIDE_ERR_NOT_INIT 未初始化；
+ *         JOYINSIDE_ERR_INVALID_ARG 参数/时间无效；JOYINSIDE_ERR_BUSY 已连接；
+ *         JOYINSIDE_ERR_FAIL 启动失败
+ */
 int joyinside_cloud_connect()
 {
     if (!_g_joyinside || !_g_joyinside->client) {
@@ -893,7 +1160,8 @@ int joyinside_cloud_connect()
     if (!uri) {
         return JOYINSIDE_ERR_INVALID_ARG;
     }
-    printf("WSS connect uri: %s\n", uri);
+    // 连接 URI 含鉴权签名，禁止打印明文
+    joyinside_log_debug("WSS connect uri generated.");
     if (esp_websocket_client_set_uri(_g_joyinside->client, uri ) != ESP_OK) {
         free(uri);
         return JOYINSIDE_ERR_INVALID_ARG;
@@ -911,6 +1179,10 @@ int joyinside_cloud_connect()
     return JOYINSIDE_ERR_OK;
 }
 
+/**
+ * @brief 断开与 JoyInside AI 云端的 WSS 连接
+ * @return JOYINSIDE_ERR_OK 成功，JOYINSIDE_ERR_FAIL 未初始化
+ */
 int joyinside_cloud_disconnect()
 {   
     if ( !_g_joyinside || !_g_joyinside->client ) {
@@ -920,6 +1192,10 @@ int joyinside_cloud_disconnect()
     return JOYINSIDE_ERR_OK;
 }
 
+/**
+ * @brief 查询 WSS 是否处于已连接状态
+ * @return 1 已连接，0 未连接/未初始化
+ */
 int joyinside_cloud_is_connected()
 {
     if (_g_joyinside && _g_joyinside->client && esp_websocket_client_is_connected(_g_joyinside->client)) {
@@ -928,17 +1204,30 @@ int joyinside_cloud_is_connected()
     return 0;
 }
 
+/**
+ * @brief 发送对话初始化事件（通知云端开始新一轮对话）
+ * @return 0 成功，非 0 失败
+ */
 int joyinside_cloud_chat_update()
 {
     return audio_init_event_send(NULL, _g_joyinside->msg);
 }
 
+/**
+ * @brief 重置音频消息状态（清空 mid 等协议字段）
+ * @return 0 成功
+ */
 int joyinside_cloud_chat_reset()
 {
     audio_message_reset(_g_joyinside->msg);
     return 0;
 }
 
+/**
+ * @brief 释放 JoyInside 云连接模块资源
+ *
+ * 断开连接，释放文本缓冲、WebSocket 客户端、定时器及全局上下文。
+ */
 void joyinside_cloud_deinit()
 {
     if (!_g_joyinside) {
@@ -951,12 +1240,18 @@ void joyinside_cloud_deinit()
     }
 
     if (_g_joyinside->client) {
+        // esp_websocket_client_destroy 内部已释放句柄，无需再 free
         esp_websocket_client_destroy(_g_joyinside->client);
-        free(_g_joyinside->client);
         _g_joyinside->client = NULL;
     }
     if (_g_joyinside->timer) {
         joyinside_timer_free(_g_joyinside->timer);
+    }
+
+    // 释放 TTS 解码缓冲区，避免 PSRAM 泄漏
+    if (__tts_decode_buf) {
+        heap_caps_free(__tts_decode_buf);
+        __tts_decode_buf = NULL;
     }
 
     free(_g_joyinside);
@@ -964,6 +1259,12 @@ void joyinside_cloud_deinit()
 
 }
 
+/**
+ * @brief 通过 WebSocket 发送文本帧（循环直至全部发送或失败）
+ * @param text 文本数据
+ * @param len  数据长度
+ * @return JOYINSIDE_OK 全部发送成功，JOYINSIDE_ERR_FAIL 发送失败
+ */
 int joyinside_ws_write_text(unsigned char *text, int len)
 {
     int r = 0, s = 0;
@@ -980,6 +1281,12 @@ int joyinside_ws_write_text(unsigned char *text, int len)
     return JOYINSIDE_ERR_FAIL;
 }
 
+/**
+ * @brief 通过 WebSocket 发送二进制帧（循环直至全部发送或失败）
+ * @param bin 二进制数据
+ * @param len 数据长度
+ * @return JOYINSIDE_OK 全部发送成功，JOYINSIDE_ERR_FAIL 发送失败
+ */
 int joyinside_ws_write_bin(unsigned char *bin, int len)
 {
     int r = 0, s = 0;
@@ -996,6 +1303,9 @@ int joyinside_ws_write_bin(unsigned char *bin, int len)
     return JOYINSIDE_ERR_FAIL;
 }
 
+/**
+ * @brief 发送对话中断事件（打断当前智能体应答）
+ */
 void joyinside_cloud_chat_interrupt()
 {
     if (joyinside_cloud_is_connected()) {
@@ -1003,6 +1313,9 @@ void joyinside_cloud_chat_interrupt()
     }
 }
 
+/**
+ * @brief 发送音频结束事件（上行音频采集结束）
+ */
 void joyinside_cloud_chat_audio_finish()
 {
     if (joyinside_cloud_is_connected()) {
@@ -1010,6 +1323,11 @@ void joyinside_cloud_chat_audio_finish()
     }
 }
 
+/**
+ * @brief 发送文本输入（以文本方式参与对话）
+ * @param text 待发送文本
+ * @return 0 成功，-1 未连接/失败
+ */
 int joyinside_cloud_text_input(char *text)
 {
     if (joyinside_cloud_is_connected()) {
@@ -1018,6 +1336,14 @@ int joyinside_cloud_text_input(char *text)
     return -1;
 }
 
+/**
+ * @brief 请求云端将文本合成为语音（TTS）
+ *
+ * 先打断当前应答，再发送 TTS 请求。
+ *
+ * @param text 待合成文本
+ * @return 0 成功，-1 未连接/失败
+ */
 int joyinside_cloud_text_to_speech(char *text)
 {
     if (! joyinside_cloud_is_connected()) {
@@ -1031,6 +1357,12 @@ int joyinside_cloud_text_to_speech(char *text)
     return -1;
 }
 
+/**
+ * @brief TTS 播放任务：从环形缓冲读取下行音频并播放
+ *
+ * 持续消费 rb 中的音频数据；播放期间重置对话/唤醒定时器；
+ * TTS 完成后按超时逻辑处理非全双工下的采集恢复。
+ */
 static void tts_play_task(void *arg)
 {
     (void)arg;
@@ -1097,17 +1429,36 @@ static void tts_play_task(void *arg)
     return;
 }
 
+/**
+ * @brief 查询 TTS 环形缓冲当前已填充字节数
+ * @return 已填充字节数，未初始化返回 -1
+ */
 int joyinside_cloud_tts_rb_size()
 {
     return _g_joyinside?(_g_joyinside->rb?rb_bytes_filled(_g_joyinside->rb):-1):-1;
 }
 
+/**
+ * @brief 清空 TTS 环形缓冲（丢弃未播放的音频）
+ * @return 0 成功，未初始化返回 -1
+ */
 int joyinside_cloud_tts_rb_reset()
 {
     joyinside_log_debug(">>>>>>>>>>>>> Joyinside TTS audio clear.");
     return _g_joyinside?(_g_joyinside->rb?rb_reset(_g_joyinside->rb):-1):-1;
 }
 
+/**
+ * @brief 初始化 JoyInside 云连接模块（单例）
+ *
+ * 分配上下文，创建保活定时器、TTS 环形缓冲、TTS 播放任务、
+ * WebSocket 客户端及文本接收缓冲，并注册事件回调。
+ *
+ * @param statuscb 连接/业务事件回调
+ * @param user_ptr 回调透传指针
+ * @return JOYINSIDE_ERR_OK 成功；JOYINSIDE_ERR_FAIL 重复初始化；
+ *         JOYINSIDE_ERR_NO_MEM 内存不足
+ */
 int joyinside_cloud_init(joyinside_cloud_event_cb statuscb, void *user_ptr)
 {   
     if (_g_joyinside) {
@@ -1190,6 +1541,10 @@ int joyinside_cloud_init(joyinside_cloud_event_cb statuscb, void *user_ptr)
 }
 
 
+/**
+ * @brief 发送有声书 ping 保活消息
+ * @return 0 成功，-1 未初始化/失败
+ */
 int joyinside_book_ping()
 {
     if (_g_joyinside && _g_joyinside->msg) 
