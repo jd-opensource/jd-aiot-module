@@ -601,9 +601,9 @@ void prepare_init_task(void *p)
             joyinside_log_err("Request botid %d times error.", try_times);
         }
         if (get_info_by_key(JOYINSIDE_KV_JOYINSIDE_BOTID, tmp, TMP_MAX_LEN) != JOYINSIDE_OK) {
-            joyinside_log_err("Request botid error.");
-            n_event = JOYINSIDE_EVENT_PROPARE_INIT;
-            goto prepare_init_task_end;
+            joyinside_log_err("Request botid error, do not request the botid, start to connect.");
+            //n_event = JOYINSIDE_EVENT_PROPARE_INIT;
+            //goto prepare_init_task_end;
         }
     }
     #endif
