@@ -5,7 +5,7 @@
 
 #include "joyinside_timer.h"
 
-#define USE_TEST_PID 1
+//#define USE_TEST_PID 1
 
 typedef enum  {
     JOYINSIDE_SYSTEM_STATUS_WAIT_UART_INFO,                 //APPID+ACCESSKEY+ACCESSSECERT+PID

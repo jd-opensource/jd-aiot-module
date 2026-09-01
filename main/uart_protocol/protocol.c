@@ -149,7 +149,8 @@ void protocol_write_pid(uint8_t *data, uint16_t len, void *user_data)
 {
     char *tmp = NULL;
     uint8_t payload[1] = {0x00};
-
+    int change = 0;
+    
     uint16_t offset = 0;
     uint32_t pid = READ_U32_BE(&data[offset]);
     offset += 4;
@@ -208,6 +209,7 @@ void protocol_write_pid(uint8_t *data, uint16_t len, void *user_data)
         _need_write = 0;
     }
     if (_need_write ) {
+        change = 1;
         if (set_info_by_key(JOYINSIDE_KV_DEV_PID, (char *)&pid, sizeof(pid)) != JOYINSIDE_ERR_OK) {
             joyinside_log_err("Save pid error.");
             payload[0] = 0xFF;
@@ -225,6 +227,7 @@ void protocol_write_pid(uint8_t *data, uint16_t len, void *user_data)
         }
     }
     if (_need_write) {
+        change = 1;
         memset(tmp, 0x00, TMP_STR_SIZE_MAX);
         snprintf(tmp, TMP_STR_SIZE_MAX, "%d", (int)appid);
         if (set_info_by_key(JOYINSIDE_KV_JOYINSIDE_APPID, tmp, strlen(tmp)) != JOYINSIDE_OK) {
@@ -242,6 +245,7 @@ void protocol_write_pid(uint8_t *data, uint16_t len, void *user_data)
         }
     }
     if (_need_write) {
+        change = 1;
         if (set_info_by_key(JOYINSIDE_KV_JOYINSIDE_ACCESSKEY_ID, accesskey_id, accesskey_id_len) != JOYINSIDE_OK) {
             joyinside_log_err("Save accesskey_id error.");
             payload[0] = 0xFF;
@@ -257,6 +261,7 @@ void protocol_write_pid(uint8_t *data, uint16_t len, void *user_data)
         }
     }
     if (_need_write) {
+        change = 1;
         if (set_info_by_key(JOYINSIDE_KV_JOYINSIDE_ACCESSKEY_SECERT, accesskey_secert, accesskey_secert_len) != JOYINSIDE_OK) {
             joyinside_log_err("Save accesskey_secert error.");
             payload[0] = 0xFF;
@@ -272,6 +277,7 @@ void protocol_write_pid(uint8_t *data, uint16_t len, void *user_data)
         }
     }
     if (_need_write) {
+        change = 1;
         if (set_info_by_key(JOYINSIDE_KV_JOYINSIDE_VENDORID, vendor_id, vendor_id_len) != JOYINSIDE_OK) {
             joyinside_log_err("Save vendor_id error.");
             payload[0] = 0xFF;
@@ -287,6 +293,7 @@ void protocol_write_pid(uint8_t *data, uint16_t len, void *user_data)
         }
     }
     if (_need_write) {
+        change = 1;
         if (set_info_by_key(JOYINSIDE_KV_DEV_FEATURE_VERSION, 
                 (char *)&feature_version, sizeof(feature_version)) != JOYINSIDE_OK) {
             joyinside_log_err("Save feature_version error.");
@@ -303,6 +310,7 @@ void protocol_write_pid(uint8_t *data, uint16_t len, void *user_data)
         }
     }
     if (_need_write) {
+        change = 1;
         if (set_info_by_key(JOYINSIDE_KV_DEV_MODEL_ID, 
                 (char *)&model_id, sizeof(model_id)) != JOYINSIDE_OK) {
             joyinside_log_err("Save model_id error.");
@@ -314,6 +322,10 @@ void protocol_write_pid(uint8_t *data, uint16_t len, void *user_data)
 
 protocol_exit:
 
+    if (change) {
+        joyinside_set_event(JOYINSIDE_EVENT_INFO_CHECK);
+    }
+
     if (payload[0] == 0xFF) {
         joyinside_kv_del(JOYINSIDE_KV_DEV_MODEL_ID);
         joyinside_kv_del(JOYINSIDE_KV_DEV_FEATURE_VERSION);
@@ -323,8 +335,7 @@ protocol_exit:
         joyinside_kv_del(JOYINSIDE_KV_JOYINSIDE_APPID);
         joyinside_kv_del(JOYINSIDE_KV_DEV_PID);
     }
-
-    joyinside_set_event(JOYINSIDE_EVENT_INFO_CHECK);
+    
 
     uart_protocol_raw_send(PROTOCOL_CMD_SET_MODEL_PID_RSP, payload, 1);
 
