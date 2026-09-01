@@ -8,6 +8,7 @@
 #include "freertos/queue.h"
 #include "freertos/semphr.h"
 #include "esp_log.h"
+#include "esp_heap_caps.h"
 #include "esp_timer.h"
 #include "esp_system.h"
 #include "driver/uart.h"
@@ -1292,7 +1293,7 @@ static void cias_prompt_task(void *arg)
             xSemaphoreGive(_g.play_mutex);
         }
     }
-    vTaskDelete(NULL);
+    vTaskDeleteWithCaps(NULL);
 }
 
 // ---- US673命令处理 ----
@@ -1728,7 +1729,8 @@ void cias_uart_codec_init(void)
 
     _g.running = true;
     xTaskCreatePinnedToCore(cias_uart_rx_task, "cias_rx", 6144, NULL, 8, &_g.rx_task, 1);
-    xTaskCreatePinnedToCore(cias_prompt_task, "cias_prompt", 4096, NULL, 6, &_g.prompt_task, tskNO_AFFINITY);
+    xTaskCreatePinnedToCoreWithCaps(cias_prompt_task, "cias_prompt", 4096,
+            NULL, 6, &_g.prompt_task, tskNO_AFFINITY, MALLOC_CAP_SPIRAM);
     // TX 消费任务: 优先级 9(略高于 rx 的 8)保证发帧及时。必须在下面 config_after_ready 发配置帧之前创建, 否则配置帧入队后无人消费。
     // 栈 4096: 循环内有 cias_tx_frame_t(~1058B)局部, 叠加 cias_log_frame 的 snprintf, 3072 偏薄, 留足余量防栈溢出。
     xTaskCreatePinnedToCore(cias_uart_tx_task, "cias_tx", 4096, NULL, 9, &_g.tx_task, 1);
@@ -1755,7 +1757,7 @@ void cias_uart_codec_deinit(void)
     _g.running = false;
     vTaskDelay(pdMS_TO_TICKS(80));   // > tx_task 的 50ms 收码超时: 让 tx_task 观察到 !_g.running 后自行 vTaskDelete 退出
     if (_g.rx_task)     { vTaskDelete(_g.rx_task);     _g.rx_task = NULL; }
-    if (_g.prompt_task) { vTaskDelete(_g.prompt_task); _g.prompt_task = NULL; }
+    if (_g.prompt_task) { vTaskDeleteWithCaps(_g.prompt_task); _g.prompt_task = NULL; }
     _g.tx_task = NULL;   // tx_task 靠 xQueueReceive 超时 + !_g.running 自退, 此处仅清句柄(按现有 rx/prompt 风格)
     cias_free_resources();
 }

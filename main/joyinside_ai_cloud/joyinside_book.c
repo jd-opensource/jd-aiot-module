@@ -216,7 +216,7 @@ static int book_http_download(const char *url, long range_start, book_dl_ctx_t *
     esp_http_client_handle_t client = esp_http_client_init(&cfg);
     if (!client) return -1;
 
-    char *buf = malloc(BOOK_DL_READ_BUF);
+    char *buf = heap_caps_malloc(BOOK_DL_READ_BUF, MALLOC_CAP_SPIRAM);
     int ret = -1;
     if (!buf) goto cleanup;
 
