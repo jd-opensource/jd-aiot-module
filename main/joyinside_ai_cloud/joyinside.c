@@ -516,28 +516,54 @@ static void e_call_skill(cJSON *eventData_obj)
             },
     */
 
-    
+    //printf("skill:\n%s\n", cJSON_Print(eventData_obj));
 
     cJSON *data_obj = cJSON_GetObjectItem(eventData_obj, "data");
-    if (!data_obj) {
+    if (!data_obj || !cJSON_IsObject(data_obj)) {
         joyinside_log_warn("In skill event not find the eventData.data object.");
         return;
     }
 
-    cJSON *intentCode_obj = cJSON_GetObjectItem(eventData_obj, "intentCode");
-    if (intentCode_obj) {
-        if (cJSON_IsString(intentCode_obj)) {
-        int i = 0;    
+    cJSON *instructions_obj = cJSON_GetObjectItem(data_obj, "instructions");
+    if (!instructions_obj) {
+        cJSON *intentCode_obj = cJSON_GetObjectItem(data_obj, "intentCode");
+        if (intentCode_obj) {
+            if (cJSON_IsString(intentCode_obj)) {
+                int i = 0;    
+                for (i = 0; i < sizeof(skill_event_process_table) / sizeof(process_table_t); i++) {
+                    if ((strlen(skill_event_process_table[i].name) == strlen(intentCode_obj->valuestring)) &&
+                        (strncmp(intentCode_obj->valuestring, skill_event_process_table[i].name, strlen(skill_event_process_table[i].name)) == 0)) {
+                            joyinside_log_debug("skill_event_process_table %s process.", skill_event_process_table[i].name);
+                            skill_event_process_table[i].func(data_obj);
+                            break;
+                    }
+                }
+            }
+        } else {
+            e_call_skill_other(data_obj);
+        }
+    } else {
+        if (!cJSON_IsArray(instructions_obj)) {
+            joyinside_log_err("instructions_obj not the array.");
+            return;
+        }
+        cJSON *element = NULL;
+        cJSON_ArrayForEach(element, instructions_obj) {
+            cJSON *action_obj = cJSON_GetObjectItem(element, "action");
+            if (!action_obj || !cJSON_IsString(action_obj)) {
+                joyinside_log_warn("Not find the action or action isn't the string.");
+                continue;
+            }
+            int i = 0;    
             for (i = 0; i < sizeof(skill_event_process_table) / sizeof(process_table_t); i++) {
-                if ((strlen(skill_event_process_table[i].name) == strlen(intentCode_obj->valuestring)) &&
-                    (strncmp(intentCode_obj->valuestring, skill_event_process_table[i].name, strlen(skill_event_process_table[i].name)) == 0)) {
-                        joyinside_log_debug("skill_event_process_table %s process.", skill_event_process_table[i].name);
+                if ((strlen(skill_event_process_table[i].name) == strlen(action_obj->valuestring)) &&
+                    (strncmp(action_obj->valuestring, skill_event_process_table[i].name, strlen(skill_event_process_table[i].name)) == 0)) {
+                        joyinside_log_debug("skill_event_process_table action %s process.", skill_event_process_table[i].name);
                         skill_event_process_table[i].func(data_obj);
+                        break;
                 }
             }
         }
-    } else {
-        e_call_skill_other(data_obj);
     }
     return;
 }
@@ -901,7 +927,7 @@ static void cloud_recv_process(cJSON *root)
     // 完整 JSON 含业务数据，仅按需 debug 打印，避免泄露
     char *json = cJSON_PrintUnformatted(root);
     if (json) {
-        joyinside_log_debug("cloud recv process:\n%s\n", json);
+        printf("cloud recv process:\n%s\n", json);
         cJSON_free(json);
     }
 
