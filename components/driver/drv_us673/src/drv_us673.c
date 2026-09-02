@@ -1970,7 +1970,7 @@ esp_err_t drv_us673_init(const drv_us673_config_t *config)
 
     /* 冷启动 US673 后下发编解码配置。 */
     drv_us673_power_off();
-    vTaskDelay(pdMS_TO_TICKS(100));   /* 等待芯片完全断电。 */
+    vTaskDelay(pdMS_TO_TICKS(200));   /* 等待 US673 完成软关机。 */
     drv_us673_power_on();
     cias_config_after_ready();
     return ESP_OK;
