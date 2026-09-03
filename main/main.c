@@ -246,6 +246,8 @@ static void wake_up_process(int state, void *arg)
     //Clear the input data
     //app_audio_record_reset();
     //Clear the output data
+    protocol_write_wakeup_status();
+
     if (wifi_manager_is_connected()) {
         if (joyinside_cloud_is_connected()) {
             goto wifi_and_joyinside_cloud_ready;
@@ -326,7 +328,7 @@ static void sys_monitor_task(void *param)
     while (1) {
         vTaskDelay(pdMS_TO_TICKS(10 * 1000));
         print_mem("monitor");
-        print_tasks_info();
+        //print_tasks_info();
         print_socket_info();
     }
     vTaskDelete(NULL);
