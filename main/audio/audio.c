@@ -616,6 +616,9 @@ bool app_audio_exit_prompt(int num)
         return false;
     }
     bool result = false;
+    if (!board_output_is_enable()) {
+        board_enable_output(true);
+    }
     _g_audio->output_enable = false;
     joyinside_log_debug(">>>start to play the exit notify.");
     char __file[64] = {0x00};
