@@ -581,8 +581,9 @@ void board_enable_input(bool enable) {
     return;
 }
 
-void board_enable_output(bool enable) {
-
+void board_enable_output(bool enable) 
+{
+    joyinside_log_info("board_enable_output is %s", enable?"true":"false");
     if (!_g_board || !_g_board->output_dev) {
         joyinside_log_warn("baord not init or init failed.");
         return;
