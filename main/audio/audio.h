@@ -21,7 +21,7 @@ void app_audio_pcm_out_reset();
 
 void app_audio_play_reset();
 void app_audio_record_reset();
-
+bool app_audio_promppt_playing_get();
 //#define app_audio_play_prompt_wav app_audio_play_prompt_wav
 
 #endif

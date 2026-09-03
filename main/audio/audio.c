@@ -63,6 +63,8 @@ typedef struct audio{
 
     int http_play_len;
 
+    bool prompt_playing;
+
 #ifdef USE_AUDIO_AUTO_SPEED
     elastic_pcm_buffer_t *ebuffer;
 #endif
@@ -87,7 +89,6 @@ audio_t *_g_audio = NULL;
 #define USE_CACHE
 #define CACHE_SIZE 5
 
-
 static void prompt_play_event_cb(audio_play_state_t state, void *ctx)
 {
     joyinside_log_debug("prompt play state: %d", state);
@@ -95,6 +96,7 @@ static void prompt_play_event_cb(audio_play_state_t state, void *ctx)
     case AUDIO_PLAY_STATE_IDLE:      /*!< Player is idle */
         break;
     case AUDIO_PLAY_STATE_PLAYING:   /*!< Player is playing */
+        _g_audio->prompt_playing = true;
         app_audio_play_reset();
         joyinside_mutex_lock(_g_audio->audio_play_mutex);
         break;
@@ -104,9 +106,9 @@ static void prompt_play_event_cb(audio_play_state_t state, void *ctx)
         //audio_processor_ramp_control(AUDIO_MIXER_FOCUS_FEEDER);
         joyinside_mutex_unlock(_g_audio->audio_play_mutex);
         if (_g_audio->output_enable == false) {
-            joyinside_log_info("output_enalbe is false");
             board_enable_output(false);
         }
+        _g_audio->prompt_playing = false;
         break;
     case AUDIO_PLAY_STATE_PAUSED:    /*!< Player is paused */
     default:
@@ -385,6 +387,7 @@ int audio_init()
     }
     memset(_g_audio, 0x00, sizeof(audio_t));
     _g_audio->running = true;
+    _g_audio->prompt_playing = false;
 
     //capture_status_set(true);
 
@@ -692,4 +695,9 @@ void app_audio_play_reset()
         }
     }
 #endif
+}
+
+bool app_audio_promppt_playing_get()
+{
+    return _g_audio?_g_audio->prompt_playing:false;
 }

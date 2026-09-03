@@ -1400,7 +1400,7 @@ static void tts_play_task(void *arg)
         return;
     }
     int ret = 0;
-    int play_timeout_count = 0;
+    int play_timeout_count = 20;
     while (_g_joyinside->running) {
         ret = rb_read(_g_joyinside->rb, buf, BUF_SIZE, pdMS_TO_TICKS(20));
         if (ret > 0) {
@@ -1409,46 +1409,34 @@ static void tts_play_task(void *arg)
             } else {
                 reset_chat_wakeup_timer();
             }
+            if (!board_output_is_enable()) {
+                board_enable_output(true);
+            }
             app_audio_play((uint8_t *)buf, ret);
             //joyinside_log_debug("set single_play_timeout_count = %d", single_play_timeout_count);
             play_timeout_count = 0;
         } else {
             vTaskDelay(pdMS_TO_TICKS(20));
-            if ( chat_status_get() && _g_joyinside->tts_complete == true) {
-                if (play_timeout_count++ > 10 ) {    //(20+20)*10
-                    play_timeout_count = 0;
-                    if (!chat_full_duplex_get()) {
-                        if (!chat_capture_get()) {
-                            if (chat_persistent_dialogue_get() > 0) {
-                                chat_capture_set(true);
-                            }
-                        }
-                    }
-                    _g_joyinside->tts_complete = false;
-                    //board_enable_output(false);
-                    reset_chat_timer_by_persistent();
-                }
-            } else {
-                play_timeout_count = 0;
+            if (play_timeout_count > 10 ) {
+                continue;
             }
-            #if 0
+            play_timeout_count ++; 
+            if (play_timeout_count <= 10) {
+                continue;
+            }
+            //play_timeout_count == 11
+            if (!joyinside_book_is_playing() && !app_audio_promppt_playing_get()) {
+                joyinside_log_debug(">>>>>> TTS play end. mute the speaker output.");
+                board_enable_output(false);
+            }
+
             if (chat_status_get() && !chat_full_duplex_get()) {
-                if (chat_capture_get() == false && _g_joyinside->tts_complete == true) {
-                    //joyinside_log_debug("single_play_timeout_count = %d", single_play_timeout_count);
-                    if (single_play_timeout_count++ > 10 ) {
-                        single_play_timeout_count = 0;
-                        reset_chat_timer_by_persistent();
-                        if (chat_persistent_dialogue_get() > 0) {
-                            chat_capture_set(true);
-                        }
+                if (!chat_capture_get()) {
+                    if (chat_persistent_dialogue_get() > 0) {
+                        chat_capture_set(true);
                     }
-                } else {
-                    //joyinside_log_debug("clear single_play_timeout_count = %d", single_play_timeout_count);
-                    single_play_timeout_count = 0;
-                    
                 }
             }
-            #endif
         }
     }
     vTaskDelete(NULL);

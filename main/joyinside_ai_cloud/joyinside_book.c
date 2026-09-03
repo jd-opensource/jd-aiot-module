@@ -20,6 +20,9 @@
 #include "esp_crt_bundle.h"    // https(360buyimg) TLS 用 IDF 内置证书 bundle
 
 #include "joyinside_book.h"
+
+#include "board.h"
+
 extern int joyinside_cloud_timer_reset(int flag);
 
 struct book_info {
@@ -382,6 +385,9 @@ static void book_audio_play_task(void *)
                 _g_book->play_start_time = joyinside_get_timestamp_ms();
                 _g_book->play_end_time = 0;
             }
+            if (!board_output_is_enable()) {
+                board_enable_output(true);
+            }
             app_audio_play((uint8_t *)buf, rlen);
             _g_book->file_play_len += rlen;
             if ((_g_book->file_play_len % (1024*100)) == 0 || rlen != BUF_SIZE) {
@@ -391,6 +397,8 @@ static void book_audio_play_task(void *)
                 _g_book->play_end_time = joyinside_get_timestamp_ms();
                 xEventGroupClearBits(_g_book->event, BOOK_EVENT_PLAY_BIT);
                 audio_book_stop();
+                joyinside_log_debug(">>>>>> audio book play end. mute the speaker output.");
+                board_enable_output(false);
             } 
         } else {
             if (rb_bytes_filled(_g_book->rb) <= 0) {
