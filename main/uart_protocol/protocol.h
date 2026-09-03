@@ -112,6 +112,9 @@
 
 #define PROTOCOL_CMD_CHAT_EMOTION_REQ           (0x0412)
 #define PROTOCOL_CMD_CHAT_EMOTION_RSP           (0x8412)
+
+#define PROTOCOL_CMD_WAKEUP_REQ                 (0x0413)
+#define PROTOCOL_CMD_WAKEUP_RSP                 (0x8413)
 /**
  * @brief OTA
  * 
@@ -157,6 +160,8 @@ typedef enum {
 }uart_chat_status_t;
 
 void protocol_write_talk_status(uart_chat_status_t state);
+
+void protocol_write_wakeup_status();
 
 void protocol_write_tts_sentence(uint8_t *data, uint16_t len, void *user_data);
 

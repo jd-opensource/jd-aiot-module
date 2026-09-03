@@ -574,6 +574,11 @@ void protocol_write_talk_status(uart_chat_status_t status)
     //uart_protocol_raw_send(PROTOCOL_CMD_WRITE_DIALOGUE_STATUS, payload, 1);
 }
 
+void protocol_write_wakeup_status()
+{
+    uart_protocol_send(PROTOCOL_CMD_WAKEUP_REQ, PROTOCOL_CMD_WAKEUP_RSP, NULL, 0, UART_PROTOCOL_DELAY_TIME, NULL, NULL);
+}
+
 void protocol_write_ping(uint8_t *data, uint16_t len, void *user_data)
 {
     // uart_protocol_send(PROTOCOL_CMD_KEEPALIVE, PROTOCOL_CMD_KEEPALIVE_RSP, NULL, 0, 0, NULL, NULL);
@@ -651,8 +656,12 @@ void protocol_text_to_speech(uint8_t *data, uint16_t len, void *user_data)
     uint8_t payload[1] = {0x00};
     if (chat_status_get()) {
         audio_chat_exit(-1);
-    } 
+    }
 
+    if (!joyinside_cloud_is_connected()) {
+        joyinside_cloud_connect();
+    }
+    
     char *str = malloc(len+1);
     if (!str) {
         joyinside_log_err("OOM at alloc text to speech.");
