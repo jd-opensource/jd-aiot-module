@@ -38,6 +38,20 @@
 
 #define PSK_HANDSHAKE_METHOD     "urn:xiot:handshake"
 
+#define MESSAGE_TYPE_QUERY       "query"
+#define MESSAGE_TYPE_RESULT      "result"
+
+/* Request ids are "<timestamp>#<seq>"; a reply is accepted only when it
+ * echoes the id of the request it answers, so stale, wrong or out-of-order
+ * replies are rejected. */
+#define INIT_SEQ                 1
+#define VERIFY_START_SEQ         2
+#define VERIFY_FINISH_SEQ        3
+#define PSK_HANDSHAKE_SEQ        1
+
+/* Fits "<timestamp>#<seq>" with a 10-digit timestamp plus the terminator */
+#define MSG_ID_BUF_LEN           16
+
 #define PSK_HANDSHAKE_MESSAGE    \
     "{\"iq\":{\"id\":\"%u#1\",\"type\":\"query\",\"method\":\"urn:xiot:handshake\"," \
     "\"content\":{\"device-id\":\"%s\",\"device-type\":\"%s\",\"product-id\":\"%s\"}}}"
@@ -56,6 +70,11 @@
 
 static int _parse_message(const char *buf, int len, cJSON **root)
 {
+    if (buf == NULL || root == NULL || len <= 0) {
+        hal_log_err("Message parse failed: invalid arguments!");
+        return -1;
+    }
+
     *root = cJSON_ParseWithLengthOpts(buf, len, NULL, 0);
     if (*root == NULL || !cJSON_IsObject(*root)) {
         hal_log_warn("Message parse failed");
@@ -85,6 +104,41 @@ static int _check_method(cJSON *iq, const char *expected)
     const char *value = cJSON_GetStringValue(method);
     if (strcmp(value, expected) != 0) {
         hal_log_warn("Method(%s) does not match %s", value, expected);
+        return -1;
+    }
+    return 0;
+}
+
+static int _check_type(cJSON *iq, const char *expected)
+{
+    cJSON *type = _get_field(iq, "type", cJSON_IsString);
+    if (type == NULL) {
+        return -1;
+    }
+    const char *value = cJSON_GetStringValue(type);
+    if (strcmp(value, expected) != 0) {
+        hal_log_warn("Type(%s) does not match %s", value, expected);
+        return -1;
+    }
+    return 0;
+}
+
+static int _check_id(cJSON *iq, unsigned int timestamp, int seq)
+{
+    char expected_id[MSG_ID_BUF_LEN];
+    int ret = snprintf(expected_id, sizeof(expected_id), "%u#%d", timestamp, seq);
+    if (ret < 0 || (size_t)ret >= sizeof(expected_id)) {
+        hal_log_err("Format expected message id failed, ret(%d)", ret);
+        return -1;
+    }
+
+    cJSON *id = _get_field(iq, "id", cJSON_IsString);
+    if (id == NULL) {
+        return -1;
+    }
+    const char *value = cJSON_GetStringValue(id);
+    if (strcmp(value, expected_id) != 0) {
+        hal_log_warn("Id(%s) does not match %s", value, expected_id);
         return -1;
     }
     return 0;
@@ -167,7 +221,7 @@ int xcp_tls_psk_handshake_message_create(char *buf, int len, unsigned int timest
     }
 }
 */
-int server_init_message_check(const char *buf, int len)
+int server_init_message_check(const char *buf, int len, unsigned int timestamp)
 {
     cJSON *root = NULL;
     if (_parse_message(buf, len, &root) != 0) {
@@ -176,7 +230,9 @@ int server_init_message_check(const char *buf, int len)
 
     int ret = -1;
     cJSON *iq = _get_field(root, "iq", cJSON_IsObject);
-    if (iq != NULL && _check_method(iq, INIT_METHOD) == 0) {
+    if ((iq != NULL) && (_check_method(iq, INIT_METHOD) == 0)
+        && (_check_type(iq, MESSAGE_TYPE_RESULT) == 0)
+        && (_check_id(iq, timestamp, INIT_SEQ) == 0)) {
         ret = 0;
     }
     cJSON_Delete(root);
@@ -196,7 +252,8 @@ int server_init_message_check(const char *buf, int len)
     }
 }
 */
-int server_verify_start_message_check(const char *buf, int len, char **server_pub_key, char **server_signature)
+int server_verify_start_message_check(const char *buf, int len, unsigned int timestamp, char **server_pub_key,
+                                      char **server_signature)
 {
     if (server_pub_key == NULL || server_signature == NULL) {
         hal_log_err("Verify-start check failed: output parameter is NULL");
@@ -215,7 +272,9 @@ int server_verify_start_message_check(const char *buf, int len, char **server_pu
     cJSON *content = iq != NULL ? _get_field(iq, "content", cJSON_IsObject) : NULL;
     cJSON *public_key = content != NULL ? _get_field(content, "public-key", cJSON_IsString) : NULL;
     cJSON *signature = content != NULL ? _get_field(content, "signature", cJSON_IsString) : NULL;
-    if (public_key == NULL || signature == NULL || _check_method(iq, VERIFY_START_METHOD) != 0) {
+    if (public_key == NULL || signature == NULL || _check_method(iq, VERIFY_START_METHOD) != 0
+        || _check_type(iq, MESSAGE_TYPE_RESULT) != 0
+        || _check_id(iq, timestamp, VERIFY_START_SEQ) != 0) {
         goto end;
     }
 
@@ -247,7 +306,7 @@ end:
     }
 }
 */
-int server_verify_finsh_check(const char *buf, int len)
+int server_verify_finish_check(const char *buf, int len, unsigned int timestamp)
 {
     cJSON *root = NULL;
     if (_parse_message(buf, len, &root) != 0) {
@@ -256,7 +315,9 @@ int server_verify_finsh_check(const char *buf, int len)
 
     int ret = -1;
     cJSON *iq = _get_field(root, "iq", cJSON_IsObject);
-    if (iq != NULL && _check_method(iq, VERIFY_FINISH_METHOD) == 0) {
+    if (iq != NULL && _check_method(iq, VERIFY_FINISH_METHOD) == 0
+        && _check_type(iq, MESSAGE_TYPE_RESULT) == 0
+        && _check_id(iq, timestamp, VERIFY_FINISH_SEQ) == 0) {
         ret = 0;
     }
     cJSON_Delete(root);
@@ -273,7 +334,7 @@ int server_verify_finsh_check(const char *buf, int len)
     }
 }
 */
-int xcp_tls_psk_handshake_verify_check(const char *buf, int len)
+int xcp_tls_psk_handshake_verify_check(const char *buf, int len, unsigned int timestamp)
 {
     cJSON *root = NULL;
     if (_parse_message(buf, len, &root) != 0) {
@@ -282,7 +343,9 @@ int xcp_tls_psk_handshake_verify_check(const char *buf, int len)
 
     int ret = -1;
     cJSON *iq = _get_field(root, "iq", cJSON_IsObject);
-    if (iq != NULL && _check_method(iq, PSK_HANDSHAKE_METHOD) == 0) {
+    if (iq != NULL && _check_method(iq, PSK_HANDSHAKE_METHOD) == 0
+        && _check_type(iq, MESSAGE_TYPE_RESULT) == 0
+        && _check_id(iq, timestamp, PSK_HANDSHAKE_SEQ) == 0) {
         ret = 0;
     }
     cJSON_Delete(root);
@@ -343,21 +406,35 @@ static int _hkdf_sha512(const char *salt, const char *info, const unsigned char 
                            (const unsigned char *)info, strlen(info), okm, XCP_KEY_LEN);
     if (ret != 0) {
         hal_log_err("Hkdf failed: error(-0x%04x)", -ret);
+        mbedtls_platform_zeroize(okm, XCP_KEY_LEN);
     }
     return ret;
 }
 
-void hdkf_sha1_generate_verfiky(const unsigned char share_key[XCP_KEY_LEN], unsigned char verify_key[XCP_KEY_LEN])
+int hkdf_sha512_generate_verify_key(const unsigned char share_key[XCP_KEY_LEN],
+                                    unsigned char verify_key[XCP_KEY_LEN])
 {
-    _hkdf_sha512(SESSION_VERIFY_SALT, SESSION_VERIFY_INFO, share_key, verify_key);
+    return _hkdf_sha512(SESSION_VERIFY_SALT, SESSION_VERIFY_INFO, share_key, verify_key);
 }
 
-void hdkf_sha1_generate_encrypt_key(const unsigned char share_key[XCP_KEY_LEN],
-                                    unsigned char srv_to_dev[XCP_KEY_LEN],
-                                    unsigned char dev_to_srv[XCP_KEY_LEN])
+int hkdf_sha512_generate_encrypt_keys(const unsigned char share_key[XCP_KEY_LEN],
+                                      unsigned char srv_to_dev[XCP_KEY_LEN],
+                                      unsigned char dev_to_srv[XCP_KEY_LEN])
 {
-    _hkdf_sha512(SESSION_ENCRYPT_SALT, SESSION_S2D_INFO, share_key, srv_to_dev);
-    _hkdf_sha512(SESSION_ENCRYPT_SALT, SESSION_D2S_INFO, share_key, dev_to_srv);
+    int ret = _hkdf_sha512(SESSION_ENCRYPT_SALT, SESSION_S2D_INFO, share_key, srv_to_dev);
+    if (ret != 0) {
+        goto fail;
+    }
+    ret = _hkdf_sha512(SESSION_ENCRYPT_SALT, SESSION_D2S_INFO, share_key, dev_to_srv);
+    if (ret != 0) {
+        goto fail;
+    }
+    return 0;
+
+fail:
+    mbedtls_platform_zeroize(srv_to_dev, XCP_KEY_LEN);
+    mbedtls_platform_zeroize(dev_to_srv, XCP_KEY_LEN);
+    return ret;
 }
 
 static void _nonce_fill(unsigned char nonce[13], const char *tag)

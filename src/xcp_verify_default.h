@@ -81,59 +81,74 @@ int xcp_tls_psk_handshake_message_create(char *buf, int len, unsigned int timest
 /**
  * @brief  Verify the server reply to the initialize message
  *
- * @param[in]  buf  Server message, not required to be NUL terminated
- * @param[in]  len  Message length in bytes
+ *         The reply is valid only when its method, type and id match the
+ *         initialize request built with the same timestamp.
+ *
+ * @param[in]  buf        Server message, not required to be NUL terminated
+ * @param[in]  len        Message length in bytes
+ * @param[in]  timestamp  Timestamp used when creating the request, echoed in its id
  *
  * @return
  *       - 0   If the message is a valid initialize result
- *       - -1  On parse failure or unexpected method
+ *       - -1  On parse failure or unexpected method, type or id
  */
-int server_init_message_check(const char *buf, int len);
+int server_init_message_check(const char *buf, int len, unsigned int timestamp);
 
 /**
  * @brief  Verify the server reply to the verify-start message
  *
+ *         The reply is valid only when its method, type and id match the
+ *         verify-start request built with the same timestamp.
  *         On success the server session public key and encrypted signature
  *         are returned as heap strings; the caller must free() both.
  *         On failure both outputs are set to NULL and nothing is allocated.
  *
  * @param[in]   buf                Server message, not required to be NUL terminated
  * @param[in]   len                Message length in bytes
+ * @param[in]   timestamp          Timestamp used when creating the request, echoed in its id
  * @param[out]  server_pub_key     Base64 server session public key, caller frees
  * @param[out]  server_signature   Base64 encrypted server signature, caller frees
  *
  * @return
  *       - 0   If the message is a valid verify-start result
- *       - -1  On parse failure, unexpected method, or allocation failure
+ *       - -1  On parse failure, unexpected method, type or id, or allocation failure
  */
-int server_verify_start_message_check(const char *buf, int len, char **server_pub_key, char **server_signature);
+int server_verify_start_message_check(const char *buf, int len, unsigned int timestamp, char **server_pub_key,
+                                      char **server_signature);
 
 /**
  * @brief  Verify the server reply to the verify-finish message
  *
- * @param[in]  buf  Server message, not required to be NUL terminated
- * @param[in]  len  Message length in bytes
+ *         The reply is valid only when its method, type and id match the
+ *         verify-finish request built with the same timestamp.
+ *
+ * @param[in]  buf        Server message, not required to be NUL terminated
+ * @param[in]  len        Message length in bytes
+ * @param[in]  timestamp  Timestamp used when creating the request, echoed in its id
  *
  * @return
  *       - 0   If the message is a valid verify-finish result
- *       - -1  On parse failure or unexpected method
+ *       - -1  On parse failure or unexpected method, type or id
  */
-int server_verify_finsh_check(const char *buf, int len);
+int server_verify_finish_check(const char *buf, int len, unsigned int timestamp);
 
 /**
  * @brief  Verify the server reply to the PSK-mode handshake message
  *
+ *         The reply is valid only when its method, type and id match the
+ *         handshake request built with the same timestamp.
  *         Only available when the transport is compiled in
  *         XCP_TLS_PSK_MODE.
  *
- * @param[in]  buf  Server message, not required to be NUL terminated
- * @param[in]  len  Message length in bytes
+ * @param[in]  buf        Server message, not required to be NUL terminated
+ * @param[in]  len        Message length in bytes
+ * @param[in]  timestamp  Timestamp used when creating the request, echoed in its id
  *
  * @return
  *       - 0   If the message is a valid handshake result
- *       - -1  On parse failure or unexpected method
+ *       - -1  On parse failure or unexpected method, type or id
  */
-int xcp_tls_psk_handshake_verify_check(const char *buf, int len);
+int xcp_tls_psk_handshake_verify_check(const char *buf, int len, unsigned int timestamp);
 
 /**
  * @brief  Generate a Curve25519 key pair for the session
@@ -165,25 +180,36 @@ void curve25519_generate_shared_key(unsigned char secret_key[XCP_KEY_LEN],
  * @brief  Derive the handshake verify key from the shared key
  *
  *         HKDF-SHA512 with the session-verify salt and info strings.
+ *         On failure the output buffer is zeroized.
  *
  * @param[in]   share_key   32-byte shared secret
  * @param[out]  verify_key  32-byte key for encrypting handshake fields
+ *
+ * @return
+ *       - 0    On success
+ *       - !=0  mbedTLS error code if HKDF fails
  */
-void hdkf_sha1_generate_verfiky(const unsigned char share_key[XCP_KEY_LEN], unsigned char verify_key[XCP_KEY_LEN]);
+int hkdf_sha512_generate_verify_key(const unsigned char share_key[XCP_KEY_LEN],
+                                    unsigned char verify_key[XCP_KEY_LEN]);
 
 /**
  * @brief  Derive the two session encryption keys from the shared key
  *
  *         HKDF-SHA512 with the session-encryption salt and direction-specific
- *         info strings.
+ *         info strings. On failure both output buffers are zeroized and
+ *         neither key is usable.
  *
  * @param[in]   share_key    32-byte shared secret
  * @param[out]  srv_to_dev   32-byte server-to-device session key
  * @param[out]  dev_to_srv   32-byte device-to-server session key
+ *
+ * @return
+ *       - 0    On success
+ *       - !=0  mbedTLS error code from the first failing derivation
  */
-void hdkf_sha1_generate_encrypt_key(const unsigned char share_key[XCP_KEY_LEN],
-                                    unsigned char srv_to_dev[XCP_KEY_LEN],
-                                    unsigned char dev_to_srv[XCP_KEY_LEN]);
+int hkdf_sha512_generate_encrypt_keys(const unsigned char share_key[XCP_KEY_LEN],
+                                      unsigned char srv_to_dev[XCP_KEY_LEN],
+                                      unsigned char dev_to_srv[XCP_KEY_LEN]);
 
 /**
  * @brief  Decrypt and authenticate the server signature

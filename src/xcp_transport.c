@@ -59,8 +59,9 @@ typedef struct {
 static int _psk_handshake(xcp_ctx_t *ctx, uint32_t timeout_ms)
 {
     uint8_t data_buf[1024] = {0};
+    unsigned int handshake_ts = time(NULL);
 
-    int len = xcp_tls_psk_handshake_message_create((char *)data_buf, sizeof(data_buf), time(NULL), ctx->did,
+    int len = xcp_tls_psk_handshake_message_create((char *)data_buf, sizeof(data_buf), handshake_ts, ctx->did,
                                                    ctx->dev_type, ctx->product_id);
     if (len < 0 || (size_t)len >= sizeof(data_buf)) {
         hal_log_err("Create handshake message failed, len(%d)", len);
@@ -84,7 +85,7 @@ static int _psk_handshake(xcp_ctx_t *ctx, uint32_t timeout_ms)
     data_buf[ret] = 0;
     hal_log_debug("Receive handshake result(%d): %s", ret, (char *)data_buf);
 
-    ret = xcp_tls_psk_handshake_verify_check((char *)data_buf, ret);
+    ret = xcp_tls_psk_handshake_verify_check((char *)data_buf, ret, handshake_ts);
     if (ret != 0) {
         hal_log_err("Handshake result check failed, ret(%d)", ret);
         return ret;
@@ -108,7 +109,7 @@ static int _ws_write_msg(xcp_ctx_t *ctx, const char *msg, int len, uint32_t time
 
 static int _ws_read_msg(xcp_ctx_t *ctx, uint32_t timeout_ms)
 {
-    int ret = xcp_ws_read(ctx->ws, ctx->recv_buf, sizeof(ctx->recv_buf), timeout_ms);
+    int ret = xcp_ws_read(ctx->ws, ctx->recv_buf, sizeof(ctx->recv_buf) - 1, timeout_ms);
     if (ret <= 0) {
         hal_log_err("Receive message failed, ret(%d)", ret);
         return -1;
@@ -174,7 +175,8 @@ static int _verify_exchange(xcp_ctx_t *ctx, uint32_t timeout_ms)
     char dev_type_buf[XCP_BASE64_FIELD_LEN];
     int ret;
 
-    int len = init_message_create((char *)ctx->send_buf, sizeof(ctx->send_buf), time(NULL));
+    unsigned int init_ts = time(NULL);
+    int len = init_message_create((char *)ctx->send_buf, sizeof(ctx->send_buf), init_ts);
     if (len < 0) {
         hal_log_err("Create init message failed");
         return -1;
@@ -189,7 +191,7 @@ static int _verify_exchange(xcp_ctx_t *ctx, uint32_t timeout_ms)
     if (ret < 0) {
         return ret;
     }
-    ret = server_init_message_check((const char *)ctx->recv_buf, ret);
+    ret = server_init_message_check((const char *)ctx->recv_buf, ret, init_ts);
     if (ret != 0) {
         hal_log_err("Server init message check failed, ret(%d)", ret);
         return ret;
@@ -205,7 +207,8 @@ static int _verify_exchange(xcp_ctx_t *ctx, uint32_t timeout_ms)
     if (ret != 0) {
         return ret;
     }
-    len = verify_start_message_create((char *)ctx->send_buf, sizeof(ctx->send_buf), time(NULL), key_buf);
+    unsigned int verify_start_ts = time(NULL);
+    len = verify_start_message_create((char *)ctx->send_buf, sizeof(ctx->send_buf), verify_start_ts, key_buf);
     if (len < 0) {
         hal_log_err("Create verify-start message failed");
         return -1;
@@ -222,7 +225,8 @@ static int _verify_exchange(xcp_ctx_t *ctx, uint32_t timeout_ms)
     }
     char *server_public_key = NULL;
     char *server_signature = NULL;
-    ret = server_verify_start_message_check((const char *)ctx->recv_buf, ret, &server_public_key, &server_signature);
+    ret = server_verify_start_message_check((const char *)ctx->recv_buf, ret, verify_start_ts, &server_public_key,
+                                            &server_signature);
     if (ret != 0) {
         hal_log_err("Server verify-start message check failed, ret(%d)", ret);
         return ret;
@@ -241,7 +245,11 @@ static int _verify_exchange(xcp_ctx_t *ctx, uint32_t timeout_ms)
     }
 
     curve25519_generate_shared_key(session_cli_sk, session_srv_pk, session_share_key);
-    hdkf_sha1_generate_verfiky(session_share_key, session_verify_key);
+    ret = hkdf_sha512_generate_verify_key(session_share_key, session_verify_key);
+    if (ret != 0) {
+        hal_log_err("Derive session verify key failed, ret(-0x%04x)", -ret);
+        return ret;
+    }
 
     ret = chacha20Poly1305_decode_signature(session_verify_key, signature, dec_signature);
     if (ret != 0) {
@@ -294,8 +302,9 @@ static int _verify_exchange(xcp_ctx_t *ctx, uint32_t timeout_ms)
         return ret;
     }
 
-    len = verify_finish_message_create((char *)ctx->send_buf, sizeof(ctx->send_buf), time(NULL), did_buf, dev_type_buf,
-                                       signature_base64);
+    unsigned int verify_finish_ts = time(NULL);
+    len = verify_finish_message_create((char *)ctx->send_buf, sizeof(ctx->send_buf), verify_finish_ts, did_buf,
+                                       dev_type_buf, signature_base64);
     if (len < 0) {
         hal_log_err("Create verify-finish message failed");
         return -1;
@@ -308,7 +317,11 @@ static int _verify_exchange(xcp_ctx_t *ctx, uint32_t timeout_ms)
 
     unsigned char session_srv_to_cli_key[XCP_KEY_LEN];
     unsigned char session_cli_to_srv_key[XCP_KEY_LEN];
-    hdkf_sha1_generate_encrypt_key(session_share_key, session_srv_to_cli_key, session_cli_to_srv_key);
+    ret = hkdf_sha512_generate_encrypt_keys(session_share_key, session_srv_to_cli_key, session_cli_to_srv_key);
+    if (ret != 0) {
+        hal_log_err("Derive session encrypt keys failed, ret(-0x%04x)", -ret);
+        return ret;
+    }
 
     mbedtls_chachapoly_setkey(&ctx->send_ctx, session_cli_to_srv_key);
     mbedtls_chachapoly_setkey(&ctx->recv_ctx, session_srv_to_cli_key);
@@ -323,7 +336,7 @@ static int _verify_exchange(xcp_ctx_t *ctx, uint32_t timeout_ms)
     }
     buf[ret] = 0;
     hal_log_debug("Receive server verify-finish result(%d): %s", ret, (char *)buf);
-    ret = server_verify_finsh_check((const char *)buf, ret);
+    ret = server_verify_finish_check((const char *)buf, ret, verify_finish_ts);
     if (ret != 0) {
         hal_log_err("Server verify-finish check failed, ret(%d)", ret);
         return -1;
@@ -441,6 +454,10 @@ int xcp_connect(void *p, const char *url, int opt_port, uint32_t timeout_ms)
     xcp_ctx_t *ctx = (xcp_ctx_t *)p;
     if (ctx == NULL || url == NULL) {
         hal_log_err("Connect failed: ctx or url is NULL");
+        return -1;
+    }
+    if (ctx->ws != NULL) {
+        hal_log_err("Connect failed: transport is already connected");
         return -1;
     }
 
