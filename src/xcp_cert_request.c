@@ -10,23 +10,15 @@
 #include "xcp_cert_request.h"
 #include "xcp_http.h"
 
-#define CERT_POST_BODY_BUF_LEN          128
-
 #define JSON_KEY_CODE                   "code"
 #define JSON_KEY_DATA                   "data"
 #define JSON_CODE_SUCCESS               "SUCCESS"
 
-#define HTTP_HDR_JSON           "Content-Type: application/json\r\n"
-
-#define CERT_POST_BODY(buf, len, cert_token) \
-    do { \
-        snprintf((buf), (len), "{\"certToken\":\"%s\"}", cert_token); \
-    } while(0)
+#define HTTP_HDR_JSON                   "Content-Type: application/json\r\n"
 
 /* JD color gateway signing, mirrors the app-side color_request flow */
 #define GATEWAY_SECRET_KEY              "400bd242e7c543b2a99ef4619fa3e3c5"
 #define GATEWAY_APPID                   "jdsmart-device-iot"
-#define GATEWAY_URL_BUF_LEN             1024
 #define GATEWAY_PARAM_VAL_MAX           64
 
 /**
@@ -202,13 +194,45 @@ static char *_signed_url_build(const char *url)
         snprintf(&sign_hex[i * 2], 3, "%02x", mac[i]);
     }
 
-    char *signed_url = (char *)malloc(GATEWAY_URL_BUF_LEN);
+    size_t signed_url_len = strlen(url) + strlen(timestamp_str) + strlen(sign_hex)
+                             + strlen("&t=&sign=") + 1;
+    char *signed_url = (char *)malloc(signed_url_len);
     if (signed_url == NULL) {
         hal_log_err("Request dev cert failed: no memory for signed url");
         return NULL;
     }
-    snprintf(signed_url, GATEWAY_URL_BUF_LEN, "%s&t=%s&sign=%s", url, timestamp_str, sign_hex);
+    int written = snprintf(signed_url, signed_url_len, "%s&t=%s&sign=%s",
+                           url, timestamp_str, sign_hex);
+    if (written < 0 || (size_t)written >= signed_url_len) {
+        hal_log_err("Request dev cert failed: signed url truncated");
+        free(signed_url);
+        return NULL;
+    }
     return signed_url;
+}
+
+static char *_cert_post_body_build(const char *cert_token)
+{
+    char *body = NULL;
+
+    cJSON *root = cJSON_CreateObject();
+    if (root == NULL) {
+        hal_log_err("Request dev cert failed: json create failed");
+        return NULL;
+    }
+
+    if (cJSON_AddStringToObject(root, "certToken", cert_token) == NULL) {
+        hal_log_err("Request dev cert failed: json add certToken failed");
+        cJSON_Delete(root);
+        return NULL;
+    }
+
+    body = cJSON_PrintUnformatted(root);
+    cJSON_Delete(root);
+    if (body == NULL) {
+        hal_log_err("Request dev cert failed: json print failed");
+    }
+    return body;
 }
 
 int xcp_cert_request_dev_cert(const char *cert_token, const char *url, xcp_cert_info_t *info)
@@ -218,8 +242,10 @@ int xcp_cert_request_dev_cert(const char *cert_token, const char *url, xcp_cert_
         return XCP_CERT_ERR;
     }
 
-    char body[CERT_POST_BODY_BUF_LEN] = {0};
-    CERT_POST_BODY(body, sizeof(body), cert_token);
+    char *body = _cert_post_body_build(cert_token);
+    if (body == NULL) {
+        return XCP_CERT_ERR;
+    }
 
     memset(info, 0x00, sizeof(xcp_cert_info_t));
 
@@ -227,12 +253,14 @@ int xcp_cert_request_dev_cert(const char *cert_token, const char *url, xcp_cert_
 
     char *signed_url = _signed_url_build(url);
     if (signed_url == NULL) {
+        cJSON_free(body);
         return XCP_CERT_ERR;
     }
 
     int ret = xcp_http_post(signed_url, 0, HTTP_HDR_JSON, body, strlen(body),
                             _cert_response_process, info);
     free(signed_url);
+    cJSON_free(body);
     if (ret != 0) {
         hal_log_err("Request dev cert failed: http post error");
         return XCP_CERT_ERR;
@@ -253,6 +281,7 @@ void xcp_cert_request_info_dump(const xcp_cert_info_t *info)
     }
 
     hal_log_debug("cert did: %s", info->did);
-    hal_log_debug("device cert: %s", info->cert);
-    hal_log_debug("private key: %s", info->private_key);
+    // hal_log_debug("device cert: %s", info->cert);
+    // hal_log_debug("private key: %s", info->private_key);
+    hal_log_debug("device certificate and private key are provisioned");
 }
