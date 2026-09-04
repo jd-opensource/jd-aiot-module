@@ -119,6 +119,7 @@ static int _ws_create_handshake_values(char key[WS_HANDSHAKE_KEY_LEN + 1],
         ret = -1;
         goto end;
     }
+    key[output_len] = '\0';
 
     ret = snprintf(accept_source, sizeof(accept_source), "%s%s", key, WS_HANDSHAKE_GUID);
     if (ret < 0 || (size_t)ret >= sizeof(accept_source)) {
@@ -298,10 +299,6 @@ void *hal_ws_connect(const char *url, int opt_port, const tls_param_t *tls_param
 
     if (tls_param || !strcmp(scheme, "wss")) {
         pNetwork = network_new(NETWORK_TLS);
-        if (pNetwork == NULL) {
-            hal_log_err("network allocation failed");
-            return NULL;
-        }
         network_tls_set_params(pNetwork, tls_param);
         if (port == 0)
             port = 443;
@@ -310,6 +307,10 @@ void *hal_ws_connect(const char *url, int opt_port, const tls_param_t *tls_param
         if (port == 0)
             port = 80;
     }
+    if (pNetwork == NULL) {
+        hal_log_err("network allocation failed");
+        return NULL;
+    }
 
     if (pNetwork->connect(pNetwork, host, port, timeout_ms) != 0) {
         hal_log_err("network connect fail");
@@ -317,7 +318,7 @@ void *hal_ws_connect(const char *url, int opt_port, const tls_param_t *tls_param
     }
 
     if (_ws_handshake(pNetwork, host, port, path, timeout_ms) != 0) {
-        pNetwork->disconnect(pNetwork);
+        hal_log_err("websocket handshake failed");
         goto fail;
     }
 
@@ -330,13 +331,15 @@ fail:
 
 void hal_ws_disconnect(void *ctx)
 {
-    network_t *pNetwork = (network_t *)ctx;
-    pNetwork->disconnect(pNetwork);
-    network_delete(pNetwork);
+    network_delete((network_t *)ctx);
 }
 
 static int _ws_write(network_t *pNetwork, int opcode, int mask_flag, const uint8_t *buffer, int len, uint32_t timeout_ms)
 {
+    if (pNetwork == NULL || pNetwork->write == NULL) {
+        hal_log_err("invalid websocket write context");
+        return -1;
+    }
     if (len < 0 || (len > 0 && buffer == NULL)) {
         hal_log_err("invalid websocket write buffer or length");
         return -1;
@@ -424,7 +427,8 @@ int hal_ws_write_text(void *ctx, const uint8_t *buf, int len, uint32_t timeout_m
 
 static int _ws_handle_control_frame(network_t *pNetwork, uint32_t timeout_ms, uint32_t payload_len, int opcode)
 {
-    uint8_t buf[512];
+    /* RFC 6455: control frame payload must be <= 125 bytes */
+    uint8_t buf[125];
     if (payload_len > sizeof(buf)) {
         hal_log_err("Not enough room for reading control frames (need=%d, max_allowed=%d)", payload_len, sizeof(buf));
         return -1;
@@ -436,12 +440,12 @@ static int _ws_handle_control_frame(network_t *pNetwork, uint32_t timeout_ms, ui
             hal_log_err("Control frame (opcode=%d) payload read failed (payload_len=%d, read_len=%d)", opcode, payload_len, ret);
             return -1;
         }
-        buf[sizeof(buf) - 1] = 0;
-        hal_log_debug("Control frame (opcode=%d) (payload_len=%d):\n%s", opcode, payload_len, buf);
+        hal_log_debug("Control frame (opcode=%d) (payload_len=%d)", opcode, payload_len);
+        hal_log_hex_debug(buf, payload_len);
     }
 
     if (opcode == WS_OPCODE_PING) {
-        int ret = _ws_write(pNetwork, WS_OPCODE_PONG | WS_FIN, 0, buf, payload_len, timeout_ms);
+        int ret = _ws_write(pNetwork, WS_OPCODE_PONG | WS_FIN, WS_MASK, buf, payload_len, timeout_ms);
         if (ret != 0) {
             hal_log_err("PONG send failed");
             return -1;
@@ -450,9 +454,9 @@ static int _ws_handle_control_frame(network_t *pNetwork, uint32_t timeout_ms, ui
         return 0;
     } else if (opcode == WS_OPCODE_CLOSE) {
         // handle CLOSE by the server: send a zero payload frame
-        if (payload_len > 0) {     // if some payload, print out the status code
-            uint16_t *code = (uint16_t *) buf;
-            hal_log_info("Got CLOSE frame with status code=%u", *code);
+        if (payload_len >= 2) {     // if some payload, print out the status code
+            uint16_t code = (uint16_t)(buf[0] << 8 | buf[1]);
+            hal_log_info("Got CLOSE frame with status code=%u", code);
         }
 
         if (_ws_write(pNetwork, WS_OPCODE_CLOSE | WS_FIN, 0, NULL,0, timeout_ms) != 0) {
