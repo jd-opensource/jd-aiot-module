@@ -1,5 +1,7 @@
 #include <string.h>
 #include <stdlib.h>
+#include <ctype.h>
+#include <errno.h>
 #include "hal_log.h"
 
 int url_parse(const char *url, char *scheme, int max_scheme_len, char *host, int max_host_len, int *port, char *path, int max_path_len)
@@ -27,43 +29,82 @@ int url_parse(const char *url, char *scheme, int max_scheme_len, char *host, int
         host_ptr = scheme_end_ptr + 3;
     }
 
-    const char *path_ptr = strchr(host_ptr, '/');
+    const char *authority_end_ptr = strpbrk(host_ptr, "/?#");
     int host_len;
-    if (path_ptr == NULL) {
+    if (authority_end_ptr == NULL) {
         host_len = strlen(host_ptr);
         path[0] = '/';
         path[1] = 0;
     } else {
-        host_len = path_ptr - host_ptr;
-        char *fragment_ptr = strchr(path_ptr, '#');
+        host_len = authority_end_ptr - host_ptr;
+        const char *fragment_ptr = strchr(authority_end_ptr, '#');
         int path_len;
         if (fragment_ptr == NULL) {
-            path_len = strlen(path_ptr);
+            path_len = strlen(authority_end_ptr);
         } else {
-            path_len = fragment_ptr - path_ptr;
+            path_len = fragment_ptr - authority_end_ptr;
         }
-        if (path_len >= max_path_len) {
-            hal_log_err("path_len is too small, need(%d), real(%d)", path_len + 1, max_path_len);
+        int offset = (authority_end_ptr[0] == '/') ? 0 : 1;
+        if (path_len + offset >= max_path_len) {
+            hal_log_err("path_len is too small, need(%d), real(%d)", path_len + offset + 1, max_path_len);
             return -1;
         }
-        memcpy(path, path_ptr, path_len);
-        path[path_len] = 0;
+        if (offset == 1) {
+            path[0] = '/';
+        }
+        memcpy(path + offset, authority_end_ptr, path_len);
+        path[offset + path_len] = 0;
     }
 
-    if (host_len >= max_host_len) {
-        hal_log_err("host_len is too small, need(%d), real(%d)", host_len + 1, max_host_len);
-        return -1;
-    }
-    memcpy(host, host_ptr, host_len);
-    host[host_len] = 0;
-    char *port_ptr = strchr(host, ':');
+    const char *authority_end = host_ptr + host_len;
+    const char *host_start = host_ptr;
 
-    if (port_ptr) {
-        *port_ptr = 0;
-        *port = atoi(port_ptr + 1);
+    for (const char *p = host_ptr; p < authority_end; p++) {
+        if (*p == '@') {
+            host_start = p + 1;
+        }
+    }
+
+    const char *port_ptr = NULL;
+    const char *host_end;
+    if (host_start < authority_end && *host_start == '[') {
+        const char *bracket_end = memchr(host_start, ']', authority_end - host_start);
+        if (bracket_end == NULL) {
+            hal_log_err("unterminated IPv6 literal in url(%s)", url);
+            return -1;
+        }
+        host_end = bracket_end;
+        host_start++;
+        if (bracket_end[1] == ':') {
+            port_ptr = bracket_end + 1;
+        }
+    } else {
+        port_ptr = memchr(host_start, ':', authority_end - host_start);
+        host_end = (port_ptr != NULL) ? port_ptr : authority_end;
+    }
+
+    if (port_ptr != NULL) {
+        const char *port_str = port_ptr + 1;
+        char *end_ptr;
+        errno = 0;
+        long port_val = strtol(port_str, &end_ptr, 10);
+        if (port_str[0] == '\0' || !isdigit((unsigned char)port_str[0]) ||
+            end_ptr != authority_end || errno == ERANGE ||
+            port_val < 1 || port_val > 65535) {
+            hal_log_err("invalid port in url(%s)", url);
+            return -1;
+        }
+        *port = (int)port_val;
     } else {
         *port = 0;
     }
+
+    if (host_end - host_start >= max_host_len) {
+        hal_log_err("host_len is too small, need(%d), real(%d)", (int)(host_end - host_start) + 1, max_host_len);
+        return -1;
+    }
+    memcpy(host, host_start, host_end - host_start);
+    host[host_end - host_start] = 0;
 
     return 0;
 }
