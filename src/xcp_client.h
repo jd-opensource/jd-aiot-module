@@ -34,7 +34,7 @@ extern "C" {
 #endif
 
 /* Length of the packet id buffer used by xcp_client_get_packet_id() */
-#define XCP_PACKET_ID_LEN  22
+#define XCP_PACKET_ID_LEN  21
 
 /**
  * @brief  Cloud message callback

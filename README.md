@@ -129,7 +129,7 @@ int cloud_init(const char *did, const char *dev_type,
 主动上报属性变化：
 
 ```c
-char id[21];
+char id[XCP_PACKET_ID_LEN];
 xcp_client_get_packet_id(client, id);           /* 生成消息 id，用于关联 query/result */
 
 xiot_prop_info_t info = { .did = "00@10wBV", .siid = 2, .piid = 1 };
