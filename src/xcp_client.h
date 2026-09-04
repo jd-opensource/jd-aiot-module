@@ -34,7 +34,7 @@ extern "C" {
 #endif
 
 /* Length of the packet id buffer used by xcp_client_get_packet_id() */
-#define XCP_PACKET_ID_LEN  21
+#define XCP_PACKET_ID_LEN  22
 
 /**
  * @brief  Cloud message callback
@@ -80,8 +80,10 @@ void *xcp_client_new(const char *did, const char *dev_type, const char *dev_crt,
  * @brief  Destroy a client and release all resources
  *
  *         Stops the client thread and frees the handle. The handle must not
- *         be reused afterwards. Called from a callback registered on this
- *         client is not allowed; use xcp_client_stop() there instead.
+ *         be reused afterwards. Calling this function from a callback
+ *         registered on this client is not allowed; the function only
+ *         requests a stop and leaves the handle valid for later deletion by
+ *         another thread.
  *
  * @param[in]  ctx  Client handle returned by xcp_client_new(), may be NULL
  */
@@ -90,8 +92,10 @@ void xcp_client_delete(void *ctx);
 /**
  * @brief  Set the access point URL
  *
- *         Must be called before xcp_client_start(). The URL is copied and
- *         may be updated between reconnects while the client is stopped.
+ *         Must be called while the client is stopped (before
+ *         xcp_client_start() or after the thread has been joined). The
+ *         URL is copied and may be changed again between restarts.
+ *         Calling it while the client thread is running fails.
  *
  * @param[in]  ctx        Client handle returned by xcp_client_new()
  * @param[in]  url        Access point URL, in the form "host[:port]/path"
@@ -99,7 +103,8 @@ void xcp_client_delete(void *ctx);
  *
  * @return
  *       - 0   On success
- *       - -1  If ctx or url is NULL, or the URL copy fails
+ *       - -1  If ctx or url is NULL, the URL copy fails, or the client
+ *             thread is running
  */
 int xcp_client_set_url(void *ctx, const char *url, int opt_port);
 
@@ -123,16 +128,22 @@ void xcp_client_register_notify(void *ctx, xcp_msg_cb_t msg_cb, xcp_connect_evt_
  *
  * @return
  *       - 0   On success, or if the client is already running
- *       - -1  If the URL is not set or thread creation fails
+ *       - -1  If the URL is not set, thread creation fails, or the previous
+ *             client thread was stopped from within itself and has not been
+ *             joined yet (call xcp_client_stop() from another thread first)
  */
 int xcp_client_start(void *ctx);
 
 /**
  * @brief  Stop the client thread and disconnect
  *
- *         Blocks until the client thread has exited, unless called from
- *         the client thread itself (e.g. from a callback), in which case
- *         the join is deferred and the thread exits by itself.
+ *         Blocks until the client thread has exited and has been joined.
+ *         When called from the client thread itself (e.g. from a callback),
+ *         only a stop request is made: the thread exits by itself afterwards
+ *         and must be joined by a later xcp_client_stop() or
+ *         xcp_client_delete() call from another thread, before the client
+ *         may be restarted. Concurrent calls from other threads wait for the
+ *         in-progress join to finish.
  *
  * @param[in]  ctx  Client handle returned by xcp_client_new()
  */

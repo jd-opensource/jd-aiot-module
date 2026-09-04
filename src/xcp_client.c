@@ -2,7 +2,6 @@
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
-#include <errno.h>
 #include <pthread.h>
 #include <unistd.h>
 
@@ -25,6 +24,13 @@
 
 #define ACCESSKEY_HEX_LEN                   129
 
+typedef enum {
+    XCP_THREAD_IDLE = 0,
+    XCP_THREAD_RUNNING,
+    XCP_THREAD_STOP_REQ,    /* stop requested (possibly from the thread itself), join pending */
+    XCP_THREAD_JOINING,     /* another thread is joining the client thread */
+} xcp_thread_state_t;
+
 typedef struct {
     char                 *did;
     char                 *dev_type;
@@ -39,12 +45,24 @@ typedef struct {
     uint32_t              packet_cnt;
     void                 *xcp;
     pthread_t             pid;
+    xcp_thread_state_t    thread_state;
     pthread_mutex_t       mux;
+    pthread_cond_t        thread_cond;
     xcp_connect_evt_cb_t  connect_cb;
     xcp_msg_cb_t          msg_cb;
     void                 *param;
     uint8_t               recv_buf[WS_CLIENT_DEFAULT_BUFF_SZ + 1];
 } xcp_client_ctx_t;
+
+static int _client_stop(xcp_client_ctx_t *ctx);
+
+static int _client_is_running(xcp_client_ctx_t *ctx)
+{
+    pthread_mutex_lock(&ctx->mux);
+    int running = ctx->running;
+    pthread_mutex_unlock(&ctx->mux);
+    return running;
+}
 
 static int hex_to_nibble(char c)
 {
@@ -145,7 +163,7 @@ static void *xcp_client_thread(void *p)
     ctx->last_connect_timestamp = hal_timestamp_get() - WS_CLIENT_RECONNECT_TIMER;
 
     int ret;
-    while (ctx->running) {
+    while (_client_is_running(ctx)) {
         if (ctx->socket_err && ctx->connected) {
             _client_disconnect(ctx);
         }
@@ -197,6 +215,12 @@ static void *xcp_client_thread(void *p)
         _client_disconnect(ctx);
     }
 
+    pthread_mutex_lock(&ctx->mux);
+    if (ctx->thread_state != XCP_THREAD_JOINING) {
+        ctx->thread_state = XCP_THREAD_STOP_REQ; /* thread has exited, join pending */
+    }
+    pthread_mutex_unlock(&ctx->mux);
+
     return NULL;
 }
 
@@ -213,7 +237,20 @@ void *xcp_client_new(const char *did, const char *dev_type, const char *dev_crt,
         return NULL;
     }
 
-    pthread_mutex_init(&ctx->mux, NULL);
+    int err = pthread_mutex_init(&ctx->mux, NULL);
+    if (err != 0) {
+        hal_log_err("Create client failed: mutex init failed(%d)", err);
+        xcp_mem_free(ctx);
+        return NULL;
+    }
+
+    err = pthread_cond_init(&ctx->thread_cond, NULL);
+    if (err != 0) {
+        hal_log_err("Create client failed: condition init failed(%d)", err);
+        pthread_mutex_destroy(&ctx->mux);
+        xcp_mem_free(ctx);
+        return NULL;
+    }
     ctx->did = xcp_mem_strdup(did);
     ctx->dev_type = xcp_mem_strdup(dev_type);
     if (!ctx->did || !ctx->dev_type) {
@@ -243,6 +280,7 @@ void *xcp_client_new(const char *did, const char *dev_type, const char *dev_crt,
 new_fail:
     xcp_mem_free(ctx->did);
     xcp_mem_free(ctx->dev_type);
+    pthread_cond_destroy(&ctx->thread_cond);
     pthread_mutex_destroy(&ctx->mux);
     xcp_mem_free(ctx);
     return NULL;
@@ -255,7 +293,17 @@ void xcp_client_delete(void *p)
         return;
     }
 
-    xcp_client_stop(ctx);
+    int stop_result = _client_stop(ctx);
+    if (stop_result != 0) {
+        if (stop_result > 0) {
+            hal_log_err("Delete client deferred: called from client thread");
+        } else {
+            hal_log_err("Delete client failed: client thread was not joined");
+        }
+        return;
+    }
+
+    pthread_cond_destroy(&ctx->thread_cond);
     pthread_mutex_destroy(&ctx->mux);
     xcp_free(ctx->xcp);
     xcp_mem_free(ctx->did);
@@ -278,9 +326,21 @@ int xcp_client_set_url(void *p, const char *url, int opt_port)
         return -1;
     }
 
+    /* the worker thread reads url/port from the connect loop, so an
+     * update while running would race with xcp_connect() and free the
+     * string it is using */
+    pthread_mutex_lock(&ctx->mux);
+    if (ctx->thread_state != XCP_THREAD_IDLE) {
+        pthread_mutex_unlock(&ctx->mux);
+        xcp_mem_free(new_url);
+        hal_log_err("Set url failed: client thread is not stopped");
+        return -1;
+    }
+
     xcp_mem_free(ctx->url);
     ctx->url = new_url;
     ctx->port = opt_port;
+    pthread_mutex_unlock(&ctx->mux);
 
     hal_log_debug("Set url: [%s](%d)", ctx->url, ctx->port);
     return 0;
@@ -293,9 +353,17 @@ void xcp_client_register_notify(void *p, xcp_msg_cb_t msg_cb, xcp_connect_evt_cb
         return;
     }
 
+    pthread_mutex_lock(&ctx->mux);
+    if (ctx->thread_state != XCP_THREAD_IDLE) {
+        pthread_mutex_unlock(&ctx->mux);
+        hal_log_err("Register notify failed: client thread is not stopped");
+        return;
+    }
+
     ctx->msg_cb = msg_cb;
     ctx->connect_cb = connect_cb;
     ctx->param = param;
+    pthread_mutex_unlock(&ctx->mux);
 }
 
 int xcp_client_is_connected(void *p)
@@ -316,49 +384,95 @@ int xcp_client_start(void *p)
         return -1;
     }
 
-    if (ctx->running) {
+    pthread_mutex_lock(&ctx->mux);
+    if (ctx->thread_state == XCP_THREAD_RUNNING) {
         hal_log_info("Client is already running");
+        pthread_mutex_unlock(&ctx->mux);
         return 0;
+    }
+    if (ctx->thread_state != XCP_THREAD_IDLE) {
+        hal_log_err("Start client failed: previous client thread not joined yet");
+        pthread_mutex_unlock(&ctx->mux);
+        return -1;
     }
 
     if (ctx->url == NULL || !strlen(ctx->url)) {
         hal_log_err("Start client failed: url is not set");
+        pthread_mutex_unlock(&ctx->mux);
         return -1;
     }
 
     ctx->running = 1;
+    ctx->thread_state = XCP_THREAD_RUNNING;
     int err = pthread_create(&ctx->pid, NULL, xcp_client_thread, ctx);
     if (err != 0) {
         ctx->running = 0;
+        ctx->thread_state = XCP_THREAD_IDLE;
+        pthread_mutex_unlock(&ctx->mux);
         hal_log_err("Create client thread failed: %d", err);
         return -1;
     }
+    pthread_mutex_unlock(&ctx->mux);
+    return 0;
+}
+
+static int _client_stop(xcp_client_ctx_t *ctx)
+{
+    pthread_mutex_lock(&ctx->mux);
+    if (ctx->thread_state == XCP_THREAD_IDLE) {
+        pthread_mutex_unlock(&ctx->mux);
+        return 0;
+    }
+
+    if (ctx->thread_state == XCP_THREAD_RUNNING) {
+        ctx->running = 0;
+        ctx->thread_state = XCP_THREAD_STOP_REQ;
+    }
+
+    while (ctx->thread_state == XCP_THREAD_JOINING) {
+        pthread_cond_wait(&ctx->thread_cond, &ctx->mux);
+    }
+    if (ctx->thread_state == XCP_THREAD_IDLE) {
+        pthread_mutex_unlock(&ctx->mux);
+        return 0;
+    }
+
+    if (ctx->thread_state == XCP_THREAD_RUNNING) {
+        ctx->running = 0;
+    }
+
+    ctx->thread_state = XCP_THREAD_JOINING;
+    pthread_mutex_unlock(&ctx->mux);
+
+    int err = pthread_join(ctx->pid, NULL);
+
+    pthread_mutex_lock(&ctx->mux);
+    ctx->thread_state = err == 0 ? XCP_THREAD_IDLE : XCP_THREAD_STOP_REQ;
+    pthread_cond_broadcast(&ctx->thread_cond);
+    pthread_mutex_unlock(&ctx->mux);
+
+    if (err != 0) {
+        hal_log_err("Join client thread failed: %d", err);
+        return -1;
+    }
+
     return 0;
 }
 
 void xcp_client_stop(void *p)
 {
     xcp_client_ctx_t *ctx = (xcp_client_ctx_t *)p;
-    if (!ctx || !ctx->running) {
+    if (!ctx) {
         return;
     }
 
-    ctx->running = 0;
-
-    int err = pthread_join(ctx->pid, NULL);
-    if (err == EDEADLK) {
-        hal_log_info("Stop called from client thread, join deferred");
-        return;
-    }
-    if (err != 0) {
-        hal_log_err("Join client thread failed: %d", err);
-    }
+    (void)_client_stop(ctx);
 }
 
 int xcp_client_send_raw(void *p, const uint8_t *data, int len)
 {
     xcp_client_ctx_t *ctx = (xcp_client_ctx_t *)p;
-    if (!ctx) {
+    if (!ctx || !data || len <= 0) {
         return -1;
     }
 
