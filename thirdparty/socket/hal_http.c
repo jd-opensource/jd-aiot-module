@@ -5,6 +5,8 @@
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <errno.h>
+#include <limits.h>
 
 #define CONTENT_LENGTH      "Content-Length: "
 #define CONTENT_RANGE       "Content-Range: bytes "
@@ -34,10 +36,18 @@ static network_t *_http_connect(const char *url, int opt_port)
         network = network_new(NETWORK_TCP);
         if (port == 0)
             port = 80;
-    } else {
+    } else if (!strcmp(scheme, "https")) {
         network = network_new(NETWORK_TLS);
         if (port == 0)
             port = 443;
+    } else {
+        hal_log_err("unsupported URL scheme: %s", scheme);
+        return NULL;
+    }
+
+    if (network == NULL) {
+        hal_log_err("create network failed");
+        return NULL;
     }
 
     ret = network->connect(network, host, port, HTTP_DEFAULT_TIMEOUT);
@@ -55,7 +65,10 @@ static int _http_send_post_header(network_t *network, char *buf, const char *url
     char host[128], path[256], scheme[8];
     int port;
 
-    url_parse(url, scheme, sizeof(scheme), host, sizeof(host), &port, path, sizeof(path));
+    if (url_parse(url, scheme, sizeof(scheme), host, sizeof(host), &port, path, sizeof(path)) != 0) {
+        hal_log_err("url(%s) parse fail", url);
+        return -1;
+    }
     int len = snprintf(buf, HTTP_DEFAULT_BUF_SIZE,
                 "POST %s HTTP/1.1\r\n"
                 "Host: %s\r\n"
@@ -84,7 +97,10 @@ static int _http_send_get_header(network_t *network, char *buf, const char *url,
     char host[128], path[256], scheme[8];
     int port;
 
-    url_parse(url, scheme, sizeof(scheme), host, sizeof(host), &port, path, sizeof(path));
+    if (url_parse(url, scheme, sizeof(scheme), host, sizeof(host), &port, path, sizeof(path)) != 0) {
+        hal_log_err("url(%s) parse fail", url);
+        return -1;
+    }
     int len = snprintf(buf, HTTP_DEFAULT_BUF_SIZE,
                 "GET %s HTTP/1.1\r\n"
                 "Host: %s\r\n"
@@ -324,13 +340,15 @@ static int _http_recv_body_into_buf(network_t *network, char *buf, http_response
                     break;
                 }
             }
-            int chunk_size = (int)strtol(size_buf, NULL, 16);
-            hal_log_debug("chunk size=%d", chunk_size);
-
-            if (chunk_size < 0) {
-                hal_log_err("invalid chunk size=%d", chunk_size);
+            errno = 0;
+            char *end = NULL;
+            long chunk_size = strtol(size_buf, &end, 16);
+            if (end == size_buf || *end != '\0' || errno == ERANGE ||
+                chunk_size < 0 || chunk_size > INT_MAX) {
+                hal_log_err("invalid chunk size line \"%s\"", size_buf);
                 return -1;
             }
+            hal_log_debug("chunk size=%ld", chunk_size);
 
             if (chunk_size == 0) {
                 while (1) {
@@ -355,11 +373,12 @@ static int _http_recv_body_into_buf(network_t *network, char *buf, http_response
                 break;
             }
 
-            int remain = chunk_size;
-            if (write_off + chunk_size > buf_cap) {
+            int remain;
+            if (chunk_size > (long)(buf_cap - write_off)) {
                 hal_log_err("chunked body too large");
                 return -1;
             }
+            remain = (int)chunk_size;
 
             while (remain > 0) {
                 ENSURE_AVAILABLE(1);
@@ -430,6 +449,11 @@ static int _http_recv_body_into_buf(network_t *network, char *buf, http_response
 
 int hal_http_upload(const char *url, int opt_port, int content_length, hal_http_send_cb_t send_cb, void *param)
 {
+    if (send_cb == NULL || content_length < 0) {
+        hal_log_err("invalid params, send_cb(%p), content_length(%d)", send_cb, content_length);
+        return -1;
+    }
+
     network_t *network = _http_connect(url, opt_port);
     if (network == NULL)
         return -1;
@@ -447,10 +471,22 @@ int hal_http_upload(const char *url, int opt_port, int content_length, hal_http_
         goto exit;
 
     int offset = 0;
-    while (1) {
-        int len = send_cb(param, (uint8_t *)buf, HTTP_DEFAULT_BUF_SIZE, offset);
-        if (len <= 0)
-            break;
+    while (offset < content_length) {
+        int want = content_length - offset;
+        if (want > HTTP_DEFAULT_BUF_SIZE)
+            want = HTTP_DEFAULT_BUF_SIZE;
+
+        int len = send_cb(param, (uint8_t *)buf, want, offset);
+        if (len < 0) {
+            hal_log_err("send_cb fail ret(%d) at offset(%d)", len, offset);
+            ret = -1;
+            goto exit;
+        }
+        if (len == 0 || len > want) {
+            hal_log_err("send_cb invalid len(%d), want(%d) at offset(%d)", len, want, offset);
+            ret = -1;
+            goto exit;
+        }
 
         ret = network->write(network, (uint8_t *)buf, len, HTTP_DEFAULT_TIMEOUT);
         if (ret != len) {
@@ -459,9 +495,6 @@ int hal_http_upload(const char *url, int opt_port, int content_length, hal_http_
             goto exit;
         }
         offset += len;
-        if (offset >= content_length) {
-            hal_log_warn("offset(%d) >= content_length(%d)", offset, content_length);
-        }
     }
 
     http_response_info_t resp_info;
@@ -480,6 +513,11 @@ exit:
 
 int hal_http_download(const char *url, int opt_port, int offset, int size, hal_http_recv_cb_t recv_cb, void *param)
 {
+    if (recv_cb == NULL) {
+        hal_log_err("recv_cb is NULL");
+        return -1;
+    }
+
     network_t *network = _http_connect(url, opt_port);
     if (network == NULL)
         return -1;
@@ -503,6 +541,11 @@ int hal_http_download(const char *url, int opt_port, int offset, int size, hal_h
         goto exit;
 
     /* 解析Content-Length */
+    if (resp_info.chunked) {
+        hal_log_err("chunked response not supported for download, need Content-Length");
+        ret = -1;
+        goto exit;
+    }
     if (resp_info.content_length < 0) {
         hal_log_err("not find Content-Length in response header");
         ret = -1;
@@ -538,6 +581,12 @@ int hal_http_download(const char *url, int opt_port, int offset, int size, hal_h
 
     int user_ret = 0;
 
+    if (resp_info.body_len > size) {
+        hal_log_err("server sent more body(%d) than declared(%d)", resp_info.body_len, size);
+        ret = -1;
+        goto exit;
+    }
+
     if (resp_info.body_len > 0) {
         user_ret = recv_cb(param, (uint8_t *)resp_info.body_ptr, resp_info.body_len, offset, content_len);
         if (user_ret != 0) {
@@ -550,9 +599,15 @@ int hal_http_download(const char *url, int opt_port, int offset, int size, hal_h
     }
 
     while (!user_ret && size > 0) {
-        ret = network->read(network, (uint8_t *)buf, HTTP_DEFAULT_BUF_SIZE, HTTP_DEFAULT_TIMEOUT * 3);
+        int want = size < HTTP_DEFAULT_BUF_SIZE ? size : HTTP_DEFAULT_BUF_SIZE;
+        ret = network->read(network, (uint8_t *)buf, want, HTTP_DEFAULT_TIMEOUT * 3);
         if (ret <= 0) {
             hal_log_debug("network read ret(%d), break", ret);
+            ret = -1;
+            goto exit;
+        }
+        if (ret > want) {
+            hal_log_err("network read ret(%d) > want(%d)", ret, want);
             ret = -1;
             goto exit;
         }
@@ -581,17 +636,29 @@ static int _http_send_custom_header(network_t *network, char *buf, const char *m
     char host[128], path[256], scheme[8];
     int port;
 
-    url_parse(url, scheme, sizeof(scheme), host, sizeof(host), &port, path, sizeof(path));
-    
+    if (url_parse(url, scheme, sizeof(scheme), host, sizeof(host), &port, path, sizeof(path)) != 0) {
+        hal_log_err("url(%s) parse fail", url);
+        return -1;
+    }
+
     // 构建基本的HTTP请求行和Host头
     int len = snprintf(buf, HTTP_DEFAULT_BUF_SIZE,
                 "%s %s HTTP/1.1\r\n"
                 "Host: %s\r\n"
                 , method, path, host);
+    if (len + 40 > HTTP_DEFAULT_BUF_SIZE) {
+        hal_log_err("buf(%d) is too small for %s header", HTTP_DEFAULT_BUF_SIZE, method);
+        return -1;
+    }
 
     // 添加自定义headers（如果提供）
     if (headers && strlen(headers) > 0) {
-        len += snprintf(buf + len, HTTP_DEFAULT_BUF_SIZE - len, "%s", headers);
+        int n = snprintf(buf + len, HTTP_DEFAULT_BUF_SIZE - len, "%s", headers);
+        if (n < 0 || n + 40 > HTTP_DEFAULT_BUF_SIZE - len) {
+            hal_log_err("headers too large, buf(%d)", HTTP_DEFAULT_BUF_SIZE);
+            return -1;
+        }
+        len += n;
         // 确保headers以\r\n结尾
         if (headers[strlen(headers) - 1] != '\n') {
             len += snprintf(buf + len, HTTP_DEFAULT_BUF_SIZE - len, "\r\n");
