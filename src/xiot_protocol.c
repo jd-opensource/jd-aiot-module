@@ -1260,12 +1260,12 @@ static int xiot_device_message_parse(const char *type_name, xiot_cloud_msg_t *me
         return -1;
     }
 
-    bool is_ownership_type = message->type == XIOT_MSG_TYPE_MESSAGE_DEV_BIND ||
-                             message->type == XIOT_MSG_TYPE_MESSAGE_DEV_UNBIND;
-    if (is_ownership_type) {
-        hal_log_err("Parse message failed: type does not belong to device topic");
-        return -1;
-    }
+    // bool is_ownership_type = message->type == XIOT_MSG_TYPE_MESSAGE_DEV_BIND ||
+    //                          message->type == XIOT_MSG_TYPE_MESSAGE_DEV_UNBIND;
+    // if (is_ownership_type) {
+    //     hal_log_err("Parse message failed: type does not belong to device topic");
+    //     return -1;
+    // }
     /* Device-topic messages carry no payload beyond the shared fields. */
     return 0;
 }
