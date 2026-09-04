@@ -1,6 +1,8 @@
 #include "hal_tcp.h"
 #include "hal_tls.h"
 #include "hal_log.h"
+#include <limits.h>
+#include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
 #include <errno.h>
@@ -24,7 +26,7 @@ typedef struct {
     mbedtls_pk_context          private_key;
 } tls_ctx_t;
 
-static void _free_mebedtls(tls_ctx_t *tls_ctx)
+static void _free_mbedtls(tls_ctx_t *tls_ctx)
 {
     mbedtls_net_free(&(tls_ctx->socket_fd));
     mbedtls_x509_crt_free(&(tls_ctx->client_cert));
@@ -144,6 +146,16 @@ void *hal_tls_connect(const tls_param_t *tls_param, const char *host, int port, 
 {
     int ret = 0;
 
+    if (host == NULL || host[0] == '\0') {
+        hal_log_err("host is null or empty");
+        return 0;
+    }
+
+    if (port <= 0 || port > 65535) {
+        hal_log_err("invalid port %d", port);
+        return 0;
+    }
+
     tls_ctx_t *tls_ctx = (tls_ctx_t *)malloc(sizeof(tls_ctx_t));
     if (tls_ctx == NULL) {
         hal_log_err("malloc tls_ctx fail\r\n");
@@ -180,13 +192,14 @@ void *hal_tls_connect(const tls_param_t *tls_param, const char *host, int port, 
 
     if ((ret = mbedtls_ssl_get_verify_result(&(tls_ctx->ssl))) != 0) {
         hal_log_err("mbedtls_ssl_get_verify_result failed returned 0x%04x", ret < 0 ? -ret : ret);
+        goto error;
     }
 
     hal_log_debug("ssl connected success with [%s:%d]", host, port);
     return tls_ctx;
 
 error:
-    _free_mebedtls(tls_ctx);
+    _free_mbedtls(tls_ctx);
     return 0;
 }
 
@@ -196,11 +209,32 @@ void hal_tls_disconnect(void *ctx)
         hal_log_err("ctx is NULL");
         return;
     }
-    _free_mebedtls((tls_ctx_t *)ctx);
+
+    tls_ctx_t *tls_ctx = (tls_ctx_t *)ctx;
+
+    if (tls_ctx->socket_fd.fd >= 0) {
+        int ret = 0;
+        for (int i = 0; i < 3; i++) {
+            ret = mbedtls_ssl_close_notify(&(tls_ctx->ssl));
+            if (ret != MBEDTLS_ERR_SSL_WANT_READ && ret != MBEDTLS_ERR_SSL_WANT_WRITE) {
+                break;
+            }
+        }
+        if (ret != 0) {
+            hal_log_debug("ssl close_notify failed: 0x%04x, force closing", ret < 0 ? -ret : ret);
+        }
+    }
+
+    _free_mbedtls(tls_ctx);
 }
 
 int hal_tls_write(void *ctx, const unsigned char *buf, uint32_t len, uint32_t timeout_ms)
 {
+    if (ctx == NULL || (len > 0 && buf == NULL)) {
+        hal_log_err("invalid args: ctx or buf is NULL");
+        return -1;
+    }
+
     tls_ctx_t *tls_ctx = (tls_ctx_t *)ctx;
 
     int fd = tls_ctx->socket_fd.fd;
@@ -239,6 +273,11 @@ int hal_tls_write(void *ctx, const unsigned char *buf, uint32_t len, uint32_t ti
 
 int hal_tls_read(void *ctx, unsigned char *buf, size_t len, uint32_t timeout_ms)
 {
+    if (ctx == NULL || (len > 0 && buf == NULL)) {
+        hal_log_err("invalid args: ctx or buf is NULL");
+        return -1;
+    }
+
     tls_ctx_t *tls_ctx = (tls_ctx_t *)ctx;
 
     mbedtls_ssl_conf_read_timeout(&(tls_ctx->ssl_conf), timeout_ms);
@@ -256,8 +295,13 @@ int hal_tls_read(void *ctx, unsigned char *buf, size_t len, uint32_t timeout_ms)
 
 int hal_tls_read_len(void *ctx, unsigned char *buf, size_t len, uint32_t timeout_ms)
 {
+    if (ctx == NULL || (len > 0 && buf == NULL) || len > INT_MAX) {
+        hal_log_err("invalid args: ctx or buf is NULL");
+        return -1;
+    }
+
     int ret;
-    int recv_len = 0;
+    size_t recv_len = 0;
 
     do {
         ret = hal_tls_read(ctx, buf + recv_len, len - recv_len, timeout_ms);
@@ -266,5 +310,5 @@ int hal_tls_read_len(void *ctx, unsigned char *buf, size_t len, uint32_t timeout
     if (ret < 0)
         return ret;
 
-    return recv_len;
+    return (int)recv_len;
 }
