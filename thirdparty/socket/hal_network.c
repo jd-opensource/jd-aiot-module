@@ -33,12 +33,20 @@ static int network_tcp_connect(network_t *pNetwork, const char *host, int port, 
 
 static int network_tcp_read(network_t *pNetwork, uint8_t *buf, int len, uint32_t timeout_ms)
 {
+    if (len < 0 || (len > 0 && buf == NULL)) {
+        return -1;
+    }
+
     network_tcp_t *p = (network_tcp_t *) pNetwork;
     return hal_tcp_read(p->fd, buf, len, timeout_ms);
 }
 
 static int network_tcp_write(network_t *pNetwork, const uint8_t *buf, int len, uint32_t timeout_ms)
 {
+    if (len < 0 || (len > 0 && buf == NULL)) {
+        return -1;
+    }
+
     network_tcp_t *p = (network_tcp_t *) pNetwork;
     return hal_tcp_write(p->fd, buf, len, timeout_ms);
 }
@@ -61,10 +69,14 @@ typedef struct {
 static int network_udp_connect(network_t *pNetwork, const char *host, int port, uint32_t timeout_ms)
 {
     network_udp_t *p = (network_udp_t *)pNetwork;
-    p->fd = HAL_UDP_Connect(host, port);
-    if (p->fd < 0) {
+    int fd = HAL_UDP_Connect(host, port);
+    if (fd < 0) {
         return -1;
     }
+    if (p->fd >= 0) {
+        HAL_UDP_Disconnect(p->fd);
+    }
+    p->fd = fd;
     return 0;
 }
 
@@ -115,12 +127,20 @@ static int network_tls_connect(network_t *pNetwork, const char *host, int port, 
 
 static int network_tls_read(network_t *pNetwork, uint8_t *buf, int len, uint32_t timeout_ms)
 {
+    if (len < 0 || (len > 0 && buf == NULL)) {
+        return -1;
+    }
+
     network_tls_t *p = (network_tls_t *)pNetwork;
     return hal_tls_read(p->ctx, buf, len, timeout_ms);
 }
 
 static int network_tls_write(network_t *pNetwork, const uint8_t *buf, int len, uint32_t timeout_ms)
 {
+    if (len < 0 || (len > 0 && buf == NULL)) {
+        return -1;
+    }
+
     network_tls_t *p = (network_tls_t *)pNetwork;
     return hal_tls_write(p->ctx, buf, len, timeout_ms);
 }

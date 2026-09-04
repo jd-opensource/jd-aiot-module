@@ -8,6 +8,7 @@ typedef enum {
     NETWORK_TCP = 0,
     NETWORK_TLS = 1,
     NETWORK_UDP = 2,
+    NETWORK_TYPE_MAX,
 } NETWORK_TYPE;
 
 typedef struct network network_t;
