@@ -12,7 +12,7 @@ int xcp_http_hooks_register(const xcp_http_hooks_t *hooks)
         return 0;
     }
 
-    if (hooks->post == NULL) {
+    if (hooks->post == NULL || s_hooks.post != NULL) {
         return -1;
     }
 

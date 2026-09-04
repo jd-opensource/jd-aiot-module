@@ -8,7 +8,7 @@ static xcp_mem_free_fn_t   s_free_fn = NULL;
 
 int xcp_mem_register(xcp_mem_malloc_fn_t malloc_fn, xcp_mem_free_fn_t free_fn)
 {
-    if ((malloc_fn == NULL) != (free_fn == NULL)) {
+    if ((malloc_fn == NULL) || (free_fn == NULL) || (s_malloc_fn != NULL) || (s_free_fn != NULL)) {
         return -1;
     }
 
@@ -60,8 +60,10 @@ void *xcp_mem_realloc_copy(void *ptr, size_t old_size, size_t new_size)
     if (new_ptr == NULL) {
         return NULL;
     }
-    if (ptr != NULL && old_size > 0) {
-        memcpy(new_ptr, ptr, old_size < new_size ? old_size : new_size);
+    if (ptr != NULL) {
+        if (old_size > 0) {
+            memcpy(new_ptr, ptr, old_size < new_size ? old_size : new_size);
+        }
         s_free_fn(ptr);
     }
     return new_ptr;

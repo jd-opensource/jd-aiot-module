@@ -29,8 +29,8 @@ int xcp_ws_hooks_register(const xcp_ws_hooks_t *hooks)
         return 0;
     }
 
-    if (hooks->connect == NULL && hooks->disconnect == NULL && hooks->write == NULL &&
-        hooks->write_text == NULL && hooks->read == NULL) {
+    if (hooks->connect == NULL || hooks->disconnect == NULL || hooks->write == NULL ||
+        hooks->write_text == NULL || hooks->read == NULL) {
         return -1;
     }
 
@@ -52,6 +52,9 @@ int xcp_ws_hooks_is_registered(void)
 void *xcp_ws_connect(const char *url, int opt_port, const xcp_ws_tls_param_t *tls_param,
                      uint32_t timeout_ms)
 {
+    if (url == NULL || url[0] == '\0' || opt_port < 0 || opt_port > 65535) {
+        return NULL;
+    }
     if (s_hooks.connect != NULL) {
         return s_hooks.connect(url, opt_port, tls_param, timeout_ms);
     }
@@ -65,6 +68,9 @@ void *xcp_ws_connect(const char *url, int opt_port, const xcp_ws_tls_param_t *tl
 
 void xcp_ws_disconnect(void *ctx)
 {
+    if (!ctx) {
+        return;
+    }
     if (s_hooks.disconnect != NULL) {
         s_hooks.disconnect(ctx);
         return;
@@ -74,6 +80,9 @@ void xcp_ws_disconnect(void *ctx)
 
 int xcp_ws_write(void *ctx, const uint8_t *buf, int len, uint32_t timeout_ms)
 {
+    if (ctx == NULL || len < 0 || (len > 0 && buf == NULL)) {
+        return -1;
+    }
     if (s_hooks.write != NULL) {
         return s_hooks.write(ctx, buf, len, timeout_ms);
     }
@@ -82,6 +91,9 @@ int xcp_ws_write(void *ctx, const uint8_t *buf, int len, uint32_t timeout_ms)
 
 int xcp_ws_write_text(void *ctx, const uint8_t *buf, int len, uint32_t timeout_ms)
 {
+    if (ctx == NULL || len < 0 || (len > 0 && buf == NULL)) {
+        return -1;
+    }
     if (s_hooks.write_text != NULL) {
         return s_hooks.write_text(ctx, buf, len, timeout_ms);
     }
@@ -90,6 +102,9 @@ int xcp_ws_write_text(void *ctx, const uint8_t *buf, int len, uint32_t timeout_m
 
 int xcp_ws_read(void *ctx, uint8_t *buf, int len, uint32_t timeout_ms)
 {
+    if (ctx == NULL || len < 0 || (len > 0 && buf == NULL)) {
+        return -1;
+    }
     if (s_hooks.read != NULL) {
         return s_hooks.read(ctx, buf, len, timeout_ms);
     }
