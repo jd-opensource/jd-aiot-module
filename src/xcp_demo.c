@@ -123,18 +123,31 @@ static char *_esp_ws_uri_build(const char *url, int opt_port, const xcp_ws_tls_p
         snprintf(uri, cap, "%s%s", tls_param != NULL ? "wss://" : "ws://", url);
     }
 
-    if (opt_port > 0) {
+    if (opt_port < 0 || opt_port > 65535) {
+        hal_log_warn("esp ws uri: invalid port override %d, ignored", opt_port);
+    } else if (opt_port > 0) {
         const char *scheme_end = strstr(uri, "://");
-        const char *host = scheme_end != NULL ? scheme_end + 3 : uri;
+        size_t scheme_len = (size_t)(scheme_end - uri) + 3;  /* includes "://" */
+        const char *host = scheme_end + 3;
         const char *path = strchr(host, '/');
-        const char *port = strchr(host, ':');
+        const char *port;
+
+        if (host[0] == '[') {
+            /* IPv6 literal: the port separator is the ':' after the closing ']' */
+            const char *bracket = strchr(host, ']');
+            port = (bracket != NULL && bracket[1] == ':') ? bracket + 2 : NULL;
+        } else {
+            port = strchr(host, ':');
+        }
         if (port == NULL || (path != NULL && port > path)) {
             size_t host_len = path != NULL ? (size_t)(path - host) : strlen(host);
             size_t path_len = path != NULL ? strlen(path) : 0;
-            char *tmp = (char *)malloc(host_len + path_len + 8);
+            /* ':' + 5-digit port + NUL */
+            size_t tmp_cap = scheme_len + host_len + path_len + 8;
+            char *tmp = (char *)malloc(tmp_cap);
             if (tmp != NULL) {
-                snprintf(tmp, host_len + path_len + 8, "%.*s:%d%s", (int)host_len, host,
-                         opt_port, path != NULL ? path : "");
+                snprintf(tmp, tmp_cap, "%.*s%.*s:%d%s", (int)scheme_len, uri,
+                         (int)host_len, host, opt_port, path != NULL ? path : "");
                 free(uri);
                 uri = tmp;
             }
@@ -617,9 +630,10 @@ static void xcp_msg(void *ctx, xiot_cloud_msg_t *msg, void *param)
             if (msg->get_timestamp.receive != NULL && msg->get_timestamp.transmit != NULL) {
                 uint64_t receive_time = strtoull(msg->get_timestamp.receive, NULL, 16);
                 uint64_t transmit_time = strtoull(msg->get_timestamp.transmit, NULL, 16);
-                hal_log_info("cloud timestamp, receive(%llu) transmit(%llu), offset(%llu)",
-                             (unsigned long long)receive_time, (unsigned long long)transmit_time,
-                             (unsigned long long)(transmit_time - receive_time / 2));
+                hal_log_info("cloud timestamp, receive(%llu) transmit(%llu)",
+                             (unsigned long long)receive_time, (unsigned long long)transmit_time);
+                // offset = timestamp_calc(receive_time, transmit_time);
+                // timestamp_ntp = cli_rx_time - offset;
             }
             break;
         case XIOT_MSG_TYPE_IQ_ERROR:
@@ -707,7 +721,12 @@ int main(void)
     }
     xcp_client_register_notify(client_ctx, xcp_msg, xcp_connect_cb, client_ctx);
 
-    xcp_client_start(client_ctx);
+    // xcp_client_start(client_ctx);
+    if (xcp_client_start(client_ctx) != 0) {
+        hal_log_err("Start xcp client failed");
+        xcp_client_delete(client_ctx);
+        return -1;
+    }
 
     while (g_running) {
         sleep(1);
