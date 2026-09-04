@@ -45,7 +45,8 @@ void hal_log_printf_hex(int level, const void *buf, int len)
         print_buf[3 * BYTES_PER_LINE] = '|';
         print_buf[3 * BYTES_PER_LINE + 1 + BYTES_PER_LINE] = '\n';
         print_buf[3 * BYTES_PER_LINE + 1 + BYTES_PER_LINE + 1] = 0;
-        fwrite(print_buf, sizeof(print_buf), 1, stdout);
+        // fwrite(print_buf, sizeof(print_buf), 1, stdout);
+        fwrite(print_buf, 1, sizeof(print_buf) - 1, stdout);
         ptr += bytes_cur_line;
         len -= bytes_cur_line;
     } while (len > 0);
@@ -54,7 +55,9 @@ void hal_log_printf_hex(int level, const void *buf, int len)
 uint64_t hal_timestamp_get(void)
 {
     struct timespec tp;
-    clock_gettime(CLOCK_MONOTONIC, &tp);
+    if (clock_gettime(CLOCK_MONOTONIC, &tp) != 0) {
+        return 0;
+    }
     return (uint64_t)tp.tv_sec * 1000 + tp.tv_nsec / 1000000;
 }
 
@@ -63,8 +66,10 @@ void hal_systime_get(char buf[24])
     struct timeval tv;
     struct tm timeinfo;
 
-    gettimeofday(&tv, NULL);
-    localtime_r(&tv.tv_sec, &timeinfo);
+    if (gettimeofday(&tv, NULL) != 0 || localtime_r(&tv.tv_sec, &timeinfo) == NULL) {
+        snprintf(buf, 24, "00-00 00:00:00.000");
+        return;
+    }
 
     snprintf(buf, 24,
                 "%02d-%02d %02d:%02d:%02d.%03ld",
