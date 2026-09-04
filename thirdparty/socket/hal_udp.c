@@ -1,9 +1,11 @@
+#include <arpa/inet.h>
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "hal_log.h"
+#include "lwip/sockets.h"
 #include <sys/select.h>
 #include <netinet/in.h>
 #include <netdb.h>
@@ -13,7 +15,7 @@
 
 int HAL_UDP_Connect(const char *host, unsigned short port)
 {
-    int             ret;
+    int             ret = -1;
     struct addrinfo hints, *addr_list, *cur;
     int             fd = 0;
 
@@ -147,8 +149,10 @@ int HAL_UDP_CreateBind(const char *host, unsigned short port)
             hal_log_err("setsockopt SO_BROADCAST failed", strerror(errno));
         }
 
-        hal_log_debug("establish udp connection with server(host=%d port=%d)", ((struct sockaddr_in *)cur->ai_addr)->sin_addr,
-              ((struct sockaddr_in *)cur->ai_addr)->sin_port);
+        char addr_str[INET_ADDRSTRLEN] = {0};
+        inet_ntop(AF_INET, &((struct sockaddr_in *)cur->ai_addr)->sin_addr, addr_str, sizeof(addr_str));
+        hal_log_debug("establish udp connection with server(host=%s port=%d)", addr_str,
+              ntohs(((struct sockaddr_in *)cur->ai_addr)->sin_port));
 
         if (0 == bind(fd, cur->ai_addr, cur->ai_addrlen)) {
             ret = fd;
@@ -212,10 +216,21 @@ int HAL_UDP_ReadTimeoutPeerInfo(int fd, unsigned char *p_data, unsigned int data
 
     /* This call will not block */
     len = recvfrom(fd, p_data, datalen, MSG_DONTWAIT, (struct sockaddr *)&source_addr, &addrlen);
+    if (len < 0) {
+        hal_log_err("recvfrom error: %s", strerror(errno));
+        return -1;
+    }
 
-    char *ip = inet_ntoa(((struct sockaddr_in *)&source_addr)->sin_addr.s_addr);
-    strcpy(recv_ip_addr, ip);
-    *recv_port = ntohs(source_addr.sin_port);
+    if (recv_ip_addr != NULL) {
+        if (inet_ntop(AF_INET, &source_addr.sin_addr, recv_ip_addr, recv_addr_len) == NULL) {
+            hal_log_err("inet_ntop failed, buffer too small (%u)", recv_addr_len);
+            return -1;
+        }
+    }
+
+    if (recv_port != NULL) {
+        *recv_port = ntohs(source_addr.sin_port);
+    }
 
     return len;
 }
@@ -238,8 +253,10 @@ int HAL_UDP_WriteTo(int fd, const unsigned char *p_data, unsigned int datalen, c
         return -1;
     }
 
-    hal_log_debug("(host=%d port=%d)", ((struct sockaddr_in *)addr_list->ai_addr)->sin_addr,
-            ((struct sockaddr_in *)addr_list->ai_addr)->sin_port);
+    char addr_str[INET_ADDRSTRLEN] = {0};
+    inet_ntop(AF_INET, &((struct sockaddr_in *)addr_list->ai_addr)->sin_addr, addr_str, sizeof(addr_str));
+    hal_log_debug("(host=%s port=%d)", addr_str,
+            ntohs(((struct sockaddr_in *)addr_list->ai_addr)->sin_port));
 
     rc = sendto(fd, p_data, datalen, 0, addr_list->ai_addr, addr_list->ai_addrlen);
 

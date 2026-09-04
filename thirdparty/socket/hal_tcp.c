@@ -1,4 +1,6 @@
 #include <errno.h>
+#include <limits.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -30,7 +32,10 @@ static int tcp_connect(int fd, const struct sockaddr *name, socklen_t namelen, u
     }
 
     if (0 == connect(fd, name, namelen)) {
-        fcntl(fd, F_SETFL, fcntl(fd, F_GETFL, NULL) & ~O_NONBLOCK);
+        if (fcntl(fd, F_SETFL, original_flags) < 0) {
+            hal_log_err("sock[%d] restore flags error: %s", fd, strerror(errno));
+            return -1;
+        }
         return 0;
     }
 
@@ -168,10 +173,14 @@ int hal_tcp_write(int fd, const unsigned char *buf, uint32_t len, uint32_t timeo
 
     if (ret > 0) {
         if (FD_ISSET(fd, &err_sets)) {
-            int sockerr;
-            socklen_t len = (socklen_t)sizeof(int);
-            getsockopt(fd, SOL_SOCKET, SO_ERROR, (void*)(&sockerr), &len);
-            hal_log_err("sock[%d] error: %s", fd, strerror(sockerr));
+            int sockerr = 0;
+            socklen_t len = (socklen_t)sizeof(sockerr);
+            if (getsockopt(fd, SOL_SOCKET, SO_ERROR, (void*)(&sockerr), &len) < 0) {
+                hal_log_err("sock[%d] getsockopt error: %s", fd, strerror(errno));
+            } else {
+                hal_log_err("sock[%d] error: %s", fd, strerror(sockerr));
+            }
+            
             return -1;
         }
         ret = send(fd, buf, len, MSG_NOSIGNAL);
@@ -248,16 +257,20 @@ int hal_tcp_read(int fd, unsigned char *buf, uint32_t len, uint32_t timeout_ms)
 
 int hal_tcp_read_len(int fd, unsigned char *buf, uint32_t len, uint32_t timeout_ms)
 {
-    int len_recv = 0;
+    uint32_t len_recv = 0;
     do {
-        int ret = hal_tcp_read(fd, buf + len_recv, len - len_recv, timeout_ms);
+        uint32_t remaining = len - len_recv;
+        if (remaining > INT_MAX) {
+            remaining = INT_MAX;
+        }
+        int ret = hal_tcp_read(fd, buf + len_recv, remaining, timeout_ms);
         if (ret < 0) {
             return ret;
-        } else if (ret == 0) {
-            break;
-        } else {
-            len_recv += ret;
         }
+        if (ret == 0) {
+            break;
+        }
+        len_recv += (uint32_t)ret;
     } while (len_recv < len);
 
     return len_recv;
