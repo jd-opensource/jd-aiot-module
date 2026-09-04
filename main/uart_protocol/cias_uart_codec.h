@@ -77,6 +77,7 @@ typedef enum {
 #define BYLE_CODEC_SET_DEC_TYPE                    0x011E
 #define BYLE_CODEC_GET_DEC_ENC_TYPE                0x011F
 #define BYLE_CODEC_SET_WAKE_ENABLE                 0x0121  // 唤醒使能: 0=关麦抑制唤醒(US673不打断当前播放/不录音/不上报) 1=正常唤醒
+#define BYLE_CODEC_SET_MIC_AEC_GAIN                0x0122  // data[0]=MIC增益, data[1]=AEC增益
 
 // 网络播放命令
 #define BYLE_CODEC_NET_PLAY_START_CODEC            0x0201

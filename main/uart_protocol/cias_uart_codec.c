@@ -56,6 +56,8 @@
 #define CIAS_DEC_TYPE_MP3       0x00000001
 #define CIAS_ENC_TYPE_OPUS      0x00100000
 #define CIAS_DEC_TYPE_PCM       0x00000100   // AUDIO_CODING_PCM (US673 audio_base.h): 产测放音用
+#define CIAS_DEFAULT_MIC_GAIN   10
+#define CIAS_DEFAULT_AEC_GAIN   10
 
 // 产测放音模式(cias_factory_audio)
 #define FACTORY_TONE_OFF        0
@@ -805,6 +807,8 @@ static void cias_us673_config_after_ready(void)
     cias_message_send(BYLE_CODEC_SET_DEC_TYPE, DEF_FILL, 4, (uint8_t *)&dec);
     uint32_t enc = CIAS_ENC_TYPE_OPUS;
     cias_message_send(BYLE_CODEC_SET_ENC_TYPE, DEF_FILL, 4, (uint8_t *)&enc);
+    uint8_t mic_aec_gain[2] = { CIAS_DEFAULT_MIC_GAIN, CIAS_DEFAULT_AEC_GAIN };
+    cias_message_send(BYLE_CODEC_SET_MIC_AEC_GAIN, DEF_FILL, sizeof(mic_aec_gain), mic_aec_gain);
     if (!us673_ota_is_running())
         cias_message_send(BYLE_CODEC_EXIT_WAKE_UP, DEF_FILL, 0, NULL);
     // 同步唤醒使能: US673 (重)启后默认恢复正常唤醒, 若此刻用户处于关麦态需补发抑制。
