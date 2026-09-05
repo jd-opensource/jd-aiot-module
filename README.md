@@ -9,7 +9,8 @@ xcp_client 是一个面向嵌入式设备（ESP32-C3 等）的 IoT 接入客户�
   - `XCP_TLS_PSK_MODE`：TLS-PSK 双向认证
   - `XCP_TLS_CRT_MODE`：TLS 证书（设备证书 + CA）双向认证（**默认**）
 - **连接管理**：内置独立收发线程，自动重连（10s 间隔）、20s 心跳 Ping、连续 3 次丢包自动断链重连
-- **XIOT 协议编解码**：属性读写（get/set-properties）、动作调用（invoke-actions）、事件上报（event-occurred）、属性变更上报、子设备管理（children-added/removed）、设备摘要、RPC、AccessKey、时间戳同步等消息的构造与解析
+- **XIOT 协议编解码**：属性读写（get/set-properties）、动作调用（invoke-actions）、事件上报（event-occurred）、属性变更上报、子设备管理（children-added/removed）、设备摘要、RPC、AccessKey、时间戳同步、连接状态通知（status-changed）等消息的构造与解析；解析按 topic（transmission / ownership / connection / device）路由
+- **平台适配层**：WebSocket 连接（`xcp_ws`）与 HTTP POST（`xcp_http`）支持注册平台 hooks，替换为系统网络栈（如 ESP-IDF 的 `esp_websocket_client` / `esp_http_client`）；内存分配可通过 `xcp_mem` 注册自定义分配器
 - **局域网配网**：内置 UDP 配网服务（端口 22991），响应 App 的 `discoveryReq` / `deviceSetup` 请求，回调 Wi-Fi SSID/密码
 - **跨平台**：支持 ESP-IDF 组件方式接入和 Linux 下的独立 CMake 编译（含 demo 可执行程序）
 
@@ -21,11 +22,14 @@ xcp_client/
 ├── src/
 │   ├── xcp_client.{c,h}        # 客户端核心：连接线程、重连、心跳、收发 API（业务主要使用这一层）
 │   ├── xcp_transport.{c,h}     # 传输层：WebSocket + TLS/密钥对握手与加解密
+│   ├── xcp_ws.{c,h}            # WebSocket 抽象层：可注册平台 hooks 替换内置实现
+│   ├── xcp_http.{c,h}          # HTTP POST 抽象层：可注册平台 hooks 替换内置实现
+│   ├── xcp_mem.{c,h}           # 内存分配抽象层：可注册自定义 malloc/free
 │   ├── xcp_verify_default.{c,h}# 密钥对模式（XCP_KEY_PAIR_MODE）的认证消息构造与校验
 │   ├── xcp_cert_request.{c,h}  # 证书模式（XCP_TLS_CRT_MODE）的设备证书申请（HTTP 请求 + 响应解析）
 │   ├── xiot_protocol.{c,h}     # XIOT JSON 协议消息的构造与解析
 │   ├── netconfig.{c,h}         # 局域网 UDP 配网服务
-│   └── xcp_demo.{c,h}          # Linux 平台使用示例（含测试服务器地址、设备标识等宏定义）
+│   └── xcp_demo.{c,h}          # Linux 平台使用示例（含测试服务器地址、设备标识等宏定义，以及 ESP-IDF hooks 适配参考）
 └── thirdparty/
     ├── socket/                 # HAL：TCP/TLS/UDP/HTTP/WebSocket、URL 解析、日志
     ├── mbedtls/                # TLS 与密码学基础库
@@ -144,10 +148,10 @@ cJSON_Delete(msg);
 
 | API | 说明 |
 |---|---|
-| `xcp_client_new(did, dev_type, dev_crt, dev_key)` | 创建客户端（`did` 设备唯一标识；证书模式下 `dev_crt`/`dev_key` 为 PEM 字符串，其他模式传 `NULL`） |
+| `xcp_client_new(did, dev_type, dev_crt, dev_key)` | 创建客户端（`did` 设备唯一标识；`dev_crt`/`dev_key` 为 PEM 字符串，四个参数均不可为 `NULL`，返回 `NULL` 表示失败） |
 | `xcp_client_set_url(ctx, url, opt_port)` | 设置服务器地址，如 `"host:2000"` |
 | `xcp_client_register_notify(ctx, msg_cb, connect_cb, param)` | 注册消息回调与连接状态回调 |
-| `xcp_client_start(ctx)` / `xcp_client_stop(ctx)` | 启动 / 停止客户端（内部管理连接线程） |
+| `xcp_client_start(ctx)` / `xcp_client_stop(ctx)` | 启动 / 停止客户端（`stop` 阻塞等待线程退出并 join；在客户端线程自身回调内调用时只置停止请求，需稍后由其他线程再调用一次 `stop`/`delete` 完成 join 后方可重启） |
 | `xcp_client_send(ctx, cJSON*)` / `xcp_client_send_raw(ctx, buf, len)` | 发送协议消息（JSON）或原始数据 |
 | `xcp_client_get_packet_id(ctx, id)` | 生成消息 id（`<时间戳>#<序号>`） |
 | `xcp_client_is_connected(ctx)` | 查询连接状态 |
@@ -166,7 +170,7 @@ cJSON_Delete(msg);
 | API | 说明 |
 |---|---|
 | `xcp_cert_request_dev_cert(cert_token, url, info)` | 用 certToken 向 `url`（https 完整地址）申请设备证书，结果写入 `info`；返回 `XCP_CERT_OK(0)` / `XCP_CERT_ERR(-1)` |
-| `xcp_cert_request_info_dump(info)` | 以 `hal_log_debug` 打印证书信息（did、证书、私钥） |
+| `xcp_cert_request_info_dump(info)` | 以 `hal_log_debug` 打印证书 did（证书与私钥内容不打印，仅提示已签发） |
 
 证书信息结构体 `xcp_cert_info_t`（见 `src/xcp_cert_request.h`）：
 
@@ -201,7 +205,8 @@ typedef struct {
 
 ### 实现要点
 
-- 内部通过 `hal_http_post()` 发送请求，`_cert_response_process()` 作为接收回调解析响应，`_parse_response_head()` 负责 JSON 解析、`code == SUCCESS` 校验并把 `data` 从 root 中脱离（`cJSON_DetachItemViaPointer`）以转移所有权，避免悬空指针
+- 请求通过 `xcp_http_post()` 发送（见下文平台适配层，可被注册的 HTTP hooks 接管），`_cert_response_process()` 作为接收回调解析响应，`_parse_response_head()` 负责 JSON 解析、`code == SUCCESS` 校验并把 `data` 从 root 中脱离（`cJSON_DetachItemViaPointer`）以转移所有权，避免悬空指针
+- 请求 URL 自动追加京东彩色网关签名：`t`（毫秒时间戳）与 `sign`（`appid&functionId&t` 的 HMAC-SHA256 十六进制值）；URL 中无 `functionId` 参数时按原样使用。签名时间戳取自系统时钟，调用前须保证系统时间已同步（如 BLE 配网流程会先校时）
 - 所有字段写入 `info` 前均做长度校验，防止缓冲区溢出；任一字段缺失或为空均返回 `XCP_CERT_ERR`
 - 调用成功后可将 `info->cert` / `info->private_key` 直接传给 `xcp_client_new()`，`info->did` 用于拼接接入点 URL
 
@@ -227,6 +232,30 @@ xcp_client_set_url(client, url, 0);
 
 配网（可选）：`net_config_start(did, productId, cb, user_data)` 启动 UDP 配网服务，App 下发配网信息后回调 `(url, ssid, psk, raw_msg)`，业务侧拿到 SSID/密码后连接 Wi-Fi，再启动云连接。
 
+## 平台适配层（hooks）
+
+库内三处平台相关实现支持运行期替换，便于在 ESP-IDF 等平台上复用系统网络栈，或在 Linux 上直接使用内置 POSIX 实现。均须在 `xcp_client_start()` 之前注册；注册后库内所有对应调用都走 hooks，未注册时使用内置实现。
+
+| 模块 | 注册 / 恢复 | 替换内容 |
+|---|---|---|
+| `xcp_ws.h` | `xcp_ws_hooks_register(hooks)` / `xcp_ws_hooks_unregister()` | WebSocket 连接、断开、二进制/文本帧收发（`connect` / `disconnect` / `write` / `write_text` / `read`，各成员均可选，`NULL` 回退内置实现） |
+| `xcp_http.h` | `xcp_http_hooks_register(hooks)` / `xcp_http_hooks_unregister()` | HTTP POST（`post`，成功时把完整响应体一次性交给接收回调） |
+| `xcp_mem.h` | `xcp_mem_register(malloc_fn, free_fn)` | 库内所有堆分配/释放（见上表 `xcp_mem_register` 说明） |
+
+配套接口均带 `*_is_registered()` 查询。hooks 表在连接/请求进行期间必须保持有效且不可被替换。
+
+ESP-IDF 适配参考实现在 [src/xcp_demo.c](src/xcp_demo.c)：编译宏 `XCP_DEMO_USE_ESP_WEBSOCKET` 启用基于 `esp_websocket_client` 的 WebSocket 适配（含接收环形缓冲与事件处理），`XCP_DEMO_USE_ESP_HTTP` 启用基于 `esp_http_client` 的 HTTP 适配（服务器校验使用 IDF 证书包，需开启 `CONFIG_MBEDTLS_CERTIFICATE_BUNDLE`）。两个开关相互独立，可分别移植。注意 WebSocket 适配器不支持 PSK 模式。
+
+```c
+/* xcp_demo.c 中的用法（ESP-IDF 平台） */
+#if XCP_DEMO_USE_ESP_WEBSOCKET
+    xcp_ws_hooks_register(&g_esp_ws_hooks);
+#endif
+#if XCP_DEMO_USE_ESP_HTTP
+    xcp_http_hooks_register(&g_esp_http_hooks);
+#endif
+```
+
 ## 连接模式配置
 
 在 `src/xcp_client.h` 中修改宏后重新编译：
@@ -238,8 +267,8 @@ xcp_client_set_url(client, url, 0);
 | 模式 | 认证方式 | 需要的凭证 | 说明 |
 |---|---|---|---|
 | `XCP_TLS_CRT_MODE`（默认） | TLS 双向证书 | 设备证书 + 设备私钥（`xcp_client_new` 传入），CA 证书内置（`XCP_CA_CRT_PEM`） | 生产推荐；设备证书可通过 [设备证书申请](#设备证书申请xcp_cert_request) 模块获取 |
-| `XCP_TLS_PSK_MODE` | TLS-PSK | 设备侧通过 `dev_did_info_get()` 获取 did/key |  |
-| `XCP_KEY_PAIR_MODE` | 应用层 Curve25519+Ed25519 握手 | 设备公私钥对 `DEVICELTPK`/`DEVICELTSK` + 服务端公钥 `SERVERLTPK`（见 `xcp_demo.h`），握手后 ChaCha20-Poly1305 加密通道 |  |
+| `XCP_TLS_PSK_MODE` | TLS-PSK | 传输层 `dev_info_t` 的 `psk` / `psk_id` / `product_id`（PSK 握手消息使用） |  |
+| `XCP_KEY_PAIR_MODE` | 应用层 Curve25519+Ed25519 握手 | 设备公私钥对 `DEVICELTPK`/`DEVICELTSK` + 服务端公钥 `SERVERLTPK`（由 `xcp_client.c` 内部 `dev_info_t` 提供，需按产品配置），握手后 ChaCha20-Poly1305 加密通道 |  |
 
 ## XIOT 协议消息一览
 
@@ -258,7 +287,7 @@ xcp_client_set_url(client, url, 0);
 | `xiot_ping_iq_create` / `xiot_byebye_iq_create` | 心跳 / 主动下线 |
 | `xiot_rpc_result_iq_create` | 自定义 RPC 应答 |
 
-云端→设备消息在 `msg_cb` 中通过 `msg->type` 分发（枚举定义见 `src/xiot_protocol.h`）：属性读写、动作调用、查询子设备、RPC、绑定/解绑通知等。`ping`/`byebye` 等协议层消息已由 SDK 内部处理，不会透传给回调。
+云端→设备消息在 `msg_cb` 中通过 `msg->type` 分发（枚举定义见 `src/xiot_protocol.h`）：属性读写、动作调用、查询子设备、RPC、绑定/解绑通知、连接状态通知（`XIOT_MSG_TYPE_MESSAGE_STATUS_CHANGED`，携带 `ready` 标志）等。`ping`/`byebye` 等协议层消息已由 SDK 内部处理，不会透传给回调。解析按消息 topic（transmission / ownership / connection / device）路由，各 topic 有独立的解析函数；device topic 下的 bind/unbind 类型消息可正常解析。
 
 属性值类型支持 `XIOT_PROPERTY_TYPE_BOOL/UINT8/.../INT32/INT64/FLOAT/STRING/COMBINATION`，通过 `xiot_prop_val_t` 的 `type + 联合体` 字段表达；属性寻址统一使用 `did + siid(服务) + piid(属性)` 三元组。
 
