@@ -13,6 +13,8 @@
 #include "xcp_demo.h"
 #include "xcp_cert_request.h"
 
+/* ------------------------------ Build switches ----------------------------- */
+
 /*
  * Route the demo's websocket transport through esp_websocket_client (ESP-IDF)
  * instead of the built-in hal_websocket implementation. Enable when porting
@@ -20,6 +22,15 @@
  */
 #ifndef XCP_DEMO_USE_ESP_WEBSOCKET
 #define XCP_DEMO_USE_ESP_WEBSOCKET    0
+#endif
+
+/*
+ * Route the demo's HTTP POST requests (certificate request flow) through
+ * esp_http_client (ESP-IDF). Independent of the websocket switch: on ESP-IDF
+ * both are typically enabled, but porting one at a time also works.
+ */
+#ifndef XCP_DEMO_USE_ESP_HTTP
+#define XCP_DEMO_USE_ESP_HTTP           0
 #endif
 
 #if XCP_DEMO_USE_ESP_WEBSOCKET
@@ -333,15 +344,6 @@ static const xcp_ws_hooks_t g_esp_ws_hooks = {
 
 #endif /* XCP_DEMO_USE_ESP_WEBSOCKET */
 
-/*
- * Route the demo's HTTP POST requests (certificate request flow) through
- * esp_http_client (ESP-IDF). Independent of the websocket switch: on ESP-IDF
- * both are typically enabled, but porting one at a time also works.
- */
-#ifndef XCP_DEMO_USE_ESP_HTTP
-#define XCP_DEMO_USE_ESP_HTTP           0
-#endif
-
 #if XCP_DEMO_USE_ESP_HTTP
 
 #include "xcp_http.h"
@@ -487,6 +489,8 @@ static const xcp_http_hooks_t g_esp_http_hooks = {
 };
 
 #endif /* XCP_DEMO_USE_ESP_HTTP */
+
+/* ------------------------------ Demo callbacks ----------------------------- */
 
 static int g_running = 1;
 static const char *g_demo_did = DEV_DID;
@@ -643,20 +647,46 @@ static void xcp_msg(void *ctx, xiot_cloud_msg_t *msg, void *param)
     }
 }
 
+/* --------------------------- Certificate-mode login ------------------------- */
+
 #if (XCP_CONNECT_MODE == XCP_TLS_CRT_MODE)
 
+#if !XCP_DEMO_USE_FIXED_CERT
+/* Filled by the certificate request flow; with the fixed certificate the
+ * PEMs from xcp_demo.h are used directly instead */
 static xcp_cert_info_t g_demo_cert;
+#endif
 
 /**
- * @brief  Certificate-mode login flow: request the device certificate from the
- *         default certificate URL, then build the default access point URL
+ * @brief  Certificate-mode login flow: obtain the device credentials and build
+ *         the access point URL
+ *
+ *         With XCP_DEMO_USE_FIXED_CERT the provisioned certificate embedded in
+ *         xcp_demo.h is used directly and the HTTP request stage is skipped;
+ *         otherwise the certificate is requested from TEST_CERT_REQUEST_URL.
+ *
+ * @param[out] url_buf  Access point URL buffer
+ * @param[in]  url_len  Size of url_buf
+ * @param[out] dev_crt   Device certificate in PEM format, borrowed pointer
+ * @param[out] dev_key   Device private key in PEM format, borrowed pointer
  *
  * @return
  *       - 0  On success
  *       - -1 On failure
  */
-static int _demo_cert_login(char *url_buf, int url_len)
+static int _demo_cert_login(char *url_buf, int url_len, const char **dev_crt, const char **dev_key)
 {
+#if XCP_DEMO_USE_FIXED_CERT
+    *dev_crt = DEMO_FIXED_DEV_CERT_PEM;
+    *dev_key = DEMO_FIXED_DEV_KEY_PEM;
+    g_demo_did = DEV_DID;
+
+    hal_log_info("Use fixed device certificate, did: %s", g_demo_did);
+    snprintf(url_buf, url_len, CERT_SERVER_URL_FMT, g_demo_did,
+            DEV_PRODUCT_ID, DEV_FEATURE_VERSION);
+
+    return 0;
+#else
     if (xcp_cert_request_dev_cert(DEV_CERT_TOKEN, TEST_CERT_REQUEST_URL, &g_demo_cert) != XCP_CERT_OK) {
         hal_log_err("Request dev cert error.");
         return -1;
@@ -664,15 +694,20 @@ static int _demo_cert_login(char *url_buf, int url_len)
 
     xcp_cert_request_info_dump(&g_demo_cert);
 
+    *dev_crt = g_demo_cert.cert;
+    *dev_key = g_demo_cert.private_key;
     g_demo_did = g_demo_cert.did;
 
     snprintf(url_buf, url_len, TEST_CERT_SERVER_URL_FMT, g_demo_cert.did,
             DEV_PRODUCT_ID, DEV_FEATURE_VERSION);
 
     return 0;
+#endif
 }
 
-#endif
+#endif /* XCP_TLS_CRT_MODE */
+
+/* ---------------------------------- main ----------------------------------- */
 
 int main(void)
 {
@@ -697,13 +732,11 @@ int main(void)
 #endif
 
 #if (XCP_CONNECT_MODE == XCP_TLS_CRT_MODE)
-    /* Certificate mode: request the device certificate via HTTP first, then establish the XCP connection */
-    if (_demo_cert_login(url_buf, sizeof(url_buf)) != 0) {
+    /* Certificate mode: obtain the device credentials, then build the access point URL */
+    if (_demo_cert_login(url_buf, sizeof(url_buf), &crt, &key) != 0) {
         hal_log_err("Cert login prepare error.");
         return -1;
     }
-    crt = g_demo_cert.cert;
-    key = g_demo_cert.private_key;
 #else
     snprintf(url_buf, sizeof(url_buf), "%s", TEST_SERVER_URL);
 #endif
@@ -721,7 +754,6 @@ int main(void)
     }
     xcp_client_register_notify(client_ctx, xcp_msg, xcp_connect_cb, client_ctx);
 
-    // xcp_client_start(client_ctx);
     if (xcp_client_start(client_ctx) != 0) {
         hal_log_err("Start xcp client failed");
         xcp_client_delete(client_ctx);
