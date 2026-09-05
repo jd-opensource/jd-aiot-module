@@ -206,7 +206,7 @@ typedef struct {
 ### 实现要点
 
 - 请求通过 `xcp_http_post()` 发送（见下文平台适配层，可被注册的 HTTP hooks 接管），`_cert_response_process()` 作为接收回调解析响应，`_parse_response_head()` 负责 JSON 解析、`code == SUCCESS` 校验并把 `data` 从 root 中脱离（`cJSON_DetachItemViaPointer`）以转移所有权，避免悬空指针
-- 请求 URL 自动追加京东彩色网关签名：`t`（毫秒时间戳）与 `sign`（`appid&functionId&t` 的 HMAC-SHA256 十六进制值）；URL 中无 `functionId` 参数时按原样使用。签名时间戳取自系统时钟，调用前须保证系统时间已同步（如 BLE 配网流程会先校时）
+- 请求 URL 自动追加京东Color网关签名：`t`（毫秒时间戳）与 `sign`（`appid&functionId&t` 的 HMAC-SHA256 十六进制值）；URL 中无 `functionId` 参数时按原样使用。签名时间戳取自系统时钟，调用前须保证系统时间已同步（如 BLE 配网流程会先校时）
 - 所有字段写入 `info` 前均做长度校验，防止缓冲区溢出；任一字段缺失或为空均返回 `XCP_CERT_ERR`
 - 调用成功后可将 `info->cert` / `info->private_key` 直接传给 `xcp_client_new()`，`info->did` 用于拼接接入点 URL
 
