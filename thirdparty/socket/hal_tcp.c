@@ -5,10 +5,8 @@
 #include <string.h>
 
 #include "hal_log.h"
-#include "lwip/sockets.h"
 
 #include <netinet/in.h>
-#include <sys/_default_fcntl.h>
 #include <sys/socket.h>
 #include <sys/types.h>
 #include <sys/select.h>
