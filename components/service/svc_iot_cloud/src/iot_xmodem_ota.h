@@ -30,9 +30,9 @@ void iot_xmodem_ota_init(void);
 
 /**
  * @brief 通知外部主机 MCU 固件已就绪。
- * @note 发送 WRITE_OTA_START；由 MCU 本地 OTA 调度任务调用。非 NULL 参数在入队成功时
- *       由响应回调释放，入队失败时由本函数释放。
- * @param[in] user_data 堆上的 xiot_ota_param_t 指针；传入后所有权交给本函数
+ * @note 发送 WRITE_OTA_START；由 MCU 本地 OTA 调度任务调用。入队成功后由响应回调释放参数，
+ *       入队失败时参数仍归调用方。
+ * @param[in] user_data 堆上的 xiot_ota_param_t 指针；成功时所有权转移给本函数
  * @return 入队成功返回 0；参数为空或入队失败返回 -1
  */
 int iot_xmodem_ota_start_at_protocol(void *user_data);

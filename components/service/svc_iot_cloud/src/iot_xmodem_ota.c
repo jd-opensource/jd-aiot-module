@@ -492,10 +492,9 @@ int iot_xmodem_ota_start_at_protocol(void *user_data)
     if (!drv_at_uart_send(AT_CMD_WRITE_OTA_START, AT_CMD_WRITE_OTA_START_RSP,
                           payload, off, WRITE_OTA_START_RSP_TIMEOUT_MS,
                           write_ota_start_rsp, param)) {
-        /* 入队失败时回收参数并清除运行标志。 */
+        /* 入队失败时仅清除运行标志，参数所有权仍归调用方。 */
         joyinside_log_err(TAG, "WRITE_OTA_START enqueue failed");
         s_running = false;
-        app_mem_free(param);
         return -1;
     }
     return 0;

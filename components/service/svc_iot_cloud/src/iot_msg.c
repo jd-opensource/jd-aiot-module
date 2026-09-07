@@ -89,7 +89,7 @@ static void mcu_local_ota_worker(void *arg)
         if (dev_info_set(KV_MCU_OTA_PARAMS, param, sizeof(*param)) != ESP_OK) {
             joyinside_log_err(TAG, "MCU OTA: persist params failed");
         }
-        /* 交给协议桥接；非 NULL 参数自调用起由桥接层接管。 */
+        /* 交给协议桥接；入队成功后桥接层接管参数。 */
         joyinside_log_info(TAG, "MCU OTA: version=%s crc32=0x%08X",
                  param->version, (unsigned)param->crc32);
         if (iot_xmodem_ota_start_at_protocol(param) == 0) {
@@ -102,8 +102,7 @@ static void mcu_local_ota_worker(void *arg)
         iot_ota_state_report(NULL, OTA_STATE_FAIL, OTA_STATE_RESULT_UPDATE_FAILED, 0);
         mcu_ota_end();
     }
-    /* 下载或 CRC 失败时由本任务释放参数；桥接入队失败已在桥接层释放，
-       当前统一清理路径会再次释放该参数。 */
+    /* 下载、CRC 或协议启动失败时由本任务释放参数。 */
     s_mcu_preparing = false;
     app_mem_free(param);
     vTaskDelete(NULL);
