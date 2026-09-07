@@ -22,11 +22,10 @@
 
 static const char *TAG = "app_main";
 
-/* Mount the data SPIFFS partitions used by the app: "voice" (read-only prompt
-   image at /v, consumed by drv_us673 prompt playback) and "mcu" (writable, at
-   /mcu, the landing area for downloaded external-host firmware before the XMODEM
-   bridge). Mount failures are logged but non-fatal. Ported from the reference
-   flash_mount_init(); part of the device's local (pre-service) init layer. */
+/* 挂载应用使用的数据 SPIFFS 分区："voice"（只读提示音镜像，挂在 /v，
+   供 drv_us673 提示音播放使用）和 "mcu"（可写，挂在 /mcu，是外部主机固件
+   下载到 XMODEM 桥接之前的落盘区域）。挂载失败仅记录日志，不致命。
+   移植自参考工程的 flash_mount_init()；属于设备的本地（服务启动前）初始化层。 */
 static void flash_mount_init(void)
 {
     esp_vfs_spiffs_conf_t voice_conf = {
@@ -65,12 +64,12 @@ static void flash_mount_init(void)
 
 void app_main(void)
 {
-    /* Log floor: VERBOSE so all levels (V/D/I/W/E) are printed. To silence a
-       single module use joyinside_log_set_level_tag(tag, level) instead of
-       touching this global floor. */
+    /* 日志下限设为 VERBOSE，所有级别（V/D/I/W/E）都会打印。如需单独静音
+       某个模块，请使用 joyinside_log_set_level_tag(tag, level)，不要改动
+       这个全局下限。 */
     joyinside_log_set_level(JOYINSIDE_LOG_LEVEL_VERBOSE);
-    /* Mute ESP-IDF's own chatty component logs (nvs/wifi-D/esp_netif/...) so
-       only the project's business logs are verbose. See joyinside_log.c. */
+    /* 屏蔽 ESP-IDF 自身啰嗦的组件日志（nvs/wifi-D/esp_netif/...），
+       只保留项目业务日志的详细输出。见 joyinside_log.c。 */
     joyinside_log_silence_idf_noise();
 
     joyinside_log_info(TAG, "+------------------------------------------------+");
@@ -84,12 +83,11 @@ void app_main(void)
 
     ESP_ERROR_CHECK(app_runtime_init());
 
-    /* Local init: mount the data filesystems before services start (prompt
-       playback and OTA download both need them). */
+    /* 本地初始化：在服务启动前挂载数据文件系统（提示音播放和 OTA 下载
+       都需要用到）。 */
     flash_mount_init();
 
-    /* Service wiring: the app decides which services exist. Registration
-       order is init/start order. */
+    /* 服务接线：由应用决定存在哪些服务。注册顺序即为初始化/启动顺序。 */
     app_service_register(app_system_service());
     app_service_register(svc_dev_info_service());
     app_service_register(svc_wifi_service());
@@ -101,7 +99,7 @@ void app_main(void)
 #endif
     app_service_register(ai_cloud_service());
     app_service_register(iot_service());
-    app_service_register(svc_monitor_service());  /* passive diagnostics: register last */
+    app_service_register(svc_monitor_service());  /* 被动诊断服务：最后注册 */
 
-    app_runtime_run();  /* does not return */
+    app_runtime_run();  /* 不会返回 */
 }

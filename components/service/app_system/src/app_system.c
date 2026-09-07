@@ -348,22 +348,22 @@ static void on_sleep(const app_event_t *evt, void *ctx)
 static esp_err_t app_system_init(void *ctx)
 {
     /* 订阅系统状态机处理的全部应用事件。 */
-    app_event_subscribe(APP_EVT_INFO_CHECK,                 on_info_check, ctx);              /* 检查设备信息 */
-    app_event_subscribe(APP_EVT_WIFI_CONNECT_START,         on_wifi_connect_start, ctx);      /* 开始连接 Wi-Fi */
-    app_event_subscribe(APP_EVT_WIFI_NOT_READY,             on_wifi_not_ready, ctx);          /* Wi-Fi 不可用 */
-    app_event_subscribe(APP_EVT_BLE_START,                  on_ble_start, ctx);               /* 启动 BLE 配网 */
-    app_event_subscribe(APP_EVT_NET_READY,                  on_net_ready, ctx);               /* 网络获取 IP */
-    app_event_subscribe(APP_EVT_NTP_SYNCED,                 on_ntp_synced, ctx);              /* 系统时间同步完成 */
-    app_event_subscribe(APP_EVT_CLOUD_CONNECT,              on_cloud_connect, ctx);           /* 请求连接云服务 */
-    app_event_subscribe(APP_EVT_AI_CLOUD_CONNECTED,         on_ai_cloud_connected, ctx);      /* AI 云连接成功 */
-    app_event_subscribe(APP_EVT_AI_CLOUD_DISCONNECTED,      on_ai_cloud_down, ctx);           /* AI 云连接断开 */
-    app_event_subscribe(APP_EVT_AI_CLOUD_ERROR,             on_ai_cloud_down, ctx);           /* AI 云连接异常 */
-    app_event_subscribe(APP_EVT_IOT_CLOUD_CONNECTED,        on_iot_cloud_connected, ctx);     /* IoT 云连接成功 */
-    app_event_subscribe(APP_EVT_IOT_CLOUD_DISCONNECTED,     on_iot_cloud_disconnected, ctx);  /* IoT 云连接断开 */
-    app_event_subscribe(APP_EVT_WAKEUP,                     on_wakeup, ctx);                  /* 语音唤醒 */
-    app_event_subscribe(APP_EVT_REBOOT,                     on_reboot, ctx);                  /* 系统重启 */
-    app_event_subscribe(APP_EVT_FACTORY_RESET,              on_factory_reset, ctx);           /* 恢复出厂设置 */
-    app_event_subscribe(APP_EVT_SLEEP,                      on_sleep, ctx);                   /* 进入深度睡眠 */
+    app_event_subscribe(APP_EVT_INFO_CHECK,                 on_info_check,              ctx);  /* 检查设备信息 */
+    app_event_subscribe(APP_EVT_WIFI_CONNECT_START,         on_wifi_connect_start,      ctx);  /* 开始连接 Wi-Fi */
+    app_event_subscribe(APP_EVT_WIFI_NOT_READY,             on_wifi_not_ready,          ctx);  /* Wi-Fi 不可用 */
+    app_event_subscribe(APP_EVT_BLE_START,                  on_ble_start,               ctx);  /* 启动 BLE 配网 */
+    app_event_subscribe(APP_EVT_NET_READY,                  on_net_ready,               ctx);  /* 网络获取 IP */
+    app_event_subscribe(APP_EVT_NTP_SYNCED,                 on_ntp_synced,              ctx);  /* 系统时间同步完成 */
+    app_event_subscribe(APP_EVT_CLOUD_CONNECT,              on_cloud_connect,           ctx);  /* 请求连接云服务 */
+    app_event_subscribe(APP_EVT_AI_CLOUD_CONNECTED,         on_ai_cloud_connected,      ctx);  /* AI 云连接成功 */
+    app_event_subscribe(APP_EVT_AI_CLOUD_DISCONNECTED,      on_ai_cloud_down,           ctx);  /* AI 云连接断开 */
+    app_event_subscribe(APP_EVT_AI_CLOUD_ERROR,             on_ai_cloud_down,           ctx);  /* AI 云连接异常 */
+    app_event_subscribe(APP_EVT_IOT_CLOUD_CONNECTED,        on_iot_cloud_connected,     ctx);  /* IoT 云连接成功 */
+    app_event_subscribe(APP_EVT_IOT_CLOUD_DISCONNECTED,     on_iot_cloud_disconnected,  ctx);  /* IoT 云连接断开 */
+    app_event_subscribe(APP_EVT_WAKEUP,                     on_wakeup,                  ctx);  /* 语音唤醒 */
+    app_event_subscribe(APP_EVT_REBOOT,                     on_reboot,                  ctx);  /* 系统重启 */
+    app_event_subscribe(APP_EVT_FACTORY_RESET,              on_factory_reset,           ctx);  /* 恢复出厂设置 */
+    app_event_subscribe(APP_EVT_SLEEP,                      on_sleep,                   ctx);  /* 进入深度睡眠 */
 
     /* 创建 NTP 门禁超时定时器，失败时由联网事件直接放行。 */
     app_system_ctx_t *c = (app_system_ctx_t *)ctx;
