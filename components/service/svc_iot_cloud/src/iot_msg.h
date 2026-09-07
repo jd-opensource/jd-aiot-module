@@ -1,6 +1,6 @@
 /*
- * iot_msg.h — xiot control-link callbacks (message dispatch + connect state).
- * Both callbacks run on the xcp_client worker thread, NOT the event-pump task.
+ * iot_msg.h — xiot 控制链路回调，包括消息分派和连接状态处理。
+ * 两个回调均在 xcp_client 工作线程中执行，而非事件泵任务。
  */
 
 #pragma once
@@ -12,19 +12,17 @@ extern "C" {
 #endif
 
 /**
- * @brief  xcp_client message callback (xcp_msg_cb_t).
- *
- * @param[in]  ctx    xcp_client internal context (unused; use param to reply)
- * @param[in]  msg    Parsed inbound cloud message
- * @param[in]  param  The xcp_client handle (registered at notify time)
+ * @brief 分派 xcp_client 收到的消息（xcp_msg_cb_t）。
+ * @param[in] ctx xcp_client 内部上下文；不使用，响应通过 param 发送。
+ * @param[in] msg 已解析的云端入站消息。
+ * @param[in] param 注册通知时传入的 xcp_client 句柄。
  */
 void iot_msg_dispatch(void *ctx, xiot_cloud_msg_t *msg, void *param);
 
 /**
- * @brief  xcp_client connect-state callback (xcp_connect_evt_cb_t).
- *
- * @param[in]  param       The xcp_client handle (registered at notify time)
- * @param[in]  is_connect  Non-zero when the link came up, zero when it dropped
+ * @brief 处理 xcp_client 连接状态变化（xcp_connect_evt_cb_t）。
+ * @param[in] param 注册通知时传入的 xcp_client 句柄。
+ * @param[in] is_connect 非零表示链路已连接，零表示链路已断开。
  */
 void iot_connect_cb(void *param, int is_connect);
 

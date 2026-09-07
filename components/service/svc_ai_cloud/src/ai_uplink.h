@@ -1,7 +1,6 @@
 /*
- * Opus uplink send task: loops on drv_us673_recv_encode() and, when connected
- * and chat-ready, forwards each frame via ai_ws_client_send_bin(). Pre-ready
- * utterances sit in the driver's encode queue and flush once the gate opens.
+ * Opus 上行发送任务：循环调用 drv_us673_recv_encode() 接收帧，连接且会话
+ * 就绪时通过 ai_ws_client_send_bin() 转发，否则丢弃已取出的帧。
  */
 
 #pragma once
@@ -13,11 +12,11 @@ extern "C" {
 #endif
 
 /**
- * @brief  Create the opus uplink send task
+ * @brief 创建 Opus 上行发送任务
  *
- * @note   Second call while running returns ESP_ERR_INVALID_STATE.
+ * @note 任务运行期间再次调用将返回 ESP_ERR_INVALID_STATE。
  *
- * @return ESP_OK, ESP_ERR_INVALID_STATE, ESP_ERR_NO_MEM, or a task-create failure
+ * @return ESP_OK、ESP_ERR_INVALID_STATE、ESP_ERR_NO_MEM 或任务创建错误码
  */
 esp_err_t ai_uplink_init(void);
 

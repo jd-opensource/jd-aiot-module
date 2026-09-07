@@ -22,25 +22,24 @@ static const char *TAG = "svc_ble";
 #define BLE_DID_MAX       64
 #define BLE_DEV_NAME_MAX  32
 
-/* Provisioning watchdog: no credentials within 30 min -> stop advertising and
-   prompt failure (1:1 with legacy conf_timer). One-shot, module-private;
-   stopped on success and on explicit stop. */
+/* 配网看门狗：30 分钟未收到凭据则停止广播并提示失败。
+ * 对应旧版 conf_timer；模块私有、单次触发，成功或显式停止时关闭。 */
 #define BLE_CONFIG_TIMEOUT_MS  (30U * 60U * 1000U)
 
-static esp_timer_handle_t s_config_timer;   /* one-shot; module-private, created in init */
+static esp_timer_handle_t s_config_timer;   /* 模块私有的单次定时器，在初始化时创建 */
 
-static bool s_provisioning;                  /* BLE host owned by provisioning (adv active) */
+static bool s_provisioning;                  /* 配网流程持有 BLE 主机且正在广播 */
 
+/* 返回 BLE 配网是否正在运行。 */
 bool svc_ble_is_provisioning(void)
 {
-    /* 返回 BLE 配网是否正在运行。 */
     return s_provisioning;
 }
 
+/* 在 NimBLE 任务中校验并保存收到的配网数据。 */
 static void on_ble_config(void *usr_data, const char *server_url, const char *cert_token,
                           const char *ssid, const char *psk, const char *timestamp, void *raw_param)
 {
-    /* 在 NimBLE 任务中校验并保存配网数据。 */
     (void)usr_data;
     (void)raw_param;
 
@@ -103,9 +102,9 @@ static void on_ble_config(void *usr_data, const char *server_url, const char *ce
     app_event_post(APP_EVT_INFO_CHECK);
 }
 
+/* 读取设备身份并启动 BLE 配网广播。 */
 static void on_ble_start(const app_event_t *evt, void *ctx)
 {
-    /* 读取设备身份并启动 BLE 配网广播。 */
     (void)evt;
     (void)ctx;
 
@@ -157,9 +156,9 @@ static void on_ble_start(const app_event_t *evt, void *ctx)
     }
 }
 
+/* 停止配网广播并关闭本轮超时看门狗。 */
 static void on_ble_stop(const app_event_t *evt, void *ctx)
 {
-    /* 停止配网广播并关闭本轮超时看门狗。 */
     (void)evt;
     (void)ctx;
 
@@ -173,11 +172,10 @@ static void on_ble_stop(const app_event_t *evt, void *ctx)
     nimble_app_stop();
 }
 
-/* Watchdog expiry: runs on the esp_timer task, so keep it non-blocking — just
-   post through the event bus; teardown happens in on_ble_stop on the dispatch task. */
+/* 处理配网超时：在 esp_timer 任务中播放失败提示并投递停止事件，
+ * 具体清理由事件分发任务中的 on_ble_stop 完成。 */
 static void on_config_timeout(void *arg)
 {
-    /* 定时器任务仅播放失败提示并投递非阻塞停止事件。 */
     (void)arg;
     joyinside_log_warn(TAG, "Provisioning timed out after %u min; stopping BLE",
                        (unsigned)(BLE_CONFIG_TIMEOUT_MS / 60000U));
@@ -185,9 +183,9 @@ static void on_config_timeout(void *arg)
     app_event_post(APP_EVT_BLE_STOP);
 }
 
+/* 订阅配网启停事件并创建超时看门狗。 */
 static esp_err_t svc_ble_init(void *ctx)
 {
-    /* 订阅配网启停事件并创建超时看门狗。 */
     esp_err_t ret = app_event_subscribe(APP_EVT_BLE_START, on_ble_start, ctx);
     if (ret != ESP_OK) {
         joyinside_log_err(TAG, "Init failed: subscribe BLE_START error %s", esp_err_to_name(ret));
@@ -226,8 +224,8 @@ static const app_service_t s_service = {
     .ctx = NULL,
 };
 
+/* 返回 BLE 配网服务注册信息。 */
 const app_service_t *svc_ble_service(void)
 {
-    /* 返回 BLE 配网服务注册信息。 */
     return &s_service;
 }

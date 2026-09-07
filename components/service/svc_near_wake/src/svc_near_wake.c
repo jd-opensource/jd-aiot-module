@@ -1,12 +1,10 @@
 /*
- * svc_near_wake.c — nearest-wake arbitration service.
+ * 近场唤醒仲裁服务。
  *
- * Gates APP_EVT_WAKEUP through the v1.6.0-compatible proximity arbitration:
- * broadcast the fitted wake energy over UDP multicast (and BLE when the
- * nimble host is up), wait the detect window, and only the winner re-posts
- * APP_EVT_NEAR_WAKE_WIN which ai_cloud consumes exactly like the old wake
- * event. Losers stay silent. Bypasses (feature off / no WiFi / no US673 RMS)
- * pass through immediately so behaviour matches the pre-feature firmware.
+ * 通过兼容 v1.6.0 的近场仲裁约束 APP_EVT_WAKEUP：经 UDP 组播广播拟合后的
+ * 唤醒能量，NimBLE 主机已启动时同时使用 BLE；等待检测窗口后，仅胜出设备
+ * 重新投递 APP_EVT_NEAR_WAKE_WIN，供 ai_cloud 按旧唤醒事件处理，失败设备
+ * 保持静默。功能关闭、WiFi 不可用或 US673 无 RMS 时直接放行，以保持旧版行为。
  */
 
 #include "svc_near_wake.h"
@@ -33,34 +31,32 @@ static const char *TAG = "svc_near_wake";
 #endif
 
 static bool s_enabled = NEAR_WAKE_DEFAULT_ENABLED;
-static bool s_det_pending;   /* an arbitration window is open; drop concurrent wakes */
+static bool s_det_pending;   /* 仲裁窗口已开启时丢弃并发唤醒 */
 
-/* ── Wake-energy fit (colleague-compatible) ─────────────────────────────────
- * fitted = k * rms + b  — maps the US673 raw normalized RMS (0..1) into the
- * same "distance" domain the v1.6.0 fleet broadcasts, so cross-product
- * comparison stays meaningful. Params come from NVS (same key names as the
- * colleague's KV, so the shared calibration tooling can write them):
- *   "func_type" : 1 = linear (only linear is implemented)
- *   "param1"    : int32 slope k
- *   "param2"    : int32 offset b, x100 fixed point
- *   "param3"    : reserved (parabola, unsupported)
- * Defaults are the S3_2 calibration result (2026-08, 采集数据2 大房间):
- * calibration tool gave y = 1.95x − 1881.38 (x100000 domain, product -> S3
- * bare board); merged with the colleague S3->P5 baseline (62000, −523.10):
+/* ── 唤醒能量拟合（兼容既有设备） ─────────────────────────────────────────
+ * fitted = k * rms + b，将 US673 的归一化原始 RMS（0..1）映射到 v1.6.0
+ * 设备群广播的“距离”域，保证跨产品比较有效。参数来自 NVS，沿用既有 KV 键名：
+ *   "func_type"：1 表示线性拟合（当前仅支持线性）
+ *   "param1"：int32 斜率 k
+ *   "param2"：int32 截距 b，放大 100 倍的定点数
+ *   "param3"：预留给抛物线拟合，暂不支持
+ * 默认值取自 S3_2 校准结果（2026-08，采集数据2 大房间）：
+ * 校准工具得到 y = 1.95x − 1881.38（x100000 域，产品映射至 S3 裸板），
+ * 再合并既有 S3 至 P5 基线（62000，−523.10）：
  *   fitted = 62000×(1.95×rms − 0.0188138) − 523.1
  *          = 120900×rms − 1689.56
- * NVS overrides still win when the calibration service writes param1/param2.
+ * 校准服务写入 param1/param2 后，以 NVS 参数为准。
  */
 #define RMS_FIT_LINEAR       1
 #define RMS_FIT_DEFAULT_K    120900
-#define RMS_FIT_DEFAULT_B    (-168956)  /* x100 fixed point: -1689.56 */
+#define RMS_FIT_DEFAULT_B    (-168956)  /* 放大 100 倍的定点数：-1689.56 */
 
 static int32_t s_fit_k = RMS_FIT_DEFAULT_K;
 static int32_t s_fit_b = RMS_FIT_DEFAULT_B;
 
+/* 从持久化配置加载 RMS 拟合参数，缺失时使用默认值。 */
 static void load_fit_params(void)
 {
-    /* 从持久化配置加载 RMS 拟合参数，缺失时使用默认值。 */
     int32_t v;
 
     if (dev_info_get(KV_RMS_PARAM1, (char *)&s_fit_k, sizeof(s_fit_k)) != ESP_OK) {
@@ -74,10 +70,10 @@ static void load_fit_params(void)
     joyinside_log_info(TAG, "RMS fit params: k=%d b=%d", (int)s_fit_k, (int)s_fit_b);
 }
 
+/* 校验并持久化线性 RMS 拟合参数。 */
 esp_err_t svc_near_wake_set_rms_params(uint8_t type, int32_t param1,
                                        int32_t param2, int32_t param3)
 {
-    /* 校验并持久化线性 RMS 拟合参数。 */
     if (type != RMS_FIT_LINEAR) {
         return ESP_ERR_NOT_SUPPORTED;
     }
@@ -95,25 +91,25 @@ esp_err_t svc_near_wake_set_rms_params(uint8_t type, int32_t param1,
     return ESP_OK;
 }
 
+/* 将原始 RMS 映射到跨设备比较域。 */
 static float fit_rms(float rms)
 {
-    /* 将原始 RMS 映射到跨设备比较域。 */
     return (float)s_fit_k * rms + (float)s_fit_b / 100.0f;
 }
 
+/* 投递近场唤醒胜出事件，失败时释放唤醒状态。 */
 static void post_near_wake_win(void)
 {
-    /* 投递近场唤醒胜出事件，失败时释放唤醒状态。 */
     if (app_event_post(APP_EVT_NEAR_WAKE_WIN) != ESP_OK) {
         drv_us673_wake_acknowledge();
         joyinside_log_warn(TAG, "Near-wake event dropped");
     }
 }
 
-/* ── Arbitration result (timer context; must stay non-blocking) ──────────── */
+/* ── 仲裁结果（定时器上下文，不可阻塞） ────────────────────────────────── */
+/* 首个通道结果结束本轮仲裁，并决定是否响应唤醒。 */
 static void on_det_result(bool need_wakeup)
 {
-    /* 首个通道结果结束本轮仲裁，并决定是否响应唤醒。 */
     if (!s_det_pending) {
         /* UDP 或 BLE 另一通道已完成本轮决策。 */
         return;
@@ -130,10 +126,10 @@ static void on_det_result(bool need_wakeup)
     }
 }
 
-/* ── Wake gate (event-pump task) ─────────────────────────────────────────── */
+/* ── 唤醒门控（事件泵任务） ─────────────────────────────────────────────── */
+/* 根据开关、网络和 RMS 条件决定直通或启动近场仲裁。 */
 static void on_wakeup(const app_event_t *evt, void *ctx)
 {
-    /* 根据开关、网络和 RMS 条件决定直通或启动近场仲裁。 */
     (void)evt;
     (void)ctx;
 
@@ -179,10 +175,10 @@ static void on_wakeup(const app_event_t *evt, void *ctx)
     }
 }
 
-/* ── Feature switch (compile-time only; no runtime entry) ────────────────── */
+/* ── 功能开关（仅编译期配置，无运行时入口） ────────────────────────────── */
+/* 加载拟合参数并初始化 UDP、BLE 仲裁通道。 */
 static esp_err_t svc_near_wake_init(void *ctx)
 {
-    /* 加载拟合参数并初始化 UDP、BLE 仲裁通道。 */
     (void)ctx;
 
     load_fit_params();
@@ -199,9 +195,9 @@ static esp_err_t svc_near_wake_init(void *ctx)
     return ESP_OK;
 }
 
+/* 停止 BLE 仲裁并释放 UDP 通道。 */
 static esp_err_t svc_near_wake_deinit(void *ctx)
 {
-    /* 停止 BLE 仲裁并释放 UDP 通道。 */
     (void)ctx;
     (void)prox_wakeup_ble_stop();
     (void)prox_wakeup_udp_deinit();
@@ -217,8 +213,8 @@ static const app_service_t s_service = {
     .ctx = NULL,
 };
 
+/* 返回近场唤醒服务注册信息。 */
 const app_service_t *svc_near_wake_service(void)
 {
-    /* 返回近场唤醒服务注册信息。 */
     return &s_service;
 }

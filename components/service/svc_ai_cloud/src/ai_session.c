@@ -1,37 +1,37 @@
 /*
- * AI dialog session state machine: WS frame accumulation + spliced JSON parse,
- * contentType dispatch, EVENT handlers, BINARY -> player feed. All runs on the
- * single esp_websocket_client task, so no locking.
+ * AI 对话会话状态机：累积 TEXT 数据并解析拼接 JSON，按 contentType 分派事件，
+ * 将 BINARY 数据送入播放器。帧缓冲与消息分派位于 WebSocket 任务，
+ * 会话门状态还会被事件、计时器及 AT 收尾路径访问。
  */
 
 #include "ai_session.h"
 
 #include <string.h>
 
-#include "sdkconfig.h"       /* CONFIG_WAKEUP_WORD */
+#include "sdkconfig.h"       /* CONFIG_WAKEUP_WORD 配置 */
 
 #include "joyinside_log.h"
 
 #include "cJSON.h"
 
 #include "app_mem.h"
-#include "ai_chat_timer.h"   /* ai_chat_timer_tick() */
-#include "ai_outbound.h"     /* CLIENT_INTERRUPT (wake-word dedup) */
-#include "ai_dialogue.h"     /* subtitle forward + session-end funnel */
-#include "drv_us673.h"       /* play channel + DRV_US673_FEED_MAX_LEN */
-#include "ai_book.h"         /* AUDIO_BOOK down-link routing + resume */
-#include "joyinside_json_dump.h" /* complete RX frame dump */
+#include "ai_chat_timer.h"   /* ai_chat_timer_tick() 声明 */
+#include "ai_outbound.h"     /* CLIENT_INTERRUPT（唤醒词去重） */
+#include "ai_dialogue.h"     /* 字幕转发与会话结束统一入口 */
+#include "drv_us673.h"       /* 播放通道与 DRV_US673_FEED_MAX_LEN */
+#include "ai_book.h"         /* AUDIO_BOOK 下行路由与恢复 */
+#include "joyinside_json_dump.h" /* 完整 RX 帧转储 */
 
 static const char *TAG = "ai_session";
 
-/* Max accumulated WS text stream; oversized/garbled frames are dropped. */
+/* WS 文本流最大累积长度；超长或乱码帧将被丢弃。 */
 #define WS_FRAME_MAX (24 * 1024 + 512)
 
-/* Wake word for single-turn dedup. MUST match the US673 KWS model.
-   Single source of truth: CONFIG_WAKEUP_WORD in Kconfig.projbuild. */
+/* 单轮对话唤醒词去重，必须与 US673 KWS 模型一致。
+   唯一来源为 Kconfig.projbuild 中的 CONFIG_WAKEUP_WORD。 */
 #define AI_WAKEUP_WORD  CONFIG_WAKEUP_WORD
 
-/* contentType tags (top-level "contentType") */
+/* contentType 标签（顶层 "contentType"） */
 #define T_EVENT     "EVENT"
 #define T_TTS       "TTS"
 #define T_ASR       "ASR"
@@ -40,7 +40,7 @@ static const char *TAG = "ai_session";
 #define T_PONG      "PONG"
 #define T_BOOK      "AUDIO_BOOK"
 
-/* EVENT eventType tags (content.eventType under contentType=EVENT) */
+/* EVENT eventType 标签（contentType=EVENT 下的 content.eventType） */
 #define ET_D_CFG_BOT            "CFG_BOT_EVENT"
 #define ET_D_CHAT_UPDATED       "SERVER_VOICE_CHAT_UPDATED"
 #define ET_D_AGENT_START        "CALL_AGENT_START_EVENT"
@@ -58,16 +58,16 @@ typedef struct {
     void (*func)(cJSON *obj);
 } process_table_t;
 
-/* WS-task-private accumulation buffer (single-writer, unlocked — see header). */
+/* WS 任务私有文本累积缓冲区，仅拼接以 TEXT 操作码交付的数据。 */
 static char *s_text_data;
 static int   s_text_data_len;
 
-/* Chat-ready gate: set on SERVER_VOICE_CHAT_UPDATED; read by the uplink task,
-   written only on the WS task. */
+/* 上行就绪门：WS 任务收到 SERVER_VOICE_CHAT_UPDATED 后置位，
+   事件、计时器或 AT 收尾路径可清除，上行任务无锁读取。 */
 static volatile bool s_chat_ready;
 
-/* Cloud-exit gate: set on VOICE_CHAT_EXIT, cleared on the next SERVER_VOICE_CHAT_UPDATED.
-   While set, the WS down-link drops trailing cloud TTS/events. WS-task only, no lock. */
+/* 云端退出门：会话收尾路径置位，下次 SERVER_VOICE_CHAT_UPDATED 时清除。
+   置位期间 WS 任务丢弃尾随云端 TTS/事件，跨任务无锁访问。 */
 static volatile bool s_chat_exited;
 
 bool ai_session_is_chat_ready(void)
@@ -88,7 +88,7 @@ void ai_session_set_chat_exited(bool exited)
     s_chat_exited = exited;
 }
 
-/* UTF-8 lead byte -> character byte count. */
+/* 根据 UTF-8 首字节返回字符字节数。 */
 static int utf8_clen(unsigned char c)
 {
     /* 按 UTF-8 首字节判断字符长度。 */
@@ -107,8 +107,8 @@ static int utf8_clen(unsigned char c)
     return 1;
 }
 
-/* True if the text is only the wake word repeated >=1 time. Only CJK basic-block
-   Han (lead 0xE4..0xE9) participates; everything else is skipped. */
+/* 判断文本是否仅由一个或多个唤醒词组成。仅处理首字节为 0xE4..0xE9 的
+   CJK 基本区汉字，其余字符跳过。 */
 static bool asr_is_wakeword_only(const char *text)
 {
     /* 校验唤醒词配置与输入。 */
@@ -147,7 +147,7 @@ static bool asr_is_wakeword_only(const char *text)
     return (full >= 1 && wi == 0);
 }
 
-/* ── EVENT handlers (content.eventType under contentType=EVENT) ───────────── */
+/* ── EVENT 处理器（contentType=EVENT 下的 content.eventType）───────────── */
 
 static void e_cfg_func(cJSON *eventData_obj)
 {
@@ -280,7 +280,7 @@ static const process_table_t event_process_table[] = {
     {ET_D_CALL_INTENT_END,    e_call_end_func},
 };
 
-/* ── contentType handlers ────────────────────────────────────────────────── */
+/* ── contentType 处理器 ────────────────────────────────────────────────── */
 
 static void d_event_func(cJSON *content_obj)
 {
@@ -388,11 +388,11 @@ static void d_pong_func(cJSON *content)
     (void)content;
 }
 
-/* ── AUDIO_BOOK sub-event handlers (content.eventType under contentType=AUDIO_BOOK) ── */
+/* ── AUDIO_BOOK 子事件处理器（contentType=AUDIO_BOOK 下的 content.eventType）── */
 
 #define ET_B_PLAY   "AUDIO_BOOK_PLAY"
 #define ET_B_STOP   "AUDIO_BOOK_STOP"
-#define ET_B_PANG   "AUDIO_BOOK_PANG"   /* server keepalive ack (not PONG) */
+#define ET_B_PANG   "AUDIO_BOOK_PANG"   /* 服务端保活确认，不是 PONG */
 
 static void b_play_func(cJSON *eventData_obj)
 {
@@ -530,7 +530,7 @@ static bool is_audio_book_pang(const cJSON *root)
            strcmp(event_type->valuestring, ET_B_PANG) == 0;
 }
 
-/* ── WS DATA frame entry point ───────────────────────────────────────────── */
+/* ── WS DATA 帧入口 ────────────────────────────────────────────────────── */
 
 static void ws_handle_text(const esp_websocket_event_data_t *data)
 {
@@ -549,7 +549,7 @@ static void ws_handle_text(const esp_websocket_event_data_t *data)
         return;
     }
 
-    /* 追加分片并保持字符串终止。 */
+    /* 追加 TEXT 数据并保持字符串终止；续帧操作码不会进入此函数。 */
     memcpy(s_text_data + s_text_data_len, data->data_ptr, data->data_len);
     s_text_data_len += data->data_len;
     s_text_data[s_text_data_len] = '\0';
@@ -621,7 +621,7 @@ void ai_session_on_ws_data(const esp_websocket_event_data_t *data)
     }
     /* 按 WebSocket 操作码分派数据。 */
     switch (data->op_code) {
-    case 0x00:   /* 续帧 */
+    case 0x00:   /* 续帧当前忽略 */
         break;
     case WS_TRANSPORT_OPCODES_TEXT:     /* 文本帧 0x01 */
         ws_handle_text(data);

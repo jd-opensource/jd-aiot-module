@@ -1,6 +1,6 @@
 /*
- * Auto-reconnect consumer. Backoff state lives on the event-pump task (no lock);
- * the esp_timer callback only posts a non-blocking connect event.
+ * 自动重连事件消费者。退避状态由事件泵任务维护，无需加锁；
+ * esp_timer 回调仅发布非阻塞连接事件。
  */
 
 #include "ai_reconnect.h"
@@ -14,15 +14,15 @@
 
 static const char *TAG = "ai_reconnect";
 
-/* Exponential backoff: base 2s, doubling, capped at 60s. */
+/* 指数退避：从 2 秒开始倍增，上限 60 秒。 */
 #define AI_RECONNECT_BASE_MS  (2 * 1000)
 #define AI_RECONNECT_MAX_MS   (60 * 1000)
 
-static esp_timer_handle_t s_backoff_timer;      /* one-shot; module-private */
-static uint32_t s_backoff_ms = AI_RECONNECT_BASE_MS;  /* next delay to use */
-static volatile bool s_suppress;                /* deliberate-close flag */
+static esp_timer_handle_t s_backoff_timer;      /* 模块私有单次定时器 */
+static uint32_t s_backoff_ms = AI_RECONNECT_BASE_MS;  /* 下次使用的延迟 */
+static volatile bool s_suppress;                /* 主动关闭标志 */
 
-/* esp_timer task: post a connect request; on_cloud_connect debounces duplicates. */
+/* esp_timer 任务：发布连接请求，由 on_cloud_connect 去除重复请求。 */
 static void backoff_timer_cb(void *arg)
 {
     /* 定时到期后发布云端连接请求。 */
@@ -30,7 +30,7 @@ static void backoff_timer_cb(void *arg)
     app_event_post(APP_EVT_CLOUD_CONNECT);
 }
 
-/* Cancel any pending reschedule. Safe to call when the timer is not running. */
+/* 取消待执行的重调度，定时器未运行时调用也安全。 */
 static void backoff_cancel(void)
 {
     /* 取消待执行的重连调度。 */
@@ -39,7 +39,7 @@ static void backoff_cancel(void)
     }
 }
 
-/* Schedule the next reconnect attempt, then grow the backoff for the one after. */
+/* 调度下次重连，并为再下一次增长退避值。 */
 static void backoff_schedule(void)
 {
     /* 使用当前退避值调度下次重连。 */
@@ -63,7 +63,7 @@ static void backoff_schedule(void)
     }
 }
 
-/* Event-pump task. DISCONNECTED and ERROR share the reconnect path. */
+/* 事件泵任务：DISCONNECTED 与 ERROR 共用重连路径。 */
 static void on_cloud_down(const app_event_t *evt, void *ctx)
 {
     /* 忽略主动关闭或已调度的重复断连事件。 */
@@ -81,7 +81,7 @@ static void on_cloud_down(const app_event_t *evt, void *ctx)
     backoff_schedule();
 }
 
-/* Event-pump task. Link is up: reset backoff and drop any pending reschedule. */
+/* 事件泵任务：链路恢复后重置退避并取消待执行调度。 */
 static void on_cloud_connected(const app_event_t *evt, void *ctx)
 {
     /* 连接成功后取消调度并重置退避。 */

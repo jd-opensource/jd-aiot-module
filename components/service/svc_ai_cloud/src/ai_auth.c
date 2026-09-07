@@ -18,7 +18,7 @@
 
 #define AI_AUTH_JSON_BUF     1024
 #define AI_AUTH_RETRY_MAX    3
-#define AI_AUTH_HEX_MD5_LEN  33   /* 32 hex chars + NUL */
+#define AI_AUTH_HEX_MD5_LEN  33   /* 32 个十六进制字符加 NUL */
 
 #define AI_AUTH_GET_TOKEN_URL     "https://joyinside.jd.com/auth/getToken"
 #define AI_AUTH_GET_TOKEN_HEADER  "Content-Type: application/json"
@@ -28,6 +28,8 @@ static const char *TAG = "ai_auth";
 
 static int request_botid_cb(void *param, unsigned char *buf, int len, int offset, int content_length)
 {
+    /* http_util_post 提供 NUL 结尾的响应缓冲；提前读到 0 或未知长度超过上限时内容可能不完整，
+       当前底层也会忽略回调返回值。 */
     /* 解析设备注册响应，校验结果并保存 botid。 */
     (void)param;
     (void)offset;
@@ -67,6 +69,8 @@ out:
 
 static int get_token_cb(void *param, unsigned char *buf, int len, int offset, int content_length)
 {
+    /* http_util_post 提供 NUL 结尾的响应缓冲；提前读到 0 或未知长度超过上限时内容可能不完整，
+       当前底层也会忽略回调返回值。 */
     /* 解析令牌响应并校验设备身份信息。 */
     (void)offset;
     (void)content_length;
@@ -196,7 +200,7 @@ esp_err_t ai_auth_ensure_botid(void)
         return ESP_ERR_INVALID_STATE;
     }
 
-    /* 限次重试注册请求并线性退避。 */
+    /* 仅外层 getToken 的传输或 HTTP 失败会进入此重试；嵌套注册及响应解析失败不会透传。 */
     for (int i = 0; i < AI_AUTH_RETRY_MAX; i++) {
         if (request_botid(ak_id, ak_secret, did, vendorid) == 0) {
             break;

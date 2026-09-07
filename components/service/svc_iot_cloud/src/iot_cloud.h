@@ -1,7 +1,7 @@
 /*
- * iot_cloud.h — xiot control-link lifecycle over xcp_client.
- * Reads cert/key/url from NVS, builds the connect URL, and starts the xcp_client,
- * which owns its own worker thread and reconnect loop for the life of the boot.
+ * iot_cloud.h — 基于 xcp_client 的 xiot 控制链路生命周期管理。
+ * 从 NVS 读取 cert/key/url，构造连接 URL 并启动 xcp_client；
+ * 客户端在本次启动期间由自身工作线程执行重连。
  */
 
 #pragma once
@@ -15,34 +15,33 @@ extern "C" {
 #endif
 
 /**
- * @brief Bring up the xiot control link (idempotent).
- * @note  Call from a task, not an event callback. Second call is a no-op.
- * @return ESP_OK, ESP_ERR_NOT_FOUND (unprovisioned), ESP_ERR_NO_MEM, ESP_FAIL.
+ * @brief 幂等启动 xiot 控制链路。
+ * @note  应由任务调用，不应由事件回调调用；重复调用不执行操作。
+ * @return ESP_OK、ESP_ERR_NOT_FOUND（未配网）、ESP_ERR_NO_MEM 或 ESP_FAIL。
  */
 esp_err_t iot_cloud_start(void);
 
 /**
- * @brief Whether the xcp_client has been created and started this boot.
- * @note  Reflects client existence, not link up/down state.
+ * @brief 查询本次启动中 xcp_client 是否已创建并启动。
+ * @note  仅表示客户端存在，不表示链路已连接。
  */
 bool iot_cloud_is_started(void);
 
 /**
- * @brief The live xcp_client handle, or NULL before it is started.
- * @note  Valid from a successful iot_cloud_start() to end of boot.
+ * @brief 获取当前 xcp_client 句柄，启动前返回 NULL。
+ * @note  iot_cloud_start() 成功后至本次启动结束前有效。
  */
 void *iot_cloud_get_client(void);
 
 /**
- * @brief Current control-link up/down state.
- * @note  Distinct from iot_cloud_is_started(); updated via iot_cloud_set_connected().
+ * @brief 查询控制链路是否已连接。
+ * @note  与 iot_cloud_is_started() 不同；状态由 iot_cloud_set_connected() 更新。
  */
 bool iot_cloud_is_connected(void);
 
 /**
- * @brief  Record the control-link up/down state.
- *
- * @param[in]  connected  Non-zero when the xcp link is up
+ * @brief 记录控制链路连接状态。
+ * @param[in] connected 非零表示 xcp 链路已连接。
  */
 void iot_cloud_set_connected(bool connected);
 

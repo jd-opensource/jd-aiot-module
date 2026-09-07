@@ -1,7 +1,7 @@
 /*
- * iot_color.h — JD "color gateway" signed HTTP POST helper for xiot.
- * Posts to color-gateway endpoints, appending timestamp + HMAC-SHA256
- * signature, and hands the response body to a caller callback.
+ * iot_color.h — xiot 的京东“color gateway”签名 HTTP POST 辅助接口。
+ * 为 color gateway 端点追加时间戳和 HMAC-SHA256 签名，
+ * 并将响应正文交给调用方回调处理。
  */
 
 #pragma once
@@ -12,17 +12,16 @@
 extern "C" {
 #endif
 
-/* Response callback: full response body + length + user pointer. Return 0 on
-   success; a non-zero return is propagated back as a request failure. */
+/* 响应回调：接收完整响应正文、长度和用户指针；当前底层忽略其返回值。 */
 typedef int (*iot_color_resp_func_t)(unsigned char *response, int len, void *user_data);
 
 /**
- * @brief  Signed POST to a JD color-gateway URL
- * @param[in]  url    Endpoint URL; must carry functionId= and appid= query params
- * @param[in]  body   JSON request body
- * @param[in]  resp   Response callback (receives the reassembled body)
- * @param[in]  user   Opaque pointer passed to resp
- * @return ESP_OK on HTTP success and resp()==0; ESP_FAIL / ESP_ERR_* otherwise
+ * @brief 向京东 color gateway URL 发起签名 POST 请求。
+ * @param[in] url 端点 URL，查询参数必须包含 functionId= 和 appid=。
+ * @param[in] body JSON 请求正文。
+ * @param[in] resp 接收重组响应正文的回调。
+ * @param[in] user 传给 resp 的不透明指针。
+ * @return HTTP 请求成功时返回 ESP_OK；回调返回值不影响结果；参数、内存或传输失败返回对应错误
  */
 esp_err_t iot_color_request(const char *url, const char *body, iot_color_resp_func_t resp, void *user);
 

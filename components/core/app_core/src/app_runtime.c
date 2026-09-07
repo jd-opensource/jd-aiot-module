@@ -13,14 +13,15 @@
 
 static const char *TAG = "app_runtime";
 
-/* Route cJSON allocations to PSRAM so large JSON trees land deterministically
-   in external RAM (default heap placement is nondeterministic under
-   CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=0). heap_caps_free handles both tiers. */
+/* 使 cJSON 从 PSRAM 分配内存，让大型 JSON 树稳定存放于外部 RAM
+   （CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=0 时默认堆位置不确定）。
+   heap_caps_free 可释放两类内存。 */
 static void *cjson_psram_malloc(size_t sz)
 {
     return app_mem_alloc_psram(sz);
 }
 
+/* 初始化核心运行时基础设施。 */
 esp_err_t app_runtime_init(void)
 {
     cJSON_Hooks hooks = { .malloc_fn = cjson_psram_malloc,
@@ -46,6 +47,7 @@ esp_err_t app_runtime_init(void)
     return ESP_OK;
 }
 
+/* 启动所有服务并进入事件循环。 */
 void app_runtime_run(void)
 {
     app_service_init_all();

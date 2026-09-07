@@ -19,10 +19,9 @@ static const char *TAG = "iot_service";
 
 static volatile bool s_connecting;
 
-/* Blocking connect worker (off the event-pump task): activate the cert, then start the client. */
+/* 在事件泵任务之外阻塞激活证书并启动云客户端。 */
 static void connect_task(void *arg)
 {
-    /* 确认证书可用后启动云客户端。 */
     (void)arg;
 
     if (iot_provision_ensure_cert() != ESP_OK) {
@@ -40,9 +39,9 @@ done:
     vTaskDelete(NULL);
 }
 
+/* 响应云连接事件并按需创建连接任务。 */
 static void on_cloud_connect(const app_event_t *evt, void *ctx)
 {
-    /* 处理云连接事件并按需创建连接任务。 */
     (void)evt;
     (void)ctx;
 
@@ -68,6 +67,7 @@ static void on_cloud_connect(const app_event_t *evt, void *ctx)
     }
 }
 
+/* 初始化 IoT 服务并注册事件、物模型、OTA 和定时器处理。 */
 static esp_err_t iot_service_init(void *ctx)
 {
     /* 订阅云连接事件。 */
@@ -98,8 +98,8 @@ static const app_service_t s_service = {
     .ctx = NULL,
 };
 
+/* 返回 IoT 服务的生命周期描述符。 */
 const app_service_t *iot_service(void)
 {
-    /* 返回物联网服务描述。 */
     return &s_service;
 }

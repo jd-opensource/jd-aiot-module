@@ -18,31 +18,37 @@ static const char *TAG = "app_mem";
 static app_mem_resident_t s_residents[APP_MEM_POOL_MAX];
 static size_t s_resident_count;
 
+/* 从内部 RAM 分配内存。 */
 void *app_mem_alloc(size_t size)
 {
     return heap_caps_malloc(size, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
 }
 
+/* 从内部 RAM 分配并清零内存。 */
 void *app_mem_calloc(size_t n, size_t size)
 {
     return heap_caps_calloc(n, size, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
 }
 
+/* 从 PSRAM 分配内存。 */
 void *app_mem_alloc_psram(size_t size)
 {
     return heap_caps_malloc(size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
 }
 
+/* 从 PSRAM 分配并清零内存。 */
 void *app_mem_calloc_psram(size_t n, size_t size)
 {
     return heap_caps_calloc(n, size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
 }
 
+/* 从内部 RAM 分配 DMA 内存。 */
 void *app_mem_alloc_dma(size_t size)
 {
     return heap_caps_malloc(size, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
 }
 
+/* 将字符串复制到内部 RAM。 */
 char *app_mem_strdup(const char *s)
 {
     if (s == NULL) {
@@ -58,6 +64,7 @@ char *app_mem_strdup(const char *s)
     return out;
 }
 
+/* 将字符串复制到 PSRAM。 */
 char *app_mem_strdup_psram(const char *s)
 {
     if (s == NULL) {
@@ -73,11 +80,13 @@ char *app_mem_strdup_psram(const char *s)
     return out;
 }
 
+/* 释放任意层级的内存。 */
 void app_mem_free(void *ptr)
 {
     heap_caps_free(ptr);
 }
 
+/* 登记常驻内存以供审计。 */
 esp_err_t app_mem_pool_register(const char *name, void *ptr, size_t size)
 {
     if (name == NULL || ptr == NULL) {
@@ -96,6 +105,7 @@ esp_err_t app_mem_pool_register(const char *name, void *ptr, size_t size)
     return ESP_OK;
 }
 
+/* 输出各层堆与常驻内存状态。 */
 void app_mem_dump(const char *tag)
 {
     joyinside_log_info(TAG, "[%s] INTERNAL free=%u largest=%u | DMA free=%u | SPIRAM free=%u largest=%u",

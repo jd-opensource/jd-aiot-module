@@ -25,7 +25,7 @@
 
 static const char *TAG = "iot_spec";
 
-/* MCU protocol result codes carried in each per-property reply byte. */
+/* 每个属性应答字节携带的 MCU 协议结果码。 */
 #define UART_PROTOCOL_SUCCESS               0
 #define UART_PROTOCOL_WAIT_EXECUTE          1
 #define UART_PROTOCOL_ERR_UNDEFINED         (-1)
@@ -35,7 +35,7 @@ static const char *TAG = "iot_spec";
 #define UART_PROTOCOL_ERR_UNSUPPORTED_REQ   (-5)
 #define UART_PROTOCOL_ERR_TIMEOUT           (-6)
 
-/* On-wire value-format tags. */
+/* 线协议数值格式标记。 */
 enum {
     UART_XIOT_FORMAT_BOOL = 1,
     UART_XIOT_FORMAT_UINT8,
@@ -61,7 +61,7 @@ enum {
 #define SPEC_NOTIFY_RETRY_SEC        (5 * 60)
 #define SPEC_NOTIFY_OK_SEC           (3 * 60 * 60)
 
-/* Big-endian pack/unpack helpers. */
+/* 大端序打包与解包辅助宏。 */
 #define READ_U16_BE(p)  ((uint16_t)((p)[0] << 8 | (p)[1]))
 #define READ_U32_BE(p)  ((uint32_t)((p)[0] << 24 | (p)[1] << 16 | (p)[2] << 8 | (p)[3]))
 #define READ_I16_BE(p)  ((int16_t)READ_U16_BE(p))
@@ -87,7 +87,7 @@ enum {
 typedef struct {
     char             *id;
     int               index;
-    int               prop_cnt;   /* capacity of infos/prop_result (guards callback writes) */
+    int               prop_cnt;   /* infos/prop_result 容量，用于限制回调写入 */
     xiot_prop_info_t *infos;
     int               result_type;
     union {
@@ -99,7 +99,7 @@ typedef struct {
 static esp_timer_handle_t s_poll_timer;
 static bool s_notify_module_on_poll;
 
-/* DID is fixed per boot; cache it so the pointer stays valid across MCU round-trips. */
+/* DID 在单次启动期间固定；缓存以保证跨 MCU 往返时指针有效。 */
 static char s_did[64];
 
 static const char *iot_spec_did(void)
@@ -145,8 +145,7 @@ static void spec_result_release(spec_result_t *p)
     app_mem_free(p);
 }
 
-/* Shared UART result-code -> (status, description) map; the two result
-   structs differ in layout, so each keeps a thin wrapper. */
+/* UART 结果码共用到状态和描述的映射；两种结果结构布局不同，分别保留薄封装。 */
 static void result_code_lookup(int code, int *status, const char **description)
 {
     /* 将协议结果码映射为云端状态与描述。 */
@@ -375,7 +374,7 @@ static int read_result_generate(int8_t code, uint8_t type, const uint8_t *payloa
     return 0;
 }
 
-/* --- Module-side property change reports (device -> cloud) -------------------- */
+/* --- 模块侧属性变更上报（设备 -> 云端） ------------------------------------- */
 
 static void iot_prop_change_speaker(int piid, uint8_t fmt, uint32_t value)
 {
@@ -402,7 +401,7 @@ static void iot_prop_change_speaker(int piid, uint8_t fmt, uint32_t value)
     }
 }
 
-/* --- Uplink: MCU host -> cloud reports --------------------------------------- */
+/* --- 上行：MCU 主机向云端上报 ---------------------------------------------- */
 
 static void spec_ack(uint16_t rsp_cmd, uint8_t result)
 {
@@ -627,7 +626,7 @@ static void spec_prop_notify(const uint8_t *payload, uint16_t payload_len)
     spec_ack(SPEC_CMD_PROP_NOTIFY_REPORT_RSP, result);
 }
 
-/* --- Downlink: cloud read property ------------------------------------------- */
+/* --- 下行：云端读取属性 ----------------------------------------------------- */
 
 static void prop_read_rsp_cb(const uint8_t *payload, uint16_t payload_len, void *user_data)
 {
@@ -866,7 +865,7 @@ void iot_spec_prop_read(const char *id, xiot_query_read_prop_params_t *read_prop
     app_mem_free(payload);
 }
 
-/* --- Downlink: cloud write property ------------------------------------------ */
+/* --- 下行：云端写入属性 ----------------------------------------------------- */
 
 static void prop_write_rsp_cb(const uint8_t *payload, uint16_t payload_len, void *user_data)
 {
@@ -1055,7 +1054,7 @@ void iot_spec_prop_write(const char *id, xiot_query_write_prop_params_t *write_p
     app_mem_free(payload);
 }
 
-/* --- Downlink: cloud invoke action (non-OTA) --------------------------------- */
+/* --- 下行：云端调用非 OTA 动作 --------------------------------------------- */
 
 static void invoke_action_rsp_cb(const uint8_t *payload, uint16_t payload_len, void *user_data)
 {
@@ -1213,7 +1212,7 @@ void iot_spec_invoke_action(const char *id, xiot_query_action_params_t *action_i
     app_mem_free(payload);
 }
 
-/* --- Notify-all poll (device asks the MCU host to report every property) ------ */
+/* --- 全量通知轮询（设备请求 MCU 主机上报全部属性） -------------------------- */
 
 static void protocol_req_notify_all(void)
 {
@@ -1248,7 +1247,7 @@ void iot_spec_arm_notify_all(int32_t timeout_sec)
     esp_timer_start_once(s_poll_timer, (uint64_t)timeout_sec * 1000000ULL);
 }
 
-/* --- Uplink AT-frame router (registered with svc_at_uart) -------------------- */
+/* --- 上行 AT 帧路由（注册到 svc_at_uart） ----------------------------------- */
 
 static void iot_spec_on_at_frame(uint16_t action_id, const uint8_t *payload, uint16_t len, void *ctx)
 {

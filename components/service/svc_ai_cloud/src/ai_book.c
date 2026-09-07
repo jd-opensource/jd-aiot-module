@@ -1,6 +1,6 @@
 /*
- * Audiobook playback controller. Streams chapter MP3 over HTTPS and feeds it to
- * the US673 play channel; keepalive ping on a private timer/worker task.
+ * 有声书播放控制器：通过 HTTPS 拉取章节 MP3 并送入 US673 播放通道，
+ * 使用独立定时器和任务维持云端保活。
  */
 
 #include "ai_book.h"
@@ -16,9 +16,9 @@
 #include "joyinside_log.h"
 #include "esp_timer.h"
 #include "esp_heap_caps.h"
-#include "esp_wifi.h"            /* RSSI for the download-health log */
-#include "esp_http_client.h"     /* chapter MP3 streaming */
-#include "esp_crt_bundle.h"      /* https (360buyimg) TLS via IDF cert bundle */
+#include "esp_wifi.h"            /* 获取下载健康日志所需的 RSSI */
+#include "esp_http_client.h"     /* 流式下载章节 MP3 */
+#include "esp_crt_bundle.h"      /* 使用 IDF 证书包校验 HTTPS */
 
 #include "app_mem.h"
 #include "app_task.h"
@@ -64,45 +64,45 @@ static const char *TAG = "ai_book";
 
 typedef enum {
     BOOK_IDLE = 0,
-    BOOK_WAIT_TTS,     /* waiting for the lead-in TTS / residual audio to play out */
-    BOOK_STREAMING,    /* HTTP-streaming the chapter body */
+    BOOK_WAIT_TTS,     /* 等待前导 TTS 或残留音频播放结束 */
+    BOOK_STREAMING,    /* 流式下载并播放章节正文 */
 } book_state_t;
 
-/* ── Play control state machine ──
- * state/pending/stop_req/stop_by_wake guarded by _b.lock. Exceptions: book task
- * hot path reads them volatile/unlocked; ping worker sets stop_req lock-free. */
+/* 播放控制状态机。
+ * 字符串、续播上下文及主要状态转换由 _b.lock 保护；播放和保活热路径还会无锁读取
+ * state、pending、stop_req 等字段，保活任务可无锁设置 stop_req。 */
 static struct {
     char *id;
     char *chapter_id;
     char *url;
     bool  include_tts;
-    int   duration_s;                /* cloud totalLength; converts 10s of playable MP3 to bytes */
+    int   duration_s;                /* 云端总时长，用于按比例换算预缓冲字节数 */
 
-    volatile book_state_t state;   /* migrations written inside _b.lock; hot path/ping read only */
-    bool pending;                  /* new chapter queued, book task not yet picked it up */
-    volatile bool stop_req;        /* abort the current playback (wake / cloud stop / chapter switch) */
-    volatile bool stop_by_wake;    /* abort was wake-triggered (channel already taken over — latch) */
-    volatile bool restart_req;     /* US673 restarted; book task must recover from the head */
-    int  ping_fail;                /* consecutive keepalive send failures */
-    int64_t start_ms;              /* body playback start time (for progress) */
+    volatile book_state_t state;   /* 状态切换在锁内完成，热路径和保活任务仅读取 */
+    bool pending;                  /* 新章节已入队，播放任务尚未接收 */
+    volatile bool stop_req;        /* 请求中止当前播放 */
+    volatile bool stop_by_wake;    /* 记录本次中止由唤醒触发 */
+    volatile bool restart_req;     /* US673 已重启，需要从头恢复播放 */
+    int  ping_fail;                /* 连续保活发送失败次数 */
+    int64_t start_ms;              /* 正文开始播放时间，用于计算进度 */
 
-    /* Keepalive: one-shot esp_timer; callback only posts ping_sem to book_ping_task. */
+    /* 保活使用一次性定时器，回调仅向保活任务投递信号量。 */
     esp_timer_handle_t ping_timer;
     SemaphoreHandle_t  ping_sem;
-    SemaphoreHandle_t  start_sem;  /* wakes the book task to begin a cycle (real work gated by pending) */
+    SemaphoreHandle_t  start_sem;  /* 唤醒播放任务，是否执行由 pending 决定 */
     SemaphoreHandle_t  lock;
     TaskHandle_t       task;
     bool inited;
-    volatile uint32_t tts_audio_seq;  /* bumped by each WS binary TTS frame; book task reads lock-free */
-    uint32_t pending_tts_base_seq;     /* tts_audio_seq snapshot when AUDIO_BOOK_PLAY arms a round */
+    volatile uint32_t tts_audio_seq;  /* 每收到一个 TTS 二进制帧递增，播放任务无锁读取 */
+    uint32_t pending_tts_base_seq;     /* 收到播放命令时保存的 TTS 帧序号 */
 
-    /* ── Resume-from-breakpoint (wake barge-in -> replay from where playout was) ── */
-    long start_off;                /* this cycle's start byte offset: 0=head, >0=Range resume */
-    int  start_content_len;        /* total bytes restored with start_off for a resume cycle */
-    volatile long dl_pos;          /* cumulative download position; recv_cb single-writer, on_wake reads only */
-    volatile long content_len;     /* chapter total bytes (known after first GET headers); for STOP progress */
-    bool  dl_paused;               /* hysteresis burst pause; book-task-only, no lock */
-    bool  resume_pending;          /* wake-abort left a resume pending (the 3 strings + metadata guarded by _b.lock) */
+    /* 唤醒打断后从实际播放位置续播。 */
+    long start_off;                /* 本轮起始偏移，0 表示从头，正数表示断点续传 */
+    int  start_content_len;        /* 续播时恢复的章节总字节数 */
+    volatile long dl_pos;          /* 累计下载位置，由接收回调写入、唤醒流程读取 */
+    volatile long content_len;     /* 章节总字节数，用于计算停播进度 */
+    bool  dl_paused;               /* 高低水位滞回暂停，仅由播放任务访问 */
+    bool  resume_pending;          /* 存在唤醒后待恢复的断点上下文 */
     char *resume_url;
     char *resume_id;
     char *resume_cid;
@@ -111,6 +111,7 @@ static struct {
     int   resume_duration_s;
 } _b;
 
+/* 重启一次性保活定时器。 */
 static void book_ping_rearm(void);
 
 static inline int64_t book_now_ms(void)
@@ -134,7 +135,7 @@ static int book_prebuffer_bytes(int content_len, int duration_s)
     return (int)bytes;
 }
 
-/* app_mem-backed strdup (control-struct strings live in internal RAM). */
+/* 使用 app_mem 在内部内存复制控制字符串。 */
 static char *book_strdup(const char *s)
 {
     /* 在内部内存复制控制字符串。 */
@@ -169,7 +170,7 @@ static bool book_force_end_owned(void)
     return false;
 }
 
-/* Snapshot the absolute played-byte position before any ring reset or owner change. */
+/* 在重置缓冲或切换所有权前记录绝对播放位置。 */
 static long book_played_bytes_snapshot(void)
 {
     /* 在通道重置前计算已播放字节位置。 */
@@ -180,7 +181,7 @@ static long book_played_bytes_snapshot(void)
     return played > 0 ? played : 0;
 }
 
-/* ---- Uplink stop report: compute progress from immutable cycle metadata ---- */
+/* 使用本轮固定元数据计算进度并上报停播。 */
 static void book_send_stop(const char *id, const char *cid, int duration_s,
                            int content_len, long played, bool finish)
 {
@@ -298,10 +299,11 @@ static bool book_recover_restart(book_dl_ctx_t *dctx, int *recovers)
     return true;
 }
 
-/* One download-health line whenever integer playback progress changes. */
+/* 播放百分比变化时输出一条下载健康日志。 */
 static void book_dl_health_log(book_dl_ctx_t *dctx)
 {
     /* 播放进度变化时记录下载与缓冲健康度。 */
+    /* 这些诊断基线跨章节保留；位置回退时仅将本次下载增量按零计算。 */
     static int64_t last_ms = 0;
     static long    last_pos = 0;
     static int     last_used = -1;
@@ -333,8 +335,7 @@ static void book_dl_health_log(book_dl_ctx_t *dctx)
              kbps, used / 1024, DRV_US673_PLAY_RING_HIGH_WATER_BYTES / 1024, trend, health, rssi);
 }
 
-/* ---- HTTP stream callback: feed each chunk (<=DRV_US673_FEED_MAX_LEN) to US673,
-        with backpressure + abort checks ---- */
+/* HTTP 接收回调：按驱动上限分块送入 US673，并处理背压与中止请求。 */
 static int book_http_recv_cb(book_dl_ctx_t *dctx, unsigned char *buf, int len, int offset, int content_length)
 {
     /* 分块送入播放器，并响应停止或重启请求。 */
@@ -362,6 +363,7 @@ static int book_http_recv_cb(book_dl_ctx_t *dctx, unsigned char *buf, int len, i
         book_dl_health_log(dctx);
 
         /* 缓冲将空且长期无进展时中止，由外层 Range 续传。 */
+        /* 卡顿基线跨请求和章节保留，在位置回退、达到进展阈值或触发超时时刷新。 */
         static int64_t s_prog_ms = 0;
         static long    s_prog_pos = 0;
         int64_t now = book_now_ms();
@@ -385,9 +387,8 @@ static int book_http_recv_cb(book_dl_ctx_t *dctx, unsigned char *buf, int len, i
     return 0;
 }
 
-/* esp_http_client stream: Range-resume from range_start, feed each block to the
-   recv callback. Returns 0 = segment fully downloaded; <0 = connect/read error /
-   aborted by callback -> outer Range-resume reconnect. */
+/* 从指定偏移发起 HTTP 续传并逐块送入接收回调。
+ * 返回 0 表示当前分段完整下载，负数表示连接、读取或回调中止，外层将重新续传。 */
 static int book_http_download(const char *url, long range_start, book_dl_ctx_t *dctx)
 {
     /* 建立 HTTPS 分段请求并校验响应元数据。 */
@@ -519,8 +520,7 @@ static bool book_wait_tts_audio(uint32_t base_seq, int timeout_ms)
     return !_b.stop_req && _b.tts_audio_seq != base_seq;
 }
 
-/* Wait until the player is inactive (or timeout/abort); returns whether cut
-   short by stop_req. Event-assisted with a bounded recheck fallback. */
+/* 等待播放器空闲、超时或中止，并返回是否由停播请求提前结束。 */
 static bool book_wait_inactive(int timeout_ms, book_dl_ctx_t *dctx)
 {
     /* 清理旧通知并等待播放器空闲。 */
@@ -829,8 +829,7 @@ cycle_end:
     }
 }
 
-/* Re-arm the keepalive one-shot esp_timer. Safe from any context (internally
-   locked); "send then re-arm" never stacks pings. */
+/* 重启一次性保活定时器；内部加锁，可从任意任务调用。 */
 static void book_ping_rearm(void)
 {
     /* 重启一次性保活定时器。 */
@@ -838,7 +837,7 @@ static void book_ping_rearm(void)
     esp_timer_start_once(_b.ping_timer, (uint64_t)BOOK_PING_INTERVAL_MS * 1000);
 }
 
-/* esp_timer task: only give ping_sem — never the blocking WS write here. */
+/* 定时器回调仅投递信号量，不执行可能阻塞的 WebSocket 写入。 */
 static void book_ping_timer_cb(void *arg)
 {
     /* 定时器仅投递保活信号量。 */
@@ -848,8 +847,7 @@ static void book_ping_timer_cb(void *arg)
     }
 }
 
-/* Keepalive worker: does one uplink ping + re-arm. On a dedicated task because
-   the WS write can block ~6s. */
+/* 保活任务负责发送上行心跳并重启定时器，避免 WebSocket 写入阻塞定时器任务。 */
 static void book_ping_task(void *arg)
 {
     /* 串行发送保活并根据链路状态决定重试或停播。 */
@@ -884,7 +882,7 @@ static void book_ping_task(void *arg)
     }
 }
 
-/* Lazy init on first play; called from the WS task, no concurrency. */
+/* 首次播放时延迟初始化，由 WebSocket 任务串行调用。 */
 static int book_lazy_init(void)
 {
     /* 已初始化时直接返回。 */
@@ -932,7 +930,7 @@ static int book_lazy_init(void)
     return 0;
 }
 
-/* ---- Public interface ---- */
+/* 对外接口 */
 
 esp_err_t ai_book_set_params(const char *id, const char *chapter_id,
                              const char *audio_url, bool include_tts, int duration_s)
@@ -959,7 +957,7 @@ esp_err_t ai_book_set_params(const char *id, const char *chapter_id,
     return ESP_OK;
 }
 
-/* Clear the resume context; must hold _b.lock. */
+/* 清除断点续播上下文，调用前必须持有 _b.lock。 */
 static void book_resume_ctx_clear_locked(void)
 {
     /* 在持锁状态下清空断点续播上下文。 */
@@ -1072,9 +1070,8 @@ esp_err_t ai_book_play(void)
     return ESP_OK;
 }
 
-/* Halt an in-flight chapter: cancel pending + abort the download. clear_resume
-   voids a wake-armed resume (explicit stop); false keeps it for the teardown
-   funnel. Inside _b.lock; does NOT touch stop_by_wake. */
+/* 中止当前章节并取消待播请求；clear_resume 决定是否清除唤醒续播上下文。
+ * 调用前必须持有 _b.lock，且本函数不修改 stop_by_wake。 */
 static void book_halt_locked(bool clear_resume)
 {
     /* 取消待播请求，并按需清除续播上下文。 */

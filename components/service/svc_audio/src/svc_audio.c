@@ -16,9 +16,9 @@ static const char *TAG = "svc_audio";
 #define SVC_AUDIO_DEFAULT_MIC_GAIN 10
 #define SVC_AUDIO_DEFAULT_AEC_GAIN 10
 
+/* 在驱动接收任务中投递非阻塞唤醒事件。 */
 static void on_us673_wake(void *ctx)
 {
-    /* 驱动接收任务中只投递非阻塞唤醒事件。 */
     (void)ctx;
     if (app_event_post(APP_EVT_WAKEUP) != ESP_OK) {
         drv_us673_wake_acknowledge();
@@ -26,18 +26,18 @@ static void on_us673_wake(void *ctx)
     }
 }
 
+/* 将离线命令词转交应用事件总线。 */
 static void on_us673_offline_keyword(const uint8_t *data, uint16_t len, void *ctx)
 {
-    /* 将离线命令词转交应用事件总线。 */
     (void)ctx;
     if (app_event_post_data(APP_EVT_OFFLINE_KEYWORD, data, len) != ESP_OK) {
         joyinside_log_warn(TAG, "Offline keyword event dropped");
     }
 }
 
+/* 上报离线识别超时，投递失败时关闭麦克风。 */
 static void on_us673_offline_asr_timeout(void *ctx)
 {
-    /* 上报离线识别超时，投递失败时直接关闭麦克风。 */
     (void)ctx;
     if (app_event_post(APP_EVT_OFFLINE_ASR_TIMEOUT) != ESP_OK) {
         joyinside_log_warn(TAG, "Offline ASR timeout event dropped");
@@ -47,27 +47,25 @@ static void on_us673_offline_asr_timeout(void *ctx)
     }
 }
 
+/* 在驱动上下文中非阻塞通知 AI 回复播放结束。 */
 static void on_us673_reply_finished(void *ctx)
 {
-    /* 在驱动上下文中非阻塞通知 AI 回复播放结束。 */
     (void)ctx;
     app_event_post(APP_EVT_AI_REPLY_FINISHED);
 }
 
+/* 将 US673 中途重启通知应用层。 */
 static void on_us673_restarted(void *ctx)
 {
-    /* 将 US673 中途重启通知应用层。 */
     (void)ctx;
     if (app_event_post(APP_EVT_US673_RESTARTED) != ESP_OK) {
         joyinside_log_warn(TAG, "US673 restart event dropped");
     }
 }
 
-/* Build-time dialogue mode: multi-turn vs single-turn (drv_us673 SoT seed;
-   factory 0x0F08 overrides at runtime). */
+/* 返回编译期默认对话模式，工厂配置可在运行时覆盖。 */
 static bool on_multi_dialogue(void *ctx)
 {
-    /* 返回编译配置中的默认对话模式。 */
     (void)ctx;
 #ifdef CONFIG_DIALOGUE_MULITI
     return true;
@@ -76,9 +74,9 @@ static bool on_multi_dialogue(void *ctx)
 #endif
 }
 
+/* 校验并限制音量后同步到 US673。 */
 static void on_volume_changed(const app_event_t *evt, void *ctx)
 {
-    /* 校验并限制音量后同步到 US673。 */
     (void)ctx;
     int vol = 0;
     const void *payload = app_event_payload(evt);
@@ -95,40 +93,40 @@ static void on_volume_changed(const app_event_t *evt, void *ctx)
     drv_us673_set_volume((uint8_t)vol);
 }
 
-/* ── Factory ops (registered with svc_at_uart; run on the AT RX task) ─────── */
+/* ── 工厂操作（注册到 svc_at_uart，在 AT 接收任务中运行）────────────── */
 
+/* 转发工厂音频模式控制。 */
 static int factory_audio_op(int mode, void *ctx)
 {
-    /* 转发工厂音频模式控制。 */
     (void)ctx;
     drv_us673_factory_audio(mode);
     return 0;
 }
 
+/* 转发工厂提示音播放请求。 */
 static int play_prompt_op(const char *uri, void *ctx)
 {
-    /* 转发工厂提示音播放请求。 */
     (void)ctx;
     return drv_us673_play_prompt(uri) ? 0 : 1;
 }
 
+/* 启动 PC 与 US673 的原始数据透传。 */
 static void us673_passthrough_op(void *ctx)
 {
-    /* 启动 PC 与 US673 的原始数据透传。 */
     (void)ctx;
     drv_us673_bridge_enter();
 }
 
+/* 根据工厂命令切换单轮或多轮对话模式。 */
 static void set_dialogue_mode_op(int mode, void *ctx)
 {
-    /* 根据工厂命令切换单轮或多轮对话模式。 */
     (void)ctx;
     drv_us673_set_multi_dialogue(mode != 0);
 }
 
+/* 初始化 US673 并注册音频事件回调。 */
 static esp_err_t svc_audio_init(void *ctx)
 {
-    /* 初始化 US673 并注册音频事件回调。 */
     (void)ctx;
     drv_us673_config_t cfg = {
         .on_wake = on_us673_wake,
@@ -164,9 +162,9 @@ static esp_err_t svc_audio_init(void *ctx)
     return ESP_OK;
 }
 
+/* 启动时通过统一事件路径恢复持久化音量。 */
 static esp_err_t svc_audio_start(void *ctx)
 {
-    /* 启动阶段通过统一事件路径恢复持久化音量。 */
     (void)ctx;
     int vol = AUDIO_VOLUME_DEFAULT;
     dev_info_get(KV_DEV_VOL, (char *)&vol, sizeof(vol));
@@ -174,9 +172,9 @@ static esp_err_t svc_audio_start(void *ctx)
     return ESP_OK;
 }
 
+/* 释放 US673 驱动资源。 */
 static esp_err_t svc_audio_deinit(void *ctx)
 {
-    /* 释放 US673 驱动资源。 */
     (void)ctx;
     drv_us673_deinit();
     return ESP_OK;
@@ -191,8 +189,8 @@ static const app_service_t s_service = {
     .ctx = NULL,
 };
 
+/* 返回音频服务注册信息。 */
 const app_service_t *svc_audio_service(void)
 {
-    /* 返回音频服务注册信息。 */
     return &s_service;
 }

@@ -14,33 +14,33 @@
 
 static const char *TAG = "svc_at_uart";
 
+/* 向命令层转交物模型回调。 */
 void svc_at_uart_set_spec_handler(at_uart_async_cb_t cb, void *ctx)
 {
-    /* 向命令层转交物模型回调。 */
     at_commands_set_spec_handler(cb, ctx);
 }
 
+/* 向命令层转交 OTA 回调。 */
 void svc_at_uart_set_ota_handler(at_uart_async_cb_t cb, void *ctx)
 {
-    /* 向命令层转交 OTA 回调。 */
     at_commands_set_ota_handler(cb, ctx);
 }
 
+/* 向命令层转交对话回调。 */
 void svc_at_uart_set_dialogue_handler(at_uart_async_cb_t cb, void *ctx)
 {
-    /* 向命令层转交对话回调。 */
     at_commands_set_dialogue_handler(cb, ctx);
 }
 
+/* 向产测层转交操作回调。 */
 void svc_at_uart_set_factory_ops(const svc_at_uart_factory_ops_t *ops, void *ctx)
 {
-    /* 向产测层转交操作回调。 */
     at_factory_set_ops(ops, ctx);
 }
 
+/* 按命令域分流普通命令与产测命令。 */
 static void on_at_command(uint16_t action_id, const uint8_t *payload, uint16_t len, void *ctx)
 {
-    /* 按命令域分流普通命令与产测命令。 */
     (void)ctx;
     if ((action_id & 0xFF00) == 0x0F00) {
         at_factory_dispatch(action_id, payload, len);
@@ -49,12 +49,12 @@ static void on_at_command(uint16_t action_id, const uint8_t *payload, uint16_t l
     at_commands_dispatch(action_id, payload, len);
 }
 
-/* ── Proactive notify (device -> module), driven by app_event topics ──────────
-   Runs on the event-pump task; raw_send only enqueues, so these stay non-blocking. */
+/* ── 由 app_event 主题驱动的主动通知（设备到模组）──────────────────────────
+   回调运行于事件泵任务；raw_send 仅入队，因此不会阻塞。 */
 
+/* 校验系统状态事件并通知模块。 */
 static void on_sys_state_changed(const app_event_t *evt, void *ctx)
 {
-    /* 校验系统状态事件并通知模块。 */
     (void)ctx;
     uint8_t st = 0;
     const void *payload = app_event_payload(evt);
@@ -66,9 +66,9 @@ static void on_sys_state_changed(const app_event_t *evt, void *ctx)
     drv_at_uart_raw_send(AT_CMD_MODEL_STATUS_CHANGE, &st, 1);
 }
 
+/* 校验时间事件并按大端序通知模块。 */
 static void on_ntp_synced(const app_event_t *evt, void *ctx)
 {
-    /* 校验时间事件并按大端序通知模块。 */
     (void)ctx;
     uint64_t t = 0;
     const void *payload = app_event_payload(evt);
@@ -85,9 +85,9 @@ static void on_ntp_synced(const app_event_t *evt, void *ctx)
     drv_at_uart_raw_send(AT_CMD_TIME_SYNC, buf, sizeof(buf));
 }
 
+/* 校验音量事件并通知模块。 */
 static void on_volume_changed(const app_event_t *evt, void *ctx)
 {
-    /* 校验音量事件并通知模块。 */
     (void)ctx;
     int vol = 0;
     const void *payload = app_event_payload(evt);
@@ -100,9 +100,9 @@ static void on_volume_changed(const app_event_t *evt, void *ctx)
     drv_at_uart_raw_send(AT_CMD_VOL_CHANGE_NOTIFY, &v, 1);
 }
 
+/* 校验音频使能事件并通知模块。 */
 static void on_audio_enable_changed(const app_event_t *evt, void *ctx)
 {
-    /* 校验音频使能事件并通知模块。 */
     (void)ctx;
     uint8_t en = 0;
     const void *payload = app_event_payload(evt);
@@ -114,15 +114,15 @@ static void on_audio_enable_changed(const app_event_t *evt, void *ctx)
     drv_at_uart_raw_send(AT_CMD_AUDIO_ENABLE_NOTIFY, &en, 1);
 }
 
+/* 向模块发送复位通知。 */
 static void on_reset_notify(void)
 {
-    /* 向模块发送复位通知。 */
     (void)drv_at_uart_raw_send(AT_CMD_RESET_NOTIFY_REQ, NULL, 0);
 }
 
+/* 初始化底层串口并注册命令入口。 */
 static esp_err_t svc_at_uart_init(void *ctx)
 {
-    /* 初始化底层串口并注册命令入口。 */
     (void)ctx;
     drv_at_uart_config_t cfg = {
         .async_cb = on_at_command,
@@ -155,8 +155,8 @@ static const app_service_t s_service = {
     .ctx = NULL,
 };
 
+/* 返回 AT UART 服务定义。 */
 const app_service_t *svc_at_uart_service(void)
 {
-    /* 返回 AT UART 服务定义。 */
     return &s_service;
 }

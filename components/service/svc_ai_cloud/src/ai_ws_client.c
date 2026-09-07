@@ -31,10 +31,10 @@ static const char *TAG = "ai_ws_client";
 
 static esp_websocket_client_handle_t s_client;
 
-/* True from a successful start until the next terminal WS event; debounces
-   duplicate connect requests while connecting. */
+/* 从成功启动到下一个 WebSocket 终止事件期间为 true，用于抑制连接中的重复请求。 */
 static volatile bool s_active;
 
+/* 处理 WebSocket 连接、数据及终止事件。 */
 static void ws_event_handler(void *args, esp_event_base_t base, int32_t event_id, void *event_data)
 {
     /* 按事件类型分发连接、数据和异常状态。 */
@@ -48,7 +48,7 @@ static void ws_event_handler(void *args, esp_event_base_t base, int32_t event_id
         app_event_post(APP_EVT_AI_CLOUD_CONNECTED);
         break;
     case WEBSOCKET_EVENT_DATA:
-        /* 会话状态机解析文本 JSON 或二进制 TTS 帧。 */
+        /* 会话层累积 TEXT 数据、解析 JSON，并分块处理二进制 TTS 帧。 */
         ai_session_on_ws_data(data);
         break;
     case WEBSOCKET_EVENT_ERROR:
@@ -77,6 +77,7 @@ static void ws_event_handler(void *args, esp_event_base_t base, int32_t event_id
     }
 }
 
+/* 按需创建并配置 WebSocket 客户端。 */
 static esp_err_t ws_client_lazy_init(void)
 {
     /* 已初始化时直接复用客户端。 */
@@ -113,6 +114,7 @@ static esp_err_t ws_client_lazy_init(void)
     return ESP_OK;
 }
 
+/* 使用设备凭据构造本次连接的签名 URI。 */
 static char *build_signed_uri(void)
 {
     /* 读取并校验 WebSocket 凭据。 */
@@ -147,6 +149,7 @@ static char *build_signed_uri(void)
     return uri;
 }
 
+/* 启动 AI 对话 WebSocket 连接。 */
 esp_err_t ai_ws_client_connect(void)
 {
     /* 初始化客户端并跳过重复连接。 */
@@ -184,6 +187,7 @@ esp_err_t ai_ws_client_connect(void)
     return ESP_OK;
 }
 
+/* 关闭 AI 对话 WebSocket 连接。 */
 esp_err_t ai_ws_client_disconnect(void)
 {
     /* 清除活动标记并关闭客户端。 */
@@ -195,12 +199,14 @@ esp_err_t ai_ws_client_disconnect(void)
     return esp_websocket_client_close(s_client, pdMS_TO_TICKS(5));
 }
 
+/* 查询 WebSocket 是否已连接。 */
 bool ai_ws_client_is_connected(void)
 {
     /* 查询 WebSocket 实际连接状态。 */
     return s_client && esp_websocket_client_is_connected(s_client);
 }
 
+/* 查询 WebSocket 连接流程是否活动。 */
 bool ai_ws_client_is_active(void)
 {
     /* 查询连接流程是否处于活动期。 */
@@ -209,6 +215,7 @@ bool ai_ws_client_is_active(void)
 
 #define AI_WS_SEND_TIMEOUT_MS   6000
 
+/* 完整发送一条二进制 WebSocket 消息。 */
 esp_err_t ai_ws_client_send_bin(const uint8_t *data, int len)
 {
     /* 校验二进制数据和连接状态。 */
@@ -235,6 +242,7 @@ esp_err_t ai_ws_client_send_bin(const uint8_t *data, int len)
     return ESP_OK;
 }
 
+/* 完整发送一条文本 WebSocket 消息。 */
 esp_err_t ai_ws_client_send_text(const char *text, int len)
 {
     /* 校验文本数据和连接状态。 */

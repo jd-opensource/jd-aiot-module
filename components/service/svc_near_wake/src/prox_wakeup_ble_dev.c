@@ -1,7 +1,7 @@
 /*
- * prox_wakeup_ble_dev.c �?ported from v1.6.0 main/prox_wakeup/ble/dev.
- * Locked peer table (the v1.6.0 original was unlocked; scan callback runs on
- * the nimble host task while the detect timer runs on the timer task).
+ * 移植自 v1.6.0 main/prox_wakeup/ble/dev。
+ * 邻近设备表由互斥锁保护：扫描回调运行于 NimBLE 主机任务，检测定时器
+ * 运行于定时器任务，而 v1.6.0 原实现未加锁。
  */
 
 #include <string.h>
@@ -16,15 +16,15 @@ static const char *TAG = "pw_ble_dev";
 static joyinside_mutex_t *dev_mutex;
 static prox_wakeup_ble_dev_t *prox_dev_list;
 
+/* 将设备追加到邻近设备链表。 */
 static inline void append_prox_dev(prox_wakeup_ble_dev_t *dev)
 {
-    /* 将设备追加到邻近设备链表。 */
     LL_APPEND(prox_dev_list, dev);
 }
 
+/* 按 MAC 地址查找已缓存设备。 */
 static inline prox_wakeup_ble_dev_t *find_prox_dev(const uint8_t *mac)
 {
-    /* 按 MAC 地址查找已缓存设备。 */
     prox_wakeup_ble_dev_t *dev, *tmp;
     LL_FOREACH_SAFE(prox_dev_list, dev, tmp)
     {
@@ -35,16 +35,16 @@ static inline prox_wakeup_ble_dev_t *find_prox_dev(const uint8_t *mac)
     return NULL;
 }
 
+/* 从链表移除并释放设备。 */
 static inline void del_prox_dev(prox_wakeup_ble_dev_t *dev)
 {
-    /* 从链表移除并释放设备。 */
     LL_DELETE(prox_dev_list, dev);
     free(dev);
 }
 
+/* 新增或更新 BLE 邻近设备。 */
 prox_wakeup_ble_dev_t *prox_wakeup_ble_dev_add(const uint8_t *mac, uint8_t priority, float volume)
 {
-    /* 新增或更新 BLE 邻近设备。 */
     prox_wakeup_ble_dev_t *dev = NULL;
 
     joyinside_mutex_lock(dev_mutex);
@@ -71,9 +71,9 @@ exit:
     return dev;
 }
 
+/* 加锁遍历 BLE 邻近设备。 */
 void prox_wakeup_ble_dev_foreach(void (*func)(prox_wakeup_ble_dev_t *dev, void *arg), void *arg)
 {
-    /* 加锁遍历 BLE 邻近设备。 */
     joyinside_mutex_lock(dev_mutex);
 
     prox_wakeup_ble_dev_t *dev, *tmp;
@@ -85,9 +85,9 @@ void prox_wakeup_ble_dev_foreach(void (*func)(prox_wakeup_ble_dev_t *dev, void *
     joyinside_mutex_unlock(dev_mutex);
 }
 
+/* 加锁删除全部 BLE 邻近设备。 */
 void prox_wakeup_ble_dev_del_all(void)
 {
-    /* 加锁删除全部 BLE 邻近设备。 */
     joyinside_mutex_lock(dev_mutex);
 
     prox_wakeup_ble_dev_t *dev, *tmp;
@@ -103,9 +103,9 @@ void prox_wakeup_ble_dev_del_all(void)
     joyinside_mutex_unlock(dev_mutex);
 }
 
+/* 加锁统计 BLE 邻近设备数量。 */
 int prox_wakeup_ble_dev_get_cnt(void)
 {
-    /* 加锁统计 BLE 邻近设备数量。 */
     joyinside_mutex_lock(dev_mutex);
 
     int count = 0;
@@ -117,9 +117,9 @@ int prox_wakeup_ble_dev_get_cnt(void)
     return count;
 }
 
+/* 创建 BLE 设备表互斥锁。 */
 int prox_wakeup_ble_dev_init(void)
 {
-    /* 创建 BLE 设备表互斥锁。 */
     dev_mutex = joyinside_mutex_create();
     if (!dev_mutex) {
         joyinside_log_err(TAG, "Create dev muetx failed.\n");
@@ -128,9 +128,9 @@ int prox_wakeup_ble_dev_init(void)
     return 0;
 }
 
+/* 清空设备并销毁互斥锁。 */
 int prox_wakeup_ble_dev_deinit(void)
 {
-    /* 清空设备并销毁互斥锁。 */
     if (dev_mutex) {
         prox_wakeup_ble_dev_del_all();
         joyinside_mutex_destroy(dev_mutex);

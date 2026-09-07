@@ -1,7 +1,7 @@
 /*
- * at_uart_service.h — AT UART service public API.
- * Owns drv_at_uart; exposes registration seams for commands owned by other
- * services. Command tables live in at_commands.c and at_factory.c.
+ * at_uart_service.h — AT UART 服务公共接口。
+ * 本服务独占 drv_at_uart，并为其他服务负责的命令提供回调注册入口。
+ * 命令表分别位于 at_commands.c 和 at_factory.c。
  */
 
 #pragma once
@@ -13,57 +13,59 @@
 extern "C" {
 #endif
 
-/**
- * @brief  Get this service's lifecycle descriptor for registration
- */
+/** 获取用于注册的服务生命周期描述符。 */
 const app_service_t *svc_at_uart_service(void);
 
 /**
- * @brief Register a handler for object-model uplink frames from the MCU host.
- * @note  DI seam: svc_iot_cloud owns the bridge, but the frames arrive here.
- *        PROP_CHANGE/EVENT_TRIGGER/PROP_NOTIFY (0x0301-0x0303) route to @p cb.
- *        NULL clears the handler.
- * @param[in] cb  Handler invoked on the drv_at_uart RX task, or NULL
- * @param[in] ctx Opaque pointer passed back to @p cb
+ * 注册 MCU 主机上行物模型帧处理器。
+ *
+ * svc_iot_cloud 负责桥接，但帧由本服务接收。属性变更、事件触发和属性通知
+ * （0x0301～0x0303）转发给 @p cb；传入 NULL 可清除处理器。
+ *
+ * @param[in] cb  在 drv_at_uart 接收任务中调用的处理器，或 NULL
+ * @param[in] ctx 回传给 @p cb 的不透明指针
  */
 void svc_at_uart_set_spec_handler(at_uart_async_cb_t cb, void *ctx);
 
 /**
- * @brief Register a handler for the READ_OTA_START request from the MCU host.
- * @note  DI seam like the spec handler; READ_OTA_START (0x0802) routes to @p cb.
- *        NULL clears the handler.
- * @param[in] cb  Handler invoked on the drv_at_uart RX task, or NULL
- * @param[in] ctx Opaque pointer passed back to @p cb
+ * 注册 MCU 主机 READ_OTA_START 请求处理器。
+ *
+ * 与物模型处理器相同，该回调作为依赖注入入口；READ_OTA_START（0x0802）
+ * 转发给 @p cb，传入 NULL 可清除处理器。
+ *
+ * @param[in] cb  在 drv_at_uart 接收任务中调用的处理器，或 NULL
+ * @param[in] ctx 回传给 @p cb 的不透明指针
  */
 void svc_at_uart_set_ota_handler(at_uart_async_cb_t cb, void *ctx);
 
 /**
- * @brief Register a handler for dialogue / audio-linkage command frames.
- * @note  DI seam: dialogue/audio commands (0x0405/0x0406/0x0409/0x040a/0x040b/
- *        0x040E) route to @p cb, which sends its own AT response. NULL clears.
- * @param[in] cb  Handler invoked on the drv_at_uart RX task, or NULL
- * @param[in] ctx Opaque pointer passed back to @p cb
+ * 注册对话及音频联动命令处理器。
+ *
+ * 对话和音频命令（0x0405/0x0406/0x0409/0x040a/0x040b/0x040E）转发给
+ * @p cb，由回调自行发送 AT 响应；传入 NULL 可清除处理器。
+ *
+ * @param[in] cb  在 drv_at_uart 接收任务中调用的处理器，或 NULL
+ * @param[in] ctx 回传给 @p cb 的不透明指针
  */
 void svc_at_uart_set_dialogue_handler(at_uart_async_cb_t cb, void *ctx);
 
-/**
- * @brief Factory (0x0Fxx) US673 action callbacks.
- * @note  DI seam like the spec/OTA handlers: factory audio/prompt/passthrough
- *        arrive on this UART but drive the US673, owned by svc_audio. Each op
- *        returns 0 on success, non-zero on failure.
- */
+/** 产测（0x0Fxx）使用的 US673 操作回调集。 */
 typedef struct {
-    int  (*factory_audio)(int mode, void *ctx);       /*!< 0=off/1=1kHz/2=silence/3=loopback */
-    int  (*play_prompt)(const char *uri, void *ctx);  /*!< play a prompt by uri */
-    void (*us673_passthrough)(void *ctx);             /*!< enter US673 LOTA bridge */
-    void (*set_dialogue_mode)(int mode, void *ctx);   /*!< 0=single-turn(half-duplex)/1=multi-turn(full-duplex) */
+    /** 切换产测音频模式：0=关闭，1=1kHz，2=静音，3=回环。 */
+    int  (*factory_audio)(int mode, void *ctx);
+    /** 按 URI 播放提示音。 */
+    int  (*play_prompt)(const char *uri, void *ctx);
+    /** 进入 US673 LOTA 透传桥接。 */
+    void (*us673_passthrough)(void *ctx);
+    /** 设置对话模式：0=单轮（半双工），1=多轮（全双工）。 */
+    void (*set_dialogue_mode)(int mode, void *ctx);
 } svc_at_uart_factory_ops_t;
 
 /**
- * @brief  Register the factory US673 action callbacks
+ * 注册产测 US673 操作回调。
  *
- * @param[in]  ops  Callback set (copied), or NULL to clear
- * @param[in]  ctx  Opaque pointer passed back to each callback
+ * @param[in] ops 回调集（内部复制），传入 NULL 可清除
+ * @param[in] ctx 回传给各回调的不透明指针
  */
 void svc_at_uart_set_factory_ops(const svc_at_uart_factory_ops_t *ops, void *ctx);
 

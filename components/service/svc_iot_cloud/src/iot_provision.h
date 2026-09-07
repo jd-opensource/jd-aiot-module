@@ -1,7 +1,7 @@
 /*
- * iot_provision.h — xiot device certificate activation.
- * Turns the one-shot cert_token into a long-lived device certificate: fetch
- * the public config, then the device cert/private key, and persist to NVS.
+ * iot_provision.h — xiot 设备证书激活。
+ * 使用一次性 cert_token 依次获取公共配置、设备证书和私钥，
+ * 将长期凭据持久化到 NVS。
  */
 
 #pragma once
@@ -13,11 +13,10 @@ extern "C" {
 #endif
 
 /**
- * @brief Ensure the xiot device certificate/private key/access-point URL exist.
- * @note  If unprovisioned, runs the blocking activation chain (public config ->
- *        device cert), then deletes the consumed cert_token. Call from a task
- *        (blocking HTTPS), never an event callback.
- * @return ESP_OK if certificate material is present after the call
+ * @brief 确保 xiot 设备证书、私钥和接入点 URL 可用。
+ * @note 未配网时阻塞执行“公共配置 → 设备证书”激活链，并删除已消费的 cert_token；
+ *       HTTPS 会阻塞，必须从任务调用，不得从事件回调调用。
+ * @return 调用后证书材料齐备时返回 ESP_OK
  */
 esp_err_t iot_provision_ensure_cert(void);
 

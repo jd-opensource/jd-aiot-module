@@ -1,7 +1,7 @@
 /*
- * Audiobook playback controller: streams chapter MP3 over HTTPS into the US673
- * play channel; one book task + a ping timer/worker. Control state is guarded by
- * _b.lock; hot-path book-task reads are volatile/unlocked.
+ * 有声书播放控制器：通过 HTTPS 将章节 MP3 流式送入 US673 播放通道，
+ * 使用播放任务及保活定时器/任务；字符串和续播上下文由 _b.lock 保护，
+ * 部分控制字段由播放、保活及回调任务无锁访问。
  */
 
 #pragma once
@@ -15,101 +15,88 @@ extern "C" {
 #endif
 
 /**
- * @brief  Atomically copy chapter parameters and arm playback
- * @param[in]  id           bookId (required)
- * @param[in]  chapter_id   chapterId (required)
- * @param[in]  audio_url    chapter MP3 URL (required)
- * @param[in]  include_tts  whether a lead-in TTS precedes the chapter
- * @param[in]  duration_s   chapter duration in seconds; <=0 uses 160KB fallback
- * @return ESP_OK, ESP_ERR_INVALID_ARG (NULL string), or ESP_FAIL (lazy init)
+ * @brief 原子复制章节参数并启动播放
+ * @param[in] id           必填的 bookId
+ * @param[in] chapter_id   必填的 chapterId
+ * @param[in] audio_url    必填的章节 MP3 URL
+ * @param[in] include_tts  章节前是否包含前导 TTS
+ * @param[in] duration_s   章节时长（秒）；小于等于 0 时使用 160KB 默认预缓冲量
+ * @return 成功返回 ESP_OK；OTA 期间返回 ESP_ERR_INVALID_STATE；参数为空返回
+ *         ESP_ERR_INVALID_ARG；复制参数失败返回 ESP_ERR_NO_MEM；延迟初始化失败返回 ESP_FAIL
  */
 esp_err_t ai_book_start(const char *id, const char *chapter_id,
                         const char *audio_url, bool include_tts, int duration_s);
 
-/** Cache parameters without arming playback. Prefer ai_book_start for cloud commands. */
+/**
+ * @brief 仅缓存章节参数，不启动播放
+ * @note 云端命令应优先调用 ai_book_start。
+ */
 esp_err_t ai_book_set_params(const char *id, const char *chapter_id,
                              const char *audio_url, bool include_tts, int duration_s);
 
 /**
- * @brief  Start playing the cached chapter (AUDIO_BOOK_PLAY)
- *
- * @note   Registers a pending chapter and wakes the book task; late stop/wake
- *         cancels it before pickup. (Re)starts the keepalive.
- *
- * @return ESP_OK, or ESP_FAIL if lazy init failed
+ * @brief 播放已缓存的章节（AUDIO_BOOK_PLAY）
+ * @note 登记待播章节并唤醒播放任务；任务接收前到达的停播或唤醒会取消该请求，
+ *       同时重新启动保活。
+ * @return 成功返回 ESP_OK；OTA 期间返回 ESP_ERR_INVALID_STATE；延迟初始化失败返回 ESP_FAIL
  */
 esp_err_t ai_book_play(void);
 
 /**
- * @brief  Stop playback on cloud request (AUDIO_BOOK_STOP)
- *
- * @note   Explicit stop: cancels pending + in-flight chapters and voids any
- *         wake-armed resume context (book will not come back).
- *
- * @return ESP_OK (no-op if never initialised)
+ * @brief 响应云端命令停止播放（AUDIO_BOOK_STOP）
+ * @note 显式停播会取消待播及播放中的章节，并清除唤醒时保存的续播上下文。
+ * @return 返回 ESP_OK；尚未初始化时不执行操作
  */
 esp_err_t ai_book_stop(void);
 
 /**
- * @brief  Abort an in-flight chapter but keep a wake-armed resume context
- *
- * @note   Like ai_book_stop but keeps the resume context for a later
- *         ai_book_resume(). Used by the session teardown funnel.
- *
- * @return ESP_OK (no-op if never initialised)
+ * @brief 中止播放中的章节并保留唤醒续播上下文
+ * @note 用于会话收尾，后续可调用 ai_book_resume 恢复播放。
+ * @return 返回 ESP_OK；尚未初始化时不执行操作
  */
 esp_err_t ai_book_abort(void);
 
 /**
- * @brief  Whether a wake-armed resume is pending
- *
- * @note   True until consumed by ai_book_resume() or voided by play/stop.
- *
- * @return true if a resume is pending
+ * @brief 查询是否存在唤醒时保存的待续播上下文
+ * @note 调用 ai_book_resume 消费该上下文，或调用播放/停播接口清除该上下文。
+ * @return 存在待续播上下文时返回 true
  */
 bool ai_book_has_resume_pending(void);
 
 /**
- * @brief  Wake-word barge-in while a book is playing
- *
- * @note   必须在 drv_us673_play_reset() 前调用，确保续播断点有效；
- *         中止下载并保存续播上下文，不触碰已被唤醒接管的播放通道。
+ * @brief 处理有声书播放期间的唤醒词打断
+ * @note 必须在 drv_us673_play_reset() 前调用，确保续播断点有效；
+ *       中止下载并保存续播上下文，不触碰已被唤醒接管的播放通道。
  */
 void ai_book_on_wake(void);
 
 /**
- * @brief  Resume the wake-interrupted chapter after the dialog round ends
- *
- * @note   Replays from the breakpoint without lead-in TTS; no-op if no resume
- *         context or superseded by play/stop.
- *
- * @return ESP_OK (no-op if nothing to resume)
+ * @brief 对话结束后恢复被唤醒打断的章节
+ * @note 从断点恢复且不播放前导 TTS；无续播上下文或已被播放/停播请求取代时不执行操作。
+ * @return 成功返回 ESP_OK；OTA 期间返回 ESP_ERR_INVALID_STATE；无可恢复内容时不执行操作
  */
 esp_err_t ai_book_resume(void);
 
 /**
- * @brief  Whether the audiobook body currently owns the shared play channel
- *
- * @return true while the chapter body is streaming
+ * @brief 查询当前书流轮次是否仍持有共享播放器
+ * @return 正文播放或 EOF 后排空期间仍持有播放器时返回 true
  */
 bool ai_book_body_is_streaming(void);
 
 /**
- * @brief  Notify audiobook worker that a cloud TTS binary frame arrived
- *
- * @note   From the WS binary handler; start gate for includeTTS rounds.
+ * @brief 通知有声书任务已收到云端 TTS 二进制帧
+ * @note 由 WebSocket 二进制帧处理流程调用，用于放行 includeTTS 播放轮次。
  */
 void ai_book_on_tts_audio(void);
 
 /**
- * @brief  Notify audiobook worker that US673 reported playback finished
- *
- * @note   Wakes the book task only; round-end work stays in svc_ai_cloud.
+ * @brief 通知有声书任务 US673 已完成播放
+ * @note 仅唤醒播放任务，播放轮次收尾仍由 svc_ai_cloud 执行。
  */
 void ai_book_on_reply_finished(void);
 
 /**
- * @brief Notify the book worker that US673 lost its playback engine state
+ * @brief 通知有声书任务 US673 已丢失播放器状态
  */
 void ai_book_on_us673_restart(void);
 

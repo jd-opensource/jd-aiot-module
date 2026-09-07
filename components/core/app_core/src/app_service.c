@@ -11,6 +11,7 @@ static const char *TAG = "app_service";
 static app_service_t s_services[APP_SERVICE_MAX];
 static size_t s_count;
 
+/* 注册服务描述符。 */
 esp_err_t app_service_register(const app_service_t *svc)
 {
     if (svc == NULL || svc->name == NULL) {
@@ -27,6 +28,7 @@ esp_err_t app_service_register(const app_service_t *svc)
     return ESP_OK;
 }
 
+/* 按注册顺序初始化所有服务。 */
 esp_err_t app_service_init_all(void)
 {
     esp_err_t result = ESP_OK;
@@ -43,6 +45,7 @@ esp_err_t app_service_init_all(void)
     return result;
 }
 
+/* 按注册顺序启动所有服务。 */
 esp_err_t app_service_start_all(void)
 {
     esp_err_t result = ESP_OK;
@@ -59,6 +62,7 @@ esp_err_t app_service_start_all(void)
     return result;
 }
 
+/* 按注册逆序停止所有服务。 */
 esp_err_t app_service_stop_all(void)
 {
     esp_err_t result = ESP_OK;
@@ -76,6 +80,7 @@ esp_err_t app_service_stop_all(void)
     return result;
 }
 
+/* 按名称查找已注册服务。 */
 const app_service_t *app_service_find(const char *name)
 {
     if (name == NULL) {

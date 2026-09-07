@@ -1,8 +1,7 @@
 /*
- * svc_ble.h — BLE provisioning service.
- * On APP_EVT_BLE_START brings up the NimBLE peripheral, advertises
- * "JD.IoT.<mac>", persists received Wi-Fi credentials to NVS and re-runs the
- * provisioning check so the device associates.
+ * svc_ble.h — BLE 配网服务。
+ * 收到 APP_EVT_BLE_START 后启动 NimBLE 外设并广播 "JD.IoT.<mac>"，
+ * 将收到的 Wi-Fi 凭据持久化至 NVS，再次检查配网状态以连接网络。
  */
 
 #pragma once
@@ -16,17 +15,15 @@ extern "C" {
 #endif
 
 /**
- * @brief  Get this service's lifecycle descriptor for registration
+ * @brief 获取用于注册的 BLE 配网服务生命周期描述符。
  */
 const app_service_t *svc_ble_service(void);
 
 /**
- * @brief  Whether BLE provisioning is currently running (advertising)
+ * @brief 查询 BLE 配网广播是否正在运行。
  *
- * @note   True from APP_EVT_BLE_START until APP_EVT_BLE_STOP (success,
- *         timeout or explicit stop). Consumers that share the NimBLE host
- *         (e.g. near-wake BLE arbitration) must not grab the adv/scan channel
- *         while provisioning owns it.
+ * @note 从 APP_EVT_BLE_START 到 APP_EVT_BLE_STOP（成功、超时或显式停止）期间返回 true。
+ *       共用 NimBLE 主机的模块（如近场唤醒 BLE 仲裁）不得在配网持有主机时占用广播或扫描通道。
  */
 bool svc_ble_is_provisioning(void);
 

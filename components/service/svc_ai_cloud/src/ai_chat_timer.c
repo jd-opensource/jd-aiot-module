@@ -1,7 +1,6 @@
 /*
- * Dialog silence/timeout watchdog. 15s window re-armed by tick() from the WS
- * task; on expiry the timer wakes a worker that reschedules while US673 drains
- * and force-ends a stuck session.
+ * 对话静默超时看门狗。WS 任务调用 tick() 重置 15 秒窗口；到期后定时器
+ * 唤醒工作任务，在 US673 排空期间重新调度，并强制结束卡住的会话。
  */
 
 #include "ai_chat_timer.h"
@@ -20,18 +19,18 @@
 
 static const char *TAG = "ai_chat_timer";
 
-/* 15s silence ends the turn; re-poll while draining, force-end after MAX waits. */
+/* 静默 15 秒后结束轮次；排空期间轮询，超过 MAX 次后强制结束。 */
 #define AI_CHAT_SILENCE_MS        (15 * 1000)
 #define AI_CHAT_DRAIN_RECHECK_MS  (2 * 1000)
-#define AI_CHAT_MAX_DRAIN_WAITS   (15)   /* ~30s cap on draining before force-end */
+#define AI_CHAT_MAX_DRAIN_WAITS   (15)   /* 排空最长约 30 秒，随后强制结束 */
 
-/* Worker task: low priority (below WS_CLIENT=5, see app_task_prio.h), unpinned. */
+/* 工作任务低优先级（低于 WS_CLIENT=5，见 app_task_prio.h），不绑定核心。 */
 #define AI_CHAT_WORKER_STACK      APP_TASK_STACK_CHAT_TIMER
 
-static esp_timer_handle_t s_timer;                 /* one-shot; module-private */
-static TaskHandle_t       s_worker;                /* dedicated teardown task */
-static ai_chat_timer_timeout_cb_t s_on_timeout;    /* injected session teardown */
-static int s_drain_waits;                          /* worker-owned; reset by tick */
+static esp_timer_handle_t s_timer;                 /* 模块私有单次定时器 */
+static TaskHandle_t       s_worker;                /* 专用收尾任务 */
+static ai_chat_timer_timeout_cb_t s_on_timeout;    /* 注入的会话收尾回调 */
+static int s_drain_waits;                          /* 工作任务递增，tick 跨任务无锁清零 */
 
 static void rearm(uint32_t delay_ms)
 {
@@ -55,7 +54,7 @@ static void end_session(void)
     }
 }
 
-/* esp_timer task: only wake the worker. */
+/* esp_timer 任务：仅唤醒工作任务。 */
 static void silence_timer_cb(void *arg)
 {
     /* 定时到期后仅唤醒收尾任务。 */

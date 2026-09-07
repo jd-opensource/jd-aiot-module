@@ -1,7 +1,7 @@
 /*
- * ai_cloud.h — AI dialog cloud service (WebSocket).
- * HMAC auth, WebSocket session state machine (ASR/TTS/interrupt/audiobook),
- * opus up/downlink. Reacts to APP_EVT_CLOUD_CONNECT, reports APP_EVT_AI_CLOUD_*.
+ * ai_cloud.h — AI 对话云服务（WebSocket）。
+ * 提供 HMAC 鉴权、WebSocket 会话状态机（ASR/TTS/打断/有声书）及
+ * Opus 上下行；响应 APP_EVT_CLOUD_CONNECT，上报 APP_EVT_AI_CLOUD_*。
  */
 
 #pragma once
@@ -13,9 +13,9 @@ extern "C" {
 #endif
 
 /**
- * @brief  Get this service's lifecycle descriptor for registration
+ * @brief 获取用于注册的服务生命周期描述符
  *
- * @return Non-NULL pointer to a static descriptor
+ * @return 指向静态描述符的非空指针
  */
 const app_service_t *ai_cloud_service(void);
 

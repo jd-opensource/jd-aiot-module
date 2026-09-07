@@ -5,7 +5,7 @@
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
-#include "freertos/idf_additions.h"   /* xTaskGetIdleTaskHandleForCore() */
+#include "freertos/idf_additions.h"   /* xTaskGetIdleTaskHandleForCore() 声明 */
 
 #include "esp_heap_caps.h"
 #include "esp_timer.h"
@@ -16,27 +16,26 @@
 #include <stdlib.h>
 
 #define NCORES           configNUMBER_OF_CORES
-#define MON_INTERVAL_MS  10000   /* report cadence; also the CPU-averaging window */
-#define MON_STEADY_MS    30000    /* steady-state heartbeat: emit even if nothing changed */
-#define MON_CPU_PCT       5      /* per-core CPU% delta that warrants an immediate line */
-#define MON_MEM_PCT       5      /* heap free % delta that warrants an immediate line */
-#define STACK_WARN_FREE  512      /* report only when a task's free stack drops below this (bytes) */
-#define STACK_WARN_DEDUP_B 32     /* re-warn only if the tightest task's high-water worsens by more than this */
-#define STACK_WARN_MS    60000    /* per-report throttle: one warn line max per 60 s */
+#define MON_INTERVAL_MS  10000   /* 上报周期，也是 CPU 平均窗口 */
+#define MON_STEADY_MS    30000    /* 稳态心跳：指标未变化也定期输出 */
+#define MON_CPU_PCT       5      /* 触发立即输出的单核 CPU 百分比变化阈值 */
+#define MON_MEM_PCT       5      /* 触发立即输出的堆空闲比例变化阈值 */
+#define STACK_WARN_FREE  512      /* 仅在任务栈剩余空间低于此字节数时告警 */
+#define STACK_WARN_DEDUP_B 32     /* 最紧张任务的栈高水位继续恶化超过此字节数才重复告警 */
+#define STACK_WARN_MS    60000    /* 栈告警限频：每 60 秒最多一条 */
 
 static const char *TAG = "monitor";
 
 typedef struct {
-    TaskHandle_t idle[NCORES];          /* per-core idle task handles (pinned, stable after boot) */
-    uint32_t     prev_idle_rt[NCORES];  /* idle run-time counter at previous sample */
-    uint32_t     prev_total_rt;         /* wall-clock run-time counter at previous sample */
+    TaskHandle_t idle[NCORES];          /* 各核心空闲任务句柄，固定核心且启动后稳定 */
+    uint32_t     prev_idle_rt[NCORES];  /* 上次采样的空闲运行时间计数 */
+    uint32_t     prev_total_rt;         /* 上次采样的总运行时间计数 */
     bool         have_prev;
     TaskHandle_t task;
-    int64_t      last_stack_warn_ms;   /* throttle: last stack-warn line (esp_timer ms) */
-    char         last_warn_name[configMAX_TASK_NAME_LEN]; /* last warned task */
-    unsigned     last_warn_free;       /* last warned free-bytes; re-warn only on worsening */
-    /* Steady-state report suppression: emit only on meaningful change, or a
-       MON_STEADY_MS heartbeat. First sample always emits. */
+    int64_t      last_stack_warn_ms;   /* 上次栈告警时间，单位为 esp_timer 毫秒 */
+    char         last_warn_name[configMAX_TASK_NAME_LEN]; /* 上次告警的任务 */
+    unsigned     last_warn_free;       /* 上次告警的剩余字节数，仅恶化时重复告警 */
+    /* 稳态下仅在指标明显变化或到达 MON_STEADY_MS 心跳时输出，首次采样必定输出。 */
     int64_t      last_report_ms;
     unsigned     last_load[NCORES];
     int          last_sram_free;
@@ -46,12 +45,9 @@ typedef struct {
 
 static mon_ctx_t s_mon;
 
-/* Sample per-core idle run-time + total from ONE uxTaskGetSystemState() call
-   (same units, so the idle/total ratio is clock-independent). Returns false
-   on OOM or an empty snapshot. */
+/* 通过同一次系统快照采集各核心空闲时间和总运行时间；内存不足或快照为空时返回失败。 */
 static bool mon_sample_cpu(const mon_ctx_t *c, uint32_t out_idle[], uint32_t *out_total)
 {
-    /* 一次快照采集各核心空闲计数和总运行时间。 */
     /* 预留任务新增余量，快照空间不足时跳过本轮。 */
     UBaseType_t cap = uxTaskGetNumberOfTasks() + 4;
     TaskStatus_t *arr = app_mem_alloc(sizeof(TaskStatus_t) * cap);
@@ -82,11 +78,9 @@ static bool mon_sample_cpu(const mon_ctx_t *c, uint32_t out_idle[], uint32_t *ou
     return true;
 }
 
-/* Warn (throttled) when the smallest task stack margin drops below
-   STACK_WARN_FREE bytes; usStackHighWaterMark is in words (print bytes). */
+/* 栈余量最小值低于阈值时限频告警，高水位按字换算为字节。 */
 static void mon_check_stacks(mon_ctx_t *c)
 {
-    /* 查找栈余量最小的任务，并按恶化程度限频告警。 */
     UBaseType_t cap = uxTaskGetNumberOfTasks() + 4;
     TaskStatus_t *arr = app_mem_alloc(sizeof(TaskStatus_t) * cap);
     if (!arr) {
@@ -130,11 +124,9 @@ static void mon_check_stacks(mon_ctx_t *c)
     }
 }
 
-/* One report line: per-core CPU load over the last interval plus both heaps
-   (free / min / largest). CPU shows "--" until the first full interval. */
+/* 汇总上一采样周期的各核心 CPU 负载及两类堆状态，首个完整周期前 CPU 显示“--”。 */
 static void mon_report(mon_ctx_t *c)
 {
-    /* 计算采样窗口内的 CPU 负载和当前内存状态。 */
     uint32_t idle[NCORES], total;
     unsigned load0 = 0, load1 = 0;
     bool have_cpu = false;
@@ -200,9 +192,9 @@ static void mon_report(mon_ctx_t *c)
                        (int)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM));
 }
 
+/* 按固定低频周期采集系统负载和任务栈余量。 */
 static void mon_task(void *arg)
 {
-    /* 以固定低频周期采集系统负载和任务栈余量。 */
     mon_ctx_t *c = (mon_ctx_t *)arg;
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(MON_INTERVAL_MS));
@@ -211,9 +203,9 @@ static void mon_task(void *arg)
     }
 }
 
+/* 初始化监控服务并缓存各核心空闲任务句柄。 */
 static esp_err_t svc_monitor_init(void *ctx)
 {
-    /* 缓存各核心空闲任务句柄作为 CPU 负载基线。 */
     mon_ctx_t *c = (mon_ctx_t *)ctx;
     /* 服务初始化时调度器已运行，空闲任务句柄保持稳定。 */
     for (int core = 0; core < NCORES; core++) {
@@ -223,9 +215,9 @@ static esp_err_t svc_monitor_init(void *ctx)
     return ESP_OK;
 }
 
+/* 创建使用 PSRAM 栈的低优先级监控任务。 */
 static esp_err_t svc_monitor_start(void *ctx)
 {
-    /* 创建运行于 PSRAM 栈的低优先级监控任务。 */
     mon_ctx_t *c = (mon_ctx_t *)ctx;
     const app_task_spec_t spec = {
         .name        = "monitor",
@@ -247,8 +239,8 @@ static const app_service_t s_service = {
     .ctx    = &s_mon,
 };
 
+/* 获取系统监控服务描述符。 */
 const app_service_t *svc_monitor_service(void)
 {
-    /* 返回系统监控服务注册信息。 */
     return &s_service;
 }

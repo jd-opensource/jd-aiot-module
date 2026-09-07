@@ -1,6 +1,6 @@
 /*
- * ai_uplink.c — opus uplink send task. See ai_uplink.h.
- * Self-spins when idle; prio above WS_CLIENT so the low-rate uplink is never starved.
+ * ai_uplink.c — Opus 上行发送任务，接口见 ai_uplink.h。
+ * 空闲时任务持续轮询；优先级高于 WS_CLIENT，避免低码率上行被长期饿死。
  */
 
 #include "ai_uplink.h"
@@ -16,7 +16,7 @@
 #include "app_task.h"
 #include "app_task_prio.h"
 
-#include "esp_heap_caps.h"   /* MALLOC_CAP_SPIRAM for the external-memory task stack */
+#include "esp_heap_caps.h"   /* 外部内存任务栈使用 MALLOC_CAP_SPIRAM */
 
 #include "ai_ws_client.h"
 #include "ai_session.h"
@@ -24,11 +24,12 @@
 
 static const char *TAG = "ai_uplink";
 
-#define AI_UPLINK_OPUS_MAX      256   /* == driver ENCODE_DATA_MAX_LEN */
+#define AI_UPLINK_OPUS_MAX      256   /* 等于驱动 ENCODE_DATA_MAX_LEN */
 #define AI_UPLINK_RECV_WAIT_MS  100
 
 static TaskHandle_t s_task;
 
+/* 接收 US673 编码帧，并在会话就绪时发送。 */
 static void ai_uplink_task(void *arg)
 {
     /* 分配 Opus 暂存区，失败则结束任务。 */
@@ -56,6 +57,7 @@ static void ai_uplink_task(void *arg)
     }
 }
 
+/* 创建 Opus 上行发送任务。 */
 esp_err_t ai_uplink_init(void)
 {
     /* 拒绝重复初始化。 */

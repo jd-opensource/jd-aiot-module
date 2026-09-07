@@ -1,7 +1,7 @@
 /*
- * Outbound AI dialog control frames (CLIENT_VOICE_CHAT_UPDATE / CLIENT_INTERRUPT).
- * Sent via ai_ws_client's serialised send path — no extra lock. mid is written
- * once by session_begin() and only read by send_interrupt(), never concurrently.
+ * AI 对话出站控制帧（CLIENT_VOICE_CHAT_UPDATE / CLIENT_INTERRUPT）。
+ * 通过 ai_ws_client 的串行发送路径发送，无需额外加锁。MID 由
+ * ai_outbound_session_begin() 写入，打断与有声书保活等发送路径读取。
  */
 
 #pragma once
@@ -15,70 +15,69 @@ extern "C" {
 #endif
 
 /**
- * @brief  Open a dialog turn: mint a new session id and send CLIENT_VOICE_CHAT_UPDATE
+ * @brief 开始对话轮次，生成新 MID 并发送 CLIENT_VOICE_CHAT_UPDATE
  *
- * @note   Sends the audio-config + deviceToken init frame; the server's
- *         SERVER_VOICE_CHAT_UPDATED opens the chat-ready gate. Falls back to
- *         audio-only if the deviceToken JWT is not in KV yet.
+ * @note 发送音频配置和 deviceToken 初始化帧；服务端的
+ *       SERVER_VOICE_CHAT_UPDATED 事件会打开会话就绪门。KV 中尚无
+ *       deviceToken JWT 时退化为仅音频初始化。
  *
- * @return ESP_OK, ESP_ERR_NO_MEM, ESP_ERR_INVALID_STATE (not connected), ESP_FAIL
+ * @return ESP_OK、ESP_ERR_NO_MEM、ESP_ERR_INVALID_STATE（未连接）或 ESP_FAIL
  */
 esp_err_t ai_outbound_session_begin(void);
 
 /**
- * @brief  Send CLIENT_INTERRUPT for the current session (barge-in / wake-word dedup)
+ * @brief 为当前会话发送 CLIENT_INTERRUPT（插话/唤醒词去重）
  *
- * @note   Uses the mid from the last ai_outbound_session_begin(). Sends a
- *         CLIENT_AUDIO_FINISH first so the cloud drops any buffered audio
- *         for this session; the FINISH is best-effort and never blocks the
- *         INTERRUPT.
+ * @note 使用最近一次 ai_outbound_session_begin() 生成的 MID。先发送
+ *       CLIENT_AUDIO_FINISH，使云端丢弃该会话已缓冲的音频；FINISH
+ *       采用尽力发送，失败不会阻止 INTERRUPT。
  *
- * @return ESP_OK, ESP_ERR_NO_MEM, ESP_ERR_INVALID_STATE (not connected), ESP_FAIL
+ * @return ESP_OK、ESP_ERR_NO_MEM、ESP_ERR_INVALID_STATE（未连接）或 ESP_FAIL
  */
 esp_err_t ai_outbound_send_interrupt(void);
 
 /**
- * @brief  Ask the cloud to speak an arbitrary text (CLIENT_INPUT_TEXT_TO_SPEECH)
+ * @brief 请求云端播报任意文本（CLIENT_INPUT_TEXT_TO_SPEECH）
  *
- * @note   Uses the current session mid; caller must interrupt in-flight replies.
+ * @note 使用当前会话 MID；调用方须先打断正在进行的回复。
  *
- * @param[in]  text  NUL-terminated UTF-8 text for the cloud to synthesise
+ * @param[in] text 供云端合成的 NUL 结尾 UTF-8 文本
  *
- * @return ESP_OK, ESP_ERR_INVALID_ARG (NULL), ESP_ERR_INVALID_STATE (no mid),
- *         ESP_ERR_NO_MEM, ESP_FAIL
+ * @return ESP_OK、ESP_ERR_INVALID_ARG（NULL）、ESP_ERR_INVALID_STATE（无 MID）、
+ *         ESP_ERR_NO_MEM 或 ESP_FAIL
  */
 esp_err_t ai_outbound_text_to_speech(const char *text);
 
-/* ── Audiobook (AUDIO_BOOK) up-link events ────────────────────────────────────
- * Sent by ai_book on the current session mid with the epoch-ms "t" timestamp.
- * ESP_ERR_INVALID_STATE if no mid has been minted yet. */
+/* ── 有声书（AUDIO_BOOK）上行事件 ─────────────────────────────────────────────
+ * ai_book 使用当前会话 MID 和毫秒级纪元时间戳 "t" 发送。
+ * 尚未生成 MID 时返回 ESP_ERR_INVALID_STATE。 */
 
 /**
- * @brief  Report chapter playback started (AUDIO_BOOK_PLAY)
+ * @brief 上报章节开始播放（AUDIO_BOOK_PLAY）
  *
- * @param[in]  book_id     bookId
- * @param[in]  chapter_id  chapterId
+ * @param[in] book_id bookId
+ * @param[in] chapter_id chapterId
  *
- * @return ESP_OK on success, else a send/format/state error code
+ * @return 成功返回 ESP_OK，否则返回发送、格式或状态错误码
  */
 esp_err_t ai_outbound_book_play(const char *book_id, const char *chapter_id);
 
 /**
- * @brief  Report chapter playback stopped (AUDIO_BOOK_STOP)
+ * @brief 上报章节停止播放（AUDIO_BOOK_STOP）
  *
- * @param[in]  book_id     bookId
- * @param[in]  chapter_id  chapterId
- * @param[in]  progress    seconds played
- * @param[in]  finish      true if the chapter finished naturally (server may advance)
+ * @param[in] book_id bookId
+ * @param[in] chapter_id chapterId
+ * @param[in] progress 已播放秒数
+ * @param[in] finish 章节自然播放完毕时为 true，服务端可继续下一章
  *
- * @return ESP_OK on success, else a send/format/state error code
+ * @return 成功返回 ESP_OK，否则返回发送、格式或状态错误码
  */
 esp_err_t ai_outbound_book_stop(const char *book_id, const char *chapter_id, int progress, bool finish);
 
 /**
- * @brief  Send one audiobook keepalive (AUDIO_BOOK_PING)
+ * @brief 发送一次有声书保活事件（AUDIO_BOOK_PING）
  *
- * @return ESP_OK on success, else a send/format/state error code
+ * @return 成功返回 ESP_OK，否则返回发送、格式或状态错误码
  */
 esp_err_t ai_outbound_book_ping(void);
 

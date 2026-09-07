@@ -1,6 +1,6 @@
 /*
- * svc_dev_info.h — device identity / provisioning service.
- * Owns NVS-backed identity + the provisioning boot check; typed KV accessors.
+ * svc_dev_info.h — 设备身份与配网服务。
+ * 管理 NVS 持久化身份、启动配网检查及类型化键值访问。
  */
 
 #pragma once
@@ -38,8 +38,7 @@ extern "C" {
 #define KV_RMS_PARAM2           "param2"        /* 拟合偏移 b，放大 100 倍 */
 #define KV_RMS_PARAM3           "param3"        /* 二次拟合预留参数 */
 
-/* Audio volume defaults (0..100); shared source of truth for svc_audio,
-   svc_at_uart and svc_iot_cloud. */
+/* 音量默认值（0..100），供 svc_audio、svc_at_uart 和 svc_iot_cloud 共用。 */
 #define AUDIO_VOLUME_DEFAULT   80
 #define AUDIO_VOLUME_MAX       100
 
@@ -56,42 +55,40 @@ typedef enum {
 } dev_info_status_t;
 
 /**
- * @brief  Read a value by key from NVS into a caller buffer
- * @param[in]  key  NVS key
- * @param[out] buf  Destination
- * @param[in]  len  Capacity of buf
- * @return ESP_OK on success; ESP_ERR_INVALID_ARG / NO_MEM / NOT_FOUND otherwise
+ * @brief 按键从 NVS 读取值到调用方缓冲区
+ * @param[in] key NVS 键名
+ * @param[out] buf 目标缓冲区
+ * @param[in] len 缓冲区容量
+ * @return 成功返回 ESP_OK，否则返回参数、内存或键不存在错误
  */
 esp_err_t dev_info_get(const char *key, char *buf, int len);
 
 /**
- * @brief  Write a value by key to NVS
- * @return ESP_OK on success; ESP_ERR_INVALID_ARG / NO_MEM / ESP_FAIL otherwise
+ * @brief 按键向 NVS 写入值
+ * @return 成功返回 ESP_OK，否则返回参数、内存或写入错误
  */
 esp_err_t dev_info_set(const char *key, const void *buf, int len);
 
 /**
- * @brief  Delete a value by key from NVS
- * @return ESP_OK on success (or key absent); ESP_ERR_INVALID_ARG / ESP_FAIL otherwise
+ * @brief 按键删除 NVS 中的值
+ * @return 删除成功或键不存在返回 ESP_OK，否则返回参数或删除错误
  */
 esp_err_t dev_info_del(const char *key);
 
 /**
- * @brief  Run the provisioning check
- * @return dev_info_status_t reflecting what is present in NVS
+ * @brief 检查设备配网资料完整性
+ * @return 反映 NVS 资料状态的 dev_info_status_t
  */
 dev_info_status_t dev_info_check(void);
 
 /**
- * @brief  Seed built-in default product identity when no external MCU has
- *         provisioned one (pid absent). Writes pid/appid/accessKey/secret/
- *         vendorid/feature_ver/model_id. No-op once a pid is present.
- * @return ESP_OK on success, ESP_FAIL on NVS write failure
+ * @brief PID 缺失时写入内置默认产品身份，已有 PID 时不覆盖
+ * @return 成功返回 ESP_OK，NVS 写入失败返回 ESP_FAIL
  */
 esp_err_t dev_info_ensure_defaults(void);
 
 /**
- * @brief  Get this service's lifecycle descriptor for registration
+ * @brief 获取设备资料服务的生命周期注册描述符
  */
 const app_service_t *svc_dev_info_service(void);
 

@@ -1,10 +1,9 @@
 /*
- * prox_wakeup_udp.c �?ported from v1.6.0 main/prox_wakeup/udp (colleague's
- * nearest-wake arbitration). Wire format is the compatibility contract with
- * the existing fleet: multicast 239.0.0.100:10086, payload {priority:1B,
- * rms:int32 BE}, 300 ms detect window, highest rms wins, tie-break priority.
- * The RMS value is supplied externally (svc_near_wake) instead of the old
- * local AFE mic module.
+ * 移植自 v1.6.0 main/prox_wakeup/udp 的近场唤醒仲裁通道。
+ * 兼容现有设备群的线协议：组播 239.0.0.100:10086，载荷为
+ * {优先级:1B, RMS:int32 大端}，检测窗口 300 ms；RMS 较大者胜出，
+ * 相同时按优先级决胜。RMS 由 svc_near_wake 提供，不再使用旧版本地
+ * AFE 麦克风模块。
  */
 
 #include <string.h>
@@ -54,10 +53,10 @@ static struct {
     det_result_cb_t cb;
 } s_prox_udp_params;
 
-/* Big-endian helpers (wire format). */
+/* 线协议使用的大端序辅助函数。 */
+/* 将有符号整数编码为大端字节序。 */
 static void put_be32_int(int32_t value, uint8_t buf[4])
 {
-    /* 将有符号整数编码为大端字节序。 */
     uint32_t uvalue = (uint32_t)value;
 
     buf[0] = (uvalue >> 24) & 0xFF;
@@ -66,9 +65,9 @@ static void put_be32_int(int32_t value, uint8_t buf[4])
     buf[3] = uvalue & 0xFF;
 }
 
+/* 将大端字节序解码为有符号整数。 */
 static int32_t get_be32_int(const uint8_t buf[4])
 {
-    /* 将大端字节序解码为有符号整数。 */
     uint32_t uvalue = ((uint32_t)buf[0] << 24) |
                       ((uint32_t)buf[1] << 16) |
                       ((uint32_t)buf[2] << 8)  |
@@ -76,9 +75,9 @@ static int32_t get_be32_int(const uint8_t buf[4])
     return (int32_t)uvalue;
 }
 
+/* 创建组播发送套接字。 */
 static int udp_sender_init(void)
 {
-    /* 创建组播发送套接字。 */
     int fd = socket(AF_INET, SOCK_DGRAM, 0);
     if (fd < 0) {
         joyinside_log_err(TAG, "socket create failed\n");
@@ -104,9 +103,9 @@ static int udp_sender_init(void)
     return fd;
 }
 
+/* 校验参数并发送 UDP 组播数据。 */
 static int udp_sender_send(int fd, const uint8_t *data, size_t len)
 {
-    /* 校验参数并发送 UDP 组播数据。 */
     if (fd < 0 || data == NULL || len == 0) {
         joyinside_log_err(TAG, "invalid send params, fd:%d, data:%p, len:%d\n", fd, data, len);
         return -1;
@@ -127,18 +126,18 @@ static int udp_sender_send(int fd, const uint8_t *data, size_t len)
     return (int)sent;
 }
 
+/* 关闭 UDP 组播发送套接字。 */
 static void udp_sender_deinit(int fd)
 {
-    /* 关闭 UDP 组播发送套接字。 */
     if (fd >= 0) {
         close(fd);
         joyinside_log_info(TAG, "UDP multicast sender deinitialized\n");
     }
 }
 
+/* 创建、绑定并加入 UDP 组播接收端。 */
 static int udp_receiver_init(void)
 {
-    /* 创建、绑定并加入 UDP 组播接收端。 */
     int fd = socket(AF_INET, SOCK_DGRAM, 0);
     if (fd < 0) {
         joyinside_log_err(TAG, "socket create failed\n");
@@ -170,9 +169,9 @@ static int udp_receiver_init(void)
     return fd;
 }
 
+/* 重置设备清理定时器并返回执行结果。 */
 static int start_dev_del_timer(uint64_t to_ms)
 {
-    /* 重置设备清理定时器并返回执行结果。 */
     int rc = joyinside_timer_reset(s_prox_udp_params.del_timer, to_ms);
     if (rc != 0) {
         joyinside_log_err(TAG, "Start dev del timer failed, rc:%d.\n", rc);
@@ -184,9 +183,9 @@ static int start_dev_del_timer(uint64_t to_ms)
 #define NEG_MSG_DATA_LEN (5)
 #define PRIORITY_IDX (0)
 #define VOL_VAL_IDX (1)
+/* 解析协商数据并刷新邻近设备。 */
 static void parse_nge_msg(const char *ip_addr, const uint8_t *data, uint8_t len)
 {
-    /* 解析协商数据并刷新邻近设备。 */
     joyinside_log_debug(TAG, "recv nge data\n");
 
     if (len == NEG_MSG_DATA_LEN) {
@@ -203,9 +202,9 @@ static void parse_nge_msg(const char *ip_addr, const uint8_t *data, uint8_t len)
     }
 }
 
+/* 按消息类型分派 UDP 载荷。 */
 static void parse_msg(const char *ip_addr, uint8_t type, const uint8_t *data, uint8_t len)
 {
-    /* 按消息类型分派 UDP 载荷。 */
     switch (type)
     {
         case NGE_MSG_ID:
@@ -219,16 +218,16 @@ static void parse_msg(const char *ip_addr, uint8_t type, const uint8_t *data, ui
 
 #define TYPE_SIZE (1)
 #define TYPE_IDX (0)
+/* 提取消息类型并解析接收数据。 */
 static void udp_recv_db(const uint8_t *data, size_t len, const char *src_ip, uint16_t src_port)
 {
-    /* 提取消息类型并解析接收数据。 */
     uint8_t type = data[TYPE_IDX];
     parse_msg(src_ip, type, (data + TYPE_SIZE), (len - TYPE_SIZE));
 }
 
+/* 接收 UDP 数据并分派有效报文。 */
 static int udp_receiver_recv(int fd, uint8_t *buf, uint16_t len)
 {
-    /* 接收 UDP 数据并分派有效报文。 */
     if (fd < 0) {
         joyinside_log_err(TAG, "invalid recv fd:%d\n", fd);
         return -1;
@@ -254,9 +253,9 @@ static int udp_receiver_recv(int fd, uint8_t *buf, uint16_t len)
     return (int)recv_len;
 }
 
+/* 退出组播并关闭接收套接字。 */
 static void udp_receiver_deinit(int fd)
 {
-    /* 退出组播并关闭接收套接字。 */
     if (fd >= 0) {
         struct ip_mreq mreq;
         mreq.imr_multiaddr.s_addr = inet_addr(MULTICAST_GROUP_IP);
@@ -268,15 +267,15 @@ static void udp_receiver_deinit(int fd)
     }
 }
 
+/* 清空过期的 UDP 邻近设备。 */
 static void del_timer_cb(joyinside_timer_t *, void *)
 {
-    /* 清空过期的 UDP 邻近设备。 */
     prox_wakeup_udp_dev_del_all();
 }
 
+/* 比较本机与邻近设备的 RMS 和优先级。 */
 static void get_wakeup_dev(prox_wakeup_udp_dev_t *dev, void *arg)
 {
-    /* 比较本机与邻近设备的 RMS 和优先级。 */
     uint32_t *count = (uint32_t *)arg;
     joyinside_log_debug(TAG, "dev rms:%d, priority:%d", dev->rms, dev->priority);
 
@@ -298,24 +297,23 @@ static void get_wakeup_dev(prox_wakeup_udp_dev_t *dev, void *arg)
     /* RMS 和优先级均相同时由本机稳定胜出。 */
 }
 
+/* 遍历邻近设备并判断本机是否胜出。 */
 static bool need_local_need_wakeup(void)
 {
-    /* 遍历邻近设备并判断本机是否胜出。 */
     uint32_t count = 0;
     prox_wakeup_udp_dev_foreach(get_wakeup_dev, &count);
     return (count == 0);
 }
 
-/* One-line dump of every device that announced in this window (manual
-   verification aid): local value first, then each peer. */
+/* 单行输出本窗口内所有设备：先本机，后各邻近设备，用于人工验证。 */
 typedef struct {
     char buf[256];
     int  len;
 } prox_dump_t;
 
+/* 将设备仲裁信息追加到日志缓冲区。 */
 static void dump_wakeup_dev(prox_wakeup_udp_dev_t *dev, void *arg)
 {
-    /* 将设备仲裁信息追加到日志缓冲区。 */
     prox_dump_t *d = (prox_dump_t *)arg;
     int n = snprintf(d->buf + d->len, sizeof(d->buf) - (size_t)d->len,
                      " [%s rms=%d pri=%d]", dev->ip_addr, (int)dev->rms, (int)dev->priority);
@@ -324,9 +322,9 @@ static void dump_wakeup_dev(prox_wakeup_udp_dev_t *dev, void *arg)
     }
 }
 
+/* 汇总仲裁结果、回调并清理本轮设备。 */
 static void wakeup_det_timer_cb(joyinside_timer_t *, void *)
 {
-    /* 汇总仲裁结果、回调并清理本轮设备。 */
     joyinside_log_debug(TAG, "det timer timeout, my rms:%d, priority:%d\n",
                        s_prox_udp_params.my_rms_to_compare, s_prox_udp_params.my_priority_to_compare);
 
@@ -348,9 +346,9 @@ static void wakeup_det_timer_cb(joyinside_timer_t *, void *)
     start_dev_del_timer(DEV_DEL_TIME_OUT_SHORT_MS);
 }
 
+/* 持续接收组播数据直至服务退出。 */
 static void udp_task(void *arg)
 {
-    /* 持续接收组播数据直至服务退出。 */
     uint8_t rx_buf[UDP_RX_BUF_SIZE];
     while (s_prox_udp_params.wakeup_udp_inited) {
         udp_receiver_recv(s_prox_udp_params.recv_fd, rx_buf, sizeof(rx_buf));
@@ -359,9 +357,9 @@ static void udp_task(void *arg)
     vTaskDelete(NULL);
 }
 
+/* 初始化 UDP 通道、定时器、设备表和接收任务。 */
 int prox_wakeup_udp_init(void)
 {
-    /* 初始化 UDP 通道、定时器、设备表和接收任务。 */
     if (s_prox_udp_params.wakeup_udp_inited) {
         joyinside_log_info(TAG, "prox wakeup udp already inited\n");
         return 0;
@@ -417,9 +415,9 @@ err:
     return -1;
 }
 
+/* 释放 UDP 通道、定时器和设备表。 */
 int prox_wakeup_udp_deinit(void)
 {
-    /* 释放 UDP 通道、定时器和设备表。 */
     if (!s_prox_udp_params.wakeup_udp_inited) {
         joyinside_log_info(TAG, "prox wakeup udp already deinited\n");
         return 0;
@@ -447,9 +445,9 @@ int prox_wakeup_udp_deinit(void)
     return 0;
 }
 
+/* 编码本机优先级与 RMS 协商数据。 */
 static uint8_t get_nge_data(uint8_t *data)
 {
-    /* 编码本机优先级与 RMS 协商数据。 */
     uint8_t *p = data;
 
     s_prox_udp_params.my_priority_to_compare = s_prox_udp_params.local_priority;
@@ -465,9 +463,9 @@ static uint8_t get_nge_data(uint8_t *data)
 }
 
 #define NEG_MSG_LEN (6)
+/* 组装并发送 UDP 协商消息。 */
 static int send_nge_msg(void)
 {
-    /* 组装并发送 UDP 协商消息。 */
     uint8_t data[NEG_MSG_LEN];
     uint8_t *p = data;
 
@@ -480,9 +478,9 @@ static int send_nge_msg(void)
 }
 
 #define MAX_RAND_SCORE (10)
+/* 计算本机优先级并保存 RMS。 */
 void prox_wakeup_udp_set_local_rms(int dev_type, bool net_avai, float rms)
 {
-    /* 计算本机优先级并保存 RMS。 */
     uint8_t score = 0;
     switch (dev_type)
     {
@@ -509,9 +507,9 @@ void prox_wakeup_udp_set_local_rms(int dev_type, bool net_avai, float rms)
     s_prox_udp_params.local_rms = rms;
 }
 
+/* 启动仲裁窗口并广播本机数据。 */
 int prox_wakeup_udp_start_det_window(det_result_cb_t cb)
 {
-    /* 启动仲裁窗口并广播本机数据。 */
     joyinside_log_debug(TAG, "start det window\n");
     if (s_prox_udp_params.det_timer_started) {
         joyinside_log_err(TAG, "Prox wakeup timer already started.\n");

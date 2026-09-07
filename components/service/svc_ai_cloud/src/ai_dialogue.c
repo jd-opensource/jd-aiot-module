@@ -1,6 +1,6 @@
 /*
- * Dialogue/audio-linkage AT bridge. Owns the turn-open flag, subtitle forwards
- * and the inbound dialogue-command handler. See ai_dialogue.h.
+ * 对话/音频联动 AT 桥接层。管理轮次开启标记、字幕转发和
+ * 入站对话命令处理；详见 ai_dialogue.h。
  */
 
 #include "ai_dialogue.h"
@@ -21,16 +21,15 @@
 
 static const char *TAG = "ai_dialogue";
 
-/* WRITE_DIALOGUE_STATUS payload (uart_chat_status_t): OVER=0, START=1. */
+/* WRITE_DIALOGUE_STATUS 载荷（uart_chat_status_t）：OVER=0，START=1。 */
 #define AT_CHAT_OVER   0
 #define AT_CHAT_START  1
 
-/* Per-frame subtitle chunk cap: must not exceed AT_UART_PAYLOAD_MAX, or the
-   frame is dropped whole. */
+/* 单帧字幕分块上限：不得超过 AT_UART_PAYLOAD_MAX，否则整帧会被丢弃。 */
 #define AT_SUBTITLE_CHUNK  AT_UART_PAYLOAD_MAX
 
-/* Turn-open flag and subtitle gate: single-definitive-value writers, no lock.
-   tts_forward defaults off. */
+/* 轮次开启标记和字幕门跨任务无锁访问，状态检查、写入及 AT 入队并非原子操作；
+   调用方应避免并发切换。 */
 static volatile bool s_in_chat;
 static volatile bool s_tts_forward;
 
@@ -115,7 +114,7 @@ void ai_dialogue_forward_asr(const char *text, int len)
     subtitle_send(AT_CMD_ASR_TEXT, text, len);
 }
 
-/* ── Inbound command handler (AT RX task) ─────────────────────────────────── */
+/* ── 入站命令处理器（AT RX 任务）──────────────────────────────────── */
 
 static void handle_mic_enable(const uint8_t *payload, uint16_t len)
 {

@@ -1,6 +1,6 @@
 /*
- * app_task.h — task factory: one entry point so stack/priority/core/caps are
- * always stated together (named values in app_task_prio.h).
+ * app_task.h — 统一任务工厂，使栈、优先级、核心和 caps 在同一处声明
+ * （命名值见 app_task_prio.h）。
  */
 
 #pragma once
@@ -17,24 +17,24 @@ extern "C" {
 #endif
 
 /**
- * @brief  Task creation spec (prefer app_task_prio.h constants over literals)
+ * @brief 任务创建规格，优先使用 app_task_prio.h 常量而非字面量
  */
 typedef struct {
-    const char     *name;         /*!< Task name (for debugger / logs) */
-    TaskFunction_t  fn;           /*!< Task entry function */
-    uint32_t        stack_bytes;  /*!< Stack size in bytes */
-    UBaseType_t     priority;     /*!< FreeRTOS priority */
-    BaseType_t      core_id;      /*!< 0, 1, or tskNO_AFFINITY */
-    uint32_t        caps;         /*!< 0 for default heap; else MALLOC_CAP_* for stack+TCB */
+    const char     *name;         /*!< 任务名称，用于调试器和日志 */
+    TaskFunction_t  fn;           /*!< 任务入口函数 */
+    uint32_t        stack_bytes;  /*!< 栈大小，单位为字节 */
+    UBaseType_t     priority;     /*!< FreeRTOS 优先级 */
+    BaseType_t      core_id;      /*!< 0、1 或 tskNO_AFFINITY */
+    uint32_t        caps;         /*!< 0 表示默认堆；否则为栈和 TCB 使用的 MALLOC_CAP_* */
 } app_task_spec_t;
 
 /**
- * @brief  Create a task from a spec
+ * @brief 按规格创建任务
  *
- * @note   caps != 0 creates a caps-tagged stack; such tasks must delete
- *         themselves with vTaskDeleteWithCaps().
+ * @note caps != 0 时创建带 caps 的栈；此类任务必须用
+ *       vTaskDeleteWithCaps() 自行删除。
  *
- * @return  ESP_OK, ESP_ERR_INVALID_ARG, or ESP_ERR_NO_MEM
+ * @return ESP_OK、ESP_ERR_INVALID_ARG 或 ESP_ERR_NO_MEM
  */
 esp_err_t app_task_create(const app_task_spec_t *spec, void *arg, TaskHandle_t *out_handle);
 

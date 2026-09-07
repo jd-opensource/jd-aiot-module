@@ -9,7 +9,7 @@
 #include <stdarg.h>
 
 #include "joyinside_log.h"
-#include "esp_log.h"      /* bridge_enter silences ESP-IDF logging so no log bytes leak into the CIAS stream */
+#include "esp_log.h"      /* bridge_enter 关闭 ESP-IDF 日志，防止日志字节混入 CIAS 数据流 */
 #include "esp_system.h"
 #include "esp_heap_caps.h"
 #include "driver/uart.h"
@@ -44,7 +44,7 @@ static void cias_log_frame(const char *dir, uint16_t cmd, const uint8_t *buf, in
     }
 }
 
-/* 统一 CIAS 发送。owner_guarded 按命令自动判定(播放命令带 owner 代次,
+/* 统一 CIAS 发送。owner_guarded 按命令自动判定(播放命令带所有者代次,
    TX 出队时与当前 owner_gen 比对,新接管自动丢弃旧帧);owner_gen 传
    UINT32_MAX 表示取当前代次;wait_ticks=0 为非阻塞。 */
 bool cias_tx(uint16_t cmd, uint32_t fill, int len, const uint8_t *buf,
@@ -96,12 +96,12 @@ bool cias_tx(uint16_t cmd, uint32_t fill, int len, const uint8_t *buf,
 
 void cias_send(uint16_t cmd, uint32_t fill, int len, const uint8_t *buf)
 {
-    /* 以当前 owner 非阻塞发送普通 CIAS 帧。 */
+    /* 以当前所有者代次非阻塞发送普通 CIAS 帧。 */
     (void)cias_tx(cmd, fill, len, buf, false, UINT32_MAX, 0);
 }
 
-/* 兼容薄包装:数据帧(非阻塞/当前 owner)、一次性控制帧(等待容量)、
-   owner 指定控制帧。核心逻辑均在 cias_tx。 */
+/* 兼容薄包装:数据帧(非阻塞/当前所有者)、一次性控制帧(等待容量)、
+   指定所有者的控制帧。核心逻辑均在 cias_tx。 */
 bool cias_send_ex(uint16_t cmd, uint32_t fill, int len, const uint8_t *buf, bool ota_allowed)
 {
     /* 按调用方指定的 OTA 放行策略发送普通帧。 */
@@ -116,7 +116,7 @@ bool cias_send_control_wait(uint16_t cmd, TickType_t wait_ticks)
 
 bool cias_send_owner_control(uint16_t cmd, uint32_t owner_gen)
 {
-    /* 使用指定 owner 代次非阻塞发送控制帧。 */
+    /* 使用指定所有者代次非阻塞发送控制帧。 */
     return cias_tx(cmd, DEF_FILL, 0, NULL, false, owner_gen, 0);
 }
 
@@ -134,7 +134,7 @@ void drv_us673_set_ota_frame_handler(drv_us673_ota_frame_cb_t cb, void *ctx)
     s_ota_frame_ctx = ctx;
 }
 
-/* ── US673 local-flash bridge (passthrough) ──────────────────────────────── */
+/* ── US673 本地刷写桥接（透传）────────────────────────────────────────────── */
 
 void drv_us673_set_bridge_host_sink(drv_us673_host_sink_cb_t cb)
 {
@@ -148,7 +148,7 @@ bool drv_us673_bridge_active(void)
     return s_bridge_active;
 }
 
-/* Bridged stream must stay pure CIAS bytes; swallow all ESP_LOG output. */
+/* 桥接数据流必须保持为纯 CIAS 字节，丢弃全部 ESP_LOG 输出。 */
 static int bridge_silent_vprintf(const char *fmt, va_list ap)
 {
     /* 丢弃桥接期间的全部 ESP 日志输出。 */
@@ -214,7 +214,7 @@ void cias_tx_task(void *arg)
             }
             continue;
         }
-        /* 串行校验桥接、OTA 和 owner 状态，丢弃已失效帧。 */
+        /* 串行校验桥接、OTA 和所有者状态，丢弃已失效帧。 */
         xSemaphoreTake(s_g.tx_mutex, portMAX_DELAY);
         if (!s_g.running) {
             xSemaphoreGive(s_g.tx_mutex);
@@ -237,7 +237,7 @@ void cias_tx_task(void *arg)
     vTaskDelete(NULL);
 }
 
-/* Poll GET_VERSION (250 ms, 5 s cap) for ready, then push codec config. */
+/* 每 250 ms 查询一次 GET_VERSION，最多等待 5 秒，就绪后下发编解码配置。 */
 void cias_config_after_ready(void)
 {
     /* 周期查询版本，最多等待 5 秒确认 US673 就绪。 */
@@ -251,7 +251,7 @@ void cias_config_after_ready(void)
             break;
         }
     }
-    /* pending 留给 0x050C 清零，避免其他就绪应答先到时将迟到的 0x050C 误判为运行中重启。 */
+    /* version_query_pending 留待 0x050C 清零，避免其他就绪应答先到时将迟到的 0x050C 误判为运行中重启。 */
     if (ready) {
         joyinside_log_info(TAG, "US673 ready");
     } else {
@@ -293,7 +293,7 @@ bool cias_queue_mic_stop(bool ota_allowed)
     return true;
 }
 
-/* ── command handling ────────────────────────────────────────────────────── */
+/* ── 命令处理 ────────────────────────────────────────────────────────────── */
 
 static void cias_command_handler(uint16_t cmd, const uint8_t *data, uint16_t len)
 {
@@ -332,6 +332,7 @@ static void cias_command_handler(uint16_t cmd, const uint8_t *data, uint16_t len
             }
             break;
         case BYLE_CODEC_VAD_START:
+            /* 新一轮语音活动开始时清空旧编码数据。 */
             drv_us673_encode_reset();
             break;
         case BYLE_CODEC_PCM_MIDDLE: {
@@ -372,19 +373,23 @@ static void cias_command_handler(uint16_t cmd, const uint8_t *data, uint16_t len
         case BYLE_CODEC_PCM_FINISH:
         case BYLE_CODEC_VAD_END:
         case BYLE_CODEC_EXIT_WAKE_UP:
+            /* 这些状态通知无需驱动侧动作。 */
             break;
         case BYLE_CODEC_SEND_ASR_TIMEOUT:
+            /* 非 OTA 状态下转发离线 ASR 超时。 */
             if (!s_g.ota_running && s_cb.on_offline_asr_timeout) {
                 s_cb.on_offline_asr_timeout(s_cb.ctx);
             }
             break;
         case BYLE_CODEC_CIAS_SEND_KEY_WORD:
+            /* 非 OTA 状态下转发离线关键词。 */
             if (!s_g.ota_running && s_cb.on_offline_keyword && data && len > 0) {
                 joyinside_log_info(TAG, "Offline keyword: %.*s", (int)len, (const char *)data);
                 s_cb.on_offline_keyword(data, len, s_cb.ctx);
             }
             break;
         case BYLE_CODEC_PLAY_DATA_GET:
+            /* 回环直接服务 GET，其他播放源交由引擎串行处理。 */
             if (!s_g.ota_running) {
                 if (s_g.factory_tone == FACTORY_LOOPBACK) {
                     /* 回环与PCM共用锁，避免并发操作播放环形缓冲。 */
@@ -398,16 +403,19 @@ static void cias_command_handler(uint16_t cmd, const uint8_t *data, uint16_t len
             }
             break;
         case BYLE_CODEC_PLAY_TTS_END:
+            /* 将播放结束确认交由引擎推进状态。 */
             if (!s_g.ota_running) {
                 engine_post(PM_TTS_END, 0, 0, NULL, 0);
             }
             break;
         case BYLE_CODEC_CIAS_AUDIO_SYS_READY:
+            /* 唤醒启动握手等待方。 */
             if (s_g.audio_ready_sem) {
                 xSemaphoreGive(s_g.audio_ready_sem);
             }
             break;
         case BYLE_CODEC_CIAS_GET_VERSION:
+            /* 记录版本并唤醒启动握手等待方。 */
             if (len > 0) {
                 char ver[64] = {0};
                 int copy = len < (int)sizeof(ver) - 1 ? len : (int)sizeof(ver) - 1;
@@ -435,6 +443,7 @@ static void cias_command_handler(uint16_t cmd, const uint8_t *data, uint16_t len
             break;
         }
         default:
+            /* 将其余 0x05xx 帧交给已注册的 OTA 处理器。 */
             if (s_ota_frame_cb && (cmd & 0xFF00) == 0x0500) {
                 s_ota_frame_cb(cmd, data, len, s_ota_frame_ctx);
             }
@@ -551,7 +560,7 @@ void cias_rx_task(void *arg)
     vTaskDelete(NULL);
 }
 
-/* ── power control ───────────────────────────────────────────────────────── */
+/* ── 电源控制 ────────────────────────────────────────────────────────────── */
 
 static void us673_power_gpio_init(void)
 {

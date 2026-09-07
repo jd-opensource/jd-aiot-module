@@ -6,6 +6,7 @@
 
 static const char *TAG = "app_task";
 
+/* 按任务规格创建 FreeRTOS 任务。 */
 esp_err_t app_task_create(const app_task_spec_t *spec, void *arg, TaskHandle_t *out_handle)
 {
     if (spec == NULL || spec->fn == NULL || spec->name == NULL) {

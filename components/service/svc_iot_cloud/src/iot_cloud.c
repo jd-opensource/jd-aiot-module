@@ -10,8 +10,8 @@
 #include "xcp_client.h"
 #include "iot_msg.h"
 
-/* Persistent PSRAM block for cert/key/url: xcp_client aliases these pointers
-   and uses them from its own thread, so the block must outlive the client. */
+/* cert/key/url 使用常驻 PSRAM 块：xcp_client 仅保存这些指针并在自身线程中使用，
+   因此该内存块的生命周期必须覆盖客户端。 */
 #define IOT_DEV_CERT_MAX   1024
 #define IOT_DEV_KEY_MAX    512
 #define IOT_URL_MAX        256
@@ -20,10 +20,10 @@
 
 static const char *TAG = "iot_cloud";
 
-static void *s_ctx;      /* xcp_client handle; NULL until started */
-static char *s_buf;      /* persistent cert/key/url block (aliased by the client) */
+static void *s_ctx;      /* xcp_client 句柄，启动前为 NULL */
+static char *s_buf;      /* 客户端引用的常驻 cert/key/url 内存块 */
 static bool s_started;
-static bool s_connected; /* link up/down; set from iot_msg's connect callback */
+static bool s_connected; /* 链路状态，由 iot_msg 的连接回调更新 */
 
 bool iot_cloud_is_started(void)
 {

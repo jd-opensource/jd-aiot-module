@@ -1,6 +1,6 @@
 /*
- * app_system.h — system state machine + boot orchestration service.
- * Reacts to bus events to sequence the boot spine; services never call each other.
+ * app_system.h — 系统状态机与启动编排服务。
+ * 通过事件总线串联启动流程，服务之间不直接调用。
  */
 
 #pragma once
@@ -25,31 +25,30 @@ typedef enum {
 } app_sys_state_t;
 
 /**
- * @brief  Get this service's lifecycle descriptor for registration
+ * @brief 获取系统服务生命周期描述符
  *
- * @return Non-NULL pointer to a static descriptor; register with app_service_register()
+ * @return 用于 app_service_register() 注册的静态描述符
  */
 const app_service_t *app_system_service(void);
 
 /**
- * @brief  Read the current top-level device state
+ * @brief 获取当前设备主状态
  *
- * @return The current app_sys_state_t value
+ * @return 当前 app_sys_state_t 状态
  */
 app_sys_state_t app_system_get_state(void);
 
 /**
- * @brief  Register the pre-reset teardown hook (DI seam)
- * @note   Synchronous, from the reset handler before the prompt: the bus is
- *         serial on one dispatch task, so a subscriber would run too late.
- * @param[in]  teardown  Called before the reset prompt plays; NULL clears the hook
+ * @brief 注册复位前的业务收尾回调
+ * @note 复位处理器在播放提示音前同步调用；事件总线串行分发，订阅者执行时机过晚。
+ * @param[in] teardown 收尾回调；NULL 表示清除
  */
 void app_system_set_reset_teardown(void (*teardown)(void));
 
 /**
- * @brief  Register the pre-reset module notify hook (DI seam)
- * @note   reset.mp3 播放等待结束后、ESP32 重启前通知 AT 对端
- * @param[in]  notify  同步通知回调；NULL 表示清除
+ * @brief 注册复位前的对端通知回调
+ * @note reset.mp3 播放等待结束后、ESP32 重启前通知 AT 对端。
+ * @param[in] notify 同步通知回调；NULL 表示清除
  */
 void app_system_set_reset_notify(void (*notify)(void));
 

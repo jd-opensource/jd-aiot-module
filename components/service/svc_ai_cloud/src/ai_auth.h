@@ -1,6 +1,6 @@
 /*
- * AI cloud authentication: botid provisioning chain (signature -> getToken ->
- * register), persisted to NVS. BLOCKING HTTPS — call from a service task.
+ * AI 云端鉴权：依次执行签名、getToken、注册以配置 botid，并持久化到 NVS。
+ * HTTPS 调用会阻塞，须由服务任务执行。
  */
 
 #pragma once
@@ -12,11 +12,11 @@ extern "C" {
 #endif
 
 /**
- * @brief  Ensure a botid is present in NVS, fetching it if absent
+ * @brief 确保 NVS 中已有 botid，缺失时执行配置流程
  *
- * @note   No-op if already stored; otherwise runs the provisioning chain.
+ * @note 已存储时直接返回，否则依次执行签名、getToken 和注册。
  *
- * @return ESP_OK, ESP_ERR_INVALID_STATE (not provisioned), or ESP_FAIL
+ * @return ESP_OK、ESP_ERR_INVALID_STATE（身份未配置）或 ESP_FAIL
  */
 esp_err_t ai_auth_ensure_botid(void);
 

@@ -29,23 +29,23 @@ static void              *s_ota_ctx;
 static at_uart_async_cb_t s_dialogue_cb;
 static void              *s_dialogue_ctx;
 
+/* 保存物模型异步回调及上下文。 */
 void at_commands_set_spec_handler(at_uart_async_cb_t cb, void *ctx)
 {
-    /* 保存物模型异步回调及上下文。 */
     s_spec_cb = cb;
     s_spec_ctx = ctx;
 }
 
+/* 保存 OTA 异步回调及上下文。 */
 void at_commands_set_ota_handler(at_uart_async_cb_t cb, void *ctx)
 {
-    /* 保存 OTA 异步回调及上下文。 */
     s_ota_cb = cb;
     s_ota_ctx = ctx;
 }
 
+/* 保存对话异步回调及上下文。 */
 void at_commands_set_dialogue_handler(at_uart_async_cb_t cb, void *ctx)
 {
-    /* 保存对话异步回调及上下文。 */
     s_dialogue_cb = cb;
     s_dialogue_ctx = ctx;
 }
@@ -54,13 +54,15 @@ void at_commands_set_dialogue_handler(at_uart_async_cb_t cb, void *ctx)
 #define AT_STATUS_FAIL              0xFF
 #define AT_STATUS_BAD_ARG           0x01
 
-#define AT_STR_FIELD_MAX            64      /* Per identity string field cap */
-#define AT_TONE_RSP_LEN             32      /* Legacy fixed tone-response size */
+#define AT_STR_FIELD_MAX            64      /* 单个身份字符串字段上限 */
+#define AT_TONE_RSP_LEN             32      /* 旧协议固定音色响应长度 */
 
-/* Big-endian pack/unpack for the identity payload (legacy wire format). */
+/* 按旧有线格式以大端序读取 16 位身份字段。 */
 #define AT_READ_U16_BE(p)  ((uint16_t)((p)[0] << 8 | (p)[1]))
+/* 按旧有线格式以大端序读取 32 位身份字段。 */
 #define AT_READ_U32_BE(p)  ((uint32_t)((uint32_t)(p)[0] << 24 | (uint32_t)(p)[1] << 16 | \
                                       (uint32_t)(p)[2] << 8 | (uint32_t)(p)[3]))
+/* 按旧有线格式以大端序写入 32 位身份字段并推进偏移量。 */
 #define AT_PUT_U32_BE(buf, off, val)                       \
     do {                                                   \
         (buf)[(off)++] = (uint8_t)(((val) >> 24) & 0xFF);  \
@@ -69,9 +71,9 @@ void at_commands_set_dialogue_handler(at_uart_async_cb_t cb, void *ctx)
         (buf)[(off)++] = (uint8_t)((val) & 0xFF);          \
     } while (0)
 
+/* 读取蓝牙 MAC 并按文本格式响应。 */
 static void handle_read_mac(const uint8_t *payload, uint16_t len)
 {
-    /* 读取蓝牙 MAC 并按文本格式响应。 */
     (void)payload;
     (void)len;
     uint8_t mac[6] = {0};
@@ -86,9 +88,9 @@ static void handle_read_mac(const uint8_t *payload, uint16_t len)
     drv_at_uart_raw_send(AT_CMD_READ_MAC_RSP, (const uint8_t *)str, (uint16_t)n);
 }
 
+/* 读取当前时间并按大端序响应。 */
 static void handle_read_time(const uint8_t *payload, uint16_t len)
 {
-    /* 读取当前时间并按大端序响应。 */
     (void)payload;
     (void)len;
     time_t now = 0;
@@ -99,18 +101,18 @@ static void handle_read_time(const uint8_t *payload, uint16_t len)
     drv_at_uart_raw_send(AT_CMD_READ_TIME_RSP, buf, off);
 }
 
+/* 返回当前固件版本。 */
 static void handle_read_version(const uint8_t *payload, uint16_t len)
 {
-    /* 返回当前固件版本。 */
     (void)payload;
     (void)len;
     const char *ver = FIRM_VERSION;
     drv_at_uart_raw_send(AT_CMD_READ_VERSION_RSP, (const uint8_t *)ver, (uint16_t)strlen(ver));
 }
 
+/* 返回当前系统状态。 */
 static void handle_read_status(const uint8_t *payload, uint16_t len)
 {
-    /* 返回当前系统状态。 */
     (void)payload;
     (void)len;
     /* 系统状态 0..5 沿用旧协议映射，0xFF 表示未知。 */
@@ -118,9 +120,9 @@ static void handle_read_status(const uint8_t *payload, uint16_t len)
     drv_at_uart_raw_send(AT_CMD_READ_STATUS_RSP, &st, 1);
 }
 
+/* 读取设备身份字段并组装协议响应。 */
 static void handle_read_pid(const uint8_t *payload, uint16_t len)
 {
-    /* 读取设备身份字段并组装协议响应。 */
     (void)payload;
     (void)len;
     /* 预留身份信息响应缓冲区。 */
@@ -180,9 +182,9 @@ static void handle_read_pid(const uint8_t *payload, uint16_t len)
     app_mem_free(buf);
 }
 
+/* 删除已写入的全部设备身份字段。 */
 static void identity_rollback(void)
 {
-    /* 删除已写入的全部设备身份字段。 */
     dev_info_del(KV_DEV_MODEL_ID);
     dev_info_del(KV_DEV_FEATURE_VERSION);
     dev_info_del(KV_JOYINSIDE_VENDORID);
@@ -192,7 +194,7 @@ static void identity_rollback(void)
     dev_info_del(KV_DEV_PID);
 }
 
-/* Advance/validate the parse cursor; bail to the fail path on overrun. */
+/* 校验并推进解析游标，越界时跳转失败出口。 */
 #define AT_NEED(n)                              \
     do {                                        \
         if ((uint32_t)off + (n) > len) {        \
@@ -201,9 +203,9 @@ static void identity_rollback(void)
         }                                       \
     } while (0)
 
+/* 解析并持久化设备身份信息。 */
 static void handle_write_pid(const uint8_t *payload, uint16_t len)
 {
-    /* 解析并持久化设备身份信息。 */
     uint8_t status = AT_STATUS_OK;
     char *scratch = NULL;
     uint16_t off = 0;
@@ -304,9 +306,9 @@ out:
 
 #undef AT_NEED
 
+/* 确认请求后触发系统重启。 */
 static void handle_restart(const uint8_t *payload, uint16_t len)
 {
-    /* 确认请求后触发系统重启。 */
     (void)payload;
     (void)len;
     uint8_t status = AT_STATUS_OK;
@@ -314,9 +316,9 @@ static void handle_restart(const uint8_t *payload, uint16_t len)
     app_event_post(APP_EVT_REBOOT);
 }
 
+/* 确认请求后触发恢复出厂设置。 */
 static void handle_factory_reset(const uint8_t *payload, uint16_t len)
 {
-    /* 确认请求后触发恢复出厂设置。 */
     (void)payload;
     (void)len;
     uint8_t status = AT_STATUS_OK;
@@ -324,9 +326,9 @@ static void handle_factory_reset(const uint8_t *payload, uint16_t len)
     app_event_post(APP_EVT_FACTORY_RESET);
 }
 
+/* 确认请求后触发休眠流程。 */
 static void handle_sleep(const uint8_t *payload, uint16_t len)
 {
-    /* 确认请求后触发休眠流程。 */
     (void)payload;
     (void)len;
     uint8_t status = AT_STATUS_OK;
@@ -335,9 +337,9 @@ static void handle_sleep(const uint8_t *payload, uint16_t len)
     app_event_post(APP_EVT_SLEEP);
 }
 
+/* 读取并返回持久化音量。 */
 static void handle_volume_get(const uint8_t *payload, uint16_t len)
 {
-    /* 读取并返回持久化音量。 */
     (void)payload;
     (void)len;
     int vol = AUDIO_VOLUME_DEFAULT;
@@ -346,9 +348,9 @@ static void handle_volume_get(const uint8_t *payload, uint16_t len)
     drv_at_uart_raw_send(AT_CMD_VOLUME_GET_RSP, &v, 1);
 }
 
+/* 校验输入后持久化音量，并通知状态变更。 */
 static void handle_volume_set(const uint8_t *payload, uint16_t len)
 {
-    /* 校验输入后持久化音量，并通知状态变更。 */
     uint8_t status = AT_STATUS_OK;
     if (!payload || len < 1) {
         joyinside_log_warn(TAG, "Volume set: empty payload");
@@ -366,18 +368,18 @@ static void handle_volume_set(const uint8_t *payload, uint16_t len)
     drv_at_uart_raw_send(AT_CMD_VOLUME_SET_RSP, &status, 1);
 }
 
+/* 返回兼容旧协议的固定音色数据。 */
 static void handle_tone_get(const uint8_t *payload, uint16_t len)
 {
-    /* 返回兼容旧协议的固定音色数据。 */
     (void)payload;
     (void)len;
     uint8_t tone[AT_TONE_RSP_LEN] = {0};
     drv_at_uart_raw_send(AT_CMD_TONE_GET_RSP, tone, sizeof(tone));
 }
 
+/* 确认暂未持久化的音色设置请求。 */
 static void handle_tone_set(const uint8_t *payload, uint16_t len)
 {
-    /* 确认暂未持久化的音色设置请求。 */
     (void)payload;
     (void)len;
     uint8_t status = AT_STATUS_OK;
@@ -385,18 +387,18 @@ static void handle_tone_set(const uint8_t *payload, uint16_t len)
     joyinside_log_info(TAG, "Tone set: accepted (tone persistence not yet implemented)");
 }
 
+/* 将大端字节序数据还原为浮点数。 */
 static float read_f32_be(const uint8_t *data)
 {
-    /* 将大端字节序数据还原为浮点数。 */
     uint32_t bits = AT_READ_U32_BE(data);
     float value;
     memcpy(&value, &bits, sizeof(value));
     return value;
 }
 
+/* 拒绝无效增益，并限制到设备支持范围。 */
 static bool gain_to_level(float gain, uint8_t *level)
 {
-    /* 拒绝无效增益，并限制到设备支持范围。 */
     if (!isfinite(gain)) {
         return false;
     }
@@ -409,9 +411,9 @@ static bool gain_to_level(float gain, uint8_t *level)
     return true;
 }
 
+/* 解析并应用语音参数。 */
 static void handle_voice_param_set(const uint8_t *payload, uint16_t len)
 {
-    /* 解析并应用语音参数。 */
     const uint16_t expected_len = 22;
     uint8_t status = AT_STATUS_OK;
 
@@ -452,86 +454,87 @@ static void handle_voice_param_set(const uint8_t *payload, uint16_t len)
     drv_at_uart_raw_send(AT_CMD_VOICE_PARAM_SET_RSP, &status, 1);
 }
 
+/* 转发物模型属性变更报告。 */
 static void handle_spec_prop_change(const uint8_t *payload, uint16_t len)
 {
-    /* 转发物模型属性变更报告。 */
     if (s_spec_cb) {
         s_spec_cb(SPEC_CMD_PROP_CHANGE_REPORT, payload, len, s_spec_ctx);
     }
 }
 
+/* 转发物模型事件触发报告。 */
 static void handle_spec_event_trigger(const uint8_t *payload, uint16_t len)
 {
-    /* 转发物模型事件触发报告。 */
     if (s_spec_cb) {
         s_spec_cb(SPEC_CMD_EVENT_TRIGGER_REPORT, payload, len, s_spec_ctx);
     }
 }
 
+/* 转发物模型属性通知报告。 */
 static void handle_spec_prop_notify(const uint8_t *payload, uint16_t len)
 {
-    /* 转发物模型属性通知报告。 */
     if (s_spec_cb) {
         s_spec_cb(SPEC_CMD_PROP_NOTIFY_REPORT, payload, len, s_spec_ctx);
     }
 }
 
+/* 转发 OTA 启动读取请求。 */
 static void handle_read_ota_start(const uint8_t *payload, uint16_t len)
 {
-    /* 转发 OTA 启动读取请求。 */
     if (s_ota_cb) {
         s_ota_cb(AT_CMD_READ_OTA_START, payload, len, s_ota_ctx);
     }
 }
 
+/* 转发对话状态请求。 */
 static void handle_dialogue_status(const uint8_t *payload, uint16_t len)
 {
-    /* 转发对话状态请求。 */
     if (s_dialogue_cb) {
         s_dialogue_cb(AT_CMD_DIALOGUE_STATUS_REQ, payload, len, s_dialogue_ctx);
     }
 }
 
+/* 转发音频打断请求。 */
 static void handle_audio_interruption(const uint8_t *payload, uint16_t len)
 {
-    /* 转发音频打断请求。 */
     if (s_dialogue_cb) {
         s_dialogue_cb(AT_CMD_AUDIO_INTERUPTION_REQ, payload, len, s_dialogue_ctx);
     }
 }
 
+/* 转发麦克风启用请求。 */
 static void handle_mic_enable(const uint8_t *payload, uint16_t len)
 {
-    /* 转发麦克风启用请求。 */
     if (s_dialogue_cb) {
         s_dialogue_cb(AT_CMD_MIC_ENABLE_REQ, payload, len, s_dialogue_ctx);
     }
 }
 
+/* 转发音频停止请求。 */
 static void handle_audio_stop(const uint8_t *payload, uint16_t len)
 {
-    /* 转发音频停止请求。 */
     if (s_dialogue_cb) {
         s_dialogue_cb(AT_CMD_AUDIO_STOP_REQ, payload, len, s_dialogue_ctx);
     }
 }
 
+/* 转发 TTS 启用请求。 */
 static void handle_tts_enable(const uint8_t *payload, uint16_t len)
 {
-    /* 转发 TTS 启用请求。 */
     if (s_dialogue_cb) {
         s_dialogue_cb(AT_CMD_TTS_ENABLE_REQ, payload, len, s_dialogue_ctx);
     }
 }
 
+/* 转发文本转语音请求。 */
 static void handle_text_to_speech(const uint8_t *payload, uint16_t len)
 {
-    /* 转发文本转语音请求。 */
     if (s_dialogue_cb) {
         s_dialogue_cb(AT_CMD_TEXT2SPEECH_REQ, payload, len, s_dialogue_ctx);
     }
 }
 
+/* 定义普通 AT 命令处理回调签名。 */
 typedef void (*at_cmd_fn_t)(const uint8_t *payload, uint16_t len);
 
 typedef struct {
@@ -566,9 +569,9 @@ static const at_cmd_entry_t s_cmd_table[] = {
     {AT_CMD_READ_OTA_START,          handle_read_ota_start    },
 };
 
+/* 查表分发普通 AT 命令。 */
 void at_commands_dispatch(uint16_t action_id, const uint8_t *payload, uint16_t len)
 {
-    /* 查表分发普通 AT 命令。 */
     for (size_t i = 0; i < sizeof(s_cmd_table) / sizeof(s_cmd_table[0]); i++) {
         if (s_cmd_table[i].req_id == action_id) {
             s_cmd_table[i].handler(payload, len);

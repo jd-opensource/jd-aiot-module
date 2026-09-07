@@ -15,16 +15,16 @@
 
 static const char *TAG = "svc_wifi";
 
-/* SNTP: the active time source (alongside passive BLE settimeofday / AT
-   TIME_SYNC). On each sync posts APP_EVT_NTP_SYNCED. */
+/* SNTP 是主动时间源，与 BLE settimeofday / AT TIME_SYNC 被动校时并行；
+   每次同步后投递 APP_EVT_NTP_SYNCED。 */
 #define SNTP_SERVER          "ntp4.aliyun.com"
-#define SNTP_RESYNC_MS       (3600 * 1000)   /* 1 hour */
+#define SNTP_RESYNC_MS       (3600 * 1000)   /* 1 小时 */
 
 static bool s_sntp_started;
 
+/* 应用 SNTP 时间并通过事件总线通知系统。 */
 static void on_sntp_synced(struct timeval *tv)
 {
-    /* 应用同步时间并通过事件总线通知系统。 */
     if (tv) {
         settimeofday(tv, NULL);
     }
@@ -39,9 +39,9 @@ static void on_sntp_synced(struct timeval *tv)
     app_event_post_data(APP_EVT_NTP_SYNCED, &now, sizeof(now));
 }
 
+/* 首次启动 SNTP，后续调用仅触发重新同步。 */
 static void sntp_start_once(void)
 {
-    /* 首次初始化 SNTP，重连时仅触发重新同步。 */
     if (s_sntp_started) {
         esp_sntp_restart();   /* Wi-Fi 重连后强制重新同步 */
         return;
@@ -58,9 +58,9 @@ static void sntp_start_once(void)
     joyinside_log_info(TAG, "SNTP started (server=%s)", SNTP_SERVER);
 }
 
+/* 将 Wi-Fi 管理器状态转换为应用事件。 */
 static void on_wifi_event(wifi_manager_event_t evt, void *ctx)
 {
-    /* 将 Wi-Fi 状态变化转换为日志和应用事件。 */
     (void)ctx;
     switch (evt) {
         case WIFI_MGR_EVT_GOT_IP:
@@ -87,9 +87,9 @@ static void on_wifi_event(wifi_manager_event_t evt, void *ctx)
     }
 }
 
+/* 控制云恢复后在本地时间无效时重启 SNTP 同步。 */
 static void on_iot_cloud_connected(const app_event_t *evt, void *ctx)
 {
-    /* 控制云恢复后在本地时间无效时重启同步。 */
     (void)evt;
     (void)ctx;
     if (s_sntp_started && !joyinside_time_is_valid()) {
@@ -98,11 +98,12 @@ static void on_iot_cloud_connected(const app_event_t *evt, void *ctx)
     }
 }
 
+/* 使用持久化凭据响应 Wi-Fi 连接请求。 */
 static void on_connect_start(const app_event_t *evt, void *ctx)
 {
-    /* 使用持久化凭据发起连接，已有连接流程时忽略重复事件。 */
     (void)evt;
     (void)ctx;
+    /* 已联网时补发就绪事件，连接中则忽略重复请求。 */
     if (wifi_manager_is_connected()) {
         app_event_post(APP_EVT_NET_READY);
         return;
@@ -125,9 +126,9 @@ static void on_connect_start(const app_event_t *evt, void *ctx)
     }
 }
 
+/* 初始化 Wi-Fi 管理器并订阅联网事件。 */
 static esp_err_t svc_wifi_init(void *ctx)
 {
-    /* 初始化 Wi-Fi 管理器并订阅联网事件。 */
     if (wifi_manager_init() != ESP_OK) {
         joyinside_log_err(TAG, "Init failed: wifi_manager_init error");
         return ESP_FAIL;
@@ -148,8 +149,8 @@ static const app_service_t s_service = {
     .ctx = NULL,
 };
 
+/* 返回用于注册的 Wi-Fi 服务生命周期描述符。 */
 const app_service_t *svc_wifi_service(void)
 {
-    /* 返回 Wi-Fi 服务注册信息。 */
     return &s_service;
 }

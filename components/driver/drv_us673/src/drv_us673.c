@@ -26,7 +26,7 @@ extern const char *TAG;   /* 定义在 drv_us673_cias.c */
 
 
 
-/* 全局状态实例(类型/常量见 drv_us673_internal.h) */
+/* 全局状态实例（类型与常量见 drv_us673.h） */
 drv_us673_state_t s_g;
 
 drv_us673_config_t s_cb;
@@ -95,7 +95,7 @@ void drv_us673_set_mic_aec_gain(uint8_t mic_gain, uint8_t aec_gain)
     cias_send(BYLE_CODEC_SET_MIC_AEC_GAIN, DEF_FILL, 2, payload);
 }
 
-/* ── ring buffer (all callers hold play_mutex) ───────────────────────────── */
+/* ── 环形缓冲区（播放引擎串行访问；工厂模式路径由 play_mutex 保护）── */
 
 static void play_ring_reset(void)
 {
@@ -280,17 +280,17 @@ static int mp3_frame_len(const uint8_t *h)
     return coef * br / sr + pad;
 }
 
-/* 1 kHz sine lookup (16 kHz/16-bit mono); phase runs across frames. */
+/* 1 kHz 正弦查找表（16 kHz/16 位单声道），相位跨帧连续。 */
 static const int16_t FACTORY_SINE_1K_16K[16] = {
     0, 12540, 23170, 30274, 32767, 30274, 23170, 12540,
     0, -12540, -23170, -30274, -32767, -30274, -23170, -12540,
 };
 
-/* Stream-head scan window (play_mutex held); reset by set_book/book_recover. */
+/* 流头扫描窗口，由播放引擎串行维护，并在 set_book/book_recover 时复位。 */
 static uint8_t book_lead_buf[BOOK_LEAD_SCAN_MAX];
 static int     book_lead_len;
 
-static int factory_fill_pcm(uint8_t *buf, int cap)   /* build one PCM packet, return byte count */
+static int factory_fill_pcm(uint8_t *buf, int cap)   /* 构造一包 PCM 并返回字节数 */
 {
     /* 生成一包工厂测试 PCM 数据。 */
     int nsamp = cap / 2;
@@ -436,9 +436,8 @@ bool play_serve_get_locked(void)
     return served;
 }
 
-/* Find a confirmed frame-pair boundary: a sync candidate is trusted only when
-   the next header (at sync+frlen) is valid with matching stream-constant
-   fields. Returns the first-sync offset, or 0 if unconfirmed. */
+/* 仅在连续两帧头及流固定字段均匹配时确认同步点。
+   返回首帧长度，并通过 out_fs 返回偏移；未确认时返回 0。 */
 static int book_find_frame_pair(const uint8_t *buf, int len, int *out_fs)
 {
     /* 通过连续两帧校验定位可靠的 MP3 边界。 */
@@ -462,7 +461,7 @@ static int book_find_frame_pair(const uint8_t *buf, int len, int *out_fs)
     return 0;
 }
 
-/* ID3v2 tag length incl. header + optional v2.4 footer; 0 if not ID3v2. */
+/* 返回含头部及可选 v2.4 尾部的 ID3v2 标签长度，非 ID3v2 返回 0。 */
 static int book_id3v2_len(const uint8_t *data, int len)
 {
     /* 解析并返回 ID3v2 标签总长度。 */
@@ -481,8 +480,8 @@ static int book_id3v2_len(const uint8_t *data, int len)
     return total;
 }
 
-/* Stream-head handler (play_mutex held); returns ring bytes written,
-   excluding skipped tag bytes. */
+/* 处理流头并返回写入环形缓冲区的字节数，由播放引擎串行调用，
+   返回值不含跳过的标签字节。 */
 static int book_lead_feed(const uint8_t *data, int len)
 {
     /* 清理书流头部并将可播放数据写入环形缓冲区。 */
@@ -622,7 +621,7 @@ void drv_us673_play_end(void)
     engine_post(PM_CTRL, PC_PLAY_END, 0, NULL, 0);
 }
 
-/* Poll GET_VERSION (250 ms, 5 s cap) for ready, then push codec config. */
+/* 每 250 ms 查询 GET_VERSION，最多等待 5 秒，随后下发编解码配置。 */
 
 static void factory_transition_end(void)
 {
@@ -720,8 +719,8 @@ bool drv_us673_book_force_end(void)
     return true;
 }
 
-/* Restart the play engine mid-round: 引擎内重建书流(0x0217+0x0201),清空
-   残留状态并重 arm 预缓冲,使卡死的解码器从新 0x0201 重新锁定。 */
+/* 播放中途重启引擎：在引擎内重建书流（0x0217+0x0201），清空
+   残留状态并重新启用预缓冲，使卡死的解码器从新 0x0201 重新锁定。 */
 bool drv_us673_book_recover(void)
 {
     /* 校验书流归属后请求重建播放链路。 */
@@ -892,16 +891,15 @@ void drv_us673_reply_all_sent(void)
     engine_post(PM_CTRL, PC_REPLY_ALL_SENT, 0, NULL, 0);
 }
 
-/* Audiobook counterpart of reply_all_sent: marks the chapter body fully queued.
-   Kept separate so a dialog-round TTS_COMPLETE can never END a book stream. */
+/* 书流对应的 reply_all_sent：标记章节正文已全部入队。
+   单独处理可防止对话轮次的 TTS_COMPLETE 结束书流。 */
 void drv_us673_book_all_sent(void)
 {
     /* 标记本章书流数据已全部入队。 */
     engine_post(PM_CTRL, PC_BOOK_ALL_SENT, 0, NULL, 0);
 }
 
-/* One-shot restart report: true if US673 re-initialized mid-session since the
-   last check (or since the book round started); consumes the record. */
+/* 无消耗地查询是否存在待确认的唤醒事件。 */
 bool drv_us673_wake_pending(void)
 {
     /* 返回是否有待确认的唤醒事件。 */
@@ -957,7 +955,7 @@ void drv_us673_encode_reset(void)
     }
 }
 
-/* ── prompt playback ─────────────────────────────────────────────────────── */
+/* ── 提示音播放 ──────────────────────────────────────────────────────────── */
 
 void drv_us673_set_prompt_callbacks(drv_us673_prompt_takeover_cb_t takeover,
                                     drv_us673_prompt_done_cb_t done,
@@ -1029,7 +1027,7 @@ static void prompt_notify_done(const prompt_request_t *req,
     }
 }
 
-/* Prompts live under /v (see flash_mount_init); callers pass a bare name. */
+/* 提示音位于 /v（见 flash_mount_init），调用方仅传文件名。 */
 #define PROMPT_MOUNT_BASE "/v/"
 
 static bool prompt_name_to_path(const char *name, char *out, int out_size)
@@ -1159,10 +1157,10 @@ static int prompt_load_file(const char *path)
     return flen + sil;
 }
 
-/* ── 播放引擎(actor)──────────────────────────────────────────────────────
+/* ── 播放引擎（参与者模型）───────────────────────────────────────────────
    所有播放事件由 play_engine_task 串行处理:外部生产者(RX 任务、云流/书流、
    控制 API)只发 play_msg 消息,不直接访问播放状态——play_mutex 因此可删。
-   提示音播放为引擎内阶段状态机;云流/书流 feed 与 GET 响应沿用
+   提示音播放为引擎内阶段状态机;云流/书流输入与 GET 响应沿用
    play_data_write/play_serve_get_locked(引擎内调用,无并发竞争)。 */
 
 #define PROMPT_DEFERRED_MAX 4
@@ -1496,7 +1494,7 @@ static void engine_on_tts_end(void)
     }
 }
 
-/* 引擎收到 PM_FEED:云流/书流数据(msg.ctrl bit0=require_book) */
+/* 引擎收到 PM_FEED：云流/书流数据（msg.ctrl 位 0 表示 require_book） */
 static void engine_feed(uint16_t feed_flags, const uint8_t *data, int len)
 {
     /* 将引擎消息中的数据写入对应播放流。 */
@@ -1512,6 +1510,7 @@ static void engine_ctrl(uint16_t ctrl, uint32_t arg)
     }
     switch (ctrl) {
     case PC_SET_BOOK: {
+        /* 切换书流属性并重置预缓冲和流头解析状态。 */
         bool is_book = arg != 0;
         prebuf_timer_disarm_locked();
         s_g.cloud.is_book = is_book;
@@ -1533,6 +1532,7 @@ static void engine_ctrl(uint16_t ctrl, uint32_t arg)
         break;
     }
     case PC_RESET_OWNER:
+        /* 递增所有权代次，并清空旧轮次的播放与提示音状态。 */
         if (engine_prompt_active()) {
             engine_prompt_notify(&s_prompt_req, DRV_US673_PROMPT_DONE_CANCELED);
             prompt_stage_set(PST_IDLE);
@@ -1556,6 +1556,7 @@ static void engine_ctrl(uint16_t ctrl, uint32_t arg)
         s_g.wake_pending = false;
         break;
     case PC_PLAY_END:
+        /* 结束当前云流，但不越过提示音状态机。 */
         drain_wdt_disarm();
         prebuf_timer_disarm_locked();
         if (engine_prompt_active()) {
@@ -1578,6 +1579,7 @@ static void engine_ctrl(uint16_t ctrl, uint32_t arg)
         }
         break;
     case PC_PLAY_RESET:
+        /* 仅允许当前所有权代次清空播放缓冲。 */
         if (s_g.play == PLAY_CLOUD && s_g.round_gen == s_g.owner_gen) {
             play_ring_reset();
         } else if (s_g.round_gen != s_g.owner_gen) {
@@ -1626,6 +1628,7 @@ static void engine_ctrl(uint16_t ctrl, uint32_t arg)
         }
         break;
     case PC_FORCE_END:
+        /* 仅在当前书流仍持有播放器时强制收尾。 */
         if (!s_g.cloud.is_book || s_g.play != PLAY_CLOUD ||
             s_g.round_gen != s_g.owner_gen) {
             break;
@@ -1650,6 +1653,7 @@ static void engine_ctrl(uint16_t ctrl, uint32_t arg)
         s_g.cloud.hd_block = false;
         break;
     case PC_RECOVER:
+        /* 仅恢复指定所有权代次的书流。 */
         if (!s_g.cloud.is_book || s_g.owner_gen != arg) {
             break;
         }
@@ -1673,6 +1677,7 @@ static void engine_ctrl(uint16_t ctrl, uint32_t arg)
         cias_send_owner_control(BYLE_CODEC_NET_PLAY_START_CODEC, s_g.owner_gen);
         break;
     case PC_DRAIN_TIMEOUT:
+        /* END 后未收到完成确认时强制释放播放状态。 */
         if (s_g.play == PLAY_CLOUD && s_g.cloud.end_sent) {
             s_g.cloud.drain_timed_out = s_g.cloud.is_book;
             play_ring_reset();
@@ -1693,6 +1698,7 @@ static void engine_ctrl(uint16_t ctrl, uint32_t arg)
         }
         break;
     case PC_OTA_BEGIN:
+        /* OTA 接管前取消提示音并清空全部播放状态。 */
         if (engine_prompt_active()) {
             engine_prompt_notify(&s_prompt_req, DRV_US673_PROMPT_DONE_CANCELED);
             prompt_stage_set(PST_IDLE);
@@ -1835,7 +1841,7 @@ static void play_engine_task(void *arg)
     vTaskDelete(NULL);
 }
 
-/* ── command handling ────────────────────────────────────────────────────── */
+/* ── 命令处理 ───────────────────────────────────────────────────────────── */
 
 static void drain_wdt_cb(void *arg)
 {
@@ -1854,7 +1860,7 @@ bool drv_us673_get_last_wake_rms(float *rms)
     return true;
 }
 
-/* ── init / deinit ───────────────────────────────────────────────────────── */
+/* ── 初始化与反初始化 ───────────────────────────────────────────────────── */
 
 static void cias_free_resources(void)
 {

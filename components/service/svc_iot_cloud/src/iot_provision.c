@@ -16,14 +16,14 @@
 #define PROV_KEY_CERTOBTAIN    "xiot.cert.obtain.url"
 #define PROV_CONFIG_BODY       "{\"configKeys\": [\"xiot.cert.obtain.url\",\"xiot.accesspoint.cert.url\"]}"
 
-#define PROV_BUF_SIZE          1280   /* holds config URL / cert (legacy cap 1024) with headroom */
+#define PROV_BUF_SIZE          1280   /* 容纳配置 URL 或证书，并为旧版 1024 字节上限预留余量 */
 #define PROV_TOKEN_SIZE        128
 
 static const char *TAG = "iot_prov";
 
+/* 解析成功响应并返回持有 data 对象的根节点。 */
 static cJSON *parse_success_data(unsigned char *response, int len)
 {
-    /* 解析响应并校验成功状态及数据对象。 */
     cJSON *root = cJSON_ParseWithLength((const char *)response, (size_t)len);
     if (root == NULL || !cJSON_IsObject(root)) {
         joyinside_log_err(TAG, "Response is not JSON");
@@ -47,9 +47,9 @@ static cJSON *parse_success_data(unsigned char *response, int len)
     return root;
 }
 
+/* 解析公共配置并保存接入点与证书申请地址。 */
 static int public_config_cb(unsigned char *response, int len, void *user)
 {
-    /* 解析公共配置并保存接入点与证书申请地址。 */
     char **cert_url_out = (char **)user;
     int ret = -1;
 
@@ -87,9 +87,9 @@ done:
     return ret;
 }
 
+/* 校验证书响应并持久化设备证书材料。 */
 static int dev_cert_cb(unsigned char *response, int len, void *user)
 {
-    /* 校验证书响应并持久化设备证书材料。 */
     (void)user;
     int ret = -1;
 
@@ -123,14 +123,15 @@ done:
     return ret;
 }
 
+/* 检查证书、私钥和接入点地址是否齐备。 */
 static bool cert_material_present(char *scratch, int scratch_len)
 {
-    /* 检查证书、私钥和接入点地址是否齐备。 */
     return dev_info_get(KV_DEV_CERT, scratch, scratch_len) == ESP_OK &&
            dev_info_get(KV_DEV_PRIVATE_KEY, scratch, scratch_len) == ESP_OK &&
            dev_info_get(KV_ACCESS_POINT_URL, scratch, scratch_len) == ESP_OK;
 }
 
+/* 确保 xiot 设备证书、私钥和接入点地址可用。 */
 esp_err_t iot_provision_ensure_cert(void)
 {
     /* 分配工作缓冲并优先复用已有证书。 */

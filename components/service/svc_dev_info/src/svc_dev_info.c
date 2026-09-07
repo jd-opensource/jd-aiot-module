@@ -14,7 +14,7 @@ static const char *TAG = "svc_dev_info";
 
 /* 内置默认产品身份灌入开关。
    默认 0:身份一律由外部 MCU 经 WRITE_PID(0x0201)烧录,空片只等待 UART;
-   输出 demo / 无 MCU 板卡时置 1:开机自动灌入下方默认身份进入配网/连云流程。 */
+   演示版 / 无 MCU 板卡时置 1:开机自动灌入下方默认身份进入配网/连云流程。 */
 #define DEV_INFO_SEED_DEFAULTS  0
 
 /* 无外部 MCU 烧录时的默认产品身份(来自工厂 WRITE_PID 命令 0x0201)。 */
@@ -26,9 +26,9 @@ static const char *TAG = "svc_dev_info";
 #define DEFAULT_FEATURE_VERSION   1
 #define DEFAULT_MODEL_ID          0
 
+/* 从 NVS 读取键值，失败时不改动调用方缓冲区。 */
 esp_err_t dev_info_get(const char *key, char *buf, int len)
 {
-    /* 通过临时缓冲读取键值，避免失败时污染调用方缓冲区。 */
     if (!buf || len <= 0) {
         joyinside_log_err(TAG, "Get failed: buf NULL or len <= 0");
         return ESP_ERR_INVALID_ARG;
@@ -51,9 +51,9 @@ esp_err_t dev_info_get(const char *key, char *buf, int len)
     return (ret == ESP_OK) ? ESP_OK : ESP_ERR_NOT_FOUND;
 }
 
+/* 将调用方数据复制后写入 NVS。 */
 esp_err_t dev_info_set(const char *key, const void *buf, int len)
 {
-    /* 复制调用方数据后写入持久化键值。 */
     if (!buf || len <= 0) {
         joyinside_log_err(TAG, "Set failed: buf NULL or len <= 0");
         return ESP_ERR_INVALID_ARG;
@@ -69,9 +69,9 @@ esp_err_t dev_info_set(const char *key, const void *buf, int len)
     return (ret == ESP_OK) ? ESP_OK : ESP_FAIL;
 }
 
+/* 从 NVS 删除指定键值。 */
 esp_err_t dev_info_del(const char *key)
 {
-    /* 校验键名后删除持久化数据。 */
     if (!key) {
         joyinside_log_err(TAG, "Del failed: key NULL");
         return ESP_ERR_INVALID_ARG;
@@ -80,9 +80,9 @@ esp_err_t dev_info_del(const char *key)
     return (ret == ESP_OK) ? ESP_OK : ESP_FAIL;
 }
 
+/* 按身份、网络和云端配置顺序检查设备资料完整性。 */
 dev_info_status_t dev_info_check(void)
 {
-    /* 按身份、网络和控制云配置顺序检查设备资料完整性。 */
     char *tmp = (char *)app_mem_alloc(DEV_INFO_STR_MAX);
     if (!tmp) {
         joyinside_log_err(TAG, "Check failed: OOM");
@@ -116,10 +116,10 @@ done:
     return status;
 }
 
+/* PID 缺失时写入内置默认产品身份。 */
 esp_err_t dev_info_ensure_defaults(void)
 {
-    /* 产品身份缺失时按完整顺序写入内置默认值。 */
-    /* pid 已存在则不覆盖。 */
+    /* PID 已存在则不覆盖。 */
     int pid = 0;
     if (dev_info_get(KV_DEV_PID, (char *)&pid, sizeof(pid)) == ESP_OK) {
         return ESP_OK;
@@ -146,9 +146,9 @@ esp_err_t dev_info_ensure_defaults(void)
     return ESP_OK;
 }
 
+/* 处理资料检查事件并触发联网、配网或等待烧录流程。 */
 static void on_info_check(const app_event_t *evt, void *ctx)
 {
-    /* 根据资料完整性进入联网、配网或等待外部烧录流程。 */
     (void)evt;
     (void)ctx;
     dev_info_status_t st = dev_info_check();
@@ -189,9 +189,9 @@ static void on_info_check(const app_event_t *evt, void *ctx)
     }
 }
 
+/* 初始化设备资料服务并订阅资料检查事件。 */
 static esp_err_t svc_dev_info_init(void *ctx)
 {
-    /* 订阅设备资料检查事件。 */
     app_event_subscribe(APP_EVT_INFO_CHECK, on_info_check, ctx);
     joyinside_log_info(TAG, "Init 'svc_dev_info': provisioning check subscribed");
     return ESP_OK;
@@ -206,8 +206,8 @@ static const app_service_t s_service = {
     .ctx = NULL,
 };
 
+/* 获取设备资料服务的生命周期注册描述符。 */
 const app_service_t *svc_dev_info_service(void)
 {
-    /* 返回设备资料服务注册信息。 */
     return &s_service;
 }

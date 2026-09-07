@@ -1,12 +1,12 @@
 /*
- * app_mem.h — tiered allocation policy (the project memory standard).
+ * app_mem.h — 分层内存分配策略（项目内存规范）。
  *
- * One entry point per tier (internal/psram/dma) states intent at the call
- * site; free is tier-agnostic.
+ * 每个层级（internal/psram/dma）使用独立入口，使调用处明确表达意图；
+ * 释放操作不区分层级。
  *
- * DISCIPLINE: an object and its buffers live in ONE tier; every heap-owning
- * struct has exactly one *_destroy() (alloc/free symmetric); large resident
- * buffers are registered via app_mem_pool_register() for auditability.
+ * 约束：对象及其缓冲区位于同一层级；每个持有堆内存的结构体仅有一个
+ * *_destroy()（分配与释放对称）；大型常驻缓冲区通过
+ * app_mem_pool_register() 登记，便于审计。
  */
 
 #pragma once
@@ -22,60 +22,60 @@ extern "C" {
 #endif
 
 /**
- * @brief  Allocate from internal RAM (small control structs)
+ * @brief 从内部 RAM 分配内存，用于小型控制结构
  *
- * @return  Block pointer, or NULL on failure
+ * @return 内存块指针；失败时返回 NULL
  */
 void *app_mem_alloc(size_t size);
 
 /**
- * @brief  Zero-initialised internal-RAM allocation
+ * @brief 从内部 RAM 分配并清零内存
  */
 void *app_mem_calloc(size_t n, size_t size);
 
 /**
- * @brief  Allocate from PSRAM (large/bulk/transient buffers, JSON, payloads)
+ * @brief 从 PSRAM 分配内存，用于大型、批量或临时缓冲区、JSON 和负载
  */
 void *app_mem_alloc_psram(size_t size);
 
 /**
- * @brief  Zero-initialised PSRAM allocation
+ * @brief 从 PSRAM 分配并清零内存
  */
 void *app_mem_calloc_psram(size_t n, size_t size);
 
 /**
- * @brief  Allocate a DMA-capable internal-RAM buffer (for peripheral DMA)
+ * @brief 从内部 RAM 分配可供外设 DMA 使用的缓冲区
  */
 void *app_mem_alloc_dma(size_t size);
 
 /**
- * @brief  Duplicate a string into internal RAM (NULL-safe)
+ * @brief 将字符串复制到内部 RAM，可安全传入 NULL
  *
- * @return  New NUL-terminated copy, or NULL on OOM/NULL input
+ * @return 新的 NUL 结尾副本；内存不足或输入为 NULL 时返回 NULL
  */
 char *app_mem_strdup(const char *s);
 
 /**
- * @brief  Duplicate a string into PSRAM (NULL-safe)
+ * @brief 将字符串复制到 PSRAM，可安全传入 NULL
  *
- * @return  New NUL-terminated copy, or NULL on OOM/NULL input
+ * @return 新的 NUL 结尾副本；内存不足或输入为 NULL 时返回 NULL
  */
 char *app_mem_strdup_psram(const char *s);
 
 /**
- * @brief  Free a block from any tier (NULL-safe)
+ * @brief 释放任意层级的内存，可安全传入 NULL
  */
 void app_mem_free(void *ptr);
 
 /**
- * @brief  Register a long-lived resident buffer for auditing (metadata only)
+ * @brief 登记长生命周期常驻缓冲区以供审计，仅记录元数据
  *
- * @return  ESP_OK, ESP_ERR_INVALID_ARG, or JOYINSIDE_ERR_REGISTRY_FULL
+ * @return ESP_OK、ESP_ERR_INVALID_ARG 或 JOYINSIDE_ERR_REGISTRY_FULL
  */
 esp_err_t app_mem_pool_register(const char *name, void *ptr, size_t size);
 
 /**
- * @brief  Log heap free/largest per tier plus registered residents
+ * @brief 输出各层堆的空闲量、最大块及已登记常驻内存
  */
 void app_mem_dump(const char *tag);
 

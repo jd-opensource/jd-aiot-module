@@ -20,10 +20,9 @@
 
 static const char *TAG = "iot_property";
 
-/* Only STRING values own heap here; timer COMBINATIONs are handled in iot_timer. */
+/* 仅 STRING 值持有堆内存；定时器 COMBINATION 值由 iot_timer 管理。 */
 static void devinfo_val_release(xiot_prop_val_t *vals, int cnt)
 {
-    /* 释放属性值持有的字符串内存。 */
     for (int i = 0; i < cnt; i++) {
         if (vals[i].type == XIOT_PROPERTY_TYPE_STRING) {
             free(vals[i].s);
@@ -31,9 +30,9 @@ static void devinfo_val_release(xiot_prop_val_t *vals, int cnt)
     }
 }
 
+/* 汇集设备、网络和音频属性并上报，随后释放临时值。 */
 static void device_devinfo_notify(void *client, const char *did)
 {
-    /* 汇集设备、网络和音频属性并上报，随后释放临时值。 */
     xiot_prop_info_t infos[MODULE_PIID_COUNT] = {0};
     xiot_prop_val_t  vals[MODULE_PIID_COUNT]  = {0};
 
@@ -78,6 +77,7 @@ static void device_devinfo_notify(void *client, const char *did)
     devinfo_val_release(vals, MODULE_PIID_COUNT);
 }
 
+/* 上报设备模块属性和定时器属性。 */
 void iot_property_module_notify(void *client)
 {
     /* 校验云端客户端和设备标识。 */

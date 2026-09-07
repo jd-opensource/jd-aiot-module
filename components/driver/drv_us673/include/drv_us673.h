@@ -1,11 +1,11 @@
 /*
- * drv_us673.h — US673 voice co-processor driver (CIAS protocol over UART2, 1 Mbps).
+ * drv_us673.h — US673 语音协处理器驱动（CIAS 协议经 UART2，1 Mbps）。
  *
- * Owns frame TX/RX, US673 power, the single downstream player channel, the
- * upstream opus queue, and wake reporting (no cloud/session deps).
+ * 负责帧 TX/RX、US673 电源、唯一的下行播放器通道、上行 opus 队列和唤醒上报，
+ * 不依赖云端或会话层。
  *
- * ARBITRATION CONTRACT: exactly ONE player; prompt preempts; cloud/book feed a
- * 2 MB PSRAM ring US673 pulls via GET; abort/finish re-checks ownership first.
+ * 仲裁约定：播放器严格唯一；提示音可抢占；云端/书流写入 2 MB PSRAM 环形缓冲区，
+ * 由 US673 通过 GET 拉取；中止或结束前须重新检查所有权。
  */
 
 #pragma once
@@ -28,38 +28,38 @@ extern "C" {
 #endif
 
 /**
- * @brief  Owner-supplied callbacks (dependency inversion); optional, run on the
- *         driver's RX/player context — MUST be short and non-blocking
+ * @brief  所属方提供的回调（依赖倒置）；均可选，在驱动 RX/播放器上下文中执行，
+ *         必须简短且不可阻塞
  */
 typedef struct {
-    void (*on_wake)(void *ctx);                              /*!< US673 reported a wake word */
-    void (*on_offline_keyword)(const uint8_t *data, uint16_t len, void *ctx); /*!< Local ASR text (0x0309) */
-    void (*on_offline_asr_timeout)(void *ctx);                /*!< Local ASR window ended (0x0120) */
-    void (*on_uplink_ready)(void *ctx);                      /*!< One opus packet was queued for uplink */
-    void (*on_reply_finished)(void *ctx);                    /*!< A cloud reply finished playing (0x020d) */
-    void (*on_restarted)(void *ctx);                          /*!< US673 unexpectedly re-initialized (unsolicited 0x050C) */
-    bool (*audio_enabled)(void *ctx);                        /*!< Mic/wake enabled? Default (NULL): true */
-    bool (*chat_active)(void *ctx);                          /*!< In a dialog session? Default (NULL): false */
-    bool (*multi_dialogue)(void *ctx);                       /*!< Full-duplex dialog? Default (NULL): true */
-    void  *ctx;                                              /*!< Passed to every callback */
+    void (*on_wake)(void *ctx);                              /*!< US673 上报唤醒词 */
+    void (*on_offline_keyword)(const uint8_t *data, uint16_t len, void *ctx); /*!< 本地 ASR 文本 (0x0309) */
+    void (*on_offline_asr_timeout)(void *ctx);                /*!< 本地 ASR 窗口结束 (0x0120) */
+    void (*on_uplink_ready)(void *ctx);                      /*!< 一个 opus 包已入上行队列 */
+    void (*on_reply_finished)(void *ctx);                    /*!< 云端回复播放完成 (0x020d) */
+    void (*on_restarted)(void *ctx);                          /*!< US673 意外重新初始化（主动上报 0x050C） */
+    bool (*audio_enabled)(void *ctx);                        /*!< MIC/唤醒是否启用；NULL 默认 true */
+    bool (*chat_active)(void *ctx);                          /*!< 是否处于对话会话；NULL 默认 false */
+    bool (*multi_dialogue)(void *ctx);                       /*!< 是否全双工对话；NULL 默认 true */
+    void  *ctx;                                              /*!< 传给所有回调 */
 } drv_us673_config_t;
 
 /**
- * @brief  Initialise the US673 link: UART2, tasks, buffers, power-up
+ * @brief  初始化 US673 链路、UART2、任务、缓冲区并上电
  *
- * @note   Allocates the 2 MB play ring and 32 KB prompt buffer in PSRAM;
- *         blocks briefly probing US673 readiness (bounded ~5 s).
+ * @note   在 PSRAM 中分配 2 MB 播放环形缓冲区和 32 KB 提示音缓冲区；
+ *         探测 US673 就绪状态时短暂阻塞，最长约 5 秒。
  *
- * @return  ESP_OK, ESP_ERR_INVALID_STATE, ESP_ERR_NO_MEM, or ESP_FAIL
+ * @return  ESP_OK、ESP_ERR_INVALID_STATE、ESP_ERR_NO_MEM 或 ESP_FAIL
  */
 esp_err_t drv_us673_init(const drv_us673_config_t *config);
 
 /**
- * @brief  Tear down the link and free all resources
+ * @brief  关闭链路并释放全部资源
  */
 void drv_us673_deinit(void);
 
-/* ── Prompt playback (highest-priority producer) ─────────────────────────── */
+/* ── 提示音播放（最高优先级生产者）─────────────────────────────────────── */
 
 typedef enum {
     DRV_US673_PROMPT_DONE_PLAYED = 0,  /*!< 提示音播放完成 */
@@ -67,51 +67,49 @@ typedef enum {
     DRV_US673_PROMPT_DONE_CANCELED,    /*!< 提示音播放已取消 */
 } drv_us673_prompt_done_reason_t;
 
+/** 提示音抢占前处理，可恢复书流。 */
 typedef bool (*drv_us673_prompt_takeover_cb_t)(void *ctx);
+/** 提示音终态通知。 */
 typedef void (*drv_us673_prompt_done_cb_t)(bool took_book,
                                            drv_us673_prompt_done_reason_t reason,
                                            void *ctx);
 
 /**
- * @brief  Register prompt/book arbitration callbacks
+ * @brief  注册提示音/书流仲裁回调
  *
- * @note   takeover runs on the caller that queues a prompt, before player state
- *         is changed; it returns true only when it paused a resumable audiobook.
- *         It must still retire the old player owner when no resume context can
- *         be created. done runs on the prompt task after the request reaches a
- *         terminal state. Both callbacks run without the driver play mutex held.
+ * @note   takeover 在排队提示音的调用方上下文中、播放器状态改变前执行；仅当成功暂停
+ *         可恢复书流时返回 true。即使无法创建恢复上下文，也须释放旧播放器所有权。
+ *         done 在提示音任务到达终态后执行。两个回调执行时均不持有驱动播放互斥锁。
  */
 void drv_us673_set_prompt_callbacks(drv_us673_prompt_takeover_cb_t takeover,
                                     drv_us673_prompt_done_cb_t done,
                                     void *ctx);
 
 /**
- * @brief  Queue a local prompt for playback (preempts current playback)
+ * @brief  将本地提示音加入播放队列，并抢占当前播放
  *
- * @note   Async: enqueues the path only, no file IO on the caller. The name is
- *         a bare file under the voice mount, e.g. "hello.mp3" -> /v/hello.mp3.
- *         If an audiobook owns the channel, the registered takeover callback
- *         pauses it before the request is queued.
+ * @note   异步操作：仅将路径入队，调用方不执行文件 IO。name 是 voice 挂载点下的裸文件名，
+ *         如 "hello.mp3" 对应 /v/hello.mp3。若书流占用通道，则入队前调用已注册的
+ *         takeover 回调暂停书流。
  *
- * @return  true if enqueued; false if not initialised, bad name, or queue full
+ * @return  入队成功返回 true；未初始化、名称非法或队列满返回 false
  */
 bool drv_us673_play_prompt(const char *name);
 
 /**
- * @brief  Wait until every prompt accepted before this call reaches a terminal state
+ * @brief  等待本次调用前已接受的所有提示音进入终态
  *
- * @note   Uses prompt terminal-state signalling, not a playback timing delay.
- *         A concurrently queued later prompt may extend the wait.
+ * @note   使用提示音终态信号，而非播放时长延迟；并发入队的后续提示音可能延长等待。
  *
- * @return true when no prompt remains; false on timeout or when not initialised
+ * @return 无剩余提示音返回 true；超时或未初始化返回 false
  */
 bool drv_us673_wait_prompts_idle(uint32_t timeout_ms);
 
-/* ── Streaming producers (cloud TTS / audiobook) ─────────────────────────── */
+/* ── 流式生产者（云端 TTS/有声书）──────────────────────────────────────── */
 
-/* Max payload accepted by a single drv_us673_play_feed() call (== CIAS wire data
-   cap). Producers MUST split larger buffers; over-length feeds are dropped.
-   Single source of truth for svc_ai_cloud's BINARY-frame chunking. */
+/* 单次 drv_us673_play_feed() 调用允许的最大 payload（即 CIAS 线上数据上限）。
+   生产者必须拆分更大的缓冲区；超长数据会被丢弃。该值也是 svc_ai_cloud
+   拆分 BINARY 帧的唯一真值源。 */
 #define DRV_US673_FEED_MAX_LEN  1024
 
 /* 下游播放环形缓冲区容量，以及服务层和驱动层共用的安全高水位。 */
@@ -121,136 +119,130 @@ bool drv_us673_wait_prompts_idle(uint32_t timeout_ms);
 /* 无法根据文件大小和时长计算时，使用约 10 秒的 128kbps MP3 作为回退水位。 */
 #define DRV_US673_BOOK_PREBUFFER_FALLBACK_BYTES  (160 * 1024)
 
-void drv_us673_play_feed(const uint8_t *data, int len);       /*!< Feed cloud TTS mp3 to the ring (chunks ≤ DRV_US673_FEED_MAX_LEN) */
-void drv_us673_play_feed_book(const uint8_t *data, int len);  /*!< Feed audiobook mp3 (dropped if not in book mode) */
-void drv_us673_play_end(void);                                /*!< Signal end of the current stream */
-void drv_us673_play_reset(void);                              /*!< Clear the downstream ring buffer */
-bool drv_us673_book_recover(void);                            /*!< Self-heal: restart US673 play engine for an active book round (ai_book no-drain watchdog) */
-bool drv_us673_book_force_end(void);                          /*!< Atomically reset/end only if the current book round still owns the player */
-void drv_us673_book_all_sent(void);                           /*!< Audiobook EOF: chapter body fully queued (book-mode counterpart of reply_all_sent) */
-bool drv_us673_book_restart_pending(void);                    /*!< One-shot: true if US673 re-initialized mid-session (unsolicited 0x050C) */
-bool drv_us673_wake_pending(void);                            /*!< Non-consuming: wake RX arrived but deferred owner reset has not completed */
-void drv_us673_wake_acknowledge(void);                        /*!< Clear wake latch when arbitration/event handling intentionally declines ownership reset */
-bool drv_us673_book_drain_timed_out(void);                    /*!< True if the current book drain was forced idle by watchdog */
-void drv_us673_reset_owner(void);                             /*!< Wake/barge-in: reset player ownership to IDLE */
-bool drv_us673_is_playing(void);                              /*!< True while US673 still has audio to play */
-int  drv_us673_pending_bytes(void);                           /*!< Bytes buffered but not yet pulled (backpressure) */
-void drv_us673_set_book(bool is_book);                        /*!< Mark this playback round as audiobook */
-void drv_us673_set_book_prebuffer_bytes(int bytes);           /*!< Set ESP-side playable-byte gate before audiobook starts */
-bool drv_us673_is_book(void);                                 /*!< True if the current round is audiobook */
-bool drv_us673_book_owns_player(void);                         /*!< True only while the active player owner is the current book round */
-void drv_us673_arm_book_followup(void);                       /*!< Arm mic-open after the post-book reply finishes */
-void drv_us673_clear_book_followup(void);                     /*!< Cancel the armed mic-open (book cycle takeover) */
+void drv_us673_play_feed(const uint8_t *data, int len);       /*!< 将云端 TTS MP3 写入环形缓冲区（分块不超过 DRV_US673_FEED_MAX_LEN） */
+void drv_us673_play_feed_book(const uint8_t *data, int len);  /*!< 写入有声书 MP3，非书流模式时丢弃 */
+void drv_us673_play_end(void);                                /*!< 通知当前流结束 */
+void drv_us673_play_reset(void);                              /*!< 清空下行环形缓冲区 */
+bool drv_us673_book_recover(void);                            /*!< 自愈：为当前书流轮次重启 US673 播放引擎（ai_book 未排空看门狗） */
+bool drv_us673_book_force_end(void);                          /*!< 仅在当前书流轮次仍拥有播放器时原子复位并结束 */
+void drv_us673_book_all_sent(void);                           /*!< 有声书 EOF：章节主体已全部入队，对应书流版 reply_all_sent */
+bool drv_us673_book_restart_pending(void);                    /*!< 单次读取：会话中途 US673 是否重新初始化（主动上报 0x050C） */
+bool drv_us673_wake_pending(void);                            /*!< 非消费读取：唤醒 RX 已到达但延迟所有权复位尚未完成 */
+void drv_us673_wake_acknowledge(void);                        /*!< 仲裁/事件处理主动放弃所有权复位时清除唤醒锁存 */
+bool drv_us673_book_drain_timed_out(void);                    /*!< 当前书流排空是否被看门狗强制置为空闲 */
+void drv_us673_reset_owner(void);                             /*!< 唤醒/插话时将播放器所有权复位为 IDLE */
+bool drv_us673_is_playing(void);                              /*!< US673 仍有音频待播放时返回 true */
+int  drv_us673_pending_bytes(void);                           /*!< 返回已缓冲但尚未拉取的字节数，用于背压 */
+void drv_us673_set_book(bool is_book);                        /*!< 标记本播放轮次是否为有声书 */
+void drv_us673_set_book_prebuffer_bytes(int bytes);           /*!< 设置有声书起播前 ESP 侧可播放字节门限 */
+bool drv_us673_is_book(void);                                 /*!< 当前轮次为有声书时返回 true */
+bool drv_us673_book_owns_player(void);                        /*!< 仅当前书流轮次拥有活动播放器时返回 true */
+void drv_us673_arm_book_followup(void);                       /*!< 使能书流后续回复完成后的 MIC 开启 */
+void drv_us673_clear_book_followup(void);                     /*!< 书流周期被抢占时取消已使能的 MIC 开启 */
 
-/* ── Half-duplex uplink gate + reply-completion signalling ───────────────── */
+/* ── 半双工上行门控及回复完成信号 ───────────────────────────────────────── */
 
-void drv_us673_uplink_block_begin(void);   /*!< ASR final (single-turn): suppress uplink until reply plays out */
-void drv_us673_reply_all_sent(void);       /*!< TTS complete: reply fully queued; finish once ring drains */
-void drv_us673_uplink_block_clear(void);   /*!< Wake/exit: force-clear the uplink suppression */
+void drv_us673_uplink_block_begin(void);   /*!< 单轮 ASR 结束后禁止上行，直至回复播完 */
+void drv_us673_reply_all_sent(void);       /*!< TTS 已完成入队；环形缓冲区排空后结束回复 */
+void drv_us673_uplink_block_clear(void);   /*!< 唤醒/退出时强制解除上行禁止 */
 
 /**
- * @brief  Push the current dialog-session state down to the driver
+ * @brief  将当前对话会话状态下推到驱动
  *
- * @note   Driver-owned volatile bool read unlocked on the RX hot path to gate
- *         uplink PCM (drops upstream audio across an ESP32-only restart with a
- *         stale open mic); takes priority over the chat_active config callback.
+ * @note   驱动自有的 volatile bool 在 RX 热路径无锁读取，用于门控上行 PCM，避免仅 ESP32
+ *         重启后 MIC 仍开启而上传音频；其优先级高于配置中的 chat_active 回调。
  */
 void drv_us673_set_chat_active(bool active);
 
 /**
- * @brief  Whether the current dialog is full-duplex (multi-turn)
+ * @brief  查询当前对话是否全双工（多轮）
  *
- * @note   Reads the driver-owned SoT s_g.multi_dialogue (seeded from the config
- *         callback at init, mutated only via drv_us673_set_multi_dialogue()).
+ * @note   读取驱动自有唯一真值源 s_g.multi_dialogue；初始化时由配置回调赋初值，
+ *         之后仅由 drv_us673_set_multi_dialogue() 修改。
  *
- * @return  true for full-duplex/multi-turn, false for half-duplex single-turn
+ * @return  全双工/多轮返回 true；半双工单轮返回 false
  */
 bool drv_us673_is_multi_dialogue(void);
 
 /**
- * @brief  Override the full-duplex/single-turn mode at runtime
+ * @brief  运行时覆盖全双工/单轮模式
  *
- * @note   Sole runtime mutator of the driver-owned SoT (seeded at init from the
- *         config callback); factory 0x0F08 toggles it on the line without a
- *         rebuild. Single-byte volatile store, no lock.
+ * @note   这是驱动自有唯一真值源的唯一运行时修改入口；初始化时由配置回调赋初值，
+ *         产线命令 0x0F08 可在线切换而无需重新构建。单字节 volatile 写入，无锁。
  */
 void drv_us673_set_multi_dialogue(bool multi);
 
-/* ── Upstream (record) opus ──────────────────────────────────────────────── */
+/* ── 上行（录音）opus ───────────────────────────────────────────────────── */
 
 /**
- * @brief  Read one queued opus packet from the US673 uplink (blocking w/ timeout)
+ * @brief  阻塞读取一个 US673 上行队列中的 opus 包，支持超时
  *
- * @param[out]  buf         Destination buffer
- * @param[in]   buf_len     Capacity of buf
- * @param[in]   timeout_ms  Max wait
+ * @param[out]  buf         目标缓冲区
+ * @param[in]   buf_len     buf 容量
+ * @param[in]   timeout_ms  最长等待时间
  *
- * @return Bytes copied, or 0 on timeout
+ * @return  已复制字节数；超时返回 0
  */
 int  drv_us673_recv_encode(uint8_t *buf, int buf_len, int timeout_ms);
-void drv_us673_encode_reset(void);   /*!< Drain the uplink opus queue */
+void drv_us673_encode_reset(void);   /*!< 清空上行 opus 队列 */
 
-/* ── Control / power ─────────────────────────────────────────────────────── */
+/* ── 控制/电源 ──────────────────────────────────────────────────────────── */
 
-void drv_us673_set_volume(uint8_t volume_100);   /*!< 0..100 passthrough to US673 (>100 rejected) */
-void drv_us673_set_mic_aec_gain(uint8_t mic_gain, uint8_t aec_gain);  /*!< MIC/AEC analog gain to US673 (0..19, level 4=0dB) */
-void drv_us673_set_wake_enable(bool enable);      /*!< false suppresses KWS wake on US673 */
-bool drv_us673_get_wake_enable(void);             /*!< current mic/wake-enable state (audio_enable SoT) */
+void drv_us673_set_volume(uint8_t volume_100);   /*!< 将 0..100 音量透传给 US673，拒绝大于 100 */
+void drv_us673_set_mic_aec_gain(uint8_t mic_gain, uint8_t aec_gain);  /*!< 设置 US673 MIC/AEC 模拟增益（0..19，4 级为 0dB） */
+void drv_us673_set_wake_enable(bool enable);      /*!< false 时禁止 US673 KWS 唤醒 */
+bool drv_us673_get_wake_enable(void);             /*!< 返回当前 MIC/唤醒使能状态（audio_enable 唯一真值源） */
 void drv_us673_ota_resume(void);                   /*!< MCU OTA 结束后恢复唤醒开关 */
-bool drv_us673_get_last_wake_rms(float *rms);     /*!< 0x0102 wake-energy RMS (normalized 0..1); false if US673 sent none */
-esp_err_t drv_us673_ota_begin(void);               /*!< Exclusively quiesce CIAS audio and enter US673 OTA mode */
-void drv_us673_ota_abort(void);                     /*!< OTA worker 未启动时解除通道占用 */
-bool drv_us673_is_ota_running(void);               /*!< current OTA-in-progress state (rx path reads unlocked) */
-bool drv_us673_mic_stop(void);                    /*!< Queue CIAS EXIT_WAKE_UP to stop recording at the source */
-void drv_us673_power_on(void);                    /*!< IO9 low = on */
-void drv_us673_power_off(void);                   /*!< IO9 high = off (latched through deep sleep) */
+bool drv_us673_get_last_wake_rms(float *rms);     /*!< 返回 0x0102 唤醒能量 RMS（归一化 0..1）；US673 未发送则为 false */
+esp_err_t drv_us673_ota_begin(void);               /*!< 独占静默 CIAS 音频并进入 US673 OTA 模式 */
+void drv_us673_ota_abort(void);                    /*!< OTA 任务未启动时解除通道占用 */
+bool drv_us673_is_ota_running(void);               /*!< 返回当前 OTA 进行状态，RX 路径无锁读取 */
+bool drv_us673_mic_stop(void);                    /*!< 排队 CIAS EXIT_WAKE_UP，从源头停止录音 */
+void drv_us673_power_on(void);                    /*!< IO9 拉低，上电 */
+void drv_us673_power_off(void);                   /*!< IO9 拉高，下电并在深度睡眠期间锁存 */
 
-/* ── Factory audio test (production line) ────────────────────────────────────
+/* ── 产线音频测试 ──────────────────────────────────────────────────────────
  *
- * Drives the US673 speaker/mic for line testing; tone/loopback data is
- * generated on demand as US673 GETs pull it. Wake reporting is suppressed
- * while a factory mode is active.
+ * 驱动 US673 扬声器/MIC 进行产线测试；US673 通过 GET 拉取时按需生成音调/回环数据。
+ * 产线模式启用期间禁止唤醒上报。
  */
 
 /**
- * @brief  Enter/leave a factory audio test mode
+ * @brief  进入或退出产线音频测试模式
  *
- * @note   mode 0 (off) power-cycles the US673 and restores the normal MP3/OPUS
- *         codec config — it blocks ~1 s, so callers should answer any transport
- *         response first. Modes 1-3 return promptly.
+ * @note   模式 0（关闭）将重启 US673 并恢复正常 MP3/OPUS 编解码配置，约阻塞 1 秒，
+ *         因此调用方应先回复传输层请求。模式 1 至 3 会立即返回。
  *
- * @param[in]  mode  0=off (restore normal), 1=1 kHz tone, 2=silence, 3=MIC->SPK loopback
+ * @param[in]  mode  0=关闭（恢复正常），1=1 kHz 音调，2=静音，3=MIC->SPK 回环
  */
 void drv_us673_factory_audio(int mode);
 
-/* ── US673 firmware OTA frame bridge (dependency inversion) ──────────────────
+/* ── US673 固件 OTA 帧桥接（依赖倒置）─────────────────────────────────────
  *
- * US673 upgrades ride the same CIAS/UART2 link (0x05xx). The OTA state machine
- * lives in iot_us673_ota; this driver only lends the raw frame channel
- * (send raw CIAS frames + route inbound 0x05xx to a registered handler), so
- * the driver stays free of esp_ota/partition/OTA-task dependencies.
+ * US673 升级复用 CIAS/UART2 链路（0x05xx）。OTA 状态机位于 iot_us673_ota；
+ * 本驱动仅提供原始帧通道（发送原始 CIAS 帧，并将入站 0x05xx 路由到已注册处理函数），
+ * 从而不引入 esp_ota/分区/OTA 任务依赖。
  */
 
 /**
- * @brief  Inbound-frame handler for the US673 OTA command range (0x05xx)
+ * @brief  处理 US673 OTA 命令范围（0x05xx）的入站帧
  *
- * @note   Runs on the driver's RX task — MUST be short and non-blocking.
+ * @note   在驱动 RX 任务中执行，必须简短且不可阻塞。
  */
 typedef void (*drv_us673_ota_frame_cb_t)(uint16_t cmd, const uint8_t *data, uint16_t len, void *ctx);
 
 /**
- * @brief  Send a raw CIAS frame (used by the US673 OTA engine)
+ * @brief  发送原始 CIAS 帧，供 US673 OTA 引擎使用
  *
- * @note   Enqueued to the shared TX queue (multi-producer safe, non-blocking);
- *         a full queue drops the frame — the OTA engine's retry self-heals.
+ * @note   入共享 TX 队列，多生产者安全且不阻塞；队列满时丢帧，由 OTA 引擎重试自愈。
  */
 void drv_us673_cias_send_raw(uint16_t cmd, const uint8_t *data, uint16_t len);
 
 /**
- * @brief  Register the handler for inbound 0x05xx OTA frames
+ * @brief  注册入站 0x05xx OTA 帧处理函数
  *
- * @param[in]  cb   Handler, or NULL to unregister
- * @param[in]  ctx  Passed back to cb
+ * @param[in]  cb   处理函数，NULL 表示注销
+ * @param[in]  ctx  回传给 cb
  */
 void drv_us673_set_ota_frame_handler(drv_us673_ota_frame_cb_t cb, void *ctx);
 
@@ -275,20 +267,20 @@ void drv_us673_set_bridge_host_sink(drv_us673_host_sink_cb_t cb);  /*!< 注册 U
 
 /* ── 以下为驱动内部实现(CIAS 协议常量/播放引擎状态/内部函数),与公共 API 同头 ── */
 
-/* ── CIAS wire protocol (US673) ──────────────────────────────────────────── */
+/* ── CIAS 线上协议（US673）──────────────────────────────────────────────── */
 #define CIAS_UART_NUM           UART_NUM_2
 #define CIAS_UART_TX_PIN        17
 #define CIAS_UART_RX_PIN        18
 #define CIAS_UART_BAUD          1000000
 #define CIAS_UART_BUF_SIZE      2048
 
-#define CIAS_STANDARD_MAGIC     0x5A5AA5A5   /* on wire little-endian: A5 A5 5A 5A */
-#define CIAS_MAX_DATA_LEN       DRV_US673_FEED_MAX_LEN   /* public single source of truth (1024) */
+#define CIAS_STANDARD_MAGIC     0x5A5AA5A5   /* 线上小端序：A5 A5 5A 5A */
+#define CIAS_MAX_DATA_LEN       DRV_US673_FEED_MAX_LEN   /* 公共唯一真值源（1024） */
 #define CIAS_FRAME_BUF_LEN      (CIAS_MAX_DATA_LEN + 16 + 16)
 #define PLAY_DATA_MAX_LEN       DRV_US673_FEED_MAX_LEN
 #define ENCODE_DATA_MAX_LEN     256
 
-#define PLAY_RING_BUF_SIZE      DRV_US673_PLAY_RING_BYTES   /* public single source of truth */
+#define PLAY_RING_BUF_SIZE      DRV_US673_PLAY_RING_BYTES   /* 公共唯一真值源 */
 #define PROMPT_BUF_SIZE         (32 * 1024)
 #define PROMPT_PATH_MAX         96
 #define ENCODE_DATA_QUEUE_LEN   50
@@ -302,19 +294,19 @@ void drv_us673_set_bridge_host_sink(drv_us673_host_sink_cb_t cb);  /*!< 注册 U
 
 #define CIAS_DEC_TYPE_MP3       0x00000001
 #define CIAS_ENC_TYPE_OPUS      0x00100000
-#define CIAS_DEC_TYPE_PCM       0x00000100   /* AUDIO_CODING_PCM: factory tone/loopback (16 kHz/16-bit mono) */
+#define CIAS_DEC_TYPE_PCM       0x00000100   /* AUDIO_CODING_PCM：产线音调/回环（16 kHz/16 位单声道） */
 
-/* Factory audio test modes (drv_us673_factory_audio) */
+/* 产线音频测试模式（drv_us673_factory_audio） */
 #define FACTORY_TONE_OFF        0
 #define FACTORY_TONE_1KHZ       1
 #define FACTORY_TONE_SILENCE    2
-#define FACTORY_LOOPBACK        3   /* MIC->SPK loopback (raw PCM passthrough) */
+#define FACTORY_LOOPBACK        3   /* MIC->SPK 回环（原始 PCM 透传） */
 
-/* Fill-data types */
+/* fill_data 类型 */
 #define DEF_FILL   0x12345678
 #define MP3_FILL   0x12345688
 
-/* Commands used by this driver (subset of the full CIAS command set) */
+/* 本驱动使用的命令（完整 CIAS 命令集的子集） */
 #define BYLE_CODEC_WAKE_UP                  0x0102
 #define BYLE_CODEC_PCM_MIDDLE               0x0105
 #define BYLE_CODEC_PCM_FINISH               0x0106
@@ -338,10 +330,10 @@ void drv_us673_set_bridge_host_sink(drv_us673_host_sink_cb_t cb);  /*!< 注册 U
 #define BYLE_CODEC_CIAS_GET_VERSION         0x0516
 #define BYLE_CODEC_CIAS_AUDIO_SYS_READY     0x0601
 
-/* Suppress high-frequency OTA data frames from cias_log_frame; the OTA state
-   machine already logs progress. START/FINISH/SUCCESS/FAIL frames are kept. */
-#define BYLE_CODEC_OTA_DATA                 0x0502   /* TX: firmware data packet */
-#define BYLE_CODEC_OTA_DATA_OK              0x0514   /* RX: per-packet ack */
+/* cias_log_frame 不记录高频 OTA 数据帧，OTA 状态机已记录进度；
+   保留 START/FINISH/SUCCESS/FAIL 帧。 */
+#define BYLE_CODEC_OTA_DATA                 0x0502   /* TX：固件数据包 */
+#define BYLE_CODEC_OTA_DATA_OK              0x0514   /* RX：逐包确认 */
 
 #pragma pack(1)
 typedef struct {
@@ -354,7 +346,7 @@ typedef struct {
 } cias_head_t;
 #pragma pack()
 
-/* PROMPT_* states are contiguous so play_is_prompt() tests "prompt active". */
+/* PROMPT_* 状态连续排列，便于 play_is_prompt() 判断提示音是否活动。 */
 typedef enum {
     PLAY_IDLE = 0,
     PLAY_CLOUD,
@@ -363,7 +355,7 @@ typedef enum {
     PLAY_PROMPT_DRAIN,
 } play_state_t;
 
-static inline bool play_is_prompt(play_state_t s) { return s >= PLAY_PROMPT_STOP; }
+static inline bool play_is_prompt(play_state_t s) { return s >= PLAY_PROMPT_STOP; } /*!< 判断是否为提示音活动状态 */
 
 enum { PARSE_STATE_MAGIC = 0, PARSE_STATE_HEADER, PARSE_STATE_DATA };
 
@@ -418,21 +410,21 @@ typedef enum {
 #define CLOUD_DRAIN_WDT_US      (25 * 1000 * 1000)
 #define CIAS_BOOK_PREBUF_MAX_HOLD_US     (20 * 1000 * 1000)  /* 降级起播上限；US673 GET 看门狗约 31 秒 */
 #define BOOK_SILENCE_FRAMES     3
-#define BOOK_MP3_FRAME_MAX      2048    /* frame-length cap (covers 320kbps/44.1k = 1045B); sil buffer sized to this */
-#define BOOK_LEAD_SCAN_MAX      4096    /* stream-head frame-pair scan window (cross-feed accumulate) */
+#define BOOK_MP3_FRAME_MAX      2048    /* 帧长上限（覆盖 320kbps/44.1k 的 1045B）；静音缓冲区据此分配 */
+#define BOOK_LEAD_SCAN_MAX      4096    /* 流首帧对扫描窗口（跨次写入累积） */
 #define PROMPT_SILENCE_FRAMES   3
 #define US673_POWER_PIN         GPIO_NUM_9
 
 /* ── 全局状态(定义在 drv_us673.c) ──────────────────────────────────────── */
 typedef struct {
     bool running;
-    volatile bool chat_active;   /* dialog-session state pushed via drv_us673_set_chat_active; RX hot path reads unlocked */
-    volatile bool wake_enable;   /* mic/wake-enable SoT (audio_enable); set via drv_us673_set_wake_enable, read unlocked */
-    volatile bool ota_running;   /* OTA-in-progress; suppresses wake+prompt so their frames
-                                    can't interleave with the OTA stream on UART2. RX reads unlocked. */
-    volatile bool multi_dialogue; /* full-duplex? SoT; seeded from config cb at init, drv_us673_set_multi_dialogue mutates, RX reads unlocked */
-    volatile bool  wake_rms_valid; /* 0x0102 carried a wake-energy RMS (prox wakeup) */
-    float          wake_rms;       /* wake-word energy RMS, normalized 0..1 */
+    volatile bool chat_active;   /* 由 drv_us673_set_chat_active 下推的对话会话状态；RX 热路径无锁读取 */
+    volatile bool wake_enable;   /* MIC/唤醒使能唯一真值源（audio_enable）；由 drv_us673_set_wake_enable 设置并无锁读取 */
+    volatile bool ota_running;   /* OTA 进行状态；禁止唤醒和提示音，避免其帧在 UART2 上插入 OTA 流。
+                                     RX 无锁读取。 */
+    volatile bool multi_dialogue; /* 全双工唯一真值源；初始化时由配置回调赋值，drv_us673_set_multi_dialogue 修改，RX 无锁读取 */
+    volatile bool  wake_rms_valid; /* 0x0102 是否携带唤醒能量 RMS（近场唤醒） */
+    float          wake_rms;       /* 唤醒词能量 RMS，归一化到 0..1 */
 
     struct {
         uint8_t     buf[CIAS_FRAME_BUF_LEN];
@@ -447,11 +439,11 @@ typedef struct {
     SemaphoreHandle_t tx_mutex;
 
     SemaphoreHandle_t play_mutex;   /* 仅工厂音频/回环路径使用(播放引擎内不取) */
-    volatile play_state_t play;   /* RX hot path reads unlocked for prompt uplink gating */
+    volatile play_state_t play;   /* RX 热路径无锁读取，用于提示音上行门控 */
     bool play_started;
-    volatile bool version_query_pending;   /* 0x0516 handshake in progress */
-    volatile bool us673_restarted;         /* one-shot; cleared by set_book/restart_pending */
-    volatile bool wake_pending;            /* set in RX before async wake event; cleared by owner reset */
+    volatile bool version_query_pending;   /* 0x0516 握手进行中 */
+    volatile bool us673_restarted;         /* 单次标志；由 set_book/restart_pending 清除 */
+    volatile bool wake_pending;            /* 异步唤醒事件前由 RX 设置，所有权复位时清除 */
     volatile uint32_t owner_gen;
     volatile uint32_t round_gen;
     struct { uint8_t *buf; int head; int tail; volatile int used; } ring;
@@ -459,7 +451,7 @@ typedef struct {
     struct { int in, out, drops; } stat;
     struct {
         bool tts_done;
-        bool book_eof;       /* audiobook body fully queued (set by book_all_sent only) */
+        bool book_eof;       /* 有声书主体已全部入队，仅由 book_all_sent 设置 */
         bool end_sent;
         bool parked_get;
         bool hd_block;
@@ -467,10 +459,10 @@ typedef struct {
         bool drain_timed_out;
         volatile bool is_book;   /* 调用方线程(play_feed_book/is_book)读,引擎写 */
         bool book_lead_pending;
-        int  book_skip;          /* remaining ID3v2 tag bytes to skip (cross-feed) */
+        int  book_skip;          /* 跨 feed 需跳过的剩余 ID3v2 标签字节数 */
         bool prebuffering;
-        int  prebuffer_target;       /* playable-byte gate owned by ESP32; US673 only has a 40KB decoder cbuffer */
-        int64_t prebuf_since;        /* first parked-GET time (us) during prebuffer; 0 = sentinel */
+        int  prebuffer_target;       /* ESP32 管理的可播放字节门限；US673 仅有 40KB 解码 cbuffer */
+        int64_t prebuf_since;        /* 预缓冲期间首次暂存 GET 的时间（us）；0 为哨兵值 */
         bool followup_mic;
         bool prompt_follow_feed;   /* 提示音期间收到云 TTS，播完后续播 */
         bool prompt_resume_book;   /* 提示音临时抢占书流，播完后恢复 */
@@ -478,8 +470,8 @@ typedef struct {
     struct { int no_ack; bool reported; } hang;
     esp_timer_handle_t drain_wdt;
     esp_timer_handle_t prebuf_timer;
-    /* Factory audio test state (play_mutex-protected); tone != OFF makes the
-       GET path generate/loop PCM and suppress wake reporting. */
+    /* 产线音频测试状态（由 play_mutex 保护）；tone != OFF 时，
+       GET 路径生成/回环 PCM 并禁止唤醒上报。 */
     int factory_tone;
     int factory_phase;
     bool factory_transition;
@@ -518,30 +510,30 @@ extern uint8_t           s_bridge_exit_match;     /* 已匹配的退出魔数前
 extern drv_us673_host_sink_cb_t s_bridge_host_sink; /* US673 至 PC 的数据回调 */
 
 /* 播放引擎内部(定义在 drv_us673.c):供 cias_command_handler 等前置使用 */
-void prompt_stage_set(prompt_stage_t st);
+void prompt_stage_set(prompt_stage_t st); /*!< 设置提示音状态机阶段 */
 bool engine_post(uint8_t type, uint16_t ctrl, uint32_t arg,
-                 const uint8_t *data, uint16_t len);
-void engine_prompt_notify(prompt_request_t *req, drv_us673_prompt_done_reason_t reason);
-bool play_serve_get_locked(void);
-void play_data_write(const uint8_t *data, int len, bool require_book);
-void play_ring_write(const uint8_t *data, int len);
-bool cb_chat_active(void);
-void drv_us673_encode_reset(void);
-bool drv_us673_is_playing(void);
+                 const uint8_t *data, uint16_t len); /*!< 向播放引擎投递消息 */
+void engine_prompt_notify(prompt_request_t *req, drv_us673_prompt_done_reason_t reason); /*!< 通知提示音请求终态 */
+bool play_serve_get_locked(void); /*!< 由播放引擎串行响应 GET 请求 */
+void play_data_write(const uint8_t *data, int len, bool require_book); /*!< 按所有权要求写入播放数据 */
+void play_ring_write(const uint8_t *data, int len); /*!< 写入播放环形缓冲区 */
+bool cb_chat_active(void); /*!< 查询当前对话活动状态 */
+void drv_us673_encode_reset(void); /*!< 清空上行 opus 队列 */
+bool drv_us673_is_playing(void); /*!< 查询 US673 是否仍有音频待播放 */
 
 /* CIAS 协议层(定义在 drv_us673_cias.c) */
 bool cias_tx(uint16_t cmd, uint32_t fill, int len, const uint8_t *buf,
-             bool ota_allowed, uint32_t owner_gen, TickType_t wait_ticks);
-void cias_send(uint16_t cmd, uint32_t fill, int len, const uint8_t *buf);
-bool cias_send_ex(uint16_t cmd, uint32_t fill, int len, const uint8_t *buf, bool ota_allowed);
-bool cias_send_control_wait(uint16_t cmd, TickType_t wait_ticks);
-bool cias_send_owner_control(uint16_t cmd, uint32_t owner_gen);
-void cias_config_after_ready(void);
-bool cias_queue_mic_stop(bool ota_allowed);
-void cias_tx_task(void *arg);
-void cias_rx_task(void *arg);
-void drv_us673_power_on(void);
-void drv_us673_power_off(void);
+             bool ota_allowed, uint32_t owner_gen, TickType_t wait_ticks); /*!< 按 OTA/所有权约束排队发送 CIAS 帧 */
+void cias_send(uint16_t cmd, uint32_t fill, int len, const uint8_t *buf); /*!< 发送普通 CIAS 帧 */
+bool cias_send_ex(uint16_t cmd, uint32_t fill, int len, const uint8_t *buf, bool ota_allowed); /*!< 按 OTA 许可发送 CIAS 帧 */
+bool cias_send_control_wait(uint16_t cmd, TickType_t wait_ticks); /*!< 限时排队发送控制命令 */
+bool cias_send_owner_control(uint16_t cmd, uint32_t owner_gen); /*!< 按播放器代次发送控制命令 */
+void cias_config_after_ready(void); /*!< US673 就绪后下发 CIAS 配置 */
+bool cias_queue_mic_stop(bool ota_allowed); /*!< 按 OTA 许可排队停止 MIC */
+void cias_tx_task(void *arg); /*!< 运行 CIAS TX 任务 */
+void cias_rx_task(void *arg); /*!< 运行 CIAS RX 任务 */
+void drv_us673_power_on(void); /*!< 使 US673 上电 */
+void drv_us673_power_off(void); /*!< 使 US673 下电 */
 
 #ifdef __cplusplus
 }

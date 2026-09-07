@@ -28,8 +28,8 @@
 
 #define AT_UART_NUM             UART_NUM_1
 #define AT_UART_BAUD            115200
-/* 4096B ring: 容纳 XMODEM-1K 整块 (1029B > 1024 会卡 TX), 且给 RX 留足调度余量
-   (1024B 在 115200 下只够 89ms, RX task 20ms 轮询 + 调度抖动有溢出风险)。 */
+/* 4096B 环形缓冲：容纳 XMODEM-1K 整块 (1029B > 1024 会卡 TX), 且给 RX 留足调度余量
+   (1024B 在 115200 下只够 89ms, RX 任务 20ms 轮询 + 调度抖动有溢出风险)。 */
 #define AT_UART_RX_BUF_SIZE     4096
 #define AT_UART_TX_BUF_SIZE     4096
 #define AT_UART_TX_PIN          GPIO_NUM_11

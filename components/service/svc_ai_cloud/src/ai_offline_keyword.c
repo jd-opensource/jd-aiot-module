@@ -27,6 +27,7 @@ typedef enum {
     OFFLINE_ACTION_TARGET_MCU,
 } offline_action_target_t;
 
+/* 离线动作处理函数类型。 */
 typedef esp_err_t (*offline_action_handler_t)(void);
 
 typedef struct {
@@ -35,9 +36,13 @@ typedef struct {
     offline_action_handler_t handler;
 } offline_action_desc_t;
 
+/* 提高一级音量。 */
 static esp_err_t volume_up(void);
+/* 降低一级音量。 */
 static esp_err_t volume_down(void);
+/* 将音量设为最大。 */
 static esp_err_t volume_max(void);
+/* 将音量设为最小。 */
 static esp_err_t volume_min(void);
 
 static const offline_action_desc_t s_actions[] = {
@@ -53,6 +58,8 @@ typedef struct {
     uint8_t status;
 } offline_action_result_t;
 
+/* 事件回调与工作任务共享状态，由 lock 保护；待执行动作采用最新覆盖，
+ * 新动作到达时抑制执行中旧动作的结果提示。 */
 typedef struct {
     bool local_mode;
     bool offline_window;
@@ -173,7 +180,7 @@ static esp_err_t volume_min(void)
     return set_volume(0, false);
 }
 
-/* Runs on the AT RX task or AT TX timeout path; only snapshots and notifies. */
+/* 运行于 AT RX 任务或 AT TX 超时路径，仅快照结果并通知工作任务。 */
 static void on_action_response(const uint8_t *payload, uint16_t len, void *user_data)
 {
     /* 解析并快照异步动作响应。 */

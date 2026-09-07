@@ -1,7 +1,6 @@
 /*
- * at_commands.h — AT control-plane command table (svc_at_uart internal).
- * Non-factory inbound commands are registered in s_cmd_table; service-owned
- * commands get thin callback handlers here.
+ * at_commands.h — AT 控制面命令表（svc_at_uart 内部接口）。
+ * s_cmd_table 注册非产测入站命令，本服务负责的命令在此提供轻量处理器。
  */
 
 #pragma once
@@ -14,30 +13,23 @@
 extern "C" {
 #endif
 
-/**
- * @brief  Register a handler for object-model uplink frames from the MCU host
- */
+/** 注册 MCU 主机上行物模型帧处理器。 */
 void at_commands_set_spec_handler(at_uart_async_cb_t cb, void *ctx);
 
-/**
- * @brief  Register a handler for the READ_OTA_START request from the MCU host
- */
+/** 注册 MCU 主机 READ_OTA_START 请求处理器。 */
 void at_commands_set_ota_handler(at_uart_async_cb_t cb, void *ctx);
 
-/**
- * @brief  Register a handler for dialogue / audio-linkage command frames
- */
+/** 注册对话及音频联动命令处理器。 */
 void at_commands_set_dialogue_handler(at_uart_async_cb_t cb, void *ctx);
 
 /**
- * @brief  Dispatch one inbound non-factory AT frame to its command handler
+ * 将一帧非产测入站 AT 数据分发给对应命令处理器。
  *
- * @note   Runs on the drv_at_uart RX task; handlers reply synchronously and
- *         must not block.
+ * 在 drv_at_uart 接收任务中执行；处理器同步应答且不得阻塞。
  *
- * @param[in]  action_id  Frame action id (REQ)
- * @param[in]  payload    Frame payload (valid only during the call; may be NULL)
- * @param[in]  len        Payload length
+ * @param[in] action_id 帧动作 ID（REQ）
+ * @param[in] payload   帧载荷，仅在调用期间有效，可为 NULL
+ * @param[in] len       载荷长度
  */
 void at_commands_dispatch(uint16_t action_id, const uint8_t *payload, uint16_t len);
 

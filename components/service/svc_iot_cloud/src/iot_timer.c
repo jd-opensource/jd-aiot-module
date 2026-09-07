@@ -23,21 +23,20 @@
 
 static const char *TAG = "iot_timer";
 
-/* AT control-plane host notify sent when a timer fires. */
+/* 定时器触发时通过 AT 控制面通知主机。 */
 #define IOT_TIMER_SWITCH_CMD        0x0109
 
-#define IOT_TIMER_MAX               (XIOT_PIID_TIMER_MAX - XIOT_PIID_TIMER_1 + 1)   /* 25: slots 0..23 + countdown slot 24 */
+#define IOT_TIMER_MAX               (XIOT_PIID_TIMER_MAX - XIOT_PIID_TIMER_1 + 1)   /* 25 个槽位：0..23 加倒计时槽位 24 */
 #define IOT_TIMER_COUNTDOWN_SLOT    (IOT_TIMER_MAX - 1)
 #define IOT_DID_MAX                 64
 
-/* Bounded wall-clock re-check while an alarm is armed (the clock can be
-   adjusted underneath us); blocks indefinitely when no alarm is armed. */
+/* 闹钟启用时定期复查墙上时间，以感知时间校准；无闹钟时无限阻塞。 */
 #define IOT_TIMER_RECHECK_MS        2000
 
 typedef struct {
     uint32_t timestamp_sec;
     uint32_t countdown_sec;
-    uint32_t timer_id;          /* slot index, kept for KV-layout parity / logging */
+    uint32_t timer_id;          /* 槽位索引，为保持 KV 布局及日志兼容而保留 */
     uint32_t piid;
     bool     on_off;
     bool     valid;
@@ -45,7 +44,7 @@ typedef struct {
 } iot_timer_prop_t;
 
 static iot_timer_prop_t  s_timers[IOT_TIMER_MAX];
-/* Due-list scratch for the worker (single task, no lock); off-stack to cut peak depth. */
+/* 工作任务使用的到期列表暂存区；单任务无需加锁，置于栈外以降低峰值栈深。 */
 static iot_timer_prop_t  s_due[IOT_TIMER_MAX];
 static SemaphoreHandle_t s_lock;
 static TaskHandle_t      s_worker;
@@ -63,7 +62,7 @@ static int slot_for_piid(uint32_t piid)
     return -1;
 }
 
-/* Persist the whole table; caller holds s_lock. */
+/* 持锁调用：保存完整定时器表。 */
 static void persist_locked(void)
 {
     /* 持锁保存完整定时器表。 */
@@ -81,7 +80,7 @@ static void load_from_kv(void)
     }
 }
 
-/* --- Combination value build / release --------------------------------------- */
+/* --- 组合值构造与释放 ------------------------------------------------------- */
 
 static esp_err_t build_timer_combination(const iot_timer_prop_t *tp, xiot_prop_val_t *out_val)
 {
@@ -140,7 +139,7 @@ void iot_timer_combination_release(xiot_prop_val_t *val)
     val->p = NULL;
 }
 
-/* --- Fire path (worker task, no lock held) ----------------------------------- */
+/* --- 触发流程（工作任务，不持锁） ------------------------------------------ */
 
 static void timer_report_change(const iot_timer_prop_t *snap)
 {
@@ -241,7 +240,7 @@ static void timer_worker(void *arg)
     }
 }
 
-/* --- Public: set / read / write / notify ------------------------------------- */
+/* --- 公共接口：设置、读取、写入与通知 ------------------------------------- */
 
 esp_err_t iot_timer_init(void)
 {
@@ -402,7 +401,7 @@ void iot_timer_prop_write(uint32_t piid, const xiot_prop_val_t *val, xiot_prop_r
         return;
     }
 
-    /* 复用组合值向云端回报最新状态。 */
+    /* 将请求中的组合值原样回报，未重新读取槽位保存状态。 */
     void *client = iot_cloud_get_client();
     if (!client || !iot_cloud_is_connected()) {
         return;

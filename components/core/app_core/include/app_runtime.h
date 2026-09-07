@@ -1,10 +1,9 @@
 /*
- * app_runtime.h — brings the framework core online.
+ * app_runtime.h — 启动框架核心。
  *
- * app_main powers the board, registers services, then hands control here:
- * app_runtime_init() stands up the core primitives (memory, event bus, KV,
- * timer); app_runtime_run() initialises/starts all registered services and
- * enters the event loop.
+ * app_main 为开发板上电并注册服务后，将控制权交至此处：
+ * app_runtime_init() 建立核心基础设施（内存、事件总线、KV、定时器）；
+ * app_runtime_run() 初始化并启动所有已注册服务，然后进入事件循环。
  */
 
 #pragma once
@@ -16,22 +15,19 @@ extern "C" {
 #endif
 
 /**
- * @brief  Initialise core framework primitives
+ * @brief 初始化核心框架基础设施
  *
- * @note   Order: NVS flash → KV → memory policy → event bus → software timer.
- *         Call once, before registering services.
+ * @note 顺序：安装 cJSON/PSRAM 内存钩子 → 初始化 KV（内部初始化 NVS）
+ *       → 初始化事件总线 → 初始化软件定时器。仅调用一次，并在注册服务前调用。
  *
- * @return
- *       - ESP_OK    On success
- *       - ESP_FAIL  If a core primitive failed to initialise
+ * @return ESP_OK 成功，否则返回对应基础设施的初始化错误码
  */
 esp_err_t app_runtime_init(void);
 
 /**
- * @brief  Initialise + start all registered services, then run the event loop
+ * @brief 初始化并启动所有已注册服务，然后运行事件循环
  *
- * @note   Does not return; the calling task becomes the event-dispatch task.
- *         Register all services before calling.
+ * @note 不返回；调用方任务将成为事件派发任务。调用前须注册所有服务。
  */
 void app_runtime_run(void);
 

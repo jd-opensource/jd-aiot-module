@@ -1,13 +1,13 @@
 /*
- * iot_ota.h — report combined-firmware OTA progress/result to the xiot cloud.
- * ota_cb_t handed to joyinside_ota_start(); each transition becomes an
- * AC_SRV_OTA event sent over the shared xcp_client handle.
+ * iot_ota.h — 向 xiot 云端上报组合固件 OTA 进度和结果。
+ * 回调以 ota_cb_t 传给 joyinside_ota_start()；每次状态转换均通过共享
+ * xcp_client 句柄发送 AC_SRV_OTA 事件。
  */
 
 #ifndef __IOT_OTA_H__
 #define __IOT_OTA_H__
 
-#include "joyinside_ota.h"   /* ota_cb_t signature + OTA_STATE_* codes */
+#include "joyinside_ota.h"   /* ota_cb_t 签名和 OTA_STATE_* 状态码 */
 
 #include <stdint.h>
 
@@ -17,7 +17,7 @@
 extern "C" {
 #endif
 
-/* Parsed xiot OTA parameters (shared by the network-OTA and XMODEM-bridge paths). */
+/* 解析后的 xiot OTA 参数，由网络 OTA 和 XMODEM 桥接流程共享。 */
 #define IOT_OTA_URL_MAX_LEN            (256)
 #define IOT_OTA_VERSION_MAX_LEN        (32)
 #define IOT_OTA_TYPE_MAX_LEN           (16)
@@ -37,29 +37,30 @@ typedef struct {
 } xiot_ota_param_t;
 
 /**
- * @brief Extract OTA parameters from the FIRM_INFO combination property.
- * @note  Fills version / md5 / url / type / size / sha256 from the piids.
- * @param[in]  p      The combination property's inner prop set
- * @param[out] param  Parsed parameters
- * @return 0 on success, -1 if a required field is missing or mistyped
+ * @brief 从 FIRM_INFO 组合属性提取 OTA 参数。
+ * @note 根据 PIID 填充 version、md5、url、type、size 和 sha256；缺失字段保持原值。
+ *       version、url、type、size 或 sha256 类型错误返回 -1，MD5 类型错误仅记录日志。
+ * @param[in] p 组合属性的内部属性集合。
+ * @param[out] param 解析后的参数。
+ * @return 已出现字段均可接受时返回 0，否则返回 -1。
  */
 int xiot_check_ota_message(xiot_props_t *p, xiot_ota_param_t *param);
 
 
 /**
- * @brief OTA state callback (ota_cb_t): report one transition to the cloud.
- * @note  Runs on joyinside_ota's ota_thread. No-op if the control cloud is down.
- * @param[in] usr_data  Unused (kept for the ota_cb_t signature)
- * @param[in] ota_state OTA_STATE_IN_PROGRESS / _SUCCESS / _FAIL
- * @param[in] result    OTA_STATE_RESULT_* code (used on FAIL)
- * @param[in] percent   Download percent (used on IN_PROGRESS)
+ * @brief 上报一次 OTA 状态转换（ota_cb_t）。
+ * @note  在 joyinside_ota 的 ota_thread 中运行；控制云断开时不执行操作。
+ * @param[in] usr_data 未使用，仅保留以匹配 ota_cb_t 签名。
+ * @param[in] ota_state OTA_STATE_IN_PROGRESS、OTA_STATE_SUCCESS 或 OTA_STATE_FAIL。
+ * @param[in] result OTA_STATE_RESULT_* 状态码，仅失败时使用。
+ * @param[in] percent 下载百分比，仅进行中时使用。
  */
 void iot_ota_state_report(void *usr_data, int ota_state, int result, int percent);
 
 /**
- * @brief Set the firmware version reported on OTA success.
- * @note  Call before joyinside_ota_start(); stored in a static buffer.
- * @param[in] ver Version string (NULL clears it)
+ * @brief 设置 OTA 成功时上报的固件版本。
+ * @note  应在 joyinside_ota_start() 前调用，版本保存在静态缓冲区中。
+ * @param[in] ver 版本字符串，NULL 表示清空。
  */
 void iot_ota_set_firm_ver(const char *ver);
 

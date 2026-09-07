@@ -91,9 +91,9 @@ static void on_cloud_connect(const app_event_t *evt, void *ctx)
     }
 }
 
-/* Nearest-wake arbitration won (or bypassed), on the event-pump task.
-   Player-channel resets run first (fixed order), then the prompt is chosen
-   by connection/session state. svc_near_wake gates the raw US673 wake. */
+/* 最近唤醒仲裁胜出（或绕过仲裁），运行于事件泵任务。
+   先按固定顺序重置播放器通道，再根据连接和会话状态选择提示音；
+   svc_near_wake 负责过滤原始 US673 唤醒。 */
 static void on_near_wake_win(const app_event_t *evt, void *ctx)
 {
     /* 先处理 OTA 期间的唤醒。 */
@@ -158,7 +158,7 @@ static void on_near_wake_win(const app_event_t *evt, void *ctx)
     ai_chat_timer_tick();
 }
 
-/* Link up (event-pump task): re-handshake and send init if a wake started a turn mid-connect. */
+/* 链路建立后运行于事件泵任务；重新握手，并在唤醒期间建连时发送初始化消息。 */
 static void on_ai_cloud_connected(const app_event_t *evt, void *ctx)
 {
     /* 连接成功后重置离线提示并补齐会话握手。 */
@@ -175,7 +175,8 @@ static void on_ai_cloud_connected(const app_event_t *evt, void *ctx)
     }
 }
 
-/* 会话静默超时收尾。运行于 chat-timer worker(播放已排空),可安全阻塞写 WS/CIAS。 */
+/* 会话静默超时收尾。运行于 chat-timer 工作任务；通常等待播放排空，
+   达到排空重试上限时也可能在仍播放时强制进入，可阻塞写 WS/CIAS。 */
 static void on_chat_timeout(void)
 {
     /* 忽略 OTA 期间的会话超时。 */
@@ -189,13 +190,13 @@ static void on_chat_timeout(void)
         ai_book_resume();
     } else {
         ai_dialogue_end_session(true);
-        /* 收尾后异步播退出提示音;即使 end_session 的 play_reset 是 no-op 也能播。 */
+        /* 收尾后异步播退出提示音；即使 end_session 的 play_reset 不执行操作也能播。 */
         drv_us673_play_prompt("voice_exit.mp3");
     }
     joyinside_log_info(TAG, "AI dialog session timed out; ended");
 }
 
-/* Cloud reply finished playing (0x020d), on the event-pump task. Round-end processing. */
+/* 云端回复播放完成（0x020d）后运行于事件泵任务，处理轮次结束。 */
 static void on_reply_finished(const app_event_t *evt, void *ctx)
 {
     /* 处理回复播放完成并刷新静默窗口。 */
@@ -247,10 +248,9 @@ static void on_mcu_ota_end(const app_event_t *evt, void *ctx)
     app_event_post(APP_EVT_CLOUD_CONNECT);
 }
 
-/* Factory-reset teardown (called synchronously by app_system): stop the book
-   download, suppress reconnect, close the WS so cloud producers don't collide
-   with reset.mp3 over the play channel. Deliberately not end_session() — the
-   EXIT_WAKE_UP/OVER courtesies are pointless right before esp_restart(). */
+/* 恢复出厂收尾（由 app_system 同步调用）：停止有声书下载并禁止重连，
+   再关闭 WS，避免云端生产者与 reset.mp3 争用播放通道。
+   此处刻意不调用 end_session()：esp_restart() 前无需发送 EXIT_WAKE_UP/OVER。 */
 static void on_reset_teardown(void)
 {
     /* 停止内容生产并关闭云端链路，为恢复出厂让出播放通道。 */

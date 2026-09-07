@@ -19,7 +19,7 @@ static const char *TAG = "at_factory";
 #define FACTORY_SSID_MAX     31
 #define FACTORY_PASSWORD_MAX 63
 
-/* Wi-Fi status byte for 0x0F04; only 0..3 are produced via wifi_manager events. */
+/* 0x0F04 的 Wi-Fi 状态字节；wifi_manager 事件仅产生 0～3。 */
 typedef enum {
     FACTORY_WIFI_CONNECTED = 0,
     FACTORY_WIFI_DISCONNECTED,
@@ -29,7 +29,7 @@ typedef enum {
     FACTORY_WIFI_SSID_NOT_EXIST,
 } factory_wifi_status_t;
 
-/* idx-addressed factory prompt files (production tooling convention). */
+/* 按序号索引产测提示音文件，供产测工具使用。 */
 static const char *const PROMPT_FILES[] = {
     "I_comeon",             /* 0  */
     "I_comeon_wakeup",      /* 1  */
@@ -51,11 +51,11 @@ static const char *const PROMPT_FILES[] = {
 static svc_at_uart_factory_ops_t s_ops;
 static void                     *s_ops_ctx;
 static volatile factory_wifi_status_t s_wifi_status = FACTORY_WIFI_DISCONNECTED;
-static bool s_wifi_taken_over;   /* wifi_manager init + event cb claimed once */
+static bool s_wifi_taken_over;   /* wifi_manager 仅初始化并接管事件回调一次 */
 
+/* 保存或清空产测操作回调。 */
 void at_factory_set_ops(const svc_at_uart_factory_ops_t *ops, void *ctx)
 {
-    /* 保存或清空产测操作回调。 */
     if (ops) {
         s_ops = *ops;
     } else {
@@ -64,10 +64,9 @@ void at_factory_set_ops(const svc_at_uart_factory_ops_t *ops, void *ctx)
     s_ops_ctx = ctx;
 }
 
-/* Runs on the esp_event task; the aligned 4-byte enum store is atomic on xtensa. */
+/* 在 esp_event 任务中映射 Wi-Fi 事件；Xtensa 上对齐的四字节枚举写入具原子性。 */
 static void factory_wifi_event(wifi_manager_event_t evt, void *ctx)
 {
-    /* 将 Wi-Fi 管理事件映射为可查询的产测状态。 */
     (void)ctx;
     switch (evt) {
         case WIFI_MGR_EVT_CONNECTING:   s_wifi_status = FACTORY_WIFI_CONNECTING;    break;
@@ -79,10 +78,9 @@ static void factory_wifi_event(wifi_manager_event_t evt, void *ctx)
     }
 }
 
-/* Factory mode: stop BLE and claim wifi_manager's event callback (idempotent). */
+/* 停止 BLE 并幂等接管 wifi_manager 事件回调。 */
 static bool factory_wifi_takeover(void)
 {
-    /* 先释放蓝牙资源，再按需初始化并接管 Wi-Fi。 */
     app_event_post(APP_EVT_BLE_STOP);
     if (s_wifi_taken_over) {
         return true;
@@ -97,18 +95,18 @@ static bool factory_wifi_takeover(void)
     return true;
 }
 
+/* 启动产测网络环境并返回结果。 */
 static void handle_test_start(const uint8_t *payload, uint16_t len)
 {
-    /* 启动产测网络环境并返回结果。 */
     (void)payload;
     (void)len;
     uint8_t rsp = factory_wifi_takeover() ? FACTORY_STATUS_OK : FACTORY_STATUS_FAIL;
     drv_at_uart_raw_send(AT_CMD_FACTORY_TEST_START_RSP, &rsp, 1);
 }
 
+/* 解析产测 Wi-Fi 参数并发起连接。 */
 static void handle_write_wifi(const uint8_t *payload, uint16_t len)
 {
-    /* 解析产测 Wi-Fi 参数并发起连接。 */
     uint8_t rsp = FACTORY_STATUS_OK;
     char ssid[FACTORY_SSID_MAX + 1] = {0};
     char password[FACTORY_PASSWORD_MAX + 1] = {0};
@@ -149,27 +147,27 @@ out:
     drv_at_uart_raw_send(AT_CMD_FACTORY_WRITE_WIFI_RSP, &rsp, 1);
 }
 
+/* 返回产测固件版本。 */
 static void handle_read_version(const uint8_t *payload, uint16_t len)
 {
-    /* 返回产测固件版本。 */
     (void)payload;
     (void)len;
     const char *ver = FIRM_VERSION;
     drv_at_uart_raw_send(AT_CMD_FACTORY_READ_VERSION_RSP, (const uint8_t *)ver, (uint16_t)strlen(ver));
 }
 
+/* 返回当前产测 Wi-Fi 状态。 */
 static void handle_read_wifi_status(const uint8_t *payload, uint16_t len)
 {
-    /* 返回当前产测 Wi-Fi 状态。 */
     (void)payload;
     (void)len;
     uint8_t st = (uint8_t)s_wifi_status;
     drv_at_uart_raw_send(AT_CMD_FACTORY_READ_WIFI_STATUS_RSP, &st, 1);
 }
 
+/* 扫描目标热点并返回信号强度。 */
 static void handle_rapid_test(const uint8_t *payload, uint16_t len)
 {
-    /* 扫描目标热点并返回信号强度。 */
     int8_t rssi = 0;
     if (payload && len > 0) {
         char ssid[FACTORY_SSID_MAX + 2] = {0};
@@ -187,9 +185,9 @@ static void handle_rapid_test(const uint8_t *payload, uint16_t len)
     drv_at_uart_raw_send(AT_CMD_FACTORY_RAPID_TEST_RSP, &out, 1);
 }
 
+/* 校验并执行产测音频模式。 */
 static void handle_audio_test(const uint8_t *payload, uint16_t len)
 {
-    /* 校验并执行产测音频模式。 */
     uint8_t mode = (payload && len >= 1) ? payload[0] : 0;
     if (mode > 3 || !s_ops.factory_audio) {
         uint8_t rsp = FACTORY_STATUS_FAIL;
@@ -203,9 +201,9 @@ static void handle_audio_test(const uint8_t *payload, uint16_t len)
     s_ops.factory_audio((int)mode, s_ops_ctx);
 }
 
+/* 校验序号并播放对应产测提示音。 */
 static void handle_play_prompt(const uint8_t *payload, uint16_t len)
 {
-    /* 校验序号并播放对应产测提示音。 */
     const int prompt_num = sizeof(PROMPT_FILES) / sizeof(PROMPT_FILES[0]);
     /* 按大端序解析提示音索引并校验回调。 */
     int idx = (payload && len == 2) ? ((int)payload[0] << 8 | payload[1]) : -1;
@@ -225,9 +223,9 @@ static void handle_play_prompt(const uint8_t *payload, uint16_t len)
     drv_at_uart_raw_send(AT_CMD_FACTORY_PLAY_PROMPT_RSP, &rsp, 1);
 }
 
+/* 将后续串口数据切换为 US673 透传。 */
 static void handle_passthrough(const uint8_t *payload, uint16_t len)
 {
-    /* 将后续串口数据切换为 US673 透传。 */
     (void)payload;
     (void)len;
     /* 切换后字节流直接承载 CIAS，不再发送 AT 响应。 */
@@ -236,9 +234,9 @@ static void handle_passthrough(const uint8_t *payload, uint16_t len)
     }
 }
 
+/* 校验并设置产测对话模式。 */
 static void handle_set_dialogue_mode(const uint8_t *payload, uint16_t len)
 {
-    /* 校验并设置产测对话模式。 */
     uint8_t rsp = FACTORY_STATUS_OK;
     /* 缺少载荷时置为失败值，避免误切换单双工模式。 */
     uint8_t mode = (payload && len >= 1) ? payload[0] : 0xFF;
@@ -252,6 +250,7 @@ static void handle_set_dialogue_mode(const uint8_t *payload, uint16_t len)
     drv_at_uart_raw_send(AT_CMD_FACTORY_SET_DIALOGUE_MODE_RSP, &rsp, 1);
 }
 
+/* 定义产测命令处理回调签名。 */
 typedef void (*at_factory_fn_t)(const uint8_t *payload, uint16_t len);
 
 typedef struct {
@@ -271,9 +270,9 @@ static const at_factory_entry_t s_factory_table[] = {
     {AT_CMD_US673_PASSTHROUGH,         handle_passthrough      },
 };
 
+/* 查表分发产测 AT 命令。 */
 void at_factory_dispatch(uint16_t action_id, const uint8_t *payload, uint16_t len)
 {
-    /* 查表分发产测 AT 命令。 */
     for (size_t i = 0; i < sizeof(s_factory_table) / sizeof(s_factory_table[0]); i++) {
         if (s_factory_table[i].req_id == action_id) {
             s_factory_table[i].handler(payload, len);

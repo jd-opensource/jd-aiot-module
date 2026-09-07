@@ -42,6 +42,7 @@ static app_system_ctx_t s_sys = {
     .first_boot = false,
 };
 
+/* 更新系统状态并发布状态变化事件。 */
 static void sys_set_state(app_system_ctx_t *c, app_sys_state_t next)
 {
     /* 状态变化时同步通知串口服务。 */
@@ -53,6 +54,7 @@ static void sys_set_state(app_system_ctx_t *c, app_sys_state_t next)
     }
 }
 
+/* 关闭本轮 NTP 云连接门禁。 */
 static void sys_cancel_ntp_gate(app_system_ctx_t *c)
 {
     c->ntp_gate_armed = false;
@@ -61,6 +63,7 @@ static void sys_cancel_ntp_gate(app_system_ctx_t *c)
     }
 }
 
+/* 检查设备身份并更新等待状态。 */
 static void on_info_check(const app_event_t *evt, void *ctx)
 {
     /* 身份缺失时进入等待串口信息状态。 */
@@ -73,6 +76,7 @@ static void on_info_check(const app_event_t *evt, void *ctx)
     }
 }
 
+/* 处理 Wi-Fi 连接开始事件。 */
 static void on_wifi_connect_start(const app_event_t *evt, void *ctx)
 {
     (void)evt;
@@ -83,6 +87,7 @@ static void on_wifi_connect_start(const app_event_t *evt, void *ctx)
     }
 }
 
+/* 处理 Wi-Fi 不可用事件并回退状态。 */
 static void on_wifi_not_ready(const app_event_t *evt, void *ctx)
 {
     /* 真实网络不可用时回到等待 Wi-Fi 状态。 */
@@ -94,6 +99,7 @@ static void on_wifi_not_ready(const app_event_t *evt, void *ctx)
     sys_set_state(c, APP_SYS_CONFIGED_NOT_WIFI);
 }
 
+/* 处理 BLE 配网启动事件。 */
 static void on_ble_start(const app_event_t *evt, void *ctx)
 {
     (void)evt;
@@ -129,6 +135,7 @@ static void on_ntp_gate_timeout(void *arg)
     release_cloud_connect(c);
 }
 
+/* 处理网络就绪事件并开启云连接门禁。 */
 static void on_net_ready(const app_event_t *evt, void *ctx)
 {
     (void)evt;
@@ -163,6 +170,7 @@ static void on_net_ready(const app_event_t *evt, void *ctx)
     }
 }
 
+/* 校验 NTP 同步事件并释放云连接门禁。 */
 static void on_ntp_synced(const app_event_t *evt, void *ctx)
 {
     /* 校验同步时间后释放云连接门禁。 */
@@ -192,6 +200,7 @@ static void on_ntp_synced(const app_event_t *evt, void *ctx)
     }
 }
 
+/* 处理云连接请求并更新等待状态。 */
 static void on_cloud_connect(const app_event_t *evt, void *ctx)
 {
     /* 两路云均离线时进入云未连接状态。 */
@@ -204,6 +213,7 @@ static void on_cloud_connect(const app_event_t *evt, void *ctx)
     }
 }
 
+/* 记录语音唤醒事件。 */
 static void on_wakeup(const app_event_t *evt, void *ctx)
 {
     /* 记录 US673 唤醒事件，后续阶段接入对话流程。 */
@@ -230,6 +240,7 @@ static void sys_cloud_lower(app_system_ctx_t *c)
     }
 }
 
+/* 记录 AI 云上线并提升系统状态。 */
 static void on_ai_cloud_connected(const app_event_t *evt, void *ctx)
 {
     /* 无 Wi-Fi 时忽略迟到事件，等待配置时仅保留连接事实。 */
@@ -242,6 +253,7 @@ static void on_ai_cloud_connected(const app_event_t *evt, void *ctx)
     sys_cloud_lift(c);
 }
 
+/* 记录 AI 云离线并回退系统状态。 */
 static void on_ai_cloud_down(const app_event_t *evt, void *ctx)
 {
     /* 记录 AI 云离线并重新评估系统状态。 */
@@ -251,6 +263,7 @@ static void on_ai_cloud_down(const app_event_t *evt, void *ctx)
     sys_cloud_lower(c);
 }
 
+/* 记录控制云上线并提升系统状态。 */
 static void on_iot_cloud_connected(const app_event_t *evt, void *ctx)
 {
     /* 无 Wi-Fi 时忽略迟到事件，等待配置时仅保留连接事实。 */
@@ -263,6 +276,7 @@ static void on_iot_cloud_connected(const app_event_t *evt, void *ctx)
     sys_cloud_lift(c);
 }
 
+/* 记录控制云离线并回退系统状态。 */
 static void on_iot_cloud_disconnected(const app_event_t *evt, void *ctx)
 {
     /* 记录控制云离线并重新评估系统状态。 */
@@ -272,6 +286,7 @@ static void on_iot_cloud_disconnected(const app_event_t *evt, void *ctx)
     sys_cloud_lower(c);
 }
 
+/* 处理系统重启事件。 */
 static void on_reboot(const app_event_t *evt, void *ctx)
 {
     /* 收到重启事件后立即复位芯片。 */
@@ -281,6 +296,7 @@ static void on_reboot(const app_event_t *evt, void *ctx)
     esp_restart();
 }
 
+/* 清除配网身份并执行恢复出厂重启。 */
 static void on_factory_reset(const app_event_t *evt, void *ctx)
 {
     /* 清除设备身份并在提示完成后重启。 */
@@ -310,6 +326,7 @@ static void on_factory_reset(const app_event_t *evt, void *ctx)
     esp_restart();
 }
 
+/* 关闭协处理器并进入深度睡眠。 */
 static void on_sleep(const app_event_t *evt, void *ctx)
 {
     /* 等待响应发送完成，再断电并进入 IO2 唤醒的深度睡眠。 */
@@ -327,6 +344,7 @@ static void on_sleep(const app_event_t *evt, void *ctx)
     esp_deep_sleep_start();  /* 进入后不返回 */
 }
 
+/* 初始化系统状态机及 NTP 门禁定时器。 */
 static esp_err_t app_system_init(void *ctx)
 {
     /* 订阅系统状态机处理的全部应用事件。 */
@@ -365,6 +383,7 @@ static esp_err_t app_system_init(void *ctx)
     return ESP_OK;
 }
 
+/* 启动系统状态机的设备信息检查。 */
 static esp_err_t app_system_start(void *ctx)
 {
     /* 启动后触发设备信息检查。 */
@@ -381,24 +400,28 @@ static const app_service_t s_service = {
     .ctx = &s_sys,
 };
 
+/* 返回系统服务生命周期描述符。 */
 const app_service_t *app_system_service(void)
 {
     /* 返回系统服务注册信息。 */
     return &s_service;
 }
 
+/* 返回当前设备主状态。 */
 app_sys_state_t app_system_get_state(void)
 {
     /* 返回当前系统状态。 */
     return s_sys.state;
 }
 
+/* 注册恢复出厂前的业务收尾回调。 */
 void app_system_set_reset_teardown(void (*teardown)(void))
 {
     /* 注册恢复出厂前的业务收尾回调。 */
     s_sys.reset_teardown = teardown;
 }
 
+/* 注册恢复出厂前的对端通知回调。 */
 void app_system_set_reset_notify(void (*notify)(void))
 {
     /* 注册恢复出厂前的对端通知回调。 */

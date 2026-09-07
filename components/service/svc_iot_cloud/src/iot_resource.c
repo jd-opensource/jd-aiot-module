@@ -23,9 +23,9 @@ typedef struct {
     bool md5_initialized;
 } download_ctx_t;
 
+/* 接收下载分片，写入指定偏移并累计摘要和进度。 */
 static int download_recv_cb(void *param, unsigned char *buf, int len, int offset, int content_length)
 {
-    /* 校验下载上下文、文件大小和写入位置。 */
     download_ctx_t *ctx = (download_ctx_t *)param;
     if (!ctx || ctx->file_fd < 0) {
         return -1;
@@ -57,9 +57,9 @@ static int download_recv_cb(void *param, unsigned char *buf, int len, int offset
     return 0;
 }
 
+/* 删除指定文件，并区分已删除、不存在和失败。 */
 int spiffs_delete_if_exist(const char *file_path)
 {
-    /* 检查并删除指定文件，区分不存在与删除失败。 */
     struct stat st;
     if (file_path == NULL) {
         return -1;
@@ -76,9 +76,9 @@ int spiffs_delete_if_exist(const char *file_path)
     return 0;
 }
 
+/* 同步下载文件，并在提供 32 字符摘要时校验 MD5。 */
 int file_download(const char *url, const char *file_path, int file_size, const char *md5)
 {
-    /* 校验下载参数并初始化文件上下文。 */
     if (url == NULL || file_path == NULL || md5 == NULL) {
         joyinside_log_err(TAG, "Invalid param");
         return -1;

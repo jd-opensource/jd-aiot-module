@@ -1,6 +1,6 @@
 /*
- * svc_audio.h — audio service: owns the US673 driver and prompt playback.
- * Bridges US673 to the event bus: wake reports -> APP_EVT_WAKEUP, prompt playback.
+ * svc_audio.h — 音频服务，负责管理 US673 驱动与提示音播放。
+ * 将 US673 接入事件总线：唤醒上报转换为 APP_EVT_WAKEUP，并处理提示音播放。
  */
 
 #pragma once
@@ -12,9 +12,9 @@ extern "C" {
 #endif
 
 /**
- * @brief  Get this service's lifecycle descriptor for registration
+ * @brief 获取用于注册的音频服务生命周期描述符。
  *
- * @return Non-NULL pointer to a static descriptor
+ * @return 指向静态描述符的非空指针。
  */
 const app_service_t *svc_audio_service(void);
 

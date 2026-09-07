@@ -1,6 +1,6 @@
 /*
- * object_model.h — JD xiot object-model service/property/action id map.
- * siid/piid/aiid/eiid numbers are the wire contract with the JD cloud.
+ * object_model.h — 京东 xiot 物模型服务、属性、动作及事件标识映射。
+ * siid/piid/aiid/eiid 数值是与京东云通信的线协议约定。
  */
 
 #ifndef __OBJECT_MODEL_H__
@@ -19,17 +19,17 @@
 #define AC_PIID_RSSI                (4)
 
 #define AC_SRV_OTA                  (5)
-#define AC_PIID_PROTOCOL            (1)     // string
+#define AC_PIID_PROTOCOL            (1)     // 字符串
 #define AC_PIID_PROGRESS            (2)     // u8
-#define AC_PIID_MD5                 (3)     // string
-#define AC_PIID_SHA256              (4)     // string
-#define AC_PIID_UPDATE_FIRM         (5)     // string
-#define AC_PIID_URL                 (6)     // string
-#define AC_PIID_FIRM_INFO           (7)     // combine
+#define AC_PIID_MD5                 (3)     // 字符串
+#define AC_PIID_SHA256              (4)     // 字符串
+#define AC_PIID_UPDATE_FIRM         (5)     // 字符串
+#define AC_PIID_URL                 (6)     // 字符串
+#define AC_PIID_FIRM_INFO           (7)     // 组合值
 #define AC_PIID_OTA_CODE            (8)     // u8
-#define AC_PIID_FIRMWARE_TYPE       (9)     // string
+#define AC_PIID_FIRMWARE_TYPE       (9)     // 字符串
 #define AC_PIID_FILE_SIZE           (10)    // u32
-#define AC_PIID_OTA_DID             (11)    // string
+#define AC_PIID_OTA_DID             (11)    // 字符串
 
 #define XIOT_SRV_TIMER                  (6)
 #define XIOT_PIID_TIME                  (1)

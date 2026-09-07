@@ -21,7 +21,7 @@
 
 static const char *TAG = "iot_us673_ota";
 
-/* CIAS OTA protocol commands (0x05xx range; wire contract with US673). */
+/* CIAS OTA 协议命令（0x05xx 范围，与 US673 的线协议约定）。 */
 #define CIAS_CMD_OTA_START         0x0501
 #define CIAS_CMD_OTA_DATA          0x0502
 #define CIAS_CMD_OTA_SUCESS        0x0503
@@ -30,21 +30,21 @@ static const char *TAG = "iot_us673_ota";
 #define CIAS_CMD_OTA_DATA_OK       0x0514
 #define CIAS_CMD_OTA_DATA_FINISH   0x0515
 
-/* Payload = seq(4B) + data must fit the CIAS wire cap (DRV_US673_FEED_MAX_LEN = 1024). */
+/* 载荷由 seq（4 字节）和数据组成，须符合 CIAS 线协议上限（DRV_US673_FEED_MAX_LEN = 1024）。 */
 #define CIAS_OTA_PKT_SIZE          1020
-#define CIAS_OTA_MAX_RETRY         100      /* per-packet retries */
-#define CIAS_OTA_RESP_TIMEOUT_MS   5000     /* per-frame response timeout */
-#define CIAS_OTA_FINISH_TIMEOUT_MS 120000   /* final commit confirmation timeout */
+#define CIAS_OTA_MAX_RETRY         100      /* 单包重试次数 */
+#define CIAS_OTA_RESP_TIMEOUT_MS   5000     /* 单帧响应超时 */
+#define CIAS_OTA_FINISH_TIMEOUT_MS 120000   /* 最终提交确认超时 */
 
 static struct {
     bool running;
     uint32_t mcu_size;
     const esp_partition_t *mcu_part;
     TaskHandle_t task_handle;
-    int result;                  /* 0 = success, -1 = fail */
+    int result;                  /* 0 表示成功，-1 表示失败 */
 } _g;
 
-/* OTA response queue: US673 acks carry at most seq(4B). */
+/* OTA 响应队列：US673 应答最多携带 seq（4 字节）。 */
 typedef struct {
     uint16_t cmd;
     uint16_t len;
@@ -53,7 +53,7 @@ typedef struct {
 
 static QueueHandle_t _resp_queue;
 
-/* Registered with drv_us673 (RX task context): enqueue OTA acks for wait_resp. */
+/* 注册到 drv_us673，在 RX 任务上下文中将 OTA 应答送入 wait_resp 队列。 */
 static void iot_us673_ota_on_rx_frame(uint16_t cmd, const uint8_t *data, uint16_t len, void *ctx)
 {
     /* 过滤 OTA 应答并投递到响应队列。 */

@@ -1,6 +1,6 @@
 /*
- * ai_outbound.c — outbound AI dialog session messages. See ai_outbound.h.
- * Frames go out via the ai_ws_client send contract (internally serialised).
+ * ai_outbound.c — AI 对话会话出站消息，接口见 ai_outbound.h。
+ * 帧通过 ai_ws_client 的内部串行发送接口发出。
  */
 
 #include "ai_outbound.h"
@@ -12,21 +12,21 @@
 #include "esp_random.h"
 
 #include "app_mem.h"
-#include "joyinside_time.h"   /* joyinside_get_timestamp_ms: AUDIO_BOOK "t" field is a long (ms epoch) */
-#include "joyinside_jwt.h"    /* joyinside_jwt_hs256: deviceToken JWT for the session init */
-#include "svc_dev_info.h"     /* did / botid / device_token KV */
+#include "joyinside_time.h"   /* joyinside_get_timestamp_ms：AUDIO_BOOK 的 "t" 字段为毫秒级长整型纪元时间 */
+#include "joyinside_jwt.h"    /* joyinside_jwt_hs256：生成会话初始化所需的 deviceToken JWT */
+#include "svc_dev_info.h"     /* did / botid / device_token 键值 */
 #include "ai_ws_client.h"
 
 static const char *TAG = "ai_outbound";
 
 #define AI_OUTBOUND_JSON_MAX   (4 * 1024)
-#define AI_OUTBOUND_MID_LEN    32          /* 16 random bytes -> 32 hex chars */
+#define AI_OUTBOUND_MID_LEN    32          /* 16 个随机字节编码为 32 个十六进制字符 */
 
-/* Written per session_begin; read by send_interrupt and the book keepalive
-   worker. Concurrent reads may see a spliced mid (rejected ping, self-healing),
-   never an out-of-bounds read. */
+/* 每次 session_begin 写入；中断、TTS、有声书播控和保活路径均可能读取。
+ * 并发读取可能获得拼接的 MID，导致对应控制消息使用错误会话标识，但不会越界。 */
 static char s_mid[AI_OUTBOUND_MID_LEN + 1];
 
+/* 生成当前会话使用的随机十六进制 MID。 */
 static void mid_generate(void)
 {
     /* 生成会话消息使用的随机十六进制 MID。 */
@@ -39,6 +39,7 @@ static void mid_generate(void)
     s_mid[AI_OUTBOUND_MID_LEN] = '\0';
 }
 
+/* 开始新会话并发送初始化事件。 */
 esp_err_t ai_outbound_session_begin(void)
 {
     /* 生成新会话 MID 并分配初始化报文。 */
@@ -118,6 +119,7 @@ esp_err_t ai_outbound_session_begin(void)
     return err;
 }
 
+/* 通知云端结束音频并打断当前会话。 */
 esp_err_t ai_outbound_send_interrupt(void)
 {
     /* 尽力通知云端结束当前音频，失败不阻塞打断。 */
@@ -150,6 +152,7 @@ esp_err_t ai_outbound_send_interrupt(void)
     return err;
 }
 
+/* 请求云端在当前会话中合成并播报文本。 */
 esp_err_t ai_outbound_text_to_speech(const char *text)
 {
     /* 校验文本、会话状态和长度。 */
@@ -192,8 +195,9 @@ esp_err_t ai_outbound_text_to_speech(const char *text)
     return err;
 }
 
-/* ── Audiobook up-link events (AUDIO_BOOK) ─────────────────────────────────── */
+/* ── 有声书上行事件（AUDIO_BOOK）─────────────────────────────────────── */
 
+/* 上报有声书章节开始播放。 */
 esp_err_t ai_outbound_book_play(const char *book_id, const char *chapter_id)
 {
     /* 校验书籍标识和会话状态。 */
@@ -223,6 +227,7 @@ esp_err_t ai_outbound_book_play(const char *book_id, const char *chapter_id)
     return err;
 }
 
+/* 上报有声书章节停止播放及进度。 */
 esp_err_t ai_outbound_book_stop(const char *book_id, const char *chapter_id, int progress, bool finish)
 {
     /* 校验书籍标识和会话状态。 */
@@ -252,6 +257,7 @@ esp_err_t ai_outbound_book_stop(const char *book_id, const char *chapter_id, int
     return err;
 }
 
+/* 发送有声书会话保活事件。 */
 esp_err_t ai_outbound_book_ping(void)
 {
     /* 校验会话状态并发送有声书保活事件。 */

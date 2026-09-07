@@ -17,25 +17,24 @@
 #include "svc_dev_info.h"
 #include "at_uart_service.h"
 #include "drv_at_uart.h"
-#include "xmodem.h"          /* joyinside_calculate_file_crc32 */
+#include "xmodem.h"          /* joyinside_calculate_file_crc32 声明 */
 #include "xmodem_transmitter.h" /* 流式块源返回状态 */
-#include "http_util.h"       /* streaming download */
+#include "http_util.h"       /* 流式下载 */
 #include "mbedtls/md5.h"
 #include "at_cmd_ids.h"
 
-#include "iot_ota.h"         /* xiot_ota_param_t, iot_ota_state_report, OTA_STATE_* */
-#include "iot_spec.h"        /* iot_spec_arm_notify_all */
-#include "joyinside_ota.h"         /* OTA_STATE_* codes */
+#include "iot_ota.h"         /* xiot_ota_param_t、iot_ota_state_report、OTA_STATE_* */
+#include "iot_spec.h"        /* iot_spec_arm_notify_all 声明 */
+#include "joyinside_ota.h"         /* OTA_STATE_* 状态码 */
 
 static const char *TAG = "iot_xmodem_ota";
 
-/* True across the whole logical MCU OTA; guards a second OTA / file delete.
-   Set by the xcp worker (check-then-set is race-free on that single thread);
-   cleared by the handshake callback, the transfer-end callback (RX task) or
-   the streaming download worker when it aborts. Worker cleanup must confirm
-   it still owns s_stream before clearing a later session. */
+/* 覆盖完整 MCU OTA 生命周期，防止重复 OTA 或删除文件。
+   本地或流式 OTA 调度任务置位；握手回调、RX 任务中的传输结束回调或流式下载任务
+   异常退出时清除。任务清理前须确认仍持有 s_stream，避免误清后续会话。 */
 static volatile bool s_running;
 
+/* 查询是否存在活跃流式会话。 */
 static bool stream_is_active(void);
 
 static void mcu_ota_end(void)
@@ -55,7 +54,7 @@ bool iot_xmodem_ota_is_running(void)
 
 #define WRITE_OTA_START_RSP_TIMEOUT_MS  400
 
-/* Big-endian pack (AT command set wire byte order). */
+/* 按 AT 命令集线协议的大端序打包。 */
 #define PUT_U32_BE(buf, off, val)                          \
     do {                                                   \
         (buf)[(off)++] = (uint8_t)(((val) >> 24) & 0xFF);  \
@@ -64,50 +63,46 @@ bool iot_xmodem_ota_is_running(void)
         (buf)[(off)++] = (uint8_t)((val) & 0xFF);          \
     } while (0)
 
-/* ── upgrade passthrough (streaming) ──────────────────────────────────────
- * Firmware > 1M cannot be staged in the /mcu partition, so the download and
- * the XMODEM push run concurrently: the download worker (its own task) pulls
- * HTTP chunks into a PSRAM ring, and the UART1 RX task (XMODEM transmitter)
- * drains blocks from the ring as the external host ACKs them. XMODEM-1K
- * (1024-byte blocks) is used so the larger image pushes faster.
+/* ── 升级透传（流式） ──────────────────────────────────────────────────────
+ * 大于 1M 的固件无法暂存于 /mcu 分区，因此下载和 XMODEM 推送并行：下载任务
+ * 将 HTTP 数据块写入 PSRAM 环形缓冲，UART1 RX 任务中的 XMODEM 发送器在外部主机
+ * ACK 后从环形缓冲取块。采用 XMODEM-1K（1024 字节块）以提高大镜像发送速度。
  *
- * Lifecycle: the xcp worker creates the ctx (stream_start) and publishes it in
- * s_stream; the download worker OWNS it and frees it at its exit. Teardown is
- * always triggered by setting ctx->abort (handshake reject, transfer end,
- * download failure, host never requesting) — the worker notices within its
- * poll/recv bounds and frees. s_stream_lock serialises publish/unpublish and
- * the RX task's ctx use in the handshake.
+ * 生命周期：mcu_stream 调度任务在 stream_start 中创建上下文并发布至 s_stream；下载任务
+ * 持有并在退出时释放。握手拒绝、传输结束、下载失败或主机未请求时均通过设置
+ * ctx->abort 触发清理，下载任务会在轮询或接收时限内发现并释放。s_stream_lock
+ * 串行化会话发布、撤销及 RX 任务握手期间的上下文访问。
  */
 
-/* Ring 大一点: 下载远快于 115200 推送, 缓冲即"下载超前量", 也是 TCP 空闲期的间隔;
+/* 环形缓冲较大：下载远快于 115200 推送，缓冲即“下载超前量”，也是 TCP 空闲期的间隔；
    512KB ≈ 45s 推送余量, 给下载失败重连/续传留窗口。 */
-#define STREAM_RING_SIZE         (512 * 1024)  /* PSRAM ring between download and UART */
-#define STREAM_RING_SIZE_FALLBACK (64 * 1024)  /* OOM 时降级 */
-#define STREAM_BLOCK_SIZE        1024          /* XMODEM-1K block for >1M firmware */
-#define STREAM_PUSH_TIMEOUT_MS   30000         /* producer: ring full this long -> abort */
-#define STREAM_NO_REQUEST_MS     30000         /* downloaded but host never requested -> abort */
+#define STREAM_RING_SIZE         (512 * 1024)  /* 下载与 UART 间的 PSRAM 环形缓冲 */
+#define STREAM_RING_SIZE_FALLBACK (64 * 1024)  /* 内存不足时降级 */
+#define STREAM_BLOCK_SIZE        1024          /* 大于 1M 固件使用 XMODEM-1K 块 */
+#define STREAM_PUSH_TIMEOUT_MS   30000         /* 生产端：环满持续该时长则中止 */
+#define STREAM_NO_REQUEST_MS     30000         /* 下载完成后主机超时未请求则中止 */
 #define STREAM_DL_MAX_RETRY      8             /* 下载失败重试次数 (断点续传) */
 #define STREAM_DL_RETRY_DELAY_MS 1000          /* 重试间隔 */
 
 typedef struct {
-    xiot_ota_param_t params;       /* snapshot of the OTA action (url/ver/md5/size) */
-    uint8_t         *ring;         /* PSRAM ring buffer */
+    xiot_ota_param_t params;       /* OTA 动作参数快照（url/ver/md5/size） */
+    uint8_t         *ring;         /* PSRAM 环形缓冲 */
     size_t           ring_size;
-    size_t           head;         /* producer index */
-    size_t           tail;         /* consumer index */
-    size_t           count;        /* bytes in ring */
-    size_t           delivered;    /* bytes handed to the XMODEM transmitter (RX task only) */
-    SemaphoreHandle_t lock;        /* ring index/count guard */
-    SemaphoreHandle_t data_sem;    /* producer -> consumer: data or state changed */
-    SemaphoreHandle_t space_sem;   /* consumer -> producer: ring space freed */
+    size_t           head;         /* 生产端索引 */
+    size_t           tail;         /* 消费端索引 */
+    size_t           count;        /* 环形缓冲内字节数 */
+    size_t           delivered;    /* 已交给 XMODEM 发送器的字节数，仅 RX 任务访问 */
+    SemaphoreHandle_t lock;        /* 保护环形缓冲索引和计数 */
+    SemaphoreHandle_t data_sem;    /* 生产端通知消费端数据或状态变化 */
+    SemaphoreHandle_t space_sem;   /* 消费端通知生产端空间已释放 */
     volatile bool     download_done;
     volatile bool     download_ok;
-    volatile bool     abort;       /* teardown requested; worker frees the ctx */
-    volatile bool     transfer_started;  /* READ_OTA_START served and committed */
+    volatile bool     abort;       /* 请求清理，由下载任务释放上下文 */
+    volatile bool     transfer_started;  /* 已响应并提交 READ_OTA_START */
     uint32_t          dl_range_start;   /* 本次下载请求的起始偏移 (0=全量, >0=Range 续传) */
     uint32_t          skip;        /* 全量重下时丢弃的前缀字节数 (= 已推送 delivered) */
     bool              range_unsupported; /* 服务器已明确忽略 Range */
-    uint32_t          crc;         /* running CRC32 (init 0xFFFFFFFF, final ^0xFFFFFFFF) */
+    uint32_t          crc;         /* 运行中 CRC32，初值 0xFFFFFFFF，最终异或 0xFFFFFFFF */
     /* 最近一块的副本: XMODEM 主机 NACK / ACK 超时会重试同一块 (再次 get_block 同偏移)。
        环形缓冲是流式的, 已 pop 的数据无法重取, 所以必须缓存副本供重试, 否则重试时
        数据错位 -> CRC 必错 -> 5 次重试后 CAN 中止, 一次噪声就整场升级失败。 */
@@ -119,7 +114,7 @@ typedef struct {
     TaskHandle_t      task;
 } mcu_stream_ctx_t;
 
-/* Active streaming session (NULL when none). Guarded by s_stream_lock. */
+/* 活跃流式会话；无会话时为 NULL，由 s_stream_lock 保护。 */
 static SemaphoreHandle_t s_stream_lock;
 static mcu_stream_ctx_t *s_stream;
 
@@ -138,7 +133,7 @@ static void stream_cancel(void)
     xSemaphoreGive(s_stream_lock);
 }
 
-/* True while a streaming session is published (lock-protected read). */
+/* 加锁检查是否已发布流式会话。 */
 static bool stream_is_active(void)
 {
     /* 加锁读取流式会话是否存在。 */
@@ -149,9 +144,9 @@ static bool stream_is_active(void)
     return active;
 }
 
-/* ── ring ───────────────────────────────────────────────────────────────── */
+/* ── 环形缓冲 ───────────────────────────────────────────────────────────── */
 
-/* Push len bytes; blocks (polling abort) while the ring is full. 0 ok, -1 abort/timeout. */
+/* 写入 len 字节；环满时轮询中止状态并阻塞。成功返回 0，中止或超时返回 -1。 */
 static int stream_ring_push(mcu_stream_ctx_t *c, const uint8_t *data, size_t len)
 {
     /* 等待足够空间或中止、超时。 */
@@ -183,9 +178,9 @@ static int stream_ring_push(mcu_stream_ctx_t *c, const uint8_t *data, size_t len
     return 0;
 }
 
-/* 清空环形缓冲。续传/重下前必须调用: ring 里残留的是旧下载的数据, 不清空的话
-   消费端先消费残留、再消费续传推入的同一段数据 -> 接收端把一段写两次 ->
-   固件内容错位 (实测: 16MB 固件续传后插入 473KB 重复段, 尾部全错位)。 */
+/* 清空环形缓冲。续传或重下前必须调用：缓冲内残留的是旧下载数据，不清空会导致
+   消费端先消费残留，再消费续传推入的同一段数据，使接收端重复写入并造成固件错位
+   （实测 16MB 固件续传后插入 473KB 重复段，尾部随之错位）。 */
 static void stream_ring_reset(mcu_stream_ctx_t *c)
 {
     /* 清空重试前的旧下载数据。 */
@@ -251,7 +246,7 @@ static int stream_get_block(uint32_t offset, uint8_t *buffer, size_t len, void *
     return XMODEM_BLOCK_READY;
 }
 
-/* ── download worker (owns and frees the ctx) ───────────────────────────── */
+/* ── 下载任务（持有并释放上下文） ────────────────────────────────────────── */
 
 static int stream_recv_cb(void *param, unsigned char *buf, int len, int offset, int content_length)
 {
@@ -441,7 +436,7 @@ static void stream_download_task(void *arg)
     vTaskDelete(NULL);
 }
 
-/* ── us -> host: announce an available MCU firmware (WRITE_OTA_START) ──────── */
+/* ── 本机向主机通知 MCU 固件可用（WRITE_OTA_START） ─────────────────────── */
 
 static void write_ota_start_rsp(const uint8_t *payload, uint16_t len, void *user_data)
 {
@@ -506,7 +501,7 @@ int iot_xmodem_ota_start_at_protocol(void *user_data)
     return 0;
 }
 
-/* ── upgrade passthrough: stream_start ──────────────────────────────────── */
+/* ── 升级透传：启动流式会话 ─────────────────────────────────────────────── */
 
 static void stream_ctx_free(mcu_stream_ctx_t *c)
 {
@@ -645,9 +640,9 @@ int iot_xmodem_ota_stream_start(void *user_data)
     return 0;
 }
 
-/* ── host -> us: serve the image over XMODEM (READ_OTA_START) ──────────────── */
+/* ── 主机向本机请求通过 XMODEM 发送镜像（READ_OTA_START） ───────────────── */
 
-/* Terminal failure: tell the host the start failed, report OTA failure to the cloud, clear flag. */
+/* 终态失败处理：通知主机启动失败，向云端报告 OTA 失败并清除标志。 */
 static void read_ota_fail(void)
 {
     /* 向主机及云端报告启动失败并终止流式会话。 */
@@ -770,7 +765,7 @@ static void on_read_ota_start(uint16_t action_id, const uint8_t *payload, uint16
     app_mem_free(param);
 }
 
-/* ── transfer completion -> report to cloud ───────────────────────────────── */
+/* ── 传输完成后向云端报告 ───────────────────────────────────────────────── */
 
 static void on_xmodem_done(bool success, void *ctx)
 {

@@ -1,20 +1,20 @@
 /*
- * app_task_prio.h — single source of truth for task scheduling (priority /
- * core affinity / stack size named here instead of scattered literals).
+ * app_task_prio.h — 任务调度参数的唯一来源，优先级、核心亲和性和栈大小
+ * 在此命名，避免散落字面量。
  *
- * PRIORITY MAP (higher = higher priority; SMP 2 cores)
- *   9  CIAS_TX / AI_SEND   UART egress + WS uplink: must not be starved
- *   8  CIAS_RX             US673 frame ingress
+ * 优先级表（数值越大优先级越高；SMP 双核）
+ *   9  CIAS_TX / AI_SEND   UART 发送 + WS 上行：不得饥饿
+ *   8  CIAS_RX             US673 帧接收
  *   5  WS_CLIENT / BOOK_PING
- *   4  BOOK                below WS_CLIENT so book download never starves keepalive
- *   3  TIMER_SCHED         device-timer worker
- *   1  EVENT_PUMP          main control task (app_main)
+ *   4  BOOK                低于 WS_CLIENT，避免有声书下载阻塞保活
+ *   3  TIMER_SCHED         设备定时器工作任务
+ *   1  EVENT_PUMP          主控制任务（app_main）
  *
- * LOAD-BEARING INVARIANT: BOOK(4) < WS_CLIENT(5) == BOOK_PING(5) — do not
- * reorder without re-reading the rationale.
+ * 关键不变量：BOOK(4) < WS_CLIENT(5) == BOOK_PING(5)，
+ * 未重新核对设计依据前不得调整顺序。
  *
- * CORE AFFINITY: CIAS RX/TX pinned to core 1 (US673 UART timing off the
- * Wi-Fi/main core); everything else unpinned.
+ * 核心亲和性：CIAS RX/TX 固定到核心 1，使 US673 UART 时序避开
+ * Wi-Fi 和主核心；其余任务不固定核心。
  */
 
 #pragma once
@@ -26,16 +26,16 @@
 extern "C" {
 #endif
 
-/* Priorities */
-#define APP_TASK_PRIO_MONITOR      (1)   /* resource monitor: lowest, must barely perturb the load it samples */
+/* 优先级 */
+#define APP_TASK_PRIO_MONITOR      (1)   /* 资源监控：最低优先级，尽量不扰动被采样负载 */
 #define APP_TASK_PRIO_EVENT_PUMP   (1)
 #define APP_TASK_PRIO_AT_RX        (2)
 #define APP_TASK_PRIO_AT_TX        (2)
 #define APP_TASK_PRIO_TIMER_SCHED  (3)
-#define APP_TASK_PRIO_CHAT_TIMER   (3)   /* ai_chat_timer worker (same tier as timer scheduler) */
+#define APP_TASK_PRIO_CHAT_TIMER   (3)   /* ai_chat_timer 工作任务，与定时器调度器同级 */
 #define APP_TASK_PRIO_BOOK         (4)
 #define APP_TASK_PRIO_US673_OTA    (4)
-#define APP_TASK_PRIO_OTA          (4)   /* one-shot ESP32 OTA download worker (same tier as the US673 OTA push) */
+#define APP_TASK_PRIO_OTA          (4)   /* 单次 ESP32 OTA 下载任务，与 US673 OTA 推送同级 */
 #define APP_TASK_PRIO_WS_CLIENT    (5)
 #define APP_TASK_PRIO_BOOK_PING    (5)
 #define APP_TASK_PRIO_IOT_CONNECT  (5)
@@ -44,28 +44,28 @@ extern "C" {
 #define APP_TASK_PRIO_CIAS_TX      (9)
 #define APP_TASK_PRIO_AI_SEND      (9)
 
-/* Core affinity */
+/* 核心亲和性 */
 #define APP_TASK_CORE_CIAS         (1)
 #define APP_TASK_CORE_ANY          (tskNO_AFFINITY)
 
-/* Stack sizes (bytes) */
+/* 栈大小（字节） */
 #define APP_TASK_STACK_AT_RX       (8 * 1024)
-#define APP_TASK_STACK_AT_USJ      (6 * 1024)   /* USB-JTAG cmd mirror: lighter than AT_RX, matches legacy usj_cmd_rx */
+#define APP_TASK_STACK_AT_USJ      (6 * 1024)   /* USB-JTAG 命令镜像：轻于 AT_RX，与旧版 usj_cmd_rx 一致 */
 #define APP_TASK_STACK_AT_TX       (6 * 1024)
 #define APP_TASK_STACK_CIAS_RX     (6 * 1024)
-#define APP_TASK_STACK_CIAS_TX     (6 * 1024)   /* US673 UART egress; hwm showed only ~320B free at 4KB */
-#define APP_TASK_STACK_CIAS_PROMPT (5 * 1024)   /* play_engine; hwm showed only ~380B free at 4KB, +1K */
+#define APP_TASK_STACK_CIAS_TX     (6 * 1024)   /* US673 UART 发送；4KB 时 HWM 显示仅余约 320B */
+#define APP_TASK_STACK_CIAS_PROMPT (5 * 1024)   /* play_engine；4KB 时 HWM 显示仅余约 380B，增加 1K */
 #define APP_TASK_STACK_BOOK        (12 * 1024)
 #define APP_TASK_STACK_BOOK_PING   (6 * 1024)
 #define APP_TASK_STACK_AI_SEND     (8 * 1024)
-#define APP_TASK_STACK_WS_CLIENT   (6 * 1024)   /* esp_websocket_client internal task (ws_cfg.task_stack) */
-#define APP_TASK_STACK_WS_CONNECT  (8 * 1024)   /* transient: ensure_botid TLS POSTs + WS connect */
-#define APP_TASK_STACK_IOT_CONNECT (8 * 1024)   /* transient: ensure_cert TLS POST + xcp_client_new/start */
-#define APP_TASK_STACK_US673_OTA   (6 * 1024)   /* US673 CIAS firmware push (reads us673_ota partition) */
-#define APP_TASK_STACK_OTA         (4 * 1024)   /* one-shot OTA download worker (matches legacy ota thread) */
-#define APP_TASK_STACK_TIMER_SCHED (8 * 1024)   /* device-timer worker: xcp_client_send on a fired alarm */
-#define APP_TASK_STACK_CHAT_TIMER  (5 * 1024)   /* timeout teardown HWM reached 348B free at 4KB */
-#define APP_TASK_STACK_MONITOR     (4 * 1024)   /* resource monitor: 3K high-water hit ~380B free, +1K headroom */
+#define APP_TASK_STACK_WS_CLIENT   (6 * 1024)   /* esp_websocket_client 内部任务（ws_cfg.task_stack） */
+#define APP_TASK_STACK_WS_CONNECT  (8 * 1024)   /* 临时任务：ensure_botid TLS POST + WS 连接 */
+#define APP_TASK_STACK_IOT_CONNECT (8 * 1024)   /* 临时任务：ensure_cert TLS POST + xcp_client_new/start */
+#define APP_TASK_STACK_US673_OTA   (6 * 1024)   /* US673 CIAS 固件推送，读取 us673_ota 分区 */
+#define APP_TASK_STACK_OTA         (4 * 1024)   /* 单次 OTA 下载任务，与旧版 ota 线程一致 */
+#define APP_TASK_STACK_TIMER_SCHED (8 * 1024)   /* 设备定时器任务：闹钟触发时调用 xcp_client_send */
+#define APP_TASK_STACK_CHAT_TIMER  (5 * 1024)   /* 超时清理时，4KB 栈 HWM 最低余量为 348B */
+#define APP_TASK_STACK_MONITOR     (4 * 1024)   /* 资源监控：3K 栈 HWM 最低约余 380B，增加 1K */
 
 #ifdef __cplusplus
 }

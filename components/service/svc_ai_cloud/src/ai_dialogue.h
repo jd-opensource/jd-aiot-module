@@ -1,7 +1,7 @@
 /*
- * Dialogue/audio-linkage AT bridge. Owns the turn-open flag (s_in_chat), the
- * WRITE_DIALOGUE_STATUS notify, TTS/ASR subtitle forwards and the inbound
- * command handler. Volatile flags, no lock — each writer sets a definitive value.
+ * 对话/音频联动 AT 桥接层。管理轮次开启标记（s_in_chat）、
+ * WRITE_DIALOGUE_STATUS 通知、TTS/ASR 字幕转发和入站命令处理。
+ * 标记跨任务无锁访问，状态检查与切换不具备原子性。
  */
 
 #pragma once
@@ -14,58 +14,59 @@ extern "C" {
 #endif
 
 /**
- * @brief  Set the "dialogue turn open" state and notify the module on a change
+ * @brief 设置“对话轮次开启”状态，并在状态变化时通知模组
  *
- * @note   Idempotent; non-blocking (volatile store + AT enqueue), any task.
+ * @note 状态相同时不重复入队；状态判断、写入和 AT 入队并非跨任务原子操作，
+ *       调用方应避免并发切换。
  *
- * @param[in]  active  true when a turn opens, false when it ends
+ * @param[in] active true 表示轮次开启，false 表示轮次结束
  */
 void ai_dialogue_set_active(bool active);
 
 /**
- * @brief  Whether a dialogue turn is currently open
+ * @brief 查询对话轮次当前是否开启
  */
 bool ai_dialogue_is_active(void);
 
 /**
- * @brief  Tear down the current dialogue turn (shared session-end funnel)
+ * @brief 结束当前对话轮次（共用会话收尾入口）
  *
- * @note   Stops uplink, drops the ready gate, clears player/session state, sends
- *         the OVER notify. Non-blocking.
+ * @note 停止上行、关闭就绪门、清理播放器和会话状态，并发送 OVER 通知；
+ *       可能等待有声书锁及同步 WebSocket 发送，不保证有限时长内返回。
  *
- * @param[in]  send_interrupt  Also send CLIENT_INTERRUPT. Pass false on the WS
- *                             DATA task (VOICE_CHAT_EXIT) to avoid a re-entrant send.
+ * @param[in] send_interrupt 是否同时发送 CLIENT_INTERRUPT。在 WS DATA 任务
+ *                           （VOICE_CHAT_EXIT）中传 false，避免重入发送。
  */
 void ai_dialogue_end_session(bool send_interrupt);
 
 /**
- * @brief  Enable/disable subtitle (TTS/ASR text) forwarding to the module
+ * @brief 启用或禁用向模组转发字幕（TTS/ASR 文本）
  */
 void ai_dialogue_set_tts_forward(bool enable);
 
 /**
- * @brief  Restore the persisted TTS-forward gate from NVS (call once at startup)
+ * @brief 从 NVS 恢复持久化的 TTS 转发门（启动时调用一次）
  */
 void ai_dialogue_init(void);
 
 /**
- * @brief  Forward one TTS sentence to the module screen (TTS_SENTENCE 0x0408)
+ * @brief 向模组屏幕转发一句 TTS 字幕（TTS_SENTENCE 0x0408）
  *
- * @note   No-op unless forwarding enabled; long text split into <=512-byte frames.
+ * @note 仅在启用转发时生效；长文本拆分为不超过 512 字节的帧。
  */
 void ai_dialogue_forward_tts(const char *text, int len);
 
 /**
- * @brief  Forward one ASR text to the module screen (ASR_TEXT 0x040F)
+ * @brief 向模组屏幕转发一段 ASR 文本（ASR_TEXT 0x040F）
  *
- * @note   No-op unless forwarding enabled; long text split into <=512-byte frames.
+ * @note 仅在启用转发时生效；长文本拆分为不超过 512 字节的帧。
  */
 void ai_dialogue_forward_asr(const char *text, int len);
 
 /**
- * @brief  Inbound dialogue-command handler (registered via svc_at_uart)
+ * @brief 处理入站对话命令（通过 svc_at_uart 注册）
  *
- * @note   Runs on the AT RX task; sends each AT response itself.
+ * @note 运行于 AT RX 任务，并自行发送每条 AT 响应。
  */
 void ai_dialogue_on_at_frame(uint16_t action_id, const uint8_t *payload, uint16_t len, void *ctx);
 

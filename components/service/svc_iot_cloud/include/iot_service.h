@@ -1,7 +1,7 @@
 /*
- * iot_service.h — IoT control cloud service (xiot / xcp_client).
- * Owns object-model properties/events, OTA handling, timers and downloads.
- * Reacts to APP_EVT_CLOUD_CONNECT, reports APP_EVT_IOT_CLOUD_*.
+ * iot_service.h — IoT 控制云服务（xiot / xcp_client）。
+ * 管理物模型属性与事件、OTA、定时器和下载，响应
+ * APP_EVT_CLOUD_CONNECT 并上报 APP_EVT_IOT_CLOUD_*。
  */
 
 #pragma once
@@ -13,9 +13,8 @@ extern "C" {
 #endif
 
 /**
- * @brief  Get this service's lifecycle descriptor for registration
- *
- * @return Non-NULL pointer to a static descriptor
+ * @brief 获取用于注册的服务生命周期描述符。
+ * @return 指向静态描述符的非空指针
  */
 const app_service_t *iot_service(void);
 

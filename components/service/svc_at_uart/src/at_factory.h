@@ -1,30 +1,30 @@
 /*
- * at_factory.h — factory / production-line AT commands (0x0Fxx).
- * Kept separate from at_commands.c: these take over Wi-Fi and route US673 audio.
+ * at_factory.h — 产测 AT 命令（0x0Fxx）。
+ * 此类命令会接管 Wi-Fi 并控制 US673 音频，因此与 at_commands.c 分离。
  */
 
 #pragma once
 
 #include <stdint.h>
 
-#include "at_uart_service.h"   /* svc_at_uart_factory_ops_t */
+#include "at_uart_service.h"   /* svc_at_uart_factory_ops_t 类型定义 */
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
 /**
- * @brief  Register the US673 action callbacks (invoked by 0x0F06/0F07/0F0B)
+ * 注册 US673 操作回调，供 0x0F06/0F07/0F0B 命令调用。
  *
- * @param[in]  ops  Callback set (copied), or NULL to clear
- * @param[in]  ctx  Opaque pointer passed back to each callback
+ * @param[in] ops 回调集（内部复制），传入 NULL 可清除
+ * @param[in] ctx 回传给各回调的不透明指针
  */
 void at_factory_set_ops(const svc_at_uart_factory_ops_t *ops, void *ctx);
 
 /**
- * @brief  Dispatch a factory command (action_id in the 0x0Fxx page)
+ * 分发 0x0Fxx 范围内的产测命令。
  *
- * @note   Runs on a drv_at_uart RX task; sends its own AT response.
+ * 在 drv_at_uart 接收任务中执行，并自行发送 AT 响应。
  */
 void at_factory_dispatch(uint16_t action_id, const uint8_t *payload, uint16_t len);
 

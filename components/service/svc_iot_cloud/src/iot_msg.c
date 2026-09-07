@@ -36,10 +36,10 @@ static void mcu_ota_end(void)
     app_event_post(APP_EVT_MCU_OTA_END);
 }
 
-/* Queries run on the xcp_client worker thread and reply via param. Property
-   read/write and non-OTA actions go through iot_spec; OTA is handled here. */
+/* 查询在 xcp_client 工作线程中执行，并通过 param 响应。
+   属性读写和非 OTA 动作交给 iot_spec，OTA 在本文件处理。 */
 
-/* Find a typed value inside an action's args by piid. */
+/* 按 PIID 查找动作参数中的指定类型值。 */
 static xiot_prop_val_t *find_action_piid(xiot_action_t *action, int piid, int type)
 {
     /* 按 PIID 查找并校验动作参数类型。 */
@@ -60,10 +60,8 @@ static xiot_prop_val_t *find_action_piid(xiot_action_t *action, int piid, int ty
     return NULL;
 }
 
-/* MCU local-firmware OTA worker: download + CRC run on a dedicated task so
-   the invoke-actions reply is not held up (the cloud requires a reply within
-   3s). Failures are reported through the OTA state event, not the action
-   reply — the reply already said OK. */
+/* MCU 本地固件 OTA 任务：由独立任务执行下载和 CRC，避免云端要求 3 秒内响应时
+   invoke-actions 被阻塞。响应已返回成功，后续失败通过 OTA 状态事件上报。 */
 static void mcu_local_ota_worker(void *arg)
 {
     /* 清理旧镜像并下载本地升级包。 */
@@ -91,11 +89,11 @@ static void mcu_local_ota_worker(void *arg)
         if (dev_info_set(KV_MCU_OTA_PARAMS, param, sizeof(*param)) != ESP_OK) {
             joyinside_log_err(TAG, "MCU OTA: persist params failed");
         }
-        /* 启动协议桥接并转移参数所有权。 */
+        /* 交给协议桥接；非 NULL 参数自调用起由桥接层接管。 */
         joyinside_log_info(TAG, "MCU OTA: version=%s crc32=0x%08X",
                  param->version, (unsigned)param->crc32);
         if (iot_xmodem_ota_start_at_protocol(param) == 0) {
-            /* 参数所有权已转移给桥接层。 */
+            /* 桥接已接收请求，参数后续由桥接回调释放。 */
             s_mcu_preparing = false;
             vTaskDelete(NULL);
             return;
@@ -104,15 +102,15 @@ static void mcu_local_ota_worker(void *arg)
         iot_ota_state_report(NULL, OTA_STATE_FAIL, OTA_STATE_RESULT_UPDATE_FAILED, 0);
         mcu_ota_end();
     }
-    /* 失败路径统一清理状态与参数。 */
+    /* 下载或 CRC 失败时由本任务释放参数；桥接入队失败已在桥接层释放，
+       当前统一清理路径会再次释放该参数。 */
     s_mcu_preparing = false;
     app_mem_free(param);
     vTaskDelete(NULL);
 }
 
-/* MCU stream-OTA scheduler: launches the upgrade-passthrough session off the
-   xcp worker thread so the invoke-actions reply is never held up by the
-   session setup (ring alloc, task create, WRITE_OTA_START enqueue). */
+/* MCU 流式 OTA 调度任务：在 xcp 工作线程之外启动升级透传会话，避免环形缓冲区分配、
+   任务创建和 WRITE_OTA_START 入队阻塞 invoke-actions 响应。 */
 static void mcu_stream_ota_worker(void *arg)
 {
     /* 启动流式升级会话并处理启动失败。 */
@@ -129,8 +127,8 @@ static void mcu_stream_ota_worker(void *arg)
     vTaskDelete(NULL);
 }
 
-/* OTA action (siid == AC_SRV_OTA) on the xcp worker thread. "Firmware" type ->
-   combined-firmware network OTA; other types -> MCU XMODEM bridge. */
+/* 在 xcp 工作线程中处理 OTA 动作（siid == AC_SRV_OTA）：Firmware 类型走组合固件
+   网络 OTA，其他类型走 MCU XMODEM 桥接。 */
 static void ota_action_handle(void *client, const char *id, xiot_query_action_params_t *params)
 {
     /* 解析并校验 OTA 动作参数及设备标识。 */
@@ -280,8 +278,8 @@ static void on_dev_unbind(const xiot_message_bind_info_t *info)
     app_event_post(APP_EVT_FACTORY_RESET);
 }
 
-/* Persist device_token = lowercase-hex md5(accessKey); ai_outbound reads it
-   from KV to build the voiceCall init JWT. */
+/* 持久化 device_token = accessKey 的小写十六进制 MD5；ai_outbound 从 KV 读取它，
+   用于构造 voiceCall 初始化 JWT。 */
 static void on_get_access_key(const char *access_key)
 {
     /* 校验访问密钥并生成设备令牌。 */
@@ -308,7 +306,7 @@ static void on_get_access_key(const char *access_key)
     joyinside_log_info(TAG, "device_token provisioned");
 }
 
-/* Ask for the access key to derive the device token, unless already in KV. */
+/* KV 中尚无设备令牌时，请求访问密钥以派生令牌。 */
 static void request_access_key(void *client)
 {
     /* 缺少设备令牌时请求访问密钥。 */
@@ -326,6 +324,7 @@ static void request_access_key(void *client)
     }
 }
 
+/* 启动受云端初始化状态约束的属性上报。 */
 static void start_property_report(void);
 
 void iot_msg_dispatch(void *ctx, xiot_cloud_msg_t *msg, void *param)
@@ -376,9 +375,8 @@ void iot_msg_dispatch(void *ctx, xiot_cloud_msg_t *msg, void *param)
     }
 }
 
-/* --- Cloud-init gated property report -----------------------------------------
-   Hold the initial report until cloud init is ready (or the timeout fires);
-   runs at most once per connect. */
+/* --- 云端初始化就绪后上报属性 -----------------------------------------------
+   首次属性上报等待云端初始化就绪或超时；每次连接最多执行一次。 */
 #define CLOUD_READY_TIMEOUT_S   10
 
 static bool s_report_done;

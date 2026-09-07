@@ -1,7 +1,7 @@
 /*
- * svc_monitor.h — periodic system resource monitor.
- * Passive diagnostic service: logs per-core CPU load and SRAM/PSRAM heap at a
- * fixed cadence; subscribes to and publishes no events.
+ * svc_monitor.h — 周期性系统资源监控服务。
+ * 该被动诊断服务按固定周期记录各核心 CPU 负载及 SRAM/PSRAM 堆状态，
+ * 不订阅或发布事件。
  */
 
 #pragma once
@@ -13,7 +13,7 @@ extern "C" {
 #endif
 
 /**
- * @brief  Resource-monitor service descriptor (see app_service.h lifecycle).
+ * @brief 获取资源监控服务描述符，生命周期遵循 app_service.h。
  */
 const app_service_t *svc_monitor_service(void);
 
