@@ -231,6 +231,14 @@ typedef struct {
 } xiot_message_transmission_info_t;
 
 /**
+ * @brief  XIOT transmission forwarding header
+ */
+typedef struct {
+    const char *name;   /*!< Header name; caller retains ownership */
+    const char *value;  /*!< Header value; caller retains ownership */
+} xiot_transmission_header_t;
+
+/**
  * @brief  Parsed device ownership information
  */
 typedef struct {
@@ -451,6 +459,53 @@ cJSON *xiot_set_access_key_query_iq_create(const char *id, const char *key);
  *       - NULL      If an argument is NULL or allocation fails
  */
 cJSON *xiot_get_timestamp_query_iq_create(const char *id, const char *timestamp);
+
+/**
+ * @brief  Create a start-transmission query IQ
+ *
+ * @param[in]  id           Message identifier
+ * @param[in]  session_id   Transmission session identifier
+ * @param[in]  host         WebSocket host of the receiving endpoint
+ * @param[in]  path         WebSocket path of the receiving endpoint
+ * @param[in]  params       Optional query parameters forwarded to the receiver; NULL or empty omits the field
+ * @param[in]  keepalive    Session hold time in seconds after stop, 0-300; 0 uses the server default
+ * @param[in]  headers      Optional forwarding headers; NULL when header_cnt is zero
+ * @param[in]  header_cnt   Number of entries in @c headers
+ *
+ * @return
+ *       - Non-NULL  Newly allocated JSON tree; release with cJSON_Delete()
+ *       - NULL      If an argument is invalid or allocation fails
+ */
+cJSON *xiot_start_transmission_query_iq_create(const char *id, const char *session_id, const char *host,
+                                               const char *path, const char *params, int keepalive,
+                                               const xiot_transmission_header_t headers[], int header_cnt);
+
+/**
+ * @brief  Create a transmit query IQ carrying session data
+ *
+ * @param[in]  id          Message identifier
+ * @param[in]  session_id  Transmission session identifier
+ * @param[in]  data        Payload data forwarded through the session
+ *
+ * @return
+ *       - Non-NULL  Newly allocated JSON tree; release with cJSON_Delete()
+ *       - NULL      If an argument is NULL or allocation fails
+ */
+cJSON *xiot_transmit_query_iq_create(const char *id, const char *session_id, const char *data);
+
+/**
+ * @brief  Create a transmit message carrying session data for a child device
+ *
+ * @param[in]  id          Message identifier
+ * @param[in]  did         Device identifier
+ * @param[in]  session_id  Transmission session identifier
+ * @param[in]  data        Payload data forwarded through the session
+ *
+ * @return
+ *       - Non-NULL  Newly allocated JSON tree; release with cJSON_Delete()
+ *       - NULL      If an argument is NULL or allocation fails
+ */
+cJSON *xiot_transmit_message_create(const char *id, const char *did, const char *session_id, const char *data);
 
 /**
  * @brief  Create a stop-transmission query IQ

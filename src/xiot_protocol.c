@@ -21,6 +21,7 @@
 #define XIOT_DID_VECTOR_INITIAL_SIZE    (8)
 #define XIOT_MAX_JSON_TOKENS            (2 * XIOT_PROTOCOL_MAX_COLLECTION_ITEMS)
 #define XIOT_LOG_STRING_MAX_LENGTH      (96)
+#define XIOT_TRANSMISSION_KEEPALIVE_MAX_SECONDS  (300)
 /* Largest integer an IEEE 754 double represents exactly (2^53 - 1). cJSON
  * stores every JSON number as a double, so integers beyond this limit lose
  * precision before reaching the parser; they are rejected rather than
@@ -60,6 +61,7 @@
 #define XIOT_TYPE_SESSION_CREATED       "session-created"
 #define XIOT_TYPE_EXCEPTION             "exception"
 #define XIOT_TYPE_STATUS_CHANGED        "status-changed"
+#define XIOT_TYPE_TRANSMIT              "transmit"
 
 #define XIOT_FIELD_IQ                   "iq"
 #define XIOT_FIELD_MESSAGE              "message"
@@ -99,6 +101,13 @@
 #define XIOT_FIELD_RECEIVE              "receive"
 #define XIOT_FIELD_TRANSMIT             "transmit"
 #define XIOT_FIELD_SESSION_ID           "sessionId"
+#define XIOT_FIELD_TARGET               "target"
+#define XIOT_FIELD_WS                   "ws"
+#define XIOT_FIELD_HOST                 "host"
+#define XIOT_FIELD_PATH                 "path"
+#define XIOT_FIELD_PARAMS               "params"
+#define XIOT_FIELD_KEEPALIVE            "keepalive"
+#define XIOT_FIELD_HEADERS              "headers"
 #define XIOT_FIELD_EXCEPTION            "exception"
 #define XIOT_FIELD_APP_ID               "appId"
 #define XIOT_FIELD_OWNER_ID             "ownerId"
@@ -1972,6 +1981,122 @@ cJSON *xiot_get_timestamp_query_iq_create(const char *id, const char *timestamp)
     if (root == NULL || cJSON_AddStringToObject(content, XIOT_FIELD_ORIGINATE, timestamp) == NULL) {
         cJSON_Delete(root);
         hal_log_err("Create timestamp query IQ failed: serialization or allocation failed");
+        return NULL;
+    }
+    return root;
+}
+
+static bool xiot_transmission_headers_add(cJSON *content, const xiot_transmission_header_t headers[],
+                                          int header_cnt)
+{
+    if (!xiot_collection_args_are_valid(headers, header_cnt)) {
+        return false;
+    }
+
+    cJSON *json_headers = cJSON_AddObjectToObject(content, XIOT_FIELD_HEADERS);
+    if (json_headers == NULL) {
+        return false;
+    }
+
+    for (int i = 0; i < header_cnt; ++i) {
+        if (xiot_string_is_empty(headers[i].name) || xiot_string_is_empty(headers[i].value) ||
+            cJSON_AddStringToObject(json_headers, headers[i].name, headers[i].value) == NULL) {
+            return false;
+        }
+    }
+    return true;
+}
+
+cJSON *xiot_start_transmission_query_iq_create(const char *id, const char *session_id, const char *host,
+                                               const char *path, const char *params, int keepalive,
+                                               const xiot_transmission_header_t headers[], int header_cnt)
+{
+    if (xiot_string_is_empty(id) || xiot_string_is_empty(session_id) || xiot_string_is_empty(host) ||
+        xiot_string_is_empty(path) || keepalive < 0 || keepalive > XIOT_TRANSMISSION_KEEPALIVE_MAX_SECONDS) {
+        hal_log_err("Create start-transmission query IQ failed: invalid arguments");
+        return NULL;
+    }
+
+    cJSON *content = NULL;
+    cJSON *root = xiot_iq_create(id, XIOT_TYPE_QUERY, XIOT_METHOD_START_TRANSMISSION, true, &content);
+    if (root == NULL || cJSON_AddStringToObject(content, XIOT_FIELD_SESSION_ID, session_id) == NULL) {
+        cJSON_Delete(root);
+        hal_log_err("Create start-transmission query IQ failed: serialization or allocation failed");
+        return NULL;
+    }
+
+    cJSON *target = cJSON_AddObjectToObject(content, XIOT_FIELD_TARGET);
+    cJSON *ws = target == NULL ? NULL : cJSON_AddObjectToObject(target, XIOT_FIELD_WS);
+    if (ws == NULL || cJSON_AddStringToObject(ws, XIOT_FIELD_HOST, host) == NULL ||
+        cJSON_AddStringToObject(ws, XIOT_FIELD_PATH, path) == NULL) {
+        cJSON_Delete(root);
+        hal_log_err("Create start-transmission query IQ failed: serialization or allocation failed");
+        return NULL;
+    }
+
+    if (!xiot_string_is_empty(params) &&
+        cJSON_AddStringToObject(content, XIOT_FIELD_PARAMS, params) == NULL) {
+        cJSON_Delete(root);
+        hal_log_err("Create start-transmission query IQ failed: serialization or allocation failed");
+        return NULL;
+    }
+
+    if (keepalive > 0 && cJSON_AddNumberToObject(content, XIOT_FIELD_KEEPALIVE, keepalive) == NULL) {
+        cJSON_Delete(root);
+        hal_log_err("Create start-transmission query IQ failed: serialization or allocation failed");
+        return NULL;
+    }
+
+    if (header_cnt != 0 && !xiot_transmission_headers_add(content, headers, header_cnt)) {
+        cJSON_Delete(root);
+        hal_log_err("Create start-transmission query IQ failed: invalid header or allocation failed");
+        return NULL;
+    }
+    return root;
+}
+
+cJSON *xiot_transmit_query_iq_create(const char *id, const char *session_id, const char *data)
+{
+    if (xiot_string_is_empty(id) || xiot_string_is_empty(session_id) || xiot_string_is_empty(data)) {
+        hal_log_err("Create transmit query IQ failed: invalid arguments");
+        return NULL;
+    }
+
+    cJSON *content = NULL;
+    cJSON *root = xiot_iq_create(id, XIOT_TYPE_QUERY, XIOT_METHOD_TRANSMIT, true, &content);
+    if (root == NULL || cJSON_AddStringToObject(content, XIOT_FIELD_SESSION_ID, session_id) == NULL ||
+        cJSON_AddStringToObject(content, XIOT_FIELD_DATA, data) == NULL) {
+        cJSON_Delete(root);
+        hal_log_err("Create transmit query IQ failed: serialization or allocation failed");
+        return NULL;
+    }
+    return root;
+}
+
+cJSON *xiot_transmit_message_create(const char *id, const char *did, const char *session_id, const char *data)
+{
+    if (xiot_string_is_empty(id) || xiot_string_is_empty(did) || xiot_string_is_empty(session_id) ||
+        xiot_string_is_empty(data)) {
+        hal_log_err("Create transmit message failed: invalid arguments");
+        return NULL;
+    }
+
+    cJSON *root = cJSON_CreateObject();
+    cJSON *message = root == NULL ? NULL : cJSON_AddObjectToObject(root, XIOT_FIELD_MESSAGE);
+    if (message == NULL || cJSON_AddStringToObject(message, XIOT_FIELD_ID, id) == NULL ||
+        cJSON_AddStringToObject(message, XIOT_FIELD_TOPIC, XIOT_TOPIC_TRANSMISSION) == NULL ||
+        cJSON_AddStringToObject(message, XIOT_FIELD_TYPE, XIOT_TYPE_TRANSMIT) == NULL) {
+        cJSON_Delete(root);
+        hal_log_err("Create transmit message failed: serialization or allocation failed");
+        return NULL;
+    }
+
+    cJSON *payload = cJSON_AddObjectToObject(message, XIOT_FIELD_PAYLOAD);
+    if (payload == NULL || cJSON_AddStringToObject(payload, XIOT_FIELD_DID, did) == NULL ||
+        cJSON_AddStringToObject(payload, XIOT_FIELD_SESSION_ID, session_id) == NULL ||
+        cJSON_AddStringToObject(payload, XIOT_FIELD_DATA, data) == NULL) {
+        cJSON_Delete(root);
+        hal_log_err("Create transmit message failed: serialization or allocation failed");
         return NULL;
     }
     return root;
