@@ -13,6 +13,8 @@
 #include "joyinside_log.h"
 #include "esp_ota_ops.h"
 #include "esp_partition.h"
+#include "nvs.h"
+#include "joyinside_kv.h"
 #include "ota.h"
 
 #include "mbedtls/md5.h"
@@ -49,6 +51,107 @@ static uint8_t _mcu_align_buf[4];         // MCU写入4字节对齐缓冲
 static int _mcu_align_used;               // 对齐缓冲已用字节数
 static int _mcu_aligned_off;              // 已对齐写入的flash偏移
 static uint32_t _mcu_erased_off;          // 已擦除到的偏移(4K对齐); 顺序写入时按扇区惰性擦
+static mbedtls_md5_context _mcu_md5_ctx;
+static bool _mcu_md5_initialized;
+
+#define US673_PENDING_KEY       "us673_pending"
+#define US673_PENDING_MAGIC     0x31544F55u
+#define US673_NO_APP_SUBTYPE    0xFFu
+
+typedef struct {
+    uint32_t magic;
+    uint32_t mcu_size;
+    uint8_t mcu_md5[16];
+    uint8_t app_subtype;
+    uint8_t reserved[3];
+} us673_pending_t;
+
+static int us673_partition_md5(uint32_t size, uint8_t digest[16])
+{
+    const esp_partition_t *part = esp_partition_find_first(
+        ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_SPIFFS, "us673_ota");
+    if (!part || size == 0 || size > part->size) return ESP_ERR_INVALID_SIZE;
+
+    uint8_t *buf = malloc(4096);
+    if (!buf) return ESP_ERR_NO_MEM;
+
+    mbedtls_md5_context ctx;
+    mbedtls_md5_init(&ctx);
+    mbedtls_md5_starts(&ctx);
+    int err = ESP_OK;
+    for (uint32_t off = 0; off < size; off += 4096) {
+        uint32_t len = size - off;
+        if (len > 4096) len = 4096;
+        err = esp_partition_read(part, off, buf, len);
+        if (err != ESP_OK) break;
+        mbedtls_md5_update(&ctx, buf, len);
+    }
+    if (err == ESP_OK) mbedtls_md5_finish(&ctx, digest);
+    mbedtls_md5_free(&ctx);
+    free(buf);
+    return err;
+}
+
+static int us673_pending_load(us673_pending_t *pending)
+{
+    int len = sizeof(*pending);
+    int err = joyinside_kv_get(US673_PENDING_KEY, pending, &len);
+    if (err != ESP_OK) return (err == ESP_ERR_NVS_NOT_FOUND) ? ESP_ERR_NOT_FOUND : err;
+    if (len != sizeof(*pending) || pending->magic != US673_PENDING_MAGIC) {
+        joyinside_log_warn("US673 pending invalid: len=%d magic=0x%08x", len, (unsigned)pending->magic);
+        return ESP_ERR_NOT_FOUND;
+    }
+    return ESP_OK;
+}
+
+static int us673_pending_save(uint32_t size, const uint8_t digest[16], const esp_partition_t *app_part)
+{
+    us673_pending_t pending = {
+        .magic = US673_PENDING_MAGIC,
+        .mcu_size = size,
+        .app_subtype = app_part ? app_part->subtype : US673_NO_APP_SUBTYPE,
+    };
+    memcpy(pending.mcu_md5, digest, sizeof(pending.mcu_md5));
+    return joyinside_kv_set(US673_PENDING_KEY, &pending, sizeof(pending));
+}
+
+int ota_us673_prepare_resume(uint32_t *mcu_size)
+{
+    if (!mcu_size) return ESP_ERR_INVALID_ARG;
+    us673_pending_t pending = {0};
+    int err = us673_pending_load(&pending);
+    if (err != ESP_OK) return err;
+
+    uint8_t digest[16];
+    err = us673_partition_md5(pending.mcu_size, digest);
+    if (err != ESP_OK || memcmp(digest, pending.mcu_md5, sizeof(digest)) != 0) {
+        joyinside_log_err("US673 pending image verification failed");
+        return (err != ESP_OK) ? err : ESP_ERR_INVALID_CRC;
+    }
+    *mcu_size = pending.mcu_size;
+    return ESP_OK;
+}
+
+int ota_us673_pending_complete(void)
+{
+    us673_pending_t pending = {0};
+    int err = us673_pending_load(&pending);
+    if (err != ESP_OK) return err;
+
+    if (pending.app_subtype != US673_NO_APP_SUBTYPE) {
+        const esp_partition_t *target = esp_partition_find_first(
+            ESP_PARTITION_TYPE_APP, pending.app_subtype, NULL);
+        if (!target) return ESP_ERR_NOT_FOUND;
+        err = esp_ota_set_boot_partition(target);
+        if (err != ESP_OK) return err;
+        const esp_partition_t *boot = esp_ota_get_boot_partition();
+        if (!boot || boot->address != target->address) return ESP_FAIL;
+        joyinside_log_info("ESP32 boot target activated after US673 success: %s", target->label);
+    }
+
+    const us673_pending_t cleared = {0};
+    return joyinside_kv_set(US673_PENDING_KEY, &cleared, sizeof(cleared));
+}
 
 // ---- us673_ota分区对齐写入共享helper (网络OTA与串口本地OTA复用, 声明见ota.h) ----
 int us673_ota_recv_begin(uint32_t mcu_size)
@@ -57,16 +160,23 @@ int us673_ota_recv_begin(uint32_t mcu_size)
     _mcu_align_used = 0;
     _mcu_aligned_off = 0;
     _mcu_erased_off = 0;
+    if (_mcu_md5_initialized) {
+        mbedtls_md5_free(&_mcu_md5_ctx);
+        _mcu_md5_initialized = false;
+    }
     if (!_mcu_part) {
         joyinside_log_warn("us673_ota partition not found");
         return 1;
     }
     joyinside_log_info("us673_ota partition: offset=0x%x size=0x%x", _mcu_part->address, _mcu_part->size);
-    if (mcu_size > _mcu_part->size) {
-        joyinside_log_err("us673 fw size(%u) > partition(%u)", (unsigned)mcu_size, (unsigned)_mcu_part->size);
+    if (mcu_size == 0 || mcu_size > _mcu_part->size) {
+        joyinside_log_err("us673 fw size(%u) invalid, partition(%u)", (unsigned)mcu_size, (unsigned)_mcu_part->size);
         _mcu_part = NULL;
         return 2;
     }
+    mbedtls_md5_init(&_mcu_md5_ctx);
+    mbedtls_md5_starts(&_mcu_md5_ctx);
+    _mcu_md5_initialized = true;
     // 不在此处一次性擦除整块: 几 MB 同步擦会长时间阻塞本命令的 ack(设备繁忙/flash 争用时 wall-clock 可达数秒→
     // 上位机 BEGIN 等待超时)。改为 feed/flush 时按 4K 扇区惰性擦(顺序写入, 写到某扇区前才擦它), 把擦除成本
     // 摊到整个传输过程, 每帧只多几十 ms, 被逐帧 ack 节奏吸收。
@@ -108,7 +218,9 @@ bool us673_ota_recv_feed(const uint8_t *buf, int len)
             esp_err_t err = esp_partition_write(_mcu_part, _mcu_aligned_off, _mcu_align_buf, 4);
             if (err != ESP_OK) {
                 joyinside_log_err("esp_partition_write mcu offset(%d) fail", _mcu_aligned_off);
+                return false;
             }
+            mbedtls_md5_update(&_mcu_md5_ctx, _mcu_align_buf, 4);
             _mcu_aligned_off += 4;
             _mcu_align_used = 0;
         }
@@ -116,20 +228,44 @@ bool us673_ota_recv_feed(const uint8_t *buf, int len)
     return true;
 }
 
-void us673_ota_recv_flush(void)
+bool us673_ota_recv_flush(void)
 {
-    if (!_mcu_part) {
-        return;
-    }
-    // 冲刷不足4字节的对齐缓冲残余, 用0xFF填充(flash擦除后本来就是0xFF)
+    if (!_mcu_part) return false;
     if (_mcu_align_used > 0) {
-        memset(_mcu_align_buf + _mcu_align_used, 0xFF, 4 - _mcu_align_used);
-        mcu_ensure_erased((uint32_t)_mcu_aligned_off);
-        esp_partition_write(_mcu_part, _mcu_aligned_off, _mcu_align_buf, 4);
-        joyinside_log_info("MCU write flush: %d remaining bytes padded to 4", _mcu_align_used);
+        int valid = _mcu_align_used;
+        mbedtls_md5_update(&_mcu_md5_ctx, _mcu_align_buf, valid);
+        memset(_mcu_align_buf + valid, 0xFF, 4 - valid);
+        if (!mcu_ensure_erased((uint32_t)_mcu_aligned_off)) return false;
+        esp_err_t err = esp_partition_write(_mcu_part, _mcu_aligned_off, _mcu_align_buf, 4);
+        if (err != ESP_OK) {
+            joyinside_log_err("MCU tail write failed: %s", esp_err_to_name(err));
+            return false;
+        }
+        joyinside_log_info("MCU write flush: %d remaining bytes padded to 4", valid);
         _mcu_aligned_off += 4;
         _mcu_align_used = 0;
     }
+    return true;
+}
+
+static int us673_stage_finish(const esp_partition_t *app_part)
+{
+    if (!_mcu_md5_initialized || _mcu_written != (int)_combined_hdr.mcu_size) return ESP_ERR_INVALID_SIZE;
+    if (!us673_ota_recv_flush()) return ESP_FAIL;
+
+    uint8_t expected[16];
+    uint8_t actual[16];
+    mbedtls_md5_finish(&_mcu_md5_ctx, expected);
+    mbedtls_md5_free(&_mcu_md5_ctx);
+    _mcu_md5_initialized = false;
+
+    int err = us673_partition_md5(_combined_hdr.mcu_size, actual);
+    if (err != ESP_OK) return err;
+    if (memcmp(expected, actual, sizeof(expected)) != 0) {
+        joyinside_log_err("US673 staged image MD5 mismatch");
+        return ESP_ERR_INVALID_CRC;
+    }
+    return us673_pending_save(_combined_hdr.mcu_size, actual, app_part);
 }
 
 static int ota_recv_cb(void *param, unsigned char *buf, int len, int offset, int content_length)
@@ -169,11 +305,14 @@ static int ota_recv_cb(void *param, unsigned char *buf, int len, int offset, int
                 if (_md5_initialized) {
                     mbedtls_md5_update(&_md5_ctx, _header_buf, OTA_COMBINED_HEADER_SIZE);
                 }
-                // 查找并擦除us673_ota分区(共享helper, 与串口本地OTA同一实现)
-                // 失败时_mcu_part置NULL, 后续MCU写入分支自动跳过
-                int r = us673_ota_recv_begin(_combined_hdr.mcu_size);
-                if (r != 0) {
-                    joyinside_log_warn("us673_ota unavailable(r=%d), MCU OTA skipped", r);
+                // 拼合包含US673固件时准备暂存分区
+                if (_combined_hdr.mcu_size > 0) {
+                    int r = us673_ota_recv_begin(_combined_hdr.mcu_size);
+                    if (r != 0) {
+                        joyinside_log_err("us673_ota unavailable(r=%d)", r);
+                        _err = 1;
+                        return -1;
+                    }
                 }
             } else {
                 // 不是拼合固件(老格式), 按纯ESP32 OTA处理
@@ -224,7 +363,10 @@ static int ota_recv_cb(void *param, unsigned char *buf, int len, int offset, int
                 // 写MCU部分(4字节对齐累积由共享helper处理)
                 int mcu_remain = _combined_hdr.mcu_size - _mcu_written;
                 int take = (remaining < mcu_remain) ? remaining : mcu_remain;
-                us673_ota_recv_feed(buf + buf_offset, take);
+                if (!us673_ota_recv_feed(buf + buf_offset, take)) {
+                    _err = 1;
+                    return -1;
+                }
                 _mcu_written += take;
                 buf_offset += take;
             } else {
@@ -322,6 +464,7 @@ static int verify_md5_checksum(void)
     
     mbedtls_md5_finish(&_md5_ctx, calculated_md5);
     mbedtls_md5_free(&_md5_ctx);
+    _md5_initialized = false;
     
     for (int i = 0; i < 16; i++) {
         sprintf(calculated_md5_str + (i * 2), "%02x", calculated_md5[i]);
@@ -385,24 +528,48 @@ static void ota_thread(void *p)
             esp_ota_abort(handle);
             result = OTA_STATE_RESULT_DOWNLOAD_FAILED;
         } else {
-            int md5_ret = verify_md5_checksum();
-            if (md5_ret != 0) {
+            bool combined = (_combined_hdr.magic == OTA_COMBINED_MAGIC);
+            bool has_mcu = combined && (_combined_hdr.mcu_size > 0);
+            if (combined && (_esp32_written != (int)_combined_hdr.esp32_size ||
+                             _mcu_written != (int)_combined_hdr.mcu_size)) {
+                joyinside_log_err("Combined OTA size mismatch: esp32=%d/%u us673=%d/%u",
+                    _esp32_written, (unsigned)_combined_hdr.esp32_size,
+                    _mcu_written, (unsigned)_combined_hdr.mcu_size);
+                esp_ota_abort(handle);
+                ret = -1;
+                result = OTA_STATE_RESULT_DOWNLOAD_FAILED;
+            } else if (verify_md5_checksum() != 0) {
                 joyinside_log_err("MD5 verification failed, aborting OTA");
                 esp_ota_abort(handle);
                 ret = -1;
                 result = OTA_STATE_RESULT_VERFICATION_FAILED;
-            } else if (_combined_hdr.magic == OTA_COMBINED_MAGIC && _combined_hdr.esp32_size == 0) {
-                // 仅有US673固件, 没有ESP32数据写入, abort ESP32 OTA并跳过set_boot_partition
-                joyinside_log_info("OTA: esp32_size=0 (US673 only), skip esp_ota_end");
-                esp_ota_abort(handle);
             } else {
-                err = esp_ota_end(handle);
-                if (err != ESP_OK) {
-                    joyinside_log_err("esp_ota_end err(%d)", err);
-                    ret = -1;
-                    result = OTA_STATE_RESULT_WRITE_FLASH_FAILED;
+                const esp_partition_t *pending_app = NULL;
+                if (combined && _combined_hdr.esp32_size == 0) {
+                    joyinside_log_info("OTA: esp32_size=0 (US673 only), skip esp_ota_end");
+                    esp_ota_abort(handle);
                 } else {
-                    err = esp_ota_set_boot_partition(part);
+                    err = esp_ota_end(handle);
+                    if (err != ESP_OK) {
+                        joyinside_log_err("esp_ota_end err(%d)", err);
+                        ret = -1;
+                        result = OTA_STATE_RESULT_WRITE_FLASH_FAILED;
+                    } else {
+                        pending_app = part;
+                    }
+                }
+
+                if (ret == 0 && has_mcu) {
+                    err = us673_stage_finish(pending_app);
+                    if (err != ESP_OK) {
+                        joyinside_log_err("US673 staged image verify/save failed: %s", esp_err_to_name(err));
+                        ret = -1;
+                        result = OTA_STATE_RESULT_VERFICATION_FAILED;
+                    }
+                }
+
+                if (ret == 0 && pending_app && !has_mcu) {
+                    err = esp_ota_set_boot_partition(pending_app);
                     if (err != ESP_OK) {
                         ret = -1;
                         result = OTA_STATE_RESULT_WRITE_FLASH_FAILED;
@@ -410,6 +577,8 @@ static void ota_thread(void *p)
                     } else {
                         joyinside_log_info("esp_ota success");
                     }
+                } else if (ret == 0 && pending_app) {
+                    joyinside_log_info("ESP32 boot switch deferred until US673 success");
                 }
             }
         }
@@ -419,15 +588,27 @@ static void ota_thread(void *p)
     }
 
     if (ret == 0) {
-        _ota_cb(_usr_data, OTA_STATE_SUCCESS, 0, 100);
-
         // 如果有MCU固件, 启动US673串口升级
-        if (_combined_hdr.magic == OTA_COMBINED_MAGIC && _combined_hdr.mcu_size > 0 && _us673_ota_fn) {
-            // 冲刷MCU写入残余(不足4字节的对齐缓冲, 共享helper处理)
-            us673_ota_recv_flush();
+        if (_combined_hdr.magic == OTA_COMBINED_MAGIC && _combined_hdr.mcu_size > 0) {
             joyinside_log_info("Starting US673 UART OTA (mcu_size=%u)...", _combined_hdr.mcu_size);
-            _us673_ota_fn(_combined_hdr.mcu_size);
+            err = _us673_ota_fn ? _us673_ota_fn(_combined_hdr.mcu_size) : ESP_ERR_INVALID_STATE;
+            if (err != ESP_OK) {
+                joyinside_log_err("US673 UART OTA start failed: %s", esp_err_to_name(err));
+                esp_err_t rollback_err = ESP_FAIL;
+                for (int i = 0; i < 3 && rollback_err != ESP_OK; i++) {
+                    rollback_err = ota_restore_running_boot();
+                    if (rollback_err != ESP_OK) vTaskDelay(pdMS_TO_TICKS(100));
+                }
+                if (rollback_err != ESP_OK) {
+                    joyinside_log_err("ESP32 boot rollback failed: %s", esp_err_to_name(rollback_err));
+                }
+                _ota_cb(_usr_data, OTA_STATE_FAIL, OTA_STATE_RESULT_UPDATE_FAILED, 100);
+                ret = -1;
+            } else {
+                joyinside_log_info("US673 UART OTA task started");
+            }
         } else {
+            _ota_cb(_usr_data, OTA_STATE_SUCCESS, 0, 100);
             joyinside_log_info("ota success, wait system restart after 3 seconds");
             vTaskDelay(pdMS_TO_TICKS(3000));
             esp_restart();
@@ -448,11 +629,33 @@ static void ota_thread(void *p)
         mbedtls_md5_free(&_md5_ctx);
         _md5_initialized = false;
     }
+    if (_mcu_md5_initialized) {
+        mbedtls_md5_free(&_mcu_md5_ctx);
+        _mcu_md5_initialized = false;
+    }
 
     free(_url);
     _url = NULL;
     _ota_thread = NULL;
     vTaskDelete(NULL);
+}
+
+esp_err_t ota_restore_running_boot(void)
+{
+    const esp_partition_t *running = esp_ota_get_running_partition();
+    if (!running) return ESP_ERR_NOT_FOUND;
+    esp_err_t err = esp_ota_set_boot_partition(running);
+    if (err != ESP_OK) return err;
+    const esp_partition_t *boot = esp_ota_get_boot_partition();
+    return (boot && boot->address == running->address) ? ESP_OK : ESP_FAIL;
+}
+
+void ota_us673_report_result(bool success)
+{
+    if (_ota_cb) {
+        _ota_cb(_usr_data, success ? OTA_STATE_SUCCESS : OTA_STATE_FAIL,
+                success ? 0 : OTA_STATE_RESULT_UPDATE_FAILED, 100);
+    }
 }
 
 // OTA 是否进行中(下载/写flash阶段)。注意: 仅覆盖 ESP32 下载阶段——US673 UART OTA 是异步 task,

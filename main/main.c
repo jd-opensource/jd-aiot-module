@@ -1322,6 +1322,11 @@ void app_main(void)
     joyinside_event_register(JOYINSIDE_WAKEUP_EVENT, wake_up_process, NULL);
     cias_uart_codec_init();
     ota_register_us673_ota(us673_ota_start);
+    if (us673_ota_resume_pending()) {
+        while (us673_ota_is_running()) {
+            vTaskDelay(pdMS_TO_TICKS(100));
+        }
+    }
     uart_init();
     uart_handler();
 

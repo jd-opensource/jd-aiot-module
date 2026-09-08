@@ -57,7 +57,7 @@ int joyinside_kv_custom_set(const char *namespace_name, const char *key, const v
     ESP_ERROR_CHECK(nvs_open(namespace_name, NVS_READWRITE, &handle));
     err = nvs_set_blob(handle, key, val, len);
     if (err == ESP_OK) {
-        nvs_commit(handle);
+        err = nvs_commit(handle);
     }
     nvs_close(handle);
     if (err != ESP_OK) {

@@ -3,8 +3,10 @@
 
 #include <stdint.h>
 #include <stdbool.h>
+#include "esp_err.h"
 
-void us673_ota_start(uint32_t mcu_size);
+esp_err_t us673_ota_start(uint32_t mcu_size);
+bool us673_ota_resume_pending(void);
 void cias_ota_on_rx_frame(uint16_t cmd, const uint8_t *data, uint16_t len);
 bool us673_ota_is_running(void);
 

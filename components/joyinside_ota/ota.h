@@ -3,6 +3,7 @@
 
 #include <stdint.h>
 #include <stdbool.h>
+#include "esp_err.h"
 
 enum {
     OTA_STATE_INIT = 0,
@@ -52,8 +53,13 @@ typedef struct {
 #pragma pack()
 
 // US673 OTA串口升级(由外部实现注册)
-typedef void (*us673_ota_start_fn)(uint32_t mcu_size);
+typedef esp_err_t (*us673_ota_start_fn)(uint32_t mcu_size);
 void ota_register_us673_ota(us673_ota_start_fn fn);
+
+esp_err_t ota_us673_prepare_resume(uint32_t *mcu_size);
+esp_err_t ota_us673_pending_complete(void);
+esp_err_t ota_restore_running_boot(void);
+void ota_us673_report_result(bool success);
 
 // us673_ota分区对齐写入共享helper(网络OTA与串口本地OTA复用同一实现):
 // 统一写入us673_ota分区, 4字节对齐累积 + 尾块0xFF补齐; 擦除按4K扇区惰性进行(顺序写入, 写到某扇区前才擦它),
@@ -63,6 +69,6 @@ void ota_register_us673_ota(us673_ota_start_fn fn);
 // flush: 尾块不足4字节时用0xFF补齐后写入。
 int us673_ota_recv_begin(uint32_t mcu_size);
 bool us673_ota_recv_feed(const uint8_t *buf, int len);
-void us673_ota_recv_flush(void);
+bool us673_ota_recv_flush(void);
 
 #endif
