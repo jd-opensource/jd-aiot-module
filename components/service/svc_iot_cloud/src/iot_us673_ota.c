@@ -15,6 +15,7 @@
 
 #include "app_task.h"
 #include "app_task_prio.h"
+#include "app_event.h"
 #include "drv_us673.h"
 #include "iot_ota.h"
 #include "joyinside_ota.h"
@@ -93,14 +94,29 @@ static void us673_ota_task(void *arg)
 {
     /* 定位升级分区并初始化传输状态。 */
     (void)arg;
-    joyinside_log_info(TAG, "US673 OTA: start, mcu_size=%u", (unsigned)_g.mcu_size);
 
+    int attempt = 0;
+
+retry_attempt:
+    attempt++;
+    if (attempt > 1) {
+        joyinside_log_warn(TAG, "US673 OTA: restart chip before attempt %d/3", attempt);
+        drv_us673_power_off();
+        vTaskDelay(pdMS_TO_TICKS(300));
+        drv_us673_power_on();
+        vTaskDelay(pdMS_TO_TICKS(1000));
+    }
+    ota_resp_msg_t stale;
+    while (xQueueReceive(_resp_queue, &stale, 0) == pdPASS) {
+    }
+
+    joyinside_log_info(TAG, "US673 OTA: attempt %d/3, mcu_size=%u", attempt, (unsigned)_g.mcu_size);
     _g.result = -1;
 
     _g.mcu_part = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_SPIFFS, "us673_ota");
     if (!_g.mcu_part) {
         joyinside_log_err(TAG, "US673 OTA: us673_ota partition not found");
-        goto done;
+        goto attempt_done;
     }
 
     /* 发送固件大小并确认升级握手。 */
@@ -119,11 +135,11 @@ static void us673_ota_task(void *arg)
         int resp_len = wait_resp(&resp_cmd, resp_buf, sizeof(resp_buf), CIAS_OTA_RESP_TIMEOUT_MS);
         if (resp_len < 0) {
             joyinside_log_err(TAG, "US673 OTA: OTA_START timeout");
-            goto done;
+            goto attempt_done;
         }
         if (resp_cmd != CIAS_CMD_OTA_START) {
             joyinside_log_err(TAG, "US673 OTA: OTA_START rejected, cmd=0x%04X", resp_cmd);
-            goto done;
+            goto attempt_done;
         }
         if (resp_len > 0) {
             joyinside_log_info(TAG, "US673 OTA: OTA_START resp payload(%dB): %02x %02x %02x %02x %02x %02x %02x %02x",
@@ -167,7 +183,7 @@ static void us673_ota_task(void *arg)
             esp_err_t err = esp_partition_read(_g.mcu_part, read_offset, read_buf, aligned_read_len);
             if (err != ESP_OK) {
                 joyinside_log_err(TAG, "US673 OTA: read partition fail at offset=%u len=%d", (unsigned)read_offset, read_len);
-                goto done;
+                goto attempt_done;
             }
 
             pkt_buf[0] = seq & 0xFF;
@@ -214,7 +230,7 @@ static void us673_ota_task(void *arg)
                     } else {
                         joyinside_log_err(TAG, "US673 OTA: device reported FAIL (no payload)");
                     }
-                    goto done;
+                    goto attempt_done;
                 }
                 if (retry < 3) {
                     joyinside_log_warn(TAG, "US673 OTA: seq=%u unexpected resp cmd=0x%04X len=%d", (unsigned)seq, resp_cmd, resp_len);
@@ -222,7 +238,7 @@ static void us673_ota_task(void *arg)
             }
             if (!ok) {
                 joyinside_log_err(TAG, "US673 OTA: seq=%u retry %d times failed", (unsigned)seq, CIAS_OTA_MAX_RETRY);
-                goto done;
+                goto attempt_done;
             }
             seq++;
 
@@ -246,7 +262,7 @@ static void us673_ota_task(void *arg)
         int resp_len = wait_resp(&resp_cmd, resp_buf, sizeof(resp_buf), CIAS_OTA_FINISH_TIMEOUT_MS);
         if (resp_len < 0) {
             joyinside_log_err(TAG, "US673 OTA: DATA_FINISH timeout");
-            goto done;
+            goto attempt_done;
         }
         if (resp_cmd == CIAS_CMD_OTA_SUCESS) {
             joyinside_log_info(TAG, "US673 OTA: success!");
@@ -256,29 +272,69 @@ static void us673_ota_task(void *arg)
         }
     }
 
-done:
-    /* 保持升级通道独占，失败时回滚启动目标，随后重启。 */
+attempt_done:
+    if (_g.result != 0 && attempt < 3) {
+        joyinside_log_warn(TAG, "US673 OTA: attempt %d/3 failed, retrying", attempt);
+        goto retry_attempt;
+    }
+
     if (_g.result == 0) {
+        esp_err_t complete_err = ESP_FAIL;
+        for (int i = 0; i < 3 && complete_err != ESP_OK; i++) {
+            complete_err = joyinside_us673_ota_pending_complete();
+            if (complete_err != ESP_OK) {
+                vTaskDelay(pdMS_TO_TICKS(100));
+            }
+        }
+        if (complete_err != ESP_OK) {
+            joyinside_log_err(TAG, "US673 OTA success but ESP32 activation failed: %s", esp_err_to_name(complete_err));
+            _g.running = false;
+            _g.task_handle = NULL;
+            drv_us673_ota_abort();
+            vTaskDeleteWithCaps(NULL);
+            return;
+        }
         joyinside_log_info(TAG, "US673 OTA success, restart in 3s");
         iot_ota_state_report(NULL, OTA_STATE_SUCCESS, 0, 100);
-    } else {
-        joyinside_log_err(TAG, "US673 OTA fail, rolling back ESP32 boot target");
-        esp_err_t rollback_err;
-        while ((rollback_err = joyinside_ota_restore_running_boot()) != ESP_OK) {
-            joyinside_log_err(TAG, "ESP32 boot rollback failed: %s; retrying", esp_err_to_name(rollback_err));
-            vTaskDelay(pdMS_TO_TICKS(1000));
-        }
-        iot_ota_state_report(NULL, OTA_STATE_FAIL, OTA_STATE_RESULT_UPDATE_FAILED, 100);
+        vTaskDelay(pdMS_TO_TICKS(3000));
+        esp_restart();
+        return;
     }
-    vTaskDelay(pdMS_TO_TICKS(3000));
-    esp_restart();
+
+    joyinside_log_err(TAG, "US673 OTA failed 3 times; keep pending for next power-on");
+    esp_err_t rollback_err;
+    while ((rollback_err = joyinside_ota_restore_running_boot()) != ESP_OK) {
+        joyinside_log_err(TAG, "ESP32 boot rollback failed: %s; retrying", esp_err_to_name(rollback_err));
+        vTaskDelay(pdMS_TO_TICKS(1000));
+    }
+    iot_ota_state_report(NULL, OTA_STATE_FAIL, OTA_STATE_RESULT_UPDATE_FAILED, 100);
+    drv_us673_power_off();
+    vTaskDelay(pdMS_TO_TICKS(300));
+    drv_us673_power_on();
+    vTaskDelay(pdMS_TO_TICKS(1000));
+    _g.running = false;
+    _g.task_handle = NULL;
+    drv_us673_ota_abort();
     vTaskDeleteWithCaps(NULL);
 }
 
 void iot_us673_ota_init(void)
 {
-    /* 注册 US673 OTA 帧接收处理器。 */
+    /* 注册响应处理后检查上次断电遗留的完整镜像。 */
     drv_us673_set_ota_frame_handler(iot_us673_ota_on_rx_frame, NULL);
+
+    uint32_t mcu_size = 0;
+    esp_err_t err = joyinside_us673_ota_prepare_resume(&mcu_size);
+    if (err == ESP_OK) {
+        joyinside_log_warn(TAG, "US673 OTA pending found, resume from flash (%u bytes)", (unsigned)mcu_size);
+        app_event_post(APP_EVT_OTA_START);
+        err = iot_us673_ota_start(mcu_size);
+        if (err != ESP_OK) {
+            joyinside_log_err(TAG, "US673 OTA resume start failed: %s", esp_err_to_name(err));
+        }
+    } else if (err != ESP_ERR_NOT_FOUND) {
+        joyinside_log_err(TAG, "US673 OTA pending check failed: %s", esp_err_to_name(err));
+    }
 }
 
 esp_err_t iot_us673_ota_start(uint32_t mcu_size)
@@ -324,6 +380,7 @@ esp_err_t iot_us673_ota_start(uint32_t mcu_size)
     if (app_task_create(&spec, NULL, &_g.task_handle) != ESP_OK) {
         joyinside_log_err(TAG, "US673 OTA task create failed");
         _g.running = false;
+        drv_us673_ota_abort();
         return ESP_ERR_NO_MEM;
     }
     return ESP_OK;

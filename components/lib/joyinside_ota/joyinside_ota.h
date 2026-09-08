@@ -125,7 +125,13 @@ void joyinside_ota_register_us673_ota(us673_ota_start_fn fn);
  */
 int  joyinside_us673_ota_recv_begin(uint32_t mcu_size);
 bool joyinside_us673_ota_recv_feed(const uint8_t *buf, int len);
-void joyinside_us673_ota_recv_flush(void);
+bool joyinside_us673_ota_recv_flush(void);
+
+/** 校验待恢复的 US673 暂存镜像；无待恢复记录时返回 ESP_ERR_NOT_FOUND。 */
+esp_err_t joyinside_us673_ota_prepare_resume(uint32_t *mcu_size);
+
+/** US673 确认升级成功后切换配套 ESP32 分区并清除恢复记录。 */
+esp_err_t joyinside_us673_ota_pending_complete(void);
 
 #ifdef __cplusplus
 }
