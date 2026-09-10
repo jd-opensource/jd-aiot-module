@@ -27,6 +27,9 @@ choice VENDOR_CHOICE
 	
 	config VENDOR_XIANGSHAN
 		bool "xiangshan vendor. wakup word is nihaodongdong"
+	
+	config VENDOR_HUIDA_SHOWERHEAD
+		bool "HUIDA vendor showerhead. wakup word is nihaodongdong"
 
 endchoice
 
