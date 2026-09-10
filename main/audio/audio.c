@@ -378,11 +378,11 @@ int audio_init()
     #endif
 
     #if 1
-    e_cfg.capacity = 64;
-    e_cfg.start_watermark = 20;    //300ms
-    e_cfg.low_watermark = 10;      //100ms
-    e_cfg.high_watermark = 25;    //500ms
-    e_cfg.target_watermark = 15;   //200ms
+    e_cfg.capacity = 32;
+    e_cfg.start_watermark = 12;    //300ms
+    e_cfg.low_watermark = 8;      //100ms
+    e_cfg.high_watermark = 16;    //500ms
+    e_cfg.target_watermark = 12;   //200ms
     e_cfg.min_speed = 0.92f;
     e_cfg.normal_speed = 1.00f;
     e_cfg.max_speed = 1.25f;
@@ -567,7 +567,7 @@ void app_audio_play_reset()
         elastic_pcm_buffer_session_begin(_g_audio->ebuffer);
         char buf[640] = {0x00};
         for (int i = 0; i < 1; i++) {
-            elastic_pcm_buffer_push(_g_audio->ebuffer, buf, sizeof(buf), _g_audio->seq++);
+            //elastic_pcm_buffer_push(_g_audio->ebuffer, buf, sizeof(buf), _g_audio->seq++);
         }
     }
 #endif
