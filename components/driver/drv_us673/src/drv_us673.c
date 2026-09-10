@@ -124,7 +124,7 @@ void drv_us673_set_volume(uint8_t volume_100)
         joyinside_log_warn(TAG, "Set volume: %d out of range (max 100)", volume_100);
         return;
     }
-    cias_send(BYLE_CODEC_SET_AUDIO_VOLUME, DEF_FILL, 1, &volume_100);
+    (void)cias_send(BYLE_CODEC_SET_AUDIO_VOLUME, DEF_FILL, 1, &volume_100, NULL);
 }
 
 /* 限幅麦克风与 AEC 增益后一次性下发。 */
@@ -140,7 +140,7 @@ void drv_us673_set_mic_aec_gain(uint8_t mic_gain, uint8_t aec_gain)
         aec_gain = 19;
     }
     uint8_t payload[2] = { mic_gain, aec_gain };
-    cias_send(BYLE_CODEC_SET_MIC_AEC_GAIN, DEF_FILL, 2, payload);
+    (void)cias_send(BYLE_CODEC_SET_MIC_AEC_GAIN, DEF_FILL, 2, payload, NULL);
 }
 
 /* 在跨模式门禁内同步请求播放 actor 切换工厂音频模式。 */
@@ -180,7 +180,7 @@ void drv_us673_set_wake_enable(bool enable)
     }
     s_core.wake_enable = enable;
     uint8_t v = enable ? 1 : 0;
-    cias_send(BYLE_CODEC_SET_WAKE_ENABLE, DEF_FILL, 1, &v);
+    (void)cias_send(BYLE_CODEC_SET_WAKE_ENABLE, DEF_FILL, 1, &v, NULL);
 }
 
 /* 查询驱动保存的 MIC 与唤醒目标状态。 */

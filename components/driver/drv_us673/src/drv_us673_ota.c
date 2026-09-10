@@ -43,9 +43,16 @@ esp_err_t us673_ota_takeover_locked(void)
 
     /* 阶段三：依次关闭唤醒、停止采集并中断播放；任一失败即撤销接管。 */
     uint8_t disabled = 0;
-    bool wake_queued = cias_send_ex(BYLE_CODEC_SET_WAKE_ENABLE, DEF_FILL, 1, &disabled, true);
-    bool mic_queued = cias_queue_mic_stop(true);
-    bool stop_queued = cias_send_ex(BYLE_CODEC_INTERRUPT_TTS_PLAY, DEF_FILL, 0, NULL, true);
+    cias_send_options_t ota_options = {
+        .ota_allowed = true,
+    };
+    cias_send_options_t mic_options = {
+        .ota_allowed = true,
+        .wait_ticks = pdMS_TO_TICKS(50),
+    };
+    bool wake_queued = cias_send(BYLE_CODEC_SET_WAKE_ENABLE, DEF_FILL, 1, &disabled, &ota_options);
+    bool mic_queued = cias_send(BYLE_CODEC_EXIT_WAKE_UP, DEF_FILL, 0, NULL, &mic_options);
+    bool stop_queued = cias_send(BYLE_CODEC_INTERRUPT_TTS_PLAY, DEF_FILL, 0, NULL, &ota_options);
     if (!wake_queued || !mic_queued || !stop_queued) {
         xQueueReset(s_cias_res.tx_queue);
         s_ota.running = false;

@@ -310,8 +310,8 @@ static bool play_serve_get_locked(void)
     /* 阶段二：产测音源优先占用下行通道；回环读取播放环，音调模式即时生成 PCM。 */
     if (factory_audio_loopback()) {
         int n = play_ring_peek(s_play.send_scratch, CIAS_MAX_DATA_LEN);
-        if (n > 0 && cias_send_ex(BYLE_CODEC_PLAY_DATA_RECV, MP3_FILL, n,
-                                  s_play.send_scratch, false)) {
+        if (n > 0 && cias_send(BYLE_CODEC_PLAY_DATA_RECV, MP3_FILL, n,
+                               s_play.send_scratch, NULL)) {
             play_ring_drop(n);
             s_play.stream.parked_get = false;
             return true;
@@ -320,8 +320,8 @@ static bool play_serve_get_locked(void)
     }
     if (factory_audio_active()) {
         int n = factory_audio_fill_pcm(s_play.send_scratch, CIAS_MAX_DATA_LEN);
-        if (!cias_send_ex(BYLE_CODEC_PLAY_DATA_RECV, MP3_FILL, n,
-                          s_play.send_scratch, false)) {
+        if (!cias_send(BYLE_CODEC_PLAY_DATA_RECV, MP3_FILL, n,
+                       s_play.send_scratch, NULL)) {
             return false;
         }
         s_play.stream.parked_get = false;
@@ -355,8 +355,8 @@ static bool play_serve_get_locked(void)
     /* 阶段五：先发送选定帧，成功后再提交环形缓冲游标和统计。 */
     bool served = false;
     if (send_len > 0) {
-        if (cias_send_ex(BYLE_CODEC_PLAY_DATA_RECV, MP3_FILL, send_len,
-                         s_play.send_scratch, false)) {
+        if (cias_send(BYLE_CODEC_PLAY_DATA_RECV, MP3_FILL, send_len,
+                      s_play.send_scratch, NULL)) {
             if (ring_data) {
                 play_ring_drop(send_len);
                 s_play.stat.out += send_len;
@@ -368,7 +368,7 @@ static bool play_serve_get_locked(void)
     }
     /* 阶段六：本轮数据确已结束且播放环为空时，发送唯一的 END 帧并启动排空看门狗。 */
     if (send_end) {
-        if (cias_send_ex(BYLE_CODEC_PLAY_DATA_END, DEF_FILL, 0, NULL, false)) {
+        if (cias_send(BYLE_CODEC_PLAY_DATA_END, DEF_FILL, 0, NULL, NULL)) {
             if (s_play.state == PLAY_CLOUD) {
                 s_play.stream.end_sent = true;
                 drain_wdt_arm_locked();
@@ -423,7 +423,7 @@ static void play_data_write(const uint8_t *data, int len, bool require_book)
     }
     /* 阶段四：首次数据到达时请求 US673 启动解码并锁定本轮所有权代次。 */
     if (!s_play.started) {
-        if (cias_send_ex(BYLE_CODEC_NET_PLAY_START_CODEC, DEF_FILL, 0, NULL, false)) {
+        if (cias_send(BYLE_CODEC_NET_PLAY_START_CODEC, DEF_FILL, 0, NULL, NULL)) {
             s_play.started = true;
             s_play.round_gen = s_play.owner_gen;
             s_play.stat.in = s_play.stat.out = s_play.stat.drops = 0;
@@ -570,7 +570,7 @@ bool us673_play_prompt_prepare(uint32_t owner_gen, bool took_book, bool *resume_
 /* 发送一块提示音数据；TX 队列拥塞时保留 GET 并安排重试。 */
 bool us673_play_prompt_send_chunk(const uint8_t *data, int len)
 {
-    if (!cias_send_ex(BYLE_CODEC_PLAY_DATA_RECV, MP3_FILL, len, data, false)) {
+    if (!cias_send(BYLE_CODEC_PLAY_DATA_RECV, MP3_FILL, len, data, NULL)) {
         play_retry_arm_locked();
         return false;
     }
@@ -581,7 +581,7 @@ bool us673_play_prompt_send_chunk(const uint8_t *data, int len)
 /* 发送提示音数据结束帧；TX 队列拥塞时安排重试。 */
 bool us673_play_prompt_send_end(void)
 {
-    if (!cias_send_ex(BYLE_CODEC_PLAY_DATA_END, DEF_FILL, 0, NULL, false)) {
+    if (!cias_send(BYLE_CODEC_PLAY_DATA_END, DEF_FILL, 0, NULL, NULL)) {
         play_retry_arm_locked();
         return false;
     }
@@ -607,7 +607,7 @@ void us673_play_prompt_complete(bool resume_book, bool follow_feed)
     if (s_play.ring.used > 0 && follow_feed) {
         s_play.state = PLAY_CLOUD;
         s_play.started = true;
-        cias_send(BYLE_CODEC_NET_PLAY_START_CODEC, DEF_FILL, 0, NULL);
+        (void)cias_send(BYLE_CODEC_NET_PLAY_START_CODEC, DEF_FILL, 0, NULL, NULL);
         return;
     }
     play_ring_reset();
@@ -756,8 +756,11 @@ void us673_play_book_release_uplink(void)
 /* 在播放任务内发送有声书 END，成功后复位播放环和流控制状态。 */
 bool us673_play_book_force_end_core(void)
 {
+    cias_send_options_t options = {
+        .wait_ticks = pdMS_TO_TICKS(100),
+    };
     if (!s_play.stream.end_sent &&
-        !cias_send_control_wait(BYLE_CODEC_PLAY_DATA_END, pdMS_TO_TICKS(100))) {
+        !cias_send(BYLE_CODEC_PLAY_DATA_END, DEF_FILL, 0, NULL, &options)) {
         return false;
     }
     play_ring_reset();
@@ -775,10 +778,13 @@ bool us673_play_book_force_end_core(void)
 /* 为指定所有权代次重发中断和启动命令，成功后重建书流播放状态。 */
 bool us673_play_book_recover_core(uint32_t owner_gen)
 {
-    if (!cias_tx(BYLE_CODEC_INTERRUPT_TTS_PLAY, DEF_FILL, 0, NULL, false,
-                 owner_gen, pdMS_TO_TICKS(100)) ||
-        !cias_tx(BYLE_CODEC_NET_PLAY_START_CODEC, DEF_FILL, 0, NULL, false,
-                 owner_gen, pdMS_TO_TICKS(100))) {
+    cias_send_options_t options = {
+        .owner_fixed = true,
+        .owner_gen = owner_gen,
+        .wait_ticks = pdMS_TO_TICKS(100),
+    };
+    if (!cias_send(BYLE_CODEC_INTERRUPT_TTS_PLAY, DEF_FILL, 0, NULL, &options) ||
+        !cias_send(BYLE_CODEC_NET_PLAY_START_CODEC, DEF_FILL, 0, NULL, &options)) {
         return false;
     }
     s_play.state = PLAY_IDLE;
@@ -798,7 +804,7 @@ void us673_play_book_restore_core(void)
     s_play.started = s_play.ring.used > 0;
     s_play.state = s_play.started ? PLAY_CLOUD : PLAY_IDLE;
     if (s_play.started) {
-        cias_send(BYLE_CODEC_NET_PLAY_START_CODEC, DEF_FILL, 0, NULL);
+        (void)cias_send(BYLE_CODEC_NET_PLAY_START_CODEC, DEF_FILL, 0, NULL, NULL);
     }
 }
 
@@ -855,7 +861,7 @@ static void engine_on_tts_end(void)
     s_play.stream.hd_block = false;
     open_followup_mic = us673_book_on_tts_end(cloud_done);
     if (open_followup_mic) {
-        cias_send(BYLE_CODEC_SET_ENTER_WAKE_UP, DEF_FILL, 0, NULL);
+        (void)cias_send(BYLE_CODEC_SET_ENTER_WAKE_UP, DEF_FILL, 0, NULL, NULL);
         joyinside_log_info(TAG, "Post-book follow-up: mic opened without wake word");
     }
     if (cloud_done && s_cb.on_reply_finished) {
@@ -921,7 +927,7 @@ static void engine_ctrl(uint16_t ctrl, uint32_t arg, uint32_t sync_id)
         s_play.started = false;
         if (s_play.state == PLAY_CLOUD) {
             if (!s_play.stream.end_sent) {
-                cias_send(BYLE_CODEC_PLAY_DATA_END, DEF_FILL, 0, NULL);
+                (void)cias_send(BYLE_CODEC_PLAY_DATA_END, DEF_FILL, 0, NULL, NULL);
             }
             s_play.state = PLAY_IDLE;
             cloud_try_release_uplink();

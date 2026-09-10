@@ -34,7 +34,16 @@ void us673_mic_reset(void)
 /* 将停止采集命令可靠排入普通 CIAS 发送队列。 */
 bool drv_us673_mic_stop(void)
 {
-    return cias_queue_mic_stop(false);
+    if (!us673_running() || s_bridge_active || !s_cias_res.tx_queue) {
+        return false;
+    }
+    if (drv_us673_is_ota_running()) {
+        return true;   /* OTA 接管流程已排入最终的麦克风停止帧 */
+    }
+    cias_send_options_t options = {
+        .wait_ticks = pdMS_TO_TICKS(50),
+    };
+    return cias_send(BYLE_CODEC_EXIT_WAKE_UP, DEF_FILL, 0, NULL, &options);
 }
 
 /* 从上行编码队列读取一包 Opus，并按调用方容量截断复制。 */
@@ -81,7 +90,7 @@ void us673_mic_handle_wake(const uint8_t *data, uint16_t len)
         return;
     }
     if (!drv_us673_get_wake_enable()) {
-        cias_send(BYLE_CODEC_EXIT_WAKE_UP, DEF_FILL, 0, NULL);
+        (void)cias_send(BYLE_CODEC_EXIT_WAKE_UP, DEF_FILL, 0, NULL, NULL);
         return;
     }
 

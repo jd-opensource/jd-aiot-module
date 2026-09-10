@@ -350,7 +350,11 @@ static void prompt_begin(const prompt_request_t *req)
     s_prompt.request = *req;
     joyinside_log_info(TAG, "Prompt play: %s (%d bytes)", req->path, len);
     prompt_stage_set(PST_STOPPING);
-    if (!cias_send_owner_control(BYLE_CODEC_INTERRUPT_TTS_PLAY, req->owner_gen)) {
+    cias_send_options_t options = {
+        .owner_fixed = true,
+        .owner_gen = req->owner_gen,
+    };
+    if (!cias_send(BYLE_CODEC_INTERRUPT_TTS_PLAY, DEF_FILL, 0, NULL, &options)) {
         joyinside_log_warn(TAG, "Prompt stop control queue full: %s", req->path);
     }
 }
@@ -462,8 +466,12 @@ bool us673_prompt_on_tts_end(void)
     if (s_prompt.stage == PST_STOPPING) {
         prompt_stage_set(PST_STARTING);
         s_prompt.start_attempts = 0;
-        if (!cias_send_owner_control(BYLE_CODEC_NET_PLAY_START_CODEC,
-                                     s_prompt.request.owner_gen)) {
+        cias_send_options_t options = {
+            .owner_fixed = true,
+            .owner_gen = s_prompt.request.owner_gen,
+        };
+        if (!cias_send(BYLE_CODEC_NET_PLAY_START_CODEC, DEF_FILL, 0, NULL,
+                       &options)) {
             joyinside_log_warn(TAG, "Prompt START control queue full: %s", s_prompt.request.path);
         }
         return true;
@@ -539,8 +547,12 @@ void us673_prompt_tick(void)
         if (elapsed_ms >= PROMPT_START_GET_WAIT_MS) {
             if (++s_prompt.start_attempts < PROMPT_START_RETRY) {
                 prompt_stage_set(PST_STARTING);
-                if (!cias_send_owner_control(BYLE_CODEC_NET_PLAY_START_CODEC,
-                                             s_prompt.request.owner_gen)) {
+                cias_send_options_t options = {
+                    .owner_fixed = true,
+                    .owner_gen = s_prompt.request.owner_gen,
+                };
+                if (!cias_send(BYLE_CODEC_NET_PLAY_START_CODEC, DEF_FILL, 0, NULL,
+                               &options)) {
                     joyinside_log_warn(TAG, "Prompt START control queue full: %s", s_prompt.request.path);
                 }
             } else {

@@ -454,14 +454,26 @@ void us673_mic_handle_keyword(const uint8_t *data, uint16_t len); /*!< 处理离
 
 /* CIAS 协议层(定义在 drv_us673_cias.c) */
 void cias_runtime_reset(void); /*!< 复位协议层私有运行状态 */
-bool cias_tx(uint16_t cmd, uint32_t fill, int len, const uint8_t *buf,
-             bool ota_allowed, uint32_t owner_gen, TickType_t wait_ticks); /*!< 按 OTA/所有权约束排队发送 CIAS 帧 */
-void cias_send(uint16_t cmd, uint32_t fill, int len, const uint8_t *buf); /*!< 发送普通 CIAS 帧 */
-bool cias_send_ex(uint16_t cmd, uint32_t fill, int len, const uint8_t *buf, bool ota_allowed); /*!< 按 OTA 许可发送 CIAS 帧 */
-bool cias_send_control_wait(uint16_t cmd, TickType_t wait_ticks); /*!< 限时排队发送控制命令 */
-bool cias_send_owner_control(uint16_t cmd, uint32_t owner_gen); /*!< 按播放器代次发送控制命令 */
+typedef struct {
+    bool ota_allowed;      /*!< true=OTA 进行中仍允许发送此帧 */
+    bool owner_fixed;      /*!< true=此播放帧属于 owner_gen 记录的播放轮次；若发送前已切换到新一轮则丢弃 */
+    uint32_t owner_gen;    /*!< 创建此播放帧时保存的播放轮次编号，仅 owner_fixed=true 时使用 */
+    TickType_t wait_ticks; /*!< TX 队列满时最多等待的系统节拍数，0=不等待 */
+} cias_send_options_t;
+
+/**
+ * @brief 组装 CIAS 帧并排入 UART 发送队列
+ *
+ * @param[in] cmd      CIAS 命令字
+ * @param[in] fill     写入 CIAS 帧头的 fill_data 标记
+ * @param[in] len      负载长度，范围为 0..CIAS_MAX_DATA_LEN
+ * @param[in] buf      负载数据；len 为 0 时可传 NULL
+ * @param[in] options  发送策略；传 NULL 表示非 OTA、使用当前播放轮次且队列满时不等待
+ * @return true 成功排入发送队列，false 被状态门禁拒绝、参数非法或队列无空位
+ */
+bool cias_send(uint16_t cmd, uint32_t fill, int len, const uint8_t *buf,
+               const cias_send_options_t *options);
 void cias_config_after_ready(void); /*!< US673 就绪后下发 CIAS 配置 */
-bool cias_queue_mic_stop(bool ota_allowed); /*!< 按 OTA 许可排队停止 MIC */
 void cias_tx_task(void *arg); /*!< 运行 CIAS TX 任务 */
 void cias_rx_task(void *arg); /*!< 运行 CIAS RX 任务 */
 void drv_us673_power_on(void); /*!< 使 US673 上电 */

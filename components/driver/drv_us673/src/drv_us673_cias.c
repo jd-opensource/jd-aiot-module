@@ -63,12 +63,14 @@ static void cias_log_frame(const char *dir, uint16_t cmd, const uint8_t *buf, in
     }
 }
 
-/* 统一 CIAS 发送。owner_guarded 按命令自动判定(播放命令带所有者代次,
-   TX 出队时与当前 owner_gen 比对,新接管自动丢弃旧帧);owner_gen 传
-   UINT32_MAX 表示取当前代次;wait_ticks=0 为非阻塞。 */
-bool cias_tx(uint16_t cmd, uint32_t fill, int len, const uint8_t *buf,
-             bool ota_allowed, uint32_t owner_gen, TickType_t wait_ticks)
+/* 统一 CIAS 发送。播放命令自动绑定所有者代次，默认使用当前代次；
+ * options 为空时按普通非阻塞帧处理，特殊调用可指定 OTA 许可、固定代次和排队等待。 */
+bool cias_send(uint16_t cmd, uint32_t fill, int len, const uint8_t *buf,
+               const cias_send_options_t *options)
 {
+    bool ota_allowed = options && options->ota_allowed;
+    TickType_t wait_ticks = options ? options->wait_ticks : 0;
+
     /* 先检查运行状态、OTA 限制和帧参数，拒绝无效发送。 */
     if (!us673_running() || s_bridge_active || !s_cias_res.tx_queue) {
         return false;
@@ -101,7 +103,8 @@ bool cias_tx(uint16_t cmd, uint32_t fill, int len, const uint8_t *buf,
         cmd == BYLE_CODEC_PLAY_DATA_RECV ||
         cmd == BYLE_CODEC_PLAY_DATA_END) {
         pkt.owner_guarded = true;
-        pkt.owner_gen = (owner_gen == UINT32_MAX) ? play_owner_generation() : owner_gen;
+        pkt.owner_gen = (options && options->owner_fixed) ?
+                        options->owner_gen : play_owner_generation();
     }
 
     /* 默认非阻塞:可重发的播放/OTA 数据由对端重新请求;一次性控制帧传
@@ -113,42 +116,14 @@ bool cias_tx(uint16_t cmd, uint32_t fill, int len, const uint8_t *buf,
     return true;
 }
 
-/* 将普通帧按当前播放所有者代次非阻塞排入 CIAS TX 队列。 */
-void cias_send(uint16_t cmd, uint32_t fill, int len, const uint8_t *buf)
-{
-    /* 以当前所有者代次非阻塞发送普通 CIAS 帧。 */
-    (void)cias_tx(cmd, fill, len, buf, false, UINT32_MAX, 0);
-}
-
-/* 兼容薄包装:数据帧(非阻塞/当前所有者)、一次性控制帧(等待容量)、
-   指定所有者的控制帧。核心逻辑均在 cias_tx。 */
-/* 按调用方指定的 OTA 放行属性非阻塞发送 CIAS 帧。 */
-bool cias_send_ex(uint16_t cmd, uint32_t fill, int len, const uint8_t *buf, bool ota_allowed)
-{
-    /* 按调用方指定的 OTA 放行策略发送普通帧。 */
-    return cias_tx(cmd, fill, len, buf, ota_allowed, UINT32_MAX, 0);
-}
-
-/* 在限定时间内等待一次性控制帧进入 CIAS TX 队列。 */
-bool cias_send_control_wait(uint16_t cmd, TickType_t wait_ticks)
-{
-    /* 在限定时间内等待控制帧进入发送队列。 */
-    return cias_tx(cmd, DEF_FILL, 0, NULL, false, UINT32_MAX, wait_ticks);
-}
-
-/* 将控制帧绑定到指定播放器所有者代次后非阻塞发送。 */
-bool cias_send_owner_control(uint16_t cmd, uint32_t owner_gen)
-{
-    /* 使用指定所有者代次非阻塞发送控制帧。 */
-    return cias_tx(cmd, DEF_FILL, 0, NULL, false, owner_gen, 0);
-}
-
 /* 将上层原始命令映射为普通或 OTA CIAS 帧并排队发送。 */
 void drv_us673_cias_send_raw(uint16_t cmd, const uint8_t *data, uint16_t len)
 {
     /* 按命令字识别 OTA 帧并转入统一发送路径。 */
-    bool ota_frame = (cmd & 0xFF00) == 0x0500;
-    cias_send_ex(cmd, DEF_FILL, len, data, ota_frame);
+    cias_send_options_t options = {
+        .ota_allowed = (cmd & 0xFF00) == 0x0500,
+    };
+    (void)cias_send(cmd, DEF_FILL, len, data, &options);
 }
 
 /* ── US673 本地刷写桥接（透传）────────────────────────────────────────────── */
@@ -267,7 +242,7 @@ void cias_config_after_ready(void)
     for (int i = 0; i < 20; i++) {
         xSemaphoreTake(s_cias_res.audio_ready_sem, 0);
         s_cias.version_query_pending = true;   /* 下一条 0x050C 属于本次握手 */
-        cias_send(BYLE_CODEC_CIAS_GET_VERSION, DEF_FILL, 0, NULL);
+        (void)cias_send(BYLE_CODEC_CIAS_GET_VERSION, DEF_FILL, 0, NULL, NULL);
         if (xSemaphoreTake(s_cias_res.audio_ready_sem, pdMS_TO_TICKS(250)) == pdTRUE) {
             ready = true;
             break;
@@ -281,39 +256,11 @@ void cias_config_after_ready(void)
     }
     /* 无论握手结果如何，下发编解码配置并恢复唤醒设置。 */
     uint32_t dec = CIAS_DEC_TYPE_MP3;
-    cias_send(BYLE_CODEC_SET_DEC_TYPE, DEF_FILL, 4, (uint8_t *)&dec);
+    (void)cias_send(BYLE_CODEC_SET_DEC_TYPE, DEF_FILL, 4, (uint8_t *)&dec, NULL);
     uint32_t enc = CIAS_ENC_TYPE_OPUS;
-    cias_send(BYLE_CODEC_SET_ENC_TYPE, DEF_FILL, 4, (uint8_t *)&enc);
-    cias_send(BYLE_CODEC_EXIT_WAKE_UP, DEF_FILL, 0, NULL);
+    (void)cias_send(BYLE_CODEC_SET_ENC_TYPE, DEF_FILL, 4, (uint8_t *)&enc, NULL);
+    (void)cias_send(BYLE_CODEC_EXIT_WAKE_UP, DEF_FILL, 0, NULL, NULL);
     drv_us673_set_wake_enable(drv_us673_get_wake_enable());
-}
-
-/* 可靠排队 EXIT_WAKE_UP；OTA 接管时可显式允许该帧穿越门控。 */
-bool cias_queue_mic_stop(bool ota_allowed)
-{
-    /* EXIT_WAKE_UP 是不可重发的一次性控制帧，需等待队列容量而非直接丢弃。 */
-    if (!us673_running() || s_bridge_active || !s_cias_res.tx_queue) {
-        return false;
-    }
-    if (drv_us673_is_ota_running() && !ota_allowed) {
-        return true;   /* OTA 接管流程已排入最终的麦克风停止帧 */
-    }
-
-    /* 构造允许按需穿越 OTA 状态的停止采集帧。 */
-    cias_tx_frame_t pkt = {0};
-    cias_head_t *head = (cias_head_t *)pkt.frame;
-    head->magic = CIAS_STANDARD_MAGIC;
-    head->type = BYLE_CODEC_EXIT_WAKE_UP;
-    head->version = 0x01;
-    head->fill_data = DEF_FILL;
-    pkt.total_len = sizeof(cias_head_t);
-    pkt.ota_allowed = ota_allowed;
-
-    if (xQueueSend(s_cias_res.tx_queue, &pkt, pdMS_TO_TICKS(50)) != pdTRUE) {
-        joyinside_log_warn(TAG, "TX queue full, MIC stop not queued");
-        return false;
-    }
-    return true;
 }
 
 /* ── 命令处理 ────────────────────────────────────────────────────────────── */

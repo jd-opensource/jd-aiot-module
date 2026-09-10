@@ -120,7 +120,7 @@ bool factory_audio_handle_wake(void)
         return false;
     }
     if (!factory_audio_loopback()) {
-        cias_send(BYLE_CODEC_EXIT_WAKE_UP, DEF_FILL, 0, NULL);
+        (void)cias_send(BYLE_CODEC_EXIT_WAKE_UP, DEF_FILL, 0, NULL, NULL);
     }
     return true;
 }
@@ -234,7 +234,7 @@ void us673_factory_apply(int mode)
     uint32_t sr = 16000;
     memcpy(cfg, &pcm, 4);
     memcpy(cfg + 4, &sr, 4);
-    cias_send(BYLE_CODEC_SET_DEC_TYPE, DEF_FILL, sizeof(cfg), cfg);
+    (void)cias_send(BYLE_CODEC_SET_DEC_TYPE, DEF_FILL, sizeof(cfg), cfg, NULL);
 
     /* 阶段三：回环额外切 PCM 编码并开麦；音调/静音只启动播放器。 */
     if (mode == FACTORY_LOOPBACK) {
@@ -242,9 +242,9 @@ void us673_factory_apply(int mode)
         memset(cfg, 0, sizeof(cfg));
         memcpy(cfg, &pcm, 4);
         memcpy(cfg + 4, &sr, 4);
-        cias_send(BYLE_CODEC_SET_ENC_TYPE, DEF_FILL, sizeof(cfg), cfg);
-        cias_send(BYLE_CODEC_SET_ENTER_WAKE_UP, DEF_FILL, 0, NULL);
-        cias_send(BYLE_CODEC_NET_PLAY_START_CODEC, DEF_FILL, 0, NULL);
+        (void)cias_send(BYLE_CODEC_SET_ENC_TYPE, DEF_FILL, sizeof(cfg), cfg, NULL);
+        (void)cias_send(BYLE_CODEC_SET_ENTER_WAKE_UP, DEF_FILL, 0, NULL, NULL);
+        (void)cias_send(BYLE_CODEC_NET_PLAY_START_CODEC, DEF_FILL, 0, NULL, NULL);
         factory_audio_unlock();
         joyinside_log_info(TAG, "Factory MIC->SPK loopback started");
         return;
@@ -253,7 +253,7 @@ void us673_factory_apply(int mode)
     s_factory.tone = (mode == FACTORY_TONE_SILENCE) ?
                      FACTORY_TONE_SILENCE : FACTORY_TONE_1KHZ;
     const char *label = s_factory.tone == FACTORY_TONE_1KHZ ? "1kHz" : "silence";
-    cias_send(BYLE_CODEC_NET_PLAY_START_CODEC, DEF_FILL, 0, NULL);
+    (void)cias_send(BYLE_CODEC_NET_PLAY_START_CODEC, DEF_FILL, 0, NULL, NULL);
     factory_audio_unlock();
     joyinside_log_info(TAG, "Factory audio started: %s", label);
 }
