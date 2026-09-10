@@ -84,9 +84,9 @@ static void opus_task(void *arg)
         joyinside_log_err("Create opus encoder error: %d", ret);
         goto opus_task_end;
     }
-    opus_encoder_ctl(_g_opus->encoder, OPUS_SET_COMPLEXITY(3)); // 设置编码复杂度（0-10，默认10），适当降低
+    opus_encoder_ctl(_g_opus->encoder, OPUS_SET_COMPLEXITY(6)); // 设置编码复杂度（0-10，默认10），适当降低
     opus_encoder_ctl(_g_opus->encoder, OPUS_SET_DTX(1)); // 启用非连续传输（DTX），静音时产生极少量数据
-    opus_encoder_ctl(_g_opus->encoder, OPUS_SET_BITRATE(ENCODEC_RATE));
+    opus_encoder_ctl(_g_opus->encoder, OPUS_SET_BITRATE(24000));
     opus_encoder_ctl(_g_opus->encoder, OPUS_SET_EXPERT_FRAME_DURATION(OPUS_FRAMESIZE_60_MS));
 
     buff = heap_caps_malloc(buff_MAX, MALLOC_CAP_SPIRAM);
