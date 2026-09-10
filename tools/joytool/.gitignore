@@ -8,3 +8,4 @@ dist/
 build/
 build_pyi/
 test_runs/
+wav/
