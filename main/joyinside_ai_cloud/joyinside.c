@@ -343,12 +343,27 @@ static void d_asr_func(cJSON *content_obj)
 
     joyinside_log_info("ASR(%d): %s", strlen(text_obj->valuestring), text_obj->valuestring);
 
+#if 0
 	if (!multi_dialogue_is_enable() && (strcmp(text_obj->valuestring, "你好东东") == 0)) {
 		//drop the message and send the wakeword event.
 		joyinside_log_info("ASR is the wakeword.");
 		set_event(JOYINSIDE_CLOUD_CHAT_ASR_WAKEWORD);
 		return;
 	}
+#endif
+	if (strstr(text_obj->valuestring, "你好东东") != NULL ||
+		strstr(text_obj->valuestring, "你好,东东") != NULL ||
+		strstr(text_obj->valuestring, "你好，东东") != NULL ||
+        strstr(text_obj->valuestring, "我在呢") != NULL ||
+        strstr(text_obj->valuestring, "我来了") != NULL) {
+        joyinside_log_debug("The word is propmt world, drop it.");
+        
+		joyinside_cloud_chat_audio_finish();
+        joyinside_cloud_chat_interrupt();	
+		joyinside_log_info("ASR is the wakeword.");
+		set_event(JOYINSIDE_CLOUD_CHAT_ASR_WAKEWORD);
+        return;
+    }
 
     protocol_write_asr_text((uint8_t *)text_obj->valuestring, strlen(text_obj->valuestring), NULL);
 
