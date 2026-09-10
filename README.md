@@ -52,11 +52,81 @@ idf_component_register( ... REQUIRES xcp_client )
 
 ### 方式二：Linux 独立编译（含 demo）
 
+#### 本机编译
+
+```bash
+cd xcp_client
+mkdir build && cd build
+cmake .. && make        # 生成静态库 src/libxcp.a 和示例程序 src/xcp_demo
+```
+
+cJSON 默认编译为动态库，`xcp_demo` 运行时依赖 `libcjson.so`；若希望产物完全静态、拷走即可运行，配置时追加 `-DBUILD_SHARED_LIBS=OFF`。
+
+#### 运行 xcp_demo
+
+`xcp_demo` 无命令行参数，直接按 `src/xcp_demo.h` 中的宏配置连接测试环境：
+
+```bash
+cd build
+./src/xcp_demo          # Ctrl+C 退出
+```
+
+- 默认 `XCP_TLS_CRT_MODE` + `XCP_DEMO_USE_FIXED_CERT=1`：使用 `xcp_demo.h` 内置的测试设备证书（did `00@115mu`）直接连接正式接入点 `cert-xiot-device-accesspoint.jd.com:2000`，无需任何前置配置
+- 运行前提：机器可解析域名并访问外网。连接成功后日志打印心跳、时间戳同步、accessKey（及其 MD5 device token）等；云端下发的属性读写 / 动作调用由 demo 自动构造应答
+- 改连测试环境、换用 certToken 在线申请证书或切换连接模式（仅公司内网可连）：修改 `xcp_demo.h` / `xcp_client.h` 中的宏（`XCP_DEMO_USE_FIXED_CERT` 置 0 后走测试证书服务、`XCP_CONNECT_MODE` 等）后重新编译
+
+#### 交叉编译（以 arm-linux-gnueabihf 为例）
+
+Ubuntu/Debian 安装工具链：`sudo apt install gcc-arm-linux-gnueabihf`（其他发行版包名类似；其他平台替换 `arm-linux-gnueabihf` 前缀即可，如 64 位 ARM 用 `aarch64-linux-gnu`）。
+
+在 `components/xcp_client/` 下创建工具链文件 `arm-linux-toolchain.cmake`：
+
+```cmake
+set(CMAKE_SYSTEM_NAME Linux)
+set(CMAKE_SYSTEM_PROCESSOR arm)
+
+# 工具链需已安装并在 PATH 中，否则写绝对路径
+set(CMAKE_C_COMPILER arm-linux-gnueabihf-gcc)
+
+set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
+set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
+set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
+set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE ONLY)
+```
+
+配置并编译：
+
 ```bash
 cd components/xcp_client
-mkdir build && cd build
-cmake .. && make        # 生成静态库 libxcp.a 和示例程序 xcp_demo
+mkdir build-arm && cd build-arm
+cmake -DCMAKE_TOOLCHAIN_FILE=$PWD/../arm-linux-toolchain.cmake \
+      -DCMAKE_BUILD_TYPE=Release -DRELEASE=1 \
+      -DGEN_FILES=OFF \
+      -DENABLE_PROGRAMS=OFF -DENABLE_TESTING=OFF -DMBEDTLS_FATAL_WARNINGS=OFF \
+      -DBUILD_SHARED_LIBS=OFF -DENABLE_CJSON_TEST=OFF -DENABLE_CUSTOM_COMPILER_FLAGS=OFF \
+      ..
+make -j
 ```
+
+产物为 `build-arm/src/libxcp.a`（供业务集成）与 `build-arm/src/xcp_demo`，拷贝到目标机即可运行（运行方式同上）：
+
+```bash
+file src/xcp_demo                   # 确认为 ARM 架构
+scp src/xcp_demo user@<目标机>:~/
+ssh user@<目标机> '~/xcp_demo'
+```
+
+交叉编译相对本机编译额外用到的选项：
+
+| 选项 | 说明 |
+|---|---|
+| `CMAKE_TOOLCHAIN_FILE` | 指定交叉工具链文件，CMake 据此切换编译器与 sysroot 搜索路径 |
+| `GEN_FILES=OFF` | mbedtls 使用仓库内已预生成的 `error.c` 等源文件，构建不再依赖主机的 Perl / Python3 |
+| `ENABLE_PROGRAMS=OFF`、`ENABLE_TESTING=OFF` | 跳过 mbedtls 自带的命令行程序与测试套件（交叉产物无法在主机运行） |
+| `MBEDTLS_FATAL_WARNINGS=OFF` | 关闭 mbedtls 的 `-Werror`，避免交叉编译器版本差异产生的告警导致编译失败 |
+| `BUILD_SHARED_LIBS=OFF` | cJSON 编译为静态库，demo 运行不依赖目标机上的 `libcjson.so` |
+| `ENABLE_CJSON_TEST=OFF` | 跳过 cJSON 的测试程序 |
+| `ENABLE_CUSTOM_COMPILER_FLAGS=OFF` | 关闭 cJSON 的 `-std=c89 -Werror` 等严格编译选项，降低对交叉编译器的要求 |
 
 ## 快速开始
 
