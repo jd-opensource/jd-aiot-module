@@ -181,7 +181,7 @@ static float __get_vol_db(char *vol_db)
     return value;
 }
 #define VOL_MAX             100     /* 音量最大档位：0 ~ 100 */
-#define VOL_CURVE_K         3.0     /* 曲线强度，越大低音量越细腻 */
+#define VOL_CURVE_K         6.5     /* 曲线强度，越大低音量越细腻 */
 static double calc_db_log_fine_low(int vol, double minDb, double maxDb)
 {
     double t;
@@ -215,7 +215,9 @@ static double calc_db_log_fine_low(int vol, double minDb, double maxDb)
      * - t 接近 1，也就是高音量区域时，f 增长较快；
      * - 适合低音量区域精细调节。
      */
-    f = 1.0 - log1p(VOL_CURVE_K * (1.0 - t)) / log1p(VOL_CURVE_K);
+    //f = 1.0 - log1p(k * (1.0 - t)) / log1p(k);
+
+	f = log1p(k * t) / log1p(k);
 
     db = minDb + f * (maxDb - minDb);
 
