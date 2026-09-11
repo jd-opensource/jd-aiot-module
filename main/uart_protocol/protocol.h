@@ -30,6 +30,9 @@
 #define PROTOCOL_CMD_AUDIO_PARAMS_REQ           (0x0204)
 #define PROTOCOL_CMD_AUDIO_PARAMS_RSP           (0x8204)
 
+#define PROTOCOL_CMD_MODULE_RUN_MODE_REQ          (0x0205)
+#define PROTOCOL_CMD_MODULE_RUN_MODE_RSP          (0x8205)
+
 // Spec
 #define PROTOCOL_CMD_PROP_CHANGE_REPORT         (0x0301)
 #define PROTOCOL_CMD_PROP_CHANGE_REPORT_RSP     (0x8301)
@@ -115,6 +118,10 @@
 
 #define PROTOCOL_CMD_WAKEUP_REQ                 (0x0413)
 #define PROTOCOL_CMD_WAKEUP_RSP                 (0x8413)
+
+#define PROTOCOL_CMD_SPEAKER_PA_ENABLE_REQ      (0x0414)
+#define PROTOCOL_CMD_SPEAKER_PA_ENABLE_RSP      (0x8414)
+
 /**
  * @brief OTA
  * 
