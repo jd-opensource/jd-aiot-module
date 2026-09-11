@@ -7,7 +7,7 @@
 
 int joyinside_book_ping();
 void set_chat_timer(bool);
-int audio_book_stop();
+int audio_book_stop(int);
 int joyinside_cloud_is_connected();
 int joyinside_cloud_connect();
 void joyinside_book_play_start();
@@ -20,5 +20,10 @@ int audio_book_play(audio_message_t *msg, char *id, char *chapter_id, char *audi
 
 int joyinside_book_finish();
 int joyinside_book_init();
+
+bool joyinside_book_is_process();
+
+int audio_wakeup_book_continue();
+int audio_wakeup_book_stop();
 
 #endif

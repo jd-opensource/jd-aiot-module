@@ -11,6 +11,7 @@
 #include "joyinside_log.h"
 #include "joyinside_err.h"
 #include "joyinside_time.h"
+#include "joyinside_timer.h"
 #include "audio.h"
 #include "audio_message.h"
 
@@ -23,7 +24,7 @@
 
 #include "board.h"
 
-extern int joyinside_cloud_timer_reset(int flag);
+#define BOOK_PING_TIMEOUT (2*1000)
 
 struct book_info {
     char *id;
@@ -42,6 +43,10 @@ struct book_info {
     int file_total_len;
 
     EventGroupHandle_t event;
+
+    bool in_process;
+
+    joyinside_timer_t *ping_timer;
 };
 
 #define BOOK_EVENT_PLAY_BIT         (1 << 0)
@@ -110,20 +115,30 @@ int audio_book_play(audio_message_t *msg, char *id, char *chapter_id, char *audi
         joyinside_log_err("audio_message_book_play send error.");
     }
     joyinside_book_download_start();
-    joyinside_cloud_timer_reset(1);
+    joyinside_timer_reset(_g_book->ping_timer, BOOK_PING_TIMEOUT);
     //joyinside_book_play_start();   
+
+    _g_book->in_process = true;
 
     return JOYINSIDE_ERR_OK;
 }
 
-int audio_book_stop()
+int audio_book_stop(int flag)
 {
-    joyinside_cloud_timer_reset(0);
-    char *chapter_id = _g_book->chapter_id;
-    char *id = _g_book->id;
-
     joyinside_book_download_stop();
     joyinside_book_play_stop();
+
+    joyinside_log_debug(">>>joyinside book stop, need to send the stop messaget: %s", flag?"true":"false");
+    if (!flag) {
+        return 0;
+    }
+
+    _g_book->in_process = false;
+    joyinside_timer_stop(_g_book->ping_timer);
+    joyinside_book_download_stop();
+    
+    char *chapter_id = _g_book->chapter_id;
+    char *id = _g_book->id;
 
     if (_g_book->play_end_time == 0) {
         _g_book->play_end_time = joyinside_get_timestamp_ms();
@@ -138,17 +153,30 @@ int audio_book_stop()
         _g_book->file_play_len == _g_book->file_total_len) {
         finish = true;
     }
+
     if (audio_message_book_stop(_g_book->msg, id, chapter_id, progress, finish) != 0) {
         joyinside_log_err("audio_message_book_stop send error.");
     }
     rb_reset(_g_book->rb);
-    
     _g_book->play_start_time = _g_book->play_end_time = 0;
-
-    joyinside_log_debug(">>>joyinside book stop");
 
     return 0;
 }
+
+int audio_wakeup_book_continue()
+{
+    if (_g_book->file_play_len != 0 && _g_book->file_total_len != 0 && 
+        _g_book->file_play_len == _g_book->file_total_len) {
+        //play end, do nothing
+        return 0;
+    }
+    joyinside_book_download_start();
+    joyinside_book_play_start();
+
+    return 0;
+}
+
+
 void joyinside_book_download_start()
 {
     if (_g_book && _g_book->event) {
@@ -291,8 +319,8 @@ static void book_download_task(void *args)
                     break;
                 } else {
                     _g_book->file_download_len += r;
-                    if (_g_book->file_download_len >= clen/2 ||
-                        _g_book->file_download_len >= BOOK_RB_SIZE) {
+                    if (_g_book->file_download_len >= clen/2||
+                        _g_book->file_download_len >= BOOK_RB_SIZE/3) {
                             joyinside_book_play_start();
                     }
                     if (_g_book->file_download_len % (1024*100) == 0) {
@@ -358,6 +386,11 @@ bool joyinside_book_is_playing()
     return false;
 }
 
+bool joyinside_book_is_process()
+{
+    return _g_book?_g_book->in_process:false;
+}
+
 extern int joyinside_cloud_tts_rb_size();
 
 static void book_audio_play_task(void *)
@@ -396,7 +429,7 @@ static void book_audio_play_task(void *)
             if (_g_book->file_play_len == _g_book->file_total_len) {
                 _g_book->play_end_time = joyinside_get_timestamp_ms();
                 xEventGroupClearBits(_g_book->event, BOOK_EVENT_PLAY_BIT);
-                audio_book_stop();
+                audio_book_stop(1);
                 joyinside_log_debug(">>>>>> audio book play end. mute the speaker output.");
                 board_enable_output(false);
             } 
@@ -423,7 +456,21 @@ int joyinside_book_finish()
 
     vEventGroupDelete(_g_book->event);
 
+    if (_g_book->ping_timer) {
+        joyinside_timer_free(_g_book->ping_timer);
+    }
+    free(_g_book);
     return JOYINSIDE_OK;
+}
+
+static void joyinside_ping_timer_func(joyinside_timer_t *t, void *arg)
+{
+    if (!joyinside_cloud_is_connected()) {
+        joyinside_cloud_connect();
+    } else {
+        joyinside_book_ping();
+    }
+    joyinside_timer_reset(t, 2000);
 }
 
 int joyinside_book_init()
@@ -448,6 +495,13 @@ int joyinside_book_init()
     _g_book->event = xEventGroupCreate();
     if (!_g_book->event) {
         joyinside_log_err("afe_event create error.");
+        ret = JOYINSIDE_ERR_NO_MEM;
+        goto joyinside_book_init_end;
+    }
+
+    _g_book->ping_timer = joyinside_timer_create("book_p", 0, joyinside_ping_timer_func, NULL);
+    if (!_g_book->ping_timer) {
+        joyinside_log_err("book ping timer create error.");
         ret = JOYINSIDE_ERR_NO_MEM;
         goto joyinside_book_init_end;
     }
