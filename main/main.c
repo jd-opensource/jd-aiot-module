@@ -120,10 +120,20 @@ void audio_chat_exit(int voice_notify)
         joyinside_timer_stop(_global->chat_timer); 
     }
 
+    #if 1
+    if (joyinside_book_is_process()) {
+        joyinside_log_debug(">>>>> book continue");
+        voice_notify = -1;
+        audio_wakeup_book_continue();
+    }
+    #endif
+
+    #if 0
     if (!joyinside_book_is_download()) {        
         joyinside_cloud_chat_audio_finish();
         joyinside_cloud_chat_interrupt();
     }
+    #endif
 
     if (voice_notify >= 0) {
         app_audio_play_reset();
@@ -267,11 +277,13 @@ static void wake_up_process(int state, void *arg)
 
 wifi_and_joyinside_cloud_ready:
     if (joyinside_book_is_download() || joyinside_book_is_playing()) {
-        audio_book_stop();
+        audio_book_stop(0);
+        //audio_wakeup_book_stop();
     }
 
     app_audio_play_reset();
-    
+    reset_chat_wakeup_timer();
+
     if (chat_status_get()) {
         joyinside_cloud_chat_audio_finish();
         joyinside_cloud_chat_interrupt();
@@ -282,11 +294,10 @@ wifi_and_joyinside_cloud_ready:
         } else {
             joyinside_log_err("Not the I_here and I_here2 wav files");
         }
-        reset_chat_wakeup_timer(); 
+        
     } else {
         joyinside_cloud_chat_update();
-        chat_status_set(true);
-        reset_chat_wakeup_timer();        
+        chat_status_set(true);       
         app_audio_play_prompt_wav("file://v/d/I_comeon.wav");
     }  
     return;
@@ -328,7 +339,7 @@ static void sys_monitor_task(void *param)
     while (1) {
         vTaskDelay(pdMS_TO_TICKS(10 * 1000));
         print_mem("monitor");
-        //print_tasks_info();
+        print_tasks_info();
         print_socket_info();
     }
     vTaskDelete(NULL);
@@ -363,7 +374,7 @@ static void joyinside_info_check(int event, void *params)
         system_status_set(JOYINSIDE_SYSTEM_STATUS_WAIT_UART_INFO);
         break;
 #if 0
-    case JOYINISDE_INFO_STATE_NOT_BOTID:
+    case JOYINSIDE_INFO_STATE_NOT_BOTID:
         joyinside_log_info("Not find the botid, start to proper init.");
         joyinside_set_event(JOYINSIDE_EVENT_PROPARE_INIT);
         break;
@@ -715,6 +726,7 @@ static void system_reset(int event, void *params)
     joyinside_kv_del(JOYINSIDE_KV_VOICE_WAKEUP); 
     joyinside_kv_del(JOYINSIDE_KV_NEAEBY_WAKEUP);
 
+    joyinside_kv_del(JOYINSIDE_KV_DEV_RUN_MODE);
     
     //joyinside_kv_del(JOYINSIDE_KV_DEV_MIC_GAIN);
     //joyinside_kv_del(JOYINSIDE_KV_DEV_VOLUME_MAPS);
@@ -734,7 +746,7 @@ static void joyinside_cloud_book_play(int event, void *params)
 
 static void joyinside_cloud_book_stop(int event, void *params)
 {
-    audio_book_stop();
+    audio_book_stop(1);
 }
 
 static void joyinside_chat_asr(int event, void *params)
@@ -911,11 +923,11 @@ static void read_init_info()
     log_level = JOYINSIDE_LOG_LEVEL_VERBOSE;
     get_info_by_key(JOYINSIDE_KV_LOG_LEVEL, (char *)&log_level, sizeof(int));
     all_log_set(log_level);
+
+    _global->run_mode = 0;
+    get_info_by_key(JOYINSIDE_KV_DEV_RUN_MODE, (char *)&_global->run_mode, sizeof(int));
     return;
 }
-
-#define AUDIO_SAMPLE_RATE 16000
-#define AUDIO_CHANNEL_BITS 16
 
 extern void set_default_product_info();
 #ifdef CONFIG_VENDOR_DEMO
@@ -942,9 +954,8 @@ void app_main(void)
     memset(_global, 0x00, sizeof(joyinside_global_t));
 
     _global->notify_voice_num = -1;
+    _global->fisrt = 0;
 
-    board_init();
-    board_start();
 #ifdef CONFIG_VENDOR_DEMO
     botton_init();
 
@@ -964,83 +975,50 @@ void app_main(void)
     };
     cJSON_InitHooks(&hooks);
 
-    joyinside_kv_init();
 
+    joyinside_kv_init();
     flash_mount_init();
 
+    joyinside_event_init(0);
+
+    uart_init();
+    uart_handler();
+
+    joyinside_timer_init();
+    
     read_init_info();
 
 #if defined CONFIG_VENDOR_DEMO || defined USE_TEST_PID
     set_default_product_info();
 #endif
-    
-#define AUDIO_SAMPLE_RATE 16000
-#define AUDIO_CHANNEL_BITS 16
 
-    joyinside_timer_init();
-    cron_alarm_init();
-    joyinside_event_init(0);
-    //joyinside_player_init();
+    joyinside_log_info("Module run mode: %d", _global->run_mode);
+    board_init();
+    board_start();
 
-    #if 0
-    int t_vol = 100;
-    while(1) {
-        printf("\n\n\n>>>>>>this time vol = %d\n\n\n", t_vol);
-        board_set_output_volume(92);
-        app_audio_play_prompt_wav("file://v/d/1k.wav");
-        //vTaskDelay(pdMS_TO_TICKS(35*1000));
-        //t_vol += 5;
-       
-    }
-    #endif
+    if (_global->run_mode == 0) {
+        audio_init(0);
+        wifi_manager_init();
+        device_timer_init();
+        cron_alarm_init();
+        joyinside_book_init();
+        set_default_vol();
+        joyinside_timer_create("global_timer", 3000, global_timer, NULL);
+        joyinside_event_register(JOYINSIDE_WAKEUP_EVENT, wake_up_process, NULL);
+        _global->chat_timer = joyinside_timer_create("chat_timer", 0, chat_timeout, NULL);
+        if (!_global->chat_timer) {
+            joyinside_log_err("joyinside_timer_create chat timer error.");
+        }
 
-    //afe_init(afe_status_process, NULL);
-
-    audio_init();
-    wifi_manager_init();
-    joyinside_book_init();
-    joyinside_event_register(JOYINSIDE_WAKEUP_EVENT, wake_up_process, NULL);
-    //opus_init();
-    uart_init();
-    uart_handler();
-
-    //prox_wakeup_udp_init();
-    //udp_recorder_init();
-
-#if 0
-    while(1) {
-        app_audio_play_prompt_wav("/voice/1khz_5s.wav");
-        vTaskDelay(pdMS_TO_TICKS(5*1000));
-    }
-    return;
-#endif
-
-    set_default_vol();
-    
-    joyinside_timer_create("global_timer", 3000, global_timer, NULL);
-
-    /* 系统监控:独立任务承载重度统计,不再挂在 esp_timer 回调上,
-     * 避免撑爆 timer_s 8K 栈并阻塞所有定时器。栈放 PSRAM 不占内部 RAM。 */
-    #if 1
-    xTaskCreatePinnedToCoreWithCaps(sys_monitor_task, "sys_mon",
-            32 * 1024, NULL, 1, NULL, tskNO_AFFINITY, MALLOC_CAP_SPIRAM);
-    #endif
-
-    _global->chat_timer = joyinside_timer_create("chat_timer", 0, chat_timeout, NULL);
-    if (!_global->chat_timer) {
-        joyinside_log_err("joyinside_timer_create chat timer error.");
+        print_mem("Start run");
+        joyinside_set_event(JOYINSIDE_EVENT_INFO_CHECK);
+        console_repl_start();
+        system_status_set(JOYINSIDE_SYSYTEM_STATUES_UNKONW);
+    } else {
+        audio_init(1);
+        system_status_set(JOYINSIDE_SYSTEM_STATUES_NOT_WORK);
     }
 
-    //UART_INIT();
-
-    //battery_init();
-    //battery_calc();
-    //return; 
-    system_status_set(JOYINSIDE_SYSYTEM_STATUES_UNKONW);
-
-    _global->fisrt = 0;
-
-    #if 1
     int state = JOYINSIDE_EVENT_INFO_CHECK, i;
     for ( i = 0; i < sizeof(events)/sizeof(struct event_hander); i ++) {
         if (joyinside_event_register(events[i].event, events[i].event_cb, (void *)_global) != ESP_OK) {
@@ -1048,19 +1026,17 @@ void app_main(void)
             return;
         }
     }
+    
+    #if 0
+    /* 系统监控:独立任务承载重度统计,不再挂在 esp_timer 回调上,
+     * 避免撑爆 timer_s 8K 栈并阻塞所有定时器。栈放 PSRAM 不占内部 RAM。 */
+
+    xTaskCreatePinnedToCoreWithCaps(sys_monitor_task, "sys_mon",
+            128 * 1024, NULL, 1, NULL, tskNO_AFFINITY, MALLOC_CAP_SPIRAM);
     #endif
 
-    device_timer_init();
-
-    print_mem("event");
-    joyinside_set_event(JOYINSIDE_EVENT_INFO_CHECK);
-
-    console_repl_start();
 
     while (1) {
-        //timer_callback();   
-        //vTaskDelay(pdMS_TO_TICKS(1000));
-        //esp_event_loop_run(event_loop, portMAX_DELAY);
         joyinside_event_run();
     }
     joyinside_event_finish();
