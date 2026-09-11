@@ -47,6 +47,11 @@ choice VENDOR_CHOICE
 		bool "haotaitai vendor, wakeup word is haotaitai."
 		select SR_WN_WN9_NIHAODONGDONG_TTS2
 		select SR_WN_WN9L_XIAO3hao3XIAO3HAO3V1
+	
+	config VENDOR_HUIDA_SHOWERHEAD
+		bool "huida vendor, product showerhead, wakeup word is nihaodongdong."
+		select SR_WN_WN9_NIHAODONGDONG_TTS2
+		
 endchoice
 
 config VOICE_PATH
