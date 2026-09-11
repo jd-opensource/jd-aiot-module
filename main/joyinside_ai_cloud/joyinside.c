@@ -76,6 +76,12 @@ extern void reset_chat_timer();
 
 extern int joyinside_cloud_tts_rb_reset();
 
+typedef enum tts_status {
+    TTS_STATE_NONE,
+    TTS_STATE_START,
+    TTS_STATE_COMPLETE,
+}tts_status_t;
+
 /**
  * @brief JoyInside 云连接上下文（单例，全局 _g_joyinside）
  */
@@ -102,7 +108,7 @@ struct joyinside {
 
     ringbuf_handle_t rb;                /**< 下行 TTS 音频环形缓冲（供播放任务消费） */
 
-    bool tts_complete;                  /**< 当前 TTS 是否已播报完成 */
+    tts_status_t tts_status;            /**< 当前 TTS 状态*/
     bool running;                       /**< 模块运行标志，控制 tts_play_task 退出 */
 };
 
@@ -131,25 +137,14 @@ enum {
 
 /**
  * @brief 重置云连接定时器（按用途选择超时时长）
- * @param flag 定时器用途，取值见 @ref JOYINSIDE_CLOUD_TIMER_CONNECT_FLAG / BOOK_FLAG
  * @return JOYINSIDE_ERR_OK 成功，JOYINSIDE_ERR_NOT_INIT 未初始化
  */
-int joyinside_cloud_timer_reset(int flag)
+int joyinside_cloud_timer_reset()
 {
-    if (!_g_joyinside) {
+    if (!_g_joyinside || !_g_joyinside->timer) {
         return JOYINSIDE_ERR_NOT_INIT;
     }
-    int ms = 1;
-    switch (flag) {
-        case JOYINSIDE_CLOUD_TIMER_CONNECT_FLAG:
-            joyinside_log_debug(">>>AI cloud reset wss");
-            ms = WSS_DISCONECT_TIMEOUT;
-            break;
-        case JOYINSIDE_CLOUD_TIMER_BOOK_FLAG:
-            ms = BOOK_PING_TIMEOUT;
-        break;
-    }
-    return joyinside_timer_reset(_g_joyinside->timer, ms);
+    return joyinside_timer_reset(_g_joyinside->timer, WSS_DISCONECT_TIMEOUT);
 }
 
 /**
@@ -160,20 +155,10 @@ int joyinside_cloud_timer_reset(int flag)
  */
 static void joyinside_cloud_timer_callback(joyinside_timer_t *timer, void *arg)
 {
-    if (joyinside_book_is_playing() || joyinside_book_is_download()) {
-        if (!joyinside_cloud_is_connected()) {
-            joyinside_cloud_connect();
-        } else {
-            joyinside_book_ping();
-        }
-        joyinside_cloud_timer_reset(JOYINSIDE_CLOUD_TIMER_BOOK_FLAG);
-        return;
-    } else {
-        if (chat_status_get()) {
-            joyinside_cloud_timer_reset(JOYINSIDE_CLOUD_TIMER_CONNECT_FLAG);
-        }else {
-            joyinside_cloud_disconnect();
-        }
+    if (chat_status_get()) {
+        joyinside_cloud_timer_reset();
+    }else {
+        joyinside_cloud_disconnect();
     }
 }
 
@@ -294,10 +279,6 @@ static void e_chat_update_func(cJSON *eventData_obj)
  */
 static void e_agent_start_func(cJSON *eventData_obj)
 {
-    
-    if (_g_joyinside) {
-        //_g_joyinside->tts_complete = false;
-    }
 }
 
 /**
@@ -333,7 +314,7 @@ static void e_tts_sentence_start_func(cJSON *eventData_obj)
     }
     int text_len = strlen(text_obj->valuestring);
 
-    _g_joyinside->tts_complete = false;
+    _g_joyinside->tts_status = TTS_STATE_START;
     //board_enable_output(true);
     //joyinside_log_debug("TTS_SENTENCE_START text is(%d): %s\n", strlen(text_obj->valuestring), text_obj->valuestring);
     joyinside_log_debug("TTS_SENTENCE_START text is: %s\n", text_obj->valuestring);
@@ -347,7 +328,7 @@ extern void chat_status_set(bool);
  */
 static void e_tts_complete_func(cJSON *eventData_obj)
 {   
-    _g_joyinside->tts_complete = true;
+    _g_joyinside->tts_status = TTS_STATE_COMPLETE;
 }
 
 /**
@@ -371,6 +352,7 @@ extern void audio_chat_exit(int);
  */
 static void e_chat_exit_func(cJSON *eventData_obj)
 {
+    _g_joyinside->tts_status = TTS_STATE_NONE;
     audio_chat_exit(0);
 }
 
@@ -384,6 +366,7 @@ static void e_call_end_func(cJSON *eventData_obj)
 
 static void e_call_skill_exit_chat(cJSON *data_obj)
 {
+    _g_joyinside->tts_status = TTS_STATE_NONE;
     audio_chat_exit(0);
 }
 
@@ -687,12 +670,15 @@ static void d_asr_func(cJSON *content_obj)
         joyinside_log_warn("The ASR text empty.");
         return;
     }
+    _g_joyinside->tts_status = TTS_STATE_NONE;
 
     joyinside_log_info("ASR(%d): %s", strlen(text_obj->valuestring), text_obj->valuestring);
 
     if (strstr(text_obj->valuestring, "你好东东") != NULL ||
         strstr(text_obj->valuestring, "我在呢") != NULL ||
-        strstr(text_obj->valuestring, "我来了") != NULL) {
+        strstr(text_obj->valuestring, "我来了") != NULL ||
+        strstr(text_obj->valuestring, "你好,东东") != NULL ||
+        strstr(text_obj->valuestring, "你好，东东") != NULL) {
         joyinside_log_debug("The word is propmt world, drop it.");
         app_audio_play_reset();
         joyinside_cloud_chat_audio_finish();
@@ -1417,6 +1403,11 @@ static void tts_play_task(void *arg)
             play_timeout_count = 0;
         } else {
             vTaskDelay(pdMS_TO_TICKS(20));
+            if (_g_joyinside->tts_status == TTS_STATE_START ) {
+                continue;
+            }
+
+            // > 10 is the timeout, so not the data just continue;
             if (play_timeout_count > 10 ) {
                 continue;
             }
@@ -1512,7 +1503,7 @@ int joyinside_cloud_init(joyinside_cloud_event_cb statuscb, void *user_ptr)
     esp_websocket_client_config_t ws_cfg = {
         .task_prio = 5,
         .task_stack = 10*1024,
-        .buffer_size = 16*1024,
+        .buffer_size = 2*1024,
         .ping_interval_sec = 10,
         .pingpong_timeout_sec = 3*60,
         .disable_auto_reconnect = true,
