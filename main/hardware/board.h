@@ -35,8 +35,9 @@ void board_input_set_gain(float gain);
 int board_input_get_gain();
 
 typedef enum  {
-    VOLUME_MAP_TYPE_CUSTOM = 1,
-    VOLUME_MAP_TYPE_LOGARITHMIC_FUNCTION = 2,
+    VOLUME_MAP_TYPE_DEFAULT = 0,
+    VOLUME_MAP_TYPE_LOGARITHMIC_FUNCTION = 1,
+    VOLUME_MAP_TYPE_CUSTOM = 2,
 }voleme_map_type_t;
 
 typedef struct  {

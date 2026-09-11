@@ -735,7 +735,7 @@ int board_output_set_volume_map(volume_map_params_t *params)
         return -1;
     }
 
-    if (params->type != VOLUME_MAP_TYPE_CUSTOM || params->type != VOLUME_MAP_TYPE_LOGARITHMIC_FUNCTION) {
+    if (params->type <= VOLUME_MAP_TYPE_DEFAULT) {
         return -1;
     }
 
@@ -758,7 +758,7 @@ int board_output_set_volume_map(volume_map_params_t *params)
     }
 
     esp_codec_dev_vol_curve_t vol_curve = {
-        .count = sizeof(va_list)/sizeof(esp_codec_dev_vol_map_t),
+        .count = sizeof(volume_maps)/sizeof(esp_codec_dev_vol_map_t),
         .vol_map = volume_maps,
     };
 
