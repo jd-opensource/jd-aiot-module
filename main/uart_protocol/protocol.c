@@ -23,19 +23,21 @@
 #include "joyinside_global.h"
 
 #include "module_spec.h"
-
 #include "board.h"
 
 #include "prox_wakeup_mic.h"
+#include "esp_mac.h"
+
+#include <time.h>
+#include "sys/time.h"
+#include "version.h"
 
 #define UART_PROTOCOL_DELAY_TIME        (1000)
 
 /**
- * @brief upstream 
+ * @brief protocol_read_mac 
  * 
  */
-
-#include "esp_mac.h"
 void protocol_read_mac(uint8_t *data, uint16_t len, void *user_data)
 {
     uint8_t mac[6];
@@ -45,8 +47,7 @@ void protocol_read_mac(uint8_t *data, uint16_t len, void *user_data)
 
     uart_protocol_raw_send(PROTOCOL_CMD_RAED_MAC_RSP, (uint8_t *)payload, actual_len);
 }
-#include <time.h>
-#include "sys/time.h"
+
 void protocol_read_time(uint8_t *data, uint16_t len, void *user_data)
 {
 #define  TIME_SIZE_MAX        8
@@ -58,7 +59,7 @@ void protocol_read_time(uint8_t *data, uint16_t len, void *user_data)
 
     uart_protocol_raw_send(PROTOCOL_CMD_READ_TIME_RSP, (uint8_t *)payload, offset);
 }
-#include "version.h"
+
 void protocol_read_version(uint8_t *data, uint16_t len, void *user_data)
 {
 #define VERSION_SIZE_MAX        32
@@ -410,7 +411,24 @@ void protocol_audio_params(uint8_t *data, uint16_t len, void *user_data)
     uart_protocol_raw_send(PROTOCOL_CMD_AUDIO_PARAMS_RSP, payload, 1);
 }
 
-#include "board.h"
+void protocol_module_run_mode(uint8_t *data, uint16_t len, void *user_data)
+{
+    if (!data || len != 1) {
+        return;
+    }
+    uint8_t payload[1] = {0x00};
+    int runmode = data[0];
+    if (set_info_by_key(JOYINSIDE_KV_DEV_RUN_MODE, (char *)&runmode, sizeof(runmode)) != ESP_OK) {
+        payload[0] = 255;
+    }
+    uart_protocol_raw_send(PROTOCOL_CMD_MODULE_RUN_MODE_RSP, payload, 1);
+
+    if (payload[0] == 0) {
+        joyinside_log_info("Start to change the module run mode: %d", runmode);
+        joyinside_set_event(JOYINSIDE_EVENT_REBOOT);
+    }
+}
+
 void protocol_read_local_volume(uint8_t *data, uint16_t len, void *user_data)
 {
     uint8_t payload[1] = {0x00}; // 获取音量
@@ -661,7 +679,7 @@ void protocol_text_to_speech(uint8_t *data, uint16_t len, void *user_data)
     if (!joyinside_cloud_is_connected()) {
         joyinside_cloud_connect();
     }
-    
+
     char *str = malloc(len+1);
     if (!str) {
         joyinside_log_err("OOM at alloc text to speech.");
@@ -698,6 +716,19 @@ void protocol_chat_text(uint8_t *data, uint16_t len, void *user_data)
     }
     
     uart_protocol_raw_send(PROTOCOL_CMD_CHAT_TEXT_RSP, payload, 1);
+}
+
+void protocol_speaker_pa_enable(uint8_t *data, uint16_t len, void *user_data)
+{
+    if (len != 1) {
+        return;
+    }
+    board_enable_output((data[0]==0)?false:true);
+
+    uint8_t payload[1] = {0x00};
+    payload[0] = board_output_is_enable()?1:0;
+
+    uart_protocol_raw_send(PROTOCOL_CMD_SPEAKER_PA_ENABLE_RSP, payload, 1);
 }
 
 
@@ -797,7 +828,8 @@ const static  protocol_msg_process_t protocol_msg_process_table[] = {
     {PROTOCOL_CMD_SET_MODEL_PID_REQ,        PROTOCOL_CMD_SET_MODEL_PID_RSP,         NULL,                       protocol_write_pid              },
     {PROTOCOL_CMD_RESTART_REQ,              PROTOCOL_CMD_RESTART_RSP,               NULL,                       protocol_restart                },
     {PROTOCOL_CMD_FACTORY_RESET_REQ,        PROTOCOL_CMD_FACTORY_RESET_RSP,         NULL,                       protocol_factory_reset          },
-    {PROTOCOL_CMD_AUDIO_PARAMS_REQ,         PROTOCOL_CMD_AUDIO_PARAMS_RSP,          NULL,                       protocol_audio_params},
+    {PROTOCOL_CMD_AUDIO_PARAMS_REQ,         PROTOCOL_CMD_AUDIO_PARAMS_RSP,          NULL,                       protocol_audio_params           },
+    {PROTOCOL_CMD_MODULE_RUN_MODE_REQ,      PROTOCOL_CMD_MODULE_RUN_MODE_RSP,       NULL,                       protocol_module_run_mode        },
     {PROTOCOL_CMD_PROP_CHANGE_REPORT,       PROTOCOL_CMD_PROP_CHANGE_REPORT_RSP,    NULL,                       protocol_prop_change            },
     {PROTOCOL_CMD_EVENT_TRIGGER_REPORT,     PROTOCOL_CMD_EVENT_TRIGGER_REPORT_RSP,  NULL,                       protocol_event_notify           },
     {PROTOCOL_CMD_PROP_NOTIFY_REPORT,       PROTOCOL_CMD_PROP_NOTIFY_REPORT_RSP,    NULL,                       protocol_prop_notify            },
@@ -808,9 +840,9 @@ const static  protocol_msg_process_t protocol_msg_process_table[] = {
     {PROTOCOL_CMD_DIALOGUE_STATUS_REQ,      PROTOCOL_CMD_DIALOGUE_STATUS_RSP,       NULL,                       protocol_read_local_dialogue    },
     {PROTOCOL_CMD_AUDIO_INTERUPTION_REQ,    PROTOCOL_CMD_AUDIO_INTERUPTION_RSP,     NULL,                       protocol_inter_local_dialogue   },
     
-    {PROTOCOL_CMD_AUDIO_MIC_ENABLE_REQ,     PROTOCOL_CMD_AUDIO_MIC_ENABLE_RSP,      NULL,                       protocol_audio_enable},
-    {PROTOCOL_CMD_AUDIO_STOP_REQ,           PROTOCOL_CMD_AUDIO_STOP_RSP,            NULL,                       protocol_audio_stop},
-    {PROTOCOL_CMD_AUDIO_TTS_ENABLE_REQ,     PROTOCOL_CMD_AUDIO_TTS_ENABLE_RSP,      NULL,                       protocol_audio_tts_enable},
+    {PROTOCOL_CMD_AUDIO_MIC_ENABLE_REQ,     PROTOCOL_CMD_AUDIO_MIC_ENABLE_RSP,      NULL,                       protocol_audio_enable           },
+    {PROTOCOL_CMD_AUDIO_STOP_REQ,           PROTOCOL_CMD_AUDIO_STOP_RSP,            NULL,                       protocol_audio_stop             },
+    {PROTOCOL_CMD_AUDIO_TTS_ENABLE_REQ,     PROTOCOL_CMD_AUDIO_TTS_ENABLE_RSP,      NULL,                       protocol_audio_tts_enable       },
 
     {PROTOCOL_CMD_TIME_SYNC,                PROTOCOL_CMD_TIME_SYNC_RSP,             protocol_write_time,        NULL                            },
     {PROTOCOL_CMD_MODEL_STATUS_CHANGE,      PROTOCOL_CMD_MODEL_STATUS_CHANGE_RSP,   protocol_write_model_status,NULL                            },
@@ -820,10 +852,11 @@ const static  protocol_msg_process_t protocol_msg_process_table[] = {
     {PROTOCOL_CMD_METHOD_WEITE,             PROTOCOL_CMD_METHOD_WRITE_RSP,          NULL,                       protocol_prop_write_rsp_cb      },
     {PROTOCOL_CMD_METHOD_INVOKE_ACTION,     PROTOCOL_CMD_METHOD_INVOKE_ACTION_RSP,  NULL,                       protocol_invoke_action_rsp_cb   },
     {PROTOCOL_CMD_REQ_PROP_NOTIFY_ALL,      PROTOCOL_CMD_REQ_PROP_NOTIFY_ALL_RSP,   NULL,                       protocol_req_notify_all_resp_cb },
-    {PROTOCOL_CMD_WRITE_DIALOGUE_STATUS,PROTOCOL_CMD_WRITE_DIALOGUE_STATUS_RSP,     protocol_write_dialogue,    NULL                            },
+    {PROTOCOL_CMD_WRITE_DIALOGUE_STATUS,    PROTOCOL_CMD_WRITE_DIALOGUE_STATUS_RSP, protocol_write_dialogue,    NULL                            },
     {PROTOCOL_CMD_TTS_SENTENCE,             PROTOCOL_CMD_TTS_SENTENCE_RSP,          protocol_write_tts_sentence,NULL                            },
     {PROTOCOL_CMD_TEXT2SPEECH_REQ,          PROTOCOL_CMD_TEXT2SPEECH_RSP,           NULL,                       protocol_text_to_speech         },
-    {PROTOCOL_CMD_CHAT_TEXT_REQ,            PROTOCOL_CMD_CHAT_TEXT_RSP,             NULL,                       protocol_chat_text},
+    {PROTOCOL_CMD_CHAT_TEXT_REQ,            PROTOCOL_CMD_CHAT_TEXT_RSP,             NULL,                       protocol_chat_text              },
+    {PROTOCOL_CMD_SPEAKER_PA_ENABLE_REQ,    PROTOCOL_CMD_SPEAKER_PA_ENABLE_RSP,     NULL,                       protocol_speaker_pa_enable      },
     {PROTOCOL_CMD_WRITE_OTA_START,          PROTOCOL_CMD_WRITE_OTA_START_RSP,       NULL,                       NULL                            },
     {PROTOCOL_CMD_READ_OTA_START,           PROTOCOL_CMD_READ_OTA_START_RSP,        NULL,                       protocol_read_ota_start         },
 

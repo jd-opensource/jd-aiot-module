@@ -40,6 +40,8 @@ extern "C" {
 
 #define JOYINSIDE_KV_LOG_LEVEL                  "log_l"
 
+#define JOYINSIDE_KV_DEV_RUN_MODE               "run_mode"
+
 #ifdef USE_XIOT_CLOUD
 #define JOYINSIDE_KV_DEV_PID                    "pid"
 #define JOYINSIDE_KV_DEV_MODEL_ID               "model_id"
@@ -79,7 +81,7 @@ typedef enum {
     JOYINSIDE_INFO_STATE_NOT_XIOT_INFO,
     #endif
 
-    JOYINISDE_INFO_STATE_NOT_BOTID,
+    JOYINSIDE_INFO_STATE_NOT_BOTID,
 
     JOYINSIDE_INFO_STATE_UNKONW = 0xFF,
 }info_status_t;

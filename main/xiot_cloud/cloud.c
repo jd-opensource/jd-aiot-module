@@ -55,7 +55,7 @@ void first_req_notfy_all_check(int sec)
 
 void req_notify_all(int sec)
 {
-    joyinside_log_debug(">>>>> next prop notify all time sec: %d", __prop_notify_all_time);
+    //joyinside_log_debug(">>>>> next prop notify all time sec: %d", __prop_notify_all_time);
     if (__prop_notify_all_time > 0) {
         __prop_notify_all_time -= sec;
     }
