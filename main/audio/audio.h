@@ -9,7 +9,7 @@
 #include "audio_processor.h"
 
 void audio_finish();
-int audio_init();
+int audio_init(int run_level);
 
 bool app_audio_play_prompt_wav(const char *uri);
 bool app_audio_play(uint8_t *bin, int len);
