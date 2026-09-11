@@ -13,7 +13,7 @@ enum {
     JOYINSIDE_CLOUD_TTS_COMPLETE,
     
     JOYINSIDE_CLOUD_CHAT_ASR,
-    JOYINISDE_CLOUD_CHAT_ASR_FINAL,
+    JOYINSIDE_CLOUD_CHAT_ASR_FINAL,
 
     JOYINSIDE_CLOUD_BOOK_PLAY,
     JOYINSIDE_CLOUD_BOOK_STOP,
@@ -25,7 +25,7 @@ char *get_botid();
 char *get_dev_token();
 char *get_uid();
 
-int joyinside_cloud_timer_reset(int);
+int joyinside_cloud_timer_reset();
 
 int joyinside_cloud_init(joyinside_cloud_event_cb event_cb, void *user_ptr);
 void joyinside_cloud_deinit();

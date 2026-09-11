@@ -14,6 +14,7 @@ typedef enum  {
     JOYINSIDE_SYSTEM_STATUES_CONFIGED_WIFIED_AND_INIT,
     JOYINSIDE_SYSTEM_STATUES_CONFIGED_WIFIED_NOT_CLOUD,
     JOYINSIDE_SYSTEM_STATUES_CONFIGED_WIFIED_CLOUDED,
+    JOYINSIDE_SYSTEM_STATUES_NOT_WORK = 0xFE,
     JOYINSIDE_SYSYTEM_STATUES_UNKONW = 0xFF,
 }system_status_t;
 
@@ -46,6 +47,8 @@ typedef struct {
     joyinside_timer_t *chat_timer;
 
     int notify_voice_num;
+
+    int run_mode;
 
 }joyinside_global_t;
 
