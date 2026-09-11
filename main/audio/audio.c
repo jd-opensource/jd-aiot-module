@@ -34,6 +34,8 @@
 #include "prox_wakeup_mic.h"
 #include "joyinside_global.h"
 
+#include "mp3_stream.h"
+
 #undef USE_AUDIO_AUTO_SPEED
 //#define USE_AUDIO_AUTO_SPEED 1
 
@@ -70,6 +72,8 @@ typedef struct audio{
 #endif
 
     bool output_enable;
+
+    mp3_stream_t *mp3_stream;
 
 }audio_t;
 
@@ -137,6 +141,10 @@ void audio_finish()
     if (_g_audio->rb)
         rb_destroy(_g_audio->rb);
 
+    if (_g_audio->mp3_stream) {
+        mp3_stream_deinit(_g_audio->mp3_stream);
+    }
+
     free(_g_audio); 
     _g_audio = NULL;
 }
@@ -148,9 +156,11 @@ static esp_err_t audio_reco_read_cb(uint8_t *data, int data_size, void *ctx)
 {
     esp_err_t ret = ESP_OK;
 
+    #if 0
     if (++reco_frame_count % 100 == 0) {
         joyinside_log_debug(">>>>recorder pcm frame len: %llu", reco_frame_count);
     }
+    #endif
 
     ret = board_input_data((int16_t *)data, data_size);
     if (ret == ESP_OK && wifi_manager_is_connected()) {
@@ -161,7 +171,7 @@ static esp_err_t audio_reco_read_cb(uint8_t *data, int data_size, void *ctx)
         ret = ESP_OK;
     }
     
-    return ret;
+    return ESP_OK;
 }
 
 static esp_err_t audio_reco_write_cb(uint8_t *data, int data_size, void *ctx)
@@ -193,7 +203,8 @@ static esp_err_t audio_player_write_cb(uint8_t *data, int data_size, void *ctx)
     #endif
     //joyinside_log_debug(">>>>>>>>>audio output data len: %d", data_size);
     //return ESP_OK;
-    return board_output_data((int16_t *)data, data_size);    
+    board_output_data((int16_t *)data, data_size);
+    return ESP_OK;
 }
 
 static esp_err_t pcm_output_cb(void *ctx, const void *data, size_t size,
@@ -318,10 +329,11 @@ static void recorder_drain_task(void *arg)
                     joyinside_log_err(">>>>>>>> joyinside_ws_write_bin error.");
                 }
             }
-
+            #if 0
             if ((++read_count % 300) == 0) {
                 joyinside_log_debug("recorder read_count=%" PRIu32 " last_bytes=%d", read_count, len);
             }
+            #endif
         } else if (len <= 0) {
             vTaskDelay(pdMS_TO_TICKS(30));
         }
@@ -397,22 +409,13 @@ int audio_init()
         audio_finish();
         return JOYINSIDE_ERR_FAIL;
     }
-#if 0
-    _g_audio->event = xEventGroupCreate();
-    if (!_g_audio->event) {
-        joyinside_log_err("audio event create error.");
-        audio_finish();
-        return JOYINSIDE_ERR_FAIL;
-    }
 
-#define RB_BUFF_SIZE (1024*1024*2)
-    _g_audio->rb = rb_create(RB_BUFF_SIZE, 1);
-    if (!_g_audio->rb) {
-        joyinside_log_err("OOM at create audio ringbuf.");
+    _g_audio->mp3_stream = mp3_stream_init();
+    if (!_g_audio->mp3_stream) {
+        joyinside_log_err("mp3_stream init error.");
         audio_finish();
-        return JOYINSIDE_ERR_NO_MEM;
+        return JOYINSIDE_ERR_FAIL;   
     }
-#endif
 
     audio_manager_config_t mgr_cfg = DEFAULT_AUDIO_MANAGER_CONFIG();
     mgr_cfg.rec_io.read_cb = audio_reco_read_cb;
@@ -615,10 +618,13 @@ bool app_audio_exit_prompt(int num)
         joyinside_log_warn("Audio not initialized in app_audio_exit_prompt");
         return false;
     }
+    app_audio_play_reset();
+
     bool result = false;
     if (!board_output_is_enable()) {
         board_enable_output(true);
     }
+    
     _g_audio->output_enable = false;
     joyinside_log_debug(">>>start to play the exit notify.");
     char __file[64] = {0x00};
@@ -641,6 +647,7 @@ bool app_audio_play_prompt_wav(const char *uri)
         joyinside_log_warn("Audio not initialized");
         return false;
     }
+    app_audio_play_reset();
     _g_audio->output_enable = true;
     board_enable_output(true);
 
@@ -653,6 +660,7 @@ bool app_audio_play_prompt_wav(const char *uri)
     return true;
 }
 
+#if 0
 bool app_audio_play(uint8_t *bin, int len)
 {
     joyinside_mutex_lock(_g_audio->audio_play_mutex);
@@ -670,6 +678,7 @@ bool app_audio_play(uint8_t *bin, int len)
     //audio_feeder_feed_data(_g_audio->feeder, bin, len);
     return true;
 }
+#endif
 
 void app_audio_record_reset()
 {
@@ -687,7 +696,8 @@ void app_audio_play_reset()
         elastic_pcm_buffer_session_end(_g_audio->ebuffer, ELASTIC_PCM_BUFFER_STOP_MODE_DISCARD);
     }
 #endif
-    joyinside_cloud_tts_rb_reset();   
+    joyinside_cloud_tts_rb_reset();
+    mp3_stream_reset(_g_audio->mp3_stream);
 
 #ifdef USE_AUDIO_AUTO_SPEED
     if (_g_audio && _g_audio->ebuffer) {
@@ -703,4 +713,39 @@ void app_audio_play_reset()
 bool app_audio_promppt_playing_get()
 {
     return _g_audio?_g_audio->prompt_playing:false;
+}
+
+static void on_audio_frame(const uint8_t *frame, int frame_len,
+                           const mp3_frame_info_t *info, void *user)
+{
+    #if 0
+    joyinside_log_debug("mp3 frame infomation:\n");
+    joyinside_log_debug("\tbitrate: %d kbps", info->bitrate);
+    joyinside_log_debug("\tsamplerate: %d Hz", info->samplerate);
+    joyinside_log_debug("\tframe length: %d", info->frame_length);
+    joyinside_log_debug("\tversion: %s", info->version_index==0?"MPEG1":"MPEG2/2.5");
+    joyinside_log_debug("\tlayer: Layer%s", (info->layer_index==0)?"I":(info->layer_index==1?"II":"III"));
+    joyinside_log_debug("\tchannel: %s", 
+        info->channel_mode==0?"Strereo":(info->channel_mode==1?"JointStereo":(info->channel_mode==2?"DualChannel":"Mono")));
+    joyinside_log_debug("\tmpeg1: %s", info->is_mpeg1?"true":"false");
+    #endif
+
+    //app_audio_play(frame, frame_len);
+
+    joyinside_mutex_lock(_g_audio->audio_play_mutex);
+    int fed = audio_feeder_feed_data(_g_audio->mp3, frame, frame_len);
+    if (fed != ESP_OK) {                     // ✅ 检查喂数据结果（按你的API返回值调整）
+        joyinside_log_err("feed_data failed(%d) at offset %d", fed, frame_len);
+        joyinside_mutex_unlock(_g_audio->audio_play_mutex);
+        return;
+    }
+    joyinside_mutex_unlock(_g_audio->audio_play_mutex);
+
+    return;
+}
+
+bool app_audio_play(uint8_t *data, int len)
+{
+    mp3_stream_feed(_g_audio->mp3_stream, data, len, on_audio_frame, NULL, NULL);
+    return true;
 }

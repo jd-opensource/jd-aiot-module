@@ -51,6 +51,7 @@ idf_component_register(
         "prox_wakeup/udp/prox_wakeup_udp_dev.c"
         "prox_wakeup/mic/prox_wakeup_mic.c"
         "cron_alarm.c"
+        "mp3_stream.c"
         ${_SRCS}
     INCLUDE_DIRS
         "./"

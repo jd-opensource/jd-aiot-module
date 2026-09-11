@@ -24,4 +24,6 @@ void app_audio_record_reset();
 bool app_audio_promppt_playing_get();
 //#define app_audio_play_prompt_wav app_audio_play_prompt_wav
 
+void app_audio_mp3_feed(uint8_t *data, int len);
+
 #endif
