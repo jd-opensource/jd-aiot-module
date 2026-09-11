@@ -162,7 +162,19 @@ static esp_codec_dev_vol_map_t default_volume_maps[] = {
     { .vol = 70,  .db_value = -19.90 },
     { .vol = 80,  .db_value = -18.14 }, 
     { .vol = 90,  .db_value = -17.60 },
-    { .vol = 100, .db_value = -16.00 } 
+    { .vol = 100, .db_value = -16.00 }
+#elifdef CONFIG_VENDOR_HUIDA_SHOWERHEAD
+    { .vol = 1,   .db_value = -30.00f}, 
+    { .vol = 10,  .db_value = -16.94 },
+    { .vol = 20,  .db_value = -13.01 },
+    { .vol = 30,  .db_value = -10.61 },
+    { .vol = 40,  .db_value = -9.08  },
+    { .vol = 50,  .db_value = -8.00  },
+    { .vol = 60,  .db_value = -7.00  },
+    { .vol = 70,  .db_value = -6.50  },
+    { .vol = 80,  .db_value = -6.14  }, 
+    { .vol = 90,  .db_value = -5.68  },
+    { .vol = 100, .db_value = -5.00  } 
 #else
     { .vol = 1,   .db_value = -30.00f}, 
     { .vol = 10,  .db_value = -16.94 },
@@ -212,7 +224,8 @@ static double calc_db_log_fine_low(int vol, double minDb, double maxDb, double k
      * - t 接近 1，也就是高音量区域时，f 增长较快；
      * - 适合低音量区域精细调节。
      */
-    f = 1.0 - log1p(k * (1.0 - t)) / log1p(k);
+    //f = 1.0 - log1p(k * (1.0 - t)) / log1p(k);
+    f = log1p(k * t) / log1p(k);
 
     db = minDb + f * (maxDb - minDb);
 
@@ -523,7 +536,7 @@ int board_start() {
     joyinside_log_info("I2S channels enabled");
 
     board_enable_input(true);
-    //board_enable_output(true);
+    board_enable_output(false);
     //short buf[1024] = {0x00};
     //board_output_data(buf, sizeof(buf));
 
@@ -732,10 +745,12 @@ int board_input_get_gain()
 int board_output_set_volume_map(volume_map_params_t *params)
 {
     if (!params || !_g_board || !_g_board->output_dev) {
+        joyinside_log_warn("The board not init.");
         return -1;
     }
 
-    if (params->type <= VOLUME_MAP_TYPE_DEFAULT) {
+    if (params->type > VOLUME_MAP_TYPE_CUSTOM || params->type < VOLUME_MAP_TYPE_DEFAULT) {
+        joyinside_log_err("The volume map type invalid: %d.", params->type);
         return -1;
     }
 
