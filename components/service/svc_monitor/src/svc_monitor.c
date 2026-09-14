@@ -1,11 +1,10 @@
 #include "svc_monitor.h"
 #include "app_task.h"
 #include "app_task_prio.h"
-#include "app_mem.h"
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
-#include "freertos/idf_additions.h"   /* xTaskGetIdleTaskHandleForCore() 声明 */
+#include "freertos/idf_additions.h"   /* ulTaskGetIdleRunTimeCounterForCore() 声明 */
 
 #include "esp_heap_caps.h"
 #include "esp_timer.h"
@@ -20,138 +19,72 @@
 #define MON_STEADY_MS    30000    /* 稳态心跳：指标未变化也定期输出 */
 #define MON_CPU_PCT       5      /* 触发立即输出的单核 CPU 百分比变化阈值 */
 #define MON_MEM_PCT       5      /* 触发立即输出的堆空闲比例变化阈值 */
-#define STACK_WARN_FREE  512      /* 仅在任务栈剩余空间低于此字节数时告警 */
-#define STACK_WARN_DEDUP_B 32     /* 最紧张任务的栈高水位继续恶化超过此字节数才重复告警 */
-#define STACK_WARN_MS    60000    /* 栈告警限频：每 60 秒最多一条 */
 
 static const char *TAG = "monitor";
 
 typedef struct {
-    TaskHandle_t idle[NCORES];          /* 各核心空闲任务句柄，固定核心且启动后稳定 */
-    uint32_t     prev_idle_rt[NCORES];  /* 上次采样的空闲运行时间计数 */
-    uint32_t     prev_total_rt;         /* 上次采样的总运行时间计数 */
-    bool         have_prev;
-    TaskHandle_t task;
-    int64_t      last_stack_warn_ms;   /* 上次栈告警时间，单位为 esp_timer 毫秒 */
-    char         last_warn_name[configMAX_TASK_NAME_LEN]; /* 上次告警的任务 */
-    unsigned     last_warn_free;       /* 上次告警的剩余字节数，仅恶化时重复告警 */
+    uint32_t     prev_idle_rt[NCORES];  /* 上次采样的各核心空闲运行计数，用于与本次求差算负载 */
+    uint32_t     prev_total_rt;         /* 上次采样的总运行计数，与空闲计数同源同宽度 */
+    bool         have_prev;             /* 是否已有上一窗口基线；首个周期前 CPU 显示“--” */
+    TaskHandle_t task;                  /* 本监控服务任务句柄 */
     /* 稳态下仅在指标明显变化或到达 MON_STEADY_MS 心跳时输出，首次采样必定输出。 */
-    int64_t      last_report_ms;
-    unsigned     last_load[NCORES];
-    int          last_sram_free;
-    int          last_psram_free;
-    bool         report_inited;
+    int64_t      last_report_ms;        /* 上次输出时刻，单位为 esp_timer 毫秒 */
+    unsigned     last_load[NCORES];     /* 上次输出的各核心负载，用于变化门控 */
+    int          last_sram_free;        /* 上次输出的内部 RAM 空闲字节数 */
+    int          last_psram_free;       /* 上次输出的 PSRAM 空闲字节数 */
+    bool         report_inited;         /* 是否已输出过；未输出时首轮强制打印 */
 } mon_ctx_t;
 
 static mon_ctx_t s_mon;
 
-/* 通过同一次系统快照采集各核心空闲时间和总运行时间；内存不足或快照为空时返回失败。 */
-static bool mon_sample_cpu(const mon_ctx_t *c, uint32_t out_idle[], uint32_t *out_total)
+/* 功能：采集本窗口末尾的各核心空闲计数与总运行计数，供 CPU 负载换算。
+ * 参数：out_idle 输出各核心空闲运行计数（单位微秒，32 位自然回绕）。
+ * 参数：out_total 输出总运行计数（与空闲计数同源同宽度，保证同步回绕）。
+ * 返回：无。
+ * 说明：两者均由官方 API 取得，内部临界区只读取单个计数（微秒级），
+ *       不再像 uxTaskGetSystemState 那样把“遍历任务链表 + 逐任务扫栈”整段关中断。 */
+static void mon_sample_counters(uint32_t out_idle[], uint32_t *out_total)
 {
-    /* 预留任务新增余量，快照空间不足时跳过本轮。 */
-    UBaseType_t cap = uxTaskGetNumberOfTasks() + 4;
-    TaskStatus_t *arr = app_mem_alloc(sizeof(TaskStatus_t) * cap);
-    if (!arr) {
-        return false;
+    for (int core = 0; core < NCORES; core++)
+    {
+        out_idle[core] = (uint32_t)ulTaskGetIdleRunTimeCounterForCore(core);
     }
-
-    uint32_t total = 0;
-    UBaseType_t got = uxTaskGetSystemState(arr, cap, &total);
-    if (got == 0) {
-        app_mem_free(arr);
-        return false;
-    }
-
-    for (int core = 0; core < NCORES; core++) {
-        out_idle[core] = 0;
-    }
-    for (UBaseType_t i = 0; i < got; i++) {
-        for (int core = 0; core < NCORES; core++) {
-            if (arr[i].xHandle == c->idle[core]) {
-                out_idle[core] = arr[i].ulRunTimeCounter;
-            }
-        }
-    }
-    *out_total = total;
-
-    app_mem_free(arr);
-    return true;
+    /* 内核运行时间统计配置为 RUN_TIME_STATS_USING_ESP_TIMER，故总计数与空闲计数
+       同为 esp_timer 微秒；取低 32 位与空闲计数保持同一回绕周期。 */
+    *out_total = (uint32_t)esp_timer_get_time();
 }
 
-/* 栈余量最小值低于阈值时限频告警，高水位按字换算为字节。 */
-static void mon_check_stacks(mon_ctx_t *c)
-{
-    UBaseType_t cap = uxTaskGetNumberOfTasks() + 4;
-    TaskStatus_t *arr = app_mem_alloc(sizeof(TaskStatus_t) * cap);
-    if (!arr) {
-        return;
-    }
-    uint32_t total = 0;
-    UBaseType_t got = uxTaskGetSystemState(arr, cap, &total);
-    if (got == 0) {
-        app_mem_free(arr);
-        return;
-    }
-    unsigned min_free = (unsigned)-1;
-    const char *min_name = "?";
-    for (UBaseType_t i = 0; i < got; i++) {
-        unsigned free_b = (unsigned)arr[i].usStackHighWaterMark * sizeof(StackType_t);
-        if (free_b < min_free) {
-            min_free = free_b;
-            min_name = arr[i].pcTaskName;
-        }
-    }
-    app_mem_free(arr);
-    if (min_free >= STACK_WARN_FREE) {
-        return;
-    }
-    /* 仅在最紧张任务变化或余量明显恶化时重新告警。 */
-    bool same_task = (c->last_warn_name[0] != '\0' &&
-                      strncmp(c->last_warn_name, min_name, sizeof(c->last_warn_name)) == 0);
-    bool worsened = (c->last_warn_free == 0) ||
-                    (min_free + STACK_WARN_DEDUP_B < c->last_warn_free);
-    if (same_task && !worsened) {
-        return;
-    }
-    int64_t now = esp_timer_get_time() / 1000;
-    if (now - c->last_stack_warn_ms >= STACK_WARN_MS) {
-        c->last_stack_warn_ms = now;
-        strncpy(c->last_warn_name, min_name, sizeof(c->last_warn_name) - 1);
-        c->last_warn_name[sizeof(c->last_warn_name) - 1] = '\0';
-        c->last_warn_free = min_free;
-        joyinside_log_warn(TAG, "stack warn: '%s' only %u B free (high-water < %d B)",
-                 min_name, min_free, STACK_WARN_FREE);
-    }
-}
-
-/* 汇总上一采样周期的各核心 CPU 负载及两类堆状态，首个完整周期前 CPU 显示“--”。 */
+/* 功能：汇总上一采样周期的各核心 CPU 负载及两类堆状态，首个完整周期前 CPU 显示“--”。
+ * 参数：c 监控上下文，读写上次基线并缓存本次输出值。
+ * 返回：无。 */
 static void mon_report(mon_ctx_t *c)
 {
     uint32_t idle[NCORES], total;
     unsigned load0 = 0, load1 = 0;
     bool have_cpu = false;
-    if (mon_sample_cpu(c, idle, &total)) {
-        if (c->have_prev) {
-            uint32_t d_total = total - c->prev_total_rt;  /* 无符号差值可跨越计数回绕 */
-            if (d_total > 0) {
-                unsigned load[NCORES];
-                for (int core = 0; core < NCORES; core++) {
-                    uint32_t d_idle = idle[core] - c->prev_idle_rt[core];
-                    /* 空闲计数因舍入超过总量时按 0% 负载处理。 */
-                    load[core] = (d_idle >= d_total) ? 0u : (100u - (unsigned)((uint64_t)d_idle * 100u / d_total));
-                }
-                load0 = load[0];
-#if NCORES >= 2
-                load1 = load[1];
-#endif
-                have_cpu = true;
+    mon_sample_counters(idle, &total);
+    if (c->have_prev)
+    {
+        uint32_t d_total = total - c->prev_total_rt;  /* 无符号差值可跨越 32 位计数回绕 */
+        if (d_total > 0)
+        {
+            unsigned load[NCORES];
+            for (int core = 0; core < NCORES; core++)
+            {
+                uint32_t d_idle = idle[core] - c->prev_idle_rt[core];
+                /* 空闲计数因舍入超过总量时按 0% 负载处理。 */
+                load[core] = (d_idle >= d_total) ? 0u : (100u - (unsigned)((uint64_t)d_idle * 100u / d_total));
             }
+            load0 = load[0];
+#if NCORES >= 2
+            load1 = load[1];
+#endif
+            have_cpu = true;
         }
-        /* 仅在有效采样后更新基线，失败时保留上次有效窗口。 */
-        memcpy(c->prev_idle_rt, idle, sizeof(c->prev_idle_rt));
-        c->prev_total_rt = total;
-        c->have_prev = true;
     }
+    memcpy(c->prev_idle_rt, idle, sizeof(c->prev_idle_rt));
+    c->prev_total_rt = total;
+    c->have_prev = true;
 
     char cpu[24];
     if (have_cpu) {
@@ -192,25 +125,25 @@ static void mon_report(mon_ctx_t *c)
                        (int)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM));
 }
 
-/* 按固定低频周期采集系统负载和任务栈余量。 */
+/* 功能：按固定低频周期采集系统负载与堆占用并择机输出。
+ * 参数：arg 指向静态监控上下文 s_mon。
+ * 返回：无（任务不返回）。 */
 static void mon_task(void *arg)
 {
     mon_ctx_t *c = (mon_ctx_t *)arg;
-    for (;;) {
+    for (;;)
+    {
         vTaskDelay(pdMS_TO_TICKS(MON_INTERVAL_MS));
         mon_report(c);
-        mon_check_stacks(c);
     }
 }
 
-/* 初始化监控服务并缓存各核心空闲任务句柄。 */
+/* 功能：初始化监控服务，仅打印周期配置。
+ * 参数：ctx 指向静态监控上下文 s_mon；本函数无需读写，仅为满足服务接口签名。
+ * 返回：ESP_OK 表示初始化成功。 */
 static esp_err_t svc_monitor_init(void *ctx)
 {
-    mon_ctx_t *c = (mon_ctx_t *)ctx;
-    /* 服务初始化时调度器已运行，空闲任务句柄保持稳定。 */
-    for (int core = 0; core < NCORES; core++) {
-        c->idle[core] = xTaskGetIdleTaskHandleForCore(core);
-    }
+    (void)ctx;
     joyinside_log_info(TAG, "Init 'svc_monitor': report every %d ms", MON_INTERVAL_MS);
     return ESP_OK;
 }
