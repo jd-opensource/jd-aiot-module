@@ -245,6 +245,34 @@ int drv_us673_record_recv(drv_us673_record_frame_t *frame, uint32_t timeout_ms);
  */
 uint32_t drv_us673_record_queue_drops(void);
 
+/**
+ * @brief 将播放 actor 切换到 16 kHz PCM 测试源
+ * @return ESP_OK 表示切换成功，其他值表示状态冲突或协议发送失败
+ */
+esp_err_t drv_us673_test_play_start(void);
+
+/**
+ * @brief 有界投递一块单声道 PCM
+ * @param[in] data PCM 数据缓冲区
+ * @param[in] len PCM 数据字节数
+ * @return true 表示投递成功，false 表示状态或参数无效或队列已满
+ */
+bool drv_us673_test_play_feed(const uint8_t *data, int len);
+
+/**
+ * @brief 标记测试 PCM 结束并等待 0x020D 排空确认
+ * @param[in] timeout_ms 等待排空确认的最长毫秒数
+ * @return ESP_OK 表示排空完成，其他值表示提交失败或等待超时
+ */
+esp_err_t drv_us673_test_play_finish(uint32_t timeout_ms);
+
+/**
+ * @brief 中断测试播放并恢复 MP3 解码
+ * @param[in] timeout_ms 等待中断完成的最长毫秒数
+ * @return ESP_OK 表示停止成功，其他值表示状态异常、发送失败或超时
+ */
+esp_err_t drv_us673_test_play_stop(uint32_t timeout_ms);
+
 /* ── 上行（录音）opus ───────────────────────────────────────────────────── */
 
 /**
@@ -549,6 +577,13 @@ void us673_record_deinit(void);
 bool us673_record_active(void);
 
 /**
+ * @brief 在复位前同步清空播放 actor 的本地测试状态
+ * @param[in] timeout_ms 等待 actor 完成的最长毫秒数
+ * @return ESP_OK 表示清理完成，其他值表示状态异常或等待失败
+ */
+esp_err_t us673_play_test_force_idle(uint32_t timeout_ms);
+
+/**
  * @brief 在复位边界关闭会话、作废确认并丢弃队列残留
  */
 void us673_record_force_idle(void);
@@ -634,6 +669,10 @@ enum {
     PC_DRAIN_TIMEOUT,     /*!< 处理播放排空确认超时 */
     PC_OTA_BEGIN,         /*!< 清空播放状态并进入 OTA 静默 */
     PC_FACTORY_APPLY,     /*!< 在播放 actor 内切换工厂音频模式 */
+    PC_TEST_PCM_START,    /*!< 声学测试切换为PCM并启动播放 */
+    PC_TEST_PCM_FINISH,   /*!< 声学测试标记EOF */
+    PC_TEST_PCM_STOP,     /*!< 声学测试中断并恢复MP3 */
+    PC_TEST_LOCAL_RESET,  /*!< 仅同步清理测试播放actor状态 */
 };
 
 /* 有声书模块内部接口（定义在 drv_us673_book.c）。 */

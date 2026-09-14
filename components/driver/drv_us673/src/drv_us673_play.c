@@ -33,6 +33,8 @@ typedef enum {
     PLAY_IDLE = 0,                       /* 播放器空闲，当前没有下行音源 */
     PLAY_CLOUD,                          /* 正在播放云端 TTS 或有声书流 */
     PLAY_PROMPT,                         /* 正在播放本地提示音 */
+    PLAY_TEST,                           /* 正在播放声学测试PCM */
+    PLAY_TEST_STOPPING,                  /* 测试播放已有唯一结束确认在途，等待0x020D完成STOP */
 } play_state_t;
 
 /* 播放引擎消息类型；所有状态变化均在 play_engine 任务中串行处理。 */
@@ -56,6 +58,20 @@ typedef struct {
 #define PLAY_MSG_QUEUE_LEN 16             /* 播放引擎队列最多缓存的消息数 */
 #define PLAY_FEED_BOOK     0x01           /* PM_FEED 数据来自有声书 */
 #define PLAY_FEED_FACTORY  0x02           /* PM_FEED 数据来自产测回环 */
+#define PLAY_FEED_TEST     0x04           /* PM_FEED 数据来自声学测试WAV */
+
+/* 声学测试播放同步块：PLAY_TEST 状态和 active 只能由 play_engine 写。
+ * 服务下载任务通过 control_lock 串行发同步控制，request/ack 防止超时后的旧完成误配新请求。 */
+static struct
+{
+    SemaphoreHandle_t done;             /* 播放任务完成同步控制后释放 */
+    SemaphoreHandle_t control_lock;     /* 串行化启动、停止和本地复位调用 */
+    volatile esp_err_t result;          /* 已确认控制操作的执行结果 */
+    volatile bool active;               /* 测试播放生命周期只读快照 */
+    volatile uint32_t request;          /* 最近提交的同步请求序号 */
+    volatile uint32_t ack;              /* 最近完成的同步请求序号 */
+    uint32_t stop_request;              /* 停止态等待的请求序号 */
+} s_test_play;
 
 /* 按指定等待时间构造并投递一条播放引擎消息。 */
 static bool engine_post_wait(uint8_t type, uint16_t ctrl, uint32_t arg,
@@ -63,7 +79,10 @@ static bool engine_post_wait(uint8_t type, uint16_t ctrl, uint32_t arg,
 /* 非阻塞地构造并投递一条播放引擎消息。 */
 static bool engine_post(uint8_t type, uint16_t ctrl, uint32_t arg,
                          const uint8_t *data, uint16_t len);
-/* 响应已经暂存的 US673 GET 请求，并在发送成功后推进读游标。 */
+/**
+ * @brief 响应 US673 的 0x020A GET 请求，并在发送成功后推进读游标。
+ * @return true 表示已发送数据或结束帧，false 表示本次没有完成响应。
+ */
 static bool play_serve_get_locked(void);
 
 
@@ -296,9 +315,13 @@ static void play_on_get_locked(void)
     play_serve_get_locked();
 }
 
-/* 响应 US673 的 0x020A GET。
- * 优先级依次为产测回环、产测音源、提示音、云端或书流。只有 CIAS 帧成功
- * 入 TX 队列后才移动播放环读指针；发送失败保留 parked_get，并通过定时器重试。 */
+/**
+ * @brief 响应 US673 的 0x020A GET 请求。
+ *
+ * 优先级依次为产测回环、产测音源、提示音、声学测试、云端或书流。只有 CIAS 帧成功
+ * 入 TX 队列后才移动播放环读指针；发送失败保留 parked_get，并通过定时器重试。
+ * @return true 表示已发送数据或结束帧，false 表示本次没有完成响应。
+ */
 static bool play_serve_get_locked(void)
 {
 
@@ -337,7 +360,26 @@ static bool play_serve_get_locked(void)
     int send_len = 0;
     bool send_end = false;
     bool ring_data = false;
-    if (s_play.state == PLAY_CLOUD) {
+    /* PLAY_TEST 与云播放共用 US673 的 GET 拉取协议，但只消费本地 WAV PCM 环；
+     * finish 仅置 tts_done，必须等环空后再发唯一 DATA_END。 */
+    /* 条件：当前播放源为声学测试 PCM。 */
+    if (s_play.state == PLAY_TEST)
+    {
+        send_len = play_ring_peek(s_play.send_scratch, req);
+        /* 条件：播放环中存在可发送的测试 PCM。 */
+        if (send_len > 0)
+        {
+            ring_data = true;
+        }
+        /* 条件一：测试数据已全部入队；条件二：尚未发送结束帧。 */
+        else if (s_play.stream.tts_done && !s_play.stream.end_sent)
+        {
+            send_end = true;
+        }
+    }
+    /* 条件：当前播放源为云端 TTS 或有声书。 */
+    else if (s_play.state == PLAY_CLOUD)
+    {
         if (drv_us673_is_book() && us673_book_prebuffer_hold(s_play.ring.used)) {
             return false;
         }
@@ -357,10 +399,16 @@ static bool play_serve_get_locked(void)
     if (send_len > 0) {
         if (cias_send(BYLE_CODEC_PLAY_DATA_RECV, MP3_FILL, send_len,
                       s_play.send_scratch, NULL)) {
-            if (ring_data) {
+            /* 条件：本帧数据来自共享播放环，需要提交读游标和统计。 */
+            if (ring_data)
+            {
                 play_ring_drop(send_len);
                 s_play.stat.out += send_len;
-                us673_book_on_data_sent();
+                /* 条件：云端或书流发送成功，需要推进有声书发送统计。 */
+                if (s_play.state == PLAY_CLOUD)
+                {
+                    us673_book_on_data_sent();
+                }
             }
             s_play.stream.parked_get = false;
             served = true;
@@ -369,7 +417,9 @@ static bool play_serve_get_locked(void)
     /* 阶段六：本轮数据确已结束且播放环为空时，发送唯一的 END 帧并启动排空看门狗。 */
     if (send_end) {
         if (cias_send(BYLE_CODEC_PLAY_DATA_END, DEF_FILL, 0, NULL, NULL)) {
-            if (s_play.state == PLAY_CLOUD) {
+            /* 条件一：云播放正在结束；条件二：声学测试播放正在结束。 */
+            if (s_play.state == PLAY_CLOUD || s_play.state == PLAY_TEST)
+            {
                 s_play.stream.end_sent = true;
                 drain_wdt_arm_locked();
             }
@@ -493,6 +543,119 @@ int drv_us673_pending_bytes(void)
 {
 
     return s_play.ring.used;
+}
+
+/**
+ * @brief 从服务任务同步调用播放任务。
+ * @param ctrl 声学测试播放控制码。
+ * @param timeout_ms 等待控制完成的最长毫秒数。
+ * @return ESP_OK 表示控制成功，其余值表示未就绪、投递失败或等待超时。
+ */
+static esp_err_t test_play_control(uint16_t ctrl, uint32_t timeout_ms)
+{
+    /* 条件一：播放队列未创建；条件二：完成信号量未创建；条件三：控制锁未创建。 */
+    if (!s_play.msg_queue || !s_test_play.done || !s_test_play.control_lock)
+    {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    xSemaphoreTake(s_test_play.control_lock, portMAX_DELAY);
+    uint32_t request = ++s_test_play.request; /* 本次同步控制请求序号 */
+    s_test_play.result = ESP_FAIL;
+    esp_err_t result = ESP_OK; /* 返回给调用方的控制结果 */
+    /* 条件：控制消息未能在限定时间内进入播放队列。 */
+    if (!engine_post_wait(PM_CTRL, ctrl, request, NULL, 0, pdMS_TO_TICKS(100)))
+    {
+        result = ESP_FAIL;
+        goto done;
+    }
+    TickType_t start = xTaskGetTickCount();       /* 本次等待的起始时刻 */
+    TickType_t timeout = pdMS_TO_TICKS(timeout_ms); /* 控制完成等待时长 */
+    while (s_test_play.ack != request)
+    {
+        TickType_t elapsed = xTaskGetTickCount() - start; /* 已等待的系统节拍数 */
+        /* 条件一：已达到等待期限；条件二：剩余期限内未收到完成信号。 */
+        if (elapsed >= timeout ||
+            xSemaphoreTake(s_test_play.done, timeout - elapsed) != pdTRUE)
+        {
+            result = ESP_ERR_TIMEOUT;
+            goto done;
+        }
+    }
+    result = s_test_play.result;
+
+done:
+    xSemaphoreGive(s_test_play.control_lock);
+    return result;
+}
+
+/**
+ * @brief 强制复位前同步清除本地声学测试播放状态，不发送协议帧。
+ * @param timeout_ms 等待本地状态清理完成的最长毫秒数。
+ * @return ESP_OK 表示清理成功，其余值表示未就绪、投递失败或等待超时。
+ */
+esp_err_t us673_play_test_force_idle(uint32_t timeout_ms)
+{
+    return test_play_control(PC_TEST_LOCAL_RESET, timeout_ms);
+}
+
+/**
+ * @brief 同步请求播放任务启动声学测试 PCM 播放。
+ * @return ESP_OK 表示启动成功，其余值表示当前状态不允许或协议发送失败。
+ */
+esp_err_t drv_us673_test_play_start(void)
+{
+    return test_play_control(PC_TEST_PCM_START, 1500);
+}
+
+/**
+ * @brief 将一块已校验的声学测试 PCM 投递到播放任务。
+ * @param data 待复制的 PCM 数据地址。
+ * @param len PCM 数据字节数。
+ * @return true 表示成功入队，false 表示状态、参数或队列不可用。
+ */
+bool drv_us673_test_play_feed(const uint8_t *data, int len)
+{
+    /* 条件一：测试播放未激活；条件二：数据地址为空；条件三：长度非正；
+     * 条件四：长度超过单条播放消息容量。 */
+    if (!s_test_play.active || !data || len <= 0 || len > PLAY_DATA_MAX_LEN)
+    {
+        return false;
+    }
+    return engine_post_wait(PM_FEED, PLAY_FEED_TEST, 0, data, (uint16_t)len,
+                            pdMS_TO_TICKS(100));
+}
+
+/**
+ * @brief 标记测试 PCM 已全部入队，并等待播放结束确认。
+ * @param timeout_ms 等待播放结束确认的最长毫秒数。
+ * @return ESP_OK 表示播放已结束，ESP_FAIL 表示状态或投递失败，ESP_ERR_TIMEOUT 表示等待超时。
+ */
+esp_err_t drv_us673_test_play_finish(uint32_t timeout_ms)
+{
+    /* 条件一：测试播放未激活；条件二：结束标记未能进入播放队列。 */
+    if (!s_test_play.active ||
+        !engine_post(PM_CTRL, PC_TEST_PCM_FINISH, 0, NULL, 0))
+    {
+        return ESP_FAIL;
+    }
+    TickType_t start = xTaskGetTickCount(); /* 等待播放结束的起始时刻 */
+    while (s_test_play.active &&
+           xTaskGetTickCount() - start < pdMS_TO_TICKS(timeout_ms))
+    {
+        vTaskDelay(pdMS_TO_TICKS(20));
+    }
+    return s_test_play.active ? ESP_ERR_TIMEOUT : ESP_OK;
+}
+
+/**
+ * @brief 中断声学测试播放并同步恢复 MP3 解码。
+ * @param timeout_ms 等待停止确认的最长毫秒数。
+ * @return ESP_OK 表示停止成功，其余值表示投递、协议发送或等待失败。
+ */
+esp_err_t drv_us673_test_play_stop(uint32_t timeout_ms)
+{
+    return test_play_control(PC_TEST_PCM_STOP, timeout_ms);
 }
 
 /* 异步进入半双工回复阶段，禁止普通麦克风上行。 */
@@ -840,15 +1003,25 @@ static void engine_on_get(void)
     play_on_get_locked();
 }
 
-/* 处理播放结束确认：先推进提示音，否则收尾云流并执行书后开麦回调。 */
+/**
+ * @brief 处理无代次的 0x020D 播放结束确认。
+ *
+ * 提示音优先消费确认；声学测试停止态完成同步停止；普通云播放执行原有收尾回调。
+ * @return 无返回值。
+ */
 static void engine_on_tts_end(void)
 {
-    if (us673_prompt_on_tts_end()) {
+    /* 条件：当前确认已由提示音状态机消费。 */
+    if (us673_prompt_on_tts_end())
+    {
         return;
     }
 
-    bool cloud_done = s_play.state == PLAY_CLOUD;
-    bool open_followup_mic = false;
+    bool cloud_done = s_play.state == PLAY_CLOUD; /* 本次确认是否结束云播放 */
+    bool test_stopping = s_play.state == PLAY_TEST_STOPPING; /* 是否等待显式停止确认 */
+    bool test_done = s_test_play.active || test_stopping; /* 是否结束声学测试播放 */
+    uint32_t stop_request = test_stopping ? s_test_play.stop_request : 0; /* 待确认的停止请求 */
+    bool open_followup_mic = false; /* 是否需要打开书后追问麦克风 */
     s_play.hang.no_ack = 0;
     s_play.hang.reported = false;
     drain_wdt_disarm();
@@ -859,21 +1032,61 @@ static void engine_on_tts_end(void)
     s_play.stream.end_sent = false;
     s_play.stream.parked_get = false;
     s_play.stream.hd_block = false;
-    open_followup_mic = us673_book_on_tts_end(cloud_done);
-    if (open_followup_mic) {
+    /* 条件一：测试播放仍标记为活动；条件二：正在等待显式停止确认。 */
+    if (test_done)
+    {
+        s_test_play.active = false;
+    }
+    /* 条件：本次确认对应显式停止请求。 */
+    if (test_stopping)
+    {
+        /* DATA_END或INTERRUPT对应的唯一0x020D到达后才完成显式STOP，防止确认串入下一轮。 */
+        s_test_play.stop_request = 0;
+        s_test_play.ack = stop_request;
+        xSemaphoreGive(s_test_play.done);
+    }
+    open_followup_mic = us673_book_on_tts_end(cloud_done && !test_done);
+    /* 条件：有声书结束后需要免唤醒进入追问。 */
+    if (open_followup_mic)
+    {
         (void)cias_send(BYLE_CODEC_SET_ENTER_WAKE_UP, DEF_FILL, 0, NULL, NULL);
         joyinside_log_info(TAG, "Post-book follow-up: mic opened without wake word");
     }
-    if (cloud_done && s_cb.on_reply_finished) {
+    /* 条件一：本次结束的是云播放；条件二：不是测试播放；条件三：已注册回复结束回调。 */
+    if (cloud_done && !test_done && s_cb.on_reply_finished)
+    {
         s_cb.on_reply_finished(s_cb.ctx);
     }
 }
-/* 按来源标志分派数据：产测回环写环，其他数据进入普通云流或书流路径。 */
+
+/**
+ * @brief 按来源标志分派播放数据。
+ * @param feed_flags 数据来源标志。
+ * @param data 待处理的音频数据地址。
+ * @param len 音频数据字节数。
+ * @return 无返回值。
+ */
 static void engine_feed(uint16_t feed_flags, const uint8_t *data, int len)
 {
-    if ((feed_flags & PLAY_FEED_FACTORY) != 0) {
-        if (factory_audio_loopback()) {
+    /* 条件：数据来自产测回环。 */
+    if ((feed_flags & PLAY_FEED_FACTORY) != 0)
+    {
+        /* 条件：产测音频处于回环模式。 */
+        if (factory_audio_loopback())
+        {
             play_ring_write(data, len);
+            play_serve_get_locked();
+        }
+        return;
+    }
+    /* 条件：数据来自声学测试 PCM。 */
+    if ((feed_flags & PLAY_FEED_TEST) != 0)
+    {
+        /* 条件一：声学测试播放已激活；条件二：播放器仍由声学测试持有。 */
+        if (s_test_play.active && s_play.state == PLAY_TEST)
+        {
+            play_ring_write(data, len);
+            s_play.stat.in += len;
             play_serve_get_locked();
         }
         return;
@@ -881,20 +1094,160 @@ static void engine_feed(uint16_t feed_flags, const uint8_t *data, int len)
     play_data_write(data, len, (feed_flags & PLAY_FEED_BOOK) != 0);
 }
 
-/* 串行执行播放控制，并把同步控制结果回传给对应功能模块。 */
+/**
+ * @brief 串行执行播放控制，并向对应功能模块回传同步结果。
+ * @param ctrl 待执行的播放控制码。
+ * @param arg 控制参数或声学测试同步请求序号。
+ * @param sync_id 有声书或产测控制的同步请求序号。
+ * @return 无返回值。
+ */
 static void engine_ctrl(uint16_t ctrl, uint32_t arg, uint32_t sync_id)
 {
 
-    /* 阶段一：OTA 独占期间拒绝普通控制，并完成需要等待的失败确认。 */
-    if (drv_us673_is_ota_running() && ctrl != PC_OTA_BEGIN) {
-        us673_book_ctrl_complete(sync_id, false);
-        if (ctrl == PC_FACTORY_APPLY) {
-            us673_factory_ctrl_complete(sync_id, false);
+    /* 条件一：OTA 正在独占设备；条件二：当前控制不是 OTA 启动。 */
+    if (drv_us673_is_ota_running() && ctrl != PC_OTA_BEGIN)
+    {
+        /* 测试播放控制不能落入 book 的 sync_id 完成通道；同步控制使用 arg/request
+         * 回执，否则调用者会一直等到超时，并可能误唤醒无关的有声书控制。 */
+        bool test_ctrl = ctrl == PC_TEST_PCM_START || ctrl == PC_TEST_PCM_FINISH ||
+                         ctrl == PC_TEST_PCM_STOP || ctrl == PC_TEST_LOCAL_RESET; /* 是否为测试播放控制 */
+        /* 条件一：控制为测试启动；条件二：控制为测试结束；
+         * 条件三：控制为测试停止；条件四：控制为测试本地复位。 */
+        if (test_ctrl)
+        {
+            /* 条件：控制不是无需同步等待者的测试结束标记。 */
+            if (ctrl != PC_TEST_PCM_FINISH)
+            {
+                s_test_play.result = ESP_ERR_INVALID_STATE;
+                s_test_play.ack = arg;
+                xSemaphoreGive(s_test_play.done);
+            }
+        }
+        else
+        {
+            us673_book_ctrl_complete(sync_id, false);
+            /* 条件：被 OTA 拒绝的是产测模式切换控制。 */
+            if (ctrl == PC_FACTORY_APPLY)
+            {
+                us673_factory_ctrl_complete(sync_id, false);
+            }
         }
         return;
     }
     /* 阶段二：按控制码推进唯一播放器、书流、提示音和产测状态。 */
-    switch (ctrl) {
+    switch (ctrl)
+    {
+    case PC_TEST_PCM_START:
+    {
+        /* 条件一：产测音频正在占用播放器；条件二：提示音正在占用播放器；
+         * 条件三：共享播放器不是空闲状态。 */
+        if (factory_audio_active() || us673_prompt_active() || s_play.state != PLAY_IDLE)
+        {
+            s_test_play.result = ESP_ERR_INVALID_STATE;
+            s_test_play.ack = arg;
+            xSemaphoreGive(s_test_play.done);
+            break;
+        }
+        uint8_t cfg[12] = {0};             /* PCM 解码配置负载 */
+        uint32_t type = CIAS_DEC_TYPE_PCM; /* 测试播放解码类型 */
+        uint32_t rate = 16000;             /* 测试 PCM 采样率 */
+        memcpy(cfg, &type, sizeof(type));
+        memcpy(cfg + 4, &rate, sizeof(rate));
+        us673_prompt_cancel_all();
+        s_play.owner_gen++;
+        play_ring_reset();
+        drain_wdt_disarm();
+        prebuf_timer_disarm_locked();
+        s_play.state = PLAY_IDLE;
+        s_play.started = false;
+        s_play.stream.tts_done = false;
+        s_play.stream.end_sent = false;
+        s_play.stream.parked_get = false;
+        cias_send_options_t options =
+        {
+            .wait_ticks = pdMS_TO_TICKS(100), /* 协议帧入队等待时长 */
+        };
+        /* 已确认播放器空闲，不再发送会产生无代次结束确认的 INTERRUPT。 */
+        bool ok = cias_send(BYLE_CODEC_SET_DEC_TYPE, DEF_FILL, sizeof(cfg), cfg, &options) &&
+                  cias_send(BYLE_CODEC_NET_PLAY_START_CODEC, DEF_FILL, 0, NULL, &options); /* 启动帧是否全部入队 */
+        /* 条件一：PCM 解码配置发送成功；条件二：播放启动命令发送成功。 */
+        if (ok)
+        {
+            s_play.state = PLAY_TEST;
+            s_play.started = true;
+            s_play.round_gen = s_play.owner_gen;
+        }
+        s_test_play.active = ok;
+        s_test_play.stop_request = 0;
+        s_test_play.result = ok ? ESP_OK : ESP_FAIL;
+        s_test_play.ack = arg;
+        xSemaphoreGive(s_test_play.done);
+        break;
+    }
+    case PC_TEST_PCM_FINISH:
+        /* 条件：声学测试播放仍处于活动生命周期。 */
+        if (s_test_play.active)
+        {
+            s_play.stream.tts_done = true;
+            play_serve_get_locked();
+        }
+        break;
+    case PC_TEST_PCM_STOP:
+    {
+        uint32_t type = CIAS_DEC_TYPE_MP3; /* 停止后恢复的解码类型 */
+        cias_send_options_t options =
+        {
+            .wait_ticks = pdMS_TO_TICKS(100), /* 协议帧入队等待时长 */
+        };
+        /* 若结束确认已经在途则直接复用，否则发送一次播放中断。 */
+        bool completion_pending = s_play.stream.end_sent; /* 是否已有结束确认在途 */
+        bool interrupt_queued = completion_pending ||
+                                cias_send(BYLE_CODEC_INTERRUPT_TTS_PLAY, DEF_FILL, 0, NULL,
+                                          &options); /* 是否确保存在结束确认 */
+        bool configured = interrupt_queued &&
+                          cias_send(BYLE_CODEC_SET_DEC_TYPE, DEF_FILL, sizeof(type),
+                                    (uint8_t *)&type, &options); /* MP3 恢复配置是否入队 */
+        play_ring_reset();
+        drain_wdt_disarm();
+        prebuf_timer_disarm_locked();
+        s_play.started = false;
+        s_play.stream.tts_done = false;
+        s_play.stream.end_sent = false;
+        s_play.stream.parked_get = false;
+        s_test_play.result = configured ? ESP_OK : ESP_FAIL;
+        /* 条件一：原结束确认已经在途；条件二：本次中断命令发送成功。 */
+        if (interrupt_queued)
+        {
+            s_play.state = PLAY_TEST_STOPPING;
+            s_test_play.stop_request = arg;
+        }
+        else
+        {
+            /* 中断未入队便不会有对应0x020D，立即失败，避免同步调用者无意义等待。 */
+            s_play.state = PLAY_IDLE;
+            s_test_play.active = false;
+            s_test_play.stop_request = 0;
+            s_test_play.ack = arg;
+            xSemaphoreGive(s_test_play.done);
+        }
+        break;
+    }
+    case PC_TEST_LOCAL_RESET:
+        /* US673 即将硬复位，不再发送可能产生迟到 ACK 的控制帧，只收口本地播放任务。 */
+        play_ring_reset();
+        drain_wdt_disarm();
+        prebuf_timer_disarm_locked();
+        s_play.state = PLAY_IDLE;
+        s_play.started = false;
+        s_play.stream.tts_done = false;
+        s_play.stream.end_sent = false;
+        s_play.stream.parked_get = false;
+        s_test_play.active = false;
+        s_test_play.stop_request = 0;
+        s_test_play.result = ESP_OK;
+        s_test_play.ack = arg;
+        xSemaphoreGive(s_test_play.done);
+        break;
     case PC_FACTORY_APPLY:
         us673_factory_apply((int)arg);
         us673_factory_ctrl_complete(sync_id, true);
@@ -1080,16 +1433,27 @@ static void drain_wdt_cb(void *arg)
     engine_post(PM_CTRL, PC_DRAIN_TIMEOUT, 0, NULL, 0);
 }
 
-/* 分配播放环、发送缓冲、消息队列、子模块和两个软件定时器。 */
+/**
+ * @brief 分配播放环、发送缓冲、消息队列、同步对象、子模块和软件定时器。
+ * @return ESP_OK 表示初始化成功，ESP_ERR_NO_MEM 表示资源分配失败，ESP_FAIL 表示定时器创建失败。
+ */
 esp_err_t us673_play_init(void)
 {
+    memset(&s_test_play, 0, sizeof(s_test_play));
     memset(&s_play, 0, sizeof(s_play));
 
+    s_test_play.done = xSemaphoreCreateBinary();
+    s_test_play.control_lock = xSemaphoreCreateMutex();
     s_play.ring.buf = app_mem_alloc_psram(PLAY_RING_BUF_SIZE);
     s_play.send_scratch = app_mem_alloc_psram(CIAS_MAX_DATA_LEN);
     s_play.msg_queue = xQueueCreateWithCaps(PLAY_MSG_QUEUE_LEN, sizeof(play_msg_t), MALLOC_CAP_SPIRAM);
-    if (!s_play.ring.buf || !s_play.send_scratch || !s_play.msg_queue ||
-        us673_book_init() != ESP_OK || us673_prompt_init() != ESP_OK) {
+    /* 条件一：播放环分配失败；条件二：发送缓冲分配失败；条件三：消息队列创建失败；
+     * 条件四：完成信号量创建失败；条件五：控制锁创建失败；
+     * 条件六：有声书子模块初始化失败；条件七：提示音子模块初始化失败。 */
+    if (!s_play.ring.buf || !s_play.send_scratch || !s_play.msg_queue || !s_test_play.done ||
+        !s_test_play.control_lock ||
+        us673_book_init() != ESP_OK || us673_prompt_init() != ESP_OK)
+    {
         us673_play_deinit();
         return ESP_ERR_NO_MEM;
     }
@@ -1115,7 +1479,10 @@ esp_err_t us673_play_start(void)
     return app_task_create(&play_spec, NULL, &s_play.task);
 }
 
-/* 停止播放任务和定时器，并释放提示音、书流及播放缓冲资源。 */
+/**
+ * @brief 停止播放任务和定时器，并释放提示音、书流、同步对象及播放缓冲资源。
+ * @return 无返回值。
+ */
 void us673_play_deinit(void)
 {
     if (s_play.task) { vTaskDelete(s_play.task); s_play.task = NULL; }
@@ -1125,5 +1492,17 @@ void us673_play_deinit(void)
     us673_book_deinit();
     if (s_play.msg_queue) { vQueueDeleteWithCaps(s_play.msg_queue); s_play.msg_queue = NULL; }
     if (s_play.send_scratch) { app_mem_free(s_play.send_scratch); s_play.send_scratch = NULL; }
+    /* 条件：测试播放完成信号量已创建。 */
+    if (s_test_play.done)
+    {
+        vSemaphoreDelete(s_test_play.done);
+        s_test_play.done = NULL;
+    }
+    /* 条件：测试播放控制锁已创建。 */
+    if (s_test_play.control_lock)
+    {
+        vSemaphoreDelete(s_test_play.control_lock);
+        s_test_play.control_lock = NULL;
+    }
     if (s_play.ring.buf) { app_mem_free(s_play.ring.buf); s_play.ring.buf = NULL; }
 }
