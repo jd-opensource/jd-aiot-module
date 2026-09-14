@@ -17,6 +17,7 @@ idf_component_register(
         app_system
         drv_us673
         svc_near_wake
+        svc_audio_record
         esp_app_format
         wifi_manager
         esp_wifi
