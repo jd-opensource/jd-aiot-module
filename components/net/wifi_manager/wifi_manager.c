@@ -389,7 +389,12 @@ int wifi_scan_target(const char *target_ssid)
     return ap_info.rssi;
 }
 
-int wifi_manager_is_connecting()
+/**
+ * @brief 查询 Wi-Fi 是否仍在连接。
+ *
+ * @return 1 表示正在连接或等待 IP，0 表示其他状态。
+ */
+int wifi_manager_is_connecting(void)
 {
     if (_global_wifi_manager &&
         (_global_wifi_manager->status == JOYINSIDE_WIFI_STATE_CONNECTING ||
@@ -397,4 +402,15 @@ int wifi_manager_is_connecting()
         return 1;
     }
     return 0;
+}
+
+/**
+ * @brief 查询最近一次主动连接是否失败。
+ *
+ * @return 1 表示连接失败，0 表示未初始化或当前不是失败态。
+ */
+int wifi_manager_is_failed(void)
+{
+    return _global_wifi_manager &&
+           _global_wifi_manager->status == JOYINSIDE_WIFI_STATE_FAILED;
 }

@@ -54,7 +54,19 @@ char *wifi_manager_get_gw(void);
 
 int wifi_scan_target(const char *target_ssid);
 
-int wifi_manager_is_connecting();
+/**
+ * @brief 查询 Wi-Fi 是否仍处于连接过程。
+ *
+ * @note 已关联但尚未取得 IP 仍返回 1；仅 wifi_manager_is_connected() 表示网络可用。
+ */
+int wifi_manager_is_connecting(void);
+
+/**
+ * @brief 查询最近一次主动连接是否进入失败状态。
+ *
+ * @return 1 表示连接请求已失败，0 表示未初始化或当前不是失败态。
+ */
+int wifi_manager_is_failed(void);
 
 /**
  * @brief Wi-Fi 连接状态事件

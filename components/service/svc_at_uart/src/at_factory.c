@@ -19,14 +19,14 @@ static const char *TAG = "at_factory";
 #define FACTORY_SSID_MAX     31
 #define FACTORY_PASSWORD_MAX 63
 
-/* 0x0F04 的 Wi-Fi 状态字节；wifi_manager 事件仅产生 0～3。 */
+/* 0x0F04返回值；状态直接从wifi_manager单一状态源映射。 */
 typedef enum {
-    FACTORY_WIFI_CONNECTED = 0,
-    FACTORY_WIFI_DISCONNECTED,
-    FACTORY_WIFI_CONNECTING,
-    FACTORY_WIFI_CONNECT_FAILED,
-    FACTORY_WIFI_PASSWORD_ERROR,
-    FACTORY_WIFI_SSID_NOT_EXIST,
+    FACTORY_WIFI_CONNECTED = 0,       /* 已取得IPv4，网络可用 */
+    FACTORY_WIFI_DISCONNECTED,        /* 未连接且当前没有连接动作 */
+    FACTORY_WIFI_CONNECTING,          /* 正在关联或已关联但仍等待DHCP */
+    FACTORY_WIFI_CONNECT_FAILED,      /* wifi_manager已判定本轮连接失败 */
+    FACTORY_WIFI_PASSWORD_ERROR,      /* 协议保留值；当前manager未细分密码错误 */
+    FACTORY_WIFI_SSID_NOT_EXIST,      /* 协议保留值；当前manager未细分SSID不存在 */
 } factory_wifi_status_t;
 
 /* 按序号索引产测提示音文件，供产测工具使用。 */
@@ -50,8 +50,6 @@ static const char *const PROMPT_FILES[] = {
 
 static svc_at_uart_factory_ops_t s_ops;
 static void                     *s_ops_ctx;
-static volatile factory_wifi_status_t s_wifi_status = FACTORY_WIFI_DISCONNECTED;
-static bool s_wifi_taken_over;   /* wifi_manager 仅初始化并接管事件回调一次 */
 
 /* 保存或清空产测操作回调。 */
 void at_factory_set_ops(const svc_at_uart_factory_ops_t *ops, void *ctx)
@@ -64,34 +62,19 @@ void at_factory_set_ops(const svc_at_uart_factory_ops_t *ops, void *ctx)
     s_ops_ctx = ctx;
 }
 
-/* 在 esp_event 任务中映射 Wi-Fi 事件；Xtensa 上对齐的四字节枚举写入具原子性。 */
-static void factory_wifi_event(wifi_manager_event_t evt, void *ctx)
-{
-    (void)ctx;
-    switch (evt) {
-        case WIFI_MGR_EVT_CONNECTING:   s_wifi_status = FACTORY_WIFI_CONNECTING;    break;
-        case WIFI_MGR_EVT_CONNECTED:
-        case WIFI_MGR_EVT_GOT_IP:       s_wifi_status = FACTORY_WIFI_CONNECTED;     break;
-        case WIFI_MGR_EVT_DISCONNECTED: s_wifi_status = FACTORY_WIFI_DISCONNECTED;  break;
-        case WIFI_MGR_EVT_FAILED:       s_wifi_status = FACTORY_WIFI_CONNECT_FAILED; break;
-        default: break;
-    }
-}
-
-/* 停止 BLE 并幂等接管 wifi_manager 事件回调。 */
+/**
+ * @brief 停止 BLE 并复用 wifi_manager，且不改写其唯一事件回调。
+ * @return true 表示 Wi-Fi 管理器可用，false 表示初始化失败。
+ */
 static bool factory_wifi_takeover(void)
 {
     app_event_post(APP_EVT_BLE_STOP);
-    if (s_wifi_taken_over) {
-        return true;
-    }
-    if (wifi_manager_init() != ESP_OK) {
+    /* Wi-Fi 管理器初始化失败时，不能继续执行产测联网。 */
+    if (wifi_manager_init() != ESP_OK)
+    {
         joyinside_log_err(TAG, "Factory Wi-Fi init failed");
         return false;
     }
-    /* 注册一次状态回调，避免重复接管。 */
-    wifi_manager_set_event_cb(factory_wifi_event, NULL);
-    s_wifi_taken_over = true;
     return true;
 }
 
@@ -156,12 +139,32 @@ static void handle_read_version(const uint8_t *payload, uint16_t len)
     drv_at_uart_raw_send(AT_CMD_FACTORY_READ_VERSION_RSP, (const uint8_t *)ver, (uint16_t)strlen(ver));
 }
 
-/* 返回当前产测 Wi-Fi 状态。 */
+/**
+ * @brief 读取 wifi_manager 单一状态源并返回 0x0F04 状态字。
+ * @param[in] payload 未使用的命令载荷。
+ * @param[in] len 未使用的命令载荷长度。
+ * @return 无返回值；状态通过 AT 响应发送。
+ */
 static void handle_read_wifi_status(const uint8_t *payload, uint16_t len)
 {
     (void)payload;
     (void)len;
-    uint8_t st = (uint8_t)s_wifi_status;
+    uint8_t st = FACTORY_WIFI_DISCONNECTED; /* 返回给产测工具的 Wi-Fi 状态字。 */
+    /* 已取得 IPv4 时报告网络已连接。 */
+    if (wifi_manager_is_connected())
+    {
+        st = FACTORY_WIFI_CONNECTED;
+    }
+    /* 尚未取得 IPv4，但正在关联或等待 DHCP 时报告连接中。 */
+    else if (wifi_manager_is_connecting())
+    {
+        st = FACTORY_WIFI_CONNECTING;
+    }
+    /* 当前连接流程已经失败时报告连接失败。 */
+    else if (wifi_manager_is_failed())
+    {
+        st = FACTORY_WIFI_CONNECT_FAILED;
+    }
     drv_at_uart_raw_send(AT_CMD_FACTORY_READ_WIFI_STATUS_RSP, &st, 1);
 }
 
