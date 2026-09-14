@@ -1,6 +1,5 @@
 #include <stdint.h>
 #include <string.h>
-#include <sys/syslimits.h>
 #include "esp_heap_caps.h"
 #include "xiot_protocol.h"
 #include "xcp_client.h"
@@ -212,9 +211,6 @@ static int property_value_set_impl(uint8_t type, uint8_t *payload, uint16_t rema
         int64_t _n = ((int64_t)(READ_U32_BE(payload+1)) << 32) | (READ_U32_BE(payload + 5));
         val->f = _n / 1.0 / pow(10, bit);
         *used_len = 9;
-    //     uint64_t tmp = READ_U64_BE(payload);
-    //     memcpy(&val->f, &tmp, sizeof(double));
-    //     *used_len = 8;
         break;
     case UART_XIOT_FORMAT_ARRAY: {
         if (remain < 2) return UART_PROTOCOL_ERR_INTERNAL;
@@ -575,8 +571,6 @@ void protocol_prop_notify(uint8_t *payload, uint16_t payload_len, void *user_dat
         protocol_prop_notify_rsp(UART_SPEC_RESULT_CODE_UNKNOWN_ERR);
         return;
     }
-
-    // printf("count = %u\n", count);
     
     xiot_prop_info_t *infos = heap_caps_malloc((count) * sizeof(xiot_prop_info_t) + (count) * sizeof(xiot_prop_val_t), 
                                                 MALLOC_CAP_SPIRAM);
@@ -640,10 +634,6 @@ void protocol_prop_notify(uint8_t *payload, uint16_t payload_len, void *user_dat
     heap_caps_free(infos);
     protocol_prop_notify_rsp(result);
 }
-
-
-
-//
 
 /**
  * @brief xiaxing
