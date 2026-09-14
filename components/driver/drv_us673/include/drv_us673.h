@@ -273,6 +273,12 @@ esp_err_t drv_us673_test_play_finish(uint32_t timeout_ms);
  */
 esp_err_t drv_us673_test_play_stop(uint32_t timeout_ms);
 
+/**
+ * @brief 异常恢复时硬复位 US673 并严格确认重新就绪
+ * @return ESP_OK 表示恢复成功，其他值表示状态异常或恢复失败
+ */
+esp_err_t drv_us673_record_force_reset(void);
+
 /* ── 上行（录音）opus ───────────────────────────────────────────────────── */
 
 /**
@@ -635,7 +641,29 @@ typedef struct {
  */
 bool cias_send(uint16_t cmd, uint32_t fill, int len, const uint8_t *buf,
                const cias_send_options_t *options);
-void cias_config_after_ready(void); /*!< US673 就绪后下发 CIAS 配置 */
+/**
+ * @brief 请求 RX 任务清空分帧状态并同步等待完成
+ * @param[in] timeout_ms 等待 RX 任务确认的最长毫秒数
+ * @return true 表示复位完成，false 表示等待超时
+ */
+bool cias_parser_reset_sync(uint32_t timeout_ms);
+
+/**
+ * @brief 设置强制复位窗口的链路静默门禁
+ * @param[in] quiesced true 时仅放行恢复命令，false 时恢复普通业务帧
+ */
+void cias_set_link_quiesced(bool quiesced);
+
+/**
+ * @brief 冷启动或工厂恢复时按历史容错策略尝试排入默认配置
+ */
+void cias_config_after_ready(void);
+
+/**
+ * @brief 录音强制复位时严格执行握手和恢复配置
+ * @return true 表示握手及全部恢复帧均成功，false 表示任一步失败
+ */
+bool cias_recovery_config_after_ready(void);
 void cias_tx_task(void *arg); /*!< 运行 CIAS TX 任务 */
 void cias_rx_task(void *arg); /*!< 运行 CIAS RX 任务 */
 /**

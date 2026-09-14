@@ -174,6 +174,70 @@ void drv_us673_factory_audio(int mode)
     xSemaphoreGive(s_cias_res.tx_mutex);
 }
 
+/**
+ * @brief 执行声学测试异常恢复的唯一硬复位流程
+ *
+ * @return ESP_OK 表示 US673 重新握手并恢复配置，其他值表示状态冲突、超时或恢复失败
+ *
+ * @note s_core.transitioning 归核心门面所有，link_quiesced 归 CIAS 层所有。建立静默
+ *       复位边界后的失败会继续保持链路静默；进入边界前的检查失败不改变原链路状态。
+ */
+esp_err_t drv_us673_record_force_reset(void)
+{
+    /* 驱动未运行或 TX 互斥锁未创建时，不能进入硬复位流程。 */
+    if (!s_core.running || !s_cias_res.tx_mutex)
+    {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    /* 播放 actor 未能在一秒内清除测试状态时，不贸然断电。 */
+    if (us673_play_test_force_idle(1000) != ESP_OK)
+    {
+        return ESP_FAIL;
+    }
+
+    /* 持 TX 锁再次核对互斥状态并建立复位边界；队列、RX分帧器及录音门均在断电前清空。 */
+    xSemaphoreTake(s_cias_res.tx_mutex, portMAX_DELAY);
+    /* OTA 正在运行、桥接已占用或其它切换未结束时，拒绝录音测试硬复位。 */
+    if (drv_us673_is_ota_running() || s_bridge_active || s_core.transitioning)
+    {
+        xSemaphoreGive(s_cias_res.tx_mutex);
+        return ESP_ERR_INVALID_STATE;
+    }
+    s_core.transitioning = true;
+    cias_set_link_quiesced(true);
+    us673_record_force_idle();
+    xQueueReset(s_cias_res.tx_queue);
+    drv_us673_power_off();
+    uart_flush_input(CIAS_UART_NUM);
+    /* RX 任务未在一百毫秒内确认清理分帧状态时，保持链路静默并返回超时。 */
+    if (!cias_parser_reset_sync(100))
+    {
+        s_core.transitioning = false;
+        xSemaphoreGive(s_cias_res.tx_mutex);
+        return ESP_ERR_TIMEOUT;
+    }
+    xSemaphoreGive(s_cias_res.tx_mutex);
+
+    vTaskDelay(pdMS_TO_TICKS(300));
+    drv_us673_power_on();
+    /* 恢复结果用于决定是否解除事务隔离和链路静默。 */
+    bool recovered = cias_recovery_config_after_ready();
+
+    /* 握手及全部恢复帧均成功时，旧 UART 确认已被清空，可以解除录音事务隔离。 */
+    if (recovered)
+    {
+        us673_record_recovery_complete();
+    }
+
+    xSemaphoreTake(s_cias_res.tx_mutex, portMAX_DELAY);
+    /* 恢复失败继续隔离链路，恢复成功后重新放行业务帧。 */
+    cias_set_link_quiesced(!recovered);
+    s_core.transitioning = false;
+    xSemaphoreGive(s_cias_res.tx_mutex);
+    return recovered ? ESP_OK : ESP_FAIL;
+}
+
 /* 更新唤醒目标并向 US673 同步开关；OTA 独占期间拒绝修改。 */
 void drv_us673_set_wake_enable(bool enable)
 {

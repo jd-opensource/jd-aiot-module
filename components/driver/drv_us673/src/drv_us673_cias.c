@@ -38,6 +38,11 @@ static struct {
     uint32_t resync_log_ms;              /* 最近一次重同步告警的毫秒时刻，用于限流 */
 } s_cias;
 
+/* 强制复位期间的链路状态由恢复调用方写、cias_send/TX任务读取。
+ * quiesced 是真正的发送门禁；parser_reset_pending 是发给唯一 RX 任务的同步请求。 */
+static volatile bool s_link_quiesced;        /* 链路静默发送门禁 */
+static volatile bool s_parser_reset_pending; /* RX 解析器复位请求 */
+
 /* UART 驱动事件队列句柄；装驱动后由 drv_us673_init 绑定。
  * 单独存放而非放进 s_cias：cias_runtime_reset 会整块清空 s_cias，句柄被清将导致排空静默失效。 */
 static QueueHandle_t s_rx_event_queue;
@@ -130,10 +135,50 @@ static void cias_rx_events_drain(void)
                        (unsigned)s_rx_fault.frame_err, (unsigned)s_rx_fault.parity_err);
 }
 
-/* 清空 CIAS 解析器和启动握手状态。 */
+/**
+ * @brief 判断命令是否允许在链路静默期发送
+ *
+ * @param cmd CIAS 命令字
+ * @return true 表示允许发送，false 表示禁止发送
+ */
+static bool cias_recovery_command(uint16_t cmd);
+
+/**
+ * @brief 请求 RX 任务复位解析器并等待完成
+ *
+ * @param timeout_ms 最长等待毫秒数
+ * @return true 表示复位完成，false 表示等待超时
+ */
+bool cias_parser_reset_sync(uint32_t timeout_ms)
+{
+    s_parser_reset_pending = true;
+    TickType_t start = xTaskGetTickCount(); /* 开始等待时刻 */
+    while (s_parser_reset_pending &&
+           xTaskGetTickCount() - start < pdMS_TO_TICKS(timeout_ms))
+    {
+        vTaskDelay(pdMS_TO_TICKS(1));
+    }
+    return !s_parser_reset_pending;
+}
+
+/**
+ * @brief 设置链路静默发送门禁
+ *
+ * @param quiesced true 表示仅允许恢复命令，false 表示放行普通命令
+ * @return 无
+ */
+void cias_set_link_quiesced(bool quiesced)
+{
+    s_link_quiesced = quiesced;
+}
+
+/* 清空 CIAS 解析器和启动握手状态；同时撤销上次异常恢复可能遗留的静默/复位请求，
+ * 保证完整 deinit 后再次 init 不会继承旧链路门禁。 */
 void cias_runtime_reset(void)
 {
     memset(&s_cias, 0, sizeof(s_cias));
+    s_link_quiesced = false;
+    s_parser_reset_pending = false;
 }
 
 /* 计算 CIAS 负载使用的 16 位累加校验和。 */
@@ -171,8 +216,12 @@ bool cias_send(uint16_t cmd, uint32_t fill, int len, const uint8_t *buf,
     bool ota_allowed = options && options->ota_allowed;
     TickType_t wait_ticks = options ? options->wait_ticks : 0;
 
-    /* 先检查运行状态、OTA 限制和帧参数，拒绝无效发送。 */
-    if (!us673_running() || s_bridge_active || !s_cias_res.tx_queue) {
+    /* 驱动未运行、桥接占用、发送队列缺失，或静默期命令不在白名单时，拒绝发送。 */
+    if (!us673_running() ||
+        s_bridge_active ||
+        !s_cias_res.tx_queue ||
+        (s_link_quiesced && !cias_recovery_command(cmd)))
+    {
         return false;
     }
     if (drv_us673_is_ota_running() && !ota_allowed) {
@@ -303,6 +352,19 @@ void drv_us673_bridge_forward(const uint8_t *data, int len)
     s_bridge_last_us = esp_timer_get_time();
 }
 
+/**
+ * @brief 判断命令是否属于静默期恢复白名单
+ *
+ * @param cmd CIAS 命令字
+ * @return true 表示允许发送，false 表示禁止发送
+ */
+static bool cias_recovery_command(uint16_t cmd)
+{
+    return cmd == BYLE_CODEC_CIAS_GET_VERSION || cmd == BYLE_CODEC_SET_DEC_TYPE ||
+           cmd == BYLE_CODEC_SET_ENC_TYPE || cmd == BYLE_CODEC_EXIT_WAKE_UP ||
+           cmd == BYLE_CODEC_SET_WAKE_ENABLE;
+}
+
 /* CIAS 发送任务：串行复核独占门禁与播放代次后写入 UART2。 */
 void cias_tx_task(void *arg)
 {
@@ -324,8 +386,12 @@ void cias_tx_task(void *arg)
         }
         cias_head_t *h = (cias_head_t *)pkt.frame;
         /* owner_gen 为 volatile 单字,直接比对(引擎串行写,出队只读)。 */
-        if (s_bridge_active || (drv_us673_is_ota_running() && !pkt.ota_allowed) ||
-            (pkt.owner_guarded && pkt.owner_gen != play_owner_generation())) {
+        /* 桥接占用、OTA 禁止、静默期非恢复命令或播放代次失效时，丢弃当前帧。 */
+        if (s_bridge_active ||
+            (drv_us673_is_ota_running() && !pkt.ota_allowed) ||
+            (s_link_quiesced && !cias_recovery_command(h->type)) ||
+            (pkt.owner_guarded && pkt.owner_gen != play_owner_generation()))
+        {
             xSemaphoreGive(s_cias_res.tx_mutex);
             continue;
         }
@@ -339,33 +405,74 @@ void cias_tx_task(void *arg)
     vTaskSuspend(NULL);
 }
 
-/* 每 250 ms 查询一次 GET_VERSION，最多等待 5 秒，就绪后下发编解码配置。 */
-void cias_config_after_ready(void)
+/**
+ * @brief 等待 US673 就绪并排入默认配置
+ *
+ * @param strict true 表示握手或排队失败即返回失败，false 表示保持冷启动容错
+ * @return true 表示配置帧均已排队，false 表示握手或排队失败
+ */
+static bool cias_config_after_ready_impl(bool strict)
 {
-    /* 周期查询版本，最多等待 5 秒确认 US673 就绪。 */
-    bool ready = false;
-    for (int i = 0; i < 20; i++) {
+    bool ready = false; /* 芯片就绪标记 */
+    int i = 0;          /* 握手轮询次数 */
+    for (i = 0; i < 20; i++)
+    {
         xSemaphoreTake(s_cias_res.audio_ready_sem, 0);
-        s_cias.version_query_pending = true;   /* 下一条 0x050C 属于本次握手 */
+        s_cias.version_query_pending = true; /* 标记本轮主动握手 */
         (void)cias_send(BYLE_CODEC_CIAS_GET_VERSION, DEF_FILL, 0, NULL, NULL);
-        if (xSemaphoreTake(s_cias_res.audio_ready_sem, pdMS_TO_TICKS(250)) == pdTRUE) {
+        /* 二百五十毫秒内收到就绪信号时，结束轮询。 */
+        if (xSemaphoreTake(s_cias_res.audio_ready_sem, pdMS_TO_TICKS(250)) == pdTRUE)
+        {
             ready = true;
             break;
         }
     }
-    /* version_query_pending 留待 0x050C 清零，避免其他就绪应答先到时将迟到的 0x050C 误判为运行中重启。 */
-    if (ready) {
+    /* 芯片按时就绪时，记录握手成功。 */
+    if (ready)
+    {
         joyinside_log_info(TAG, "US673 ready");
-    } else {
-        joyinside_log_warn(TAG, "US673 did not answer version query in 5s, pushing config anyway");
     }
-    /* 无论握手结果如何，下发编解码配置并恢复唤醒设置。 */
-    uint32_t dec = CIAS_DEC_TYPE_MP3;
-    (void)cias_send(BYLE_CODEC_SET_DEC_TYPE, DEF_FILL, 4, (uint8_t *)&dec, NULL);
-    uint32_t enc = CIAS_ENC_TYPE_OPUS;
-    (void)cias_send(BYLE_CODEC_SET_ENC_TYPE, DEF_FILL, 4, (uint8_t *)&enc, NULL);
-    (void)cias_send(BYLE_CODEC_EXIT_WAKE_UP, DEF_FILL, 0, NULL, NULL);
-    drv_us673_set_wake_enable(drv_us673_get_wake_enable());
+    else
+    {
+        joyinside_log_warn(TAG, "US673 did not answer version query in 5s, pushing config anyway");
+        /* 严格恢复模式下，握手超时直接失败。 */
+        if (strict)
+        {
+            return false;
+        }
+    }
+
+    uint32_t dec = CIAS_DEC_TYPE_MP3; /* 默认解码类型 */
+    /* 汇总全部配置帧的排队结果。 */
+    bool configured = cias_send(BYLE_CODEC_SET_DEC_TYPE, DEF_FILL, 4, (uint8_t *)&dec, NULL);
+    uint32_t enc = CIAS_ENC_TYPE_OPUS; /* 默认编码类型 */
+    configured = cias_send(BYLE_CODEC_SET_ENC_TYPE, DEF_FILL, 4, (uint8_t *)&enc, NULL) && configured;
+    configured = cias_send(BYLE_CODEC_EXIT_WAKE_UP, DEF_FILL, 0, NULL, NULL) && configured;
+    uint8_t wake = drv_us673_get_wake_enable() ? 1 : 0; /* 唤醒开关协议值 */
+    configured = cias_send(BYLE_CODEC_SET_WAKE_ENABLE, DEF_FILL, 1, &wake, NULL) && configured;
+    return configured;
+}
+
+/**
+ * @brief 按冷启动容错规则恢复默认配置
+ *
+ * @param 无
+ * @return 无
+ */
+void cias_config_after_ready(void)
+{
+    (void)cias_config_after_ready_impl(false);
+}
+
+/**
+ * @brief 按严格规则恢复录音复位后的默认配置
+ *
+ * @param 无
+ * @return true 表示握手和配置排队成功，false 表示恢复失败
+ */
+bool cias_recovery_config_after_ready(void)
+{
+    return cias_config_after_ready_impl(true);
 }
 
 /* ── 命令处理 ────────────────────────────────────────────────────────────── */
@@ -594,6 +701,14 @@ void cias_rx_task(void *arg)
         /* 每轮先排空事件队列：桥接分支会 continue，放在循环顶部才能保证两条路径都被观测。 */
         cias_rx_events_drain();
         int len = uart_read_bytes(CIAS_UART_NUM, rx_buf, CIAS_UART_BUF_SIZE, pdMS_TO_TICKS(10));
+        /* 收到复位请求时，丢弃本次读取并清空旧解析状态。 */
+        if (s_parser_reset_pending)
+        {
+            memset(&s_cias.parse, 0, sizeof(s_cias.parse));
+            s_cias.version_query_pending = false;
+            s_parser_reset_pending = false;
+            len = 0;
+        }
         if (s_bridge_active) {
             /* 桥接时原样转发 UART2 数据，约 30 秒无字节活动则重启。 */
             if (len > 0) {
