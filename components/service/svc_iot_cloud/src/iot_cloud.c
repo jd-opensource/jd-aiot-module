@@ -20,10 +20,10 @@
 
 static const char *TAG = "iot_cloud";
 
-static void *s_ctx;      /* xcp_client 句柄，启动前为 NULL */
-static char *s_buf;      /* 客户端引用的常驻 cert/key/url 内存块 */
-static bool s_started;
-static bool s_connected; /* 链路状态，由 iot_msg 的连接回调更新 */
+static void *s_ctx;      /* xcp_client 句柄；首次启动创建，暂停时保留供恢复复用 */
+static char *s_buf;      /* 客户端引用的常驻 cert/key/url 内存块，生命周期与 s_ctx 一致 */
+static bool s_started;   /* 客户端工作线程已启动；暂停 stop 后为 false */
+static bool s_connected; /* 链路握手完成状态，由 iot_msg 的连接回调更新 */
 
 bool iot_cloud_is_started(void)
 {
@@ -49,10 +49,42 @@ void iot_cloud_set_connected(bool connected)
     s_connected = connected;
 }
 
+/**
+ * @brief 停止云客户端工作线程并清除运行态。
+ * @return 无返回值。
+ */
+void iot_cloud_stop(void)
+{
+    /* 句柄已创建时停止工作线程；空句柄无需处理。 */
+    if (s_ctx)
+    {
+        xcp_client_stop(s_ctx);
+    }
+    /* stop 返回后线程已经 join，统一清除“已启动”和“已连接”两个运行态事实。 */
+    s_connected = false;
+    s_started = false;
+}
+
+/**
+ * @brief 幂等启动或恢复云客户端工作线程。
+ * @return ESP_OK 表示启动成功；ESP_ERR_NOT_FOUND 表示身份配置缺失；
+ *         ESP_ERR_NO_MEM 表示内存不足；ESP_FAIL 表示客户端线程启动失败。
+ */
 esp_err_t iot_cloud_start(void)
 {
     /* 检查重复启动并分配持久连接参数。 */
     if (s_started) {
+        return ESP_OK;
+    }
+    /* 客户端对象已保留时仅恢复工作线程。 */
+    if (s_ctx)
+    {
+        /* 工作线程恢复失败时向调用方返回启动失败。 */
+        if (xcp_client_start(s_ctx) != 0)
+        {
+            return ESP_FAIL;
+        }
+        s_started = true;
         return ESP_OK;
     }
 

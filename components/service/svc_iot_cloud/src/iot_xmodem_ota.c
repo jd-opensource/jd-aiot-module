@@ -23,6 +23,7 @@
 #include "mbedtls/md5.h"
 #include "at_cmd_ids.h"
 
+#include "iot_service.h"
 #include "iot_ota.h"         /* xiot_ota_param_t、iot_ota_state_report、OTA_STATE_* */
 #include "iot_spec.h"        /* iot_spec_arm_notify_all 声明 */
 #include "joyinside_ota.h"         /* OTA_STATE_* 状态码 */
@@ -467,8 +468,18 @@ static void write_ota_start_rsp(const uint8_t *payload, uint16_t len, void *user
     app_mem_free(user_data);
 }
 
+/**
+ * @brief 启动本地 MCU 镜像的 XMODEM 升级通知流程。
+ * @param[in] user_data MCU OTA 参数，通知入队成功后由应答回调释放。
+ * @return 0 表示通知已入队，-1 表示参数无效、资源冲突或入队失败。
+ */
 int iot_xmodem_ota_start_at_protocol(void *user_data)
 {
+    /* 声学测试正在占用 US673 与串口控制面时拒绝本地镜像桥接。 */
+    if (iot_service_audio_test_active())
+    {
+        return -1;
+    }
     /* 校验参数并封装本地升级通知载荷。 */
     if (user_data == NULL) {
         joyinside_log_err(TAG, "start_at_protocol: NULL param");
@@ -523,8 +534,18 @@ static void stream_ctx_free(mcu_stream_ctx_t *c)
     app_mem_free(c);
 }
 
+/**
+ * @brief 创建 MCU 固件流式下载与 XMODEM 升级会话。
+ * @param[in] user_data MCU OTA 参数，启动成功后由流式会话接管。
+ * @return 0 表示会话启动成功，-1 表示参数无效、资源冲突或启动失败。
+ */
 int iot_xmodem_ota_stream_start(void *user_data)
 {
+    /* 声学测试正在占用下载目标与 XMODEM 链路时不创建会话资源。 */
+    if (iot_service_audio_test_active())
+    {
+        return -1;
+    }
     /* 校验固件大小和流式会话初始化状态。 */
     if (user_data == NULL) {
         joyinside_log_err(TAG, "stream_start: NULL param");
@@ -653,8 +674,22 @@ static void read_ota_fail(void)
     stream_cancel();   /* 无流式会话时无副作用 */
 }
 
+/**
+ * @brief 处理主机读取 OTA 镜像请求并启动对应 XMODEM 发送流程。
+ * @param[in] action_id 主机动作标识，本处理流程无需使用。
+ * @param[in] payload 主机请求载荷，可用于记录版本长度。
+ * @param[in] len 主机请求载荷长度。
+ * @param[in] ctx 回调上下文，本处理流程无需使用。
+ * @return 无返回值；升级启动结果通过主机和云端状态上报。
+ */
 static void on_read_ota_start(uint16_t action_id, const uint8_t *payload, uint16_t len, void *ctx)
 {
+    /* 声学测试仍在占用 US673 与串口控制面时拒绝主机读取请求。 */
+    if (iot_service_audio_test_active())
+    {
+        read_ota_fail();
+        return;
+    }
     /* 记录主机请求并暂停有声书业务。 */
     (void)action_id;
     (void)ctx;

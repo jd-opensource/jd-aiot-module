@@ -1,4 +1,5 @@
 #include "iot_msg.h"
+#include "iot_service.h"
 
 #include <stdlib.h>
 #include <stdio.h>
@@ -126,8 +127,13 @@ static void mcu_stream_ota_worker(void *arg)
     vTaskDelete(NULL);
 }
 
-/* 在 xcp 工作线程中处理 OTA 动作（siid == AC_SRV_OTA）：Firmware 类型走组合固件
-   网络 OTA，其他类型走 MCU XMODEM 桥接。 */
+/**
+ * @brief 处理云端 OTA 动作并按固件类型启动对应升级流程。
+ * @param[in] client 云端客户端句柄，用于发送动作响应。
+ * @param[in] id 动作消息标识，用于关联响应。
+ * @param[in] params OTA 动作参数集合。
+ * @return 无返回值；处理结果通过云端动作响应发送。
+ */
 static void ota_action_handle(void *client, const char *id, xiot_query_action_params_t *params)
 {
     /* 解析并校验 OTA 动作参数及设备标识。 */
@@ -152,13 +158,20 @@ static void ota_action_handle(void *client, const char *id, xiot_query_action_pa
             result.status = -1;
             result.description = "check ota message error";
         } else if (strcasecmp(ota_param.type, AC_PIID_FIRMWARE_TYPE_MODEL_STRING) == 0) {
-            /* 组合固件空闲时启动 ESP32 与 US673 联合升级。 */
-            if (joyinside_ota_is_running() || iot_us673_ota_is_running() ||
-                iot_xmodem_ota_is_running() || s_mcu_preparing) {
+            /* 以下任一条件成立即拒绝组合升级：ESP32 OTA 正在运行、US673 OTA 正在运行、
+               XMODEM OTA 正在运行、MCU OTA 正在准备或声学测试正在占用录放链路。 */
+            if (joyinside_ota_is_running() ||
+                iot_us673_ota_is_running() ||
+                iot_xmodem_ota_is_running() ||
+                s_mcu_preparing ||
+                iot_service_audio_test_active())
+            {
                 joyinside_log_warn(TAG, "OTA already in progress, reject duplicate action");
                 result.status = -1;
                 result.description = "ota busy";
-            } else {
+            }
+            else
+            {
                 result.status = 0;
                 result.description = "OK";
                 iot_ota_set_firm_ver(ota_param.version);
@@ -166,13 +179,20 @@ static void ota_action_handle(void *client, const char *id, xiot_query_action_pa
                 joyinside_ota_start(ota_param.url, iot_ota_state_report, ota_param.md5, NULL);
             }
         } else if (ota_param.fireware_size > MCU_FW_LOCAL_MAX_SIZE) {
-            /* 大固件立即应答，并交由独立任务流式透传。 */
-            if (joyinside_ota_is_running() || iot_us673_ota_is_running() ||
-                iot_xmodem_ota_is_running() || s_mcu_preparing) {
+            /* 以下任一条件成立即拒绝流式 MCU 升级：ESP32 OTA 正在运行、US673 OTA 正在运行、
+               XMODEM OTA 正在运行、MCU OTA 正在准备或声学测试正在占用串口与 US673。 */
+            if (joyinside_ota_is_running() ||
+                iot_us673_ota_is_running() ||
+                iot_xmodem_ota_is_running() ||
+                s_mcu_preparing ||
+                iot_service_audio_test_active())
+            {
                 joyinside_log_warn(TAG, "OTA already in progress, reject MCU stream OTA action");
                 result.status = -1;
                 result.description = "ota busy";
-            } else {
+            }
+            else
+            {
                 result.status = 0;
                 result.description = "OK";
                 s_mcu_preparing = true;
@@ -202,14 +222,21 @@ static void ota_action_handle(void *client, const char *id, xiot_query_action_pa
                 }
             }
         } else {
-            /* 小固件立即应答，并交由独立任务下载校验后桥接。 */
-            if (joyinside_ota_is_running() || iot_us673_ota_is_running() ||
-                iot_xmodem_ota_is_running() || s_mcu_preparing) {
+            /* 以下任一条件成立即拒绝本地 MCU 升级：ESP32 OTA 正在运行、US673 OTA 正在运行、
+               XMODEM OTA 正在运行、MCU OTA 正在准备或声学测试正在占用串口与 US673。 */
+            if (joyinside_ota_is_running() ||
+                iot_us673_ota_is_running() ||
+                iot_xmodem_ota_is_running() ||
+                s_mcu_preparing ||
+                iot_service_audio_test_active())
+            {
                 /* 升级占用时拒绝删除或传输镜像。 */
                 joyinside_log_warn(TAG, "OTA already in progress, reject MCU OTA action");
                 result.status = -1;
                 result.description = "ota busy";
-            } else {
+            }
+            else
+            {
                 result.status = 0;
                 result.description = "OK";
                 s_mcu_preparing = true;
