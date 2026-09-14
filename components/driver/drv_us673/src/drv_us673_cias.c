@@ -19,6 +19,9 @@
 
 static const char *TAG = "us673_cias";
 
+/* 魔数重同步告警的限流间隔；链路持续失步时每秒最多一条，累计计数不受限流影响。 */
+#define CIAS_RESYNC_LOG_INTERVAL_MS 1000
+
 /* CIAS协议层独占帧解析、启动握手和链路静默。 */
 static struct {
     struct {
@@ -28,7 +31,104 @@ static struct {
         cias_head_t header;              /* 已解析的当前帧头 */
     } parse;
     volatile bool version_query_pending; /* 启动版本查询尚未收到初始化上报 */
+    uint32_t skip_run_bytes;             /* 本次魔数失步已丢弃字节数，重新对齐成功时清零 */
+    uint32_t resync_bytes;               /* 魔数重同步累计丢弃字节数 */
+    uint32_t resync_runs;                /* 魔数重同步累计次数 */
+    uint32_t frame_drops;                /* 负载校验失败或长度非法而丢弃的帧数 */
+    uint32_t resync_log_ms;              /* 最近一次重同步告警的毫秒时刻，用于限流 */
 } s_cias;
+
+/* UART 驱动事件队列句柄；装驱动后由 drv_us673_init 绑定。
+ * 单独存放而非放进 s_cias：cias_runtime_reset 会整块清空 s_cias，句柄被清将导致排空静默失效。 */
+static QueueHandle_t s_rx_event_queue;
+
+/* 底层接收异常累计计数；仅用于定位丢字节发生在 UART 链路哪一侧，不参与协议判定。 */
+static struct {
+    uint32_t fifo_ovf;   /* RX FIFO 溢出次数：ISR 未及时搬走，驱动复位 FIFO 并直接丢字节 */
+    uint32_t buf_full;   /* RX 环形缓冲写满次数：RX 任务未及时读取，数据被 ISR 暂存 */
+    uint32_t frame_err;  /* 帧错误次数：停止位等帧格式异常，指向波特率偏差或线路质量 */
+    uint32_t parity_err; /* 校验位错误次数：线路干扰 */
+    uint32_t log_ms;     /* 最近一次异常告警的毫秒时刻，用于限流 */
+    bool dirty;          /* 存在被限流抑制的未上报异常，待下次排空补报 */
+} s_rx_fault;
+
+/**
+ * @brief 绑定或解绑 UART 驱动事件队列
+ *
+ * @param[in] event_queue 事件队列句柄；NULL 表示解绑
+ * @return 无
+ */
+void cias_rx_event_attach(QueueHandle_t event_queue)
+{
+    s_rx_event_queue = event_queue;
+}
+
+/**
+ * @brief 非阻塞排空 UART 事件队列，累计底层接收异常并按秒限流告警
+ *
+ * 数据类事件直接丢弃（数据本身已由 UART 驱动写入环形缓冲，读取不依赖本队列）；
+ * 仅对 FIFO 溢出、环形缓冲写满、帧错误和校验错误计数，出现新增异常时限流打印累计值。
+ *
+ * @param 无
+ * @return 无
+ */
+static void cias_rx_events_drain(void)
+{
+    /* 队列未绑定时无异常来源，直接返回。 */
+    if (!s_rx_event_queue)
+    {
+        return;
+    }
+    uart_event_t evt;   /* 本次取出的 UART 事件 */
+    bool fault = false; /* 本次排空是否出现新增底层接收异常 */
+    /* 非阻塞取空全部积压事件，避免队列写满后异常事件被驱动丢弃。 */
+    while (xQueueReceive(s_rx_event_queue, &evt, 0) == pdTRUE)
+    {
+        switch (evt.type)
+        {
+            case UART_FIFO_OVF:
+                /* FIFO 溢出：驱动会复位 RX FIFO，字节直接消失，与魔数失步的字节级丢法吻合。 */
+                s_rx_fault.fifo_ovf++;
+                fault = true;
+                break;
+            case UART_BUFFER_FULL:
+                /* 环形缓冲写满：RX 任务未及时读取，说明丢字节发生在任务侧而非 ISR 侧。 */
+                s_rx_fault.buf_full++;
+                fault = true;
+                break;
+            case UART_FRAME_ERR:
+                /* 帧错误：停止位等帧格式异常，指向波特率偏差或线路质量。 */
+                s_rx_fault.frame_err++;
+                fault = true;
+                break;
+            case UART_PARITY_ERR:
+                /* 校验位错误：线路干扰。 */
+                s_rx_fault.parity_err++;
+                fault = true;
+                break;
+            default:
+                /* 其余为正常数据/断点等事件，数据已在环形缓冲中，无需处理。 */
+                break;
+        }
+    }
+    /* 本窗口既无新增异常也无待补报异常时保持静默，避免正常录音期间刷屏。 */
+    if (!fault && !s_rx_fault.dirty)
+    {
+        return;
+    }
+    int64_t now_ms = esp_timer_get_time() / 1000;
+    /* 异常集中出现时限流；累计计数不受限流影响，被抑制的异常置位 dirty 以保证后续补报。 */
+    if (now_ms - s_rx_fault.log_ms < CIAS_RESYNC_LOG_INTERVAL_MS)
+    {
+        s_rx_fault.dirty = true;
+        return;
+    }
+    s_rx_fault.dirty = false;
+    s_rx_fault.log_ms = now_ms;
+    joyinside_log_warn(TAG, "RX uart evt: fifo_ovf=%u buf_full=%u frame_err=%u parity_err=%u",
+                       (unsigned)s_rx_fault.fifo_ovf, (unsigned)s_rx_fault.buf_full,
+                       (unsigned)s_rx_fault.frame_err, (unsigned)s_rx_fault.parity_err);
+}
 
 /* 清空 CIAS 解析器和启动握手状态。 */
 void cias_runtime_reset(void)
@@ -348,6 +448,28 @@ static void cias_command_handler(uint16_t cmd, uint32_t fill, const uint8_t *dat
     }
 }
 
+/* 功能：结算一次魔数重同步，累计失步期间丢弃的字节并按间隔限流打印统计。
+ * 参数：无。
+ * 返回：无。 */
+static void cias_resync_report(void)
+{
+    /* 本次失步期间丢弃的字节数。 */
+    uint32_t skipped = s_cias.skip_run_bytes;
+    s_cias.skip_run_bytes = 0;
+    s_cias.resync_bytes += skipped;
+    s_cias.resync_runs++;
+    /* 距上次告警不足限流间隔时只累计不打印，避免链路持续失步时刷屏。 */
+    uint32_t now_ms = (uint32_t)(esp_timer_get_time() / 1000);
+    if (now_ms - s_cias.resync_log_ms < CIAS_RESYNC_LOG_INTERVAL_MS)
+    {
+        return;
+    }
+    s_cias.resync_log_ms = now_ms;
+    joyinside_log_warn(TAG, "RX resync: skipped=%u bytes, total_skipped=%u bytes, runs=%u, frame_drops=%u",
+                       (unsigned)skipped, (unsigned)s_cias.resync_bytes,
+                       (unsigned)s_cias.resync_runs, (unsigned)s_cias.frame_drops);
+}
+
 /* 增量消费任意分片的 UART 字节流，并在完整帧通过校验后分发。 */
 static void cias_frame_feed(const uint8_t *buf, int len)
 {
@@ -361,14 +483,23 @@ static void cias_frame_feed(const uint8_t *buf, int len)
                 if (s_cias.parse.index == 4) {
                     static const uint8_t magic_le[4] = {0xA5, 0xA5, 0x5A, 0x5A};
                     if (memcmp(s_cias.parse.buf, magic_le, 4) == 0) {
+                        /* 重新对齐成功时结算本次失步期间丢弃的字节。 */
+                        if (s_cias.skip_run_bytes > 0)
+                        {
+                            cias_resync_report();
+                        }
                         s_cias.parse.state = PARSE_STATE_HEADER;
                     } else {
                         bool found = false;
+                        /* 本窗口确认丢弃的字节数；未保留前缀时整个4字节窗口全部丢弃。 */
+                        uint32_t dropped = 4;
                         for (int k = 1; k < 4; k++) {
                             if (s_cias.parse.buf[k] == 0xA5 || s_cias.parse.buf[k] == 0x5A) {
                                 int new_len = 4 - k;
                                 memmove(s_cias.parse.buf, &s_cias.parse.buf[k], new_len);
                                 s_cias.parse.index = new_len;
+                                /* 仅保留末尾 k 字节作为可能的新魔数前缀，其前 k 字节确认丢弃。 */
+                                dropped = (uint32_t)k;
                                 found = true;
                                 break;
                             }
@@ -376,6 +507,7 @@ static void cias_frame_feed(const uint8_t *buf, int len)
                         if (!found) {
                             s_cias.parse.index = 0;
                         }
+                        s_cias.skip_run_bytes += dropped;
                     }
                 }
                 break;
@@ -387,6 +519,7 @@ static void cias_frame_feed(const uint8_t *buf, int len)
                     if (s_cias.parse.header.len > CIAS_MAX_DATA_LEN) {
                         joyinside_log_warn(TAG, "RX drop bad len=%u cmd=0x%04X, resync",
                                  s_cias.parse.header.len, s_cias.parse.header.type);
+                        s_cias.frame_drops++;
                         s_cias.parse.state = PARSE_STATE_MAGIC;
                         s_cias.parse.index = 0;
                     } else if (s_cias.parse.header.len > 0) {
@@ -416,6 +549,7 @@ static void cias_frame_feed(const uint8_t *buf, int len)
                     } else {
                         joyinside_log_warn(TAG, "RX drop checksum cmd=0x%04X len=%u calc=0x%04X hdr=0x%04X",
                                  s_cias.parse.header.type, s_cias.parse.header.len, calc, s_cias.parse.header.checksum);
+                        s_cias.frame_drops++;
                     }
                     s_cias.parse.state = PARSE_STATE_MAGIC;
                     s_cias.parse.index = 0;
@@ -439,6 +573,8 @@ void cias_rx_task(void *arg)
     }
     /* 持续读取 UART；桥接模式透传，否则交给 CIAS 解析器。 */
     while (us673_running()) {
+        /* 每轮先排空事件队列：桥接分支会 continue，放在循环顶部才能保证两条路径都被观测。 */
+        cias_rx_events_drain();
         int len = uart_read_bytes(CIAS_UART_NUM, rx_buf, CIAS_UART_BUF_SIZE, pdMS_TO_TICKS(10));
         if (s_bridge_active) {
             /* 桥接时原样转发 UART2 数据，约 30 秒无字节活动则重启。 */

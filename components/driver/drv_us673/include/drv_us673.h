@@ -272,6 +272,7 @@ void drv_us673_set_bridge_host_sink(drv_us673_host_sink_cb_t cb);  /*!< 注册 U
 #define CIAS_UART_RX_PIN        18
 #define CIAS_UART_BAUD          1000000
 #define CIAS_UART_BUF_SIZE      2048
+#define CIAS_RX_EVENT_QUEUE_LEN 8    /* UART RX 事件队列深度；仅承载底层接收异常供 RX 任务观测 */
 
 #define CIAS_STANDARD_MAGIC     0x5A5AA5A5   /* 线上小端序：A5 A5 5A 5A */
 #define CIAS_MAX_DATA_LEN       DRV_US673_FEED_MAX_LEN   /* 公共唯一真值源（1024） */
@@ -476,6 +477,16 @@ bool cias_send(uint16_t cmd, uint32_t fill, int len, const uint8_t *buf,
 void cias_config_after_ready(void); /*!< US673 就绪后下发 CIAS 配置 */
 void cias_tx_task(void *arg); /*!< 运行 CIAS TX 任务 */
 void cias_rx_task(void *arg); /*!< 运行 CIAS RX 任务 */
+/**
+ * @brief 绑定或解绑 UART 驱动事件队列
+ *
+ * 事件队列由 CIAS RX 任务非阻塞排空，用于观测 FIFO 溢出/环形缓冲满等
+ * 底层接收异常；数据本身仍由 UART 驱动写入环形缓冲，不依赖本队列。
+ *
+ * @param[in] event_queue uart_driver_install 输出的事件队列句柄；传 NULL 表示解绑
+ * @return 无
+ */
+void cias_rx_event_attach(QueueHandle_t event_queue);
 void drv_us673_power_on(void); /*!< 使 US673 上电 */
 void drv_us673_power_off(void); /*!< 使 US673 下电 */
 
