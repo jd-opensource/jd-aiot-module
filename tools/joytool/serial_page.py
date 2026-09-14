@@ -344,8 +344,14 @@ def _req_aid_of(data_str, is_hex):
 
 
 def fmt_at_payload(payload, kind):
-    """按类型把 AT 回包 payload 解读成人类可读串。kind: str / u8 / u16 / u32 /
-    status / raw; 缺省或未知走 auto(全可打印→文本, 否则 hex[+十进制])。"""
+    """按指定类型把 AT 回包负载转换为可读文本。
+
+    参数：
+        payload：AT 回包的原始负载字节。
+        kind：负载解码类型，支持 str、u8、u16、u32、status、audio_test 和 raw。
+    返回：
+        解码后的可读字符串；未知类型按自动规则转换。
+    """
     n = len(payload)
     if kind == "str":
         return '"' + payload.decode("ascii", "replace") + '"'
@@ -357,6 +363,22 @@ def fmt_at_payload(payload, kind):
         return str(int.from_bytes(payload[:4], "big"))
     if kind == "status" and n >= 1:
         return {0x00: "OK", 0xFF: "FAIL", 0x01: "BAD_ARG"}.get(payload[0], f"0x{payload[0]:02X}")
+    # 类型为录音测试且负载长度符合固定8字节布局时解析服务状态。
+    if kind == "audio_test" and n == 8:
+        # result表示设备返回的录音服务处理结果。
+        result = {
+            0: "OK",
+            1: "BAD_ARG",
+            2: "BUSY",
+            3: "NO_NETWORK",
+            4: "START_FAIL",
+            5: "CLEANUP_FAIL",
+        }.get(payload[0], f"0x{payload[0]:02X}")
+        # ip表示设备返回的点分十进制IPv4地址。
+        ip = ".".join(map(str, payload[2:6]))
+        # port表示设备返回的大端WebSocket端口。
+        port = int.from_bytes(payload[6:8], "big")
+        return f"result={result}, enabled={payload[1]}, ws={ip}:{port}"
     if kind == "raw":
         return payload.hex(" ").upper()
     # auto 兜底: 全可打印 -> 文本; 1/2/4 字节 -> 十六进制+十进制; 其它 -> hex
@@ -2444,9 +2466,13 @@ class SerialPage(tk.Frame):
         self._build_rsp_spec()
 
     def _build_rsp_spec(self):
-        """从命令表构建"回包解读表" aid -> (名称, 类型): 取每条 TX 命令的 fmt 字段(如
-        "u32"/"str"/"status"), 响应命令字 = 请求命令字 | 0x8000。加新命令只需在
-        commands.json 里给该条加 fmt, 不必改本文件。同一响应字多条命中取最后一条。"""
+        """从命令表构建AT响应命令字到名称和解码类型的映射。
+
+        参数：
+            self：当前串口页面实例，用于读取命令表并保存响应规格。
+        返回：
+            无返回值。
+        """
         spec = {}
         for c in self.commands:
             fmt = c.get("fmt")
@@ -2454,7 +2480,7 @@ class SerialPage(tk.Frame):
                 continue
             req = _req_aid_of(c.get("data", ""), c.get("hex", True))
             if req is not None:
-                spec[req | 0x8000] = (c.get("label", ""), fmt)
+                spec[req | 0x8000] = (c.get("response_label", c.get("label", "")), fmt)
         self.at_rsp_spec = spec
 
     def _save_commands(self):

@@ -274,6 +274,24 @@
     "loop": true
   },
   {
+    "label": "进入录音测试",
+    "hex": true,
+    "data": "41 54 00 01 0F EE 00 01 01 95",
+    "delay_ms": 1000,
+    "loop": false,
+    "fmt": "audio_test",
+    "response_label": "录音测试服务状态"
+  },
+  {
+    "label": "退出录音测试",
+    "hex": true,
+    "data": "41 54 00 01 0F EE 00 01 00 94",
+    "delay_ms": 1000,
+    "loop": false,
+    "fmt": "audio_test",
+    "response_label": "录音测试服务状态"
+  },
+  {
     "label": "快速产测(无SSID)",
     "hex": true,
     "data": "41 54 00 01 0F 05 00 00 AA",
