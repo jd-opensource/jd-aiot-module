@@ -30,6 +30,7 @@ import serial.tools.list_ports
 
 import theme
 from logview import VirtualLogView
+from audio_record_controller import AudioRecordController
 
 
 # ---------------------------------------------------------------------------
@@ -368,6 +369,16 @@ def fmt_at_payload(payload, kind):
 
 class SerialPage(tk.Frame):
     def __init__(self, app, parent=None, **kw):
+        """初始化串口助手页面及其全部任务状态。
+
+        参数：
+            self：当前串口页面实例。
+            app：主应用对象，用于页面联动和窗口控制。
+            parent：承载串口页面的父级Tk容器。
+            kw：传递给tk.Frame的其他关键字参数。
+        返回：
+            无返回值。
+        """
         super().__init__(parent, **kw)
         self.app = app
         _load_palette()
@@ -417,6 +428,16 @@ class SerialPage(tk.Frame):
         # reader 解析出音量/gain 回包后投递到此队列, 主线程 _drain_queue 消费 -> 更新右侧状态区。
         # 与 _factory_resp_queue 同模式: 回包统一入口 _emit_at_frame 里按 aid 分发。
         self._audio_state_queue = queue.Queue()
+        # 录音UI队列接收控制器投递的结构化界面事件。
+        self._record_ui_queue = queue.Queue()
+        # 录音控制器负责串口命令、WebSocket、HTTP及WAV生命周期。
+        self._record_controller = AudioRecordController(
+            app_dir(),
+            self._record_serial_send,
+            self._record_ui_queue,
+        )
+        self._record_busy = False       # 后台录音动作运行时禁止冲突的手动AT和循环发送
+        self._play_wav_path = ""       # UI显示的用户源WAV路径，不是可能生成的临时16k文件
 
         # ── MCU XModem 升级测试状态 ──
         # 独立于调试页 self.ser 的第二路串口: ESP32 的 UART1 经 USB 转串口单独接到 PC,
@@ -619,7 +640,14 @@ class SerialPage(tk.Frame):
         self._build_audio_state(right)
 
     def _build_audio_ctrl(self, parent):
-        """左栏: 控制区, LabelFrame 分区(音量/增益), 后续可加新区块。"""
+        """构建音量、增益、录音和播放控制区。
+
+        参数：
+            self：当前串口页面实例，用于保存控制区控件状态。
+            parent：承载音频控制区的父级Tk容器。
+        返回：
+            无返回值。
+        """
 
         def labelframe(parent, text):
             f = tk.LabelFrame(parent, text=text, bg=PANEL_BG, fg=FG_COLOR,
@@ -654,6 +682,173 @@ class SerialPage(tk.Frame):
         self._aec_var = tk.IntVar(value=4)
         self._gain_scale(gf, "MIC", self._mic_var)
         self._gain_scale(gf, "AEC", self._aec_var)
+        self._build_record_ctrl(parent)
+
+    def _build_record_ctrl(self, parent):
+        """构建录音服务、双通道模式和WAV播放控件。
+
+        参数：
+            self：当前串口页面实例，用于保存录音页控件和状态变量。
+            parent：承载录音控制区域的父级Tk容器。
+        返回：
+            无返回值。
+        """
+        # card承载局域网录音和WAV播放的全部控件。
+        card = tk.LabelFrame(
+            parent,
+            text="局域网录音 / WAV播放",
+            bg=PANEL_BG,
+            fg=FG_COLOR,
+            bd=1,
+            relief=tk.GROOVE,
+            highlightbackground=ENTRY_BORDER,
+            highlightthickness=1,
+            font=F_BODY_B,
+            labelanchor="nw",
+            padx=SP_3,
+            pady=SP_2,
+        )
+        card.pack(fill=tk.X)
+        self._record_wifi_var = tk.StringVar(value="test1 未连接")  # 显示固定测试热点连接状态
+        self._record_ip_var = tk.StringVar(value="--")  # 显示设备当前IPv4地址
+        self._record_conn_var = tk.StringVar(value="未连接")  # 显示WebSocket连接状态
+        self._record_mode_var = tk.IntVar(value=1)  # 保存用户选择的双通道录音模式
+        self._record_state_var = tk.StringVar(value="空闲")  # 显示设备录音生命周期状态
+        self._record_file_var = tk.StringVar(value="--")  # 显示本轮录音文件名称和完整性
+        self._record_metrics_var = tk.StringVar(
+            value="帧 0 · PCM 0 B · 序号缺失 0 · 不完整 0"
+        )  # 显示录音帧数、速率和丢包指标
+        self._record_detail_var = tk.StringVar(value="等待设备状态")  # 显示设备返回的详细状态
+        self._play_file_var = tk.StringVar(
+            value="未选择 WAV（16bit/单声道，自动转16kHz）"
+        )  # 显示用户选择的源WAV信息
+        self._play_state_var = tk.StringVar(value="未播放")  # 显示WAV播放和HTTP服务状态
+        self._play_loop_var = tk.BooleanVar(value=False)  # 保存本次播放是否循环
+
+        # status承载固定测试热点状态和设备IP。
+        status = tk.Frame(card, bg=PANEL_BG)
+        status.pack(fill=tk.X, pady=(0, SP_1))
+        tk.Label(
+            status,
+            textvariable=self._record_wifi_var,
+            bg=PANEL_BG,
+            fg=MUTED_FG,
+            anchor="w",
+        ).pack(side=tk.LEFT, fill=tk.X, expand=True)
+        tk.Label(
+            status,
+            text="设备 IP:",
+            bg=PANEL_BG,
+            fg=MUTED_FG,
+        ).pack(side=tk.LEFT)
+        tk.Label(
+            status,
+            textvariable=self._record_ip_var,
+            bg=PANEL_BG,
+            fg=FG_COLOR,
+        ).pack(side=tk.LEFT, padx=(SP_1, 0))
+
+        # modes承载两个录音通道组合的单选按钮。
+        modes = tk.Frame(card, bg=PANEL_BG)
+        modes.pack(fill=tk.X, pady=(0, SP_1))
+        self._record_mode_buttons = []  # 保存模式按钮，录音期间统一禁用
+        # text是模式显示名称，value是下发给设备的模式编号。
+        for text, value in (
+            ("模式1  MIC_RAW + AEC_REF", 1),
+            ("模式2  MIC_RAW + AEC_OUT", 2),
+        ):
+            # button表示当前模式对应的单选控件。
+            button = tk.Radiobutton(
+                modes,
+                text=text,
+                variable=self._record_mode_var,
+                value=value,
+                bg=PANEL_BG,
+                fg=FG_COLOR,
+                selectcolor=ENTRY_BG,
+                activebackground=PANEL_BG,
+                activeforeground=FG_COLOR,
+            )
+            button.pack(side=tk.LEFT, padx=(0, SP_2))
+            self._record_mode_buttons.append(button)
+
+        # actions承载进入、开始、停止和退出录音按钮。
+        actions = tk.Frame(card, bg=PANEL_BG)
+        actions.pack(fill=tk.X, pady=(0, SP_1))
+        # text是按钮显示名称，command是对应的录音控制回调。
+        for text, command in (
+            ("进入", self._record_enter),
+            ("开始", self._record_start),
+            ("停止", self._record_stop),
+            ("退出", self._record_exit),
+        ):
+            tk.Button(
+                actions,
+                text=text,
+                command=command,
+                bg=BTN_BG,
+                fg=BTN_FG,
+                relief=tk.FLAT,
+                bd=0,
+                width=7,
+            ).pack(side=tk.LEFT, padx=(0, SP_1))
+        tk.Label(
+            actions,
+            textvariable=self._record_state_var,
+            bg=PANEL_BG,
+            fg=SEND_BG,
+            anchor="w",
+        ).pack(side=tk.LEFT, fill=tk.X, expand=True)
+
+        # play承载WAV选择、循环开关和播放控制。
+        play = tk.Frame(card, bg=PANEL_BG)
+        play.pack(fill=tk.X)
+        tk.Button(
+            play,
+            text="选择单声道 WAV",
+            command=self._record_choose_wav,
+            bg=BTN_BG,
+            fg=BTN_FG,
+            relief=tk.FLAT,
+            bd=0,
+        ).pack(side=tk.LEFT)
+        tk.Label(
+            play,
+            textvariable=self._play_file_var,
+            bg=PANEL_BG,
+            fg=FG_COLOR,
+            anchor="w",
+        ).pack(side=tk.LEFT, fill=tk.X, expand=True, padx=SP_1)
+        tk.Checkbutton(
+            play,
+            text="循环",
+            variable=self._play_loop_var,
+            bg=PANEL_BG,
+            fg=FG_COLOR,
+            selectcolor=ENTRY_BG,
+            activebackground=PANEL_BG,
+            activeforeground=FG_COLOR,
+        ).pack(side=tk.LEFT)
+        tk.Button(
+            play,
+            text="播放",
+            command=self._record_play,
+            bg=SEND_BG,
+            fg="#1a1a1a",
+            relief=tk.FLAT,
+            bd=0,
+            width=6,
+        ).pack(side=tk.LEFT, padx=SP_1)
+        tk.Button(
+            play,
+            text="停止",
+            command=self._record_stop_play,
+            bg=BTN_BG,
+            fg=BTN_FG,
+            relief=tk.FLAT,
+            bd=0,
+            width=6,
+        ).pack(side=tk.LEFT)
 
     def _gain_scale(self, parent, name, var):
         """增益滑条一行: 名称 + 数值 + 滑条(0~19), 松手下发。"""
@@ -671,15 +866,72 @@ class SerialPage(tk.Frame):
         sc.pack(side=tk.LEFT, fill=tk.X, expand=True)
         sc.bind("<ButtonRelease-1>", lambda _e: self._gain_apply())
 
+    def _build_readonly_value(self, parent, value_var, lines):
+        """创建支持鼠标选择和复制的只读状态文本。
+
+        参数：
+            self：当前串口页面实例，用于保持控件生命周期。
+            parent：承载状态文本的父级 Tk 容器。
+            value_var：提供当前显示内容的 StringVar。
+            lines：文本控件显示行数。
+        返回：
+            已创建的只读 Text 控件。
+        """
+        # value_text显示状态值，并允许选中后使用Ctrl+C复制。
+        value_text = tk.Text(
+            parent,
+            width=42,
+            height=lines,
+            wrap=tk.WORD,
+            bg=CARD_BG,
+            fg=FG_COLOR,
+            selectbackground=SEL_BG,
+            selectforeground=FG_COLOR,
+            relief=tk.FLAT,
+            bd=0,
+            highlightthickness=0,
+            font=F_BODY,
+            cursor="xterm",
+        )
+
+        def sync_value(*_args):
+            """仅在内容变化时同步 StringVar，避免无效刷新打断文本选择。
+
+            参数：
+                *_args：Tk 变量追踪回调参数，本函数不使用。
+            返回：
+                无返回值。
+            """
+            # text表示状态变量当前需要显示的完整文本。
+            text = value_var.get()
+            # 控件内容未变化时保留用户当前选择区域。
+            if value_text.get("1.0", "end-1c") == text:
+                return
+            value_text.config(state=tk.NORMAL)
+            value_text.delete("1.0", tk.END)
+            value_text.insert("1.0", text)
+            value_text.config(state=tk.DISABLED)
+
+        sync_value()
+        value_var.trace_add("write", sync_value)
+        return value_text
+
     def _build_audio_state(self, parent):
-        """右栏: 设备状态区, 显示回包驱动的音量/gain。"""
+        """构建设备音量、增益、录音和播放状态区。
+
+        参数：
+            self：当前串口页面实例，用于绑定设备状态变量。
+            parent：承载设备状态区域的父级Tk容器。
+        返回：
+            无返回值。
+        """
         card = tk.LabelFrame(parent, text="设备状态", bg=CARD_BG, fg=FG_COLOR,
                              bd=1, relief=tk.GROOVE,
                              highlightbackground=ENTRY_BORDER,
                              highlightthickness=1,
                              font=F_BODY_B,
                              labelanchor="nw", padx=SP_4, pady=SP_3)
-        card.pack(fill=tk.BOTH, expand=True)
+        card.pack(fill=tk.X)
 
         # 刷新按钮: 主动查询音量 (gain 固件无查询命令, 仅音量可主动取)
         self._audio_refresh_btn = tk.Button(
@@ -701,25 +953,406 @@ class SerialPage(tk.Frame):
             r.pack(fill=tk.X, pady=5)
             tk.Label(r, text=label, bg=CARD_BG, fg=MUTED_FG,
                      font=F_BODY, width=8, anchor="w").pack(side=tk.LEFT)
-            tk.Label(r, textvariable=var, bg=CARD_BG, fg=FG_COLOR,
-                     font=F_VALUE, anchor="w").pack(side=tk.LEFT)
+            self._build_readonly_value(r, var, 1).pack(side=tk.LEFT, fill=tk.X, expand=True)
+
+        # rec承载录音连接、文件、采集、播放和设备详情。
+        rec = tk.LabelFrame(
+            parent,
+            text="录音指标",
+            bg=CARD_BG,
+            fg=FG_COLOR,
+            bd=1,
+            relief=tk.GROOVE,
+            highlightbackground=ENTRY_BORDER,
+            highlightthickness=1,
+            font=F_BODY_B,
+            labelanchor="nw",
+            padx=SP_3,
+            pady=SP_2,
+        )
+        rec.pack(fill=tk.BOTH, expand=True, pady=(SP_2, 0))
+        # label是指标名称，var是显示值变量，lines是文本显示行数。
+        for label, var, lines in (
+            ("连接", self._record_conn_var, 1),
+            ("文件", self._record_file_var, 2),
+            ("采集", self._record_metrics_var, 3),
+            ("播放", self._play_state_var, 1),
+            ("设备", self._record_detail_var, 3),
+        ):
+            # row承载当前一项指标的名称和值。
+            row = tk.Frame(rec, bg=CARD_BG)
+            row.pack(fill=tk.X, pady=4)
+            tk.Label(
+                row,
+                text=label,
+                width=5,
+                anchor="nw",
+                bg=CARD_BG,
+                fg=MUTED_FG,
+            ).pack(side=tk.LEFT)
+            self._build_readonly_value(row, var, lines).pack(
+                side=tk.LEFT,
+                fill=tk.X,
+                expand=True,
+            )
 
     # ---- 音频页: 下发 ----
     def _vol_apply(self):
         """松手时下发当前音量滑块值。"""
         self._tx(self._at_frame(self.VOL_SET_CMD, bytes([int(self._vol_val_var.get())])), True)
 
+    def _voice_param_payload(self):
+        """编码MIC、AEC增益及默认RMS参数。
+
+        参数：
+            self：当前串口页面实例，用于读取增益控件和默认RMS参数。
+        返回：
+            符合0x0204大端布局的二进制负载。
+        """
+        return struct.pack(
+            ">ffBiiiB",
+            float(self._mic_var.get()),
+            float(self._aec_var.get()),
+            self.RMS_TYPE_DEFAULT,
+            self.RMS_P1_DEFAULT,
+            self.RMS_P2_DEFAULT,
+            self.RMS_P3_DEFAULT,
+            0,
+        )
+
     def _gain_apply(self):
-        """下发 MIC/AEC 增益和本地默认 RMS 参数。"""
-        payload = struct.pack(">ffBiiiB",
-                              float(self._mic_var.get()), float(self._aec_var.get()),
-                              self.RMS_TYPE_DEFAULT, self.RMS_P1_DEFAULT,
-                              self.RMS_P2_DEFAULT, self.RMS_P3_DEFAULT, 0)
-        self._tx(self._at_frame(self.VOICE_PARAM_SET_CMD, payload), True)
+        """下发当前MIC、AEC增益和默认RMS参数。
+
+        参数：
+            self：当前串口页面实例，用于读取参数并发送AT帧。
+        返回：
+            无返回值。
+        """
+        self._tx(self._at_frame(self.VOICE_PARAM_SET_CMD, self._voice_param_payload()), True)
 
     def _audio_query_all(self):
         """主动查询设备状态: 目前固件仅音量支持主动获取。"""
         self._tx(self._at_frame(self.VOL_GET_CMD), True)
+
+    def _record_serial_send(self, aid, payload=b""):
+        """通过当前主串口同步发送控制器的AT帧。
+
+        参数：
+            self：当前串口页面实例，用于访问主串口和发送日志。
+            aid：要发送的AT命令字。
+            payload：附加在AT帧后的二进制负载。
+        返回：
+            发送成功返回True；串口不可用、透传升级中或写入异常返回False。
+        """
+        # 主串口对象必须存在且已连接，同时不得处于US673透传升级中。
+        if not (self.ser and self.connected) or self._lota_running:
+            return False
+        # frame表示控制器请求对应的完整AT帧字节。
+        frame = bytes.fromhex(self._at_frame(aid, payload))
+        try:
+            self.ser.write(frame)
+            self._log_tx("PC-TX> " + frame.hex(" ").upper())
+            return True
+        except Exception as exc:
+            # exc表示串口写入失败的原始异常。
+            self._log_tx(f"!! 发送失败: {exc}")
+            return False
+
+    def _record_serial_ready(self, title):
+        """检查录音操作能否独占主串口，并停止旧循环发送线程。
+
+        参数：
+            self：当前串口页面实例，用于检查串口和后台任务状态。
+            title：检查失败时消息框使用的操作标题。
+        返回：
+            串口可安全用于录音控制时返回True，否则返回False。
+        """
+        # 主串口对象必须存在并且当前连接有效。
+        if not (self.ser and self.connected):
+            messagebox.showwarning(title, "请先在监视页连接 ESP32 串口", parent=self)
+            return False
+        # 产测、工具、透传升级、桥接或MCU升级任一任务运行时均不能复用主串口。
+        if (
+            self._factory_running
+            or self._tool_running
+            or self._lota_running
+            or self._passthru_active
+            or self._xmodem_running
+        ):
+            messagebox.showwarning(title, "当前有其它串口或升级任务运行", parent=self)
+            return False
+        # 通用循环发送正在运行时先停止，避免相同命令字回包被错误消费。
+        if self.loop_flag.is_set():
+            self.loop_flag.clear()
+            self._sync_loop_controls()
+        # loop_thread表示需要等待退出的通用循环发送线程。
+        loop_thread = self._loop_thread
+        # 循环线程对象存在且仍在运行时，最多等待一秒退出。
+        if loop_thread and loop_thread.is_alive():
+            loop_thread.join(timeout=1.0)
+            # 等待后线程仍存活时拒绝启动录音控制。
+            if loop_thread.is_alive():
+                messagebox.showwarning(title, "循环发送线程尚未退出，请稍后重试", parent=self)
+                return False
+        return True
+
+    def _record_enter(self):
+        """检查串口独占后，在后台进入录音测试模式。
+
+        参数：
+            self：当前串口页面实例，用于启动固定热点联网和录音进入动作。
+        返回：
+            无返回值。
+        """
+        # 串口不可独占时不启动进入录音流程。
+        if not self._record_serial_ready("进入录音"):
+            return
+        self._record_controller.run(
+            "enter",
+            self._record_controller.enter,
+        )
+
+    def _record_start(self):
+        """在后台按当前模式开始录音。
+
+        参数：
+            self：当前串口页面实例，用于读取录音模式并启动控制器动作。
+        返回：
+            无返回值。
+        """
+        self._record_controller.run(
+            "start",
+            self._record_controller.start_recording,
+            self._record_mode_var.get(),
+        )
+
+    def _record_stop(self):
+        """在后台停止录音并等待最终统计。
+
+        参数：
+            self：当前串口页面实例，用于启动停止录音动作。
+        返回：
+            无返回值。
+        """
+        self._record_controller.run(
+            "stop",
+            self._record_controller.stop_recording,
+        )
+
+    def _record_exit(self):
+        """在后台有序退出录音、播放、WebSocket和设备服务。
+
+        参数：
+            self：当前串口页面实例，用于启动退出动作。
+        返回：
+            无返回值。
+        """
+        self._record_controller.run(
+            "exit",
+            self._record_controller.exit,
+        )
+
+    def _record_choose_wav(self):
+        """选择源WAV，并在后台完成校验或采样率转换。
+
+        参数：
+            self：当前串口页面实例，用于打开文件选择框和启动控制器动作。
+        返回：
+            无返回值。
+        """
+        # path表示用户从文件选择框选中的源WAV路径。
+        path = filedialog.askopenfilename(
+            parent=self,
+            title="选择 PCM WAV",
+            filetypes=[("WAV 音频", "*.wav")],
+        )
+        # 用户实际选择文件后才启动后台处理。
+        if path:
+            self._record_controller.run(
+                "select",
+                self._record_controller.select_wav,
+                path,
+            )
+
+    def _record_play(self):
+        """在后台启动当前WAV播放。
+
+        参数：
+            self：当前串口页面实例，用于读取循环选项并启动播放动作。
+        返回：
+            无返回值。
+        """
+        self._record_controller.run(
+            "play",
+            self._record_controller.play,
+            self._play_loop_var.get(),
+        )
+
+    def _record_stop_play(self):
+        """在后台停止设备播放并释放临时HTTP服务。
+
+        参数：
+            self：当前串口页面实例，用于启动停止播放动作。
+        返回：
+            无返回值。
+        """
+        self._record_controller.run(
+            "stop-play",
+            self._record_controller.stop_playback,
+        )
+
+    def _drain_record_ui_queue(self):
+        """在Tk主线程消费录音控制器事件并更新界面。
+
+        参数：
+            self：当前串口页面实例，用于读取事件队列并更新控件状态。
+        返回：
+            无返回值。
+        """
+        try:
+            while True:
+                # item表示控制器投递的一条结构化UI事件。
+                item = self._record_ui_queue.get_nowait()
+                # kind表示事件类型，决定要更新的界面区域。
+                kind = item.get("kind")
+                # busy事件用于同步后台录音动作是否正在执行。
+                if kind == "busy":
+                    self._record_busy = item.get("active", False)
+                # wifi事件同时更新连接描述和设备IP。
+                elif kind == "wifi":
+                    self._record_wifi_var.set(item.get("text", "--"))
+                    self._record_ip_var.set(item.get("ip", "--"))
+                # connection事件更新WebSocket连接状态。
+                elif kind == "connection":
+                    self._record_conn_var.set(item.get("text", "--"))
+                # record事件更新录音状态、完整性和模式按钮可用性。
+                elif kind == "record":
+                    # active表示设备当前是否正在录音。
+                    active = item.get("active", False)
+                    # complete表示停止后的完整性，None表示尚无最终结论。
+                    complete = item.get("complete")
+                    # 录音活动状态决定基础显示文本。
+                    if active:
+                        # text表示录音状态区域最终显示的文字。
+                        text = "正在录音"
+                    else:
+                        text = "已停止"
+                    # 仅在收到完整性结论后追加完整或缺失提示。
+                    if complete is not None:
+                        # complete为真表示本轮录音全部质量指标均完整。
+                        if complete:
+                            text += "（完整）"
+                        else:
+                            text += "（存在缺失）"
+                    self._record_state_var.set(text)
+                    # button表示需要随录音状态切换可用性的模式按钮。
+                    for button in self._record_mode_buttons:
+                        # 录音进行中禁用模式选择，停止后恢复。
+                        if active:
+                            # button_state表示模式按钮目标状态。
+                            button_state = tk.DISABLED
+                        else:
+                            button_state = tk.NORMAL
+                        button.config(state=button_state)
+                # file事件显示新建录音文件的名称。
+                elif kind == "file":
+                    self._record_file_var.set(os.path.basename(item.get("path", "")))
+                # file_closed事件显示已关闭文件的名称和完整性。
+                elif kind == "file_closed":
+                    # name表示已关闭录音文件的基本名称。
+                    name = os.path.basename(item.get("path", ""))
+                    # 文件完整时显示“完整”，否则显示“不完整”。
+                    if item.get("complete"):
+                        # suffix表示录音文件的完整性文字。
+                        suffix = "完整"
+                    else:
+                        suffix = "不完整"
+                    self._record_file_var.set(f"{name} · {suffix}")
+                # metrics事件刷新录音速率、序号、电平及错误统计。
+                elif kind == "metrics":
+                    # seq表示设备最近一帧录音包序号。
+                    seq = item.get("sequence")
+                    # peaks保存两个声道的峰值。
+                    peaks = item.get("peaks", [0, 0])
+                    # rms保存两个声道的均方根电平。
+                    rms = item.get("rms", [0, 0])
+                    # clips保存两个声道的削波样本数。
+                    clips = item.get("clips", [0, 0])
+                    # 有有效序号时显示数值，否则显示占位符。
+                    if seq is not None:
+                        # sequence_text表示界面使用的序号文本。
+                        sequence_text = str(seq)
+                    else:
+                        sequence_text = "--"
+                    self._record_metrics_var.set(
+                        f"帧 {item.get('frames', 0)} · {item.get('seconds', 0):.2f}s · "
+                        f"{item.get('rate', 0) / 1024:.1f}KB/s · 序号 {sequence_text}\n"
+                        f"缺失 {item.get('gaps', 0)} · 不完整 {item.get('incomplete', 0)} · "
+                        f"设备队列丢帧 {item.get('queue_drops', 0)} · WS错误 {item.get('ws_errors', 0)}\n"
+                        f"CH1 peak/rms {peaks[0]}/{rms[0]:.1f} clip {clips[0]} · "
+                        f"CH2 peak/rms {peaks[1]}/{rms[1]:.1f} clip {clips[1]}"
+                    )
+                # state事件显示设备状态，并处理成功的录音模式响应。
+                elif kind == "state":
+                    # state表示设备返回的当前业务状态快照。
+                    state = item.get("state", {})
+                    # response表示设备返回的完整RPC响应。
+                    response = item.get("response", {})
+                    self._record_detail_var.set(
+                        json.dumps(
+                            state,
+                            ensure_ascii=False,
+                            separators=(",", ":"),
+                        )
+                    )
+                    # 响应明确成功时才根据命令更新录音状态文字。
+                    if response.get("ok"):
+                        # command表示本次成功响应对应的RPC命令。
+                        command = response.get("command")
+                        # label表示该RPC命令对应的界面状态文字。
+                        label = {
+                            "enter_recording": "已进入录音模式",
+                            "configure": "模式配置完成",
+                            "exit_recording": "已退出录音模式",
+                        }.get(command)
+                        # 当前命令有预定义显示文字时才更新界面。
+                        if label:
+                            self._record_state_var.set(label)
+                # play_file事件保存源文件路径并显示转换信息。
+                elif kind == "play_file":
+                    # info表示源WAV格式、时长和转换采样率信息。
+                    info = item.get("info", {})
+                    self._play_wav_path = item.get("path", "")
+                    # rate_text表示源WAV采样率及可选转换采样率。
+                    rate_text = f" · {info.get('sample_rate', 0) / 1000:g}kHz"
+                    # 控制器生成过16k副本时追加目标采样率。
+                    if info.get("converted_rate"):
+                        rate_text += f"→{info['converted_rate'] / 1000:g}kHz"
+                    self._play_file_var.set(
+                        f"{os.path.basename(self._play_wav_path)} · "
+                        f"{info.get('seconds', 0):.1f}s{rate_text}"
+                    )
+                # play事件更新设备播放状态及循环标记。
+                elif kind == "play":
+                    # 播放处于活动状态时根据loop区分普通播放和循环播放。
+                    if item.get("active"):
+                        # loop为真表示设备正在循环播放。
+                        if item.get("loop"):
+                            # play_text表示播放状态区域最终显示的文字。
+                            play_text = "循环播放"
+                        else:
+                            play_text = "正在播放"
+                    else:
+                        play_text = "已停止"
+                    self._play_state_var.set(play_text)
+                # http事件更新临时文件服务监听状态。
+                elif kind == "http":
+                    self._play_state_var.set("HTTP " + item.get("text", "--"))
+                # error事件展示控制器返回的错误信息。
+                elif kind == "error":
+                    self._record_detail_var.set("错误：" + item.get("message", "未知错误"))
+        except queue.Empty:
+            pass
 
     # ---- 音频页: 回包消费 (主线程, 由 _drain_queue 调度) ----
     def _on_audio_state(self, aid, payload):
@@ -1391,12 +2024,18 @@ class SerialPage(tk.Frame):
         self.q.put(("LINE", ts, line))
 
     def _emit_at_frame(self, frame):
-        """把一整帧 AT 回包渲染成 DEV-RX> 行(始终显示, 不受等级过滤), 落盘+入队。
-        payload 类型取自 commands.json(见 _build_rsp_spec): 文本类显示成字符串, 数值/
-        状态类显示成数字/状态词, 避免把二进制时间戳等当 ASCII 显示成乱码; 未登记的走 auto。"""
+        """解析、显示并分发一整帧AT回包。
+
+        参数：
+            self：当前串口页面实例，用于访问回包规格和各消费队列。
+            frame：已通过校验的完整AT回包字节。
+        返回：
+            无返回值。
+        """
         aid = (frame[4] << 8) | frame[5]
         plen = (frame[6] << 8) | frame[7]
         payload = frame[8:8 + plen]
+        self._record_controller.on_at_response(aid, payload)
         spec = getattr(self, "at_rsp_spec", {}).get(aid)
         name = spec[0] if spec else None
         kind = spec[1] if spec else "auto"
@@ -1437,6 +2076,13 @@ class SerialPage(tk.Frame):
                 self._xbar["value"] = pct
 
     def _drain_queue(self):
+        """按刷新节拍消费主事件队列和音频子队列。
+
+        参数：
+            self：当前串口页面实例，用于读取队列并更新界面。
+        返回：
+            无返回值。
+        """
         n = 0
         try:
             while n < MAX_PER_TICK:      # 节流: 一次最多处理 MAX_PER_TICK 行, 防爆刷卡顿
@@ -1474,6 +2120,7 @@ class SerialPage(tk.Frame):
             pass
 
         self._drain_audio_state_queue()   # 音频页状态回包 -> 更新右侧状态区
+        self._drain_record_ui_queue()     # 录音 worker/WS/HTTP -> Tk 主线程
 
         # 已连接但长时间无输出 -> 提示等待
         if self.connected and not self.idle_notified:
@@ -1507,7 +2154,9 @@ class SerialPage(tk.Frame):
             self.idle_notified = False
             self._emit_monitor(f"=== 已连接 {self.port} @ {self.baud} ===")
         elif evt == "disconnected":
+            # 串口掉线表示 ESP32 已离线，同时清理录音连接和右侧状态。
             self.connected = False
+            self._record_controller.handle_device_disconnect()
             self._emit_monitor("=== 工具已断开连接 (设备掉线/拔出), 正在等待重连… ===")
         elif evt == "waiting_port":
             self.connected = False
@@ -1652,8 +2301,15 @@ class SerialPage(tk.Frame):
                 self.app._set_sidebar_visible(False)
 
     def shutdown(self):
-        """主窗口关闭时调用: 停止所有 worker 并释放串口。"""
+        """停止页面全部后台任务并释放串口与录音资源。
+
+        参数：
+            self：当前串口页面实例，用于关闭其持有的全部运行资源。
+        返回：
+            无返回值。
+        """
         self.loop_flag.clear()
+        self._record_controller.shutdown()
         self._xmodem_cancel.set()        # 先让 XModem worker 退出, 避免关串口时它还在读
         if self._xser:
             try:
@@ -2420,10 +3076,31 @@ class SerialPage(tk.Frame):
         self._refresh_tree()
 
     def _send_free(self):
+        """发送自由输入区的AT数据，并在录音控制期间阻止响应串扰。
+
+        参数：
+            self：当前串口页面实例，用于检查录音状态并发送输入数据。
+        返回：
+            无返回值。
+        """
+        # 已建立录音连接或后台录音动作正在执行时，手动AT都可能抢占同命令字响应。
+        if self._record_controller.connected or self._record_busy:
+            self._emit_monitor("!! 录音控制进行中，无法手动发送 AT")
+            return
         self._tx(self.free_send_var.get(), self.hex_send_var.get(), self.crlf_var.get())
 
     def _send_selected(self):
-        """发送 Treeview 当前选中行(先把编辑区改动写回)。"""
+        """发送命令表当前选中行，并在录音控制期间阻止响应串扰。
+
+        参数：
+            self：当前串口页面实例，用于检查录音状态和读取选中命令。
+        返回：
+            无返回值。
+        """
+        # 已建立录音连接或后台录音动作正在执行时，命令表发送都可能抢占同命令字响应。
+        if self._record_controller.connected or self._record_busy:
+            self._emit_monitor("!! 录音控制进行中，无法手动发送 AT")
+            return
         self._apply_edit()
         sel = self.tree.selection()
         if not sel:
@@ -2443,6 +3120,13 @@ class SerialPage(tk.Frame):
             self._loop_global_btn.pack_forget()
 
     def _toggle_loop(self):
+        """启动或停止命令表循环发送，并避开产测与录音控制。
+
+        参数：
+            self：当前串口页面实例，用于检查互斥状态并控制循环线程。
+        返回：
+            无返回值。
+        """
         if self._factory_running:
             self._emit_monitor("!! 产测进行中, 无法启动循环发送")
             return
@@ -2450,6 +3134,10 @@ class SerialPage(tk.Frame):
             self.loop_flag.clear()
             self._sync_loop_controls()
         else:
+            # 已建立录音连接时循环命令会抢占响应；后台录音动作执行时串口也必须保持独占。
+            if self._record_controller.connected or self._record_busy:
+                self._emit_monitor("!! 录音控制进行中，无法启动循环发送")
+                return
             self._apply_edit()
             if not (self.ser and self.connected):
                 self._emit_monitor("!! 未连接, 无法循环发送")
@@ -3592,6 +4280,11 @@ class SerialPage(tk.Frame):
             end = time.monotonic() + FT_WIFI_TIMEOUT
             connected = False
             while time.monotonic() < end and not self._factory_cancel.is_set():
+                # 串口或设备连接任一失效时立即结束，不能继续显示正在连接。
+                if not (self.ser and self.connected):
+                    F(("step", "wifi_conn", "ng", "设备离线"))
+                    F(("log", "✗ ESP32 已离线，停止等待 WiFi"))
+                    return
                 r = self._factory_query(FT_READ_WIFI, FT_RESP_TIMEOUT)
                 st = r[0] if (r and len(r) >= 1) else None
                 if st == FT_WIFI_CONNECTED:
