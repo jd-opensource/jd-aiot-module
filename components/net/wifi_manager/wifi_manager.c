@@ -335,6 +335,7 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base, int32_t e
 
                 joyinside_log_info(TAG, "DHCP success(ip %s, mask: %s, gw: %s)",
                     _global_wifi_manager->ip, _global_wifi_manager->mask, _global_wifi_manager->gw);
+                joyinside_log_info(TAG, "ws://%s:80/ws", _global_wifi_manager->ip);
 
                 _global_wifi_manager->status = JOYINSIDE_WIFI_STATE_GOT_IP;
                 wifi_mgr_emit(WIFI_MGR_EVT_GOT_IP);

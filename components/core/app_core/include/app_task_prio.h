@@ -34,6 +34,9 @@ extern "C" {
 #define APP_TASK_PRIO_TIMER_SCHED  (3)
 #define APP_TASK_PRIO_CHAT_TIMER   (3)   /* ai_chat_timer 工作任务，与定时器调度器同级 */
 #define APP_TASK_PRIO_BOOK         (4)
+#define APP_TASK_PRIO_RECORD_CTRL  (4)   /* 声学测试控制面：串行推进模式和失败恢复 */
+#define APP_TASK_PRIO_RECORD_WS    (4)   /* 声学测试 WS 服务：收发控制帧与 PCM，不压过 CIAS */
+#define APP_TASK_PRIO_RECORD_DL    (4)   /* WAV HTTP 下载：持续喂播放环，低于网络协议任务 */
 #define APP_TASK_PRIO_US673_OTA    (4)
 #define APP_TASK_PRIO_OTA          (4)   /* 单次 ESP32 OTA 下载任务，与 US673 OTA 推送同级 */
 #define APP_TASK_PRIO_WS_CLIENT    (5)
@@ -56,6 +59,9 @@ extern "C" {
 #define APP_TASK_STACK_CIAS_TX     (6 * 1024)   /* US673 UART 发送；4KB 时 HWM 显示仅余约 320B */
 #define APP_TASK_STACK_CIAS_PROMPT (5 * 1024)   /* play_engine；4KB 时 HWM 显示仅余约 380B，增加 1K */
 #define APP_TASK_STACK_BOOK        (12 * 1024)
+#define APP_TASK_STACK_RECORD_CTRL (6 * 1024)   /* JSON控制、状态广播及恢复调用 */
+#define APP_TASK_STACK_RECORD_WS   (5 * 1024)   /* HTTPD WebSocket 会话处理 */
+#define APP_TASK_STACK_RECORD_DL   (8 * 1024)   /* HTTP/WAV解析与分块下发，局部缓冲较大 */
 #define APP_TASK_STACK_BOOK_PING   (6 * 1024)
 #define APP_TASK_STACK_AI_SEND     (8 * 1024)
 #define APP_TASK_STACK_WS_CLIENT   (6 * 1024)   /* esp_websocket_client 内部任务（ws_cfg.task_stack） */

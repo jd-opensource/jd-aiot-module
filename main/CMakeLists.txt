@@ -26,6 +26,7 @@ idf_component_register(
         svc_ble
         svc_at_uart
         svc_audio
+        svc_audio_record
         ${NEAR_WAKE_REQUIRES}
         svc_ai_cloud
         svc_iot_cloud
