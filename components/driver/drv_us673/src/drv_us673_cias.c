@@ -259,7 +259,12 @@ void drv_us673_bridge_enter(void)
         return;
     }
     xSemaphoreTake(s_cias_res.tx_mutex, portMAX_DELAY);
-    if (s_bridge_active || drv_us673_is_ota_running() || us673_transitioning()) {
+    /* 桥接已占用、OTA 正在运行、其它切换未结束或录音测试已预约时，拒绝桥接。 */
+    if (s_bridge_active ||
+        drv_us673_is_ota_running() ||
+        us673_transitioning() ||
+        drv_us673_record_reserved())
+    {
         xSemaphoreGive(s_cias_res.tx_mutex);
         return;
     }
@@ -368,10 +373,11 @@ void cias_config_after_ready(void)
 /* 分发一帧已完成长度与校验和验证的 CIAS 命令。 */
 static void cias_command_handler(uint16_t cmd, uint32_t fill, const uint8_t *data, uint16_t len)
 {
-    /* 过滤高频数据帧后记录命令，并按类型分发处理。 */
+    /* 过滤高频数据帧后记录命令，并按类型分发处理；PCM中间帧、播放拉取、OTA数据确认和录音PCM帧每秒数十条，禁止逐帧打印。 */
     if (cmd != BYLE_CODEC_PCM_MIDDLE &&
         cmd != BYLE_CODEC_PLAY_DATA_GET &&
-        cmd != BYLE_CODEC_OTA_DATA_OK) {
+        cmd != BYLE_CODEC_OTA_DATA_OK &&
+        cmd != BYLE_CODEC_RECORD_PCM_DATA) {
         cias_log_frame("RX", cmd, data, len);
     }
 
@@ -390,6 +396,18 @@ static void cias_command_handler(uint16_t cmd, uint32_t fill, const uint8_t *dat
         case BYLE_CODEC_VAD_END:
         case BYLE_CODEC_EXIT_WAKE_UP:
             /* 这些状态通知无需驱动侧动作。 */
+            break;
+        case BYLE_CODEC_SET_AUDIO_START_RECORD:
+            /* 0x011A ACK：payload[0]=status，payload[1]=实际模式；短帧按失败值交给录音模块。 */
+            us673_record_on_start_ack(len >= 1 ? data[0] : 1, len >= 2 ? data[1] : 0);
+            break;
+        case BYLE_CODEC_SET_AUDIO_STOP_RECORD:
+            /* 0x011B ACK：payload[0]=status；短帧不得被视为成功停止。 */
+            us673_record_on_stop_ack(len >= 1 ? data[0] : 1);
+            break;
+        case BYLE_CODEC_RECORD_PCM_DATA:
+            /* 0x0123：fill_data 为连续序号，payload 必须由录音模块校验为固定1024字节。 */
+            us673_record_on_pcm(fill, data, len);
             break;
         case BYLE_CODEC_SEND_ASR_TIMEOUT:
             us673_mic_handle_asr_timeout();

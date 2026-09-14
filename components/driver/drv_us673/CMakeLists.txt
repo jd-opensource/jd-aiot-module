@@ -8,6 +8,7 @@ idf_component_register(
         "src/drv_us673_cias.c"
         "src/drv_us673_factory.c"
         "src/drv_us673_ota.c"
+        "src/drv_us673_record.c"
     INCLUDE_DIRS
         "include"
     REQUIRES

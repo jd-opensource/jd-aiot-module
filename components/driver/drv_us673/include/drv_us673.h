@@ -171,6 +171,80 @@ bool drv_us673_is_multi_dialogue(void);
  */
 void drv_us673_set_multi_dialogue(bool multi);
 
+/* ── 本地声学测试 ─────────────────────────────────────────────────────────
+ * 录音模块独占 US673 测试录音资源；控制 API 在服务控制任务调用，PCM 接收由
+ * CIAS RX 任务非阻塞投递，调用方通过 recv 从私有队列取走完整帧。 */
+typedef enum
+{
+    DRV_US673_RECORD_RAW_REF = 1,  /*!< 双声道交织：CH1 MIC原声，CH2 AEC参考 */
+    DRV_US673_RECORD_RAW_AEC = 2,  /*!< 双声道交织：CH1 MIC原声，CH2 AEC输出 */
+} drv_us673_record_mode_t;
+
+#define DRV_US673_RECORD_FRAME_BYTES 1024  /*!< 0x0123 每帧固定 PCM 负载字节数 */
+
+typedef struct
+{
+    uint32_t sequence;                          /*!< 取自 CIAS fill_data，小端连续帧序号 */
+    uint8_t data[DRV_US673_RECORD_FRAME_BYTES]; /*!< 16kHz/16bit/双声道交织 PCM */
+} drv_us673_record_frame_t;
+
+/**
+ * @brief 原子占用测试模式
+ * @return ESP_OK 表示占用成功，其他值表示与 OTA、桥接或产测互斥
+ */
+esp_err_t drv_us673_record_reserve(void);
+
+/**
+ * @brief 测试模式完全退出后释放占用
+ */
+void drv_us673_record_release(void);
+
+/**
+ * @brief 获取测试模式占用状态的临界区同步快照
+ * @return true 表示测试模式已占用，false 表示未占用
+ */
+bool drv_us673_record_reserved(void);
+
+/**
+ * @brief 打开一轮测试会话并清空稳定帧队列
+ * @return ESP_OK 表示打开成功，其他值表示当前状态不允许打开
+ */
+esp_err_t drv_us673_record_open(void);
+
+/**
+ * @brief 关闭接收门并复位队列，不释放运行期资源
+ */
+void drv_us673_record_close(void);
+
+/**
+ * @brief 发送 0x011A 并同步等待确认
+ * @param[in] mode 录音通道模式
+ * @param[in] timeout_ms 等待确认的最长毫秒数
+ * @return ESP_OK 表示启动成功，其他值表示发送失败、确认失败或超时
+ */
+esp_err_t drv_us673_record_start(drv_us673_record_mode_t mode, uint32_t timeout_ms);
+
+/**
+ * @brief 发送 0x011B 并同步等待确认
+ * @param[in] timeout_ms 等待确认的最长毫秒数
+ * @return ESP_OK 表示停止成功，其他值表示发送失败、确认失败或超时
+ */
+esp_err_t drv_us673_record_stop(uint32_t timeout_ms);
+
+/**
+ * @brief 从测试队列取出一帧 PCM
+ * @param[out] frame 接收完整 PCM 帧的目标缓冲区
+ * @param[in] timeout_ms 等待数据的最长毫秒数
+ * @return 成功时返回帧字节数，超时或状态异常时返回非正值
+ */
+int drv_us673_record_recv(drv_us673_record_frame_t *frame, uint32_t timeout_ms);
+
+/**
+ * @brief 获取 RX 热路径因队列满累计的丢帧数
+ * @return 累计丢帧数
+ */
+uint32_t drv_us673_record_queue_drops(void);
+
 /* ── 上行（录音）opus ───────────────────────────────────────────────────── */
 
 /**
@@ -313,6 +387,9 @@ void drv_us673_set_bridge_host_sink(drv_us673_host_sink_cb_t cb);  /*!< 注册 U
 #define BYLE_CODEC_SET_DEC_TYPE             0x011E   /* TX：设置下行解码格式 */
 #define BYLE_CODEC_SET_WAKE_ENABLE          0x0121   /* TX：启停本地唤醒 */
 #define BYLE_CODEC_SET_MIC_AEC_GAIN         0x0122   /* TX：设置 MIC 与 AEC 增益 */
+#define BYLE_CODEC_SET_AUDIO_START_RECORD   0x011A   /* TX:mode(1B)，RX:status+实际mode */
+#define BYLE_CODEC_SET_AUDIO_STOP_RECORD    0x011B   /* TX:空负载，RX:status(1B) */
+#define BYLE_CODEC_RECORD_PCM_DATA          0x0123   /* RX:fill=连续序号，payload=1024B双声道PCM */
 #define BYLE_CODEC_SEND_ASR_TIMEOUT         0x0120   /* RX：本地识别窗口超时 */
 #define BYLE_CODEC_CIAS_SEND_KEY_WORD       0x0309   /* RX：本地命令词 UTF-8 文本 */
 #define BYLE_CODEC_NET_PLAY_START_CODEC     0x0201   /* TX：启动网络音频播放 */
@@ -452,6 +529,55 @@ void us673_mic_handle_vad_start(void); /*!< 处理 VAD 开始通知 */
 void us673_mic_handle_pcm(const uint8_t *data, uint16_t len); /*!< 处理普通上行编码帧 */
 void us673_mic_handle_asr_timeout(void); /*!< 处理离线识别超时 */
 void us673_mic_handle_keyword(const uint8_t *data, uint16_t len); /*!< 处理离线命令词 */
+
+/* 声学测试录音模块内部接口；on_* 仅由 CIAS RX 任务调用且不得阻塞。 */
+/**
+ * @brief 在 RX 任务启动前创建运行期稳定的 PCM 队列和确认信号量
+ * @return ESP_OK 表示初始化成功，其他值表示资源创建失败
+ */
+esp_err_t us673_record_init(void);
+
+/**
+ * @brief 在 RX 任务删除后释放录音队列和确认信号量
+ */
+void us673_record_deinit(void);
+
+/**
+ * @brief 查询 RX 热路径当前是否接受 0x0123 数据
+ * @return true 表示接收门已打开，false 表示关闭
+ */
+bool us673_record_active(void);
+
+/**
+ * @brief 在复位边界关闭会话、作废确认并丢弃队列残留
+ */
+void us673_record_force_idle(void);
+
+/**
+ * @brief 在硬复位恢复成功后解除旧确认隔离
+ */
+void us673_record_recovery_complete(void);
+
+/**
+ * @brief 消费录音启动确认
+ * @param[in] status 芯片返回的启动状态
+ * @param[in] mode 芯片返回的实际录音模式
+ */
+void us673_record_on_start_ack(uint8_t status, uint8_t mode);
+
+/**
+ * @brief 消费录音停止确认
+ * @param[in] status 芯片返回的停止状态
+ */
+void us673_record_on_stop_ack(uint8_t status);
+
+/**
+ * @brief 非阻塞接收一帧测试 PCM
+ * @param[in] sequence CIAS fill_data 携带的连续帧序号
+ * @param[in] data PCM 负载缓冲区
+ * @param[in] len PCM 负载字节数
+ */
+void us673_record_on_pcm(uint32_t sequence, const uint8_t *data, uint16_t len);
 
 /* CIAS 协议层(定义在 drv_us673_cias.c) */
 void cias_runtime_reset(void); /*!< 复位协议层私有运行状态 */

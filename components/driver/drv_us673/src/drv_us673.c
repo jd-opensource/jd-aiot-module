@@ -152,9 +152,12 @@ void drv_us673_factory_audio(int mode)
     }
     /* 阶段一：在 CIAS 发送锁内原子检查互斥模式并占用切换门禁。 */
     xSemaphoreTake(s_cias_res.tx_mutex, portMAX_DELAY);
-    if (s_bridge_active || drv_us673_is_ota_running() || s_core.transitioning) {
+    /* 桥接已占用、OTA 正在运行、其它切换未结束或录音测试已预约时，拒绝工厂音频切换。 */
+    if (s_bridge_active || drv_us673_is_ota_running() || s_core.transitioning ||
+        drv_us673_record_reserved())
+    {
         xSemaphoreGive(s_cias_res.tx_mutex);
-        joyinside_log_warn(TAG, "Factory audio ignored during bridge/OTA/transition");
+        joyinside_log_warn(TAG, "Factory audio ignored during bridge/OTA/transition/record test");
         return;
     }
     s_core.transitioning = true;
@@ -202,7 +205,10 @@ esp_err_t drv_us673_ota_begin(void)
 
     /* 阶段二：在 TX 锁内检查桥接/OTA/切换互斥，并排入静默控制帧。 */
     xSemaphoreTake(s_cias_res.tx_mutex, portMAX_DELAY);
-    if (s_bridge_active || drv_us673_is_ota_running() || s_core.transitioning) {
+    /* 桥接已占用、OTA 正在运行、其它切换未结束或录音测试已预约时，拒绝 OTA 接管。 */
+    if (s_bridge_active || drv_us673_is_ota_running() || s_core.transitioning ||
+        drv_us673_record_reserved())
+    {
         xSemaphoreGive(s_cias_res.tx_mutex);
         return ESP_ERR_INVALID_STATE;
     }
@@ -260,10 +266,11 @@ bool drv_us673_book_restart_pending(void)
 
 /* ── 初始化与反初始化 ───────────────────────────────────────────────────── */
 
-/* 按依赖逆序释放播放器、工厂同步对象、CIAS 队列与 UART。 */
+/* RX任务尚未创建或已经停止后，按依赖逆序释放录音、播放器、工厂同步对象、CIAS队列与UART。 */
 static void cias_free_resources(void)
 {
-    /* 释放各模块创建的资源。 */
+    /* 录音队列会被CIAS RX直接访问，必须在RX退出后最先释放。 */
+    us673_record_deinit();
     us673_play_deinit();
     us673_factory_deinit();
     if (s_cias_res.tx_mutex) { vSemaphoreDelete(s_cias_res.tx_mutex); s_cias_res.tx_mutex = NULL; }
@@ -324,10 +331,15 @@ esp_err_t drv_us673_init(const drv_us673_config_t *config)
     s_cias_res.encode_queue = xQueueCreateWithCaps(ENCODE_DATA_QUEUE_LEN, sizeof(encode_packet_t), MALLOC_CAP_SPIRAM);
     s_cias_res.tx_queue = xQueueCreateWithCaps(CIAS_TX_QUEUE_LEN, sizeof(cias_tx_frame_t), MALLOC_CAP_SPIRAM);
     s_cias_res.audio_ready_sem = xSemaphoreCreateBinary();
+    /* 记录录音模块运行期资源的初始化结果。 */
+    esp_err_t record_err = us673_record_init();
+    /* 标记工厂音频模块的同步资源是否创建成功。 */
     bool factory_ready = us673_factory_init() == ESP_OK;
     s_cias_res.tx_mutex = xSemaphoreCreateMutex();
+    /* 任一编码队列、发送队列、就绪信号量、录音资源、工厂资源或 TX 互斥锁不可用时，统一回收。 */
     if (!s_cias_res.encode_queue || !s_cias_res.tx_queue || !s_cias_res.audio_ready_sem ||
-        !factory_ready || !s_cias_res.tx_mutex) {
+        record_err != ESP_OK || !factory_ready || !s_cias_res.tx_mutex)
+    {
         joyinside_log_err(TAG, "Init failed: out of memory for buffers/queues");
         cias_free_resources();
         return ESP_ERR_NO_MEM;
@@ -382,14 +394,19 @@ esp_err_t drv_us673_init(const drv_us673_config_t *config)
 /* 停止驱动任务并按初始化逆序释放全部资源。 */
 void drv_us673_deinit(void)
 {
-    /* 停止任务并释放 CIAS 资源。 */
-    if (!s_core.running) {
+    /* 驱动未运行时没有任务或运行期资源需要释放。 */
+    if (!s_core.running)
+    {
         return;
     }
     drv_us673_set_prompt_callbacks(NULL, NULL, NULL);
+    /* 先关闭PCM门并作废ACK事务，但保持队列/信号量供尚未退出的RX安全访问。 */
+    drv_us673_record_close();
+    drv_us673_record_release();
     s_core.running = false;
-    vTaskDelay(pdMS_TO_TICKS(80));   /* 等待 TX 任务观察停止状态并自行退出。 */
+    vTaskDelay(pdMS_TO_TICKS(80));   /* 等待RX/TX观察停止状态并停止访问运行期资源。 */
     if (s_cias_res.rx_task) { vTaskDelete(s_cias_res.rx_task); s_cias_res.rx_task = NULL; }
     if (s_cias_res.tx_task) { vTaskDelete(s_cias_res.tx_task); s_cias_res.tx_task = NULL; }
+    /* cias_free_resources中的record_deinit此时才释放RX曾直接访问的录音资源。 */
     cias_free_resources();
 }
