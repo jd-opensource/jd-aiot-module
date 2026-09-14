@@ -85,6 +85,14 @@ void joyinside_log_silence_idf_noise(void)
         "transport_ws",
         "websocket_client",
         "HTTP_CLIENT",      /* per-4KB-block DEBUG floods the console during OTA download */
+        /* httpd 每收一帧 WS/HTTP 都打 DEBUG(httpd/httpd_txrx/httpd_parse/httpd_sess/httpd_uri/httpd_ws),
+           录音与播放期间持续刷屏;压到 WARN 后正常握手不再输出,真实错误仍可见。 */
+        "httpd",
+        "httpd_txrx",
+        "httpd_parse",
+        "httpd_sess",
+        "httpd_uri",
+        "httpd_ws",
         "RANDOM",
         "spi_flash",
         "heap_init",
