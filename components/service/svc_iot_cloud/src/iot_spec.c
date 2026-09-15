@@ -362,6 +362,170 @@ static int property_value_set(uint8_t type, const uint8_t *payload, xiot_prop_va
 }
 
 /**
+ * @brief 在剩余长度校验通过后解析一个基础属性值。
+ * @param[in] type MCU 属性值格式。
+ * @param[in] payload 指向属性值正文的载荷。
+ * @param[in] remain 属性值正文剩余字节数。
+ * @param[out] val 解析后的单个属性值。
+ * @param[out] used_len 本次解析消耗的载荷字节数。
+ * @return 解析成功返回 0；类型、长度或内存无效返回 -1。
+ */
+static int property_value_set_bounded(uint8_t type,
+                                      const uint8_t *payload,
+                                      uint16_t remain,
+                                      xiot_prop_val_t *val,
+                                      uint16_t *used_len)
+{
+    /* 输入输出参数无效时拒绝解析。 */
+    if (!payload || !val || !used_len)
+    {
+        return -1;
+    }
+
+    uint16_t required = 0; /* 固定长度类型所需的最小正文字节数。 */
+    /* 按协议类型确定固定长度，字符串单独校验变长正文。 */
+    switch (type)
+    {
+    case UART_XIOT_FORMAT_BOOL:
+    case UART_XIOT_FORMAT_UINT8:
+    case UART_XIOT_FORMAT_INT8:
+        required = 1;
+        break;
+    case UART_XIOT_FORMAT_UINT16:
+    case UART_XIOT_FORMAT_INT16:
+        required = 2;
+        break;
+    case UART_XIOT_FORMAT_UINT32:
+    case UART_XIOT_FORMAT_INT32:
+    case UART_XIOT_FORMAT_FLOAT:
+        required = 4;
+        break;
+    case UART_XIOT_FORMAT_NUMBER:
+        required = 9;
+        break;
+    case UART_XIOT_FORMAT_STRING:
+        /* 字符串至少需要一字节长度，并且剩余载荷必须覆盖完整正文。 */
+        if (remain < 1 || remain < (uint16_t)(1U + payload[0]))
+        {
+            return -1;
+        }
+        break;
+    case UART_XIOT_FORMAT_ARRAY:
+    case UART_XIOT_FORMAT_COMBINATION:
+    default:
+        /* 当前基础值解析器不接收嵌套数组或组合类型。 */
+        return -1;
+    }
+
+    /* 固定长度类型的剩余载荷不足时拒绝解析。 */
+    if (required > 0 && remain < required)
+    {
+        return -1;
+    }
+    return property_value_set(type, payload, val, used_len);
+}
+
+/**
+ * @brief 释放基础属性值持有的动态字符串。
+ * @param[in,out] val 待释放的属性值，可为 NULL。
+ * @return 无。
+ */
+static void property_value_release(xiot_prop_val_t *val)
+{
+    /* 字符串值持有独立动态缓冲区时释放该缓冲区。 */
+    if (val && val->type == XIOT_PROPERTY_TYPE_STRING)
+    {
+        app_mem_free(val->s);
+        val->s = NULL;
+    }
+}
+
+/**
+ * @brief 解析事件或动作参数中的单值及同类型数组。
+ * @param[in] type MCU 参数值格式。
+ * @param[in] payload 指向参数值正文的载荷。
+ * @param[in] remain 参数值正文剩余字节数。
+ * @param[out] out_vals 返回动态值数组。
+ * @param[out] out_val_cnt 返回值数组元素数量。
+ * @param[out] used_len 本次解析消耗的载荷字节数。
+ * @return 解析成功返回 0；类型、长度或内存无效返回 -1。
+ */
+static int property_values_set(uint8_t type,
+                               const uint8_t *payload,
+                               uint16_t remain,
+                               xiot_prop_val_t **out_vals,
+                               int *out_val_cnt,
+                               uint16_t *used_len)
+{
+    /* 输入输出参数无效时拒绝解析。 */
+    if (!payload || !out_vals || !out_val_cnt || !used_len)
+    {
+        return -1;
+    }
+    *out_vals = NULL;
+    *out_val_cnt = 0;
+    *used_len = 0;
+
+    uint8_t count = 1; /* 单值默认只分配一个结果槽位。 */
+    uint8_t element_type = type; /* 单值直接使用外层类型。 */
+    uint16_t offset = 0; /* 数组头或已解析元素占用的字节数。 */
+    /* 数组值必须包含数量和统一元素类型。 */
+    if (type == UART_XIOT_FORMAT_ARRAY)
+    {
+        /* 数组头不完整时无法读取数量和元素类型。 */
+        if (remain < 2)
+        {
+            return -1;
+        }
+        count = payload[0];
+        element_type = payload[1];
+        offset = 2;
+        /* 禁止空数组、嵌套数组、组合数组及明显不完整的数组正文。 */
+        if (count < 1 ||
+            element_type == UART_XIOT_FORMAT_ARRAY ||
+            element_type == UART_XIOT_FORMAT_COMBINATION ||
+            count > (uint16_t)(remain - offset))
+        {
+            return -1;
+        }
+    }
+
+    xiot_prop_val_t *values = app_mem_calloc_psram(count, sizeof(xiot_prop_val_t)); /* 参数值结果数组。 */
+    /* 结果数组分配失败时返回内存错误。 */
+    if (!values)
+    {
+        return -1;
+    }
+
+    /* 逐项解析单值或数组元素正文。 */
+    for (uint8_t i = 0; i < count; i++)
+    {
+        uint16_t item_len = 0; /* 当前元素实际消耗的字节数。 */
+        /* 当前元素解析失败时释放此前已生成的值。 */
+        if (property_value_set_bounded(element_type,
+                                       payload + offset,
+                                       (uint16_t)(remain - offset),
+                                       &values[i],
+                                       &item_len) != 0)
+        {
+            /* 逐项释放已经成功解析的字符串值。 */
+            for (uint8_t j = 0; j < i; j++)
+            {
+                property_value_release(&values[j]);
+            }
+            app_mem_free(values);
+            return -1;
+        }
+        offset += item_len;
+    }
+
+    *out_vals = values;
+    *out_val_cnt = count;
+    *used_len = offset;
+    return 0;
+}
+
+/**
  * @brief 将 xiot 属性值编码为 MCU 线协议载荷。
  * @param[in] val 待编码的 xiot 属性值。
  * @param[out] payload 编码结果输出缓冲区。
@@ -484,6 +648,163 @@ static uint16_t value_to_protocol(const xiot_prop_val_t *val, uint8_t *payload, 
         break;
     default:
         return 0;
+    }
+    return offset;
+}
+
+/**
+ * @brief 将基础 xiot 属性类型映射为数组元素的 MCU 格式。
+ * @param[in] val 待映射的属性值。
+ * @return 支持时返回 MCU 格式；组合值及未知类型返回 -1。
+ */
+static int array_element_format(const xiot_prop_val_t *val)
+{
+    /* 属性值为空时无法映射格式。 */
+    if (!val)
+    {
+        return -1;
+    }
+    /* 按基础属性类型返回对应线协议格式。 */
+    switch (val->type)
+    {
+    case XIOT_PROPERTY_TYPE_BOOL:
+        return UART_XIOT_FORMAT_BOOL;
+    case XIOT_PROPERTY_TYPE_UINT8:
+        return UART_XIOT_FORMAT_UINT8;
+    case XIOT_PROPERTY_TYPE_UINT16:
+        return UART_XIOT_FORMAT_UINT16;
+    case XIOT_PROPERTY_TYPE_UINT32:
+        return UART_XIOT_FORMAT_UINT32;
+    case XIOT_PROPERTY_TYPE_INT8:
+        return UART_XIOT_FORMAT_INT8;
+    case XIOT_PROPERTY_TYPE_INT16:
+        return UART_XIOT_FORMAT_INT16;
+    case XIOT_PROPERTY_TYPE_INT32:
+        return UART_XIOT_FORMAT_INT32;
+    case XIOT_PROPERTY_TYPE_FLOAT:
+    case XIOT_PROPERTY_TYPE_NUMBER:
+        return UART_XIOT_FORMAT_NUMBER;
+    case XIOT_PROPERTY_TYPE_STRING:
+        return UART_XIOT_FORMAT_STRING;
+    default:
+        return -1;
+    }
+}
+
+/**
+ * @brief 编码一个不携带类型字节的数组元素正文。
+ * @param[in] val 待编码的基础属性值。
+ * @param[out] payload 元素正文输出缓冲区。
+ * @param[in] cap 输出缓冲区剩余容量。
+ * @return 编码成功返回正文字节数；类型不支持或容量不足返回 0。
+ */
+static uint16_t array_element_to_protocol(const xiot_prop_val_t *val, uint8_t *payload, uint16_t cap)
+{
+    /* 输入无效时无法编码。 */
+    if (!val || !payload)
+    {
+        return 0;
+    }
+
+    /* 数组字符串沿用来源协议的一字节长度字段。 */
+    if (val->type == XIOT_PROPERTY_TYPE_STRING)
+    {
+        const char *text = val->s ? val->s : ""; /* 空字符串指针按空文本编码。 */
+        size_t text_len = strlen(text); /* 数组字符串元素字节数。 */
+        /* 字符串过长或剩余容量不足时拒绝编码。 */
+        if (text_len > UINT8_MAX || cap < (uint16_t)(1U + text_len))
+        {
+            return 0;
+        }
+        payload[0] = (uint8_t)text_len;
+        /* 非空字符串才复制正文。 */
+        if (text_len > 0)
+        {
+            memcpy(payload + 1, text, text_len);
+        }
+        return (uint16_t)(1U + text_len);
+    }
+
+    uint8_t encoded[10] = {0}; /* 复用单值编码器的短基础值临时载荷。 */
+    uint16_t encoded_len = value_to_protocol(val, encoded, sizeof(encoded)); /* 带类型字节的单值长度。 */
+    int format = array_element_format(val); /* 当前元素预期的 MCU 类型。 */
+    /* 单值编码失败、类型不一致或目标容量不足时拒绝当前元素。 */
+    if (encoded_len <= 1 || format < 0 || encoded[0] != format || cap < (uint16_t)(encoded_len - 1U))
+    {
+        return 0;
+    }
+
+    uint16_t body_len = (uint16_t)(encoded_len - 1U); /* 去掉类型字节后的元素正文长度。 */
+    memcpy(payload, encoded + 1, body_len);
+    return body_len;
+}
+
+/**
+ * @brief 将动作参数的单值或同类型数组编码为 MCU 线协议载荷。
+ * @param[in] vals 待编码的参数值数组。
+ * @param[in] val_cnt 参数值数量。
+ * @param[out] payload 编码结果输出缓冲区。
+ * @param[in] cap 输出缓冲区剩余容量。
+ * @return 编码成功返回写入字节数；参数无效、异构数组或容量不足返回 0。
+ */
+static uint16_t values_to_protocol(const xiot_prop_val_t *vals,
+                                   int val_cnt,
+                                   uint8_t *payload,
+                                   uint16_t cap)
+{
+    /* 输入无效或没有参数值时无法编码。 */
+    if (!vals || !payload || val_cnt < 1)
+    {
+        return 0;
+    }
+    /* 单值保持当前框架原有编码路径。 */
+    if (val_cnt == 1)
+    {
+        return value_to_protocol(&vals[0], payload, cap);
+    }
+    /* 数组数量超过一字节上限时无法编码。 */
+    if (val_cnt > UINT8_MAX)
+    {
+        return 0;
+    }
+
+    int format = array_element_format(&vals[0]); /* 数组统一元素格式。 */
+    /* 首元素类型不支持时无法编码数组。 */
+    if (format < 0)
+    {
+        return 0;
+    }
+    /* 任一元素格式不同都表示异构数组，当前协议不支持。 */
+    for (int i = 1; i < val_cnt; i++)
+    {
+        /* 当前元素格式与首元素不一致时拒绝编码。 */
+        if (array_element_format(&vals[i]) != format)
+        {
+            return 0;
+        }
+    }
+    /* 数组头需要类型、数量和元素类型三个字节。 */
+    if (cap < 3)
+    {
+        return 0;
+    }
+
+    uint16_t offset = 0; /* 当前数组载荷写入偏移。 */
+    payload[offset++] = UART_XIOT_FORMAT_ARRAY;
+    payload[offset++] = (uint8_t)val_cnt;
+    payload[offset++] = (uint8_t)format;
+    /* 逐项编码数组元素正文。 */
+    for (int i = 0; i < val_cnt; i++)
+    {
+        uint16_t item_len = array_element_to_protocol(&vals[i],
+                                                      payload + offset,
+                                                      (uint16_t)(cap - offset)); /* 当前元素正文字节数。 */
+        /* 当前元素无法编码时终止整个数组编码。 */
+        if (item_len == 0)
+        {
+            return 0;
+        }
+        offset += item_len;
     }
     return offset;
 }
@@ -773,12 +1094,17 @@ static void spec_event_notify(const uint8_t *payload, uint16_t payload_len)
         uint8_t type = payload[offset++];
         /* used_len：当前参数值实际消耗的载荷字节数。 */
         uint16_t used_len = 0;
-        arg[i].vals = app_mem_alloc_psram(sizeof(xiot_prop_val_t));
-        arg[i].val_cnt = 1;
-        /* 值对象分配成功时才解析参数值。 */
-        if (arg[i].vals)
+        /* 解析单值或数组参数，失败时仅保留此前完整参数。 */
+        if (property_values_set(type,
+                                &payload[offset],
+                                (uint16_t)(payload_len - offset),
+                                &arg[i].vals,
+                                &arg[i].val_cnt,
+                                &used_len) != 0)
         {
-            property_value_set(type, &payload[offset], &arg[i].vals[0], &used_len);
+            joyinside_log_warn(TAG, "event notify: invalid value at arg %d", i);
+            count = (uint8_t)i;
+            break;
         }
         offset += used_len;
     }
@@ -802,10 +1128,10 @@ static void spec_event_notify(const uint8_t *payload, uint16_t payload_len)
     /* i：当前释放的事件参数下标。 */
     for (int i = 0; i < count; i++)
     {
-        /* 值对象存在、类型为字符串且字符串缓冲区有效时释放字符串内存。 */
-        if (arg[i].vals && arg[i].vals[0].type == XIOT_PROPERTY_TYPE_STRING && arg[i].vals[0].s)
+        /* 逐项释放当前参数数组中的动态字符串。 */
+        for (int j = 0; j < arg[i].val_cnt; j++)
         {
-            app_mem_free(arg[i].vals[0].s);
+            property_value_release(&arg[i].vals[j]);
         }
         app_mem_free(arg[i].vals);
     }
@@ -1648,12 +1974,17 @@ static void invoke_action_rsp_cb(const uint8_t *payload, uint16_t payload_len, v
                 uint8_t type = payload[offset++];
                 /* used_len：当前返回参数值解析消耗的字节数。 */
                 uint16_t used_len = 0;
-                results.action.args[i].val_cnt = 1;
-                results.action.args[i].vals = app_mem_alloc_psram(sizeof(xiot_prop_val_t));
-                /* 当前返回参数值对象分配成功时解析其值载荷。 */
-                if (results.action.args[i].vals)
+                /* 解析单值或数组返回参数，失败时仅保留此前完整参数。 */
+                if (property_values_set(type,
+                                        &payload[offset],
+                                        (uint16_t)(payload_len - offset),
+                                        &results.action.args[i].vals,
+                                        &results.action.args[i].val_cnt,
+                                        &used_len) != 0)
                 {
-                    property_value_set(type, &payload[offset], &results.action.args[i].vals[0], &used_len);
+                    joyinside_log_warn(TAG, "invoke action: invalid value at arg %d", i);
+                    results.action.arg_cnt = i;
+                    break;
                 }
                 offset += used_len;
             }
@@ -1749,7 +2080,10 @@ void iot_spec_invoke_action(const char *id, xiot_query_action_params_t *action_i
         uint16_t saved = offset;
         PAYLOAD_SET_UINT32(payload, offset, action->args[i].info.piid);
         /* n：当前动作参数值编码后写入载荷的字节数。 */
-        uint16_t n = value_to_protocol(action->args[i].vals, &payload[offset], SPEC_PAYLOAD_MAX - offset);
+        uint16_t n = values_to_protocol(action->args[i].vals,
+                                        action->args[i].val_cnt,
+                                        &payload[offset],
+                                        SPEC_PAYLOAD_MAX - offset);
         /* 参数值无法编码或剩余容量不足时回退并停止打包。 */
         if (n == 0)
         {
