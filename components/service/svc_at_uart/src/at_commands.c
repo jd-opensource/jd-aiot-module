@@ -292,6 +292,44 @@ static void identity_rollback(void)
     } while (0)
 
 /**
+ * @brief 仅在设备身份字段变化时写入 NVS。
+ *
+ * @param key 待比较和写入的 NVS 键。
+ * @param value 待写入的字段内容。
+ * @param value_len 字段内容字节数。
+ * @param changed 任一字段发生变化时置为 true。
+ * @return 字段未变化或写入成功返回 ESP_OK；参数或写入失败返回错误码。
+ */
+static esp_err_t identity_write_if_changed(const char *key,
+                                           const void *value,
+                                           int value_len,
+                                           bool *changed)
+{
+    /* 键、值、变化标记或字段长度无效时拒绝处理。 */
+    if (!key || !value || value_len <= 0 || value_len > AT_STR_FIELD_MAX || !changed)
+    {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    uint8_t current[AT_STR_FIELD_MAX] = {0}; /* 当前 NVS 字段内容，用于逐字节比较。 */
+    esp_err_t read_err = dev_info_get(key, (char *)current, value_len); /* 当前字段读取结果。 */
+    bool same = read_err == ESP_OK && memcmp(current, value, (size_t)value_len) == 0; /* 新旧字段是否完全一致。 */
+    /* 字段内容未变化时跳过 NVS 写入。 */
+    if (same)
+    {
+        return ESP_OK;
+    }
+
+    esp_err_t write_err = dev_info_set(key, value, value_len); /* 变化字段写入 NVS 的结果。 */
+    /* 字段成功写入后才标记本轮身份已发生变化。 */
+    if (write_err == ESP_OK)
+    {
+        *changed = true;
+    }
+    return write_err;
+}
+
+/**
  * @brief 解析并持久化设备身份信息。
  *
  * @param payload 设备身份协议载荷。
@@ -306,6 +344,8 @@ static void handle_write_pid(const uint8_t *payload, uint16_t len)
     char *scratch = NULL;
     /** 记录请求载荷当前解析偏移。 */
     uint16_t off = 0;
+    /** 标记至少一个身份字段与 NVS 当前值不同。 */
+    bool identity_changed = false;
 
     /* 请求载荷指针为空时无法解析身份字段。 */
     if (!payload)
@@ -397,22 +437,20 @@ static void handle_write_pid(const uint8_t *payload, uint16_t len)
         0
     };
     snprintf(appid_str, sizeof(appid_str), "%d", (int)appid);
-    /* 任一身份字段持久化失败时将整体处理标记为失败：
-     * - PID 写入必须成功；
-     * - AppID 写入必须成功；
-     * - 授权标识写入必须成功；
-     * - 授权密钥写入必须成功；
-     * - 厂商标识写入必须成功；
-     * - 功能版本写入必须成功；
-     * - 型号标识写入必须成功。
-     */
-    if (dev_info_set(KV_DEV_PID, &pid, sizeof(pid)) != ESP_OK ||
-        dev_info_set(KV_JOYINSIDE_APPID, appid_str, (int)strlen(appid_str)) != ESP_OK ||
-        dev_info_set(KV_JOYINSIDE_AK_ID, akid, akid_len) != ESP_OK ||
-        dev_info_set(KV_JOYINSIDE_AK_SECRET, aksec, aksec_len) != ESP_OK ||
-        dev_info_set(KV_JOYINSIDE_VENDORID, vendor, vendor_len) != ESP_OK ||
-        dev_info_set(KV_DEV_FEATURE_VERSION, &feature_ver, sizeof(feature_ver)) != ESP_OK ||
-        dev_info_set(KV_DEV_MODEL_ID, &model_id, sizeof(model_id)) != ESP_OK)
+    /* 逐项比较身份字段，仅将变化值写入 NVS；任一写入失败则整体回滚。 */
+    if (identity_write_if_changed(KV_DEV_PID, &pid, sizeof(pid), &identity_changed) != ESP_OK ||
+        identity_write_if_changed(KV_JOYINSIDE_APPID,
+                                  appid_str,
+                                  (int)strlen(appid_str),
+                                  &identity_changed) != ESP_OK ||
+        identity_write_if_changed(KV_JOYINSIDE_AK_ID, akid, akid_len, &identity_changed) != ESP_OK ||
+        identity_write_if_changed(KV_JOYINSIDE_AK_SECRET, aksec, aksec_len, &identity_changed) != ESP_OK ||
+        identity_write_if_changed(KV_JOYINSIDE_VENDORID, vendor, vendor_len, &identity_changed) != ESP_OK ||
+        identity_write_if_changed(KV_DEV_FEATURE_VERSION,
+                                  &feature_ver,
+                                  sizeof(feature_ver),
+                                  &identity_changed) != ESP_OK ||
+        identity_write_if_changed(KV_DEV_MODEL_ID, &model_id, sizeof(model_id), &identity_changed) != ESP_OK)
     {
         joyinside_log_err(TAG, "Write PID failed: persisting identity keys");
         status = AT_STATUS_FAIL;
@@ -424,7 +462,11 @@ out:
     {
         identity_rollback();
     }
-    app_event_post(APP_EVT_INFO_CHECK);
+    /* 字段实际变化或失败回滚删除身份后，重新评估资料并切换联网流程。 */
+    if (identity_changed || status == AT_STATUS_FAIL)
+    {
+        app_event_post(APP_EVT_INFO_CHECK);
+    }
     drv_at_uart_raw_send(AT_CMD_WRITE_PID_RSP, &status, 1);
     /* 已分配临时字符串缓冲区时释放内存。 */
     if (scratch)
