@@ -8,17 +8,18 @@
 #include "esp_err.h"
 
 #ifdef __cplusplus
-extern "C" {
+extern "C"
+{
 #endif
 
-/**
- * @brief 创建 Opus 上行发送任务
- *
- * @note 任务运行期间再次调用将返回 ESP_ERR_INVALID_STATE。
- *
- * @return ESP_OK、ESP_ERR_INVALID_STATE、ESP_ERR_NO_MEM 或任务创建错误码
- */
-esp_err_t ai_uplink_init(void);
+  /**
+   * @brief 创建 Opus 上行发送任务
+   *
+   * @note 任务运行期间再次调用将返回 ESP_ERR_INVALID_STATE。
+   *
+   * @return ESP_OK、ESP_ERR_INVALID_STATE、ESP_ERR_NO_MEM 或任务创建错误码
+   */
+  esp_err_t ai_uplink_init(void);
 
 #ifdef __cplusplus
 }

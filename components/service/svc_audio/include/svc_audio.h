@@ -8,7 +8,8 @@
 #include "app_service.h"
 
 #ifdef __cplusplus
-extern "C" {
+extern "C"
+{
 #endif
 
 /**

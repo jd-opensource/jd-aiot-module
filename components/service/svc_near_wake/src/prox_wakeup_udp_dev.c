@@ -10,31 +10,53 @@
 #include "joyinside_mutex.h"
 #include "prox_wakeup_udp_dev.h"
 
+/* 当前模块的日志标签。 */
 static const char *TAG = "pw_udp_dev";
 
+/* 保护邻近设备链表并发访问的互斥锁。 */
 static joyinside_mutex_t *dev_mutex;
+/* 邻近 UDP 设备链表的头指针。 */
 static prox_wakeup_udp_dev_t *prox_udp_dev_list;
 
-/* 将设备追加到邻近设备链表。 */
+/**
+ * @brief 将设备追加到邻近设备链表。
+ *
+ * @param dev 待追加的设备节点。
+ */
 static inline void append_prox_dev(prox_wakeup_udp_dev_t *dev)
 {
     LL_APPEND(prox_udp_dev_list, dev);
 }
 
-/* 按 IP 地址查找已缓存设备。 */
+/**
+ * @brief 按 IP 地址查找已缓存设备。
+ *
+ * @param ip_addr 待查找的设备 IP 地址。
+ * @return 匹配的设备节点；未找到时返回 NULL。
+ */
 static inline prox_wakeup_udp_dev_t *find_prox_dev(const char *ip_addr)
 {
-    prox_wakeup_udp_dev_t *dev, *tmp;
+    /* 当前遍历到的设备节点。 */
+    prox_wakeup_udp_dev_t *dev,
+                          /* 安全遍历链表时暂存的下一设备节点。 */
+                          *tmp;
+
     LL_FOREACH_SAFE(prox_udp_dev_list, dev, tmp)
     {
-        if (strcmp(dev->ip_addr, ip_addr) == 0) {
+        /* 当前节点的 IP 与目标 IP 相同时返回该节点。 */
+        if (strcmp(dev->ip_addr, ip_addr) == 0)
+        {
             return dev;
         }
     }
     return NULL;
 }
 
-/* 从链表移除并释放设备。 */
+/**
+ * @brief 从链表移除并释放设备。
+ *
+ * @param dev 待移除并释放的设备节点。
+ */
 static inline void del_prox_dev(prox_wakeup_udp_dev_t *dev)
 {
     LL_DELETE(prox_udp_dev_list, dev);
@@ -42,30 +64,47 @@ static inline void del_prox_dev(prox_wakeup_udp_dev_t *dev)
     free(dev);
 }
 
-/* 新增或更新 UDP 邻近设备。 */
+/**
+ * @brief 新增或更新 UDP 邻近设备。
+ *
+ * @param ip_addr 设备的 IP 地址。
+ * @param priority 设备的唤醒优先级。
+ * @param rms 设备的唤醒音量值。
+ * @return 新增或更新的设备节点；IP 地址为空或内存分配失败时返回 NULL。
+ */
 prox_wakeup_udp_dev_t *prox_wakeup_udp_dev_add(const char *ip_addr, uint8_t priority, int32_t rms)
 {
+    /* 保存新增或已存在的目标设备节点。 */
     prox_wakeup_udp_dev_t *dev = NULL;
 
     joyinside_mutex_lock(dev_mutex);
 
+    /* 记录 IP 地址长度，用于校验和分配存储空间。 */
     uint8_t len = strlen(ip_addr);
-    if (len == 0) {
+    /* IP 地址为空时终止新增或更新。 */
+    if (len == 0)
+    {
         joyinside_log_err(TAG, "invalid ip addr\n");
         goto exit;
     }
 
     dev = find_prox_dev(ip_addr);
-    if (!dev) {
+    /* 未缓存该 IP 对应的设备时创建新节点。 */
+    if (!dev)
+    {
         dev = malloc(sizeof(prox_wakeup_udp_dev_t));
-        if (!dev) {
+        /* 设备节点内存分配失败时终止新增。 */
+        if (!dev)
+        {
             joyinside_log_err(TAG, "malloc prox udp dev failed\n");
             goto exit;
         }
         memset(dev, 0, sizeof(prox_wakeup_udp_dev_t));
 
         dev->ip_addr = (char *)malloc(len + 1);
-        if (!dev->ip_addr) {
+        /* IP 地址内存分配失败时释放节点并终止新增。 */
+        if (!dev->ip_addr)
+        {
             free(dev);
             dev = NULL;
             joyinside_log_err(TAG, "malloc ip addr failed\n");
@@ -86,12 +125,21 @@ exit:
     return dev;
 }
 
-/* 加锁遍历 UDP 邻近设备。 */
+/**
+ * @brief 加锁遍历 UDP 邻近设备。
+ *
+ * @param func 逐个处理设备节点的回调函数。
+ * @param arg 传递给回调函数的用户参数。
+ */
 void prox_wakeup_udp_dev_foreach(void (*func)(prox_wakeup_udp_dev_t *dev, void *arg), void *arg)
 {
     joyinside_mutex_lock(dev_mutex);
 
-    prox_wakeup_udp_dev_t *dev, *tmp;
+    /* 当前遍历到的设备节点。 */
+    prox_wakeup_udp_dev_t *dev,
+                          /* 安全遍历链表时暂存的下一设备节点。 */
+                          *tmp;
+
     LL_FOREACH_SAFE(prox_udp_dev_list, dev, tmp)
     {
         func(dev, arg);
@@ -100,12 +148,18 @@ void prox_wakeup_udp_dev_foreach(void (*func)(prox_wakeup_udp_dev_t *dev, void *
     joyinside_mutex_unlock(dev_mutex);
 }
 
-/* 加锁删除全部 UDP 邻近设备。 */
+/**
+ * @brief 加锁删除全部 UDP 邻近设备。
+ */
 void prox_wakeup_udp_dev_del_all(void)
 {
     joyinside_mutex_lock(dev_mutex);
 
-    prox_wakeup_udp_dev_t *dev, *tmp;
+    /* 当前待删除的设备节点。 */
+    prox_wakeup_udp_dev_t *dev,
+                          /* 安全遍历链表时暂存的下一设备节点。 */
+                          *tmp;
+
     LL_FOREACH_SAFE(prox_udp_dev_list, dev, tmp)
     {
         joyinside_log_debug(TAG, "del wakeup udp dev, ip_addr:%s\n", dev->ip_addr);
@@ -116,13 +170,20 @@ void prox_wakeup_udp_dev_del_all(void)
     joyinside_mutex_unlock(dev_mutex);
 }
 
-/* 加锁统计 UDP 邻近设备数量。 */
+/**
+ * @brief 加锁统计 UDP 邻近设备数量。
+ *
+ * @return 当前缓存的邻近设备数量。
+ */
 int prox_wakeup_udp_dev_get_cnt(void)
 {
     joyinside_mutex_lock(dev_mutex);
 
+    /* 保存链表中的设备节点数量。 */
     int count = 0;
+    /* 供链表计数宏遍历使用的设备节点指针。 */
     prox_wakeup_udp_dev_t *dev;
+
     LL_COUNT(prox_udp_dev_list, dev, count);
 
     joyinside_mutex_unlock(dev_mutex);
@@ -130,21 +191,33 @@ int prox_wakeup_udp_dev_get_cnt(void)
     return count;
 }
 
-/* 创建 UDP 设备表互斥锁。 */
+/**
+ * @brief 创建 UDP 设备表互斥锁。
+ *
+ * @return 初始化成功返回 0；互斥锁创建失败返回 -1。
+ */
 int prox_wakeup_udp_dev_init(void)
 {
     dev_mutex = joyinside_mutex_create();
-    if (!dev_mutex) {
+    /* 互斥锁创建失败时报告初始化失败。 */
+    if (!dev_mutex)
+    {
         joyinside_log_err(TAG, "Create dev muetx failed.\n");
         return -1;
     }
     return 0;
 }
 
-/* 清空设备并销毁互斥锁。 */
+/**
+ * @brief 清空设备并销毁互斥锁。
+ *
+ * @return 始终返回 0。
+ */
 int prox_wakeup_udp_dev_deinit(void)
 {
-    if (dev_mutex) {
+    /* 互斥锁已创建时清空设备表并释放锁资源。 */
+    if (dev_mutex)
+    {
         prox_wakeup_udp_dev_del_all();
         joyinside_mutex_destroy(dev_mutex);
         dev_mutex = NULL;

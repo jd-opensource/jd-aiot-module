@@ -11,7 +11,8 @@
 #include "esp_err.h"
 
 #ifdef __cplusplus
-extern "C" {
+extern "C"
+{
 #endif
 
 /**
@@ -29,6 +30,12 @@ esp_err_t ai_book_start(const char *id, const char *chapter_id,
 
 /**
  * @brief 仅缓存章节参数，不启动播放
+ * @param[in] id           必填的 bookId
+ * @param[in] chapter_id   必填的 chapterId
+ * @param[in] audio_url    必填的章节 MP3 URL
+ * @param[in] include_tts  章节前是否包含前导 TTS
+ * @param[in] duration_s   章节时长（秒）；小于等于 0 时按未知时长处理
+ * @return 成功返回 ESP_OK；参数为空返回 ESP_ERR_INVALID_ARG；延迟初始化失败返回 ESP_FAIL
  * @note 云端命令应优先调用 ai_book_start。
  */
 esp_err_t ai_book_set_params(const char *id, const char *chapter_id,
@@ -59,12 +66,13 @@ esp_err_t ai_book_abort(void);
 /**
  * @brief 查询是否存在唤醒时保存的待续播上下文
  * @note 调用 ai_book_resume 消费该上下文，或调用播放/停播接口清除该上下文。
- * @return 存在待续播上下文时返回 true
+ * @return 存在待续播上下文时返回 true，否则返回 false
  */
 bool ai_book_has_resume_pending(void);
 
 /**
  * @brief 处理有声书播放期间的唤醒词打断
+ * @return 无返回值
  * @note 必须在 drv_us673_play_reset() 前调用，确保续播断点有效；
  *       中止下载并保存续播上下文，不触碰已被唤醒接管的播放通道。
  */
@@ -79,24 +87,27 @@ esp_err_t ai_book_resume(void);
 
 /**
  * @brief 查询当前书流轮次是否仍持有共享播放器
- * @return 正文播放或 EOF 后排空期间仍持有播放器时返回 true
+ * @return 正文播放或 EOF 后排空期间仍持有播放器时返回 true，否则返回 false
  */
 bool ai_book_body_is_streaming(void);
 
 /**
  * @brief 通知有声书任务已收到云端 TTS 二进制帧
+ * @return 无返回值
  * @note 由 WebSocket 二进制帧处理流程调用，用于放行 includeTTS 播放轮次。
  */
 void ai_book_on_tts_audio(void);
 
 /**
  * @brief 通知有声书任务 US673 已完成播放
+ * @return 无返回值
  * @note 仅唤醒播放任务，播放轮次收尾仍由 svc_ai_cloud 执行。
  */
 void ai_book_on_reply_finished(void);
 
 /**
  * @brief 通知有声书任务 US673 已丢失播放器状态
+ * @return 无返回值
  */
 void ai_book_on_us673_restart(void);
 

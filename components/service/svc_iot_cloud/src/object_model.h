@@ -1,7 +1,4 @@
-/*
- * object_model.h — 京东 xiot 物模型服务、属性、动作及事件标识映射。
- * siid/piid/aiid/eiid 数值是与京东云通信的线协议约定。
- */
+/* 京东 xiot 物模型标识映射。 */
 
 #ifndef __OBJECT_MODEL_H__
 #define __OBJECT_MODEL_H__
@@ -10,7 +7,6 @@
 #define AC_PROP_FIRM                (1)
 #define AC_PROP_OEM                 (2)
 #define AC_PROP_HW_VERSION          (3)
-
 
 #define AC_SRV_WIFI_CONNECTIVITY    (3)
 #define AC_PIID_IPV4_ADDR           (1)
@@ -37,7 +33,9 @@
 #define XIOT_PIID_VAL                   (3)
 #define XIOT_PIID_COUNTDOWN             (4)
 
-typedef enum {
+/* 普通定时器属性标识。 */
+typedef enum
+{
     XIOT_PIID_TIMER_1 = 10,
     XIOT_PIID_TIMER_2,
     XIOT_PIID_TIMER_3,
@@ -64,6 +62,7 @@ typedef enum {
     XIOT_PIID_TIMER_24,
     XIOT_PIID_TIMER_MAX
 } XIOT_PIID_TIMER_t;
+
 #define XIOT_PIID_COUNTDOWN_TIMER       (100)
 #define TIMER_COMBINATION_TIME          (0)
 #define TIMER_COMBINATION_SWITCH        (1)
@@ -76,13 +75,11 @@ typedef enum {
 #define AC_PIID_FIRMWARE_TYPE_MODEL_STRING "Firmware"
 #define XIOT_PIID_MCU_FIRMWARE_TYPE_MODEL_STRING    "MCU-Firmware"
 
-
 #define AC_AIID_OTA_ACTION          (1)
 #define AC_AIID_OTA_GET_FIRM        (2)
 #define AC_EIID_OTA_SUCCESS         (1)
 #define AC_EIID_OTA_FAIL            (2)
 #define AC_EIID_OTA_PROGRESS        (3)
-
 
 #define AC_SRV_SPEAKER              (129)
 #define AC_PIID_VOLUNE              (1)

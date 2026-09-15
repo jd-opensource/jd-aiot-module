@@ -1,6 +1,6 @@
 /*
- * 对话/音频联动 AT 桥接层。管理轮次开启标记、字幕转发和
- * 入站对话命令处理；详见 ai_dialogue.h。
+ * 对话与音频联动 AT 桥接实现：维护轮次状态和字幕门，统一结束会话，
+ * 并在 AT RX 任务中处理模组发来的对话控制命令。
  */
 
 #include "ai_dialogue.h"
@@ -19,157 +19,251 @@
 #include "svc_dev_info.h"
 #include "at_cmd_ids.h"
 
+/* 对话桥接模块写入日志时使用的标签。 */
 static const char *TAG = "ai_dialogue";
 
-/* WRITE_DIALOGUE_STATUS 载荷（uart_chat_status_t）：OVER=0，START=1。 */
-#define AT_CHAT_OVER   0
-#define AT_CHAT_START  1
+/* WRITE_DIALOGUE_STATUS 载荷值：0 表示对话结束。 */
+#define AT_CHAT_OVER 0
+/* WRITE_DIALOGUE_STATUS 载荷值：1 表示对话开始。 */
+#define AT_CHAT_START 1
 
-/* 单帧字幕分块上限：不得超过 AT_UART_PAYLOAD_MAX，否则整帧会被丢弃。 */
-#define AT_SUBTITLE_CHUNK  AT_UART_PAYLOAD_MAX
+/* 单帧字幕的最大字节数，避免超过 AT 层载荷上限。 */
+#define AT_SUBTITLE_CHUNK AT_UART_PAYLOAD_MAX
 
-/* 轮次开启标记和字幕门跨任务无锁访问，状态检查、写入及 AT 入队并非原子操作；
-   调用方应避免并发切换。 */
+/* 标记当前对话轮次是否开启，供会话控制与状态查询跨任务读取。 */
 static volatile bool s_in_chat;
+/* 标记是否允许向模组转发 TTS 与 ASR 字幕。 */
 static volatile bool s_tts_forward;
 
+/**
+ * @brief 更新对话轮次状态，并在状态发生变化时通知模组。
+ * @param[in] active true 表示开启轮次，false 表示结束轮次。
+ * @return 无返回值。
+ */
 void ai_dialogue_set_active(bool active)
 {
-    /* 状态变化时更新会话标记并通知模组。 */
-    if (s_in_chat == active) {
-        return;   /* 无变化时不重复上报 WRITE_DIALOGUE_STATUS */
+    /* 当前状态已经等于目标状态时无需重复发送状态通知。 */
+    if (s_in_chat == active)
+    {
+        return; /* 保持既有状态，不重复上报 WRITE_DIALOGUE_STATUS。 */
     }
+
     s_in_chat = active;
+    /* 保存本次发送给模组的对话状态载荷值。 */
     uint8_t status = active ? AT_CHAT_START : AT_CHAT_OVER;
     drv_at_uart_raw_send(AT_CMD_WRITE_DIALOGUE_STATUS, &status, 1);
 }
 
+/**
+ * @brief 查询当前对话轮次是否开启。
+ * @return 轮次已开启时返回 true，否则返回 false。
+ */
 bool ai_dialogue_is_active(void)
 {
-    /* 返回当前对话活动状态。 */
     return s_in_chat;
 }
 
+/**
+ * @brief 结束当前对话轮次并复位音频、会话和计时状态。
+ * @param[in] send_interrupt true 表示向云端发送打断消息，false 表示跳过发送。
+ * @return 无返回值。
+ */
 void ai_dialogue_end_session(bool send_interrupt)
 {
-    /* 中止有声书并关闭音频上行。 */
     ai_book_abort();
     drv_us673_set_chat_active(false);
     drv_us673_mic_stop();
     ai_session_clear_ready();
-    /* 关闭下行门，丢弃已结束轮次的迟到消息。 */
     ai_session_set_chat_exited(true);
-    if (send_interrupt) {
+
+    /* 调用方要求通知云端时发送 CLIENT_INTERRUPT。 */
+    if (send_interrupt)
+    {
         ai_outbound_send_interrupt();
     }
-    /* 通知会话结束并复位编解码和计时状态。 */
+
     ai_dialogue_set_active(false);
     drv_us673_encode_reset();
     drv_us673_play_reset();
     ai_chat_timer_stop();
 }
 
+/**
+ * @brief 更新字幕转发开关，并将兼容格式的开关值写入持久化配置。
+ * @param[in] enable true 表示允许转发字幕，false 表示禁止转发。
+ * @return 无返回值。
+ */
 void ai_dialogue_set_tts_forward(bool enable)
 {
-    /* 更新字幕转发门并持久化兼容格式。 */
     s_tts_forward = enable;
+    /* 保存写入持久化配置的一字节字幕开关值。 */
     uint8_t v = enable ? 1 : 0;
     dev_info_set(KV_AUDIO_TTS_ENABLE, &v, sizeof(v));
 }
 
+/**
+ * @brief 从持久化配置恢复字幕转发开关。
+ * @return 无返回值；配置不存在或读取失败时保持默认关闭状态。
+ */
 void ai_dialogue_init(void)
 {
-    /* 从持久化配置恢复字幕转发门。 */
+    /* 接收持久化配置中的一字节字幕开关值。 */
     uint8_t v = 0;
-    if (dev_info_get(KV_AUDIO_TTS_ENABLE, (char *)&v, sizeof(v)) == ESP_OK) {
+
+    /* 成功读到开关值时才用其真假语义更新字幕转发门。 */
+    if (dev_info_get(KV_AUDIO_TTS_ENABLE, (char *)&v, sizeof(v)) == ESP_OK)
+    {
         s_tts_forward = v ? true : false;
     }
 }
 
+/**
+ * @brief 校验字幕转发条件，并按 AT 单帧载荷上限分块发送文本。
+ * @param[in] cmd 本次字幕使用的 AT 命令字。
+ * @param[in] text 待发送文本的起始地址。
+ * @param[in] len 待发送文本的总字节数。
+ * @return 无返回值；转发关闭、地址为空或长度无效时不发送。
+ */
 static void subtitle_send(uint16_t cmd, const char *text, int len)
 {
-    /* 校验字幕门和文本。 */
-    if (!s_tts_forward || !text || len <= 0) {
+    /* 不允许转发、文本地址为空或文本长度非正时均不能发送字幕。 */
+    if (!s_tts_forward || !text || len <= 0)
+    {
         return;
     }
-    /* 按 AT 载荷上限分块发送。 */
-    for (int off = 0; off < len; off += AT_SUBTITLE_CHUNK) {
+
+    /* off 记录当前字幕分块相对文本起始地址的字节偏移。 */
+    for (int off = 0; off < len; off += AT_SUBTITLE_CHUNK)
+    {
+        /* chunk 保存当前分块尚可发送的字节数。 */
         int chunk = len - off;
-        if (chunk > AT_SUBTITLE_CHUNK) {
+
+        /* 剩余文本超过单帧上限时仅发送一个最大载荷分块。 */
+        if (chunk > AT_SUBTITLE_CHUNK)
+        {
             chunk = AT_SUBTITLE_CHUNK;
         }
+
         drv_at_uart_raw_send(cmd, (const uint8_t *)(text + off), (uint16_t)chunk);
     }
 }
 
+/**
+ * @brief 将 TTS 文本按字幕帧转发给模组。
+ * @param[in] text 待转发的 TTS 文本起始地址。
+ * @param[in] len 待转发文本的字节数。
+ * @return 无返回值。
+ */
 void ai_dialogue_forward_tts(const char *text, int len)
 {
-    /* 转发 TTS 字幕。 */
     subtitle_send(AT_CMD_TTS_SENTENCE, text, len);
 }
 
+/**
+ * @brief 将 ASR 文本按字幕帧转发给模组。
+ * @param[in] text 待转发的 ASR 文本起始地址。
+ * @param[in] len 待转发文本的字节数。
+ * @return 无返回值。
+ */
 void ai_dialogue_forward_asr(const char *text, int len)
 {
-    /* 转发 ASR 文本。 */
     subtitle_send(AT_CMD_ASR_TEXT, text, len);
 }
 
-/* ── 入站命令处理器（AT RX 任务）──────────────────────────────────── */
-
+/**
+ * @brief 应答模组的麦克风使能请求，并在状态变化时更新本地唤醒开关。
+ * @param[in] payload 麦克风使能载荷起始地址，首字节非零表示启用。
+ * @param[in] len 麦克风使能载荷的字节数。
+ * @return 无返回值。
+ */
 static void handle_mic_enable(const uint8_t *payload, uint16_t len)
 {
-    /* 先应答，再校验使能参数。 */
     drv_at_uart_raw_send(AT_CMD_MIC_ENABLE_RSP, NULL, 0);
-    if (!payload || len < 1) {
+
+    /* 载荷地址为空或不足一个字节时无法读取麦克风使能值。 */
+    if (!payload || len < 1)
+    {
         joyinside_log_warn(TAG, "MIC_ENABLE: empty payload");
         return;
     }
-    /* 仅在状态变化时更新本地唤醒开关。 */
+
+    /* 保存命令首字节转换得到的本地唤醒目标状态。 */
     bool enable = payload[0] ? true : false;
-    if (enable == drv_us673_get_wake_enable()) {
+
+    /* 目标状态与当前唤醒开关相同时无需重复写入驱动。 */
+    if (enable == drv_us673_get_wake_enable())
+    {
         return;
     }
+
     drv_us673_set_wake_enable(enable);
     joyinside_log_info(TAG, "MIC_ENABLE: audio_enable=%d", (int)enable);
 }
 
+/**
+ * @brief 校验文本转语音请求，打断当前回复后请求云端播报，并返回执行状态。
+ * @param[in] payload UTF-8 文本载荷起始地址。
+ * @param[in] len UTF-8 文本载荷的字节数。
+ * @return 无返回值；执行结果通过 TEXT2SPEECH_RSP 状态字节返回给模组。
+ */
 static void handle_text_to_speech(const uint8_t *payload, uint16_t len)
 {
-    /* 校验文本并返回参数错误。 */
+    /* 保存返回给模组的处理状态，0 表示成功，1 表示失败。 */
     uint8_t status = 0;
-    if (!payload || len == 0) {
+
+    /* 文本地址为空或文本长度为零时请求参数无效。 */
+    if (!payload || len == 0)
+    {
         status = 1;
         drv_at_uart_raw_send(AT_CMD_TEXT2SPEECH_RSP, &status, 1);
         return;
     }
-    /* 打断当前回复并清空播放器。 */
+
     ai_outbound_send_interrupt();
     drv_us673_play_reset();
 
-    /* 复制为字符串并请求云端播报。 */
+    /* 指向为云端播报请求分配的以空字符结尾的临时文本。 */
     char *str = (char *)app_mem_alloc_psram((size_t)len + 1);
-    if (!str) {
+
+    /* 临时文本分配失败时无法向云端提交播报请求。 */
+    if (!str)
+    {
         joyinside_log_err(TAG, "TEXT2SPEECH: OOM (%u B)", (unsigned)len + 1);
         status = 1;
         drv_at_uart_raw_send(AT_CMD_TEXT2SPEECH_RSP, &status, 1);
         return;
     }
+
     memcpy(str, payload, len);
     str[len] = '\0';
-    if (ai_outbound_text_to_speech(str) != ESP_OK) {
+
+    /* 云端文本转语音请求返回非成功码时向模组报告执行失败。 */
+    if (ai_outbound_text_to_speech(str) != ESP_OK)
+    {
         status = 1;
     }
-    /* 释放临时文本并返回处理结果。 */
+
     app_mem_free(str);
     drv_at_uart_raw_send(AT_CMD_TEXT2SPEECH_RSP, &status, 1);
 }
 
+/**
+ * @brief 在 AT RX 任务中按命令字分派入站对话控制帧并发送对应响应。
+ * @param[in] action_id 入站 AT 命令字。
+ * @param[in] payload 入站命令载荷起始地址，命令无载荷时可为 NULL。
+ * @param[in] len 入站命令载荷的字节数。
+ * @param[in] ctx 注册处理器时附带的上下文，本实现不使用。
+ * @return 无返回值。
+ */
 void ai_dialogue_on_at_frame(uint16_t action_id, const uint8_t *payload, uint16_t len, void *ctx)
 {
-    /* 按命令字分派对话控制请求。 */
     (void)ctx;
-    switch (action_id) {
-    case AT_CMD_DIALOGUE_STATUS_REQ: {
+
+    switch (action_id)
+    {
+    case AT_CMD_DIALOGUE_STATUS_REQ:
+    {
+        /* 保存返回给模组的当前对话轮次状态值。 */
         uint8_t s = s_in_chat ? 1 : 0;
         drv_at_uart_raw_send(AT_CMD_DIALOGUE_STATUS_RSP, &s, 1);
         break;
@@ -182,14 +276,17 @@ void ai_dialogue_on_at_frame(uint16_t action_id, const uint8_t *payload, uint16_
         handle_mic_enable(payload, len);
         break;
     case AT_CMD_AUDIO_STOP_REQ:
-        /* 模组请求停止时结束会话并应答。 */
-        if (s_in_chat) {
+        /* 当前轮次仍开启时执行完整会话收尾；已结束时只需返回停止响应。 */
+        if (s_in_chat)
+        {
             ai_dialogue_end_session(true);
         }
         drv_at_uart_raw_send(AT_CMD_AUDIO_STOP_RSP, NULL, 0);
         break;
     case AT_CMD_TTS_ENABLE_REQ:
-        if (payload && len >= 1) {
+        /* 载荷地址有效且至少包含一个字节时才更新字幕转发开关。 */
+        if (payload && len >= 1)
+        {
             ai_dialogue_set_tts_forward(payload[0] ? true : false);
             joyinside_log_info(TAG, "TTS_ENABLE: subtitle forward=%d", (int)(payload[0] ? 1 : 0));
         }
@@ -199,7 +296,6 @@ void ai_dialogue_on_at_frame(uint16_t action_id, const uint8_t *payload, uint16_
         handle_text_to_speech(payload, len);
         break;
     default:
-        /* 未识别命令仅记录告警。 */
         joyinside_log_warn(TAG, "Unhandled dialogue command 0x%04X", action_id);
         break;
     }

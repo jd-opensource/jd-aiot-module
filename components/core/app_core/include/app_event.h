@@ -14,13 +14,15 @@
 #include "joyinside_err.h"
 
 #ifdef __cplusplus
-extern "C" {
+extern "C"
+{
 #endif
 
 /**
  * @brief 应用事件类型，0 保留为未设置
  */
-typedef enum {
+typedef enum
+{
     APP_EVT_NONE = 0,             /*!< 保留值，不发布 */
 
     /* 启动与配网 */
@@ -87,7 +89,8 @@ typedef enum {
  *        负载位于 @c data 内联区或 @c heap 指向的事件总线持有的堆块中；
  *        整个生命周期均由事件总线管理，传给处理函数的指针仅在调用期间有效。
  */
-typedef struct {
+typedef struct
+{
     app_event_id_t id;    /*!< 已发布的主题 */
     size_t         len;   /*!< 负载字节数（0 表示无负载） */
     void          *heap;  /*!< 内部字段：非 NULL 时指向事件总线持有的堆负载，否则负载内联 */
@@ -97,6 +100,7 @@ typedef struct {
 /**
  * @brief 获取事件负载指针，不区分内联或堆存储
  *
+ * @param[in] evt 待读取负载的事件
  * @return 指向 @p evt->len 字节负载的指针；无负载时返回 NULL
  */
 static inline const void *app_event_payload(const app_event_t *evt)
@@ -107,8 +111,8 @@ static inline const void *app_event_payload(const app_event_t *evt)
 /**
  * @brief 事件处理函数；在派发任务中调用，不得阻塞
  *
- * @param[in]  evt  已派发事件；指针仅在本次调用期间有效
- * @param[in]  ctx  订阅时提供的上下文
+ * @param[in] evt 已派发事件；指针仅在本次调用期间有效
+ * @param[in] ctx 订阅时提供的上下文
  */
 typedef void (*app_event_handler_t)(const app_event_t *evt, void *ctx);
 
@@ -116,7 +120,6 @@ typedef void (*app_event_handler_t)(const app_event_t *evt, void *ctx);
  * @brief 初始化事件总线（队列和派发状态）；仅调用一次
  *
  * @note 不创建任务；派发通过调用方任务中的 app_event_run() 执行。
- *
  * @return ESP_OK；队列分配失败时返回 ESP_ERR_NO_MEM
  */
 esp_err_t app_event_init(void);
@@ -124,10 +127,9 @@ esp_err_t app_event_init(void);
 /**
  * @brief 订阅主题；相同的 (id, handler, ctx) 不重复操作
  *
- * @param[in]  id       主题（0 < id < APP_EVT_MAX）
- * @param[in]  handler  回调；必须非 NULL 且不得阻塞
- * @param[in]  ctx      回传给处理函数的不透明上下文
- *
+ * @param[in] id 主题（0 < id < APP_EVT_MAX）
+ * @param[in] handler 回调；必须非 NULL 且不得阻塞
+ * @param[in] ctx 回传给处理函数的不透明上下文
  * @return ESP_OK、ESP_ERR_INVALID_ARG 或 JOYINSIDE_ERR_REGISTRY_FULL
  */
 esp_err_t app_event_subscribe(app_event_id_t id, app_event_handler_t handler, void *ctx);
@@ -135,8 +137,10 @@ esp_err_t app_event_subscribe(app_event_id_t id, app_event_handler_t handler, vo
 /**
  * @brief 移除订阅，必须匹配订阅时的三元组
  *
+ * @param[in] id 主题（0 < id < APP_EVT_MAX）
+ * @param[in] handler 订阅时使用的回调
+ * @param[in] ctx 订阅时使用的上下文
  * @note 从下一个派发事件起生效；用于低功耗关机路径。
- *
  * @return ESP_OK、ESP_ERR_INVALID_ARG 或 ESP_ERR_NOT_FOUND
  */
 esp_err_t app_event_unsubscribe(app_event_id_t id, app_event_handler_t handler, void *ctx);
@@ -144,6 +148,7 @@ esp_err_t app_event_unsubscribe(app_event_id_t id, app_event_handler_t handler, 
 /**
  * @brief 非阻塞发布无负载主题
  *
+ * @param[in] id 主题（0 < id < APP_EVT_MAX）
  * @return ESP_OK、ESP_ERR_INVALID_ARG；队列已满并丢弃事件时返回 ESP_ERR_NO_MEM
  */
 esp_err_t app_event_post(app_event_id_t id);
@@ -151,15 +156,17 @@ esp_err_t app_event_post(app_event_id_t id);
 /**
  * @brief 发布带负载主题；始终复制负载，所有权仍归调用方
  *
- * @param[in]  id    主题（0 < id < APP_EVT_MAX）
- * @param[in]  data  待复制负载；@p len 为 0 时可为 NULL
- * @param[in]  len   负载长度（0 <= len <= APP_EVENT_PAYLOAD_HEAP_MAX）
+ * @param[in] id 主题（0 < id < APP_EVT_MAX）
+ * @param[in] data 待复制负载；@p len 为 0 时可为 NULL
+ * @param[in] len 负载长度（0 <= len <= APP_EVENT_PAYLOAD_HEAP_MAX）
  * @return ESP_OK、ESP_ERR_INVALID_ARG 或 ESP_ERR_NO_MEM（堆分配失败或队列已满，事件被丢弃）
  */
 esp_err_t app_event_post_data(app_event_id_t id, const void *data, size_t len);
 
 /**
  * @brief 在调用方任务中运行永久阻塞的派发循环
+ *
+ * @return 无返回值
  */
 void app_event_run(void);
 

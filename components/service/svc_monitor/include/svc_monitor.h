@@ -9,11 +9,14 @@
 #include "app_service.h"
 
 #ifdef __cplusplus
-extern "C" {
+extern "C"
+{
 #endif
 
 /**
  * @brief 获取资源监控服务描述符，生命周期遵循 app_service.h。
+ *
+ * @return 资源监控服务描述符。
  */
 const app_service_t *svc_monitor_service(void);
 

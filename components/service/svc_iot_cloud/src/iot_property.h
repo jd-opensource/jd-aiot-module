@@ -7,15 +7,17 @@
 #pragma once
 
 #ifdef __cplusplus
-extern "C" {
+extern "C"
+{
 #endif
 
-/**
- * @brief 向 xiot 云端上报本设备的模块属性。
- * @note 可由 xcp_client 消息分派任务或属性上报定时器回调调用；客户端或 DID 不可用时不执行。
- * @param[in] client xcp_client 句柄
- */
-void iot_property_module_notify(void *client);
+    /**
+     * @brief 向 xiot 云端上报本设备的模块属性。
+     * @note 可由 xcp_client 消息分派任务或属性上报定时器回调调用；客户端或 DID 不可用时不执行。
+     * @param[in] client xcp_client 句柄
+     * @return 无。
+     */
+    void iot_property_module_notify(void *client);
 
 #ifdef __cplusplus
 }

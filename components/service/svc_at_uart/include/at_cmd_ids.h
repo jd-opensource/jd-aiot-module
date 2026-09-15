@@ -8,7 +8,8 @@
 #include <stdint.h>
 
 #ifdef __cplusplus
-extern "C" {
+extern "C"
+{
 #endif
 
 /* ── 0x01xx：身份、状态读取及主动通知 ──────────────────────────────────── */

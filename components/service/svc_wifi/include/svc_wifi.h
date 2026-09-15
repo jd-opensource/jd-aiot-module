@@ -9,11 +9,14 @@
 #include "app_service.h"
 
 #ifdef __cplusplus
-extern "C" {
+extern "C"
+{
 #endif
 
 /**
  * @brief 获取用于注册的 Wi-Fi 服务生命周期描述符。
+ *
+ * @return Wi-Fi 服务生命周期描述符的只读地址。
  */
 const app_service_t *svc_wifi_service(void);
 

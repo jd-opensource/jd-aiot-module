@@ -11,7 +11,7 @@
  */
 #include "drv_us673.h"
 
-static const char *TAG = "us673_play";
+static const char *TAG = "us673_play"; /* 播放模块日志标签 */
 
 #include <string.h>
 
@@ -29,31 +29,34 @@ static const char *TAG = "us673_play";
 #include "app_task.h"
 #include "app_task_prio.h"
 
-typedef enum {
-    PLAY_IDLE = 0,                       /* 播放器空闲，当前没有下行音源 */
-    PLAY_CLOUD,                          /* 正在播放云端 TTS 或有声书流 */
-    PLAY_PROMPT,                         /* 正在播放本地提示音 */
-    PLAY_TEST,                           /* 正在播放声学测试PCM */
-    PLAY_TEST_STOPPING,                  /* 测试播放已有唯一结束确认在途，等待0x020D完成STOP */
+typedef enum
+{
+    PLAY_IDLE = 0,      /* 播放器空闲，当前没有下行音源 */
+    PLAY_CLOUD,         /* 正在播放云端 TTS 或有声书流 */
+    PLAY_PROMPT,        /* 正在播放本地提示音 */
+    PLAY_TEST,          /* 正在播放声学测试PCM */
+    PLAY_TEST_STOPPING, /* 测试播放已有唯一结束确认在途，等待0x020D完成STOP */
 } play_state_t;
 
 /* 播放引擎消息类型；所有状态变化均在 play_engine 任务中串行处理。 */
-enum {
-    PM_GET = 1,                          /* US673 请求下一块播放数据 */
-    PM_TTS_END,                          /* US673 确认当前播放已经结束 */
-    PM_FEED,                             /* 向播放环写入一块有界音频数据 */
-    PM_CTRL,                             /* 执行一项 PC_* 播放控制 */
-    PM_PROMPT,                           /* 提交一项本地提示音请求 */
+enum
+{
+    PM_GET = 1, /* US673 请求下一块播放数据 */
+    PM_TTS_END, /* US673 确认当前播放已经结束 */
+    PM_FEED,    /* 向播放环写入一块有界音频数据 */
+    PM_CTRL,    /* 执行一项 PC_* 播放控制 */
+    PM_PROMPT,  /* 提交一项本地提示音请求 */
 };
 /* 播放消息同时承载控制面和有界数据面。数据固定内嵌在队列项中，生产者返回后不再
  * 依赖原始缓冲区生命周期；代价是队列占用较大，但可避免跨任务悬空指针。 */
-typedef struct {
-    uint8_t type;                          /* PM_* 消息类型 */
-    uint16_t len;                          /* data 有效长度 */
-    uint16_t ctrl;                         /* PC_* 控制码或数据标志 */
-    uint32_t arg;                          /* 控制参数或代际 */
-    uint32_t sync_id;                      /* 同步控制请求序号 */
-    uint8_t data[PLAY_DATA_MAX_LEN];       /* 播放数据或提示音请求 */
+typedef struct
+{
+    uint8_t type;                    /* PM_* 消息类型 */
+    uint16_t len;                    /* data 有效长度 */
+    uint16_t ctrl;                   /* PC_* 控制码或数据标志 */
+    uint32_t arg;                    /* 控制参数或代际 */
+    uint32_t sync_id;                /* 同步控制请求序号 */
+    uint8_t data[PLAY_DATA_MAX_LEN]; /* 播放数据或提示音请求 */
 } play_msg_t;
 #define PLAY_MSG_QUEUE_LEN 16             /* 播放引擎队列最多缓存的消息数 */
 #define PLAY_FEED_BOOK     0x01           /* PM_FEED 数据来自有声书 */
@@ -64,62 +67,90 @@ typedef struct {
  * 服务下载任务通过 control_lock 串行发同步控制，request/ack 防止超时后的旧完成误配新请求。 */
 static struct
 {
-    SemaphoreHandle_t done;             /* 播放任务完成同步控制后释放 */
-    SemaphoreHandle_t control_lock;     /* 串行化启动、停止和本地复位调用 */
-    volatile esp_err_t result;          /* 已确认控制操作的执行结果 */
-    volatile bool active;               /* 测试播放生命周期只读快照 */
-    volatile uint32_t request;          /* 最近提交的同步请求序号 */
-    volatile uint32_t ack;              /* 最近完成的同步请求序号 */
-    uint32_t stop_request;              /* 停止态等待的请求序号 */
+    SemaphoreHandle_t done;         /* 播放任务完成同步控制后释放 */
+    SemaphoreHandle_t control_lock; /* 串行化启动、停止和本地复位调用 */
+    volatile esp_err_t result;      /* 已确认控制操作的执行结果 */
+    volatile bool active;           /* 测试播放生命周期只读快照 */
+    volatile uint32_t request;      /* 最近提交的同步请求序号 */
+    volatile uint32_t ack;          /* 最近完成的同步请求序号 */
+    uint32_t stop_request;          /* 停止态等待的请求序号 */
 } s_test_play;
 
-/* 按指定等待时间构造并投递一条播放引擎消息。 */
-static bool engine_post_wait(uint8_t type, uint16_t ctrl, uint32_t arg,
-                              const uint8_t *data, uint16_t len, TickType_t wait_ticks);
-/* 非阻塞地构造并投递一条播放引擎消息。 */
-static bool engine_post(uint8_t type, uint16_t ctrl, uint32_t arg,
-                         const uint8_t *data, uint16_t len);
+/**
+ * @brief 按指定等待时间构造并投递一条播放引擎消息。
+ * @param type 播放消息类型。
+ * @param ctrl 播放控制码或数据来源标志。
+ * @param arg 控制参数或所有权代次。
+ * @param data 待复制的消息载荷地址，可为空。
+ * @param len 消息载荷字节数。
+ * @param wait_ticks 队列投递的最长等待节拍数。
+ * @return true 表示消息已入队，false 表示队列不可用或投递失败。
+ */
+static bool engine_post_wait(uint8_t type,
+                             uint16_t ctrl,
+                             uint32_t arg,
+                             const uint8_t *data,
+                             uint16_t len,
+                             TickType_t wait_ticks);
+/**
+ * @brief 非阻塞地构造并投递一条播放引擎消息。
+ * @param type 播放消息类型。
+ * @param ctrl 播放控制码或数据来源标志。
+ * @param arg 控制参数或所有权代次。
+ * @param data 待复制的消息载荷地址，可为空。
+ * @param len 消息载荷字节数。
+ * @return true 表示消息立即入队，false 表示队列不可用或已满。
+ */
+static bool
+engine_post(uint8_t type, uint16_t ctrl, uint32_t arg, const uint8_t *data, uint16_t len);
 /**
  * @brief 响应 US673 的 0x020A GET 请求，并在发送成功后推进读游标。
  * @return true 表示已发送数据或结束帧，false 表示本次没有完成响应。
  */
 static bool play_serve_get_locked(void);
 
-
-static struct {
-    QueueHandle_t msg_queue;            /* 播放事件队列 */
-    volatile play_state_t state;        /* 当前播放来源 */
-    volatile uint32_t owner_gen;        /* 播放器所有者代际 */
-    bool started;                       /* 已发送启动命令 */
-    volatile uint32_t round_gen;        /* 当前轮次代际 */
-    struct {
-        uint8_t *buf;                   /* 播放环形缓冲 */
-        int head;                       /* 写入位置 */
-        int tail;                       /* 读取位置 */
-        volatile int used;              /* 已缓存字节数 */
+static struct
+{
+    QueueHandle_t msg_queue;     /* 播放事件队列 */
+    volatile play_state_t state; /* 当前播放来源 */
+    volatile uint32_t owner_gen; /* 播放器所有者代际 */
+    bool started;                /* 已发送启动命令 */
+    volatile uint32_t round_gen; /* 当前轮次代际 */
+    struct
+    {
+        uint8_t *buf;      /* 播放环形缓冲 */
+        int head;          /* 写入位置 */
+        int tail;          /* 读取位置 */
+        volatile int used; /* 已缓存字节数 */
     } ring;
-    uint8_t *send_scratch;              /* 单次CIAS响应缓冲 */
-    TaskHandle_t task;                  /* 唯一播放引擎任务 */
-    struct {
-        int in;                         /* 本轮写入字节数 */
-        int out;                        /* 本轮发送字节数 */
-        int drops;                      /* 本轮丢弃字节数 */
+    uint8_t *send_scratch; /* 单次CIAS响应缓冲 */
+    TaskHandle_t task;     /* 唯一播放引擎任务 */
+    struct
+    {
+        int in;    /* 本轮写入字节数 */
+        int out;   /* 本轮发送字节数 */
+        int drops; /* 本轮丢弃字节数 */
     } stat;
-    struct {
-        int no_ack;                     /* 连续确认超时次数 */
-        bool reported;                  /* 已上报卡死 */
+    struct
+    {
+        int no_ack;    /* 连续确认超时次数 */
+        bool reported; /* 已上报卡死 */
     } hang;
-    esp_timer_handle_t drain_wdt;       /* 云播放排空定时器 */
-    esp_timer_handle_t prebuf_timer;    /* 书流预缓冲定时器 */
-    struct {
-        bool tts_done;                  /* TTS数据已写完 */
-        bool end_sent;                  /* 已发送播放结束 */
-        bool parked_get;                /* 暂存GET请求 */
-        bool hd_block;                  /* 半双工禁止上行 */
+    esp_timer_handle_t drain_wdt;    /* 云播放排空定时器 */
+    esp_timer_handle_t prebuf_timer; /* 书流预缓冲定时器 */
+    struct
+    {
+        bool tts_done;   /* TTS数据已写完 */
+        bool end_sent;   /* 已发送播放结束 */
+        bool parked_get; /* 暂存GET请求 */
+        bool hd_block;   /* 半双工禁止上行 */
     } stream;
-} s_play;
+} s_play; /* 播放引擎唯一共享上下文 */
 
-/* 返回当前播放器所有权代次，供带代次保护的 CIAS 控制帧使用。 */
+/**
+ * @brief 返回当前播放器所有权代次，供带代次保护的 CIAS 控制帧使用。
+ * @return 当前播放器所有权代次。
+ */
 uint32_t play_owner_generation(void)
 {
     return s_play.owner_gen;
@@ -127,8 +158,10 @@ uint32_t play_owner_generation(void)
 
 /* ── 环形缓冲区（播放引擎串行访问；工厂模式路径由工厂锁保护）── */
 
-
-/* 清空播放环的读写游标，不释放底层 PSRAM。 */
+/**
+ * @brief 清空播放环的读写游标，不释放底层 PSRAM。
+ * @return 无返回值。
+ */
 static void play_ring_reset(void)
 {
 
@@ -137,23 +170,34 @@ static void play_ring_reset(void)
     s_play.ring.used = 0;
 }
 
-/* 将数据追加到播放环；容量不足时先丢弃最旧数据，为新数据腾出空间。 */
+/**
+ * @brief 将数据追加到播放环；容量不足时先丢弃最旧数据，为新数据腾出空间。
+ * @param data 待追加的音频数据地址。
+ * @param len 待追加的音频数据字节数。
+ * @return 无返回值。
+ */
 static void play_ring_write(const uint8_t *data, int len)
 {
 
     /* 阶段一：若空间不足，移动读游标丢弃最旧字节并累计溢出次数。 */
-    if (s_play.ring.used + len > PLAY_RING_BUF_SIZE) {
-        int discard = s_play.ring.used + len - PLAY_RING_BUF_SIZE;
+    if (s_play.ring.used + len > PLAY_RING_BUF_SIZE)
+    {
+        int discard = s_play.ring.used + len - PLAY_RING_BUF_SIZE; /* 为新数据腾出的字节数 */
         s_play.ring.tail = (s_play.ring.tail + discard) % PLAY_RING_BUF_SIZE;
         s_play.ring.used -= discard;
         s_play.stat.drops++;
         joyinside_log_warn(TAG, "Play ring overflow, discarded %d bytes", discard);
     }
     /* 阶段二：按环尾边界分一段或两段复制新数据。 */
-    int first = PLAY_RING_BUF_SIZE - s_play.ring.head;
-    if (first >= len) {
+    int first = PLAY_RING_BUF_SIZE - s_play.ring.head; /* 写游标至环尾的连续空间 */
+    /* 条件：写游标后的连续空间足以容纳全部数据。 */
+    if (first >= len)
+    {
         memcpy(s_play.ring.buf + s_play.ring.head, data, len);
-    } else {
+    }
+    /* 否则：连续空间不足，数据需要跨越环尾分两段写入。 */
+    else
+    {
         memcpy(s_play.ring.buf + s_play.ring.head, data, first);
         memcpy(s_play.ring.buf, data + first, len - first);
     }
@@ -162,18 +206,30 @@ static void play_ring_write(const uint8_t *data, int len)
     s_play.ring.used += len;
 }
 
-/* 在当前读游标之前插入数据；空间不足时保持播放环不变。 */
+/**
+ * @brief 在当前读游标之前插入数据；空间不足时保持播放环不变。
+ * @param data 待前插的音频数据地址。
+ * @param len 待前插的音频数据字节数。
+ * @return true 表示前插成功，false 表示参数或容量不足。
+ */
 static bool play_ring_prepend(const uint8_t *data, int len)
 {
 
-    if (len <= 0 || s_play.ring.used + len > PLAY_RING_BUF_SIZE) {
+    /* 条件一：前插长度非正；条件二：前插后播放环容量不足。 */
+    if (len <= 0 || s_play.ring.used + len > PLAY_RING_BUF_SIZE)
+    {
         return false;
     }
-    int tail = (s_play.ring.tail - len + PLAY_RING_BUF_SIZE) % PLAY_RING_BUF_SIZE;
-    int first = PLAY_RING_BUF_SIZE - tail;
-    if (first >= len) {
+    int tail = (s_play.ring.tail - len + PLAY_RING_BUF_SIZE) % PLAY_RING_BUF_SIZE; /* 前插后的读游标 */
+    int first = PLAY_RING_BUF_SIZE - tail; /* 新读游标至环尾的连续空间 */
+    /* 条件：新读游标后的连续空间足以容纳全部前插数据。 */
+    if (first >= len)
+    {
         memcpy(s_play.ring.buf + tail, data, len);
-    } else {
+    }
+    /* 否则：前插数据跨越环尾，需要分两段复制。 */
+    else
+    {
         memcpy(s_play.ring.buf + tail, data, first);
         memcpy(s_play.ring.buf, data + first, len - first);
     }
@@ -182,115 +238,180 @@ static bool play_ring_prepend(const uint8_t *data, int len)
     return true;
 }
 
-/* 从播放环头部复制至多 max_len 字节，但不移动读游标。 */
+/**
+ * @brief 从播放环头部复制至多 max_len 字节，但不移动读游标。
+ * @param buf 接收环头数据的缓冲区。
+ * @param max_len 允许复制的最大字节数。
+ * @return 实际复制的字节数。
+ */
 static int play_ring_peek(uint8_t *buf, int max_len)
 {
 
-    if (s_play.ring.used == 0) {
+    /* 条件：播放环为空，没有可预览数据。 */
+    if (s_play.ring.used == 0)
+    {
         return 0;
     }
-    int read_len = s_play.ring.used > max_len ? max_len : s_play.ring.used;
-    int first = PLAY_RING_BUF_SIZE - s_play.ring.tail;
-    if (first >= read_len) {
+    int read_len = s_play.ring.used > max_len ? max_len : s_play.ring.used; /* 本次实际预览字节数 */
+    int first = PLAY_RING_BUF_SIZE - s_play.ring.tail; /* 读游标至环尾的连续数据长度 */
+    /* 条件：读游标后的连续数据足以满足本次预览长度。 */
+    if (first >= read_len)
+    {
         memcpy(buf, s_play.ring.buf + s_play.ring.tail, read_len);
-    } else {
+    }
+    /* 否则：待读数据跨越环尾，需要分两段复制。 */
+    else
+    {
         memcpy(buf, s_play.ring.buf + s_play.ring.tail, first);
         memcpy(buf + first, s_play.ring.buf, read_len - first);
     }
     return read_len;
 }
 
-/* 从播放环头部丢弃指定字节，并把长度限制在当前有效数据范围内。 */
+/**
+ * @brief 从播放环头部丢弃指定字节，并把长度限制在当前有效数据范围内。
+ * @param len 请求丢弃的字节数。
+ * @return 无返回值。
+ */
 static void play_ring_drop(int len)
 {
 
-    if (len > s_play.ring.used) {
+    /* 条件：请求丢弃长度超过当前有效数据量。 */
+    if (len > s_play.ring.used)
+    {
         len = s_play.ring.used;
     }
     s_play.ring.tail = (s_play.ring.tail + len) % PLAY_RING_BUF_SIZE;
     s_play.ring.used -= len;
 }
 
-/* 累计播放确认超时；达到阈值时只上报一次播放器卡死。 */
+/**
+ * @brief 累计播放确认超时；达到阈值时只上报一次播放器卡死。
+ * @param what 用于日志说明超时操作的文本。
+ * @return 无返回值。
+ */
 static void play_ack_timeout_bump(const char *what)
 {
 
-    int n = ++s_play.hang.no_ack;
-    bool report = n >= CODEC_HANG_TIMEOUTS && !s_play.hang.reported;
-    if (report) {
+    int n = ++s_play.hang.no_ack; /* 更新后的连续确认超时次数 */
+    bool report = n >= CODEC_HANG_TIMEOUTS && !s_play.hang.reported; /* 本次是否首次达到上报阈值 */
+    /* 条件：本次首次达到连续超时上报阈值。 */
+    if (report)
+    {
         s_play.hang.reported = true;
     }
     joyinside_log_warn(TAG, "%s (no-ack=%d)", what, n);
-    if (report) {
-        joyinside_log_err(TAG, "US673 play engine unresponsive: %d consecutive play-acks lost, presumed hung",
-                 CODEC_HANG_TIMEOUTS);
+    /* 条件：本次首次达到连续超时上报阈值。 */
+    if (report)
+    {
+        joyinside_log_err(
+            TAG,
+            "US673 play engine unresponsive: %d consecutive play-acks lost, presumed hung",
+            CODEC_HANG_TIMEOUTS);
     }
 }
 
-/* 在播放空闲且回复数据结束时解除半双工上行门控。 */
+/**
+ * @brief 在播放空闲且回复数据结束时解除半双工上行门控。
+ * @return 无返回值。
+ */
 static void cloud_try_release_uplink(void)
 {
 
-    if (s_play.state == PLAY_IDLE && (s_play.stream.tts_done || us673_book_eof()) && s_play.stream.hd_block) {
+    /* 条件一：播放器空闲；条件二：TTS 或书流已结束；条件三：上行仍被阻塞。 */
+    if (s_play.state == PLAY_IDLE && (s_play.stream.tts_done || us673_book_eof()) &&
+        s_play.stream.hd_block)
+    {
         s_play.stream.hd_block = false;
         joyinside_log_info(TAG, "Uplink block cleared: reply done and playback idle");
     }
 }
 
-/* 重新启动云播放排空看门狗。 */
+/**
+ * @brief 重新启动云播放排空看门狗。
+ * @return 无返回值。
+ */
 static void drain_wdt_arm_locked(void)
 {
 
-    if (!s_play.drain_wdt) {
+    /* 条件：排空看门狗尚未创建。 */
+    if (!s_play.drain_wdt)
+    {
         return;
     }
     esp_timer_stop(s_play.drain_wdt);
     esp_timer_start_once(s_play.drain_wdt, CLOUD_DRAIN_WDT_US);
 }
 
-/* 停止云播放排空看门狗。 */
+/**
+ * @brief 停止云播放排空看门狗。
+ * @return 无返回值。
+ */
 static void drain_wdt_disarm(void)
 {
 
-    if (s_play.drain_wdt) {
+    /* 条件：排空看门狗已创建。 */
+    if (s_play.drain_wdt)
+    {
         esp_timer_stop(s_play.drain_wdt);
     }
 }
 
-/* 停止书流预缓冲或播放发送重试定时器。 */
+/**
+ * @brief 停止书流预缓冲或播放发送重试定时器。
+ * @return 无返回值。
+ */
 static void prebuf_timer_disarm_locked(void)
 {
 
-    if (s_play.prebuf_timer) {
+    /* 条件：预缓冲定时器已创建。 */
+    if (s_play.prebuf_timer)
+    {
         esp_timer_stop(s_play.prebuf_timer);
     }
 }
 
-/* 启动书流预缓冲最长等待定时器。 */
+/**
+ * @brief 启动书流预缓冲最长等待定时器。
+ * @return 无返回值。
+ */
 static void prebuf_timer_arm_locked(void)
 {
 
-    if (!s_play.prebuf_timer) {
+    /* 条件：预缓冲定时器尚未创建。 */
+    if (!s_play.prebuf_timer)
+    {
         return;
     }
     esp_timer_stop(s_play.prebuf_timer);
-    if (esp_timer_start_once(s_play.prebuf_timer, CIAS_BOOK_PREBUF_MAX_HOLD_US) != ESP_OK) {
+    /* 条件：预缓冲最长等待定时器启动失败。 */
+    if (esp_timer_start_once(s_play.prebuf_timer, CIAS_BOOK_PREBUF_MAX_HOLD_US) != ESP_OK)
+    {
         joyinside_log_warn(TAG, "Audiobook prebuffer timer start failed");
     }
 }
 
-/* 短延时后重新投递 GET，用于 TX 队列拥塞后的发送重试。 */
+/**
+ * @brief 短延时后重新投递 GET，用于 TX 队列拥塞后的发送重试。
+ * @return 无返回值。
+ */
 static void play_retry_arm_locked(void)
 {
 
-    if (!s_play.prebuf_timer) {
+    /* 条件：复用的预缓冲定时器尚未创建。 */
+    if (!s_play.prebuf_timer)
+    {
         return;
     }
     esp_timer_stop(s_play.prebuf_timer);
     esp_timer_start_once(s_play.prebuf_timer, 200 * 1000);
 }
 
-/* 定时器回调只投递 GET，实际状态处理仍由播放任务执行。 */
+/**
+ * @brief 定时器回调只投递 GET，实际状态处理仍由播放任务执行。
+ * @param arg 定时器回调上下文，本函数不使用。
+ * @return 无返回值。
+ */
 static void prebuf_timer_cb(void *arg)
 {
 
@@ -298,18 +419,26 @@ static void prebuf_timer_cb(void *arg)
     engine_post(PM_GET, 0, 0, NULL, 0);
 }
 
-/* 查询半双工回复阶段是否仍禁止普通麦克风上行。 */
+/**
+ * @brief 查询半双工回复阶段是否仍禁止普通麦克风上行。
+ * @return true 表示禁止普通麦克风上行，false 表示允许上行。
+ */
 bool play_uplink_blocked(void)
 {
     return s_play.stream.hd_block;
 }
 
-/* 记录一项待响应的 GET，并立即尝试按当前播放源供数。 */
+/**
+ * @brief 记录一项待响应的 GET，并立即尝试按当前播放源供数。
+ * @return 无返回值。
+ */
 static void play_on_get_locked(void)
 {
 
     s_play.stream.parked_get = true;
-    if (s_play.state == PLAY_IDLE && !factory_audio_active()) {
+    /* 条件一：共享播放器空闲；条件二：产测音频未占用播放通道。 */
+    if (s_play.state == PLAY_IDLE && !factory_audio_active())
+    {
         joyinside_log_warn(TAG, "RX GET landed in IDLE (parked, not dropped)");
     }
     play_serve_get_locked();
@@ -326,25 +455,32 @@ static bool play_serve_get_locked(void)
 {
 
     /* 阶段一：没有待处理 GET 时不产生任何下行帧。 */
-    if (!s_play.stream.parked_get) {
+    /* 条件：当前没有暂存的 GET 请求。 */
+    if (!s_play.stream.parked_get)
+    {
         return false;
     }
 
     /* 阶段二：产测音源优先占用下行通道；回环读取播放环，音调模式即时生成 PCM。 */
-    if (factory_audio_loopback()) {
-        int n = play_ring_peek(s_play.send_scratch, CIAS_MAX_DATA_LEN);
-        if (n > 0 && cias_send(BYLE_CODEC_PLAY_DATA_RECV, MP3_FILL, n,
-                               s_play.send_scratch, NULL)) {
+    /* 条件：产测音频当前处于回环模式。 */
+    if (factory_audio_loopback())
+    {
+        int n = play_ring_peek(s_play.send_scratch, CIAS_MAX_DATA_LEN); /* 本次回环可发送字节数 */
+        /* 条件一：回环数据非空；条件二：该数据帧成功进入 CIAS TX 队列。 */
+        if (n > 0 && cias_send(BYLE_CODEC_PLAY_DATA_RECV, MP3_FILL, n, s_play.send_scratch, NULL))
+        {
             play_ring_drop(n);
             s_play.stream.parked_get = false;
             return true;
         }
         return false;
     }
-    if (factory_audio_active()) {
-        int n = factory_audio_fill_pcm(s_play.send_scratch, CIAS_MAX_DATA_LEN);
-        if (!cias_send(BYLE_CODEC_PLAY_DATA_RECV, MP3_FILL, n,
-                       s_play.send_scratch, NULL)) {
+    /* 条件：产测音源正在占用下行通道。 */
+    if (factory_audio_active())
+    {
+        int n = factory_audio_fill_pcm(s_play.send_scratch, CIAS_MAX_DATA_LEN); /* 本次生成的产测 PCM 字节数 */
+        if (!cias_send(BYLE_CODEC_PLAY_DATA_RECV, MP3_FILL, n, s_play.send_scratch, NULL))
+        {
             return false;
         }
         s_play.stream.parked_get = false;
@@ -352,14 +488,16 @@ static bool play_serve_get_locked(void)
     }
 
     /* 阶段三：提示音状态机负责自己的分块和结束帧。 */
-    if (us673_prompt_active()) {
+    /* 条件：提示音正在占用播放通道。 */
+    if (us673_prompt_active())
+    {
         return us673_prompt_on_get();
     }
     /* 阶段四：云流和书流先满足预缓冲，再决定发送数据、发送 END 或登记欠载。 */
-    int req = CIAS_MAX_DATA_LEN;
-    int send_len = 0;
-    bool send_end = false;
-    bool ring_data = false;
+    int req = CIAS_MAX_DATA_LEN; /* 单次 GET 允许发送的最大字节数 */
+    int send_len = 0; /* 本次选定的数据帧长度 */
+    bool send_end = false; /* 本次是否应发送结束帧 */
+    bool ring_data = false; /* 待发数据是否来自共享播放环 */
     /* PLAY_TEST 与云播放共用 US673 的 GET 拉取协议，但只消费本地 WAV PCM 环；
      * finish 仅置 tts_done，必须等环空后再发唯一 DATA_END。 */
     /* 条件：当前播放源为声学测试 PCM。 */
@@ -380,25 +518,37 @@ static bool play_serve_get_locked(void)
     /* 条件：当前播放源为云端 TTS 或有声书。 */
     else if (s_play.state == PLAY_CLOUD)
     {
-        if (drv_us673_is_book() && us673_book_prebuffer_hold(s_play.ring.used)) {
+        /* 条件一：当前为有声书；条件二：现有数据量仍需继续预缓冲。 */
+        if (drv_us673_is_book() && us673_book_prebuffer_hold(s_play.ring.used))
+        {
             return false;
         }
         send_len = play_ring_peek(s_play.send_scratch, req);
-        if (send_len > 0) {
+        /* 条件：播放环中存在可发送的云流或书流数据。 */
+        if (send_len > 0)
+        {
             ring_data = true;
-
-        } else if (!s_play.stream.end_sent &&
-                   (drv_us673_is_book() ? us673_book_eof() : s_play.stream.tts_done)) {
+        }
+        /* 否则若条件一：尚未发送结束帧；条件二：书流已到 EOF 或普通 TTS 已写完。 */
+        else if (!s_play.stream.end_sent &&
+                 (drv_us673_is_book() ? us673_book_eof() : s_play.stream.tts_done))
+        {
             send_end = true;
-        } else {
+        }
+        /* 否则：当前既无可发数据，也不满足发送结束帧条件。 */
+        else
+        {
             us673_book_on_empty();
         }
     }
     /* 阶段五：先发送选定帧，成功后再提交环形缓冲游标和统计。 */
-    bool served = false;
-    if (send_len > 0) {
-        if (cias_send(BYLE_CODEC_PLAY_DATA_RECV, MP3_FILL, send_len,
-                      s_play.send_scratch, NULL)) {
+    bool served = false; /* 本次 GET 是否已完成响应 */
+    /* 条件：本次已选出非空播放数据。 */
+    if (send_len > 0)
+    {
+        /* 条件：选定的数据帧成功进入 CIAS TX 队列。 */
+        if (cias_send(BYLE_CODEC_PLAY_DATA_RECV, MP3_FILL, send_len, s_play.send_scratch, NULL))
+        {
             /* 条件：本帧数据来自共享播放环，需要提交读游标和统计。 */
             if (ring_data)
             {
@@ -415,8 +565,12 @@ static bool play_serve_get_locked(void)
         }
     }
     /* 阶段六：本轮数据确已结束且播放环为空时，发送唯一的 END 帧并启动排空看门狗。 */
-    if (send_end) {
-        if (cias_send(BYLE_CODEC_PLAY_DATA_END, DEF_FILL, 0, NULL, NULL)) {
+    /* 条件：当前播放源满足发送唯一结束帧的条件。 */
+    if (send_end)
+    {
+        /* 条件：播放结束帧成功进入 CIAS TX 队列。 */
+        if (cias_send(BYLE_CODEC_PLAY_DATA_END, DEF_FILL, 0, NULL, NULL))
+        {
             /* 条件一：云播放正在结束；条件二：声学测试播放正在结束。 */
             if (s_play.state == PLAY_CLOUD || s_play.state == PLAY_TEST)
             {
@@ -427,37 +581,54 @@ static bool play_serve_get_locked(void)
             served = true;
         }
     }
-    if (!served && s_play.stream.parked_get && (send_len > 0 || send_end)) {
+    /* 条件一：本次未响应；条件二：GET 仍待处理；条件三：已有数据帧或结束帧待重试。 */
+    if (!served && s_play.stream.parked_get && (send_len > 0 || send_end))
+    {
         play_retry_arm_locked();
     }
     return served;
 }
 
-
-/* 在播放任务上下文接收一块云流或书流数据，并推进起播与供数状态。 */
+/**
+ * @brief 在播放任务上下文接收一块云流或书流数据，并推进起播与供数状态。
+ * @param data 待写入的云流或书流数据地址。
+ * @param len 待写入的数据字节数。
+ * @param require_book 是否要求当前播放源为有声书。
+ * @return 无返回值。
+ */
 static void play_data_write(const uint8_t *data, int len, bool require_book)
 {
 
     /* 阶段一：校验播放资源、数据长度、OTA 状态和书流所有权。 */
-    if (!s_play.ring.buf || len <= 0 || len > PLAY_DATA_MAX_LEN) {
+    /* 条件一：播放环未分配；条件二：数据长度非正；条件三：长度超过单条消息容量。 */
+    if (!s_play.ring.buf || len <= 0 || len > PLAY_DATA_MAX_LEN)
+    {
 
         return;
     }
 
-    if (drv_us673_is_ota_running()) {
+    /* 条件：OTA 正在独占设备，拒绝处理播放数据。 */
+    if (drv_us673_is_ota_running())
+    {
         return;
     }
-    if (require_book && !drv_us673_is_book()) {
+    /* 条件一：本数据要求书流所有权；条件二：当前并非有声书模式。 */
+    if (require_book && !drv_us673_is_book())
+    {
         return;
     }
 
     /* 阶段二：提示音占用期间缓存后续音频，并记录提示音结束后的续播需求。 */
-    if (us673_prompt_active()) {
+    /* 条件：提示音正在占用播放通道。 */
+    if (us673_prompt_active())
+    {
         s_play.round_gen = s_play.owner_gen;
         play_ring_write(data, len);
         s_play.stat.in += len;
 
-        if (!require_book) {
+        /* 条件：提示音期间到达的是普通云流而非书流数据。 */
+        if (!require_book)
+        {
             us673_prompt_mark_follow_feed();
         }
         return;
@@ -465,15 +636,21 @@ static void play_data_write(const uint8_t *data, int len, bool require_book)
 
     /* 阶段三：进入云播放态；若旧 END 已发送，则重新打开当前数据流。 */
     s_play.state = PLAY_CLOUD;
-    if (s_play.stream.end_sent) {
+    /* 条件：旧播放轮次已经发送过结束帧。 */
+    if (s_play.stream.end_sent)
+    {
         s_play.stream.end_sent = false;
         s_play.stream.tts_done = false;
         us673_book_on_stream_reopened();
         drain_wdt_disarm();
     }
     /* 阶段四：首次数据到达时请求 US673 启动解码并锁定本轮所有权代次。 */
-    if (!s_play.started) {
-        if (cias_send(BYLE_CODEC_NET_PLAY_START_CODEC, DEF_FILL, 0, NULL, NULL)) {
+    /* 条件：当前播放轮次尚未发送启动命令。 */
+    if (!s_play.started)
+    {
+        /* 条件：播放启动命令成功进入 CIAS TX 队列。 */
+        if (cias_send(BYLE_CODEC_NET_PLAY_START_CODEC, DEF_FILL, 0, NULL, NULL))
+        {
             s_play.started = true;
             s_play.round_gen = s_play.owner_gen;
             s_play.stat.in = s_play.stat.out = s_play.stat.drops = 0;
@@ -481,34 +658,51 @@ static void play_data_write(const uint8_t *data, int len, bool require_book)
         }
     }
     /* 阶段五：书流首包交给 MP3 对齐逻辑，其余数据直接追加到播放环。 */
-    if (require_book && us673_book_lead_pending()) {
+    /* 条件一：当前数据来自有声书；条件二：书流首包仍待 MP3 对齐。 */
+    if (require_book && us673_book_lead_pending())
+    {
         s_play.stat.in += us673_book_write_lead(data, len);
-    } else {
+    }
+    /* 否则：数据无需书流首包对齐，直接写入共享播放环。 */
+    else
+    {
         play_ring_write(data, len);
         s_play.stat.in += len;
     }
     play_serve_get_locked();
 }
 
-/* 非阻塞投递普通云端 TTS 数据，非法长度或 OTA 期间直接丢弃。 */
+/**
+ * @brief 非阻塞投递普通云端 TTS 数据，非法长度或 OTA 期间直接丢弃。
+ * @param data 待投递的云端 TTS 数据地址。
+ * @param len 待投递的数据字节数。
+ * @return 无返回值。
+ */
 void drv_us673_play_feed(const uint8_t *data, int len)
 {
 
-    if (drv_us673_is_ota_running() || len <= 0 || len > PLAY_DATA_MAX_LEN) {
+    /* 条件一：OTA 正在运行；条件二：长度非正；条件三：长度超过单条消息容量。 */
+    if (drv_us673_is_ota_running() || len <= 0 || len > PLAY_DATA_MAX_LEN)
+    {
         return;
     }
     engine_post(PM_FEED, 0, 0, data, (uint16_t)len);
 }
 
-/* 异步通知播放引擎结束当前云流。 */
+/**
+ * @brief 异步通知播放引擎结束当前云流。
+ * @return 无返回值。
+ */
 void drv_us673_play_end(void)
 {
 
     engine_post(PM_CTRL, PC_PLAY_END, 0, NULL, 0);
 }
 
-
-/* 退出产测音频时清空播放器来源、启动标记、待处理 GET 和播放环。 */
+/**
+ * @brief 退出产测音频时清空播放器来源、启动标记、待处理 GET 和播放环。
+ * @return 无返回值。
+ */
 void play_factory_reset(void)
 {
     s_play.state = PLAY_IDLE;
@@ -517,28 +711,40 @@ void play_factory_reset(void)
     play_ring_reset();
 }
 
-/* 异步请求清空当前所有者的播放缓冲。 */
+/**
+ * @brief 异步请求清空当前所有者的播放缓冲。
+ * @return 无返回值。
+ */
 void drv_us673_play_reset(void)
 {
 
     engine_post(PM_CTRL, PC_PLAY_RESET, 0, NULL, 0);
 }
 
-/* 异步请求递增播放器所有权代次并淘汰旧轮次。 */
+/**
+ * @brief 异步请求递增播放器所有权代次并淘汰旧轮次。
+ * @return 无返回值。
+ */
 void drv_us673_reset_owner(void)
 {
 
     engine_post(PM_CTRL, PC_RESET_OWNER, 0, NULL, 0);
 }
 
-/* 查询播放器是否处于活动状态或仍有待发送数据。 */
+/**
+ * @brief 查询播放器是否处于活动状态或仍有待发送数据。
+ * @return true 表示播放器活动或仍有待发数据，false 表示完全空闲。
+ */
 bool drv_us673_is_playing(void)
 {
 
     return s_play.state != PLAY_IDLE || s_play.ring.used > 0;
 }
 
-/* 返回播放环内尚未发送给 US673 的字节数。 */
+/**
+ * @brief 返回播放环内尚未发送给 US673 的字节数。
+ * @return 播放环内尚未发送的字节数。
+ */
 int drv_us673_pending_bytes(void)
 {
 
@@ -569,14 +775,13 @@ static esp_err_t test_play_control(uint16_t ctrl, uint32_t timeout_ms)
         result = ESP_FAIL;
         goto done;
     }
-    TickType_t start = xTaskGetTickCount();       /* 本次等待的起始时刻 */
+    TickType_t start = xTaskGetTickCount();         /* 本次等待的起始时刻 */
     TickType_t timeout = pdMS_TO_TICKS(timeout_ms); /* 控制完成等待时长 */
     while (s_test_play.ack != request)
     {
         TickType_t elapsed = xTaskGetTickCount() - start; /* 已等待的系统节拍数 */
         /* 条件一：已达到等待期限；条件二：剩余期限内未收到完成信号。 */
-        if (elapsed >= timeout ||
-            xSemaphoreTake(s_test_play.done, timeout - elapsed) != pdTRUE)
+        if (elapsed >= timeout || xSemaphoreTake(s_test_play.done, timeout - elapsed) != pdTRUE)
         {
             result = ESP_ERR_TIMEOUT;
             goto done;
@@ -622,8 +827,7 @@ bool drv_us673_test_play_feed(const uint8_t *data, int len)
     {
         return false;
     }
-    return engine_post_wait(PM_FEED, PLAY_FEED_TEST, 0, data, (uint16_t)len,
-                            pdMS_TO_TICKS(100));
+    return engine_post_wait(PM_FEED, PLAY_FEED_TEST, 0, data, (uint16_t)len, pdMS_TO_TICKS(100));
 }
 
 /**
@@ -634,14 +838,12 @@ bool drv_us673_test_play_feed(const uint8_t *data, int len)
 esp_err_t drv_us673_test_play_finish(uint32_t timeout_ms)
 {
     /* 条件一：测试播放未激活；条件二：结束标记未能进入播放队列。 */
-    if (!s_test_play.active ||
-        !engine_post(PM_CTRL, PC_TEST_PCM_FINISH, 0, NULL, 0))
+    if (!s_test_play.active || !engine_post(PM_CTRL, PC_TEST_PCM_FINISH, 0, NULL, 0))
     {
         return ESP_FAIL;
     }
     TickType_t start = xTaskGetTickCount(); /* 等待播放结束的起始时刻 */
-    while (s_test_play.active &&
-           xTaskGetTickCount() - start < pdMS_TO_TICKS(timeout_ms))
+    while (s_test_play.active && xTaskGetTickCount() - start < pdMS_TO_TICKS(timeout_ms))
     {
         vTaskDelay(pdMS_TO_TICKS(20));
     }
@@ -658,48 +860,68 @@ esp_err_t drv_us673_test_play_stop(uint32_t timeout_ms)
     return test_play_control(PC_TEST_PCM_STOP, timeout_ms);
 }
 
-/* 异步进入半双工回复阶段，禁止普通麦克风上行。 */
+/**
+ * @brief 异步进入半双工回复阶段，禁止普通麦克风上行。
+ * @return 无返回值。
+ */
 void drv_us673_uplink_block_begin(void)
 {
 
     engine_post(PM_CTRL, PC_UPLINK_BEGIN, 0, NULL, 0);
 }
 
-/* 标记普通 TTS 数据已全部入队，并尝试在播放排空后解除上行门控。 */
+/**
+ * @brief 标记普通 TTS 数据已全部入队，并尝试在播放排空后解除上行门控。
+ * @return 无返回值。
+ */
 void drv_us673_reply_all_sent(void)
 {
 
     engine_post(PM_CTRL, PC_REPLY_ALL_SENT, 0, NULL, 0);
 }
 
-
-/* 异步清除半双工上行门控及当前回复的收尾状态。 */
+/**
+ * @brief 异步清除半双工上行门控及当前回复的收尾状态。
+ * @return 无返回值。
+ */
 void drv_us673_uplink_block_clear(void)
 {
 
     engine_post(PM_CTRL, PC_UPLINK_CLEAR, 0, NULL, 0);
 }
 
-
-/* 通知播放引擎进入 OTA 静默并清空各播放来源。 */
+/**
+ * @brief 通知播放引擎进入 OTA 静默并清空各播放来源。
+ * @return 无返回值。
+ */
 void us673_play_ota_begin(void)
 {
     engine_post(PM_CTRL, PC_OTA_BEGIN, 0, NULL, 0);
 }
 
-/* 将 CIAS 0x020A 取数事件转交播放任务；OTA 期间忽略。 */
+/**
+ * @brief 将 CIAS 0x020A 取数事件转交播放任务；OTA 期间忽略。
+ * @return 无返回值。
+ */
 void us673_play_on_get(void)
 {
-    if (drv_us673_is_ota_running()) {
+    /* 条件：OTA 正在独占设备，忽略取数事件。 */
+    if (drv_us673_is_ota_running())
+    {
         return;
     }
     engine_post(PM_GET, 0, 0, NULL, 0);
 }
 
-/* 将 CIAS 0x020D 播放结束确认转交播放任务；OTA 期间忽略。 */
+/**
+ * @brief 将 CIAS 0x020D 播放结束确认转交播放任务；OTA 期间忽略。
+ * @return 无返回值。
+ */
 void us673_play_on_tts_end(void)
 {
-    if (drv_us673_is_ota_running()) {
+    /* 条件：OTA 正在独占设备，忽略播放结束确认。 */
+    if (drv_us673_is_ota_running())
+    {
         return;
     }
     engine_post(PM_TTS_END, 0, 0, NULL, 0);
@@ -707,21 +929,38 @@ void us673_play_on_tts_end(void)
 
 /* ── 提示音播放器接缝 ───────────────────────────────────────────────────── */
 
-/* 将完整提示音请求复制进播放队列。 */
+/**
+ * @brief 将完整提示音请求复制进播放队列。
+ * @param request 完整提示音请求地址。
+ * @param len 提示音请求字节数。
+ * @return true 表示请求已入队，false 表示队列不可用或已满。
+ */
 bool us673_play_prompt_enqueue(const uint8_t *request, uint16_t len)
 {
     return engine_post(PM_PROMPT, 0, 0, request, len);
 }
 
-/* 校验提示音所有权，保存可恢复书流并切换播放器来源。 */
+/**
+ * @brief 校验提示音所有权，保存可恢复书流并切换播放器来源。
+ * @param owner_gen 请求持有的播放器所有权代次。
+ * @param took_book 提示音是否接管了有声书播放。
+ * @param resume_book 输出是否需要恢复有声书。
+ * @return true 表示所有权有效且准备完成，false 表示代次失效或输出参数为空。
+ */
 bool us673_play_prompt_prepare(uint32_t owner_gen, bool took_book, bool *resume_book)
 {
-    if (owner_gen != s_play.owner_gen || !resume_book) {
+    /* 条件一：请求代次与当前所有者不符；条件二：恢复标志输出地址为空。 */
+    if (owner_gen != s_play.owner_gen || !resume_book)
+    {
         return false;
     }
     *resume_book = us673_book_prompt_prepare(took_book);
-    if (s_play.state == PLAY_CLOUD) {
-        if (!*resume_book) {
+    /* 条件：提示音接管前播放器处于云端或书流播放状态。 */
+    if (s_play.state == PLAY_CLOUD)
+    {
+        /* 条件：被接管的云播放不能恢复为原有书流。 */
+        if (!*resume_book)
+        {
             play_ring_reset();
         }
         s_play.started = false;
@@ -730,10 +969,17 @@ bool us673_play_prompt_prepare(uint32_t owner_gen, bool took_book, bool *resume_
     return true;
 }
 
-/* 发送一块提示音数据；TX 队列拥塞时保留 GET 并安排重试。 */
+/**
+ * @brief 发送一块提示音数据；TX 队列拥塞时保留 GET 并安排重试。
+ * @param data 待发送的提示音数据地址。
+ * @param len 提示音数据字节数。
+ * @return true 表示数据帧已入 TX 队列，false 表示发送失败并已安排重试。
+ */
 bool us673_play_prompt_send_chunk(const uint8_t *data, int len)
 {
-    if (!cias_send(BYLE_CODEC_PLAY_DATA_RECV, MP3_FILL, len, data, NULL)) {
+    /* 条件：提示音数据帧未能进入 CIAS TX 队列。 */
+    if (!cias_send(BYLE_CODEC_PLAY_DATA_RECV, MP3_FILL, len, data, NULL))
+    {
         play_retry_arm_locked();
         return false;
     }
@@ -741,10 +987,15 @@ bool us673_play_prompt_send_chunk(const uint8_t *data, int len)
     return true;
 }
 
-/* 发送提示音数据结束帧；TX 队列拥塞时安排重试。 */
+/**
+ * @brief 发送提示音数据结束帧；TX 队列拥塞时安排重试。
+ * @return true 表示结束帧已入 TX 队列，false 表示发送失败并已安排重试。
+ */
 bool us673_play_prompt_send_end(void)
 {
-    if (!cias_send(BYLE_CODEC_PLAY_DATA_END, DEF_FILL, 0, NULL, NULL)) {
+    /* 条件：提示音结束帧未能进入 CIAS TX 队列。 */
+    if (!cias_send(BYLE_CODEC_PLAY_DATA_END, DEF_FILL, 0, NULL, NULL))
+    {
         play_retry_arm_locked();
         return false;
     }
@@ -752,7 +1003,10 @@ bool us673_play_prompt_send_end(void)
     return true;
 }
 
-/* 提示音收到播放完成确认后清除超时状态，并通知书流模块。 */
+/**
+ * @brief 提示音收到播放完成确认后清除超时状态，并通知书流模块。
+ * @return 无返回值。
+ */
 void us673_play_prompt_drained(void)
 {
     s_play.hang.no_ack = 0;
@@ -761,13 +1015,22 @@ void us673_play_prompt_drained(void)
     us673_book_prompt_drained();
 }
 
-/* 提示音成功结束后优先恢复书流，否则续播已缓存云流或回到空闲。 */
+/**
+ * @brief 提示音成功结束后优先恢复书流，否则续播已缓存云流或回到空闲。
+ * @param resume_book 是否尝试恢复先前书流。
+ * @param follow_feed 是否存在需要续播的云流数据。
+ * @return 无返回值。
+ */
 void us673_play_prompt_complete(bool resume_book, bool follow_feed)
 {
-    if (us673_book_prompt_restore(resume_book)) {
+    /* 条件：先前书流已成功恢复，本次提示音收尾完成。 */
+    if (us673_book_prompt_restore(resume_book))
+    {
         return;
     }
-    if (s_play.ring.used > 0 && follow_feed) {
+    /* 条件一：播放环仍有缓存数据；条件二：提示音期间记录了续播请求。 */
+    if (s_play.ring.used > 0 && follow_feed)
+    {
         s_play.state = PLAY_CLOUD;
         s_play.started = true;
         (void)cias_send(BYLE_CODEC_NET_PLAY_START_CODEC, DEF_FILL, 0, NULL, NULL);
@@ -779,18 +1042,31 @@ void us673_play_prompt_complete(bool resume_book, bool follow_feed)
     cloud_try_release_uplink();
 }
 
-/* 提示音失败后尝试恢复书流；无法恢复时按请求决定是否清空播放环。 */
+/**
+ * @brief 提示音失败后尝试恢复书流；无法恢复时按请求决定是否清空播放环。
+ * @param resume_book 是否尝试恢复先前书流。
+ * @param reset_ring 无法恢复时是否清空播放环。
+ * @return 无返回值。
+ */
 void us673_play_prompt_failed(bool resume_book, bool reset_ring)
 {
-    if (!us673_book_prompt_restore(resume_book) && reset_ring) {
+    /* 条件一：先前书流无法恢复；条件二：调用方要求清空共享播放环。 */
+    if (!us673_book_prompt_restore(resume_book) && reset_ring)
+    {
         play_ring_reset();
     }
 }
 
-/* 提示音握手超时后记录故障并把共享播放器恢复为空闲。 */
+/**
+ * @brief 提示音握手超时后记录故障并把共享播放器恢复为空闲。
+ * @param reason 超时原因文本，可为空。
+ * @return 无返回值。
+ */
 void us673_play_prompt_timeout(const char *reason)
 {
-    if (reason) {
+    /* 条件：调用方提供了可记录的超时原因。 */
+    if (reason)
+    {
         play_ack_timeout_bump(reason);
     }
     s_play.state = PLAY_IDLE;
@@ -798,19 +1074,34 @@ void us673_play_prompt_timeout(const char *reason)
     s_play.stream.parked_get = false;
 }
 
-/* 在有限等待时间内投递普通有声书控制。 */
+/**
+ * @brief 在有限等待时间内投递普通有声书控制。
+ * @param ctrl 有声书播放控制码。
+ * @param arg 控制参数。
+ * @return true 表示控制已入队，false 表示投递失败。
+ */
 bool us673_play_book_post_ctrl(uint16_t ctrl, uint32_t arg)
 {
     return engine_post_wait(PM_CTRL, ctrl, arg, NULL, 0, pdMS_TO_TICKS(20));
 }
 
-/* 投递带请求序号的有声书控制，供调用方同步等待对应结果。 */
+/**
+ * @brief 投递带请求序号的有声书控制，供调用方同步等待对应结果。
+ * @param ctrl 有声书播放控制码。
+ * @param arg 控制参数。
+ * @param sync_id 同步请求序号。
+ * @return true 表示同步控制已入队，false 表示队列不可用或投递失败。
+ */
 bool us673_play_book_post_ctrl_sync(uint16_t ctrl, uint32_t arg, uint32_t sync_id)
 {
-    if (!s_play.msg_queue) {
+    /* 条件：播放消息队列尚未创建。 */
+    if (!s_play.msg_queue)
+    {
         return false;
     }
-    play_msg_t msg = {
+    /* 待投递的播放消息 */
+    play_msg_t msg =
+    {
         .type = PM_CTRL,
         .ctrl = ctrl,
         .arg = arg,
@@ -819,19 +1110,33 @@ bool us673_play_book_post_ctrl_sync(uint16_t ctrl, uint32_t arg, uint32_t sync_i
     return xQueueSend(s_play.msg_queue, &msg, pdMS_TO_TICKS(20)) == pdTRUE;
 }
 
-/* 在有限等待时间内复制并投递一块有声书数据。 */
+/**
+ * @brief 在有限等待时间内复制并投递一块有声书数据。
+ * @param data 待复制的有声书数据地址。
+ * @param len 有声书数据字节数。
+ * @return true 表示数据已入队，false 表示投递失败。
+ */
 bool us673_play_book_post_feed(const uint8_t *data, uint16_t len)
 {
     return engine_post_wait(PM_FEED, PLAY_FEED_BOOK, 0, data, len, pdMS_TO_TICKS(20));
 }
 
-/* 投递带请求序号的产测模式切换，由播放任务完成确认。 */
+/**
+ * @brief 投递带请求序号的产测模式切换，由播放任务完成确认。
+ * @param mode 待应用的产测模式。
+ * @param sync_id 同步请求序号。
+ * @return true 表示产测控制已入队，false 表示队列不可用或投递失败。
+ */
 bool us673_play_factory_post_ctrl(int mode, uint32_t sync_id)
 {
-    if (!s_play.msg_queue) {
+    /* 条件：播放消息队列尚未创建。 */
+    if (!s_play.msg_queue)
+    {
         return false;
     }
-    play_msg_t msg = {
+    /* 待投递的播放消息 */
+    play_msg_t msg =
+    {
         .type = PM_CTRL,
         .ctrl = PC_FACTORY_APPLY,
         .arg = (uint32_t)mode,
@@ -840,90 +1145,145 @@ bool us673_play_factory_post_ctrl(int mode, uint32_t sync_id)
     return xQueueSend(s_play.msg_queue, &msg, pdMS_TO_TICKS(20)) == pdTRUE;
 }
 
-/* 非阻塞投递产测回环数据，非法长度或 OTA 期间拒绝。 */
+/**
+ * @brief 非阻塞投递产测回环数据，非法长度或 OTA 期间拒绝。
+ * @param data 待投递的产测回环数据地址。
+ * @param len 产测回环数据字节数。
+ * @return true 表示数据已入队，false 表示状态、长度或队列不可用。
+ */
 bool us673_play_factory_feed(const uint8_t *data, uint16_t len)
 {
-    if (drv_us673_is_ota_running() || len == 0 || len > PLAY_DATA_MAX_LEN) {
+    /* 条件一：OTA 正在运行；条件二：数据为空；条件三：长度超过单条消息容量。 */
+    if (drv_us673_is_ota_running() || len == 0 || len > PLAY_DATA_MAX_LEN)
+    {
         return false;
     }
     return engine_post(PM_FEED, PLAY_FEED_FACTORY, 0, data, len);
 }
 
-/* 判断当前播放状态和轮次代次是否仍由有声书持有。 */
+/**
+ * @brief 判断当前播放状态和轮次代次是否仍由有声书持有。
+ * @return true 表示当前书流仍持有播放通道，false 表示未持有。
+ */
 bool us673_play_book_channel_owned(void)
 {
     return s_play.state == PLAY_CLOUD && s_play.round_gen == s_play.owner_gen;
 }
 
-/* 返回有声书模块可观察的播放环有效字节数。 */
+/**
+ * @brief 返回有声书模块可观察的播放环有效字节数。
+ * @return 播放环内可供书流观察的有效字节数。
+ */
 int us673_play_book_ring_used(void)
 {
     return s_play.ring.used;
 }
 
-/* 由播放任务把有声书数据写入共享播放环。 */
+/**
+ * @brief 由播放任务把有声书数据写入共享播放环。
+ * @param data 待写入的书流数据地址。
+ * @param len 书流数据字节数。
+ * @return 无返回值。
+ */
 void us673_play_book_ring_write(const uint8_t *data, int len)
 {
     play_ring_write(data, len);
 }
 
-/* 由播放任务预览有声书环头数据而不消费。 */
+/**
+ * @brief 由播放任务预览有声书环头数据而不消费。
+ * @param buf 接收环头书流数据的缓冲区。
+ * @param max_len 允许复制的最大字节数。
+ * @return 实际复制的字节数。
+ */
 int us673_play_book_ring_peek(uint8_t *buf, int max_len)
 {
     return play_ring_peek(buf, max_len);
 }
 
-/* 由播放任务消费有声书播放环头部数据。 */
+/**
+ * @brief 由播放任务消费有声书播放环头部数据。
+ * @param len 需要消费的书流字节数。
+ * @return 无返回值。
+ */
 void us673_play_book_ring_drop(int len)
 {
     play_ring_drop(len);
 }
 
-/* 在有足够空间时把书流恢复前导数据插到播放环头部。 */
+/**
+ * @brief 在有足够空间时把书流恢复前导数据插到播放环头部。
+ * @param data 待前插的书流恢复数据地址。
+ * @param len 待前插的数据字节数。
+ * @return true 表示前插成功，false 表示参数或容量不足。
+ */
 bool us673_play_book_ring_prepend(const uint8_t *data, int len)
 {
     return play_ring_prepend(data, len);
 }
 
-/* 把有声书模块实际写入的字节数计入本轮输入统计。 */
+/**
+ * @brief 把有声书模块实际写入的字节数计入本轮输入统计。
+ * @param len 计入输入统计的数据字节数。
+ * @return 无返回值。
+ */
 void us673_play_book_stat_add_in(int len)
 {
     s_play.stat.in += len;
 }
 
-/* 为有声书预缓冲启动最长等待定时器。 */
+/**
+ * @brief 为有声书预缓冲启动最长等待定时器。
+ * @return 无返回值。
+ */
 void us673_play_book_prebuffer_timer_arm(void)
 {
     prebuf_timer_arm_locked();
 }
 
-/* 取消有声书预缓冲定时器。 */
+/**
+ * @brief 取消有声书预缓冲定时器。
+ * @return 无返回值。
+ */
 void us673_play_book_prebuffer_timer_disarm(void)
 {
     prebuf_timer_disarm_locked();
 }
 
-/* 书流状态变化后立即重试服务已暂存的 GET。 */
+/**
+ * @brief 书流状态变化后立即重试服务已暂存的 GET。
+ * @return 无返回值。
+ */
 void us673_play_book_serve_get(void)
 {
     play_serve_get_locked();
 }
 
-/* 书流状态变化后尝试解除半双工上行门控。 */
+/**
+ * @brief 书流状态变化后尝试解除半双工上行门控。
+ * @return 无返回值。
+ */
 void us673_play_book_release_uplink(void)
 {
     cloud_try_release_uplink();
 }
 
 /* 在播放任务内可靠发送 END，并原子清空当前书流的共享播放状态。 */
-/* 在播放任务内发送有声书 END，成功后复位播放环和流控制状态。 */
+/**
+ * @brief 在播放任务内发送有声书 END，成功后复位播放环和流控制状态。
+ * @return true 表示结束帧已发送或无需发送且状态已复位，false 表示发送失败。
+ */
 bool us673_play_book_force_end_core(void)
 {
-    cias_send_options_t options = {
+    /* CIAS 控制帧发送选项 */
+    cias_send_options_t options =
+    {
         .wait_ticks = pdMS_TO_TICKS(100),
     };
+    /* 条件一：尚未发送结束帧；条件二：本次结束帧发送失败。 */
     if (!s_play.stream.end_sent &&
-        !cias_send(BYLE_CODEC_PLAY_DATA_END, DEF_FILL, 0, NULL, &options)) {
+        !cias_send(BYLE_CODEC_PLAY_DATA_END, DEF_FILL, 0, NULL, &options))
+    {
         return false;
     }
     play_ring_reset();
@@ -938,16 +1298,24 @@ bool us673_play_book_force_end_core(void)
     return true;
 }
 
-/* 为指定所有权代次重发中断和启动命令，成功后重建书流播放状态。 */
+/**
+ * @brief 为指定所有权代次重发中断和启动命令，成功后重建书流播放状态。
+ * @param owner_gen 恢复命令绑定的播放器所有权代次。
+ * @return true 表示中断和启动命令均已发送，false 表示任一命令发送失败。
+ */
 bool us673_play_book_recover_core(uint32_t owner_gen)
 {
-    cias_send_options_t options = {
+    /* CIAS 控制帧发送选项 */
+    cias_send_options_t options =
+    {
         .owner_fixed = true,
         .owner_gen = owner_gen,
         .wait_ticks = pdMS_TO_TICKS(100),
     };
+    /* 条件一：播放中断发送失败；条件二：重新启动播放发送失败。 */
     if (!cias_send(BYLE_CODEC_INTERRUPT_TTS_PLAY, DEF_FILL, 0, NULL, &options) ||
-        !cias_send(BYLE_CODEC_NET_PLAY_START_CODEC, DEF_FILL, 0, NULL, &options)) {
+        !cias_send(BYLE_CODEC_NET_PLAY_START_CODEC, DEF_FILL, 0, NULL, &options))
+    {
         return false;
     }
     s_play.state = PLAY_IDLE;
@@ -961,43 +1329,80 @@ bool us673_play_book_recover_core(uint32_t owner_gen)
     return true;
 }
 
-/* 提示音结束后按播放环余量恢复书流；有数据时重新发送 START。 */
+/**
+ * @brief 提示音结束后按播放环余量恢复书流；有数据时重新发送 START。
+ * @return 无返回值。
+ */
 void us673_play_book_restore_core(void)
 {
     s_play.started = s_play.ring.used > 0;
     s_play.state = s_play.started ? PLAY_CLOUD : PLAY_IDLE;
-    if (s_play.started) {
+    /* 条件：播放环仍有书流数据，需要重新发送启动命令。 */
+    if (s_play.started)
+    {
         (void)cias_send(BYLE_CODEC_NET_PLAY_START_CODEC, DEF_FILL, 0, NULL, NULL);
     }
 }
 
-/* 构造播放消息、按上限复制载荷，并在指定时间内投递到唯一播放队列。 */
-static bool engine_post_wait(uint8_t type, uint16_t ctrl, uint32_t arg,
-                             const uint8_t *data, uint16_t len, TickType_t wait_ticks)
+/**
+ * @brief 构造播放消息、按上限复制载荷，并在指定时间内投递到唯一播放队列。
+ * @param type 播放消息类型。
+ * @param ctrl 播放控制码或数据来源标志。
+ * @param arg 控制参数或所有权代次。
+ * @param data 待复制的消息载荷地址，可为空。
+ * @param len 消息载荷字节数。
+ * @param wait_ticks 队列投递的最长等待节拍数。
+ * @return true 表示消息已入队，false 表示队列不可用或投递失败。
+ */
+static bool engine_post_wait(uint8_t type,
+                             uint16_t ctrl,
+                             uint32_t arg,
+                             const uint8_t *data,
+                             uint16_t len,
+                             TickType_t wait_ticks)
 {
-    if (!s_play.msg_queue) {
+    /* 条件：播放消息队列尚未创建。 */
+    if (!s_play.msg_queue)
+    {
         return false;
     }
-    play_msg_t msg = {0};
+    /* 待投递的播放消息 */
+    play_msg_t msg =
+    {
+        0
+    };
     msg.type = type;
     msg.ctrl = ctrl;
     msg.arg = arg;
-    if (len > 0 && data) {
-        uint16_t n = len > PLAY_DATA_MAX_LEN ? PLAY_DATA_MAX_LEN : len;
+    /* 条件一：载荷长度大于零；条件二：载荷地址有效。 */
+    if (len > 0 && data)
+    {
+        uint16_t n = len > PLAY_DATA_MAX_LEN ? PLAY_DATA_MAX_LEN : len; /* 实际复制的受限载荷长度 */
         memcpy(msg.data, data, n);
         msg.len = n;
     }
     return xQueueSend(s_play.msg_queue, &msg, wait_ticks) == pdTRUE;
 }
 
-/* 使用零等待策略投递播放消息，队列满时立即返回失败。 */
-static bool engine_post(uint8_t type, uint16_t ctrl, uint32_t arg,
-                        const uint8_t *data, uint16_t len)
+/**
+ * @brief 使用零等待策略投递播放消息，队列满时立即返回失败。
+ * @param type 播放消息类型。
+ * @param ctrl 播放控制码或数据来源标志。
+ * @param arg 控制参数或所有权代次。
+ * @param data 待复制的消息载荷地址，可为空。
+ * @param len 消息载荷字节数。
+ * @return true 表示消息立即入队，false 表示队列不可用或已满。
+ */
+static bool
+engine_post(uint8_t type, uint16_t ctrl, uint32_t arg, const uint8_t *data, uint16_t len)
 {
     return engine_post_wait(type, ctrl, arg, data, len, 0);
 }
 
-/* 在播放任务上下文登记并服务一个 GET 事件。 */
+/**
+ * @brief 在播放任务上下文登记并服务一个 GET 事件。
+ * @return 无返回值。
+ */
 static void engine_on_get(void)
 {
     play_on_get_locked();
@@ -1017,9 +1422,9 @@ static void engine_on_tts_end(void)
         return;
     }
 
-    bool cloud_done = s_play.state == PLAY_CLOUD; /* 本次确认是否结束云播放 */
+    bool cloud_done = s_play.state == PLAY_CLOUD;            /* 本次确认是否结束云播放 */
     bool test_stopping = s_play.state == PLAY_TEST_STOPPING; /* 是否等待显式停止确认 */
-    bool test_done = s_test_play.active || test_stopping; /* 是否结束声学测试播放 */
+    bool test_done = s_test_play.active || test_stopping;    /* 是否结束声学测试播放 */
     uint32_t stop_request = test_stopping ? s_test_play.stop_request : 0; /* 待确认的停止请求 */
     bool open_followup_mic = false; /* 是否需要打开书后追问麦克风 */
     s_play.hang.no_ack = 0;
@@ -1110,7 +1515,8 @@ static void engine_ctrl(uint16_t ctrl, uint32_t arg, uint32_t sync_id)
         /* 测试播放控制不能落入 book 的 sync_id 完成通道；同步控制使用 arg/request
          * 回执，否则调用者会一直等到超时，并可能误唤醒无关的有声书控制。 */
         bool test_ctrl = ctrl == PC_TEST_PCM_START || ctrl == PC_TEST_PCM_FINISH ||
-                         ctrl == PC_TEST_PCM_STOP || ctrl == PC_TEST_LOCAL_RESET; /* 是否为测试播放控制 */
+                         ctrl == PC_TEST_PCM_STOP ||
+                         ctrl == PC_TEST_LOCAL_RESET; /* 是否为测试播放控制 */
         /* 条件一：控制为测试启动；条件二：控制为测试结束；
          * 条件三：控制为测试停止；条件四：控制为测试本地复位。 */
         if (test_ctrl)
@@ -1123,6 +1529,7 @@ static void engine_ctrl(uint16_t ctrl, uint32_t arg, uint32_t sync_id)
                 xSemaphoreGive(s_test_play.done);
             }
         }
+        /* 否则：OTA 拒绝的是书流或产测控制。 */
         else
         {
             us673_book_ctrl_complete(sync_id, false);
@@ -1148,7 +1555,11 @@ static void engine_ctrl(uint16_t ctrl, uint32_t arg, uint32_t sync_id)
             xSemaphoreGive(s_test_play.done);
             break;
         }
-        uint8_t cfg[12] = {0};             /* PCM 解码配置负载 */
+        /* PCM 解码配置负载 */
+        uint8_t cfg[12] =
+        {
+            0
+        };
         uint32_t type = CIAS_DEC_TYPE_PCM; /* 测试播放解码类型 */
         uint32_t rate = 16000;             /* 测试 PCM 采样率 */
         memcpy(cfg, &type, sizeof(type));
@@ -1163,13 +1574,18 @@ static void engine_ctrl(uint16_t ctrl, uint32_t arg, uint32_t sync_id)
         s_play.stream.tts_done = false;
         s_play.stream.end_sent = false;
         s_play.stream.parked_get = false;
+        /* CIAS 控制帧发送选项 */
         cias_send_options_t options =
         {
             .wait_ticks = pdMS_TO_TICKS(100), /* 协议帧入队等待时长 */
         };
         /* 已确认播放器空闲，不再发送会产生无代次结束确认的 INTERRUPT。 */
         bool ok = cias_send(BYLE_CODEC_SET_DEC_TYPE, DEF_FILL, sizeof(cfg), cfg, &options) &&
-                  cias_send(BYLE_CODEC_NET_PLAY_START_CODEC, DEF_FILL, 0, NULL, &options); /* 启动帧是否全部入队 */
+                  cias_send(BYLE_CODEC_NET_PLAY_START_CODEC,
+                            DEF_FILL,
+                            0,
+                            NULL,
+                            &options); /* 启动帧是否全部入队 */
         /* 条件一：PCM 解码配置发送成功；条件二：播放启动命令发送成功。 */
         if (ok)
         {
@@ -1195,18 +1611,24 @@ static void engine_ctrl(uint16_t ctrl, uint32_t arg, uint32_t sync_id)
     case PC_TEST_PCM_STOP:
     {
         uint32_t type = CIAS_DEC_TYPE_MP3; /* 停止后恢复的解码类型 */
+        /* CIAS 控制帧发送选项 */
         cias_send_options_t options =
         {
             .wait_ticks = pdMS_TO_TICKS(100), /* 协议帧入队等待时长 */
         };
         /* 若结束确认已经在途则直接复用，否则发送一次播放中断。 */
         bool completion_pending = s_play.stream.end_sent; /* 是否已有结束确认在途 */
-        bool interrupt_queued = completion_pending ||
-                                cias_send(BYLE_CODEC_INTERRUPT_TTS_PLAY, DEF_FILL, 0, NULL,
-                                          &options); /* 是否确保存在结束确认 */
-        bool configured = interrupt_queued &&
-                          cias_send(BYLE_CODEC_SET_DEC_TYPE, DEF_FILL, sizeof(type),
-                                    (uint8_t *)&type, &options); /* MP3 恢复配置是否入队 */
+        bool interrupt_queued =
+            completion_pending || cias_send(BYLE_CODEC_INTERRUPT_TTS_PLAY,
+                                            DEF_FILL,
+                                            0,
+                                            NULL,
+                                            &options); /* 是否确保存在结束确认 */
+        bool configured = interrupt_queued && cias_send(BYLE_CODEC_SET_DEC_TYPE,
+                                                        DEF_FILL,
+                                                        sizeof(type),
+                                                        (uint8_t *)&type,
+                                                        &options); /* MP3 恢复配置是否入队 */
         play_ring_reset();
         drain_wdt_disarm();
         prebuf_timer_disarm_locked();
@@ -1221,6 +1643,7 @@ static void engine_ctrl(uint16_t ctrl, uint32_t arg, uint32_t sync_id)
             s_play.state = PLAY_TEST_STOPPING;
             s_test_play.stop_request = arg;
         }
+        /* 否则：既无在途结束确认，本次中断命令也未入队。 */
         else
         {
             /* 中断未入队便不会有对应0x020D，立即失败，避免同步调用者无意义等待。 */
@@ -1271,15 +1694,24 @@ static void engine_ctrl(uint16_t ctrl, uint32_t arg, uint32_t sync_id)
 
         drain_wdt_disarm();
         prebuf_timer_disarm_locked();
-        if (us673_prompt_active()) {
+        /* 条件：提示音仍占用播放器，仅清除共享启动标记。 */
+        if (us673_prompt_active())
+        {
             s_play.started = false;
             break;
         }
-        joyinside_log_info(TAG, "Play stats: in=%d out=%d drops=%d",
-                 s_play.stat.in, s_play.stat.out, s_play.stat.drops);
+        joyinside_log_info(TAG,
+                           "Play stats: in=%d out=%d drops=%d",
+                           s_play.stat.in,
+                           s_play.stat.out,
+                           s_play.stat.drops);
         s_play.started = false;
-        if (s_play.state == PLAY_CLOUD) {
-            if (!s_play.stream.end_sent) {
+        /* 条件：当前结束的是云端 TTS 或有声书播放。 */
+        if (s_play.state == PLAY_CLOUD)
+        {
+            /* 条件：当前轮次尚未发送播放结束帧。 */
+            if (!s_play.stream.end_sent)
+            {
                 (void)cias_send(BYLE_CODEC_PLAY_DATA_END, DEF_FILL, 0, NULL, NULL);
             }
             s_play.state = PLAY_IDLE;
@@ -1292,11 +1724,20 @@ static void engine_ctrl(uint16_t ctrl, uint32_t arg, uint32_t sync_id)
         break;
     case PC_PLAY_RESET:
 
-        if (s_play.state == PLAY_CLOUD && s_play.round_gen == s_play.owner_gen) {
+        /* 条件一：当前为云播放；条件二：播放轮次仍属于当前所有者。 */
+        if (s_play.state == PLAY_CLOUD && s_play.round_gen == s_play.owner_gen)
+        {
             play_ring_reset();
-        } else if (s_play.round_gen != s_play.owner_gen) {
-            joyinside_log_warn(TAG, "play_reset ignored: stale round (play=%d round_gen=%u owner_gen=%u)",
-                     (int)s_play.state, (unsigned)s_play.round_gen, (unsigned)s_play.owner_gen);
+        }
+        /* 否则若：播放轮次代次已经落后于当前所有者，忽略过期轮次复位。 */
+        else if (s_play.round_gen != s_play.owner_gen)
+        {
+            joyinside_log_warn(
+                TAG,
+                "play_reset ignored: stale round (play=%d round_gen=%u owner_gen=%u)",
+                (int)s_play.state,
+                (unsigned)s_play.round_gen,
+                (unsigned)s_play.owner_gen);
         }
         break;
     case PC_ARM_FOLLOWUP:
@@ -1341,7 +1782,9 @@ static void engine_ctrl(uint16_t ctrl, uint32_t arg, uint32_t sync_id)
         break;
     case PC_DRAIN_TIMEOUT:
 
-        if (s_play.state == PLAY_CLOUD && s_play.stream.end_sent) {
+        /* 条件一：当前仍为云播放；条件二：结束帧已经发送但未获确认。 */
+        if (s_play.state == PLAY_CLOUD && s_play.stream.end_sent)
+        {
             us673_book_on_drain_timeout();
             play_ring_reset();
             s_play.state = PLAY_IDLE;
@@ -1352,9 +1795,12 @@ static void engine_ctrl(uint16_t ctrl, uint32_t arg, uint32_t sync_id)
             s_play.stream.hd_block = false;
             s_play.hang.no_ack = 0;
             s_play.hang.reported = false;
-            joyinside_log_err(TAG, "Drain timeout: no 0x020d after END for %ds, forcing round reset",
-                     CLOUD_DRAIN_WDT_US / 1000000);
-            if (s_cb.on_reply_finished) {
+            joyinside_log_err(TAG,
+                              "Drain timeout: no 0x020d after END for %ds, forcing round reset",
+                              CLOUD_DRAIN_WDT_US / 1000000);
+            /* 条件：已注册回复播放完成回调。 */
+            if (s_cb.on_reply_finished)
+            {
                 s_cb.on_reply_finished(s_cb.ctx);
             }
         }
@@ -1380,27 +1826,37 @@ static void engine_ctrl(uint16_t ctrl, uint32_t arg, uint32_t sync_id)
     }
 }
 
-
-/* 在播放任务空闲间隙推进提示音超时状态机。 */
+/**
+ * @brief 在播放任务空闲间隙推进提示音超时状态机。
+ * @return 无返回值。
+ */
 static void engine_tick(void)
 {
     us673_prompt_tick();
 }
 
-/* 播放引擎主循环：串行消费消息，并在每轮后推进提示音超时。 */
+/**
+ * @brief 播放引擎主循环：串行消费消息，并在每轮后推进提示音超时。
+ * @param arg 任务入口上下文，本函数不使用。
+ * @return 无返回值。
+ */
 static void play_engine_task(void *arg)
 {
 
     (void)arg;
-    play_msg_t msg;
-    while (us673_running()) {
+    play_msg_t msg; /* 当前消费的播放消息 */
+    while (us673_running())
+    {
         /* 阶段一：限时等待消息；空闲超时也必须推进提示音定时状态。 */
-        if (xQueueReceive(s_play.msg_queue, &msg, pdMS_TO_TICKS(20)) != pdPASS) {
+        /* 条件：本轮等待未收到播放消息。 */
+        if (xQueueReceive(s_play.msg_queue, &msg, pdMS_TO_TICKS(20)) != pdPASS)
+        {
             engine_tick();
             continue;
         }
         /* 阶段二：按消息类型调用对应处理器，所有共享播放状态均在本任务内更新。 */
-        switch (msg.type) {
+        switch (msg.type)
+        {
         case PM_GET:
             engine_on_get();
             break;
@@ -1425,7 +1881,11 @@ static void play_engine_task(void *arg)
     vTaskSuspend(NULL);
 }
 
-/* 排空看门狗到期时只投递控制消息，由播放任务完成超时收尾。 */
+/**
+ * @brief 排空看门狗到期时只投递控制消息，由播放任务完成超时收尾。
+ * @param arg 定时器回调上下文，本函数不使用。
+ * @return 无返回值。
+ */
 static void drain_wdt_cb(void *arg)
 {
 
@@ -1446,35 +1906,56 @@ esp_err_t us673_play_init(void)
     s_test_play.control_lock = xSemaphoreCreateMutex();
     s_play.ring.buf = app_mem_alloc_psram(PLAY_RING_BUF_SIZE);
     s_play.send_scratch = app_mem_alloc_psram(CIAS_MAX_DATA_LEN);
-    s_play.msg_queue = xQueueCreateWithCaps(PLAY_MSG_QUEUE_LEN, sizeof(play_msg_t), MALLOC_CAP_SPIRAM);
+    s_play.msg_queue =
+        xQueueCreateWithCaps(PLAY_MSG_QUEUE_LEN, sizeof(play_msg_t), MALLOC_CAP_SPIRAM);
     /* 条件一：播放环分配失败；条件二：发送缓冲分配失败；条件三：消息队列创建失败；
      * 条件四：完成信号量创建失败；条件五：控制锁创建失败；
      * 条件六：有声书子模块初始化失败；条件七：提示音子模块初始化失败。 */
     if (!s_play.ring.buf || !s_play.send_scratch || !s_play.msg_queue || !s_test_play.done ||
-        !s_test_play.control_lock ||
-        us673_book_init() != ESP_OK || us673_prompt_init() != ESP_OK)
+        !s_test_play.control_lock || us673_book_init() != ESP_OK || us673_prompt_init() != ESP_OK)
     {
         us673_play_deinit();
         return ESP_ERR_NO_MEM;
     }
     app_mem_pool_register("us673_play_ring", s_play.ring.buf, PLAY_RING_BUF_SIZE);
 
-    esp_timer_create_args_t drain_wdt_args = { .callback = drain_wdt_cb, .name = "us673_drain_wdt" };
-    esp_timer_create_args_t prebuf_timer_args = { .callback = prebuf_timer_cb, .name = "us673_prebuf" };
+    /* 排空看门狗创建参数 */
+    esp_timer_create_args_t drain_wdt_args =
+    {
+        .callback = drain_wdt_cb,
+        .name = "us673_drain_wdt"
+    };
+    /* 预缓冲定时器创建参数 */
+    esp_timer_create_args_t prebuf_timer_args =
+    {
+        .callback = prebuf_timer_cb,
+        .name = "us673_prebuf"
+    };
+    /* 条件一：排空看门狗创建失败；条件二：预缓冲定时器创建失败。 */
     if (esp_timer_create(&drain_wdt_args, &s_play.drain_wdt) != ESP_OK ||
-        esp_timer_create(&prebuf_timer_args, &s_play.prebuf_timer) != ESP_OK) {
+        esp_timer_create(&prebuf_timer_args, &s_play.prebuf_timer) != ESP_OK)
+    {
         us673_play_deinit();
         return ESP_FAIL;
     }
     return ESP_OK;
 }
 
-/* 按统一任务规格启动唯一的播放引擎任务。 */
+/**
+ * @brief 按统一任务规格启动唯一的播放引擎任务。
+ * @return ESP_OK 表示任务创建成功，其余值表示创建失败。
+ */
 esp_err_t us673_play_start(void)
 {
-    app_task_spec_t play_spec = {
-        .name = "play_engine", .fn = play_engine_task, .stack_bytes = APP_TASK_STACK_CIAS_PROMPT,
-        .priority = APP_TASK_PRIO_CIAS_PROMPT, .core_id = APP_TASK_CORE_ANY, .caps = MALLOC_CAP_SPIRAM,
+    /* 播放引擎任务规格 */
+    app_task_spec_t play_spec =
+    {
+        .name = "play_engine",
+        .fn = play_engine_task,
+        .stack_bytes = APP_TASK_STACK_CIAS_PROMPT,
+        .priority = APP_TASK_PRIO_CIAS_PROMPT,
+        .core_id = APP_TASK_CORE_ANY,
+        .caps = MALLOC_CAP_SPIRAM,
     };
     return app_task_create(&play_spec, NULL, &s_play.task);
 }
@@ -1485,13 +1966,40 @@ esp_err_t us673_play_start(void)
  */
 void us673_play_deinit(void)
 {
-    if (s_play.task) { vTaskDelete(s_play.task); s_play.task = NULL; }
-    if (s_play.drain_wdt) { esp_timer_stop(s_play.drain_wdt); esp_timer_delete(s_play.drain_wdt); s_play.drain_wdt = NULL; }
-    if (s_play.prebuf_timer) { esp_timer_stop(s_play.prebuf_timer); esp_timer_delete(s_play.prebuf_timer); s_play.prebuf_timer = NULL; }
+    /* 条件：播放引擎任务已创建。 */
+    if (s_play.task)
+    {
+        vTaskDelete(s_play.task);
+        s_play.task = NULL;
+    }
+    /* 条件：排空看门狗已创建。 */
+    if (s_play.drain_wdt)
+    {
+        esp_timer_stop(s_play.drain_wdt);
+        esp_timer_delete(s_play.drain_wdt);
+        s_play.drain_wdt = NULL;
+    }
+    /* 条件：预缓冲定时器已创建。 */
+    if (s_play.prebuf_timer)
+    {
+        esp_timer_stop(s_play.prebuf_timer);
+        esp_timer_delete(s_play.prebuf_timer);
+        s_play.prebuf_timer = NULL;
+    }
     us673_prompt_deinit();
     us673_book_deinit();
-    if (s_play.msg_queue) { vQueueDeleteWithCaps(s_play.msg_queue); s_play.msg_queue = NULL; }
-    if (s_play.send_scratch) { app_mem_free(s_play.send_scratch); s_play.send_scratch = NULL; }
+    /* 条件：播放消息队列已创建。 */
+    if (s_play.msg_queue)
+    {
+        vQueueDeleteWithCaps(s_play.msg_queue);
+        s_play.msg_queue = NULL;
+    }
+    /* 条件：CIAS 发送缓冲已分配。 */
+    if (s_play.send_scratch)
+    {
+        app_mem_free(s_play.send_scratch);
+        s_play.send_scratch = NULL;
+    }
     /* 条件：测试播放完成信号量已创建。 */
     if (s_test_play.done)
     {
@@ -1504,5 +2012,10 @@ void us673_play_deinit(void)
         vSemaphoreDelete(s_test_play.control_lock);
         s_test_play.control_lock = NULL;
     }
-    if (s_play.ring.buf) { app_mem_free(s_play.ring.buf); s_play.ring.buf = NULL; }
+    /* 条件：播放环缓冲已分配。 */
+    if (s_play.ring.buf)
+    {
+        app_mem_free(s_play.ring.buf);
+        s_play.ring.buf = NULL;
+    }
 }

@@ -16,7 +16,8 @@
 #include <stdbool.h>
 
 #ifdef __cplusplus
-extern "C" {
+extern "C"
+{
 #endif
 
 /* 不超过该大小的固件暂存于 1M 的 /mcu 分区并从文件发送；更大的固件必须流式透传。 */
@@ -25,6 +26,7 @@ extern "C" {
 /**
  * @brief 初始化 XMODEM OTA 相关回调。
  * @note 由 svc_iot_cloud 初始化流程调用一次。
+ * @return 无返回值。
  */
 void iot_xmodem_ota_init(void);
 
@@ -50,6 +52,7 @@ int iot_xmodem_ota_stream_start(void *user_data);
 /**
  * @brief 查询外部主机 XMODEM OTA 是否正在进行。
  * @note 从 WRITE_OTA_START 开始直至异步传输结束均返回 true；期间不得启动其他 OTA 或删除 /mcu 镜像。
+ * @return true 表示 OTA 正在进行，false 表示当前空闲。
  */
 bool iot_xmodem_ota_is_running(void);
 

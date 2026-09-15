@@ -11,17 +11,21 @@
 #include "app_service.h"
 
 #ifdef __cplusplus
-extern "C" {
+extern "C"
+{
 #endif
 
 /**
  * @brief 获取用于注册的 BLE 配网服务生命周期描述符。
+ *
+ * @return BLE 配网服务生命周期描述符。
  */
 const app_service_t *svc_ble_service(void);
 
 /**
  * @brief 查询 BLE 配网广播是否正在运行。
  *
+ * @return 正在配网返回 true，否则返回 false。
  * @note 从 APP_EVT_BLE_START 到 APP_EVT_BLE_STOP（成功、超时或显式停止）期间返回 true。
  *       共用 NimBLE 主机的模块（如近场唤醒 BLE 仲裁）不得在配网持有主机时占用广播或扫描通道。
  */

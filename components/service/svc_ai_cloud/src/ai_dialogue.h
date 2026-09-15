@@ -1,7 +1,6 @@
 /*
- * 对话/音频联动 AT 桥接层。管理轮次开启标记（s_in_chat）、
- * WRITE_DIALOGUE_STATUS 通知、TTS/ASR 字幕转发和入站命令处理。
- * 标记跨任务无锁访问，状态检查与切换不具备原子性。
+ * 对话与音频联动 AT 桥接接口：管理对话轮次状态、统一会话收尾、
+ * 字幕转发门以及入站对话命令分派。
  */
 
 #pragma once
@@ -10,63 +9,66 @@
 #include <stdint.h>
 
 #ifdef __cplusplus
-extern "C" {
+extern "C"
+{
 #endif
 
 /**
- * @brief 设置“对话轮次开启”状态，并在状态变化时通知模组
- *
- * @note 状态相同时不重复入队；状态判断、写入和 AT 入队并非跨任务原子操作，
- *       调用方应避免并发切换。
- *
- * @param[in] active true 表示轮次开启，false 表示轮次结束
+ * @brief 设置对话轮次是否开启，并仅在状态变化时通知模组。
+ * @param[in] active true 表示开启轮次，false 表示结束轮次。
+ * @return 无返回值。
  */
 void ai_dialogue_set_active(bool active);
 
 /**
- * @brief 查询对话轮次当前是否开启
+ * @brief 查询当前对话轮次是否开启。
+ * @return 轮次已开启时返回 true，否则返回 false。
  */
 bool ai_dialogue_is_active(void);
 
 /**
- * @brief 结束当前对话轮次（共用会话收尾入口）
- *
- * @note 停止上行、关闭就绪门、清理播放器和会话状态，并发送 OVER 通知；
- *       可能等待有声书锁及同步 WebSocket 发送，不保证有限时长内返回。
- *
- * @param[in] send_interrupt 是否同时发送 CLIENT_INTERRUPT。在 WS DATA 任务
- *                           （VOICE_CHAT_EXIT）中传 false，避免重入发送。
+ * @brief 结束当前对话轮次并统一清理音频、会话和计时状态。
+ * @param[in] send_interrupt true 表示同时向云端发送打断消息，false 表示不发送。
+ * @return 无返回值。
  */
 void ai_dialogue_end_session(bool send_interrupt);
 
 /**
- * @brief 启用或禁用向模组转发字幕（TTS/ASR 文本）
+ * @brief 设置并持久化 TTS 与 ASR 字幕转发开关。
+ * @param[in] enable true 表示允许转发字幕，false 表示禁止转发。
+ * @return 无返回值。
  */
 void ai_dialogue_set_tts_forward(bool enable);
 
 /**
- * @brief 从 NVS 恢复持久化的 TTS 转发门（启动时调用一次）
+ * @brief 从持久化配置恢复字幕转发开关。
+ * @return 无返回值。
  */
 void ai_dialogue_init(void);
 
 /**
- * @brief 向模组屏幕转发一句 TTS 字幕（TTS_SENTENCE 0x0408）
- *
- * @note 仅在启用转发时生效；长文本拆分为不超过 512 字节的帧。
+ * @brief 向模组屏幕转发一段 TTS 字幕，并按 AT 载荷上限分帧。
+ * @param[in] text 待转发的 TTS 文本起始地址。
+ * @param[in] len 待转发文本的字节数。
+ * @return 无返回值；转发关闭、地址为空或长度无效时不发送。
  */
 void ai_dialogue_forward_tts(const char *text, int len);
 
 /**
- * @brief 向模组屏幕转发一段 ASR 文本（ASR_TEXT 0x040F）
- *
- * @note 仅在启用转发时生效；长文本拆分为不超过 512 字节的帧。
+ * @brief 向模组屏幕转发一段 ASR 文本，并按 AT 载荷上限分帧。
+ * @param[in] text 待转发的 ASR 文本起始地址。
+ * @param[in] len 待转发文本的字节数。
+ * @return 无返回值；转发关闭、地址为空或长度无效时不发送。
  */
 void ai_dialogue_forward_asr(const char *text, int len);
 
 /**
- * @brief 处理入站对话命令（通过 svc_at_uart 注册）
- *
- * @note 运行于 AT RX 任务，并自行发送每条 AT 响应。
+ * @brief 在 AT RX 任务中按命令字处理入站对话控制帧并发送对应响应。
+ * @param[in] action_id 入站 AT 命令字。
+ * @param[in] payload 入站命令载荷起始地址，命令无载荷时可为 NULL。
+ * @param[in] len 入站命令载荷的字节数。
+ * @param[in] ctx 注册处理器时附带的上下文，本实现不使用。
+ * @return 无返回值。
  */
 void ai_dialogue_on_at_frame(uint16_t action_id, const uint8_t *payload, uint16_t len, void *ctx);
 

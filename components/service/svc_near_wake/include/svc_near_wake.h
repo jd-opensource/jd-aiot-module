@@ -14,13 +14,24 @@
 #include "app_service.h"
 
 #ifdef __cplusplus
-extern "C" {
+extern "C"
+{
 #endif
 
-/** 获取用于注册的服务生命周期描述符。 */
+/**
+ * @brief 获取用于注册的近场唤醒服务生命周期描述符。
+ * @return 近场唤醒服务描述符指针。
+ */
 const app_service_t *svc_near_wake_service(void);
 
-/** 校验并持久化 RMS 拟合参数。 */
+/**
+ * @brief 校验并持久化 RMS 拟合参数。
+ * @param type 拟合类型，当前仅支持线性拟合。
+ * @param param1 线性拟合斜率。
+ * @param param2 放大 100 倍保存的线性拟合截距。
+ * @param param3 预留拟合参数。
+ * @return ESP_OK 表示保存成功；ESP_ERR_NOT_SUPPORTED 表示类型不支持；ESP_FAIL 表示保存失败。
+ */
 esp_err_t svc_near_wake_set_rms_params(uint8_t type, int32_t param1,
                                        int32_t param2, int32_t param3);
 

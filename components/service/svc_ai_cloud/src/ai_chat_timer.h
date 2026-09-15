@@ -8,40 +8,38 @@
 #include "esp_err.h"
 
 #ifdef __cplusplus
-extern "C" {
+extern "C"
+{
 #endif
 
-/**
- * @brief 会话超时收尾回调
- *
- * @note 由工作任务而非 esp_timer 调用，可执行阻塞写入。
- */
-typedef void (*ai_chat_timer_timeout_cb_t)(void);
+  /**
+   * @brief 定义由工作任务调用的会话超时收尾回调。
+   * @return 无返回值；回调负责完成上层会话收尾。
+   * @note 回调由工作任务而非 esp_timer 任务调用，因此允许执行阻塞写入。
+   */
+  typedef void (*ai_chat_timer_timeout_cb_t)(void);
 
-/**
- * @brief 创建私有静默定时器及专用工作任务
- *
- * @param[in] on_timeout 工作任务执行的收尾回调，不得为 NULL
- *
- * @return ESP_OK、ESP_ERR_INVALID_ARG（NULL）、ESP_ERR_INVALID_STATE（已初始化）、
- *         ESP_ERR_NO_MEM 或底层创建错误
- */
-esp_err_t ai_chat_timer_init(ai_chat_timer_timeout_cb_t on_timeout);
+  /**
+   * @brief 创建模块私有静默定时器和负责排空检查的会话收尾任务。
+   * @param[in] on_timeout 会话超时时由工作任务执行的收尾回调，不得为 NULL。
+   * @return 创建成功返回 ESP_OK；回调为空返回 ESP_ERR_INVALID_ARG；已经初始化返回
+   *         ESP_ERR_INVALID_STATE；资源创建失败返回 ESP_ERR_NO_MEM 或对应底层错误码。
+   */
+  esp_err_t ai_chat_timer_init(ai_chat_timer_timeout_cb_t on_timeout);
 
-/**
- * @brief 启动或重置 15 秒静默窗口
- *
- * @note 非阻塞，仅应在真实对话活动时调用。
- */
-void ai_chat_timer_tick(void);
+  /**
+   * @brief 启动或重置 15 秒对话静默窗口，并重新开始统计回复排空检查次数。
+   * @return 无返回值；该接口非阻塞，仅应在真实对话活动发生时调用。
+   */
+  void ai_chat_timer_tick(void);
 
-/**
- * @brief 停止静默窗口
- *
- * @note 停止尚未触发的定时器并清零排空计数；已投递给工作任务的通知不会被撤回，
- *       工作任务仍可能立即结束会话，或执行排空检查并重新定时。未启动时调用也安全。
- */
-void ai_chat_timer_stop(void);
+  /**
+   * @brief 停止尚未触发的静默定时器，并清零回复排空检查次数。
+   * @return 无返回值；未启动时调用也安全。
+   * @note 已投递给工作任务的通知不会被撤回，工作任务仍可能立即结束会话，
+   *       或执行排空检查并重新定时。
+   */
+  void ai_chat_timer_stop(void);
 
 #ifdef __cplusplus
 }

@@ -14,13 +14,15 @@
 #include "joyinside_err.h"
 
 #ifdef __cplusplus
-extern "C" {
+extern "C"
+{
 #endif
 
 /**
  * @brief 服务生命周期描述符；为 NULL 的阶段会被跳过
  */
-typedef struct app_service {
+typedef struct app_service
+{
     const char *name;                    /*!< 稳定的服务名称，不复制字符串 */
     esp_err_t (*init)(void *ctx);        /*!< 分配资源、订阅事件并创建任务 */
     esp_err_t (*start)(void *ctx);       /*!< 开始运行 */
@@ -32,6 +34,7 @@ typedef struct app_service {
 /**
  * @brief 注册服务；浅拷贝描述符，顺序决定初始化和启动顺序
  *
+ * @param[in] svc 待注册的服务描述符
  * @return ESP_OK、ESP_ERR_INVALID_ARG 或 JOYINSIDE_ERR_REGISTRY_FULL
  */
 esp_err_t app_service_register(const app_service_t *svc);
@@ -60,6 +63,7 @@ esp_err_t app_service_stop_all(void);
 /**
  * @brief 按名称查找已注册服务
  *
+ * @param[in] name 待查找的服务名称
  * @return 描述符指针；未找到时返回 NULL
  */
 const app_service_t *app_service_find(const char *name);
