@@ -13,6 +13,7 @@
 #include "app_event.h"
 #include "app_mem.h"
 #include "app_system.h"
+#include "svc_audio.h"
 #include "svc_dev_info.h"
 #include "drv_at_uart.h"
 #include "drv_us673.h"
@@ -549,7 +550,7 @@ static void handle_volume_get(const uint8_t *payload, uint16_t len)
 }
 
 /**
- * @brief 校验输入后持久化音量，并通知状态变更。
+ * @brief 校验输入后调用统一音量设置入口。
  *
  * @param payload 音量设置载荷，首字节为目标音量。
  * @param len 音量设置载荷长度。
@@ -568,23 +569,18 @@ static void handle_volume_set(const uint8_t *payload, uint16_t len)
         joyinside_log_warn(TAG, "Volume set: empty payload");
         status = AT_STATUS_BAD_ARG;
     }
-    /* 请求载荷有效且包含音量字节时执行持久化。 */
+    /* 请求载荷有效且包含音量字节时调用统一入口。 */
     else
     {
-        /** 保存请求中的目标音量。 */
-        int vol = payload[0];
-        /** 保存音量持久化操作结果。 */
-        esp_err_t err = dev_info_set(KV_DEV_VOL, &vol, sizeof(vol));
-        /* 音量持久化失败时返回参数错误状态。 */
+        /** 保存请求中的原始音量。 */
+        int volume = payload[0];
+        /** 保存统一音量设置结果。 */
+        esp_err_t err = svc_audio_set_volume(volume, NULL);
+        /* 统一音量设置失败时返回参数错误。 */
         if (err != ESP_OK)
         {
-            joyinside_log_err(TAG, "Volume set failed: persist %s", esp_err_to_name(err));
+            joyinside_log_err(TAG, "Volume set failed: %s", esp_err_to_name(err));
             status = AT_STATUS_BAD_ARG;
-        }
-        /* 音量持久化成功时通知业务侧状态变更。 */
-        else
-        {
-            app_event_post_data(APP_EVT_VOLUME_CHANGED, &vol, sizeof(vol));
         }
     }
     drv_at_uart_raw_send(AT_CMD_VOLUME_SET_RSP, &status, 1);

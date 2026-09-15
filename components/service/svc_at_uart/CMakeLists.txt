@@ -14,6 +14,7 @@ idf_component_register(
         drv_at_uart
     PRIV_REQUIRES
         svc_dev_info
+        svc_audio
         app_system
         drv_us673
         svc_near_wake

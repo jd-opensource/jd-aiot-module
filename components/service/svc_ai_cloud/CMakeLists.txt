@@ -22,6 +22,7 @@ idf_component_register(
         joyinside_log
     PRIV_REQUIRES
         svc_dev_info
+        svc_audio
         app_system
         svc_at_uart
         joyinside_util

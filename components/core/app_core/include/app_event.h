@@ -49,7 +49,7 @@ typedef enum
     /* 语音交互 */
     APP_EVT_WAKEUP,               /*!< US673 上报唤醒词 */
     APP_EVT_NEAR_WAKE_WIN,        /*!< 就近唤醒胜出或无需仲裁，开始响应 */
-    APP_EVT_VOLUME_CHANGED,       /*!< 音量已变化，数据为 int 音量值 */
+    APP_EVT_VOLUME_CHANGED,       /*!< 音量已变化，数据为 int 最终音量值 */
     APP_EVT_AUDIO_ENABLE_CHANGED, /*!< 麦克风使能状态已变化，数据为 uint8_t */
     APP_EVT_AI_REPLY_FINISHED,    /*!< 云端回复播放完成，US673 命令 0x020D */
     APP_EVT_OFFLINE_KEYWORD,      /*!< US673 上报离线命令词，数据为 UTF-8 原始字节 */

@@ -56,23 +56,6 @@ void svc_at_uart_set_ota_handler(at_uart_async_cb_t cb, void *ctx);
  */
 void svc_at_uart_set_dialogue_handler(at_uart_async_cb_t cb, void *ctx);
 
-/** 产测（0x0Fxx）使用的 US673 操作回调集。 */
-typedef struct
-{
-    int (*factory_audio)(int mode, void *ctx);       /*!< 切换产测音频模式：0=关闭，1=1kHz，2=静音，3=回环。 */
-    int (*play_prompt)(const char *uri, void *ctx);  /*!< 按 URI 播放提示音。 */
-    void (*us673_passthrough)(void *ctx);            /*!< 进入 US673 LOTA 透传桥接。 */
-    void (*set_dialogue_mode)(int mode, void *ctx);  /*!< 设置对话模式：0=单轮，1=多轮。 */
-} svc_at_uart_factory_ops_t;
-
-/**
- * @brief 注册产测 US673 操作回调。
- * @param[in] ops 回调集，内部复制；传入 NULL 可清除。
- * @param[in] ctx 回传给各回调的不透明指针。
- * @return 无返回值。
- */
-void svc_at_uart_set_factory_ops(const svc_at_uart_factory_ops_t *ops, void *ctx);
-
 #ifdef __cplusplus
 }
 #endif

@@ -13,6 +13,7 @@
 #include "drv_at_uart.h"
 #include "drv_us673.h"
 #include "at_uart_service.h"
+#include "svc_audio.h"
 #include "svc_dev_info.h"
 #include "wifi_manager.h"
 
@@ -1687,16 +1688,27 @@ static void prop_write_rsp_cb(const uint8_t *payload, uint16_t payload_len, void
  */
 static void module_write_speaker(const xiot_prop_info_t *info, const xiot_prop_val_t *val)
 {
-    /* 属性为音量时持久化数值、发布变更事件并回报云端。 */
+    /* 属性为音量时通过音频服务统一设置并回报最终值。 */
     if (info->piid == AC_PIID_VOLUNE)
     {
-        /* vol：由云端属性值转换得到的目标音量。 */
-        int vol = (int)val->i;
-        joyinside_log_info(TAG, "cloud set volume: %d", vol);
-        dev_info_set(KV_DEV_VOL, &vol, sizeof(vol));
-        app_event_post_data(APP_EVT_VOLUME_CHANGED, &vol, sizeof(vol));
-        /* 通过音量变更事件通知 MCU 主机。 */
-        iot_prop_change_speaker(AC_PIID_VOLUNE, XIOT_PROPERTY_TYPE_UINT8, (uint32_t)vol);
+        /* requested_volume 保存云端请求的原始音量。 */
+        int requested_volume = (int)val->i;
+        /* applied_volume 接收限制到设备范围后的最终音量。 */
+        int applied_volume = 0;
+        joyinside_log_info(TAG, "cloud set volume: %d", requested_volume);
+        /* err 保存统一音量设置结果。 */
+        esp_err_t err = svc_audio_set_volume(requested_volume, &applied_volume);
+
+        /* 音量设置失败时不回报未生效的属性值。 */
+        if (err != ESP_OK)
+        {
+            joyinside_log_warn(TAG, "cloud set volume failed: %s", esp_err_to_name(err));
+            return;
+        }
+
+        iot_prop_change_speaker(AC_PIID_VOLUNE,
+                                XIOT_PROPERTY_TYPE_UINT8,
+                                (uint32_t)applied_volume);
     }
     /* 属性为语音唤醒开关时同步 US673 状态并回报云端。 */
     else if (info->piid == AC_PIID_AUDIO_ENABLE)

@@ -93,8 +93,8 @@ void app_main(void)
     app_service_register(svc_dev_info_service());
     app_service_register(svc_wifi_service());
     app_service_register(svc_ble_service());
-    app_service_register(svc_at_uart_service());
     app_service_register(svc_audio_service());
+    app_service_register(svc_at_uart_service());
     /* 录音测试服务依赖Wi-Fi、AT和基础音频均已就绪，因此在三者之后注册。 */
     app_service_register(audio_record_service());
 #ifdef CONFIG_NEAR_WAKE_ENABLE_DEFAULT

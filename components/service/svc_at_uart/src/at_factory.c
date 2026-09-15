@@ -10,6 +10,7 @@
 #include "app_event.h"
 #include "wifi_manager.h"
 #include "drv_at_uart.h"
+#include "drv_us673.h"
 #include "svc_audio_record.h"
 
 static const char *TAG = "at_factory"; /* 当前模块的日志标签。 */
@@ -53,30 +54,7 @@ static const char *const PROMPT_FILES[] =
     "wifi_connecting",     /* 14：Wi-Fi 连接中提示音。 */
 };
 
-static svc_at_uart_factory_ops_t s_ops;        /* 上层注册的产测操作回调集合。 */
-static void *s_ops_ctx;                        /* 调用产测操作回调时传入的上下文。 */
 static bool s_audio_test_wifi_requested;       /* 本轮 0x0FEE 是否已经发起固定热点连接。 */
-
-/**
- * @brief 保存或清空产测操作回调。
- * @param[in] ops 产测操作回调集合；为空时清空现有回调。
- * @param[in] ctx 调用产测操作回调时传入的上下文。
- * @return 无返回值。
- */
-void at_factory_set_ops(const svc_at_uart_factory_ops_t *ops, void *ctx)
-{
-    /* 提供回调集合时保存全部产测操作回调。 */
-    if (ops)
-    {
-        s_ops = *ops;
-    }
-    /* 未提供回调集合时清空全部产测操作回调。 */
-    else
-    {
-        memset(&s_ops, 0, sizeof(s_ops));
-    }
-    s_ops_ctx = ctx;
-}
 
 /**
  * @brief 停止 BLE 并复用 wifi_manager，且不改写其唯一事件回调。
@@ -256,8 +234,8 @@ static void handle_audio_test(const uint8_t *payload, uint16_t len)
 {
     uint8_t mode = (payload && len >= 1) ? payload[0] : 0; /* 请求执行的工厂音频模式。 */
     bool audio_busy = audio_record_mode_active(); /* 声学测试是否正在独占 CIAS 链路。 */
-    /* 模式超出 0～3、工厂音频回调缺失或声学测试占用链路时拒绝请求。 */
-    if (mode > 3 || !s_ops.factory_audio || audio_busy)
+    /* 模式超出 0～3 或声学测试占用链路时拒绝请求。 */
+    if (mode > 3 || audio_busy)
     {
         uint8_t rsp = FACTORY_STATUS_FAIL; /* 返回给产测工具的失败状态。 */
         /* 声学测试占用链路时记录资源冲突原因。 */
@@ -265,10 +243,10 @@ static void handle_audio_test(const uint8_t *payload, uint16_t len)
         {
             joyinside_log_warn(TAG, "Factory audio rejected during acoustic test");
         }
-        /* 非资源冲突时记录模式非法或回调缺失。 */
+        /* 非资源冲突时记录非法模式。 */
         else
         {
-            joyinside_log_err(TAG, "Invalid/unhandled factory audio mode: %u", (unsigned)mode);
+            joyinside_log_err(TAG, "Invalid factory audio mode: %u", (unsigned)mode);
         }
         drv_at_uart_raw_send(AT_CMD_FACTORY_AUDIO_TEST_RSP, &rsp, 1);
         return;
@@ -276,7 +254,7 @@ static void handle_audio_test(const uint8_t *payload, uint16_t len)
     /* 模式 0 会阻塞约 1 秒重启 US673，因此先返回成功。 */
     uint8_t rsp = FACTORY_STATUS_OK; /* 返回给产测工具的受理成功状态。 */
     drv_at_uart_raw_send(AT_CMD_FACTORY_AUDIO_TEST_RSP, &rsp, 1);
-    s_ops.factory_audio((int)mode, s_ops_ctx);
+    drv_us673_factory_audio((int)mode);
 }
 
 /**
@@ -291,28 +269,28 @@ static void handle_play_prompt(const uint8_t *payload, uint16_t len)
     int idx = (payload && len == 2) ? ((int)payload[0] << 8 | payload[1]) : -1; /* 大端提示音序号，无效载荷映射为 -1。 */
     uint8_t rsp = FACTORY_STATUS_OK; /* 返回给产测工具的播放受理状态。 */
     bool audio_busy = audio_record_mode_active(); /* 声学测试是否正在占用播放器。 */
-    /* 序号为负、序号越界、播放回调缺失或声学测试占用播放器时拒绝请求。 */
-    if (idx < 0 || idx >= prompt_num || !s_ops.play_prompt || audio_busy)
+    /* 序号为负、序号越界或声学测试占用播放器时拒绝请求。 */
+    if (idx < 0 || idx >= prompt_num || audio_busy)
     {
         /* 声学测试占用播放器时记录资源冲突原因。 */
         if (audio_busy)
         {
             joyinside_log_warn(TAG, "Factory prompt rejected during acoustic test");
         }
-        /* 非资源冲突时记录序号非法或回调缺失。 */
+        /* 非资源冲突时记录非法序号。 */
         else
         {
             joyinside_log_err(TAG, "Invalid prompt idx: %d (valid 0~%d)", idx, prompt_num - 1);
         }
         rsp = FACTORY_STATUS_FAIL;
     }
-    /* 参数、回调和资源状态均有效时尝试播放提示音。 */
+    /* 参数与资源状态均有效时尝试播放提示音。 */
     else
     {
         char uri[64]; /* 拼接后的提示音资源文件名。 */
         snprintf(uri, sizeof(uri), "%s.mp3", PROMPT_FILES[idx]);
-        /* 上层播放回调执行失败时向产测工具报告失败。 */
-        if (s_ops.play_prompt(uri, s_ops_ctx) != 0)
+        /* US673 拒绝播放请求时向产测工具报告失败。 */
+        if (!drv_us673_play_prompt(uri))
         {
             joyinside_log_err(TAG, "Factory play prompt failed: %s", uri);
             rsp = FACTORY_STATUS_FAIL;
@@ -337,11 +315,7 @@ static void handle_passthrough(const uint8_t *payload, uint16_t len)
         joyinside_log_warn(TAG, "US673 passthrough ignored during audio test");
         return;
     }
-    /* 上层已经注册透传切换回调时执行切换。 */
-    if (s_ops.us673_passthrough)
-    {
-        s_ops.us673_passthrough(s_ops_ctx);
-    }
+    drv_us673_bridge_enter();
 }
 
 /**
@@ -354,17 +328,17 @@ static void handle_set_dialogue_mode(const uint8_t *payload, uint16_t len)
 {
     uint8_t rsp = FACTORY_STATUS_OK; /* 返回给产测工具的模式设置状态。 */
     uint8_t mode = (payload && len >= 1) ? payload[0] : 0xFF; /* 请求的对话模式，无效载荷映射为非法值。 */
-    /* 模式超出 0～1 或上层未注册设置回调时拒绝请求。 */
-    if (mode > 1 || !s_ops.set_dialogue_mode)
+    /* 模式超出 0～1 时拒绝请求。 */
+    if (mode > 1)
     {
-        joyinside_log_err(TAG, "Invalid/unhandled dialogue mode: %u (expect 0=single/1=multi)",
+        joyinside_log_err(TAG, "Invalid dialogue mode: %u (expect 0=single/1=multi)",
                           (unsigned)mode);
         rsp = FACTORY_STATUS_FAIL;
     }
-    /* 模式合法且设置回调可用时执行模式切换。 */
+    /* 模式合法时直接执行模式切换。 */
     else
     {
-        s_ops.set_dialogue_mode((int)mode, s_ops_ctx);
+        drv_us673_set_multi_dialogue(mode != 0);
     }
     drv_at_uart_raw_send(AT_CMD_FACTORY_SET_DIALOGUE_MODE_RSP, &rsp, 1);
 }

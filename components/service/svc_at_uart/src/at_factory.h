@@ -7,20 +7,10 @@
 
 #include <stdint.h>
 
-#include "at_uart_service.h" /* svc_at_uart_factory_ops_t 类型定义 */
-
 #ifdef __cplusplus
 extern "C"
 {
 #endif
-
-/**
- * @brief 注册 US673 操作回调，供 0x0F06/0F07/0F0B 命令调用。
- * @param[in] ops 回调集，内部复制；传入 NULL 可清除。
- * @param[in] ctx 回传给各回调的不透明指针。
- * @return 无返回值。
- */
-void at_factory_set_ops(const svc_at_uart_factory_ops_t *ops, void *ctx);
 
 /**
  * @brief 分发 0x0Fxx 范围内的产测命令。

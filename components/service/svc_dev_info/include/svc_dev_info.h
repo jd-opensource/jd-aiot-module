@@ -39,7 +39,8 @@ extern "C"
 #define KV_RMS_PARAM2            "param2"          /* 拟合偏移 b，放大 100 倍 */
 #define KV_RMS_PARAM3            "param3"          /* 二次拟合预留参数 */
 
-/* 音量默认值（0..100），供 svc_audio、svc_at_uart 和 svc_iot_cloud 共用。 */
+/* 音量范围及默认值，供 svc_audio、svc_at_uart 和 svc_iot_cloud 共用。 */
+#define AUDIO_VOLUME_MIN     10
 #define AUDIO_VOLUME_DEFAULT 80
 #define AUDIO_VOLUME_MAX     100
 

@@ -13,6 +13,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "sdkconfig.h"
+#include "svc_audio.h"
 #include "svc_dev_info.h"
 
 #define OFFLINE_KEYWORD_MAX_LEN     48
@@ -186,83 +187,6 @@ static const offline_action_desc_t *find_action(const uint8_t *data, uint16_t le
 }
 
 /**
- * @brief 将音量限制在有效范围。
- *
- * @param volume 待限制的音量值。
- * @return 限制后的有效音量值。
- */
-static int clamp_volume(int volume)
-{
-    /* 音量低于下限时取零。 */
-    if (volume < 0)
-    {
-        return 0;
-    }
-
-    /* 音量高于上限时取最大值。 */
-    if (volume > AUDIO_VOLUME_MAX)
-    {
-        return AUDIO_VOLUME_MAX;
-    }
-
-    return volume;
-}
-
-/**
- * @brief 设置绝对音量或按步长调整音量。
- *
- * @param value 绝对音量或相对调整量。
- * @param relative true 表示相对调整，false 表示绝对设置。
- * @return ESP_OK 成功，其他值表示读取、保存或发布事件失败。
- */
-static esp_err_t set_volume(int value, bool relative)
-{
-    /* 持久化存储中的音量，缺失时使用默认值。 */
-    int stored_volume = AUDIO_VOLUME_DEFAULT;
-    /* 设备信息读写及事件发布结果。 */
-    esp_err_t err = dev_info_get(KV_DEV_VOL, (char *)&stored_volume,
-                                 sizeof(stored_volume));
-
-    /* 读取失败且不是键不存在时终止设置。 */
-    if (err != ESP_OK && err != ESP_ERR_NOT_FOUND)
-    {
-        joyinside_log_warn(TAG, "Read volume failed: %s", esp_err_to_name(err));
-        return err;
-    }
-
-    /* 限制后的当前音量。 */
-    int current_volume = clamp_volume(stored_volume);
-    /* 根据设置模式计算并限制目标音量。 */
-    int target_volume = clamp_volume(relative ? current_volume + value : value);
-
-    /* 存储值与目标值不同时持久化。 */
-    if (stored_volume != target_volume)
-    {
-        err = dev_info_set(KV_DEV_VOL, &target_volume, sizeof(target_volume));
-
-        /* 持久化失败时终止设置。 */
-        if (err != ESP_OK)
-        {
-            joyinside_log_warn(TAG, "Save volume failed: %s", esp_err_to_name(err));
-            return err;
-        }
-    }
-
-    err = app_event_post_data(APP_EVT_VOLUME_CHANGED,
-                              &target_volume, sizeof(target_volume));
-
-    /* 音量事件发布失败时返回错误。 */
-    if (err != ESP_OK)
-    {
-        joyinside_log_warn(TAG, "Volume event dropped: %s", esp_err_to_name(err));
-        return err;
-    }
-
-    joyinside_log_info(TAG, "Offline volume: %d -> %d", current_volume, target_volume);
-    return ESP_OK;
-}
-
-/**
  * @brief 提高一级音量。
  *
  * @param 无。
@@ -270,7 +194,17 @@ static esp_err_t set_volume(int value, bool relative)
  */
 static esp_err_t volume_up(void)
 {
-    return set_volume(10, true);
+    /* volume 保存当前音量，键不存在时使用默认值。 */
+    int volume = AUDIO_VOLUME_DEFAULT;
+    /* err 保存当前音量读取结果。 */
+    esp_err_t err = dev_info_get(KV_DEV_VOL, (char *)&volume, sizeof(volume));
+
+    /* 读取失败且不是键不存在时终止音量调整。 */
+    if (err != ESP_OK && err != ESP_ERR_NOT_FOUND)
+    {
+        return err;
+    }
+    return svc_audio_set_volume(volume + 10, NULL);
 }
 
 /**
@@ -281,7 +215,17 @@ static esp_err_t volume_up(void)
  */
 static esp_err_t volume_down(void)
 {
-    return set_volume(-10, true);
+    /* volume 保存当前音量，键不存在时使用默认值。 */
+    int volume = AUDIO_VOLUME_DEFAULT;
+    /* err 保存当前音量读取结果。 */
+    esp_err_t err = dev_info_get(KV_DEV_VOL, (char *)&volume, sizeof(volume));
+
+    /* 读取失败且不是键不存在时终止音量调整。 */
+    if (err != ESP_OK && err != ESP_ERR_NOT_FOUND)
+    {
+        return err;
+    }
+    return svc_audio_set_volume(volume - 10, NULL);
 }
 
 /**
@@ -292,7 +236,7 @@ static esp_err_t volume_down(void)
  */
 static esp_err_t volume_max(void)
 {
-    return set_volume(AUDIO_VOLUME_MAX, false);
+    return svc_audio_set_volume(AUDIO_VOLUME_MAX, NULL);
 }
 
 /**
@@ -303,7 +247,7 @@ static esp_err_t volume_max(void)
  */
 static esp_err_t volume_min(void)
 {
-    return set_volume(0, false);
+    return svc_audio_set_volume(10, NULL);
 }
 
 /**

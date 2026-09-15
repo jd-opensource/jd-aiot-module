@@ -9,6 +9,7 @@
 #include "app_event.h"
 #include "app_system.h"
 #include "drv_at_uart.h"
+#include "drv_us673.h"
 #include "at_commands.h"
 #include "at_factory.h"
 
@@ -46,17 +47,6 @@ void svc_at_uart_set_ota_handler(at_uart_async_cb_t cb, void *ctx)
 void svc_at_uart_set_dialogue_handler(at_uart_async_cb_t cb, void *ctx)
 {
     at_commands_set_dialogue_handler(cb, ctx);
-}
-
-/**
- * @brief 向产测层转交操作回调。
- * @param ops 产测操作回调集，传入 NULL 可清除。
- * @param ctx 回传给各产测回调的上下文。
- * @return 无返回值。
- */
-void svc_at_uart_set_factory_ops(const svc_at_uart_factory_ops_t *ops, void *ctx)
-{
-    at_factory_set_ops(ops, ctx);
 }
 
 /**
@@ -151,7 +141,11 @@ static void on_volume_changed(const app_event_t *evt, void *ctx)
     }
     memcpy(&vol, payload, sizeof(vol));
     uint8_t v = (uint8_t)vol; /* 协议使用的单字节音量值。 */
-    drv_at_uart_raw_send(AT_CMD_VOL_CHANGE_NOTIFY, &v, 1);
+    /* AT 发送队列拒绝通知时记录失败。 */
+    if (!drv_at_uart_raw_send(AT_CMD_VOL_CHANGE_NOTIFY, &v, 1))
+    {
+        joyinside_log_warn(TAG, "Volume notify dropped: %d", vol);
+    }
 }
 
 /**
@@ -203,6 +197,10 @@ static esp_err_t svc_at_uart_init(void *ctx)
         joyinside_log_err(TAG, "Init failed: drv_at_uart_init returned %s", esp_err_to_name(err));
         return err;
     }
+
+    /* 建立 PC 与 US673 之间的双向原始数据通道。 */
+    drv_at_uart_set_raw_passthrough(drv_us673_bridge_active, drv_us673_bridge_forward);
+    drv_us673_set_bridge_host_sink(drv_at_uart_usj_write_raw);
 
     /* 注册系统复位通知出口。 */
     app_system_set_reset_notify(on_reset_notify);
