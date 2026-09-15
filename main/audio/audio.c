@@ -23,7 +23,7 @@
 
 #include "joyinside_event.h"
 
-#include "ws_connect.h"
+#include "joyinside.h"
 
 #include "joyinside_mutex.h"
 
@@ -71,8 +71,6 @@ typedef struct audio{
     elastic_pcm_buffer_t *ebuffer;
 #endif
 
-    bool output_enable;
-
     mp3_stream_t *mp3_stream;
 
 }audio_t;
@@ -109,9 +107,7 @@ static void prompt_play_event_cb(audio_play_state_t state, void *ctx)
     case AUDIO_PLAY_STATE_ERROR:     /*!< Player has encountered an error */
         //audio_processor_ramp_control(AUDIO_MIXER_FOCUS_FEEDER);
         joyinside_mutex_unlock(_g_audio->audio_play_mutex);
-        if (_g_audio->output_enable == false) {
-            board_enable_output(false);
-        }
+        board_enable_output(false);
         _g_audio->prompt_playing = false;
         break;
     case AUDIO_PLAY_STATE_PAUSED:    /*!< Player is paused */
@@ -624,15 +620,7 @@ bool app_audio_exit_prompt(int num)
         joyinside_log_warn("Audio not initialized in app_audio_exit_prompt");
         return false;
     }
-    app_audio_play_reset();
 
-    bool result = false;
-    if (!board_output_is_enable()) {
-        board_enable_output(true);
-    }
-    
-    _g_audio->output_enable = false;
-    joyinside_log_debug(">>>start to play the exit notify.");
     char __file[64] = {0x00};
     if (num > 0) {
         snprintf(__file, sizeof(__file), "file://v/d/voice_exit_%d.wav", num-1);
@@ -640,10 +628,7 @@ bool app_audio_exit_prompt(int num)
         snprintf(__file, sizeof(__file),"%s", "file://v/d/voice_exit.wav");
     } 
     joyinside_log_debug("voice exit notify file: %s", __file);
-    if (audio_playback_play(_g_audio->prompt, __file) != ESP_OK) {
-        joyinside_log_err("Failed to play prompt: %s (error)", __file);
-        return false;
-    }
+    return app_audio_play_prompt_wav(__file);
     return true;
 }
 
@@ -654,15 +639,12 @@ bool app_audio_play_prompt_wav(const char *uri)
         return false;
     }
     app_audio_play_reset();
-    _g_audio->output_enable = true;
-    board_enable_output(true);
 
+    board_enable_output(true);
     if (audio_playback_play(_g_audio->prompt, uri) != ESP_OK) {
         joyinside_log_err("Failed to play prompt: %s (error)", uri);
         return false;
     }
-        
-    joyinside_log_info("Prompt started: %s", uri);
     return true;
 }
 
