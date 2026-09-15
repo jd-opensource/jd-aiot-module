@@ -76,26 +76,10 @@ static esp_err_t volume_min(void);
 /* 支持的离线动作表。 */
 static const offline_action_desc_t s_actions[] =
 {
-    {
-        "调高音量",
-        OFFLINE_ACTION_TARGET_ESP32,
-        volume_up
-    },
-    {
-        "调低音量",
-        OFFLINE_ACTION_TARGET_ESP32,
-        volume_down
-    },
-    {
-        "音量最大",
-        OFFLINE_ACTION_TARGET_ESP32,
-        volume_max
-    },
-    {
-        "音量最小",
-        OFFLINE_ACTION_TARGET_ESP32,
-        volume_min
-    },
+    { "调高音量", OFFLINE_ACTION_TARGET_ESP32, volume_up },
+    { "调低音量", OFFLINE_ACTION_TARGET_ESP32, volume_down },
+    { "音量最大", OFFLINE_ACTION_TARGET_ESP32, volume_max },
+    { "音量最小", OFFLINE_ACTION_TARGET_ESP32, volume_min },
 };
 
 /* 离线动作执行结果。 */

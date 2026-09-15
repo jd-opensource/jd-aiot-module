@@ -876,102 +876,30 @@ typedef struct
 /** 普通 AT 请求命令到处理函数的静态映射表。 */
 static const at_cmd_entry_t s_cmd_table[] =
 {
-    {
-        AT_CMD_READ_MAC_REQ,
-        handle_read_mac
-    },
-    {
-        AT_CMD_READ_TIME_REQ,
-        handle_read_time
-    },
-    {
-        AT_CMD_READ_VERSION_REQ,
-        handle_read_version
-    },
-    {
-        AT_CMD_READ_STATUS_REQ,
-        handle_read_status
-    },
-    {
-        AT_CMD_READ_PID_REQ,
-        handle_read_pid
-    },
-    {
-        AT_CMD_WRITE_PID_REQ,
-        handle_write_pid
-    },
-    {
-        AT_CMD_RESTART_REQ,
-        handle_restart
-    },
-    {
-        AT_CMD_FACTORY_RESET_REQ,
-        handle_factory_reset
-    },
-    {
-        AT_CMD_VOICE_PARAM_SET_REQ,
-        handle_voice_param_set
-    },
-    {
-        AT_CMD_SLEEP_REQ,
-        handle_sleep
-    },
-    {
-        SPEC_CMD_PROP_CHANGE_REPORT,
-        handle_spec_prop_change
-    },
-    {
-        SPEC_CMD_EVENT_TRIGGER_REPORT,
-        handle_spec_event_trigger
-    },
-    {
-        SPEC_CMD_PROP_NOTIFY_REPORT,
-        handle_spec_prop_notify
-    },
-    {
-        AT_CMD_VOLUME_GET_REQ,
-        handle_volume_get
-    },
-    {
-        AT_CMD_VOLUME_SET_REQ,
-        handle_volume_set
-    },
-    {
-        AT_CMD_TONE_GET_REQ,
-        handle_tone_get
-    },
-    {
-        AT_CMD_TONE_SET_REQ,
-        handle_tone_set
-    },
-    {
-        AT_CMD_DIALOGUE_STATUS_REQ,
-        handle_dialogue_status
-    },
-    {
-        AT_CMD_AUDIO_INTERUPTION_REQ,
-        handle_audio_interruption
-    },
-    {
-        AT_CMD_MIC_ENABLE_REQ,
-        handle_mic_enable
-    },
-    {
-        AT_CMD_AUDIO_STOP_REQ,
-        handle_audio_stop
-    },
-    {
-        AT_CMD_TTS_ENABLE_REQ,
-        handle_tts_enable
-    },
-    {
-        AT_CMD_TEXT2SPEECH_REQ,
-        handle_text_to_speech
-    },
-    {
-        AT_CMD_READ_OTA_START,
-        handle_read_ota_start
-    },
+    { AT_CMD_READ_MAC_REQ,           handle_read_mac },
+    { AT_CMD_READ_TIME_REQ,          handle_read_time },
+    { AT_CMD_READ_VERSION_REQ,       handle_read_version },
+    { AT_CMD_READ_STATUS_REQ,        handle_read_status },
+    { AT_CMD_READ_PID_REQ,           handle_read_pid },
+    { AT_CMD_WRITE_PID_REQ,          handle_write_pid },
+    { AT_CMD_RESTART_REQ,            handle_restart },
+    { AT_CMD_FACTORY_RESET_REQ,      handle_factory_reset },
+    { AT_CMD_VOICE_PARAM_SET_REQ,    handle_voice_param_set },
+    { AT_CMD_SLEEP_REQ,              handle_sleep },
+    { SPEC_CMD_PROP_CHANGE_REPORT,   handle_spec_prop_change },
+    { SPEC_CMD_EVENT_TRIGGER_REPORT, handle_spec_event_trigger },
+    { SPEC_CMD_PROP_NOTIFY_REPORT,   handle_spec_prop_notify },
+    { AT_CMD_VOLUME_GET_REQ,         handle_volume_get },
+    { AT_CMD_VOLUME_SET_REQ,         handle_volume_set },
+    { AT_CMD_TONE_GET_REQ,           handle_tone_get },
+    { AT_CMD_TONE_SET_REQ,           handle_tone_set },
+    { AT_CMD_DIALOGUE_STATUS_REQ,    handle_dialogue_status },
+    { AT_CMD_AUDIO_INTERUPTION_REQ,  handle_audio_interruption },
+    { AT_CMD_MIC_ENABLE_REQ,         handle_mic_enable },
+    { AT_CMD_AUDIO_STOP_REQ,         handle_audio_stop },
+    { AT_CMD_TTS_ENABLE_REQ,         handle_tts_enable },
+    { AT_CMD_TEXT2SPEECH_REQ,        handle_text_to_speech },
+    { AT_CMD_READ_OTA_START,         handle_read_ota_start },
 };
 
 /**

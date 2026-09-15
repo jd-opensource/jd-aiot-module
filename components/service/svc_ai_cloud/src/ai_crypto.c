@@ -90,11 +90,7 @@ int ai_crypto_signature(char *access_key_id,
   /* 保存参与签名的原始字段名，并与 values 使用相同下标对应。 */
   char *keys[] =
   {
-    "accessVersion",
-    "accessTimestamp",
-    "accessNonce",
-    "accessKeyId",
-    "botId"
+    "accessVersion", "accessTimestamp", "accessNonce", "accessKeyId", "botId"
   };
   /* 保存各原始字段名对应的字段值。 */
   char *values[5];

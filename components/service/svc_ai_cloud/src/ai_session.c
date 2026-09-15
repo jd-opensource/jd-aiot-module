@@ -353,50 +353,17 @@ static void e_call_end_func(cJSON *eventData_obj)
 /* EVENT 类型标签到处理函数的映射表。 */
 static const process_table_t event_process_table[] =
 {
-    {
-        ET_D_CFG_BOT,
-        e_cfg_func
-    },
-    {
-        ET_D_CHAT_UPDATED,
-        e_chat_update_func
-    },
-    {
-        ET_D_AGENT_START,
-        e_agent_start_func
-    },
-    {
-        ET_D_EMPTY_CONTENT,
-        e_empty_content_func
-    },
-    {
-        ET_D_TTS_SENTENCE_START,
-        e_tts_sentence_start_func
-    },
-    {
-        ET_D_TTS_COMPLETE,
-        e_tts_complete_func
-    },
-    {
-        ET_D_COMPLETE,
-        e_complete_func
-    },
-    {
-        ET_D_INTERRUPTED,
-        e_interrupted_func
-    },
-    {
-        ET_D_INTERRUPT,
-        e_interrupt_func
-    },
-    {
-        ET_D_VOICE_CHAT_EXIT,
-        e_chat_exit_func
-    },
-    {
-        ET_D_CALL_INTENT_END,
-        e_call_end_func
-    },
+    { ET_D_CFG_BOT,            e_cfg_func },
+    { ET_D_CHAT_UPDATED,       e_chat_update_func },
+    { ET_D_AGENT_START,        e_agent_start_func },
+    { ET_D_EMPTY_CONTENT,      e_empty_content_func },
+    { ET_D_TTS_SENTENCE_START, e_tts_sentence_start_func },
+    { ET_D_TTS_COMPLETE,       e_tts_complete_func },
+    { ET_D_COMPLETE,           e_complete_func },
+    { ET_D_INTERRUPTED,        e_interrupted_func },
+    { ET_D_INTERRUPT,          e_interrupt_func },
+    { ET_D_VOICE_CHAT_EXIT,    e_chat_exit_func },
+    { ET_D_CALL_INTENT_END,    e_call_end_func },
 };
 
 /* ── contentType 处理器 ────────────────────────────────────────────────── */
@@ -605,18 +572,9 @@ static void b_pang_func(cJSON *eventData_obj)
 /* 有声书事件标签到处理函数的映射表。 */
 static const process_table_t book_process_table[] =
 {
-    {
-        ET_B_PLAY,
-        b_play_func
-    },
-    {
-        ET_B_STOP,
-        b_stop_func
-    },
-    {
-        ET_B_PANG,
-        b_pang_func
-    },
+    { ET_B_PLAY, b_play_func },
+    { ET_B_STOP, b_stop_func },
+    { ET_B_PANG, b_pang_func },
 };
 
 /** @brief 分派有声书子事件。 @param[in] content_obj 有声书内容对象。 @return 无返回值。 */
@@ -658,34 +616,13 @@ static void d_book_func(cJSON *content_obj)
 /* 顶层内容类型到处理函数的映射表。 */
 static const process_table_t content_process_table[] =
 {
-    {
-        T_EVENT,
-        d_event_func
-    },
-    {
-        T_TTS,
-        d_tts_func
-    },
-    {
-        T_ASR,
-        d_asr_func
-    },
-    {
-        T_AGENT,
-        d_agent_func
-    },
-    {
-        T_ACTIVITY,
-        d_activity_func
-    },
-    {
-        T_PONG,
-        d_pong_func
-    },
-    {
-        T_BOOK,
-        d_book_func
-    },
+    { T_EVENT,    d_event_func },
+    { T_TTS,      d_tts_func },
+    { T_ASR,      d_asr_func },
+    { T_AGENT,    d_agent_func },
+    { T_ACTIVITY, d_activity_func },
+    { T_PONG,     d_pong_func },
+    { T_BOOK,     d_book_func },
 };
 
 /** @brief 校验并分派云端 JSON 消息。 @param[in] root 待处理且由本函数释放的 JSON 根对象。 @return 无返回值。 */

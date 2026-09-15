@@ -474,46 +474,16 @@ typedef struct
 
 static const at_factory_entry_t s_factory_table[] =
 {
-    {
-        AT_CMD_FACTORY_TEST_START,
-        handle_test_start
-    },
-    {
-        AT_CMD_FACTORY_WRITE_WIFI,
-        handle_write_wifi
-    },
-    {
-        AT_CMD_FACTORY_READ_VERSION,
-        handle_read_version
-    },
-    {
-        AT_CMD_FACTORY_READ_WIFI_STATUS,
-        handle_read_wifi_status
-    },
-    {
-        AT_CMD_FACTORY_RAPID_TEST,
-        handle_rapid_test
-    },
-    {
-        AT_CMD_FACTORY_AUDIO_TEST,
-        handle_audio_test
-    },
-    {
-        AT_CMD_FACTORY_PLAY_PROMPT,
-        handle_play_prompt
-    },
-    {
-        AT_CMD_FACTORY_SET_DIALOGUE_MODE,
-        handle_set_dialogue_mode
-    },
-    {
-        AT_CMD_US673_PASSTHROUGH,
-        handle_passthrough
-    },
-    {
-        AT_CMD_AUDIO_TEST_SERVER_REQ,
-        handle_audio_test_server
-    },
+    { AT_CMD_FACTORY_TEST_START,        handle_test_start },
+    { AT_CMD_FACTORY_WRITE_WIFI,        handle_write_wifi },
+    { AT_CMD_FACTORY_READ_VERSION,      handle_read_version },
+    { AT_CMD_FACTORY_READ_WIFI_STATUS,  handle_read_wifi_status },
+    { AT_CMD_FACTORY_RAPID_TEST,        handle_rapid_test },
+    { AT_CMD_FACTORY_AUDIO_TEST,        handle_audio_test },
+    { AT_CMD_FACTORY_PLAY_PROMPT,       handle_play_prompt },
+    { AT_CMD_FACTORY_SET_DIALOGUE_MODE, handle_set_dialogue_mode },
+    { AT_CMD_US673_PASSTHROUGH,         handle_passthrough },
+    { AT_CMD_AUDIO_TEST_SERVER_REQ,     handle_audio_test_server },
 }; /* 按请求命令编号查找处理回调的静态分发表。 */
 
 /**

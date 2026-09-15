@@ -46,14 +46,7 @@ drv_us673_config_t s_cb;
 /* 本地刷机桥接将 PC 原始字节透传至 US673；状态由任务写入、接收热路径读取。 */
 const uint8_t BRIDGE_EXIT_MAGIC[8] =
 {
-    0x5E,
-    0x71,
-    0x3D,
-    0xB0,
-    0x0B,
-    0xE1,
-    0x17,
-    0x99
+    0x5E, 0x71, 0x3D, 0xB0, 0x0B, 0xE1, 0x17, 0x99
 }; /* 完整匹配后重启退出桥接 */
 volatile bool s_bridge_active;                  /* 当前是否处于桥接状态 */
 volatile int64_t s_bridge_last_us;              /* 最近一次桥接收发时间 */

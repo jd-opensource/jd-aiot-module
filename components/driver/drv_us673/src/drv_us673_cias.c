@@ -782,10 +782,7 @@ static void cias_frame_feed(const uint8_t *buf, int len)
                 /* 保存 CIAS 魔数的小端字节序列，用于流内匹配。 */
                 static const uint8_t magic_le[4] =
                 {
-                    0xA5,
-                    0xA5,
-                    0x5A,
-                    0x5A
+                    0xA5, 0xA5, 0x5A, 0x5A
                 };
                 /* 四字节候选序列完整匹配魔数时，转入帧头解析。 */
                 if (memcmp(s_cias.parse.buf, magic_le, 4) == 0)
