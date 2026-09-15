@@ -81,7 +81,7 @@ extern "C"
 #define AT_CMD_TEXT2SPEECH_RSP               0x840E  /* 文本转语音响应 */
 #define AT_CMD_ASR_TEXT                      0x040F  /* 设备主动通知模块 ASR 文本 */
 #define AT_CMD_OFFLINE_KEYWORD_REQ           0x0410  /* 转发 UTF-8 离线命令词请求 */
-#define AT_CMD_OFFLINE_KEYWORD_RSP           0x841F  /* 协议特例：响应 ID 非请求 ID 或 0x8000 */
+#define AT_CMD_OFFLINE_KEYWORD_RSP           0x8410  /* 转发 UTF-8 离线命令词响应 */
 
 /* ── 0x08xx：外部 MCU OTA ────────────────────────────────────────────── */
 #define AT_CMD_WRITE_OTA_START               0x0801  /* 本机通知外部 MCU 准备升级 */
