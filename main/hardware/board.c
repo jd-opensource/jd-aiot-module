@@ -139,7 +139,7 @@ static esp_codec_dev_vol_map_t default_volume_maps[] = {
     { .vol = 80,  .db_value = -9.14  }, 
     { .vol = 90,  .db_value = -8.60  },
     { .vol = 100, .db_value = -7.00  } 
-#elifdef CONFIG_VENDOR_HUIDA
+#elifdef CONFIG_VENDOR_HUIDA_TOILET
     { .vol = 1,   .db_value = -15.00f}, 
     { .vol = 10,  .db_value = -10.94 },
     { .vol = 20,  .db_value = -7.01 },
@@ -175,6 +175,18 @@ static esp_codec_dev_vol_map_t default_volume_maps[] = {
     { .vol = 80,  .db_value = -6.14  }, 
     { .vol = 90,  .db_value = -5.68  },
     { .vol = 100, .db_value = -5.00  } 
+#elifdef CONFIG_VENDOR_LEISHI_FLOORLAMP
+    { .vol = 1,   .db_value = -30.00f}, 
+    { .vol = 10,  .db_value = -16.94 },
+    { .vol = 20,  .db_value = -13.01 },
+    { .vol = 30,  .db_value = -10.61 },
+    { .vol = 40,  .db_value = -8.08  },
+    { .vol = 50,  .db_value = -5.00  },
+    { .vol = 60,  .db_value = -6.00  },
+    { .vol = 70,  .db_value = -6.50  },
+    { .vol = 80,  .db_value = -7.14  }, 
+    { .vol = 90,  .db_value = -8.68  },
+    { .vol = 100, .db_value = -9.00  }
 #else
     { .vol = 1,   .db_value = -30.00f}, 
     { .vol = 10,  .db_value = -16.94 },
@@ -535,8 +547,8 @@ int board_start() {
     ESP_ERROR_CHECK(i2s_channel_enable(_g_board->tx_handle));
     joyinside_log_info("I2S channels enabled");
 
-    board_enable_input(true);
-    board_enable_output(false);
+    //board_enable_input(true);
+    //board_enable_output(false);
     //short buf[1024] = {0x00};
     //board_output_data(buf, sizeof(buf));
 

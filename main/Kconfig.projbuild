@@ -35,8 +35,8 @@ choice VENDOR_CHOICE
 		bool "xiangshan vendor, wakeup word is nihaodongdong"
 		select SR_WN_WN9_NIHAODONGDONG_TTS2
 	
-	config VENDOR_HUIDA
-		bool "huida vendor, wakeup word is nihaodongdong."
+	config VENDOR_HUIDA_TOILET
+		bool "huida vendor, product toilet wakeup word is nihaodongdong."
 		select SR_WN_WN9_NIHAODONGDONG_TTS2
 	
 	config VENDOR_AILISHITE
@@ -51,7 +51,11 @@ choice VENDOR_CHOICE
 	config VENDOR_HUIDA_SHOWERHEAD
 		bool "huida vendor, product showerhead, wakeup word is nihaodongdong."
 		select SR_WN_WN9_NIHAODONGDONG_TTS2
-		
+	
+	config VENDOR_LEISHI_FLOORLAMP
+		bool "leishi vendor, product floor lamp, wakeup word is nihaodongdong."
+		select SR_WN_WN9_NIHAODONGDONG_TTS2
+
 endchoice
 
 config VOICE_PATH
@@ -60,6 +64,7 @@ config VOICE_PATH
 	default "voice/haotaitai" if VENDOR_HAOTAITAI
 	default "voice/meiling" if  VENDOR_MEILING
 	default "voice/demo" if  VENDOR_DEMO
+	default "voice/40309" if  VENDOR_HUIDA_TOILET
 	default "voice/default"
 	help
 	  "Set the voice partition path."
