@@ -46,7 +46,7 @@
 #include "board.h"
 #include "lcd_nv3002b.h"
 
-#include "ws_connect.h"
+#include "joyinside.h"
 
 #include "joyinside_timer.h"
 #include "joyinside_time.h"
@@ -926,6 +926,7 @@ static void read_init_info()
 
     _global->run_mode = 0;
     get_info_by_key(JOYINSIDE_KV_DEV_RUN_MODE, (char *)&_global->run_mode, sizeof(int));
+
     return;
 }
 
@@ -995,6 +996,8 @@ void app_main(void)
     joyinside_log_info("Module run mode: %d", _global->run_mode);
     board_init();
     board_start();
+    board_enable(audio_enable_get());
+
 
     if (_global->run_mode == 0) {
         audio_init(0);

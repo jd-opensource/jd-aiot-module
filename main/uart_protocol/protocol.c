@@ -13,7 +13,7 @@
 #include "joyinside_kv.h"
 #include "joyinside_err.h"
 
-#include "ws_connect.h"
+#include "joyinside.h"
 #include "object_model.h"
 #include "joyinside_event.h"
 #include "state.h"

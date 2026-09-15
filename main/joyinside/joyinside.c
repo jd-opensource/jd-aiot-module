@@ -35,7 +35,7 @@
 #include "joyinside_err.h"
 #include "joyinside_log.h"
 #include "esp_crt_bundle.h"
-#include "ws_connect.h"
+#include "joyinside.h"
 
 #include "audio_message.h"
 #include "dev_info.h"
@@ -86,8 +86,7 @@ typedef enum tts_status {
  * @brief JoyInside 云连接上下文（单例，全局 _g_joyinside）
  */
 struct joyinside {
-    joyinside_cloud_event_cb event_cb;  /**< 连接/业务事件回调，向应用层上报状态 */
-    void *user_ptr;                     /**< 回调透传的用户指针 */
+    
     int status;                         /**< 当前连接状态（预留） */
 
     audio_message_t *msg;               /**< 音频消息封装（携带 mid / uid 等协议字段） */
@@ -197,7 +196,7 @@ typedef struct {
  * @brief 获取当前机器人/智能体 ID
  * @return botid 字符串指针，未初始化返回 NULL
  */
-char *get_botid()
+char *joyinside_botid_get()
 {
     return _g_joyinside?_g_joyinside->botid:NULL;
 }
@@ -206,7 +205,7 @@ char *get_botid()
  * @brief 获取当前设备令牌（JWT）
  * @return device_token 字符串指针，未初始化返回 NULL
  */
-char *get_dev_token()
+char *joyinside_devtoken_get()
 {
     return _g_joyinside?_g_joyinside->device_token:NULL;
 }
@@ -364,39 +363,68 @@ static void e_call_end_func(cJSON *eventData_obj)
 }
 
 
+/**
+ * @brief 技能 EXIT_CHAT：退出对话，重置 TTS 状态并触发音频退出
+ */
 static void e_call_skill_exit_chat(cJSON *data_obj)
 {
     _g_joyinside->tts_status = TTS_STATE_NONE;
     audio_chat_exit(0);
 }
 
+/**
+ * @brief 技能 CHECK_BATTERY：查询电量（当前未实现）
+ */
 static void e_call_skill_check_battery(cJSON *data_obj)
 {
 
 }
+/**
+ * @brief 技能 VOLUME_UP：音量增大（当前未实现）
+ */
 static void e_call_skill_volume_up(cJSON *data_obj)
 {
 
 }
+/**
+ * @brief 技能 VOLUME_DOWN：音量减小（当前未实现）
+ */
 static void e_call_skill_volume_down(cJSON *data_obj)
 {
 
 }
+/**
+ * @brief 技能 VOLUME_SET：设置音量（当前未实现）
+ */
 static void e_call_skill_volume_set(cJSON *data_obj)
 {
 
 }
+/**
+ * @brief 技能 VOLUME_MAX：音量最大（当前未实现）
+ */
 static void e_call_skill_volume_max(cJSON *data_obj)
 {
 
 }
 
+/**
+ * @brief 技能 VOLUME_MIN：音量最小（当前未实现）
+ */
 static void e_call_skill_volume_min(cJSON *data_obj)
 {
 
 }
 
 extern void protocol_write_emotion_text(uint8_t *data, uint16_t len, void *user_data);
+/**
+ * @brief 技能 EMOTION：情绪表达
+ *
+ * 将云端下发的情绪字符串匹配本地支持的情绪词表，匹配成功后通过 UART
+ * 协议下发 MCU 以驱动表情/动作；不支持的情绪仅记录错误日志。
+ *
+ * @param emotion_obj 情绪字符串（cJSON 字符串节点）
+ */
 static void e_call_skill_emotion(cJSON *emotion_obj)
 {
     if (!emotion_obj || !cJSON_IsString(emotion_obj)) {
@@ -445,6 +473,14 @@ static void e_call_skill_emotion(cJSON *emotion_obj)
     }
 }
 
+/**
+ * @brief 技能 OTHER：其他技能兜底处理
+ *
+ * 解析 eventData.data.args 对象，若其中含 EMOTION 字段则转交情绪处理。
+ * 用于处理分发表未覆盖的通用技能指令。
+ *
+ * @param data_obj eventData.data 对象
+ */
 static void e_call_skill_other(cJSON *data_obj)
 {
     cJSON *args_obj = cJSON_GetObjectItem(data_obj, "args");
@@ -1464,7 +1500,7 @@ int joyinside_cloud_tts_rb_reset()
  * @return JOYINSIDE_ERR_OK 成功；JOYINSIDE_ERR_FAIL 重复初始化；
  *         JOYINSIDE_ERR_NO_MEM 内存不足
  */
-int joyinside_cloud_init(joyinside_cloud_event_cb statuscb, void *user_ptr)
+int joyinside_cloud_init()
 {   
     if (_g_joyinside) {
         return JOYINSIDE_ERR_FAIL;
@@ -1496,9 +1532,6 @@ int joyinside_cloud_init(joyinside_cloud_event_cb statuscb, void *user_ptr)
             4 * 1024, NULL, 5, NULL, 1, MALLOC_CAP_SPIRAM) != pdPASS) {
                 joyinside_log_err("Failed to create drain task");
     }
-
-    _g_joyinside->event_cb = statuscb;
-    _g_joyinside->user_ptr = user_ptr;
 
     esp_websocket_client_config_t ws_cfg = {
         .task_prio = 5,

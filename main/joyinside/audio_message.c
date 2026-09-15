@@ -89,15 +89,15 @@ int audio_message_send(void *ctx, audio_message_t *msg,
     //joyinside_log_debug("send audio(%d) end.", data_len);
     return 0;
 }
-extern char *get_dev_token();
-extern char *get_botid();
+extern char *joyinside_devtoken_get();
+extern char *joyinside_botid_get();
 
 int audio_init_event_send(void *ctx, audio_message_t *msg)
 {
     int ret = 0;
     char *did = did_get();
-    char *dev_token = get_dev_token();
-    char *botid = get_botid();
+    char *dev_token = joyinside_devtoken_get();
+    char *botid = joyinside_botid_get();
  
     if (!did || !dev_token || !botid) {
         joyinside_log_info("Not find the botid.");
