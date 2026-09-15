@@ -459,8 +459,6 @@ static void cias_free_resources(void)
         vQueueDeleteWithCaps(s_cias_res.encode_queue);
         s_cias_res.encode_queue = NULL;
     }
-    /* 事件队列由 UART 驱动持有，删除驱动前先解绑，避免 RX 任务后续访问已释放的队列。 */
-    cias_rx_event_attach(NULL);
     uart_driver_delete(CIAS_UART_NUM);
 }
 
@@ -506,20 +504,15 @@ esp_err_t drv_us673_init(const drv_us673_config_t *config)
         .flow_ctrl = UART_HW_FLOWCTRL_DISABLE,
         .source_clk = UART_SCLK_DEFAULT,
     };
-    /* UART RX 事件队列句柄；装驱动后绑定给 CIAS RX 任务排空，用于观测底层接收异常。 */
-    QueueHandle_t rx_event_queue = NULL;
     /* UART 参数配置、引脚绑定或驱动安装任一步失败时统一回收。 */
     if (uart_param_config(CIAS_UART_NUM, &cfg) != ESP_OK ||
         uart_set_pin(CIAS_UART_NUM, CIAS_UART_TX_PIN, CIAS_UART_RX_PIN, -1, -1) != ESP_OK ||
-        uart_driver_install(
-            CIAS_UART_NUM, CIAS_UART_BUF_SIZE * 2, CIAS_UART_BUF_SIZE, CIAS_RX_EVENT_QUEUE_LEN, &rx_event_queue, 0) !=
-            ESP_OK)
+        uart_driver_install(CIAS_UART_NUM, CIAS_UART_BUF_SIZE * 2, CIAS_UART_BUF_SIZE, 0, NULL, 0) != ESP_OK)
     {
         joyinside_log_err(TAG, "Init failed: UART2 driver install/config error");
         cias_free_resources();
         return ESP_FAIL;
     }
-    cias_rx_event_attach(rx_event_queue);
 
     /* 阶段三：创建 CIAS 队列、同步对象和各功能模块资源。 */
     s_cias_res.encode_queue = xQueueCreateWithCaps(ENCODE_DATA_QUEUE_LEN, sizeof(encode_packet_t), MALLOC_CAP_SPIRAM);
