@@ -16,6 +16,9 @@
 
 #define HTTP_HDR_JSON                   "Content-Type: application/json\r\n"
 
+/* Bound by xcp_cert_store_register(); NULL load disables recovery. */
+static xcp_cert_load_fn_t g_cert_load = NULL;
+
 /* JD color gateway signing, mirrors the app-side color_request flow */
 #define GATEWAY_SECRET_KEY              "400bd242e7c543b2a99ef4619fa3e3c5"
 #define GATEWAY_APPID                   "jdsmart-device-iot"
@@ -235,7 +238,27 @@ static char *_cert_post_body_build(const char *cert_token)
     return body;
 }
 
-int xcp_cert_request_dev_cert(const char *cert_token, const char *url, xcp_cert_info_t *info)
+int xcp_cert_store_register(xcp_cert_load_fn_t load_fn)
+{
+    if (load_fn == NULL) {
+        hal_log_err("Register cert store failed: load function is NULL");
+        return -1;
+    }
+
+    g_cert_load = load_fn;
+    return 0;
+}
+
+int xcp_cert_load(xcp_cert_info_t *info)
+{
+    if (g_cert_load == NULL || info == NULL) {
+        return -1;
+    }
+    return g_cert_load(info);
+}
+
+int xcp_cert_request_dev_cert(const char *cert_token, const char *url,
+                              xcp_cert_save_fn_t save_fn, xcp_cert_info_t *info)
 {
     if (!cert_token || !url || !info) {
         hal_log_err("Request dev cert failed: invalid arguments");
@@ -269,6 +292,11 @@ int xcp_cert_request_dev_cert(const char *cert_token, const char *url, xcp_cert_
     if (info->did[0] == '\0' || info->cert[0] == '\0' || info->private_key[0] == '\0') {
         hal_log_err("Request dev cert failed: no cert info in response");
         return XCP_CERT_ERR;
+    }
+
+    if (save_fn != NULL && save_fn(info) != 0) {
+        hal_log_warn("Request dev cert: persist certificate failed, "
+                     "save it from info before the next reboot");
     }
 
     return XCP_CERT_OK;

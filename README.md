@@ -74,6 +74,7 @@ cd build
 - 默认 `XCP_TLS_CRT_MODE` + `XCP_DEMO_USE_FIXED_CERT=1`：使用 `xcp_demo.h` 内置的测试设备证书（did `00@115mu`）直接连接正式接入点 `cert-xiot-device-accesspoint.jd.com:2000`，无需任何前置配置
 - 运行前提：机器可解析域名并访问外网。连接成功后日志打印心跳、时间戳同步、accessKey（及其 MD5 device token）等；云端下发的属性读写 / 动作调用由 demo 自动构造应答
 - 改连测试环境、换用 certToken 在线申请证书或切换连接模式（仅公司内网可连）：修改 `xcp_demo.h` / `xcp_client.h` 中的宏（`XCP_DEMO_USE_FIXED_CERT` 置 0 后走测试证书服务、`XCP_CONNECT_MODE` 等）后重新编译
+- 在线申请模式（`XCP_DEMO_USE_FIXED_CERT=0`）下证书只申请一次：demo 用本地文件存储（`xcp_demo_cert.pem` 0644 + `xcp_demo_key.pem` 0600，did 以 `# did:` 注释附在证书文件末尾），加载时经 `mbedtls_pk_check_pair()` 校验证书/私钥配对，已有有效证书则直接复用。删除这两个文件（真机对应整片擦除）即可重新申请
 
 #### 交叉编译（以 arm-linux-gnueabihf 为例）
 
@@ -229,17 +230,19 @@ cJSON_Delete(msg);
 | `xcp_client_delete(ctx)` | 销毁客户端并释放资源 |
 | `xcp_mem_register(malloc_fn, free_fn)` | 注册自定义内存分配函数；库内所有内存操作改走注册的分配器，未注册时使用 libc 默认 malloc/free。须在任何客户端/消息创建之前调用 |
 
-证书申请（证书模式）：`xcp_cert_request_dev_cert(cert_token, url, info)` 通过 HTTP 申请设备证书，`xcp_cert_request_info_dump(info)` 打印证书信息（debug 级别日志），详见下节。
+证书申请（证书模式）：`xcp_cert_request_dev_cert(cert_token, url, save_fn, info)` 通过 HTTP 申请设备证书，`xcp_cert_request_info_dump(info)` 打印证书信息（debug 级别日志），详见下节。
 
 ## 设备证书申请（xcp_cert_request）
 
-`xcp_cert_request.c` 为 **证书模式（`XCP_TLS_CRT_MODE`）** 提供设备证书的申请能力：在建立 XCP 连接之前，通过 HTTPS 向证书服务发起 POST 请求，用产测/配网流程下发的 `certToken` 换取设备证书（did、设备证书、设备私钥），随后即可用这些凭证调用 `xcp_client_new()` 建立双向 TLS 连接。
+`xcp_cert_request.c` 为 **证书模式（`XCP_TLS_CRT_MODE`）** 提供设备证书的申请能力：在建立 XCP 连接之前，通过 HTTPS 向证书服务发起 POST 请求，用产测/配网流程下发的 `certToken` 换取设备证书（did、设备证书、设备私钥），随后即可用这些凭证调用 `xcp_client_new()` 建立双向 TLS 连接。设备证书只申请一次：申请时通过 `save_fn` 入参落盘新证书，重启后经注册的 `load_fn` 读取已存储的证书、跳过申请流程。
 
 ### API
 
 | API | 说明 |
 |---|---|
-| `xcp_cert_request_dev_cert(cert_token, url, info)` | 用 certToken 向 `url`（https 完整地址）申请设备证书，结果写入 `info`；返回 `XCP_CERT_OK(0)` / `XCP_CERT_ERR(-1)` |
+| `xcp_cert_request_dev_cert(cert_token, url, save_fn, info)` | 用 certToken 向 `url`（https 完整地址）申请设备证书，结果写入 `info`；`save_fn` 非 NULL 时申请成功会先经它持久化（尽力而为：持久化失败仅告警不影响返回值，`info` 中已有完整证书，调用方可自行存储），传 NULL 则只申请不落盘；返回 `XCP_CERT_OK(0)` / `XCP_CERT_ERR(-1)` |
+| `xcp_cert_store_register(load_fn)` | 注册证书读取回调，存储介质与位置由实现方决定（NVS / 文件系统等）。`load_fn` 由 `xcp_cert_load()` 调用来读取已存储的证书；为 `NULL` 返回 `-1` |
+| `xcp_cert_load(info)` | 通过已注册的 `load_fn` 读取本地存储的证书到 `info`，用于跳过申请流程；未注册 `load_fn`、无存储的证书或读取失败均返回 `-1` |
 | `xcp_cert_request_info_dump(info)` | 以 `hal_log_debug` 打印证书 did（证书与私钥内容不打印，仅提示已签发） |
 
 证书信息结构体 `xcp_cert_info_t`（见 `src/xcp_cert_request.h`）：
@@ -278,15 +281,23 @@ typedef struct {
 - 请求通过 `xcp_http_post()` 发送（见下文平台适配层，可被注册的 HTTP hooks 接管），`_cert_response_process()` 作为接收回调解析响应，`_parse_response_head()` 负责 JSON 解析、`code == SUCCESS` 校验并把 `data` 从 root 中脱离（`cJSON_DetachItemViaPointer`）以转移所有权，避免悬空指针
 - 请求 URL 自动追加京东Color网关签名：`t`（毫秒时间戳）与 `sign`（`appid&functionId&t` 的 HMAC-SHA256 十六进制值）；URL 中无 `functionId` 参数时按原样使用。签名时间戳取自系统时钟，调用前须保证系统时间已同步（如 BLE 配网流程会先校时）
 - 所有字段写入 `info` 前均做长度校验，防止缓冲区溢出；任一字段缺失或为空均返回 `XCP_CERT_ERR`
-- 调用成功后可将 `info->cert` / `info->private_key` 直接传给 `xcp_client_new()`，`info->did` 用于拼接接入点 URL
+- 申请成功后可将 `info->cert` / `info->private_key` 直接传给 `xcp_client_new()`，`info->did` 用于拼接接入点 URL
+- 证书持久化解耦为两条路径：save 不走注册、而是 `xcp_cert_request_dev_cert()` 的入参（落盘这个副作用在调用点显式可见，每次调用可传不同实现，NULL 即不落盘）；load 通过 `xcp_cert_store_register()` 注册、由 `xcp_cert_load()` 转发（`xcp_cert_request.c` 自身不接触任何存储介质）。`xcp_cert_request_dev_cert()` 在返回前调用 `save_fn` 落盘新证书（尽力而为：失败仅告警、仍返回成功，`info` 中已有完整证书，调用方可自行存储），重启后用 `xcp_cert_load()` 恢复即可跳过申请
 
 ### 使用示例
 
 ```c
 xcp_cert_info_t cert;
 
-/* 1. 申请设备证书（url 例：https://api.m.jd.com/api?functionId=V1_xiot_getCert&appid=...） */
-if (xcp_cert_request_dev_cert(DEV_CERT_TOKEN, TEST_CERT_REQUEST_URL, &cert) != XCP_CERT_OK) {
+/* 0. 注册证书读取实现（存储介质由实现方决定，一次性动作） */
+xcp_cert_store_register(my_cert_load);
+
+/* 1. 优先读取本地已存储的证书；没有才申请
+ *    （申请成功会经 save_fn 入参落盘） */
+if (xcp_cert_load(&cert) == 0) {
+    /* 已有证书，跳过申请 */
+} else if (xcp_cert_request_dev_cert(DEV_CERT_TOKEN, TEST_CERT_REQUEST_URL,
+                                     my_cert_save, &cert) != XCP_CERT_OK) {
     return -1;
 }
 xcp_cert_request_info_dump(&cert);   /* debug 日志打印证书信息 */

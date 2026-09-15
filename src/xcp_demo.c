@@ -5,9 +5,15 @@
 #include <string.h>
 #include <unistd.h>
 #include <signal.h>
+#include <fcntl.h>
+#include <sys/stat.h>
 
 #include "hal_log.h"
 #include "mbedtls/md5.h"
+#include "mbedtls/pk.h"
+#include "mbedtls/x509_crt.h"
+#include "mbedtls/ctr_drbg.h"
+#include "mbedtls/entropy.h"
 
 #include "xcp_client.h"
 #include "xcp_demo.h"
@@ -652,9 +658,148 @@ static void xcp_msg(void *ctx, xiot_cloud_msg_t *msg, void *param)
 #if (XCP_CONNECT_MODE == XCP_TLS_CRT_MODE)
 
 #if !XCP_DEMO_USE_FIXED_CERT
-/* Filled by the certificate request flow; with the fixed certificate the
- * PEMs from xcp_demo.h are used directly instead */
+/* Filled from local storage or the certificate request flow; with the fixed
+ * certificate the PEMs from xcp_demo.h are used directly instead */
 static xcp_cert_info_t g_demo_cert;
+
+/* Local certificate store, laid out like an ssh-keygen keypair:
+ * the certificate (public part, did appended as a "# did:" comment after the
+ * PEM, like the comment field of an authorized_keys entry) in
+ * xcp_demo_cert.pem, mode 0644, and the private key alone in xcp_demo_key.pem,
+ * mode 0600. A device provisions its certificate exactly once, so the stored
+ * pair is reused and the request only runs when a file is missing. Delete the
+ * files (or, on a real device, a full flash erase) to provision a new one. */
+#define DEMO_CERT_STORE_CERT             "xcp_demo_cert.pem"
+#define DEMO_CERT_STORE_KEY              "xcp_demo_key.pem"
+#define DEMO_CERT_DID_COMMENT            "# did: "
+
+static int _demo_store_write(const char *path, const char *data, mode_t mode)
+{
+    char tmp[64];
+    snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+
+    int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, mode);
+    if (fd < 0) {
+        hal_log_err("Save cert failed: open %s", tmp);
+        return -1;
+    }
+
+    size_t len = strlen(data);
+    ssize_t written = write(fd, data, len);
+    close(fd);
+    if (written != (ssize_t)len) {
+        hal_log_err("Save cert failed: short write to %s", tmp);
+        unlink(tmp);
+        return -1;
+    }
+    if (rename(tmp, path) != 0) {
+        hal_log_err("Save cert failed: rename %s", path);
+        unlink(tmp);
+        return -1;
+    }
+    /* rename() keeps the temporary file's mode; re-assert it in case the
+     * file already existed with different permissions */
+    chmod(path, mode);
+    return 0;
+}
+
+/* Read a whole file into buf as NUL-terminated text (raw, no parsing) */
+static int _demo_store_read(const char *path, char *buf, size_t buf_size)
+{
+    FILE *fp = fopen(path, "rb");
+    if (fp == NULL) {
+        return -1;
+    }
+
+    size_t got = fread(buf, 1, buf_size - 1, fp);
+    fclose(fp);
+    buf[got] = '\0';
+    return 0;
+}
+
+static int _demo_cert_save(const xcp_cert_info_t *info)
+{
+    /* private key first: if the cert write then fails, the mismatched pair is
+     * rejected on load and a fresh certificate is requested */
+    if (_demo_store_write(DEMO_CERT_STORE_KEY, info->private_key, 0600) != 0) {
+        return -1;
+    }
+
+    char cert_with_did[XCP_CERT_PEM_MAX_LEN + sizeof(DEMO_CERT_DID_COMMENT) + XCP_CERT_DID_MAX_LEN];
+    int len = snprintf(cert_with_did, sizeof(cert_with_did), "%s%s%s%s\n",
+                       info->cert,
+                       info->cert[strlen(info->cert) - 1] == '\n' ? "" : "\n",
+                       DEMO_CERT_DID_COMMENT, info->did);
+    if (len < 0 || (size_t)len >= sizeof(cert_with_did)) {
+        hal_log_err("Save cert failed: certificate with did comment overflows buffer");
+        return -1;
+    }
+
+    return _demo_store_write(DEMO_CERT_STORE_CERT, cert_with_did, 0644);
+}
+
+static int _demo_cert_load(xcp_cert_info_t *info)
+{
+    memset(info, 0x00, sizeof(*info));
+
+    /* one extra line worth of room for the appended did comment */
+    char cert[XCP_CERT_PEM_MAX_LEN + sizeof(DEMO_CERT_DID_COMMENT) + XCP_CERT_DID_MAX_LEN];
+    char key[XCP_CERT_PEM_MAX_LEN];
+    if (_demo_store_read(DEMO_CERT_STORE_CERT, cert, sizeof(cert)) != 0 ||
+        _demo_store_read(DEMO_CERT_STORE_KEY, key, sizeof(key)) != 0) {
+        return -1;  /* no stored certificate yet */
+    }
+
+    /* split at the "# did:" comment after the PEM footer; the marker cannot
+     * appear inside base64 data, so a plain search is unambiguous */
+    char *did = strstr(cert, DEMO_CERT_DID_COMMENT);
+    if (did == NULL) {
+        hal_log_warn("Load dev cert failed: no did comment in %s", DEMO_CERT_STORE_CERT);
+        return -1;
+    }
+    *did = '\0';  /* the PEM ends at the footer newline */
+    did += strlen(DEMO_CERT_DID_COMMENT);
+    size_t did_len = strcspn(did, "\r\n");
+    if (did_len == 0 || did_len >= sizeof(info->did)) {
+        hal_log_warn("Load dev cert failed: bad did comment");
+        return -1;
+    }
+    memcpy(info->did, did, did_len);
+    info->did[did_len] = '\0';
+
+    /* reject a mismatched pair: a half-updated store must not reach the
+     * TLS handshake with a cert that does not match the private key */
+    mbedtls_entropy_context entropy;
+    mbedtls_ctr_drbg_context drbg;
+    mbedtls_pk_context pk;
+    mbedtls_x509_crt crt;
+    mbedtls_entropy_init(&entropy);
+    mbedtls_ctr_drbg_init(&drbg);
+    mbedtls_pk_init(&pk);
+    mbedtls_x509_crt_init(&crt);
+    int ret = mbedtls_ctr_drbg_seed(&drbg, mbedtls_entropy_func, &entropy, NULL, 0);
+    if (ret == 0) {
+        ret = mbedtls_x509_crt_parse(&crt, (const unsigned char *)cert, strlen(cert) + 1);
+    }
+    if (ret == 0) {
+        ret = mbedtls_pk_parse_key(&pk, (const unsigned char *)key, strlen(key) + 1, NULL, 0, NULL, NULL);
+    }
+    if (ret == 0) {
+        ret = mbedtls_pk_check_pair(&crt.pk, &pk, mbedtls_ctr_drbg_random, &drbg);
+    }
+    mbedtls_entropy_free(&entropy);
+    mbedtls_ctr_drbg_free(&drbg);
+    mbedtls_pk_free(&pk);
+    mbedtls_x509_crt_free(&crt);
+    if (ret != 0) {
+        hal_log_warn("Load dev cert failed: cert/key mismatch (-0x%04x), requesting a new one", -ret);
+        return -1;
+    }
+
+    snprintf(info->cert, sizeof(info->cert), "%s", cert);
+    snprintf(info->private_key, sizeof(info->private_key), "%s", key);
+    return 0;
+}
 #endif
 
 /**
@@ -663,7 +808,10 @@ static xcp_cert_info_t g_demo_cert;
  *
  *         With XCP_DEMO_USE_FIXED_CERT the provisioned certificate embedded in
  *         xcp_demo.h is used directly and the HTTP request stage is skipped;
- *         otherwise the certificate is requested from TEST_CERT_REQUEST_URL.
+ *         otherwise the certificate is requested from TEST_CERT_REQUEST_URL
+ *         only when no certificate is stored locally yet — the fetched
+ *         certificate is persisted through the save hook passed to the
+ *         request and reused on every later run.
  *
  * @param[out] url_buf  Access point URL buffer
  * @param[in]  url_len  Size of url_buf
@@ -687,7 +835,18 @@ static int _demo_cert_login(char *url_buf, int url_len, const char **dev_crt, co
 
     return 0;
 #else
-    if (xcp_cert_request_dev_cert(DEV_CERT_TOKEN, TEST_CERT_REQUEST_URL, &g_demo_cert) != XCP_CERT_OK) {
+    /* A certificate is requested once per device: register the local file
+     * store's load, reuse the stored copy when present, and only request
+     * otherwise (the request persists through _demo_cert_save). */
+    if (xcp_cert_store_register(_demo_cert_load) != 0) {
+        hal_log_err("Register cert store error.");
+        return -1;
+    }
+
+    if (_demo_cert_load(&g_demo_cert) == 0) {
+        hal_log_info("Use stored device certificate, did: %s", g_demo_cert.did);
+    } else if (xcp_cert_request_dev_cert(DEV_CERT_TOKEN, TEST_CERT_REQUEST_URL,
+                                         _demo_cert_save, &g_demo_cert) != XCP_CERT_OK) {
         hal_log_err("Request dev cert error.");
         return -1;
     }
