@@ -514,6 +514,10 @@ static void _action_out(void *client, const char *id, xiot_query_action_params_t
                 result[i].status = 0;
                 result[i].description = "OK";
 
+                if (g_ota_firm_ver) {
+                    free(g_ota_firm_ver);
+                }
+                g_ota_firm_ver = strdup(ota_param.version);
                 if (strcasecmp(ota_param.type, XIOT_PIID_FIRMWARE_TYPE_MODEL_STRING) == 0) {
                     ota_start(ota_param.url, cloud_ota_state_report, ota_param.md5, NULL);
                 } else {

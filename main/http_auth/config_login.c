@@ -57,27 +57,14 @@ void config_login_prepare_evloop(void *p)
         (get_info_by_key(KV_DEV_CERT, tmp, TMP_MAX_LEN) != HAL_OK) ||
         (get_info_by_key(KV_DEV_PRIVATE_KEY, tmp, TMP_MAX_LEN) != HAL_OK)) {
 
-            memset(tmp, 0x00, TMP_MAX_LEN);
-        // if (get_info_by_key(KV_CONFIG_REQUEST_URL, tmp, TMP_MAX_LEN) != HAL_OK) {
-        //     hal_log_err("Get config request url error.");
-        //     n_event = SYSTEM_EVENT_INFO_CHECK;//not find bind info, jump the info check
-        //     goto propare_init_task_end;
-        // }
-        // // print_mem("init task");
-
-        // if (request_public_config(tmp, &dev_cert_url) != HAL_OK ) {
-        //     hal_log_err("Request public config error.");
-        //     n_event = SYSTEM_EVENT_PREPARE_INIT;
-        //     goto propare_init_task_end;
-        // }
-
+        memset(tmp, 0x00, TMP_MAX_LEN);
         hal_log_info("Request dev_cert_url: %s", dev_cert_url?dev_cert_url:"NULL");
 
         if (dev_cert_url && global_cert_token_get()) {
             hal_log_debug("Need to request dev cert.");
             if (request_dev_cert(global_cert_token_get(), dev_cert_url) != HAL_OK) {
                 hal_log_err("Failed to request the dev cert");
-                n_event = SYSTEM_EVENT_INFO_CHECK;
+                n_event = SYSTEM_EVENT_PREPARE_INIT;
                 goto propare_init_task_end;
             }
         } else {
@@ -85,36 +72,7 @@ void config_login_prepare_evloop(void *p)
             n_event = SYSTEM_EVENT_INFO_CHECK;//not find bind info, jump the info check
             goto propare_init_task_end;
         }
-
-        // print_mem("init task2");
     }
-    #if 0
-    //request bot id
-    if (get_info_by_key(KV_BOTID, tmp, TMP_MAX_LEN) != HAL_OK) {
-        char accesskey_id[64] = {0x00}, accesskey_secert[64] = {0x00}, vendorid[32] = {0x00};
-        if (get_info_by_key(KV_ACCESSKEY_ID, accesskey_id, sizeof(accesskey_id)) != HAL_OK) {
-            hal_log_err("Get accesskey_id error.");
-            n_event = SYSTEM_EVENT_INFO_CHECK; //not find bind info, jump the info check
-            goto propare_init_task_end;
-        }
-        if (get_info_by_key(KV_ACCESSKEY_SECERT, accesskey_secert, sizeof(accesskey_secert)) != HAL_OK) {
-            hal_log_err("Get accesskey_id error.");
-            n_event = SYSTEM_EVENT_INFO_CHECK; //not find bind info, jump the info check
-            goto propare_init_task_end;
-        }
-        if (get_info_by_key(KV_VENDORID, vendorid, sizeof(vendorid)) != HAL_OK ) {
-            hal_log_err("Get accesskey_id error.");
-            n_event = SYSTEM_EVENT_INFO_CHECK; //not find bind info, jump the info check
-            goto propare_init_task_end;
-        }
-        
-        if (request_botid(accesskey_id, accesskey_secert, global_get_did(), vendorid) != HAL_OK ) {
-            hal_log_err("Request botid error.");
-            n_event = SYSTEM_EVENT_PREPARE_INIT;
-            goto propare_init_task_end;
-        }
-    }
-    #endif
 
     n_event = SYSTEM_EVENT_CONNECT_CLOUD;
     
@@ -462,39 +420,9 @@ exit:
 
 static int request_botid_process(unsigned char *resoponse, int len, void *params)
 {
-    // int number;
-    // int json_len;
-    // char hex_len_str[16];
     cJSON *root = NULL;
     int ret = HAL_ERR_OK;
     
-    // char *json_str = malloc(len);
-    // if (json_str == NULL) {
-    //     hal_log_err("Failed to allocate memory for json_str");
-    //     ret = -HAL_ERR_NO_MEM;
-    //     goto request_botid_process_end;
-    // }
-
-    // // 解析数据格式: 十六进制长度 + \r\n + JSON数据 + \r\n + 结束标志
-    // int result = sscanf((const char *)resoponse, "%15s\r\n%2047[^\r\n]\r\n%d", hex_len_str, json_str, &number);
-    
-    // if (result != 3) {
-    //     hal_log_err("Failed to parse buffer format, expected 3 fields, got %d", result);
-    //     ret = -HAL_ERR_FAIL;
-    //     goto request_botid_process_end;
-    // }
-    
-    // // 将十六进制长度转换为十进制
-    // json_len = (int)strtol(hex_len_str, NULL, 16);
-    // hal_log_info("Parsed hex length: %s -> %d bytes, JSON: %.100s...", hex_len_str, json_len, json_str);
-
-    // int actual_json_len = strlen(json_str);
-    // if (actual_json_len != json_len) {
-    //     hal_log_warn("JSON length mismatch: expected %d, actual %d", json_len, actual_json_len);
-    //     json_len = actual_json_len;
-    // }
-
-    // root = cJSON_ParseWithLengthOpts(json_str, json_len, NULL, 0);
     root = cJSON_ParseWithLengthOpts((const char *)resoponse, len, NULL, 0);
     if (root == NULL || !cJSON_IsObject(root)) {
         hal_log_err("Failed to get did field");
@@ -541,9 +469,7 @@ request_botid_process_end:
     if (root) {
         cJSON_Delete(root);
     }
-    // if (json_str) {
-    //     free(json_str);
-    // }
+
     vTaskDelay(10000 / portTICK_PERIOD_MS);
     event_manager_post_event(SYSTEM_EVENT_XIOT_CLOUD_CONNECTED, NULL, 0, portMAX_DELAY);
 

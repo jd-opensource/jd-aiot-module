@@ -14,7 +14,7 @@
 #include "hal_kv_db.h"
 
 #define WIFI_MGR_DEFAULT_RECONNECT_INTERVAL_MS   (3000)
-#define WIFI_MGR_MAX_RECONNECT_INTERVAL_MS       (30000)
+#define WIFI_MGR_MAX_RECONNECT_INTERVAL_MS       (60000)
 #define WIFI_MGR_DISCONNECT_SETTLE_MS            (100)
 #define WIFI_MGR_INVALID_RSSI                    (-127)
 #define SCAN_DEFAULT_MAX_AP_NUM                  (10)

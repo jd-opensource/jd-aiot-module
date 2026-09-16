@@ -64,14 +64,8 @@ int get_ble_bind_info(ble_bind_info_t *bind_info);
 int set_config_request_url(const char *config_request_url);
 int get_config_request_url(char config_request_url[129]);
 
-int set_info_by_key(char *key, char *buf, int len);
+int set_info_by_key(char *key, const char *buf, int len);
 int get_info_by_key(char *key, char *buf, int len);
-
-
-
-
-// info_status_t devinfo_check();
-
 
 
 #endif

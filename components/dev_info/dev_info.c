@@ -7,7 +7,7 @@
 #include "hal_kv_db.h"
 #include "hal_err.h"
 
-int set_info_by_key(char *key, char *buf, int len)
+int set_info_by_key(char *key, const char *buf, int len)
 {
     if (!buf || len <= 0) {
         return HAL_ERR_INVALID_ARG;

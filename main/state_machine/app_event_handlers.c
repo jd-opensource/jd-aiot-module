@@ -145,6 +145,7 @@ static void joyinside_info_check(void)
 static void wifi_connect_start(void)
 {
     if (wifi_manager_is_connected()) {
+        event_manager_post_event(SYSTEM_EVENT_WIFI_CONNECTED, NULL, 0, portMAX_DELAY);
         return;
     }
     /* wifi_manager_connect tears down an in-progress connection itself */
