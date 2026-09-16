@@ -957,7 +957,8 @@ void app_main(void)
     _global->notify_voice_num = -1;
     _global->fisrt = 0;
 
-#ifdef CONFIG_VENDOR_DEMO
+#if 0
+//#ifdef CONFIG_VENDOR_DEMO
     botton_init();
 
     esp_err_t lcd_ret = lcd_nv3002b_init();
