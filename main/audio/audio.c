@@ -163,7 +163,6 @@ static esp_err_t audio_reco_read_cb(uint8_t *data, int data_size, void *ctx)
         int chunk_size = data_size / (PLAY_FRAME_CHANNEL * sizeof(int16_t));
         prox_wakeup_mic_update_rms((int16_t *)data, (chunk_size * PLAY_FRAME_CHANNEL), PLAY_FRAME_CHANNEL);
     } else {
-        memset(data, 0x00, data_size);
         ret = ESP_OK;
     }
     
