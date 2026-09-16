@@ -478,6 +478,11 @@ joyinside_err_t board_init()
         ESP_LOGE("AUDIO", "Failed to set volume curve");
     }
 
+    ESP_ERROR_CHECK(i2s_channel_enable(_g_board->rx_handle));
+    ESP_ERROR_CHECK(i2s_channel_enable(_g_board->tx_handle));
+
+    board_enable_output(true);
+
     #if 1
     esp_codec_dev_set_out_vol(_g_board->output_dev, 0);
     char *buf = malloc(960);

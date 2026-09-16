@@ -208,8 +208,9 @@ static esp_err_t pcm_output_cb(void *ctx, const void *data, size_t size,
     joyinside_log_debug(">>>>feed the frame data: %ld.", size);
     //board_output_data((int16_t *)data, size);
     //audio_feeder_feed_data(_g_audio->feeder, data, size);
-
-    board_output_data((int16_t *)data, size); 
+    if (speaker_enable_get() && audio_enable_get()) {
+        board_output_data((int16_t *)data, size); 
+    }
     #if 0
     if (!_g_audio->buffer) {
         audio_feeder_feed_data(_g_audio->feeder, data, size);
