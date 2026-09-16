@@ -171,7 +171,6 @@ bool chat_capture_get()
     return _global?_global->mic_capture:false;
 }
 
-
 char *did_get()
 {
     if (!_global) {

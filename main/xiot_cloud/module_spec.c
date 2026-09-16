@@ -142,7 +142,7 @@ void service_timer_notify()
     xiot_prop_val_t *vals = calloc(info_cnt, sizeof(xiot_prop_val_t));
 
     for (int i = 0; i < info_cnt; i++) {
-        infos[i].did = did_get();
+        infos[i].did = did_get()?did_get():"@@@@@@@@";
         infos[i].siid = SRV_TIMER_ID;
         infos[i].piid = i + SRV_TIMER_PROP_TIMER_1_ID;
         if (i == (info_cnt-1)) {
@@ -179,7 +179,7 @@ void service_timer_change(int prop_count, int piids[])
     }
 
     for (int i = 0; i < prop_count; i++) {
-        infos[i].did = did_get();
+        infos[i].did = did_get()?did_get():"@@@@@@@@";
         infos[i].siid = SRV_TIMER_ID;
         infos[i].piid = piids[i];
         service_timer_prop_val_set(infos[i].piid, vals + i);
@@ -336,7 +336,7 @@ void service_timer_write(int piid, xiot_prop_val_t *val, xiot_prop_result_t *res
     xiot_prop_info_t info;
     info.siid = siid;
     info.piid = piid;
-    info.did = did_get();
+    info.did = did_get()?did_get():"@@@@@@@@";
 
     cJSON *prop_report = xiot_property_change_message_create(xid, &info, val, 1);
     xcp_client_send(get_xcp_client_ctx(), prop_report);
@@ -378,7 +378,7 @@ void service_devinfo_notify()
     count++;
 
     for (i = 0; i < count; i++) {
-        infos[i].did = did_get();
+        infos[i].did = did_get()?did_get():"@@@@@@@@";
         infos[i].siid = SRV_DEVINFO_ID;
     }
 
@@ -437,7 +437,7 @@ void service_wifi_notify()
     int count = 0;
 
     char *ip = wifi_manager_get_ip();
-    infos[count].did = did_get();
+    infos[count].did = did_get()?did_get():"@@@@@@@@";
     infos[count].siid = SRV_WIFI_ID; 
     infos[count].piid = SRV_WIFI_PROP_IPV4_ADDR_ID;
     vals[count].type = XIOT_PROPERTY_TYPE_STRING;
@@ -445,7 +445,7 @@ void service_wifi_notify()
     count++;
 
     char *mac = wifi_manager_get_mac();
-    infos[count].did = did_get();
+    infos[count].did = did_get()?did_get():"@@@@@@@@";
     infos[count].siid = SRV_WIFI_ID;
     infos[count].piid = SRV_WIFI_PROP_MAC_ID;
     vals[count].type = XIOT_PROPERTY_TYPE_STRING;
@@ -453,14 +453,14 @@ void service_wifi_notify()
     count++;
 
     char *mask = wifi_manager_get_mask();
-    infos[count].did = did_get();
+    infos[count].did = did_get()?did_get():"@@@@@@@@";
     infos[count].siid = SRV_WIFI_ID;
     infos[count].piid = SRV_WIFI_PROP_IPV4_MASK_ID;
     vals[count].type = XIOT_PROPERTY_TYPE_STRING;
     vals[count].s = mask?strdup(mask):NULL;
     count++;
 
-    infos[count].did = did_get();
+    infos[count].did = did_get()?did_get():"@@@@@@@@";
     infos[count].siid = SRV_WIFI_ID;
     infos[count].piid = SRV_WIFI_PROP_RSSI_ID;
     vals[count].type = XIOT_PROPERTY_TYPE_INT8;
@@ -528,28 +528,28 @@ void service_speaker_notify()
 
     int vol = 0;
     board_get_output_volume(&vol);
-    infos[count].did = did_get();
+    infos[count].did = did_get()?did_get():"@@@@@@@@";
     infos[count].siid = SRV_SPEAKER_ID;
     infos[count].piid = SRV_SPEAKER_PROP_VOLUME_ID;   
     vals[count].type = XIOT_PROPERTY_TYPE_UINT8;
     vals[count].u = vol;
     count++;
 
-    infos[count].did = did_get();
+    infos[count].did = did_get()?did_get():"@@@@@@@@";
     infos[count].siid = SRV_SPEAKER_ID;
     infos[count].piid = SRV_SPEAKER_PROP_AUDIO_ENABLE_ID;   
     vals[count].type = XIOT_PROPERTY_TYPE_BOOL;
     vals[count].u = audio_enable_get()?1:0;
     count++;
 
-    infos[count].did = did_get();
+    infos[count].did = did_get()?did_get():"@@@@@@@@";
     infos[count].siid = SRV_SPEAKER_ID;
     infos[count].piid = SRV_SPEAKER_PROP_MUTE_ID;   
     vals[count].type = XIOT_PROPERTY_TYPE_BOOL;
     vals[count].u = board_output_is_enable()?0:1;
     count++;
 
-    infos[count].did = did_get();
+    infos[count].did = did_get()?did_get():"@@@@@@@@";
     infos[count].siid = SRV_MIC_ID;
     infos[count].piid = SRV_MIC_PROP_MUTE_ID;   
     vals[count].type = XIOT_PROPERTY_TYPE_BOOL;
@@ -601,7 +601,7 @@ void service_speaker_change(int prop_count, int piids[])
             infos[count].piid = SRV_SPEAKER_PROP_AUDIO_ENABLE_ID;   
             vals[count].type = XIOT_PROPERTY_TYPE_BOOL;
             vals[count].u = audio_enable_get()?1:0;
-        count++;
+            count++;
         }break;
         case SRV_SPEAKER_PROP_MUTE_ID: {            
             infos[count].piid = SRV_SPEAKER_PROP_MUTE_ID;   
@@ -612,15 +612,15 @@ void service_speaker_change(int prop_count, int piids[])
         }
     }
     for (i = 0; i < count; i++) {
-        infos[i].did = did_get();
+        infos[i].did = did_get()?did_get():"@@@@@@@@";
         infos[i].siid = SRV_SPEAKER_ID;
     }
-
+    
     char ids[XIOT_CLOUD_MSG_ID_STRING_SIZE] = {0};
     xcp_client_get_packet_id(get_xcp_client_ctx(), ids);
     cJSON *prop_notify = xiot_property_change_message_create(ids, infos, vals, count);
     xcp_client_send(get_xcp_client_ctx(), prop_notify);
-    for (int i = 0; i < count; i++) {
+    for (i = 0; i < count; i++) {
         cloud_property_val_release(vals + i);
     }    
     free(infos);
@@ -718,7 +718,7 @@ void service_mic_change(int prop_count, int piids[])
     }
 
     for (i = 0; i < count; i++) {
-        infos[i].did = did_get();
+        infos[i].did = did_get()?did_get():"@@@@@@@@";
         infos[i].siid = SRV_MIC_ID;
     }
 
@@ -849,7 +849,7 @@ void service_joyinside_notify()
     }
 
     for (i = 0; i < count; i++) {
-        infos[i].did = did_get();
+        infos[i].did = did_get()?did_get():"@@@@@@@@";
         infos[i].siid = SRV_JOYINSIDE_ID;
     }
 
@@ -955,7 +955,7 @@ void service_joyinside_change(int prop_count, int piids[])
     }
 
     for (i = 0; i < count; i++) {
-        infos[i].did = did_get();
+        infos[i].did = did_get()?did_get():"@@@@@@@@";
         infos[i].siid = SRV_JOYINSIDE_ID;
     }
 
@@ -1132,7 +1132,7 @@ void service_alarm_notify()
         cp->vals[5].u = alarm_job_get_used(i)?1:0;
         
         for (j = 0; j < ALARM_COMBIN_PROP_COUNT; j++) {
-            cp->infos[j].did = did_get();
+            cp->infos[j].did = did_get()?did_get():"@@@@@@@@";
             cp->infos[j].siid = SRV_ALARM_ID;
         }
 
@@ -1143,7 +1143,7 @@ void service_alarm_notify()
     }
 
     for (i = 0; i < count; i++) {
-        infos[i].did = did_get();
+        infos[i].did = did_get()?did_get():"@@@@@@@@";
         infos[i].siid = SRV_ALARM_ID;
     }
 
@@ -1223,7 +1223,7 @@ void service_alarm_change(int prop_count, int piids[])
         cp->vals[5].u = alarm_job_get_used(piids[i]-SRV_ALARM_PROP_ALARM_1_ID)?1:0;
         
         for (j = 0; j < ALARM_COMBIN_PROP_COUNT; j++) {
-            cp->infos[j].did = did_get();
+            cp->infos[j].did = did_get()?did_get():"@@@@@@@@";
             cp->infos[j].siid = SRV_ALARM_ID;
         }
 
@@ -1234,7 +1234,7 @@ void service_alarm_change(int prop_count, int piids[])
     }
 
     for (i = 0; i < count; i++) {
-        infos[i].did = did_get();
+        infos[i].did = did_get()?did_get():"@@@@@@@@";
         infos[i].siid = SRV_JOYINSIDE_ID;
     }
 
@@ -1302,7 +1302,7 @@ void service_alarm_read(int piid, xiot_prop_result_t *result)
     props->vals[5].u = alarm_job_get_used(piid-SRV_ALARM_PROP_ALARM_1_ID)?1:0;
     
     for (j = 0; j < ALARM_COMBIN_PROP_COUNT; j++) {
-        props->infos[j].did = did_get();
+        props->infos[j].did = did_get()?did_get():"@@@@@@@@";
         props->infos[j].siid = SRV_ALARM_ID;
     }
     result->val.type = XIOT_PROPERTY_TYPE_COMBINATION;
