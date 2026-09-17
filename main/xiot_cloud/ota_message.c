@@ -23,7 +23,7 @@ void cloud_ota_state_report(void *usr_dat, int ota_state, int result, int percen
     args[0].vals = &vals[0];
     args[0].val_cnt = 1;
     vals[0].type = XIOT_PROPERTY_TYPE_STRING;
-    vals[0].s = did_get();
+    vals[0].s = did_get()?did_get():"@@@@@@@@";
 
     args[1].vals = &vals[1];
     args[1].val_cnt = 1;

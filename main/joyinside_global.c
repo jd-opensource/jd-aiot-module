@@ -269,7 +269,6 @@ void audio_enable_set(bool enable)
 
     _global->audio_enable = enable;
     board_enable(enable);
-
     set_info_by_key(JOYINSIDE_KV_AUDIO_ENABLE, (char *)&enable, sizeof(enable));
 }
 

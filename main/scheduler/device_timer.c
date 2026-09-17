@@ -89,7 +89,7 @@ static void device_timer_cb(void *user_data)
     char ids[XIOT_CLOUD_MSG_ID_STRING_SIZE] = {0};
     xcp_client_get_packet_id(get_xcp_client_ctx(), ids);
     xiot_prop_info_t xiot_info  = {0};
-    xiot_info.did = did_get();
+    xiot_info.did = did_get()?did_get():"@@@@@@@@";
     xiot_info.siid = SRV_TIMER_ID;
     xiot_info.piid = timer_p->piid;
 

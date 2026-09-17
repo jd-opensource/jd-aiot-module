@@ -275,7 +275,7 @@ static int property_value_set_impl(uint8_t type, uint8_t *payload, uint16_t rema
                 return UART_PROTOCOL_ERR_INTERNAL;
             }
             /* 子项 piid（4字节 BE） */
-            props->infos[i].did  = did_get();
+            props->infos[i].did  = did_get()?did_get():"@@@@@@@@";
             props->infos[i].piid = READ_U32_BE(&payload[comb_offset]);
             comb_offset += 4;
 
@@ -407,7 +407,7 @@ void protocol_prop_change(uint8_t *payload, uint16_t payload_len, void *user_dat
             joyinside_log_err("payload truncated at prop %u", i);
             break;
         }
-        infos[i].did = did_get();
+        infos[i].did = did_get()?did_get():"@@@@@@@@";
         infos[i].siid = READ_U32_BE(&payload[offset]);
         offset += 4;
         infos[i].piid = READ_U32_BE(&payload[offset]);
@@ -591,7 +591,7 @@ void protocol_prop_notify(uint8_t *payload, uint16_t payload_len, void *user_dat
             joyinside_log_err("payload truncated at prop %u", i);
             break;
         }
-        infos[i].did = did_get();
+        infos[i].did = did_get()?did_get():"@@@@@@@@";
         infos[i].siid = READ_U32_BE(&payload[offset]);
         offset += 4;
         infos[i].piid = READ_U32_BE(&payload[offset]);
@@ -698,7 +698,7 @@ void protocol_prop_read_rsp_cb(uint8_t *payload, uint16_t payload_len, void *use
         xiot_prop_info_t *info = p_result->infos + index;
         xiot_prop_result_t *result = p_result->prop_result + index;
 
-        info->did = did_get();
+        info->did = did_get()?did_get():"@@@@@@@@";
         info->siid = READ_U32_BE(&payload[offset]);
         offset += 4;
         info->piid = READ_U32_BE(&payload[offset]);
@@ -773,7 +773,7 @@ void protocol_prop_read(const char *id, xiot_query_read_prop_params_t *read_prop
     offset += 1;
     for(i = 0; i < prop_cnt; i++) {
         xiot_prop_info_t *info = read_prop_params->info + i;
-        (p_result->infos + p_result->index)->did = did_get();
+        (p_result->infos + p_result->index)->did = did_get()?did_get():"@@@@@@@@";
         (p_result->infos + p_result->index)->siid = info->siid;
         (p_result->infos + p_result->index)->piid = info->piid;
 
@@ -848,7 +848,7 @@ void protocol_prop_read(const char *id, xiot_query_read_prop_params_t *read_prop
                 if (p_result->index >= p_result->cap) {
                     break;
                 }
-                (p_result->infos + p_result->index)->did = did_get();
+                (p_result->infos + p_result->index)->did = did_get()?did_get():"@@@@@@@@";
                 (p_result->infos + p_result->index)->siid = info->siid;
                 (p_result->infos + p_result->index)->piid = info->piid;
                 (p_result->prop_result + p_result->index)->status = -7;
@@ -1044,7 +1044,7 @@ void protocol_prop_write_rsp_cb(uint8_t *payload, uint16_t payload_len, void *us
         int index = p_result->index;
         xiot_prop_info_t *info = p_result->infos + index;
         xiot_prop_result_t *result = p_result->prop_result + index;
-        info->did = did_get();
+        info->did = did_get()?did_get():"@@@@@@@@";
         info->siid = READ_U32_BE(&payload[offset]);
         offset += 4;
         info->piid = READ_U32_BE(&payload[offset]);
@@ -1128,7 +1128,7 @@ void protocol_prop_write(const char *id, xiot_query_write_prop_params_t *write_p
     for (i = 0; i < prop_cnt; i++) {
         xiot_prop_info_t *info = write_prop_params->info + i;
         xiot_prop_val_t *val = write_prop_params->vals + i;
-        p_result->infos[p_result->index].did = did_get();
+        p_result->infos[p_result->index].did = did_get()?did_get():"@@@@@@@@";
         p_result->infos[p_result->index].siid = info->siid;
         p_result->infos[p_result->index].piid = info->piid;
         switch(info->siid) {
@@ -1169,7 +1169,7 @@ void protocol_prop_write(const char *id, xiot_query_write_prop_params_t *write_p
                 if (offset + 8 >= PROTOCOL_PAYLOAD_MAX_SIZE) {
                     joyinside_log_err("prop write payload full, report err siid=%u piid=%u", info->siid, info->piid);
                     if (p_result->index < p_result->cap) {
-                        p_result->infos[p_result->index].did = did_get();
+                        p_result->infos[p_result->index].did = did_get()?did_get():"@@@@@@@@";
                         p_result->infos[p_result->index].siid = info->siid;
                         p_result->infos[p_result->index].piid = info->piid;
                         p_result->prop_result[p_result->index].status = -1;
@@ -1213,7 +1213,7 @@ void protocol_prop_write(const char *id, xiot_query_write_prop_params_t *write_p
                 if (p_result->index >= p_result->cap) {
                     break;
                 }
-                (p_result->infos + p_result->index)->did = did_get();
+                (p_result->infos + p_result->index)->did = did_get()?did_get():"@@@@@@@@";
                 (p_result->infos + p_result->index)->siid = info->siid;
                 (p_result->infos + p_result->index)->piid = info->piid;
                 (p_result->prop_result + p_result->index)->status = -7;
@@ -1332,7 +1332,7 @@ void protocol_invoke_action_rsp_cb(uint8_t *payload, uint16_t payload_len, void 
     uint16_t offset = 0;
 
     xiot_action_result_t results = {0};
-    results.action.info.did = did_get();
+    results.action.info.did = did_get()?did_get():"@@@@@@@@";
     results.action.info.siid = READ_U32_BE(&payload[offset]);
     offset += 4;
     results.action.info.aiid = READ_U32_BE(&payload[offset]);
