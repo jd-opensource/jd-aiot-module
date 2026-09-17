@@ -22,6 +22,8 @@
 
 #include "joyinside_book.h"
 
+#include "joyinside_global.h"
+
 #include "board.h"
 
 #define BOOK_PING_TIMEOUT (2*1000)
@@ -418,7 +420,7 @@ static void book_audio_play_task(void *)
                 _g_book->play_start_time = joyinside_get_timestamp_ms();
                 _g_book->play_end_time = 0;
             }
-            if (!board_output_is_enable()) {
+            if (audio_enable_get() && speaker_enable_get()) {
                 board_enable_output(true);
             }
             app_audio_play((uint8_t *)buf, rlen);

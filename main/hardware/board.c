@@ -613,7 +613,7 @@ void board_enable_input(bool enable) {
 
 void board_enable_output(bool enable) 
 {
-    joyinside_log_info("board_enable_output is %s", enable?"true":"false");
+    //joyinside_log_info("board_enable_output is %s", enable?"true":"false");
     if (!_g_board || !_g_board->output_dev) {
         joyinside_log_warn("baord not init or init failed.");
         return;
@@ -622,9 +622,10 @@ void board_enable_output(bool enable)
     //TODO: add the task mutex lock
     if (enable == _g_board->output_enabled) {
         //TODO: add the task mutex unlock
-        joyinside_log_debug(">>>>>Thi oputput enable is some(%s), do not change.", enable?"true":"false");
+        //joyinside_log_debug(">>>>>Thi oputput enable is some(%s), do not change.", enable?"true":"false");
         return;
     }
+    joyinside_log_info("board_enable_output is %s", enable?"true":"false");
     if (enable) {
         esp_codec_dev_sample_info_t fs ={
             .bits_per_sample =16,

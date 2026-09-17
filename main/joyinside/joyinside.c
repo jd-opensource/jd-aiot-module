@@ -1431,7 +1431,7 @@ static void tts_play_task(void *arg)
             } else {
                 reset_chat_wakeup_timer();
             }
-            if (!board_output_is_enable()) {
+            if (audio_enable_get() && speaker_enable_get()) {
                 board_enable_output(true);
             }
             app_audio_play((uint8_t *)buf, ret);
@@ -1529,7 +1529,7 @@ int joyinside_cloud_init()
     }
 
     if (xTaskCreatePinnedToCoreWithCaps(tts_play_task, "tts_play", 
-            4 * 1024, NULL, 5, NULL, 1, MALLOC_CAP_SPIRAM) != pdPASS) {
+            4 * 1024, NULL, 6, NULL, 1, MALLOC_CAP_SPIRAM) != pdPASS) {
                 joyinside_log_err("Failed to create drain task");
     }
 

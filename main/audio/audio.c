@@ -162,8 +162,10 @@ static esp_err_t audio_reco_read_cb(uint8_t *data, int data_size, void *ctx)
     if (ret == ESP_OK && wifi_manager_is_connected()) {
         int chunk_size = data_size / (PLAY_FRAME_CHANNEL * sizeof(int16_t));
         prox_wakeup_mic_update_rms((int16_t *)data, (chunk_size * PLAY_FRAME_CHANNEL), PLAY_FRAME_CHANNEL);
-    } else {
-        ret = ESP_OK;
+    } else if (ret != ESP_OK) {
+        memset(data, 0x00, data_size);
+        //joyinside_log_debug(">>>>>>>>>>>>>> board input size is 0xff, %d", data_size);
+        vTaskDelay(pdMS_TO_TICKS(300));
     }
     
     return ESP_OK;
@@ -639,8 +641,9 @@ bool app_audio_play_prompt_wav(const char *uri)
         return false;
     }
     app_audio_play_reset();
-
-    board_enable_output(true);
+    if (audio_enable_get() && speaker_enable_get()) {
+        board_enable_output(true);
+    }
     if (audio_playback_play(_g_audio->prompt, uri) != ESP_OK) {
         joyinside_log_err("Failed to play prompt: %s (error)", uri);
         return false;
