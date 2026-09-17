@@ -996,9 +996,9 @@ void app_main(void)
 
     joyinside_log_info("Module run mode: %d", _global->run_mode);
     board_init();
-    board_start();
-    board_enable(audio_enable_get());
 
+    board_enable_input(audio_enable_get()?_global->mic_enable:false);
+    board_enable_output(false);
 
     if (_global->run_mode == 0) {
         audio_init(0);
