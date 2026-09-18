@@ -68,6 +68,18 @@ esp_err_t svc_audio_set_mic_muted(bool muted);
  */
 bool svc_audio_is_mic_muted(void);
 
+/**
+ * @brief 设置并持久化全双工对话模式。
+ * @param[in] enabled true表示全双工多轮，false表示单轮。
+ * @return ESP_OK表示成功；其他值表示持久化失败。
+ */
+esp_err_t svc_audio_set_full_duplex(bool enabled);
+
+/**
+ * @brief 查询全双工对话模式。
+ * @return true表示全双工多轮，false表示单轮。
+ */
+bool svc_audio_is_full_duplex(void);
 
 /**
  * @brief 获取用于注册的音频服务生命周期描述符。

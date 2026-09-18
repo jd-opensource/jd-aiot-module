@@ -27,6 +27,10 @@ extern "C"
 #define KV_AUDIO_ENABLE          "ae"              /* 音频总使能，控制MIC与扬声器可用性 */
 #define KV_MIC_ENABLE            "me"              /* MIC独立使能偏好，兼容既有NVS语义 */
 #define KV_SPEAKER_ENABLE        "se"              /* 扬声器独立使能偏好，兼容既有NVS语义 */
+#define KV_FULL_DUPLEX           "fd"              /* 全双工对话模式 */
+#define KV_PERSISTENT_DIALOGUE   "pd"              /* 连续对话静默时长，单位为秒 */
+#define KV_VOICE_WAKEUP          "vw"              /* 语音唤醒业务开关 */
+#define KV_NEARBY_WAKEUP         "nw"              /* 就近唤醒仲裁开关 */
 #define KV_DEV_FEATURE_VERSION   "feature_ver"     /* 功能版本 */
 #define KV_DEV_MODEL_ID          "model_id"        /* 设备型号 ID */
 #define KV_CONFIG_REQUEST_URL    "config_url"      /* 配置请求地址 */

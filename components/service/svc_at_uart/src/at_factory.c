@@ -11,6 +11,7 @@
 #include "wifi_manager.h"
 #include "drv_at_uart.h"
 #include "drv_us673.h"
+#include "svc_audio.h"
 #include "svc_audio_record.h"
 
 static const char *TAG = "at_factory"; /* 当前模块的日志标签。 */
@@ -335,10 +336,16 @@ static void handle_set_dialogue_mode(const uint8_t *payload, uint16_t len)
                           (unsigned)mode);
         rsp = FACTORY_STATUS_FAIL;
     }
-    /* 模式合法时直接执行模式切换。 */
+    /* 模式合法时通过音频状态所有者执行并持久化切换。 */
     else
     {
-        drv_us673_set_multi_dialogue(mode != 0);
+        esp_err_t err = svc_audio_set_full_duplex(mode != 0); /* 对话模式切换结果。 */
+        /* 持久化或驱动应用失败时向产测工具返回失败。 */
+        if (err != ESP_OK)
+        {
+            joyinside_log_err(TAG, "Set dialogue mode failed: %s", esp_err_to_name(err));
+            rsp = FACTORY_STATUS_FAIL;
+        }
     }
     drv_at_uart_raw_send(AT_CMD_FACTORY_SET_DIALOGUE_MODE_RSP, &rsp, 1);
 }

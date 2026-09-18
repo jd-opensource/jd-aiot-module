@@ -26,6 +26,8 @@ idf_component_register(
         joyinside_ota
         svc_dev_info
         svc_audio
+        svc_ai_cloud
+        svc_near_wake
         svc_at_uart
         drv_at_uart
         drv_us673

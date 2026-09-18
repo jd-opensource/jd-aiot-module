@@ -27,6 +27,7 @@ static struct
     bool audio_enabled;   /* 音频总使能目标状态。 */
     bool mic_enabled;     /* MIC独立使能偏好。 */
     bool speaker_enabled; /* 扬声器独立使能偏好。 */
+    bool full_duplex;     /* 全双工多轮对话模式。 */
 } s_settings;
 
 /* 串行化音频策略读取、持久化与硬件应用。 */
@@ -161,11 +162,7 @@ static void on_us673_restarted(void *ctx)
 static bool on_multi_dialogue(void *ctx)
 {
     (void)ctx;
-#ifdef CONFIG_DIALOGUE_MULITI
-    return true;
-#else
-    return false;
-#endif
+    return s_settings.full_duplex;
 }
 
 /**
@@ -212,10 +209,17 @@ static void settings_load(void)
     s_settings.audio_enabled = true;
     s_settings.mic_enabled = true;
     s_settings.speaker_enabled = true;
+#ifdef CONFIG_DIALOGUE_MULITI
+    s_settings.full_duplex = true;
+#else
+    s_settings.full_duplex = false;
+#endif
+
     (void)dev_info_get(KV_DEV_VOL, (char *)&s_settings.volume, sizeof(s_settings.volume));
     (void)dev_info_get(KV_AUDIO_ENABLE, (char *)&s_settings.audio_enabled, sizeof(s_settings.audio_enabled));
     (void)dev_info_get(KV_MIC_ENABLE, (char *)&s_settings.mic_enabled, sizeof(s_settings.mic_enabled));
     (void)dev_info_get(KV_SPEAKER_ENABLE, (char *)&s_settings.speaker_enabled, sizeof(s_settings.speaker_enabled));
+    (void)dev_info_get(KV_FULL_DUPLEX, (char *)&s_settings.full_duplex, sizeof(s_settings.full_duplex));
     s_settings.volume = normalize_volume(s_settings.volume);
 }
 
@@ -478,6 +482,45 @@ bool svc_audio_is_mic_muted(void)
     return muted;
 }
 
+/**
+ * @brief 设置并持久化全双工对话模式。
+ * @param[in] enabled true表示全双工多轮，false表示单轮。
+ * @return ESP_OK表示成功；其他值表示持久化失败。
+ */
+esp_err_t svc_audio_set_full_duplex(bool enabled)
+{
+    /* 音频服务尚未就绪或正在关闭时拒绝设置。 */
+    if (!settings_write_lock())
+    {
+        return ESP_ERR_INVALID_STATE;
+    }
+    esp_err_t err = dev_info_set(KV_FULL_DUPLEX, &enabled, sizeof(enabled)); /* 对话模式持久化结果。 */
+    /* 持久化成功时更新唯一状态并同步US673驱动。 */
+    if (err == ESP_OK)
+    {
+        s_settings.full_duplex = enabled;
+        drv_us673_set_multi_dialogue(enabled);
+    }
+    xSemaphoreGive(s_settings_mutex);
+    return err;
+}
+
+/**
+ * @brief 查询全双工对话模式。
+ * @return true表示全双工多轮，false表示单轮。
+ */
+bool svc_audio_is_full_duplex(void)
+{
+    bool enabled = s_settings.full_duplex; /* 无互斥量时使用初始化阶段的当前模式。 */
+    /* 服务已初始化时在互斥区读取跨任务状态。 */
+    if (s_settings_mutex)
+    {
+        xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
+        enabled = s_settings.full_duplex;
+        xSemaphoreGive(s_settings_mutex);
+    }
+    return enabled;
+}
 
 /**
  * @brief 初始化US673、音频策略状态和结果事件回调。
@@ -546,10 +589,11 @@ static esp_err_t svc_audio_init(void *ctx)
     s_service_ready = true;
     xSemaphoreGive(s_settings_mutex);
     joyinside_log_info(TAG,
-                       "Init 'svc_audio': enabled=%d speaker_muted=%d mic_muted=%d",
+                       "Init 'svc_audio': enabled=%d speaker_muted=%d mic_muted=%d full_duplex=%d",
                        (int)s_settings.audio_enabled,
                        (int)!s_settings.speaker_enabled,
-                       (int)!s_settings.mic_enabled);
+                       (int)!s_settings.mic_enabled,
+                       (int)s_settings.full_duplex);
     return ESP_OK;
 }
 

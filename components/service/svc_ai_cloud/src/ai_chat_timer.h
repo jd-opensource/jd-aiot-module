@@ -1,9 +1,11 @@
 /*
- * 对话静默超时看门狗。tick() 由 WS 或上行任务重置 15 秒窗口；
+ * 对话静默超时看门狗。tick() 由 WS 或上行任务按持久化时长重置窗口；
  * 到期后工作任务等待回复排空（次数有上限），或调用 on_timeout 结束会话。
  */
 
 #pragma once
+
+#include <stdint.h>
 
 #include "esp_err.h"
 
@@ -28,10 +30,23 @@ extern "C"
   esp_err_t ai_chat_timer_init(ai_chat_timer_timeout_cb_t on_timeout);
 
   /**
-   * @brief 启动或重置 15 秒对话静默窗口，并重新开始统计回复排空检查次数。
+   * @brief 启动或重置当前持久化时长的对话静默窗口，并重新统计回复排空检查次数。
    * @return 无返回值；该接口非阻塞，仅应在真实对话活动发生时调用。
    */
   void ai_chat_timer_tick(void);
+
+  /**
+   * @brief 设置并持久化对话连续静默秒数。
+   * @param[in] seconds 静默秒数，范围1～3600。
+   * @return ESP_OK表示成功；其他值表示参数或持久化失败。
+   */
+  esp_err_t ai_chat_timer_set_silence_seconds(uint16_t seconds);
+
+  /**
+   * @brief 查询当前对话连续静默秒数。
+   * @return 当前静默秒数。
+   */
+  uint16_t ai_chat_timer_get_silence_seconds(void);
 
   /**
    * @brief 停止尚未触发的静默定时器，并清零回复排空检查次数。

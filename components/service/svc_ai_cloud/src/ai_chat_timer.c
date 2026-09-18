@@ -1,5 +1,5 @@
 /*
- * 对话静默超时看门狗。WS 任务调用 tick() 重置 15 秒窗口；到期后定时器
+ * 对话静默超时看门狗。WS 任务调用 tick() 按持久化时长重置窗口；到期后定时器
  * 唤醒工作任务，在 US673 排空期间重新调度，并强制结束卡住的会话。
  */
 
@@ -16,12 +16,19 @@
 #include "app_task_prio.h"
 
 #include "drv_us673.h"
+#include "svc_dev_info.h"
 
+/* 对话连续静默的默认秒数。 */
+#define AI_CHAT_SILENCE_DEFAULT_SEC 15
+/* 云端允许设置的最短静默秒数。 */
+#define AI_CHAT_SILENCE_MIN_SEC 1
+/* 云端允许设置的最长静默秒数。 */
+#define AI_CHAT_SILENCE_MAX_SEC 3600
 /* 会话计时模块输出日志时使用的标签。 */
 static const char *TAG = "ai_chat_timer";
 
-/* 对话连续静默达到该毫秒数后开始收尾。 */
-#define AI_CHAT_SILENCE_MS (15 * 1000)
+/* 当前对话连续静默秒数，由本模块唯一维护。 */
+static volatile uint16_t s_silence_sec = AI_CHAT_SILENCE_DEFAULT_SEC;
 /* 回复仍在播放时再次检查排空状态的间隔毫秒数。 */
 #define AI_CHAT_DRAIN_RECHECK_MS (2 * 1000)
 /* 非有声书回复允许等待排空的最大检查次数，约对应 30 秒。 */
@@ -158,6 +165,19 @@ esp_err_t ai_chat_timer_init(ai_chat_timer_timeout_cb_t on_timeout)
     return ESP_ERR_INVALID_STATE;
   }
 
+  int silence_sec = AI_CHAT_SILENCE_DEFAULT_SEC; /* 接收兼容既有NVS格式的静默秒数临时值。 */
+  /* 持久化值存在且处于支持范围时恢复该值。 */
+  if (dev_info_get(KV_PERSISTENT_DIALOGUE, (char *)&silence_sec, sizeof(silence_sec)) == ESP_OK &&
+      silence_sec >= AI_CHAT_SILENCE_MIN_SEC && silence_sec <= AI_CHAT_SILENCE_MAX_SEC)
+  {
+    s_silence_sec = (uint16_t)silence_sec;
+  }
+  /* 持久化值缺失或越界时使用默认时长。 */
+  else
+  {
+    s_silence_sec = AI_CHAT_SILENCE_DEFAULT_SEC;
+  }
+
   s_on_timeout = on_timeout;
   s_drain_waits = 0;
 
@@ -204,7 +224,7 @@ esp_err_t ai_chat_timer_init(ai_chat_timer_timeout_cb_t on_timeout)
     return err;
   }
 
-  joyinside_log_info(TAG, "Init 'ai_chat_timer': %d ms silence window", AI_CHAT_SILENCE_MS);
+  joyinside_log_info(TAG, "Init 'ai_chat_timer': %u s silence window", (unsigned)s_silence_sec);
   return ESP_OK;
 }
 
@@ -215,7 +235,41 @@ esp_err_t ai_chat_timer_init(ai_chat_timer_timeout_cb_t on_timeout)
 void ai_chat_timer_tick(void)
 {
   s_drain_waits = 0;
-  rearm(AI_CHAT_SILENCE_MS);
+  rearm((uint32_t)s_silence_sec * 1000U);
+}
+
+/**
+ * @brief 设置并持久化对话连续静默秒数。
+ * @param[in] seconds 静默秒数，范围1～3600。
+ * @return ESP_OK表示成功；其他值表示参数或持久化失败。
+ */
+esp_err_t ai_chat_timer_set_silence_seconds(uint16_t seconds)
+{
+  /* 静默时长超出支持范围时拒绝修改。 */
+  if (seconds < AI_CHAT_SILENCE_MIN_SEC || seconds > AI_CHAT_SILENCE_MAX_SEC)
+  {
+    return ESP_ERR_INVALID_ARG;
+  }
+
+  int stored_seconds = seconds; /* 与既有固件保持兼容的四字节NVS值。 */
+  esp_err_t err = dev_info_set(KV_PERSISTENT_DIALOGUE,
+                               &stored_seconds,
+                               sizeof(stored_seconds)); /* 静默时长持久化结果。 */
+  /* 持久化成功后更新运行态，下一次tick按新值计时。 */
+  if (err == ESP_OK)
+  {
+    s_silence_sec = seconds;
+  }
+  return err;
+}
+
+/**
+ * @brief 查询当前对话连续静默秒数。
+ * @return 当前静默秒数。
+ */
+uint16_t ai_chat_timer_get_silence_seconds(void)
+{
+  return s_silence_sec;
 }
 
 /**

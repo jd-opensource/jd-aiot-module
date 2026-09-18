@@ -11,11 +11,13 @@
 #include "wifi_manager.h"
 #include "svc_dev_info.h"
 #include "svc_audio.h"
+#include "svc_near_wake.h"
+#include "ai_cloud.h"
 #include "object_model.h"
 #include "iot_timer.h"
 #include "version.h"
 
-#define MODULE_PIID_COUNT 11
+#define MODULE_PIID_COUNT 18
 #define IOT_DID_MAX       64
 
 /* 日志标签，用于标识属性模块输出。 */
@@ -41,7 +43,26 @@ static void devinfo_val_release(xiot_prop_val_t *vals, int cnt)
 }
 
 /**
- * @brief 汇集并上报设备、网络和扬声器属性。
+ * @brief 读取设备信息字符串并返回可由free释放的副本。
+ * @param[in] key 设备信息NVS键名。
+ * @return 成功返回字符串副本；键缺失时返回空字符串副本；内存不足返回NULL。
+ */
+static char *devinfo_string_dup(const char *key)
+{
+    char value[IOT_DID_MAX] =
+    {
+        0
+    }; /* 接收设备信息字符串的临时缓冲区。 */
+    /* 键缺失时保留空字符串，确保通知编码器获得有效字符串指针。 */
+    if (dev_info_get(key, value, sizeof(value)) != ESP_OK)
+    {
+        value[0] = '\0';
+    }
+    return strdup(value);
+}
+
+/**
+ * @brief 汇集并上报设备、网络、音频和JoyInside属性。
  * @param[in] client 云端客户端句柄。
  * @param[in] did 设备标识字符串。
  * @return 无。
@@ -130,6 +151,48 @@ static void device_devinfo_notify(void *client, const char *did)
     infos[10].piid = AC_PIID_MIC_MUTE;
     vals[10].type = XIOT_PROPERTY_TYPE_BOOL;
     vals[10].u = svc_audio_is_mic_muted() ? 1U : 0U;
+
+    infos[11].did = did;
+    infos[11].siid = AC_SRV_JOYINSIDE;
+    infos[11].piid = AC_PIID_FULL_DUPLEX;
+    vals[11].type = XIOT_PROPERTY_TYPE_BOOL;
+    vals[11].u = svc_audio_is_full_duplex() ? 1U : 0U;
+
+    infos[12].did = did;
+    infos[12].siid = AC_SRV_JOYINSIDE;
+    infos[12].piid = AC_PIID_PERSISTENT_DIALOGUE;
+    vals[12].type = XIOT_PROPERTY_TYPE_UINT16;
+    vals[12].u = ai_cloud_get_persistent_dialogue();
+
+    infos[13].did = did;
+    infos[13].siid = AC_SRV_JOYINSIDE;
+    infos[13].piid = AC_PIID_VOICE_WAKEUP;
+    vals[13].type = XIOT_PROPERTY_TYPE_BOOL;
+    vals[13].u = svc_near_wake_is_voice_enabled() ? 1U : 0U;
+
+    infos[14].did = did;
+    infos[14].siid = AC_SRV_JOYINSIDE;
+    infos[14].piid = AC_PIID_NEARBY_WAKEUP;
+    vals[14].type = XIOT_PROPERTY_TYPE_BOOL;
+    vals[14].u = svc_near_wake_is_nearby_enabled() ? 1U : 0U;
+
+    infos[15].did = did;
+    infos[15].siid = AC_SRV_JOYINSIDE;
+    infos[15].piid = AC_PIID_VENDOR_ID;
+    vals[15].type = XIOT_PROPERTY_TYPE_STRING;
+    vals[15].s = devinfo_string_dup(KV_JOYINSIDE_VENDORID);
+
+    infos[16].did = did;
+    infos[16].siid = AC_SRV_JOYINSIDE;
+    infos[16].piid = AC_PIID_BOT_ID;
+    vals[16].type = XIOT_PROPERTY_TYPE_STRING;
+    vals[16].s = devinfo_string_dup(KV_JOYINSIDE_BOTID);
+
+    infos[17].did = did;
+    infos[17].siid = AC_SRV_JOYINSIDE;
+    infos[17].piid = AC_PIID_APP_ID;
+    vals[17].type = XIOT_PROPERTY_TYPE_STRING;
+    vals[17].s = devinfo_string_dup(KV_JOYINSIDE_APPID);
 
     /* 消息包标识，由客户端生成。 */
     char ids[21] =

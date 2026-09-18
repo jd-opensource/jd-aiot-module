@@ -14,6 +14,8 @@
 #include "drv_us673.h"
 #include "at_uart_service.h"
 #include "svc_audio.h"
+#include "svc_near_wake.h"
+#include "ai_cloud.h"
 #include "svc_dev_info.h"
 #include "wifi_manager.h"
 
@@ -859,8 +861,9 @@ static int read_result_generate(int8_t code,
 /* --- 模块侧属性变更上报（设备 -> 云端） ------------------------------------- */
 
 /**
- * @brief 将本机扬声器属性变化上报到云端。
- * @param[in] piid 待上报的扬声器属性实例 ID。
+ * @brief 将本机标量属性变化上报到云端。
+ * @param[in] siid 待上报属性所属服务ID。
+ * @param[in] piid 待上报属性实例ID。
  * @param[in] fmt 属性值采用的物模型数据类型。
  * @param[in] value 待上报的无符号属性值。
  * @return 无。
@@ -875,12 +878,12 @@ static void iot_prop_change_scalar(int siid, int piid, uint8_t fmt, uint32_t val
     /* 当前云客户端，用于发送属性变化消息。 */
     void *client = iot_cloud_get_client();
 
-    /* 扬声器属性标识，描述本次上报的 DID、SIID 和 PIID。 */
+    /* 属性标识，描述本次上报的 DID、SIID 和 PIID。 */
     xiot_prop_info_t info =
     {
         0
     };
-    /* 扬声器属性值，记录数据类型和无符号数值。 */
+    /* 属性值，记录数据类型和无符号数值。 */
     xiot_prop_val_t val =
     {
         0
@@ -1403,6 +1406,59 @@ static void prop_read_rsp_cb(const uint8_t *payload, uint16_t payload_len, void 
 }
 
 /**
+ * @brief 判断物模型服务是否由ESP32本地模块维护。
+ * @param[in] siid 服务标识。
+ * @return true表示本地处理，false表示转发外部MCU。
+ */
+static bool module_service_is_local(uint32_t siid)
+{
+    return siid == AC_SRV_DEV_INFO || siid == AC_SRV_SPEAKER || siid == AC_SRV_WIFI_CONNECTIVITY ||
+           siid == XIOT_SRV_TIMER || siid == AC_SRV_JOYINSIDE || siid == AC_SRV_MIC;
+}
+
+/**
+ * @brief 判断写属性服务是否由ESP32本地模块执行。
+ * @param[in] siid 服务标识。
+ * @return true表示本地执行，false表示转发外部MCU。
+ */
+static bool module_service_is_writable_local(uint32_t siid)
+{
+    return siid == AC_SRV_SPEAKER || siid == XIOT_SRV_TIMER || siid == AC_SRV_JOYINSIDE ||
+           siid == AC_SRV_MIC;
+}
+
+/**
+ * @brief 从设备信息存储读取字符串属性。
+ * @param[in] key NVS键名。
+ * @param[in] capacity 字符串缓冲区容量。
+ * @param[out] out 接收属性读取结果。
+ * @return 无；失败时在out中写入错误状态。
+ */
+static void module_read_string(const char *key, size_t capacity, xiot_prop_result_t *out)
+{
+    char *value = app_mem_calloc_psram(1, capacity); /* 接收NVS字符串并交给属性结果持有的缓冲区。 */
+    /* 字符串缓冲区分配失败时返回内部错误。 */
+    if (!value)
+    {
+        out->status = -1;
+        out->description = "Out of memory";
+        out->val.type = XIOT_PROPERTY_TYPE_UNKOWN;
+        return;
+    }
+    /* 键不存在或读取失败时释放缓冲区并返回属性不可用。 */
+    if (dev_info_get(key, value, (int)capacity) != ESP_OK)
+    {
+        app_mem_free(value);
+        out->status = -1;
+        out->description = "Property unavailable";
+        out->val.type = XIOT_PROPERTY_TYPE_UNKOWN;
+        return;
+    }
+    out->val.type = XIOT_PROPERTY_TYPE_STRING;
+    out->val.s = value;
+}
+
+/**
  * @brief 读取模块本地维护的属性并追加到读属性结果。
  * @param[in,out] p 读属性结果上下文，接收属性标识和值。
  * @param[in] info 待读取属性的服务和属性标识。
@@ -1474,11 +1530,47 @@ static void module_read_fill(spec_result_t *p, const xiot_prop_info_t *info)
             out->val.type = XIOT_PROPERTY_TYPE_BOOL;
             out->val.u = svc_audio_is_mic_muted() ? 1 : 0;
         }
+        /* 读取未知MIC属性时返回不支持。 */
         else
         {
             out->status = -1;
             out->description = "Not support this piid";
             out->val.type = XIOT_PROPERTY_TYPE_UNKOWN;
+        }
+        break;
+    case AC_SRV_JOYINSIDE:
+        switch (info->piid)
+        {
+        case AC_PIID_FULL_DUPLEX:
+            out->val.type = XIOT_PROPERTY_TYPE_BOOL;
+            out->val.u = svc_audio_is_full_duplex() ? 1 : 0;
+            break;
+        case AC_PIID_PERSISTENT_DIALOGUE:
+            out->val.type = XIOT_PROPERTY_TYPE_UINT16;
+            out->val.u = ai_cloud_get_persistent_dialogue();
+            break;
+        case AC_PIID_VOICE_WAKEUP:
+            out->val.type = XIOT_PROPERTY_TYPE_BOOL;
+            out->val.u = svc_near_wake_is_voice_enabled() ? 1 : 0;
+            break;
+        case AC_PIID_NEARBY_WAKEUP:
+            out->val.type = XIOT_PROPERTY_TYPE_BOOL;
+            out->val.u = svc_near_wake_is_nearby_enabled() ? 1 : 0;
+            break;
+        case AC_PIID_VENDOR_ID:
+            module_read_string(KV_JOYINSIDE_VENDORID, 32, out);
+            break;
+        case AC_PIID_BOT_ID:
+            module_read_string(KV_JOYINSIDE_BOTID, 64, out);
+            break;
+        case AC_PIID_APP_ID:
+            module_read_string(KV_JOYINSIDE_APPID, 32, out);
+            break;
+        default:
+            out->status = -1;
+            out->description = "Not support this piid";
+            out->val.type = XIOT_PROPERTY_TYPE_UNKOWN;
+            break;
         }
         break;
     case AC_SRV_WIFI_CONNECTIVITY:
@@ -1580,9 +1672,8 @@ void iot_spec_prop_read(const char *id, xiot_query_read_prop_params_t *read_prop
     {
         /* info：当前云端请求属性的标识。 */
         xiot_prop_info_t *info = read_prop_params->info + i;
-        /* 设备信息、扬声器、Wi-Fi 或定时器服务由本模块直接读取。 */
-        if (info->siid == AC_SRV_DEV_INFO || info->siid == AC_SRV_SPEAKER || info->siid == AC_SRV_WIFI_CONNECTIVITY ||
-            info->siid == XIOT_SRV_TIMER || info->siid == AC_SRV_MIC)
+        /* 本地服务由ESP32直接读取。 */
+        if (module_service_is_local(info->siid))
         {
             module_read_fill(p, info);
         }
@@ -1617,9 +1708,8 @@ void iot_spec_prop_read(const char *id, xiot_query_read_prop_params_t *read_prop
             {
                 /* info：当前待判断归属并可能生成 Busy 结果的属性标识。 */
                 xiot_prop_info_t *info = read_prop_params->info + i;
-                /* 设备信息、扬声器、Wi-Fi 或定时器属性已由模块处理，无需追加 Busy 结果。 */
-                if (info->siid == AC_SRV_DEV_INFO || info->siid == AC_SRV_SPEAKER ||
-                    info->siid == AC_SRV_WIFI_CONNECTIVITY || info->siid == XIOT_SRV_TIMER || info->siid == AC_SRV_MIC)
+                /* 本地属性已由模块处理，无需追加Busy结果。 */
+                if (module_service_is_local(info->siid))
                 {
                     continue;
                 }
@@ -1770,41 +1860,56 @@ static void module_write_speaker(const xiot_prop_info_t *info,
                                  const xiot_prop_val_t *val,
                                  xiot_prop_result_t *result)
 {
-    esp_err_t err = ESP_ERR_NOT_SUPPORTED;
-    uint32_t report_value = 0;
-    uint8_t report_type = XIOT_PROPERTY_TYPE_UNKOWN;
+    esp_err_t err = ESP_ERR_NOT_SUPPORTED; /* 当前扬声器属性的执行结果。 */
+    uint32_t report_value = 0; /* 设置成功后上报的最终无符号值。 */
+    uint8_t report_type = XIOT_PROPERTY_TYPE_UNKOWN; /* 设置成功后上报的物模型值类型。 */
+
+    /* 音量经JSON解析为INT32，并通过音频服务限制和持久化。 */
     if (info->piid == AC_PIID_VOLUNE && val->type == XIOT_PROPERTY_TYPE_INT32)
     {
-        int applied_volume = 0;
+        int applied_volume = 0; /* 接收音频服务限制后的最终音量。 */
         err = svc_audio_set_volume((int)val->i, &applied_volume);
         report_value = (uint32_t)applied_volume;
         report_type = XIOT_PROPERTY_TYPE_UINT8;
     }
+    /* 音频总使能仅接受BOOL，并由音频服务同时派生MIC与扬声器有效态。 */
     else if (info->piid == AC_PIID_AUDIO_ENABLE && val->type == XIOT_PROPERTY_TYPE_BOOL)
     {
-        bool enabled = val->u != 0;
+        bool enabled = val->u != 0; /* 云端请求的音频总使能状态。 */
         err = svc_audio_set_enabled(enabled);
         report_value = enabled ? 1U : 0U;
         report_type = XIOT_PROPERTY_TYPE_BOOL;
+        /* 总使能设置成功时通知外部模块保持协议状态一致。 */
         if (err == ESP_OK)
         {
-            uint8_t event_value = enabled ? 1 : 0;
-            (void)app_event_post_data(APP_EVT_AUDIO_ENABLE_CHANGED, &event_value, sizeof(event_value));
+            uint8_t event_value = enabled ? 1 : 0; /* 音频使能事件的单字节载荷。 */
+            esp_err_t event_err = app_event_post_data(APP_EVT_AUDIO_ENABLE_CHANGED,
+                                                      &event_value,
+                                                      sizeof(event_value)); /* 外部模块通知投递结果。 */
+            /* 事件投递失败不回滚已经确认的硬件与持久状态，但必须记录。 */
+            if (event_err != ESP_OK)
+            {
+                joyinside_log_warn(TAG, "Audio enable notify dropped: %s", esp_err_to_name(event_err));
+            }
         }
     }
+    /* 扬声器静音仅接受BOOL，并等待US673通过0x0119确认实际状态。 */
     else if (info->piid == AC_PIID_SPEAKER_MUTE && val->type == XIOT_PROPERTY_TYPE_BOOL)
     {
-        bool muted = val->u != 0;
+        bool muted = val->u != 0; /* 云端请求的扬声器独立静音状态。 */
         err = svc_audio_set_speaker_muted(muted);
         report_value = muted ? 1U : 0U;
         report_type = XIOT_PROPERTY_TYPE_BOOL;
     }
+    /* PIID存在但类型错误时返回参数错误，而不是误报不支持。 */
     else if (info->piid == AC_PIID_VOLUNE || info->piid == AC_PIID_AUDIO_ENABLE ||
              info->piid == AC_PIID_SPEAKER_MUTE)
     {
         err = ESP_ERR_INVALID_ARG;
     }
+
     module_write_result(err, result);
+    /* 只有业务接口成功后才上报最终属性值。 */
     if (err == ESP_OK)
     {
         iot_prop_change_scalar(AC_SRV_SPEAKER, info->piid, report_type, report_value);
@@ -1842,6 +1947,78 @@ static void module_write_mic(const xiot_prop_info_t *info,
                                AC_PIID_MIC_MUTE,
                                XIOT_PROPERTY_TYPE_BOOL,
                                svc_audio_is_mic_muted() ? 1U : 0U);
+    }
+}
+
+/**
+ * @brief 应用JoyInside可写配置属性并上报最终状态。
+ * @param[in] info 待写入的JoyInside属性标识。
+ * @param[in] val 待写入的属性值。
+ * @param[out] result 接收属性执行结果。
+ * @return 无。
+ */
+static void module_write_joyinside(const xiot_prop_info_t *info,
+                                   const xiot_prop_val_t *val,
+                                   xiot_prop_result_t *result)
+{
+    esp_err_t err = ESP_ERR_NOT_SUPPORTED; /* JoyInside属性执行结果。 */
+    uint32_t report_value = 0; /* 设置成功后上报的最终属性值。 */
+    uint8_t report_type = XIOT_PROPERTY_TYPE_UNKOWN; /* 设置成功后上报的物模型值类型。 */
+
+    /* 全双工属性仅接受BOOL。 */
+    if (info->piid == AC_PIID_FULL_DUPLEX && val->type == XIOT_PROPERTY_TYPE_BOOL)
+    {
+        bool enabled = val->u != 0; /* 云端请求的全双工状态。 */
+        err = svc_audio_set_full_duplex(enabled);
+        report_value = enabled ? 1U : 0U;
+        report_type = XIOT_PROPERTY_TYPE_BOOL;
+    }
+    /* 连续对话时长经JSON解析为INT32，并由AI计时模块校验范围。 */
+    else if (info->piid == AC_PIID_PERSISTENT_DIALOGUE && val->type == XIOT_PROPERTY_TYPE_INT32)
+    {
+        int32_t requested_seconds = val->i; /* 云端请求的连续对话静默秒数。 */
+        /* 值可由UINT16表示时再交给AI服务执行精确范围校验。 */
+        if (requested_seconds >= 0 && requested_seconds <= UINT16_MAX)
+        {
+            uint16_t seconds = (uint16_t)requested_seconds; /* 转换后的连续对话静默秒数。 */
+            err = ai_cloud_set_persistent_dialogue(seconds);
+            report_value = seconds;
+            report_type = XIOT_PROPERTY_TYPE_UINT16;
+        }
+        /* 负数或超过UINT16范围时直接返回参数错误。 */
+        else
+        {
+            err = ESP_ERR_INVALID_ARG;
+        }
+    }
+    /* 语音唤醒属性仅接受BOOL。 */
+    else if (info->piid == AC_PIID_VOICE_WAKEUP && val->type == XIOT_PROPERTY_TYPE_BOOL)
+    {
+        bool enabled = val->u != 0; /* 云端请求的语音唤醒状态。 */
+        err = svc_near_wake_set_voice_enabled(enabled);
+        report_value = enabled ? 1U : 0U;
+        report_type = XIOT_PROPERTY_TYPE_BOOL;
+    }
+    /* 就近唤醒属性仅接受BOOL。 */
+    else if (info->piid == AC_PIID_NEARBY_WAKEUP && val->type == XIOT_PROPERTY_TYPE_BOOL)
+    {
+        bool enabled = val->u != 0; /* 云端请求的近场仲裁状态。 */
+        err = svc_near_wake_set_nearby_enabled(enabled);
+        report_value = enabled ? 1U : 0U;
+        report_type = XIOT_PROPERTY_TYPE_BOOL;
+    }
+    /* 已知可写PIID使用错误类型时返回参数错误。 */
+    else if (info->piid == AC_PIID_FULL_DUPLEX || info->piid == AC_PIID_PERSISTENT_DIALOGUE ||
+             info->piid == AC_PIID_VOICE_WAKEUP || info->piid == AC_PIID_NEARBY_WAKEUP)
+    {
+        err = ESP_ERR_INVALID_ARG;
+    }
+
+    module_write_result(err, result);
+    /* JoyInside状态成功生效后上报最终标量值。 */
+    if (err == ESP_OK)
+    {
+        iot_prop_change_scalar(AC_SRV_JOYINSIDE, info->piid, report_type, report_value);
     }
 }
 
@@ -1899,24 +2076,31 @@ void iot_spec_prop_write(const char *id, xiot_query_write_prop_params_t *write_p
         xiot_prop_info_t *info = write_prop_params->info + i;
         /* val：当前云端请求属性的目标值。 */
         xiot_prop_val_t *val = write_prop_params->vals + i;
-        /* Speaker与MIC服务由本模块直接应用并填充真实执行结果。 */
-        if (info->siid == AC_SRV_SPEAKER || info->siid == AC_SRV_MIC)
+        /* Speaker、MIC和JoyInside服务由本模块直接应用并填充真实执行结果。 */
+        if (info->siid == AC_SRV_SPEAKER || info->siid == AC_SRV_MIC || info->siid == AC_SRV_JOYINSIDE)
         {
             p->infos[p->index].did = iot_spec_did();
             p->infos[p->index].siid = info->siid;
             p->infos[p->index].piid = info->piid;
+            /* Speaker属性由音频服务统一执行。 */
             if (info->siid == AC_SRV_SPEAKER)
             {
                 module_write_speaker(info, val, &p->prop_result[p->index]);
             }
-            else
+            /* MIC属性由音频服务统一执行。 */
+            else if (info->siid == AC_SRV_MIC)
             {
                 module_write_mic(info, val, &p->prop_result[p->index]);
+            }
+            /* JoyInside配置由各自状态所有者统一执行。 */
+            else
+            {
+                module_write_joyinside(info, val, &p->prop_result[p->index]);
             }
             p->index++;
         }
         /* 定时器服务由本模块直接应用并记录处理结果。 */
-        else if (info->siid == XIOT_SRV_TIMER || info->siid == AC_SRV_MIC)
+        else if (info->siid == XIOT_SRV_TIMER)
         {
             p->infos[p->index].did = iot_spec_did();
             p->infos[p->index].siid = info->siid;
@@ -1975,8 +2159,8 @@ void iot_spec_prop_write(const char *id, xiot_query_write_prop_params_t *write_p
             {
                 /* info：当前待判断归属并可能生成 Busy 结果的属性标识。 */
                 xiot_prop_info_t *info = write_prop_params->info + i;
-                /* 扬声器或定时器属性已由模块处理，无需追加 Busy 结果。 */
-                if (info->siid == AC_SRV_SPEAKER || info->siid == XIOT_SRV_TIMER || info->siid == AC_SRV_MIC)
+                /* 本地可写属性已同步处理，无需追加Busy结果。 */
+                if (module_service_is_writable_local(info->siid))
                 {
                     continue;
                 }

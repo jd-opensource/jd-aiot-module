@@ -22,6 +22,11 @@
 #include "drv_us673.h"
 #include "ai_book.h"
 
+/* 语音闹钟等待云连接的最长时间。 */
+#define AI_SPEAK_CONNECT_TIMEOUT_MS 10000
+/* 语音闹钟轮询云连接状态的间隔。 */
+#define AI_SPEAK_CONNECT_POLL_MS 100
+
 /* 日志模块标签，用于标识 AI 云服务输出。 */
 static const char *TAG = "ai_cloud";
 
@@ -701,6 +706,25 @@ esp_err_t ai_cloud_set_suspended(bool suspended)
         joyinside_log_info(TAG, "AI cloud resumed after acoustic test");
     }
     return ESP_OK;
+}
+
+/**
+ * @brief 设置并持久化连续对话静默秒数。
+ * @param[in] seconds 静默秒数，范围1～3600。
+ * @return ESP_OK表示成功；其他值表示参数或持久化失败。
+ */
+esp_err_t ai_cloud_set_persistent_dialogue(uint16_t seconds)
+{
+    return ai_chat_timer_set_silence_seconds(seconds);
+}
+
+/**
+ * @brief 查询连续对话静默秒数。
+ * @return 当前静默秒数。
+ */
+uint16_t ai_cloud_get_persistent_dialogue(void)
+{
+    return ai_chat_timer_get_silence_seconds();
 }
 
 /* AI 云服务的生命周期注册描述符。 */

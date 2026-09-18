@@ -31,10 +31,14 @@ static const char *TAG = "svc_near_wake";
 #define NEAR_WAKE_DEFAULT_ENABLED 0
 #endif
 
+/* 语音唤醒业务启用状态。 */
+static volatile bool s_voice_enabled = true;
 /* 近场唤醒功能启用状态。 */
-static bool s_enabled = NEAR_WAKE_DEFAULT_ENABLED;
+static volatile bool s_enabled = NEAR_WAKE_DEFAULT_ENABLED;
 /* 仲裁窗口是否已开启，用于丢弃并发唤醒。 */
 static bool s_det_pending;
+/* 保护跨事件、UDP与BLE回调访问的仲裁状态。 */
+static portMUX_TYPE s_det_mux = portMUX_INITIALIZER_UNLOCKED;
 
 /* ── 唤醒能量拟合（兼容既有设备） ─────────────────────────────────────────
  * fitted = k * rms + b，将 US673 的归一化原始 RMS（0..1）映射到 v1.6.0
@@ -141,6 +145,36 @@ static void post_near_wake_win(void)
     }
 }
 
+/**
+ * @brief 尝试占用唯一近场仲裁窗口。
+ * @return true表示本次唤醒取得窗口；false表示已有仲裁进行中。
+ */
+static bool det_try_begin(void)
+{
+    taskENTER_CRITICAL(&s_det_mux);
+    bool accepted = !s_det_pending; /* 当前是否可建立新的仲裁窗口。 */
+    /* 尚无仲裁时原子标记本轮已开始。 */
+    if (accepted)
+    {
+        s_det_pending = true;
+    }
+    taskEXIT_CRITICAL(&s_det_mux);
+    return accepted;
+}
+
+/**
+ * @brief 原子结束当前近场仲裁窗口。
+ * @return true表示确有待处理窗口；false表示结果已过期。
+ */
+static bool det_finish(void)
+{
+    taskENTER_CRITICAL(&s_det_mux);
+    bool pending = s_det_pending; /* 结束前是否存在有效仲裁。 */
+    s_det_pending = false;
+    taskEXIT_CRITICAL(&s_det_mux);
+    return pending;
+}
+
 /* ── 仲裁结果（定时器上下文，不可阻塞） ────────────────────────────────── */
 /**
  * @brief 接收首个通道的仲裁结果并决定是否响应唤醒。
@@ -148,12 +182,11 @@ static void post_near_wake_win(void)
  */
 static void on_det_result(bool need_wakeup)
 {
-    /* 本轮仲裁已由另一通道结束时忽略重复结果。 */
-    if (!s_det_pending)
+    /* 本轮仲裁已由另一通道或运行时开关结束时忽略重复结果。 */
+    if (!det_finish())
     {
         return;
     }
-    s_det_pending = false;
     (void)prox_wakeup_ble_stop();
 
     /* 本机胜出时投递近场唤醒事件。 */
@@ -181,16 +214,18 @@ static void on_wakeup(const app_event_t *evt, void *ctx)
     (void)evt;
     (void)ctx;
 
-    /* 功能关闭时保持旧固件的直接响应行为。 */
+    /* 语音唤醒业务关闭时确认本次硬件唤醒并保持静默。 */
+    if (!s_voice_enabled)
+    {
+        drv_us673_wake_acknowledge();
+        joyinside_log_info(TAG, "Voice wake disabled; ignore wake event");
+        return;
+    }
+
+    /* 近场仲裁关闭时保持直接响应行为。 */
     if (!s_enabled)
     {
         post_near_wake_win();
-        return;
-    }
-    /* 已有仲裁进行时丢弃并发唤醒。 */
-    if (s_det_pending)
-    {
-        joyinside_log_info(TAG, "Arbitration already in progress; drop concurrent wake");
         return;
     }
     /* WiFi 未连接时无法使用 UDP 通道，直接响应唤醒。 */
@@ -217,14 +252,20 @@ static void on_wakeup(const app_event_t *evt, void *ctx)
     joyinside_log_info(TAG, "Wake: us673 rms=%.4f fitted=%.1f", (double)rms, (double)fitted);
 
     prox_wakeup_udp_set_local_rms(PROX_DEV_TYPE_S3_2, true, fitted);
-    /* UDP 多播检测窗口启动失败时直接响应。 */
+    /* 已有仲裁进行时丢弃并发唤醒。 */
+    if (!det_try_begin())
+    {
+        joyinside_log_info(TAG, "Arbitration already in progress; drop concurrent wake");
+        return;
+    }
+    /* UDP多播检测窗口启动失败时释放仲裁并直接响应。 */
     if (prox_wakeup_udp_start_det_window(on_det_result) < 0)
     {
+        (void)det_finish();
         joyinside_log_warn(TAG, "UDP arbitration start failed; respond directly");
         post_near_wake_win();
         return;
     }
-    s_det_pending = true;
 
     /* BLE 未被配网占用且 BLE 检测启动成功时并行参与仲裁。 */
     if (!svc_ble_is_provisioning() && prox_wakeup_ble_start() == 0)
@@ -235,9 +276,105 @@ static void on_wakeup(const app_event_t *evt, void *ctx)
     }
 }
 
-/* ── 功能开关（仅编译期配置，无运行时入口） ────────────────────────────── */
+/* ── 功能开关 ────────────────────────────────────────────────────────────── */
 /**
- * @brief 加载拟合参数并初始化 UDP、BLE 仲裁通道。
+ * @brief 设置并持久化语音唤醒业务开关。
+ * @param[in] enabled true表示处理硬件唤醒，false表示确认后保持静默。
+ * @return ESP_OK表示成功；其他值表示持久化失败。
+ */
+esp_err_t svc_near_wake_set_voice_enabled(bool enabled)
+{
+#ifndef CONFIG_NEAR_WAKE_ENABLE_DEFAULT
+    /* 编译时未启用近场唤醒服务：保持关闭，开启请求明确返回不支持。 */
+    return enabled ? ESP_ERR_NOT_SUPPORTED : ESP_OK;
+#else
+    esp_err_t err = dev_info_set(KV_VOICE_WAKEUP, &enabled, sizeof(enabled)); /* 语音唤醒开关持久化结果。 */
+    /* 持久化成功后更新运行态，并在关闭时原子取消当前仲裁。 */
+    if (err == ESP_OK)
+    {
+        taskENTER_CRITICAL(&s_det_mux);
+        s_voice_enabled = enabled;
+        bool cancelled = !enabled && s_det_pending; /* 关闭语音唤醒是否取消了在途仲裁。 */
+        /* 关闭语音唤醒时使所有迟到仲裁结果失效。 */
+        if (!enabled)
+        {
+            s_det_pending = false;
+        }
+        taskEXIT_CRITICAL(&s_det_mux);
+        /* 在途唤醒被取消时停止BLE检测并确认US673保持静默。 */
+        if (cancelled)
+        {
+            (void)prox_wakeup_ble_stop();
+            drv_us673_wake_acknowledge();
+        }
+    }
+    return err;
+#endif
+}
+
+/**
+ * @brief 查询语音唤醒业务开关。
+ * @return true表示启用，false表示关闭。
+ */
+bool svc_near_wake_is_voice_enabled(void)
+{
+#ifndef CONFIG_NEAR_WAKE_ENABLE_DEFAULT
+    return false;
+#else
+    return s_voice_enabled;
+#endif
+}
+
+/**
+ * @brief 设置并持久化近场唤醒仲裁开关。
+ * @param[in] enabled true表示启用近场仲裁，false表示直接响应唤醒。
+ * @return ESP_OK表示成功；其他值表示持久化失败。
+ */
+esp_err_t svc_near_wake_set_nearby_enabled(bool enabled)
+{
+#ifndef CONFIG_NEAR_WAKE_ENABLE_DEFAULT
+    /* 编译时未启用近场唤醒服务：保持关闭，开启请求明确返回不支持。 */
+    return enabled ? ESP_ERR_NOT_SUPPORTED : ESP_OK;
+#else
+    esp_err_t err = dev_info_set(KV_NEARBY_WAKEUP, &enabled, sizeof(enabled)); /* 近场仲裁开关持久化结果。 */
+    /* 持久化成功后更新运行态，并在关闭时原子取消当前仲裁。 */
+    if (err == ESP_OK)
+    {
+        taskENTER_CRITICAL(&s_det_mux);
+        s_enabled = enabled;
+        bool cancelled = !enabled && s_det_pending; /* 关闭近场仲裁是否取消了在途检测。 */
+        /* 关闭近场仲裁时使所有迟到检测结果失效。 */
+        if (!enabled)
+        {
+            s_det_pending = false;
+        }
+        taskEXIT_CRITICAL(&s_det_mux);
+        /* 在途检测被取消时停止BLE并按关闭语义直接放行本次唤醒。 */
+        if (cancelled)
+        {
+            (void)prox_wakeup_ble_stop();
+            post_near_wake_win();
+        }
+    }
+    return err;
+#endif
+}
+
+/**
+ * @brief 查询近场唤醒仲裁开关。
+ * @return true表示启用，false表示关闭。
+ */
+bool svc_near_wake_is_nearby_enabled(void)
+{
+#ifndef CONFIG_NEAR_WAKE_ENABLE_DEFAULT
+    return false;
+#else
+    return s_enabled;
+#endif
+}
+
+/**
+ * @brief 加载持久化开关和拟合参数并初始化UDP、BLE仲裁通道。
  * @param ctx 服务初始化上下文，本函数未使用。
  * @return ESP_OK 表示初始化成功，ESP_FAIL 表示 UDP 通道初始化失败。
  */
@@ -246,8 +383,14 @@ static esp_err_t svc_near_wake_init(void *ctx)
     (void)ctx;
 
     load_fit_params();
+    bool voice_enabled = s_voice_enabled; /* 接收持久化语音唤醒开关的临时值。 */
+    bool nearby_enabled = s_enabled; /* 接收持久化近场仲裁开关的临时值。 */
+    (void)dev_info_get(KV_VOICE_WAKEUP, (char *)&voice_enabled, sizeof(voice_enabled));
+    (void)dev_info_get(KV_NEARBY_WAKEUP, (char *)&nearby_enabled, sizeof(nearby_enabled));
+    s_voice_enabled = voice_enabled;
+    s_enabled = nearby_enabled;
 
-    /* UDP 仲裁通道初始化失败时终止服务初始化。 */
+    /* UDP仲裁通道初始化失败时终止服务初始化。 */
     if (prox_wakeup_udp_init() != 0)
     {
         joyinside_log_err(TAG, "UDP arbitration init failed");

@@ -86,6 +86,18 @@ typedef enum
 #define AC_PIID_AUDIO_ENABLE        (2)
 #define AC_PIID_SPEAKER_MUTE        (3)
 
+#define AC_SRV_JOYINSIDE            (144)
+#define AC_PIID_JOY_FORMAT          (1)
+#define AC_PIID_JOY_CONTENT         (2)
+#define AC_PIID_FULL_DUPLEX         (10)
+#define AC_PIID_PERSISTENT_DIALOGUE (11)
+#define AC_PIID_VOICE_WAKEUP        (12)
+#define AC_PIID_NEARBY_WAKEUP       (13)
+#define AC_PIID_VENDOR_ID           (20)
+#define AC_PIID_BOT_ID              (21)
+#define AC_PIID_APP_ID              (22)
+#define AC_AIID_JOY_PLAY            (1)
+
 #define AC_SRV_MIC                  (148)
 #define AC_PIID_MIC_MUTE            (1)
 

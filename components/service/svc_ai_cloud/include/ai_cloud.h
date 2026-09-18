@@ -7,6 +7,7 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stdint.h>
 #include "app_service.h"
 
 #ifdef __cplusplus
@@ -29,6 +30,19 @@ extern "C"
      * @return ESP_OK 表示状态切换成功，ESP_ERR_TIMEOUT 表示连接任务未及时退出，其他错误码表示链路操作失败。
      */
     esp_err_t ai_cloud_set_suspended(bool suspended);
+
+    /**
+     * @brief 设置并持久化连续对话静默秒数。
+     * @param[in] seconds 静默秒数，范围1～3600。
+     * @return ESP_OK表示成功；其他值表示参数或持久化失败。
+     */
+    esp_err_t ai_cloud_set_persistent_dialogue(uint16_t seconds);
+
+    /**
+     * @brief 查询连续对话静默秒数。
+     * @return 当前静默秒数。
+     */
+    uint16_t ai_cloud_get_persistent_dialogue(void);
 
 #ifdef __cplusplus
 }
