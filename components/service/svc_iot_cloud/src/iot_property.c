@@ -14,6 +14,7 @@
 #include "svc_near_wake.h"
 #include "ai_cloud.h"
 #include "object_model.h"
+#include "iot_alarm.h"
 #include "iot_timer.h"
 #include "version.h"
 
@@ -234,7 +235,8 @@ void iot_property_module_notify(void *client)
         return;
     }
 
-    /* 上报模块属性与定时器属性。 */
+    /* 上报模块属性、闹钟属性与定时器属性。 */
     device_devinfo_notify(client, did);
+    iot_alarm_notify(client);
     iot_timer_notify(client);
 }

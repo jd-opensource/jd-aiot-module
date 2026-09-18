@@ -727,6 +727,58 @@ uint16_t ai_cloud_get_persistent_dialogue(void)
     return ai_chat_timer_get_silence_seconds();
 }
 
+/**
+ * @brief 结束当前对话，必要时等待云连接，并建立独立会话播报文本。
+ * @param[in] text 待播报的NUL结尾UTF-8文本。
+ * @return ESP_OK表示请求已发送；其他值表示参数、连接或发送失败。
+ */
+esp_err_t ai_cloud_speak_text(const char *text)
+{
+    /* 文本为空或首字符为空时拒绝创建无内容会话。 */
+    if (!text || text[0] == '\0')
+    {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    /* 活动对话必须先向云端发送打断并释放旧MID，避免闹钟播报混入原会话。 */
+    if (ai_dialogue_is_active())
+    {
+        ai_dialogue_end_session(true);
+    }
+
+    /* WebSocket未连接时请求建链，并在闹钟工作任务内有限等待。 */
+    if (!ai_ws_client_is_connected())
+    {
+        esp_err_t connect_err = post_cloud_connect(); /* 云连接事件投递结果。 */
+        /* 连接事件未能投递时直接返回错误。 */
+        if (connect_err != ESP_OK)
+        {
+            return connect_err;
+        }
+
+        int waited_ms = 0; /* 已等待云连接的毫秒数。 */
+        /* 尚未连接且未达到等待上限时继续轮询，不占用事件循环任务。 */
+        while (!ai_ws_client_is_connected() && waited_ms < AI_SPEAK_CONNECT_TIMEOUT_MS)
+        {
+            vTaskDelay(pdMS_TO_TICKS(AI_SPEAK_CONNECT_POLL_MS));
+            waited_ms += AI_SPEAK_CONNECT_POLL_MS;
+        }
+        /* 达到上限后仍未连接时返回超时，禁止使用无效会话发送。 */
+        if (!ai_ws_client_is_connected())
+        {
+            return ESP_ERR_TIMEOUT;
+        }
+    }
+
+    esp_err_t err = ai_outbound_session_begin(); /* 独立播报会话初始化结果。 */
+    /* 会话初始化失败时不得继续发送缺少有效MID的播报请求。 */
+    if (err != ESP_OK)
+    {
+        return err;
+    }
+    return ai_outbound_text_to_speech(text);
+}
+
 /* AI 云服务的生命周期注册描述符。 */
 static const app_service_t s_service =
 {

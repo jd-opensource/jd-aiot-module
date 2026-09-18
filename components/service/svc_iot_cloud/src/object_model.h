@@ -98,6 +98,17 @@ typedef enum
 #define AC_PIID_APP_ID              (22)
 #define AC_AIID_JOY_PLAY            (1)
 
+#define AC_SRV_ALARM                (147)
+#define AC_PIID_ALARM_CRON          (1)
+#define AC_PIID_ALARM_TEXT          (2)
+#define AC_PIID_ALARM_ENABLE        (3)
+#define AC_PIID_ALARM_PLAY_MODE     (4)
+#define AC_PIID_ALARM_TIME_MODE     (5)
+#define AC_PIID_ALARM_USED          (6)
+#define AC_PIID_ALARM_1             (10)
+#define AC_PIID_ALARM_24            (33)
+#define ALARM_COMBINATION_NUM       (6)
+
 #define AC_SRV_MIC                  (148)
 #define AC_PIID_MIC_MUTE            (1)
 

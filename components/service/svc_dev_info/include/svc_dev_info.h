@@ -31,6 +31,7 @@ extern "C"
 #define KV_PERSISTENT_DIALOGUE   "pd"              /* 连续对话静默时长，单位为秒 */
 #define KV_VOICE_WAKEUP          "vw"              /* 语音唤醒业务开关 */
 #define KV_NEARBY_WAKEUP         "nw"              /* 就近唤醒仲裁开关 */
+#define KV_ALARM_CONFIG          "alarm_blob"      /* 24槽闹钟配置表 */
 #define KV_DEV_FEATURE_VERSION   "feature_ver"     /* 功能版本 */
 #define KV_DEV_MODEL_ID          "model_id"        /* 设备型号 ID */
 #define KV_CONFIG_REQUEST_URL    "config_url"      /* 配置请求地址 */

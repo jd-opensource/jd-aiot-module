@@ -5,6 +5,7 @@ idf_component_register(
         "src/iot_msg.c"
         "src/iot_property.c"
         "src/iot_spec.c"
+        "src/iot_alarm.c"
         "src/iot_timer.c"
         "src/iot_color.c"
         "src/iot_provision.c"

@@ -44,6 +44,13 @@ extern "C"
      */
     uint16_t ai_cloud_get_persistent_dialogue(void);
 
+    /**
+     * @brief 结束当前对话，必要时等待云连接，并建立独立会话播报文本。
+     * @param[in] text 待播报的NUL结尾UTF-8文本。
+     * @return ESP_OK表示请求已发送；其他值表示参数、连接或发送失败。
+     */
+    esp_err_t ai_cloud_speak_text(const char *text);
+
 #ifdef __cplusplus
 }
 #endif

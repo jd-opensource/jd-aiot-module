@@ -21,6 +21,7 @@
 
 #include "iot_cloud.h"
 #include "iot_property.h"
+#include "iot_alarm.h"
 #include "iot_timer.h"
 #include "version.h"
 #include "object_model.h"
@@ -165,11 +166,19 @@ static void spec_result_release(spec_result_t *p)
                 app_mem_free(p->prop_result[i].val.s);
                 p->prop_result[i].val.s = NULL;
             }
-            /* 当前值不是待释放字符串、而是组合值时释放其嵌套属性。 */
+            /* 当前值不是待释放字符串、而是组合值时按所属服务释放嵌套资源。 */
             else if (p->prop_result[i].val.type == XIOT_PROPERTY_TYPE_COMBINATION)
             {
-                /* 定时器读结果以组合值持有嵌套属性。 */
-                iot_timer_combination_release(&p->prop_result[i].val);
+                /* 闹钟组合含两条动态字符串，必须使用闹钟模块配套释放器。 */
+                if (p->infos[i].siid == AC_SRV_ALARM)
+                {
+                    iot_alarm_combination_release(&p->prop_result[i].val);
+                }
+                /* 其余本地组合当前均由定时器模块构造。 */
+                else
+                {
+                    iot_timer_combination_release(&p->prop_result[i].val);
+                }
             }
         }
     }
@@ -1413,7 +1422,7 @@ static void prop_read_rsp_cb(const uint8_t *payload, uint16_t payload_len, void 
 static bool module_service_is_local(uint32_t siid)
 {
     return siid == AC_SRV_DEV_INFO || siid == AC_SRV_SPEAKER || siid == AC_SRV_WIFI_CONNECTIVITY ||
-           siid == XIOT_SRV_TIMER || siid == AC_SRV_JOYINSIDE || siid == AC_SRV_MIC;
+           siid == XIOT_SRV_TIMER || siid == AC_SRV_JOYINSIDE || siid == AC_SRV_ALARM || siid == AC_SRV_MIC;
 }
 
 /**
@@ -1424,7 +1433,7 @@ static bool module_service_is_local(uint32_t siid)
 static bool module_service_is_writable_local(uint32_t siid)
 {
     return siid == AC_SRV_SPEAKER || siid == XIOT_SRV_TIMER || siid == AC_SRV_JOYINSIDE ||
-           siid == AC_SRV_MIC;
+           siid == AC_SRV_ALARM || siid == AC_SRV_MIC;
 }
 
 /**
@@ -1613,6 +1622,9 @@ static void module_read_fill(spec_result_t *p, const xiot_prop_info_t *info)
         break;
     case XIOT_SRV_TIMER:
         iot_timer_prop_read_fill(info->piid, out);
+        break;
+    case AC_SRV_ALARM:
+        iot_alarm_prop_read_fill(info->piid, out);
         break;
     default:
         break;
@@ -2097,6 +2109,15 @@ void iot_spec_prop_write(const char *id, xiot_query_write_prop_params_t *write_p
             {
                 module_write_joyinside(info, val, &p->prop_result[p->index]);
             }
+            p->index++;
+        }
+        /* 闹钟服务由独立状态模块校验、持久化并调度。 */
+        else if (info->siid == AC_SRV_ALARM)
+        {
+            p->infos[p->index].did = iot_spec_did();
+            p->infos[p->index].siid = info->siid;
+            p->infos[p->index].piid = info->piid;
+            iot_alarm_prop_write(info->piid, val, &p->prop_result[p->index]);
             p->index++;
         }
         /* 定时器服务由本模块直接应用并记录处理结果。 */

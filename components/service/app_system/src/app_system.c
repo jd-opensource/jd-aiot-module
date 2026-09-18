@@ -553,6 +553,8 @@ static void on_factory_reset(const app_event_t *evt, void *ctx)
         drv_at_uart_flush_tx();
     }
 
+    /* 提示音等待期间可能触发闹钟，重启前最后删除闹钟表以防状态被重新写回。 */
+    dev_info_del(KV_ALARM_CONFIG);
     esp_restart();
 }
 
