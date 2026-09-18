@@ -815,12 +815,17 @@ static uint16_t values_to_protocol(const xiot_prop_val_t *vals,
  * @param[in] code MCU 返回的协议结果码，0 表示值载荷有效。
  * @param[in] type 值载荷采用的协议数据格式。
  * @param[in] payload 待解析的值载荷，必须非空。
+ * @param[in] remain 值载荷剩余字节数。
  * @param[out] result 接收属性状态、描述和值的结果对象，必须非空。
  * @param[out] used_len 接收值解析消耗的载荷字节数，必须非空。
- * @return 参数有效时返回 0；任一指针参数为空时返回 -1。
+ * @return 解析完成返回 0；参数无效或成功结果的值载荷非法返回 -1。
  */
-static int
-read_result_generate(int8_t code, uint8_t type, const uint8_t *payload, xiot_prop_result_t *result, uint16_t *used_len)
+static int read_result_generate(int8_t code,
+                                uint8_t type,
+                                const uint8_t *payload,
+                                uint16_t remain,
+                                xiot_prop_result_t *result,
+                                uint16_t *used_len)
 {
     /* payload 提供输入、result 接收结果、used_len 接收消耗长度，任一缺失均无法生成结果。 */
     if (!payload || !result || !used_len)
@@ -832,18 +837,16 @@ read_result_generate(int8_t code, uint8_t type, const uint8_t *payload, xiot_pro
     /* MCU 返回成功码时，继续解析属性值载荷。 */
     if (code == 0)
     {
-        /* 属性值格式无效或解析资源不足时生成解析失败结果。 */
-        if (property_value_set(type, payload, &result->val, used_len) != 0)
+        /* 属性值格式无效、长度不足或解析资源不足时生成解析失败结果并终止当前帧。 */
+        if (property_value_set_bounded(type, payload, remain, &result->val, used_len) != 0)
         {
             result->status = -1;
             result->description = "value parse error";
+            return -1;
         }
         /* 属性值解析成功时生成成功结果。 */
-        else
-        {
-            result->status = 0;
-            result->description = "OK";
-        }
+        result->status = 0;
+        result->description = "OK";
     }
     /* MCU 返回非零协议码时，直接映射对应的失败状态与描述。 */
     else
@@ -969,10 +972,12 @@ static void spec_prop_change(const uint8_t *payload, uint16_t payload_len)
         return;
     }
 
+    /* parse_ok 表示全部属性均通过边界和类型校验。 */
+    bool parse_ok = true;
     /* 属性索引，用于依次填充标识和值数组。 */
     for (uint8_t i = 0; i < count; i++)
     {
-        /* 当前偏移再读取八字节标识和一字节类型会超过载荷长度时截断解析。 */
+        /* 当前偏移再读取八字节标识和一字节类型会超过载荷长度时拒绝整帧。 */
         if ((uint32_t)offset + 9 > payload_len)
         {
             joyinside_log_warn(TAG,
@@ -980,7 +985,7 @@ static void spec_prop_change(const uint8_t *payload, uint16_t payload_len)
                                (unsigned)i,
                                (unsigned)offset,
                                (unsigned)payload_len);
-            count = i;
+            parse_ok = false;
             break;
         }
         infos[i].did = did;
@@ -992,37 +997,50 @@ static void spec_prop_change(const uint8_t *payload, uint16_t payload_len)
         uint8_t type = payload[offset++];
         /* 当前属性值解析消耗的字节数，用于推进载荷偏移。 */
         uint16_t used_len = 0;
-        property_value_set(type, &payload[offset], &vals[i], &used_len);
+        /* 值正文越界、类型非法或内存不足时拒绝整帧，禁止部分上报。 */
+        if (property_value_set_bounded(type,
+                                       &payload[offset],
+                                       (uint16_t)(payload_len - offset),
+                                       &vals[i],
+                                       &used_len) != 0)
+        {
+            joyinside_log_warn(TAG, "prop change: invalid value at prop %u", (unsigned)i);
+            parse_ok = false;
+            break;
+        }
         offset += used_len;
     }
 
-    /* 云消息包 ID 缓冲区，用于关联本次属性变更消息。 */
-    char ids[21] =
+    /* result 表示整帧解析并提交云端的最终结果，默认失败。 */
+    uint8_t result = 1;
+    /* report 保存成功解析后生成的云端属性变更消息。 */
+    cJSON *report = NULL;
+    /* 只有完整合法的属性帧才允许生成并提交云消息。 */
+    if (parse_ok)
     {
-        0
-    };
-    xcp_client_get_packet_id(client, ids);
-    /* 根据已解析属性构造的云端 JSON 上报消息。 */
-    cJSON *report = xiot_property_change_message_create(ids, infos, vals, count);
-    /* JSON 消息创建成功时发送，并在发送后释放消息对象。 */
-    if (report)
-    {
-        xcp_client_send(client, report);
-        cJSON_Delete(report);
+        /* 云消息包 ID 缓冲区，用于关联本次属性变更消息。 */
+        char ids[21] =
+        {
+            0
+        };
+        xcp_client_get_packet_id(client, ids);
+        report = xiot_property_change_message_create(ids, infos, vals, count);
+        /* JSON 构造成功且云客户端接受发送时，才向 MCU 报告成功。 */
+        if (report != NULL && xcp_client_send(client, report) == 0)
+        {
+            result = 0;
+        }
     }
 
     /* 属性索引，用于逐项释放解析期间分配的字符串值。 */
     for (uint8_t i = 0; i < count; i++)
     {
-        /* 当前值类型是字符串且字符串缓冲区有效时释放该缓冲区。 */
-        if (vals[i].type == XIOT_PROPERTY_TYPE_STRING && vals[i].s)
-        {
-            app_mem_free(vals[i].s);
-        }
+        property_value_release(&vals[i]);
     }
+    cJSON_Delete(report);
     app_mem_free(infos);
     app_mem_free(vals);
-    spec_ack(SPEC_CMD_PROP_CHANGE_REPORT_RSP, 0);
+    spec_ack(SPEC_CMD_PROP_CHANGE_REPORT_RSP, result);
 }
 
 /*
@@ -1075,10 +1093,12 @@ static void spec_event_notify(const uint8_t *payload, uint16_t payload_len)
         }
     }
 
+    /* parse_ok 表示所有事件参数均完整且通过类型校验。 */
+    bool parse_ok = true;
     /* i：当前解析的事件参数下标。 */
     for (int i = 0; i < count; i++)
     {
-        /* 当前偏移加最小参数头五字节超过总长度时停止解析。 */
+        /* 当前偏移加最小参数头五字节超过总长度时拒绝整帧。 */
         if ((uint32_t)offset + 5 > payload_len)
         {
             joyinside_log_warn(TAG,
@@ -1087,6 +1107,7 @@ static void spec_event_notify(const uint8_t *payload, uint16_t payload_len)
                                (unsigned)offset,
                                (unsigned)payload_len);
             count = (uint8_t)i;
+            parse_ok = false;
             break;
         }
         arg[i].info.piid = READ_U32_BE(&payload[offset]);
@@ -1095,7 +1116,7 @@ static void spec_event_notify(const uint8_t *payload, uint16_t payload_len)
         uint8_t type = payload[offset++];
         /* used_len：当前参数值实际消耗的载荷字节数。 */
         uint16_t used_len = 0;
-        /* 解析单值或数组参数，失败时仅保留此前完整参数。 */
+        /* 单值或数组参数越界、类型非法或内存不足时拒绝整帧。 */
         if (property_values_set(type,
                                 &payload[offset],
                                 (uint16_t)(payload_len - offset),
@@ -1105,25 +1126,31 @@ static void spec_event_notify(const uint8_t *payload, uint16_t payload_len)
         {
             joyinside_log_warn(TAG, "event notify: invalid value at arg %d", i);
             count = (uint8_t)i;
+            parse_ok = false;
             break;
         }
         offset += used_len;
     }
 
-    /* result：回传 MCU 的事件上报结果，零成功、一失败。 */
-    uint8_t result = 0;
-    /* ids：云消息使用的包 ID 字符串缓冲区。 */
-    char ids[21] =
+    /* result：回传 MCU 的事件上报结果，默认失败。 */
+    uint8_t result = 1;
+    /* report：仅在整帧合法时生成的云端事件消息。 */
+    cJSON *report = NULL;
+    /* 完整解析全部参数后才允许创建并提交事件消息。 */
+    if (parse_ok)
     {
-        0
-    };
-    xcp_client_get_packet_id(client, ids);
-    /* report：按已解析参数生成的云端事件 JSON 消息。 */
-    cJSON *report = xiot_event_occurred_message_create(ids, iot_spec_did(), siid, eiid, arg, count);
-    /* 消息创建失败，或消息创建成功但发送失败时，均标记上报失败。 */
-    if (report == NULL || xcp_client_send(client, report) == -1)
-    {
-        result = 1;
+        /* ids：云消息使用的包 ID 字符串缓冲区。 */
+        char ids[21] =
+        {
+            0
+        };
+        xcp_client_get_packet_id(client, ids);
+        report = xiot_event_occurred_message_create(ids, iot_spec_did(), siid, eiid, arg, count);
+        /* 消息创建成功且云客户端接受发送时，才向 MCU 报告成功。 */
+        if (report != NULL && xcp_client_send(client, report) == 0)
+        {
+            result = 0;
+        }
     }
 
     /* i：当前释放的事件参数下标。 */
@@ -1191,13 +1218,18 @@ static void spec_prop_notify(const uint8_t *payload, uint16_t payload_len)
         app_mem_free(infos);
         app_mem_free(vals);
         iot_spec_arm_notify_all(SPEC_NOTIFY_RETRY_SEC);
+        spec_ack(SPEC_CMD_PROP_NOTIFY_REPORT_RSP, 1);
         return;
     }
 
+    /* parse_ok 表示所有通知属性均完整且通过类型校验。 */
+    bool parse_ok = true;
+    /* parsed_count 记录需要释放的已解析属性数量。 */
+    uint8_t parsed_count = 0;
     /* i：当前解析的属性下标。 */
     for (uint8_t i = 0; i < count; i++)
     {
-        /* 当前偏移加最小属性项九字节超过总长度时停止解析。 */
+        /* 当前偏移加最小属性项九字节超过总长度时拒绝整帧。 */
         if ((uint32_t)offset + 9 > payload_len)
         {
             joyinside_log_warn(TAG,
@@ -1205,7 +1237,7 @@ static void spec_prop_notify(const uint8_t *payload, uint16_t payload_len)
                                (unsigned)i,
                                (unsigned)offset,
                                (unsigned)payload_len);
-            count = i;
+            parse_ok = false;
             break;
         }
         infos[i].did = did;
@@ -1217,41 +1249,53 @@ static void spec_prop_notify(const uint8_t *payload, uint16_t payload_len)
         uint8_t type = payload[offset++];
         /* used_len：当前属性值实际消耗的载荷字节数。 */
         uint16_t used_len = 0;
-        property_value_set(type, &payload[offset], &vals[i], &used_len);
+        /* 值正文越界、类型非法或内存不足时拒绝整帧，禁止部分通知。 */
+        if (property_value_set_bounded(type,
+                                       &payload[offset],
+                                       (uint16_t)(payload_len - offset),
+                                       &vals[i],
+                                       &used_len) != 0)
+        {
+            joyinside_log_warn(TAG, "prop notify: invalid value at prop %u", (unsigned)i);
+            parse_ok = false;
+            break;
+        }
         offset += used_len;
+        parsed_count++;
     }
 
-    /* result：回传 MCU 的通知结果，零成功、一失败。 */
-    uint8_t result = 0;
-    /* ids：云消息使用的包 ID 字符串缓冲区。 */
-    char ids[21] =
+    /* result：回传 MCU 的通知结果，默认失败。 */
+    uint8_t result = 1;
+    /* report：仅在整帧合法时生成的云端属性通知消息。 */
+    cJSON *report = NULL;
+    /* 完整解析全部属性后才允许创建并提交通知消息。 */
+    if (parse_ok)
     {
-        0
-    };
-    xcp_client_get_packet_id(client, ids);
-    /* report：按已解析属性生成的云端通知 JSON 消息。 */
-    cJSON *report = xiot_property_notify_message_create(ids, infos, vals, count);
-    /* 消息创建失败，或消息创建成功但发送失败时，标记失败并缩短重试间隔。 */
-    if (report == NULL || xcp_client_send(client, report) == -1)
-    {
-        result = 1;
-        iot_spec_arm_notify_all(SPEC_NOTIFY_RETRY_SEC); /* 通知失败，尽快重试 */
+        /* ids：云消息使用的包 ID 字符串缓冲区。 */
+        char ids[21] =
+        {
+            0
+        };
+        xcp_client_get_packet_id(client, ids);
+        report = xiot_property_notify_message_create(ids, infos, vals, count);
+        /* 消息创建成功且云客户端接受发送时，恢复正常通知周期。 */
+        if (report != NULL && xcp_client_send(client, report) == 0)
+        {
+            result = 0;
+            iot_spec_arm_notify_all(SPEC_NOTIFY_OK_SEC);
+            s_notify_module_on_poll = true;
+        }
     }
-    /* 消息已创建且发送成功时恢复正常通知间隔并安排模块属性补报。 */
-    else
+    /* 解析、构造或发送任一阶段失败时缩短重试间隔。 */
+    if (result != 0)
     {
-        iot_spec_arm_notify_all(SPEC_NOTIFY_OK_SEC); /* 通知成功，延长间隔 */
-        s_notify_module_on_poll = true;
+        iot_spec_arm_notify_all(SPEC_NOTIFY_RETRY_SEC);
     }
 
     /* i：当前释放的属性值下标。 */
-    for (uint8_t i = 0; i < count; i++)
+    for (uint8_t i = 0; i < parsed_count; i++)
     {
-        /* 当前值类型为字符串且字符串缓冲区有效时释放该缓冲区。 */
-        if (vals[i].type == XIOT_PROPERTY_TYPE_STRING && vals[i].s)
-        {
-            app_mem_free(vals[i].s);
-        }
+        property_value_release(&vals[i]);
     }
     cJSON_Delete(report);
     app_mem_free(infos);
@@ -1326,7 +1370,17 @@ static void prop_read_rsp_cb(const uint8_t *payload, uint16_t payload_len, void 
             uint8_t type = payload[offset++];
             /* used_len：当前属性值解析消耗的字节数。 */
             uint16_t used_len = 0;
-            read_result_generate(code, type, &payload[offset], result, &used_len);
+            /* 成功结果的值载荷非法时保留当前失败结果，并停止解析后续错位数据。 */
+            if (read_result_generate(code,
+                                     type,
+                                     &payload[offset],
+                                     (uint16_t)(payload_len - offset),
+                                     result,
+                                     &used_len) != 0)
+            {
+                p->index++;
+                break;
+            }
             offset += used_len;
             p->index++;
         }
@@ -1930,12 +1984,12 @@ static void invoke_action_rsp_cb(const uint8_t *payload, uint16_t payload_len, v
     /* 响应载荷非空且长度大于零时解析 MCU 动作结果；两项缺一均按超时处理。 */
     if (payload != NULL && payload_len > 0)
     {
-        /* 载荷不足动作标识和结果码的最小长度时按超时结果回复。 */
-        if (payload_len < 9)
+        /* 载荷不足动作标识、结果码和参数数量的十字节固定头时按解析失败回复。 */
+        if (payload_len < 10)
         {
             joyinside_log_warn(TAG, "invoke action: truncated header (len=%u)", (unsigned)payload_len);
             results.status = -1;
-            results.description = "TIMEOUT";
+            results.description = "value parse error";
             results.action.arg_cnt = 0;
             results.action.args = NULL;
             goto invoke_reply;
@@ -1949,35 +2003,43 @@ static void invoke_action_rsp_cb(const uint8_t *payload, uint16_t payload_len, v
         /* code：MCU 返回的动作执行结果码。 */
         int8_t code = (int8_t)payload[offset++];
         action_result_code_parse(code, &results);
-        results.action.arg_cnt = payload[offset++];
+        /* declared_arg_cnt：MCU 声明的动作返回参数数量。 */
+        uint8_t declared_arg_cnt = payload[offset++];
+        results.action.arg_cnt = declared_arg_cnt;
         /* MCU 返回参数数量为零时无需分配返回参数数组。 */
-        if (results.action.arg_cnt == 0)
+        if (declared_arg_cnt == 0)
         {
             results.action.args = NULL;
         }
         /* MCU 返回至少一个参数时分配数组并逐项解析。 */
         else
         {
-            results.action.args = app_mem_calloc_psram(results.action.arg_cnt, sizeof(xiot_prop_arg_t));
-            /* 返回参数数组分配失败时无法构造动作回复。 */
+            results.action.args = app_mem_calloc_psram(declared_arg_cnt, sizeof(xiot_prop_arg_t));
+            /* 返回参数数组分配失败时生成明确失败回复。 */
             if (results.action.args == NULL)
             {
                 joyinside_log_err(TAG, "OOM in invoke-action response");
-                spec_result_release(p);
-                return;
+                results.status = -1;
+                results.description = "INTERNAL";
+                results.action.arg_cnt = 0;
+                goto invoke_reply;
             }
+            /* parsed_arg_cnt：已完整解析并需要释放的动作返回参数数量。 */
+            uint8_t parsed_arg_cnt = 0;
+            /* args_parse_ok：全部动作返回参数均通过边界与类型校验。 */
+            bool args_parse_ok = true;
             /* i：当前解析的动作返回参数下标。 */
-            for (int i = 0; i < results.action.arg_cnt; i++)
+            for (uint8_t i = 0; i < declared_arg_cnt; i++)
             {
-                /* 当前偏移再读取四字节属性标识和一字节类型会超过载荷时停止解析。 */
+                /* 当前偏移再读取四字节属性标识和一字节类型会超过载荷时拒绝全部输出参数。 */
                 if ((uint32_t)offset + 5 > payload_len)
                 {
                     joyinside_log_warn(TAG,
-                                       "invoke action: truncated at arg %d (offset=%u len=%u)",
-                                       i,
+                                       "invoke action: truncated at arg %u (offset=%u len=%u)",
+                                       (unsigned)i,
                                        (unsigned)offset,
                                        (unsigned)payload_len);
-                    results.action.arg_cnt = (uint8_t)i;
+                    args_parse_ok = false;
                     break;
                 }
                 results.action.args[i].info.piid = READ_U32_BE(&payload[offset]);
@@ -1986,7 +2048,7 @@ static void invoke_action_rsp_cb(const uint8_t *payload, uint16_t payload_len, v
                 uint8_t type = payload[offset++];
                 /* used_len：当前返回参数值解析消耗的字节数。 */
                 uint16_t used_len = 0;
-                /* 解析单值或数组返回参数，失败时仅保留此前完整参数。 */
+                /* 单值或数组返回参数越界、类型非法或内存不足时拒绝全部输出参数。 */
                 if (property_values_set(type,
                                         &payload[offset],
                                         (uint16_t)(payload_len - offset),
@@ -1994,11 +2056,22 @@ static void invoke_action_rsp_cb(const uint8_t *payload, uint16_t payload_len, v
                                         &results.action.args[i].val_cnt,
                                         &used_len) != 0)
                 {
-                    joyinside_log_warn(TAG, "invoke action: invalid value at arg %d", i);
-                    results.action.arg_cnt = i;
+                    joyinside_log_warn(TAG, "invoke action: invalid value at arg %u", (unsigned)i);
+                    args_parse_ok = false;
                     break;
                 }
                 offset += used_len;
+                parsed_arg_cnt++;
+            }
+            /* 任一返回参数非法时释放已解析前缀，并向云端返回无参数失败结果。 */
+            if (!args_parse_ok)
+            {
+                results.action.arg_cnt = parsed_arg_cnt;
+                xiot_action_result_release(&results);
+                results.action.arg_cnt = 0;
+                results.action.args = NULL;
+                results.status = -1;
+                results.description = "value parse error";
             }
         }
     }
