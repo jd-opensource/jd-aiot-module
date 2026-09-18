@@ -10,7 +10,6 @@
 #include "hal_log.h"
 #include "xcp_client.h"
 #include "timestamp_calc.h"
-#include "ws_params.h"
 #include "cloud.h"
 
 static uint64_t cli_tx_time = 0;

@@ -1,10 +1,7 @@
 idf_component_register(
     SRCS
         "main.c"
-        "voice.c"
         "global.c"
-        "ws_params.c"
-        "hmac_signature.c"
         "timestamp_calc.c"
 
         "xiot_cloud/cloud.c"
