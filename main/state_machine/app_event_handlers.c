@@ -4,7 +4,6 @@
 #include "wifi_manager.h"
 #include "timestamp_calc.h"
 #include "dev_info.h"
-#include "voice.h"
 #include "cloud.h"
 #include "hal_err.h"
 #include "hal_kv_db.h"
@@ -12,9 +11,7 @@
 #include "esp_err.h"
 #include "esp_wifi.h"
 #include "nimble_app.h"
-#include "nimble_client.h"
 #include "esp_mac.h"
-#include "voice.h"
 
 #include "protocol.h"
 #include "spec_protocol.h"
@@ -351,9 +348,7 @@ static void system_factory_inloop(void *p)
     cloud_info_delete();
     wifi_manager_clear_config();
     hal_kv_del(KV_ACCESS_POINT_URL);
-    set_ble_bind_info(NULL);
     // set_config_request_url(NULL);
-    hal_kv_del(KV_BOTID);
     timer_props_reset();
 
     esp_restart();
@@ -438,29 +433,9 @@ static void system_event_handler(void *handler_args, esp_event_base_t base, int3
             event_manager_post_event(SYSTEM_EVENT_PREPARE_INIT, NULL, 0, portMAX_DELAY);
         break;
         case SYSTEM_EVENT_CONNECT_CLOUD:
-            if (global_audio_config_str_get() == NULL) {
-                event_manager_post_event(SYSTEM_EVENT_PREPARE_INIT, NULL, 0, portMAX_DELAY);
-            } else {
-                hal_log_debug("%s", global_audio_config_str_get());                
-            }
-            ai_voice_config_analysis(global_audio_config_str_get());
             connect_cloud();
         break;
         case SYSTEM_EVENT_XIOT_CLOUD_CONNECTED:
-            {
-                char botid_url[257] = {0};
-                if (global_botid_get() == NULL) {
-                    if (get_info_by_key(KV_AI_BOTID_URL, botid_url, sizeof(botid_url)) == HAL_OK) {
-                        if (request_botid_login(botid_url, global_device_token_get()) != HAL_OK) {
-                            vTaskDelay(10000 / portTICK_PERIOD_MS);
-                            event_manager_post_event(SYSTEM_EVENT_XIOT_CLOUD_CONNECTED, NULL, 0, portMAX_DELAY);
-                            break;
-                        }
-                    }
-                }
-
-                // event_manager_post_event(SYSTEM_EVENT_STOP_BLE_PROV, NULL, 0, portMAX_DELAY);
-            }
         break;
         case SYSTEM_EVENT_XIOT_CLOUD_DISCONNECTED:
         break;

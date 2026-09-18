@@ -27,12 +27,6 @@ const char *global_cert_token_get(void);
 int global_cert_token_set(const char *token);
 void global_free_token(void);
 
-const char *global_botid_get(void);
-int global_botid_set(char *botid);
-
-const char *global_audio_config_str_get(void);
-int global_audio_config_str_set(char *config);
-
 const char *global_device_token_get(void);
 int global_device_token_set(char *device_token);
 

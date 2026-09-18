@@ -592,7 +592,7 @@ static void _get_children(void *client, const char *id, void *param)
         free(name_buf);
     }
 }
-#include "voice.h"
+
 static void xcp_msg(void *ctx, xiot_cloud_msg_t *msg, void *param)
 {
     hal_log_info("[%s:%d] xcp_msg(%d)", __func__, __LINE__, msg->type);
