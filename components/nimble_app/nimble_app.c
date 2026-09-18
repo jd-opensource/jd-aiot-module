@@ -11,7 +11,6 @@
 
 /* GATT client相关头文件 */
 #include "hal_log.h"
-#include "nimble_client.h"
 #include "ble_gatt_tls.h"
 #include "nimble_app.h"
 #include "mbedtls/sha256.h"
@@ -158,11 +157,8 @@ static void nimble_on_sync(void)
         return;
     }
 
-    ble_att_set_preferred_mtu(GATT_REMOTE_MTU_MAX);
-
     hal_log_info("NimBLE completed sync, start scan!");
 
-    nimble_client_start_scan();
 }
 
 /**
@@ -215,9 +211,6 @@ void nimble_app_start(const char *name, const char *did, const uint8_t *mac, uin
     int rc = gatt_tls_srv_init();
     assert(rc == 0);
 
-    /* 初始化client模块 */
-    nimble_client_init();
-
     /* 设置服务数据和设备信息 */
     svc_dat_set(_svc_dat, pid, did, mac, model_id);
     memcpy(_dev_mac, mac, 6);
@@ -247,9 +240,6 @@ void nimble_app_stop(void)
     _running = 0;
 
     hal_log_info("stop nimble_app");
-
-    /* 停止client模块 */
-    nimble_client_deinit();
 
     /* 停止NimBLE端口 */
     nimble_port_stop();

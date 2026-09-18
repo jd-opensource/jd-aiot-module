@@ -1,6 +1,5 @@
 idf_component_register(SRCS 
                     "nimble_app.c" 
-                    "nimble_client.c" 
                     "ble_gatt_tls.c" 
                     "gatt_tls/hkdf_sha256.c"       
                     "gatt_tls/aciga_gatt_tls.c" 

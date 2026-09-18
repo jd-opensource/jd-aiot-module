@@ -6,7 +6,6 @@
 #define DOMAIN_URL_MAX_LEN      128
 #define XIOT_ADDRESS_MAX_LEN    1024
 
-#define KV_BLE_BIND             "kv_ble_bind"
 #define KV_BIND                 "bind"
 #define KV_SSID                 "ssid"
 #define KV_PSK                  "passwd"
@@ -24,15 +23,10 @@
 #define KV_DEV_PID              "pid"
 #define KV_DEV_MODEL_ID         "model_id"
 #define KV_DEV_FEATURE_VERSION  "feature_ver"
-#define KV_SERVER_URL           "server_url"
+
 #define KV_ACCESS_POINT_URL     "access_url"
 
-#define KV_BOTID                "botid"
-
 #define KV_CONFIG_REQUEST_URL   "config_req_url"
-
-#define KV_AI_BOTID_URL         "ai_botid_url"
-#define KV_AI_CONFIG_STR        "ai_config_str"
 
 #define KV_DEVICE_TOKEN         "device_token"
 
@@ -57,9 +51,6 @@ int aciga_str_to_hex(const char *src, uint8_t *dst, int len);
 
 int set_bind_user(const char *user);
 int get_bind_user(char buf[256]);
-
-int set_ble_bind_info(const ble_bind_info_t *bind_info);
-int get_ble_bind_info(ble_bind_info_t *bind_info);
 
 int set_config_request_url(const char *config_request_url);
 int get_config_request_url(char config_request_url[129]);

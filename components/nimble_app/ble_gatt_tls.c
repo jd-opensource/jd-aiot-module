@@ -10,7 +10,6 @@
 #include "nimble_app.h"
 #include "aciga_gatt_tls.h"
 #include "common.h"
-#include "nimble_client.h"
 #include "ble_gatt_tls.h"
 #include "wifi_manager.h"
 

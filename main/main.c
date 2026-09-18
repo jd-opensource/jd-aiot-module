@@ -10,7 +10,6 @@
 
 #include "wifi_manager.h"
 #include "nimble_app.h"
-#include "nimble_client.h"
 
 #include "evloop.h"
 #include "hal_log.h"
@@ -19,7 +18,6 @@
 #include "xcp_client.h"
 
 #include "dev_info.h"
-#include "voice.h"
 #include "uart_handler.h"
 #include "event_definitions.h"
 #include "cloud.h"
@@ -63,14 +61,10 @@ static esp_err_t fs_init(void)
 }
 
 static void ble_config_cb(void *usr_data, const char *server_url, const char *cert_token, const char *ssid, const char *psk, const char *timestamp_str, void *raw_param);
-static void ble_bind_cb(const uint8_t *mac_addr);
 
 
 void nimble_app_restart(void)
 {
-    nimble_client_set_notify_callback(voice_notify_handler);
-    nimble_client_bind_success_callback(ble_bind_cb);
-
     unsigned char mac[6];
     esp_err_t err = esp_read_mac(mac, ESP_MAC_BT);
     if (err != ESP_OK) {
@@ -155,17 +149,6 @@ static void ble_config_cb(void *usr_data, const char *server_url, const char *ce
     event_manager_post_event(SYSTEM_EVENT_BLE_NETWORK_SUCCESS, NULL, 0, portMAX_DELAY);
 }
 
-static void ble_bind_cb(const uint8_t *mac_addr)
-{
-    ble_bind_info_t bind_info;
-    memcpy(bind_info.mac, mac_addr, 6);
-    bind_info.status = BLE_BIND_STATUS_TRUE;
-    set_ble_bind_info(&bind_info);
-
-    hal_log_info("remote ble bind success; mac addr: 0x%02x%02x%02x%02x%02x%02x", mac_addr[0], mac_addr[1], mac_addr[2], mac_addr[3], mac_addr[4], mac_addr[5]);
-    protocol_request(PROTOCOL_CMD_NOTIFY_BLE_BIND_STATUS, bind_info.mac, sizeof(bind_info.mac), NULL);
-}
-
 #define UART_KEEPLIVE_TIME_SEC          (60)
 static void uart_keeplive_cb(void *user_data)
 {
@@ -189,7 +172,7 @@ void app_main(void)
 
     hal_log_set_level(HAL_LOG_LEVEL_INFO);
     // hal_log_set_level(HAL_LOG_LEVEL_DEBUG);
-    hal_log_info("aircondition app version: %s", FIRM_VERSION);
+    hal_log_info("JD IoT Module App Version: %s", FIRM_VERSION);
     hal_log_info("firmware build time: %s %s", __DATE__, __TIME__);
 
     if (fs_init() != ESP_OK) {
@@ -211,15 +194,9 @@ void app_main(void)
     wifi_manager_init();
     wifi_manager_register_callback(wifi_event_callback);
 
-    voice_process_handler();
-    nimble_client_set_notify_callback(voice_notify_handler);
-    nimble_client_bind_success_callback(ble_bind_cb);
-
     uart_handler();
 
     iot_cloud_init();
-
-    audio_message_set();
    
     // nimble_app_set_cb(ble_config_cb, NULL);
     nimble_app_set_cb(ble_config_cb, NULL, 0);

@@ -135,15 +135,6 @@ protocol_read_pid_exit:
 void protocol_query_ble_bind_status(uint8_t *data, uint16_t len, void *user_data)
 {
     uint8_t payload[7] = {0};
-    ble_bind_info_t bind_info;
-    int ret = get_ble_bind_info(&bind_info);
-    if (ret < 0) {
-        hal_log_err("get ble bind info failed: %d", ret);
-    }
-    if (bind_info.status != BLE_BIND_STATUS_FALSE) {
-        payload[0] = 1;
-        memcpy(payload + 1, bind_info.mac, 6);
-    }
     
     uart_protocol_raw_send(PROTOCOL_CMD_QUERY_BLE_BIND_STATUS_RSP, payload, 7);
 }
