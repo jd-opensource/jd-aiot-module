@@ -10,12 +10,12 @@
 #include "xcp_client.h"
 #include "wifi_manager.h"
 #include "svc_dev_info.h"
-#include "drv_us673.h"
+#include "svc_audio.h"
 #include "object_model.h"
 #include "iot_timer.h"
 #include "version.h"
 
-#define MODULE_PIID_COUNT 9
+#define MODULE_PIID_COUNT 10
 #define IOT_DID_MAX       64
 
 /* 日志标签，用于标识属性模块输出。 */
@@ -107,20 +107,23 @@ static void device_devinfo_notify(void *client, const char *did)
     vals[6].type = XIOT_PROPERTY_TYPE_INT8;
     vals[6].u = (uint32_t)(int32_t)wifi_manager_get_rssi();
 
-    /* 持久化音量，读取失败时保留默认值。 */
-    int vol = AUDIO_VOLUME_DEFAULT;
-    dev_info_get(KV_DEV_VOL, (char *)&vol, sizeof(vol));
     infos[7].did = did;
     infos[7].siid = AC_SRV_SPEAKER;
     infos[7].piid = AC_PIID_VOLUNE;
     vals[7].type = XIOT_PROPERTY_TYPE_UINT8;
-    vals[7].u = (uint8_t)vol;
+    vals[7].u = (uint8_t)svc_audio_get_volume();
 
     infos[8].did = did;
     infos[8].siid = AC_SRV_SPEAKER;
     infos[8].piid = AC_PIID_AUDIO_ENABLE;
     vals[8].type = XIOT_PROPERTY_TYPE_BOOL;
-    vals[8].u = drv_us673_get_wake_enable() ? 1 : 0;
+    vals[8].u = svc_audio_is_enabled() ? 1U : 0U;
+
+    infos[9].did = did;
+    infos[9].siid = AC_SRV_SPEAKER;
+    infos[9].piid = AC_PIID_SPEAKER_MUTE;
+    vals[9].type = XIOT_PROPERTY_TYPE_BOOL;
+    vals[9].u = svc_audio_is_speaker_muted() ? 1U : 0U;
 
     /* 消息包标识，由客户端生成。 */
     char ids[21] =

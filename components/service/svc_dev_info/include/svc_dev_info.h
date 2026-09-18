@@ -24,6 +24,8 @@ extern "C"
 #define KV_JOYINSIDE_DEVICETOKEN "devicetoken"     /* accessKey 的 MD5 十六进制值 */
 #define KV_DEV_PID               "pid"             /* 设备产品 ID */
 #define KV_DEV_VOL               "vol"             /* 设备音量 */
+#define KV_AUDIO_ENABLE          "ae"              /* 扬声器总使能 */
+#define KV_SPEAKER_ENABLE        "se"              /* 扬声器独立使能偏好，兼容既有NVS语义 */
 #define KV_DEV_FEATURE_VERSION   "feature_ver"     /* 功能版本 */
 #define KV_DEV_MODEL_ID          "model_id"        /* 设备型号 ID */
 #define KV_CONFIG_REQUEST_URL    "config_url"      /* 配置请求地址 */

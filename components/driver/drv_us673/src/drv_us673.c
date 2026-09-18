@@ -167,17 +167,22 @@ void drv_us673_set_multi_dialogue(bool multi)
 /**
  * @brief 校验百分比音量并通过 CIAS 下发
  * @param[in] volume_100 百分比音量，范围为 0 至 100
- * @return 无
+ * @return ESP_OK表示控制帧已排入CIAS队列；其他值表示参数或发送失败
  */
-void drv_us673_set_volume(uint8_t volume_100)
+esp_err_t drv_us673_set_volume(uint8_t volume_100)
 {
     /* 音量超过芯片支持上限时拒绝下发。 */
     if (volume_100 > 100)
     {
         joyinside_log_warn(TAG, "Set volume: %d out of range (max 100)", volume_100);
-        return;
+        return ESP_ERR_INVALID_ARG;
     }
-    (void)cias_send(BYLE_CODEC_SET_AUDIO_VOLUME, DEF_FILL, 1, &volume_100, NULL);
+    /* 控制帧无法进入CIAS队列时返回失败。 */
+    if (!cias_send(BYLE_CODEC_SET_AUDIO_VOLUME, DEF_FILL, 1, &volume_100, NULL))
+    {
+        return ESP_FAIL;
+    }
+    return ESP_OK;
 }
 
 /**
@@ -309,7 +314,7 @@ esp_err_t drv_us673_record_force_reset(void)
 /**
  * @brief 更新唤醒目标并向 US673 同步开关
  * @param[in] enable true 表示启用 MIC 与唤醒，false 表示禁用
- * @return 无
+ * @return ESP_OK表示命令已排入CIAS队列；其他值表示驱动状态或发送失败
  */
 void drv_us673_set_wake_enable(bool enable)
 {
@@ -433,6 +438,7 @@ static void cias_free_resources(void)
 {
     /* 录音队列会被CIAS RX直接访问，必须在RX退出后最先释放。 */
     us673_record_deinit();
+    us673_speaker_deinit();
     us673_play_deinit();
     us673_factory_deinit();
     /* TX 互斥锁存在时删除并清空句柄。 */
@@ -520,12 +526,14 @@ esp_err_t drv_us673_init(const drv_us673_config_t *config)
     s_cias_res.audio_ready_sem = xSemaphoreCreateBinary();
     /* 记录录音模块运行期资源的初始化结果。 */
     esp_err_t record_err = us673_record_init();
+    /* 标记扬声器静音事务同步对象是否创建成功。 */
+    esp_err_t speaker_err = us673_speaker_init();
     /* 标记工厂音频模块的同步资源是否创建成功。 */
     bool factory_ready = us673_factory_init() == ESP_OK;
     s_cias_res.tx_mutex = xSemaphoreCreateMutex();
-    /* 任一编码队列、发送队列、就绪信号量、录音资源、工厂资源或 TX 互斥锁不可用时，统一回收。 */
+    /* 任一编码队列、发送队列、就绪信号量、录音资源、扬声器资源、工厂资源或 TX 互斥锁不可用时，统一回收。 */
     if (!s_cias_res.encode_queue || !s_cias_res.tx_queue || !s_cias_res.audio_ready_sem || record_err != ESP_OK ||
-        !factory_ready || !s_cias_res.tx_mutex)
+        speaker_err != ESP_OK || !factory_ready || !s_cias_res.tx_mutex)
     {
         joyinside_log_err(TAG, "Init failed: out of memory for buffers/queues");
         cias_free_resources();

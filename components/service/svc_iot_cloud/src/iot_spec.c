@@ -1449,17 +1449,16 @@ static void module_read_fill(spec_result_t *p, const xiot_prop_info_t *info)
         switch (info->piid)
         {
         case AC_PIID_VOLUNE:
-        {
-            /* vol：持久化读取的扬声器音量，读取失败时保留默认值。 */
-            int vol = AUDIO_VOLUME_DEFAULT;
-            dev_info_get(KV_DEV_VOL, (char *)&vol, sizeof(vol));
             out->val.type = XIOT_PROPERTY_TYPE_UINT8;
-            out->val.i = vol;
+            out->val.i = svc_audio_get_volume();
             break;
-        }
         case AC_PIID_AUDIO_ENABLE:
             out->val.type = XIOT_PROPERTY_TYPE_BOOL;
-            out->val.u = drv_us673_get_wake_enable() ? 1 : 0;
+            out->val.u = svc_audio_is_enabled() ? 1 : 0;
+            break;
+        case AC_PIID_SPEAKER_MUTE:
+            out->val.type = XIOT_PROPERTY_TYPE_BOOL;
+            out->val.u = svc_audio_is_speaker_muted() ? 1 : 0;
             break;
         default:
             out->status = -1;
@@ -1735,50 +1734,66 @@ static void prop_write_rsp_cb(const uint8_t *payload, uint16_t payload_len, void
 }
 
 /**
+ * @brief 根据本地属性写入结果填充云端响应。
+ * @param[in] err 本地业务接口返回值。
+ * @param[out] result 接收成功或失败状态。
+ * @return 无。
+ */
+static void module_write_result(esp_err_t err, xiot_prop_result_t *result)
+{
+    result->status = err == ESP_OK ? 0 : -1;
+    result->description = err == ESP_OK ? "OK" : "Apply failed";
+}
+
+/**
  * @brief 应用模块本地维护的扬声器属性并上报最新状态。
  * @param[in] info 待写入的扬声器属性标识。
  * @param[in] val 待写入的属性值。
+ * @param[out] result 接收属性执行结果。
  * @return 无。
  */
-static void module_write_speaker(const xiot_prop_info_t *info, const xiot_prop_val_t *val)
+static void module_write_speaker(const xiot_prop_info_t *info,
+                                 const xiot_prop_val_t *val,
+                                 xiot_prop_result_t *result)
 {
-    /* 属性为音量时通过音频服务统一设置并回报最终值。 */
-    if (info->piid == AC_PIID_VOLUNE)
+    esp_err_t err = ESP_ERR_NOT_SUPPORTED;
+    uint32_t report_value = 0;
+    uint8_t report_type = XIOT_PROPERTY_TYPE_UNKOWN;
+    if (info->piid == AC_PIID_VOLUNE && val->type == XIOT_PROPERTY_TYPE_INT32)
     {
-        /* requested_volume 保存云端请求的原始音量。 */
-        int requested_volume = (int)val->i;
-        /* applied_volume 接收限制到设备范围后的最终音量。 */
         int applied_volume = 0;
-        joyinside_log_info(TAG, "cloud set volume: %d", requested_volume);
-        /* err 保存统一音量设置结果。 */
-        esp_err_t err = svc_audio_set_volume(requested_volume, &applied_volume);
-
-        /* 音量设置失败时不回报未生效的属性值。 */
-        if (err != ESP_OK)
-        {
-            joyinside_log_warn(TAG, "cloud set volume failed: %s", esp_err_to_name(err));
-            return;
-        }
-
-        iot_prop_change_speaker(AC_PIID_VOLUNE,
-                                XIOT_PROPERTY_TYPE_UINT8,
-                                (uint32_t)applied_volume);
+        err = svc_audio_set_volume((int)val->i, &applied_volume);
+        report_value = (uint32_t)applied_volume;
+        report_type = XIOT_PROPERTY_TYPE_UINT8;
     }
-    /* 属性为语音唤醒开关时同步 US673 状态并回报云端。 */
-    else if (info->piid == AC_PIID_AUDIO_ENABLE)
+    else if (info->piid == AC_PIID_AUDIO_ENABLE && val->type == XIOT_PROPERTY_TYPE_BOOL)
     {
-        /* enable：云端要求设置的语音唤醒使能状态。 */
-        bool enable = (bool)val->u;
-        joyinside_log_info(TAG, "cloud set audio_enable: %d", (int)enable);
-        /* 云端目标状态与 US673 当前状态不同时才下发并发布变更事件。 */
-        if (enable != drv_us673_get_wake_enable())
+        bool enabled = val->u != 0;
+        err = svc_audio_set_enabled(enabled);
+        report_value = enabled ? 1U : 0U;
+        report_type = XIOT_PROPERTY_TYPE_BOOL;
+        if (err == ESP_OK)
         {
-            drv_us673_set_wake_enable(enable);
-            /* enabled：事件载荷使用的单字节使能值。 */
-            uint8_t enabled = enable ? 1 : 0;
-            app_event_post_data(APP_EVT_AUDIO_ENABLE_CHANGED, &enabled, sizeof(enabled));
+            uint8_t event_value = enabled ? 1 : 0;
+            (void)app_event_post_data(APP_EVT_AUDIO_ENABLE_CHANGED, &event_value, sizeof(event_value));
         }
-        iot_prop_change_speaker(AC_PIID_AUDIO_ENABLE, XIOT_PROPERTY_TYPE_BOOL, enable ? 1 : 0);
+    }
+    else if (info->piid == AC_PIID_SPEAKER_MUTE && val->type == XIOT_PROPERTY_TYPE_BOOL)
+    {
+        bool muted = val->u != 0;
+        err = svc_audio_set_speaker_muted(muted);
+        report_value = muted ? 1U : 0U;
+        report_type = XIOT_PROPERTY_TYPE_BOOL;
+    }
+    else if (info->piid == AC_PIID_VOLUNE || info->piid == AC_PIID_AUDIO_ENABLE ||
+             info->piid == AC_PIID_SPEAKER_MUTE)
+    {
+        err = ESP_ERR_INVALID_ARG;
+    }
+    module_write_result(err, result);
+    if (err == ESP_OK)
+    {
+        iot_prop_change_speaker(info->piid, report_type, report_value);
     }
 }
 
@@ -1842,10 +1857,8 @@ void iot_spec_prop_write(const char *id, xiot_query_write_prop_params_t *write_p
             p->infos[p->index].did = iot_spec_did();
             p->infos[p->index].siid = info->siid;
             p->infos[p->index].piid = info->piid;
-            p->prop_result[p->index].status = 0;
-            p->prop_result[p->index].description = "OK";
+            module_write_speaker(info, val, &p->prop_result[p->index]);
             p->index++;
-            module_write_speaker(info, val);
         }
         /* 定时器服务由本模块直接应用并记录处理结果。 */
         else if (info->siid == XIOT_SRV_TIMER)

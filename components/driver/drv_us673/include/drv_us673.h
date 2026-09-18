@@ -596,7 +596,19 @@ void drv_us673_encode_reset(void);                                              
  * @param[in] volume_100 目标音量，范围为 0～100。
  * @return 无。
  */
-void drv_us673_set_volume(uint8_t volume_100);                                  /*!< 将 0..100 音量透传给 US673，拒绝大于 100 */
+esp_err_t drv_us673_set_volume(uint8_t volume_100);                             /*!< 将 0..100 音量透传给 US673，拒绝大于 100 */
+/**
+ * @brief 设置 US673 扬声器静音状态，并等待 0x0119 返回实际标记。
+ * @param[in] muted true 表示静音，false 表示解除静音。
+ * @return ESP_OK 表示状态已确认；其他值表示发送失败、超时或状态不一致。
+ */
+esp_err_t drv_us673_set_speaker_muted(bool muted);
+/**
+ * @brief 通过 0x0119 查询 US673 当前扬声器静音标记。
+ * @param[out] muted 接收当前静音状态，不得为空。
+ * @return ESP_OK 表示查询成功；其他值表示参数、发送或应答错误。
+ */
+esp_err_t drv_us673_get_speaker_muted(bool *muted);
 /**
  * @brief 设置 US673 MIC/AEC 模拟增益（0..19，4 级为 0dB）。
  * @param[in] mic_gain MIC 模拟增益，范围为 0～19。
@@ -610,7 +622,7 @@ void drv_us673_set_mic_aec_gain(uint8_t mic_gain,
  * @param[in] enable 是否启用本地唤醒。
  * @return 无。
  */
-void drv_us673_set_wake_enable(bool enable);                                    /*!< false 时禁止 US673 KWS 唤醒 */
+void drv_us673_set_wake_enable(bool enable);                               /*!< false 时禁止 US673 KWS 唤醒 */
 /**
  * @brief 返回当前 MIC/唤醒使能状态（audio_enable 唯一真值源）。
  * @return true 表示操作成功；false 表示操作失败或请求被拒绝。
@@ -726,6 +738,25 @@ void drv_us673_bridge_forward(const uint8_t *data, int len);                    
 void drv_us673_set_bridge_host_sink(drv_us673_host_sink_cb_t cb);               /*!< 注册 US673 至 PC 的数据回调 */
 
 /* ── 内部函数 ────────────────────────────────────────────────────────── */
+/* 扬声器静音模块内部接口（定义在 drv_us673_speaker.c）。 */
+/**
+ * @brief 创建扬声器静音事务同步对象。
+ * @return ESP_OK 表示成功；ESP_ERR_NO_MEM 表示资源不足。
+ */
+esp_err_t us673_speaker_init(void);
+/**
+ * @brief 释放扬声器静音事务同步对象。
+ * @return 无。
+ */
+void us673_speaker_deinit(void);
+/**
+ * @brief 接收 0x0119 返回的当前静音标记。
+ * @param[in] data 应答负载起始地址。
+ * @param[in] len 应答负载长度。
+ * @return 无。
+ */
+void us673_speaker_on_mute_response(const uint8_t *data, uint16_t len);
+
 /* 播放模块内部接口（定义在 drv_us673_play.c）。 */
 /**
  * @brief 创建播放器缓冲、队列和定时器。

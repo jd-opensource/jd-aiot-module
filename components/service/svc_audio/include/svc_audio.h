@@ -5,6 +5,8 @@
 
 #pragma once
 
+#include <stdbool.h>
+
 #include "app_service.h"
 #include "esp_err.h"
 
@@ -20,6 +22,40 @@ extern "C"
  * @return 成功、服务未初始化、存储错误或事件投递错误。
  */
 esp_err_t svc_audio_set_volume(int requested_volume, int *applied_volume);
+
+/**
+ * @brief 读取音频服务保存的目标音量。
+ * @return 10～100之间的目标音量。
+ */
+int svc_audio_get_volume(void);
+
+/**
+ * @brief 设置扬声器总使能；关闭时扬声器不可用，开启时恢复独立偏好。
+ * @param[in] enabled true表示扬声器总使能开启，false表示禁用。
+ * @return ESP_OK表示硬件与持久化均成功；其他值表示设置失败。
+ */
+esp_err_t svc_audio_set_enabled(bool enabled);
+
+/**
+ * @brief 查询音频总使能目标状态。
+ * @return true表示总使能开启，false表示关闭。
+ */
+bool svc_audio_is_enabled(void);
+
+/**
+ * @brief 设置扬声器独立静音偏好。
+ * @param[in] muted true表示静音，false表示解除静音。
+ * @return ESP_OK表示US673确认并完成持久化；其他值表示失败。
+ */
+esp_err_t svc_audio_set_speaker_muted(bool muted);
+
+/**
+ * @brief 查询扬声器独立静音偏好。
+ * @return true表示静音，false表示未静音。
+ */
+bool svc_audio_is_speaker_muted(void);
+
+
 
 /**
  * @brief 获取用于注册的音频服务生命周期描述符。

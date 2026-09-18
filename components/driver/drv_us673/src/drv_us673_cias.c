@@ -621,6 +621,10 @@ static void cias_command_handler(uint16_t cmd, uint32_t fill, const uint8_t *dat
         /* 0x011B ACK：payload[0]=status；短帧不得被视为成功停止。 */
         us673_record_on_stop_ack(len >= 1 ? data[0] : 1);
         break;
+    case BYLE_CODEC_SET_VOLUME_MUTE_STATE:
+        /* 0x0119 ACK：payload[0] 为 US673 当前静音标记。 */
+        us673_speaker_on_mute_response(data, len);
+        break;
     case BYLE_CODEC_RECORD_PCM_DATA:
         /* 0x0123：fill_data 为连续序号，payload 必须由录音模块校验为固定1024字节。 */
         us673_record_on_pcm(fill, data, len);

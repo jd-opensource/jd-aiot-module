@@ -1,6 +1,7 @@
 idf_component_register(
     SRCS
         "src/drv_us673.c"
+        "src/drv_us673_speaker.c"
         "src/drv_us673_mic.c"
         "src/drv_us673_play.c"
         "src/drv_us673_book.c"

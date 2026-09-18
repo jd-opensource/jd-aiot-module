@@ -20,10 +20,41 @@ static const char *TAG = "svc_audio";
 /* 默认回声消除增益。 */
 #define SVC_AUDIO_DEFAULT_AEC_GAIN 10
 
-/* 串行化跨任务音量事务。 */
-static SemaphoreHandle_t s_volume_mutex;
-/* 提供音量互斥量的静态存储。 */
-static StaticSemaphore_t s_volume_mutex_storage;
+/* 音频策略状态的唯一所有者。 */
+static struct
+{
+    int volume;           /* 解除静音后恢复的目标音量。 */
+    bool audio_enabled;   /* 音频总使能目标状态。 */
+    bool speaker_enabled; /* 扬声器独立使能偏好。 */
+} s_settings;
+
+/* 串行化音频策略读取、持久化与硬件应用。 */
+static SemaphoreHandle_t s_settings_mutex;
+/* 提供音频策略互斥量的静态存储。 */
+static StaticSemaphore_t s_settings_mutex_storage;
+/* 标记音频驱动与策略是否完成初始化并允许业务写入。 */
+static bool s_service_ready;
+
+/**
+ * @brief 获取音频策略互斥量并确认服务仍可接受写操作。
+ * @return true表示调用方已持锁；false表示服务未就绪且未持锁。
+ */
+static bool settings_write_lock(void)
+{
+    /* 静态互斥量尚未创建时不能进入写事务。 */
+    if (!s_settings_mutex)
+    {
+        return false;
+    }
+    xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
+    /* 等锁期间服务已关闭时释放互斥量并拒绝事务。 */
+    if (!s_service_ready)
+    {
+        xSemaphoreGive(s_settings_mutex);
+        return false;
+    }
+    return true;
+}
 
 /**
  * @brief 在驱动接收任务中投递非阻塞唤醒事件。
@@ -136,6 +167,7 @@ static bool on_multi_dialogue(void *ctx)
 #endif
 }
 
+
 /**
  * @brief 将请求音量限制到设备允许的 10%～100%。
  *
@@ -160,33 +192,80 @@ static int normalize_volume(int64_t requested_volume)
 }
 
 /**
+ * @brief 从NVS加载音频策略，缺失项保留兼容默认值。
+ * @return 无。
+ */
+static void settings_load(void)
+{
+    s_settings.volume = AUDIO_VOLUME_DEFAULT;
+    s_settings.audio_enabled = true;
+    s_settings.speaker_enabled = true;
+    (void)dev_info_get(KV_DEV_VOL, (char *)&s_settings.volume, sizeof(s_settings.volume));
+    (void)dev_info_get(KV_AUDIO_ENABLE, (char *)&s_settings.audio_enabled, sizeof(s_settings.audio_enabled));
+    (void)dev_info_get(KV_SPEAKER_ENABLE, (char *)&s_settings.speaker_enabled, sizeof(s_settings.speaker_enabled));
+    s_settings.volume = normalize_volume(s_settings.volume);
+}
+
+/**
+ * @brief 按总使能与扬声器偏好向US673应用最终静音状态。
+ * @return ESP_OK表示US673已确认；其他值表示命令失败。
+ */
+static esp_err_t apply_speaker_locked(void)
+{
+    bool muted = !s_settings.audio_enabled || !s_settings.speaker_enabled; /* 硬件最终静音状态。 */
+    /* 扬声器即将恢复输出时先同步目标音量，避免解除静音后沿用旧值。 */
+    if (!muted)
+    {
+        esp_err_t volume_err = drv_us673_set_volume((uint8_t)s_settings.volume); /* 音量控制帧下发结果。 */
+        /* 音量无法应用时不得继续解除静音。 */
+        if (volume_err != ESP_OK)
+        {
+            return volume_err;
+        }
+    }
+    return drv_us673_set_speaker_muted(muted);
+}
+
+
+/**
  * @brief 限制、持久化并发布设备音量。
- *
  * @param requested_volume 请求设置的原始音量。
  * @param applied_volume 非空时接收限制后的最终音量。
  * @return ESP_OK 成功，其他值表示服务未初始化、存储或事件投递失败。
  */
 esp_err_t svc_audio_set_volume(int requested_volume, int *applied_volume)
 {
-    /* volume 保存限制到设备范围后的最终音量。 */
-    int volume = normalize_volume(requested_volume);
+    int volume = normalize_volume(requested_volume); /* 限制到设备范围后的目标音量。 */
 
-    /* 音频服务尚未初始化时拒绝音量设置。 */
-    if (s_volume_mutex == NULL)
+    /* 音频服务尚未就绪或正在关闭时拒绝音量设置。 */
+    if (!settings_write_lock())
     {
         return ESP_ERR_INVALID_STATE;
     }
-
-    xSemaphoreTake(s_volume_mutex, portMAX_DELAY);
-    /* err 保存音量持久化及事件投递结果。 */
-    esp_err_t err = dev_info_set(KV_DEV_VOL, &volume, sizeof(volume));
-
-    /* 音量持久化成功时通知硬件应用新音量。 */
+    int previous = s_settings.volume; /* 持久化失败时用于恢复硬件的原目标音量。 */
+    bool output_enabled = s_settings.audio_enabled && s_settings.speaker_enabled; /* 当前是否需要同步硬件音量。 */
+    esp_err_t err = ESP_OK; /* 本次音量硬件应用与持久化结果。 */
+    /* 扬声器当前有效时先确认音量控制帧已进入CIAS队列。 */
+    if (output_enabled)
+    {
+        err = drv_us673_set_volume((uint8_t)volume);
+    }
+    /* 硬件接受或当前静音时再持久化目标音量。 */
     if (err == ESP_OK)
     {
-        err = app_event_post_data(APP_EVT_VOLUME_CHANGED, &volume, sizeof(volume));
+        err = dev_info_set(KV_DEV_VOL, &volume, sizeof(volume));
     }
-    xSemaphoreGive(s_volume_mutex);
+    /* 硬件和持久化均成功时提交唯一策略状态。 */
+    if (err == ESP_OK)
+    {
+        s_settings.volume = volume;
+    }
+    /* 持久化失败且硬件已更新时尽力恢复旧音量。 */
+    else if (output_enabled)
+    {
+        (void)drv_us673_set_volume((uint8_t)previous);
+    }
+    xSemaphoreGive(s_settings_mutex);
 
     /* 音量设置失败时记录具体错误。 */
     if (err != ESP_OK)
@@ -195,44 +274,135 @@ esp_err_t svc_audio_set_volume(int requested_volume, int *applied_volume)
         return err;
     }
 
+    esp_err_t event_err = app_event_post_data(APP_EVT_VOLUME_CHANGED,
+                                              &volume,
+                                              sizeof(volume)); /* 外部模块音量通知投递结果。 */
+    /* 通知失败不回滚已经确认的硬件与NVS，但必须记录以便诊断。 */
+    if (event_err != ESP_OK)
+    {
+        joyinside_log_warn(TAG, "Volume notify dropped: %s", esp_err_to_name(event_err));
+    }
     /* 调用方需要最终音量时返回生效值。 */
-    if (applied_volume != NULL)
+    if (applied_volume)
     {
         *applied_volume = volume;
     }
-
     return ESP_OK;
 }
 
 /**
- * @brief 校验最终音量事件并同步到 US673。
- *
- * @param[in] evt 携带最终音量的应用事件。
- * @param[in] ctx 事件订阅上下文，本回调未使用。
- * @return 无。
+ * @brief 读取音频服务保存的目标音量。
+ * @return 10～100之间的目标音量。
  */
-static void on_volume_changed(const app_event_t *evt, void *ctx)
+int svc_audio_get_volume(void)
 {
-    (void)ctx;
-
-    /* volume 保存事件携带的最终音量。 */
-    int volume = 0;
-    /* payload 指向事件携带的音量数据。 */
-    const void *payload = app_event_payload(evt);
-
-    /* 事件长度错误或载荷为空时拒绝下发。 */
-    if (evt->len != sizeof(volume) || payload == NULL)
+    int volume = s_settings.volume; /* 无互斥量时使用初始化阶段的当前值。 */
+    /* 服务已初始化时在互斥区读取跨任务状态。 */
+    if (s_settings_mutex)
     {
-        joyinside_log_warn(TAG, "Volume changed: missing payload");
-        return;
+        xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
+        volume = s_settings.volume;
+        xSemaphoreGive(s_settings_mutex);
     }
-
-    memcpy(&volume, payload, sizeof(volume));
-    drv_us673_set_volume((uint8_t)volume);
+    return volume;
 }
 
 /**
- * @brief 初始化 US673、音量互斥量和结果事件回调。
+ * @brief 设置扬声器总使能并恢复独立偏好。
+ * @param[in] enabled true表示扬声器总使能开启，false表示禁用。
+ * @return ESP_OK表示硬件与持久化均成功；其他值表示失败。
+ */
+esp_err_t svc_audio_set_enabled(bool enabled)
+{
+    if (!settings_write_lock())
+    {
+        return ESP_ERR_INVALID_STATE;
+    }
+    bool previous = s_settings.audio_enabled; /* 设置失败时恢复的原总使能状态。 */
+    s_settings.audio_enabled = enabled;
+    esp_err_t err = apply_speaker_locked(); /* 扬声器有效状态应用结果。 */
+    if (err == ESP_OK)
+    {
+        err = dev_info_set(KV_AUDIO_ENABLE, &enabled, sizeof(enabled));
+    }
+    if (err != ESP_OK)
+    {
+        s_settings.audio_enabled = previous;
+        (void)apply_speaker_locked();
+    }
+    xSemaphoreGive(s_settings_mutex);
+    return err;
+}
+
+/**
+ * @brief 查询音频总使能目标状态。
+ * @return true表示总使能开启，false表示关闭。
+ */
+bool svc_audio_is_enabled(void)
+{
+    bool enabled = s_settings.audio_enabled; /* 无互斥量时使用初始化阶段的当前值。 */
+    /* 服务已初始化时在互斥区读取跨任务状态。 */
+    if (s_settings_mutex)
+    {
+        xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
+        enabled = s_settings.audio_enabled;
+        xSemaphoreGive(s_settings_mutex);
+    }
+    return enabled;
+}
+
+/**
+ * @brief 设置扬声器独立静音偏好并等待US673确认。
+ * @param[in] muted true表示静音，false表示解除静音。
+ * @return ESP_OK表示成功；其他值表示硬件或持久化失败。
+ */
+esp_err_t svc_audio_set_speaker_muted(bool muted)
+{
+    /* 音频服务尚未就绪或正在关闭时拒绝设置。 */
+    if (!settings_write_lock())
+    {
+        return ESP_ERR_INVALID_STATE;
+    }
+    bool previous = s_settings.speaker_enabled; /* 设置失败时恢复的原扬声器偏好。 */
+    bool enabled = !muted; /* 与既有NVS兼容的扬声器使能值。 */
+    s_settings.speaker_enabled = enabled;
+    esp_err_t err = apply_speaker_locked(); /* 扬声器最终静音状态应用结果。 */
+    /* US673已确认时持久化独立使能偏好。 */
+    if (err == ESP_OK)
+    {
+        err = dev_info_set(KV_SPEAKER_ENABLE, &enabled, sizeof(enabled));
+    }
+    /* 应用或持久化失败时恢复原偏好和硬件状态。 */
+    if (err != ESP_OK)
+    {
+        s_settings.speaker_enabled = previous;
+        (void)apply_speaker_locked();
+    }
+    xSemaphoreGive(s_settings_mutex);
+    return err;
+}
+
+/**
+ * @brief 查询扬声器独立静音偏好。
+ * @return true表示静音，false表示未静音。
+ */
+bool svc_audio_is_speaker_muted(void)
+{
+    bool muted = !s_settings.speaker_enabled; /* 无互斥量时使用初始化阶段的当前偏好。 */
+    /* 服务已初始化时在互斥区读取跨任务状态。 */
+    if (s_settings_mutex)
+    {
+        xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
+        muted = !s_settings.speaker_enabled;
+        xSemaphoreGive(s_settings_mutex);
+    }
+    return muted;
+}
+
+
+
+/**
+ * @brief 初始化US673、音频策略状态和结果事件回调。
  *
  * @param[in] ctx 服务上下文，本服务未使用。
  * @return 初始化成功返回 ESP_OK，资源初始化失败时返回对应错误码。
@@ -241,15 +411,22 @@ static esp_err_t svc_audio_init(void *ctx)
 {
     (void)ctx;
 
-    s_volume_mutex = xSemaphoreCreateMutexStatic(&s_volume_mutex_storage);
-
+    /* 静态互斥量首次初始化时创建，后续生命周期复用以避免并发删除。 */
+    if (!s_settings_mutex)
+    {
+        s_settings_mutex = xSemaphoreCreateMutexStatic(&s_settings_mutex_storage);
+    }
     /* 静态互斥量创建失败时禁止启动音频服务。 */
-    if (s_volume_mutex == NULL)
+    if (!s_settings_mutex)
     {
         return ESP_ERR_NO_MEM;
     }
+    xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
+    s_service_ready = false;
+    settings_load();
+    xSemaphoreGive(s_settings_mutex);
 
-    /* cfg 配置 US673 事件回调和对话模式查询入口。 */
+    /* cfg 配置US673事件回调，并从音频策略唯一状态源读取有效MIC和对话模式。 */
     drv_us673_config_t cfg =
     {
         .on_wake = on_us673_wake,
@@ -259,37 +436,40 @@ static esp_err_t svc_audio_init(void *ctx)
         .on_restarted = on_us673_restarted,
         .multi_dialogue = on_multi_dialogue,
     };
-    /* err 保存 US673 驱动及事件订阅结果。 */
-    esp_err_t err = drv_us673_init(&cfg);
+    esp_err_t err = drv_us673_init(&cfg); /* US673驱动初始化结果。 */
 
-    /* 驱动初始化失败时释放音量互斥量。 */
+    /* 驱动初始化失败时释放音频策略互斥量。 */
     if (err != ESP_OK)
     {
-        vSemaphoreDelete(s_volume_mutex);
-        s_volume_mutex = NULL;
         joyinside_log_err(TAG, "Init failed: drv_us673_init returned %s", esp_err_to_name(err));
         return err;
     }
 
-    /* 设置默认麦克风与回声消除增益。 */
-    drv_us673_set_mic_aec_gain(SVC_AUDIO_DEFAULT_MIC_GAIN, SVC_AUDIO_DEFAULT_AEC_GAIN);
-    err = app_event_subscribe(APP_EVT_VOLUME_CHANGED, on_volume_changed, NULL);
-
-    /* 音量事件订阅失败时回收已经初始化的资源。 */
+    xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
+    err = apply_speaker_locked();
+    xSemaphoreGive(s_settings_mutex);
+    /* US673未接受持久化音频状态时终止初始化，禁止状态假成功。 */
     if (err != ESP_OK)
     {
+        joyinside_log_err(TAG, "Init failed: speaker state not confirmed: %s", esp_err_to_name(err));
         drv_us673_deinit();
-        vSemaphoreDelete(s_volume_mutex);
-        s_volume_mutex = NULL;
         return err;
     }
 
-    joyinside_log_info(TAG, "Init 'svc_audio': US673 up, prompt path ready");
+    drv_us673_set_mic_aec_gain(SVC_AUDIO_DEFAULT_MIC_GAIN, SVC_AUDIO_DEFAULT_AEC_GAIN);
+
+    xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
+    s_service_ready = true;
+    xSemaphoreGive(s_settings_mutex);
+    joyinside_log_info(TAG,
+                       "Init 'svc_audio': enabled=%d speaker_muted=%d",
+                       (int)s_settings.audio_enabled,
+                       (int)!s_settings.speaker_enabled);
     return ESP_OK;
 }
 
 /**
- * @brief 读取持久化音量并通过统一入口恢复，读取失败时使用默认值。
+ * @brief 发布启动时恢复的目标音量，使硬件与外部通知使用同一入口。
  *
  * @param[in] ctx 服务上下文，本服务未使用。
  * @return 音量设置结果。
@@ -297,14 +477,12 @@ static esp_err_t svc_audio_init(void *ctx)
 static esp_err_t svc_audio_start(void *ctx)
 {
     (void)ctx;
-    /* volume 保存启动时恢复的音量，读取失败时保留默认值。 */
-    int volume = AUDIO_VOLUME_DEFAULT;
-    (void)dev_info_get(KV_DEV_VOL, (char *)&volume, sizeof(volume));
-    return svc_audio_set_volume(volume, NULL);
+    int volume = s_settings.volume; /* 启动时恢复的目标音量。 */
+    return app_event_post_data(APP_EVT_VOLUME_CHANGED, &volume, sizeof(volume));
 }
 
 /**
- * @brief 释放 US673 驱动及音量互斥量。
+ * @brief 释放US673驱动及音频策略互斥量。
  *
  * @param[in] ctx 服务上下文，本服务未使用。
  * @return 固定返回 ESP_OK。
@@ -312,14 +490,14 @@ static esp_err_t svc_audio_start(void *ctx)
 static esp_err_t svc_audio_deinit(void *ctx)
 {
     (void)ctx;
-    drv_us673_deinit();
-
-    /* 音量互斥量存在时释放并清空句柄。 */
-    if (s_volume_mutex != NULL)
+    /* 阻止新写事务，并等待已进入的事务离开音频策略临界区。 */
+    if (s_settings_mutex)
     {
-        vSemaphoreDelete(s_volume_mutex);
-        s_volume_mutex = NULL;
+        xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
+        s_service_ready = false;
+        xSemaphoreGive(s_settings_mutex);
     }
+    drv_us673_deinit();
     return ESP_OK;
 }
 
