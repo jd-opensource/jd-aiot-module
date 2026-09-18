@@ -394,17 +394,16 @@ static void handle_audio_test_server(const uint8_t *payload, uint16_t len)
     /* 本轮尚未连接固定热点或上次连接失败时，重新发起固定热点连接。 */
     if (!s_audio_test_wifi_requested || wifi_manager_is_failed())
     {
-        audio_test_result_t result = AUDIO_TEST_RESULT_NO_NETWORK; /* 固定热点连接受理后的初始结果。 */
-        /* Wi-Fi 管理器无法复用时报告服务启动失败。 */
+        audio_test_result_t result = AUDIO_TEST_RESULT_OK; /* 固定热点连接请求的同步提交结果。 */
+        /* Wi-Fi 管理器无法复用时报告最终启动失败。 */
         if (!factory_wifi_takeover())
         {
             result = AUDIO_TEST_RESULT_START_FAIL;
         }
-        /* Wi-Fi 管理器可复用时断开旧连接并连接固定热点。 */
         else
         {
             (void)wifi_manager_disconnect();
-            /* 固定热点连接请求提交失败时报告服务启动失败。 */
+            /* 固定热点连接请求提交失败时报告最终启动失败。 */
             if (wifi_manager_connect(AUDIO_TEST_WIFI_SSID,
                                      AUDIO_TEST_WIFI_PASSWORD) != ESP_OK)
             {
@@ -416,24 +415,19 @@ static void handle_audio_test_server(const uint8_t *payload, uint16_t len)
                 s_audio_test_wifi_requested = true;
             }
         }
-        audio_test_server_status_t status =
+        /* 固定热点连接请求未提交时立即返回唯一的最终失败响应。 */
+        if (result != AUDIO_TEST_RESULT_OK)
         {
-            .result = result,
-        }; /* 返回给工具的固定热点连接受理状态。 */
-        audio_test_server_reply(&status, NULL);
-        return;
+            audio_test_server_status_t status =
+            {
+                .result = result,
+            }; /* 固定热点连接无法启动时的最终服务状态。 */
+            audio_test_server_reply(&status, NULL);
+            return;
+        }
     }
-    /* 固定热点尚未取得 IPv4 时通知工具继续轮询。 */
-    if (!wifi_manager_is_connected())
-    {
-        audio_test_server_status_t status =
-        {
-            .result = AUDIO_TEST_RESULT_NO_NETWORK,
-        }; /* 返回给工具的等待联网状态。 */
-        audio_test_server_reply(&status, NULL);
-        return;
-    }
-    (void)audio_record_set_enabled_async(mode, audio_test_server_reply, NULL);
+    /* 进入测试互斥态并等待网络就绪；最终0x8FEE仅由该异步流程返回一次。 */
+    (void)audio_record_enable_after_network_async(audio_test_server_reply, NULL);
 }
 
 /* 产测命令处理回调签名，参数依次为命令载荷和载荷长度。 */

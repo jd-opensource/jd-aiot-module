@@ -64,6 +64,17 @@ bool audio_record_mode_active(void);
  */
 bool audio_record_set_enabled_async(uint8_t mode, audio_test_status_cb_t cb, void *ctx);
 
+/**
+ * @brief 立即进入测试互斥态，并在下一次网络就绪后启动HTTP服务。
+ *
+ * 本接口只回调一次最终状态；等待网络期间不会先返回NO_NETWORK。
+ *
+ * @param cb 接收最终启服状态的非空回调。
+ * @param ctx 透传给状态回调的调用者上下文。
+ * @return true表示请求已进入控制队列，false表示请求已被同步拒绝。
+ */
+bool audio_record_enable_after_network_async(audio_test_status_cb_t cb, void *ctx);
+
 #ifdef __cplusplus
 }
 #endif
