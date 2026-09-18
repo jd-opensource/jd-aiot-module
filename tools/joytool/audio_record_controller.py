@@ -18,23 +18,17 @@ import wave
 import websocket
 
 
-# 录音控制使用的两个 AT 命令字；响应命令字统一由请求命令字置最高位得到。
-# 变量说明：AT_WIFI_STATUS 表示查询设备固定测试热点连接状态的 AT 命令字。
-AT_WIFI_STATUS = 0x0F04
+# 录音控制使用的AT命令字；响应命令字统一由请求命令字置最高位得到。
 # 变量说明：AT_RECORD_ENABLE 表示开关设备录音测试服务的 AT 命令字。
 AT_RECORD_ENABLE = 0x0FEE
-# 变量说明：AUDIO_TEST_NO_NETWORK 表示固定测试热点尚未取得IPv4。
-AUDIO_TEST_NO_NETWORK = 3
 # 变量说明：AT_RESPONSE_BIT 表示由请求命令字生成响应命令字的最高位。
 AT_RESPONSE_BIT = 0x8000
-# WebSocket 二进制录音包固定为“RPCM + 小端序号 + 1024字节双通道PCM”。
-# 变量说明：PCM_MAGIC 表示录音二进制包的固定魔数。
-PCM_MAGIC = b"RPCM"
-# 变量说明：PCM_BYTES 表示每包 PCM 负载字节数。
-PCM_BYTES = 1024
-# 变量说明：PCM_PACKET_BYTES 表示含包头的完整录音包字节数。
-PCM_PACKET_BYTES = 8 + PCM_BYTES
-# 设备播放和录音均使用16kHz、16bit；录音数据固定为两个交织声道。
+# WebSocket统一接收网站使用的16kHz、16bit、MRNN四通道裸PCM。
+# 变量说明：WIRE_CHANNELS 表示设备在线路上发送的交织声道数。
+WIRE_CHANNELS = 4
+# 变量说明：WIRE_SAMPLE_BYTES 表示每个线路采样点的字节数。
+WIRE_SAMPLE_BYTES = 2
+# 设备播放和录音均使用16kHz、16bit；JOYTOOL文件继续保存前两个有效声道。
 # 变量说明：SAMPLE_RATE 表示录音和播放采样率。
 SAMPLE_RATE = 16000
 # 变量说明：SAMPLE_WIDTH 表示单个采样点字节数。
@@ -158,6 +152,8 @@ class AudioRecordController:
         # 录音模式及本轮统计均归控制器所有，UI只能读取事件快照。
         # 变量说明：self._recording 表示设备 PCM 是否应写入当前录音。
         self._recording = False
+        # 变量说明：self._record_aborted 表示本轮录音是否因异常断线中止。
+        self._record_aborted = False
         # 变量说明：self._mode 表示当前双通道录音模式。
         self._mode = 1
         # 变量说明：self._started_at 表示本轮录音的单调时钟起点。
@@ -193,6 +189,8 @@ class AudioRecordController:
         ]
         # 变量说明：self.device_stats 表示设备上报的队列和发送错误统计。
         self.device_stats = {
+            "upFrames": 0,
+            "sequenceGaps": 0,
             "queueDrops": 0,
             "wsErrors": 0,
         }
@@ -341,31 +339,6 @@ class AudioRecordController:
             with self._at_lock:
                 self._at_waiters.pop(response_aid, None)
 
-    def _wait_for_wifi(self):
-        """每秒查询0x0F04，直到设备取得IP、明确失败或超过30秒。
-
-        参数：
-            self：当前对象实例。
-
-        返回：
-            无返回；取得地址时结束等待。
-        """
-        # 变量说明：deadline 表示等待设备取得地址的截止时间。
-        deadline = time.monotonic() + 30.0
-        while True:
-            # 变量说明：status 表示设备 Wi-Fi 或服务状态。
-            status = self._at_request(AT_WIFI_STATUS)
-            # 条件说明：状态长度为 1 且状态码为 0 时确认联网成功。
-            if len(status) == 1 and status[0] == 0:
-                return
-            # 条件说明：状态长度为 1 且状态码为 3 时确认联网失败。
-            if len(status) == 1 and status[0] == 3:
-                raise RuntimeError("Wi-Fi 连接失败")
-            # 条件说明：当前单调时间达到截止时间时判定联网超时。
-            if time.monotonic() >= deadline:
-                raise TimeoutError("等待 Wi-Fi 地址超时")
-            time.sleep(1.0)
-
     def connect_device(self):
         """请求设备连接固定测试热点，取得IPv4后开启服务并连接WebSocket。
 
@@ -375,21 +348,10 @@ class AudioRecordController:
         返回：
             无返回。
         """
-        # 变量说明：result 表示0x0FEE返回的固定八字节服务状态。
-        result = self._at_request(AT_RECORD_ENABLE, b"\x01")
-        # 变量说明：status 表示服务结果、启用位、IPv4和端口。
-        status = self._parse_server_status(result)
-        # 固定热点尚未取得IPv4时轮询网络状态，成功后重试单字节开启命令。
-        if status[0] == AUDIO_TEST_NO_NETWORK:
-            self._emit("wifi", text="正在连接 test1…", ip="--")
-            try:
-                self._wait_for_wifi()
-            except Exception:
-                # 固定热点连接失败时立即结束界面的连接中状态。
-                self._emit("wifi", text="test1 连接失败", ip="--")
-                raise
-            result = self._at_request(AT_RECORD_ENABLE, b"\x01")
+        self._emit("wifi", text="正在连接 test1…", ip="--")
         try:
+            # 变量说明：result 表示单次0x0FEE最终返回的八字节服务状态。
+            result = self._at_request(AT_RECORD_ENABLE, b"\x01", timeout=35.0)
             # 变量说明：endpoint 表示解析得到的设备服务端点。
             endpoint = self._parse_endpoint(result)
             # 变量说明：self.endpoint 表示设备录音服务的 IP 和端口。
@@ -582,6 +544,10 @@ class AudioRecordController:
             # 条件说明：接收线程仍属于当前连接时才收口共享状态。
             if current:
                 self._fail_pending("WebSocket 已断开")
+                # 异常断线发生在录音期间时锁存中止状态，禁止把截断WAV标为完整。
+                if unexpected and self._recording:
+                    # 变量说明：self._record_aborted 表示本轮录音未收到正常停止确认。
+                    self._record_aborted = True
                 # 变量说明：self._ws 表示当前 WebSocket 连接。
                 self._ws = None
                 # 变量说明：self._ws_thread 表示当前 WebSocket 接收线程。
@@ -625,12 +591,20 @@ class AudioRecordController:
             stats = data.get("stats")
         # 条件说明：统计字段是字典时才读取设备指标。
         if isinstance(stats, dict):
-            # 循环变量说明：key 表示正在处理的统计字段名或必需字段名。
-            for key in ("queueDrops", "wsErrors"):
+            # 循环变量说明：key 表示正在处理的设备统计字段名。
+            for key in ("upFrames", "sequenceGaps", "queueDrops", "wsErrors"):
                 # 条件说明：设备统计包含当前字段时才更新该字段。
                 if key in stats:
                     # 字段说明：key 对应设备最新上报的统计值。
                     self.device_stats[key] = stats[key]
+            # 设备侧序号缺失是统一裸PCM协议的丢帧真值源。
+            if "sequenceGaps" in stats:
+                # 变量说明：self.sequence_gaps 表示设备检测到的源录音帧缺失数。
+                self.sequence_gaps = int(stats["sequenceGaps"])
+            # 设备已上传帧数用于替代旧RPCM包内序号显示。
+            if "upFrames" in stats:
+                # 变量说明：self.last_sequence 表示设备最近成功上传帧的零基序号。
+                self.last_sequence = max(0, int(stats["upFrames"]) - 1)
             # 条件说明：当前处于录音状态时刷新指标或先停止录音。
             if self._recording:
                 self._emit_metrics()
@@ -726,6 +700,25 @@ class AudioRecordController:
             raise RuntimeError(response.get("error") or f"{command} 失败")
         return response
 
+    @staticmethod
+    def _configure_params(mode):
+        """生成网站与JOYTOOL共用的固定MRNN配置。
+
+        参数：
+            mode：JOYTOOL选择的底层双通道来源，1为原声加AEC参考，2为原声加AEC输出。
+
+        返回：
+            可直接作为configure.params发送的字典。
+        """
+        return {
+            "sample_rate": SAMPLE_RATE,
+            "bits_per_sample": SAMPLE_WIDTH * 8,
+            "channels": WIRE_CHANNELS,
+            "mic_gain": 34,
+            "channel_type": "MRNN",
+            "joytool_mode": int(mode),
+        }
+
     def enter(self):
         """一键完成固定热点联网、服务开启、WS建链和设备录音态进入。
 
@@ -743,13 +736,13 @@ class AudioRecordController:
                 state={},
                 response={
                     "ok": True,
-                    "command": "enter_recording",
+                    "command": "configure",
                 },
             )
             return
         try:
             self.connect_device()
-            self.request("enter_recording")
+            self.request("configure", self._configure_params(self._mode))
         except Exception:
             # 进入失败时清理可能已经开启的服务；清理异常不覆盖原始失败原因。
             try:
@@ -775,7 +768,7 @@ class AudioRecordController:
             raise ValueError("录音模式仅支持1或2")
         # 变量说明：self._mode 表示当前双通道录音模式。
         self._mode = mode
-        self.request("configure", {"mode": mode})
+        self.request("configure", self._configure_params(mode))
         self._open_wav(mode)
         # 变量说明：self._recording 表示设备 PCM 是否应写入当前录音。
         self._recording = True
@@ -888,6 +881,8 @@ class AudioRecordController:
         with self._wav_lock:
             # 变量说明：self._wav 表示当前 WAV 写入器。
             self._wav = writer
+        # 变量说明：self._record_aborted 表示新录音尚未发生异常中止。
+        self._record_aborted = False
         # 变量说明：self._started_at 表示本轮录音的单调时钟起点。
         self._started_at = time.monotonic()
         # 变量说明：self._last_metrics_emit 表示上次指标事件的单调时钟时间。
@@ -916,46 +911,45 @@ class AudioRecordController:
         ]
         # 变量说明：self.device_stats 表示设备上报的队列和发送错误统计。
         self.device_stats = {
+            "upFrames": 0,
+            "sequenceGaps": 0,
             "queueDrops": 0,
             "wsErrors": 0,
         }
         self._emit("file", path=self._wav_path)
 
     def _consume_pcm(self, packet):
-        """校验RPCM包、统计序号连续性，将双通道PCM写入WAV并更新电平指标。
+        """校验MRNN四通道裸PCM，提取前两个有效声道写入JOYTOOL双通道WAV。
 
         参数：
             self：当前对象实例。
-            packet：设备发送的 RPCM 二进制包。
+            packet：设备发送的16kHz、16bit、四通道交织裸PCM。
 
         返回：
             无返回。
         """
-        # 长度或魔数错误说明包不完整，不写文件但计入质量统计。
-        # 条件说明：包长度不等于固定长度，或前四字节魔数不匹配时判定包不完整。
-        if len(packet) != PCM_PACKET_BYTES or packet[:4] != PCM_MAGIC:
+        # 空帧或长度不满足一个MRNN采样组时不写文件并计入不完整帧。
+        # 条件说明：包为空，或字节数不能被四通道16位采样组整除时判定不完整。
+        if not packet or len(packet) % (WIRE_CHANNELS * WIRE_SAMPLE_BYTES) != 0:
             self.incomplete_packets += 1
             self._emit_metrics()
             return
-        # 变量说明：sequence 表示当前录音包序号。
-        sequence = struct.unpack_from("<I", packet, 4)[0]
-        # 条件说明：已有上一包序号时才检查连续性。
-        if self.last_sequence is not None:
-            # 序号按uint32回绕计算，差值直接表示中间丢失的设备帧数。
-            # 变量说明：expected 表示按 uint32 回绕计算的期望序号。
-            expected = (self.last_sequence + 1) & 0xFFFFFFFF
-            # 条件说明：当前序号不等于期望序号时累计丢包数。
-            if sequence != expected:
-                self.sequence_gaps += (sequence - expected) & 0xFFFFFFFF
-        # 变量说明：self.last_sequence 表示最近收到的设备包序号。
-        self.last_sequence = sequence
-        # 条件说明：当前未录音，或 WAV 写入器不存在时拒绝写包。
+        # 当前未录音或WAV写入器不存在时拒绝写入收到的PCM。
+        # 条件说明：录音标记未开启，或文件已被停止流程关闭时判定帧无效。
         if not self._recording or self._wav is None:
             self.incomplete_packets += 1
             self._emit_metrics()
             return
-        # 变量说明：pcm 表示当前包中的 PCM 负载。
-        pcm = packet[8:]
+        # 变量说明：pcm 保存从MRNN每组CH0/CH1提取出的双通道小端PCM。
+        pcm = bytearray(len(packet) * CHANNELS // WIRE_CHANNELS)
+        # 每个线路采样组依次复制MIC原声和AEC参考/输出，丢弃两个补零声道。
+        for source_offset, output_offset in zip(
+            range(0, len(packet), WIRE_CHANNELS * WIRE_SAMPLE_BYTES),
+            range(0, len(pcm), CHANNELS * SAMPLE_WIDTH),
+        ):
+            pcm[output_offset:output_offset + CHANNELS * SAMPLE_WIDTH] = packet[
+                source_offset:source_offset + CHANNELS * SAMPLE_WIDTH
+            ]
         try:
             with self._wav_lock:
                 # 条件说明：持锁后写入器已被关闭时停止写入。
@@ -963,36 +957,35 @@ class AudioRecordController:
                     self.incomplete_packets += 1
                     return
                 self._wav.writeframesraw(pcm)
-        # 异常变量说明：exc 表示当前捕获的异常对象。
+        # 异常变量说明：exc 表示当前捕获的WAV写入异常。
         except (OSError, wave.Error) as exc:
             self.incomplete_packets += 1
             self._emit("error", message=f"WAV 写入失败：{exc}")
             return
-        # 变量说明：samples 表示按有符号 16 位解析的 PCM 样本数组。
+        # 变量说明：samples 表示按有符号16位解析的双通道PCM样本数组。
         samples = array.array("h")
         samples.frombytes(pcm)
-        # 条件说明：主机本机字节序不是小端序时交换样本字节序。
+        # 条件说明：主机本机字节序不是小端序时交换样本字节序，仅用于数值统计。
         if struct.pack("=H", 1) != struct.pack("<H", 1):
             samples.byteswap()
-        # 循环变量说明：channel 表示正在统计的声道索引。
+        # 循环变量说明：channel 表示正在统计的JOYTOOL双通道索引。
         for channel in (0, 1):
             # 变量说明：values 表示当前声道的样本切片。
-            values = samples[channel::2]
+            values = samples[channel::CHANNELS]
             # 条件说明：当前声道存在样本时才更新电平统计。
             if values:
-                # 推导变量说明：value 表示当前参与峰值、平方和或插值计算的样本值。
-                # 字段说明：channel 对应当前声道更新后的绝对峰值。
+                # 推导变量说明：value 表示参与峰值、平方和及削波计算的采样值。
                 self.channel_peaks[channel] = max(
                     self.channel_peaks[channel],
                     max(abs(value) for value in values),
                 )
-                # 推导变量说明：value 表示当前参与峰值、平方和或插值计算的样本值。
+                # 推导变量说明：value 表示参与当前声道平方和计算的采样值。
                 self.channel_square_sums[channel] += sum(value * value for value in values)
-                # 推导变量说明：value 表示当前参与峰值、平方和或插值计算的样本值。
+                # 推导变量说明：value 表示参与当前声道削波计数的采样值。
                 self.clip_counts[channel] += sum(abs(value) >= 32767 for value in values)
-        self.channel_samples += len(samples) // 2
+        self.channel_samples += len(samples) // CHANNELS
         self.frames += 1
-        self.pcm_bytes += PCM_BYTES
+        self.pcm_bytes += len(pcm)
         self._emit_metrics()
 
     def _emit_metrics(self, force=False):
@@ -1054,7 +1047,7 @@ class AudioRecordController:
         )
 
     def _is_complete(self):
-        """只有收到数据且PC序号、包长度、设备队列和WS发送均无丢失时判定完整。
+        """只有收到数据且设备源序号、包长度、队列和WS发送均无丢失时判定完整。
 
         参数：
             self：当前对象实例。
@@ -1064,6 +1057,7 @@ class AudioRecordController:
         """
         return (
             self.frames > 0
+            and not self._record_aborted
             and self.sequence_gaps == 0
             and self.incomplete_packets == 0
             and int(self.device_stats.get("queueDrops", 0)) == 0
@@ -1414,6 +1408,10 @@ class AudioRecordController:
             无返回。
         """
         self._closing.set()
+        # 直接关闭发生在录音期间时锁存异常中止；正常清理已提前清除录音标记。
+        if self._recording:
+            # 变量说明：self._record_aborted 表示本轮录音未收到正常停止确认。
+            self._record_aborted = True
         # 变量说明：ws, thread 表示摘除的 WebSocket 及其接收线程。
         ws, thread = self._ws, self._ws_thread
         # 变量说明：self._ws 表示当前 WebSocket 连接；self._ws_thread 表示当前 WebSocket 接收线程。
