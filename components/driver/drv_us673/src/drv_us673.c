@@ -316,16 +316,21 @@ esp_err_t drv_us673_record_force_reset(void)
  * @param[in] enable true 表示启用 MIC 与唤醒，false 表示禁用
  * @return ESP_OK表示命令已排入CIAS队列；其他值表示驱动状态或发送失败
  */
-void drv_us673_set_wake_enable(bool enable)
+esp_err_t drv_us673_set_wake_enable(bool enable)
 {
-    /* OTA 独占正在运行时拒绝修改唤醒配置。 */
-    if (drv_us673_is_ota_running())
+    /* 驱动未运行或OTA独占正在运行时拒绝修改唤醒配置。 */
+    if (!s_core.running || drv_us673_is_ota_running())
     {
-        return;
+        return ESP_ERR_INVALID_STATE;
+    }
+    uint8_t value = enable ? 1 : 0; /* 唤醒开关的单字节协议值。 */
+    /* 控制帧未能进入CIAS队列时保留旧的驱动目标状态。 */
+    if (!cias_send(BYLE_CODEC_SET_WAKE_ENABLE, DEF_FILL, 1, &value, NULL))
+    {
+        return ESP_FAIL;
     }
     s_core.wake_enable = enable;
-    uint8_t v = enable ? 1 : 0; /* 唤醒开关的单字节协议值 */
-    (void)cias_send(BYLE_CODEC_SET_WAKE_ENABLE, DEF_FILL, 1, &v, NULL);
+    return ESP_OK;
 }
 
 /**

@@ -30,8 +30,8 @@ esp_err_t svc_audio_set_volume(int requested_volume, int *applied_volume);
 int svc_audio_get_volume(void);
 
 /**
- * @brief 设置扬声器总使能；关闭时扬声器不可用，开启时恢复独立偏好。
- * @param[in] enabled true表示扬声器总使能开启，false表示禁用。
+ * @brief 设置音频总使能；关闭时MIC与扬声器均不可用，开启时恢复各自独立偏好。
+ * @param[in] enabled true表示总使能开启，false表示全部禁用。
  * @return ESP_OK表示硬件与持久化均成功；其他值表示设置失败。
  */
 esp_err_t svc_audio_set_enabled(bool enabled);
@@ -55,6 +55,18 @@ esp_err_t svc_audio_set_speaker_muted(bool muted);
  */
 bool svc_audio_is_speaker_muted(void);
 
+/**
+ * @brief 设置MIC独立静音偏好。
+ * @param[in] muted true表示静音，false表示解除静音。
+ * @return ESP_OK表示状态已应用并持久化；其他值表示失败。
+ */
+esp_err_t svc_audio_set_mic_muted(bool muted);
+
+/**
+ * @brief 查询MIC独立静音偏好。
+ * @return true表示静音，false表示未静音。
+ */
+bool svc_audio_is_mic_muted(void);
 
 
 /**

@@ -865,7 +865,7 @@ static int read_result_generate(int8_t code,
  * @param[in] value 待上报的无符号属性值。
  * @return 无。
  */
-static void iot_prop_change_speaker(int piid, uint8_t fmt, uint32_t value)
+static void iot_prop_change_scalar(int siid, int piid, uint8_t fmt, uint32_t value)
 {
     /* 云链路、客户端或设备 DID 尚未就绪时不生成上报。 */
     if (!iot_spec_link_ready())
@@ -886,7 +886,7 @@ static void iot_prop_change_speaker(int piid, uint8_t fmt, uint32_t value)
         0
     };
     info.did = iot_spec_did();
-    info.siid = AC_SRV_SPEAKER;
+    info.siid = siid;
     info.piid = piid;
     val.type = fmt;
     val.u = value;
@@ -1467,6 +1467,20 @@ static void module_read_fill(spec_result_t *p, const xiot_prop_info_t *info)
             break;
         }
         break;
+    case AC_SRV_MIC:
+        /* MIC服务当前只包含独立静音属性。 */
+        if (info->piid == AC_PIID_MIC_MUTE)
+        {
+            out->val.type = XIOT_PROPERTY_TYPE_BOOL;
+            out->val.u = svc_audio_is_mic_muted() ? 1 : 0;
+        }
+        else
+        {
+            out->status = -1;
+            out->description = "Not support this piid";
+            out->val.type = XIOT_PROPERTY_TYPE_UNKOWN;
+        }
+        break;
     case AC_SRV_WIFI_CONNECTIVITY:
         switch (info->piid)
         {
@@ -1568,7 +1582,7 @@ void iot_spec_prop_read(const char *id, xiot_query_read_prop_params_t *read_prop
         xiot_prop_info_t *info = read_prop_params->info + i;
         /* 设备信息、扬声器、Wi-Fi 或定时器服务由本模块直接读取。 */
         if (info->siid == AC_SRV_DEV_INFO || info->siid == AC_SRV_SPEAKER || info->siid == AC_SRV_WIFI_CONNECTIVITY ||
-            info->siid == XIOT_SRV_TIMER)
+            info->siid == XIOT_SRV_TIMER || info->siid == AC_SRV_MIC)
         {
             module_read_fill(p, info);
         }
@@ -1605,7 +1619,7 @@ void iot_spec_prop_read(const char *id, xiot_query_read_prop_params_t *read_prop
                 xiot_prop_info_t *info = read_prop_params->info + i;
                 /* 设备信息、扬声器、Wi-Fi 或定时器属性已由模块处理，无需追加 Busy 结果。 */
                 if (info->siid == AC_SRV_DEV_INFO || info->siid == AC_SRV_SPEAKER ||
-                    info->siid == AC_SRV_WIFI_CONNECTIVITY || info->siid == XIOT_SRV_TIMER)
+                    info->siid == AC_SRV_WIFI_CONNECTIVITY || info->siid == XIOT_SRV_TIMER || info->siid == AC_SRV_MIC)
                 {
                     continue;
                 }
@@ -1793,7 +1807,41 @@ static void module_write_speaker(const xiot_prop_info_t *info,
     module_write_result(err, result);
     if (err == ESP_OK)
     {
-        iot_prop_change_speaker(info->piid, report_type, report_value);
+        iot_prop_change_scalar(AC_SRV_SPEAKER, info->piid, report_type, report_value);
+    }
+}
+
+/**
+ * @brief 应用MIC静音属性并上报最终状态。
+ * @param[in] info 待写入的MIC属性标识。
+ * @param[in] val 待写入的属性值。
+ * @param[out] result 接收属性执行结果。
+ * @return 无。
+ */
+static void module_write_mic(const xiot_prop_info_t *info,
+                             const xiot_prop_val_t *val,
+                             xiot_prop_result_t *result)
+{
+    esp_err_t err = ESP_ERR_NOT_SUPPORTED; /* MIC属性执行结果。 */
+    /* MIC静音属性类型正确时交由音频服务应用。 */
+    if (info->piid == AC_PIID_MIC_MUTE && val->type == XIOT_PROPERTY_TYPE_BOOL)
+    {
+        err = svc_audio_set_mic_muted(val->u != 0);
+    }
+    /* 已知PIID使用错误类型时返回参数错误。 */
+    else if (info->piid == AC_PIID_MIC_MUTE)
+    {
+        err = ESP_ERR_INVALID_ARG;
+    }
+
+    module_write_result(err, result);
+    /* MIC状态成功生效后上报独立静音偏好。 */
+    if (err == ESP_OK)
+    {
+        iot_prop_change_scalar(AC_SRV_MIC,
+                               AC_PIID_MIC_MUTE,
+                               XIOT_PROPERTY_TYPE_BOOL,
+                               svc_audio_is_mic_muted() ? 1U : 0U);
     }
 }
 
@@ -1851,17 +1899,24 @@ void iot_spec_prop_write(const char *id, xiot_query_write_prop_params_t *write_p
         xiot_prop_info_t *info = write_prop_params->info + i;
         /* val：当前云端请求属性的目标值。 */
         xiot_prop_val_t *val = write_prop_params->vals + i;
-        /* 扬声器服务由本模块直接应用并生成成功结果。 */
-        if (info->siid == AC_SRV_SPEAKER)
+        /* Speaker与MIC服务由本模块直接应用并填充真实执行结果。 */
+        if (info->siid == AC_SRV_SPEAKER || info->siid == AC_SRV_MIC)
         {
             p->infos[p->index].did = iot_spec_did();
             p->infos[p->index].siid = info->siid;
             p->infos[p->index].piid = info->piid;
-            module_write_speaker(info, val, &p->prop_result[p->index]);
+            if (info->siid == AC_SRV_SPEAKER)
+            {
+                module_write_speaker(info, val, &p->prop_result[p->index]);
+            }
+            else
+            {
+                module_write_mic(info, val, &p->prop_result[p->index]);
+            }
             p->index++;
         }
         /* 定时器服务由本模块直接应用并记录处理结果。 */
-        else if (info->siid == XIOT_SRV_TIMER)
+        else if (info->siid == XIOT_SRV_TIMER || info->siid == AC_SRV_MIC)
         {
             p->infos[p->index].did = iot_spec_did();
             p->infos[p->index].siid = info->siid;
@@ -1921,7 +1976,7 @@ void iot_spec_prop_write(const char *id, xiot_query_write_prop_params_t *write_p
                 /* info：当前待判断归属并可能生成 Busy 结果的属性标识。 */
                 xiot_prop_info_t *info = write_prop_params->info + i;
                 /* 扬声器或定时器属性已由模块处理，无需追加 Busy 结果。 */
-                if (info->siid == AC_SRV_SPEAKER || info->siid == XIOT_SRV_TIMER)
+                if (info->siid == AC_SRV_SPEAKER || info->siid == XIOT_SRV_TIMER || info->siid == AC_SRV_MIC)
                 {
                     continue;
                 }

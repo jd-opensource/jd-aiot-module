@@ -16,6 +16,7 @@
 #include "ai_session.h"
 #include "ai_book.h"
 #include "ai_chat_timer.h"
+#include "svc_audio.h"
 #include "svc_dev_info.h"
 #include "at_cmd_ids.h"
 
@@ -190,13 +191,19 @@ static void handle_mic_enable(const uint8_t *payload, uint16_t len)
     /* 保存命令首字节转换得到的本地唤醒目标状态。 */
     bool enable = payload[0] ? true : false;
 
-    /* 目标状态与当前唤醒开关相同时无需重复写入驱动。 */
-    if (enable == drv_us673_get_wake_enable())
+    /* 目标状态与音频总使能相同时无需重复应用。 */
+    if (enable == svc_audio_is_enabled())
     {
         return;
     }
 
-    drv_us673_set_wake_enable(enable);
+    /* 音频服务统一应用MIC与扬声器有效状态，失败时仅记录而不伪造成功状态。 */
+    esp_err_t err = svc_audio_set_enabled(enable);
+    if (err != ESP_OK)
+    {
+        joyinside_log_warn(TAG, "MIC_ENABLE: apply failed: %s", esp_err_to_name(err));
+        return;
+    }
     joyinside_log_info(TAG, "MIC_ENABLE: audio_enable=%d", (int)enable);
 }
 

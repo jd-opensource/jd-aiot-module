@@ -86,4 +86,7 @@ typedef enum
 #define AC_PIID_AUDIO_ENABLE        (2)
 #define AC_PIID_SPEAKER_MUTE        (3)
 
+#define AC_SRV_MIC                  (148)
+#define AC_PIID_MIC_MUTE            (1)
+
 #endif

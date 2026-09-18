@@ -25,6 +25,7 @@ static struct
 {
     int volume;           /* 解除静音后恢复的目标音量。 */
     bool audio_enabled;   /* 音频总使能目标状态。 */
+    bool mic_enabled;     /* MIC独立使能偏好。 */
     bool speaker_enabled; /* 扬声器独立使能偏好。 */
 } s_settings;
 
@@ -167,6 +168,16 @@ static bool on_multi_dialogue(void *ctx)
 #endif
 }
 
+/**
+ * @brief 返回MIC结合总使能与独立偏好后的有效状态。
+ * @param[in] ctx 驱动回调上下文，本回调未使用。
+ * @return true表示US673允许MIC与唤醒，false表示禁用。
+ */
+static bool on_audio_enabled(void *ctx)
+{
+    (void)ctx;
+    return s_settings.audio_enabled && s_settings.mic_enabled;
+}
 
 /**
  * @brief 将请求音量限制到设备允许的 10%～100%。
@@ -199,9 +210,11 @@ static void settings_load(void)
 {
     s_settings.volume = AUDIO_VOLUME_DEFAULT;
     s_settings.audio_enabled = true;
+    s_settings.mic_enabled = true;
     s_settings.speaker_enabled = true;
     (void)dev_info_get(KV_DEV_VOL, (char *)&s_settings.volume, sizeof(s_settings.volume));
     (void)dev_info_get(KV_AUDIO_ENABLE, (char *)&s_settings.audio_enabled, sizeof(s_settings.audio_enabled));
+    (void)dev_info_get(KV_MIC_ENABLE, (char *)&s_settings.mic_enabled, sizeof(s_settings.mic_enabled));
     (void)dev_info_get(KV_SPEAKER_ENABLE, (char *)&s_settings.speaker_enabled, sizeof(s_settings.speaker_enabled));
     s_settings.volume = normalize_volume(s_settings.volume);
 }
@@ -226,6 +239,15 @@ static esp_err_t apply_speaker_locked(void)
     return drv_us673_set_speaker_muted(muted);
 }
 
+/**
+ * @brief 按总使能与MIC偏好向US673应用最终麦克风状态。
+ * @return ESP_OK表示控制帧已进入CIAS队列；其他值表示硬件未接受。
+ */
+static esp_err_t apply_mic_locked(void)
+{
+    bool enabled = s_settings.audio_enabled && s_settings.mic_enabled; /* 硬件最终MIC状态。 */
+    return drv_us673_set_wake_enable(enabled);
+}
 
 /**
  * @brief 限制、持久化并发布设备音量。
@@ -308,12 +330,13 @@ int svc_audio_get_volume(void)
 }
 
 /**
- * @brief 设置扬声器总使能并恢复独立偏好。
- * @param[in] enabled true表示扬声器总使能开启，false表示禁用。
+ * @brief 设置音频总使能并原子恢复MIC与扬声器独立偏好。
+ * @param[in] enabled true表示总使能开启，false表示全部禁用。
  * @return ESP_OK表示硬件与持久化均成功；其他值表示失败。
  */
 esp_err_t svc_audio_set_enabled(bool enabled)
 {
+    /* 音频服务尚未就绪或正在关闭时拒绝设置。 */
     if (!settings_write_lock())
     {
         return ESP_ERR_INVALID_STATE;
@@ -321,14 +344,22 @@ esp_err_t svc_audio_set_enabled(bool enabled)
     bool previous = s_settings.audio_enabled; /* 设置失败时恢复的原总使能状态。 */
     s_settings.audio_enabled = enabled;
     esp_err_t err = apply_speaker_locked(); /* 扬声器有效状态应用结果。 */
+    /* 扬声器状态已确认时再应用MIC状态。 */
+    if (err == ESP_OK)
+    {
+        err = apply_mic_locked();
+    }
+    /* 两路硬件状态均已接受时持久化总开关。 */
     if (err == ESP_OK)
     {
         err = dev_info_set(KV_AUDIO_ENABLE, &enabled, sizeof(enabled));
     }
+    /* 硬件或持久化失败时恢复原状态，避免目标状态与NVS分裂。 */
     if (err != ESP_OK)
     {
         s_settings.audio_enabled = previous;
         (void)apply_speaker_locked();
+        (void)apply_mic_locked();
     }
     xSemaphoreGive(s_settings_mutex);
     return err;
@@ -399,6 +430,53 @@ bool svc_audio_is_speaker_muted(void)
     return muted;
 }
 
+/**
+ * @brief 设置MIC独立静音偏好。
+ * @param[in] muted true表示静音，false表示解除静音。
+ * @return ESP_OK表示成功；其他值表示持久化失败。
+ */
+esp_err_t svc_audio_set_mic_muted(bool muted)
+{
+    /* 音频服务尚未就绪或正在关闭时拒绝设置。 */
+    if (!settings_write_lock())
+    {
+        return ESP_ERR_INVALID_STATE;
+    }
+    bool previous = s_settings.mic_enabled; /* 持久化失败时恢复的原MIC偏好。 */
+    bool enabled = !muted; /* 与既有NVS兼容的MIC使能值。 */
+    s_settings.mic_enabled = enabled;
+    esp_err_t err = apply_mic_locked(); /* MIC有效状态下发结果。 */
+    /* 控制帧已进入CIAS队列时持久化MIC偏好。 */
+    if (err == ESP_OK)
+    {
+        err = dev_info_set(KV_MIC_ENABLE, &enabled, sizeof(enabled));
+    }
+    /* 应用或持久化失败时恢复原偏好和硬件状态。 */
+    if (err != ESP_OK)
+    {
+        s_settings.mic_enabled = previous;
+        (void)apply_mic_locked();
+    }
+    xSemaphoreGive(s_settings_mutex);
+    return err;
+}
+
+/**
+ * @brief 查询MIC独立静音偏好。
+ * @return true表示静音，false表示未静音。
+ */
+bool svc_audio_is_mic_muted(void)
+{
+    bool muted = !s_settings.mic_enabled; /* 无互斥量时使用初始化阶段的当前偏好。 */
+    /* 服务已初始化时在互斥区读取跨任务状态。 */
+    if (s_settings_mutex)
+    {
+        xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
+        muted = !s_settings.mic_enabled;
+        xSemaphoreGive(s_settings_mutex);
+    }
+    return muted;
+}
 
 
 /**
@@ -434,6 +512,7 @@ static esp_err_t svc_audio_init(void *ctx)
         .on_offline_asr_timeout = on_us673_offline_asr_timeout,
         .on_reply_finished = on_us673_reply_finished,
         .on_restarted = on_us673_restarted,
+        .audio_enabled = on_audio_enabled,
         .multi_dialogue = on_multi_dialogue,
     };
     esp_err_t err = drv_us673_init(&cfg); /* US673驱动初始化结果。 */
@@ -447,6 +526,11 @@ static esp_err_t svc_audio_init(void *ctx)
 
     xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
     err = apply_speaker_locked();
+    /* 扬声器状态确认后再恢复MIC有效状态。 */
+    if (err == ESP_OK)
+    {
+        err = apply_mic_locked();
+    }
     xSemaphoreGive(s_settings_mutex);
     /* US673未接受持久化音频状态时终止初始化，禁止状态假成功。 */
     if (err != ESP_OK)
@@ -462,9 +546,10 @@ static esp_err_t svc_audio_init(void *ctx)
     s_service_ready = true;
     xSemaphoreGive(s_settings_mutex);
     joyinside_log_info(TAG,
-                       "Init 'svc_audio': enabled=%d speaker_muted=%d",
+                       "Init 'svc_audio': enabled=%d speaker_muted=%d mic_muted=%d",
                        (int)s_settings.audio_enabled,
-                       (int)!s_settings.speaker_enabled);
+                       (int)!s_settings.speaker_enabled,
+                       (int)!s_settings.mic_enabled);
     return ESP_OK;
 }
 

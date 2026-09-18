@@ -528,6 +528,7 @@ static void on_factory_reset(const app_event_t *evt, void *ctx)
     dev_info_del(KV_JOYINSIDE_BOTID);
     dev_info_del(KV_DEV_VOL);
     dev_info_del(KV_AUDIO_ENABLE);
+    dev_info_del(KV_MIC_ENABLE);
     dev_info_del(KV_SPEAKER_ENABLE);
     dev_info_del(KV_TIMER_CONFIG);
 

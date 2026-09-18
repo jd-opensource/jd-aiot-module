@@ -622,7 +622,7 @@ void drv_us673_set_mic_aec_gain(uint8_t mic_gain,
  * @param[in] enable 是否启用本地唤醒。
  * @return 无。
  */
-void drv_us673_set_wake_enable(bool enable);                               /*!< false 时禁止 US673 KWS 唤醒 */
+esp_err_t drv_us673_set_wake_enable(bool enable);                               /*!< false 时禁止 US673 KWS 唤醒 */
 /**
  * @brief 返回当前 MIC/唤醒使能状态（audio_enable 唯一真值源）。
  * @return true 表示操作成功；false 表示操作失败或请求被拒绝。

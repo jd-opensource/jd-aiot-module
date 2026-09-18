@@ -15,7 +15,7 @@
 #include "iot_timer.h"
 #include "version.h"
 
-#define MODULE_PIID_COUNT 10
+#define MODULE_PIID_COUNT 11
 #define IOT_DID_MAX       64
 
 /* 日志标签，用于标识属性模块输出。 */
@@ -124,6 +124,12 @@ static void device_devinfo_notify(void *client, const char *did)
     infos[9].piid = AC_PIID_SPEAKER_MUTE;
     vals[9].type = XIOT_PROPERTY_TYPE_BOOL;
     vals[9].u = svc_audio_is_speaker_muted() ? 1U : 0U;
+
+    infos[10].did = did;
+    infos[10].siid = AC_SRV_MIC;
+    infos[10].piid = AC_PIID_MIC_MUTE;
+    vals[10].type = XIOT_PROPERTY_TYPE_BOOL;
+    vals[10].u = svc_audio_is_mic_muted() ? 1U : 0U;
 
     /* 消息包标识，由客户端生成。 */
     char ids[21] =
