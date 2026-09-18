@@ -161,6 +161,7 @@ typedef void (*drv_us673_host_sink_cb_t)(const uint8_t *data, int len);
 #define BYLE_CODEC_EXIT_WAKE_UP           0x0109                                /* TX/RX：退出唤醒并停止采集 */
 #define BYLE_CODEC_SET_ENTER_WAKE_UP      0x0114                                /* TX：无需唤醒词直接进入采集 */
 #define BYLE_CODEC_SET_AUDIO_VOLUME       0x0117                                /* TX：设置扬声器音量 */
+#define BYLE_CODEC_SET_VOLUME_MUTE_STATE  0x0119                                /* TX/RX：设置或查询扬声器静音状态 */
 #define BYLE_CODEC_SET_ENC_TYPE           0x011D                                /* TX：设置上行编码格式 */
 #define BYLE_CODEC_SET_DEC_TYPE           0x011E                                /* TX：设置下行解码格式 */
 #define BYLE_CODEC_SET_WAKE_ENABLE        0x0121                                /* TX：启停本地唤醒 */
@@ -179,10 +180,15 @@ typedef void (*drv_us673_host_sink_cb_t)(const uint8_t *data, int len);
 #define BYLE_CODEC_CIAS_GET_VERSION       0x0516                                /* TX/RX：查询并返回固件版本 */
 #define BYLE_CODEC_CIAS_AUDIO_SYS_READY   0x0601                                /* RX：音频子系统就绪通知 */
 
-/* cias_log_frame 不记录高频 OTA 数据帧，OTA 状态机已记录进度；
-   保留 START/FINISH/SUCCESS/FAIL 帧。 */
-#define BYLE_CODEC_OTA_DATA    0x0502                                           /* TX：发送一包 US673 固件数据 */
-#define BYLE_CODEC_OTA_DATA_OK 0x0514                                           /* RX：确认上一包固件数据 */
+/* CIAS OTA 与初始化命令；高频数据帧仍由 cias_log_frame 过滤。 */
+#define BYLE_CODEC_CIAS_OTA_START                0x0501                          /* TX：开始 US673 OTA */
+#define BYLE_CODEC_OTA_DATA                      0x0502                          /* TX：发送一包 US673 固件数据 */
+#define BYLE_CODEC_CIAS_OTA_SUCCESS              0x0503                          /* RX：US673 OTA 成功 */
+#define BYLE_CODEC_CIAS_FACTORY_TEST_ENG_THR_SET 0x050C                          /* RX：工厂阈值或芯片初始化上报 */
+#define BYLE_CODEC_CIAS_OTA_FAIL                 0x050F                          /* RX：US673 OTA 失败 */
+#define BYLE_CODEC_CIAS_OTA_CHECKSUM_ERROR       0x0513                          /* RX：US673 OTA 校验失败 */
+#define BYLE_CODEC_OTA_DATA_OK                   0x0514                          /* RX：确认上一包固件数据 */
+#define BYLE_CODEC_CIAS_OTA_DATA_FINISH          0x0515                          /* TX：US673 OTA 数据发送完成 */
 
 #pragma pack(1)
 typedef struct

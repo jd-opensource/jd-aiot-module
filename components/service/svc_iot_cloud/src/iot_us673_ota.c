@@ -23,15 +23,6 @@
 /* 当前模块的日志标签。 */
 static const char *TAG = "iot_us673_ota";
 
-/* CIAS OTA 协议命令（0x05xx 范围，与 US673 的线协议约定）。 */
-#define CIAS_CMD_OTA_START 0x0501
-#define CIAS_CMD_OTA_DATA 0x0502
-#define CIAS_CMD_OTA_SUCESS 0x0503
-#define CIAS_CMD_OTA_FAIL 0x050F
-#define CIAS_CMD_OTA_CHECKSUM_ERR 0x0513
-#define CIAS_CMD_OTA_DATA_OK 0x0514
-#define CIAS_CMD_OTA_DATA_FINISH 0x0515
-
 /* 载荷由 seq（4 字节）和数据组成，须符合 CIAS 线协议上限（DRV_US673_FEED_MAX_LEN = 1024）。 */
 #define CIAS_OTA_PKT_SIZE 1020
 #define CIAS_OTA_MAX_RETRY 100            /* 单包重试次数 */
@@ -78,8 +69,9 @@ static void iot_us673_ota_on_rx_frame(uint16_t cmd, const uint8_t *data, uint16_
     }
 
     /* 仅接收开始、包确认、成功、失败、校验错误或传输结束响应。 */
-    if (cmd == CIAS_CMD_OTA_START || cmd == CIAS_CMD_OTA_DATA_OK || cmd == CIAS_CMD_OTA_SUCESS ||
-        cmd == CIAS_CMD_OTA_FAIL || cmd == CIAS_CMD_OTA_CHECKSUM_ERR || cmd == CIAS_CMD_OTA_DATA_FINISH)
+    if (cmd == BYLE_CODEC_CIAS_OTA_START || cmd == BYLE_CODEC_OTA_DATA_OK ||
+        cmd == BYLE_CODEC_CIAS_OTA_SUCCESS || cmd == BYLE_CODEC_CIAS_OTA_FAIL ||
+        cmd == BYLE_CODEC_CIAS_OTA_CHECKSUM_ERROR || cmd == BYLE_CODEC_CIAS_OTA_DATA_FINISH)
     {
         /* 当前待投递的响应消息。 */
         ota_resp_msg_t msg =
@@ -180,7 +172,7 @@ retry_attempt:
         payload[1] = (_g.mcu_size >> 8) & 0xFF;
         payload[2] = (_g.mcu_size >> 16) & 0xFF;
         payload[3] = (_g.mcu_size >> 24) & 0xFF;
-        drv_us673_cias_send_raw(CIAS_CMD_OTA_START, payload, 4);
+        drv_us673_cias_send_raw(BYLE_CODEC_CIAS_OTA_START, payload, 4);
     }
 
     /* 等待并校验升级握手响应。 */
@@ -200,7 +192,7 @@ retry_attempt:
         }
 
         /* 响应命令不是 OTA_START 时视为握手被拒绝。 */
-        if (resp_cmd != CIAS_CMD_OTA_START)
+        if (resp_cmd != BYLE_CODEC_CIAS_OTA_START)
         {
             joyinside_log_err(TAG, "US673 OTA: OTA_START rejected, cmd=0x%04X", resp_cmd);
             goto attempt_done;
@@ -311,7 +303,7 @@ retry_attempt:
             /* 当前数据包的重试序号。 */
             for (int retry = 0; retry < CIAS_OTA_MAX_RETRY; retry++)
             {
-                drv_us673_cias_send_raw(CIAS_CMD_OTA_DATA, pkt_buf, (uint16_t)(4 + read_len));
+                drv_us673_cias_send_raw(BYLE_CODEC_OTA_DATA, pkt_buf, (uint16_t)(4 + read_len));
 
                 /* 数据包响应命令字。 */
                 uint16_t resp_cmd;
@@ -332,7 +324,7 @@ retry_attempt:
                 }
 
                 /* 收到数据包确认时核对对端确认序号。 */
-                if (resp_cmd == CIAS_CMD_OTA_DATA_OK)
+                if (resp_cmd == BYLE_CODEC_OTA_DATA_OK)
                 {
                     /* 响应至少含四字节时解析确认序号。 */
                     if (resp_len >= 4)
@@ -352,7 +344,7 @@ retry_attempt:
                 }
 
                 /* 对端报告当前包校验失败时重新发送。 */
-                if (resp_cmd == CIAS_CMD_OTA_CHECKSUM_ERR)
+                if (resp_cmd == BYLE_CODEC_CIAS_OTA_CHECKSUM_ERROR)
                 {
                     /* 前三次校验失败时记录重试日志。 */
                     if (retry < 3)
@@ -363,7 +355,7 @@ retry_attempt:
                 }
 
                 /* 对端明确报告升级失败时结束本次尝试。 */
-                if (resp_cmd == CIAS_CMD_OTA_FAIL)
+                if (resp_cmd == BYLE_CODEC_CIAS_OTA_FAIL)
                 {
                     /* 失败响应包含载荷时输出载荷内容。 */
                     if (resp_len > 0)
@@ -425,7 +417,7 @@ retry_attempt:
     }
 
     /* 提交传输并等待最终确认。 */
-    drv_us673_cias_send_raw(CIAS_CMD_OTA_DATA_FINISH, NULL, 0);
+    drv_us673_cias_send_raw(BYLE_CODEC_CIAS_OTA_DATA_FINISH, NULL, 0);
     {
         /* 最终确认的响应命令字。 */
         uint16_t resp_cmd;
@@ -442,7 +434,7 @@ retry_attempt:
         }
 
         /* 对端确认升级成功时记录成功结果。 */
-        if (resp_cmd == CIAS_CMD_OTA_SUCESS)
+        if (resp_cmd == BYLE_CODEC_CIAS_OTA_SUCCESS)
         {
             joyinside_log_info(TAG, "US673 OTA: success!");
             _g.result = 0;
