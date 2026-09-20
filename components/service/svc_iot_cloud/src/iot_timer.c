@@ -19,6 +19,7 @@
 #include "svc_dev_info.h"
 
 #include "iot_cloud.h"
+#include "iot_property.h"
 #include "object_model.h"
 
 /* 日志标签。 */
@@ -685,20 +686,7 @@ void iot_timer_notify(void *client)
         build_timer_combination(&snap[i], &vals[i]);
     }
 
-    /* 云端消息包标识缓冲区。 */
-    char ids[21] =
-    {
-        0
-    };
-    xcp_client_get_packet_id(client, ids);
-    /* 全部定时器的通知消息对象。 */
-    cJSON *notify = xiot_property_notify_message_create(ids, infos, vals, IOT_TIMER_MAX);
-    /* 通知消息创建成功时发送并释放 JSON 对象。 */
-    if (notify)
-    {
-        xcp_client_send(client, notify);
-        cJSON_Delete(notify);
-    }
+    (void)iot_property_notify_batch(client, infos, vals, IOT_TIMER_MAX);
 
     /* 释放通知使用的组合属性。 */
     /* i 遍历当前处理范围内的元素。 */

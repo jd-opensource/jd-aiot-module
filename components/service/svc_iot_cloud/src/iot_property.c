@@ -44,6 +44,54 @@ static void devinfo_val_release(xiot_prop_val_t *vals, int cnt)
 }
 
 /**
+ * @brief 将一组同模块属性合并为一条通知发送。
+ * @param[in] client xcp_client 句柄。
+ * @param[in] infos 属性标识数组。
+ * @param[in] vals 与属性标识逐项对应的属性值数组。
+ * @param[in] prop_count 本包包含的属性数量。
+ * @return 发送成功返回 ESP_OK；参数、消息构造或发送失败时返回对应错误。
+ */
+esp_err_t iot_property_notify_batch(void *client,
+                                    xiot_prop_info_t *infos,
+                                    xiot_prop_val_t *vals,
+                                    int prop_count)
+{
+    /* 客户端、属性数组必须有效，且至少包含一个待发送属性。 */
+    if (!client || !infos || !vals || prop_count <= 0)
+    {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    char packet_id[21] =
+    {
+        0
+    }; /* 当前模块属性通知的独立消息包标识。 */
+    /* 云客户端无法生成包标识时不构造通知。 */
+    if (xcp_client_get_packet_id(client, packet_id) != 0)
+    {
+        joyinside_log_warn(TAG, "property notify failed: packet id unavailable");
+        return ESP_FAIL;
+    }
+
+    cJSON *message = xiot_property_notify_message_create(packet_id, infos, vals, prop_count); /* 当前模块属性通知。 */
+    /* 当前模块属性通知构造失败时返回内存错误。 */
+    if (!message)
+    {
+        joyinside_log_err(TAG, "property notify failed: create message");
+        return ESP_ERR_NO_MEM;
+    }
+    int send_result = xcp_client_send(client, message); /* 当前模块属性通知发送结果。 */
+    cJSON_Delete(message);
+    /* 链路不接受发送时返回失败。 */
+    if (send_result != 0)
+    {
+        joyinside_log_warn(TAG, "property notify failed: send %d properties", prop_count);
+        return ESP_FAIL;
+    }
+    return ESP_OK;
+}
+
+/**
  * @brief 读取设备信息字符串并返回可由free释放的副本。
  * @param[in] key 设备信息NVS键名。
  * @return 成功返回字符串副本；键缺失时返回空字符串副本；内存不足返回NULL。
@@ -63,12 +111,12 @@ static char *devinfo_string_dup(const char *key)
 }
 
 /**
- * @brief 汇集并上报设备、网络、音频和JoyInside属性。
+ * @brief 汇集并按物模型服务上报设备本地属性。
  * @param[in] client 云端客户端句柄。
  * @param[in] did 设备标识字符串。
  * @return 无。
  */
-static void device_devinfo_notify(void *client, const char *did)
+static void local_property_notify(void *client, const char *did)
 {
     /* 属性标识数组，描述本次上报的服务与属性。 */
     xiot_prop_info_t infos[MODULE_PIID_COUNT] =
@@ -195,17 +243,30 @@ static void device_devinfo_notify(void *client, const char *did)
     vals[17].type = XIOT_PROPERTY_TYPE_STRING;
     vals[17].s = devinfo_string_dup(KV_JOYINSIDE_APPID);
 
-    /* 消息包标识，由客户端生成。 */
-    char ids[21] =
+    /* 设备信息物模型包含固件版本、OEM和硬件版本三项属性。 */
+    if (iot_property_notify_batch(client, &infos[0], &vals[0], 3) != ESP_OK)
     {
-        0
-    };
-    xcp_client_get_packet_id(client, ids);
-    /* 待发送的属性通知消息。 */
-    cJSON *notify = xiot_property_notify_message_create(ids, infos, vals, MODULE_PIID_COUNT);
-    xcp_client_send(client, notify);
-    cJSON_Delete(notify);
+        goto release_values;
+    }
+    /* Wi-Fi物模型包含IP、MAC、子网掩码和信号强度四项属性。 */
+    if (iot_property_notify_batch(client, &infos[3], &vals[3], 4) != ESP_OK)
+    {
+        goto release_values;
+    }
+    /* Speaker物模型包含音量、音频使能和扬声器静音三项属性。 */
+    if (iot_property_notify_batch(client, &infos[7], &vals[7], 3) != ESP_OK)
+    {
+        goto release_values;
+    }
+    /* MIC物模型仅包含麦克风静音属性。 */
+    if (iot_property_notify_batch(client, &infos[10], &vals[10], 1) != ESP_OK)
+    {
+        goto release_values;
+    }
+    /* JoyInside物模型包含对话配置、近场唤醒和身份标识七项属性。 */
+    (void)iot_property_notify_batch(client, &infos[11], &vals[11], 7);
 
+release_values:
     devinfo_val_release(vals, MODULE_PIID_COUNT);
 }
 
@@ -235,8 +296,10 @@ void iot_property_module_notify(void *client)
         return;
     }
 
-    /* 上报模块属性、闹钟属性与定时器属性。 */
-    device_devinfo_notify(client, did);
+    /* 按服务上报设备信息、网络、Speaker、MIC和JoyInside本地属性。 */
+    local_property_notify(client, did);
+    /* 分批上报24个闹钟槽位，避免组合属性超过XCP单包上限。 */
     iot_alarm_notify(client);
+    /* 整包上报25个定时器槽位及倒计时状态。 */
     iot_timer_notify(client);
 }

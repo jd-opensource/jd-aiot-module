@@ -6,10 +6,26 @@
 
 #pragma once
 
+#include "esp_err.h"
+#include "xiot_protocol.h"
+
 #ifdef __cplusplus
 extern "C"
 {
 #endif
+
+    /**
+     * @brief 将一组同模块属性合并为一条通知发送。
+     * @param[in] client xcp_client 句柄。
+     * @param[in] infos 属性标识数组。
+     * @param[in] vals 与属性标识逐项对应的属性值数组。
+     * @param[in] prop_count 本包包含的属性数量。
+     * @return 发送成功返回 ESP_OK；参数、消息构造或发送失败时返回对应错误。
+     */
+    esp_err_t iot_property_notify_batch(void *client,
+                                        xiot_prop_info_t *infos,
+                                        xiot_prop_val_t *vals,
+                                        int prop_count);
 
     /**
      * @brief 向 xiot 云端上报本设备的模块属性。

@@ -24,14 +24,16 @@
 #include "svc_dev_info.h"
 
 #include "iot_cloud.h"
+#include "iot_property.h"
 #include "object_model.h"
 
-#define IOT_ALARM_BLOB_MAGIC       0x414C524DU /* 持久化格式标识“ALRM”。 */
-#define IOT_ALARM_BLOB_VERSION     1U          /* 当前持久化格式版本。 */
-#define IOT_ALARM_EVENT_QUEUE_LEN  IOT_ALARM_SLOT_COUNT /* 最多暂存每槽一次触发。 */
-#define IOT_ALARM_DID_MAX          64U         /* 设备 DID 缓冲区容量。 */
-#define IOT_ALARM_LEGACY_CRON_SIZE 32U         /* v1.7.x闹钟文件中的固定cron字段长度。 */
-#define IOT_ALARM_PROMPT           "alarm.mp3" /* voice分区中的专用系统铃声。 */
+#define IOT_ALARM_BLOB_MAGIC        0x414C524DU          /* 持久化格式标识“ALRM”。 */
+#define IOT_ALARM_BLOB_VERSION      1U                  /* 当前持久化格式版本。 */
+#define IOT_ALARM_EVENT_QUEUE_LEN   IOT_ALARM_SLOT_COUNT /* 最多暂存每槽一次触发。 */
+#define IOT_ALARM_NOTIFY_BATCH_LEN  4U                  /* 每包最多四槽，限制最坏报文长度。 */
+#define IOT_ALARM_DID_MAX           64U                 /* 设备 DID 缓冲区容量。 */
+#define IOT_ALARM_LEGACY_CRON_SIZE  32U                 /* v1.7.x闹钟文件中的固定cron字段长度。 */
+#define IOT_ALARM_PROMPT            "alarm.mp3"         /* voice分区中的专用系统铃声。 */
 
 /**
  * @brief 闹钟播放模式。
@@ -1292,21 +1294,21 @@ void iot_alarm_notify(void *client)
         built_count++;
     }
 
-    /* 全部组合值成功构造时创建并发送通知。 */
+    /* 全部组合值成功构造时按固定槽位数量分批发送。 */
     if (build_err == ESP_OK)
     {
-        char packet_id[21] =
+        /* offset 表示当前通知批次在闹钟数组中的起始下标。 */
+        for (uint32_t offset = 0; offset < built_count; offset += IOT_ALARM_NOTIFY_BATCH_LEN)
         {
-            0
-        }; /* 云端消息包标识。 */
-        xcp_client_get_packet_id(client, packet_id);
-
-        cJSON *message = xiot_property_notify_message_create(packet_id, infos, values, IOT_ALARM_SLOT_COUNT); /* 全槽通知消息。 */
-        /* JSON 消息创建成功时发送并释放。 */
-        if (message)
-        {
-            xcp_client_send(client, message);
-            cJSON_Delete(message);
+            uint32_t remaining = built_count - offset; /* 从当前起点算起仍待发送的槽位数量。 */
+            uint32_t batch_count = remaining < IOT_ALARM_NOTIFY_BATCH_LEN
+                                       ? remaining
+                                       : IOT_ALARM_NOTIFY_BATCH_LEN; /* 当前通知实际包含的槽位数量。 */
+            /* 当前批次发送失败时停止后续上报，避免断链后继续刷包。 */
+            if (iot_property_notify_batch(client, &infos[offset], &values[offset], (int)batch_count) != ESP_OK)
+            {
+                break;
+            }
         }
     }
 
