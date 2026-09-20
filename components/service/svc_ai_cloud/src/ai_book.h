@@ -29,27 +29,6 @@ esp_err_t ai_book_start(const char *id, const char *chapter_id,
                         const char *audio_url, bool include_tts, int duration_s);
 
 /**
- * @brief 仅缓存章节参数，不启动播放
- * @param[in] id           必填的 bookId
- * @param[in] chapter_id   必填的 chapterId
- * @param[in] audio_url    必填的章节 MP3 URL
- * @param[in] include_tts  章节前是否包含前导 TTS
- * @param[in] duration_s   章节时长（秒）；小于等于 0 时按未知时长处理
- * @return 成功返回 ESP_OK；参数为空返回 ESP_ERR_INVALID_ARG；延迟初始化失败返回 ESP_FAIL
- * @note 云端命令应优先调用 ai_book_start。
- */
-esp_err_t ai_book_set_params(const char *id, const char *chapter_id,
-                             const char *audio_url, bool include_tts, int duration_s);
-
-/**
- * @brief 播放已缓存的章节（AUDIO_BOOK_PLAY）
- * @note 登记待播章节并唤醒播放任务；任务接收前到达的停播或唤醒会取消该请求，
- *       同时重新启动保活。
- * @return 成功返回 ESP_OK；OTA 期间返回 ESP_ERR_INVALID_STATE；延迟初始化失败返回 ESP_FAIL
- */
-esp_err_t ai_book_play(void);
-
-/**
  * @brief 响应云端命令停止播放（AUDIO_BOOK_STOP）
  * @note 显式停播会取消待播及播放中的章节，并清除唤醒时保存的续播上下文。
  * @return 返回 ESP_OK；尚未初始化时不执行操作
