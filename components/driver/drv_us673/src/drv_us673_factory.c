@@ -338,7 +338,6 @@ void us673_factory_apply(int mode)
         drv_us673_power_off();
         vTaskDelay(pdMS_TO_TICKS(300));
         drv_us673_power_on();
-        vTaskDelay(pdMS_TO_TICKS(500));
         cias_config_after_ready();
         joyinside_log_info(TAG, "Factory audio exit: US673 restarted and reconfigured");
         return;

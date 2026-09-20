@@ -20,6 +20,18 @@
 /* 日志模块标签，用于标识 CIAS 协议层输出。 */
 static const char *TAG = "us673_cias";
 
+#define CIAS_STARTUP_QUERY_INTERVAL_MS 250  /* 启动版本查询重试间隔 */
+#define CIAS_STARTUP_QUERY_COUNT       20   /* 启动版本查询最多重试次数 */
+
+/* US673 本轮上电握手的唯一生命周期状态。 */
+typedef enum
+{
+    CIAS_STARTUP_IDLE = 0,        /* 尚未开始本轮上电握手 */
+    CIAS_STARTUP_WAITING,         /* 已上电，等待0x050C */
+    CIAS_STARTUP_TRANSPORT_READY, /* 已收到0x050C，等待0x0516 */
+    CIAS_STARTUP_READY,           /* 本轮启动握手已完成 */
+} cias_startup_state_t;
+
 /* CIAS协议层独占帧解析、启动握手和链路静默。 */
 static struct
 {
@@ -30,7 +42,7 @@ static struct
         uint8_t state;                   /* 当前帧解析阶段 */
         cias_head_t header;              /* 已解析的当前帧头 */
     } parse;                              /* 当前 CIAS 接收帧的增量解析上下文 */
-    volatile bool version_query_pending; /* 启动版本查询尚未收到初始化上报 */
+    volatile cias_startup_state_t startup_state; /* 本轮上电握手的唯一状态 */
 } s_cias;
 
 /* 强制复位期间的链路状态由恢复调用方写、cias_send/TX任务读取。
@@ -505,6 +517,50 @@ void cias_tx_task(void *arg)
 }
 
 /**
+ * @brief 等待 US673 本轮上电完成传输层及音频初始化
+ *
+ * US673 先以 0x050C 上报 CIAS 初始化完成，再通过 0x0516 版本应答完成握手。
+ * 超时只返回失败，不主动断电，避免握手失败形成重启循环。
+ *
+ * @param 无
+ * @return true 表示握手完成，false 表示同步对象无效或五秒内未完成
+ */
+static bool cias_wait_ready(void)
+{
+    /* 启动同步对象不存在时无法等待就绪应答。 */
+    if (!s_cias_res.audio_ready_sem)
+    {
+        return false;
+    }
+
+    /* query_index 表示当前版本查询轮次。 */
+    for (int query_index = 0; query_index < CIAS_STARTUP_QUERY_COUNT; query_index++)
+    {
+        /* 两类握手信号均已收到时，立即完成本轮等待。 */
+        if (s_cias.startup_state == CIAS_STARTUP_READY)
+        {
+            joyinside_log_info(TAG, "US673 ready");
+            return true;
+        }
+
+        (void)cias_send(BYLE_CODEC_CIAS_GET_VERSION, DEF_FILL, 0, NULL, NULL);
+        (void)xSemaphoreTake(s_cias_res.audio_ready_sem, pdMS_TO_TICKS(CIAS_STARTUP_QUERY_INTERVAL_MS));
+    }
+
+    /* 最后一轮等待期间刚好完成握手时，仍按成功处理。 */
+    if (s_cias.startup_state == CIAS_STARTUP_READY)
+    {
+        joyinside_log_info(TAG, "US673 ready");
+        return true;
+    }
+
+    s_cias.startup_state = CIAS_STARTUP_IDLE;
+    joyinside_log_warn(TAG, "US673 ready timeout after %u ms",
+                       (unsigned)(CIAS_STARTUP_QUERY_INTERVAL_MS * CIAS_STARTUP_QUERY_COUNT));
+    return false;
+}
+
+/**
  * @brief 等待 US673 就绪并排入默认配置
  *
  * @param strict true 表示握手或排队失败即返回失败，false 表示保持冷启动容错
@@ -512,34 +568,12 @@ void cias_tx_task(void *arg)
  */
 static bool cias_config_after_ready_impl(bool strict)
 {
-    bool ready = false; /* 芯片就绪标记 */
-    int i = 0;          /* 握手轮询次数 */
-    for (i = 0; i < 20; i++)
+    /* 最长等待五秒，以0x050C和0x0516共同确认初始化完成。 */
+    bool ready = cias_wait_ready();
+    /* 芯片未按时就绪且当前要求严格恢复时，直接返回失败。 */
+    if (!ready && strict)
     {
-        xSemaphoreTake(s_cias_res.audio_ready_sem, 0);
-        s_cias.version_query_pending = true; /* 标记本轮主动握手 */
-        (void)cias_send(BYLE_CODEC_CIAS_GET_VERSION, DEF_FILL, 0, NULL, NULL);
-        /* 二百五十毫秒内收到就绪信号时，结束轮询。 */
-        if (xSemaphoreTake(s_cias_res.audio_ready_sem, pdMS_TO_TICKS(250)) == pdTRUE)
-        {
-            ready = true;
-            break;
-        }
-    }
-    /* 芯片按时就绪时，记录握手成功。 */
-    if (ready)
-    {
-        joyinside_log_info(TAG, "US673 ready");
-    }
-    /* 芯片未按时就绪时，记录告警并按模式决定是否继续。 */
-    else
-    {
-        joyinside_log_warn(TAG, "US673 did not answer version query in 5s, pushing config anyway");
-        /* 严格恢复模式下，握手超时直接失败。 */
-        if (strict)
-        {
-            return false;
-        }
+        return false;
     }
 
     uint32_t dec = CIAS_DEC_TYPE_MP3; /* 默认解码类型 */
@@ -573,6 +607,84 @@ void cias_config_after_ready(void)
 bool cias_recovery_config_after_ready(void)
 {
     return cias_config_after_ready_impl(true);
+}
+
+/**
+ * @brief 记录 US673 版本应答，并在0x050C已经到达后完成启动握手
+ * @param[in] data 版本字符串负载；零长度时可为 NULL
+ * @param[in] len 版本字符串负载长度
+ * @return 无
+ */
+static void cias_handle_version_response(const uint8_t *data, uint16_t len)
+{
+    /* 版本帧包含负载时，将其复制为可打印字符串。 */
+    if (len > 0)
+    {
+        /* 保存以空字符结尾的 US673 版本文本。 */
+        char ver[64] =
+        {
+            0
+        };
+        /* 限制复制长度，为版本文本结尾保留空字符。 */
+        int copy = len < (int)sizeof(ver) - 1 ? len : (int)sizeof(ver) - 1;
+        memcpy(ver, data, copy);
+        joyinside_log_info(TAG, "US673 version: %s", ver);
+    }
+
+    /* 尚未收到0x050C或握手已经完成时，本帧不改变启动状态。 */
+    if (s_cias.startup_state != CIAS_STARTUP_TRANSPORT_READY)
+    {
+        return;
+    }
+
+    s_cias.startup_state = CIAS_STARTUP_READY;
+    /* 已创建启动握手信号量时，通知等待方握手已完成。 */
+    if (s_cias_res.audio_ready_sem)
+    {
+        xSemaphoreGive(s_cias_res.audio_ready_sem);
+    }
+}
+
+/**
+ * @brief 处理0x050C启动上报，并区分本轮上电和运行中重启
+ * @param 无
+ * @return 无
+ */
+static void cias_handle_boot_report(void)
+{
+    /* 本轮正在等待0x050C时，记录传输层完成。 */
+    if (s_cias.startup_state == CIAS_STARTUP_WAITING)
+    {
+        s_cias.startup_state = CIAS_STARTUP_TRANSPORT_READY;
+        /* 已创建启动握手信号量时，通知等待方重新检查状态。 */
+        if (s_cias_res.audio_ready_sem)
+        {
+            xSemaphoreGive(s_cias_res.audio_ready_sem);
+        }
+        return;
+    }
+
+    /* 同一轮重复0x050C不表示再次重启。 */
+    if (s_cias.startup_state == CIAS_STARTUP_TRANSPORT_READY)
+    {
+        return;
+    }
+
+    s_cias.startup_state = CIAS_STARTUP_IDLE;
+    /* OTA独占期间只记录重启，不触发播放恢复。 */
+    if (drv_us673_is_ota_running())
+    {
+        joyinside_log_warn(TAG, "US673 re-initialized during OTA");
+        return;
+    }
+
+    us673_mark_restarted();
+    joyinside_log_warn(TAG, "US673 re-initialized mid-session (unsolicited 0x050C): play engine state lost");
+    /* 上层已注册重启回调时，传递重启事件。 */
+    if (s_cb.on_restarted)
+    {
+        s_cb.on_restarted(s_cb.ctx);
+    }
 }
 
 /* ── 命令处理 ────────────────────────────────────────────────────────────── */
@@ -643,61 +755,12 @@ static void cias_command_handler(uint16_t cmd, uint32_t fill, const uint8_t *dat
         us673_play_on_tts_end();
         break;
     /* 阶段三：启动握手帧唤醒等待者，并区分预期与运行中重启。 */
-    case BYLE_CODEC_CIAS_AUDIO_SYS_READY:
-        /* 已创建启动握手信号量时，通知等待方芯片就绪。 */
-        if (s_cias_res.audio_ready_sem)
-        {
-            xSemaphoreGive(s_cias_res.audio_ready_sem);
-        }
-        break;
     case BYLE_CODEC_CIAS_GET_VERSION:
-        /* 版本帧包含负载时，将其复制为可打印字符串。 */
-        if (len > 0)
-        {
-            /* 保存以空字符结尾的 US673 版本文本。 */
-            char ver[64] =
-            {
-                0
-            };
-            /* 限制复制长度，为版本文本结尾保留空字符。 */
-            int copy = len < (int)sizeof(ver) - 1 ? len : (int)sizeof(ver) - 1;
-            memcpy(ver, data, copy);
-            joyinside_log_info(TAG, "US673 version: %s", ver);
-        }
-        /* 已创建启动握手信号量时，通知版本查询等待方。 */
-        if (s_cias_res.audio_ready_sem)
-        {
-            xSemaphoreGive(s_cias_res.audio_ready_sem);
-        }
+        cias_handle_version_response(data, len);
         break;
     case BYLE_CODEC_CIAS_FACTORY_TEST_ENG_THR_SET:
-        /* US673 AT 版本上报“2.0.9”，仅由 byle_codec_init 发送。 */
-    {
-        /* 标记本次版本上报是否表示运行中重启。 */
-        bool restarted = false;
-        /* 存在主动版本查询时，将本帧视为预期握手应答。 */
-        if (s_cias.version_query_pending)
-        {
-            s_cias.version_query_pending = false; /* 启动握手的预期应答 */
-        }
-        /* 不存在主动版本查询时，将本帧视为运行中重启上报。 */
-        else
-        {
-            us673_mark_restarted();
-            restarted = true;
-        }
-        /* 确认运行中重启时，通知上层播放状态已丢失。 */
-        if (restarted)
-        {
-            joyinside_log_warn(TAG, "US673 re-initialized mid-session (unsolicited 0x050C): play engine state lost");
-            /* 上层已注册重启回调时，传递重启事件。 */
-            if (s_cb.on_restarted)
-            {
-                s_cb.on_restarted(s_cb.ctx);
-            }
-        }
+        cias_handle_boot_report();
         break;
-    }
     /* 阶段四：未被业务模块消费的 0x05xx 命令统一交给 OTA 回调。 */
     default:
         /* 命令位于 0x05xx OTA 命令域时，交给 OTA 模块处理。 */
@@ -870,7 +933,7 @@ void cias_rx_task(void *arg)
         if (s_parser_reset_pending)
         {
             memset(&s_cias.parse, 0, sizeof(s_cias.parse));
-            s_cias.version_query_pending = false;
+            s_cias.startup_state = CIAS_STARTUP_IDLE;
             s_parser_reset_pending = false;
             len = 0;
         }
@@ -934,6 +997,15 @@ static void us673_power_gpio_init(void)
  */
 void drv_us673_power_on(void)
 {
+    /* 清除上一轮残留通知，确保本次只接受重新上电后的初始化信号。 */
+    if (s_cias_res.audio_ready_sem)
+    {
+        while (xSemaphoreTake(s_cias_res.audio_ready_sem, 0) == pdTRUE)
+        {
+        }
+    }
+    s_cias.startup_state = CIAS_STARTUP_WAITING;
+
     /* 解除保持并拉低电源控制脚，开启 US673。 */
     gpio_hold_dis(US673_POWER_PIN);
     us673_power_gpio_init();
