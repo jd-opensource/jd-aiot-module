@@ -13,9 +13,7 @@
 #include "svc_ble.h"
 #include "svc_audio.h"
 #include "svc_audio_record.h"
-#ifdef CONFIG_NEAR_WAKE_ENABLE_DEFAULT
 #include "svc_near_wake.h"
-#endif
 #include "at_uart_service.h"
 #include "ai_cloud.h"
 #include "iot_service.h"
@@ -97,9 +95,7 @@ void app_main(void)
     app_service_register(svc_at_uart_service());
     /* 录音测试服务依赖Wi-Fi、AT和基础音频均已就绪，因此在三者之后注册。 */
     app_service_register(audio_record_service());
-#ifdef CONFIG_NEAR_WAKE_ENABLE_DEFAULT
     app_service_register(svc_near_wake_service());
-#endif
     app_service_register(ai_cloud_service());
     app_service_register(iot_service());
     app_service_register(svc_monitor_service());  /* 被动诊断服务：最后注册 */

@@ -25,16 +25,10 @@
 /* 日志模块标签。 */
 static const char *TAG = "svc_near_wake";
 
-#ifdef CONFIG_NEAR_WAKE_ENABLE_DEFAULT
-#define NEAR_WAKE_DEFAULT_ENABLED 1
-#else
-#define NEAR_WAKE_DEFAULT_ENABLED 0
-#endif
-
 /* 语音唤醒业务启用状态。 */
 static volatile bool s_voice_enabled = true;
-/* 近场唤醒功能启用状态。 */
-static volatile bool s_enabled = NEAR_WAKE_DEFAULT_ENABLED;
+/* 近场唤醒功能启用状态，默认关闭，仅显式打开后参与仲裁。 */
+static volatile bool s_enabled = false;
 /* 仲裁窗口是否已开启，用于丢弃并发唤醒。 */
 static bool s_det_pending;
 /* 保护跨事件、UDP与BLE回调访问的仲裁状态。 */
@@ -284,10 +278,6 @@ static void on_wakeup(const app_event_t *evt, void *ctx)
  */
 esp_err_t svc_near_wake_set_voice_enabled(bool enabled)
 {
-#ifndef CONFIG_NEAR_WAKE_ENABLE_DEFAULT
-    /* 编译时未启用近场唤醒服务：保持关闭，开启请求明确返回不支持。 */
-    return enabled ? ESP_ERR_NOT_SUPPORTED : ESP_OK;
-#else
     esp_err_t err = dev_info_set(KV_VOICE_WAKEUP, &enabled, sizeof(enabled)); /* 语音唤醒开关持久化结果。 */
     /* 持久化成功后更新运行态，并在关闭时原子取消当前仲裁。 */
     if (err == ESP_OK)
@@ -309,7 +299,6 @@ esp_err_t svc_near_wake_set_voice_enabled(bool enabled)
         }
     }
     return err;
-#endif
 }
 
 /**
@@ -318,11 +307,7 @@ esp_err_t svc_near_wake_set_voice_enabled(bool enabled)
  */
 bool svc_near_wake_is_voice_enabled(void)
 {
-#ifndef CONFIG_NEAR_WAKE_ENABLE_DEFAULT
-    return false;
-#else
     return s_voice_enabled;
-#endif
 }
 
 /**
@@ -332,10 +317,6 @@ bool svc_near_wake_is_voice_enabled(void)
  */
 esp_err_t svc_near_wake_set_nearby_enabled(bool enabled)
 {
-#ifndef CONFIG_NEAR_WAKE_ENABLE_DEFAULT
-    /* 编译时未启用近场唤醒服务：保持关闭，开启请求明确返回不支持。 */
-    return enabled ? ESP_ERR_NOT_SUPPORTED : ESP_OK;
-#else
     esp_err_t err = dev_info_set(KV_NEARBY_WAKEUP, &enabled, sizeof(enabled)); /* 近场仲裁开关持久化结果。 */
     /* 持久化成功后更新运行态，并在关闭时原子取消当前仲裁。 */
     if (err == ESP_OK)
@@ -357,7 +338,6 @@ esp_err_t svc_near_wake_set_nearby_enabled(bool enabled)
         }
     }
     return err;
-#endif
 }
 
 /**
@@ -366,11 +346,7 @@ esp_err_t svc_near_wake_set_nearby_enabled(bool enabled)
  */
 bool svc_near_wake_is_nearby_enabled(void)
 {
-#ifndef CONFIG_NEAR_WAKE_ENABLE_DEFAULT
-    return false;
-#else
     return s_enabled;
-#endif
 }
 
 /**

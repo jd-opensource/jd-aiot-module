@@ -180,7 +180,6 @@ idf.py -p <PORT> flash monitor
 | `WAKEUP_WORD` | 用于匹配云端识别文本的唤醒词，必须与 US673 KWS 模型一致 | `你好东东` |
 | `DIALOGUE_MODE` | 单轮或多轮对话模式 | 单轮 |
 | `VOLUME_MODE` | 默认、对数或自定义音量映射 | 默认映射 |
-| `NEAR_WAKE_ENABLE_DEFAULT` | 就近唤醒仲裁实验开关 | 关闭 |
 
 > [!WARNING]
 > 更换唤醒词不能只修改 ESP32-S3 配置，必须同时更换匹配的 US673 KWS 固件，否则唤醒与云端文本过滤行为会不一致。

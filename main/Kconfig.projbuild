@@ -60,12 +60,4 @@ config VOICE_PATH
 	help
 	  "Set the voice partition path."
 
-config NEAR_WAKE_ENABLE_DEFAULT
-	bool "Near-wake arbitration default state"
-	default n
-	help
-	  Compile-time switch for the near-wake arbitration feature (single
-	  switch, no runtime toggle). Default off; enable locally only for
-	  joint debugging/testing, do not commit.
-
 endmenu

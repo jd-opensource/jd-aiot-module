@@ -17,9 +17,7 @@
 #include "svc_dev_info.h"
 #include "drv_at_uart.h"
 #include "drv_us673.h"
-#ifdef CONFIG_NEAR_WAKE_ENABLE_DEFAULT
 #include "svc_near_wake.h"
-#endif
 
 /** 日志输出使用的模块标签。 */
 static const char *TAG = "at_cmd";
@@ -719,13 +717,11 @@ static void handle_voice_param_set(const uint8_t *payload, uint16_t len)
         {
             status = AT_STATUS_FAIL;
         }
-#ifdef CONFIG_NEAR_WAKE_ENABLE_DEFAULT
         /* 增益有效但近场唤醒 RMS 参数设置失败时拒绝应用。 */
         else if (svc_near_wake_set_rms_params(rms_type, rms_p1, rms_p2, rms_p3) != ESP_OK)
         {
             status = AT_STATUS_FAIL;
         }
-#endif
         /* 增益及启用的近场唤醒参数均有效时应用音频增益。 */
         else
         {

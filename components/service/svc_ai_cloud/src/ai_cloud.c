@@ -553,12 +553,7 @@ static esp_err_t ai_cloud_init(void *ctx)
     }
 
     /* 订阅唤醒及云端、播放、OTA 状态事件。 */
-#ifdef CONFIG_NEAR_WAKE_ENABLE_DEFAULT
     err = app_event_subscribe(APP_EVT_NEAR_WAKE_WIN, on_near_wake_win, ctx);
-#else
-    /* 未编译近场唤醒时，直接响应 US673 唤醒。 */
-    err = app_event_subscribe(APP_EVT_WAKEUP, on_near_wake_win, ctx);
-#endif
     /* 唤醒事件订阅失败时返回订阅错误。 */
     if (err != ESP_OK)
     {
