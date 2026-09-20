@@ -35,7 +35,6 @@ static struct
     bool running;                    /* OTA 任务是否正在运行。 */
     uint32_t mcu_size;               /* 待传输固件的字节数。 */
     const esp_partition_t *mcu_part; /* 待传输固件所在分区。 */
-    TaskHandle_t task_handle;        /* OTA 工作任务句柄。 */
     int result;                      /* 0 表示成功，-1 表示失败。 */
 } _g;
 
@@ -477,7 +476,6 @@ attempt_done:
         {
             joyinside_log_err(TAG, "US673 OTA success but ESP32 activation failed: %s", esp_err_to_name(complete_err));
             _g.running = false;
-            _g.task_handle = NULL;
             drv_us673_ota_abort();
             vTaskDeleteWithCaps(NULL);
             return;
@@ -504,7 +502,6 @@ attempt_done:
     drv_us673_power_on();
     vTaskDelay(pdMS_TO_TICKS(1000));
     _g.running = false;
-    _g.task_handle = NULL;
     drv_us673_ota_abort();
     vTaskDeleteWithCaps(NULL);
 }
@@ -606,7 +603,7 @@ esp_err_t iot_us673_ota_start(uint32_t mcu_size)
     };
 
     /* 工作任务创建失败时释放 OTA 通道。 */
-    if (app_task_create(&spec, NULL, &_g.task_handle) != ESP_OK)
+    if (app_task_create(&spec, NULL, NULL) != ESP_OK)
     {
         joyinside_log_err(TAG, "US673 OTA task create failed");
         _g.running = false;
