@@ -33,7 +33,6 @@
 #define IOT_ALARM_EVENT_QUEUE_LEN   IOT_ALARM_SLOT_COUNT /* 最多暂存每槽一次触发。 */
 #define IOT_ALARM_NOTIFY_BATCH_LEN  4U                  /* 每包最多四槽，限制最坏报文长度。 */
 #define IOT_ALARM_DID_MAX           64U                 /* 设备 DID 缓冲区容量。 */
-#define IOT_ALARM_LEGACY_CRON_SIZE  32U                 /* v1.7.x闹钟文件中的固定cron字段长度。 */
 #define IOT_ALARM_PROMPT            "alarm.mp3"         /* voice分区中的专用系统铃声。 */
 
 /**
@@ -260,120 +259,6 @@ static esp_err_t alarm_blob_persist(const iot_alarm_blob_t *blob)
 }
 
 /**
- * @brief 从v1.7.x单槽文件读取并转换一条闹钟配置。
- * @param[in] slot 槽位索引。
- * @param[out] alarm 接收转换后的槽位。
- * @return true表示旧文件完整且内容合法；false表示文件缺失或无效。
- */
-static bool alarm_legacy_slot_load(uint32_t slot, iot_alarm_slot_t *alarm)
-{
-    /* 槽位或输出参数无效时拒绝迁移。 */
-    if (slot >= IOT_ALARM_SLOT_COUNT || !alarm)
-    {
-        return false;
-    }
-
-    char path[32] =
-    {
-        0
-    }; /* v1.7.x单槽闹钟文件路径。 */
-    (void)snprintf(path, sizeof(path), "/v/a/alarm_%u.job", (unsigned)slot);
-    FILE *file = fopen(path, "rb"); /* 待读取的旧版闹钟文件。 */
-    /* 文件不存在时该槽无需迁移。 */
-    if (!file)
-    {
-        return false;
-    }
-
-    char legacy_cron[IOT_ALARM_LEGACY_CRON_SIZE] =
-    {
-        0
-    }; /* 旧版固定长度cron字段。 */
-    bool enable = false; /* 旧版独立使能字段。 */
-    bool used = false; /* 旧版触发标记。 */
-    int play_mode = 0; /* 旧版四字节播放模式枚举。 */
-    int time_mode = 0; /* 旧版四字节时间模式枚举。 */
-    int text_len = 0; /* 旧版提醒文本字节数。 */
-    bool valid = fread(legacy_cron, sizeof(legacy_cron), 1, file) == 1 &&
-                 fread(&enable, sizeof(enable), 1, file) == 1 &&
-                 fread(&used, sizeof(used), 1, file) == 1 &&
-                 fread(&play_mode, sizeof(play_mode), 1, file) == 1 &&
-                 fread(&time_mode, sizeof(time_mode), 1, file) == 1 &&
-                 fread(&text_len, sizeof(text_len), 1, file) == 1; /* 固定头是否完整。 */
-    /* 固定头完整且文本长度在新格式范围内时读取文本。 */
-    if (valid && text_len >= 0 && text_len <= (int)IOT_ALARM_TEXT_MAX_LEN)
-    {
-        memset(alarm, 0, sizeof(*alarm));
-        memcpy(alarm->cron, legacy_cron, sizeof(legacy_cron));
-        alarm->cron[sizeof(legacy_cron)] = '\0';
-        alarm->enable = enable ? 1U : 0U;
-        alarm->used = used ? 1U : 0U;
-        alarm->play_mode = (uint8_t)play_mode;
-        alarm->time_mode = (uint8_t)time_mode;
-        /* 非空提醒文本必须完整读取。 */
-        if (text_len > 0 && fread(alarm->text, (size_t)text_len, 1, file) != 1)
-        {
-            valid = false;
-        }
-        alarm->text[text_len] = '\0';
-    }
-    /* 文本长度越界时拒绝读取正文。 */
-    else
-    {
-        valid = false;
-    }
-    fclose(file);
-
-    /* 转换后的全部字段必须满足新模块约束。 */
-    if (!valid || !alarm_slot_is_valid(alarm))
-    {
-        return false;
-    }
-    return true;
-}
-
-/**
- * @brief 从v1.7.x文件迁移存在的闹钟槽位。
- * @param[out] blob 接收默认值和成功迁移的槽位。
- * @return true表示至少迁移一条合法旧闹钟；false表示无旧数据。
- */
-static bool alarm_legacy_migrate(iot_alarm_blob_t *blob)
-{
-    alarm_blob_set_defaults(blob);
-    bool migrated = false; /* 是否找到至少一条合法旧闹钟。 */
-    /* slot逐一尝试读取旧版独立文件，缺失或损坏槽位保留默认值。 */
-    for (uint32_t slot = 0; slot < IOT_ALARM_SLOT_COUNT; slot++)
-    {
-        iot_alarm_slot_t converted; /* 当前旧文件转换后的候选槽位。 */
-        /* 旧文件完整合法时写入新表。 */
-        if (alarm_legacy_slot_load(slot, &converted))
-        {
-            blob->slots[slot] = converted;
-            migrated = true;
-        }
-    }
-    return migrated;
-}
-
-/**
- * @brief 删除全部v1.7.x单槽闹钟文件，防止NVS清空后再次迁移。
- * @return 无。
- */
-static void alarm_legacy_remove_all(void)
-{
-    /* slot逐一删除旧版文件；文件不存在时remove失败可安全忽略。 */
-    for (uint32_t slot = 0; slot < IOT_ALARM_SLOT_COUNT; slot++)
-    {
-        char path[32] =
-        {
-            0
-        }; /* 当前待删除的旧版闹钟文件路径。 */
-        (void)snprintf(path, sizeof(path), "/v/a/alarm_%u.job", (unsigned)slot);
-        (void)remove(path);
-    }
-}
-
-/**
  * @brief 从 NVS 恢复完整闹钟表，无效数据回退为空表。
  * @return 成功恢复或写入默认表返回 ESP_OK；默认表写入失败返回存储错误。
  */
@@ -396,24 +281,9 @@ static esp_err_t alarm_blob_load(void)
     }
 
     app_mem_free(loaded);
-    bool migrated = alarm_legacy_migrate(&s_alarm_blob); /* 是否从v1.7.x单槽文件恢复了旧闹钟。 */
-    /* 找到旧闹钟时记录一次迁移结果。 */
-    if (migrated)
-    {
-        joyinside_log_info(TAG, "Migrated legacy alarm files to versioned NVS blob");
-    }
-    /* 未找到旧闹钟时使用默认空表。 */
-    else
-    {
-        joyinside_log_warn(TAG, "Alarm blob missing or invalid, reset defaults");
-    }
-    esp_err_t persist_err = alarm_blob_persist(&s_alarm_blob); /* 新格式闹钟表持久化结果。 */
-    /* 迁移且持久化成功后删除旧文件，防止恢复出厂清空NVS后旧闹钟复活。 */
-    if (migrated && persist_err == ESP_OK)
-    {
-        alarm_legacy_remove_all();
-    }
-    return persist_err;
+    alarm_blob_set_defaults(&s_alarm_blob);
+    joyinside_log_warn(TAG, "Alarm blob missing or invalid, reset defaults");
+    return alarm_blob_persist(&s_alarm_blob);
 }
 
 /**
