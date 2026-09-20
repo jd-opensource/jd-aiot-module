@@ -64,7 +64,6 @@ static struct
     uint32_t takeover_active;                       /* 当前接管批次 */
     int takeover_pending;                           /* 批次内未结算数 */
     int pending;                                    /* 全部未结算数 */
-    drv_us673_prompt_takeover_cb_t takeover_cb;     /* 预留接管回调 */
     drv_us673_prompt_done_cb_t done_cb;             /* 终态回调 */
     void *cb_ctx;                                   /* 回调上下文 */
     volatile prompt_stage_t stage;                  /* 当前阶段 */
@@ -340,8 +339,8 @@ static void prompt_notify_done(const prompt_request_t *req, drv_us673_prompt_don
  */
 void drv_us673_set_prompt_callbacks(drv_us673_prompt_takeover_cb_t takeover, drv_us673_prompt_done_cb_t done, void *ctx)
 {
-    /* takeover保持兼容，当前提示音路径不主动调用。 */
-    s_prompt.takeover_cb = takeover;
+    /* takeover保持接口兼容，当前提示音路径不保存或调用。 */
+    (void)takeover;
     s_prompt.done_cb = done;
     s_prompt.cb_ctx = ctx;
 }
@@ -576,15 +575,6 @@ static void prompt_cancel_deferred(void)
 bool us673_prompt_active(void)
 {
     return s_prompt.stage != PST_IDLE;
-}
-
-/**
- * @brief 返回当前是否正在等待旧播放停止或提示音播放完成的 0x020D。
- * @return true 表示正在等待结束事件，false 表示处于其他阶段。
- */
-bool us673_prompt_waiting_end(void)
-{
-    return s_prompt.stage == PST_STOPPING || s_prompt.stage == PST_DRAINING;
 }
 
 /**
