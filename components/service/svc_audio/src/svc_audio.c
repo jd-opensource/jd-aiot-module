@@ -224,6 +224,30 @@ static void settings_load(void)
 }
 
 /**
+ * @brief 准备音频设置互斥量，并加载设备保存的设置。
+ * @return ESP_OK表示准备完成；ESP_ERR_NO_MEM表示互斥量创建失败。
+ */
+static esp_err_t settings_init(void)
+{
+    /* 静态互斥量首次初始化时创建，后续生命周期复用以避免并发删除。 */
+    if (!s_settings_mutex)
+    {
+        s_settings_mutex = xSemaphoreCreateMutexStatic(&s_settings_mutex_storage);
+    }
+    /* 静态互斥量创建失败时禁止启动音频服务。 */
+    if (!s_settings_mutex)
+    {
+        return ESP_ERR_NO_MEM;
+    }
+
+    xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
+    s_service_ready = false;
+    settings_load();
+    xSemaphoreGive(s_settings_mutex);
+    return ESP_OK;
+}
+
+/**
  * @brief 按总使能与扬声器偏好向US673应用最终静音状态。
  * @return ESP_OK表示US673已确认；其他值表示命令失败。
  */
@@ -251,6 +275,40 @@ static esp_err_t apply_mic_locked(void)
 {
     bool enabled = s_settings.audio_enabled && s_settings.mic_enabled; /* 硬件最终MIC状态。 */
     return drv_us673_set_wake_enable(enabled);
+}
+
+/**
+ * @brief 启动时恢复US673的音量、静音和MIC状态。
+ * @return ESP_OK表示启动状态已应用；其他值表示US673未接受命令。
+ * @note 调用方必须持有s_settings_mutex。
+ */
+static esp_err_t apply_startup_audio_locked(void)
+{
+    bool startup_muted = !s_settings.audio_enabled || !s_settings.speaker_enabled; /* 启动时是否必须立即保持扬声器静音。 */
+    esp_err_t err; /* 启动音量、静音与MIC状态的应用结果。 */
+
+    /* 保存下来的设置要求静音时立即同步US673，确保启动阶段不输出声音。 */
+    if (startup_muted)
+    {
+        err = drv_us673_set_speaker_muted(true);
+    }
+    /* 保存下来的设置允许播放时只同步音量，PA由首次实际播放负责开启，避免提前开启后放大DAC冷启动瞬态。 */
+    else
+    {
+        err = drv_us673_set_volume((uint8_t)s_settings.volume);
+    }
+    /* 旧版US673会执行0x0119但不回包；启动时保留驱动和OTA能力，运行期写入仍要求应答。 */
+    if (err == ESP_ERR_TIMEOUT)
+    {
+        joyinside_log_warn(TAG, "0x0119 response timeout; continuing for legacy US673 OTA");
+        err = ESP_OK;
+    }
+    /* 启动音量或静音状态已应用时，继续恢复MIC有效状态。 */
+    if (err == ESP_OK)
+    {
+        err = apply_mic_locked();
+    }
+    return err;
 }
 
 /**
@@ -532,20 +590,12 @@ static esp_err_t svc_audio_init(void *ctx)
 {
     (void)ctx;
 
-    /* 静态互斥量首次初始化时创建，后续生命周期复用以避免并发删除。 */
-    if (!s_settings_mutex)
+    esp_err_t err = settings_init(); /* 音频设置准备或后续US673命令的执行结果。 */
+    /* 音频设置准备失败时禁止继续初始化驱动。 */
+    if (err != ESP_OK)
     {
-        s_settings_mutex = xSemaphoreCreateMutexStatic(&s_settings_mutex_storage);
+        return err;
     }
-    /* 静态互斥量创建失败时禁止启动音频服务。 */
-    if (!s_settings_mutex)
-    {
-        return ESP_ERR_NO_MEM;
-    }
-    xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
-    s_service_ready = false;
-    settings_load();
-    xSemaphoreGive(s_settings_mutex);
 
     /* cfg 配置US673事件回调，并从音频策略唯一状态源读取有效MIC和对话模式。 */
     drv_us673_config_t cfg =
@@ -558,9 +608,9 @@ static esp_err_t svc_audio_init(void *ctx)
         .audio_enabled = on_audio_enabled,
         .multi_dialogue = on_multi_dialogue,
     };
-    esp_err_t err = drv_us673_init(&cfg); /* US673驱动初始化结果。 */
+    err = drv_us673_init(&cfg);
 
-    /* 驱动初始化失败时释放音频策略互斥量。 */
+    /* 驱动初始化失败时直接返回，设置互斥量留给后续生命周期复用。 */
     if (err != ESP_OK)
     {
         joyinside_log_err(TAG, "Init failed: drv_us673_init returned %s", esp_err_to_name(err));
@@ -568,28 +618,7 @@ static esp_err_t svc_audio_init(void *ctx)
     }
 
     xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
-    bool startup_muted = !s_settings.audio_enabled || !s_settings.speaker_enabled; /* 启动时是否必须立即保持扬声器静音。 */
-    /* 保存下来的设置要求静音时立即同步US673，确保启动阶段不输出声音。 */
-    if (startup_muted)
-    {
-        err = drv_us673_set_speaker_muted(true);
-    }
-    /* 保存下来的设置允许播放时只同步音量，PA由首次实际播放负责开启，避免提前开启后放大DAC冷启动瞬态。 */
-    else
-    {
-        err = drv_us673_set_volume((uint8_t)s_settings.volume);
-    }
-    /* 旧版US673会执行0x0119但不回包；启动时保留驱动和OTA能力，运行期写入仍要求应答。 */
-    if (err == ESP_ERR_TIMEOUT)
-    {
-        joyinside_log_warn(TAG, "0x0119 response timeout; continuing for legacy US673 OTA");
-        err = ESP_OK;
-    }
-    /* 启动音量或静音状态已应用时，继续恢复MIC有效状态。 */
-    if (err == ESP_OK)
-    {
-        err = apply_mic_locked();
-    }
+    err = apply_startup_audio_locked();
     xSemaphoreGive(s_settings_mutex);
     /* US673未接受启动音频状态时终止初始化，禁止状态假成功。 */
     if (err != ESP_OK)
