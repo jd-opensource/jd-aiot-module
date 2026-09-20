@@ -64,8 +64,6 @@ static struct
     uint32_t takeover_active;                       /* 当前接管批次 */
     int takeover_pending;                           /* 批次内未结算数 */
     int pending;                                    /* 全部未结算数 */
-    drv_us673_prompt_done_cb_t done_cb;             /* 终态回调 */
-    void *cb_ctx;                                   /* 回调上下文 */
     volatile prompt_stage_t stage;                  /* 当前阶段 */
     prompt_request_t request;                       /* 当前请求 */
     prompt_request_t deferred[PROMPT_DEFERRED_MAX]; /* 延后请求环 */
@@ -286,13 +284,10 @@ static bool prompt_takeover_begin(prompt_request_t *req)
 /**
  * @brief 统一结算提示音终态。
  * @param req 提示音请求。
- * @param reason 结束或超时原因。
  * @return 无返回值。
  */
-static void prompt_notify_done(const prompt_request_t *req, drv_us673_prompt_done_reason_t reason)
+static void prompt_notify_done(const prompt_request_t *req)
 {
-    /* 是否通知接管结束，用于当前处理。 */
-    bool notify = false;
     /* 是否全部请求空闲，用于当前处理。 */
     bool idle = false;
     xSemaphoreTake(s_prompt.arb_mutex, portMAX_DELAY);
@@ -308,7 +303,6 @@ static void prompt_notify_done(const prompt_request_t *req, drv_us673_prompt_don
         if (s_prompt.takeover_pending == 0)
         {
             s_prompt.takeover_active = 0;
-            notify = true;
         }
     }
     /* 业务条件：s_prompt.pending > 0。 */
@@ -318,31 +312,11 @@ static void prompt_notify_done(const prompt_request_t *req, drv_us673_prompt_don
         idle = s_prompt.pending == 0;
     }
     xSemaphoreGive(s_prompt.arb_mutex);
-    /* 业务条件：notify 且 s_prompt.done_cb；其中各项均成立才触发。 */
-    if (notify && s_prompt.done_cb)
-    {
-        s_prompt.done_cb(true, reason, s_prompt.cb_ctx);
-    }
     /* 业务条件：idle。 */
     if (idle)
     {
         xSemaphoreGive(s_prompt.idle_sem);
     }
-}
-
-/**
- * @brief 注册提示音接管兼容回调、终态回调及其共享上下文。
- * @param takeover 接管兼容回调。
- * @param done 终态回调。
- * @param ctx 回调上下文。
- * @return 无返回值。
- */
-void drv_us673_set_prompt_callbacks(drv_us673_prompt_takeover_cb_t takeover, drv_us673_prompt_done_cb_t done, void *ctx)
-{
-    /* takeover保持接口兼容，当前提示音路径不保存或调用。 */
-    (void)takeover;
-    s_prompt.done_cb = done;
-    s_prompt.cb_ctx = ctx;
 }
 
 /**
@@ -386,7 +360,7 @@ bool drv_us673_play_prompt(const char *name)
     if (drv_us673_is_ota_running())
     {
         joyinside_log_warn(TAG, "OTA started while queuing prompt, dropped %s", req.path);
-        prompt_notify_done(&req, DRV_US673_PROMPT_DONE_CANCELED);
+        prompt_notify_done(&req);
         return false;
     }
 
@@ -405,7 +379,7 @@ bool drv_us673_play_prompt(const char *name)
     if (!us673_play_prompt_enqueue((const uint8_t *)&req, sizeof(req)))
     {
         joyinside_log_warn(TAG, "Play prompt: engine queue full, dropped %s", req.path);
-        prompt_notify_done(&req, DRV_US673_PROMPT_DONE_CANCELED);
+        prompt_notify_done(&req);
         return false;
     }
     return true;
@@ -478,7 +452,7 @@ static void prompt_begin(const prompt_request_t *req)
     if (req->owner_gen != play_owner_generation())
     {
         joyinside_log_info(TAG, "Prompt canceled before start: %s", req->path);
-        prompt_notify_done(req, DRV_US673_PROMPT_DONE_CANCELED);
+        prompt_notify_done(req);
         return;
     }
     /* 提示音有效长度，用于当前处理。 */
@@ -486,14 +460,14 @@ static void prompt_begin(const prompt_request_t *req)
     /* 业务条件：len <= 0。 */
     if (len <= 0)
     {
-        prompt_notify_done(req, DRV_US673_PROMPT_DONE_FAILED);
+        prompt_notify_done(req);
         return;
     }
     /* 业务条件：req->owner_gen 非= play_owner_generation()。 */
     if (req->owner_gen != play_owner_generation())
     {
         joyinside_log_info(TAG, "Prompt canceled while loading: %s", req->path);
-        prompt_notify_done(req, DRV_US673_PROMPT_DONE_CANCELED);
+        prompt_notify_done(req);
         return;
     }
 
@@ -502,7 +476,7 @@ static void prompt_begin(const prompt_request_t *req)
     /* 业务条件：非us673_play_prompt_prepare(req->owner_gen, req->took_book, &resume_book)。 */
     if (!us673_play_prompt_prepare(req->owner_gen, req->took_book, &resume_book))
     {
-        prompt_notify_done(req, DRV_US673_PROMPT_DONE_CANCELED);
+        prompt_notify_done(req);
         return;
     }
     /* 业务条件：resume_book。 */
@@ -562,7 +536,7 @@ static void prompt_cancel_deferred(void)
         prompt_request_t req = s_prompt.deferred[s_prompt.deferred_head];
         s_prompt.deferred_head = (s_prompt.deferred_head + 1) % PROMPT_DEFERRED_MAX;
         s_prompt.deferred_count--;
-        prompt_notify_done(&req, DRV_US673_PROMPT_DONE_CANCELED);
+        prompt_notify_done(&req);
     }
     s_prompt.deferred_head = 0;
     s_prompt.deferred_tail = 0;
@@ -619,7 +593,7 @@ void us673_prompt_engine_request(const uint8_t *data, uint16_t len)
     /* 业务条件：非prompt_defer(req)。 */
     else if (!prompt_defer(req))
     {
-        prompt_notify_done(req, DRV_US673_PROMPT_DONE_CANCELED);
+        prompt_notify_done(req);
     }
 }
 
@@ -712,7 +686,7 @@ bool us673_prompt_on_tts_end(void)
     s_prompt.read = 0;
     us673_play_prompt_drained();
     /* 保持旧顺序：先结算通知，再启动后继或恢复。 */
-    prompt_notify_done(&s_prompt.request, DRV_US673_PROMPT_DONE_PLAYED);
+    prompt_notify_done(&s_prompt.request);
     /* 业务条件：非prompt_start_next()。 */
     if (!prompt_start_next())
     {
@@ -732,7 +706,7 @@ void us673_prompt_cancel_all(void)
     /* 业务条件：us673_prompt_active()。 */
     if (us673_prompt_active())
     {
-        prompt_notify_done(&s_prompt.request, DRV_US673_PROMPT_DONE_CANCELED);
+        prompt_notify_done(&s_prompt.request);
         prompt_stage_set(PST_IDLE);
     }
     prompt_cancel_deferred();
@@ -755,7 +729,7 @@ static void prompt_timeout_finish(const char *reason, bool reset_ring)
     s_prompt.read = 0;
     prompt_stage_set(PST_IDLE);
     /* 超时同样先结算通知，再启动后继或恢复。 */
-    prompt_notify_done(&s_prompt.request, DRV_US673_PROMPT_DONE_FAILED);
+    prompt_notify_done(&s_prompt.request);
     /* 业务条件：非prompt_start_next()。 */
     if (!prompt_start_next())
     {
