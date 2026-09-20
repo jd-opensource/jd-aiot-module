@@ -366,9 +366,6 @@ void us673_factory_apply(int mode)
     if (mode == FACTORY_LOOPBACK)
     {
         s_factory.tone = FACTORY_LOOPBACK;
-        memset(cfg, 0, sizeof(cfg));
-        memcpy(cfg, &pcm, 4);
-        memcpy(cfg + 4, &sr, 4);
         (void)cias_send(BYLE_CODEC_SET_ENC_TYPE, DEF_FILL, sizeof(cfg), cfg, NULL);
         (void)cias_send(BYLE_CODEC_SET_ENTER_WAKE_UP, DEF_FILL, 0, NULL, NULL);
         (void)cias_send(BYLE_CODEC_NET_PLAY_START_CODEC, DEF_FILL, 0, NULL, NULL);
