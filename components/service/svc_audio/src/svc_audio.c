@@ -568,23 +568,33 @@ static esp_err_t svc_audio_init(void *ctx)
     }
 
     xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
-    err = apply_speaker_locked();
+    bool startup_muted = !s_settings.audio_enabled || !s_settings.speaker_enabled; /* 启动时是否必须立即保持扬声器静音。 */
+    /* 持久化目标要求静音时立即同步US673，确保启动阶段不输出声音。 */
+    if (startup_muted)
+    {
+        err = drv_us673_set_speaker_muted(true);
+    }
+    /* 持久化目标允许播放时只同步音量，PA由首次实际播放负责开启，避免提前开启后放大DAC冷启动瞬态。 */
+    else
+    {
+        err = drv_us673_set_volume((uint8_t)s_settings.volume);
+    }
     /* 旧版US673会执行0x0119但不回包；启动时保留驱动和OTA能力，运行期写入仍要求应答。 */
     if (err == ESP_ERR_TIMEOUT)
     {
         joyinside_log_warn(TAG, "0x0119 response timeout; continuing for legacy US673 OTA");
         err = ESP_OK;
     }
-    /* 扬声器状态已确认或仅缺少旧固件应答时，继续恢复MIC有效状态。 */
+    /* 启动音量或静音状态已应用时，继续恢复MIC有效状态。 */
     if (err == ESP_OK)
     {
         err = apply_mic_locked();
     }
     xSemaphoreGive(s_settings_mutex);
-    /* US673未接受持久化音频状态时终止初始化，禁止状态假成功。 */
+    /* US673未接受启动音频状态时终止初始化，禁止状态假成功。 */
     if (err != ESP_OK)
     {
-        joyinside_log_err(TAG, "Init failed: speaker state not confirmed: %s", esp_err_to_name(err));
+        joyinside_log_err(TAG, "Init failed: startup audio state not applied: %s", esp_err_to_name(err));
         drv_us673_deinit();
         return err;
     }
