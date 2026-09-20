@@ -36,7 +36,7 @@ choice VENDOR_CHOICE
 		select SR_WN_WN9_NIHAODONGDONG_TTS2
 	
 	config VENDOR_HUIDA_TOILET
-		bool "huida vendor, product toilet wakeup word is nihaodongdong."
+		bool "huida vendor, product toilet, wakeup word is nihaodongdong."
 		select SR_WN_WN9_NIHAODONGDONG_TTS2
 	
 	config VENDOR_AILISHITE
@@ -54,6 +54,14 @@ choice VENDOR_CHOICE
 	
 	config VENDOR_LEISHI_FLOORLAMP
 		bool "leishi vendor, product floor lamp, wakeup word is nihaodongdong."
+		select SR_WN_WN9_NIHAODONGDONG_TTS2
+
+	config VENDOR_HUIPU_DESK_LAMP
+		bool "huipu vendor, product desk lamp, wakeup word is nihaodongdong"
+		select SR_WN_WN9_NIHAODONGDONG_TTS2
+
+	config VENDOR_MULINSEN_TRACK_SOCKET
+		bool "mulinsen vendor, product track socket, wakeup word is nihaodongdong"
 		select SR_WN_WN9_NIHAODONGDONG_TTS2
 
 endchoice

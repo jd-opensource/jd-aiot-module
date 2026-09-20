@@ -50,6 +50,7 @@ idf_component_register(
         "prox_wakeup/udp/prox_wakeup_udp.c"
         "prox_wakeup/udp/prox_wakeup_udp_dev.c"
         "prox_wakeup/mic/prox_wakeup_mic.c"
+        "prox_wakeup/rms_config/rms_config.c"
         "cron_alarm.c"
         "mp3_stream.c"
         ${_SRCS}
@@ -67,4 +68,5 @@ idf_component_register(
         "../third_party/images"
         "./prox_wakeup/mic/"
         "./prox_wakeup/udp/"
+        "./prox_wakeup/rms_config/"
 )

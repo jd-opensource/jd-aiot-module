@@ -68,6 +68,7 @@
 
 #include "joyinside_book.h"
 #include "prox_wakeup_udp.h"
+#include "rms_config.h"
 
 #include "joyinside_global.h"
 #include "cron_alarm.h"
@@ -905,7 +906,7 @@ static void read_init_info()
     get_info_by_key(JOYINSIDE_KV_VOICE_WAKEUP,
         (char *)&_global->voice_wakeup, sizeof(_global->voice_wakeup));
 
-    _global->nearby_wakeup = false;
+    _global->nearby_wakeup = rms_config_get_init_enable_state();
     get_info_by_key(JOYINSIDE_KV_NEAEBY_WAKEUP,
         (char *)&_global->nearby_wakeup, sizeof(_global->nearby_wakeup));
 

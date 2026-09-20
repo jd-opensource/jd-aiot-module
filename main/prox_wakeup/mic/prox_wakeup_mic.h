@@ -2,20 +2,9 @@
 #define PROX_WAKEUP_MIC_H
 
 #include <stdint.h>
+#include "rms_config.h"
 
 #define GET_FLOAT(n) (float)(n / 100.0f)
-
-enum {
-    RMS_FUNC_TYPE_LINEAR = 1,     //直线
-    RMS_FUNC_TYPE_PARABOLIC = 2,  //抛物线
-};
-
-typedef struct {
-    uint8_t fcun_type;
-    int32_t param1;
-    int32_t param2;
-    int32_t param3;
-} prox_wakeup_rms_params;
 
 /** Init of data of mic.
   * @param none

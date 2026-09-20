@@ -10,11 +10,6 @@
 #define PCM_FRAME_CNT (16)
 #define DET_PCM_FRAME_CNT (8)
 
-#define DEFAULT_FUNC_TYPE RMS_FUNC_TYPE_LINEAR
-#define DEFAULT_P1 (62000)
-#define DEFAULT_P2 (-52310) //-523.10
-#define DEFAULT_P3 (00)
-
 typedef struct 
 {
     float data[PCM_FRAME_CNT];
@@ -133,16 +128,18 @@ static void update_rmses(float rms1, float rms2)
 
 static void set_rms_params(void)
 {
-    prox_wake_mic_params.rms_params.fcun_type = DEFAULT_FUNC_TYPE;
-    prox_wake_mic_params.rms_params.param1 = DEFAULT_P1;
-    prox_wake_mic_params.rms_params.param2 = DEFAULT_P2;
-    prox_wake_mic_params.rms_params.param3 = DEFAULT_P3;
+    prox_wake_mic_params.rms_params = rms_params_used;
     
-    get_info_by_key(JOYINSIDE_KV_DEV_MIC_RMS, 
+    int err = get_info_by_key(JOYINSIDE_KV_DEV_MIC_RMS, 
         (char *)&(prox_wake_mic_params.rms_params),
         sizeof(prox_wake_mic_params.rms_params));
     
-    joyinside_log_info("Set rms params from kv, type:%d, p1:%0.2f, p2:%0.2f, p3:%0.2f\n", 
+    if (err != 0) {
+        rms_config_printf_vendor();
+    }
+    
+    joyinside_log_info("Set rms params from kv err:%d, type:%d, p1:%0.2f, p2:%0.2f, p3:%0.2f\n", 
+                        err,
                         prox_wake_mic_params.rms_params.fcun_type, prox_wake_mic_params.rms_params.param1 / 1.0, 
                         prox_wake_mic_params.rms_params.param2 / 100.0, prox_wake_mic_params.rms_params.param3 / 100.0);
     return;
