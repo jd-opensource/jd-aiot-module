@@ -104,7 +104,6 @@ typedef struct
     size_t           count;        /* 环形缓冲内字节数 */
     size_t           delivered;    /* 已交给 XMODEM 发送器的字节数，仅 RX 任务访问 */
     SemaphoreHandle_t lock;        /* 保护环形缓冲索引和计数 */
-    SemaphoreHandle_t data_sem;    /* 生产端通知消费端数据或状态变化 */
     SemaphoreHandle_t space_sem;   /* 消费端通知生产端空间已释放 */
     volatile bool     download_done; /* 下载任务是否已结束。 */
     volatile bool     download_ok;   /* 下载任务是否成功完成。 */
@@ -122,7 +121,6 @@ typedef struct
     bool              last_block_valid; /* 最近块副本是否可用于重发。 */
     mbedtls_md5_context md5_ctx; /* 流式下载的 MD5 上下文。 */
     bool              md5_init;  /* MD5 上下文是否已初始化。 */
-    TaskHandle_t      task;      /* 流式下载任务句柄。 */
 }
 mcu_stream_ctx_t;
 
@@ -144,8 +142,7 @@ static void stream_cancel(void)
     if (c)
     {
         c->abort = true;
-        /* 唤醒等待数据或空间的下载任务。 */
-        xSemaphoreGive(c->data_sem);
+        /* 唤醒可能正在等待环形缓冲空间的下载任务。 */
         xSemaphoreGive(c->space_sem);
     }
     xSemaphoreGive(s_stream_lock);
@@ -398,7 +395,6 @@ static int stream_recv_cb(void *param, unsigned char *buf, int len, int offset, 
         joyinside_log_info(TAG, "stream: download progress %u%% (%u/%u bytes)",
                            progress, downloaded, (unsigned)c->params.fireware_size);
     }
-    xSemaphoreGive(c->data_sem);   /* 通知消费端 */
     return 0;
 }
 
@@ -522,7 +518,6 @@ static void stream_download_task(void *arg)
     c->download_ok = (ret == 0);
     c->download_done = true;
     xSemaphoreGive(c->lock);
-    xSemaphoreGive(c->data_sem);   /* 通知消费端下载结束 */
 
     joyinside_log_info(TAG, "stream: download %s (%u bytes, crc32=0x%08X)",
              c->download_ok ? "done" : "failed", (unsigned)c->params.fireware_size,
@@ -574,7 +569,6 @@ static void stream_download_task(void *arg)
     }
     xSemaphoreGive(s_stream_lock);
     vSemaphoreDelete(c->lock);
-    vSemaphoreDelete(c->data_sem);
     vSemaphoreDelete(c->space_sem);
     app_mem_free(c->ring);
     app_mem_free(c);
@@ -705,11 +699,6 @@ static void stream_ctx_free(mcu_stream_ctx_t *c)
     {
         vSemaphoreDelete(c->lock);
     }
-    /* 数据信号量已创建时，释放该同步资源。 */
-    if (c->data_sem)
-    {
-        vSemaphoreDelete(c->data_sem);
-    }
     /* 空间信号量已创建时，释放该同步资源。 */
     if (c->space_sem)
     {
@@ -789,10 +778,9 @@ int iot_xmodem_ota_stream_start(void *user_data)
         c->ring_size = STREAM_RING_SIZE;
     }
     c->lock = xSemaphoreCreateMutex();
-    c->data_sem = xSemaphoreCreateBinary();
     c->space_sem = xSemaphoreCreateBinary();
-    /* 互斥锁、数据信号量或空间信号量任一创建失败时，释放上下文。 */
-    if (!c->lock || !c->data_sem || !c->space_sem)
+    /* 互斥锁或空间信号量创建失败时，释放上下文。 */
+    if (!c->lock || !c->space_sem)
     {
         joyinside_log_err(TAG, "stream_start: sem create failed");
         stream_ctx_free(c);
@@ -834,7 +822,7 @@ int iot_xmodem_ota_stream_start(void *user_data)
         .caps        = 0,
     };
     /* 下载任务创建失败时，撤销已发布会话并释放资源。 */
-    if (app_task_create(&spec, c, &c->task) != ESP_OK)
+    if (app_task_create(&spec, c, NULL) != ESP_OK)
     {
         joyinside_log_err(TAG, "stream_start: download task create failed");
         s_running = false;
@@ -876,7 +864,6 @@ int iot_xmodem_ota_stream_start(void *user_data)
         joyinside_log_err(TAG, "WRITE_OTA_START enqueue failed");
         s_running = false;
         c->abort = true;
-        xSemaphoreGive(c->data_sem);
         xSemaphoreGive(c->space_sem);
         return -1;
     }
