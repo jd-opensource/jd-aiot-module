@@ -569,7 +569,13 @@ static esp_err_t svc_audio_init(void *ctx)
 
     xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
     err = apply_speaker_locked();
-    /* 扬声器状态确认后再恢复MIC有效状态。 */
+    /* 旧版US673会执行0x0119但不回包；启动时保留驱动和OTA能力，运行期写入仍要求应答。 */
+    if (err == ESP_ERR_TIMEOUT)
+    {
+        joyinside_log_warn(TAG, "0x0119 response timeout; continuing for legacy US673 OTA");
+        err = ESP_OK;
+    }
+    /* 扬声器状态已确认或仅缺少旧固件应答时，继续恢复MIC有效状态。 */
     if (err == ESP_OK)
     {
         err = apply_mic_locked();
