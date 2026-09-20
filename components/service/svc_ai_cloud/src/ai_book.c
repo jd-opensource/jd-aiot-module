@@ -1333,43 +1333,6 @@ static int book_lazy_init(void)
 /* 对外接口 */
 
 /**
- * @brief 保存待播放章节参数。
- * @param id 书籍标识。
- * @param chapter_id 章节标识。
- * @param audio_url 章节音频地址。
- * @param include_tts 是否包含前导 TTS。
- * @param duration_s 章节总时长，单位秒。
- * @return 成功返回 ESP_OK，参数或初始化失败返回对应错误码。
- */
-esp_err_t
-ai_book_set_params(const char *id, const char *chapter_id, const char *audio_url, bool include_tts, int duration_s)
-{
-    /* 校验并原子更新待播放章节参数。 */
-    if (!id || !chapter_id || !audio_url)
-    {
-        joyinside_log_err(TAG, "set_params: id/chapter_id/audio_url required");
-        return ESP_ERR_INVALID_ARG;
-    }
-    /* 延迟初始化失败时拒绝缓存章节参数。 */
-    if (book_lazy_init() != 0)
-    {
-        return ESP_FAIL;
-    }
-
-    xSemaphoreTake(_b.lock, portMAX_DELAY);
-    app_mem_free(_b.id);
-    app_mem_free(_b.chapter_id);
-    app_mem_free(_b.url);
-    _b.id = book_strdup(id);
-    _b.chapter_id = book_strdup(chapter_id);
-    _b.url = book_strdup(audio_url);
-    _b.include_tts = include_tts;
-    _b.duration_s = duration_s > 0 ? duration_s : 0;
-    xSemaphoreGive(_b.lock);
-    return ESP_OK;
-}
-
-/**
  * @brief 在持锁状态下清除断点续播上下文。
  * @return 无返回值。
  */
@@ -1461,8 +1424,6 @@ esp_err_t ai_book_start(const char *id, const char *chapter_id, const char *audi
     _b.include_tts = include_tts;
     _b.duration_s = duration_s > 0 ? duration_s : 0;
     book_resume_ctx_clear_locked();
-    _b.start_off = 0;
-    _b.start_content_len = 0;
     _b.pending = true;
     _b.pending_tts_base_seq = _b.tts_audio_seq;
     xSemaphoreGive(_b.lock);
@@ -1476,48 +1437,6 @@ esp_err_t ai_book_start(const char *id, const char *chapter_id, const char *audi
     book_ping_rearm();
     xSemaphoreGive(_b.start_sem);
     joyinside_log_info(TAG, "start: params applied atomically + play armed");
-    return ESP_OK;
-}
-
-/**
- * @brief 使用已保存参数启动章节播放。
- * @return 成功返回 ESP_OK，状态或初始化失败返回对应错误码。
- */
-esp_err_t ai_book_play(void)
-{
-    /* 校验状态并武装当前章节播放。 */
-    if (drv_us673_is_ota_running())
-    {
-        return ESP_ERR_INVALID_STATE;
-    }
-    /* 延迟初始化失败时拒绝播放。 */
-    if (book_lazy_init() != 0)
-    {
-        return ESP_FAIL;
-    }
-    xSemaphoreTake(_b.lock, portMAX_DELAY);
-    /* 待播请求尚未消费时以后到请求覆盖。 */
-    if (_b.pending)
-    {
-        joyinside_log_warn(TAG, "new play supersedes a not-yet-started chapter");
-    }
-    book_resume_ctx_clear_locked(); /* 显式新章节使待续播上下文失效 */
-    _b.start_off = 0;
-    _b.start_content_len = 0;
-    _b.pending = true;
-    _b.pending_tts_base_seq = _b.tts_audio_seq;
-    /* 上一章节仍活动时请求其收尾。 */
-    if (_b.state != BOOK_IDLE)
-    {
-        _b.stop_req = true;
-        book_wake_waiter();
-    }
-    xSemaphoreGive(_b.lock);
-
-    _b.ping_fail = 0;
-    book_ping_rearm();
-    xSemaphoreGive(_b.start_sem);
-    joyinside_log_info(TAG, "play: armed + ping re-armed");
     return ESP_OK;
 }
 
