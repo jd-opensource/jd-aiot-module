@@ -62,28 +62,6 @@ typedef struct
     void *ctx;                                                                  /*!< 传给所有回调 */
 } drv_us673_config_t;
 
-typedef enum
-{
-    DRV_US673_PROMPT_DONE_PLAYED = 0,                                           /*!< 提示音播放完成 */
-    DRV_US673_PROMPT_DONE_FAILED,                                               /*!< 提示音播放失败 */
-    DRV_US673_PROMPT_DONE_CANCELED,                                             /*!< 提示音播放已取消 */
-} drv_us673_prompt_done_reason_t;
-
-/**
- * @brief 在提示音抢占前处理当前书流。
- * @param[in] ctx 调用方上下文指针。
- * @return true 表示操作成功；false 表示操作失败或请求被拒绝。
- */
-typedef bool (*drv_us673_prompt_takeover_cb_t)(void *ctx);
-/**
- * @brief 通知提示音批次的最终状态。
- * @param[in] took_book 是否抢占了有声书播放。
- * @param[in] reason 提示音结束原因。
- * @param[in] ctx 调用方上下文指针。
- * @return 无。
- */
-typedef void (*drv_us673_prompt_done_cb_t)(bool took_book, drv_us673_prompt_done_reason_t reason, void *ctx);
-
 /* 本地声学测试数据类型。 */
 typedef enum
 {
@@ -302,17 +280,6 @@ esp_err_t drv_us673_init(const drv_us673_config_t *config);
 void drv_us673_deinit(void);
 
 /* ── 提示音播放（最高优先级生产者）─────────────────────────────────────── */
-
-/**
- * @brief 注册提示音/书流仲裁回调。
- * @param[in] takeover 提示音抢占前回调；可为 NULL。
- * @param[in] done 提示音终态回调；可为 NULL。
- * @param[in] ctx 调用方上下文指针。
- * @return 无。
- */
-void drv_us673_set_prompt_callbacks(drv_us673_prompt_takeover_cb_t takeover,
-                                    drv_us673_prompt_done_cb_t done,
-                                    void *ctx);
 
 /**
  * @brief 将本地提示音加入播放队列，并抢占当前播放。
