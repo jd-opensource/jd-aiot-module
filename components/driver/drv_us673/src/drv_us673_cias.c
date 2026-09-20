@@ -112,82 +112,82 @@ static uint16_t cias_checksum(const uint8_t *data, uint16_t data_len)
 /**
  * @brief 返回 CIAS 命令字对应的可读名称。
  * @param[in] cmd CIAS 命令字。
- * @return 静态命令名称；未知命令返回 UNKNOWN/未知命令。
+ * @return 静态中文命令说明；未知命令返回 <未知命令>。
  */
 static const char *cias_command_name(uint16_t cmd)
 {
     switch (cmd)
     {
     case BYLE_CODEC_WAKE_UP:
-        return "WAKE_UP/收到唤醒包";
+        return "<收到唤醒包>";
     case BYLE_CODEC_VAD_END:
-        return "VAD_END/语音活动结束";
+        return "<语音活动结束>";
     case BYLE_CODEC_PCM_MIDDLE:
-        return "PCM_MIDDLE/上行音频数据";
+        return "<上行音频数据>";
     case BYLE_CODEC_PCM_FINISH:
-        return "PCM_FINISH/上行音频结束";
+        return "<上行音频结束>";
     case BYLE_CODEC_VAD_START:
-        return "VAD_START/语音活动开始";
+        return "<语音活动开始>";
     case BYLE_CODEC_EXIT_WAKE_UP:
-        return "EXIT_WAKE_UP/退出唤醒";
+        return "<退出唤醒>";
     case BYLE_CODEC_SET_ENTER_WAKE_UP:
-        return "ENTER_WAKE_UP/进入唤醒";
+        return "<进入唤醒>";
     case BYLE_CODEC_SET_AUDIO_VOLUME:
-        return "SET_AUDIO_VOLUME/设置音量";
+        return "<设置音量>";
     case BYLE_CODEC_SET_VOLUME_MUTE_STATE:
-        return "VOLUME_MUTE_STATE/扬声器静音状态";
+        return "<扬声器静音状态>";
     case BYLE_CODEC_SET_AUDIO_START_RECORD:
-        return "START_RECORD/开始录音";
+        return "<开始录音>";
     case BYLE_CODEC_SET_AUDIO_STOP_RECORD:
-        return "STOP_RECORD/停止录音";
+        return "<停止录音>";
     case BYLE_CODEC_SET_ENC_TYPE:
-        return "SET_ENC_TYPE/设置编码格式";
+        return "<设置编码格式>";
     case BYLE_CODEC_SET_DEC_TYPE:
-        return "SET_DEC_TYPE/设置解码格式";
+        return "<设置解码格式>";
     case BYLE_CODEC_SEND_ASR_TIMEOUT:
-        return "ASR_TIMEOUT/本地识别超时";
+        return "<本地识别超时>";
     case BYLE_CODEC_SET_WAKE_ENABLE:
-        return "SET_WAKE_ENABLE/设置唤醒开关";
+        return "<设置唤醒开关>";
     case BYLE_CODEC_SET_MIC_AEC_GAIN:
-        return "SET_MIC_AEC_GAIN/设置麦克风增益";
+        return "<设置麦克风增益>";
     case BYLE_CODEC_RECORD_PCM_DATA:
-        return "RECORD_PCM_DATA/录音数据";
+        return "<录音数据>";
     case BYLE_CODEC_NET_PLAY_START_CODEC:
-        return "PLAY_START/开始播放";
+        return "<开始播放>";
     case BYLE_CODEC_PLAY_DATA_GET:
-        return "PLAY_DATA_GET/请求播放数据";
+        return "<请求播放数据>";
     case BYLE_CODEC_PLAY_DATA_RECV:
-        return "PLAY_DATA_RECV/下发播放数据";
+        return "<下发播放数据>";
     case BYLE_CODEC_PLAY_DATA_END:
-        return "PLAY_DATA_END/播放数据结束";
+        return "<播放数据结束>";
     case BYLE_CODEC_PLAY_TTS_END:
-        return "PLAY_TTS_END/播放完成";
+        return "<播放完成>";
     case BYLE_CODEC_INTERRUPT_TTS_PLAY:
-        return "INTERRUPT_TTS_PLAY/中断播放";
+        return "<中断播放>";
     case BYLE_CODEC_CIAS_SEND_KEY_WORD:
-        return "KEY_WORD/本地命令词";
+        return "<本地命令词>";
     case BYLE_CODEC_CIAS_OTA_START:
-        return "OTA_START/开始升级";
+        return "<开始升级>";
     case BYLE_CODEC_OTA_DATA:
-        return "OTA_DATA/升级数据";
+        return "<升级数据>";
     case BYLE_CODEC_CIAS_OTA_SUCCESS:
-        return "OTA_SUCCESS/升级成功";
+        return "<升级成功>";
     case BYLE_CODEC_CIAS_FACTORY_TEST_ENG_THR_SET:
-        return "FACTORY_ENG_THR/芯片初始化上报";
+        return "<芯片初始化上报>";
     case BYLE_CODEC_CIAS_OTA_FAIL:
-        return "OTA_FAIL/升级失败";
+        return "<升级失败>";
     case BYLE_CODEC_CIAS_OTA_CHECKSUM_ERROR:
-        return "OTA_CHECKSUM_ERROR/升级校验失败";
+        return "<升级校验失败>";
     case BYLE_CODEC_OTA_DATA_OK:
-        return "OTA_DATA_OK/升级数据确认";
+        return "<升级数据确认>";
     case BYLE_CODEC_CIAS_OTA_DATA_FINISH:
-        return "OTA_DATA_FINISH/升级数据完成";
+        return "<升级数据完成>";
     case BYLE_CODEC_CIAS_GET_VERSION:
-        return "GET_VERSION/固件版本";
+        return "<固件版本>";
     case BYLE_CODEC_CIAS_AUDIO_SYS_READY:
-        return "AUDIO_SYS_READY/音频系统就绪";
+        return "<音频系统就绪>";
     default:
-        return "UNKNOWN/未知命令";
+        return "<未知命令>";
     }
 }
 
