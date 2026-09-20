@@ -21,7 +21,6 @@ typedef struct
 {
     int file_fd;                    /* 目标文件描述符。 */
     int file_size;                  /* 预期文件字节数。 */
-    int download_size;              /* 已下载字节数。 */
     mbedtls_md5_context md5_ctx;    /* MD5 计算上下文。 */
     bool md5_initialized;           /* MD5 上下文是否已初始化。 */
 } download_ctx_t;
@@ -73,7 +72,6 @@ static int download_recv_cb(void *param, unsigned char *buf, int len, int offset
     {
         mbedtls_md5_update(&ctx->md5_ctx, buf, len);
     }
-    ctx->download_size += len;
 
     /* 当前分片写入后的下载进度百分比。 */
     int progress = (offset + len) * 100 / content_length;
@@ -142,7 +140,6 @@ int file_download(const char *url, const char *file_path, int file_size, const c
         0
     };
     ctx.file_size = file_size;
-    ctx.download_size = 0;
 
     ctx.file_fd = open(file_path, O_CREAT | O_RDWR | O_TRUNC, S_IRUSR | S_IWUSR);
     /* 目标文件打开失败。 */
