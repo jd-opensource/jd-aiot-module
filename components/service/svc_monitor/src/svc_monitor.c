@@ -28,7 +28,6 @@ typedef struct
     uint32_t prev_idle_rt[NCORES]; /* 上次采样的各核心空闲运行计数，用于求差计算负载。 */
     uint32_t prev_total_rt;        /* 上次采样的总运行计数，与空闲计数同源同宽度。 */
     bool have_prev;                /* 是否已有上一窗口基线，首个周期前 CPU 显示“--”。 */
-    TaskHandle_t task;             /* 监控服务任务句柄。 */
     int64_t last_report_ms;        /* 上次输出时刻，单位为 esp_timer 毫秒。 */
     unsigned last_load[NCORES];    /* 上次输出的各核心负载，用于变化门控。 */
     int last_sram_free;            /* 上次输出的内部 RAM 空闲字节数。 */
@@ -193,7 +192,7 @@ static esp_err_t svc_monitor_init(void *ctx)
 /**
  * @brief 创建使用 PSRAM 栈的低优先级监控任务。
  *
- * @param[in,out] ctx 指向静态监控上下文，用于保存任务句柄。
+ * @param[in] ctx 指向静态监控上下文，作为监控任务入口参数。
  * @return 任务创建结果。
  */
 static esp_err_t svc_monitor_start(void *ctx)
@@ -209,7 +208,7 @@ static esp_err_t svc_monitor_start(void *ctx)
         .caps = MALLOC_CAP_SPIRAM, /* 使用 PSRAM 作为任务栈。 */
     };
 
-    return app_task_create(&spec, c, &c->task);
+    return app_task_create(&spec, c, NULL);
 }
 
 static const app_service_t s_service = /* 资源监控服务生命周期描述符。 */
