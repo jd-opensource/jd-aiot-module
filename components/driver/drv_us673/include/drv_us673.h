@@ -806,11 +806,6 @@ void us673_prompt_deinit(void);                                                 
  */
 bool us673_prompt_active(void);                                                 /*!< 查询提示音状态机是否占用播放器 */
 /**
- * @brief 查询提示音是否正在等待 0x020D。
- * @return true 表示条件成立；false 表示条件不成立。
- */
-bool us673_prompt_waiting_end(void);                                            /*!< 查询提示音是否正在等待 0x020D */
-/**
  * @brief 标记提示音结束后继续普通数据流。
  * @return 无。
  */
