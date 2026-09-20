@@ -325,6 +325,12 @@ static void e_interrupt_func(cJSON *eventData_obj)
 /** @brief 处理云端会话退出并执行本地收尾。 @param[in] eventData_obj 事件数据，当前未使用。 @return 无返回值。 */
 static void e_chat_exit_func(cJSON *eventData_obj)
 {
+    /* 已由静默超时或其他终态完成收尾时，丢弃迟到的云端退出事件，避免重复播放退出提示。 */
+    if (s_chat_exited)
+    {
+        return;
+    }
+
     /* 关闭下行门并通过统一入口结束会话。 */
     (void)eventData_obj;
     s_chat_exited = true;
