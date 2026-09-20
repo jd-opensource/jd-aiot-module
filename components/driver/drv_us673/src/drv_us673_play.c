@@ -497,20 +497,14 @@ static bool play_serve_get_locked(void)
     int req = CIAS_MAX_DATA_LEN; /* 单次 GET 允许发送的最大字节数 */
     int send_len = 0; /* 本次选定的数据帧长度 */
     bool send_end = false; /* 本次是否应发送结束帧 */
-    bool ring_data = false; /* 待发数据是否来自共享播放环 */
     /* PLAY_TEST 与云播放共用 US673 的 GET 拉取协议，但只消费本地 WAV PCM 环；
      * finish 仅置 tts_done，必须等环空后再发唯一 DATA_END。 */
     /* 条件：当前播放源为声学测试 PCM。 */
     if (s_play.state == PLAY_TEST)
     {
         send_len = play_ring_peek(s_play.send_scratch, req);
-        /* 条件：播放环中存在可发送的测试 PCM。 */
-        if (send_len > 0)
-        {
-            ring_data = true;
-        }
-        /* 条件一：测试数据已全部入队；条件二：尚未发送结束帧。 */
-        else if (s_play.stream.tts_done && !s_play.stream.end_sent)
+        /* 条件一：播放环为空；条件二：测试数据已全部入队；条件三：尚未发送结束帧。 */
+        if (send_len == 0 && s_play.stream.tts_done && !s_play.stream.end_sent)
         {
             send_end = true;
         }
@@ -524,19 +518,14 @@ static bool play_serve_get_locked(void)
             return false;
         }
         send_len = play_ring_peek(s_play.send_scratch, req);
-        /* 条件：播放环中存在可发送的云流或书流数据。 */
-        if (send_len > 0)
-        {
-            ring_data = true;
-        }
-        /* 否则若条件一：尚未发送结束帧；条件二：书流已到 EOF 或普通 TTS 已写完。 */
-        else if (!s_play.stream.end_sent &&
-                 (drv_us673_is_book() ? us673_book_eof() : s_play.stream.tts_done))
+        /* 条件一：播放环为空；条件二：尚未发送结束帧；条件三：书流已到 EOF 或普通 TTS 已写完。 */
+        if (send_len == 0 && !s_play.stream.end_sent &&
+            (drv_us673_is_book() ? us673_book_eof() : s_play.stream.tts_done))
         {
             send_end = true;
         }
-        /* 否则：当前既无可发数据，也不满足发送结束帧条件。 */
-        else
+        /* 播放环为空且尚未满足结束条件时登记书流欠载。 */
+        else if (send_len == 0)
         {
             us673_book_on_empty();
         }
@@ -549,16 +538,12 @@ static bool play_serve_get_locked(void)
         /* 条件：选定的数据帧成功进入 CIAS TX 队列。 */
         if (cias_send(BYLE_CODEC_PLAY_DATA_RECV, MP3_FILL, send_len, s_play.send_scratch, NULL))
         {
-            /* 条件：本帧数据来自共享播放环，需要提交读游标和统计。 */
-            if (ring_data)
+            play_ring_drop(send_len);
+            s_play.stat.out += send_len;
+            /* 条件：云端或书流发送成功，需要推进有声书发送统计。 */
+            if (s_play.state == PLAY_CLOUD)
             {
-                play_ring_drop(send_len);
-                s_play.stat.out += send_len;
-                /* 条件：云端或书流发送成功，需要推进有声书发送统计。 */
-                if (s_play.state == PLAY_CLOUD)
-                {
-                    us673_book_on_data_sent();
-                }
+                us673_book_on_data_sent();
             }
             s_play.stream.parked_get = false;
             served = true;
