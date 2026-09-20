@@ -1,5 +1,5 @@
 /*
- * 对话静默超时看门狗。WS 任务调用 tick() 按持久化时长重置窗口；到期后定时器
+ * 对话静默超时看门狗。WS 任务调用 tick() 按 Flash 中保存的时长重置窗口；到期后定时器
  * 唤醒工作任务，在 US673 排空期间重新调度，并强制结束卡住的会话。
  */
 
@@ -166,13 +166,13 @@ esp_err_t ai_chat_timer_init(ai_chat_timer_timeout_cb_t on_timeout)
   }
 
   int silence_sec = AI_CHAT_SILENCE_DEFAULT_SEC; /* 接收兼容既有NVS格式的静默秒数临时值。 */
-  /* 持久化值存在且处于支持范围时恢复该值。 */
-  if (dev_info_get(KV_PERSISTENT_DIALOGUE, (char *)&silence_sec, sizeof(silence_sec)) == ESP_OK &&
+  /* 从 Flash 读到的值处于支持范围时使用该值。 */
+  if (dev_info_get(KV_DIALOGUE_SILENCE_SECONDS, (char *)&silence_sec, sizeof(silence_sec)) == ESP_OK &&
       silence_sec >= AI_CHAT_SILENCE_MIN_SEC && silence_sec <= AI_CHAT_SILENCE_MAX_SEC)
   {
     s_silence_sec = (uint16_t)silence_sec;
   }
-  /* 持久化值缺失或越界时使用默认时长。 */
+  /* Flash 中没有该设置或读到的值越界时使用默认时长。 */
   else
   {
     s_silence_sec = AI_CHAT_SILENCE_DEFAULT_SEC;
@@ -239,9 +239,9 @@ void ai_chat_timer_tick(void)
 }
 
 /**
- * @brief 设置并持久化对话连续静默秒数。
+ * @brief 设置对话连续静默秒数并写入 Flash。
  * @param[in] seconds 静默秒数，范围1～3600。
- * @return ESP_OK表示成功；其他值表示参数或持久化失败。
+ * @return ESP_OK表示成功；其他值表示参数错误或写入 Flash 失败。
  */
 esp_err_t ai_chat_timer_set_silence_seconds(uint16_t seconds)
 {
@@ -252,10 +252,10 @@ esp_err_t ai_chat_timer_set_silence_seconds(uint16_t seconds)
   }
 
   int stored_seconds = seconds; /* 与既有固件保持兼容的四字节NVS值。 */
-  esp_err_t err = dev_info_set(KV_PERSISTENT_DIALOGUE,
+  esp_err_t err = dev_info_set(KV_DIALOGUE_SILENCE_SECONDS,
                                &stored_seconds,
-                               sizeof(stored_seconds)); /* 静默时长持久化结果。 */
-  /* 持久化成功后更新运行态，下一次tick按新值计时。 */
+                               sizeof(stored_seconds)); /* 静默时长写入 Flash 的结果。 */
+  /* 写入 Flash 成功后更新运行态，下一次tick按新值计时。 */
   if (err == ESP_OK)
   {
     s_silence_sec = seconds;

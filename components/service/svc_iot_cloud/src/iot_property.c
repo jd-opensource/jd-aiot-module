@@ -209,9 +209,9 @@ static void local_property_notify(void *client, const char *did)
 
     infos[12].did = did;
     infos[12].siid = AC_SRV_JOYINSIDE;
-    infos[12].piid = AC_PIID_PERSISTENT_DIALOGUE;
+    infos[12].piid = AC_PIID_CONTINUOUS_DIALOGUE;
     vals[12].type = XIOT_PROPERTY_TYPE_UINT16;
-    vals[12].u = ai_cloud_get_persistent_dialogue();
+    vals[12].u = ai_cloud_get_silence_seconds();
 
     infos[13].did = did;
     infos[13].siid = AC_SRV_JOYINSIDE;

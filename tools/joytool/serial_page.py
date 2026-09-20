@@ -288,7 +288,7 @@ _CRC16_XMODEM_TABLE = tuple(_CRC16_XMODEM_TABLE)
 
 def app_dir():
     """程序所在目录: 源码运行=脚本目录; PyInstaller 打包后=exe 所在目录。
-    这样打包成 exe 后, logs/ 与 commands.json 都落在 exe 旁边(可编辑、持久),
+    这样打包成 exe 后, logs/ 与 commands.json 都保存到 exe 旁边(可编辑、退出后仍保留),
     而不是 onefile 的临时解包目录(退出即丢)。"""
     if getattr(sys, "frozen", False):
         return os.path.dirname(sys.executable)
@@ -3231,7 +3231,7 @@ class SerialPage(tk.Frame):
             self._emit_monitor(f"!! 导入 ini 失败: {e}")
 
     # ================================================================ 产测
-    # ---- 配置持久化 (factory_config.json, 独立于 commands.json) ----
+    # ---- 产测配置文件读写 (factory_config.json, 独立于 commands.json) ----
     def _factory_cfg_file(self):
         return os.path.join(app_dir(), "factory_config.json")
 

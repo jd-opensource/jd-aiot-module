@@ -98,7 +98,7 @@ static int public_config_cb(unsigned char *response, int len, void *user)
         goto done;
     }
 
-    /* 接入点地址持久化失败。 */
+    /* 接入点地址写入 Flash 失败。 */
     if (dev_info_set(KV_ACCESS_POINT_URL, ap->valuestring, (int)strlen(ap->valuestring) + 1) != ESP_OK)
     {
         joyinside_log_err(TAG, "Save accesspoint url failed");
@@ -132,7 +132,7 @@ done:
 }
 
 /**
- * @brief 校验证书响应并持久化设备证书材料。
+ * @brief 校验证书响应并将设备证书材料写入 Flash。
  * @param[in] response 设备证书响应数据。
  * @param[in] len 响应数据长度。
  * @param[in] user 未使用的用户参数。
@@ -169,12 +169,12 @@ static int dev_cert_cb(unsigned char *response, int len, void *user)
         goto done;
     }
 
-    /* 设备标识、证书或私钥任一持久化失败。 */
+    /* 设备标识、证书或私钥任一写入 Flash 失败。 */
     if (dev_info_set(KV_DEV_DID, did->valuestring, (int)strlen(did->valuestring) + 1) != ESP_OK ||
         dev_info_set(KV_DEV_CERT, cert->valuestring, (int)strlen(cert->valuestring) + 1) != ESP_OK ||
         dev_info_set(KV_DEV_PRIVATE_KEY, key->valuestring, (int)strlen(key->valuestring) + 1) != ESP_OK)
     {
-        joyinside_log_err(TAG, "Persist device cert material failed");
+        joyinside_log_err(TAG, "Write device cert material to Flash failed");
         goto done;
     }
     joyinside_log_info(TAG, "Device certificate activated");

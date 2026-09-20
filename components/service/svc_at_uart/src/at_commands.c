@@ -218,7 +218,7 @@ static void handle_read_pid(const uint8_t *payload, uint16_t len)
     memcpy(p, &pid, sizeof(pid));
     p += sizeof(pid);
 
-    /** 暂存持久化的 AppID 文本。 */
+    /** 暂存从 Flash 读取的 AppID 文本。 */
     char appid_str[32] =
     {
         0
@@ -329,7 +329,7 @@ static esp_err_t identity_write_if_changed(const char *key,
 }
 
 /**
- * @brief 解析并持久化设备身份信息。
+ * @brief 解析设备身份信息并写入 Flash。
  *
  * @param payload 设备身份协议载荷。
  * @param len 设备身份协议载荷长度。
@@ -430,7 +430,7 @@ static void handle_write_pid(const uint8_t *payload, uint16_t len)
     joyinside_log_info(TAG, "Write PID: pid=%u appid=%u feature=%u model=%u",
                        (unsigned)pid, (unsigned)appid, (unsigned)feature_ver, (unsigned)model_id);
 
-    /** 暂存待持久化的 AppID 文本。 */
+    /** 暂存待写入 Flash 的 AppID 文本。 */
     char appid_str[32] =
     {
         0
@@ -451,7 +451,7 @@ static void handle_write_pid(const uint8_t *payload, uint16_t len)
                                   &identity_changed) != ESP_OK ||
         identity_write_if_changed(KV_DEV_MODEL_ID, &model_id, sizeof(model_id), &identity_changed) != ESP_OK)
     {
-        joyinside_log_err(TAG, "Write PID failed: persisting identity keys");
+        joyinside_log_err(TAG, "Write PID failed: write identity keys to flash");
         status = AT_STATUS_FAIL;
     }
 
@@ -529,7 +529,7 @@ static void handle_sleep(const uint8_t *payload, uint16_t len)
 }
 
 /**
- * @brief 读取并返回持久化音量。
+ * @brief 读取并返回 Flash 中保存的音量。
  *
  * @param payload 请求载荷，本命令不使用。
  * @param len 请求载荷长度，本命令不使用。
@@ -604,7 +604,7 @@ static void handle_tone_get(const uint8_t *payload, uint16_t len)
 }
 
 /**
- * @brief 确认暂未持久化的音色设置请求。
+ * @brief 确认尚未写入 Flash 的音色设置请求。
  *
  * @param payload 音色设置载荷，当前未使用。
  * @param len 音色设置载荷长度，当前未使用。
@@ -617,7 +617,7 @@ static void handle_tone_set(const uint8_t *payload, uint16_t len)
     /** 保存音色设置命令的成功响应状态。 */
     uint8_t status = AT_STATUS_OK;
     drv_at_uart_raw_send(AT_CMD_TONE_SET_RSP, &status, 1);
-    joyinside_log_info(TAG, "Tone set: accepted (tone persistence not yet implemented)");
+    joyinside_log_info(TAG, "Tone set: accepted (write tone to flash not implemented)");
 }
 
 /**

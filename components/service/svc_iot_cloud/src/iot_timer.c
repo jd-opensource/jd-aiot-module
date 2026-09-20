@@ -46,11 +46,11 @@ typedef struct
     bool     is_countdown;  /* 是否为倒计时槽位。 */
 } iot_timer_prop_t;
 
-/* 持久化定时器槽位表。 */
+/* 需要写入 Flash 的定时器槽位表。 */
 static iot_timer_prop_t  s_timers[IOT_TIMER_MAX];
 /* 工作任务的到期列表暂存区；单任务使用，无需加锁。 */
 static iot_timer_prop_t  s_due[IOT_TIMER_MAX];
-/* 保护定时器表读写与持久化。 */
+/* 保护定时器表读写与 Flash 写入操作。 */
 static SemaphoreHandle_t s_lock;
 /* 调度任务句柄，用于唤醒重算期限。 */
 static TaskHandle_t      s_worker;
@@ -79,26 +79,26 @@ static int slot_for_piid(uint32_t piid)
 }
 
 /**
- * @brief 持锁保存完整定时器表。
+ * @brief 持锁将完整定时器表写入 Flash。
  * @return 无。
  */
-static void persist_locked(void)
+static void write_flash_locked(void)
 {
     /* 持锁保存完整定时器表。 */
-    /* 持久化失败时记录错误并保留内存状态。 */
+    /* 写入 Flash 失败时记录错误并保留内存状态。 */
     if (dev_info_set(KV_TIMER_CONFIG, s_timers, sizeof(s_timers)) != ESP_OK)
     {
-        joyinside_log_err(TAG, "Failed to persist timer table");
+        joyinside_log_err(TAG, "Failed to write timer table to Flash");
     }
 }
 
 /**
- * @brief 从持久化存储恢复定时器表。
+ * @brief 从 Flash 读取定时器表。
  * @return 无。
  */
 static void load_from_kv(void)
 {
-    /* 从持久化存储恢复定时器表。 */
+    /* 从 Flash 读取定时器表。 */
     /* 读取失败时清空全部槽位并使用默认状态。 */
     if (dev_info_get(KV_TIMER_CONFIG, (char *)s_timers, sizeof(s_timers)) != ESP_OK)
     {
@@ -318,10 +318,10 @@ static void timer_worker(void *arg)
                 next = s_timers[i].timestamp_sec;
             }
         }
-        /* 存在已消费槽位时持久化失效状态。 */
+        /* 存在已消费槽位时将失效状态写入 Flash。 */
         if (due_cnt > 0)
         {
-            persist_locked();
+            write_flash_locked();
         }
         xSemaphoreGive(s_lock);
 
@@ -407,7 +407,7 @@ esp_err_t iot_timer_init(void)
 }
 
 /**
- * @brief 设置并持久化一个定时器槽位。
+ * @brief 设置一个定时器槽位并写入 Flash。
  * @param[in] piid 定时器属性标识。
  * @param[in] timestamp 触发时间戳秒。
  * @param[in] countdown_sec 倒计时秒数。
@@ -442,7 +442,7 @@ int device_set_timer(uint32_t piid, uint32_t timestamp, uint32_t countdown_sec, 
     s_timers[slot].valid         = valid;
     s_timers[slot].piid          = piid;
     s_timers[slot].timer_id      = (uint32_t)slot;
-    persist_locked();
+    write_flash_locked();
     xSemaphoreGive(s_lock);
 
     joyinside_log_info(TAG, "Set timer slot=%d piid=%u ts=%u valid=%d", slot, (unsigned)piid, (unsigned)timestamp, (int)valid);

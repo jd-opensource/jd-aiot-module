@@ -1,5 +1,5 @@
 /*
- * AI 云端鉴权：依次执行签名、getToken、注册以配置 botid，并持久化到 NVS。
+ * AI 云端鉴权：依次执行签名、getToken、注册以配置 botid，并写入 Flash。
  * HTTPS 调用会阻塞，须由服务任务执行。
  */
 

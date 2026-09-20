@@ -336,11 +336,11 @@ static void handle_set_dialogue_mode(const uint8_t *payload, uint16_t len)
                           (unsigned)mode);
         rsp = FACTORY_STATUS_FAIL;
     }
-    /* 模式合法时通过音频状态所有者执行并持久化切换。 */
+    /* 模式合法时通过音频状态所有者执行切换并写入 Flash。 */
     else
     {
         esp_err_t err = svc_audio_set_full_duplex(mode != 0); /* 对话模式切换结果。 */
-        /* 持久化或驱动应用失败时向产测工具返回失败。 */
+        /* 写入 Flash 或驱动应用失败时向产测工具返回失败。 */
         if (err != ESP_OK)
         {
             joyinside_log_err(TAG, "Set dialogue mode failed: %s", esp_err_to_name(err));

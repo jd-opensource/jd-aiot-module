@@ -16,7 +16,7 @@ extern "C"
 #endif
 
 /**
- * @brief 统一限制、持久化并发布设备音量。
+ * @brief 限制设备音量、写入 Flash 并发布变更。
  * @param requested_volume 请求设置的原始音量。
  * @param applied_volume 非空时接收限制到 10～100 后的最终音量。
  * @return 成功、服务未初始化、存储错误或事件投递错误。
@@ -32,7 +32,7 @@ int svc_audio_get_volume(void);
 /**
  * @brief 设置音频总使能；关闭时MIC与扬声器均不可用，开启时恢复各自独立偏好。
  * @param[in] enabled true表示总使能开启，false表示全部禁用。
- * @return ESP_OK表示硬件与持久化均成功；其他值表示设置失败。
+ * @return ESP_OK表示硬件应用与 Flash 写入均成功；其他值表示设置失败。
  */
 esp_err_t svc_audio_set_enabled(bool enabled);
 
@@ -45,7 +45,7 @@ bool svc_audio_is_enabled(void);
 /**
  * @brief 设置扬声器独立静音偏好。
  * @param[in] muted true表示静音，false表示解除静音。
- * @return ESP_OK表示US673确认并完成持久化；其他值表示失败。
+ * @return ESP_OK表示US673确认并完成写入 Flash；其他值表示失败。
  */
 esp_err_t svc_audio_set_speaker_muted(bool muted);
 
@@ -58,7 +58,7 @@ bool svc_audio_is_speaker_muted(void);
 /**
  * @brief 设置MIC独立静音偏好。
  * @param[in] muted true表示静音，false表示解除静音。
- * @return ESP_OK表示状态已应用并持久化；其他值表示失败。
+ * @return ESP_OK表示状态已应用并写入 Flash；其他值表示失败。
  */
 esp_err_t svc_audio_set_mic_muted(bool muted);
 
@@ -69,9 +69,9 @@ esp_err_t svc_audio_set_mic_muted(bool muted);
 bool svc_audio_is_mic_muted(void);
 
 /**
- * @brief 设置并持久化全双工对话模式。
+ * @brief 设置全双工对话模式并写入 Flash。
  * @param[in] enabled true表示全双工多轮，false表示单轮。
- * @return ESP_OK表示成功；其他值表示持久化失败。
+ * @return ESP_OK表示成功；其他值表示写入 Flash 失败。
  */
 esp_err_t svc_audio_set_full_duplex(bool enabled);
 

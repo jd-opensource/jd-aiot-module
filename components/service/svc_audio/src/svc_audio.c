@@ -30,7 +30,7 @@ static struct
     bool full_duplex;     /* 全双工多轮对话模式。 */
 } s_settings;
 
-/* 串行化音频策略读取、持久化与硬件应用。 */
+/* 串行化音频策略读取、写入 Flash 与硬件应用。 */
 static SemaphoreHandle_t s_settings_mutex;
 /* 提供音频策略互斥量的静态存储。 */
 static StaticSemaphore_t s_settings_mutex_storage;
@@ -312,7 +312,7 @@ static esp_err_t apply_startup_audio_locked(void)
 }
 
 /**
- * @brief 限制、持久化并发布设备音量。
+ * @brief 限制设备音量、写入 Flash 并发布变更。
  * @param requested_volume 请求设置的原始音量。
  * @param applied_volume 非空时接收限制后的最终音量。
  * @return ESP_OK 成功，其他值表示服务未初始化、存储或事件投递失败。
@@ -326,9 +326,9 @@ esp_err_t svc_audio_set_volume(int requested_volume, int *applied_volume)
     {
         return ESP_ERR_INVALID_STATE;
     }
-    int previous = s_settings.volume; /* 持久化失败时用于恢复硬件的原目标音量。 */
+    int previous = s_settings.volume; /* 写入 Flash 失败时用于恢复硬件的原目标音量。 */
     bool output_enabled = s_settings.audio_enabled && s_settings.speaker_enabled; /* 当前是否需要同步硬件音量。 */
-    esp_err_t err = ESP_OK; /* 本次音量硬件应用与持久化结果。 */
+    esp_err_t err = ESP_OK; /* 本次音量硬件应用和 Flash 写入结果。 */
     /* 扬声器当前有效时先确认音量控制帧已进入CIAS队列。 */
     if (output_enabled)
     {
@@ -339,12 +339,12 @@ esp_err_t svc_audio_set_volume(int requested_volume, int *applied_volume)
     {
         err = dev_info_set(KV_DEV_VOL, &volume, sizeof(volume));
     }
-    /* 硬件和持久化均成功时提交唯一策略状态。 */
+    /* 硬件应用和 Flash 写入均成功时提交唯一策略状态。 */
     if (err == ESP_OK)
     {
         s_settings.volume = volume;
     }
-    /* 持久化失败且硬件已更新时尽力恢复旧音量。 */
+    /* 写入 Flash 失败且硬件已更新时尽力恢复旧音量。 */
     else if (output_enabled)
     {
         (void)drv_us673_set_volume((uint8_t)previous);
@@ -394,7 +394,7 @@ int svc_audio_get_volume(void)
 /**
  * @brief 设置音频总使能并原子恢复MIC与扬声器独立偏好。
  * @param[in] enabled true表示总使能开启，false表示全部禁用。
- * @return ESP_OK表示硬件与持久化均成功；其他值表示失败。
+ * @return ESP_OK表示硬件应用与 Flash 写入均成功；其他值表示失败。
  */
 esp_err_t svc_audio_set_enabled(bool enabled)
 {
@@ -411,12 +411,12 @@ esp_err_t svc_audio_set_enabled(bool enabled)
     {
         err = apply_mic_locked();
     }
-    /* 两路硬件状态均已接受时持久化总开关。 */
+    /* 两路硬件状态均已接受时将总开关写入 Flash。 */
     if (err == ESP_OK)
     {
         err = dev_info_set(KV_AUDIO_ENABLE, &enabled, sizeof(enabled));
     }
-    /* 硬件或持久化失败时恢复原状态，避免目标状态与NVS分裂。 */
+    /* 硬件或写入 Flash 失败时恢复原状态，避免目标状态与NVS分裂。 */
     if (err != ESP_OK)
     {
         s_settings.audio_enabled = previous;
@@ -447,7 +447,7 @@ bool svc_audio_is_enabled(void)
 /**
  * @brief 设置扬声器独立静音偏好并等待US673确认。
  * @param[in] muted true表示静音，false表示解除静音。
- * @return ESP_OK表示成功；其他值表示硬件或持久化失败。
+ * @return ESP_OK表示成功；其他值表示硬件或写入 Flash 失败。
  */
 esp_err_t svc_audio_set_speaker_muted(bool muted)
 {
@@ -460,12 +460,12 @@ esp_err_t svc_audio_set_speaker_muted(bool muted)
     bool enabled = !muted; /* 与既有NVS兼容的扬声器使能值。 */
     s_settings.speaker_enabled = enabled;
     esp_err_t err = apply_speaker_locked(); /* 扬声器最终静音状态应用结果。 */
-    /* US673已确认时持久化独立使能偏好。 */
+    /* US673已确认时将独立使能偏好写入 Flash。 */
     if (err == ESP_OK)
     {
         err = dev_info_set(KV_SPEAKER_ENABLE, &enabled, sizeof(enabled));
     }
-    /* 应用或持久化失败时恢复原偏好和硬件状态。 */
+    /* 应用或写入 Flash 失败时恢复原偏好和硬件状态。 */
     if (err != ESP_OK)
     {
         s_settings.speaker_enabled = previous;
@@ -495,7 +495,7 @@ bool svc_audio_is_speaker_muted(void)
 /**
  * @brief 设置MIC独立静音偏好。
  * @param[in] muted true表示静音，false表示解除静音。
- * @return ESP_OK表示成功；其他值表示持久化失败。
+ * @return ESP_OK表示成功；其他值表示写入 Flash 失败。
  */
 esp_err_t svc_audio_set_mic_muted(bool muted)
 {
@@ -504,16 +504,16 @@ esp_err_t svc_audio_set_mic_muted(bool muted)
     {
         return ESP_ERR_INVALID_STATE;
     }
-    bool previous = s_settings.mic_enabled; /* 持久化失败时恢复的原MIC偏好。 */
+    bool previous = s_settings.mic_enabled; /* 写入 Flash 失败时恢复的原MIC偏好。 */
     bool enabled = !muted; /* 与既有NVS兼容的MIC使能值。 */
     s_settings.mic_enabled = enabled;
     esp_err_t err = apply_mic_locked(); /* MIC有效状态下发结果。 */
-    /* 控制帧已进入CIAS队列时持久化MIC偏好。 */
+    /* 控制帧已进入CIAS队列时将 MIC 偏好写入 Flash。 */
     if (err == ESP_OK)
     {
         err = dev_info_set(KV_MIC_ENABLE, &enabled, sizeof(enabled));
     }
-    /* 应用或持久化失败时恢复原偏好和硬件状态。 */
+    /* 应用或写入 Flash 失败时恢复原偏好和硬件状态。 */
     if (err != ESP_OK)
     {
         s_settings.mic_enabled = previous;
@@ -541,9 +541,9 @@ bool svc_audio_is_mic_muted(void)
 }
 
 /**
- * @brief 设置并持久化全双工对话模式。
+ * @brief 设置全双工对话模式并写入 Flash。
  * @param[in] enabled true表示全双工多轮，false表示单轮。
- * @return ESP_OK表示成功；其他值表示持久化失败。
+ * @return ESP_OK表示成功；其他值表示写入 Flash 失败。
  */
 esp_err_t svc_audio_set_full_duplex(bool enabled)
 {
@@ -552,8 +552,8 @@ esp_err_t svc_audio_set_full_duplex(bool enabled)
     {
         return ESP_ERR_INVALID_STATE;
     }
-    esp_err_t err = dev_info_set(KV_FULL_DUPLEX, &enabled, sizeof(enabled)); /* 对话模式持久化结果。 */
-    /* 持久化成功时更新唯一状态并同步US673驱动。 */
+    esp_err_t err = dev_info_set(KV_FULL_DUPLEX, &enabled, sizeof(enabled)); /* 对话模式写入 Flash 结果。 */
+    /* 成功写入 Flash 后更新唯一状态并同步US673驱动。 */
     if (err == ESP_OK)
     {
         s_settings.full_duplex = enabled;

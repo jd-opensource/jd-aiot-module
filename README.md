@@ -190,7 +190,7 @@ idf.py -p <PORT> flash monitor
 
 | 分区 | 类型 | 偏移 | 大小 | 用途 |
 | --- | --- | ---: | ---: | --- |
-| `nvs` | Data / NVS | `0x9000` | 80 KB | 设备配置与持久化数据 |
+| `nvs` | Data / NVS | `0x9000` | 80 KB | Flash 中保存的设备配置数据 |
 | `otadata` | Data / OTA | `0x1D000` | 8 KB | OTA 启动信息 |
 | `phy_init` | Data / PHY | `0x1F000` | 4 KB | 射频初始化数据 |
 | `ota_0` | App / OTA | `0x20000` | 4 MB | 应用分区 A |

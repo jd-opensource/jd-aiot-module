@@ -27,7 +27,7 @@
 static const char *TAG = "ai_auth"; /* 鉴权模块日志标签。 */
 
 /**
- * @brief 解析设备注册响应并持久化 botid。
+ * @brief 解析设备注册响应并将 botid 写入 Flash。
  * @param[in] param 未使用的回调上下文。
  * @param[in] buf 服务端响应缓冲区。
  * @param[in] len 响应数据长度。
@@ -72,8 +72,8 @@ static int request_botid_cb(void *param, unsigned char *buf, int len, int offset
     ret = -1;
     goto out;
   }
-  /* 持久化 botid，并释放 JSON 对象。 */
-  /* botid 持久化失败时返回注册失败。 */
+  /* 将 botid 写入 Flash，并释放 JSON 对象。 */
+  /* botid 写入 Flash 失败时返回注册失败。 */
   if (dev_info_set(KV_JOYINSIDE_BOTID, data->valuestring, (int)strlen(data->valuestring)) != ESP_OK)
   {
     joyinside_log_warn(TAG, "Save botid failed");
@@ -279,7 +279,7 @@ static int request_botid(char *access_key_id, char *access_key_secret, const cha
 }
 
 /**
- * @brief 确保设备已取得并持久化 botid。
+ * @brief 确保设备已取得 botid 并写入 Flash。
  * @return 已存在或配置成功返回 ESP_OK；身份缺失返回 ESP_ERR_INVALID_STATE；配置失败返回 ESP_FAIL。
  */
 esp_err_t ai_auth_ensure_botid(void)

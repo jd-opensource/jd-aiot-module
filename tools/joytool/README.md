@@ -36,7 +36,7 @@ build_exe.bat
 ```
 
 - 只在打包机器上需要 Python + 依赖；生成的 `JOYTOOL.exe` 自带运行时，可在无 Python 环境的电脑直接双击运行。
-- 首次运行会在 exe 旁自动生成 `commands.json`（可编辑持久）、`logs\`、`credentials.json`。
+- 首次运行会在 exe 旁自动生成 `commands.json`（可编辑，退出后仍保留）、`logs\`、`credentials.json`。
 
 ## 性能
 

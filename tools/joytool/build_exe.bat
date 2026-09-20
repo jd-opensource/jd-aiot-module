@@ -43,8 +43,8 @@ echo.
 echo [3/3] Done. Standalone app: %~dp0dist\JOYTOOL.exe
 echo.
 echo   Distribute a SINGLE exe: just send dist\JOYTOOL.exe.
-echo   On first run it auto-creates commands.json next to itself (editable,
-echo   persistent); logs\ and credentials.json are also created next to the exe.
+echo   On first run it saves an editable commands.json next to the exe.
+echo   logs\ and credentials.json are also saved there.
 echo   Note: Build/Flash/Factory buttons need a local ESP-IDF environment; on a
 echo   PC without IDF only log viewing / serial send-receive / JOYINSIDE work.
 echo   Intermediate files are in build_pyi\ and can be deleted.

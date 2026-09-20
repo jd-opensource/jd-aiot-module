@@ -994,7 +994,7 @@ static void on_read_ota_start(uint16_t action_id, const uint8_t *payload, uint16
         return;
     }
 
-    /* 持久化 MCU OTA 参数读取失败时，无法发送本地镜像。 */
+    /* 从 Flash 读取 MCU OTA 参数失败时，无法发送本地镜像。 */
     if (dev_info_get(KV_MCU_OTA_PARAMS, (char *)param, sizeof(*param)) != ESP_OK)
     {
         joyinside_log_err(TAG, "READ_OTA_START: no stored MCU OTA params");

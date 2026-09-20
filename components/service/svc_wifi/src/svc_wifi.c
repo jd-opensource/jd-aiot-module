@@ -151,7 +151,7 @@ static void on_iot_cloud_connected(const app_event_t *evt, void *ctx)
 }
 
 /**
- * @brief 使用持久化凭据响应 Wi-Fi 连接请求。
+ * @brief 使用 Flash 中保存的凭据响应 Wi-Fi 连接请求。
  *
  * @param evt Wi-Fi 连接启动事件，本回调无需读取事件数据。
  * @param ctx 订阅回调上下文，本回调不使用。
@@ -173,12 +173,12 @@ static void on_connect_start(const app_event_t *evt, void *ctx)
         return;
     }
 
-    /* 保存持久化的 Wi-Fi 网络名称。 */
+    /* 保存从 Flash 读取的 Wi-Fi 网络名称。 */
     char ssid[32] =
     {
         0
     };
-    /* 保存持久化的 Wi-Fi 接入密码。 */
+    /* 保存从 Flash 读取的 Wi-Fi 接入密码。 */
     char psk[64] =
     {
         0

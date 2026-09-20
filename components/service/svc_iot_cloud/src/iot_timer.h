@@ -1,6 +1,6 @@
 /*
  * iot_timer.h — 云端可配置的设备定时器与闹钟接口。
- * 固定 25 槽位表由单个工作任务调度并持久化至 NVS；触发时通过 AT UART
+ * 固定 25 槽位表由单个工作任务调度并写入 Flash；触发时通过 AT UART
  * 通知 MCU 主机并向云端上报状态。
  */
 
@@ -18,7 +18,7 @@ extern "C"
 #endif
 
 /**
- * @brief 启动定时器任务并从 NVS 恢复持久化闹钟。
+ * @brief 启动定时器任务并从 NVS 读取闹钟设置。
  * @note 由 svc_iot_cloud 初始化流程调用一次。
  * @return 成功返回 ESP_OK；已启动返回 ESP_ERR_INVALID_STATE；内存不足返回 ESP_ERR_NO_MEM。
  */

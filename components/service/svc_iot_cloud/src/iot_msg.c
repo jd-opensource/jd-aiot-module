@@ -92,7 +92,7 @@ static void mcu_local_ota_worker(void *arg)
   /* param 指向本任务负责处理的 MCU OTA 参数。 */
   xiot_ota_param_t *param = (xiot_ota_param_t *)arg;
 
-  /* last 保存上次持久化的 MCU OTA 参数。 */
+  /* last 保存从 Flash 读取的上次 MCU OTA 参数。 */
   xiot_ota_param_t last =
   {
     0
@@ -118,13 +118,13 @@ static void mcu_local_ota_worker(void *arg)
     iot_ota_state_report(NULL, OTA_STATE_FAIL, OTA_STATE_RESULT_VERFICATION_FAILED, 0);
     mcu_ota_end();
   }
-  /* 下载和 CRC32 校验均成功时持久化参数并启动桥接。 */
+  /* 下载和 CRC32 校验均成功时将参数写入 Flash 并启动桥接。 */
   else
   {
-    /* OTA 参数持久化失败时仅记录错误，仍继续启动桥接。 */
+    /* OTA 参数写入 Flash 失败时仅记录错误，仍继续启动桥接。 */
     if (dev_info_set(KV_MCU_OTA_PARAMS, param, sizeof(*param)) != ESP_OK)
     {
-      joyinside_log_err(TAG, "MCU OTA: persist params failed");
+      joyinside_log_err(TAG, "MCU OTA: write params to Flash failed");
     }
     /* 交给协议桥接；入队成功后桥接层接管参数。 */
     joyinside_log_info(TAG, "MCU OTA: version=%s crc32=0x%08X", param->version, (unsigned)param->crc32);
@@ -425,7 +425,7 @@ static void on_dev_unbind(const xiot_message_bind_info_t *info)
 }
 
 /**
- * @brief 将访问密钥派生为设备令牌并持久化。
+ * @brief 将访问密钥派生为设备令牌并写入 Flash。
  * @param[in] access_key 云端返回的访问密钥。
  * @return 无返回值。
  */
@@ -459,7 +459,7 @@ static void on_get_access_key(const char *access_key)
     token[i * 2] = hex[(md5[i] >> 4) & 0x0F];
     token[i * 2 + 1] = hex[md5[i] & 0x0F];
   }
-  /* 持久化小写十六进制 MD5 令牌。 */
+  /* 将小写十六进制 MD5 令牌写入 Flash。 */
   if (dev_info_set(KV_JOYINSIDE_DEVICETOKEN, token, (int)strlen(token)) != ESP_OK)
   {
     joyinside_log_warn(TAG, "Save device_token failed");
@@ -476,7 +476,7 @@ static void on_get_access_key(const char *access_key)
 static void request_access_key(void *client)
 {
   /* 缺少设备令牌时请求访问密钥。 */
-  /* token 保存已持久化设备令牌的查询结果。 */
+  /* token 保存从 Flash 读取的设备令牌。 */
   char token[33] =
   {
     0
@@ -544,7 +544,7 @@ void iot_msg_dispatch(void *ctx, xiot_cloud_msg_t *msg, void *param)
     reply_empty_children(param, msg->id);
     break;
   case XIOT_MSG_TYPE_MESSAGE_DEV_BIND:
-    /* TODO：账户层需要时再持久化所有者标识。 */
+    /* TODO：账户层需要时再将所有者标识写入 Flash。 */
     joyinside_log_info(
         TAG, "xiot device bound (owner=%s)", msg->dev_bind_unbind.ownerId ? msg->dev_bind_unbind.ownerId : "");
     break;

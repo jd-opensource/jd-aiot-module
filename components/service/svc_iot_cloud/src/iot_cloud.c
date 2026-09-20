@@ -202,7 +202,7 @@ esp_err_t iot_cloud_start(void)
     return ESP_OK;
 
 fail:
-    /* 失败时释放持久缓冲区。 */
+    /* 失败时释放长期使用缓冲区。 */
     app_mem_free(s_buf);
     s_buf = NULL;
     return status;

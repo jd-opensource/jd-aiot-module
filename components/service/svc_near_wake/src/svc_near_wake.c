@@ -58,11 +58,11 @@ static int32_t s_fit_k = RMS_FIT_DEFAULT_K;
 static int32_t s_fit_b = RMS_FIT_DEFAULT_B;
 
 /**
- * @brief 从持久化配置加载 RMS 拟合参数，缺失时使用默认值。
+ * @brief 从 Flash 读取 RMS 拟合参数，缺失时使用默认值。
  */
 static void load_fit_params(void)
 {
-    /* 临时接收持久化截距。 */
+    /* 临时接收从 Flash 读取的截距。 */
     int32_t v;
 
     /* 斜率读取失败时恢复默认斜率。 */
@@ -70,7 +70,7 @@ static void load_fit_params(void)
     {
         s_fit_k = RMS_FIT_DEFAULT_K;
     }
-    /* 截距读取成功时采用持久化值。 */
+    /* 截距读取成功时采用从 Flash 读取的值。 */
     if (dev_info_get(KV_RMS_PARAM2, (char *)&v, sizeof(v)) == ESP_OK)
     {
         s_fit_b = v;
@@ -84,7 +84,7 @@ static void load_fit_params(void)
 }
 
 /**
- * @brief 校验并持久化线性 RMS 拟合参数。
+ * @brief 校验线性 RMS 拟合参数并写入 Flash。
  * @param type 拟合类型，当前仅支持线性拟合。
  * @param param1 线性拟合斜率。
  * @param param2 放大 100 倍保存的线性拟合截距。
@@ -272,14 +272,14 @@ static void on_wakeup(const app_event_t *evt, void *ctx)
 
 /* ── 功能开关 ────────────────────────────────────────────────────────────── */
 /**
- * @brief 设置并持久化语音唤醒业务开关。
+ * @brief 设置语音唤醒业务开关并写入 Flash。
  * @param[in] enabled true表示处理硬件唤醒，false表示确认后保持静默。
- * @return ESP_OK表示成功；其他值表示持久化失败。
+ * @return ESP_OK表示成功；其他值表示写入 Flash 失败。
  */
 esp_err_t svc_near_wake_set_voice_enabled(bool enabled)
 {
-    esp_err_t err = dev_info_set(KV_VOICE_WAKEUP, &enabled, sizeof(enabled)); /* 语音唤醒开关持久化结果。 */
-    /* 持久化成功后更新运行态，并在关闭时原子取消当前仲裁。 */
+    esp_err_t err = dev_info_set(KV_VOICE_WAKEUP, &enabled, sizeof(enabled)); /* 语音唤醒开关写入 Flash 的结果。 */
+    /* 成功写入 Flash 后更新运行态，并在关闭时原子取消当前仲裁。 */
     if (err == ESP_OK)
     {
         taskENTER_CRITICAL(&s_det_mux);
@@ -311,14 +311,14 @@ bool svc_near_wake_is_voice_enabled(void)
 }
 
 /**
- * @brief 设置并持久化近场唤醒仲裁开关。
+ * @brief 设置近场唤醒仲裁开关并写入 Flash。
  * @param[in] enabled true表示启用近场仲裁，false表示直接响应唤醒。
- * @return ESP_OK表示成功；其他值表示持久化失败。
+ * @return ESP_OK表示成功；其他值表示写入 Flash 失败。
  */
 esp_err_t svc_near_wake_set_nearby_enabled(bool enabled)
 {
-    esp_err_t err = dev_info_set(KV_NEARBY_WAKEUP, &enabled, sizeof(enabled)); /* 近场仲裁开关持久化结果。 */
-    /* 持久化成功后更新运行态，并在关闭时原子取消当前仲裁。 */
+    esp_err_t err = dev_info_set(KV_NEARBY_WAKEUP, &enabled, sizeof(enabled)); /* 近场仲裁开关写入 Flash 的结果。 */
+    /* 成功写入 Flash 后更新运行态，并在关闭时原子取消当前仲裁。 */
     if (err == ESP_OK)
     {
         taskENTER_CRITICAL(&s_det_mux);
@@ -350,7 +350,7 @@ bool svc_near_wake_is_nearby_enabled(void)
 }
 
 /**
- * @brief 加载持久化开关和拟合参数并初始化UDP、BLE仲裁通道。
+ * @brief 从 Flash 读取开关和拟合参数，并初始化 UDP、BLE 仲裁通道。
  * @param ctx 服务初始化上下文，本函数未使用。
  * @return ESP_OK 表示初始化成功，ESP_FAIL 表示 UDP 通道初始化失败。
  */
@@ -359,8 +359,8 @@ static esp_err_t svc_near_wake_init(void *ctx)
     (void)ctx;
 
     load_fit_params();
-    bool voice_enabled = s_voice_enabled; /* 接收持久化语音唤醒开关的临时值。 */
-    bool nearby_enabled = s_enabled; /* 接收持久化近场仲裁开关的临时值。 */
+    bool voice_enabled = s_voice_enabled; /* 接收从 Flash 读取的语音唤醒开关。 */
+    bool nearby_enabled = s_enabled; /* 接收从 Flash 读取的近场仲裁开关。 */
     (void)dev_info_get(KV_VOICE_WAKEUP, (char *)&voice_enabled, sizeof(voice_enabled));
     (void)dev_info_get(KV_NEARBY_WAKEUP, (char *)&nearby_enabled, sizeof(nearby_enabled));
     s_voice_enabled = voice_enabled;

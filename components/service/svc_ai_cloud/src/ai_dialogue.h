@@ -34,14 +34,14 @@ bool ai_dialogue_is_active(void);
 void ai_dialogue_end_session(bool send_interrupt);
 
 /**
- * @brief 设置并持久化 TTS 与 ASR 字幕转发开关。
+ * @brief 设置 TTS 与 ASR 字幕转发开关，并写入 Flash。
  * @param[in] enable true 表示允许转发字幕，false 表示禁止转发。
  * @return 无返回值。
  */
 void ai_dialogue_set_tts_forward(bool enable);
 
 /**
- * @brief 从持久化配置恢复字幕转发开关。
+ * @brief 从 Flash 读取字幕转发开关。
  * @return 无返回值。
  */
 void ai_dialogue_init(void);

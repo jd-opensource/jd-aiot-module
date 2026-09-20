@@ -600,7 +600,7 @@ static esp_err_t ai_cloud_init(void *ctx)
     }
 
     /* 将入站对话命令交给本服务处理。 */
-    ai_dialogue_init(); /* 接收帧前恢复持久化的 TTS/ASR 字幕转发开关 */
+    ai_dialogue_init(); /* 接收帧前从 Flash 读取 TTS/ASR 字幕转发开关 */
     svc_at_uart_set_dialogue_handler(ai_dialogue_on_at_frame, NULL);
 
     /* 注入恢复出厂收尾钩子，确保提示音前停止内容生产。 */
@@ -704,20 +704,20 @@ esp_err_t ai_cloud_set_suspended(bool suspended)
 }
 
 /**
- * @brief 设置并持久化连续对话静默秒数。
+ * @brief 将连续对话静默秒数写入 Flash。
  * @param[in] seconds 静默秒数，范围1～3600。
- * @return ESP_OK表示成功；其他值表示参数或持久化失败。
+ * @return ESP_OK表示成功；其他值表示参数错误或写入 Flash 失败。
  */
-esp_err_t ai_cloud_set_persistent_dialogue(uint16_t seconds)
+esp_err_t ai_cloud_write_silence_seconds_to_flash(uint16_t seconds)
 {
     return ai_chat_timer_set_silence_seconds(seconds);
 }
 
 /**
- * @brief 查询连续对话静默秒数。
+ * @brief 查询当前连续对话静默秒数。
  * @return 当前静默秒数。
  */
-uint16_t ai_cloud_get_persistent_dialogue(void)
+uint16_t ai_cloud_get_silence_seconds(void)
 {
     return ai_chat_timer_get_silence_seconds();
 }

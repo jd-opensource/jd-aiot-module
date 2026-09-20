@@ -1554,9 +1554,9 @@ static void module_read_fill(spec_result_t *p, const xiot_prop_info_t *info)
             out->val.type = XIOT_PROPERTY_TYPE_BOOL;
             out->val.u = svc_audio_is_full_duplex() ? 1 : 0;
             break;
-        case AC_PIID_PERSISTENT_DIALOGUE:
+        case AC_PIID_CONTINUOUS_DIALOGUE:
             out->val.type = XIOT_PROPERTY_TYPE_UINT16;
-            out->val.u = ai_cloud_get_persistent_dialogue();
+            out->val.u = ai_cloud_get_silence_seconds();
             break;
         case AC_PIID_VOICE_WAKEUP:
             out->val.type = XIOT_PROPERTY_TYPE_BOOL;
@@ -1876,7 +1876,7 @@ static void module_write_speaker(const xiot_prop_info_t *info,
     uint32_t report_value = 0; /* 设置成功后上报的最终无符号值。 */
     uint8_t report_type = XIOT_PROPERTY_TYPE_UNKOWN; /* 设置成功后上报的物模型值类型。 */
 
-    /* 音量经JSON解析为INT32，并通过音频服务限制和持久化。 */
+    /* 音量经JSON解析为INT32，并通过音频服务限制后写入 Flash。 */
     if (info->piid == AC_PIID_VOLUNE && val->type == XIOT_PROPERTY_TYPE_INT32)
     {
         int applied_volume = 0; /* 接收音频服务限制后的最终音量。 */
@@ -1898,7 +1898,7 @@ static void module_write_speaker(const xiot_prop_info_t *info,
             esp_err_t event_err = app_event_post_data(APP_EVT_AUDIO_ENABLE_CHANGED,
                                                       &event_value,
                                                       sizeof(event_value)); /* 外部模块通知投递结果。 */
-            /* 事件投递失败不回滚已经确认的硬件与持久状态，但必须记录。 */
+            /* 事件投递失败不回滚已经确认的硬件状态和 Flash 设置，但必须记录。 */
             if (event_err != ESP_OK)
             {
                 joyinside_log_warn(TAG, "Audio enable notify dropped: %s", esp_err_to_name(event_err));
@@ -1986,14 +1986,14 @@ static void module_write_joyinside(const xiot_prop_info_t *info,
         report_type = XIOT_PROPERTY_TYPE_BOOL;
     }
     /* 连续对话时长经JSON解析为INT32，并由AI计时模块校验范围。 */
-    else if (info->piid == AC_PIID_PERSISTENT_DIALOGUE && val->type == XIOT_PROPERTY_TYPE_INT32)
+    else if (info->piid == AC_PIID_CONTINUOUS_DIALOGUE && val->type == XIOT_PROPERTY_TYPE_INT32)
     {
         int32_t requested_seconds = val->i; /* 云端请求的连续对话静默秒数。 */
         /* 值可由UINT16表示时再交给AI服务执行精确范围校验。 */
         if (requested_seconds >= 0 && requested_seconds <= UINT16_MAX)
         {
             uint16_t seconds = (uint16_t)requested_seconds; /* 转换后的连续对话静默秒数。 */
-            err = ai_cloud_set_persistent_dialogue(seconds);
+            err = ai_cloud_write_silence_seconds_to_flash(seconds);
             report_value = seconds;
             report_type = XIOT_PROPERTY_TYPE_UINT16;
         }
@@ -2020,7 +2020,7 @@ static void module_write_joyinside(const xiot_prop_info_t *info,
         report_type = XIOT_PROPERTY_TYPE_BOOL;
     }
     /* 已知可写PIID使用错误类型时返回参数错误。 */
-    else if (info->piid == AC_PIID_FULL_DUPLEX || info->piid == AC_PIID_PERSISTENT_DIALOGUE ||
+    else if (info->piid == AC_PIID_FULL_DUPLEX || info->piid == AC_PIID_CONTINUOUS_DIALOGUE ||
              info->piid == AC_PIID_VOICE_WAKEUP || info->piid == AC_PIID_NEARBY_WAKEUP)
     {
         err = ESP_ERR_INVALID_ARG;
@@ -2111,7 +2111,7 @@ void iot_spec_prop_write(const char *id, xiot_query_write_prop_params_t *write_p
             }
             p->index++;
         }
-        /* 闹钟服务由独立状态模块校验、持久化并调度。 */
+        /* 闹钟服务由独立状态模块校验、写入 Flash 并调度。 */
         else if (info->siid == AC_SRV_ALARM)
         {
             p->infos[p->index].did = iot_spec_did();

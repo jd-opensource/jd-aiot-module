@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-凭据持久化 —— credentials.json 读写。
+凭据文件读写 —— credentials.json。
 
 只连 JOYINSIDE, 不连 XIOT。凭据就一组:
   joyinside: accessKeyID/accessKeySecret/appId/vendorId/sn/botId/deviceToken

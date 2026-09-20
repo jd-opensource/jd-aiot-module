@@ -1,6 +1,6 @@
 /*
  * svc_dev_info.h — 设备身份与配网服务。
- * 管理 NVS 持久化身份、启动配网检查及类型化键值访问。
+ * 管理 Flash 中保存的身份信息、启动配网检查及类型化键值访问。
  */
 
 #pragma once
@@ -28,7 +28,7 @@ extern "C"
 #define KV_MIC_ENABLE            "me"              /* MIC独立使能偏好，兼容既有NVS语义 */
 #define KV_SPEAKER_ENABLE        "se"              /* 扬声器独立使能偏好，兼容既有NVS语义 */
 #define KV_FULL_DUPLEX           "fd"              /* 全双工对话模式 */
-#define KV_PERSISTENT_DIALOGUE   "pd"              /* 连续对话静默时长，单位为秒 */
+#define KV_DIALOGUE_SILENCE_SECONDS "pd"              /* 连续对话静默时长，单位为秒 */
 #define KV_VOICE_WAKEUP          "vw"              /* 语音唤醒业务开关 */
 #define KV_NEARBY_WAKEUP         "nw"              /* 就近唤醒仲裁开关 */
 #define KV_ALARM_CONFIG          "alarm_blob"      /* 24槽闹钟配置表 */

@@ -1,5 +1,5 @@
 /*
- * 对话静默超时看门狗。tick() 由 WS 或上行任务按持久化时长重置窗口；
+ * 对话静默超时看门狗。tick() 由 WS 或上行任务按 Flash 中保存的时长重置窗口；
  * 到期后工作任务等待回复排空（次数有上限），或调用 on_timeout 结束会话。
  */
 
@@ -30,15 +30,15 @@ extern "C"
   esp_err_t ai_chat_timer_init(ai_chat_timer_timeout_cb_t on_timeout);
 
   /**
-   * @brief 启动或重置当前持久化时长的对话静默窗口，并重新统计回复排空检查次数。
+   * @brief 启动或重置 Flash 中保存时长的对话静默窗口，并重新统计回复排空检查次数。
    * @return 无返回值；该接口非阻塞，仅应在真实对话活动发生时调用。
    */
   void ai_chat_timer_tick(void);
 
   /**
-   * @brief 设置并持久化对话连续静默秒数。
+   * @brief 设置对话连续静默秒数并写入 Flash。
    * @param[in] seconds 静默秒数，范围1～3600。
-   * @return ESP_OK表示成功；其他值表示参数或持久化失败。
+   * @return ESP_OK表示成功；其他值表示参数错误或写入 Flash 失败。
    */
   esp_err_t ai_chat_timer_set_silence_seconds(uint16_t seconds);
 

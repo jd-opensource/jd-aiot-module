@@ -28,8 +28,8 @@
 #include "iot_property.h"
 #include "object_model.h"
 
-#define IOT_ALARM_BLOB_MAGIC        0x414C524DU          /* 持久化格式标识“ALRM”。 */
-#define IOT_ALARM_BLOB_VERSION      1U                  /* 当前持久化格式版本。 */
+#define IOT_ALARM_BLOB_MAGIC        0x414C524DU          /* Flash 数据格式标识“ALRM”。 */
+#define IOT_ALARM_BLOB_VERSION      1U                  /* 当前 Flash 数据格式版本。 */
 #define IOT_ALARM_EVENT_QUEUE_LEN   IOT_ALARM_SLOT_COUNT /* 最多暂存每槽一次触发。 */
 #define IOT_ALARM_NOTIFY_BATCH_LEN  4U                  /* 每包最多四槽，限制最坏报文长度。 */
 #define IOT_ALARM_DID_MAX           64U                 /* 设备 DID 缓冲区容量。 */
@@ -45,7 +45,7 @@ typedef enum
 } iot_alarm_play_mode_t;
 
 /**
- * @brief 闹钟时间模式；v1 仅持久化，实际调度以 cron 为准。
+ * @brief 闹钟时间模式；v1 仅写入 Flash，实际调度以 cron 为准。
  */
 typedef enum
 {
@@ -54,7 +54,7 @@ typedef enum
 } iot_alarm_time_mode_t;
 
 /**
- * @brief 单个槽位的稳定持久化布局。
+ * @brief 单个槽位写入 Flash 时使用的稳定布局。
  */
 typedef struct
 {
@@ -67,12 +67,12 @@ typedef struct
 } iot_alarm_slot_t;
 
 /**
- * @brief 带格式标识的完整闹钟持久化数据。
+ * @brief 带格式标识、写入 Flash 的完整闹钟数据。
  */
 typedef struct
 {
-    uint32_t         magic;                    /* 持久化格式魔数。 */
-    uint16_t         version;                  /* 持久化格式版本。 */
+    uint32_t         magic;                    /* Flash 数据格式魔数。 */
+    uint16_t         version;                  /* Flash 数据格式版本。 */
     uint16_t         slot_count;               /* 写入时的槽位数量。 */
     iot_alarm_slot_t slots[IOT_ALARM_SLOT_COUNT]; /* 固定 24 槽闹钟表。 */
 } iot_alarm_blob_t;
@@ -88,10 +88,10 @@ typedef struct
 
 static const char *TAG = "iot_alarm"; /* 日志模块标签。 */
 
-static EXT_RAM_BSS_ATTR iot_alarm_blob_t s_alarm_blob;        /* 闹钟状态与持久化唯一真值源，常驻PSRAM。 */
+static EXT_RAM_BSS_ATTR iot_alarm_blob_t s_alarm_blob;        /* 闹钟运行状态与待写入 Flash 数据的唯一真值源，常驻PSRAM。 */
 static cron_job         *s_cron_jobs[IOT_ALARM_SLOT_COUNT];    /* 各槽当前生效的 cron 任务。 */
 static uint8_t           s_slot_ids[IOT_ALARM_SLOT_COUNT];     /* cron 回调使用的稳定槽位编号。 */
-static SemaphoreHandle_t s_alarm_lock;                         /* 保护状态表、任务句柄及持久化事务。 */
+static SemaphoreHandle_t s_alarm_lock;                         /* 保护状态表、任务句柄及 Flash 写入操作。 */
 static QueueHandle_t     s_alarm_queue;                        /* cron 到播放工作任务的事件队列。 */
 static TaskHandle_t      s_alarm_worker;                       /* 专用播放与状态上报任务句柄。 */
 static bool              s_alarm_started;                      /* 模块是否完成初始化。 */
@@ -115,7 +115,7 @@ static int alarm_slot_for_piid(uint32_t piid)
 
 /**
  * @brief 初始化一份空闹钟表。
- * @param[out] blob 待初始化的完整持久化数据。
+ * @param[out] blob 待初始化的完整 Flash 数据。
  * @return 无。
  */
 static void alarm_blob_set_defaults(iot_alarm_blob_t *blob)
@@ -168,7 +168,7 @@ static bool alarm_cron_is_valid(const char *expression)
 }
 
 /**
- * @brief 校验一个持久化槽位的范围和字符串边界。
+ * @brief 校验一个 Flash 中保存的槽位的范围和字符串边界。
  * @param[in] slot 待校验槽位。
  * @return 完整合法返回 true，否则返回 false。
  */
@@ -185,7 +185,7 @@ static bool alarm_slot_is_valid(const iot_alarm_slot_t *slot)
     {
         return false;
     }
-    /* 布尔持久化字段只能为 0 或 1。 */
+    /* 写入 Flash 的布尔字段只能为 0 或 1。 */
     if (slot->enable > 1U || slot->used > 1U)
     {
         return false;
@@ -216,7 +216,7 @@ static bool alarm_slot_is_valid(const iot_alarm_slot_t *slot)
 }
 
 /**
- * @brief 校验完整持久化数据。
+ * @brief 校验完整的 Flash 数据。
  * @param[in] blob 待校验数据。
  * @return 格式和全部槽位合法返回 true，否则返回 false。
  */
@@ -229,7 +229,7 @@ static bool alarm_blob_is_valid(const iot_alarm_blob_t *blob)
         return false;
     }
 
-    /* slot 遍历并校验每个持久化槽位。 */
+    /* slot 遍历并校验每个 Flash 中保存的槽位。 */
     for (uint32_t slot = 0; slot < IOT_ALARM_SLOT_COUNT; slot++)
     {
         /* 任一槽位非法时拒绝整份数据，避免部分恢复。 */
@@ -243,13 +243,13 @@ static bool alarm_blob_is_valid(const iot_alarm_blob_t *blob)
 }
 
 /**
- * @brief 保存一份完整闹钟表。
- * @param[in] blob 待持久化数据。
+ * @brief 将完整闹钟表写入 Flash。
+ * @param[in] blob 待写入 Flash 的数据。
  * @return 成功返回 ESP_OK，否则返回存储错误。
  */
-static esp_err_t alarm_blob_persist(const iot_alarm_blob_t *blob)
+static esp_err_t alarm_blob_write_flash(const iot_alarm_blob_t *blob)
 {
-    /* 持久化数据为空时拒绝写入。 */
+    /* 数据为空时拒绝写入 Flash。 */
     if (!blob)
     {
         return ESP_ERR_INVALID_ARG;
@@ -283,11 +283,11 @@ static esp_err_t alarm_blob_load(void)
     app_mem_free(loaded);
     alarm_blob_set_defaults(&s_alarm_blob);
     joyinside_log_warn(TAG, "Alarm blob missing or invalid, reset defaults");
-    return alarm_blob_persist(&s_alarm_blob);
+    return alarm_blob_write_flash(&s_alarm_blob);
 }
 
 /**
- * @brief cron 回调，仅投递槽位与任务身份，不执行播放或持久化。
+ * @brief cron 回调，仅投递槽位与任务身份，不执行播放或 Flash 写入。
  * @param[in] job 已触发的 cron 任务。
  * @return 无。
  */
@@ -484,7 +484,7 @@ void iot_alarm_combination_release(xiot_prop_val_t *val)
 /**
  * @brief 上报单个闹钟槽位的最新状态。
  * @param[in] slot 槽位索引。
- * @param[in] alarm 已持久化的槽位快照。
+ * @param[in] alarm 已写入 Flash 的槽位快照。
  * @return 无。
  */
 static void alarm_report_change(uint32_t slot, const iot_alarm_slot_t *alarm)
@@ -560,7 +560,7 @@ static void alarm_event_process(const iot_alarm_event_t *event)
         return;
     }
 
-    iot_alarm_slot_t snapshot; /* 持久化成功后用于播放和上报的槽位快照。 */
+    iot_alarm_slot_t snapshot; /* 写入 Flash 成功后用于播放和上报的槽位快照。 */
     bool accepted = false;     /* 事件是否对应当前启用的 cron 任务。 */
 
     xSemaphoreTake(s_alarm_lock, portMAX_DELAY);
@@ -569,36 +569,36 @@ static void alarm_event_process(const iot_alarm_event_t *event)
     if (active_job && active_job->id == event->job_id && s_alarm_blob.slots[event->slot].enable != 0U)
     {
         snapshot = s_alarm_blob.slots[event->slot];
-        /* used已持久化的周期闹钟直接播放，避免每次触发重写整份NVS。 */
+        /* used 已写入 Flash 的周期闹钟直接播放，避免每次触发重写整份NVS。 */
         if (snapshot.used != 0U)
         {
             accepted = true;
         }
-        /* 首次触发需要先原子持久化used状态。 */
+        /* 首次触发需要先将 used 状态原子写入 Flash。 */
         else
         {
             iot_alarm_blob_t *candidate = app_mem_alloc_psram(sizeof(*candidate)); /* used更新的候选完整表。 */
-            /* 候选表分配成功时执行完整表持久化事务。 */
+            /* 候选表分配成功时执行完整表 Flash 写入操作。 */
             if (candidate)
             {
                 memcpy(candidate, &s_alarm_blob, sizeof(*candidate));
                 candidate->slots[event->slot].used = 1U;
 
-                esp_err_t persist_err = alarm_blob_persist(candidate); /* used状态持久化结果。 */
-                /* 仅在完整表持久化成功后替换内存状态。 */
-                if (persist_err == ESP_OK)
+                esp_err_t write_flash_err = alarm_blob_write_flash(candidate); /* used 状态写入 Flash 的结果。 */
+                /* 仅在完整表写入 Flash 成功后替换内存状态。 */
+                if (write_flash_err == ESP_OK)
                 {
                     memcpy(&s_alarm_blob, candidate, sizeof(s_alarm_blob));
                     snapshot = s_alarm_blob.slots[event->slot];
                     accepted = true;
                 }
-                /* 持久化失败时仅更新运行态used，既有有效闹钟仍必须按时播放。 */
+                /* 写入 Flash 失败时仅更新运行态 used，既有有效闹钟仍必须按时播放。 */
                 else
                 {
                     s_alarm_blob.slots[event->slot].used = 1U;
                     snapshot = s_alarm_blob.slots[event->slot];
                     accepted = true;
-                    joyinside_log_err(TAG, "Persist trigger failed: slot=%u", (unsigned)event->slot);
+                    joyinside_log_err(TAG, "Write trigger to Flash failed: slot=%u", (unsigned)event->slot);
                 }
                 app_mem_free(candidate);
             }
@@ -608,13 +608,13 @@ static void alarm_event_process(const iot_alarm_event_t *event)
                 s_alarm_blob.slots[event->slot].used = 1U;
                 snapshot = s_alarm_blob.slots[event->slot];
                 accepted = true;
-                joyinside_log_err(TAG, "OOM persisting trigger: slot=%u", (unsigned)event->slot);
+                joyinside_log_err(TAG, "OOM preparing trigger Flash write: slot=%u", (unsigned)event->slot);
             }
         }
     }
     xSemaphoreGive(s_alarm_lock);
 
-    /* 事件过期或 used 未成功持久化时不播放和不上报。 */
+    /* 事件未被接受时不播放和不上报。 */
     if (!accepted)
     {
         return;
@@ -648,7 +648,7 @@ static void alarm_event_process(const iot_alarm_event_t *event)
 }
 
 /**
- * @brief 闹钟专用工作任务，串行执行持久化、播放和上报。
+ * @brief 闹钟专用工作任务，串行执行 Flash 写入、播放和上报。
  * @param[in] arg 任务参数，本实现未使用。
  * @return 无。
  */
@@ -693,7 +693,7 @@ static void alarm_on_ntp_synced(const app_event_t *event, void *ctx)
         return;
     }
 
-    esp_err_t err = ESP_OK; /* 首次创建持久化闹钟任务的结果。 */
+    esp_err_t err = ESP_OK; /* 首次根据 Flash 中的闹钟设置创建任务的结果。 */
     /* slot遍历并在有效墙钟建立后恢复启用的cron任务。 */
     for (uint32_t slot = 0; slot < IOT_ALARM_SLOT_COUNT; slot++)
     {
@@ -900,8 +900,8 @@ esp_err_t iot_alarm_init(void)
         return ESP_ERR_NO_MEM;
     }
 
-    esp_err_t err = alarm_blob_load(); /* 闹钟持久化恢复结果。 */
-    /* 默认表也无法持久化时终止初始化。 */
+    esp_err_t err = alarm_blob_load(); /* 从 Flash 读取闹钟表的结果。 */
+    /* 默认表也无法写入 Flash 时终止初始化。 */
     if (err != ESP_OK)
     {
         vQueueDelete(s_alarm_queue);
@@ -1047,7 +1047,7 @@ void iot_alarm_prop_write(uint32_t piid, const xiot_prop_val_t *val, xiot_prop_r
         return;
     }
 
-    iot_alarm_blob_t *candidate = app_mem_alloc_psram(sizeof(*candidate)); /* 待持久化的候选完整表。 */
+    iot_alarm_blob_t *candidate = app_mem_alloc_psram(sizeof(*candidate)); /* 待写入 Flash 的候选完整表。 */
     /* 候选完整表分配失败时不改变任何状态。 */
     if (!candidate)
     {
@@ -1056,12 +1056,12 @@ void iot_alarm_prop_write(uint32_t piid, const xiot_prop_val_t *val, xiot_prop_r
     }
 
     xSemaphoreTake(s_alarm_lock, portMAX_DELAY);
-    cron_job *replacement = NULL; /* 持久化成功后接管的替代cron任务。 */
+    cron_job *replacement = NULL; /* 写入 Flash 成功后接管的替代cron任务。 */
     /* 时间已同步且配置启用时，必须先证明cron任务可成功分配和注册。 */
     if (s_alarm_time_ready && parsed.enable != 0U)
     {
         replacement = cron_job_create(parsed.cron, alarm_cron_callback, &s_slot_ids[slot]);
-        /* 替代任务创建失败时解锁并保留旧持久状态和旧调度任务。 */
+        /* 替代任务创建失败时解锁并保留 Flash 中的旧数据和旧调度任务。 */
         if (!replacement)
         {
             xSemaphoreGive(s_alarm_lock);
@@ -1074,11 +1074,11 @@ void iot_alarm_prop_write(uint32_t piid, const xiot_prop_val_t *val, xiot_prop_r
     memcpy(candidate, &s_alarm_blob, sizeof(*candidate));
     candidate->slots[slot] = parsed;
 
-    esp_err_t persist_err = alarm_blob_persist(candidate); /* 候选完整表持久化结果。 */
-    /* 仅在持久化成功后一次替换内存状态与调度任务所有权。 */
-    if (persist_err == ESP_OK)
+    esp_err_t write_flash_err = alarm_blob_write_flash(candidate); /* 候选完整表写入 Flash 的结果。 */
+    /* 仅在写入 Flash 成功后一次替换内存状态与调度任务所有权。 */
+    if (write_flash_err == ESP_OK)
     {
-        cron_job *previous = s_cron_jobs[slot]; /* 持久化成功后待淘汰的旧 cron 任务。 */
+        cron_job *previous = s_cron_jobs[slot]; /* 写入 Flash 成功后待淘汰的旧 cron 任务。 */
         memcpy(&s_alarm_blob, candidate, sizeof(s_alarm_blob));
         s_cron_jobs[slot] = replacement;
         replacement = NULL;
@@ -1091,14 +1091,14 @@ void iot_alarm_prop_write(uint32_t piid, const xiot_prop_val_t *val, xiot_prop_r
         out->status = 0;
         out->description = NULL;
     }
-    /* 持久化失败时保持内存状态和旧 cron 任务不变。 */
+    /* 写入 Flash 失败时保持内存状态和旧 cron 任务不变。 */
     else
     {
-        out->description = "alarm persist failed";
+        out->description = "alarm Flash write failed";
     }
     xSemaphoreGive(s_alarm_lock);
 
-    /* 持久化失败时销毁尚未接管的候选 cron 任务。 */
+    /* 写入 Flash 失败时销毁尚未接管的候选 cron 任务。 */
     if (replacement)
     {
         (void)cron_job_destroy(replacement);

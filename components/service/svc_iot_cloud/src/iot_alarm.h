@@ -1,6 +1,6 @@
 /*
  * iot_alarm.h — SIID 147 云端闹钟物模型私有接口。
- * 模块独占 24 个闹钟槽位的内存状态、持久化和 cron 调度。
+ * 模块独占 24 个闹钟槽位的内存状态、Flash 读写和 cron 调度。
  */
 
 #pragma once
@@ -20,7 +20,7 @@ extern "C"
 #define IOT_ALARM_TEXT_MAX_LEN 255U /* 提醒文本最大有效字节数，不含 NUL。 */
 
 /**
- * @brief 初始化闹钟状态、持久化存储、cron 调度和播放工作任务。
+ * @brief 初始化闹钟状态、Flash 数据、cron 调度和播放工作任务。
  * @return 成功返回 ESP_OK；重复初始化、存储或资源创建失败时返回对应错误。
  */
 esp_err_t iot_alarm_init(void);

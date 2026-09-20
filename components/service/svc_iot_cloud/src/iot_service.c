@@ -225,7 +225,7 @@ static esp_err_t iot_service_init(void *ctx)
   joyinside_ota_register_us673_ota(iot_us673_ota_start);
   /* 注册外部主机 XMODEM OTA 桥接。 */
   iot_xmodem_ota_init();
-  /* 启动闹钟状态、持久化与墙钟同步后的调度恢复。 */
+  /* 启动闹钟状态、Flash 读写与墙钟同步后的调度恢复。 */
   err = iot_alarm_init();
   /* 闹钟模块资源初始化失败时终止IoT服务，避免云端出现假可用服务。 */
   if (err != ESP_OK)
@@ -233,7 +233,7 @@ static esp_err_t iot_service_init(void *ctx)
     joyinside_log_err(TAG, "Failed to initialize alarm: %s", esp_err_to_name(err));
     return err;
   }
-  /* 启动定时器任务并恢复持久化配置。 */
+  /* 启动定时器任务并从 Flash 读取设置。 */
   iot_timer_init();
   joyinside_log_info(TAG, "Init 'iot_service': xcp_client control link wired");
   return ESP_OK;

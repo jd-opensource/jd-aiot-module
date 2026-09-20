@@ -32,17 +32,17 @@ extern "C"
     esp_err_t ai_cloud_set_suspended(bool suspended);
 
     /**
-     * @brief 设置并持久化连续对话静默秒数。
+     * @brief 将连续对话静默秒数写入 Flash。
      * @param[in] seconds 静默秒数，范围1～3600。
-     * @return ESP_OK表示成功；其他值表示参数或持久化失败。
+     * @return ESP_OK表示成功；其他值表示参数错误或写入 Flash 失败。
      */
-    esp_err_t ai_cloud_set_persistent_dialogue(uint16_t seconds);
+    esp_err_t ai_cloud_write_silence_seconds_to_flash(uint16_t seconds);
 
     /**
-     * @brief 查询连续对话静默秒数。
+     * @brief 查询当前连续对话静默秒数。
      * @return 当前静默秒数。
      */
-    uint16_t ai_cloud_get_persistent_dialogue(void);
+    uint16_t ai_cloud_get_silence_seconds(void);
 
     /**
      * @brief 结束当前对话，必要时等待云连接，并建立独立会话播报文本。

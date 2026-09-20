@@ -90,25 +90,25 @@ void ai_dialogue_end_session(bool send_interrupt)
 }
 
 /**
- * @brief 更新字幕转发开关，并将兼容格式的开关值写入持久化配置。
+ * @brief 更新字幕转发开关，并将兼容格式的开关值写入 Flash。
  * @param[in] enable true 表示允许转发字幕，false 表示禁止转发。
  * @return 无返回值。
  */
 void ai_dialogue_set_tts_forward(bool enable)
 {
     s_tts_forward = enable;
-    /* 保存写入持久化配置的一字节字幕开关值。 */
+    /* 保存准备写入 Flash 的一字节字幕开关值。 */
     uint8_t v = enable ? 1 : 0;
     dev_info_set(KV_AUDIO_TTS_ENABLE, &v, sizeof(v));
 }
 
 /**
- * @brief 从持久化配置恢复字幕转发开关。
- * @return 无返回值；配置不存在或读取失败时保持默认关闭状态。
+ * @brief 从 Flash 读取字幕转发开关。
+ * @return 无返回值；设置不存在或读取失败时保持默认关闭状态。
  */
 void ai_dialogue_init(void)
 {
-    /* 接收持久化配置中的一字节字幕开关值。 */
+    /* 接收从 Flash 读取的一字节字幕开关值。 */
     uint8_t v = 0;
 
     /* 成功读到开关值时才用其真假语义更新字幕转发门。 */

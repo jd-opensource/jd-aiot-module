@@ -90,7 +90,7 @@ typedef enum
 #define AC_PIID_JOY_FORMAT          (1)
 #define AC_PIID_JOY_CONTENT         (2)
 #define AC_PIID_FULL_DUPLEX         (10)
-#define AC_PIID_PERSISTENT_DIALOGUE (11)
+#define AC_PIID_CONTINUOUS_DIALOGUE (11)
 #define AC_PIID_VOICE_WAKEUP        (12)
 #define AC_PIID_NEARBY_WAKEUP       (13)
 #define AC_PIID_VENDOR_ID           (20)
