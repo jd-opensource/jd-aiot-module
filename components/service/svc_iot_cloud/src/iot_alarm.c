@@ -755,6 +755,25 @@ static void alarm_on_ntp_synced(const app_event_t *event, void *ctx)
 }
 
 /**
+ * @brief 在任意有效唤醒词胜出后停止当前闹钟的后续调度。
+ * @param[in] event 近场唤醒胜出事件，本函数不读取负载。
+ * @param[in] ctx 订阅上下文，本函数未使用。
+ * @return 无。
+ */
+static void alarm_on_near_wake(const app_event_t *event, void *ctx)
+{
+    (void)event;
+    (void)ctx;
+
+    esp_err_t err = iot_service_stop_alarm(); /* 本次唤醒停止当前闹钟的结果。 */
+    /* 没有已触发闹钟属于普通唤醒，仅记录真正的停止失败。 */
+    if (err != ESP_OK && err != ESP_ERR_INVALID_STATE)
+    {
+        joyinside_log_warn(TAG, "Stop alarm on wake failed: %s", esp_err_to_name(err));
+    }
+}
+
+/**
  * @brief 严格解析完整的闹钟组合值。
  * @param[in] value 输入组合值。
  * @param[out] alarm 接收完全校验后的候选槽位。
@@ -972,6 +991,21 @@ esp_err_t iot_alarm_init(void)
     /* NTP事件订阅失败时停止工作任务并释放本模块资源。 */
     if (err != ESP_OK)
     {
+        s_alarm_started = false;
+        vTaskDelete(s_alarm_worker);
+        vQueueDelete(s_alarm_queue);
+        vSemaphoreDelete(s_alarm_lock);
+        s_alarm_worker = NULL;
+        s_alarm_queue = NULL;
+        s_alarm_lock = NULL;
+        return err;
+    }
+
+    err = app_event_subscribe(APP_EVT_NEAR_WAKE_WIN, alarm_on_near_wake, NULL);
+    /* 近场唤醒订阅失败时撤销NTP订阅并释放本模块资源。 */
+    if (err != ESP_OK)
+    {
+        (void)app_event_unsubscribe(APP_EVT_NTP_SYNCED, alarm_on_ntp_synced, NULL);
         s_alarm_started = false;
         vTaskDelete(s_alarm_worker);
         vQueueDelete(s_alarm_queue);
