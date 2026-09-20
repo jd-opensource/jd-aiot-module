@@ -622,7 +622,6 @@ void drv_us673_deinit(void)
     {
         return;
     }
-    drv_us673_set_prompt_callbacks(NULL, NULL, NULL);
     /* 先关闭PCM门并作废ACK事务，但保持队列/信号量供尚未退出的RX安全访问。 */
     drv_us673_record_close();
     drv_us673_record_release();
