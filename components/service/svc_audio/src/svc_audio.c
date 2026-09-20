@@ -276,7 +276,7 @@ esp_err_t svc_audio_set_volume(int requested_volume, int *applied_volume)
     {
         err = drv_us673_set_volume((uint8_t)volume);
     }
-    /* 硬件接受或当前静音时再持久化目标音量。 */
+    /* 硬件接受或当前静音时再保存音量设置。 */
     if (err == ESP_OK)
     {
         err = dev_info_set(KV_DEV_VOL, &volume, sizeof(volume));
@@ -569,12 +569,12 @@ static esp_err_t svc_audio_init(void *ctx)
 
     xSemaphoreTake(s_settings_mutex, portMAX_DELAY);
     bool startup_muted = !s_settings.audio_enabled || !s_settings.speaker_enabled; /* 启动时是否必须立即保持扬声器静音。 */
-    /* 持久化目标要求静音时立即同步US673，确保启动阶段不输出声音。 */
+    /* 保存下来的设置要求静音时立即同步US673，确保启动阶段不输出声音。 */
     if (startup_muted)
     {
         err = drv_us673_set_speaker_muted(true);
     }
-    /* 持久化目标允许播放时只同步音量，PA由首次实际播放负责开启，避免提前开启后放大DAC冷启动瞬态。 */
+    /* 保存下来的设置允许播放时只同步音量，PA由首次实际播放负责开启，避免提前开启后放大DAC冷启动瞬态。 */
     else
     {
         err = drv_us673_set_volume((uint8_t)s_settings.volume);
