@@ -11,6 +11,7 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 
+#include "esp_attr.h"
 #include "esp_cron.h"
 #include "esp_heap_caps.h"
 
@@ -88,7 +89,7 @@ typedef struct
 
 static const char *TAG = "iot_alarm"; /* 日志模块标签。 */
 
-static iot_alarm_blob_t s_alarm_blob;                         /* 闹钟状态与持久化唯一真值源。 */
+static EXT_RAM_BSS_ATTR iot_alarm_blob_t s_alarm_blob;        /* 闹钟状态与持久化唯一真值源，常驻PSRAM。 */
 static cron_job         *s_cron_jobs[IOT_ALARM_SLOT_COUNT];    /* 各槽当前生效的 cron 任务。 */
 static uint8_t           s_slot_ids[IOT_ALARM_SLOT_COUNT];     /* cron 回调使用的稳定槽位编号。 */
 static SemaphoreHandle_t s_alarm_lock;                         /* 保护状态表、任务句柄及持久化事务。 */

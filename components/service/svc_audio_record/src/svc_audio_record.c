@@ -7,6 +7,7 @@
 #include <unistd.h>
 
 #include "cJSON.h"
+#include "esp_attr.h"
 #include "esp_crt_bundle.h"
 #include "esp_heap_caps.h"
 #include "esp_http_client.h"
@@ -338,7 +339,7 @@ static void record_sender_task(void *arg)
     /* 当前从US673队列取出的双通道录音帧。 */
     drv_us673_record_frame_t frame;
     /* 网站和JOYTOOL统一接收的最大MRNN四通道裸PCM帧；唯一发送任务复用静态缓冲以节省任务栈。 */
-    static uint8_t packet[RECORD_OUTPUT_BYTES];
+    static EXT_RAM_BSS_ATTR uint8_t packet[RECORD_OUTPUT_BYTES];
     while (1)
     {
         /* 暂时未取到录音帧时仅更新统计并检查停止请求。 */
