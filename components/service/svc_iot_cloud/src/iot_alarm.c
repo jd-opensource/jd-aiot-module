@@ -1,4 +1,5 @@
 #include "iot_alarm.h"
+#include "iot_service.h"
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -96,6 +97,7 @@ static QueueHandle_t     s_alarm_queue;                        /* cron 到播放
 static TaskHandle_t      s_alarm_worker;                       /* 专用播放与状态上报任务句柄。 */
 static bool              s_alarm_started;                      /* 模块是否完成初始化。 */
 static bool              s_alarm_time_ready;                   /* 系统时间同步后才允许创建cron任务。 */
+static int               s_last_triggered_slot = -1;           /* 最近触发且可由产品按键禁用的闹钟槽位。 */
 
 /**
  * @brief 将外层 PIID 映射到固定槽位。
@@ -256,6 +258,39 @@ static esp_err_t alarm_blob_write_flash(const iot_alarm_blob_t *blob)
     }
 
     return dev_info_set(KV_ALARM_CONFIG, blob, sizeof(*blob));
+}
+
+/**
+ * @brief 在持有闹钟锁时更新一个槽位，并将完整闹钟表写入 Flash。
+ * @param[in] slot 待更新的槽位索引。
+ * @param[in] alarm 待写入的完整槽位数据。
+ * @return 成功返回 ESP_OK；参数、内存或 Flash 写入失败返回对应错误。
+ */
+static esp_err_t alarm_slot_write_flash_locked(uint32_t slot, const iot_alarm_slot_t *alarm)
+{
+    /* 槽位越界或输入为空时拒绝修改。 */
+    if (slot >= IOT_ALARM_SLOT_COUNT || !alarm)
+    {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    iot_alarm_blob_t *candidate = app_mem_alloc_psram(sizeof(*candidate)); /* 包含单槽修改的候选完整表。 */
+    /* 候选表分配失败时保持当前内存状态和 Flash 数据不变。 */
+    if (!candidate)
+    {
+        return ESP_ERR_NO_MEM;
+    }
+
+    memcpy(candidate, &s_alarm_blob, sizeof(*candidate));
+    candidate->slots[slot] = *alarm;
+    esp_err_t err = alarm_blob_write_flash(candidate); /* 完整闹钟表写入 Flash 的结果。 */
+    /* 仅在写入 Flash 成功后发布新的内存状态。 */
+    if (err == ESP_OK)
+    {
+        memcpy(&s_alarm_blob, candidate, sizeof(s_alarm_blob));
+    }
+    app_mem_free(candidate);
+    return err;
 }
 
 /**
@@ -574,43 +609,29 @@ static void alarm_event_process(const iot_alarm_event_t *event)
         {
             accepted = true;
         }
-        /* 首次触发需要先将 used 状态原子写入 Flash。 */
+        /* 首次触发需要先将 used 状态写入 Flash。 */
         else
         {
-            iot_alarm_blob_t *candidate = app_mem_alloc_psram(sizeof(*candidate)); /* used更新的候选完整表。 */
-            /* 候选表分配成功时执行完整表 Flash 写入操作。 */
-            if (candidate)
-            {
-                memcpy(candidate, &s_alarm_blob, sizeof(*candidate));
-                candidate->slots[event->slot].used = 1U;
-
-                esp_err_t write_flash_err = alarm_blob_write_flash(candidate); /* used 状态写入 Flash 的结果。 */
-                /* 仅在完整表写入 Flash 成功后替换内存状态。 */
-                if (write_flash_err == ESP_OK)
-                {
-                    memcpy(&s_alarm_blob, candidate, sizeof(s_alarm_blob));
-                    snapshot = s_alarm_blob.slots[event->slot];
-                    accepted = true;
-                }
-                /* 写入 Flash 失败时仅更新运行态 used，既有有效闹钟仍必须按时播放。 */
-                else
-                {
-                    s_alarm_blob.slots[event->slot].used = 1U;
-                    snapshot = s_alarm_blob.slots[event->slot];
-                    accepted = true;
-                    joyinside_log_err(TAG, "Write trigger to Flash failed: slot=%u", (unsigned)event->slot);
-                }
-                app_mem_free(candidate);
-            }
-            /* 候选表内存不足时仅更新运行态used，避免因非关键标记丢失闹钟播放。 */
-            else
+            iot_alarm_slot_t triggered = snapshot; /* 首次触发后 used=true 的候选槽位。 */
+            triggered.used = 1U;
+            esp_err_t write_flash_err = alarm_slot_write_flash_locked(event->slot, &triggered); /* used 状态写入结果。 */
+            /* 写入 Flash 失败时仅更新运行态 used，既有有效闹钟仍必须按时播放。 */
+            if (write_flash_err != ESP_OK)
             {
                 s_alarm_blob.slots[event->slot].used = 1U;
-                snapshot = s_alarm_blob.slots[event->slot];
-                accepted = true;
-                joyinside_log_err(TAG, "OOM preparing trigger Flash write: slot=%u", (unsigned)event->slot);
+                joyinside_log_err(TAG,
+                                  "Write trigger to Flash failed: slot=%u err=%s",
+                                  (unsigned)event->slot,
+                                  esp_err_to_name(write_flash_err));
             }
+            snapshot = s_alarm_blob.slots[event->slot];
+            accepted = true;
         }
+    }
+    /* 已接受的触发成为产品停止按键当前应禁用的闹钟槽位。 */
+    if (accepted)
+    {
+        s_last_triggered_slot = event->slot;
     }
     xSemaphoreGive(s_alarm_lock);
 
@@ -884,6 +905,8 @@ esp_err_t iot_alarm_init(void)
         return ESP_ERR_INVALID_STATE;
     }
 
+    s_last_triggered_slot = -1;
+
     s_alarm_lock = xSemaphoreCreateMutex();
     /* 互斥锁创建失败时无法保护唯一状态表。 */
     if (!s_alarm_lock)
@@ -1082,6 +1105,11 @@ void iot_alarm_prop_write(uint32_t piid, const xiot_prop_val_t *val, xiot_prop_r
         memcpy(&s_alarm_blob, candidate, sizeof(s_alarm_blob));
         s_cron_jobs[slot] = replacement;
         replacement = NULL;
+        /* 云端已禁用最近触发槽位时清除待停止记录，避免后续按键重复处理。 */
+        if (parsed.enable == 0U && s_last_triggered_slot == slot)
+        {
+            s_last_triggered_slot = -1;
+        }
 
         /* 旧任务存在时在替代任务发布后将其销毁。 */
         if (previous)
@@ -1104,6 +1132,54 @@ void iot_alarm_prop_write(uint32_t piid, const xiot_prop_val_t *val, xiot_prop_r
         (void)cron_job_destroy(replacement);
     }
     app_mem_free(candidate);
+}
+
+/**
+ * @brief 禁用最近触发的闹钟，阻止其后续周期继续触发。
+ * @return ESP_OK表示闹钟已写入 Flash 并禁用；ESP_ERR_INVALID_STATE表示尚无已触发闹钟；其他值表示资源不足或写入 Flash 失败。
+ * @note 已经提交的本次铃声或TTS不会被打断，将自然播放结束。
+ * @note 必须在任务上下文调用；按键中断应先投递事件，不得在ISR中直接调用。
+ */
+esp_err_t iot_service_stop_alarm(void)
+{
+    /* 闹钟模块尚未启动时没有可停止的有效槽位。 */
+    if (!s_alarm_started || !s_alarm_lock)
+    {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    iot_alarm_slot_t snapshot; /* 成功禁用后用于上报的槽位快照。 */
+    xSemaphoreTake(s_alarm_lock, portMAX_DELAY);
+    int slot = s_last_triggered_slot; /* 本次停止针对的最近触发槽位。 */
+    /* 尚无已触发槽位时直接返回，普通唤醒不申请候选表内存。 */
+    if (slot < 0 || slot >= (int)IOT_ALARM_SLOT_COUNT)
+    {
+        xSemaphoreGive(s_alarm_lock);
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    iot_alarm_slot_t disabled = s_alarm_blob.slots[slot]; /* enable=false 的候选槽位。 */
+    disabled.enable = 0U;
+    esp_err_t write_flash_err = alarm_slot_write_flash_locked((uint32_t)slot, &disabled); /* 禁用状态写入结果。 */
+    /* 写入 Flash 成功后移除调度任务并清除待停止槽位。 */
+    if (write_flash_err == ESP_OK)
+    {
+        alarm_schedule_destroy_locked((uint32_t)slot);
+        s_last_triggered_slot = -1;
+        snapshot = s_alarm_blob.slots[slot];
+    }
+    xSemaphoreGive(s_alarm_lock);
+
+    /* 写入 Flash 失败时保持原配置和原 cron 任务，允许调用方重试。 */
+    if (write_flash_err != ESP_OK)
+    {
+        joyinside_log_err(TAG, "Stop alarm Flash write failed: slot=%d", slot);
+        return write_flash_err;
+    }
+
+    alarm_report_change((uint32_t)slot, &snapshot);
+    joyinside_log_info(TAG, "Alarm disabled by local stop: slot=%d", slot);
+    return ESP_OK;
 }
 
 /**

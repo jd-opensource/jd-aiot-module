@@ -49,6 +49,14 @@ extern "C"
    */
   bool iot_service_audio_test_active(void);
 
+  /**
+   * @brief 禁用最近触发的闹钟，阻止其后续周期继续触发。
+   * @return ESP_OK：闹钟已写入 Flash 并禁用；ESP_ERR_INVALID_STATE：尚无已触发闹钟；其他值：写入 Flash 失败。
+   * @note 已经提交的本次铃声或TTS不会被打断，将自然播放结束。
+   * @note 必须在任务上下文调用；按键中断应先投递事件，不得在ISR中直接调用。
+   */
+  esp_err_t iot_service_stop_alarm(void);
+
 #ifdef __cplusplus
 }
 #endif
