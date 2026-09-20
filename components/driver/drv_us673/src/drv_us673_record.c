@@ -155,11 +155,10 @@ static uint8_t record_mode_get(void)
     return mode;
 }
 
-/* 功能：作废当前ACK事务，并按调用方要求关闭PCM门或唤醒等待者。
- * 参数：close_mode表示是否同时关闭PCM接收门。
- * 参数：wake_waiter表示是否唤醒当前ACK等待者。
+/* 功能：作废当前ACK事务。
+ * 参数：无。
  * 返回：无。 */
-static void record_ack_invalidate(bool close_mode, bool wake_waiter)
+static void record_ack_invalidate(void)
 {
     portENTER_CRITICAL(&s_record_lock);
     s_record.expected_cmd = RECORD_ACK_NONE;
@@ -167,18 +166,7 @@ static void record_ack_invalidate(bool close_mode, bool wake_waiter)
     s_record.ack_cmd = RECORD_ACK_NONE;
     s_record.ack_status = 1;
     s_record.ack_mode = 0;
-    /* 调用方要求关闭PCM门时清零录音模式。 */
-    if (close_mode)
-    {
-        s_record.mode = 0;
-    }
     portEXIT_CRITICAL(&s_record_lock);
-
-    /* 调用方要求唤醒且ACK信号量存在时发布通知。 */
-    if (wake_waiter && s_record.ack_sem)
-    {
-        xSemaphoreGive(s_record.ack_sem);
-    }
 }
 
 /* 功能：原子关闭录音会话，并在事务不确定时锁存恢复要求。
@@ -465,7 +453,7 @@ esp_err_t drv_us673_record_start(drv_us673_record_mode_t mode, uint32_t timeout_
     /* START控制帧未能入发送队列时作废本轮ACK事务。 */
     if (!cias_send(BYLE_CODEC_SET_AUDIO_START_RECORD, DEF_FILL, 1, &value, &options))
     {
-        record_ack_invalidate(false, false);
+        record_ack_invalidate();
         return ESP_FAIL;
     }
 
@@ -523,7 +511,7 @@ esp_err_t drv_us673_record_stop(uint32_t timeout_ms)
     /* STOP控制帧未能入发送队列时作废本轮ACK事务。 */
     if (!cias_send(BYLE_CODEC_SET_AUDIO_STOP_RECORD, DEF_FILL, 0, NULL, &options))
     {
-        record_ack_invalidate(false, false);
+        record_ack_invalidate();
         return ESP_FAIL;
     }
 
