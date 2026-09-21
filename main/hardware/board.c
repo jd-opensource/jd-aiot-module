@@ -25,8 +25,8 @@
 #define AUDIO_OUTPUT_SAMPLE_RATE 16000
 
 // I2S DMA Configuration
-#define AUDIO_CODEC_DMA_DESC_NUM  6
-#define AUDIO_CODEC_DMA_FRAME_NUM 128
+#define AUDIO_CODEC_DMA_DESC_NUM  4
+#define AUDIO_CODEC_DMA_FRAME_NUM 480
 
 #define AUDIO_I2S_GPIO_MCLK GPIO_NUM_16
 #define AUDIO_I2S_GPIO_WS   GPIO_NUM_45
@@ -134,8 +134,8 @@ static esp_codec_dev_vol_map_t default_volume_maps[] = {
     { .vol = 30,  .db_value = -15.61 },
     { .vol = 40,  .db_value = -13.08 },
     { .vol = 50,  .db_value = -12.81 },
-    { .vol = 60,  .db_value = -11.78  },
-    { .vol = 70,  .db_value = -10.90  },
+    { .vol = 60,  .db_value = -11.78 },
+    { .vol = 70,  .db_value = -10.90 },
     { .vol = 80,  .db_value = -9.14  }, 
     { .vol = 90,  .db_value = -8.60  },
     { .vol = 100, .db_value = -7.00  } 
@@ -290,8 +290,8 @@ joyinside_err_t board_init()
         .dma_desc_num = AUDIO_CODEC_DMA_DESC_NUM,
         .dma_frame_num = AUDIO_CODEC_DMA_FRAME_NUM,
         .auto_clear_after_cb = true,
-        .auto_clear_before_cb = false,
-        .intr_priority =0,
+        .auto_clear_before_cb = true,
+        .intr_priority = 0,
     };
 
     ret = i2s_new_channel(&chan_cfg, &_g_board->tx_handle, &_g_board->rx_handle);
