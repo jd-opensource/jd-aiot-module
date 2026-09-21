@@ -722,6 +722,20 @@ static void d_asr_func(cJSON *content_obj)
         return;
     }
 
+#ifdef CONFIG_VENDOR_HAOTAITAI
+    if (strstr(text_obj->valuestring, "小好小好") != NULL ||
+        strstr(text_obj->valuestring, "小好，小好") != NULL ||
+        strstr(text_obj->valuestring, "小好,小好") != NULL ||
+        strstr(text_obj->valuestring, "小，好小好") != NULL ||
+        strstr(text_obj->valuestring, "小好小，好") != NULL) {
+        joyinside_log_debug("The word is haotaitai propmt world, drop it.");
+        app_audio_play_reset();
+        joyinside_cloud_chat_audio_finish();
+        joyinside_cloud_chat_interrupt();
+        return;
+    }
+#endif
+
     protocol_write_asr_text((uint8_t *)text_obj->valuestring, strlen(text_obj->valuestring), NULL);
 
     if (strncmp(textType_obj->valuestring, "IS_FINAL", strlen(textType_obj->valuestring)) == 0) {
@@ -1460,6 +1474,7 @@ static void tts_play_task(void *arg)
             if (chat_status_get() && !chat_full_duplex_get()) {
                 if (!chat_capture_get()) {
                     if (chat_persistent_dialogue_get() > 0) {
+                        joyinside_log_debug(">>>Capture set true: %d", chat_persistent_dialogue_get());
                         chat_capture_set(true);
                     }
                 }
@@ -1529,7 +1544,7 @@ int joyinside_cloud_init()
     }
 
     if (xTaskCreatePinnedToCoreWithCaps(tts_play_task, "tts_play", 
-            4 * 1024, NULL, 6, NULL, 1, MALLOC_CAP_SPIRAM) != pdPASS) {
+            4 * 1024, NULL, 10, NULL, 1, MALLOC_CAP_SPIRAM) != pdPASS) {
                 joyinside_log_err("Failed to create drain task");
     }
 
