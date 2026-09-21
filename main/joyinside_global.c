@@ -337,7 +337,7 @@ void reset_chat_wakeup_timer()
 
 void reset_chat_timer_by_persistent()
 {
-    if(_global->chat_timer && chat_status_get()) {
+    if(_global->chat_timer && chat_status_get() && _global->persistent_dialogue > 0) {
         joyinside_timer_reset(_global->chat_timer, _global->persistent_dialogue * 1000); 
     }
 }
