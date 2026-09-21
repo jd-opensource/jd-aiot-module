@@ -7,8 +7,10 @@
 #include <string.h>
 #include <errno.h>
 
+static bool _udp_send_enalbe = false;
+
 /* 默认镜像目标地址（占位，可按需修改） */
-#define UDP_SENDER_DEFAULT_IP    "192.168.3.96"
+#define UDP_SENDER_DEFAULT_IP    "172.29.83.170"
 #define UDP_SENDER_DEFAULT_PORT  5004
 
 /* 目标地址与 fd 绑定保存。当前实现假定同一时刻只有一个发送 fd 在用，
@@ -45,6 +47,10 @@ int udp_sender_open(void)
 
 int udp_sender_send(const void *data, int len)
 {
+    if (!_udp_send_enalbe) {
+        return -1;
+    }
+
     if (s_dest_fd < 0 || !data || len <= 0) {
         return -1;
     }
