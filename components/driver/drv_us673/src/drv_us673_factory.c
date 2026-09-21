@@ -21,7 +21,6 @@ static const char *TAG = "us673_factory";
 static struct
 {
     SemaphoreHandle_t mutex;         /* 保护 RX 读取的工厂模式和波形相位。 */
-    SemaphoreHandle_t ctrl_mutex;    /* 串行等待工厂控制完成。 */
     SemaphoreHandle_t ctrl_done;     /* 通知播放 actor 已完成工厂控制。 */
     uint32_t ctrl_seq;               /* 工厂控制请求序号。 */
     volatile uint32_t ctrl_done_seq; /* 最近完成的请求序号。 */
@@ -46,11 +45,10 @@ esp_err_t us673_factory_init(void)
 {
     memset(&s_factory, 0, sizeof(s_factory));
     s_factory.mutex = xSemaphoreCreateMutex();
-    s_factory.ctrl_mutex = xSemaphoreCreateMutex();
     s_factory.ctrl_done = xSemaphoreCreateBinary();
 
-    /* 模式锁、控制锁或完成信号量任一创建失败时，释放已创建对象。 */
-    if (!s_factory.mutex || !s_factory.ctrl_mutex || !s_factory.ctrl_done)
+    /* 模式锁或完成信号量任一创建失败时，释放已创建对象。 */
+    if (!s_factory.mutex || !s_factory.ctrl_done)
     {
         us673_factory_deinit();
         return ESP_ERR_NO_MEM;
@@ -70,13 +68,6 @@ void us673_factory_deinit(void)
     {
         vSemaphoreDelete(s_factory.mutex);
         s_factory.mutex = NULL;
-    }
-
-    /* 控制互斥锁存在时才执行删除。 */
-    if (s_factory.ctrl_mutex)
-    {
-        vSemaphoreDelete(s_factory.ctrl_mutex);
-        s_factory.ctrl_mutex = NULL;
     }
 
     /* 控制完成信号量存在时才执行删除。 */
@@ -262,17 +253,14 @@ void factory_audio_force_off(void)
  */
 bool us673_factory_request(int mode)
 {
-    /* 控制锁必须存在、完成信号量必须存在，且模式不得低于关闭态或高于回环态。 */
-    if (!s_factory.ctrl_mutex || !s_factory.ctrl_done || mode < FACTORY_TONE_OFF ||
-        mode > FACTORY_LOOPBACK)
+    /* 完成信号量必须存在，且模式不得低于关闭态或高于回环态。 */
+    if (!s_factory.ctrl_done || mode < FACTORY_TONE_OFF || mode > FACTORY_LOOPBACK)
     {
         return false;
     }
 
-    /* 阶段一：串行化请求，清除上一轮通知并生成非零请求序号。 */
-    xSemaphoreTake(s_factory.ctrl_mutex, portMAX_DELAY);
-
-    /* 上一轮完成通知仍存在时，持续非阻塞取空。 */
+    /* 核心门面已通过 transitioning 保证同一时刻只有一个当前等待者。 */
+    /* 清除上一轮通知并生成非零请求序号。 */
     while (xSemaphoreTake(s_factory.ctrl_done, 0) == pdTRUE)
     {
     }
@@ -295,8 +283,7 @@ bool us673_factory_request(int mode)
                      xSemaphoreTake(s_factory.ctrl_done, pdMS_TO_TICKS(7000)) == pdTRUE &&
                      s_factory.ctrl_done_seq == seq && s_factory.ctrl_status;
 
-    /* 阶段三：释放请求串行锁并返回 actor 的最终执行结果。 */
-    xSemaphoreGive(s_factory.ctrl_mutex);
+    /* 阶段三：返回播放 actor 的最终执行结果。 */
     return completed;
 }
 
