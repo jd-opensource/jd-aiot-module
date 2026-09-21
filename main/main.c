@@ -278,8 +278,7 @@ static void wake_up_process(int state, void *arg)
 
 wifi_and_joyinside_cloud_ready:
     if (joyinside_book_is_download() || joyinside_book_is_playing()) {
-        audio_book_stop(0);
-        //audio_wakeup_book_stop();
+        audio_book_stop();
     }
 
     app_audio_play_reset();
@@ -709,7 +708,10 @@ extern void protocol_reset_notify(void);
 
 static void system_reset(int event, void *params)
 {
+    
     protocol_reset_notify();//uart send the reset notify
+    system_status_set(JOYINSIDE_SYSYTEM_STATUES_UNKONW);
+
     joyinside_kv_del(JOYINSIDE_KV_SSID);
     joyinside_kv_del(JOYINSIDE_KV_PSK);
     joyinside_kv_del(JOYINSIDE_KV_JOYINSIDE_BOTID);
@@ -747,7 +749,7 @@ static void joyinside_cloud_book_play(int event, void *params)
 
 static void joyinside_cloud_book_stop(int event, void *params)
 {
-    audio_book_stop(1);
+    audio_book_stop();
 }
 
 static void joyinside_chat_asr(int event, void *params)
@@ -758,6 +760,10 @@ static void joyinside_chat_asr(int event, void *params)
 extern bool app_audio_exit_prompt(int num);
 static void joyinside_chat_exit(int event, void *params)
 {
+    joyinside_cloud_chat_audio_finish();
+    joyinside_cloud_chat_interrupt();
+    joyinside_cloud_tts_rb_reset();
+
     app_audio_exit_prompt(_global->notify_voice_num);
     _global->notify_voice_num = 0;
 }
@@ -910,7 +916,8 @@ static void read_init_info()
     get_info_by_key(JOYINSIDE_KV_NEAEBY_WAKEUP,
         (char *)&_global->nearby_wakeup, sizeof(_global->nearby_wakeup));
 
-    float mic_gain = 24.5;
+#define BOARD_INPUT_DEFAULT_GAIN 29.5
+    float mic_gain = BOARD_INPUT_DEFAULT_GAIN;
     if (get_info_by_key(JOYINSIDE_KV_DEV_MIC_GAIN, (char *)&mic_gain, sizeof(mic_gain)) == JOYINSIDE_OK) {
         board_input_set_gain(mic_gain);
     }
@@ -1032,7 +1039,7 @@ void app_main(void)
         }
     }
     
-    #if 0
+    #if 1
     /* 系统监控:独立任务承载重度统计,不再挂在 esp_timer 回调上,
      * 避免撑爆 timer_s 8K 栈并阻塞所有定时器。栈放 PSRAM 不占内部 RAM。 */
 
