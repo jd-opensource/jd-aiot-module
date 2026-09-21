@@ -1,5 +1,30 @@
 # Change log for esp-sr
 
+# 2.5.3
+- Fix wakenet10 memory bug
+- Update docs and add more wakenet10 models
+
+# 2.5.2
+- Support w8a16 wakenet10
+- Improve DOA
+
+# 2.5.1
+- Add GSC module
+- Add wakenet10 models
+
+# 2.5.0
+- Add a minimum energy threshold to VADNet.
+- Resolve the incompatibility between Kconfig and IDF v6.1.
+- Improve BSS performance
+- Support wakenet10 
+
+# 2.4.6
+- Remove redundant heap check
+
+# 2.4.5
+- Fix the coexistence bug of esp-dl and esp-sr on ESP32-S3.
+- Fix the crash issue of ESP32-P4 in IDF v5.5.1 and IDF v5.5.2.
+
 # 2.4.4
 - Support ESP32-S31
 - Fix some document bugs
