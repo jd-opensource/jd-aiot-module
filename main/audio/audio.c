@@ -124,7 +124,6 @@ void audio_finish()
     _g_audio->running = false;
 
     audio_feeder_stop(_g_audio->mp3);
-    //audio_playback_stop(_g_audio->mp3);
     audio_playback_stop(_g_audio->prompt);
 
     audio_processor_mixer_close();
@@ -145,8 +144,6 @@ void audio_finish()
     _g_audio = NULL;
 }
 
-
-
 static uint64_t reco_frame_count = 0;
 static esp_err_t audio_reco_read_cb(uint8_t *data, int data_size, void *ctx)
 {
@@ -159,7 +156,7 @@ static esp_err_t audio_reco_read_cb(uint8_t *data, int data_size, void *ctx)
     #endif
 
     ret = board_input_data((int16_t *)data, data_size);
-    if (ret == ESP_OK && wifi_manager_is_connected()) {
+    if (ret == ESP_OK && voice_wakeup_nearby_get() && wifi_manager_is_connected()) {
         int chunk_size = data_size / (PLAY_FRAME_CHANNEL * sizeof(int16_t));
         prox_wakeup_mic_update_rms((int16_t *)data, (chunk_size * PLAY_FRAME_CHANNEL), PLAY_FRAME_CHANNEL);
     } else if (ret != ESP_OK) {
@@ -303,7 +300,7 @@ extern int joyinside_ws_write_bin(unsigned char *bin, int len);
 static void recorder_drain_task(void *arg)
 {
     (void)arg;
-#define DRAIN_BUF_SIZE 1024
+#define DRAIN_BUF_SIZE 128
     uint8_t *audio_data = malloc(DRAIN_BUF_SIZE);
     if (!audio_data) {
         joyinside_log_err("Failed to allocate audio buffer");
@@ -441,12 +438,14 @@ int audio_init(int run_level)
     }
 
     if (run_level == 0) {
+#if 0
         _g_audio->mp3_stream = mp3_stream_init();
         if (!_g_audio->mp3_stream) {
             joyinside_log_err("mp3_stream init error.");
             audio_finish();
             return JOYINSIDE_ERR_FAIL;   
         }
+#endif
 
         audio_recorder_config_t rcfg = DEFAULT_AUDIO_RECORDER_CONFIG();
         
@@ -489,6 +488,7 @@ int audio_init(int run_level)
         memcpy((void *)&mp3_cfg.decoder_cfg, &mp3_d_cfg, sizeof(av_processor_decoder_config_t));
         mp3_cfg.feeder_task_config.task_core = 1;
         mp3_cfg.feeder_task_config.task_stack = 32*1024;
+        mp3_cfg.feeder_task_config.task_prio = 7;
         mp3_cfg.feeder_task_config.task_stack_in_ext = true;
         if (audio_feeder_open(&mp3_cfg, &(_g_audio->mp3)) != ESP_OK) {
             joyinside_log_err("Failed to open opus feeder player");
@@ -571,7 +571,7 @@ int audio_init(int run_level)
 #endif
 
         if (xTaskCreatePinnedToCoreWithCaps(recorder_drain_task, "rec_drain", 
-                                            4 * 1024, NULL, 6, NULL, 1, MALLOC_CAP_SPIRAM) != pdPASS) {
+                                            4 * 1024, NULL, 10, NULL, 1, MALLOC_CAP_SPIRAM) != pdPASS) {
                 joyinside_log_err("Failed to create drain task");
         }
 
@@ -737,6 +737,16 @@ static void on_audio_frame(const uint8_t *frame, int frame_len,
 
 bool app_audio_play(uint8_t *data, int len)
 {
+#if 0
     mp3_stream_feed(_g_audio->mp3_stream, data, len, on_audio_frame, NULL, NULL);
+#else
+    if (!_g_audio || !_g_audio->audio_play_mutex || !_g_audio->mp3) {
+        return false;
+    }
+
+    joyinside_mutex_lock(_g_audio->audio_play_mutex);
+    audio_feeder_feed_data(_g_audio->mp3, data, len);
+    joyinside_mutex_unlock(_g_audio->audio_play_mutex);
+#endif
     return true;
 }
