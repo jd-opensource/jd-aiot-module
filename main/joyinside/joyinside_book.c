@@ -125,19 +125,15 @@ int audio_book_play(audio_message_t *msg, char *id, char *chapter_id, char *audi
     return JOYINSIDE_ERR_OK;
 }
 
-int audio_book_stop(int flag)
+int audio_book_stop()
 {
+     joyinside_log_debug(">>>joyinside book stop, send the stop messaget.");
+
     joyinside_book_download_stop();
     joyinside_book_play_stop();
 
-    joyinside_log_debug(">>>joyinside book stop, need to send the stop messaget: %s", flag?"true":"false");
-    if (!flag) {
-        return 0;
-    }
-
     _g_book->in_process = false;
     joyinside_timer_stop(_g_book->ping_timer);
-    joyinside_book_download_stop();
     
     char *chapter_id = _g_book->chapter_id;
     char *id = _g_book->id;
@@ -431,7 +427,7 @@ static void book_audio_play_task(void *)
             if (_g_book->file_play_len == _g_book->file_total_len) {
                 _g_book->play_end_time = joyinside_get_timestamp_ms();
                 xEventGroupClearBits(_g_book->event, BOOK_EVENT_PLAY_BIT);
-                audio_book_stop(1);
+                audio_book_stop();
                 joyinside_log_debug(">>>>>> audio book play end. mute the speaker output.");
                 board_enable_output(false);
             } 
