@@ -308,6 +308,14 @@ menu "Load Multiple Wake Words (WakeNet9 or WakeNet10)"
     bool "你好东东 (wn9_nihaodongdong_tts2)"
     default n
 
+	config SR_WN_WN9L_XIAO3TONG2XIAO3TONG2
+    bool "小童小童 (wn9l_xiao3tong2xiao3tong2)"
+	default n
+	
+	config SR_WN_WN9L_XIAO3HAO3XIAO3HAO3V1
+    bool "小好小好 (wn9l_xiao3hao3xiao3hao3v1)"
+	default n
+
     config SR_WN_WN9_HIWALLE_TTS2
     bool "Hi Wall E or Hi 瓦力(wn9_hiwalle_tts2)"
     default n
