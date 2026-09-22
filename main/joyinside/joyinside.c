@@ -727,8 +727,28 @@ static void d_asr_func(cJSON *content_obj)
         strstr(text_obj->valuestring, "小好，小好") != NULL ||
         strstr(text_obj->valuestring, "小好,小好") != NULL ||
         strstr(text_obj->valuestring, "小，好小好") != NULL ||
+        strstr(text_obj->valuestring, "消耗消耗") != NULL ||
+        strstr(text_obj->valuestring, "消耗，消耗") != NULL ||
+        strstr(text_obj->valuestring, "小号小号") != NULL ||
+        strstr(text_obj->valuestring, "小号，小号") != NULL ||
+        strstr(text_obj->valuestring, "小豪小豪") != NULL ||
+        strstr(text_obj->valuestring, "小豪，小豪") != NULL ||
         strstr(text_obj->valuestring, "小好小，好") != NULL) {
         joyinside_log_debug("The word is haotaitai propmt world, drop it.");
+        app_audio_play_reset();
+        joyinside_cloud_chat_audio_finish();
+        joyinside_cloud_chat_interrupt();
+        return;
+    }
+#endif
+
+#ifdef CONFIG_VENDOR_TONGSHIJIE
+    if (strstr(text_obj->valuestring, "小童小童") != NULL ||
+        strstr(text_obj->valuestring, "小童，小童") != NULL ||
+        strstr(text_obj->valuestring, "小童,小童") != NULL ||
+        strstr(text_obj->valuestring, "晓彤晓彤") != NULL ||
+        strstr(text_obj->valuestring, "晓彤，晓彤") != NULL) {
+        joyinside_log_debug("The word is xiaotongxiaotong propmt world, drop it.");
         app_audio_play_reset();
         joyinside_cloud_chat_audio_finish();
         joyinside_cloud_chat_interrupt();
