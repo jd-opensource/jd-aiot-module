@@ -638,6 +638,7 @@ void board_enable_output(bool enable)
         ESP_ERROR_CHECK(esp_codec_dev_set_out_vol(_g_board->output_dev, _g_board->output_volume));
         joyinside_log_info("Output enabled: sample_rate=%lu, volume=%d", fs.sample_rate, _g_board->output_volume);
     } else {
+        ESP_ERROR_CHECK(esp_codec_dev_set_out_vol(_g_board->output_dev, 0));
         ESP_ERROR_CHECK(esp_codec_dev_close(_g_board->output_dev));
         joyinside_log_info("Output disabled");
     }
