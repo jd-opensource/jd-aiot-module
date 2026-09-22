@@ -339,7 +339,7 @@ static void sys_monitor_task(void *param)
     while (1) {
         vTaskDelay(pdMS_TO_TICKS(10 * 1000));
         print_mem("monitor");
-        print_tasks_info();
+        //print_tasks_info();
         print_socket_info();
     }
     vTaskDelete(NULL);
