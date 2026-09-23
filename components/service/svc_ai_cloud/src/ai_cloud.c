@@ -360,7 +360,7 @@ static void on_ai_cloud_connected(const app_event_t *evt, void *ctx)
  *
  * @return 无返回值。
  *
- * 运行于 chat-timer 工作任务；通常等待播放排空，达到重试上限时也可能在仍播放时进入。
+ * 运行于 chat-timer 工作任务；仅在 US673 停止播放、回复排空后进入。
  */
 static void on_chat_timeout(void)
 {

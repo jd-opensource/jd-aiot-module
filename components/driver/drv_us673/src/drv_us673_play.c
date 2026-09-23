@@ -328,10 +328,11 @@ static void cloud_try_release_uplink(void)
 }
 
 /**
- * @brief 重新启动云播放排空看门狗。
+ * @brief 按指定时限重新启动云播放看门狗。
+ * @param[in] timeout_us 本次看门狗时限，单位为微秒。
  * @return 无返回值。
  */
-static void drain_wdt_arm_locked(void)
+static void drain_wdt_arm_locked(uint32_t timeout_us)
 {
 
     /* 条件：排空看门狗尚未创建。 */
@@ -340,7 +341,7 @@ static void drain_wdt_arm_locked(void)
         return;
     }
     esp_timer_stop(s_play.drain_wdt);
-    esp_timer_start_once(s_play.drain_wdt, CLOUD_DRAIN_WDT_US);
+    esp_timer_start_once(s_play.drain_wdt, timeout_us);
 }
 
 /**
@@ -430,9 +431,9 @@ bool play_uplink_blocked(void)
 
 /**
  * @brief 记录一项待响应的 GET，并立即尝试按当前播放源供数。
- * @return 无返回值。
+ * @return true 表示本次 GET 已送出播放数据或结束帧，false 表示本次没有完成响应。
  */
-static void play_on_get_locked(void)
+static bool play_on_get_locked(void)
 {
 
     s_play.stream.parked_get = true;
@@ -441,7 +442,7 @@ static void play_on_get_locked(void)
     {
         joyinside_log_warn(TAG, "RX GET landed in IDLE (parked, not dropped)");
     }
-    play_serve_get_locked();
+    return play_serve_get_locked();
 }
 
 /**
@@ -560,7 +561,7 @@ static bool play_serve_get_locked(void)
             if (s_play.state == PLAY_CLOUD || s_play.state == PLAY_TEST)
             {
                 s_play.stream.end_sent = true;
-                drain_wdt_arm_locked();
+                drain_wdt_arm_locked(CLOUD_DRAIN_WDT_US);
             }
             s_play.stream.parked_get = false;
             served = true;
@@ -640,6 +641,12 @@ static void play_data_write(const uint8_t *data, int len, bool require_book)
             s_play.round_gen = s_play.owner_gen;
             s_play.stat.in = s_play.stat.out = s_play.stat.drops = 0;
             us673_book_on_stream_started();
+            /* 条件：本轮为云对话回复而非书流；书流由自身预缓冲和欠载机制管理，不布防本轮看门狗。 */
+            if (!drv_us673_is_book())
+            {
+                /* 回复首次起播即布防：对端此后始终不取数、没有任何数据送出时也能靠无进展看门狗自愈收尾。 */
+                drain_wdt_arm_locked(CLOUD_ROUND_IDLE_WDT_US);
+            }
         }
     }
     /* 阶段五：书流首包交给 MP3 对齐逻辑，其余数据直接追加到播放环。 */
@@ -1385,12 +1392,23 @@ engine_post(uint8_t type, uint16_t ctrl, uint32_t arg, const uint8_t *data, uint
 }
 
 /**
- * @brief 在播放任务上下文登记并服务一个 GET 事件。
+ * @brief 在播放任务上下文登记并服务一个 GET 事件，并按需刷新回复轮次无进展看门狗。
  * @return 无返回值。
  */
 static void engine_on_get(void)
 {
-    play_on_get_locked();
+    bool served = play_on_get_locked(); /* 本次 GET 是否已送出播放数据或结束帧 */
+
+    /* 条件一：本次 GET 确实送出了帧，说明回复轮次仍在推进；
+       条件二：当前仍为云对话回复轮次；
+       条件三：轮次尚未发送结束帧，结束帧之后的排空时限由排空看门狗单独计时；
+       条件四：本次不是书流轮次，书流由自身预缓冲和欠载机制管理。
+       只有真正送出数据的 GET 才算进展，连续无数据送出达到时限即判定对端不再取数或数据源中断，
+       由看门狗复位本轮并回调 on_reply_finished 收尾。 */
+    if (served && s_play.state == PLAY_CLOUD && !s_play.stream.end_sent && !drv_us673_is_book())
+    {
+        drain_wdt_arm_locked(CLOUD_ROUND_IDLE_WDT_US);
+    }
 }
 
 /**
@@ -1767,8 +1785,9 @@ static void engine_ctrl(uint16_t ctrl, uint32_t arg, uint32_t sync_id)
         break;
     case PC_DRAIN_TIMEOUT:
 
-        /* 条件一：当前仍为云播放；条件二：结束帧已经发送但未获确认。 */
-        if (s_play.state == PLAY_CLOUD && s_play.stream.end_sent)
+        /* 条件：当前仍为云播放轮次，且本轮回复已无进展。既可能是结束帧发出后长时间未获确认，
+           也可能是回复尚未播完就长时间没有任何数据送出，两者都按同一套状态复位收尾。 */
+        if (s_play.state == PLAY_CLOUD)
         {
             us673_book_on_drain_timeout();
             play_ring_reset();
@@ -1781,7 +1800,8 @@ static void engine_ctrl(uint16_t ctrl, uint32_t arg, uint32_t sync_id)
             s_play.hang.no_ack = 0;
             s_play.hang.reported = false;
             joyinside_log_err(TAG,
-                              "Drain timeout: no 0x020d after END for %ds, forcing round reset",
+                              "Cloud round stuck (no data served for %ds / no 0x020d for %ds), forcing round reset",
+                              CLOUD_ROUND_IDLE_WDT_US / 1000000,
                               CLOUD_DRAIN_WDT_US / 1000000);
             /* 条件：已注册回复播放完成回调。 */
             if (s_cb.on_reply_finished)

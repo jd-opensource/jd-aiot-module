@@ -203,6 +203,7 @@ typedef struct
 } cias_tx_frame_t;
 
 #define CLOUD_DRAIN_WDT_US           (25 * 1000 * 1000)                         /*!< 云播放排空看门狗时限，单位为微秒 */
+#define CLOUD_ROUND_IDLE_WDT_US      (40 * 1000 * 1000)                         /* 云对话回复轮次无 GET 进度上限；须大于 US673 GET 看门狗约 31 秒 */
 #define CIAS_BOOK_PREBUF_MAX_HOLD_US (20 * 1000 * 1000)                         /* 降级起播上限；US673 GET 看门狗约 31 秒 */
 #define BOOK_SILENCE_FRAMES          3                                          /*!< 书流恢复时补入的静音帧数 */
 #define BOOK_MP3_FRAME_MAX           2048                                       /* 帧长上限（覆盖 320kbps/44.1k 的 1045B）；静音缓冲区据此分配 */

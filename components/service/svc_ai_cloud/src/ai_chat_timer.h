@@ -1,6 +1,6 @@
 /*
  * 对话静默超时看门狗。tick() 由 WS 或上行任务按 Flash 中保存的时长重置窗口；
- * 到期后工作任务等待回复排空（次数有上限），或调用 on_timeout 结束会话。
+ * 到期后工作任务在 US673 仍在播放回复时继续等待，回复播放停止后调用 on_timeout 结束会话。
  */
 
 #pragma once
@@ -22,7 +22,7 @@ extern "C"
   typedef void (*ai_chat_timer_timeout_cb_t)(void);
 
   /**
-   * @brief 创建模块私有静默定时器和负责排空检查的会话收尾任务。
+   * @brief 创建模块私有静默定时器和负责会话收尾的工作任务。
    * @param[in] on_timeout 会话超时时由工作任务执行的收尾回调，不得为 NULL。
    * @return 创建成功返回 ESP_OK；回调为空返回 ESP_ERR_INVALID_ARG；已经初始化返回
    *         ESP_ERR_INVALID_STATE；资源创建失败返回 ESP_ERR_NO_MEM 或对应底层错误码。
@@ -30,7 +30,7 @@ extern "C"
   esp_err_t ai_chat_timer_init(ai_chat_timer_timeout_cb_t on_timeout);
 
   /**
-   * @brief 启动或重置 Flash 中保存时长的对话静默窗口，并重新统计回复排空检查次数。
+   * @brief 启动或重置 Flash 中保存时长的对话静默窗口。
    * @return 无返回值；该接口非阻塞，仅应在真实对话活动发生时调用。
    */
   void ai_chat_timer_tick(void);
@@ -49,10 +49,10 @@ extern "C"
   uint16_t ai_chat_timer_get_silence_seconds(void);
 
   /**
-   * @brief 停止尚未触发的静默定时器，并清零回复排空检查次数。
+   * @brief 停止尚未触发的静默定时器。
    * @return 无返回值；未启动时调用也安全。
    * @note 已投递给工作任务的通知不会被撤回，工作任务仍可能立即结束会话，
-   *       或执行排空检查并重新定时。
+   *       或在回复仍在播放时推迟收尾并重新定时。
    */
   void ai_chat_timer_stop(void);
 
