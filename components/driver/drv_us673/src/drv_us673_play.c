@@ -137,6 +137,7 @@ static struct
         bool reported; /* 已上报卡死 */
     } hang;
     esp_timer_handle_t drain_wdt;    /* 云播放排空定时器 */
+    int64_t drain_wdt_deadline_us;   /* 本次布防的到期时刻；0 表示未布防，用于丢弃迟到的超时消息 */
     esp_timer_handle_t prebuf_timer; /* 书流预缓冲定时器 */
     struct
     {
@@ -328,9 +329,10 @@ static void cloud_try_release_uplink(void)
 }
 
 /**
- * @brief 按指定时限重新启动云播放看门狗。
+ * @brief 按指定时限重新启动云播放看门狗，并记录本次到期时刻。
  * @param[in] timeout_us 本次看门狗时限，单位为微秒。
  * @return 无返回值。
+ * @note 到期时刻用于在超时消息处理时复核本次布防是否确已到期，从而丢弃迟到的陈旧超时。
  */
 static void drain_wdt_arm_locked(uint32_t timeout_us)
 {
@@ -342,11 +344,14 @@ static void drain_wdt_arm_locked(uint32_t timeout_us)
     }
     esp_timer_stop(s_play.drain_wdt);
     esp_timer_start_once(s_play.drain_wdt, timeout_us);
+    /* 记录本次布防的到期时刻；此后每次续期或切换到新轮都会覆写该值。 */
+    s_play.drain_wdt_deadline_us = esp_timer_get_time() + (int64_t)timeout_us;
 }
 
 /**
- * @brief 停止云播放排空看门狗。
+ * @brief 停止云播放排空看门狗，并清空本次布防记录。
  * @return 无返回值。
+ * @note 清空到期时刻后，已投递但未处理的超时消息一律视为陈旧，不再复位本轮。
  */
 static void drain_wdt_disarm(void)
 {
@@ -356,6 +361,7 @@ static void drain_wdt_disarm(void)
     {
         esp_timer_stop(s_play.drain_wdt);
     }
+    s_play.drain_wdt_deadline_us = 0;
 }
 
 /**
@@ -1785,9 +1791,11 @@ static void engine_ctrl(uint16_t ctrl, uint32_t arg, uint32_t sync_id)
         break;
     case PC_DRAIN_TIMEOUT:
 
-        /* 条件：当前仍为云播放轮次，且本轮回复已无进展。既可能是结束帧发出后长时间未获确认，
-           也可能是回复尚未播完就长时间没有任何数据送出，两者都按同一套状态复位收尾。 */
-        if (s_play.state == PLAY_CLOUD)
+        /* 条件一：当前仍为云播放轮次；条件二：本次布防的看门狗确已到期。
+           条件二用于丢弃定时器已投递、但在处理前本轮已被续期或切换新轮的迟到消息：
+           有进展时续期、或切换到新轮会重新布防并把到期时刻改到未来，故只复位真正卡死的本轮。 */
+        if (s_play.state == PLAY_CLOUD && s_play.drain_wdt_deadline_us != 0 &&
+            esp_timer_get_time() >= s_play.drain_wdt_deadline_us)
         {
             us673_book_on_drain_timeout();
             play_ring_reset();
