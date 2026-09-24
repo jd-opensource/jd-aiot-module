@@ -41,6 +41,20 @@ joyinside_err_t wifi_manager_init(void);
 
 void wifi_manager_stop(void);
 
+typedef enum {
+    JOYINSIDE_WIFI_STATE_IDLE = 0,
+    JOYINSIDE_WIFI_STATE_CONNECTING,
+    JOYINSIDE_WIFI_STATE_DISCONNECTED,
+    JOYINSIDE_WIFI_STATE_FAILED,
+    JOYINSIDE_WIFI_STATE_CONNECTED,
+    JOYINSIDE_WIFI_STATE_GOT_IP             //WIFI success
+} wifi_state_t;
+
+/**
+ * @brief 获取当前状态
+ */
+wifi_state_t wifi_manager_status_get();
+
 /**
  * @brief 反初始化 WiFi 管理器
  */

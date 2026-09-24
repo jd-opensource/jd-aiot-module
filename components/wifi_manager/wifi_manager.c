@@ -31,15 +31,6 @@ typedef enum {
     SCAN_MODE_BLOCKED,     /* 定时扫描被暂停，阻塞扫描占用中 */
 } scan_mode_t;
 
-typedef enum {
-    JOYINSIDE_WIFI_STATE_IDLE = 0,
-    JOYINSIDE_WIFI_STATE_CONNECTING,
-    JOYINSIDE_WIFI_STATE_DISCONNECTED,
-    JOYINSIDE_WIFI_STATE_FAILED,
-    JOYINSIDE_WIFI_STATE_CONNECTED,
-    JOYINSIDE_WIFI_STATE_GOT_IP             //WIFI success
-} wifi_state_t;
-
 struct wifi_mananger  {
     char ssid[32];
     char psk[64];
@@ -381,6 +372,11 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base, int32_t e
     //wifi_manager_timer_reset();
 
     return;
+}
+
+wifi_state_t wifi_manager_status_get()
+{
+    return _global_wifi_manager?_global_wifi_manager->status:JOYINSIDE_WIFI_STATE_IDLE;
 }
 
 int wifi_manager_is_connected()
