@@ -40,7 +40,7 @@
 #define AUDIO_CODEC_ES8311_ADDR  ES8311_CODEC_DEFAULT_ADDR
 #define AUDIO_CODEC_ES7210_ADDR  ES7210_CODEC_DEFAULT_ADDR
 
-#define BOARD_INPUT_DEFAULT_GAIN 29.5
+#define BOARD_INPUT_DEFAULT_GAIN 34.5
 
 typedef struct board {
     i2c_master_bus_handle_t i2c_bus;
