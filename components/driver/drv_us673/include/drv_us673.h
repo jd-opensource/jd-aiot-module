@@ -147,6 +147,7 @@ typedef void (*drv_us673_host_sink_cb_t)(const uint8_t *data, int len);
 #define BYLE_CODEC_SET_AUDIO_START_RECORD 0x011A                                /* TX:mode(1B)，RX:status+实际mode */
 #define BYLE_CODEC_SET_AUDIO_STOP_RECORD  0x011B                                /* TX:空负载，RX:status(1B) */
 #define BYLE_CODEC_RECORD_PCM_DATA        0x0123                                /* RX:fill=连续序号，payload=1024B双声道PCM */
+#define BYLE_CODEC_SET_VOLUME_CURVE       0x0124                                /* TX：设置扬声器音量曲线 */
 #define BYLE_CODEC_SEND_ASR_TIMEOUT       0x0120                                /* RX：本地识别窗口超时 */
 #define BYLE_CODEC_CIAS_SEND_KEY_WORD     0x0309                                /* RX：本地命令词 UTF-8 文本 */
 #define BYLE_CODEC_NET_PLAY_START_CODEC   0x0201                                /* TX：启动网络音频播放 */
@@ -585,6 +586,15 @@ esp_err_t drv_us673_get_speaker_muted(bool *muted);
  */
 void drv_us673_set_mic_aec_gain(uint8_t mic_gain,
                                 uint8_t aec_gain);                              /*!< 设置 US673 MIC/AEC 模拟增益（0..19，4 级为 0dB） */
+/**
+ * @brief 设置 US673 扬声器音量曲线，类型 0 表示恢复默认音量表。
+ * @param[in] type 曲线类型，0 默认表、1 对数、2 自定义。
+ * @param[in] params 曲线参数，对数型为 max、min、k，自定义型为 11 个采样点，
+ *                   单位均为 dB 的 100 倍；type 为 0 时可为 NULL。
+ * @return ESP_OK 表示控制帧已排入 CIAS 队列；其他值表示参数或发送失败。
+ */
+esp_err_t drv_us673_set_volume_curve(uint8_t type,
+                                     const int32_t *params);
 /**
  * @brief false 时禁止 US673 KWS 唤醒。
  * @param[in] enable 是否启用本地唤醒。

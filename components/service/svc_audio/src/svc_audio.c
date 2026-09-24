@@ -28,6 +28,7 @@ static struct
     bool mic_enabled;     /* MIC独立使能偏好。 */
     bool speaker_enabled; /* 扬声器独立使能偏好。 */
     bool full_duplex;     /* 全双工多轮对话模式。 */
+    svc_audio_volume_curve_t volume_curve; /* 扬声器音量曲线：默认表、对数或自定义。 */
 } s_settings;
 
 /* 串行化音频策略读取、写入 Flash 与硬件应用。 */
@@ -220,6 +221,14 @@ static void settings_load(void)
     (void)dev_info_get(KV_MIC_ENABLE, (char *)&s_settings.mic_enabled, sizeof(s_settings.mic_enabled));
     (void)dev_info_get(KV_SPEAKER_ENABLE, (char *)&s_settings.speaker_enabled, sizeof(s_settings.speaker_enabled));
     (void)dev_info_get(KV_FULL_DUPLEX, (char *)&s_settings.full_duplex, sizeof(s_settings.full_duplex));
+    /* 曲线参数先清零，Flash 中没有记录时保持 US673 默认音量表。 */
+    memset(&s_settings.volume_curve, 0, sizeof(s_settings.volume_curve));
+    (void)dev_info_get(KV_VOLUME_CURVE, (char *)&s_settings.volume_curve, sizeof(s_settings.volume_curve));
+    /* Flash 中记录的曲线类型超出协议定义时按默认表处理，避免异常记录下发到 US673。 */
+    if (s_settings.volume_curve.type > SVC_AUDIO_VOLUME_CURVE_TYPE_CUSTOM)
+    {
+        memset(&s_settings.volume_curve, 0, sizeof(s_settings.volume_curve));
+    }
     s_settings.volume = normalize_volume(s_settings.volume);
 }
 
@@ -278,6 +287,16 @@ static esp_err_t apply_mic_locked(void)
 }
 
 /**
+ * @brief 把当前生效的音量曲线下发US673。
+ * @return ESP_OK表示控制帧已进入CIAS队列；其他值表示US673未接受。
+ * @note 调用方必须持有s_settings_mutex。
+ */
+static esp_err_t apply_volume_curve_locked(void)
+{
+    return drv_us673_set_volume_curve(s_settings.volume_curve.type, s_settings.volume_curve.params);
+}
+
+/**
  * @brief 启动时恢复US673的音量、静音和MIC状态。
  * @return ESP_OK表示启动状态已应用；其他值表示US673未接受命令。
  * @note 调用方必须持有s_settings_mutex。
@@ -287,6 +306,16 @@ static esp_err_t apply_startup_audio_locked(void)
     bool startup_muted = !s_settings.audio_enabled || !s_settings.speaker_enabled; /* 启动时是否必须立即保持扬声器静音。 */
     esp_err_t err; /* 启动音量、静音与MIC状态的应用结果。 */
 
+    /* Flash 中保存了音量曲线时先下发，保证随后应用的音量按曲线换算增益。 */
+    if (s_settings.volume_curve.type != SVC_AUDIO_VOLUME_CURVE_TYPE_DEFAULT)
+    {
+        err = apply_volume_curve_locked();
+        /* 曲线未进入CIAS队列时不再应用音量与静音状态。 */
+        if (err != ESP_OK)
+        {
+            return err;
+        }
+    }
     /* 保存下来的设置要求静音时立即同步US673，确保启动阶段不输出声音。 */
     if (startup_muted)
     {
@@ -578,6 +607,56 @@ bool svc_audio_is_full_duplex(void)
         xSemaphoreGive(s_settings_mutex);
     }
     return enabled;
+}
+
+/**
+ * @brief 设置扬声器音量曲线并写入 Flash。
+ * @param[in] curve 曲线类型与参数；默认表类型表示恢复 US673 默认音量表并清除 Flash 中保存的曲线。
+ * @return ESP_OK表示已下发并写入 Flash；其他值表示参数、服务状态、Flash 或硬件错误。
+ */
+esp_err_t svc_audio_set_volume_curve(const svc_audio_volume_curve_t *curve)
+{
+    /* 曲线指针为空时拒绝设置。 */
+    if (!curve)
+    {
+        return ESP_ERR_INVALID_ARG;
+    }
+    /* 曲线类型不属于默认表、对数或自定义时拒绝设置。 */
+    if (curve->type > SVC_AUDIO_VOLUME_CURVE_TYPE_CUSTOM)
+    {
+        return ESP_ERR_INVALID_ARG;
+    }
+    /* 音频服务尚未就绪或正在关闭时拒绝设置。 */
+    if (!settings_write_lock())
+    {
+        return ESP_ERR_INVALID_STATE;
+    }
+    /* 曲线与当前生效值相同时不重复下发和写入 Flash。 */
+    if (memcmp(&s_settings.volume_curve, curve, sizeof(*curve)) == 0)
+    {
+        xSemaphoreGive(s_settings_mutex);
+        return ESP_OK;
+    }
+    svc_audio_volume_curve_t previous = s_settings.volume_curve; /* 下发或写入 Flash 失败时恢复的原曲线。 */
+    s_settings.volume_curve = *curve;
+    esp_err_t err = apply_volume_curve_locked(); /* 曲线下发结果。 */
+    /* 控制帧已进入CIAS队列时把曲线写入 Flash，供下次开机下发。 */
+    if (err == ESP_OK)
+    {
+        err = dev_info_set(KV_VOLUME_CURVE, &s_settings.volume_curve, sizeof(s_settings.volume_curve));
+    }
+    /* 下发或写入 Flash 失败时恢复原曲线并重建 US673 的曲线参数。 */
+    if (err != ESP_OK)
+    {
+        s_settings.volume_curve = previous;
+        (void)apply_volume_curve_locked();
+        xSemaphoreGive(s_settings_mutex);
+        joyinside_log_warn(TAG, "Set volume curve failed: %s", esp_err_to_name(err));
+        return err;
+    }
+    xSemaphoreGive(s_settings_mutex);
+    joyinside_log_info(TAG, "Volume curve: type=%u", (unsigned)curve->type);
+    return ESP_OK;
 }
 
 /**

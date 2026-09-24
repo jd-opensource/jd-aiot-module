@@ -6,6 +6,7 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stdint.h>
 
 #include "app_service.h"
 #include "esp_err.h"
@@ -14,6 +15,24 @@
 extern "C"
 {
 #endif
+
+/* 音量曲线参数最多 11 个，对应自定义曲线在音量 1、10...100 处的采样点。 */
+#define SVC_AUDIO_VOLUME_CURVE_PARAM_MAX 11
+
+/* 音量曲线类型取值，与 0x0204 协议中的 Speaker 输出曲线类型一致。 */
+#define SVC_AUDIO_VOLUME_CURVE_TYPE_DEFAULT 0 /* 使用 US673 默认音量表 */
+#define SVC_AUDIO_VOLUME_CURVE_TYPE_LOG     1 /* 对数曲线 */
+#define SVC_AUDIO_VOLUME_CURVE_TYPE_CUSTOM  2 /* 自定义 11 点曲线 */
+
+/**
+ * @brief 扬声器音量曲线：type 决定 params 的含义和有效个数。
+ */
+typedef struct
+{
+    uint8_t type;                                     /* 曲线类型：默认表、对数或自定义 */
+    uint8_t reserved[3];                              /* 对齐保留，写入 0 */
+    int32_t params[SVC_AUDIO_VOLUME_CURVE_PARAM_MAX]; /* 对数型为 max、min、k，自定义型为 11 个采样点，单位均为 dB 的 100 倍 */
+} svc_audio_volume_curve_t;
 
 /**
  * @brief 限制设备音量、写入 Flash 并发布变更。
@@ -80,6 +99,13 @@ esp_err_t svc_audio_set_full_duplex(bool enabled);
  * @return true表示全双工多轮，false表示单轮。
  */
 bool svc_audio_is_full_duplex(void);
+
+/**
+ * @brief 设置扬声器音量曲线，写入 Flash 后下发 US673。
+ * @param[in] curve 曲线类型与参数；type 为默认表时清除 Flash 中保存的曲线并恢复 US673 默认音量表。
+ * @return ESP_OK 表示已下发并写入 Flash；其他值表示参数、服务状态、Flash 或硬件错误。
+ */
+esp_err_t svc_audio_set_volume_curve(const svc_audio_volume_curve_t *curve);
 
 /**
  * @brief 获取用于注册的音频服务生命周期描述符。

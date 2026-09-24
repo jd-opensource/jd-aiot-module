@@ -673,24 +673,49 @@ static bool gain_to_level(float gain, uint8_t *level)
  */
 static void handle_voice_param_set(const uint8_t *payload, uint16_t len)
 {
-    /** 保存语音参数载荷要求的固定长度。 */
-    const uint16_t expected_len = 22;
     /** 保存语音参数命令的处理状态。 */
     uint8_t status = AT_STATUS_OK;
+    /** 保存曲线参数之前的固定载荷长度，即MIC/AEC/RMS和曲线类型字段的总字节数。 */
+    const uint16_t base_len = 22;
+    /** 保存请求中的扬声器输出曲线类型。 */
+    uint8_t curve_type = 0;
+    /** 保存曲线类型要求的参数字节数：默认型0，对数型12，自定义型44。 */
+    uint16_t curve_param_len = 0;
+    /** 保存待下发给音频服务的音量曲线。 */
+    svc_audio_volume_curve_t curve;
 
-    /* 请求不符合协议时拒绝处理：
-     * - payload 必须指向有效载荷；
-     * - len 必须等于固定载荷长度；
-     * - 扬声器类型字段必须为 0。
-     */
-    if (!payload || len != expected_len || payload[21] != 0)
+    /* 载荷缺失或短于固定22字节时无法解析任何语音参数。 */
+    if (!payload || len < base_len)
     {
-        joyinside_log_warn(TAG, "Voice params: bad payload len=%u speaker_type=%u",
-                           (unsigned)len, (payload && len > 21) ? payload[21] : 0xFF);
+        joyinside_log_warn(TAG, "Voice params: bad payload len=%u", (unsigned)len);
         status = AT_STATUS_FAIL;
     }
-    /* 请求满足固定长度和扬声器类型约束时解析参数。 */
+    /* 载荷长度足够时取出扬声器输出曲线类型，并按类型确定后续参数字节数。 */
     else
+    {
+        /* 曲线类型位于固定字节段的最后一个字节。 */
+        curve_type = payload[base_len - 1];
+        /* 对数曲线携带max、min、k三个参数。 */
+        if (curve_type == SVC_AUDIO_VOLUME_CURVE_TYPE_LOG)
+        {
+            curve_param_len = 12;
+        }
+        /* 自定义曲线携带音量1、10...100的11个采样点。 */
+        else if (curve_type == SVC_AUDIO_VOLUME_CURVE_TYPE_CUSTOM)
+        {
+            curve_param_len = 44;
+        }
+        /* 曲线类型超出协议定义，或载荷长度与类型要求不符时拒绝处理。 */
+        if (curve_type > SVC_AUDIO_VOLUME_CURVE_TYPE_CUSTOM || len != base_len + curve_param_len)
+        {
+            joyinside_log_warn(TAG, "Voice params: bad payload len=%u speaker_type=%u",
+                               (unsigned)len, (unsigned)curve_type);
+            status = AT_STATUS_FAIL;
+        }
+    }
+
+    /* 载荷结构合法时解析并应用各项语音参数。 */
+    if (status == AT_STATUS_OK)
     {
         /** 保存请求中的麦克风增益。 */
         float mic = read_f32_be(&payload[0]);
@@ -709,6 +734,15 @@ static void handle_voice_param_set(const uint8_t *payload, uint16_t len)
         /** 保存近场唤醒第三个 RMS 参数。 */
         int32_t rms_p3 = (int32_t)AT_READ_U32_BE(&payload[17]);
 
+        /* 曲线参数整体清零，未使用的参数保持0。 */
+        memset(&curve, 0, sizeof(curve));
+        curve.type = curve_type;
+        /* 逐个还原曲线参数，单位与协议一致，均为dB的100倍。 */
+        for (uint16_t i = 0; i < curve_param_len / 4; i++)
+        {
+            curve.params[i] = (int32_t)AT_READ_U32_BE(&payload[base_len + i * 4]);
+        }
+
         /* 任一增益不是有限值时拒绝应用：
          * - 麦克风增益必须可转换；
          * - 回声消除增益必须可转换。
@@ -722,13 +756,18 @@ static void handle_voice_param_set(const uint8_t *payload, uint16_t len)
         {
             status = AT_STATUS_FAIL;
         }
-        /* 增益及启用的近场唤醒参数均有效时应用音频增益。 */
+        /* 增益及启用的近场唤醒参数均有效时应用音频增益和音量曲线。 */
         else
         {
             drv_us673_set_mic_aec_gain(mic_level, aec_level);
-            joyinside_log_info(TAG, "Voice params: mic=%.2f/%u aec=%.2f/%u rms=%u,%d,%d,%d",
+            /* 曲线下发或写入 Flash 失败时向主机返回失败。 */
+            if (svc_audio_set_volume_curve(&curve) != ESP_OK)
+            {
+                status = AT_STATUS_FAIL;
+            }
+            joyinside_log_info(TAG, "Voice params: mic=%.2f/%u aec=%.2f/%u rms=%u,%d,%d,%d curve=%u",
                                (double)mic, mic_level, (double)aec, aec_level, rms_type,
-                               (int)rms_p1, (int)rms_p2, (int)rms_p3);
+                               (int)rms_p1, (int)rms_p2, (int)rms_p3, (unsigned)curve_type);
         }
     }
 

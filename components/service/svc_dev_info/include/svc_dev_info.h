@@ -46,6 +46,7 @@ extern "C"
 #define KV_RMS_PARAM1            "param1"          /* 拟合斜率 k */
 #define KV_RMS_PARAM2            "param2"          /* 拟合偏移 b，放大 100 倍 */
 #define KV_RMS_PARAM3            "param3"          /* 二次拟合预留参数 */
+#define KV_VOLUME_CURVE          "vol_curve"       /* 扬声器音量曲线：类型与曲线参数 */
 
 /* 音量范围及默认值，供 svc_audio、svc_at_uart 和 svc_iot_cloud 共用。 */
 #define AUDIO_VOLUME_MIN     10

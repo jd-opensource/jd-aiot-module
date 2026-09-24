@@ -162,6 +162,8 @@ static const char *cias_command_name(uint16_t cmd)
         return "<设置唤醒开关>";
     case BYLE_CODEC_SET_MIC_AEC_GAIN:
         return "<设置麦克风增益>";
+    case BYLE_CODEC_SET_VOLUME_CURVE:
+        return "<设置音量曲线>";
     case BYLE_CODEC_RECORD_PCM_DATA:
         return "<录音数据>";
     case BYLE_CODEC_NET_PLAY_START_CODEC:

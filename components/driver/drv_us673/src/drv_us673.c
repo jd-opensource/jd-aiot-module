@@ -214,6 +214,53 @@ void drv_us673_set_mic_aec_gain(uint8_t mic_gain, uint8_t aec_gain)
 }
 
 /**
+ * @brief 校验音量曲线参数并通过 CIAS 下发
+ * @param[in] type 曲线类型，0 表示恢复默认音量表，1 为对数，2 为自定义
+ * @param[in] params 曲线参数，对数型为 max、min、k，自定义型为 11 个采样点，
+ *                   单位均为 dB 的 100 倍；type 为 0 时可为 NULL
+ * @return ESP_OK 表示控制帧已排入 CIAS 队列；其他值表示参数或发送失败
+ */
+esp_err_t drv_us673_set_volume_curve(uint8_t type, const int32_t *params)
+{
+    /* 按曲线类型确定参数个数：默认型不带参数，对数型为 max/min/k，自定义型为 11 个采样点。 */
+    uint8_t param_count = 0;
+    /* 对数曲线只携带 max、min、k 三个参数。 */
+    if (type == 1)
+    {
+        param_count = 3;
+    }
+    /* 自定义曲线携带 vol 为 1、10...100 的 11 个采样点。 */
+    else if (type == 2)
+    {
+        param_count = 11;
+    }
+    /* 类型超出协议定义，或需要参数却未提供参数数组时拒绝下发。 */
+    if (type > 2 || (param_count > 0 && !params))
+    {
+        joyinside_log_warn(TAG, "Set volume curve: bad type=%u", (unsigned)type);
+        return ESP_ERR_INVALID_ARG;
+    }
+    /* 曲线帧负载为类型字节加曲线参数，最长不超过 1 + 11 * 4 字节。 */
+    uint8_t payload[1 + 11 * 4]; /* 类型字节与最长的自定义曲线参数 */
+    payload[0] = type;
+    /* 每个参数按 CIAS 约定以大端序写入负载。 */
+    for (uint8_t i = 0; i < param_count; i++)
+    {
+        uint32_t value = (uint32_t)params[i]; /* 当前采样点或曲线参数的值，按大端序拆分到负载 */
+        payload[1 + i * 4] = (uint8_t)(value >> 24);
+        payload[2 + i * 4] = (uint8_t)(value >> 16);
+        payload[3 + i * 4] = (uint8_t)(value >> 8);
+        payload[4 + i * 4] = (uint8_t)value;
+    }
+    /* 控制帧无法进入 CIAS 队列时返回失败。 */
+    if (!cias_send(BYLE_CODEC_SET_VOLUME_CURVE, DEF_FILL, 1 + (int)param_count * 4, payload, NULL))
+    {
+        return ESP_FAIL;
+    }
+    return ESP_OK;
+}
+
+/**
  * @brief 在跨模式门禁内同步切换工厂音频模式
  * @param[in] mode 工厂音频模式编号
  * @return 无
