@@ -61,6 +61,17 @@ extern "C"
      */
     void ai_session_set_chat_exited(bool exited);
 
+    /**
+     * @brief 设置打断静音门，丢弃被中断轮次迟到的云音频与字幕
+     *
+     * @note 用户唤醒打断时置位，下一轮开始（CALL_AGENT_START_EVENT）或
+     *       新会话打开（SERVER_VOICE_CHAT_UPDATED）时内部清除；由 WS 任务
+     *       和唤醒路径访问，不加锁。
+     *
+     * @param[in] muted true 表示丢弃被中断轮次迟到的云音频与字幕，false 表示允许送入播放器
+     */
+    void ai_session_set_interrupt_muted(bool muted);
+
 #ifdef __cplusplus
 }
 #endif

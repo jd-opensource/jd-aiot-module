@@ -309,7 +309,8 @@ static void on_near_wake_win(const app_event_t *evt, void *ctx)
     /* 当前已有活动会话时按会话内事件处理。 */
     if (ai_dialogue_is_active())
     {
-        /* 会话中唤醒：通知智能体用户打断并播放提示音。 */
+        /* 会话中唤醒：先丢弃被中断轮次迟到的云音频与字幕，再通知智能体用户打断并播放提示音。 */
+        ai_session_set_interrupt_muted(true);
         ai_outbound_send_interrupt();
         drv_us673_play_prompt("I_here2.mp3");
     }

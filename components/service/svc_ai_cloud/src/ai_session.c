@@ -73,6 +73,11 @@ static volatile bool s_chat_ready;
    置位期间 WS 任务丢弃尾随云端 TTS/事件，跨任务无锁访问。 */
 static volatile bool s_chat_exited;
 
+/* 打断静音门：用户唤醒打断时置位，下一轮开始（CALL_AGENT_START_EVENT）或
+   新会话打开（SERVER_VOICE_CHAT_UPDATED）时清除。置位期间 WS 任务丢弃被
+   中断轮次迟到的云音频与字幕，避免唤醒后继续播放旧回复；跨任务无锁访问。 */
+static volatile bool s_interrupt_muted;
+
 /**
  * @brief 查询当前会话是否允许发送上行音频。
  *
@@ -105,6 +110,18 @@ void ai_session_set_chat_exited(bool exited)
 {
     /* 更新云端会话退出门。 */
     s_chat_exited = exited;
+}
+
+/**
+ * @brief 设置打断静音门状态，丢弃被中断轮次迟到的云音频与字幕。
+ *
+ * @param[in] muted true 表示丢弃被中断轮次迟到的云音频与字幕，false 表示允许送入播放器。
+ * @return 无返回值。
+ */
+void ai_session_set_interrupt_muted(bool muted)
+{
+    /* 更新打断静音门。 */
+    s_interrupt_muted = muted;
 }
 
 /**
@@ -217,15 +234,17 @@ static void e_chat_update_func(cJSON *eventData_obj)
     (void)eventData_obj;
     s_chat_ready = true;
     s_chat_exited = false; /* 新一轮重新打开此前关闭的下行门 */
+    s_interrupt_muted = false; /* 新会话没有被打断的轮次，恢复接收云音频 */
     drv_us673_set_chat_active(true);
     joyinside_log_info(TAG, "chat_ready opened (SERVER_VOICE_CHAT_UPDATED)");
 }
 
-/** @brief 接收智能体启动事件。 @param[in] eventData_obj 事件数据，当前未使用。 @return 无返回值。 */
+/** @brief 接收智能体启动事件并解除打断静音门。 @param[in] eventData_obj 事件数据，当前未使用。 @return 无返回值。 */
 static void e_agent_start_func(cJSON *eventData_obj)
 {
-    /* 接收智能体启动事件，当前无需处理。 */
+    /* 智能体启动标志新一轮开始，清除打断静音门以接收本轮云音频。 */
     (void)eventData_obj;
+    s_interrupt_muted = false;
 }
 
 /** @brief 接收空内容事件。 @param[in] eventData_obj 事件数据，当前未使用。 @return 无返回值。 */
@@ -243,6 +262,11 @@ static void e_tts_sentence_start_func(cJSON *eventData_obj)
     if (s_chat_exited)
     {
         return; /* 会话已结束，丢弃告别字幕 */
+    }
+    /* 用户唤醒打断后丢弃被中断轮次迟到的字幕，与音频使用同一门控。 */
+    if (s_interrupt_muted)
+    {
+        return; /* 本轮已被打断，丢弃旧回复字幕 */
     }
     /* 事件数据对象为空时无法读取业务字段，直接丢弃。 */
     if (!eventData_obj)
@@ -775,6 +799,11 @@ static void ws_handle_binary(const esp_websocket_event_data_t *data)
     {
         return; /* 会话已结束，丢弃尾随 TTS MP3 */
     }
+    /* 用户唤醒打断后丢弃被中断轮次迟到的云音频，唤醒后不再续播旧回复。 */
+    if (s_interrupt_muted)
+    {
+        return; /* 本轮已被打断，丢弃旧回复 MP3 */
+    }
     /* 刷新静默窗口并分块送入播放器。 */
     ai_chat_timer_tick();
 
@@ -841,6 +870,7 @@ esp_err_t ai_session_init(void)
     /* 重置会话门和接收长度。 */
     s_chat_ready = false;
     s_chat_exited = false;
+    s_interrupt_muted = false;
     s_text_data_len = 0;
 
     /* 复用既有缓冲区，否则分配并登记内存池。 */
