@@ -32,6 +32,8 @@
 #include "sys/time.h"
 #include "version.h"
 
+#include "wifi_manager.h"
+
 #define UART_PROTOCOL_DELAY_TIME        (1000)
 
 /**
@@ -136,6 +138,66 @@ protocol_read_pid_exit:
         heap_caps_free(payload);
     }
 }
+
+void protocol_net_status_req(uint8_t *data, uint16_t len, void *user_data)
+{
+#define BUF_MAX 512
+    int payload_len = 0, ret = 0, slen = 0;
+    uint8_t *payload = (uint8_t *)heap_caps_malloc(BUF_MAX, MALLOC_CAP_SPIRAM);
+    if (!payload) {
+        joyinside_log_err("OOM at alloc read_pid tmp string");
+        return;
+    }
+    memset(payload, 0x00, BUF_MAX);
+    int index = 0;
+
+    payload[index] = 0xff;
+    wifi_state_t status = wifi_manager_status_get();
+    if (status >= JOYINSIDE_WIFI_STATE_GOT_IP) {
+        payload[index] = 0x00;
+    } else if (status == JOYINSIDE_WIFI_STATE_CONNECTED) {
+        payload[index] = 0x02;
+    } else if (status == JOYINSIDE_WIFI_STATE_DISCONNECTED) {
+        payload[index] = 0x01;
+    }
+    index++;
+
+    uint8_t rssi = wifi_manager_get_rssi();
+    payload[index] = rssi; index++;
+
+    char *ip = wifi_manager_get_ip();
+    uint8_t ip_len = ip?(uint8_t)strlen(ip):0;
+    payload[index] = ip_len; index++;
+    if (ip_len > 0) {
+        memcpy(payload+index, ip, ip_len);
+        index += ip_len;
+    }
+    
+    char *mask = wifi_manager_get_mask();
+    uint8_t mask_len = mask?(uint8_t)strlen(mask):0;
+    payload[index] = mask_len; index++;
+    if (ip_len > 0) {
+        memcpy(payload+index, mask, mask_len);
+        index += mask_len;
+    }
+
+    char *gw = wifi_manager_get_gw();
+    uint8_t gw_len = gw?(uint8_t)strlen(gw):0;
+    payload[index] = gw_len; index++;
+    if (ip_len > 0) {
+        memcpy(payload+index, gw, gw_len);
+        index += gw_len;
+    }
+    payload[index] = gw_len; index++;
+    payload[index] = gw_len; index++;
+    
+    uart_protocol_raw_send(PROTOCOL_CMD_NET_STATUS_RSP, (uint8_t *)payload, index);
+
+    if (payload) {
+        heap_caps_free(payload);
+    }
+}
+
 
 #define OFFSET_CHECK(offset, len) \
     do { \

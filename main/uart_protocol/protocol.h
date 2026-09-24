@@ -19,6 +19,9 @@
 #define PROTOCOL_CMD_MODEL_PID_REQ              (0x0105)
 #define PROTOCOL_CMD_MODEL_PID_RSP              (0x8105)
 
+#define PROTOCOL_CMD_NET_STATUS_REQ             (0x010D)
+#define PROTOCOL_CMD_NET_STATUS_RSP             (0x810D)
+
 // 模组控制指令
 #define PROTOCOL_CMD_SET_MODEL_PID_REQ          (0x0201)
 #define PROTOCOL_CMD_SET_MODEL_PID_RSP          (0x8201)
@@ -76,7 +79,6 @@
 #define PROTOCOL_CMD_KEEPALIVE_RSP              (0x8108)
 #define PROTOCOL_CMD_TIMER_SWITCH               (0x0109)
 #define PROTOCOL_CMD_TIMER_SWITCH_RSP           (0x8109)
-
 
 #define PROTOCOL_CMD_RESET_NOTIFY_REQ           (0x010a)
 #define PROTOCOL_CMD_RESET_NOTIFY_RSP           (0x810a)
