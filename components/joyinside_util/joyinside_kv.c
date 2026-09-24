@@ -99,6 +99,7 @@ int joyinside_kv_custom_del(const char *namespace_name, const char *key)
     esp_err_t err;
     ESP_ERROR_CHECK(nvs_open(namespace_name, NVS_READWRITE, &handle));
     err = nvs_erase_key(handle, key);
+    nvs_commit(handle);
     nvs_close(handle);
     if (err != ESP_OK) {
         //joyinside_log_debug("key:%s del fail", key);
