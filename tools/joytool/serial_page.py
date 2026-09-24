@@ -12,6 +12,7 @@ import re
 import sys
 import time
 import json
+import math
 import queue
 import struct
 import shutil
@@ -631,7 +632,7 @@ class SerialPage(tk.Frame):
     # 回包 aid = 请求 cmd | 0x8000 (固件约定)
     VOL_SET_CMD   = 0x0402   # 设置音量: payload[0]=vol(0..100)        -> rsp 0x8402 status
     VOL_GET_CMD   = 0x0401   # 获取音量                              -> rsp 0x8401 u8
-    VOICE_PARAM_SET_CMD = 0x0204  # MIC/AEC 浮点增益 + RMS 默认参数
+    VOICE_PARAM_SET_CMD = 0x0204  # MIC/AEC 浮点增益 + RMS 默认参数 + 音量曲线
     # 回包 aid
     VOL_RSP         = 0x8401
     VOICE_PARAM_RSP = 0x8204
@@ -640,6 +641,22 @@ class SerialPage(tk.Frame):
     RMS_P1_DEFAULT = 120900
     RMS_P2_DEFAULT = -168956
     RMS_P3_DEFAULT = 0
+
+    # 音量曲线类型: 0=模组默认音量表(并清除已保存曲线), 1=对数曲线, 2=自定义曲线
+    VOL_CURVE_TYPE_DEFAULT = 0
+    VOL_CURVE_TYPE_LOG = 1
+    VOL_CURVE_TYPE_CUSTOM = 2
+    # 曲线类型下拉框显示名, 顺序与上面的类型编号一致
+    VOL_CURVE_LABELS = ("默认曲线", "对数曲线", "自定义曲线")
+    # 曲线 dB 上限: 模组最大增益 14602 对应 -1.00dB, 超过的档位会被模组截断
+    VOL_CURVE_DB_LIMIT = -100
+    # 自定义曲线默认采样点, 对应音量 1、10...100, 单位 dB×100
+    VOL_CURVE_POINTS_DEFAULT = (-3000, -1694, -1301, -1061, -908,
+                                -781, -678, -590, -514, -448, -388)
+    # 自定义曲线采样点对应的音量档位
+    VOL_CURVE_POINT_VOLS = (1, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100)
+    # 对数曲线默认参数: 最大 dB×100、最小 dB×100、系数 K×100
+    VOL_CURVE_LOG_DEFAULT = (-100, -3000, 300)
 
     def _at_frame(self, cmd, payload=b""):
         """组装 AT 帧: 魔数+版本+cmd+plen+payload+校验和。返回 hex 串供 _tx。"""
@@ -704,6 +721,10 @@ class SerialPage(tk.Frame):
         self._aec_var = tk.IntVar(value=4)
         self._gain_scale(gf, "MIC", self._mic_var)
         self._gain_scale(gf, "AEC", self._aec_var)
+
+        # ── 音量曲线区 (0x0204 曲线类型 + 参数 + 预览图) ──
+        self._build_curve_ctrl(parent)
+
         self._build_record_ctrl(parent)
 
     def _build_record_ctrl(self, parent):
@@ -888,6 +909,162 @@ class SerialPage(tk.Frame):
         sc.pack(side=tk.LEFT, fill=tk.X, expand=True)
         sc.bind("<ButtonRelease-1>", lambda _e: self._gain_apply())
 
+    def _build_curve_ctrl(self, parent):
+        """构建音量曲线区: 类型选择、参数输入、下发按钮和曲线预览图。
+
+        参数：
+            self：当前串口页面实例，用于保存曲线控件和待下发参数。
+            parent：承载音量曲线区的父级Tk容器。
+        返回：
+            无返回值。
+        """
+
+        def param_cell(box, row, col, name, name_width, var):
+            """在参数网格的指定位置放一个"参数名 + 输入框"单元格。
+
+            参数：
+                box：承载参数单元格的父级 Frame。
+                row：网格行号。
+                col：网格列号。
+                name：参数名或音量档位标签。
+                name_width：参数名标签宽度(字符数)。同一参数区传同一个值, 各列输入框才会对齐;
+                    该值需能容纳本参数区最长的参数名, 中文字按两个字符宽占用。
+                var：与输入框绑定的字符串变量。
+            返回：
+                已创建的输入框控件。
+            """
+            # cell是当前参数对应的单元格容器。
+            cell = tk.Frame(box, bg=PANEL_BG)
+            cell.grid(row=row, column=col, sticky="ew", padx=(0, SP_2), pady=2)
+            tk.Label(cell, text=name, bg=PANEL_BG, fg=MUTED_FG, font=F_BODY,
+                     width=name_width, anchor="w").pack(side=tk.LEFT)
+            # entry承载用户输入的 dB 数值。
+            entry = tk.Entry(cell, textvariable=var, width=8, bg=ENTRY_BG, fg=FG_COLOR,
+                             insertbackground=FG_COLOR, relief=tk.FLAT,
+                             highlightthickness=1, highlightbackground=ENTRY_BORDER,
+                             highlightcolor=ENTRY_BORDER_FOCUS)
+            entry.pack(side=tk.LEFT, fill=tk.X, expand=True)
+            return entry
+
+        # card承载曲线类型、参数输入、下发按钮和预览图。
+        card = tk.LabelFrame(
+            parent,
+            text="音量曲线 (0x0204)",
+            bg=PANEL_BG,
+            fg=FG_COLOR,
+            bd=1,
+            relief=tk.GROOVE,
+            highlightbackground=ENTRY_BORDER,
+            highlightthickness=1,
+            font=F_BODY_B,
+            labelanchor="nw",
+            padx=SP_3,
+            pady=SP_2,
+        )
+        card.pack(fill=tk.X, pady=(0, SP_2))
+
+        # top承载曲线类型下拉框、下发按钮和下发状态。
+        top = tk.Frame(card, bg=PANEL_BG)
+        top.pack(fill=tk.X)
+        tk.Label(top, text="曲线类型", bg=PANEL_BG, fg=FG_COLOR,
+                 font=F_BODY_B).pack(side=tk.LEFT)
+        self._curve_label_var = tk.StringVar(
+            value=self.VOL_CURVE_LABELS[self.VOL_CURVE_TYPE_DEFAULT])
+        self._curve_combo = ttk.Combobox(top, textvariable=self._curve_label_var,
+                                         values=list(self.VOL_CURVE_LABELS),
+                                         state="readonly", width=10,
+                                         style="Dark.TCombobox")
+        self._curve_combo.pack(side=tk.LEFT, padx=(SP_1, SP_2))
+        self._curve_combo.bind("<<ComboboxSelected>>",
+                               lambda _e: self._curve_type_changed())
+        self._curve_apply_btn = tk.Button(top, text="下发曲线", command=self._curve_apply,
+                                          bg=BTN_BG, fg=BTN_FG, activebackground=BTN_ACTIVE,
+                                          activeforeground=BTN_FG, relief=tk.FLAT, bd=0,
+                                          highlightthickness=0, cursor="hand2", width=8)
+        self._curve_apply_btn.pack(side=tk.LEFT)
+        self._hover_button(self._curve_apply_btn, BTN_BG, BTN_ACTIVE)
+        # curve_state_var只反映本工具当前待下发的曲线, 固件没有读回曲线的命令。
+        self._curve_state_var = tk.StringVar(value="待下发")
+        tk.Label(top, textvariable=self._curve_state_var, bg=PANEL_BG, fg=MUTED_FG,
+                 font=F_BODY).pack(side=tk.RIGHT)
+
+        # body承载左侧参数输入区和右侧曲线预览图。
+        body = tk.Frame(card, bg=PANEL_BG)
+        body.pack(fill=tk.X, pady=(SP_1, 0))
+        # params承载按曲线类型切换的三个参数输入区。
+        params = tk.Frame(body, bg=PANEL_BG)
+        params.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+
+        # 默认曲线不带参数, 只显示说明。
+        self._curve_default_box = tk.Frame(params, bg=PANEL_BG)
+        tk.Label(self._curve_default_box,
+                 text="使用模组内置默认音量表，下发后清除模组中保存的曲线",
+                 bg=PANEL_BG, fg=MUTED_FG, font=F_BODY).pack(anchor="w")
+
+        # 对数曲线参数: 最大 dB、最小 dB、系数 K。
+        self._curve_log_box = tk.Frame(params, bg=PANEL_BG)
+        self._curve_log_vars = [tk.StringVar(value="%.2f" % (v / 100.0))
+                                for v in self.VOL_CURVE_LOG_DEFAULT]
+        for col, name in enumerate(("最大dB", "最小dB", "系数K")):
+            # 参数名中英混排, 6 个字符宽才能完整显示"最大dB"/"最小dB"而不被截断。
+            param_cell(self._curve_log_box, 0, col, name, 6, self._curve_log_vars[col])
+
+        # 自定义曲线参数: 音量 1、10...100 共 11 个采样点。
+        self._curve_custom_box = tk.Frame(params, bg=PANEL_BG)
+        self._curve_custom_vars = [tk.StringVar(value="%.2f" % (v / 100.0))
+                                   for v in self.VOL_CURVE_POINTS_DEFAULT]
+        for index, vol in enumerate(self.VOL_CURVE_POINT_VOLS):
+            param_cell(self._curve_custom_box, index // 4, index % 4, "v%d" % vol,
+                       5, self._curve_custom_vars[index])
+
+        # 曲线预览图: 横轴音量 0~100, 纵轴 dB。
+        self._curve_canvas = tk.Canvas(body, width=430, height=150, bg=ENTRY_BG,
+                                       highlightthickness=1,
+                                       highlightbackground=ENTRY_BORDER)
+        self._curve_canvas.pack(side=tk.RIGHT, padx=(SP_2, 0))
+
+        # 任一参数被修改都立即重绘预览图, 保证图上的值就是待下发值。
+        for var in self._curve_log_vars + self._curve_custom_vars:
+            var.trace_add("write", lambda *_a: self._curve_edited())
+        self._curve_type_changed()
+
+    def _curve_type_changed(self):
+        """曲线类型变化时切换参数输入区并重绘预览图。
+
+        参数：
+            self：当前串口页面实例，用于读取当前类型并更新参数区。
+        返回：
+            无返回值。
+        """
+        ctype = self.VOL_CURVE_LABELS.index(self._curve_label_var.get())
+        # 三个参数区先全部隐藏, 再按当前类型显示其中对应的一个。
+        self._curve_default_box.pack_forget()
+        self._curve_log_box.pack_forget()
+        self._curve_custom_box.pack_forget()
+        # 类型 0 使用模组内置音量表, 没有参数。
+        if ctype == self.VOL_CURVE_TYPE_DEFAULT:
+            self._curve_default_box.pack(anchor="w")
+        # 类型 1 使用对数曲线, 参数为最大 dB、最小 dB、系数 K。
+        elif ctype == self.VOL_CURVE_TYPE_LOG:
+            self._curve_log_box.pack(anchor="w")
+        # 类型 2 使用自定义曲线, 参数为 11 个采样点。
+        else:
+            self._curve_custom_box.pack(anchor="w")
+        # 类型切换后待下发内容已经变化。
+        self._curve_state_var.set("待下发")
+        self._curve_redraw()
+
+    def _curve_edited(self):
+        """曲线参数输入变化: 标记为待下发并重绘预览图。
+
+        参数：
+            self：当前串口页面实例，用于更新下发状态和草图。
+        返回：
+            无返回值。
+        """
+        self._curve_state_var.set("待下发")
+        self._curve_redraw()
+
     def _build_readonly_value(self, parent, value_var, lines):
         """创建支持鼠标选择和复制的只读状态文本。
 
@@ -1024,14 +1201,17 @@ class SerialPage(tk.Frame):
         self._tx(self._at_frame(self.VOL_SET_CMD, bytes([int(self._vol_val_var.get())])), True)
 
     def _voice_param_payload(self):
-        """编码MIC、AEC增益及默认RMS参数。
+        """编码MIC、AEC增益、默认RMS参数和曲线区当前选择。
 
         参数：
             self：当前串口页面实例，用于读取增益控件和默认RMS参数。
         返回：
             符合0x0204大端布局的二进制负载。
         """
-        return struct.pack(
+        # ctype是曲线类型, params是dB×100曲线参数, 类型0不带参数。
+        ctype, params = self._curve_parse()
+        # payload是固定字段部分: 两个浮点增益、RMS参数和曲线类型。
+        payload = struct.pack(
             ">ffBiiiB",
             float(self._mic_var.get()),
             float(self._aec_var.get()),
@@ -1039,18 +1219,214 @@ class SerialPage(tk.Frame):
             self.RMS_P1_DEFAULT,
             self.RMS_P2_DEFAULT,
             self.RMS_P3_DEFAULT,
-            0,
+            ctype,
         )
+        # 对数曲线追加max、min、k, 自定义曲线追加11个采样点。
+        if params:
+            payload += struct.pack(">%di" % len(params), *params)
+        return payload
 
     def _gain_apply(self):
-        """下发当前MIC、AEC增益和默认RMS参数。
+        """下发当前MIC、AEC增益、默认RMS参数和曲线区当前选择。
 
         参数：
             self：当前串口页面实例，用于读取参数并发送AT帧。
         返回：
             无返回值。
         """
-        self._tx(self._at_frame(self.VOICE_PARAM_SET_CMD, self._voice_param_payload()), True)
+        # payload是0x0204的完整负载, 其中曲线段来自曲线区当前选择。
+        try:
+            payload = self._voice_param_payload()
+        except ValueError as exc:
+            # exc是曲线输入框解析失败原因, 提示后不下发。
+            messagebox.showwarning("音量曲线参数无效", str(exc), parent=self)
+            return
+        self._tx(self._at_frame(self.VOICE_PARAM_SET_CMD, payload), True)
+
+    def _curve_parse(self):
+        """解析曲线区输入, 得到曲线类型和dB×100参数。
+
+        参数：
+            self：当前串口页面实例，用于读取曲线类型和参数输入框。
+        返回：
+            (曲线类型, 参数元组)，参数单位为dB×100；类型0返回空元组。
+        异常：
+            ValueError：输入不是数字或超出 -1.00dB 上限。
+        """
+        # ctype是下拉框显示名反查出的协议类型编号。
+        ctype = self.VOL_CURVE_LABELS.index(self._curve_label_var.get())
+        # 类型0不带参数, 直接返回。
+        if ctype == self.VOL_CURVE_TYPE_DEFAULT:
+            return ctype, ()
+        # 类型1读取对数参数, 类型2读取11个采样点。
+        if ctype == self.VOL_CURVE_TYPE_LOG:
+            vars_ = self._curve_log_vars
+        else:
+            vars_ = self._curve_custom_vars
+        # values收集输入框换算出的dB×100参数值。
+        values = []
+        for index, var in enumerate(vars_):
+            text = var.get().strip()
+            try:
+                value = int(round(float(text) * 100))
+            except ValueError:
+                raise ValueError("第 %d 个参数不是数字: %s" % (index + 1, text))
+            values.append(value)
+        # 类型1只对最大、最小 dB 判断上限, 系数 K 不代表电平。
+        if ctype == self.VOL_CURVE_TYPE_LOG:
+            checked = values[:2]
+        else:
+            checked = values
+        # 超过 -1.00dB 的档位会被模组截断, 这里直接拦截, 避免下发结果与预览不一致。
+        for value in checked:
+            if value > self.VOL_CURVE_DB_LIMIT:
+                raise ValueError("参数 %.2f dB 超过上限 %.2f dB（模组最大增益 14602）"
+                                 % (value / 100.0, self.VOL_CURVE_DB_LIMIT / 100.0))
+        # 对数曲线要求最小 dB 不高于最大 dB。
+        if ctype == self.VOL_CURVE_TYPE_LOG and values[1] > values[0]:
+            raise ValueError("最小 dB 不能高于最大 dB")
+        # 对数曲线的系数不能为负数。
+        if ctype == self.VOL_CURVE_TYPE_LOG and values[2] < 0:
+            raise ValueError("系数 K 不能为负数")
+        return ctype, tuple(values)
+
+    def _curve_db_points(self, ctype, params):
+        """按曲线类型生成0~100档位的dB值, 换算方式与US673固件一致。
+
+        参数：
+            self：当前串口页面实例。
+            ctype：曲线类型，1对数曲线、2自定义曲线。
+            params：dB×100参数，对数型为max、min、k，自定义型为11个采样点。
+        返回：
+            长度101的dB列表，下标为音量档位，档位0为静音。
+        """
+        # 档位0是静音, 图上按可显示的最低电平处理。
+        points = [-70.0]
+        # 对数曲线: 归一化档位后取对数插值。
+        if ctype == self.VOL_CURVE_TYPE_LOG:
+            max_db = params[0] / 100.0
+            min_db = params[1] / 100.0
+            k = params[2] / 100.0
+            for vol in range(1, 101):
+                # 最高档位直接取曲线上限, 避开浮点误差。
+                if vol >= 100:
+                    db = max_db
+                else:
+                    t = (vol - 1) / 99.0
+                    # 系数为0时对数公式退化为线性插值。
+                    if k <= 0:
+                        f = t
+                    else:
+                        f = math.log1p(k * t) / math.log1p(k)
+                    db = min_db + f * (max_db - min_db)
+                points.append(db)
+            return points
+        # 自定义曲线: 在相邻两个采样点之间线性插值。
+        for vol in range(1, 101):
+            index = vol // 10
+            # 最高档位直接取最后一个采样点。
+            if index >= 10:
+                db = params[10] / 100.0
+            else:
+                v0 = 1 if index == 0 else index * 10
+                v1 = (index + 1) * 10
+                p0 = params[index] / 100.0
+                p1 = params[index + 1] / 100.0
+                db = p0 + (p1 - p0) * (vol - v0) / (v1 - v0)
+            points.append(db)
+        return points
+
+    def _curve_redraw(self):
+        """重绘曲线预览图, 图上显示的始终是本工具待下发的曲线值。
+
+        参数：
+            self：当前串口页面实例，用于读取曲线参数并绘制到画布。
+        返回：
+            无返回值。
+        """
+        # cv是曲线预览画布。
+        cv = self._curve_canvas
+        cv.delete("all")
+        # width/height是画布尺寸, left/right/top/bottom是绘图区内边距。
+        width = int(cv.cget("width"))
+        height = int(cv.cget("height"))
+        left = 34
+        right = 10
+        top = 10
+        bottom = 18
+        # 纵轴显示范围: 0dB ~ -70dB。
+        db_top = 0.0
+        db_bottom = -70.0
+
+        def x_of(vol):
+            """把音量档位映射到画布横坐标。"""
+            return left + (width - left - right) * vol / 100.0
+
+        def y_of(db):
+            """把dB映射到画布纵坐标, 超出显示范围时贴边显示。"""
+            value = max(min(db, db_top), db_bottom)
+            return top + (height - top - bottom) * (db_top - value) / (db_top - db_bottom)
+
+        # 纵向刻度: 每10dB一条横线。
+        for db in range(0, -71, -10):
+            y = y_of(db)
+            cv.create_line(left, y, width - right, y, fill="#3a3f40")
+            cv.create_text(left - 4, y, text=str(db), anchor="e",
+                           fill=MUTED_FG, font=(FONT_UI, 8))
+        # 横向刻度: 音量0/20/40/60/80/100。
+        for vol in range(0, 101, 20):
+            x = x_of(vol)
+            cv.create_line(x, top, x, height - bottom, fill="#3a3f40")
+            cv.create_text(x, height - bottom + 7, text=str(vol),
+                           fill=MUTED_FG, font=(FONT_UI, 8))
+        # 上限线: 模组最大增益14602对应 -1.00dB, 曲线不得超过。
+        y_limit = y_of(self.VOL_CURVE_DB_LIMIT / 100.0)
+        cv.create_line(left, y_limit, width - right, y_limit,
+                       fill="#e0a030", dash=(4, 3))
+        cv.create_text(width - right - 2, y_limit - 8, text="上限 -1.00dB", anchor="e",
+                       fill="#e0a030", font=(FONT_UI, 8))
+        # 参数非法时只提示, 不绘制曲线。
+        try:
+            ctype, params = self._curve_parse()
+        except ValueError as exc:
+            cv.create_text((left + width - right) / 2, (top + height - bottom) / 2,
+                           text="参数无效: %s" % exc, fill="#e0a030", font=F_BODY)
+            return
+        # 类型0使用模组内置音量表, 没有曲线可画。
+        if ctype == self.VOL_CURVE_TYPE_DEFAULT:
+            cv.create_text((left + width - right) / 2, (top + height - bottom) / 2,
+                           text="使用模组内置默认音量表", fill=MUTED_FG, font=F_BODY)
+            return
+        # points是各档位的dB值, coords是折线顶点坐标。
+        points = self._curve_db_points(ctype, params)
+        coords = []
+        for vol, db in enumerate(points):
+            coords.append(x_of(vol))
+            coords.append(y_of(db))
+        cv.create_line(*coords, fill=SEND_BG, width=2)
+        # 自定义曲线标出11个采样点位置。
+        if ctype == self.VOL_CURVE_TYPE_CUSTOM:
+            for vol in self.VOL_CURVE_POINT_VOLS:
+                x = x_of(vol)
+                y = y_of(points[vol])
+                cv.create_oval(x - 2, y - 2, x + 2, y + 2, fill=SEND_BG, outline="")
+
+    def _curve_apply(self):
+        """下发曲线区当前选择: 曲线与MIC/AEC增益同属0x0204, 一并发送。
+
+        参数：
+            self：当前串口页面实例，用于校验曲线参数并发送AT帧。
+        返回：
+            无返回值。
+        """
+        try:
+            self._curve_parse()
+        except ValueError as exc:
+            # exc是曲线参数解析失败原因, 提示后不下发。
+            messagebox.showwarning("音量曲线参数无效", str(exc), parent=self)
+            return
+        # 复用增益下发入口, 一条0x0204同时携带增益和曲线。
+        self._gain_apply()
 
     def _audio_query_all(self):
         """主动查询设备状态: 目前固件仅音量支持主动获取。"""
@@ -1386,9 +1762,13 @@ class SerialPage(tk.Frame):
             if ok:
                 self._st_mic_var.set(str(int(self._mic_var.get())))
                 self._st_aec_var.set(str(int(self._aec_var.get())))
+                # 0x0204 成功回包同时代表曲线已下发到模组。
+                self._curve_state_var.set("已下发")
             else:
                 self._st_mic_var.set("失败")
                 self._st_aec_var.set("失败")
+                # 0x0204 失败回包代表增益和曲线都没有生效。
+                self._curve_state_var.set("下发失败")
 
     def _drain_audio_state_queue(self):
         """排空音频状态队列 (在 _drain_queue 主循环里调用)。"""
