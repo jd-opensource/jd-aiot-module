@@ -42,7 +42,8 @@ static void * _global_iot_ctx = NULL;
 static char *_cloud_buffer = NULL;
 
 static int32_t __prop_notify_all_time = 0;
-static bool __prop_noify_self = false;
+static int32_t __prop_notify_self_time = 0;
+//static bool __prop_noify_self = false;
 
 #if 0
 void first_req_notfy_all_check(int sec)
@@ -59,27 +60,27 @@ void req_notify_all(int sec)
     if (__prop_notify_all_time > 0) {
         __prop_notify_all_time -= sec;
     }
-    if ( joyinside_iot_cloud_is_connected() && __prop_notify_all_time <= 0) {
+    if (__prop_notify_self_time > 0) {
+        __prop_notify_self_time -= sec;
+    }
 
-        if (__prop_noify_self) {
-            //module_propites_notify();
+    if ( joyinside_iot_cloud_is_connected() ) {
+        if (__prop_notify_self_time <= 0) {
             joyinside_set_event(JOYINSIDE_EVENT_MODULE_PROPITES_NOIFY);
-            __prop_noify_self = false;
+            __prop_notify_self_time = 60*60*3; //3 hour retry
         }
-
-        #ifndef CONFIG_VENDOR_DEMO
+    }
+    #ifndef CONFIG_VENDOR_DEMO
+    if (__prop_notify_all_time <= 0) {
         protocol_req_notify_all();    
         __prop_notify_all_time = 60; //1m retry
-        #else
-        __prop_notify_all_time = 60*60*3; //3 hour retry
-        #endif
     }
+    #endif
 }
 
-void reset_req_notify_all_timeout(int32_t timeout_sec, bool self_nofiy)
+void reset_req_notify_all_timeout(int32_t timeout_sec)
 {
     __prop_notify_all_time = timeout_sec;
-    __prop_noify_self = self_nofiy;
 }
 
 static xiot_prop_val_t *find_action_piid(xiot_action_t *action, int piid, int type)
@@ -341,7 +342,7 @@ static void xcp_connect_cb(void *param, int is_connect)
             cJSON_Delete(get_access_key);
         }
 
-        reset_req_notify_all_timeout(10, true);
+        reset_req_notify_all_timeout(10);
         joyinside_set_event(JOYINSIDE_EVENT_XIOT_CLOUD_CONNECTED);
         joyinside_set_event(JOYINSIDE_EVENT_STOP_BLE);
     } else {

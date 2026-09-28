@@ -577,7 +577,7 @@ void protocol_prop_notify(uint8_t *payload, uint16_t payload_len, void *user_dat
     if (!infos) {
         joyinside_log_err("OOM at protocol_prop_notify alloc %d", 
             (count) * sizeof(xiot_prop_info_t) + (count) * sizeof(xiot_prop_val_t));
-        reset_req_notify_all_timeout(5*60, false);
+        reset_req_notify_all_timeout(5*60);
         protocol_prop_notify_rsp(UART_SPEC_RESULT_CODE_UNKNOWN_ERR);
         return;
     }
@@ -613,9 +613,9 @@ void protocol_prop_notify(uint8_t *payload, uint16_t payload_len, void *user_dat
     if (prop_report) {
         if (xcp_client_send(get_xcp_client_ctx(), prop_report) == -1) {
             result = UART_SPEC_RESULT_CODE_UNKNOWN_ERR;
-            reset_req_notify_all_timeout(5*60, false); //notify failed, retry 5m
+            reset_req_notify_all_timeout(5*60); //notify failed, retry 5m
         } else {
-            reset_req_notify_all_timeout(3*60*60, true); //notify success, retry 3hour
+            reset_req_notify_all_timeout(3*60*60); //notify success, retry 3hour
         }
         char *json = cJSON_PrintUnformatted(prop_report);
         if (json) {
@@ -625,7 +625,7 @@ void protocol_prop_notify(uint8_t *payload, uint16_t payload_len, void *user_dat
         cJSON_Delete(prop_report);
     } else {
         result = UART_SPEC_RESULT_CODE_UNKNOWN_ERR;
-        reset_req_notify_all_timeout(5*60, false);
+        reset_req_notify_all_timeout(5*60);
     }
 
     for (int i = 0; i < parsed; i++) {
@@ -1487,7 +1487,7 @@ void protocol_req_notify_all_resp_cb(uint8_t *payload, uint16_t payload_len, voi
     if (payload && payload_len >= 1) {
         joyinside_log_debug("Notify all uart resp result: %02x", payload[0]);
     }
-    reset_req_notify_all_timeout(5*60, false);    //15m req next
+    reset_req_notify_all_timeout(5*60);    //15m req next
 }
 
 
