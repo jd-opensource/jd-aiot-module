@@ -86,7 +86,7 @@ int joyinside_kv_custom_get(const char *namespace_name, const char *key, void *b
     } else {
         err = nvs_get_blob(handle, key, buf, &required_size);
         *len = required_size;
-        joyinside_log_verbose("get len=%d, val:", required_size);
+        //joyinside_log_verbose("get len=%d, val:", required_size);
         //joyinside_log_printf_hex(joyinside_LOG_LEVEL_VERBOSE, buf, required_size);
     }
     nvs_close(handle);
