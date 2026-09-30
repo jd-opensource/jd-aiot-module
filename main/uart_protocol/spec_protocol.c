@@ -797,7 +797,7 @@ void protocol_prop_read(const char *id, xiot_query_read_prop_params_t *read_prop
                 (p_result->infos + p_result->index)->piid = info->piid;
                 (p_result->prop_result + p_result->index)->status = -1;
                 (p_result->prop_result + p_result->index)->description = "Not support this piid";
-                (p_result->prop_result + p_result->index)->val.type = XIOT_PROPERTY_TYPE_UNKOWN;
+                (p_result->prop_result + p_result->index)->val.type = XIOT_PROPERTY_TYPE_UNKNOWN;
                 p_result->index ++;
             }break;
             }
@@ -863,7 +863,7 @@ void protocol_prop_read(const char *id, xiot_query_read_prop_params_t *read_prop
                 (p_result->infos + p_result->index)->piid = info->piid;
                 (p_result->prop_result + p_result->index)->status = -1;
                 (p_result->prop_result + p_result->index)->description = "Not support this piid";
-                (p_result->prop_result + p_result->index)->val.type = XIOT_PROPERTY_TYPE_UNKOWN;
+                (p_result->prop_result + p_result->index)->val.type = XIOT_PROPERTY_TYPE_UNKNOWN;
                 p_result->index ++;
             }break;
             }
@@ -886,7 +886,7 @@ void protocol_prop_read(const char *id, xiot_query_read_prop_params_t *read_prop
                         (p_result->infos + p_result->index)->piid = info->piid;
                         (p_result->prop_result + p_result->index)->status = -1;
                         (p_result->prop_result + p_result->index)->description = "Too many properties";
-                        (p_result->prop_result + p_result->index)->val.type = XIOT_PROPERTY_TYPE_UNKOWN;
+                        (p_result->prop_result + p_result->index)->val.type = XIOT_PROPERTY_TYPE_UNKNOWN;
                         p_result->index ++;
                     }
                     break;
@@ -916,7 +916,7 @@ void protocol_prop_read(const char *id, xiot_query_read_prop_params_t *read_prop
                 (p_result->infos + p_result->index)->piid = info->piid;
                 (p_result->prop_result + p_result->index)->status = -7;
                 (p_result->prop_result + p_result->index)->description = "Busy";
-                (p_result->prop_result + p_result->index)->val.type = XIOT_PROPERTY_TYPE_UNKOWN;
+                (p_result->prop_result + p_result->index)->val.type = XIOT_PROPERTY_TYPE_UNKNOWN;
                 p_result->index ++;
             }
             cJSON *prop_result = xiot_property_read_result_iq_create(p_result->id, p_result->infos, p_result->prop_result, p_result->index);
@@ -1190,7 +1190,7 @@ void protocol_prop_write(const char *id, xiot_query_write_prop_params_t *write_p
                         p_result->infos[p_result->index].piid = info->piid;
                         p_result->prop_result[p_result->index].status = -1;
                         p_result->prop_result[p_result->index].description = "Too many properties";
-                        p_result->prop_result[p_result->index].val.type = XIOT_PROPERTY_TYPE_UNKOWN;
+                        p_result->prop_result[p_result->index].val.type = XIOT_PROPERTY_TYPE_UNKNOWN;
                         p_result->index += 1;
                     }
                 continue;
@@ -1227,7 +1227,7 @@ void protocol_prop_write(const char *id, xiot_query_write_prop_params_t *write_p
                 (p_result->infos + p_result->index)->piid = info->piid;
                 (p_result->prop_result + p_result->index)->status = -7;
                 (p_result->prop_result + p_result->index)->description = "Busy";
-                (p_result->prop_result + p_result->index)->val.type = XIOT_PROPERTY_TYPE_UNKOWN;
+                (p_result->prop_result + p_result->index)->val.type = XIOT_PROPERTY_TYPE_UNKNOWN;
                 p_result->index ++;
             }
             cJSON *write_result = xiot_property_write_result_iq_create(p_result->id, p_result->infos,
