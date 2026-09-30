@@ -4,3 +4,4 @@ dependencies.lock
 .joycode
 install.cmd
 rules
+.cache
