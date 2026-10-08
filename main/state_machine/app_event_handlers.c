@@ -238,11 +238,6 @@ static void xcp_connect_cb_inloop(void *p)
         xcp_client_send(get_xcp_client_ctx(), get_access_key);
         cJSON_Delete(get_access_key);
 
-
-        device_info_notify(get_xcp_client_ctx());
-        device_timer_notify(get_xcp_client_ctx());
-
-        reset_req_notify_all_timeout(10);
         set_system_status(SYSTEM_STATUS_CONFIGED_WIFIED_CLOUDED);
     } else {
         set_system_status(SYSTEM_STATUS_CONFIGED_WIFIED_NOT_CLOUD);

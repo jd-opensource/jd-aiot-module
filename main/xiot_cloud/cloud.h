@@ -20,7 +20,8 @@ void system_factory(void);
 int iot_cloud_is_connected(void);
 
 void device_info_notify(void *ctx);
-void device_timer_notify(void *ctx); 
+void device_timer_notify(void *ctx);
+void device_wifi_info_notify(void *ctx); 
 
 void timer_prop_notify_set(int piid, xiot_prop_val_t *val);
 

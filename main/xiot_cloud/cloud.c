@@ -853,6 +853,14 @@ static void xcp_msg(void *ctx, xiot_cloud_msg_t *msg, void *param)
         //     audio_start_error();
         // }
         break;
+    case XIOT_MSG_TYPE_MESSAGE_STATUS_CHANGED:
+        // 云端初始化成功，同步本地全部属性
+        device_info_notify(get_xcp_client_ctx());
+        device_timer_notify(get_xcp_client_ctx());
+        device_wifi_info_notify(get_xcp_client_ctx());
+
+        reset_req_notify_all_timeout(10);
+        break;
     default:
         break;
     }

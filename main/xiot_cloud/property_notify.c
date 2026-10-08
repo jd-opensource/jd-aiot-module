@@ -2,6 +2,9 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "cJSON.h"
+#include "portmacro.h"
+#include "wifi_manager.h"
 #include "xcp_client.h"
 #include "cloud.h"
 #include "object_model.h"
@@ -10,6 +13,7 @@
 #include "air_conditioner_timer.h"
 #include "dev_info.h"
 #include "version.h"
+#include "xiot_protocol.h"
 
 
 
@@ -173,5 +177,59 @@ void device_timer_notify(void *ctx)
     }    
     free(infos);
     free(vals);
+    cJSON_Delete(prop_notify);
+}
+
+void device_wifi_info_notify(void *ctx)
+{
+    xiot_prop_info_t infos[4] = {0};
+    xiot_prop_val_t vals[4] = {0};
+
+    char ip[32] = {0};
+    char mask[32] = {0};
+    char mac[32] = {0};
+    int rssi = 0;
+    int count = 0;
+
+    wifi_manager_get_ip(ip, sizeof(ip) / sizeof(char));
+    wifi_manager_get_netmask(mask, sizeof(mask) / sizeof(char));
+    wifi_manager_get_mac(mac, sizeof(mac) / sizeof(char));
+    rssi = wifi_manager_get_rssi();
+
+    infos[count].did = global_did_get();
+    infos[count].siid = XIOT_SRV_WIFI_CONNECTIVITY;
+    infos[count].piid = XIOT_PIID_IPV4_ADDR;
+    vals[count].type = XIOT_PROPERTY_TYPE_STRING;
+    vals[count].s = strdup(ip);
+    count++;
+
+    infos[count].did = global_did_get();
+    infos[count].siid = XIOT_SRV_WIFI_CONNECTIVITY;
+    infos[count].piid = XIOT_PIID_IPV4_SUBNET_MASK;
+    vals[count].type = XIOT_PROPERTY_TYPE_STRING;
+    vals[count].s = strdup(mask);
+    count++;
+
+    infos[count].did = global_did_get();
+    infos[count].siid = XIOT_SRV_WIFI_CONNECTIVITY;
+    infos[count].piid = XIOT_PIID_MAC_ADDR;
+    vals[count].type = XIOT_PROPERTY_TYPE_STRING;
+    vals[count].s = strdup(mac);
+    count++;
+
+    infos[count].did = global_did_get();
+    infos[count].siid = XIOT_SRV_WIFI_CONNECTIVITY;
+    infos[count].piid = XIOT_PIID_RSSI;
+    vals[count].type = XIOT_PROPERTY_TYPE_INT8;
+    vals[count].i = rssi;
+    count++;
+
+    char ids[XIOT_CLOUD_MSG_ID_STRING_SIZE] = {0};
+    xcp_client_get_packet_id(ctx, ids);
+    cJSON *prop_notify = xiot_property_notify_message_create(ids, infos, vals, count);
+    xcp_client_send(ctx, prop_notify);
+    for (int i = 0; i < count; i++) {
+        cloud_property_val_release(vals + i);
+    }
     cJSON_Delete(prop_notify);
 }
