@@ -26,6 +26,8 @@ extern "C"
 #define AT_CMD_TIME_SYNC                     0x0106  /* 设备主动通知模块同步时间 */
 #define AT_CMD_MODEL_STATUS_CHANGE           0x0107  /* 设备主动通知模块系统状态变化 */
 #define AT_CMD_RESET_NOTIFY_REQ              0x010a  /* 设备主动通知模块即将复位 */
+#define AT_CMD_NET_STATUS_REQ                0x010D  /* 获取模组网络连接信息请求 */
+#define AT_CMD_NET_STATUS_RSP                0x810D  /* 获取模组网络连接信息响应 */
 
 /* ── 0x02xx：写入及系统控制 ───────────────────────────────────────────── */
 #define AT_CMD_WRITE_PID_REQ                 0x0201  /* 写入 PID 请求 */

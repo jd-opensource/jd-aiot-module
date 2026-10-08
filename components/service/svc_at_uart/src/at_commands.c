@@ -18,6 +18,7 @@
 #include "drv_at_uart.h"
 #include "drv_us673.h"
 #include "svc_near_wake.h"
+#include "wifi_manager.h"
 
 /** 日志输出使用的模块标签。 */
 static const char *TAG = "at_cmd";
@@ -185,6 +186,89 @@ static void handle_read_status(const uint8_t *payload, uint16_t len)
     /** 保存旧协议映射的系统状态值，0xFF 表示未知。 */
     uint8_t st = (uint8_t)app_system_get_state();
     drv_at_uart_raw_send(AT_CMD_READ_STATUS_RSP, &st, 1);
+}
+
+/* 0x810D 上报的网络状态取值，与协议文档定义一致。 */
+#define AT_NET_STATUS_CONNECTED      0x00  /* 网络连接成功，已取得 IP */
+#define AT_NET_STATUS_DISCONNECTED   0x01  /* 网络未连接 */
+#define AT_NET_STATUS_NO_IP          0x02  /* WIFI 已连上但未获取到 IP */
+
+/* 0x810D 响应缓冲区上限：状态、rssi 各 1 字节，ipv4 地址/掩码/网关各含 1 字节长度与最长 15 字节点分地址，
+   ipv4 地址/掩码/网关之后再跟随两个 ipv6 长度字段各 1 字节。 */
+#define AT_NET_STATUS_BUF_MAX        64
+
+/**
+ * @brief 按"长度 + 内容"形式向网络状态响应追加一个点分地址字段。
+ *
+ * @param buf 响应缓冲区。
+ * @param off 指向当前写入偏移的变量，函数按实际写入字节数推进。
+ * @param text 待追加的地址字符串；为 NULL 时只写入零长度字段。
+ * @return 无。
+ */
+static void net_status_put_str(uint8_t *buf, uint16_t *off, const char *text)
+{
+    /* 地址字符串为空时长度字段写 0，不再追加内容。 */
+    uint8_t text_len = text ? (uint8_t)strlen(text) : 0;
+    buf[(*off)++] = text_len;
+    /* 长度非零时复制地址内容并推进偏移。 */
+    if (text_len > 0)
+    {
+        memcpy(&buf[*off], text, text_len);
+        *off += text_len;
+    }
+}
+
+/**
+ * @brief 读取 wifi_manager 单一状态源并组装网络连接信息响应。
+ *
+ * 状态映射：已取得 IP 报 0，已开始关联或已关联但等待 DHCP 报 2，其余报 1。
+ * 模组当前不支持 ipv6，两个 ipv6 地址按协议只写入零长度字段。
+ *
+ * @param payload 请求载荷，本命令不使用。
+ * @param len 请求载荷长度，本命令不使用。
+ * @return 无。
+ */
+static void handle_net_status(const uint8_t *payload, uint16_t len)
+{
+    (void)payload;
+    (void)len;
+    /* 按 0x810D 字段顺序累积状态、rssi、ipv4 地址族与 ipv6 长度字段的响应缓冲区。 */
+    uint8_t buf[AT_NET_STATUS_BUF_MAX] =
+    {
+        0
+    };
+    /* off 记录响应缓冲区当前写入偏移。 */
+    uint16_t off = 0;
+
+    /* 网络状态默认按未连接上报，只有 wifi_manager 明确连上时才改写。 */
+    buf[off] = AT_NET_STATUS_DISCONNECTED;
+    /* 已取得 IP 时上报网络连接成功。 */
+    if (wifi_manager_is_connected())
+    {
+        buf[off] = AT_NET_STATUS_CONNECTED;
+    }
+    /* 已开始关联或已关联但仍在等待 DHCP 时上报 WIFI 连上未获取到 IP。 */
+    else if (wifi_manager_is_connecting())
+    {
+        buf[off] = AT_NET_STATUS_NO_IP;
+    }
+    off++;
+
+    /* rssi 按有符号单字节原样上报，未联网时 wifi_manager 返回 0。 */
+    buf[off] = (uint8_t)wifi_manager_get_rssi();
+    off++;
+
+    /* 依次追加 ipv4 地址、掩码和网关；未联网时 wifi_manager 返回 NULL，对应字段长度写 0。 */
+    net_status_put_str(buf, &off, wifi_manager_get_ip());
+    net_status_put_str(buf, &off, wifi_manager_get_mask());
+    net_status_put_str(buf, &off, wifi_manager_get_gw());
+
+    /* ipv6 Link-Local 长度字段：模组不支持 ipv6，按协议写 0。 */
+    buf[off++] = 0;
+    /* ipv6 Global Unicast 长度字段：模组不支持 ipv6，按协议写 0。 */
+    buf[off++] = 0;
+
+    drv_at_uart_raw_send(AT_CMD_NET_STATUS_RSP, buf, off);
 }
 
 /**
@@ -994,6 +1078,7 @@ static const at_cmd_entry_t s_cmd_table[] =
     { AT_CMD_READ_TIME_REQ,           handle_read_time },
     { AT_CMD_READ_VERSION_REQ,        handle_read_version },
     { AT_CMD_READ_STATUS_REQ,         handle_read_status },
+    { AT_CMD_NET_STATUS_REQ,          handle_net_status },
     { AT_CMD_READ_PID_REQ,            handle_read_pid },
     { AT_CMD_WRITE_PID_REQ,           handle_write_pid },
     { AT_CMD_RESTART_REQ,             handle_restart },
