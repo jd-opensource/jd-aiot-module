@@ -87,6 +87,8 @@ extern "C"
 #define AT_CMD_OFFLINE_KEYWORD_REQ           0x0410  /* 转发 UTF-8 离线命令词请求 */
 #define AT_CMD_OFFLINE_KEYWORD_RSP           0x8410  /* 转发 UTF-8 离线命令词响应 */
 #define AT_CMD_WAKEUP_NOTIFY                 0x0413  /* 模组被唤醒时下发的唤醒状态，载荷为空 */
+#define AT_CMD_SPEAKER_PA_ENABLE_REQ         0x0414  /* 设置喇叭 PA 使能请求，1 字节：0 音频关，1 音频开 */
+#define AT_CMD_SPEAKER_PA_ENABLE_RSP         0x8414  /* 设置喇叭 PA 使能响应，1 字节当前 PA 状态 */
 #define AT_CMD_KWS_SENSITIVITY_SET_REQ       0x041E  /* 设置唤醒词与离线命令词灵敏度偏移请求 */
 #define AT_CMD_KWS_SENSITIVITY_SET_RSP       0x841E  /* 设置唤醒词与离线命令词灵敏度偏移响应 */
 

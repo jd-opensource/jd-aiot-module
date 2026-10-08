@@ -1107,6 +1107,42 @@ static void handle_text_to_speech(const uint8_t *payload, uint16_t len)
     }
 }
 
+/**
+ * @brief 按请求设置喇叭 PA 使能，并按 US673 实际状态回包。
+ *
+ * @param payload 请求载荷，首字节为目标 PA 状态：0 表示音频关，1 表示音频开。
+ * @param len 请求载荷长度，协议固定为 1。
+ * @return 无；回包载荷为当前 PA 状态，0 表示音频关，1 表示音频开。
+ */
+static void handle_speaker_pa_enable(const uint8_t *payload, uint16_t len)
+{
+    /* 载荷为空或长度不足 1 字节时无法确定目标 PA 状态，按协议忽略本次请求。 */
+    if (!payload || len < 1)
+    {
+        joyinside_log_warn(TAG, "Speaker PA: bad payload len=%u", (unsigned)len);
+        return;
+    }
+
+    /* 请求首字节为目标 PA 状态：1 表示音频开，0 表示音频关。 */
+    bool enable = payload[0] ? true : false;
+    /* 目标静音状态与请求的 PA 状态相反；本命令只做临时切换，不写入 Flash。 */
+    bool muted = !enable;
+
+    /* US673 返回的静音标记与目标一致时返回 ESP_OK，表示设置已生效。 */
+    esp_err_t err = drv_us673_set_speaker_muted(muted);
+    /* 设置失败（含 US673 实际状态与目标不一致）时读取实际状态用于回包。 */
+    if (err != ESP_OK)
+    {
+        joyinside_log_warn(TAG, "Speaker PA set failed: %s", esp_err_to_name(err));
+        /* 读取成功时 muted 被覆盖为 US673 实际状态，读取失败时保留目标状态回包。 */
+        (void)drv_us673_get_speaker_muted(&muted);
+    }
+
+    /* 回包携带当前 PA 状态，而不是请求的目标值。 */
+    uint8_t pa_state = muted ? 0 : 1;
+    drv_at_uart_raw_send(AT_CMD_SPEAKER_PA_ENABLE_RSP, &pa_state, 1);
+}
+
 /** 普通 AT 命令处理函数签名。 */
 typedef void (*at_cmd_fn_t)(const uint8_t *payload, uint16_t len);
 
@@ -1148,6 +1184,7 @@ static const at_cmd_entry_t s_cmd_table[] =
     { AT_CMD_AUDIO_STOP_REQ,          handle_audio_stop },
     { AT_CMD_TTS_ENABLE_REQ,          handle_tts_enable },
     { AT_CMD_TEXT2SPEECH_REQ,         handle_text_to_speech },
+    { AT_CMD_SPEAKER_PA_ENABLE_REQ,   handle_speaker_pa_enable },
     { AT_CMD_READ_OTA_START,          handle_read_ota_start },
 };
 

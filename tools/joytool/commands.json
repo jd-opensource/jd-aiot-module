@@ -228,6 +228,22 @@
     "loop": true
   },
   {
+    "label": "喇叭PA使能-开(1)",
+    "hex": true,
+    "data": "41 54 00 01 04 14 00 01 01 B0",
+    "delay_ms": 1000,
+    "loop": true,
+    "fmt": "u8"
+  },
+  {
+    "label": "喇叭PA使能-关(0)",
+    "hex": true,
+    "data": "41 54 00 01 04 14 00 01 00 AF",
+    "delay_ms": 1000,
+    "loop": true,
+    "fmt": "u8"
+  },
+  {
     "label": "时间同步(示例)",
     "hex": true,
     "data": "41 54 00 01 01 06 00 04 68 DC 6F 00 54",
