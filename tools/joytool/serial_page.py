@@ -633,15 +633,17 @@ class SerialPage(tk.Frame):
     VOL_SET_CMD   = 0x0402   # 设置音量: payload[0]=vol(0..100)        -> rsp 0x8402 status
     VOL_GET_CMD   = 0x0401   # 获取音量                              -> rsp 0x8401 u8
     VOICE_PARAM_SET_CMD = 0x0204  # MIC/AEC 浮点增益 + RMS 默认参数 + 音量曲线
-    KWS_SENS_CMD  = 0x041E   # 设置灵敏度偏移: payload=offset(大端 s16, -10..10) -> rsp 0x841E status
+    KWS_SENS_CMD  = 0x041E   # 设置唤醒灵敏度偏移: payload=offset(大端 s16, -10..10) -> rsp 0x841E status
     # 回包 aid
     VOL_RSP         = 0x8401
     VOICE_PARAM_RSP = 0x8204
     KWS_SENS_RSP    = 0x841E
 
-    # 灵敏度偏移范围: 正负 10, 唤醒词与离线命令词共用同一个偏移
+    # 唤醒灵敏度偏移范围: 正负 10
     KWS_SENS_MIN = -10
     KWS_SENS_MAX = 10
+    # US673 唤醒词与离线命令词的默认阈值, 协议下发的是叠加在该默认值上的偏移
+    KWS_SENS_DEFAULT_THRED = -4
 
     RMS_TYPE_DEFAULT = 1
     RMS_P1_DEFAULT = 120900
@@ -810,24 +812,24 @@ class SerialPage(tk.Frame):
         # ── 音量曲线区 (0x0204 曲线类型 + 参数 + 预览图) ──
         self._build_curve_ctrl(parent)
 
-        # ── 灵敏度区 (0x041E 偏移 -10~10, 唤醒词与离线命令词共用) ──
+        # ── 唤醒灵敏度区 (0x041E 偏移 -10~10, 叠加在 US673 默认阈值上) ──
         self._build_sens_ctrl(parent)
 
         self._build_record_ctrl(parent)
 
     def _build_sens_ctrl(self, parent):
-        """构建灵敏度偏移区: 偏移滑动条、下发按钮和下发状态。
+        """构建唤醒灵敏度偏移区: 偏移滑动条、下发按钮、下发状态和阈值说明。
 
         参数：
-            self：当前串口页面实例，用于保存灵敏度控件和下发状态。
-            parent：承载灵敏度区的父级Tk容器。
+            self：当前串口页面实例，用于保存唤醒灵敏度控件和下发状态。
+            parent：承载唤醒灵敏度区的父级Tk容器。
         返回：
             无返回值。
         """
-        # card承载灵敏度偏移滑动条、下发按钮和下发状态。
+        # card承载唤醒灵敏度偏移滑动条、下发按钮、下发状态和阈值说明。
         card = tk.LabelFrame(
             parent,
-            text=f"灵敏度 (0x{self.KWS_SENS_CMD:04X}, 偏移 {self.KWS_SENS_MIN}~{self.KWS_SENS_MAX})",
+            text=f"唤醒灵敏度 (0x{self.KWS_SENS_CMD:04X}, 偏移 {self.KWS_SENS_MIN}~{self.KWS_SENS_MAX})",
             bg=PANEL_BG,
             fg=FG_COLOR,
             bd=1,
@@ -846,7 +848,7 @@ class SerialPage(tk.Frame):
         row.pack(fill=tk.X)
         tk.Label(row, text="偏移", bg=PANEL_BG, fg=MUTED_FG,
                  font=F_BODY, width=4, anchor="w").pack(side=tk.LEFT)
-        # sens_var保存当前待下发的灵敏度偏移, 唤醒词与离线命令词共用。
+        # sens_var保存当前待下发的唤醒灵敏度偏移。
         self._sens_var = tk.IntVar(value=0)
         tk.Label(row, textvariable=self._sens_var, bg=PANEL_BG, fg=SEND_BG,
                  font=F_BODY_B, width=3).pack(side=tk.LEFT)
@@ -867,6 +869,13 @@ class SerialPage(tk.Frame):
         self._hover_button(self._sens_apply_btn, BTN_BG, BTN_ACTIVE)
         tk.Label(row, textvariable=self._sens_state_var, bg=PANEL_BG, fg=MUTED_FG,
                  font=F_BODY).pack(side=tk.RIGHT)
+
+        # 说明偏移与 US673 默认阈值的叠加关系, 避免把偏移误当成绝对阈值。
+        tk.Label(card,
+                 text=f"US673 默认阈值 {self.KWS_SENS_DEFAULT_THRED}, "
+                      f"实际阈值 = {self.KWS_SENS_DEFAULT_THRED} + 偏移",
+                 bg=PANEL_BG, fg=MUTED_FG, font=F_BODY,
+                 anchor="w").pack(fill=tk.X, pady=(SP_1, 0))
 
     def _build_record_ctrl(self, parent):
         """构建录音服务、双通道模式和WAV播放控件。
@@ -1385,7 +1394,7 @@ class SerialPage(tk.Frame):
         self._tx(self._at_frame(self.VOICE_PARAM_SET_CMD, payload), True)
 
     def _sens_slider_changed(self, value):
-        """拖动灵敏度偏移滑动条时更新偏移数值并标记为待下发。
+        """拖动唤醒灵敏度偏移滑动条时更新偏移数值并标记为待下发。
 
         参数：
             self：当前串口页面实例，用于同步偏移数值和下发状态。
@@ -1398,19 +1407,19 @@ class SerialPage(tk.Frame):
         self._sens_state_var.set("待下发")
 
     def _sens_apply(self):
-        """下发当前灵敏度偏移, 唤醒词与离线命令词共用同一个偏移。
+        """下发当前唤醒灵敏度偏移。
 
         参数：
             self：当前串口页面实例，用于读取偏移并发送 AT 帧。
         返回：
             无返回值。
         """
-        # offset是当前滑动条对应的灵敏度偏移, 唤醒词与离线命令词共用。
+        # offset是当前滑动条对应的唤醒灵敏度偏移。
         offset = int(self._sens_var.get())
         # 偏移超出 -10~10 时提示并放弃下发, 与固件范围校验保持一致。
         if offset < self.KWS_SENS_MIN or offset > self.KWS_SENS_MAX:
             messagebox.showwarning(
-                "灵敏度偏移超出范围",
+                "唤醒灵敏度偏移超出范围",
                 f"偏移必须在 {self.KWS_SENS_MIN}~{self.KWS_SENS_MAX} 之间",
                 parent=self)
             return
