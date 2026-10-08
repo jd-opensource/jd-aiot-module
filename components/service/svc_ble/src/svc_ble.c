@@ -157,7 +157,12 @@ static void on_ble_start(const app_event_t *evt, void *ctx)
     (void)evt;
     (void)ctx;
 
-    s_provisioning = true;
+    /* 配网广播已在运行时忽略重复的启动请求，避免恢复出厂后对端重写身份(0x0201)触发的第二次资料检查重播配网提示音。 */
+    if (s_provisioning)
+    {
+        joyinside_log_info(TAG, "Start ignored: provisioning already running");
+        return;
+    }
 
     uint8_t mac[6] = /* Wi-Fi STA MAC 地址，用于生成广播名称。 */
     {
@@ -170,6 +175,9 @@ static void on_ble_start(const app_event_t *evt, void *ctx)
         joyinside_log_err(TAG, "Start: read MAC failed");
         return;
     }
+
+    /* MAC 读取成功后标记配网广播正在运行，用于忽略重复的启动请求。 */
+    s_provisioning = true;
 
     char did_buf[BLE_DID_MAX] = /* 存放 NVS 中的设备 DID。 */
     {

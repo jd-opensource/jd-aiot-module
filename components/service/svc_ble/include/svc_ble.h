@@ -2,6 +2,7 @@
  * svc_ble.h — BLE 配网服务。
  * 收到 APP_EVT_BLE_START 后启动 NimBLE 外设并广播 "JD.IoT.<mac>"，
  * 将收到的 Wi-Fi 凭据写入 Flash（NVS），再次检查配网状态以连接网络。
+ * 配网广播运行期间重复的 APP_EVT_BLE_START 直接忽略，不会重播配网提示音。
  */
 
 #pragma once
