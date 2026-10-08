@@ -41,20 +41,28 @@ static const ble_uuid16_t notify_char_uuid = BLE_UUID16_INIT(NIMBLE_CLIENT_NOTIF
 /* Client连接状态管理 */
 static nimble_client_conn_state_t client_state = {0};
 static bool client_scanning = false;
+static bool scan_keep_alive = false;           /* true: 连接/断开后保持持续扫描（持续扫描模式） */
 static bool client_connected = false;
 
 /* Notify数据处理回调函数 */
 static nimble_client_notify_cb_t notify_callback = NULL;
 static nimble_client_bind_success_cb_t bind_success_callback = NULL;
 
+static nimble_client_scan_action_t nimble_client_default_scan_handler(const nimble_client_scan_result_t *result);
+
+/* 扫描结果处理函数注册表（含默认的绑定/回连处理） */
+static nimble_client_scan_cb_t scan_handlers[NIMBLE_CLIENT_MAX_SCAN_HANDLERS] = {
+    nimble_client_default_scan_handler,
+};
+
 /* 初始化数据包发送相关 */
 static uint8_t init_packet_retry_count = 0;
 static bool init_packet_sent = false;
 
 static bool is_bind_request = false;
-static uint8_t server_mac[6] = {0};
 
 /* ========== 内部函数声明 ========== */
+
 
 /* 工具函数 */
 static bool check_target_service(const uint8_t *adv_data, uint8_t adv_len);
@@ -62,7 +70,6 @@ static int check_target_ad_type(const uint8_t *adv_data, uint8_t adv_len);
 static int check_server_mac(const uint8_t *adv_data, uint8_t adv_len);
 static int send_init_packet(void);
 static void retry_init_packet_task(void *param);
-static void bind_response_handle(const uint8_t *data, uint16_t len);
 
 /* GATT回调函数 */
 static int gatt_disc_svc_cb(uint16_t conn_handle, const struct ble_gatt_error *error,
@@ -136,19 +143,6 @@ static int check_server_mac(const uint8_t *adv_data, uint8_t adv_len)
         hal_log_err("adv_data is null or adv_len is less than 3");
         return 0;
     }
-#if 0
-    if (adv_data[5] == server_mac[0] &&
-        adv_data[6] == server_mac[1] &&
-        adv_data[7] == server_mac[2] &&
-        adv_data[8] == server_mac[3] &&
-        adv_data[9] == server_mac[4] &&
-        adv_data[10] == server_mac[5]) {
-            hal_log_info("Connect to bind device:%02x:%02x:%02x:%02x:%02x:%02x",
-                        server_mac[0], server_mac[1], server_mac[2], 
-                        server_mac[3], server_mac[4], server_mac[5]);
-            return 1;
-    }
-#endif
     const uint8_t *mac_addr = nimble_app_get_mac_address();
     if (!mac_addr) {
         hal_log_err("nimble_app_get_mac_address Failed");
@@ -234,32 +228,6 @@ static void retry_init_packet_task(void *param)
     }
 
     vTaskDelete(NULL);
-}
-
-static void bind_response_handle(const uint8_t *data, uint16_t len)
-{
-    if (len != 10) {
-        hal_log_err("len is not 10");
-        return;
-    }
-    uint16_t ad_data_len = data[1] << 8 | data[0];
-    uint8_t type = data[2];
-    uint8_t result = data[3];
-    if (result != BLE_NOTIFY_BIND_RESPONSE_SUCCESS) {
-        hal_log_err("bind response result: %d", result);
-        return;
-    }
-    hal_log_debug("ad_data_len:%d, type:%d", ad_data_len, type);
-    printf("ble bind mac:");
-    for (int i = 0; i < 6; i++) {
-        server_mac[i] = data[4 + i];
-        printf("%d, ", server_mac[i]);
-    }
-    printf("\n");
-
-    bind_success_callback(server_mac);
-
-    return;
 }
 
 /* ========== GATT回调函数实现 ========== */
@@ -455,15 +423,6 @@ static int exchange_mtu_cb(uint16_t conn_handle, const struct ble_gatt_error *er
  */
 int nimble_client_init(void)
 {
-    ble_bind_info_t bind_info;
-    int ret = get_ble_bind_info(&bind_info);
-    if (ret < 0) {
-        hal_log_err("get_ble_bind_info failed; ret:%d", ret);
-    }
-    if (bind_info.status != BLE_BIND_STATUS_FALSE) {
-        memcpy(server_mac, bind_info.mac, 6);
-    }
-
     /* 重置所有状态 */
     memset(&client_state, 0, sizeof(client_state));
     client_scanning = false;
@@ -566,25 +525,14 @@ int nimble_client_connect_to_device(const ble_addr_t *addr)
         return -1;
     }
 
-    if (addr->val[0] == server_mac[0] &&
-        addr->val[1] == server_mac[1] &&
-        addr->val[2] == server_mac[2] &&
-        addr->val[3] == server_mac[3] &&
-        addr->val[4] == server_mac[4] &&
-        addr->val[5] == server_mac[5]) {
-        hal_log_info("Connect to bind device:%02x:%02x:%02x:%02x:%02x:%02x",
-                        server_mac[0], server_mac[1], server_mac[2], 
-                        server_mac[3], server_mac[4], server_mac[5]);
-    } else {
-        hal_log_info("%02x:%02x:%02x:%02x:%02x:%02x",
-                        addr->val[0], addr->val[1], addr->val[2], 
-                        addr->val[3], addr->val[4], addr->val[5]);
-        if (!is_bind_request) {
-            return 0;
-        }
+    hal_log_info("%02x:%02x:%02x:%02x:%02x:%02x",
+                    addr->val[0], addr->val[1], addr->val[2], 
+                    addr->val[3], addr->val[4], addr->val[5]);
+    if (!is_bind_request) {
+        return 0;
     }
 
-    /* 停止扫描 */
+    /* 连接前停止扫描（持续扫描模式下连接发起后会立即恢复扫描） */
     nimble_client_stop_scan();
 
     /* 配置连接参数 */
@@ -718,6 +666,63 @@ void nimble_client_bind_success_callback(nimble_client_bind_success_cb_t callbac
     hal_log_debug("set ble bind success callback: %p", callback);
 }
 
+void nimble_client_scan_keep_alive(bool keep)
+{
+    scan_keep_alive = keep;
+    hal_log_info("scan keep alive: %d", keep);
+
+    if (keep) {
+        /* 开启即刻进入扫描，与当前连接状态无关 */
+        nimble_client_start_scan();
+    }
+}
+
+int nimble_client_register_scan_handler(nimble_client_scan_cb_t cb)
+{
+    if (cb == NULL) {
+        hal_log_err("scan handler is NULL");
+        return -1;
+    }
+
+    /* 防止重复注册 */
+    for (int i = 0; i < NIMBLE_CLIENT_MAX_SCAN_HANDLERS; i++) {
+        if (scan_handlers[i] == cb) {
+            hal_log_err("scan handler %p already registered", cb);
+            return -2;
+        }
+    }
+
+    for (int i = 0; i < NIMBLE_CLIENT_MAX_SCAN_HANDLERS; i++) {
+        if (scan_handlers[i] == NULL) {
+            scan_handlers[i] = cb;
+            hal_log_debug("register scan handler %p (slot %d)", cb, i);
+            return 0;
+        }
+    }
+
+    hal_log_err("scan handler table is full");
+    return -2;
+}
+
+int nimble_client_unregister_scan_handler(nimble_client_scan_cb_t cb)
+{
+    if (cb == NULL) {
+        hal_log_err("scan handler is NULL");
+        return -1;
+    }
+
+    for (int i = 0; i < NIMBLE_CLIENT_MAX_SCAN_HANDLERS; i++) {
+        if (scan_handlers[i] == cb) {
+            scan_handlers[i] = NULL;
+            hal_log_debug("unregister scan handler %p (slot %d)", cb, i);
+            return 0;
+        }
+    }
+
+    hal_log_err("scan handler %p not found", cb);
+    return -3;
+}
+
 /* ========== GAP事件处理函数 ========== */
 
 /**
@@ -793,28 +798,29 @@ int nimble_client_handle_gap_event(struct ble_gap_event *event, void *arg)
 
     case BLE_GAP_EVENT_DISC:
         if (client_scanning) {
-            /* 检查广播数据中是否包含目标服务UUID */
-            if (check_target_service(event->disc.data, event->disc.length_data)) {
-                hal_log_info("Locate the target device, RSSI: %d", event->disc.rssi);
-                int ret = check_target_ad_type(event->disc.data, event->disc.length_data);
-                if (ret == BLE_AD_DATA_TYPE_BIND) {
-                    if (event->disc.rssi < TARGET_DEVICE_RSSI_THRESHOLD) {
-                        return 0;
-                    }
-                    hal_log_info("BLE_AD_DATA_TYPE_BIND");
-                    is_bind_request = true;
-                } else if (ret == BLE_AD_DATA_TYPE_RETURN_LINK) {
-                    //hal_log_err("BLE_AD_DATA_TYPE_RETURN_LINK");
-                    is_bind_request = false;
-                    if (!check_server_mac(event->disc.data, event->disc.length_data)) {
-                        return 0;
-                    }
-                } else {
-                    return 0;
+            /* 将扫描结果依次交给已注册的处理函数，直到某个函数返回连接动作 */
+            nimble_client_scan_result_t result = {
+                .addr = event->disc.addr,
+                .adv_data = event->disc.data,
+                .adv_len = event->disc.length_data,
+                .rssi = event->disc.rssi,
+                .event_type = event->disc.event_type,
+            };
+
+            for (int i = 0; i < NIMBLE_CLIENT_MAX_SCAN_HANDLERS; i++) {
+                if (scan_handlers[i] == NULL) {
+                    continue;
                 }
-                /* 连接到目标设备 */
-                nimble_client_connect_to_device(&event->disc.addr);
-                // }
+                nimble_client_scan_action_t action = scan_handlers[i](&result);
+                if (action == NIMBLE_SCAN_IGNORE) {
+                    continue;
+                }
+
+                /* 持续扫描模式：连接发起后继续扫描，剩余广播仍会分发给处理函数 */
+                if (scan_keep_alive) {
+                    nimble_client_start_scan();
+                }
+                break;
             }
         }
         return 0;
@@ -823,7 +829,7 @@ int nimble_client_handle_gap_event(struct ble_gap_event *event, void *arg)
         hal_log_info("Scan completion event, reason: %d", event->disc_complete.reason);
         client_scanning = false;
         /* 如果没有连接，重新开始扫描 */
-        if (!client_connected) {
+        if (!client_connected || scan_keep_alive) {
             hal_log_info("Start scanning again after the scan is completed.delay %dms", SCAN_RESTART_DELAY_MS);
             vTaskDelay(SCAN_RESTART_DELAY_MS / portTICK_PERIOD_MS);
             nimble_client_start_scan();
@@ -840,18 +846,7 @@ int nimble_client_handle_gap_event(struct ble_gap_event *event, void *arg)
             if (rc != 0) {
                 hal_log_err("Failed to parse the notification data");
             } else {
-                if (data[2] == BLE_NOTIFY_BIND_RESPONSE) {
-                    hal_log_debug("recv bind response");
-                    bind_response_handle(data, data_len);
-                } else {
-                    if (notify_callback) {
-                        notify_callback(event->notify_rx.conn_handle, 
-                                    event->notify_rx.attr_handle, data, data_len);
-                    } else {
-                        nimble_client_default_notify_handler(event->notify_rx.conn_handle, 
-                                    event->notify_rx.attr_handle, data, data_len);
-                    }
-                }
+
             }
         }
         return 0;
@@ -878,4 +873,25 @@ void nimble_client_default_notify_handler(uint16_t conn_handle, uint16_t char_ha
     if (data && len > 0) {
         hal_log_debug("receive data: 0x%02X...", data[0]);
     }
+}
+
+/**
+ * @brief 默认的扫描结果处理函数
+ *        匹配目标服务UUID，根据广播类型判断绑定/回连流程
+ * @param result 扫描结果
+ * @return 处理动作
+ */
+static nimble_client_scan_action_t nimble_client_default_scan_handler(const nimble_client_scan_result_t *result)
+{
+    const uint8_t *adv_data = result->adv_data;
+    uint8_t adv_len = result->adv_len;
+
+    /* 检查广播数据中是否包含目标服务UUID */
+    if (!check_target_service(adv_data, adv_len)) {
+        return NIMBLE_SCAN_IGNORE;
+    }
+
+    hal_log_info("Locate the target device, RSSI: %d", result->rssi);
+
+    return NIMBLE_SCAN_IGNORE;
 }

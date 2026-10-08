@@ -15,6 +15,7 @@
 #include "nimble_app.h"
 #include "mbedtls/sha256.h"
 #include "aciga_gatt_tls.h"
+#include "nimble_client.h"
 
 /* ========== 全局变量和数据结构定义 ========== */
 
@@ -159,6 +160,7 @@ static void nimble_on_sync(void)
 
     hal_log_info("NimBLE completed sync, start scan!");
 
+    nimble_client_scan_keep_alive(true);
 }
 
 /**
