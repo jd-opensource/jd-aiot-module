@@ -188,8 +188,11 @@ void protocol_net_status_req(uint8_t *data, uint16_t len, void *user_data)
         memcpy(payload+index, gw, gw_len);
         index += gw_len;
     }
-    payload[index] = gw_len; index++;
-    payload[index] = gw_len; index++;
+
+    //ipv6 link local addr
+    payload[index] = 0; index++;
+    //ipv6 global addr
+    payload[index] = 0; index++;
     
     uart_protocol_raw_send(PROTOCOL_CMD_NET_STATUS_RSP, (uint8_t *)payload, index);
 
