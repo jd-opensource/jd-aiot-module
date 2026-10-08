@@ -86,18 +86,32 @@ void app_main(void)
        都需要用到）。 */
     flash_mount_init();
 
+    /* 读取 Flash 中保存的模组工作模式：0 为正式工作，1 为非远程控制模式，
+       非远程控制模式按 0x0205 协议要求关闭语音、关闭 WIFI，只接收串口指令。
+       未写入过或读取失败时 run_mode 保持 0，按正式工作处理。 */
+    int run_mode = 0;
+    dev_info_get(KV_DEV_RUN_MODE, (char *)&run_mode, sizeof(run_mode));
+
     /* 服务接线：由应用决定存在哪些服务。注册顺序即为初始化/启动顺序。 */
     app_service_register(app_system_service());
     app_service_register(svc_dev_info_service());
-    app_service_register(svc_wifi_service());
-    app_service_register(svc_ble_service());
-    app_service_register(svc_audio_service());
+    /* 正式工作模式才装载联网、配网与语音业务。 */
+    if (run_mode == 0)
+    {
+        app_service_register(svc_wifi_service());
+        app_service_register(svc_ble_service());
+        app_service_register(svc_audio_service());
+    }
     app_service_register(svc_at_uart_service());
-    /* 录音测试服务依赖Wi-Fi、AT和基础音频均已就绪，因此在三者之后注册。 */
-    app_service_register(audio_record_service());
-    app_service_register(svc_near_wake_service());
-    app_service_register(ai_cloud_service());
-    app_service_register(iot_service());
+    /* 正式工作模式才装载对话、云连接与录音测试业务。 */
+    if (run_mode == 0)
+    {
+        /* 录音测试服务依赖Wi-Fi、AT和基础音频均已就绪，因此在三者之后注册。 */
+        app_service_register(audio_record_service());
+        app_service_register(svc_near_wake_service());
+        app_service_register(ai_cloud_service());
+        app_service_register(iot_service());
+    }
     app_service_register(svc_monitor_service());  /* 被动诊断服务：最后注册 */
 
     app_runtime_run();  /* 不会返回 */

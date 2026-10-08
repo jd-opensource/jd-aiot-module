@@ -613,6 +613,54 @@ static void handle_sleep(const uint8_t *payload, uint16_t len)
 }
 
 /**
+ * @brief 校验工作模式取值，写入 Flash 后应答并按新模式重启。
+ *
+ * @param payload 工作模式载荷，首字节 0 为正式工作、1 为非远程控制模式。
+ * @param len 工作模式载荷长度，协议要求固定为 1。
+ * @return 无。
+ */
+static void handle_module_run_mode(const uint8_t *payload, uint16_t len)
+{
+    /** 保存工作模式设置命令的应答状态，0 为成功、0xFF 为未知错误。 */
+    uint8_t status = AT_STATUS_OK;
+    /** 保存请求中的模组工作模式，取值 0 为正式工作、1 为非远程控制模式。 */
+    int run_mode = 0;
+    /* 请求载荷为空或长度不为 1 字节时拒绝设置：
+     * - payload 必须指向有效载荷；
+     * - len 必须恰好为 1 字节工作模式。
+     */
+    if (!payload || len != 1)
+    {
+        joyinside_log_warn(TAG, "Module run mode: bad payload len=%u", (unsigned)len);
+        status = AT_STATUS_FAIL;
+    }
+    /* 请求载荷有效但取值不是协议定义的 0 或 1 时同样拒绝设置。 */
+    else if (payload[0] != 0 && payload[0] != 1)
+    {
+        joyinside_log_warn(TAG, "Module run mode: unsupported mode %u", (unsigned)payload[0]);
+        status = AT_STATUS_FAIL;
+    }
+    /* 取值合法时把工作模式写入 Flash，失败按未知错误应答。 */
+    else
+    {
+        run_mode = payload[0];
+        /* 工作模式写入 Flash 失败时返回未知错误。 */
+        if (dev_info_set(KV_DEV_RUN_MODE, &run_mode, sizeof(run_mode)) != ESP_OK)
+        {
+            joyinside_log_err(TAG, "Module run mode: write to flash failed");
+            status = AT_STATUS_FAIL;
+        }
+    }
+    drv_at_uart_raw_send(AT_CMD_MODULE_RUN_MODE_RSP, &status, 1);
+    /* 工作模式已写入 Flash 时重启，由启动流程按新模式决定加载哪些服务。 */
+    if (status == AT_STATUS_OK)
+    {
+        joyinside_log_info(TAG, "Module run mode: %d, rebooting", run_mode);
+        app_event_post(APP_EVT_REBOOT);
+    }
+}
+
+/**
  * @brief 读取并返回 Flash 中保存的音量。
  *
  * @param payload 请求载荷，本命令不使用。
@@ -1084,6 +1132,7 @@ static const at_cmd_entry_t s_cmd_table[] =
     { AT_CMD_RESTART_REQ,             handle_restart },
     { AT_CMD_FACTORY_RESET_REQ,       handle_factory_reset },
     { AT_CMD_VOICE_PARAM_SET_REQ,     handle_voice_param_set },
+    { AT_CMD_MODULE_RUN_MODE_REQ,     handle_module_run_mode },
     { AT_CMD_SLEEP_REQ,               handle_sleep },
     { SPEC_CMD_PROP_CHANGE_REPORT,    handle_spec_prop_change },
     { SPEC_CMD_EVENT_TRIGGER_REPORT,  handle_spec_event_trigger },

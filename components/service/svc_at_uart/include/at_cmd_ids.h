@@ -38,6 +38,8 @@ extern "C"
 #define AT_CMD_FACTORY_RESET_RSP             0x8203  /* 恢复出厂响应 */
 #define AT_CMD_VOICE_PARAM_SET_REQ           0x0204  /* 设置模组语音参数请求 */
 #define AT_CMD_VOICE_PARAM_SET_RSP           0x8204  /* 设置模组语音参数响应 */
+#define AT_CMD_MODULE_RUN_MODE_REQ           0x0205  /* 设置模组工作模式请求 */
+#define AT_CMD_MODULE_RUN_MODE_RSP           0x8205  /* 设置模组工作模式响应 */
 #define AT_CMD_SLEEP_REQ                     0x02FF  /* 休眠请求 */
 #define AT_CMD_SLEEP_RSP                     0x82FF  /* 休眠响应 */
 

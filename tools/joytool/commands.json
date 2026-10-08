@@ -77,6 +77,22 @@
     "loop": true
   },
   {
+    "label": "模组工作模式-正式工作(0)",
+    "hex": true,
+    "data": "41 54 00 01 02 05 00 01 00 9E",
+    "delay_ms": 1000,
+    "loop": true,
+    "fmt": "status"
+  },
+  {
+    "label": "模组工作模式-非远程控制(1)",
+    "hex": true,
+    "data": "41 54 00 01 02 05 00 01 01 9F",
+    "delay_ms": 1000,
+    "loop": true,
+    "fmt": "status"
+  },
+  {
     "label": "属性变化上报(示例)",
     "hex": true,
     "data": "41 54 00 01 03 01 00 0B 01 00 00 03 EE 00 00 00 01 01 01 9A",
