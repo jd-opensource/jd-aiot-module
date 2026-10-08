@@ -179,6 +179,21 @@ static void on_reset_notify(void)
 }
 
 /**
+ * @brief 在模组被唤醒时向主机下发唤醒状态。
+ *
+ * @param evt 唤醒事件，本回调无需读取事件数据。
+ * @param ctx 事件订阅上下文，本回调不使用。
+ * @return 无返回值。
+ */
+static void on_wakeup_notify(const app_event_t *evt, void *ctx)
+{
+    (void)evt;
+    (void)ctx;
+    /* 0x0413 载荷长度固定为 0，唤醒原因不随帧下发。 */
+    (void)drv_at_uart_raw_send(AT_CMD_WAKEUP_NOTIFY, NULL, 0);
+}
+
+/**
  * @brief 初始化底层串口并注册命令入口与主动通知事件。
  * @param ctx 服务初始化上下文，本函数不使用。
  * @return ESP_OK 表示初始化成功，其他值表示串口初始化失败。
@@ -210,6 +225,7 @@ static esp_err_t svc_at_uart_init(void *ctx)
     app_event_subscribe(APP_EVT_NTP_SYNCED, on_ntp_synced, NULL);
     app_event_subscribe(APP_EVT_VOLUME_CHANGED, on_volume_changed, NULL);
     app_event_subscribe(APP_EVT_AUDIO_ENABLE_CHANGED, on_audio_enable_changed, NULL);
+    app_event_subscribe(APP_EVT_WAKEUP, on_wakeup_notify, NULL);
 
     joyinside_log_info(TAG, "Init 'svc_at_uart': control-plane UART up");
     return ESP_OK;
