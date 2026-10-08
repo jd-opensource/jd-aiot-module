@@ -73,8 +73,8 @@ AIRC_esp32c3/
 
 ```bash
 # 仓库地址按实际发布地址替换
-git clone https://github.com/<org>/AIRC_esp32c3.git
-cd AIRC_esp32c3
+git clone -b esp32c3 https://github.com/jd-opensource/jd-aiot-module.git
+cd jd-aiot-module
 ```
 
 ### 编译烧录
