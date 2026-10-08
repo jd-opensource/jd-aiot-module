@@ -711,23 +711,33 @@ void protocol_prop_read_rsp_cb(uint8_t *payload, uint16_t payload_len, void *use
     return;
 }
 
-void protocol_prop_read(const char *id, xiot_query_read_prop_params_t *read_prop_params)
+void protocol_prop_read(const char *id, xiot_query_read_prop_params_t *read_prop_params,
+                        const xiot_prop_local_result_t *local_result)
 {
     if (!id || !read_prop_params) {
         hal_log_err("INVALID PARAMETER VALUE, id or read_prop_params is NULL");
         return;
     }
     int prop_cnt = read_prop_params->prop_cnt;
+    int local_cnt = (local_result && local_result->infos && local_result->results) ? local_result->cnt : 0;
+    if (local_cnt < 0) {
+        local_cnt = 0;
+    }
+    /* 结果集需同时容纳模组本地结果与 MCU 结果 */
+    int result_cap = prop_cnt + local_cnt;
+    if (result_cap <= 0) {
+        hal_log_err("prop read: nothing to do");
+        return;
+    }
 
-    protocol_result_t *p_result = malloc(sizeof(protocol_result_t) + \
-                                                    prop_cnt * sizeof(xiot_prop_info_t) + \
-                                                    prop_cnt * sizeof(xiot_prop_result_t));
-    
+    protocol_result_t *p_result = malloc(sizeof(protocol_result_t) +
+                                                    result_cap * sizeof(xiot_prop_info_t) +
+                                                    result_cap * sizeof(xiot_prop_result_t));
     if (!p_result) {
         hal_log_err("OOM at alloc read properties result.");
         return;
     }
-    memset(p_result, 0x00, sizeof(protocol_result_t) + (prop_cnt * sizeof(xiot_prop_info_t)) + (prop_cnt * sizeof(xiot_prop_result_t)));
+    memset(p_result, 0x00, sizeof(protocol_result_t) + (result_cap * sizeof(xiot_prop_info_t)) + (result_cap * sizeof(xiot_prop_result_t)));
     p_result->id = id ? strdup(id) : NULL;
     if (!p_result->id) {
         hal_log_err("prop read: dup id failed");
@@ -735,10 +745,29 @@ void protocol_prop_read(const char *id, xiot_query_read_prop_params_t *read_prop
         return;
     }
     p_result->index = 0;
-    p_result->cap = prop_cnt;
+    p_result->cap = result_cap;
     p_result->infos = (xiot_prop_info_t *)((uint8_t *)p_result + sizeof(protocol_result_t));
-    p_result->prop_result = (xiot_prop_result_t *)((uint8_t *)p_result + sizeof(protocol_result_t) + prop_cnt * sizeof(xiot_prop_info_t) );
+    p_result->prop_result = (xiot_prop_result_t *)((uint8_t *)p_result + sizeof(protocol_result_t) + result_cap * sizeof(xiot_prop_info_t) );
     p_result->result_type = SPEC_PROTOCOL_RESULT_PROP;
+
+    /* 先并入模组端已处理完成的结果，后续与 MCU 结果一起上报 */
+    for (int n = 0; n < local_cnt; n++) {
+        p_result->infos[p_result->index] = local_result->infos[n];
+        p_result->prop_result[p_result->index] = local_result->results[n];
+        p_result->index += 1;
+    }
+
+    if (prop_cnt <= 0) {
+        /* 无需 MCU 参与，直接上报模组本地结果 */
+        cJSON *local_rsp = xiot_property_read_result_iq_create(p_result->id, p_result->infos,
+                                                               p_result->prop_result, p_result->index);
+        if (local_rsp) {
+            xcp_client_send(get_xcp_client_ctx(), local_rsp);
+            cJSON_Delete(local_rsp);
+        }
+        protocol_result_release(p_result);
+        return;
+    }
 
     uint8_t *payload = calloc(PROTOCOL_PAYLOAD_MAX_SIZE, sizeof(uint8_t));
     if (payload == NULL) {
@@ -754,148 +783,23 @@ void protocol_prop_read(const char *id, xiot_query_read_prop_params_t *read_prop
     offset += 1;
     for(i = 0; i < prop_cnt; i++) {
         xiot_prop_info_t *info = read_prop_params->info + i;
-        switch (info->siid)
-        {
-        case XIOT_SRV_DEV_INFO: 
-        {
-            switch (info->piid)
-            {
-            case XIOT_PROP_FIRM:
-                (p_result->infos + p_result->index)->did = global_did_get();
-                (p_result->infos + p_result->index)->siid = info->siid;
-                (p_result->infos + p_result->index)->piid = info->piid;
-                (p_result->prop_result + p_result->index)->status = 0;
-                (p_result->prop_result + p_result->index)->description = "OK";
-                (p_result->prop_result + p_result->index)->val.type = XIOT_PROPERTY_TYPE_STRING;
-                (p_result->prop_result + p_result->index)->val.s = strdup(FIRM_VERSION);
-                p_result->index ++;
-                break;
-            case XIOT_PROP_OEM:
-                (p_result->infos + p_result->index)->did = global_did_get();
-                (p_result->infos + p_result->index)->siid = info->siid;
-                (p_result->infos + p_result->index)->piid = info->piid;
-                (p_result->prop_result + p_result->index)->status = 0;
-                (p_result->prop_result + p_result->index)->description = "OK";
-                (p_result->prop_result + p_result->index)->val.type = XIOT_PROPERTY_TYPE_STRING;
-                (p_result->prop_result + p_result->index)->val.s = strdup(OEM_ID);
-                p_result->index ++;
-                break;
-            case XIOT_PROP_HW_VERSION:
-                (p_result->infos + p_result->index)->did = global_did_get();
-                (p_result->infos + p_result->index)->siid = info->siid;
-                (p_result->infos + p_result->index)->piid = info->piid;
-                (p_result->prop_result + p_result->index)->status = 0;
-                (p_result->prop_result + p_result->index)->description = "OK";
-                (p_result->prop_result + p_result->index)->val.type = XIOT_PROPERTY_TYPE_STRING;
-                (p_result->prop_result + p_result->index)->val.s = strdup(HARDWARE_VERSION);
-                p_result->index ++;
-                break;
-            default:
-            {
+        /* 模组本地属性已在 cloud 层处理，此处仅处理需转发 MCU 的属性 */
+        if (offset + 8 >= PROTOCOL_PAYLOAD_MAX_SIZE) {
+            hal_log_err("prop read payload full, report err siid=%u piid=%u", info->siid, info->piid);
+            if (p_result->index < p_result->cap) {
                 (p_result->infos + p_result->index)->did = global_did_get();
                 (p_result->infos + p_result->index)->siid = info->siid;
                 (p_result->infos + p_result->index)->piid = info->piid;
                 (p_result->prop_result + p_result->index)->status = -1;
-                (p_result->prop_result + p_result->index)->description = "Not support this piid";
+                (p_result->prop_result + p_result->index)->description = "Too many properties";
                 (p_result->prop_result + p_result->index)->val.type = XIOT_PROPERTY_TYPE_UNKNOWN;
                 p_result->index ++;
-            }break;
             }
-        }break;
-        case XIOT_SRV_WIFI_CONNECTIVITY:
-        {
-            switch (info->piid)
-            {
-            case XIOT_PIID_IPV4_ADDR:
-            {
-                char ip[32] = {0};
-                wifi_manager_get_ip(ip, sizeof(ip));
-                (p_result->infos + p_result->index)->did = global_did_get();
-                (p_result->infos + p_result->index)->siid = info->siid;
-                (p_result->infos + p_result->index)->piid = info->piid;
-                (p_result->prop_result + p_result->index)->status = 0;
-                (p_result->prop_result + p_result->index)->description = "OK";
-                (p_result->prop_result + p_result->index)->val.type = XIOT_PROPERTY_TYPE_STRING;
-                (p_result->prop_result + p_result->index)->val.s = strdup(ip);
-                p_result->index ++;
-            }break;
-            case XIOT_PIID_IPV4_SUBNET_MASK:
-            {
-                char mask[32] = {0};
-                wifi_manager_get_netmask(mask, sizeof(mask));
-                (p_result->infos + p_result->index)->did = global_did_get();
-                (p_result->infos + p_result->index)->siid = info->siid;
-                (p_result->infos + p_result->index)->piid = info->piid;
-                (p_result->prop_result + p_result->index)->status = 0;
-                (p_result->prop_result + p_result->index)->description = "OK";
-                (p_result->prop_result + p_result->index)->val.type = XIOT_PROPERTY_TYPE_STRING;
-                (p_result->prop_result + p_result->index)->val.s = strdup(mask);
-                p_result->index ++;
-            }break;
-            case XIOT_PIID_MAC_ADDR:
-            {
-                char mac[32] = {0};
-                wifi_manager_get_mac(mac, sizeof(mac));
-                (p_result->infos + p_result->index)->did = global_did_get();
-                (p_result->infos + p_result->index)->siid = info->siid;
-                (p_result->infos + p_result->index)->piid = info->piid;
-                (p_result->prop_result + p_result->index)->status = 0;
-                (p_result->prop_result + p_result->index)->description = "OK";
-                (p_result->prop_result + p_result->index)->val.type = XIOT_PROPERTY_TYPE_STRING;
-                (p_result->prop_result + p_result->index)->val.s = strdup(mac);
-                p_result->index ++;
-            }break;
-            case XIOT_PIID_RSSI:
-            {
-                (p_result->infos + p_result->index)->did = global_did_get();
-                (p_result->infos + p_result->index)->siid = info->siid;
-                (p_result->infos + p_result->index)->piid = info->piid;
-                (p_result->prop_result + p_result->index)->status = 0;
-                (p_result->prop_result + p_result->index)->description = "OK";
-                (p_result->prop_result + p_result->index)->val.type = XIOT_PROPERTY_TYPE_INT8;
-                (p_result->prop_result + p_result->index)->val.i = wifi_manager_get_rssi();
-                p_result->index ++;
-            }break;
-            default:
-            {
-                (p_result->infos + p_result->index)->did = global_did_get();
-                (p_result->infos + p_result->index)->siid = info->siid;
-                (p_result->infos + p_result->index)->piid = info->piid;
-                (p_result->prop_result + p_result->index)->status = -1;
-                (p_result->prop_result + p_result->index)->description = "Not support this piid";
-                (p_result->prop_result + p_result->index)->val.type = XIOT_PROPERTY_TYPE_UNKNOWN;
-                p_result->index ++;
-            }break;
-            }
-        }break;
-        case XIOT_SRV_TIMER:
-        {
-            (p_result->infos + p_result->index)->did = global_did_get();
-            (p_result->infos + p_result->index)->siid = info->siid;
-            (p_result->infos + p_result->index)->piid = info->piid;
-            timer_prop_read(id, info->siid, info->piid, (p_result->prop_result + p_result->index));
-            p_result->index ++;
-        }break;
-        default:
-            //Set default value
-                if (offset + 8 >= PROTOCOL_PAYLOAD_MAX_SIZE) {
-                hal_log_err("prop read payload full, report err siid=%u piid=%u", info->siid, info->piid);
-                    if (p_result->index < p_result->cap) {
-                        (p_result->infos + p_result->index)->did = global_did_get();
-                        (p_result->infos + p_result->index)->siid = info->siid;
-                        (p_result->infos + p_result->index)->piid = info->piid;
-                        (p_result->prop_result + p_result->index)->status = -1;
-                        (p_result->prop_result + p_result->index)->description = "Too many properties";
-                        (p_result->prop_result + p_result->index)->val.type = XIOT_PROPERTY_TYPE_UNKNOWN;
-                        p_result->index ++;
-                    }
-                    break;
-                }
-                PAYLOAD_SET_UINT32(payload, offset, info->siid);
-                PAYLOAD_SET_UINT32(payload, offset, info->piid);
-                protocol_cnt++;
-                break;
+            continue;
         }
+        PAYLOAD_SET_UINT32(payload, offset, info->siid);
+        PAYLOAD_SET_UINT32(payload, offset, info->piid);
+        protocol_cnt++;
     }
     if (protocol_cnt > 0) {
         payload[0] = protocol_cnt;
@@ -904,10 +808,6 @@ void protocol_prop_read(const char *id, xiot_query_read_prop_params_t *read_prop
             //Uart send failed, return the busy info to cloud
             for ( i = 0; i < prop_cnt; i++) {
                 xiot_prop_info_t *info = read_prop_params->info + i;
-                if (info->siid == XIOT_SRV_DEV_INFO || info->siid == XIOT_SRV_OTA || 
-                    info->siid == XIOT_SRV_WIFI_CONNECTIVITY || info->siid == XIOT_SRV_TIMER) {
-                        continue;
-                    }
                 if (p_result->index >= p_result->cap) {
                     break;
                 }
@@ -1128,17 +1028,28 @@ void protocol_prop_write_rsp_cb(uint8_t *payload, uint16_t payload_len, void *us
     protocol_result_release(p_result);
 }
 
-void protocol_prop_write(const char *id, xiot_query_write_prop_params_t *write_prop_params)
+void protocol_prop_write(const char *id, xiot_query_write_prop_params_t *write_prop_params,
+                         const xiot_prop_local_result_t *local_result)
 {
     if (!id || !write_prop_params) {
         hal_log_err("INVALID PARAMETER VALUE, id or write_prop_params is NULL");
         return;
     }
     int prop_cnt = write_prop_params->prop_cnt, i;
+    int local_cnt = (local_result && local_result->infos && local_result->results) ? local_result->cnt : 0;
+    if (local_cnt < 0) {
+        local_cnt = 0;
+    }
+    /* 结果集需同时容纳模组本地结果与 MCU 结果 */
+    int result_cap = prop_cnt + local_cnt;
+    if (result_cap <= 0) {
+        hal_log_err("prop write: nothing to do");
+        return;
+    }
 
     protocol_result_t *p_result = calloc(1, sizeof(protocol_result_t) + 
-                                                    (prop_cnt * sizeof(xiot_prop_info_t)) +
-                                                    (prop_cnt * sizeof(xiot_prop_result_t)));
+                                                    (result_cap * sizeof(xiot_prop_info_t)) +
+                                                    (result_cap * sizeof(xiot_prop_result_t)));
     if (!p_result) {
         hal_log_err("OOM at alloc spec_protocol result int propties_write.");
         return;
@@ -1150,10 +1061,29 @@ void protocol_prop_write(const char *id, xiot_query_write_prop_params_t *write_p
         return;
     }
     p_result->index = 0;
-    p_result->cap = prop_cnt;
+    p_result->cap = result_cap;
     p_result->infos = (xiot_prop_info_t *)(((uint8_t *)p_result) + sizeof(protocol_result_t));
-    p_result->prop_result = (xiot_prop_result_t *)(((uint8_t *)p_result) + sizeof(protocol_result_t) + prop_cnt * sizeof(xiot_prop_info_t));
+    p_result->prop_result = (xiot_prop_result_t *)(((uint8_t *)p_result) + sizeof(protocol_result_t) + result_cap * sizeof(xiot_prop_info_t));
     p_result->result_type = SPEC_PROTOCOL_RESULT_PROP;
+
+    /* 先并入模组端已处理完成的结果，后续与 MCU 结果一起上报 */
+    for (i = 0; i < local_cnt; i++) {
+        p_result->infos[p_result->index] = local_result->infos[i];
+        p_result->prop_result[p_result->index] = local_result->results[i];
+        p_result->index += 1;
+    }
+
+    if (prop_cnt <= 0) {
+        /* 无需 MCU 参与，直接上报本地结果 */
+        cJSON *write_result = xiot_property_write_result_iq_create(p_result->id, p_result->infos,
+                                                                  p_result->prop_result, p_result->index);
+        if (write_result) {
+            xcp_client_send(get_xcp_client_ctx(), write_result);
+            cJSON_Delete(write_result);
+        }
+        protocol_result_release(p_result);
+        return;
+    }
 
     uint8_t *payload = calloc(PROTOCOL_PAYLOAD_MAX_SIZE, sizeof(uint8_t));
     if (payload == NULL) {
@@ -1169,44 +1099,31 @@ void protocol_prop_write(const char *id, xiot_query_write_prop_params_t *write_p
     for (i = 0; i < prop_cnt; i++) {
         xiot_prop_info_t *info = write_prop_params->info + i;
         xiot_prop_val_t *val = write_prop_params->vals + i;
-        /* 模组端处理 */
-        if (info->siid == XIOT_SRV_TIMER) {
-            p_result->infos[p_result->index].did = global_did_get();
-            p_result->infos[p_result->index].siid = info->siid;
-            p_result->infos[p_result->index].piid = info->piid;
-            p_result->prop_result[p_result->index].status = 0;
-            p_result->prop_result[p_result->index].description = "OK";
-
-            device_timer_write(id, info->siid, info->piid, val, (p_result->prop_result + p_result->index));
+        /* 模组本地属性已在 cloud 层处理，此处仅处理需转发 MCU 的属性 */
+        if (offset + 8 >= PROTOCOL_PAYLOAD_MAX_SIZE) {
+            hal_log_err("prop write payload full, report err siid=%u piid=%u", info->siid, info->piid);
+            if (p_result->index < p_result->cap) {
+                p_result->infos[p_result->index].did = global_did_get();
+                p_result->infos[p_result->index].siid = info->siid;
+                p_result->infos[p_result->index].piid = info->piid;
+                p_result->prop_result[p_result->index].status = -1;
+                p_result->prop_result[p_result->index].description = "Too many properties";
+                p_result->prop_result[p_result->index].val.type = XIOT_PROPERTY_TYPE_UNKNOWN;
                 p_result->index += 1;
-
-        } else {
-                /* MCU端处理 */
-                if (offset + 8 >= PROTOCOL_PAYLOAD_MAX_SIZE) {
-                hal_log_err("prop write payload full, report err siid=%u piid=%u", info->siid, info->piid);
-                    if (p_result->index < p_result->cap) {
-                    p_result->infos[p_result->index].did = global_did_get();
-                        p_result->infos[p_result->index].siid = info->siid;
-                        p_result->infos[p_result->index].piid = info->piid;
-                        p_result->prop_result[p_result->index].status = -1;
-                        p_result->prop_result[p_result->index].description = "Too many properties";
-                        p_result->prop_result[p_result->index].val.type = XIOT_PROPERTY_TYPE_UNKNOWN;
-                        p_result->index += 1;
-                    }
-                continue;
             }
-                    uint16_t hdr = offset;
-                    PAYLOAD_SET_UINT32(payload, offset, info->siid);
-                    PAYLOAD_SET_UINT32(payload, offset, info->piid);
-                    uint16_t vlen = value_to_protocol(val, &payload[offset], PROTOCOL_PAYLOAD_MAX_SIZE - offset);
-                    if (vlen == 0) {
-                hal_log_err("prop write value not written (full/unsupported)");
-                        offset = hdr;
-                        continue;
-                    }
-                    offset += vlen;
-                    protocol_cnt++;
+            continue;
         }
+        uint16_t hdr = offset;
+        PAYLOAD_SET_UINT32(payload, offset, info->siid);
+        PAYLOAD_SET_UINT32(payload, offset, info->piid);
+        uint16_t vlen = value_to_protocol(val, &payload[offset], PROTOCOL_PAYLOAD_MAX_SIZE - offset);
+        if (vlen == 0) {
+            hal_log_err("prop write value not written (full/unsupported)");
+            offset = hdr;
+            continue;
+        }
+        offset += vlen;
+        protocol_cnt++;
     }
 
     if (protocol_cnt > 0) { //有一部分需要MCU处理，所以需要等MCU的回复后，再发送
@@ -1215,10 +1132,6 @@ void protocol_prop_write(const char *id, xiot_query_write_prop_params_t *write_p
                 payload, offset, PROTOCOL_PROP_WRITE_RESULT_TIMEOUT, protocol_prop_write_rsp_cb, (void *)p_result)) {
             for ( i = 0; i < prop_cnt; i++) {
                 xiot_prop_info_t *info = write_prop_params->info + i;
-                if (info->siid == XIOT_SRV_DEV_INFO || info->siid == XIOT_SRV_OTA || 
-                    info->siid == XIOT_SRV_WIFI_CONNECTIVITY || info->siid == XIOT_SRV_TIMER) {
-                        continue;
-                    }
                 if (p_result->index >= p_result->cap) {
                     break;
                 }

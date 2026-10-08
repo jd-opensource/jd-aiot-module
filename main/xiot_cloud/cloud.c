@@ -1,5 +1,6 @@
 #include "xcp_client.h"
 #include <stddef.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <unistd.h>
 #include <stdlib.h>
@@ -132,42 +133,95 @@ void device_timer_write(const char *id, int siid, int piid, xiot_prop_val_t *val
     cJSON_Delete(prop_report);
 }
 
+/**
+ * @brief 云端属性写入入口
+ *
+ * 按 siid 分流：模组本地属性在本函数内直接处理，其余属性打包转发 MCU。
+ * 本地处理结果通过 local_result 传入 protocol_prop_write，待 MCU 回复后合并为一条应答上报云端。
+ *
+ * @param client 云端客户端句柄
+ * @param id 云端请求id
+ * @param write_prop_params 待写入属性集合
+ * @param param 用户参数(未使用)
+ */
 static void _write_prop(void *client, const char *id, xiot_query_write_prop_params_t *write_prop_params, void *param)
 {
-    protocol_prop_write(id, write_prop_params);
+    if (!id || !write_prop_params || write_prop_params->prop_cnt <= 0) {
+        hal_log_err("write prop: invalid parameter");
+        return;
+    }
+
+    int prop_cnt = write_prop_params->prop_cnt;
+    int local_cnt = 0;
+    int mcu_cnt = 0;
+    int i;
+
+    xiot_prop_info_t   *local_infos   = calloc(prop_cnt, sizeof(xiot_prop_info_t));
+    xiot_prop_result_t *local_results = calloc(prop_cnt, sizeof(xiot_prop_result_t));
+    xiot_prop_info_t   *mcu_infos     = calloc(prop_cnt, sizeof(xiot_prop_info_t));
+    xiot_prop_val_t    *mcu_vals      = calloc(prop_cnt, sizeof(xiot_prop_val_t));
+    if (!local_infos || !local_results || !mcu_infos || !mcu_vals) {
+        hal_log_err("write prop: OOM");
+        goto out;
+    }
+
+    for (i = 0; i < prop_cnt; i++) {
+        xiot_prop_info_t *info = write_prop_params->info + i;
+        xiot_prop_val_t *val = write_prop_params->vals + i;
+
+        switch (info->siid) {
+        case XIOT_SRV_TIMER:
+            /* 定时器：模组本地处理 */
+            local_infos[local_cnt].did = global_did_get();
+            local_infos[local_cnt].siid = info->siid;
+            local_infos[local_cnt].piid = info->piid;
+            local_results[local_cnt].status = 0;
+            local_results[local_cnt].description = "OK";
+            local_results[local_cnt].val.type = XIOT_PROPERTY_TYPE_UNKNOWN;
+            device_timer_write(id, info->siid, info->piid, val, &local_results[local_cnt]);
+            local_cnt++;
+            break;
+
+        /* 预留：新增模组本地写入的服务时，在此追加独立 case 分支 */
+
+        default:
+            /* 其余属性浅拷贝后统一转发 MCU */
+            mcu_infos[mcu_cnt] = *info;
+            mcu_vals[mcu_cnt] = *val;
+            mcu_cnt++;
+            break;
+        }
+    }
+
+    if (mcu_cnt > 0) {
+        xiot_query_write_prop_params_t mcu_params = {
+            .prop_cnt = mcu_cnt,
+            .info = mcu_infos,
+            .vals = mcu_vals,
+        };
+        xiot_prop_local_result_t local = {
+            .cnt = local_cnt,
+            .infos = local_infos,
+            .results = local_results,
+        };
+        protocol_prop_write(id, &mcu_params, local_cnt > 0 ? &local : NULL);
+    } else if (local_cnt > 0) {
+        /* 全部由模组本地处理，直接应答云端 */
+        cJSON *write_result = xiot_property_write_result_iq_create(id, local_infos, local_results, local_cnt);
+        if (write_result) {
+            xcp_client_send(g_client_ctx, write_result);
+            cJSON_Delete(write_result);
+        }
+    }
+
+out:
+    /* 仅释放临时数组，属性值由调用方释放，避免重复释放 */
+    free(local_infos);
+    free(local_results);
+    free(mcu_infos);
+    free(mcu_vals);
 }
 
-#if 0
-static void wifi_conn_prop_read(const char *id, int siid, int piid, xiot_prop_result_t *result)
-{
-    switch (piid) {
-    case XIOT_PIID_IPV4_ADDR:
-        char addr[32];
-        wifi_manager_get_ip(addr, sizeof(addr));
-        result->val.s = strdup(addr);
-        result->val.type = XIOT_PROPERTY_TYPE_STRING;
-        break;
-    case XIOT_PIID_IPV4_SUBNET_MASK:
-        char submask[32];
-        wifi_manager_get_netmask(submask, sizeof(submask));
-        result->val.s = strdup(submask);
-        result->val.type = XIOT_PROPERTY_TYPE_STRING;
-        break;
-    case XIOT_PIID_MAC_ADDR:
-        char mac[32];
-        wifi_manager_get_mac(mac, sizeof(mac));
-        result->val.s = strdup(mac);
-        result->val.type = XIOT_PROPERTY_TYPE_STRING;
-        break;
-    case XIOT_PIID_RSSI:
-        result->val.i = wifi_manager_get_rssi();
-        result->val.type = XIOT_PROPERTY_TYPE_INT8;
-        break;
-    default:
-        break;
-    }
-}
-#endif
 
 void timer_prop_read(const char *id, int siid, int piid, xiot_prop_result_t *result)
 {
@@ -256,63 +310,190 @@ failed:
     result->description = "timer get failed";
 }
 
-#if 0
-static inline void read_result_release(xiot_prop_result_t *result, int result_cnt)
+
+/**
+ * @brief 释放模组本地读取结果中动态申请的属性值
+ *
+ * @param results 结果数组
+ * @param cnt 结果数量
+ */
+static void _local_result_release(xiot_prop_result_t *results, int cnt)
 {
-    for (int i = 0; i < result_cnt; i++) {
-        if (result[i].val.type == XIOT_PROPERTY_TYPE_COMBINATION) {
-            xiot_props_t *p = result[i].val.p;
-            for (int i = 0; i < p->prop_cnt; i++) {
-                // xiot_prop_val_t *v = p->vals + i;
-                // xiot_props_t *prop = v->p;
-                // read_result_release(v, prop->prop_cnt);
+    for (int i = 0; i < cnt; i++) {
+        xiot_prop_val_t *val = &results[i].val;
+        if (val->type == XIOT_PROPERTY_TYPE_STRING) {
+            free(val->s);
+            val->s = NULL;
+        } else if (val->type == XIOT_PROPERTY_TYPE_COMBINATION) {
+            xiot_props_t *props = val->p;
+            if (props) {
+                free(props->infos);
+                free(props->vals);
+                free(props);
             }
-            free(p->infos);
-            free(p->vals);
-            free(p);
-            return;
-        }
-        if (result[i].val.type == XIOT_PROPERTY_TYPE_STRING) {
-            free(result[i].val.s);
+            val->p = NULL;
         }
     }
 }
-#endif
 
+/**
+ * @brief 设备信息属性读取(模组本地处理)
+ *
+ * @param piid 属性id
+ * @param result 输出结果
+ */
+static void _local_dev_info_prop_read(int piid, xiot_prop_result_t *result)
+{
+    switch (piid) {
+    case XIOT_PROP_FIRM:
+        result->val.type = XIOT_PROPERTY_TYPE_STRING;
+        result->val.s = strdup(FIRM_VERSION);
+        break;
+    case XIOT_PROP_OEM:
+        result->val.type = XIOT_PROPERTY_TYPE_STRING;
+        result->val.s = strdup(OEM_ID);
+        break;
+    case XIOT_PROP_HW_VERSION:
+        result->val.type = XIOT_PROPERTY_TYPE_STRING;
+        result->val.s = strdup(HARDWARE_VERSION);
+        break;
+    default:
+        result->status = -1;
+        result->description = "Not support this piid";
+        result->val.type = XIOT_PROPERTY_TYPE_UNKNOWN;
+        break;
+    }
+}
+
+/**
+ * @brief WiFi连接属性读取(模组本地处理)
+ *
+ * @param piid 属性id
+ * @param result 输出结果
+ */
+static void _local_wifi_conn_prop_read(int piid, xiot_prop_result_t *result)
+{
+    char buf[32] = {0};
+
+    switch (piid) {
+    case XIOT_PIID_IPV4_ADDR:
+        wifi_manager_get_ip(buf, sizeof(buf));
+        result->val.type = XIOT_PROPERTY_TYPE_STRING;
+        result->val.s = strdup(buf);
+        break;
+    case XIOT_PIID_IPV4_SUBNET_MASK:
+        wifi_manager_get_netmask(buf, sizeof(buf));
+        result->val.type = XIOT_PROPERTY_TYPE_STRING;
+        result->val.s = strdup(buf);
+        break;
+    case XIOT_PIID_MAC_ADDR:
+        wifi_manager_get_mac(buf, sizeof(buf));
+        result->val.type = XIOT_PROPERTY_TYPE_STRING;
+        result->val.s = strdup(buf);
+        break;
+    case XIOT_PIID_RSSI:
+        result->val.type = XIOT_PROPERTY_TYPE_INT8;
+        result->val.i = wifi_manager_get_rssi();
+        break;
+    default:
+        result->status = -1;
+        result->description = "Not support this piid";
+        result->val.type = XIOT_PROPERTY_TYPE_UNKNOWN;
+        break;
+    }
+}
+
+/**
+ * @brief 云端属性读取入口
+ *
+ * 按 siid 分流：模组本地属性在本函数内直接读取，其余属性打包转发 MCU。
+ * 本地读取结果通过 local_result 传入 protocol_prop_read，待 MCU 回复后合并为一条应答上报云端。
+ *
+ * @param client 云端客户端句柄
+ * @param id 云端请求id
+ * @param read_prop_params 待读取属性集合
+ * @param param 用户参数(未使用)
+ */
 static void _read_prop(void *client, const char *id, xiot_query_read_prop_params_t *read_prop_params, void *param)
 {
-    // xiot_prop_result_t *result = calloc(read_prop_params->prop_cnt, sizeof(xiot_prop_result_t));
-    // hal_log_info("%d", read_prop_params->prop_cnt);
+    if (!id || !read_prop_params || read_prop_params->prop_cnt <= 0) {
+        hal_log_err("read prop: invalid parameter");
+        return;
+    }
 
-    // for(int i = 0; i < read_prop_params->prop_cnt; i++) {
-    //     xiot_prop_info_t *info = read_prop_params->info + i;
-    //     int siid = info->siid;
-    //     int piid = info->piid;
-    //     if ((siid == XIOT_SRV_DEV_INFO) && (piid == XIOT_PROP_FIRM)) {
-    //         (result + i)->val.type = XIOT_PROPERTY_TYPE_STRING;
-    //         (result + i)->val.s = strdup(FIRM_VERSION);
-    //     } else if ((siid == XIOT_SRV_DEV_INFO) && (piid == XIOT_PROP_OEM)) {
-    //         (result + i)->val.type = XIOT_PROPERTY_TYPE_STRING;
-    //         (result + i)->val.s = strdup(OEM_ID);
-    //     } else if ((siid == XIOT_SRV_DEV_INFO) && (piid == XIOT_PROP_HW_VERSION)) {
-    //         (result + i)->val.type = XIOT_PROPERTY_TYPE_STRING;
-    //         (result + i)->val.s = strdup(HARDWARE_VERSION);
-    //     }
-    //     if (siid == XIOT_SRV_WIFI_CONNECTIVITY) {
-    //         wifi_conn_prop_read(id, siid, piid, result + i);
-    //     }
-    //     if (siid == XIOT_SRV_TIMER) {
-    //         timer_prop_read(id, siid, piid, result + i);
-    //     }
-        
-    // }
-    // cJSON *read_result = xiot_property_read_result_iq_create(id, read_prop_params->info, result, read_prop_params->prop_cnt);
-    // xcp_client_send(client, read_result);
-    // read_result_release(result, read_prop_params->prop_cnt);
-    // free(result);
-    // cJSON_Delete(read_result);
+    int prop_cnt = read_prop_params->prop_cnt;
+    int local_cnt = 0;
+    int mcu_cnt = 0;
+    int i;
 
-    protocol_prop_read(id, read_prop_params);
+    xiot_prop_info_t   *local_infos   = calloc(prop_cnt, sizeof(xiot_prop_info_t));
+    xiot_prop_result_t *local_results = calloc(prop_cnt, sizeof(xiot_prop_result_t));
+    xiot_prop_info_t   *mcu_infos     = calloc(prop_cnt, sizeof(xiot_prop_info_t));
+    if (!local_infos || !local_results || !mcu_infos) {
+        hal_log_err("read prop: OOM");
+        goto out;
+    }
+
+    for (i = 0; i < prop_cnt; i++) {
+        xiot_prop_info_t *info = read_prop_params->info + i;
+
+        switch (info->siid) {
+        case XIOT_SRV_DEV_INFO:
+        case XIOT_SRV_WIFI_CONNECTIVITY:
+        case XIOT_SRV_TIMER:
+            /* 模组本地处理 */
+            local_infos[local_cnt].did = global_did_get();
+            local_infos[local_cnt].siid = info->siid;
+            local_infos[local_cnt].piid = info->piid;
+            local_results[local_cnt].status = 0;
+            local_results[local_cnt].description = "OK";
+            local_results[local_cnt].val.type = XIOT_PROPERTY_TYPE_UNKNOWN;
+            if (info->siid == XIOT_SRV_DEV_INFO) {
+                _local_dev_info_prop_read(info->piid, &local_results[local_cnt]);
+            } else if (info->siid == XIOT_SRV_WIFI_CONNECTIVITY) {
+                _local_wifi_conn_prop_read(info->piid, &local_results[local_cnt]);
+            } else {
+                timer_prop_read(id, info->siid, info->piid, &local_results[local_cnt]);
+            }
+            local_cnt++;
+            break;
+
+        /* 预留：新增模组本地读取的服务时，在此追加独立 case 分支 */
+
+        default:
+            /* 其余属性浅拷贝后统一转发 MCU */
+            mcu_infos[mcu_cnt] = *info;
+            mcu_cnt++;
+            break;
+        }
+    }
+
+    if (mcu_cnt > 0) {
+        xiot_query_read_prop_params_t mcu_params = {
+            .prop_cnt = mcu_cnt,
+            .info = mcu_infos,
+        };
+        xiot_prop_local_result_t local = {
+            .cnt = local_cnt,
+            .infos = local_infos,
+            .results = local_results,
+        };
+        /* 本地结果的属性值浅拷贝进协议层，由协议层统一释放 */
+        protocol_prop_read(id, &mcu_params, local_cnt > 0 ? &local : NULL);
+    } else if (local_cnt > 0) {
+        /* 全部由模组本地读取，直接应答云端 */
+        cJSON *read_result = xiot_property_read_result_iq_create(id, local_infos, local_results, local_cnt);
+        if (read_result) {
+            xcp_client_send(g_client_ctx, read_result);
+            cJSON_Delete(read_result);
+        }
+        _local_result_release(local_results, local_cnt);
+    }
+
+out:
+    free(local_infos);
+    free(local_results);
+    free(mcu_infos);
 }
 
 static xiot_prop_val_t *find_action_piid(xiot_action_t *action, int piid, int type)
