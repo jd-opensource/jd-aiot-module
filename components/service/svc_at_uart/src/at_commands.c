@@ -585,6 +585,47 @@ static void handle_volume_set(const uint8_t *payload, uint16_t len)
 }
 
 /**
+ * @brief 校验灵敏度偏移范围后调用统一灵敏度设置入口。
+ *
+ * @param payload 灵敏度设置载荷，前 2 字节为大端有符号灵敏度偏移。
+ * @param len 灵敏度设置载荷长度。
+ * @return 无。
+ */
+static void handle_kws_sensitivity_set(const uint8_t *payload, uint16_t len)
+{
+    /** 保存灵敏度设置命令的处理状态，0 为成功、1 为失败。 */
+    uint8_t status = AT_STATUS_OK;
+    /* 请求载荷为空或长度不足 2 字节时拒绝设置：
+     * - payload 必须指向有效载荷；
+     * - len 必须至少包含 2 字节灵敏度偏移。
+     */
+    if (!payload || len < 2)
+    {
+        joyinside_log_warn(TAG, "KWS sensitivity: bad payload len=%u", (unsigned)len);
+        status = AT_STATUS_BAD_ARG;
+    }
+    /* 载荷有效且含灵敏度偏移双字节时进入范围校验。 */
+    else
+    {
+        /** 保存灵敏度偏移，协议为大端有符号双字节，唤醒词与离线命令词共用。 */
+        int16_t offset = (int16_t)(((uint16_t)payload[0] << 8) | (uint16_t)payload[1]);
+        /* 偏移超出 -10～+10 时拒绝设置。 */
+        if (offset < SVC_AUDIO_KWS_SENSITIVITY_MIN || offset > SVC_AUDIO_KWS_SENSITIVITY_MAX)
+        {
+            joyinside_log_warn(TAG, "KWS sensitivity: offset %d out of range", (int)offset);
+            status = AT_STATUS_BAD_ARG;
+        }
+        /* 偏移在范围内、可安全收窄为单字节时调用统一入口下发并写入 Flash，失败时同样返回 1。 */
+        else if (svc_audio_set_kws_sensitivity((int8_t)offset) != ESP_OK)
+        {
+            joyinside_log_err(TAG, "KWS sensitivity set failed");
+            status = AT_STATUS_BAD_ARG;
+        }
+    }
+    drv_at_uart_raw_send(AT_CMD_KWS_SENSITIVITY_SET_RSP, &status, 1);
+}
+
+/**
  * @brief 返回兼容旧协议的固定音色数据。
  *
  * @param payload 请求载荷，本命令不使用。
@@ -949,30 +990,31 @@ typedef struct
 /** 普通 AT 请求命令到处理函数的静态映射表。 */
 static const at_cmd_entry_t s_cmd_table[] =
 {
-    { AT_CMD_READ_MAC_REQ,           handle_read_mac },
-    { AT_CMD_READ_TIME_REQ,          handle_read_time },
-    { AT_CMD_READ_VERSION_REQ,       handle_read_version },
-    { AT_CMD_READ_STATUS_REQ,        handle_read_status },
-    { AT_CMD_READ_PID_REQ,           handle_read_pid },
-    { AT_CMD_WRITE_PID_REQ,          handle_write_pid },
-    { AT_CMD_RESTART_REQ,            handle_restart },
-    { AT_CMD_FACTORY_RESET_REQ,      handle_factory_reset },
-    { AT_CMD_VOICE_PARAM_SET_REQ,    handle_voice_param_set },
-    { AT_CMD_SLEEP_REQ,              handle_sleep },
-    { SPEC_CMD_PROP_CHANGE_REPORT,   handle_spec_prop_change },
-    { SPEC_CMD_EVENT_TRIGGER_REPORT, handle_spec_event_trigger },
-    { SPEC_CMD_PROP_NOTIFY_REPORT,   handle_spec_prop_notify },
-    { AT_CMD_VOLUME_GET_REQ,         handle_volume_get },
-    { AT_CMD_VOLUME_SET_REQ,         handle_volume_set },
-    { AT_CMD_TONE_GET_REQ,           handle_tone_get },
-    { AT_CMD_TONE_SET_REQ,           handle_tone_set },
-    { AT_CMD_DIALOGUE_STATUS_REQ,    handle_dialogue_status },
-    { AT_CMD_AUDIO_INTERUPTION_REQ,  handle_audio_interruption },
-    { AT_CMD_MIC_ENABLE_REQ,         handle_mic_enable },
-    { AT_CMD_AUDIO_STOP_REQ,         handle_audio_stop },
-    { AT_CMD_TTS_ENABLE_REQ,         handle_tts_enable },
-    { AT_CMD_TEXT2SPEECH_REQ,        handle_text_to_speech },
-    { AT_CMD_READ_OTA_START,         handle_read_ota_start },
+    { AT_CMD_READ_MAC_REQ,            handle_read_mac },
+    { AT_CMD_READ_TIME_REQ,           handle_read_time },
+    { AT_CMD_READ_VERSION_REQ,        handle_read_version },
+    { AT_CMD_READ_STATUS_REQ,         handle_read_status },
+    { AT_CMD_READ_PID_REQ,            handle_read_pid },
+    { AT_CMD_WRITE_PID_REQ,           handle_write_pid },
+    { AT_CMD_RESTART_REQ,             handle_restart },
+    { AT_CMD_FACTORY_RESET_REQ,       handle_factory_reset },
+    { AT_CMD_VOICE_PARAM_SET_REQ,     handle_voice_param_set },
+    { AT_CMD_SLEEP_REQ,               handle_sleep },
+    { SPEC_CMD_PROP_CHANGE_REPORT,    handle_spec_prop_change },
+    { SPEC_CMD_EVENT_TRIGGER_REPORT,  handle_spec_event_trigger },
+    { SPEC_CMD_PROP_NOTIFY_REPORT,    handle_spec_prop_notify },
+    { AT_CMD_VOLUME_GET_REQ,          handle_volume_get },
+    { AT_CMD_VOLUME_SET_REQ,          handle_volume_set },
+    { AT_CMD_KWS_SENSITIVITY_SET_REQ, handle_kws_sensitivity_set },
+    { AT_CMD_TONE_GET_REQ,            handle_tone_get },
+    { AT_CMD_TONE_SET_REQ,            handle_tone_set },
+    { AT_CMD_DIALOGUE_STATUS_REQ,     handle_dialogue_status },
+    { AT_CMD_AUDIO_INTERUPTION_REQ,   handle_audio_interruption },
+    { AT_CMD_MIC_ENABLE_REQ,          handle_mic_enable },
+    { AT_CMD_AUDIO_STOP_REQ,          handle_audio_stop },
+    { AT_CMD_TTS_ENABLE_REQ,          handle_tts_enable },
+    { AT_CMD_TEXT2SPEECH_REQ,         handle_text_to_speech },
+    { AT_CMD_READ_OTA_START,          handle_read_ota_start },
 };
 
 /**

@@ -24,6 +24,10 @@ extern "C"
 #define SVC_AUDIO_VOLUME_CURVE_TYPE_LOG     1 /* 对数曲线 */
 #define SVC_AUDIO_VOLUME_CURVE_TYPE_CUSTOM  2 /* 自定义 11 点曲线 */
 
+/* 灵敏度偏移允许范围，正负 10，与 US673 原厂灵敏度调节范围一致。 */
+#define SVC_AUDIO_KWS_SENSITIVITY_MIN (-10)
+#define SVC_AUDIO_KWS_SENSITIVITY_MAX (10)
+
 /**
  * @brief 扬声器音量曲线：type 决定 params 的含义和有效个数。
  */
@@ -106,6 +110,13 @@ bool svc_audio_is_full_duplex(void);
  * @return ESP_OK 表示已下发并写入 Flash；其他值表示参数、服务状态、Flash 或硬件错误。
  */
 esp_err_t svc_audio_set_volume_curve(const svc_audio_volume_curve_t *curve);
+
+/**
+ * @brief 设置灵敏度偏移，写入 Flash 后下发 US673。
+ * @param[in] offset 灵敏度偏移，唤醒词与离线命令词共用，取值范围 -10～+10。
+ * @return ESP_OK 表示已下发并写入 Flash；其他值表示参数、服务状态、Flash 或硬件错误。
+ */
+esp_err_t svc_audio_set_kws_sensitivity(int8_t offset);
 
 /**
  * @brief 获取用于注册的音频服务生命周期描述符。

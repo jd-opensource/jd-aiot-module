@@ -164,6 +164,8 @@ static const char *cias_command_name(uint16_t cmd)
         return "<设置麦克风增益>";
     case BYLE_CODEC_SET_VOLUME_CURVE:
         return "<设置音量曲线>";
+    case BYLE_CODEC_SET_VAD_SENSITIVITY:
+        return "<设置灵敏度>";
     case BYLE_CODEC_RECORD_PCM_DATA:
         return "<录音数据>";
     case BYLE_CODEC_NET_PLAY_START_CODEC:

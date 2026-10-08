@@ -214,6 +214,28 @@ void drv_us673_set_mic_aec_gain(uint8_t mic_gain, uint8_t aec_gain)
 }
 
 /**
+ * @brief 把灵敏度偏移下发给 US673，唤醒词与离线命令词共用同一偏移
+ * @param[in] offset 灵敏度偏移，分别与 US673 默认唤醒阈值、默认命令词阈值相加，取值 -10～+10
+ * @return ESP_OK 表示控制帧已排入 CIAS 队列；其他值表示发送失败
+ */
+esp_err_t drv_us673_set_kws_sensitivity(int8_t offset)
+{
+    /** 保存灵敏度偏移的双字节大端原始值，供拆成高低字节下发。 */
+    uint16_t raw_offset = (uint16_t)(int16_t)offset;
+    uint8_t payload[2] =
+    {
+        (uint8_t)(raw_offset >> 8),  /* 灵敏度偏移高字节 */
+        (uint8_t)raw_offset          /* 灵敏度偏移低字节 */
+    }; /* 承载灵敏度偏移（2 字节大端有符号数）的协议负载 */
+    /* 控制帧无法进入 CIAS 队列时返回失败。 */
+    if (!cias_send(BYLE_CODEC_SET_VAD_SENSITIVITY, DEF_FILL, 2, payload, NULL))
+    {
+        return ESP_FAIL;
+    }
+    return ESP_OK;
+}
+
+/**
  * @brief 校验音量曲线参数并通过 CIAS 下发
  * @param[in] type 曲线类型，0 表示恢复默认音量表，1 为对数，2 为自定义
  * @param[in] params 曲线参数，对数型为 max、min、k，自定义型为 11 个采样点，

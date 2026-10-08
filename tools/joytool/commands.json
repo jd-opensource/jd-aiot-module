@@ -397,5 +397,21 @@
     "data": "41 54 00 01 04 02 00 01 32 CF",
     "delay_ms": 1000,
     "loop": true
+  },
+  {
+    "label": "设置灵敏度偏移0",
+    "hex": true,
+    "data": "41 54 00 01 04 1E 00 02 00 00 BA",
+    "delay_ms": 1000,
+    "loop": true,
+    "fmt": "status"
+  },
+  {
+    "label": "设置灵敏度偏移-3",
+    "hex": true,
+    "data": "41 54 00 01 04 1E 00 02 FF FD B6",
+    "delay_ms": 1000,
+    "loop": true,
+    "fmt": "status"
   }
 ]

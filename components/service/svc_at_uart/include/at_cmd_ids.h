@@ -82,6 +82,8 @@ extern "C"
 #define AT_CMD_ASR_TEXT                      0x040F  /* 设备主动通知模块 ASR 文本 */
 #define AT_CMD_OFFLINE_KEYWORD_REQ           0x0410  /* 转发 UTF-8 离线命令词请求 */
 #define AT_CMD_OFFLINE_KEYWORD_RSP           0x8410  /* 转发 UTF-8 离线命令词响应 */
+#define AT_CMD_KWS_SENSITIVITY_SET_REQ       0x041E  /* 设置唤醒词与离线命令词灵敏度偏移请求 */
+#define AT_CMD_KWS_SENSITIVITY_SET_RSP       0x841E  /* 设置唤醒词与离线命令词灵敏度偏移响应 */
 
 /* ── 0x08xx：外部 MCU OTA ────────────────────────────────────────────── */
 #define AT_CMD_WRITE_OTA_START               0x0801  /* 本机通知外部 MCU 准备升级 */

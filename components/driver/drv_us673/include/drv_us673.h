@@ -148,6 +148,7 @@ typedef void (*drv_us673_host_sink_cb_t)(const uint8_t *data, int len);
 #define BYLE_CODEC_SET_AUDIO_STOP_RECORD  0x011B                                /* TX:空负载，RX:status(1B) */
 #define BYLE_CODEC_RECORD_PCM_DATA        0x0123                                /* RX:fill=连续序号，payload=1024B双声道PCM */
 #define BYLE_CODEC_SET_VOLUME_CURVE       0x0124                                /* TX：设置扬声器音量曲线 */
+#define BYLE_CODEC_SET_VAD_SENSITIVITY    0x010A                                /* TX：设置灵敏度偏移，唤醒词与离线命令词共用 */
 #define BYLE_CODEC_SEND_ASR_TIMEOUT       0x0120                                /* RX：本地识别窗口超时 */
 #define BYLE_CODEC_CIAS_SEND_KEY_WORD     0x0309                                /* RX：本地命令词 UTF-8 文本 */
 #define BYLE_CODEC_NET_PLAY_START_CODEC   0x0201                                /* TX：启动网络音频播放 */
@@ -595,6 +596,13 @@ void drv_us673_set_mic_aec_gain(uint8_t mic_gain,
  */
 esp_err_t drv_us673_set_volume_curve(uint8_t type,
                                      const int32_t *params);
+/**
+ * @brief 设置 US673 灵敏度偏移，唤醒词与离线命令词共用同一偏移。
+ * @param[in] offset 灵敏度偏移，分别与 US673 默认唤醒阈值、默认命令词阈值相加，取值 -10～+10；
+ *                   经 0x010A 以 2 字节大端有符号数下发。
+ * @return ESP_OK 表示控制帧已排入 CIAS 队列；其他值表示发送失败。
+ */
+esp_err_t drv_us673_set_kws_sensitivity(int8_t offset);
 /**
  * @brief false 时禁止 US673 KWS 唤醒。
  * @param[in] enable 是否启用本地唤醒。

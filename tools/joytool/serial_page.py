@@ -633,9 +633,15 @@ class SerialPage(tk.Frame):
     VOL_SET_CMD   = 0x0402   # 设置音量: payload[0]=vol(0..100)        -> rsp 0x8402 status
     VOL_GET_CMD   = 0x0401   # 获取音量                              -> rsp 0x8401 u8
     VOICE_PARAM_SET_CMD = 0x0204  # MIC/AEC 浮点增益 + RMS 默认参数 + 音量曲线
+    KWS_SENS_CMD  = 0x041E   # 设置灵敏度偏移: payload=offset(大端 s16, -10..10) -> rsp 0x841E status
     # 回包 aid
     VOL_RSP         = 0x8401
     VOICE_PARAM_RSP = 0x8204
+    KWS_SENS_RSP    = 0x841E
+
+    # 灵敏度偏移范围: 正负 10, 唤醒词与离线命令词共用同一个偏移
+    KWS_SENS_MIN = -10
+    KWS_SENS_MAX = 10
 
     RMS_TYPE_DEFAULT = 1
     RMS_P1_DEFAULT = 120900
@@ -670,13 +676,92 @@ class SerialPage(tk.Frame):
         左侧用 LabelFrame 分区, 后续加控件只需加新 Frame, 音量不独占。"""
 
         # 左右两栏: 左控制(可扩展) 右状态(固定宽)
-        left = tk.Frame(parent, bg=BG_COLOR)
-        left.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(SP_2, SP_1), pady=SP_2)
+        left_outer = tk.Frame(parent, bg=BG_COLOR)
+        left_outer.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(SP_2, SP_1), pady=SP_2)
         right = tk.Frame(parent, bg=BG_COLOR)
         right.pack(side=tk.RIGHT, fill=tk.Y, padx=(SP_1, SP_2), pady=SP_2)
 
+        # 左栏控件较多, 窗口高度不够时会超出可用高度, 用画布加垂直滚动条承载, 避免底部控件被裁掉。
+        self._audio_canvas = tk.Canvas(left_outer, bg=BG_COLOR, highlightthickness=0, bd=0)
+        # audio_vsb是左栏控制区的垂直滚动条, 只在内容超出画布高度时显示。
+        self._audio_vsb = ttk.Scrollbar(left_outer, orient=tk.VERTICAL,
+                                        command=self._audio_canvas.yview,
+                                        style="Log.Vertical.TScrollbar")
+        self._audio_canvas.configure(yscrollcommand=self._audio_vsb.set)
+        self._audio_canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        left = tk.Frame(self._audio_canvas, bg=BG_COLOR)
+        # audio_window是画布内承载全部控制控件的窗口, 宽度始终跟随画布可用宽度。
+        self._audio_window = self._audio_canvas.create_window((0, 0), window=left, anchor="nw")
+        left.bind("<Configure>", lambda _e: self._audio_refresh_scroll())
+        self._audio_canvas.bind("<Configure>", lambda e: self._audio_canvas_resize(e.width))
+
         self._build_audio_ctrl(left)
+        # 左栏各控件都响应滚轮, 指针停在控件上也能滚动左栏。
+        self._bind_audio_wheel(left)
         self._build_audio_state(right)
+
+    def _audio_canvas_resize(self, width):
+        """画布宽度变化时让左栏跟随画布宽度, 并刷新滚动条显示。
+
+        参数：
+            self：当前串口页面实例，用于调整左栏窗口宽度。
+            width：画布当前可用宽度，单位像素。
+        返回：
+            无返回值。
+        """
+        self._audio_canvas.itemconfigure(self._audio_window, width=width)
+        self._audio_refresh_scroll()
+
+    def _audio_refresh_scroll(self):
+        """刷新左栏滚动范围, 并在内容高度超出画布时显示垂直滚动条。
+
+        参数：
+            self：当前串口页面实例，用于更新滚动区域与滚动条显示状态。
+        返回：
+            无返回值。
+        """
+        # region是左栏全部控件的包围盒, 其高度决定是否需要滚动。
+        region = self._audio_canvas.bbox("all")
+        if region is None:
+            return
+        self._audio_canvas.configure(scrollregion=region)
+        # need_scroll为真表示左栏内容比画布高, 需要显示垂直滚动条。
+        need_scroll = (region[3] - region[1]) > self._audio_canvas.winfo_height()
+        # 只在需要的状态与当前显示状态不一致时调整, 避免反复布局抖动。
+        if need_scroll and not self._audio_vsb.winfo_ismapped():
+            self._audio_vsb.pack(side=tk.RIGHT, fill=tk.Y)
+            # 重新 pack 画布使其排在滚动条之后, 保证滚动条先占用右侧宽度。
+            self._audio_canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        # 内容能完整放下时收起滚动条, 并把左栏回到顶部。
+        elif not need_scroll and self._audio_vsb.winfo_ismapped():
+            self._audio_vsb.pack_forget()
+            self._audio_canvas.yview_moveto(0)
+
+    def _bind_audio_wheel(self, widget):
+        """给左栏控件递归绑定鼠标滚轮, 使指针停在控件上也能滚动左栏。
+
+        参数：
+            self：当前串口页面实例，用于驱动左栏画布滚动。
+            widget：待绑定滚轮的控件，其子控件会被递归处理。
+        返回：
+            无返回值。
+        """
+        # 控件已有滚轮绑定时不覆盖, 例如自带滚动行为的列表类控件。
+        if not widget.bind("<MouseWheel>"):
+            widget.bind("<MouseWheel>", self._audio_wheel)
+        for child in widget.winfo_children():
+            self._bind_audio_wheel(child)
+
+    def _audio_wheel(self, event):
+        """按滚轮方向滚动左栏画布。
+
+        参数：
+            self：当前串口页面实例，用于滚动左栏画布。
+            event：Tk 滚轮事件，delta 为正表示向上滚动。
+        返回：
+            无返回值。
+        """
+        self._audio_canvas.yview_scroll(-int(event.delta / 120), "units")
 
     def _build_audio_ctrl(self, parent):
         """构建音量、增益、录音和播放控制区。
@@ -725,7 +810,63 @@ class SerialPage(tk.Frame):
         # ── 音量曲线区 (0x0204 曲线类型 + 参数 + 预览图) ──
         self._build_curve_ctrl(parent)
 
+        # ── 灵敏度区 (0x041E 偏移 -10~10, 唤醒词与离线命令词共用) ──
+        self._build_sens_ctrl(parent)
+
         self._build_record_ctrl(parent)
+
+    def _build_sens_ctrl(self, parent):
+        """构建灵敏度偏移区: 偏移滑动条、下发按钮和下发状态。
+
+        参数：
+            self：当前串口页面实例，用于保存灵敏度控件和下发状态。
+            parent：承载灵敏度区的父级Tk容器。
+        返回：
+            无返回值。
+        """
+        # card承载灵敏度偏移滑动条、下发按钮和下发状态。
+        card = tk.LabelFrame(
+            parent,
+            text=f"灵敏度 (0x{self.KWS_SENS_CMD:04X}, 偏移 {self.KWS_SENS_MIN}~{self.KWS_SENS_MAX})",
+            bg=PANEL_BG,
+            fg=FG_COLOR,
+            bd=1,
+            relief=tk.GROOVE,
+            highlightbackground=ENTRY_BORDER,
+            highlightthickness=1,
+            font=F_BODY_B,
+            labelanchor="nw",
+            padx=SP_3,
+            pady=SP_2,
+        )
+        card.pack(fill=tk.X, pady=(0, SP_2))
+
+        # row承载偏移名称、当前值、滑动条、下发按钮和下发状态。
+        row = tk.Frame(card, bg=PANEL_BG)
+        row.pack(fill=tk.X)
+        tk.Label(row, text="偏移", bg=PANEL_BG, fg=MUTED_FG,
+                 font=F_BODY, width=4, anchor="w").pack(side=tk.LEFT)
+        # sens_var保存当前待下发的灵敏度偏移, 唤醒词与离线命令词共用。
+        self._sens_var = tk.IntVar(value=0)
+        tk.Label(row, textvariable=self._sens_var, bg=PANEL_BG, fg=SEND_BG,
+                 font=F_BODY_B, width=3).pack(side=tk.LEFT)
+        # sens_state_var只反映本工具当前待下发的偏移, 固件没有读回灵敏度的命令。
+        self._sens_state_var = tk.StringVar(value="待下发")
+        # sens_scale拖动只更新数值并标记待下发, 点击下发按钮才发送, 避免拖动过程中连续下发。
+        self._sens_scale = ttk.Scale(row, from_=self.KWS_SENS_MIN, to=self.KWS_SENS_MAX,
+                                     orient=tk.HORIZONTAL, variable=self._sens_var,
+                                     style="Vol.Horizontal.TScale",
+                                     command=self._sens_slider_changed)
+        self._sens_scale.set(0)
+        self._sens_scale.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(SP_1, SP_2))
+        self._sens_apply_btn = tk.Button(row, text="下发", command=self._sens_apply,
+                                         bg=BTN_BG, fg=BTN_FG, activebackground=BTN_ACTIVE,
+                                         activeforeground=BTN_FG, relief=tk.FLAT, bd=0,
+                                         highlightthickness=0, cursor="hand2", width=6)
+        self._sens_apply_btn.pack(side=tk.LEFT)
+        self._hover_button(self._sens_apply_btn, BTN_BG, BTN_ACTIVE)
+        tk.Label(row, textvariable=self._sens_state_var, bg=PANEL_BG, fg=MUTED_FG,
+                 font=F_BODY).pack(side=tk.RIGHT)
 
     def _build_record_ctrl(self, parent):
         """构建录音服务、双通道模式和WAV播放控件。
@@ -1242,6 +1383,39 @@ class SerialPage(tk.Frame):
             messagebox.showwarning("音量曲线参数无效", str(exc), parent=self)
             return
         self._tx(self._at_frame(self.VOICE_PARAM_SET_CMD, payload), True)
+
+    def _sens_slider_changed(self, value):
+        """拖动灵敏度偏移滑动条时更新偏移数值并标记为待下发。
+
+        参数：
+            self：当前串口页面实例，用于同步偏移数值和下发状态。
+            value：ttk.Scale 传入的当前滑动值，浮点字符串。
+        返回：
+            无返回值。
+        """
+        self._sens_var.set(int(float(value)))
+        # 偏移被改动但尚未发送, 状态回到待下发, 等待 0x841E 回包再刷新。
+        self._sens_state_var.set("待下发")
+
+    def _sens_apply(self):
+        """下发当前灵敏度偏移, 唤醒词与离线命令词共用同一个偏移。
+
+        参数：
+            self：当前串口页面实例，用于读取偏移并发送 AT 帧。
+        返回：
+            无返回值。
+        """
+        # offset是当前滑动条对应的灵敏度偏移, 唤醒词与离线命令词共用。
+        offset = int(self._sens_var.get())
+        # 偏移超出 -10~10 时提示并放弃下发, 与固件范围校验保持一致。
+        if offset < self.KWS_SENS_MIN or offset > self.KWS_SENS_MAX:
+            messagebox.showwarning(
+                "灵敏度偏移超出范围",
+                f"偏移必须在 {self.KWS_SENS_MIN}~{self.KWS_SENS_MAX} 之间",
+                parent=self)
+            return
+        # 协议用有符号双字节大端, 负数由 struct 按补码写入, 由固件按 s16 解析。
+        self._tx(self._at_frame(self.KWS_SENS_CMD, struct.pack(">h", offset)), True)
 
     def _curve_parse(self):
         """解析曲线区输入, 得到曲线类型和dB×100参数。
@@ -1769,6 +1943,12 @@ class SerialPage(tk.Frame):
                 self._st_aec_var.set("失败")
                 # 0x0204 失败回包代表增益和曲线都没有生效。
                 self._curve_state_var.set("下发失败")
+        elif aid == self.KWS_SENS_RSP and payload:
+            # 0x841E 回包首字节为状态: 0 表示成功, 1 表示失败。
+            if payload[0] == 0x00:
+                self._sens_state_var.set("已下发")
+            else:
+                self._sens_state_var.set("下发失败")
 
     def _drain_audio_state_queue(self):
         """排空音频状态队列 (在 _drain_queue 主循环里调用)。"""
@@ -2451,7 +2631,7 @@ class SerialPage(tk.Frame):
         if self._factory_running:
             self._factory_resp_queue.put((aid, bytes(payload)))
         # 音频页状态: 音量/gain 回包投递给主线程更新右侧状态区 (无需进入产测模式)
-        if aid in (0x8401, 0x8204):
+        if aid in (0x8401, 0x8204, 0x841E):
             self._audio_state_queue.put((aid, bytes(payload)))
 
     # ---------------------------------------------------------------- 主线程消费
