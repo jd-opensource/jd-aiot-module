@@ -13,7 +13,7 @@
 - **云端接入** — [xcp_client](components/xcp_client) 协议栈，WSS + TLS 设备证书双向认证，支持物模型属性读写、事件上报、动作调用
 - **BLE 配网** — NimBLE 服务端 + GATT TLS 双层安全通道，广播名 `JD.IoT.<BT MAC>`，配网结果含 server_url / token / WiFi 凭据
 - **WiFi 管理** — 独立连接状态机，断线指数退避重连（上限 30s），周期扫描与产测定向扫描
-- **UART 私有协议** — 与 MCU 交互的完整协议栈：模组状态/控制、物模型读写转发、事件上报、invoke action、产测指令
+- **UART 私有协议** — 与 MCU 交互的完整协议栈：模组状态/控制、物模型读写转发、事件上报、动作执行、产测指令
 - **双路 OTA** — 模组固件 OTA（ota_0/ota_1 双分区，进度上报云端）；MCU 固件经 littlefs 缓存后通过 XMODEM 分发升级
 - **本地定时器** — 最多 25 条定时/倒计时任务，NVS 持久化，断电保持
 - **事件驱动架构** — 基于 esp_event 的多事件循环（耗时任务与短任务分离），应用层 / 组件层 / ESP-IDF 分层解耦
@@ -23,7 +23,7 @@
 ```mermaid
 graph LR
     APP[京东 IoT App] <-->|BLE 配网 · GATT TLS| MOD
-    MOD[ESP32-C3 通用模组<br/>（本固件）] <-->|UART 私有协议 · XMODEM| MCU[空调主控 MCU]
+    MOD[ESP32-C3 通用模组<br/>（本固件）] <-->|UART 私有协议 · XMODEM| MCU[主控 MCU]
     MOD <-->|WiFi · WSS + TLS| CLOUD[京东 XIOT 云平台]
 ```
 

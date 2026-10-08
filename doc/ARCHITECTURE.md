@@ -1,12 +1,12 @@
 # AIRC_esp32c3 代码架构说明
 
-本文档介绍 AIRC_General_esp32c3 工程（ESP32-C3 AI 语音空调 WiFi/BLE 模组固件）的整体代码架构、模块职责、关键数据流与运行机制。
+本文档介绍 AIRC_General_esp32c3 工程（ESP32-C3 WiFi/BLE 模组固件）的整体代码架构、模块职责、关键数据流与运行机制。
 
 ## 1. 工程概述
 
 - 芯片平台: ESP32-C3
 - 开发框架: ESP-IDF（CMake 构建，顶层 `project(components)`）
-- 角色定位: 作为空调主控 MCU 的"网络模组"，通过 UART 与 MCU 通信，向上对接京东 XIOT 云平台，并提供 BLE 配网、OTA、本地定时器等能力
+- 角色定位: 作为主控 MCU 的"网络模组"，通过 UART 与 MCU 通信，向上对接京东 XIOT 云平台，并提供 BLE 配网、OTA、本地定时器等能力
 - 主要能力:
   - BLE（NimBLE）配网与安全通道（GATT over TLS）
   - WiFi 连接管理（状态机 + 指数退避重连 + 扫描）
@@ -220,7 +220,7 @@ WAIT_UART_INFO -> NOT_CONFIG -> CONFIGED_NOT_WIFI -> CONFIGED_WIFIED_AND_INIT
 ### 6.6 scheduler — 定时任务
 
 - [`timer_scheduler.c`](main/scheduler/timer_scheduler.c): 通用调度器，任务链表管理（`utlist.h`）；`timer_type_t` 定义了周期 / 延时 / 每周 / 每月 / 一次性五种类型，当前仅实现一次性（ONESHOT，`calculate_next_execution()` 只处理该类型），对外提供 `create_oneshot_task_delay/timestamp` 与 `delete_oneshot_task`，运行在 `g_evloop` 秒级轮询上
-- [`air_conditioner_timer.c`](main/scheduler/air_conditioner_timer.c): 空调定时器业务，`timer_prop_t` 含 timestamp / countdown / timer_id / piid / on_off / valid / is_countdown，最多 `TIMER_PROP_MAX_NUM = 25` 条，通过 KV 键 `timer_blob` 持久化
+- [`air_conditioner_timer.c`](main/scheduler/air_conditioner_timer.c): 定时器业务，`timer_prop_t` 含 timestamp / countdown / timer_id / piid / on_off / valid / is_countdown，最多 `TIMER_PROP_MAX_NUM = 25` 条，通过 KV 键 `timer_blob` 持久化
 
 ## 7. 组件层（components/）
 
@@ -253,7 +253,8 @@ WAIT_UART_INFO -> NOT_CONFIG -> CONFIGED_NOT_WIFI -> CONFIGED_WIFIED_AND_INIT
 ### 7.5 nimble_app — BLE 配网与安全通道
 
 - [`nimble_app.c`](components/nimble_app/nimble_app.c): 对外仅暴露 `nimble_app_set_cb` / `nimble_app_start` / `nimble_app_stop` / `nimble_adv_start` / `nimble_adv_stop`；设备名由 BT MAC 生成（`JD.IoT.<mac>`），广播携带 pid / model_id
-- [`nimble_client.c`](components/nimble_app/nimble_client.c): BLE 客户端实现（未列入 `components/nimble_app/CMakeLists.txt`，未参与编译，仅保留源码；GATT 服务与读写特征、分包重组、App 指令解析在 `nimble_app.c` / `ble_gatt_tls.c` 中）
+- [`nimble_client.c`](components/nimble_app/nimble_client.c): BLE 客户端实现（蓝牙广播扫描，GATT 服务与读写特征、分包重组、App 指令解析在 `nimble_app.c` / `ble_gatt_tls.c` 中）
+  - 开放扫描接口：`nimble_client_register_scan_handler()` 注册广播处理函数（最多 `NIMBLE_CLIENT_MAX_SCAN_HANDLERS` 个，含默认的绑定/回连处理），每条扫描结果（地址/广播数据/RSSI）依次分发，处理函数返回 `NIMBLE_SCAN_CONNECT`/`NIMBLE_SCAN_CONNECT_BIND` 时自动发起连接；`nimble_client_scan_keep_alive(true)` 开启持续扫描（连接、断开、超时后自动恢复扫描）
 - [`ble_gatt_tls.c`](components/nimble_app/ble_gatt_tls.c) 与 `gatt_tls/`: 双层安全通道
   - `lower_tls.c`: 底层握手与会话密钥协商
   - `upper_tls.c`: 上层业务报文加解密
@@ -263,7 +264,7 @@ WAIT_UART_INFO -> NOT_CONFIG -> CONFIGED_NOT_WIFI -> CONFIGED_WIFIED_AND_INIT
 
 ### 7.6 xcp_client — XIOT 云协议栈
 
-git 子模块（`dev_tls` 分支，内部还嵌套 cJSON / mbedtls / ed25519 / curve25519 / socket 等子模块，克隆时需 `--recursive`）。
+git 子模块（`dev_tls` 分支，内部还嵌套 cJSON / mbedtls / ed25519 / curve25519 / socket 等子模块）。
 
 - [`xcp_transport.c`](components/xcp_client/src/xcp_transport.c): 传输层，`dev_info_t` 描述设备证书/密钥，提供 connect / disconnect / read / write；支持 KeyPair、TLS-PSK、TLS-CRT 三种模式（当前使用 `XCP_TLS_CRT_MODE`，内置 JD XIOT ROOT CA，底层为 WSS 连接）
 - [`xcp_client.c`](components/xcp_client/src/xcp_client.c): 客户端会话，`xcp_client_new/start/stop/send/send_raw`，`xcp_client_register_notify` 注册消息与连接状态回调，`xcp_client_generate_accesskey` 生成访问密钥
@@ -334,7 +335,7 @@ MCU 主动上报属性/事件时方向相反：UART 上行 → `spec_protocol` �
 | phy_init | data/phy | 4K | RF 校准数据 |
 | ota_0 | app/ota_0 | 1728K | 固件分区 A |
 | ota_1 | app/ota_1 | 1728K | 固件分区 B |
-| littlefs | data/nvs | 512K @0x380000 | 文件系统 `/data` |
+| littlefs | data/nvs | 512K | 文件系统 `/data` |
 
 ## 10. 构建与烧录
 

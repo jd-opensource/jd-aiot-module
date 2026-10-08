@@ -4,7 +4,7 @@
 
 ## 1. 开发准备
 
-开发使用 ESP-IDF v5.2 版本进行编译（本工程在 v5.2.5 上验证通过），其他版本需自行修改适配。
+开发使用 ESP-IDF v5.2 版本进行编译（本工程在 v5.2.6 上验证通过），其他版本需自行修改适配。
 
 | 项目 | 要求 |
 | --- | --- |
@@ -28,18 +28,7 @@
 ```bash
 # 主仓库（需内网 git 权限）
 git clone --recursive git@coding.jd.com:IoT_devices/AIRC_esp32c3.git
-
-# 若已克隆主仓库但未带子模块，补齐：
-git submodule update --init --recursive
 ```
-
-工程包含以下 git 子模块，克隆时必须一起获取，否则编译失败：
-
-| 子模块 | 路径 | 说明 |
-| --- | --- | --- |
-| xcp_client | `components/xcp_client` | XIOT 云连接协议栈（分支 dev_tls） |
-| cJSON | `components/xcp_client/thirdparty/cJSON` | JSON 库 |
-| mbedtls | `components/xcp_client/thirdparty/mbedtls` | TLS 库（分支 aciga） |
 
 ### 1.3 目录总览
 
@@ -93,7 +82,7 @@ idf.py -p COM10 flash monitor
 
 ### 2.2 版本号管理
 
-固件版本定义在 `main/version.h` 的 `FIRM_VERSION`（当前 1.1.15）。发布固件请修改此宏后再编译；使用 `merge.py` 打包时会自动写入版本号（见 2.3）。
+固件版本定义在 `main/version.h` 的 `FIRM_VERSION`（当前 1.0.0）。发布固件请修改此宏后再编译；使用 `merge.py` 打包时会自动写入版本号（见 2.3）。
 
 ### 2.3 出包（版本化合并固件）
 
@@ -101,7 +90,7 @@ idf.py -p COM10 flash monitor
 
 ```bash
 # 在 ESP-IDF 终端中执行（需已 export IDF_PATH）
-python merge.py 1.1.16
+python merge.py 1.0.1
 ```
 
 产物输出到 `AppBuild/firmware/`：
@@ -135,7 +124,7 @@ python merge.py 1.1.16
 
 - 修改后需重新 `idf.py build` 并全新烧录（合并 bin 烧录会一并写入新分区表）。
 - `ota_0`/`ota_1` 大小决定单固件上限，两者之和不可超过 flash 减去数据分区的余量。
-- `littlefs` 分区存放下发的 MCU OTA 固件（上限约 1MB，见 `XMODEM_MCU_FIRMWARE_MAX_SIZE`）与资源文件，压缩该分区前请确认 MCU 固件尺寸需求。
+- `littlefs` 分区存放下发的 MCU OTA 固件（上限约 500KB，见 `XMODEM_MCU_FIRMWARE_MAX_SIZE`）与资源文件，压缩该分区前请确认 MCU 固件尺寸需求。
 
 ## 4. GPIO 分配表
 
@@ -164,7 +153,7 @@ JD-AIoT-C3-WROOM-02 模组：
 
 | 配置 | 位置 | 默认值 | 说明 |
 | --- | --- | --- | --- |
-| 固件版本 | `main/version.h` `FIRM_VERSION` | 1.1.15 | OTA 与 UART 0x0103 上报的版本来源 |
+| 固件版本 | `main/version.h` `FIRM_VERSION` | 1.0.0 | OTA 与 UART 0x0103 上报的版本来源 |
 | MCU 串口波特率 | `main/uart_protocol/uart_handler.c` `UART_BAUD_RATE` | 115200 | 与 MCU 对接的主波特率 |
 | BLE 配网超时 | `main/state_machine/app_event_handlers.c` `NET_CONFIG_TIMEOUT` | 30 分钟 | 超时后停止广播并复位状态 |
 | UART keepalive 周期 | `main/main.c` `UART_KEEPLIVE_TIME_SEC` | 60 秒 | 周期向 MCU 发 0x0108 保活 |
@@ -178,7 +167,7 @@ JD-AIoT-C3-WROOM-02 模组：
 
 ## 6. 首次启动与验证
 
-1. 烧录后上电，日志口（UART0, 115200）应看到 `JD IoT Module App Version: 1.1.15` 与 `UART initialized`。
+1. 烧录后上电，日志口（UART0, 115200）应看到 `JD IoT Module App Version: 1.0.0` 与 `UART initialized`。
 2. 模组未配网时状态机停在 `SYSTEM_STATUS_WAIT_UART_INFO`（等待 MCU 通过 UART 0x0201 写入 PID 等信息）；若信息完整但无 WiFi 凭据，则进入 BLE 配网广播（设备名 `JD.IoT.<BT MAC>`）。
 3. 用京东配套 App 扫描绑定后，模组依次完成：连 WiFi → NTP 对时 → 拉取配置/证书 → 连接 XIOT 云。日志中依次出现 `WIFI_MGR_EVENT_GOT_IP`、`NTP time sync success`、`xcp connect(1)`。
 4. 云端连接成功后每 10 秒打印一次堆内存信息与固件版本心跳。
