@@ -170,8 +170,8 @@ void app_main(void)
 {
     hal_kv_init();
 
-    hal_log_set_level(HAL_LOG_LEVEL_INFO);
-    // hal_log_set_level(HAL_LOG_LEVEL_DEBUG);
+    // hal_log_set_level(HAL_LOG_LEVEL_INFO);
+    hal_log_set_level(HAL_LOG_LEVEL_DEBUG);
     hal_log_info("JD IoT Module App Version: %s", FIRM_VERSION);
     hal_log_info("firmware build time: %s %s", __DATE__, __TIME__);
 
