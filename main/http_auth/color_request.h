@@ -12,7 +12,7 @@
 #define AI_AUDIO_CONNECT_CONFIG     "xiot.ai.audio.connect.config"
 #define SMARTHOME_VIDEO             "xiot.smarthome.video"
 
-#define CONFIG_POST_BODY        "{\"configKeys\": [\"xiot.cert.obtain.url\",\"xiot.accesspoint.cert.url\"}"
+#define CONFIG_POST_BODY        "{\"configKeys\": [\"xiot.cert.obtain.url\",\"xiot.accesspoint.cert.url\"]}"
 
 
 #define COLOR_API_URL(buf, len, server, timestamp_str, sign) \
