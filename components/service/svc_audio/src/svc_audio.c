@@ -29,7 +29,7 @@ static struct
     bool speaker_enabled; /* 扬声器独立使能偏好。 */
     bool full_duplex;     /* 全双工多轮对话模式。 */
     svc_audio_volume_curve_t volume_curve; /* 扬声器音量曲线：默认表、对数或自定义。 */
-    int8_t kws_sensitivity; /* 灵敏度偏移，唤醒词与离线命令词共用。 */
+    int8_t kws_sensitivity; /* 唤醒灵敏度偏移，叠加在 US673 默认阈值 -4 上。 */
 } s_settings;
 
 /* 串行化音频策略读取、写入 Flash 与硬件应用。 */
@@ -230,15 +230,9 @@ static void settings_load(void)
     {
         memset(&s_settings.volume_curve, 0, sizeof(s_settings.volume_curve));
     }
-    /* 灵敏度偏移先清零，Flash 中没有记录时保持 US673 默认唤醒与命令词阈值。 */
+    /* 偏移先清零，Flash 中没有记录时按偏移 0 使用 US673 默认阈值 -4。 */
     s_settings.kws_sensitivity = 0;
     (void)dev_info_get(KV_KWS_SENSITIVITY, (char *)&s_settings.kws_sensitivity, sizeof(s_settings.kws_sensitivity));
-    /* Flash 中记录的偏移超出 -10～10 时按 0 处理，避免异常记录下发到 US673。 */
-    if (s_settings.kws_sensitivity < SVC_AUDIO_KWS_SENSITIVITY_MIN ||
-        s_settings.kws_sensitivity > SVC_AUDIO_KWS_SENSITIVITY_MAX)
-    {
-        s_settings.kws_sensitivity = 0;
-    }
     s_settings.volume = normalize_volume(s_settings.volume);
 }
 
@@ -685,8 +679,12 @@ esp_err_t svc_audio_set_volume_curve(const svc_audio_volume_curve_t *curve)
 }
 
 /**
- * @brief 设置灵敏度偏移并写入 Flash。
- * @param[in] offset 灵敏度偏移，唤醒词与离线命令词共用，取值范围 -10～+10。
+ * @brief 设置唤醒灵敏度偏移并写入 Flash。
+ *
+ * US673 的唤醒词与离线命令词默认阈值均为 -4，本偏移叠加在该默认值上，
+ * 因此 offset 为 -4 时实际阈值为 -8。
+ *
+ * @param[in] offset 唤醒灵敏度偏移，取值范围 -10～+10。
  * @return ESP_OK表示已下发并写入 Flash；其他值表示参数、服务状态、Flash 或硬件错误。
  */
 esp_err_t svc_audio_set_kws_sensitivity(int8_t offset)
@@ -716,11 +714,10 @@ esp_err_t svc_audio_set_kws_sensitivity(int8_t offset)
     {
         err = dev_info_set(KV_KWS_SENSITIVITY, &s_settings.kws_sensitivity, sizeof(s_settings.kws_sensitivity));
     }
-    /* 下发或写入 Flash 失败时恢复原偏移并重建 US673 的阈值。 */
+    /* 失败时恢复内存中的原偏移，保证主机重发同一偏移仍会重新下发和写入 Flash。 */
     if (err != ESP_OK)
     {
         s_settings.kws_sensitivity = previous;
-        (void)apply_kws_sensitivity_locked();
         xSemaphoreGive(s_settings_mutex);
         joyinside_log_warn(TAG, "Set kws sensitivity failed: %s", esp_err_to_name(err));
         return err;

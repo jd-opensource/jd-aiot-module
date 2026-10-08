@@ -717,10 +717,10 @@ static void handle_volume_set(const uint8_t *payload, uint16_t len)
 }
 
 /**
- * @brief 校验灵敏度偏移范围后调用统一灵敏度设置入口。
+ * @brief 校验唤醒灵敏度偏移范围后调用统一设置入口。
  *
- * @param payload 灵敏度设置载荷，前 2 字节为大端有符号灵敏度偏移。
- * @param len 灵敏度设置载荷长度。
+ * @param payload 唤醒灵敏度设置载荷，前 2 字节为大端有符号偏移。
+ * @param len 唤醒灵敏度设置载荷长度。
  * @return 无。
  */
 static void handle_kws_sensitivity_set(const uint8_t *payload, uint16_t len)
@@ -739,7 +739,7 @@ static void handle_kws_sensitivity_set(const uint8_t *payload, uint16_t len)
     /* 载荷有效且含灵敏度偏移双字节时进入范围校验。 */
     else
     {
-        /** 保存灵敏度偏移，协议为大端有符号双字节，唤醒词与离线命令词共用。 */
+        /** 保存唤醒灵敏度偏移，协议为大端有符号双字节；US673 默认阈值 -4，实际阈值 = -4 + 偏移。 */
         int16_t offset = (int16_t)(((uint16_t)payload[0] << 8) | (uint16_t)payload[1]);
         /* 偏移超出 -10～+10 时拒绝设置。 */
         if (offset < SVC_AUDIO_KWS_SENSITIVITY_MIN || offset > SVC_AUDIO_KWS_SENSITIVITY_MAX)

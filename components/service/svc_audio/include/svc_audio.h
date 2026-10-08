@@ -112,8 +112,10 @@ bool svc_audio_is_full_duplex(void);
 esp_err_t svc_audio_set_volume_curve(const svc_audio_volume_curve_t *curve);
 
 /**
- * @brief 设置灵敏度偏移，写入 Flash 后下发 US673。
- * @param[in] offset 灵敏度偏移，唤醒词与离线命令词共用，取值范围 -10～+10。
+ * @brief 设置唤醒灵敏度偏移，写入 Flash 后下发 US673。
+ *
+ * @param[in] offset 唤醒灵敏度偏移，取值范围 -10～+10；US673 的唤醒词与离线命令词
+ *                   默认阈值均为 -4，实际阈值 = -4 + 偏移，即 offset 为 -4 时实际为 -8。
  * @return ESP_OK 表示已下发并写入 Flash；其他值表示参数、服务状态、Flash 或硬件错误。
  */
 esp_err_t svc_audio_set_kws_sensitivity(int8_t offset);
