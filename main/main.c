@@ -771,6 +771,7 @@ static void joyinside_chat_exit(int event, void *params)
 extern void module_propites_notify();
 static void joyinside_module_spec_notify(int event, void *params)
 {
+    req_notify_self_time_reset();
     module_propites_notify();
 }
 

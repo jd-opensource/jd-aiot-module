@@ -54,6 +54,12 @@ void first_req_notfy_all_check(int sec)
 }
 #endif
 
+void req_notify_self_time_reset()
+{
+    __prop_notify_self_time = 3*60*60; //3 hour retry
+
+}
+
 void req_notify_all(int sec)
 {
     //joyinside_log_debug(">>>>> next prop notify all time sec: %d", __prop_notify_all_time);
@@ -67,7 +73,7 @@ void req_notify_all(int sec)
     if ( joyinside_iot_cloud_is_connected() ) {
         if (__prop_notify_self_time <= 0) {
             joyinside_set_event(JOYINSIDE_EVENT_MODULE_PROPITES_NOIFY);
-            __prop_notify_self_time = 60*60*3; //3 hour retry
+            __prop_notify_self_time = 60; //3 hour retry
         }
     }
     #ifndef CONFIG_VENDOR_DEMO
