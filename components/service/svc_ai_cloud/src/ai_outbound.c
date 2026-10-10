@@ -132,7 +132,7 @@ esp_err_t ai_outbound_session_begin(void)
                 "\"eventData\":{"
                     "\"audio\":{"
                         "\"binary\":true,"
-                        "\"output\":{\"codec\":\"mp3\",\"frameSizeMs\":\"20\",\"sampleRate\":\"16000\",\"enableOpusCbr\":true},"
+                        "\"output\":{\"codec\":\"mp3\",\"frameSizeMs\":\"20\",\"sampleRate\":\"16000\",\"stream\":true},"
                         "\"input\":{\"codec\":\"opus\",\"sampleRate\":\"16000\"}"
                     "}"
                     "%s"
