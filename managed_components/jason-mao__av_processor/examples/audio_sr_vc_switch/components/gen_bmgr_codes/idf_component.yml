@@ -1,0 +1,8 @@
+dependencies:
+  esp_lcd_touch:
+    require: public
+    version: '*'
+  espressif/esp_io_expander_tca9554: ^2
+  espressif/esp_lcd_ili9341: '*'
+  espressif/esp_lcd_touch_tt21100: '>=1.0.0'
+  espressif/esp_video: ^2.0.0

@@ -1,0 +1,15 @@
+version: 1.0.0
+# Peripherals aligned with esp_sensair_halo BSP (esp_sensair_halo.h): LP I2C for camera SCCB / touch, PA for audio path.
+peripherals:
+  # LP I2C — same bus as BSP bsp_i2c_init (SDA/SCL, 100 kHz)
+  - name: i2c_master
+    type: i2c
+    role: master
+    config:
+      port: LP_I2C_NUM_0
+      clk_source: LP_I2C_SCLK_DEFAULT
+      pins:
+        sda: 2
+        scl: 3
+      enable_internal_pullup: true
+      glitch_count: 7
