@@ -40,7 +40,7 @@
 #define AUDIO_CODEC_ES8311_ADDR  ES8311_CODEC_DEFAULT_ADDR
 #define AUDIO_CODEC_ES7210_ADDR  ES7210_CODEC_DEFAULT_ADDR
 
-#define BOARD_INPUT_DEFAULT_GAIN 34.5
+#define BOARD_INPUT_DEFAULT_GAIN 34.0
 
 typedef struct board {
     i2c_master_bus_handle_t i2c_bus;
@@ -259,7 +259,7 @@ joyinside_err_t board_init()
     _g_board->input_enabled = false;
     _g_board->output_enabled = false;
     _g_board->output_volume = 90;
-    _g_board->input_gain = BOARD_INPUT_DEFAULT_GAIN; //29.5f;
+    _g_board->input_gain = BOARD_INPUT_DEFAULT_GAIN;
 
     joyinside_log_info("Initializing board");
     i2c_master_bus_config_t i2c_bus_cfg ={
