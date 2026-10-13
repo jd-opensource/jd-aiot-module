@@ -6,23 +6,23 @@ prox_wakeup_rms_params rms_params_used =
 {
 #ifdef CONFIG_VENDOR_HUIDA_TOILET
     .fcun_type = RMS_FUNC_TYPE_LINEAR,
-    .param1 = 161200,
-    .param2 = 61761,
+    .param1 = 298000,
+    .param2 = 49118,
     .param3 = 0
 #elifdef CONFIG_VENDOR_HUIPU_DESK_LAMP
     .fcun_type = RMS_FUNC_TYPE_LINEAR,
-    .param1 = 24180,
-    .param2 = 25914,
+    .param1 = 23000,
+    .param2 = 80880,
     .param3 = 0
 #elifdef CONFIG_VENDOR_MULINSEN_TRACK_SOCKET
     .fcun_type = RMS_FUNC_TYPE_LINEAR,
-    .param1 = 21080,
-    .param2 = 35388,
+    .param1 = 17000,
+    .param2 = 100165,
     .param3 = 0
 #else
     .fcun_type = RMS_FUNC_TYPE_LINEAR,
-    .param1 = 62000,
-    .param2 = -52310,
+    .param1 = 100000,
+    .param2 = 0,
     .param3 = 0
 #endif
 };
