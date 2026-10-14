@@ -446,7 +446,7 @@
     "loop": true
   },
   {
-    "label": "设置灵敏度偏移0",
+    "label": "设置灵敏度偏移 唤醒0.0/命令0.0 (沿用默认阈值)",
     "hex": true,
     "data": "41 54 00 01 04 1E 00 02 00 00 BA",
     "delay_ms": 1000,
@@ -454,9 +454,17 @@
     "fmt": "status"
   },
   {
-    "label": "设置灵敏度偏移-3",
+    "label": "设置灵敏度偏移 唤醒-0.1/命令-0.3",
     "hex": true,
     "data": "41 54 00 01 04 1E 00 02 FF FD B6",
+    "delay_ms": 1000,
+    "loop": true,
+    "fmt": "status"
+  },
+  {
+    "label": "设置灵敏度偏移 唤醒+3.0/命令+1.9 (实际阈值 -1.0 / -2.1)",
+    "hex": true,
+    "data": "41 54 00 01 04 1E 00 02 1E 13 EB",
     "delay_ms": 1000,
     "loop": true,
     "fmt": "status"

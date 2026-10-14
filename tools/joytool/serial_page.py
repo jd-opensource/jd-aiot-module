@@ -633,17 +633,18 @@ class SerialPage(tk.Frame):
     VOL_SET_CMD   = 0x0402   # 设置音量: payload[0]=vol(0..100)        -> rsp 0x8402 status
     VOL_GET_CMD   = 0x0401   # 获取音量                              -> rsp 0x8401 u8
     VOICE_PARAM_SET_CMD = 0x0204  # MIC/AEC 浮点增益 + RMS 默认参数 + 音量曲线
-    KWS_SENS_CMD  = 0x041E   # 设置唤醒灵敏度偏移: payload=offset(大端 s16, -10..10) -> rsp 0x841E status
+    KWS_SENS_CMD  = 0x041E   # 设置唤醒词/命令词灵敏度偏移: payload=[唤醒词偏移, 命令词偏移](各s8, 单位0.1) -> rsp 0x841E status
     # 回包 aid
     VOL_RSP         = 0x8401
     VOICE_PARAM_RSP = 0x8204
     KWS_SENS_RSP    = 0x841E
 
-    # 唤醒灵敏度偏移范围: 正负 10
-    KWS_SENS_MIN = -10
-    KWS_SENS_MAX = 10
-    # US673 唤醒词与离线命令词的默认阈值, 协议下发的是叠加在该默认值上的偏移
-    KWS_SENS_DEFAULT_THRED = -4
+    # 灵敏度偏移范围与精度: 正负 10.0, 步进 0.1; 下发时按 0.1 为单位转成单字节
+    KWS_SENS_LIMIT = 10.0
+    KWS_SENS_SCALE = 10
+    # US673 唤醒词与离线命令词编译期默认阈值, 协议下发的是分别叠加在这两个默认值上的偏移
+    KWS_SENS_WAKEUP_THRED = -4.0
+    KWS_SENS_CMD_THRED = -4.0
 
     RMS_TYPE_DEFAULT = 1
     RMS_P1_DEFAULT = 120900
@@ -812,13 +813,13 @@ class SerialPage(tk.Frame):
         # ── 音量曲线区 (0x0204 曲线类型 + 参数 + 预览图) ──
         self._build_curve_ctrl(parent)
 
-        # ── 唤醒灵敏度区 (0x041E 偏移 -10~10, 叠加在 US673 默认阈值上) ──
+        # ── 唤醒灵敏度区 (0x041E 唤醒词/命令词两路偏移 ±10.0, 叠加在 US673 默认阈值上) ──
         self._build_sens_ctrl(parent)
 
         self._build_record_ctrl(parent)
 
     def _build_sens_ctrl(self, parent):
-        """构建唤醒灵敏度偏移区: 偏移滑动条、下发按钮、下发状态和阈值说明。
+        """构建唤醒灵敏度偏移区: 唤醒词/命令词两路滑动条、下发按钮、下发状态和实际阈值说明。
 
         参数：
             self：当前串口页面实例，用于保存唤醒灵敏度控件和下发状态。
@@ -826,10 +827,10 @@ class SerialPage(tk.Frame):
         返回：
             无返回值。
         """
-        # card承载唤醒灵敏度偏移滑动条、下发按钮、下发状态和阈值说明。
+        # card承载两路灵敏度偏移滑动条、下发按钮、下发状态和实际阈值说明。
         card = tk.LabelFrame(
             parent,
-            text=f"唤醒灵敏度 (0x{self.KWS_SENS_CMD:04X}, 偏移 {self.KWS_SENS_MIN}~{self.KWS_SENS_MAX})",
+            text=f"唤醒灵敏度 (0x{self.KWS_SENS_CMD:04X}, 偏移 ±{self.KWS_SENS_LIMIT:g}, 步进 0.1)",
             bg=PANEL_BG,
             fg=FG_COLOR,
             bd=1,
@@ -843,24 +844,21 @@ class SerialPage(tk.Frame):
         )
         card.pack(fill=tk.X, pady=(0, SP_2))
 
-        # row承载偏移名称、当前值、滑动条、下发按钮和下发状态。
-        row = tk.Frame(card, bg=PANEL_BG)
-        row.pack(fill=tk.X)
-        tk.Label(row, text="偏移", bg=PANEL_BG, fg=MUTED_FG,
-                 font=F_BODY, width=4, anchor="w").pack(side=tk.LEFT)
-        # sens_var保存当前待下发的唤醒灵敏度偏移。
-        self._sens_var = tk.IntVar(value=0)
-        tk.Label(row, textvariable=self._sens_var, bg=PANEL_BG, fg=SEND_BG,
-                 font=F_BODY_B, width=3).pack(side=tk.LEFT)
-        # sens_state_var只反映本工具当前待下发的偏移, 固件没有读回灵敏度的命令。
+        # sens_wakeup_var/sens_cmd_var分别保存唤醒词、命令词的待下发偏移, 单位为0.1的整数倍。
+        self._sens_wakeup_var = tk.DoubleVar(value=0.0)
+        self._sens_cmd_var = tk.DoubleVar(value=0.0)
+        # sens_state_var只反映本工具最近一次下发结果, 固件没有读回灵敏度的命令。
         self._sens_state_var = tk.StringVar(value="待下发")
-        # sens_scale拖动只更新数值并标记待下发, 点击下发按钮才发送, 避免拖动过程中连续下发。
-        self._sens_scale = ttk.Scale(row, from_=self.KWS_SENS_MIN, to=self.KWS_SENS_MAX,
-                                     orient=tk.HORIZONTAL, variable=self._sens_var,
-                                     style="Vol.Horizontal.TScale",
-                                     command=self._sens_slider_changed)
-        self._sens_scale.set(0)
-        self._sens_scale.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(SP_1, SP_2))
+        # sens_actual_var显示两路偏移叠加US673默认阈值后的实际阈值, 避免把偏移误当成绝对阈值。
+        self._sens_actual_var = tk.StringVar(value="")
+
+        # sens_scale_wakeup/sens_scale_cmd分别是唤醒词、命令词的偏移滑动条。
+        self._sens_scale_wakeup = self._sens_scale_row(card, "唤醒词", self._sens_wakeup_var)
+        self._sens_scale_cmd = self._sens_scale_row(card, "命令词", self._sens_cmd_var)
+
+        # row承载下发按钮和下发状态。
+        row = tk.Frame(card, bg=PANEL_BG)
+        row.pack(fill=tk.X, pady=(SP_1, 0))
         self._sens_apply_btn = tk.Button(row, text="下发", command=self._sens_apply,
                                          bg=BTN_BG, fg=BTN_FG, activebackground=BTN_ACTIVE,
                                          activeforeground=BTN_FG, relief=tk.FLAT, bd=0,
@@ -871,11 +869,87 @@ class SerialPage(tk.Frame):
                  font=F_BODY).pack(side=tk.RIGHT)
 
         # 说明偏移与 US673 默认阈值的叠加关系, 避免把偏移误当成绝对阈值。
-        tk.Label(card,
-                 text=f"US673 默认阈值 {self.KWS_SENS_DEFAULT_THRED}, "
-                      f"实际阈值 = {self.KWS_SENS_DEFAULT_THRED} + 偏移",
+        tk.Label(card, textvariable=self._sens_actual_var,
                  bg=PANEL_BG, fg=MUTED_FG, font=F_BODY,
                  anchor="w").pack(fill=tk.X, pady=(SP_1, 0))
+        self._sens_refresh_actual()
+
+    def _sens_scale_row(self, parent, name, var):
+        """构建一路灵敏度偏移滑动条行: 名称 + 一位小数数值 + 滑动条(±10.0), 拖动只改数值不下发。
+
+        参数：
+            self：当前串口页面实例，用于绑定滑动条回调。
+            parent：承载该路滑动条行的父级Tk容器。
+            name：该路名称，取值为“唤醒词”或“命令词”。
+            var：该路偏移变量，保存当前待下发的偏移值。
+        返回：
+            该路滑动条控件。
+        """
+        # row承载该路偏移的名称、当前值和滑动条。
+        row = tk.Frame(parent, bg=PANEL_BG)
+        row.pack(fill=tk.X, pady=(0, SP_1))
+        tk.Label(row, text=name, bg=PANEL_BG, fg=MUTED_FG,
+                 font=F_BODY, width=5, anchor="w").pack(side=tk.LEFT)
+        tk.Label(row, textvariable=var, bg=PANEL_BG, fg=SEND_BG,
+                 font=F_BODY_B, width=5).pack(side=tk.LEFT)
+        # sens_scale拖动只更新该路偏移数值并标记待下发, 点击下发按钮才发送, 避免拖动过程中连续下发。
+        sc = ttk.Scale(row, from_=-self.KWS_SENS_LIMIT, to=self.KWS_SENS_LIMIT,
+                       orient=tk.HORIZONTAL, style="Vol.Horizontal.TScale",
+                       command=lambda v, dv=var: self._sens_slider_changed(dv, v))
+        sc.set(0.0)
+        sc.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(SP_1, SP_2))
+        return sc
+
+    def _sens_slider_changed(self, var, value):
+        """拖动任一路灵敏度偏移滑动条时更新该路偏移数值、实际阈值并标记为待下发。
+
+        参数：
+            self：当前串口页面实例，用于刷新下发状态和实际阈值。
+            var：该路滑动条对应的偏移变量，取整到0.1后回写。
+            value：ttk.Scale 传入的当前滑动值，浮点字符串。
+        返回：
+            无返回值。
+        """
+        var.set(round(float(value), 1))
+        # 偏移被改动但尚未发送, 状态回到待下发, 等待 0x841E 回包再刷新。
+        self._sens_state_var.set("待下发")
+        self._sens_refresh_actual()
+
+    def _sens_refresh_actual(self):
+        """按两路偏移与US673默认阈值刷新实际阈值说明行。
+
+        参数：
+            self：当前串口页面实例，用于读取两路偏移和刷新说明文本。
+        返回：
+            无返回值。
+        """
+        # wakeup/cmd分别是叠加默认阈值后的唤醒词、命令词实际阈值。
+        wakeup = self.KWS_SENS_WAKEUP_THRED + self._sens_wakeup_var.get()
+        cmd = self.KWS_SENS_CMD_THRED + self._sens_cmd_var.get()
+        self._sens_actual_var.set(
+            f"US673 默认阈值: 唤醒词 {self.KWS_SENS_WAKEUP_THRED:g} / 命令词 {self.KWS_SENS_CMD_THRED:g}"
+            f"  ->  实际阈值: 唤醒词 {wakeup:.1f} / 命令词 {cmd:.1f}")
+
+    def _sens_apply(self):
+        """下发当前唤醒词与命令词两路灵敏度偏移。
+
+        参数：
+            self：当前串口页面实例，用于读取两路偏移并发送 AT 帧。
+        返回：
+            无返回值。
+        """
+        # wakeup_01/cmd_01分别是按0.1为单位取整后的两路偏移, 与固件的单字节有符号数对齐。
+        wakeup_01 = int(round(self._sens_wakeup_var.get() * self.KWS_SENS_SCALE))
+        cmd_01 = int(round(self._sens_cmd_var.get() * self.KWS_SENS_SCALE))
+        # 任一路偏移超出 ±10.0 时提示并放弃下发, 与固件范围校验保持一致。
+        if not (-100 <= wakeup_01 <= 100 and -100 <= cmd_01 <= 100):
+            messagebox.showwarning(
+                "灵敏度偏移超出范围",
+                f"两路偏移都必须在 ±{self.KWS_SENS_LIMIT:g} 之间",
+                parent=self)
+            return
+        # 协议为唤醒词、命令词各一字节有符号数, 负数由 struct 按补码写入。
+        self._tx(self._at_frame(self.KWS_SENS_CMD, struct.pack(">bb", wakeup_01, cmd_01)), True)
 
     def _build_record_ctrl(self, parent):
         """构建录音服务、双通道模式和WAV播放控件。
@@ -1392,39 +1466,6 @@ class SerialPage(tk.Frame):
             messagebox.showwarning("音量曲线参数无效", str(exc), parent=self)
             return
         self._tx(self._at_frame(self.VOICE_PARAM_SET_CMD, payload), True)
-
-    def _sens_slider_changed(self, value):
-        """拖动唤醒灵敏度偏移滑动条时更新偏移数值并标记为待下发。
-
-        参数：
-            self：当前串口页面实例，用于同步偏移数值和下发状态。
-            value：ttk.Scale 传入的当前滑动值，浮点字符串。
-        返回：
-            无返回值。
-        """
-        self._sens_var.set(int(float(value)))
-        # 偏移被改动但尚未发送, 状态回到待下发, 等待 0x841E 回包再刷新。
-        self._sens_state_var.set("待下发")
-
-    def _sens_apply(self):
-        """下发当前唤醒灵敏度偏移。
-
-        参数：
-            self：当前串口页面实例，用于读取偏移并发送 AT 帧。
-        返回：
-            无返回值。
-        """
-        # offset是当前滑动条对应的唤醒灵敏度偏移。
-        offset = int(self._sens_var.get())
-        # 偏移超出 -10~10 时提示并放弃下发, 与固件范围校验保持一致。
-        if offset < self.KWS_SENS_MIN or offset > self.KWS_SENS_MAX:
-            messagebox.showwarning(
-                "唤醒灵敏度偏移超出范围",
-                f"偏移必须在 {self.KWS_SENS_MIN}~{self.KWS_SENS_MAX} 之间",
-                parent=self)
-            return
-        # 协议用有符号双字节大端, 负数由 struct 按补码写入, 由固件按 s16 解析。
-        self._tx(self._at_frame(self.KWS_SENS_CMD, struct.pack(">h", offset)), True)
 
     def _curve_parse(self):
         """解析曲线区输入, 得到曲线类型和dB×100参数。

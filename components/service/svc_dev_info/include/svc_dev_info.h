@@ -47,7 +47,7 @@ extern "C"
 #define KV_RMS_PARAM2            "param2"          /* 拟合偏移 b，放大 100 倍 */
 #define KV_RMS_PARAM3            "param3"          /* 二次拟合预留参数 */
 #define KV_VOLUME_CURVE          "vol_curve"       /* 扬声器音量曲线：类型与曲线参数 */
-#define KV_KWS_SENSITIVITY       "kws_sens"        /* 唤醒灵敏度偏移，叠加在 US673 默认阈值 -4 上 */
+#define KV_KWS_SENSITIVITY       "kws_sens"        /* 唤醒词与命令词灵敏度偏移，2 字节，单位 0.1，依次叠加在 US673 默认阈值 -4 上 */
 #define KV_DEV_RUN_MODE          "run_mode"        /* 模组工作模式：0 正式工作，1 非远程控制模式 */
 
 /* 音量范围及默认值，供 svc_audio、svc_at_uart 和 svc_iot_cloud 共用。 */

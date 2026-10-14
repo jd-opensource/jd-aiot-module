@@ -717,10 +717,10 @@ static void handle_volume_set(const uint8_t *payload, uint16_t len)
 }
 
 /**
- * @brief 校验唤醒灵敏度偏移范围后调用统一设置入口。
+ * @brief 逐路校验唤醒词与命令词灵敏度偏移后调用统一设置入口。
  *
- * @param payload 唤醒灵敏度设置载荷，前 2 字节为大端有符号偏移。
- * @param len 唤醒灵敏度设置载荷长度。
+ * @param payload 灵敏度设置载荷，首字节为唤醒词偏移、次字节为命令词偏移，均为单字节有符号数，单位 0.1。
+ * @param len 灵敏度设置载荷长度。
  * @return 无。
  */
 static void handle_kws_sensitivity_set(const uint8_t *payload, uint16_t len)
@@ -729,26 +729,32 @@ static void handle_kws_sensitivity_set(const uint8_t *payload, uint16_t len)
     uint8_t status = AT_STATUS_OK;
     /* 请求载荷为空或长度不足 2 字节时拒绝设置：
      * - payload 必须指向有效载荷；
-     * - len 必须至少包含 2 字节灵敏度偏移。
+     * - len 必须至少包含唤醒词、命令词两路偏移。
      */
     if (!payload || len < 2)
     {
         joyinside_log_warn(TAG, "KWS sensitivity: bad payload len=%u", (unsigned)len);
         status = AT_STATUS_BAD_ARG;
     }
-    /* 载荷有效且含灵敏度偏移双字节时进入范围校验。 */
+    /* 载荷有效且含两路偏移时逐路做范围校验。 */
     else
     {
-        /** 保存唤醒灵敏度偏移，协议为大端有符号双字节；US673 默认阈值 -4，实际阈值 = -4 + 偏移。 */
-        int16_t offset = (int16_t)(((uint16_t)payload[0] << 8) | (uint16_t)payload[1]);
-        /* 偏移超出 -10～+10 时拒绝设置。 */
-        if (offset < SVC_AUDIO_KWS_SENSITIVITY_MIN || offset > SVC_AUDIO_KWS_SENSITIVITY_MAX)
+        /** 保存唤醒词灵敏度偏移，协议为单字节有符号数；US673 默认阈值 -4，实际阈值 = -4 + 偏移/10.0。 */
+        int8_t wakeup_offset_01 = (int8_t)payload[0];
+        /** 保存命令词灵敏度偏移，协议为单字节有符号数；US673 默认阈值 -4，实际阈值 = -4 + 偏移/10.0。 */
+        int8_t cmd_offset_01 = (int8_t)payload[1];
+        /* 任一路偏移超出 -100～+100（即 -10.0～+10.0）时整体拒绝设置。 */
+        if (wakeup_offset_01 < SVC_AUDIO_KWS_SENSITIVITY_MIN ||
+            wakeup_offset_01 > SVC_AUDIO_KWS_SENSITIVITY_MAX ||
+            cmd_offset_01 < SVC_AUDIO_KWS_SENSITIVITY_MIN ||
+            cmd_offset_01 > SVC_AUDIO_KWS_SENSITIVITY_MAX)
         {
-            joyinside_log_warn(TAG, "KWS sensitivity: offset %d out of range", (int)offset);
+            joyinside_log_warn(TAG, "KWS sensitivity: offset %d/%d out of range",
+                               (int)wakeup_offset_01, (int)cmd_offset_01);
             status = AT_STATUS_BAD_ARG;
         }
-        /* 偏移在范围内、可安全收窄为单字节时调用统一入口下发并写入 Flash，失败时同样返回 1。 */
-        else if (svc_audio_set_kws_sensitivity((int8_t)offset) != ESP_OK)
+        /* 两路偏移都在范围内时调用统一入口下发并写入 Flash，失败时同样返回 1。 */
+        else if (svc_audio_set_kws_sensitivity(wakeup_offset_01, cmd_offset_01) != ESP_OK)
         {
             joyinside_log_err(TAG, "KWS sensitivity set failed");
             status = AT_STATUS_BAD_ARG;

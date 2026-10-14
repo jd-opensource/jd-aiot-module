@@ -214,19 +214,18 @@ void drv_us673_set_mic_aec_gain(uint8_t mic_gain, uint8_t aec_gain)
 }
 
 /**
- * @brief 把灵敏度偏移下发给 US673，唤醒词与离线命令词共用同一偏移
- * @param[in] offset 灵敏度偏移，分别与 US673 默认唤醒阈值、默认命令词阈值相加，取值 -10～+10
+ * @brief 把唤醒词与命令词的灵敏度偏移下发给 US673
+ * @param[in] wakeup_offset_01 唤醒词灵敏度偏移，单位 0.1，取值 -100～100 即 -10.0～+10.0
+ * @param[in] cmd_offset_01 命令词灵敏度偏移，单位 0.1，取值 -100～100 即 -10.0～+10.0
  * @return ESP_OK 表示控制帧已排入 CIAS 队列；其他值表示发送失败
  */
-esp_err_t drv_us673_set_kws_sensitivity(int8_t offset)
+esp_err_t drv_us673_set_kws_sensitivity(int8_t wakeup_offset_01, int8_t cmd_offset_01)
 {
-    /** 保存灵敏度偏移的双字节大端原始值，供拆成高低字节下发。 */
-    uint16_t raw_offset = (uint16_t)(int16_t)offset;
     uint8_t payload[2] =
     {
-        (uint8_t)(raw_offset >> 8),  /* 灵敏度偏移高字节 */
-        (uint8_t)raw_offset          /* 灵敏度偏移低字节 */
-    }; /* 承载灵敏度偏移（2 字节大端有符号数）的协议负载 */
+        (uint8_t)wakeup_offset_01,  /* 唤醒词灵敏度偏移 */
+        (uint8_t)cmd_offset_01      /* 命令词灵敏度偏移 */
+    }; /* 依次承载唤醒词与命令词灵敏度偏移（各 1 字节有符号数）的协议负载 */
     /* 控制帧无法进入 CIAS 队列时返回失败。 */
     if (!cias_send(BYLE_CODEC_SET_VAD_SENSITIVITY, DEF_FILL, 2, payload, NULL))
     {
