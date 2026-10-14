@@ -214,6 +214,60 @@ static void ble_wifi_config(int conn_id, uint8_t *data, size_t len)
     SET_FLAGS(HAS_CONFIGERED, 1);
 }
 
+/* 配网状态取值，用于 0x26 应答；此处只列本分支会上报的三种。
+ * 协议另有 0x8001 连接 Wi-Fi 失败、0x0002/0x8002 取证书、0x0003/0x8003 连服务器、
+ * 0xFFFE 未知错误，当前没有对应的状态来源，暂不上报。 */
+enum {
+    WIFI_STATUS_BLE_PAIR_SUCCESS    = 0x0000,   /* 配网成功 */
+    WIFI_STATUS_WIFI_CONNECTING     = 0x0001,   /* 正在连接 Wi-Fi */
+    WIFI_STATUS_NOT_RECEIVED_CONFIG = 0xFFFF,   /* 尚未收到配网消息 */
+};
+
+/* 应答配置状态查询。
+ * 入口参数 conn_id 为发起查询的连接标识，data 为 APP 的 0x25 请求且格式为 | cmd | msgID |，
+ * len 为请求字节数；无返回值。 */
+static void configure_status_get(int conn_id, uint8_t *data, size_t len)
+{
+    /* 请求不足 2 字节时缺少 msgID，无法应答 */
+    if (len < 2)
+    {
+        joyinside_log_warn(TAG, "configure status get: request too short (%d)", (int)len);
+        return;
+    }
+
+    uint8_t msg_id = data[1];   /* 请求消息号，原样回填供 APP 匹配应答 */
+
+    /* 默认按未收到配网消息应答，只有收到过 0x11 配网消息后才按实际连接进展取值 */
+    uint16_t status = WIFI_STATUS_NOT_RECEIVED_CONFIG;
+
+    /* 已收到过配网消息，按 Wi-Fi 实际进展取值 */
+    if (GET_FLAGS(HAS_CONFIGERED))
+    {
+        /* 已取到 IP，配网已成功 */
+        if (wifi_manager_is_connected())
+        {
+            status = WIFI_STATUS_BLE_PAIR_SUCCESS;
+        }
+        /* 已关联或正在关联但尚未取到 IP */
+        else if (wifi_manager_is_connecting())
+        {
+            status = WIFI_STATUS_WIFI_CONNECTING;
+        }
+        /* 已配置但当前既未连接也不在连接：协议无对应取值，保持未收到配网消息 */
+    }
+
+    joyinside_log_info(TAG, "configure status get: status=0x%04X", status);
+
+    /* 应答格式 | cmd(0x26) | msgID | status(2 bytes) |，status 为大端 */
+    uint8_t resp[4];
+    resp[0] = JD_DEV_MODEL_CMD_CONFIGURE_STATUS;
+    resp[1] = msg_id;
+    resp[2] = (status >> 8) & 0xFF;   /* status 高字节 */
+    resp[3] = status & 0xFF;          /* status 低字节 */
+
+    jd_gatt_tls_send(conn_id, resp, sizeof(resp));
+}
+
 /* 组包应答配网期间的附近 Wi-Fi 列表。
  * 入口参数 conn_id 为发起查询的连接标识，data 为 APP 的 0x28 请求且格式为 | cmd | msgID | max_count |，
  * len 为请求字节数；无返回值。 */
@@ -326,6 +380,9 @@ static void app_data_recv(int conn_id, uint8_t *data, size_t len)
     } else if (cmd == JD_DEV_MODEL_CMD_WIFI_LIST_GET) {
         joyinside_log_warn(TAG, "JD_DEV_MODEL_CMD_WIFI_LIST_GET");
         wifi_info_list_get(conn_id, data, len);
+    } else if (cmd == JD_DEV_MODEL_CMD_CONFIGURE_STATUS_GET) {
+        joyinside_log_warn(TAG, "JD_DEV_MODEL_CMD_CONFIGURE_STATUS_GET");
+        configure_status_get(conn_id, data, len);
     }
 }
 
