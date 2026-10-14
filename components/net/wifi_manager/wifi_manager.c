@@ -55,6 +55,11 @@ struct wifi_manager  {
     char mask[32];
     char gw[32];
     char mac[18];
+
+    joyinside_timer_t  *scan_timer;                    /* 配网周期扫描定时器，停止后保留供下一轮复用 */
+    wifi_mgr_ap_info_t  ap_list[WIFI_SCAN_MAX_AP_NUM]; /* 最近一次扫描得到的热点快照 */
+    uint16_t            ap_count;                      /* 快照中有效热点数量 */
+    bool                scanning;                      /* 配网周期扫描是否已启动 */
 };
 
 typedef struct wifi_manager wifi_manager_t;
@@ -63,8 +68,14 @@ wifi_manager_t *_global_wifi_manager = NULL;
 
 /* Internal function declarations */
 static void wifi_event_handler(void *arg, esp_event_base_t event_base, int32_t event_id, void *event_data);
+static void wifi_scan_trigger(void);
+static void wifi_scan_timer_cb(joyinside_timer_t *timer, void *params);
+static void wifi_scan_collect_result(void);
 
 #define SUCCESS_RETRY_CHECK_TIME 60
+
+/* 配网周期扫描的触发间隔，单位毫秒 */
+#define WIFI_SCAN_INTERVAL_MS    30000
 
 static void wifi_manager_timer_reset()
 {
@@ -314,7 +325,11 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base, int32_t e
             }
 
             case WIFI_EVENT_SCAN_DONE:
-            
+                /* 只有配网周期扫描在这里回收结果；产测的阻塞扫描由调用方自行读取 */
+                if (_global_wifi_manager->scanning)
+                {
+                    wifi_scan_collect_result();
+                }
                 break;
                 
             default:
@@ -358,6 +373,9 @@ int wifi_manager_is_connected()
 
 int wifi_scan_target(const char *target_ssid)
 {
+    /* 阻塞扫描与配网周期扫描互斥：先停周期扫描，避免两边互相取走同一批扫描结果 */
+    wifi_manager_scan_stop();
+
     joyinside_log_info(TAG, "Start WiFi scan, ssid: %s", target_ssid);
     wifi_scan_config_t scan_config = {
         .channel = 0,
@@ -413,4 +431,148 @@ int wifi_manager_is_failed(void)
 {
     return _global_wifi_manager &&
            _global_wifi_manager->status == JOYINSIDE_WIFI_STATE_FAILED;
+}
+
+/* ==================== Provisioning scan ==================== */
+
+/* 发起一次异步扫描，结果由 WIFI_EVENT_SCAN_DONE 事件回收。 */
+static void wifi_scan_trigger(void)
+{
+    /* 周期扫描未启动时不发起新的扫描 */
+    if (!_global_wifi_manager || !_global_wifi_manager->scanning)
+    {
+        return;
+    }
+
+    wifi_scan_config_t scan_cfg = {
+        .channel = 0,              /* 0 表示扫描全部信道 */
+        .show_hidden = true,       /* 隐藏 SSID 的热点也上报 */
+        .scan_type = WIFI_SCAN_TYPE_ACTIVE,
+    };
+    esp_err_t err = esp_wifi_scan_start(&scan_cfg, false);
+    /* 本次未能发起时只记日志，等下一次周期触发 */
+    if (err != ESP_OK)
+    {
+        joyinside_log_warn(TAG, "Scan trigger failed: %s", esp_err_to_name(err));
+    }
+}
+
+/* 周期扫描定时器回调：发起一次扫描并重新装载定时器。 */
+static void wifi_scan_timer_cb(joyinside_timer_t *timer, void *params)
+{
+    (void)params;
+    /* 扫描已停止时不再重新装载定时器 */
+    if (!_global_wifi_manager || !_global_wifi_manager->scanning)
+    {
+        return;
+    }
+
+    wifi_scan_trigger();
+    joyinside_timer_reset(timer, WIFI_SCAN_INTERVAL_MS);
+}
+
+/* 把最近一次扫描结果按信号强度顺序写入快照，最多 WIFI_SCAN_MAX_AP_NUM 条。 */
+static void wifi_scan_collect_result(void)
+{
+    uint16_t count = WIFI_SCAN_MAX_AP_NUM;   /* 入参为数组可容纳数量，出参为实际取到的数量 */
+    wifi_ap_record_t *records = malloc(sizeof(wifi_ap_record_t) * count);
+
+    /* 分配失败时放弃本次结果，等下一次周期扫描 */
+    if (records == NULL)
+    {
+        joyinside_log_warn(TAG, "OOM at collect scan result");
+        esp_wifi_clear_ap_list();
+        return;
+    }
+
+    esp_wifi_scan_get_ap_records(&count, records);
+
+    uint16_t i;
+    /* 逐条复制热点名称与信号强度，count 不会超过 WIFI_SCAN_MAX_AP_NUM */
+    for (i = 0; i < count; i++)
+    {
+        memset(_global_wifi_manager->ap_list[i].ssid, 0x00, WIFI_SSID_MAX_LEN);
+        strncpy(_global_wifi_manager->ap_list[i].ssid, (char *)records[i].ssid, WIFI_SSID_MAX_LEN - 1);
+        _global_wifi_manager->ap_list[i].rssi = records[i].rssi;
+    }
+    free(records);
+
+    /* 先写完数组再更新数量，读取方以数量为准 */
+    _global_wifi_manager->ap_count = count;
+    joyinside_log_info(TAG, "Scan done, %u APs cached", (unsigned)count);
+}
+
+esp_err_t wifi_manager_scan_start(void)
+{
+    /* 管理器尚未初始化时无法扫描 */
+    if (!_global_wifi_manager)
+    {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    /* 已在周期扫描时沿用当前扫描，不重复启动 */
+    if (_global_wifi_manager->scanning)
+    {
+        return ESP_OK;
+    }
+
+    _global_wifi_manager->ap_count = 0;
+    _global_wifi_manager->scanning = true;
+
+    /* 定时器只创建一次，后续配网轮次复用 */
+    if (_global_wifi_manager->scan_timer == NULL)
+    {
+        /* 延迟传 0 表示创建后不启动，由下面的 reset 装载 */
+        _global_wifi_manager->scan_timer = joyinside_timer_create("wiscan", 0, wifi_scan_timer_cb, NULL);
+        /* 定时器创建失败时回退为不扫描，配网流程继续 */
+        if (_global_wifi_manager->scan_timer == NULL)
+        {
+            _global_wifi_manager->scanning = false;
+            joyinside_log_err(TAG, "Create scan timer failed");
+            return ESP_FAIL;
+        }
+    }
+
+    /* 先立即扫一次，APP 首次查询即可取到结果，后续由定时器周期触发 */
+    wifi_scan_trigger();
+    joyinside_timer_reset(_global_wifi_manager->scan_timer, WIFI_SCAN_INTERVAL_MS);
+    joyinside_log_info(TAG, "Provisioning scan started, interval %d ms", WIFI_SCAN_INTERVAL_MS);
+    return ESP_OK;
+}
+
+void wifi_manager_scan_stop(void)
+{
+    /* 未在周期扫描时无需处理 */
+    if (!_global_wifi_manager || !_global_wifi_manager->scanning)
+    {
+        return;
+    }
+
+    _global_wifi_manager->scanning = false;
+    if (_global_wifi_manager->scan_timer != NULL)
+    {
+        joyinside_timer_stop(_global_wifi_manager->scan_timer);
+    }
+    /* 中止进行中的扫描，忽略返回值：可能本来就没有扫描在跑 */
+    esp_wifi_scan_stop();
+    joyinside_log_info(TAG, "Provisioning scan stopped");
+}
+
+esp_err_t wifi_manager_get_scan_result(const wifi_mgr_ap_info_t **ap_list, uint16_t *ap_count)
+{
+    /* 出参为空时无法返回结果 */
+    if (ap_list == NULL || ap_count == NULL)
+    {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    /* 管理器未初始化或还没有任何扫描结果 */
+    if (!_global_wifi_manager || _global_wifi_manager->ap_count == 0)
+    {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    *ap_list = _global_wifi_manager->ap_list;
+    *ap_count = _global_wifi_manager->ap_count;
+    return ESP_OK;
 }

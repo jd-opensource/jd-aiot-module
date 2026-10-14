@@ -13,6 +13,7 @@
 #include "nimble_app.h"
 #include "svc_dev_info.h"
 #include "drv_us673.h"
+#include "wifi_manager.h"
 
 static const char *TAG = "svc_ble"; /* 日志模块标签。 */
 
@@ -229,6 +230,13 @@ static void on_ble_start(const app_event_t *evt, void *ctx)
                        (unsigned)model_id,
                        did ? did : "(none)");
 
+    /* 广播前启动附近热点周期扫描，供 APP 通过 0x28 查询配网候选列表。
+       扫描失败不影响配网流程，仅记录日志。 */
+    if (wifi_manager_scan_start() != ESP_OK)
+    {
+        joyinside_log_warn(TAG, "Start: nearby Wi-Fi scan start failed");
+    }
+
     /* 广播前播放提示音，告知用户设备可配网。 */
     (void)drv_us673_play_prompt("please_connect.mp3");
 
@@ -263,6 +271,9 @@ static void on_ble_stop(const app_event_t *evt, void *ctx)
     s_provisioning = false;
 
     joyinside_log_info(TAG, "Stop BLE provisioning");
+
+    /* 配网结束即停止附近热点扫描，避免与随后的连接过程互相干扰。 */
+    wifi_manager_scan_stop();
 
     /* 超时定时器已创建时先停表，避免迟到的超时事件。 */
     if (s_config_timer != NULL)

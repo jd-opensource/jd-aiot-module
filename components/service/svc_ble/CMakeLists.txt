@@ -10,4 +10,5 @@ idf_component_register(
         svc_dev_info
         drv_us673
         esp_hw_support
+        wifi_manager
 )

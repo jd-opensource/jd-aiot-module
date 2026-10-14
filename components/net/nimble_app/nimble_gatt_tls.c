@@ -11,6 +11,7 @@
 #include "jd_gatt_tls.h"
 #include "common.h"
 #include "nimble_gatt_tls.h"
+#include "wifi_manager.h"
 
 static const char *TAG = "ble_gatt";
 
@@ -213,6 +214,101 @@ static void ble_wifi_config(int conn_id, uint8_t *data, size_t len)
     SET_FLAGS(HAS_CONFIGERED, 1);
 }
 
+/* 组包应答配网期间的附近 Wi-Fi 列表。
+ * 入口参数 conn_id 为发起查询的连接标识，data 为 APP 的 0x28 请求且格式为 | cmd | msgID | max_count |，
+ * len 为请求字节数；无返回值。 */
+static void wifi_info_list_get(int conn_id, uint8_t *data, size_t len)
+{
+    /* 请求不足 3 字节时缺少 msgID 与 max_count，无法应答 */
+    if (len < 3)
+    {
+        joyinside_log_warn(TAG, "wifi list get: request too short (%d)", (int)len);
+        return;
+    }
+
+    uint8_t msg_id = data[1];      /* 请求消息号，原样回填供 APP 匹配应答 */
+    uint8_t max_count = data[2];   /* APP 期望的最大热点数量，0 表示用默认上限 */
+
+    uint8_t out_buf[256];          /* 应答缓冲区，先按协议头占位再逐条追加热点 */
+    out_buf[0] = JD_DEV_MODEL_CMD_WIFI_LIST;
+    out_buf[1] = msg_id;
+    out_buf[2] = 0;                /* 热点数量占位，组包完成后回填 */
+
+    uint8_t limit = (max_count == 0) ? WIFI_SCAN_MAX_AP_NUM : max_count;   /* 本次应答最多返回的热点数量 */
+    /* APP 请求数量超过快照上限时按上限截断 */
+    if (limit > WIFI_SCAN_MAX_AP_NUM)
+    {
+        limit = WIFI_SCAN_MAX_AP_NUM;
+    }
+
+    uint16_t offset = 3;           /* 应答写入位置，前 3 字节为协议头 */
+    uint8_t actual_cnt = 0;        /* 实际写入应答的热点数量 */
+
+    const wifi_mgr_ap_info_t *ap_list = NULL;   /* 周期扫描缓存的热点快照 */
+    uint16_t ap_count = 0;                      /* 快照中的热点数量 */
+    esp_err_t err = wifi_manager_get_scan_result(&ap_list, &ap_count);
+    /* 首次扫描尚未出结果时无可上报内容，本轮不应答 */
+    if (err != ESP_OK)
+    {
+        joyinside_log_warn(TAG, "wifi list get: no scan result yet");
+        return;
+    }
+
+    uint16_t i;
+    /* 按信号强度顺序遍历快照，直到取满 limit */
+    for (i = 0; i < ap_count && actual_cnt < limit; i++)
+    {
+        const wifi_mgr_ap_info_t *ap = &ap_list[i];   /* 当前待上报的热点 */
+        uint8_t ssid_len = (uint8_t)strnlen(ap->ssid, sizeof(ap->ssid) - 1);
+        /* 隐藏热点没有名称，跳过 */
+        if (ssid_len == 0)
+        {
+            continue;
+        }
+
+        bool duplicate = false;   /* 快照中更靠前的位置是否已有同名热点 */
+        uint16_t j;
+        /* 与更靠前的热点逐个比较，屏蔽同一 SSID 的多个 BSSID */
+        for (j = 0; j < i; j++)
+        {
+            size_t prev_len = strnlen(ap_list[j].ssid, sizeof(ap_list[j].ssid));
+            /* 名称长度相同且内容一致即视为重复 */
+            if (prev_len == ssid_len && memcmp(ap->ssid, ap_list[j].ssid, ssid_len) == 0)
+            {
+                duplicate = true;
+                break;
+            }
+        }
+        /* 重复热点不再重复上报 */
+        if (duplicate)
+        {
+            continue;
+        }
+
+        uint16_t entry_size = 1 + ssid_len + 1;   /* 单条热点占用字节数：名称长度 + 名称 + 信号强度 */
+        /* 缓冲区剩余空间不足时截断本次应答 */
+        if (offset + entry_size > sizeof(out_buf))
+        {
+            joyinside_log_warn(TAG, "wifi list full, truncate at %d APs", actual_cnt);
+            break;
+        }
+
+        out_buf[offset++] = ssid_len;
+        memcpy(&out_buf[offset], ap->ssid, ssid_len);
+        offset += ssid_len;
+        out_buf[offset++] = (uint8_t)ap->rssi;   /* 信号强度按单字节原样上报，由 APP 侧按有符号解析 */
+
+        actual_cnt++;
+    }
+
+    out_buf[2] = actual_cnt;
+
+    joyinside_log_info(TAG, "wifi list get: %d APs, total %d bytes", actual_cnt, offset);
+    joyinside_log_printf_hex(JOYINSIDE_LOG_LEVEL_DEBUG, out_buf, offset);
+
+    jd_gatt_tls_send(conn_id, out_buf, offset);
+}
+
 static void app_data_recv(int conn_id, uint8_t *data, size_t len)
 {
     uint8_t cmd = data[0];
@@ -227,6 +323,9 @@ static void app_data_recv(int conn_id, uint8_t *data, size_t len)
         uint8_t code = JD_DEV_MODEL_CMD_WIFI_STATUS_REPORT;
     } else if (cmd == JD_DEV_MODEL_CMD_WIFI_CONFIGURE) {
         ble_wifi_config(conn_id, data, len);
+    } else if (cmd == JD_DEV_MODEL_CMD_WIFI_LIST_GET) {
+        joyinside_log_warn(TAG, "JD_DEV_MODEL_CMD_WIFI_LIST_GET");
+        wifi_info_list_get(conn_id, data, len);
     }
 }
 

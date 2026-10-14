@@ -11,6 +11,17 @@
 extern "C" {
 #endif
 
+#define WIFI_SSID_MAX_LEN       32   /* SSID 最大字节数，含结尾 0 */
+#define WIFI_SCAN_MAX_AP_NUM    10   /* 配网期间缓存的热点数量上限 */
+
+/**
+ * @brief  配网期间扫描到的附近热点
+ */
+typedef struct {
+    char   ssid[WIFI_SSID_MAX_LEN];  /* 热点名称，以 0 结尾 */
+    int8_t rssi;                     /* 信号强度，单位 dBm */
+} wifi_mgr_ap_info_t;
+
 /**
  * @brief  Initialize the WiFi manager.
  */
@@ -67,6 +78,38 @@ int wifi_manager_is_connecting(void);
  * @return 1 表示连接请求已失败，0 表示未初始化或当前不是失败态。
  */
 int wifi_manager_is_failed(void);
+
+/**
+ * @brief  启动配网用的附近热点周期扫描
+ *
+ * @note   扫描结果在 WiFi 事件任务中回收，随后可用 wifi_manager_get_scan_result() 取快照。
+ *
+ * @return
+ *    - ESP_OK: 已启动，或此前已处于扫描状态
+ *    - ESP_ERR_INVALID_STATE: WiFi 管理器尚未初始化
+ *    - ESP_FAIL: 扫描定时器创建失败
+ */
+esp_err_t wifi_manager_scan_start(void);
+
+/**
+ * @brief  停止配网用的附近热点周期扫描
+ *
+ * @note   同时中止进行中的扫描，避免结果在停止后仍写入快照。
+ */
+void wifi_manager_scan_stop(void);
+
+/**
+ * @brief  读取最近一次周期扫描得到的热点快照
+ *
+ * @param[out]  ap_list   热点数组首地址，内存由 wifi_manager 持有，调用方不得释放
+ * @param[out]  ap_count  热点数量
+ *
+ * @return
+ *    - ESP_OK: 取到至少一个热点
+ *    - ESP_ERR_INVALID_ARG: 出参为空
+ *    - ESP_ERR_INVALID_STATE: 管理器未初始化或尚无扫描结果
+ */
+esp_err_t wifi_manager_get_scan_result(const wifi_mgr_ap_info_t **ap_list, uint16_t *ap_count);
 
 /**
  * @brief Wi-Fi 连接状态事件
