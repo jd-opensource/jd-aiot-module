@@ -360,8 +360,8 @@ static void e_chat_exit_func(cJSON *eventData_obj)
  */
 static void e_call_end_func(cJSON *eventData_obj)
 {
-    _g_joyinside->tts_status = TTS_STATE_NONE;
-    audio_chat_exit(0);
+    //_g_joyinside->tts_status = TTS_STATE_NONE;
+    //audio_chat_exit(0);
 }
 
 
