@@ -152,14 +152,9 @@ void protocol_net_status_req(uint8_t *data, uint16_t len, void *user_data)
     int index = 0;
 
     payload[index] = 0xff;
-    wifi_state_t status = wifi_manager_status_get();
-    if (status >= JOYINSIDE_WIFI_STATE_GOT_IP) {
-        payload[index] = 0x00;
-    } else if (status == JOYINSIDE_WIFI_STATE_CONNECTED) {
-        payload[index] = 0x02;
-    } else if (status == JOYINSIDE_WIFI_STATE_DISCONNECTED) {
-        payload[index] = 0x01;
-    }
+
+    wifi_fail_type_t code = wifi_manager_fail_get();
+    payload[index] = code;
     index++;
 
     uint8_t rssi = wifi_manager_get_rssi();
@@ -890,6 +885,7 @@ const static  protocol_msg_process_t protocol_msg_process_table[] = {
     {PROTOCOL_CMD_READ_VERSION_REQ,         PROTOCOL_CMD_READ_VERSION_RSP,          NULL,                       protocol_read_version           },
     {PROTOCOL_CMD_MODEL_STATUS_REQ,         PROTOCOL_CMD_MODEL_STATUS_RSP,          NULL,                       protocol_read_wifi_status       },
     {PROTOCOL_CMD_MODEL_PID_REQ,            PROTOCOL_CMD_MODEL_PID_RSP,             NULL,                       protocol_read_pid               },
+    {PROTOCOL_CMD_NET_STATUS_REQ,           PROTOCOL_CMD_NET_STATUS_RSP,            NULL,                       protocol_net_status_req         },
     {PROTOCOL_CMD_SET_MODEL_PID_REQ,        PROTOCOL_CMD_SET_MODEL_PID_RSP,         NULL,                       protocol_write_pid              },
     {PROTOCOL_CMD_RESTART_REQ,              PROTOCOL_CMD_RESTART_RSP,               NULL,                       protocol_restart                },
     {PROTOCOL_CMD_FACTORY_RESET_REQ,        PROTOCOL_CMD_FACTORY_RESET_RSP,         NULL,                       protocol_factory_reset          },

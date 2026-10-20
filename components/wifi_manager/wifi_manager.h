@@ -50,10 +50,26 @@ typedef enum {
     JOYINSIDE_WIFI_STATE_GOT_IP             //WIFI success
 } wifi_state_t;
 
+typedef enum {
+    JOYINSIDE_WIFI_FAIL_CONNECTED = 0x0,
+    JOYINSIDE_WIFI_FAIL_DISCONNECT = 0x1,
+    JOYINSIDE_WIFI_FAIL_IP_NOT_FOUND = 0x2,
+    JOYINSIDE_WIFI_FAIL_WEAK_SIGNAL = 0x3,
+    JOYINSIDE_WIFI_FAIL_AP_NOT_FOUND,
+    JOYINSIDE_WIFI_FAIL_AUTH_FAILED,
+    JOYINSIDE_WIFI_FAIL_CONNECT_FAILED,
+    JOYINSIDE_WIFI_FAIL_INTERNAL = 0xFF
+} wifi_fail_type_t;
+
 /**
  * @brief 获取当前状态
  */
-wifi_state_t wifi_manager_status_get();
+wifi_state_t wifi_manager_status_get(void);
+
+/**
+ * @brief 获取当前错误
+ */
+wifi_fail_type_t wifi_manager_fail_get(void);
 
 /**
  * @brief 反初始化 WiFi 管理器

@@ -36,6 +36,7 @@ struct wifi_mananger  {
     char psk[64];
     joyinside_timer_t *timer;
     wifi_state_t status;
+    wifi_fail_type_t state_code;
 
     int reconnect_flag;
 
@@ -136,6 +137,7 @@ joyinside_err_t wifi_manager_init(void)
         return JOYINSIDE_ERR_FAIL;
     }
     _global_wifi_manager->reconnect_flag = 1; //default reconnect
+    _global_wifi_manager->state_code = JOYINSIDE_WIFI_FAIL_INTERNAL;
 
     // 初始化 TCP/IP 栈
     esp_netif_init();
@@ -229,6 +231,7 @@ joyinside_err_t wifi_manager_connect(const char *ssid, const char *psk)
     strncpy((char*)wifi_config.sta.password, _global_wifi_manager->psk, sizeof(wifi_config.sta.password));
     wifi_config.sta.threshold.authmode = 4; // WIFI_AUTH_WPA_WPA2_PSK;
     wifi_config.sta.sae_pwe_h2e = 3; //WPA3_SAE_PWE_BOTH;
+    wifi_config.sta.threshold.rssi = -75;
     memset(wifi_config.sta.sae_h2e_identifier, 0x00, sizeof(wifi_config.sta.sae_h2e_identifier));
     if (esp_wifi_set_config(WIFI_IF_STA, &wifi_config) == ESP_OK) {
         ret = esp_wifi_connect();
@@ -287,6 +290,36 @@ char *wifi_manager_get_gw(void)
 
 /* ==================== 内部函数实现 ==================== */
 
+static void wifi_classify_reason(uint8_t reason)
+{
+    switch (reason) {
+        case WIFI_REASON_BEACON_TIMEOUT:
+        case WIFI_REASON_NO_AP_FOUND_IN_RSSI_THRESHOLD:
+            joyinside_log_err("wifi rssi <= -75");
+            _global_wifi_manager->state_code = JOYINSIDE_WIFI_FAIL_WEAK_SIGNAL;
+            return;
+        case WIFI_REASON_NO_AP_FOUND:
+            joyinside_log_err("AP not found");
+            _global_wifi_manager->state_code = JOYINSIDE_WIFI_FAIL_AP_NOT_FOUND;
+            return;
+        case WIFI_REASON_AUTH_FAIL:
+        case WIFI_REASON_HANDSHAKE_TIMEOUT:
+        case WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT:
+            joyinside_log_err("password error");
+            _global_wifi_manager->state_code = JOYINSIDE_WIFI_FAIL_AUTH_FAILED;
+            return;
+        case WIFI_REASON_ASSOC_FAIL:
+        case WIFI_REASON_CONNECTION_FAIL:
+        case WIFI_REASON_AUTH_EXPIRE:
+        case WIFI_REASON_NO_AP_FOUND_IN_AUTHMODE_THRESHOLD:
+        case WIFI_REASON_NO_AP_FOUND_W_COMPATIBLE_SECURITY:
+        default:
+            joyinside_log_err("wifi connect failed");
+            _global_wifi_manager->state_code = JOYINSIDE_WIFI_FAIL_CONNECT_FAILED;
+            return;
+    }
+}
+
 static void wifi_event_handler(void *arg, esp_event_base_t event_base, int32_t event_id, void *event_data)
 {
     if ( event_base == WIFI_EVENT ) {
@@ -299,6 +332,7 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base, int32_t e
                 _global_wifi_manager->retry_count = 0;
                 joyinside_log_info("Wifi connected.");
                 _global_wifi_manager->status = JOYINSIDE_WIFI_STATE_CONNECTED;
+                _global_wifi_manager->state_code = JOYINSIDE_WIFI_FAIL_CONNECTED;
                 joyinside_set_event(JOYINSIDE_EVENT_WIFI_CONNECTED);
                 wifi_manager_timer_reset();
                 break;
@@ -306,10 +340,13 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base, int32_t e
             case WIFI_EVENT_STA_DISCONNECTED:
                 joyinside_log_info("WIFI disconnect.\n");
                 _global_wifi_manager->status = JOYINSIDE_WIFI_STATE_DISCONNECTED;
+                _global_wifi_manager->state_code = JOYINSIDE_WIFI_STATE_CONNECTED;
                 joyinside_set_event(JOYINSIDE_EVENT_WIFI_DISCONNECT);
                 //wifi_manager_connect(NULL, NULL); //
                 wifi_event_sta_disconnected_t* dis_event = (wifi_event_sta_disconnected_t*) event_data;
-                joyinside_log_err("Wifi connect failed, reason: %d", dis_event->reason);   
+                joyinside_log_err("Wifi disconnect , reason: %d", dis_event->reason);  
+                wifi_classify_reason(dis_event->reason);
+
                 wifi_manager_timer_reset();            
                 break;
 
@@ -364,6 +401,7 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base, int32_t e
                     _global_wifi_manager->ip, _global_wifi_manager->mask, _global_wifi_manager->gw);
 
                 _global_wifi_manager->status = JOYINSIDE_WIFI_STATE_GOT_IP;
+                _global_wifi_manager->state_code = JOYINSIDE_WIFI_FAIL_CONNECTED;
                 joyinside_set_event(JOYINSIDE_EVENT_WIFI_NET_READY);
                 wifi_manager_timer_reset();
             }break;
@@ -374,9 +412,14 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base, int32_t e
     return;
 }
 
-wifi_state_t wifi_manager_status_get()
+wifi_state_t wifi_manager_status_get(void)
 {
     return _global_wifi_manager?_global_wifi_manager->status:JOYINSIDE_WIFI_STATE_IDLE;
+}
+
+wifi_fail_type_t wifi_manager_fail_get(void)
+{
+    return _global_wifi_manager?_global_wifi_manager->state_code:JOYINSIDE_WIFI_FAIL_INTERNAL;
 }
 
 int wifi_manager_is_connected()
