@@ -535,6 +535,8 @@ static void on_factory_reset(const app_event_t *evt, void *ctx)
     dev_info_del(KV_VOICE_WAKEUP);
     dev_info_del(KV_NEARBY_WAKEUP);
     dev_info_del(KV_TIMER_CONFIG);
+    /* 删除设备令牌，使开机后按重新配网的账号重新申请，避免旧令牌签出的 JWT 被云端判为无效。 */
+    dev_info_del(KV_JOYINSIDE_DEVICETOKEN);
 
     /* reset_prompt_queued 表示恢复出厂提示音是否成功进入播放队列。 */
     bool reset_prompt_queued = drv_us673_play_prompt("reset.mp3");

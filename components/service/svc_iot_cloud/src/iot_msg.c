@@ -469,23 +469,15 @@ static void on_get_access_key(const char *access_key)
 }
 
 /**
- * @brief 在设备令牌缺失时请求访问密钥。
+ * @brief 每次连上云端都请求访问密钥，用最新密钥重新派生设备令牌。
  * @param[in] client 云端客户端句柄。
  * @return 无返回值。
+ *
+ * 只在令牌缺失时请求会让旧令牌长期生效：换环境、重新绑定或产线烧同一份镜像后，
+ * 旧令牌签出的 JWT 会被云端判为无效且无法自愈，因此这里不做令牌存在性判断。
  */
 static void request_access_key(void *client)
 {
-  /* 缺少设备令牌时请求访问密钥。 */
-  /* token 保存从 Flash 读取的设备令牌。 */
-  char token[33] =
-  {
-    0
-  };
-  /* 子条件：设备令牌读取成功；子条件：令牌内容非空。 */
-  if (dev_info_get(KV_JOYINSIDE_DEVICETOKEN, token, sizeof(token)) == ESP_OK && token[0])
-  {
-    return; /* 已存在令牌 */
-  }
   /* id 保存访问密钥请求的数据包标识。 */
   char id[21] =
   {
@@ -500,7 +492,7 @@ static void request_access_key(void *client)
   {
     xcp_client_send(client, query);
     cJSON_Delete(query);
-    joyinside_log_info(TAG, "get-access-key query sent (device_token missing)");
+    joyinside_log_info(TAG, "get-access-key query sent");
   }
 }
 
