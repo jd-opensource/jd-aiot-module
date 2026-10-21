@@ -730,6 +730,8 @@ static void system_reset(int event, void *params)
     joyinside_kv_del(JOYINSIDE_KV_NEAEBY_WAKEUP);
 
     joyinside_kv_del(JOYINSIDE_KV_DEV_RUN_MODE);
+
+    joyinside_kv_del(JOYINSIDE_KV_DEVICETOKEN);
     
     //joyinside_kv_del(JOYINSIDE_KV_DEV_MIC_GAIN);
     //joyinside_kv_del(JOYINSIDE_KV_DEV_VOLUME_MAPS);
@@ -921,7 +923,7 @@ static void read_init_info()
     get_info_by_key(JOYINSIDE_KV_NEAEBY_WAKEUP,
         (char *)&_global->nearby_wakeup, sizeof(_global->nearby_wakeup));
 
-#define BOARD_INPUT_DEFAULT_GAIN 34.0
+#define BOARD_INPUT_DEFAULT_GAIN 34.0 u
     float mic_gain = BOARD_INPUT_DEFAULT_GAIN;
     if (get_info_by_key(JOYINSIDE_KV_DEV_MIC_GAIN, (char *)&mic_gain, sizeof(mic_gain)) == JOYINSIDE_OK) {
         board_input_set_gain(mic_gain);

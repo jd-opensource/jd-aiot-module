@@ -339,14 +339,11 @@ static void xcp_connect_cb(void *param, int is_connect)
 {
     joyinside_log_info("xcp connect(%d)\n", is_connect);
     if (is_connect) {
-        char devicetoken[33] = {0x00};
-        if (get_info_by_key(JOYINSIDE_KV_DEVICETOKEN, devicetoken, sizeof(devicetoken)) != JOYINSIDE_OK) {
-            char id[21];
-            xcp_client_get_packet_id(_global_iot_ctx, id);
-            cJSON *get_access_key = xiot_get_access_key_query_iq_create(id);
-            xcp_client_send(_global_iot_ctx, get_access_key);
-            cJSON_Delete(get_access_key);
-        }
+        char id[21];
+        xcp_client_get_packet_id(_global_iot_ctx, id);
+        cJSON *get_access_key = xiot_get_access_key_query_iq_create(id);
+        xcp_client_send(_global_iot_ctx, get_access_key);
+        cJSON_Delete(get_access_key);
 
         reset_req_notify_all_timeout(10);
         joyinside_set_event(JOYINSIDE_EVENT_XIOT_CLOUD_CONNECTED);
