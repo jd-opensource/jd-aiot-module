@@ -834,6 +834,7 @@ static void system_reset(int event, void *params)
     joyinside_kv_del(JOYINSIDE_KV_JOYINSIDE_BOTID);
     joyinside_kv_del(JOYINSIDE_KV_DEV_VOL);
     joyinside_kv_del(JOYINSIDE_KV_TIMER_CONFIG);   // 删定时器配置(恢复出厂需一并清)
+    joyinside_kv_del(JOYINSIDE_KV_DEVICETOKEN);    // 删 device_token(恢复出厂后重新向云端申请, 避免沿用旧值验签失败)
 
     app_audio_play_prompt_wav("file://v/d/reset.wav");
     vTaskDelay(1500/portTICK_PERIOD_MS);

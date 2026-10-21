@@ -573,14 +573,13 @@ static void xcp_connect_cb(void *param, int is_connect)
 {
     joyinside_log_info("xcp connect(%d)\n", is_connect);
     if (is_connect) {
-        char devicetoken[33] = {0x00};
-        if (get_info_by_key(JOYINSIDE_KV_DEVICETOKEN, devicetoken, sizeof(devicetoken)) != JOYINSIDE_OK) {
-            char id[21];
-            xcp_client_get_packet_id(_global_iot_ctx, id);
-            cJSON *get_access_key = xiot_get_access_key_query_iq_create(id);
-            xcp_client_send(_global_iot_ctx, get_access_key);
-            cJSON_Delete(get_access_key);
-        }
+        // 每次都向云端重新申请 accessKey 派生 device_token:
+        // 只在 KV 为空时申请会一直复用旧值(换环境/重绑/产测烧同一份镜像), 云端校验 JWT 报 device jwt error 后永不自愈。
+        char id[21];
+        xcp_client_get_packet_id(_global_iot_ctx, id);
+        cJSON *get_access_key = xiot_get_access_key_query_iq_create(id);
+        xcp_client_send(_global_iot_ctx, get_access_key);
+        cJSON_Delete(get_access_key);
         //module_propites_notify(get_xcp_client_ctx());
         reset_req_notify_all_timeout(10, true);
         joyinside_set_event(JOYINSIDE_EVENT_XIOT_CLOUD_CONNECTED);

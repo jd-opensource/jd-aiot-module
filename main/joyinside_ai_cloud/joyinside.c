@@ -787,13 +787,14 @@ int joyinside_cloud_connect()
         }
     }
 
-    if (strlen(_g_joyinside->device_token) == 0) {
-        if ((get_info_by_key(JOYINSIDE_KV_DEVICETOKEN, 
-                _g_joyinside->device_token, sizeof(_g_joyinside->device_token)) != JOYINSIDE_OK) &&
-            (strlen(_g_joyinside->device_token) == 0)){
-            joyinside_log_err("Get device_token failed.");
-            return JOYINSIDE_ERR_INVALID_ARG;
-        }
+    // 每次连接都从 KV 重读 device_token: xcp 连上后会重写该 KV,
+    // 若沿用本次上电首次读到的缓存值, 新 token 要等重启才生效, 期间云端校验 JWT 报 device jwt error。
+    // 先清空缓存, 保证读失败时不会残留旧 token 继续参与签名。
+    memset(_g_joyinside->device_token, 0x00, sizeof(_g_joyinside->device_token));
+    if (get_info_by_key(JOYINSIDE_KV_DEVICETOKEN, 
+            _g_joyinside->device_token, sizeof(_g_joyinside->device_token)) != JOYINSIDE_OK) {
+        joyinside_log_err("Get device_token failed.");
+        return JOYINSIDE_ERR_INVALID_ARG;
     }
 
     char *uri = generate_cloud_uri();
