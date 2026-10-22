@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.7.1
+
+### Bugfix
+
+- Fix `CONFIG_VIDEO_PROCESSOR_ENABLE` default: enable only on ESP32-S3 / S31 / P4, disable on other targets
+
 ## v0.7.0
 
 ### Breaking Changes

@@ -216,7 +216,7 @@ static esp_err_t audio_afe_init(void)
     av_processor_decoder_config_t feeder_decoder_cfg = {0};
     av_processor_afe_config_t afe_config = DEFAULT_AV_PROCESSOR_AFE_CONFIG();
 
-    afe_config.mode.afe.afe_type = AFE_TYPE_SR;
+    afe_config.mode.afe.afe_type = AFE_TYPE_FD;
     afe_config.mode.afe.algo_mask = AV_PROCESSOR_AFE_FLAG_AEC_ENABLE |
                                     AV_PROCESSOR_AFE_FLAG_AI_MODE_WAKEUP |
                                     AV_PROCESSOR_AFE_FLAG_NS_ENABLE |
@@ -234,7 +234,7 @@ static esp_err_t audio_afe_init(void)
     manager_config.play_io.write_ctx = bsp_info.play_dev;
     manager_config.rec_io.read_cb = board_audio_read_cb;
     manager_config.rec_io.read_ctx = bsp_info.rec_dev;
-    strcpy(manager_config.mic_layout, "MRM");
+    strcpy(manager_config.mic_layout, "MRMN");
     audio_manager_config_set_rec_io_format(&manager_config, bsp_info.sample_rate,
                                            bsp_info.sample_bits, bsp_info.channels);
     audio_manager_config_set_play_io_format(&manager_config, 16000, 16, 1);
@@ -245,15 +245,15 @@ static esp_err_t audio_afe_init(void)
             .sample_rate = 16000,
             .bits_per_sample = 16,
             .channel = 4,
-            .channel_mask = ESP_CODEC_DEV_MAKE_CHANNEL_MASK(0) | ESP_CODEC_DEV_MAKE_CHANNEL_MASK(1) | ESP_CODEC_DEV_MAKE_CHANNEL_MASK(2),
+            .channel_mask = ESP_CODEC_DEV_MAKE_CHANNEL_MASK(0) | ESP_CODEC_DEV_MAKE_CHANNEL_MASK(1) | ESP_CODEC_DEV_MAKE_CHANNEL_MASK(2) | ESP_CODEC_DEV_MAKE_CHANNEL_MASK(3),
         };
         esp_codec_dev_open(bsp_info.rec_dev, &fs);
 
         esp_codec_dev_sample_info_t play_fs = {
             .sample_rate = 16000,
             .bits_per_sample = 16,
-            .channel = 1,
-            .channel_mask = 0x01,
+            .channel = 4,
+            .channel_mask = ESP_CODEC_DEV_MAKE_CHANNEL_MASK(0) | ESP_CODEC_DEV_MAKE_CHANNEL_MASK(1) | ESP_CODEC_DEV_MAKE_CHANNEL_MASK(2) | ESP_CODEC_DEV_MAKE_CHANNEL_MASK(3),
         };
         esp_codec_dev_open(bsp_info.play_dev, &play_fs);
     }

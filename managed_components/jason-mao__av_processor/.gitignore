@@ -68,3 +68,12 @@ coverage_report/
 **/.cache/
 
 docs/venv/
+
+# Local packaging / experiment artifacts (must not ship in component upload)
+dist/
+*.tgz
+examples/**/*.tar.gz
+examples/audio_afe/esp-sr/
+xiaogutongxuev3.1/
+.agents/
+.codex/

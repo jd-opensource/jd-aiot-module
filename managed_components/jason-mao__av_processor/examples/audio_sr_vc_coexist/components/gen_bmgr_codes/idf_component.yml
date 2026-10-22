@@ -1,6 +1,0 @@
-dependencies:
-  espressif/esp_lcd_ek79007: ^1.0.0
-  esp_lcd_touch:
-    version: '*'
-    require: public
-  espressif/esp_lcd_touch_gt911: '*'

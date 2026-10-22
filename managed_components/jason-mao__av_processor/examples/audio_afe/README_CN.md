@@ -8,6 +8,26 @@
 
 本示例基于 **ESP32-S3-KORVO2-V3** 开发板实现，该板子集成了麦克风阵列和扬声器，适合测试 AEC、NS、VAD、AGC 等 AFE 能力。
 
+板级配置：
+
+```bash
+. ./prebuild.sh                 # 选择 target: esp32s3
+idf.py gen-bmgr-config -b esp32_s3_korvo2_v3
+idf.py build flash monitor
+```
+
+## 定制唤醒词（小谷同学）
+
+本示例通过 `override_path` 使用本地 **esp-sr 2.5.3**，并集成定制 WakeNet10 模型：
+
+- 本地组件：[`esp-sr`](./esp-sr)（见 `main/idf_component.yml` 的 `override_path`）
+- 模型目录：`esp-sr/model/wakenet_model/wn10_xiao3gu3tong2xue2`
+- Kconfig：`CONFIG_SR_WN_WN10_XIAO3GU3TONG2XUE2`（已在 `sdkconfig.defaults` 中使能）
+
+> 说明：该模型是 **WakeNet10**（`wn10_*`），不是 WakeNet9l。旧文档中的 `wn9l_*` 前缀要求不适用于本模型包。
+
+初始化成功后可在日志中看到对应 WakeNet10 / `xiao3gu3tong2xue2`（小谷同学）相关输出。
+
 ## 功能说明
 
 ### audio_processor 组件

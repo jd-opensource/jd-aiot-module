@@ -34,7 +34,7 @@ dependencies:
     rules:
     - if: target in [esp32p4, esp32s3, esp32, esp32c3, esp32c5, esp32c6, esp32s2,
         esp32s31]
-    version: ^1.0.0
+    version: 1.1.1
   espressif/media_lib_sal:
     public: true
     rules:
@@ -42,10 +42,24 @@ dependencies:
     version: ^1.0.0
 description: Audio/Video Processor module for ESP-GMF
 documentation: https://github.com/espressif/esp-adf/blob/master/components/av_processor/README.md
+files:
+  exclude:
+  - .git/**/*
+  - .agents/**/*
+  - .codex/**/*
+  - .vscode/**/*
+  - dist/**/*
+  - '**/*.tgz'
+  - examples/**/*.tar.gz
+  - examples/**/build/**/*
+  - examples/**/managed_components/**/*
+  - examples/audio_afe/esp-sr/**/*
+  - xiaogutongxuev3.1/**/*
+  use_gitignore: true
 issues: https://github.com/espressif/esp-adf/issues
 tags:
 - gmf
 - multimedia
 - agent
 - av_processor
-version: 0.7.0
+version: 0.7.1

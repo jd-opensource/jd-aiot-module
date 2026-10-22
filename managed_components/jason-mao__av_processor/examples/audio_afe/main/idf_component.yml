@@ -1,7 +1,8 @@
 dependencies:
-  av_processor_v2:
-    path: ../../../
   esp_board_manager_adapter:
     path: ../../common/esp_board_manager_adapter
+  espressif/esp-sr:
+    version: 2.5.3
+  jason-mao/av_processor: ^0.7.0
   protocol_examples_common:
     path: ${IDF_PATH}/examples/common_components/protocol_examples_common

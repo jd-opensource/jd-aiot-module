@@ -48,7 +48,7 @@ Configure the component under **Component config → Audio/Video Processor Confi
 |--------|-------------|
 | `CONFIG_AUDIO_PROCESSOR_IMPL_GMF` | GMF pipeline implementation (default). `audio_manager_init()` registers default codecs and calls `media_lib_add_default_adapter()`. Pulls `media_lib_sal` and `esp_hls_stream` (when applicable) as managed dependencies. |
 | `CONFIG_AUDIO_PROCESSOR_IMPL_LIGHT` | Lightweight recorder/feeder for lower RAM usage; keeps playback, uses `audio_processor_light.c`. |
-| `CONFIG_VIDEO_PROCESSOR_ENABLE` | Build video capture/render (`video_processor.c`) and pull `esp_capture` / `esp_video_codec`. Default **enabled** on ESP32-S3 and ESP32-P4; default **disabled** on other targets. Set to `n` for audio-only builds. |
+| `CONFIG_VIDEO_PROCESSOR_ENABLE` | Build video capture/render (`video_processor.c`) and pull `esp_capture` / `esp_video_codec`. Default **enabled** on ESP32-S3, ESP32-S31, and ESP32-P4; default **disabled** on other targets. Set to `n` for audio-only builds. |
 | `CONFIG_AUDIO_AFE_ENABLE` | Enable AFE on the recording path. Default **enabled** on ESP32, ESP32-S3, ESP32-P4, and ESP32-S31. |
 | `CONFIG_AUDIO_HLS_ENABLE` | HLS playback support (GMF only). |
 | `CONFIG_MEDIA_DUMP_ENABLE` | Debug audio dump to SD card or UDP. |
@@ -175,7 +175,7 @@ For detailed configuration steps and behavior notes, see:
 
 ## Version
 
-Current version: `v0.7.0`
+Current version: `v0.7.1`
 
 ## License
 

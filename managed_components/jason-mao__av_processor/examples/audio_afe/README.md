@@ -8,6 +8,26 @@ This example demonstrates how to use the `av_processor` component in built-in AF
 
 This example is implemented based on the **ESP32-S3-KORVO2-V3** development board, which integrates a microphone array and speakers and is suitable for testing AFE processing such as AEC, NS, VAD, and AGC.
 
+Board setup:
+
+```bash
+. ./prebuild.sh                 # select target: esp32s3
+idf.py gen-bmgr-config -b esp32_s3_korvo2_v3
+idf.py build flash monitor
+```
+
+## Custom Wake Word (小谷同学)
+
+This example uses a **local** `esp-sr` **2.5.3** (override) with a custom WakeNet10 model:
+
+- Local component: [`esp-sr`](./esp-sr) via `override_path` in `main/idf_component.yml`
+- Model folder: `esp-sr/model/wakenet_model/wn10_xiao3gu3tong2xue2`
+- Kconfig: `CONFIG_SR_WN_WN10_XIAO3GU3TONG2XUE2` (enabled in `sdkconfig.defaults`)
+
+> Note: This model is **WakeNet10** (`wn10_*` / log prefix related to wakenet10), not WakeNet9l. The older `wn9l_*` customization guide does not apply to this package.
+
+After wakeup, you should see WakeNet10 init logs for `xiao3gu3tong2xue2` / 小谷同学.
+
 ## Feature Description
 
 ### av_processor Component

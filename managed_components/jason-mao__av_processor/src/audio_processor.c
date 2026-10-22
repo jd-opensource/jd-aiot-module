@@ -1145,7 +1145,11 @@ static void esp_gmf_afe_event_cb(esp_gmf_obj_handle_t obj, esp_gmf_afe_evt_t *ev
                 esp_gmf_afe_vcmd_detection_begin(obj);
             }
             esp_gmf_afe_wakeup_info_t *info = event->event_data;
-            ESP_LOGI(TAG, "WAKEUP_START [%d : %d]", info->wake_word_index, info->wakenet_model_index);
+            if (info != NULL) {
+                ESP_LOGI(TAG, "WAKEUP_START [%d : %d]", info->wake_word_index, info->wakenet_model_index);
+            } else {
+                ESP_LOGI(TAG, "WAKEUP_START");
+            }
             break;
         }
         case ESP_GMF_AFE_EVT_WAKEUP_END: {
@@ -1209,7 +1213,7 @@ static esp_err_t recorder_setup_afe_config(audio_recorder_handle_t rec)
         return ESP_FAIL;
     }
     rec->afe_cfg->aec_init = aec_enable;
-    rec->afe_cfg->se_init = ns_enable;
+    rec->afe_cfg->ns_init = ns_enable;
     rec->afe_cfg->vad_init = vad_enable;
     if (rec->afe_cfg->vad_init) {
         rec->afe_cfg->vad_mode = cfg ? cfg->mode.afe.vad_mode : 4;
@@ -1217,9 +1221,6 @@ static esp_err_t recorder_setup_afe_config(audio_recorder_handle_t rec)
         rec->afe_cfg->vad_min_noise_ms = cfg ? cfg->mode.afe.vad_min_noise_ms : 1000;
     }
     rec->afe_cfg->agc_init = agc_enable;
-	rec->afe_cfg->agc_compression_gain_db = 9;
-    rec->afe_cfg->agc_target_level_dbfs = 3;
-    rec->afe_cfg->afe_linear_gain = 3;
     rec->afe_cfg->wakenet_init = wakeup_mode;
 
     esp_gmf_afe_manager_cfg_t afe_manager_cfg = DEFAULT_GMF_AFE_MANAGER_CFG(rec->afe_cfg, NULL, NULL, NULL, NULL);
@@ -2317,6 +2318,7 @@ esp_err_t audio_recorder_read_data(audio_recorder_handle_t rec, uint8_t *data, i
 #endif  /* CONFIG_MEDIA_DUMP_ENABLE && CONFIG_MEDIA_DUMP_AUDIO_AFTER_AEC */
     return bytes_to_copy;
 }
+
 esp_err_t audio_feeder_feed_data(audio_feeder_handle_t fd, uint8_t *data, int data_size)
 {
     if (!fd || !data || data_size <= 0) {

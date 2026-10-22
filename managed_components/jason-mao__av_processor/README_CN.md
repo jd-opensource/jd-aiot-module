@@ -48,7 +48,7 @@
 |------|------|
 | `CONFIG_AUDIO_PROCESSOR_IMPL_GMF` | GMF 管线实现（默认）。`audio_manager_init()` 会注册默认编解码器并调用 `media_lib_add_default_adapter()`；按条件拉取 `media_lib_sal`、`esp_hls_stream` 等 managed 依赖。 |
 | `CONFIG_AUDIO_PROCESSOR_IMPL_LIGHT` | 轻量 recorder/feeder，保留播放链路，使用 `audio_processor_light.c`，适合更低内存占用。 |
-| `CONFIG_VIDEO_PROCESSOR_ENABLE` | 编译视频采集/渲染（`video_processor.c`）并拉取 `esp_capture`、`esp_video_codec`。ESP32-S3/P4 默认开启，其他芯片默认关闭；纯音频工程请设为 `n`。 |
+| `CONFIG_VIDEO_PROCESSOR_ENABLE` | 编译视频采集/渲染（`video_processor.c`）并拉取 `esp_capture`、`esp_video_codec`。ESP32-S3/S31/P4 默认开启，其他芯片默认关闭；纯音频工程请设为 `n`。 |
 | `CONFIG_AUDIO_AFE_ENABLE` | 录音链路 AFE。ESP32、ESP32-S3、ESP32-P4、ESP32-S31 默认开启。 |
 | `CONFIG_AUDIO_HLS_ENABLE` | HLS 播放（仅 GMF 实现）。 |
 | `CONFIG_MEDIA_DUMP_ENABLE` | 调试音频导出（SD 卡或 UDP）。 |
@@ -175,7 +175,7 @@ Media Dump 是一个面向调试的辅助能力，不是常规业务 API。
 
 ## 版本信息
 
-当前版本：`v0.7.0`
+当前版本：`v0.7.1`
 
 ## 许可证
 
