@@ -81,6 +81,7 @@ config VOICE_PATH
 	default "voice/meiling" if  VENDOR_MEILING
 	default "voice/demo" if  VENDOR_DEMO
 	default "voice/40309" if  VENDOR_HUIDA_TOILET
+	default "voice/40309" if  VENDOR_LUFU_MATTRESS
 	default "voice/default"
 	help
 	  "Set the voice partition path."
