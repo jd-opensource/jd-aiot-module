@@ -36,6 +36,10 @@ choice SR_NSN_MODEL_LOAD
     config SR_NSN_NSNET2
         bool "Deep noise suppression v2 (nsnet2)"
 	    depends on IDF_TARGET_ESP32S3 ||  IDF_TARGET_ESP32P4 ||  IDF_TARGET_ESP32S31
+
+    config SR_NSN_NSNET3
+        bool "Deep noise suppression v3 (nsnet3, float32 GTCRN)"
+	    depends on IDF_TARGET_ESP32S3 ||  IDF_TARGET_ESP32P4 ||  IDF_TARGET_ESP32S31
 endchoice
 
 choice SR_VADN_MODEL_LOAD
@@ -114,6 +118,30 @@ menu "Load Multiple Wake Words (WakeNet9 or WakeNet10)"
 
     config SR_WN_WN10_HEYNOVA
     bool "Hey,Nova (wn10_heynova)"
+    default n
+
+    config SR_WN_WN10_HIESP
+    bool "Hi,ESP (wn10_hiesp)"
+    default n
+
+    config SR_WN_WN10_ALEXA
+    bool "Alexa (wn10_alexa)"
+    default n
+
+    config SR_WN_WN10_TU2TU2NI3HAO3
+    bool "涂涂你好 (wn10_tu2tu2ni3hao3)"
+    default n
+  
+    config SR_WN_WN10_JA_AIRISU
+    bool "アイリス (wn10_ja_airisu)"
+    default n
+
+    config SR_WN_WN10_EN_HEYBUDDY
+    bool "Hey,Buddy (wn10_en_heybuddy)"
+    default n
+
+    config SR_WN_WN10_ES_HOLAESP
+    bool "Hola ESP (wn10_es_holaesp)"
     default n
 
     config SR_WN_WN9L_JA_KONNICHIHAESP_TTS3
@@ -308,13 +336,13 @@ menu "Load Multiple Wake Words (WakeNet9 or WakeNet10)"
     bool "你好东东 (wn9_nihaodongdong_tts2)"
     default n
 
-	config SR_WN_WN9L_XIAO3TONG2XIAO3TONG2
+    config SR_WN_WN9L_XIAO3TONG2XIAO3TONG2
     bool "小童小童 (wn9l_xiao3tong2xiao3tong2)"
-	default n
-	
-	config SR_WN_WN9L_XIAO3HAO3XIAO3HAO3V1
+    default n
+
+    config SR_WN_WN9L_XIAO3HAO3XIAO3HAO3V1
     bool "小好小好 (wn9l_xiao3hao3xiao3hao3v1)"
-	default n
+    default n
 
     config SR_WN_WN9_HIWALLE_TTS2
     bool "Hi Wall E or Hi 瓦力(wn9_hiwalle_tts2)"
