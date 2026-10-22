@@ -22,7 +22,11 @@ dependencies:
 #  78/esp-opus: 1.0.4
   espressif/esp_websocket_client:
     version: 1.6.0
-  jason-mao/av_processor: 0.7.0
+  jason-mao/av_processor: "^0.7.1"
+  espressif/gmf_ai_audio: "1.1.1"
+  # gmf_ai_audio 1.1.1 requires gmf_core ~1.1, so the rest of the GMF stack
+  # must be bumped to the matching 1.1.x line as well.
+  espressif/gmf_audio: "~1.1"
   shootao/esp_elastic_pcm_buffer: 0.5.3
   espressif/button: =*
   bubao/esp_cron: ^0.0.7
