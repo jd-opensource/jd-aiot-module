@@ -97,3 +97,19 @@ menu "Joyinside UART"
 			"Set MCU Serial Port Baud rate of communication protocol"
 endmenu
 
+# Dependency solving stub: when checking for newer dependency versions, the
+# component manager runs an extra solve that ignores dependencies.lock. That
+# solve may probe esp_codec_dev 2.0.0-beta1, whose optional dependency
+# usb_host_uac is pulled in only when CODEC_UAC_SUPPORT is enabled. The option
+# is normally defined by the usb_host_uac component itself, so when that
+# component is not installed the solver cannot read its value, records it as a
+# missing kconfig key and exits with status code 10, which ends the build with
+# "Missing required kconfig option after retry". Defining it here as n makes
+# the condition evaluable. A prompt is required: symbols without a prompt are
+# never written to sdkconfig.json and are therefore invisible to the solver.
+config CODEC_UAC_SUPPORT
+	bool "USB Audio Class support (keep disabled)"
+	default n
+	help
+		This project does not use USB Audio, keep it disabled. The option only
+		exists so that dependency solving gets a defined value.
