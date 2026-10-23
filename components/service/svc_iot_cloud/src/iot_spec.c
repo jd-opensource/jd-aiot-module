@@ -633,20 +633,28 @@ static uint16_t value_to_protocol(const xiot_prop_val_t *val, uint8_t *payload, 
     }
     case XIOT_PROPERTY_TYPE_STRING:
     {
-        /* 待编码字符串长度；空指针按空字符串处理。 */
-        uint16_t str_len = val->s ? (uint16_t)strlen(val->s) : 0;
-        /* 当前偏移、三字节格式头和字符串数据总长超过容量时放弃编码。 */
-        if ((uint32_t)offset + 3 + str_len > cap)
+        /* text：待编码字符串，空指针按空字符串处理。 */
+        const char *text = val->s ? val->s : "";
+        /* text_len：字符串字节数；MCU 线协议的长度字段只有一个字节。 */
+        size_t text_len = strlen(text);
+        /* 长度超出单字节字段上限时拒绝编码，避免静默截断成错误内容。 */
+        if (text_len > UINT8_MAX)
+        {
+            joyinside_log_warn(TAG, "string too long for MCU wire (%u > 255), dropped", (unsigned)text_len);
+            return 0;
+        }
+        /* 当前偏移、两字节格式头和字符串数据总长超过容量时放弃编码。 */
+        if ((uint32_t)offset + 2 + text_len > cap)
         {
             return 0;
         }
         payload[offset++] = UART_XIOT_FORMAT_STRING;
-        PAYLOAD_SET_UINT16(payload, offset, str_len);
+        payload[offset++] = (uint8_t)text_len;
         /* 字符串非空时复制正文并推进偏移。 */
-        if (str_len > 0)
+        if (text_len > 0)
         {
-            memcpy(&payload[offset], val->s, str_len);
-            offset += str_len;
+            memcpy(&payload[offset], text, text_len);
+            offset += text_len;
         }
         break;
     }
