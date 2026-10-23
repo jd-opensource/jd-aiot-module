@@ -72,6 +72,7 @@
 
 #include "joyinside_global.h"
 #include "cron_alarm.h"
+#include "spec_protocol.h"
 
 
 #include "hal_log.h"
@@ -308,6 +309,11 @@ wifi_or_cloud_failed:
     return;
 }
 
+const uint32_t caps[] = {
+    MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT,
+    MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT,
+};
+
 void print_mem(char *msg)
 {
     joyinside_log_info("%s meminfo: free(internal: %u, %u %u), largets(%u), stack(%u).", msg,
@@ -316,6 +322,12 @@ void print_mem(char *msg)
             esp_get_free_heap_size(),
             heap_caps_get_largest_free_block(MALLOC_CAP_8BIT),
             uxTaskGetStackHighWaterMark(NULL));
+    joyinside_log_info("%s meminfo: min(%u, %u), largest(%u, %u)", msg,
+        heap_caps_get_minimum_free_size(caps[0]),
+        heap_caps_get_minimum_free_size(caps[1]),
+        heap_caps_get_largest_free_block(caps[0]),
+        heap_caps_get_largest_free_block(caps[1]),
+        uxTaskGetStackHighWaterMark(NULL));   
 }
 
 #define GLOBAL_TIMER_RESET_SEC 10
@@ -689,6 +701,7 @@ static void joyinside_cloud_connect_err(int event, void *paams)
 static void xiot_cloud_connected(int event, void *params)
 {
     system_status_set(JOYINSIDE_SYSTEM_STATUES_CONFIGED_WIFIED_CLOUDED);
+    protocol_req_notify_all();
     //app_audio_play_prompt_wav("file://v/d/net_connect_success.wav");
 }
 

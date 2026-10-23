@@ -75,13 +75,13 @@ void req_notify_all(int sec)
             joyinside_set_event(JOYINSIDE_EVENT_MODULE_PROPITES_NOIFY);
             __prop_notify_self_time = 60; //3 hour retry
         }
+        #ifndef CONFIG_VENDOR_DEMO
+        if (__prop_notify_all_time <= 0) {
+            protocol_req_notify_all();    
+            __prop_notify_all_time = 60; //1m retry
+        }
+        #endif
     }
-    #ifndef CONFIG_VENDOR_DEMO
-    if (__prop_notify_all_time <= 0) {
-        protocol_req_notify_all();    
-        __prop_notify_all_time = 60; //1m retry
-    }
-    #endif
 }
 
 void reset_req_notify_all_timeout(int32_t timeout_sec)
