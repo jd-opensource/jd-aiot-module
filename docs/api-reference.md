@@ -460,6 +460,7 @@ joyinside_err_t joyinside_mutex_create(void **mutex);   // 创建互斥锁
 joyinside_err_t joyinside_mutex_lock(void *mutex);       // 加锁
 joyinside_err_t joyinside_mutex_unlock(void *mutex);     // 解锁
 joyinside_err_t joyinside_mutex_destroy(void *mutex);    // 销毁互斥锁
+```
 
 ---
 

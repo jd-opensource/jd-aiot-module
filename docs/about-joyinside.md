@@ -11,7 +11,7 @@ JoyInside 是一个基于 ESP32-S3 的智能物联网设备固件项目，专注
 - 开发具备语音交互能力的智能设备，支持 `语音唤醒`（Voice Wake-up）、`ASR`（语音识别）、`TTS`（语音合成）等功能
 - 集成云端 AI 大模型，实现自然语言对话交互，支持 `全双工`（Full-Duplex）和 `连续对话`（Persistent Dialogue）模式
 - 构建支持 `Wi-Fi`、`BLE` 双模连接的智能设备，实现远程控制和 OTA 升级
-- 开发兼容多厂商（如 `好太太`、`美菱`、`通世杰`、`香山` 等）的定制化固件
+- 开发兼容多厂商（如 `好太太`、`美菱`、`童视界`、`香山` 等）的定制化固件
 - 支持 `UART` 串口协议，实现与 MCU 的通信与协同工作
 - 集成 `OPUS` 音频编解码，支持高质量音频上行传输和下行播放
 - 支持 `SPIFFS` 文件系统，管理语音资源、模型文件等静态数据
@@ -52,10 +52,11 @@ JoyInside 采用分层模块化架构，主要包括以下五个层级。
 - **定位**：负责设备与外部系统的通信协议实现，是连接"设备"与"云端"的桥梁。
 - **主要内容**：
   - **UART 协议**：`uart_protocol` 模块，实现与 MCU 的串口通信，支持：
-    - 标准协议帧（`spec_protocol`）
+    - 标准协议帧（`protocol`）
+    - 物模型控制协议 （`spec_protocol`）
     - XModem OTA 升级协议
     - 工厂测试协议（`uart_factory`）
-  - **XCP 客户端**：`xcp_client` 组件，实现设备配置协议（Device Configuration Protocol）
+  - **XCP 客户端**：`xcp_client` 组件，实现设备接入云端的连接协议（Device Connection Protocol）
   - **云连接**：
     - `xiot_cloud` 模块：XIoT 云平台连接，支持设备注册、属性上报、OTA 管理
     - `joyinside_ai_cloud` 模块：AI 云服务连接，支持 WebSocket 实时通信、JWT 鉴权、HMAC 签名
@@ -131,13 +132,13 @@ joyinside-esp32s3/
 │   ├── sr_ringbuf/         # 语音识别环形缓冲
 │   ├── uthash/             # 哈希表
 │   ├── wifi_manager/         # Wi-Fi 管理
-│   ├── xcp_client/         # 设备配置协议客户端
+│   ├── xcp_client/         # XIoT 接入连接协议
 │   └── xmodem/             # XModem 文件传输协议
 ├── configs/                 # 多厂商 SDK 配置
 │   ├── sdkconfig.default    # 默认配置
 │   ├── sdkconfig.haotaitai # 好太太配置
 │   ├── sdkconfig.meiling   # 美菱配置
-│   ├── sdkconfig.tongshijie # 通世杰配置
+│   ├── sdkconfig.tongshijie # 童视界配置
 │   └── sdkconfig.xiangshan # 香山配置
 ├── managed_components/       # IDF 包管理器依赖
 ├── image/                  # 基础固件镜像
@@ -157,11 +158,11 @@ joyinside-esp32s3/
 通过 `configs/` 目录下的多套 `sdkconfig` 文件，支持为不同厂商编译定制化固件：
 - 好太太（HaoTaitai）
 - 美菱（MeiLing）
-- 通世杰（TongShiJie）
+- 童视界（TongShiJie）
 - 香山（XiangShan）
-- 爱丽诗（AiLiShiTe）
+- 艾力斯特（AiLiShiTe）
 - 惠达（HuiDa）
-- 智画师（ZhiHuaShi）
+- 芝华仕（ZhiHuaShi）
 
 每个厂商可独立配置 Wi-Fi 参数、音频参数、唤醒词、功能开关等。
 
@@ -187,7 +188,7 @@ joyinside-esp32s3/
 
 ### 5. 设备管理与 OTA
 
-- **XCP 协议**：设备配置与管理协议
+- **XCP 协议**：IoT设备接入连接协议
 - **XModem OTA**：通过串口实现固件升级
 - **HTTP OTA**：通过 Wi-Fi 网络下载固件更新
 - **分区管理**：双 OTA 分区设计，支持回滚和安全升级
@@ -202,7 +203,7 @@ joyinside-esp32s3/
 | OTA_1 | 应用 | 4M | 备用固件分区 |
 | Voice | SPIFFS | 3M | 语音资源文件 |
 | Model | SPIFFS | 3M | AI 模型文件 |
-| MCU | SPIFFS | 1M | MCU 通信数据 |
+| MCU | SPIFFS | 1M | MCU 固件存放 |
 
 ---
 
@@ -220,7 +221,7 @@ joyinside-esp32s3/
 | v1.3.0 | 引入 AV Processor 音频播放管线 |
 | v1.2.1 | 启用 PSRAM，替换 WebSocket 客户端 |
 | v1.1.0 | 新 I2S 驱动，双管线音频处理 |
-| v1.0.11 | 新增通世杰配置，更新 ESP-SR |
+| v1.0.11 | 新增童视界配置，更新 ESP-SR |
 | v1.0.4 | 首个版本，集成 ESP-SR、Wi-Fi、BLE、XCP |
 
 完整更新日志请参见 [change.md](../change.md)。
