@@ -2,6 +2,11 @@
 # in this exact order for cmake to work correctly
 cmake_minimum_required(VERSION 3.5)
 
+set(SDKCONFIG_DEFAULTS
+    "${CMAKE_SOURCE_DIR}/sdkconfig.defaults"
+    "${CMAKE_SOURCE_DIR}/sdkconfig.vendor"
+)
+
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 
 if (NOT RELEASE)
