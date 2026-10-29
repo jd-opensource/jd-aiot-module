@@ -62,6 +62,7 @@ typedef struct
 #define PLAY_FEED_BOOK     0x01           /* PM_FEED 数据来自有声书 */
 #define PLAY_FEED_FACTORY  0x02           /* PM_FEED 数据来自产测回环 */
 #define PLAY_FEED_TEST     0x04           /* PM_FEED 数据来自声学测试WAV */
+#define PLAY_START_TRACE_US (3 * 1000 * 1000) /* 书流起播后的取数链跟踪窗口，单位微秒 */
 
 /* 声学测试播放同步块：PLAY_TEST 状态和 active 只能由 play_engine 写。
  * 服务下载任务通过 control_lock 串行发同步控制，request/ack 防止超时后的旧完成误配新请求。 */
@@ -136,6 +137,13 @@ static struct
         int no_ack;    /* 连续确认超时次数 */
         bool reported; /* 已上报卡死 */
     } hang;
+    struct
+    {
+        int64_t until_us; /* 起播跟踪窗口的截止时刻，0 表示不在跟踪 */
+        int get;          /* 窗口内收到的 0x020A 次数 */
+        int out;          /* 窗口内成功发出的 0x020B 帧数 */
+        int fail;         /* 窗口内 0x020B 发送失败次数 */
+    } trace;
     esp_timer_handle_t drain_wdt;    /* 云播放排空定时器 */
     int64_t drain_wdt_deadline_us;   /* 本次布防的到期时刻；0 表示未布防，用于丢弃迟到的超时消息 */
     esp_timer_handle_t prebuf_timer; /* 书流预缓冲定时器 */
@@ -452,6 +460,53 @@ static bool play_on_get_locked(void)
 }
 
 /**
+ * @brief 起播跟踪窗口内累计取数链事件，窗口到点后只打一条汇总。
+ *
+ * 用于定位"起播后取数链在哪一环断"：GET 只计数不打日志，窗口结束用 get/out/fail 三个数
+ * 区分"对端没再来取"与"我方收到 GET 但没发出去"。逐条打印会扰动时序、也可能淹没现场。
+ * @param get 本次是否记录一次 0x020A 到达。
+ * @param out_bytes 本次 0x020B 的字节数，0 表示本次没有数据帧事件。
+ * @param out_ok 本次数据帧是否发送成功。
+ * @return 无返回值。
+ */
+static void play_trace_tick(bool get, int out_bytes, bool out_ok)
+{
+    /* 条件：当前不在起播跟踪状态。 */
+    if (s_play.trace.until_us == 0)
+    {
+        return;
+    }
+    /* 条件：跟踪窗口已到点，打汇总并结束跟踪。 */
+    if (esp_timer_get_time() >= s_play.trace.until_us)
+    {
+        joyinside_log_info(TAG, "Audiobook start stats: get=%d out=%d fail=%d ring=%d started=%d",
+                           s_play.trace.get, s_play.trace.out, s_play.trace.fail,
+                           s_play.ring.used, s_play.started);
+        s_play.trace.until_us = 0;
+        return;
+    }
+    /* 条件：本次是一次 GET 到达，仅计数。 */
+    if (get)
+    {
+        s_play.trace.get++;
+    }
+    /* 条件：本次有一帧 0x020B 的发送结果，按成败分别计数。 */
+    if (out_bytes > 0)
+    {
+        /* 条件：数据帧成功进入 CIAS TX 队列。 */
+        if (out_ok)
+        {
+            s_play.trace.out++;
+        }
+        /* 否则：数据帧发送失败，GET 仍待重试。 */
+        else
+        {
+            s_play.trace.fail++;
+        }
+    }
+}
+
+/**
  * @brief 请求 US673 启动本轮播放并初始化本轮播放状态。
  *
  * 只在"已有数据可供拉取"时发送：对端收到启动命令会立即持续 GET，早发只会让它空转等数据，
@@ -469,6 +524,14 @@ static void play_start_locked(void)
     s_play.round_gen = s_play.owner_gen;
     s_play.stat.in = s_play.stat.out = s_play.stat.drops = 0;
     us673_book_on_stream_started();
+    /* 条件：本轮为有声书；开启取数链跟踪窗口，用于定位起播后链路中断的方向。 */
+    if (drv_us673_is_book())
+    {
+        s_play.trace.until_us = esp_timer_get_time() + PLAY_START_TRACE_US;
+        s_play.trace.get = 0;
+        s_play.trace.out = 0;
+        s_play.trace.fail = 0;
+    }
     /* 条件：本轮为云对话回复而非书流；书流由自身预缓冲和欠载机制管理，不布防本轮看门狗。 */
     if (!drv_us673_is_book())
     {
@@ -582,6 +645,7 @@ static bool play_serve_get_locked(void)
         {
             play_ring_drop(send_len);
             s_play.stat.out += send_len;
+            play_trace_tick(false, send_len, true);
             /* 条件：云端或书流发送成功，需要推进有声书发送统计。 */
             if (s_play.state == PLAY_CLOUD)
             {
@@ -589,6 +653,11 @@ static bool play_serve_get_locked(void)
             }
             s_play.stream.parked_get = false;
             served = true;
+        }
+        /* 否则：数据帧没能进入 CIAS TX 队列，GET 保留待定时器重试，但重试窗口长于对端续航时会饿死对端。 */
+        else
+        {
+            play_trace_tick(false, send_len, false);
         }
     }
     /* 阶段七：本轮数据确已结束且播放环为空时，发送唯一的 END 帧并启动排空看门狗。 */
@@ -683,6 +752,8 @@ static void play_data_write(const uint8_t *data, int len, bool require_book)
         play_ring_write(data, len);
         s_play.stat.in += len;
     }
+    /* 喂数据也是跟踪窗口的心跳：GET 停止后仍能靠数据到达把窗口汇总打出来。 */
+    play_trace_tick(false, 0, false);
     play_serve_get_locked();
 }
 
@@ -924,7 +995,12 @@ void us673_play_on_get(void)
     {
         return;
     }
-    engine_post(PM_GET, 0, 0, NULL, 0);
+    /* 条件：播放队列已满，本次 GET 无法入队。GET 是取数链唯一的续拉心跳，丢一次链就永久中断
+       且没有任何重试，必须留下日志，否则无法从现场日志判断链路是从哪一侧断的。 */
+    if (!engine_post(PM_GET, 0, 0, NULL, 0))
+    {
+        joyinside_log_warn(TAG, "GET dropped: play queue full");
+    }
 }
 
 /**
@@ -1313,9 +1389,13 @@ bool us673_play_book_force_end_core(void)
 }
 
 /**
- * @brief 为指定所有权代次重发中断和启动命令，成功后重建书流播放状态。
+ * @brief 为指定所有权代次重发中断命令，成功后重建书流播放状态。
+ *
+ * 只发中断、不发启动：本函数会把播放环清空并回到 IDLE，此时对端没有任何数据可取，
+ * 提前发 START 只会让它空转 GET（应答不到就反复重发），直到重新灌满数据才恢复。
+ * 起播统一交给 play_start_locked() 在"数据已可拉取"时发出。
  * @param owner_gen 恢复命令绑定的播放器所有权代次。
- * @return true 表示中断和启动命令均已发送，false 表示任一命令发送失败。
+ * @return true 表示中断命令已发送，false 表示发送失败。
  */
 bool us673_play_book_recover_core(uint32_t owner_gen)
 {
@@ -1326,9 +1406,8 @@ bool us673_play_book_recover_core(uint32_t owner_gen)
         .owner_gen = owner_gen,
         .wait_ticks = pdMS_TO_TICKS(100),
     };
-    /* 条件一：播放中断发送失败；条件二：重新启动播放发送失败。 */
-    if (!cias_send(BYLE_CODEC_INTERRUPT_TTS_PLAY, DEF_FILL, 0, NULL, &options) ||
-        !cias_send(BYLE_CODEC_NET_PLAY_START_CODEC, DEF_FILL, 0, NULL, &options))
+    /* 条件：播放中断发送失败。 */
+    if (!cias_send(BYLE_CODEC_INTERRUPT_TTS_PLAY, DEF_FILL, 0, NULL, &options))
     {
         return false;
     }
@@ -1419,6 +1498,7 @@ engine_post(uint8_t type, uint16_t ctrl, uint32_t arg, const uint8_t *data, uint
  */
 static void engine_on_get(void)
 {
+    play_trace_tick(true, 0, false);
     bool served = play_on_get_locked(); /* 本次 GET 是否已送出播放数据或结束帧 */
 
     /* 条件一：本次 GET 确实送出了帧，说明回复轮次仍在推进；
