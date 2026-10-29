@@ -452,6 +452,32 @@ static bool play_on_get_locked(void)
 }
 
 /**
+ * @brief 请求 US673 启动本轮播放并初始化本轮播放状态。
+ *
+ * 只在"已有数据可供拉取"时发送：对端收到启动命令会立即持续 GET，早发只会让它空转等数据，
+ * 长时间空转会把它自己的取数重发状态搞坏（实测 1.8s 空转后解码器起播即断粮并异常复位）。
+ * @return 无返回值。
+ */
+static void play_start_locked(void)
+{
+    /* 条件：播放启动命令未能进入 CIAS TX 队列。 */
+    if (!cias_send(BYLE_CODEC_NET_PLAY_START_CODEC, DEF_FILL, 0, NULL, NULL))
+    {
+        return;
+    }
+    s_play.started = true;
+    s_play.round_gen = s_play.owner_gen;
+    s_play.stat.in = s_play.stat.out = s_play.stat.drops = 0;
+    us673_book_on_stream_started();
+    /* 条件：本轮为云对话回复而非书流；书流由自身预缓冲和欠载机制管理，不布防本轮看门狗。 */
+    if (!drv_us673_is_book())
+    {
+        /* 回复首次起播即布防：对端此后始终不取数、没有任何数据送出时也能靠无进展看门狗自愈收尾。 */
+        drain_wdt_arm_locked(CLOUD_ROUND_IDLE_WDT_US);
+    }
+}
+
+/**
  * @brief 响应 US673 的 0x020A GET 请求。
  *
  * 优先级依次为产测回环、产测音源、提示音、声学测试、云端或书流。只有 CIAS 帧成功
@@ -461,14 +487,23 @@ static bool play_on_get_locked(void)
 static bool play_serve_get_locked(void)
 {
 
-    /* 阶段一：没有待处理 GET 时不产生任何下行帧。 */
+    /* 阶段一：本轮尚未请求起播时先补发启动命令。
+     * 书流必须等预缓冲就绪；未起播时对端不会取数，所以此判断不能挂在下方的 GET 分支里
+     * （章节短于预缓冲目标时由 EOF 放行、预缓冲超时降级起播，靠的都是这里）。 */
+    if (!s_play.started && s_play.state == PLAY_CLOUD && !us673_prompt_active() &&
+        (!drv_us673_is_book() || !us673_book_prebuffer_hold(s_play.ring.used)))
+    {
+        play_start_locked();
+    }
+
+    /* 阶段二：没有待处理 GET 时不产生任何下行帧。 */
     /* 条件：当前没有暂存的 GET 请求。 */
     if (!s_play.stream.parked_get)
     {
         return false;
     }
 
-    /* 阶段二：产测音源优先占用下行通道；回环读取播放环，音调模式即时生成 PCM。 */
+    /* 阶段三：产测音源优先占用下行通道；回环读取播放环，音调模式即时生成 PCM。 */
     /* 条件：产测音频当前处于回环模式。 */
     if (factory_audio_loopback())
     {
@@ -494,13 +529,13 @@ static bool play_serve_get_locked(void)
         return true;
     }
 
-    /* 阶段三：提示音状态机负责自己的分块和结束帧。 */
+    /* 阶段四：提示音状态机负责自己的分块和结束帧。 */
     /* 条件：提示音正在占用播放通道。 */
     if (us673_prompt_active())
     {
         return us673_prompt_on_get();
     }
-    /* 阶段四：云流和书流先满足预缓冲，再决定发送数据、发送 END 或登记欠载。 */
+    /* 阶段五：云流和书流先满足预缓冲，再决定发送数据、发送 END 或登记欠载。 */
     int req = CIAS_MAX_DATA_LEN; /* 单次 GET 允许发送的最大字节数 */
     int send_len = 0; /* 本次选定的数据帧长度 */
     bool send_end = false; /* 本次是否应发送结束帧 */
@@ -537,7 +572,7 @@ static bool play_serve_get_locked(void)
             us673_book_on_empty();
         }
     }
-    /* 阶段五：先发送选定帧，成功后再提交环形缓冲游标和统计。 */
+    /* 阶段六：先发送选定帧，成功后再提交环形缓冲游标和统计。 */
     bool served = false; /* 本次 GET 是否已完成响应 */
     /* 条件：本次已选出非空播放数据。 */
     if (send_len > 0)
@@ -556,7 +591,7 @@ static bool play_serve_get_locked(void)
             served = true;
         }
     }
-    /* 阶段六：本轮数据确已结束且播放环为空时，发送唯一的 END 帧并启动排空看门狗。 */
+    /* 阶段七：本轮数据确已结束且播放环为空时，发送唯一的 END 帧并启动排空看门狗。 */
     /* 条件：当前播放源满足发送唯一结束帧的条件。 */
     if (send_end)
     {
@@ -636,26 +671,7 @@ static void play_data_write(const uint8_t *data, int len, bool require_book)
         us673_book_on_stream_reopened();
         drain_wdt_disarm();
     }
-    /* 阶段四：首次数据到达时请求 US673 启动解码并锁定本轮所有权代次。 */
-    /* 条件：当前播放轮次尚未发送启动命令。 */
-    if (!s_play.started)
-    {
-        /* 条件：播放启动命令成功进入 CIAS TX 队列。 */
-        if (cias_send(BYLE_CODEC_NET_PLAY_START_CODEC, DEF_FILL, 0, NULL, NULL))
-        {
-            s_play.started = true;
-            s_play.round_gen = s_play.owner_gen;
-            s_play.stat.in = s_play.stat.out = s_play.stat.drops = 0;
-            us673_book_on_stream_started();
-            /* 条件：本轮为云对话回复而非书流；书流由自身预缓冲和欠载机制管理，不布防本轮看门狗。 */
-            if (!drv_us673_is_book())
-            {
-                /* 回复首次起播即布防：对端此后始终不取数、没有任何数据送出时也能靠无进展看门狗自愈收尾。 */
-                drain_wdt_arm_locked(CLOUD_ROUND_IDLE_WDT_US);
-            }
-        }
-    }
-    /* 阶段五：书流首包交给 MP3 对齐逻辑，其余数据直接追加到播放环。 */
+    /* 阶段四：书流首包交给 MP3 对齐逻辑，其余数据直接追加到播放环。 */
     /* 条件一：当前数据来自有声书；条件二：书流首包仍待 MP3 对齐。 */
     if (require_book && us673_book_lead_pending())
     {
