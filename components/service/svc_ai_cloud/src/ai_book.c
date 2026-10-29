@@ -61,6 +61,8 @@ static const char *TAG = "ai_book"; /* 日志模块标签。 */
 /* HTTPS 单次读取大小，以及正常起播需要预存的可播放时长。 */
 #define BOOK_DL_READ_BUF 8192
 #define BOOK_PREBUFFER_SECONDS 10
+/* 唤醒续播回退字节数：从断点前的真实帧起头，用真实前序帧预热 MP3 解码器。 */
+#define BOOK_RESUME_BACKOFF_BYTES 2048
 
 typedef enum
 {
@@ -1693,7 +1695,11 @@ esp_err_t ai_book_resume(void)
         _b.resume_url = _b.resume_id = _b.resume_cid = NULL;
         _b.duration_s = _b.resume_duration_s;
         _b.resume_duration_s = 0;
-        _b.start_off = _b.resume_off; /* 下一周期首次 GET 从断点续传 */
+        /* 唤醒续播从断点前若干字节起头：续播点落在流中间，新建的解码器首帧缺少
+         * 比特储备，回退后可用真实前序帧预热，避免接缝处首帧发闷或露出静音。 */
+        _b.start_off = _b.resume_off > BOOK_RESUME_BACKOFF_BYTES
+                           ? _b.resume_off - BOOK_RESUME_BACKOFF_BYTES
+                           : 0; /* 下一周期首次 GET 从回退后的位置续传 */
         _b.start_content_len = _b.resume_content_len;
         _b.resume_content_len = 0;
         _b.include_tts = false; /* 本地续播不包含云端前导 TTS */
