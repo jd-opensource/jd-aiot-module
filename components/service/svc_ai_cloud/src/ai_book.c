@@ -1580,11 +1580,14 @@ void ai_book_on_reply_finished(void)
  */
 void ai_book_on_us673_restart(void)
 {
+    /* 先无条件消费驱动的重启锁存：驱动每次重启只锁存一次，若这里因"书没在播"而不读，
+       这条陈旧锁存会一直留到下一次开播，被误判成本次播放中途重启，从而打断并重放一次。 */
+    bool pending = drv_us673_book_restart_pending();
     /* 记录播放芯片重启并唤醒恢复流程。 */
     if (_b.inited && _b.state != BOOK_IDLE)
     {
         /* 驱动确认存在重启事件时锁存恢复请求。 */
-        if (drv_us673_book_restart_pending())
+        if (pending)
         {
             _b.restart_req = true;
         }
