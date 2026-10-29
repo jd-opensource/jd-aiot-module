@@ -194,7 +194,7 @@ static int book_id3v2_len(const uint8_t *data, int len)
 }
 
 /* 处理章节流首：先跨分片跳过 ID3v2，再寻找两个连续且参数一致的 MP3 帧。
- * 找到可靠边界后插入静音前导帧并把缓存数据写入公共播放环；扫描窗口耗尽时退化为
+ * 找到可靠边界后丢弃边界前残片并把真实帧写入公共播放环；扫描窗口耗尽时退化为
  * 原样送入，避免因异常文件头永久阻塞章节播放。返回值是实际写入播放环的字节数。 */
 /**
  * 功能：对齐书流首部并写入播放环。
@@ -259,27 +259,25 @@ static int book_lead_feed(const uint8_t *data, int len)
         data += n;
         len -= n;
 
-        /* 阶段三：确认边界后复制真实帧头并构造若干同参数静音帧，先送静音再送从
-         * frame_start 开始的真实缓存，给 US673 解码器稳定的起播前导。 */
+        /* 阶段三：确认边界后丢弃边界前残片，真实缓存直接写入播放环。
+         * 不再伪造同参数静音帧：静音帧会把续播接缝撑成一段空白（48kHz/128kbps 下 3 帧 = 72ms），
+         * 且真实首帧的比特储备回指到全零数据会让首帧（约 24ms）发闷。
+         * 续播改由取数侧回退若干字节，用真实前序帧预热解码器；起播首帧缺前序储备是
+         * 固有限制（实测该流 10 帧内无 main_data_begin=0 的自包含帧，选帧也绕不开），
+         * 只能由解码侧丢弃前几帧消除。 */
         /* 变量说明：可靠首帧在流首缓存中的偏移。 */
         int frame_start = 0;
         /* 变量说明：流首扫描得到的可靠帧长度。 */
         int frame_len = book_find_frame_pair(s_book.book_lead_buf, s_book.book_lead_len,
                                              &frame_start);
-        /* 业务条件：找到可靠双帧边界时，构造静音前导并写入真实帧。 */
+        /* 业务条件：找到可靠双帧边界时，丢弃边界前残片并写入真实帧。 */
         if (frame_len > 0)
         {
-            memcpy(s_book.resume_buf, s_book.book_lead_buf + frame_start, 4);
-            memset(s_book.resume_buf + 4, 0, frame_len - 4);
-            /* i：当前处理的静音帧索引。 */
-            for (int i = 0; i < BOOK_SILENCE_FRAMES; i++)
-            {
-                us673_play_book_ring_write(s_book.resume_buf, frame_len);
-                written += frame_len;
-            }
             us673_play_book_ring_write(s_book.book_lead_buf + frame_start,
                                        s_book.book_lead_len - frame_start);
             written += s_book.book_lead_len - frame_start;
+            joyinside_log_info(TAG, "Audiobook lead aligned, drop=%d frame=%d",
+                               frame_start, frame_len);
             s_book.book_lead_len = 0;
             s_book.book_lead_pending = false;
         }
