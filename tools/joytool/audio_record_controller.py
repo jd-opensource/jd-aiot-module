@@ -213,6 +213,9 @@ class AudioRecordController:
         # endpoint仅保存0x8FEE确认开启后返回的设备IPv4和端口。
         # 变量说明：self.endpoint 表示设备录音服务的 IP 和端口。
         self.endpoint = None
+        # 变量说明：self._device_enabled 表示本轮是否确实用 0x0FEE=1 开启了设备服务。
+        # 固件对 0x0FEE=0 的语义是"应答后重启设备"，未开启过就下发会把"关工具"变成一次设备重启。
+        self._device_enabled = False
 
     @property
     def connected(self):
@@ -352,6 +355,8 @@ class AudioRecordController:
         try:
             # 变量说明：result 表示单次0x0FEE最终返回的八字节服务状态。
             result = self._at_request(AT_RECORD_ENABLE, b"\x01", timeout=35.0)
+            # 设备一旦回应开启就记为已开启，后续任何失败路径都要负责把它关掉。
+            self._device_enabled = True
             # 变量说明：endpoint 表示解析得到的设备服务端点。
             endpoint = self._parse_endpoint(result)
             # 变量说明：self.endpoint 表示设备录音服务的 IP 和端口。
@@ -361,7 +366,7 @@ class AudioRecordController:
         except Exception:
             # 服务开启或WS建链任一步失败，都尝试关闭0x0FEE并清空本地端点，避免半连接状态。
             try:
-                self._at_request(AT_RECORD_ENABLE, b"\x00", timeout=1.0)
+                self._disable_device_service(1.0)
             except Exception:
                 # 原始异常优先返回；清理失败由设备侧超时恢复，不覆盖根因。
                 pass
@@ -410,6 +415,30 @@ class AudioRecordController:
             )
         return ip, port
 
+    def _disable_device_service(self, timeout=1.0):
+        """按需以 0x0FEE=0 关闭设备服务，仅本轮确实开启过时才下发。
+
+        固件对 0x0FEE=0 的语义是"应答后重启设备"（见 at_factory.c handle_audio_test_server），
+        因此未开启过服务时无条件下发，会把一次普通的退出动作变成设备重启。
+
+        参数：
+            self：当前对象实例。
+            timeout：等待设备应答的秒数，默认 1.0。
+
+        返回：
+            无返回；设备应答不是"已关闭"时抛出 RuntimeError。
+        """
+        # 条件说明：本轮没有开启过设备服务时无需关闭，直接返回。
+        if not self._device_enabled:
+            return
+        # 先清标志：无论这次关闭是否成功，都不再重复下发关闭。
+        self._device_enabled = False
+        # 变量说明：result 表示 AT 响应负载或设备结果码。
+        result = self._at_request(AT_RECORD_ENABLE, b"\x00", timeout=timeout)
+        # 条件说明：响应不是 8 字节、结果码非零或启用位非零时判定关闭失败。
+        if len(result) != 8 or result[0] != 0 or result[1] != 0:
+            raise RuntimeError("录音测试服务关闭失败")
+
     def disable_service(self, require_confirm=False):
         """先尽力结束WS业务，再以0x0FEE关闭设备服务；严格模式下把关闭失败返回给配网流程。
 
@@ -424,11 +453,7 @@ class AudioRecordController:
         # 变量说明：at_error 表示关闭设备服务时捕获的异常。
         at_error = None
         try:
-            # 变量说明：result 表示AT 响应负载或设备结果码。
-            result = self._at_request(AT_RECORD_ENABLE, b"\x00", timeout=2.0)
-            # 条件说明：响应不是 8 字节、结果码非零或启用位非零时判定关闭失败。
-            if len(result) != 8 or result[0] != 0 or result[1] != 0:
-                raise RuntimeError("录音测试服务关闭失败")
+            self._disable_device_service(2.0)
         # 异常变量说明：exc 表示当前捕获的异常对象。
         except Exception as exc:
             # 变量说明：at_error 表示关闭设备服务时捕获的异常。
@@ -832,11 +857,7 @@ class AudioRecordController:
         # 变量说明：at_error 表示关闭设备服务时捕获的异常。
         at_error = None
         try:
-            # 变量说明：result 表示AT 响应负载或设备结果码。
-            result = self._at_request(AT_RECORD_ENABLE, b"\x00", timeout=2.0)
-            # 条件说明：响应不是 8 字节、结果码非零或启用位非零时判定关闭失败。
-            if len(result) != 8 or result[0] != 0 or result[1] != 0:
-                raise RuntimeError("录音测试服务关闭失败")
+            self._disable_device_service(2.0)
         # 异常变量说明：exc 表示当前捕获的异常对象。
         except Exception as exc:
             # 变量说明：at_error 表示关闭设备服务时捕获的异常。
@@ -1460,7 +1481,8 @@ class AudioRecordController:
             self._orderly_ws_cleanup()
         self._closing.set()
         try:
-            self._at_request(AT_RECORD_ENABLE, b"\x00", timeout=1.0)
+            # 只在本轮确实开启过设备服务时关闭，避免"关上位机"被固件当成关闭服务而重启设备。
+            self._disable_device_service(1.0)
         except Exception:
             # 进程退出不能因设备无响应而阻塞，后续仍释放全部本地资源。
             pass
