@@ -1,0 +1,14 @@
+好的，下次见; bye.wav
+已获取网络信息，正在连接中; config_connecting.wav
+我来啦; I_comeom_wakeup.wav
+我来啦，你可以通过你好东东唤醒我; I_comeon.wav
+我在; I_here1.wav
+我在呢; I_here2.wav
+网络连接成功，快跟东东对话吧; net_connect_success.wav
+设备已启动，请先使用小程序帮我连上网吧; please_config.wav
+设备已启动，请先连接网络; please_connect.wav
+设备已重置; reset.wav
+语音已关闭; voice_close.wav
+对话已退出; voice_exit.wav
+网络连接失败，请稍后重试; wifi_connect_failed.wav
+网络正在连接; wifi_connecting.wav
