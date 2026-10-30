@@ -53,6 +53,7 @@ idf_component_register(
         "prox_wakeup/rms_config/rms_config.c"
         "cron_alarm.c"
         "mp3_stream.c"
+        "ota/ota.c"
         ${_SRCS}
     INCLUDE_DIRS
         "./"
@@ -69,4 +70,5 @@ idf_component_register(
         "./prox_wakeup/mic/"
         "./prox_wakeup/udp/"
         "./prox_wakeup/rms_config/"
+        "./ota/"
 )

@@ -33,4 +33,6 @@ void ota_start(const char *url, ota_cb_t cb, char *md5, void *usr_data);
 
 ota_type_t ota_active_type_get(void);
 void ota_active_type_set(ota_type_t type);
+
+void *ota_thread_handle_get(void);
 #endif

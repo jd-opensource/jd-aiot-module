@@ -40,6 +40,7 @@ void ota_active_type_set(ota_type_t type)
     _g_ota_action_type = type;
 }
 
+
 static int ota_recv_cb(void *param, unsigned char *buf, int len, int offset, int content_length)
 {
     esp_ota_handle_t handle = (esp_ota_handle_t )param;
@@ -54,6 +55,7 @@ static int ota_recv_cb(void *param, unsigned char *buf, int len, int offset, int
             _md5_initialized = true;
         }
     }
+
     esp_err_t err = esp_ota_write(handle, buf, len);
     if (err != ESP_OK) {
         joyinside_log_err("esp_ota_write offset(%d) len(%d) fail", offset, len);
@@ -204,6 +206,7 @@ static void ota_thread(void *p)
     vTaskDelete(NULL);
 }
 
+
 void ota_start(const char *url, ota_cb_t cb, char *md5, void *usr_data)
 {
     if (_ota_thread)
@@ -229,7 +232,12 @@ void ota_start(const char *url, ota_cb_t cb, char *md5, void *usr_data)
     _usr_data = usr_data;
     TaskHandle_t handle;
     //xTaskCreate(ota_thread, "ota", 4096, NULL, 4, &handle);
-    xTaskCreatePinnedToCoreWithCaps(ota_thread, "ota", 4 * 1024, NULL, 4, &handle, tskNO_AFFINITY, MALLOC_CAP_INTERNAL);
+    xTaskCreatePinnedToCoreWithCaps(ota_thread, "ota", 4 * 1024, NULL, 14, &handle, tskNO_AFFINITY, MALLOC_CAP_INTERNAL);
     _ota_thread = (void *)handle;
+}
+
+void *ota_thread_handle_get(void)
+{
+    return _ota_thread;
 }
 
