@@ -23,7 +23,7 @@
 
 推荐模组:ESP32-S3-WROOM-1 **N16R8**(16MB Flash + 8MB Octal PSRAM)。
 
-> 注意:工程开启了 `CONFIG_SPIRAM=y` 且 `CONFIG_SPIRAM_BOOT_INIT=y`,**PSRAM 缺失会导致启动失败**;不带 PSRAM 或使用 Quad(DPI)PSRAM 的模组需自行调整 `sdkconfig`。分区表按 16MB Flash 布局,换用 8MB Flash 模组需同步修改 [`partitions.csv`](../partitions.csv)。
+> 注意:工程开启了 `CONFIG_SPIRAM=y` 且 `CONFIG_SPIRAM_BOOT_INIT=y`,**PSRAM 缺失会导致启动失败**;不带 PSRAM 或使用 Quad(DPI)PSRAM 的模组需自行调整 `sdkconfig.defaults`(或对应厂商的 `configs/sdkconfig.vendor.*`)。分区表按 16MB Flash 布局,换用 8MB Flash 模组需同步修改 [`partitions.csv`](../partitions.csv)。
 
 环境安装参考乐鑫官方文档(安装后在工程目录打开 ESP-IDF 终端,确认 `idf.py --version` 可正常输出):
 
@@ -61,14 +61,14 @@ git clone https://github.com/jd-opensource/jd-aiot-module.git
 | 外设 | 引脚 | 启用条件 |
 |------|------|----------|
 | 按键 | GPIO14 | 仅 `CONFIG_VENDOR_DEMO` 参与编译;且 [`main.c`](../main/main.c) 中初始化当前被 `#if 0` 关闭 |
-| LCD | NV3002B/NV3022B,SCLK=GPIO1,MOSI=GPIO0,CS=GPIO38,DC=GPIO2,RST=GPIO42,BL=GPIO41,POWER=GPIO40 | 仅 `CONFIG_JOYINSIDE_LCD_NV3002B_ENABLE=y`(目前只有 `configs/sdkconfig.demo` 打开) |
+| LCD | NV3002B/NV3022B,SCLK=GPIO1,MOSI=GPIO0,CS=GPIO38,DC=GPIO2,RST=GPIO42,BL=GPIO41,POWER=GPIO40 | 仅 `CONFIG_JOYINSIDE_LCD_NV3002B_ENABLE=y`(目前只有 `configs/sdkconfig.vendor.demo` 打开) |
 | 电池监测 | - | `components/battery` 的实现体当前被 `#if 0` 屏蔽,尚未启用 |
 
 > **strapping 引脚提示**:GPIO0、GPIO45、GPIO46 是 ESP32-S3 的 strapping 引脚,本工程将 GPIO45 用作 I2S WS、GPIO0 用作 LCD MOSI(demo),硬件上电时的电平需评估,避免影响启动与 VDD_SPI 电压选择。
 
 ### 软件依赖与配置文件
 
-- **`sdkconfig` **必须从 `configs/` 复制一份后再编译,否则 PSRAM、分区表、唤醒词等关键配置都会退回 IDF 默认值。
+- **`sdkconfig` 由配置文件自动生成**:根目录 [`CMakeLists.txt`](../CMakeLists.txt) 通过 `SDKCONFIG_DEFAULTS` 把 `sdkconfig.defaults` 与 `sdkconfig.vendor` 合并生成 `sdkconfig`。切换厂商时,把 `configs/sdkconfig.vendor.<厂商>` 复制为根目录 `sdkconfig.vendor`,删除旧 `sdkconfig` 后重新编译。
 - `managed_components/` 与 `dependencies.lock` 已被 `.gitignore` 忽略,**首次编译需联网**由 IDF Component Manager 从组件仓库拉取;仅 `espressif__esp-sr` 与 `jason-mao__av_processor` 两个组件随仓库提交。
 - 分区表固定为 [`partitions.csv`](../partitions.csv),按 16MB Flash 布局:
 
@@ -94,7 +94,7 @@ idf.py --version          # 应输出 ESP-IDF v5.5.x
 python --version          # 应为 Python 3.9 及以上
 git --version
 
-# 确认配置中的目标芯片、Flash 与 PSRAM 是否符合硬件
+# 首次编译生成 sdkconfig 后,确认配置中的目标芯片、Flash 与 PSRAM 是否符合硬件
 grep -E "CONFIG_IDF_TARGET=|CONFIG_ESPTOOLPY_FLASHSIZE=|CONFIG_SPIRAM_MODE_OCT" sdkconfig
 ```
 
@@ -108,59 +108,71 @@ grep -E "CONFIG_IDF_TARGET=|CONFIG_ESPTOOLPY_FLASHSIZE=|CONFIG_SPIRAM_MODE_OCT" 
 source $IDF_PATH/export.sh
 ```
 
-### 2. 选择目标芯片
+### 2. 应用厂商覆盖配置(选择厂商时)
 
-```bash
-idf.py set-target esp32s3
+工程根目录的 [`CMakeLists.txt`](../CMakeLists.txt) 通过 `SDKCONFIG_DEFAULTS` 把公共默认配置和厂商覆盖配置合并生成 `sdkconfig`:
+
+```cmake
+set(SDKCONFIG_DEFAULTS
+    "${CMAKE_SOURCE_DIR}/sdkconfig.defaults"
+    "${CMAKE_SOURCE_DIR}/sdkconfig.vendor"
+)
 ```
 
-### 3. 选择厂商配置(必需)
-
-从 `configs/` 复制一份到工程根目录。各配置文件名即厂商标识:
+`configs/` 下不再保存完整 `sdkconfig`,而是只保存厂商差异项的 `sdkconfig.vendor.<厂商>`。构建某个厂商时,把它复制为根目录 `sdkconfig.vendor`:
 
 ```bash
-# 使用默认配置(唤醒词"你好,东东")
-cp configs/sdkconfig.default sdkconfig
+# 使用默认厂商(唤醒词"你好,东东")
+cp configs/sdkconfig.vendor.default sdkconfig.vendor
 
-# 或使用指定厂商配置,例如好太太
-cp configs/sdkconfig.haotaitai sdkconfig
+# 或指定厂商,例如好太太
+cp configs/sdkconfig.vendor.haotaitai sdkconfig.vendor
+
+# 删除旧 sdkconfig,确保按 sdkconfig.defaults + sdkconfig.vendor 重新生成
+rm -f sdkconfig sdkconfig.old
 ```
 
-`configs/` 下可选的配置文件如下:
+`configs/` 下可选的 16 套厂商覆盖配置如下(文件名 `sdkconfig.vendor.` 之后的部分即厂商标识):
 
-| 配置文件 | 厂商 | 产品 |
-|----------|------|------|
-| `sdkconfig.default` | 默认配置 | 唤醒词"你好,东东" |
-| `sdkconfig.haotaitai` | 好太太 | 唤醒词"小好小好" |
-| `sdkconfig.tongshijie` | 童视界 | 唤醒词"小童小童" |
-| `sdkconfig.meiling` | 美菱 | 唤醒词"你好,东东" |
-| `sdkconfig.xiangshan` | 香山 | 对话超时改为 2 分钟 |
-| `sdkconfig.ailishite` | 艾力斯特 | 唤醒词"你好,东东" |
-| `sdkconfig.zhihuashi` | 芝华仕 | 唤醒词"你好,东东" |
-| `sdkconfig.huida.toilet` | 惠达(马桶) | 语音资源用 `voice/40309` |
-| `sdkconfig.huida.showerhead` | 惠达(花洒) | 语音资源用 `voice/default` |
-| `sdkconfig.huipu.desklamp` | 惠普(台灯) | 唤醒词"你好,东东" |
-| `sdkconfig.leshi.floorlamp` | 乐视(落地灯) | 唤醒词"你好,东东" |
-| `sdkconfig.mulinsen.tracksocket` | 木林森(轨道插座) | 唤醒词"你好,东东" |
-| `sdkconfig.demo` | Demo 板 | 参与编译按键驱动,并开启 NV3002B LCD |
+| 配置文件 | 厂商 | 产品 | 说明 |
+|----------|------|------|------|
+| `sdkconfig.vendor.default` | 默认配置 | — | 唤醒词"你好,东东" |
+| `sdkconfig.vendor.haotaitai` | 好太太 | — | 唤醒词"小好小好" |
+| `sdkconfig.vendor.tongshijie` | 童视界 | — | 唤醒词"小童小童" |
+| `sdkconfig.vendor.meiling` | 美菱 | — | 唤醒词"你好,东东" |
+| `sdkconfig.vendor.xiangshan` | 香山 | — | 对话超时改为 2 分钟 |
+| `sdkconfig.vendor.ailishite` | 艾力斯特 | — | 唤醒词"你好,东东" |
+| `sdkconfig.vendor.zhihuashi` | 芝华仕 | — | 唤醒词"你好,东东" |
+| `sdkconfig.vendor.huida.toilet` | 惠达 | 马桶 | 语音资源用 `voice/40309` |
+| `sdkconfig.vendor.huida.showerhead` | 惠达 | 花洒 | 语音资源用 `voice/default` |
+| `sdkconfig.vendor.huipu.desklamp` | 惠浦 | 台灯 | 唤醒词"你好,东东" |
+| `sdkconfig.vendor.leshi.floorlamp` | 乐视 | 落地灯 | 唤醒词"你好,东东" |
+| `sdkconfig.vendor.mulinsen.tracksocket` | 木林森 | 轨道插座 | 唤醒词"你好,东东" |
+| `sdkconfig.vendor.docox.mirror` | DOCOX | 化妆镜 | 双唤醒词"魔镜魔镜"/"你好,东东" |
+| `sdkconfig.vendor.lufu.mattress` | Lufu | 床垫 | 语音资源用 `voice/40309` |
+| `sdkconfig.vendor.tiankang.mattress` | Tiankang | 床垫 | 语音资源用 `voice/default` |
+| `sdkconfig.vendor.demo` | Demo 板 | — | 参与编译按键驱动,并开启 NV3002B LCD |
 
-> **顺序提示**:`idf.py set-target` 会重新生成 `sdkconfig`(旧文件被重命名为 `sdkconfig.old`),因此请先执行 set-target,再复制厂商配置。切换厂商配置后建议先 `idf.py fullclean` 再编译。
+> **重要**:只替换 `sdkconfig.vendor` 而不删除 `sdkconfig` 时,ESP-IDF 会继续使用旧 `sdkconfig`,厂商配置不会生效。目标芯片已在 `sdkconfig.defaults` 中指定为 `esp32s3`,正常不需要再执行 `idf.py set-target`;首次或切换厂商后建议 `idf.py fullclean`。
 
-### 4.自定义配置说明
+### 3. 自定义配置说明
 
-可在[`Kconfig.projbuild`](../main/Kconfig.projbuild)中增加自定义功能配置，并在sdkconfig中配置
+可在 [`Kconfig.projbuild`](../main/Kconfig.projbuild) 中增加自定义功能配置,并在 `sdkconfig.defaults`(公共默认)或 `configs/sdkconfig.vendor.<厂商>`(厂商差异)中配置。
 
 已创建的配置项如下:
 | 配置项 | 说明 |
 |-------|------|
-| CONFIG_JOYINSIDE_UART_BAUDRATE | 选择厂商音频曲线配置并选择唤醒词 |
+| CONFIG_VENDOR_*（VENDOR_CHOICE） | 选择厂商品牌（联动唤醒词模型与默认语音资源） |
 | CONFIG_VOICE_PATH | 打包提示音文件地址 |
 | CONFIG_JOYINSIDE_LCD_NV3002B_ENABLE | lcd使能 |
 | CONFIG_JOYINSIDE_UART_BAUDRATE | 设置MCU通讯默认波特率 |
 
-### 4. 编译
+### 4. 生成配置并编译
 
 ```bash
+# 首次或切换厂商后建议先清理，再由 defaults + vendor 生成 sdkconfig
+idf.py fullclean
+idf.py reconfigure
 idf.py build
 ```
 
@@ -185,7 +197,7 @@ idf.py -p COM10 flash monitor   # 烧录后直接进入监控
 
 ### 批量构建
 
-使用 `build_all.sh` 一次性编译所有厂商配置:每次编译前切换 `sdkconfig`、编译结束后恢复原始配置,产物输出到 `images/{版本号}/{厂商}/`,并自动打包为 `jd-iot-s3_{版本号}_{厂商}.zip`。
+使用 `build_all.sh` 一次性编译所有厂商配置:脚本逐个把 `configs/sdkconfig.vendor.*` 复制为根目录 `sdkconfig.vendor`,删除旧 `sdkconfig` 后由 `sdkconfig.defaults + sdkconfig.vendor` 生成新配置,再编译、合并并打包;脚本结束(含异常退出)时恢复原始 `sdkconfig.vendor` / `sdkconfig`。产物输出到 `images/{版本号}/{厂商}/`,并自动打包为 `jd-iot-s3_{版本号}_{厂商}.zip`。
 
 ```bash
 ./build_all.sh
@@ -217,7 +229,7 @@ joyinside-esp32s3/
 │   ├── nimble_app/          # BLE(NimBLE)
 │   ├── joyinside_ota/       # OTA 升级
 │   └── xcp_client/          # 设备配置协议客户端
-├── configs/                 # 多厂商 sdkconfig
+├── configs/                 # 厂商覆盖配置(sdkconfig.vendor.*)
 ├── voice/                   # 语音资源文件
 └── docs/                    # 文档
 ```
@@ -604,7 +616,7 @@ joyinside_kv_del(JOYINSIDE_KV_SSID);
 
 ## 多厂商定制
 
-通过 `configs/` 目录的 sdkconfig 与 `main/` 中的 `#ifdef CONFIG_VENDOR_XXX` 条件编译实现厂商差异化。
+通过 `sdkconfig.defaults` 与 `configs/sdkconfig.vendor.*` 合并生成的 `sdkconfig`,结合 `main/` 中的 `#ifdef CONFIG_VENDOR_XXX` 条件编译实现厂商差异化。
 
 ```c
 #ifdef CONFIG_VENDOR_MEILING

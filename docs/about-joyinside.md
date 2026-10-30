@@ -134,12 +134,14 @@ joyinside-esp32s3/
 │   ├── wifi_manager/         # Wi-Fi 管理
 │   ├── xcp_client/         # XIoT 接入连接协议
 │   └── xmodem/             # XModem 文件传输协议
-├── configs/                 # 多厂商 SDK 配置
-│   ├── sdkconfig.default    # 默认配置
-│   ├── sdkconfig.haotaitai # 好太太配置
-│   ├── sdkconfig.meiling   # 美菱配置
-│   ├── sdkconfig.tongshijie # 童视界配置
-│   └── sdkconfig.xiangshan # 香山配置
+├── configs/                 # 厂商覆盖配置（sdkconfig.vendor.*）
+│   ├── sdkconfig.vendor.default     # 默认厂商
+│   ├── sdkconfig.vendor.haotaitai   # 好太太配置
+│   ├── sdkconfig.vendor.meiling     # 美菱配置
+│   ├── sdkconfig.vendor.tongshijie  # 童视界配置
+│   └── sdkconfig.vendor.xiangshan   # 香山配置
+├── sdkconfig.defaults       # 公共默认配置
+├── sdkconfig.vendor         # 当前厂商覆盖配置（构建时替换）
 ├── managed_components/       # IDF 包管理器依赖
 ├── image/                  # 基础固件镜像
 ├── images/                 # 构建输出（按版本号组织）
@@ -155,7 +157,7 @@ joyinside-esp32s3/
 
 ### 1. 多厂商定制支持
 
-通过 `configs/` 目录下的多套 `sdkconfig` 文件，支持为不同厂商编译定制化固件：
+通过根目录 `sdkconfig.defaults` 与 `configs/` 下的 `sdkconfig.vendor.*` 厂商覆盖配置合并生成 `sdkconfig`，支持为不同厂商编译定制化固件：
 - 好太太（HaoTaitai）
 - 美菱（MeiLing）
 - 童视界（TongShiJie）
@@ -243,21 +245,27 @@ joyinside-esp32s3/
 # 1. 设置 ESP-IDF 环境
 source $IDF_PATH/export.sh
 
-# 2. 选择目标芯片
-idf.py set-target esp32s3
+# 2. 应用厂商覆盖配置（示例为好太太；不带厂商定制时改用 configs/sdkconfig.vendor.default）
+cp configs/sdkconfig.vendor.haotaitai sdkconfig.vendor
 
-# 3. 选择配置（如使用默认配置）
-# 或指定厂商配置：cp configs/sdkconfig.haotaitai sdkconfig
+# 3. 删除旧 sdkconfig，强制按 sdkconfig.defaults + sdkconfig.vendor 重新生成
+rm -f sdkconfig sdkconfig.old
 
-# 4. 编译
+# 4. 清理并生成新配置（切换厂商后建议先 fullclean）
+idf.py fullclean
+idf.py reconfigure
+
+# 5. 编译
 idf.py build
 
-# 5. 烧录
+# 6. 烧录
 idf.py flash
 
-# 6. 监控输出
+# 7. 监控输出
 idf.py monitor
 ```
+
+> 目标芯片已在 `sdkconfig.defaults` 中指定为 `esp32s3`，通常不需要再执行 `idf.py set-target`。只替换 `sdkconfig.vendor` 而不删除 `sdkconfig` 时，新厂商配置不会生效。
 
 ### 批量构建
 
@@ -267,7 +275,7 @@ idf.py monitor
 ./build_all.sh
 ```
 
-构建输出位于 `images/{版本号}/` 目录下。
+构建输出位于 `images/{版本号}/{厂商}/` 目录下，并自动打包为 `jd-iot-s3_{版本号}_{厂商}.zip`。
 
 ---
 
@@ -300,7 +308,7 @@ idf.py monitor
 ### 版本选择建议
 
 - **生产环境**：使用最新稳定版本
-- **开发测试**：使用对应厂商的 sdkconfig 配置
+- **开发测试**：使用对应厂商的 `configs/sdkconfig.vendor.*` 覆盖配置
 - **功能尝鲜**：关注 `change.md` 中的最新更新
 
 ---

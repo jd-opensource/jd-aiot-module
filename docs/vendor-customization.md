@@ -1,28 +1,31 @@
 # 多厂商定制
 
-本工程通过 `configs/` 目录下的多套 `sdkconfig` 与 `main/` 中的 `#ifdef CONFIG_VENDOR_XXX` 条件编译实现厂商差异化。本文说明各厂商配置的差异、定制点的代码位置，以及新增厂商的步骤。
+本工程通过 `sdkconfig.defaults`（公共默认配置）与 `configs/sdkconfig.vendor.*`（厂商覆盖配置）合并生成 `sdkconfig`，再结合 `main/` 中的 `#ifdef CONFIG_VENDOR_XXX` 条件编译实现厂商差异化。本文说明各厂商配置的差异、定制点的代码位置，以及新增厂商的步骤。
 
 ---
 
 ## 1. 厂商配置一览
 
-`configs/` 下共 13 套配置，文件名即厂商标识：
+`configs/` 下共 16 套厂商覆盖配置，文件名格式为 `sdkconfig.vendor.<厂商标识>`，`sdkconfig.vendor.` 之后的部分即厂商标识：
 
 | 配置文件 | 厂商 | 产品 | 唤醒词 | 语音资源 |
 |----------|------|------|--------|----------|
-| `sdkconfig.default` | 默认 | — | 你好，东东 | `voice/default` |
-| `sdkconfig.haotaitai` | 好太太 | — | 好太太 / 小好小好 | `voice/haotaitai` |
-| `sdkconfig.tongshijie` | 童视界 | — | 小童小童 | `voice/tongshijie` |
-| `sdkconfig.meiling` | 美菱 | — | 你好，东东 | `voice/meiling` |
-| `sdkconfig.xiangshan` | 香山 | — | 你好，东东 | `voice/default` |
-| `sdkconfig.ailishite` | 艾力斯特 | — | 你好，东东 | `voice/default` |
-| `sdkconfig.zhihuashi` | 芝华仕 | — | 你好，东东 | `voice/default` |
-| `sdkconfig.huida.toilet` | 惠达 | 马桶 | 你好，东东 | `voice/40309` |
-| `sdkconfig.huida.showerhead` | 惠达 | 花洒 | 你好，东东 | `voice/default` |
-| `sdkconfig.huipu.desklamp` | 惠浦 | 台灯 | 你好，东东 | `voice/default` |
-| `sdkconfig.leshi.floorlamp` | 乐视 | 落地灯 | 你好，东东 | `voice/default` |
-| `sdkconfig.mulinsen.tracksocket` | 木林森 | 轨道插座 | 你好，东东 | `voice/default` |
-| `sdkconfig.demo` | Demo 板 | — | 你好，东东 | `voice/demo` |
+| `sdkconfig.vendor.default` | 默认 | — | 你好，东东 | `voice/default` |
+| `sdkconfig.vendor.haotaitai` | 好太太 | — | 好太太 / 小好小好 | `voice/haotaitai` |
+| `sdkconfig.vendor.tongshijie` | 童视界 | — | 小童小童 | `voice/tongshijie` |
+| `sdkconfig.vendor.meiling` | 美菱 | — | 你好，东东 | `voice/meiling` |
+| `sdkconfig.vendor.xiangshan` | 香山 | — | 你好，东东 | `voice/default` |
+| `sdkconfig.vendor.ailishite` | 艾力斯特 | — | 你好，东东 | `voice/default` |
+| `sdkconfig.vendor.zhihuashi` | 芝华仕 | — | 你好，东东 | `voice/default` |
+| `sdkconfig.vendor.huida.toilet` | 惠达 | 马桶 | 你好，东东 | `voice/40309` |
+| `sdkconfig.vendor.huida.showerhead` | 惠达 | 花洒 | 你好，东东 | `voice/default` |
+| `sdkconfig.vendor.huipu.desklamp` | 惠浦 | 台灯 | 你好，东东 | `voice/default` |
+| `sdkconfig.vendor.leshi.floorlamp` | 乐视 | 落地灯 | 你好，东东 | `voice/default` |
+| `sdkconfig.vendor.mulinsen.tracksocket` | 木林森 | 轨道插座 | 你好，东东 | `voice/default` |
+| `sdkconfig.vendor.docox.mirror` | DOCOX | 化妆镜 | 魔镜魔镜 / 你好，东东 | `voice/default` |
+| `sdkconfig.vendor.lufu.mattress` | Lufu | 床垫 | 你好，东东 | `voice/40309` |
+| `sdkconfig.vendor.tiankang.mattress` | Tiankang | 床垫 | 你好，东东 | `voice/default` |
+| `sdkconfig.vendor.demo` | Demo 板 | — | 你好，东东 | `voice/demo` |
 
 各配置的 `CONFIG_VENDOR_*` 与 `CONFIG_VOICE_PATH` 对应关系由 [`main/Kconfig.projbuild`](../main/Kconfig.projbuild) 定义。
 
@@ -36,6 +39,9 @@
 | `meiling` | `voice/meiling` | — | 关 | 独立音量曲线；启动时校验 `voice_exit_0.wav` |
 | `xiangshan` | `voice/default` | — | 关 | 对话超时延长至 **2 分钟** |
 | `demo` | `voice/demo` | **开** | 关 | 编译按键驱动；跳过全量属性通知 |
+| `docox.mirror` | `voice/default` | — | 关 | 双唤醒词（魔镜魔镜 / 你好，东东） |
+| `lufu.mattress` | `voice/40309` | — | 关 | 床垫品类；语音资源同惠达马桶 |
+| `tiankang.mattress` | `voice/default` | — | 关 | 床垫品类 |
 | 其余 | `voice/default` | — | 关 | 各自音量曲线 / RMS 阈值 |
 
 ---
@@ -60,6 +66,8 @@ config VENDOR_HAOTAITAI
 | `SR_WN_WN9_NIHAODONGDONG_TTS2` | 你好，东东 |
 | `SR_WN_WN9L_XIAO3TONG2XIAO3TONG2` | 小童小童 |
 | `SR_WN_WN9L_XIAO3HAO3XIAO3HAO3V1` | 小好小好 |
+| `SR_WN_WN10_MO2JING4MO2JING4` | 魔镜魔镜 |
+| `SR_WN_WN10_NI3HAO3DONG1DONG1` | 你好，东东 |
 
 选中的模型在编译时打包为 `srmodels.bin`，烧录到 `model` 分区。
 
@@ -171,22 +179,23 @@ cp -r voice/default voice/example
 
 > 语音资源随仓库提交（`voice/` 未被 `.gitignore` 忽略），新增目录需一并提交。
 
-### 3.3 生成配置基线
+### 3.3 生成厂商覆盖配置
 
-复制默认配置并改厂商选项：
+新流程下 `configs/` 只保存厂商差异项，公共默认项来自根目录 `sdkconfig.defaults`。复制默认厂商覆盖文件作为模板：
 
 ```bash
-cp configs/sdkconfig.default configs/sdkconfig.example
+cp configs/sdkconfig.vendor.default configs/sdkconfig.vendor.example
 ```
 
-然后在 `configs/sdkconfig.example` 中：
+然后在 `configs/sdkconfig.vendor.example` 中只保留/修改与默认配置不同的项：
 
 ```text
-CONFIG_VENDOR_DEFAULT=n
+# CONFIG_VENDOR_DEFAULT is not set
 CONFIG_VENDOR_EXAMPLE=y
 CONFIG_VOICE_PATH="voice/example"
-CONFIG_SR_WN_WN9_NIHAODONGDONG_TTS2=y
 ```
+
+> `VENDOR_EXAMPLE` 在 Kconfig 中 `select` 的唤醒词模型会自动生效，无需在覆盖文件中重复写 `CONFIG_SR_WN_*`。只有需要覆盖默认值的选项才写进该文件。
 
 ### 3.4 按需添加差异化代码
 
@@ -203,11 +212,20 @@ CONFIG_SR_WN_WN9_NIHAODONGDONG_TTS2=y
 ### 3.5 验证
 
 ```bash
-cp configs/sdkconfig.example sdkconfig
-idf.py fullclean && idf.py build
+cp configs/sdkconfig.vendor.example sdkconfig.vendor
+rm -f sdkconfig sdkconfig.old
+idf.py fullclean
+idf.py reconfigure
+idf.py build
 ```
 
-确认：
+确认生成的 `sdkconfig` 中已包含：
+
+```bash
+grep -E "CONFIG_VENDOR_EXAMPLE=y|CONFIG_VOICE_PATH=" sdkconfig
+```
+
+编译通过后确认：
 
 - [ ] 编译无警告/错误
 - [ ] 启动日志中的唤醒词模型加载正常
@@ -219,7 +237,7 @@ idf.py fullclean && idf.py build
 
 ## 4. 批量构建
 
-[`build_all.sh`](../build_all.sh) 会遍历 `configs/` 下所有配置逐个编译打包：
+[`build_all.sh`](../build_all.sh) 会遍历 `configs/sdkconfig.vendor.*`，逐个生成 `sdkconfig` 并编译打包：
 
 ```bash
 ./build_all.sh
@@ -227,14 +245,15 @@ idf.py fullclean && idf.py build
 
 脚本行为：
 
-1. 备份当前 `sdkconfig`
-2. 逐个复制 `configs/sdkconfig.*` 覆盖 `sdkconfig`
-3. `idf.py clean` + `idf.py build`
-4. 调用 `merge_all.sh` 生成合并固件
-5. 打包为 `images/{版本号}/{厂商}/jd-iot-s3_{版本号}_{厂商}.zip`
-6. 恢复原始 `sdkconfig`
+1. 备份当前根目录的 `sdkconfig.vendor` 与 `sdkconfig`
+2. 逐个把 `configs/sdkconfig.vendor.*` 复制为根目录 `sdkconfig.vendor`
+3. 删除 `sdkconfig` / `sdkconfig.old`，存在 `build/` 时执行 `idf.py fullclean`，再执行 `idf.py reconfigure`，由 `sdkconfig.defaults + sdkconfig.vendor` 生成新的 `sdkconfig`
+4. `idf.py build` 编译
+5. 调用 `merge_all.sh` 生成合并固件
+6. 打包为 `images/{版本号}/{厂商}/jd-iot-s3_{版本号}_{厂商}.zip`
+7. 脚本退出时（含异常中断）恢复原始 `sdkconfig.vendor` / `sdkconfig`
 
-> 脚本依赖 bash（Windows 下用 Git Bash），并需要 `zip`、`dd`、`tr` 等命令。新增厂商配置后会被自动纳入构建，无需修改脚本。
+> 脚本依赖 bash（Windows 下用 Git Bash），并需要 `zip`、`dd`、`tr` 等命令。新增 `configs/sdkconfig.vendor.*` 后会被自动纳入构建，无需修改脚本；含多个点的厂商名在产物目录和 ZIP 名中会把 `.` 替换为 `_`。
 
 产物与分区偏移详见 [构建与发布](build-and-release.md)。
 
