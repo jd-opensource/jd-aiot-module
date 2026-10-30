@@ -724,7 +724,7 @@ void service_mic_change(int prop_count, int piids[])
 
     char ids[XIOT_CLOUD_MSG_ID_STRING_SIZE] = {0};
     xcp_client_get_packet_id(get_xcp_client_ctx(), ids);
-    cJSON *prop_notify = xiot_property_notify_message_create(ids, infos, vals, count);
+    cJSON *prop_notify = xiot_property_change_message_create(ids, infos, vals, count);
     xcp_client_send(get_xcp_client_ctx(), prop_notify);
     for (int i = 0; i < count; i++) {
         cloud_property_val_release(vals + i);
