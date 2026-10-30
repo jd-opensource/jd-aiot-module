@@ -931,7 +931,10 @@ static void read_init_info()
 
     volume_map_params_t vm_p = {0x00};
     if (get_info_by_key(JOYINSIDE_KV_DEV_VOLUME_MAPS, (char *)&vm_p, sizeof(vm_p)) == JOYINSIDE_OK) {
+        joyinside_log_debug(">>>>>>>>>>>set the vol map.");
         board_output_set_volume_map(&vm_p);
+    } else {
+        joyinside_log_debug(">>>>>>>>>>>use the default map.");
     }
 
     int log_level = JOYINSIDE_LOG_LEVEL_INFO;
@@ -1002,6 +1005,8 @@ void app_main(void)
     uart_handler();
 
     joyinside_timer_init();
+
+    board_init();
     
     read_init_info();
 
@@ -1010,7 +1015,7 @@ void app_main(void)
 #endif
 
     joyinside_log_info("Module run mode: %d", _global->run_mode);
-    board_init();
+    
 
     board_enable_input(audio_enable_get()?_global->mic_enable:false);
     board_enable_output(false);
