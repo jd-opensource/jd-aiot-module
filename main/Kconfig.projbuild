@@ -67,9 +67,14 @@ choice VENDOR_CHOICE
 	config VENDOR_DOCOX_COSMETIC_MIRROR
 		bool "docox vendor, product cosmetic mirror, wakeup word is mojingmojing"
 		select SR_WN_WN10_MO2JING4MO2JING4
+		select SR_WN_WN10_NI3HAO3DONG1DONG1
 	
 	config VENDOR_LUFU_MATTRESS
 		bool "docox lufu , product mattress, wakeup word is nihaodongdong."
+		select SR_WN_WN9_NIHAODONGDONG_TTS2
+	
+	config VENDOR_TIANKANG_MATTRESS
+		bool "docox tiankang , product mattress, wakeup word is nihaodongdong."
 		select SR_WN_WN9_NIHAODONGDONG_TTS2
 
 endchoice
@@ -82,6 +87,7 @@ config VOICE_PATH
 	default "voice/demo" if  VENDOR_DEMO
 	default "voice/40309" if  VENDOR_HUIDA_TOILET
 	default "voice/40309" if  VENDOR_LUFU_MATTRESS
+	default "voice/40619" if  VENDOR_TIANKANG_MATTRESS
 	default "voice/default"
 	help
 	  "Set the voice partition path."
