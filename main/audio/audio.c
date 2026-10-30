@@ -35,6 +35,10 @@
 #include "joyinside_global.h"
 
 #include "mp3_stream.h"
+#if CONFIG_TD_ENABLE_DEBUG_LOG
+#include "lat_probe.h"
+#include "esp_timer.h"
+#endif
 
 #undef USE_AUDIO_AUTO_SPEED
 //#define USE_AUDIO_AUTO_SPEED 1
@@ -235,6 +239,7 @@ static esp_err_t pcm_output_cb(void *ctx, const void *data, size_t size,
 }
 
 #define JOYINSIDE_WAKEUP_EVENT 0x10000
+
 static void wakeup_det_result_cb(bool need_wakeup)
 {
     joyinside_log_info("wakeup result:%d\n", need_wakeup);
@@ -259,6 +264,13 @@ static void audio_recorder_event_cb(audio_recorder_handle_t recorder, void *even
     switch (afe_event->type) {
         case ESP_GMF_AFE_EVT_WAKEUP_START: {
             joyinside_log_info("AFE event: WAKEUP_START");
+#if CONFIG_TD_ENABLE_DEBUG_LOG
+            /* 轮次起点（冷启动：唤醒词触发） */
+            lat_turn_begin();
+            /* W 的起点：必须紧随 lat_turn_begin()，且早于下方任何
+             * chat_capture_set(true)，否则开麦边沿取不到唤醒锚点 */
+            lat_mark_wakeup();
+#endif
             if (voice_wakeup_get()) {
                 if (voice_wakeup_nearby_get()) {
                     if (wifi_manager_is_connected()) {
@@ -281,9 +293,23 @@ static void audio_recorder_event_cb(audio_recorder_handle_t recorder, void *even
             break;
         case ESP_GMF_AFE_EVT_VAD_START:
             joyinside_log_info("AFE event: VAD_START");
+#if CONFIG_TD_ENABLE_DEBUG_LOG
+            /* 轮次起点（连续对话：无二次唤醒词）。
+             * 门控：仅在处于采集态且未在播放提示音时开轮，避免被
+             * TTS/提示音经 AEC 残留触发的 VAD 开出假轮次。 */
+            if (chat_capture_get() && !app_audio_promppt_playing_get()) {
+                lat_turn_begin();
+            }
+#endif
             break;
         case ESP_GMF_AFE_EVT_VAD_END:
             joyinside_log_info("AFE event: VAD_END");
+#if CONFIG_TD_ENABLE_DEBUG_LOG
+            /* X 的起点：本地判定用户闭嘴 */
+            if (chat_capture_get()) {
+                lat_mark_vad_end();
+            }
+#endif
             break;
         case ESP_GMF_AFE_EVT_VCMD_DECT_TIMEOUT:
             joyinside_log_info("AFE event: VCMD_TIMEOUT");
@@ -315,7 +341,25 @@ static void recorder_drain_task(void *arg)
         int len = audio_recorder_read_data(_g_audio->recorder, audio_data, DRAIN_BUF_SIZE);   //60ms/1frame
         if (len > 0) {
             if (joyinside_cloud_is_connected() && chat_capture_get()) {
+#if CONFIG_TD_ENABLE_DEBUG_LOG
+                int64_t t0 = esp_timer_get_time();
+#endif
                 if (joyinside_ws_write_bin(audio_data, len) == JOYINSIDE_OK) {
+#if CONFIG_TD_ENABLE_DEBUG_LOG                    
+                    /* 写入耗时异常 → TCP 发送缓冲已积压（bufferbloat），
+                     * 该轮测出的 X 偏大，不可归入云端账 */
+                    int64_t cost = esp_timer_get_time() - t0;
+                    if (cost > 60000) {
+                        /* 带轮次号, 便于脚本侧把阻塞归到具体某一轮 */
+                        uint32_t _lat_turn = lat_get_turn_id();
+                        if (_lat_turn != 0) {
+                            joyinside_log_warn("[LAT] t%u SEND_SLOW cost=%dms",
+                                               (unsigned)_lat_turn, (int)(cost / 1000));
+                        } else {
+                            joyinside_log_warn("[LAT] SEND_SLOW cost=%dms", (int)(cost / 1000));
+                        }
+                    }
+#endif
                     udp_sender_send(audio_data, len);
                     if ((++send_count % 100) == 0) {
                         joyinside_log_debug("recorder send cloud=%" PRIu32 " last_bytes=%d", read_count, len);
@@ -465,7 +509,32 @@ int audio_init(int run_level)
                                         AV_PROCESSOR_AFE_FLAG_AEC_ENABLE |
                                         AV_PROCESSOR_AFE_FLAG_AI_MODE_WAKEUP |
                                         AV_PROCESSOR_AFE_FLAG_NS_ENABLE |
+#if CONFIG_TD_ENABLE_DEBUG_LOG
+                                        /* VAD 仅为延迟探针服务。注意：开启后 esp-sr 会在
+                                         * AFE 内额外实例化 WebRTC VAD，AFE_MODE_HIGH_PERF
+                                         * 下其工作内存落在内部 DRAM，与 BLE controller
+                                         * 争抢同一块池 —— 内部余量紧张时须关闭本宏。 */
+                                        AV_PROCESSOR_AFE_FLAG_VAD_ENABLE |
+#endif
                                         AV_PROCESSOR_AFE_FLAG_AGC_ENABLE;
+#if CONFIG_TD_ENABLE_DEBUG_LOG
+        /* VAD 参数：仅用于产生 VAD_START/VAD_END 事件做延迟探针。
+         * AFE 的 VAD 只在唤醒窗口内启用（见 esp_gmf_afe.c 状态机），
+         * 且不参与音频数据的取舍 —— 上行仍由 chat_capture_get() 全权控制，
+         * 不会丢帧、不会截断送往云端的音频流。
+         * vad_min_noise_ms 从组件默认的 1000ms 调到 300ms：
+         * 这是「判定闭嘴」前必须观察到的静音时长，直接等于 VAD_END 的滞后量，
+         * 越小则 X 的起点越贴近真实闭嘴点。*/
+        rcfg.afe_config.mode.afe.vad_mode = 4;           /* 1-4，越大对人声越灵敏 */
+        rcfg.afe_config.mode.afe.vad_min_speech_ms = 64;
+        rcfg.afe_config.mode.afe.vad_min_noise_ms = 300;
+        /* VAD_END 后进入 WAIT_FOR_SLEEP，该时间内无人声则回 IDLE 并关掉 VAD。
+         * 默认 2000ms 偏短：用户中途停顿超过 2s 再接着说，后半句就不再有 VAD 事件，
+         * X 的起点会停在停顿处导致偏大。放宽到 8s。
+         * WAKEUP_END 在本工程仅打日志，放宽无业务副作用。*/
+        rcfg.afe_config.mode.afe.wakeup_end_time_ms = 8000;
+        rcfg.afe_config.mode.afe.wakeup_time_ms = 10000;
+#endif /* CONFIG_TD_ENABLE_DEBUG_LOG */
         rcfg.recorder_event_cb = audio_recorder_event_cb;
         rcfg.encoder_cfg.format = AV_PROCESSOR_FORMAT_ID_OPUS;
         rcfg.encoder_cfg.params.opus.bitrate = 16000;

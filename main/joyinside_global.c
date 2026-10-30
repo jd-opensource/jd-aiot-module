@@ -16,6 +16,8 @@
 
 #include "board.h"
 
+#include "lat_probe.h"
+
 joyinside_global_t *_global = NULL;
 
 bool chat_full_duplex_set(bool enable)
@@ -162,6 +164,12 @@ bool chat_capture_set(bool enable)
         return false;
     }
     joyinside_log_debug(">>>>mic caputre set: %s", enable?"true":"false");
+#if CONFIG_TD_ENABLE_DEBUG_LOG
+
+    if (enable && !_global->mic_capture) {
+        lat_mark_capture_open();
+    }
+#endif
     _global->mic_capture = enable;
     return true;
 }

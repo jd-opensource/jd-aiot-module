@@ -59,6 +59,10 @@
 #include "ringbuf.h"
 
 #include "board.h"
+#if CONFIG_TD_ENABLE_DEBUG_LOG
+#include "lat_probe.h"
+#include "esp_timer.h"
+#endif
 
 extern bool chat_status_get();
 extern void set_chat_exit_voice_num(int);
@@ -685,6 +689,12 @@ extern void protocol_write_asr_text(uint8_t *data, uint16_t len, void *user_data
  */
 static void d_asr_func(cJSON *content_obj)
 {
+#if CONFIG_TD_ENABLE_DEBUG_LOG
+    /* X 的终点：本条 JSON 已完整解析、刚进入本函数的时刻。
+     * 用局部量而非静态量 —— d_asr_func 仅在 cJSON 解析成功后被调用，
+     * 天然做到「一条 JSON 对应一个时刻」，不受 WS 粘包/分段影响。 */
+    uint32_t t_parse_ms = lat_now_ms();
+#endif
     //set_chat_timer(true);
     if (!content_obj) {
         joyinside_log_err("ASR not the content obj, drop this message.");
@@ -760,8 +770,13 @@ static void d_asr_func(cJSON *content_obj)
 
     protocol_write_asr_text((uint8_t *)text_obj->valuestring, strlen(text_obj->valuestring), NULL);
 
-    if (strncmp(textType_obj->valuestring, "IS_FINAL", strlen(textType_obj->valuestring)) == 0) {
+    if (strcmp(textType_obj->valuestring, "IS_FINAL") == 0) {
         joyinside_log_info("ASR IS_FINAL");
+
+#if CONFIG_TD_ENABLE_DEBUG_LOG
+        lat_mark_asr_final(t_parse_ms);
+#endif
+
         if (chat_status_get()) {
             //app_audio_asr_prompt();
             joyinside_set_event(JOYINSIDE_EVENT_AI_CLOUD_CHAT_ASR);
@@ -998,7 +1013,8 @@ static void cloud_recv_process(cJSON *root)
         joyinside_log_debug("code is't 200, it's: %d", code->valueint);
         goto audio_process_end;
     }
- 
+
+
     cJSON *content_type_obj = cJSON_GetObjectItem(root, "contentType");
     if (!content_type_obj || !cJSON_IsString(content_type_obj) || content_type_obj->valuestring == NULL) {
         joyinside_log_err("Not find contentType, dorp this message.");
@@ -1081,6 +1097,11 @@ static void joyinside_ws_data_process(esp_websocket_event_data_t *data)
         break;
     case WS_TRANSPORT_OPCODES_BINARY: //0x02: //bin frame
         {
+#if CONFIG_TD_ENABLE_DEBUG_LOG
+            /* Y 的终点：本轮首个 TTS binary 帧抵达。
+             * 取在 rb_write 之前 —— rb 满时的死等属下游播放节奏，不计入 Y。 */
+            lat_mark_tts_bin();
+#endif
             #if 0
             if (data->payload_len > WS_FRAME_MAX) {
                 joyinside_log_warn("The ws binary frame too large(%d > %d).", data->payload_len, WS_FRAME_MAX);

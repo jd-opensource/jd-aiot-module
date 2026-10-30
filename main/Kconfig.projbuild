@@ -112,6 +112,19 @@ menu "Joyinside UART"
 			"Set MCU Serial Port Baud rate of communication protocol"
 endmenu
 
+menu "Joyinside Debug"
+	config TD_ENABLE_DEBUG_LOG
+		bool "Enable time-delay debug probe (X/Y latency log)"
+		default y
+		help
+			Build the end-to-end latency probe (main/lat_probe.c) and the
+			measurement hooks scattered in audio.c / joyinside.c.
+			X = local AFE VAD_END -> cloud ASR IS_FINAL.
+			Y = cloud ASR IS_FINAL -> first TTS binary frame of the turn.
+			Disable it for production builds: all hooks collapse into no-ops
+			and the probe translation unit becomes empty.
+endmenu
+
 # Dependency solving stub: when checking for newer dependency versions, the
 # component manager runs an extra solve that ignores dependencies.lock. That
 # solve may probe esp_codec_dev 2.0.0-beta1, whose optional dependency

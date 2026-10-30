@@ -45,6 +45,7 @@ idf_component_register(
         "hardware/board.c"
         #"opus_encodec_decodec.c"
         "task_monitor.c"
+        "lat_probe.c"
         "audio/audio.c"
         "audio/udp_sender.c"
         "prox_wakeup/udp/prox_wakeup_udp.c"
