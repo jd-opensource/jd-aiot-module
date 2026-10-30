@@ -345,7 +345,11 @@ menu "Load Multiple Wake Words (WakeNet9 or WakeNet10)"
     default n
 
 	config SR_WN_WN10_MO2JING4MO2JING4
-	bool "魔镜魔镜（wn10_mo2jing4mo2jing4）"
+	bool "魔镜魔镜 (wn10_mo2jing4mo2jing4)"
+	default n
+
+    config SR_WN_WN10_NI3HAO3DONG1DONG1
+	bool "你好东东 (wn10_ni3hao3dong1dong1)"
 	default n
 
     config SR_WN_WN9_HIWALLE_TTS2
