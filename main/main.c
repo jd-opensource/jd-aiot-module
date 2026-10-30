@@ -79,11 +79,6 @@
 
 #include "esp_console.h"
 
-#define AIOT_PID 14776067
-
-
-
-#define AIOT_PID                14776067
 #define JOYINSIDE_WAKEUP_EVENT  0x10000
 
 void ntp_init();
@@ -352,7 +347,7 @@ static void sys_monitor_task(void *param)
         vTaskDelay(pdMS_TO_TICKS(10 * 1000));
         print_mem("monitor");
         //print_tasks_info();
-        print_socket_info();
+            print_socket_info();
     }
     vTaskDelete(NULL);
     return;
@@ -627,8 +622,8 @@ void prepare_init_task(void *p)
         }
         if (get_info_by_key(JOYINSIDE_KV_JOYINSIDE_BOTID, tmp, TMP_MAX_LEN) != JOYINSIDE_OK) {
             joyinside_log_err("Request botid error, do not request the botid, start to connect.");
-            //n_event = JOYINSIDE_EVENT_PROPARE_INIT;
-            //goto prepare_init_task_end;
+            n_event = JOYINSIDE_EVENT_AI_CLOUD_CONNECT_ERR;
+            goto prepare_init_task_end;
         }
     }
     #endif
@@ -702,7 +697,10 @@ static void xiot_cloud_connected(int event, void *params)
 {
     system_status_set(JOYINSIDE_SYSTEM_STATUES_CONFIGED_WIFIED_CLOUDED);
     protocol_req_notify_all();
-    //app_audio_play_prompt_wav("file://v/d/net_connect_success.wav");
+    // if (_global->fisrt) {
+    //     app_audio_play_prompt_wav("file://v/d/net_connect_success.wav");
+    //     _global->fisrt = 0;
+    // }
 }
 
 static void xiot_cloud_disconnected(int event, void *params)
