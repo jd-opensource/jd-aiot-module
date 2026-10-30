@@ -15,7 +15,21 @@ import time
 import uuid
 import wave
 
-import websocket
+_WEBSOCKET = None
+
+
+def _websocket():
+    """按需导入 websocket-client。
+
+    返回：
+        websocket 模块。它和依赖有几十毫秒的导入代价，只有真正开始录音（建立
+        WebSocket）时才需要，放在模块顶部会白白拖慢工具启动。
+    """
+    global _WEBSOCKET
+    if _WEBSOCKET is None:
+        import websocket as module
+        _WEBSOCKET = module
+    return _WEBSOCKET
 
 
 # 录音控制使用的AT命令字；响应命令字统一由请求命令字置最高位得到。
@@ -486,7 +500,7 @@ class AudioRecordController:
         url = f"ws://{host}:{port}/ws"
         self._emit("connection", state="connecting", text=url)
         # 变量说明：self._ws 表示当前 WebSocket 连接。
-        self._ws = websocket.create_connection(
+        self._ws = _websocket().create_connection(
             url,
             timeout=5,
             enable_multithread=True,
@@ -544,7 +558,7 @@ class AudioRecordController:
                 try:
                     # 变量说明：message 表示WebSocket 接收到的消息。
                     message = ws.recv()
-                except websocket.WebSocketTimeoutException:
+                except _websocket().WebSocketTimeoutException:
                     continue
                 # 异常变量说明：exc 表示当前捕获的异常对象。
                 except Exception as exc:

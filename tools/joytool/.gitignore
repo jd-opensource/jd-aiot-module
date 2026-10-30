@@ -4,6 +4,7 @@ logs/
 mp3/
 credentials.json
 factory_config.json
+settings.json
 dist/
 build/
 build_pyi/

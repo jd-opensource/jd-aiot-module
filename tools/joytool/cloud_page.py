@@ -22,11 +22,23 @@ from tkinter import ttk, messagebox
 
 import theme
 from joyinside import config as cfg_mod
-from joyinside.joyinside_client import JoyinsideClient
+from widgets import controls
+from widgets.scroll_frame import ScrollFrame
+from widgets.scrollbar import SlimScrollbar
+from widgets.splitter import HANDLE_SIZE, Splitter
 
-REFRESH_MS = 50
+REFRESH_MS = 50                 # 事件泵高频节拍：连云/合成/播书时用
+IDLE_REFRESH_MS = 200           # 事件泵空闲节拍：什么都没在跑时用
 LOG_MAX_LINES = 8000
 MAX_VIEW_LINES = 6000
+
+# 页面上下分栏：上面是控制区（凭证/对话/合成三张卡），下面是日志区。
+# 这个比例只是「首次布局前」的初值：分栏拿到真实高度后由 _on_split_configure 按控制区
+# 内容的实际请求高度重算（夹在 0.50~0.78），所以 DPI 放大或字号变化时不会把 TTS 按钮压到
+# 折叠线以下。日志区最小 140 像素，仍留得下标题加几行日志。
+PAGE_SPLIT_RATIO = 0.58
+CONTROLS_MIN_HEIGHT = 260       # 上部控制区最小高度（像素）
+LOG_MIN_HEIGHT = 140            # 下部日志区最小高度（像素）
 
 
 def _synth_output_path(out_dir, text):
@@ -299,6 +311,88 @@ JOYINSIDE_FIELDS = [
 ]
 
 
+class _SurfaceScroll(ScrollFrame):
+    """控制区滚动容器：底色用页面底色而不是卡片色，里面的卡片才浮得出来。
+
+    ScrollFrame 默认把容器、画布与内容区都刷成卡片色；控制区里放的是卡片，
+    同色会糊成一片，所以这里换成页面底色。另外把内容区拉到不小于可视高度，
+    窗口变高时卡片能吃掉多出来的空间，不会在下面留一块空档。
+    """
+
+    def __init__(self, parent):
+        """创建容器并把底色切到页面底色。
+
+        参数：
+            parent: 父容器。
+        返回：
+            无返回值。
+        """
+        super().__init__(parent)
+        self.on_theme()
+
+    def on_theme(self):
+        """把容器、画布与内容区刷成页面底色。
+
+        返回：
+            无返回值。内部控件名用 getattr 取，取不到时只刷外层容器。
+        """
+        theme.paint(self, bg="bg")
+        for name in ("_canvas", "body"):
+            widget = getattr(self, name, None)
+            if widget is not None:
+                theme.paint(widget, bg="bg")
+
+    def _on_canvas_configure(self, event):
+        """画布尺寸变化后把内容区拉满可视高度。
+
+        参数：
+            event: Configure 事件，提供新尺寸。
+        返回：
+            无返回值。
+        """
+        super()._on_canvas_configure(event)
+        self._stretch_body()
+
+    def _on_body_configure(self, event):
+        """内容区尺寸变化后按新内容高度重新拉伸。
+
+        参数：
+            event: Configure 事件，提供新尺寸。
+        返回：
+            无返回值。折叠/展开凭据区会让内容高度变化，拉伸要跟着重算。
+        """
+        super()._on_body_configure(event)
+        self._stretch_body()
+
+    def refresh_size(self):
+        """按当前内容重算内容区高度（折叠、展开等改变内容高度后调用）。
+
+        返回：
+            无返回值。先跑一遍空闲任务再量：pack 之后内容区的请求尺寸要等几何计算完
+            才更新，否则量到的还是折叠前的旧高度。
+        """
+        self.update_idletasks()
+        self._stretch_body()
+
+    def _stretch_body(self):
+        """把内容区高度撑到不小于可视高度。
+
+        返回：
+            无返回值。内容比可视区高时保持内容高度（照常滚动）；
+            内容更矮时把内容区拉到可视高度，给卡片留出伸展空间。
+        """
+        canvas = getattr(self, "_canvas", None)
+        window = getattr(self, "_window", None)
+        body = getattr(self, "body", None)
+        if canvas is None or window is None or body is None:
+            return
+        try:
+            canvas.itemconfigure(window, height=max(body.winfo_reqheight(),
+                                                    canvas.winfo_height()))
+        except tk.TclError:
+            pass
+
+
 class CloudPage(tk.Frame):
     def __init__(self, app, parent=None, **kw):
         super().__init__(parent, **kw)
@@ -326,7 +420,6 @@ class CloudPage(tk.Frame):
         self._last_synth_path = ""      # 试听用
         self._mp3_dir = os.path.join(cfg_mod.app_dir(), "mp3")
 
-        self._setup_style()
         self._build_ui()
         self.player = TtsPlayer()
         if not self.player.available:
@@ -337,105 +430,137 @@ class CloudPage(tk.Frame):
     # =====================================================================
     # UI
     # =====================================================================
-    def _setup_style(self):
-        """统一云模拟页的蓝灰主题。"""
-        try:
-            theme.apply_style(self)
-            style = ttk.Style(self)
-            c = theme.colors()
-            for name in ("Teal.TButton", "Green.TButton", "Purple.TButton"):
-                style.configure(name, background=c["accent"], foreground=c["accent_fg"],
-                                font=theme.F["body_b"], padding=(16, 7))
-                style.map(name,
-                          background=[("active", c["accent_hover"]),
-                                      ("pressed", c["accent_hover"]),
-                                      ("disabled", c["accent_soft"])],
-                          foreground=[("disabled", c["muted"])])
-            for name in ("Con.TLabelframe", "Chat.TLabelframe",
-                         "Synth.TLabelframe", "Log.TLabelframe"):
-                style.configure(name, bordercolor=c["border"])
-                style.configure(name + ".Label", foreground=c["accent"])
-            style.map("TNotebook.Tab",
-                      background=[("selected", c["card"])],
-                      foreground=[("selected", c["accent"])],
-                      bordercolor=[("selected", c["accent"])])
-        except Exception:
-            pass
-
     def _build_ui(self):
-        c = theme.colors()
-        # 顶部: 凭据区 (可折叠) + 连接控制
-        top = ttk.Frame(self)
-        top.pack(side=tk.TOP, fill=tk.X, padx=10, pady=(10, 6))
-        self._build_credential_area(top)
+        """搭整页：底部状态条 + 可拖动的上下分栏（上控制区、下日志区）。
 
-        # 中部: 文字对话框
-        mid = ttk.Frame(self)
-        mid.pack(side=tk.TOP, fill=tk.X, padx=10, pady=6)
-        self._build_chat_area(mid)
-
-        # 中部偏下: TTS 合成区
-        syn = ttk.Frame(self)
-        syn.pack(side=tk.TOP, fill=tk.X, padx=10, pady=6)
-        self._build_synth_area(syn)
-
-        # 底部日志区
-        log = ttk.Labelframe(self, text="日志", style="Log.TLabelframe")
-        log.pack(side=tk.TOP, fill=tk.BOTH, expand=True, padx=10, pady=(6, 10))
-        self._build_log_area(log)
-
-        # 状态栏 (背景色表示连接状态: 绿=已连接/就绪, 黄=连接中, 红=错误)
+        返回：
+            无返回值。控制区的三张卡放在滚动容器里，窗口变矮时靠滚动条看全，
+            不会把控件裁掉；日志区占满下半区。
+        """
+        theme.paint(self, bg="bg")
+        # 状态条先占住底部：后 pack 的上下分栏再吃剩余高度，窗口变矮时状态条不被挤掉。
         self.status_var = tk.StringVar(value="就绪")
-        self.status_label = tk.Label(self, textvariable=self.status_var,
-                                     relief=tk.SUNKEN, anchor=tk.W,
-                                     bg=c["status_bg"], fg=c["muted"],
-                                     font=("Microsoft YaHei UI", 9))
-        self.status_label.pack(side=tk.BOTTOM, fill=tk.X)
+        status_bar = tk.Frame(self)
+        theme.paint(status_bar, bg="status_bg")
+        status_bar.pack(side=tk.BOTTOM, fill=tk.X)
+        self.status_pill = controls.StatusPill(status_bar, "就绪", "idle", bg="status_bg")
+        self.status_pill.pack(side=tk.LEFT, padx=theme.SP_MD, pady=theme.SP_XS)
 
-    # ---- 凭据区 (折叠) + 连接按钮 ---------------------------------------
+        self._page_split = Splitter(self, orient="vertical", ratio=PAGE_SPLIT_RATIO,
+                                    min_first=CONTROLS_MIN_HEIGHT,
+                                    min_second=LOG_MIN_HEIGHT)
+        self._page_split.pack(fill=tk.BOTH, expand=True, padx=theme.SP_LG,
+                              pady=(theme.SP_LG, theme.SP_SM))
+
+        self._controls_scroll = _SurfaceScroll(self._page_split.first)
+        self._controls_scroll.pack(fill=tk.BOTH, expand=True)
+        body = self._controls_scroll.body
+        self._build_credential_area(body)
+        self._build_chat_area(body)
+        self._build_synth_area(body)
+
+        self._build_log_area(self._page_split.second)
+        # 挂在分栏上：分栏拿到真实高度后才量得准内容需求，早于此的 Configure 不算数。
+        self._page_split.bind("<Configure>", self._on_split_configure, add="+")
+
+    def _on_split_configure(self, event):
+        """按控制区内容需求给上下分栏定比例。
+
+        参数：
+            event: 分栏的 Configure 事件；只处理分栏自己，子控件的冒泡事件忽略。
+        返回：
+            无返回值。比例 = 内容需求 / 可用高度（夹在 0.50~0.78），窗口缩放后重算，
+            这样「启动最大化 → 还原成 1180×740」时合成按钮仍默认可见；用户手动拖过
+            分隔条之后 Splitter 会锁住他的手感，set_ratio 不再改动（force=False）。
+
+        @note 固定 0.58 在 150% DPI 下不够用：控制区内容请求高 591，0.58 只分到 378~529，
+              TTS 的合成按钮会落到折叠线以下。按内容需求换算后，1180×740 分到 509、
+              1600×1000 分到 591（正好放得下、日志区仍占满剩余高度）。
+        """
+        if event.widget is not self._page_split:
+            return
+        total = self._page_split.winfo_height()
+        # 业务条件：还没排好版（高度小于两栏最小需求之和）时不算，等分栏拿到真实高度。
+        if total <= CONTROLS_MIN_HEIGHT + LOG_MIN_HEIGHT + HANDLE_SIZE:
+            return
+        need = self._controls_scroll.body.winfo_reqheight()
+        # 业务条件：内容还没量出来时不改比例，等卡片完成布局后的下一次 Configure。
+        if need <= 1:
+            return
+        self._page_split.set_ratio(
+            min(0.78, max(0.50, need / float(total - HANDLE_SIZE))))
+
+    # ---- 凭据区 (折叠) ---------------------------------------------------
     def _build_credential_area(self, parent):
-        # 第一行: 连接控制
-        ctrl = ttk.Frame(parent)
-        ctrl.pack(fill=tk.X)
-        self.connect_btn = ttk.Button(ctrl, text="连接", style="Teal.TButton",
-                                      command=self._on_connect)
-        self.connect_btn.pack(side=tk.LEFT, padx=(0, 4))
-        ttk.Button(ctrl, text="断开", command=self._on_disconnect).pack(side=tk.LEFT, padx=4)
-        self.joy_state_var = tk.StringVar(value="🔴")
-        ttk.Label(ctrl, textvariable=self.joy_state_var, width=3,
-                  font=("Microsoft YaHei UI", 12)).pack(side=tk.LEFT, padx=(6, 2))
-        self.joy_token_var = tk.StringVar(value="botId: 未获取")
-        ttk.Label(ctrl, textvariable=self.joy_token_var,
-                  foreground=theme.get("muted")).pack(side=tk.LEFT, padx=6)
-        # 凭据折叠开关
-        self._cred_visible = tk.BooleanVar(value=False)
-        ttk.Checkbutton(ctrl, text="显示凭据", variable=self._cred_visible,
-                        command=self._toggle_creds).pack(side=tk.RIGHT, padx=6)
+        """凭证卡：标题行放折叠开关与 botId 提示，展开后是 7 个凭据输入框与动作按钮。
 
-        # 凭据面板
-        self.cred_frame = ttk.LabelFrame(parent, text="JOYINSIDE 凭据",
-                                         style="Con.TLabelframe")
+        参数：
+            parent: 父容器（控制区滚动容器的内容区）。
+        返回：
+            无返回值。输入框存在 self.joy_entries，供 _collect_creds 等读写。
+        """
+        card = controls.Card(parent)
+        # 左右内缩与另外两张卡一致（右侧扣掉滚动条的 8 像素），三张卡左右留白对齐。
+        card.pack(fill=tk.X, padx=(theme.SP_MD, theme.SP_XS), pady=(0, theme.SP_MD))
+        header = tk.Frame(card)
+        theme.paint(header, bg="card")
+        header.pack(fill=tk.X, padx=theme.SP_MD, pady=(theme.SP_MD, theme.SP_XS))
+        title = tk.Label(header, text="JOYINSIDE 凭据",
+                         font=theme.ui(theme.FS_MD, bold=True), bd=0)
+        theme.paint(title, bg="card", fg="text")
+        title.pack(side=tk.LEFT)
+        self.joy_token_var = tk.StringVar(value="botId: 未获取")
+        token_label = tk.Label(header, textvariable=self.joy_token_var,
+                               font=theme.ui(theme.FS_SM), bd=0)
+        theme.paint(token_label, bg="card", fg="muted")
+        token_label.pack(side=tk.LEFT, padx=(theme.SP_MD, 0))
+        # 折叠开关：Chip 只是外观，真实状态仍由 _cred_visible 记录。
+        self._cred_visible = tk.BooleanVar(value=False)
+        self._cred_chip = controls.Chip(header, "显示凭据", command=self._toggle_creds)
+        self._cred_chip.pack(side=tk.RIGHT)
+
+        self.cred_frame = tk.Frame(card)
+        theme.paint(self.cred_frame, bg="card")
+        self.cred_frame.columnconfigure(1, weight=1)
         self.joy_entries = {}
-        for i, (key, label) in enumerate(JOYINSIDE_FIELDS):
-            ttk.Label(self.cred_frame, text=label, width=28, anchor=tk.W).grid(
-                row=i, column=0, sticky=tk.W, padx=4, pady=2)
-            e = ttk.Entry(self.cred_frame, width=56)
-            e.insert(0, str(self.cfg["joyinside"].get(key, "")))
-            e.grid(row=i, column=1, sticky=tk.W, padx=4, pady=2)
-            self.joy_entries[key] = e
-        btns = ttk.Frame(self.cred_frame)
-        btns.grid(row=len(JOYINSIDE_FIELDS), column=0, columnspan=2, pady=4)
-        ttk.Button(btns, text="保存凭据", command=self._save_creds).pack(side=tk.LEFT)
-        ttk.Button(btns, text="重新加载", command=self._reload_creds).pack(side=tk.LEFT, padx=4)
-        ttk.Button(btns, text="清除 botId", command=self._clear_botid).pack(side=tk.LEFT, padx=4)
-        ttk.Label(btns, text="换产品时需清除旧 botId 重新获取",
-                  foreground=theme.get("muted")).pack(side=tk.LEFT, padx=8)
+        for row, (key, label) in enumerate(JOYINSIDE_FIELDS):
+            name = tk.Label(self.cred_frame, text=label, font=theme.ui(theme.FS_SM),
+                            bd=0, anchor=tk.W)
+            theme.paint(name, bg="card", fg="faint")
+            name.grid(row=row, column=0, sticky=tk.W, padx=(0, theme.SP_SM),
+                      pady=theme.SP_XS)
+            entry = controls.entry(self.cred_frame, width=36)
+            entry.insert(0, str(self.cfg["joyinside"].get(key, "")))
+            entry.grid(row=row, column=1, sticky="we",
+                       pady=theme.SP_XS)
+            self.joy_entries[key] = entry
+        actions = tk.Frame(self.cred_frame)
+        theme.paint(actions, bg="card")
+        actions.grid(row=len(JOYINSIDE_FIELDS), column=0, columnspan=2, sticky="we",
+                     pady=(theme.SP_SM, 0))
+        controls.FlatButton(actions, "保存凭据", kind="subtle",
+                            command=self._save_creds).pack(side=tk.LEFT)
+        controls.FlatButton(actions, "重新加载", kind="subtle",
+                            command=self._reload_creds).pack(side=tk.LEFT,
+                                                             padx=(theme.SP_SM, 0))
+        controls.FlatButton(actions, "清除 botId", kind="danger",
+                            command=self._clear_botid).pack(side=tk.LEFT,
+                                                            padx=(theme.SP_SM, 0))
+        hint = tk.Label(actions, text="换产品时需清除旧 botId 重新获取",
+                        font=theme.ui(theme.FS_XS), bd=0)
+        theme.paint(hint, bg="card", fg="faint")
+        hint.pack(side=tk.LEFT, padx=theme.SP_SM)
 
     def _toggle_creds(self):
-        if self._cred_visible.get():
-            self.cred_frame.pack(fill=tk.X, padx=4, pady=4)
+        """折叠或展开凭据区：只做 pack/pack_forget，不销毁重建输入框。"""
+        visible = not self._cred_visible.get()
+        self._cred_visible.set(visible)
+        self._cred_chip.set_active(visible)
+        if visible:
+            self.cred_frame.pack(fill=tk.X, padx=theme.SP_MD, pady=(0, theme.SP_MD))
         else:
             self.cred_frame.pack_forget()
+        self._controls_scroll.refresh_size()
 
     def _collect_creds(self):
         for key, _ in JOYINSIDE_FIELDS:
@@ -473,28 +598,99 @@ class CloudPage(tk.Frame):
 
     # ---- 文字对话框 ------------------------------------------------------
     def _build_chat_area(self, parent):
-        # 文字对话区
-        f = ttk.LabelFrame(parent, text="💬 文字对话 (回车发送, Shift+回车换行)",
-                           style="Chat.TLabelframe")
-        f.pack(fill=tk.X)
-        row = ttk.Frame(f)
-        row.pack(fill=tk.X, padx=6, pady=6)
-        self.text_input = tk.Text(row, height=3, wrap=tk.WORD,
-                                  font=("Microsoft YaHei UI", 10),
-                                  bg=theme.get("elevated"), fg=theme.get("text"),
-                                  insertbackground=theme.get("text"),
-                                  relief=tk.FLAT, bd=1, highlightthickness=1,
-                                  highlightbackground=theme.get("border"),
-                                  highlightcolor=theme.get("accent"))
-        self.text_input.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        """对话卡：连接/断开与链路状态、文本输入框、发送与打断按钮。
+
+        参数：
+            parent: 父容器（控制区滚动容器的内容区）。
+        返回：
+            无返回值。输入框存在 self.text_input，供 _on_send_text 读取。
+        """
+        card = controls.Card(parent)
+        # 对话卡是控制区里唯一会伸展的块：窗口变高时多出来的高度全给它，
+        # 输入框跟着变高；另外两张卡保持内容高度，不被拉成空壳。
+        # 左右都留 SP_MD、右侧再扣掉滚动条的 8 像素：卡片左右到页面边缘的留白才一样宽。
+        card.pack(fill=tk.BOTH, expand=True, padx=(theme.SP_MD, theme.SP_XS),
+                  pady=(0, theme.SP_MD))
+        header = tk.Frame(card)
+        theme.paint(header, bg="card")
+        header.pack(fill=tk.X, padx=theme.SP_MD, pady=(theme.SP_MD, theme.SP_XS))
+        title = tk.Label(header, text="文字对话", font=theme.ui(theme.FS_MD, bold=True), bd=0)
+        theme.paint(title, bg="card", fg="text")
+        title.pack(side=tk.LEFT)
+        note = tk.Label(header, text="回车发送，Shift+回车换行",
+                        font=theme.ui(theme.FS_XS), bd=0)
+        theme.paint(note, bg="card", fg="faint")
+        note.pack(side=tk.RIGHT)
+
+        # 创建顺序按视觉从上到下（连接行 -> 输入框 -> 动作行）：Tk 的 Tab 顺序就是创建顺序。
+        # 连接控制行紧贴标题：链路状态用状态点表示，绿色=已连接。
+        conn = tk.Frame(card)
+        theme.paint(conn, bg="card")
+        self.connect_btn = controls.FlatButton(conn, "连接", kind="primary",
+                                               command=self._on_connect)
+        self.connect_btn.pack(side=tk.LEFT)
+        controls.FlatButton(conn, "断开", kind="ghost",
+                            command=self._on_disconnect).pack(side=tk.LEFT,
+                                                              padx=(theme.SP_SM, 0))
+        # 链路状态：joy_state_var 仍是唯一状态源（_handle_event 照旧写它），
+        # 状态点跟着变量走，不再单独维护一份连接状态。
+        self.joy_state_var = tk.StringVar(value="🔴")
+        self.joy_state_var.trace_add("write", self._on_joy_state_changed)
+        self.link_pill = controls.StatusPill(conn, "未连接", "idle", bg="card")
+        self.link_pill.pack(side=tk.LEFT, padx=(theme.SP_MD, 0))
+
+        holder = tk.Frame(card)
+        theme.paint(holder, bg="card")
+        self.text_input = tk.Text(holder, height=3, wrap=tk.WORD, bd=0,
+                                  relief=tk.FLAT, highlightthickness=1,
+                                  font=theme.ui(theme.FS_BASE))
+        theme.paint(self.text_input, bg="elevated", fg="text", insertbackground="text",
+                    highlightbackground="border", highlightcolor="accent",
+                    selectbackground="select", selectforeground="text")
+        self.text_input.pack(fill=tk.BOTH, expand=True)
         # 回车发送 (Shift+回车换行)
         self.text_input.bind("<Return>", self._on_text_return)
         self.text_input.bind("<Shift-Return>", lambda e: None)
-        btn_col = ttk.Frame(f)
-        btn_col.pack(side=tk.LEFT, padx=(6, 6), pady=6)
-        ttk.Button(btn_col, text="发送", style="Green.TButton",
-                   command=self._on_send_text).pack(pady=(0, 6))
-        ttk.Button(btn_col, text="打断", command=self._on_interrupt).pack()
+        self.text_input.bind("<MouseWheel>",
+                             lambda e: self._on_text_wheel(e, self.text_input))
+
+        # 动作行视觉上在输入框下方；pack 时先把它锚到底部，输入框才能吃掉剩余高度。
+        actions = tk.Frame(card)
+        theme.paint(actions, bg="card")
+        controls.FlatButton(actions, "发送", kind="primary",
+                            command=self._on_send_text).pack(side=tk.LEFT)
+        controls.FlatButton(actions, "打断", kind="ghost",
+                            command=self._on_interrupt).pack(side=tk.LEFT,
+                                                             padx=(theme.SP_SM, 0))
+        conn.pack(side=tk.TOP, fill=tk.X, padx=theme.SP_MD, pady=(0, theme.SP_XS))
+        actions.pack(side=tk.BOTTOM, fill=tk.X, padx=theme.SP_MD,
+                     pady=(theme.SP_XS, theme.SP_MD))
+        holder.pack(fill=tk.BOTH, expand=True, padx=theme.SP_MD, pady=(0, theme.SP_XS))
+
+    def _on_joy_state_changed(self, *_args):
+        """链路状态变量变化时刷新状态点。
+
+        参数：
+            *_args: trace 回调带的变量名/索引等参数，未使用。
+        返回：
+            无返回值。joy_state_var 为 🟢 视为已连接，其余按未连接处理。
+        """
+        connected = self.joy_state_var.get() == "🟢"
+        self.link_pill.set("已连接" if connected else "未连接",
+                           "ok" if connected else "idle")
+
+    @staticmethod
+    def _on_text_wheel(event, widget):
+        """文本输入框内的滚轮只滚文字自身，不带动外层控制区一起滚。
+
+        参数：
+            event: 滚轮事件，delta 为正表示向上滚。
+            widget: 要滚动的文本控件。
+        返回：
+            "break"，阻止事件继续传给类绑定与外层窗口的滚轮绑定。
+        """
+        widget.yview_scroll(-1 if event.delta > 0 else 1, "units")
+        return "break"
 
     def _on_text_return(self, event):
         # 回车发送, Shift+回车走默认换行
@@ -505,64 +701,127 @@ class CloudPage(tk.Frame):
 
     # ---- TTS 合成区 (请求音频合成) ---------------------------------------
     def _build_synth_area(self, parent):
-        # TTS 合成区
-        f = ttk.LabelFrame(parent, text="🎙 TTS 合成 (结果保存到 mp3/ 目录)",
-                           style="Synth.TLabelframe")
-        f.pack(fill=tk.X)
-        self.synth_text = tk.Text(f, height=3, wrap=tk.WORD,
-                                  font=("Microsoft YaHei UI", 10),
-                                  bg=theme.get("elevated"), fg=theme.get("text"),
-                                  insertbackground=theme.get("text"),
-                                  relief=tk.FLAT, bd=1, highlightthickness=1,
-                                  highlightbackground=theme.get("border"),
-                                  highlightcolor=theme.get("accent"))
-        self.synth_text.pack(fill=tk.X, padx=6, pady=(6, 2))
-        ttk.Label(f, text="批量合成: 每行一条文本, 逐条合成保存",
-                  foreground=theme.get("muted")).pack(anchor=tk.W, padx=6)
-        p = ttk.Frame(f)
-        p.pack(fill=tk.X, padx=6, pady=2)
+        """合成卡：合成文本、音色/音量/语速/音调/情绪/采样率参数、合成与试听动作。
+
+        参数：
+            parent: 父容器（控制区滚动容器的内容区）。
+        返回：
+            无返回值。合成文本存在 self.synth_text，参数控件由 _synth_read_params 读取。
+        """
+        card = controls.Card(parent)
+        # 左右内缩与对话卡一致（右侧扣掉滚动条的 8 像素），三张卡与日志卡左右留白对齐。
+        card.pack(fill=tk.X, padx=(theme.SP_MD, theme.SP_XS), pady=(0, theme.SP_MD))
+        header = tk.Frame(card)
+        theme.paint(header, bg="card")
+        header.pack(fill=tk.X, padx=theme.SP_MD, pady=(theme.SP_MD, theme.SP_XS))
+        title = tk.Label(header, text="TTS 合成", font=theme.ui(theme.FS_MD, bold=True), bd=0)
+        theme.paint(title, bg="card", fg="text")
+        title.pack(side=tk.LEFT)
+        note = tk.Label(header, text="结果保存到 mp3/ 目录",
+                        font=theme.ui(theme.FS_XS), bd=0)
+        theme.paint(note, bg="card", fg="faint")
+        note.pack(side=tk.RIGHT)
+
+        # 动作行紧跟标题（不贴底）：150% DPI 下控制区只分到 500 出头，合成卡内容高约 290，
+        # 贴底时「合成/批量合成/试听」会落到折叠线以下；放到标题下才保证不用滚动就能点。
+        actions = tk.Frame(card)
+        theme.paint(actions, bg="card")
+        controls.FlatButton(actions, "合成", kind="primary",
+                            command=lambda: self._on_synth(False)).pack(side=tk.LEFT)
+        controls.FlatButton(actions, "批量合成", kind="ghost",
+                            command=lambda: self._on_synth(True)).pack(
+            side=tk.LEFT, padx=(theme.SP_SM, 0))
+        controls.FlatButton(actions, "试听", kind="ghost",
+                            command=self._on_synth_preview).pack(
+            side=tk.LEFT, padx=(theme.SP_SM, 0))
+        self.synth_status_var = tk.StringVar(value="")
+        synth_status = tk.Label(actions, textvariable=self.synth_status_var,
+                                font=theme.ui(theme.FS_SM), bd=0, anchor=tk.W)
+        # 合成进度文字是「强调色当字色」，用 accent_text：accent 在深色配色里压不住卡片底。
+        theme.paint(synth_status, bg="card", fg="accent_text")
+        synth_status.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(theme.SP_MD, 0))
+
+        # 文本框视觉在动作行下面，创建顺序也放这里：Tk 的 Tab 顺序=创建顺序，才与视觉一致。
+        holder = tk.Frame(card)
+        theme.paint(holder, bg="card")
+        self.synth_text = tk.Text(holder, height=3, wrap=tk.WORD, bd=0,
+                                  relief=tk.FLAT, highlightthickness=1,
+                                  font=theme.ui(theme.FS_BASE))
+        theme.paint(self.synth_text, bg="elevated", fg="text", insertbackground="text",
+                    highlightbackground="border", highlightcolor="accent",
+                    selectbackground="select", selectforeground="text")
+        self.synth_text.pack(fill=tk.BOTH, expand=True)
+        self.synth_text.bind("<MouseWheel>",
+                             lambda e: self._on_text_wheel(e, self.synth_text))
+
+        # 用法说明贴在文本框下方：讲的是输入框里的写法，放在框上面会先于输入框被读到。
+        hint = tk.Label(card, text="批量合成: 每行一条文本, 逐条合成保存",
+                        font=theme.ui(theme.FS_XS), bd=0, anchor=tk.W)
+        theme.paint(hint, bg="card", fg="faint")
+
+        # 参数区（视觉在说明下方，创建放最后，Tab 顺序与视觉一致）。
+        params = tk.Frame(card)
+        theme.paint(params, bg="card")
+
+        def param_label(text, row, column):
+            """在参数表指定格子放字段名标签。
+
+            参数：
+                text: 标签文字。
+                row: 所在行。
+                column: 所在列。
+            返回：
+                无返回值。
+            """
+            label = tk.Label(params, text=text, font=theme.ui(theme.FS_XS), bd=0)
+            theme.paint(label, bg="card", fg="faint")
+            label.grid(row=row, column=column, sticky=tk.W, padx=(0, theme.SP_XS),
+                       pady=(theme.SP_XS if row else 0, 0))
+
         # 行 0: 音色下拉 (中文名) / 音量 / 语速 / 采样率
-        ttk.Label(p, text="音色").grid(row=0, column=0, padx=(0, 2), sticky=tk.W)
+        param_label("音色", 0, 0)
         self.synth_voice_var = tk.StringVar()
-        self.synth_voice_cb = ttk.Combobox(p, textvariable=self.synth_voice_var, width=14)
+        self.synth_voice_cb = ttk.Combobox(params, textvariable=self.synth_voice_var,
+                                           width=14)
         self.synth_voice_cb["values"] = tuple("%s (%s)" % (n, i) for i, n in TIMBRES.items())
         self.synth_voice_cb.set("小犀 (40228)" if "40228" in TIMBRES else "")
-        self.synth_voice_cb.grid(row=0, column=1, padx=(0, 10), sticky=tk.W)
-        ttk.Label(p, text="音量0.5-10").grid(row=0, column=2, padx=(0, 2), sticky=tk.W)
-        self.synth_vol_entry = ttk.Entry(p, width=8)
+        self.synth_voice_cb.grid(row=0, column=1, sticky=tk.W, padx=(0, theme.SP_MD))
+        param_label("音量0.5-10", 0, 2)
+        self.synth_vol_entry = controls.entry(params, width=6)
         self.synth_vol_entry.insert(0, "5")
-        self.synth_vol_entry.grid(row=0, column=3, padx=(0, 10), sticky=tk.W)
-        ttk.Label(p, text="语速0.8-1.2").grid(row=0, column=4, padx=(0, 2), sticky=tk.W)
-        self.synth_speed_entry = ttk.Entry(p, width=8)
+        self.synth_vol_entry.grid(row=0, column=3, sticky=tk.W, padx=(0, theme.SP_MD))
+        param_label("语速0.8-1.2", 0, 4)
+        self.synth_speed_entry = controls.entry(params, width=6)
         self.synth_speed_entry.insert(0, "1.0")
-        self.synth_speed_entry.grid(row=0, column=5, padx=(0, 10), sticky=tk.W)
-        ttk.Label(p, text="采样率").grid(row=0, column=6, padx=(0, 2))
+        self.synth_speed_entry.grid(row=0, column=5, sticky=tk.W, padx=(0, theme.SP_MD))
+        param_label("采样率", 0, 6)
         self.synth_sr_var = tk.StringVar(value="16000")
-        ttk.Combobox(p, textvariable=self.synth_sr_var,
+        ttk.Combobox(params, textvariable=self.synth_sr_var,
                      values=("8000", "16000", "24000", "32000"),
-                     width=7).grid(row=0, column=7)
-        # 行 1: 音调 (-5~5) / 情绪 (0-6)
-        ttk.Label(p, text="音调-5~5").grid(row=1, column=0, padx=(0, 2), sticky=tk.W, pady=(4, 0))
+                     width=7).grid(row=0, column=7, sticky=tk.W)
+
+        # 行 1: 音调 (-5~5) / 情绪 (0-6) / 引擎参数说明
+        param_label("音调-5~5", 1, 0)
         self.synth_pitch_var = tk.StringVar(value="0")
-        ttk.Combobox(p, textvariable=self.synth_pitch_var, values=tuple(PITCH_RANGE),
-                     width=8).grid(row=1, column=1, padx=(0, 10), sticky=tk.W, pady=(4, 0))
-        ttk.Label(p, text="情绪").grid(row=1, column=2, padx=(0, 2), sticky=tk.W, pady=(4, 0))
+        ttk.Combobox(params, textvariable=self.synth_pitch_var, values=tuple(PITCH_RANGE),
+                     width=7).grid(row=1, column=1, sticky=tk.W, padx=(0, theme.SP_MD),
+                                   pady=(theme.SP_XS, 0))
+        param_label("情绪", 1, 2)
         self.synth_emo_var = tk.StringVar(value="0")
-        ttk.Combobox(p, textvariable=self.synth_emo_var,
+        ttk.Combobox(params, textvariable=self.synth_emo_var,
                      values=tuple("%s (%s)" % (n, i) for i, n in EMOTIONS.items()),
-                     width=12).grid(row=1, column=3, padx=(0, 10), sticky=tk.W, pady=(4, 0))
-        ttk.Label(p, text="(音调/情绪为官方引擎参数, WS 协议未公开, 可能不生效)",
-                  foreground=theme.get("faint")).grid(row=1, column=4, columnspan=4, sticky=tk.W, pady=(4, 0))
-        btns = ttk.Frame(f)
-        btns.pack(fill=tk.X, padx=6, pady=(2, 6))
-        ttk.Button(btns, text="合成", style="Purple.TButton",
-                   command=lambda: self._on_synth(False)).pack(side=tk.LEFT)
-        ttk.Button(btns, text="批量合成", style="Purple.TButton",
-                   command=lambda: self._on_synth(True)).pack(side=tk.LEFT, padx=6)
-        ttk.Button(btns, text="试听", command=self._on_synth_preview).pack(side=tk.LEFT)
-        self.synth_status_var = tk.StringVar(value="")
-        ttk.Label(btns, textvariable=self.synth_status_var,
-                  foreground=theme.get("accent")).pack(side=tk.LEFT, padx=8)
+                     width=12).grid(row=1, column=3, sticky=tk.W, padx=(0, theme.SP_MD),
+                                    pady=(theme.SP_XS, 0))
+        engine_note = tk.Label(params, text="(音调/情绪为官方引擎参数, WS 协议未公开, 可能不生效)",
+                               font=theme.ui(theme.FS_XS), bd=0, anchor=tk.W)
+        theme.paint(engine_note, bg="card", fg="faint")
+        engine_note.grid(row=1, column=4, columnspan=4, sticky=tk.W, pady=(theme.SP_XS, 0))
+
+        # 打包顺序按视觉从上到下：标题 -> 动作行 -> 文本框 -> 说明 -> 参数（参数贴底）。
+        actions.pack(side=tk.TOP, fill=tk.X, padx=theme.SP_MD, pady=(0, theme.SP_XS))
+        holder.pack(fill=tk.BOTH, expand=True, padx=theme.SP_MD, pady=(0, theme.SP_XS))
+        hint.pack(side=tk.TOP, fill=tk.X, padx=theme.SP_MD)
+        params.pack(side=tk.BOTTOM, fill=tk.X, padx=theme.SP_MD, pady=(0, theme.SP_XS))
 
     def _synth_read_params(self):
         import re as _re
@@ -675,28 +934,122 @@ class CloudPage(tk.Frame):
 
     # ---- 日志区 ----------------------------------------------------------
     def _build_log_area(self, parent):
-        c = theme.colors()
-        nb = ttk.Notebook(parent)
-        nb.pack(fill=tk.BOTH, expand=True)
-        self.log_tabs = {}
+        """日志卡：对话与原始帧两块日志用标签切换，占满下半区高度。
+
+        参数：
+            parent: 父容器（上下分栏的下半区）。
+        返回：
+            无返回值。日志文本框存在 self.log_tabs，_log/_log_frame 照旧往里写。
+
+        @note 分页标签用 Chip 自绘，不用 ttk.Notebook：clam 主题给页签画一圈亮色斜面，
+              而它的 lightcolor 用 style.configure/style.map/theme_settings 都改不动
+              （实测三者都无效，style.lookup 恒返回 clam 默认 #cfcdc8），深色底上就是
+              一圈白框；顺带也让这里和全站圆角标签风格一致。
+        """
+        card = controls.Card(parent)
+        card.pack(fill=tk.BOTH, expand=True)
+        header = tk.Frame(card)
+        theme.paint(header, bg="card")
+        header.pack(fill=tk.X, padx=theme.SP_MD, pady=(theme.SP_SM, theme.SP_XS))
+        title = tk.Label(header, text="日志", font=theme.ui(theme.FS_MD, bold=True), bd=0)
+        theme.paint(title, bg="card", fg="text")
+        title.pack(side=tk.LEFT)
+        note = tk.Label(header, text="对话=收发摘要，原始帧=报文原文",
+                        font=theme.ui(theme.FS_XS), bd=0)
+        theme.paint(note, bg="card", fg="faint")
+        note.pack(side=tk.RIGHT)
+
+        # 分页标签条
+        self._log_tab_bar = tk.Frame(card)
+        theme.paint(self._log_tab_bar, bg="card")
+        self._log_tab_bar.pack(fill=tk.X, padx=theme.SP_MD, pady=(0, theme.SP_XS))
+        self._log_tab_chips = {}
         for name in ("对话", "原始帧"):
-            f = ttk.Frame(nb)
-            nb.add(f, text=name)
-            txt = tk.Text(f, wrap=tk.WORD, state=tk.DISABLED, bg=c["card"],
-                          fg=c["text"], insertbackground=c["text"],
-                          selectbackground=c["select"], selectforeground=c["text"],
-                          relief=tk.FLAT, bd=0, highlightthickness=0,
-                          font=("Consolas", 10), padx=6, pady=4)
-            sb_y = ttk.Scrollbar(f, orient=tk.VERTICAL, command=txt.yview,
-                                 style="Log.Vertical.TScrollbar")
-            txt.configure(yscrollcommand=sb_y.set)
+            chip = controls.Chip(self._log_tab_bar, name,
+                                 command=lambda item=name: self._show_log_tab(item))
+            chip.pack(side=tk.LEFT, padx=(0, theme.SP_XS))
+            self._log_tab_chips[name] = chip
+
+        # 内容区：两页叠在同一容器里，切换时 pack/pack_forget，不重建控件。
+        self._log_pages = tk.Frame(card)
+        theme.paint(self._log_pages, bg="card")
+        self._log_pages.pack(fill=tk.BOTH, expand=True, padx=theme.SP_MD,
+                             pady=(0, theme.SP_SM))
+        self._log_tab_frames = {}
+        self.log_tabs = {}
+        self._log_empty_hints = {}      # 分页名 -> 空状态提示标签（首次写入日志后隐藏）
+        for name in ("对话", "原始帧"):
+            page = tk.Frame(self._log_pages)
+            theme.paint(page, bg="card")
+            txt = tk.Text(page, wrap=tk.WORD, state=tk.DISABLED, bd=0,
+                          relief=tk.FLAT, highlightthickness=0,
+                          font=theme.mono(theme.FS_BASE),
+                          padx=theme.SP_SM, pady=theme.SP_XS)
+            theme.paint(txt, bg="card", fg="text", insertbackground="text",
+                        selectbackground="select", selectforeground="text",
+                        highlightbackground="card")
+            bar = SlimScrollbar(page, width=8,
+                                command=lambda action, *args, view=txt: view.yview(*args)
+                                if action == "moveto" else None)
+            txt.configure(yscrollcommand=bar.set)
+            bar.pack(side=tk.RIGHT, fill=tk.Y)
             txt.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-            sb_y.pack(side=tk.RIGHT, fill=tk.Y)
+            self._log_tab_frames[name] = page
             self.log_tabs[name] = txt
-        # 对话 Tab 用颜色区分: 我=蓝, AI=绿, 系统=灰
-        self.log_tabs["对话"].tag_config("me", foreground="#5ab0ff")
-        self.log_tabs["对话"].tag_config("ai", foreground="#31c48d")
-        self.log_tabs["对话"].tag_config("sys", foreground=c["muted"])
+            # 空状态提示浮在文本框左上角（place 不参与布局，日志框尺寸不受影响），
+            # 首次写入日志时由 _log/_log_frame 摘掉，不重建控件。
+            hint = tk.Label(page, text="未连接 · 连接后在这里显示收发记录" if name == "对话"
+                            else "还没有收发报文", bd=0, anchor=tk.W,
+                            font=theme.ui(theme.FS_SM))
+            theme.paint(hint, bg="card", fg="faint")
+            hint.place(x=theme.SP_MD, y=theme.SP_SM)
+            self._log_empty_hints[name] = hint
+        self._show_log_tab("对话")
+        self._refresh_log_tags()
+
+    def _show_log_tab(self, name):
+        """切换日志页：显示目标页、收起另一页，并同步标签的选中态。
+
+        参数：
+            name: 分页名，取值「对话」或「原始帧」。
+        返回：
+            无返回值。两页控件常驻，只做 pack/pack_forget。
+        """
+        if name not in self.log_tabs:
+            return
+        self._current_log_tab = name
+        for key, frame in self._log_tab_frames.items():
+            if key == name:
+                frame.pack(fill=tk.BOTH, expand=True)
+            else:
+                frame.pack_forget()
+        for key, chip in self._log_tab_chips.items():
+            chip.set_active(key == name)
+
+    def _refresh_log_tags(self):
+        """刷新对话日志里「我/AI/系统」三类文字色。
+
+        返回：
+            无返回值。Text 的 tag 颜色不是控件选项，换配色时只能在这里重设一遍。
+        """
+        txt = self.log_tabs.get("对话")
+        if txt is None:
+            return
+        txt.tag_configure("me", foreground=theme.get("info"))
+        txt.tag_configure("ai", foreground=theme.get("ok"))
+        txt.tag_configure("sys", foreground=theme.get("muted"))
+
+    def _clear_empty_hint(self, tab):
+        """某个日志分页第一次写入内容时摘掉它的空状态提示。
+
+        参数：
+            tab: 日志分页名，取值「对话」或「原始帧」。
+        返回：
+            无返回值。摘过就把它从表里删除，后续写入不再做无用查找。
+        """
+        hint = self._log_empty_hints.pop(tab, None)
+        if hint is not None:
+            hint.place_forget()
 
     # =====================================================================
     # 一键连接
@@ -711,7 +1064,7 @@ class CloudPage(tk.Frame):
             messagebox.showwarning("提示", "请先填 sn (在「显示凭据」里填设备 SN/MAC)")
             return
         self._connecting = True
-        self.connect_btn.config(state=tk.DISABLED)
+        self.connect_btn.set_enabled(False)
         self._set_status("连接中 ...")
 
         def worker():
@@ -746,12 +1099,16 @@ class CloudPage(tk.Frame):
         self.joy = None          # 丢弃旧 client: 下次连接全新对象, 不受旧线程状态干扰
         self.chat_ready = False
         self.player.stop()
-        self.connect_btn.config(state=tk.NORMAL, text="连接")
+        self.connect_btn.set_enabled(True)
+        self.connect_btn.set_text("连接")
         self._set_status("已断开", "idle")
 
     def _ensure_joy_client(self):
         self._collect_creds()
         if self.joy is None:
+            # 客户端模块会连着 requests / websocket-client 一起导入（本机约 200ms），
+            # 只在真正要连云时才导入，不拖慢工具启动。
+            from joyinside.joyinside_client import JoyinsideClient
             # 直接引用 cfg 的同一 dict: fetch_token 写入的 botId 必须对 GUI 立即可见
             self.joy = JoyinsideClient(self.cfg["joyinside"], self.event_q.put)
         else:
@@ -814,7 +1171,11 @@ class CloudPage(tk.Frame):
         if self._synth_active and time.time() - self._synth_last_ts > 5:
             self._log("对话", "sys", "合成[%d] 超时(5s 无音频), 结束本条" % self._synth_seq)
             self._synth_finish_current()
-        self.after(REFRESH_MS, self._pump_queue)
+        # 业务条件：连着云 / 正在连接 / 正在合成 / 正在播书 / 这一拍刚处理过事件时
+        # 保持 50ms 高频；其余时间页面只是挂着，降到 5Hz，少叫醒主线程。
+        busy = (self.joy_connected or self._connecting or self._synth_active
+                or self._book_pinging or not self.event_q.empty())
+        self.after(REFRESH_MS if busy else IDLE_REFRESH_MS, self._pump_queue)
 
     def _handle_event(self, evt):
         t = evt.get("type")
@@ -825,12 +1186,14 @@ class CloudPage(tk.Frame):
             self.joy_connected = evt.get("connected", False)
             self.joy_state_var.set("🟢" if self.joy_connected else "🔴")
             if self.joy_connected:
-                self.connect_btn.config(state=tk.DISABLED, text="已连接")
+                self.connect_btn.set_enabled(False)
+                self.connect_btn.set_text("已连接")
                 self._set_status("🟢 已连接 JOYINSIDE, 等待会话就绪 ...", "ok")
                 self._log("对话", "sys", "JOYINSIDE 已连接")
             else:
                 self.chat_ready = False
-                self.connect_btn.config(state=tk.NORMAL, text="连接")
+                self.connect_btn.set_enabled(True)
+                self.connect_btn.set_text("连接")
                 self._set_status("已断开", "idle")
             self._log("原始帧", "I", "state: connected=%s" % self.joy_connected)
         elif t == "token_clear":
@@ -859,7 +1222,7 @@ class CloudPage(tk.Frame):
             self._log("对话", "sys", "获取 botId 成功: %s" % bot_id)
         elif t == "connect_done":
             self._connecting = False
-            self.connect_btn.config(state=tk.NORMAL)
+            self.connect_btn.set_enabled(True)
         elif t == "frame":
             self._on_frame(evt)
 
@@ -1084,6 +1447,7 @@ class CloudPage(tk.Frame):
         txt = self.log_tabs.get(tab)
         if txt is None:
             return
+        self._clear_empty_hint(tab)
         ts = datetime.datetime.now().strftime("%H:%M:%S.%f")[:-3]
         tag = {"me": "me", "ai": "ai", "sys": "sys"}.get(level)
         if tag:
@@ -1100,6 +1464,7 @@ class CloudPage(tk.Frame):
 
     def _log_frame(self, evt):
         txt = self.log_tabs["原始帧"]
+        self._clear_empty_hint("原始帧")
         ts = datetime.datetime.now().strftime("%H:%M:%S.%f")[:-3]
         d = "↑ TX" if evt.get("dir") == "tx" else "↓ RX"
         ct = evt.get("contentType", "")
@@ -1114,34 +1479,41 @@ class CloudPage(tk.Frame):
         txt.see(tk.END)
 
     def _set_status(self, msg, tone=None):
+        """更新底部状态条。
+
+        参数：
+            msg: 状态文字。
+            tone: 语气；ok=成功、busy=进行中、err=失败，其余按空闲处理。
+        返回：
+            无返回值。状态点颜色按语气取，文字同步写进 status_var 供旧调用点读取。
+        """
         self.status_var.set(msg)
-        c = theme.colors()
-        bg = {"ok": c["ok_soft"], "busy": c["warn_soft"], "err": c["danger_soft"],
-              "idle": c["status_bg"]}.get(tone)
-        fg = {"ok": c["ok"], "busy": c["warn"], "err": c["danger"],
-              "idle": c["muted"]}.get(tone)
-        try:
-            self.status_label.config(bg=bg, fg=fg)
-        except Exception:
-            pass
+        state = {"ok": "ok", "busy": "warn", "err": "danger"}.get(tone, "idle")
+        self.status_pill.set(msg, state)
+
+    def on_theme(self):
+        """配色变化后刷新本页。
+
+        返回：
+            无返回值。先刷本页底色与日志标签色（这两样没有颜色角色机制），
+            再让子控件按各自的颜色角色或 on_theme() 重染。
+        """
+        theme.paint(self, bg="bg")
+        self._refresh_log_tags()
+        for child in self.winfo_children():
+            theme.retint(child)
 
     def apply_theme(self):
-        """主题切换后刷新本页 tk 自绘控件 (main.py 调用)。"""
-        self._setup_style()
-        c = theme.colors()
-        for txt in (self.text_input, self.synth_text):
-            txt.config(bg=c["elevated"], fg=c["text"], insertbackground=c["text"],
-                       highlightbackground=c["border"], highlightcolor=c["accent"])
-        for txt in self.log_tabs.values():
-            txt.config(bg=c["card"], fg=c["text"], insertbackground=c["text"],
-                       selectbackground=c["select"], selectforeground=c["text"])
-        self.log_tabs["对话"].tag_config("me", foreground=c["info"])
-        self.log_tabs["对话"].tag_config("ai", foreground=c["ok"])
-        self.log_tabs["对话"].tag_config("sys", foreground=c["muted"])
-        self.status_label.config(bg=c["status_bg"], fg=c["muted"])
+        """主题切换后刷新本页（旧接口名，main.py 调用）。
+
+        返回：
+            无返回值。retint 会先调本页 on_theme()，再递归刷新整棵控件树。
+        """
+        theme.retint(self)
 
     def shutdown(self):
-        """主窗口关闭时调用: 断开连接并停播。"""
+        """主窗口关闭时调用: 断开连接、停播并停掉有声书下载线程。"""
+        self._book_pinging = False
         if self.joy:
             try:
                 self.joy.disconnect()

@@ -32,6 +32,11 @@ import serial.tools.list_ports
 import theme
 from logview import VirtualLogView
 from audio_record_controller import AudioRecordController
+from widgets import controls
+from widgets.scrollbar import SlimScrollbar
+from widgets.splitter import Splitter
+from widgets.scroll_frame import ScrollFrame
+from widgets.tooltip import attach as attach_tooltip
 
 
 # ---------------------------------------------------------------------------
@@ -50,18 +55,7 @@ XMODEM_IDLE_TIMEOUT_S = 120
 # 无数据时降到 ~10Hz, 挂机省 CPU(下一批日志最多迟 ~100ms 开始刷, 基本无感)。
 REFRESH_MS = 20
 IDLE_REFRESH_MS = 100
-# 渲染节拍: 脏帧的 idle 绘制(视口在底部时全量折行布局)实测 ~100-150ms, 与批量大小无关 ——
-# 每帧都插 = 每帧都付 = 帧率塌到 5-8fps (日志一多就卡)。故跟随模式按 [行数 | 时间] 双阈值
-# 攒批: 攒够 FLUSH_MIN_LINES 行且距上次 ≥FLUSH_MIN_S 才刷, 或距上次 ≥FLUSH_MAX_S 强制刷。
-# 低速率(≤300行/s)时 ~1.7Hz 刷新, CPU ~20%; 高速率下限频 ~6.7Hz。
-# 上滚阅读中降到 ~1Hz: 期间布局保持干净, 滚动事件只花 ~2-7ms; 否则每个滚动事件
-# 付一次全量布局 = "滑动困难"的根源。
-FLUSH_MIN_LINES = 400
-FLUSH_MIN_S = 0.15
-FLUSH_MAX_S = 0.6
-FLUSH_READ_INTERVAL_S = 1.0
-# 状态栏刷新限频: rx 计数每帧都变, 每帧 set 标签会触发整窗重绘 (~100ms/次, 见
-# _update_status 注释), 是可见窗口帧率塌陷的元凶之一; 2Hz 刷新感知无差。
+CLOSED_REFRESH_MS = 200        # 串口未打开时的轮询间隔
 STATUS_INTERVAL_S = 0.5
 IDLE_SEC = 30.0                   # 已连接但静默超过该秒数 -> 提示"等待日志输出"
 RECONNECT_SEC = 1.0               # 断线后重连尝试间隔
@@ -107,6 +101,9 @@ TAB_ACTIVE_FG = "#1f2526" # 激活标签字
 TAB_ACCENT = "#8fd7ff"    # 激活标签底部高亮条
 STATUS_BG = "#6fa8dc"     # 底部状态条
 STATUS_FG = "#1f2526"
+
+# 音量曲线画布的网格线颜色 (跟随配色, 由 _load_palette 重新映射)
+GRID_COLOR = "#3a3f40"
 
 # 搜索高亮背景 (虚拟列表当前匹配行底色)
 SEARCH_BG = "#3a3a1f"
@@ -179,6 +176,7 @@ def _load_palette():
     g["STATUS_BG"] = c["status_bg"]
     g["STATUS_FG"] = c["muted"]
     g["SEARCH_BG"] = c["accent_soft"]
+    g["GRID_COLOR"] = c["border_soft"]
     g["SEND_BG"] = c["accent"]
     g["SEND_ACTIVE"] = c["accent_hover"]
     g["LOOP_BG"] = c["warn"]
@@ -390,6 +388,87 @@ def fmt_at_payload(payload, kind):
     return payload.hex(" ").upper()
 
 
+class UiButton(controls.FlatButton):
+    """圆角扁平按钮，同时兼容旧代码对 tk.Button 的调用习惯。
+
+    参数与 controls.FlatButton 一致。额外兼容：
+      config(text=...)   改文字，等同 set_text()；
+      config(state=...)  "disabled"/"normal" 改可用性，等同 set_enabled()；
+      btn["state"]       按内部可用性回答，供旧代码判断是否已禁用。
+
+    其余外观选项（bg/fg/relief/bd/highlightthickness/width/padx/pady/…）一律忽略：
+    圆角按钮的颜色、圆角与尺寸都由主题和文字决定，旧代码把这些写死会导致换配色后
+    留下深色底或固定宽度。
+    """
+
+    def __init__(self, parent, text, command=None, kind="ghost", **kw):
+        """创建兼容按钮。
+
+        参数：
+            parent: 父容器。
+            text: 按钮文字。
+            command: 点击回调，无参数。
+            kind: 外观风格，见 controls.BUTTON_KINDS。
+            **kw: 旧代码可能传进来的 tk.Button 选项，这里全部丢弃。
+        返回：
+            无返回值。
+        """
+        super().__init__(parent, text, command=command, kind=kind)
+
+    def configure(self, **options):
+        """接管旧代码的 config 调用。
+
+        参数：
+            **options: Tk 控件选项；text/state 会被翻译，外观选项被丢弃，
+                       其余（如 pack 相关）原样交给 Canvas。
+        返回：
+            无返回值。
+        """
+        text = options.pop("text", None)
+        state = options.pop("state", None)
+        for key in ("bg", "fg", "activebackground", "activeforeground", "relief",
+                    "bd", "highlightthickness", "width", "height", "padx", "pady",
+                    "anchor", "cursor", "selectcolor", "font"):
+            options.pop(key, None)
+        if state is not None:
+            self.set_enabled(str(state).lower() != "disabled")
+        if options:
+            tk.Canvas.configure(self, **options)
+        if text is not None:
+            self.set_text(text)
+
+    config = configure
+
+    def set_text(self, text):
+        """更新按钮文字并按新文字重算尺寸。
+
+        参数：
+            text: 新文字。
+        返回：
+            无返回值。这里直接改 Canvas 的宽高，不能走本类的 configure：
+            那个入口会把 width/height 当成旧代码传进来的固定尺寸丢掉。
+        """
+        self._text = text
+        width, height = self._measure()
+        tk.Canvas.configure(self, width=width, height=height)
+        self._draw()
+
+    def __getitem__(self, key):
+        """读取控件选项。
+
+        参数：
+            key: 选项名；"state"/"text" 由本类回答，其余交给 Canvas。
+        返回：
+            选项值。旧代码用 btn["state"] 判断按钮是否已禁用，画布本身没有 state
+            选项，不接管会直接抛 TclError。
+        """
+        if key == "state":
+            return "normal" if self._enabled else "disabled"
+        if key == "text":
+            return self._text
+        return tk.Canvas.__getitem__(self, key)
+
+
 class SerialPage(tk.Frame):
     def __init__(self, app, parent=None, **kw):
         """初始化串口助手页面及其全部任务状态。
@@ -535,88 +614,109 @@ class SerialPage(tk.Frame):
 
     # ---------------------------------------------------------------- UI
     def _build_ui(self):
-        self.configure(bg=theme.get("bg"))
-        self._init_dark_style()
+        """搭建串口助手页骨架：顶部子标签栏 + 五个子页共用的内容容器。"""
+        theme.paint(self, bg="bg")
+        self._init_ttk_style()
 
         # 顶部子标签切换栏 (监视 / 产测 / 音频 / MCU升级 / 升级)
         self._build_view_switcher()
 
         # 内容容器: 五页共处一区, 切换时 pack/forget (隐藏页不参与重绘, 省 CPU)
-        self.views = tk.Frame(self, bg=BG_COLOR)
+        self.views = tk.Frame(self)
+        theme.paint(self.views, bg="bg")
         self.views.pack(fill=tk.BOTH, expand=True)
-        self.page_debug = tk.Frame(self.views, bg=PANEL_BG)
-        self.page_factory = tk.Frame(self.views, bg=BG_COLOR)
-        self.page_audio = tk.Frame(self.views, bg=BG_COLOR)
-        self.page_mcu = tk.Frame(self.views, bg=BG_COLOR)
-        self.page_upgrade = tk.Frame(self.views, bg=BG_COLOR)
+        self.page_debug = tk.Frame(self.views)
+        self.page_factory = tk.Frame(self.views)
+        self.page_audio = tk.Frame(self.views)
+        self.page_mcu = tk.Frame(self.views)
+        self.page_upgrade = tk.Frame(self.views)
+        for page in (self.page_debug, self.page_factory, self.page_audio,
+                     self.page_mcu, self.page_upgrade):
+            theme.paint(page, bg="bg")
         self._pages = {"debug": self.page_debug, "factory": self.page_factory,
                        "audio": self.page_audio, "mcu": self.page_mcu,
                        "upgrade": self.page_upgrade}
-        self._build_debug_page(self.page_debug)
-        self._build_factory_page(self.page_factory)
-        self._build_mcu_page(self.page_mcu)
-        self._build_audio_page(self.page_audio)
-        self._build_upgrade_page(self.page_upgrade)
+        # 只有首屏（监视）与音频页立刻建：音频页的界面会被 record_controller 的
+        # 后台事件随时回写，必须先存在；产测/MCU/升级三页只有用户点进去、并主动点了
+        # 开始按钮才会产生界面更新，延到第一次切换时构建，启动更快。
+        self._view_builders = {
+            "debug": self._build_debug_page,
+            "factory": self._build_factory_page,
+            "audio": self._build_audio_page,
+            "mcu": self._build_mcu_page,
+            "upgrade": self._build_upgrade_page,
+        }
+        self._built_views = set()
+        self._ensure_view("debug")
         self._show_view("debug")
 
+    def _ensure_view(self, key):
+        """按需把一个子页的内容建出来（只建一次）。
+
+        参数：
+            key: 子页键，取值 debug/factory/audio/mcu/upgrade。
+        返回：
+            无返回值。已经建过、或没有对应构建器时直接返回。
+        """
+        # 业务条件：已经建过就不再建，避免重复创建控件。
+        if key in self._built_views:
+            return
+        builder = self._view_builders.get(key)
+        if builder is None:
+            return
+        builder(self._pages[key])
+        self._built_views.add(key)
+
     def _build_view_switcher(self):
-        """串口助手页子标签栏: 监视 / 产测 / 音频 / MCU升级 / 升级。"""
-        self._tab_bar = tk.Frame(self, bg=TAB_BAR_BG)
-        self._tab_bar.pack(fill=tk.X, side=tk.TOP)
-        self._tab_cells = []
+        """串口助手页子标签栏: 监视 / 产测 / 音频 / MCU 升级 / 升级。
+
+        一排圆角小标签当分段控件用，选中项是主色淡底；「停止循环」只出现在循环
+        发送运行期间，贴在标签栏右端，保证任何时候都有一个显眼的停止入口。
+        """
+        bar = tk.Frame(self)
+        theme.paint(bar, bg="bg")
+        bar.pack(fill=tk.X, side=tk.TOP, padx=theme.SP_LG,
+                 pady=(theme.SP_MD, 0))
+        self._tab_bar = bar
+        self._tab_cells = []      # 旧版逐格容器，保留空列表避免旧引用报错
         self._view_btns = {}
-        self._view_accents = {}
+        self._view_accents = {}   # 旧版标签下高亮条，改用标签自身高亮后不再需要
         for key, label in (("debug", "监视"), ("factory", "产测"), ("audio", "音频"),
                            ("mcu", "MCU 升级"), ("upgrade", "升级")):
-            cell = tk.Frame(self._tab_bar, bg=TAB_BAR_BG)
-            cell.pack(side=tk.LEFT, padx=(0, 2))
-            self._tab_cells.append(cell)
-            b = tk.Button(cell, text=label, command=lambda k=key: self._show_view(k),
-                          bg=TAB_BG, fg=TAB_FG, activebackground=TAB_ACTIVE_BG,
-                          activeforeground=TAB_ACTIVE_FG, relief=tk.FLAT, bd=0,
-                          highlightthickness=0, cursor="hand2",
-                          font=F_TAB, padx=SP_3, pady=6)
-            b.pack(fill=tk.X)
-            accent = tk.Frame(cell, bg=TAB_BAR_BG, height=2)
-            accent.pack(fill=tk.X)
-            self._hover_button(b, TAB_BG, TAB_ACTIVE_BG)
-            self._view_btns[key] = b
-            self._view_accents[key] = accent
+            chip = controls.Chip(bar, label, command=lambda k=key: self._show_view(k),
+                                 font=theme.ui(theme.FS_SM, bold=True))
+            chip.pack(side=tk.LEFT, padx=(0, theme.SP_XS))
+            self._view_btns[key] = chip
 
-        self._loop_global_btn = tk.Button(
-            self._tab_bar, text="停止循环", command=self._toggle_loop,
-            bg=LOOP_BG, fg="#1a1a1a", activebackground=LOOP_ACTIVE,
-            activeforeground="#1a1a1a", relief=tk.FLAT, bd=0,
-            highlightthickness=0, cursor="hand2", font=F_TAB, padx=SP_3, pady=5)
-        self._hover_button(self._loop_global_btn, LOOP_BG, LOOP_ACTIVE)
+        self._loop_global_btn = UiButton(bar, "停止循环", kind="danger",
+                                         command=self._toggle_loop)
 
         # 标签栏底部一条细分隔线, 与内容区拉开层次
-        self._tab_sep = tk.Frame(self, bg=ENTRY_BORDER, height=1)
-        self._tab_sep.pack(fill=tk.X, side=tk.TOP)
+        self._tab_sep = tk.Frame(self, height=1)
+        theme.paint(self._tab_sep, bg="border")
+        self._tab_sep.pack(fill=tk.X, side=tk.TOP, pady=(theme.SP_SM, 0))
 
     def _show_view(self, key):
-        """切换主界面: 显示目标页, 其余 pack_forget (隐藏页不重绘)。"""
+        """切换主界面: 显示目标页, 其余 pack_forget (隐藏页不重绘)。
+
+        参数：
+            key: 子页键，取值 debug/factory/audio/mcu/upgrade。
+        返回：
+            无返回值。
+        """
         if key not in self._pages:
             return
+        # 业务条件：目标子页还没建过（延后构建），先建出来再显示。
+        self._ensure_view(key)
         self._current_view = key
         for k, p in self._pages.items():
             if k == key:
                 p.pack(fill=tk.BOTH, expand=True)
             else:
                 p.pack_forget()
-        for k, b in self._view_btns.items():
-            active = (k == key)
-            base = TAB_ACTIVE_BG if active else TAB_BG
-            b.config(bg=base,
-                     fg=TAB_ACTIVE_FG if active else TAB_FG,
-                     activebackground=TAB_ACTIVE_BG,
-                     activeforeground=TAB_ACTIVE_FG,
-                     font=F_TAB)
-            b._hover_base = base
-            b._hover_active = TAB_ACTIVE_BG
-        # 激活标签底部高亮条显主题青, 非激活透明融入背景
-        for k, acc in self._view_accents.items():
-            acc.config(bg=TAB_ACCENT if k == key else TAB_BAR_BG)
+        # 分段控件只负责高亮，选中态由标签自己按主色重绘。
+        for k, chip in self._view_btns.items():
+            chip.set_active(k == key)
 
     def _build_placeholder(self, parent, title, subtitle):
         """产测/音频页占位: 居中标题 + 副标题 (功能待实现, 先放几个字)。"""
@@ -675,39 +775,51 @@ class SerialPage(tk.Frame):
         return (b + bytes([sum(b) & 0xFF])).hex(" ").upper()
 
     def _build_audio_page(self, parent):
-        """音频页: 左控制(音量/MIC增益/AEC增益) + 右状态(设备回包实时显示)。
-        左侧用 LabelFrame 分区, 后续加控件只需加新 Frame, 音量不独占。"""
-
-        # 左右两栏: 左控制(可扩展) 右状态(固定宽)
-        left_outer = tk.Frame(parent, bg=BG_COLOR)
-        left_outer.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(SP_2, SP_1), pady=SP_2)
-        right = tk.Frame(parent, bg=BG_COLOR)
-        right.pack(side=tk.RIGHT, fill=tk.Y, padx=(SP_1, SP_2), pady=SP_2)
-
-        # 左栏控件较多, 窗口高度不够时会超出可用高度, 用画布加垂直滚动条承载, 避免底部控件被裁掉。
-        self._audio_canvas = tk.Canvas(left_outer, bg=BG_COLOR, highlightthickness=0, bd=0)
-        # audio_vsb是左栏控制区的垂直滚动条, 只在内容超出画布高度时显示。
-        self._audio_vsb = ttk.Scrollbar(left_outer, orient=tk.VERTICAL,
-                                        command=self._audio_canvas.yview,
-                                        style="Log.Vertical.TScrollbar")
-        self._audio_canvas.configure(yscrollcommand=self._audio_vsb.set)
-        self._audio_canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        left = tk.Frame(self._audio_canvas, bg=BG_COLOR)
-        # audio_window是画布内承载全部控制控件的窗口, 宽度始终跟随画布可用宽度。
-        self._audio_window = self._audio_canvas.create_window((0, 0), window=left, anchor="nw")
-        left.bind("<Configure>", lambda _e: self._audio_refresh_scroll())
-        self._audio_canvas.bind("<Configure>", lambda e: self._audio_canvas_resize(e.width))
-
-        self._build_audio_ctrl(left)
-        # 左栏各控件都响应滚轮, 指针停在控件上也能滚动左栏。
-        self._bind_audio_wheel(left)
-        self._build_audio_state(right)
-
-    def _audio_canvas_resize(self, width):
-        """画布宽度变化时让左栏跟随画布宽度, 并刷新滚动条显示。
+        """音频页: 上半是可滚动的控制区, 下半是曲线预览与设备回包显示区。
 
         参数：
-            self：当前串口页面实例，用于调整左栏窗口宽度。
+            self：当前串口页面实例，用于保存音频页控件与状态变量。
+            parent：承载音频页的父级Tk容器。
+        返回：
+            无返回值。上下两段由 Splitter 分隔, 可拖动调整占比。
+        """
+        # body是音频页的上下分栏: 上半控制区(可滚动), 下半曲线预览与设备回包。
+        body = Splitter(parent, orient="vertical", ratio=0.58,
+                        min_first=260, min_second=160)
+        body.pack(fill=tk.BOTH, expand=True, padx=theme.SP_LG, pady=theme.SP_LG)
+
+        # display是下半显示区的左右分栏: 左侧曲线预览, 右侧设备回包只读数值。
+        display = Splitter(body.second, orient="horizontal", ratio=0.52,
+                           min_first=300, min_second=300)
+        display.pack(fill=tk.BOTH, expand=True, pady=(theme.SP_SM, 0))
+
+        # 左侧曲线预览卡: 画布由 _build_curve_ctrl 放进 _curve_display,
+        # 曲线类型与参数输入仍在上面控制区的曲线卡里。
+        curve_card = controls.Card(display.first)
+        curve_card.pack(fill=tk.BOTH, expand=True)
+        curve_head = tk.Frame(curve_card)
+        theme.paint(curve_head, bg="card")
+        curve_head.pack(fill=tk.X, padx=theme.SP_MD, pady=(theme.SP_MD, theme.SP_XS))
+        curve_title = tk.Label(curve_head, text="音量曲线预览", bd=0,
+                               font=theme.ui(theme.FS_MD, bold=True))
+        theme.paint(curve_title, bg="card", fg="text")
+        curve_title.pack(side=tk.LEFT)
+        self._mk_caption(curve_head, "横轴音量 0~100 · 纵轴 dB", faint=True).pack(side=tk.RIGHT)
+        # curve_display是曲线画布的承载区, 画布尺寸跟随它变化后重绘。
+        self._curve_display = tk.Frame(curve_card)
+        theme.paint(self._curve_display, bg="card")
+        self._curve_display.pack(fill=tk.BOTH, expand=True,
+                                 padx=theme.SP_MD, pady=(0, theme.SP_MD))
+
+        # 先建控制区(它创建全部状态变量), 再建右侧回包区(回包区要显示录音指标变量)。
+        self._build_audio_ctrl(body.first)
+        self._build_audio_state(display.second)
+
+    def _audio_canvas_resize(self, width):
+        """控制区画布宽度变化时让内容跟随画布宽度, 并刷新滚动范围。
+
+        参数：
+            self：当前串口页面实例，用于调整控制区内容宽度。
             width：画布当前可用宽度，单位像素。
         返回：
             无返回值。
@@ -716,35 +828,26 @@ class SerialPage(tk.Frame):
         self._audio_refresh_scroll()
 
     def _audio_refresh_scroll(self):
-        """刷新左栏滚动范围, 并在内容高度超出画布时显示垂直滚动条。
+        """刷新控制区滚动范围与滚动条滑块位置。
 
         参数：
-            self：当前串口页面实例，用于更新滚动区域与滚动条显示状态。
+            self：当前串口页面实例，用于更新滚动区域与滚动条。
         返回：
-            无返回值。
+            无返回值。滚动本身由 ScrollFrame 负责, 这里只保证范围与滑块和内容一致。
         """
-        # region是左栏全部控件的包围盒, 其高度决定是否需要滚动。
+        # region是控制区全部卡片的包围盒, 其高度决定滚动范围。
         region = self._audio_canvas.bbox("all")
+        # 画布还没有任何图元时拿不到包围盒, 此时不设滚动范围。
         if region is None:
             return
         self._audio_canvas.configure(scrollregion=region)
-        # need_scroll为真表示左栏内容比画布高, 需要显示垂直滚动条。
-        need_scroll = (region[3] - region[1]) > self._audio_canvas.winfo_height()
-        # 只在需要的状态与当前显示状态不一致时调整, 避免反复布局抖动。
-        if need_scroll and not self._audio_vsb.winfo_ismapped():
-            self._audio_vsb.pack(side=tk.RIGHT, fill=tk.Y)
-            # 重新 pack 画布使其排在滚动条之后, 保证滚动条先占用右侧宽度。
-            self._audio_canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        # 内容能完整放下时收起滚动条, 并把左栏回到顶部。
-        elif not need_scroll and self._audio_vsb.winfo_ismapped():
-            self._audio_vsb.pack_forget()
-            self._audio_canvas.yview_moveto(0)
+        self._audio_vsb.set(*self._audio_canvas.yview())
 
     def _bind_audio_wheel(self, widget):
-        """给左栏控件递归绑定鼠标滚轮, 使指针停在控件上也能滚动左栏。
+        """给控制区控件递归绑定鼠标滚轮, 使指针停在控件上也能滚动控制区。
 
         参数：
-            self：当前串口页面实例，用于驱动左栏画布滚动。
+            self：当前串口页面实例，用于驱动控制区画布滚动。
             widget：待绑定滚轮的控件，其子控件会被递归处理。
         返回：
             无返回值。
@@ -756,93 +859,119 @@ class SerialPage(tk.Frame):
             self._bind_audio_wheel(child)
 
     def _audio_wheel(self, event):
-        """按滚轮方向滚动左栏画布。
+        """按滚轮方向滚动控制区画布。
 
         参数：
-            self：当前串口页面实例，用于滚动左栏画布。
+            self：当前串口页面实例，用于滚动控制区画布。
             event：Tk 滚轮事件，delta 为正表示向上滚动。
         返回：
-            无返回值。
+            "break" 表示事件到此为止。滚动容器自己也挂了滚轮回调, 不拦住会一次滚两倍。
         """
-        self._audio_canvas.yview_scroll(-int(event.delta / 120), "units")
+        self._audio_canvas.yview_scroll(-int(event.delta / 120.0 * 3), "units")
+        self._audio_refresh_scroll()
+        return "break"
 
     def _build_audio_ctrl(self, parent):
-        """构建音量、增益、录音和播放控制区。
+        """构建上半控制区: 音量、增益、灵敏度、录音和音量曲线参数五张卡片。
 
         参数：
             self：当前串口页面实例，用于保存控制区控件状态。
-            parent：承载音频控制区的父级Tk容器。
+            parent：承载控制区的父级Tk容器。
         返回：
-            无返回值。
+            无返回值。控件较多, 统一放进 ScrollFrame, 窗口变矮时滚动而不是被裁掉。
         """
+        # scroller是控制区滚动容器: 内容比可视区高时才滚动。
+        scroller = ScrollFrame(parent)
+        scroller.pack(fill=tk.BOTH, expand=True)
+        # 兼容旧属性: 控制区的滚动画布、画布内窗口与滚动条改用 ScrollFrame 的实现。
+        self._audio_canvas = scroller._canvas
+        self._audio_window = scroller._window
+        self._audio_vsb = scroller._bar
 
-        def labelframe(parent, text):
-            f = tk.LabelFrame(parent, text=text, bg=PANEL_BG, fg=FG_COLOR,
-                              bd=1, relief=tk.GROOVE,
-                              highlightbackground=ENTRY_BORDER,
-                              highlightthickness=1,
-                              font=F_BODY_B,
-                              labelanchor="nw", padx=SP_3, pady=SP_2)
-            f.pack(fill=tk.X, pady=(0, SP_2))
-            return f
+        def _paint_surface():
+            """把滚动容器、画布与内容区刷成页面底色, 让卡片从背景里浮出来。
 
-        # ── 音量区 ──
-        vf = labelframe(parent, "音量")
+            返回：
+                无返回值。ScrollFrame 默认刷卡片色, 同色卡片会糊成一片。
+            """
+            theme.paint(scroller, bg="bg")
+            theme.paint(scroller._canvas, bg="bg")
+            theme.paint(scroller.body, bg="bg")
+        # theme.retint 换配色时调 on_theme, 这里换成页面底色版本。
+        scroller.on_theme = _paint_surface
+        _paint_surface()
+        content = scroller.body
+
+        # ── 音量卡: 拖动只更新数值, 松手才下发 ──
+        vol_card = controls.Card(content)
+        vol_card.pack(fill=tk.X, pady=(0, theme.SP_MD))
+        controls.section_title(vol_card, "音量").pack(
+            anchor="w", padx=theme.SP_MD, pady=(theme.SP_MD, theme.SP_SM))
+        vol_row = tk.Frame(vol_card)
+        theme.paint(vol_row, bg="card")
+        vol_row.pack(fill=tk.X, padx=theme.SP_MD, pady=(0, theme.SP_MD))
         self._vol_val_var = tk.IntVar(value=50)
         # 大号数值显示
-        self._vol_val_lbl = tk.Label(vf, textvariable=self._vol_val_var,
-                                     bg=PANEL_BG, fg=SEND_BG,
-                                     font=F_HUGE, width=3)
-        self._vol_val_lbl.pack(pady=(0, SP_1))
+        self._vol_val_lbl = tk.Label(vol_row, textvariable=self._vol_val_var, bd=0,
+                                     font=theme.mono(theme.FS_LG, bold=True), width=3)
+        theme.paint(self._vol_val_lbl, bg="card", fg="accent")
+        self._vol_val_lbl.pack(side=tk.LEFT)
+        self._mk_caption(vol_row, "音量 0~100").pack(side=tk.LEFT,
+                                                   padx=(theme.SP_XS, theme.SP_SM))
         # 滑动条: 拖动只更新数字, 松手才发送
-        self._vol_scale = ttk.Scale(vf, from_=0, to=100, orient=tk.HORIZONTAL,
+        self._vol_scale = ttk.Scale(vol_row, from_=0, to=100, orient=tk.HORIZONTAL,
                                      variable=self._vol_val_var,
                                      style="Vol.Horizontal.TScale",
                                      command=lambda v: self._vol_val_var.set(int(float(v))))
         self._vol_scale.set(50)
-        self._vol_scale.pack(fill=tk.X, pady=(2, 0))
+        self._vol_scale.pack(side=tk.LEFT, fill=tk.X, expand=True)
         self._vol_scale.bind("<ButtonRelease-1>", lambda _e: self._vol_apply())
 
-        # ── 增益区 (MIC / AEC, 0..19, level 4 = 0dB) ──
-        gf = labelframe(parent, "增益 (MIC / AEC  0~19, 4=0dB)")
+        # ── 增益卡 (MIC / AEC, 0..19, level 4 = 0dB) ──
+        gain_card = controls.Card(content)
+        gain_card.pack(fill=tk.X, pady=(0, theme.SP_MD))
+        controls.section_title(gain_card, "MIC / AEC 增益").pack(
+            anchor="w", padx=theme.SP_MD, pady=(theme.SP_MD, theme.SP_XS))
+        self._mk_caption(gain_card, "0~19, 4 = 0dB", faint=True).pack(
+            anchor="w", padx=theme.SP_MD, pady=(0, theme.SP_SM))
         self._mic_var = tk.IntVar(value=4)
         self._aec_var = tk.IntVar(value=4)
-        self._gain_scale(gf, "MIC", self._mic_var)
-        self._gain_scale(gf, "AEC", self._aec_var)
+        self._gain_scale(gain_card, "MIC", self._mic_var)
+        self._gain_scale(gain_card, "AEC", self._aec_var)
 
-        # ── 音量曲线区 (0x0204 曲线类型 + 参数 + 预览图) ──
-        self._build_curve_ctrl(parent)
+        # ── 唤醒灵敏度卡 (0x041E 唤醒词/命令词两路偏移 ±10.0, 叠加在 US673 默认阈值上) ──
+        self._build_sens_ctrl(content)
 
-        # ── 唤醒灵敏度区 (0x041E 唤醒词/命令词两路偏移 ±10.0, 叠加在 US673 默认阈值上) ──
-        self._build_sens_ctrl(parent)
+        # ── 录音卡 (局域网录音 + WAV 播放) ──
+        self._build_record_ctrl(content)
 
-        self._build_record_ctrl(parent)
+        # ── 音量曲线参数卡 (0x0204 类型 + 参数 + 下发按钮, 预览在下方显示区) ──
+        self._build_curve_ctrl(content)
+
+        # 控制区各控件都响应滚轮, 指针停在控件上也能滚动控制区。
+        self._bind_audio_wheel(content)
+        self._audio_refresh_scroll()
 
     def _build_sens_ctrl(self, parent):
-        """构建唤醒灵敏度偏移区: 唤醒词/命令词两路滑动条、下发按钮、下发状态和实际阈值说明。
+        """构建唤醒灵敏度偏移卡: 唤醒词/命令词两路滑动条、下发按钮、下发状态和实际阈值说明。
 
         参数：
             self：当前串口页面实例，用于保存唤醒灵敏度控件和下发状态。
-            parent：承载唤醒灵敏度区的父级Tk容器。
+            parent：承载唤醒灵敏度卡的父级Tk容器。
         返回：
             无返回值。
         """
         # card承载两路灵敏度偏移滑动条、下发按钮、下发状态和实际阈值说明。
-        card = tk.LabelFrame(
-            parent,
-            text=f"唤醒灵敏度 (0x{self.KWS_SENS_CMD:04X}, 偏移 ±{self.KWS_SENS_LIMIT:g}, 步进 0.1)",
-            bg=PANEL_BG,
-            fg=FG_COLOR,
-            bd=1,
-            relief=tk.GROOVE,
-            highlightbackground=ENTRY_BORDER,
-            highlightthickness=1,
-            font=F_BODY_B,
-            labelanchor="nw",
-            padx=SP_3,
-            pady=SP_2,
-        )
-        card.pack(fill=tk.X, pady=(0, SP_2))
+        card = controls.Card(parent)
+        card.pack(fill=tk.X, pady=(0, theme.SP_MD))
+        controls.section_title(
+            card, f"唤醒 / 命令词灵敏度 (0x{self.KWS_SENS_CMD:04X})").pack(
+            anchor="w", padx=theme.SP_MD, pady=(theme.SP_MD, theme.SP_XS))
+        self._mk_caption(
+            card,
+            f"偏移 ±{self.KWS_SENS_LIMIT:g}, 步进 0.1, 叠加在 US673 默认阈值上",
+            faint=True).pack(anchor="w", padx=theme.SP_MD,
+                             pady=(0, theme.SP_SM))
 
         # sens_wakeup_var/sens_cmd_var分别保存唤醒词、命令词的待下发偏移, 单位为0.1的整数倍。
         self._sens_wakeup_var = tk.DoubleVar(value=0.0)
@@ -857,21 +986,23 @@ class SerialPage(tk.Frame):
         self._sens_scale_cmd = self._sens_scale_row(card, "命令词", self._sens_cmd_var)
 
         # row承载下发按钮和下发状态。
-        row = tk.Frame(card, bg=PANEL_BG)
-        row.pack(fill=tk.X, pady=(SP_1, 0))
-        self._sens_apply_btn = tk.Button(row, text="下发", command=self._sens_apply,
-                                         bg=BTN_BG, fg=BTN_FG, activebackground=BTN_ACTIVE,
-                                         activeforeground=BTN_FG, relief=tk.FLAT, bd=0,
-                                         highlightthickness=0, cursor="hand2", width=6)
+        row = tk.Frame(card)
+        theme.paint(row, bg="card")
+        row.pack(fill=tk.X, padx=theme.SP_MD, pady=(theme.SP_SM, 0))
+        self._sens_apply_btn = UiButton(row, "下发", kind="primary",
+                                        command=self._sens_apply)
         self._sens_apply_btn.pack(side=tk.LEFT)
-        self._hover_button(self._sens_apply_btn, BTN_BG, BTN_ACTIVE)
-        tk.Label(row, textvariable=self._sens_state_var, bg=PANEL_BG, fg=MUTED_FG,
-                 font=F_BODY).pack(side=tk.RIGHT)
+        sens_state_lbl = tk.Label(row, textvariable=self._sens_state_var, bd=0,
+                                  font=theme.ui(theme.FS_SM))
+        theme.paint(sens_state_lbl, bg="card", fg="muted")
+        sens_state_lbl.pack(side=tk.RIGHT)
 
         # 说明偏移与 US673 默认阈值的叠加关系, 避免把偏移误当成绝对阈值。
-        tk.Label(card, textvariable=self._sens_actual_var,
-                 bg=PANEL_BG, fg=MUTED_FG, font=F_BODY,
-                 anchor="w").pack(fill=tk.X, pady=(SP_1, 0))
+        actual_lbl = tk.Label(card, textvariable=self._sens_actual_var, bd=0,
+                              anchor="w", justify=tk.LEFT,
+                              font=theme.ui(theme.FS_XS))
+        theme.paint(actual_lbl, bg="card", fg="muted")
+        actual_lbl.pack(fill=tk.X, padx=theme.SP_MD, pady=(theme.SP_XS, theme.SP_MD))
         self._sens_refresh_actual()
 
     def _sens_scale_row(self, parent, name, var):
@@ -886,18 +1017,23 @@ class SerialPage(tk.Frame):
             该路滑动条控件。
         """
         # row承载该路偏移的名称、当前值和滑动条。
-        row = tk.Frame(parent, bg=PANEL_BG)
-        row.pack(fill=tk.X, pady=(0, SP_1))
-        tk.Label(row, text=name, bg=PANEL_BG, fg=MUTED_FG,
-                 font=F_BODY, width=5, anchor="w").pack(side=tk.LEFT)
-        tk.Label(row, textvariable=var, bg=PANEL_BG, fg=SEND_BG,
-                 font=F_BODY_B, width=5).pack(side=tk.LEFT)
+        row = tk.Frame(parent)
+        theme.paint(row, bg="card")
+        row.pack(fill=tk.X, padx=theme.SP_MD, pady=(0, theme.SP_XS))
+        name_lbl = tk.Label(row, text=name, bd=0, width=5, anchor="w",
+                            font=theme.ui(theme.FS_SM))
+        theme.paint(name_lbl, bg="card", fg="muted")
+        name_lbl.pack(side=tk.LEFT)
+        value_lbl = tk.Label(row, textvariable=var, bd=0, width=5,
+                             font=theme.mono(theme.FS_SM, bold=True))
+        theme.paint(value_lbl, bg="card", fg="accent")
+        value_lbl.pack(side=tk.LEFT)
         # sens_scale拖动只更新该路偏移数值并标记待下发, 点击下发按钮才发送, 避免拖动过程中连续下发。
         sc = ttk.Scale(row, from_=-self.KWS_SENS_LIMIT, to=self.KWS_SENS_LIMIT,
                        orient=tk.HORIZONTAL, style="Vol.Horizontal.TScale",
                        command=lambda v, dv=var: self._sens_slider_changed(dv, v))
         sc.set(0.0)
-        sc.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(SP_1, SP_2))
+        sc.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(theme.SP_XS, 0))
         return sc
 
     def _sens_slider_changed(self, var, value):
@@ -952,30 +1088,19 @@ class SerialPage(tk.Frame):
         self._tx(self._at_frame(self.KWS_SENS_CMD, struct.pack(">bb", wakeup_01, cmd_01)), True)
 
     def _build_record_ctrl(self, parent):
-        """构建录音服务、双通道模式和WAV播放控件。
+        """构建录音卡: 局域网录音、双通道模式和WAV播放控件。
 
         参数：
             self：当前串口页面实例，用于保存录音页控件和状态变量。
-            parent：承载录音控制区域的父级Tk容器。
+            parent：承载录音卡的父级Tk容器。
         返回：
-            无返回值。
+            无返回值。录音指标不在这里显示, 由 _build_audio_state 放到下方显示区。
         """
         # card承载局域网录音和WAV播放的全部控件。
-        card = tk.LabelFrame(
-            parent,
-            text="局域网录音 / WAV播放",
-            bg=PANEL_BG,
-            fg=FG_COLOR,
-            bd=1,
-            relief=tk.GROOVE,
-            highlightbackground=ENTRY_BORDER,
-            highlightthickness=1,
-            font=F_BODY_B,
-            labelanchor="nw",
-            padx=SP_3,
-            pady=SP_2,
-        )
-        card.pack(fill=tk.X)
+        card = controls.Card(parent)
+        card.pack(fill=tk.X, pady=(0, theme.SP_MD))
+        controls.section_title(card, "局域网录音 / WAV 播放").pack(
+            anchor="w", padx=theme.SP_MD, pady=(theme.SP_MD, theme.SP_XS))
         self._record_wifi_var = tk.StringVar(value="test1 未连接")  # 显示固定测试热点连接状态
         self._record_ip_var = tk.StringVar(value="--")  # 显示设备当前IPv4地址
         self._record_conn_var = tk.StringVar(value="未连接")  # 显示WebSocket连接状态
@@ -993,139 +1118,103 @@ class SerialPage(tk.Frame):
         self._play_loop_var = tk.BooleanVar(value=False)  # 保存本次播放是否循环
 
         # status承载固定测试热点状态和设备IP。
-        status = tk.Frame(card, bg=PANEL_BG)
-        status.pack(fill=tk.X, pady=(0, SP_1))
-        tk.Label(
-            status,
-            textvariable=self._record_wifi_var,
-            bg=PANEL_BG,
-            fg=MUTED_FG,
-            anchor="w",
-        ).pack(side=tk.LEFT, fill=tk.X, expand=True)
-        tk.Label(
-            status,
-            text="设备 IP:",
-            bg=PANEL_BG,
-            fg=MUTED_FG,
-        ).pack(side=tk.LEFT)
-        tk.Label(
-            status,
-            textvariable=self._record_ip_var,
-            bg=PANEL_BG,
-            fg=FG_COLOR,
-        ).pack(side=tk.LEFT, padx=(SP_1, 0))
+        status = tk.Frame(card)
+        theme.paint(status, bg="card")
+        status.pack(fill=tk.X, padx=theme.SP_MD, pady=(0, theme.SP_XS))
+        wifi_lbl = tk.Label(status, textvariable=self._record_wifi_var, bd=0, anchor="w",
+                            font=theme.ui(theme.FS_SM))
+        theme.paint(wifi_lbl, bg="card", fg="muted")
+        wifi_lbl.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        self._mk_caption(status, "设备 IP").pack(side=tk.LEFT)
+        ip_lbl = tk.Label(status, textvariable=self._record_ip_var, bd=0,
+                          font=theme.mono(theme.FS_SM))
+        theme.paint(ip_lbl, bg="card", fg="text")
+        ip_lbl.pack(side=tk.LEFT, padx=(theme.SP_XS, 0))
 
-        # modes承载两个录音通道组合的单选按钮。
-        modes = tk.Frame(card, bg=PANEL_BG)
-        modes.pack(fill=tk.X, pady=(0, SP_1))
+        # modes承载两个录音通道组合的单选按钮; 录音期间由 _drain_record_ui_queue 统一禁用。
+        modes = tk.Frame(card)
+        theme.paint(modes, bg="card")
+        modes.pack(fill=tk.X, padx=theme.SP_MD, pady=(0, theme.SP_XS))
+        self._mk_caption(modes, "录音模式").pack(side=tk.LEFT, padx=(0, theme.SP_SM))
         self._record_mode_buttons = []  # 保存模式按钮，录音期间统一禁用
         # text是模式显示名称，value是下发给设备的模式编号。
         for text, value in (
             ("模式1  MIC_RAW + AEC_REF", 1),
             ("模式2  MIC_RAW + AEC_OUT", 2),
         ):
-            # button表示当前模式对应的单选控件。
+            # button表示当前模式对应的单选控件; 保留 tk.Radiobutton, 它按 state 禁用。
             button = tk.Radiobutton(
                 modes,
                 text=text,
                 variable=self._record_mode_var,
                 value=value,
-                bg=PANEL_BG,
-                fg=FG_COLOR,
-                selectcolor=ENTRY_BG,
-                activebackground=PANEL_BG,
-                activeforeground=FG_COLOR,
+                bd=0,
+                highlightthickness=0,
+                font=theme.ui(theme.FS_SM),
+                anchor="w",
             )
-            button.pack(side=tk.LEFT, padx=(0, SP_2))
+            theme.paint(button, bg="card", fg="text", selectcolor="elevated",
+                        activebackground="card", activeforeground="text")
+            button.pack(side=tk.LEFT, padx=(0, theme.SP_MD))
             self._record_mode_buttons.append(button)
 
         # actions承载进入、开始、停止和退出录音按钮。
-        actions = tk.Frame(card, bg=PANEL_BG)
-        actions.pack(fill=tk.X, pady=(0, SP_1))
-        # text是按钮显示名称，command是对应的录音控制回调。
-        for text, command in (
-            ("进入", self._record_enter),
-            ("开始", self._record_start),
-            ("停止", self._record_stop),
-            ("退出", self._record_exit),
+        actions = tk.Frame(card)
+        theme.paint(actions, bg="card")
+        actions.pack(fill=tk.X, padx=theme.SP_MD, pady=(0, theme.SP_XS))
+        # text是按钮显示名称，kind是按钮风格，command是对应的录音控制回调。
+        for text, kind, command in (
+            ("进入", "ghost", self._record_enter),
+            ("开始", "primary", self._record_start),
+            ("停止", "danger", self._record_stop),
+            ("退出", "subtle", self._record_exit),
         ):
-            tk.Button(
-                actions,
-                text=text,
-                command=command,
-                bg=BTN_BG,
-                fg=BTN_FG,
-                relief=tk.FLAT,
-                bd=0,
-                width=7,
-            ).pack(side=tk.LEFT, padx=(0, SP_1))
-        tk.Label(
-            actions,
-            textvariable=self._record_state_var,
-            bg=PANEL_BG,
-            fg=SEND_BG,
-            anchor="w",
-        ).pack(side=tk.LEFT, fill=tk.X, expand=True)
+            UiButton(actions, text, kind=kind, command=command).pack(
+                side=tk.LEFT, padx=(0, theme.SP_XS))
+        record_state_lbl = tk.Label(actions, textvariable=self._record_state_var, bd=0,
+                                    anchor="w", font=theme.ui(theme.FS_SM))
+        theme.paint(record_state_lbl, bg="card", fg="accent")
+        record_state_lbl.pack(side=tk.LEFT, fill=tk.X, expand=True,
+                              padx=(theme.SP_SM, 0))
 
         # play承载WAV选择、循环开关和播放控制。
-        play = tk.Frame(card, bg=PANEL_BG)
-        play.pack(fill=tk.X)
-        tk.Button(
-            play,
-            text="选择单声道 WAV",
-            command=self._record_choose_wav,
-            bg=BTN_BG,
-            fg=BTN_FG,
-            relief=tk.FLAT,
-            bd=0,
-        ).pack(side=tk.LEFT)
-        tk.Label(
-            play,
-            textvariable=self._play_file_var,
-            bg=PANEL_BG,
-            fg=FG_COLOR,
-            anchor="w",
-        ).pack(side=tk.LEFT, fill=tk.X, expand=True, padx=SP_1)
-        tk.Checkbutton(
-            play,
-            text="循环",
-            variable=self._play_loop_var,
-            bg=PANEL_BG,
-            fg=FG_COLOR,
-            selectcolor=ENTRY_BG,
-            activebackground=PANEL_BG,
-            activeforeground=FG_COLOR,
-        ).pack(side=tk.LEFT)
-        tk.Button(
-            play,
-            text="播放",
-            command=self._record_play,
-            bg=SEND_BG,
-            fg="#1a1a1a",
-            relief=tk.FLAT,
-            bd=0,
-            width=6,
-        ).pack(side=tk.LEFT, padx=SP_1)
-        tk.Button(
-            play,
-            text="停止",
-            command=self._record_stop_play,
-            bg=BTN_BG,
-            fg=BTN_FG,
-            relief=tk.FLAT,
-            bd=0,
-            width=6,
-        ).pack(side=tk.LEFT)
+        play = tk.Frame(card)
+        theme.paint(play, bg="card")
+        play.pack(fill=tk.X, padx=theme.SP_MD, pady=(0, theme.SP_MD))
+        UiButton(play, "选择单声道 WAV", kind="subtle",
+                 command=self._record_choose_wav).pack(side=tk.LEFT)
+        play_file_lbl = tk.Label(play, textvariable=self._play_file_var, bd=0, anchor="w",
+                                 font=theme.ui(theme.FS_XS))
+        theme.paint(play_file_lbl, bg="card", fg="muted")
+        play_file_lbl.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=theme.SP_SM)
+        self._var_toggle_chip(play, "循环", self._play_loop_var).pack(side=tk.LEFT)
+        UiButton(play, "播放", kind="primary", command=self._record_play).pack(
+            side=tk.LEFT, padx=theme.SP_XS)
+        UiButton(play, "停止", kind="ghost", command=self._record_stop_play).pack(side=tk.LEFT)
 
     def _gain_scale(self, parent, name, var):
-        """增益滑条一行: 名称 + 数值 + 滑条(0~19), 松手下发。"""
-        row = tk.Frame(parent, bg=PANEL_BG)
-        row.pack(fill=tk.X, pady=(0, SP_2))
-        tk.Label(row, text=name, bg=PANEL_BG, fg=FG_COLOR,
-                 font=F_BODY_B, width=4).pack(side=tk.LEFT)
-        lbl = tk.Label(row, textvariable=var, bg=PANEL_BG, fg=SEND_BG,
-                       font=F_VALUE, width=3)
-        lbl.pack(side=tk.LEFT, padx=(SP_1, SP_2))
+        """增益滑条一行: 名称 + 数值 + 滑条(0~19), 松手下发。
+
+        参数：
+            self：当前串口页面实例，用于绑定滑条松手回调。
+            parent：承载该行滑条的父级Tk容器（卡片内）。
+            name：该路名称，取值为“MIC”或“AEC”。
+            var：该路增益变量，保存当前待下发的档位。
+        返回：
+            无返回值。拖动只更新数值, 松手才下发。
+        """
+        # row承载名称、当前档位和滑条。
+        row = tk.Frame(parent)
+        theme.paint(row, bg="card")
+        row.pack(fill=tk.X, padx=theme.SP_MD, pady=(0, theme.SP_SM))
+        name_lbl = tk.Label(row, text=name, bd=0, width=4, anchor="w",
+                            font=theme.ui(theme.FS_SM, bold=True))
+        theme.paint(name_lbl, bg="card", fg="text")
+        name_lbl.pack(side=tk.LEFT)
+        value_lbl = tk.Label(row, textvariable=var, bd=0, width=3,
+                             font=theme.mono(theme.FS_BASE, bold=True))
+        theme.paint(value_lbl, bg="card", fg="accent")
+        value_lbl.pack(side=tk.LEFT, padx=(theme.SP_XS, theme.SP_SM))
         sc = ttk.Scale(row, from_=0, to=19, orient=tk.HORIZONTAL,
                        variable=var, style="Vol.Horizontal.TScale",
                        command=lambda v: var.set(int(float(v))))
@@ -1134,13 +1223,13 @@ class SerialPage(tk.Frame):
         sc.bind("<ButtonRelease-1>", lambda _e: self._gain_apply())
 
     def _build_curve_ctrl(self, parent):
-        """构建音量曲线区: 类型选择、参数输入、下发按钮和曲线预览图。
+        """构建音量曲线参数卡: 类型选择、参数输入和下发按钮。
 
         参数：
             self：当前串口页面实例，用于保存曲线控件和待下发参数。
-            parent：承载音量曲线区的父级Tk容器。
+            parent：承载音量曲线参数卡的父级Tk容器。
         返回：
-            无返回值。
+            无返回值。曲线预览画布在下方显示区, 这里只负责参数与下发。
         """
 
         def param_cell(box, row, col, name, name_width, var):
@@ -1158,75 +1247,67 @@ class SerialPage(tk.Frame):
                 已创建的输入框控件。
             """
             # cell是当前参数对应的单元格容器。
-            cell = tk.Frame(box, bg=PANEL_BG)
-            cell.grid(row=row, column=col, sticky="ew", padx=(0, SP_2), pady=2)
-            tk.Label(cell, text=name, bg=PANEL_BG, fg=MUTED_FG, font=F_BODY,
-                     width=name_width, anchor="w").pack(side=tk.LEFT)
+            cell = tk.Frame(box)
+            theme.paint(cell, bg="card")
+            cell.grid(row=row, column=col, sticky="ew", padx=(0, theme.SP_SM),
+                      pady=theme.SP_XS)
+            name_lbl = tk.Label(cell, text=name, bd=0, width=name_width, anchor="w",
+                                font=theme.ui(theme.FS_XS))
+            theme.paint(name_lbl, bg="card", fg="muted")
+            name_lbl.pack(side=tk.LEFT)
             # entry承载用户输入的 dB 数值。
-            entry = tk.Entry(cell, textvariable=var, width=8, bg=ENTRY_BG, fg=FG_COLOR,
-                             insertbackground=FG_COLOR, relief=tk.FLAT,
-                             highlightthickness=1, highlightbackground=ENTRY_BORDER,
-                             highlightcolor=ENTRY_BORDER_FOCUS)
+            entry = controls.entry(cell, textvariable=var, width=7)
             entry.pack(side=tk.LEFT, fill=tk.X, expand=True)
             return entry
 
-        # card承载曲线类型、参数输入、下发按钮和预览图。
-        card = tk.LabelFrame(
-            parent,
-            text="音量曲线 (0x0204)",
-            bg=PANEL_BG,
-            fg=FG_COLOR,
-            bd=1,
-            relief=tk.GROOVE,
-            highlightbackground=ENTRY_BORDER,
-            highlightthickness=1,
-            font=F_BODY_B,
-            labelanchor="nw",
-            padx=SP_3,
-            pady=SP_2,
-        )
-        card.pack(fill=tk.X, pady=(0, SP_2))
+        # card承载曲线类型、参数输入和下发按钮。
+        card = controls.Card(parent)
+        card.pack(fill=tk.X, pady=(0, theme.SP_MD))
+        controls.section_title(card, "音量曲线 (0x0204)").pack(
+            anchor="w", padx=theme.SP_MD, pady=(theme.SP_MD, theme.SP_XS))
 
         # top承载曲线类型下拉框、下发按钮和下发状态。
-        top = tk.Frame(card, bg=PANEL_BG)
-        top.pack(fill=tk.X)
-        tk.Label(top, text="曲线类型", bg=PANEL_BG, fg=FG_COLOR,
-                 font=F_BODY_B).pack(side=tk.LEFT)
+        top = tk.Frame(card)
+        theme.paint(top, bg="card")
+        top.pack(fill=tk.X, padx=theme.SP_MD, pady=(0, theme.SP_SM))
+        self._mk_caption(top, "曲线类型").pack(side=tk.LEFT)
         self._curve_label_var = tk.StringVar(
             value=self.VOL_CURVE_LABELS[self.VOL_CURVE_TYPE_DEFAULT])
         self._curve_combo = ttk.Combobox(top, textvariable=self._curve_label_var,
-                                         values=list(self.VOL_CURVE_LABELS),
-                                         state="readonly", width=10,
-                                         style="Dark.TCombobox")
-        self._curve_combo.pack(side=tk.LEFT, padx=(SP_1, SP_2))
+                                          values=list(self.VOL_CURVE_LABELS),
+                                          state="readonly", width=10,
+                                          style="Dark.TCombobox")
+        self._curve_combo.pack(side=tk.LEFT, padx=theme.SP_XS)
         self._curve_combo.bind("<<ComboboxSelected>>",
                                lambda _e: self._curve_type_changed())
-        self._curve_apply_btn = tk.Button(top, text="下发曲线", command=self._curve_apply,
-                                          bg=BTN_BG, fg=BTN_FG, activebackground=BTN_ACTIVE,
-                                          activeforeground=BTN_FG, relief=tk.FLAT, bd=0,
-                                          highlightthickness=0, cursor="hand2", width=8)
+        self._curve_apply_btn = UiButton(top, "下发曲线", kind="primary",
+                                         command=self._curve_apply)
         self._curve_apply_btn.pack(side=tk.LEFT)
-        self._hover_button(self._curve_apply_btn, BTN_BG, BTN_ACTIVE)
         # curve_state_var只反映本工具当前待下发的曲线, 固件没有读回曲线的命令。
         self._curve_state_var = tk.StringVar(value="待下发")
-        tk.Label(top, textvariable=self._curve_state_var, bg=PANEL_BG, fg=MUTED_FG,
-                 font=F_BODY).pack(side=tk.RIGHT)
+        curve_state_lbl = tk.Label(top, textvariable=self._curve_state_var, bd=0,
+                                   font=theme.ui(theme.FS_SM))
+        theme.paint(curve_state_lbl, bg="card", fg="muted")
+        curve_state_lbl.pack(side=tk.RIGHT)
 
-        # body承载左侧参数输入区和右侧曲线预览图。
-        body = tk.Frame(card, bg=PANEL_BG)
-        body.pack(fill=tk.X, pady=(SP_1, 0))
         # params承载按曲线类型切换的三个参数输入区。
-        params = tk.Frame(body, bg=PANEL_BG)
-        params.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        params = tk.Frame(card)
+        theme.paint(params, bg="card")
+        params.pack(fill=tk.X, padx=theme.SP_MD, pady=(0, theme.SP_MD))
 
         # 默认曲线不带参数, 只显示说明。
-        self._curve_default_box = tk.Frame(params, bg=PANEL_BG)
-        tk.Label(self._curve_default_box,
-                 text="使用模组内置默认音量表，下发后清除模组中保存的曲线",
-                 bg=PANEL_BG, fg=MUTED_FG, font=F_BODY).pack(anchor="w")
+        self._curve_default_box = tk.Frame(params)
+        theme.paint(self._curve_default_box, bg="card")
+        default_lbl = tk.Label(
+            self._curve_default_box,
+            text="使用模组内置默认音量表，下发后清除模组中保存的曲线",
+            bd=0, font=theme.ui(theme.FS_SM))
+        theme.paint(default_lbl, bg="card", fg="muted")
+        default_lbl.pack(anchor="w", pady=theme.SP_XS)
 
         # 对数曲线参数: 最大 dB、最小 dB、系数 K。
-        self._curve_log_box = tk.Frame(params, bg=PANEL_BG)
+        self._curve_log_box = tk.Frame(params)
+        theme.paint(self._curve_log_box, bg="card")
         self._curve_log_vars = [tk.StringVar(value="%.2f" % (v / 100.0))
                                 for v in self.VOL_CURVE_LOG_DEFAULT]
         for col, name in enumerate(("最大dB", "最小dB", "系数K")):
@@ -1234,18 +1315,51 @@ class SerialPage(tk.Frame):
             param_cell(self._curve_log_box, 0, col, name, 6, self._curve_log_vars[col])
 
         # 自定义曲线参数: 音量 1、10...100 共 11 个采样点。
-        self._curve_custom_box = tk.Frame(params, bg=PANEL_BG)
+        self._curve_custom_box = tk.Frame(params)
+        theme.paint(self._curve_custom_box, bg="card")
         self._curve_custom_vars = [tk.StringVar(value="%.2f" % (v / 100.0))
                                    for v in self.VOL_CURVE_POINTS_DEFAULT]
         for index, vol in enumerate(self.VOL_CURVE_POINT_VOLS):
             param_cell(self._curve_custom_box, index // 4, index % 4, "v%d" % vol,
                        5, self._curve_custom_vars[index])
 
-        # 曲线预览图: 横轴音量 0~100, 纵轴 dB。
-        self._curve_canvas = tk.Canvas(body, width=430, height=150, bg=ENTRY_BG,
-                                       highlightthickness=1,
-                                       highlightbackground=ENTRY_BORDER)
-        self._curve_canvas.pack(side=tk.RIGHT, padx=(SP_2, 0))
+        # 曲线预览图放在下方显示区: 横轴音量 0~100, 纵轴 dB。
+        self._curve_canvas = tk.Canvas(self._curve_display, width=430, height=150,
+                                       highlightthickness=0, bd=0, takefocus=0)
+        theme.paint(self._curve_canvas, bg="terminal_bg")
+        self._curve_canvas.pack(fill=tk.BOTH, expand=True)
+
+        def _on_curve_canvas_resize(event):
+            """画布尺寸变化时同步画布的绘制尺寸并重绘曲线。
+
+            参数：
+                event：曲线画布的 Configure 事件，提供新的宽高。
+            返回：
+                无返回值。尺寸没变时直接返回, 避免重复重绘。
+            """
+            # 画布还没布局出真实尺寸(隐藏页刚显示)时跳过, 避免按 1 像素尺寸重绘。
+            if event.width <= 1 or event.height <= 1:
+                return
+            # 尺寸没变时不重绘, 只有显示区真的被拖动过才重画。
+            if (event.width == int(self._curve_canvas.cget("width"))
+                    and event.height == int(self._curve_canvas.cget("height"))):
+                return
+            # _curve_redraw 按画布的配置尺寸画图, 这里先把配置尺寸同步成实际尺寸。
+            self._curve_canvas.configure(width=event.width, height=event.height)
+            self._curve_redraw()
+        self._curve_canvas.bind("<Configure>", _on_curve_canvas_resize)
+
+        def _paint_curve_canvas():
+            """换配色时刷新画布底色并重绘曲线。
+
+            返回：
+                无返回值。曲线、网格与刻度的颜色不在颜色角色表里, theme.retint 管不到,
+                只能整幅重绘; 此时 _load_palette 已把主题色映射到本文件的全局颜色常量。
+            """
+            theme.paint(self._curve_canvas, bg="terminal_bg")
+            self._curve_redraw()
+        # theme.retint 换配色时会调 on_theme, 曲线画布靠它跟着变色。
+        self._curve_canvas.on_theme = _paint_curve_canvas
 
         # 任一参数被修改都立即重绘预览图, 保证图上的值就是待下发值。
         for var in self._curve_log_vars + self._curve_custom_vars:
@@ -1301,21 +1415,12 @@ class SerialPage(tk.Frame):
             已创建的只读 Text 控件。
         """
         # value_text显示状态值，并允许选中后使用Ctrl+C复制。
-        value_text = tk.Text(
-            parent,
-            width=42,
-            height=lines,
-            wrap=tk.WORD,
-            bg=CARD_BG,
-            fg=FG_COLOR,
-            selectbackground=SEL_BG,
-            selectforeground=FG_COLOR,
-            relief=tk.FLAT,
-            bd=0,
-            highlightthickness=0,
-            font=F_BODY,
-            cursor="xterm",
-        )
+        value_text = tk.Text(parent, width=42, height=lines, wrap=tk.WORD,
+                             relief=tk.FLAT, bd=0, highlightthickness=0,
+                             font=theme.mono(theme.FS_SM), cursor="xterm")
+        # 颜色按语义角色登记, 换配色时 theme.retint 会一起刷新。
+        theme.paint(value_text, bg="card", fg="text", selectbackground="select",
+                    selectforeground="text", insertbackground="text")
 
         def sync_value(*_args):
             """仅在内容变化时同步 StringVar，避免无效刷新打断文本选择。
@@ -1340,30 +1445,36 @@ class SerialPage(tk.Frame):
         return value_text
 
     def _build_audio_state(self, parent):
-        """构建设备音量、增益、录音和播放状态区。
+        """构建设备回包显示区: 音量/增益只读数值与录音指标。
 
         参数：
             self：当前串口页面实例，用于绑定设备状态变量。
-            parent：承载设备状态区域的父级Tk容器。
+            parent：承载显示区的父级Tk容器（下半区右栏）。
         返回：
-            无返回值。
+            无返回值。内容超出高度时可滚动, 标题与刷新按钮常驻。
         """
-        card = tk.LabelFrame(parent, text="设备状态", bg=CARD_BG, fg=FG_COLOR,
-                             bd=1, relief=tk.GROOVE,
-                             highlightbackground=ENTRY_BORDER,
-                             highlightthickness=1,
-                             font=F_BODY_B,
-                             labelanchor="nw", padx=SP_4, pady=SP_3)
-        card.pack(fill=tk.X)
+        # card是设备回包卡, 填满下半区右栏。
+        card = controls.Card(parent)
+        card.pack(fill=tk.BOTH, expand=True)
 
+        # head常驻: 标题与刷新按钮不随内容滚动。
+        head = tk.Frame(card)
+        theme.paint(head, bg="card")
+        head.pack(fill=tk.X, padx=theme.SP_MD, pady=(theme.SP_MD, theme.SP_XS))
+        state_title = tk.Label(head, text="设备回包", bd=0,
+                               font=theme.ui(theme.FS_MD, bold=True))
+        theme.paint(state_title, bg="card", fg="text")
+        state_title.pack(side=tk.LEFT)
         # 刷新按钮: 主动查询音量 (gain 固件无查询命令, 仅音量可主动取)
-        self._audio_refresh_btn = tk.Button(
-            card, text="刷新", command=self._audio_query_all,
-            bg=BTN_BG, fg=BTN_FG, activebackground=BTN_ACTIVE,
-            activeforeground=BTN_FG, relief=tk.FLAT, bd=0,
-            highlightthickness=0, cursor="hand2", width=6)
-        self._audio_refresh_btn.pack(anchor="e", pady=(0, SP_2))
-        self._hover_button(self._audio_refresh_btn, BTN_BG, BTN_ACTIVE)
+        self._audio_refresh_btn = UiButton(head, "刷新", kind="subtle",
+                                           command=self._audio_query_all)
+        self._audio_refresh_btn.pack(side=tk.RIGHT)
+
+        # scroller承载只读数值与录音指标, 窗口矮时可滚动查看, 不压掉下面的字段。
+        scroller = ScrollFrame(card)
+        scroller.pack(fill=tk.BOTH, expand=True, padx=theme.SP_MD,
+                      pady=(0, theme.SP_MD))
+        body = scroller.body
 
         # 状态行: 标签 + 值, 用 StringVar 便于回包更新
         self._st_vol_var = tk.StringVar(value="--")
@@ -1372,28 +1483,19 @@ class SerialPage(tk.Frame):
         for label, var in (("音量", self._st_vol_var),
                            ("MIC 增益", self._st_mic_var),
                            ("AEC 增益", self._st_aec_var)):
-            r = tk.Frame(card, bg=CARD_BG)
-            r.pack(fill=tk.X, pady=5)
-            tk.Label(r, text=label, bg=CARD_BG, fg=MUTED_FG,
-                     font=F_BODY, width=8, anchor="w").pack(side=tk.LEFT)
-            self._build_readonly_value(r, var, 1).pack(side=tk.LEFT, fill=tk.X, expand=True)
+            row = tk.Frame(body)
+            theme.paint(row, bg="card")
+            row.pack(fill=tk.X, pady=(0, theme.SP_XS))
+            name_lbl = tk.Label(row, text=label, bd=0, width=8, anchor="w",
+                                font=theme.ui(theme.FS_SM))
+            theme.paint(name_lbl, bg="card", fg="muted")
+            name_lbl.pack(side=tk.LEFT)
+            self._build_readonly_value(row, var, 1).pack(side=tk.LEFT, fill=tk.X,
+                                                         expand=True)
 
-        # rec承载录音连接、文件、采集、播放和设备详情。
-        rec = tk.LabelFrame(
-            parent,
-            text="录音指标",
-            bg=CARD_BG,
-            fg=FG_COLOR,
-            bd=1,
-            relief=tk.GROOVE,
-            highlightbackground=ENTRY_BORDER,
-            highlightthickness=1,
-            font=F_BODY_B,
-            labelanchor="nw",
-            padx=SP_3,
-            pady=SP_2,
-        )
-        rec.pack(fill=tk.BOTH, expand=True, pady=(SP_2, 0))
+        controls.separator(body).pack(fill=tk.X, pady=theme.SP_SM)
+        controls.section_title(body, "录音指标").pack(anchor="w",
+                                                      pady=(0, theme.SP_XS))
         # label是指标名称，var是显示值变量，lines是文本显示行数。
         for label, var, lines in (
             ("连接", self._record_conn_var, 1),
@@ -1403,16 +1505,13 @@ class SerialPage(tk.Frame):
             ("设备", self._record_detail_var, 3),
         ):
             # row承载当前一项指标的名称和值。
-            row = tk.Frame(rec, bg=CARD_BG)
-            row.pack(fill=tk.X, pady=4)
-            tk.Label(
-                row,
-                text=label,
-                width=5,
-                anchor="nw",
-                bg=CARD_BG,
-                fg=MUTED_FG,
-            ).pack(side=tk.LEFT)
+            row = tk.Frame(body)
+            theme.paint(row, bg="card")
+            row.pack(fill=tk.X, pady=(0, theme.SP_XS))
+            name_lbl = tk.Label(row, text=label, bd=0, width=5, anchor="nw",
+                                font=theme.ui(theme.FS_SM))
+            theme.paint(name_lbl, bg="card", fg="muted")
+            name_lbl.pack(side=tk.LEFT)
             self._build_readonly_value(row, var, lines).pack(
                 side=tk.LEFT,
                 fill=tk.X,
@@ -1594,27 +1693,27 @@ class SerialPage(tk.Frame):
         # 纵向刻度: 每10dB一条横线。
         for db in range(0, -71, -10):
             y = y_of(db)
-            cv.create_line(left, y, width - right, y, fill="#3a3f40")
+            cv.create_line(left, y, width - right, y, fill=GRID_COLOR)
             cv.create_text(left - 4, y, text=str(db), anchor="e",
                            fill=MUTED_FG, font=(FONT_UI, 8))
         # 横向刻度: 音量0/20/40/60/80/100。
         for vol in range(0, 101, 20):
             x = x_of(vol)
-            cv.create_line(x, top, x, height - bottom, fill="#3a3f40")
+            cv.create_line(x, top, x, height - bottom, fill=GRID_COLOR)
             cv.create_text(x, height - bottom + 7, text=str(vol),
                            fill=MUTED_FG, font=(FONT_UI, 8))
         # 上限线: 模组最大增益14602对应 -1.00dB, 曲线不得超过。
         y_limit = y_of(self.VOL_CURVE_DB_LIMIT / 100.0)
         cv.create_line(left, y_limit, width - right, y_limit,
-                       fill="#e0a030", dash=(4, 3))
+                       fill=theme.get("warn"), dash=(4, 3))
         cv.create_text(width - right - 2, y_limit - 8, text="上限 -1.00dB", anchor="e",
-                       fill="#e0a030", font=(FONT_UI, 8))
+                       fill=theme.get("warn"), font=(FONT_UI, 8))
         # 参数非法时只提示, 不绘制曲线。
         try:
             ctype, params = self._curve_parse()
         except ValueError as exc:
             cv.create_text((left + width - right) / 2, (top + height - bottom) / 2,
-                           text="参数无效: %s" % exc, fill="#e0a030", font=F_BODY)
+                           text="参数无效: %s" % exc, fill=theme.get("warn"), font=F_BODY)
             return
         # 类型0使用模组内置音量表, 没有曲线可画。
         if ctype == self.VOL_CURVE_TYPE_DEFAULT:
@@ -1824,6 +1923,10 @@ class SerialPage(tk.Frame):
         )
 
     def _drain_record_ui_queue(self):
+        # 业务条件：音频页还没建时不消费录音界面事件（录音只能从音频页发起，
+        # 所以页面没建时队列本来就是空的；这里只是防止理论上的空指针）。
+        if "audio" not in self._built_views:
+            return
         """在Tk主线程消费录音控制器事件并更新界面。
 
         参数：
@@ -2001,6 +2104,10 @@ class SerialPage(tk.Frame):
                 self._sens_state_var.set("下发失败")
 
     def _drain_audio_state_queue(self):
+        # 业务条件：音频页是延后构建的，页面还没建时先不消费——事件留在队列里，
+        # 等页面建好后由下一次 tick 按原顺序补上，不丢数据也不改动控件。
+        if "audio" not in self._built_views:
+            return
         """排空音频状态队列 (在 _drain_queue 主循环里调用)。"""
         try:
             while True:
@@ -2009,167 +2116,266 @@ class SerialPage(tk.Frame):
         except queue.Empty:
             pass
 
+    # ---- 监视页 (控制区在上, 日志区在下) ----
     def _build_debug_page(self, parent):
-        def mkbtn(parent, text, cmd, width=6):
-            b = tk.Button(parent, text=text, command=cmd, width=width,
-                          bg=BTN_BG, fg=BTN_FG, activebackground=BTN_ACTIVE,
-                          activeforeground=BTN_FG, relief=tk.FLAT, bd=0,
-                          highlightthickness=0, cursor="hand2")
-            self._hover_button(b, BTN_BG, BTN_ACTIVE)
-            return b
+        """搭建监视页：上面日志（吃掉剩余高度），下面设置区（高度按内容自适应）。
 
-        def mklabel(parent, text):
-            return tk.Label(parent, text=text, bg=PANEL_BG, fg=MUTED_FG, font=F_LABEL)
+        参数：
+            parent: 承载本页的容器。
+        返回：
+            无返回值。日志与发送面板在上半区左右分开（发送面板默认收起），
+            设置区贴底、由内容决定高度——窗口变大时多出来的空间全给日志，
+            设置区不会被拉伸出一片空白。
+        """
+        # 设置区先以 side=BOTTOM 贴底 pack：它的高度就是两张卡片的需求高度，
+        # 不会随窗口变高而长出一条空白。
+        settings = tk.Frame(parent)
+        theme.paint(settings, bg="bg")
+        settings.pack(side=tk.BOTTOM, fill=tk.X, padx=theme.SP_LG,
+                     pady=(theme.SP_SM, theme.SP_LG))
+        self._build_device_cards(settings)
 
-        top = tk.Frame(parent, bg=PANEL_BG, padx=SP_2, pady=SP_2,
-                       highlightthickness=1, highlightbackground=ENTRY_BORDER)
-        top.pack(fill=tk.X, padx=SP_3, pady=(SP_3, SP_1))
+        # 发送面板要放下「选择行 + 数据框 + 发送本行 + 备注/延时 + 删除」两排控件，
+        # 宽度给少了右侧按钮会跑到窗口外；日志侧保底 340 保证每行日志仍有可用宽度。
+        log_split = Splitter(parent, orient="horizontal", ratio=0.56,
+                             min_first=340, min_second=520)
+        log_split.pack(side=tk.TOP, fill=tk.BOTH, expand=True,
+                       padx=theme.SP_LG, pady=(theme.SP_LG, 0))
+        self._log_split = log_split
+        self._build_log_card(log_split.first)
+        self._build_send_panel(log_split.second)
+        # 默认只显示日志；需要发送命令时从日志标题栏展开右侧面板。
+        self._send_panel_visible = False
+        log_split.set_second_visible(False)
 
-        mklabel(top, "端口:").pack(side=tk.LEFT)
-        self.port_cb = ttk.Combobox(top, width=12, state="readonly", style="Dark.TCombobox")
-        self.port_cb.pack(side=tk.LEFT, padx=(SP_1, SP_1))
-        mkbtn(top, "刷新", lambda: self._refresh_ports(select_esp32=True), width=5).pack(side=tk.LEFT)
+    def _build_device_cards(self, parent):
+        """控制区两行卡片：设备连接 + 编译烧录 + 工程与日志路径，以及过滤搜索。
 
-        mklabel(top, "波特率:").pack(side=tk.LEFT, padx=(SP_2, 0))
-        self.baud_cb = ttk.Combobox(top, width=9, style="Dark.TCombobox", values=[
+        参数：
+            parent: 控制区容器。
+        返回：
+            无返回值。
+        """
+        # 卡片一：设备连接（左）与编译烧录（右），下面两行放工程目录与日志文件。
+        card = controls.Card(parent)
+        card.pack(fill=tk.X)
+        row = tk.Frame(card)
+        theme.paint(row, bg="card")
+        row.pack(fill=tk.X, padx=theme.SP_MD, pady=(theme.SP_MD, theme.SP_XS))
+
+        self._mk_caption(row, "端口").pack(side=tk.LEFT)
+        self.port_cb = ttk.Combobox(row, width=10, state="readonly", style="Dark.TCombobox")
+        self.port_cb.pack(side=tk.LEFT, padx=(theme.SP_XS, theme.SP_XS))
+        UiButton(row, "刷新", kind="subtle",
+                 command=lambda: self._refresh_ports(select_esp32=True)).pack(side=tk.LEFT)
+
+        self._mk_caption(row, "波特率").pack(side=tk.LEFT, padx=(theme.SP_MD, 0))
+        self.baud_cb = ttk.Combobox(row, width=8, style="Dark.TCombobox", values=[
             "115200", "74880", "230400", "460800", "921600"])
         self.baud_cb.set(str(DEFAULT_BAUD))
-        self.baud_cb.pack(side=tk.LEFT, padx=(SP_1, SP_2))
+        self.baud_cb.pack(side=tk.LEFT, padx=(theme.SP_XS, theme.SP_MD))
 
-        self.connect_btn = mkbtn(top, "连接", self._toggle_connect)
+        self.connect_btn = UiButton(row, "连接", kind="primary",
+                                    command=self._toggle_connect)
         self.connect_btn.pack(side=tk.LEFT)
+        self._var_toggle_chip(row, "连接时复位", self.reset_on_connect_var).pack(
+            side=tk.LEFT, padx=(theme.SP_SM, 0))
 
-        tk.Checkbutton(top, text="连接时复位", variable=self.reset_on_connect_var,
-                       fg=FG_COLOR, bg=PANEL_BG, activebackground=PANEL_BG,
-                       activeforeground=FG_COLOR, selectcolor=BTN_BG,
-                       highlightthickness=0, bd=0).pack(side=tk.LEFT, padx=(SP_2, 0))
+        # 第二行：工程目录（左）与编译/烧录（右）。
+        # 工具按钮单独占一行右端，不和连接控件挤一行：150% DPI 下同一行会超出右边界，
+        # 把「编译」的右边缘裁掉。
+        prow = tk.Frame(card)
+        theme.paint(prow, bg="card")
+        prow.pack(fill=tk.X, padx=theme.SP_MD, pady=(0, theme.SP_XS))
+        self.bf_btn = UiButton(prow, "编译+烧录", kind="ghost",
+                               command=lambda: self._run_tool("buildflash"))
+        self.bf_btn.pack(side=tk.RIGHT)
+        self.flash_btn = UiButton(prow, "烧录", kind="ghost",
+                                  command=lambda: self._run_tool("flash"))
+        self.flash_btn.pack(side=tk.RIGHT, padx=(0, theme.SP_XS))
+        self.build_btn = UiButton(prow, "编译", kind="ghost",
+                                  command=lambda: self._run_tool("build"))
+        self.build_btn.pack(side=tk.RIGHT, padx=(0, theme.SP_XS))
+        controls.separator(prow, "vertical").pack(side=tk.RIGHT, fill=tk.Y,
+                                                  padx=theme.SP_SM, pady=2)
+        UiButton(prow, "选择目录", kind="subtle",
+                 command=self._choose_project_root).pack(side=tk.RIGHT)
+        self._mk_caption(prow, "工程目录").pack(side=tk.LEFT)
+        self.project_root_entry = controls.entry(prow, textvariable=self.project_root_var,
+                                                 width=1)
+        self.project_root_entry.pack(side=tk.LEFT, fill=tk.X, expand=True,
+                                     padx=theme.SP_XS)
+        attach_tooltip(self.project_root_entry, "留空使用默认工程目录")
 
-        # 编译/烧录 按钮 (靠右; 烧录会先自动断开串口, 烧完自动重连看开机 log)
-        def mktoolbtn(text, kind, width):
-            b = tk.Button(top, text=text, width=width, command=lambda: self._run_tool(kind),
-                          bg=TOOL_BG, fg="white", activebackground=TOOL_ACTIVE,
-                          activeforeground="white", relief=tk.FLAT, bd=0,
-                          highlightthickness=0, cursor="hand2", font=F_TOOL)
-            self._hover_button(b, TOOL_BG, TOOL_ACTIVE)
-            return b
-        self.bf_btn = mktoolbtn("编译+烧录", "buildflash", 9)
-        self.bf_btn.pack(side=tk.RIGHT, padx=SP_1)
-        self.flash_btn = mktoolbtn("烧录", "flash", 6)
-        self.flash_btn.pack(side=tk.RIGHT, padx=SP_1)
-        self.build_btn = mktoolbtn("编译", "build", 6)
-        self.build_btn.pack(side=tk.RIGHT, padx=SP_1)
-
-        project_bar = tk.Frame(parent, bg=PANEL_BG, padx=SP_2, pady=SP_1)
-        project_bar.pack(fill=tk.X, padx=SP_3, pady=(0, SP_1))
-        mklabel(project_bar, "工程目录:").pack(side=tk.LEFT)
-        self.project_root_entry = tk.Entry(
-            project_bar, textvariable=self.project_root_var,
-            bg=ENTRY_BG, fg=FG_COLOR, insertbackground=FG_COLOR,
-            relief=tk.FLAT, highlightthickness=1,
-            highlightbackground=ENTRY_BORDER, highlightcolor=ENTRY_BORDER_FOCUS)
-        self.project_root_entry.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=SP_1, ipady=1)
-        mkbtn(project_bar, "选择目录", self._choose_project_root, width=8).pack(side=tk.LEFT)
-        mklabel(project_bar, "留空使用默认目录").pack(side=tk.LEFT, padx=(SP_2, 0))
-
-        # 当前日志文件 (名称可选中复制 / 一键复制完整路径)
-        loginfo = tk.Frame(parent, bg=PANEL_BG, padx=SP_2, pady=SP_1)
-        loginfo.pack(fill=tk.X, padx=SP_3, pady=(0, SP_1))
-        mklabel(loginfo, "日志文件:").pack(side=tk.LEFT)
+        # 当前日志文件：只读输入框，长路径可在框内横向滚动，也能拖选复制。
+        lrow = tk.Frame(card)
+        theme.paint(lrow, bg="card")
+        lrow.pack(fill=tk.X, padx=theme.SP_MD, pady=(0, theme.SP_MD))
+        self._mk_caption(lrow, "日志文件").pack(side=tk.LEFT)
         self.logfile_var = tk.StringVar(value="未在记录日志 (连接串口后自动生成)")
-        self.logfile_entry = tk.Entry(loginfo, textvariable=self.logfile_var, state="readonly",
-                                      readonlybackground=ENTRY_BG, fg=FG_COLOR,
-                                      relief=tk.FLAT, highlightthickness=1,
-                                      highlightbackground=ENTRY_BORDER,
-                                      highlightcolor=ENTRY_BORDER_FOCUS)
-        self.logfile_entry.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=SP_1, ipady=1)
-        mkbtn(loginfo, "复制", self._copy_log_path, width=5).pack(side=tk.LEFT)
+        self.logfile_entry = controls.entry(lrow, textvariable=self.logfile_var, width=1)
+        self.logfile_entry.configure(state="readonly")
+        self.logfile_entry.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=theme.SP_XS)
+        UiButton(lrow, "复制", kind="subtle",
+                 command=self._copy_log_path).pack(side=tk.LEFT)
+        attach_tooltip(self.logfile_entry, "")
 
-        # 等级过滤复选框
-        lv_frame = tk.Frame(parent, bg=PANEL_BG, padx=SP_2, pady=SP_1,
-                            highlightthickness=1, highlightbackground=ENTRY_BORDER)
-        lv_frame.pack(fill=tk.X, padx=SP_3, pady=SP_1)
-        mklabel(lv_frame, "显示等级:").pack(side=tk.LEFT)
-        for lv in LEVELS:
-            cb = tk.Checkbutton(lv_frame, text=LEVEL_LABEL[lv], variable=self.level_vars[lv],
-                                command=self._rerender,
-                                fg=LEVEL_COLOR[lv], bg=PANEL_BG,
-                                activebackground=PANEL_BG, activeforeground=LEVEL_COLOR[lv],
-                                selectcolor=BTN_BG, highlightthickness=0, bd=0, padx=SP_1)
-            cb.pack(side=tk.LEFT, padx=1)
+        # 卡片二：等级过滤 + 搜索 + 视图开关。
+        card2 = controls.Card(parent)
+        card2.pack(fill=tk.X, pady=(theme.SP_SM, 0))
+        row2 = tk.Frame(card2)
+        theme.paint(row2, bg="card")
+        row2.pack(fill=tk.X, padx=theme.SP_MD, pady=theme.SP_SM)
 
-        mklabel(lv_frame, "  搜索:").pack(side=tk.LEFT, padx=(SP_2, 0))
-        se = tk.Entry(lv_frame, textvariable=self.search_var, width=22,
-                      bg=ENTRY_BG, fg=FG_COLOR, insertbackground=FG_COLOR,
-                      relief=tk.FLAT, highlightthickness=1, highlightbackground=ENTRY_BORDER,
-                      highlightcolor=ENTRY_BORDER_FOCUS)
-        se.pack(side=tk.LEFT, padx=SP_1, ipady=1)
-        se.bind("<KeyRelease>", self._on_search_change)
-        se.bind("<Return>", lambda e: self._search_nav(1))
-        mkbtn(lv_frame, "▲上", lambda: self._search_nav(-1), width=4).pack(side=tk.LEFT, padx=(SP_1, 0))
-        mkbtn(lv_frame, "▼下", lambda: self._search_nav(1), width=4).pack(side=tk.LEFT, padx=(0, SP_1))
-        self.match_lbl = mklabel(lv_frame, "0/0")
+        # 等级过滤用单字母标签（与参考工具一致），全称放进悬停提示：6 个全称标签
+        # 单是这一排在 150% DPI 下就要 900px，无论如何都会超出右边界。
+        self._mk_caption(row2, "显示等级").pack(side=tk.LEFT)
+        self._level_chips = controls.ChipGroup(
+            row2, [(lv, lv) for lv in LEVELS], multiple=True,
+            on_change=self._on_level_choice, level_colors=True,
+            active=[lv for lv in LEVELS if self.level_vars[lv].get()])
+        self._level_chips.set_background("card")
+        self._level_chips.pack(side=tk.LEFT, padx=(theme.SP_XS, theme.SP_MD))
+        for lv, chip in self._level_chips.chips().items():
+            attach_tooltip(chip, LEVEL_LABEL[lv])
+
+        self._mk_caption(row2, "搜索").pack(side=tk.LEFT)
+        self.search_entry = controls.entry(row2, textvariable=self.search_var, width=14)
+        self.search_entry.pack(side=tk.LEFT, padx=theme.SP_XS)
+        self.search_entry.bind("<KeyRelease>", self._on_search_change)
+        self.search_entry.bind("<Return>", lambda e: self._search_nav(1))
+        UiButton(row2, "上", kind="subtle",
+                 command=lambda: self._search_nav(-1)).pack(side=tk.LEFT)
+        UiButton(row2, "下", kind="subtle",
+                 command=lambda: self._search_nav(1)).pack(side=tk.LEFT,
+                                                          padx=(0, theme.SP_XS))
+        self.match_lbl = tk.Label(row2, text="0/0", bd=0)
+        theme.paint(self.match_lbl, bg="card", fg="muted")
         self.match_lbl.pack(side=tk.LEFT)
-        tk.Checkbutton(lv_frame, text="仅匹配", variable=self.only_match_var,
-                       command=self._toggle_only_match,
-                       fg=FG_COLOR, bg=PANEL_BG, activebackground=PANEL_BG,
-                       activeforeground=FG_COLOR, selectcolor=BTN_BG,
-                       highlightthickness=0, bd=0).pack(side=tk.LEFT, padx=(SP_1, 0))
+        # 「仅匹配 / 自动滚动」是日志视图的开关，跟暂停/清屏一起放进日志卡标题栏。
+        # 留在这一块会多出第三行，控制区高度不够时整行被分隔条切掉且无从滚动。
 
-        tk.Checkbutton(lv_frame, text="自动滚动", variable=self.autoscroll_var,
-                       command=self._toggle_autoscroll,
-                       fg=FG_COLOR, bg=PANEL_BG, activebackground=PANEL_BG,
-                       activeforeground=FG_COLOR, selectcolor=BTN_BG,
-                       highlightthickness=0, bd=0).pack(side=tk.LEFT, padx=(SP_2, 0))
-        self.pause_btn = mkbtn(lv_frame, "暂停", self._toggle_pause)
-        self.pause_btn.pack(side=tk.LEFT, padx=SP_1)
-        mkbtn(lv_frame, "清屏", self._clear_view).pack(side=tk.LEFT)
-        mkbtn(lv_frame, "打开日志", self._open_log_file, width=8).pack(side=tk.LEFT, padx=(SP_2, 0))
+    def _build_log_card(self, parent):
+        """日志卡：标题行（含发送面板开关）加虚拟日志列表与细滚动条。
 
-        # 左右分栏: 左=log, 右=发送面板 (拖动中间分隔条调整占比)
-        paned = tk.PanedWindow(parent, orient=tk.HORIZONTAL, bg=BG_COLOR,
-                               sashwidth=6, sashrelief=tk.FLAT, bd=0,
-                               sashpad=4)
-        paned.pack(fill=tk.BOTH, expand=True, padx=SP_3, pady=(SP_1, SP_3))
-
-        log_frame = tk.Frame(paned, bg=PANEL_BG, highlightthickness=1,
-                             highlightbackground=ENTRY_BORDER, highlightcolor=ENTRY_BORDER_FOCUS)
-        log_header = tk.Frame(log_frame, bg=PANEL_BG)
-        log_header.grid(row=0, column=0, columnspan=2, sticky="ew", padx=SP_2, pady=(6, 0))
-        tk.Label(log_header, text=" 日志输出 ", bg=PANEL_BG, fg=TAB_ACCENT,
-                 font=F_LOG_B, anchor="w").pack(side=tk.LEFT)
-        self._send_panel_btn = mkbtn(log_header, "显示发送面板", self._toggle_send_panel, width=12)
+        参数：
+            parent: 日志卡所在容器。
+        返回：
+            无返回值。
+        """
+        card = controls.Card(parent)
+        card.pack(fill=tk.BOTH, expand=True)
+        header = tk.Frame(card)
+        theme.paint(header, bg="card")
+        header.pack(fill=tk.X, padx=theme.SP_MD, pady=(theme.SP_SM, theme.SP_XS))
+        title = tk.Label(header, text="日志输出", bd=0,
+                         font=theme.ui(theme.FS_MD, bold=True))
+        theme.paint(title, bg="card", fg="text")
+        title.pack(side=tk.LEFT)
+        # 右侧按「显示发送面板 → 打开日志 → 清屏 → 暂停」从右往左排，视觉上从左到右
+        # 依次是 暂停 / 清屏 / 打开日志 / 显示发送面板。
+        self._send_panel_btn = UiButton(header, "显示发送面板", kind="subtle",
+                                        command=self._toggle_send_panel)
         self._send_panel_btn.pack(side=tk.RIGHT)
-        # 虚拟日志列表: 只渲染视口可见行, 百万行不卡
-        self.logview = VirtualLogView(log_frame, level_colors=LEVEL_COLOR,
+        UiButton(header, "打开日志", kind="subtle",
+                 command=self._open_log_file).pack(side=tk.RIGHT, padx=(0, theme.SP_XS))
+        UiButton(header, "清屏", kind="subtle",
+                 command=self._clear_view).pack(side=tk.RIGHT, padx=(0, theme.SP_XS))
+        self.pause_btn = UiButton(header, "暂停", kind="subtle",
+                                  command=self._toggle_pause)
+        self.pause_btn.pack(side=tk.RIGHT, padx=(0, theme.SP_XS))
+        # 日志视图开关和日志动作同一排：它们决定的都是「日志怎么显示」。
+        self._var_toggle_chip(header, "自动滚动", self.autoscroll_var,
+                              self._toggle_autoscroll).pack(side=tk.RIGHT,
+                                                            padx=(0, theme.SP_SM))
+        self._var_toggle_chip(header, "仅匹配", self.only_match_var,
+                              self._toggle_only_match).pack(side=tk.RIGHT,
+                                                            padx=(0, theme.SP_XS))
+
+        body = tk.Frame(card)
+        theme.paint(body, bg="card")
+        body.pack(fill=tk.BOTH, expand=True, padx=theme.SP_MD, pady=(0, theme.SP_MD))
+        # 虚拟日志列表: 只渲染视口可见行, 百万行不卡；滚动条先摆好再放画布,
+        # 画布才能只占剩下的宽度。
+        self.logview = VirtualLogView(body, level_colors=LEVEL_COLOR,
                                       mon_color=MON_COLOR, bg=BG_COLOR, fg=FG_COLOR,
                                       select_bg=SEL_BG, hl_bg=SEARCH_BG, font=F_LOG)
-        vsb = ttk.Scrollbar(log_frame, orient=tk.VERTICAL,
-                            style="Log.Vertical.TScrollbar")
+        vsb = SlimScrollbar(body, width=10)
         self.logview.attach_scrollbar(vsb)
-        self.logview.grid(row=1, column=0, sticky="nsew", padx=(SP_2, 0),
-                          pady=(6, SP_2))
-        vsb.grid(row=1, column=1, sticky="ns", pady=(6, SP_2))
-        log_frame.rowconfigure(1, weight=1)
-        log_frame.columnconfigure(0, weight=1)
-        # 分栏: 日志 700 / 发送面板 630 (默认 1360 窗口下正好铺满; 日志最小 360、发送面板最小 540,
-        # 配合窗口 minsize, 保证数据列/编辑框在窗口缩小时仍有可用宽度)
-        paned.add(log_frame, minsize=360, stretch="always", width=700)
+        vsb.pack(side=tk.RIGHT, fill=tk.Y)
+        self.logview.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        # 空日志提示：空白的一大块纯色看着像界面坏了，给一句话说明现在为什么没有内容。
+        # 用 place 浮在日志区上方，不影响日志控件的布局与滚动；由 _update_status 按
+        # 「当前总行数是否为 0」显隐。
+        self._log_hint = tk.Label(body, text="尚未连接设备 · 连接后这里显示串口日志",
+                                  bd=0, font=theme.ui(theme.FS_SM))
+        theme.paint(self._log_hint, bg="card", fg="faint")
+        self._log_hint.place(relx=0.5, rely=0.5, anchor="center")
 
-        send_frame = tk.Frame(paned, bg=PANEL_BG, highlightthickness=1,
-                              highlightbackground=ENTRY_BORDER, highlightcolor=ENTRY_BORDER_FOCUS)
-        self._build_send_panel(send_frame)
-        # 默认只显示日志；需要发送命令时可从日志标题栏展开右侧面板。
-        self._debug_paned = paned
-        self._send_frame = send_frame
-        self._send_panel_visible = False
+    def _on_level_choice(self, selected):
+        """等级过滤标签被点击后，把选中集合同步回 BooleanVar 并重绘日志。
+
+        参数：
+            selected: 当前选中的等级字母集合。
+        返回：
+            无返回值。
+        """
+        for lv in LEVELS:
+            self.level_vars[lv].set(lv in selected)
+        self._rerender()
+
+    def _mk_caption(self, parent, text, faint=False):
+        """创建卡片里的字段名小字。
+
+        参数：
+            parent: 父容器（通常是卡片内的行 Frame，底色为卡片色）。
+            text: 显示文字。
+            faint: True 用更弱的提示色，用于说明性文字。
+        返回：
+            建好的 tk.Label。
+        """
+        label = tk.Label(parent, text=text, bd=0, font=theme.ui(theme.FS_SM))
+        theme.paint(label, bg="card", fg="faint" if faint else "muted")
+        return label
+
+    def _var_toggle_chip(self, parent, text, var, command=None):
+        """把 BooleanVar 绑到一个开关小标签上。
+
+        参数：
+            parent: 父容器（底色为卡片色）。
+            text: 标签文字。
+            var: 绑定的 tk.BooleanVar；点击时在真/假之间切换。
+            command: 切换后的额外回调，无参数；可为 None。
+        返回：
+            建好的 Chip。标签的选中态始终跟随变量，不额外存一份状态。
+        """
+        chip = controls.Chip(parent, text, font=theme.ui(theme.FS_SM))
+        chip.set_active(var.get())
+
+        def _click():
+            var.set(not var.get())
+            chip.set_active(var.get())
+            if command is not None:
+                command()
+
+        chip.set_command(_click)
+        return chip
 
     def _toggle_send_panel(self):
         """展开或收起监视页右侧发送面板。"""
         self._set_send_panel_visible(not self._send_panel_visible)
 
     def _can_share_with_sidebar(self):
-        """两面板至少 914px，加 24px 外边距、196px sidebar 与 34px rail。"""
-        return self.app.winfo_width() >= 1168
+        """窗口够宽、导航栏和发送面板能同时放下时返回 True。
+
+        返回：
+            bool。新布局下需要：细轨 34 + 分栏手柄 6 + 导航最小 208 = 248 的外壳，
+            加上日志最小 340 + 手柄 6 + 发送面板最小 520 = 866 的页面区，
+            再加页面左右外边距 2×16，合计 1146；取 1200 留余量。
+            @note 阈值必须大于窗口最小宽度 1180：否则「展开发送面板时自动收起导航」
+                  这条互斥永远不触发，1180 窗口下两块会互相挤爆。
+        """
+        return self.app.winfo_width() >= 1200
 
     def _set_send_panel_visible(self, visible):
         """幂等切换发送面板；循环发送时保留唯一的停止入口。"""
@@ -2181,160 +2387,31 @@ class SerialPage(tk.Frame):
             return False
         if visible and getattr(self.app, "_sidebar_visible", False) and not self._can_share_with_sidebar():
             self.app._set_sidebar_visible(False)
-        if visible:
-            self._debug_paned.add(self._send_frame, minsize=540,
-                                  stretch="always", width=630)
-            self._send_panel_btn.config(text="隐藏发送面板")
-        else:
-            self._debug_paned.forget(self._send_frame)
-            self._send_panel_btn.config(text="显示发送面板")
+        # 发送面板并进右侧分栏的「第二栏」，收起时日志独占整个下半区。
+        self._log_split.set_second_visible(visible)
+        self._send_panel_btn.set_text("隐藏发送面板" if visible else "显示发送面板")
         self._send_panel_visible = visible
         return True
 
-    def _hover_button(self, btn, base, hover):
-        """给 tk.Button 绑悬停动效。主题切换后会更新 _hover_base/_hover_active。"""
-        btn._hover_base = base
-        btn._hover_active = hover
-        def enter(_e):
-            try:
-                if str(btn["state"]) != "disabled":
-                    btn.config(bg=btn._hover_active)
-            except Exception:
-                pass
-        def leave(_e):
-            try:
-                btn.config(bg=btn._hover_base)
-            except Exception:
-                pass
-        btn.bind("<Enter>", enter)
-        btn.bind("<Leave>", leave)
-        return btn
-
-    def snapshot_palette(self):
-        """返回当前大写全局颜色名 -> 值的快照 (主题切换前记录, 供 _theme_walk 映射)。"""
-        return {k: globals()[k] for k in (
-            "BG_COLOR", "PANEL_BG", "CARD_BG", "FG_COLOR", "MUTED_FG", "BTN_BG",
-            "BTN_FG", "ENTRY_BG", "ENTRY_BORDER", "ENTRY_BORDER_FOCUS", "SEL_BG",
-            "TAB_BAR_BG", "TAB_BG", "TAB_FG", "TAB_ACCENT", "STATUS_BG", "STATUS_FG",
-            "SEND_BG", "TOOL_BG", "LOOP_BG", "LEVEL_COLOR")}
-
     def apply_theme(self, old=None):
-        """主题切换后刷新本页所有自绘控件 (main.py 调用, old=切换前的 palette 快照)。"""
+        """主题切换后刷新本页配色。
+
+        参数：
+            old: 兼容旧调用方传进来的调色板快照，已不再使用。旧版靠它把「已建控件上
+                 写死的旧颜色」按颜色值反查换成新颜色；现在控件都按颜色角色登记，不需要了。
+        返回：
+            无返回值。ttk 样式是全局单例，必须先重配样式，再让控件按颜色角色重新上色。
+        """
         _load_palette()
-        self._init_dark_style()
-        self._theme_walk(self, old)
-        self.configure(bg=theme.get("bg"))
-        if hasattr(self, "_tab_bar"):
-            self._tab_bar.config(bg=TAB_BAR_BG)
-        for cell in getattr(self, "_tab_cells", []):
-            try:
-                cell.config(bg=TAB_BAR_BG)
-            except Exception:
-                pass
-        if hasattr(self, "_tab_sep"):
-            self._tab_sep.config(bg=ENTRY_BORDER)
-        if hasattr(self, "views"):
-            self.views.config(bg=BG_COLOR)
-        for page in ("page_debug", "page_factory", "page_audio", "page_mcu", "page_upgrade"):
-            if hasattr(self, page):
-                getattr(self, page).config(bg=BG_COLOR if page != "page_debug" else PANEL_BG)
+        self._init_ttk_style()
         self._apply_text_theme()
+        theme.retint(self)
+        # 标签选中态、子页显示状态不是纯静态颜色，切完统一重放一次。
         self._show_view(getattr(self, "_current_view", "debug"))
-        # 升级页工具导航选中态会被 _theme_walk 重置, 主题切换后重画一遍
         if hasattr(self, "_upgrade_pages"):
             self._show_upgrade_tool(getattr(self, "_current_upgrade", "us673"))
         self._last_conn = self._last_rx = self._last_log = self._last_pause = None
         self._update_status()
-
-    def _paint_tree(self, root, bg, fg):
-        try:
-            root.config(bg=bg)
-        except Exception:
-            pass
-        for w in root.winfo_children():
-            try:
-                if w.winfo_class() in ("Frame", "Label"):
-                    w.config(bg=bg)
-                if w.winfo_class() == "Label":
-                    w.config(fg=fg)
-            except Exception:
-                pass
-            self._paint_tree(w, bg, fg)
-
-    def _theme_walk(self, root, old_colors=None):
-        old_colors = old_colors or {}
-        replacements = {
-            old_colors.get("BG_COLOR"): BG_COLOR,
-            old_colors.get("PANEL_BG"): PANEL_BG,
-            old_colors.get("CARD_BG"): CARD_BG,
-            old_colors.get("FG_COLOR"): FG_COLOR,
-            old_colors.get("MUTED_FG"): MUTED_FG,
-            old_colors.get("BTN_BG"): BTN_BG,
-            old_colors.get("BTN_FG"): BTN_FG,
-            old_colors.get("ENTRY_BG"): ENTRY_BG,
-            old_colors.get("ENTRY_BORDER"): ENTRY_BORDER,
-            old_colors.get("ENTRY_BORDER_FOCUS"): ENTRY_BORDER_FOCUS,
-            old_colors.get("SEL_BG"): SEL_BG,
-            old_colors.get("TAB_BAR_BG"): TAB_BAR_BG,
-            old_colors.get("TAB_BG"): TAB_BG,
-            old_colors.get("TAB_FG"): TAB_FG,
-            old_colors.get("TAB_ACCENT"): TAB_ACCENT,
-            old_colors.get("STATUS_BG"): STATUS_BG,
-            old_colors.get("STATUS_FG"): STATUS_FG,
-            old_colors.get("SEND_BG"): SEND_BG,
-            old_colors.get("TOOL_BG"): TOOL_BG,
-            old_colors.get("LOOP_BG"): LOOP_BG,
-        }
-        # 日志等级色: 旧主题值 -> 新主题值。已创建的控件 (等级复选框/状态/按钮) 的字色
-        # 是创建时写死的, 必须映射替换, 否则切浅色主题后深色主题的亮字会看不清。
-        old_levels = old_colors.get("LEVEL_COLOR", {})
-        for lv in LEVELS:
-            if lv in old_levels and old_levels[lv] != LEVEL_COLOR.get(lv):
-                replacements[old_levels[lv]] = LEVEL_COLOR[lv]
-        replacements.pop(None, None)
-        for w in root.winfo_children():
-            cls = w.winfo_class()
-            try:
-                for opt in ("background", "foreground", "activebackground", "activeforeground",
-                            "selectcolor", "highlightbackground", "highlightcolor"):
-                    try:
-                        current = str(w.cget(opt)).lower()
-                    except tk.TclError:
-                        continue
-                    new = replacements.get(current)
-                    if new:
-                        w.config(**{opt: new})
-                if cls == "Button":
-                    self._theme_button(w)
-                elif cls == "Entry":
-                    w.config(bg=ENTRY_BG, fg=FG_COLOR, insertbackground=FG_COLOR,
-                             highlightbackground=ENTRY_BORDER, highlightcolor=ENTRY_BORDER_FOCUS)
-                elif cls == "Text":
-                    w.config(bg=BG_COLOR, fg=FG_COLOR, insertbackground=FG_COLOR,
-                             selectbackground=SEL_BG, selectforeground=FG_COLOR)
-            except Exception:
-                pass
-            self._theme_walk(w, old_colors)
-
-
-    def _theme_button(self, b):
-        text = str(b.cget("text"))
-        if text in ("发 送", "发送本行", "启动产测", "打开串口", "✓ 正常"):
-            base, hover, fg = SEND_BG, SEND_ACTIVE, HEADER_FG
-        elif text in ("编译", "烧录", "编译+烧录", "开始升级"):
-            base, hover, fg = TOOL_BG, TOOL_ACTIVE, STATUS_FG
-        elif text in ("循环发送", "停止循环", "恢复出厂设置"):
-            base, hover, fg = LOOP_BG, LOOP_ACTIVE, STATUS_FG
-        elif "异常" in text or "删除" in text:
-            base, hover, fg = BTN_BG, BTN_ACTIVE, LEVEL_COLOR["E"]
-        else:
-            base, hover, fg = BTN_BG, BTN_ACTIVE, BTN_FG
-        try:
-            b.config(bg=base, fg=fg, activebackground=hover, activeforeground=fg)
-            b._hover_base = base
-            b._hover_active = hover
-        except Exception:
-            pass
 
     def _apply_text_theme(self):
         if hasattr(self, "logview"):
@@ -2352,47 +2429,75 @@ class SerialPage(tk.Frame):
             self._ft_log.config(bg=BG_COLOR, fg=FG_COLOR, insertbackground=FG_COLOR,
                                 selectbackground=SEL_BG, selectforeground=FG_COLOR)
 
-    def _init_dark_style(self):
-        """深色 ttk 样式 (仅下拉框还是 ttk 控件)。"""
+    def _init_ttk_style(self):
+        """按当前配色配置本页用到的 ttk 样式（下拉框、表格、进度条、滑块、滚动条）。
+
+        返回：
+            无返回值。ttk 样式是全局单例，换配色后必须重新 configure 才会生效，
+            所以这里每次从 theme.colors() 现取颜色，不缓存。
+        """
+        c = theme.colors()
         style = ttk.Style()
         try:
             style.theme_use("clam")
         except tk.TclError:
             pass
-        style.configure("Dark.TCombobox", fieldbackground=ENTRY_BG, background=BTN_BG,
-                        foreground=FG_COLOR, arrowcolor=FG_COLOR, bordercolor=ENTRY_BORDER,
-                        lightcolor=BTN_BG, darkcolor=BTN_BG, selectbackground=SEL_BG,
-                        selectforeground=FG_COLOR)
+        # 下拉框（端口 / 波特率 / 曲线类型…）
+        style.configure("Dark.TCombobox", fieldbackground=c["elevated"],
+                        background=c["elevated"], foreground=c["text"],
+                        arrowcolor=c["muted"], bordercolor=c["border_soft"],
+                        lightcolor=c["elevated"], darkcolor=c["elevated"],
+                        selectbackground=c["elevated"], selectforeground=c["text"],
+                        padding=(6, 3))
         style.map("Dark.TCombobox",
-                  fieldbackground=[("readonly", ENTRY_BG), ("disabled", ENTRY_BG)],
-                  foreground=[("readonly", FG_COLOR)],
-                  selectbackground=[("readonly", ENTRY_BG)],
-                  selectforeground=[("readonly", FG_COLOR)])
-        # 下拉弹出列表 (Listbox) 也改深色
-        self.option_add("*TCombobox*Listbox.background", ENTRY_BG)
-        self.option_add("*TCombobox*Listbox.foreground", FG_COLOR)
-        self.option_add("*TCombobox*Listbox.selectBackground", SEL_BG)
-        self.option_add("*TCombobox*Listbox.selectForeground", FG_COLOR)
-        # 进度条 (深色槽 + 青绿填充, 与发送按钮主操作色一致)
-        style.configure("LOTA.Horizontal.TProgressbar", troughcolor=ENTRY_BG,
-                        background=SEND_BG, bordercolor=ENTRY_BORDER,
-                        lightcolor=SEND_BG, darkcolor=SEND_BG)
-        # 音量滑动条 (深色槽 + 主题青滑块)
-        style.configure("Vol.Horizontal.TScale", troughcolor=ENTRY_BG,
-                        background=SEND_BG, bordercolor=ENTRY_BORDER,
-                        lightcolor=SEND_BG, darkcolor=SEND_BG,
-                        arrowcolor=FG_COLOR, sliderlength=18)
+                  fieldbackground=[("readonly", c["elevated"]),
+                                   ("disabled", c["panel"])],
+                  foreground=[("disabled", c["faint"])],
+                  selectbackground=[("readonly", c["elevated"])],
+                  selectforeground=[("readonly", c["text"])],
+                  bordercolor=[("focus", c["accent"])])
+        self.option_add("*TCombobox*Listbox.background", c["elevated"])
+        self.option_add("*TCombobox*Listbox.foreground", c["text"])
+        self.option_add("*TCombobox*Listbox.selectBackground", c["accent"])
+        self.option_add("*TCombobox*Listbox.selectForeground", c["accent_fg"])
+        # 固件升级进度条
+        style.configure("LOTA.Horizontal.TProgressbar", troughcolor=c["elevated"],
+                        background=c["accent"], bordercolor=c["border_soft"],
+                        lightcolor=c["accent"], darkcolor=c["accent"], thickness=10)
+        # 音量滑块
+        style.configure("Vol.Horizontal.TScale", troughcolor=c["elevated"],
+                        background=c["card"], bordercolor=c["border_soft"],
+                        lightcolor=c["accent"], darkcolor=c["accent"],
+                        arrowcolor=c["text"], sliderlength=16)
         style.map("Vol.Horizontal.TScale",
-                  background=[("active", SEND_ACTIVE), ("!disabled", SEND_BG)])
-        # 命令表 Treeview 深色样式 (单控件替代逐行控件, 大幅降低切窗恢复重绘)
-        style.configure("Dark.Treeview", background=BG_COLOR, fieldbackground=BG_COLOR,
-                        foreground=FG_COLOR, rowheight=24, bordercolor=ENTRY_BORDER)
-        style.configure("Dark.Treeview.Heading", background=PANEL_BG, foreground=FG_COLOR,
-                        relief="flat", font=F_TREE_H)
+                  background=[("active", c["card"])],
+                  lightcolor=[("active", c["accent_hover"])])
+        # 命令表
+        style.configure("Dark.Treeview", background=c["card"],
+                        fieldbackground=c["card"], foreground=c["text"],
+                        rowheight=24, bordercolor=c["border_soft"])
+        style.configure("Dark.Treeview.Heading", background=c["elevated"],
+                        foreground=c["muted"], relief="flat",
+                        font=theme.ui(theme.FS_SM, bold=True), padding=(6, 4))
         style.map("Dark.Treeview",
-                  background=[("selected", SEL_BG), ("!selected", BG_COLOR)],
-                  foreground=[("selected", FG_COLOR)])
-        style.map("Dark.Treeview.Heading", background=[("active", BTN_ACTIVE)])
+                  background=[("selected", c["select"]),
+                              ("!selected", c["card"])],
+                  foreground=[("selected", c["text"])])
+        style.map("Dark.Treeview.Heading", background=[("active", c["border"])])
+        # 日志区滚动条样式：本页已改用自绘细滚动条，保留定义给未改造的子页用。
+        style.configure("Log.Vertical.TScrollbar", background=c["faint"],
+                        troughcolor=c["terminal_bg"], bordercolor=c["terminal_bg"],
+                        arrowcolor=c["muted"], relief="flat")
+        style.map("Log.Vertical.TScrollbar",
+                  background=[("pressed", c["accent"]), ("active", c["muted"])])
+        style.configure("Vertical.TScrollbar", background=c["elevated"],
+                        troughcolor=c["card"], bordercolor=c["card"],
+                        arrowcolor=c["muted"], relief="flat")
+        style.map("Vertical.TScrollbar", background=[("active", c["border"])])
+        style.configure("Horizontal.TScrollbar", background=c["elevated"],
+                        troughcolor=c["card"], bordercolor=c["card"],
+                        arrowcolor=c["muted"], relief="flat")
+        style.map("Horizontal.TScrollbar", background=[("active", c["border"])])
 
     def _refresh_ports(self, select_esp32=False):
         ports = list_ports()
@@ -2763,10 +2868,15 @@ class SerialPage(tk.Frame):
         self._update_status()
         self._xmodem_tick()   # XModem 接收页进度: 轮询刷新, 不走消息队列 (大固件不卡)
         # 调度下一帧: 有数据活跃高频, 空闲降频省 CPU
+        # 有数据时高频；串口已打开但没数据时中频；串口没打开时页面只是挂着，
+        # 再降一档（仍要看队列：编译/烧录子进程与录音线程会往这里投递界面消息）。
         if n > 0:
             interval = REFRESH_MS
-        else:
+        elif (self.active or self._tool_running or self._lota_running
+              or self._factory_running or self._xmodem_running or self._record_busy):
             interval = IDLE_REFRESH_MS
+        else:
+            interval = CLOSED_REFRESH_MS
         self.after(interval, self._drain_queue)
 
     def _on_line(self, ts, line):
@@ -2899,11 +3009,16 @@ class SerialPage(tk.Frame):
         self.app.set_status(f"已复制日志路径: {path}")
 
     def _update_status(self):
-        """状态栏限频 (~2Hz) 去重后交给主窗口全局状态栏。"""
+        """状态栏限频 (~2Hz) 去重后交给主窗口全局状态栏，并顺带维护日志空状态提示。"""
         now = time.monotonic()
         if now - self._last_status_t < STATUS_INTERVAL_S:
             return
         self._last_status_t = now
+        self._sync_log_hint()
+        # 本页不在前台时不要抢全局状态栏：切到 JOYINSIDE 页后，底部还在刷串口的
+        # 「未连接 ↓ 0 行」，和云页自己的状态对不上。定时器照常跑，只是不写状态栏。
+        if not self.winfo_ismapped():
+            return
         if not self.active:
             conn_txt = "未连接"
         elif self.connected:
@@ -2922,6 +3037,23 @@ class SerialPage(tk.Frame):
         if full != self._last_conn:
             self._last_conn = full
             self.app.set_status(full)
+
+    def _sync_log_hint(self):
+        """按「日志里是否已有内容」显隐空状态提示。
+
+        返回：
+            无返回值。日志有内容就撤掉提示，清空或还没连设备时再放回来；
+            两次取值相同的话 place/place_forget 都不调，避免每 0.5 秒重排一次。
+        """
+        hint = getattr(self, "_log_hint", None)
+        if hint is None:
+            return
+        empty = self.logview.total == 0
+        shown = bool(hint.winfo_manager())
+        if empty and not shown:
+            hint.place(relx=0.5, rely=0.5, anchor="center")
+        elif not empty and shown:
+            hint.place_forget()
 
     def _on_configure(self, e):
         """记录窗口缩放，并在变窄后优先保留发送/停止区域。"""
@@ -3144,99 +3276,96 @@ class SerialPage(tk.Frame):
         return True
 
     def _build_send_panel(self, container):
-        def mkbtn(parent, text, cmd, width=6):
-            b = tk.Button(parent, text=text, command=cmd, width=width,
-                          bg=BTN_BG, fg=BTN_FG, activebackground=BTN_ACTIVE,
-                          activeforeground=BTN_FG, relief=tk.FLAT, bd=0,
-                          highlightthickness=0, cursor="hand2")
-            self._hover_button(b, BTN_BG, BTN_ACTIVE)
-            return b
+        """搭建发送面板：自由发送、命令表、行编辑与循环控制。
 
-        # 自由发送
-        free = tk.Frame(container, bg=PANEL_BG, padx=SP_2, pady=SP_2)
-        free.pack(fill=tk.X)
-        tk.Label(free, text=" 串口发送 ", bg=PANEL_BG, fg=TAB_ACCENT,
-                 font=F_LOG_B).pack(side=tk.LEFT, padx=(0, SP_2))
-        ent = tk.Entry(free, textvariable=self.free_send_var, bg=ENTRY_BG, fg=FG_COLOR,
-                       insertbackground=FG_COLOR, relief=tk.FLAT, highlightthickness=1,
-                       highlightbackground=ENTRY_BORDER, highlightcolor=ENTRY_BORDER_FOCUS)
-        ent.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=SP_1, ipady=2)
+        参数：
+            container: 监视页下半区右栏容器。
+        返回：
+            无返回值。控件顺序与收起逻辑不变，只把外观换成圆角控件与主题色。
+        """
+        card = controls.Card(container)
+        card.pack(fill=tk.BOTH, expand=True)
+
+        # ── 自由发送 ──
+        # 先 pack 右侧的「发送」，再 pack 中间的开关与输入框：pack 在空间不足时优先
+        # 裁掉后 pack 的控件，把「发送」放在最前面才不会被挤到看不见。
+        free = tk.Frame(card)
+        theme.paint(free, bg="card")
+        free.pack(fill=tk.X, padx=theme.SP_MD, pady=(theme.SP_SM, theme.SP_XS))
+        UiButton(free, "发送", kind="primary",
+                 command=self._send_free).pack(side=tk.RIGHT)
+        self._var_toggle_chip(free, "加\\r\\n", self.crlf_var).pack(side=tk.RIGHT,
+                                                                     padx=(0, theme.SP_XS))
+        self._var_toggle_chip(free, "HEX", self.hex_send_var).pack(side=tk.RIGHT,
+                                                                   padx=(0, theme.SP_XS))
+        title = tk.Label(free, text="串口发送", bd=0,
+                         font=theme.ui(theme.FS_SM, bold=True))
+        theme.paint(title, bg="card", fg="text")
+        title.pack(side=tk.LEFT, padx=(0, theme.SP_SM))
+        ent = controls.entry(free, textvariable=self.free_send_var, width=8)
+        ent.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=theme.SP_XS)
         ent.bind("<Return>", lambda e: self._send_free())
-        tk.Checkbutton(free, text="HEX", variable=self.hex_send_var, fg=FG_COLOR, bg=PANEL_BG,
-                       activebackground=PANEL_BG, activeforeground=FG_COLOR, selectcolor=BTN_BG,
-                       highlightthickness=0, bd=0).pack(side=tk.LEFT, padx=(SP_1, 0))
-        tk.Checkbutton(free, text="加\\r\\n", variable=self.crlf_var, fg=FG_COLOR, bg=PANEL_BG,
-                       activebackground=PANEL_BG, activeforeground=FG_COLOR, selectcolor=BTN_BG,
-                       highlightthickness=0, bd=0).pack(side=tk.LEFT)
-        send_btn = tk.Button(free, text="发 送", command=self._send_free, width=8,
-                  bg=SEND_BG, fg="white", activebackground=SEND_ACTIVE, activeforeground="white",
-                  relief=tk.FLAT, bd=0, highlightthickness=0, cursor="hand2",
-                  font=F_BODY_B)
-        self._hover_button(send_btn, SEND_BG, SEND_ACTIVE)
-        send_btn.pack(side=tk.LEFT, padx=SP_1, ipady=2)
 
-        # 底部控制 + 编辑区先以 side=BOTTOM 锚到底部(从下往上: bottom -> edit),
-        # 命令表(Treeview) 最后 expand 吃中间剩余空间。否则 expand 的表格会把底部面板挤出可视区。
-
-        # 底部控制 (side=BOTTOM)
-        bottom = tk.Frame(container, bg=PANEL_BG, padx=SP_1, pady=SP_1)
-        bottom.pack(fill=tk.X, side=tk.BOTTOM)
-        mkbtn(bottom, "＋添加", self._add_cmd_row, width=6).pack(side=tk.LEFT)
-        mkbtn(bottom, "保存", self._save_commands, width=6).pack(side=tk.LEFT, padx=SP_1)
-        mkbtn(bottom, "导入ini", self._import_ini, width=7).pack(side=tk.LEFT)
-        self.loop_btn = tk.Button(bottom, text="循环发送", command=self._toggle_loop, width=10,
-                                  bg=LOOP_BG, fg="white", activebackground=LOOP_ACTIVE,
-                                  activeforeground="white", relief=tk.FLAT, bd=0,
-                                  highlightthickness=0, cursor="hand2", font=F_TOOL)
-        self._hover_button(self.loop_btn, LOOP_BG, LOOP_ACTIVE)
+        # 底部控制与编辑区先以 side=BOTTOM 锚到底部（从下往上：bottom → edit 两行），
+        # 命令表最后 expand 吃中间剩余空间，否则表格会把底部面板挤出可视区。
+        bottom = tk.Frame(card)
+        theme.paint(bottom, bg="card")
+        bottom.pack(fill=tk.X, side=tk.BOTTOM, padx=theme.SP_MD, pady=(0, theme.SP_SM))
+        self.loop_btn = UiButton(bottom, "循环发送", kind="ghost",
+                                 command=self._toggle_loop)
         self.loop_btn.pack(side=tk.RIGHT)
-        tk.Label(bottom, text="(勾选'循环'列的命令按序反复发)", bg=PANEL_BG,
-                 fg=MUTED_FG).pack(side=tk.RIGHT, padx=SP_1)
+        hint = tk.Label(bottom, text="勾选「循环」列反复发", bd=0,
+                        font=theme.ui(theme.FS_XS))
+        theme.paint(hint, bg="card", fg="faint")
+        hint.pack(side=tk.RIGHT, padx=theme.SP_SM)
+        UiButton(bottom, "＋添加", kind="subtle",
+                 command=self._add_cmd_row).pack(side=tk.LEFT)
+        UiButton(bottom, "保存", kind="subtle",
+                 command=self._save_commands).pack(side=tk.LEFT, padx=theme.SP_XS)
+        UiButton(bottom, "导入 ini", kind="subtle",
+                 command=self._import_ini).pack(side=tk.LEFT)
 
-        # 编辑区 (side=BOTTOM, 在 bottom 之上): 数据列弹性伸缩, 右侧固定列不被挤压
-        edit = tk.Frame(container, bg=PANEL_BG, padx=SP_1, pady=SP_1)
-        edit.pack(fill=tk.X, side=tk.BOTTOM)
-        # 数据/备注列一起弹性伸缩 (数据 2 : 备注 1): 窗口缩小时数据编辑框不会被固定列挤成 ~70px
-        edit.grid_columnconfigure(4, weight=2, minsize=100)
-        edit.grid_columnconfigure(6, weight=1, minsize=40)
-        tk.Label(edit, text="选中行:", bg=PANEL_BG, fg=MUTED_FG).grid(row=0, column=0, sticky="w")
-        tk.Checkbutton(edit, text="循环", variable=self.edit_loop_var, command=self._apply_edit,
-                       fg=FG_COLOR, bg=PANEL_BG, activebackground=PANEL_BG, activeforeground=FG_COLOR,
-                       selectcolor=BTN_BG, highlightthickness=0, bd=0).grid(row=0, column=1)
-        tk.Checkbutton(edit, text="HEX", variable=self.edit_hex_var, command=self._apply_edit,
-                       fg=FG_COLOR, bg=PANEL_BG, activebackground=PANEL_BG, activeforeground=FG_COLOR,
-                       selectcolor=BTN_BG, highlightthickness=0, bd=0).grid(row=0, column=2, padx=(0, 4))
-        tk.Label(edit, text="数据", bg=PANEL_BG, fg=MUTED_FG).grid(row=0, column=3)
-        dat = tk.Entry(edit, textvariable=self.edit_data_var, bg=ENTRY_BG, fg=FG_COLOR,
-                       insertbackground=FG_COLOR, relief=tk.FLAT, highlightthickness=1,
-                       highlightbackground=ENTRY_BORDER, highlightcolor=ENTRY_BORDER_FOCUS)
-        dat.grid(row=0, column=4, sticky="ew", padx=(2, 6), ipady=1)
+        # ── 行编辑区：拆成两排 ──
+        # 原来 11 列挤一排，需求宽度 827px，而面板最宽也只有 520~600，右侧按钮必然
+        # 跑到窗口外。拆成「选中行 + 数据编辑」和「备注 + 延时」两排后就都放得下了。
+        # 两排都用 side=BOTTOM 从下往上堆，所以先 pack 下面那排（备注/延时），
+        # 后 pack 的「选中行」才会落在它上面。
+        edit_bottom = tk.Frame(card)
+        theme.paint(edit_bottom, bg="card")
+        edit_bottom.pack(fill=tk.X, side=tk.BOTTOM, padx=theme.SP_MD,
+                         pady=(0, theme.SP_XS))
+        edit_top = tk.Frame(card)
+        theme.paint(edit_top, bg="card")
+        edit_top.pack(fill=tk.X, side=tk.BOTTOM, padx=theme.SP_MD,
+                      pady=(0, theme.SP_XS))
+
+        UiButton(edit_top, "发送本行", kind="primary",
+                 command=self._send_selected).pack(side=tk.RIGHT)
+        self._mk_caption(edit_top, "选中行").pack(side=tk.LEFT)
+        self._var_toggle_chip(edit_top, "循环", self.edit_loop_var,
+                              self._apply_edit).pack(side=tk.LEFT, padx=(theme.SP_XS, 0))
+        self._var_toggle_chip(edit_top, "HEX", self.edit_hex_var,
+                              self._apply_edit).pack(side=tk.LEFT, padx=theme.SP_XS)
+        dat = controls.entry(edit_top, textvariable=self.edit_data_var, width=10)
+        dat.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(theme.SP_XS, theme.SP_SM))
         self._edit_bind(dat)
-        tk.Label(edit, text="备注", bg=PANEL_BG, fg=MUTED_FG).grid(row=0, column=5)
-        le = tk.Entry(edit, textvariable=self.edit_label_var, width=8, bg=ENTRY_BG, fg=FG_COLOR,
-                      insertbackground=FG_COLOR, relief=tk.FLAT, highlightthickness=1,
-                      highlightbackground=ENTRY_BORDER, highlightcolor=ENTRY_BORDER_FOCUS)
-        le.grid(row=0, column=6, padx=2)
-        self._edit_bind(le)
-        tk.Label(edit, text="延时", bg=PANEL_BG, fg=MUTED_FG).grid(row=0, column=7)
-        de = tk.Entry(edit, textvariable=self.edit_delay_var, width=5, bg=ENTRY_BG, fg=FG_COLOR,
-                      insertbackground=FG_COLOR, relief=tk.FLAT, highlightthickness=1,
-                      highlightbackground=ENTRY_BORDER, highlightcolor=ENTRY_BORDER_FOCUS)
-        de.grid(row=0, column=8, padx=2)
-        self._edit_bind(de)
-        send_row_btn = tk.Button(edit, text="发送本行", width=8, bg=SEND_BG, fg="white", relief=tk.FLAT, bd=0,
-                  activebackground=SEND_ACTIVE, activeforeground="white", cursor="hand2",
-                  font=F_TOOL, command=self._send_selected)
-        self._hover_button(send_row_btn, SEND_BG, SEND_ACTIVE)
-        send_row_btn.grid(row=0, column=9, padx=(6, 2))
-        del_btn = tk.Button(edit, text="✕删除", width=5, bg=BTN_BG, fg=LEVEL_COLOR["E"], relief=tk.FLAT, bd=0,
-                  activebackground=BTN_ACTIVE, activeforeground=LEVEL_COLOR["E"], cursor="hand2",
-                  command=self._delete_selected)
-        self._hover_button(del_btn, BTN_BG, BTN_ACTIVE)
-        del_btn.grid(row=0, column=10)
 
-        # 命令表: 单个 Treeview 替代几百个逐行控件(切窗恢复重绘 ~550ms -> ~60ms)。最后 pack+expand 吃中间。
-        mid = tk.Frame(container, bg=BG_COLOR)
+        UiButton(edit_bottom, "✕ 删除", kind="danger",
+                 command=self._delete_selected).pack(side=tk.RIGHT)
+        self._mk_caption(edit_bottom, "备注").pack(side=tk.LEFT)
+        le = controls.entry(edit_bottom, textvariable=self.edit_label_var, width=10)
+        le.pack(side=tk.LEFT, padx=theme.SP_XS)
+        self._edit_bind(le)
+        self._mk_caption(edit_bottom, "延时 ms").pack(side=tk.LEFT,
+                                                     padx=(theme.SP_SM, 0))
+        de = controls.entry(edit_bottom, textvariable=self.edit_delay_var, width=6)
+        de.pack(side=tk.LEFT, padx=theme.SP_XS)
+        self._edit_bind(de)
+
+        # ── 命令表 ──
+        # 用单个 Treeview 而不是几百个逐行控件：切窗恢复时整窗重绘从 ~550ms 降到 ~60ms。
+        mid = tk.Frame(card)
+        theme.paint(mid, bg="card")
         cols = ("loop", "hex", "data", "label", "delay")
         self.tree = ttk.Treeview(mid, columns=cols, show="headings", selectmode="browse",
                                  style="Dark.Treeview")
@@ -3254,75 +3383,83 @@ class SerialPage(tk.Frame):
         tvsb = ttk.Scrollbar(mid, orient="vertical", command=self.tree.yview)
         thsb = ttk.Scrollbar(mid, orient="horizontal", command=self.tree.xview)
         self.tree.configure(yscrollcommand=tvsb.set, xscrollcommand=thsb.set)
-        self.tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         tvsb.pack(side=tk.RIGHT, fill=tk.Y)
         thsb.pack(side=tk.BOTTOM, fill=tk.X)
+        self.tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         self.tree.bind("<<TreeviewSelect>>", self._on_tree_select)
-        self.tree.bind("<Button-1>", self._on_tree_click)   # 点"循环"/"HEX"列直接勾选(免进编辑区)
-        mid.pack(fill=tk.BOTH, expand=True, padx=6, pady=2)
+        self.tree.bind("<Button-1>", self._on_tree_click)   # 点"循环"/"HEX"列直接勾选
+        mid.pack(fill=tk.BOTH, expand=True, padx=theme.SP_MD, pady=(0, theme.SP_XS))
 
         self._refresh_tree()
 
     def _build_upgrade_page(self, parent):
-        """升级页: 左侧升级工具导航 + 右侧工具详情。后续新增升级只往 _upgrade_tools 追加一项。"""
-        parent.configure(bg=BG_COLOR)
-        parent.grid_rowconfigure(0, weight=1)
-        parent.grid_columnconfigure(0, weight=0, minsize=210)
-        parent.grid_columnconfigure(1, weight=1)
+        """升级页：上方是横排升级工具导航，下方是选定工具的详情区。
 
-        def mkbtn(parent, text, cmd, width=6):
-            b = tk.Button(parent, text=text, command=cmd, width=width,
-                          bg=BTN_BG, fg=BTN_FG, activebackground=BTN_ACTIVE,
-                          activeforeground=BTN_FG, relief=tk.FLAT, bd=0,
-                          highlightthickness=0, cursor="hand2")
-            self._hover_button(b, BTN_BG, BTN_ACTIVE)
-            return b
+        参数：
+            parent: 承载升级页的容器。
+        返回：
+            无返回值。后续新增升级工具只往 self._upgrade_tools 追加一项即可。
+        """
+        body = Splitter(parent, orient="vertical", ratio=0.12,
+                        min_first=72, min_second=260)
+        body.pack(fill=tk.BOTH, expand=True, padx=theme.SP_LG, pady=theme.SP_LG)
+        self._upgrade_split = body
 
-        # ── 左侧: 升级工具导航 ──
-        nav = tk.Frame(parent, bg=PANEL_BG, highlightthickness=1,
-                       highlightbackground=ENTRY_BORDER, highlightcolor=ENTRY_BORDER_FOCUS)
-        nav.grid(row=0, column=0, sticky="nsw", padx=(SP_3, SP_1), pady=SP_3)
-        tk.Label(nav, text="升级工具", bg=PANEL_BG, fg=FG_COLOR,
-                 font=("", 13, "bold")).pack(anchor="w", padx=SP_4, pady=(SP_4, SP_2))
+        def mkbtn(par, text, cmd, width=None):
+            """详情区用的普通按钮工厂。
 
-        def mknavbtn(text, key):
-            b = tk.Button(nav, text=text, command=lambda: self._show_upgrade_tool(key),
-                          bg=BTN_BG, fg=BTN_FG, activebackground=BTN_ACTIVE,
-                          activeforeground=BTN_FG, relief=tk.FLAT, bd=0,
-                          highlightthickness=0, cursor="hand2", anchor="w",
-                          padx=SP_3, pady=6, font=F_BODY_B)
-            self._hover_button(b, BTN_BG, BTN_ACTIVE)
-            return b
+            参数：
+                par: 父容器。
+                text: 按钮文字。
+                cmd: 点击回调。
+                width: 旧布局的固定宽度参数，圆角按钮按文字自适应，这里不再使用。
+            返回：
+                建好的 UiButton。
+            """
+            return UiButton(par, text, command=cmd, kind="ghost")
 
+        # ── 上方：横排分段导航（一排小标签，选中项主色淡底） ──
+        nav = tk.Frame(body.first)
+        theme.paint(nav, bg="bg")
+        nav.pack(fill=tk.BOTH, expand=True)
+        nav_row = tk.Frame(nav)
+        theme.paint(nav_row, bg="bg")
+        nav_row.pack(fill=tk.X, pady=(0, theme.SP_XS))
+        controls.section_title(nav_row, "升级工具", bg="bg").pack(side=tk.LEFT)
         # (key, 名称, 说明) — 后续新升级工具在此追加一项即可
         self._upgrade_tools = [
             ("us673", "US673 固件升级", "经 ESP32 原生USB 透传直连 US673 跑 CIAS OTA"),
         ]
         self._upgrade_btns = {}
         self._upgrade_pages = {}
-        for key, label, desc in self._upgrade_tools:
-            cell = tk.Frame(nav, bg=PANEL_BG)
-            cell.pack(fill=tk.X, padx=SP_2, pady=2)
-            b = mknavbtn(label, key)
-            b.pack(fill=tk.X)
-            tk.Label(cell, text=desc, bg=PANEL_BG, fg=MUTED_FG, font=F_LABEL,
-                     anchor="w", justify="left", wraplength=170).pack(
-                fill=tk.X, padx=(SP_3, 0), pady=(0, 4))
-            self._upgrade_btns[key] = b
-
-        # ── 右侧: 工具详情区 ──
-        content = tk.Frame(parent, bg=BG_COLOR)
-        content.grid(row=0, column=1, sticky="nsew", padx=(SP_1, SP_3), pady=SP_3)
         for key, label, _desc in self._upgrade_tools:
-            page = tk.Frame(content, bg=PANEL_BG, highlightthickness=1,
-                            highlightbackground=ENTRY_BORDER,
-                            highlightcolor=ENTRY_BORDER_FOCUS)
+            chip = controls.Chip(nav_row, label,
+                                 command=lambda k=key: self._show_upgrade_tool(k),
+                                 font=theme.ui(theme.FS_SM, bold=True))
+            chip.pack(side=tk.LEFT, padx=(theme.SP_MD, 0))
+            self._upgrade_btns[key] = chip
+        sep = controls.separator(nav, "horizontal")
+        sep.pack(fill=tk.X)
+
+        # ── 下方：工具详情区（每个工具一页，切换只 pack/forget） ──
+        content = tk.Frame(body.second)
+        theme.paint(content, bg="bg")
+        content.pack(fill=tk.BOTH, expand=True, pady=(theme.SP_SM, 0))
+        for key, label, _desc in self._upgrade_tools:
+            page = tk.Frame(content)
+            theme.paint(page, bg="bg")
             self._upgrade_pages[key] = page
         self._build_lota_panel(self._upgrade_pages["us673"], mkbtn)
         self._show_upgrade_tool("us673")
 
     def _show_upgrade_tool(self, key):
-        """升级页: 切换左侧工具 -> 右侧详情 (pack/forget, 隐藏页不参与重绘)。"""
+        """升级页：切换工具 -> 下方详情（pack/forget，隐藏页不参与重绘）。
+
+        参数：
+            key: 工具键，取值见 self._upgrade_tools。
+        返回：
+            无返回值。导航项选中态由 Chip 自己按主色重绘，不另存一份状态。
+        """
         if key not in self._upgrade_pages:
             return
         self._current_upgrade = key
@@ -3331,65 +3468,87 @@ class SerialPage(tk.Frame):
                 p.pack(fill=tk.BOTH, expand=True)
             else:
                 p.pack_forget()
-        for k, b in self._upgrade_btns.items():
-            active = (k == key)
-            b.config(bg=SEL_BG if active else BTN_BG,
-                     fg=FG_COLOR if active else BTN_FG,
-                     activebackground=TAB_ACTIVE_BG if active else BTN_ACTIVE,
-                     activeforeground=FG_COLOR if active else BTN_FG)
-            b._hover_base = SEL_BG if active else BTN_BG
-            b._hover_active = TAB_ACTIVE_BG if active else BTN_ACTIVE
+        for k, chip in self._upgrade_btns.items():
+            chip.set_active(k == key)
 
     def _build_lota_panel(self, container, mkbtn):
-        """US673 串口透传升级面板 (升级页右侧详情区): 固件选择 + 进度 + 状态。"""
-        lota = tk.Frame(container, bg=PANEL_BG, padx=SP_4, pady=SP_4)
-        lota.pack(fill=tk.BOTH, expand=True)
+        """US673 串口透传升级面板（升级页详情区）：固件选择 + 开始/取消 + 进度与状态。
 
-        # 标题行
-        head = tk.Frame(lota, bg=PANEL_BG)
-        head.pack(fill=tk.X)
-        tk.Label(head, text="US673 固件升级", bg=PANEL_BG, fg=FG_COLOR,
-                 font=("", 15, "bold")).pack(side=tk.LEFT, pady=6)
-        tk.Label(head, text="选 *_ota.bin, 经 ESP32 原生USB 透传直连 US673 烧录 (CIAS OTA)",
-                 bg=PANEL_BG, fg=MUTED_FG, font=F_BODY).pack(side=tk.LEFT, padx=(SP_4, 0), pady=6)
-        tk.Label(head, text="需先在『调试』页连接 ESP32", bg=PANEL_BG, fg=LEVEL_COLOR["W"],
-                 font=F_LABEL).pack(side=tk.RIGHT, pady=6)
+        参数：
+            container: 详情区容器（一个工具一页）。
+            mkbtn: 按钮工厂，签名 (parent, text, command, width=None)。
+        返回：
+            无返回值。
+        """
+        card = controls.Card(container)
+        card.pack(fill=tk.BOTH, expand=True)
 
-        sep = tk.Frame(lota, bg=ENTRY_BORDER, height=1)
-        sep.pack(fill=tk.X, pady=(4, SP_2))
+        # 标题行：工具名（左）+ 前置条件提示（右），说明另起一行。
+        # 说明和提示挤在同一行时，窄窗口下 pack 会把右侧提示压到说明文字上面。
+        head = tk.Frame(card)
+        theme.paint(head, bg="card")
+        head.pack(fill=tk.X, padx=theme.SP_MD, pady=(theme.SP_MD, theme.SP_XS))
+        title_row = tk.Frame(head)
+        theme.paint(title_row, bg="card")
+        title_row.pack(fill=tk.X)
+        title = tk.Label(title_row, text="US673 固件升级", bd=0,
+                         font=theme.ui(theme.FS_MD, bold=True))
+        theme.paint(title, bg="card", fg="text")
+        title.pack(side=tk.LEFT)
+        need_conn = tk.Label(title_row, text="需先在『监视』页连接 ESP32", bd=0,
+                             font=theme.ui(theme.FS_SM))
+        theme.paint(need_conn, bg="card", fg="warn")
+        need_conn.pack(side=tk.RIGHT)
+        desc = self._mk_caption(
+            head, "选 *_ota.bin，经 ESP32 原生USB 透传直连 US673 烧录 (CIAS OTA)",
+            faint=True)
+        desc.configure(anchor="w")
+        desc.pack(fill=tk.X, pady=(theme.SP_XS, 0))
 
-        # 固件选择行 (按钮先 side=RIGHT 锚右占位, 文件名 Label 最后 side=LEFT+expand 填中间,
-        # 长名自动裁切; 否则长文件名把 Label 请求宽度撑大, 按钮会被挤出右边看不见)
-        frow = tk.Frame(lota, bg=PANEL_BG)
-        frow.pack(fill=tk.X, pady=(SP_2, 0))
+        controls.separator(card, "horizontal").pack(fill=tk.X, padx=theme.SP_MD,
+                                                    pady=(theme.SP_XS, theme.SP_SM))
+
+        # 固件选择行：按钮先靠右摆好，文件名最后 side=LEFT+expand 填中间。
+        # 顺序反过来时长文件名会先把 Label 撑宽，把按钮挤出卡片右边看不见。
+        frow = tk.Frame(card)
+        theme.paint(frow, bg="card")
+        frow.pack(fill=tk.X, padx=theme.SP_MD, pady=(0, theme.SP_SM))
         mkbtn(frow, "选择固件", self._lota_choose_file, width=10).pack(side=tk.LEFT)
         self._lota_cancel_btn = mkbtn(frow, "取消", self._lota_on_cancel, width=6)
-        self._lota_cancel_btn.config(state=tk.DISABLED)
+        self._lota_cancel_btn.set_enabled(False)
         self._lota_cancel_btn.pack(side=tk.RIGHT)
-        self._lota_start_btn = tk.Button(
-            frow, text="开始升级", command=self._lota_start, width=10,
-            bg=TOOL_BG, fg="white", activebackground=TOOL_ACTIVE, activeforeground="white",
-            relief=tk.FLAT, bd=0, highlightthickness=0, cursor="hand2", font=F_TOOL)
-        self._hover_button(self._lota_start_btn, TOOL_BG, TOOL_ACTIVE)
-        self._lota_start_btn.pack(side=tk.RIGHT, padx=SP_2)
-        self._lota_file_lbl = tk.Label(frow, text="(未选择 *_ota.bin)", bg=PANEL_BG,
-                                       fg=MUTED_FG, anchor="w", font=F_BODY)
-        self._lota_file_lbl.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=SP_3)
+        self._lota_start_btn = UiButton(frow, "开始升级", kind="primary",
+                                        command=self._lota_start)
+        self._lota_start_btn.pack(side=tk.RIGHT, padx=theme.SP_SM)
+        self._lota_file_lbl = tk.Label(frow, text="(未选择 *_ota.bin)", anchor="w",
+                                       bd=0, font=theme.ui(theme.FS_BASE))
+        theme.paint(self._lota_file_lbl, bg="card", fg="muted")
+        self._lota_file_lbl.pack(side=tk.LEFT, fill=tk.X, expand=True,
+                                 padx=theme.SP_MD)
 
-        # 进度
-        b1 = tk.Frame(lota, bg=PANEL_BG)
-        b1.pack(fill=tk.X, pady=(SP_4, 0))
-        tk.Label(b1, text="PC→US673", bg=PANEL_BG, fg=MUTED_FG, width=11,
-                 anchor="w", font=F_BODY).pack(side=tk.LEFT)
-        self._lota_bar = ttk.Progressbar(b1, style="LOTA.Horizontal.TProgressbar",
-                                         maximum=100, length=280)
-        self._lota_bar.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        # 进度行：PC→US673 的传输百分比。
+        bar_row = tk.Frame(card)
+        theme.paint(bar_row, bg="card")
+        bar_row.pack(fill=tk.X, padx=theme.SP_MD, pady=(0, theme.SP_XS))
+        self._mk_caption(bar_row, "PC→US673").pack(side=tk.LEFT)
+        self._lota_bar = ttk.Progressbar(bar_row, style="LOTA.Horizontal.TProgressbar",
+                                         maximum=100)
+        self._lota_bar.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=theme.SP_SM)
 
-        self._lota_status = tk.Label(lota, text="就绪", bg=PANEL_BG, fg=MUTED_FG,
-                                     anchor="w", font=F_BODY)
-        self._lota_status.pack(fill=tk.X, pady=(SP_3, 0))
+        # 状态文字：worker 的每条 status 都写在这里（开头/进度/成功/失败/中止）。
+        self._lota_status = tk.Label(card, text="就绪", anchor="w", bd=0,
+                                     font=theme.ui(theme.FS_BASE))
+        theme.paint(self._lota_status, bg="card", fg="muted")
+        self._lota_status.pack(fill=tk.X, padx=theme.SP_MD, pady=(0, theme.SP_XS))
 
-    # ---- US673 串口透传升级: 帧构造 / 线程安全 UI / worker ----
+        # 完成提示：升级收尾后设备会自行重启，给出后续核对动作。
+        finish_hint = self._mk_caption(
+            card,
+            "完成后 US673 自动重启；若 30 秒内未重启，请断电重连后再核对版本号。",
+            faint=True)
+        finish_hint.configure(anchor="w")
+        finish_hint.pack(fill=tk.X, padx=theme.SP_MD, pady=(0, theme.SP_MD))
+
     def _lota_frame(self, aid, payload=b""):
         """AT/spec 帧: 41 54 00 01 <aid BE> <len BE> <payload> <cksum>。仅用于发"进入透传"命令。
         cksum = 除校验字节外所有字节求和 & 0xFF (与 ESP32 calculate_checksum 一致)。"""
@@ -3870,53 +4029,61 @@ class SerialPage(tk.Frame):
     #   每包 SOH|id|~id|128B data|crc_hi|crc_lo (128B 块) 或 STX|id|~id|1024B data|crc_hi|crc_lo
     #   (XMODEM-1K, >1M 固件用), 收方 ACK/NACK, 发方 EOT 结束)。
     def _build_mcu_page(self, parent):
-        parent.configure(bg=BG_COLOR)
+        """MCU 升级页：上半是第二路独立串口与异常模拟，下半是接收进度与 XModem 日志。
 
-        # ── 顶部: 独立串口选择 + 打开/关闭 ──
-        top = tk.Frame(parent, bg=PANEL_BG, padx=10, pady=8)
+        参数：
+            parent: 承载 MCU 升级页的容器。
+        返回：
+            无返回值。上下两块由 Splitter 分隔，可拖动调整占比。
+        """
+        body = Splitter(parent, orient="vertical", ratio=0.33,
+                        min_first=200, min_second=220)
+        body.pack(fill=tk.BOTH, expand=True, padx=theme.SP_LG, pady=theme.SP_LG)
+        self._xmodem_split = body
+
+        # ── 上半：独立串口 + 异常模拟按钮组 ──
+        top = controls.Card(body.first)
+        # 卡片只按内容高度铺开：窗口拉高时多出来的空间留在卡片外，不会在卡片里空一大块。
         top.pack(fill=tk.X)
-        tk.Label(top, text="端口:", bg=PANEL_BG, fg=MUTED_FG).pack(side=tk.LEFT)
-        self._xport_cb = ttk.Combobox(top, width=14, state="readonly", style="Dark.TCombobox")
-        self._xport_cb.pack(side=tk.LEFT, padx=(2, 4))
-        xrefresh_btn = tk.Button(top, text="刷新", command=self._xrefresh_ports, width=5,
-                  bg=BTN_BG, fg=BTN_FG, activebackground=BTN_ACTIVE, activeforeground=BTN_FG,
-                  relief=tk.FLAT, bd=0, highlightthickness=0, cursor="hand2")
-        self._hover_button(xrefresh_btn, BTN_BG, BTN_ACTIVE)
-        xrefresh_btn.pack(side=tk.LEFT)
-        tk.Label(top, text="波特率:", bg=PANEL_BG, fg=MUTED_FG).pack(side=tk.LEFT, padx=(10, 0))
-        self._xbaud_cb = ttk.Combobox(top, width=9, style="Dark.TCombobox",
-                                       values=["115200", "230400", "460800", "921600", "1000000"])
+        head = tk.Frame(top)
+        theme.paint(head, bg="card")
+        head.pack(fill=tk.X, padx=theme.SP_MD, pady=(theme.SP_MD, theme.SP_XS))
+        controls.section_title(head, "MCU 串口 (第二路独立串口)").pack(side=tk.LEFT)
+        # 端口状态：打开/关闭后由 _xopen_port / _xclose_port 改文字与颜色。
+        self._xport_state = tk.Label(head, text="未打开", bd=0,
+                                     font=theme.ui(theme.FS_SM))
+        theme.paint(self._xport_state, bg="card", fg="muted")
+        self._xport_state.pack(side=tk.RIGHT)
+
+        row_port = tk.Frame(top)
+        theme.paint(row_port, bg="card")
+        row_port.pack(fill=tk.X, padx=theme.SP_MD, pady=(0, theme.SP_XS))
+        self._mk_caption(row_port, "端口").pack(side=tk.LEFT)
+        self._xport_cb = ttk.Combobox(row_port, width=14, state="readonly",
+                                      style="Dark.TCombobox")
+        self._xport_cb.pack(side=tk.LEFT, padx=theme.SP_XS)
+        UiButton(row_port, "刷新", kind="subtle",
+                 command=self._xrefresh_ports).pack(side=tk.LEFT)
+        self._mk_caption(row_port, "波特率").pack(side=tk.LEFT, padx=(theme.SP_MD, 0))
+        self._xbaud_cb = ttk.Combobox(row_port, width=9, style="Dark.TCombobox",
+                                      values=["115200", "230400", "460800",
+                                              "921600", "1000000"])
         self._xbaud_cb.set("115200")
-        self._xbaud_cb.pack(side=tk.LEFT, padx=(2, 8))
-        self._xopen_btn = tk.Button(top, text="打开串口", command=self._xtoggle_port, width=9,
-                                    bg=SEND_BG, fg="white", activebackground=SEND_ACTIVE,
-                                    activeforeground="white", relief=tk.FLAT, bd=0,
-                                    highlightthickness=0, cursor="hand2", font=F_TOOL)
-        self._hover_button(self._xopen_btn, SEND_BG, SEND_ACTIVE)
-        self._xopen_btn.pack(side=tk.LEFT)
-        self._xport_state = tk.Label(top, text="未打开", bg=PANEL_BG, fg=MUTED_FG)
-        self._xport_state.pack(side=tk.LEFT, padx=(10, 0))
+        self._xbaud_cb.pack(side=tk.LEFT, padx=theme.SP_XS)
+        # 打开串口即自动进入接收（XModem 由接收方发 C 主导），故没有「开始接收」按钮。
+        self._xopen_btn = UiButton(row_port, "打开串口", kind="primary",
+                                   command=self._xtoggle_port)
+        self._xopen_btn.pack(side=tk.LEFT, padx=(theme.SP_SM, 0))
+        self._xstop_btn = UiButton(row_port, "停止接收", kind="ghost",
+                                   command=self._xmodem_stop)
+        self._xstop_btn.set_enabled(False)
+        self._xstop_btn.pack(side=tk.LEFT, padx=theme.SP_XS)
 
-        # ── 控制条: 停止接收 / 打开 logs 目录 ──
-        # 打开串口即自动进入接收 (XModem 协议由接收方发 C 主导, 必须自动启动, 否则 ESP32 等不到 C 超时),
-        # 故无"开始接收"按钮; "停止"会同时关闭串口。
-        ctrl = tk.Frame(parent, bg=PANEL_BG, padx=10, pady=4)
-        ctrl.pack(fill=tk.X)
-        self._xstop_btn = tk.Button(ctrl, text="停止接收", command=self._xmodem_stop, width=12,
-                                    bg=BTN_BG, fg=BTN_FG, activebackground=BTN_ACTIVE,
-                                    activeforeground=BTN_FG, relief=tk.FLAT, bd=0,
-                                    highlightthickness=0, cursor="hand2", state=tk.DISABLED)
-        self._hover_button(self._xstop_btn, BTN_BG, BTN_ACTIVE)
-        self._xstop_btn.pack(side=tk.LEFT)
-        xlogs_btn = tk.Button(ctrl, text="打开 logs 目录", command=self._xopen_logs_dir, width=14,
-                  bg=BTN_BG, fg=BTN_FG, activebackground=BTN_ACTIVE, activeforeground=BTN_FG,
-                  relief=tk.FLAT, bd=0, highlightthickness=0, cursor="hand2")
-        self._hover_button(xlogs_btn, BTN_BG, BTN_ACTIVE)
-        xlogs_btn.pack(side=tk.LEFT, padx=6)
-
-        fault = tk.Frame(parent, bg=PANEL_BG, padx=10, pady=4)
-        fault.pack(fill=tk.X)
-        tk.Label(fault, text="异常模拟:", bg=PANEL_BG, fg=MUTED_FG).pack(side=tk.LEFT)
+        row_fault = tk.Frame(top)
+        theme.paint(row_fault, bg="card")
+        row_fault.pack(fill=tk.X, padx=theme.SP_MD, pady=(0, theme.SP_MD))
+        self._mk_caption(row_fault, "异常模拟").grid(
+            row=0, column=0, rowspan=2, sticky="w", padx=(0, theme.SP_SM))
         fault_defs = [
             ("CAN 中止", self._xfault_can),
             ("丢 ACK 至超时", self._xfault_drop_ack),
@@ -3926,40 +4093,54 @@ class SerialPage(tk.Frame):
             ("下一包 NACK", self._xfault_nack_once),
         ]
         self._xf_buttons = []
-        for text, command in fault_defs:
-            btn = tk.Button(fault, text=text, command=command, bg=BTN_BG, fg=BTN_FG,
-                            activebackground=BTN_ACTIVE, activeforeground=BTN_FG,
-                            relief=tk.FLAT, bd=0, highlightthickness=0,
-                            cursor="hand2", state=tk.DISABLED)
-            self._hover_button(btn, BTN_BG, BTN_ACTIVE)
-            btn.pack(side=tk.LEFT, padx=(6, 0))
+        # 一行 3 个、两行排满：六个按钮在 1180 宽窗口里一行放不下，硬挤会把最后一个裁掉。
+        for index, (text, command) in enumerate(fault_defs):
+            btn = UiButton(row_fault, text, kind="subtle", command=command)
+            btn.set_enabled(False)
+            btn.grid(row=index // 3, column=1 + index % 3, sticky="w",
+                     pady=theme.SP_XS // 2)
             self._xf_buttons.append(btn)
 
-        # ── 进度 + 统计 ──
-        stat = tk.Frame(parent, bg=PANEL_BG, padx=10, pady=6)
-        stat.pack(fill=tk.X)
-        self._xbar = ttk.Progressbar(stat, style="LOTA.Horizontal.TProgressbar",
-                                     maximum=100, length=420)
-        self._xbar.pack(side=tk.LEFT, fill=tk.X, expand=True)
-        self._xstat_lbl = tk.Label(stat, text="就绪  (0 包 / 0 字节)", bg=PANEL_BG, fg=FG_COLOR,
-                                   anchor=tk.W, font=F_LABEL)
-        self._xstat_lbl.pack(side=tk.LEFT, padx=(10, 0))
+        # ── 下半：进度 + 状态行 + 接收日志 ──
+        bottom = controls.Card(body.second)
+        bottom.pack(fill=tk.BOTH, expand=True, pady=(theme.SP_SM, 0))
+        log_head = tk.Frame(bottom)
+        theme.paint(log_head, bg="card")
+        log_head.pack(fill=tk.X, padx=theme.SP_MD, pady=(theme.SP_SM, theme.SP_XS))
+        log_title = tk.Label(log_head, text="XModem 接收日志", bd=0,
+                             font=theme.ui(theme.FS_MD, bold=True))
+        theme.paint(log_title, bg="card", fg="text")
+        log_title.pack(side=tk.LEFT)
+        UiButton(log_head, "打开 logs 目录", kind="subtle",
+                 command=self._xopen_logs_dir).pack(side=tk.RIGHT)
 
-        # ── 接收日志 (只读 Text + 竖滚动条) ──
-        logf = tk.Frame(parent, bg=BG_COLOR)
-        logf.pack(fill=tk.BOTH, expand=True, padx=8, pady=(4, 8))
-        self._xlog = tk.Text(logf, wrap=tk.WORD, font=("Consolas", 10),
+        stat = tk.Frame(bottom)
+        theme.paint(stat, bg="card")
+        stat.pack(fill=tk.X, padx=theme.SP_MD, pady=(0, theme.SP_XS))
+        self._xbar = ttk.Progressbar(stat, style="LOTA.Horizontal.TProgressbar",
+                                     maximum=100)
+        self._xbar.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        self._xstat_lbl = tk.Label(stat, text="就绪  (0 包 / 0 字节)", anchor=tk.W,
+                                   bd=0, font=theme.ui(theme.FS_SM))
+        theme.paint(self._xstat_lbl, bg="card", fg="text")
+        self._xstat_lbl.pack(side=tk.LEFT, padx=(theme.SP_SM, 0))
+
+        log_body = tk.Frame(bottom)
+        theme.paint(log_body, bg="card")
+        log_body.pack(fill=tk.BOTH, expand=True, padx=theme.SP_MD,
+                      pady=(0, theme.SP_MD))
+        # 接收日志：只读 Text，颜色统一由 _apply_text_theme 刷（含 ok/warn/err/mon 标签色）。
+        self._xlog = tk.Text(log_body, wrap=tk.WORD, font=theme.mono(theme.FS_BASE),
                              bg=BG_COLOR, fg=FG_COLOR, insertbackground=FG_COLOR,
                              relief=tk.FLAT, bd=0, state=tk.DISABLED,
-                             padx=6, pady=4, spacing1=1, spacing3=1,
+                             padx=theme.SP_SM, pady=theme.SP_XS,
+                             spacing1=1, spacing3=1,
                              selectbackground=SEL_BG, selectforeground=FG_COLOR,
-                             highlightthickness=1, highlightbackground=ENTRY_BORDER,
-                             highlightcolor=ENTRY_BORDER)
-        xsb = ttk.Scrollbar(logf, orient=tk.VERTICAL, command=self._xlog.yview,
-                            style="Log.Vertical.TScrollbar")
+                             highlightthickness=0)
+        xsb = SlimScrollbar(log_body, command=self._xlog.yview, width=10)
         self._xlog.configure(yscrollcommand=xsb.set)
-        self._xlog.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(4, 0), pady=2)
-        xsb.pack(side=tk.LEFT, fill=tk.Y, pady=2)
+        xsb.pack(side=tk.RIGHT, fill=tk.Y)
+        self._xlog.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         self._xlog.tag_config("ok", foreground=LEVEL_COLOR["I"])
         self._xlog.tag_config("warn", foreground=LEVEL_COLOR["W"])
         self._xlog.tag_config("err", foreground=LEVEL_COLOR["E"])
@@ -4049,7 +4230,7 @@ class SerialPage(tk.Frame):
             return
         self._xser = ser
         self._xopen_btn.config(text="关闭串口", bg=BTN_BG)
-        self._xport_state.config(text=f"已打开 {port} @ {baud}", fg="#8ae68a")
+        self._xport_state.config(text=f"已打开 {port} @ {baud}", fg=theme.get("ok"))
         self._xlog_put(f"=== 已打开 {port} @ {baud}, 自动进入接收 ===", "mon")
         # 打开即接收: XModem 协议由接收方发 C 主导, 必须立刻启动 worker, 否则 ESP32 等不到 C 超时。
         self._xmodem_start()
@@ -4549,123 +4730,137 @@ class SerialPage(tk.Frame):
         return crc
 
     def _build_factory_page(self, parent):
-        parent.configure(bg=BG_COLOR)
-        parent.grid_rowconfigure(1, weight=1)
-        parent.grid_columnconfigure(0, weight=0, minsize=360)
-        parent.grid_columnconfigure(1, weight=1)
+        """产测页：上半是 WiFi 参数与操作卡，下半是判定结果列表与产测日志。
 
-        def card(par):
-            return tk.Frame(par, bg=PANEL_BG, highlightthickness=1,
-                            highlightbackground=ENTRY_BORDER, highlightcolor=ENTRY_BORDER_FOCUS)
+        参数：
+            parent: 承载产测页的容器。
+        返回：
+            无返回值。上下两块由 Splitter 分隔，可拖动调整占比。
+        """
+        body = Splitter(parent, orient="vertical", ratio=0.30,
+                        min_first=190, min_second=196)
+        body.pack(fill=tk.BOTH, expand=True, padx=theme.SP_LG, pady=theme.SP_LG)
+        self._factory_split = body
 
-        # ── 顶部卡片: 标题 + WiFi 配置 + 启动 + 总判定徽章 ──
-        header = card(parent)
-        header.grid(row=0, column=0, columnspan=2, sticky="ew", padx=12, pady=(12, 6))
-        header.grid_columnconfigure(3, weight=1)   # 中间留白, 把判定徽章推到最右
+        # ── 上半：参数与操作 ──
+        params = controls.Card(body.first)
+        # 卡片只按内容高度铺开：窗口拉高时多出来的空间留在卡片外，不会在卡片里空一大块。
+        params.pack(fill=tk.X)
+        head = tk.Frame(params)
+        theme.paint(head, bg="card")
+        head.pack(fill=tk.X, padx=theme.SP_MD, pady=(theme.SP_MD, theme.SP_XS))
+        controls.section_title(head, "产测参数").pack(side=tk.LEFT)
+        # 总判定徽章：大号粗体，颜色走语义状态色，PASS / FAIL / 测试中一眼能分开。
+        self._ft_verdict = tk.Label(head, text="未测试", width=8, bd=0,
+                                    font=theme.ui(theme.FS_LG, bold=True))
+        theme.paint(self._ft_verdict, bg="card", fg="muted")
+        self._ft_verdict.pack(side=tk.RIGHT)
 
-        tk.Label(header, text="产测", bg=PANEL_BG, fg=FG_COLOR, font=("", 15, "bold")
-                 ).grid(row=0, column=0, rowspan=2, sticky="w", padx=(16, 22), pady=14)
+        row_wifi = tk.Frame(params)
+        theme.paint(row_wifi, bg="card")
+        row_wifi.pack(fill=tk.X, padx=theme.SP_MD, pady=(0, theme.SP_XS))
+        self._mk_caption(row_wifi, "WiFi 名").pack(side=tk.LEFT)
+        self._ft_ssid_entry = controls.entry(row_wifi, textvariable=self.ft_ssid_var,
+                                            width=22)
+        self._ft_ssid_entry.pack(side=tk.LEFT, padx=theme.SP_XS)
+        self._mk_caption(row_wifi, "密码").pack(side=tk.LEFT, padx=(theme.SP_MD, 0))
+        self._ft_pwd_entry = controls.entry(row_wifi, textvariable=self.ft_pwd_var,
+                                            width=22)
+        self._ft_pwd_entry.pack(side=tk.LEFT, padx=theme.SP_XS)
 
-        wifi = tk.Frame(header, bg=PANEL_BG)
-        wifi.grid(row=0, column=1, rowspan=2, sticky="w", pady=12)
-        tk.Label(wifi, text="WiFi名", bg=PANEL_BG, fg=MUTED_FG, font=("", 10)
-                 ).grid(row=0, column=0, sticky="e", padx=(0, 8), pady=3)
-        tk.Entry(wifi, textvariable=self.ft_ssid_var, width=22, bg=ENTRY_BG, fg=FG_COLOR,
-                 insertbackground=FG_COLOR, relief=tk.FLAT, highlightthickness=1,
-                 highlightbackground=ENTRY_BORDER, highlightcolor=ENTRY_BORDER_FOCUS, font=("", 11)
-                 ).grid(row=0, column=1, sticky="w", ipady=3)
-        tk.Label(wifi, text="密码", bg=PANEL_BG, fg=MUTED_FG, font=("", 10)
-                 ).grid(row=1, column=0, sticky="e", padx=(0, 8), pady=3)
-        tk.Entry(wifi, textvariable=self.ft_pwd_var, width=22, bg=ENTRY_BG, fg=FG_COLOR,
-                 insertbackground=FG_COLOR, relief=tk.FLAT, highlightthickness=1,
-                 highlightbackground=ENTRY_BORDER, highlightcolor=ENTRY_BORDER_FOCUS, font=("", 11)
-                 ).grid(row=1, column=1, sticky="w", ipady=3)
+        row_act = tk.Frame(params)
+        theme.paint(row_act, bg="card")
+        row_act.pack(fill=tk.X, padx=theme.SP_MD, pady=(0, theme.SP_XS))
+        self._ft_start_btn = UiButton(row_act, "启动产测", kind="primary",
+                                      command=self._factory_start)
+        self._ft_start_btn.pack(side=tk.LEFT)
+        # 人工判定按钮平时禁用，等 worker 走到回环步骤再打开，避免误点。
+        self._ft_ok_btn = UiButton(row_act, "✓ 正常", kind="primary",
+                                   command=lambda: self._factory_manual(True))
+        self._ft_ok_btn.set_enabled(False)
+        self._ft_ok_btn.pack(side=tk.LEFT, padx=(theme.SP_SM, 0))
+        self._ft_ng_btn = UiButton(row_act, "✗ 异常", kind="danger",
+                                   command=lambda: self._factory_manual(False))
+        self._ft_ng_btn.set_enabled(False)
+        self._ft_ng_btn.pack(side=tk.LEFT, padx=theme.SP_XS)
+        self._ft_reset_btn = UiButton(row_act, "恢复出厂设置", kind="ghost",
+                                      command=self._factory_reset_now)
+        self._ft_reset_btn.pack(side=tk.LEFT, padx=(theme.SP_MD, 0))
 
-        self._ft_start_btn = tk.Button(header, text="启动产测", command=self._factory_start,
-                                       bg=SEND_BG, fg="white", activebackground=SEND_ACTIVE,
-                                       activeforeground="white", relief=tk.FLAT, bd=0,
-                                       highlightthickness=0, cursor="hand2",
-                                       font=("", 13, "bold"), width=10)
-        self._hover_button(self._ft_start_btn, SEND_BG, SEND_ACTIVE)
-        self._ft_start_btn.grid(row=0, column=2, rowspan=2, padx=24, ipady=10)
+        row_state = tk.Frame(params)
+        theme.paint(row_state, bg="card")
+        row_state.pack(fill=tk.X, padx=theme.SP_MD, pady=(0, theme.SP_MD))
+        # 版本 / WiFi 汇总行：判定列表里两行状态的浓缩版，方便不滚动就看清关键结果。
+        self._ft_summ = tk.Label(row_state, text="版本 —  ·  WiFi —", bd=0,
+                                 font=theme.ui(theme.FS_SM))
+        theme.paint(self._ft_summ, bg="card", fg="muted")
+        self._ft_summ.pack(side=tk.LEFT)
+        self._ft_manual_hint = tk.Label(row_state, text="(回环步骤时启用)", bd=0,
+                                        font=theme.ui(theme.FS_SM), justify="left",
+                                        anchor="w", wraplength=420)
+        theme.paint(self._ft_manual_hint, bg="card", fg="faint")
+        self._ft_manual_hint.pack(side=tk.LEFT, padx=(theme.SP_LG, 0))
 
-        badge = tk.Frame(header, bg=BG_COLOR, highlightthickness=2, highlightbackground=ENTRY_BORDER)
-        badge.grid(row=0, column=4, rowspan=2, sticky="e", padx=(0, 16), pady=12)
-        self._ft_verdict = tk.Label(badge, text="未测试", bg=BG_COLOR, fg=MUTED_FG,
-                                    font=("", 22, "bold"), width=8, pady=10)
-        self._ft_verdict.pack(padx=4)
+        # ── 下半：左边判定结果列表，右边产测日志 ──
+        lower = Splitter(body.second, orient="horizontal", ratio=0.36,
+                         min_first=300, min_second=360)
+        lower.pack(fill=tk.BOTH, expand=True, pady=(theme.SP_SM, 0))
+        self._factory_result_split = lower
 
-        # ── 左列卡片: 步骤 + 人工判定 ──
-        left = card(parent)
-        left.grid(row=1, column=0, sticky="nsew", padx=(12, 6), pady=6)
-        tk.Label(left, text="产测步骤", bg=PANEL_BG, fg=FG_COLOR, font=("", 12, "bold")
-                 ).pack(anchor="w", padx=16, pady=(14, 8))
-
-        steps = tk.Frame(left, bg=PANEL_BG)
-        steps.pack(fill=tk.X, padx=16)
+        result_card = controls.Card(lower.first)
+        result_card.pack(fill=tk.BOTH, expand=True)
+        controls.section_title(result_card, "判定结果").pack(
+            anchor="w", padx=theme.SP_MD, pady=(theme.SP_MD, theme.SP_SM))
+        steps = tk.Frame(result_card)
+        theme.paint(steps, bg="card")
+        steps.pack(fill=tk.BOTH, expand=True, padx=theme.SP_MD,
+                   pady=(0, theme.SP_MD))
         steps.grid_columnconfigure(2, weight=1)
         self._ft_step_lbls = {}
         self._ft_step_dots = {}
         step_defs = [("version", "① 固件版本"), ("enter", "② 进入产测"),
                      ("wifi_send", "③ 下发 WiFi"), ("wifi_conn", "④ WiFi 连接"),
                      ("loop", "⑤ 回环 (MIC+SPK)")]
-        for i, (key, name) in enumerate(step_defs):
-            dot = tk.Label(steps, text="●", bg=PANEL_BG, fg=MUTED_FG, font=("", 11))
-            dot.grid(row=i, column=0, sticky="w", pady=5)
-            tk.Label(steps, text=name, bg=PANEL_BG, fg=FG_COLOR, anchor="w", font=("", 11)
-                     ).grid(row=i, column=1, sticky="w", padx=(8, 16))
-            lbl = tk.Label(steps, text="—", bg=PANEL_BG, fg=MUTED_FG, anchor="w", font=("", 11))
-            lbl.grid(row=i, column=2, sticky="w")
+        for index, (key, name) in enumerate(step_defs):
+            dot = tk.Label(steps, text="●", bd=0, font=theme.ui(theme.FS_BASE))
+            theme.paint(dot, bg="card", fg="muted")
+            dot.grid(row=index, column=0, sticky="w", pady=theme.SP_XS)
+            name_lbl = tk.Label(steps, text=name, anchor="w", bd=0,
+                                font=theme.ui(theme.FS_BASE))
+            theme.paint(name_lbl, bg="card", fg="text")
+            name_lbl.grid(row=index, column=1, sticky="w",
+                          padx=(theme.SP_SM, theme.SP_MD))
+            lbl = tk.Label(steps, text="—", anchor="w", bd=0,
+                           font=theme.ui(theme.FS_BASE))
+            theme.paint(lbl, bg="card", fg="muted")
+            lbl.grid(row=index, column=2, sticky="w")
             self._ft_step_lbls[key] = lbl
             self._ft_step_dots[key] = dot
 
-        tk.Frame(left, bg=ENTRY_BORDER, height=1).pack(fill=tk.X, padx=16, pady=(14, 10))
-
-        tk.Label(left, text="人工判定", bg=PANEL_BG, fg=FG_COLOR, font=("", 12, "bold")
-                 ).pack(anchor="w", padx=16)
-        self._ft_manual_hint = tk.Label(left, text="(回环步骤时启用)", bg=PANEL_BG,
-                                        fg=MUTED_FG, font=("", 10), wraplength=320, justify="left")
-        self._ft_manual_hint.pack(anchor="w", padx=16, pady=(4, 10))
-        mbtns = tk.Frame(left, bg=PANEL_BG)
-        mbtns.pack(anchor="w", padx=16, pady=(0, 16))
-        self._ft_ok_btn = tk.Button(mbtns, text="✓ 正常", command=lambda: self._factory_manual(True),
-                                    width=11, bg=SEND_BG, fg="white", relief=tk.FLAT, bd=0,
-                                    activebackground=SEND_ACTIVE, activeforeground="white",
-                                    cursor="hand2", font=("", 11, "bold"), state=tk.DISABLED)
-        self._hover_button(self._ft_ok_btn, SEND_BG, SEND_ACTIVE)
-        self._ft_ok_btn.pack(side=tk.LEFT, padx=(0, 10), ipady=6)
-        self._ft_ng_btn = tk.Button(mbtns, text="✗ 异常", command=lambda: self._factory_manual(False),
-                                    width=11, bg=LEVEL_COLOR["E"], fg="white", relief=tk.FLAT, bd=0,
-                                    activebackground="#c94040", activeforeground="white",
-                                    cursor="hand2", font=("", 11, "bold"), state=tk.DISABLED)
-        self._hover_button(self._ft_ng_btn, LEVEL_COLOR["E"], "#c94040")
-        self._ft_ng_btn.pack(side=tk.LEFT, ipady=6)
-
-        # ── 维护: 独立的恢复出厂设置 (随时手动触发, 发完即走不等重启) ──
-        tk.Frame(left, bg=ENTRY_BORDER, height=1).pack(fill=tk.X, padx=16, pady=(4, 10))
-        tk.Label(left, text="维护", bg=PANEL_BG, fg=FG_COLOR, font=("", 12, "bold")
-                 ).pack(anchor="w", padx=16)
-        self._ft_reset_btn = tk.Button(left, text="恢复出厂设置", command=self._factory_reset_now,
-                                       bg=LOOP_BG, fg="white", relief=tk.FLAT, bd=0,
-                                       activebackground=LOOP_ACTIVE, activeforeground="white",
-                                       cursor="hand2", font=("", 11, "bold"))
-        self._hover_button(self._ft_reset_btn, LOOP_BG, LOOP_ACTIVE)
-        self._ft_reset_btn.pack(anchor="w", padx=16, pady=(6, 16), ipady=6, ipadx=18)
-
-        # ── 右列卡片: 进度日志 ──
-        right = card(parent)
-        right.grid(row=1, column=1, sticky="nsew", padx=(6, 12), pady=6)
-        tk.Label(right, text="产测进度", bg=PANEL_BG, fg=FG_COLOR, font=("", 12, "bold")
-                 ).pack(anchor="w", padx=16, pady=(14, 8))
-        logwrap = tk.Frame(right, bg=PANEL_BG)
-        logwrap.pack(fill=tk.BOTH, expand=True, padx=16, pady=(0, 16))
-        self._ft_log = tk.Text(logwrap, bg=BG_COLOR, fg=FG_COLOR, relief=tk.FLAT,
-                               font=("Consolas", 10), state=tk.DISABLED, wrap=tk.WORD,
-                               highlightthickness=1, highlightbackground=ENTRY_BORDER,
-                               highlightcolor=ENTRY_BORDER_FOCUS,
-                               padx=8, pady=6, spacing1=1, spacing3=1,
+        log_card = controls.Card(lower.second)
+        log_card.pack(fill=tk.BOTH, expand=True)
+        log_head = tk.Frame(log_card)
+        theme.paint(log_head, bg="card")
+        log_head.pack(fill=tk.X, padx=theme.SP_MD, pady=(theme.SP_SM, theme.SP_XS))
+        log_title = tk.Label(log_head, text="产测日志", bd=0,
+                             font=theme.ui(theme.FS_MD, bold=True))
+        theme.paint(log_title, bg="card", fg="text")
+        log_title.pack(side=tk.LEFT)
+        log_body = tk.Frame(log_card)
+        theme.paint(log_body, bg="card")
+        log_body.pack(fill=tk.BOTH, expand=True, padx=theme.SP_MD,
+                      pady=(0, theme.SP_MD))
+        # 产测日志：只读 Text，颜色统一由 _apply_text_theme 刷，这里不写死颜色。
+        self._ft_log = tk.Text(log_body, relief=tk.FLAT, bd=0, state=tk.DISABLED,
+                               wrap=tk.WORD, font=theme.mono(theme.FS_BASE),
+                               bg=BG_COLOR, fg=FG_COLOR, highlightthickness=0,
+                               padx=theme.SP_SM, pady=theme.SP_XS,
+                               spacing1=1, spacing3=1,
                                selectbackground=SEL_BG, selectforeground=FG_COLOR)
-        self._ft_log.pack(fill=tk.BOTH, expand=True)
+        log_vsb = SlimScrollbar(log_body, command=self._ft_log.yview, width=10)
+        self._ft_log.configure(yscrollcommand=log_vsb.set)
+        log_vsb.pack(side=tk.RIGHT, fill=tk.Y)
+        self._ft_log.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
 
     def _factory_manual(self, result):
         """SPK/MIC 人工判定按钮回调 (主线程): 唤醒等待中的 worker。"""
@@ -4674,22 +4869,37 @@ class SerialPage(tk.Frame):
 
     # ---- 主线程: 消费 worker 投递的 UI 更新 ----
     def _on_factory_ui(self, item):
+        """主线程消费产测 worker 投递的界面更新。
+
+        参数：
+            item: (类型, ...) 元组，类型见各分支；内容全部来自 worker 的 _factory_ui()。
+        返回：
+            无返回值。颜色一律按语义角色上色（warn/ok/danger/faint），换配色后重刷一致。
+        """
         kind = item[0]
         if kind == "step":
             _, key, state, text = item
-            color = {"run": "#ffc06e", "ok": "#8ae68a",
-                     "ng": "#ff8585", "idle": "#888888"}.get(state, "#888888")
+            role = {"run": "warn", "ok": "ok", "ng": "danger",
+                    "idle": "faint"}.get(state, "faint")
             lbl = self._ft_step_lbls.get(key)
             if lbl:
-                lbl.config(text=text, fg=color)
+                lbl.config(text=text)
+                theme.paint(lbl, fg=role)
             dot = self._ft_step_dots.get(key)
             if dot:
-                dot.config(fg=color)
+                theme.paint(dot, fg=role)
+            # 版本与 WiFi 两行同时汇总到参数卡的状态行，判定列表里仍保留明细。
+            if key in ("version", "wifi_conn"):
+                self._ft_summ.config(
+                    text="版本 %s  ·  WiFi %s"
+                    % (self._ft_step_lbls["version"].cget("text"),
+                       self._ft_step_lbls["wifi_conn"].cget("text")))
         elif kind == "verdict":
-            m = {"testing": ("测试中…", "#ffc06e"), "PASS": ("PASS", "#8ae68a"),
-                 "FAIL": ("FAIL", "#ff8585"), "idle": ("未测试", "#888888")}
-            t, c = m.get(item[1], ("?", "#888888"))
-            self._ft_verdict.config(text=t, fg=c)
+            mapping = {"testing": ("测试中…", "warn"), "PASS": ("PASS", "ok"),
+                       "FAIL": ("FAIL", "danger"), "idle": ("未测试", "faint")}
+            text, role = mapping.get(item[1], ("?", "faint"))
+            self._ft_verdict.config(text=text)
+            theme.paint(self._ft_verdict, fg=role)
         elif kind == "log":
             ts = _now_hms()
             self._ft_log.configure(state=tk.NORMAL)
@@ -4698,12 +4908,12 @@ class SerialPage(tk.Frame):
             self._ft_log.configure(state=tk.DISABLED)
         elif kind == "manual":
             self._ft_manual_hint.config(text=item[1])
-            self._ft_ok_btn.config(state=tk.NORMAL)
-            self._ft_ng_btn.config(state=tk.NORMAL)
+            self._ft_ok_btn.set_enabled(True)
+            self._ft_ng_btn.set_enabled(True)
         elif kind == "manual_done":
             self._ft_manual_hint.config(text="")
-            self._ft_ok_btn.config(state=tk.DISABLED)
-            self._ft_ng_btn.config(state=tk.DISABLED)
+            self._ft_ok_btn.set_enabled(False)
+            self._ft_ng_btn.set_enabled(False)
         elif kind == "finish":
             self._factory_running = False
             self._ft_start_btn.config(text="启动产测", state=tk.NORMAL,
@@ -4748,10 +4958,10 @@ class SerialPage(tk.Frame):
         self._save_factory_cfg()
         # 重置 UI (主线程内直接操作)
         for lbl in self._ft_step_lbls.values():
-            lbl.config(text="—", fg="#888888")
+            lbl.config(text="—", fg=theme.get("faint"))
         for dot in self._ft_step_dots.values():
-            dot.config(fg="#666666")
-        self._ft_verdict.config(text="测试中…", fg="#ffc06e")
+            dot.config(fg=theme.get("faint"))
+        self._ft_verdict.config(text="测试中…", fg=theme.get("warn"))
         self._ft_log.configure(state=tk.NORMAL)
         self._ft_log.delete("1.0", tk.END)
         self._ft_log.configure(state=tk.DISABLED)

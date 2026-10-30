@@ -78,6 +78,8 @@ class VirtualLogView(tk.Canvas):
         self._search_matches = []
         self._search_cur = -1
         self._n_vis = 1
+        # 初始就要画一次：这里直接标脏，不能走 _invalidate（它要排 after 任务，
+        # 而 _after_id 在下一行才初始化）。
         self._dirty = True
         self._after_id = None
         self._resize_after = None
@@ -107,12 +109,27 @@ class VirtualLogView(tk.Canvas):
 
     # ------------------------------------------------------------------ 数据
     def append(self, level, text):
+        """追加一行（只进缓冲，由渲染节拍批量消化）。
+
+        参数：
+            level: 等级字母（V/D/I/W/E/RAW/MON）。
+            text: 原始逻辑行。
+        返回：
+            无返回值。
+        """
         self._pending.append((level, text))
-        self._dirty = True
+        self._invalidate()
 
     def append_many(self, seq):
+        """批量追加行。
+
+        参数：
+            seq: [(等级, 文本)] 序列。
+        返回：
+            无返回值。
+        """
         self._pending.extend(seq)
-        self._dirty = True
+        self._invalidate()
 
     def clear(self):
         self._levels = []
@@ -166,7 +183,6 @@ class VirtualLogView(tk.Canvas):
         self._top, self._top_seg = self._move_position(
             vis_idx, seg_idx, -(self._n_vis // 2))
         self._clamp_top()
-        self._sync_scrollbar()
         self._dirty = True
         self._redraw()
         return self._search_cur, n
@@ -219,14 +235,12 @@ class VirtualLogView(tk.Canvas):
     # ------------------------------------------------------------------ 滚动
     def jump_to_bottom(self):
         self._top, self._top_seg = self._bottom_position()
-        self._sync_scrollbar()
         self._dirty = True
         self._redraw()
 
     def jump_to_top(self):
         self._top = 0
         self._top_seg = 0
-        self._sync_scrollbar()
         self._dirty = True
         self._redraw()
 
@@ -245,13 +259,24 @@ class VirtualLogView(tk.Canvas):
                       int((scaled - vis_idx) * len(segments)))
         self._top, self._top_seg = vis_idx, seg_idx
         self._clamp_top()
-        self._sync_scrollbar()
         self._dirty = True
         self._redraw()
 
     def attach_scrollbar(self, vsb):
+        """把外部滚动条接上来。
+
+        参数：
+            vsb: 滚动条控件，需要提供 set(first, last)；回调通过 set_command()
+                 或 configure(command=) 挂上。
+        返回：
+            无返回值。自绘细滚动条没有 command 选项，只能走 set_command。
+        """
         self._vsb = vsb
-        vsb.configure(command=self._on_vscroll_cmd)
+        setter = getattr(vsb, "set_command", None)
+        if callable(setter):
+            setter(self._on_vscroll_cmd)
+        else:
+            vsb.configure(command=self._on_vscroll_cmd)
         self._sync_scrollbar()
 
     # ------------------------------------------------------------------ 折行
@@ -392,19 +417,60 @@ class VirtualLogView(tk.Canvas):
             self._top, self._top_seg = self._bottom_position()
         else:
             self._clamp_top()
+        self._invalidate()
+
+    def _schedule(self):
+        """确保有一拍渲染任务在排队（幂等）。
+
+        返回：
+            无返回值。空闲时不再每 30ms 醒一次：只有真的有新数据或需要重绘时才排队，
+            没活时渲染节拍自然停下。
+        """
+        if self._after_id is None:
+            self._after_id = self.after(TICK_MS, self._tick)
+
+    def _invalidate(self):
+        """标记需要重绘并排上一拍任务。
+
+        返回：
+            无返回值。给「改了状态、但不必同帧立刻画」的路径用。
+        """
         self._dirty = True
+        self._schedule()
 
     def _tick(self):
+        """渲染节拍：消化积压 + 必要时重绘，还有活才继续排下一拍。"""
+        self._after_id = None
         try:
             if self._pending:
                 self._consume_pending()
             if self._dirty:
                 self._redraw()
-                self._dirty = False
         finally:
-            self._after_id = self.after(TICK_MS, self._tick)
+            # 业务条件：只有还有积压或还需要重绘时才排下一拍，空闲时停摆。
+            if self._pending or self._dirty:
+                self._schedule()
+
+    def destroy(self):
+        """销毁前取消排队中的渲染任务，避免留下孤儿 after 回调。
+
+        返回：
+            无返回值。
+        """
+        if self._after_id is not None:
+            try:
+                self.after_cancel(self._after_id)
+            except tk.TclError:
+                pass
+            self._after_id = None
+        super().destroy()
 
     def _consume_pending(self):
+        """把缓冲里的行搬进内存，并按等级/搜索词更新可见集合。
+
+        返回：
+            无返回值。滚动条交给随后的 _redraw 统一同步，这里不再重复算一遍。
+        """
         n = min(len(self._pending), MAX_PER_TICK)
         batch = [self._pending.popleft() for _ in range(n)]
         follow_bottom = self._autoscroll
@@ -413,17 +479,25 @@ class VirtualLogView(tk.Canvas):
         self._texts.extend(text for _, text in batch)
         filt = self._level_filter
         filter_term = self._search_lower if self._search_filter else ""
+        term = self._search_lower
         for idx, (level, text) in enumerate(batch, start):
-            if level != "MON" and filt is not None and level not in filt:
+            # 业务条件：MON 是工具自身提示，永远显示、不参与等级与搜索过滤。
+            if level == "MON":
+                self._visible.append(idx)
                 continue
-            if level != "MON" and filter_term and filter_term not in text.lower():
+            if filt is not None and level not in filt:
                 continue
+            # 业务条件：只有确实要按搜索词过滤或统计时才做小写转换，
+            # 普通刷日志（没开搜索）不为此多分配一次字符串。
+            if filter_term or term:
+                lowered = text.lower()
+                if filter_term and filter_term not in lowered:
+                    continue
+                if term and term in lowered:
+                    self._search_matches.append(len(self._visible))
             self._visible.append(idx)
-            if self._search_lower and self._search_lower in text.lower():
-                self._search_matches.append(len(self._visible) - 1)
         if follow_bottom:
             self._top, self._top_seg = self._bottom_position()
-        self._sync_scrollbar()
 
     def _rebuild_visible(self):
         filt = self._level_filter
@@ -535,6 +609,8 @@ class VirtualLogView(tk.Canvas):
 
     def _redraw(self):
         self.delete("all")
+        # 画完立刻清脏标记：原来留给下一拍再画一次，等于每次数据更新都白画两遍。
+        self._dirty = False
         if not self._visible:
             self._sync_scrollbar()
             return
@@ -617,7 +693,6 @@ class VirtualLogView(tk.Canvas):
         new_pos = self._move_position(self._top, self._top_seg, amount)
         bottom = self._bottom_position()
         self._top, self._top_seg = min(new_pos, bottom)
-        self._sync_scrollbar()
         self._dirty = True
         self._redraw()
 
