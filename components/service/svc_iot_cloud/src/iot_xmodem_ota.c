@@ -93,6 +93,14 @@ bool iot_xmodem_ota_is_running(void)
 #define STREAM_NO_REQUEST_MS     30000         /* 下载完成后主机超时未请求则中止 */
 #define STREAM_DL_MAX_RETRY      8             /* 下载失败重试次数 (断点续传) */
 #define STREAM_DL_RETRY_DELAY_MS 1000          /* 重试间隔 */
+/* 等主机请求镜像期间的轮询间隔，单位毫秒。 */
+#define STREAM_WAIT_POLL_MS               200
+/* MD5 摘要 16 字节，转成十六进制含结尾共 33 字节。 */
+#define MD5_DIGEST_BYTES                  16
+#define MD5_HEX_MAX_LEN                   33
+/* CRC32 的初值和最终异或值。 */
+#define CRC32_INIT_VALUE                  0xFFFFFFFFU
+#define CRC32_FINAL_XOR                   0xFFFFFFFFU
 
 typedef struct
 {
@@ -398,183 +406,267 @@ static int stream_recv_cb(void *param, unsigned char *buf, int len, int offset, 
     return 0;
 }
 
-/**
- * @brief 下载流式固件、执行重试校验并负责会话资源清理。
- * @param[in] arg 流式会话上下文。
- * @return 无返回值；任务结束时自删。
- */
-static void stream_download_task(void *arg)
+/* 首次全量下载：重开 MD5 上下文并把 CRC 复位。 */
+static void stream_verify_reset(mcu_stream_ctx_t *c)
 {
-    /* 循环下载，失败时按服务端能力续传或重下。 */
-    mcu_stream_ctx_t *c = (mcu_stream_ctx_t *)arg; /* 下载任务持有的流式会话。 */
-
-    /* 首次全量校验；失败后续传，不支持 Range 时全量重下。 */
-    int ret = -1; /* 最近一次下载或校验结果。 */
-    bool full = true;   /* 本轮是否执行全量下载。 */
-    /* attempt 为当前下载尝试序号，且会话中止后不再重试。 */
-    for (int attempt = 0; attempt <= STREAM_DL_MAX_RETRY && !c->abort; attempt++)
-    {
-        /* 进入重试轮次时，先清除上一轮残留数据。 */
-        if (attempt > 0)
-        {
-            /* 重试前清空残留，以已推送位置作为稳定断点。 */
-            stream_ring_reset(c);
-        }
-        /* 本轮选择全量下载时，从零偏移请求并设置前缀跳过策略。 */
-        if (full)
-        {
-            c->dl_range_start = 0;
-            c->skip = (attempt == 0) ? 0 : (uint32_t)c->delivered;
-            /* 首次全量下载时，重新初始化完整镜像校验状态。 */
-            if (attempt == 0)
-            {
-                /* MD5 上下文已初始化时，更新或释放对应校验资源。 */
-                if (c->md5_init)
-                {
-                    mbedtls_md5_free(&c->md5_ctx);
-                }
-                c->md5_init = false;
-                /* 云端 MD5 长度有效时，启用下载过程 MD5 校验。 */
-                if (strlen(c->params.md5) == 32)
-                {
-                    mbedtls_md5_init(&c->md5_ctx);
-                    mbedtls_md5_starts(&c->md5_ctx);
-                    c->md5_init = true;
-                }
-                c->crc = 0xFFFFFFFF;
-            }
-            /* 非首次全量重下时，停用已无法覆盖完整镜像的校验。 */
-            else
-            {
-                /* 跳过前缀后不再执行全量校验。 */
-                /* MD5 上下文已初始化时，更新或释放对应校验资源。 */
-                if (c->md5_init)
-                {
-                    mbedtls_md5_free(&c->md5_ctx);
-                    c->md5_init = false;
-                }
-            }
-        }
-        /* 本轮选择断点续传时，从已交付位置继续并停用全量校验。 */
-        else
-        {
-            c->dl_range_start = (uint32_t)c->delivered;
-            c->skip = 0;
-            c->md5_init = false;   /* 续传后跳过全量校验 */
-        }
-        joyinside_log_info(TAG, "stream: download attempt %d, offset=%u%s",
-                 attempt, (unsigned)c->dl_range_start,
-                 (full && attempt > 0) ? " (full re-download, skip pushed)" : "");
-
-        ret = http_util_download(c->params.url, c->dl_range_start, stream_recv_cb, c);
-        /* 下载成功或会话已中止时，不再执行后续重试。 */
-        if (ret == 0 || c->abort)
-        {
-            break;
-        }
-        /* 下载器明确报告不支持 Range 时，后续改用全量重下。 */
-        if (ret == HTTP_UTIL_ERR_RANGE_UNSUPPORTED)
-        {
-            c->range_unsupported = true;
-        }
-        full = c->range_unsupported || c->delivered == 0;
-        joyinside_log_warn(TAG, "stream: download failed (attempt %d): %s, retry in %dms",
-                 attempt, full ? "server has no Range support" : "will resume from offset",
-                 STREAM_DL_RETRY_DELAY_MS);
-        vTaskDelay(pdMS_TO_TICKS(STREAM_DL_RETRY_DELAY_MS));
-    }
-
-    /* 下载成功且 MD5 校验已启用时，生成并比对最终摘要。 */
-    if (ret == 0 && c->md5_init)
-    {
-        unsigned char digest[16]; /* 下载内容的二进制 MD5 摘要。 */
-        /* MD5 摘要的十六进制字符串。 */
-        char md5_str[33] =
-        {
-            0
-        };
-        mbedtls_md5_finish(&c->md5_ctx, digest);
-        static const char hex[] = "0123456789abcdef"; /* 摘要转十六进制使用的字符表。 */
-        /* i 为 MD5 摘要字节索引。 */
-        for (int i = 0; i < 16; i++)
-        {
-            md5_str[i * 2]     = hex[(digest[i] >> 4) & 0x0F];
-            md5_str[i * 2 + 1] = hex[digest[i] & 0x0F];
-        }
-        /* 期望 MD5 与实际摘要不一致时，将下载结果改为失败。 */
-        if (strcasecmp(c->params.md5, md5_str) != 0)
-        {
-            joyinside_log_err(TAG, "stream: MD5 mismatch: expect(%s) actual(%s)",
-                              c->params.md5, md5_str);
-            ret = -1;
-        }
-    }
-    /* MD5 上下文已初始化时，更新或释放对应校验资源。 */
+    /* 上一轮留下的 MD5 上下文先释放。 */
     if (c->md5_init)
     {
         mbedtls_md5_free(&c->md5_ctx);
     }
+    c->md5_init = false;
+
+    /* 云端给了 32 位 MD5 才在下载过程中校验完整镜像。 */
+    if (strlen(c->params.md5) == 32)
+    {
+        mbedtls_md5_init(&c->md5_ctx);
+        mbedtls_md5_starts(&c->md5_ctx);
+        c->md5_init = true;
+    }
+    c->crc = CRC32_INIT_VALUE;
+}
+
+/* 非首次全量重下：跳过已推送前缀后覆盖不到完整镜像，停用全量校验。 */
+static void stream_verify_drop(mcu_stream_ctx_t *c)
+{
+    if (c->md5_init)
+    {
+        mbedtls_md5_free(&c->md5_ctx);
+        c->md5_init = false;
+    }
+}
+
+/* 准备本轮下载：定起始偏移和前缀跳过策略，以及对应的校验状态。 */
+static void stream_prepare_attempt(mcu_stream_ctx_t *c, int attempt, bool full)
+{
+    /* 前置条件：本轮走断点续传，从已交付位置接着下，不再做全量校验。 */
+    if (!full)
+    {
+        c->dl_range_start = (uint32_t)c->delivered;
+        c->skip = 0;
+        c->md5_init = false;
+        return;
+    }
+
+    c->dl_range_start = 0;
+    /* 首次全量从零开始；重下时把已经推送过的前缀跳过。 */
+    c->skip = (attempt == 0) ? 0 : (uint32_t)c->delivered;
+
+    if (attempt == 0)
+    {
+        stream_verify_reset(c);
+    }
+    else
+    {
+        stream_verify_drop(c);
+    }
+}
+
+/* 处理一次下载失败：决定下一轮全量重下还是续传，并打一条告警。 */
+static bool stream_retry_full(mcu_stream_ctx_t *c, int ret, int attempt)
+{
+    /* 下载器明确报告不支持 Range 时，后面只能全量重下。 */
+    if (ret == HTTP_UTIL_ERR_RANGE_UNSUPPORTED)
+    {
+        c->range_unsupported = true;
+    }
+    /* full 表示下一轮是否全量重下：服务端不支持 Range 或还没推送过数据时只能全量。 */
+    bool full = c->range_unsupported || c->delivered == 0;
+
+    joyinside_log_warn(TAG, "stream: download failed (attempt %d): %s, retry in %dms", attempt,
+                       full ? "server has no Range support" : "will resume from offset",
+                       STREAM_DL_RETRY_DELAY_MS);
+    return full;
+}
+
+/* 下载成功且校验启用时比对最终 MD5；不一致把结果改成失败，最后释放上下文。 */
+static int stream_download_verify_md5(mcu_stream_ctx_t *c, int ret)
+{
+    /* digest 是下载内容的二进制 MD5 摘要。 */
+    unsigned char digest[MD5_DIGEST_BYTES];
+    /* md5_str 是下载内容的十六进制 MD5 字符串。 */
+    char md5_str[MD5_HEX_MAX_LEN] = { 0 };
+    /* hex 是摘要半字节到小写十六进制字符的映射表。 */
+    static const char hex[] = "0123456789abcdef";
+
+    /* 前置条件：这次没启用 MD5 校验，或下载本身就没成功。 */
+    if (!c->md5_init || ret != 0)
+    {
+        /* 启用了就顺手释放，别把上下文漏掉。 */
+        if (c->md5_init)
+        {
+            mbedtls_md5_free(&c->md5_ctx);
+        }
+        return ret;
+    }
+    mbedtls_md5_finish(&c->md5_ctx, digest);
+
+    /* i 是摘要字节下标，逐字节写成两位十六进制。 */
+    for (int i = 0; i < MD5_DIGEST_BYTES; i++)
+    {
+        md5_str[i * 2] = hex[(digest[i] >> 4) & 0x0F];
+        md5_str[i * 2 + 1] = hex[digest[i] & 0x0F];
+    }
+    /* 前置条件：算出来的摘要和云端给的预期不一致。 */
+    if (strcasecmp(c->params.md5, md5_str) != 0)
+    {
+        joyinside_log_err(TAG, "stream: MD5 mismatch: expect(%s) actual(%s)",
+                          c->params.md5, md5_str);
+        ret = -1;
+    }
+    mbedtls_md5_free(&c->md5_ctx);
+    return ret;
+}
+
+/* 下载镜像：失败按服务端能力续传或全量重下，最多 STREAM_DL_MAX_RETRY 次。 */
+static int stream_download_run(mcu_stream_ctx_t *c)
+{
+    /* ret 是最近一次下载结果，full 表示这一轮是不是全量重下。 */
+    int ret = -1;
+    bool full = true;
+
+    /* attempt 是当前尝试序号；会话被中止后不再重试。 */
+    for (int attempt = 0; attempt <= STREAM_DL_MAX_RETRY && !c->abort; attempt++)
+    {
+        /* 前置条件：不是第一轮，先把上一轮的残留清掉。 */
+        if (attempt > 0)
+        {
+            stream_ring_reset(c);
+        }
+
+        /* 第 1 步：定本轮起始偏移和校验状态。 */
+        stream_prepare_attempt(c, attempt, full);
+
+        joyinside_log_info(TAG, "stream: download attempt %d, offset=%u%s", attempt,
+                           (unsigned)c->dl_range_start,
+                           (full && attempt > 0) ? " (full re-download, skip pushed)" : "");
+
+        /* 第 2 步：真正下载这一段。 */
+        ret = http_util_download(c->params.url, c->dl_range_start, stream_recv_cb, c);
+
+        /* 前置条件：下载成功或会话已被中止，不用再试。 */
+        if (ret == 0 || c->abort)
+        {
+            break;
+        }
+
+        /* 第 3 步：失败就定下一轮全量还是续传，等一会儿再试。 */
+        full = stream_retry_full(c, ret, attempt);
+        vTaskDelay(pdMS_TO_TICKS(STREAM_DL_RETRY_DELAY_MS));
+    }
+
+    /* 收尾：比对最终 MD5。 */
+    return stream_download_verify_md5(c, ret);
+}
+
+/* 把下载结果写进上下文，块源据此判断还能不能继续供数。 */
+static void stream_download_publish(mcu_stream_ctx_t *c, int ret)
+{
     xSemaphoreTake(c->lock, portMAX_DELAY);
     c->download_ok = (ret == 0);
     c->download_done = true;
     xSemaphoreGive(c->lock);
 
     joyinside_log_info(TAG, "stream: download %s (%u bytes, crc32=0x%08X)",
-             c->download_ok ? "done" : "failed", (unsigned)c->params.fireware_size,
-             (unsigned)(c->crc ^ 0xFFFFFFFF));
+                       c->download_ok ? "done" : "failed", (unsigned)c->params.fireware_size,
+                       (unsigned)(c->crc ^ CRC32_FINAL_XOR));
+}
 
-    /* 等待传输启动，失败或超时则终止无人接管的会话。 */
-    TickType_t no_req_deadline = xTaskGetTickCount() + pdMS_TO_TICKS(STREAM_NO_REQUEST_MS); /* 等待主机请求的截止时刻。 */
+/* 下载侧失败的统一收尾：上报、清运行标记、发结束事件，并标记会话中止。 */
+static void stream_abort_download_failed(mcu_stream_ctx_t *c)
+{
+    iot_ota_state_report(NULL, OTA_STATE_FAIL, OTA_STATE_RESULT_DOWNLOAD_FAILED, 0);
+    s_running = false;
+    mcu_ota_end();
+    c->abort = true;
+}
+
+/* 下载失败或主机一直不请求时上报并中止会话；需要中止返回 true。 */
+static bool stream_wait_check_failed(mcu_stream_ctx_t *c, TickType_t no_req_deadline)
+{
+    /* 前置条件：下载已经结束而且失败了，不用再等主机请求。 */
+    if (c->download_done && !c->download_ok)
+    {
+        joyinside_log_err(TAG, "stream: download failed before the host requested");
+        stream_abort_download_failed(c);
+        return true;
+    }
+    /* 前置条件：下载完成了，但主机一直没来请求，过了截止时刻就放弃。 */
+    if (c->download_done && xTaskGetTickCount() > no_req_deadline)
+    {
+        joyinside_log_warn(TAG, "stream: host never requested the image, aborting");
+        stream_abort_download_failed(c);
+        return true;
+    }
+    return false;
+}
+
+/* 等主机来请求镜像；会话被中止或判定失败就返回，交给收尾。 */
+static void stream_wait_host_request(mcu_stream_ctx_t *c)
+{
+    /* no_req_deadline 是等主机请求的截止时刻，最多 STREAM_NO_REQUEST_MS。 */
+    TickType_t no_req_deadline = xTaskGetTickCount() + pdMS_TO_TICKS(STREAM_NO_REQUEST_MS);
+
     for (;;)
     {
-        /* 会话已被请求中止时，停止当前等待或清理流程。 */
+        /* 前置条件：别的路径已经请求清理本会话。 */
         if (c->abort)
         {
-            break;   /* 其他路径已请求清理 */
+            return;
         }
-        /* 主机尚未请求传输时，检查下载失败与无人接管超时。 */
-        if (!c->transfer_started)
+        /* 主机还没请求时，检查下载失败和等待超时。 */
+        if (!c->transfer_started && stream_wait_check_failed(c, no_req_deadline))
         {
-            /* 下载已结束且失败时，立即上报并终止无人接管会话。 */
-            if (c->download_done && !c->download_ok)
-            {
-                joyinside_log_err(TAG, "stream: download failed before the host requested");
-                iot_ota_state_report(NULL, OTA_STATE_FAIL, OTA_STATE_RESULT_DOWNLOAD_FAILED, 0);
-                s_running = false;
-                mcu_ota_end();
-                c->abort = true;
-                break;
-            }
-            /* 下载已完成且等待主机超时后，终止无人请求的会话。 */
-            if (c->download_done && xTaskGetTickCount() > no_req_deadline)
-            {
-                joyinside_log_warn(TAG, "stream: host never requested the image, aborting");
-                iot_ota_state_report(NULL, OTA_STATE_FAIL, OTA_STATE_RESULT_DOWNLOAD_FAILED, 0);
-                s_running = false;
-                mcu_ota_end();
-                c->abort = true;
-                break;
-            }
+            return;
         }
-        vTaskDelay(pdMS_TO_TICKS(200));
+        vTaskDelay(pdMS_TO_TICKS(STREAM_WAIT_POLL_MS));
     }
+}
 
-    /* 下载任务撤销会话并释放其持有的全部资源。 */
+/* 撤销会话发布并释放它持有的全部资源，最后删掉本任务。 */
+static void stream_session_release(mcu_stream_ctx_t *c)
+{
     xSemaphoreTake(s_stream_lock, portMAX_DELAY);
-    /* 全局会话仍指向当前上下文时，安全撤销其发布状态。 */
+
+    /* 全局会话仍指向本上下文时才撤销，避免误清后续会话。 */
     if (s_stream == c)
     {
         s_running = false;
         s_stream = NULL;
     }
     xSemaphoreGive(s_stream_lock);
+
     vSemaphoreDelete(c->lock);
     vSemaphoreDelete(c->space_sem);
     app_mem_free(c->ring);
     app_mem_free(c);
     joyinside_log_info(TAG, "stream: session cleaned up");
-    /* 普通堆栈任务使用 vTaskDelete 自删。 */
     vTaskDelete(NULL);
+}
+
+/**
+ * @brief 下载流式固件、执行校验并负责会话资源清理。
+ * @param[in] arg 流式会话上下文。
+ * @return 无返回值；任务结束时自删。
+ */
+static void stream_download_task(void *arg)
+{
+    /* c 是下载任务持有、退出时释放的流式会话。 */
+    mcu_stream_ctx_t *c = (mcu_stream_ctx_t *)arg;
+    /* ret 是最终下载结果，0 表示成功。 */
+    int ret = -1;
+
+    /* 第 1 步：下载镜像并做最终 MD5 校验。 */
+    ret = stream_download_run(c);
+
+    /* 第 2 步：把结果写进上下文，块源据此决定还能不能供数。 */
+    stream_download_publish(c, ret);
+
+    /* 第 3 步：等主机请求镜像；下载失败或一直不来就上报并中止。 */
+    stream_wait_host_request(c);
+
+    /* 收尾：撤销会话、释放资源、删除本任务。 */
+    stream_session_release(c);
 }
 
 /* ── 本机向主机通知 MCU 固件可用（WRITE_OTA_START） ─────────────────────── */
@@ -787,7 +879,7 @@ int iot_xmodem_ota_stream_start(void *user_data)
         return -1;
     }
     memcpy(&c->params, param, sizeof(c->params));
-    c->crc = 0xFFFFFFFF;
+    c->crc = CRC32_INIT_VALUE;
     /* 参数中的 MD5 长度有效时，初始化完整镜像校验。 */
     if (strlen(param->md5) == 32)
     {
