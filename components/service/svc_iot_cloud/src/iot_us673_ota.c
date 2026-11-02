@@ -74,36 +74,36 @@ static const char *TAG = "iot_us673_ota";
 /* OTA 响应消息，保存命令、载荷长度及最多 8 字节载荷。 */
 typedef struct
 {
-    uint16_t cmd;                      /* 响应命令字。 */
-    uint16_t len;                      /* data 中的有效字节数。 */
-    uint8_t  data[8];                  /* 响应载荷，最多容纳序号等短数据。 */
+    uint16_t cmd;                         /* 响应命令字。 */
+    uint16_t len;                         /* data 中的有效字节数。 */
+    uint8_t  data[8];                     /* 响应载荷，最多容纳序号等短数据。 */
 } ota_resp_msg_t;
 
 /* 一轮分包传输的进度状态：总包数、当前包序号、当前包有效长度、上次进度、起始时间。 */
 typedef struct
 {
-    uint32_t total_pkts;               /* 固件总包数。 */
-    uint32_t seq;                      /* 当前发送包序号。 */
-    int      cur_len;                  /* 当前包的有效固件字节数。 */
-    int      last_pct;                 /* 上次已报告的进度百分比。 */
-    int64_t  t_start_us;               /* 数据传输起始时间，单位微秒。 */
+    uint32_t total_pkts;                  /* 固件总包数。 */
+    uint32_t seq;                         /* 当前发送包序号。 */
+    int      cur_len;                     /* 当前包的有效固件字节数。 */
+    int      last_pct;                    /* 上次已报告的进度百分比。 */
+    int64_t  t_start_us;                  /* 数据传输起始时间，单位微秒。 */
 } ota_tx_t;
 
 /* 单个数据包这一轮发送的处理结论。 */
 typedef enum
 {
-    OTA_PKT_RESULT_ACKED,              /* 对端确认收到。 */
-    OTA_PKT_RESULT_RETRY,              /* 超时、校验错或非预期应答，需要重发。 */
-    OTA_PKT_RESULT_FATAL,              /* 对端明确报告失败，本轮作废。 */
+    OTA_PKT_RESULT_ACKED,                 /* 对端确认收到。 */
+    OTA_PKT_RESULT_RETRY,                 /* 超时、校验错或非预期应答，需要重发。 */
+    OTA_PKT_RESULT_FATAL,                 /* 对端明确报告失败，本轮作废。 */
 } ota_pkt_result_t;
 
 /* US673 OTA 的共享运行状态。 */
 static struct
 {
-    bool                     running;  /* OTA 任务是否正在运行。 */
-    uint32_t                 mcu_size; /* 待传输固件的字节数。 */
-    const esp_partition_t   *mcu_part; /* 待传输固件所在分区。 */
-    int                      result;   /* 0 表示成功，-1 表示失败。 */
+    bool                     running;     /* OTA 任务是否正在运行。 */
+    uint32_t                 mcu_size;    /* 待传输固件的字节数。 */
+    const esp_partition_t   *mcu_part;    /* 待传输固件所在分区。 */
+    int                      result;      /* 0 表示成功，-1 表示失败。 */
 } s_ota;
 
 /* RX 处理器与 OTA 任务之间的响应队列。 */

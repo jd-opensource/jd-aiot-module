@@ -16,15 +16,15 @@
 static const char *TAG = "us673_factory";
 
 /* 等播放 actor 完成一次工厂控制的上限，单位毫秒。 */
-#define FACTORY_CTRL_TIMEOUT_MS  7000
+#define FACTORY_CTRL_TIMEOUT_MS      7000
 /* 退出产测断电后等 US673 稳定下来的时间，单位毫秒。 */
-#define FACTORY_REBOOT_SETTLE_MS 300
+#define FACTORY_REBOOT_SETTLE_MS     300
 /* 产测音频采样率，单位 Hz。 */
-#define FACTORY_PCM_RATE_HZ      16000
+#define FACTORY_PCM_RATE_HZ          16000
 /* CIAS 编解码配置载荷长度：类型、采样率各 4 字节，其余保留。 */
-#define FACTORY_CODEC_CFG_LEN    12
+#define FACTORY_CODEC_CFG_LEN        12
 /* 1 kHz 查找表的采样点数。 */
-#define FACTORY_SINE_POINTS      16
+#define FACTORY_SINE_POINTS          16
 
 /* 工厂音频模块的私有运行状态。 */
 static struct

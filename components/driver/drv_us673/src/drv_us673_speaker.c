@@ -13,9 +13,9 @@
 #include "joyinside_log.h"
 
 /* 扬声器静音命令等应答的上限，单位毫秒。 */
-#define SPEAKER_MUTE_TIMEOUT_MS 500
+#define SPEAKER_MUTE_TIMEOUT_MS   500
 /* 0x0119 的查询操作值；0 和 1 分别留给解除静音与静音。 */
-#define SPEAKER_MUTE_QUERY      2
+#define SPEAKER_MUTE_QUERY        2
 
 /* 日志标签。 */
 static const char *TAG = "us673_speaker";

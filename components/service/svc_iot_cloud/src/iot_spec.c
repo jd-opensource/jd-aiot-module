@@ -31,14 +31,14 @@
 static const char *TAG = "iot_spec";
 
 /* 每个属性应答字节携带的 MCU 协议结果码。 */
-#define UART_PROTOCOL_SUCCESS               0
-#define UART_PROTOCOL_WAIT_EXECUTE          1
-#define UART_PROTOCOL_ERR_UNDEFINED         (-1)
-#define UART_PROTOCOL_ERR_INTERNAL          (-2)
-#define UART_PROTOCOL_ERR_INVALID_ACCESSKEY (-3)
-#define UART_PROTOCOL_ERR_DEVICE_NOT_FOUND  (-4)
-#define UART_PROTOCOL_ERR_UNSUPPORTED_REQ   (-5)
-#define UART_PROTOCOL_ERR_TIMEOUT           (-6)
+#define UART_PROTOCOL_SUCCESS                0
+#define UART_PROTOCOL_WAIT_EXECUTE           1
+#define UART_PROTOCOL_ERR_UNDEFINED          (-1)
+#define UART_PROTOCOL_ERR_INTERNAL           (-2)
+#define UART_PROTOCOL_ERR_INVALID_ACCESSKEY  (-3)
+#define UART_PROTOCOL_ERR_DEVICE_NOT_FOUND   (-4)
+#define UART_PROTOCOL_ERR_UNSUPPORTED_REQ    (-5)
+#define UART_PROTOCOL_ERR_TIMEOUT            (-6)
 
 /* 线协议数值格式标记。 */
 enum
@@ -58,20 +58,20 @@ enum
     UART_XIOT_FORMAT_COMBINATION,
 };
 
-#define SPEC_PAYLOAD_MAX                    512
-#define SPEC_PROP_READ_TIMEOUT              1000
-#define SPEC_PROP_WRITE_TIMEOUT             1000
-#define SPEC_INVOKE_ACTION_TIMEOUT          1000
+#define SPEC_PAYLOAD_MAX                     512
+#define SPEC_PROP_READ_TIMEOUT               1000
+#define SPEC_PROP_WRITE_TIMEOUT              1000
+#define SPEC_INVOKE_ACTION_TIMEOUT           1000
 
-#define SPEC_NOTIFY_FIRST_SEC               10
-#define SPEC_NOTIFY_RETRY_SEC               (5 * 60)
-#define SPEC_NOTIFY_OK_SEC                  (3 * 60 * 60)
+#define SPEC_NOTIFY_FIRST_SEC                10
+#define SPEC_NOTIFY_RETRY_SEC                (5 * 60)
+#define SPEC_NOTIFY_OK_SEC                   (3 * 60 * 60)
 
 /* 大端序打包与解包辅助宏。 */
-#define READ_U16_BE(p)                      ((uint16_t)((p)[0] << 8 | (p)[1]))
-#define READ_U32_BE(p)                      ((uint32_t)((p)[0] << 24 | (p)[1] << 16 | (p)[2] << 8 | (p)[3]))
-#define READ_I16_BE(p)                      ((int16_t)READ_U16_BE(p))
-#define READ_I32_BE(p)                      ((int32_t)READ_U32_BE(p))
+#define READ_U16_BE(p)                       ((uint16_t)((p)[0] << 8 | (p)[1]))
+#define READ_U32_BE(p)                       ((uint32_t)((p)[0] << 24 | (p)[1] << 16 | (p)[2] << 8 | (p)[3]))
+#define READ_I16_BE(p)                       ((int16_t)READ_U16_BE(p))
+#define READ_I32_BE(p)                       ((int32_t)READ_U32_BE(p))
 #define PAYLOAD_SET_UINT16(buf, off, val)              \
     do {                                               \
         (buf)[(off)++] = (uint8_t)(((val) >> 8) & 0xFF); \
@@ -84,11 +84,11 @@ enum
         (buf)[(off)++] = (uint8_t)(((val) >> 8) & 0xFF);  \
         (buf)[(off)++] = (uint8_t)((val) & 0xFF);        \
     } while (0)
-#define PAYLOAD_SET_I16(buf,                off, val) PAYLOAD_SET_UINT16(buf, off, (uint16_t)(val))
-#define PAYLOAD_SET_I32(buf,                off, val) PAYLOAD_SET_UINT32(buf, off, (uint32_t)(val))
+#define PAYLOAD_SET_I16(buf,                 off, val) PAYLOAD_SET_UINT16(buf, off, (uint16_t)(val))
+#define PAYLOAD_SET_I32(buf,                 off, val) PAYLOAD_SET_UINT32(buf, off, (uint32_t)(val))
 
-#define SPEC_RESULT_PROP                    0
-#define SPEC_RESULT_ACTION                  1
+#define SPEC_RESULT_PROP                     0
+#define SPEC_RESULT_ACTION                   1
 
 typedef struct
 {

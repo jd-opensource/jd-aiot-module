@@ -22,7 +22,7 @@
 #include "app_task.h"
 #include "app_task_prio.h"
 
-#include "esp_heap_caps.h" /* 外部内存任务栈使用 MALLOC_CAP_SPIRAM */
+#include "esp_heap_caps.h"     /* 外部内存任务栈使用 MALLOC_CAP_SPIRAM */
 
 #include "ai_ws_client.h"
 #include "ai_session.h"

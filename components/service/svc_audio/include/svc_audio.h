@@ -17,16 +17,16 @@ extern "C"
 #endif
 
 /* 音量曲线参数最多 11 个，对应自定义曲线在音量 1、10...100 处的采样点。 */
-#define SVC_AUDIO_VOLUME_CURVE_PARAM_MAX    11
+#define SVC_AUDIO_VOLUME_CURVE_PARAM_MAX              11
 
 /* 音量曲线类型取值，与 0x0204 协议中的 Speaker 输出曲线类型一致。 */
-#define SVC_AUDIO_VOLUME_CURVE_TYPE_DEFAULT 0 /* 使用 US673 默认音量表 */
-#define SVC_AUDIO_VOLUME_CURVE_TYPE_LOG     1 /* 对数曲线 */
-#define SVC_AUDIO_VOLUME_CURVE_TYPE_CUSTOM  2 /* 自定义 11 点曲线 */
+#define SVC_AUDIO_VOLUME_CURVE_TYPE_DEFAULT           0 /* 使用 US673 默认音量表 */
+#define SVC_AUDIO_VOLUME_CURVE_TYPE_LOG               1 /* 对数曲线 */
+#define SVC_AUDIO_VOLUME_CURVE_TYPE_CUSTOM            2 /* 自定义 11 点曲线 */
 
 /* 灵敏度偏移允许范围，单位 0.1，-100～100 即 -10.0～+10.0，与 US673 原厂灵敏度调节范围一致。 */
-#define SVC_AUDIO_KWS_SENSITIVITY_MIN       (-100)
-#define SVC_AUDIO_KWS_SENSITIVITY_MAX       (100)
+#define SVC_AUDIO_KWS_SENSITIVITY_MIN                 (-100)
+#define SVC_AUDIO_KWS_SENSITIVITY_MAX                 (100)
 
 /**
  * @brief 扬声器音量曲线：type 决定 params 的含义和有效个数。

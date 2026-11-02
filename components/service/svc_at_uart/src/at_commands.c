@@ -80,24 +80,24 @@ static const char *TAG = "at_cmd";
 /* 0x8006 解析出的语音参数。 */
 typedef struct
 {
-    float mic;           /* 麦克风增益 */
-    float aec;           /* 回声消除增益 */
-    uint8_t rms_type;    /* 近场唤醒 RMS 参数类型 */
-    int32_t rms_p1;      /* RMS 参数 1 */
-    int32_t rms_p2;      /* RMS 参数 2 */
-    int32_t rms_p3;      /* RMS 参数 3 */
+    float mic;                         /* 麦克风增益 */
+    float aec;                         /* 回声消除增益 */
+    uint8_t rms_type;                  /* 近场唤醒 RMS 参数类型 */
+    int32_t rms_p1;                    /* RMS 参数 1 */
+    int32_t rms_p2;                    /* RMS 参数 2 */
+    int32_t rms_p3;                    /* RMS 参数 3 */
 } voice_param_t;
 
 /* 0x8002 解析出的身份字段；三个字符串由调用方提供的临时缓冲区保存。 */
 typedef struct
 {
-    uint32_t pid;        /* 设备 PID */
-    uint32_t appid;      /* Joyinside AppID */
-    uint8_t akid_len;    /* 授权标识字节数 */
-    uint8_t aksec_len;   /* 授权密钥字节数 */
-    uint8_t vendor_len;  /* 厂商标识字节数 */
-    uint8_t feature_ver; /* 功能版本号 */
-    uint16_t model_id;   /* 设备型号标识 */
+    uint32_t pid;                      /* 设备 PID */
+    uint32_t appid;                    /* Joyinside AppID */
+    uint8_t akid_len;                  /* 授权标识字节数 */
+    uint8_t aksec_len;                 /* 授权密钥字节数 */
+    uint8_t vendor_len;                /* 厂商标识字节数 */
+    uint8_t feature_ver;               /* 功能版本号 */
+    uint16_t model_id;                 /* 设备型号标识 */
 } identity_req_t;
 
 /** 物模型异步消息接收回调。 */

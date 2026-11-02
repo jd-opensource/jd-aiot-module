@@ -16,13 +16,13 @@
 
 static const char *TAG = "at_factory";   /* 当前模块的日志标签。 */
 
-#define FACTORY_STATUS_OK        0x00
-#define FACTORY_STATUS_FAIL      0x01
+#define FACTORY_STATUS_OK                0x00
+#define FACTORY_STATUS_FAIL              0x01
 
-#define FACTORY_SSID_MAX         31
-#define FACTORY_PASSWORD_MAX     63
-#define AUDIO_TEST_WIFI_SSID     "test1"      /* 声学测试固定连接的热点名称。 */
-#define AUDIO_TEST_WIFI_PASSWORD "test123456" /* 声学测试固定连接的热点密码。 */
+#define FACTORY_SSID_MAX                 31
+#define FACTORY_PASSWORD_MAX             63
+#define AUDIO_TEST_WIFI_SSID             "test1"      /* 声学测试固定连接的热点名称。 */
+#define AUDIO_TEST_WIFI_PASSWORD         "test123456" /* 声学测试固定连接的热点密码。 */
 
 /* 0x0F04 返回值；状态直接从 wifi_manager 单一状态源映射。 */
 typedef enum

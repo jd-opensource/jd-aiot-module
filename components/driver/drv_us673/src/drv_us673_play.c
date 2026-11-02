@@ -68,21 +68,21 @@
 #include "app_task_prio.h"
 
 /* 播放队列深度、数据来源标志、各类等待时限和声学测试参数。 */
-#define PLAY_MSG_QUEUE_LEN         16      /* 播放引擎队列最多缓存的消息数 */
-#define PLAY_FEED_BOOK             0x01    /* PM_FEED 数据来自有声书 */
-#define PLAY_FEED_FACTORY          0x02    /* PM_FEED 数据来自产测回环 */
-#define PLAY_FEED_TEST             0x04    /* PM_FEED 数据来自声学测试 WAV */
-#define PLAY_START_TRACE_US        3000000 /* 书流起播后的取数链跟踪窗口，单位微秒 */
-#define PLAY_RETRY_DELAY_US        200000  /* 发送拥塞后重发 GET 的延时，单位微秒 */
-#define PLAY_ENGINE_IDLE_MS        20      /* 播放任务等消息的最长间隔，空闲时推进提示音超时 */
-#define PLAY_POST_WAIT_MS          20      /* 书流与产测消息进播放队列的最长等待 */
-#define PLAY_CTRL_POST_WAIT_MS     100     /* 同步控制进播放队列的最长等待 */
-#define PLAY_TEST_FEED_WAIT_MS     100     /* 声学测试数据进播放队列的最长等待 */
-#define PLAY_CTRL_CIAS_WAIT_MS     100     /* 控制帧进 CIAS TX 队列的最长等待 */
-#define PLAY_TEST_START_TIMEOUT_MS 1500    /* 声学测试起播的同步等待上限 */
-#define PLAY_TEST_DONE_POLL_MS     20      /* 等待声学测试播放结束的轮询间隔 */
-#define PLAY_DEC_CFG_LEN           12      /* PCM 解码配置帧长度，单位字节 */
-#define PLAY_TEST_PCM_RATE_HZ      16000   /* 声学测试 PCM 采样率，单位赫兹 */
+#define PLAY_MSG_QUEUE_LEN             16      /* 播放引擎队列最多缓存的消息数 */
+#define PLAY_FEED_BOOK                 0x01    /* PM_FEED 数据来自有声书 */
+#define PLAY_FEED_FACTORY              0x02    /* PM_FEED 数据来自产测回环 */
+#define PLAY_FEED_TEST                 0x04    /* PM_FEED 数据来自声学测试 WAV */
+#define PLAY_START_TRACE_US            3000000 /* 书流起播后的取数链跟踪窗口，单位微秒 */
+#define PLAY_RETRY_DELAY_US            200000  /* 发送拥塞后重发 GET 的延时，单位微秒 */
+#define PLAY_ENGINE_IDLE_MS            20      /* 播放任务等消息的最长间隔，空闲时推进提示音超时 */
+#define PLAY_POST_WAIT_MS              20      /* 书流与产测消息进播放队列的最长等待 */
+#define PLAY_CTRL_POST_WAIT_MS         100     /* 同步控制进播放队列的最长等待 */
+#define PLAY_TEST_FEED_WAIT_MS         100     /* 声学测试数据进播放队列的最长等待 */
+#define PLAY_CTRL_CIAS_WAIT_MS         100     /* 控制帧进 CIAS TX 队列的最长等待 */
+#define PLAY_TEST_START_TIMEOUT_MS     1500    /* 声学测试起播的同步等待上限 */
+#define PLAY_TEST_DONE_POLL_MS         20      /* 等待声学测试播放结束的轮询间隔 */
+#define PLAY_DEC_CFG_LEN               12      /* PCM 解码配置帧长度，单位字节 */
+#define PLAY_TEST_PCM_RATE_HZ          16000   /* 声学测试 PCM 采样率，单位赫兹 */
 
 /* 播放来源；只有 play_engine 任务会改。 */
 typedef enum

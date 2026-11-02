@@ -48,10 +48,10 @@ static const struct
     { APP_EVT_AI_CLOUD_CONNECTED,  on_cloud_connected }, /* 云端连上 → 退出本地模式 */
 };
 
-#define OFFLINE_KEYWORD_MAX_LEN   48
-#define OFFLINE_ACTION_TIMEOUT_MS (10 * 1000)
-#define OFFLINE_WORK_STACK_SIZE   4096
-#define OFFLINE_WORK_TASK_PRIO    2
+#define OFFLINE_KEYWORD_MAX_LEN                          48
+#define OFFLINE_ACTION_TIMEOUT_MS                        (10 * 1000)
+#define OFFLINE_WORK_STACK_SIZE                          4096
+#define OFFLINE_WORK_TASK_PRIO                           2
 
 /* 日志模块标签。 */
 static const char *TAG = "ai_offline_kw";

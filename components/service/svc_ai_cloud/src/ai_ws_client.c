@@ -57,9 +57,9 @@ static volatile bool s_active;
 /* 签名 WebSocket URI 所需的设备凭据。 */
 typedef struct
 {
-    char ak_id[AI_WS_ID_LEN];     /* 访问密钥标识 */
-    char ak_secret[AI_WS_ID_LEN]; /* 访问密钥 */
-    char botid[AI_WS_ID_LEN];     /* 机器人标识 */
+    char ak_id[AI_WS_ID_LEN];      /* 访问密钥标识 */
+    char ak_secret[AI_WS_ID_LEN];  /* 访问密钥 */
+    char botid[AI_WS_ID_LEN];      /* 机器人标识 */
 } ws_credential_t;
 
 /* 收到云端事件时按事件类型分发。 */

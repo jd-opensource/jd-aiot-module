@@ -85,9 +85,9 @@ static const app_task_spec_t k_connect_task_spec =
 };
 
 /* 语音闹钟等待云连接的最长时间。 */
-#define AI_SPEAK_CONNECT_TIMEOUT_MS 10000
+#define AI_SPEAK_CONNECT_TIMEOUT_MS                        10000
 /* 语音闹钟轮询云连接状态的间隔。 */
-#define AI_SPEAK_CONNECT_POLL_MS    100
+#define AI_SPEAK_CONNECT_POLL_MS                           100
 
 /* 日志模块标签，用于标识 AI 云服务输出。 */
 static const char *TAG = "ai_cloud";

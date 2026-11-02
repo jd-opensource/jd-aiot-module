@@ -20,7 +20,7 @@ extern "C"
 {
 #endif
 
-#define AT_UART_PAYLOAD_MAX 500 /*!< 每帧允许携带的最大负载字节数 */
+#define AT_UART_PAYLOAD_MAX          500 /*!< 每帧允许携带的最大负载字节数 */
 
     /**
      * @brief 等待命令响应时调用的回调。

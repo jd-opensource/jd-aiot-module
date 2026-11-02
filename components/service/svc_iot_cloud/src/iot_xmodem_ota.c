@@ -17,16 +17,16 @@
 #include "svc_dev_info.h"
 #include "at_uart_service.h"
 #include "drv_at_uart.h"
-#include "xmodem.h"          /* joyinside_calculate_file_crc32 声明 */
-#include "xmodem_transmitter.h" /* 流式块源返回状态 */
-#include "http_util.h"       /* 流式下载 */
+#include "xmodem.h"                    /* joyinside_calculate_file_crc32 声明 */
+#include "xmodem_transmitter.h"        /* 流式块源返回状态 */
+#include "http_util.h"                 /* 流式下载 */
 #include "mbedtls/md5.h"
 #include "at_cmd_ids.h"
 
 #include "iot_service.h"
-#include "iot_ota.h"         /* xiot_ota_param_t、iot_ota_state_report、OTA_STATE_* */
-#include "iot_spec.h"        /* iot_spec_arm_notify_all 声明 */
-#include "joyinside_ota.h"         /* OTA_STATE_* 状态码 */
+#include "iot_ota.h"                   /* xiot_ota_param_t、iot_ota_state_report、OTA_STATE_* */
+#include "iot_spec.h"                  /* iot_spec_arm_notify_all 声明 */
+#include "joyinside_ota.h"             /* OTA_STATE_* 状态码 */
 
 /* ======================= iot_xmodem_ota 框架卡 ======================
  * 职责：经 AT UART 的 XMODEM 把外部主机 MCU 固件送出去——小固件先落 /mcu 再发，

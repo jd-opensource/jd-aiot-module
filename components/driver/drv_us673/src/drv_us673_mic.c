@@ -18,7 +18,7 @@
 static const char *TAG = "us673_mic";
 
 /* 停止采集命令入队的最长等待时间，单位毫秒。 */
-#define MIC_STOP_WAIT_MS 50
+#define MIC_STOP_WAIT_MS          50
 
 /* 普通麦克风上行模块保存的唤醒能量测量值。 */
 static struct

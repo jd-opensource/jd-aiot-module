@@ -23,26 +23,26 @@
 /* 日志模块标签。 */
 static const char *TAG = "pw_udp";
 
-#define PROX_UDP_TTL              (1)
+#define PROX_UDP_TTL                (1)
 
-#define DEV_TYPE_S3_SCORE         (20)
-#define DEV_TYPE_P2_SCORE         (30)
-#define DEV_TYPE_P5_SCORE         (40)
+#define DEV_TYPE_S3_SCORE           (20)
+#define DEV_TYPE_P2_SCORE           (30)
+#define DEV_TYPE_P5_SCORE           (40)
 
-#define NET_AVAI_SCORE            (40)
+#define NET_AVAI_SCORE              (40)
 
-#define NGE_MSG_ID                (0x10)
+#define NGE_MSG_ID                  (0x10)
 
-#define DET_TIME_SUB_MS           (0)
+#define DET_TIME_SUB_MS             (0)
 
-#define DEV_DEL_TIME_OUT_LONG_MS  (3000)
-#define DEV_DEL_TIME_OUT_SHORT_MS (2000)
+#define DEV_DEL_TIME_OUT_LONG_MS    (3000)
+#define DEV_DEL_TIME_OUT_SHORT_MS   (2000)
 
-#define UDP_RX_BUF_SIZE           (32)
+#define UDP_RX_BUF_SIZE             (32)
 /* UDP 接收任务的栈大小（字节）、优先级和绑定的核。 */
-#define UDP_TASK_STACK_BYTES      (4 * 1024)
-#define UDP_TASK_PRIO             1
-#define UDP_TASK_CORE             1
+#define UDP_TASK_STACK_BYTES        (4 * 1024)
+#define UDP_TASK_PRIO               1
+#define UDP_TASK_CORE               1
 
 
 /* UDP 近场唤醒服务运行参数。 */

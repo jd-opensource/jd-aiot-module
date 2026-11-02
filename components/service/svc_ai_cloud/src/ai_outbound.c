@@ -27,12 +27,12 @@
 /* 出站模块日志标签。 */
 static const char *TAG = "ai_outbound";
 
-#define AI_OUTBOUND_JSON_MAX       (4 * 1024)
-#define AI_OUTBOUND_MID_LEN        32 /* 16 个随机字节对应的十六进制字符数。 */
+#define AI_OUTBOUND_JSON_MAX             (4 * 1024)
+#define AI_OUTBOUND_MID_LEN              32 /* 16 个随机字节对应的十六进制字符数。 */
 /* 文本播报文本的最大字节数，超过直接拒绝。 */
-#define AI_OUTBOUND_TTS_TEXT_MAX   4096
+#define AI_OUTBOUND_TTS_TEXT_MAX         4096
 /* 文本播报报文中除文本外的固定部分预留字节数。 */
-#define AI_OUTBOUND_TTS_JSON_EXTRA 256
+#define AI_OUTBOUND_TTS_JSON_EXTRA       256
 
 /* 当前会话 MID，供配置更新、控制和保活消息使用。 */
 static char s_mid[AI_OUTBOUND_MID_LEN + 1];

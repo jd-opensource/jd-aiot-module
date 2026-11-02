@@ -23,13 +23,13 @@
  * =================================================================== */
 
 /* 上报成功事件时携带的固件版本最长字节数。 */
-#define IOT_OTA_FIRM_VER_MAX  40
+#define IOT_OTA_FIRM_VER_MAX                    40
 /* 事件上报的固定属性个数：设备 DID + 一条状态相关值。 */
-#define OTA_REPORT_ARG_COUNT  2
+#define OTA_REPORT_ARG_COUNT                    2
 /* 包标识缓冲区长度，够放下 xcp_client 生成的标识。 */
-#define OTA_PACKET_ID_MAX_LEN 21
+#define OTA_PACKET_ID_MAX_LEN                   21
 /* 设备标识缓冲区长度，够放下 xcp_client 要求的 DID 字符串。 */
-#define OTA_DID_MAX_LEN       64
+#define OTA_DID_MAX_LEN                         64
 
 /* 保存待上报的固件版本；成功事件用它告诉云端升到了哪个版本。 */
 static char s_firm_ver[IOT_OTA_FIRM_VER_MAX];

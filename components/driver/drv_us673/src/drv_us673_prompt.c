@@ -27,32 +27,32 @@
 static const char *TAG = "us673_prompt";
 
 /* 提示音文件所在的挂载点。 */
-#define PROMPT_MOUNT_BASE        "/v/"
+#define PROMPT_MOUNT_BASE                           "/v/"
 /* 提示音数据缓冲区大小。 */
-#define PROMPT_BUF_SIZE          (32 * 1024)
+#define PROMPT_BUF_SIZE                             (32 * 1024)
 /* 提示音完整路径的最大长度。 */
-#define PROMPT_PATH_MAX          96
+#define PROMPT_PATH_MAX                             96
 /* 忙时最多排队的提示音个数。 */
-#define PROMPT_DEFERRED_MAX      4
+#define PROMPT_DEFERRED_MAX                         4
 /* 等旧播放停止确认的上限，单位毫秒。 */
-#define PROMPT_STOP_WAIT_MS      1200
+#define PROMPT_STOP_WAIT_MS                         1200
 /* 等首个 GET 的上限，单位毫秒。 */
-#define PROMPT_START_GET_WAIT_MS 1200
+#define PROMPT_START_GET_WAIT_MS                    1200
 /* 等 0x020D 排空确认的上限，单位毫秒。 */
-#define PROMPT_DRAIN_WAIT_MS     10000
+#define PROMPT_DRAIN_WAIT_MS                        10000
 /* 等 GET 超时后重发播放启动命令的次数上限。 */
-#define PROMPT_START_RETRY       3
+#define PROMPT_START_RETRY                          3
 /* 首个帧头前补的静音帧个数。 */
-#define PROMPT_SILENCE_FRAMES    3
+#define PROMPT_SILENCE_FRAMES                       3
 /* MP3 帧头字节数。 */
-#define MP3_FRAME_HEADER_LEN     4
+#define MP3_FRAME_HEADER_LEN                        4
 /* MPEG 版本编码值。 */
-#define MPEG_VERSION_1           3
-#define MPEG_VERSION_2           2
-#define MPEG_LAYER_3             1
+#define MPEG_VERSION_1                              3
+#define MPEG_VERSION_2                              2
+#define MPEG_LAYER_3                                1
 /* 单帧字节数 = 系数 * 码率 / 采样率 + 填充位，系数按 MPEG 版本取值。 */
-#define MP3_FRAME_COEF_V1        144
-#define MP3_FRAME_COEF_V2        72
+#define MP3_FRAME_COEF_V1                           144
+#define MP3_FRAME_COEF_V2                           72
 
 /* 提示音当前处在哪一阶段。 */
 typedef enum

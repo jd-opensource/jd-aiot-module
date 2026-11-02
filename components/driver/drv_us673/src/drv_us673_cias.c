@@ -19,7 +19,8 @@
 #include <stdarg.h>
 
 #include "joyinside_log.h"
-#include "esp_log.h" /* 桥接期间要关掉 ESP-IDF 日志，避免日志字节混进 CIAS 数据流 */
+/* 桥接期间要关掉 ESP-IDF 日志，避免日志字节混进 CIAS 数据流 */
+#include "esp_log.h"
 #include "esp_system.h"
 #include "esp_heap_caps.h"
 #include "driver/uart.h"
@@ -31,21 +32,21 @@
 static const char *TAG = "us673_cias";
 
 /* 启动版本查询的重试间隔，单位毫秒。 */
-#define CIAS_STARTUP_QUERY_INTERVAL_MS 250
+#define CIAS_STARTUP_QUERY_INTERVAL_MS           250
 /* 启动版本查询最多重试多少次，乘上间隔就是最长等待 5 秒。 */
-#define CIAS_STARTUP_QUERY_COUNT       20
+#define CIAS_STARTUP_QUERY_COUNT                 20
 /* 帧魔数的字节数。 */
-#define CIAS_MAGIC_LEN                 4
+#define CIAS_MAGIC_LEN                           4
 /* 帧头协议版本号。 */
-#define CIAS_HEAD_VERSION              0x01
+#define CIAS_HEAD_VERSION                        0x01
 /* 发送任务取帧的轮询间隔，单位毫秒。 */
-#define CIAS_TX_POLL_MS                50
+#define CIAS_TX_POLL_MS                          50
 /* 接收任务读串口的轮询间隔，单位毫秒。 */
-#define CIAS_RX_POLL_MS                10
+#define CIAS_RX_POLL_MS                          10
 /* 等待解析器复位时每次让出 CPU 的时间，单位毫秒。 */
-#define CIAS_PARSER_RESET_POLL_MS      1
+#define CIAS_PARSER_RESET_POLL_MS                1
 /* 一帧日志最多打印多少字节负载，再多就截断。 */
-#define CIAS_LOG_MAX_BYTES             32
+#define CIAS_LOG_MAX_BYTES                       32
 
 /* US673 本轮上电握手的状态。 */
 typedef enum

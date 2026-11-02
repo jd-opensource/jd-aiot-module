@@ -39,21 +39,21 @@
  * ========================================================================= */
 
 /* 定时器触发时通过 AT 控制面通知主机。 */
-#define IOT_TIMER_SWITCH_CMD     0x0109
+#define IOT_TIMER_SWITCH_CMD          0x0109
 
 /* 槽位表容量：24 个普通定时器槽位 + 1 个倒计时槽位。 */
-#define IOT_TIMER_MAX            (XIOT_PIID_TIMER_MAX - XIOT_PIID_TIMER_1 + 1)
-#define IOT_TIMER_COUNTDOWN_SLOT (IOT_TIMER_MAX - 1)
+#define IOT_TIMER_MAX                 (XIOT_PIID_TIMER_MAX - XIOT_PIID_TIMER_1 + 1)
+#define IOT_TIMER_COUNTDOWN_SLOT      (IOT_TIMER_MAX - 1)
 
 /* 设备标识和云端消息包标识的缓冲区长度，单位字节。 */
-#define IOT_DID_MAX              64
-#define IOT_PACKET_ID_MAX        21
+#define IOT_DID_MAX                   64
+#define IOT_PACKET_ID_MAX             21
 
 /* 有定时器待触发时定期复查墙上时间，用来感知系统时间被校准；无定时器时无限阻塞。 */
-#define IOT_TIMER_RECHECK_MS     2000
+#define IOT_TIMER_RECHECK_MS          2000
 
 /* 一秒的毫秒数，用于把秒差换成等待毫秒。 */
-#define IOT_MS_PER_SEC           1000U
+#define IOT_MS_PER_SEC                1000U
 
 typedef struct
 {

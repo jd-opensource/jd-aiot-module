@@ -69,8 +69,8 @@ static const app_service_t s_service =
 };
 
 /* 开局下发给 US673 的默认增益。 */
-#define SVC_AUDIO_DEFAULT_MIC_GAIN 10
-#define SVC_AUDIO_DEFAULT_AEC_GAIN 10
+#define SVC_AUDIO_DEFAULT_MIC_GAIN                          10
+#define SVC_AUDIO_DEFAULT_AEC_GAIN                          10
 
 /* 音频服务日志标签。 */
 static const char *TAG = "svc_audio";

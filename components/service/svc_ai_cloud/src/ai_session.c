@@ -16,7 +16,7 @@
 
 #include <string.h>
 
-#include "sdkconfig.h" /* CONFIG_WAKEUP_WORD 配置 */
+#include "sdkconfig.h"           /* CONFIG_WAKEUP_WORD 配置 */
 
 #include "joyinside_log.h"
 
@@ -34,43 +34,43 @@
 static const char *TAG = "ai_session";
 
 /* WS 文本流最大累积长度；超长或乱码帧将被丢弃。 */
-#define WS_FRAME_MAX            (24 * 1024 + 512)
+#define WS_FRAME_MAX             (24 * 1024 + 512)
 
 /* 单轮对话唤醒词去重，必须与 US673 KWS 模型一致。
  * 唯一来源为 Kconfig.projbuild 中的 CONFIG_WAKEUP_WORD。 */
-#define AI_WAKEUP_WORD          CONFIG_WAKEUP_WORD
+#define AI_WAKEUP_WORD           CONFIG_WAKEUP_WORD
 
 /* contentType 标签（顶层 "contentType"） */
-#define T_EVENT                 "EVENT"
-#define T_TTS                   "TTS"
-#define T_ASR                   "ASR"
-#define T_AGENT                 "AGENT"
-#define T_ACTIVITY              "ACTIVITY"
-#define T_PONG                  "PONG"
-#define T_BOOK                  "AUDIO_BOOK"
+#define T_EVENT                  "EVENT"
+#define T_TTS                    "TTS"
+#define T_ASR                    "ASR"
+#define T_AGENT                  "AGENT"
+#define T_ACTIVITY               "ACTIVITY"
+#define T_PONG                   "PONG"
+#define T_BOOK                   "AUDIO_BOOK"
 
 /* EVENT eventType 标签（contentType=EVENT 下的 content.eventType） */
-#define ET_D_CFG_BOT            "CFG_BOT_EVENT"
-#define ET_D_CHAT_UPDATED       "SERVER_VOICE_CHAT_UPDATED"
-#define ET_D_AGENT_START        "CALL_AGENT_START_EVENT"
-#define ET_D_EMPTY_CONTENT      "EMPTY_CONTENT"
-#define ET_D_TTS_SENTENCE_START "TTS_SENTENCE_START"
-#define ET_D_TTS_COMPLETE       "TTS_COMPLETE"
-#define ET_D_COMPLETE           "COMPLETE"
-#define ET_D_INTERRUPTED        "CALL_AGENT_INTERRUPTED"
-#define ET_D_INTERRUPT          "INTERRUPT"
-#define ET_D_VOICE_CHAT_EXIT    "VOICE_CHAT_EXIT_EVENT"
-#define ET_D_CALL_INTENT_END    "CALL_INTENT_END_EVENT"
+#define ET_D_CFG_BOT             "CFG_BOT_EVENT"
+#define ET_D_CHAT_UPDATED        "SERVER_VOICE_CHAT_UPDATED"
+#define ET_D_AGENT_START         "CALL_AGENT_START_EVENT"
+#define ET_D_EMPTY_CONTENT       "EMPTY_CONTENT"
+#define ET_D_TTS_SENTENCE_START  "TTS_SENTENCE_START"
+#define ET_D_TTS_COMPLETE        "TTS_COMPLETE"
+#define ET_D_COMPLETE            "COMPLETE"
+#define ET_D_INTERRUPTED         "CALL_AGENT_INTERRUPTED"
+#define ET_D_INTERRUPT           "INTERRUPT"
+#define ET_D_VOICE_CHAT_EXIT     "VOICE_CHAT_EXIT_EVENT"
+#define ET_D_CALL_INTENT_END     "CALL_INTENT_END_EVENT"
 
 /* AUDIO_BOOK eventType 标签（contentType=AUDIO_BOOK 下的 content.eventType） */
-#define ET_B_PLAY               "AUDIO_BOOK_PLAY"
-#define ET_B_STOP               "AUDIO_BOOK_STOP"
-#define ET_B_PANG               "AUDIO_BOOK_PANG" /* 服务端保活确认，不是 PONG */
+#define ET_B_PLAY                "AUDIO_BOOK_PLAY"
+#define ET_B_STOP                "AUDIO_BOOK_STOP"
+#define ET_B_PANG                "AUDIO_BOOK_PANG" /* 服务端保活确认，不是 PONG */
 
 typedef struct
 {
-    const char *name;         /* 云端类型标签。 */
-    void (*func)(cJSON *obj); /* 对应 JSON 处理函数。 */
+    const char *name;            /* 云端类型标签。 */
+    void (*func)(cJSON *obj);    /* 对应 JSON 处理函数。 */
 } process_table_t;
 
 /* WS 任务私有文本累积缓冲区，仅拼接 TEXT 数据。 */

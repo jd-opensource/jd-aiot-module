@@ -27,17 +27,17 @@
 #include <stdlib.h>
 
 /* 本芯片的 CPU 核数。 */
-#define NCORES           configNUMBER_OF_CORES
+#define NCORES                      configNUMBER_OF_CORES
 /* 上报周期，同时也是 CPU 负载的平均窗口，单位毫秒。 */
-#define MON_INTERVAL_MS  10000
+#define MON_INTERVAL_MS             10000
 /* 指标没变化时的心跳周期，单位毫秒。 */
-#define MON_STEADY_MS    30000
+#define MON_STEADY_MS               30000
 /* 单核 CPU 百分比变化达到多少就立即输出。 */
-#define MON_CPU_PCT      5
+#define MON_CPU_PCT                 5
 /* 堆空闲比例变化达到多少就立即输出。 */
-#define MON_MEM_PCT      5
+#define MON_MEM_PCT                 5
 /* 格式化后的双核 CPU 负载文本放得下多少字节。 */
-#define MON_CPU_TEXT_LEN 24
+#define MON_CPU_TEXT_LEN            24
 
 static const char *TAG = "monitor"; /* 日志模块标签。 */
 

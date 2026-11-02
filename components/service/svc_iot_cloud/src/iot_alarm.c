@@ -29,24 +29,24 @@
 #include "iot_property.h"
 #include "object_model.h"
 
-#define IOT_ALARM_BLOB_MAGIC           0x414C524DU          /* Flash 数据格式标识“ALRM”。 */
-#define IOT_ALARM_BLOB_VERSION         1U                   /* 当前 Flash 数据格式版本。 */
-#define IOT_ALARM_EVENT_QUEUE_LEN      IOT_ALARM_SLOT_COUNT /* 最多暂存每槽一次触发。 */
-#define IOT_ALARM_NOTIFY_BATCH_LEN     4U                   /* 每包最多四槽，限制最坏报文长度。 */
-#define IOT_ALARM_DID_MAX              64U                  /* 设备 DID 缓冲区容量。 */
-#define IOT_ALARM_PACKET_ID_MAX        21U                  /* 云端消息包标识缓冲区容量。 */
-#define IOT_ALARM_PROMPT               "alarm.mp3"          /* voice分区中的专用系统铃声。 */
+#define IOT_ALARM_BLOB_MAGIC                                0x414C524DU /* Flash 数据格式标识“ALRM”。 */
+#define IOT_ALARM_BLOB_VERSION                              1U /* 当前 Flash 数据格式版本。 */
+#define IOT_ALARM_EVENT_QUEUE_LEN                           IOT_ALARM_SLOT_COUNT /* 最多暂存每槽一次触发。 */
+#define IOT_ALARM_NOTIFY_BATCH_LEN                          4U /* 每包最多四槽，限制最坏报文长度。 */
+#define IOT_ALARM_DID_MAX                                   64U /* 设备 DID 缓冲区容量。 */
+#define IOT_ALARM_PACKET_ID_MAX                             21U /* 云端消息包标识缓冲区容量。 */
+#define IOT_ALARM_PROMPT                                    "alarm.mp3" /* voice分区中的专用系统铃声。 */
 
 /* 六个组合字段在完整性位图中的位置。 */
-#define IOT_ALARM_FIELD_CRON           (1U << 0)
-#define IOT_ALARM_FIELD_TEXT           (1U << 1)
-#define IOT_ALARM_FIELD_ENABLE         (1U << 2)
-#define IOT_ALARM_FIELD_PLAY_MODE      (1U << 3)
-#define IOT_ALARM_FIELD_TIME_MODE      (1U << 4)
-#define IOT_ALARM_FIELD_USED           (1U << 5)
+#define IOT_ALARM_FIELD_CRON                                (1U << 0)
+#define IOT_ALARM_FIELD_TEXT                                (1U << 1)
+#define IOT_ALARM_FIELD_ENABLE                              (1U << 2)
+#define IOT_ALARM_FIELD_PLAY_MODE                           (1U << 3)
+#define IOT_ALARM_FIELD_TIME_MODE                           (1U << 4)
+#define IOT_ALARM_FIELD_USED                                (1U << 5)
 
 /* 2020-01-01 0 点；墙钟晚于它才算已经同步过。 */
-#define IOT_ALARM_WALL_CLOCK_READY_SEC 1577836800
+#define IOT_ALARM_WALL_CLOCK_READY_SEC                      1577836800
 
 /**
  * @brief 闹钟播放模式。

@@ -81,36 +81,36 @@ static const app_task_spec_t k_usj_task_spec =
     .caps = MALLOC_CAP_SPIRAM,                   /* 栈放 PSRAM */
 };
 
-#define AT_UART_NUM              UART_NUM_1
-#define AT_UART_BAUD             115200
+#define AT_UART_NUM                              UART_NUM_1
+#define AT_UART_BAUD                             115200
 /* 4096B 环形缓冲：容纳 XMODEM-1K 整块 (1029B > 1024 会卡 TX), 且给 RX 留足调度余量
     (1024B 在 115200 下只够 89ms, RX 任务 20ms 轮询 + 调度抖动有溢出风险)。 */
-#define AT_UART_RX_BUF_SIZE      4096
-#define AT_UART_TX_BUF_SIZE      4096
-#define AT_UART_TX_PIN           GPIO_NUM_11
-#define AT_UART_RX_PIN           GPIO_NUM_12
+#define AT_UART_RX_BUF_SIZE                      4096
+#define AT_UART_TX_BUF_SIZE                      4096
+#define AT_UART_TX_PIN                           GPIO_NUM_11
+#define AT_UART_RX_PIN                           GPIO_NUM_12
 
-#define AT_PACKET_BUFFER_SIZE    1024
-#define AT_MIN_PACKET_SIZE       9
-#define AT_HEADER_0              0x41 /* 字符 'A' */
-#define AT_HEADER_1              0x54 /* 字符 'T' */
-#define AT_PROTOCOL_HEADER       0x4154
-#define AT_PROTOCOL_VERSION      0x0001
-#define AT_TX_QUEUE_LEN          10
-#define AT_USJ_RX_BUF_SIZE       2048 /* USB-JTAG 驱动接收缓冲区容量 */
-#define AT_USJ_STALE_TICKS       75   /* 连续约 1.5 秒无数据时刷新残帧 */
+#define AT_PACKET_BUFFER_SIZE                    1024
+#define AT_MIN_PACKET_SIZE                       9
+#define AT_HEADER_0                              0x41 /* 字符 'A' */
+#define AT_HEADER_1                              0x54 /* 字符 'T' */
+#define AT_PROTOCOL_HEADER                       0x4154
+#define AT_PROTOCOL_VERSION                      0x0001
+#define AT_TX_QUEUE_LEN                          10
+#define AT_USJ_RX_BUF_SIZE                       2048 /* USB-JTAG 驱动接收缓冲区容量 */
+#define AT_USJ_STALE_TICKS                       75   /* 连续约 1.5 秒无数据时刷新残帧 */
 
 /* 发送器由接收任务轮询推进，10 ms 兼顾 128 字节块线速和 ACK 响应。 */
-#define AT_XMODEM_POLL_MS        10
+#define AT_XMODEM_POLL_MS                        10
 
 /* 接收任务读串口的轮询间隔，单位 ms。 */
-#define AT_RX_POLL_MS            20
+#define AT_RX_POLL_MS                            20
 /* 发送任务等命令入队的轮询间隔，单位 ms。 */
-#define AT_SEND_WAIT_CMD_MS      100
+#define AT_SEND_WAIT_CMD_MS                      100
 /* 上层命令入队等队列空位的超时，单位 ms。 */
-#define AT_TX_ENQUEUE_TIMEOUT_MS 1000
+#define AT_TX_ENQUEUE_TIMEOUT_MS                 1000
 /* USB-JTAG 写原始字节的超时，单位 ms。 */
-#define AT_USJ_WRITE_TIMEOUT_MS  100
+#define AT_USJ_WRITE_TIMEOUT_MS                  100
 
 /* 日志标签：标识 AT UART 驱动模块。 */
 static const char *TAG = "drv_at_uart";

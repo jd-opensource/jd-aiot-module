@@ -25,13 +25,13 @@
 static const char *TAG = "us673_book";
 
 /* 恢复暂存区要占的字节数：一个流首扫描窗口加一帧上限。 */
-#define BOOK_RESUME_SCRATCH_SIZE   (BOOK_LEAD_SCAN_MAX + BOOK_MP3_FRAME_MAX)
+#define BOOK_RESUME_SCRATCH_SIZE               (BOOK_LEAD_SCAN_MAX + BOOK_MP3_FRAME_MAX)
 
 /* 重新对齐至少要扫到的字节数：两个最小 MP3 帧头。 */
-#define BOOK_RESUME_MIN_SCAN_BYTES 8
+#define BOOK_RESUME_MIN_SCAN_BYTES             8
 
 /* 同步书流控制结果的最长等待时间，单位毫秒。 */
-#define BOOK_CTRL_WAIT_TIMEOUT_MS  1000
+#define BOOK_CTRL_WAIT_TIMEOUT_MS              1000
 
 /* MP3 帧头里决定帧长的字段。 */
 typedef struct

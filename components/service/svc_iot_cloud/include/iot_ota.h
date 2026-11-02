@@ -7,11 +7,11 @@
 #ifndef __IOT_OTA_H__
 #define __IOT_OTA_H__
 
-#include "joyinside_ota.h" /* ota_cb_t 签名和 OTA_STATE_* 状态码 */
+#include "joyinside_ota.h"                                 /* ota_cb_t 签名和 OTA_STATE_* 状态码 */
 
 #include <stdint.h>
 
-#include "xiot_protocol.h" /* xiot_props_t */
+#include "xiot_protocol.h"                                 /* xiot_props_t */
 
 #ifdef __cplusplus
 extern "C"
@@ -19,12 +19,12 @@ extern "C"
 #endif
 
 /* 解析后的 xiot OTA 参数，由网络 OTA 和 XMODEM 桥接流程共享。 */
-#define IOT_OTA_URL_MAX_LEN           (256)
-#define IOT_OTA_VERSION_MAX_LEN       (32)
-#define IOT_OTA_TYPE_MAX_LEN          (16)
-#define IOT_OTA_FIRMWARE_NAME_MAX_LEN (64)
-#define IOT_OTA_MD5_MAX_LEN           (32)
-#define IOT_OTA_SHA256_MAX_LEN        (64)
+#define IOT_OTA_URL_MAX_LEN                                (256)
+#define IOT_OTA_VERSION_MAX_LEN                            (32)
+#define IOT_OTA_TYPE_MAX_LEN                               (16)
+#define IOT_OTA_FIRMWARE_NAME_MAX_LEN                      (64)
+#define IOT_OTA_MD5_MAX_LEN                                (32)
+#define IOT_OTA_SHA256_MAX_LEN                             (64)
 
 typedef struct
 {

@@ -36,29 +36,29 @@
 static const char *TAG = "us673_core";
 
 /* 音量百分比上限。 */
-#define VOLUME_MAX_PERCENT          100
+#define VOLUME_MAX_PERCENT                   100
 /* MIC 与 AEC 模拟增益上限，对应芯片支持的最大档位。 */
-#define MIC_AEC_GAIN_MAX            19
+#define MIC_AEC_GAIN_MAX                     19
 /* 音量曲线类型：0 恢复默认音量表，1 对数曲线，2 自定义采样点。 */
-#define VOLUME_CURVE_DEFAULT        0
-#define VOLUME_CURVE_LOG            1
-#define VOLUME_CURVE_CUSTOM         2
+#define VOLUME_CURVE_DEFAULT                 0
+#define VOLUME_CURVE_LOG                     1
+#define VOLUME_CURVE_CUSTOM                  2
 /* 对数曲线的参数个数：max、min、k。 */
-#define VOLUME_CURVE_LOG_PARAMS     3
+#define VOLUME_CURVE_LOG_PARAMS              3
 /* 自定义曲线的采样点个数，vol 为 1、10 ... 100。 */
-#define VOLUME_CURVE_CUSTOM_POINTS  11
+#define VOLUME_CURVE_CUSTOM_POINTS           11
 /* 音量曲线负载上限：1 字节类型 + 最长的自定义曲线参数。 */
-#define VOLUME_CURVE_PAYLOAD_MAX    (1 + VOLUME_CURVE_CUSTOM_POINTS * 4)
+#define VOLUME_CURVE_PAYLOAD_MAX             (1 + VOLUME_CURVE_CUSTOM_POINTS * 4)
 /* 等播放 actor 自己清掉录音测试状态的上限，单位毫秒。 */
-#define RECORD_RESET_IDLE_WAIT_MS   1000
+#define RECORD_RESET_IDLE_WAIT_MS            1000
 /* 等 RX 任务确认清空分帧状态的上限，单位毫秒。 */
-#define RECORD_RESET_PARSER_WAIT_MS 100
+#define RECORD_RESET_PARSER_WAIT_MS          100
 /* 给 US673 断电后等它完成软关机的时间，单位毫秒。 */
-#define US673_POWER_CYCLE_MS        300
+#define US673_POWER_CYCLE_MS                 300
 /* 起任务失败后，等已经起来的任务自己退出的时间，单位毫秒。 */
-#define CIAS_TASK_EXIT_WAIT_MS      60
+#define CIAS_TASK_EXIT_WAIT_MS               60
 /* 反初始化后等 RX/TX 看到停止标记的时间，单位毫秒。 */
-#define CIAS_TASK_STOP_WAIT_MS      80
+#define CIAS_TASK_STOP_WAIT_MS               80
 
 /* CIAS 收发任务的名称、入口、栈、优先级、核心与内存能力。 */
 static const app_task_spec_t k_cias_rx_task_spec =

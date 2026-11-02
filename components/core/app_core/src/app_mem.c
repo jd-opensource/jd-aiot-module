@@ -6,7 +6,7 @@
 #include "joyinside_log.h"
 #include "esp_heap_caps.h"
 
-#define APP_MEM_POOL_MAX 8
+#define APP_MEM_POOL_MAX                                 8
 
 /* 常驻内存登记项。 */
 typedef struct

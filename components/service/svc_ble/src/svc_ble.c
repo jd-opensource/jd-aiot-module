@@ -33,13 +33,13 @@ static const char *TAG = "svc_ble";       /* 日志模块标签。 */
 #define BLE_DEFAULT_CONFIG_URL \
     "https://api.m.jd.com/api?functionId=V1_xiot_getPublicConfig&appid=jdsmart-device-iot"
 
-#define BLE_DID_MAX           64
-#define BLE_DEV_NAME_MAX      32
+#define BLE_DID_MAX                       64
+#define BLE_DEV_NAME_MAX                  32
 
 /* 配网看门狗：30 分钟未收到凭据则停止广播并提示失败。
  * 对应旧版 conf_timer；模块私有、单次触发，成功或显式停止时关闭。
  */
-#define BLE_CONFIG_TIMEOUT_MS (30U * 60U * 1000U)
+#define BLE_CONFIG_TIMEOUT_MS             (30U * 60U * 1000U)
 
 static esp_timer_handle_t s_config_timer; /* 模块私有的单次配网超时定时器。 */
 static bool s_provisioning;               /* 配网流程是否持有 BLE 主机并正在广播。 */

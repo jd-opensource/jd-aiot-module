@@ -15,13 +15,13 @@
 #include "esp_sleep.h"
 #include "driver/rtc_io.h"
 
-#define FACTORY_RESET_PROMPT_WAIT_MS 12000 /* 提示完成为正常路径，超时仅作故障兜底 */
+#define FACTORY_RESET_PROMPT_WAIT_MS   12000 /* 提示完成为正常路径，超时仅作故障兜底 */
 
 /* IO2 由 RTC 上拉保持高电平，按键拉低后通过 EXT1 唤醒并复位启动。 */
-#define SLEEP_WAKE_GPIO              GPIO_NUM_2
+#define SLEEP_WAKE_GPIO                GPIO_NUM_2
 
 /* 等 NTP 校准系统时间后再连接云端，等不到就超时继续。 */
-#define NTP_GATE_TIMEOUT_MS          15000
+#define NTP_GATE_TIMEOUT_MS            15000
 
 /* 系统状态机运行上下文。 */
 typedef struct

@@ -23,41 +23,41 @@
 /* 日志模块标签。 */
 static const char *TAG = "pw_ble";
 
-#define ADV_TYPE_SVC_UUID         (0x16)
-#define SVC_UUID                  (0xA870)
+#define ADV_TYPE_SVC_UUID           (0x16)
+#define SVC_UUID                    (0xA870)
 
-#define NGE_MSG_ID                (0x10)
+#define NGE_MSG_ID                  (0x10)
 
-#define MIN_MSG_LEN               (5)
-#define NEG_MSG_DATA_LEN          (6)
+#define MIN_MSG_LEN                 (5)
+#define NEG_MSG_DATA_LEN            (6)
 
 /* 本机协商广播报文长度：1B 长度字段 + 载荷。 */
-#define NEG_MSG_LEN               (11)
+#define NEG_MSG_LEN                 (11)
 
-#define ADV_LEN_IDX               (0)
-#define ADV_TYPE_IDX              (1)
-#define ADV_UUID_LSB_IDX          (2)
-#define ADV_UUID_MSB_IDX          (3)
-#define ADV_MSG_ID_IDX            (4)
-#define ADV_MSG_DATA_IDX          (5)
-#define MSG_EXTRA_COST            (5)
+#define ADV_LEN_IDX                 (0)
+#define ADV_TYPE_IDX                (1)
+#define ADV_UUID_LSB_IDX            (2)
+#define ADV_UUID_MSB_IDX            (3)
+#define ADV_MSG_ID_IDX              (4)
+#define ADV_MSG_DATA_IDX            (5)
+#define MSG_EXTRA_COST              (5)
 
-#define DEV_TYPE_S3_SCORE         (20)
-#define DEV_TYPE_P2_SCORE         (30)
-#define DEV_TYPE_P5_SCORE         (40)
+#define DEV_TYPE_S3_SCORE           (20)
+#define DEV_TYPE_P2_SCORE           (30)
+#define DEV_TYPE_P5_SCORE           (40)
 
-#define NET_AVAI_SCORE            (40)
+#define NET_AVAI_SCORE              (40)
 
-#define ADV_DURATION_MS(duration) (duration - 20)
-#define ADV_ITVL_MS               (20)
+#define ADV_DURATION_MS(duration)   (duration - 20)
+#define ADV_ITVL_MS                 (20)
 
-#define SCAN_ITVL_MS              (30)
-#define SCAN_WINDOS_MS            (30)
+#define SCAN_ITVL_MS                (30)
+#define SCAN_WINDOS_MS              (30)
 
-#define DET_TIME_SUB_MS           (100)
+#define DET_TIME_SUB_MS             (100)
 
-#define DEV_DEL_TIME_OUT_LONG_MS  (3000)
-#define DEV_DEL_TIME_OUT_SHORT_MS (2000)
+#define DEV_DEL_TIME_OUT_LONG_MS    (3000)
+#define DEV_DEL_TIME_OUT_SHORT_MS   (2000)
 
 enum
 {

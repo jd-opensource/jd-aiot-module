@@ -14,9 +14,9 @@
 static const char *TAG = "us673_ota";
 
 /* 等 UART 发完最后一帧的最长时间，单位毫秒。 */
-#define OTA_TX_DONE_WAIT_MS  100
+#define OTA_TX_DONE_WAIT_MS            100
 /* 停止麦克风命令入队的最长等待时间，单位毫秒。 */
-#define OTA_MIC_STOP_WAIT_MS 50
+#define OTA_MIC_STOP_WAIT_MS           50
 
 /* OTA 模块独占的通道状态和协议帧回调。 */
 static struct

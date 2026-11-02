@@ -5,7 +5,7 @@
 
 #include "joyinside_log.h"
 
-#define APP_SERVICE_MAX 16
+#define APP_SERVICE_MAX                           16
 
 static const char *TAG = "app_service";           /* 日志模块标签。 */
 static app_service_t s_services[APP_SERVICE_MAX]; /* 已注册服务描述符表。 */

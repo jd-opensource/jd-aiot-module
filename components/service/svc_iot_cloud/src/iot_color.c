@@ -23,20 +23,20 @@
  * 时序：取时间戳 → 解析 URL → 分配缓冲区 → 签名 → 拼完整 URL → POST → 释放缓冲区
  * ======================================================================== */
 
-#define COLOR_GATEWAY_APPID      "jdsmart-device-iot"
-#define COLOR_GATEWAY_SECRET_KEY "400bd242e7c543b2a99ef4619fa3e3c5"
+#define COLOR_GATEWAY_APPID                        "jdsmart-device-iot"
+#define COLOR_GATEWAY_SECRET_KEY                   "400bd242e7c543b2a99ef4619fa3e3c5"
 
 /* 签名原文和完整 URL 的缓冲区长度，单位字节。 */
-#define COLOR_SIGN_BUF_SIZE      1024
-#define COLOR_URL_BUF_SIZE       1024
+#define COLOR_SIGN_BUF_SIZE                        1024
+#define COLOR_URL_BUF_SIZE                         1024
 
 /* 从 URL 里解析出来的参数缓冲区长度，单位字节。 */
-#define COLOR_PARAM_BUF_SIZE     64
-#define COLOR_SEARCH_BUF_SIZE    32
-#define COLOR_TIMESTAMP_BUF_SIZE 32
+#define COLOR_PARAM_BUF_SIZE                       64
+#define COLOR_SEARCH_BUF_SIZE                      32
+#define COLOR_TIMESTAMP_BUF_SIZE                   32
 
 /* HMAC-SHA256 摘要长度，单位字节。 */
-#define COLOR_DIGEST_SIZE        32
+#define COLOR_DIGEST_SIZE                          32
 
 /* 日志标签，用于标识彩云网关模块输出。 */
 static const char *TAG = "iot_color";

@@ -42,10 +42,10 @@
 /* 云连接模块日志标签。 */
 static const char *TAG = "iot_cloud";
 
-static void *s_ctx;      /* xcp_client 句柄；首次启动创建，暂停时保留供恢复复用。 */
-static char *s_buf;      /* 客户端引用的常驻身份材料缓冲区，保留到客户端销毁。 */
-static bool s_started;   /* 客户端工作线程是否已启动；暂停后为 false。 */
-static bool s_connected; /* 链路握手是否完成，由 iot_msg 的连接回调更新。 */
+static void *s_ctx;                 /* xcp_client 句柄；首次启动创建，暂停时保留供恢复复用。 */
+static char *s_buf;                 /* 客户端引用的常驻身份材料缓冲区，保留到客户端销毁。 */
+static bool s_started;              /* 客户端工作线程是否已启动；暂停后为 false。 */
+static bool s_connected;            /* 链路握手是否完成，由 iot_msg 的连接回调更新。 */
 
 /**
  * @brief 查询云客户端工作线程是否已启动。

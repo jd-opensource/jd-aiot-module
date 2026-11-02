@@ -3,7 +3,7 @@
 
 #include <stdbool.h>
 
-#include "prox_wakeup_udp.h"   /* 共享 PROX_DEV_TYPE_* 与 det_result_cb_t 协议 */
+#include "prox_wakeup_udp.h"          /* 共享 PROX_DEV_TYPE_* 与 det_result_cb_t 协议 */
 
 /* BLE 仲裁检测窗口时长，单位为毫秒。 */
 #define PROX_WAKEUP_BLE_DET_WINDOW_MS (1000)

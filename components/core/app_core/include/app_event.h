@@ -73,7 +73,7 @@ typedef enum
  *        更大的负载改存入事件总线持有的堆内存块
  *        （见 app_event_post_data / APP_EVENT_PAYLOAD_HEAP_MAX）。
  */
-#define APP_EVENT_PAYLOAD_MAX      128
+#define APP_EVENT_PAYLOAD_MAX                   128
 
 /**
  * @brief 单个事件负载的硬上限
@@ -81,7 +81,7 @@ typedef enum
  *        较大负载存入临时 PSRAM 块，并由事件总线在派发后释放；
  *        超过此上限的发布请求会被拒绝。
  */
-#define APP_EVENT_PAYLOAD_HEAP_MAX 2048
+#define APP_EVENT_PAYLOAD_HEAP_MAX              2048
 
 /**
  * @brief 已入队事件，包含主题 id 和可选负载

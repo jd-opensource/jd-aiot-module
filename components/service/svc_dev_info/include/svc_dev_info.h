@@ -60,12 +60,12 @@ extern "C"
  */
 typedef enum
 {
-    DEV_INFO_OK = 0,         /*!< 配置信息完整 */
-    DEV_INFO_NO_JOYINSIDE,   /*!< 缺少 appid、访问密钥或 vendorid */
-    DEV_INFO_NO_WIFI,        /*!< 缺少 Wi-Fi 配置信息 */
-    DEV_INFO_NO_XIOT_PID,    /*!< 缺少设备 PID */
-    DEV_INFO_NO_XIOT_INFO,   /*!< 缺少配置请求地址 */
-    DEV_INFO_UNKNOWN = 0xFF, /*!< 严重或未知异常 */
+    DEV_INFO_OK = 0,                /*!< 配置信息完整 */
+    DEV_INFO_NO_JOYINSIDE,          /*!< 缺少 appid、访问密钥或 vendorid */
+    DEV_INFO_NO_WIFI,               /*!< 缺少 Wi-Fi 配置信息 */
+    DEV_INFO_NO_XIOT_PID,           /*!< 缺少设备 PID */
+    DEV_INFO_NO_XIOT_INFO,          /*!< 缺少配置请求地址 */
+    DEV_INFO_UNKNOWN = 0xFF,        /*!< 严重或未知异常 */
 } dev_info_status_t;
 
 /**

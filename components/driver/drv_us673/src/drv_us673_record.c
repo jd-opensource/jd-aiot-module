@@ -23,13 +23,13 @@
 #include "esp_heap_caps.h"
 
 /* PCM 队列能缓存的帧数，约等于服务端来不及取走时的最大积压。 */
-#define RECORD_DATA_QUEUE_LEN 12
+#define RECORD_DATA_QUEUE_LEN    12
 
 /* ACK 命令字为空时的占位值，表示当前没有在等任何 ACK。 */
-#define RECORD_ACK_NONE       0
+#define RECORD_ACK_NONE          0
 
 /* 启停控制帧入发送队列时的最长等待，单位毫秒。 */
-#define RECORD_SEND_WAIT_MS   100
+#define RECORD_SEND_WAIT_MS      100
 
 /* 保护录音模式、ACK 事务及统计字段的轻量临界区锁。 */
 static portMUX_TYPE s_record_lock = portMUX_INITIALIZER_UNLOCKED;

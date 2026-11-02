@@ -26,12 +26,12 @@
  * =================================================================== */
 
 /* MD5 摘要固定 16 字节，转成十六进制加结尾共 33 字节。 */
-#define MD5_DIGEST_BYTES      16
-#define MD5_HEX_MAX_LEN       33
+#define MD5_DIGEST_BYTES                  16
+#define MD5_HEX_MAX_LEN                   33
 /* 进度日志的分段粒度：每跨过 10% 打一条。 */
-#define PROGRESS_LOG_STEP_PCT 10
+#define PROGRESS_LOG_STEP_PCT             10
 /* 百分比换算的满值。 */
-#define PROGRESS_FULL_PCT     100
+#define PROGRESS_FULL_PCT                 100
 
 /* 日志模块标签。 */
 static const char *TAG = "iot_resource";

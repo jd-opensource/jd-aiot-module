@@ -29,21 +29,21 @@
 #include "http_util.h"
 
 /* HTTP 请求与请求头缓冲区的字节数。 */
-#define AI_AUTH_JSON_BUF         1024
+#define AI_AUTH_JSON_BUF               1024
 /* getToken 请求的最多尝试次数。 */
-#define AI_AUTH_RETRY_MAX        3
+#define AI_AUTH_RETRY_MAX              3
 /* 两次 getToken 之间的等待毫秒数。 */
-#define AI_AUTH_RETRY_DELAY_MS   500
+#define AI_AUTH_RETRY_DELAY_MS         500
 /* 32 个十六进制字符加结尾 NUL。 */
-#define AI_AUTH_HEX_MD5_LEN      33
+#define AI_AUTH_HEX_MD5_LEN            33
 /* 应用标识、厂商标识缓冲区的字节数，与 Flash 中保存的长度一致。 */
-#define AI_AUTH_SHORT_LEN        32
+#define AI_AUTH_SHORT_LEN              32
 /* 密钥标识、密钥、设备标识、botid 缓冲区的字节数，与 Flash 中保存的长度一致。 */
-#define AI_AUTH_ID_LEN           64
+#define AI_AUTH_ID_LEN                 64
 
-#define AI_AUTH_GET_TOKEN_URL    "https://joyinside.jd.com/auth/getToken"
-#define AI_AUTH_GET_TOKEN_HEADER "Content-Type: application/json"
-#define AI_AUTH_DEVICE_REGISTER  "https://joyinside.jd.com/device/register"
+#define AI_AUTH_GET_TOKEN_URL          "https://joyinside.jd.com/auth/getToken"
+#define AI_AUTH_GET_TOKEN_HEADER       "Content-Type: application/json"
+#define AI_AUTH_DEVICE_REGISTER        "https://joyinside.jd.com/device/register"
 
 /* 设备注册所需的身份信息，各字段长度与读 Flash 时的上限一致。 */
 typedef struct
