@@ -49,11 +49,14 @@
 #define TEST_PORT               80
 #define TEST_PATH               "/ws"
 #define CTRL_QUEUE_LEN          8
+#define WS_SERVER_MAX_SOCKETS   2
+#define WS_SERVER_STACK_BYTES   6144
 #define REQUEST_ID_MAX          63
 #define URL_MAX                 511
 #define WS_PAYLOAD_MAX          1024
 
 /* 各阶段等待上限，单位毫秒；停止等待必须覆盖 HTTP 阻塞上限。 */
+#define RECORD_STATS_INTERVAL_US 1000000                 /* 录音统计最多每秒上报一次。 */
 #define RECORD_ACK_MS           1200
 #define WORKER_STOP_MS          3000
 #define HTTP_TIMEOUT_MS         5000
@@ -462,7 +465,7 @@ static void send_stats(bool force)
     /* 当前系统时间，单位为微秒。 */
     int64_t now = esp_timer_get_time();
     /* 非强制上报且距离上次不足一秒时跳过本次统计。 */
-    if (!force && now - s_test.last_stats_us < 1000000)
+    if (!force && now - s_test.last_stats_us < RECORD_STATS_INTERVAL_US)
     {
         return;
     }
@@ -1365,8 +1368,8 @@ static bool server_start(void)
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
     config.server_port = TEST_PORT;
     config.ctrl_port = TEST_PORT + 1;
-    config.max_open_sockets = 2;
-    config.stack_size = 6144;
+    config.max_open_sockets = WS_SERVER_MAX_SOCKETS;
+    config.stack_size = WS_SERVER_STACK_BYTES;
     config.close_fn = ws_close;
     /* HTTP服务启动结果。 */
     esp_err_t start_err = httpd_start(&s_test.server, &config);
