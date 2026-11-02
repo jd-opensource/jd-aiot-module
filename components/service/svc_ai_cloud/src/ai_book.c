@@ -475,13 +475,27 @@ static int book_http_recv_cb(book_dl_ctx_t *dctx, unsigned char *buf, int len, i
             return -1; /* 唤醒、停播或 US673 重启时中止流 */
         }
         int chunk = (len - sent) > DRV_US673_FEED_MAX_LEN ? DRV_US673_FEED_MAX_LEN : (len - sent); /* 本次送入驱动的分块字节数。 */
-        drv_us673_play_feed_book(buf + sent, chunk); /* 加锁顺序：book -> driver */
+        /* 播放队列拥塞时该分片未进入播放环：只提交已成功入环的字节，
+           并中止本次 HTTP 分段，由外层按 dctx->pos 用 Range 重取，避免丢失正文。 */
+        if (!drv_us673_play_feed_book(buf + sent, chunk))
+        {
+            /* 提供下载上下文时同步已成功提交的位置，供 Range 续传。 */
+            if (dctx)
+            {
+                dctx->pos = (long)offset + sent; /* 只记录已成功入环的字节数。 */
+                _b.dl_pos = dctx->pos;
+            }
+            xSemaphoreGive(_b.lock);
+            joyinside_log_warn(TAG, "book feed queue full at %ld, resume by Range",
+                               dctx ? dctx->pos : (long)offset + sent);
+            return -1; /* 外层按新位置重新 Range，不会重复也不会丢内容 */
+        }
         sent += chunk;
     }
     /* 提供下载上下文时同步本块位置和章节总长度。 */
     if (dctx)
     {
-        dctx->pos = (long)offset + len; /* offset 为本块起始累计位置，Range 从此续传 */
+        dctx->pos = (long)offset + sent; /* offset 为本块起始累计位置，Range 从此续传 */
         /* 尚未知章节总长度时用首块响应补齐。 */
         if (dctx->content_len < 0)
         {
