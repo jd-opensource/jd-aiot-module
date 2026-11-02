@@ -457,52 +457,44 @@ static void alarm_schedule_destroy_all(void)
     }
 }
 
-/**
- * @brief 构造一个槽位的 COMBINATION 属性值。
- * @param[in] alarm 槽位快照。
- * @param[out] out_val 接收组合值和动态内存。
- * @return 成功返回 ESP_OK；参数或内存错误返回对应错误。
- */
-static esp_err_t alarm_combination_build(const iot_alarm_slot_t *alarm, xiot_prop_val_t *out_val)
+/* 分配组合属性容器及其元信息、值数组；任一失败都释放全部内存并返回 NULL。 */
+static xiot_props_t *alarm_combination_alloc(void)
 {
-    /* 输入槽位或输出值为空时拒绝构造。 */
-    if (!alarm || !out_val)
-    {
-        return ESP_ERR_INVALID_ARG;
-    }
-
     xiot_props_t *props = app_mem_calloc_psram(1, sizeof(*props)); /* 组合属性容器。 */
+
     /* 组合属性容器分配失败时返回内存错误。 */
     if (!props)
     {
-        return ESP_ERR_NO_MEM;
+        return NULL;
     }
 
     props->infos = app_mem_calloc_psram(ALARM_COMBINATION_NUM, sizeof(*props->infos));
     props->vals = app_mem_calloc_psram(ALARM_COMBINATION_NUM, sizeof(*props->vals));
-    /* 元信息和值数组任一分配失败时释放已分配内存。 */
+    /* 元信息数组或值数组任一分配失败时释放全部内存。 */
     if (!props->infos || !props->vals)
     {
         app_mem_free(props->infos);
         app_mem_free(props->vals);
         app_mem_free(props);
-        return ESP_ERR_NO_MEM;
+        return NULL;
     }
+    props->prop_cnt = ALARM_COMBINATION_NUM;
+    return props;
+}
 
-    char *cron = app_mem_strdup_psram(alarm->cron); /* 输出组合值持有的 cron 副本。 */
-    char *text = app_mem_strdup_psram(alarm->text); /* 输出组合值持有的提醒文本副本。 */
-    /* 任一字符串副本分配失败时释放完整组合容器。 */
+/* 复制 cron 和提醒文本，并填满六个组合字段；字符串复制失败时返回 false。 */
+static bool alarm_combination_fill(xiot_props_t *props, const iot_alarm_slot_t *alarm)
+{
+    char *cron = app_mem_strdup_psram(alarm->cron); /* 组合值持有的 cron 副本。 */
+    char *text = app_mem_strdup_psram(alarm->text); /* 组合值持有的提醒文本副本。 */
+
+    /* 任一字符串副本分配失败时释放已分配的部分。 */
     if (!cron || !text)
     {
         app_mem_free(cron);
         app_mem_free(text);
-        app_mem_free(props->infos);
-        app_mem_free(props->vals);
-        app_mem_free(props);
-        return ESP_ERR_NO_MEM;
+        return false;
     }
-
-    props->prop_cnt = ALARM_COMBINATION_NUM;
 
     props->infos[0].piid = AC_PIID_ALARM_CRON;
     props->vals[0].type = XIOT_PROPERTY_TYPE_STRING;
@@ -527,7 +519,40 @@ static esp_err_t alarm_combination_build(const iot_alarm_slot_t *alarm, xiot_pro
     props->infos[5].piid = AC_PIID_ALARM_USED;
     props->vals[5].type = XIOT_PROPERTY_TYPE_BOOL;
     props->vals[5].u = alarm->used;
+    return true;
+}
 
+/**
+ * @brief 构造一个槽位的 COMBINATION 属性值。
+ * @param[in] alarm 槽位快照。
+ * @param[out] out_val 接收组合值和动态内存。
+ * @return 成功返回 ESP_OK；参数或内存错误返回对应错误。
+ */
+static esp_err_t alarm_combination_build(const iot_alarm_slot_t *alarm, xiot_prop_val_t *out_val)
+{
+    /* 前置条件：输入槽位或输出值为空时拒绝构造。 */
+    if (!alarm || !out_val)
+    {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    /* 第 1 步：分配组合属性容器。 */
+    xiot_props_t *props = alarm_combination_alloc(); /* 组合属性容器。 */
+    if (!props)
+    {
+        return ESP_ERR_NO_MEM;
+    }
+
+    /* 第 2 步：复制字符串并填六个字段，失败时释放整个容器。 */
+    if (!alarm_combination_fill(props, alarm))
+    {
+        app_mem_free(props->infos);
+        app_mem_free(props->vals);
+        app_mem_free(props);
+        return ESP_ERR_NO_MEM;
+    }
+
+    /* 收尾：组合值交给调用方，内存由 iot_alarm_combination_release 释放。 */
     out_val->type = XIOT_PROPERTY_TYPE_COMBINATION;
     out_val->p = props;
     return ESP_OK;
