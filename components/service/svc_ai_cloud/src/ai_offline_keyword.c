@@ -1,3 +1,18 @@
+/* ====================== ai_offline_keyword 框架卡 ======================
+ * 职责：云端不可用时用本地关键词控制音量和 MCU 动作。
+ *
+ *   来源（入口 2）                                      去向（出口 3）
+ * ① APP_EVT_OFFLINE_KEYWORD ─► on_keyword ─► 记录最新动作 ─► 唤醒工作任务
+ * ② APP_EVT_OFFLINE_ASR_TIMEOUT ─► on_asr_timeout ─► 关闭窗口 + 停麦克风
+ * ③ APP_EVT_AI_CLOUD_CONNECTED ─► on_cloud_connected ─► 退出本地模式
+ * 工作任务 ─► 领取动作 ─[目标是 ESP32]─► 本机执行 ─► 播结果提示
+ *                       └[目标是 MCU]──► AT 命令转发 ─► 等响应
+ *
+ * [前置条件] 有唤醒让它进本地模式（ai_offline_keyword_on_wake(true)）；云端未连接
+ * 时序：唤醒 → 开窗口 → 收关键词 → 排队 → 工作任务执行 → 结果提示 → 超时关窗口
+ * 文件职责：ai_offline_keyword.c 关键词匹配、共享状态、动作执行任务与事件处理
+ * ====================================================================== */
+
 #include "ai_offline_keyword.h"
 
 #include <stdint.h>
@@ -15,6 +30,23 @@
 #include "sdkconfig.h"
 #include "svc_audio.h"
 #include "svc_dev_info.h"
+
+/* 事件目录里的处理函数，顺序与 k_offline_subs 一致。 */
+static void on_keyword(const app_event_t *evt, void *ctx);
+static void on_asr_timeout(const app_event_t *evt, void *ctx);
+static void on_cloud_connected(const app_event_t *evt, void *ctx);
+
+/* 订阅的事件主题，顺序即注册顺序，也是失败时的逆序退订顺序。 */
+static const struct
+{
+    app_event_id_t      id;      /* 订阅的事件主题 */
+    app_event_handler_t handler; /* 该主题的处理函数 */
+} k_offline_subs[] =
+{
+    { APP_EVT_OFFLINE_KEYWORD,     on_keyword },         /* 离线关键词 → 记录最新动作 */
+    { APP_EVT_OFFLINE_ASR_TIMEOUT, on_asr_timeout },     /* 识别窗口超时 → 停止麦克风 */
+    { APP_EVT_AI_CLOUD_CONNECTED,  on_cloud_connected }, /* 云端连上 → 退出本地模式 */
+};
 
 #define OFFLINE_KEYWORD_MAX_LEN     48
 #define OFFLINE_ACTION_TIMEOUT_MS   (10 * 1000)
@@ -479,19 +511,47 @@ static void handle_action_result(const offline_action_result_t *result)
     }
 }
 
-/**
- * @brief 领取、执行离线动作并处理结果。
- *
- * @param arg 未使用的任务参数。
- * @return 无。
- */
+/* 执行一个已领取的动作：本机执行或转发给 MCU，成功返回 true。 */
+static bool work_dispatch_action(const offline_action_desc_t *action)
+{
+    /* 动作目标为 ESP32 时在本机执行。 */
+    if (action->target == OFFLINE_ACTION_TARGET_ESP32)
+    {
+        /* 派发条件失效时由调用方释放动作。 */
+        if (!can_dispatch_action(NULL))
+        {
+            return false;
+        }
+
+        complete_local_action(action->handler ? action->handler() : ESP_ERR_NOT_SUPPORTED);
+        return true;
+    }
+
+    /* 动作目标为 MCU 时转发，排队失败由调用方释放动作。 */
+    return send_action((const uint8_t *)action->word, (uint16_t)strlen(action->word));
+}
+
+/* 等待本次动作的响应并处理执行结果。 */
+static void work_wait_result(void)
+{
+    /* 当前动作的执行结果。 */
+    offline_action_result_t result;
+
+    while (!take_action_result(&result))
+    {
+        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+    }
+
+    handle_action_result(&result);
+    notify_worker();
+}
+
+/* 领取、执行离线动作并处理结果。 */
 static void offline_work_task(void *arg)
 {
     (void)arg;
     /* 当前领取的动作。 */
     const offline_action_desc_t *action;
-    /* 当前动作的执行结果。 */
-    offline_action_result_t result;
 
     for (;;)
     {
@@ -509,88 +569,32 @@ static void offline_work_task(void *arg)
             continue;
         }
 
-        /* 动作目标为 ESP32 时在本机执行。 */
-        if (action->target == OFFLINE_ACTION_TARGET_ESP32)
-        {
-            /* 派发条件失效时释放动作。 */
-            if (!can_dispatch_action(NULL))
-            {
-                release_failed_action();
-                continue;
-            }
-
-            complete_local_action(action->handler ? action->handler() : ESP_ERR_NOT_SUPPORTED);
-        }
-        /* 动作目标为 MCU 时转发；排队失败则释放动作。 */
-        else if (!send_action((const uint8_t *)action->word,
-                              (uint16_t)strlen(action->word)))
+        /* 派发失败时释放动作，派发成功则等它的响应。 */
+        if (!work_dispatch_action(action))
         {
             release_failed_action();
             continue;
         }
 
-        while (!take_action_result(&result))
-        {
-            ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
-        }
-
-        handle_action_result(&result);
-        notify_worker();
+        work_wait_result();
     }
 }
 
-/**
- * @brief 校验并记录最新离线关键词动作。
- *
- * @param evt 离线关键词事件。
- * @param ctx 未使用的订阅上下文。
- * @return 无。
- */
-static void on_keyword(const app_event_t *evt, void *ctx)
+/* 读取当前识别窗口是否接收关键词。 */
+static bool keyword_window_accepts(void)
 {
-    (void)ctx;
-    /* 事件中的关键词数据。 */
-    const uint8_t *data = (const uint8_t *)app_event_payload(evt);
-    /* 关键词数据长度。 */
-    uint16_t len = (uint16_t)evt->len;
-
-    /* 数据为空、长度为零或超过上限时拒绝。 */
-    if (!data || len == 0 || len > OFFLINE_KEYWORD_MAX_LEN)
-    {
-        joyinside_log_warn(TAG, "Offline keyword invalid: len=%u", (unsigned)len);
-        return;
-    }
-
     /* 当前识别窗口是否接收关键词。 */
     bool accept_keyword;
 
     portENTER_CRITICAL(&s_state.lock);
     accept_keyword = s_state.local_mode && s_state.offline_window;
     portEXIT_CRITICAL(&s_state.lock);
+    return accept_keyword;
+}
 
-    /* 本地窗口未打开或云端已连接时忽略关键词。 */
-    if (!accept_keyword || ai_ws_client_is_connected())
-    {
-        return;
-    }
-
-    /* 输入为唤醒词时不作为动作处理。 */
-    if (is_wake_word(data, len))
-    {
-        joyinside_log_info(TAG, "Wake word ignored: %.*s", (int)len, (const char *)data);
-        return;
-    }
-
-    /* 关键词对应的动作描述。 */
-    const offline_action_desc_t *action = find_action(data, len);
-
-    /* 未找到支持的动作时拒绝关键词。 */
-    if (!action)
-    {
-        joyinside_log_warn(TAG, "Unsupported offline keyword: %.*s", (int)len, (const char *)data);
-        return;
-    }
-
+/* 把最新动作写进待处理槽位，成功返回 true。 */
+static bool keyword_queue_action(const offline_action_desc_t *action)
+{
     /* 动作是否成功写入待处理槽位。 */
     bool queued = false;
 
@@ -613,9 +617,73 @@ static void on_keyword(const app_event_t *evt, void *ctx)
     }
 
     portEXIT_CRITICAL(&s_state.lock);
+    return queued;
+}
 
-    /* 临界区内状态失效、未能排队时结束。 */
-    if (!queued)
+/* 校验关键词事件载荷，返回关键词长度；不合法时返回 0。 */
+static uint16_t keyword_check_payload(const app_event_t *evt, const uint8_t **data)
+{
+    *data = (const uint8_t *)app_event_payload(evt);
+
+    /* 关键词数据长度。 */
+    uint16_t len = (uint16_t)evt->len;
+
+    /* 数据为空、长度为零或超过上限时拒绝。 */
+    if (!*data || len == 0 || len > OFFLINE_KEYWORD_MAX_LEN)
+    {
+        joyinside_log_warn(TAG, "Offline keyword invalid: len=%u", (unsigned)len);
+        return 0;
+    }
+    return len;
+}
+
+/* 关键词能否当成动作处理：窗口已打开、云端未连、且不是唤醒词。 */
+static bool keyword_is_action(const uint8_t *data, uint16_t len)
+{
+    /* 本地窗口未打开或云端已连接时忽略关键词。 */
+    if (!keyword_window_accepts() || ai_ws_client_is_connected())
+    {
+        return false;
+    }
+
+    /* 输入为唤醒词时不作为动作处理，只记一条日志。 */
+    if (is_wake_word(data, len))
+    {
+        joyinside_log_info(TAG, "Wake word ignored: %.*s", (int)len, (const char *)data);
+        return false;
+    }
+    return true;
+}
+
+/* 校验并记录最新离线关键词动作，然后唤醒工作任务。 */
+static void on_keyword(const app_event_t *evt, void *ctx)
+{
+    (void)ctx;
+
+    /* 第 1 步：校验事件载荷。 */
+    const uint8_t *data = NULL;
+    uint16_t len = keyword_check_payload(evt, &data);
+    if (len == 0)
+    {
+        return;
+    }
+
+    /* 第 2 步：窗口未打开、云端已连或输入是唤醒词时结束。 */
+    if (!keyword_is_action(data, len))
+    {
+        return;
+    }
+
+    /* 第 3 步：找关键词对应的动作。 */
+    const offline_action_desc_t *action = find_action(data, len);
+    if (!action)
+    {
+        joyinside_log_warn(TAG, "Unsupported offline keyword: %.*s", (int)len, (const char *)data);
+        return;
+    }
+
+    /* 第 4 步：临界区内状态失效、未能排队时结束。 */
+    if (!keyword_queue_action(action))
     {
         return;
     }
@@ -733,13 +801,8 @@ void ai_offline_keyword_on_wake(bool offline)
     joyinside_log_info(TAG, "Offline ASR window opened");
 }
 
-/**
- * @brief 初始化离线关键词状态、事件订阅及工作任务。
- *
- * @param 无。
- * @return ESP_OK 成功，其他值表示订阅或任务创建失败。
- */
-esp_err_t ai_offline_keyword_init(void)
+/* 清空离线关键词共享状态。 */
+static void offline_state_reset(void)
 {
     portENTER_CRITICAL(&s_state.lock);
     s_state.local_mode = false;
@@ -751,50 +814,84 @@ esp_err_t ai_offline_keyword_init(void)
     s_state.response_ready = false;
     s_state.pending_action = NULL;
     portEXIT_CRITICAL(&s_state.lock);
+}
 
-    /* 初始化过程中的错误码。 */
-    esp_err_t err = app_event_subscribe(APP_EVT_OFFLINE_KEYWORD, on_keyword, NULL);
+/* 按事件目录顺序订阅，失败时逆序退订本次已订阅的事件。 */
+static esp_err_t offline_subscribe_events(void)
+{
+    /* 本次已订阅的事件个数，用于失败时逆序退订。 */
+    size_t done = 0;
+    esp_err_t err = ESP_OK;
 
-    /* 关键词事件订阅失败时直接返回。 */
+    for (done = 0; done < sizeof(k_offline_subs) / sizeof(k_offline_subs[0]); done++)
+    {
+        err = app_event_subscribe(k_offline_subs[done].id, k_offline_subs[done].handler, NULL);
+
+        /* 订阅失败时停止继续订阅。 */
+        if (err != ESP_OK)
+        {
+            break;
+        }
+    }
+
+    /* 逆序退订本次已经订阅成功的事件。 */
+    if (err != ESP_OK)
+    {
+        while (done > 0)
+        {
+            done--;
+            app_event_unsubscribe(k_offline_subs[done].id, k_offline_subs[done].handler, NULL);
+        }
+    }
+    return err;
+}
+
+/* 逆序退订事件目录里的全部事件。 */
+static void offline_unsubscribe_events(void)
+{
+    for (size_t i = sizeof(k_offline_subs) / sizeof(k_offline_subs[0]); i > 0; i--)
+    {
+        app_event_unsubscribe(k_offline_subs[i - 1].id, k_offline_subs[i - 1].handler, NULL);
+    }
+}
+
+/* 用静态栈创建离线动作工作任务，成功返回 true。 */
+static bool offline_create_task(void)
+{
+    s_work_task = xTaskCreateStatic(offline_work_task,
+                                    "offkw",
+                                    OFFLINE_WORK_STACK_SIZE,
+                                    NULL,
+                                    OFFLINE_WORK_TASK_PRIO,
+                                    s_work_task_stack,
+                                    &s_work_task_storage);
+    return s_work_task != NULL;
+}
+
+/**
+ * @brief 初始化离线关键词状态、事件订阅及工作任务。
+ * @return ESP_OK 成功，其他值表示订阅或任务创建失败。
+ */
+esp_err_t ai_offline_keyword_init(void)
+{
+    /* 第 1 步：清空共享状态。 */
+    offline_state_reset();
+
+    /* 第 2 步：按事件目录顺序订阅关键词、识别超时和云端连接事件。 */
+    esp_err_t err = offline_subscribe_events();
+
+    /* 订阅失败时不再创建任务。 */
     if (err != ESP_OK)
     {
         return err;
     }
 
-    err = app_event_subscribe(APP_EVT_OFFLINE_ASR_TIMEOUT, on_asr_timeout, NULL);
-
-    /* 超时事件订阅失败时退订关键词事件。 */
-    if (err != ESP_OK)
+    /* 第 3 步：创建工作任务，失败时退订刚订阅的事件。 */
+    if (!offline_create_task())
     {
-        goto fail_timeout;
-    }
-
-    err = app_event_subscribe(APP_EVT_AI_CLOUD_CONNECTED, on_cloud_connected, NULL);
-
-    /* 云端连接事件订阅失败时逆序退订。 */
-    if (err != ESP_OK)
-    {
-        goto fail_connected;
-    }
-
-    s_work_task = xTaskCreateStatic(offline_work_task, "offkw", OFFLINE_WORK_STACK_SIZE,
-                                    NULL, OFFLINE_WORK_TASK_PRIO, s_work_task_stack,
-                                    &s_work_task_storage);
-
-    /* 工作任务创建失败时逆序退订。 */
-    if (!s_work_task)
-    {
-        err = ESP_ERR_NO_MEM;
-        goto fail_task;
+        offline_unsubscribe_events();
+        return ESP_ERR_NO_MEM;
     }
 
     return ESP_OK;
-
-fail_task:
-    app_event_unsubscribe(APP_EVT_AI_CLOUD_CONNECTED, on_cloud_connected, NULL);
-fail_connected:
-    app_event_unsubscribe(APP_EVT_OFFLINE_ASR_TIMEOUT, on_asr_timeout, NULL);
-fail_timeout:
-    app_event_unsubscribe(APP_EVT_OFFLINE_KEYWORD, on_keyword, NULL);
-    return err;
 }
