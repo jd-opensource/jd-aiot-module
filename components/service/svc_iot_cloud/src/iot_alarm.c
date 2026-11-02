@@ -133,6 +133,16 @@ typedef struct
     cron_job         *replacement; /* 写入成功后由槽位表持有的新 cron 任务。 */
 } alarm_write_ctx_t;
 
+/* 一次全量闹钟通知的现场：快照、通知数组和设备标识。 */
+typedef struct
+{
+    iot_alarm_blob_t *snapshot;     /* 锁内复制的完整闹钟表。 */
+    xiot_prop_info_t *infos;        /* 通知属性标识数组。 */
+    xiot_prop_val_t  *values;       /* 通知组合值数组。 */
+    uint32_t          built_count;  /* 已构造成功的组合值数量。 */
+    char              did[IOT_ALARM_DID_MAX]; /* 设备 DID 缓冲区。 */
+} alarm_notify_ctx_t;
+
 /**
  * @brief 将外层 PIID 映射到固定槽位。
  * @param[in] piid 外层闹钟属性标识。
@@ -1395,6 +1405,81 @@ esp_err_t iot_service_stop_alarm(void)
     return ESP_OK;
 }
 
+/* 分配通知用的快照和两个数组；任一失败都释放已分配的并返回 false。 */
+static bool alarm_notify_alloc(alarm_notify_ctx_t *ctx)
+{
+    ctx->snapshot = app_mem_alloc_psram(sizeof(*ctx->snapshot));
+    ctx->infos = app_mem_calloc_psram(IOT_ALARM_SLOT_COUNT, sizeof(*ctx->infos));
+    ctx->values = app_mem_calloc_psram(IOT_ALARM_SLOT_COUNT, sizeof(*ctx->values));
+
+    /* 任一通知缓冲区分配失败时释放全部已分配内存。 */
+    if (!ctx->snapshot || !ctx->infos || !ctx->values)
+    {
+        app_mem_free(ctx->snapshot);
+        app_mem_free(ctx->infos);
+        app_mem_free(ctx->values);
+        return false;
+    }
+    return true;
+}
+
+/* 锁内复制完整闹钟表，再读设备 DID；读不到 DID 返回 false。 */
+static bool alarm_notify_snapshot(alarm_notify_ctx_t *ctx)
+{
+    xSemaphoreTake(s_alarm_lock, portMAX_DELAY);
+    memcpy(ctx->snapshot, &s_alarm_blob, sizeof(*ctx->snapshot));
+    xSemaphoreGive(s_alarm_lock);
+
+    return dev_info_get(KV_DEV_DID, ctx->did, sizeof(ctx->did)) == ESP_OK;
+}
+
+/* 逐槽构造组合值，构造成功的数量记在 ctx 里；任一槽位失败就停止。 */
+static void alarm_notify_fill(alarm_notify_ctx_t *ctx)
+{
+    for (uint32_t slot = 0; slot < IOT_ALARM_SLOT_COUNT; slot++)
+    {
+        ctx->infos[slot].did = ctx->did;
+        ctx->infos[slot].siid = AC_SRV_ALARM;
+        ctx->infos[slot].piid = (uint16_t)(AC_PIID_ALARM_1 + slot);
+        /* 任一槽位构造失败时终止构造，禁止发送部分通知。 */
+        if (alarm_combination_build(&ctx->snapshot->slots[slot], &ctx->values[slot]) != ESP_OK)
+        {
+            return;
+        }
+        ctx->built_count++;
+    }
+}
+
+/* 按固定槽位数量分批发送已构造的组合值；某批失败就停止。 */
+static void alarm_notify_send(void *client, alarm_notify_ctx_t *ctx)
+{
+    for (uint32_t offset = 0; offset < ctx->built_count; offset += IOT_ALARM_NOTIFY_BATCH_LEN)
+    {
+        uint32_t remaining = ctx->built_count - offset; /* 从当前起点算起还没发的槽位数量。 */
+        uint32_t batch_count = remaining < IOT_ALARM_NOTIFY_BATCH_LEN
+                                   ? remaining
+                                   : IOT_ALARM_NOTIFY_BATCH_LEN; /* 本批实际发送的槽位数量。 */
+        /* 当前批次发送失败时停止后续上报，避免断链后继续刷包。 */
+        if (iot_property_notify_batch(client, &ctx->infos[offset], &ctx->values[offset],
+                                      (int)batch_count) != ESP_OK)
+        {
+            break;
+        }
+    }
+}
+
+/* 释放已构造的组合值和三个通知缓冲区。 */
+static void alarm_notify_close(alarm_notify_ctx_t *ctx)
+{
+    for (uint32_t slot = 0; slot < ctx->built_count; slot++)
+    {
+        iot_alarm_combination_release(&ctx->values[slot]);
+    }
+    app_mem_free(ctx->snapshot);
+    app_mem_free(ctx->infos);
+    app_mem_free(ctx->values);
+}
+
 /**
  * @brief 向指定客户端通知全部闹钟槽位。
  * @param[in] client xcp_client 客户端句柄。
@@ -1402,82 +1487,31 @@ esp_err_t iot_service_stop_alarm(void)
  */
 void iot_alarm_notify(void *client)
 {
-    /* 客户端为空或模块未完成初始化时无法通知。 */
+    alarm_notify_ctx_t ctx = { 0 }; /* 本次全量通知的缓冲区、快照和设备标识。 */
+
+    /* 前置条件：客户端为空或模块未完成初始化时无法通知。 */
     if (!client || !s_alarm_started || !s_alarm_lock)
     {
         return;
     }
 
-    iot_alarm_blob_t *snapshot = app_mem_alloc_psram(sizeof(*snapshot)); /* 锁内复制的完整闹钟快照。 */
-    xiot_prop_info_t *infos = app_mem_calloc_psram(IOT_ALARM_SLOT_COUNT, sizeof(*infos)); /* 通知属性标识数组。 */
-    xiot_prop_val_t *values = app_mem_calloc_psram(IOT_ALARM_SLOT_COUNT, sizeof(*values)); /* 通知组合值数组。 */
-    /* 任一通知缓冲区分配失败时释放全部已分配内存。 */
-    if (!snapshot || !infos || !values)
+    /* 第 1 步：分配通知用的快照和两个数组。 */
+    if (!alarm_notify_alloc(&ctx))
     {
-        app_mem_free(snapshot);
-        app_mem_free(infos);
-        app_mem_free(values);
         return;
     }
 
-    xSemaphoreTake(s_alarm_lock, portMAX_DELAY);
-    memcpy(snapshot, &s_alarm_blob, sizeof(*snapshot));
-    xSemaphoreGive(s_alarm_lock);
-
-    char did[IOT_ALARM_DID_MAX] =
+    /* 第 2 步：锁内复制闹钟表并读 DID；读不到就整体放弃。 */
+    if (alarm_notify_snapshot(&ctx))
     {
-        0
-    }; /* 设备 DID 缓冲区。 */
-    /* DID 读取失败时无法构造合法通知。 */
-    if (dev_info_get(KV_DEV_DID, did, sizeof(did)) != ESP_OK)
-    {
-        app_mem_free(snapshot);
-        app_mem_free(infos);
-        app_mem_free(values);
-        return;
-    }
-
-    uint32_t built_count = 0U; /* 已成功构造、需要释放的组合值数量。 */
-    esp_err_t build_err = ESP_OK; /* 批量组合值构造结果。 */
-    /* slot 遍历并构造全部 24 个通知属性。 */
-    for (uint32_t slot = 0; slot < IOT_ALARM_SLOT_COUNT; slot++)
-    {
-        infos[slot].did = did;
-        infos[slot].siid = AC_SRV_ALARM;
-        infos[slot].piid = (uint16_t)(AC_PIID_ALARM_1 + slot);
-        build_err = alarm_combination_build(&snapshot->slots[slot], &values[slot]);
-        /* 任一槽位构造失败时终止构造，禁止发送部分通知。 */
-        if (build_err != ESP_OK)
+        /* 第 3 步：24 个槽位全部构造成功才分批发送。 */
+        alarm_notify_fill(&ctx);
+        if (ctx.built_count == IOT_ALARM_SLOT_COUNT)
         {
-            break;
-        }
-        built_count++;
-    }
-
-    /* 全部组合值成功构造时按固定槽位数量分批发送。 */
-    if (build_err == ESP_OK)
-    {
-        /* offset 表示当前通知批次在闹钟数组中的起始下标。 */
-        for (uint32_t offset = 0; offset < built_count; offset += IOT_ALARM_NOTIFY_BATCH_LEN)
-        {
-            uint32_t remaining = built_count - offset; /* 从当前起点算起仍待发送的槽位数量。 */
-            uint32_t batch_count = remaining < IOT_ALARM_NOTIFY_BATCH_LEN
-                                       ? remaining
-                                       : IOT_ALARM_NOTIFY_BATCH_LEN; /* 当前通知实际包含的槽位数量。 */
-            /* 当前批次发送失败时停止后续上报，避免断链后继续刷包。 */
-            if (iot_property_notify_batch(client, &infos[offset], &values[offset], (int)batch_count) != ESP_OK)
-            {
-                break;
-            }
+            alarm_notify_send(client, &ctx);
         }
     }
 
-    /* slot 遍历并释放已构造的组合值。 */
-    for (uint32_t slot = 0; slot < built_count; slot++)
-    {
-        iot_alarm_combination_release(&values[slot]);
-    }
-    app_mem_free(snapshot);
-    app_mem_free(infos);
-    app_mem_free(values);
+    /* 收尾：释放已构造的组合值和三个缓冲区。 */
+    alarm_notify_close(&ctx);
 }
