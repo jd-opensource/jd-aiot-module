@@ -4,7 +4,7 @@
  * 通过兼容 v1.6.0 的近场仲裁约束 APP_EVT_WAKEUP：经 UDP 组播广播拟合后的
  * 唤醒能量，NimBLE 主机已启动时同时使用 BLE；等待检测窗口后，仅胜出设备
  * 重新投递 APP_EVT_NEAR_WAKE_WIN，供 ai_cloud 按旧唤醒事件处理，失败设备
- * 保持静默。功能关闭、WiFi 不可用或 US673 无 RMS 时直接放行，以保持旧版行为。
+ * 保持静默。功能关闭、WiFi 不可用或 US673 无 RMS 时直接响应，保持旧版行为。
  */
 
 #include "svc_near_wake.h"
@@ -140,8 +140,8 @@ static void post_near_wake_win(void)
 }
 
 /**
- * @brief 尝试占用唯一近场仲裁窗口。
- * @return true表示本次唤醒取得窗口；false表示已有仲裁进行中。
+ * @brief 尝试占用唯一的近场仲裁窗口。
+ * @return true 表示这次唤醒拿到了窗口；false 表示已有仲裁在进行。
  */
 static bool det_try_begin(void)
 {
@@ -158,7 +158,7 @@ static bool det_try_begin(void)
 
 /**
  * @brief 原子结束当前近场仲裁窗口。
- * @return true表示确有待处理窗口；false表示结果已过期。
+ * @return true 表示确实还有一个仲裁窗口；false 表示结果已过期。
  */
 static bool det_finish(void)
 {
@@ -203,56 +203,64 @@ static void on_det_result(bool need_wakeup)
  * @param evt 唤醒事件，本函数无需读取事件内容。
  * @param ctx 订阅回调上下文，本函数未使用。
  */
-static void on_wakeup(const app_event_t *evt, void *ctx)
+/* 判断这次唤醒是不是不参与仲裁、直接响应；跳过时顺手记一条原因。 */
+static bool near_wake_skip_arbitration(void)
 {
-    (void)evt;
-    (void)ctx;
-
-    /* 语音唤醒业务关闭时确认本次硬件唤醒并保持静默。 */
-    if (!s_voice_enabled)
-    {
-        drv_us673_wake_acknowledge();
-        joyinside_log_info(TAG, "Voice wake disabled; ignore wake event");
-        return;
-    }
-
-    /* 近场仲裁关闭时保持直接响应行为。 */
+    /* 近场仲裁没开时，保持直接响应。 */
     if (!s_enabled)
     {
-        post_near_wake_win();
-        return;
+        return true;
     }
-    /* WiFi 未连接时无法使用 UDP 通道，直接响应唤醒。 */
+    /* WiFi 没连上时用不了 UDP 通道，也直接响应。 */
     if (!wifi_manager_is_connected())
     {
         joyinside_log_info(TAG, "WiFi down: skip arbitration, respond directly");
-        post_near_wake_win();
-        return;
+        return true;
     }
+    return false;
+}
 
-    /* 保存 US673 最近一次唤醒的原始 RMS。 */
-    float rms = 0.0f;
-    /* US673 未提供 RMS，或 RMS 非正值时无法参与仲裁。 */
+/* 读 US673 最近一次唤醒的原始 RMS，并映射到跨设备比较域。 */
+static bool near_wake_fit_current_rms(float *out_fitted)
+{
+    float rms = 0.0f; /* US673 最近一次唤醒的原始 RMS */
+
+    /* 前置条件：读不到 RMS，或 RMS 不是正值时，参与不了仲裁。 */
     if (!drv_us673_get_last_wake_rms(&rms) || rms <= 0.0f)
     {
-        /* 子条件分别检查 RMS 是否可读取以及读取值是否有效。 */
         joyinside_log_warn(TAG, "No US673 wake RMS; skip arbitration, respond directly");
-        post_near_wake_win();
-        return;
+        return false;
     }
 
-    /* 保存映射到跨设备比较域的 RMS。 */
-    float fitted = fit_rms(rms);
-    joyinside_log_info(TAG, "Wake: us673 rms=%.4f fitted=%.1f", (double)rms, (double)fitted);
+    *out_fitted = fit_rms(rms);
+    joyinside_log_info(TAG, "Wake: us673 rms=%.4f fitted=%.1f", (double)rms, (double)*out_fitted);
+    return true;
+}
 
+/* BLE 没被配网占用时，并行起一路 BLE 仲裁。 */
+static void near_wake_start_ble_channel(float fitted)
+{
+    /* 前置条件：BLE 正在配网，或 BLE 检测没起来时，只用 UDP 这一路。 */
+    if (svc_ble_is_provisioning() || prox_wakeup_ble_start() != 0)
+    {
+        return;
+    }
+    prox_wakeup_ble_set_local_volume(PROX_VOL_UNIT_TYPE_100, PROX_DEV_TYPE_S3_2, true, fitted);
+    (void)prox_wakeup_ble_start_det_window(on_det_result);
+}
+
+/* 起本次仲裁：先占仲裁窗口起 UDP 多播检测，再按需并行起 BLE。 */
+static void near_wake_arbitrate(float fitted)
+{
     prox_wakeup_udp_set_local_rms(PROX_DEV_TYPE_S3_2, true, fitted);
-    /* 已有仲裁进行时丢弃并发唤醒。 */
+
+    /* 前置条件：已有仲裁在跑时，丢掉这次并发唤醒，不做任何响应。 */
     if (!det_try_begin())
     {
         joyinside_log_info(TAG, "Arbitration already in progress; drop concurrent wake");
         return;
     }
-    /* UDP多播检测窗口启动失败时释放仲裁并直接响应。 */
+    /* 前置条件：UDP 检测窗口起不来时，放开窗口并直接响应本次唤醒。 */
     if (prox_wakeup_udp_start_det_window(on_det_result) < 0)
     {
         (void)det_finish();
@@ -261,13 +269,39 @@ static void on_wakeup(const app_event_t *evt, void *ctx)
         return;
     }
 
-    /* BLE 未被配网占用且 BLE 检测启动成功时并行参与仲裁。 */
-    if (!svc_ble_is_provisioning() && prox_wakeup_ble_start() == 0)
+    near_wake_start_ble_channel(fitted);
+}
+
+static void on_wakeup(const app_event_t *evt, void *ctx)
+{
+    (void)evt;
+    (void)ctx;
+
+    /* 前置条件：语音唤醒业务关闭时，确认本次硬件唤醒后保持静默。 */
+    if (!s_voice_enabled)
     {
-        /* 子条件分别要求当前不在 BLE 配网中，并且 BLE 检测成功启动。 */
-        prox_wakeup_ble_set_local_volume(PROX_VOL_UNIT_TYPE_100, PROX_DEV_TYPE_S3_2, true, fitted);
-        (void)prox_wakeup_ble_start_det_window(on_det_result);
+        drv_us673_wake_acknowledge();
+        joyinside_log_info(TAG, "Voice wake disabled; ignore wake event");
+        return;
     }
+
+    /* 前置条件：这一轮不参与仲裁时，直接响应唤醒。 */
+    if (near_wake_skip_arbitration())
+    {
+        post_near_wake_win();
+        return;
+    }
+
+    /* 第 1 步：取本次唤醒的 RMS 并映射到跨设备比较域。 */
+    float fitted = 0.0f; /* 映射到跨设备比较域的 RMS */
+    if (!near_wake_fit_current_rms(&fitted))
+    {
+        post_near_wake_win();
+        return;
+    }
+
+    /* 第 2 步：起 UDP 和 BLE 两路仲裁。 */
+    near_wake_arbitrate(fitted);
 }
 
 /* ── 功能开关 ────────────────────────────────────────────────────────────── */
@@ -330,7 +364,7 @@ esp_err_t svc_near_wake_set_nearby_enabled(bool enabled)
             s_det_pending = false;
         }
         taskEXIT_CRITICAL(&s_det_mux);
-        /* 在途检测被取消时停止BLE并按关闭语义直接放行本次唤醒。 */
+        /* 在途检测被取消时停止 BLE，并按关闭语义直接响应本次唤醒。 */
         if (cancelled)
         {
             (void)prox_wakeup_ble_stop();
@@ -393,7 +427,7 @@ static esp_err_t svc_near_wake_deinit(void *ctx)
     return ESP_OK;
 }
 
-/* 近场唤醒服务生命周期描述符。 */
+/* 近场唤醒服务的回调与上下文。 */
 static const app_service_t s_service =
 {
     .name = "svc_near_wake",
@@ -405,7 +439,7 @@ static const app_service_t s_service =
 };
 
 /**
- * @brief 获取用于注册的近场唤醒服务生命周期描述符。
+ * @brief 获取用于注册的近场唤醒服务描述符。
  * @return 近场唤醒服务描述符指针。
  */
 const app_service_t *svc_near_wake_service(void)
