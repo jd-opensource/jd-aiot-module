@@ -371,6 +371,13 @@ static void on_chat_timeout(void)
     {
         return;
     }
+    /* 当前没有活动对话轮次时忽略静默超时：独立 TTS（如云端语音闹钟）播完后
+       不应再收尾会话、播放 voice_exit，也不应向云端发送 CLIENT_INTERRUPT。 */
+    if (!ai_dialogue_is_active())
+    {
+        joyinside_log_info(TAG, "chat timeout ignored: no active dialogue");
+        return;
+    }
     /* 走统一收尾漏斗:停上行、通知云端、清本地状态、发 WRITE_DIALOGUE_STATUS(OVER)。 */
     /* 存在有声书续播请求时结束会话后恢复断点播放。 */
     if (ai_book_has_resume_pending())
