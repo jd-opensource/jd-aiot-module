@@ -166,7 +166,7 @@ extern "C"
     void drv_at_uart_set_xmodem_done_cb(at_uart_xmodem_done_cb_t cb, void *ctx);
 
     /**
-     * @brief 准备 XMODEM 文件传输，但暂不接管 UART。
+     * @brief 准备 XMODEM 文件传输，但先不独占 UART。
      *
      * 打开镜像并使能发送器，但保持 AT 模式，使调用方仍可发送启动响应帧后再提交。
      * 不再提交的准备操作须调用 drv_at_uart_xmodem_abort() 撤销。
@@ -212,9 +212,9 @@ extern "C"
                                                 void *ctx);
 
     /**
-     * @brief 提交已准备的 XMODEM 传输并接管 UART。
+     * @brief 提交已准备的 XMODEM 传输并独占 UART。
      *
-     * 排空 TX 以确保启动响应完整上线路，清空 RX，并将 RX 任务切换到独占传输模式；
+     * 等 TX 发完以确保启动响应完整上线，清空 RX，并将 RX 任务切换到独占传输模式；
      * 完成回调触发前禁止 AT 发送。仅可在准备成功后调用。
      *
      * @return 无返回值。
