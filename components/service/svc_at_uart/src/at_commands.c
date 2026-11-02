@@ -194,7 +194,7 @@ static void handle_read_status(const uint8_t *payload, uint16_t len)
 #define AT_NET_STATUS_NO_IP          0x02  /* WIFI 已连上但未获取到 IP */
 
 /* 0x810D 响应缓冲区上限：状态、rssi 各 1 字节，ipv4 地址/掩码/网关各含 1 字节长度与最长 15 字节点分地址，
-   ipv4 地址/掩码/网关之后再跟随两个 ipv6 长度字段各 1 字节。 */
+    ipv4 地址/掩码/网关之后再跟随两个 ipv6 长度字段各 1 字节。 */
 #define AT_NET_STATUS_BUF_MAX        64
 
 /**

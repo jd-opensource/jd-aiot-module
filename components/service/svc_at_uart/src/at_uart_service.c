@@ -70,7 +70,7 @@ static void on_at_command(uint16_t action_id, const uint8_t *payload, uint16_t l
 }
 
 /* ── 由 app_event 主题驱动的主动通知（设备到模组）──────────────────────────
-   回调运行于事件泵任务；raw_send 仅入队，因此不会阻塞。 */
+    回调运行于事件泵任务；raw_send 仅入队，因此不会阻塞。 */
 
 /**
  * @brief 校验系统状态事件并通知模块。
