@@ -101,6 +101,8 @@ bool iot_xmodem_ota_is_running(void)
 /* CRC32 的初值和最终异或值。 */
 #define CRC32_INIT_VALUE                  0xFFFFFFFFU
 #define CRC32_FINAL_XOR                   0xFFFFFFFFU
+/* OTA 协议载荷缓冲长度，单位字节。 */
+#define OTA_PAYLOAD_MAX_LEN               128
 
 typedef struct
 {
@@ -135,6 +137,20 @@ mcu_stream_ctx_t;
 /* 活跃流式会话；无会话时为 NULL，由 s_stream_lock 保护。 */
 static SemaphoreHandle_t s_stream_lock; /* 串行化流式会话的发布与访问。 */
 static mcu_stream_ctx_t *s_stream;       /* 当前发布的流式会话。 */
+
+/* 流式下载任务在文件末尾定义，这里先声明给下面的任务描述引用。 */
+static void stream_download_task(void *arg);
+
+/* 任务目录：一次升级起一个下载任务，任务做完自删。 */
+static const app_task_spec_t k_stream_task_spec =
+{
+    .name = "mcu_stream",
+    .fn = stream_download_task,
+    .stack_bytes = APP_TASK_STACK_OTA,
+    .priority = APP_TASK_PRIO_OTA,
+    .core_id = APP_TASK_CORE_ANY,
+    .caps = 0,
+};
 
 /**
  * @brief 请求取消当前流式会话并唤醒阻塞任务。
@@ -804,155 +820,187 @@ static void stream_ctx_free(mcu_stream_ctx_t *c)
     app_mem_free(c);
 }
 
-/**
- * @brief 创建 MCU 固件流式下载与 XMODEM 升级会话。
- * @param[in] user_data MCU OTA 参数，启动成功后由流式会话接管。
- * @return 0 表示会话启动成功，-1 表示参数无效、资源冲突或启动失败。
- */
-int iot_xmodem_ota_stream_start(void *user_data)
+/* 检查流式入口的启动条件；不允许时打完日志返回 false。 */
+static bool is_stream_start_allowed(xiot_ota_param_t *param)
 {
-    /* 声学测试正在占用下载目标与 XMODEM 链路时不创建会话资源。 */
-    /* 声学测试占用升级链路时，拒绝启动或响应 OTA。 */
+    /* 前置条件：声学测试正占着升级链路。 */
     if (iot_service_audio_test_active())
     {
-        return -1;
+        return false;
     }
-    /* 校验固件大小和流式会话初始化状态。 */
-    /* 调用参数为空时，无法构造 OTA 会话并返回失败。 */
-    if (user_data == NULL)
+    /* 前置条件：调用参数为空。 */
+    if (param == NULL)
     {
         joyinside_log_err(TAG, "stream_start: NULL param");
-        return -1;
+        return false;
     }
-    xiot_ota_param_t *param = (xiot_ota_param_t *)user_data; /* 本次 MCU OTA 参数。 */
-    /* 固件可放入本地分区时，拒绝误用流式入口。 */
+    /* 前置条件：固件能放进本地分区，不该走流式入口。 */
     if (param->fireware_size <= MCU_FW_LOCAL_MAX_SIZE)
     {
         joyinside_log_err(TAG, "stream_start: size %u fits locally, use start_at_protocol",
                           (unsigned)param->fireware_size);
-        return -1;   /* 参数仍归调用方 */
+        return false;
     }
-    /* 流式会话锁尚未初始化时，拒绝创建会话。 */
+    /* 前置条件：流式会话锁还没建起来。 */
     if (!s_stream_lock)
     {
         joyinside_log_err(TAG, "stream_start: not initialised");
-        return -1;
+        return false;
     }
+    return true;
+}
 
-    /* 分配上下文、环形缓冲与同步对象。 */
-    mcu_stream_ctx_t *c = (mcu_stream_ctx_t *)app_mem_calloc_psram(1, sizeof(*c)); /* 新建的流式会话上下文。 */
-    /* 上下文为空时，无资源需要释放或分配失败需返回。 */
+/* 从 off 开始依次写：镜像大小、版本长度和版本、CRC32、MD5，返回新的偏移。 */
+static uint16_t ota_put_image_desc(uint8_t *buf, uint16_t off, const xiot_ota_param_t *param,
+                                   uint32_t crc32)
+{
+    /* ver_len 是版本字符串的有效长度，最长 IOT_OTA_VERSION_MAX_LEN。 */
+    uint8_t ver_len = 0;
+
+    PUT_U32_BE(buf, off, param->fireware_size);
+    ver_len = (uint8_t)strnlen(param->version, IOT_OTA_VERSION_MAX_LEN);
+    buf[off++] = ver_len;
+    memcpy(&buf[off], param->version, ver_len);
+    off += ver_len;
+    PUT_U32_BE(buf, off, crc32);
+    memcpy(&buf[off], param->md5, IOT_OTA_MD5_MAX_LEN);
+    off += IOT_OTA_MD5_MAX_LEN;
+    return off;
+}
+
+/* 申请环形缓冲：首选 512KB，不够就降级到 64KB；都拿不到返回 false。 */
+static bool stream_ring_alloc(mcu_stream_ctx_t *c)
+{
+    c->ring = (uint8_t *)app_mem_alloc_psram(STREAM_RING_SIZE);
+
+    /* 前置条件：首选缓冲就申请到了，直接用满容量。 */
+    if (c->ring)
+    {
+        c->ring_size = STREAM_RING_SIZE;
+        return true;
+    }
+    joyinside_log_warn(TAG, "stream_start: %uKB ring OOM, fallback to %uKB",
+                       (unsigned)(STREAM_RING_SIZE / 1024),
+                       (unsigned)(STREAM_RING_SIZE_FALLBACK / 1024));
+    c->ring = (uint8_t *)app_mem_alloc_psram(STREAM_RING_SIZE_FALLBACK);
+
+    /* 前置条件：降级缓冲也申请不到。 */
+    if (!c->ring)
+    {
+        joyinside_log_err(TAG, "stream_start: OOM (ring)");
+        return false;
+    }
+    c->ring_size = STREAM_RING_SIZE_FALLBACK;
+    return true;
+}
+
+/* 云端给了 32 位 MD5 才启用下载过程中的完整镜像校验。 */
+static void stream_init_md5(mcu_stream_ctx_t *c, const xiot_ota_param_t *param)
+{
+    if (strlen(param->md5) != 32)
+    {
+        return;
+    }
+    mbedtls_md5_init(&c->md5_ctx);
+    mbedtls_md5_starts(&c->md5_ctx);
+    c->md5_init = true;
+}
+
+/* 申请上下文、环形缓冲和同步对象；任一步失败返回 NULL。 */
+static mcu_stream_ctx_t *stream_ctx_alloc(const xiot_ota_param_t *param)
+{
+    /* c 是新建的流式会话上下文。 */
+    mcu_stream_ctx_t *c = (mcu_stream_ctx_t *)app_mem_calloc_psram(1, sizeof(*c));
+
+    /* 前置条件：上下文申请不到。 */
     if (!c)
     {
         joyinside_log_err(TAG, "stream_start: OOM (ctx)");
-        return -1;
+        return NULL;
     }
-    c->ring = (uint8_t *)app_mem_alloc_psram(STREAM_RING_SIZE);
-    /* 首选环形缓冲分配失败时尝试降级，降级仍失败则退出。 */
-    if (!c->ring)
+    /* 前置条件：环形缓冲申请不到（首选和降级都失败）。 */
+    if (!stream_ring_alloc(c))
     {
-        joyinside_log_warn(TAG, "stream_start: %uKB ring OOM, fallback to %uKB",
-                           (unsigned)(STREAM_RING_SIZE / 1024),
-                           (unsigned)(STREAM_RING_SIZE_FALLBACK / 1024));
-        c->ring = (uint8_t *)app_mem_alloc_psram(STREAM_RING_SIZE_FALLBACK);
-        /* 首选环形缓冲分配失败时尝试降级，降级仍失败则退出。 */
-        if (!c->ring)
-        {
-            joyinside_log_err(TAG, "stream_start: OOM (ring)");
-            app_mem_free(c);
-            return -1;
-        }
-        c->ring_size = STREAM_RING_SIZE_FALLBACK;
-    }
-    /* 首选环形缓冲分配成功时，采用完整缓冲容量。 */
-    else
-    {
-        c->ring_size = STREAM_RING_SIZE;
+        app_mem_free(c);
+        return NULL;
     }
     c->lock = xSemaphoreCreateMutex();
     c->space_sem = xSemaphoreCreateBinary();
-    /* 互斥锁或空间信号量创建失败时，释放上下文。 */
+
+    /* 前置条件：同步对象建不出来。 */
     if (!c->lock || !c->space_sem)
     {
         joyinside_log_err(TAG, "stream_start: sem create failed");
         stream_ctx_free(c);
-        return -1;
+        return NULL;
     }
     memcpy(&c->params, param, sizeof(c->params));
     c->crc = CRC32_INIT_VALUE;
-    /* 参数中的 MD5 长度有效时，初始化完整镜像校验。 */
-    if (strlen(param->md5) == 32)
-    {
-        mbedtls_md5_init(&c->md5_ctx);
-        mbedtls_md5_starts(&c->md5_ctx);
-        c->md5_init = true;
-    }
+    stream_init_md5(c, param);
+    return c;
+}
 
-    /* 启动任务前发布会话，避免应答无主。 */
+/* 发布会话：同一时刻只允许一个流式会话。 */
+static bool stream_publish(mcu_stream_ctx_t *c)
+{
     xSemaphoreTake(s_stream_lock, portMAX_DELAY);
-    /* 已有流式会话发布时，拒绝并发创建第二个会话。 */
+
+    /* 前置条件：已经有流式会话在跑，不能再建第二个。 */
     if (s_stream != NULL)
     {
         xSemaphoreGive(s_stream_lock);
         joyinside_log_err(TAG, "stream_start: session already active");
-        stream_ctx_free(c);
-        return -1;
+        return false;
     }
     s_stream = c;
     xSemaphoreGive(s_stream_lock);
-
     s_running = true;
+    return true;
+}
 
-    /* 流式下载任务配置。 */
-    app_task_spec_t spec =
+/* 撤销已发布会话；只有全局会话仍指向它时才清。 */
+static void stream_unpublish(mcu_stream_ctx_t *c)
+{
+    s_running = false;
+    xSemaphoreTake(s_stream_lock, portMAX_DELAY);
+
+    /* 全局会话仍指向本上下文时才撤销，避免误清后续会话。 */
+    if (s_stream == c)
     {
-        .name        = "mcu_stream",
-        .fn          = stream_download_task,
-        .stack_bytes = APP_TASK_STACK_OTA,
-        .priority    = APP_TASK_PRIO_OTA,
-        .core_id     = APP_TASK_CORE_ANY,
-        .caps        = 0,
-    };
-    /* 下载任务创建失败时，撤销已发布会话并释放资源。 */
-    if (app_task_create(&spec, c, NULL) != ESP_OK)
+        s_stream = NULL;
+    }
+    xSemaphoreGive(s_stream_lock);
+}
+
+/* 起流式下载任务；建不起来返回 false。 */
+static bool stream_task_start(mcu_stream_ctx_t *c)
+{
+    /* 前置条件：任务创建失败。 */
+    if (app_task_create(&k_stream_task_spec, c, NULL) != ESP_OK)
     {
         joyinside_log_err(TAG, "stream_start: download task create failed");
-        s_running = false;
-        xSemaphoreTake(s_stream_lock, portMAX_DELAY);
-        /* 全局会话仍指向当前上下文时，安全撤销其发布状态。 */
-        if (s_stream == c)
-        {
-            s_stream = NULL;
-        }
-        xSemaphoreGive(s_stream_lock);
-        stream_ctx_free(c);
-        return -1;
+        return false;
     }
+    return true;
+}
 
-    /* 下载完成前 CRC 未知，以 MD5 供主机校验。 */
-    /* WRITE_OTA_START 协议载荷缓冲。 */
-    uint8_t payload[128] =
-    {
-        0
-    };
-    uint16_t off = 0; /* 当前协议载荷写入偏移。 */
-    PUT_U32_BE(payload, off, param->fireware_size);
-    uint8_t ver_len = (uint8_t)strnlen(param->version, IOT_OTA_VERSION_MAX_LEN); /* 固件版本有效长度。 */
-    payload[off++] = ver_len;
-    memcpy(&payload[off], param->version, ver_len);
-    off += ver_len;
-    PUT_U32_BE(payload, off, 0);
-    memcpy(&payload[off], param->md5, IOT_OTA_MD5_MAX_LEN);
-    off += IOT_OTA_MD5_MAX_LEN;
+/* 发 WRITE_OTA_START 通知主机；入队失败就中止会话，由下载任务释放资源。 */
+static int stream_notify_host(mcu_stream_ctx_t *c, xiot_ota_param_t *param)
+{
+    /* payload 是 WRITE_OTA_START 载荷，off 是它的长度。 */
+    uint8_t payload[OTA_PAYLOAD_MAX_LEN] = { 0 };
+    uint16_t off = 0;
 
+    /* 流式下载完成前 CRC 未知，字段填 0，由主机用 MD5 校验。 */
+    off = ota_put_image_desc(payload, 0, param, 0);
     joyinside_log_info(TAG, "MCU OTA streaming: version=%s size=%u (crc32=0, verify via md5)",
-             param->version, (unsigned)param->fireware_size);
-    /* 升级通知无法入队时，清除或中止本次会话。 */
+                       param->version, (unsigned)param->fireware_size);
+
+    /* 前置条件：通知入队失败。 */
     if (!drv_at_uart_send(AT_CMD_WRITE_OTA_START, AT_CMD_WRITE_OTA_START_RSP,
                           payload, off, WRITE_OTA_START_RSP_TIMEOUT_MS,
                           write_ota_start_rsp, param))
     {
-        /* 入队失败时中止任务，由任务释放上下文。 */
         joyinside_log_err(TAG, "WRITE_OTA_START enqueue failed");
         s_running = false;
         c->abort = true;
@@ -960,6 +1008,49 @@ int iot_xmodem_ota_stream_start(void *user_data)
         return -1;
     }
     return 0;
+}
+
+/**
+ * @brief 创建 MCU 固件流式下载与 XMODEM 升级会话。
+ * @param[in] user_data MCU OTA 参数，启动成功后参数归下载任务释放。
+ * @return 0 表示会话启动成功，-1 表示参数无效、资源冲突或启动失败。
+ */
+int iot_xmodem_ota_stream_start(void *user_data)
+{
+    /* param 是本轮 MCU OTA 参数，接管后由下载任务释放。 */
+    xiot_ota_param_t *param = (xiot_ota_param_t *)user_data;
+    /* c 是本次新建的流式会话。 */
+    mcu_stream_ctx_t *c = NULL;
+
+    /* 前置条件：参数、固件大小或运行环境不允许走流式入口。 */
+    if (!is_stream_start_allowed(param))
+    {
+        return -1;
+    }
+
+    /* 第 1 步：申请上下文、环形缓冲和同步对象。 */
+    c = stream_ctx_alloc(param);
+
+    if (!c)
+    {
+        return -1;
+    }
+    /* 第 2 步：先发布会话再起任务，避免主机应答找不到会话。 */
+    if (!stream_publish(c))
+    {
+        stream_ctx_free(c);
+        return -1;
+    }
+    /* 第 3 步：起下载任务；建不起来就撤销发布会话并释放资源。 */
+    if (!stream_task_start(c))
+    {
+        stream_unpublish(c);
+        stream_ctx_free(c);
+        return -1;
+    }
+
+    /* 第 4 步：通知主机固件已就绪；失败时由下载任务按 abort 收尾。 */
+    return stream_notify_host(c, param);
 }
 
 /* ── 主机向本机请求通过 XMODEM 发送镜像（READ_OTA_START） ───────────────── */
