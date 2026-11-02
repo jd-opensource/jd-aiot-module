@@ -1070,158 +1070,196 @@ static void read_ota_fail(void)
     stream_cancel();   /* 无流式会话时无副作用 */
 }
 
-/**
- * @brief 处理主机读取 OTA 镜像请求并启动对应 XMODEM 发送流程。
- * @param[in] action_id 主机动作标识，本处理流程无需使用。
- * @param[in] payload 主机请求载荷，可用于记录版本长度。
- * @param[in] len 主机请求载荷长度。
- * @param[in] ctx 回调上下文，本处理流程无需使用。
- * @return 无返回值；升级启动结果通过主机和云端状态上报。
- */
-static void on_read_ota_start(uint16_t action_id, const uint8_t *payload, uint16_t len, void *ctx)
+/* 标记传输已启动、组好流式成功响应并打日志；返回载荷长度。 */
+static uint16_t read_ota_announce_stream(mcu_stream_ctx_t *c, uint8_t *rsp)
 {
-    /* 声学测试仍在占用 US673 与串口控制面时拒绝主机读取请求。 */
-    /* 声学测试占用升级链路时，拒绝启动或响应 OTA。 */
-    if (iot_service_audio_test_active())
-    {
-        read_ota_fail();
-        return;
-    }
-    /* 记录主机请求并暂停有声书业务。 */
-    (void)action_id;
-    (void)ctx;
-    /* 请求载荷存在且至少含版本长度字节时，记录请求信息。 */
-    if (payload && len >= 1)
-    {
-        joyinside_log_info(TAG, "READ_OTA_START: host requested (ver_len=%u)", (unsigned)payload[0]);
-    }
-    app_event_post(APP_EVT_OTA_START);   /* MCU 升级前停止有声书 */
+    c->transfer_started = true;   /* 告诉下载任务的看门狗主机已请求 */
+    rsp[0] = READ_OTA_START_SUCCESS;
 
-    /* 流式会话直接从下载环读取并启动 XMODEM。 */
-    xSemaphoreTake(s_stream_lock, portMAX_DELAY);
-    mcu_stream_ctx_t *c = s_stream; /* 当前流式会话快照。 */
-    /* 流式会话存在且未中止时，优先从下载环提供镜像。 */
-    if (c && !c->abort)
-    {
-        /* 流式传输已启动时，忽略主机的重复请求。 */
-        if (c->transfer_started)
-        {
-            joyinside_log_warn(TAG, "READ_OTA_START: duplicate request ignored");
-            xSemaphoreGive(s_stream_lock);
-            return;
-        }
-        c->transfer_started = true;   /* 通知看门狗主机已请求 */
-        /* 流式 READ_OTA_START 响应载荷。 */
-        uint8_t rsp[128] =
-        {
-            0
-        };
-        uint16_t off = 0; /* 当前响应载荷写入偏移。 */
-        rsp[off++] = READ_OTA_START_SUCCESS;
-        PUT_U32_BE(rsp, off, c->params.fireware_size);
-        uint8_t ver_len = (uint8_t)strnlen(c->params.version, IOT_OTA_VERSION_MAX_LEN); /* 流式固件版本有效长度。 */
-        rsp[off++] = ver_len;
-        memcpy(&rsp[off], c->params.version, ver_len);
-        off += ver_len;
-        PUT_U32_BE(rsp, off, 0);   /* 流式下载完成前 CRC 未知 */
-        memcpy(&rsp[off], c->params.md5, IOT_OTA_MD5_MAX_LEN);
-        off += IOT_OTA_MD5_MAX_LEN;
+    joyinside_log_info(TAG, "READ_OTA_START: streaming %u bytes (crc32=0, host verifies via md5)",
+                       (unsigned)c->params.fireware_size);
 
-        joyinside_log_info(TAG, "READ_OTA_START: streaming %u bytes (crc32=0, host verifies via md5)",
-                 (unsigned)c->params.fireware_size);
-        /* READ_OTA_START 成功响应发送失败时，中止已准备的升级。 */
-        if (!drv_at_uart_raw_send(AT_CMD_READ_OTA_START_RSP, rsp, off))
-        {
-            joyinside_log_err(TAG, "READ_OTA_START: send response failed; aborting");
-            xSemaphoreGive(s_stream_lock);
-            read_ota_fail();
-            stream_cancel();
-            return;
-        }
-        /* 流式 XMODEM 准备失败时，上报失败并取消会话。 */
-        if (drv_at_uart_xmodem_prepare_stream(c->params.fireware_size, STREAM_BLOCK_SIZE,
-                                              stream_get_block, c) != ESP_OK)
-        {
-            joyinside_log_err(TAG, "READ_OTA_START: xmodem prepare_stream failed; aborting");
-            xSemaphoreGive(s_stream_lock);
-            read_ota_fail();
-            stream_cancel();
-            return;
-        }
-        drv_at_uart_xmodem_commit();
-        xSemaphoreGive(s_stream_lock);
-        return;
-    }
+    /* 流式下载完成前 CRC 未知，字段填 0，主机用 MD5 校验。 */
+    return ota_put_image_desc(rsp, 1, &c->params, 0);
+}
+
+/* 流式启动失败的统一收尾：先记日志，再解锁、回失败给主机并取消会话。 */
+static void read_ota_stream_abort(const char *reason)
+{
+    joyinside_log_err(TAG, "READ_OTA_START: %s", reason);
     xSemaphoreGive(s_stream_lock);
+    read_ota_fail();
+    stream_cancel();
+}
 
-    /* 本地模式读取并校验已缓存固件。 */
-    xiot_ota_param_t *param = (xiot_ota_param_t *)app_mem_calloc_psram(1, sizeof(*param)); /* 本地缓存固件参数。 */
-    /* 本地 OTA 参数内存分配失败时，报告启动失败。 */
+/* 锁内发送成功响应并提交流式 XMODEM；失败时本函数已解锁并完成失败收尾。 */
+static bool read_ota_stream_begin(mcu_stream_ctx_t *c, const uint8_t *rsp, uint16_t off)
+{
+    /* 前置条件：成功响应发不出去。 */
+    if (!drv_at_uart_raw_send(AT_CMD_READ_OTA_START_RSP, rsp, off))
+    {
+        read_ota_stream_abort("send response failed; aborting");
+        return false;
+    }
+    /* 前置条件：流式 XMODEM 准备失败。 */
+    if (drv_at_uart_xmodem_prepare_stream(c->params.fireware_size, STREAM_BLOCK_SIZE,
+                                          stream_get_block, c) != ESP_OK)
+    {
+        read_ota_stream_abort("xmodem prepare_stream failed; aborting");
+        return false;
+    }
+    drv_at_uart_xmodem_commit();
+    xSemaphoreGive(s_stream_lock);
+    return true;
+}
+
+/* 有流式会话时从下载环供数；返回 true 表示这次请求已经处理完。 */
+static bool read_ota_start_streaming(void)
+{
+    /* rsp 是回给主机的成功响应载荷，off 是它的长度。 */
+    uint8_t rsp[OTA_PAYLOAD_MAX_LEN] = { 0 };
+    uint16_t off = 0;
+    /* c 是锁内取到的流式会话。 */
+    mcu_stream_ctx_t *c = NULL;
+
+    xSemaphoreTake(s_stream_lock, portMAX_DELAY);
+    c = s_stream;
+
+    /* 前置条件：没有流式会话或会话已中止，交给本地镜像流程。 */
+    if (!c || c->abort)
+    {
+        xSemaphoreGive(s_stream_lock);
+        return false;
+    }
+    /* 前置条件：主机重复请求，直接忽略。 */
+    if (c->transfer_started)
+    {
+        joyinside_log_warn(TAG, "READ_OTA_START: duplicate request ignored");
+        xSemaphoreGive(s_stream_lock);
+        return true;
+    }
+
+    /* 第 1 步：标记传输已启动，组好成功响应。 */
+    off = read_ota_announce_stream(c, rsp);
+
+    /* 第 2 步：发响应并准备流式 XMODEM；失败时这一步已解锁并完成收尾。 */
+    read_ota_stream_begin(c, rsp, off);
+    return true;
+}
+
+/* 读回本地缓存的 OTA 参数、算 CRC 并准备 XMODEM；任一步失败返回 false。 */
+static bool is_local_image_ready(xiot_ota_param_t *param)
+{
+    /* 前置条件：Flash 里没有 MCU OTA 参数。 */
+    if (dev_info_get(KV_MCU_OTA_PARAMS, (char *)param, sizeof(*param)) != ESP_OK)
+    {
+        joyinside_log_err(TAG, "READ_OTA_START: no stored MCU OTA params");
+        return false;
+    }
+    /* 前置条件：镜像 CRC32 算不出来。 */
+    if (joyinside_calculate_file_crc32(param->fireware_path, param->fireware_size,
+                                       &param->crc32) != 0)
+    {
+        joyinside_log_err(TAG, "READ_OTA_START: crc32 of %s failed", param->fireware_path);
+        return false;
+    }
+    /* 前置条件：本地文件 XMODEM 准备失败。 */
+    if (drv_at_uart_xmodem_prepare(param->fireware_path, param->fireware_size,
+                                   XMODEM_BLOCK_SIZE) != ESP_OK)
+    {
+        joyinside_log_err(TAG, "READ_OTA_START: xmodem prepare failed");
+        return false;
+    }
+    return true;
+}
+
+/* 组装本地成功响应、发给主机并提交 XMODEM 传输；失败时已回失败给主机。 */
+static bool read_ota_local_commit(xiot_ota_param_t *param)
+{
+    /* rsp 是回给主机的成功响应载荷，off 是它的长度。 */
+    uint8_t rsp[OTA_PAYLOAD_MAX_LEN] = { 0 };
+    uint16_t off = 0;
+
+    rsp[0] = READ_OTA_START_SUCCESS;
+    /* 本地镜像 CRC 已知，直接填进响应。 */
+    off = ota_put_image_desc(rsp, 1, param, param->crc32);
+
+    joyinside_log_info(TAG, "READ_OTA_START: serving %s (%u bytes, crc32=0x%08X)",
+                       param->fireware_path, (unsigned)param->fireware_size,
+                       (unsigned)param->crc32);
+
+    /* 前置条件：成功响应发不出去。 */
+    if (!drv_at_uart_raw_send(AT_CMD_READ_OTA_START_RSP, rsp, off))
+    {
+        joyinside_log_err(TAG, "READ_OTA_START: send response failed; aborting");
+        drv_at_uart_xmodem_abort();
+        read_ota_fail();
+        return false;
+    }
+    drv_at_uart_xmodem_commit();
+    return true;
+}
+
+/* 本地模式：读回缓存的镜像参数，校验后交给 XMODEM 发送。 */
+static void read_ota_start_local(void)
+{
+    /* param 是本地缓存固件的参数副本。 */
+    xiot_ota_param_t *param = (xiot_ota_param_t *)app_mem_calloc_psram(1, sizeof(*param));
+
+    /* 前置条件：参数内存申请不到。 */
     if (!param)
     {
         joyinside_log_err(TAG, "READ_OTA_START: OOM");
         read_ota_fail();
         return;
     }
-
-    /* 从 Flash 读取 MCU OTA 参数失败时，无法发送本地镜像。 */
-    if (dev_info_get(KV_MCU_OTA_PARAMS, (char *)param, sizeof(*param)) != ESP_OK)
+    /* 前置条件：读参数、算 CRC、准备 XMODEM 任一步失败。 */
+    if (!is_local_image_ready(param))
     {
-        joyinside_log_err(TAG, "READ_OTA_START: no stored MCU OTA params");
-        read_ota_fail();
-        app_mem_free(param);
-        return;
-    }
-    /* 本地镜像 CRC32 计算失败时，拒绝启动传输。 */
-    if (joyinside_calculate_file_crc32(param->fireware_path, param->fireware_size, &param->crc32) != 0)
-    {
-        joyinside_log_err(TAG, "READ_OTA_START: crc32 of %s failed", param->fireware_path);
         read_ota_fail();
         app_mem_free(param);
         return;
     }
 
-    /* AT 模式下以 XMODEM-128 准备本地固件发送。 */
-    /* 本地文件 XMODEM 准备失败时，报告并释放参数。 */
-    if (drv_at_uart_xmodem_prepare(param->fireware_path, param->fireware_size,
-                                   XMODEM_BLOCK_SIZE) != ESP_OK)
-    {
-        joyinside_log_err(TAG, "READ_OTA_START: xmodem prepare failed");
-        read_ota_fail();
-        app_mem_free(param);
-        return;
-    }
+    /* 第 1 步：发成功响应并提交传输；失败时这一步已回失败给主机。 */
+    read_ota_local_commit(param);
 
-    /* 先发送成功响应，再提交传输。 */
-    /* 本地 READ_OTA_START 响应载荷。 */
-    uint8_t rsp[128] =
-    {
-        0
-    };
-    uint16_t off = 0; /* 当前协议载荷写入偏移。 */
-    rsp[off++] = READ_OTA_START_SUCCESS;
-    PUT_U32_BE(rsp, off, param->fireware_size);
-    uint8_t ver_len = (uint8_t)strnlen(param->version, IOT_OTA_VERSION_MAX_LEN); /* 固件版本有效长度。 */
-    rsp[off++] = ver_len;
-    memcpy(&rsp[off], param->version, ver_len);
-    off += ver_len;
-    PUT_U32_BE(rsp, off, param->crc32);
-    memcpy(&rsp[off], param->md5, IOT_OTA_MD5_MAX_LEN);
-    off += IOT_OTA_MD5_MAX_LEN;
-
-    joyinside_log_info(TAG, "READ_OTA_START: serving %s (%u bytes, crc32=0x%08X)",
-             param->fireware_path, (unsigned)param->fireware_size, (unsigned)param->crc32);
-    /* READ_OTA_START 成功响应发送失败时，中止已准备的升级。 */
-    if (!drv_at_uart_raw_send(AT_CMD_READ_OTA_START_RSP, rsp, off))
-    {
-        joyinside_log_err(TAG, "READ_OTA_START: send response failed; aborting");
-        drv_at_uart_xmodem_abort();
-        read_ota_fail();
-        app_mem_free(param);
-        return;
-    }
-    drv_at_uart_xmodem_commit();
     app_mem_free(param);
+}
+
+/**
+ * @brief 处理主机读取 OTA 镜像请求并启动对应 XMODEM 发送流程。
+ * @param[in] action_id 主机动作标识，本流程不使用。
+ * @param[in] payload 主机请求载荷，可用于记录版本长度。
+ * @param[in] len 主机请求载荷长度。
+ * @param[in] ctx 回调上下文，本流程不使用。
+ * @return 无返回值；升级启动结果通过主机和云端状态上报。
+ */
+static void on_read_ota_start(uint16_t action_id, const uint8_t *payload, uint16_t len, void *ctx)
+{
+    (void)action_id;
+    (void)ctx;
+
+    /* 前置条件：声学测试正占着升级链路，直接回失败。 */
+    if (iot_service_audio_test_active())
+    {
+        read_ota_fail();
+        return;
+    }
+
+    /* 第 1 步：记下主机的请求，并停掉有声书。 */
+    if (payload && len >= 1)
+    {
+        joyinside_log_info(TAG, "READ_OTA_START: host requested (ver_len=%u)", (unsigned)payload[0]);
+    }
+    app_event_post(APP_EVT_OTA_START); /* MCU 升级前停掉有声书 */
+
+    /* 第 2 步：有流式会话就从下载环供数，没有就用本地缓存的镜像。 */
+    if (read_ota_start_streaming())
+    {
+        return;
+    }
+    read_ota_start_local();
 }
 
 /* ── 传输完成后向云端报告 ───────────────────────────────────────────────── */
