@@ -349,7 +349,7 @@ static void sys_monitor_task(void *param)
         //print_tasks_info();
             print_socket_info();
     }
-    vTaskDelete(NULL);
+    vTaskDeleteWithCaps(NULL);
     return;
 }
 
@@ -535,7 +535,7 @@ static void connect_cloud()
     } 
 }
 
-#define REQUESET_TRY_MAX 3
+#define REQUESET_TRY_MAX 5
 #define TMP_MAX_LEN 1024
 extern int request_public_config(char *url, char **devcert_url);
 extern int request_dev_cert(char *token, char *url);
@@ -571,10 +571,11 @@ void prepare_init_task(void *p)
             if (request_public_config(tmp, &dev_cert_url) == JOYINSIDE_OK ) {
                 break;
             }
+            joyinside_log_err("Request public config %d times error.", try_times);
         }
         if (dev_cert_url == NULL) {
             joyinside_log_err("Request public config error.");
-            n_event = JOYINSIDE_EVENT_PROPARE_INIT;
+            n_event = JOYINSIDE_EVENT_AI_CLOUD_CONNECT_ERR;
             goto prepare_init_task_end;
         }
         joyinside_log_info("Request dev_cert_url: %s", dev_cert_url?dev_cert_url:"NULL");
@@ -588,7 +589,7 @@ void prepare_init_task(void *p)
             }
         } else {
             joyinside_log_err("not the dev_cert_url or token.");
-            n_event = JOYINSIDE_EVENT_INFO_CHECK;//not find bind info, jump the info check
+            n_event = JOYINSIDE_EVENT_PROPARE_INIT;//not find bind info, jump the info check
             goto prepare_init_task_end;
         }
 
@@ -644,7 +645,7 @@ prepare_init_task_end:
     if (dev_cert_url) {
         free(dev_cert_url);
     }
-    vTaskDelete(NULL);
+    vTaskDeleteWithCaps(NULL);
     return;
 }
 

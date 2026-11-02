@@ -304,7 +304,7 @@ static void recorder_drain_task(void *arg)
     uint8_t *audio_data = malloc(DRAIN_BUF_SIZE);
     if (!audio_data) {
         joyinside_log_err("Failed to allocate audio buffer");
-        vTaskDelete(NULL);
+        vTaskDeleteWithCaps(NULL);
         return;
     }
 
@@ -334,7 +334,7 @@ static void recorder_drain_task(void *arg)
         }
     }
     joyinside_log_info("Recorder drain task end.");
-    vTaskDelete(NULL);
+    vTaskDeleteWithCaps(NULL);
     return;
 }
 

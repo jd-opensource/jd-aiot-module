@@ -159,7 +159,7 @@ file_xmodem_exit:
     vTaskDelay(pdMS_TO_TICKS(10000));
     reset_req_notify_all_timeout(10);
 
-    vTaskDelete(NULL);
+    vTaskDeleteWithCaps(NULL);
 }
 
 void *xmodem_start(char *fireware_path, size_t fireware_size)
@@ -734,7 +734,7 @@ static void xmodem_serial_net_http_thread(void *p)
     }
 
 http_thread_exit:
-    vTaskDelete(NULL);
+    vTaskDeleteWithCaps(NULL);
 }
 
 /* ---- xmodem 传输主线程 ----
@@ -854,7 +854,7 @@ xmodem_exit:
     vTaskDelay(pdMS_TO_TICKS(10000));
     reset_req_notify_all_timeout(10);
 
-    vTaskDelete(NULL);
+    vTaskDeleteWithCaps(NULL);
 }
 
 int xmodem_serial_net_start(const char *url, char *md5, void *usr_data)

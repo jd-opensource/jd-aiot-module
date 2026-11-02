@@ -210,7 +210,7 @@ static void book_download_task(void *args)
     char *buf = malloc(BOOK_DL_READ_BUF);
     if (!buf) {
         joyinside_log_err("OOM at alloc %d", BOOK_DL_READ_BUF);
-        vTaskDelete(NULL);
+        vTaskDeleteWithCaps(NULL);
         return;
     }
     int ret = -1, retry_count = 0;
@@ -350,7 +350,7 @@ static void book_download_task(void *args)
         xEventGroupClearBits(_g_book->event, BOOK_EVENT_DOWNLOAD_BIT);
     }
     free(buf);
-    vTaskDelete(NULL);   
+    vTaskDeleteWithCaps(NULL);
     return;
 
 }
@@ -397,7 +397,7 @@ static void book_audio_play_task(void *)
     char *buf = malloc(BUF_SIZE);
     if (!buf) {
         joyinside_log_err("OOM at alloc buf in book play task.");
-        vTaskDelete(NULL);
+        vTaskDeleteWithCaps(NULL);
         return;
     }
     int rlen = 0, play_count = 0;
@@ -440,7 +440,7 @@ static void book_audio_play_task(void *)
         }
     }
     joyinside_log_err("joyinside book play task stop.");
-    vTaskDelete(NULL);
+    vTaskDeleteWithCaps(NULL);
     return;
 }
 

@@ -1454,7 +1454,7 @@ static void tts_play_task(void *arg)
     char *buf = malloc(BUF_SIZE);
     if (!buf) {
         joyinside_log_err("Failed to allocate audio buffer");
-        vTaskDelete(NULL);
+        vTaskDeleteWithCaps(NULL);
         return;
     }
     int ret = 0;
@@ -1503,7 +1503,7 @@ static void tts_play_task(void *arg)
             }
         }
     }
-    vTaskDelete(NULL);
+    vTaskDeleteWithCaps(NULL);
     return;
 }
 

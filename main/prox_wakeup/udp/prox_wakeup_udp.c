@@ -311,7 +311,7 @@ void udp_task(void *arg)
         udp_receiver_recv(s_prox_udp_params.recv_fd, rx_buf, sizeof(rx_buf));
     }
 
-    vTaskDelete(NULL);
+    vTaskDeleteWithCaps(NULL);
 }
 
 int prox_wakeup_udp_init(void)

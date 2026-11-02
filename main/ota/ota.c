@@ -203,7 +203,7 @@ static void ota_thread(void *p)
     free(_url);
     _url = NULL;
     _ota_thread = NULL;
-    vTaskDelete(NULL);
+    vTaskDeleteWithCaps(NULL);
 }
 
 
@@ -231,7 +231,7 @@ void ota_start(const char *url, ota_cb_t cb, char *md5, void *usr_data)
     _ota_cb = cb;
     _usr_data = usr_data;
     TaskHandle_t handle;
-    //xTaskCreate(ota_thread, "ota", 4096, NULL, 4, &handle);
+    // xTaskCreate(ota_thread, "ota", 4096, NULL, 4, &handle);
     xTaskCreatePinnedToCoreWithCaps(ota_thread, "ota", 4 * 1024, NULL, 14, &handle, tskNO_AFFINITY, MALLOC_CAP_INTERNAL);
     _ota_thread = (void *)handle;
 }

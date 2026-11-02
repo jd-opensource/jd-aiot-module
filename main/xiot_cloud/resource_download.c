@@ -266,7 +266,7 @@ static void file_download_task(void *arg)
     free(param->file_path);
     free(param->md5);
     free(param);
-    vTaskDelete(NULL);
+    vTaskDeleteWithCaps(NULL);
 }
 
 int file_download_thread(char *url, char *file_path, int file_size, char *md5,
@@ -300,7 +300,7 @@ int file_download_thread(char *url, char *file_path, int file_size, char *md5,
     }
 
     TaskHandle_t download_handle = NULL;
-    BaseType_t xret = xTaskCreatePinnedToCoreWithCaps(file_download_task, "file_dl", 4096, param, 1, &download_handle, tskNO_AFFINITY, MALLOC_CAP_SPIRAM);
+    BaseType_t xret = xTaskCreatePinnedToCoreWithCaps(file_download_task, "file_dl", 4096, param, 1, &download_handle, tskNO_AFFINITY, MALLOC_CAP_INTERNAL);
     if (xret != pdPASS || download_handle == NULL) {
         joyinside_log_err("xTaskCreate file_download_task failed");
         free(param->url);

@@ -180,7 +180,7 @@ opus_task_end:
     }
     joyinside_log_err(">>opus task stop.");
 
-    vTaskDelete(NULL);
+    vTaskDeleteWithCaps(NULL);
 }
 
 QueueHandle_t opus_get_encodec_queue()

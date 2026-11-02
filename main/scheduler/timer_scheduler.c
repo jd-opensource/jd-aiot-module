@@ -269,6 +269,7 @@ esp_err_t timer_manager_init(void)
     if (xTaskCreatePinnedToCoreWithCaps(timer_scheduler_task, "timer_s", 
             4 * 1024, NULL, 5, NULL, tskNO_AFFINITY, MALLOC_CAP_SPIRAM) != pdPASS) {
                 joyinside_log_err("Failed to create timer_scheduler task");
+                vTaskDeleteWithCaps(NULL);
     }
     return ESP_OK;
 }
