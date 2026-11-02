@@ -126,70 +126,108 @@ static const httpd_uri_t k_ws_uri =
 /* 测试状态，只由 audio_ctrl 任务推进。 */
 typedef enum
 {
-    TEST_NORMAL = 0,                     /* 正常业务，未占用 US673 */
-    TEST_ENTERING,                       /* 正在暂停云服务并申请录音资源 */
-    TEST_READY,                          /* 已进入测试，可录音或播放 */
-    TEST_STARTING,                       /* 正在等 US673 开始录音 */
-    TEST_RECORDING,                      /* 录音数据正在上传 */
-    TEST_STOPPING,                       /* 正在停止录音 */
-    TEST_EXITING,                        /* 正在恢复正常业务 */
-    TEST_ERROR,                          /* 清理或恢复不完整，必须再次恢复 */
+    TEST_NORMAL = 0,                       /* 正常业务，未占用 US673 */
+    TEST_ENTERING,                         /* 正在暂停云服务并申请录音资源 */
+    TEST_READY,                            /* 已进入测试，可录音或播放 */
+    TEST_STARTING,                         /* 正在等 US673 开始录音 */
+    TEST_RECORDING,                        /* 录音数据正在上传 */
+    TEST_STOPPING,                         /* 正在停止录音 */
+    TEST_EXITING,                          /* 正在恢复正常业务 */
+    TEST_ERROR,                            /* 清理或恢复不完整，必须再次恢复 */
 } test_state_t;
 
 /* 控制任务接收的内部消息类型。 */
 typedef enum
 {
-    CTRL_ENABLE,                         /* AT 启停 HTTP 服务 */
-    CTRL_ENABLE_ON_NET,                  /* AT 进入测试态并在网络就绪后启服 */
-    CTRL_CONFIGURE,                      /* WS 设置录音通道模式 */
-    CTRL_ENTER,                          /* WS 进入测试态 */
-    CTRL_RECORD_START,                   /* WS 开始录音 */
-    CTRL_RECORD_STOP,                    /* WS 停止录音 */
-    CTRL_EXIT,                           /* WS 结束当前会话但保留测试态 */
-    CTRL_PLAY_START,                     /* WS 开始 URL 播放 */
-    CTRL_PLAY_STOP,                      /* WS 停止 URL 播放 */
-    CTRL_DUPLEX_START,                   /* WS 同时开始录音与 URL 播放 */
-    CTRL_DUPLEX_STOP,                    /* WS 同时停止播放与录音 */
-    CTRL_PLAY_DONE,                      /* 下载线程报告自然完成或失败 */
-    CTRL_CLIENT_CLOSED,                  /* 唯一 WS 客户端已断开 */
-    CTRL_NETWORK_DOWN,                   /* Wi-Fi 失去可用 IP */
+    CTRL_ENABLE,                           /* AT 启停 HTTP 服务 */
+    CTRL_ENABLE_ON_NET,                    /* AT 进入测试态并在网络就绪后启服 */
+    CTRL_CONFIGURE,                        /* WS 设置录音通道模式 */
+    CTRL_ENTER,                            /* WS 进入测试态 */
+    CTRL_RECORD_START,                     /* WS 开始录音 */
+    CTRL_RECORD_STOP,                      /* WS 停止录音 */
+    CTRL_EXIT,                             /* WS 结束当前会话但保留测试态 */
+    CTRL_PLAY_START,                       /* WS 开始 URL 播放 */
+    CTRL_PLAY_STOP,                        /* WS 停止 URL 播放 */
+    CTRL_DUPLEX_START,                     /* WS 同时开始录音与 URL 播放 */
+    CTRL_DUPLEX_STOP,                      /* WS 同时停止播放与录音 */
+    CTRL_PLAY_DONE,                        /* 下载线程报告自然完成或失败 */
+    CTRL_CLIENT_CLOSED,                    /* 唯一 WS 客户端已断开 */
+    CTRL_NETWORK_DOWN,                     /* Wi-Fi 失去可用 IP */
 } ctrl_type_t;
 
 /* 下载 worker 写入 ctrl_msg_t.mode 的结果码。 */
 typedef enum
 {
-    PLAY_TASK_OK = 0,                    /* WAV 已全部送入并收到播放排空确认 */
-    PLAY_TASK_FAILED,                    /* 下载、WAV 解析或普通播放步骤失败 */
-    PLAY_TASK_RECOVERY_FAILED,           /* 停止恢复也失败，控制任务必须硬复位 US673 */
+    PLAY_TASK_OK = 0,                      /* WAV 已全部送入并收到播放排空确认 */
+    PLAY_TASK_FAILED,                      /* 下载、WAV 解析或普通播放步骤失败 */
+    PLAY_TASK_RECOVERY_FAILED,             /* 停止恢复也失败，控制任务必须硬复位 US673 */
 } play_task_result_t;
 
 /* 所有控制来源统一投递的有界消息。 */
 typedef struct
 {
-    ctrl_type_t type;                    /* 控制动作 */
-    char request_id[REQUEST_ID_MAX + 1]; /* WS 请求关联 ID */
-    char command[32];                    /* WS 命令名，用于原样响应 */
-    char url[URL_MAX + 1];               /* WAV 下载地址 */
-    uint8_t mode;                        /* 服务开关或录音模式；播放完成时存结果码 */
-    uint8_t volume;                      /* configure 携带的 0～100 播放音量 */
-    bool has_volume;                     /* configure 是否显式给了音量 */
-    bool loop;                           /* WAV 是否循环播放 */
-    bool mono_output;                    /* 双工 AFE 是否只输出 AEC 单声道 */
-    uint32_t generation;                 /* 播放代际，用于淘汰旧完成事件 */
-    uint32_t ws_generation;              /* WS 代际，用于淘汰旧连接命令 */
-    bool ws_command;                     /* 是否来自 WS 连接 */
-    audio_test_status_cb_t status_cb;    /* AT 异步结果回调 */
-    void *status_ctx;                    /* AT 回调上下文 */
+    ctrl_type_t type;                      /* 控制动作 */
+    char request_id[REQUEST_ID_MAX + 1];   /* WS 请求关联 ID */
+    char command[32];                      /* WS 命令名，用于原样响应 */
+    char url[URL_MAX + 1];                 /* WAV 下载地址 */
+    uint8_t mode;                          /* 服务开关或录音模式；播放完成时存结果码 */
+    uint8_t volume;                        /* configure 携带的 0～100 播放音量 */
+    bool has_volume;                       /* configure 是否显式给了音量 */
+    bool loop;                             /* WAV 是否循环播放 */
+    bool mono_output;                      /* 双工 AFE 是否只输出 AEC 单声道 */
+    uint32_t generation;                   /* 播放代际，用于淘汰旧完成事件 */
+    uint32_t ws_generation;                /* WS 代际，用于淘汰旧连接命令 */
+    bool ws_command;                       /* 是否来自 WS 连接 */
+    audio_test_status_cb_t status_cb;      /* AT 异步结果回调 */
+    void *status_ctx;                      /* AT 回调上下文 */
 } ctrl_msg_t;
 
 /* 下载线程持有的不可变播放参数。 */
 typedef struct
 {
-    char url[URL_MAX + 1];               /* PC 端 WAV 地址 */
-    bool loop;                           /* 是否在同一 URL 上循环下载 */
-    uint32_t generation;                 /* 创建任务时的播放代际 */
+    char url[URL_MAX + 1];                 /* PC 端 WAV 地址 */
+    bool loop;                             /* 是否在同一 URL 上循环下载 */
+    uint32_t generation;                   /* 创建任务时的播放代际 */
 } play_args_t;
 
+/* 控制消息处理函数，排列顺序与原 switch 的 case 顺序一致。 */
+static void ctrl_enable_on_net_handle(const ctrl_msg_t *msg);
+static void ctrl_enable_handle(const ctrl_msg_t *msg);
+static void ctrl_configure_handle(const ctrl_msg_t *msg);
+static void ctrl_enter_handle(const ctrl_msg_t *msg);
+static void ctrl_record_start_handle(const ctrl_msg_t *msg);
+static void ctrl_record_stop_handle(const ctrl_msg_t *msg);
+static void ctrl_play_start_handle(const ctrl_msg_t *msg);
+static void ctrl_play_stop_handle(const ctrl_msg_t *msg);
+static void ctrl_duplex_start_handle(const ctrl_msg_t *msg);
+static void ctrl_duplex_stop_handle(const ctrl_msg_t *msg);
+static void ctrl_play_done_handle(const ctrl_msg_t *msg);
+static void ctrl_exit_handle(const ctrl_msg_t *msg);
+static void ctrl_network_down_handle(const ctrl_msg_t *msg);
+static void ctrl_client_closed_handle(const ctrl_msg_t *msg);
+
+/* 控制消息分派表：一行一个消息类型，处理函数名与消息名同构。 */
+static const struct
+{
+    ctrl_type_t type;                      /* 控制消息类型 */
+    void (*handle)(const ctrl_msg_t *msg); /* 同名处理函数 */
+} k_ctrl_dispatch[] =
+{
+    { CTRL_ENABLE_ON_NET, ctrl_enable_on_net_handle },
+    { CTRL_ENABLE,        ctrl_enable_handle        },
+    { CTRL_CONFIGURE,     ctrl_configure_handle     },
+    { CTRL_ENTER,         ctrl_enter_handle         },
+    { CTRL_RECORD_START,  ctrl_record_start_handle  },
+    { CTRL_RECORD_STOP,   ctrl_record_stop_handle   },
+    { CTRL_PLAY_START,    ctrl_play_start_handle    },
+    { CTRL_PLAY_STOP,     ctrl_play_stop_handle     },
+    { CTRL_DUPLEX_START,  ctrl_duplex_start_handle  },
+    { CTRL_DUPLEX_STOP,   ctrl_duplex_stop_handle   },
+    { CTRL_PLAY_DONE,     ctrl_play_done_handle     },
+    { CTRL_EXIT,          ctrl_exit_handle          },
+    { CTRL_NETWORK_DOWN,  ctrl_network_down_handle  },
+    { CTRL_CLIENT_CLOSED, ctrl_client_closed_handle },
+};
 /* 录音测试模块日志标签。 */
 static const char *TAG = "audio_record";
 
@@ -200,33 +238,33 @@ static atomic_bool s_enable_on_net_requested;
  * worker 更新数据统计和停止观察值，跨上下文发送由 ws_lock 协调。 */
 static struct
 {
-    QueueHandle_t queue;                 /* 控制消息队列 */
-    SemaphoreHandle_t ws_lock;           /* 串行化 WS 发送 */
-    SemaphoreHandle_t record_done;       /* 录音线程退出确认 */
-    SemaphoreHandle_t play_done;         /* 播放线程退出确认 */
-    TaskHandle_t control_task;           /* 唯一控制任务 */
-    TaskHandle_t record_task;            /* 当前录音上传任务 */
-    TaskHandle_t play_task;              /* 当前 WAV 下载任务 */
-    httpd_handle_t server;               /* 测试 HTTP 服务句柄 */
-    int client_fd;                       /* 唯一 WS 客户端套接字 */
-    volatile test_state_t state;         /* 当前测试状态 */
-    uint8_t mode;                        /* 当前录音通道组合 */
-    bool enabled;                        /* AT 层可见的服务启用状态 */
-    bool wake_before;                    /* 进入测试前的唤醒开关 */
-    audio_test_status_cb_t enable_cb;    /* 等网络就绪的单次启服结果回调 */
-    void *enable_ctx;                    /* 等网络就绪的启服回调上下文 */
-    volatile bool record_stop;           /* 请求录音 worker 退出 */
-    volatile bool mono_output;           /* 当前是否只输出 AEC 单声道 */
-    volatile bool play_stop;             /* 请求播放 worker 退出 */
-    uint32_t play_generation;            /* 当前播放代际 */
-    volatile uint32_t ws_generation;     /* 当前 WS 连接代际 */
-    uint32_t up_frames;                  /* 已上传录音帧数 */
-    uint32_t up_bytes;                   /* 已上传 PCM 字节数 */
-    uint32_t ws_errors;                  /* WS 发送失败次数 */
-    int64_t last_stats_us;               /* 最近统计上报时间，单位微秒 */
-    uint32_t sequence_gaps;              /* 录音序号缺失总数 */
-    uint32_t expected_sequence;          /* 下一帧期望序号 */
-    bool sequence_valid;                 /* 期望序号是否已建立 */
+    QueueHandle_t queue;                   /* 控制消息队列 */
+    SemaphoreHandle_t ws_lock;             /* 串行化 WS 发送 */
+    SemaphoreHandle_t record_done;         /* 录音线程退出确认 */
+    SemaphoreHandle_t play_done;           /* 播放线程退出确认 */
+    TaskHandle_t control_task;             /* 唯一控制任务 */
+    TaskHandle_t record_task;              /* 当前录音上传任务 */
+    TaskHandle_t play_task;                /* 当前 WAV 下载任务 */
+    httpd_handle_t server;                 /* 测试 HTTP 服务句柄 */
+    int client_fd;                         /* 唯一 WS 客户端套接字 */
+    volatile test_state_t state;           /* 当前测试状态 */
+    uint8_t mode;                          /* 当前录音通道组合 */
+    bool enabled;                          /* AT 层可见的服务启用状态 */
+    bool wake_before;                      /* 进入测试前的唤醒开关 */
+    audio_test_status_cb_t enable_cb;      /* 等网络就绪的单次启服结果回调 */
+    void *enable_ctx;                      /* 等网络就绪的启服回调上下文 */
+    volatile bool record_stop;             /* 请求录音 worker 退出 */
+    volatile bool mono_output;             /* 当前是否只输出 AEC 单声道 */
+    volatile bool play_stop;               /* 请求播放 worker 退出 */
+    uint32_t play_generation;              /* 当前播放代际 */
+    volatile uint32_t ws_generation;       /* 当前 WS 连接代际 */
+    uint32_t up_frames;                    /* 已上传录音帧数 */
+    uint32_t up_bytes;                     /* 已上传 PCM 字节数 */
+    uint32_t ws_errors;                    /* WS 发送失败次数 */
+    int64_t last_stats_us;                 /* 最近统计上报时间，单位微秒 */
+    uint32_t sequence_gaps;                /* 录音序号缺失总数 */
+    uint32_t expected_sequence;            /* 下一帧期望序号 */
+    bool sequence_valid;                   /* 期望序号是否已建立 */
 } s_test =
 {
     .client_fd = -1,
@@ -1285,364 +1323,427 @@ static bool start_playback_data(const ctrl_msg_t *msg, const char **error)
     return true;
 }
 
-/**
- * @brief 串行处理录音测试控制消息，并按消息类型推进服务、录音与播放状态。
- * @param msg 待处理的控制消息，携带命令类型、参数、请求标识及状态回调信息。
- * @return 无返回值。
- */
+/* 回传 0x0FEE 的单次启服最终状态，并清掉等待标记。 */
+static void ctrl_enable_on_net_reply(const ctrl_msg_t *msg, audio_test_result_t result)
+{
+    audio_test_server_status_t status = make_status(result); /* 返回给 0x0FEE 的唯一最终状态。 */
+
+    atomic_store(&s_enable_on_net_requested, false);
+    msg->status_cb(&status, msg->status_ctx);
+}
+
+/* 网络已连上时启动 HTTP 服务，并复核启动期间网络没有断开。 */
+static audio_test_result_t server_start_when_online(void)
+{
+    /* HTTP 服务启动失败时恢复正常业务。 */
+    if (!server_start())
+    {
+        return exit_mode() ? AUDIO_TEST_RESULT_START_FAIL : AUDIO_TEST_RESULT_CLEANUP_FAIL;
+    }
+
+    /* 启动期间网络已断开时清理服务和测试态。 */
+    if (!wifi_manager_is_connected())
+    {
+        bool restored = exit_mode();              /* 网络竞态下的正常业务恢复结果。 */
+        bool stopped = restored && server_stop(); /* 网络竞态下的 HTTP 服务停止结果。 */
+
+        return (restored && stopped) ?
+            AUDIO_TEST_RESULT_START_FAIL : AUDIO_TEST_RESULT_CLEANUP_FAIL;
+    }
+    s_test.enabled = true;
+    return AUDIO_TEST_RESULT_OK;
+}
+
+/* 处理 0x0FEE 的立即启服：服务没启用时才启动，结果回传请求方。 */
+static void ctrl_enable_on_net_start(const ctrl_msg_t *msg)
+{
+    audio_test_result_t result = AUDIO_TEST_RESULT_OK; /* 单次启服流程的最终结果。 */
+
+    /* 服务尚未启用时启动 HTTP 服务。 */
+    if (!s_test.enabled)
+    {
+        result = server_start_when_online();
+    }
+    ctrl_enable_on_net_reply(msg, result);
+}
+
+static void ctrl_enable_on_net_handle(const ctrl_msg_t *msg)
+{
+    /* 已有等待网络的启服请求时拒绝重复请求，保持单一结果回调。 */
+    if (s_test.enable_cb)
+    {
+        audio_test_server_status_t status = make_status(AUDIO_TEST_RESULT_BUSY); /* 重复启服请求的忙状态。 */
+
+        msg->status_cb(&status, msg->status_ctx);
+        return;
+    }
+    /* 正常业务态收到 0x0FEE 时先进入测试态。 */
+    if (s_test.state == TEST_NORMAL && !enter_mode())
+    {
+        ctrl_enable_on_net_reply(msg, AUDIO_TEST_RESULT_START_FAIL);
+        return;
+    }
+    /* 当前状态不是可等网络的就绪态时拒绝启服。 */
+    if (s_test.state != TEST_READY)
+    {
+        ctrl_enable_on_net_reply(msg, AUDIO_TEST_RESULT_BUSY);
+        return;
+    }
+    /* Wi-Fi 连接已经失败时恢复正常业务并回最终失败。 */
+    if (wifi_manager_is_failed())
+    {
+        ctrl_enable_on_net_reply(msg, exit_mode() ?
+            AUDIO_TEST_RESULT_START_FAIL : AUDIO_TEST_RESULT_CLEANUP_FAIL);
+        return;
+    }
+    /* 网络已经取得 IP 时立即启服。 */
+    if (wifi_manager_is_connected())
+    {
+        ctrl_enable_on_net_start(msg);
+        return;
+    }
+    /* 仍在等 IP：记下回调，网络就绪后由控制任务补完。 */
+    s_test.enable_cb = msg->status_cb;
+    s_test.enable_ctx = msg->status_ctx;
+}
+
+/* 关闭请求且服务已完全回到正常业务态时不需要任何清理。 */
+static bool is_enable_already_idle(void)
+{
+    return !s_test.enabled && !s_test.server && s_test.state == TEST_NORMAL;
+}
+
+/* 按当前网络状态启动 HTTP 服务，成功时标记服务启用。 */
+static audio_test_result_t ctrl_enable_server_start(void)
+{
+    /* Wi-Fi 尚未连接时不能启动录音测试服务。 */
+    if (!wifi_manager_is_connected())
+    {
+        return AUDIO_TEST_RESULT_NO_NETWORK;
+    }
+    /* 网络可用但 HTTP 服务启动失败时返回启动失败。 */
+    if (!server_start())
+    {
+        return AUDIO_TEST_RESULT_START_FAIL;
+    }
+    s_test.enabled = true;
+    return AUDIO_TEST_RESULT_OK;
+}
+
+/* 先恢复录音资源再停止 HTTP 服务；任一步失败都保留 enabled 供 AT 重试清理。 */
+static audio_test_result_t ctrl_enable_server_stop(void)
+{
+    bool mode_ok = exit_mode();                /* 录音测试模式的退出结果。 */
+    bool server_ok = mode_ok && server_stop(); /* 模式退出成功后 HTTP 服务的停止结果。 */
+
+    /* 模式退出失败或 HTTP 服务停止失败时返回清理失败。 */
+    if (!mode_ok || !server_ok)
+    {
+        return AUDIO_TEST_RESULT_CLEANUP_FAIL;
+    }
+    s_test.enabled = false;
+    return AUDIO_TEST_RESULT_OK;
+}
+
+/* 把最终状态快照回传给启停请求方。 */
+static void ctrl_enable_reply(const ctrl_msg_t *msg, audio_test_result_t result)
+{
+    audio_test_server_status_t status = make_status(result); /* 返回给启停请求方的最终状态快照。 */
+
+    /* 消息携带状态回调时回传最终状态。 */
+    if (msg->status_cb)
+    {
+        msg->status_cb(&status, msg->status_ctx);
+    }
+}
+
+static void ctrl_enable_handle(const ctrl_msg_t *msg)
+{
+    audio_test_result_t result = AUDIO_TEST_RESULT_OK; /* 启停命令的处理结果。 */
+
+    /* 模式值超出关闭和启用范围时判定参数非法。 */
+    if (msg->mode > 1)
+    {
+        result = AUDIO_TEST_RESULT_BAD_ARG;
+    }
+    /* 请求启用且服务已经启用时直接返回成功。 */
+    else if (msg->mode == 1 && s_test.enabled)
+    {
+        result = AUDIO_TEST_RESULT_OK;
+    }
+    /* 关闭请求且服务已完全回到正常业务态时直接返回成功。 */
+    else if (msg->mode == 0 && is_enable_already_idle())
+    {
+        result = AUDIO_TEST_RESULT_OK;
+    }
+    /* 请求启用且尚未启用时启动 HTTP 服务。 */
+    else if (msg->mode == 1)
+    {
+        result = ctrl_enable_server_start();
+    }
+    /* 剩下只有关闭请求：先恢复录音资源再停止 HTTP 服务。 */
+    else
+    {
+        result = ctrl_enable_server_stop();
+    }
+    ctrl_enable_reply(msg, result);
+}
+
+static void ctrl_configure_handle(const ctrl_msg_t *msg)
+{
+    /* 正常业务态由首条 configure 自动进入测试态，进不去时回忙。 */
+    if (!ensure_ready())
+    {
+        send_response_cmd(msg->request_id, msg->command, false, "busy");
+        return;
+    }
+
+    /* 就绪后更新录音通道模式，并恢复网站 MRNN 四通道输出。 */
+    s_test.mode = msg->mode;
+    s_test.mono_output = false;
+
+    /* 网站显式给出 0～100 音量时按同一量纲下发 US673。 */
+    if (msg->has_volume)
+    {
+        drv_us673_set_volume(msg->volume);
+    }
+    send_response_cmd(msg->request_id, msg->command, true, "configured");
+    send_event("entered", "cloud suspended");
+}
+
+static void ctrl_enter_handle(const ctrl_msg_t *msg)
+{
+    bool entered = enter_mode(); /* 进入测试态是否成功。 */
+
+    send_response_cmd(msg->request_id, msg->command, entered,
+                      s_test.state == TEST_READY ? "entered" : "enter failed");
+
+    /* 进入流程结束后处于就绪状态时通知云端已暂停。 */
+    if (s_test.state == TEST_READY)
+    {
+        send_event("entered", "cloud suspended");
+    }
+}
+
+static void ctrl_record_start_handle(const ctrl_msg_t *msg)
+{
+    /* 普通录音始终恢复网站 MRNN 四通道输出，避免继承上一轮 AFE 单声道。 */
+    s_test.mono_output = false;
+
+    const char *error = NULL; /* 录音启动失败时返回给客户端的稳定原因。 */
+
+    /* 录音和发送任务任一步启动失败时回错误。 */
+    if (!start_recording_data(&error))
+    {
+        send_response_cmd(msg->request_id, msg->command, false, error);
+        return;
+    }
+    send_response_cmd(msg->request_id, msg->command, true, "recording");
+    send_event("recording_started", "raw MRNN stream started");
+}
+
+static void ctrl_record_stop_handle(const ctrl_msg_t *msg)
+{
+    bool ok = stop_recording(); /* 录音停止及资源清理结果。 */
+
+    /* 录音成功停止时发送最终统计数据。 */
+    if (ok)
+    {
+        send_stats(true);
+    }
+    send_response_cmd(msg->request_id, msg->command, ok, ok ? "stopped" : "cleanup failed");
+    send_event(ok ? "recording_stopped" : "error",
+               ok ? "recording resources released" : "US673 recovery failed");
+}
+
+static void ctrl_play_start_handle(const ctrl_msg_t *msg)
+{
+    const char *error = NULL; /* 播放任务创建失败时返回给客户端的稳定原因。 */
+
+    /* 当前状态或资源不允许播放时拒绝启动。 */
+    bool ok = start_playback_data(msg, &error);
+
+    send_response_cmd(msg->request_id, msg->command, ok, ok ? "playback accepted" : error);
+}
+
+static void ctrl_play_stop_handle(const ctrl_msg_t *msg)
+{
+    bool ok = stop_playback(); /* 播放停止及资源清理结果。 */
+
+    send_response_cmd(msg->request_id, msg->command, ok, ok ? "playback stopped" : "cleanup failed");
+    send_event(ok ? "stopped" : "error", ok ? "stopped" : "US673 recovery failed");
+}
+
+static void ctrl_duplex_start_handle(const ctrl_msg_t *msg)
+{
+    const char *record_error = NULL; /* 双工录音启动失败时返回给客户端的稳定原因。 */
+    const char *play_error = NULL;   /* 双工播放启动失败时返回给客户端的稳定原因。 */
+
+    /* 网站未先 configure 时仍尝试进入测试态；进入成功后按 AFE 选择录音来源。 */
+    bool ready = ensure_ready(); /* 测试态是否已就绪。 */
+
+    if (ready)
+    {
+        s_test.mode = msg->mode;
+        s_test.mono_output = msg->mono_output;
+    }
+
+    /* 测试态未就绪或录音启动失败时不启动播放。 */
+    bool record_ok = ready && start_recording_data(&record_error); /* 录音是否已启动。 */
+    bool play_ok = record_ok && start_playback_data(msg, &play_error); /* 播放是否已启动。 */
+
+    /* 播放任务创建失败时立即停止已经启动的录音，避免留下半套双工流程。 */
+    if (record_ok && !play_ok)
+    {
+        (void)stop_recording();
+    }
+
+    /* 录音和播放均启动成功时返回统一双工响应及录音状态事件。 */
+    if (play_ok)
+    {
+        send_response_cmd(msg->request_id, msg->command, true, "duplex accepted");
+        send_event("recording_started", "raw MRNN stream started");
+        return;
+    }
+    send_response_cmd(msg->request_id, msg->command, false,
+                      record_error ? record_error : (play_error ? play_error : "enter failed"));
+}
+
+static void ctrl_duplex_stop_handle(const ctrl_msg_t *msg)
+{
+    /* 双工停止先结束播放，避免录音资源先释放影响播放排空。 */
+    bool play_ok = stop_playback();               /* 播放是否已停止。 */
+    bool record_ok = play_ok && stop_recording(); /* 播放停稳后再停止录音。 */
+
+    /* 录音成功停止时立即发送最终质量统计。 */
+    if (record_ok)
+    {
+        send_stats(true);
+    }
+    send_response_cmd(msg->request_id, msg->command, record_ok,
+                      record_ok ? "duplex stopped" : "cleanup failed");
+    send_event(record_ok ? "recording_stopped" : "error",
+               record_ok ? "duplex resources released" : "US673 recovery failed");
+}
+
+static void ctrl_play_done_handle(const ctrl_msg_t *msg)
+{
+    /* 完成消息属于当前播放代际时才处理任务结果。 */
+    if (msg->generation != s_test.play_generation)
+    {
+        return;
+    }
+
+    /* 播放任务报告恢复失败时复位驱动和两个 worker。 */
+    if (msg->mode == PLAY_TASK_RECOVERY_FAILED)
+    {
+        (void)recover_driver_and_workers();
+    }
+    else
+    {
+        s_test.play_task = NULL;
+    }
+    send_event(msg->mode == PLAY_TASK_OK ? "completed" : "error",
+               msg->mode == PLAY_TASK_OK ? "WAV drained" : "download or WAV failed");
+}
+
+static void ctrl_exit_handle(const ctrl_msg_t *msg)
+{
+    /* WS 退出只结束本客户端的数据面，测试态由 0x0FEE/00 统一结束。 */
+    bool session_ok = stop_client_session(); /* 当前客户端会话的清理结果。 */
+
+    send_response_cmd(msg->request_id, msg->command, session_ok,
+                      session_ok ? "session stopped" : "cleanup failed");
+
+    /* 会话清理成功时告知客户端测试隔离和 HTTP 服务仍保留。 */
+    if (session_ok)
+    {
+        send_event("exited", "session stopped; test isolation retained");
+    }
+}
+
+/* 断网时退出测试态并停止 HTTP 服务；失败时保留错误态供再次恢复。 */
+static bool ctrl_network_down_cleanup(void)
+{
+    /* 服务没启用且状态已恢复正常时不需要清理。 */
+    if (!s_test.enabled && s_test.state == TEST_NORMAL)
+    {
+        return true;
+    }
+    bool mode_ok = exit_mode();                /* 断网后的测试态退出结果。 */
+    bool server_ok = mode_ok && server_stop(); /* 模式退出成功后 HTTP 服务的停止结果。 */
+
+    /* 两步都成功时清除启用标记。 */
+    if (mode_ok && server_ok)
+    {
+        s_test.enabled = false;
+        return true;
+    }
+    joyinside_log_err(TAG, "网络断开后的录音服务清理失败: mode=%d server=%d", mode_ok, server_ok);
+
+    /* 测试态退出失败时标记错误态。 */
+    if (!mode_ok)
+    {
+        s_test.state = TEST_ERROR;
+    }
+    return false;
+}
+
+static void ctrl_network_down_handle(const ctrl_msg_t *msg)
+{
+    (void)msg;
+
+    /* 先摘走等网络的结果回调，断网后必须给它一个最终结果。 */
+    audio_test_status_cb_t enable_cb = s_test.enable_cb; /* 等网络的单次启服结果回调。 */
+    void *enable_ctx = s_test.enable_ctx;                /* 等网络的启服回调上下文。 */
+
+    s_test.enable_cb = NULL;
+    s_test.enable_ctx = NULL;
+    atomic_store(&s_enable_on_net_requested, false);
+
+    bool cleanup_ok = ctrl_network_down_cleanup(); /* 断网后的测试资源是否完整恢复。 */
+
+    /* 单次启服仍在等待网络时返回唯一的最终失败响应。 */
+    if (enable_cb)
+    {
+        /* 联网失败和清理失败的结果码不同，AT 层据此提示用户。 */
+        audio_test_server_status_t status = make_status(
+            cleanup_ok ? AUDIO_TEST_RESULT_START_FAIL : AUDIO_TEST_RESULT_CLEANUP_FAIL);
+
+        enable_cb(&status, enable_ctx);
+    }
+}
+
+static void ctrl_client_closed_handle(const ctrl_msg_t *msg)
+{
+    (void)msg;
+
+    /* 客户端关闭后只清理数据面，继续屏蔽唤醒和云业务直到 0x0FEE/00。 */
+    bool session_ok = stop_client_session(); /* 断开客户端的数据面清理结果。 */
+
+    /* 本次会话清理成功时重新开放单客户端连接槽位。 */
+    if (session_ok)
+    {
+        s_test.client_fd = -1;
+        return;
+    }
+    joyinside_log_err(TAG, "客户端断开后的录音会话清理失败");
+    s_test.state = TEST_ERROR;
+    /* 保留 -2 占位，避免恢复不完整时新客户端进入。 */
+}
+
+/* 按消息类型查分派表，把消息交给同名处理函数。 */
 static void handle_control(const ctrl_msg_t *msg)
 {
-    switch (msg->type)
+    /* 逐项比对消息类型，命中后只调用对应处理函数。 */
+    for (size_t i = 0; i < sizeof(k_ctrl_dispatch) / sizeof(k_ctrl_dispatch[0]); i++)
     {
-        case CTRL_ENABLE_ON_NET:
+        if (k_ctrl_dispatch[i].type != msg->type)
         {
-            /* 已有等待网络的启服请求时拒绝重复请求，保持单一结果回调。 */
-            if (s_test.enable_cb)
-            {
-                audio_test_server_status_t status = make_status(AUDIO_TEST_RESULT_BUSY); /* 重复启服请求的忙状态。 */
-                msg->status_cb(&status, msg->status_ctx);
-                break;
-            }
-            /* 正常业务态收到0x0FEE时立即进入测试互斥态。 */
-            if (s_test.state == TEST_NORMAL && !enter_mode())
-            {
-                audio_test_server_status_t status = make_status(AUDIO_TEST_RESULT_START_FAIL); /* 进入测试互斥态失败的最终状态。 */
-                atomic_store(&s_enable_on_net_requested, false);
-                msg->status_cb(&status, msg->status_ctx);
-                break;
-            }
-            /* 当前状态不是可等待网络的就绪态时拒绝启服。 */
-            if (s_test.state != TEST_READY)
-            {
-                audio_test_server_status_t status = make_status(AUDIO_TEST_RESULT_BUSY); /* 非就绪状态下的最终忙状态。 */
-                atomic_store(&s_enable_on_net_requested, false);
-                msg->status_cb(&status, msg->status_ctx);
-                break;
-            }
-            /* Wi-Fi连接已经失败时恢复正常业务并返回最终失败。 */
-            if (wifi_manager_is_failed())
-            {
-                bool restored = exit_mode(); /* 连接失败后的正常业务恢复结果。 */
-                audio_test_server_status_t status = make_status(
-                    restored ? AUDIO_TEST_RESULT_START_FAIL : AUDIO_TEST_RESULT_CLEANUP_FAIL); /* 联网失败对应的最终状态。 */
-                atomic_store(&s_enable_on_net_requested, false);
-                msg->status_cb(&status, msg->status_ctx);
-                break;
-            }
-            /* 网络已经取得IP时启动服务，并在失败时恢复正常业务。 */
-            if (wifi_manager_is_connected())
-            {
-                audio_test_result_t result = AUDIO_TEST_RESULT_OK; /* 单次启服流程的最终结果。 */
-                /* 服务尚未启用时启动HTTP服务，并复核启动期间网络没有断开。 */
-                if (!s_test.enabled)
-                {
-                    bool started = server_start(); /* 本次HTTP服务启动结果。 */
-                    /* HTTP服务启动失败时恢复正常业务。 */
-                    if (!started)
-                    {
-                        bool restored = exit_mode(); /* HTTP启动失败后的正常业务恢复结果。 */
-                        result = restored ? AUDIO_TEST_RESULT_START_FAIL : AUDIO_TEST_RESULT_CLEANUP_FAIL;
-                    }
-                    /* HTTP启动期间网络已断开时清理服务和测试互斥态。 */
-                    else if (!wifi_manager_is_connected())
-                    {
-                        bool restored = exit_mode();             /* 网络竞态下的正常业务恢复结果。 */
-                        bool server_stopped = restored && server_stop(); /* 网络竞态下的HTTP服务停止结果。 */
-                        result = (restored && server_stopped) ?
-                            AUDIO_TEST_RESULT_START_FAIL : AUDIO_TEST_RESULT_CLEANUP_FAIL;
-                    }
-                    /* HTTP服务启动完成且网络仍可用时确认服务启用。 */
-                    else
-                    {
-                        s_test.enabled = true;
-                    }
-                }
-                audio_test_server_status_t status = make_status(result); /* 返回给0x0FEE的唯一最终状态。 */
-                atomic_store(&s_enable_on_net_requested, false);
-                msg->status_cb(&status, msg->status_ctx);
-                break;
-            }
-            s_test.enable_cb = msg->status_cb;
-            s_test.enable_ctx = msg->status_ctx;
-            break;
+            continue;
         }
-        case CTRL_ENABLE:
-        {
-            /* 启停命令的处理结果。 */
-            audio_test_result_t result = AUDIO_TEST_RESULT_OK;
-            /* 模式值超出关闭和启用范围时判定参数非法。 */
-            if (msg->mode > 1)
-            {
-                result = AUDIO_TEST_RESULT_BAD_ARG;
-            }
-            /* 请求启用且服务已经启用时直接返回成功。 */
-            else if (msg->mode == 1 && s_test.enabled)
-            {
-                result = AUDIO_TEST_RESULT_OK;
-            }
-            /* 请求关闭、服务未启用、HTTP句柄为空且状态已恢复正常时直接返回成功。 */
-            else if (msg->mode == 0 && !s_test.enabled && !s_test.server &&
-                     s_test.state == TEST_NORMAL)
-            {
-                result = AUDIO_TEST_RESULT_OK;
-            }
-            /* 请求启用且尚未启用时启动HTTP服务。 */
-            else if (msg->mode == 1)
-            {
-                /* Wi-Fi尚未连接时不能启动录音测试服务。 */
-                if (!wifi_manager_is_connected())
-                {
-                    result = AUDIO_TEST_RESULT_NO_NETWORK;
-                }
-                /* 网络可用但HTTP服务启动失败时返回启动失败。 */
-                else if (!server_start())
-                {
-                    result = AUDIO_TEST_RESULT_START_FAIL;
-                }
-                else
-                {
-                    s_test.enabled = true;
-                }
-            }
-            else
-            {
-                /* 先恢复录音资源，再停止HTTP服务；任一步失败都保留enabled供AT重试清理。 */
-                /* 录音测试模式的退出结果。 */
-                bool mode_ok = exit_mode();
-                /* 模式退出成功后HTTP服务的停止结果。 */
-                bool server_ok = mode_ok && server_stop();
-                /* 模式退出失败或HTTP服务停止失败时返回清理失败。 */
-                if (!mode_ok || !server_ok)
-                {
-                    result = AUDIO_TEST_RESULT_CLEANUP_FAIL;
-                }
-                else
-                {
-                    s_test.enabled = false;
-                }
-            }
-            /* 返回给启停请求方的最终状态快照。 */
-            audio_test_server_status_t final_status = make_status(result);
-            /* 消息携带状态回调时回传最终状态。 */
-            if (msg->status_cb)
-            {
-                msg->status_cb(&final_status, msg->status_ctx);
-            }
-            break;
-        }
-        case CTRL_CONFIGURE:
-            /* 正常业务态由首条configure自动进入；就绪后更新录音模式。 */
-            if (ensure_ready())
-            {
-                s_test.mode = msg->mode;
-                s_test.mono_output = false;
-                /* 网站显式给出0～100音量时应用同量纲的US673播放音量。 */
-                if (msg->has_volume)
-                {
-                    drv_us673_set_volume(msg->volume);
-                }
-                send_response_cmd(msg->request_id, msg->command, true, "configured");
-                send_event("entered", "cloud suspended");
-            }
-            else
-            {
-                send_response_cmd(msg->request_id, msg->command, false, "busy");
-            }
-            break;
-        case CTRL_ENTER:
-            send_response_cmd(msg->request_id, msg->command, enter_mode(), s_test.state == TEST_READY ? "entered" : "enter failed");
-            /* 进入流程结束后处于就绪状态时通知云端已暂停。 */
-            if (s_test.state == TEST_READY)
-            {
-                send_event("entered", "cloud suspended");
-            }
-            break;
-        case CTRL_RECORD_START:
-        {
-            /* 普通录音始终恢复网站MRNN四通道输出，避免继承上一轮AFE单声道。 */
-            s_test.mono_output = false;
-            /* 录音启动失败时返回给客户端的稳定原因。 */
-            const char *error;
-            /* 录音和发送任务任一步启动失败时返回错误。 */
-            if (!start_recording_data(&error))
-            {
-                send_response_cmd(msg->request_id, msg->command, false, error);
-                break;
-            }
-            send_response_cmd(msg->request_id, msg->command, true, "recording");
-            send_event("recording_started", "raw MRNN stream started");
-            break;
-        }
-        case CTRL_RECORD_STOP:
-        {
-            /* 录音停止及资源清理结果。 */
-            bool ok = stop_recording();
-            /* 录音成功停止时发送最终统计数据。 */
-            if (ok)
-            {
-                send_stats(true);
-            }
-            send_response_cmd(msg->request_id, msg->command, ok, ok ? "stopped" : "cleanup failed");
-            send_event(ok ? "recording_stopped" : "error", ok ? "recording resources released" : "US673 recovery failed");
-            break;
-        }
-        case CTRL_PLAY_START:
-        {
-            /* 播放任务创建失败时返回给客户端的稳定原因。 */
-            const char *error;
-            /* 当前状态或资源不允许播放时拒绝启动。 */
-            bool ok = start_playback_data(msg, &error);
-            send_response_cmd(msg->request_id, msg->command, ok, ok ? "playback accepted" : error);
-            break;
-        }
-        case CTRL_PLAY_STOP:
-        {
-            /* 播放停止及资源清理结果。 */
-            bool ok = stop_playback();
-            send_response_cmd(msg->request_id, msg->command, ok, ok ? "playback stopped" : "cleanup failed");
-            send_event(ok ? "stopped" : "error", ok ? "stopped" : "US673 recovery failed");
-            break;
-        }
-        case CTRL_DUPLEX_START:
-        {
-            /* 双工录音启动失败时返回给客户端的稳定原因。 */
-            const char *record_error = NULL;
-            /* 双工播放启动失败时返回给客户端的稳定原因。 */
-            const char *play_error = NULL;
-            /* 网站未先configure时仍尝试进入测试态；进入成功后按AFE选择录音来源。 */
-            bool ready = ensure_ready();
-            if (ready)
-            {
-                s_test.mode = msg->mode;
-                s_test.mono_output = msg->mono_output;
-            }
-            /* 测试态未就绪或录音启动失败时不启动播放。 */
-            bool record_ok = ready && start_recording_data(&record_error);
-            /* 录音已经启动时才启动同一轮URL播放。 */
-            bool play_ok = record_ok && start_playback_data(msg, &play_error);
-            /* 播放任务创建失败时立即停止已经启动的录音，避免留下半套双工流程。 */
-            if (record_ok && !play_ok)
-            {
-                (void)stop_recording();
-            }
-            /* 录音和播放均启动成功时返回统一双工响应及录音状态事件。 */
-            if (play_ok)
-            {
-                send_response_cmd(msg->request_id, msg->command, true, "duplex accepted");
-                send_event("recording_started", "raw MRNN stream started");
-            }
-            else
-            {
-                send_response_cmd(msg->request_id, msg->command, false,
-                                  record_error ? record_error : (play_error ? play_error : "enter failed"));
-            }
-            break;
-        }
-        case CTRL_DUPLEX_STOP:
-        {
-            /* 双工停止先结束播放，避免录音资源先释放影响播放收尾。 */
-            bool play_ok = stop_playback();
-            /* 先停稳播放，再停止录音并发送最终统计。 */
-            bool record_ok = play_ok && stop_recording();
-            /* 双工录音成功停止时立即发送最终质量统计。 */
-            if (record_ok)
-            {
-                send_stats(true);
-            }
-            send_response_cmd(msg->request_id, msg->command, record_ok,
-                              record_ok ? "duplex stopped" : "cleanup failed");
-            send_event(record_ok ? "recording_stopped" : "error",
-                       record_ok ? "duplex resources released" : "US673 recovery failed");
-            break;
-        }
-        case CTRL_PLAY_DONE:
-            /* 完成消息属于当前播放代际时才处理任务结果。 */
-            if (msg->generation == s_test.play_generation)
-            {
-                /* 播放任务报告恢复失败时重置驱动及工作任务。 */
-                if (msg->mode == PLAY_TASK_RECOVERY_FAILED)
-                {
-                    (void)recover_driver_and_workers();
-                }
-                else
-                {
-                    s_test.play_task = NULL;
-                }
-                send_event(msg->mode == PLAY_TASK_OK ? "completed" : "error",
-                           msg->mode == PLAY_TASK_OK ? "WAV drained" : "download or WAV failed");
-            }
-            break;
-        case CTRL_EXIT:
-        {
-            /* WS退出只结束本客户端的数据面，测试互斥态由0x0FEE/00统一结束。 */
-            bool session_ok = stop_client_session(); /* 当前客户端会话的清理结果。 */
-            send_response_cmd(msg->request_id, msg->command, session_ok,
-                              session_ok ? "session stopped" : "cleanup failed");
-            /* 会话清理成功时告知客户端测试隔离和HTTP服务仍保留。 */
-            if (session_ok)
-            {
-                send_event("exited", "session stopped; test isolation retained");
-            }
-            break;
-        }
-        case CTRL_NETWORK_DOWN:
-        {
-            audio_test_status_cb_t enable_cb = s_test.enable_cb; /* 等待网络的单次启服结果回调。 */
-            void *enable_ctx = s_test.enable_ctx;                /* 等待网络的启服回调上下文。 */
-            bool cleanup_ok = true;                              /* 断网后的测试资源是否完整恢复。 */
-            s_test.enable_cb = NULL;
-            s_test.enable_ctx = NULL;
-            atomic_store(&s_enable_on_net_requested, false);
-            /* 服务仍启用或状态尚未恢复正常时执行断网清理。 */
-            if (s_test.enabled || s_test.state != TEST_NORMAL)
-            {
-                /* 断网后的测试模式退出结果。 */
-                bool mode_ok = exit_mode();
-                /* 模式退出成功后HTTP服务的停止结果。 */
-                bool server_ok = mode_ok && server_stop();
-                cleanup_ok = mode_ok && server_ok;
-                /* 测试模式退出且HTTP服务停止均成功时清除启用标记。 */
-                if (cleanup_ok)
-                {
-                    s_test.enabled = false;
-                }
-                else
-                {
-                    joyinside_log_err(TAG, "网络断开后的录音服务清理失败: mode=%d server=%d",
-                                       mode_ok, server_ok);
-                    /* 测试模式退出失败时将服务状态标记为错误。 */
-                    if (!mode_ok)
-                    {
-                        s_test.state = TEST_ERROR;
-                    }
-                }
-            }
-            /* 单次启服仍在等待网络时返回唯一的最终失败响应。 */
-            if (enable_cb)
-            {
-                audio_test_server_status_t status = make_status(
-                    cleanup_ok ? AUDIO_TEST_RESULT_START_FAIL : AUDIO_TEST_RESULT_CLEANUP_FAIL); /* 联网失败及清理结果。 */
-                enable_cb(&status, enable_ctx);
-            }
-            break;
-        }
-        case CTRL_CLIENT_CLOSED:
-        {
-            /* 客户端关闭后仅清理数据面，继续屏蔽唤醒和云业务直到0x0FEE/00。 */
-            bool session_ok = stop_client_session(); /* 断开客户端的数据面清理结果。 */
-            /* 本次会话清理成功时重新开放单客户端连接槽位。 */
-            if (session_ok)
-            {
-                s_test.client_fd = -1;
-            }
-            else
-            {
-                joyinside_log_err(TAG, "客户端断开后的录音会话清理失败");
-                s_test.state = TEST_ERROR;
-                /* 保留-2占位，避免恢复不完整时新客户端进入。 */
-            }
-            break;
-        }
+        k_ctrl_dispatch[i].handle(msg);
+        return;
     }
 }
 
