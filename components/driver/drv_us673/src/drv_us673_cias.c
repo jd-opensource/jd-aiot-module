@@ -1,7 +1,7 @@
 /* ========================= US673 CIAS 协议层 框架卡 ==========================
  * 职责：只读写 UART2，把合法协议帧转给对应语义模块；本文件不做业务判断。
  *
- *   来源（入口 3）                 关键链路（本模块）                         去向（出口 3）
+ *   来源（入口 3）                 关键链路（本模块）                         去向（出口 5）
  * ① UART2 收到 ──► cias_rx_task ─┬─► cias_frame_feed ─► 找魔数/帧头/负载 ─► 校验和
  *                                │        └─► cias_command_handler ─┬─► mic/record/play ─► 各模块
  *                                │                                   └─► cias_dispatch_ota ─► OTA
@@ -9,7 +9,7 @@
  * ② 各模块要发帧 ──► cias_send ─[检查]─► 组帧 ─► 发送队列 ─► cias_tx_task ──► UART2
  * ③ 电源控制 ─────► drv_us673_power_on / drv_us673_power_off ────────────────► 电源脚
  *
- * [前置条件] 发送要驱动运行中、未桥接、OTA 未运行或本帧有许可；静默期只放恢复白名单
+ * [前置条件] 发送要驱动运行中、未桥接、OTA 未运行或本帧有许可；静默期只许恢复白名单
  * 时序：0x050C 上电上报 → 0x0516 版本应答 → cias_wait_ready → 配置帧 → 正常收发
  * 文件职责：drv_us673_cias.c 分帧、组帧、收发任务、命令分发、桥接、电源
  * ========================================================================== */
@@ -129,58 +129,6 @@ static volatile bool s_link_quiesced;        /* true 表示链路静默，只允
 static volatile bool s_parser_reset_pending; /* true 表示请 RX 任务复位解析器 */
 
 /**
- * @brief 判断命令是否允许在链路静默期发送
- *
- * @param cmd CIAS 命令字
- * @return true 表示允许发送，false 表示禁止发送
- */
-static bool cias_recovery_command(uint16_t cmd);
-
-/**
- * @brief 请求 RX 任务复位解析器并等待完成
- *
- * @param timeout_ms 最长等待毫秒数
- * @return true 表示复位完成，false 表示等待超时
- */
-bool cias_parser_reset_sync(uint32_t timeout_ms)
-{
-    s_parser_reset_pending = true;
-    /* 记录等待解析器复位的起始节拍。 */
-    TickType_t start = xTaskGetTickCount();
-    while (s_parser_reset_pending && xTaskGetTickCount() - start < pdMS_TO_TICKS(timeout_ms))
-    {
-        vTaskDelay(pdMS_TO_TICKS(1));
-    }
-    return !s_parser_reset_pending;
-}
-
-/**
- * @brief 设置链路静默发送门禁
- *
- * @param quiesced true 表示只允许恢复命令，false 表示允许普通命令
- * @return 无
- */
-void cias_set_link_quiesced(bool quiesced)
-{
-    s_link_quiesced = quiesced;
-}
-
-/**
- * @brief 清空 CIAS 解析器和启动握手状态
- *
- * 同时撤销上次异常恢复可能遗留的静默和复位请求，避免重新初始化继承旧门禁。
- *
- * @param 无
- * @return 无
- */
-void cias_runtime_reset(void)
-{
-    memset(&s_cias, 0, sizeof(s_cias));
-    s_link_quiesced = false;
-    s_parser_reset_pending = false;
-}
-
-/**
  * @brief 计算 CIAS 负载的 16 位累加校验和
  *
  * @param[in] data 待校验的负载数据
@@ -247,6 +195,27 @@ static void cias_log_frame(const char *dir, uint16_t cmd, const uint8_t *buf, in
     {
         joyinside_log_info(TAG, "%s cmd=0x%04X %s len=%d", dir, cmd, name, len);
     }
+}
+
+/**
+ * @brief 判断命令是否属于静默期恢复白名单
+ *
+ * @param cmd CIAS 命令字
+ * @return true 表示允许发送，false 表示禁止发送
+ */
+static bool cias_recovery_command(uint16_t cmd)
+{
+    /* 版本查询和解码格式设置属于恢复命令。 */
+    if (cmd == BYLE_CODEC_CIAS_GET_VERSION || cmd == BYLE_CODEC_SET_DEC_TYPE)
+    {
+        return true;
+    }
+    /* 编码格式设置和退出唤醒也属于恢复命令。 */
+    if (cmd == BYLE_CODEC_SET_ENC_TYPE || cmd == BYLE_CODEC_EXIT_WAKE_UP)
+    {
+        return true;
+    }
+    return cmd == BYLE_CODEC_SET_WAKE_ENABLE;
 }
 
 /* 判断负载长度和缓冲区能不能组成一帧。 */
@@ -393,7 +362,49 @@ void drv_us673_cias_send_raw(uint16_t cmd, const uint8_t *data, uint16_t len)
     (void)cias_send(cmd, DEF_FILL, len, data, &options);
 }
 
-/* ── US673 本地刷写桥接（透传）────────────────────────────────────────────── */
+/**
+ * @brief 请求 RX 任务复位解析器并等待完成
+ *
+ * @param timeout_ms 最长等待毫秒数
+ * @return true 表示复位完成，false 表示等待超时
+ */
+bool cias_parser_reset_sync(uint32_t timeout_ms)
+{
+    s_parser_reset_pending = true;
+    /* 记录等待解析器复位的起始节拍。 */
+    TickType_t start = xTaskGetTickCount();
+    while (s_parser_reset_pending && xTaskGetTickCount() - start < pdMS_TO_TICKS(timeout_ms))
+    {
+        vTaskDelay(pdMS_TO_TICKS(1));
+    }
+    return !s_parser_reset_pending;
+}
+
+/**
+ * @brief 设置链路静默发送门禁
+ *
+ * @param quiesced true 表示只允许恢复命令，false 表示允许普通命令
+ * @return 无
+ */
+void cias_set_link_quiesced(bool quiesced)
+{
+    s_link_quiesced = quiesced;
+}
+
+/**
+ * @brief 清空 CIAS 解析器和启动握手状态
+ *
+ * 同时撤销上次异常恢复可能遗留的静默和复位请求，避免重新初始化继承旧门禁。
+ *
+ * @param 无
+ * @return 无
+ */
+void cias_runtime_reset(void)
+{
+    memset(&s_cias, 0, sizeof(s_cias));
+    s_link_quiesced = false;
+    s_parser_reset_pending = false;
+}
 
 /**
  * @brief 保存 US673 到主机的桥接数据接收回调
@@ -506,102 +517,6 @@ void drv_us673_bridge_forward(const uint8_t *data, int len)
     /* 将原始数据写入 UART，并刷新桥接活动时间。 */
     uart_write_bytes(CIAS_UART_NUM, data, len);
     s_bridge_last_us = esp_timer_get_time();
-}
-
-/**
- * @brief 判断命令是否属于静默期恢复白名单
- *
- * @param cmd CIAS 命令字
- * @return true 表示允许发送，false 表示禁止发送
- */
-static bool cias_recovery_command(uint16_t cmd)
-{
-    /* 版本查询和解码格式设置属于恢复命令。 */
-    if (cmd == BYLE_CODEC_CIAS_GET_VERSION || cmd == BYLE_CODEC_SET_DEC_TYPE)
-    {
-        return true;
-    }
-    /* 编码格式设置和退出唤醒也属于恢复命令。 */
-    if (cmd == BYLE_CODEC_SET_ENC_TYPE || cmd == BYLE_CODEC_EXIT_WAKE_UP)
-    {
-        return true;
-    }
-    return cmd == BYLE_CODEC_SET_WAKE_ENABLE;
-}
-
-/* 判断出队的帧还能不能发：桥接、OTA、静默期和所有者代次任一失效就不能发。 */
-static bool cias_tx_frame_is_valid(const cias_tx_frame_t *pkt)
-{
-    cias_head_t *head = (cias_head_t *)pkt->frame; /* 出队帧里的 CIAS 帧头 */
-
-    /* 前置条件：桥接占用，或 OTA 进行中且这帧没拿到许可时，丢弃。 */
-    if (s_bridge_active || (drv_us673_is_ota_running() && !pkt->ota_allowed))
-    {
-        return false;
-    }
-    /* 前置条件：静默期只有恢复白名单命令能发。 */
-    if (s_link_quiesced && !cias_recovery_command(head->type))
-    {
-        return false;
-    }
-    /* 前置条件：绑了代次且代次已变时，这帧属于上一轮播放。 */
-    return !pkt->owner_guarded || pkt->owner_gen == play_owner_generation();
-}
-
-/* 打印非数据类帧的发送摘要；数据类高频帧不逐条打印。 */
-static void cias_tx_log_summary(const cias_tx_frame_t *pkt)
-{
-    const cias_head_t *head = (const cias_head_t *)pkt->frame; /* 已发出的帧头 */
-
-    /* 前置条件：播放数据和 OTA 数据是高频帧，不打印。 */
-    if (head->type == BYLE_CODEC_PLAY_DATA_RECV || head->type == BYLE_CODEC_OTA_DATA)
-    {
-        return;
-    }
-    cias_log_frame("TX", head->type, pkt->frame + sizeof(cias_head_t), head->len);
-}
-
-/**
- * @brief 串行发送已排队的 CIAS 帧。
- * @param arg FreeRTOS 任务参数，本任务不使用。
- * @return 无。
- */
-void cias_tx_task(void *arg)
-{
-    (void)arg;
-    cias_tx_frame_t pkt; /* 当前从发送队列取出的 CIAS 帧 */
-
-    while (1)
-    {
-        /* 队列等不到帧时，驱动已停就结束循环，否则接着等。 */
-        if (xQueueReceive(s_cias_res.tx_queue, &pkt, pdMS_TO_TICKS(CIAS_TX_POLL_MS)) != pdTRUE)
-        {
-            if (!us673_running())
-            {
-                break;
-            }
-            continue;
-        }
-
-        /* 第 1 步：取锁后确认驱动还在，再复核这帧是否已经失效。 */
-        xSemaphoreTake(s_cias_res.tx_mutex, portMAX_DELAY);
-        if (!us673_running())
-        {
-            xSemaphoreGive(s_cias_res.tx_mutex);
-            break;
-        }
-        if (!cias_tx_frame_is_valid(&pkt))
-        {
-            xSemaphoreGive(s_cias_res.tx_mutex);
-            continue;
-        }
-
-        /* 第 2 步：有效帧写 UART，然后放开锁再打日志。 */
-        uart_write_bytes(CIAS_UART_NUM, pkt.frame, pkt.total_len);
-        xSemaphoreGive(s_cias_res.tx_mutex);
-        cias_tx_log_summary(&pkt);
-    }
-    vTaskSuspend(NULL);
 }
 
 /**
@@ -774,8 +689,6 @@ static void cias_handle_boot_report(void)
         s_cb.on_restarted(s_cb.ctx);
     }
 }
-
-/* ── 命令处理 ────────────────────────────────────────────────────────────── */
 
 /* 判断是不是每秒几十条的高频帧，这类帧不逐条打日志。 */
 static bool cias_is_hot_frame(uint16_t cmd)
@@ -1098,6 +1011,81 @@ static void cias_bridge_pump(const uint8_t *rx_buf, int len)
     }
 }
 
+/* 判断出队的帧还能不能发：桥接、OTA、静默期和所有者代次任一失效就不能发。 */
+static bool cias_tx_frame_is_valid(const cias_tx_frame_t *pkt)
+{
+    cias_head_t *head = (cias_head_t *)pkt->frame; /* 出队帧里的 CIAS 帧头 */
+
+    /* 前置条件：桥接占用，或 OTA 进行中且这帧没拿到许可时，丢弃。 */
+    if (s_bridge_active || (drv_us673_is_ota_running() && !pkt->ota_allowed))
+    {
+        return false;
+    }
+    /* 前置条件：静默期只有恢复白名单命令能发。 */
+    if (s_link_quiesced && !cias_recovery_command(head->type))
+    {
+        return false;
+    }
+    /* 前置条件：绑了代次且代次已变时，这帧属于上一轮播放。 */
+    return !pkt->owner_guarded || pkt->owner_gen == play_owner_generation();
+}
+
+/* 打印非数据类帧的发送摘要；数据类高频帧不逐条打印。 */
+static void cias_tx_log_summary(const cias_tx_frame_t *pkt)
+{
+    const cias_head_t *head = (const cias_head_t *)pkt->frame; /* 已发出的帧头 */
+
+    /* 前置条件：播放数据和 OTA 数据是高频帧，不打印。 */
+    if (head->type == BYLE_CODEC_PLAY_DATA_RECV || head->type == BYLE_CODEC_OTA_DATA)
+    {
+        return;
+    }
+    cias_log_frame("TX", head->type, pkt->frame + sizeof(cias_head_t), head->len);
+}
+
+/**
+ * @brief 串行发送已排队的 CIAS 帧。
+ * @param arg FreeRTOS 任务参数，本任务不使用。
+ * @return 无。
+ */
+void cias_tx_task(void *arg)
+{
+    (void)arg;
+    cias_tx_frame_t pkt; /* 当前从发送队列取出的 CIAS 帧 */
+
+    while (1)
+    {
+        /* 队列等不到帧时，驱动已停就结束循环，否则接着等。 */
+        if (xQueueReceive(s_cias_res.tx_queue, &pkt, pdMS_TO_TICKS(CIAS_TX_POLL_MS)) != pdTRUE)
+        {
+            if (!us673_running())
+            {
+                break;
+            }
+            continue;
+        }
+
+        /* 第 1 步：取锁后确认驱动还在，再复核这帧是否已经失效。 */
+        xSemaphoreTake(s_cias_res.tx_mutex, portMAX_DELAY);
+        if (!us673_running())
+        {
+            xSemaphoreGive(s_cias_res.tx_mutex);
+            break;
+        }
+        if (!cias_tx_frame_is_valid(&pkt))
+        {
+            xSemaphoreGive(s_cias_res.tx_mutex);
+            continue;
+        }
+
+        /* 第 2 步：有效帧写 UART，然后放开锁再打日志。 */
+        uart_write_bytes(CIAS_UART_NUM, pkt.frame, pkt.total_len);
+        xSemaphoreGive(s_cias_res.tx_mutex);
+        cias_tx_log_summary(&pkt);
+    }
+    vTaskSuspend(NULL);
+}
+
 /**
  * @brief 接收 UART2 数据并在桥接透传与 CIAS 分帧路径间切换。
  * @param arg FreeRTOS 任务参数，本任务不使用。
@@ -1143,8 +1131,6 @@ void cias_rx_task(void *arg)
     app_mem_free(rx_buf);
     vTaskSuspend(NULL);
 }
-
-/* ── 电源控制 ────────────────────────────────────────────────────────────── */
 
 /**
  * @brief 配置 US673 电源控制 GPIO 为普通推挽输出
