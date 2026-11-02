@@ -15,8 +15,6 @@ idf_component_register(
         "src/iot_xmodem_ota.c"
     INCLUDE_DIRS
         "include"
-    PRIV_INCLUDE_DIRS
-        "src"
     REQUIRES
         app_core
         joyinside_log

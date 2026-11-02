@@ -5,8 +5,6 @@ idf_component_register(
         "src/at_factory.c"
     INCLUDE_DIRS
         "include"
-    PRIV_INCLUDE_DIRS
-        "src"
     REQUIRES
         app_core
         joyinside_log

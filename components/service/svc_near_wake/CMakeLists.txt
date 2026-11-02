@@ -7,7 +7,6 @@ idf_component_register(
         "src/prox_wakeup_ble_dev.c"
     INCLUDE_DIRS
         "include"
-        "src"
     REQUIRES
         app_core
         joyinside_log
