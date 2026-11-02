@@ -61,7 +61,7 @@ static bool s_audio_test_wifi_requested;       /* 本轮 0x0FEE 是否已经发�
  * @brief 停止 BLE 并复用 wifi_manager，且不改写其唯一事件回调。
  * @return true 表示 Wi-Fi 管理器可用，false 表示初始化失败。
  */
-static bool factory_wifi_takeover(void)
+static bool factory_wifi_start(void)
 {
     app_event_post(APP_EVT_BLE_STOP);
     /* Wi-Fi 管理器初始化失败时，不能继续执行产测联网。 */
@@ -83,8 +83,58 @@ static void handle_test_start(const uint8_t *payload, uint16_t len)
 {
     (void)payload;
     (void)len;
-    uint8_t rsp = factory_wifi_takeover() ? FACTORY_STATUS_OK : FACTORY_STATUS_FAIL; /* 返回给产测工具的网络接管结果。 */
+    /* 变量：返回给产测工具的 Wi-Fi 初始化结果。 */
+    uint8_t rsp = factory_wifi_start() ? FACTORY_STATUS_OK : FACTORY_STATUS_FAIL;
     drv_at_uart_raw_send(AT_CMD_FACTORY_TEST_START_RSP, &rsp, 1);
+}
+
+/* 解析载荷里的「长度 + 热点名称 + 长度 + 密码」，越界或超长返回 false。 */
+static bool
+factory_parse_wifi(const uint8_t *payload, uint16_t len, char *ssid, char *password, bool *has_password)
+{
+    /* 前置条件：载荷为空或放不下两个长度字段。 */
+    if (!payload || len < 2)
+    {
+        return false;
+    }
+    /* 变量：载荷声明的热点名称字节数。 */
+    uint8_t ssid_len = payload[0];
+    /* 前置条件：SSID 为空、超过容量，或载荷放不下 SSID 与密码长度字段。 */
+    if (ssid_len == 0 || ssid_len > FACTORY_SSID_MAX || len < (uint16_t)(1 + ssid_len + 1))
+    {
+        joyinside_log_err(TAG, "Invalid SSID length: %u", (unsigned)ssid_len);
+        return false;
+    }
+    /* 变量：载荷声明的热点密码字节数。 */
+    uint8_t password_len = payload[1 + ssid_len];
+    /* 前置条件：密码超过容量，或载荷放不下完整密码。 */
+    if (password_len > FACTORY_PASSWORD_MAX || len < (uint16_t)(1 + ssid_len + 1 + password_len))
+    {
+        joyinside_log_err(TAG, "Invalid password length: %u", (unsigned)password_len);
+        return false;
+    }
+    memcpy(ssid, &payload[1], ssid_len);
+    memcpy(password, &payload[1 + ssid_len + 1], password_len);
+    *has_password = password_len > 0;
+    return true;
+}
+
+/* 初始化 Wi-Fi 管理器并发起连接；连接提交失败返回 false。 */
+static bool factory_wifi_connect(const char *ssid, const char *password)
+{
+    /* 前置条件：Wi-Fi 管理器初始化失败。 */
+    if (!factory_wifi_start())
+    {
+        return false;
+    }
+    wifi_manager_disconnect();
+    /* 条件：新 SSID 与密码的连接请求提交失败。 */
+    if (wifi_manager_connect(ssid, password) != ESP_OK)
+    {
+        joyinside_log_err(TAG, "Factory Wi-Fi connect failed");
+        return false;
+    }
+    return true;
 }
 
 /**
@@ -95,56 +145,32 @@ static void handle_test_start(const uint8_t *payload, uint16_t len)
  */
 static void handle_write_wifi(const uint8_t *payload, uint16_t len)
 {
-    uint8_t rsp = FACTORY_STATUS_OK; /* 返回给产测工具的处理状态。 */
+    /* 变量：返回给产测工具的处理状态。 */
+    uint8_t rsp = FACTORY_STATUS_OK;
+    /* 变量：从载荷提取并补零的热点名称。 */
     char ssid[FACTORY_SSID_MAX + 1] =
     {
         0
-    }; /* 保存从载荷提取并补零的热点名称。 */
+    };
+    /* 变量：从载荷提取并补零的热点密码。 */
     char password[FACTORY_PASSWORD_MAX + 1] =
     {
         0
-    }; /* 保存从载荷提取并补零的热点密码。 */
+    };
+    /* 变量：请求是否带了密码，用于区分开放热点。 */
+    bool has_password = false;
 
-    /* 载荷为空或不足以容纳两个长度字段时拒绝解析。 */
-    if (!payload || len < 2)
+    /* 第 1 步：解析热点名称和密码。 */
+    if (!factory_parse_wifi(payload, len, ssid, password, &has_password))
     {
         rsp = FACTORY_STATUS_FAIL;
-        goto out;
     }
-    uint8_t ssid_len = payload[0]; /* 载荷声明的热点名称字节数。 */
-    /* SSID 为空、超过容量或载荷不足以容纳 SSID 和密码长度字段时拒绝请求。 */
-    if (ssid_len == 0 || ssid_len > FACTORY_SSID_MAX || len < (uint16_t)(1 + ssid_len + 1))
+    /* 第 2 步：用解析出的参数发起连接；没带密码时按开放热点处理。 */
+    else if (!factory_wifi_connect(ssid, has_password ? password : NULL))
     {
-        joyinside_log_err(TAG, "Invalid SSID length: %u", (unsigned)ssid_len);
-        rsp = FACTORY_STATUS_FAIL;
-        goto out;
-    }
-    uint8_t password_len = payload[1 + ssid_len]; /* 载荷声明的热点密码字节数。 */
-    /* 密码超过容量或载荷不足以容纳完整密码时拒绝请求。 */
-    if (password_len > FACTORY_PASSWORD_MAX || len < (uint16_t)(1 + ssid_len + 1 + password_len))
-    {
-        joyinside_log_err(TAG, "Invalid password length: %u", (unsigned)password_len);
-        rsp = FACTORY_STATUS_FAIL;
-        goto out;
-    }
-    memcpy(ssid, &payload[1], ssid_len);
-    memcpy(password, &payload[1 + ssid_len + 1], password_len);
-
-    /* Wi-Fi 管理器无法接管时停止连接流程。 */
-    if (!factory_wifi_takeover())
-    {
-        rsp = FACTORY_STATUS_FAIL;
-        goto out;
-    }
-    wifi_manager_disconnect();
-    /* 使用新 SSID 和可选密码提交连接失败时报告失败。 */
-    if (wifi_manager_connect(ssid, password_len ? password : NULL) != ESP_OK)
-    {
-        joyinside_log_err(TAG, "Factory Wi-Fi connect failed");
         rsp = FACTORY_STATUS_FAIL;
     }
 
-out:
     drv_at_uart_raw_send(AT_CMD_FACTORY_WRITE_WIFI_RSP, &rsp, 1);
 }
 
@@ -209,8 +235,8 @@ static void handle_rapid_test(const uint8_t *payload, uint16_t len)
         }; /* 保存截断并补零后的目标热点名称。 */
         uint16_t n = len < FACTORY_SSID_MAX + 1 ? len : FACTORY_SSID_MAX + 1; /* 实际复制的热点名称字节数。 */
         memcpy(ssid, payload, n);
-        /* Wi-Fi 管理器接管成功时扫描目标热点。 */
-        if (factory_wifi_takeover())
+        /* Wi-Fi 管理器初始化成功时扫描目标热点。 */
+        if (factory_wifi_start())
         {
             int r = wifi_scan_target(ssid); /* 扫描接口返回的目标热点信号强度。 */
             /* 扫描结果表示未找到目标热点时映射为协议约定的零值。 */
@@ -371,6 +397,61 @@ static void audio_test_server_reply(const audio_test_server_status_t *status, vo
     drv_at_uart_raw_send(AT_CMD_AUDIO_TEST_SERVER_RSP, rsp, sizeof(rsp));
 }
 
+/* 关闭声学测试服务：先应答，等应答真正发完再重启设备。 */
+static void audio_test_server_stop(void)
+{
+    /* 关闭请求的应答状态，其余字段保持零值表示服务已停用且无端点。 */
+    audio_test_server_status_t status =
+    {
+        .result = AUDIO_TEST_RESULT_OK,
+    };
+    audio_test_server_reply(&status, NULL);
+    /* 阻塞等待应答发完，避免重启截断响应。 */
+    drv_at_uart_flush_tx();
+    /* 交由事件任务异步重启，避免在 AT 分发上下文直接复位。 */
+    app_event_post(APP_EVT_REBOOT);
+}
+
+/* 初始化 Wi-Fi 管理器并提交固定测试热点连接；提交不了返回 false。 */
+static bool audio_test_wifi_connect(void)
+{
+    /* 前置条件：Wi-Fi 管理器初始化失败。 */
+    if (!factory_wifi_start())
+    {
+        return false;
+    }
+    (void)wifi_manager_disconnect();
+    /* 条件：固定热点连接请求提交失败。 */
+    if (wifi_manager_connect(AUDIO_TEST_WIFI_SSID, AUDIO_TEST_WIFI_PASSWORD) != ESP_OK)
+    {
+        return false;
+    }
+    s_audio_test_wifi_requested = true;
+    return true;
+}
+
+/* 确认固定测试热点连接已经发起；提交不了时直接回最终失败响应并返回 false。 */
+static bool audio_test_wifi_ready(void)
+{
+    /* 前置条件：本轮已经发起过固定热点连接，且没有失败。 */
+    if (s_audio_test_wifi_requested && !wifi_manager_is_failed())
+    {
+        return true;
+    }
+    /* 前置条件：固定热点连接提交失败，这里回最终失败响应。 */
+    if (!audio_test_wifi_connect())
+    {
+        /* 固定热点连不上时的最终服务状态。 */
+        audio_test_server_status_t status =
+        {
+            .result = AUDIO_TEST_RESULT_START_FAIL,
+        };
+        audio_test_server_reply(&status, NULL);
+        return false;
+    }
+    return true;
+}
+
 /**
  * @brief 处理 0x0FEE 声学测试服务启停命令：开启时连接固定测试热点，关闭时应答后重启设备。
  * @param[in] payload 单字节服务开关，0 表示关闭，1 表示开启。
@@ -379,17 +460,13 @@ static void audio_test_server_reply(const audio_test_server_status_t *status, vo
  */
 static void handle_audio_test_server(const uint8_t *payload, uint16_t len)
 {
-    uint8_t mode = (payload && len == 1) ? payload[0] : 0xFF; /* 请求的服务开关值，无效载荷映射为非法值。 */
-    /* 请求关闭服务时先回应答再重启设备。 */
+    /* 变量：请求的服务开关值，无效载荷映射为非法值。 */
+    uint8_t mode = (payload && len == 1) ? payload[0] : 0xFF;
+
+    /* 请求关闭服务时先应答再重启设备。 */
     if (mode == 0)
     {
-        audio_test_server_status_t status =
-        {
-            .result = AUDIO_TEST_RESULT_OK,
-        }; /* 关闭请求的应答状态，其余字段保持零值表示服务已停用且无端点。 */
-        audio_test_server_reply(&status, NULL);
-        drv_at_uart_flush_tx();         /* 阻塞等待应答真正发完，避免重启截断响应。 */
-        app_event_post(APP_EVT_REBOOT); /* 交由事件任务异步重启，避免在 AT 分发上下文直接复位。 */
+        audio_test_server_stop();
         return;
     }
     /* 开关不是合法的开启值时交由录音服务返回参数错误。 */
@@ -398,42 +475,13 @@ static void handle_audio_test_server(const uint8_t *payload, uint16_t len)
         (void)audio_record_set_enabled_async(mode, audio_test_server_reply, NULL);
         return;
     }
-    /* 本轮尚未连接固定热点或上次连接失败时，重新发起固定热点连接。 */
-    if (!s_audio_test_wifi_requested || wifi_manager_is_failed())
+    /* 前置条件：固定测试热点连不上。 */
+    if (!audio_test_wifi_ready())
     {
-        audio_test_result_t result = AUDIO_TEST_RESULT_OK; /* 固定热点连接请求的同步提交结果。 */
-        /* Wi-Fi 管理器无法复用时报告最终启动失败。 */
-        if (!factory_wifi_takeover())
-        {
-            result = AUDIO_TEST_RESULT_START_FAIL;
-        }
-        else
-        {
-            (void)wifi_manager_disconnect();
-            /* 固定热点连接请求提交失败时报告最终启动失败。 */
-            if (wifi_manager_connect(AUDIO_TEST_WIFI_SSID,
-                                     AUDIO_TEST_WIFI_PASSWORD) != ESP_OK)
-            {
-                result = AUDIO_TEST_RESULT_START_FAIL;
-            }
-            /* 固定热点连接请求提交成功时标记本轮已发起连接。 */
-            else
-            {
-                s_audio_test_wifi_requested = true;
-            }
-        }
-        /* 固定热点连接请求未提交时立即返回唯一的最终失败响应。 */
-        if (result != AUDIO_TEST_RESULT_OK)
-        {
-            audio_test_server_status_t status =
-            {
-                .result = result,
-            }; /* 固定热点连接无法启动时的最终服务状态。 */
-            audio_test_server_reply(&status, NULL);
-            return;
-        }
+        return;
     }
-    /* 进入测试互斥态并等待网络就绪；最终0x8FEE仅由该异步流程返回一次。 */
+
+    /* 开始声学测试并等网络就绪；0x8FEE 只由这条异步流程返回一次。 */
     (void)audio_record_enable_after_network_async(audio_test_server_reply, NULL);
 }
 
