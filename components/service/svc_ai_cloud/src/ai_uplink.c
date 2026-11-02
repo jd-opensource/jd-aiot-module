@@ -1,7 +1,13 @@
-/*
- * ai_uplink.c — Opus 上行发送任务，接口见 ai_uplink.h。
- * 空闲时任务持续轮询；优先级高于 WS_CLIENT，避免低码率上行被长期饿死。
- */
+/* ========================== ai_uplink 框架卡 ==========================
+ * 职责：把 US673 编好的 Opus 帧送到云端 WebSocket。
+ *
+ *   来源（入口 1）              关键链路（本模块）                 去向（出口 1）
+ * ① US673 编码队列 ─► recv_encode ─[已连接且会话就绪]─► uplink_send_frame ─► WS 发送
+ *
+ * [前置条件] WebSocket 已连接（ai_ws_client_is_connected）；对话会话已就绪（ai_session_is_chat_ready）
+ * 时序：ai_uplink_init 建任务 → recv_encode（最多等 100 ms）→ 发送一帧 → 回到 recv_encode
+ * 文件职责：ai_uplink.c 上行任务与初始化
+ * ===================================================================== */
 
 #include "ai_uplink.h"
 
@@ -33,10 +39,23 @@ static const char *TAG = "ai_uplink";
 /* 保存 Opus 上行任务句柄，用于阻止重复初始化。 */
 static TaskHandle_t s_task;
 
-/**
- * @brief 持续接收 US673 Opus 帧并在会话就绪时上行。
- * @param[in] arg 未使用的任务参数。
- */
+/* 在 WebSocket 已连接且会话就绪时发送一帧 Opus 数据，否则丢弃该帧。 */
+static void uplink_send_frame(const uint8_t *opus, int len)
+{
+    /* WebSocket 尚未连接，或对话会话尚未就绪时，丢弃当前帧。 */
+    if (!ai_ws_client_is_connected() || !ai_session_is_chat_ready())
+    {
+        return; /* 空闲后驱动会停止入队。 */
+    }
+
+    /* 已连接且会话就绪，但二进制帧发送失败时，记录本次丢帧。 */
+    if (ai_ws_client_send_bin(opus, len) != ESP_OK)
+    {
+        joyinside_log_warn(TAG, "opus uplink send failed, dropped %d bytes", len);
+    }
+}
+
+/* 持续接收 US673 Opus 帧，收到一帧就尝试上行。 */
 static void ai_uplink_task(void *arg)
 {
     (void)arg;
@@ -53,7 +72,7 @@ static void ai_uplink_task(void *arg)
         return;
     }
 
-    /* 持续接收编码帧，仅在会话就绪时上行。 */
+    /* 持续接收编码帧，每收到一帧就尝试上行。 */
     for (;;)
     {
         /* 记录本次从驱动接收的 Opus 帧字节数。 */
@@ -65,17 +84,7 @@ static void ai_uplink_task(void *arg)
             continue;
         }
 
-        /* WebSocket 尚未连接，或对话会话尚未就绪时，丢弃当前帧。 */
-        if (!ai_ws_client_is_connected() || !ai_session_is_chat_ready())
-        {
-            continue; /* 空闲后驱动会停止入队。 */
-        }
-
-        /* 已连接且会话就绪，但二进制帧发送失败时，记录本次丢帧。 */
-        if (ai_ws_client_send_bin(opus, len) != ESP_OK)
-        {
-            joyinside_log_warn(TAG, "opus uplink send failed, dropped %d bytes", len);
-        }
+        uplink_send_frame(opus, len);
     }
 }
 
