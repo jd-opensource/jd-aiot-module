@@ -71,7 +71,7 @@ static int ota_parse_property(int piid, const xiot_prop_val_t *val, xiot_ota_par
     {
         return ota_copy_string_field(val, param->version, sizeof(param->version), piid, "firm_ver");
     }
-    /* MD5 类型不对只记日志，不中止其余字段解析。 */
+    /* 故意丢掉返回值：MD5 类型不对只该记日志，不能让整份 OTA 参数作废。 */
     if (piid == AC_PIID_MD5)
     {
         ota_copy_string_field(val, param->md5, sizeof(param->md5), piid, "md5");

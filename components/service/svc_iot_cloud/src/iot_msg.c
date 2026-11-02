@@ -24,7 +24,8 @@
 #include "iot_xmodem_ota.h"
 #include "iot_resource.h"
 #include "object_model.h"
-#include "xmodem.h" /* joyinside_calculate_file_crc32 */
+/* 提供 joyinside_calculate_file_crc32，本地 MCU 固件下载后校验用。 */
+#include "xmodem.h"
 #include "esp_timer.h"
 
 /* ========================== iot_msg 框架卡 ==========================
@@ -73,7 +74,7 @@ static void start_property_report(void);
  *   XIOT_MSG_TYPE_MESSAGE_CLOUD_READY      → on_cloud_ready                开始上报属性
  */
 
-/* 任务目录：两个一次性 OTA 作业，由 ota_action_handle 的对应分支创建。 */
+/* 任务目录：两个一次性 OTA 作业，由 ota_action_dispatch → ota_start_mcu_*_ota → ota_spawn_* 创建。 */
 
 /* MCU 流式 OTA 调度任务：大固件边下载边透传给外部主机。 */
 static const app_task_spec_t k_mcu_stream_task_spec =
@@ -102,10 +103,10 @@ static const app_task_spec_t k_mcu_local_task_spec =
 /* esp_timer 的时间单位是微秒。 */
 #define US_PER_SECOND               1000000ULL
 
-static const char        *TAG = "iot_msg";                   /* 云消息模块日志标签。 */
-static volatile bool      s_mcu_preparing;                   /* MCU OTA 已受理、正在准备参数。 */
-static bool               s_report_done;                     /* 本次连接是否已上报过属性。 */
-static esp_timer_handle_t s_ready_timeout_timer;             /* 云就绪超时定时器，未建为 NULL。 */
+static const char        *TAG = "iot_msg";       /* 云消息模块日志标签。 */
+static volatile bool      s_mcu_preparing;       /* MCU OTA 已受理、正在准备参数。 */
+static bool               s_report_done;         /* 本次连接是否已上报过属性。 */
+static esp_timer_handle_t s_ready_timeout_timer; /* 云就绪超时定时器，未建为 NULL。 */
 
 /* ---------------------------- 工具小动作 ---------------------------- */
 
@@ -625,7 +626,7 @@ static void mcu_local_remove_old_firmware(void)
 }
 
 /* 下载固件并算 CRC32；任一步失败都在这里上报原因，返回 false。 */
-static bool is_mcu_firmware_ready(xiot_ota_param_t *param)
+static bool mcu_firmware_prepare(xiot_ota_param_t *param)
 {
     if (file_download(param->url, param->fireware_path, (int)param->fireware_size, param->md5) != 0)
     {
@@ -671,7 +672,7 @@ static void mcu_local_ota_worker(void *arg)
     mcu_local_remove_old_firmware();
 
     /* 第 2 步：下载并校验固件；失败时原因已在本步上报过。 */
-    if (!is_mcu_firmware_ready(param))
+    if (!mcu_firmware_prepare(param))
     {
         mcu_ota_end();
         mcu_ota_worker_exit(param);

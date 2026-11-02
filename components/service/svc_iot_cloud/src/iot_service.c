@@ -45,9 +45,9 @@ typedef struct
 /* 请求暂停或恢复控制云时要执行的动作。 */
 typedef enum
 {
-    CLOUD_SUSPEND_NONE,   /* 状态没变也没有待补投请求，什么都不用做。 */
-    CLOUD_SUSPEND_STOP,   /* 需要等连接任务退出后停掉客户端。 */
-    CLOUD_SUSPEND_REPOST, /* 需要直接补投云连接事件。 */
+    CLOUD_SUSPEND_NONE,           /* 状态没变也没有待补投请求，什么都不用做。 */
+    CLOUD_SUSPEND_STOP,           /* 需要等连接任务退出后停掉客户端。 */
+    CLOUD_SUSPEND_REPOST,         /* 需要直接补投云连接事件。 */
 } cloud_suspend_action_t;
 
 /* 连接控制状态的唯一实例。 */
@@ -143,8 +143,8 @@ static bool cloud_connect_claim(void)
     }
     taskEXIT_CRITICAL(&s_connect.mux);
 
-    /* 已有任务在连属于重复请求，打一条告警便于排查；暂停中是正常抑制。 */
-    if (connecting)
+    /* 已有任务在连属于重复请求，打一条告警便于排查；暂停中静默抑制，与原实现一致。 */
+    if (connecting && !suspended)
     {
         joyinside_log_warn(TAG, "xiot cloud connect ignored: already started/connecting");
     }
