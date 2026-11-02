@@ -1,4 +1,3 @@
-/* 本地声学测试：唯一控制任务串行管理服务、录音和URL播放生命周期。 */
 #include "svc_audio_record.h"
 
 #include <stdio.h>
@@ -29,143 +28,212 @@
 #include "joyinside_log.h"
 #include "wifi_manager.h"
 
-/* 本地服务端口、协议容量及各阶段等待上限。 */
+/* ========================== svc_audio_record 框架卡 ==========================
+ * 职责：本地声学测试入口——一个控制任务按顺序管 HTTP/WS 服务、录音上传和 WAV 播放
+ *
+ *   来源（入口 4）               关键链路（本模块）                        去向（出口 4）
+ * ① AT 命令 ──► *_async ─────────────────► 控制队列 ─┐                 ─► AT 状态回调
+ * ② WS 命令 ──► ws_handler ─► 校验解析 ─► 控制队列 ──┤                 ─► WS 响应与状态事件
+ * ③ 网络事件 ─► on_network_ready / on_network_down ─► 任务通知位 ─┤   ─► US673 控制帧
+ * ④ WS 关闭 ──► ws_close ─► 任务通知位 ──────────────────────┘   ─► 云服务暂停与恢复
+ *                 └─► audio_ctrl 任务 ─► ctrl_xxx_handle ─► 推进 s_test.state
+ * 录音数据面：drv_us673_record_recv ─► 拼成 MRNN 四声道 ─► ws_send ─► 网站
+ * 播放数据面：HTTP 拉 WAV ─► 校验 fmt/data ─► test_play_feed ─► 排空 ─► CTRL_PLAY_DONE
+ *
+ * [前置条件] 只有 audio_ctrl 任务推进 s_test.state；离开 TEST_NORMAL 就占着 US673 和云服务
+ * 时序：WS 命令 → 控制队列 → handler → 改状态 → 起停 worker → 响应 + 状态事件
+ * 文件职责：svc_audio_record.c 本地声学测试全流程 | svc_audio_record.h 对外 AT 接口
+ * ============================================================================ */
+
+/* 本地服务端口与协议容量。 */
 #define TEST_PORT               80
 #define TEST_PATH               "/ws"
 #define CTRL_QUEUE_LEN          8
 #define REQUEST_ID_MAX          63
 #define URL_MAX                 511
+
+/* 各阶段等待上限，单位毫秒；停止等待必须覆盖 HTTP 阻塞上限。 */
 #define RECORD_ACK_MS           1200
 #define WORKER_STOP_MS          3000
-#define HTTP_TIMEOUT_MS         5000  /* 热点链路建立及单次读取最多等待5秒。 */
-#define PLAY_WORKER_STOP_MS     (HTTP_TIMEOUT_MS + 1000) /* 停止等待必须覆盖HTTP阻塞上限。 */
-#define PLAY_START_WAIT_MS      3000  /* 等待进入测试前的旧提示音/云播放自然收尾。 */
+#define HTTP_TIMEOUT_MS         5000
+#define PLAY_WORKER_STOP_MS     (HTTP_TIMEOUT_MS + 1000)
+#define PLAY_START_WAIT_MS      3000
 #define PLAY_DRAIN_MS           30000
-#define HTTP_READ_BYTES         1024
-#define RECORD_INPUT_CHANNELS   2     /* US673固定上送MIC与参考/AEC结果两个声道。 */
-#define RECORD_OUTPUT_CHANNELS  4     /* 网站统一接收MRNN四声道裸PCM。 */
-#define RECORD_SAMPLE_BYTES     2     /* 每个PCM采样点固定为16位小端。 */
-#define RECORD_OUTPUT_BYTES     (DRV_US673_RECORD_FRAME_BYTES * RECORD_OUTPUT_CHANNELS / RECORD_INPUT_CHANNELS)
 
-/* 控制任务通知位：普通队列、网络中断和客户端关闭分开处理。 */
+/* 录音格式：US673 固定上送 MIC 与参考/AEC 两路，网站统一接收 MRNN 四声道裸 PCM。 */
+#define HTTP_READ_BYTES         1024
+#define RECORD_INPUT_CHANNELS   2
+#define RECORD_OUTPUT_CHANNELS  4
+#define RECORD_SAMPLE_BYTES     2
+#define RECORD_OUTPUT_BYTES     (DRV_US673_RECORD_FRAME_BYTES * RECORD_OUTPUT_CHANNELS / \
+                                 RECORD_INPUT_CHANNELS)
+
+/* 控制任务通知位：普通队列、网络中断、客户端关闭和网络就绪分开处理。 */
 #define CTRL_NOTIFY_QUEUE       (1U << 0)
 #define CTRL_NOTIFY_NETWORK     (1U << 1)
 #define CTRL_NOTIFY_CLOSE       (1U << 2)
 #define CTRL_NOTIFY_NET_READY   (1U << 3)
 
-/* 录音测试生命周期只由audio_ctrl任务推进。 */
+/* 任务目录与 WS 路由要引用文件后面的函数，先在这里声明。 */
+static void control_task(void *arg);
+static void record_sender_task(void *arg);
+static void play_download_task(void *arg);
+static esp_err_t ws_handler(httpd_req_t *req);
+static void ws_close(httpd_handle_t server, int fd);
+static bool server_stop(void);
+
+/* 任务目录：控制任务、录音发送任务、WAV 下载任务。 */
+static const app_task_spec_t k_ctrl_task_spec =
+{
+    .name        = "audio_ctrl",
+    .fn          = control_task,
+    .stack_bytes = APP_TASK_STACK_RECORD_CTRL,
+    .priority    = APP_TASK_PRIO_RECORD_CTRL,
+    .core_id     = APP_TASK_CORE_ANY,
+    .caps        = MALLOC_CAP_SPIRAM,
+};
+
+static const app_task_spec_t k_record_task_spec =
+{
+    .name        = "record_send",
+    .fn          = record_sender_task,
+    .stack_bytes = APP_TASK_STACK_RECORD_WS,
+    .priority    = APP_TASK_PRIO_RECORD_WS,
+    .core_id     = APP_TASK_CORE_ANY,
+    .caps        = MALLOC_CAP_SPIRAM,
+};
+
+static const app_task_spec_t k_play_task_spec =
+{
+    .name        = "wav_download",
+    .fn          = play_download_task,
+    .stack_bytes = APP_TASK_STACK_RECORD_DL,
+    .priority    = APP_TASK_PRIO_RECORD_DL,
+    .core_id     = APP_TASK_CORE_ANY,
+    .caps        = MALLOC_CAP_SPIRAM,
+};
+
+/* WS 控制路由，只接受一个客户端的文本帧。 */
+static const httpd_uri_t k_ws_uri =
+{
+    .uri                      = TEST_PATH,
+    .method                   = HTTP_GET,
+    .handler                  = ws_handler,
+    .is_websocket             = true,
+    .handle_ws_control_frames = true,
+};
+
+/* 测试状态，只由 audio_ctrl 任务推进。 */
 typedef enum
 {
-    TEST_NORMAL = 0,  /* 正常业务模式，未占用US673 */
-    TEST_ENTERING,    /* 正在暂停云服务并申请录音资源 */
-    TEST_READY,       /* 已进入测试模式，可录音或播放 */
-    TEST_STARTING,    /* 正在等待US673开始录音 */
-    TEST_RECORDING,   /* 录音数据正在上传 */
-    TEST_STOPPING,    /* 正在停止录音 */
-    TEST_EXITING,     /* 正在恢复正常业务 */
-    TEST_ERROR,       /* 清理或恢复不完整，必须再次恢复 */
+    TEST_NORMAL = 0,                     /* 正常业务，未占用 US673 */
+    TEST_ENTERING,                       /* 正在暂停云服务并申请录音资源 */
+    TEST_READY,                          /* 已进入测试，可录音或播放 */
+    TEST_STARTING,                       /* 正在等 US673 开始录音 */
+    TEST_RECORDING,                      /* 录音数据正在上传 */
+    TEST_STOPPING,                       /* 正在停止录音 */
+    TEST_EXITING,                        /* 正在恢复正常业务 */
+    TEST_ERROR,                          /* 清理或恢复不完整，必须再次恢复 */
 } test_state_t;
 
 /* 控制任务接收的内部消息类型。 */
 typedef enum
 {
-    CTRL_ENABLE,        /* AT启停HTTP服务 */
-    CTRL_ENABLE_ON_NET, /* AT进入互斥测试态并在网络就绪后启服 */
-    CTRL_CONFIGURE,     /* WS设置录音通道模式 */
-    CTRL_ENTER,         /* WS进入录音测试态 */
-    CTRL_RECORD_START,  /* WS开始录音 */
-    CTRL_RECORD_STOP,   /* WS停止录音 */
-    CTRL_EXIT,          /* WS结束当前会话但保留测试互斥态 */
-    CTRL_PLAY_START,    /* WS开始URL播放 */
-    CTRL_PLAY_STOP,     /* WS停止URL播放 */
-    CTRL_DUPLEX_START,  /* WS同时开始录音与URL播放 */
-    CTRL_DUPLEX_STOP,   /* WS同时停止播放与录音 */
-    CTRL_PLAY_DONE,     /* 下载线程报告自然完成或失败 */
-    CTRL_CLIENT_CLOSED, /* 唯一WS客户端已断开 */
-    CTRL_NETWORK_DOWN,  /* Wi-Fi失去可用IP */
+    CTRL_ENABLE,                         /* AT 启停 HTTP 服务 */
+    CTRL_ENABLE_ON_NET,                  /* AT 进入测试态并在网络就绪后启服 */
+    CTRL_CONFIGURE,                      /* WS 设置录音通道模式 */
+    CTRL_ENTER,                          /* WS 进入测试态 */
+    CTRL_RECORD_START,                   /* WS 开始录音 */
+    CTRL_RECORD_STOP,                    /* WS 停止录音 */
+    CTRL_EXIT,                           /* WS 结束当前会话但保留测试态 */
+    CTRL_PLAY_START,                     /* WS 开始 URL 播放 */
+    CTRL_PLAY_STOP,                      /* WS 停止 URL 播放 */
+    CTRL_DUPLEX_START,                   /* WS 同时开始录音与 URL 播放 */
+    CTRL_DUPLEX_STOP,                    /* WS 同时停止播放与录音 */
+    CTRL_PLAY_DONE,                      /* 下载线程报告自然完成或失败 */
+    CTRL_CLIENT_CLOSED,                  /* 唯一 WS 客户端已断开 */
+    CTRL_NETWORK_DOWN,                   /* Wi-Fi 失去可用 IP */
 } ctrl_type_t;
 
-/* 下载worker写入CTRL_PLAY_DONE.mode的结果码，避免控制任务依赖裸数字。 */
+/* 下载 worker 写入 ctrl_msg_t.mode 的结果码。 */
 typedef enum
 {
-    PLAY_TASK_OK = 0,              /* WAV已全部送入并收到播放排空确认 */
-    PLAY_TASK_FAILED,              /* 下载、WAV解析或普通播放步骤失败 */
-    PLAY_TASK_RECOVERY_FAILED,     /* 停止恢复也失败，控制任务必须硬复位US673 */
+    PLAY_TASK_OK = 0,                    /* WAV 已全部送入并收到播放排空确认 */
+    PLAY_TASK_FAILED,                    /* 下载、WAV 解析或普通播放步骤失败 */
+    PLAY_TASK_RECOVERY_FAILED,           /* 停止恢复也失败，控制任务必须硬复位 US673 */
 } play_task_result_t;
 
 /* 所有控制来源统一投递的有界消息。 */
 typedef struct
 {
-    ctrl_type_t type;                         /* 控制动作 */
-    char request_id[REQUEST_ID_MAX + 1];      /* WS请求关联ID */
-    char command[32];                         /* WS命令名，用于原样响应 */
-    char url[URL_MAX + 1];                    /* WAV下载地址 */
-    uint8_t mode;                             /* 服务开关/录音模式；CTRL_PLAY_DONE时存play_task_result_t */
-    uint8_t volume;                           /* 网站configure携带的0～100播放音量 */
-    bool has_volume;                          /* configure是否显式提供播放音量 */
-    bool loop;                                /* WAV是否循环播放 */
-    bool mono_output;                         /* 双工AFE模式是否只输出AEC单声道 */
-    uint32_t generation;                      /* 播放代际，淘汰旧完成事件 */
-    uint32_t ws_generation;                   /* WS代际，淘汰旧连接命令 */
-    bool ws_command;                          /* 是否来自WS连接 */
-    audio_test_status_cb_t status_cb;         /* AT异步结果回调 */
-    void *status_ctx;                         /* AT回调上下文 */
+    ctrl_type_t type;                    /* 控制动作 */
+    char request_id[REQUEST_ID_MAX + 1]; /* WS 请求关联 ID */
+    char command[32];                    /* WS 命令名，用于原样响应 */
+    char url[URL_MAX + 1];               /* WAV 下载地址 */
+    uint8_t mode;                        /* 服务开关或录音模式；播放完成时存结果码 */
+    uint8_t volume;                      /* configure 携带的 0～100 播放音量 */
+    bool has_volume;                     /* configure 是否显式给了音量 */
+    bool loop;                           /* WAV 是否循环播放 */
+    bool mono_output;                    /* 双工 AFE 是否只输出 AEC 单声道 */
+    uint32_t generation;                 /* 播放代际，用于淘汰旧完成事件 */
+    uint32_t ws_generation;              /* WS 代际，用于淘汰旧连接命令 */
+    bool ws_command;                     /* 是否来自 WS 连接 */
+    audio_test_status_cb_t status_cb;    /* AT 异步结果回调 */
+    void *status_ctx;                    /* AT 回调上下文 */
 } ctrl_msg_t;
 
 /* 下载线程持有的不可变播放参数。 */
 typedef struct
 {
-    char url[URL_MAX + 1]; /* PC端WAV地址 */
-    bool loop;             /* 是否在同一URL上循环下载 */
-    uint32_t generation;   /* 创建任务时的播放代际 */
+    char url[URL_MAX + 1];               /* PC 端 WAV 地址 */
+    bool loop;                           /* 是否在同一 URL 上循环下载 */
+    uint32_t generation;                 /* 创建任务时的播放代际 */
 } play_args_t;
 
 /* 录音测试模块日志标签。 */
 static const char *TAG = "audio_record";
-/* 服务唯一可变上下文：生命周期与任务句柄由audio_ctrl写；HTTPD更新连接代际，
- * worker更新数据统计和停止观察值，跨上下文发送由ws_lock及volatile快照协调。 */
-static atomic_bool s_enable_on_net_requested; /* 0x0FEE开启请求是否正在进入互斥态或等待网络。 */
 
+/* 0x0FEE 开启请求是否正在进入测试态或等网络。 */
+static atomic_bool s_enable_on_net_requested;
+
+/* 服务唯一可变上下文：状态与任务句柄由 audio_ctrl 写，HTTPD 更新连接代际，
+ * worker 更新数据统计和停止观察值，跨上下文发送由 ws_lock 协调。 */
 static struct
 {
-    QueueHandle_t queue;              /* 控制消息队列 */
-    SemaphoreHandle_t ws_lock;        /* 串行化WS发送 */
-    SemaphoreHandle_t record_done;    /* 录音线程退出确认 */
-    SemaphoreHandle_t play_done;      /* 播放线程退出确认 */
-    TaskHandle_t control_task;        /* 唯一控制任务 */
-    TaskHandle_t record_task;         /* 当前录音上传任务 */
-    TaskHandle_t play_task;           /* 当前WAV下载任务 */
-    httpd_handle_t server;            /* 录音测试HTTP服务句柄 */
-    int client_fd;                    /* 唯一WS客户端套接字 */
-    volatile test_state_t state;      /* 当前测试生命周期 */
-    uint8_t mode;                     /* 当前录音通道组合 */
-    bool enabled;                     /* AT层可见的服务启用状态 */
-    bool wake_before;                 /* 进入测试前的唤醒开关 */
-    audio_test_status_cb_t enable_cb; /* 等待网络就绪的单次启服结果回调 */
-    void *enable_ctx;                 /* 等待网络就绪的启服回调上下文 */
-    volatile bool record_stop;        /* 请求录音worker退出 */
-    volatile bool mono_output;        /* 当前录音是否按网站AFE要求只输出AEC单声道 */
-    volatile bool play_stop;          /* 请求播放worker退出 */
-    uint32_t play_generation;         /* 当前播放代际 */
-    volatile uint32_t ws_generation;  /* 当前WS连接代际 */
-    uint32_t up_frames;               /* 已上传录音帧数 */
-    uint32_t up_bytes;                /* 已上传PCM字节数 */
-    uint32_t ws_errors;               /* WS发送失败次数 */
-    int64_t last_stats_us;            /* 最近统计上报时间 */
-    uint32_t sequence_gaps;           /* 录音序号缺失总数 */
-    uint32_t expected_sequence;       /* 下一帧期望序号 */
-    bool sequence_valid;              /* 期望序号是否已建立 */
+    QueueHandle_t queue;                 /* 控制消息队列 */
+    SemaphoreHandle_t ws_lock;           /* 串行化 WS 发送 */
+    SemaphoreHandle_t record_done;       /* 录音线程退出确认 */
+    SemaphoreHandle_t play_done;         /* 播放线程退出确认 */
+    TaskHandle_t control_task;           /* 唯一控制任务 */
+    TaskHandle_t record_task;            /* 当前录音上传任务 */
+    TaskHandle_t play_task;              /* 当前 WAV 下载任务 */
+    httpd_handle_t server;               /* 测试 HTTP 服务句柄 */
+    int client_fd;                       /* 唯一 WS 客户端套接字 */
+    volatile test_state_t state;         /* 当前测试状态 */
+    uint8_t mode;                        /* 当前录音通道组合 */
+    bool enabled;                        /* AT 层可见的服务启用状态 */
+    bool wake_before;                    /* 进入测试前的唤醒开关 */
+    audio_test_status_cb_t enable_cb;    /* 等网络就绪的单次启服结果回调 */
+    void *enable_ctx;                    /* 等网络就绪的启服回调上下文 */
+    volatile bool record_stop;           /* 请求录音 worker 退出 */
+    volatile bool mono_output;           /* 当前是否只输出 AEC 单声道 */
+    volatile bool play_stop;             /* 请求播放 worker 退出 */
+    uint32_t play_generation;            /* 当前播放代际 */
+    volatile uint32_t ws_generation;     /* 当前 WS 连接代际 */
+    uint32_t up_frames;                  /* 已上传录音帧数 */
+    uint32_t up_bytes;                   /* 已上传 PCM 字节数 */
+    uint32_t ws_errors;                  /* WS 发送失败次数 */
+    int64_t last_stats_us;               /* 最近统计上报时间，单位微秒 */
+    uint32_t sequence_gaps;              /* 录音序号缺失总数 */
+    uint32_t expected_sequence;          /* 下一帧期望序号 */
+    bool sequence_valid;                 /* 期望序号是否已建立 */
 } s_test =
 {
     .client_fd = -1,
     .mode = DRV_US673_RECORD_RAW_REF,
 };
 
-/**
- * @brief 把内部生命周期转换为WebSocket状态字符串。
- * @param state 当前录音测试生命周期。
- * @return 与生命周期对应的静态状态字符串。
- */
+/* 把测试状态换成网站识别的状态字符串。 */
 static const char *state_name(test_state_t state)
 {
     switch (state)
@@ -241,7 +309,7 @@ static void ws_send_json(cJSON *root)
 }
 
 /**
- * @brief 返回与请求关联的命令结果和当前生命周期。
+ * @brief 返回与请求关联的命令结果和当前测试状态。
  * @param request_id 请求关联标识，可为空。
  * @param command 命令名称，可为空。
  * @param ok 命令是否执行成功。
@@ -732,7 +800,7 @@ static void play_download_task(void *arg)
         if (cleanup != ESP_OK)
         {
             joyinside_log_err(TAG, "US673测试播放失败后的停止恢复失败: %s", esp_err_to_name(cleanup));
-            result = PLAY_TASK_RECOVERY_FAILED; /* 由audio_ctrl统一复位并收口另一worker。 */
+            result = PLAY_TASK_RECOVERY_FAILED; /* 由 audio_ctrl 统一复位并停掉另一个 worker。 */
         }
     }
     xSemaphoreGive(s_test.play_done);
@@ -755,7 +823,7 @@ static void play_download_task(void *arg)
 
 /**
  * @brief 强制复位驱动并统一等待录音和播放worker退出。
- * @return true表示驱动复位及全部worker收口成功，false表示任一步失败。
+ * @return true 表示驱动复位且两个 worker 都已退出，false 表示任一步失败。
  */
 static bool recover_driver_and_workers(void)
 {
@@ -799,7 +867,7 @@ static bool recover_driver_and_workers(void)
 
 /**
  * @brief 幂等停止录音，失败时复位驱动并保留错误态。
- * @return true表示无需停止或录音已完整停止，false表示停止或收口失败。
+ * @return true 表示无需停止或录音已完整停止，false 表示停止失败。
  */
 static bool stop_recording(void)
 {
@@ -838,7 +906,7 @@ static bool stop_recording(void)
 
 /**
  * @brief 幂等停止播放并等待下载worker退出。
- * @return true表示无需停止或播放已完整停止，false表示停止或收口失败。
+ * @return true 表示无需停止或播放已完整停止，false 表示停止失败。
  */
 static bool stop_playback(void)
 {
@@ -1010,10 +1078,6 @@ static bool exit_mode(void)
     return s_test.state == TEST_NORMAL;
 }
 
-static esp_err_t ws_handler(httpd_req_t *req);
-static void ws_close(httpd_handle_t server, int fd);
-static bool server_stop(void);
-
 /**
  * @brief 启动仅允许一个客户端的WebSocket控制服务。
  * @return true表示服务和路由均启动成功，false表示清理、启动或注册失败。
@@ -1040,17 +1104,8 @@ static bool server_start(void)
         joyinside_log_err(TAG, "录音HTTP服务启动失败: %s", esp_err_to_name(start_err));
         return false;
     }
-    /* WebSocket控制路由配置。 */
-    const httpd_uri_t uri =
-    {
-        .uri = TEST_PATH,
-        .method = HTTP_GET,
-        .handler = ws_handler,
-        .is_websocket = true,
-        .handle_ws_control_frames = true,
-    };
     /* WebSocket路由注册失败时停止刚启动的HTTP服务。 */
-    if (httpd_register_uri_handler(s_test.server, &uri) != ESP_OK)
+    if (httpd_register_uri_handler(s_test.server, &k_ws_uri) != ESP_OK)
     {
         joyinside_log_err(TAG, "录音WebSocket路由注册失败");
         /* 路由注册失败后的HTTP服务也无法停止时记录清理错误。 */
@@ -1169,18 +1224,8 @@ static bool start_recording_data(const char **error)
     s_test.last_stats_us = esp_timer_get_time();
     s_test.sequence_valid = false;
     s_test.state = TEST_RECORDING;
-    /* 录音数据发送任务的创建参数。 */
-    const app_task_spec_t spec =
-    {
-        .name = "record_send",
-        .fn = record_sender_task,
-        .stack_bytes = APP_TASK_STACK_RECORD_WS,
-        .priority = APP_TASK_PRIO_RECORD_WS,
-        .core_id = APP_TASK_CORE_ANY,
-        .caps = MALLOC_CAP_SPIRAM,
-    };
     /* 发送任务创建失败时停止录音并恢复相关资源。 */
-    if (app_task_create(&spec, NULL, &s_test.record_task) != ESP_OK)
+    if (app_task_create(&k_record_task_spec, NULL, &s_test.record_task) != ESP_OK)
     {
         /* 发送任务创建失败后的录音停止结果。 */
         esp_err_t cleanup = drv_us673_record_stop(RECORD_ACK_MS);
@@ -1230,18 +1275,8 @@ static bool start_playback_data(const ctrl_msg_t *msg, const char **error)
     while (xSemaphoreTake(s_test.play_done, 0) == pdTRUE)
     {
     }
-    /* WAV下载播放任务的创建参数。 */
-    const app_task_spec_t spec =
-    {
-        .name = "wav_download",
-        .fn = play_download_task,
-        .stack_bytes = APP_TASK_STACK_RECORD_DL,
-        .priority = APP_TASK_PRIO_RECORD_DL,
-        .core_id = APP_TASK_CORE_ANY,
-        .caps = MALLOC_CAP_SPIRAM,
-    };
     /* 下载任务创建失败时释放参数并返回失败。 */
-    if (app_task_create(&spec, args, &s_test.play_task) != ESP_OK)
+    if (app_task_create(&k_play_task_spec, args, &s_test.play_task) != ESP_OK)
     {
         heap_caps_free(args);
         *error = "download start failed";
@@ -1507,7 +1542,7 @@ static void handle_control(const ctrl_msg_t *msg)
         {
             /* 双工停止先结束播放，避免录音资源先释放影响播放收尾。 */
             bool play_ok = stop_playback();
-            /* 播放安全收口后再停止录音并发送最终统计。 */
+            /* 先停稳播放，再停止录音并发送最终统计。 */
             bool record_ok = play_ok && stop_recording();
             /* 双工录音成功停止时立即发送最终质量统计。 */
             if (record_ok)
@@ -2115,18 +2150,8 @@ static esp_err_t audio_record_init(void *ctx)
     {
         return ESP_ERR_NO_MEM;
     }
-    /* 录音测试控制任务的创建参数。 */
-    const app_task_spec_t spec =
-    {
-        .name = "audio_ctrl",
-        .fn = control_task,
-        .stack_bytes = APP_TASK_STACK_RECORD_CTRL,
-        .priority = APP_TASK_PRIO_RECORD_CTRL,
-        .core_id = APP_TASK_CORE_ANY,
-        .caps = MALLOC_CAP_SPIRAM,
-    };
     /* 控制任务创建失败时不能继续注册测试入口。 */
-    if (app_task_create(&spec, NULL, &s_test.control_task) != ESP_OK)
+    if (app_task_create(&k_ctrl_task_spec, NULL, &s_test.control_task) != ESP_OK)
     {
         return ESP_ERR_NO_MEM;
     }
