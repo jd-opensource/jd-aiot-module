@@ -48,9 +48,9 @@ static portMUX_TYPE s_det_mux = portMUX_INITIALIZER_UNLOCKED;
  *          = 120900×rms − 1689.56
  * 校准服务写入 param1/param2 后，以 NVS 参数为准。
  */
-#define RMS_FIT_LINEAR       1
-#define RMS_FIT_DEFAULT_K    120900
-#define RMS_FIT_DEFAULT_B    (-168956)  /* 放大 100 倍的定点数：-1689.56 */
+#define RMS_FIT_LINEAR    1
+#define RMS_FIT_DEFAULT_K 120900
+#define RMS_FIT_DEFAULT_B (-168956) /* 放大 100 倍的定点数：-1689.56 */
 
 /* RMS 线性拟合斜率。 */
 static int32_t s_fit_k = RMS_FIT_DEFAULT_K;

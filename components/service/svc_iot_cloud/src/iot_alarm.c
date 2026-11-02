@@ -29,21 +29,21 @@
 #include "iot_property.h"
 #include "object_model.h"
 
-#define IOT_ALARM_BLOB_MAGIC        0x414C524DU          /* Flash 数据格式标识“ALRM”。 */
-#define IOT_ALARM_BLOB_VERSION      1U                  /* 当前 Flash 数据格式版本。 */
-#define IOT_ALARM_EVENT_QUEUE_LEN   IOT_ALARM_SLOT_COUNT /* 最多暂存每槽一次触发。 */
-#define IOT_ALARM_NOTIFY_BATCH_LEN  4U                  /* 每包最多四槽，限制最坏报文长度。 */
-#define IOT_ALARM_DID_MAX           64U                 /* 设备 DID 缓冲区容量。 */
-#define IOT_ALARM_PACKET_ID_MAX     21U                 /* 云端消息包标识缓冲区容量。 */
-#define IOT_ALARM_PROMPT            "alarm.mp3"         /* voice分区中的专用系统铃声。 */
+#define IOT_ALARM_BLOB_MAGIC           0x414C524DU          /* Flash 数据格式标识“ALRM”。 */
+#define IOT_ALARM_BLOB_VERSION         1U                   /* 当前 Flash 数据格式版本。 */
+#define IOT_ALARM_EVENT_QUEUE_LEN      IOT_ALARM_SLOT_COUNT /* 最多暂存每槽一次触发。 */
+#define IOT_ALARM_NOTIFY_BATCH_LEN     4U                   /* 每包最多四槽，限制最坏报文长度。 */
+#define IOT_ALARM_DID_MAX              64U                  /* 设备 DID 缓冲区容量。 */
+#define IOT_ALARM_PACKET_ID_MAX        21U                  /* 云端消息包标识缓冲区容量。 */
+#define IOT_ALARM_PROMPT               "alarm.mp3"          /* voice分区中的专用系统铃声。 */
 
 /* 六个组合字段在完整性位图中的位置。 */
-#define IOT_ALARM_FIELD_CRON        (1U << 0)
-#define IOT_ALARM_FIELD_TEXT        (1U << 1)
-#define IOT_ALARM_FIELD_ENABLE      (1U << 2)
-#define IOT_ALARM_FIELD_PLAY_MODE   (1U << 3)
-#define IOT_ALARM_FIELD_TIME_MODE   (1U << 4)
-#define IOT_ALARM_FIELD_USED        (1U << 5)
+#define IOT_ALARM_FIELD_CRON           (1U << 0)
+#define IOT_ALARM_FIELD_TEXT           (1U << 1)
+#define IOT_ALARM_FIELD_ENABLE         (1U << 2)
+#define IOT_ALARM_FIELD_PLAY_MODE      (1U << 3)
+#define IOT_ALARM_FIELD_TIME_MODE      (1U << 4)
+#define IOT_ALARM_FIELD_USED           (1U << 5)
 
 /* 2020-01-01 0 点；墙钟晚于它才算已经同步过。 */
 #define IOT_ALARM_WALL_CLOCK_READY_SEC 1577836800
@@ -53,8 +53,8 @@
  */
 typedef enum
 {
-    IOT_ALARM_PLAY_SYSTEM = 0, /* 播放本地系统铃声。 */
-    IOT_ALARM_PLAY_VOICE  = 1, /* 通过 AI 云播报提醒文本。 */
+    IOT_ALARM_PLAY_SYSTEM = 0,                              /* 播放本地系统铃声。 */
+    IOT_ALARM_PLAY_VOICE  = 1,                              /* 通过 AI 云播报提醒文本。 */
 } iot_alarm_play_mode_t;
 
 /**
@@ -62,8 +62,8 @@ typedef enum
  */
 typedef enum
 {
-    IOT_ALARM_TIME_FIXED    = 1, /* 固定时间模式。 */
-    IOT_ALARM_TIME_INTERVAL = 2, /* 间隔时间模式。 */
+    IOT_ALARM_TIME_FIXED    = 1,                            /* 固定时间模式。 */
+    IOT_ALARM_TIME_INTERVAL = 2,                            /* 间隔时间模式。 */
 } iot_alarm_time_mode_t;
 
 /**
@@ -71,12 +71,12 @@ typedef enum
  */
 typedef struct
 {
-    char    cron[IOT_ALARM_CRON_MAX_LEN + 1U]; /* NUL 结尾的 cron 表达式。 */
-    char    text[IOT_ALARM_TEXT_MAX_LEN + 1U]; /* NUL 结尾的提醒文本。 */
-    uint8_t enable;                            /* 1 表示参与 cron 调度。 */
-    uint8_t play_mode;                         /* iot_alarm_play_mode_t。 */
-    uint8_t time_mode;                         /* iot_alarm_time_mode_t。 */
-    uint8_t used;                              /* 1 表示该槽位至少触发过一次。 */
+    char    cron[IOT_ALARM_CRON_MAX_LEN + 1U];              /* NUL 结尾的 cron 表达式。 */
+    char    text[IOT_ALARM_TEXT_MAX_LEN + 1U];              /* NUL 结尾的提醒文本。 */
+    uint8_t enable;                                         /* 1 表示参与 cron 调度。 */
+    uint8_t play_mode;                                      /* iot_alarm_play_mode_t。 */
+    uint8_t time_mode;                                      /* iot_alarm_time_mode_t。 */
+    uint8_t used;                                           /* 1 表示该槽位至少触发过一次。 */
 } iot_alarm_slot_t;
 
 /**
@@ -84,10 +84,10 @@ typedef struct
  */
 typedef struct
 {
-    uint32_t         magic;                    /* Flash 数据格式魔数。 */
-    uint16_t         version;                  /* Flash 数据格式版本。 */
-    uint16_t         slot_count;               /* 写入时的槽位数量。 */
-    iot_alarm_slot_t slots[IOT_ALARM_SLOT_COUNT]; /* 固定 24 槽闹钟表。 */
+    uint32_t         magic;                                 /* Flash 数据格式魔数。 */
+    uint16_t         version;                               /* Flash 数据格式版本。 */
+    uint16_t         slot_count;                            /* 写入时的槽位数量。 */
+    iot_alarm_slot_t slots[IOT_ALARM_SLOT_COUNT];           /* 固定 24 槽闹钟表。 */
 } iot_alarm_blob_t;
 
 /**
@@ -95,21 +95,21 @@ typedef struct
  */
 typedef struct
 {
-    uint8_t slot;   /* 触发的槽位索引。 */
-    int     job_id; /* cron 任务标识，用于丢弃配置替换前的旧事件。 */
+    uint8_t slot;                                           /* 触发的槽位索引。 */
+    int     job_id;                                         /* cron 任务标识，用于丢弃配置替换前的旧事件。 */
 } iot_alarm_event_t;
 
-static const char *TAG = "iot_alarm"; /* 日志模块标签。 */
+static const char *TAG = "iot_alarm";                       /* 日志模块标签。 */
 
-static EXT_RAM_BSS_ATTR iot_alarm_blob_t s_alarm_blob;        /* 闹钟运行状态与待写入 Flash 数据的唯一真值源，常驻PSRAM。 */
-static cron_job         *s_cron_jobs[IOT_ALARM_SLOT_COUNT];    /* 各槽当前生效的 cron 任务。 */
-static uint8_t           s_slot_ids[IOT_ALARM_SLOT_COUNT];     /* cron 回调使用的稳定槽位编号。 */
-static SemaphoreHandle_t s_alarm_lock;                         /* 保护状态表、任务句柄及 Flash 写入操作。 */
-static QueueHandle_t     s_alarm_queue;                        /* cron 到播放工作任务的事件队列。 */
-static TaskHandle_t      s_alarm_worker;                       /* 专用播放与状态上报任务句柄。 */
-static bool              s_alarm_started;                      /* 模块是否完成初始化。 */
-static bool              s_alarm_time_ready;                   /* 系统时间同步后才允许创建cron任务。 */
-static int               s_last_triggered_slot = -1;           /* 最近触发且可由产品按键禁用的闹钟槽位。 */
+static EXT_RAM_BSS_ATTR iot_alarm_blob_t s_alarm_blob;      /* 闹钟运行状态与待写入 Flash 数据的唯一真值源，常驻PSRAM。 */
+static cron_job         *s_cron_jobs[IOT_ALARM_SLOT_COUNT]; /* 各槽当前生效的 cron 任务。 */
+static uint8_t           s_slot_ids[IOT_ALARM_SLOT_COUNT];  /* cron 回调使用的稳定槽位编号。 */
+static SemaphoreHandle_t s_alarm_lock;                      /* 保护状态表、任务句柄及 Flash 写入操作。 */
+static QueueHandle_t     s_alarm_queue;                     /* cron 到播放工作任务的事件队列。 */
+static TaskHandle_t      s_alarm_worker;                    /* 专用播放与状态上报任务句柄。 */
+static bool              s_alarm_started;                   /* 模块是否完成初始化。 */
+static bool              s_alarm_time_ready;                /* 系统时间同步后才允许创建cron任务。 */
+static int               s_last_triggered_slot = -1;        /* 最近触发且可由产品按键禁用的闹钟槽位。 */
 
 /* 闹钟播放工作任务。 */
 static void alarm_worker_task(void *arg);
@@ -122,26 +122,26 @@ static const app_task_spec_t s_alarm_worker_spec =
     .stack_bytes = APP_TASK_STACK_TIMER_SCHED,
     .priority    = APP_TASK_PRIO_TIMER_SCHED,
     .core_id     = APP_TASK_CORE_ANY,
-    .caps        = MALLOC_CAP_SPIRAM, /* 使用 PSRAM 栈 */
+    .caps        = MALLOC_CAP_SPIRAM,                       /* 使用 PSRAM 栈 */
 };
 
 /* 一次闹钟属性写入的现场：槽位、解析结果、候选数据和待接手的 cron 任务。 */
 typedef struct
 {
-    int               slot;        /* 外层 PIID 对应的槽位索引。 */
-    iot_alarm_slot_t  parsed;      /* 完整解析并校验后的候选槽位。 */
-    iot_alarm_blob_t *candidate;   /* 待写入 Flash 的候选完整表。 */
-    cron_job         *replacement; /* 写入成功后由槽位表持有的新 cron 任务。 */
+    int               slot;                                 /* 外层 PIID 对应的槽位索引。 */
+    iot_alarm_slot_t  parsed;                               /* 完整解析并校验后的候选槽位。 */
+    iot_alarm_blob_t *candidate;                            /* 待写入 Flash 的候选完整表。 */
+    cron_job         *replacement;                          /* 写入成功后由槽位表持有的新 cron 任务。 */
 } alarm_write_ctx_t;
 
 /* 一次全量闹钟通知的现场：快照、通知数组和设备标识。 */
 typedef struct
 {
-    iot_alarm_blob_t *snapshot;     /* 锁内复制的完整闹钟表。 */
-    xiot_prop_info_t *infos;        /* 通知属性标识数组。 */
-    xiot_prop_val_t  *values;       /* 通知组合值数组。 */
-    uint32_t          built_count;  /* 已构造成功的组合值数量。 */
-    char              did[IOT_ALARM_DID_MAX]; /* 设备 DID 缓冲区。 */
+    iot_alarm_blob_t *snapshot;                             /* 锁内复制的完整闹钟表。 */
+    xiot_prop_info_t *infos;                                /* 通知属性标识数组。 */
+    xiot_prop_val_t  *values;                               /* 通知组合值数组。 */
+    uint32_t          built_count;                          /* 已构造成功的组合值数量。 */
+    char              did[IOT_ALARM_DID_MAX];               /* 设备 DID 缓冲区。 */
 } alarm_notify_ctx_t;
 
 /**

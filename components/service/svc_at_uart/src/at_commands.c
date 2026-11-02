@@ -36,15 +36,15 @@
 static const char *TAG = "at_cmd";
 
 /* 应答载荷里的状态字节。 */
-#define AT_STATUS_OK      0x00 /* 处理成功 */
-#define AT_STATUS_FAIL    0xFF /* 未知错误 */
-#define AT_STATUS_BAD_ARG 0x01 /* 参数不合法 */
+#define AT_STATUS_OK                   0x00 /* 处理成功 */
+#define AT_STATUS_FAIL                 0xFF /* 未知错误 */
+#define AT_STATUS_BAD_ARG              0x01 /* 参数不合法 */
 
-#define AT_STR_FIELD_MAX 64 /* 单个身份字符串字段上限，单位字节 */
-#define AT_TONE_RSP_LEN  32 /* 旧协议固定音色响应长度，单位字节 */
+#define AT_STR_FIELD_MAX               64   /* 单个身份字符串字段上限，单位字节 */
+#define AT_TONE_RSP_LEN                32   /* 旧协议固定音色响应长度，单位字节 */
 
 /* 按旧有线格式以大端序读取 16 位身份字段。 */
-#define AT_READ_U16_BE(p) ((uint16_t)((p)[0] << 8 | (p)[1]))
+#define AT_READ_U16_BE(p)              ((uint16_t)((p)[0] << 8 | (p)[1]))
 /* 按旧有线格式以大端序读取 32 位身份字段。 */
 #define AT_READ_U32_BE(p)                                                                          \
     ((uint32_t)((uint32_t)(p)[0] << 24 | (uint32_t)(p)[1] << 16 | (uint32_t)(p)[2] << 8 | (uint32_t)(p)[3]))
@@ -59,45 +59,45 @@ static const char *TAG = "at_cmd";
     } while (0)
 
 /* 0x810D 上报的网络状态取值，与协议文档定义一致。 */
-#define AT_NET_STATUS_CONNECTED    0x00 /* 网络连接成功，已取得 IP */
-#define AT_NET_STATUS_DISCONNECTED 0x01 /* 网络未连接 */
-#define AT_NET_STATUS_NO_IP        0x02 /* WIFI 已连上但未获取到 IP */
+#define AT_NET_STATUS_CONNECTED        0x00 /* 网络连接成功，已取得 IP */
+#define AT_NET_STATUS_DISCONNECTED     0x01 /* 网络未连接 */
+#define AT_NET_STATUS_NO_IP            0x02 /* WIFI 已连上但未获取到 IP */
 
 /* 0x810D 响应缓冲区上限：状态、rssi 各 1 字节，ipv4 地址/掩码/网关各含 1 字节长度与最长 15 字节点分地址，
     ipv4 地址/掩码/网关之后再跟随两个 ipv6 长度字段各 1 字节。 */
-#define AT_NET_STATUS_BUF_MAX 64
+#define AT_NET_STATUS_BUF_MAX          64
 
 /* 0x8002 身份载荷里 PID、AppID 两个整数字段的总字节数。 */
-#define IDENTITY_IDS_LEN 8
+#define IDENTITY_IDS_LEN               8
 
 /* 0x8006 曲线参数之前的固定段长度：MIC/AEC/RMS 和曲线类型字段，单位字节。 */
-#define VOICE_PARAM_BASE_LEN 22
+#define VOICE_PARAM_BASE_LEN           22
 /* 对数曲线携带 max、min、k 三个参数，单位字节。 */
-#define VOICE_CURVE_LOG_PARAM_BYTES 12
+#define VOICE_CURVE_LOG_PARAM_BYTES    12
 /* 自定义曲线携带音量 1、10……100 共 11 个采样点，单位字节。 */
 #define VOICE_CURVE_CUSTOM_PARAM_BYTES 44
 
 /* 0x8006 解析出的语音参数。 */
 typedef struct
 {
-    float mic;        /* 麦克风增益 */
-    float aec;        /* 回声消除增益 */
-    uint8_t rms_type; /* 近场唤醒 RMS 参数类型 */
-    int32_t rms_p1;   /* RMS 参数 1 */
-    int32_t rms_p2;   /* RMS 参数 2 */
-    int32_t rms_p3;   /* RMS 参数 3 */
+    float mic;           /* 麦克风增益 */
+    float aec;           /* 回声消除增益 */
+    uint8_t rms_type;    /* 近场唤醒 RMS 参数类型 */
+    int32_t rms_p1;      /* RMS 参数 1 */
+    int32_t rms_p2;      /* RMS 参数 2 */
+    int32_t rms_p3;      /* RMS 参数 3 */
 } voice_param_t;
 
 /* 0x8002 解析出的身份字段；三个字符串由调用方提供的临时缓冲区保存。 */
 typedef struct
 {
-    uint32_t pid;         /* 设备 PID */
-    uint32_t appid;       /* Joyinside AppID */
-    uint8_t akid_len;     /* 授权标识字节数 */
-    uint8_t aksec_len;    /* 授权密钥字节数 */
-    uint8_t vendor_len;   /* 厂商标识字节数 */
-    uint8_t feature_ver;  /* 功能版本号 */
-    uint16_t model_id;    /* 设备型号标识 */
+    uint32_t pid;        /* 设备 PID */
+    uint32_t appid;      /* Joyinside AppID */
+    uint8_t akid_len;    /* 授权标识字节数 */
+    uint8_t aksec_len;   /* 授权密钥字节数 */
+    uint8_t vendor_len;  /* 厂商标识字节数 */
+    uint8_t feature_ver; /* 功能版本号 */
+    uint16_t model_id;   /* 设备型号标识 */
 } identity_req_t;
 
 /** 物模型异步消息接收回调。 */

@@ -46,42 +46,42 @@
  * ============================================================================ */
 
 /* 本地服务端口与协议容量。 */
-#define TEST_PORT               80
-#define TEST_PATH               "/ws"
-#define CTRL_QUEUE_LEN          8
-#define WS_SERVER_MAX_SOCKETS   2
-#define WS_SERVER_STACK_BYTES   6144
-#define REQUEST_ID_MAX          63
-#define URL_MAX                 511
-#define WS_PAYLOAD_MAX          1024
+#define TEST_PORT                80
+#define TEST_PATH                "/ws"
+#define CTRL_QUEUE_LEN           8
+#define WS_SERVER_MAX_SOCKETS    2
+#define WS_SERVER_STACK_BYTES    6144
+#define REQUEST_ID_MAX           63
+#define URL_MAX                  511
+#define WS_PAYLOAD_MAX           1024
 
 /* 各阶段等待上限，单位毫秒；停止等待必须覆盖 HTTP 阻塞上限。 */
-#define RECORD_STATS_INTERVAL_US 1000000                 /* 录音统计最多每秒上报一次。 */
-#define RECORD_ACK_MS           1200
-#define WORKER_STOP_MS          3000
-#define HTTP_TIMEOUT_MS         5000
-#define PLAY_WORKER_STOP_MS     (HTTP_TIMEOUT_MS + 1000)
-#define PLAY_START_WAIT_MS      3000
-#define PLAY_START_RETRY_MS     50
-#define PLAY_DRAIN_MS           30000
+#define RECORD_STATS_INTERVAL_US 1000000 /* 录音统计最多每秒上报一次。 */
+#define RECORD_ACK_MS            1200
+#define WORKER_STOP_MS           3000
+#define HTTP_TIMEOUT_MS          5000
+#define PLAY_WORKER_STOP_MS      (HTTP_TIMEOUT_MS + 1000)
+#define PLAY_START_WAIT_MS       3000
+#define PLAY_START_RETRY_MS      50
+#define PLAY_DRAIN_MS            30000
 
 /* 录音格式：US673 固定上送 MIC 与参考/AEC 两路，网站统一接收 MRNN 四声道裸 PCM。 */
-#define HTTP_READ_BYTES         1024
-#define RECORD_INPUT_CHANNELS   2
-#define RECORD_OUTPUT_CHANNELS  4
-#define RECORD_SAMPLE_BYTES     2
-#define RECORD_FRAME_WAIT_MS    20
-#define WAV_RIFF_HEAD_BYTES     12
-#define WAV_FMT_MIN_BYTES       16
-#define PLAY_FEED_WAIT_MS       20
+#define HTTP_READ_BYTES          1024
+#define RECORD_INPUT_CHANNELS    2
+#define RECORD_OUTPUT_CHANNELS   4
+#define RECORD_SAMPLE_BYTES      2
+#define RECORD_FRAME_WAIT_MS     20
+#define WAV_RIFF_HEAD_BYTES      12
+#define WAV_FMT_MIN_BYTES        16
+#define PLAY_FEED_WAIT_MS        20
 #define RECORD_OUTPUT_BYTES     (DRV_US673_RECORD_FRAME_BYTES * RECORD_OUTPUT_CHANNELS / \
                                  RECORD_INPUT_CHANNELS)
 
 /* 控制任务通知位：普通队列、网络中断、客户端关闭和网络就绪分开处理。 */
-#define CTRL_NOTIFY_QUEUE       (1U << 0)
-#define CTRL_NOTIFY_NETWORK     (1U << 1)
-#define CTRL_NOTIFY_CLOSE       (1U << 2)
-#define CTRL_NOTIFY_NET_READY   (1U << 3)
+#define CTRL_NOTIFY_QUEUE        (1U << 0)
+#define CTRL_NOTIFY_NETWORK      (1U << 1)
+#define CTRL_NOTIFY_CLOSE        (1U << 2)
+#define CTRL_NOTIFY_NET_READY    (1U << 3)
 
 /* 任务目录与 WS 路由要引用文件后面的函数，先在这里声明。 */
 static void control_task(void *arg);

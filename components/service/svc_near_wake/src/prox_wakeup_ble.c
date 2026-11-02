@@ -23,40 +23,40 @@
 /* 日志模块标签。 */
 static const char *TAG = "pw_ble";
 
-#define ADV_TYPE_SVC_UUID (0x16)
-#define SVC_UUID (0xA870)
+#define ADV_TYPE_SVC_UUID         (0x16)
+#define SVC_UUID                  (0xA870)
 
-#define NGE_MSG_ID (0x10)
+#define NGE_MSG_ID                (0x10)
 
-#define MIN_MSG_LEN (5)
-#define NEG_MSG_DATA_LEN (6)
+#define MIN_MSG_LEN               (5)
+#define NEG_MSG_DATA_LEN          (6)
 
 /* 本机协商广播报文长度：1B 长度字段 + 载荷。 */
-#define NEG_MSG_LEN (11)
+#define NEG_MSG_LEN               (11)
 
-#define ADV_LEN_IDX (0)
-#define ADV_TYPE_IDX (1)
-#define ADV_UUID_LSB_IDX (2)
-#define ADV_UUID_MSB_IDX (3)
-#define ADV_MSG_ID_IDX (4)
-#define ADV_MSG_DATA_IDX (5)
-#define MSG_EXTRA_COST (5)
+#define ADV_LEN_IDX               (0)
+#define ADV_TYPE_IDX              (1)
+#define ADV_UUID_LSB_IDX          (2)
+#define ADV_UUID_MSB_IDX          (3)
+#define ADV_MSG_ID_IDX            (4)
+#define ADV_MSG_DATA_IDX          (5)
+#define MSG_EXTRA_COST            (5)
 
-#define DEV_TYPE_S3_SCORE (20)
-#define DEV_TYPE_P2_SCORE (30)
-#define DEV_TYPE_P5_SCORE (40)
+#define DEV_TYPE_S3_SCORE         (20)
+#define DEV_TYPE_P2_SCORE         (30)
+#define DEV_TYPE_P5_SCORE         (40)
 
-#define NET_AVAI_SCORE (40)
+#define NET_AVAI_SCORE            (40)
 
 #define ADV_DURATION_MS(duration) (duration - 20)
-#define ADV_ITVL_MS (20)
+#define ADV_ITVL_MS               (20)
 
-#define SCAN_ITVL_MS (30)
-#define SCAN_WINDOS_MS (30)
+#define SCAN_ITVL_MS              (30)
+#define SCAN_WINDOS_MS            (30)
 
-#define DET_TIME_SUB_MS (100)
+#define DET_TIME_SUB_MS           (100)
 
-#define DEV_DEL_TIME_OUT_LONG_MS (3000)
+#define DEV_DEL_TIME_OUT_LONG_MS  (3000)
 #define DEV_DEL_TIME_OUT_SHORT_MS (2000)
 
 enum
@@ -67,19 +67,19 @@ enum
 
 typedef struct
 {
-    bool need_cache_adv;                 /* 是否缓存收到的邻近设备广播。 */
-    bool stack_inited;                   /* 是否已接入 BLE 主机。 */
-    bool det_timer_started;              /* 仲裁窗口定时器是否已启动。 */
-    bool wakeup_det_started;             /* 邻近唤醒检测是否已启动。 */
-    uint8_t own_addr_type;               /* 本机 BLE 地址类型。 */
-    uint8_t vol_unit;                    /* 本机音量定点单位。 */
-    uint8_t local_priority;              /* 本机仲裁优先级。 */
-    float local_volume;                  /* 本机原始音量。 */
-    uint8_t my_priority_to_compare;      /* 本轮参与比较的本机优先级。 */
-    float my_volume_to_compare;          /* 本轮参与比较的本机量化音量。 */
-    joyinside_timer_t *det_timer;        /* 仲裁窗口定时器。 */
-    joyinside_timer_t *del_timer;        /* 邻近设备清理定时器。 */
-    det_result_cb_t cb;                  /* 仲裁结果回调。 */
+    bool need_cache_adv;            /* 是否缓存收到的邻近设备广播。 */
+    bool stack_inited;              /* 是否已接入 BLE 主机。 */
+    bool det_timer_started;         /* 仲裁窗口定时器是否已启动。 */
+    bool wakeup_det_started;        /* 邻近唤醒检测是否已启动。 */
+    uint8_t own_addr_type;          /* 本机 BLE 地址类型。 */
+    uint8_t vol_unit;               /* 本机音量定点单位。 */
+    uint8_t local_priority;         /* 本机仲裁优先级。 */
+    float local_volume;             /* 本机原始音量。 */
+    uint8_t my_priority_to_compare; /* 本轮参与比较的本机优先级。 */
+    float my_volume_to_compare;     /* 本轮参与比较的本机量化音量。 */
+    joyinside_timer_t *det_timer;   /* 仲裁窗口定时器。 */
+    joyinside_timer_t *del_timer;   /* 邻近设备清理定时器。 */
+    det_result_cb_t cb;             /* 仲裁结果回调。 */
 } prox_wake_params_t;
 
 /* 邻近唤醒 BLE 通道运行参数。 */

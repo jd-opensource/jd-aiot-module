@@ -23,7 +23,7 @@
  * 文件职责：svc_dev_info.c 设备资料读写与完整性检查
  * ========================================================================= */
 
-#define DEV_INFO_STR_MAX 1024
+#define DEV_INFO_STR_MAX         1024
 
 static const char *TAG = "svc_dev_info"; /* 日志模块标签。 */
 
@@ -31,7 +31,7 @@ static const char *TAG = "svc_dev_info"; /* 日志模块标签。 */
  * 默认 0：身份一律由外部 MCU 经 WRITE_PID(0x0201) 烧录，空片只等待 UART；
  * 演示版或无 MCU 板卡时置 1：开机自动灌入下方默认身份进入配网或连云流程。
  */
-#define DEV_INFO_SEED_DEFAULTS 0
+#define DEV_INFO_SEED_DEFAULTS   0
 
 /* 无外部 MCU 烧录时的默认产品身份，来自工厂 WRITE_PID 命令 0x0201。 */
 #define DEFAULT_DEV_PID          14776067

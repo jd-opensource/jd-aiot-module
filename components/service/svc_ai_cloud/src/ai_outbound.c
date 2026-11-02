@@ -27,10 +27,10 @@
 /* 出站模块日志标签。 */
 static const char *TAG = "ai_outbound";
 
-#define AI_OUTBOUND_JSON_MAX (4 * 1024)
-#define AI_OUTBOUND_MID_LEN 32 /* 16 个随机字节对应的十六进制字符数。 */
+#define AI_OUTBOUND_JSON_MAX       (4 * 1024)
+#define AI_OUTBOUND_MID_LEN        32 /* 16 个随机字节对应的十六进制字符数。 */
 /* 文本播报文本的最大字节数，超过直接拒绝。 */
-#define AI_OUTBOUND_TTS_TEXT_MAX 4096
+#define AI_OUTBOUND_TTS_TEXT_MAX   4096
 /* 文本播报报文中除文本外的固定部分预留字节数。 */
 #define AI_OUTBOUND_TTS_JSON_EXTRA 256
 
@@ -43,12 +43,12 @@ static bool s_config_missing_mcp;
 /* 一次配置更新报文用到的缓冲区与设备凭据。 */
 typedef struct
 {
-    char *json;                            /* 配置更新报文缓冲区 */
-    char *features;                        /* MCP 特性片段缓冲区 */
-    char did[64];                          /* 设备唯一标识 */
-    char botid[64];                        /* 设备绑定的机器人标识 */
-    char dev_token[64];                    /* 设备令牌 */
-    char jwt[JOYINSIDE_JWT_BUFFER_SIZE];   /* 按设备凭据生成的鉴权令牌 */
+    char *json;                          /* 配置更新报文缓冲区 */
+    char *features;                      /* MCP 特性片段缓冲区 */
+    char did[64];                        /* 设备唯一标识 */
+    char botid[64];                      /* 设备绑定的机器人标识 */
+    char dev_token[64];                  /* 设备令牌 */
+    char jwt[JOYINSIDE_JWT_BUFFER_SIZE]; /* 按设备凭据生成的鉴权令牌 */
 } config_msg_t;
 
 /* 生成当前会话使用的随机十六进制 MID。 */

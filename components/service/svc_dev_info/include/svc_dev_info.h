@@ -13,47 +13,47 @@ extern "C"
 #endif
 
 /* NVS 键名，默认命名空间为 "storage"。 */
-#define KV_SSID                  "ssid"            /* Wi-Fi 名称 */
-#define KV_PSK                   "psk"             /* Wi-Fi 密码 */
-#define KV_DEV_DID               "did"             /* 设备 DID */
-#define KV_JOYINSIDE_BOTID       "botid"           /* 智慧树机器人 ID */
-#define KV_JOYINSIDE_APPID       "appid"           /* 应用 ID */
-#define KV_JOYINSIDE_VENDORID    "vendorid"        /* 厂商 ID */
-#define KV_JOYINSIDE_AK_ID       "accessKeyID"     /* 访问密钥 ID */
-#define KV_JOYINSIDE_AK_SECRET   "accessKeySecert" /* 访问密钥 */
-#define KV_JOYINSIDE_DEVICETOKEN "devicetoken"     /* accessKey 的 MD5 十六进制值 */
-#define KV_DEV_PID               "pid"             /* 设备产品 ID */
-#define KV_DEV_VOL               "vol"             /* 设备音量 */
-#define KV_AUDIO_ENABLE          "audio_enable"    /* 音频总使能，控制MIC与扬声器可用性 */
-#define KV_MIC_ENABLE            "me"              /* MIC独立使能偏好，兼容既有NVS语义 */
-#define KV_SPEAKER_ENABLE        "speaker_enable"  /* 扬声器独立使能偏好，兼容既有NVS语义 */
-#define KV_FULL_DUPLEX           "fd"              /* 全双工对话模式 */
+#define KV_SSID                     "ssid"            /* Wi-Fi 名称 */
+#define KV_PSK                      "psk"             /* Wi-Fi 密码 */
+#define KV_DEV_DID                  "did"             /* 设备 DID */
+#define KV_JOYINSIDE_BOTID          "botid"           /* 智慧树机器人 ID */
+#define KV_JOYINSIDE_APPID          "appid"           /* 应用 ID */
+#define KV_JOYINSIDE_VENDORID       "vendorid"        /* 厂商 ID */
+#define KV_JOYINSIDE_AK_ID          "accessKeyID"     /* 访问密钥 ID */
+#define KV_JOYINSIDE_AK_SECRET      "accessKeySecert" /* 访问密钥 */
+#define KV_JOYINSIDE_DEVICETOKEN    "devicetoken"     /* accessKey 的 MD5 十六进制值 */
+#define KV_DEV_PID                  "pid"             /* 设备产品 ID */
+#define KV_DEV_VOL                  "vol"             /* 设备音量 */
+#define KV_AUDIO_ENABLE             "audio_enable"    /* 音频总使能，控制MIC与扬声器可用性 */
+#define KV_MIC_ENABLE               "me"              /* MIC独立使能偏好，兼容既有NVS语义 */
+#define KV_SPEAKER_ENABLE           "speaker_enable"  /* 扬声器独立使能偏好，兼容既有NVS语义 */
+#define KV_FULL_DUPLEX              "fd"              /* 全双工对话模式 */
 #define KV_DIALOGUE_SILENCE_SECONDS "pd"              /* 连续对话静默时长，单位为秒 */
-#define KV_VOICE_WAKEUP          "vw"              /* 语音唤醒业务开关 */
-#define KV_NEARBY_WAKEUP         "nw"              /* 就近唤醒仲裁开关 */
-#define KV_ALARM_CONFIG          "alarm_blob"      /* 24槽闹钟配置表 */
-#define KV_DEV_FEATURE_VERSION   "feature_ver"     /* 功能版本 */
-#define KV_DEV_MODEL_ID          "model_id"        /* 设备型号 ID */
-#define KV_CONFIG_REQUEST_URL    "config_url"      /* 配置请求地址 */
-#define KV_CERT_TOKEN            "cert_token"      /* 蓝牙配网写入，证书激活后删除 */
-#define KV_DEV_CERT              "dev_cert"        /* XIOT 设备证书 */
-#define KV_DEV_PRIVATE_KEY       "private_key"     /* XIOT 设备私钥 */
-#define KV_ACCESS_POINT_URL      "access_url"      /* XIOT 接入点地址 */
-#define KV_MCU_OTA_PARAMS        "fw_ota"          /* 外部 MCU XMODEM OTA 参数 */
-#define KV_TIMER_CONFIG          "timer_blob"      /* 定时任务表，恢复出厂时清除 */
-#define KV_AUDIO_TTS_ENABLE      "tts_e"           /* TTS 转发开关，升级后保留 */
-#define KV_RMS_FUNC_TYPE         "func_type"       /* 唤醒能量拟合类型，0 为线性 */
-#define KV_RMS_PARAM1            "param1"          /* 拟合斜率 k */
-#define KV_RMS_PARAM2            "param2"          /* 拟合偏移 b，放大 100 倍 */
-#define KV_RMS_PARAM3            "param3"          /* 二次拟合预留参数 */
-#define KV_VOLUME_CURVE          "vol_curve"       /* 扬声器音量曲线：类型与曲线参数 */
-#define KV_KWS_SENSITIVITY       "kws_sens"        /* 唤醒词与命令词灵敏度偏移，2 字节，单位 0.1，依次叠加在 US673 默认阈值 -4 上 */
-#define KV_DEV_RUN_MODE          "run_mode"        /* 模组工作模式：0 正式工作，1 非远程控制模式 */
+#define KV_VOICE_WAKEUP             "vw"              /* 语音唤醒业务开关 */
+#define KV_NEARBY_WAKEUP            "nw"              /* 就近唤醒仲裁开关 */
+#define KV_ALARM_CONFIG             "alarm_blob"      /* 24槽闹钟配置表 */
+#define KV_DEV_FEATURE_VERSION      "feature_ver"     /* 功能版本 */
+#define KV_DEV_MODEL_ID             "model_id"        /* 设备型号 ID */
+#define KV_CONFIG_REQUEST_URL       "config_url"      /* 配置请求地址 */
+#define KV_CERT_TOKEN               "cert_token"      /* 蓝牙配网写入，证书激活后删除 */
+#define KV_DEV_CERT                 "dev_cert"        /* XIOT 设备证书 */
+#define KV_DEV_PRIVATE_KEY          "private_key"     /* XIOT 设备私钥 */
+#define KV_ACCESS_POINT_URL         "access_url"      /* XIOT 接入点地址 */
+#define KV_MCU_OTA_PARAMS           "fw_ota"          /* 外部 MCU XMODEM OTA 参数 */
+#define KV_TIMER_CONFIG             "timer_blob"      /* 定时任务表，恢复出厂时清除 */
+#define KV_AUDIO_TTS_ENABLE         "tts_e"           /* TTS 转发开关，升级后保留 */
+#define KV_RMS_FUNC_TYPE            "func_type"       /* 唤醒能量拟合类型，0 为线性 */
+#define KV_RMS_PARAM1               "param1"          /* 拟合斜率 k */
+#define KV_RMS_PARAM2               "param2"          /* 拟合偏移 b，放大 100 倍 */
+#define KV_RMS_PARAM3               "param3"          /* 二次拟合预留参数 */
+#define KV_VOLUME_CURVE             "vol_curve"       /* 扬声器音量曲线：类型与曲线参数 */
+#define KV_KWS_SENSITIVITY          "kws_sens"        /* 唤醒词与命令词灵敏度偏移，2 字节，单位 0.1，依次叠加在 US673 默认阈值 -4 上 */
+#define KV_DEV_RUN_MODE             "run_mode"        /* 模组工作模式：0 正式工作，1 非远程控制模式 */
 
 /* 音量范围及默认值，供 svc_audio、svc_at_uart 和 svc_iot_cloud 共用。 */
-#define AUDIO_VOLUME_MIN     10
-#define AUDIO_VOLUME_DEFAULT 80
-#define AUDIO_VOLUME_MAX     100
+#define AUDIO_VOLUME_MIN            10
+#define AUDIO_VOLUME_DEFAULT        80
+#define AUDIO_VOLUME_MAX            100
 
 /**
  * @brief 配置信息检查结果。

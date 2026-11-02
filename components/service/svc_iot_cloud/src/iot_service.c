@@ -63,11 +63,11 @@ static bool (*s_audio_test_active)(void);
 static const char *TAG = "iot_service";
 
 /* 云连接事件投递重试：最多 3 次、每次间隔 10 毫秒，合计最多等 30 毫秒。 */
-#define CLOUD_CONNECT_POST_TRIES 3
+#define CLOUD_CONNECT_POST_TRIES  3
 #define CLOUD_CONNECT_POST_GAP_MS 10
 /* 暂停云时等连接任务退出：每次轮询 10 毫秒、最多 500 次，合计最多等 5 秒。 */
-#define CLOUD_SUSPEND_POLL_MS    10
-#define CLOUD_SUSPEND_POLL_TRIES 500
+#define CLOUD_SUSPEND_POLL_MS     10
+#define CLOUD_SUSPEND_POLL_TRIES  500
 
 /* 连接任务和 init 在文件末尾定义，这里先声明给下面的描述符引用。 */
 static void connect_task(void *arg);

@@ -32,9 +32,9 @@
 static const char *TAG = "ai_dialogue";
 
 /* WRITE_DIALOGUE_STATUS 载荷值：0 表示对话结束。 */
-#define AT_CHAT_OVER 0
+#define AT_CHAT_OVER      0
 /* WRITE_DIALOGUE_STATUS 载荷值：1 表示对话开始。 */
-#define AT_CHAT_START 1
+#define AT_CHAT_START     1
 
 /* 单帧字幕的最大字节数，避免超过 AT 层载荷上限。 */
 #define AT_SUBTITLE_CHUNK AT_UART_PAYLOAD_MAX

@@ -23,48 +23,48 @@ extern "C"
  */
 typedef enum
 {
-    APP_EVT_NONE = 0,             /*!< 保留值，不发布 */
+    APP_EVT_NONE = 0,                           /*!< 保留值，不发布 */
 
     /* 启动与配网 */
-    APP_EVT_INFO_CHECK,           /*!< 校验设备身份和配置信息 */
-    APP_EVT_WIFI_CONNECT_START,   /*!< 开始连接 Wi-Fi */
-    APP_EVT_WIFI_NOT_READY,       /*!< Wi-Fi 正在连接、断开或连接失败 */
-    APP_EVT_WIFI_STOP,            /*!< 停止并断开 Wi-Fi */
-    APP_EVT_PREPARE_INIT,         /*!< 云连接前获取证书和 botid */
-    APP_EVT_NET_READY,            /*!< 已获取 IP，网络可用 */
-    APP_EVT_NTP_SYNCED,           /*!< NTP 时间已同步，数据为 uint64_t Unix 秒数 */
-    APP_EVT_CLOUD_CONNECT,        /*!< 开始连接云服务 */
+    APP_EVT_INFO_CHECK,                         /*!< 校验设备身份和配置信息 */
+    APP_EVT_WIFI_CONNECT_START,                 /*!< 开始连接 Wi-Fi */
+    APP_EVT_WIFI_NOT_READY,                     /*!< Wi-Fi 正在连接、断开或连接失败 */
+    APP_EVT_WIFI_STOP,                          /*!< 停止并断开 Wi-Fi */
+    APP_EVT_PREPARE_INIT,                       /*!< 云连接前获取证书和 botid */
+    APP_EVT_NET_READY,                          /*!< 已获取 IP，网络可用 */
+    APP_EVT_NTP_SYNCED,                         /*!< NTP 时间已同步，数据为 uint64_t Unix 秒数 */
+    APP_EVT_CLOUD_CONNECT,                      /*!< 开始连接云服务 */
 
     /* 云端连接状态 */
-    APP_EVT_IOT_CLOUD_CONNECTED,     /*!< IoT 云已连接 */
-    APP_EVT_IOT_CLOUD_DISCONNECTED,  /*!< IoT 云已断开 */
-    APP_EVT_AI_CLOUD_CONNECTED,      /*!< AI 对话云已连接 */
-    APP_EVT_AI_CLOUD_DISCONNECTED,   /*!< AI 对话云已断开 */
-    APP_EVT_AI_CLOUD_ERROR,          /*!< AI 对话云连接异常 */
+    APP_EVT_IOT_CLOUD_CONNECTED,                /*!< IoT 云已连接 */
+    APP_EVT_IOT_CLOUD_DISCONNECTED,             /*!< IoT 云已断开 */
+    APP_EVT_AI_CLOUD_CONNECTED,                 /*!< AI 对话云已连接 */
+    APP_EVT_AI_CLOUD_DISCONNECTED,              /*!< AI 对话云已断开 */
+    APP_EVT_AI_CLOUD_ERROR,                     /*!< AI 对话云连接异常 */
 
     /* 蓝牙配网 */
-    APP_EVT_BLE_START,            /*!< 启动蓝牙配网服务 */
-    APP_EVT_BLE_STOP,             /*!< 停止蓝牙配网服务 */
+    APP_EVT_BLE_START,                          /*!< 启动蓝牙配网服务 */
+    APP_EVT_BLE_STOP,                           /*!< 停止蓝牙配网服务 */
 
     /* 语音交互 */
-    APP_EVT_WAKEUP,               /*!< US673 上报唤醒词 */
-    APP_EVT_NEAR_WAKE_WIN,        /*!< 就近唤醒胜出或无需仲裁，开始响应 */
-    APP_EVT_VOLUME_CHANGED,       /*!< 音量已变化，数据为 int 最终音量值 */
-    APP_EVT_AUDIO_ENABLE_CHANGED, /*!< 麦克风使能状态已变化，数据为 uint8_t */
-    APP_EVT_AI_REPLY_FINISHED,    /*!< 云端回复播放完成，US673 命令 0x020D */
-    APP_EVT_OFFLINE_KEYWORD,      /*!< US673 上报离线命令词，数据为 UTF-8 原始字节 */
-    APP_EVT_OFFLINE_ASR_TIMEOUT,  /*!< US673 离线识别窗口结束，命令 0x0120 */
+    APP_EVT_WAKEUP,                             /*!< US673 上报唤醒词 */
+    APP_EVT_NEAR_WAKE_WIN,                      /*!< 就近唤醒胜出或无需仲裁，开始响应 */
+    APP_EVT_VOLUME_CHANGED,                     /*!< 音量已变化，数据为 int 最终音量值 */
+    APP_EVT_AUDIO_ENABLE_CHANGED,               /*!< 麦克风使能状态已变化，数据为 uint8_t */
+    APP_EVT_AI_REPLY_FINISHED,                  /*!< 云端回复播放完成，US673 命令 0x020D */
+    APP_EVT_OFFLINE_KEYWORD,                    /*!< US673 上报离线命令词，数据为 UTF-8 原始字节 */
+    APP_EVT_OFFLINE_ASR_TIMEOUT,                /*!< US673 离线识别窗口结束，命令 0x0120 */
 
     /* 系统控制 */
-    APP_EVT_SYS_STATE_CHANGED,    /*!< 系统状态已变化，数据为 uint8_t app_sys_state_t */
-    APP_EVT_OTA_START,            /*!< 开始组合或 MCU OTA，升级前停止有声书 */
-    APP_EVT_MCU_OTA_END,          /*!< MCU OTA 结束，恢复语音状态 */
-    APP_EVT_REBOOT,               /*!< 重启设备 */
-    APP_EVT_FACTORY_RESET,        /*!< 清除配置并重启 */
-    APP_EVT_SLEEP,                /*!< 进入深度睡眠，通过 IO2（EXT1）唤醒并复位 */
+    APP_EVT_SYS_STATE_CHANGED,                  /*!< 系统状态已变化，数据为 uint8_t app_sys_state_t */
+    APP_EVT_OTA_START,                          /*!< 开始组合或 MCU OTA，升级前停止有声书 */
+    APP_EVT_MCU_OTA_END,                        /*!< MCU OTA 结束，恢复语音状态 */
+    APP_EVT_REBOOT,                             /*!< 重启设备 */
+    APP_EVT_FACTORY_RESET,                      /*!< 清除配置并重启 */
+    APP_EVT_SLEEP,                              /*!< 进入深度睡眠，通过 IO2（EXT1）唤醒并复位 */
 
-    APP_EVT_US673_RESTARTED,      /*!< US673 在运行期间异常重新初始化 */
-    APP_EVT_MAX,                  /*!< 边界值，不是有效事件 */
+    APP_EVT_US673_RESTARTED,                    /*!< US673 在运行期间异常重新初始化 */
+    APP_EVT_MAX,                                /*!< 边界值，不是有效事件 */
 } app_event_id_t;
 
 /**
@@ -73,7 +73,7 @@ typedef enum
  *        更大的负载改存入事件总线持有的堆内存块
  *        （见 app_event_post_data / APP_EVENT_PAYLOAD_HEAP_MAX）。
  */
-#define APP_EVENT_PAYLOAD_MAX  128
+#define APP_EVENT_PAYLOAD_MAX      128
 
 /**
  * @brief 单个事件负载的硬上限
@@ -81,7 +81,7 @@ typedef enum
  *        较大负载存入临时 PSRAM 块，并由事件总线在派发后释放；
  *        超过此上限的发布请求会被拒绝。
  */
-#define APP_EVENT_PAYLOAD_HEAP_MAX  2048
+#define APP_EVENT_PAYLOAD_HEAP_MAX 2048
 
 /**
  * @brief 已入队事件，包含主题 id 和可选负载
@@ -91,10 +91,10 @@ typedef enum
  */
 typedef struct
 {
-    app_event_id_t id;    /*!< 已发布的主题 */
-    size_t         len;   /*!< 负载字节数（0 表示无负载） */
-    void          *heap;  /*!< 内部字段：非 NULL 时指向事件总线持有的堆负载，否则负载内联 */
-    uint8_t        data[APP_EVENT_PAYLOAD_MAX];  /*!< 内部字段：@c heap 为 NULL 时的内联负载 */
+    app_event_id_t id;                          /*!< 已发布的主题 */
+    size_t         len;                         /*!< 负载字节数（0 表示无负载） */
+    void          *heap;                        /*!< 内部字段：非 NULL 时指向事件总线持有的堆负载，否则负载内联 */
+    uint8_t        data[APP_EVENT_PAYLOAD_MAX]; /*!< 内部字段：@c heap 为 NULL 时的内联负载 */
 } app_event_t;
 
 /**

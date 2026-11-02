@@ -43,43 +43,43 @@
  * ========================================================================== */
 
 /* 云端保活。协议要求间隔不超过 2 秒。 */
-#define BOOK_PING_INTERVAL_MS        1000
-#define BOOK_PING_FAIL_MAX           3
+#define BOOK_PING_INTERVAL_MS      1000
+#define BOOK_PING_FAIL_MAX         3
 
 /* 下载突发滞回：缓冲达到高水位时断开 HTTP，降到低水位后用 Range 续传。 */
-#define BOOK_RING_LOW_WATER          (512 * 1024)
-#define BOOK_DL_RESUME_DELAY_MS      300
-#define BOOK_DL_MAX_STALL            3
+#define BOOK_RING_LOW_WATER        (512 * 1024)
+#define BOOK_DL_RESUME_DELAY_MS    300
+#define BOOK_DL_MAX_STALL          3
 
 /* 近空缓冲且 4 秒内下载不足 16KB 时，判定连接卡住并触发 Range 重连。 */
-#define BOOK_DL_STALL_ABORT_MS       4000
-#define BOOK_DL_STALL_PROGRESS_MIN   (16 * 1024)
-#define BOOK_DL_STALL_LOW_WATER      (16 * 1024)
+#define BOOK_DL_STALL_ABORT_MS     4000
+#define BOOK_DL_STALL_PROGRESS_MIN (16 * 1024)
+#define BOOK_DL_STALL_LOW_WATER    (16 * 1024)
 
 /* 前导 TTS 与播放收尾等待。 */
-#define BOOK_TTS_WAIT_START_MS       5000
-#define BOOK_TTS_WAIT_END_MS         60000
-#define BOOK_DRAIN_WAIT_MS           ((DRV_US673_PLAY_RING_BYTES / 8192) * 1000 + 20000)
-#define BOOK_WAIT_RECHECK_MS         500
+#define BOOK_TTS_WAIT_START_MS     5000
+#define BOOK_TTS_WAIT_END_MS       60000
+#define BOOK_DRAIN_WAIT_MS         ((DRV_US673_PLAY_RING_BYTES / 8192) * 1000 + 20000)
+#define BOOK_WAIT_RECHECK_MS       500
 
 /* 高水位空闲期的无消耗检测与自恢复。 */
-#define BOOK_POLL_MS                 100
-#define BOOK_IDLE_NODRAIN_MS         15000
-#define BOOK_IDLE_RECOVER_MS         60000
-#define BOOK_RECOVER_MAX             2
+#define BOOK_POLL_MS               100
+#define BOOK_IDLE_NODRAIN_MS       15000
+#define BOOK_IDLE_RECOVER_MS       60000
+#define BOOK_RECOVER_MAX           2
 
 /* HTTPS 单次读取大小，以及正常起播需要预存的可播放时长。 */
-#define BOOK_DL_READ_BUF             8192
-#define BOOK_DL_TIMEOUT_MS           15000
+#define BOOK_DL_READ_BUF           8192
+#define BOOK_DL_TIMEOUT_MS         15000
 /* 健康日志判定：缓冲量按绝对值分档，趋势按字节增量判断。 */
-#define BOOK_DL_TREND_BYTES          4096
-#define BOOK_DL_HEALTH_OK_BYTES      (256 * 1024)
-#define BOOK_DL_HEALTH_LOW_BYTES     (96 * 1024)
+#define BOOK_DL_TREND_BYTES        4096
+#define BOOK_DL_HEALTH_OK_BYTES    (256 * 1024)
+#define BOOK_DL_HEALTH_LOW_BYTES   (96 * 1024)
 
 
-#define BOOK_PREBUFFER_SECONDS       10
+#define BOOK_PREBUFFER_SECONDS     10
 /* 唤醒续播回退字节数：从断点前的真实帧起头，用真实前序帧预热 MP3 解码器。 */
-#define BOOK_RESUME_BACKOFF_BYTES    2048
+#define BOOK_RESUME_BACKOFF_BYTES  2048
 
 typedef enum
 {

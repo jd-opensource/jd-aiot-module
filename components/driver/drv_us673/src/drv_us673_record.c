@@ -37,18 +37,18 @@ static portMUX_TYPE s_record_lock = portMUX_INITIALIZER_UNLOCKED;
 /* 录音数据面运行期上下文；RTOS 对象在 RX 任务存活期间不换址。 */
 static struct
 {
-    QueueHandle_t queue;           /* 12 帧定长 PCM 队列，驱动运行期地址不变 */
-    SemaphoreHandle_t ack_sem;     /* 0x011A/0x011B 共用 ACK 通知，运行期地址不变 */
-    uint8_t mode;                  /* 0 表示不收 PCM，1/2 是当前协议录音模式 */
-    uint8_t ack_status;            /* 本轮 ACK 的协议状态，0 表示成功 */
-    uint8_t ack_mode;              /* START ACK 回显的实际录音模式 */
-    uint16_t ack_cmd;              /* 已收到且属于本轮事务的 ACK 命令字 */
-    uint16_t expected_cmd;         /* 本轮唯一等待的 ACK 命令字，0 表示事务已失效 */
-    uint8_t expected_mode;         /* START 请求的模式，用来拒绝模式不符的 ACK */
-    uint32_t queue_drops;          /* 队列满时主动丢弃的累计帧数 */
-    bool reserved;                 /* 声学测试对 US673 的跨模块占用标记 */
-    bool opened;                   /* 录音会话是否已打开 */
-    bool recovery_required;        /* 事务没确认就被打断，要先硬复位或 STOP 才能重开 */
+    QueueHandle_t queue;         /* 12 帧定长 PCM 队列，驱动运行期地址不变 */
+    SemaphoreHandle_t ack_sem;   /* 0x011A/0x011B 共用 ACK 通知，运行期地址不变 */
+    uint8_t mode;                /* 0 表示不收 PCM，1/2 是当前协议录音模式 */
+    uint8_t ack_status;          /* 本轮 ACK 的协议状态，0 表示成功 */
+    uint8_t ack_mode;            /* START ACK 回显的实际录音模式 */
+    uint16_t ack_cmd;            /* 已收到且属于本轮事务的 ACK 命令字 */
+    uint16_t expected_cmd;       /* 本轮唯一等待的 ACK 命令字，0 表示事务已失效 */
+    uint8_t expected_mode;       /* START 请求的模式，用来拒绝模式不符的 ACK */
+    uint32_t queue_drops;        /* 队列满时主动丢弃的累计帧数 */
+    bool reserved;               /* 声学测试对 US673 的跨模块占用标记 */
+    bool opened;                 /* 录音会话是否已打开 */
+    bool recovery_required;      /* 事务没确认就被打断，要先硬复位或 STOP 才能重开 */
 } s_record;
 
 /* ACK 等待结果，用于区分成功、超时和事务被主动作废。 */

@@ -28,13 +28,13 @@
  * 文件职责：svc_ble.c
  * ======================================================================== */
 
-static const char *TAG = "svc_ble"; /* 日志模块标签。 */
+static const char *TAG = "svc_ble";       /* 日志模块标签。 */
 
 #define BLE_DEFAULT_CONFIG_URL \
     "https://api.m.jd.com/api?functionId=V1_xiot_getPublicConfig&appid=jdsmart-device-iot"
 
-#define BLE_DID_MAX      64
-#define BLE_DEV_NAME_MAX 32
+#define BLE_DID_MAX           64
+#define BLE_DEV_NAME_MAX      32
 
 /* 配网看门狗：30 分钟未收到凭据则停止广播并提示失败。
  * 对应旧版 conf_timer；模块私有、单次触发，成功或显式停止时关闭。

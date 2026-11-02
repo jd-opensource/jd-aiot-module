@@ -68,129 +68,129 @@
 #include "app_task_prio.h"
 
 /* 播放队列深度、数据来源标志、各类等待时限和声学测试参数。 */
-#define PLAY_MSG_QUEUE_LEN         16       /* 播放引擎队列最多缓存的消息数 */
-#define PLAY_FEED_BOOK             0x01     /* PM_FEED 数据来自有声书 */
-#define PLAY_FEED_FACTORY          0x02     /* PM_FEED 数据来自产测回环 */
-#define PLAY_FEED_TEST             0x04     /* PM_FEED 数据来自声学测试 WAV */
-#define PLAY_START_TRACE_US        3000000  /* 书流起播后的取数链跟踪窗口，单位微秒 */
-#define PLAY_RETRY_DELAY_US        200000   /* 发送拥塞后重发 GET 的延时，单位微秒 */
-#define PLAY_ENGINE_IDLE_MS        20       /* 播放任务等消息的最长间隔，空闲时推进提示音超时 */
-#define PLAY_POST_WAIT_MS          20       /* 书流与产测消息进播放队列的最长等待 */
-#define PLAY_CTRL_POST_WAIT_MS     100      /* 同步控制进播放队列的最长等待 */
-#define PLAY_TEST_FEED_WAIT_MS     100      /* 声学测试数据进播放队列的最长等待 */
-#define PLAY_CTRL_CIAS_WAIT_MS     100      /* 控制帧进 CIAS TX 队列的最长等待 */
-#define PLAY_TEST_START_TIMEOUT_MS 1500     /* 声学测试起播的同步等待上限 */
-#define PLAY_TEST_DONE_POLL_MS     20       /* 等待声学测试播放结束的轮询间隔 */
-#define PLAY_DEC_CFG_LEN           12       /* PCM 解码配置帧长度，单位字节 */
-#define PLAY_TEST_PCM_RATE_HZ      16000    /* 声学测试 PCM 采样率，单位赫兹 */
+#define PLAY_MSG_QUEUE_LEN         16      /* 播放引擎队列最多缓存的消息数 */
+#define PLAY_FEED_BOOK             0x01    /* PM_FEED 数据来自有声书 */
+#define PLAY_FEED_FACTORY          0x02    /* PM_FEED 数据来自产测回环 */
+#define PLAY_FEED_TEST             0x04    /* PM_FEED 数据来自声学测试 WAV */
+#define PLAY_START_TRACE_US        3000000 /* 书流起播后的取数链跟踪窗口，单位微秒 */
+#define PLAY_RETRY_DELAY_US        200000  /* 发送拥塞后重发 GET 的延时，单位微秒 */
+#define PLAY_ENGINE_IDLE_MS        20      /* 播放任务等消息的最长间隔，空闲时推进提示音超时 */
+#define PLAY_POST_WAIT_MS          20      /* 书流与产测消息进播放队列的最长等待 */
+#define PLAY_CTRL_POST_WAIT_MS     100     /* 同步控制进播放队列的最长等待 */
+#define PLAY_TEST_FEED_WAIT_MS     100     /* 声学测试数据进播放队列的最长等待 */
+#define PLAY_CTRL_CIAS_WAIT_MS     100     /* 控制帧进 CIAS TX 队列的最长等待 */
+#define PLAY_TEST_START_TIMEOUT_MS 1500    /* 声学测试起播的同步等待上限 */
+#define PLAY_TEST_DONE_POLL_MS     20      /* 等待声学测试播放结束的轮询间隔 */
+#define PLAY_DEC_CFG_LEN           12      /* PCM 解码配置帧长度，单位字节 */
+#define PLAY_TEST_PCM_RATE_HZ      16000   /* 声学测试 PCM 采样率，单位赫兹 */
 
 /* 播放来源；只有 play_engine 任务会改。 */
 typedef enum
 {
-    PLAY_IDLE = 0,                          /* 播放器空闲，当前没有下行音源 */
-    PLAY_CLOUD,                             /* 正在播放云端 TTS 或有声书流 */
-    PLAY_PROMPT,                            /* 正在播放本地提示音 */
-    PLAY_TEST,                              /* 正在播放声学测试 PCM */
-    PLAY_TEST_STOPPING,                     /* 测试播放已有唯一结束确认在途，等 0x020D 完成停止 */
+    PLAY_IDLE = 0,                     /* 播放器空闲，当前没有下行音源 */
+    PLAY_CLOUD,                        /* 正在播放云端 TTS 或有声书流 */
+    PLAY_PROMPT,                       /* 正在播放本地提示音 */
+    PLAY_TEST,                         /* 正在播放声学测试 PCM */
+    PLAY_TEST_STOPPING,                /* 测试播放已有唯一结束确认在途，等 0x020D 完成停止 */
 } play_state_t;
 
 /* 播放引擎消息类型；所有共享播放状态只在 play_engine 任务里改。 */
 enum
 {
-    PM_GET = 1,                             /* US673 请求下一块播放数据 */
-    PM_TTS_END,                             /* US673 确认当前播放已经结束 */
-    PM_FEED,                                /* 向播放环写入一块有界音频数据 */
-    PM_CTRL,                                /* 执行一项 PC_* 播放控制 */
-    PM_PROMPT,                              /* 提交一项本地提示音请求 */
+    PM_GET = 1,                        /* US673 请求下一块播放数据 */
+    PM_TTS_END,                        /* US673 确认当前播放已经结束 */
+    PM_FEED,                           /* 向播放环写入一块有界音频数据 */
+    PM_CTRL,                           /* 执行一项 PC_* 播放控制 */
+    PM_PROMPT,                         /* 提交一项本地提示音请求 */
 };
 
 /* 本轮要发给 US673 的一帧；数据帧与结束帧互斥，只会有一个成立。 */
 typedef struct
 {
-    int  len;                               /* 数据帧字节数，0 表示本轮没有数据帧 */
-    bool send_end;                          /* true 表示本轮要发结束帧 */
+    int  len;                          /* 数据帧字节数，0 表示本轮没有数据帧 */
+    bool send_end;                     /* true 表示本轮要发结束帧 */
 } stream_frame_t;
 
 /* 本次 0x020D 结束确认对应的播放来源快照。 */
 typedef struct
 {
-    bool     cloud_done;                    /* 本次确认是否结束云播放 */
-    bool     test_stopping;                 /* 是否在等显式停止确认 */
-    bool     test_done;                     /* 是否结束声学测试播放 */
-    uint32_t stop_request;                  /* 待确认的停止请求序号，非停止时按 0 处理 */
+    bool     cloud_done;               /* 本次确认是否结束云播放 */
+    bool     test_stopping;            /* 是否在等显式停止确认 */
+    bool     test_done;                /* 是否结束声学测试播放 */
+    uint32_t stop_request;             /* 待确认的停止请求序号，非停止时按 0 处理 */
 } tts_end_target_t;
 
 /* 一条播放消息。数据内嵌在消息里，生产者返回后不再依赖原始缓冲区；
  * 代价是队列项较大，换来的是跨任务没有悬空指针。 */
 typedef struct
 {
-    uint8_t type;                           /* PM_* 消息类型 */
-    uint16_t len;                           /* data 有效长度，单位字节 */
-    uint16_t ctrl;                          /* PC_* 控制码或数据来源标志 */
-    uint32_t arg;                           /* 控制参数或所有权代次 */
-    uint32_t sync_id;                       /* 同步控制请求序号 */
-    uint8_t data[PLAY_DATA_MAX_LEN];        /* 播放数据或提示音请求 */
+    uint8_t type;                      /* PM_* 消息类型 */
+    uint16_t len;                      /* data 有效长度，单位字节 */
+    uint16_t ctrl;                     /* PC_* 控制码或数据来源标志 */
+    uint32_t arg;                      /* 控制参数或所有权代次 */
+    uint32_t sync_id;                  /* 同步控制请求序号 */
+    uint8_t data[PLAY_DATA_MAX_LEN];   /* 播放数据或提示音请求 */
 } play_msg_t;
 
-static const char *TAG = "us673_play";      /* 播放模块日志标签 */
+static const char *TAG = "us673_play"; /* 播放模块日志标签 */
 
 /* 声学测试播放的同步块：PLAY_TEST 和 active 只由 play_engine 任务写。服务下载
  * 任务用 control_lock 串行发同步控制，request/ack 防止超时后的旧完成配到新请求。 */
 static struct
 {
-    SemaphoreHandle_t done;                 /* 播放任务做完同步控制后释放 */
-    SemaphoreHandle_t control_lock;         /* 串行化启动、停止和本地复位调用 */
-    volatile esp_err_t result;              /* 已确认控制操作的执行结果 */
-    volatile bool active;                   /* 测试播放是否仍在进行的只读快照 */
-    volatile uint32_t request;              /* 最近提交的同步请求序号 */
-    volatile uint32_t ack;                  /* 最近完成的同步请求序号 */
-    uint32_t stop_request;                  /* 正在等待结束确认的停止请求序号 */
+    SemaphoreHandle_t done;            /* 播放任务做完同步控制后释放 */
+    SemaphoreHandle_t control_lock;    /* 串行化启动、停止和本地复位调用 */
+    volatile esp_err_t result;         /* 已确认控制操作的执行结果 */
+    volatile bool active;              /* 测试播放是否仍在进行的只读快照 */
+    volatile uint32_t request;         /* 最近提交的同步请求序号 */
+    volatile uint32_t ack;             /* 最近完成的同步请求序号 */
+    uint32_t stop_request;             /* 正在等待结束确认的停止请求序号 */
 } s_test_play;
 
 /* 播放引擎唯一共享上下文；除查询类接口外只有 play_engine 任务读写。 */
 static struct
 {
-    QueueHandle_t msg_queue;                /* 播放消息队列 */
-    volatile play_state_t state;            /* 当前播放来源 */
-    volatile uint32_t owner_gen;            /* 播放器所有权代次 */
-    bool started;                           /* 已发送播放启动命令 */
-    volatile uint32_t round_gen;            /* 当前轮次代次 */
+    QueueHandle_t msg_queue;           /* 播放消息队列 */
+    volatile play_state_t state;       /* 当前播放来源 */
+    volatile uint32_t owner_gen;       /* 播放器所有权代次 */
+    bool started;                      /* 已发送播放启动命令 */
+    volatile uint32_t round_gen;       /* 当前轮次代次 */
     struct
     {
-        uint8_t *buf;                       /* 播放环形缓冲 */
-        int head;                           /* 写入位置 */
-        int tail;                           /* 读取位置 */
-        volatile int used;                  /* 已缓存字节数 */
+        uint8_t *buf;                  /* 播放环形缓冲 */
+        int head;                      /* 写入位置 */
+        int tail;                      /* 读取位置 */
+        volatile int used;             /* 已缓存字节数 */
     } ring;
-    uint8_t *send_scratch;                  /* 单次 CIAS 响应缓冲 */
-    TaskHandle_t task;                      /* 唯一播放引擎任务 */
+    uint8_t *send_scratch;             /* 单次 CIAS 响应缓冲 */
+    TaskHandle_t task;                 /* 唯一播放引擎任务 */
     struct
     {
-        int in;                             /* 本轮写入字节数 */
-        int out;                            /* 本轮发送字节数 */
-        int drops;                          /* 本轮丢弃字节数 */
+        int in;                        /* 本轮写入字节数 */
+        int out;                       /* 本轮发送字节数 */
+        int drops;                     /* 本轮丢弃字节数 */
     } stat;
     struct
     {
-        int no_ack;                         /* 连续确认超时次数 */
-        bool reported;                      /* 已经上报过卡死 */
+        int no_ack;                    /* 连续确认超时次数 */
+        bool reported;                 /* 已经上报过卡死 */
     } hang;
     struct
     {
-        int64_t until_us;                   /* 起播跟踪窗口的截止时刻，0 表示不在跟踪 */
-        int get;                            /* 窗口内收到的 0x020A 次数 */
-        int out;                            /* 窗口内成功发出的 0x020B 帧数 */
-        int fail;                           /* 窗口内 0x020B 发送失败次数 */
+        int64_t until_us;              /* 起播跟踪窗口的截止时刻，0 表示不在跟踪 */
+        int get;                       /* 窗口内收到的 0x020A 次数 */
+        int out;                       /* 窗口内成功发出的 0x020B 帧数 */
+        int fail;                      /* 窗口内 0x020B 发送失败次数 */
     } trace;
-    esp_timer_handle_t drain_wdt;           /* 云播放结束等待看门狗 */
-    int64_t drain_wdt_deadline_us;          /* 本次启动的到期时刻；0 表示没启动 */
-    esp_timer_handle_t prebuf_timer;        /* 书流预缓冲定时器 */
+    esp_timer_handle_t drain_wdt;      /* 云播放结束等待看门狗 */
+    int64_t drain_wdt_deadline_us;     /* 本次启动的到期时刻；0 表示没启动 */
+    esp_timer_handle_t prebuf_timer;   /* 书流预缓冲定时器 */
     struct
     {
-        bool tts_done;                      /* 本轮的音频数据已全部写完 */
-        bool end_sent;                      /* 已发送播放结束帧 */
-        bool parked_get;                    /* 有 GET 暂存，等下一帧数据 */
-        bool hd_block;                      /* 半双工回复阶段，禁止普通上行 */
+        bool tts_done;                 /* 本轮的音频数据已全部写完 */
+        bool end_sent;                 /* 已发送播放结束帧 */
+        bool parked_get;               /* 有 GET 暂存，等下一帧数据 */
+        bool hd_block;                 /* 半双工回复阶段，禁止普通上行 */
     } stream;
 } s_play;
 

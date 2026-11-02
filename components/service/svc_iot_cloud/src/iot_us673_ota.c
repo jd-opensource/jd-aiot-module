@@ -40,61 +40,61 @@
 static const char *TAG = "iot_us673_ota";
 
 /* 单包固件数据字节数；加 4 字节包序号后正好是 CIAS 线协议上限 1024。 */
-#define CIAS_OTA_PKT_SIZE          1020
+#define CIAS_OTA_PKT_SIZE                 1020
 /* 单包重试次数。 */
-#define CIAS_OTA_MAX_RETRY         100
+#define CIAS_OTA_MAX_RETRY                100
 /* 单帧响应超时，单位毫秒。 */
-#define CIAS_OTA_RESP_TIMEOUT_MS   5000
+#define CIAS_OTA_RESP_TIMEOUT_MS          5000
 /* 最终提交确认超时，单位毫秒。 */
-#define CIAS_OTA_FINISH_TIMEOUT_MS 120000
+#define CIAS_OTA_FINISH_TIMEOUT_MS        120000
 /* 包序号占的字节数，放在每包数据前。 */
-#define CIAS_OTA_SEQ_LEN           4
+#define CIAS_OTA_SEQ_LEN                  4
 /* 分区读取按 4 字节对齐。 */
-#define CIAS_OTA_ALIGN_BYTES       4
+#define CIAS_OTA_ALIGN_BYTES              4
 
 /* 整轮升级最多尝试次数。 */
-#define US673_OTA_MAX_ATTEMPT      3
+#define US673_OTA_MAX_ATTEMPT             3
 /* 响应队列深度。 */
-#define US673_OTA_RESP_QUEUE_DEPTH 20
+#define US673_OTA_RESP_QUEUE_DEPTH        20
 /* 重启对端前的下电保持时间，单位毫秒。 */
-#define US673_OTA_POWER_OFF_DELAY_MS 300
+#define US673_OTA_POWER_OFF_DELAY_MS      300
 /* 对端上电后等它启动的时间，单位毫秒。 */
-#define US673_OTA_BOOT_DELAY_MS      1000
+#define US673_OTA_BOOT_DELAY_MS           1000
 /* 升级成功到整机重启之间留的时间，单位毫秒。 */
-#define US673_OTA_RESTART_DELAY_MS   3000
+#define US673_OTA_RESTART_DELAY_MS        3000
 /* ESP32 侧激活的最大重试次数与间隔。 */
 #define US673_OTA_COMPLETE_MAX_RETRY      3
 #define US673_OTA_COMPLETE_RETRY_DELAY_MS 100
 /* 回滚启动项失败后的重试间隔，单位毫秒。 */
 #define US673_OTA_ROLLBACK_RETRY_DELAY_MS 1000
 /* 百分比满值与进度日志分段粒度。 */
-#define OTA_FULL_PCT       100
-#define OTA_PROGRESS_STEP  10
+#define OTA_FULL_PCT                      100
+#define OTA_PROGRESS_STEP                 10
 
 /* OTA 响应消息，保存命令、载荷长度及最多 8 字节载荷。 */
 typedef struct
 {
-    uint16_t cmd;    /* 响应命令字。 */
-    uint16_t len;    /* data 中的有效字节数。 */
-    uint8_t  data[8]; /* 响应载荷，最多容纳序号等短数据。 */
+    uint16_t cmd;                      /* 响应命令字。 */
+    uint16_t len;                      /* data 中的有效字节数。 */
+    uint8_t  data[8];                  /* 响应载荷，最多容纳序号等短数据。 */
 } ota_resp_msg_t;
 
 /* 一轮分包传输的进度状态：总包数、当前包序号、当前包有效长度、上次进度、起始时间。 */
 typedef struct
 {
-    uint32_t total_pkts; /* 固件总包数。 */
-    uint32_t seq;        /* 当前发送包序号。 */
-    int      cur_len;    /* 当前包的有效固件字节数。 */
-    int      last_pct;   /* 上次已报告的进度百分比。 */
-    int64_t  t_start_us; /* 数据传输起始时间，单位微秒。 */
+    uint32_t total_pkts;               /* 固件总包数。 */
+    uint32_t seq;                      /* 当前发送包序号。 */
+    int      cur_len;                  /* 当前包的有效固件字节数。 */
+    int      last_pct;                 /* 上次已报告的进度百分比。 */
+    int64_t  t_start_us;               /* 数据传输起始时间，单位微秒。 */
 } ota_tx_t;
 
 /* 单个数据包这一轮发送的处理结论。 */
 typedef enum
 {
-    OTA_PKT_RESULT_ACKED, /* 对端确认收到。 */
-    OTA_PKT_RESULT_RETRY, /* 超时、校验错或非预期应答，需要重发。 */
-    OTA_PKT_RESULT_FATAL, /* 对端明确报告失败，本轮作废。 */
+    OTA_PKT_RESULT_ACKED,              /* 对端确认收到。 */
+    OTA_PKT_RESULT_RETRY,              /* 超时、校验错或非预期应答，需要重发。 */
+    OTA_PKT_RESULT_FATAL,              /* 对端明确报告失败，本轮作废。 */
 } ota_pkt_result_t;
 
 /* US673 OTA 的共享运行状态。 */

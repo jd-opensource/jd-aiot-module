@@ -30,13 +30,13 @@
 /* 对话连续静默的默认秒数。 */
 #define AI_CHAT_SILENCE_DEFAULT_SEC 15
 /* 云端允许设置的最短静默秒数。 */
-#define AI_CHAT_SILENCE_MIN_SEC 1
+#define AI_CHAT_SILENCE_MIN_SEC     1
 /* 云端允许设置的最长静默秒数。 */
-#define AI_CHAT_SILENCE_MAX_SEC 3600
+#define AI_CHAT_SILENCE_MAX_SEC     3600
 /* US673 仍在播放回复时推迟会话结束的复查间隔毫秒数。 */
-#define AI_CHAT_DRAIN_RECHECK_MS (2 * 1000)
+#define AI_CHAT_DRAIN_RECHECK_MS    (2 * 1000)
 /* 工作任务使用的栈大小，优先级低于 WS_CLIENT 且不绑定核心。 */
-#define AI_CHAT_WORKER_STACK APP_TASK_STACK_CHAT_TIMER
+#define AI_CHAT_WORKER_STACK        APP_TASK_STACK_CHAT_TIMER
 
 /* 会话计时模块输出日志时使用的标签。 */
 static const char *TAG = "ai_chat_timer";

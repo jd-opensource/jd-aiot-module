@@ -23,42 +23,42 @@
 /* 日志模块标签。 */
 static const char *TAG = "pw_udp";
 
-#define PROX_UDP_TTL (1)
+#define PROX_UDP_TTL              (1)
 
-#define DEV_TYPE_S3_SCORE (20)
-#define DEV_TYPE_P2_SCORE (30)
-#define DEV_TYPE_P5_SCORE (40)
+#define DEV_TYPE_S3_SCORE         (20)
+#define DEV_TYPE_P2_SCORE         (30)
+#define DEV_TYPE_P5_SCORE         (40)
 
-#define NET_AVAI_SCORE (40)
+#define NET_AVAI_SCORE            (40)
 
-#define NGE_MSG_ID (0x10)
+#define NGE_MSG_ID                (0x10)
 
-#define DET_TIME_SUB_MS (0)
+#define DET_TIME_SUB_MS           (0)
 
-#define DEV_DEL_TIME_OUT_LONG_MS (3000)
+#define DEV_DEL_TIME_OUT_LONG_MS  (3000)
 #define DEV_DEL_TIME_OUT_SHORT_MS (2000)
 
-#define UDP_RX_BUF_SIZE (32)
+#define UDP_RX_BUF_SIZE           (32)
 /* UDP 接收任务的栈大小（字节）、优先级和绑定的核。 */
-#define UDP_TASK_STACK_BYTES (4 * 1024)
-#define UDP_TASK_PRIO        1
-#define UDP_TASK_CORE        1
+#define UDP_TASK_STACK_BYTES      (4 * 1024)
+#define UDP_TASK_PRIO             1
+#define UDP_TASK_CORE             1
 
 
 /* UDP 近场唤醒服务运行参数。 */
 static struct
 {
-    bool wakeup_udp_inited;             /* UDP 服务是否已初始化。 */
-    int send_fd;                        /* 组播发送套接字描述符。 */
-    int recv_fd;                        /* 组播接收套接字描述符。 */
-    bool det_timer_started;             /* 仲裁检测定时器是否已启动。 */
-    uint8_t local_priority;             /* 本机当前仲裁优先级。 */
-    float local_rms;                    /* 本机当前声音 RMS。 */
-    uint8_t my_priority_to_compare;     /* 本轮参与比较的本机优先级快照。 */
-    int32_t my_rms_to_compare;          /* 本轮参与比较的本机 RMS 快照。 */
-    joyinside_timer_t *det_timer;       /* 仲裁检测窗口定时器。 */
-    joyinside_timer_t *del_timer;       /* 邻近设备清理定时器。 */
-    det_result_cb_t cb;                 /* 仲裁结果回调。 */
+    bool wakeup_udp_inited;         /* UDP 服务是否已初始化。 */
+    int send_fd;                    /* 组播发送套接字描述符。 */
+    int recv_fd;                    /* 组播接收套接字描述符。 */
+    bool det_timer_started;         /* 仲裁检测定时器是否已启动。 */
+    uint8_t local_priority;         /* 本机当前仲裁优先级。 */
+    float local_rms;                /* 本机当前声音 RMS。 */
+    uint8_t my_priority_to_compare; /* 本轮参与比较的本机优先级快照。 */
+    int32_t my_rms_to_compare;      /* 本轮参与比较的本机 RMS 快照。 */
+    joyinside_timer_t *det_timer;   /* 仲裁检测窗口定时器。 */
+    joyinside_timer_t *del_timer;   /* 邻近设备清理定时器。 */
+    det_result_cb_t cb;             /* 仲裁结果回调。 */
 } s_prox_udp_params;
 
 /**

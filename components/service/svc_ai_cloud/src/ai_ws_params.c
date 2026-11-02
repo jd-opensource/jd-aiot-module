@@ -12,11 +12,11 @@
 #include "ai_crypto.h"
 
 /* 鉴权随机字符串的有效字符数。 */
-#define WS_NONCE_LEN 16
+#define WS_NONCE_LEN     16
 /* 毫秒时间戳文本缓冲区的字节数。 */
 #define WS_TIMESTAMP_LEN 32
 /* HMAC-MD5 签名缓冲区的字节数，32 个十六进制字符加结尾空字符。 */
-#define WS_SIGN_LEN 33
+#define WS_SIGN_LEN      33
 
 /* 一次鉴权参数生成用到的中间结果，各步骤共用同一份缓冲区。 */
 typedef struct

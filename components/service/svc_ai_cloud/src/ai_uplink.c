@@ -32,7 +32,7 @@
 static const char *TAG = "ai_uplink";
 
 /* 单帧 Opus 数据的最大接收字节数，等于驱动 ENCODE_DATA_MAX_LEN。 */
-#define AI_UPLINK_OPUS_MAX 256
+#define AI_UPLINK_OPUS_MAX     256
 /* 等待驱动输出一帧编码数据的最长毫秒数。 */
 #define AI_UPLINK_RECV_WAIT_MS 100
 

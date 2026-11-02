@@ -33,17 +33,17 @@
 #include "ai_session.h"
 #include "joyinside_json_dump.h"
 
-#define AI_WS_BASE_URI              "wss://joyinside.jd.com/soulmate/voiceCall/v4"
-#define AI_WS_VERSION               "V2"
-#define AI_WS_CONNECT_TIMEOUT_MS    (5 * 1000)
-#define AI_WS_BUFFER_SIZE           (16 * 1024)
-#define AI_WS_PING_INTERVAL_SEC     15
-#define AI_WS_PINGPONG_TIMEOUT_SEC  60
-#define AI_WS_ID_LEN                64
+#define AI_WS_BASE_URI             "wss://joyinside.jd.com/soulmate/voiceCall/v4"
+#define AI_WS_VERSION              "V2"
+#define AI_WS_CONNECT_TIMEOUT_MS   (5 * 1000)
+#define AI_WS_BUFFER_SIZE          (16 * 1024)
+#define AI_WS_PING_INTERVAL_SEC    15
+#define AI_WS_PINGPONG_TIMEOUT_SEC 60
+#define AI_WS_ID_LEN               64
 /* 单次发送的最长等待毫秒数。 */
-#define AI_WS_SEND_TIMEOUT_MS       6000
+#define AI_WS_SEND_TIMEOUT_MS      6000
 /* HMAC-MD5 签名缓冲区的字节数，32 个十六进制字符加结尾 NUL。 */
-#define AI_WS_SIGN_LEN              33
+#define AI_WS_SIGN_LEN             33
 
 /* WebSocket 日志标签。 */
 static const char *TAG = "ai_ws_client";

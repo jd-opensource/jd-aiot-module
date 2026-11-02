@@ -57,37 +57,37 @@ static void on_mcu_ota_end(const app_event_t *evt, void *ctx);
 /* 子模块初始化完成后订阅的事件。 */
 static const struct
 {
-    app_event_id_t      id;         /* 订阅的事件主题 */
-    app_event_handler_t handler;    /* 该主题的处理函数 */
+    app_event_id_t      id;                                /* 订阅的事件主题 */
+    app_event_handler_t handler;                           /* 该主题的处理函数 */
 } k_ai_cloud_subs[] =
 {
-    { APP_EVT_NEAR_WAKE_WIN,      on_near_wake_win      },  /* 就近唤醒胜出：开一轮对话 */
-    { APP_EVT_AI_CLOUD_CONNECTED, on_ai_cloud_connected },  /* 云端就绪：开上行会话 */
-    { APP_EVT_AI_REPLY_FINISHED,  on_reply_finished     },  /* 回复播完：收尾 */
-    { APP_EVT_US673_RESTARTED,    on_us673_restarted    },  /* US673 重启：重建链路 */
-    { APP_EVT_OTA_START,          on_ota_start          },  /* OTA 开始：停会话 */
-    { APP_EVT_MCU_OTA_END,        on_mcu_ota_end        },  /* OTA 结束：恢复会话 */
+    { APP_EVT_NEAR_WAKE_WIN,      on_near_wake_win      }, /* 就近唤醒胜出：开一轮对话 */
+    { APP_EVT_AI_CLOUD_CONNECTED, on_ai_cloud_connected }, /* 云端就绪：开上行会话 */
+    { APP_EVT_AI_REPLY_FINISHED,  on_reply_finished     }, /* 回复播完：收尾 */
+    { APP_EVT_US673_RESTARTED,    on_us673_restarted    }, /* US673 重启：重建链路 */
+    { APP_EVT_OTA_START,          on_ota_start          }, /* OTA 开始：停会话 */
+    { APP_EVT_MCU_OTA_END,        on_mcu_ota_end        }, /* OTA 结束：恢复会话 */
 };
 
 /* ============================ 任务目录 ============================
  * 本文件创建的任务规格集中在此，不从业务函数里就地构造。
  * ================================================================= */
-static void connect_task(void *arg);   /* 建链作业入口，定义见下文 */
+static void connect_task(void *arg);                       /* 建链作业入口，定义见下文 */
 
 static const app_task_spec_t k_connect_task_spec =
 {
-    .name = "ai_ws_conn",                     /* 任务名，用于调试器与日志 */
-    .fn = connect_task,                       /* 建链作业入口 */
-    .stack_bytes = APP_TASK_STACK_WS_CONNECT, /* 栈大小 */
-    .priority = APP_TASK_PRIO_WS_CLIENT,      /* 优先级 */
-    .core_id = APP_TASK_CORE_ANY,             /* 不限制核心 */
-    .caps = 0,                                /* 使用默认堆 */
+    .name = "ai_ws_conn",                                  /* 任务名，用于调试器与日志 */
+    .fn = connect_task,                                    /* 建链作业入口 */
+    .stack_bytes = APP_TASK_STACK_WS_CONNECT,              /* 栈大小 */
+    .priority = APP_TASK_PRIO_WS_CLIENT,                   /* 优先级 */
+    .core_id = APP_TASK_CORE_ANY,                          /* 不限制核心 */
+    .caps = 0,                                             /* 使用默认堆 */
 };
 
 /* 语音闹钟等待云连接的最长时间。 */
 #define AI_SPEAK_CONNECT_TIMEOUT_MS 10000
 /* 语音闹钟轮询云连接状态的间隔。 */
-#define AI_SPEAK_CONNECT_POLL_MS 100
+#define AI_SPEAK_CONNECT_POLL_MS    100
 
 /* 日志模块标签，用于标识 AI 云服务输出。 */
 static const char *TAG = "ai_cloud";
@@ -95,18 +95,18 @@ static const char *TAG = "ai_cloud";
 /* 暂停/恢复调用在锁内截取的一次性快照，避免调用方持有多个状态变量。 */
 typedef struct
 {
-    bool state_changed; /* 目标暂停状态与当前不同 */
-    bool connecting;    /* 截取时是否有连接任务在运行 */
-    bool no_work;       /* 本次调用是否无实际工作可做 */
+    bool state_changed;                                    /* 目标暂停状态与当前不同 */
+    bool connecting;                                       /* 截取时是否有连接任务在运行 */
+    bool no_work;                                          /* 本次调用是否无实际工作可做 */
 } conn_snapshot_t;
 
 /* AI 云连接控制状态。 */
 static struct
 {
-    volatile bool connecting;     /* 连接任务尚未收尾标志。 */
-    volatile bool suspended;      /* 声学测试暂停云链路标志。 */
-    volatile bool resume_pending; /* 连接任务退出后待恢复标志。 */
-    portMUX_TYPE mux;             /* 连接状态读写保护锁。 */
+    volatile bool connecting;                              /* 连接任务尚未收尾标志。 */
+    volatile bool suspended;                               /* 声学测试暂停云链路标志。 */
+    volatile bool resume_pending;                          /* 连接任务退出后待恢复标志。 */
+    portMUX_TYPE mux;                                      /* 连接状态读写保护锁。 */
 } s_connect =
 {
     .mux = portMUX_INITIALIZER_UNLOCKED,

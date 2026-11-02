@@ -21,7 +21,7 @@ extern "C"
 #endif
 
 /* 不超过该大小的固件暂存于 1M 的 /mcu 分区并从文件发送；更大的固件必须流式透传。 */
-#define MCU_FW_LOCAL_MAX_SIZE  (1024 * 1024)
+#define MCU_FW_LOCAL_MAX_SIZE (1024 * 1024)
 
 /**
  * @brief 初始化 XMODEM OTA 相关回调。

@@ -31,11 +31,11 @@
 #define PROV_CONFIG_BODY     "{\"configKeys\": [\"xiot.cert.obtain.url\",\"xiot.accesspoint.cert.url\"]}"
 
 /* 配置 URL 或证书的工作缓冲区大小，单位字节。 */
-#define PROV_BUF_SIZE   1280
+#define PROV_BUF_SIZE        1280
 /* 一次性证书令牌缓冲区大小，单位字节。 */
-#define PROV_TOKEN_SIZE 128
+#define PROV_TOKEN_SIZE      128
 /* 证书申请请求体在令牌之外还要放 {"certToken":"..."} 的固定部分。 */
-#define PROV_BODY_EXTRA 32
+#define PROV_BODY_EXTRA      32
 
 /* 日志模块标签。 */
 static const char *TAG = "iot_prov";

@@ -13,14 +13,14 @@
 #define APP_EVENT_QUEUE_LEN 32
 /* 订阅槽位数。当前已有 33+ 个服务订阅（app_system 15、ai_cloud+reconnect 7、at_uart 4 等），
  * 这里给后续服务预留余量。 */
-#define APP_EVENT_MAX_SUBS 64
+#define APP_EVENT_MAX_SUBS  64
 
 /* 事件订阅项。 */
 typedef struct
 {
-    app_event_id_t      id;       /* 订阅的事件主题。 */
-    app_event_handler_t handler;  /* 事件处理回调。 */
-    void               *ctx;      /* 回传给处理函数的上下文。 */
+    app_event_id_t      id;                        /* 订阅的事件主题。 */
+    app_event_handler_t handler;                   /* 事件处理回调。 */
+    void               *ctx;                       /* 回传给处理函数的上下文。 */
 } app_event_sub_t;
 
 static const char *TAG = "app_event";              /* 日志模块标签。 */

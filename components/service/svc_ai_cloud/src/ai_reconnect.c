@@ -27,7 +27,7 @@ static const char *TAG = "ai_reconnect";
 /* 首次重连等待时长为 2 秒。 */
 #define AI_RECONNECT_BASE_MS (2 * 1000)
 /* 连续重连时允许使用的最长等待时长为 60 秒。 */
-#define AI_RECONNECT_MAX_MS (60 * 1000)
+#define AI_RECONNECT_MAX_MS  (60 * 1000)
 
 /* 指向模块私有的单次退避定时器。 */
 static esp_timer_handle_t s_backoff_timer;

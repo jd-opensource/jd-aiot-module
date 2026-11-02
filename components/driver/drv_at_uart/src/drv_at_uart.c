@@ -46,138 +46,138 @@
 /* ============================== 任务目录 ==============================
  * 三个后台任务的规格集中在此；创建顺序 rx → tx → usj 与 drv_at_uart_init 一致。
  * ==================================================================== */
-static void at_recv_task(void *arg);     /* 收 UART1 字节、推 XMODEM 发送器 */
-static void at_send_task(void *arg);     /* 串行发送命令并等响应 */
-static void at_usj_recv_task(void *arg); /* 收 USB-JTAG 字节或原始透传 */
+static void at_recv_task(void *arg);             /* 收 UART1 字节、推 XMODEM 发送器 */
+static void at_send_task(void *arg);             /* 串行发送命令并等响应 */
+static void at_usj_recv_task(void *arg);         /* 收 USB-JTAG 字节或原始透传 */
 
 static const app_task_spec_t k_rx_task_spec =
 {
-    .name = "at_rx",                       /* 任务名，用于调试器与日志 */
-    .fn = at_recv_task,                    /* 接收任务入口 */
-    .stack_bytes = APP_TASK_STACK_AT_RX,   /* 栈大小 */
-    .priority = APP_TASK_PRIO_AT_RX,       /* 优先级 */
-    .core_id = APP_TASK_CORE_ANY,          /* 不限制核心 */
-    .caps = 0,                             /* 使用默认堆 */
+    .name = "at_rx",                             /* 任务名，用于调试器与日志 */
+    .fn = at_recv_task,                          /* 接收任务入口 */
+    .stack_bytes = APP_TASK_STACK_AT_RX,         /* 栈大小 */
+    .priority = APP_TASK_PRIO_AT_RX,             /* 优先级 */
+    .core_id = APP_TASK_CORE_ANY,                /* 不限制核心 */
+    .caps = 0,                                   /* 使用默认堆 */
 };
 
 /* 发送任务只处理队列并等通知，栈可以放进 PSRAM 以节省内部内存。 */
 static const app_task_spec_t k_tx_task_spec =
 {
-    .name = "at_tx",                       /* 任务名，用于调试器与日志 */
-    .fn = at_send_task,                    /* 发送任务入口 */
-    .stack_bytes = APP_TASK_STACK_AT_TX,   /* 栈大小 */
-    .priority = APP_TASK_PRIO_AT_TX,       /* 优先级 */
-    .core_id = APP_TASK_CORE_ANY,          /* 不限制核心 */
-    .caps = MALLOC_CAP_SPIRAM,             /* 栈放 PSRAM */
+    .name = "at_tx",                             /* 任务名，用于调试器与日志 */
+    .fn = at_send_task,                          /* 发送任务入口 */
+    .stack_bytes = APP_TASK_STACK_AT_TX,         /* 栈大小 */
+    .priority = APP_TASK_PRIO_AT_TX,             /* 优先级 */
+    .core_id = APP_TASK_CORE_ANY,                /* 不限制核心 */
+    .caps = MALLOC_CAP_SPIRAM,                   /* 栈放 PSRAM */
 };
 
 static const app_task_spec_t k_usj_task_spec =
 {
-    .name = "at_usj",                      /* 任务名，用于调试器与日志 */
-    .fn = at_usj_recv_task,                /* USB-JTAG 接收任务入口 */
-    .stack_bytes = APP_TASK_STACK_AT_USJ,  /* 栈大小 */
-    .priority = APP_TASK_PRIO_AT_RX,       /* 优先级与串口接收任务相同 */
-    .core_id = APP_TASK_CORE_ANY,          /* 不限制核心 */
-    .caps = MALLOC_CAP_SPIRAM,             /* 栈放 PSRAM */
+    .name = "at_usj",                            /* 任务名，用于调试器与日志 */
+    .fn = at_usj_recv_task,                      /* USB-JTAG 接收任务入口 */
+    .stack_bytes = APP_TASK_STACK_AT_USJ,        /* 栈大小 */
+    .priority = APP_TASK_PRIO_AT_RX,             /* 优先级与串口接收任务相同 */
+    .core_id = APP_TASK_CORE_ANY,                /* 不限制核心 */
+    .caps = MALLOC_CAP_SPIRAM,                   /* 栈放 PSRAM */
 };
 
-#define AT_UART_NUM UART_NUM_1
-#define AT_UART_BAUD 115200
+#define AT_UART_NUM              UART_NUM_1
+#define AT_UART_BAUD             115200
 /* 4096B 环形缓冲：容纳 XMODEM-1K 整块 (1029B > 1024 会卡 TX), 且给 RX 留足调度余量
     (1024B 在 115200 下只够 89ms, RX 任务 20ms 轮询 + 调度抖动有溢出风险)。 */
-#define AT_UART_RX_BUF_SIZE 4096
-#define AT_UART_TX_BUF_SIZE 4096
-#define AT_UART_TX_PIN GPIO_NUM_11
-#define AT_UART_RX_PIN GPIO_NUM_12
+#define AT_UART_RX_BUF_SIZE      4096
+#define AT_UART_TX_BUF_SIZE      4096
+#define AT_UART_TX_PIN           GPIO_NUM_11
+#define AT_UART_RX_PIN           GPIO_NUM_12
 
-#define AT_PACKET_BUFFER_SIZE 1024
-#define AT_MIN_PACKET_SIZE 9
-#define AT_HEADER_0 0x41 /* 字符 'A' */
-#define AT_HEADER_1 0x54 /* 字符 'T' */
-#define AT_PROTOCOL_HEADER 0x4154
-#define AT_PROTOCOL_VERSION 0x0001
-#define AT_TX_QUEUE_LEN 10
-#define AT_USJ_RX_BUF_SIZE 2048 /* USB-JTAG 驱动接收缓冲区容量 */
-#define AT_USJ_STALE_TICKS 75   /* 连续约 1.5 秒无数据时刷新残帧 */
+#define AT_PACKET_BUFFER_SIZE    1024
+#define AT_MIN_PACKET_SIZE       9
+#define AT_HEADER_0              0x41 /* 字符 'A' */
+#define AT_HEADER_1              0x54 /* 字符 'T' */
+#define AT_PROTOCOL_HEADER       0x4154
+#define AT_PROTOCOL_VERSION      0x0001
+#define AT_TX_QUEUE_LEN          10
+#define AT_USJ_RX_BUF_SIZE       2048 /* USB-JTAG 驱动接收缓冲区容量 */
+#define AT_USJ_STALE_TICKS       75   /* 连续约 1.5 秒无数据时刷新残帧 */
 
 /* 发送器由接收任务轮询推进，10 ms 兼顾 128 字节块线速和 ACK 响应。 */
-#define AT_XMODEM_POLL_MS 10
+#define AT_XMODEM_POLL_MS        10
 
 /* 接收任务读串口的轮询间隔，单位 ms。 */
-#define AT_RX_POLL_MS 20
+#define AT_RX_POLL_MS            20
 /* 发送任务等命令入队的轮询间隔，单位 ms。 */
-#define AT_SEND_WAIT_CMD_MS 100
+#define AT_SEND_WAIT_CMD_MS      100
 /* 上层命令入队等队列空位的超时，单位 ms。 */
 #define AT_TX_ENQUEUE_TIMEOUT_MS 1000
 /* USB-JTAG 写原始字节的超时，单位 ms。 */
-#define AT_USJ_WRITE_TIMEOUT_MS 100
+#define AT_USJ_WRITE_TIMEOUT_MS  100
 
 /* 日志标签：标识 AT UART 驱动模块。 */
 static const char *TAG = "drv_at_uart";
 
 typedef enum
 {
-    AT_UART_MODE_AT = 0, /*!< 普通 AT 协议帧模式 */
-    AT_UART_MODE_XMODEM, /*!< XMODEM 固件独占发送模式 */
+    AT_UART_MODE_AT = 0,                         /*!< 普通 AT 协议帧模式 */
+    AT_UART_MODE_XMODEM,                         /*!< XMODEM 固件独占发送模式 */
 } at_uart_mode_t;
 
 typedef struct
 {
-    uint8_t buffer[AT_PACKET_BUFFER_SIZE]; /* 环形接收缓冲区 */
-    uint16_t write_pos;                    /* 下一字节写入位置 */
-    uint16_t read_pos;                     /* 下一字节读取位置 */
-    uint16_t data_len;                     /* 当前有效数据长度 */
+    uint8_t buffer[AT_PACKET_BUFFER_SIZE];       /* 环形接收缓冲区 */
+    uint16_t write_pos;                          /* 下一字节写入位置 */
+    uint16_t read_pos;                           /* 下一字节读取位置 */
+    uint16_t data_len;                           /* 当前有效数据长度 */
 } packet_buffer_t;
 
 typedef struct
 {
-    uint16_t action_id;                   /* 待发送命令 ID */
-    uint16_t rsp_action_id;               /* 期望响应命令 ID */
-    uint8_t payload[AT_UART_PAYLOAD_MAX]; /* 命令载荷 */
-    uint16_t payload_len;                 /* 命令载荷长度 */
-    uint32_t timeout_ms;                  /* 响应等待超时时间 */
-    at_uart_pre_send_cb_t pre_send;       /* 发送前回调 */
-    at_uart_rsp_cb_t rsp_cb;              /* 响应结果回调 */
-    void *user_data;                      /* 回调上下文 */
+    uint16_t action_id;                          /* 待发送命令 ID */
+    uint16_t rsp_action_id;                      /* 期望响应命令 ID */
+    uint8_t payload[AT_UART_PAYLOAD_MAX];        /* 命令载荷 */
+    uint16_t payload_len;                        /* 命令载荷长度 */
+    uint32_t timeout_ms;                         /* 响应等待超时时间 */
+    at_uart_pre_send_cb_t pre_send;              /* 发送前回调 */
+    at_uart_rsp_cb_t rsp_cb;                     /* 响应结果回调 */
+    void *user_data;                             /* 回调上下文 */
 } at_uart_cmd_t;
 
 /* 检查某个位置上的候选帧之后，下一步该怎么做。 */
 typedef enum
 {
-    AT_SCAN_NEXT = 0,  /* 这个位置不是帧头，继续往后找 */
-    AT_SCAN_FOUND,     /* 找到完整帧 */
-    AT_SCAN_NEED_MORE, /* 数据还没收全，等后续字节 */
-    AT_SCAN_RESYNC,    /* 已丢弃无效字节，需要重新扫描 */
+    AT_SCAN_NEXT = 0,                            /* 这个位置不是帧头，继续往后找 */
+    AT_SCAN_FOUND,                               /* 找到完整帧 */
+    AT_SCAN_NEED_MORE,                           /* 数据还没收全，等后续字节 */
+    AT_SCAN_RESYNC,                              /* 已丢弃无效字节，需要重新扫描 */
 } at_scan_result_t;
 
 static struct
 {
-    bool running;                /* 收发任务运行标志 */
-    packet_buffer_t rx_buffer;   /* UART 接收环形缓冲区 */
-    packet_buffer_t usj_buffer;  /* USB-JTAG 接收环形缓冲区 */
-    bool usj_installed;          /* USB-JTAG 驱动是否已安装 */
-    QueueHandle_t tx_queue;      /* AT 命令发送队列 */
-    at_uart_cmd_t current_cmd;   /* 当前等待响应的命令 */
-    bool waiting_rsp;            /* 是否正在等待命令响应 */
-    at_uart_async_cb_t async_cb; /* 异步消息回调 */
-    void *async_ctx;             /* 异步消息回调上下文 */
-    TaskHandle_t send_task;      /* AT 命令发送任务 */
-    SemaphoreHandle_t rsp_lock;  /* 响应等待状态互斥锁 */
+    bool running;                                /* 收发任务运行标志 */
+    packet_buffer_t rx_buffer;                   /* UART 接收环形缓冲区 */
+    packet_buffer_t usj_buffer;                  /* USB-JTAG 接收环形缓冲区 */
+    bool usj_installed;                          /* USB-JTAG 驱动是否已安装 */
+    QueueHandle_t tx_queue;                      /* AT 命令发送队列 */
+    at_uart_cmd_t current_cmd;                   /* 当前等待响应的命令 */
+    bool waiting_rsp;                            /* 是否正在等待命令响应 */
+    at_uart_async_cb_t async_cb;                 /* 异步消息回调 */
+    void *async_ctx;                             /* 异步消息回调上下文 */
+    TaskHandle_t send_task;                      /* AT 命令发送任务 */
+    SemaphoreHandle_t rsp_lock;                  /* 响应等待状态互斥锁 */
     /* 模式由发送路径无锁读取，切换和发送器句柄由 xmodem_lock 串行保护。 */
-    volatile at_uart_mode_t mode;  /* 当前传输模式 */
-    SemaphoreHandle_t xmodem_lock; /* XMODEM 状态互斥锁 */
-    int xmodem_fd;                 /* 本地固件文件描述符 */
-    size_t xmodem_size;            /* 按块对齐的发送长度 */
-    xmodem_handle_t xmodem;        /* XMODEM 发送器句柄 */
+    volatile at_uart_mode_t mode;                /* 当前传输模式 */
+    SemaphoreHandle_t xmodem_lock;               /* XMODEM 状态互斥锁 */
+    int xmodem_fd;                               /* 本地固件文件描述符 */
+    size_t xmodem_size;                          /* 按块对齐的发送长度 */
+    xmodem_handle_t xmodem;                      /* XMODEM 发送器句柄 */
     /* 设置流回调后从回调按块取数，仅在 XMODEM 运行期间有效。 */
     at_uart_xmodem_stream_cb_t xmodem_stream_cb; /* 流式固件读取回调 */
     void *xmodem_stream_ctx;                     /* 流式读取上下文 */
     at_uart_xmodem_done_cb_t xmodem_done_cb;     /* 传输完成回调 */
     void *xmodem_done_ctx;                       /* 传输完成回调上下文 */
     /* 本地刷机桥接期间，USB-JTAG 原始数据直接转发到 US673 UART。 */
-    drv_at_uart_raw_active_cb_t raw_active; /* 原始透传状态回调 */
-    drv_at_uart_raw_sink_cb_t raw_sink;     /* 原始透传数据接收回调 */
-} s_g; /* AT UART 驱动的全局运行状态。 */
+    drv_at_uart_raw_active_cb_t raw_active;      /* 原始透传状态回调 */
+    drv_at_uart_raw_sink_cb_t raw_sink;          /* 原始透传数据接收回调 */
+} s_g;                                           /* AT UART 驱动的全局运行状态。 */
 
 /**
  * @brief 计算指定数据的八位累加校验和。

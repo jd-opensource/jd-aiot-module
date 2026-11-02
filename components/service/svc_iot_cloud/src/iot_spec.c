@@ -58,20 +58,20 @@ enum
     UART_XIOT_FORMAT_COMBINATION,
 };
 
-#define SPEC_PAYLOAD_MAX           512
-#define SPEC_PROP_READ_TIMEOUT     1000
-#define SPEC_PROP_WRITE_TIMEOUT    1000
-#define SPEC_INVOKE_ACTION_TIMEOUT 1000
+#define SPEC_PAYLOAD_MAX                    512
+#define SPEC_PROP_READ_TIMEOUT              1000
+#define SPEC_PROP_WRITE_TIMEOUT             1000
+#define SPEC_INVOKE_ACTION_TIMEOUT          1000
 
-#define SPEC_NOTIFY_FIRST_SEC 10
-#define SPEC_NOTIFY_RETRY_SEC (5 * 60)
-#define SPEC_NOTIFY_OK_SEC    (3 * 60 * 60)
+#define SPEC_NOTIFY_FIRST_SEC               10
+#define SPEC_NOTIFY_RETRY_SEC               (5 * 60)
+#define SPEC_NOTIFY_OK_SEC                  (3 * 60 * 60)
 
 /* 大端序打包与解包辅助宏。 */
-#define READ_U16_BE(p) ((uint16_t)((p)[0] << 8 | (p)[1]))
-#define READ_U32_BE(p) ((uint32_t)((p)[0] << 24 | (p)[1] << 16 | (p)[2] << 8 | (p)[3]))
-#define READ_I16_BE(p) ((int16_t)READ_U16_BE(p))
-#define READ_I32_BE(p) ((int32_t)READ_U32_BE(p))
+#define READ_U16_BE(p)                      ((uint16_t)((p)[0] << 8 | (p)[1]))
+#define READ_U32_BE(p)                      ((uint32_t)((p)[0] << 24 | (p)[1] << 16 | (p)[2] << 8 | (p)[3]))
+#define READ_I16_BE(p)                      ((int16_t)READ_U16_BE(p))
+#define READ_I32_BE(p)                      ((int32_t)READ_U32_BE(p))
 #define PAYLOAD_SET_UINT16(buf, off, val)              \
     do {                                               \
         (buf)[(off)++] = (uint8_t)(((val) >> 8) & 0xFF); \
@@ -84,32 +84,32 @@ enum
         (buf)[(off)++] = (uint8_t)(((val) >> 8) & 0xFF);  \
         (buf)[(off)++] = (uint8_t)((val) & 0xFF);        \
     } while (0)
-#define PAYLOAD_SET_I16(buf, off, val) PAYLOAD_SET_UINT16(buf, off, (uint16_t)(val))
-#define PAYLOAD_SET_I32(buf, off, val) PAYLOAD_SET_UINT32(buf, off, (uint32_t)(val))
+#define PAYLOAD_SET_I16(buf,                off, val) PAYLOAD_SET_UINT16(buf, off, (uint16_t)(val))
+#define PAYLOAD_SET_I32(buf,                off, val) PAYLOAD_SET_UINT32(buf, off, (uint32_t)(val))
 
-#define SPEC_RESULT_PROP   0
-#define SPEC_RESULT_ACTION 1
+#define SPEC_RESULT_PROP                    0
+#define SPEC_RESULT_ACTION                  1
 
 typedef struct
 {
-    char *id;                  /* 云端请求标识副本，用于构造异步回复。 */
-    int index;                 /* 当前已填充结果数量。 */
-    int prop_cnt;              /* infos/prop_result 容量，用于限制回调写入。 */
-    xiot_prop_info_t *infos;   /* 属性标识结果数组。 */
-    int result_type;           /* 结果类别，区分属性与动作资源。 */
+    char *id;                                /* 云端请求标识副本，用于构造异步回复。 */
+    int index;                               /* 当前已填充结果数量。 */
+    int prop_cnt;                            /* infos/prop_result 容量，用于限制回调写入。 */
+    xiot_prop_info_t *infos;                 /* 属性标识结果数组。 */
+    int result_type;                         /* 结果类别，区分属性与动作资源。 */
     union
     {
-        xiot_prop_result_t *prop_result;       /* 属性处理结果数组。 */
-        xiot_action_result_t *action_result;   /* 动作处理结果。 */
+        xiot_prop_result_t *prop_result;     /* 属性处理结果数组。 */
+        xiot_action_result_t *action_result; /* 动作处理结果。 */
     };
 } spec_result_t;
 
 /* 数组参数头：元素数量、统一元素类型和数组头占用的字节数。 */
 typedef struct
 {
-    uint8_t count;        /* 元素数量 */
-    uint8_t element_type; /* 统一元素类型 */
-    uint16_t offset;      /* 数组头占用字节数 */
+    uint8_t count;                           /* 元素数量 */
+    uint8_t element_type;                    /* 统一元素类型 */
+    uint16_t offset;                         /* 数组头占用字节数 */
 } values_array_head_t;
 
 /* 全量属性轮询单次定时器句柄。 */

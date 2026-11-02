@@ -33,34 +33,34 @@ static const char *TAG = "us673_cias";
 /* 启动版本查询的重试间隔，单位毫秒。 */
 #define CIAS_STARTUP_QUERY_INTERVAL_MS 250
 /* 启动版本查询最多重试多少次，乘上间隔就是最长等待 5 秒。 */
-#define CIAS_STARTUP_QUERY_COUNT 20
+#define CIAS_STARTUP_QUERY_COUNT       20
 /* 帧魔数的字节数。 */
-#define CIAS_MAGIC_LEN 4
+#define CIAS_MAGIC_LEN                 4
 /* 帧头协议版本号。 */
-#define CIAS_HEAD_VERSION 0x01
+#define CIAS_HEAD_VERSION              0x01
 /* 发送任务取帧的轮询间隔，单位毫秒。 */
-#define CIAS_TX_POLL_MS 50
+#define CIAS_TX_POLL_MS                50
 /* 接收任务读串口的轮询间隔，单位毫秒。 */
-#define CIAS_RX_POLL_MS 10
+#define CIAS_RX_POLL_MS                10
 /* 等待解析器复位时每次让出 CPU 的时间，单位毫秒。 */
-#define CIAS_PARSER_RESET_POLL_MS 1
+#define CIAS_PARSER_RESET_POLL_MS      1
 /* 一帧日志最多打印多少字节负载，再多就截断。 */
-#define CIAS_LOG_MAX_BYTES 32
+#define CIAS_LOG_MAX_BYTES             32
 
 /* US673 本轮上电握手的状态。 */
 typedef enum
 {
-    CIAS_STARTUP_IDLE = 0,        /* 尚未开始本轮上电握手 */
-    CIAS_STARTUP_WAITING,         /* 已上电，等待 0x050C */
-    CIAS_STARTUP_TRANSPORT_READY, /* 已收到 0x050C，等待 0x0516 */
-    CIAS_STARTUP_READY,           /* 本轮启动握手已完成 */
+    CIAS_STARTUP_IDLE = 0,                       /* 尚未开始本轮上电握手 */
+    CIAS_STARTUP_WAITING,                        /* 已上电，等待 0x050C */
+    CIAS_STARTUP_TRANSPORT_READY,                /* 已收到 0x050C，等待 0x0516 */
+    CIAS_STARTUP_READY,                          /* 本轮启动握手已完成 */
 } cias_startup_state_t;
 
 /* 命令字到中文名称的对照项。 */
 typedef struct
 {
-    uint16_t cmd;     /* CIAS 命令字 */
-    const char *name; /* 该命令的中文说明 */
+    uint16_t cmd;                                /* CIAS 命令字 */
+    const char *name;                            /* 该命令的中文说明 */
 } cias_cmd_name_t;
 
 /* 帧魔数的字节序列，按小端顺序在字节流里匹配。 */
@@ -115,18 +115,18 @@ static struct
 {
     struct
     {
-        uint8_t buf[CIAS_FRAME_BUF_LEN]; /* 当前正在组装的接收帧 */
-        uint16_t index;                  /* 接收帧已写入字节数 */
-        uint8_t state;                   /* 当前帧解析阶段 */
-        cias_head_t header;              /* 已解析的当前帧头 */
-    } parse;                             /* 当前 CIAS 接收帧的增量解析上下文 */
+        uint8_t buf[CIAS_FRAME_BUF_LEN];         /* 当前正在组装的接收帧 */
+        uint16_t index;                          /* 接收帧已写入字节数 */
+        uint8_t state;                           /* 当前帧解析阶段 */
+        cias_head_t header;                      /* 已解析的当前帧头 */
+    } parse;                                     /* 当前 CIAS 接收帧的增量解析上下文 */
     volatile cias_startup_state_t startup_state; /* 本轮上电握手的状态 */
 } s_cias;
 
 /* 强制复位期间的链路状态由恢复调用方写、cias_send 和 TX 任务读取。
  * s_link_quiesced 决定哪些命令还能发；s_parser_reset_pending 是发给 RX 任务的复位请求。 */
-static volatile bool s_link_quiesced;        /* true 表示链路静默，只允许恢复命令 */
-static volatile bool s_parser_reset_pending; /* true 表示请 RX 任务复位解析器 */
+static volatile bool s_link_quiesced;            /* true 表示链路静默，只允许恢复命令 */
+static volatile bool s_parser_reset_pending;     /* true 表示请 RX 任务复位解析器 */
 
 /**
  * @brief 计算 CIAS 负载的 16 位累加校验和

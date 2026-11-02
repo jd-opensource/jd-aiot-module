@@ -8,7 +8,7 @@ extern "C"
 {
 #endif
 
-#define DOWNLOAD_FILE_PATH   "/mcu"
+#define DOWNLOAD_FILE_PATH "/mcu"
 
 /**
  * @brief 删除指定文件（若存在）。

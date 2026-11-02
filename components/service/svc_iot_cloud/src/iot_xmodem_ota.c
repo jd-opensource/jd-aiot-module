@@ -44,10 +44,10 @@
  * 文件职责：本文件管 MCU 侧会话与分片 | 拉文件在 iot_resource.c | AT 收发在 drv_at_uart
  * =================================================================== */
 
-#define READ_OTA_START_SUCCESS      0x01
-#define READ_OTA_START_FAIL         0x00
+#define READ_OTA_START_SUCCESS         0x01
+#define READ_OTA_START_FAIL            0x00
 
-#define WRITE_OTA_START_RSP_TIMEOUT_MS  400
+#define WRITE_OTA_START_RSP_TIMEOUT_MS 400
 
 /* 按 AT 命令集线协议的大端序打包。 */
 #define PUT_U32_BE(buf, off, val)                          \

@@ -15,26 +15,26 @@
 #include "esp_sleep.h"
 #include "driver/rtc_io.h"
 
-#define FACTORY_RESET_PROMPT_WAIT_MS  12000  /* 提示完成为正常路径，超时仅作故障兜底 */
+#define FACTORY_RESET_PROMPT_WAIT_MS 12000 /* 提示完成为正常路径，超时仅作故障兜底 */
 
 /* IO2 由 RTC 上拉保持高电平，按键拉低后通过 EXT1 唤醒并复位启动。 */
-#define SLEEP_WAKE_GPIO  GPIO_NUM_2
+#define SLEEP_WAKE_GPIO              GPIO_NUM_2
 
 /* 等 NTP 校准系统时间后再连接云端，等不到就超时继续。 */
-#define NTP_GATE_TIMEOUT_MS  15000
+#define NTP_GATE_TIMEOUT_MS          15000
 
 /* 系统状态机运行上下文。 */
 typedef struct
 {
-    app_sys_state_t state;                 /* 当前系统状态 */
-    bool first_boot;                       /* 标记配网后的首次联网提示 */
-    bool ntp_gate_armed;                   /* NTP 云连接门禁是否已开启 */
-    bool ntp_synced;                       /* 系统时间是否已同步 */
-    bool ai_cloud_up;                      /* AI 云链路是否在线 */
-    bool iot_cloud_up;                     /* 控制云链路是否在线 */
-    esp_timer_handle_t ntp_gate_timer;     /* NTP 同步超时定时器 */
-    void (*reset_notify)(void);            /* 恢复出厂前通知对端复位 */
-    void (*reset_teardown)(void);          /* 恢复出厂前停止云端和有声书业务 */
+    app_sys_state_t state;             /* 当前系统状态 */
+    bool first_boot;                   /* 标记配网后的首次联网提示 */
+    bool ntp_gate_armed;               /* NTP 云连接门禁是否已开启 */
+    bool ntp_synced;                   /* 系统时间是否已同步 */
+    bool ai_cloud_up;                  /* AI 云链路是否在线 */
+    bool iot_cloud_up;                 /* 控制云链路是否在线 */
+    esp_timer_handle_t ntp_gate_timer; /* NTP 同步超时定时器 */
+    void (*reset_notify)(void);        /* 恢复出厂前通知对端复位 */
+    void (*reset_teardown)(void);      /* 恢复出厂前停止云端和有声书业务 */
 } app_system_ctx_t;
 
 /* 系统服务日志标签。 */

@@ -27,15 +27,15 @@
 #include <stdlib.h>
 
 /* 本芯片的 CPU 核数。 */
-#define NCORES          configNUMBER_OF_CORES
+#define NCORES           configNUMBER_OF_CORES
 /* 上报周期，同时也是 CPU 负载的平均窗口，单位毫秒。 */
-#define MON_INTERVAL_MS 10000
+#define MON_INTERVAL_MS  10000
 /* 指标没变化时的心跳周期，单位毫秒。 */
-#define MON_STEADY_MS   30000
+#define MON_STEADY_MS    30000
 /* 单核 CPU 百分比变化达到多少就立即输出。 */
-#define MON_CPU_PCT     5
+#define MON_CPU_PCT      5
 /* 堆空闲比例变化达到多少就立即输出。 */
-#define MON_MEM_PCT     5
+#define MON_MEM_PCT      5
 /* 格式化后的双核 CPU 负载文本放得下多少字节。 */
 #define MON_CPU_TEXT_LEN 24
 
@@ -44,28 +44,28 @@ static const char *TAG = "monitor"; /* 日志模块标签。 */
 /* 资源监控服务运行上下文。 */
 typedef struct
 {
-    uint32_t prev_idle_rt[NCORES]; /* 上次采样的各核空闲运行计数，用来求差算负载 */
-    uint32_t prev_total_rt;        /* 上次采样的总运行计数，与空闲计数同源同宽 */
-    bool have_prev;                /* 是否已有上一窗口基线；没有时 CPU 显示 -- */
-    int64_t last_report_ms;        /* 上次输出时刻，单位毫秒 */
-    unsigned last_load[NCORES];    /* 上次输出的各核负载，用来比较变化 */
-    int last_sram_free;            /* 上次输出的内部 RAM 空闲字节数 */
-    int last_psram_free;           /* 上次输出的 PSRAM 空闲字节数 */
-    bool report_inited;            /* 是否已输出过；没输出过时首轮强制打印 */
+    uint32_t prev_idle_rt[NCORES];  /* 上次采样的各核空闲运行计数，用来求差算负载 */
+    uint32_t prev_total_rt;         /* 上次采样的总运行计数，与空闲计数同源同宽 */
+    bool have_prev;                 /* 是否已有上一窗口基线；没有时 CPU 显示 -- */
+    int64_t last_report_ms;         /* 上次输出时刻，单位毫秒 */
+    unsigned last_load[NCORES];     /* 上次输出的各核负载，用来比较变化 */
+    int last_sram_free;             /* 上次输出的内部 RAM 空闲字节数 */
+    int last_psram_free;            /* 上次输出的 PSRAM 空闲字节数 */
+    bool report_inited;             /* 是否已输出过；没输出过时首轮强制打印 */
 } mon_ctx_t;
 
 /* 一帧采集到的指标。 */
 typedef struct
 {
-    unsigned load[NCORES]; /* 各核负载百分比 */
-    bool have_cpu;         /* 本窗口是否算出了有效负载 */
-    int sram_free;         /* 内部 RAM 空闲字节数 */
-    int psram_free;        /* PSRAM 空闲字节数 */
-    int64_t now_ms;        /* 当前监控时刻，单位毫秒 */
-    char cpu[MON_CPU_TEXT_LEN]; /* 格式化后的 CPU 负载文本 */
+    unsigned load[NCORES];          /* 各核负载百分比 */
+    bool have_cpu;                  /* 本窗口是否算出了有效负载 */
+    int sram_free;                  /* 内部 RAM 空闲字节数 */
+    int psram_free;                 /* PSRAM 空闲字节数 */
+    int64_t now_ms;                 /* 当前监控时刻，单位毫秒 */
+    char cpu[MON_CPU_TEXT_LEN];     /* 格式化后的 CPU 负载文本 */
 } mon_sample_t;
 
-static mon_ctx_t s_mon; /* 资源监控服务的唯一运行上下文。 */
+static mon_ctx_t s_mon;             /* 资源监控服务的唯一运行上下文。 */
 
 /**
  * @brief 采集本窗口末尾的各核空闲计数与总运行计数，供 CPU 负载换算。

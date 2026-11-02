@@ -99,9 +99,9 @@ static const app_task_spec_t k_mcu_local_task_spec =
 };
 
 /* 连上云端后最多等多久收到 READY 消息，单位秒；超时就自己先报属性。 */
-#define CLOUD_READY_TIMEOUT_S       10
+#define CLOUD_READY_TIMEOUT_S 10
 /* esp_timer 的时间单位是微秒。 */
-#define US_PER_SECOND               1000000ULL
+#define US_PER_SECOND         1000000ULL
 
 static const char        *TAG = "iot_msg";       /* 云消息模块日志标签。 */
 static volatile bool      s_mcu_preparing;       /* MCU OTA 已受理、正在准备参数。 */

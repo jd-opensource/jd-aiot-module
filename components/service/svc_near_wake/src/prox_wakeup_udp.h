@@ -4,8 +4,8 @@
 #include <stdbool.h>
 
 /* 与 v1.6.0 近场唤醒设备群兼容的线协议，不可修改。 */
-#define MULTICAST_GROUP_IP  "239.0.0.100"
-#define MULTICAST_PORT      10086
+#define MULTICAST_GROUP_IP        "239.0.0.100"
+#define MULTICAST_PORT            10086
 
 /* UDP 仲裁检测窗口时长，单位为毫秒。 */
 #define PROX_WAKEUP_DET_WINDOW_MS (300)

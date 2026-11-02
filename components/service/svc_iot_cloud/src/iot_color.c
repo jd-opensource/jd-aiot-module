@@ -55,8 +55,8 @@ typedef struct
 /* HTTP 响应转发上下文。 */
 typedef struct
 {
-    iot_color_resp_func_t resp; /* 调用方响应处理函数。 */
-    void *user;                 /* 原样传回响应处理函数的用户数据。 */
+    iot_color_resp_func_t resp;                    /* 调用方响应处理函数。 */
+    void *user;                                    /* 原样传回响应处理函数的用户数据。 */
 } color_ctx_t;
 
 /**

@@ -23,10 +23,10 @@ typedef enum
 /** 录音测试服务状态，对应0x8FEE固定8字节载荷。 */
 typedef struct
 {
-    audio_test_result_t result; /*!< 本次控制命令结果 */
-    bool enabled;               /*!< HTTP/WebSocket服务是否仍启用 */
-    uint32_t ipv4;              /*!< 服务IPv4地址，按网络字节序保存 */
-    uint16_t port;              /*!< 服务监听端口，响应中按大端序发送 */
+    audio_test_result_t result;         /*!< 本次控制命令结果 */
+    bool enabled;                       /*!< HTTP/WebSocket服务是否仍启用 */
+    uint32_t ipv4;                      /*!< 服务IPv4地址，按网络字节序保存 */
+    uint16_t port;                      /*!< 服务监听端口，响应中按大端序发送 */
 } audio_test_server_status_t;
 
 /**

@@ -39,8 +39,8 @@ static void on_cloud_connected(const app_event_t *evt, void *ctx);
 /* 订阅的事件主题，顺序即注册顺序，也是失败时的逆序退订顺序。 */
 static const struct
 {
-    app_event_id_t      id;      /* 订阅的事件主题 */
-    app_event_handler_t handler; /* 该主题的处理函数 */
+    app_event_id_t      id;                              /* 订阅的事件主题 */
+    app_event_handler_t handler;                         /* 该主题的处理函数 */
 } k_offline_subs[] =
 {
     { APP_EVT_OFFLINE_KEYWORD,     on_keyword },         /* 离线关键词 → 记录最新动作 */
@@ -48,10 +48,10 @@ static const struct
     { APP_EVT_AI_CLOUD_CONNECTED,  on_cloud_connected }, /* 云端连上 → 退出本地模式 */
 };
 
-#define OFFLINE_KEYWORD_MAX_LEN     48
-#define OFFLINE_ACTION_TIMEOUT_MS   (10 * 1000)
-#define OFFLINE_WORK_STACK_SIZE     4096
-#define OFFLINE_WORK_TASK_PRIO      2
+#define OFFLINE_KEYWORD_MAX_LEN   48
+#define OFFLINE_ACTION_TIMEOUT_MS (10 * 1000)
+#define OFFLINE_WORK_STACK_SIZE   4096
+#define OFFLINE_WORK_TASK_PRIO    2
 
 /* 日志模块标签。 */
 static const char *TAG = "ai_offline_kw";
@@ -69,9 +69,9 @@ typedef esp_err_t (*offline_action_handler_t)(void);
 /* 离线动作描述。 */
 typedef struct
 {
-    const char *word;                  /* 触发动作的关键词。 */
-    offline_action_target_t target;   /* 动作执行目标。 */
-    offline_action_handler_t handler; /* ESP32 本地处理函数。 */
+    const char *word;                                    /* 触发动作的关键词。 */
+    offline_action_target_t target;                      /* 动作执行目标。 */
+    offline_action_handler_t handler;                    /* ESP32 本地处理函数。 */
 } offline_action_desc_t;
 
 /**
@@ -118,24 +118,24 @@ static const offline_action_desc_t s_actions[] =
 /* 离线动作执行结果。 */
 typedef struct
 {
-    bool timeout;     /* 响应是否超时或取消。 */
-    bool play_result; /* 是否播放结果提示音。 */
-    uint8_t status;   /* MCU 返回的动作状态。 */
+    bool timeout;                                        /* 响应是否超时或取消。 */
+    bool play_result;                                    /* 是否播放结果提示音。 */
+    uint8_t status;                                      /* MCU 返回的动作状态。 */
 } offline_action_result_t;
 
 /* 事件回调与工作任务共享状态，由锁保护。 */
 typedef struct
 {
-    bool local_mode;                          /* 是否处于本地识别模式。 */
-    bool offline_window;                      /* 离线识别窗口是否打开。 */
-    bool action_matched;                      /* 当前窗口是否匹配过动作。 */
-    bool in_flight;                           /* 是否有动作正在执行。 */
-    bool pending;                             /* 是否有待执行动作。 */
-    bool suppress_result;                     /* 是否抑制当前动作结果提示。 */
-    bool response_ready;                      /* 动作响应是否可读取。 */
-    portMUX_TYPE lock;                        /* 共享状态临界区锁。 */
-    offline_action_result_t response;         /* 最近一次动作响应。 */
-    const offline_action_desc_t *pending_action; /* 待执行的最新动作。 */
+    bool local_mode;                                     /* 是否处于本地识别模式。 */
+    bool offline_window;                                 /* 离线识别窗口是否打开。 */
+    bool action_matched;                                 /* 当前窗口是否匹配过动作。 */
+    bool in_flight;                                      /* 是否有动作正在执行。 */
+    bool pending;                                        /* 是否有待执行动作。 */
+    bool suppress_result;                                /* 是否抑制当前动作结果提示。 */
+    bool response_ready;                                 /* 动作响应是否可读取。 */
+    portMUX_TYPE lock;                                   /* 共享状态临界区锁。 */
+    offline_action_result_t response;                    /* 最近一次动作响应。 */
+    const offline_action_desc_t *pending_action;         /* 待执行的最新动作。 */
 } offline_keyword_state_t;
 
 /* 离线关键词共享状态。 */

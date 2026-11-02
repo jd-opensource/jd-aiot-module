@@ -14,10 +14,10 @@
 #include "svc_audio.h"
 #include "svc_audio_record.h"
 
-static const char *TAG = "at_factory"; /* 当前模块的日志标签。 */
+static const char *TAG = "at_factory";   /* 当前模块的日志标签。 */
 
-#define FACTORY_STATUS_OK    0x00
-#define FACTORY_STATUS_FAIL  0x01
+#define FACTORY_STATUS_OK        0x00
+#define FACTORY_STATUS_FAIL      0x01
 
 #define FACTORY_SSID_MAX         31
 #define FACTORY_PASSWORD_MAX     63
@@ -27,35 +27,35 @@ static const char *TAG = "at_factory"; /* 当前模块的日志标签。 */
 /* 0x0F04 返回值；状态直接从 wifi_manager 单一状态源映射。 */
 typedef enum
 {
-    FACTORY_WIFI_CONNECTED = 0,  /* 已取得 IPv4，网络可用。 */
-    FACTORY_WIFI_DISCONNECTED,   /* 未连接且当前没有连接动作。 */
-    FACTORY_WIFI_CONNECTING,     /* 正在关联或已关联但仍等待 DHCP。 */
-    FACTORY_WIFI_CONNECT_FAILED, /* wifi_manager 已判定本轮连接失败。 */
-    FACTORY_WIFI_PASSWORD_ERROR, /* 协议保留值；当前 manager 未细分密码错误。 */
-    FACTORY_WIFI_SSID_NOT_EXIST, /* 协议保留值；当前 manager 未细分 SSID 不存在。 */
+    FACTORY_WIFI_CONNECTED = 0,          /* 已取得 IPv4，网络可用。 */
+    FACTORY_WIFI_DISCONNECTED,           /* 未连接且当前没有连接动作。 */
+    FACTORY_WIFI_CONNECTING,             /* 正在关联或已关联但仍等待 DHCP。 */
+    FACTORY_WIFI_CONNECT_FAILED,         /* wifi_manager 已判定本轮连接失败。 */
+    FACTORY_WIFI_PASSWORD_ERROR,         /* 协议保留值；当前 manager 未细分密码错误。 */
+    FACTORY_WIFI_SSID_NOT_EXIST,         /* 协议保留值；当前 manager 未细分 SSID 不存在。 */
 } factory_wifi_status_t;
 
 /* 按序号索引产测提示音文件，供产测工具使用。 */
 static const char *const PROMPT_FILES[] =
 {
-    "I_comeon",            /* 0：开机提示音。 */
-    "I_comeon_wakeup",     /* 1：开机唤醒提示音。 */
-    "I_here1",             /* 2：第一条回应提示音。 */
-    "I_here2",             /* 3：第二条回应提示音。 */
-    "bye",                 /* 4：告别提示音。 */
-    "config_connecting",   /* 5：配网连接中提示音。 */
-    "net_connect_success", /* 6：网络连接成功提示音。 */
-    "please_config",       /* 7：请求配网提示音。 */
-    "please_connect",      /* 8：请求连接提示音。 */
-    "reset",               /* 9：复位提示音。 */
-    "s",                   /* 10：产测短提示音。 */
-    "voice_close",         /* 11：语音关闭提示音。 */
-    "voice_exit",          /* 12：语音退出提示音。 */
-    "wifi_connect_failed", /* 13：Wi-Fi 连接失败提示音。 */
-    "wifi_connecting",     /* 14：Wi-Fi 连接中提示音。 */
+    "I_comeon",                          /* 0：开机提示音。 */
+    "I_comeon_wakeup",                   /* 1：开机唤醒提示音。 */
+    "I_here1",                           /* 2：第一条回应提示音。 */
+    "I_here2",                           /* 3：第二条回应提示音。 */
+    "bye",                               /* 4：告别提示音。 */
+    "config_connecting",                 /* 5：配网连接中提示音。 */
+    "net_connect_success",               /* 6：网络连接成功提示音。 */
+    "please_config",                     /* 7：请求配网提示音。 */
+    "please_connect",                    /* 8：请求连接提示音。 */
+    "reset",                             /* 9：复位提示音。 */
+    "s",                                 /* 10：产测短提示音。 */
+    "voice_close",                       /* 11：语音关闭提示音。 */
+    "voice_exit",                        /* 12：语音退出提示音。 */
+    "wifi_connect_failed",               /* 13：Wi-Fi 连接失败提示音。 */
+    "wifi_connecting",                   /* 14：Wi-Fi 连接中提示音。 */
 };
 
-static bool s_audio_test_wifi_requested;       /* 本轮 0x0FEE 是否已经发起固定热点连接。 */
+static bool s_audio_test_wifi_requested; /* 本轮 0x0FEE 是否已经发起固定热点连接。 */
 
 /**
  * @brief 停止 BLE 并复用 wifi_manager，且不改写其唯一事件回调。

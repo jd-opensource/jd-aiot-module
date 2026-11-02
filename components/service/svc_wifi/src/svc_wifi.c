@@ -32,12 +32,12 @@ static const char *TAG = "svc_wifi";
 /* SNTP 是主动时间源，与 BLE settimeofday / AT TIME_SYNC 被动校时并行；
  * 每次同步后投递 APP_EVT_NTP_SYNCED。
  */
-#define SNTP_SERVER          "ntp4.aliyun.com"
-#define SNTP_RESYNC_MS       (3600 * 1000)   /* 1 小时 */
+#define SNTP_SERVER         "ntp4.aliyun.com"
+#define SNTP_RESYNC_MS      (3600 * 1000) /* 1 小时 */
 /* SSID 最多 32 字节，含结尾空字符的缓冲区按 32 字节留。 */
-#define WIFI_SSID_MAX_BYTES  32
+#define WIFI_SSID_MAX_BYTES 32
 /* WPA 口令最多 64 字节，含结尾空字符的缓冲区按 64 字节留。 */
-#define WIFI_PSK_MAX_BYTES   64
+#define WIFI_PSK_MAX_BYTES  64
 
 /* 记录 SNTP 客户端是否已经初始化。 */
 static bool s_sntp_started;

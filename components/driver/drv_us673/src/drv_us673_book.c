@@ -25,22 +25,22 @@
 static const char *TAG = "us673_book";
 
 /* 恢复暂存区要占的字节数：一个流首扫描窗口加一帧上限。 */
-#define BOOK_RESUME_SCRATCH_SIZE (BOOK_LEAD_SCAN_MAX + BOOK_MP3_FRAME_MAX)
+#define BOOK_RESUME_SCRATCH_SIZE   (BOOK_LEAD_SCAN_MAX + BOOK_MP3_FRAME_MAX)
 
 /* 重新对齐至少要扫到的字节数：两个最小 MP3 帧头。 */
 #define BOOK_RESUME_MIN_SCAN_BYTES 8
 
 /* 同步书流控制结果的最长等待时间，单位毫秒。 */
-#define BOOK_CTRL_WAIT_TIMEOUT_MS 1000
+#define BOOK_CTRL_WAIT_TIMEOUT_MS  1000
 
 /* MP3 帧头里决定帧长的字段。 */
 typedef struct
 {
-    int ver;   /* MPEG 版本编码：3=MPEG-1，2=MPEG-2，0=MPEG-2.5，1 为保留值 */
-    int layer; /* 层编码：1 表示 Layer III */
-    int bri;   /* 码率索引：0 空闲，15 非法 */
-    int sri;   /* 采样率索引：3 为保留值 */
-    int pad;   /* 帧填充位：0 或 1 */
+    int ver;                                   /* MPEG 版本编码：3=MPEG-1，2=MPEG-2，0=MPEG-2.5，1 为保留值 */
+    int layer;                                 /* 层编码：1 表示 Layer III */
+    int bri;                                   /* 码率索引：0 空闲，15 非法 */
+    int sri;                                   /* 采样率索引：3 为保留值 */
+    int pad;                                   /* 帧填充位：0 或 1 */
 } book_mp3_head_t;
 
 /* MPEG-1 Layer III 码率表，单位 kbps，下标为码率索引。 */
@@ -76,24 +76,24 @@ static const int k_book_mp3_hz_mpeg25[4] =
 /* 有声书播放的私有运行状态。 */
 static struct
 {
-    bool book_eof;                  /* 章节数据已写完 */
-    bool underrun;                  /* 已记下欠载，等待缓冲回到阈值 */
-    bool drain_timed_out;           /* 排空等待已超时 */
-    volatile bool is_book;          /* 当前轮次为书流 */
-    bool book_lead_pending;         /* 正在等待可信的双帧边界 */
-    int book_skip;                  /* 还要跳过的 ID3 字节数 */
-    bool prebuffering;              /* 正在预缓冲 */
-    int prebuffer_target;           /* 预缓冲目标字节数 */
-    int64_t prebuf_since;           /* 预缓冲开始时间 */
-    bool followup_mic;              /* 播完后重新开启麦克风的标记 */
+    bool book_eof;                             /* 章节数据已写完 */
+    bool underrun;                             /* 已记下欠载，等待缓冲回到阈值 */
+    bool drain_timed_out;                      /* 排空等待已超时 */
+    volatile bool is_book;                     /* 当前轮次为书流 */
+    bool book_lead_pending;                    /* 正在等待可信的双帧边界 */
+    int book_skip;                             /* 还要跳过的 ID3 字节数 */
+    bool prebuffering;                         /* 正在预缓冲 */
+    int prebuffer_target;                      /* 预缓冲目标字节数 */
+    int64_t prebuf_since;                      /* 预缓冲开始时间 */
+    bool followup_mic;                         /* 播完后重新开启麦克风的标记 */
     uint8_t book_lead_buf[BOOK_LEAD_SCAN_MAX]; /* 流首扫描缓存 */
-    int book_lead_len;              /* 流首缓存里的字节数 */
-    uint8_t *resume_buf;            /* 提示音结束后重新对齐用的暂存区 */
-    SemaphoreHandle_t ctrl_mutex;   /* 串行等待书流控制结果 */
-    SemaphoreHandle_t ctrl_done;    /* 书流控制完成信号 */
-    uint32_t ctrl_seq;              /* 书流控制请求序号 */
-    volatile uint32_t ctrl_done_seq; /* 最近完成请求的序号 */
-    volatile bool ctrl_status;      /* 最近一次书流控制的结果 */
+    int book_lead_len;                         /* 流首缓存里的字节数 */
+    uint8_t *resume_buf;                       /* 提示音结束后重新对齐用的暂存区 */
+    SemaphoreHandle_t ctrl_mutex;              /* 串行等待书流控制结果 */
+    SemaphoreHandle_t ctrl_done;               /* 书流控制完成信号 */
+    uint32_t ctrl_seq;                         /* 书流控制请求序号 */
+    volatile uint32_t ctrl_done_seq;           /* 最近完成请求的序号 */
+    volatile bool ctrl_status;                 /* 最近一次书流控制的结果 */
 } s_book;
 
 /* 判断四字节帧头前两位是不是 MP3 同步字。 */

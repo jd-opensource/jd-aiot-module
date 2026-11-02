@@ -36,49 +36,49 @@
 static const char *TAG = "us673_core";
 
 /* 音量百分比上限。 */
-#define VOLUME_MAX_PERCENT 100
+#define VOLUME_MAX_PERCENT          100
 /* MIC 与 AEC 模拟增益上限，对应芯片支持的最大档位。 */
-#define MIC_AEC_GAIN_MAX 19
+#define MIC_AEC_GAIN_MAX            19
 /* 音量曲线类型：0 恢复默认音量表，1 对数曲线，2 自定义采样点。 */
-#define VOLUME_CURVE_DEFAULT 0
-#define VOLUME_CURVE_LOG 1
-#define VOLUME_CURVE_CUSTOM 2
+#define VOLUME_CURVE_DEFAULT        0
+#define VOLUME_CURVE_LOG            1
+#define VOLUME_CURVE_CUSTOM         2
 /* 对数曲线的参数个数：max、min、k。 */
-#define VOLUME_CURVE_LOG_PARAMS 3
+#define VOLUME_CURVE_LOG_PARAMS     3
 /* 自定义曲线的采样点个数，vol 为 1、10 ... 100。 */
-#define VOLUME_CURVE_CUSTOM_POINTS 11
+#define VOLUME_CURVE_CUSTOM_POINTS  11
 /* 音量曲线负载上限：1 字节类型 + 最长的自定义曲线参数。 */
-#define VOLUME_CURVE_PAYLOAD_MAX (1 + VOLUME_CURVE_CUSTOM_POINTS * 4)
+#define VOLUME_CURVE_PAYLOAD_MAX    (1 + VOLUME_CURVE_CUSTOM_POINTS * 4)
 /* 等播放 actor 自己清掉录音测试状态的上限，单位毫秒。 */
-#define RECORD_RESET_IDLE_WAIT_MS 1000
+#define RECORD_RESET_IDLE_WAIT_MS   1000
 /* 等 RX 任务确认清空分帧状态的上限，单位毫秒。 */
 #define RECORD_RESET_PARSER_WAIT_MS 100
 /* 给 US673 断电后等它完成软关机的时间，单位毫秒。 */
-#define US673_POWER_CYCLE_MS 300
+#define US673_POWER_CYCLE_MS        300
 /* 起任务失败后，等已经起来的任务自己退出的时间，单位毫秒。 */
-#define CIAS_TASK_EXIT_WAIT_MS 60
+#define CIAS_TASK_EXIT_WAIT_MS      60
 /* 反初始化后等 RX/TX 看到停止标记的时间，单位毫秒。 */
-#define CIAS_TASK_STOP_WAIT_MS 80
+#define CIAS_TASK_STOP_WAIT_MS      80
 
 /* CIAS 收发任务的名称、入口、栈、优先级、核心与内存能力。 */
 static const app_task_spec_t k_cias_rx_task_spec =
 {
-    .name = "cias_rx",                    /* 任务名，出现在调试器和日志里 */
-    .fn = cias_rx_task,                   /* 串口接收入口 */
-    .stack_bytes = APP_TASK_STACK_CIAS_RX, /* 栈大小 */
-    .priority = APP_TASK_PRIO_CIAS_RX,    /* 优先级 */
-    .core_id = APP_TASK_CORE_CIAS,        /* 绑定核心 */
-    .caps = 0,                            /* 使用默认内存 */
+    .name = "cias_rx",                       /* 任务名，出现在调试器和日志里 */
+    .fn = cias_rx_task,                      /* 串口接收入口 */
+    .stack_bytes = APP_TASK_STACK_CIAS_RX,   /* 栈大小 */
+    .priority = APP_TASK_PRIO_CIAS_RX,       /* 优先级 */
+    .core_id = APP_TASK_CORE_CIAS,           /* 绑定核心 */
+    .caps = 0,                               /* 使用默认内存 */
 };
 
 static const app_task_spec_t k_cias_tx_task_spec =
 {
-    .name = "cias_tx",                     /* 任务名，出现在调试器和日志里 */
-    .fn = cias_tx_task,                    /* 串口发送入口 */
-    .stack_bytes = APP_TASK_STACK_CIAS_TX, /* 栈大小 */
-    .priority = APP_TASK_PRIO_CIAS_TX,     /* 优先级 */
-    .core_id = APP_TASK_CORE_CIAS,         /* 绑定核心 */
-    .caps = 0,                             /* 使用默认内存 */
+    .name = "cias_tx",                       /* 任务名，出现在调试器和日志里 */
+    .fn = cias_tx_task,                      /* 串口发送入口 */
+    .stack_bytes = APP_TASK_STACK_CIAS_TX,   /* 栈大小 */
+    .priority = APP_TASK_PRIO_CIAS_TX,       /* 优先级 */
+    .core_id = APP_TASK_CORE_CIAS,           /* 绑定核心 */
+    .caps = 0,                               /* 使用默认内存 */
 };
 
 /* CIAS 共享资源实例（类型与常量见 drv_us673.h）。 */
@@ -90,12 +90,12 @@ static volatile bool s_chat_active;
 /* 核心控制面独占运行状态、一次性事件标记和切换标记。 */
 static struct
 {
-    bool running;                  /* 驱动任务和资源已经启动 */
-    volatile bool wake_enable;     /* MIC 与唤醒功能的目标开关 */
-    volatile bool multi_dialogue;  /* 当前是否用全双工多轮对话 */
-    volatile bool us673_restarted; /* 还没被上层取走的 US673 重启上报 */
-    volatile bool wake_pending;    /* 还没被播放引擎处理的唤醒事件 */
-    bool transitioning;            /* 正在执行跨模式切换 */
+    bool running;                            /* 驱动任务和资源已经启动 */
+    volatile bool wake_enable;               /* MIC 与唤醒功能的目标开关 */
+    volatile bool multi_dialogue;            /* 当前是否用全双工多轮对话 */
+    volatile bool us673_restarted;           /* 还没被上层取走的 US673 重启上报 */
+    volatile bool wake_pending;              /* 还没被播放引擎处理的唤醒事件 */
+    bool transitioning;                      /* 正在执行跨模式切换 */
 } s_core;
 
 /* 上层回调配置及其共享上下文。 */
@@ -105,11 +105,11 @@ drv_us673_config_t s_cb;
 const uint8_t BRIDGE_EXIT_MAGIC[8] =
 {
     0x5E, 0x71, 0x3D, 0xB0, 0x0B, 0xE1, 0x17, 0x99
-}; /* 完整匹配后重启退出桥接 */
-volatile bool s_bridge_active;                /* 当前是否处于桥接状态 */
-volatile int64_t s_bridge_last_us;            /* 最近一次桥接收发时间 */
-uint8_t s_bridge_exit_match;                  /* 跨分片保留的退出魔数已匹配长度 */
-drv_us673_host_sink_cb_t s_bridge_host_sink;  /* US673 到 PC 的数据回调 */
+};                                           /* 完整匹配后重启退出桥接 */
+volatile bool s_bridge_active;               /* 当前是否处于桥接状态 */
+volatile int64_t s_bridge_last_us;           /* 最近一次桥接收发时间 */
+uint8_t s_bridge_exit_match;                 /* 跨分片保留的退出魔数已匹配长度 */
+drv_us673_host_sink_cb_t s_bridge_host_sink; /* US673 到 PC 的数据回调 */
 
 /* 读音频开关配置，没注册回调时按启用处理。 */
 static bool cb_audio_enabled(void)

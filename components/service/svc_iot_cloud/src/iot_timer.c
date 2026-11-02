@@ -57,22 +57,22 @@
 
 typedef struct
 {
-    uint32_t timestamp_sec; /* 计划触发的 Unix 时间戳秒。 */
-    uint32_t countdown_sec; /* 倒计时配置秒数。 */
-    uint32_t timer_id;      /* 槽位索引，为保持 Flash 布局及日志兼容而保留。 */
-    uint32_t piid;          /* 定时器属性标识。 */
-    bool     on_off;        /* 触发时通知主机的开关值。 */
-    bool     valid;         /* 槽位是否启用。 */
-    bool     is_countdown;  /* 是否为倒计时槽位。 */
+    uint32_t timestamp_sec;           /* 计划触发的 Unix 时间戳秒。 */
+    uint32_t countdown_sec;           /* 倒计时配置秒数。 */
+    uint32_t timer_id;                /* 槽位索引，为保持 Flash 布局及日志兼容而保留。 */
+    uint32_t piid;                    /* 定时器属性标识。 */
+    bool     on_off;                  /* 触发时通知主机的开关值。 */
+    bool     valid;                   /* 槽位是否启用。 */
+    bool     is_countdown;            /* 是否为倒计时槽位。 */
 } iot_timer_prop_t;
 
 /* 云端下发的定时器组合值，解析后只有这四个字段有用。 */
 typedef struct
 {
-    uint32_t timestamp_sec; /* 触发时间戳秒。 */
-    uint32_t countdown_sec; /* 倒计时秒数。 */
-    bool     on_off;        /* 触发时通知的开关值。 */
-    bool     valid;         /* 槽位是否启用。 */
+    uint32_t timestamp_sec;           /* 触发时间戳秒。 */
+    uint32_t countdown_sec;           /* 倒计时秒数。 */
+    bool     on_off;                  /* 触发时通知的开关值。 */
+    bool     valid;                   /* 槽位是否启用。 */
 } iot_timer_cmd_t;
 
 /* 定时器调度任务。 */

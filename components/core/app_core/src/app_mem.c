@@ -6,14 +6,14 @@
 #include "joyinside_log.h"
 #include "esp_heap_caps.h"
 
-#define APP_MEM_POOL_MAX  8
+#define APP_MEM_POOL_MAX 8
 
 /* 常驻内存登记项。 */
 typedef struct
 {
-    const char *name;  /* 常驻内存名称。 */
-    void       *ptr;   /* 常驻内存块地址。 */
-    size_t      size;  /* 常驻内存块字节数。 */
+    const char *name;                                    /* 常驻内存名称。 */
+    void       *ptr;                                     /* 常驻内存块地址。 */
+    size_t      size;                                    /* 常驻内存块字节数。 */
 } app_mem_resident_t;
 
 static const char *TAG = "app_mem";                      /* 日志模块标签。 */
