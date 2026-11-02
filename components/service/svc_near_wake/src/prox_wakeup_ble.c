@@ -452,46 +452,42 @@ static float float_round(float value, int multi)
     return (float)((double)rounded / multi);
 }
 
-/* 功能：编码本机仲裁数据；参数 data：输出缓冲区；返回：编码字节数。 */
-static uint8_t get_nge_data(uint8_t *data)
+/* 把应用过倍率的音量四舍五入到整数，并钳到 int32 范围内。 */
+static int32_t nge_round_volume(double scaled)
 {
-    /* 当前编码写入位置。 */
-    uint8_t *p = data;
-    /* 本机音量定点编码倍率。 */
-    int multi = wake_params.vol_unit == PROX_VOL_UNIT_TYPE_10 ? VOL_MULTI_10 : VOL_MULTI_100;
+    int64_t rounded = 0; /* 舍入后的整数值 */
 
-    /* 四舍五入并限制到 int32 范围后按大端编码。 */
-    /* 应用倍率后的本机音量。 */
-    double scaled = (double)wake_params.local_volume * multi;
-
-    /* 舍入后的整数值。 */
-    int64_t rounded;
-    /* 非负值加 0.5 后截断，实现四舍五入。 */
+    /* 非负值加 0.5 后截断，负值减 0.5 后截断，实现对称四舍五入。 */
     if (scaled >= 0)
     {
         rounded = (int64_t)(scaled + 0.5);
     }
-    /* 负值减 0.5 后截断，实现对称四舍五入。 */
     else
     {
         rounded = (int64_t)(scaled - 0.5);
     }
 
-    /* 舍入值超过 int32 上限时钳位到最大值。 */
+    /* 超出 int32 范围时钳到边界。 */
     if (rounded > INT32_MAX)
     {
         rounded = INT32_MAX;
     }
-    /* 负值减 0.5 后截断，实现对称四舍五入。 */
-    /* 舍入值低于 int32 下限时钳位到最小值。 */
     else if (rounded < INT32_MIN)
     {
         rounded = INT32_MIN;
     }
+    return (int32_t)rounded;
+}
 
-    /* 编码使用的有符号定点音量。 */
-    int32_t raw_val = (int32_t)rounded;
+/* 功能：编码本机仲裁数据；参数 data：输出缓冲区；返回：编码字节数。 */
+static uint8_t get_nge_data(uint8_t *data)
+{
+    uint8_t *p = data; /* 当前编码写入位置 */
+    /* 本机音量定点编码倍率。 */
+    int multi = wake_params.vol_unit == PROX_VOL_UNIT_TYPE_10 ? VOL_MULTI_10 : VOL_MULTI_100;
+    int32_t raw_val = nge_round_volume((double)wake_params.local_volume * multi); /* 有符号定点音量 */
 
+    /* 第 1 步：按协议顺序写优先级、倍率和 4 字节大端音量。 */
     *p++ = wake_params.local_priority;
     *p++ = wake_params.vol_unit;
     *p++ = (uint8_t)((raw_val >> 24) & 0xFF);
@@ -499,11 +495,11 @@ static uint8_t get_nge_data(uint8_t *data)
     *p++ = (uint8_t)((raw_val >> 8) & 0xFF);
     *p++ = (uint8_t)(raw_val & 0xFF);
 
+    /* 第 2 步：记住本机参与比较用的优先级和音量。 */
     wake_params.my_priority_to_compare = wake_params.local_priority;
     wake_params.my_volume_to_compare = float_round(wake_params.local_volume, multi);
     joyinside_log_info(TAG, "send vol:%.2f\n", wake_params.my_volume_to_compare);
-
-    return (p - data);
+    return (uint8_t)(p - data);
 }
 
 #define NEG_MSG_LEN (11)
@@ -635,8 +631,12 @@ int prox_wakeup_ble_start_det_window(det_result_cb_t cb)
         return -1;
     }
 
-    /* 根据已有邻近设备选择的仲裁窗口时长。 */
-    uint64_t to_ms = (prox_wakeup_ble_dev_get_cnt() > 0) ? (PROX_WAKEUP_BLE_DET_WINDOW_MS - DET_TIME_SUB_MS) : PROX_WAKEUP_BLE_DET_WINDOW_MS;
+    /* 已有邻近设备时窗口要短一点，避免重复参与仲裁。 */
+    uint64_t to_ms = PROX_WAKEUP_BLE_DET_WINDOW_MS; /* 本轮检测窗口，单位毫秒 */
+    if (prox_wakeup_ble_dev_get_cnt() > 0)
+    {
+        to_ms = PROX_WAKEUP_BLE_DET_WINDOW_MS - DET_TIME_SUB_MS;
+    }
     joyinside_log_debug(TAG, "det window:%u ms\n", (unsigned)to_ms);
 
     wake_params.cb = cb;
