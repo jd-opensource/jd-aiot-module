@@ -784,6 +784,39 @@ static void alarm_worker_task(void *arg)
     }
 }
 
+/* 按 Flash 里的配置创建全部 cron 任务并启动调度器；失败时销毁本轮建好的任务。 */
+static esp_err_t alarm_schedule_start_locked(void)
+{
+    esp_err_t err = ESP_OK; /* 首次按 Flash 配置创建任务的结果。 */
+
+    /* 第 1 步：逐槽创建启用的 cron 任务，任一失败就停止。 */
+    for (uint32_t slot = 0; slot < IOT_ALARM_SLOT_COUNT; slot++)
+    {
+        err = alarm_schedule_create_locked(slot, &s_alarm_blob.slots[slot]);
+        /* 任一任务创建失败时停止继续恢复。 */
+        if (err != ESP_OK)
+        {
+            break;
+        }
+    }
+
+    /* 第 2 步：全部任务创建成功后启动全局调度器。 */
+    if (err == ESP_OK && cron_start() != 0)
+    {
+        err = ESP_FAIL;
+    }
+    if (err == ESP_OK)
+    {
+        s_alarm_time_ready = true;
+        joyinside_log_info(TAG, "Alarm scheduler started after NTP sync");
+        return ESP_OK;
+    }
+
+    /* 收尾：创建或启动失败时销毁本轮建好的任务，等下一个 NTP 事件重试。 */
+    alarm_schedule_destroy_all();
+    return err;
+}
+
 /**
  * @brief 在系统时间同步后首次创建调度任务，后续同步统一重算期限。
  * @param[in] event NTP同步事件，本函数不读取时间负载。
@@ -795,14 +828,14 @@ static void alarm_on_ntp_synced(const app_event_t *event, void *ctx)
     (void)event;
     (void)ctx;
 
-    /* 模块尚未完成初始化时忽略提前到达的时间事件。 */
+    /* 前置条件：模块未完成初始化时忽略提前到达的时间事件。 */
     if (!s_alarm_started || !s_alarm_lock)
     {
         return;
     }
 
     xSemaphoreTake(s_alarm_lock, portMAX_DELAY);
-    /* 调度器已启动时仅重算全部任务期限，适配后续校时。 */
+    /* 调度器已启动时只重算全部任务期限，适配后续校时。 */
     if (s_alarm_time_ready)
     {
         cron_job_reschedule_all();
@@ -810,41 +843,10 @@ static void alarm_on_ntp_synced(const app_event_t *event, void *ctx)
         return;
     }
 
-    esp_err_t err = ESP_OK; /* 首次根据 Flash 中的闹钟设置创建任务的结果。 */
-    /* slot遍历并在有效墙钟建立后恢复启用的cron任务。 */
-    for (uint32_t slot = 0; slot < IOT_ALARM_SLOT_COUNT; slot++)
-    {
-        err = alarm_schedule_create_locked(slot, &s_alarm_blob.slots[slot]);
-        /* 任一任务创建失败时停止继续恢复。 */
-        if (err != ESP_OK)
-        {
-            break;
-        }
-    }
-
-    /* 全部任务创建成功后启动全局调度器。 */
-    if (err == ESP_OK)
-    {
-        /* 全局调度器启动成功时发布时间就绪状态。 */
-        if (cron_start() == 0)
-        {
-            s_alarm_time_ready = true;
-            joyinside_log_info(TAG, "Alarm scheduler started after NTP sync");
-        }
-        /* 全局调度器启动失败时转为统一失败清理。 */
-        else
-        {
-            err = ESP_FAIL;
-        }
-    }
-    /* 创建或启动失败时销毁本轮全部任务，等待后续NTP事件重试。 */
+    /* 首次拿到有效墙钟：按 Flash 配置建任务并启动调度器。 */
+    esp_err_t err = alarm_schedule_start_locked(); /* 首次恢复调度的结果。 */
     if (err != ESP_OK)
     {
-        /* slot遍历并清理首次恢复阶段可能创建的任务。 */
-        for (uint32_t slot = 0; slot < IOT_ALARM_SLOT_COUNT; slot++)
-        {
-            alarm_schedule_destroy_locked(slot);
-        }
         joyinside_log_warn(TAG, "Alarm scheduler start failed: %s", esp_err_to_name(err));
     }
     xSemaphoreGive(s_alarm_lock);
