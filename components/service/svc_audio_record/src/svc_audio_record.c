@@ -51,6 +51,7 @@
 #define CTRL_QUEUE_LEN          8
 #define REQUEST_ID_MAX          63
 #define URL_MAX                 511
+#define WS_PAYLOAD_MAX          1024
 
 /* 各阶段等待上限，单位毫秒；停止等待必须覆盖 HTTP 阻塞上限。 */
 #define RECORD_ACK_MS           1200
@@ -227,6 +228,37 @@ static const struct
     { CTRL_EXIT,          ctrl_exit_handle          },
     { CTRL_NETWORK_DOWN,  ctrl_network_down_handle  },
     { CTRL_CLIENT_CLOSED, ctrl_client_closed_handle },
+};
+/* WebSocket 命令表项：命令名与同名的解析函数。 */
+typedef struct
+{
+    const char *name;                                    /* 命令名，原样匹配 */
+    bool (*parse)(const cJSON *params, ctrl_msg_t *msg); /* 解析参数并填控制消息 */
+} ws_command_t;
+
+/* WebSocket 命令解析函数，排列顺序与 k_ws_commands 表项一致。 */
+static bool ws_parse_configure(const cJSON *params, ctrl_msg_t *msg);
+static bool ws_parse_enter(const cJSON *params, ctrl_msg_t *msg);
+static bool ws_parse_record_start(const cJSON *params, ctrl_msg_t *msg);
+static bool ws_parse_record_stop(const cJSON *params, ctrl_msg_t *msg);
+static bool ws_parse_exit(const cJSON *params, ctrl_msg_t *msg);
+static bool ws_parse_play_stop(const cJSON *params, ctrl_msg_t *msg);
+static bool ws_parse_duplex_start(const cJSON *params, ctrl_msg_t *msg);
+static bool ws_parse_stop_duplex(const cJSON *params, ctrl_msg_t *msg);
+static bool ws_parse_play_start(const cJSON *params, ctrl_msg_t *msg);
+
+/* WebSocket 命令表：命令名 → 解析函数，顺序与原 if/else 链一致。 */
+static const ws_command_t k_ws_commands[] =
+{
+    { "configure",       ws_parse_configure    },
+    { "enter_recording", ws_parse_enter        },
+    { "start_recording", ws_parse_record_start },
+    { "stop_recording",  ws_parse_record_stop  },
+    { "exit_recording",  ws_parse_exit         },
+    { "stop_playback",   ws_parse_play_stop    },
+    { "start_duplex",    ws_parse_duplex_start },
+    { "stop_duplex",     ws_parse_stop_duplex  },
+    { "start_playback",  ws_parse_play_start   },
 };
 /* 录音测试模块日志标签。 */
 static const char *TAG = "audio_record";
@@ -1898,245 +1930,375 @@ static bool queue_command(ctrl_msg_t *msg)
     return queued;
 }
 
-/**
- * @brief 处理WebSocket握手和JSON命令，仅负责校验、组包并投递控制消息。
- * @param req HTTP服务器传入的WebSocket请求。
- * @return ESP_OK表示请求已处理；ESP_FAIL表示连接或帧无效；其他错误表示接收或内存分配失败。
- */
-static esp_err_t ws_handler(httpd_req_t *req)
+/* 取命令参数里的一个字段；params 不是对象时返回 NULL。 */
+static cJSON *ws_param(const cJSON *params, const char *name)
 {
-    /* 当前请求对应的客户端套接字。 */
-    int fd = httpd_req_to_sockfd(req);
-    /* 当前请求是WebSocket握手请求时，建立或确认唯一客户端。 */
-    if (req->method == HTTP_GET)
+    return cJSON_IsObject(params) ? cJSON_GetObjectItem(params, name) : NULL;
+}
+
+/* 字段是否为 http:// 开头且不超过 URL_MAX 的字符串。 */
+static bool ws_is_http_url(const cJSON *item)
+{
+    return cJSON_IsString(item)
+        && strncmp(item->valuestring, "http://", 7) == 0
+        && strlen(item->valuestring) <= URL_MAX;
+}
+
+/* 把请求标识按原字符串或整数文本写进控制消息。 */
+static void ws_fill_request_id(const cJSON *id, ctrl_msg_t *msg)
+{
+    /* 请求标识是字符串时按原字符串写入。 */
+    if (cJSON_IsString(id))
     {
-        /* 已有其他客户端连接且其套接字不同于当前客户端时，拒绝新连接。 */
-        if (s_test.client_fd != -1 && s_test.client_fd != fd)
-        {
-            httpd_resp_set_status(req, "503 Service Unavailable");
-            httpd_resp_sendstr(req, "one client only");
-            return ESP_FAIL;
-        }
-        /* 当前没有已登记客户端时，推进连接代际以隔离旧命令。 */
-        if (s_test.client_fd == -1)
-        {
-            s_test.ws_generation++;
-        }
-        s_test.client_fd = fd;
-        send_event("connected", "acoustic test ready");
-        return ESP_OK;
+        snprintf(msg->request_id, sizeof(msg->request_id), "%s", id->valuestring);
+        return;
     }
-    /* 接收当前命令时对应的连接代际。 */
-    uint32_t request_generation = s_test.ws_generation;
-    /* WebSocket帧的接收描述。 */
+    /* 请求标识是数字时按整数文本写入。 */
+    if (cJSON_IsNumber(id))
+    {
+        snprintf(msg->request_id, sizeof(msg->request_id), "%.0f", id->valuedouble);
+    }
+}
+
+/* MRMN 要求第二个物理麦克风，本设备没有该数据源。 */
+static bool ws_configure_uses_mrmn(const cJSON *params)
+{
+    cJSON *channel_type = ws_param(params, "channel_type"); /* 网站配置中的通道排列名称。 */
+
+    return cJSON_IsString(channel_type) && strcmp(channel_type->valuestring, "MRMN") == 0;
+}
+
+/* 采样率、位深、通道数和排列是否都符合网站统一格式。 */
+static bool ws_configure_format_ok(const cJSON *params)
+{
+    cJSON *sample_rate = ws_param(params, "sample_rate");   /* 网站配置中的固定采样率。 */
+    cJSON *bits = ws_param(params, "bits_per_sample");      /* 网站配置中的固定位深。 */
+    cJSON *channels = ws_param(params, "channels");         /* 网站配置中的固定输出通道数。 */
+    cJSON *channel_type = ws_param(params, "channel_type"); /* 网站配置中的通道排列名称。 */
+
+    return cJSON_IsNumber(sample_rate) && sample_rate->valueint == 16000
+        && cJSON_IsNumber(bits) && bits->valueint == 16
+        && cJSON_IsNumber(channels) && channels->valueint == RECORD_OUTPUT_CHANNELS
+        && cJSON_IsString(channel_type) && strcmp(channel_type->valuestring, "MRNN") == 0;
+}
+
+/* 可选音量存在时必须是 0～100 的整数。 */
+static bool ws_configure_volume_ok(const cJSON *params)
+{
+    cJSON *volume = ws_param(params, "volume"); /* 网站配置中的 0～100 播放音量。 */
+
+    /* 网站没给音量时不算错。 */
+    if (!volume)
+    {
+        return true;
+    }
+    return cJSON_IsNumber(volume) && volume->valuedouble == volume->valueint
+        && volume->valueint >= 0 && volume->valueint <= 100;
+}
+
+/* 可选 JOYTOOL 模式存在时必须是 1 或 2。 */
+static bool ws_configure_mode_ok(const cJSON *params)
+{
+    cJSON *joytool_mode = ws_param(params, "joytool_mode"); /* JOYTOOL 扩展的底层双通道来源。 */
+
+    /* 网站没给模式时不算错。 */
+    if (!joytool_mode)
+    {
+        return true;
+    }
+    return cJSON_IsNumber(joytool_mode)
+        && (joytool_mode->valueint == 1 || joytool_mode->valueint == 2);
+}
+
+/* 校验 configure 的四组参数，返回拒绝原因；NULL 表示全部通过。 */
+static const char *ws_configure_reject_reason(const cJSON *params)
+{
+    /* MRMN 需要第二个物理麦克风，本设备没有该数据源。 */
+    if (ws_configure_uses_mrmn(params))
+    {
+        return "second microphone unsupported";
+    }
+    /* 采样率、位深、通道数或排列不符合网站统一格式时拒绝配置。 */
+    if (!ws_configure_format_ok(params))
+    {
+        return "only 16000/16bit/4ch MRNN supported";
+    }
+    /* 网站音量存在但不是 0～100 整数时拒绝配置。 */
+    if (!ws_configure_volume_ok(params))
+    {
+        return "volume must be 0..100";
+    }
+    /* 可选 JOYTOOL 模式存在但不是 1 或 2 时拒绝配置。 */
+    if (!ws_configure_mode_ok(params))
+    {
+        return "joytool_mode must be 1 or 2";
+    }
+    return NULL;
+}
+
+/* 校验网站四通道配置并写入录音模式与音量。 */
+static bool ws_parse_configure(const cJSON *params, ctrl_msg_t *msg)
+{
+    const char *reject = ws_configure_reject_reason(params); /* 配置被拒的原因，NULL 表示通过。 */
+
+    /* 参数不合规时回具体原因，不再投递命令。 */
+    if (reject)
+    {
+        send_response_cmd(msg->request_id, msg->command, false, reject);
+        return false;
+    }
+    cJSON *volume = ws_param(params, "volume");             /* 网站配置中的 0～100 播放音量。 */
+    cJSON *joytool_mode = ws_param(params, "joytool_mode"); /* JOYTOOL 扩展的底层双通道来源。 */
+
+    msg->type = CTRL_CONFIGURE;
+    msg->mode = cJSON_IsNumber(joytool_mode) ? (uint8_t)joytool_mode->valueint : DRV_US673_RECORD_RAW_REF;
+    msg->has_volume = cJSON_IsNumber(volume);
+    msg->volume = msg->has_volume ? (uint8_t)volume->valueint : 0;
+    return true;
+}
+
+/* enter_recording 只投递进入测试态，不带参数。 */
+static bool ws_parse_enter(const cJSON *params, ctrl_msg_t *msg)
+{
+    (void)params;
+
+    msg->type = CTRL_ENTER;
+    return true;
+}
+
+/* start_recording 只投递开始录音，不带参数。 */
+static bool ws_parse_record_start(const cJSON *params, ctrl_msg_t *msg)
+{
+    (void)params;
+
+    msg->type = CTRL_RECORD_START;
+    return true;
+}
+
+/* stop_recording 只投递停止录音，不带参数。 */
+static bool ws_parse_record_stop(const cJSON *params, ctrl_msg_t *msg)
+{
+    (void)params;
+
+    msg->type = CTRL_RECORD_STOP;
+    return true;
+}
+
+/* exit_recording 只结束当前会话，不带参数。 */
+static bool ws_parse_exit(const cJSON *params, ctrl_msg_t *msg)
+{
+    (void)params;
+
+    msg->type = CTRL_EXIT;
+    return true;
+}
+
+/* stop_playback 只投递停止播放，不带参数。 */
+static bool ws_parse_play_stop(const cJSON *params, ctrl_msg_t *msg)
+{
+    (void)params;
+
+    msg->type = CTRL_PLAY_STOP;
+    return true;
+}
+
+/* 读取双工播放地址和 AFE 开关，按开关选择录音来源。 */
+static bool ws_parse_duplex_start(const cJSON *params, ctrl_msg_t *msg)
+{
+    cJSON *play_url = ws_param(params, "play_url");     /* 双工命令中的 WAV 下载地址。 */
+    cJSON *enable_afe = ws_param(params, "enable_afe"); /* 双工命令中的 AEC 输出选择开关。 */
+
+    /* 地址不是 HTTP 字符串或长度超过上限时拒绝双工启动。 */
+    if (!ws_is_http_url(play_url))
+    {
+        send_response_cmd(msg->request_id, msg->command, false, "bad url");
+        return false;
+    }
+    msg->type = CTRL_DUPLEX_START;
+    msg->mono_output = cJSON_IsTrue(enable_afe);
+    msg->mode = msg->mono_output ? DRV_US673_RECORD_RAW_AEC : DRV_US673_RECORD_RAW_REF;
+    snprintf(msg->url, sizeof(msg->url), "%s", play_url->valuestring);
+    /* 网站 1kHz 单音需要循环，阶梯扫频播放一轮后自然完成。 */
+    msg->loop = strstr(play_url->valuestring, "Stepped_sweep") == NULL;
+    return true;
+}
+
+/* stop_duplex 投递统一的播放和录音停止动作，不带参数。 */
+static bool ws_parse_stop_duplex(const cJSON *params, ctrl_msg_t *msg)
+{
+    (void)params;
+
+    msg->type = CTRL_DUPLEX_STOP;
+    return true;
+}
+
+/* 读取播放地址与循环开关。 */
+static bool ws_parse_play_start(const cJSON *params, ctrl_msg_t *msg)
+{
+    cJSON *url = ws_param(params, "url");   /* start_playback 命令中的音频地址。 */
+    cJSON *loop = ws_param(params, "loop"); /* start_playback 命令中的循环播放开关。 */
+
+    /* 地址不是字符串、不使用 HTTP 协议或长度超过上限时回地址错误。 */
+    if (!ws_is_http_url(url))
+    {
+        send_response_cmd(msg->request_id, msg->command, false, "bad url");
+        return false;
+    }
+    msg->type = CTRL_PLAY_START;
+    snprintf(msg->url, sizeof(msg->url), "%s", url->valuestring);
+    msg->loop = cJSON_IsTrue(loop);
+    return true;
+}
+
+/* 按命令名查表调用解析函数；未知命令回不支持。 */
+static bool ws_dispatch_command(const char *name, const cJSON *params, ctrl_msg_t *msg)
+{
+    /* 逐个比对命令名，命中后交给对应解析函数。 */
+    for (size_t i = 0; i < sizeof(k_ws_commands) / sizeof(k_ws_commands[0]); i++)
+    {
+        if (strcmp(name, k_ws_commands[i].name) != 0)
+        {
+            continue;
+        }
+        return k_ws_commands[i].parse(params, msg);
+    }
+    send_response_cmd(msg->request_id, msg->command, false, "unsupported command");
+    return false;
+}
+
+/* 把 WebSocket 文本解析成控制消息；被拒绝时已回过错误，返回 false。 */
+static bool ws_parse_command(const char *payload, ctrl_msg_t *msg)
+{
+    cJSON *root = cJSON_Parse(payload);                                /* JSON 命令的根对象。 */
+    cJSON *id = root ? cJSON_GetObjectItem(root, "request_id") : NULL; /* 请求标识字段。 */
+    cJSON *cmd = root ? cJSON_GetObjectItem(root, "command") : NULL;   /* 命令名称字段。 */
+    cJSON *params = root ? cJSON_GetObjectItem(root, "params") : NULL; /* 命令参数对象。 */
+
+    /* 命令字段不是字符串，或可选请求标识类型非法时回请求错误。 */
+    if (!cJSON_IsString(cmd) || (id && !cJSON_IsString(id) && !cJSON_IsNumber(id)))
+    {
+        cJSON_Delete(root);
+        send_response_cmd("", "", false, "bad request");
+        return false;
+    }
+    ws_fill_request_id(id, msg);
+    snprintf(msg->command, sizeof(msg->command), "%s", cmd->valuestring);
+
+    bool accepted = ws_dispatch_command(cmd->valuestring, params, msg); /* 命令是否被接受。 */
+
+    cJSON_Delete(root);
+    return accepted;
+}
+
+/* 接收一帧文本负载，返回带结尾零字符的 PSRAM 缓冲区。 */
+static esp_err_t ws_recv_text(httpd_req_t *req, char **out_payload)
+{
     httpd_ws_frame_t frame =
     {
         0
-    };
-    /* 帧头接收失败、负载超过上限或帧类型不是文本时，拒绝该帧。 */
+    }; /* WebSocket 帧的接收描述。 */
+
+    /* 帧头接收失败、负载超过上限或帧类型不是文本时拒绝该帧。 */
     if (httpd_ws_recv_frame(req, &frame, 0) != ESP_OK ||
-        frame.len > 1024 ||
+        frame.len > WS_PAYLOAD_MAX ||
         frame.type != HTTPD_WS_TYPE_TEXT)
     {
         return ESP_FAIL;
     }
-    /* 用于接收JSON文本及结尾空字符的PSRAM缓冲区。 */
-    char *payload = heap_caps_malloc(frame.len + 1, MALLOC_CAP_SPIRAM);
+    char *payload = heap_caps_malloc(frame.len + 1, MALLOC_CAP_SPIRAM); /* JSON 文本缓冲区。 */
+
     /* 内存分配失败时返回内存不足。 */
     if (!payload)
     {
         return ESP_ERR_NO_MEM;
     }
     frame.payload = (uint8_t *)payload;
-    /* 帧负载的接收结果。 */
-    esp_err_t err = httpd_ws_recv_frame(req, &frame, frame.len);
+
     /* 帧负载接收失败时释放缓冲区并透传错误。 */
+    esp_err_t err = httpd_ws_recv_frame(req, &frame, frame.len);
+
     if (err != ESP_OK)
     {
         heap_caps_free(payload);
         return err;
     }
     payload[frame.len] = 0;
-    /* JSON命令的根对象。 */
-    cJSON *root = cJSON_Parse(payload);
-    heap_caps_free(payload);
-    /* 请求标识字段。 */
-    cJSON *id = root ? cJSON_GetObjectItem(root, "request_id") : NULL;
-    /* 命令名称字段。 */
-    cJSON *cmd = root ? cJSON_GetObjectItem(root, "command") : NULL;
-    /* 命令参数对象。 */
-    cJSON *params = root ? cJSON_GetObjectItem(root, "params") : NULL;
-    /* 根据JSON命令构造的控制消息。 */
-    ctrl_msg_t msg =
+    *out_payload = payload;
+    return ESP_OK;
+}
+
+/* 处理 WebSocket 握手，登记唯一客户端并推进连接代际。 */
+static esp_err_t ws_accept_client(httpd_req_t *req, int fd)
+{
+    /* 已有其他客户端连接且套接字不同时拒绝新连接。 */
+    if (s_test.client_fd != -1 && s_test.client_fd != fd)
     {
-        0
-    };
-    /* 命令字段不是字符串，或可选请求标识类型非法时返回请求错误。 */
-    if (!cJSON_IsString(cmd) || (id && !cJSON_IsString(id) && !cJSON_IsNumber(id)))
-    {
-        cJSON_Delete(root);
-        send_response_cmd("", "", false, "bad request");
-        return ESP_OK;
+        httpd_resp_set_status(req, "503 Service Unavailable");
+        httpd_resp_sendstr(req, "one client only");
+        return ESP_FAIL;
     }
-    /* 请求标识是字符串时，按原字符串写入控制消息。 */
-    if (cJSON_IsString(id))
+    /* 当前没有已登记客户端时推进连接代际，隔离旧连接的命令。 */
+    if (s_test.client_fd == -1)
     {
-        snprintf(msg.request_id, sizeof(msg.request_id), "%s", id->valuestring);
+        s_test.ws_generation++;
     }
-    /* 请求标识是数字时，按整数文本写入控制消息。 */
-    else if (cJSON_IsNumber(id))
-    {
-        snprintf(msg.request_id, sizeof(msg.request_id), "%.0f", id->valuedouble);
-    }
-    snprintf(msg.command, sizeof(msg.command), "%s", cmd->valuestring);
-    /* 命令为configure时，按网站四通道参数校验并读取JOYTOOL可选模式。 */
-    if (!strcmp(cmd->valuestring, "configure"))
-    {
-        /* 网站配置中的固定采样率。 */
-        cJSON *sample_rate = cJSON_IsObject(params) ? cJSON_GetObjectItem(params, "sample_rate") : NULL;
-        /* 网站配置中的固定位深。 */
-        cJSON *bits = cJSON_IsObject(params) ? cJSON_GetObjectItem(params, "bits_per_sample") : NULL;
-        /* 网站配置中的固定输出通道数。 */
-        cJSON *channels = cJSON_IsObject(params) ? cJSON_GetObjectItem(params, "channels") : NULL;
-        /* 网站配置中的通道排列名称。 */
-        cJSON *channel_type = cJSON_IsObject(params) ? cJSON_GetObjectItem(params, "channel_type") : NULL;
-        /* 网站配置中的0～100播放音量，可省略以保留设备当前值。 */
-        cJSON *volume = cJSON_IsObject(params) ? cJSON_GetObjectItem(params, "volume") : NULL;
-        /* JOYTOOL扩展的底层双通道来源；网站不传时默认原声加AEC参考。 */
-        cJSON *joytool_mode = cJSON_IsObject(params) ? cJSON_GetObjectItem(params, "joytool_mode") : NULL;
-        /* MRMN要求第二个物理麦克风，本设备不存在该数据源。 */
-        if (cJSON_IsString(channel_type) && strcmp(channel_type->valuestring, "MRMN") == 0)
-        {
-            cJSON_Delete(root);
-            send_response_cmd(msg.request_id, msg.command, false, "second microphone unsupported");
-            return ESP_OK;
-        }
-        /* 采样率、位深、通道数或排列不符合网站统一格式时拒绝配置。 */
-        if (!cJSON_IsNumber(sample_rate) || sample_rate->valueint != 16000 ||
-            !cJSON_IsNumber(bits) || bits->valueint != 16 ||
-            !cJSON_IsNumber(channels) || channels->valueint != RECORD_OUTPUT_CHANNELS ||
-            !cJSON_IsString(channel_type) || strcmp(channel_type->valuestring, "MRNN") != 0)
-        {
-            cJSON_Delete(root);
-            send_response_cmd(msg.request_id, msg.command, false, "only 16000/16bit/4ch MRNN supported");
-            return ESP_OK;
-        }
-        /* 网站音量存在但不是0～100整数时拒绝配置。 */
-        if (volume &&
-            (!cJSON_IsNumber(volume) || volume->valuedouble != volume->valueint ||
-             volume->valueint < 0 || volume->valueint > 100))
-        {
-            cJSON_Delete(root);
-            send_response_cmd(msg.request_id, msg.command, false, "volume must be 0..100");
-            return ESP_OK;
-        }
-        /* 可选JOYTOOL模式存在但不是1或2时拒绝配置。 */
-        if (joytool_mode &&
-            (!cJSON_IsNumber(joytool_mode) ||
-             (joytool_mode->valueint != 1 && joytool_mode->valueint != 2)))
-        {
-            cJSON_Delete(root);
-            send_response_cmd(msg.request_id, msg.command, false, "joytool_mode must be 1 or 2");
-            return ESP_OK;
-        }
-        msg.type = CTRL_CONFIGURE;
-        msg.mode = cJSON_IsNumber(joytool_mode) ? (uint8_t)joytool_mode->valueint : DRV_US673_RECORD_RAW_REF;
-        msg.has_volume = cJSON_IsNumber(volume);
-        msg.volume = msg.has_volume ? (uint8_t)volume->valueint : 0;
-    }
-    /* 命令为enter_recording时，投递进入录音控制消息。 */
-    else if (!strcmp(cmd->valuestring, "enter_recording"))
-    {
-        msg.type = CTRL_ENTER;
-    }
-    /* 命令为start_recording时，投递开始录音控制消息。 */
-    else if (!strcmp(cmd->valuestring, "start_recording"))
-    {
-        msg.type = CTRL_RECORD_START;
-    }
-    /* 命令为stop_recording时，投递停止录音控制消息。 */
-    else if (!strcmp(cmd->valuestring, "stop_recording"))
-    {
-        msg.type = CTRL_RECORD_STOP;
-    }
-    /* 命令为exit_recording时，投递退出录音控制消息。 */
-    else if (!strcmp(cmd->valuestring, "exit_recording"))
-    {
-        msg.type = CTRL_EXIT;
-    }
-    /* 命令为stop_playback时，投递停止播放控制消息。 */
-    else if (!strcmp(cmd->valuestring, "stop_playback"))
-    {
-        msg.type = CTRL_PLAY_STOP;
-    }
-    /* 命令为start_duplex时，读取播放地址并按AFE开关选择录音来源。 */
-    else if (!strcmp(cmd->valuestring, "start_duplex"))
-    {
-        /* 双工命令中的WAV下载地址。 */
-        cJSON *play_url = cJSON_IsObject(params) ? cJSON_GetObjectItem(params, "play_url") : NULL;
-        /* 双工命令中的AEC输出选择开关。 */
-        cJSON *enable_afe = cJSON_IsObject(params) ? cJSON_GetObjectItem(params, "enable_afe") : NULL;
-        /* 地址不是HTTP字符串或长度超过上限时拒绝双工启动。 */
-        if (!cJSON_IsString(play_url) ||
-            strncmp(play_url->valuestring, "http://", 7) != 0 ||
-            strlen(play_url->valuestring) > URL_MAX)
-        {
-            cJSON_Delete(root);
-            send_response_cmd(msg.request_id, msg.command, false, "bad url");
-            return ESP_OK;
-        }
-        msg.type = CTRL_DUPLEX_START;
-        msg.mono_output = cJSON_IsTrue(enable_afe);
-        msg.mode = msg.mono_output ? DRV_US673_RECORD_RAW_AEC : DRV_US673_RECORD_RAW_REF;
-        snprintf(msg.url, sizeof(msg.url), "%s", play_url->valuestring);
-        /* 网站1kHz单音需要循环，阶梯扫频播放一轮后自然完成。 */
-        msg.loop = strstr(play_url->valuestring, "Stepped_sweep") == NULL;
-    }
-    /* 命令为stop_duplex时，投递统一的播放和录音停止动作。 */
-    else if (!strcmp(cmd->valuestring, "stop_duplex"))
-    {
-        msg.type = CTRL_DUPLEX_STOP;
-    }
-    /* 命令为start_playback时，校验并写入播放参数。 */
-    else if (!strcmp(cmd->valuestring, "start_playback"))
-    {
-        /* start_playback命令中的音频地址参数。 */
-        cJSON *url = cJSON_IsObject(params) ? cJSON_GetObjectItem(params, "url") : NULL;
-        /* start_playback命令中的循环播放参数。 */
-        cJSON *loop = cJSON_IsObject(params) ? cJSON_GetObjectItem(params, "loop") : NULL;
-        /* 地址不是字符串、不使用HTTP协议或长度超过上限时，返回地址错误。 */
-        if (!cJSON_IsString(url) ||
-            strncmp(url->valuestring, "http://", 7) != 0 ||
-            strlen(url->valuestring) > URL_MAX)
-        {
-            cJSON_Delete(root);
-            send_response_cmd(msg.request_id, msg.command, false, "bad url");
-            return ESP_OK;
-        }
-        msg.type = CTRL_PLAY_START;
-        snprintf(msg.url, sizeof(msg.url), "%s", url->valuestring);
-        msg.loop = cJSON_IsTrue(loop);
-    }
-    else
-    {
-        cJSON_Delete(root);
-        send_response_cmd(msg.request_id, msg.command, false, "unsupported command");
-        return ESP_OK;
-    }
-    cJSON_Delete(root);
+    s_test.client_fd = fd;
+    send_event("connected", "acoustic test ready");
+    return ESP_OK;
+}
+
+/* 登记连接代际后投递控制消息；队列满时向客户端回忙。 */
+static esp_err_t ws_queue_command(int fd, uint32_t request_generation, ctrl_msg_t *msg)
+{
     /* 当前套接字已不再是已登记客户端时，拒绝投递其命令。 */
     if (s_test.client_fd != fd)
     {
         return ESP_FAIL;
     }
-    msg.ws_command = true;
-    msg.ws_generation = request_generation;
+    msg->ws_command = true;
+    msg->ws_generation = request_generation;
+
     /* 控制队列不可用或已满时，向客户端返回忙状态。 */
-    if (!queue_command(&msg))
+    if (!queue_command(msg))
     {
-        send_response_cmd(msg.request_id, msg.command, false, "busy");
+        send_response_cmd(msg->request_id, msg->command, false, "busy");
     }
     return ESP_OK;
+}
+
+/* 处理 WebSocket 握手和 JSON 命令，只负责校验、组包并投递控制消息。 */
+static esp_err_t ws_handler(httpd_req_t *req)
+{
+    int fd = httpd_req_to_sockfd(req); /* 当前请求对应的客户端套接字。 */
+
+    /* 握手请求只登记客户端，不携带命令。 */
+    if (req->method == HTTP_GET)
+    {
+        return ws_accept_client(req, fd);
+    }
+    uint32_t request_generation = s_test.ws_generation; /* 接收当前命令时的连接代际。 */
+    char *payload = NULL;                               /* 帧负载文本，解析完立刻释放。 */
+    esp_err_t err = ws_recv_text(req, &payload);        /* 帧接收结果。 */
+
+    /* 帧不合法、内存不足或接收失败时直接结束。 */
+    if (err != ESP_OK)
+    {
+        return err;
+    }
+    ctrl_msg_t msg =
+    {
+        0
+    }; /* 根据 JSON 命令构造的控制消息。 */
+    bool accepted = ws_parse_command(payload, &msg); /* 命令是否被接受；被拒时已回过错误。 */
+
+    heap_caps_free(payload);
+
+    /* 命令被拒或格式非法时不再投递。 */
+    if (!accepted)
+    {
+        return ESP_OK;
+    }
+    return ws_queue_command(fd, request_generation, &msg);
 }
 
 /**
