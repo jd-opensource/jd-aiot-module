@@ -62,6 +62,11 @@ static const char *TAG = "ai_session";
 #define ET_D_VOICE_CHAT_EXIT "VOICE_CHAT_EXIT_EVENT"
 #define ET_D_CALL_INTENT_END "CALL_INTENT_END_EVENT"
 
+/* AUDIO_BOOK eventType 标签（contentType=AUDIO_BOOK 下的 content.eventType） */
+#define ET_B_PLAY "AUDIO_BOOK_PLAY"
+#define ET_B_STOP "AUDIO_BOOK_STOP"
+#define ET_B_PANG "AUDIO_BOOK_PANG" /* 服务端保活确认，不是 PONG */
+
 typedef struct
 {
     const char *name;        /* 云端类型标签。 */
@@ -621,10 +626,6 @@ static void d_pong_func(cJSON *content)
 }
 
 /* ── AUDIO_BOOK 子事件处理器（contentType=AUDIO_BOOK 下的 content.eventType）── */
-
-#define ET_B_PLAY "AUDIO_BOOK_PLAY"
-#define ET_B_STOP "AUDIO_BOOK_STOP"
-#define ET_B_PANG "AUDIO_BOOK_PANG" /* 服务端保活确认，不是 PONG */
 
 /** @brief 处理有声书播放事件。 @param[in] eventData_obj 播放参数对象。 @return 无返回值。 */
 static void b_play_func(cJSON *eventData_obj)
