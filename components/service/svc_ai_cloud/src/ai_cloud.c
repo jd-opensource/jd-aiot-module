@@ -120,7 +120,7 @@ static bool s_offline_failure_announced;
 /* 入口前向声明：服务描述符引用它，定义在文件末尾。 */
 static esp_err_t ai_cloud_init(void *ctx);
 
-/* AI 云服务的生命周期注册描述符。 */
+/* AI 云服务的注册描述符。 */
 static const app_service_t s_service =
 {
     .name = "ai_cloud",
@@ -158,7 +158,7 @@ static esp_err_t post_cloud_connect(void)
 }
 
 /**
- * @brief 在锁内发布目标暂停状态、按需锁存恢复请求，并返回一致快照。
+ * @brief 在锁内发布目标暂停状态、按需记住恢复请求，并返回一致快照。
  *
  * @param[in] suspended true 表示请求暂停，false 表示请求恢复。
  * @return 锁内截取的快照；no_work 为真表示本次调用无需再操作链路。
@@ -172,7 +172,7 @@ static conn_snapshot_t conn_apply_suspended(bool suspended)
     snap.state_changed = (s_connect.suspended != suspended);
     s_connect.suspended = suspended;
 
-    /* 请求恢复且有在途任务时锁存恢复请求。 */
+    /* 请求恢复且有在途任务时记住恢复请求。 */
     if (!suspended && s_connect.connecting)
     {
         s_connect.resume_pending = true;
@@ -219,7 +219,7 @@ static bool ai_cloud_claim_connect(void)
 }
 
 /**
- * @brief 交还建链权并锁存恢复请求，供任务创建失败时回滚。
+ * @brief 交还建链权并记住恢复请求，供任务创建失败时回滚。
  *
  * @return 无返回值。
  */
@@ -251,7 +251,7 @@ static void ai_cloud_link_finish(void)
     }
     taskEXIT_CRITICAL(&s_connect.mux);
 
-    /* 补投失败时重新锁存恢复请求，等下一次状态变化再恢复。 */
+    /* 补投失败时重新记住恢复请求，等下一次状态变化再恢复。 */
     if (reconnect && post_cloud_connect() != ESP_OK)
     {
         taskENTER_CRITICAL(&s_connect.mux);
@@ -261,9 +261,9 @@ static void ai_cloud_link_finish(void)
 }
 
 /**
- * @brief 按顺序执行建链三步：确认身份 → 检查前置门 → 建立 WebSocket。
+ * @brief 按顺序执行建链三步：确认身份 → 检查是否允许建链 → 建立 WebSocket。
  *
- * @return ESP_OK 表示已发起建链；ESP_ERR_INVALID_STATE 表示被前置门拦截且不需要上报错误；
+ * @return ESP_OK 表示已发起建链；ESP_ERR_INVALID_STATE 表示被暂停状态拦截且不需要上报错误；
  *         其他错误码表示建链失败，调用方需上报云错误事件。
  * @note 连接结果由 ai_ws_client 的事件处理器发布，本函数不发布成功事件。
  */
@@ -276,7 +276,7 @@ static esp_err_t ai_cloud_link_up(void)
         return ESP_FAIL;
     }
 
-    /* 第 2 步：前置门，暂停或 US673 正在 OTA 时禁止建链。 */
+    /* 第 2 步：暂停或 US673 正在 OTA 时禁止建链。 */
     if (s_connect.suspended || drv_us673_is_ota_running())
     {
         return ESP_ERR_INVALID_STATE;
@@ -317,9 +317,9 @@ static esp_err_t ai_cloud_resume_post(void)
 }
 
 /**
- * @brief 暂停云链路：等在途任务退出后，收口对话、有声书与 WebSocket。
+ * @brief 暂停云链路：等在途任务退出后，结束对话、有声书与 WebSocket。
  *
- * @return ESP_OK 表示已收口；ESP_ERR_TIMEOUT 表示在途任务未在等待上限内退出；
+ * @return ESP_OK 表示已结束；ESP_ERR_TIMEOUT 表示在途任务未在等待上限内退出；
  *         其他错误码表示 WebSocket 主动断开失败。
  */
 static esp_err_t ai_cloud_suspend_teardown(void)
@@ -333,7 +333,7 @@ static esp_err_t ai_cloud_suspend_teardown(void)
         vTaskDelay(pdMS_TO_TICKS(10));
     }
 
-    /* 等待上限结束后任务仍未退出，无法安全收口。 */
+    /* 等待上限结束后任务仍未退出，无法安全断开。 */
     if (s_connect.connecting)
     {
         return ESP_ERR_TIMEOUT;
@@ -344,7 +344,7 @@ static esp_err_t ai_cloud_suspend_teardown(void)
     ai_book_stop();
 
     err = ai_ws_client_disconnect();
-    /* 断开报错但客户端仍连接时，链路实际未收口。 */
+    /* 断开报错但客户端仍连接时，链路实际没断开。 */
     if ((err != ESP_OK) && ai_ws_client_is_connected())
     {
         return err;
@@ -400,6 +400,103 @@ static void on_cloud_connect(const app_event_t *evt, void *ctx)
     }
 }
 
+/* 云端未连接且本地关键词模块可用时的唤醒：关掉云会话，按是否已提示过选提示音。 */
+static void ai_cloud_offline_keyword_wake(void)
+{
+    drv_us673_set_chat_active(false);
+    ai_session_clear_ready();
+    ai_dialogue_set_active(false);
+    ai_chat_timer_stop();
+
+    /* 本次离线还没提示过网络失败时播放失败提示，并记住已提示。 */
+    if (!s_offline_failure_announced)
+    {
+        s_offline_failure_announced = true;
+        drv_us673_play_prompt("wifi_connect_failed.mp3");
+        return;
+    }
+
+    /* 已经提示过网络失败时改播常规唤醒提示。 */
+    drv_us673_play_prompt("I_comeon.mp3");
+}
+
+/* 云端未连接且本地关键词模块不可用时的唤醒：只降级播放一次网络异常提示。 */
+static void ai_cloud_offline_fallback_wake(void)
+{
+    /* 本次离线还没提示过网络失败时播放一次失败提示。 */
+    if (!s_offline_failure_announced)
+    {
+        s_offline_failure_announced = true;
+        drv_us673_play_prompt("wifi_connect_failed.mp3");
+    }
+
+    drv_us673_set_chat_active(false);
+}
+
+/* 云端未连接时的唤醒：本地关键词模块可用就走本地识别，否则只做降级提示。 */
+static void ai_cloud_handle_offline_wake(void)
+{
+    /* 本地关键词模块可用时把本次唤醒交给它。 */
+    if (s_offline_keyword_ready)
+    {
+        ai_offline_keyword_on_wake(true);
+        ai_cloud_offline_keyword_wake();
+        return;
+    }
+
+    ai_cloud_offline_fallback_wake();
+}
+
+/* 在线且已有对话时的唤醒：按用户打断处理。 */
+static void ai_cloud_interrupt_wake(void)
+{
+    /* 先丢弃被中断轮次迟到的云音频与字幕，再通知智能体用户打断并播放提示音。 */
+    ai_session_set_interrupt_muted(true);
+    ai_outbound_send_interrupt();
+    drv_us673_play_prompt("I_here2.mp3");
+}
+
+/* 在线且没有对话时的唤醒：在热连接上开启新轮次。 */
+static void ai_cloud_new_round_wake(void)
+{
+    /* 开轮只换 MID 和本地状态，配置更新由建连/重连路径各发一次。 */
+    ai_session_begin_round();
+    ai_outbound_mid_rotate();
+
+    /* 上行未可用（回执丢失或刚重连），或上次配置缺 MCP 凭据时补发一次。 */
+    if (!ai_session_is_chat_ready() || ai_outbound_config_missing_mcp())
+    {
+        ai_outbound_config_send();
+    }
+
+    ai_dialogue_set_active(true);
+    drv_us673_play_prompt("I_comeon.mp3");
+}
+
+/* 云端已连接时的唤醒：开一轮对话，已有对话则按用户打断处理。 */
+static void ai_cloud_handle_online_wake(void)
+{
+    /* 本地关键词模块可用时通知它退出本地模式。 */
+    if (s_offline_keyword_ready)
+    {
+        ai_offline_keyword_on_wake(false);
+    }
+
+    drv_us673_set_chat_active(true);
+
+    /* 已有对话解释为用户打断；没有对话则开启新一轮。 */
+    if (ai_dialogue_is_active())
+    {
+        ai_cloud_interrupt_wake();
+    }
+    else
+    {
+        ai_cloud_new_round_wake();
+    }
+
+    ai_chat_timer_tick();
+}
+
 /**
  * @brief 处理近场唤醒仲裁胜出事件并启动对应对话流程。
  *
@@ -412,12 +509,10 @@ static void on_cloud_connect(const app_event_t *evt, void *ctx)
  */
 static void on_near_wake_win(const app_event_t *evt, void *ctx)
 {
-    /* 先处理 OTA 期间的唤醒。 */
     (void)evt;
     (void)ctx;
 
-    /* suspended 为真表示声学测试已暂停链路；OTA 运行表示升级期间禁止处理唤醒。 */
-    /* 云链路已暂停，或 US673 正在 OTA 时禁止继续当前云业务。 */
+    /* 暂停中或 US673 升级中：只回应唤醒，不启动对话。 */
     if (s_connect.suspended || drv_us673_is_ota_running())
     {
         drv_us673_wake_acknowledge();
@@ -433,76 +528,14 @@ static void on_near_wake_win(const app_event_t *evt, void *ctx)
     drv_us673_reset_owner();
     drv_us673_uplink_block_clear();
 
-    bool offline = !ai_ws_client_is_connected(); /* 当前 WebSocket 是否离线。 */
-    /* 离线关键词模块可用时，将本次唤醒交给本地识别模块。 */
-    /* 离线关键词模块可用时将本次唤醒交给本地识别。 */
-    if (s_offline_keyword_ready)
+    /* 云端未连接时走离线提示，不启动对话。 */
+    if (!ai_ws_client_is_connected())
     {
-        ai_offline_keyword_on_wake(offline);
-        /* WebSocket 未连接时关闭云会话并进入离线提示流程。 */
-        /* WebSocket 未连接时执行离线唤醒处理。 */
-        if (offline)
-        {
-            drv_us673_set_chat_active(false);
-            ai_session_clear_ready();
-            ai_dialogue_set_active(false);
-            ai_chat_timer_stop();
-            /* 本次离线尚未提示失败时播放网络异常提示。 */
-            /* 本次离线尚未提示网络失败时播放一次失败提示。 */
-            if (!s_offline_failure_announced)
-            {
-                s_offline_failure_announced = true;
-                drv_us673_play_prompt("wifi_connect_failed.mp3");
-            }
-            /* 已提示过网络异常时改播常规唤醒提示。 */
-            /* 本次离线已提示过网络失败时播放常规唤醒提示。 */
-            else
-            {
-                drv_us673_play_prompt("I_comeon.mp3");
-            }
-            return;
-        }
-    }
-    /* WebSocket 离线且本地关键词模块不可用时执行降级提示。 */
-    /* WebSocket 未连接时执行离线唤醒处理。 */
-    if (offline)
-    {
-        /* 本次离线尚未提示失败时播放一次网络异常提示。 */
-        /* 本次离线尚未提示网络失败时播放一次失败提示。 */
-        if (!s_offline_failure_announced)
-        {
-            s_offline_failure_announced = true;
-            drv_us673_play_prompt("wifi_connect_failed.mp3");
-        }
-        drv_us673_set_chat_active(false);
+        ai_cloud_handle_offline_wake();
         return;
     }
 
-    drv_us673_set_chat_active(true);
-    /* 已有活动会话时将唤醒解释为用户打断。 */
-    /* 当前已有活动会话时按会话内事件处理。 */
-    if (ai_dialogue_is_active())
-    {
-        /* 会话中唤醒：先丢弃被中断轮次迟到的云音频与字幕，再通知智能体用户打断并播放提示音。 */
-        ai_session_set_interrupt_muted(true);
-        ai_outbound_send_interrupt();
-        drv_us673_play_prompt("I_here2.mp3");
-    }
-    /* 当前没有活动会话时在热连接上开启新轮次。 */
-    else
-    {
-        /* 开轮只换 MID 和本地状态，配置更新由建连/重连路径各发一次。 */
-        ai_session_begin_round();
-        ai_outbound_mid_rotate();
-        /* 就绪门未打开（回执丢失或刚重连），或上次配置缺 MCP 凭据时补发一次。 */
-        if (!ai_session_is_chat_ready() || ai_outbound_config_missing_mcp())
-        {
-            ai_outbound_config_send();
-        }
-        ai_dialogue_set_active(true);
-        drv_us673_play_prompt("I_comeon.mp3");
-    }
-    ai_chat_timer_tick();
+    ai_cloud_handle_online_wake();
 }
 
 /**
@@ -544,7 +577,7 @@ static void on_reply_finished(const app_event_t *evt, void *ctx)
     (void)evt;
     (void)ctx;
 
-    /* suspended 为真表示会话已收口；OTA 运行表示升级期间忽略迟到的播放事件。 */
+    /* suspended 为真表示会话已结束；OTA 运行表示升级期间忽略迟到的播放事件。 */
     /* 云链路已暂停，或 US673 正在 OTA 时禁止继续当前云业务。 */
     if (s_connect.suspended || drv_us673_is_ota_running())
     {
@@ -619,7 +652,7 @@ static void on_mcu_ota_end(const app_event_t *evt, void *ctx)
 }
 
 /**
- * @brief 处理会话静默超时并收口当前对话。
+ * @brief 处理会话静默超时并结束当前对话。
  *
  * @return 无返回值。
  *
@@ -627,7 +660,7 @@ static void on_mcu_ota_end(const app_event_t *evt, void *ctx)
  */
 static void on_chat_timeout(void)
 {
-    /* suspended 为真表示会话已收口；OTA 运行表示升级期间忽略旧超时。 */
+    /* suspended 为真表示会话已结束；OTA 运行表示升级期间忽略旧超时。 */
     /* 云链路已暂停，或 US673 正在 OTA 时禁止继续当前云业务。 */
     if (s_connect.suspended || drv_us673_is_ota_running())
     {
@@ -701,7 +734,7 @@ esp_err_t ai_cloud_write_silence_seconds_to_flash(uint16_t seconds)
  */
 esp_err_t ai_cloud_set_suspended(bool suspended)
 {
-    /* 锁内发布目标状态、按需锁存恢复请求，并截取一致快照。 */
+    /* 锁内发布目标状态、按需记住恢复请求，并截取一致快照。 */
     conn_snapshot_t snap = conn_apply_suspended(suspended);
 
     /* 同值调用且没有待补投请求、也无需等待在途任务时，本次调用无实际工作。 */
@@ -713,7 +746,7 @@ esp_err_t ai_cloud_set_suspended(bool suspended)
     /* suspend 必须先抑制自动重连，再等待在途连接任务退出；否则断开后会被立即拉起。 */
     ai_reconnect_suppress(suspended);
 
-    /* 目标为暂停时收口当前链路与对话业务。 */
+    /* 目标为暂停时结束当前链路与对话业务。 */
     if (suspended)
     {
         return ai_cloud_suspend_teardown();
@@ -725,6 +758,35 @@ esp_err_t ai_cloud_set_suspended(bool suspended)
         return ai_cloud_resume_post();
     }
 
+    return ESP_OK;
+}
+
+/* 请求建链并在限定时间内等待连接成功。 */
+static esp_err_t await_cloud_connect(void)
+{
+    /* 云连接事件投递结果。 */
+    esp_err_t err = post_cloud_connect();
+
+    /* 连接事件未能投递时直接返回错误。 */
+    if (err != ESP_OK)
+    {
+        return err;
+    }
+
+    int waited_ms = 0; /* 已等待云连接的毫秒数。 */
+
+    /* 尚未连接且未达到等待上限时继续轮询，不占用事件循环任务。 */
+    while (!ai_ws_client_is_connected() && waited_ms < AI_SPEAK_CONNECT_TIMEOUT_MS)
+    {
+        vTaskDelay(pdMS_TO_TICKS(AI_SPEAK_CONNECT_POLL_MS));
+        waited_ms += AI_SPEAK_CONNECT_POLL_MS;
+    }
+
+    /* 达到上限后仍未连接时返回超时，禁止使用无效会话发送。 */
+    if (!ai_ws_client_is_connected())
+    {
+        return ESP_ERR_TIMEOUT;
+    }
     return ESP_OK;
 }
 
@@ -750,24 +812,12 @@ esp_err_t ai_cloud_speak_text(const char *text)
     /* WebSocket未连接时请求建链，并在闹钟工作任务内有限等待。 */
     if (!ai_ws_client_is_connected())
     {
-        esp_err_t connect_err = post_cloud_connect(); /* 云连接事件投递结果。 */
-        /* 连接事件未能投递时直接返回错误。 */
-        if (connect_err != ESP_OK)
-        {
-            return connect_err;
-        }
+        esp_err_t err = await_cloud_connect();
 
-        int waited_ms = 0; /* 已等待云连接的毫秒数。 */
-        /* 尚未连接且未达到等待上限时继续轮询，不占用事件循环任务。 */
-        while (!ai_ws_client_is_connected() && waited_ms < AI_SPEAK_CONNECT_TIMEOUT_MS)
+        /* 建链失败或超时时不再上报播报请求。 */
+        if (err != ESP_OK)
         {
-            vTaskDelay(pdMS_TO_TICKS(AI_SPEAK_CONNECT_POLL_MS));
-            waited_ms += AI_SPEAK_CONNECT_POLL_MS;
-        }
-        /* 达到上限后仍未连接时返回超时，禁止使用无效会话发送。 */
-        if (!ai_ws_client_is_connected())
-        {
-            return ESP_ERR_TIMEOUT;
+            return err;
         }
     }
 
@@ -775,6 +825,56 @@ esp_err_t ai_cloud_speak_text(const char *text)
     ai_session_begin_round();
     ai_outbound_mid_rotate();
     return ai_outbound_text_to_speech(text);
+}
+
+/* 初始化会话、上行与对话计时器，任一失败都中止启动。 */
+static esp_err_t ai_cloud_init_core_children(void)
+{
+    /* 当前子模块初始化的返回码。 */
+    esp_err_t err = ai_session_init();
+
+    /* 会话模块初始化失败时中止，后续步骤依赖会话状态。 */
+    if (err != ESP_OK)
+    {
+        joyinside_log_err(TAG, "ai_session_init failed: %s", esp_err_to_name(err));
+        return err;
+    }
+
+    err = ai_uplink_init();
+
+    /* 上行任务创建失败时中止，否则编码帧无法上云。 */
+    if (err != ESP_OK)
+    {
+        joyinside_log_err(TAG, "ai_uplink_init failed: %s", esp_err_to_name(err));
+        return err;
+    }
+
+    err = ai_chat_timer_init(on_chat_timeout);
+
+    /* 对话计时器初始化失败时中止，静默超时依赖该计时器。 */
+    if (err != ESP_OK)
+    {
+        joyinside_log_err(TAG, "ai_chat_timer_init failed: %s", esp_err_to_name(err));
+    }
+    return err;
+}
+
+/* 初始化离线命令词，失败只降级为旧离线唤醒路径，不中止服务。 */
+static void ai_cloud_init_offline_keyword(void)
+{
+    esp_err_t err = ai_offline_keyword_init();
+
+    /* 离线命令词初始化失败时记录并保留旧离线唤醒路径。 */
+    if (err != ESP_OK)
+    {
+        joyinside_log_err(TAG,
+                          "ai_offline_keyword_init failed, using legacy offline wake: %s",
+                          esp_err_to_name(err));
+        return;
+    }
+
+    /* 离线命令词可用时置位，供唤醒路径判断是否走新模块。 */
+    s_offline_keyword_ready = true;
 }
 
 /**
@@ -785,53 +885,26 @@ esp_err_t ai_cloud_speak_text(const char *text)
  */
 static esp_err_t ai_cloud_init_children(void)
 {
-    esp_err_t err;  /* 当前子模块初始化的返回码 */
+    /* 第 1 步：会话、上行与对话计时器。 */
+    esp_err_t err = ai_cloud_init_core_children();
 
-    err = ai_session_init();
-    /* 会话模块初始化失败时中止，后续步骤依赖会话状态。 */
+    /* 任一步失败都中止启动。 */
     if (err != ESP_OK)
     {
-        joyinside_log_err(TAG, "ai_session_init failed: %s", esp_err_to_name(err));
         return err;
     }
 
-    err = ai_uplink_init();
-    /* 上行任务创建失败时中止，否则编码帧无法上云。 */
-    if (err != ESP_OK)
-    {
-        joyinside_log_err(TAG, "ai_uplink_init failed: %s", esp_err_to_name(err));
-        return err;
-    }
+    /* 第 2 步：离线命令词，失败只降级。 */
+    ai_cloud_init_offline_keyword();
 
-    err = ai_chat_timer_init(on_chat_timeout);
-    /* 对话计时器初始化失败时中止，静默超时依赖该计时器。 */
-    if (err != ESP_OK)
-    {
-        joyinside_log_err(TAG, "ai_chat_timer_init failed: %s", esp_err_to_name(err));
-        return err;
-    }
-
-    err = ai_offline_keyword_init();
-    /* 离线命令词初始化失败时只记录并降级，保留旧离线唤醒路径。 */
-    if (err != ESP_OK)
-    {
-        joyinside_log_err(TAG, "ai_offline_keyword_init failed, using legacy offline wake: %s", esp_err_to_name(err));
-    }
-    /* 离线命令词可用时置位，供唤醒路径判断是否走新模块。 */
-    else
-    {
-        s_offline_keyword_ready = true;
-    }
-
+    /* 第 3 步：重连模块，失败时断线后无法自动恢复。 */
     err = ai_reconnect_init();
-    /* 重连模块初始化失败时中止，断线后无法自动恢复。 */
+
     if (err != ESP_OK)
     {
         joyinside_log_err(TAG, "ai_reconnect_init failed: %s", esp_err_to_name(err));
-        return err;
     }
-
-    return ESP_OK;
+    return err;
 }
 
 /**
@@ -851,7 +924,10 @@ static esp_err_t ai_cloud_subscribe_subs(void *ctx)
         /* 任一主题注册失败时返回，已注册的主题不回滚。 */
         if (err != ESP_OK)
         {
-            joyinside_log_err(TAG, "subscribe evt %d failed: %s", (int)k_ai_cloud_subs[i].id, esp_err_to_name(err));
+            joyinside_log_err(TAG,
+                              "subscribe evt %d failed: %s",
+                              (int)k_ai_cloud_subs[i].id,
+                              esp_err_to_name(err));
             return err;
         }
     }
@@ -886,7 +962,7 @@ static void connect_task(void *arg)
 
     esp_err_t err = ai_cloud_link_up(); /* 三步建链的结果 */
 
-    /* 前置门拦截不算错误，其余失败都要让上层知道云链路不可用。 */
+    /* 被暂停状态拦截不算错误，其余失败都要让上层知道云链路不可用。 */
     if ((err != ESP_OK) && (err != ESP_ERR_INVALID_STATE))
     {
         app_event_post(APP_EVT_AI_CLOUD_ERROR);
@@ -940,7 +1016,7 @@ static esp_err_t ai_cloud_init(void *ctx)
 }
 
 /**
- * @brief 获取 AI 云服务生命周期描述符。
+ * @brief 获取 AI 云服务的注册描述符。
  *
  * @return 指向静态服务描述符的非空指针。
  */
