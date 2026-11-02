@@ -5,7 +5,7 @@
  * 插播后的续播信息，以及需要同步等待的关键控制结果。公共播放环仍由 play 模块拥有，
  * 本模块只能通过 us673_play_book_* 窄接口访问，避免形成第二个播放器状态源。
  *
- * 外部线程只负责投递书流数据和控制请求；所有会改变播放环及书流生命周期的动作最终
+ * 外部线程只负责投递书流数据和控制请求；所有会改变播放环和书流状态的调用最终
  * 都在 play_engine 上下文执行。force_end/recover 使用序号和信号量等待对应控制完成，
  * 防止把迟到的旧结果误认为当前请求成功。
  */
@@ -81,7 +81,7 @@ static struct
     bool prebuffering;              /* 正在预缓冲 */
     int prebuffer_target;           /* 预缓冲目标字节数 */
     int64_t prebuf_since;           /* 预缓冲开始时间 */
-    bool followup_mic;              /* 播完后要重新打开麦克风 */
+    bool followup_mic;              /* 播完后重新开启麦克风的标记 */
     uint8_t book_lead_buf[BOOK_LEAD_SCAN_MAX]; /* 流首扫描缓存 */
     int book_lead_len;              /* 流首缓存里的字节数 */
     uint8_t *resume_buf;            /* 提示音结束后重新对齐用的暂存区 */
@@ -479,11 +479,9 @@ static void book_align_prompt_resume(void)
     book_resume_prepend_silence(frame_start, frame_len);
 }
 
-/* 初始化有声书私有状态、恢复对齐暂存区和同步控制原语。 */
 /**
- * 功能：初始化有声书私有资源。
- * 参数：无。
- * 返回值：成功为 ESP_OK，资源不足为 ESP_ERR_NO_MEM。
+ * @brief 初始化有声书私有资源。
+ * @return 成功为 ESP_OK，资源不足为 ESP_ERR_NO_MEM。
  */
 esp_err_t us673_book_init(void)
 {
@@ -500,11 +498,9 @@ esp_err_t us673_book_init(void)
     return ESP_OK;
 }
 
-/* 释放同步原语与 PSRAM 暂存区；允许在部分初始化失败后调用。 */
 /**
- * 功能：释放有声书私有资源。
- * 参数：无。
- * 返回值：无返回值。
+ * @brief 释放有声书私有资源。
+ * @return 无返回值。
  */
 void us673_book_deinit(void)
 {
@@ -528,15 +524,9 @@ void us673_book_deinit(void)
     }
 }
 
-/* 同步执行必须获知结果的书流控制。
- * ctrl_mutex 保证同一时刻只有一个等待者；递增序号用于过滤迟到确认。消息仍由
- * play_engine 串行执行，调用线程最多等待 1 秒，不直接修改播放器状态。 */
-/**
- * 功能：投递书流控制并同步等待结果。
- * 参数：ctrl：控制命令。
- * 参数：arg：控制参数。
- * 返回值：成功为 true，否则为 false。
- */
+/* 投递书流控制并同步等待结果，最多等 1 秒。
+ * ctrl_mutex 保证同一时刻只有一个等待者，请求序号用来滤掉迟到的确认；
+ * 控制本身仍由 play_engine 串行执行，这里不直接改播放器状态。 */
 static bool book_ctrl_wait(uint16_t ctrl, uint32_t arg)
 {
     /* 业务条件：US673 未运行、互斥量不存在或完成信号量不存在时，不能同步控制。 */
@@ -558,12 +548,11 @@ static bool book_ctrl_wait(uint16_t ctrl, uint32_t arg)
     return ok;
 }
 
-/* 由 play_engine 回填同步控制结果，并唤醒等待相同序号的调用者。 */
 /**
- * 功能：回填同步控制结果并唤醒等待者。
- * 参数：seq：完成请求序号。
- * 参数：status：执行结果。
- * 返回值：无返回值。
+ * @brief 回填同步控制结果并唤醒等待者。
+ * @param seq 完成请求序号。
+ * @param status 执行结果。
+ * @return 无返回值。
  */
 void us673_book_ctrl_complete(uint32_t seq, bool status)
 {
@@ -577,12 +566,11 @@ void us673_book_ctrl_complete(uint32_t seq, bool status)
     xSemaphoreGive(s_book.ctrl_done);
 }
 
-/* 校验书流分片长度和 OTA 互斥条件，并按序投递给 play_engine。 */
 /**
- * 功能：校验并投递书流数据。
- * 参数：data：待投递数据。
- * 参数：len：数据字节数。
- * 返回值：投递成功为 true，否则为 false。
+ * @brief 校验并投递书流数据。
+ * @param data 待投递数据。
+ * @param len 数据字节数。
+ * @return 投递成功为 true，否则为 false。
  */
 bool drv_us673_play_feed_book(const uint8_t *data, int len)
 {
@@ -595,22 +583,18 @@ bool drv_us673_play_feed_book(const uint8_t *data, int len)
     return us673_play_book_post_feed(data, (uint16_t)len);
 }
 
-/* 同步要求 play_engine 强制结束当前书流；返回控制动作是否确认成功。 */
 /**
- * 功能：同步强制结束当前书流。
- * 参数：无。
- * 返回值：确认成功为 true，否则为 false。
+ * @brief 同步强制结束当前书流。
+ * @return 确认成功为 true，否则为 false。
  */
 bool drv_us673_book_force_end(void)
 {
     return book_ctrl_wait(PC_FORCE_END, 0);
 }
 
-/* 在书流仍持有播放器时同步请求恢复，并绑定当前 owner 代际防止误恢复。 */
 /**
- * 功能：同步恢复仍持有播放器的书流。
- * 参数：无。
- * 返回值：恢复成功为 true，否则为 false。
+ * @brief 同步恢复仍持有播放器的书流。
+ * @return 恢复成功为 true，否则为 false。
  */
 bool drv_us673_book_recover(void)
 {
@@ -623,22 +607,20 @@ bool drv_us673_book_recover(void)
     return book_ctrl_wait(PC_RECOVER, play_owner_generation());
 }
 
-/* 异步切换后续播放数据是否属于有声书，由 play_engine 顺序生效。 */
 /**
- * 功能：设置后续播放数据的书流属性。
- * 参数：is_book：是否切换为书流。
- * 返回值：投递成功为 true，否则为 false。
+ * @brief 设置后续播放数据的书流属性。
+ * @param is_book 是否切换为书流。
+ * @return 投递成功为 true，否则为 false。
  */
 bool drv_us673_set_book(bool is_book)
 {
     return us673_play_book_post_ctrl(PC_SET_BOOK, is_book ? 1U : 0U);
 }
 
-/* 设置书流起播及欠载恢复的预缓冲阈值，并限制在播放环高水位以内。 */
 /**
- * 功能：设置书流预缓冲阈值。
- * 参数：bytes：期望预缓冲字节数。
- * 返回值：无返回值。
+ * @brief 设置书流预缓冲阈值。
+ * @param bytes 期望预缓冲字节数。
+ * @return 无返回值。
  */
 void drv_us673_set_book_prebuffer_bytes(int bytes)
 {
@@ -655,113 +637,93 @@ void drv_us673_set_book_prebuffer_bytes(int bytes)
     us673_play_book_post_ctrl(PC_SET_PREBUF, (uint32_t)bytes);
 }
 
-/* 标记本轮书后回复完成时需要恢复麦克风。 */
 /**
- * 功能：标记书后回复完成时恢复麦克风。
- * 参数：无。
- * 返回值：无返回值。
+ * @brief 标记播完后要重新开启麦克风。
+ * @return 无返回值。
  */
 void drv_us673_arm_book_followup(void)
 {
     us673_play_book_post_ctrl(PC_ARM_FOLLOWUP, 0);
 }
 
-/* 清除书后回复完成开麦标记，防止旧轮次影响后续播放。 */
 /**
- * 功能：清除书后回复开麦标记。
- * 参数：无。
- * 返回值：无返回值。
+ * @brief 清除播完后重新开启麦克风的标记。
+ * @return 无返回值。
  */
 void drv_us673_clear_book_followup(void)
 {
     us673_play_book_post_ctrl(PC_CLEAR_FOLLOWUP, 0);
 }
 
-/* 返回当前 play_engine 轮次是否被标记为有声书流。 */
 /**
- * 功能：查询当前轮次是否为书流。
- * 参数：无。
- * 返回值：是书流为 true，否则为 false。
+ * @brief 查询当前轮次是否为书流。
+ * @return 是书流为 true，否则为 false。
  */
 bool drv_us673_is_book(void)
 {
     return s_book.is_book;
 }
 
-/* 同时检查书流标记和播放器通道所有权，判断书流能否执行恢复或强制结束。 */
 /**
- * 功能：查询书流是否持有播放器。
- * 参数：无。
- * 返回值：持有时为 true，否则为 false。
+ * @brief 查询书流是否持有播放器。
+ * @return 持有时为 true，否则为 false。
  */
 bool drv_us673_book_owns_player(void)
 {
     return s_book.is_book && us673_play_book_channel_owned();
 }
 
-/* 通知 play_engine 当前章节数据已全部提交，随后由播放环继续排空。 */
 /**
- * 功能：通知章节数据已全部提交。
- * 参数：无。
- * 返回值：投递成功为 true，否则为 false。
+ * @brief 通知章节数据已全部提交。
+ * @return 投递成功为 true，否则为 false。
  */
 bool drv_us673_book_all_sent(void)
 {
     return us673_play_book_post_ctrl(PC_BOOK_ALL_SENT, 0);
 }
 
-/* 返回最近一次书流排空是否因等待超时而结束。 */
 /**
- * 功能：查询最近书流排空是否超时。
- * 参数：无。
- * 返回值：超时为 true，否则为 false。
+ * @brief 查询最近书流排空是否超时。
+ * @return 超时为 true，否则为 false。
  */
 bool drv_us673_book_drain_timed_out(void)
 {
     return s_book.drain_timed_out;
 }
 
-/* 在 play_engine 中写入书流首部分片，并返回本次真正进入播放环的字节数。 */
 /**
- * 功能：处理并写入书流首部分片。
- * 参数：data：书流首部分片。
- * 参数：len：分片字节数。
- * 返回值：实际写入播放环的字节数。
+ * @brief 处理并写入书流首部分片。
+ * @param data 书流首部分片。
+ * @param len 分片字节数。
+ * @return 实际写入播放环的字节数。
  */
 int us673_book_write_lead(const uint8_t *data, int len)
 {
     return book_lead_feed(data, len);
 }
 
-/* 返回流首是否仍在等待可靠 MP3 双帧边界。 */
 /**
- * 功能：查询流首是否仍等待双帧边界。
- * 参数：无。
- * 返回值：等待中为 true，否则为 false。
+ * @brief 查询流首是否仍等待双帧边界。
+ * @return 等待中为 true，否则为 false。
  */
 bool us673_book_lead_pending(void)
 {
     return s_book.book_lead_pending;
 }
 
-/* 返回章节上游是否已明确送完全部数据。 */
 /**
- * 功能：查询章节数据是否全部提交。
- * 参数：无。
- * 返回值：已提交完为 true，否则为 false。
+ * @brief 查询章节数据是否全部提交。
+ * @return 已提交完为 true，否则为 false。
  */
 bool us673_book_eof(void)
 {
     return s_book.book_eof;
 }
 
-/* 在预缓冲阶段决定是否继续拦住 GET 供数。
- * 首次检查时启动最长等待计时器；达到目标字节、章节已 EOF，或等待超时且已有可播数据
- * 时解除拦截。超时降级允许小缓冲起播，避免短章节或慢网络永久等待。 */
 /**
- * 功能：判断预缓冲是否继续拦截供数。
- * 参数：ring_used：播放环已有字节数。
- * 返回值：继续等待为 true，可供数为 false。
+ * @brief 判断预缓冲是否继续拦截供数。
+ * @param ring_used 播放环已有字节数。
+ * @return 继续等待为 true，可供数为 false。
  */
 bool us673_book_prebuffer_hold(int ring_used)
 {
@@ -799,15 +761,13 @@ bool us673_book_prebuffer_hold(int ring_used)
     return false;
 }
 
-/* 播放环在章节未结束时耗尽：锁存一次欠载并重新进入预缓冲，等待数据恢复到阈值。 */
 /**
- * 功能：处理章节未结束时播放环耗尽。
- * 参数：无。
- * 返回值：无返回值。
+ * @brief 处理章节未结束时播放环耗尽。
+ * @return 无返回值。
  */
 void us673_book_on_empty(void)
 {
-    /* 业务条件：当前不是书流、章节已 EOF 或欠载已锁存时，不重复处理耗尽。 */
+    /* 业务条件：当前不是书流、章节已 EOF 或已记下欠载时，不重复处理耗尽。 */
     if (!s_book.is_book || s_book.book_eof || s_book.underrun)
     {
         return;
@@ -822,11 +782,9 @@ void us673_book_on_empty(void)
                        target / 1024);
 }
 
-/* 第一块恢复数据成功送出后清除欠载标记。 */
 /**
- * 功能：清除恢复送数后的欠载状态。
- * 参数：无。
- * 返回值：无返回值。
+ * @brief 清除恢复送数后的欠载状态。
+ * @return 无返回值。
  */
 void us673_book_on_data_sent(void)
 {
@@ -838,33 +796,28 @@ void us673_book_on_data_sent(void)
     }
 }
 
-/* 上游重新打开章节流时撤销旧 EOF，允许继续接收数据。 */
 /**
- * 功能：处理章节流重新打开。
- * 参数：无。
- * 返回值：无返回值。
+ * @brief 处理章节流重新打开。
+ * @return 无返回值。
  */
 void us673_book_on_stream_reopened(void)
 {
     s_book.book_eof = false;
 }
 
-/* 新书流正式起播时清除上一轮欠载状态。 */
 /**
- * 功能：处理新书流正式起播。
- * 参数：无。
- * 返回值：无返回值。
+ * @brief 处理新书流正式起播。
+ * @return 无返回值。
  */
 void us673_book_on_stream_started(void)
 {
     s_book.underrun = false;
 }
 
-/* 在 play_engine 中应用书流模式切换，并重置该轮流首、预缓冲和续播状态。 */
 /**
- * 功能：应用书流模式并重置轮次状态。
- * 参数：is_book：是否进入书流模式。
- * 返回值：无返回值。
+ * @brief 应用书流模式并重置轮次状态。
+ * @param is_book 是否进入书流模式。
+ * @return 无返回值。
  */
 void us673_book_ctrl_set(bool is_book)
 {
@@ -877,7 +830,7 @@ void us673_book_ctrl_set(bool is_book)
     s_book.book_skip = 0;
     s_book.book_lead_len = 0;
     us673_prompt_clear_continuation();
-    /* 业务条件：切换为书流模式时，清除新轮次的超时和开麦状态。 */
+    /* 业务条件：切换为书流模式时，清除新轮次的超时和麦克风标记。 */
     if (is_book)
     {
         s_book.drain_timed_out = false;
@@ -891,11 +844,9 @@ void us673_book_ctrl_set(bool is_book)
     }
 }
 
-/* 在 play_engine 中标记章节 EOF，立即尝试服务残留 GET 并释放上行占用。 */
 /**
- * 功能：标记章节 EOF 并释放上行占用。
- * 参数：无。
- * 返回值：无返回值。
+ * @brief 标记章节 EOF 并释放上行占用。
+ * @return 无返回值。
  */
 void us673_book_ctrl_all_sent(void)
 {
@@ -904,11 +855,10 @@ void us673_book_ctrl_all_sent(void)
     us673_play_book_release_uplink();
 }
 
-/* 在书流有效期间应用新的预缓冲字节阈值。 */
 /**
- * 功能：应用新的预缓冲阈值。
- * 参数：bytes：预缓冲字节数。
- * 返回值：无返回值。
+ * @brief 应用新的预缓冲阈值。
+ * @param bytes 预缓冲字节数。
+ * @return 无返回值。
  */
 void us673_book_ctrl_set_prebuffer(uint32_t bytes)
 {
@@ -919,11 +869,9 @@ void us673_book_ctrl_set_prebuffer(uint32_t bytes)
     }
 }
 
-/* 在 play_engine 中强制结束仍占用播放器的书流，并清空本轮缓冲控制状态。 */
 /**
- * 功能：强制结束书流并清理状态。
- * 参数：无。
- * 返回值：成功或无需结束为 true，失败为 false。
+ * @brief 强制结束书流并清理状态。
+ * @return 成功或无需结束为 true，失败为 false。
  */
 bool us673_book_ctrl_force_end(void)
 {
@@ -945,11 +893,10 @@ bool us673_book_ctrl_force_end(void)
     return true;
 }
 
-/* 仅在 owner 代际仍匹配时恢复书流核心，并重新建立预缓冲和流首对齐状态。 */
 /**
- * 功能：按所有者代际恢复书流。
- * 参数：owner_gen：播放器所有者代际。
- * 返回值：恢复成功为 true，否则为 false。
+ * @brief 按所有者代际恢复书流。
+ * @param owner_gen 播放器所有者代际。
+ * @return 恢复成功为 true，否则为 false。
  */
 bool us673_book_ctrl_recover(uint32_t owner_gen)
 {
@@ -974,33 +921,27 @@ bool us673_book_ctrl_recover(uint32_t owner_gen)
     return true;
 }
 
-/* 在 play_engine 中置位书后回复完成开麦标记。 */
 /**
- * 功能：置位书后回复开麦标记。
- * 参数：无。
- * 返回值：无返回值。
+ * @brief 置位播完后重新开启麦克风的标记。
+ * @return 无返回值。
  */
 void us673_book_ctrl_arm_followup(void)
 {
     s_book.followup_mic = true;
 }
 
-/* 清除尚未消费的书后免唤醒续聊标记。 */
 /**
- * 功能：清除书后免唤醒续聊标记。
- * 参数：无。
- * 返回值：无返回值。
+ * @brief 清除书后免唤醒续聊标记。
+ * @return 无返回值。
  */
 void us673_book_ctrl_clear_followup(void)
 {
     s_book.followup_mic = false;
 }
 
-/* 播放器所有权复位时释放书流模式、预缓冲和后续开麦状态。 */
 /**
- * 功能：播放器所有权复位时清理书流状态。
- * 参数：无。
- * 返回值：无返回值。
+ * @brief 播放器所有权复位时清理书流状态。
+ * @return 无返回值。
  */
 void us673_book_on_owner_reset(void)
 {
@@ -1011,33 +952,27 @@ void us673_book_on_owner_reset(void)
     s_book.followup_mic = false;
 }
 
-/* 当前播放轮次结束时清除章节 EOF 锁存。 */
 /**
- * 功能：播放结束时清除章节 EOF。
- * 参数：无。
- * 返回值：无返回值。
+ * @brief 播放结束时清除章节 EOF。
+ * @return 无返回值。
  */
 void us673_book_on_play_end(void)
 {
     s_book.book_eof = false;
 }
 
-/* 新上行轮次开始时清除上一章节的 EOF 状态。 */
 /**
- * 功能：上行开始时清除旧章节 EOF。
- * 参数：无。
- * 返回值：无返回值。
+ * @brief 上行开始时清除旧章节 EOF。
+ * @return 无返回值。
  */
 void us673_book_on_uplink_begin(void)
 {
     s_book.book_eof = false;
 }
 
-/* 上行阻塞解除时清除章节 EOF 和书后开麦标记。 */
 /**
- * 功能：上行解除时清除 EOF 和开麦标记。
- * 参数：无。
- * 返回值：无返回值。
+ * @brief 上行解除时清除 EOF 和播完后重新开启麦克风的标记。
+ * @return 无返回值。
  */
 void us673_book_on_uplink_clear(void)
 {
@@ -1045,16 +980,15 @@ void us673_book_on_uplink_clear(void)
     s_book.followup_mic = false;
 }
 
-/* TTS 播放确认到达时收尾书流状态，并返回是否需要免唤醒开麦。 */
 /**
- * 功能：TTS 结束时收尾书流状态。
- * 参数：cloud_done：云端回复是否完成。
- * 返回值：需要免唤醒开麦为 true，否则为 false。
+ * @brief TTS 结束时结束书流状态。
+ * @param cloud_done 云端回复是否完成。
+ * @return 需要免唤醒续聊为 true，否则为 false。
  */
 bool us673_book_on_tts_end(bool cloud_done)
 {
     s_book.book_eof = false;
-    /* 业务条件：云端完成、开麦已武装且当前已退出书流时，请求免唤醒开麦。 */
+    /* 业务条件：云端完成、麦克风标记已设置且当前已退出书流时，请求免唤醒续聊。 */
     if (cloud_done && s_book.followup_mic && !s_book.is_book)
     {
         s_book.followup_mic = false;
@@ -1063,11 +997,9 @@ bool us673_book_on_tts_end(bool cloud_done)
     return false;
 }
 
-/* 播放排空超时时锁存书流故障，并清除章节 EOF 状态。 */
 /**
- * 功能：排空超时时锁存故障并清除 EOF。
- * 参数：无。
- * 返回值：无返回值。
+ * @brief 排空超时时记下故障并清除 EOF。
+ * @return 无返回值。
  */
 void us673_book_on_drain_timeout(void)
 {
@@ -1075,11 +1007,9 @@ void us673_book_on_drain_timeout(void)
     s_book.book_eof = false;
 }
 
-/* OTA 接管播放器前清空全部书流生命周期和流首解析状态。 */
 /**
- * 功能：OTA 接管前清空书流状态。
- * 参数：无。
- * 返回值：无返回值。
+ * @brief OTA 接手前清空书流状态。
+ * @return 无返回值。
  */
 void us673_book_on_ota_begin(void)
 {
@@ -1094,11 +1024,10 @@ void us673_book_on_ota_begin(void)
     s_book.book_lead_len = 0;
 }
 
-/* 提示音抢占前判断书流是否可恢复，并重新武装预缓冲。 */
 /**
- * 功能：提示音抢占前准备书流恢复。
- * 参数：took_book：是否抢占书流通道。
- * 返回值：需要恢复为 true，否则为 false。
+ * @brief 提示音抢占前准备书流恢复。
+ * @param took_book 是否抢占书流通道。
+ * @return 需要恢复为 true，否则为 false。
  */
 bool us673_book_prompt_prepare(bool took_book)
 {
@@ -1114,11 +1043,10 @@ bool us673_book_prompt_prepare(bool took_book)
     return resume_book;
 }
 
-/* 提示音结束后对齐剩余书流数据，并恢复播放器核心状态。 */
 /**
- * 功能：提示音结束后恢复书流。
- * 参数：resume_book：是否需要恢复书流。
- * 返回值：恢复成功为 true，否则为 false。
+ * @brief 提示音结束后恢复书流。
+ * @param resume_book 是否需要恢复书流。
+ * @return 恢复成功为 true，否则为 false。
  */
 bool us673_book_prompt_restore(bool resume_book)
 {
@@ -1136,11 +1064,9 @@ bool us673_book_prompt_restore(bool resume_book)
     return true;
 }
 
-/* 提示音排空后重置书流预缓冲计时起点。 */
 /**
- * 功能：提示音排空后重置预缓冲计时。
- * 参数：无。
- * 返回值：无返回值。
+ * @brief 提示音排空后重置预缓冲计时。
+ * @return 无返回值。
  */
 void us673_book_prompt_drained(void)
 {
