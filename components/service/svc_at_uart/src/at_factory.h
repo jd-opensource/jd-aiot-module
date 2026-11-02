@@ -1,6 +1,6 @@
 /*
  * at_factory.h — 产测 AT 命令（0x0Fxx）。
- * 此类命令会接管 Wi-Fi 并控制 US673 音频，因此与 at_commands.c 分离。
+ * 此类命令会占用 Wi-Fi 并控制 US673 音频，因此与 at_commands.c 分离。
  */
 
 #pragma once

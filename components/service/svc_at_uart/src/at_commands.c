@@ -88,7 +88,7 @@ typedef struct
     int32_t rms_p3;   /* RMS 参数 3 */
 } voice_param_t;
 
-/* 0x8002 解析出的身份字段；三个字符串由调用方提供的临时缓冲区承载。 */
+/* 0x8002 解析出的身份字段；三个字符串由调用方提供的临时缓冲区保存。 */
 typedef struct
 {
     uint32_t pid;         /* 设备 PID */

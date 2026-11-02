@@ -19,7 +19,7 @@ extern "C"
 #endif
 
 /**
- * @brief 获取用于注册的近场唤醒服务生命周期描述符。
+ * @brief 获取用于注册的近场唤醒服务描述符。
  * @return 近场唤醒服务描述符指针。
  */
 const app_service_t *svc_near_wake_service(void);

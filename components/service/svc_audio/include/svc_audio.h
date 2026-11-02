@@ -123,7 +123,7 @@ esp_err_t svc_audio_set_volume_curve(const svc_audio_volume_curve_t *curve);
 esp_err_t svc_audio_set_kws_sensitivity(int8_t wakeup_offset_01, int8_t cmd_offset_01);
 
 /**
- * @brief 获取用于注册的音频服务生命周期描述符。
+ * @brief 获取用于注册的音频服务描述符。
  *
  * @return 指向静态描述符的非空指针。
  */

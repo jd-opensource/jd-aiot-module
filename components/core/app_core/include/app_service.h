@@ -1,8 +1,8 @@
 /*
- * app_service.h — 提供统一 init/start/stop/deinit 生命周期的服务注册表；
+ * app_service.h — 提供统一 init/start/stop/deinit 服务注册表；
  * 注册顺序即初始化和启动顺序。
  *
- * 生命周期状态：init/start 已由 app_runtime_run 完整接入。stop/deinit
+ * 状态：init/start 已由 app_runtime_run 完整接入。stop/deinit
  * 仅为低功耗预留接口——stop_all 当前无调用方，reset/sleep 会在
  * app_system 中直接调用 esp_restart()/esp_deep_sleep_start()，
  * 因此不能依赖断电前执行这些阶段。
@@ -19,7 +19,7 @@ extern "C"
 #endif
 
 /**
- * @brief 服务生命周期描述符；为 NULL 的阶段会被跳过
+ * @brief 服务描述符；为 NULL 的阶段会被跳过
  */
 typedef struct app_service
 {

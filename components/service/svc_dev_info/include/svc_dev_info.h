@@ -111,9 +111,9 @@ dev_info_status_t dev_info_check(void);
 esp_err_t dev_info_ensure_defaults(void);
 
 /**
- * @brief 获取设备资料服务的生命周期注册描述符。
+ * @brief 获取设备资料服务的注册描述符。
  *
- * @return 设备资料服务生命周期描述符。
+ * @return 设备资料服务描述符。
  */
 const app_service_t *svc_dev_info_service(void);
 

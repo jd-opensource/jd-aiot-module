@@ -17,9 +17,9 @@ extern "C"
 #endif
 
 /**
- * @brief 获取用于注册的 BLE 配网服务生命周期描述符。
+ * @brief 获取用于注册的 BLE 配网服务描述符。
  *
- * @return BLE 配网服务生命周期描述符。
+ * @return BLE 配网服务描述符。
  */
 const app_service_t *svc_ble_service(void);
 

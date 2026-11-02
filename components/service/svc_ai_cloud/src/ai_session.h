@@ -19,7 +19,7 @@ extern "C"
     /**
      * @brief 分配会话帧累积缓冲区
      *
-     * @note 使用 PSRAM 中的 WS_FRAME_MAX 缓冲区；可重复调用，并重置就绪门。
+     * @note 使用 PSRAM 中的 WS_FRAME_MAX 缓冲区；可重复调用，并重置上行可用标志。
      *
      * @return ESP_OK 或 ESP_ERR_NO_MEM
      */
@@ -36,7 +36,7 @@ extern "C"
     void ai_session_on_ws_data(const esp_websocket_event_data_t *data);
 
     /**
-     * @brief 查询当前连接是否可承载上行音频
+     * @brief 查询当前连接是否可否发送上行音频
      *
      * @note 连接级状态：WS 任务收到 SERVER_VOICE_CHAT_UPDATED 后置位，
      *       重连握手或离线唤醒时清除，AI_SEND 任务无锁读取。
@@ -46,7 +46,7 @@ extern "C"
     bool ai_session_is_chat_ready(void);
 
     /**
-     * @brief 清除上行就绪门，用于链路断开或新连接握手
+     * @brief 清除上行可用标志，用于链路断开或新连接握手
      *
      * @note 在下次 SERVER_VOICE_CHAT_UPDATED 前关闭上行门。
      */
@@ -55,7 +55,7 @@ extern "C"
     /**
      * @brief 开始新的对话轮次，重新打开下行门
      *
-     * @note 唤醒开轮和独立播报前调用；上行就绪门是连接级状态，此函数不清除它。
+     * @note 唤醒开轮和独立播报前调用；上行可用标志是连接级状态，此函数不清除它。
      */
     void ai_session_begin_round(void);
 

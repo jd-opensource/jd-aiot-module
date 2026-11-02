@@ -14,7 +14,7 @@ extern "C"
 #endif
 
 /**
- * @brief 获取资源监控服务描述符，生命周期遵循 app_service.h。
+ * @brief 获取资源监控服务描述符，描述符定义见 app_service.h。
  *
  * @return 资源监控服务描述符。
  */

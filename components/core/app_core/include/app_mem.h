@@ -89,7 +89,7 @@ char *app_mem_strdup_psram(const char *s);
 void app_mem_free(void *ptr);
 
 /**
- * @brief 登记长生命周期常驻缓冲区以供审计，仅记录元数据
+ * @brief 登记长期常驻缓冲区以供审计，仅记录元数据
  *
  * @param[in] name 常驻内存名称，字符串不被复制
  * @param[in] ptr 常驻内存块地址

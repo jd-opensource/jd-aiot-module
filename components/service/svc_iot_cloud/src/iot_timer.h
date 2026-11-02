@@ -47,7 +47,7 @@ void iot_timer_prop_read_fill(uint32_t piid, xiot_prop_result_t *out);
  * @brief 将云端 COMBINATION 属性写入定时器槽位。
  * @note 解析组合值、更新槽位，并将请求中的组合值原样回报；缺失或非法字段可能与保存状态不同。
  * @param[in]  piid   要写入的定时器 piid
- * @param[in]  val    请求中的组合值，函数不接管所有权
+ * @param[in]  val    请求中的组合值，函数不取得所有权
  * @param[out] result 类型不匹配时标记为失败的结果
  */
 void iot_timer_prop_write(uint32_t piid, const xiot_prop_val_t *val, xiot_prop_result_t *result);

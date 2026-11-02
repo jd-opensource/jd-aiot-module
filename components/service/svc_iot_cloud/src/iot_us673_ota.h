@@ -20,9 +20,9 @@ extern "C"
 void iot_us673_ota_init(void);
 
 /**
- * @brief 接管 OTA 通道并创建 US673 固件传输任务。
+ * @brief 占用 OTA 通道并创建 US673 固件传输任务。
  * @param[in] mcu_size 待传输 US673 固件的字节数。
- * @return 成功返回 ESP_OK；状态冲突、资源不足或通道接管失败时返回对应错误。
+ * @return 成功返回 ESP_OK；状态冲突、资源不足或通道占用失败时返回对应错误。
  */
 esp_err_t iot_us673_ota_start(uint32_t mcu_size);
 

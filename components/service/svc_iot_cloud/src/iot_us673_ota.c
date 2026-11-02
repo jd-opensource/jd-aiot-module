@@ -228,7 +228,7 @@ static void us673_ota_drain_responses(void)
 /* 按小端序把固件大小作为升级请求的第一帧发出去。 */
 static void us673_ota_send_size(void)
 {
-    /* payload 是按小端序承载固件大小的握手载荷。 */
+    /* payload 是按小端序表示固件大小的握手载荷。 */
     uint8_t payload[CIAS_OTA_SEQ_LEN];
 
     payload[0] = s_ota.mcu_size & 0xFF;

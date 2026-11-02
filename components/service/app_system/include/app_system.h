@@ -27,7 +27,7 @@ typedef enum
 } app_sys_state_t;
 
 /**
- * @brief 获取系统服务生命周期描述符。
+ * @brief 获取系统服务描述符。
  *
  * @return 用于 app_service_register() 注册的静态描述符。
  */

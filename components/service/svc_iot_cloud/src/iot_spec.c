@@ -1035,7 +1035,7 @@ static void iot_prop_change_scalar(int siid, int piid, uint8_t fmt, uint32_t val
  */
 static void spec_ack(uint16_t rsp_cmd, uint8_t result)
 {
-    /* 单字节应答载荷，承载调用方给出的结果码。 */
+    /* 单字节应答载荷，保存调用方给出的结果码。 */
     uint8_t payload = result;
     drv_at_uart_raw_send(rsp_cmd, &payload, 1);
 }

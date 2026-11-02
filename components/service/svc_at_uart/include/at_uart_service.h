@@ -15,8 +15,8 @@ extern "C"
 #endif
 
 /**
- * @brief 获取用于注册的服务生命周期描述符。
- * @return AT UART 服务的静态生命周期描述符。
+ * @brief 获取用于注册的服务描述符。
+ * @return AT UART 服务的静态服务描述符。
  */
 const app_service_t *svc_at_uart_service(void);
 
