@@ -39,6 +39,11 @@ static const char *TAG = "pw_udp";
 #define DEV_DEL_TIME_OUT_SHORT_MS (2000)
 
 #define UDP_RX_BUF_SIZE (32)
+/* UDP 接收任务的栈大小（字节）、优先级和绑定的核。 */
+#define UDP_TASK_STACK_BYTES (4 * 1024)
+#define UDP_TASK_PRIO        1
+#define UDP_TASK_CORE        1
+
 
 /* UDP 近场唤醒服务运行参数。 */
 static struct
@@ -123,7 +128,8 @@ static int udp_sender_init(void)
         return -1;
     }
 
-    joyinside_log_info(TAG, "UDP multicast sender initialized, target: %s:%d\n", MULTICAST_GROUP_IP, MULTICAST_PORT);
+    joyinside_log_info(TAG, "UDP multicast sender initialized, target: %s:%d\n",
+                       MULTICAST_GROUP_IP, MULTICAST_PORT);
     return fd;
 }
 
@@ -180,37 +186,50 @@ static void udp_sender_deinit(int fd)
  * @brief 创建、绑定并加入 UDP 组播接收端。
  * @return 成功时返回套接字描述符，失败时返回 -1。
  */
-static int udp_receiver_init(void)
+/* 建 UDP 接收套接字并绑到组播端口；失败返回 -1。 */
+static int udp_receiver_bind(void)
 {
-    /* 新建的 UDP 套接字描述符。 */
-    int fd = socket(AF_INET, SOCK_DGRAM, 0);
-    /* 套接字创建或输入描述符无效时返回失败。 */
+    int fd = socket(AF_INET, SOCK_DGRAM, 0); /* 新建的 UDP 套接字描述符 */
+
+    /* 前置条件：套接字建不出来时，返回失败。 */
     if (fd < 0)
     {
         joyinside_log_err(TAG, "socket create failed\n");
         return -1;
     }
 
-    /* 接收套接字绑定的本地地址。 */
-    struct sockaddr_in local_addr;
+    struct sockaddr_in local_addr; /* 接收套接字绑定的本地地址 */
+
     memset(&local_addr, 0, sizeof(local_addr));
     local_addr.sin_family = AF_INET;
     local_addr.sin_port = htons(MULTICAST_PORT);
     local_addr.sin_addr.s_addr = htonl(INADDR_ANY);
 
-    /* 接收地址绑定失败时关闭套接字并返回。 */
+    /* 前置条件：绑定失败时关掉套接字。 */
     if (bind(fd, (struct sockaddr *)&local_addr, sizeof(local_addr)) < 0)
     {
         joyinside_log_err(TAG, "bind failed\n");
         close(fd);
         return -1;
     }
+    return fd;
+}
 
-    /* 组播成员关系配置。 */
-    struct ip_mreq mreq;
+static int udp_receiver_init(void)
+{
+    int fd = udp_receiver_bind(); /* 已经绑定好的接收套接字 */
+
+    /* 前置条件：套接字没建起来时，返回失败。 */
+    if (fd < 0)
+    {
+        return -1;
+    }
+
+    struct ip_mreq mreq; /* 组播成员关系配置 */
+
     mreq.imr_multiaddr.s_addr = inet_addr(MULTICAST_GROUP_IP);
     mreq.imr_interface.s_addr = htonl(INADDR_ANY);
-    /* 加入组播组失败时关闭套接字并返回。 */
+    /* 前置条件：加不进组播组时关掉套接字。 */
     if (setsockopt(fd, IPPROTO_IP, IP_ADD_MEMBERSHIP, &mreq, sizeof(mreq)) < 0)
     {
         joyinside_log_err(TAG, "setsockopt IP_ADD_MEMBERSHIP failed\n");
@@ -218,7 +237,8 @@ static int udp_receiver_init(void)
         return -1;
     }
 
-    joyinside_log_info(TAG, "UDP multicast receiver initialized, joined group: %s:%d\n", MULTICAST_GROUP_IP, MULTICAST_PORT);
+    joyinside_log_info(TAG, "UDP multicast receiver initialized, joined group: %s:%d\n",
+                       MULTICAST_GROUP_IP, MULTICAST_PORT);
     return fd;
 }
 
@@ -516,9 +536,66 @@ static void udp_task(void *arg)
  * @brief 初始化 UDP 通道、定时器、设备表和接收任务。
  * @return 成功时返回 0，失败时返回 -1。
  */
+/* 建发送/接收套接字和两个定时器；任一步失败返回 -1。 */
+static int udp_create_resources(void)
+{
+    s_prox_udp_params.send_fd = udp_sender_init();
+    /* 前置条件：发送套接字建不出来时，后面的不用建了。 */
+    if (s_prox_udp_params.send_fd < 0)
+    {
+        joyinside_log_err(TAG, "udp send init failed\n");
+        return -1;
+    }
+
+    s_prox_udp_params.recv_fd = udp_receiver_init();
+    /* 前置条件：接收套接字建不出来时，后面的不用建了。 */
+    if (s_prox_udp_params.recv_fd < 0)
+    {
+        joyinside_log_err(TAG, "udp recv init failed\n");
+        return -1;
+    }
+
+    s_prox_udp_params.det_timer = joyinside_timer_create("wake_det", 0, wakeup_det_timer_cb, NULL);
+    /* 前置条件：检测定时器建不出来时，后面的不用建了。 */
+    if (!s_prox_udp_params.det_timer)
+    {
+        joyinside_log_err(TAG, "Create prox wakeup det timer failed.\n");
+        return -1;
+    }
+
+    s_prox_udp_params.del_timer = joyinside_timer_create("del_dev", 0, del_timer_cb, NULL);
+    /* 前置条件：清理定时器建不出来时，后面的不用建了。 */
+    if (!s_prox_udp_params.del_timer)
+    {
+        joyinside_log_err(TAG, "Create prox wakeup dev del timer failed.\n");
+        return -1;
+    }
+    return 0;
+}
+
+/* 建设备表和 UDP 接收任务；任一步失败返回 -1。 */
+static int udp_start_receiver(void)
+{
+    /* 前置条件：设备表初始化失败时，不建接收任务。 */
+    if (prox_wakeup_udp_dev_init() != 0)
+    {
+        joyinside_log_err(TAG, "udp dev init failed.\n");
+        return -1;
+    }
+
+    /* 前置条件：接收任务建不出来时，报失败交给调用方清理。 */
+    if (xTaskCreatePinnedToCoreWithCaps(udp_task, "udp", UDP_TASK_STACK_BYTES, NULL, UDP_TASK_PRIO,
+                                        NULL, UDP_TASK_CORE, MALLOC_CAP_SPIRAM) != pdPASS)
+    {
+        joyinside_log_err(TAG, "create udp task failed.\n");
+        return -1;
+    }
+    return 0;
+}
+
 int prox_wakeup_udp_init(void)
 {
-    /* 服务已初始化时直接返回成功，避免重复初始化。 */
+    /* 前置条件：已经初始化过时，重复调用直接成功。 */
     if (s_prox_udp_params.wakeup_udp_inited)
     {
         joyinside_log_info(TAG, "prox wakeup udp already inited\n");
@@ -530,61 +607,23 @@ int prox_wakeup_udp_init(void)
     s_prox_udp_params.send_fd = -1;
     s_prox_udp_params.recv_fd = -1;
 
-    s_prox_udp_params.send_fd = udp_sender_init();
-    /* 发送套接字初始化失败时进入统一清理。 */
-    if (s_prox_udp_params.send_fd < 0)
+    /* 第 1 步：建套接字和两个定时器。 */
+    if (udp_create_resources() != 0)
     {
-        joyinside_log_err(TAG, "udp send init failed\n");
-        goto err;
+        prox_wakeup_udp_deinit();
+        return -1;
     }
 
-    s_prox_udp_params.recv_fd = udp_receiver_init();
-    /* 接收套接字初始化失败时进入统一清理。 */
-    if (s_prox_udp_params.recv_fd < 0)
+    /* 第 2 步：建设备表和接收任务。 */
+    if (udp_start_receiver() != 0)
     {
-        joyinside_log_err(TAG, "udp recv init failed\n");
-        goto err;
-    }
-
-    s_prox_udp_params.det_timer = joyinside_timer_create("wake_det", 0, wakeup_det_timer_cb, NULL);
-    /* 检测定时器创建失败时进入统一清理。 */
-    if (!s_prox_udp_params.det_timer)
-    {
-        joyinside_log_err(TAG, "Create prox wakeup det timer failed.\n");
-        goto err;
-    }
-
-    s_prox_udp_params.del_timer = joyinside_timer_create("del_dev", 0, del_timer_cb, NULL);
-    /* 清理定时器创建失败时进入统一清理。 */
-    if (!s_prox_udp_params.del_timer)
-    {
-        joyinside_log_err(TAG, "Create prox wakeup dev del timer failed.\n");
-        goto err;
-    }
-
-    /* 邻近设备表初始化失败时进入统一清理。 */
-    if (prox_wakeup_udp_dev_init() != 0)
-    {
-        joyinside_log_err(TAG, "udp dev init failed.\n");
-        goto err;
-    }
-
-    /* UDP 接收任务创建失败时进入统一清理。 */
-    if (xTaskCreatePinnedToCoreWithCaps(udp_task, "udp", 4 * 1024, NULL, 1, NULL, 1, MALLOC_CAP_SPIRAM) != pdPASS)
-    {
-        joyinside_log_err(TAG, "create udp task failed.\n");
-        goto err;
+        prox_wakeup_udp_deinit();
+        return -1;
     }
 
     s_prox_udp_params.wakeup_udp_inited = true;
-
     joyinside_log_info(TAG, "prox wakeup udp init completed!\n");
-
     return 0;
-
-err:
-    prox_wakeup_udp_deinit();
-    return -1;
 }
 
 /**
@@ -720,7 +759,12 @@ int prox_wakeup_udp_start_det_window(det_result_cb_t cb)
     }
 
     /* 根据是否已有邻近设备确定本轮检测窗口时长。 */
-    uint64_t to_ms = (prox_wakeup_udp_dev_get_cnt() > 0) ? (PROX_WAKEUP_DET_WINDOW_MS - DET_TIME_SUB_MS) : PROX_WAKEUP_DET_WINDOW_MS;
+    /* 已有邻近设备时窗口要短一点，避免重复参与仲裁。 */
+    uint64_t to_ms = PROX_WAKEUP_DET_WINDOW_MS; /* 本轮检测窗口，单位毫秒 */
+    if (prox_wakeup_udp_dev_get_cnt() > 0)
+    {
+        to_ms = PROX_WAKEUP_DET_WINDOW_MS - DET_TIME_SUB_MS;
+    }
     joyinside_log_debug(TAG, "det window:%u ms\n", (unsigned)to_ms);
 
     s_prox_udp_params.cb = cb;
