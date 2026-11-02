@@ -1550,13 +1550,13 @@ static void book_run_begin(book_run_t *run, const book_req_t *req)
     run->dl.content_len = req->start_content_len > 0 ? req->start_content_len : -1;
     run->dl.duration_s = req->duration_s;
     run->dl.last_play_pct = -1;
-    run->dl_start_ms = book_now_ms();
 
     /* 已知章节总长度时按时长设置预缓冲。 */
     if (run->dl.content_len > 0)
     {
         drv_us673_set_book_prebuffer_bytes(book_prebuffer_bytes(run->dl.content_len, req->duration_s));
     }
+    run->dl_start_ms = book_now_ms();
 }
 
 /* 等待本轮前导 TTS 播完；没等到也照样播正文。 */
@@ -1593,18 +1593,26 @@ static bool book_begin_stream(void)
     return aborted;
 }
 
-/* 正文开播前被中止：非唤醒中止时上报未完成。 */
+/* 退出有声书模式并把状态复位到空闲。 */
+static void book_end_cycle(const book_req_t *req)
+{
+    drv_us673_set_book(false); /* 退出有声书模式，不再将普通 TTS 间隙视为欠载 */
+    book_set_state(BOOK_IDLE); /* 锁内复位状态，保活回调随后停止 */
+    joyinside_log_info(TAG, "cycle end: back to IDLE (id=%s cid=%s)", req->id, req->cid);
+}
+
+/* 正文开播前被中止：非唤醒中止时上报未完成，然后走统一收尾。 */
 static void book_finish_aborted(const book_req_t *req)
 {
     s_book.start_ms = book_now_ms();
 
     /* 唤醒中止等云端按用户意图下发播控，这里不上报。 */
-    if (s_book.stop_by_wake)
+    if (!s_book.stop_by_wake)
     {
-        return;
+        book_send_stop(
+            req->id, req->cid, req->duration_s, (int)s_book.content_len, book_played_bytes_snapshot(), false);
     }
-    book_send_stop(
-        req->id, req->cid, req->duration_s, (int)s_book.content_len, book_played_bytes_snapshot(), false);
+    book_end_cycle(req);
 }
 
 /* 停播中止：非唤醒中止时结束播放器并上报未完成。 */
@@ -1914,8 +1922,9 @@ static bool book_drain_and_report(book_run_t *run, const book_req_t *req, int st
         return false;
     }
 
-    bool drain_timed_out = drv_us673_book_drain_timed_out();        /* 排空是否触发看门狗超时。 */
-    bool drained = !drv_us673_is_playing() && !drain_timed_out;     /* 播放器是否已正常排空。 */
+    long played = book_played_bytes_snapshot(); /* 排空结束时的已播放字节位置。 */
+    bool drain_timed_out = drv_us673_book_drain_timed_out();    /* 排空是否触发看门狗超时。 */
+    bool drained = !drv_us673_is_playing() && !drain_timed_out; /* 播放器是否已正常排空。 */
     /* 未正常排空或收到停播请求时强制释放播放器。 */
     if (!drained || s_book.stop_req)
     {
@@ -1924,12 +1933,7 @@ static bool book_drain_and_report(book_run_t *run, const book_req_t *req, int st
                            drain_timed_out ? " (watchdog timeout)" : "");
         book_force_end_owned();
     }
-    book_send_stop(req->id,
-                   req->cid,
-                   req->duration_s,
-                   stop_len,
-                   book_played_bytes_snapshot(),
-                   drained && !s_book.stop_req);
+    book_send_stop(req->id, req->cid, req->duration_s, stop_len, played, drained && !s_book.stop_req);
     return false;
 }
 
@@ -1961,14 +1965,6 @@ static bool book_finish_chapter(book_run_t *run, const book_req_t *req)
         return false;
     }
     return book_drain_and_report(run, req, stop_len);
-}
-
-/* 退出有声书模式并把状态复位到空闲。 */
-static void book_end_cycle(const book_req_t *req)
-{
-    drv_us673_set_book(false); /* 退出有声书模式，不再将普通 TTS 间隙视为欠载 */
-    book_set_state(BOOK_IDLE); /* 锁内复位状态，保活回调随后停止 */
-    joyinside_log_info(TAG, "cycle end: back to IDLE (id=%s cid=%s)", req->id, req->cid);
 }
 
 /* 反复下载本章正文，直到结束；排空期间芯片重启时从头重下一遍。 */
@@ -2011,7 +2007,7 @@ static void book_run_chapter(const book_req_t *req)
 
     book_wait_lead_tts(req);
 
-    /* 前置条件：播正文前已被停播或唤醒打断。 */
+    /* 前置条件：播正文前已被停播或唤醒打断，走统一收尾后结束本轮。 */
     if (book_begin_stream())
     {
         book_finish_aborted(req);
