@@ -180,8 +180,9 @@ void app_mem_dump(const char *tag)
                        (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM));
 
     /* 逐项输出所有已登记常驻内存。 */
-    for (size_t i = 0; i < s_resident_count; i++) /* 当前登记项索引。 */
+    for (size_t i = 0; i < s_resident_count; i++)
     {
-        joyinside_log_info(TAG, "  resident '%s': %u bytes", s_residents[i].name, (unsigned)s_residents[i].size);
+        joyinside_log_info(TAG, "  resident '%s': %u bytes", s_residents[i].name,
+                           (unsigned)s_residents[i].size);
     }
 }
