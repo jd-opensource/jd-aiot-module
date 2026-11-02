@@ -1788,6 +1788,139 @@ static void module_read_fill(spec_result_t *p, const xiot_prop_info_t *info)
     p->index++;
 }
 
+/* 申请结果上下文：上下文、属性标识和属性结果连续存放。 */
+static spec_result_t *prop_result_alloc(const char *id, int prop_cnt)
+{
+    /* 变量：三段连续内存的总字节数。 */
+    size_t size = sizeof(spec_result_t) + prop_cnt * sizeof(xiot_prop_info_t) + prop_cnt * sizeof(xiot_prop_result_t);
+    /* 变量：连续容纳上下文、属性标识和属性结果的内存。 */
+    spec_result_t *p = app_mem_alloc_psram(size);
+    /* 前置条件：分配失败。 */
+    if (!p)
+    {
+        return NULL;
+    }
+    memset(p, 0, size);
+    p->id = app_mem_strdup(id);
+    p->index = 0;
+    p->prop_cnt = prop_cnt;
+    p->infos = (xiot_prop_info_t *)((uint8_t *)p + sizeof(spec_result_t));
+    p->prop_result = (xiot_prop_result_t *)((uint8_t *)p + sizeof(spec_result_t) + prop_cnt * sizeof(xiot_prop_info_t));
+    p->result_type = SPEC_RESULT_PROP;
+    return p;
+}
+
+/* 申请发给 MCU 的载荷缓冲区并清零。 */
+static uint8_t *prop_payload_alloc(void)
+{
+    /* 变量：发送给 MCU 的属性载荷缓冲区。 */
+    uint8_t *payload = app_mem_alloc_psram(SPEC_PAYLOAD_MAX);
+    /* 前置条件：分配失败。 */
+    if (!payload)
+    {
+        return NULL;
+    }
+    memset(payload, 0, SPEC_PAYLOAD_MAX);
+    return payload;
+}
+
+/* 给一个没能转发给 MCU 的属性补 Busy 结果。 */
+static void prop_append_busy(spec_result_t *p, const xiot_prop_info_t *info)
+{
+    /* 变量：当前 MCU 属性对应的输出标识和结果槽位。 */
+    xiot_prop_info_t *out_info = p->infos + p->index;
+    xiot_prop_result_t *out = p->prop_result + p->index;
+    out_info->did = iot_spec_did();
+    out_info->siid = info->siid;
+    out_info->piid = info->piid;
+    out->status = -7;
+    out->description = "Busy";
+    out->val.type = XIOT_PROPERTY_TYPE_UNKOWN;
+    p->index++;
+}
+
+/* 给读请求里没能转发给 MCU 的属性补 Busy 结果。 */
+static void prop_read_append_busy(spec_result_t *p, xiot_query_read_prop_params_t *params)
+{
+    for (int i = 0; i < p->prop_cnt; i++)
+    {
+        /* 变量：当前待判断归属的属性标识。 */
+        xiot_prop_info_t *info = params->info + i;
+        /* 本地属性已由模块处理，无需追加 Busy 结果。 */
+        if (module_service_is_local(info->siid))
+        {
+            continue;
+        }
+        prop_append_busy(p, info);
+    }
+}
+
+/* 把打包好的属性标识发给 MCU 读取；入队失败返回 false。 */
+static bool prop_read_send(spec_result_t *p, const uint8_t *payload, uint16_t len)
+{
+    return drv_at_uart_send(SPEC_CMD_PROP_READ,
+                            SPEC_CMD_PROP_READ_RSP,
+                            payload,
+                            len,
+                            SPEC_PROP_READ_TIMEOUT,
+                            prop_read_rsp_cb,
+                            (void *)p);
+}
+
+/* 本地属性就地填结果，MCU 属性打包成标识；返回需要转发的属性数量。 */
+static uint16_t prop_read_pack(xiot_query_read_prop_params_t *params,
+                               spec_result_t *p,
+                               uint8_t *payload,
+                               uint16_t *out_len)
+{
+    /* 变量：当前载荷写入偏移，首字节留给 MCU 属性数量。 */
+    uint16_t offset = 1;
+    /* 变量：需要转发给 MCU 读取的属性数量。 */
+    uint16_t mcu_cnt = 0;
+    for (int i = 0; i < p->prop_cnt; i++)
+    {
+        /* 变量：当前云端请求属性的标识。 */
+        xiot_prop_info_t *info = params->info + i;
+        /* 本地服务由 ESP32 直接读取。 */
+        if (module_service_is_local(info->siid))
+        {
+            module_read_fill(p, info);
+            continue;
+        }
+        /* 其余服务由 MCU 维护，打包标识后转发读取。 */
+        PAYLOAD_SET_UINT32(payload, offset, info->siid);
+        PAYLOAD_SET_UINT32(payload, offset, info->piid);
+        mcu_cnt++;
+    }
+    payload[0] = (uint8_t)mcu_cnt;
+    *out_len = offset;
+    return mcu_cnt;
+}
+
+/* 有 MCU 属性时发异步读取，发不出去就补 Busy 结果并立即回复云端。 */
+static void prop_read_dispatch(spec_result_t *p,
+                               xiot_query_read_prop_params_t *params,
+                               uint8_t *payload,
+                               uint16_t len,
+                               uint16_t mcu_cnt)
+{
+    /* 变量：用于发送读属性回复的云客户端。 */
+    void *client = iot_cloud_get_client();
+    /* 没有 MCU 属性时直接回复模块本地读取结果。 */
+    if (mcu_cnt == 0)
+    {
+        prop_read_reply(p, client);
+        return;
+    }
+    /* AT 请求提交失败表示通道繁忙，需为 MCU 属性补 Busy 结果。 */
+    if (!prop_read_send(p, payload, len))
+    {
+        prop_read_append_busy(p, params);
+        prop_read_reply(p, client);
+    }
+    /* 发送成功后由响应回调持有上下文并回复。 */
+}
+
 /**
  * @brief 处理云端批量读属性请求，并合并模块与 MCU 的读取结果。
  * @param[in] id 云端请求标识，用于构造对应回复。
@@ -1796,128 +1929,39 @@ static void module_read_fill(spec_result_t *p, const xiot_prop_info_t *info)
  */
 void iot_spec_prop_read(const char *id, xiot_query_read_prop_params_t *read_prop_params)
 {
-    /* 请求标识为空或读属性参数为空时无法处理请求。 */
+    /* 前置条件：请求标识为空或读属性参数为空。 */
     if (!id || !read_prop_params)
     {
         return;
     }
-    /* prop_cnt：本次请求包含的属性数量，也是结果数组容量。 */
+    /* 变量：本次请求的属性数量，也是结果数组容量。 */
     int prop_cnt = read_prop_params->prop_cnt;
 
-    /* p：连续容纳上下文、属性标识和属性结果的异步请求内存。 */
-    spec_result_t *p = app_mem_alloc_psram(sizeof(spec_result_t) + prop_cnt * sizeof(xiot_prop_info_t) +
-                                           prop_cnt * sizeof(xiot_prop_result_t));
-    /* 结果上下文分配失败时无法继续处理请求。 */
+    /* 第 1 步：申请结果上下文和 MCU 载荷。 */
+    spec_result_t *p = prop_result_alloc(id, prop_cnt);
+    /* 前置条件：结果上下文分配失败。 */
     if (!p)
     {
         joyinside_log_err(TAG, "OOM allocating read-prop result");
         return;
     }
-    memset(p, 0, sizeof(spec_result_t) + prop_cnt * sizeof(xiot_prop_info_t) + prop_cnt * sizeof(xiot_prop_result_t));
-    p->id = app_mem_strdup(id);
-    p->index = 0;
-    p->prop_cnt = prop_cnt;
-    p->infos = (xiot_prop_info_t *)((uint8_t *)p + sizeof(spec_result_t));
-    p->prop_result = (xiot_prop_result_t *)((uint8_t *)p + sizeof(spec_result_t) + prop_cnt * sizeof(xiot_prop_info_t));
-    p->result_type = SPEC_RESULT_PROP;
-
-    /* payload：发送给 MCU 的属性标识载荷缓冲区。 */
-    uint8_t *payload = app_mem_alloc_psram(SPEC_PAYLOAD_MAX);
-    /* 载荷缓冲区分配失败时释放已分配的结果上下文。 */
+    /* 变量：发给 MCU 的属性标识载荷。 */
+    uint8_t *payload = prop_payload_alloc();
+    /* 前置条件：载荷缓冲区分配失败。 */
     if (!payload)
     {
         joyinside_log_err(TAG, "OOM allocating read-prop payload");
         spec_result_release(p);
         return;
     }
-    memset(payload, 0, SPEC_PAYLOAD_MAX);
 
-    uint16_t offset = 1; /* offset：当前载荷写入偏移；首字节预留 MCU 属性数量。 */
-    /* mcu_cnt：需要转发给 MCU 读取的属性数量。 */
-    uint16_t mcu_cnt = 0;
-    /* i：当前遍历的云端读属性下标。 */
-    for (int i = 0; i < prop_cnt; i++)
-    {
-        /* info：当前云端请求属性的标识。 */
-        xiot_prop_info_t *info = read_prop_params->info + i;
-        /* 本地服务由ESP32直接读取。 */
-        if (module_service_is_local(info->siid))
-        {
-            module_read_fill(p, info);
-        }
-        /* 其余服务由 MCU 维护，需将属性标识打包后转发读取。 */
-        else
-        {
-            /* 打包 MCU 属性标识并交由主机应答。 */
-            PAYLOAD_SET_UINT32(payload, offset, info->siid);
-            PAYLOAD_SET_UINT32(payload, offset, info->piid);
-            mcu_cnt++;
-        }
-    }
+    /* 第 2 步：本地属性就地填结果，MCU 属性打包后异步读取。 */
+    /* 变量：打包进载荷的字节数，和需要转发的属性数量。 */
+    uint16_t len = 0;
+    uint16_t mcu_cnt = prop_read_pack(read_prop_params, p, payload, &len);
 
-    /* client：用于发送读属性回复的当前云客户端。 */
-    void *client = iot_cloud_get_client();
-    /* 存在 MCU 属性时发送异步读取请求。 */
-    if (mcu_cnt > 0)
-    {
-        payload[0] = mcu_cnt;
-        /* AT 请求提交失败表示通道繁忙，需为全部 MCU 属性生成 Busy 结果。 */
-        if (!drv_at_uart_send(SPEC_CMD_PROP_READ,
-                              SPEC_CMD_PROP_READ_RSP,
-                              payload,
-                              offset,
-                              SPEC_PROP_READ_TIMEOUT,
-                              prop_read_rsp_cb,
-                              (void *)p))
-        {
-            /* 主机忙时标记 MCU 属性并回复已有结果。 */
-            /* i：当前检查的原始请求属性下标。 */
-            for (int i = 0; i < prop_cnt; i++)
-            {
-                /* info：当前待判断归属并可能生成 Busy 结果的属性标识。 */
-                xiot_prop_info_t *info = read_prop_params->info + i;
-                /* 本地属性已由模块处理，无需追加Busy结果。 */
-                if (module_service_is_local(info->siid))
-                {
-                    continue;
-                }
-                /* out_info：当前 MCU 读属性对应的输出标识槽位。 */
-                xiot_prop_info_t *out_info = p->infos + p->index;
-                /* out：当前 MCU 读属性对应的 Busy 输出结果槽位。 */
-                xiot_prop_result_t *out = p->prop_result + p->index;
-                out_info->did = iot_spec_did();
-                out_info->siid = info->siid;
-                out_info->piid = info->piid;
-                out->status = -7;
-                out->description = "Busy";
-                out->val.type = XIOT_PROPERTY_TYPE_UNKOWN;
-                p->index++;
-            }
-            /* reply：包含模块成功项和 MCU Busy 项的读属性回复。 */
-            cJSON *reply = xiot_property_read_result_iq_create(p->id, p->infos, p->prop_result, p->index);
-            /* 云客户端与回复对象均有效时发送读属性回复。 */
-            if (client && reply)
-            {
-                xcp_client_send(client, reply);
-            }
-            cJSON_Delete(reply);
-            spec_result_release(p);
-        }
-        /* 发送成功后由响应回调持有上下文并回复。 */
-    }
-    /* 没有 MCU 属性时直接回复模块本地读取结果。 */
-    else
-    {
-        /* reply：仅包含模块本地读取结果的云端回复。 */
-        cJSON *reply = xiot_property_read_result_iq_create(p->id, p->infos, p->prop_result, p->index);
-        /* 云客户端与回复对象均有效时发送读属性回复。 */
-        if (client && reply)
-        {
-            xcp_client_send(client, reply);
-        }
-        cJSON_Delete(reply);
-        spec_result_release(p);
-    }
+    /* 收尾：发送或立即回复，然后释放载荷缓冲区。 */
+    prop_read_dispatch(p, read_prop_params, payload, len, mcu_cnt);
     app_mem_free(payload);
 }
 
@@ -2212,6 +2256,162 @@ static void module_write_joyinside(const xiot_prop_info_t *info,
     }
 }
 
+/* 本地可写服务属性就地执行并填结果；不属于本地服务时返回 false。 */
+static bool prop_write_local(const xiot_prop_info_t *info, const xiot_prop_val_t *val, spec_result_t *p)
+{
+    /* 前置条件：不是本模块能直接执行的服务。 */
+    if (info->siid != AC_SRV_SPEAKER && info->siid != AC_SRV_MIC && info->siid != AC_SRV_JOYINSIDE &&
+        info->siid != AC_SRV_ALARM && info->siid != XIOT_SRV_TIMER)
+    {
+        return false;
+    }
+    /* 变量：当前属性的输出结果槽位。 */
+    xiot_prop_result_t *out = &p->prop_result[p->index];
+    p->infos[p->index].did = iot_spec_did();
+    p->infos[p->index].siid = info->siid;
+    p->infos[p->index].piid = info->piid;
+    /* 按服务交给对应的状态所有者执行。 */
+    if (info->siid == AC_SRV_SPEAKER)
+    {
+        module_write_speaker(info, val, out);
+    }
+    else if (info->siid == AC_SRV_MIC)
+    {
+        module_write_mic(info, val, out);
+    }
+    else if (info->siid == AC_SRV_JOYINSIDE)
+    {
+        module_write_joyinside(info, val, out);
+    }
+    else if (info->siid == AC_SRV_ALARM)
+    {
+        iot_alarm_prop_write(info->piid, val, out);
+    }
+    else
+    {
+        /* 定时器属性先按成功填状态，再由定时器模块改写。 */
+        out->status = 0;
+        out->description = "OK";
+        iot_timer_prop_write(info->piid, val, out);
+    }
+    p->index++;
+    return true;
+}
+
+/* 把一个 MCU 属性打包进写入载荷；容量不足时回退并返回 false。 */
+static bool prop_write_pack_mcu(uint8_t *payload,
+                                uint16_t *offset,
+                                const xiot_prop_info_t *info,
+                                const xiot_prop_val_t *val)
+{
+    /* 前置条件：剩余容量装不下八字节属性标识。 */
+    if (*offset + 8 > SPEC_PAYLOAD_MAX)
+    {
+        joyinside_log_warn(TAG, "write payload full; dropping MCU prop siid=%d piid=%d",
+                           (int)info->siid, (int)info->piid);
+        return false;
+    }
+    /* 变量：打包前的偏移，值编码失败时回退到这里。 */
+    uint16_t saved = *offset;
+    PAYLOAD_SET_UINT32(payload, *offset, info->siid);
+    PAYLOAD_SET_UINT32(payload, *offset, info->piid);
+    /* 变量：属性值编码后写入载荷的字节数。 */
+    uint16_t n = value_to_protocol(val, &payload[*offset], SPEC_PAYLOAD_MAX - *offset);
+    /* 前置条件：属性值无法编码或剩余容量不足。 */
+    if (n == 0)
+    {
+        *offset = saved;
+        joyinside_log_warn(TAG, "write payload full; dropping MCU prop siid=%d piid=%d",
+                           (int)info->siid, (int)info->piid);
+        return false;
+    }
+    *offset += n;
+    return true;
+}
+
+/* 本地属性就地执行，MCU 属性打包成写入请求；返回需要转发的属性数量。 */
+static uint16_t prop_write_pack(xiot_query_write_prop_params_t *params,
+                                spec_result_t *p,
+                                uint8_t *payload,
+                                uint16_t *out_len)
+{
+    /* 变量：当前载荷写入偏移，首字节留给 MCU 属性数量。 */
+    uint16_t offset = 1;
+    /* 变量：需要转发给 MCU 写入的属性数量。 */
+    uint16_t mcu_cnt = 0;
+    for (int i = 0; i < p->prop_cnt; i++)
+    {
+        /* 变量：当前云端请求属性的标识和目标值。 */
+        xiot_prop_info_t *info = params->info + i;
+        xiot_prop_val_t *val = params->vals + i;
+        /* 本地服务就地执行，不转发。 */
+        if (prop_write_local(info, val, p))
+        {
+            continue;
+        }
+        /* 其余服务由 MCU 维护，打包标识和值后转发写入。 */
+        if (prop_write_pack_mcu(payload, &offset, info, val))
+        {
+            mcu_cnt++;
+        }
+    }
+    payload[0] = (uint8_t)mcu_cnt;
+    *out_len = offset;
+    return mcu_cnt;
+}
+
+/* 给写请求里没能转发给 MCU 的属性补 Busy 结果。 */
+static void prop_write_append_busy(spec_result_t *p, xiot_query_write_prop_params_t *params)
+{
+    for (int i = 0; i < p->prop_cnt; i++)
+    {
+        /* 变量：当前待判断归属的属性标识。 */
+        xiot_prop_info_t *info = params->info + i;
+        /* 本地可写属性已同步处理，无需追加 Busy 结果。 */
+        if (module_service_is_writable_local(info->siid))
+        {
+            continue;
+        }
+        prop_append_busy(p, info);
+    }
+}
+
+/* 把打包好的属性标识和值发给 MCU 写入；入队失败返回 false。 */
+static bool prop_write_send(spec_result_t *p, const uint8_t *payload, uint16_t len)
+{
+    return drv_at_uart_send(SPEC_CMD_METHOD_WRITE,
+                            SPEC_CMD_METHOD_WRITE_RSP,
+                            payload,
+                            len,
+                            SPEC_PROP_WRITE_TIMEOUT,
+                            prop_write_rsp_cb,
+                            (void *)p);
+}
+
+/* 有 MCU 属性时发异步写入，发不出去就补 Busy 结果并立即回复云端。 */
+static void prop_write_dispatch(spec_result_t *p,
+                                xiot_query_write_prop_params_t *params,
+                                uint8_t *payload,
+                                uint16_t len,
+                                uint16_t mcu_cnt)
+{
+    /* 变量：用于发送写属性回复的云客户端。 */
+    void *client = iot_cloud_get_client();
+    /* 没有 MCU 属性时直接回复模块本地写入结果。 */
+    if (mcu_cnt == 0)
+    {
+        prop_write_reply(p, client);
+        return;
+    }
+    /* AT 请求提交失败表示通道繁忙，需为 MCU 属性补 Busy 结果。 */
+    if (!prop_write_send(p, payload, len))
+    {
+        prop_write_append_busy(p, params);
+        prop_write_reply(p, client);
+    }
+    /* 发送成功后由响应回调持有上下文并回复。 */
+}
+
 /**
  * @brief 处理云端批量写属性请求，并合并模块与 MCU 的写入结果。
  * @param[in] id 云端请求标识，用于构造对应回复。
@@ -2220,186 +2420,39 @@ static void module_write_joyinside(const xiot_prop_info_t *info,
  */
 void iot_spec_prop_write(const char *id, xiot_query_write_prop_params_t *write_prop_params)
 {
-    /* 请求标识为空或写属性参数为空时无法处理请求。 */
+    /* 前置条件：请求标识为空或写属性参数为空。 */
     if (!id || !write_prop_params)
     {
         return;
     }
-    /* prop_cnt：本次请求包含的属性数量，也是结果数组容量。 */
+    /* 变量：本次请求的属性数量，也是结果数组容量。 */
     int prop_cnt = write_prop_params->prop_cnt;
 
-    /* p：连续容纳上下文、属性标识和属性结果的异步请求内存。 */
-    spec_result_t *p = app_mem_alloc_psram(sizeof(spec_result_t) + prop_cnt * sizeof(xiot_prop_info_t) +
-                                           prop_cnt * sizeof(xiot_prop_result_t));
-    /* 结果上下文分配失败时无法继续处理请求。 */
+    /* 第 1 步：申请结果上下文和 MCU 载荷。 */
+    spec_result_t *p = prop_result_alloc(id, prop_cnt);
+    /* 前置条件：结果上下文分配失败。 */
     if (!p)
     {
         joyinside_log_err(TAG, "OOM allocating write-prop result");
         return;
     }
-    memset(p, 0, sizeof(spec_result_t) + prop_cnt * sizeof(xiot_prop_info_t) + prop_cnt * sizeof(xiot_prop_result_t));
-    p->id = app_mem_strdup(id);
-    p->index = 0;
-    p->prop_cnt = prop_cnt;
-    p->infos = (xiot_prop_info_t *)((uint8_t *)p + sizeof(spec_result_t));
-    p->prop_result = (xiot_prop_result_t *)((uint8_t *)p + sizeof(spec_result_t) + prop_cnt * sizeof(xiot_prop_info_t));
-    p->result_type = SPEC_RESULT_PROP;
-
-    /* payload：发送给 MCU 的属性标识和值载荷缓冲区。 */
-    uint8_t *payload = app_mem_alloc_psram(SPEC_PAYLOAD_MAX);
-    /* 载荷缓冲区分配失败时释放已分配的结果上下文。 */
+    /* 变量：发给 MCU 的属性标识和值载荷。 */
+    uint8_t *payload = prop_payload_alloc();
+    /* 前置条件：载荷缓冲区分配失败。 */
     if (!payload)
     {
         joyinside_log_err(TAG, "OOM allocating write-prop payload");
         spec_result_release(p);
         return;
     }
-    memset(payload, 0, SPEC_PAYLOAD_MAX);
 
-    uint16_t offset = 1; /* offset：当前载荷写入偏移；首字节预留 MCU 属性数量。 */
-    /* mcu_cnt：需要转发给 MCU 写入的属性数量。 */
-    uint16_t mcu_cnt = 0;
-    /* i：当前遍历的云端写属性下标。 */
-    for (int i = 0; i < prop_cnt; i++)
-    {
-        /* info：当前云端请求属性的标识。 */
-        xiot_prop_info_t *info = write_prop_params->info + i;
-        /* val：当前云端请求属性的目标值。 */
-        xiot_prop_val_t *val = write_prop_params->vals + i;
-        /* Speaker、MIC和JoyInside服务由本模块直接应用并填充真实执行结果。 */
-        if (info->siid == AC_SRV_SPEAKER || info->siid == AC_SRV_MIC || info->siid == AC_SRV_JOYINSIDE)
-        {
-            p->infos[p->index].did = iot_spec_did();
-            p->infos[p->index].siid = info->siid;
-            p->infos[p->index].piid = info->piid;
-            /* Speaker属性由音频服务统一执行。 */
-            if (info->siid == AC_SRV_SPEAKER)
-            {
-                module_write_speaker(info, val, &p->prop_result[p->index]);
-            }
-            /* MIC属性由音频服务统一执行。 */
-            else if (info->siid == AC_SRV_MIC)
-            {
-                module_write_mic(info, val, &p->prop_result[p->index]);
-            }
-            /* JoyInside配置由各自状态所有者统一执行。 */
-            else
-            {
-                module_write_joyinside(info, val, &p->prop_result[p->index]);
-            }
-            p->index++;
-        }
-        /* 闹钟服务由独立状态模块校验、写入 Flash 并调度。 */
-        else if (info->siid == AC_SRV_ALARM)
-        {
-            p->infos[p->index].did = iot_spec_did();
-            p->infos[p->index].siid = info->siid;
-            p->infos[p->index].piid = info->piid;
-            iot_alarm_prop_write(info->piid, val, &p->prop_result[p->index]);
-            p->index++;
-        }
-        /* 定时器服务由本模块直接应用并记录处理结果。 */
-        else if (info->siid == XIOT_SRV_TIMER)
-        {
-            p->infos[p->index].did = iot_spec_did();
-            p->infos[p->index].siid = info->siid;
-            p->infos[p->index].piid = info->piid;
-            p->prop_result[p->index].status = 0;
-            p->prop_result[p->index].description = "OK";
-            iot_timer_prop_write(info->piid, val, &p->prop_result[p->index]);
-            p->index++;
-        }
-        /* 其余服务由 MCU 维护，需将属性标识和值打包后转发写入。 */
-        else
-        {
-            /* 属性标识所需八字节超过剩余载荷容量时丢弃当前 MCU 属性。 */
-            if (offset + 8 > SPEC_PAYLOAD_MAX)
-            {
-                joyinside_log_warn(
-                    TAG, "write payload full; dropping MCU prop siid=%d piid=%d", (int)info->siid, (int)info->piid);
-                continue;
-            }
-            /* saved：当前属性打包前的偏移，用于编码失败时回退。 */
-            uint16_t saved = offset;
-            PAYLOAD_SET_UINT32(payload, offset, info->siid);
-            PAYLOAD_SET_UINT32(payload, offset, info->piid);
-            /* n：当前属性值编码后写入载荷的字节数。 */
-            uint16_t n = value_to_protocol(val, &payload[offset], SPEC_PAYLOAD_MAX - offset);
-            /* 属性值无法编码或剩余容量不足时回退并丢弃当前 MCU 属性。 */
-            if (n == 0)
-            {
-                offset = saved; /* 值无法容纳，回退属性标识 */
-                joyinside_log_warn(
-                    TAG, "write payload full; dropping MCU prop siid=%d piid=%d", (int)info->siid, (int)info->piid);
-                continue;
-            }
-            offset += n;
-            mcu_cnt++;
-        }
-    }
+    /* 第 2 步：本地属性就地执行，MCU 属性打包后异步写入。 */
+    /* 变量：打包进载荷的字节数，和需要转发的属性数量。 */
+    uint16_t len = 0;
+    uint16_t mcu_cnt = prop_write_pack(write_prop_params, p, payload, &len);
 
-    /* client：用于发送写属性回复的当前云客户端。 */
-    void *client = iot_cloud_get_client();
-    /* 存在 MCU 属性时发送异步写入请求。 */
-    if (mcu_cnt > 0)
-    {
-        payload[0] = mcu_cnt;
-        /* AT 请求提交失败表示通道繁忙，需为全部 MCU 属性生成 Busy 结果。 */
-        if (!drv_at_uart_send(SPEC_CMD_METHOD_WRITE,
-                              SPEC_CMD_METHOD_WRITE_RSP,
-                              payload,
-                              offset,
-                              SPEC_PROP_WRITE_TIMEOUT,
-                              prop_write_rsp_cb,
-                              (void *)p))
-        {
-            /* i：当前检查的原始请求属性下标。 */
-            for (int i = 0; i < prop_cnt; i++)
-            {
-                /* info：当前待判断归属并可能生成 Busy 结果的属性标识。 */
-                xiot_prop_info_t *info = write_prop_params->info + i;
-                /* 本地可写属性已同步处理，无需追加Busy结果。 */
-                if (module_service_is_writable_local(info->siid))
-                {
-                    continue;
-                }
-                /* out_info：当前 MCU 写属性对应的输出标识槽位。 */
-                xiot_prop_info_t *out_info = p->infos + p->index;
-                /* out：当前 MCU 写属性对应的 Busy 输出结果槽位。 */
-                xiot_prop_result_t *out = p->prop_result + p->index;
-                out_info->did = iot_spec_did();
-                out_info->siid = info->siid;
-                out_info->piid = info->piid;
-                out->status = -7;
-                out->description = "Busy";
-                out->val.type = XIOT_PROPERTY_TYPE_UNKOWN;
-                p->index++;
-            }
-            /* reply：包含模块成功项和 MCU Busy 项的写属性回复。 */
-            cJSON *reply = xiot_property_write_result_iq_create(p->id, p->infos, p->prop_result, p->index);
-            /* 云客户端与回复对象均有效时发送写属性回复。 */
-            if (client && reply)
-            {
-                xcp_client_send(client, reply);
-            }
-            cJSON_Delete(reply);
-            spec_result_release(p);
-        }
-        /* 发送成功后由响应回调持有上下文并回复。 */
-    }
-    /* 没有 MCU 属性时直接回复模块本地写入结果。 */
-    else
-    {
-        /* reply：仅包含模块本地写入结果的云端回复。 */
-        cJSON *reply = xiot_property_write_result_iq_create(p->id, p->infos, p->prop_result, p->index);
-        /* 云客户端与回复对象均有效时发送写属性回复。 */
-        if (client && reply)
-        {
-            xcp_client_send(client, reply);
-        }
-        cJSON_Delete(reply);
-        spec_result_release(p);
-    }
+    /* 收尾：发送或立即回复，然后释放载荷缓冲区。 */
+    prop_write_dispatch(p, write_prop_params, payload, len, mcu_cnt);
     app_mem_free(payload);
 }
 
