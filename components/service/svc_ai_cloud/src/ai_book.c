@@ -71,6 +71,11 @@
 /* HTTPS 单次读取大小，以及正常起播需要预存的可播放时长。 */
 #define BOOK_DL_READ_BUF             8192
 #define BOOK_DL_TIMEOUT_MS           15000
+/* 健康日志判定：缓冲量按绝对值分档，趋势按字节增量判断。 */
+#define BOOK_DL_TREND_BYTES          4096
+#define BOOK_DL_HEALTH_OK_BYTES      (256 * 1024)
+#define BOOK_DL_HEALTH_LOW_BYTES     (96 * 1024)
+
 
 #define BOOK_PREBUFFER_SECONDS       10
 /* 唤醒续播回退字节数：从断点前的真实帧起头，用真实前序帧预热 MP3 解码器。 */
@@ -105,6 +110,15 @@ typedef struct
     long start;                      /* 本次请求的起始偏移，单位字节。 */
     int ret;                         /* 本次下载结果，0 表示完整收到。 */
 } book_http_t;
+
+/* 下载健康日志的采样值。 */
+typedef struct
+{
+    int64_t now_ms;                  /* 采样时间，单位毫秒。 */
+    long pos;                        /* 采样时的下载位置，单位字节。 */
+    int used;                        /* 采样时的待播字节数。 */
+    int play_pct;                    /* 采样时的播放百分比。 */
+} book_dl_health_t;
 
 /* 本轮播放请求的快照；url/id/cid 是副本，由 book_req_release 释放。 */
 typedef struct
@@ -224,7 +238,7 @@ static char *book_strdup(const char *s)
     {
         return NULL;
     }
-    size_t n = strlen(s) + 1;           /* 含结尾零字符的字节数。 */
+    size_t n = strlen(s) + 1;        /* 含结尾零字符的字节数。 */
     char *p = (char *)app_mem_alloc(n); /* 内部内存中的字符串副本。 */
     /* 分配成功时复制完整字符串。 */
     if (p)
@@ -240,7 +254,7 @@ static long book_played_bytes_snapshot(void)
     /* 唤醒中止时采用已锁存的续播断点。 */
     if (s_book.stop_by_wake)
     {
-        return s_book.resume_off; /* 零也是有效断点。 */
+        return s_book.resume_off;    /* 零也是有效断点。 */
     }
     long played = s_book.dl_pos - drv_us673_pending_bytes(); /* 已下载量扣除驱动待播量。 */
     return played > 0 ? played : 0;
@@ -317,43 +331,53 @@ static void book_halt_locked(bool clear_resume)
     }
 }
 
-/* 计算单调递增的播放百分比。 */
+/* 已播放字节数：下载位置扣除驱动待播量后钳制到章节范围。 */
+static long book_played_bytes_at(const book_dl_ctx_t *dctx, long pending)
+{
+    long done = dctx->pos - pending; /* 已下载量扣除驱动待播量。 */
+
+    /* 净播放量小于零时钳制到章节起点。 */
+    if (done < 0)
+    {
+        return 0;
+    }
+    /* 净播放量超过总长度时钳制到章节终点。 */
+    if (done > dctx->content_len)
+    {
+        return dctx->content_len;
+    }
+    return done;
+}
+
+/* 计算单调递增的播放百分比；百分比变化时返回 true。 */
 static bool book_play_progress_changed(book_dl_ctx_t *dctx, long pending, int *play_pct, long *played)
 {
-    /* 上下文为空或总长度无效时无法计算。 */
+    /* 前置条件：上下文为空或总长度无效时无法计算。 */
     if (!dctx || dctx->content_len <= 0)
     {
         return false;
     }
-    long done = dctx->pos - pending; /* 已下载量扣除驱动待播量。 */
-    /* 净播放量小于零时钳制到起点。 */
-    if (done < 0)
-    {
-        done = 0;
-    }
-    /* 净播放量超过总长度时钳制到终点。 */
-    else if (done > dctx->content_len)
-    {
-        done = dctx->content_len;
-    }
+
+    long done = book_played_bytes_at(dctx, pending);            /* 本次已播放字节数。 */
     int pct = (int)((long long)done * 100 / dctx->content_len); /* 本次播放百分比。 */
+
     /* 缓冲重填导致估算回退时沿用上次百分比。 */
     if (pct < dctx->last_play_pct)
     {
         pct = dctx->last_play_pct;
     }
-    /* 百分比未变化时不输出进度。 */
+    /* 百分比没变化时不输出进度。 */
     if (pct == dctx->last_play_pct)
     {
         return false;
     }
     dctx->last_play_pct = pct;
-    /* 调用方提供百分比输出地址时写入结果。 */
+
+    /* 调用方提供输出地址时写入结果。 */
     if (play_pct)
     {
         *play_pct = pct;
     }
-    /* 调用方提供播放量输出地址时写入结果。 */
     if (played)
     {
         *played = done;
@@ -372,7 +396,7 @@ static bool book_recover_restart(book_dl_ctx_t *dctx, int *recovers)
         return false;
     }
     s_book.restart_req = false;
-    /* US673 重启发生在播放器接管前时由后续正常起播处理。 */
+    /* US673 重启发生在播放器接手前时由后续正常起播处理。 */
     if (!drv_us673_book_owns_player())
     {
         joyinside_log_info(TAG, "US673 restart preceded book player ownership; start body fresh");
@@ -402,59 +426,116 @@ static bool book_recover_restart(book_dl_ctx_t *dctx, int *recovers)
     return true;
 }
 
-/* 播放百分比变化时记录下载与缓冲健康度。 */
-static void book_dl_health_log(book_dl_ctx_t *dctx)
+/* 按两次采样之间的增量算平均下载速率，单位 KB/s。 */
+static int book_dl_rate_kbps(long dpos, int64_t dt_ms, int64_t from_ms)
 {
-    static int64_t last_ms = 0;           /* 上次健康日志时间。 */
-    static long last_pos = 0;             /* 上次健康日志下载位置。 */
-    static int last_used = -1;            /* 上次健康日志待播字节数。 */
-    int64_t now = book_now_ms();          /* 当前单调时钟毫秒值。 */
-    int used = drv_us673_pending_bytes(); /* 当前待播字节数。 */
-    int play_prog;                        /* 当前播放百分比。 */
-    /* 播放百分比未变化时不记录健康日志。 */
-    if (!book_play_progress_changed(dctx, used, &play_prog, NULL))
+    /* 首次采样或时间没前进时无从计算。 */
+    if (from_ms == 0 || dt_ms <= 0)
     {
-        return;
+        return 0;
     }
+    return (int)((long long)dpos * 1000 / 1024 / (long long)dt_ms);
+}
 
-    int64_t dt = now - last_ms;       /* 距上次日志的毫秒数。 */
-    long dpos = dctx->pos - last_pos; /* 距上次日志的下载增量。 */
+/* 待播缓冲变化趋势：^ 变多、v 变少、= 基本不变。 */
+static const char *book_dl_buf_trend(int used, int last_used)
+{
+    /* 首次采样时不给趋势。 */
+    if (last_used < 0)
+    {
+        return "-";
+    }
+    /* 待播量增加超过一个判定单位时记为变多。 */
+    if (used > last_used + BOOK_DL_TREND_BYTES)
+    {
+        return "^";
+    }
+    /* 待播量减少超过一个判定单位时记为变少。 */
+    if (used < last_used - BOOK_DL_TREND_BYTES)
+    {
+        return "v";
+    }
+    return "=";
+}
+
+/* 按绝对缓冲量评估健康度，不使用高水位占比。 */
+static const char *book_dl_buf_health(int used)
+{
+    /* 缓冲够多时视为健康。 */
+    if (used >= BOOK_DL_HEALTH_OK_BYTES)
+    {
+        return "ok";
+    }
+    /* 缓冲偏少时提示偏低。 */
+    if (used >= BOOK_DL_HEALTH_LOW_BYTES)
+    {
+        return "low";
+    }
+    return "crit";
+}
+
+/* 输出一行下载健康日志：进度、速率、缓冲、信号强度。 */
+static void book_dl_health_print(const book_dl_ctx_t *dctx,
+                                 const book_dl_health_t *now,
+                                 const book_dl_health_t *last)
+{
+    long dpos = now->pos - last->pos; /* 距上次采样的下载增量。 */
     /* 章节切换或续播导致位置回退时将增量归零。 */
     if (dpos < 0)
     {
         dpos = 0;
     }
-    /* 估算的平均下载速率。 */
-    int kbps = (last_ms != 0 && dt > 0) ? (int)((long long)dpos * 1000 / 1024 / (long long)dt) : 0;
-    const char *trend = (last_used < 0) ? "-" : (used > last_used + 4096 ? "^" : (used < last_used - 4096 ? "v" : "="));
-    /* 按绝对缓冲量评估健康度，不使用高水位占比。 */
-    const char *health = (used >= 256 * 1024) ? "ok" : (used >= 96 * 1024 ? "low" : "crit");
+    /* 本次估算的平均下载速率。 */
+    int kbps = book_dl_rate_kbps(dpos, now->now_ms - last->now_ms, last->now_ms);
     /* 当前下载进度百分比。 */
-    int prog = (int)((long long)dctx->pos * 100 / dctx->content_len);
-    /* 当前接入点信息。 */
+    int prog = (int)((long long)now->pos * 100 / dctx->content_len);
     wifi_ap_record_t ap =
     {
         0
     }; /* 当前接入点信息。 */
+    /* 当前信号强度，取不到时记为 0。 */
     int rssi = (esp_wifi_sta_get_ap_info(&ap) == 0) ? ap.rssi : 0;
 
-    last_ms = now;
-    last_pos = dctx->pos;
-    last_used = used;
     joyinside_log_info(TAG,
                        "dl %d%% play %d%% (%ld/%dKB) | %dKB/s | buf %dKB/%dKB %s%s | %ddBm",
                        prog,
-                       play_prog,
-                       dctx->pos / 1024,
+                       now->play_pct,
+                       now->pos / 1024,
                        dctx->content_len / 1024,
                        kbps,
-                       used / 1024,
+                       now->used / 1024,
                        DRV_US673_PLAY_RING_HIGH_WATER_BYTES / 1024,
-                       trend,
-                       health,
+                       book_dl_buf_trend(now->used, last->used),
+                       book_dl_buf_health(now->used),
                        rssi);
 }
 
+/* 播放百分比变化时记录下载与缓冲健康度。 */
+static void book_dl_health_log(book_dl_ctx_t *dctx)
+{
+    static book_dl_health_t last =
+    {
+        .now_ms = 0,
+        .pos = 0,
+        .used = -1,
+        .play_pct = 0,
+    }; /* 上次健康日志的采样值。 */
+    book_dl_health_t now =
+    {
+        .now_ms = book_now_ms(),
+        .pos = dctx->pos,
+        .used = drv_us673_pending_bytes(),
+        .play_pct = 0,
+    }; /* 本次健康日志的采样值。 */
+
+    /* 播放百分比没变化时不记录健康日志。 */
+    if (!book_play_progress_changed(dctx, now.used, &now.play_pct, NULL))
+    {
+        return;
+    }
+    book_dl_health_print(dctx, &now, &last);
+    last = now;
+}
 /* 捕获 HTTP 响应中的 Content-Range 头。 */
 static esp_err_t book_http_event(esp_http_client_event_t *evt)
 {
