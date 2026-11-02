@@ -124,6 +124,15 @@ static const app_task_spec_t s_alarm_worker_spec =
     .caps        = MALLOC_CAP_SPIRAM, /* 使用 PSRAM 栈 */
 };
 
+/* 一次闹钟属性写入的现场：槽位、解析结果、候选数据和待接手的 cron 任务。 */
+typedef struct
+{
+    int               slot;        /* 外层 PIID 对应的槽位索引。 */
+    iot_alarm_slot_t  parsed;      /* 完整解析并校验后的候选槽位。 */
+    iot_alarm_blob_t *candidate;   /* 待写入 Flash 的候选完整表。 */
+    cron_job         *replacement; /* 写入成功后由槽位表持有的新 cron 任务。 */
+} alarm_write_ctx_t;
+
 /**
  * @brief 将外层 PIID 映射到固定槽位。
  * @param[in] piid 外层闹钟属性标识。
@@ -1178,6 +1187,104 @@ void iot_alarm_prop_read_fill(uint32_t piid, xiot_prop_result_t *out)
     out->description = NULL;
 }
 
+/* 校验槽位并严格解析组合值；返回要填进结果的失败原因，NULL 表示可以继续。 */
+static const char *alarm_write_prepare(uint32_t piid, const xiot_prop_val_t *val,
+                                       alarm_write_ctx_t *ctx)
+{
+    /* 前置条件：模块未完成初始化时拒绝写入。 */
+    if (!s_alarm_started || !s_alarm_lock)
+    {
+        return "alarm piid not support";
+    }
+
+    /* 前置条件：PIID 必须能映射到槽位。 */
+    ctx->slot = alarm_slot_for_piid(piid);
+    if (ctx->slot < 0)
+    {
+        return "alarm piid not support";
+    }
+
+    /* 前置条件：字段不完整、重复、类型或范围非法时拒绝写入。 */
+    if (alarm_combination_parse(val, &ctx->parsed) != ESP_OK)
+    {
+        return "alarm value invalid";
+    }
+    return NULL;
+}
+
+/* 时间已同步且槽位启用时先建好替代 cron 任务；建不起来就返回 false。 */
+static bool alarm_replace_prepare_locked(alarm_write_ctx_t *ctx)
+{
+    if (!s_alarm_time_ready || ctx->parsed.enable == 0U)
+    {
+        return true;
+    }
+
+    ctx->replacement = cron_job_create(ctx->parsed.cron, alarm_cron_callback,
+                                       &s_slot_ids[ctx->slot]);
+    return ctx->replacement != NULL;
+}
+
+/* 写 Flash；成功后一次性替换内存表和 cron 任务，失败时保持原状。 */
+static esp_err_t alarm_write_publish_locked(alarm_write_ctx_t *ctx)
+{
+    memcpy(ctx->candidate, &s_alarm_blob, sizeof(*ctx->candidate));
+    ctx->candidate->slots[ctx->slot] = ctx->parsed;
+
+    esp_err_t err = alarm_blob_write_flash(ctx->candidate); /* 候选表写入 Flash 的结果。 */
+    if (err != ESP_OK)
+    {
+        return err;
+    }
+
+    cron_job *previous = s_cron_jobs[ctx->slot]; /* 写入成功后待淘汰的旧 cron 任务。 */
+    memcpy(&s_alarm_blob, ctx->candidate, sizeof(s_alarm_blob));
+    s_cron_jobs[ctx->slot] = ctx->replacement;
+    ctx->replacement = NULL;
+    /* 云端已禁用最近触发槽位时清除待停止记录，避免后续按键重复处理。 */
+    if (ctx->parsed.enable == 0U && s_last_triggered_slot == ctx->slot)
+    {
+        s_last_triggered_slot = -1;
+    }
+    if (previous)
+    {
+        (void)cron_job_destroy(previous);
+    }
+    return ESP_OK;
+}
+
+/* 持锁完成"准备替代任务 → 写 Flash → 替换内存表"，并把结果写回 out。 */
+static void alarm_prop_write_locked(alarm_write_ctx_t *ctx, xiot_prop_result_t *out)
+{
+    xSemaphoreTake(s_alarm_lock, portMAX_DELAY);
+    if (!alarm_replace_prepare_locked(ctx))
+    {
+        out->description = "alarm schedule failed";
+    }
+    else if (alarm_write_publish_locked(ctx) == ESP_OK)
+    {
+        out->status = 0;
+        out->description = NULL;
+    }
+    else
+    {
+        out->description = "alarm Flash write failed";
+    }
+    xSemaphoreGive(s_alarm_lock);
+}
+
+/* 释放本次写入没用上的候选任务和候选表。 */
+static void alarm_write_ctx_release(alarm_write_ctx_t *ctx)
+{
+    if (ctx->replacement)
+    {
+        (void)cron_job_destroy(ctx->replacement);
+        ctx->replacement = NULL;
+    }
+    app_mem_free(ctx->candidate);
+    ctx->candidate = NULL;
+}
+
 /**
  * @brief 严格校验并原子写入指定闹钟槽位。
  * @param[in] piid 外层闹钟属性标识。
@@ -1187,93 +1294,37 @@ void iot_alarm_prop_read_fill(uint32_t piid, xiot_prop_result_t *out)
  */
 void iot_alarm_prop_write(uint32_t piid, const xiot_prop_val_t *val, xiot_prop_result_t *out)
 {
-    /* 结果指针为空时无法返回处理状态。 */
+    alarm_write_ctx_t ctx = { 0 }; /* 本次写入的槽位、解析结果和候选数据。 */
+
+    /* 前置条件：结果指针为空时无法返回处理状态。 */
     if (!out)
     {
         return;
     }
-
     out->status = -1;
     out->description = "alarm write failed";
 
-    int slot = alarm_slot_for_piid(piid); /* 外层 PIID 对应的槽位索引。 */
-    /* 模块未完成初始化或 PIID 越界时拒绝写入。 */
-    if (!s_alarm_started || !s_alarm_lock || slot < 0)
+    /* 第 1 步：校验槽位并严格解析组合值，失败时带出对应的失败原因。 */
+    const char *reason = alarm_write_prepare(piid, val, &ctx); /* NULL 表示可以继续写入。 */
+    if (reason)
     {
-        out->description = "alarm piid not support";
+        out->description = reason;
         return;
     }
 
-    iot_alarm_slot_t parsed; /* 完整解析并校验后的候选槽位。 */
-    /* 组合字段不完整、重复、类型或范围非法时拒绝写入。 */
-    if (alarm_combination_parse(val, &parsed) != ESP_OK)
-    {
-        out->description = "alarm value invalid";
-        return;
-    }
-
-    iot_alarm_blob_t *candidate = app_mem_alloc_psram(sizeof(*candidate)); /* 待写入 Flash 的候选完整表。 */
-    /* 候选完整表分配失败时不改变任何状态。 */
-    if (!candidate)
+    /* 第 2 步：分配待写入 Flash 的候选完整表。 */
+    ctx.candidate = app_mem_alloc_psram(sizeof(*ctx.candidate));
+    if (!ctx.candidate)
     {
         out->description = "alarm no memory";
         return;
     }
 
-    xSemaphoreTake(s_alarm_lock, portMAX_DELAY);
-    cron_job *replacement = NULL; /* 写入 Flash 成功后接管的替代cron任务。 */
-    /* 时间已同步且配置启用时，必须先证明cron任务可成功分配和注册。 */
-    if (s_alarm_time_ready && parsed.enable != 0U)
-    {
-        replacement = cron_job_create(parsed.cron, alarm_cron_callback, &s_slot_ids[slot]);
-        /* 替代任务创建失败时解锁并保留 Flash 中的旧数据和旧调度任务。 */
-        if (!replacement)
-        {
-            xSemaphoreGive(s_alarm_lock);
-            app_mem_free(candidate);
-            out->description = "alarm schedule failed";
-            return;
-        }
-    }
+    /* 第 3 步：持锁写 Flash 并替换内存表。 */
+    alarm_prop_write_locked(&ctx, out);
 
-    memcpy(candidate, &s_alarm_blob, sizeof(*candidate));
-    candidate->slots[slot] = parsed;
-
-    esp_err_t write_flash_err = alarm_blob_write_flash(candidate); /* 候选完整表写入 Flash 的结果。 */
-    /* 仅在写入 Flash 成功后一次替换内存状态与调度任务所有权。 */
-    if (write_flash_err == ESP_OK)
-    {
-        cron_job *previous = s_cron_jobs[slot]; /* 写入 Flash 成功后待淘汰的旧 cron 任务。 */
-        memcpy(&s_alarm_blob, candidate, sizeof(s_alarm_blob));
-        s_cron_jobs[slot] = replacement;
-        replacement = NULL;
-        /* 云端已禁用最近触发槽位时清除待停止记录，避免后续按键重复处理。 */
-        if (parsed.enable == 0U && s_last_triggered_slot == slot)
-        {
-            s_last_triggered_slot = -1;
-        }
-
-        /* 旧任务存在时在替代任务发布后将其销毁。 */
-        if (previous)
-        {
-            (void)cron_job_destroy(previous);
-        }
-        out->status = 0;
-        out->description = NULL;
-    }
-    /* 写入 Flash 失败时保持内存状态和旧 cron 任务不变。 */
-    else
-    {
-        out->description = "alarm Flash write failed";
-    }
-    xSemaphoreGive(s_alarm_lock);
-
-    /* 写入 Flash 失败时销毁尚未接管的候选 cron 任务。 */
-    if (replacement)
-    {
-        (void)cron_job_destroy(replacement);
-    }
-    app_mem_free(candidate);
+    /* 收尾：释放没被接手的候选任务和候选表。 */
+    alarm_write_ctx_release(&ctx);
 }
 
 /**
