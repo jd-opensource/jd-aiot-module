@@ -96,7 +96,8 @@ prox_wakeup_ble_dev_t *prox_wakeup_ble_dev_add(const uint8_t *mac, uint8_t prior
         memset(dev, 0, sizeof(prox_wakeup_ble_dev_t));
         memcpy(dev->mac, mac, sizeof(dev->mac));
         append_prox_dev(dev);
-        joyinside_log_info(TAG, "add new wakeup ble dev, pri:%d, volume:%.2f, mac:%02x:%02x:%02x:%02x:%02x:%02x\n",
+        joyinside_log_info(TAG,
+                           "add new wakeup ble dev, pri:%d, volume:%.2f, mac:%02x:%02x:%02x:%02x:%02x:%02x\n",
                            priority, volume, mac[5], mac[4], mac[3], mac[2], mac[1], mac[0]);
     }
 
