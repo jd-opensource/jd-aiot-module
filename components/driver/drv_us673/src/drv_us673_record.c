@@ -2,7 +2,7 @@
  * 职责：独占 12 帧 PCM 队列和启停 ACK；服务控制任务调 open/start/stop/close，
  *       CIAS RX 任务只调 on_* 回调，WS 录音任务只调 recv。
  *
- *   来源（入口 3）                  关键链路（本模块）                        去向（出口 3）
+ *   来源（入口 3）                  关键链路（本模块）                        去向（出口 5）
  * ① 服务控制任务 ─┬─► reserve / open / close ────────────────────────────────► 占用标记
  *                 ├─► drv_us673_record_start ─► record_ack_prepare ─► cias_send ► CIAS TX
  *                 └─► drv_us673_record_stop ──► record_ack_prepare ─► cias_send ► CIAS TX
