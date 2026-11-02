@@ -1,3 +1,17 @@
+/* ========================= ai_ws_client 框架卡 =========================
+ * 职责：云端对话 WebSocket 的建链、发送与事件上报。
+ *
+ *   来源（入口 2）                                      去向（出口 3）
+ * ① ai_cloud ─► ai_ws_client_connect ─► 签名 URI ─► 启动客户端 ─► 云端 wss
+ * ② 应用 ────► ai_ws_client_send_bin / send_text ─────────────► 云端 wss
+ * ③ 云端事件 ─► ws_event_handler ─► ws_handle_xxx ─┬─► app_event（连接/错误/断开）
+ *                                                  └─► ai_session_on_ws_data（收到数据）
+ *
+ * [前置条件] Flash 中有访问密钥标识、访问密钥与 botid；客户端已由 ws_client_lazy_init 建好
+ * 时序：读凭据 → 生成鉴权参数 → 设置 URI → 启动 → 事件分发 → 上报 app_event
+ * 文件职责：ai_ws_client.c 客户端建链、收发与事件分发
+ * ====================================================================== */
+
 #include "ai_ws_client.h"
 
 #include <stdlib.h>
@@ -26,6 +40,10 @@
 #define AI_WS_PING_INTERVAL_SEC     15
 #define AI_WS_PINGPONG_TIMEOUT_SEC  60
 #define AI_WS_ID_LEN                64
+/* 单次发送的最长等待毫秒数。 */
+#define AI_WS_SEND_TIMEOUT_MS       6000
+/* HMAC-MD5 签名缓冲区的字节数，32 个十六进制字符加结尾 NUL。 */
+#define AI_WS_SIGN_LEN              33
 
 /* WebSocket 日志标签。 */
 static const char *TAG = "ai_ws_client";
@@ -36,80 +54,91 @@ static esp_websocket_client_handle_t s_client;
 /* 连接请求已启动且尚未终止时为 true，用于抑制重复请求。 */
 static volatile bool s_active;
 
-/**
- * @brief 处理 WebSocket 连接、数据和终止事件。
- *
- * @param[in] args 注册处理器时传入的上下文，本实现不使用。
- * @param[in] base WebSocket 事件基类，本实现不使用。
- * @param[in] event_id WebSocket 事件编号。
- * @param[in] event_data WebSocket 事件数据。
- *
- * @return 无。
- */
-static void ws_event_handler(void *args, esp_event_base_t base, int32_t event_id, void *event_data)
+/* 签名 WebSocket URI 所需的设备凭据。 */
+typedef struct
 {
-    (void)args;
-    (void)base;
+    char ak_id[AI_WS_ID_LEN];     /* 访问密钥标识 */
+    char ak_secret[AI_WS_ID_LEN]; /* 访问密钥 */
+    char botid[AI_WS_ID_LEN];     /* 机器人标识 */
+} ws_credential_t;
 
-    /* 当前 WebSocket 事件的详细数据。 */
-    esp_websocket_event_data_t *data = (esp_websocket_event_data_t *)event_data;
+/* 收到云端事件时按事件类型分发。 */
+static void ws_event_handler(void *args, esp_event_base_t base, int32_t event_id, void *event_data);
 
-    /* 按事件类型分发链路状态或载荷。 */
-    switch (event_id)
+/* 读取签名所需的设备凭据，任一缺失时返回 false。 */
+static bool ws_read_credentials(ws_credential_t *cred)
+{
+    memset(cred, 0, sizeof(*cred));
+
+    /* 任一凭据读取失败，或任一凭据为空时无法签名。 */
+    if (dev_info_get(KV_JOYINSIDE_AK_ID, cred->ak_id, sizeof(cred->ak_id)) != ESP_OK ||
+        dev_info_get(KV_JOYINSIDE_AK_SECRET, cred->ak_secret, sizeof(cred->ak_secret)) != ESP_OK ||
+        dev_info_get(KV_JOYINSIDE_BOTID, cred->botid, sizeof(cred->botid)) != ESP_OK ||
+        cred->ak_id[0] == '\0' || cred->ak_secret[0] == '\0' || cred->botid[0] == '\0')
     {
-        /* 连接建立时通知业务层。 */
-        case WEBSOCKET_EVENT_CONNECTED:
-            joyinside_log_info(TAG, "WebSocket connected");
-            app_event_post(APP_EVT_AI_CLOUD_CONNECTED);
-            break;
-
-        /* 收到数据时交给会话层处理。 */
-        case WEBSOCKET_EVENT_DATA:
-            ai_session_on_ws_data(data);
-            break;
-
-        /* 链路错误时结束活动期并上报诊断信息。 */
-        case WEBSOCKET_EVENT_ERROR:
-            s_active = false;
-            joyinside_log_err(TAG, "WebSocket error: esp_tls=%d mbedtls=%d cert_flags=0x%x",
-                              data->error_handle.esp_tls_last_esp_err,
-                              data->error_handle.esp_tls_stack_err,
-                              data->error_handle.esp_tls_cert_verify_flags);
-            joyinside_log_err(TAG, "Heap at WS error: int free=%u min=%u largest=%u",
-                              (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
-                              (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
-                              (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
-            app_event_post(APP_EVT_AI_CLOUD_ERROR);
-            break;
-
-        /* 断开、关闭或结束均表示链路终止。 */
-        case WEBSOCKET_EVENT_DISCONNECTED:
-        case WEBSOCKET_EVENT_CLOSED:
-        case WEBSOCKET_EVENT_FINISH:
-            s_active = false;
-            joyinside_log_info(TAG, "WebSocket down (event=%d)", (int)event_id);
-            app_event_post(APP_EVT_AI_CLOUD_DISCONNECTED);
-            break;
-
-        /* 其他事件无需业务处理。 */
-        default:
-            break;
+        joyinside_log_err(TAG, "Missing WS credentials (accessKey/botid)");
+        return false;
     }
+    return true;
 }
 
-/**
- * @brief 按需创建并配置 WebSocket 客户端。
- *
- * @return ESP_OK 表示客户端可用，ESP_FAIL 表示创建或事件注册失败。
- */
-static esp_err_t ws_client_lazy_init(void)
+/* 把鉴权参数拼到 WebSocket 基础地址后面。 */
+static char *ws_join_uri(const char *params)
 {
-    /* 客户端已存在时直接复用。 */
-    if (s_client)
+    /* 完整 URI 所需字节数，包含结尾 NUL。 */
+    size_t uri_len = strlen(AI_WS_BASE_URI) + strlen(params) + 1;
+
+    /* 本次连接使用的完整签名 URI。 */
+    char *uri = (char *)app_mem_alloc(uri_len);
+
+    /* URI 缓冲区分配失败时返回空指针，由调用方释放鉴权参数。 */
+    if (!uri)
     {
-        return ESP_OK;
+        joyinside_log_err(TAG, "OOM building WS URI");
+        return NULL;
     }
 
+    snprintf(uri, uri_len, "%s%s", AI_WS_BASE_URI, params);
+    return uri;
+}
+
+/* 使用设备凭据构造签名 WebSocket URI。 */
+static char *ws_build_signed_uri(void)
+{
+    /* 第 1 步：读取设备凭据。 */
+    ws_credential_t cred;
+    if (!ws_read_credentials(&cred))
+    {
+        return NULL;
+    }
+
+    /* 第 2 步：生成签名与鉴权参数。 */
+    char access_sign[AI_WS_SIGN_LEN] =
+    {
+        0
+    };
+    char *params = ai_ws_generate_auth_params(cred.ak_id,
+                                              cred.ak_secret,
+                                              cred.botid,
+                                              AI_WS_VERSION,
+                                              access_sign);
+
+    /* 鉴权参数生成失败时无法建立连接。 */
+    if (!params)
+    {
+        joyinside_log_err(TAG, "WS auth params generation failed");
+        return NULL;
+    }
+
+    /* 第 3 步：拼成完整 URI，并释放鉴权参数。 */
+    char *uri = ws_join_uri(params);
+    app_mem_free(params);
+    return uri;
+}
+
+/* 创建并配置 WebSocket 客户端，注册事件处理。 */
+static esp_err_t ws_client_create(void)
+{
     /* WebSocket 客户端运行参数。 */
     esp_websocket_client_config_t ws_cfg =
     {
@@ -141,83 +170,125 @@ static esp_err_t ws_client_lazy_init(void)
         s_client = NULL;
         return ESP_FAIL;
     }
-
     return ESP_OK;
 }
 
-/**
- * @brief 使用设备凭据构造签名 WebSocket URI。
- *
- * @return 成功时返回待释放的 URI，凭据无效或内存不足时返回 NULL。
- */
-static char *build_signed_uri(void)
+/* 按需创建并配置 WebSocket 客户端。 */
+static esp_err_t ws_client_lazy_init(void)
 {
-    /* WebSocket 访问密钥标识。 */
-    char ak_id[AI_WS_ID_LEN] =
+    /* 客户端已存在时直接复用。 */
+    if (s_client)
     {
-        0
-    };
+        return ESP_OK;
+    }
+    return ws_client_create();
+}
 
-    /* WebSocket 访问密钥。 */
-    char ak_secret[AI_WS_ID_LEN] =
-    {
-        0
-    };
+/* 用签名 URI 设置地址并启动客户端。 */
+static esp_err_t ws_client_start(char *uri)
+{
+    /* 设置 URI 或启动客户端时的错误码。 */
+    esp_err_t err = esp_websocket_client_set_uri(s_client, uri);
+    app_mem_free(uri);
 
-    /* AI 机器人标识。 */
-    char botid[AI_WS_ID_LEN] =
+    /* URI 设置失败时返回底层错误码。 */
+    if (err != ESP_OK)
     {
-        0
-    };
-
-    /* 任一凭据读取失败，或任一凭据为空时无法签名。 */
-    if (dev_info_get(KV_JOYINSIDE_AK_ID, ak_id, sizeof(ak_id)) != ESP_OK ||
-        dev_info_get(KV_JOYINSIDE_AK_SECRET, ak_secret, sizeof(ak_secret)) != ESP_OK ||
-        dev_info_get(KV_JOYINSIDE_BOTID, botid, sizeof(botid)) != ESP_OK ||
-        ak_id[0] == '\0' || ak_secret[0] == '\0' || botid[0] == '\0')
-    {
-        joyinside_log_err(TAG, "Missing WS credentials (accessKey/botid)");
-        return NULL;
+        joyinside_log_err(TAG, "WebSocket set_uri failed: %s", esp_err_to_name(err));
+        return err;
     }
 
-    /* 鉴权签名输出缓冲区。 */
-    char access_sign[33] =
-    {
-        0
-    };
+    err = esp_websocket_client_start(s_client);
 
-    /* 签名函数生成的 URI 参数。 */
-    char *params = ai_ws_generate_auth_params(ak_id, ak_secret, botid, AI_WS_VERSION, access_sign);
-
-    /* 鉴权参数生成失败时无法建立连接。 */
-    if (!params)
+    /* 客户端启动失败时返回底层错误码。 */
+    if (err != ESP_OK)
     {
-        joyinside_log_err(TAG, "WS auth params generation failed");
-        return NULL;
+        joyinside_log_err(TAG, "WebSocket start failed: %s", esp_err_to_name(err));
     }
+    return err;
+}
 
-    /* 完整 URI 所需字节数，包含结尾 NUL。 */
-    size_t uri_len = strlen(AI_WS_BASE_URI) + strlen(params) + 1;
+/* 连接建立时通知业务层。 */
+static void ws_handle_connected(void)
+{
+    joyinside_log_info(TAG, "WebSocket connected");
+    app_event_post(APP_EVT_AI_CLOUD_CONNECTED);
+}
 
-    /* 本次连接使用的完整签名 URI。 */
-    char *uri = (char *)app_mem_alloc(uri_len);
+/* 收到数据时交给会话层处理。 */
+static void ws_handle_data(esp_websocket_event_data_t *data)
+{
+    ai_session_on_ws_data(data);
+}
 
-    /* URI 缓冲区分配失败时释放鉴权参数。 */
-    if (!uri)
+/* 链路错误时结束活动期并上报诊断信息。 */
+static void ws_handle_error(esp_websocket_event_data_t *data)
+{
+    s_active = false;
+    joyinside_log_err(TAG, "WebSocket error: esp_tls=%d mbedtls=%d cert_flags=0x%x",
+                      data->error_handle.esp_tls_last_esp_err,
+                      data->error_handle.esp_tls_stack_err,
+                      data->error_handle.esp_tls_cert_verify_flags);
+    joyinside_log_err(TAG, "Heap at WS error: int free=%u min=%u largest=%u",
+                      (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                      (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
+                      (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
+    app_event_post(APP_EVT_AI_CLOUD_ERROR);
+}
+
+/* 断开、关闭或结束时结束活动期并通知业务层。 */
+static void ws_handle_down(int32_t event_id)
+{
+    s_active = false;
+    joyinside_log_info(TAG, "WebSocket down (event=%d)", (int)event_id);
+    app_event_post(APP_EVT_AI_CLOUD_DISCONNECTED);
+}
+
+/**
+ * @brief 处理 WebSocket 连接、数据和终止事件。
+ * @param[in] args 注册处理器时传入的上下文，本实现不使用。
+ * @param[in] base WebSocket 事件基类，本实现不使用。
+ * @param[in] event_id WebSocket 事件编号。
+ * @param[in] event_data WebSocket 事件数据。
+ * @return 无返回值。
+ */
+static void ws_event_handler(void *args, esp_event_base_t base, int32_t event_id, void *event_data)
+{
+    (void)args;
+    (void)base;
+
+    /* 当前 WebSocket 事件的详细数据。 */
+    esp_websocket_event_data_t *data = (esp_websocket_event_data_t *)event_data;
+
+    /* 按事件类型分发链路状态或载荷。 */
+    switch (event_id)
     {
-        joyinside_log_err(TAG, "OOM building WS URI");
-        app_mem_free(params);
-        return NULL;
+    /* 连接建立时通知业务层。 */
+    case WEBSOCKET_EVENT_CONNECTED:
+        ws_handle_connected();
+        break;
+    /* 收到数据时交给会话层处理。 */
+    case WEBSOCKET_EVENT_DATA:
+        ws_handle_data(data);
+        break;
+    /* 链路错误时结束活动期并上报诊断信息。 */
+    case WEBSOCKET_EVENT_ERROR:
+        ws_handle_error(data);
+        break;
+    /* 断开、关闭或结束均表示链路终止。 */
+    case WEBSOCKET_EVENT_DISCONNECTED:
+    case WEBSOCKET_EVENT_CLOSED:
+    case WEBSOCKET_EVENT_FINISH:
+        ws_handle_down(event_id);
+        break;
+    /* 其他事件无需业务处理。 */
+    default:
+        break;
     }
-
-    snprintf(uri, uri_len, "%s%s", AI_WS_BASE_URI, params);
-    app_mem_free(params);
-    return uri;
 }
 
 /**
  * @brief 启动 AI 对话 WebSocket 连接。
- *
  * @return ESP_OK 表示已连接或已启动连接；失败时返回初始化、状态或底层错误码。
  */
 esp_err_t ai_ws_client_connect(void)
@@ -236,8 +307,8 @@ esp_err_t ai_ws_client_connect(void)
         return ESP_OK;
     }
 
-    /* 本次连接使用的签名 URI。 */
-    char *uri = build_signed_uri();
+    /* 第 1 步：构造本次连接使用的签名 URI。 */
+    char *uri = ws_build_signed_uri();
 
     /* 签名 URI 生成失败时连接参数无效。 */
     if (!uri)
@@ -245,23 +316,12 @@ esp_err_t ai_ws_client_connect(void)
         return ESP_ERR_INVALID_STATE;
     }
 
-    /* 设置 URI 或启动客户端时的错误码。 */
-    esp_err_t err = esp_websocket_client_set_uri(s_client, uri);
-    app_mem_free(uri);
+    /* 第 2 步：设置 URI 并启动客户端。 */
+    esp_err_t err = ws_client_start(uri);
 
-    /* URI 设置失败时返回底层错误码。 */
+    /* 启动失败时返回底层错误码。 */
     if (err != ESP_OK)
     {
-        joyinside_log_err(TAG, "WebSocket set_uri failed: %s", esp_err_to_name(err));
-        return err;
-    }
-
-    err = esp_websocket_client_start(s_client);
-
-    /* 客户端启动失败时返回底层错误码。 */
-    if (err != ESP_OK)
-    {
-        joyinside_log_err(TAG, "WebSocket start failed: %s", esp_err_to_name(err));
         return err;
     }
 
@@ -272,7 +332,6 @@ esp_err_t ai_ws_client_connect(void)
 
 /**
  * @brief 关闭 AI 对话 WebSocket 连接。
- *
  * @return 客户端存在时返回关闭结果，否则返回 ESP_ERR_INVALID_STATE。
  */
 esp_err_t ai_ws_client_disconnect(void)
@@ -290,7 +349,6 @@ esp_err_t ai_ws_client_disconnect(void)
 
 /**
  * @brief 查询 WebSocket 是否已连接。
- *
  * @return 客户端存在且已连接时为 true，否则为 false。
  */
 bool ai_ws_client_is_connected(void)
@@ -300,7 +358,6 @@ bool ai_ws_client_is_connected(void)
 
 /**
  * @brief 查询 WebSocket 连接流程是否活动。
- *
  * @return 连接请求已启动且尚未终止时为 true，否则为 false。
  */
 bool ai_ws_client_is_active(void)
@@ -308,30 +365,9 @@ bool ai_ws_client_is_active(void)
     return s_active;
 }
 
-#define AI_WS_SEND_TIMEOUT_MS   6000
-
-/**
- * @brief 完整发送一条二进制 WebSocket 消息。
- *
- * @param[in] data 待发送数据缓冲区。
- * @param[in] len 待发送字节数。
- *
- * @return ESP_OK 表示完整发送，参数、连接状态或发送异常时返回对应错误码。
- */
-esp_err_t ai_ws_client_send_bin(const uint8_t *data, int len)
+/* 循环写入二进制帧，返回实际写入的字节数。 */
+static int ws_send_bin_loop(const uint8_t *data, int len)
 {
-    /* 数据为空或长度不为正时参数无效。 */
-    if (!data || len <= 0)
-    {
-        return ESP_ERR_INVALID_ARG;
-    }
-
-    /* WebSocket 未连接时不能发送。 */
-    if (!ai_ws_client_is_connected())
-    {
-        return ESP_ERR_INVALID_STATE;
-    }
-
     /* 已发送的字节数。 */
     int sent = 0;
 
@@ -350,23 +386,69 @@ esp_err_t ai_ws_client_send_bin(const uint8_t *data, int len)
 
         sent += r;
     }
+    return sent;
+}
+
+/**
+ * @brief 完整发送一条二进制 WebSocket 消息。
+ * @param[in] data 待发送数据缓冲区。
+ * @param[in] len 待发送字节数。
+ * @return ESP_OK 表示完整发送，参数、连接状态或发送异常时返回对应错误码。
+ */
+esp_err_t ai_ws_client_send_bin(const uint8_t *data, int len)
+{
+    /* 数据为空或长度不为正时参数无效。 */
+    if (!data || len <= 0)
+    {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    /* WebSocket 未连接时不能发送。 */
+    if (!ai_ws_client_is_connected())
+    {
+        return ESP_ERR_INVALID_STATE;
+    }
 
     /* 实际发送长度不足时报告失败。 */
+    int sent = ws_send_bin_loop(data, len);
     if (sent != len)
     {
         joyinside_log_warn(TAG, "WS send_bin short write %d/%d, drop", sent, len);
         return ESP_FAIL;
     }
-
     return ESP_OK;
+}
+
+/* 循环写入文本消息，返回实际写入的字节数。 */
+static int ws_send_text_loop(const char *text, int len)
+{
+    /* 已发送的字节数。 */
+    int sent = 0;
+
+    /* 尚有文本未发送时继续写入。 */
+    while (sent < len)
+    {
+        /* 本轮实际发送的字节数或错误值。 */
+        int r = esp_websocket_client_send_text(s_client, text + sent, len - sent,
+                                               pdMS_TO_TICKS(AI_WS_SEND_TIMEOUT_MS));
+
+        /* 返回 0 表示发送超时，小于 0 表示套接字错误。 */
+        if (r <= 0)
+        {
+            joyinside_log_warn(TAG, "WS send_text ret=%d at %d/%d (conn=%d)", r, sent, len,
+                               ai_ws_client_is_connected());
+            break;
+        }
+
+        sent += r;
+    }
+    return sent;
 }
 
 /**
  * @brief 完整发送一条文本 WebSocket 消息。
- *
  * @param[in] text 待发送文本缓冲区。
  * @param[in] len 待发送字节数。
- *
  * @return ESP_OK 表示完整发送，参数、连接状态或发送异常时返回对应错误码。
  */
 esp_err_t ai_ws_client_send_text(const char *text, int len)
@@ -389,32 +471,11 @@ esp_err_t ai_ws_client_send_text(const char *text, int len)
         joyinside_json_dump(TAG, text);
     }
 
-    /* 已发送的字节数。 */
-    int sent = 0;
-
-    /* 尚有文本未发送时继续写入。 */
-    while (sent < len)
-    {
-        /* 本轮实际发送的字节数或错误值。 */
-        int r = esp_websocket_client_send_text(s_client, text + sent, len - sent,
-                                               pdMS_TO_TICKS(AI_WS_SEND_TIMEOUT_MS));
-
-        /* 返回 0 表示发送超时，小于 0 表示套接字错误。 */
-        if (r <= 0)
-        {
-            joyinside_log_warn(TAG, "WS send_text ret=%d at %d/%d (conn=%d)", r, sent, len,
-                               ai_ws_client_is_connected());
-            break;
-        }
-
-        sent += r;
-    }
-
     /* 实际发送长度不足时报告失败。 */
+    int sent = ws_send_text_loop(text, len);
     if (sent != len)
     {
         return ESP_FAIL;
     }
-
     return ESP_OK;
 }
