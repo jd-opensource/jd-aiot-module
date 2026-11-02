@@ -49,22 +49,22 @@ static ai_chat_timer_timeout_cb_t s_on_timeout;
  */
 static void rearm(uint32_t delay_ms)
 {
-  /* 定时器尚未创建时不能执行停止和重启操作。 */
-  if (s_timer == NULL)
-  {
-    return;
-  }
+    /* 定时器尚未创建时不能执行停止和重启操作。 */
+    if (s_timer == NULL)
+    {
+        return;
+    }
 
-  esp_timer_stop(s_timer);
+    esp_timer_stop(s_timer);
 
-  /* 保存本次单次定时器启动结果，用于判断是否需要记录告警。 */
-  esp_err_t err = esp_timer_start_once(s_timer, (uint64_t)delay_ms * 1000);
+    /* 保存本次单次定时器启动结果，用于判断是否需要记录告警。 */
+    esp_err_t err = esp_timer_start_once(s_timer, (uint64_t)delay_ms * 1000);
 
-  /* 底层未成功启动定时器时记录具体错误，避免误认为已经重新计时。 */
-  if (err != ESP_OK)
-  {
-    joyinside_log_warn(TAG, "timer rearm (%u ms) failed: %s", (unsigned)delay_ms, esp_err_to_name(err));
-  }
+    /* 底层未成功启动定时器时记录具体错误，避免误认为已经重新计时。 */
+    if (err != ESP_OK)
+    {
+        joyinside_log_warn(TAG, "timer rearm (%u ms) failed: %s", (unsigned)delay_ms, esp_err_to_name(err));
+    }
 }
 
 /**
@@ -73,11 +73,11 @@ static void rearm(uint32_t delay_ms)
  */
 static void end_session(void)
 {
-  /* 已注册会话收尾回调时才通知上层结束当前会话。 */
-  if (s_on_timeout != NULL)
-  {
-    s_on_timeout();
-  }
+    /* 已注册会话收尾回调时才通知上层结束当前会话。 */
+    if (s_on_timeout != NULL)
+    {
+        s_on_timeout();
+    }
 }
 
 /**
@@ -87,13 +87,13 @@ static void end_session(void)
  */
 static void silence_timer_cb(void *arg)
 {
-  (void)arg;
+    (void)arg;
 
-  /* 收尾任务已经创建时才投递静默到期通知。 */
-  if (s_worker != NULL)
-  {
-    xTaskNotifyGive(s_worker);
-  }
+    /* 收尾任务已经创建时才投递静默到期通知。 */
+    if (s_worker != NULL)
+    {
+        xTaskNotifyGive(s_worker);
+    }
 }
 
 /**
@@ -103,24 +103,24 @@ static void silence_timer_cb(void *arg)
  */
 static void chat_timer_worker(void *arg)
 {
-  (void)arg;
+    (void)arg;
 
-  for (;;)
-  {
-    ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+    for (;;)
+    {
+        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
 
-    /* US673 仍在播放回复时不能结束会话：播放轮次是否卡死由播放器自身的无进展
-       看门狗判定，其收尾会回调 on_reply_finished 重新开启静默窗口。 */
-    if (drv_us673_is_playing())
-    {
-      rearm(AI_CHAT_DRAIN_RECHECK_MS);
+        /* US673 仍在播放回复时不能结束会话：播放轮次是否卡死由播放器自身的无进展
+              看门狗判定，其收尾会回调 on_reply_finished 重新开启静默窗口。 */
+        if (drv_us673_is_playing())
+        {
+            rearm(AI_CHAT_DRAIN_RECHECK_MS);
+        }
+        /* US673 已停止播放时，回复已经排空，可以结束当前会话。 */
+        else
+        {
+            end_session();
+        }
     }
-    /* US673 已停止播放时，回复已经排空，可以结束当前会话。 */
-    else
-    {
-      end_session();
-    }
-  }
 }
 
 /**
@@ -131,80 +131,80 @@ static void chat_timer_worker(void *arg)
  */
 esp_err_t ai_chat_timer_init(ai_chat_timer_timeout_cb_t on_timeout)
 {
-  /* 未提供会话收尾回调时无法完成超时处理，拒绝初始化。 */
-  if (on_timeout == NULL)
-  {
-    joyinside_log_err(TAG, "on_timeout is NULL");
-    return ESP_ERR_INVALID_ARG;
-  }
+    /* 未提供会话收尾回调时无法完成超时处理，拒绝初始化。 */
+    if (on_timeout == NULL)
+    {
+        joyinside_log_err(TAG, "on_timeout is NULL");
+        return ESP_ERR_INVALID_ARG;
+    }
 
-  /* 收尾任务句柄已存在表示模块已经初始化，禁止重复创建资源。 */
-  if (s_worker != NULL)
-  {
-    joyinside_log_err(TAG, "already initialised");
-    return ESP_ERR_INVALID_STATE;
-  }
+    /* 收尾任务句柄已存在表示模块已经初始化，禁止重复创建资源。 */
+    if (s_worker != NULL)
+    {
+        joyinside_log_err(TAG, "already initialised");
+        return ESP_ERR_INVALID_STATE;
+    }
 
-  int silence_sec = AI_CHAT_SILENCE_DEFAULT_SEC; /* 接收兼容既有NVS格式的静默秒数临时值。 */
-  /* 从 Flash 读到的值处于支持范围时使用该值。 */
-  if (dev_info_get(KV_DIALOGUE_SILENCE_SECONDS, (char *)&silence_sec, sizeof(silence_sec)) == ESP_OK &&
-      silence_sec >= AI_CHAT_SILENCE_MIN_SEC && silence_sec <= AI_CHAT_SILENCE_MAX_SEC)
-  {
-    s_silence_sec = (uint16_t)silence_sec;
-  }
-  /* Flash 中没有该设置或读到的值越界时使用默认时长。 */
-  else
-  {
-    s_silence_sec = AI_CHAT_SILENCE_DEFAULT_SEC;
-  }
+    int silence_sec = AI_CHAT_SILENCE_DEFAULT_SEC; /* 接收兼容既有NVS格式的静默秒数临时值。 */
+    /* 从 Flash 读到的值处于支持范围时使用该值。 */
+    if (dev_info_get(KV_DIALOGUE_SILENCE_SECONDS, (char *)&silence_sec, sizeof(silence_sec)) == ESP_OK &&
+            silence_sec >= AI_CHAT_SILENCE_MIN_SEC && silence_sec <= AI_CHAT_SILENCE_MAX_SEC)
+    {
+        s_silence_sec = (uint16_t)silence_sec;
+    }
+    /* Flash 中没有该设置或读到的值越界时使用默认时长。 */
+    else
+    {
+        s_silence_sec = AI_CHAT_SILENCE_DEFAULT_SEC;
+    }
 
-  s_on_timeout = on_timeout;
+    s_on_timeout = on_timeout;
 
-  /* 描述静默定时器的回调、调度上下文和诊断名称。 */
-  const esp_timer_create_args_t args =
-  {
-    .callback = silence_timer_cb,
-    .arg = NULL,
-    .dispatch_method = ESP_TIMER_TASK,
-    .name = "ai_chat",
-  };
+    /* 描述静默定时器的回调、调度上下文和诊断名称。 */
+    const esp_timer_create_args_t args =
+    {
+        .callback = silence_timer_cb,
+        .arg = NULL,
+        .dispatch_method = ESP_TIMER_TASK,
+        .name = "ai_chat",
+    };
 
-  /* 保存静默定时器创建结果，并复用于后续任务创建结果检查。 */
-  esp_err_t err = esp_timer_create(&args, &s_timer);
+    /* 保存静默定时器创建结果，并复用于后续任务创建结果检查。 */
+    esp_err_t err = esp_timer_create(&args, &s_timer);
 
-  /* 静默定时器创建失败时撤销已保存的回调并返回底层错误。 */
-  if (err != ESP_OK)
-  {
-    joyinside_log_err(TAG, "Failed to create silence timer: %s", esp_err_to_name(err));
-    s_on_timeout = NULL;
-    return err;
-  }
+    /* 静默定时器创建失败时撤销已保存的回调并返回底层错误。 */
+    if (err != ESP_OK)
+    {
+        joyinside_log_err(TAG, "Failed to create silence timer: %s", esp_err_to_name(err));
+        s_on_timeout = NULL;
+        return err;
+    }
 
-  /* 描述等待回复播放结束的会话收尾任务入口、栈、优先级、核心和内存能力。 */
-  const app_task_spec_t spec =
-  {
-    .name = "ai_chat_timer",
-    .fn = chat_timer_worker,
-    .stack_bytes = AI_CHAT_WORKER_STACK,
-    .priority = APP_TASK_PRIO_CHAT_TIMER,
-    .core_id = APP_TASK_CORE_ANY,
-    .caps = MALLOC_CAP_SPIRAM,
-  };
+    /* 描述等待回复播放结束的会话收尾任务入口、栈、优先级、核心和内存能力。 */
+    const app_task_spec_t spec =
+    {
+        .name = "ai_chat_timer",
+        .fn = chat_timer_worker,
+        .stack_bytes = AI_CHAT_WORKER_STACK,
+        .priority = APP_TASK_PRIO_CHAT_TIMER,
+        .core_id = APP_TASK_CORE_ANY,
+        .caps = MALLOC_CAP_SPIRAM,
+    };
 
-  err = app_task_create(&spec, NULL, &s_worker);
+    err = app_task_create(&spec, NULL, &s_worker);
 
-  /* 收尾任务创建失败时释放定时器并清除模块已保存的资源状态。 */
-  if (err != ESP_OK)
-  {
-    joyinside_log_err(TAG, "Failed to create worker task: %s", esp_err_to_name(err));
-    esp_timer_delete(s_timer);
-    s_timer = NULL;
-    s_on_timeout = NULL;
-    return err;
-  }
+    /* 收尾任务创建失败时释放定时器并清除模块已保存的资源状态。 */
+    if (err != ESP_OK)
+    {
+        joyinside_log_err(TAG, "Failed to create worker task: %s", esp_err_to_name(err));
+        esp_timer_delete(s_timer);
+        s_timer = NULL;
+        s_on_timeout = NULL;
+        return err;
+    }
 
-  joyinside_log_info(TAG, "Init 'ai_chat_timer': %u s silence window", (unsigned)s_silence_sec);
-  return ESP_OK;
+    joyinside_log_info(TAG, "Init 'ai_chat_timer': %u s silence window", (unsigned)s_silence_sec);
+    return ESP_OK;
 }
 
 /**
@@ -213,7 +213,7 @@ esp_err_t ai_chat_timer_init(ai_chat_timer_timeout_cb_t on_timeout)
  */
 void ai_chat_timer_tick(void)
 {
-  rearm((uint32_t)s_silence_sec * 1000U);
+    rearm((uint32_t)s_silence_sec * 1000U);
 }
 
 /**
@@ -223,22 +223,22 @@ void ai_chat_timer_tick(void)
  */
 esp_err_t ai_chat_timer_set_silence_seconds(uint16_t seconds)
 {
-  /* 静默时长超出支持范围时拒绝修改。 */
-  if (seconds < AI_CHAT_SILENCE_MIN_SEC || seconds > AI_CHAT_SILENCE_MAX_SEC)
-  {
-    return ESP_ERR_INVALID_ARG;
-  }
+    /* 静默时长超出支持范围时拒绝修改。 */
+    if (seconds < AI_CHAT_SILENCE_MIN_SEC || seconds > AI_CHAT_SILENCE_MAX_SEC)
+    {
+        return ESP_ERR_INVALID_ARG;
+    }
 
-  int stored_seconds = seconds; /* 与既有固件保持兼容的四字节NVS值。 */
-  esp_err_t err = dev_info_set(KV_DIALOGUE_SILENCE_SECONDS,
-                               &stored_seconds,
-                               sizeof(stored_seconds)); /* 静默时长写入 Flash 的结果。 */
-  /* 写入 Flash 成功后更新运行态，下一次tick按新值计时。 */
-  if (err == ESP_OK)
-  {
-    s_silence_sec = seconds;
-  }
-  return err;
+    int stored_seconds = seconds; /* 与既有固件保持兼容的四字节NVS值。 */
+    esp_err_t err = dev_info_set(KV_DIALOGUE_SILENCE_SECONDS,
+                                                              &stored_seconds,
+                                                              sizeof(stored_seconds)); /* 静默时长写入 Flash 的结果。 */
+    /* 写入 Flash 成功后更新运行态，下一次tick按新值计时。 */
+    if (err == ESP_OK)
+    {
+        s_silence_sec = seconds;
+    }
+    return err;
 }
 
 /**
@@ -247,7 +247,7 @@ esp_err_t ai_chat_timer_set_silence_seconds(uint16_t seconds)
  */
 uint16_t ai_chat_timer_get_silence_seconds(void)
 {
-  return s_silence_sec;
+    return s_silence_sec;
 }
 
 /**
@@ -256,9 +256,9 @@ uint16_t ai_chat_timer_get_silence_seconds(void)
  */
 void ai_chat_timer_stop(void)
 {
-  /* 静默定时器已经创建时才执行停止操作。 */
-  if (s_timer != NULL)
-  {
-    esp_timer_stop(s_timer);
-  }
+    /* 静默定时器已经创建时才执行停止操作。 */
+    if (s_timer != NULL)
+    {
+        esp_timer_stop(s_timer);
+    }
 }
