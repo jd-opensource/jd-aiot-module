@@ -1,7 +1,16 @@
-/*
- * 自动重连事件消费者实现：在事件泵任务中维护指数退避状态，
- * 定时器回调仅向事件总线发布云端连接请求。
- */
+/* ========================== ai_reconnect 框架卡 ==========================
+ * 职责：云端链路断开后按指数退避重新发起连接。
+ *
+ *   来源（入口 3）                                              去向（出口 1）
+ * ① APP_EVT_AI_CLOUD_DISCONNECTED ─► on_cloud_down ─[未抑制且未在等待重连]─► backoff_schedule
+ * ② APP_EVT_AI_CLOUD_ERROR        ─► on_cloud_down ────────────────────┘
+ * ③ APP_EVT_AI_CLOUD_CONNECTED    ─► on_cloud_connected ─► 取消定时器 + 退避值复位
+ * 退避到期 ─► backoff_timer_cb ────────────────────────────────────► APP_EVT_CLOUD_CONNECT
+ *
+ * [前置条件] 重连未被抑制（ai_reconnect_suppress(false)）；退避定时器已由 ai_reconnect_init 创建
+ * 时序：断线 → 2 秒后发连接请求 → 仍失败则 4、8…最多 60 秒 → 连接成功复位到 2 秒
+ * 文件职责：ai_reconnect.c 退避定时器、事件处理与对外开关
+ * ======================================================================= */
 
 #include "ai_reconnect.h"
 
@@ -27,21 +36,14 @@ static uint32_t s_backoff_ms = AI_RECONNECT_BASE_MS;
 /* 标记主动关闭期间是否抑制自动重连。 */
 static volatile bool s_suppress;
 
-/**
- * @brief 在退避到期时向事件总线发布云端连接请求。
- * @param[in] arg 定时器创建时附带的上下文，本实现不使用。
- * @return 无返回值。
- */
+/* 退避到期时向事件总线发布云端连接请求。 */
 static void backoff_timer_cb(void *arg)
 {
     (void)arg;
     app_event_post(APP_EVT_CLOUD_CONNECT);
 }
 
-/**
- * @brief 停止当前待执行的退避定时器。
- * @return 无返回值；定时器尚未创建时不执行操作。
- */
+/* 停止当前待执行的退避定时器。 */
 static void backoff_cancel(void)
 {
     /* 退避定时器已经创建时才可请求停止。 */
@@ -51,10 +53,7 @@ static void backoff_cancel(void)
     }
 }
 
-/**
- * @brief 使用当前退避值调度一次重连，并将下一次退避值按上限倍增。
- * @return 无返回值；定时器未创建或启动失败时不形成待执行重连。
- */
+/* 使用当前退避值调度一次重连，并将下一次退避值按上限倍增。 */
 static void backoff_schedule(void)
 {
     /* 退避定时器尚未创建时无法调度重连。 */
@@ -64,6 +63,7 @@ static void backoff_schedule(void)
     }
 
     esp_timer_stop(s_backoff_timer);
+
     /* 保存本次单次定时器启动操作的结果。 */
     esp_err_t err = esp_timer_start_once(s_backoff_timer, (uint64_t)s_backoff_ms * 1000);
 
@@ -84,12 +84,7 @@ static void backoff_schedule(void)
     }
 }
 
-/**
- * @brief 处理云端断开或错误事件，并在未抑制且尚未调度时安排重连。
- * @param[in] evt 触发回调的云端链路事件，本实现不读取其内容。
- * @param[in] ctx 订阅事件时附带的上下文，本实现不使用。
- * @return 无返回值。
- */
+/* 云端断开或错误时，在未抑制且尚未安排重连的情况下安排一次重连。 */
 static void on_cloud_down(const app_event_t *evt, void *ctx)
 {
     (void)evt;
@@ -111,12 +106,7 @@ static void on_cloud_down(const app_event_t *evt, void *ctx)
     backoff_schedule();
 }
 
-/**
- * @brief 处理云端连接成功事件，取消待执行重连并恢复初始退避值。
- * @param[in] evt 触发回调的云端连接成功事件，本实现不读取其内容。
- * @param[in] ctx 订阅事件时附带的上下文，本实现不使用。
- * @return 无返回值。
- */
+/* 云端连接成功时取消待执行重连并恢复初始退避值。 */
 static void on_cloud_connected(const app_event_t *evt, void *ctx)
 {
     (void)evt;
@@ -151,11 +141,8 @@ bool ai_reconnect_is_pending(void)
     return s_backoff_timer != NULL && esp_timer_is_active(s_backoff_timer);
 }
 
-/**
- * @brief 创建单次退避定时器并订阅云端断开、错误和连接成功事件。
- * @return 初始化成功时返回 ESP_OK；定时器创建或事件订阅失败时返回对应错误码。
- */
-esp_err_t ai_reconnect_init(void)
+/* 创建单次退避定时器。 */
+static esp_err_t reconnect_create_timer(void)
 {
     /* 定义单次退避定时器的回调、上下文、派发任务和诊断名称。 */
     const esp_timer_create_args_t args =
@@ -165,46 +152,70 @@ esp_err_t ai_reconnect_init(void)
         .dispatch_method = ESP_TIMER_TASK,
         .name = "ai_reconn",
     };
-    /* 保存定时器创建及后续事件订阅操作的结果。 */
+
     esp_err_t err = esp_timer_create(&args, &s_backoff_timer);
 
     /* 定时器创建返回非成功码时无法初始化自动重连。 */
     if (err != ESP_OK)
     {
         joyinside_log_err(TAG, "Failed to create backoff timer: %s", esp_err_to_name(err));
-        return err;
     }
+    return err;
+}
 
-    err = app_event_subscribe(APP_EVT_AI_CLOUD_DISCONNECTED, on_cloud_down, NULL);
+/* 按断线、错误、连接成功的顺序订阅云端链路事件。 */
+static esp_err_t reconnect_subscribe_events(void)
+{
+    esp_err_t err = app_event_subscribe(APP_EVT_AI_CLOUD_DISCONNECTED, on_cloud_down, NULL);
 
-    /* 订阅云端断开事件失败时转入统一清理路径。 */
+    /* 订阅云端断开事件失败时停止后续订阅。 */
     if (err != ESP_OK)
     {
-        goto sub_fail;
+        return err;
     }
 
     err = app_event_subscribe(APP_EVT_AI_CLOUD_ERROR, on_cloud_down, NULL);
 
-    /* 订阅云端错误事件失败时转入统一清理路径。 */
+    /* 订阅云端错误事件失败时停止后续订阅。 */
     if (err != ESP_OK)
     {
-        goto sub_fail;
+        return err;
     }
 
-    err = app_event_subscribe(APP_EVT_AI_CLOUD_CONNECTED, on_cloud_connected, NULL);
+    /* 订阅云端连接成功事件，结果由调用方处理。 */
+    return app_event_subscribe(APP_EVT_AI_CLOUD_CONNECTED, on_cloud_connected, NULL);
+}
 
-    /* 订阅云端连接成功事件失败时转入统一清理路径。 */
+/**
+ * @brief 创建单次退避定时器并订阅云端断开、错误和连接成功事件。
+ * @return 初始化成功时返回 ESP_OK；定时器创建或事件订阅失败时返回对应错误码。
+ */
+esp_err_t ai_reconnect_init(void)
+{
+    /* 第 1 步：创建单次退避定时器。 */
+    esp_err_t err = reconnect_create_timer();
+
+    /* 定时器创建失败时无法继续初始化自动重连。 */
     if (err != ESP_OK)
     {
-        goto sub_fail;
+        return err;
     }
 
-    joyinside_log_info(TAG, "Init 'ai_reconnect': backoff %d..%d ms", AI_RECONNECT_BASE_MS, AI_RECONNECT_MAX_MS);
+    /* 第 2 步：按断线、错误、连接成功的顺序订阅链路事件。 */
+    err = reconnect_subscribe_events();
+
+    /* 订阅失败时记录原因并删除已经创建的定时器。 */
+    if (err != ESP_OK)
+    {
+        joyinside_log_err(TAG, "Failed to subscribe AI cloud link-state topic: %s", esp_err_to_name(err));
+        esp_timer_delete(s_backoff_timer);
+        s_backoff_timer = NULL;
+        return err;
+    }
+
+    joyinside_log_info(TAG,
+                       "Init 'ai_reconnect': backoff %d..%d ms",
+                       AI_RECONNECT_BASE_MS,
+                       AI_RECONNECT_MAX_MS);
     return ESP_OK;
-
-sub_fail:
-    joyinside_log_err(TAG, "Failed to subscribe AI cloud link-state topic: %s", esp_err_to_name(err));
-    esp_timer_delete(s_backoff_timer);
-    s_backoff_timer = NULL;
-    return err;
 }
