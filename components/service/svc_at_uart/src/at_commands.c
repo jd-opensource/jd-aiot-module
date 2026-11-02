@@ -20,8 +20,52 @@
 #include "svc_near_wake.h"
 #include "wifi_manager.h"
 
+/* =========================== at_commands 框架卡 ===========================
+ * 职责：普通 AT 命令的语义处理——读设备信息、写身份字段、音量/语音参数、转发上层回调
+ *
+ *   来源（入口 1）                        关键链路（本模块）                去向（出口 3）
+ * ① AT 帧（drv_at_uart 接收任务）─► at_commands_dispatch ─► s_cmd_table 查表 ─┬─► 组装应答帧回主板
+ *                                                                            ├─► app_event_post 请求重启/休眠
+ *                                                                            └─► 物模型/OTA/对话回调转发
+ *
+ * [前置条件] 只处理 s_cmd_table 登记过的命令号；未登记只记一条 warn，不回包
+ * 文件职责：at_commands.c 命令语义与映射表；传输层在 drv_at_uart.c，产测命令在 at_factory.c
+ * ========================================================================== */
+
 /** 日志输出使用的模块标签。 */
 static const char *TAG = "at_cmd";
+
+/* 应答载荷里的状态字节。 */
+#define AT_STATUS_OK      0x00 /* 处理成功 */
+#define AT_STATUS_FAIL    0xFF /* 未知错误 */
+#define AT_STATUS_BAD_ARG 0x01 /* 参数不合法 */
+
+#define AT_STR_FIELD_MAX 64 /* 单个身份字符串字段上限，单位字节 */
+#define AT_TONE_RSP_LEN  32 /* 旧协议固定音色响应长度，单位字节 */
+
+/* 按旧有线格式以大端序读取 16 位身份字段。 */
+#define AT_READ_U16_BE(p) ((uint16_t)((p)[0] << 8 | (p)[1]))
+/* 按旧有线格式以大端序读取 32 位身份字段。 */
+#define AT_READ_U32_BE(p)                                                                          \
+    ((uint32_t)((uint32_t)(p)[0] << 24 | (uint32_t)(p)[1] << 16 | (uint32_t)(p)[2] << 8 | (uint32_t)(p)[3]))
+/* 按旧有线格式以大端序写入 32 位身份字段并推进偏移量。 */
+#define AT_PUT_U32_BE(buf, off, val)                      \
+    do                                                    \
+    {                                                     \
+        (buf)[(off)++] = (uint8_t)(((val) >> 24) & 0xFF); \
+        (buf)[(off)++] = (uint8_t)(((val) >> 16) & 0xFF); \
+        (buf)[(off)++] = (uint8_t)(((val) >> 8) & 0xFF);  \
+        (buf)[(off)++] = (uint8_t)((val) & 0xFF);         \
+    } while (0)
+
+/* 0x810D 上报的网络状态取值，与协议文档定义一致。 */
+#define AT_NET_STATUS_CONNECTED    0x00 /* 网络连接成功，已取得 IP */
+#define AT_NET_STATUS_DISCONNECTED 0x01 /* 网络未连接 */
+#define AT_NET_STATUS_NO_IP        0x02 /* WIFI 已连上但未获取到 IP */
+
+/* 0x810D 响应缓冲区上限：状态、rssi 各 1 字节，ipv4 地址/掩码/网关各含 1 字节长度与最长 15 字节点分地址，
+    ipv4 地址/掩码/网关之后再跟随两个 ipv6 长度字段各 1 字节。 */
+#define AT_NET_STATUS_BUF_MAX 64
 
 /** 物模型异步消息接收回调。 */
 static at_uart_async_cb_t s_spec_cb;
@@ -74,27 +118,6 @@ void at_commands_set_dialogue_handler(at_uart_async_cb_t cb, void *ctx)
     s_dialogue_cb = cb;
     s_dialogue_ctx = ctx;
 }
-
-#define AT_STATUS_OK                0x00
-#define AT_STATUS_FAIL              0xFF
-#define AT_STATUS_BAD_ARG           0x01
-
-#define AT_STR_FIELD_MAX            64      /* 单个身份字符串字段上限 */
-#define AT_TONE_RSP_LEN             32      /* 旧协议固定音色响应长度 */
-
-/* 按旧有线格式以大端序读取 16 位身份字段。 */
-#define AT_READ_U16_BE(p)  ((uint16_t)((p)[0] << 8 | (p)[1]))
-/* 按旧有线格式以大端序读取 32 位身份字段。 */
-#define AT_READ_U32_BE(p)  ((uint32_t)((uint32_t)(p)[0] << 24 | (uint32_t)(p)[1] << 16 | \
-                                      (uint32_t)(p)[2] << 8 | (uint32_t)(p)[3]))
-/* 按旧有线格式以大端序写入 32 位身份字段并推进偏移量。 */
-#define AT_PUT_U32_BE(buf, off, val)                       \
-    do {                                                   \
-        (buf)[(off)++] = (uint8_t)(((val) >> 24) & 0xFF);  \
-        (buf)[(off)++] = (uint8_t)(((val) >> 16) & 0xFF);  \
-        (buf)[(off)++] = (uint8_t)(((val) >> 8) & 0xFF);   \
-        (buf)[(off)++] = (uint8_t)((val) & 0xFF);          \
-    } while (0)
 
 /**
  * @brief 读取蓝牙 MAC 并按文本格式响应。
@@ -187,15 +210,6 @@ static void handle_read_status(const uint8_t *payload, uint16_t len)
     uint8_t st = (uint8_t)app_system_get_state();
     drv_at_uart_raw_send(AT_CMD_READ_STATUS_RSP, &st, 1);
 }
-
-/* 0x810D 上报的网络状态取值，与协议文档定义一致。 */
-#define AT_NET_STATUS_CONNECTED      0x00  /* 网络连接成功，已取得 IP */
-#define AT_NET_STATUS_DISCONNECTED   0x01  /* 网络未连接 */
-#define AT_NET_STATUS_NO_IP          0x02  /* WIFI 已连上但未获取到 IP */
-
-/* 0x810D 响应缓冲区上限：状态、rssi 各 1 字节，ipv4 地址/掩码/网关各含 1 字节长度与最长 15 字节点分地址，
-    ipv4 地址/掩码/网关之后再跟随两个 ipv6 长度字段各 1 字节。 */
-#define AT_NET_STATUS_BUF_MAX        64
 
 /**
  * @brief 按"长度 + 内容"形式向网络状态响应追加一个点分地址字段。
