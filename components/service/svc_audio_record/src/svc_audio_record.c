@@ -59,6 +59,7 @@
 #define HTTP_TIMEOUT_MS         5000
 #define PLAY_WORKER_STOP_MS     (HTTP_TIMEOUT_MS + 1000)
 #define PLAY_START_WAIT_MS      3000
+#define PLAY_START_RETRY_MS     50
 #define PLAY_DRAIN_MS           30000
 
 /* 录音格式：US673 固定上送 MIC 与参考/AEC 两路，网站统一接收 MRNN 四声道裸 PCM。 */
@@ -66,6 +67,7 @@
 #define RECORD_INPUT_CHANNELS   2
 #define RECORD_OUTPUT_CHANNELS  4
 #define RECORD_SAMPLE_BYTES     2
+#define RECORD_FRAME_WAIT_MS    20
 #define WAV_RIFF_HEAD_BYTES     12
 #define WAV_FMT_MIN_BYTES       16
 #define PLAY_FEED_WAIT_MS       20
@@ -479,77 +481,96 @@ static bool wait_sem(SemaphoreHandle_t sem, uint32_t timeout_ms)
     return xSemaphoreTake(sem, pdMS_TO_TICKS(timeout_ms)) == pdTRUE;
 }
 
-/**
- * @brief 从US673录音队列取帧，按配置转换为MRNN四通道或AEC单声道后通过WebSocket上传。
- * @param arg 任务参数，本任务不使用。
- * @return 无返回值。
- */
+/* 把双通道输入压成 MRNN 四声道：MIC 与参考/AEC 两路保留，后两路补零。 */
+static size_t record_pack_mrnn(const uint8_t *data, size_t data_len, uint8_t *packet)
+{
+    size_t packet_len = 0; /* 已写入的输出字节数。 */
+
+    for (size_t input_offset = 0, output_offset = 0;
+         input_offset < data_len;
+         input_offset += RECORD_INPUT_CHANNELS * RECORD_SAMPLE_BYTES,
+         output_offset += RECORD_OUTPUT_CHANNELS * RECORD_SAMPLE_BYTES)
+    {
+        memcpy(packet + output_offset, data + input_offset, RECORD_INPUT_CHANNELS * RECORD_SAMPLE_BYTES);
+        memset(packet + output_offset + RECORD_INPUT_CHANNELS * RECORD_SAMPLE_BYTES,
+               0,
+               (RECORD_OUTPUT_CHANNELS - RECORD_INPUT_CHANNELS) * RECORD_SAMPLE_BYTES);
+        packet_len = output_offset + RECORD_OUTPUT_CHANNELS * RECORD_SAMPLE_BYTES;
+    }
+    return packet_len;
+}
+
+/* AFE 双工只输出第二路 AEC 采样，网站按单声道封装时不会交织错乱。 */
+static size_t record_pack_aec(const uint8_t *data, size_t data_len, uint8_t *packet)
+{
+    size_t packet_len = 0; /* 已写入的输出字节数。 */
+
+    for (size_t input_offset = 0;
+         input_offset < data_len;
+         input_offset += RECORD_INPUT_CHANNELS * RECORD_SAMPLE_BYTES)
+    {
+        memcpy(packet + packet_len, data + input_offset + RECORD_SAMPLE_BYTES, RECORD_SAMPLE_BYTES);
+        packet_len += RECORD_SAMPLE_BYTES;
+    }
+    return packet_len;
+}
+
+/* 按当前输出模式把一帧录音打包成网站要的格式。 */
+static size_t record_pack_frame(const drv_us673_record_frame_t *frame, uint8_t *packet)
+{
+    /* AFE 双工要求只返回 AEC 输出声道。 */
+    if (s_test.mono_output)
+    {
+        return record_pack_aec(frame->data, sizeof(frame->data), packet);
+    }
+    return record_pack_mrnn(frame->data, sizeof(frame->data), packet);
+}
+
+/* 累计序号缺失帧数，并记住下一帧的期望序号。 */
+static void record_track_sequence(uint32_t sequence)
+{
+    /* 已建立期望序号且当前序号不连续时累计缺失帧数。 */
+    if (s_test.sequence_valid && sequence != s_test.expected_sequence)
+    {
+        s_test.sequence_gaps += sequence - s_test.expected_sequence;
+    }
+    s_test.expected_sequence = sequence + 1;
+    s_test.sequence_valid = true;
+}
+
+/* 上传一帧录音；发送成功时才累计已上传帧数和字节数。 */
+static void record_send_frame(const uint8_t *packet, size_t packet_len)
+{
+    if (ws_send(HTTPD_WS_TYPE_BINARY, packet, packet_len))
+    {
+        s_test.up_frames++;
+        s_test.up_bytes += packet_len;
+    }
+}
+
+/* 录音发送任务：取帧、转格式、记序号、上传，直到控制任务请求停止。 */
 static void record_sender_task(void *arg)
 {
     (void)arg;
-    /* 当前从US673队列取出的双通道录音帧。 */
-    drv_us673_record_frame_t frame;
-    /* 网站和JOYTOOL统一接收的最大MRNN四通道裸PCM帧；唯一发送任务复用静态缓冲以节省任务栈。 */
-    static EXT_RAM_BSS_ATTR uint8_t packet[RECORD_OUTPUT_BYTES];
+    static EXT_RAM_BSS_ATTR uint8_t packet[RECORD_OUTPUT_BYTES]; /* 唯一发送任务复用的输出缓冲。 */
+    drv_us673_record_frame_t frame; /* 当前从 US673 队列取出的双通道录音帧。 */
+
     while (1)
     {
-        /* 暂时未取到录音帧时仅更新统计并检查停止请求。 */
-        if (!drv_us673_record_recv(&frame, 20))
+        /* 暂时没取到帧时只刷统计，顺便检查停止请求。 */
+        if (!drv_us673_record_recv(&frame, RECORD_FRAME_WAIT_MS))
         {
             send_stats(false);
-            /* 控制任务已请求停止录音时退出发送循环。 */
             if (s_test.record_stop)
             {
                 break;
             }
             continue;
         }
-        /* 当前帧按普通MRNN四通道或网站AFE单通道输出后的字节数。 */
-        size_t packet_len = 0;
-        /* AFE双工要求只返回AEC输出声道，避免网站按单声道封装时交织错乱。 */
-        if (s_test.mono_output)
-        {
-            /* 每组双通道输入只复制第二路AEC输出采样。 */
-            for (size_t input_offset = 0;
-                 input_offset < sizeof(frame.data);
-                 input_offset += RECORD_INPUT_CHANNELS * RECORD_SAMPLE_BYTES)
-            {
-                memcpy(packet + packet_len,
-                       frame.data + input_offset + RECORD_SAMPLE_BYTES,
-                       RECORD_SAMPLE_BYTES);
-                packet_len += RECORD_SAMPLE_BYTES;
-            }
-        }
-        else
-        {
-            /* 每组输入包含MIC和参考/AEC结果；输出后两个网站保留声道固定补零。 */
-            for (size_t input_offset = 0, output_offset = 0;
-                 input_offset < sizeof(frame.data);
-                 input_offset += RECORD_INPUT_CHANNELS * RECORD_SAMPLE_BYTES,
-                 output_offset += RECORD_OUTPUT_CHANNELS * RECORD_SAMPLE_BYTES)
-            {
-                memcpy(packet + output_offset,
-                       frame.data + input_offset,
-                       RECORD_INPUT_CHANNELS * RECORD_SAMPLE_BYTES);
-                memset(packet + output_offset + RECORD_INPUT_CHANNELS * RECORD_SAMPLE_BYTES,
-                       0,
-                       (RECORD_OUTPUT_CHANNELS - RECORD_INPUT_CHANNELS) * RECORD_SAMPLE_BYTES);
-                packet_len = output_offset + RECORD_OUTPUT_CHANNELS * RECORD_SAMPLE_BYTES;
-            }
-        }
-        /* 已建立期望序号且当前序号不连续时累计缺失帧数。 */
-        if (s_test.sequence_valid && frame.sequence != s_test.expected_sequence)
-        {
-            s_test.sequence_gaps += frame.sequence - s_test.expected_sequence;
-        }
-        s_test.expected_sequence = frame.sequence + 1;
-        s_test.sequence_valid = true;
-        /* WebSocket发送成功时累计已上传帧数和实际PCM字节数。 */
-        if (ws_send(HTTPD_WS_TYPE_BINARY, packet, packet_len))
-        {
-            s_test.up_frames++;
-            s_test.up_bytes += packet_len;
-        }
+        size_t packet_len = record_pack_frame(&frame, packet); /* 本帧输出字节数。 */
+
+        record_track_sequence(frame.sequence);
+        record_send_frame(packet, packet_len);
         send_stats(false);
     }
     xSemaphoreGive(s_test.record_done);
@@ -885,48 +906,38 @@ static bool wav_stream_once(const char *url, bool *playing_reported)
     return ok && scan.data_seen && !s_test.play_stop;
 }
 
-/**
- * @brief 按“启动US673、拉取WAV、排空播放”的顺序执行下载播放。
- * @param arg 指向本轮不可变播放参数，任务结束时释放。
- * @return 无返回值。
- */
-static void play_download_task(void *arg)
+/* 在限时内等旧提示音或云播放自然收尾后启动测试播放，返回启动结果。 */
+static esp_err_t play_wait_start(void)
 {
-    /* 本轮下载播放的不可变参数。 */
-    play_args_t *args = (play_args_t *)arg;
-    /* 是否已经向客户端上报开始播放事件。 */
-    bool playing_reported = false;
-    send_event("downloading", args->url);
-    /* 云连接刚暂停时，旧提示音或云播放可能仍在等待自己的0x020D。
-     * 测试播放不抢占该所有者，而是在有界时间内等待PLAY_IDLE后重试。 */
-    /* 等待测试播放启动的起始时刻。 */
-    TickType_t start_wait = xTaskGetTickCount();
-    /* 最近一次测试播放启动结果。 */
-    esp_err_t start_err;
+    TickType_t start_wait = xTaskGetTickCount(); /* 开始等待的时刻。 */
+    esp_err_t start_err;                         /* 最近一次测试播放启动结果。 */
+
     do
     {
         start_err = drv_us673_test_play_start();
+
         /* 启动结果不是资源忙或已请求停止时结束重试。 */
         if (start_err != ESP_ERR_INVALID_STATE || s_test.play_stop)
         {
             break;
         }
-        vTaskDelay(pdMS_TO_TICKS(50));
+        vTaskDelay(pdMS_TO_TICKS(PLAY_START_RETRY_MS));
     }
     while (xTaskGetTickCount() - start_wait < pdMS_TO_TICKS(PLAY_START_WAIT_MS));
-    /* 本轮下载和播放流程是否仍成功。 */
-    bool ok = start_err == ESP_OK;
-    /* 测试播放启动失败时记录具体错误。 */
-    if (!ok)
-    {
-        joyinside_log_err(TAG, "US673测试播放启动失败: %s", esp_err_to_name(start_err));
-    }
+    return start_err;
+}
+
+/* 按 loop 反复下载同一 URL，直到失败、停播或不需要循环。 */
+static bool play_stream_rounds(const play_args_t *args, bool *playing_reported)
+{
+    bool ok = true; /* 本轮下载和播放流程是否仍成功。 */
+
     do
     {
-        /* 前序步骤成功时下载并送入一轮WAV。 */
+        /* 前序步骤成功时下载并送入一轮 WAV。 */
         if (ok)
         {
-            ok = wav_stream_once(args->url, &playing_reported);
+            ok = wav_stream_once(args->url, playing_reported);
         }
         /* 本轮成功、启用循环且未请求停止时上报下一轮下载。 */
         if (ok && args->loop && !s_test.play_stop)
@@ -935,45 +946,99 @@ static void play_download_task(void *arg)
         }
     }
     while (ok && args->loop && !s_test.play_stop);
-    /* 数据送入成功且未请求停止时等待US673排空。 */
+    return ok;
+}
+
+/* 等 US673 把播放环排空；未按时排空时返回 false。 */
+static bool play_drain(void)
+{
+    esp_err_t finish_err = drv_us673_test_play_finish(PLAY_DRAIN_MS); /* US673 测试播放排空结果。 */
+
+    /* 未能按时排空时记录错误。 */
+    if (finish_err != ESP_OK)
+    {
+        joyinside_log_err(TAG, "US673测试播放排空失败: %s", esp_err_to_name(finish_err));
+        return false;
+    }
+    return true;
+}
+
+/* 失败后停掉测试播放；连停止恢复也失败时升级为驱动恢复失败。 */
+static play_task_result_t play_recover(play_task_result_t result)
+{
+    esp_err_t cleanup = drv_us673_test_play_stop(RECORD_ACK_MS); /* 失败后停止测试播放的结果。 */
+
+    /* 停止恢复失败时交给控制任务统一复位。 */
+    if (cleanup != ESP_OK)
+    {
+        joyinside_log_err(TAG, "US673测试播放失败后的停止恢复失败: %s", esp_err_to_name(cleanup));
+        return PLAY_TASK_RECOVERY_FAILED;
+    }
+    return result;
+}
+
+/* 未收到主动停止请求时，把自然完成结果连同播放代际报给控制任务。 */
+static void play_report_done(const play_args_t *args, play_task_result_t result)
+{
+    /* 携带播放代际和结果的完成消息。 */
+    ctrl_msg_t done =
+    {
+        .type = CTRL_PLAY_DONE,
+        .generation = args->generation,
+        .mode = result,
+    };
+
+    (void)xQueueSend(s_test.queue, &done, portMAX_DELAY);
+    xTaskNotify(s_test.control_task, CTRL_NOTIFY_QUEUE, eSetBits);
+}
+
+/* 等旧播放收尾并启动测试播放；失败时记录具体错误。 */
+static bool play_start(void)
+{
+    esp_err_t start_err = play_wait_start(); /* 测试播放启动结果。 */
+
+    /* 启动失败时记录具体错误。 */
+    if (start_err != ESP_OK)
+    {
+        joyinside_log_err(TAG, "US673测试播放启动失败: %s", esp_err_to_name(start_err));
+        return false;
+    }
+    return true;
+}
+
+/* WAV 下载播放任务：启动测试播放、反复送流、等排空，最后报结果。 */
+static void play_download_task(void *arg)
+{
+    play_args_t *args = (play_args_t *)arg; /* 本轮下载播放的不可变参数。 */
+    bool playing_reported = false;          /* 是否已经向客户端上报开始播放事件。 */
+
+    send_event("downloading", args->url);
+
+    /* 第 1 步：等旧播放收尾后启动测试播放。 */
+    bool ok = play_start(); /* 本轮下载和播放流程是否仍成功。 */
+    /* 第 2 步：启动成功才反复下载送流。 */
+    if (ok)
+    {
+        ok = play_stream_rounds(args, &playing_reported);
+    }
+    /* 第 3 步：送流成功且未停播时等 US673 排空。 */
     if (ok && !s_test.play_stop)
     {
-        /* US673测试播放排空结果。 */
-        esp_err_t finish_err = drv_us673_test_play_finish(PLAY_DRAIN_MS);
-        ok = finish_err == ESP_OK;
-        /* US673未能按时排空时记录错误。 */
-        if (!ok)
-        {
-            joyinside_log_err(TAG, "US673测试播放排空失败: %s", esp_err_to_name(finish_err));
-        }
+        ok = play_drain();
     }
-    /* 下载任务返回给控制任务的结果码。 */
-    play_task_result_t result = ok ? PLAY_TASK_OK : PLAY_TASK_FAILED;
+    play_task_result_t result = ok ? PLAY_TASK_OK : PLAY_TASK_FAILED; /* 报给控制任务的结果码。 */
+
     /* 流程失败且不是主动停止时执行播放恢复。 */
     if (!ok && !s_test.play_stop)
     {
-        /* 失败后停止US673测试播放的结果。 */
-        esp_err_t cleanup = drv_us673_test_play_stop(RECORD_ACK_MS);
-        /* 停止恢复失败时升级为驱动恢复失败。 */
-        if (cleanup != ESP_OK)
-        {
-            joyinside_log_err(TAG, "US673测试播放失败后的停止恢复失败: %s", esp_err_to_name(cleanup));
-            result = PLAY_TASK_RECOVERY_FAILED; /* 由 audio_ctrl 统一复位并停掉另一个 worker。 */
-        }
+        result = play_recover(result);
     }
     xSemaphoreGive(s_test.play_done);
-    /* 未收到主动停止请求时向控制任务报告自然完成结果。 */
+
+    /* 未收到主动停止请求时报告自然完成结果。 */
     if (!s_test.play_stop)
     {
-        /* 携带播放代际和结果的完成消息。 */
-        ctrl_msg_t done =
-        {
-            .type = CTRL_PLAY_DONE,
-            .generation = args->generation,
-            .mode = result,
-        };
-        (void)xQueueSend(s_test.queue, &done, portMAX_DELAY);
-        xTaskNotify(s_test.control_task, CTRL_NOTIFY_QUEUE, eSetBits);
+        play_report_done(args, result);
     }
     heap_caps_free(args);
     vTaskDeleteWithCaps(NULL);
@@ -1115,48 +1180,79 @@ static bool stop_client_session(void)
     return s_test.state == TEST_READY;
 }
 
-/**
- * @brief 申请US673并暂停云服务，失败时按实际结果回滚。
- * @return true表示成功进入测试态，false表示准入、占用或云暂停失败。
- */
+/* 向云侧准入并占用 US673：进入前准入、占用、占用后二次准入依次通过。 */
+static bool record_reserve_checked(void)
+{
+    /* 进入前云侧正在跑业务时不能进入测试。 */
+    if (!iot_service_allows_audio_test())
+    {
+        return false;
+    }
+    /* US673 占用失败时不能进入测试。 */
+    if (drv_us673_record_reserve() != ESP_OK)
+    {
+        return false;
+    }
+    /* 占用期间云侧可能已开始新业务，必须再准入一次。 */
+    return iot_service_allows_audio_test();
+}
+
+/* 暂停 AI 云和 IoT 云；任一失败返回 false。 */
+static bool cloud_suspend_all(void)
+{
+    /* AI 云暂停失败时不再尝试 IoT 云。 */
+    if (ai_cloud_set_suspended(true) != ESP_OK)
+    {
+        return false;
+    }
+    return iot_service_set_suspended(true) == ESP_OK;
+}
+
+/* 进入测试失败时恢复唤醒开关、US673 占用和两朵云。 */
+static void enter_mode_rollback(void)
+{
+    esp_err_t iot_restore = iot_service_set_suspended(false); /* IoT 云恢复结果。 */
+    esp_err_t ai_restore = ai_cloud_set_suspended(false);     /* AI 云恢复结果。 */
+
+    drv_us673_set_wake_enable(s_test.wake_before);
+    drv_us673_record_release();
+
+    /* IoT 云与 AI 云均恢复成功时回到正常业务态。 */
+    if (iot_restore == ESP_OK && ai_restore == ESP_OK)
+    {
+        s_test.state = TEST_NORMAL;
+        return;
+    }
+    joyinside_log_err(TAG, "进入录音回滚失败: iot=%s ai=%s",
+                      esp_err_to_name(iot_restore), esp_err_to_name(ai_restore));
+    s_test.state = TEST_ERROR;
+}
+
+/* 申请 US673 并暂停云服务，失败时按实际结果回滚。 */
 static bool enter_mode(void)
 {
-    /* 当前不是正常业务态时禁止重复进入测试模式。 */
+    /* 当前不是正常业务态时禁止重复进入测试。 */
     if (s_test.state != TEST_NORMAL)
     {
         return false;
     }
     s_test.state = TEST_ENTERING;
-    /* 首次云侧准入失败、US673占用失败或占用后的二次准入失败时回滚占用。 */
-    if (!iot_service_allows_audio_test() || drv_us673_record_reserve() != ESP_OK ||
-        !iot_service_allows_audio_test())
+
+    /* 第 1 步：云侧准入并占用 US673，任一步不通过都回滚占用。 */
+    if (!record_reserve_checked())
     {
         drv_us673_record_release();
         s_test.state = TEST_NORMAL;
         return false;
     }
+    /* 第 2 步：记住唤醒开关再关掉，退出时恢复。 */
     s_test.wake_before = drv_us673_get_wake_enable();
     drv_us673_set_wake_enable(false);
-    /* AI云暂停失败或IoT云暂停失败时恢复全部正常业务资源。 */
-    if (ai_cloud_set_suspended(true) != ESP_OK || iot_service_set_suspended(true) != ESP_OK)
+
+    /* 第 3 步：暂停两朵云，任一失败就把云、唤醒和占用全部恢复。 */
+    if (!cloud_suspend_all())
     {
-        /* IoT云恢复结果。 */
-        esp_err_t iot_restore = iot_service_set_suspended(false);
-        /* AI云恢复结果。 */
-        esp_err_t ai_restore = ai_cloud_set_suspended(false);
-        drv_us673_set_wake_enable(s_test.wake_before);
-        drv_us673_record_release();
-        /* IoT云与AI云均恢复成功时回到正常业务态。 */
-        if (iot_restore == ESP_OK && ai_restore == ESP_OK)
-        {
-            s_test.state = TEST_NORMAL;
-        }
-        else
-        {
-            joyinside_log_err(TAG, "进入录音回滚失败: iot=%s ai=%s",
-                              esp_err_to_name(iot_restore), esp_err_to_name(ai_restore));
-            s_test.state = TEST_ERROR;
-        }
+        enter_mode_rollback();
         return false;
     }
     s_test.state = TEST_READY;
@@ -1177,33 +1273,57 @@ static bool ensure_ready(void)
     return s_test.state == TEST_READY;
 }
 
-/**
- * @brief 停止数据面并恢复唤醒和云服务。
- * @return true表示已经恢复正常业务态，false表示停止或恢复不完整。
- */
-static bool exit_mode(void)
+/* 退出前先把录音和播放停干净；失败时返回 false。 */
+static bool exit_mode_stop_data(void)
 {
-    /* 当前正在录音且停止录音失败时终止退出。 */
+    /* 正在录音且停止录音失败时终止退出。 */
     if (s_test.state == TEST_RECORDING && !stop_recording())
     {
         return false;
     }
     /* 测试播放未能完整停止时终止退出。 */
-    if (!stop_playback())
+    return stop_playback();
+}
+
+/* 恢复两朵云并释放 US673 占用；任一云恢复失败就回滚到测试隔离态。 */
+static void exit_mode_restore_clouds(void)
+{
+    esp_err_t iot = iot_service_set_suspended(false); /* IoT 云恢复结果。 */
+    esp_err_t ai = ai_cloud_set_suspended(false);     /* AI 云恢复结果。 */
+
+    /* 两朵云都恢复成功时释放 US673 占用。 */
+    if (iot == ESP_OK && ai == ESP_OK)
+    {
+        drv_us673_record_release();
+        s_test.state = TEST_NORMAL;
+        return;
+    }
+    /* 任一侧恢复失败都回滚到完整测试隔离态，避免云已恢复而 US673 仍被测试占用。 */
+    (void)iot_service_set_suspended(true);
+    (void)ai_cloud_set_suspended(true);
+    drv_us673_set_wake_enable(false);
+    s_test.state = TEST_ERROR;
+}
+
+/* 停止数据面并恢复唤醒和云服务。 */
+static bool exit_mode(void)
+{
+    /* 第 1 步：先停数据面。 */
+    if (!exit_mode_stop_data())
     {
         return false;
     }
-    /* 已处于错误态时先执行驱动和worker恢复。 */
+    /* 第 2 步：错误态先做驱动和两个 worker 的恢复。 */
     if (s_test.state == TEST_ERROR)
     {
-        /* 驱动或任一worker恢复失败时保留错误态。 */
+        /* 驱动或任一 worker 恢复失败时保留错误态。 */
         if (!recover_driver_and_workers())
         {
             return false;
         }
         s_test.state = TEST_READY;
     }
-    /* 已处于正常业务态时无需重复恢复。 */
+    /* 第 3 步：已经恢复正常业务态时无需重复恢复。 */
     if (s_test.state == TEST_NORMAL)
     {
         return true;
@@ -1215,24 +1335,8 @@ static bool exit_mode(void)
     }
     s_test.state = TEST_EXITING;
     drv_us673_set_wake_enable(s_test.wake_before);
-    /* IoT云恢复结果。 */
-    esp_err_t iot = iot_service_set_suspended(false);
-    /* AI云恢复结果。 */
-    esp_err_t ai = ai_cloud_set_suspended(false);
-    /* IoT云和AI云都恢复成功时释放US673占用。 */
-    if (iot == ESP_OK && ai == ESP_OK)
-    {
-        drv_us673_record_release();
-        s_test.state = TEST_NORMAL;
-    }
-    else
-    {
-        /* 任一云链恢复失败都回滚到完整测试隔离态，避免一侧云已恢复而US673仍被测试占用。 */
-        (void)iot_service_set_suspended(true);
-        (void)ai_cloud_set_suspended(true);
-        drv_us673_set_wake_enable(false);
-        s_test.state = TEST_ERROR;
-    }
+
+    exit_mode_restore_clouds();
     return s_test.state == TEST_NORMAL;
 }
 
@@ -1331,11 +1435,33 @@ static audio_test_server_status_t make_status(audio_test_result_t result)
     return status;
 }
 
-/**
- * @brief 在当前就绪态启动US673录音与四通道WS发送任务。
- * @param error 返回失败原因字符串的地址，成功时写入NULL。
- * @return true表示录音与发送任务均已启动，false表示已完成必要回滚。
- */
+/* 开始一轮录音前清空统计并切到录音状态。 */
+static void record_reset_stats(void)
+{
+    s_test.record_stop = false;
+    s_test.up_frames = s_test.up_bytes = s_test.sequence_gaps = 0;
+    s_test.ws_errors = 0;
+    s_test.last_stats_us = esp_timer_get_time();
+    s_test.sequence_valid = false;
+    s_test.state = TEST_RECORDING;
+}
+
+/* 录音没起来时停止已开的录音；停干净就回就绪态，否则交给驱动恢复。 */
+static void record_start_failed_cleanup(void)
+{
+    esp_err_t cleanup = drv_us673_record_stop(RECORD_ACK_MS); /* 停止清理结果。 */
+
+    /* 停止清理成功时关闭录音通道并回就绪态。 */
+    if (cleanup == ESP_OK)
+    {
+        drv_us673_record_close();
+        s_test.state = TEST_READY;
+        return;
+    }
+    (void)recover_driver_and_workers();
+}
+
+/* 在当前就绪态启动 US673 录音与四通道 WS 发送任务。 */
 static bool start_recording_data(const char **error)
 {
     *error = NULL;
@@ -1346,8 +1472,8 @@ static bool start_recording_data(const char **error)
         return false;
     }
     s_test.state = TEST_STARTING;
-    /* US673录音通道的打开结果。 */
-    esp_err_t open_err = drv_us673_record_open();
+    esp_err_t open_err = drv_us673_record_open(); /* 录音通道的打开结果。 */
+
     /* 录音通道打开失败时关闭通道并恢复就绪状态。 */
     if (open_err != ESP_OK)
     {
@@ -1356,47 +1482,21 @@ static bool start_recording_data(const char **error)
         *error = "record open failed";
         return false;
     }
-    /* US673录音启动命令的执行结果。 */
-    esp_err_t start_err = drv_us673_record_start((drv_us673_record_mode_t)s_test.mode, RECORD_ACK_MS);
+    esp_err_t start_err = drv_us673_record_start(
+        (drv_us673_record_mode_t)s_test.mode, RECORD_ACK_MS); /* 录音启动结果。 */
     /* 录音启动失败时停止并清理已打开的录音资源。 */
     if (start_err != ESP_OK)
     {
-        /* 录音启动失败后的停止清理结果。 */
-        esp_err_t cleanup = drv_us673_record_stop(RECORD_ACK_MS);
-        /* 停止清理成功时关闭录音通道并恢复就绪状态。 */
-        if (cleanup == ESP_OK)
-        {
-            drv_us673_record_close();
-            s_test.state = TEST_READY;
-        }
-        else
-        {
-            (void)recover_driver_and_workers();
-        }
+        record_start_failed_cleanup();
         *error = "record start failed";
         return false;
     }
-    s_test.record_stop = false;
-    s_test.up_frames = s_test.up_bytes = s_test.sequence_gaps = 0;
-    s_test.ws_errors = 0;
-    s_test.last_stats_us = esp_timer_get_time();
-    s_test.sequence_valid = false;
-    s_test.state = TEST_RECORDING;
+    record_reset_stats();
+
     /* 发送任务创建失败时停止录音并恢复相关资源。 */
     if (app_task_create(&k_record_task_spec, NULL, &s_test.record_task) != ESP_OK)
     {
-        /* 发送任务创建失败后的录音停止结果。 */
-        esp_err_t cleanup = drv_us673_record_stop(RECORD_ACK_MS);
-        /* 录音停止成功时关闭录音通道并恢复就绪状态。 */
-        if (cleanup == ESP_OK)
-        {
-            drv_us673_record_close();
-            s_test.state = TEST_READY;
-        }
-        else
-        {
-            (void)recover_driver_and_workers();
-        }
+        record_start_failed_cleanup();
         *error = "sender start failed";
         return false;
     }
