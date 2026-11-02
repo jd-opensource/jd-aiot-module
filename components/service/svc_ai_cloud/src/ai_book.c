@@ -1995,7 +1995,7 @@ static void book_run_chapter(const book_req_t *req)
                        req->start_off,
                        req->include_tts);
 
-    /* 取消上一轮设置的"播完后打开麦克风"，避免切章时误开麦克风。 */
+    /* 取消上一轮设置的"播完后重新打开麦克风"，避免切章时错误地打开麦克风。 */
     drv_us673_clear_book_followup();
 
     /* 前置条件：参数副本不完整时本轮作废。 */
