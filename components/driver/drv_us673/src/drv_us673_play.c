@@ -752,52 +752,43 @@ static bool play_serve_get_locked(void)
     return play_serve_stream_frame();
 }
 
-/**
- * @brief 在播放任务上下文接收一块云流或书流数据，并推进起播与供数状态。
- * @param data 待写入的云流或书流数据地址。
- * @param len 待写入的数据字节数。
- * @param require_book 是否要求当前播放源为有声书。
- * @return 无返回值。
- */
-static void play_data_write(const uint8_t *data, int len, bool require_book)
+/* 判断一块下行数据是否允许写入播放环。 */
+static bool is_play_data_acceptable(int len, bool require_book)
 {
-
-    /* 阶段一：校验播放资源、数据长度、OTA 状态和书流所有权。 */
     /* 条件一：播放环未分配；条件二：数据长度非正；条件三：长度超过单条消息容量。 */
     if (!s_play.ring.buf || len <= 0 || len > PLAY_DATA_MAX_LEN)
     {
-
-        return;
+        return false;
     }
-
-    /* 条件：OTA 正在独占设备，拒绝处理播放数据。 */
+    /* 条件：OTA 正在独占设备。 */
     if (drv_us673_is_ota_running())
     {
-        return;
+        return false;
     }
-    /* 条件一：本数据要求书流所有权；条件二：当前并非有声书模式。 */
+    /* 条件一：本数据要求书流所有权；条件二：当前并不是有声书。 */
     if (require_book && !drv_us673_is_book())
     {
-        return;
+        return false;
     }
+    return true;
+}
 
-    /* 阶段二：提示音占用期间缓存后续音频，并记录提示音结束后的续播需求。 */
-    /* 条件：提示音正在占用播放通道。 */
-    if (us673_prompt_active())
+/* 提示音占用通道期间：先缓存数据，等提示音结束后再续播。 */
+static void play_cache_during_prompt(const uint8_t *data, int len, bool require_book)
+{
+    s_play.round_gen = s_play.owner_gen;
+    play_ring_write(data, len);
+    s_play.stat.in += len;
+    /* 条件：提示音期间到达的是普通云流而不是书流数据。 */
+    if (!require_book)
     {
-        s_play.round_gen = s_play.owner_gen;
-        play_ring_write(data, len);
-        s_play.stat.in += len;
-
-        /* 条件：提示音期间到达的是普通云流而非书流数据。 */
-        if (!require_book)
-        {
-            us673_prompt_mark_follow_feed();
-        }
-        return;
+        us673_prompt_mark_follow_feed();
     }
+}
 
-    /* 阶段三：进入云播放态；若旧 END 已发送，则重新打开当前数据流。 */
+/* 进入云播放来源；旧轮次已发过结束帧时重新打开数据流。 */
+static void play_enter_cloud_stream(void)
+{
     s_play.state = PLAY_CLOUD;
     /* 条件：旧播放轮次已经发送过结束帧。 */
     if (s_play.stream.end_sent)
@@ -807,19 +798,48 @@ static void play_data_write(const uint8_t *data, int len, bool require_book)
         us673_book_on_stream_reopened();
         drain_wdt_disarm();
     }
-    /* 阶段四：书流首包交给 MP3 对齐逻辑，其余数据直接追加到播放环。 */
-    /* 条件一：当前数据来自有声书；条件二：书流首包仍待 MP3 对齐。 */
+}
+
+/* 书流首包交给 MP3 对齐逻辑，其余数据直接追加到播放环。 */
+static void play_write_stream_data(const uint8_t *data, int len, bool require_book)
+{
+    /* 条件一：数据来自有声书；条件二：书流首包仍待 MP3 对齐。 */
     if (require_book && us673_book_lead_pending())
     {
         s_play.stat.in += us673_book_write_lead(data, len);
+        return;
     }
-    /* 否则：数据无需书流首包对齐，直接写入共享播放环。 */
-    else
+    play_ring_write(data, len);
+    s_play.stat.in += len;
+}
+
+/**
+ * @brief 在播放任务上下文接收一块云流或书流数据，并推进起播与供数状态。
+ * @param data 待写入的云流或书流数据地址。
+ * @param len 待写入的数据字节数。
+ * @param require_book 是否要求当前播放源为有声书。
+ * @return 无返回值。
+ */
+static void play_data_write(const uint8_t *data, int len, bool require_book)
+{
+    /* 前置条件：播放环不可用、长度越界、OTA 期间或书流所有权不符时直接丢弃。 */
+    if (!is_play_data_acceptable(len, require_book))
     {
-        play_ring_write(data, len);
-        s_play.stat.in += len;
+        return;
     }
-    /* 喂数据也是跟踪窗口的心跳：GET 停止后仍能靠数据到达把窗口汇总打出来。 */
+
+    /* 提示音占用通道期间只缓存数据，不碰播放状态。 */
+    if (us673_prompt_active())
+    {
+        play_cache_during_prompt(data, len, require_book);
+        return;
+    }
+
+    /* 进入云播放来源，再把这一块数据写进播放环。 */
+    play_enter_cloud_stream();
+    play_write_stream_data(data, len, require_book);
+
+    /* 喂数据也是起播跟踪窗口的心跳：GET 停了仍能把窗口汇总打出来。 */
     play_trace_tick(false, 0, false);
     play_serve_get_locked();
 }
@@ -1580,25 +1600,30 @@ static void engine_on_get(void)
     }
 }
 
-/**
- * @brief 处理无代次的 0x020D 播放结束确认。
- *
- * 提示音优先消费确认；声学测试停止态完成同步停止；普通云播放执行原有收尾回调。
- * @return 无返回值。
- */
-static void engine_on_tts_end(void)
+/* 本次 0x020D 结束确认对应的播放来源快照。 */
+typedef struct
 {
-    /* 条件：当前确认已由提示音状态机消费。 */
-    if (us673_prompt_on_tts_end())
-    {
-        return;
-    }
+    bool     cloud_done;    /* 本次确认是否结束云播放 */
+    bool     test_stopping; /* 是否在等显式停止确认 */
+    bool     test_done;     /* 是否结束声学测试播放 */
+    uint32_t stop_request;  /* 待确认的停止请求序号，非停止时按 0 处理 */
+} tts_end_target_t;
 
-    bool cloud_done = s_play.state == PLAY_CLOUD;            /* 本次确认是否结束云播放 */
-    bool test_stopping = s_play.state == PLAY_TEST_STOPPING; /* 是否等待显式停止确认 */
-    bool test_done = s_test_play.active || test_stopping;    /* 是否结束声学测试播放 */
-    uint32_t stop_request = test_stopping ? s_test_play.stop_request : 0; /* 待确认的停止请求 */
-    bool open_followup_mic = false; /* 是否需要打开书后追问麦克风 */
+/* 读一次当前播放来源，供结束确认分支使用。 */
+static tts_end_target_t tts_end_take_target(void)
+{
+    tts_end_target_t target = { 0 };
+
+    target.cloud_done = s_play.state == PLAY_CLOUD;
+    target.test_stopping = s_play.state == PLAY_TEST_STOPPING;
+    target.test_done = s_test_play.active || target.test_stopping;
+    target.stop_request = target.test_stopping ? s_test_play.stop_request : 0;
+    return target;
+}
+
+/* 一次播放结束确认之后，把共享播放状态清回空闲。 */
+static void play_clear_after_tts_end(void)
+{
     s_play.hang.no_ack = 0;
     s_play.hang.reported = false;
     drain_wdt_disarm();
@@ -1609,28 +1634,60 @@ static void engine_on_tts_end(void)
     s_play.stream.end_sent = false;
     s_play.stream.parked_get = false;
     s_play.stream.hd_block = false;
-    /* 条件一：测试播放仍标记为活动；条件二：正在等待显式停止确认。 */
-    if (test_done)
+}
+
+/* 声学测试的停止确认在这里回执，避免确认串进下一轮。 */
+static void play_finish_test_stop(const tts_end_target_t *target)
+{
+    /* 条件：本次确认结束了声学测试播放。 */
+    if (target->test_done)
     {
         s_test_play.active = false;
     }
-    /* 条件：本次确认对应显式停止请求。 */
-    if (test_stopping)
+    /* 条件：本次确认对应显式停止请求，其它情况不需要回执。 */
+    if (!target->test_stopping)
     {
-        /* DATA_END或INTERRUPT对应的唯一0x020D到达后才完成显式STOP，防止确认串入下一轮。 */
-        s_test_play.stop_request = 0;
-        s_test_play.ack = stop_request;
-        xSemaphoreGive(s_test_play.done);
+        return;
     }
-    open_followup_mic = us673_book_on_tts_end(cloud_done && !test_done);
-    /* 条件：有声书结束后需要免唤醒进入追问。 */
-    if (open_followup_mic)
+    s_test_play.stop_request = 0;
+    s_test_play.ack = target->stop_request;
+    xSemaphoreGive(s_test_play.done);
+}
+
+/* 有声书结束后打开麦克风，免唤醒直接进入追问。 */
+static void play_open_followup_mic(void)
+{
+    (void)cias_send(BYLE_CODEC_SET_ENTER_WAKE_UP, DEF_FILL, 0, NULL, NULL);
+    joyinside_log_info(TAG, "Post-book follow-up: mic opened without wake word");
+}
+
+/**
+ * @brief 处理无代次的 0x020D 播放结束确认。
+ *
+ * 提示音优先消费确认；声学测试停止时完成同步停止；普通云播放通知上层结束回调。
+ * @return 无返回值。
+ */
+static void engine_on_tts_end(void)
+{
+    /* 前置条件：这次确认已被提示音状态机用掉。 */
+    if (us673_prompt_on_tts_end())
     {
-        (void)cias_send(BYLE_CODEC_SET_ENTER_WAKE_UP, DEF_FILL, 0, NULL, NULL);
-        joyinside_log_info(TAG, "Post-book follow-up: mic opened without wake word");
+        return;
     }
+
+    /* 先记下这次确认属于哪个播放来源，再把共享播放状态清回空闲。 */
+    tts_end_target_t target = tts_end_take_target();
+    play_clear_after_tts_end();
+    play_finish_test_stop(&target);
+
+    /* 条件：有声书结束后需要免唤醒直接进入追问。 */
+    if (us673_book_on_tts_end(target.cloud_done && !target.test_done))
+    {
+        play_open_followup_mic();
+    }
+
     /* 条件一：本次结束的是云播放；条件二：不是测试播放；条件三：已注册回复结束回调。 */
-    if (cloud_done && !test_done && s_cb.on_reply_finished)
+    if (target.cloud_done && !target.test_done && s_cb.on_reply_finished)
     {
         s_cb.on_reply_finished(s_cb.ctx);
     }
