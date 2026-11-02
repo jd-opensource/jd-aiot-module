@@ -277,6 +277,97 @@ static void action_result_code_parse(int code, xiot_action_result_t *result)
  * @param[out] used_len 本次解析消耗的载荷字节数。
  * @return 解析成功返回 0；参数、类型或内存错误返回 -1。
  */
+static int
+prop_val_set_scalar(uint8_t type, const uint8_t *payload, xiot_prop_val_t *val, uint16_t *used_len)
+{
+    switch (type)
+    {
+    case UART_XIOT_FORMAT_BOOL:
+        val->type = XIOT_PROPERTY_TYPE_BOOL;
+        val->u = (uint8_t)payload[0];
+        *used_len = 1;
+        return 0;
+    case UART_XIOT_FORMAT_UINT8:
+        val->type = XIOT_PROPERTY_TYPE_UINT8;
+        val->u = (uint32_t)payload[0];
+        *used_len = 1;
+        return 0;
+    case UART_XIOT_FORMAT_UINT16:
+        val->type = XIOT_PROPERTY_TYPE_UINT16;
+        val->u = (uint32_t)READ_U16_BE(payload);
+        *used_len = 2;
+        return 0;
+    case UART_XIOT_FORMAT_UINT32:
+        val->type = XIOT_PROPERTY_TYPE_UINT32;
+        val->u = (uint32_t)READ_U32_BE(payload);
+        *used_len = 4;
+        return 0;
+    case UART_XIOT_FORMAT_INT8:
+        val->type = XIOT_PROPERTY_TYPE_INT8;
+        val->i = (int8_t)payload[0];
+        *used_len = 1;
+        return 0;
+    case UART_XIOT_FORMAT_INT16:
+        val->type = XIOT_PROPERTY_TYPE_INT16;
+        val->i = (int16_t)READ_I16_BE(payload);
+        *used_len = 2;
+        return 0;
+    case UART_XIOT_FORMAT_INT32:
+        val->type = XIOT_PROPERTY_TYPE_INT32;
+        val->i = (int32_t)READ_I32_BE(payload);
+        *used_len = 4;
+        return 0;
+    default:
+        return -1;
+    }
+}
+
+/* 解析协议字符串：一字节长度 + 正文，正文拷进独立缓冲区。 */
+static int prop_val_set_string(const uint8_t *payload, xiot_prop_val_t *val, uint16_t *used_len)
+{
+    /* 协议字符串字节数。 */
+    uint8_t len = payload[0];
+    val->s = app_mem_alloc_psram(len + 1);
+    /* 字符串存储分配失败时返回解析失败。 */
+    if (!val->s)
+    {
+        return -1;
+    }
+    val->type = XIOT_PROPERTY_TYPE_STRING;
+    memcpy(val->s, payload + 1, len);
+    val->s[len] = '\0';
+    *used_len = 1 + len;
+    return 0;
+}
+
+/* 解析大端序 4 字节浮点值。 */
+static int prop_val_set_float(const uint8_t *payload, xiot_prop_val_t *val, uint16_t *used_len)
+{
+    /* 按大端序读取的浮点位模式。 */
+    uint32_t tmp = READ_U32_BE(payload);
+    /* 位模式还原后的单精度浮点值。 */
+    float f32;
+    memcpy(&f32, &tmp, sizeof(float));
+    val->type = XIOT_PROPERTY_TYPE_FLOAT;
+    val->f = (double)f32;
+    *used_len = 4;
+    return 0;
+}
+
+/* 解析 1 字节小数位 + 8 字节定点的 NUMBER 值。 */
+static int prop_val_set_number(const uint8_t *payload, xiot_prop_val_t *val, uint16_t *used_len)
+{
+    /* 十进制定点数的小数位数。 */
+    uint8_t bit = payload[0];
+    /* 拼接高低 32 位后的有符号定点整数。 */
+    int64_t n = ((int64_t)(READ_U32_BE(payload + 1)) << 32) | (READ_U32_BE(payload + 5));
+    val->type = XIOT_PROPERTY_TYPE_FLOAT;
+    val->f = n / 1.0 / pow(10, bit);
+    *used_len = 9;
+    return 0;
+}
+
+/* 按格式把单个属性值正文解析成 xiot 属性值。 */
 static int property_value_set(uint8_t type, const uint8_t *payload, xiot_prop_val_t *val, uint16_t *used_len)
 {
     /* 载荷、输出值或消耗长度指针任一为空时无法解析。 */
@@ -286,91 +377,30 @@ static int property_value_set(uint8_t type, const uint8_t *payload, xiot_prop_va
     }
     *used_len = 0;
 
-    /* 按格式解析数值并记录消耗长度。 */
+    /* 按格式选解析器。 */
     switch (type)
     {
     case UART_XIOT_FORMAT_BOOL:
-        val->type = XIOT_PROPERTY_TYPE_BOOL;
-        val->u = (uint8_t)payload[0];
-        *used_len = 1;
-        break;
     case UART_XIOT_FORMAT_UINT8:
-        val->type = XIOT_PROPERTY_TYPE_UINT8;
-        val->u = (uint32_t)payload[0];
-        *used_len = 1;
-        break;
     case UART_XIOT_FORMAT_UINT16:
-        val->type = XIOT_PROPERTY_TYPE_UINT16;
-        val->u = (uint32_t)READ_U16_BE(payload);
-        *used_len = 2;
-        break;
     case UART_XIOT_FORMAT_UINT32:
-        val->type = XIOT_PROPERTY_TYPE_UINT32;
-        val->u = (uint32_t)READ_U32_BE(payload);
-        *used_len = 4;
-        break;
     case UART_XIOT_FORMAT_INT8:
-        val->type = XIOT_PROPERTY_TYPE_INT8;
-        val->i = (int8_t)payload[0];
-        *used_len = 1;
-        break;
     case UART_XIOT_FORMAT_INT16:
-        val->type = XIOT_PROPERTY_TYPE_INT16;
-        val->i = (int16_t)READ_I16_BE(payload);
-        *used_len = 2;
-        break;
     case UART_XIOT_FORMAT_INT32:
-        val->type = XIOT_PROPERTY_TYPE_INT32;
-        val->i = (int32_t)READ_I32_BE(payload);
-        *used_len = 4;
-        break;
+        return prop_val_set_scalar(type, payload, val, used_len);
     case UART_XIOT_FORMAT_STRING:
-    {
-        /* 协议字符串字节数。 */
-        uint8_t len = payload[0];
-        val->s = app_mem_alloc_psram(len + 1);
-        /* 字符串存储分配失败时返回解析失败。 */
-        if (!val->s)
-        {
-            return -1;
-        }
-        val->type = XIOT_PROPERTY_TYPE_STRING;
-        memcpy(val->s, payload + 1, len);
-        val->s[len] = '\0';
-        *used_len = 1 + len;
-        break;
-    }
+        return prop_val_set_string(payload, val, used_len);
     case UART_XIOT_FORMAT_FLOAT:
-    {
-        /* 按大端序读取的浮点位模式。 */
-        uint32_t tmp = READ_U32_BE(payload);
-        /* 位模式还原后的单精度浮点值。 */
-        float f32;
-        memcpy(&f32, &tmp, sizeof(float));
-        val->type = XIOT_PROPERTY_TYPE_FLOAT;
-        val->f = (double)f32;
-        *used_len = 4;
-        break;
-    }
+        return prop_val_set_float(payload, val, used_len);
     case UART_XIOT_FORMAT_NUMBER:
-    {
-        /* 十进制定点数的小数位数。 */
-        uint8_t bit = payload[0];
-        /* 拼接高低 32 位后的有符号定点整数。 */
-        int64_t n = ((int64_t)(READ_U32_BE(payload + 1)) << 32) | (READ_U32_BE(payload + 5));
-        val->type = XIOT_PROPERTY_TYPE_FLOAT;
-        val->f = n / 1.0 / pow(10, bit);
-        *used_len = 9;
-        break;
-    }
+        return prop_val_set_number(payload, val, used_len);
     case UART_XIOT_FORMAT_COMBINATION:
     case UART_XIOT_FORMAT_ARRAY:
         /* 暂不解析组合与数组值。 */
-        break;
+        return 0;
     default:
         return -1;
     }
-    return 0;
 }
 
 /**
@@ -449,6 +479,15 @@ static void property_value_release(xiot_prop_val_t *val)
     {
         app_mem_free(val->s);
         val->s = NULL;
+    }
+}
+
+/* 释放前 count 个属性值里持有的动态字符串。 */
+static void prop_release_vals(xiot_prop_val_t *vals, uint8_t count)
+{
+    for (uint8_t i = 0; i < count; i++)
+    {
+        property_value_release(&vals[i]);
     }
 }
 
@@ -537,6 +576,96 @@ static int property_values_set(uint8_t type,
     return 0;
 }
 
+/* 编码单字节标量：格式字节 + 1 字节值。 */
+static uint16_t value_put_u8(uint8_t fmt, uint8_t raw, uint8_t *payload, uint16_t cap)
+{
+    /* 前置条件：剩余载荷不足两个字节。 */
+    if (cap < 2)
+    {
+        return 0;
+    }
+    payload[0] = fmt;
+    payload[1] = raw;
+    return 2;
+}
+
+/* 编码双字节标量：格式字节 + 2 字节大端值。 */
+static uint16_t value_put_u16(uint8_t fmt, uint16_t raw, uint8_t *payload, uint16_t cap)
+{
+    /* 前置条件：剩余载荷不足三个字节。 */
+    if (cap < 3)
+    {
+        return 0;
+    }
+    /* 变量：编码写入偏移。 */
+    uint16_t offset = 0;
+    payload[offset++] = fmt;
+    PAYLOAD_SET_UINT16(payload, offset, raw);
+    return offset;
+}
+
+/* 编码四字节标量：格式字节 + 4 字节大端值。 */
+static uint16_t value_put_u32(uint8_t fmt, uint32_t raw, uint8_t *payload, uint16_t cap)
+{
+    /* 前置条件：剩余载荷不足五个字节。 */
+    if (cap < 5)
+    {
+        return 0;
+    }
+    /* 变量：编码写入偏移。 */
+    uint16_t offset = 0;
+    payload[offset++] = fmt;
+    PAYLOAD_SET_UINT32(payload, offset, raw);
+    return offset;
+}
+
+/* 编码数值：格式字节、精度 6 和放大 1e6 的八字节定点数。 */
+static uint16_t value_put_number(double value, uint8_t *payload, uint16_t cap)
+{
+    /* 前置条件：剩余载荷不足格式、精度和八字节定点值。 */
+    if (cap < 10)
+    {
+        return 0;
+    }
+    /* 变量：编码写入偏移。 */
+    uint16_t offset = 0;
+    payload[offset++] = UART_XIOT_FORMAT_NUMBER;
+    payload[offset++] = 6;
+    /* 浮点值放大一百万倍后的定点整数位模式。 */
+    uint64_t scaled = (uint64_t)(int64_t)(value * 1000000);
+    PAYLOAD_SET_I32(payload, offset, (int32_t)(scaled >> 32));
+    PAYLOAD_SET_I32(payload, offset, (int32_t)scaled);
+    return offset;
+}
+
+/* 编码字符串：格式字节、一字节长度和正文。 */
+static uint16_t value_put_string(const char *text, uint8_t *payload, uint16_t cap)
+{
+    /* 变量：待编码字符串长度；空指针按空字符串处理。 */
+    size_t str_len = text ? strlen(text) : 0;
+    /* 前置条件：长度超出单字节长度字段上限。 */
+    if (str_len > UINT8_MAX)
+    {
+        return 0;
+    }
+    /* 前置条件：格式头、长度字段和正文总长超过容量。 */
+    if ((uint32_t)2 + str_len > cap)
+    {
+        return 0;
+    }
+    /* 变量：编码写入偏移。 */
+    uint16_t offset = 0;
+    payload[offset++] = UART_XIOT_FORMAT_STRING;
+    payload[offset++] = (uint8_t)str_len;
+    /* 字符串非空时复制正文并推进偏移。 */
+    if (str_len > 0)
+    {
+        memcpy(&payload[offset], text, str_len);
+        offset += str_len;
+    }
+    return offset;
+}
+
 /**
  * @brief 将 xiot 属性值编码为 MCU 线协议载荷。
  * @param[in] val 待编码的 xiot 属性值。
@@ -546,127 +675,39 @@ static int property_values_set(uint8_t type,
  */
 static uint16_t value_to_protocol(const xiot_prop_val_t *val, uint8_t *payload, uint16_t cap)
 {
-    /* 校验容量并初始化编码偏移。 */
-    uint16_t offset = 0;
     /* 按属性类型写入协议载荷。 */
     switch (val->type)
     {
     case XIOT_PROPERTY_TYPE_BOOL:
-        /* 剩余载荷不足两个字节时无法编码当前单字节值。 */
-        if (cap < 2)
-        {
-            return 0;
-        }
-        payload[offset++] = UART_XIOT_FORMAT_BOOL;
-        payload[offset++] = val->u ? 1 : 0;
-        break;
+        return value_put_u8(UART_XIOT_FORMAT_BOOL, val->u ? 1 : 0, payload, cap);
     case XIOT_PROPERTY_TYPE_UINT8:
-        /* 剩余载荷不足两个字节时无法编码当前单字节值。 */
-        if (cap < 2)
-        {
-            return 0;
-        }
-        payload[offset++] = UART_XIOT_FORMAT_UINT8;
-        payload[offset++] = (uint8_t)val->u;
-        break;
-    case XIOT_PROPERTY_TYPE_UINT16:
-        /* 剩余载荷不足三个字节时无法编码当前双字节值。 */
-        if (cap < 3)
-        {
-            return 0;
-        }
-        payload[offset++] = UART_XIOT_FORMAT_UINT16;
-        PAYLOAD_SET_UINT16(payload, offset, (uint16_t)val->u);
-        break;
-    case XIOT_PROPERTY_TYPE_UINT32:
-        /* 剩余载荷不足五个字节时无法编码当前四字节值。 */
-        if (cap < 5)
-        {
-            return 0;
-        }
-        payload[offset++] = UART_XIOT_FORMAT_UINT32;
-        PAYLOAD_SET_UINT32(payload, offset, (uint32_t)val->u);
-        break;
+        return value_put_u8(UART_XIOT_FORMAT_UINT8, (uint8_t)val->u, payload, cap);
     case XIOT_PROPERTY_TYPE_INT8:
-        /* 剩余载荷不足两个字节时无法编码当前单字节值。 */
-        if (cap < 2)
-        {
-            return 0;
-        }
-        payload[offset++] = UART_XIOT_FORMAT_INT8;
-        payload[offset++] = (int8_t)val->i;
-        break;
+        return value_put_u8(UART_XIOT_FORMAT_INT8, (uint8_t)(int8_t)val->i, payload, cap);
+    case XIOT_PROPERTY_TYPE_UINT16:
+        return value_put_u16(UART_XIOT_FORMAT_UINT16, (uint16_t)val->u, payload, cap);
     case XIOT_PROPERTY_TYPE_INT16:
-        /* 剩余载荷不足三个字节时无法编码当前双字节值。 */
-        if (cap < 3)
-        {
-            return 0;
-        }
-        payload[offset++] = UART_XIOT_FORMAT_INT16;
-        PAYLOAD_SET_I16(payload, offset, (int16_t)val->i);
-        break;
+        return value_put_u16(UART_XIOT_FORMAT_INT16, (uint16_t)(int16_t)val->i, payload, cap);
+    case XIOT_PROPERTY_TYPE_UINT32:
+        return value_put_u32(UART_XIOT_FORMAT_UINT32, (uint32_t)val->u, payload, cap);
     case XIOT_PROPERTY_TYPE_INT32:
-        /* 剩余载荷不足五个字节时无法编码当前四字节值。 */
-        if (cap < 5)
-        {
-            return 0;
-        }
-        payload[offset++] = UART_XIOT_FORMAT_INT32;
-        PAYLOAD_SET_I32(payload, offset, (int32_t)val->i);
-        break;
+        return value_put_u32(UART_XIOT_FORMAT_INT32, (uint32_t)(int32_t)val->i, payload, cap);
     case XIOT_PROPERTY_TYPE_FLOAT:
     case XIOT_PROPERTY_TYPE_NUMBER:
-    {
-        /* MCU 使用放大 1e6 的定点数。 */
-        /* 剩余载荷不足格式、精度和八字节定点值时无法编码。 */
-        if (cap < 10)
-        {
-            return 0;
-        }
-        payload[offset++] = UART_XIOT_FORMAT_NUMBER;
-        payload[offset++] = 6;
-        /* 浮点值放大一百万倍后的定点整数位模式。 */
-        uint64_t scaled = (uint64_t)(int64_t)(val->f * 1000000);
-        PAYLOAD_SET_I32(payload, offset, (int32_t)(scaled >> 32));
-        PAYLOAD_SET_I32(payload, offset, (int32_t)scaled);
-        break;
-    }
+        return value_put_number(val->f, payload, cap);
     case XIOT_PROPERTY_TYPE_STRING:
-    {
-        /* 待编码字符串长度；空指针按空字符串处理，用 size_t 承载避免超长时回绕。 */
-        size_t str_len = val->s ? strlen(val->s) : 0;
-        /* 长度超出单字节长度字段上限时无法编码。 */
-        if (str_len > UINT8_MAX)
-        {
-            return 0;
-        }
-        /* 当前偏移、两字节格式头和字符串数据总长超过容量时放弃编码。 */
-        if ((uint32_t)offset + 2 + str_len > cap)
-        {
-            return 0;
-        }
-        payload[offset++] = UART_XIOT_FORMAT_STRING;
-        payload[offset++] = (uint8_t)str_len;
-        /* 字符串非空时复制正文并推进偏移。 */
-        if (str_len > 0)
-        {
-            memcpy(&payload[offset], val->s, str_len);
-            offset += str_len;
-        }
-        break;
-    }
+        return value_put_string(val->s, payload, cap);
     case XIOT_PROPERTY_TYPE_COMBINATION:
         /* 组合值至少需要一个格式字节，容量不足时放弃编码。 */
         if (cap < 1)
         {
             return 0;
         }
-        payload[offset++] = UART_XIOT_FORMAT_COMBINATION;
-        break;
+        payload[0] = UART_XIOT_FORMAT_COMBINATION;
+        return 1;
     default:
         return 0;
     }
-    return offset;
 }
 
 /**
@@ -756,6 +797,55 @@ static uint16_t array_element_to_protocol(const xiot_prop_val_t *val, uint8_t *p
     return body_len;
 }
 
+/* 校验数组元素是否同类型，返回统一元素格式；不支持时返回 -1。 */
+static int values_array_format(const xiot_prop_val_t *vals, int val_cnt)
+{
+    /* 前置条件：元素数量超过一字节上限。 */
+    if (val_cnt > UINT8_MAX)
+    {
+        return -1;
+    }
+    /* 变量：数组统一元素格式。 */
+    int format = array_element_format(&vals[0]);
+    /* 前置条件：首元素类型不支持。 */
+    if (format < 0)
+    {
+        return -1;
+    }
+    /* 任一元素格式不同都表示异构数组，当前协议不支持。 */
+    for (int i = 1; i < val_cnt; i++)
+    {
+        /* 当前元素格式与首元素不一致时拒绝编码。 */
+        if (array_element_format(&vals[i]) != format)
+        {
+            return -1;
+        }
+    }
+    return format;
+}
+
+/* 逐项编码数组元素正文，返回写后的偏移；任一元素失败返回 0。 */
+static uint16_t values_fill_elements(const xiot_prop_val_t *vals,
+                                     int val_cnt,
+                                     uint8_t *payload,
+                                     uint16_t offset,
+                                     uint16_t cap)
+{
+    /* 逐项编码数组元素正文。 */
+    for (int i = 0; i < val_cnt; i++)
+    {
+        /* 变量：当前元素正文字节数。 */
+        uint16_t item_len = array_element_to_protocol(&vals[i], payload + offset, (uint16_t)(cap - offset));
+        /* 当前元素无法编码时终止整个数组编码。 */
+        if (item_len == 0)
+        {
+            return 0;
+        }
+        offset += item_len;
+    }
+    return offset;
+}
+
 /**
  * @brief 将动作参数的单值或同类型数组编码为 MCU 线协议载荷。
  * @param[in] vals 待编码的参数值数组。
@@ -779,51 +869,24 @@ static uint16_t values_to_protocol(const xiot_prop_val_t *vals,
     {
         return value_to_protocol(&vals[0], payload, cap);
     }
-    /* 数组数量超过一字节上限时无法编码。 */
-    if (val_cnt > UINT8_MAX)
-    {
-        return 0;
-    }
-
-    int format = array_element_format(&vals[0]); /* 数组统一元素格式。 */
-    /* 首元素类型不支持时无法编码数组。 */
+    /* 前置条件：元素类型不支持或数组内类型不一致。 */
+    int format = values_array_format(vals, val_cnt);
     if (format < 0)
     {
         return 0;
     }
-    /* 任一元素格式不同都表示异构数组，当前协议不支持。 */
-    for (int i = 1; i < val_cnt; i++)
-    {
-        /* 当前元素格式与首元素不一致时拒绝编码。 */
-        if (array_element_format(&vals[i]) != format)
-        {
-            return 0;
-        }
-    }
-    /* 数组头需要类型、数量和元素类型三个字节。 */
+    /* 前置条件：剩余容量不足数组头的三个字节。 */
     if (cap < 3)
     {
         return 0;
     }
 
-    uint16_t offset = 0; /* 当前数组载荷写入偏移。 */
+    /* 先写数组头：类型、数量和统一元素类型。 */
+    uint16_t offset = 0;
     payload[offset++] = UART_XIOT_FORMAT_ARRAY;
     payload[offset++] = (uint8_t)val_cnt;
     payload[offset++] = (uint8_t)format;
-    /* 逐项编码数组元素正文。 */
-    for (int i = 0; i < val_cnt; i++)
-    {
-        uint16_t item_len = array_element_to_protocol(&vals[i],
-                                                      payload + offset,
-                                                      (uint16_t)(cap - offset)); /* 当前元素正文字节数。 */
-        /* 当前元素无法编码时终止整个数组编码。 */
-        if (item_len == 0)
-        {
-            return 0;
-        }
-        offset += item_len;
-    }
-    return offset;
+    return values_fill_elements(vals, val_cnt, payload, offset, cap);
 }
 
 /**
@@ -892,12 +955,11 @@ static void iot_prop_change_scalar(int siid, int piid, uint8_t fmt, uint32_t val
     /* 当前云客户端，用于发送属性变化消息。 */
     void *client = iot_cloud_get_client();
 
-    /* 属性标识，描述本次上报的 DID、SIID 和 PIID。 */
+    /* 变量：上报的属性标识，和它对应的属性值。 */
     xiot_prop_info_t info =
     {
         0
     };
-    /* 属性值，记录数据类型和无符号数值。 */
     xiot_prop_val_t val =
     {
         0
@@ -914,9 +976,9 @@ static void iot_prop_change_scalar(int siid, int piid, uint8_t fmt, uint32_t val
         0
     };
     xcp_client_get_packet_id(client, ids);
-    /* 待发送的属性变化 JSON 消息。 */
+    /* 待发送的属性变化消息。 */
     cJSON *report = xiot_property_change_message_create(ids, &info, &val, 1);
-    /* JSON 消息创建成功时发送，并在发送后释放消息对象。 */
+    /* 消息创建成功时发送，并在发送后释放。 */
     if (report)
     {
         xcp_client_send(client, report);
@@ -939,6 +1001,101 @@ static void spec_ack(uint16_t rsp_cmd, uint8_t result)
     drv_at_uart_raw_send(rsp_cmd, &payload, 1);
 }
 
+/* 从 offset 读一个类型字节和值正文，成功时推进 offset 并填好值。 */
+static bool prop_value_parse_at(const uint8_t *payload, uint16_t payload_len, uint16_t *offset, xiot_prop_val_t *val)
+{
+    /* 变量：当前属性值解析消耗的字节数。 */
+    uint16_t used_len = 0;
+    if (property_value_set_bounded(payload[*offset],
+                                   &payload[*offset + 1],
+                                   (uint16_t)(payload_len - *offset - 1),
+                                   val,
+                                   &used_len) != 0)
+    {
+        return false;
+    }
+    *offset += (uint16_t)(1 + used_len);
+    return true;
+}
+
+/* 解析属性变更载荷的各项标识和值；任何一项越界或非法返回 false。 */
+static bool
+prop_change_parse(const uint8_t *payload, uint16_t payload_len, uint8_t count, xiot_prop_info_t *infos,
+                  xiot_prop_val_t *vals, const char *did)
+{
+    /* 变量：当前载荷读取偏移，首字节是属性数量。 */
+    uint16_t offset = 1;
+    for (uint8_t i = 0; i < count; i++)
+    {
+        /* 前置条件：当前偏移再读八字节标识和一字节类型会超出载荷。 */
+        if ((uint32_t)offset + 9 > payload_len)
+        {
+            joyinside_log_warn(TAG, "prop change: truncated at prop %u (offset=%u len=%u)",
+                               (unsigned)i, (unsigned)offset, (unsigned)payload_len);
+            return false;
+        }
+        infos[i].did = did;
+        infos[i].siid = READ_U32_BE(&payload[offset]);
+        offset += 4;
+        infos[i].piid = READ_U32_BE(&payload[offset]);
+        offset += 4;
+        /* 前置条件：值正文越界、类型非法或内存不足。 */
+        if (!prop_value_parse_at(payload, payload_len, &offset, &vals[i]))
+        {
+            joyinside_log_warn(TAG, "prop change: invalid value at prop %u", (unsigned)i);
+            return false;
+        }
+    }
+    return true;
+}
+
+/* 生成属性变更消息并提交云端；返回云端是否接受。 */
+static bool prop_change_report(void *client, xiot_prop_info_t *infos, xiot_prop_val_t *vals, uint8_t count)
+{
+    /* 变量：云消息包 ID。 */
+    char ids[21] =
+    {
+        0
+    };
+    xcp_client_get_packet_id(client, ids);
+    /* 变量：待发送的属性变更消息。 */
+    cJSON *report = xiot_property_change_message_create(ids, infos, vals, count);
+    bool sent = (report != NULL && xcp_client_send(client, report) == 0);
+    cJSON_Delete(report);
+    return sent;
+}
+
+/* 解析一帧属性变更并提交云端，返回回给 MCU 的结果码。 */
+static uint8_t prop_change_run(const uint8_t *payload, uint16_t payload_len, uint8_t count)
+{
+    /* 第 1 步：按数量申请标识与值数组。 */
+    xiot_prop_info_t *infos = app_mem_calloc_psram(count, sizeof(xiot_prop_info_t));
+    xiot_prop_val_t *vals = app_mem_calloc_psram(count, sizeof(xiot_prop_val_t));
+    /* 前置条件：任一数组分配失败。 */
+    if (!infos || !vals)
+    {
+        joyinside_log_err(TAG, "OOM in prop change (%u props)", (unsigned)count);
+        app_mem_free(infos);
+        app_mem_free(vals);
+        return 1;
+    }
+
+    /* 第 2 步：整帧合法时才生成云消息并提交。 */
+    /* 变量：回传 MCU 的结果，默认失败。 */
+    uint8_t result = 1;
+    if (prop_change_parse(payload, payload_len, count, infos, vals, iot_spec_did()) &&
+        prop_change_report(iot_cloud_get_client(), infos, vals, count))
+    {
+        result = 0;
+    }
+
+    /* 收尾：释放值里的字符串和数组。 */
+    prop_release_vals(vals, count);
+    app_mem_free(infos);
+    app_mem_free(vals);
+    return result;
+}
+
 /**
  * @brief 解析 MCU 属性变更载荷，上报云端并向 MCU 应答。
  * @param[in] payload 属性数量及各属性标识、类型和值组成的载荷。
@@ -947,175 +1104,29 @@ static void spec_ack(uint16_t rsp_cmd, uint8_t result)
  */
 static void spec_prop_change(const uint8_t *payload, uint16_t payload_len)
 {
-    /* 云链路、客户端或设备 DID 尚未就绪时向 MCU 返回失败。 */
-    if (!iot_spec_link_ready())
+    /* 前置条件：云链路未就绪，或载荷不足属性数量字段。 */
+    if (!iot_spec_link_ready() || payload_len < 1)
     {
         spec_ack(SPEC_CMD_PROP_CHANGE_REPORT_RSP, 1);
         return;
     }
-    /* 当前云客户端，用于发送属性变更消息。 */
-    void *client = iot_cloud_get_client();
-    /* 当前设备 DID，写入每个待上报属性标识。 */
-    const char *did = iot_spec_did();
-
-    /* 当前载荷读取偏移，用于逐字段推进解析位置。 */
-    uint16_t offset = 0;
-    /* 载荷不足属性数量字段时向 MCU 返回失败。 */
-    if (payload_len < 1)
-    {
-        spec_ack(SPEC_CMD_PROP_CHANGE_REPORT_RSP, 1);
-        return;
-    }
-    /* 待解析属性数量，首字节读取后偏移指向第一项。 */
-    uint8_t count = payload[offset++];
-    /* 属性数量为零时无需上报，直接向 MCU 返回成功。 */
-    if (count == 0)
+    /* 前置条件：属性数量为零时无需上报。 */
+    if (payload[0] == 0)
     {
         spec_ack(SPEC_CMD_PROP_CHANGE_REPORT_RSP, 0);
         return;
     }
-
-    /* 属性标识数组，承载各项 DID、SIID 和 PIID。 */
-    xiot_prop_info_t *infos = app_mem_calloc_psram(count, sizeof(xiot_prop_info_t));
-    /* 属性值数组，与属性标识数组按索引一一对应。 */
-    xiot_prop_val_t *vals = app_mem_calloc_psram(count, sizeof(xiot_prop_val_t));
-    /* infos 分配失败或 vals 分配失败时释放已分配资源并向 MCU 返回失败。 */
-    if (!infos || !vals)
-    {
-        joyinside_log_err(TAG, "OOM in prop change (%u props)", (unsigned)count);
-        app_mem_free(infos);
-        app_mem_free(vals);
-        spec_ack(SPEC_CMD_PROP_CHANGE_REPORT_RSP, 1);
-        return;
-    }
-
-    /* parse_ok 表示全部属性均通过边界和类型校验。 */
-    bool parse_ok = true;
-    /* 属性索引，用于依次填充标识和值数组。 */
-    for (uint8_t i = 0; i < count; i++)
-    {
-        /* 当前偏移再读取八字节标识和一字节类型会超过载荷长度时拒绝整帧。 */
-        if ((uint32_t)offset + 9 > payload_len)
-        {
-            joyinside_log_warn(TAG,
-                               "prop change: truncated at prop %u (offset=%u len=%u)",
-                               (unsigned)i,
-                               (unsigned)offset,
-                               (unsigned)payload_len);
-            parse_ok = false;
-            break;
-        }
-        infos[i].did = did;
-        infos[i].siid = READ_U32_BE(&payload[offset]);
-        offset += 4;
-        infos[i].piid = READ_U32_BE(&payload[offset]);
-        offset += 4;
-        /* 当前属性的协议数据类型，用于解析后续值载荷。 */
-        uint8_t type = payload[offset++];
-        /* 当前属性值解析消耗的字节数，用于推进载荷偏移。 */
-        uint16_t used_len = 0;
-        /* 值正文越界、类型非法或内存不足时拒绝整帧，禁止部分上报。 */
-        if (property_value_set_bounded(type,
-                                       &payload[offset],
-                                       (uint16_t)(payload_len - offset),
-                                       &vals[i],
-                                       &used_len) != 0)
-        {
-            joyinside_log_warn(TAG, "prop change: invalid value at prop %u", (unsigned)i);
-            parse_ok = false;
-            break;
-        }
-        offset += used_len;
-    }
-
-    /* result 表示整帧解析并提交云端的最终结果，默认失败。 */
-    uint8_t result = 1;
-    /* report 保存成功解析后生成的云端属性变更消息。 */
-    cJSON *report = NULL;
-    /* 只有完整合法的属性帧才允许生成并提交云消息。 */
-    if (parse_ok)
-    {
-        /* 云消息包 ID 缓冲区，用于关联本次属性变更消息。 */
-        char ids[21] =
-        {
-            0
-        };
-        xcp_client_get_packet_id(client, ids);
-        report = xiot_property_change_message_create(ids, infos, vals, count);
-        /* JSON 构造成功且云客户端接受发送时，才向 MCU 报告成功。 */
-        if (report != NULL && xcp_client_send(client, report) == 0)
-        {
-            result = 0;
-        }
-    }
-
-    /* 属性索引，用于逐项释放解析期间分配的字符串值。 */
-    for (uint8_t i = 0; i < count; i++)
-    {
-        property_value_release(&vals[i]);
-    }
-    cJSON_Delete(report);
-    app_mem_free(infos);
-    app_mem_free(vals);
-    spec_ack(SPEC_CMD_PROP_CHANGE_REPORT_RSP, result);
+    spec_ack(SPEC_CMD_PROP_CHANGE_REPORT_RSP, prop_change_run(payload, payload_len, payload[0]));
 }
 
-/*
- * 功能：解析 MCU 事件通知，生成云端事件消息并回传处理结果。
- * 参数 payload：事件载荷，依次包含服务 ID、事件 ID 和参数列表。
- * 参数 payload_len：事件载荷的字节长度，用于边界校验。
- * 返回值：无；通过事件触发响应帧返回成功或失败状态。
- */
-static void spec_event_notify(const uint8_t *payload, uint16_t payload_len)
+/* 解析事件参数；失败时把数量收缩为已解析数量并返回 false。 */
+static bool event_notify_parse(const uint8_t *payload, uint16_t payload_len, uint8_t *count, xiot_prop_arg_t *arg)
 {
-    /* 链路未就绪时无法上报事件，直接返回失败响应。 */
-    if (!iot_spec_link_ready())
+    /* 变量：当前解析位置，前面九个字节是固定头部。 */
+    uint16_t offset = 9;
+    for (int i = 0; i < *count; i++)
     {
-        spec_ack(SPEC_CMD_EVENT_TRIGGER_REPORT_RSP, 1);
-        return;
-    }
-    /* client：当前云连接客户端，用于发送事件消息。 */
-    void *client = iot_cloud_get_client();
-
-    /* offset：当前解析位置相对载荷起点的字节偏移。 */
-    uint16_t offset = 0;
-    /* 载荷不足固定头部九字节时，事件标识和参数数量不完整。 */
-    if (payload_len < 9)
-    {
-        joyinside_log_warn(TAG, "event notify: truncated header (len=%u)", (unsigned)payload_len);
-        spec_ack(SPEC_CMD_EVENT_TRIGGER_REPORT_RSP, 1);
-        return;
-    }
-    /* siid：事件所属服务 ID。 */
-    uint32_t siid = READ_U32_BE(&payload[offset]);
-    offset += 4;
-    /* eiid：待上报的事件 ID。 */
-    uint32_t eiid = READ_U32_BE(&payload[offset]);
-    offset += 4;
-    /* count：事件参数数量，载荷截断时收缩为已解析数量。 */
-    uint8_t count = payload[offset++];
-
-    /* arg：事件参数数组；无参数时保持为空。 */
-    xiot_prop_arg_t *arg = NULL;
-    /* 参数数量非零时才分配参数数组。 */
-    if (count != 0)
-    {
-        arg = app_mem_calloc_psram(count, sizeof(xiot_prop_arg_t));
-        /* 参数数组分配失败时无法构造完整事件，返回失败响应。 */
-        if (!arg)
-        {
-            joyinside_log_err(TAG, "OOM in event notify (%u args)", (unsigned)count);
-            spec_ack(SPEC_CMD_EVENT_TRIGGER_REPORT_RSP, 1);
-            return;
-        }
-    }
-
-    /* parse_ok 表示所有事件参数均完整且通过类型校验。 */
-    bool parse_ok = true;
-    /* i：当前解析的事件参数下标。 */
-    for (int i = 0; i < count; i++)
-    {
-        /* 当前偏移加最小参数头五字节超过总长度时拒绝整帧。 */
+        /* 前置条件：当前偏移加最小参数头五字节超过总长度。 */
         if ((uint32_t)offset + 5 > payload_len)
         {
             joyinside_log_warn(TAG,
@@ -1123,17 +1134,16 @@ static void spec_event_notify(const uint8_t *payload, uint16_t payload_len)
                                i,
                                (unsigned)offset,
                                (unsigned)payload_len);
-            count = (uint8_t)i;
-            parse_ok = false;
-            break;
+            *count = (uint8_t)i;
+            return false;
         }
         arg[i].info.piid = READ_U32_BE(&payload[offset]);
         offset += 4;
-        /* type：当前事件参数的物模型数据类型。 */
+        /* 变量：当前事件参数的物模型数据类型。 */
         uint8_t type = payload[offset++];
-        /* used_len：当前参数值实际消耗的载荷字节数。 */
+        /* 变量：当前参数值实际消耗的载荷字节数。 */
         uint16_t used_len = 0;
-        /* 单值或数组参数越界、类型非法或内存不足时拒绝整帧。 */
+        /* 前置条件：单值或数组参数越界、类型非法或内存不足。 */
         if (property_values_set(type,
                                 &payload[offset],
                                 (uint16_t)(payload_len - offset),
@@ -1142,35 +1152,37 @@ static void spec_event_notify(const uint8_t *payload, uint16_t payload_len)
                                 &used_len) != 0)
         {
             joyinside_log_warn(TAG, "event notify: invalid value at arg %d", i);
-            count = (uint8_t)i;
-            parse_ok = false;
-            break;
+            *count = (uint8_t)i;
+            return false;
         }
         offset += used_len;
     }
+    return true;
+}
 
-    /* result：回传 MCU 的事件上报结果，默认失败。 */
-    uint8_t result = 1;
-    /* report：仅在整帧合法时生成的云端事件消息。 */
-    cJSON *report = NULL;
-    /* 完整解析全部参数后才允许创建并提交事件消息。 */
-    if (parse_ok)
+/* 生成事件发生消息并提交云端；返回云端是否接受。 */
+static bool event_notify_report(void *client,
+                                uint32_t siid,
+                                uint32_t eiid,
+                                const xiot_prop_arg_t *arg,
+                                uint8_t count)
+{
+    /* 变量：云消息包 ID。 */
+    char ids[21] =
     {
-        /* ids：云消息使用的包 ID 字符串缓冲区。 */
-        char ids[21] =
-        {
-            0
-        };
-        xcp_client_get_packet_id(client, ids);
-        report = xiot_event_occurred_message_create(ids, iot_spec_did(), siid, eiid, arg, count);
-        /* 消息创建成功且云客户端接受发送时，才向 MCU 报告成功。 */
-        if (report != NULL && xcp_client_send(client, report) == 0)
-        {
-            result = 0;
-        }
-    }
+        0
+    };
+    xcp_client_get_packet_id(client, ids);
+    /* 变量：待发送的事件消息。 */
+    cJSON *report = xiot_event_occurred_message_create(ids, iot_spec_did(), siid, eiid, (xiot_prop_arg_t *)arg, count);
+    bool sent = (report != NULL && xcp_client_send(client, report) == 0);
+    cJSON_Delete(report);
+    return sent;
+}
 
-    /* i：当前释放的事件参数下标。 */
+/* 释放事件参数数组及其中的动态字符串。 */
+static void event_notify_free(uint8_t count, xiot_prop_arg_t *arg)
+{
     for (int i = 0; i < count; i++)
     {
         /* 逐项释放当前参数数组中的动态字符串。 */
@@ -1181,8 +1193,164 @@ static void spec_event_notify(const uint8_t *payload, uint16_t payload_len)
         app_mem_free(arg[i].vals);
     }
     app_mem_free(arg);
-    cJSON_Delete(report);
+}
+
+/* 按参数数量申请事件参数数组；数量为零时不申请，也不算失败。 */
+static bool event_args_alloc(uint8_t count, xiot_prop_arg_t **arg)
+{
+    *arg = NULL;
+    /* 前置条件：无参数，不需要数组。 */
+    if (count == 0)
+    {
+        return true;
+    }
+    *arg = app_mem_calloc_psram(count, sizeof(xiot_prop_arg_t));
+    /* 前置条件：参数数组分配失败。 */
+    if (!*arg)
+    {
+        joyinside_log_err(TAG, "OOM in event notify (%u args)", (unsigned)count);
+        return false;
+    }
+    return true;
+}
+
+/*
+ * 功能：解析 MCU 事件通知，生成云端事件消息并回传处理结果。
+ * 参数 payload：事件载荷，依次包含服务 ID、事件 ID 和参数列表。
+ * 参数 payload_len：事件载荷的字节长度，用于边界校验。
+ * 返回值：无；通过事件触发响应帧返回成功或失败状态。
+ */
+static void spec_event_notify(const uint8_t *payload, uint16_t payload_len)
+{
+    /* 前置条件：链路未就绪。 */
+    if (!iot_spec_link_ready())
+    {
+        spec_ack(SPEC_CMD_EVENT_TRIGGER_REPORT_RSP, 1);
+        return;
+    }
+    /* 前置条件：载荷不足固定头部九字节，事件标识和数量不完整。 */
+    if (payload_len < 9)
+    {
+        joyinside_log_warn(TAG, "event notify: truncated header (len=%u)", (unsigned)payload_len);
+        spec_ack(SPEC_CMD_EVENT_TRIGGER_REPORT_RSP, 1);
+        return;
+    }
+
+    /* 第 1 步：按参数数量申请数组，数量在解析失败时会被收缩。 */
+    uint8_t count = payload[8];
+    /* 变量：事件参数数组。 */
+    xiot_prop_arg_t *arg = NULL;
+    /* 前置条件：参数数组分配失败。 */
+    if (!event_args_alloc(count, &arg))
+    {
+        spec_ack(SPEC_CMD_EVENT_TRIGGER_REPORT_RSP, 1);
+        return;
+    }
+
+    /* 第 2 步：整帧合法时才生成云消息并提交。 */
+    /* 变量：回传 MCU 的结果，默认失败。 */
+    uint8_t result = 1;
+    if (event_notify_parse(payload, payload_len, &count, arg) &&
+        event_notify_report(iot_cloud_get_client(), READ_U32_BE(&payload[0]), READ_U32_BE(&payload[4]), arg, count))
+    {
+        result = 0;
+    }
+
+    /* 收尾：释放参数数组，回 MCU 结果。 */
+    event_notify_free(count, arg);
     spec_ack(SPEC_CMD_EVENT_TRIGGER_REPORT_RSP, result);
+}
+
+/* 解析属性通知载荷的各项标识和值；失败时只保留已解析的部分。 */
+static bool prop_notify_parse(const uint8_t *payload,
+                              uint16_t payload_len,
+                              uint8_t count,
+                              xiot_prop_info_t *infos,
+                              xiot_prop_val_t *vals,
+                              const char *did,
+                              uint8_t *parsed_count)
+{
+    /* 变量：当前读取偏移，首字节是属性数量。 */
+    uint16_t offset = 1;
+    for (uint8_t i = 0; i < count; i++)
+    {
+        /* 前置条件：当前偏移再读八字节标识和一字节类型会超出载荷。 */
+        if ((uint32_t)offset + 9 > payload_len)
+        {
+            joyinside_log_warn(TAG, "prop notify: truncated at prop %u (offset=%u len=%u)",
+                               (unsigned)i, (unsigned)offset, (unsigned)payload_len);
+            return false;
+        }
+        infos[i].did = did;
+        infos[i].siid = READ_U32_BE(&payload[offset]);
+        offset += 4;
+        infos[i].piid = READ_U32_BE(&payload[offset]);
+        offset += 4;
+        /* 前置条件：值正文越界、类型非法或内存不足。 */
+        if (!prop_value_parse_at(payload, payload_len, &offset, &vals[i]))
+        {
+            joyinside_log_warn(TAG, "prop notify: invalid value at prop %u", (unsigned)i);
+            return false;
+        }
+        (*parsed_count)++;
+    }
+    return true;
+}
+
+/* 生成属性通知消息并提交云端；返回云端是否接受。 */
+static bool prop_notify_report(void *client, xiot_prop_info_t *infos, xiot_prop_val_t *vals, uint8_t count)
+{
+    /* 变量：云消息包 ID。 */
+    char ids[21] =
+    {
+        0
+    };
+    xcp_client_get_packet_id(client, ids);
+    /* 变量：待发送的属性通知消息。 */
+    cJSON *report = xiot_property_notify_message_create(ids, infos, vals, count);
+    bool sent = (report != NULL && xcp_client_send(client, report) == 0);
+    cJSON_Delete(report);
+    return sent;
+}
+
+/* 解析一帧属性通知并提交云端，返回回给 MCU 的结果码。 */
+static uint8_t prop_notify_run(const uint8_t *payload, uint16_t payload_len, uint8_t count)
+{
+    /* 第 1 步：申请标识与值数组。 */
+    xiot_prop_info_t *infos = app_mem_calloc_psram(count, sizeof(xiot_prop_info_t));
+    xiot_prop_val_t *vals = app_mem_calloc_psram(count, sizeof(xiot_prop_val_t));
+    /* 前置条件：任一数组分配失败，缩短重试间隔。 */
+    if (!infos || !vals)
+    {
+        joyinside_log_err(TAG, "OOM in prop notify (%u props)", (unsigned)count);
+        app_mem_free(infos);
+        app_mem_free(vals);
+        iot_spec_arm_notify_all(SPEC_NOTIFY_RETRY_SEC);
+        return 1;
+    }
+
+    /* 第 2 步：整帧合法时才生成云消息并提交。 */
+    /* 变量：已解析的属性数量，和回传 MCU 的结果（默认失败）。 */
+    uint8_t parsed_count = 0;
+    uint8_t result = 1;
+    if (prop_notify_parse(payload, payload_len, count, infos, vals, iot_spec_did(), &parsed_count) &&
+        prop_notify_report(iot_cloud_get_client(), infos, vals, count))
+    {
+        result = 0;
+        iot_spec_arm_notify_all(SPEC_NOTIFY_OK_SEC);
+        s_notify_module_on_poll = true;
+    }
+    /* 条件：解析、构造或发送任一阶段失败，缩短重试间隔。 */
+    if (result != 0)
+    {
+        iot_spec_arm_notify_all(SPEC_NOTIFY_RETRY_SEC);
+    }
+
+    /* 收尾：释放已解析的属性值，回 MCU 结果。 */
+    prop_release_vals(vals, parsed_count);
+    app_mem_free(infos);
+    app_mem_free(vals);
+    return result;
 }
 
 /*
@@ -1193,131 +1361,28 @@ static void spec_event_notify(const uint8_t *payload, uint16_t payload_len)
  */
 static void spec_prop_notify(const uint8_t *payload, uint16_t payload_len)
 {
-    /* 链路未就绪时无法上报属性，直接返回失败响应。 */
+    /* 前置条件：链路未就绪。 */
     if (!iot_spec_link_ready())
     {
         spec_ack(SPEC_CMD_PROP_NOTIFY_REPORT_RSP, 1);
         return;
     }
-    /* client：当前云连接客户端，用于发送属性通知。 */
-    void *client = iot_cloud_get_client();
-    /* did：本设备的云端设备标识。 */
-    const char *did = iot_spec_did();
-
-    /* offset：当前解析位置相对载荷起点的字节偏移。 */
-    uint16_t offset = 0;
-    /* 载荷连属性数量字段都不包含时返回失败响应。 */
+    /* 前置条件：载荷连属性数量字段都不包含。 */
     if (payload_len < 1)
     {
         joyinside_log_warn(TAG, "prop notify: empty payload");
         spec_ack(SPEC_CMD_PROP_NOTIFY_REPORT_RSP, 1);
         return;
     }
-    /* count：通知中的属性数量，截断时收缩为已解析数量。 */
-    uint8_t count = payload[offset++];
     /* 属性数量为零表示 MCU 请求模块随后全量上报。 */
-    if (count == 0)
+    if (payload[0] == 0)
     {
         spec_ack(SPEC_CMD_PROP_NOTIFY_REPORT_RSP, 0);
         iot_spec_arm_notify_all(SPEC_NOTIFY_OK_SEC);
         s_notify_module_on_poll = true;
         return;
     }
-
-    /* infos：待上报属性的设备、服务和属性标识数组。 */
-    xiot_prop_info_t *infos = app_mem_calloc_psram(count, sizeof(xiot_prop_info_t));
-    /* vals：与属性标识逐项对应的属性值数组。 */
-    xiot_prop_val_t *vals = app_mem_calloc_psram(count, sizeof(xiot_prop_val_t));
-    /* 标识数组或值数组任一分配失败时，释放已有内存并安排重试。 */
-    if (!infos || !vals)
-    {
-        joyinside_log_err(TAG, "OOM in prop notify (%u props)", (unsigned)count);
-        app_mem_free(infos);
-        app_mem_free(vals);
-        iot_spec_arm_notify_all(SPEC_NOTIFY_RETRY_SEC);
-        spec_ack(SPEC_CMD_PROP_NOTIFY_REPORT_RSP, 1);
-        return;
-    }
-
-    /* parse_ok 表示所有通知属性均完整且通过类型校验。 */
-    bool parse_ok = true;
-    /* parsed_count 记录需要释放的已解析属性数量。 */
-    uint8_t parsed_count = 0;
-    /* i：当前解析的属性下标。 */
-    for (uint8_t i = 0; i < count; i++)
-    {
-        /* 当前偏移加最小属性项九字节超过总长度时拒绝整帧。 */
-        if ((uint32_t)offset + 9 > payload_len)
-        {
-            joyinside_log_warn(TAG,
-                               "prop notify: truncated at prop %u (offset=%u len=%u)",
-                               (unsigned)i,
-                               (unsigned)offset,
-                               (unsigned)payload_len);
-            parse_ok = false;
-            break;
-        }
-        infos[i].did = did;
-        infos[i].siid = READ_U32_BE(&payload[offset]);
-        offset += 4;
-        infos[i].piid = READ_U32_BE(&payload[offset]);
-        offset += 4;
-        /* type：当前属性的物模型数据类型。 */
-        uint8_t type = payload[offset++];
-        /* used_len：当前属性值实际消耗的载荷字节数。 */
-        uint16_t used_len = 0;
-        /* 值正文越界、类型非法或内存不足时拒绝整帧，禁止部分通知。 */
-        if (property_value_set_bounded(type,
-                                       &payload[offset],
-                                       (uint16_t)(payload_len - offset),
-                                       &vals[i],
-                                       &used_len) != 0)
-        {
-            joyinside_log_warn(TAG, "prop notify: invalid value at prop %u", (unsigned)i);
-            parse_ok = false;
-            break;
-        }
-        offset += used_len;
-        parsed_count++;
-    }
-
-    /* result：回传 MCU 的通知结果，默认失败。 */
-    uint8_t result = 1;
-    /* report：仅在整帧合法时生成的云端属性通知消息。 */
-    cJSON *report = NULL;
-    /* 完整解析全部属性后才允许创建并提交通知消息。 */
-    if (parse_ok)
-    {
-        /* ids：云消息使用的包 ID 字符串缓冲区。 */
-        char ids[21] =
-        {
-            0
-        };
-        xcp_client_get_packet_id(client, ids);
-        report = xiot_property_notify_message_create(ids, infos, vals, count);
-        /* 消息创建成功且云客户端接受发送时，恢复正常通知周期。 */
-        if (report != NULL && xcp_client_send(client, report) == 0)
-        {
-            result = 0;
-            iot_spec_arm_notify_all(SPEC_NOTIFY_OK_SEC);
-            s_notify_module_on_poll = true;
-        }
-    }
-    /* 解析、构造或发送任一阶段失败时缩短重试间隔。 */
-    if (result != 0)
-    {
-        iot_spec_arm_notify_all(SPEC_NOTIFY_RETRY_SEC);
-    }
-
-    /* i：当前释放的属性值下标。 */
-    for (uint8_t i = 0; i < parsed_count; i++)
-    {
-        property_value_release(&vals[i]);
-    }
-    cJSON_Delete(report);
-    app_mem_free(infos);
-    app_mem_free(vals);
-    spec_ack(SPEC_CMD_PROP_NOTIFY_REPORT_RSP, result);
+    spec_ack(SPEC_CMD_PROP_NOTIFY_REPORT_RSP, prop_notify_run(payload, payload_len, payload[0]));
 }
 
 /* --- 下行：云端读取属性 ----------------------------------------------------- */
