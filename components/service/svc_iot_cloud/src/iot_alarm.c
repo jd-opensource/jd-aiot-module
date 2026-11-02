@@ -625,49 +625,48 @@ static void alarm_report_change(uint32_t slot, const iot_alarm_slot_t *alarm)
     iot_alarm_combination_release(&value);
 }
 
-/**
- * @brief 处理一次已验证的闹钟触发。
- * @param[in] event cron 回调投递的槽位事件。
- * @return 无。
- */
-static void alarm_event_process(const iot_alarm_event_t *event)
+/* 首次触发：把 used=1 写进 Flash；写失败也只更新内存，闹钟仍要按时播放。 */
+static void alarm_event_mark_used(uint32_t slot, iot_alarm_slot_t *snapshot)
 {
-    /* 事件为空或槽位越界时拒绝处理。 */
-    if (!event || event->slot >= IOT_ALARM_SLOT_COUNT)
-    {
-        return;
-    }
+    iot_alarm_slot_t triggered = *snapshot; /* 首次触发后 used=1 的候选槽位。 */
+    triggered.used = 1U;
 
-    iot_alarm_slot_t snapshot; /* 写入 Flash 成功后用于播放和上报的槽位快照。 */
-    bool accepted = false;     /* 事件是否对应当前启用的 cron 任务。 */
+    esp_err_t err = alarm_slot_write_flash_locked(slot, &triggered); /* used 写入 Flash 的结果。 */
+    if (err != ESP_OK)
+    {
+        s_alarm_blob.slots[slot].used = 1U;
+        joyinside_log_err(TAG, "Write trigger to Flash failed: slot=%u err=%s",
+                          (unsigned)slot, esp_err_to_name(err));
+    }
+    *snapshot = s_alarm_blob.slots[slot];
+}
+
+/* 记下这次触发对应的槽位快照，首次触发时顺手把 used 写进 Flash。 */
+static void alarm_event_take_snapshot(uint32_t slot, iot_alarm_slot_t *snapshot)
+{
+    *snapshot = s_alarm_blob.slots[slot];
+
+    /* used 已写入 Flash 的周期闹钟直接播放，避免每次触发重写整份 Flash。 */
+    if (snapshot->used == 0U)
+    {
+        alarm_event_mark_used(slot, snapshot);
+    }
+}
+
+/* 持锁确认事件对应当前启用的 cron 任务，确认通过时把槽位快照带出。 */
+static bool alarm_event_accept(const iot_alarm_event_t *event, iot_alarm_slot_t *snapshot)
+{
+    bool accepted = false; /* 事件是否对应当前启用的 cron 任务。 */
 
     xSemaphoreTake(s_alarm_lock, portMAX_DELAY);
     cron_job *active_job = s_cron_jobs[event->slot]; /* 当前槽位生效的 cron 任务。 */
-    /* 任务存在、身份匹配且槽位仍启用时接受该触发。 */
-    if (active_job && active_job->id == event->job_id && s_alarm_blob.slots[event->slot].enable != 0U)
+    /* 任务存在且身份匹配，才可能是当前配置的触发。 */
+    if (active_job && active_job->id == event->job_id)
     {
-        snapshot = s_alarm_blob.slots[event->slot];
-        /* used 已写入 Flash 的周期闹钟直接播放，避免每次触发重写整份NVS。 */
-        if (snapshot.used != 0U)
+        /* 槽位仍在启用状态时接受这次触发。 */
+        if (s_alarm_blob.slots[event->slot].enable != 0U)
         {
-            accepted = true;
-        }
-        /* 首次触发需要先将 used 状态写入 Flash。 */
-        else
-        {
-            iot_alarm_slot_t triggered = snapshot; /* 首次触发后 used=true 的候选槽位。 */
-            triggered.used = 1U;
-            esp_err_t write_flash_err = alarm_slot_write_flash_locked(event->slot, &triggered); /* used 状态写入结果。 */
-            /* 写入 Flash 失败时仅更新运行态 used，既有有效闹钟仍必须按时播放。 */
-            if (write_flash_err != ESP_OK)
-            {
-                s_alarm_blob.slots[event->slot].used = 1U;
-                joyinside_log_err(TAG,
-                                  "Write trigger to Flash failed: slot=%u err=%s",
-                                  (unsigned)event->slot,
-                                  esp_err_to_name(write_flash_err));
-            }
-            snapshot = s_alarm_blob.slots[event->slot];
+            alarm_event_take_snapshot(event->slot, snapshot);
             accepted = true;
         }
     }
@@ -677,37 +676,58 @@ static void alarm_event_process(const iot_alarm_event_t *event)
         s_last_triggered_slot = event->slot;
     }
     xSemaphoreGive(s_alarm_lock);
+    return accepted;
+}
 
-    /* 事件未被接受时不播放和不上报。 */
-    if (!accepted)
+/* 按播放模式执行：系统铃声走本地提示音队列，语音模式走 AI 云文本播报。 */
+static void alarm_event_play(uint32_t slot, const iot_alarm_slot_t *snapshot)
+{
+    /* 系统铃声模式调用本地提示音队列。 */
+    if (snapshot->play_mode == IOT_ALARM_PLAY_SYSTEM)
+    {
+        /* 本地播放队列拒绝时记录失败。 */
+        if (!drv_us673_play_prompt(IOT_ALARM_PROMPT))
+        {
+            joyinside_log_err(TAG, "System alarm playback failed: slot=%u", (unsigned)slot);
+        }
+        return;
+    }
+
+    /* 语音提醒模式把提醒文本交给 AI 云播报，失败时记录错误。 */
+    if (snapshot->play_mode == IOT_ALARM_PLAY_VOICE)
+    {
+        esp_err_t speak_err = ai_cloud_speak_text(snapshot->text); /* 云端文本播报请求结果。 */
+        if (speak_err != ESP_OK)
+        {
+            joyinside_log_err(TAG, "Voice alarm playback failed: slot=%u err=%s",
+                              (unsigned)slot, esp_err_to_name(speak_err));
+        }
+    }
+}
+
+/**
+ * @brief 处理一次已验证的闹钟触发。
+ * @param[in] event cron 回调投递的槽位事件。
+ * @return 无。
+ */
+static void alarm_event_process(const iot_alarm_event_t *event)
+{
+    iot_alarm_slot_t snapshot = { 0 }; /* 验证通过后用于播放和上报的槽位快照。 */
+
+    /* 前置条件：事件为空或槽位越界时拒绝处理。 */
+    if (!event || event->slot >= IOT_ALARM_SLOT_COUNT)
     {
         return;
     }
 
-    /* 系统铃声模式调用本地提示音队列。 */
-    if (snapshot.play_mode == IOT_ALARM_PLAY_SYSTEM)
+    /* 第 1 步：持锁确认事件对应当前启用的 cron 任务，不接受的触发直接丢弃。 */
+    if (!alarm_event_accept(event, &snapshot))
     {
-        bool queued = drv_us673_play_prompt(IOT_ALARM_PROMPT); /* 专用铃声是否成功进入播放队列。 */
-        /* 本地播放队列拒绝时记录失败。 */
-        if (!queued)
-        {
-            joyinside_log_err(TAG, "System alarm playback failed: slot=%u", (unsigned)event->slot);
-        }
-    }
-    /* 语音提醒模式调用AI云文本播报。 */
-    else if (snapshot.play_mode == IOT_ALARM_PLAY_VOICE)
-    {
-        esp_err_t speak_err = ai_cloud_speak_text(snapshot.text); /* 云端文本播报请求结果。 */
-        /* 云链路或请求失败时记录失败，避免静默假成功。 */
-        if (speak_err != ESP_OK)
-        {
-            joyinside_log_err(TAG,
-                               "Voice alarm playback failed: slot=%u err=%s",
-                               (unsigned)event->slot,
-                               esp_err_to_name(speak_err));
-        }
+        return;
     }
 
+    /* 第 2 步：按播放模式播音，然后向云端上报已触发的状态。 */
+    alarm_event_play(event->slot, &snapshot);
     alarm_report_change(event->slot, &snapshot);
 }
 
