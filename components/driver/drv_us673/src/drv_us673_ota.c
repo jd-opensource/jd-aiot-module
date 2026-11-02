@@ -99,14 +99,7 @@ static bool ota_queue_silence_commands(void)
 /* 等 UART 把已经取走的最后一帧发完，形成干净的静默边界。 */
 static esp_err_t ota_wait_tx_idle(void)
 {
-    esp_err_t err = uart_wait_tx_done(CIAS_UART_NUM, pdMS_TO_TICKS(OTA_TX_DONE_WAIT_MS));
-
-    /* UART 没有在时限内发完时记录具体错误码。 */
-    if (err != ESP_OK)
-    {
-        joyinside_log_err(TAG, "OTA 静默等待 UART 失败: %s", esp_err_to_name(err));
-    }
-    return err;
+    return uart_wait_tx_done(CIAS_UART_NUM, pdMS_TO_TICKS(OTA_TX_DONE_WAIT_MS));
 }
 
 /**
@@ -120,10 +113,11 @@ esp_err_t us673_ota_takeover_locked(void)
     xQueueReset(s_cias_res.tx_queue);
     esp_err_t err = ota_wait_tx_idle(); /* 等 UART 发完最后一帧的结果 */
 
-    /* 最后一帧没发完时撤销 OTA 标记，并返回 UART 给出的错误。 */
+    /* 最后一帧没发完时先撤销 OTA 标记再记日志：热路径看到标记已清，才不会把普通帧当 OTA 期丢掉。 */
     if (err != ESP_OK)
     {
         s_ota.running = false;
+        joyinside_log_err(TAG, "OTA 静默等待 UART 失败: %s", esp_err_to_name(err));
         return err;
     }
 
