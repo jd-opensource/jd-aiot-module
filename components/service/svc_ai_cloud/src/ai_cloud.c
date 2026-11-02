@@ -22,6 +22,68 @@
 #include "drv_us673.h"
 #include "ai_book.h"
 
+/* ========================== svc_ai_cloud 框架卡 ==========================
+ * 职责：AI 云链路编排（鉴权 → WebSocket → 会话 → 上下行音频 → 重连/OTA 互锁）
+ *
+ *   来源（入口 4）            关键链路（本模块）                          去向（出口 4）
+ * ① 事件总线 13 项 ──┬─► on_cloud_connect ─► claim ─► connect_task ─► ai_ws_client_connect
+ *                    ├─► on_near_wake_win ─► begin_round ─► outbound_* ─► WS 发送
+ *                    └─► on_ota_start / on_mcu_ota_end ──────────────► 收发互锁
+ * ② WS 下行帧 ──────► session_on_ws_data ─[门]─► ws_handle_binary ──► play_feed（放音）
+ * ③ US673 编码帧 ───► recv_encode ─[门]─► ai_uplink_task ──────────► send_bin（上云）
+ * ④ US673 AT 帧 ────► dialogue_on_at_frame ──────────────────────► 字幕/ASR 文本
+ * ⑤ 失败/状态变化 ──► app_event_post ────────────────────────────► 事件总线（事件出口）
+ *
+ * [门] 下行：会话已退出 / 本轮被打断则丢帧；上行：WS 已连且会话就绪，否则丢帧不排队
+ * 下行时序：WS 帧 →[门]→ chat_timer_tick → 按 FEED_MAX_LEN 分块 → play_feed
+ *           → book_on_tts_audio → 播完 AT 0x020D → on_reply_finished（收尾）
+ * 文件职责：ai_cloud.c 编排 | ai_session.c 帧语义 | ai_uplink.c 拉帧 | ai_ws_client.c 传输
+ *           ai_outbound.c 出站 | ai_book.c 有声书 | ai_dialogue.c AT 帧 | ai_reconnect.c 重连
+ * ======================================================================== */
+
+/* ============================ 事件目录 ============================
+ * 本服务处理的事件与处理函数；表项顺序即注册顺序，决定同一事件的回调先后。
+ * CLOUD_CONNECT 不在此表：它在 ai_cloud_init 阶段 1 单独注册，必须先于子模块初始化。
+ * ================================================================== */
+
+/* 表中处理函数的前向声明，顺序与 k_ai_cloud_subs 一致。 */
+static void on_near_wake_win(const app_event_t *evt, void *ctx);
+static void on_ai_cloud_connected(const app_event_t *evt, void *ctx);
+static void on_reply_finished(const app_event_t *evt, void *ctx);
+static void on_us673_restarted(const app_event_t *evt, void *ctx);
+static void on_ota_start(const app_event_t *evt, void *ctx);
+static void on_mcu_ota_end(const app_event_t *evt, void *ctx);
+
+/* 子模块初始化完成后订阅的事件。 */
+static const struct
+{
+    app_event_id_t      id;         /* 订阅的事件主题 */
+    app_event_handler_t handler;    /* 该主题的处理函数 */
+} k_ai_cloud_subs[] =
+{
+    { APP_EVT_NEAR_WAKE_WIN,      on_near_wake_win      },  /* 就近唤醒胜出：开一轮对话 */
+    { APP_EVT_AI_CLOUD_CONNECTED, on_ai_cloud_connected },  /* 云端就绪：开上行会话 */
+    { APP_EVT_AI_REPLY_FINISHED,  on_reply_finished     },  /* 回复播完：收尾 */
+    { APP_EVT_US673_RESTARTED,    on_us673_restarted    },  /* US673 重启：重建链路 */
+    { APP_EVT_OTA_START,          on_ota_start          },  /* OTA 开始：停会话 */
+    { APP_EVT_MCU_OTA_END,        on_mcu_ota_end        },  /* OTA 结束：恢复会话 */
+};
+
+/* ============================ 任务目录 ============================
+ * 本文件创建的任务规格集中在此，不从业务函数里就地构造。
+ * ================================================================= */
+static void connect_task(void *arg);   /* 建链作业入口，定义见下文 */
+
+static const app_task_spec_t k_connect_task_spec =
+{
+    .name = "ai_ws_conn",                     /* 任务名，用于调试器与日志 */
+    .fn = connect_task,                       /* 建链作业入口 */
+    .stack_bytes = APP_TASK_STACK_WS_CONNECT, /* 栈大小 */
+    .priority = APP_TASK_PRIO_WS_CLIENT,      /* 优先级 */
+    .core_id = APP_TASK_CORE_ANY,             /* 不限制核心 */
+    .caps = 0,                                /* 使用默认堆 */
+};
+
 /* 语音闹钟等待云连接的最长时间。 */
 #define AI_SPEAK_CONNECT_TIMEOUT_MS 10000
 /* 语音闹钟轮询云连接状态的间隔。 */
@@ -29,6 +91,14 @@
 
 /* 日志模块标签，用于标识 AI 云服务输出。 */
 static const char *TAG = "ai_cloud";
+
+/* 暂停/恢复调用在锁内截取的一次性快照，避免调用方持有多个状态变量。 */
+typedef struct
+{
+    bool state_changed; /* 目标暂停状态与当前不同 */
+    bool connecting;    /* 截取时是否有连接任务在运行 */
+    bool no_work;       /* 本次调用是否无实际工作可做 */
+} conn_snapshot_t;
 
 /* AI 云连接控制状态。 */
 static struct
@@ -40,6 +110,25 @@ static struct
 } s_connect =
 {
     .mux = portMUX_INITIALIZER_UNLOCKED,
+};
+
+/* 离线关键词模块是否已成功初始化。 */
+static bool s_offline_keyword_ready;
+/* 当前离线期间是否已播放过网络失败提示。 */
+static bool s_offline_failure_announced;
+
+/* 入口前向声明：服务描述符引用它，定义在文件末尾。 */
+static esp_err_t ai_cloud_init(void *ctx);
+
+/* AI 云服务的生命周期注册描述符。 */
+static const app_service_t s_service =
+{
+    .name = "ai_cloud",
+    .init = ai_cloud_init,
+    .start = NULL,
+    .stop = NULL,
+    .deinit = NULL,
+    .ctx = NULL,
 };
 
 /**
@@ -68,57 +157,93 @@ static esp_err_t post_cloud_connect(void)
     return err;
 }
 
-/* 离线关键词模块是否已成功初始化。 */
-static bool s_offline_keyword_ready;
-/* 当前离线期间是否已播放过网络失败提示。 */
-static bool s_offline_failure_announced;
-
 /**
- * @brief 配置设备身份并建立 AI 云连接。
+ * @brief 在锁内发布目标暂停状态、按需锁存恢复请求，并返回一致快照。
  *
- * @param[in] arg 未使用的任务上下文。
- * @return 无返回值，任务结束时自行删除。
+ * @param[in] suspended true 表示请求暂停，false 表示请求恢复。
+ * @return 锁内截取的快照；no_work 为真表示本次调用无需再操作链路。
+ * @note 恢复请求遇到尚未退出的连接任务时只置 resume_pending，由该任务收尾时补投事件。
  */
-static void connect_task(void *arg)
+static conn_snapshot_t conn_apply_suspended(bool suspended)
 {
-    (void)arg;
-
-    /* 设备身份配置失败时上报云错误并结束连接任务。 */
-    /* 设备身份配置失败时上报云错误并结束连接任务。 */
-    if (ai_auth_ensure_botid() != ESP_OK)
-    {
-        joyinside_log_err(TAG, "botid provisioning failed; AI cloud connect aborted");
-        app_event_post(APP_EVT_AI_CLOUD_ERROR);
-        goto done;
-    }
-
-    /* suspended 为真表示声学测试已暂停链路；OTA 运行表示升级期间禁止建链。 */
-    /* 云链路已暂停，或 US673 正在 OTA 时禁止继续当前云业务。 */
-    if (s_connect.suspended || drv_us673_is_ota_running())
-    {
-        goto done;
-    }
-    /* WebSocket 建链失败时上报云错误并结束连接任务。 */
-    /* WebSocket 建链失败时上报云错误并结束连接任务。 */
-    if (ai_ws_client_connect() != ESP_OK)
-    {
-        joyinside_log_err(TAG, "AI cloud WebSocket connect failed");
-        app_event_post(APP_EVT_AI_CLOUD_ERROR);
-        goto done;
-    }
-    /* WS 事件处理器统一发布连接、断开和错误事件。 */
-
-done:
-    ;
-    /* 连接任务是 connecting 的收尾者；在同一临界区决定是否消费待恢复请求，
-       防止恢复线程与退出中的连接任务各自再创建一条连接链路。 */
-    bool reconnect = false; /* 退出后是否补投连接事件。 */
+    conn_snapshot_t snap = { 0 }; /* 本次锁内截取的连接状态快照 */
 
     taskENTER_CRITICAL(&s_connect.mux);
-    s_connect.connecting = false;
+    snap.state_changed = (s_connect.suspended != suspended);
+    s_connect.suspended = suspended;
 
-    /* resume_pending 表示存在恢复请求，且 suspended 为假表示当前允许恢复。 */
-    /* 存在待恢复请求，且当前未暂停云链路时补投连接。 */
+    /* 请求恢复且有在途任务时锁存恢复请求。 */
+    if (!suspended && s_connect.connecting)
+    {
+        s_connect.resume_pending = true;
+    }
+
+    snap.connecting = s_connect.connecting;
+    /* 状态未变、无待补投请求、且无需等待在途任务时，本次调用无实际工作。 */
+    snap.no_work = !snap.state_changed && !s_connect.resume_pending && !(suspended && snap.connecting);
+    taskEXIT_CRITICAL(&s_connect.mux);
+
+    return snap;
+}
+
+/**
+ * @brief 在锁内复核暂停/在连状态并认领建链权，被拒不在此处打日志。
+ *
+ * @return true 表示已取得建链权；false 表示云链路已暂停或已有任务在连。
+ */
+static bool ai_cloud_claim_connect(void)
+{
+    bool claimed = false;    /* 本次是否取得建链权 */
+    bool suspended = false;  /* 锁内截取的暂停状态 */
+    bool connecting = false; /* 锁内截取的连接任务状态 */
+
+    /* 暂停复核与建链权认领必须在同一临界区完成，消除检查后才进入暂停的窗口。 */
+    taskENTER_CRITICAL(&s_connect.mux);
+    suspended = s_connect.suspended;
+    connecting = s_connect.connecting;
+    /* 未暂停且没有在途任务时才认领。 */
+    if (!suspended && !connecting)
+    {
+        s_connect.connecting = true;
+        claimed = true;
+    }
+    taskEXIT_CRITICAL(&s_connect.mux);
+
+    /* 已有任务在连属于重复请求，打一条告警便于排查；暂停中是正常抑制。 */
+    if (connecting)
+    {
+        joyinside_log_warn(TAG, "AI cloud connect ignored: already connected/connecting");
+    }
+
+    return claimed;
+}
+
+/**
+ * @brief 交还建链权并锁存恢复请求，供任务创建失败时回滚。
+ *
+ * @return 无返回值。
+ */
+static void ai_cloud_release_connect(void)
+{
+    taskENTER_CRITICAL(&s_connect.mux);
+    s_connect.connecting = false;
+    s_connect.resume_pending = true;
+    taskEXIT_CRITICAL(&s_connect.mux);
+}
+
+/**
+ * @brief 连接任务收尾：清除运行标志，消费待恢复请求并按需补投连接事件。
+ *
+ * @return 无返回值。
+ */
+static void ai_cloud_link_finish(void)
+{
+    bool reconnect = false; /* 退出后是否需要补投连接事件 */
+
+    /* 在锁内同时清标志并判定补投，避免恢复线程与退出的任务各自建链。 */
+    taskENTER_CRITICAL(&s_connect.mux);
+    s_connect.connecting = false;
+    /* 有待恢复请求且当前未暂停时才消费该请求。 */
     if (s_connect.resume_pending && !s_connect.suspended)
     {
         s_connect.resume_pending = false;
@@ -126,15 +251,107 @@ done:
     }
     taskEXIT_CRITICAL(&s_connect.mux);
 
-    /* reconnect 表示需要补投，且补投失败时重新锁存恢复请求。 */
-    /* 已决定补投连接，且事件投递失败时重新锁存恢复请求。 */
+    /* 补投失败时重新锁存恢复请求，等下一次状态变化再恢复。 */
     if (reconnect && post_cloud_connect() != ESP_OK)
     {
         taskENTER_CRITICAL(&s_connect.mux);
         s_connect.resume_pending = true;
         taskEXIT_CRITICAL(&s_connect.mux);
     }
-    vTaskDelete(NULL);
+}
+
+/**
+ * @brief 按顺序执行建链三步：确认身份 → 检查前置门 → 建立 WebSocket。
+ *
+ * @return ESP_OK 表示已发起建链；ESP_ERR_INVALID_STATE 表示被前置门拦截且不需要上报错误；
+ *         其他错误码表示建链失败，调用方需上报云错误事件。
+ * @note 连接结果由 ai_ws_client 的事件处理器发布，本函数不发布成功事件。
+ */
+static esp_err_t ai_cloud_link_up(void)
+{
+    /* 第 1 步：确认设备身份，身份不全时无法鉴权。 */
+    if (ai_auth_ensure_botid() != ESP_OK)
+    {
+        joyinside_log_err(TAG, "botid provisioning failed; AI cloud connect aborted");
+        return ESP_FAIL;
+    }
+
+    /* 第 2 步：前置门，暂停或 US673 正在 OTA 时禁止建链。 */
+    if (s_connect.suspended || drv_us673_is_ota_running())
+    {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    /* 第 3 步：建立 WebSocket，成功与失败都由其事件处理器发布。 */
+    if (ai_ws_client_connect() != ESP_OK)
+    {
+        joyinside_log_err(TAG, "AI cloud WebSocket connect failed");
+        return ESP_FAIL;
+    }
+
+    return ESP_OK;
+}
+
+/**
+ * @brief 恢复云链路：投递一次连接事件，失败时保留恢复请求供下次重试。
+ *
+ * @return ESP_OK 表示事件已投递；其他错误码表示投递失败。
+ */
+static esp_err_t ai_cloud_resume_post(void)
+{
+    esp_err_t err = post_cloud_connect(); /* 恢复连接事件的投递结果 */
+
+    /* 投递失败时保留恢复请求，供后续恢复调用重试。 */
+    taskENTER_CRITICAL(&s_connect.mux);
+    s_connect.resume_pending = (err != ESP_OK);
+    taskEXIT_CRITICAL(&s_connect.mux);
+
+    /* 投递失败时向上返回错误。 */
+    if (err != ESP_OK)
+    {
+        return err;
+    }
+
+    joyinside_log_info(TAG, "AI cloud resumed after acoustic test");
+    return ESP_OK;
+}
+
+/**
+ * @brief 暂停云链路：等在途任务退出后，收口对话、有声书与 WebSocket。
+ *
+ * @return ESP_OK 表示已收口；ESP_ERR_TIMEOUT 表示在途任务未在等待上限内退出；
+ *         其他错误码表示 WebSocket 主动断开失败。
+ */
+static esp_err_t ai_cloud_suspend_teardown(void)
+{
+    int wait_count = 0; /* 等待在途连接任务退出的轮询次数 */
+    esp_err_t err;      /* WebSocket 主动断开的结果 */
+
+    /* 最多等待 5 秒；超时由声学测试入口执行跨服务回滚。 */
+    for (wait_count = 0; s_connect.connecting && wait_count < 500; wait_count++)
+    {
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+
+    /* 等待上限结束后任务仍未退出，无法安全收口。 */
+    if (s_connect.connecting)
+    {
+        return ESP_ERR_TIMEOUT;
+    }
+
+    ai_offline_keyword_on_wake(false);
+    ai_dialogue_end_session(false);
+    ai_book_stop();
+
+    err = ai_ws_client_disconnect();
+    /* 断开报错但客户端仍连接时，链路实际未收口。 */
+    if ((err != ESP_OK) && ai_ws_client_is_connected())
+    {
+        return err;
+    }
+
+    joyinside_log_info(TAG, "AI cloud suspended for acoustic test");
+    return ESP_OK;
 }
 
 /**
@@ -149,80 +366,37 @@ static void on_cloud_connect(const app_event_t *evt, void *ctx)
     (void)evt;
     (void)ctx;
 
-    /* US673 正在升级时不能启动云连接。 */
-    /* US673 正在 OTA 时禁止创建云连接任务。 */
+    /* 门 1：US673 升级期间禁止建链。 */
     if (drv_us673_is_ota_running())
     {
         return;
     }
 
-    /* AI WebSocket 已连接或正在连接时不重复启动。 */
-    /* WebSocket 已连接或正在连接时忽略重复建链请求。 */
+    /* 门 2：WebSocket 已连接或正在连接时不重复建链。 */
     if (ai_ws_client_is_active())
     {
         joyinside_log_warn(TAG, "AI cloud connect ignored: already connected/connecting");
         return;
     }
 
-    /* 系统时间无效时 TLS 连接无法可靠校验证书。 */
-    /* 系统时间无效时无法可靠校验 TLS 证书，暂不建链。 */
+    /* 门 3：系统时间无效时无法校验 TLS 证书。 */
     if (!joyinside_time_is_valid())
     {
         joyinside_log_warn(TAG, "System time invalid, waiting for time sync");
         return;
     }
 
-    /* 与 suspend 使用同一把锁完成最终复核和任务认领，消除检查后才进入暂停的窗口。 */
-    bool suspended = false;  /* 临界区内截取的暂停状态。 */
-    bool connecting = false; /* 临界区内截取的连接任务状态。 */
-
-    taskENTER_CRITICAL(&s_connect.mux);
-    suspended = s_connect.suspended;
-    connecting = s_connect.connecting;
-
-    /* suspended 为假表示允许建链；connecting 为假表示当前没有连接任务。 */
-    /* 云链路未暂停，且没有连接任务运行时认领建链权。 */
-    if (!suspended && !connecting)
-    {
-        s_connect.connecting = true;
-    }
-    taskEXIT_CRITICAL(&s_connect.mux);
-
-    /* suspended 为真表示声学测试已抑制新连接。 */
-    /* 临界区快照显示云链路已暂停时放弃本次建链。 */
-    if (suspended)
+    /* 门 4：暂停中或已有任务在连时放弃本次请求，判定与认领在同一临界区完成。 */
+    if (!ai_cloud_claim_connect())
     {
         return;
     }
 
-    /* connecting 为真表示已有连接任务持有建链权。 */
-    /* 已有连接任务持有建链权时忽略重复请求。 */
-    if (connecting)
-    {
-        joyinside_log_warn(TAG, "AI cloud connect ignored: already connected/connecting");
-        return;
-    }
-
-    /* 使用固定任务规格创建 WebSocket 连接任务。 */
-    const app_task_spec_t spec =
-    {
-        .name = "ai_ws_conn",
-        .fn = connect_task,
-        .stack_bytes = APP_TASK_STACK_WS_CONNECT,
-        .priority = APP_TASK_PRIO_WS_CLIENT,
-        .core_id = APP_TASK_CORE_ANY,
-        .caps = 0,
-    };
-    /* 创建失败表示连接任务未取得执行资源。 */
-    /* 连接任务创建失败时释放建链权并保留恢复请求。 */
-    if (app_task_create(&spec, NULL, NULL) != ESP_OK)
+    /* 认领成功才起任务；创建失败要交还建链权并保留恢复请求。 */
+    if (app_task_create(&k_connect_task_spec, NULL, NULL) != ESP_OK)
     {
         joyinside_log_err(TAG, "Failed to spawn AI cloud connect task");
-        /* 创建失败时释放 claim 并保留恢复请求，使后续 resume(false) 不会幂等早退。 */
-        taskENTER_CRITICAL(&s_connect.mux);
-        s_connect.connecting = false;
-        s_connect.resume_pending = true;
-        taskEXIT_CRITICAL(&s_connect.mux);
+        ai_cloud_release_connect();
     }
 }
 
@@ -358,46 +532,6 @@ static void on_ai_cloud_connected(const app_event_t *evt, void *ctx)
 }
 
 /**
- * @brief 处理会话静默超时并收口当前对话。
- *
- * @return 无返回值。
- *
- * 运行于 chat-timer 工作任务；仅在 US673 停止播放、回复排空后进入。
- */
-static void on_chat_timeout(void)
-{
-    /* suspended 为真表示会话已收口；OTA 运行表示升级期间忽略旧超时。 */
-    /* 云链路已暂停，或 US673 正在 OTA 时禁止继续当前云业务。 */
-    if (s_connect.suspended || drv_us673_is_ota_running())
-    {
-        return;
-    }
-    /* 当前没有活动对话轮次时忽略静默超时：独立 TTS（如云端语音闹钟）播完后
-       不应再收尾会话、播放 voice_exit，也不应向云端发送 CLIENT_INTERRUPT。 */
-    if (!ai_dialogue_is_active())
-    {
-        joyinside_log_info(TAG, "chat timeout ignored: no active dialogue");
-        return;
-    }
-    /* 走统一收尾漏斗:停上行、通知云端、清本地状态、发 WRITE_DIALOGUE_STATUS(OVER)。 */
-    /* 存在有声书续播请求时结束会话后恢复断点播放。 */
-    if (ai_book_has_resume_pending())
-    {
-        /* 无内容轮打断了有声书:从断点续播,不走 voice_exit 收尾(end_session 保留续播上下文)。 */
-        ai_dialogue_end_session(true);
-        ai_book_resume();
-    }
-    /* 没有有声书续播请求时结束会话并播放退出提示。 */
-    else
-    {
-        ai_dialogue_end_session(true);
-        /* 收尾后异步播退出提示音；即使 end_session 的 play_reset 不执行操作也能播。 */
-        drv_us673_play_prompt("voice_exit.mp3");
-    }
-    joyinside_log_info(TAG, "AI dialog session timed out; ended");
-}
-
-/**
  * @brief 处理云端回复播放完成事件并刷新静默窗口。
  *
  * @param[in] evt 未使用的回复播放完成事件。
@@ -485,6 +619,46 @@ static void on_mcu_ota_end(const app_event_t *evt, void *ctx)
 }
 
 /**
+ * @brief 处理会话静默超时并收口当前对话。
+ *
+ * @return 无返回值。
+ *
+ * 运行于 chat-timer 工作任务；仅在 US673 停止播放、回复排空后进入。
+ */
+static void on_chat_timeout(void)
+{
+    /* suspended 为真表示会话已收口；OTA 运行表示升级期间忽略旧超时。 */
+    /* 云链路已暂停，或 US673 正在 OTA 时禁止继续当前云业务。 */
+    if (s_connect.suspended || drv_us673_is_ota_running())
+    {
+        return;
+    }
+    /* 当前没有活动对话轮次时忽略静默超时：独立 TTS（如云端语音闹钟）播完后
+       不应再收尾会话、播放 voice_exit，也不应向云端发送 CLIENT_INTERRUPT。 */
+    if (!ai_dialogue_is_active())
+    {
+        joyinside_log_info(TAG, "chat timeout ignored: no active dialogue");
+        return;
+    }
+    /* 走统一收尾漏斗:停上行、通知云端、清本地状态、发 WRITE_DIALOGUE_STATUS(OVER)。 */
+    /* 存在有声书续播请求时结束会话后恢复断点播放。 */
+    if (ai_book_has_resume_pending())
+    {
+        /* 无内容轮打断了有声书:从断点续播,不走 voice_exit 收尾(end_session 保留续播上下文)。 */
+        ai_dialogue_end_session(true);
+        ai_book_resume();
+    }
+    /* 没有有声书续播请求时结束会话并播放退出提示。 */
+    else
+    {
+        ai_dialogue_end_session(true);
+        /* 收尾后异步播退出提示音；即使 end_session 的 play_reset 不执行操作也能播。 */
+        drv_us673_play_prompt("voice_exit.mp3");
+    }
+    joyinside_log_info(TAG, "AI dialog session timed out; ended");
+}
+
+/**
  * @brief 在恢复出厂前停止内容生产并关闭云链路。
  *
  * @return 无返回值。
@@ -501,215 +675,12 @@ static void on_reset_teardown(void)
 }
 
 /**
- * @brief 初始化 AI 云服务依赖并订阅业务事件。
- *
- * @param[in] ctx 服务注册时传入的订阅上下文。
- * @return ESP_OK 表示初始化成功，其他错误码表示对应步骤失败。
+ * @brief 查询当前连续对话静默秒数。
+ * @return 当前静默秒数。
  */
-static esp_err_t ai_cloud_init(void *ctx)
+uint16_t ai_cloud_get_silence_seconds(void)
 {
-    /* 依次初始化云端会话、上行和定时组件。 */
-    esp_err_t err = app_event_subscribe(APP_EVT_CLOUD_CONNECT, on_cloud_connect, ctx); /* 当前初始化或订阅步骤结果。 */
-    /* 云连接事件订阅失败时返回订阅错误。 */
-    if (err != ESP_OK)
-    {
-        joyinside_log_err(TAG, "Failed to subscribe APP_EVT_CLOUD_CONNECT: %s", esp_err_to_name(err));
-        return err;
-    }
-
-    err = ai_session_init();
-    /* 会话模块初始化失败时返回初始化错误。 */
-    if (err != ESP_OK)
-    {
-        joyinside_log_err(TAG, "ai_session_init failed: %s", esp_err_to_name(err));
-        return err;
-    }
-
-    err = ai_uplink_init();
-    /* 上行模块初始化失败时返回初始化错误。 */
-    if (err != ESP_OK)
-    {
-        joyinside_log_err(TAG, "ai_uplink_init failed: %s", esp_err_to_name(err));
-        return err;
-    }
-
-    err = ai_chat_timer_init(on_chat_timeout);
-    /* 对话计时器初始化失败时返回初始化错误。 */
-    if (err != ESP_OK)
-    {
-        joyinside_log_err(TAG, "ai_chat_timer_init failed: %s", esp_err_to_name(err));
-        return err;
-    }
-
-    err = ai_offline_keyword_init();
-    /* 离线关键词模块初始化失败时保留旧离线唤醒路径。 */
-    if (err != ESP_OK)
-    {
-        joyinside_log_err(TAG, "ai_offline_keyword_init failed, using legacy offline wake: %s", esp_err_to_name(err));
-    }
-    /* 离线关键词模块初始化成功时标记模块可用。 */
-    else
-    {
-        s_offline_keyword_ready = true;
-    }
-
-    err = ai_reconnect_init();
-    /* 重连模块初始化失败时返回初始化错误。 */
-    if (err != ESP_OK)
-    {
-        joyinside_log_err(TAG, "ai_reconnect_init failed: %s", esp_err_to_name(err));
-        return err;
-    }
-
-    /* 订阅唤醒及云端、播放、OTA 状态事件。 */
-    err = app_event_subscribe(APP_EVT_NEAR_WAKE_WIN, on_near_wake_win, ctx);
-    /* 唤醒事件订阅失败时返回订阅错误。 */
-    if (err != ESP_OK)
-    {
-        joyinside_log_err(TAG, "Failed to subscribe APP_EVT_WAKEUP: %s", esp_err_to_name(err));
-        return err;
-    }
-
-    err = app_event_subscribe(APP_EVT_AI_CLOUD_CONNECTED, on_ai_cloud_connected, ctx);
-    /* 云连接成功事件订阅失败时返回订阅错误。 */
-    if (err != ESP_OK)
-    {
-        joyinside_log_err(TAG, "Failed to subscribe APP_EVT_AI_CLOUD_CONNECTED: %s", esp_err_to_name(err));
-        return err;
-    }
-
-    err = app_event_subscribe(APP_EVT_AI_REPLY_FINISHED, on_reply_finished, ctx);
-    /* 回复播放完成事件订阅失败时返回订阅错误。 */
-    if (err != ESP_OK)
-    {
-        joyinside_log_err(TAG, "Failed to subscribe APP_EVT_AI_REPLY_FINISHED: %s", esp_err_to_name(err));
-        return err;
-    }
-
-    err = app_event_subscribe(APP_EVT_US673_RESTARTED, on_us673_restarted, ctx);
-    /* US673 重启事件订阅失败时返回订阅错误。 */
-    if (err != ESP_OK)
-    {
-        joyinside_log_err(TAG, "Failed to subscribe APP_EVT_US673_RESTARTED: %s", esp_err_to_name(err));
-        return err;
-    }
-
-    err = app_event_subscribe(APP_EVT_OTA_START, on_ota_start, ctx);
-    /* OTA 开始事件订阅失败时返回订阅错误。 */
-    if (err != ESP_OK)
-    {
-        joyinside_log_err(TAG, "Failed to subscribe APP_EVT_OTA_START: %s", esp_err_to_name(err));
-        return err;
-    }
-    err = app_event_subscribe(APP_EVT_MCU_OTA_END, on_mcu_ota_end, ctx);
-    /* MCU OTA 结束事件订阅失败时返回订阅错误。 */
-    if (err != ESP_OK)
-    {
-        return err;
-    }
-
-    /* 将入站对话命令交给本服务处理。 */
-    ai_dialogue_init(); /* 接收帧前从 Flash 读取 TTS/ASR 字幕转发开关 */
-    svc_at_uart_set_dialogue_handler(ai_dialogue_on_at_frame, NULL);
-
-    /* 注入恢复出厂收尾钩子，确保提示音前停止内容生产。 */
-    app_system_set_reset_teardown(on_reset_teardown);
-
-    joyinside_log_info(TAG, "Init 'ai_cloud': auth + WebSocket + session/uplink/timer/reconnect wired");
-    return ESP_OK;
-}
-
-/**
- * @brief 暂停或恢复 AI 云链路及依赖唤醒的对话业务。
- *
- * @param[in] suspended true 表示暂停链路，false 表示恢复链路。
- * @return ESP_OK 表示状态切换成功，ESP_ERR_TIMEOUT 表示连接任务未及时退出，其他错误码表示链路操作失败。
- */
-esp_err_t ai_cloud_set_suspended(bool suspended)
-{
-    bool unchanged = false;  /* 目标状态是否与当前暂停状态相同。 */
-    bool connecting = false; /* 状态切换时是否存在连接任务。 */
-    bool pending = false;    /* 是否存在待补投的恢复请求。 */
-    bool no_work = false;    /* 本次调用是否无需执行链路操作。 */
-    int wait_count = 0;      /* 等待连接任务退出的轮询次数。 */
-
-    /* 先在锁内发布目标状态并截取一致快照：
-       恢复遇到尚未退出的连接任务时只置 pending，由该任务在 done 阶段补投事件。 */
-    taskENTER_CRITICAL(&s_connect.mux);
-    unchanged = s_connect.suspended == suspended;
-    s_connect.suspended = suspended;
-
-    /* suspended 为假表示请求恢复；connecting 为真表示连接任务尚未退出。 */
-    /* 本次请求恢复链路，且连接任务仍在运行时锁存恢复请求。 */
-    if (!suspended && s_connect.connecting)
-    {
-        s_connect.resume_pending = true;
-    }
-    connecting = s_connect.connecting;
-    pending = s_connect.resume_pending;
-    taskEXIT_CRITICAL(&s_connect.mux);
-
-    no_work = unchanged && !pending && !(suspended && connecting);
-
-    /* no_work 为真表示同值调用既无待补投请求，也无需等待连接任务。 */
-    /* 目标状态未变化、没有待恢复请求，且无需等待暂停中的连接任务时直接成功。 */
-    if (no_work)
-    {
-        return ESP_OK;
-    }
-
-    /* suspend 必须先抑制自动重连，再等待在途连接任务退出；否则断开后会被立即拉起。 */
-    ai_reconnect_suppress(suspended);
-
-    /* suspended 为真表示需要收口当前云链路和对话业务。 */
-    /* 目标状态为暂停时收口当前云链路及对话业务。 */
-    if (suspended)
-    {
-        /* 最多等待 5 秒收口连接任务；超时由声学测试入口执行跨服务回滚。 */
-        for (wait_count = 0; s_connect.connecting && wait_count < 500; wait_count++)
-        {
-            vTaskDelay(pdMS_TO_TICKS(10));
-        }
-
-        /* connecting 为真表示连接任务在等待上限内仍未退出。 */
-        /* 等待上限结束后连接任务仍未退出时返回超时。 */
-        if (s_connect.connecting)
-        {
-            return ESP_ERR_TIMEOUT;
-        }
-        ai_offline_keyword_on_wake(false);
-        ai_dialogue_end_session(false);
-        ai_book_stop();
-        esp_err_t err = ai_ws_client_disconnect(); /* WebSocket 主动断开结果。 */
-
-        /* err 非 ESP_OK 表示断开失败；客户端仍连接表示链路未实际收口。 */
-        /* 主动断开返回错误，且客户端仍保持连接时返回断开错误。 */
-        if (err != ESP_OK && ai_ws_client_is_connected())
-        {
-            return err;
-        }
-        joyinside_log_info(TAG, "AI cloud suspended for acoustic test");
-    }
-    /* connecting 为假表示可直接投递恢复连接事件。 */
-    /* 本次请求恢复链路，且没有连接任务运行时直接投递连接事件。 */
-    else if (!connecting)
-    {
-        esp_err_t err = post_cloud_connect(); /* 恢复连接事件投递结果。 */
-
-        /* 投递失败时保留 pending，供后续恢复调用重试。 */
-        taskENTER_CRITICAL(&s_connect.mux);
-        s_connect.resume_pending = err != ESP_OK;
-        taskEXIT_CRITICAL(&s_connect.mux);
-
-        /* err 非 ESP_OK 表示恢复连接事件未成功投递。 */
-        /* 恢复连接事件投递失败时返回投递错误。 */
-        if (err != ESP_OK)
-        {
-            return err;
-        }
-        joyinside_log_info(TAG, "AI cloud resumed after acoustic test");
-    }
-    return ESP_OK;
+    return ai_chat_timer_get_silence_seconds();
 }
 
 /**
@@ -723,12 +694,38 @@ esp_err_t ai_cloud_write_silence_seconds_to_flash(uint16_t seconds)
 }
 
 /**
- * @brief 查询当前连续对话静默秒数。
- * @return 当前静默秒数。
+ * @brief 暂停或恢复 AI 云链路及依赖唤醒的对话业务。
+ *
+ * @param[in] suspended true 表示暂停链路，false 表示恢复链路。
+ * @return ESP_OK 表示状态切换成功，ESP_ERR_TIMEOUT 表示连接任务未及时退出，其他错误码表示链路操作失败。
  */
-uint16_t ai_cloud_get_silence_seconds(void)
+esp_err_t ai_cloud_set_suspended(bool suspended)
 {
-    return ai_chat_timer_get_silence_seconds();
+    /* 锁内发布目标状态、按需锁存恢复请求，并截取一致快照。 */
+    conn_snapshot_t snap = conn_apply_suspended(suspended);
+
+    /* 同值调用且没有待补投请求、也无需等待在途任务时，本次调用无实际工作。 */
+    if (snap.no_work)
+    {
+        return ESP_OK;
+    }
+
+    /* suspend 必须先抑制自动重连，再等待在途连接任务退出；否则断开后会被立即拉起。 */
+    ai_reconnect_suppress(suspended);
+
+    /* 目标为暂停时收口当前链路与对话业务。 */
+    if (suspended)
+    {
+        return ai_cloud_suspend_teardown();
+    }
+
+    /* 目标为恢复且没有在途任务时直接投递恢复事件，有在途任务则等其收尾时补投。 */
+    if (!snap.connecting)
+    {
+        return ai_cloud_resume_post();
+    }
+
+    return ESP_OK;
 }
 
 /**
@@ -780,16 +777,167 @@ esp_err_t ai_cloud_speak_text(const char *text)
     return ai_outbound_text_to_speech(text);
 }
 
-/* AI 云服务的生命周期注册描述符。 */
-static const app_service_t s_service =
+/**
+ * @brief 拉起 AI 云的子模块，调用顺序即启动顺序。
+ *
+ * @return ESP_OK 表示全部子模块初始化成功；其他错误码表示对应子模块失败。
+ * @note 离线命令词初始化失败只降级为旧离线唤醒路径，不中止整个服务。
+ */
+static esp_err_t ai_cloud_init_children(void)
 {
-    .name = "ai_cloud",
-    .init = ai_cloud_init,
-    .start = NULL,
-    .stop = NULL,
-    .deinit = NULL,
-    .ctx = NULL,
-};
+    esp_err_t err;  /* 当前子模块初始化的返回码 */
+
+    err = ai_session_init();
+    /* 会话模块初始化失败时中止，后续步骤依赖会话状态。 */
+    if (err != ESP_OK)
+    {
+        joyinside_log_err(TAG, "ai_session_init failed: %s", esp_err_to_name(err));
+        return err;
+    }
+
+    err = ai_uplink_init();
+    /* 上行任务创建失败时中止，否则编码帧无法上云。 */
+    if (err != ESP_OK)
+    {
+        joyinside_log_err(TAG, "ai_uplink_init failed: %s", esp_err_to_name(err));
+        return err;
+    }
+
+    err = ai_chat_timer_init(on_chat_timeout);
+    /* 对话计时器初始化失败时中止，静默超时依赖该计时器。 */
+    if (err != ESP_OK)
+    {
+        joyinside_log_err(TAG, "ai_chat_timer_init failed: %s", esp_err_to_name(err));
+        return err;
+    }
+
+    err = ai_offline_keyword_init();
+    /* 离线命令词初始化失败时只记录并降级，保留旧离线唤醒路径。 */
+    if (err != ESP_OK)
+    {
+        joyinside_log_err(TAG, "ai_offline_keyword_init failed, using legacy offline wake: %s", esp_err_to_name(err));
+    }
+    /* 离线命令词可用时置位，供唤醒路径判断是否走新模块。 */
+    else
+    {
+        s_offline_keyword_ready = true;
+    }
+
+    err = ai_reconnect_init();
+    /* 重连模块初始化失败时中止，断线后无法自动恢复。 */
+    if (err != ESP_OK)
+    {
+        joyinside_log_err(TAG, "ai_reconnect_init failed: %s", esp_err_to_name(err));
+        return err;
+    }
+
+    return ESP_OK;
+}
+
+/**
+ * @brief 按 k_ai_cloud_subs 注册本服务其余的事件订阅。
+ *
+ * @param[in] ctx 服务注册时传入的订阅上下文，原样回传给处理函数。
+ * @return ESP_OK 表示全部注册成功；其他错误码表示某个主题注册失败。
+ */
+static esp_err_t ai_cloud_subscribe_subs(void *ctx)
+{
+    size_t i;       /* 当前遍历的订阅表下标 */
+    esp_err_t err;  /* 当前主题的注册返回码 */
+
+    for (i = 0; i < sizeof(k_ai_cloud_subs) / sizeof(k_ai_cloud_subs[0]); i++)
+    {
+        err = app_event_subscribe(k_ai_cloud_subs[i].id, k_ai_cloud_subs[i].handler, ctx);
+        /* 任一主题注册失败时返回，已注册的主题不回滚。 */
+        if (err != ESP_OK)
+        {
+            joyinside_log_err(TAG, "subscribe evt %d failed: %s", (int)k_ai_cloud_subs[i].id, esp_err_to_name(err));
+            return err;
+        }
+    }
+
+    return ESP_OK;
+}
+
+/**
+ * @brief 接入外部输入：US673 AT 帧处理函数与恢复出厂收尾钩子。
+ *
+ * @return 无返回值。
+ */
+static void ai_cloud_wire_inputs(void)
+{
+    /* 接收 AT 帧前先从 Flash 读取 TTS/ASR 字幕转发开关。 */
+    ai_dialogue_init();
+    svc_at_uart_set_dialogue_handler(ai_dialogue_on_at_frame, NULL);
+
+    /* 提示音播放前停止内容生产。 */
+    app_system_set_reset_teardown(on_reset_teardown);
+}
+
+/**
+ * @brief 建链作业：三步建链 + 统一上报 + 统一收尾，结束后自行删除任务。
+ *
+ * @param[in] arg 未使用的任务上下文。
+ * @return 无返回值，任务结束时自行删除。
+ */
+static void connect_task(void *arg)
+{
+    (void)arg;
+
+    esp_err_t err = ai_cloud_link_up(); /* 三步建链的结果 */
+
+    /* 前置门拦截不算错误，其余失败都要让上层知道云链路不可用。 */
+    if ((err != ESP_OK) && (err != ESP_ERR_INVALID_STATE))
+    {
+        app_event_post(APP_EVT_AI_CLOUD_ERROR);
+    }
+
+    ai_cloud_link_finish();
+    vTaskDelete(NULL);
+}
+
+/**
+ * @brief 初始化 AI 云服务，共 4 步：连接事件 / 子模块 / 其余事件 / 外部输入。
+ *
+ * @param[in] ctx 服务注册时传入的订阅上下文。
+ * @return ESP_OK 表示初始化成功，其他错误码表示对应步骤失败。
+ * @note 步骤顺序不可调整：CLOUD_CONNECT 必须先于子模块初始化注册。
+ */
+static esp_err_t ai_cloud_init(void *ctx)
+{
+    esp_err_t err;  /* 各初始化阶段的返回码 */
+
+    /* 阶段 1：云连接事件先于子模块初始化注册，顺序沿用原实现。 */
+    err = app_event_subscribe(APP_EVT_CLOUD_CONNECT, on_cloud_connect, ctx);
+    /* 云连接事件注册失败时无法接受建链请求，中止初始化。 */
+    if (err != ESP_OK)
+    {
+        joyinside_log_err(TAG, "Failed to subscribe APP_EVT_CLOUD_CONNECT: %s", esp_err_to_name(err));
+        return err;
+    }
+
+    /* 阶段 2：拉起子模块（会话 / 上行 / 计时 / 离线词 / 重连）。 */
+    err = ai_cloud_init_children();
+    /* 任一子模块初始化失败时中止，后续阶段依赖其状态。 */
+    if (err != ESP_OK)
+    {
+        return err;
+    }
+
+    /* 阶段 3：注册其余 6 个事件，明细见 k_ai_cloud_subs。 */
+    err = ai_cloud_subscribe_subs(ctx);
+    /* 任一主题注册失败时中止，避免半订阅状态继续初始化。 */
+    if (err != ESP_OK)
+    {
+        return err;
+    }
+
+    /* 阶段 4：接入 US673 AT 帧与恢复出厂钩子。 */
+    ai_cloud_wire_inputs();
+
+    joyinside_log_info(TAG, "Init 'ai_cloud': auth + WebSocket + session/uplink/timer/reconnect wired");
+    return ESP_OK;
+}
 
 /**
  * @brief 获取 AI 云服务生命周期描述符。
