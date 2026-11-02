@@ -908,61 +908,75 @@ static bool book_wait_tts_audio(uint32_t base_seq, int timeout_ms)
     return !s_book.stop_req && s_book.tts_audio_seq != base_seq;
 }
 
-/* 等待播放器空闲、超时或中止。 */
+/* 播放百分比变化时输出排空进度。 */
+static void book_log_drain_progress(book_dl_ctx_t *dctx)
+{
+    long pending = drv_us673_pending_bytes(); /* 播放器当前待播字节数。 */
+    int play_pct;                             /* 最新播放百分比。 */
+    long played;                              /* 最新已播放字节数。 */
+
+    /* 播放百分比变化时输出排空日志。 */
+    if (book_play_progress_changed(dctx, pending, &play_pct, &played))
+    {
+        joyinside_log_info(TAG,
+                           "draining play %d%% (%ldKB) | buf %ldKB",
+                           play_pct,
+                           played / 1024,
+                           pending / 1024);
+    }
+}
+
+/* 等本轮任务通知，或等到下一次复查时间。 */
+static void book_wait_notify(int64_t left_ms)
+{
+    /* 本次等待毫秒数，最长 BOOK_WAIT_RECHECK_MS。 */
+    uint32_t wait_ms = (left_ms > BOOK_WAIT_RECHECK_MS) ? BOOK_WAIT_RECHECK_MS : (uint32_t)left_ms;
+    /* 本次等待节拍数。 */
+    TickType_t ticks = pdMS_TO_TICKS(wait_ms);
+    (void)ulTaskNotifyTake(pdTRUE, ticks > 0 ? ticks : 1);
+}
+
+/* 等待播放器空闲、超时或中止；返回 true 表示被停播请求中止。 */
 static bool book_wait_inactive(int timeout_ms, book_dl_ctx_t *dctx)
 {
-    /* 清理旧通知并等待播放器空闲。 */
-    (void)ulTaskNotifyTake(pdTRUE, 0); /* 丢弃前序轮次遗留的完成通知 */
-    int64_t deadline = book_now_ms() + timeout_ms;
+    /* 丢弃前序轮次遗留的完成通知，避免立即返回。 */
+    (void)ulTaskNotifyTake(pdTRUE, 0);
+    int64_t deadline = book_now_ms() + timeout_ms; /* 本次等待的截止时间。 */
+
     while (!s_book.stop_req)
     {
-        /* 驱动报告重启待处理时锁存恢复请求。 */
+        /* 驱动报告重启待处理时记住恢复请求。 */
         if (drv_us673_book_restart_pending())
         {
             s_book.restart_req = true;
         }
-        /* 已锁存重启请求时结束当前空闲等待。 */
+        /* 已记住重启请求时结束等待，交给下载流程恢复。 */
         if (s_book.restart_req)
         {
             break;
         }
-        /* 提供下载上下文时更新排空进度。 */
+
+        /* 提供下载上下文时输出排空进度。 */
         if (dctx)
         {
-            /* 播放器当前待播字节数。 */
-            long pending = drv_us673_pending_bytes();
-            /* 最新播放百分比。 */
-            int play_pct;
-            /* 最新已播放字节数。 */
-            long played;
-            /* 播放百分比变化时输出排空日志。 */
-            if (book_play_progress_changed(dctx, pending, &play_pct, &played))
-            {
-                joyinside_log_info(
-                    TAG, "draining play %d%% (%ldKB) | buf %ldKB", play_pct, played / 1024, pending / 1024);
-            }
+            book_log_drain_progress(dctx);
         }
         /* 播放器已空闲时正常结束等待。 */
         if (!drv_us673_is_playing())
         {
             return false;
         }
-        /* 距播放器等待截止时间的毫秒数。 */
+
+        /* 超时后退出等待。 */
         int64_t left = deadline - book_now_ms();
-        /* 排空等待超时时退出循环。 */
         if (left <= 0)
         {
             break;
         }
-        /* 本轮分段等待毫秒数。 */
-        uint32_t wait_ms = (left > BOOK_WAIT_RECHECK_MS) ? BOOK_WAIT_RECHECK_MS : (uint32_t)left;
-        /* 本轮任务通知等待节拍数。 */
-        TickType_t ticks = pdMS_TO_TICKS(wait_ms);
-        (void)ulTaskNotifyTake(pdTRUE, ticks > 0 ? ticks : 1);
+        book_wait_notify(left);
     }
     return s_book.stop_req;
 }
-
 /* 按本轮元数据计算进度并上报停播。 */
 static void book_send_stop(
     const char *id, const char *cid, int duration_s, int content_len, long played, bool finish)
