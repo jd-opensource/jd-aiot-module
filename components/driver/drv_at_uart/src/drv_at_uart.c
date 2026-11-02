@@ -442,6 +442,32 @@ static void buffer_keep_partial_header(packet_buffer_t *buf, uint16_t available)
     }
 }
 
+/* 版本不对时越过帧头重新扫描；返回 true 表示已经重新同步。 */
+static bool scan_drop_bad_version(packet_buffer_t *buf, uint16_t offset, uint16_t head)
+{
+    /* 前置条件：协议版本与本机一致。 */
+    if (buffer_u16_at(buf, (head + 2) % AT_PACKET_BUFFER_SIZE) == AT_PROTOCOL_VERSION)
+    {
+        return false;
+    }
+    buffer_consume(buf, offset + 2);
+    joyinside_log_warn(TAG, "Discarded %d bytes: bad version", offset + 2);
+    return true;
+}
+
+/* 声明的帧长超过缓冲区容量时丢掉伪帧头；返回 true 表示已经重新同步。 */
+static bool scan_drop_oversize(packet_buffer_t *buf, uint16_t total)
+{
+    /* 前置条件：声明的帧长没有超过缓冲区容量。 */
+    if (total <= AT_PACKET_BUFFER_SIZE)
+    {
+        return false;
+    }
+    buffer_consume(buf, AT_MIN_PACKET_SIZE);
+    joyinside_log_warn(TAG, "Discarded oversize packet claim (len=%d)", total - AT_MIN_PACKET_SIZE);
+    return true;
+}
+
 /**
  * @brief 检查 offset 处这一帧，说明下一步是继续找、等数据还是重新扫描。
  * @param buf 目标环形缓冲区。
@@ -451,39 +477,31 @@ static void buffer_keep_partial_header(packet_buffer_t *buf, uint16_t available)
  */
 static at_scan_result_t scan_frame_at(packet_buffer_t *buf, uint16_t offset, uint16_t *packet_len)
 {
-    /* 变量：当前环形缓冲区的有效数据长度。 */
+    /* 变量：有效数据长度，和候选帧头在环形缓冲区中的位置。 */
     uint16_t available = buf->data_len;
-    /* 变量：候选帧头在环形缓冲区中的位置。 */
     uint16_t head = (buf->read_pos + offset) % AT_PACKET_BUFFER_SIZE;
 
-    /* 前置条件：帧头两字节不匹配，这个位置不是帧起点。 */
+    /* 前置条件：帧头不匹配、或帧头之后还不足长度字段。 */
     if (!is_packet_header(buf, head))
     {
         return AT_SCAN_NEXT;
     }
-    /* 前置条件：帧头之后还不足长度字段，等后续字节。 */
     if (available - offset < AT_MIN_PACKET_SIZE - 1)
     {
         return AT_SCAN_NEED_MORE;
     }
-
-    /* 第 1 步：版本不对时越过帧头重新扫描。 */
-    if (buffer_u16_at(buf, (head + 2) % AT_PACKET_BUFFER_SIZE) != AT_PROTOCOL_VERSION)
+    /* 前置条件：版本不对或声明的帧长超容量，都已丢弃字节重新扫描。 */
+    if (scan_drop_bad_version(buf, offset, head))
     {
-        buffer_consume(buf, offset + 2);
-        joyinside_log_warn(TAG, "Discarded %d bytes: bad version", offset + 2);
         return AT_SCAN_RESYNC;
     }
-    /* 第 2 步：声明的帧长超过缓冲区容量时丢掉伪帧头，重新扫描。 */
-    uint16_t payload_len = buffer_u16_at(buf, (head + 6) % AT_PACKET_BUFFER_SIZE);
-    uint16_t total = AT_MIN_PACKET_SIZE + payload_len;
-    if (total > AT_PACKET_BUFFER_SIZE)
+    /* 变量：候选帧声明的完整帧长度。 */
+    uint16_t total = AT_MIN_PACKET_SIZE + buffer_u16_at(buf, (head + 6) % AT_PACKET_BUFFER_SIZE);
+    if (scan_drop_oversize(buf, total))
     {
-        buffer_consume(buf, AT_MIN_PACKET_SIZE);
-        joyinside_log_warn(TAG, "Discarded oversize packet claim (len=%d)", payload_len);
         return AT_SCAN_RESYNC;
     }
-    /* 第 3 步：帧没全时等后续字节。 */
+    /* 前置条件：这一帧还没收全，等后续字节。 */
     if (available - offset < total)
     {
         return AT_SCAN_NEED_MORE;
@@ -506,7 +524,7 @@ static at_scan_result_t scan_frame_at(packet_buffer_t *buf, uint16_t offset, uin
  */
 static int find_complete_packet(packet_buffer_t *buf, uint16_t *packet_len)
 {
-    /* 循环扫描帧头；丢弃无效字节后按新的读位置重新扫描。 */
+    /* 循环扫描帧头：丢弃无效字节后按新的读位置重新扫描。 */
     for (;;)
     {
         /* 变量：当前环形缓冲区的有效数据长度。 */
@@ -516,30 +534,28 @@ static int find_complete_packet(packet_buffer_t *buf, uint16_t *packet_len)
         {
             return -1;
         }
-
-        /* 逐字节往后找帧头，找到完整帧或需要等数据时立即结束。 */
+        /* 变量：当前偏移和它的帧检查结果；逐个偏移查，直到不再「继续往后找」。 */
         uint16_t offset = 0;
+        at_scan_result_t result = AT_SCAN_NEXT;
         for (; offset <= available - AT_MIN_PACKET_SIZE; offset++)
         {
-            at_scan_result_t result = scan_frame_at(buf, offset, packet_len);
-            /* 条件：找到完整帧。 */
-            if (result == AT_SCAN_FOUND)
-            {
-                return 0;
-            }
-            /* 条件：这一帧还没收全，等后续数据。 */
-            if (result == AT_SCAN_NEED_MORE)
-            {
-                return -1;
-            }
-            /* 条件：已经丢弃无效字节，回到外层按新读位置重新扫描。 */
-            if (result == AT_SCAN_RESYNC)
+            result = scan_frame_at(buf, offset, packet_len);
+            if (result != AT_SCAN_NEXT)
             {
                 break;
             }
         }
-        /* 收尾：整段扫描完都没有帧头，只留半帧头的末尾字节。 */
-        if (offset > available - AT_MIN_PACKET_SIZE)
+        /* 条件：找到完整帧返回 0；这一帧还没收全时等后续数据。 */
+        if (result == AT_SCAN_FOUND)
+        {
+            return 0;
+        }
+        if (result == AT_SCAN_NEED_MORE)
+        {
+            return -1;
+        }
+        /* 条件：整段都没有帧头，只留半帧头的末尾字节。 */
+        if (result == AT_SCAN_NEXT)
         {
             buffer_keep_partial_header(buf, available);
             return -1;
@@ -941,6 +957,22 @@ static void usj_drop_stale_frame(uint32_t *idle_polls)
     *idle_polls = 0;
 }
 
+/* 为接收任务申请临时收包缓冲和整帧缓冲；任一失败时打印日志并释放。 */
+static bool rx_buffers_alloc(uint8_t **temp, uint8_t **pkt, const char *task_name)
+{
+    *temp = app_mem_alloc_psram(AT_UART_RX_BUF_SIZE);
+    *pkt = app_mem_alloc_psram(AT_PACKET_BUFFER_SIZE);
+    /* 前置条件：两个缓冲区都申请成功。 */
+    if (*temp && *pkt)
+    {
+        return true;
+    }
+    joyinside_log_err(TAG, "%s: OOM", task_name);
+    app_mem_free(*temp);
+    app_mem_free(*pkt);
+    return false;
+}
+
 /**
  * @brief 持续接收并处理 UART 数据。
  * @param arg FreeRTOS 任务参数，本实现未使用。
@@ -950,15 +982,12 @@ static void at_recv_task(void *arg)
 {
     (void)arg;
     /* 变量：任务使用的临时接收缓冲区。 */
-    uint8_t *temp = app_mem_alloc_psram(AT_UART_RX_BUF_SIZE);
+    uint8_t *temp = NULL;
     /* 变量：任务使用的完整帧缓冲区。 */
-    uint8_t *pkt = app_mem_alloc_psram(AT_PACKET_BUFFER_SIZE);
-    /* 前置条件：两个缓冲区都申请成功，否则任务直接退出。 */
-    if (!temp || !pkt)
+    uint8_t *pkt = NULL;
+    /* 前置条件：缓冲区申请失败，任务直接退出。 */
+    if (!rx_buffers_alloc(&temp, &pkt, "RX task"))
     {
-        joyinside_log_err(TAG, "RX task: OOM");
-        app_mem_free(temp);
-        app_mem_free(pkt);
         vTaskDelete(NULL);
         return;
     }
@@ -974,13 +1003,11 @@ static void at_recv_task(void *arg)
             vTaskDelay(pdMS_TO_TICKS(AT_XMODEM_POLL_MS));
             continue;
         }
-
-        /* 第 1 步：读一次 UART1。 */
+        /* 读一次 UART1，把收全的帧分发出去。 */
         int len = uart_read_bytes(AT_UART_NUM, temp, AT_UART_RX_BUF_SIZE, pdMS_TO_TICKS(AT_RX_POLL_MS));
         /* 条件：本轮没有读到数据。 */
         if (len > 0)
         {
-            /* 第 2 步：把字节收进环形缓冲区，逐帧分发出去。 */
             buffer_append(&s_g.rx_buffer, temp, len);
             drain_frames(&s_g.rx_buffer, pkt);
             buffer_drop_if_full(&s_g.rx_buffer, "RX");
@@ -992,6 +1019,47 @@ static void at_recv_task(void *arg)
     vTaskDelete(NULL);
 }
 
+/* 原始透传期间把 PC 字节直接转给 US673；返回 true 表示本轮已处理完。 */
+static bool usj_forward_raw(const uint8_t *data, int len)
+{
+    /* 前置条件：没有设置透传状态回调，或当前不在原始透传。 */
+    if (!s_g.raw_active || !s_g.raw_active())
+    {
+        return false;
+    }
+    /* 条件：本轮读到数据，且已设置原始数据接收回调。 */
+    if (len > 0 && s_g.raw_sink)
+    {
+        s_g.raw_sink(data, len);
+    }
+    return true;
+}
+
+/* 读一次 USB-JTAG：透传转发、残帧清理、AT 拼帧分发。 */
+static void usj_poll_once(uint8_t *temp, uint8_t *pkt, uint32_t *idle_polls)
+{
+    /* 变量：本轮从 USB-JTAG 读取的字节数。 */
+    int len = usb_serial_jtag_read_bytes(temp, AT_UART_RX_BUF_SIZE, pdMS_TO_TICKS(AT_RX_POLL_MS));
+
+    /* LOTA 透传时 PC 原始数据直接转给 US673，不做 AT 组帧。 */
+    if (usj_forward_raw(temp, len))
+    {
+        return;
+    }
+    /* 条件：本轮没有读到数据，按残帧超时处理。 */
+    if (len <= 0)
+    {
+        usj_drop_stale_frame(idle_polls);
+        return;
+    }
+
+    /* 把字节收进环形缓冲区，逐帧分发出去。 */
+    *idle_polls = 0;
+    buffer_append(&s_g.usj_buffer, temp, len);
+    drain_frames(&s_g.usj_buffer, pkt);
+    buffer_drop_if_full(&s_g.usj_buffer, "USB-JTAG");
+}
+
 /**
  * @brief 持续接收并处理 USB-JTAG 数据。
  * @param arg FreeRTOS 任务参数，本实现未使用。
@@ -1001,15 +1069,12 @@ static void at_usj_recv_task(void *arg)
 {
     (void)arg;
     /* 变量：任务使用的临时接收缓冲区。 */
-    uint8_t *temp = app_mem_alloc_psram(AT_UART_RX_BUF_SIZE);
+    uint8_t *temp = NULL;
     /* 变量：任务使用的完整帧缓冲区。 */
-    uint8_t *pkt = app_mem_alloc_psram(AT_PACKET_BUFFER_SIZE);
-    /* 前置条件：两个缓冲区都申请成功，否则任务直接退出。 */
-    if (!temp || !pkt)
+    uint8_t *pkt = NULL;
+    /* 前置条件：缓冲区申请失败，任务直接退出。 */
+    if (!rx_buffers_alloc(&temp, &pkt, "USB-JTAG RX task"))
     {
-        joyinside_log_err(TAG, "USB-JTAG RX task: OOM");
-        app_mem_free(temp);
-        app_mem_free(pkt);
         vTaskDelete(NULL);
         return;
     }
@@ -1020,31 +1085,7 @@ static void at_usj_recv_task(void *arg)
 
     while (s_g.running)
     {
-        /* 变量：本轮从 USB-JTAG 读取的字节数。 */
-        int len = usb_serial_jtag_read_bytes(temp, AT_UART_RX_BUF_SIZE, pdMS_TO_TICKS(AT_RX_POLL_MS));
-
-        /* LOTA 透传时 PC 原始数据直接转给 US673，不做 AT 组帧。 */
-        if (s_g.raw_active && s_g.raw_active())
-        {
-            /* 条件：本轮读到数据，且已设置原始数据接收回调。 */
-            if (len > 0 && s_g.raw_sink)
-            {
-                s_g.raw_sink(temp, len);
-            }
-            continue;
-        }
-        /* 条件：本轮没有读到数据，按残帧超时处理。 */
-        if (len <= 0)
-        {
-            usj_drop_stale_frame(&idle_polls);
-            continue;
-        }
-
-        /* 第 1 步：把字节收进环形缓冲区，逐帧分发出去。 */
-        idle_polls = 0;
-        buffer_append(&s_g.usj_buffer, temp, len);
-        drain_frames(&s_g.usj_buffer, pkt);
-        buffer_drop_if_full(&s_g.usj_buffer, "USB-JTAG");
+        usj_poll_once(temp, pkt, &idle_polls);
     }
 
     app_mem_free(temp);
@@ -1449,29 +1490,21 @@ void drv_at_uart_usj_write_raw(const uint8_t *data, int len)
     }
 }
 
-/**
- * @brief 初始化 AT UART 驱动及后台任务。
- * @param config 驱动配置，可为空。
- * @return 成功返回 ESP_OK，失败返回对应错误码。
- */
-esp_err_t drv_at_uart_init(const drv_at_uart_config_t *config)
+/* 记住调用方的异步上报回调；调用方不传配置时保持空回调。 */
+static void config_apply(const drv_at_uart_config_t *config)
 {
-    /* 初始化全局状态、通信资源和收发任务。 */
-    /* 条件：驱动已经处于运行状态。 */
-    if (s_g.running)
+    /* 前置条件：调用方没有传驱动配置。 */
+    if (!config)
     {
-        joyinside_log_err(TAG, "Init failed: already initialised");
-        return ESP_ERR_INVALID_STATE;
+        return;
     }
-    memset(&s_g, 0, sizeof(s_g));
-    s_g.xmodem_fd = -1;
-    /* 条件：调用方提供了驱动配置。 */
-    if (config)
-    {
-        s_g.async_cb = config->async_cb;
-        s_g.async_ctx = config->ctx;
-    }
+    s_g.async_cb = config->async_cb;
+    s_g.async_ctx = config->ctx;
+}
 
+/* 按 AT 协议参数安装 UART1 驱动和引脚。 */
+static esp_err_t uart_install(void)
+{
     /* 变量：UART 通信参数配置。 */
     uart_config_t cfg =
     {
@@ -1494,7 +1527,12 @@ esp_err_t drv_at_uart_init(const drv_at_uart_config_t *config)
         joyinside_log_err(TAG, "Init failed: UART1 driver install/config error");
         return ESP_FAIL;
     }
+    return ESP_OK;
+}
 
+/* 创建响应锁、XMODEM 锁和发送队列；任意一个失败就回滚已建好的。 */
+static esp_err_t sync_resources_create(void)
+{
     s_g.rsp_lock = xSemaphoreCreateMutex();
     s_g.xmodem_lock = xSemaphoreCreateMutex();
     s_g.tx_queue = xQueueCreateWithCaps(AT_TX_QUEUE_LEN, sizeof(at_uart_cmd_t), MALLOC_CAP_SPIRAM);
@@ -1523,9 +1561,12 @@ esp_err_t drv_at_uart_init(const drv_at_uart_config_t *config)
         uart_driver_delete(AT_UART_NUM);
         return ESP_ERR_NO_MEM;
     }
+    return ESP_OK;
+}
 
-    s_g.running = true;
-
+/* 启动 UART1 接收任务和命令发送任务。 */
+static esp_err_t at_tasks_start(void)
+{
     /* 条件：接收任务创建失败，或发送任务创建失败。 */
     if (app_task_create(&k_rx_task_spec, NULL, NULL) != ESP_OK ||
         app_task_create(&k_tx_task_spec, NULL, &s_g.send_task) != ESP_OK)
@@ -1534,32 +1575,73 @@ esp_err_t drv_at_uart_init(const drv_at_uart_config_t *config)
         s_g.running = false;
         return ESP_ERR_NO_MEM;
     }
+    return ESP_OK;
+}
 
-    /* 尝试启用 USB-JTAG AT 镜像；驱动被占用时仅禁用镜像，不影响 UART1。 */
+/* 尝试启用 USB-JTAG AT 镜像；驱动被控制台占用时只关掉镜像，不影响 UART1。 */
+static void usj_mirror_start(void)
+{
     /* 变量：USB-JTAG 驱动配置。 */
     usb_serial_jtag_driver_config_t usj_cfg = USB_SERIAL_JTAG_DRIVER_CONFIG_DEFAULT();
     usj_cfg.rx_buffer_size = AT_USJ_RX_BUF_SIZE;
-    /* 条件：USB-JTAG 驱动安装成功。 */
-    if (usb_serial_jtag_driver_install(&usj_cfg) == ESP_OK)
-    {
-        usb_serial_jtag_vfs_use_driver();
-        /* 条件：USB-JTAG 接收任务创建成功。 */
-        if (app_task_create(&k_usj_task_spec, NULL, NULL) == ESP_OK)
-        {
-            s_g.usj_installed = true;
-            joyinside_log_info(TAG, "USB-JTAG command mirror up");
-        }
-        /* 条件：上述条件均不满足。 */
-        else
-        {
-            joyinside_log_warn(TAG, "USB-JTAG command mirror: task create failed, disabled");
-        }
-    }
-    /* 条件：上述条件均不满足。 */
-    else
+    /* 前置条件：USB-JTAG 驱动装不上（通常被控制台占着）。 */
+    if (usb_serial_jtag_driver_install(&usj_cfg) != ESP_OK)
     {
         joyinside_log_warn(TAG, "USB-JTAG driver install failed (console may own it); mirror disabled");
+        return;
     }
+    usb_serial_jtag_vfs_use_driver();
+    /* 前置条件：USB-JTAG 接收任务创建失败。 */
+    if (app_task_create(&k_usj_task_spec, NULL, NULL) != ESP_OK)
+    {
+        joyinside_log_warn(TAG, "USB-JTAG command mirror: task create failed, disabled");
+        return;
+    }
+    s_g.usj_installed = true;
+    joyinside_log_info(TAG, "USB-JTAG command mirror up");
+}
+
+/**
+ * @brief 初始化 AT UART 驱动及后台任务。
+ * @param config 驱动配置，可为空。
+ * @return 成功返回 ESP_OK，失败返回对应错误码。
+ */
+esp_err_t drv_at_uart_init(const drv_at_uart_config_t *config)
+{
+    /* 前置条件：驱动已经在运行，重复初始化直接返回。 */
+    if (s_g.running)
+    {
+        joyinside_log_err(TAG, "Init failed: already initialised");
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    /* 第 1 步：清空运行状态，记住调用方的异步回调。 */
+    memset(&s_g, 0, sizeof(s_g));
+    s_g.xmodem_fd = -1;
+    config_apply(config);
+
+    /* 第 2 步：装 UART1 驱动，再建锁和发送队列。 */
+    esp_err_t err = uart_install();
+    if (err != ESP_OK)
+    {
+        return err;
+    }
+    err = sync_resources_create();
+    if (err != ESP_OK)
+    {
+        return err;
+    }
+
+    /* 第 3 步：拉起收发任务；任务里会读 running，所以先置位。 */
+    s_g.running = true;
+    err = at_tasks_start();
+    if (err != ESP_OK)
+    {
+        return err;
+    }
+
+    /* 第 4 步：尽力启动 USB-JTAG 镜像，失败只降级。 */
+    usj_mirror_start();
 
     joyinside_log_info(TAG, "Init 'drv_at_uart': UART1 %d up", AT_UART_BAUD);
     return ESP_OK;
