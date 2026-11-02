@@ -18,29 +18,184 @@
 #include "iot_timer.h"
 #include "version.h"
 
-#define MODULE_PIID_COUNT 18
-#define IOT_DID_MAX       64
+/* ========================== iot_property 框架卡 ==========================
+ * 职责：按物模型服务把设备本地属性组装成 xiot 属性通知，交给 xcp_client 发出。
+ *
+ *   来源（入口 2）                  关键链路（本文件）                    去向（出口 1）
+ * ① iot_msg.c 连接成功 ─► iot_property_module_notify ─[有 client、读到 DID]┐
+ *                                                        └─► local_property_notify ─┐
+ * ② iot_alarm.c / iot_timer.c ─► iot_property_notify_batch ─────────────────────────┤
+ *                                                                                  ▼
+ *                              xiot_property_notify_message_create ─► xcp_client_send ─► 云
+ *
+ * [前置条件] ① 传入的 client 非空；② 能读到设备 DID；③ 单包属性个数不超过 XCP 单包上限。
+ * 时序：填 did → 按服务组装 18 条属性 → 前 4 包发送 → JoyInside 包发送 → 释放字符串值
+ * 数据分组：设备信息 3 条、Wi-Fi 4 条、扬声器 3 条、麦克风 1 条、JoyInside 7 条。
+ * ======================================================================== */
+
+/* 各物模型服务的属性个数。 */
+#define DEV_INFO_PROP_COUNT   3
+#define WIFI_PROP_COUNT       4
+#define SPEAKER_PROP_COUNT    3
+#define MIC_PROP_COUNT        1
+#define JOYINSIDE_PROP_COUNT  7
+
+/* 各服务在属性数组里的起始下标，按上报顺序累加。 */
+#define DEV_INFO_PROP_OFFSET  0
+#define WIFI_PROP_OFFSET      (DEV_INFO_PROP_OFFSET + DEV_INFO_PROP_COUNT)
+#define SPEAKER_PROP_OFFSET   (WIFI_PROP_OFFSET + WIFI_PROP_COUNT)
+#define MIC_PROP_OFFSET       (SPEAKER_PROP_OFFSET + SPEAKER_PROP_COUNT)
+#define JOYINSIDE_PROP_OFFSET (MIC_PROP_OFFSET + MIC_PROP_COUNT)
+#define MODULE_PIID_COUNT     (JOYINSIDE_PROP_OFFSET + JOYINSIDE_PROP_COUNT)
+
+/* 设备信息字符串缓冲区长度。 */
+#define IOT_DID_MAX           64
+
+/* 云消息包标识缓冲区长度，长度由 xcp_client 分配的标识串决定。 */
+#define PACKET_ID_MAX         21
 
 /* 日志标签，用于标识属性模块输出。 */
 static const char *TAG = "iot_property";
 
 /**
- * @brief 释放设备信息属性数组中的字符串值。
+ * @brief 释放属性值数组里由本模块分配的字符串。
  * @param[in,out] vals 待检查并释放字符串成员的属性值数组。
  * @param[in] cnt 属性值数组的元素数量。
  * @return 无。
  */
 static void devinfo_val_release(xiot_prop_val_t *vals, int cnt)
 {
-    /* 遍历索引，用于逐项检查属性值。 */
+    /* 只有字符串类型的值由本模块 strdup 分配，需要逐个释放。 */
     for (int i = 0; i < cnt; i++)
     {
-        /* 当前值为字符串时，释放其独占的堆内存。 */
         if (vals[i].type == XIOT_PROPERTY_TYPE_STRING)
         {
             free(vals[i].s);
         }
     }
+}
+
+/**
+ * @brief 读取设备信息字符串并返回可由 free 释放的副本。
+ * @param[in] key 设备信息键名。
+ * @return 读到值时返回副本；键缺失时返回空字符串副本；内存不足返回 NULL。
+ */
+static char *devinfo_string_dup(const char *key)
+{
+    char value[IOT_DID_MAX] = { 0 }; /* 接收设备信息字符串的临时缓冲区。 */
+
+    /* 键缺失时保留空字符串，保证通知编码器拿到有效指针。 */
+    if (dev_info_get(key, value, sizeof(value)) != ESP_OK)
+    {
+        value[0] = '\0';
+    }
+    return strdup(value);
+}
+
+/* 填一条字符串属性；text 是 strdup 出来的副本，最后统一释放。 */
+static void prop_set_string(xiot_prop_info_t *info, xiot_prop_val_t *val,
+                            uint16_t siid, uint16_t piid, char *text)
+{
+    info->siid = siid;
+    info->piid = piid;
+    val->type = XIOT_PROPERTY_TYPE_STRING;
+    val->s = text;
+}
+
+/* 填一条数值属性；type 是 xiot 类型枚举，value 统一按无符号值存放。 */
+static void prop_set_number(xiot_prop_info_t *info, xiot_prop_val_t *val,
+                            uint16_t siid, uint16_t piid, int type, uint32_t value)
+{
+    info->siid = siid;
+    info->piid = piid;
+    val->type = type;
+    val->u = value;
+}
+
+/* 设备信息服务：固件版本、OEM、硬件版本。 */
+static void dev_info_props_fill(xiot_prop_info_t *infos, xiot_prop_val_t *vals)
+{
+    prop_set_string(&infos[0], &vals[0], AC_SRV_DEV_INFO, AC_PROP_FIRM, strdup(FIRM_VERSION));
+    prop_set_string(&infos[1], &vals[1], AC_SRV_DEV_INFO, AC_PROP_OEM, strdup(HW_OEM));
+    prop_set_string(&infos[2], &vals[2], AC_SRV_DEV_INFO, AC_PROP_HW_VERSION, strdup(HW_VERSION));
+}
+
+/* Wi-Fi 连接服务：IP、MAC、子网掩码取当前值，信号强度取 RSSI。 */
+static void wifi_props_fill(xiot_prop_info_t *infos, xiot_prop_val_t *vals)
+{
+    const char *ip = wifi_manager_get_ip();     /* 当前 IPv4 地址。 */
+    const char *mac = wifi_manager_get_mac();   /* 当前 MAC 地址。 */
+    const char *mask = wifi_manager_get_mask(); /* 当前子网掩码。 */
+
+    prop_set_string(&infos[0], &vals[0], AC_SRV_WIFI_CONNECTIVITY, AC_PIID_IPV4_ADDR,
+                    ip ? strdup(ip) : NULL);
+    prop_set_string(&infos[1], &vals[1], AC_SRV_WIFI_CONNECTIVITY, AC_PIID_MAC_ADDR,
+                    mac ? strdup(mac) : NULL);
+    prop_set_string(&infos[2], &vals[2], AC_SRV_WIFI_CONNECTIVITY, AC_PIID_IPV4_SUBNET_MASK,
+                    mask ? strdup(mask) : NULL);
+    prop_set_number(&infos[3], &vals[3], AC_SRV_WIFI_CONNECTIVITY, AC_PIID_RSSI,
+                    XIOT_PROPERTY_TYPE_INT8, (uint32_t)(int32_t)wifi_manager_get_rssi());
+}
+
+/* 扬声器服务：音量、音频开关、扬声器静音。 */
+static void speaker_props_fill(xiot_prop_info_t *infos, xiot_prop_val_t *vals)
+{
+    prop_set_number(&infos[0], &vals[0], AC_SRV_SPEAKER, AC_PIID_VOLUNE,
+                    XIOT_PROPERTY_TYPE_UINT8, (uint32_t)(uint8_t)svc_audio_get_volume());
+    prop_set_number(&infos[1], &vals[1], AC_SRV_SPEAKER, AC_PIID_AUDIO_ENABLE,
+                    XIOT_PROPERTY_TYPE_BOOL, svc_audio_is_enabled() ? 1U : 0U);
+    prop_set_number(&infos[2], &vals[2], AC_SRV_SPEAKER, AC_PIID_SPEAKER_MUTE,
+                    XIOT_PROPERTY_TYPE_BOOL, svc_audio_is_speaker_muted() ? 1U : 0U);
+}
+
+/* 麦克风服务：麦克风静音。 */
+static void mic_props_fill(xiot_prop_info_t *infos, xiot_prop_val_t *vals)
+{
+    prop_set_number(&infos[0], &vals[0], AC_SRV_MIC, AC_PIID_MIC_MUTE,
+                    XIOT_PROPERTY_TYPE_BOOL, svc_audio_is_mic_muted() ? 1U : 0U);
+}
+
+/* JoyInside 服务：全双工、连续对话秒数、语音/就近唤醒、厂商/机器人/应用标识。 */
+static void joyinside_props_fill(xiot_prop_info_t *infos, xiot_prop_val_t *vals)
+{
+    prop_set_number(&infos[0], &vals[0], AC_SRV_JOYINSIDE, AC_PIID_FULL_DUPLEX,
+                    XIOT_PROPERTY_TYPE_BOOL, svc_audio_is_full_duplex() ? 1U : 0U);
+    prop_set_number(&infos[1], &vals[1], AC_SRV_JOYINSIDE, AC_PIID_CONTINUOUS_DIALOGUE,
+                    XIOT_PROPERTY_TYPE_UINT16, ai_cloud_get_silence_seconds());
+    prop_set_number(&infos[2], &vals[2], AC_SRV_JOYINSIDE, AC_PIID_VOICE_WAKEUP,
+                    XIOT_PROPERTY_TYPE_BOOL, svc_near_wake_is_voice_enabled() ? 1U : 0U);
+    prop_set_number(&infos[3], &vals[3], AC_SRV_JOYINSIDE, AC_PIID_NEARBY_WAKEUP,
+                    XIOT_PROPERTY_TYPE_BOOL, svc_near_wake_is_nearby_enabled() ? 1U : 0U);
+    prop_set_string(&infos[4], &vals[4], AC_SRV_JOYINSIDE, AC_PIID_VENDOR_ID,
+                    devinfo_string_dup(KV_JOYINSIDE_VENDORID));
+    prop_set_string(&infos[5], &vals[5], AC_SRV_JOYINSIDE, AC_PIID_BOT_ID,
+                    devinfo_string_dup(KV_JOYINSIDE_BOTID));
+    prop_set_string(&infos[6], &vals[6], AC_SRV_JOYINSIDE, AC_PIID_APP_ID,
+                    devinfo_string_dup(KV_JOYINSIDE_APPID));
+}
+
+/* 按包标识构造一条属性通知并发送，发送后立即释放消息。 */
+static esp_err_t property_notify_send(void *client, const char *packet_id,
+                                      xiot_prop_info_t *infos, xiot_prop_val_t *vals,
+                                      int prop_count)
+{
+    /* 第 1 步：构造属性通知消息，构造失败按内存不足处理。 */
+    cJSON *message = xiot_property_notify_message_create(packet_id, infos, vals, prop_count);
+    if (!message)
+    {
+        joyinside_log_err(TAG, "property notify failed: create message");
+        return ESP_ERR_NO_MEM;
+    }
+
+    /* 第 2 步：发送并释放消息，链路不接受发送时返回失败。 */
+    int send_result = xcp_client_send(client, message); /* 发送结果，0 表示成功。 */
+    cJSON_Delete(message);
+    if (send_result != 0)
+    {
+        joyinside_log_warn(TAG, "property notify failed: send %d properties", prop_count);
+        return ESP_FAIL;
+    }
+    return ESP_OK;
 }
 
 /**
@@ -51,222 +206,95 @@ static void devinfo_val_release(xiot_prop_val_t *vals, int cnt)
  * @param[in] prop_count 本包包含的属性数量。
  * @return 发送成功返回 ESP_OK；参数、消息构造或发送失败时返回对应错误。
  */
-esp_err_t iot_property_notify_batch(void *client,
-                                    xiot_prop_info_t *infos,
-                                    xiot_prop_val_t *vals,
-                                    int prop_count)
+esp_err_t iot_property_notify_batch(void *client, xiot_prop_info_t *infos,
+                                    xiot_prop_val_t *vals, int prop_count)
 {
-    /* 客户端、属性数组必须有效，且至少包含一个待发送属性。 */
-    if (!client || !infos || !vals || prop_count <= 0)
+    /* 前置条件：客户端和两个属性数组都必须有效。 */
+    if (!client || !infos || !vals)
     {
         return ESP_ERR_INVALID_ARG;
     }
 
-    char packet_id[21] =
+    /* 前置条件：至少要有一个待发属性。 */
+    if (prop_count <= 0)
     {
-        0
-    }; /* 当前模块属性通知的独立消息包标识。 */
-    /* 云客户端无法生成包标识时不构造通知。 */
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    /* 第 1 步：取本次通知的包标识，取不到就无法构造通知。 */
+    char packet_id[PACKET_ID_MAX] = { 0 }; /* 本次属性通知的云消息包标识。 */
     if (xcp_client_get_packet_id(client, packet_id) != 0)
     {
         joyinside_log_warn(TAG, "property notify failed: packet id unavailable");
         return ESP_FAIL;
     }
 
-    cJSON *message = xiot_property_notify_message_create(packet_id, infos, vals, prop_count); /* 当前模块属性通知。 */
-    /* 当前模块属性通知构造失败时返回内存错误。 */
-    if (!message)
-    {
-        joyinside_log_err(TAG, "property notify failed: create message");
-        return ESP_ERR_NO_MEM;
-    }
-    int send_result = xcp_client_send(client, message); /* 当前模块属性通知发送结果。 */
-    cJSON_Delete(message);
-    /* 链路不接受发送时返回失败。 */
-    if (send_result != 0)
-    {
-        joyinside_log_warn(TAG, "property notify failed: send %d properties", prop_count);
-        return ESP_FAIL;
-    }
-    return ESP_OK;
+    /* 第 2 步：构造并发送这一包属性。 */
+    return property_notify_send(client, packet_id, infos, vals, prop_count);
 }
 
-/**
- * @brief 读取设备信息字符串并返回可由free释放的副本。
- * @param[in] key 设备信息NVS键名。
- * @return 成功返回字符串副本；键缺失时返回空字符串副本；内存不足返回NULL。
- */
-static char *devinfo_string_dup(const char *key)
+/* 依次发送设备信息、Wi-Fi、扬声器、麦克风四批属性；某批失败就停在该错误上。 */
+static esp_err_t local_props_send_required(void *client, xiot_prop_info_t *infos,
+                                           xiot_prop_val_t *vals)
 {
-    char value[IOT_DID_MAX] =
+    esp_err_t status = ESP_OK; /* 批次发送结果，非 ESP_OK 时立即返回。 */
+
+    /* 第 1 批：设备信息服务 3 条。 */
+    status = iot_property_notify_batch(client, &infos[DEV_INFO_PROP_OFFSET],
+                                       &vals[DEV_INFO_PROP_OFFSET], DEV_INFO_PROP_COUNT);
+    if (status != ESP_OK)
     {
-        0
-    }; /* 接收设备信息字符串的临时缓冲区。 */
-    /* 键缺失时保留空字符串，确保通知编码器获得有效字符串指针。 */
-    if (dev_info_get(key, value, sizeof(value)) != ESP_OK)
-    {
-        value[0] = '\0';
+        return status;
     }
-    return strdup(value);
+
+    /* 第 2 批：Wi-Fi 连接服务 4 条。 */
+    status = iot_property_notify_batch(client, &infos[WIFI_PROP_OFFSET],
+                                       &vals[WIFI_PROP_OFFSET], WIFI_PROP_COUNT);
+    if (status != ESP_OK)
+    {
+        return status;
+    }
+
+    /* 第 3 批：扬声器服务 3 条。 */
+    status = iot_property_notify_batch(client, &infos[SPEAKER_PROP_OFFSET],
+                                       &vals[SPEAKER_PROP_OFFSET], SPEAKER_PROP_COUNT);
+    if (status != ESP_OK)
+    {
+        return status;
+    }
+
+    /* 第 4 批：麦克风服务 1 条。 */
+    return iot_property_notify_batch(client, &infos[MIC_PROP_OFFSET],
+                                     &vals[MIC_PROP_OFFSET], MIC_PROP_COUNT);
 }
 
-/**
- * @brief 汇集并按物模型服务上报设备本地属性。
- * @param[in] client 云端客户端句柄。
- * @param[in] did 设备标识字符串。
- * @return 无。
- */
+/* 组装本设备的 18 条本地属性，按服务分批上报，结束时释放字符串值。 */
 static void local_property_notify(void *client, const char *did)
 {
-    /* 属性标识数组，描述本次上报的服务与属性。 */
-    xiot_prop_info_t infos[MODULE_PIID_COUNT] =
+    xiot_prop_info_t infos[MODULE_PIID_COUNT] = { 0 }; /* 属性标识，与 vals 逐项对应。 */
+    xiot_prop_val_t  vals[MODULE_PIID_COUNT]  = { 0 }; /* 属性值，字符串末尾统一释放。 */
+
+    /* 第 1 步：所有属性的 did 相同，统一填一次。 */
+    for (int i = 0; i < MODULE_PIID_COUNT; i++)
     {
-        0
-    };
-    /* 属性值数组，保存与属性标识逐项对应的值。 */
-    xiot_prop_val_t vals[MODULE_PIID_COUNT] =
-    {
-        0
-    };
-
-    infos[0].did = did;
-    infos[0].siid = AC_SRV_DEV_INFO;
-    infos[0].piid = AC_PROP_FIRM;
-    vals[0].type = XIOT_PROPERTY_TYPE_STRING;
-    vals[0].s = strdup(FIRM_VERSION);
-
-    infos[1].did = did;
-    infos[1].siid = AC_SRV_DEV_INFO;
-    infos[1].piid = AC_PROP_OEM;
-    vals[1].type = XIOT_PROPERTY_TYPE_STRING;
-    vals[1].s = strdup(HW_OEM);
-
-    infos[2].did = did;
-    infos[2].siid = AC_SRV_DEV_INFO;
-    infos[2].piid = AC_PROP_HW_VERSION;
-    vals[2].type = XIOT_PROPERTY_TYPE_STRING;
-    vals[2].s = strdup(HW_VERSION);
-
-    /* 当前 IPv4 地址，用于生成网络属性值。 */
-    const char *ip = wifi_manager_get_ip();
-    infos[3].did = did;
-    infos[3].siid = AC_SRV_WIFI_CONNECTIVITY;
-    infos[3].piid = AC_PIID_IPV4_ADDR;
-    vals[3].type = XIOT_PROPERTY_TYPE_STRING;
-    vals[3].s = ip ? strdup(ip) : NULL;
-
-    /* 当前 MAC 地址，用于生成网络属性值。 */
-    const char *mac = wifi_manager_get_mac();
-    infos[4].did = did;
-    infos[4].siid = AC_SRV_WIFI_CONNECTIVITY;
-    infos[4].piid = AC_PIID_MAC_ADDR;
-    vals[4].type = XIOT_PROPERTY_TYPE_STRING;
-    vals[4].s = mac ? strdup(mac) : NULL;
-
-    /* 当前子网掩码，用于生成网络属性值。 */
-    const char *mask = wifi_manager_get_mask();
-    infos[5].did = did;
-    infos[5].siid = AC_SRV_WIFI_CONNECTIVITY;
-    infos[5].piid = AC_PIID_IPV4_SUBNET_MASK;
-    vals[5].type = XIOT_PROPERTY_TYPE_STRING;
-    vals[5].s = mask ? strdup(mask) : NULL;
-
-    infos[6].did = did;
-    infos[6].siid = AC_SRV_WIFI_CONNECTIVITY;
-    infos[6].piid = AC_PIID_RSSI;
-    vals[6].type = XIOT_PROPERTY_TYPE_INT8;
-    vals[6].u = (uint32_t)(int32_t)wifi_manager_get_rssi();
-
-    infos[7].did = did;
-    infos[7].siid = AC_SRV_SPEAKER;
-    infos[7].piid = AC_PIID_VOLUNE;
-    vals[7].type = XIOT_PROPERTY_TYPE_UINT8;
-    vals[7].u = (uint8_t)svc_audio_get_volume();
-
-    infos[8].did = did;
-    infos[8].siid = AC_SRV_SPEAKER;
-    infos[8].piid = AC_PIID_AUDIO_ENABLE;
-    vals[8].type = XIOT_PROPERTY_TYPE_BOOL;
-    vals[8].u = svc_audio_is_enabled() ? 1U : 0U;
-
-    infos[9].did = did;
-    infos[9].siid = AC_SRV_SPEAKER;
-    infos[9].piid = AC_PIID_SPEAKER_MUTE;
-    vals[9].type = XIOT_PROPERTY_TYPE_BOOL;
-    vals[9].u = svc_audio_is_speaker_muted() ? 1U : 0U;
-
-    infos[10].did = did;
-    infos[10].siid = AC_SRV_MIC;
-    infos[10].piid = AC_PIID_MIC_MUTE;
-    vals[10].type = XIOT_PROPERTY_TYPE_BOOL;
-    vals[10].u = svc_audio_is_mic_muted() ? 1U : 0U;
-
-    infos[11].did = did;
-    infos[11].siid = AC_SRV_JOYINSIDE;
-    infos[11].piid = AC_PIID_FULL_DUPLEX;
-    vals[11].type = XIOT_PROPERTY_TYPE_BOOL;
-    vals[11].u = svc_audio_is_full_duplex() ? 1U : 0U;
-
-    infos[12].did = did;
-    infos[12].siid = AC_SRV_JOYINSIDE;
-    infos[12].piid = AC_PIID_CONTINUOUS_DIALOGUE;
-    vals[12].type = XIOT_PROPERTY_TYPE_UINT16;
-    vals[12].u = ai_cloud_get_silence_seconds();
-
-    infos[13].did = did;
-    infos[13].siid = AC_SRV_JOYINSIDE;
-    infos[13].piid = AC_PIID_VOICE_WAKEUP;
-    vals[13].type = XIOT_PROPERTY_TYPE_BOOL;
-    vals[13].u = svc_near_wake_is_voice_enabled() ? 1U : 0U;
-
-    infos[14].did = did;
-    infos[14].siid = AC_SRV_JOYINSIDE;
-    infos[14].piid = AC_PIID_NEARBY_WAKEUP;
-    vals[14].type = XIOT_PROPERTY_TYPE_BOOL;
-    vals[14].u = svc_near_wake_is_nearby_enabled() ? 1U : 0U;
-
-    infos[15].did = did;
-    infos[15].siid = AC_SRV_JOYINSIDE;
-    infos[15].piid = AC_PIID_VENDOR_ID;
-    vals[15].type = XIOT_PROPERTY_TYPE_STRING;
-    vals[15].s = devinfo_string_dup(KV_JOYINSIDE_VENDORID);
-
-    infos[16].did = did;
-    infos[16].siid = AC_SRV_JOYINSIDE;
-    infos[16].piid = AC_PIID_BOT_ID;
-    vals[16].type = XIOT_PROPERTY_TYPE_STRING;
-    vals[16].s = devinfo_string_dup(KV_JOYINSIDE_BOTID);
-
-    infos[17].did = did;
-    infos[17].siid = AC_SRV_JOYINSIDE;
-    infos[17].piid = AC_PIID_APP_ID;
-    vals[17].type = XIOT_PROPERTY_TYPE_STRING;
-    vals[17].s = devinfo_string_dup(KV_JOYINSIDE_APPID);
-
-    /* 设备信息物模型包含固件版本、OEM和硬件版本三项属性。 */
-    if (iot_property_notify_batch(client, &infos[0], &vals[0], 3) != ESP_OK)
-    {
-        goto release_values;
+        infos[i].did = did;
     }
-    /* Wi-Fi物模型包含IP、MAC、子网掩码和信号强度四项属性。 */
-    if (iot_property_notify_batch(client, &infos[3], &vals[3], 4) != ESP_OK)
-    {
-        goto release_values;
-    }
-    /* Speaker物模型包含音量、音频使能和扬声器静音三项属性。 */
-    if (iot_property_notify_batch(client, &infos[7], &vals[7], 3) != ESP_OK)
-    {
-        goto release_values;
-    }
-    /* MIC物模型仅包含麦克风静音属性。 */
-    if (iot_property_notify_batch(client, &infos[10], &vals[10], 1) != ESP_OK)
-    {
-        goto release_values;
-    }
-    /* JoyInside物模型包含对话配置、近场唤醒和身份标识七项属性。 */
-    (void)iot_property_notify_batch(client, &infos[11], &vals[11], 7);
 
-release_values:
+    /* 第 2 步：按服务分组填属性标识和值。 */
+    dev_info_props_fill(&infos[DEV_INFO_PROP_OFFSET], &vals[DEV_INFO_PROP_OFFSET]);
+    wifi_props_fill(&infos[WIFI_PROP_OFFSET], &vals[WIFI_PROP_OFFSET]);
+    speaker_props_fill(&infos[SPEAKER_PROP_OFFSET], &vals[SPEAKER_PROP_OFFSET]);
+    mic_props_fill(&infos[MIC_PROP_OFFSET], &vals[MIC_PROP_OFFSET]);
+    joyinside_props_fill(&infos[JOYINSIDE_PROP_OFFSET], &vals[JOYINSIDE_PROP_OFFSET]);
+
+    /* 第 3 步：前四批都成功后，再发 JoyInside 批；该批失败不影响已发出的批次。 */
+    if (local_props_send_required(client, infos, vals) == ESP_OK)
+    {
+        (void)iot_property_notify_batch(client, &infos[JOYINSIDE_PROP_OFFSET],
+                                        &vals[JOYINSIDE_PROP_OFFSET], JOYINSIDE_PROP_COUNT);
+    }
+
+    /* 收尾：释放字符串属性占用的堆内存。 */
     devinfo_val_release(vals, MODULE_PIID_COUNT);
 }
 
@@ -277,29 +305,29 @@ release_values:
  */
 void iot_property_module_notify(void *client)
 {
-    /* 客户端为空时无法发送属性通知。 */
+    /* 前置条件：没有客户端就无法发送属性通知。 */
     if (!client)
     {
         joyinside_log_warn(TAG, "module notify skipped: no client");
         return;
     }
 
-    /* 设备标识缓冲区，用于读取并传递 DID。 */
-    char did[IOT_DID_MAX] =
-    {
-        0
-    };
-    /* DID 读取失败时无法构造合法属性通知。 */
+    /* 设备标识缓冲区，用于读 DID 并传给属性通知。 */
+    char did[IOT_DID_MAX] = { 0 };
+
+    /* 前置条件：读不到 DID 就无法构造合法属性通知。 */
     if (dev_info_get(KV_DEV_DID, did, sizeof(did)) != ESP_OK)
     {
         joyinside_log_warn(TAG, "module notify skipped: no DID");
         return;
     }
 
-    /* 按服务上报设备信息、网络、Speaker、MIC和JoyInside本地属性。 */
+    /* 第 1 步：按服务上报设备信息、网络、扬声器、麦克风和 JoyInside 本地属性。 */
     local_property_notify(client, did);
-    /* 分批上报24个闹钟槽位，避免组合属性超过XCP单包上限。 */
+
+    /* 第 2 步：分批上报 24 个闹钟槽位，避免组合属性超过 XCP 单包上限。 */
     iot_alarm_notify(client);
-    /* 整包上报25个定时器槽位及倒计时状态。 */
+
+    /* 第 3 步：整包上报 25 个定时器槽位及倒计时状态。 */
     iot_timer_notify(client);
 }
