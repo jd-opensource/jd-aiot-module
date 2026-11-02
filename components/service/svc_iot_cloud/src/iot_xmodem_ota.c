@@ -140,6 +140,9 @@ static mcu_stream_ctx_t *s_stream;       /* 当前发布的流式会话。 */
 
 /* 流式下载任务在文件末尾定义，这里先声明给下面的任务描述引用。 */
 static void stream_download_task(void *arg);
+/* 按 AT 集线协议打包镜像描述段（大小/版本/CRC32/MD5）。 */
+static uint16_t ota_put_image_desc(uint8_t *buf, uint16_t off, const xiot_ota_param_t *param,
+                                   uint32_t crc32);
 
 /* 任务目录：一次升级起一个下载任务，任务做完自删。 */
 static const app_task_spec_t k_stream_task_spec =
@@ -773,6 +776,20 @@ static void stream_download_task(void *arg)
 
 /* ── 本机向主机通知 MCU 固件可用（WRITE_OTA_START） ─────────────────────── */
 
+/* 应答没有"已接受"时的统一收尾：清运行标记、上报失败并让流式会话退出。 */
+static void write_ota_start_fail(void)
+{
+    s_running = false;
+    mcu_ota_end();
+
+    /* 还有流式会话时，同步上报失败并请求取消。 */
+    if (stream_is_active())
+    {
+        iot_ota_state_report(NULL, OTA_STATE_FAIL, OTA_STATE_RESULT_UPDATE_FAILED, 0);
+        stream_cancel();
+    }
+}
+
 /**
  * @brief 处理 WRITE_OTA_START 应答并在失败时收敛会话。
  * @param[in] payload 应答载荷；NULL 表示应答超时。
@@ -782,41 +799,24 @@ static void stream_download_task(void *arg)
  */
 static void write_ota_start_rsp(const uint8_t *payload, uint16_t len, void *user_data)
 {
-    /* 处理升级通知应答并收敛失败会话。 */
     (void)len;
-    /* 空载荷表示应答超时，传输需等待主机请求。 */
-    /* 应答载荷为空时，按主机应答超时处理。 */
+
+    /* 前置条件：空载荷表示主机应答超时。 */
     if (payload == NULL)
     {
         joyinside_log_warn(TAG, "WRITE_OTA_START: host ack timeout");
-        s_running = false;
-        mcu_ota_end();
-        /* 仍存在流式会话时，同步上报失败并请求取消。 */
-        if (stream_is_active())
-        {
-            /* 停止仍在下载且无人请求的流式会话。 */
-            iot_ota_state_report(NULL, OTA_STATE_FAIL, OTA_STATE_RESULT_UPDATE_FAILED, 0);
-            stream_cancel();
-        }
+        write_ota_start_fail();
     }
-    /* 应答首字节为零时，主机已接受升级通知。 */
+    /* 前置条件：应答成功，保持运行标记等主机来请求镜像。 */
     else if (payload[0] == 0)
     {
         joyinside_log_info(TAG, "WRITE_OTA_START: host accepted");
-        /* 保持运行标志，等待主机请求镜像。 */
     }
-    /* 应答非成功值时，按主机忙处理并终止会话。 */
+    /* 其余应答值按主机忙处理。 */
     else
     {
         joyinside_log_warn(TAG, "WRITE_OTA_START: host busy (0x%02X)", payload[0]);
-        s_running = false;
-        mcu_ota_end();
-        /* 仍存在流式会话时，同步上报失败并请求取消。 */
-        if (stream_is_active())
-        {
-            iot_ota_state_report(NULL, OTA_STATE_FAIL, OTA_STATE_RESULT_UPDATE_FAILED, 0);
-            stream_cancel();
-        }
+        write_ota_start_fail();
     }
     app_mem_free(user_data);
 }
@@ -828,44 +828,34 @@ static void write_ota_start_rsp(const uint8_t *payload, uint16_t len, void *user
  */
 int iot_xmodem_ota_start_at_protocol(void *user_data)
 {
-    /* 声学测试正在占用 US673 与串口控制面时拒绝本地镜像桥接。 */
-    /* 声学测试占用升级链路时，拒绝启动或响应 OTA。 */
+    /* param 是本轮 MCU OTA 参数，入队成功后由应答回调释放。 */
+    xiot_ota_param_t *param = (xiot_ota_param_t *)user_data;
+    /* payload 是 WRITE_OTA_START 载荷，off 是它的长度。 */
+    uint8_t payload[OTA_PAYLOAD_MAX_LEN] = { 0 };
+    uint16_t off = 0;
+
+    /* 前置条件：声学测试正占着升级链路。 */
     if (iot_service_audio_test_active())
     {
         return -1;
     }
-    /* 校验参数并封装本地升级通知载荷。 */
-    /* 调用参数为空时，无法构造 OTA 会话并返回失败。 */
+    /* 前置条件：调用参数为空。 */
     if (user_data == NULL)
     {
         joyinside_log_err(TAG, "start_at_protocol: NULL param");
         return -1;
     }
-    xiot_ota_param_t *param = (xiot_ota_param_t *)user_data; /* 本次 MCU OTA 参数。 */
 
-    /* WRITE_OTA_START 协议载荷缓冲。 */
-    uint8_t payload[128] =
-    {
-        0
-    };
-    uint16_t off = 0; /* 当前协议载荷写入偏移。 */
-    PUT_U32_BE(payload, off, param->fireware_size);
-    uint8_t ver_len = (uint8_t)strnlen(param->version, IOT_OTA_VERSION_MAX_LEN); /* 固件版本有效长度。 */
-    payload[off++] = ver_len;
-    memcpy(&payload[off], param->version, ver_len);
-    off += ver_len;
-    PUT_U32_BE(payload, off, param->crc32);
-    memcpy(&payload[off], param->md5, IOT_OTA_MD5_MAX_LEN);
-    off += IOT_OTA_MD5_MAX_LEN;
+    /* 第 1 步：本地镜像的 CRC 已知，直接按协议打包通知载荷。 */
+    off = ota_put_image_desc(payload, 0, param, param->crc32);
 
-    /* 标记运行并异步发送升级通知。 */
+    /* 第 2 步：标记运行并异步发通知；入队失败只清标记，参数仍归调用方。 */
     s_running = true;
-    /* 升级通知无法入队时，清除或中止本次会话。 */
+
     if (!drv_at_uart_send(AT_CMD_WRITE_OTA_START, AT_CMD_WRITE_OTA_START_RSP,
                           payload, off, WRITE_OTA_START_RSP_TIMEOUT_MS,
                           write_ota_start_rsp, param))
     {
-        /* 入队失败时仅清除运行标志，参数所有权仍归调用方。 */
         joyinside_log_err(TAG, "WRITE_OTA_START enqueue failed");
         s_running = false;
         return -1;
