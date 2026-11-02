@@ -469,7 +469,7 @@ static void ota_action_handle(void *client, const char *id, xiot_query_action_pa
 /* 服务动作里只有 OTA 由本文件处理，其余一并交给物模型。 */
 static void on_action_invoke(void *client, const char *id, xiot_query_action_params_t *params)
 {
-    /* 条件：至少一个动作，且首个动作属于 OTA 服务。 */
+    /* 列表可能为空，先挡住再取首个动作；只有 OTA 服务的动作由本文件处理。 */
     bool is_ota_action = params->action_cnt >= 1 && params->actions[0].info.siid == AC_SRV_OTA;
 
     if (is_ota_action)
