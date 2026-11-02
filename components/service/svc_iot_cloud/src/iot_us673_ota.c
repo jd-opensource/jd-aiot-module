@@ -477,6 +477,10 @@ attempt_done:
             joyinside_log_err(TAG, "US673 OTA success but ESP32 activation failed: %s", esp_err_to_name(complete_err));
             _g.running = false;
             drv_us673_ota_abort();
+            /* US673 已重启到新固件，恢复编解码与唤醒配置，避免本次上电内语音不可用。 */
+            cias_config_after_ready();
+            /* 设备继续运行，补发 OTA 结束事件以解除 AI 云重连抑制并补投云连接请求。 */
+            app_event_post(APP_EVT_MCU_OTA_END);
             vTaskDeleteWithCaps(NULL);
             return;
         }
@@ -503,6 +507,10 @@ attempt_done:
     vTaskDelay(pdMS_TO_TICKS(1000));
     _g.running = false;
     drv_us673_ota_abort();
+    /* US673 已重新上电，重新握手并恢复编解码与唤醒配置。 */
+    cias_config_after_ready();
+    /* 失败后设备继续运行，补发 OTA 结束事件以解除 AI 云重连抑制并补投云连接请求。 */
+    app_event_post(APP_EVT_MCU_OTA_END);
     vTaskDeleteWithCaps(NULL);
 }
 
