@@ -1,14 +1,19 @@
-/*
- * US673 有声书播放适配模块。
+/* ======================== US673 有声书适配 框架卡 =========================
+ * 职责：只持有有声书私有状态；播放环仍归 play 模块，本文件不直接改播放器。
  *
- * 本模块只拥有有声书专属状态：章节 EOF、预缓冲、欠载恢复、流首 MP3 对齐、提示音
- * 插播后的续播信息，以及需要同步等待的关键控制结果。公共播放环仍由 play 模块拥有，
- * 本模块只能通过 us673_play_book_* 窄接口访问，避免形成第二个播放器状态源。
+ *   来源（入口 4）                     关键链路（本模块）                       去向（出口 4）
+ * ① 书流分片 ──────────┬─► drv_us673_play_feed_book ─► 投递控制 ──────────────► 播放环
+ *                      └─► us673_book_write_lead ─► book_lead_feed ─► 写播放环 ► 播放环
+ * ② 书流控制 ──────┬─► drv_us673_set_book / book_all_sent ──────────────────► play actor
+ *                  └─► drv_us673_book_force_end / book_recover ─► book_ctrl_wait ► 调用线程
+ * ③ play actor 回调 ───► us673_book_ctrl_* / us673_book_on_* ─► 书流状态 ───────► 查询 API
+ * ④ 提示音抢占 ────────► us673_book_prompt_prepare ─[书流仍持有播放器]─► prompt_restore
  *
- * 外部线程只负责投递书流数据和控制请求；所有会改变播放环和书流状态的调用最终
- * 都在 play_engine 上下文执行。force_end/recover 使用序号和信号量等待对应控制完成，
- * 防止把迟到的旧结果误认为当前请求成功。
- */
+ * [前置条件] ① 要 OTA 未运行且分片 ≤ PLAY_DATA_MAX_LEN；② 要 US673 运行中
+ * 时序：SET_BOOK → 预缓冲 → 流首对齐 → 送数 → ALL_SENT → 排空 → 播完开启麦克风
+ * 文件职责：drv_us673_book.c 有声书私有状态与流首对齐
+ * ========================================================================= */
+#include "drv_us673.h"
 #include "drv_us673.h"
 
 #include <string.h>
@@ -374,25 +379,6 @@ static int book_lead_write_rest(const uint8_t *data, int len)
     return len;
 }
 
-/* 处理章节流首：先跨分片跳过 ID3v2，再找可信帧对，之后的剩余数据直接进播放环。 */
-static int book_lead_feed(const uint8_t *data, int len)
-{
-    int written = 0; /* 本次送进播放环的字节数 */
-
-    /* 第 1 步：先按 ID3v2 标签长度跳过标签字节。 */
-    if (!book_lead_skip_id3(&data, &len))
-    {
-        return 0;
-    }
-
-    /* 第 2 步：凑出可信帧对之前，流首数据先压在扫描缓存里。 */
-    written += book_lead_scan(&data, &len);
-
-    /* 第 3 步：首部对齐完成后，剩余分片直接进播放环。 */
-    written += book_lead_write_rest(data, len);
-    return written;
-}
-
 /* 算本次重新对齐最多能扫多少字节；数据不足或暂存区缺失时返回 0。 */
 static int book_resume_scan_len(void)
 {
@@ -447,6 +433,25 @@ static void book_resume_prepend_silence(int frame_start, int frame_len)
                        frame_start, frame_len, BOOK_SILENCE_FRAMES);
 }
 
+/* 处理章节流首：先跨分片跳过 ID3v2，再找可信帧对，之后的剩余数据直接进播放环。 */
+static int book_lead_feed(const uint8_t *data, int len)
+{
+    int written = 0; /* 本次送进播放环的字节数 */
+
+    /* 第 1 步：先按 ID3v2 标签长度跳过标签字节。 */
+    if (!book_lead_skip_id3(&data, &len))
+    {
+        return 0;
+    }
+
+    /* 第 2 步：凑出可信帧对之前，流首数据先压在扫描缓存里。 */
+    written += book_lead_scan(&data, &len);
+
+    /* 第 3 步：首部对齐完成后，剩余分片直接进播放环。 */
+    written += book_lead_write_rest(data, len);
+    return written;
+}
+
 /* 提示音抢占结束后重新对齐书流缓冲：丢掉半帧残片，再在环首前插静音帧。 */
 static void book_align_prompt_resume(void)
 {
@@ -479,51 +484,6 @@ static void book_align_prompt_resume(void)
     book_resume_prepend_silence(frame_start, frame_len);
 }
 
-/**
- * @brief 初始化有声书私有资源。
- * @return 成功为 ESP_OK，资源不足为 ESP_ERR_NO_MEM。
- */
-esp_err_t us673_book_init(void)
-{
-    memset(&s_book, 0, sizeof(s_book));
-    s_book.resume_buf = app_mem_alloc_psram(BOOK_RESUME_SCRATCH_SIZE);
-    s_book.ctrl_mutex = xSemaphoreCreateMutex();
-    s_book.ctrl_done = xSemaphoreCreateBinary();
-    /* 业务条件：恢复缓存、控制互斥量或完成信号量任一创建失败时，释放资源并报错。 */
-    if (!s_book.resume_buf || !s_book.ctrl_mutex || !s_book.ctrl_done)
-    {
-        us673_book_deinit();
-        return ESP_ERR_NO_MEM;
-    }
-    return ESP_OK;
-}
-
-/**
- * @brief 释放有声书私有资源。
- * @return 无返回值。
- */
-void us673_book_deinit(void)
-{
-    /* 业务条件：控制完成信号量已创建时，删除并清空句柄。 */
-    if (s_book.ctrl_done)
-    {
-        vSemaphoreDelete(s_book.ctrl_done);
-        s_book.ctrl_done = NULL;
-    }
-    /* 业务条件：控制互斥量已创建时，删除并清空句柄。 */
-    if (s_book.ctrl_mutex)
-    {
-        vSemaphoreDelete(s_book.ctrl_mutex);
-        s_book.ctrl_mutex = NULL;
-    }
-    /* 业务条件：恢复缓存已分配时，释放并清空指针。 */
-    if (s_book.resume_buf)
-    {
-        app_mem_free(s_book.resume_buf);
-        s_book.resume_buf = NULL;
-    }
-}
-
 /* 投递书流控制并同步等待结果，最多等 1 秒。
  * ctrl_mutex 保证同一时刻只有一个等待者，请求序号用来滤掉迟到的确认；
  * 控制本身仍由 play_engine 串行执行，这里不直接改播放器状态。 */
@@ -541,118 +501,12 @@ static bool book_ctrl_wait(uint16_t ctrl, uint32_t arg)
     /* 变量说明：同步控制是否投递成功。 */
     bool posted = us673_play_book_post_ctrl_sync(ctrl, arg, seq);
     /* 变量说明：请求是否按时收到完成信号。 */
-    bool done = posted && xSemaphoreTake(s_book.ctrl_done, pdMS_TO_TICKS(1000)) == pdTRUE;
+    int wait_ticks = pdMS_TO_TICKS(BOOK_CTRL_WAIT_TIMEOUT_MS); /* 等结果的最长系统节拍数 */
+    bool done = posted && xSemaphoreTake(s_book.ctrl_done, wait_ticks) == pdTRUE;
     /* 变量说明：同步控制的最终有效结果。 */
     bool ok = done && s_book.ctrl_done_seq == seq && s_book.ctrl_status;
     xSemaphoreGive(s_book.ctrl_mutex);
     return ok;
-}
-
-/**
- * @brief 回填同步控制结果并唤醒等待者。
- * @param seq 完成请求序号。
- * @param status 执行结果。
- * @return 无返回值。
- */
-void us673_book_ctrl_complete(uint32_t seq, bool status)
-{
-    /* 业务条件：序号为零或完成信号量不存在时，忽略完成通知。 */
-    if (seq == 0 || !s_book.ctrl_done)
-    {
-        return;
-    }
-    s_book.ctrl_status = status;
-    s_book.ctrl_done_seq = seq;
-    xSemaphoreGive(s_book.ctrl_done);
-}
-
-/**
- * @brief 校验并投递书流数据。
- * @param data 待投递数据。
- * @param len 数据字节数。
- * @return 投递成功为 true，否则为 false。
- */
-bool drv_us673_play_feed_book(const uint8_t *data, int len)
-{
-    /* 业务条件：OTA 运行中、长度非正或长度超过单包上限时，拒绝书流分片。 */
-    if (drv_us673_is_ota_running() || len <= 0 || len > PLAY_DATA_MAX_LEN)
-    {
-        return false;
-    }
-    /* 与SET_BOOK进入同一队列，由actor按序校验书流归属，避免首包竞态。 */
-    return us673_play_book_post_feed(data, (uint16_t)len);
-}
-
-/**
- * @brief 同步强制结束当前书流。
- * @return 确认成功为 true，否则为 false。
- */
-bool drv_us673_book_force_end(void)
-{
-    return book_ctrl_wait(PC_FORCE_END, 0);
-}
-
-/**
- * @brief 同步恢复仍持有播放器的书流。
- * @return 恢复成功为 true，否则为 false。
- */
-bool drv_us673_book_recover(void)
-{
-    /* 业务条件：书流未持有播放器通道时，不执行该控制。 */
-    if (!drv_us673_book_owns_player())
-    {
-        joyinside_log_warn(TAG, "book recover skipped: channel not held by book");
-        return false;
-    }
-    return book_ctrl_wait(PC_RECOVER, play_owner_generation());
-}
-
-/**
- * @brief 设置后续播放数据的书流属性。
- * @param is_book 是否切换为书流。
- * @return 投递成功为 true，否则为 false。
- */
-bool drv_us673_set_book(bool is_book)
-{
-    return us673_play_book_post_ctrl(PC_SET_BOOK, is_book ? 1U : 0U);
-}
-
-/**
- * @brief 设置书流预缓冲阈值。
- * @param bytes 期望预缓冲字节数。
- * @return 无返回值。
- */
-void drv_us673_set_book_prebuffer_bytes(int bytes)
-{
-    /* 业务条件：阈值非正时，使用默认预缓冲字节数。 */
-    if (bytes <= 0)
-    {
-        bytes = DRV_US673_BOOK_PREBUFFER_FALLBACK_BYTES;
-    }
-    /* 业务条件：否则阈值超过播放环高水位时，限制为高水位。 */
-    else if (bytes > DRV_US673_PLAY_RING_HIGH_WATER_BYTES)
-    {
-        bytes = DRV_US673_PLAY_RING_HIGH_WATER_BYTES;
-    }
-    us673_play_book_post_ctrl(PC_SET_PREBUF, (uint32_t)bytes);
-}
-
-/**
- * @brief 标记播完后要重新开启麦克风。
- * @return 无返回值。
- */
-void drv_us673_arm_book_followup(void)
-{
-    us673_play_book_post_ctrl(PC_ARM_FOLLOWUP, 0);
-}
-
-/**
- * @brief 清除播完后重新开启麦克风的标记。
- * @return 无返回值。
- */
-void drv_us673_clear_book_followup(void)
-{
-    us673_play_book_post_ctrl(PC_CLEAR_FOLLOWUP, 0);
 }
 
 /**
@@ -674,32 +528,12 @@ bool drv_us673_book_owns_player(void)
 }
 
 /**
- * @brief 通知章节数据已全部提交。
- * @return 投递成功为 true，否则为 false。
- */
-bool drv_us673_book_all_sent(void)
-{
-    return us673_play_book_post_ctrl(PC_BOOK_ALL_SENT, 0);
-}
-
-/**
  * @brief 查询最近书流排空是否超时。
  * @return 超时为 true，否则为 false。
  */
 bool drv_us673_book_drain_timed_out(void)
 {
     return s_book.drain_timed_out;
-}
-
-/**
- * @brief 处理并写入书流首部分片。
- * @param data 书流首部分片。
- * @param len 分片字节数。
- * @return 实际写入播放环的字节数。
- */
-int us673_book_write_lead(const uint8_t *data, int len)
-{
-    return book_lead_feed(data, len);
 }
 
 /**
@@ -762,56 +596,130 @@ bool us673_book_prebuffer_hold(int ring_used)
 }
 
 /**
- * @brief 处理章节未结束时播放环耗尽。
+ * @brief 校验并投递书流数据。
+ * @param data 待投递数据。
+ * @param len 数据字节数。
+ * @return 投递成功为 true，否则为 false。
+ */
+bool drv_us673_play_feed_book(const uint8_t *data, int len)
+{
+    /* 业务条件：OTA 运行中、长度非正或长度超过单包上限时，拒绝书流分片。 */
+    if (drv_us673_is_ota_running() || len <= 0 || len > PLAY_DATA_MAX_LEN)
+    {
+        return false;
+    }
+    /* 与SET_BOOK进入同一队列，由actor按序校验书流归属，避免首包竞态。 */
+    return us673_play_book_post_feed(data, (uint16_t)len);
+}
+
+/**
+ * @brief 设置后续播放数据的书流属性。
+ * @param is_book 是否切换为书流。
+ * @return 投递成功为 true，否则为 false。
+ */
+bool drv_us673_set_book(bool is_book)
+{
+    return us673_play_book_post_ctrl(PC_SET_BOOK, is_book ? 1U : 0U);
+}
+
+/**
+ * @brief 设置书流预缓冲阈值。
+ * @param bytes 期望预缓冲字节数。
  * @return 无返回值。
  */
-void us673_book_on_empty(void)
+void drv_us673_set_book_prebuffer_bytes(int bytes)
 {
-    /* 业务条件：当前不是书流、章节已 EOF 或已记下欠载时，不重复处理耗尽。 */
-    if (!s_book.is_book || s_book.book_eof || s_book.underrun)
+    /* 业务条件：阈值非正时，使用默认预缓冲字节数。 */
+    if (bytes <= 0)
+    {
+        bytes = DRV_US673_BOOK_PREBUFFER_FALLBACK_BYTES;
+    }
+    /* 业务条件：否则阈值超过播放环高水位时，限制为高水位。 */
+    else if (bytes > DRV_US673_PLAY_RING_HIGH_WATER_BYTES)
+    {
+        bytes = DRV_US673_PLAY_RING_HIGH_WATER_BYTES;
+    }
+    us673_play_book_post_ctrl(PC_SET_PREBUF, (uint32_t)bytes);
+}
+
+/**
+ * @brief 标记播完后要重新开启麦克风。
+ * @return 无返回值。
+ */
+void drv_us673_arm_book_followup(void)
+{
+    us673_play_book_post_ctrl(PC_ARM_FOLLOWUP, 0);
+}
+
+/**
+ * @brief 清除播完后重新开启麦克风的标记。
+ * @return 无返回值。
+ */
+void drv_us673_clear_book_followup(void)
+{
+    us673_play_book_post_ctrl(PC_CLEAR_FOLLOWUP, 0);
+}
+
+/**
+ * @brief 通知章节数据已全部提交。
+ * @return 投递成功为 true，否则为 false。
+ */
+bool drv_us673_book_all_sent(void)
+{
+    return us673_play_book_post_ctrl(PC_BOOK_ALL_SENT, 0);
+}
+
+/**
+ * @brief 同步强制结束当前书流。
+ * @return 确认成功为 true，否则为 false。
+ */
+bool drv_us673_book_force_end(void)
+{
+    return book_ctrl_wait(PC_FORCE_END, 0);
+}
+
+/**
+ * @brief 同步恢复仍持有播放器的书流。
+ * @return 恢复成功为 true，否则为 false。
+ */
+bool drv_us673_book_recover(void)
+{
+    /* 业务条件：书流未持有播放器通道时，不执行该控制。 */
+    if (!drv_us673_book_owns_player())
+    {
+        joyinside_log_warn(TAG, "book recover skipped: channel not held by book");
+        return false;
+    }
+    return book_ctrl_wait(PC_RECOVER, play_owner_generation());
+}
+
+/**
+ * @brief 处理并写入书流首部分片。
+ * @param data 书流首部分片。
+ * @param len 分片字节数。
+ * @return 实际写入播放环的字节数。
+ */
+int us673_book_write_lead(const uint8_t *data, int len)
+{
+    return book_lead_feed(data, len);
+}
+
+/**
+ * @brief 回填同步控制结果并唤醒等待者。
+ * @param seq 完成请求序号。
+ * @param status 执行结果。
+ * @return 无返回值。
+ */
+void us673_book_ctrl_complete(uint32_t seq, bool status)
+{
+    /* 业务条件：序号为零或完成信号量不存在时，忽略完成通知。 */
+    if (seq == 0 || !s_book.ctrl_done)
     {
         return;
     }
-    s_book.underrun = true;
-    s_book.prebuffering = true;
-    s_book.prebuf_since = 0;
-    /* 变量说明：本轮生效的预缓冲目标。 */
-    int target = s_book.prebuffer_target > 0 ? s_book.prebuffer_target
-                                             : DRV_US673_BOOK_PREBUFFER_FALLBACK_BYTES;
-    joyinside_log_warn(TAG, "Audiobook underrun: empty and chapter not done, rebuffer to %dKB",
-                       target / 1024);
-}
-
-/**
- * @brief 清除恢复送数后的欠载状态。
- * @return 无返回值。
- */
-void us673_book_on_data_sent(void)
-{
-    /* 业务条件：当前处于欠载状态时，在恢复送数后清除欠载。 */
-    if (s_book.underrun)
-    {
-        s_book.underrun = false;
-        joyinside_log_info(TAG, "Audiobook pool recovered (underrun end)");
-    }
-}
-
-/**
- * @brief 处理章节流重新打开。
- * @return 无返回值。
- */
-void us673_book_on_stream_reopened(void)
-{
-    s_book.book_eof = false;
-}
-
-/**
- * @brief 处理新书流正式起播。
- * @return 无返回值。
- */
-void us673_book_on_stream_started(void)
-{
-    s_book.underrun = false;
+    s_book.ctrl_status = status;
+    s_book.ctrl_done_seq = seq;
+    xSemaphoreGive(s_book.ctrl_done);
 }
 
 /**
@@ -937,6 +845,59 @@ void us673_book_ctrl_arm_followup(void)
 void us673_book_ctrl_clear_followup(void)
 {
     s_book.followup_mic = false;
+}
+
+/**
+ * @brief 处理章节未结束时播放环耗尽。
+ * @return 无返回值。
+ */
+void us673_book_on_empty(void)
+{
+    /* 业务条件：当前不是书流、章节已 EOF 或已记下欠载时，不重复处理耗尽。 */
+    if (!s_book.is_book || s_book.book_eof || s_book.underrun)
+    {
+        return;
+    }
+    s_book.underrun = true;
+    s_book.prebuffering = true;
+    s_book.prebuf_since = 0;
+    /* 变量说明：本轮生效的预缓冲目标。 */
+    int target = s_book.prebuffer_target > 0 ? s_book.prebuffer_target
+                                             : DRV_US673_BOOK_PREBUFFER_FALLBACK_BYTES;
+    joyinside_log_warn(TAG, "Audiobook underrun: empty and chapter not done, rebuffer to %dKB",
+                       target / 1024);
+}
+
+/**
+ * @brief 清除恢复送数后的欠载状态。
+ * @return 无返回值。
+ */
+void us673_book_on_data_sent(void)
+{
+    /* 业务条件：当前处于欠载状态时，在恢复送数后清除欠载。 */
+    if (s_book.underrun)
+    {
+        s_book.underrun = false;
+        joyinside_log_info(TAG, "Audiobook pool recovered (underrun end)");
+    }
+}
+
+/**
+ * @brief 处理章节流重新打开。
+ * @return 无返回值。
+ */
+void us673_book_on_stream_reopened(void)
+{
+    s_book.book_eof = false;
+}
+
+/**
+ * @brief 处理新书流正式起播。
+ * @return 无返回值。
+ */
+void us673_book_on_stream_started(void)
+{
+    s_book.underrun = false;
 }
 
 /**
@@ -1075,4 +1036,49 @@ void us673_book_prompt_drained(void)
     {
         s_book.prebuf_since = 0;
     }
+}
+
+/**
+ * @brief 释放有声书私有资源。
+ * @return 无返回值。
+ */
+void us673_book_deinit(void)
+{
+    /* 业务条件：控制完成信号量已创建时，删除并清空句柄。 */
+    if (s_book.ctrl_done)
+    {
+        vSemaphoreDelete(s_book.ctrl_done);
+        s_book.ctrl_done = NULL;
+    }
+    /* 业务条件：控制互斥量已创建时，删除并清空句柄。 */
+    if (s_book.ctrl_mutex)
+    {
+        vSemaphoreDelete(s_book.ctrl_mutex);
+        s_book.ctrl_mutex = NULL;
+    }
+    /* 业务条件：恢复缓存已分配时，释放并清空指针。 */
+    if (s_book.resume_buf)
+    {
+        app_mem_free(s_book.resume_buf);
+        s_book.resume_buf = NULL;
+    }
+}
+
+/**
+ * @brief 初始化有声书私有资源。
+ * @return 成功为 ESP_OK，资源不足为 ESP_ERR_NO_MEM。
+ */
+esp_err_t us673_book_init(void)
+{
+    memset(&s_book, 0, sizeof(s_book));
+    s_book.resume_buf = app_mem_alloc_psram(BOOK_RESUME_SCRATCH_SIZE);
+    s_book.ctrl_mutex = xSemaphoreCreateMutex();
+    s_book.ctrl_done = xSemaphoreCreateBinary();
+    /* 业务条件：恢复缓存、控制互斥量或完成信号量任一创建失败时，释放资源并报错。 */
+    if (!s_book.resume_buf || !s_book.ctrl_mutex || !s_book.ctrl_done)
+    {
+        us673_book_deinit();
+        return ESP_ERR_NO_MEM;
+    }
+    return ESP_OK;
 }
