@@ -2261,15 +2261,9 @@ static void drain_wdt_cb(void *arg)
     engine_post(PM_CTRL, PC_DRAIN_TIMEOUT, 0, NULL, 0);
 }
 
-/**
- * @brief 分配播放环、发送缓冲、消息队列、同步对象、子模块和软件定时器。
- * @return ESP_OK 表示初始化成功，ESP_ERR_NO_MEM 表示资源分配失败，ESP_FAIL 表示定时器创建失败。
- */
-esp_err_t us673_play_init(void)
+/* 分配播放环、发送缓冲、播放消息队列和同步对象，并初始化两个子模块。 */
+static esp_err_t play_alloc_resources(void)
 {
-    memset(&s_test_play, 0, sizeof(s_test_play));
-    memset(&s_play, 0, sizeof(s_play));
-
     s_test_play.done = xSemaphoreCreateBinary();
     s_test_play.control_lock = xSemaphoreCreateMutex();
     s_play.ring.buf = app_mem_alloc_psram(PLAY_RING_BUF_SIZE);
@@ -2286,7 +2280,12 @@ esp_err_t us673_play_init(void)
         return ESP_ERR_NO_MEM;
     }
     app_mem_pool_register("us673_play_ring", s_play.ring.buf, PLAY_RING_BUF_SIZE);
+    return ESP_OK;
+}
 
+/* 创建云播放结束等待看门狗和书流预缓冲定时器。 */
+static esp_err_t play_create_timers(void)
+{
     /* 排空看门狗创建参数 */
     esp_timer_create_args_t drain_wdt_args =
     {
@@ -2310,6 +2309,24 @@ esp_err_t us673_play_init(void)
 }
 
 /**
+ * @brief 分配播放环、发送缓冲、消息队列、同步对象、子模块和软件定时器。
+ * @return ESP_OK 表示初始化成功，ESP_ERR_NO_MEM 表示资源分配失败，ESP_FAIL 表示定时器创建失败。
+ */
+esp_err_t us673_play_init(void)
+{
+    memset(&s_test_play, 0, sizeof(s_test_play));
+    memset(&s_play, 0, sizeof(s_play));
+
+    esp_err_t err = play_alloc_resources();
+    /* 条件：资源分配或子模块初始化失败；失败时资源已在内部释放。 */
+    if (err != ESP_OK)
+    {
+        return err;
+    }
+    return play_create_timers();
+}
+
+/**
  * @brief 按统一任务规格启动唯一的播放引擎任务。
  * @return ESP_OK 表示任务创建成功，其余值表示创建失败。
  */
@@ -2328,11 +2345,8 @@ esp_err_t us673_play_start(void)
     return app_task_create(&play_spec, NULL, &s_play.task);
 }
 
-/**
- * @brief 停止播放任务和定时器，并释放提示音、书流、同步对象及播放缓冲资源。
- * @return 无返回值。
- */
-void us673_play_deinit(void)
+/* 停止播放任务，并停掉、删掉两个软件定时器。 */
+static void play_stop_task_and_timers(void)
 {
     /* 条件：播放引擎任务已创建。 */
     if (s_play.task)
@@ -2354,8 +2368,11 @@ void us673_play_deinit(void)
         esp_timer_delete(s_play.prebuf_timer);
         s_play.prebuf_timer = NULL;
     }
-    us673_prompt_deinit();
-    us673_book_deinit();
+}
+
+/* 释放播放缓冲、消息队列和两套同步对象。 */
+static void play_free_resources(void)
+{
     /* 条件：播放消息队列已创建。 */
     if (s_play.msg_queue)
     {
@@ -2386,4 +2403,16 @@ void us673_play_deinit(void)
         app_mem_free(s_play.ring.buf);
         s_play.ring.buf = NULL;
     }
+}
+
+/**
+ * @brief 停止播放任务和定时器，并释放提示音、书流、同步对象及播放缓冲资源。
+ * @return 无返回值。
+ */
+void us673_play_deinit(void)
+{
+    play_stop_task_and_timers();
+    us673_prompt_deinit();
+    us673_book_deinit();
+    play_free_resources();
 }
