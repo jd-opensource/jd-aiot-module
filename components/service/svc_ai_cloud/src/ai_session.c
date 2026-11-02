@@ -1,8 +1,16 @@
-/*
- * AI 对话会话状态机：累积 TEXT 数据并解析拼接 JSON，按 contentType 分派事件，
- * 将 BINARY 数据送入播放器。帧缓冲与消息分派位于 WebSocket 任务，
- * 会话门状态还会被事件、计时器及 AT 收尾路径访问。
- */
+/* =========================== ai_session 框架卡 ==========================
+ * 职责：把云端下行的 WebSocket 帧解析成会话事件，并维护三个会话标志。
+ *
+ *   来源（入口 1）                                   去向（出口 3）
+ * ① ai_ws_client ─► ai_session_on_ws_data ─┬─[文本帧]─► ws_handle_text ─► 分派 ─► 播放/字幕/有声书
+ *                                        └─[二进制]─► ws_handle_binary ─► 播放器
+ * 三个标志（WS 任务写，其他任务无锁读）：上行可用 s_chat_ready、云端已退出 s_chat_exited、
+ *                                    打断静音 s_interrupt_muted
+ *
+ * [前置条件] ai_session_init 已分配文本累积缓冲区
+ * 时序：TEXT 帧累积 → 解析一条 JSON → 按 contentType 查表分派 → 释放根对象 → 继续解析剩余文本
+ * 文件职责：ai_session.c 帧累积与解析、事件与内容类型分派、会话标志
+ * ====================================================================== */
 
 #include "ai_session.h"
 
@@ -29,7 +37,7 @@ static const char *TAG = "ai_session";
 #define WS_FRAME_MAX (24 * 1024 + 512)
 
 /* 单轮对话唤醒词去重，必须与 US673 KWS 模型一致。
-   唯一来源为 Kconfig.projbuild 中的 CONFIG_WAKEUP_WORD。 */
+ * 唯一来源为 Kconfig.projbuild 中的 CONFIG_WAKEUP_WORD。 */
 #define AI_WAKEUP_WORD CONFIG_WAKEUP_WORD
 
 /* contentType 标签（顶层 "contentType"） */
@@ -65,17 +73,17 @@ static char *s_text_data;
 /* 文本累积缓冲区当前有效字节数。 */
 static int s_text_data_len;
 
-/* 上行就绪门：WS 任务收到 SERVER_VOICE_CHAT_UPDATED 后置位，
-   重连握手或离线唤醒时清除；属于连接级状态，上行任务无锁读取。 */
+/* 上行可用标志：WS 任务收到 SERVER_VOICE_CHAT_UPDATED 后置 true，
+ * 重连握手或离线唤醒时清 false；属于连接级状态，上行任务无锁读取。 */
 static volatile bool s_chat_ready;
 
-/* 云端退出门：会话收尾路径置位，下一次开始轮次（ai_session_begin_round）
-   时清除。置位期间 WS 任务丢弃尾随云端 TTS/事件，跨任务无锁访问。 */
+/* 云端已退出标志：会话结束路径置 true，下一次开始轮次（ai_session_begin_round）
+ * 时清 false。为 true 期间 WS 任务丢弃尾随云端 TTS/事件，跨任务无锁访问。 */
 static volatile bool s_chat_exited;
 
-/* 打断静音门：用户唤醒打断时置位，下一轮开始（CALL_AGENT_START_EVENT）或
-   新轮次开始（ai_session_begin_round）时清除。置位期间 WS 任务丢弃被
-   中断轮次迟到的云音频与字幕，避免唤醒后继续播放旧回复；跨任务无锁访问。 */
+/* 打断静音标志：用户唤醒打断时置 true，下一轮开始（CALL_AGENT_START_EVENT）或
+ * 新轮次开始（ai_session_begin_round）时清 false。为 true 期间 WS 任务丢弃被
+ * 中断轮次迟到的云音频与字幕，避免唤醒后继续播放旧回复；跨任务无锁访问。 */
 static volatile bool s_interrupt_muted;
 
 /**
@@ -85,25 +93,25 @@ static volatile bool s_interrupt_muted;
  */
 bool ai_session_is_chat_ready(void)
 {
-    /* 返回当前上行就绪状态。 */
+    /* 返回当前上行可用状态。 */
     return s_chat_ready;
 }
 
 /**
- * @brief 清除会话上行就绪门。
+ * @brief 清除会话的上行可用标志。
  *
  * @return 无返回值。
  */
 void ai_session_clear_ready(void)
 {
-    /* 关闭上行就绪门。 */
+    /* 标记上行不可用。 */
     s_chat_ready = false;
 }
 
 /**
- * @brief 开始新的对话轮次，重新打开下行门并解除打断静音。
+ * @brief 开始新的对话轮次，重新打开下行并解除打断静音。
  *
- * @note 上行就绪门是连接级状态，本函数不清除它。
+ * @note 上行可用标志是连接级状态，本函数不清除它。
  *
  * @return 无返回值。
  */
@@ -116,26 +124,26 @@ void ai_session_begin_round(void)
 }
 
 /**
- * @brief 设置云端会话退出门状态。
+ * @brief 设置云端退出标志状态。
  *
  * @param[in] exited true 表示丢弃会话尾随数据，false 表示允许处理下行数据。
  * @return 无返回值。
  */
 void ai_session_set_chat_exited(bool exited)
 {
-    /* 更新云端会话退出门。 */
+    /* 更新云端退出标志。 */
     s_chat_exited = exited;
 }
 
 /**
- * @brief 设置打断静音门状态，丢弃被中断轮次迟到的云音频与字幕。
+ * @brief 设置打断静音标志状态，丢弃被中断轮次迟到的云音频与字幕。
  *
  * @param[in] muted true 表示丢弃被中断轮次迟到的云音频与字幕，false 表示允许送入播放器。
  * @return 无返回值。
  */
 void ai_session_set_interrupt_muted(bool muted)
 {
-    /* 更新打断静音门。 */
+    /* 更新打断静音标志。 */
     s_interrupt_muted = muted;
 }
 
@@ -147,25 +155,21 @@ void ai_session_set_interrupt_muted(bool muted)
  */
 static int utf8_clen(unsigned char c)
 {
-    /* 首字节低于 0x80 时为单字节 ASCII。 */
     /* 首字节小于 0x80 时按单字节 ASCII 处理。 */
     if (c < 0x80)
     {
         return 1;
     }
-    /* 最高三位匹配 110 时为双字节字符。 */
     /* 首字节高三位为 110 时按双字节字符处理。 */
     if ((c & 0xE0) == 0xC0)
     {
         return 2;
     }
-    /* 最高四位匹配 1110 时为三字节字符。 */
     /* 首字节高四位为 1110 时按三字节字符处理。 */
     if ((c & 0xF0) == 0xE0)
     {
         return 3;
     }
-    /* 最高五位匹配 11110 时为四字节字符。 */
     /* 首字节高五位为 11110 时按四字节字符处理。 */
     if ((c & 0xF8) == 0xF0)
     {
@@ -174,63 +178,99 @@ static int utf8_clen(unsigned char c)
     return 1;
 }
 
+/* 当前 UTF-8 字符的续字节是否被字符串结尾截断。 */
+static bool asr_char_is_truncated(const unsigned char *p, int clen)
+{
+    for (int k = 1; k < clen; k++)
+    {
+        /* 续字节为字符串终止符时说明字符被截断。 */
+        if (!p[k])
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* 判断当前字符能否接在唤醒词已匹配位置之后，能则更新偏移与完整匹配计数。 */
+static bool asr_try_extend_wakeword(const unsigned char *p,
+                                    int clen,
+                                    const char *w,
+                                    int wlen,
+                                    int *wi,
+                                    int *full)
+{
+    /* 首字节不低于 0xE4 且不高于 0xE9 时，才按 CJK 基本区汉字参与匹配。 */
+    if (p[0] < 0xE4 || p[0] > 0xE9)
+    {
+        return true;
+    }
+
+    /* 当前匹配偏移加字符长度超过唤醒词长度时判定不匹配。 */
+    if (*wi + clen > wlen)
+    {
+        return false;
+    }
+
+    /* 当前文本字符与唤醒词对应字节不一致时判定不匹配。 */
+    if (memcmp(p, w + *wi, clen) != 0)
+    {
+        return false;
+    }
+    *wi += clen;
+
+    /* 匹配偏移达到唤醒词总长度时记为一次完整匹配。 */
+    if (*wi == wlen)
+    {
+        *wi = 0;
+        (*full)++;
+    }
+    return true;
+}
+
+/* 遍历识别文本，统计是否能被重复唤醒词完整覆盖。 */
+static bool asr_scan_wakeword_repeats(const char *text, const char *w)
+{
+    /* 唤醒词总字节数。 */
+    int wlen = (int)strlen(w);
+    int wi = 0;   /* 当前唤醒词匹配偏移。 */
+    int full = 0; /* 已完整匹配的唤醒词数量。 */
+    /* 当前 UTF-8 扫描位置。 */
+    const unsigned char *p = (const unsigned char *)text;
+
+    while (*p)
+    {
+        /* 当前字符的字节数。 */
+        int clen = utf8_clen(*p);
+
+        /* UTF-8 字符被截断或字符不匹配任一成立时判定不是唤醒词。 */
+        if (asr_char_is_truncated(p, clen) ||
+            !asr_try_extend_wakeword(p, clen, w, wlen, &wi, &full))
+        {
+            return false;
+        }
+
+        p += clen;
+    }
+
+    /* 确认至少完整匹配一次且无残缺尾段。 */
+    return (full >= 1 && wi == 0);
+}
+
 /**
  * @brief 判断识别文本是否仅由一个或多个唤醒词组成。
- *
  * @param[in] text 待检查的 UTF-8 识别文本。
  * @return true 表示仅包含完整唤醒词，false 表示输入无效或包含其他内容。
  */
 static bool asr_is_wakeword_only(const char *text)
 {
-    /* 校验唤醒词配置与输入。 */
-    const char *w = AI_WAKEUP_WORD; /* 配置的唤醒词字符串。 */
-    int wlen = (int)strlen(w);      /* 唤醒词总字节数。 */
     /* 输入文本为空，或配置的唤醒词长度为零时无法匹配。 */
-    if (!text || wlen == 0)
+    if (!text || strlen(AI_WAKEUP_WORD) == 0)
     {
         return false;
     }
-    /* 遍历中文字符并逐段匹配重复唤醒词。 */
-    int wi = 0;                                    /* 当前唤醒词匹配偏移。 */
-    int full = 0;                                  /* 已完整匹配的唤醒词数量。 */
-    const unsigned char *p = (const unsigned char *)text; /* 当前 UTF-8 扫描位置。 */
-    while (*p)
-    {
-        int clen = utf8_clen(*p); /* 当前字符的字节数。 */
-        /* k 表示当前字符内待校验的续字节偏移。 */
-        for (int k = 1; k < clen; k++)
-        {
-            /* 当前续字节为字符串终止符时，说明 UTF-8 字符被截断。 */
-            if (!p[k])
-            {
-                return false; /* UTF-8 字符被截断 */
-            }
-        }
-        /* 首字节不低于 0xE4 且不高于 0xE9 时，才按 CJK 基本区汉字参与匹配。 */
-        if (p[0] >= 0xE4 && p[0] <= 0xE9)
-        {
-            /* 当前匹配偏移加字符长度超过唤醒词长度时判定不匹配。 */
-            if (wi + clen > wlen)
-            {
-                return false;
-            }
-            /* 当前文本字符与唤醒词对应字节不一致时判定不匹配。 */
-            if (memcmp(p, w + wi, clen) != 0)
-            {
-                return false;
-            }
-            wi += clen;
-            /* 匹配偏移达到唤醒词总长度时记为一次完整匹配。 */
-            if (wi == wlen)
-            {
-                wi = 0;
-                full++;
-            }
-        }
-        p += clen;
-    }
-    /* 确认至少完整匹配一次且无残缺尾段。 */
-    return (full >= 1 && wi == 0);
+
+    return asr_scan_wakeword_repeats(text, AI_WAKEUP_WORD);
 }
 
 /* ── EVENT 处理器（contentType=EVENT 下的 content.eventType）───────────── */
@@ -340,7 +380,7 @@ static void e_complete_func(cJSON *eventData_obj)
 /** @brief 记录智能体轮次被打断事件。 @param[in] eventData_obj 事件数据，当前未使用。 @return 无返回值。 */
 static void e_interrupted_func(cJSON *eventData_obj)
 {
-    /* 轮次打断时保留连接级就绪门。 */
+    /* 轮次被打断时保留连接级的上行可用标志。 */
     (void)eventData_obj;
     joyinside_log_info(TAG, "CALL_AGENT_INTERRUPTED (round-level; chat_ready left open)");
 }
@@ -459,64 +499,91 @@ static void d_tts_func(cJSON *audio_obj)
         joyinside_log_debug(TAG, "TTS without audioBase64.");
         return;
     }
-    joyinside_log_debug(TAG, "TTS audioBase64 len=%d (inline path unused).", (int)strlen(audioBase64->valuestring));
+    joyinside_log_debug(TAG,
+                        "TTS audioBase64 len=%d (inline path unused).",
+                        (int)strlen(audioBase64->valuestring));
 }
 
-/** @brief 处理并转发 ASR 文本。 @param[in] content_obj ASR 内容对象。 @return 无返回值。 */
+/* 最终识别文本按唤醒词打断或正常指令分流。 */
+static void asr_handle_final(const char *text)
+{
+    joyinside_log_debug(TAG, "ASR IS_FINAL");
+
+    /* 设备处于单轮模式，且识别文本仅含唤醒词时仅发送打断。 */
+    if (!drv_us673_is_multi_dialogue() && asr_is_wakeword_only(text))
+    {
+        joyinside_log_info(TAG, "single-turn: ASR is wake-word only, pure barge-in, no reply");
+        ai_outbound_send_interrupt();
+        return;
+    }
+
+    /* 正常最终文本播放确认音。 */
+    drv_us673_play_prompt("s.mp3");
+
+    /* 设备处于单轮模式时阻塞后续上行音频。 */
+    if (!drv_us673_is_multi_dialogue())
+    {
+        drv_us673_uplink_block_begin();
+    }
+}
+
+/* 取出 ASR 文本阶段与识别文本，任一缺失时返回 false。 */
+static bool asr_pick_fields(cJSON *content_obj, cJSON **type_obj, cJSON **text_obj)
+{
+    *type_obj = cJSON_GetObjectItem(content_obj, "textType");
+
+    /* 文本阶段节点不存在、节点不是字符串，或字符串指针为空时丢弃 ASR。 */
+    if (!*type_obj || !cJSON_IsString(*type_obj) || !(*type_obj)->valuestring)
+    {
+        joyinside_log_err(TAG, "ASR without textType.");
+        return false;
+    }
+
+    *text_obj = cJSON_GetObjectItem(content_obj, "text");
+
+    /* 文本节点不存在、节点不是字符串、字符串指针为空，或字符串长度为零时丢弃 ASR。 */
+    if (!*text_obj || !cJSON_IsString(*text_obj) || !(*text_obj)->valuestring ||
+        strlen((*text_obj)->valuestring) == 0)
+    {
+        joyinside_log_warn(TAG, "ASR text empty.");
+        return false;
+    }
+    return true;
+}
+
+/* 处理并转发 ASR 文本，最终文本再按唤醒词打断或正常指令分流。 */
 static void d_asr_func(cJSON *content_obj)
 {
-    /* 过滤已结束会话并刷新有效活动计时。 */
-    /* 会话退出门已置位时丢弃当前迟到消息。 */
+    /* 会话已结束：丢弃迟到 ASR，也不刷新静默窗口。 */
     if (s_chat_exited)
     {
-        return; /* 会话已结束，不因迟到 ASR 刷新静默窗口 */
+        return;
     }
     ai_chat_timer_tick();
 
-    /* 校验识别类型和文本。 */
     /* 内容对象为空时无法解析消息，直接丢弃。 */
     if (!content_obj)
     {
         joyinside_log_err(TAG, "ASR without content obj, drop.");
         return;
     }
-    cJSON *textType_obj = cJSON_GetObjectItem(content_obj, "textType"); /* ASR 文本阶段类型节点。 */
-    /* 文本阶段节点不存在、节点不是字符串，或字符串指针为空时丢弃 ASR。 */
-    if (!textType_obj || !cJSON_IsString(textType_obj) || !textType_obj->valuestring)
+
+    /* 第 1 步：取出文本阶段与识别文本。 */
+    cJSON *textType_obj = NULL;
+    cJSON *text_obj = NULL;
+    if (!asr_pick_fields(content_obj, &textType_obj, &text_obj))
     {
-        joyinside_log_err(TAG, "ASR without textType.");
         return;
     }
-    cJSON *text_obj = cJSON_GetObjectItem(content_obj, "text"); /* ASR 识别文本节点。 */
-    /* 文本节点不存在、节点不是字符串、字符串指针为空，或字符串长度为零时丢弃 ASR。 */
-    if (!text_obj || !cJSON_IsString(text_obj) || !text_obj->valuestring || strlen(text_obj->valuestring) == 0)
-    {
-        joyinside_log_warn(TAG, "ASR text empty.");
-        return;
-    }
-    /* 记录并向模组屏幕转发识别文本。 */
+
+    /* 第 2 步：记录并向模组屏幕转发识别文本。 */
     joyinside_log_info(TAG, "ASR(%d): %s", (int)strlen(text_obj->valuestring), text_obj->valuestring);
     ai_dialogue_forward_asr(text_obj->valuestring, (int)strlen(text_obj->valuestring));
 
-    /* 最终文本按唤醒词打断或正常指令分流。 */
-    /* 文本阶段与 IS_FINAL 前缀匹配时按最终识别结果处理。 */
+    /* 第 3 步：文本阶段与 IS_FINAL 前缀匹配时按最终识别结果处理。 */
     if (strncmp(textType_obj->valuestring, "IS_FINAL", strlen(textType_obj->valuestring)) == 0)
     {
-        joyinside_log_debug(TAG, "ASR IS_FINAL");
-        /* 设备处于单轮模式，且识别文本仅含唤醒词时仅发送打断。 */
-        if (!drv_us673_is_multi_dialogue() && asr_is_wakeword_only(text_obj->valuestring))
-        {
-            joyinside_log_info(TAG, "single-turn: ASR is wake-word only, pure barge-in, no reply");
-            ai_outbound_send_interrupt();
-            return;
-        }
-        /* 正常最终文本播放确认音，并按模式阻塞上行。 */
-        drv_us673_play_prompt("s.mp3");
-        /* 设备处于单轮模式时阻塞后续上行音频。 */
-        if (!drv_us673_is_multi_dialogue())
-        {
-            drv_us673_uplink_block_begin();
-        }
+        asr_handle_final(text_obj->valuestring);
     }
 }
 
@@ -583,7 +650,8 @@ static void b_play_func(cJSON *eventData_obj)
     cJSON *tts_obj = cJSON_GetObjectItem(eventData_obj, "includeTTS"); /* 是否包含 TTS 的可选节点。 */
     bool include_tts = cJSON_IsBool(tts_obj) ? cJSON_IsTrue(tts_obj) : true; /* 是否播放随附 TTS。 */
     cJSON *duration_obj = cJSON_GetObjectItem(eventData_obj, "totalLength"); /* 总时长可选节点。 */
-    int duration_s = cJSON_IsNumber(duration_obj) && duration_obj->valueint > 0 ? duration_obj->valueint : 0; /* 有效总时长秒数。 */
+    /* 有效总时长秒数，缺字段或非正数时按 0 处理。 */
+    int duration_s = cJSON_IsNumber(duration_obj) && duration_obj->valueint > 0 ? duration_obj->valueint : 0;
 
     cJSON *name_obj = cJSON_GetObjectItem(eventData_obj, "bookName"); /* 书名可选节点。 */
     cJSON *cname_obj = cJSON_GetObjectItem(eventData_obj, "chapterName"); /* 章节名可选节点。 */
@@ -669,50 +737,53 @@ static const process_table_t content_process_table[] =
     { T_BOOK,     d_book_func },
 };
 
-/** @brief 校验并分派云端 JSON 消息。 @param[in] root 待处理且由本函数释放的 JSON 根对象。 @return 无返回值。 */
-static void cloud_recv_process(cJSON *root)
+/* 按内容类型查表分派消息内容。 */
+static void session_dispatch_content(const char *content_type, cJSON *content_obj)
 {
-    /* 校验响应状态和内容类型。 */
-    cJSON *code = cJSON_GetObjectItem(root, "code"); /* 云端响应状态码节点。 */
-    /* 状态码节点不存在或不是数字时无法确认响应成功，终止分派。 */
-    if (!code || !cJSON_IsNumber(code))
-    {
-        joyinside_log_debug(TAG, "no code field.");
-        goto process_end;
-    }
-    /* 状态码数值不是 200 时按云端失败响应终止分派。 */
-    if (code->valueint != 200)
-    {
-        joyinside_log_debug(TAG, "code != 200: %d", code->valueint);
-        goto process_end;
-    }
-    cJSON *content_type_obj = cJSON_GetObjectItem(root, "contentType"); /* 顶层内容类型节点。 */
-    /* 内容类型节点不存在、节点不是字符串，或字符串指针为空时终止分派。 */
-    if (!content_type_obj || !cJSON_IsString(content_type_obj) || content_type_obj->valuestring == NULL)
-    {
-        joyinside_log_err(TAG, "no contentType, drop.");
-        goto process_end;
-    }
-    /* 按内容类型分派消息。 */
-    cJSON *content_obj = cJSON_GetObjectItem(root, "content"); /* 待分派的消息内容节点。 */
     /* i 表示当前检查的顶层内容映射表索引。 */
     for (int i = 0; i < sizeof(content_process_table) / sizeof(process_table_t); i++)
     {
         /* 收到的内容类型与当前表项名称一致时调用对应处理器。 */
-        if (strcmp(content_process_table[i].name, content_type_obj->valuestring) == 0)
+        if (strcmp(content_process_table[i].name, content_type) == 0)
         {
             content_process_table[i].func(content_obj);
             break;
         }
     }
+}
 
-process_end:
-    /* 统一释放 JSON 根对象。 */
-    /* JSON 根对象非空时释放其所有权。 */
-    if (root)
+/* 校验并分派云端 JSON 消息，最后由本函数释放根对象。 */
+static void cloud_recv_process(cJSON *root)
+{
+    /* 状态码节点不存在或不是数字时无法确认响应成功，终止分派。 */
+    cJSON *code = cJSON_GetObjectItem(root, "code");
+    if (!code || !cJSON_IsNumber(code))
     {
+        joyinside_log_debug(TAG, "no code field.");
         cJSON_Delete(root);
+        return;
     }
+
+    /* 状态码数值不是 200 时按云端失败响应终止分派。 */
+    if (code->valueint != 200)
+    {
+        joyinside_log_debug(TAG, "code != 200: %d", code->valueint);
+        cJSON_Delete(root);
+        return;
+    }
+
+    /* 内容类型节点不存在、不是字符串或字符串为空时终止分派。 */
+    cJSON *content_type_obj = cJSON_GetObjectItem(root, "contentType");
+    if (!content_type_obj || !cJSON_IsString(content_type_obj) || content_type_obj->valuestring == NULL)
+    {
+        joyinside_log_err(TAG, "no contentType, drop.");
+        cJSON_Delete(root);
+        return;
+    }
+
+    /* 按内容类型分派消息，再释放根对象。 */
+    session_dispatch_content(content_type_obj->valuestring, cJSON_GetObjectItem(root, "content"));
+    cJSON_Delete(root);
 }
 
 /** @brief 判断消息是否为有声书保活确认。 @param[in] root JSON 根对象。 @return true 表示保活确认，否则返回 false。 */
@@ -724,83 +795,106 @@ static bool is_audio_book_pang(const cJSON *root)
     const cJSON *event_type = cJSON_GetObjectItem(content, "eventType"); /* 内容中的事件类型节点。 */
 
     return cJSON_IsString(content_type) && content_type->valuestring &&
-           strcmp(content_type->valuestring, T_BOOK) == 0 && cJSON_IsString(event_type) && event_type->valuestring &&
-           strcmp(event_type->valuestring, ET_B_PANG) == 0;
+           strcmp(content_type->valuestring, T_BOOK) == 0 && cJSON_IsString(event_type) &&
+           event_type->valuestring && strcmp(event_type->valuestring, ET_B_PANG) == 0;
 }
 
 /* ── WS DATA 帧入口 ────────────────────────────────────────────────────── */
 
-/** @brief 累积并解析 WebSocket 文本数据。 @param[in] data WebSocket 文本帧。 @return 无返回值。 */
-static void ws_handle_text(const esp_websocket_event_data_t *data)
+/* 校验文本帧并追加到累积缓冲区，成功返回 true。 */
+static bool ws_text_append(const esp_websocket_event_data_t *data)
 {
-    /* 校验接收缓冲区和帧长度。 */
     /* 文本累积缓冲区尚未分配时丢弃文本帧。 */
     if (!s_text_data)
     {
         joyinside_log_err(TAG, "TEXT frame before ai_session_init, drop.");
-        return;
+        return false;
     }
+
     /* 完整消息声明长度超过缓冲上限时丢弃文本帧。 */
     if (data->payload_len > WS_FRAME_MAX)
     {
         joyinside_log_warn(TAG, "WS text frame too large (%d > %d), drop.", data->payload_len, WS_FRAME_MAX);
-        return;
+        return false;
     }
+
     /* 当前帧长度与已累积长度之和达到缓冲上限时清空累积数据。 */
     if ((data->data_len + s_text_data_len) >= WS_FRAME_MAX)
     {
         joyinside_log_warn(TAG, "recv json too large, drop accumulated data.");
         s_text_data_len = 0;
-        return;
+        return false;
     }
 
     /* 追加 TEXT 数据并保持字符串终止；续帧操作码不会进入此函数。 */
     memcpy(s_text_data + s_text_data_len, data->data_ptr, data->data_len);
     s_text_data_len += data->data_len;
     s_text_data[s_text_data_len] = '\0';
+    return true;
+}
 
-    /* 循环解析并分派缓冲区中的完整 JSON。 */
-    char *parse_ptr = NULL; /* 当前 JSON 解析结束位置。 */
-    while (1)
+/* 除每秒有声书心跳外，把本条消息原文打到日志。 */
+static void ws_text_dump_frame(cJSON *root_obj, char *parse_ptr)
+{
+    /* 解析边界处暂存的原字符，打完日志要还原。 */
+    char saved = *parse_ptr;
+
+    *parse_ptr = '\0';
+    if (!is_audio_book_pang(root_obj))
     {
-        cJSON *root_obj = cJSON_ParseWithOpts((const char *)s_text_data, (const char **)&parse_ptr, 1); /* 当前解析出的根对象。 */
-        /* 本轮成功解析出完整 JSON 根对象时进行分派。 */
-        if (root_obj)
+        joyinside_json_dump(TAG, s_text_data);
+    }
+    *parse_ptr = saved;
+}
+
+/* 解析并分派缓冲区里的一条完整 JSON，返回 true 表示还能继续解析。 */
+static bool ws_text_parse_step(void)
+{
+    /* 当前 JSON 解析结束位置。 */
+    char *parse_ptr = NULL;
+
+    /* 当前解析出的根对象。 */
+    cJSON *root_obj = cJSON_ParseWithOpts((const char *)s_text_data, (const char **)&parse_ptr, 1);
+
+    /* 本轮未解析出完整 JSON 时保留或清理累积数据并等待后续帧。 */
+    if (!root_obj)
+    {
+        /* 未解析出完整 JSON 且缓冲已满时清空累积数据。 */
+        if (s_text_data_len == WS_FRAME_MAX)
         {
-            /* 除每秒有声书心跳外，输出完整帧。 */
-            char saved = *parse_ptr; /* 解析边界处暂存的原字符。 */
-            *parse_ptr = '\0';
-            /* 当前消息不是高频有声书保活确认时输出完整 JSON。 */
-            if (!is_audio_book_pang(root_obj))
-            {
-                joyinside_json_dump(TAG, s_text_data);
-            }
-            *parse_ptr = saved;
-            cloud_recv_process(root_obj);
-            s_text_data_len -= (int)(parse_ptr - s_text_data);
-            /* 分派后仍有未消费文本时将其移至缓冲区起始位置。 */
-            if (s_text_data_len > 0)
-            {
-                memmove(s_text_data, parse_ptr, s_text_data_len);
-            }
-            /* 分派后没有剩余文本时结束解析循环。 */
-            else
-            {
-                break;
-            }
+            s_text_data_len = 0;
         }
-        /* 本轮未解析出完整 JSON 时保留或清理累积数据并等待后续帧。 */
-        else
-        {
-            /* 保留未完成 JSON，满缓冲时清空。 */
-            /* 未解析出完整 JSON 且缓冲已满时清空累积数据。 */
-            if (s_text_data_len == WS_FRAME_MAX)
-            {
-                s_text_data_len = 0;
-            }
-            joyinside_log_debug(TAG, "accumulated buffer not yet a complete json.");
-            break;
-        }
+        joyinside_log_debug(TAG, "accumulated buffer not yet a complete json.");
+        return false;
+    }
+
+    ws_text_dump_frame(root_obj, parse_ptr);
+    cloud_recv_process(root_obj);
+    s_text_data_len -= (int)(parse_ptr - s_text_data);
+
+    /* 分派后没有剩余文本时结束解析循环。 */
+    if (s_text_data_len <= 0)
+    {
+        return false;
+    }
+
+    /* 分派后仍有未消费文本时将其移至缓冲区起始位置。 */
+    memmove(s_text_data, parse_ptr, s_text_data_len);
+    return true;
+}
+
+/* 累积并解析 WebSocket 文本数据。 */
+static void ws_handle_text(const esp_websocket_event_data_t *data)
+{
+    /* 缓冲区未分配、帧过大或累积溢出时整帧丢弃。 */
+    if (!ws_text_append(data))
+    {
+        return;
+    }
+
+    /* 循环解析缓冲区里的完整 JSON，直到解析不出为止。 */
+    while (ws_text_parse_step())
+    {
     }
 }
 
