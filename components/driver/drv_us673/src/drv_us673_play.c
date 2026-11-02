@@ -543,149 +543,213 @@ static void play_start_locked(void)
     }
 }
 
+/* 本轮要发给 US673 的一帧；数据帧与结束帧互斥，只会有一个成立。 */
+typedef struct
+{
+    int  len;      /* 数据帧字节数，0 表示本轮没有数据帧 */
+    bool send_end; /* true 表示本轮要发结束帧 */
+} stream_frame_t;
+
+/* 本轮还没起播时补发启动命令；书流必须先攒够预缓冲。 */
+static void play_start_if_ready(void)
+{
+    /* 前置条件：已起播、当前不是云播放来源，或提示音正占用通道。 */
+    if (s_play.started || s_play.state != PLAY_CLOUD || us673_prompt_active())
+    {
+        return;
+    }
+    /* 前置条件：当前是有声书且数据还不到预缓冲目标；章节短于目标时由 EOF 结束等待。 */
+    if (drv_us673_is_book() && us673_book_prebuffer_hold(s_play.ring.used))
+    {
+        return;
+    }
+    play_start_locked();
+}
+
+/* 按当前播放来源选出本轮要发的一帧；返回 false 表示书流还在预缓冲，本轮不响应。 */
+/* 声学测试：取环里的 PCM，环空且数据已写完时才发结束帧。 */
+static void play_pick_test_frame(stream_frame_t *frame)
+{
+    frame->len = play_ring_peek(s_play.send_scratch, CIAS_MAX_DATA_LEN);
+    /* 条件一：播放环已空；条件二：测试数据已全部入队；条件三：结束帧还没发过。 */
+    if (frame->len == 0 && s_play.stream.tts_done && !s_play.stream.end_sent)
+    {
+        frame->send_end = true;
+    }
+}
+
+/* 云端回复或书流：先满足预缓冲，再决定发数据、发结束帧或登记欠载。 */
+static bool play_pick_cloud_frame(stream_frame_t *frame)
+{
+    /* 前置条件：书流还没攒够预缓冲，本轮先不发数据。 */
+    if (drv_us673_is_book() && us673_book_prebuffer_hold(s_play.ring.used))
+    {
+        return false;
+    }
+    frame->len = play_ring_peek(s_play.send_scratch, CIAS_MAX_DATA_LEN);
+    /* 条件一：播放环已空；条件二：还没发过结束帧；条件三：书流已到 EOF 或普通 TTS 已写完。 */
+    if (frame->len == 0 && !s_play.stream.end_sent &&
+        (drv_us673_is_book() ? us673_book_eof() : s_play.stream.tts_done))
+    {
+        frame->send_end = true;
+        return true;
+    }
+    /* 条件：环已空但本轮还没结束，登记书流欠载。 */
+    if (frame->len == 0)
+    {
+        us673_book_on_empty();
+    }
+    return true;
+}
+
+/* 按当前播放来源选出本轮要发的一帧；返回 false 表示书流还在预缓冲，本轮不响应。 */
+static bool play_pick_frame(stream_frame_t *frame)
+{
+    frame->len = 0;
+    frame->send_end = false;
+
+    /* 条件：当前播放来源是声学测试。 */
+    if (s_play.state == PLAY_TEST)
+    {
+        play_pick_test_frame(frame);
+        return true;
+    }
+    /* 条件：当前播放来源既不是声学测试也不是云端播放，本轮没有帧可发。 */
+    if (s_play.state != PLAY_CLOUD)
+    {
+        return true;
+    }
+    return play_pick_cloud_frame(frame);
+}
+
+/* 发送一帧播放数据；成功后才推进播放环游标和统计。 */
+static bool play_send_data_frame(int len)
+{
+    /* 条件：数据帧没能进入 CIAS TX 队列，GET 保留待定时器重试。 */
+    if (!cias_send(BYLE_CODEC_PLAY_DATA_RECV, MP3_FILL, len, s_play.send_scratch, NULL))
+    {
+        play_trace_tick(false, len, false);
+        return false;
+    }
+    play_ring_drop(len);
+    s_play.stat.out += len;
+    play_trace_tick(false, len, true);
+    /* 条件：发的是云端或书流数据，需要推进书流发送统计。 */
+    if (s_play.state == PLAY_CLOUD)
+    {
+        us673_book_on_data_sent();
+    }
+    s_play.stream.parked_get = false;
+    return true;
+}
+
+/* 发送本轮唯一的播放结束帧，并启动结束等待看门狗。 */
+static bool play_send_end_frame(void)
+{
+    /* 条件：结束帧没能进入 CIAS TX 队列。 */
+    if (!cias_send(BYLE_CODEC_PLAY_DATA_END, DEF_FILL, 0, NULL, NULL))
+    {
+        return false;
+    }
+    /* 条件一：云播放正在结束；条件二：声学测试播放正在结束。 */
+    if (s_play.state == PLAY_CLOUD || s_play.state == PLAY_TEST)
+    {
+        s_play.stream.end_sent = true;
+        drain_wdt_arm_locked(CLOUD_DRAIN_WDT_US);
+    }
+    s_play.stream.parked_get = false;
+    return true;
+}
+
+/* 把选出的帧发出去；没发成功时安排一次重试。 */
+static bool play_serve_stream_frame(void)
+{
+    stream_frame_t frame = { 0 };
+    /* 前置条件：书流还在预缓冲，本轮不响应 GET。 */
+    if (!play_pick_frame(&frame))
+    {
+        return false;
+    }
+
+    bool served = frame.len > 0 && play_send_data_frame(frame.len);
+    /* 条件：本轮选出的是结束帧。 */
+    if (frame.send_end && play_send_end_frame())
+    {
+        served = true;
+    }
+    /* 条件一：本次没发成功；条件二：GET 还等着；条件三：确实有帧要重发。 */
+    if (!served && s_play.stream.parked_get && (frame.len > 0 || frame.send_end))
+    {
+        play_retry_arm_locked();
+    }
+    return served;
+}
+
+/* 产测回环：把播放环里的数据原样送回对端。 */
+static bool play_serve_factory_loopback(void)
+{
+    int n = play_ring_peek(s_play.send_scratch, CIAS_MAX_DATA_LEN);
+    /* 条件一：回环数据非空；条件二：数据帧成功进入 CIAS TX 队列。 */
+    if (n > 0 && cias_send(BYLE_CODEC_PLAY_DATA_RECV, MP3_FILL, n, s_play.send_scratch, NULL))
+    {
+        play_ring_drop(n);
+        s_play.stream.parked_get = false;
+        return true;
+    }
+    return false;
+}
+
+/* 产测音调模式：现场生成一块产测 PCM 送出。 */
+static bool play_serve_factory_tone(void)
+{
+    int n = factory_audio_fill_pcm(s_play.send_scratch, CIAS_MAX_DATA_LEN);
+    /* 条件：产测 PCM 数据帧成功进入 CIAS TX 队列。 */
+    if (!cias_send(BYLE_CODEC_PLAY_DATA_RECV, MP3_FILL, n, s_play.send_scratch, NULL))
+    {
+        return false;
+    }
+    s_play.stream.parked_get = false;
+    return true;
+}
+
 /**
  * @brief 响应 US673 的 0x020A GET 请求。
  *
- * 优先级依次为产测回环、产测音源、提示音、声学测试、云端或书流。只有 CIAS 帧成功
+ * 优先级依次为产测回环、产测音调、提示音、声学测试、云端或书流。只有 CIAS 帧成功
  * 入 TX 队列后才移动播放环读指针；发送失败保留 parked_get，并通过定时器重试。
  * @return true 表示已发送数据或结束帧，false 表示本次没有完成响应。
  */
 static bool play_serve_get_locked(void)
 {
+    /* 第 1 步：本轮还没起播时先补发启动命令。 */
+    play_start_if_ready();
 
-    /* 阶段一：本轮尚未请求起播时先补发启动命令。
-     * 书流必须等预缓冲就绪；未起播时对端不会取数，所以此判断不能挂在下方的 GET 分支里
-     * （章节短于预缓冲目标时由 EOF 放行、预缓冲超时降级起播，靠的都是这里）。 */
-    if (!s_play.started && s_play.state == PLAY_CLOUD && !us673_prompt_active() &&
-        (!drv_us673_is_book() || !us673_book_prebuffer_hold(s_play.ring.used)))
-    {
-        play_start_locked();
-    }
-
-    /* 阶段二：没有待处理 GET 时不产生任何下行帧。 */
-    /* 条件：当前没有暂存的 GET 请求。 */
+    /* 第 2 步：没有待处理 GET 时不产生任何下行帧。 */
     if (!s_play.stream.parked_get)
     {
         return false;
     }
 
-    /* 阶段三：产测音源优先占用下行通道；回环读取播放环，音调模式即时生成 PCM。 */
-    /* 条件：产测音频当前处于回环模式。 */
+    /* 第 3 步：产测回环优先占用下行通道。 */
     if (factory_audio_loopback())
     {
-        int n = play_ring_peek(s_play.send_scratch, CIAS_MAX_DATA_LEN); /* 本次回环可发送字节数 */
-        /* 条件一：回环数据非空；条件二：该数据帧成功进入 CIAS TX 队列。 */
-        if (n > 0 && cias_send(BYLE_CODEC_PLAY_DATA_RECV, MP3_FILL, n, s_play.send_scratch, NULL))
-        {
-            play_ring_drop(n);
-            s_play.stream.parked_get = false;
-            return true;
-        }
-        return false;
-    }
-    /* 条件：产测音源正在占用下行通道。 */
-    if (factory_audio_active())
-    {
-        int n = factory_audio_fill_pcm(s_play.send_scratch, CIAS_MAX_DATA_LEN); /* 本次生成的产测 PCM 字节数 */
-        if (!cias_send(BYLE_CODEC_PLAY_DATA_RECV, MP3_FILL, n, s_play.send_scratch, NULL))
-        {
-            return false;
-        }
-        s_play.stream.parked_get = false;
-        return true;
+        return play_serve_factory_loopback();
     }
 
-    /* 阶段四：提示音状态机负责自己的分块和结束帧。 */
-    /* 条件：提示音正在占用播放通道。 */
+    /* 第 4 步：产测音调模式其次。 */
+    if (factory_audio_active())
+    {
+        return play_serve_factory_tone();
+    }
+
+    /* 第 5 步：提示音自己管分块和结束帧。 */
     if (us673_prompt_active())
     {
         return us673_prompt_on_get();
     }
-    /* 阶段五：云流和书流先满足预缓冲，再决定发送数据、发送 END 或登记欠载。 */
-    int req = CIAS_MAX_DATA_LEN; /* 单次 GET 允许发送的最大字节数 */
-    int send_len = 0; /* 本次选定的数据帧长度 */
-    bool send_end = false; /* 本次是否应发送结束帧 */
-    /* PLAY_TEST 与云播放共用 US673 的 GET 拉取协议，但只消费本地 WAV PCM 环；
-     * finish 仅置 tts_done，必须等环空后再发唯一 DATA_END。 */
-    /* 条件：当前播放源为声学测试 PCM。 */
-    if (s_play.state == PLAY_TEST)
-    {
-        send_len = play_ring_peek(s_play.send_scratch, req);
-        /* 条件一：播放环为空；条件二：测试数据已全部入队；条件三：尚未发送结束帧。 */
-        if (send_len == 0 && s_play.stream.tts_done && !s_play.stream.end_sent)
-        {
-            send_end = true;
-        }
-    }
-    /* 条件：当前播放源为云端 TTS 或有声书。 */
-    else if (s_play.state == PLAY_CLOUD)
-    {
-        /* 条件一：当前为有声书；条件二：现有数据量仍需继续预缓冲。 */
-        if (drv_us673_is_book() && us673_book_prebuffer_hold(s_play.ring.used))
-        {
-            return false;
-        }
-        send_len = play_ring_peek(s_play.send_scratch, req);
-        /* 条件一：播放环为空；条件二：尚未发送结束帧；条件三：书流已到 EOF 或普通 TTS 已写完。 */
-        if (send_len == 0 && !s_play.stream.end_sent &&
-            (drv_us673_is_book() ? us673_book_eof() : s_play.stream.tts_done))
-        {
-            send_end = true;
-        }
-        /* 播放环为空且尚未满足结束条件时登记书流欠载。 */
-        else if (send_len == 0)
-        {
-            us673_book_on_empty();
-        }
-    }
-    /* 阶段六：先发送选定帧，成功后再提交环形缓冲游标和统计。 */
-    bool served = false; /* 本次 GET 是否已完成响应 */
-    /* 条件：本次已选出非空播放数据。 */
-    if (send_len > 0)
-    {
-        /* 条件：选定的数据帧成功进入 CIAS TX 队列。 */
-        if (cias_send(BYLE_CODEC_PLAY_DATA_RECV, MP3_FILL, send_len, s_play.send_scratch, NULL))
-        {
-            play_ring_drop(send_len);
-            s_play.stat.out += send_len;
-            play_trace_tick(false, send_len, true);
-            /* 条件：云端或书流发送成功，需要推进有声书发送统计。 */
-            if (s_play.state == PLAY_CLOUD)
-            {
-                us673_book_on_data_sent();
-            }
-            s_play.stream.parked_get = false;
-            served = true;
-        }
-        /* 否则：数据帧没能进入 CIAS TX 队列，GET 保留待定时器重试，但重试窗口长于对端续航时会饿死对端。 */
-        else
-        {
-            play_trace_tick(false, send_len, false);
-        }
-    }
-    /* 阶段七：本轮数据确已结束且播放环为空时，发送唯一的 END 帧并启动排空看门狗。 */
-    /* 条件：当前播放源满足发送唯一结束帧的条件。 */
-    if (send_end)
-    {
-        /* 条件：播放结束帧成功进入 CIAS TX 队列。 */
-        if (cias_send(BYLE_CODEC_PLAY_DATA_END, DEF_FILL, 0, NULL, NULL))
-        {
-            /* 条件一：云播放正在结束；条件二：声学测试播放正在结束。 */
-            if (s_play.state == PLAY_CLOUD || s_play.state == PLAY_TEST)
-            {
-                s_play.stream.end_sent = true;
-                drain_wdt_arm_locked(CLOUD_DRAIN_WDT_US);
-            }
-            s_play.stream.parked_get = false;
-            served = true;
-        }
-    }
-    /* 条件一：本次未响应；条件二：GET 仍待处理；条件三：已有数据帧或结束帧待重试。 */
-    if (!served && s_play.stream.parked_get && (send_len > 0 || send_end))
-    {
-        play_retry_arm_locked();
-    }
-    return served;
+
+    /* 第 6 步：云流和书流先满足预缓冲，再发数据、发结束帧或登记欠载。 */
+    return play_serve_stream_frame();
 }
 
 /**
