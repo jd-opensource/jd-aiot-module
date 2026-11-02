@@ -104,6 +104,14 @@ typedef struct
     };
 } spec_result_t;
 
+/* 数组参数头：元素数量、统一元素类型和数组头占用的字节数。 */
+typedef struct
+{
+    uint8_t count;        /* 元素数量 */
+    uint8_t element_type; /* 统一元素类型 */
+    uint16_t offset;      /* 数组头占用字节数 */
+} values_array_head_t;
+
 /* 全量属性轮询单次定时器句柄。 */
 static esp_timer_handle_t s_poll_timer;
 /* 下次轮询时是否同时上报本机模块属性。 */
@@ -141,6 +149,34 @@ static bool iot_spec_link_ready(void)
     return iot_cloud_is_connected() && iot_cloud_get_client() != NULL && iot_spec_did() != NULL;
 }
 
+/* 逐项释放属性结果里的字符串或组合值。 */
+static void spec_result_release_props(spec_result_t *p)
+{
+    for (int i = 0; i < p->index; i++)
+    {
+        /* 当前值既是字符串且字符串指针有效时释放字符串。 */
+        if (p->prop_result[i].val.type == XIOT_PROPERTY_TYPE_STRING && p->prop_result[i].val.s)
+        {
+            app_mem_free(p->prop_result[i].val.s);
+            p->prop_result[i].val.s = NULL;
+        }
+        /* 当前值不是待释放字符串、而是组合值时按所属服务释放嵌套资源。 */
+        else if (p->prop_result[i].val.type == XIOT_PROPERTY_TYPE_COMBINATION)
+        {
+            /* 闹钟组合含两条动态字符串，必须使用闹钟模块配套释放器。 */
+            if (p->infos[i].siid == AC_SRV_ALARM)
+            {
+                iot_alarm_combination_release(&p->prop_result[i].val);
+            }
+            /* 其余本地组合当前均由定时器模块构造。 */
+            else
+            {
+                iot_timer_combination_release(&p->prop_result[i].val);
+            }
+        }
+    }
+}
+
 /**
  * @brief 释放异步物模型结果上下文及其嵌套资源。
  * @param[in,out] p 待释放的结果上下文，可为 NULL。
@@ -148,47 +184,22 @@ static bool iot_spec_link_ready(void)
  */
 static void spec_result_release(spec_result_t *p)
 {
-    /* 释放属性或动作结果及其嵌套资源。 */
-    /* 结果上下文为空时无需释放。 */
+    /* 前置条件：结果上下文为空。 */
     if (!p)
     {
         return;
     }
-    /* 属性结果类型且属性数组存在时逐项释放属性资源。 */
+    /* 第 1 步：按结果类别释放属性结果或动作结果。 */
     if (p->result_type == SPEC_RESULT_PROP && p->prop_result)
     {
-        /* 属性结果索引，用于遍历已填充成员。 */
-        for (int i = 0; i < p->index; i++)
-        {
-            /* 当前值既是字符串且字符串指针有效时释放字符串。 */
-            if (p->prop_result[i].val.type == XIOT_PROPERTY_TYPE_STRING && p->prop_result[i].val.s)
-            {
-                app_mem_free(p->prop_result[i].val.s);
-                p->prop_result[i].val.s = NULL;
-            }
-            /* 当前值不是待释放字符串、而是组合值时按所属服务释放嵌套资源。 */
-            else if (p->prop_result[i].val.type == XIOT_PROPERTY_TYPE_COMBINATION)
-            {
-                /* 闹钟组合含两条动态字符串，必须使用闹钟模块配套释放器。 */
-                if (p->infos[i].siid == AC_SRV_ALARM)
-                {
-                    iot_alarm_combination_release(&p->prop_result[i].val);
-                }
-                /* 其余本地组合当前均由定时器模块构造。 */
-                else
-                {
-                    iot_timer_combination_release(&p->prop_result[i].val);
-                }
-            }
-        }
+        spec_result_release_props(p);
     }
-    /* 动作结果类型且动作结果存在时释放动作及其嵌套资源。 */
     else if (p->result_type == SPEC_RESULT_ACTION && p->action_result)
     {
         xiot_action_result_release(p->action_result);
         app_mem_free(p->action_result);
     }
-    /* 请求标识已分配时释放其副本。 */
+    /* 收尾：释放请求标识副本和上下文本身。 */
     if (p->id)
     {
         app_mem_free(p->id);
@@ -403,6 +414,29 @@ static int property_value_set(uint8_t type, const uint8_t *payload, xiot_prop_va
     }
 }
 
+/* 按格式返回固定正文的最小字节数；变长或不支持的格式返回 0。 */
+static uint16_t property_value_required(uint8_t type)
+{
+    switch (type)
+    {
+    case UART_XIOT_FORMAT_BOOL:
+    case UART_XIOT_FORMAT_UINT8:
+    case UART_XIOT_FORMAT_INT8:
+        return 1;
+    case UART_XIOT_FORMAT_UINT16:
+    case UART_XIOT_FORMAT_INT16:
+        return 2;
+    case UART_XIOT_FORMAT_UINT32:
+    case UART_XIOT_FORMAT_INT32:
+    case UART_XIOT_FORMAT_FLOAT:
+        return 4;
+    case UART_XIOT_FORMAT_NUMBER:
+        return 9;
+    default:
+        return 0;
+    }
+}
+
 /**
  * @brief 在剩余长度校验通过后解析一个基础属性值。
  * @param[in] type MCU 属性值格式。
@@ -418,49 +452,30 @@ static int property_value_set_bounded(uint8_t type,
                                       xiot_prop_val_t *val,
                                       uint16_t *used_len)
 {
-    /* 输入输出参数无效时拒绝解析。 */
+    /* 前置条件：输入输出参数无效。 */
     if (!payload || !val || !used_len)
     {
         return -1;
     }
-
-    uint16_t required = 0; /* 固定长度类型所需的最小正文字节数。 */
-    /* 按协议类型确定固定长度，字符串单独校验变长正文。 */
-    switch (type)
+    /* 前置条件：当前基础值解析器不接收嵌套数组或组合类型。 */
+    if (type == UART_XIOT_FORMAT_ARRAY || type == UART_XIOT_FORMAT_COMBINATION)
     {
-    case UART_XIOT_FORMAT_BOOL:
-    case UART_XIOT_FORMAT_UINT8:
-    case UART_XIOT_FORMAT_INT8:
-        required = 1;
-        break;
-    case UART_XIOT_FORMAT_UINT16:
-    case UART_XIOT_FORMAT_INT16:
-        required = 2;
-        break;
-    case UART_XIOT_FORMAT_UINT32:
-    case UART_XIOT_FORMAT_INT32:
-    case UART_XIOT_FORMAT_FLOAT:
-        required = 4;
-        break;
-    case UART_XIOT_FORMAT_NUMBER:
-        required = 9;
-        break;
-    case UART_XIOT_FORMAT_STRING:
-        /* 字符串至少需要一字节长度，并且剩余载荷必须覆盖完整正文。 */
+        return -1;
+    }
+    /* 字符串至少需要一字节长度，并且剩余载荷必须覆盖完整正文。 */
+    if (type == UART_XIOT_FORMAT_STRING)
+    {
         if (remain < 1 || remain < (uint16_t)(1U + payload[0]))
         {
             return -1;
         }
-        break;
-    case UART_XIOT_FORMAT_ARRAY:
-    case UART_XIOT_FORMAT_COMBINATION:
-    default:
-        /* 当前基础值解析器不接收嵌套数组或组合类型。 */
-        return -1;
+        return property_value_set(type, payload, val, used_len);
     }
 
-    /* 固定长度类型的剩余载荷不足时拒绝解析。 */
-    if (required > 0 && remain < required)
+    /* 变量：该格式固定正文的最小字节数。 */
+    uint16_t required = property_value_required(type);
+    /* 前置条件：未知格式，或剩余载荷不足固定长度。 */
+    if (required == 0 || remain < required)
     {
         return -1;
     }
@@ -491,6 +506,63 @@ static void prop_release_vals(xiot_prop_val_t *vals, uint8_t count)
     }
 }
 
+/* 读数组头；不是数组时按单值处理，返回 0 成功、-1 类型或长度非法。 */
+static int values_array_head_read(uint8_t type, const uint8_t *payload, uint16_t remain, values_array_head_t *head)
+{
+    head->count = 1;
+    head->element_type = type;
+    head->offset = 0;
+    /* 前置条件：不是数组，按单值解析。 */
+    if (type != UART_XIOT_FORMAT_ARRAY)
+    {
+        return 0;
+    }
+    /* 前置条件：数组头不完整，读不出数量和元素类型。 */
+    if (remain < 2)
+    {
+        return -1;
+    }
+    head->count = payload[0];
+    head->element_type = payload[1];
+    head->offset = 2;
+    /* 前置条件：空数组、嵌套数组、组合数组，或正文装不下声明的元素数。 */
+    if (head->count < 1 || head->element_type == UART_XIOT_FORMAT_ARRAY ||
+        head->element_type == UART_XIOT_FORMAT_COMBINATION || head->count > (uint16_t)(remain - head->offset))
+    {
+        return -1;
+    }
+    return 0;
+}
+
+/* 逐项解析参数值；失败时释放已解析的部分并返回 -1。 */
+static int property_values_fill(xiot_prop_val_t *values,
+                                const values_array_head_t *head,
+                                const uint8_t *payload,
+                                uint16_t remain,
+                                uint16_t *used_len)
+{
+    /* 变量：已解析元素占用的载荷字节数。 */
+    uint16_t offset = head->offset;
+    for (uint8_t i = 0; i < head->count; i++)
+    {
+        /* 变量：当前元素实际消耗的字节数。 */
+        uint16_t item_len = 0;
+        /* 前置条件：当前元素越界、类型非法或内存不足。 */
+        if (property_value_set_bounded(head->element_type,
+                                       payload + offset,
+                                       (uint16_t)(remain - offset),
+                                       &values[i],
+                                       &item_len) != 0)
+        {
+            prop_release_vals(values, i);
+            return -1;
+        }
+        offset += item_len;
+    }
+    *used_len = offset;
+    return 0;
+}
+
 /**
  * @brief 解析事件或动作参数中的单值及同类型数组。
  * @param[in] type MCU 参数值格式。
@@ -508,7 +580,7 @@ static int property_values_set(uint8_t type,
                                int *out_val_cnt,
                                uint16_t *used_len)
 {
-    /* 输入输出参数无效时拒绝解析。 */
+    /* 前置条件：输入输出参数无效。 */
     if (!payload || !out_vals || !out_val_cnt || !used_len)
     {
         return -1;
@@ -517,62 +589,28 @@ static int property_values_set(uint8_t type,
     *out_val_cnt = 0;
     *used_len = 0;
 
-    uint8_t count = 1; /* 单值默认只分配一个结果槽位。 */
-    uint8_t element_type = type; /* 单值直接使用外层类型。 */
-    uint16_t offset = 0; /* 数组头或已解析元素占用的字节数。 */
-    /* 数组值必须包含数量和统一元素类型。 */
-    if (type == UART_XIOT_FORMAT_ARRAY)
-    {
-        /* 数组头不完整时无法读取数量和元素类型。 */
-        if (remain < 2)
-        {
-            return -1;
-        }
-        count = payload[0];
-        element_type = payload[1];
-        offset = 2;
-        /* 禁止空数组、嵌套数组、组合数组及明显不完整的数组正文。 */
-        if (count < 1 ||
-            element_type == UART_XIOT_FORMAT_ARRAY ||
-            element_type == UART_XIOT_FORMAT_COMBINATION ||
-            count > (uint16_t)(remain - offset))
-        {
-            return -1;
-        }
-    }
-
-    xiot_prop_val_t *values = app_mem_calloc_psram(count, sizeof(xiot_prop_val_t)); /* 参数值结果数组。 */
-    /* 结果数组分配失败时返回内存错误。 */
-    if (!values)
+    /* 第 1 步：读数组头，确定元素数量和统一类型。 */
+    values_array_head_t head;
+    if (values_array_head_read(type, payload, remain, &head) != 0)
     {
         return -1;
     }
 
-    /* 逐项解析单值或数组元素正文。 */
-    for (uint8_t i = 0; i < count; i++)
+    /* 第 2 步：按数量申请结果数组，再逐项解析；失败时释放已解析的部分。 */
+    xiot_prop_val_t *values = app_mem_calloc_psram(head.count, sizeof(xiot_prop_val_t));
+    /* 前置条件：结果数组分配失败。 */
+    if (!values)
     {
-        uint16_t item_len = 0; /* 当前元素实际消耗的字节数。 */
-        /* 当前元素解析失败时释放此前已生成的值。 */
-        if (property_value_set_bounded(element_type,
-                                       payload + offset,
-                                       (uint16_t)(remain - offset),
-                                       &values[i],
-                                       &item_len) != 0)
-        {
-            /* 逐项释放已经成功解析的字符串值。 */
-            for (uint8_t j = 0; j < i; j++)
-            {
-                property_value_release(&values[j]);
-            }
-            app_mem_free(values);
-            return -1;
-        }
-        offset += item_len;
+        return -1;
+    }
+    if (property_values_fill(values, &head, payload, remain, used_len) != 0)
+    {
+        app_mem_free(values);
+        return -1;
     }
 
     *out_vals = values;
-    *out_val_cnt = count;
-    *used_len = offset;
+    *out_val_cnt = head.count;
     return 0;
 }
 
