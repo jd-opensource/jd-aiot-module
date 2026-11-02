@@ -34,6 +34,7 @@
 #define IOT_ALARM_EVENT_QUEUE_LEN   IOT_ALARM_SLOT_COUNT /* 最多暂存每槽一次触发。 */
 #define IOT_ALARM_NOTIFY_BATCH_LEN  4U                  /* 每包最多四槽，限制最坏报文长度。 */
 #define IOT_ALARM_DID_MAX           64U                 /* 设备 DID 缓冲区容量。 */
+#define IOT_ALARM_PACKET_ID_MAX     21U                 /* 云端消息包标识缓冲区容量。 */
 #define IOT_ALARM_PROMPT            "alarm.mp3"         /* voice分区中的专用系统铃声。 */
 
 /* 六个组合字段在完整性位图中的位置。 */
@@ -594,6 +595,28 @@ void iot_alarm_combination_release(xiot_prop_val_t *val)
     val->type = XIOT_PROPERTY_TYPE_UNKOWN;
 }
 
+/* 把一条闹钟属性变更发给云端；消息构造失败时直接跳过。 */
+static void alarm_send_change(void *client, const char *did, uint16_t piid,
+                              const xiot_prop_val_t *value)
+{
+    xiot_prop_info_t info = { 0 }; /* 待上报属性标识。 */
+    info.did = did;
+    info.siid = AC_SRV_ALARM;
+    info.piid = piid;
+
+    char packet_id[IOT_ALARM_PACKET_ID_MAX] = { 0 }; /* 云端消息包标识。 */
+    xcp_client_get_packet_id(client, packet_id);
+
+    cJSON *message = xiot_property_change_message_create(packet_id, &info,
+                                                         (xiot_prop_val_t *)value, 1);
+    /* JSON 消息创建成功时发送并释放。 */
+    if (message)
+    {
+        xcp_client_send(client, message);
+        cJSON_Delete(message);
+    }
+}
+
 /**
  * @brief 上报单个闹钟槽位的最新状态。
  * @param[in] slot 槽位索引。
@@ -602,61 +625,36 @@ void iot_alarm_combination_release(xiot_prop_val_t *val)
  */
 static void alarm_report_change(uint32_t slot, const iot_alarm_slot_t *alarm)
 {
-    /* 槽位越界或快照为空时拒绝上报。 */
+    xiot_prop_val_t value = { 0 };        /* 待上报的组合属性值。 */
+    char did[IOT_ALARM_DID_MAX] = { 0 };   /* 设备 DID 缓冲区。 */
+    void *client = iot_cloud_get_client();  /* 当前 IoT 云客户端句柄。 */
+
+    /* 前置条件：槽位越界或快照为空时拒绝上报。 */
     if (slot >= IOT_ALARM_SLOT_COUNT || !alarm)
     {
         return;
     }
 
-    void *client = iot_cloud_get_client(); /* 当前 IoT 云客户端句柄。 */
-    /* 客户端不存在或链路未连接时跳过本次上报。 */
+    /* 前置条件：客户端不存在或链路未连接时跳过本次上报。 */
     if (!client || !iot_cloud_is_connected())
     {
         return;
     }
 
-    char did[IOT_ALARM_DID_MAX] =
-    {
-        0
-    }; /* 设备 DID 缓冲区。 */
-    /* DID 读取失败时无法构造合法属性标识。 */
+    /* 前置条件：DID 读取失败时无法构造合法属性标识。 */
     if (dev_info_get(KV_DEV_DID, did, sizeof(did)) != ESP_OK)
     {
         return;
     }
 
-    xiot_prop_val_t value =
-    {
-        0
-    }; /* 待上报的组合属性值。 */
-    /* 组合值构造失败时终止本次上报。 */
+    /* 第 1 步：构造组合值，构造失败就终止本次上报。 */
     if (alarm_combination_build(alarm, &value) != ESP_OK)
     {
         return;
     }
 
-    xiot_prop_info_t info =
-    {
-        0
-    }; /* 待上报属性标识。 */
-    info.did = did;
-    info.siid = AC_SRV_ALARM;
-    info.piid = (uint16_t)(AC_PIID_ALARM_1 + slot);
-
-    char packet_id[21] =
-    {
-        0
-    }; /* 云端消息包标识。 */
-    xcp_client_get_packet_id(client, packet_id);
-
-    cJSON *message = xiot_property_change_message_create(packet_id, &info, &value, 1); /* 属性变更消息。 */
-    /* JSON 消息创建成功时发送并释放。 */
-    if (message)
-    {
-        xcp_client_send(client, message);
-        cJSON_Delete(message);
-    }
-
+    /* 第 2 步：发属性变更消息，最后释放组合值。 */
+    alarm_send_change(client, did, (uint16_t)(AC_PIID_ALARM_1 + slot), &value);
     iot_alarm_combination_release(&value);
 }
 
