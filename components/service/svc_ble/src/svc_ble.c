@@ -15,6 +15,19 @@
 #include "drv_us673.h"
 #include "wifi_manager.h"
 
+/* ============================ BLE 配网服务 框架卡 =========================
+ * 职责：管配网广播的启停，把收到的配网数据写进 Flash，30 分钟收不到就放弃。
+ *
+ *   来源（入口 3）                  关键链路（本模块）                      去向（出口 3）
+ * ① APP_EVT_BLE_START ─► on_ble_start ─► 读身份并拼广播名 ─► nimble_app_start ► BLE 广播
+ * ② NimBLE 配网回调 ─► on_ble_config ─► 存 SSID/口令/配置地址/令牌 ─────────► Flash
+ * ③ APP_EVT_BLE_STOP ─► on_ble_stop ──► 停扫描、停看门狗、停广播
+ *
+ * [前置条件] SSID 为空的配网数据不收；已经在广播时忽略重复启动请求
+ * 时序：BLE_START → 广播 → 收到凭据 → BLE_STOP + INFO_CHECK → 连 WiFi
+ * 文件职责：svc_ble.c
+ * ======================================================================== */
+
 static const char *TAG = "svc_ble"; /* 日志模块标签。 */
 
 #define BLE_DEFAULT_CONFIG_URL \
@@ -41,6 +54,120 @@ bool svc_ble_is_provisioning(void)
     return s_provisioning;
 }
 
+/* 本轮 BLE 广播要用的设备身份和广播名。 */
+typedef struct
+{
+    uint8_t  mac[6];                     /* Wi-Fi STA MAC，用来生成广播名 */
+    char     did[BLE_DID_MAX];           /* Flash 里的设备 DID，未配网时为空 */
+    uint32_t pid;                        /* 广播带的产品 ID */
+    uint16_t model_id;                   /* 广播带的型号 ID */
+    char     dev_name[BLE_DEV_NAME_MAX]; /* 广播设备名 */
+} ble_broadcast_t;
+
+/* 停本轮配网看门狗；定时器还没建起来时不用停。 */
+static void ble_stop_config_timer(void)
+{
+    /* 前置条件：定时器没创建时没有可停的计时。 */
+    if (s_config_timer == NULL)
+    {
+        return;
+    }
+    esp_timer_stop(s_config_timer);
+}
+
+/* 启动本轮配网看门狗：30 分钟收不到凭据就停广播并提示失败。 */
+static void ble_arm_config_timeout(void)
+{
+    /* 前置条件：定时器没创建时，本轮没有超时看门狗。 */
+    if (s_config_timer == NULL)
+    {
+        return;
+    }
+
+    esp_err_t err = esp_timer_start_once(s_config_timer, BLE_CONFIG_TIMEOUT_MS * 1000ULL); /* 启动结果 */
+
+    /* 看门狗启动失败只告警，广播照常进行。 */
+    if (err != ESP_OK)
+    {
+        joyinside_log_warn(TAG, "Start: config timeout timer arm failed: %s",
+                           esp_err_to_name(err));
+    }
+}
+
+/* 保存配网下发的 WiFi 名称和密码；密码写失败时回滚 SSID。 */
+static bool ble_save_wifi_credentials(const char *ssid, const char *psk)
+{
+    const char *pw = (psk != NULL) ? psk : ""; /* 待保存的密码，空参数按空字符串存 */
+
+    /* 前置条件：SSID 写失败时，本次配置作废。 */
+    if (dev_info_set(KV_SSID, ssid, (int)strlen(ssid) + 1) != ESP_OK)
+    {
+        joyinside_log_err(TAG, "Config: save ssid failed");
+        return false;
+    }
+    /* 前置条件：密码写失败时，回滚已经存下的 SSID。 */
+    if (dev_info_set(KV_PSK, pw, (int)strlen(pw) + 1) != ESP_OK)
+    {
+        joyinside_log_err(TAG, "Config: save psk failed, rolling back ssid");
+        (void)dev_info_del(KV_SSID);
+        return false;
+    }
+    return true;
+}
+
+/* 保存配置请求地址；没下发就用默认地址，写失败只告警。 */
+static void ble_save_config_url(const char *server_url)
+{
+    const char *url = (server_url != NULL) ? server_url : BLE_DEFAULT_CONFIG_URL; /* 待保存的地址 */
+
+    /* 地址写失败不阻断后续激活流程。 */
+    if (dev_info_set(KV_CONFIG_REQUEST_URL, url, (int)strlen(url) + 1) != ESP_OK)
+    {
+        joyinside_log_warn(TAG, "Config: save config url failed (non-fatal, idempotent)");
+    }
+}
+
+/* 保存一次性证书令牌；写失败只告警，激活会延后。 */
+static void ble_save_cert_token(const char *cert_token)
+{
+    /* 前置条件：没下发令牌时不用保存。 */
+    if (cert_token == NULL)
+    {
+        return;
+    }
+    if (dev_info_set(KV_CERT_TOKEN, cert_token, (int)strlen(cert_token) + 1) != ESP_OK)
+    {
+        joyinside_log_warn(TAG, "Config: save cert_token failed (non-fatal, activation deferred)");
+    }
+}
+
+/* 用配网下发的时间戳校准系统时间；格式不对只告警。 */
+static void ble_apply_timestamp(const char *timestamp)
+{
+    struct timeval tv; /* 换算出来的系统时间 */
+
+    /* 前置条件：没下发时间戳时不用校准。 */
+    if (timestamp == NULL)
+    {
+        return;
+    }
+    /* 前置条件：首字符不是数字时，这个时间戳不可信。 */
+    if (timestamp[0] < '0' || timestamp[0] > '9')
+    {
+        joyinside_log_warn(TAG, "Config: invalid timestamp '%s'", timestamp);
+        return;
+    }
+
+    uint64_t ms = strtoull(timestamp, NULL, 10); /* 配网端下发的 Unix 毫秒时间戳 */
+    tv.tv_sec = (time_t)(ms / 1000U);
+    tv.tv_usec = (suseconds_t)((ms % 1000U) * 1000U);
+    /* 设置失败只告警，配网继续走完。 */
+    if (settimeofday(&tv, NULL) != 0)
+    {
+        joyinside_log_warn(TAG, "Config: settimeofday failed");
+    }
+}
+
 /**
  * @brief 在 NimBLE 任务中校验并保存收到的配网数据。
  *
@@ -64,84 +191,30 @@ static void on_ble_config(void *usr_data,
     (void)usr_data;
     (void)raw_param;
 
-    /* SSID 为空时忽略无效配网数据。 */
+    /* 前置条件：SSID 为空时，这条配网数据无效。 */
     if (ssid == NULL)
     {
         joyinside_log_err(TAG, "Config: received null SSID, ignoring");
         return;
     }
 
-    /* SSID 写入失败时终止本次配置。 */
-    if (dev_info_set(KV_SSID, ssid, (int)strlen(ssid) + 1) != ESP_OK)
+    /* 第 1 步：先存 WiFi 凭据，存不下就整条作废。 */
+    if (!ble_save_wifi_credentials(ssid, psk))
     {
-        joyinside_log_err(TAG, "Config: save ssid failed");
         return;
     }
 
-    const char *pw = (psk != NULL) ? psk : ""; /* 待保存的 Wi-Fi 密码，空参数转换为空字符串。 */
+    /* 第 2 步：存配置地址和证书令牌，这两项失败只告警。 */
+    ble_save_config_url(server_url);
+    ble_save_cert_token(cert_token);
 
-    /* 密码写入失败时回滚已保存的 SSID。 */
-    if (dev_info_set(KV_PSK, pw, (int)strlen(pw) + 1) != ESP_OK)
-    {
-        joyinside_log_err(TAG, "Config: save psk failed, rolling back ssid");
-        (void)dev_info_del(KV_SSID);
-        return;
-    }
+    /* 第 3 步：配网端给了时间戳就顺便校准系统时间。 */
+    ble_apply_timestamp(timestamp);
 
-    const char *url = (server_url != NULL) ? server_url : BLE_DEFAULT_CONFIG_URL; /* 待保存的配置请求地址。 */
-
-    /* 配置请求地址写入失败不阻断后续激活流程。 */
-    if (dev_info_set(KV_CONFIG_REQUEST_URL, url, (int)strlen(url) + 1) != ESP_OK)
-    {
-        joyinside_log_warn(TAG, "Config: save config url failed (non-fatal, idempotent)");
-    }
-
-    /* 收到一次性证书令牌时尝试保存。 */
-    if (cert_token != NULL)
-    {
-        /* 令牌写入失败时仅记录告警并延后激活。 */
-        if (dev_info_set(KV_CERT_TOKEN, cert_token, (int)strlen(cert_token) + 1) != ESP_OK)
-        {
-            joyinside_log_warn(TAG, "Config: save cert_token failed (non-fatal, activation deferred)");
-        }
-    }
-
-    /* 收到时间戳时校验并同步系统时间。 */
-    if (timestamp != NULL)
-    {
-        /* 首字符小于 '0' 或大于 '9' 时拒绝无效时间戳。 */
-        if (timestamp[0] < '0' || timestamp[0] > '9')
-        {
-            joyinside_log_warn(TAG, "Config: invalid timestamp '%s'", timestamp);
-        }
-        /* 首字符为数字时解析毫秒时间戳。 */
-        else
-        {
-            uint64_t ms = strtoull(timestamp, NULL, 10); /* 配网端下发的 Unix 毫秒时间戳。 */
-            struct timeval tv =                         /* 转换后的系统时间。 */
-            {
-                .tv_sec = (time_t)(ms / 1000U),
-                .tv_usec = (suseconds_t)((ms % 1000U) * 1000U),
-            };
-
-            /* 系统时间设置失败时记录告警但继续完成配网。 */
-            if (settimeofday(&tv, NULL) != 0)
-            {
-                joyinside_log_warn(TAG, "Config: settimeofday failed");
-            }
-        }
-    }
-
+    /* 第 4 步：播配网提示音，停看门狗，停广播并重新检查资料。 */
     joyinside_log_info(TAG, "Config received for ssid '%s'; re-checking provisioning", ssid);
     (void)drv_us673_play_prompt("config_connecting.mp3");
-
-    /* 超时定时器已创建时停止本轮配网看门狗。 */
-    if (s_config_timer != NULL)
-    {
-        esp_timer_stop(s_config_timer);
-    }
-
-    /* 在 Wi-Fi 连接前停止 BLE 广播，再重新检查资料。 */
+    ble_stop_config_timer();
     app_event_post(APP_EVT_BLE_STOP);
     app_event_post(APP_EVT_INFO_CHECK);
 }
@@ -153,107 +226,80 @@ static void on_ble_config(void *usr_data,
  * @param[in] ctx 服务上下文，当前无需读取。
  * @return 无。
  */
+/* 起附近热点扫描、播配网提示音，然后开 BLE 广播。 */
+static void ble_start_advertising(ble_broadcast_t *adv)
+{
+    /* 扫描供 APP 通过 0x28 查配网候选列表；失败不影响配网流程。 */
+    if (wifi_manager_scan_start() != ESP_OK)
+    {
+        joyinside_log_warn(TAG, "Start: nearby Wi-Fi scan start failed");
+    }
+    /* 广播前先播提示音，告诉用户可以配网了。 */
+    (void)drv_us673_play_prompt("please_connect.mp3");
+
+    nimble_app_set_cb(on_ble_config, NULL, 0);
+    nimble_app_start(adv->dev_name, adv->did[0] ? adv->did : NULL, adv->mac, adv->pid,
+                     adv->model_id);
+}
+
+/* 读设备身份并拼广播名；读不到的字段按零值或空值继续广播。 */
+static void ble_build_broadcast(ble_broadcast_t *adv)
+{
+    bool has_did = (dev_info_get(KV_DEV_DID, adv->did, sizeof(adv->did)) == ESP_OK); /* DID 读到没有 */
+
+    /* DID 缺失或为空时，按未配网设备广播。 */
+    if (!has_did || adv->did[0] == '\0')
+    {
+        joyinside_log_warn(TAG, "Start: no stored DID, advertising as unprovisioned");
+    }
+    /* PID 读不到时保留零值广播。 */
+    if (dev_info_get(KV_DEV_PID, (char *)&adv->pid, sizeof(adv->pid)) != ESP_OK)
+    {
+        joyinside_log_warn(TAG, "Start: no stored PID");
+    }
+    /* 型号 ID 读不到时保留零值广播。 */
+    if (dev_info_get(KV_DEV_MODEL_ID, (char *)&adv->model_id, sizeof(adv->model_id)) != ESP_OK)
+    {
+        joyinside_log_warn(TAG, "Start: no stored model_id");
+    }
+
+    snprintf(adv->dev_name, sizeof(adv->dev_name), "JD.IoT.%02x%02x%02x%02x%02x%02x", adv->mac[0],
+             adv->mac[1], adv->mac[2], adv->mac[3], adv->mac[4], adv->mac[5]);
+}
+
 static void on_ble_start(const app_event_t *evt, void *ctx)
 {
+    ble_broadcast_t adv =
+    {
+        0
+    }; /* 本轮广播要用的身份和广播名 */
+
     (void)evt;
     (void)ctx;
 
-    /* 配网广播已在运行时忽略重复的启动请求，避免恢复出厂后对端重写身份(0x0201)触发的第二次资料检查重播配网提示音。 */
+    /* 前置条件：已经在广播时忽略重复启动请求（恢复出厂后对端重写身份会再触发一次资料检查）。 */
     if (s_provisioning)
     {
         joyinside_log_info(TAG, "Start ignored: provisioning already running");
         return;
     }
-
-    uint8_t mac[6] = /* Wi-Fi STA MAC 地址，用于生成广播名称。 */
-    {
-        0
-    };
-
-    /* Wi-Fi STA MAC 读取失败时终止广播启动。 */
-    if (esp_read_mac(mac, ESP_MAC_WIFI_STA) != ESP_OK)
+    /* 前置条件：读不到 STA MAC 时，拼不出广播名。 */
+    if (esp_read_mac(adv.mac, ESP_MAC_WIFI_STA) != ESP_OK)
     {
         joyinside_log_err(TAG, "Start: read MAC failed");
         return;
     }
 
-    /* MAC 读取成功后标记配网广播正在运行，用于忽略重复的启动请求。 */
+    /* 第 1 步：标记配网开始，读身份并拼广播名。 */
     s_provisioning = true;
+    ble_build_broadcast(&adv);
+    joyinside_log_info(TAG, "Start BLE provisioning as '%s' (pid=%lu model=%u did='%s')",
+                       adv.dev_name, (unsigned long)adv.pid, (unsigned)adv.model_id,
+                       adv.did[0] ? adv.did : "(none)");
 
-    char did_buf[BLE_DID_MAX] = /* 存放 NVS 中的设备 DID。 */
-    {
-        0
-    };
-    const char *did = NULL;          /* 广播使用的 DID，未配网时保持空值以沿用旧协议的 0x02 标志。 */
-    uint32_t pid = 0;                /* 广播携带的设备产品 ID。 */
-    uint16_t model_id = 0;           /* 广播携带的设备型号 ID。 */
-
-    /* DID 读取成功且内容非空时用于广播。 */
-    if (dev_info_get(KV_DEV_DID, did_buf, sizeof(did_buf)) == ESP_OK && did_buf[0] != '\0')
-    {
-        did = did_buf;
-    }
-    /* DID 缺失或为空时按未配网设备广播。 */
-    else
-    {
-        joyinside_log_warn(TAG, "Start: no stored DID, advertising as unprovisioned");
-    }
-
-    /* PID 读取失败时保留零值广播。 */
-    if (dev_info_get(KV_DEV_PID, (char *)&pid, sizeof(pid)) != ESP_OK)
-    {
-        joyinside_log_warn(TAG, "Start: no stored PID");
-    }
-
-    /* 型号 ID 读取失败时保留零值广播。 */
-    if (dev_info_get(KV_DEV_MODEL_ID, (char *)&model_id, sizeof(model_id)) != ESP_OK)
-    {
-        joyinside_log_warn(TAG, "Start: no stored model_id");
-    }
-
-    char dev_name[BLE_DEV_NAME_MAX]; /* 根据 MAC 生成的 BLE 广播设备名。 */
-
-    snprintf(dev_name,
-             sizeof(dev_name),
-             "JD.IoT.%02x%02x%02x%02x%02x%02x",
-             mac[0],
-             mac[1],
-             mac[2],
-             mac[3],
-             mac[4],
-             mac[5]);
-
-    joyinside_log_info(TAG,
-                       "Start BLE provisioning as '%s' (pid=%lu model=%u did='%s')",
-                       dev_name,
-                       (unsigned long)pid,
-                       (unsigned)model_id,
-                       did ? did : "(none)");
-
-    /* 广播前启动附近热点周期扫描，供 APP 通过 0x28 查询配网候选列表。
-       扫描失败不影响配网流程，仅记录日志。 */
-    if (wifi_manager_scan_start() != ESP_OK)
-    {
-        joyinside_log_warn(TAG, "Start: nearby Wi-Fi scan start failed");
-    }
-
-    /* 广播前播放提示音，告知用户设备可配网。 */
-    (void)drv_us673_play_prompt("please_connect.mp3");
-
-    nimble_app_set_cb(on_ble_config, NULL, 0);
-    nimble_app_start(dev_name, did, mac, pid, model_id);
-
-    /* 超时定时器已创建时启动本轮配网看门狗。 */
-    if (s_config_timer != NULL)
-    {
-        esp_err_t tret = esp_timer_start_once(s_config_timer, BLE_CONFIG_TIMEOUT_MS * 1000ULL); /* 定时器启动结果。 */
-
-        /* 看门狗启动失败时记录告警。 */
-        if (tret != ESP_OK)
-        {
-            joyinside_log_warn(TAG, "Start: config timeout timer arm failed: %s", esp_err_to_name(tret));
-        }
-    }
+    /* 第 2 步：开广播，再启动配网看门狗。 */
+    ble_start_advertising(&adv);
+    ble_arm_config_timeout();
 }
 
 /**
@@ -308,9 +354,10 @@ static void on_config_timeout(void *arg)
  * @param[in] ctx 传递给配网事件回调的服务上下文。
  * @return 成功返回 ESP_OK，否则返回事件订阅或定时器创建错误。
  */
-static esp_err_t svc_ble_init(void *ctx)
+/* 订阅配网启停事件。 */
+static esp_err_t svc_ble_subscribe_events(void *ctx)
 {
-    esp_err_t ret = app_event_subscribe(APP_EVT_BLE_START, on_ble_start, ctx); /* 当前初始化步骤结果。 */
+    esp_err_t ret = app_event_subscribe(APP_EVT_BLE_START, on_ble_start, ctx); /* 订阅结果 */
 
     /* BLE 启动事件订阅失败时终止初始化。 */
     if (ret != ESP_OK)
@@ -320,38 +367,58 @@ static esp_err_t svc_ble_init(void *ctx)
     }
 
     ret = app_event_subscribe(APP_EVT_BLE_STOP, on_ble_stop, ctx);
-
     /* BLE 停止事件订阅失败时终止初始化。 */
     if (ret != ESP_OK)
     {
         joyinside_log_err(TAG, "Init failed: subscribe BLE_STOP error %s", esp_err_to_name(ret));
-        return ret;
     }
+    return ret;
+}
 
-    const esp_timer_create_args_t timer_args = /* 常驻并按配网轮次启停的超时定时器参数。 */
+/* 创建配网看门狗定时器：常驻一个，按配网轮次启停。 */
+static esp_err_t svc_ble_create_config_timer(void)
+{
+    const esp_timer_create_args_t timer_args =
     {
         .callback = on_config_timeout,
         .arg = NULL,
         .dispatch_method = ESP_TIMER_TASK,
         .name = "ble_conf_to",
     };
+    esp_err_t ret = esp_timer_create(&timer_args, &s_config_timer); /* 定时器创建结果 */
 
-    ret = esp_timer_create(&timer_args, &s_config_timer);
-
-    /* 超时定时器创建失败时终止初始化。 */
+    /* 定时器创建失败时终止初始化。 */
     if (ret != ESP_OK)
     {
-        joyinside_log_err(TAG, "Init failed: create config timeout timer: %s", esp_err_to_name(ret));
+        joyinside_log_err(TAG, "Init failed: create config timeout timer: %s",
+                          esp_err_to_name(ret));
+    }
+    return ret;
+}
+
+static esp_err_t svc_ble_init(void *ctx)
+{
+    esp_err_t ret = svc_ble_subscribe_events(ctx); /* 订阅结果 */
+
+    /* 前置条件：事件订阅失败时，不再建定时器。 */
+    if (ret != ESP_OK)
+    {
         return ret;
     }
 
-    joyinside_log_info(TAG,
-                       "Init 'svc_ble': provisioning ready (timeout %u min)",
+    ret = svc_ble_create_config_timer();
+    /* 前置条件：定时器创建失败时终止初始化。 */
+    if (ret != ESP_OK)
+    {
+        return ret;
+    }
+
+    joyinside_log_info(TAG, "Init 'svc_ble': provisioning ready (timeout %u min)",
                        (unsigned)(BLE_CONFIG_TIMEOUT_MS / 60000U));
     return ESP_OK;
 }
 
-static const app_service_t s_service = /* BLE 配网服务生命周期描述符。 */
+static const app_service_t s_service = /* BLE 配网服务的回调与上下文。 */
 {
     .name = "svc_ble",
     .init = svc_ble_init,
@@ -364,7 +431,7 @@ static const app_service_t s_service = /* BLE 配网服务生命周期描述符�
 /**
  * @brief 获取 BLE 配网服务注册信息。
  *
- * @return BLE 配网服务生命周期描述符。
+ * @return BLE 配网服务描述符。
  */
 const app_service_t *svc_ble_service(void)
 {
