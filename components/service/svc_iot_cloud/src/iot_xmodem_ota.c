@@ -28,12 +28,43 @@
 #include "iot_spec.h"        /* iot_spec_arm_notify_all 声明 */
 #include "joyinside_ota.h"         /* OTA_STATE_* 状态码 */
 
+/* ======================= iot_xmodem_ota 框架卡 ======================
+ * 职责：经 AT UART 的 XMODEM 把外部主机 MCU 固件送出去——小固件先落 /mcu 再发，
+ *       大固件边下载边透传。
+ *
+ *   来源（入口 4）          关键链路（本文件）                         去向（出口 4）
+ * ① iot_msg 启动本地 ─► start_at_protocol ─► 打包 WRITE_OTA_START ─► 主机
+ * ② iot_msg 启动流式 ─► stream_start ─► 建会话 ─► 下载任务 ─► 环形缓冲
+ * ③ 主机请求镜像 ─► on_read_ota_start ─┬─[有流式会话]─► prepare_stream ─► 块源 stream_get_block
+ *                                      └─[无流式会话]─► 本地文件 prepare
+ * ④ 应答/完成回调 ─► write_ota_start_rsp / on_xmodem_done ─────────► 云端（OTA 状态事件）
+ *
+ * [有流式会话] s_stream 非空且未中止
+ * 时序：受理 ─► WRITE_OTA_START ─[主机接受]─► 主机请求 READ ─► XMODEM 送镜像 ─► 上报结果
+ * 文件职责：本文件管 MCU 侧会话与分片 | 拉文件在 iot_resource.c | AT 收发在 drv_at_uart
+ * =================================================================== */
+
+#define READ_OTA_START_SUCCESS      0x01
+#define READ_OTA_START_FAIL         0x00
+
+#define WRITE_OTA_START_RSP_TIMEOUT_MS  400
+
+/* 按 AT 命令集线协议的大端序打包。 */
+#define PUT_U32_BE(buf, off, val)                          \
+    do {                                                   \
+        (buf)[(off)++] = (uint8_t)(((val) >> 24) & 0xFF);  \
+        (buf)[(off)++] = (uint8_t)(((val) >> 16) & 0xFF);  \
+        (buf)[(off)++] = (uint8_t)(((val) >> 8) & 0xFF);   \
+        (buf)[(off)++] = (uint8_t)((val) & 0xFF);          \
+    } while (0)
+
 /* 日志标签，用于标识本模块输出。 */
 static const char *TAG = "iot_xmodem_ota";
 
-/* 覆盖完整 MCU OTA 生命周期，防止重复 OTA 或删除文件。
-   本地或流式 OTA 调度任务置位；握手回调、RX 任务中的传输结束回调或流式下载任务
-   异常退出时清除。任务清理前须确认仍持有 s_stream，避免误清后续会话。 */
+/* 覆盖整个 MCU OTA 过程，防止重复 OTA 或删除文件。
+ * 本地或流式 OTA 调度任务置位；握手回调、RX 任务中的传输结束回调或流式下载任务
+ * 异常退出时清除。任务清理前须确认仍持有 s_stream，避免误清后续会话。
+ */
 static volatile bool s_running;
 
 /* 查询是否存在活跃流式会话。 */
@@ -59,33 +90,20 @@ bool iot_xmodem_ota_is_running(void)
     return s_running || stream_is_active();
 }
 
-#define READ_OTA_START_SUCCESS      0x01
-#define READ_OTA_START_FAIL         0x00
-
-#define WRITE_OTA_START_RSP_TIMEOUT_MS  400
-
-/* 按 AT 命令集线协议的大端序打包。 */
-#define PUT_U32_BE(buf, off, val)                          \
-    do {                                                   \
-        (buf)[(off)++] = (uint8_t)(((val) >> 24) & 0xFF);  \
-        (buf)[(off)++] = (uint8_t)(((val) >> 16) & 0xFF);  \
-        (buf)[(off)++] = (uint8_t)(((val) >> 8) & 0xFF);   \
-        (buf)[(off)++] = (uint8_t)((val) & 0xFF);          \
-    } while (0)
-
 /* ── 升级透传（流式） ──────────────────────────────────────────────────────
  * 大于 1M 的固件无法暂存于 /mcu 分区，因此下载和 XMODEM 推送并行：下载任务
  * 将 HTTP 数据块写入 PSRAM 环形缓冲，UART1 RX 任务中的 XMODEM 发送器在外部主机
  * ACK 后从环形缓冲取块。采用 XMODEM-1K（1024 字节块）以提高大镜像发送速度。
  *
- * 生命周期：mcu_stream 调度任务在 stream_start 中创建上下文并发布至 s_stream；下载任务
+ * 过程：mcu_stream 调度任务在 stream_start 中创建上下文并发布至 s_stream；下载任务
  * 持有并在退出时释放。握手拒绝、传输结束、下载失败或主机未请求时均通过设置
  * ctx->abort 触发清理，下载任务会在轮询或接收时限内发现并释放。s_stream_lock
  * 串行化会话发布、撤销及 RX 任务握手期间的上下文访问。
  */
 
-/* 环形缓冲较大：下载远快于 115200 推送，缓冲即“下载超前量”，也是 TCP 空闲期的间隔；
-   512KB ≈ 45s 推送余量, 给下载失败重连/续传留窗口。 */
+/* 环形缓冲较大：下载远快于 115200 推送，缓冲即下载超前量，也是 TCP 空闲期的间隔。
+ * 512KB 约 45 秒推送余量，给下载失败重连或续传留窗口。
+ */
 #define STREAM_RING_SIZE         (512 * 1024)  /* 下载与 UART 间的 PSRAM 环形缓冲 */
 #define STREAM_RING_SIZE_FALLBACK (64 * 1024)  /* 内存不足时降级 */
 #define STREAM_BLOCK_SIZE        1024          /* 大于 1M 固件使用 XMODEM-1K 块 */
@@ -866,7 +884,7 @@ int iot_xmodem_ota_start_at_protocol(void *user_data)
 /* ── 升级透传：启动流式会话 ─────────────────────────────────────────────── */
 
 /**
- * @brief 释放尚未由下载任务接管的流式上下文资源。
+ * @brief 释放还没有交给下载任务的流式上下文资源。
  * @param[in] c 待释放的流式会话上下文。
  * @return 无返回值。
  */
@@ -1093,7 +1111,7 @@ static int stream_notify_host(mcu_stream_ctx_t *c, xiot_ota_param_t *param)
  */
 int iot_xmodem_ota_stream_start(void *user_data)
 {
-    /* param 是本轮 MCU OTA 参数，接管后由下载任务释放。 */
+    /* param 是本轮 MCU OTA 参数，交给下载任务后由它释放。 */
     xiot_ota_param_t *param = (xiot_ota_param_t *)user_data;
     /* c 是本次新建的流式会话。 */
     mcu_stream_ctx_t *c = NULL;
