@@ -214,6 +214,52 @@ static bool alarm_cron_is_valid(const char *expression)
     return cron_job_load_expression(&probe, expression) == 0;
 }
 
+/* cron 和提醒文本必须在固定缓冲区内以 NUL 结尾。 */
+static bool alarm_slot_strings_terminated(const iot_alarm_slot_t *slot)
+{
+    return alarm_string_is_terminated(slot->cron, sizeof(slot->cron)) &&
+           alarm_string_is_terminated(slot->text, sizeof(slot->text));
+}
+
+/* 写入 Flash 的布尔字段只能为 0/1，两个模式字段只能取枚举里的值。 */
+static bool alarm_slot_modes_valid(const iot_alarm_slot_t *slot)
+{
+    if (slot->enable > 1U || slot->used > 1U)
+    {
+        return false;
+    }
+    if (slot->play_mode != IOT_ALARM_PLAY_SYSTEM && slot->play_mode != IOT_ALARM_PLAY_VOICE)
+    {
+        return false;
+    }
+    if (slot->time_mode != IOT_ALARM_TIME_FIXED && slot->time_mode != IOT_ALARM_TIME_INTERVAL)
+    {
+        return false;
+    }
+    return true;
+}
+
+/* 语音提醒必须有非空文本；非空 cron 必须可解析；启用槽位不得用空 cron。 */
+static bool alarm_slot_content_valid(const iot_alarm_slot_t *slot)
+{
+    /* 语音提醒没有文本时触发后无法播报。 */
+    if (slot->play_mode == IOT_ALARM_PLAY_VOICE && slot->text[0] == '\0')
+    {
+        return false;
+    }
+    /* 非空 cron 必须能解析。 */
+    if (slot->cron[0] != '\0' && !alarm_cron_is_valid(slot->cron))
+    {
+        return false;
+    }
+    /* 启用槽位不允许空 cron。 */
+    if (slot->enable != 0U && slot->cron[0] == '\0')
+    {
+        return false;
+    }
+    return true;
+}
+
 /**
  * @brief 校验一个 Flash 中保存的槽位的范围和字符串边界。
  * @param[in] slot 待校验槽位。
@@ -221,45 +267,20 @@ static bool alarm_cron_is_valid(const char *expression)
  */
 static bool alarm_slot_is_valid(const iot_alarm_slot_t *slot)
 {
-    /* 槽位为空时无法校验。 */
+    /* 前置条件：槽位为空时无法校验。 */
     if (!slot)
     {
         return false;
     }
-    /* cron 或提醒文本缺少 NUL 时拒绝越界数据。 */
-    if (!alarm_string_is_terminated(slot->cron, sizeof(slot->cron)) ||
-        !alarm_string_is_terminated(slot->text, sizeof(slot->text)))
+    if (!alarm_slot_strings_terminated(slot))
     {
         return false;
     }
-    /* 写入 Flash 的布尔字段只能为 0 或 1。 */
-    if (slot->enable > 1U || slot->used > 1U)
+    if (!alarm_slot_modes_valid(slot))
     {
         return false;
     }
-    /* 播放模式只能为系统铃声或语音提醒。 */
-    if (slot->play_mode != IOT_ALARM_PLAY_SYSTEM && slot->play_mode != IOT_ALARM_PLAY_VOICE)
-    {
-        return false;
-    }
-    /* 时间模式只能为固定或间隔。 */
-    if (slot->time_mode != IOT_ALARM_TIME_FIXED && slot->time_mode != IOT_ALARM_TIME_INTERVAL)
-    {
-        return false;
-    }
-    /* 语音提醒必须包含非空文本，避免触发后无法执行播报。 */
-    if (slot->play_mode == IOT_ALARM_PLAY_VOICE && slot->text[0] == '\0')
-    {
-        return false;
-    }
-    /* 非空cron必须可解析，启用槽位不得使用空cron。 */
-    if ((slot->cron[0] != '\0' && !alarm_cron_is_valid(slot->cron)) ||
-        (slot->enable != 0U && slot->cron[0] == '\0'))
-    {
-        return false;
-    }
-
-    return true;
+    return alarm_slot_content_valid(slot);
 }
 
 /**
