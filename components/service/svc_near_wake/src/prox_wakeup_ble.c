@@ -31,6 +31,9 @@ static const char *TAG = "pw_ble";
 #define MIN_MSG_LEN (5)
 #define NEG_MSG_DATA_LEN (6)
 
+/* 本机协商广播报文长度：1B 长度字段 + 载荷。 */
+#define NEG_MSG_LEN (11)
+
 #define ADV_LEN_IDX (0)
 #define ADV_TYPE_IDX (1)
 #define ADV_UUID_LSB_IDX (2)
@@ -502,7 +505,6 @@ static uint8_t get_nge_data(uint8_t *data)
     return (uint8_t)(p - data);
 }
 
-#define NEG_MSG_LEN (11)
 /* 功能：组装并发送 BLE 协商广播；参数 duration：广播时长；返回：发送结果。 */
 static int send_nge_msg(int32_t duration)
 {
