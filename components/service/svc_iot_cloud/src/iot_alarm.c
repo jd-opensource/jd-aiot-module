@@ -44,6 +44,9 @@
 #define IOT_ALARM_FIELD_TIME_MODE   (1U << 4)
 #define IOT_ALARM_FIELD_USED        (1U << 5)
 
+/* 2020-01-01 0 点；墙钟晚于它才算已经同步过。 */
+#define IOT_ALARM_WALL_CLOCK_READY_SEC 1577836800
+
 /**
  * @brief 闹钟播放模式。
  */
@@ -106,6 +109,20 @@ static TaskHandle_t      s_alarm_worker;                       /* 专用播放�
 static bool              s_alarm_started;                      /* 模块是否完成初始化。 */
 static bool              s_alarm_time_ready;                   /* 系统时间同步后才允许创建cron任务。 */
 static int               s_last_triggered_slot = -1;           /* 最近触发且可由产品按键禁用的闹钟槽位。 */
+
+/* 闹钟播放工作任务。 */
+static void alarm_worker_task(void *arg);
+
+/* 闹钟播放工作任务的创建参数。 */
+static const app_task_spec_t s_alarm_worker_spec =
+{
+    .name        = "iot_alarm",
+    .fn          = alarm_worker_task,
+    .stack_bytes = APP_TASK_STACK_TIMER_SCHED,
+    .priority    = APP_TASK_PRIO_TIMER_SCHED,
+    .core_id     = APP_TASK_CORE_ANY,
+    .caps        = MALLOC_CAP_SPIRAM, /* 使用 PSRAM 栈 */
+};
 
 /**
  * @brief 将外层 PIID 映射到固定槽位。
@@ -410,6 +427,15 @@ static void alarm_schedule_destroy_locked(uint32_t slot)
     cron_job *job = s_cron_jobs[slot]; /* 待销毁的旧 cron 任务。 */
     s_cron_jobs[slot] = NULL;
     (void)cron_job_destroy(job);
+}
+
+/* 销毁全部槽位的 cron 任务。 */
+static void alarm_schedule_destroy_all(void)
+{
+    for (uint32_t slot = 0; slot < IOT_ALARM_SLOT_COUNT; slot++)
+    {
+        alarm_schedule_destroy_locked(slot);
+    }
 }
 
 /**
@@ -969,20 +995,9 @@ static esp_err_t alarm_combination_parse(const xiot_prop_val_t *value, iot_alarm
     return ESP_OK;
 }
 
-/**
- * @brief 初始化闹钟状态、cron 调度和专用工作任务。
- * @return 成功返回 ESP_OK；重复初始化、存储或资源错误返回对应错误。
- */
-esp_err_t iot_alarm_init(void)
+/* 建互斥锁、事件队列，并从 Flash 恢复闹钟表。 */
+static esp_err_t alarm_runtime_create(void)
 {
-    /* 模块已启动时拒绝重复初始化。 */
-    if (s_alarm_started)
-    {
-        return ESP_ERR_INVALID_STATE;
-    }
-
-    s_last_triggered_slot = -1;
-
     s_alarm_lock = xSemaphoreCreateMutex();
     /* 互斥锁创建失败时无法保护唯一状态表。 */
     if (!s_alarm_lock)
@@ -1000,17 +1015,21 @@ esp_err_t iot_alarm_init(void)
     }
 
     esp_err_t err = alarm_blob_load(); /* 从 Flash 读取闹钟表的结果。 */
-    /* 默认表也无法写入 Flash 时终止初始化。 */
+    /* 默认表也无法写入 Flash 时撤回队列和锁。 */
     if (err != ESP_OK)
     {
         vQueueDelete(s_alarm_queue);
         vSemaphoreDelete(s_alarm_lock);
         s_alarm_queue = NULL;
         s_alarm_lock = NULL;
-        return err;
     }
+    return err;
+}
 
-    /* slot初始化稳定编号；cron任务必须等待NTP墙钟有效后再创建。 */
+/* 初始化槽位编号并启动播放工作任务；失败时撤回已建的任务和同步资源。 */
+static esp_err_t alarm_worker_start(void)
+{
+    /* 第 1 步：初始化稳定槽位编号；cron 任务要等墙钟有效后再建。 */
     for (uint32_t slot = 0; slot < IOT_ALARM_SLOT_COUNT; slot++)
     {
         s_slot_ids[slot] = (uint8_t)slot;
@@ -1018,71 +1037,103 @@ esp_err_t iot_alarm_init(void)
     }
     s_alarm_time_ready = false;
 
-    const app_task_spec_t worker_spec =
-    {
-        .name = "iot_alarm",
-        .fn = alarm_worker_task,
-        .stack_bytes = APP_TASK_STACK_TIMER_SCHED,
-        .priority = APP_TASK_PRIO_TIMER_SCHED,
-        .core_id = APP_TASK_CORE_ANY,
-        .caps = MALLOC_CAP_SPIRAM,
-    }; /* 闹钟播放工作任务创建规格。 */
-    err = app_task_create(&worker_spec, NULL, &s_alarm_worker);
+    /* 第 2 步：启动播放工作任务。 */
+    esp_err_t err = app_task_create(&s_alarm_worker_spec, NULL, &s_alarm_worker);
     /* 工作任务创建失败时销毁本模块任务和同步资源。 */
     if (err != ESP_OK)
     {
-        /* slot 遍历并销毁所有闹钟 cron 任务。 */
-        for (uint32_t slot = 0; slot < IOT_ALARM_SLOT_COUNT; slot++)
-        {
-            alarm_schedule_destroy_locked(slot);
-        }
+        alarm_schedule_destroy_all();
         vQueueDelete(s_alarm_queue);
         vSemaphoreDelete(s_alarm_lock);
         s_alarm_queue = NULL;
         s_alarm_lock = NULL;
-        return err;
     }
+    return err;
+}
 
-    s_alarm_started = true;
-    err = app_event_subscribe(APP_EVT_NTP_SYNCED, alarm_on_ntp_synced, NULL);
-    /* NTP事件订阅失败时停止工作任务并释放本模块资源。 */
+/* 订阅 NTP 同步和近场唤醒事件；近场唤醒订阅失败时把 NTP 订阅撤掉。 */
+static esp_err_t alarm_events_subscribe(void)
+{
+    esp_err_t err = app_event_subscribe(APP_EVT_NTP_SYNCED, alarm_on_ntp_synced, NULL);
+    /* NTP 订阅失败时没有需要撤销的订阅。 */
     if (err != ESP_OK)
     {
-        s_alarm_started = false;
-        vTaskDelete(s_alarm_worker);
-        vQueueDelete(s_alarm_queue);
-        vSemaphoreDelete(s_alarm_lock);
-        s_alarm_worker = NULL;
-        s_alarm_queue = NULL;
-        s_alarm_lock = NULL;
         return err;
     }
 
     err = app_event_subscribe(APP_EVT_NEAR_WAKE_WIN, alarm_on_near_wake, NULL);
-    /* 近场唤醒订阅失败时撤销NTP订阅并释放本模块资源。 */
+    /* 近场唤醒订阅失败时撤销 NTP 订阅。 */
     if (err != ESP_OK)
     {
         (void)app_event_unsubscribe(APP_EVT_NTP_SYNCED, alarm_on_ntp_synced, NULL);
-        s_alarm_started = false;
-        vTaskDelete(s_alarm_worker);
-        vQueueDelete(s_alarm_queue);
-        vSemaphoreDelete(s_alarm_lock);
-        s_alarm_worker = NULL;
-        s_alarm_queue = NULL;
-        s_alarm_lock = NULL;
-        return err;
     }
+    return err;
+}
 
-    time_t now = time(NULL); /* 判断初始化时墙钟是否已经由此前流程同步。 */
-    /* 墙钟已晚于2020年时立即恢复调度，避免错过早于订阅到达的同步事件。 */
-    if (now >= 1577836800)
+/* 启动中途失败时撤回资源：停任务、删队列和锁，并清掉已启动标记。 */
+static void alarm_start_rollback(void)
+{
+    s_alarm_started = false;
+    vTaskDelete(s_alarm_worker);
+    vQueueDelete(s_alarm_queue);
+    vSemaphoreDelete(s_alarm_lock);
+    s_alarm_worker = NULL;
+    s_alarm_queue = NULL;
+    s_alarm_lock = NULL;
+}
+
+/* 初始化时墙钟已经可用就立刻恢复调度，避免错过订阅前到达的同步事件。 */
+static void alarm_catch_up_schedule(void)
+{
+    time_t now = time(NULL); /* 初始化时的墙上时间。 */
+
+    if (now >= IOT_ALARM_WALL_CLOCK_READY_SEC)
     {
         alarm_on_ntp_synced(NULL, NULL);
     }
-    joyinside_log_info(TAG,
-                       "Alarm service ready (%u slots), wall_clock_ready=%d",
-                       (unsigned)IOT_ALARM_SLOT_COUNT,
-                       (int)s_alarm_time_ready);
+}
+
+/**
+ * @brief 初始化闹钟状态、cron 调度和专用工作任务。
+ * @return 成功返回 ESP_OK；重复初始化、存储或资源错误返回对应错误。
+ */
+esp_err_t iot_alarm_init(void)
+{
+    /* 前置条件：模块已启动时拒绝重复初始化。 */
+    if (s_alarm_started)
+    {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    s_last_triggered_slot = -1;
+
+    /* 第 1 步：建锁、事件队列并从 Flash 恢复闹钟表。 */
+    esp_err_t err = alarm_runtime_create(); /* 本次初始化的结果。 */
+    if (err != ESP_OK)
+    {
+        return err;
+    }
+
+    /* 第 2 步：初始化槽位编号并启动播放工作任务。 */
+    err = alarm_worker_start();
+    if (err != ESP_OK)
+    {
+        return err;
+    }
+
+    /* 第 3 步：订阅事件；失败时撤回任务、队列和锁。 */
+    s_alarm_started = true;
+    err = alarm_events_subscribe();
+    if (err != ESP_OK)
+    {
+        alarm_start_rollback();
+        return err;
+    }
+
+    /* 第 4 步：墙钟已同步时立即恢复调度，然后打印就绪日志。 */
+    alarm_catch_up_schedule();
+    joyinside_log_info(TAG, "Alarm service ready (%u slots), wall_clock_ready=%d",
+                       (unsigned)IOT_ALARM_SLOT_COUNT, (int)s_alarm_time_ready);
     return ESP_OK;
 }
 
