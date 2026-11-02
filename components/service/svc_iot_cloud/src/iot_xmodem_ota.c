@@ -251,6 +251,96 @@ static void stream_ring_reset(mcu_stream_ctx_t *c)
     xSemaphoreGive(c->lock);
 }
 
+/* 缓存刚发出的整块，供主机 NACK 或 ACK 超时时重发。 */
+static void stream_cache_last_block(mcu_stream_ctx_t *c, uint32_t offset, const uint8_t *buffer,
+                                    size_t len)
+{
+    c->last_block_offset = offset;
+    c->last_block_valid = true;
+    memcpy(c->last_block, buffer, len);
+}
+
+/* 锁内把一块数据取进 buffer；数据没到返回 false，need_out 是实际有效字节数。 */
+static bool stream_take_locked(mcu_stream_ctx_t *c, uint8_t *buffer, size_t len, size_t *need_out)
+{
+    /* remaining 是尚未交付的镜像字节数，need 是本次实际消费的有效字节数。 */
+    size_t remaining = c->params.fireware_size - c->delivered;
+    size_t need = (len < remaining) ? len : remaining;
+    /* final_block 表示这次请求覆盖镜像末块；have 表示数据够，且末块已确认下载结束。 */
+    bool final_block = remaining <= len;
+    bool have = (c->count >= need) && (!final_block || c->download_done);
+    /* i 是当前取出的字节在输出块中的下标。 */
+    size_t i = 0;
+
+    /* 前置条件：数据还不够，让发送器稍后重试。 */
+    if (!have)
+    {
+        return false;
+    }
+    for (i = 0; i < need; i++)
+    {
+        buffer[i] = c->ring[c->tail];
+        c->tail = (c->tail + 1) % c->ring_size;
+    }
+    c->count -= need;
+    c->delivered += need;
+    *need_out = need;
+    return true;
+}
+
+/* 主机重试同一块时复用上一块副本；不是重试返回 false。调用方已持锁。 */
+static bool stream_reuse_last_block(mcu_stream_ctx_t *c, uint32_t offset, uint8_t *buffer,
+                                    size_t len)
+{
+    /* 前置条件：没有副本，或请求的偏移不是上一块。 */
+    if (!c->last_block_valid || offset != c->last_block_offset)
+    {
+        return false;
+    }
+    memcpy(buffer, c->last_block, len);
+    return true;
+}
+
+/* 从环形缓冲取一块交给发送器：出错、缺数据、就绪三种结果。 */
+static int stream_serve_block(mcu_stream_ctx_t *c, uint32_t offset, uint8_t *buffer, size_t len)
+{
+    /* need 是本次实际取出的有效字节数。 */
+    size_t need = 0;
+
+    xSemaphoreTake(c->lock, portMAX_DELAY);
+
+    /* 前置条件：会话已中止，或下载已结束且失败。 */
+    if (c->abort || (c->download_done && !c->download_ok))
+    {
+        xSemaphoreGive(c->lock);
+        joyinside_log_err(TAG, "stream: source failed");
+        return XMODEM_BLOCK_ERROR;
+    }
+    /* 第 1 步：主机重试同一块时直接复用副本。 */
+    if (stream_reuse_last_block(c, offset, buffer, len))
+    {
+        xSemaphoreGive(c->lock);
+        return XMODEM_BLOCK_READY;
+    }
+    /* 第 2 步：数据够就取出去，不够就让发送器稍后重试。 */
+    if (!stream_take_locked(c, buffer, len, &need))
+    {
+        xSemaphoreGive(c->lock);
+        return XMODEM_BLOCK_PENDING;
+    }
+    xSemaphoreGive(c->lock);
+    xSemaphoreGive(c->space_sem);
+
+    /* 末块有效数据不足请求长度时，按 XMODEM 要求补 CTRL-Z。 */
+    if (need < len)
+    {
+        memset(buffer + need, CTRL_Z, len - need);
+    }
+    /* 缓存本块，供 NACK 或超时重试。 */
+    stream_cache_last_block(c, offset, buffer, len);
+    return XMODEM_BLOCK_READY;
+}
+
 /**
  * @brief 向 XMODEM 发送器提供指定偏移的数据块。
  * @param[in] offset 请求块在镜像中的偏移。
@@ -261,14 +351,15 @@ static void stream_ring_reset(mcu_stream_ctx_t *c)
  */
 static int stream_get_block(uint32_t offset, uint8_t *buffer, size_t len, void *ctx)
 {
-    /* 校验会话和请求块大小。 */
-    mcu_stream_ctx_t *c = (mcu_stream_ctx_t *)ctx; /* 块源所属流式会话。 */
-    /* 上下文为空或会话已中止时，拒绝继续处理数据。 */
+    /* c 是块源所属的流式会话。 */
+    mcu_stream_ctx_t *c = (mcu_stream_ctx_t *)ctx;
+
+    /* 前置条件：上下文为空，或会话已中止。 */
     if (!c || c->abort)
     {
         return XMODEM_BLOCK_ERROR;
     }
-    /* 请求长度超过流式块上限时，拒绝提供数据。 */
+    /* 前置条件：请求长度超过流式块上限。 */
     if (len > STREAM_BLOCK_SIZE)
     {
         joyinside_log_err(TAG, "stream: get_block len %u > %u", (unsigned)len,
@@ -276,58 +367,97 @@ static int stream_get_block(uint32_t offset, uint8_t *buffer, size_t len, void *
         return XMODEM_BLOCK_ERROR;
     }
 
-    xSemaphoreTake(c->lock, portMAX_DELAY);
-    /* 会话已中止，或下载已结束且结果失败时，块源返回错误。 */
-    if (c->abort || (c->download_done && !c->download_ok))
-    {
-        xSemaphoreGive(c->lock);
-        joyinside_log_err(TAG, "stream: source failed");
-        return XMODEM_BLOCK_ERROR;
-    }
-    /* 主机重试时复用上一块数据。 */
-    /* 上一块副本有效且请求偏移相同时，判定为重试并复用副本。 */
-    if (c->last_block_valid && offset == c->last_block_offset)
-    {
-        memcpy(buffer, c->last_block, len);
-        xSemaphoreGive(c->lock);
-        return XMODEM_BLOCK_READY;
-    }
-
-    size_t remaining = c->params.fireware_size - c->delivered; /* 尚未交付的镜像字节数。 */
-    size_t need = (len < remaining) ? len : remaining; /* 本次实际消费的有效字节数。 */
-    bool final_block = remaining <= len; /* 当前请求是否覆盖镜像末块。 */
-    bool have = (c->count >= need) && (!final_block || c->download_done); /* 数据量足够，且末块已确认下载结束。 */
-    /* 数据不足，或末块下载尚未完成时，通知发送器稍后重试。 */
-    if (!have)
-    {
-        xSemaphoreGive(c->lock);
-        return XMODEM_BLOCK_PENDING;
-    }
-    /* i 为当前读取字节在输出块中的索引。 */
-    for (size_t i = 0; i < need; i++)
-    {
-        buffer[i] = c->ring[c->tail];
-        c->tail = (c->tail + 1) % c->ring_size;
-    }
-    c->count -= need;
-    c->delivered += need;
-    xSemaphoreGive(c->lock);
-    xSemaphoreGive(c->space_sem);
-
-    /* 末块有效数据不足请求长度时，用 CTRL-Z 填充余量。 */
-    if (need < len)
-    {
-        /* 末块按 XMODEM 要求填充 CTRL-Z。 */
-        memset(buffer + need, CTRL_Z, len - need);
-    }
-    /* 缓存本块供 NACK 或超时重试。 */
-    c->last_block_offset = offset;
-    c->last_block_valid = true;
-    memcpy(c->last_block, buffer, len);
-    return XMODEM_BLOCK_READY;
+    /* 取出这一块交给发送器。 */
+    return stream_serve_block(c, offset, buffer, len);
 }
 
 /* ── 下载任务（持有并释放上下文） ────────────────────────────────────────── */
+
+/* 核对响应长度：等于完整镜像或剩余镜像才算正常，否则返回 -1。 */
+static int stream_recv_check_length(mcu_stream_ctx_t *c, int content_length)
+{
+    /* 第 1 种：响应就是整个镜像。 */
+    if ((uint32_t)content_length == c->params.fireware_size)
+    {
+        /* 请求了续传却收到整个镜像，说明服务端忽略了 Range。 */
+        if (c->dl_range_start > 0)
+        {
+            joyinside_log_warn(TAG, "stream: server ignores Range, full re-download, skip %u",
+                               (unsigned)c->delivered);
+            c->range_unsupported = true;
+            c->skip = (uint32_t)c->delivered;
+        }
+        return 0;
+    }
+    /* 第 2 种：响应正好是剩下那一段。 */
+    if ((uint32_t)content_length == c->params.fireware_size - c->dl_range_start)
+    {
+        return 0;
+    }
+    joyinside_log_err(TAG, "stream: size mismatch: expect %u, got %d",
+                      (unsigned)(c->params.fireware_size - c->dl_range_start), content_length);
+    return -1;
+}
+
+/* 全量重下时砍掉已推送过的前缀；整段都在前缀里返回 1，调用方直接结束。 */
+static int stream_recv_drop_pushed(mcu_stream_ctx_t *c, unsigned char **buf, int *len, int *offset)
+{
+    /* drop 是这一段要丢掉的前缀长度。 */
+    int drop = 0;
+
+    /* 前置条件：这次不是全量重下，不用丢前缀。 */
+    if (c->skip == 0)
+    {
+        return 0;
+    }
+    /* 整段都落在已推送前缀里，什么都不剩。 */
+    if (*offset + *len <= (int)c->skip)
+    {
+        return 1;
+    }
+    /* 跨过跳过边界时只保留边界后的部分。 */
+    if (*offset < (int)c->skip)
+    {
+        drop = (int)c->skip - *offset;
+        *buf += drop;
+        *len -= drop;
+        *offset += drop;
+    }
+    return 0;
+}
+
+/* 先累计 CRC 和 MD5，再把数据写进环形缓冲。 */
+static int stream_recv_push(mcu_stream_ctx_t *c, const unsigned char *buf, int len)
+{
+    c->crc = joyinside_calculate_crc32(c->crc, buf, (uint32_t)len);
+
+    /* MD5 已启用时一起累计。 */
+    if (c->md5_init)
+    {
+        mbedtls_md5_update(&c->md5_ctx, buf, (size_t)len);
+    }
+    /* 前置条件：环形缓冲写不进去，这次接收按失败处理。 */
+    if (stream_ring_push(c, buf, (size_t)len) != 0)
+    {
+        return -1;
+    }
+    return 0;
+}
+
+/* 下载完成或跨过新的 10% 档位时打一条进度日志。 */
+static void stream_recv_log_progress(mcu_stream_ctx_t *c, int offset, int len)
+{
+    /* downloaded 是这一段处理完后的下载字节数，progress/previous 是前后的百分比。 */
+    uint32_t downloaded = (uint32_t)(offset + len);
+    uint32_t progress = (uint32_t)((uint64_t)downloaded * 100 / c->params.fireware_size);
+    uint32_t previous = (uint32_t)((uint64_t)offset * 100 / c->params.fireware_size);
+
+    if (progress == 100 || progress / 10 != previous / 10)
+    {
+        joyinside_log_info(TAG, "stream: download progress %u%% (%u/%u bytes)",
+                           progress, downloaded, (unsigned)c->params.fireware_size);
+    }
+}
 
 /**
  * @brief 接收 HTTP 下载数据并写入流式环形缓冲。
@@ -340,85 +470,41 @@ static int stream_get_block(uint32_t offset, uint8_t *buffer, size_t len, void *
  */
 static int stream_recv_cb(void *param, unsigned char *buf, int len, int offset, int content_length)
 {
-    /* 校验下载会话及响应长度语义。 */
-    mcu_stream_ctx_t *c = (mcu_stream_ctx_t *)param; /* HTTP 下载所属流式会话。 */
-    /* 上下文为空或会话已中止时，拒绝继续处理数据。 */
+    /* c 是本次 HTTP 下载所属的流式会话。 */
+    mcu_stream_ctx_t *c = (mcu_stream_ctx_t *)param;
+
+    /* 前置条件：上下文为空或会话已中止。 */
     if (!c || c->abort)
     {
         return -1;
     }
-    /* 识别全量、续传及忽略 Range 的响应。 */
-    /* 响应长度等于完整镜像时，按全量响应处理。 */
-    if ((uint32_t)content_length == c->params.fireware_size)
+    /* 前置条件：响应长度既不是完整镜像也不是剩余镜像。 */
+    if (stream_recv_check_length(c, content_length) != 0)
     {
-        /* 已请求非零续传偏移却收到完整镜像时，判定服务端忽略 Range。 */
-        if (c->dl_range_start > 0)
-        {
-            joyinside_log_warn(TAG, "stream: server ignores Range, full re-download, skip %u",
-                               (unsigned)c->delivered);
-            c->range_unsupported = true;
-            c->skip = (uint32_t)c->delivered;
-        }
-    }
-    /* 响应长度等于剩余镜像长度时，按正常首下或续传处理。 */
-    else if ((uint32_t)content_length == c->params.fireware_size - c->dl_range_start)
-    {
-        /* 全量首下或正常续传。 */
-    }
-    /* 响应长度既非完整镜像也非剩余镜像时，拒绝本次下载。 */
-    else
-    {
-        joyinside_log_err(TAG, "stream: size mismatch: expect %u, got %d",
-                          (unsigned)(c->params.fireware_size - c->dl_range_start), content_length);
         return -1;
     }
 
-    /* 全量重下时跳过已推送前缀。 */
-    /* 全量重下需跳过已推送前缀时，裁剪当前数据。 */
-    if (c->skip > 0)
+    /* 第 1 步：全量重下时砍掉已推送的前缀；整段都丢就直接结束。 */
+    if (stream_recv_drop_pushed(c, &buf, &len, &offset) != 0)
     {
-        /* 当前数据段完全位于已推送前缀内时，整段丢弃。 */
-        if (offset + len <= (int)c->skip)
-        {
-            return 0;   /* 整段均已推送 */
-        }
-        /* 当前数据段跨越跳过边界时，仅保留边界后的部分。 */
-        if (offset < (int)c->skip)
-        {
-            int drop = (int)c->skip - offset; /* 当前数据段需丢弃的前缀长度。 */
-            buf += drop;
-            len -= drop;
-            offset += drop;
-        }
+        return 0;
     }
-    /* 当前数据末端越过声明镜像大小时，拒绝写入。 */
+    /* 前置条件：这段数据越过了声明的镜像大小。 */
     if ((uint32_t)(offset + len) > c->params.fireware_size)
     {
         joyinside_log_err(TAG, "stream: overrun offset=%d len=%d size=%u",
                           offset, len, (unsigned)c->params.fireware_size);
         return -1;
     }
-    /* 更新校验值并将有效数据写入环形缓冲。 */
-    c->crc = joyinside_calculate_crc32(c->crc, buf, (uint32_t)len);
-    /* MD5 上下文已初始化时，更新或释放对应校验资源。 */
-    if (c->md5_init)
-    {
-        mbedtls_md5_update(&c->md5_ctx, buf, (size_t)len);
-    }
-    /* 数据写入环形缓冲失败时，终止本次 HTTP 接收。 */
-    if (stream_ring_push(c, buf, (size_t)len) != 0)
+
+    /* 第 2 步：算 CRC、累计 MD5、写进环形缓冲。 */
+    if (stream_recv_push(c, buf, len) != 0)
     {
         return -1;
     }
-    uint32_t downloaded = (uint32_t)(offset + len); /* 当前已处理的下载字节数。 */
-    uint32_t progress = (uint32_t)((uint64_t)downloaded * 100 / c->params.fireware_size); /* 当前下载百分比。 */
-    uint32_t previous = (uint32_t)((uint64_t)offset * 100 / c->params.fireware_size); /* 本段处理前的下载百分比。 */
-    /* 下载完成，或进度跨越新的 10% 档位时，输出进度日志。 */
-    if (progress == 100 || progress / 10 != previous / 10)
-    {
-        joyinside_log_info(TAG, "stream: download progress %u%% (%u/%u bytes)",
-                           progress, downloaded, (unsigned)c->params.fireware_size);
-    }
+
+    /* 第 3 步：按进度打日志。 */
+    stream_recv_log_progress(c, offset, len);
     return 0;
 }
 
