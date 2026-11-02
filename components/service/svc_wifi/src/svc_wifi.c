@@ -13,6 +13,19 @@
 #include "wifi_manager.h"
 #include "svc_dev_info.h"
 
+/* ============================ Wi-Fi 服务 框架卡 ============================
+ * 职责：把 Wi-Fi 管理器事件翻译成应用事件，并负责 SNTP 校时。
+ *
+ *   来源（入口 3）                    关键链路（本模块）                    去向（出口 2）
+ * ① WiFi 管理器回调 ─► on_wifi_event ─┬─[拿到 IP]─► sntp_start_once ──────► SNTP
+ *                                    └─► 投递 NET_READY / WIFI_NOT_READY ► 事件总线
+ * ② APP_EVT_WIFI_CONNECT_START ─► on_connect_start ─► 读 Flash 凭据 ─► wifi_manager_connect
+ * ③ APP_EVT_IOT_CLOUD_CONNECTED ─► on_iot_cloud_connected ─[本地时间无效]─► 重启 SNTP
+ *
+ * 时序：init 订阅 2 个事件 → 收到连接请求 → 关联 AP → 拿到 IP → 校时 → 投递 NET_READY
+ * 文件职责：svc_wifi.c Wi-Fi 事件转换与校时
+ * ========================================================================= */
+
 /* Wi-Fi 服务日志标签。 */
 static const char *TAG = "svc_wifi";
 
@@ -21,6 +34,10 @@ static const char *TAG = "svc_wifi";
  */
 #define SNTP_SERVER          "ntp4.aliyun.com"
 #define SNTP_RESYNC_MS       (3600 * 1000)   /* 1 小时 */
+/* SSID 最多 32 字节，含结尾空字符的缓冲区按 32 字节留。 */
+#define WIFI_SSID_MAX_BYTES  32
+/* WPA 口令最多 64 字节，含结尾空字符的缓冲区按 64 字节留。 */
+#define WIFI_PSK_MAX_BYTES   64
 
 /* 记录 SNTP 客户端是否已经初始化。 */
 static bool s_sntp_started;
@@ -156,46 +173,56 @@ static void on_iot_cloud_connected(const app_event_t *evt, void *ctx)
  * @param evt Wi-Fi 连接启动事件，本回调无需读取事件数据。
  * @param ctx 订阅回调上下文，本回调不使用。
  */
+/* 用 Flash 里保存的凭据发起一次连接；没有保存 SSID 时返回 ESP_ERR_NOT_FOUND。 */
+static esp_err_t wifi_connect_with_stored_credentials(void)
+{
+    char ssid[WIFI_SSID_MAX_BYTES] =
+    {
+        0
+    }; /* 从 Flash 读出的 Wi-Fi 网络名称 */
+    char psk[WIFI_PSK_MAX_BYTES] =
+    {
+        0
+    }; /* 从 Flash 读出的接入密码 */
+    bool has_psk = false; /* 是否读到了可用的接入密码 */
+
+    /* 前置条件：没保存 SSID 时无法发起连接。 */
+    if (dev_info_get(KV_SSID, ssid, sizeof(ssid)) != ESP_OK)
+    {
+        return ESP_ERR_NOT_FOUND;
+    }
+
+    has_psk = (dev_info_get(KV_PSK, psk, sizeof(psk)) == ESP_OK);
+    joyinside_log_info(TAG, "Connect: associating with '%s'", ssid);
+    return wifi_manager_connect(ssid, has_psk ? psk : NULL);
+}
+
 static void on_connect_start(const app_event_t *evt, void *ctx)
 {
     (void)evt;
     (void)ctx;
-    /* Wi-Fi 已联网时补发就绪事件，避免重复连接。 */
+
+    /* 前置条件：Wi-Fi 已联网时补发就绪事件，避免重复连接。 */
     if (wifi_manager_is_connected())
     {
         app_event_post(APP_EVT_NET_READY);
         return;
     }
-
-    /* Wi-Fi 正在连接时忽略重复请求。 */
+    /* 前置条件：Wi-Fi 正在连接时忽略重复请求。 */
     if (wifi_manager_is_connecting())
     {
         return;
     }
 
-    /* 保存从 Flash 读取的 Wi-Fi 网络名称。 */
-    char ssid[32] =
-    {
-        0
-    };
-    /* 保存从 Flash 读取的 Wi-Fi 接入密码。 */
-    char psk[64] =
-    {
-        0
-    };
-    /* 未保存 SSID 时无法发起连接。 */
-    if (dev_info_get(KV_SSID, ssid, sizeof(ssid)) != ESP_OK)
+    /* 第 1 步：用 Flash 里的凭据发起连接。 */
+    esp_err_t err = wifi_connect_with_stored_credentials();
+
+    /* 第 2 步：没有凭据时只记日志，启动失败时通知网络未就绪。 */
+    if (err == ESP_ERR_NOT_FOUND)
     {
         joyinside_log_warn(TAG, "Connect: no stored SSID");
         return;
     }
-
-    /* 标记是否成功读取到可用的接入密码。 */
-    bool has_psk = (dev_info_get(KV_PSK, psk, sizeof(psk)) == ESP_OK);
-    joyinside_log_info(TAG, "Connect: associating with '%s'", ssid);
-    /* 保存 Wi-Fi 管理器的连接启动结果。 */
-    esp_err_t err = wifi_manager_connect(ssid, has_psk ? psk : NULL);
-    /* 连接请求启动失败时通知网络未就绪。 */
     if (err != ESP_OK)
     {
         joyinside_log_warn(TAG, "Connect: start failed: %s", esp_err_to_name(err));
@@ -225,7 +252,7 @@ static esp_err_t svc_wifi_init(void *ctx)
     return ESP_OK;
 }
 
-/* 定义 Wi-Fi 服务的生命周期回调及上下文。 */
+/* Wi-Fi 服务的回调与上下文。 */
 static const app_service_t s_service =
 {
     .name = "svc_wifi",
@@ -237,9 +264,9 @@ static const app_service_t s_service =
 };
 
 /**
- * @brief 获取用于注册的 Wi-Fi 服务生命周期描述符。
+ * @brief 获取用于注册的 Wi-Fi 服务描述符。
  *
- * @return Wi-Fi 服务生命周期描述符的只读地址。
+ * @return Wi-Fi 服务描述符的只读地址。
  */
 const app_service_t *svc_wifi_service(void)
 {
