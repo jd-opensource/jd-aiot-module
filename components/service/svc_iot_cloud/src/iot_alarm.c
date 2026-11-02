@@ -1403,49 +1403,62 @@ void iot_alarm_prop_write(uint32_t piid, const xiot_prop_val_t *val, xiot_prop_r
     alarm_write_ctx_release(&ctx);
 }
 
+/* 持锁把最近触发槽位改成禁用并写 Flash，成功后再销毁它的 cron 任务。 */
+static esp_err_t alarm_disable_last_locked(int slot, iot_alarm_slot_t *snapshot)
+{
+    iot_alarm_slot_t disabled = s_alarm_blob.slots[slot]; /* enable=false 的候选槽位。 */
+    disabled.enable = 0U;
+
+    esp_err_t err = alarm_slot_write_flash_locked((uint32_t)slot, &disabled); /* 禁用写入结果。 */
+    if (err != ESP_OK)
+    {
+        return err;
+    }
+
+    alarm_schedule_destroy_locked((uint32_t)slot);
+    s_last_triggered_slot = -1;
+    *snapshot = s_alarm_blob.slots[slot];
+    return ESP_OK;
+}
+
 /**
  * @brief 禁用最近触发的闹钟，阻止其后续周期继续触发。
- * @return ESP_OK表示闹钟已写入 Flash 并禁用；ESP_ERR_INVALID_STATE表示尚无已触发闹钟；其他值表示资源不足或写入 Flash 失败。
+ * @return ESP_OK表示闹钟已写入 Flash 并禁用；ESP_ERR_INVALID_STATE表示尚无已触发闹钟；
+ *         其他值表示资源不足或写入 Flash 失败。
  * @note 已经提交的本次铃声或TTS不会被打断，将自然播放结束。
  * @note 必须在任务上下文调用；按键中断应先投递事件，不得在ISR中直接调用。
  */
 esp_err_t iot_service_stop_alarm(void)
 {
-    /* 闹钟模块尚未启动时没有可停止的有效槽位。 */
+    iot_alarm_slot_t snapshot = { 0 }; /* 成功禁用后用于上报的槽位快照。 */
+    int slot = -1;                     /* 本次停止针对的最近触发槽位。 */
+
+    /* 前置条件：闹钟模块尚未启动时没有可停止的有效槽位。 */
     if (!s_alarm_started || !s_alarm_lock)
     {
         return ESP_ERR_INVALID_STATE;
     }
 
-    iot_alarm_slot_t snapshot; /* 成功禁用后用于上报的槽位快照。 */
+    /* 第 1 步：持锁禁用最近触发的槽位并写 Flash。 */
     xSemaphoreTake(s_alarm_lock, portMAX_DELAY);
-    int slot = s_last_triggered_slot; /* 本次停止针对的最近触发槽位。 */
-    /* 尚无已触发槽位时直接返回，普通唤醒不申请候选表内存。 */
+    slot = s_last_triggered_slot;
+    /* 前置条件：尚无已触发槽位时直接返回，普通唤醒不申请候选表内存。 */
     if (slot < 0 || slot >= (int)IOT_ALARM_SLOT_COUNT)
     {
         xSemaphoreGive(s_alarm_lock);
         return ESP_ERR_INVALID_STATE;
     }
-
-    iot_alarm_slot_t disabled = s_alarm_blob.slots[slot]; /* enable=false 的候选槽位。 */
-    disabled.enable = 0U;
-    esp_err_t write_flash_err = alarm_slot_write_flash_locked((uint32_t)slot, &disabled); /* 禁用状态写入结果。 */
-    /* 写入 Flash 成功后移除调度任务并清除待停止槽位。 */
-    if (write_flash_err == ESP_OK)
-    {
-        alarm_schedule_destroy_locked((uint32_t)slot);
-        s_last_triggered_slot = -1;
-        snapshot = s_alarm_blob.slots[slot];
-    }
+    esp_err_t err = alarm_disable_last_locked(slot, &snapshot); /* 禁用并写 Flash 的结果。 */
     xSemaphoreGive(s_alarm_lock);
 
     /* 写入 Flash 失败时保持原配置和原 cron 任务，允许调用方重试。 */
-    if (write_flash_err != ESP_OK)
+    if (err != ESP_OK)
     {
         joyinside_log_err(TAG, "Stop alarm Flash write failed: slot=%d", slot);
-        return write_flash_err;
+        return err;
     }
 
+    /* 第 2 步：把禁用后的状态上报云端，再打日志。 */
     alarm_report_change((uint32_t)slot, &snapshot);
     joyinside_log_info(TAG, "Alarm disabled by local stop: slot=%d", slot);
     return ESP_OK;
