@@ -13,7 +13,25 @@
 #include "at_commands.h"
 #include "at_factory.h"
 
-/* AT UART 服务日志标签。 */
+/* ========================== svc_at_uart 框架卡 ==========================
+ * 职责：AT 控制协议服务入口——把驱动收到的 AT 帧按命令域分流，并把主动事件上报给模组
+ *
+ *   来源（入口 3）                    关键链路（本模块）                     去向（出口 2）
+ * ① AT 帧（drv_at_uart 异步回调）─► on_at_command ─┬─[0x0F 域]─► at_factory_dispatch ─► 产测命令
+ *                                                 └─► at_commands_dispatch ──────────► 普通命令
+ * ② 事件总线 5 项 ─► on_sys_state_changed ─┬─► drv_at_uart_raw_send ─► 模组
+ *                    on_ntp_synced ────────┤
+ *                    on_volume_changed ────┤
+ *                    on_audio_enable_changed┤
+ *                    on_wakeup_notify ─────┘
+ * ③ 系统复位通知 ──► on_reset_notify ──────────────────────────────────► drv_at_uart_raw_send
+ *
+ * [前置条件] 动作 ID 高字节为 0x0F 时走产测命令表，其余走普通命令表
+ * 时序：drv_at_uart_init → 注册原始透传两端 → 注册复位通知 → 按上表顺序订阅 5 个事件
+ * 文件职责：at_uart_service.c 分流与上报 | at_commands.c 普通命令语义 | at_factory.c 产测命令语义
+ * ====================================================================== */
+
+/* 日志输出使用的模块标签。 */
 static const char *TAG = "svc_at_uart";
 
 /**
@@ -70,7 +88,7 @@ static void on_at_command(uint16_t action_id, const uint8_t *payload, uint16_t l
 }
 
 /* ── 由 app_event 主题驱动的主动通知（设备到模组）──────────────────────────
-    回调运行于事件泵任务；raw_send 仅入队，因此不会阻塞。 */
+    回调运行于事件泵任务；drv_at_uart_raw_send 仅入队，因此不会阻塞。 */
 
 /**
  * @brief 校验系统状态事件并通知模块。
@@ -231,7 +249,7 @@ static esp_err_t svc_at_uart_init(void *ctx)
     return ESP_OK;
 }
 
-/* AT UART 服务的静态生命周期描述。 */
+/* AT UART 服务的静态描述符。 */
 static const app_service_t s_service =
 {
     .name = "svc_at_uart",
@@ -244,7 +262,7 @@ static const app_service_t s_service =
 
 /**
  * @brief 返回 AT UART 服务定义。
- * @return AT UART 服务的静态生命周期描述符。
+ * @return AT UART 服务的静态描述符。
  */
 const app_service_t *svc_at_uart_service(void)
 {
