@@ -315,12 +315,16 @@ static void on_near_wake_win(const app_event_t *evt, void *ctx)
         drv_us673_play_prompt("I_here2.mp3");
     }
     /* 当前没有活动会话时在热连接上开启新轮次。 */
-    /* 当前没有活动会话时在热连接上开启新轮次。 */
     else
     {
-        /* 热连接上的新轮次：初始化会话并播放提示音；
-           冷连接中的轮次由连接成功回调补齐。 */
-        ai_outbound_session_begin();
+        /* 开轮只换 MID 和本地状态，配置更新由建连/重连路径各发一次。 */
+        ai_session_begin_round();
+        ai_outbound_mid_rotate();
+        /* 就绪门未打开（回执丢失或刚重连），或上次配置缺 MCP 凭据时补发一次。 */
+        if (!ai_session_is_chat_ready() || ai_outbound_config_missing_mcp())
+        {
+            ai_outbound_config_send();
+        }
         ai_dialogue_set_active(true);
         drv_us673_play_prompt("I_comeon.mp3");
     }
@@ -328,7 +332,7 @@ static void on_near_wake_win(const app_event_t *evt, void *ctx)
 }
 
 /**
- * @brief 处理云链路建立事件并补齐会话握手。
+ * @brief 处理云链路建立事件并发送连接级配置更新。
  *
  * @param[in] evt 未使用的云连接成功事件。
  * @param[in] ctx 未使用的订阅上下文。
@@ -336,7 +340,7 @@ static void on_near_wake_win(const app_event_t *evt, void *ctx)
  */
 static void on_ai_cloud_connected(const app_event_t *evt, void *ctx)
 {
-    /* 连接成功后重置离线提示并补齐会话握手。 */
+    /* 连接成功后重置离线提示并重发配置更新。 */
     (void)evt;
     (void)ctx;
     /* suspended 为真表示链路已暂停；OTA 运行表示升级期间禁止恢复会话。 */
@@ -348,12 +352,9 @@ static void on_ai_cloud_connected(const app_event_t *evt, void *ctx)
     /* 云端恢复后，下一次离线允许重新提示网络失败。 */
     s_offline_failure_announced = false;
     ai_session_clear_ready();
-    /* 仍有活动会话时重新发送会话开始握手。 */
-    /* 当前已有活动会话时按会话内事件处理。 */
-    if (ai_dialogue_is_active())
-    {
-        ai_outbound_session_begin();
-    }
+    /* 每条 WS 连接只发一次配置更新：先轮转 MID，再发送并等回执开门。 */
+    ai_outbound_mid_rotate();
+    ai_outbound_config_send();
 }
 
 /**
@@ -773,12 +774,9 @@ esp_err_t ai_cloud_speak_text(const char *text)
         }
     }
 
-    esp_err_t err = ai_outbound_session_begin(); /* 独立播报会话初始化结果。 */
-    /* 会话初始化失败时不得继续发送缺少有效MID的播报请求。 */
-    if (err != ESP_OK)
-    {
-        return err;
-    }
+    /* 独立播报复用当前连接：开一轮并换 MID，配置更新不重发。 */
+    ai_session_begin_round();
+    ai_outbound_mid_rotate();
     return ai_outbound_text_to_speech(text);
 }
 

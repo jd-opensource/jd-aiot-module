@@ -68,13 +68,15 @@ bool ai_dialogue_is_active(void)
  * @brief 结束当前对话轮次并复位音频、会话和计时状态。
  * @param[in] send_interrupt true 表示向云端发送打断消息，false 表示跳过发送。
  * @return 无返回值。
+ *
+ * @note 只关闭轮次级下行门；连接级上行就绪门保留给下一轮复用。
  */
 void ai_dialogue_end_session(bool send_interrupt)
 {
     ai_book_abort();
     drv_us673_set_chat_active(false);
     drv_us673_mic_stop();
-    ai_session_clear_ready();
+    /* 连接未断开，上行就绪门留给下一次唤醒开轮时复用。 */
     ai_session_set_chat_exited(true);
 
     /* 调用方要求通知云端时发送 CLIENT_INTERRUPT。 */

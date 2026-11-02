@@ -22,8 +22,11 @@ static const char *TAG = "ai_outbound";
 #define AI_OUTBOUND_JSON_MAX   (4 * 1024)
 #define AI_OUTBOUND_MID_LEN    32          /* 16 个随机字节对应的十六进制字符数。 */
 
-/* 当前会话 MID，供初始化、控制和保活消息使用。 */
+/* 当前会话 MID，供配置更新、控制和保活消息使用。 */
 static char s_mid[AI_OUTBOUND_MID_LEN + 1];
+
+/* 最近一次配置更新是否缺少 MCP 凭据；缺凭据时云端不提供设备控制能力，需在补齐后补发。 */
+static bool s_config_missing_mcp;
 
 /**
  * @brief 生成当前会话使用的随机十六进制 MID。
@@ -48,22 +51,43 @@ static void mid_generate(void)
 }
 
 /**
- * @brief 开始新会话并发送初始化事件。
+ * @brief 生成新的对话轮次 MID。
  *
  * @param 无。
- * @return 成功返回 ESP_OK；失败返回内存、连接、发送或格式错误码。
+ * @return 无返回值。
  */
-esp_err_t ai_outbound_session_begin(void)
+void ai_outbound_mid_rotate(void)
 {
     mid_generate();
+}
 
-    /* json 保存会话初始化报文。 */
+/**
+ * @brief 查询最近一次配置更新是否缺少 MCP 凭据。
+ *
+ * @param 无。
+ * @return true 表示缺少凭据、需在凭据补齐后补发一次；false 表示已带凭据。
+ */
+bool ai_outbound_config_missing_mcp(void)
+{
+    /* 返回最近一次配置更新的凭据完整情况。 */
+    return s_config_missing_mcp;
+}
+
+/**
+ * @brief 发送语音对话配置更新事件。
+ *
+ * @param 无。
+ * @return 成功返回 ESP_OK；失败返回内存、发送或格式错误码。
+ */
+esp_err_t ai_outbound_config_send(void)
+{
+    /* json 保存配置更新报文。 */
     char *json = (char *)app_mem_alloc_psram(AI_OUTBOUND_JSON_MAX);
 
-    /* 初始化报文缓冲区分配失败时终止发送。 */
+    /* 配置更新报文缓冲区分配失败时终止发送。 */
     if (!json)
     {
-        joyinside_log_err(TAG, "OOM allocating %d B init json", AI_OUTBOUND_JSON_MAX);
+        joyinside_log_err(TAG, "OOM allocating %d B config json", AI_OUTBOUND_JSON_MAX);
         return ESP_ERR_NO_MEM;
     }
 
@@ -90,7 +114,7 @@ esp_err_t ai_outbound_session_begin(void)
     /* features 保存可选的 MCP 特性字段。 */
     char *features = (char *)app_mem_alloc_psram(AI_OUTBOUND_JSON_MAX);
 
-    /* 特性字段缓冲区分配失败时释放初始化报文。 */
+    /* 特性字段缓冲区分配失败时释放配置更新报文。 */
     if (!features)
     {
         joyinside_log_err(TAG, "OOM allocating features buf");
@@ -115,14 +139,17 @@ esp_err_t ai_outbound_session_begin(void)
                 "}"
             "}",
             did, botid, jwt);
+        /* 本次配置带上了 MCP 凭据，后续轮次无需再补发。 */
+        s_config_missing_mcp = false;
     }
     /* 任一凭据缺失、为空或 JWT 生成失败时仅发送音频配置。 */
     else
     {
-        joyinside_log_warn(TAG, "device_token/botid/did not ready; sending audio-only init (no deviceToken)");
+        s_config_missing_mcp = true;
+        joyinside_log_warn(TAG, "device_token/botid/did not ready; sending audio-only config (no deviceToken)");
     }
 
-    /* len 记录初始化报文的格式化长度。 */
+    /* len 记录配置更新报文的格式化长度。 */
     int len = snprintf(json, AI_OUTBOUND_JSON_MAX,
         "{"
             "\"mid\":\"%s\","
@@ -143,7 +170,7 @@ esp_err_t ai_outbound_session_begin(void)
 
     app_mem_free(features);
 
-    /* err 保存初始化事件的最终发送结果。 */
+    /* err 保存配置更新事件的最终发送结果。 */
     esp_err_t err = ESP_FAIL;
 
     /* 格式化长度为正且未达到缓冲区容量时发送完整报文。 */
@@ -156,16 +183,16 @@ esp_err_t ai_outbound_session_begin(void)
         {
             joyinside_log_err(TAG, "CLIENT_VOICE_CHAT_UPDATE send failed: %s", esp_err_to_name(err));
         }
-        /* WebSocket 发送成功时记录会话 MID。 */
+        /* WebSocket 发送成功时记录本条配置更新使用的 MID。 */
         else
         {
-            joyinside_log_info(TAG, "Session begin: mid=%s init sent", s_mid);
+            joyinside_log_info(TAG, "CLIENT_VOICE_CHAT_UPDATE sent: mid=%s", s_mid);
         }
     }
     /* 格式化失败或报文被截断时保留失败结果。 */
     else
     {
-        joyinside_log_err(TAG, "init json truncated (len=%d)", len);
+        joyinside_log_err(TAG, "config json truncated (len=%d)", len);
     }
 
     app_mem_free(json);

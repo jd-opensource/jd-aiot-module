@@ -66,15 +66,15 @@ static char *s_text_data;
 static int s_text_data_len;
 
 /* 上行就绪门：WS 任务收到 SERVER_VOICE_CHAT_UPDATED 后置位，
-   事件、计时器或 AT 收尾路径可清除，上行任务无锁读取。 */
+   重连握手或离线唤醒时清除；属于连接级状态，上行任务无锁读取。 */
 static volatile bool s_chat_ready;
 
-/* 云端退出门：会话收尾路径置位，下次 SERVER_VOICE_CHAT_UPDATED 时清除。
-   置位期间 WS 任务丢弃尾随云端 TTS/事件，跨任务无锁访问。 */
+/* 云端退出门：会话收尾路径置位，下一次开始轮次（ai_session_begin_round）
+   时清除。置位期间 WS 任务丢弃尾随云端 TTS/事件，跨任务无锁访问。 */
 static volatile bool s_chat_exited;
 
 /* 打断静音门：用户唤醒打断时置位，下一轮开始（CALL_AGENT_START_EVENT）或
-   新会话打开（SERVER_VOICE_CHAT_UPDATED）时清除。置位期间 WS 任务丢弃被
+   新轮次开始（ai_session_begin_round）时清除。置位期间 WS 任务丢弃被
    中断轮次迟到的云音频与字幕，避免唤醒后继续播放旧回复；跨任务无锁访问。 */
 static volatile bool s_interrupt_muted;
 
@@ -98,6 +98,21 @@ void ai_session_clear_ready(void)
 {
     /* 关闭上行就绪门。 */
     s_chat_ready = false;
+}
+
+/**
+ * @brief 开始新的对话轮次，重新打开下行门并解除打断静音。
+ *
+ * @note 上行就绪门是连接级状态，本函数不清除它。
+ *
+ * @return 无返回值。
+ */
+void ai_session_begin_round(void)
+{
+    /* 新一轮不再丢弃下行数据。 */
+    s_chat_exited = false;
+    /* 新一轮没有被打断的轮次，恢复接收云音频。 */
+    s_interrupt_muted = false;
 }
 
 /**
@@ -227,15 +242,14 @@ static void e_cfg_func(cJSON *eventData_obj)
     (void)eventData_obj;
 }
 
-/** @brief 处理会话更新并打开上下行会话门。 @param[in] eventData_obj 事件数据，当前未使用。 @return 无返回值。 */
+/** @brief 处理配置更新回执并打开连接级上行门。 @param[in] eventData_obj 事件数据，当前未使用。 @return 无返回值。 */
 static void e_chat_update_func(cJSON *eventData_obj)
 {
-    /* 打开上下行会话门并通知驱动进入对话态。 */
+    /* 打开连接级上行门；本回执不再承担开轮职责，下行门与打断静音由开轮路径清除。 */
     (void)eventData_obj;
     s_chat_ready = true;
-    s_chat_exited = false; /* 新一轮重新打开此前关闭的下行门 */
-    s_interrupt_muted = false; /* 新会话没有被打断的轮次，恢复接收云音频 */
-    drv_us673_set_chat_active(true);
+    s_chat_exited = false; /* 回执到达说明连接已恢复，清掉遗留的下行门 */
+    s_interrupt_muted = false; /* 回执之后不再丢弃云音频 */
     joyinside_log_info(TAG, "chat_ready opened (SERVER_VOICE_CHAT_UPDATED)");
 }
 

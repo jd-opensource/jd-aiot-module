@@ -36,26 +36,34 @@ extern "C"
     void ai_session_on_ws_data(const esp_websocket_event_data_t *data);
 
     /**
-     * @brief 查询对话会话是否可承载上行音频
+     * @brief 查询当前连接是否可承载上行音频
      *
-     * @note WS 任务置位；事件、计时器和 AT 收尾路径可清除，AI_SEND 任务无锁读取。
+     * @note 连接级状态：WS 任务收到 SERVER_VOICE_CHAT_UPDATED 后置位，
+     *       重连握手或离线唤醒时清除，AI_SEND 任务无锁读取。
      *
-     * @return 云端确认会话初始化后返回 true，否则返回 false
+     * @return 云端确认配置更新后返回 true，否则返回 false
      */
     bool ai_session_is_chat_ready(void);
 
     /**
-     * @brief 清除对话就绪门，用于链路断开或新连接握手
+     * @brief 清除上行就绪门，用于链路断开或新连接握手
      *
      * @note 在下次 SERVER_VOICE_CHAT_UPDATED 前关闭上行门。
      */
     void ai_session_clear_ready(void);
 
     /**
+     * @brief 开始新的对话轮次，重新打开下行门
+     *
+     * @note 唤醒开轮和独立播报前调用；上行就绪门是连接级状态，此函数不清除它。
+     */
+    void ai_session_begin_round(void);
+
+    /**
      * @brief 设置或清除 WS 下行门，丢弃已结束轮次的尾随帧
      *
-     * @note 任一会话结束时置位，下次 SERVER_VOICE_CHAT_UPDATED 时内部清除；
-     *       由 WS 任务和收尾任务访问，不加锁。
+     * @note 轮次级状态：任一会话结束时置位，下一次开始轮次时由
+     *       ai_session_begin_round() 清除；由 WS 任务和收尾任务访问，不加锁。
      *
      * @param[in] exited true 表示关闭下行门，false 表示打开
      */
@@ -64,9 +72,8 @@ extern "C"
     /**
      * @brief 设置打断静音门，丢弃被中断轮次迟到的云音频与字幕
      *
-     * @note 用户唤醒打断时置位，下一轮开始（CALL_AGENT_START_EVENT）或
-     *       新会话打开（SERVER_VOICE_CHAT_UPDATED）时内部清除；由 WS 任务
-     *       和唤醒路径访问，不加锁。
+     * @note 用户唤醒打断时置位，下一轮开始（CALL_AGENT_START_EVENT、
+     *       ai_session_begin_round()）时清除；由 WS 任务和唤醒路径访问，不加锁。
      *
      * @param[in] muted true 表示丢弃被中断轮次迟到的云音频与字幕，false 表示允许送入播放器
      */

@@ -14,12 +14,35 @@ extern "C"
 #endif
 
 /**
- * @brief 开始对话轮次，生成新 MID 并发送会话初始化事件。
+ * @brief 开始新对话轮次，生成新的会话 MID。
+ *
+ * @note 唤醒和独立播报各开一轮时调用，不发送任何报文。
  *
  * @param 无。
- * @return 成功返回 ESP_OK；失败返回内存、连接、发送或格式错误码。
+ * @return 无返回值。
  */
-esp_err_t ai_outbound_session_begin(void);
+void ai_outbound_mid_rotate(void);
+
+/**
+ * @brief 查询最近一次配置更新是否缺少 MCP 凭据。
+ *
+ * @note 缺凭据时云端不提供设备控制能力；调用方可据此在凭据补齐后补发一次。
+ *
+ * @param 无。
+ * @return true 表示缺少凭据，false 表示已带凭据。
+ */
+bool ai_outbound_config_missing_mcp(void);
+
+/**
+ * @brief 发送语音对话配置更新事件（CLIENT_VOICE_CHAT_UPDATE）。
+ *
+ * @note 每条 WS 连接只发一次（建连成功或重连后），使用当前 MID；调用前
+ *       须先由 ai_outbound_mid_rotate() 生成 MID。正常对话轮次不重发。
+ *
+ * @param 无。
+ * @return 成功返回 ESP_OK；失败返回内存、发送或格式错误码。
+ */
+esp_err_t ai_outbound_config_send(void);
 
 /**
  * @brief 为当前会话发送音频结束和打断事件。
