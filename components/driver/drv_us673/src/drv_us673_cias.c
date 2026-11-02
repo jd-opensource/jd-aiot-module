@@ -182,7 +182,7 @@ static void cias_log_frame(const char *dir, uint16_t cmd, const uint8_t *buf, in
             0
         };
         /* 限制参与日志格式化的负载字节数。 */
-        int copy = len < 32 ? len : 32;
+        int copy = len < CIAS_LOG_MAX_BYTES ? len : CIAS_LOG_MAX_BYTES;
         /* i 表示当前格式化的负载字节下标。 */
         for (int i = 0; i < copy; i++)
         {
@@ -375,7 +375,7 @@ bool cias_parser_reset_sync(uint32_t timeout_ms)
     TickType_t start = xTaskGetTickCount();
     while (s_parser_reset_pending && xTaskGetTickCount() - start < pdMS_TO_TICKS(timeout_ms))
     {
-        vTaskDelay(pdMS_TO_TICKS(1));
+        vTaskDelay(pdMS_TO_TICKS(CIAS_PARSER_RESET_POLL_MS));
     }
     return !s_parser_reset_pending;
 }
