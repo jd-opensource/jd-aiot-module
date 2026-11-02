@@ -1,7 +1,15 @@
-/*
- * 对话与音频联动 AT 桥接实现：维护轮次状态和字幕门，统一结束会话，
- * 并在 AT RX 任务中处理模组发来的对话控制命令。
- */
+/* ========================== ai_dialogue 框架卡 ==========================
+ * 职责：AT 模组与云端对话之间的桥接：轮次开关、字幕转发、结束会话。
+ *
+ *   来源（入口 3）                    关键链路（本模块）                    去向（出口 3）
+ * ① AT 命令帧 ─► ai_dialogue_on_at_frame ─► handle_xxx（6 个命令） ─────► AT 回应帧
+ * ② 会话层 ───► forward_tts / forward_asr ─► subtitle_send ──────────────► AT 字幕帧
+ * ③ 会话层 ───► ai_dialogue_end_session ─► 有声书/音频/会话/计时复位 ───► APP 云端打断 + 模组对话结束
+ *
+ * [前置条件] 字幕转发已打开（ai_dialogue_set_tts_forward 或 Flash 中的开关为开）
+ * 时序：AT 命令 → 分派处理 → 发回应帧；结束会话 → 复位各子系统 → 通知模组对话结束
+ * 文件职责：ai_dialogue.c AT 命令分派、字幕转发、对话状态通知
+ * ====================================================================== */
 
 #include "ai_dialogue.h"
 
@@ -69,14 +77,14 @@ bool ai_dialogue_is_active(void)
  * @param[in] send_interrupt true 表示向云端发送打断消息，false 表示跳过发送。
  * @return 无返回值。
  *
- * @note 只关闭轮次级下行门；连接级上行就绪门保留给下一轮复用。
+ * @note 这里只让云端退出本轮；能不能发上行音频是连接级状态，留给下一次对话复用。
  */
 void ai_dialogue_end_session(bool send_interrupt)
 {
     ai_book_abort();
     drv_us673_set_chat_active(false);
     drv_us673_mic_stop();
-    /* 连接未断开，上行就绪门留给下一次唤醒开轮时复用。 */
+    /* 连接没有断开，上行可用状态留给下一次唤醒开始新对话时复用。 */
     ai_session_set_chat_exited(true);
 
     /* 调用方要求通知云端时发送 CLIENT_INTERRUPT。 */
@@ -113,20 +121,14 @@ void ai_dialogue_init(void)
     /* 接收从 Flash 读取的一字节字幕开关值。 */
     uint8_t v = 0;
 
-    /* 成功读到开关值时才用其真假语义更新字幕转发门。 */
+    /* 成功读到开关值时才用其真假语义更新字幕转发开关。 */
     if (dev_info_get(KV_AUDIO_TTS_ENABLE, (char *)&v, sizeof(v)) == ESP_OK)
     {
         s_tts_forward = v ? true : false;
     }
 }
 
-/**
- * @brief 校验字幕转发条件，并按 AT 单帧载荷上限分块发送文本。
- * @param[in] cmd 本次字幕使用的 AT 命令字。
- * @param[in] text 待发送文本的起始地址。
- * @param[in] len 待发送文本的总字节数。
- * @return 无返回值；转发关闭、地址为空或长度无效时不发送。
- */
+/* 校验字幕转发条件，并按 AT 单帧载荷上限分块发送文本。 */
 static void subtitle_send(uint16_t cmd, const char *text, int len)
 {
     /* 不允许转发、文本地址为空或文本长度非正时均不能发送字幕。 */
@@ -173,12 +175,22 @@ void ai_dialogue_forward_asr(const char *text, int len)
     subtitle_send(AT_CMD_ASR_TEXT, text, len);
 }
 
-/**
- * @brief 应答模组的麦克风使能请求，并在状态变化时更新本地唤醒开关。
- * @param[in] payload 麦克风使能载荷起始地址，首字节非零表示启用。
- * @param[in] len 麦克风使能载荷的字节数。
- * @return 无返回值。
- */
+/* 回复模组查询的当前对话轮次状态。 */
+static void handle_dialogue_status_req(void)
+{
+    /* 保存返回给模组的当前对话轮次状态值。 */
+    uint8_t s = s_in_chat ? 1 : 0;
+    drv_at_uart_raw_send(AT_CMD_DIALOGUE_STATUS_RSP, &s, 1);
+}
+
+/* 打断云端当前回复，并回复模组打断响应。 */
+static void handle_audio_interrupt_req(void)
+{
+    ai_outbound_send_interrupt();
+    drv_at_uart_raw_send(AT_CMD_AUDIO_INTERUPTION_RSP, NULL, 0);
+}
+
+/* 应答模组的麦克风使能请求，并在状态变化时更新音频总开关。 */
 static void handle_mic_enable(const uint8_t *payload, uint16_t len)
 {
     drv_at_uart_raw_send(AT_CMD_MIC_ENABLE_RSP, NULL, 0);
@@ -190,16 +202,16 @@ static void handle_mic_enable(const uint8_t *payload, uint16_t len)
         return;
     }
 
-    /* 保存命令首字节转换得到的本地唤醒目标状态。 */
+    /* 保存命令首字节转换得到的音频总开关目标状态。 */
     bool enable = payload[0] ? true : false;
 
-    /* 目标状态与音频总使能相同时无需重复应用。 */
+    /* 目标状态与音频总开关相同时无需重复应用。 */
     if (enable == svc_audio_is_enabled())
     {
         return;
     }
 
-    /* 音频服务统一应用MIC与扬声器有效状态，失败时仅记录而不伪造成功状态。 */
+    /* 音频服务统一应用麦克风与扬声器有效状态，失败时仅记录而不伪造成功状态。 */
     esp_err_t err = svc_audio_set_enabled(enable);
     if (err != ESP_OK)
     {
@@ -209,12 +221,30 @@ static void handle_mic_enable(const uint8_t *payload, uint16_t len)
     joyinside_log_info(TAG, "MIC_ENABLE: audio_enable=%d", (int)enable);
 }
 
-/**
- * @brief 校验文本转语音请求，打断当前回复后请求云端播报，并返回执行状态。
- * @param[in] payload UTF-8 文本载荷起始地址。
- * @param[in] len UTF-8 文本载荷的字节数。
- * @return 无返回值；执行结果通过 TEXT2SPEECH_RSP 状态字节返回给模组。
- */
+/* 结束正在进行的对话轮次，并回复模组停止响应。 */
+static void handle_audio_stop_req(void)
+{
+    /* 当前轮次仍开启时结束会话；已结束时只需返回停止响应。 */
+    if (s_in_chat)
+    {
+        ai_dialogue_end_session(true);
+    }
+    drv_at_uart_raw_send(AT_CMD_AUDIO_STOP_RSP, NULL, 0);
+}
+
+/* 按模组要求更新字幕转发开关，并回复模组使能响应。 */
+static void handle_tts_enable_req(const uint8_t *payload, uint16_t len)
+{
+    /* 载荷地址有效且至少包含一个字节时才更新字幕转发开关。 */
+    if (payload && len >= 1)
+    {
+        ai_dialogue_set_tts_forward(payload[0] ? true : false);
+        joyinside_log_info(TAG, "TTS_ENABLE: subtitle forward=%d", (int)(payload[0] ? 1 : 0));
+    }
+    drv_at_uart_raw_send(AT_CMD_TTS_ENABLE_RSP, NULL, 0);
+}
+
+/* 校验文本转语音请求，打断当前回复后请求云端播报，并回复执行状态。 */
 static void handle_text_to_speech(const uint8_t *payload, uint16_t len)
 {
     /* 保存返回给模组的处理状态，0 表示成功，1 表示失败。 */
@@ -270,40 +300,31 @@ void ai_dialogue_on_at_frame(uint16_t action_id, const uint8_t *payload, uint16_
 
     switch (action_id)
     {
+    /* 模组查询当前对话状态。 */
     case AT_CMD_DIALOGUE_STATUS_REQ:
-    {
-        /* 保存返回给模组的当前对话轮次状态值。 */
-        uint8_t s = s_in_chat ? 1 : 0;
-        drv_at_uart_raw_send(AT_CMD_DIALOGUE_STATUS_RSP, &s, 1);
+        handle_dialogue_status_req();
         break;
-    }
+    /* 模组要求打断当前云端回复。 */
     case AT_CMD_AUDIO_INTERUPTION_REQ:
-        ai_outbound_send_interrupt();
-        drv_at_uart_raw_send(AT_CMD_AUDIO_INTERUPTION_RSP, NULL, 0);
+        handle_audio_interrupt_req();
         break;
+    /* 模组设置麦克风与扬声器总开关。 */
     case AT_CMD_MIC_ENABLE_REQ:
         handle_mic_enable(payload, len);
         break;
+    /* 模组要求停止当前对话。 */
     case AT_CMD_AUDIO_STOP_REQ:
-        /* 当前轮次仍开启时执行完整会话收尾；已结束时只需返回停止响应。 */
-        if (s_in_chat)
-        {
-            ai_dialogue_end_session(true);
-        }
-        drv_at_uart_raw_send(AT_CMD_AUDIO_STOP_RSP, NULL, 0);
+        handle_audio_stop_req();
         break;
+    /* 模组设置字幕转发开关。 */
     case AT_CMD_TTS_ENABLE_REQ:
-        /* 载荷地址有效且至少包含一个字节时才更新字幕转发开关。 */
-        if (payload && len >= 1)
-        {
-            ai_dialogue_set_tts_forward(payload[0] ? true : false);
-            joyinside_log_info(TAG, "TTS_ENABLE: subtitle forward=%d", (int)(payload[0] ? 1 : 0));
-        }
-        drv_at_uart_raw_send(AT_CMD_TTS_ENABLE_RSP, NULL, 0);
+        handle_tts_enable_req(payload, len);
         break;
+    /* 模组要求云端播报一段文本。 */
     case AT_CMD_TEXT2SPEECH_REQ:
         handle_text_to_speech(payload, len);
         break;
+    /* 未定义命令只记录日志。 */
     default:
         joyinside_log_warn(TAG, "Unhandled dialogue command 0x%04X", action_id);
         break;
