@@ -275,6 +275,16 @@ static const ws_command_t k_ws_commands[] =
     { "stop_duplex",     ws_parse_stop_duplex  },
     { "start_playback",  ws_parse_play_start   },
 };
+/* 服务描述符要引用文件末尾的 init，先在这里声明。 */
+static esp_err_t audio_record_init(void *ctx);
+
+/* 录音测试服务描述。 */
+static const app_service_t s_service =
+{
+    .name = "audio_record",
+    .init = audio_record_init,
+};
+
 /* 录音测试模块日志标签。 */
 static const char *TAG = "audio_record";
 
@@ -2511,26 +2521,12 @@ static void ws_close(httpd_handle_t server, int fd)
     close(fd);
 }
 
-/**
- * @brief 查询录音测试是否正在占用正常业务资源。
- * @return true表示当前处于录音测试相关状态；false表示当前处于正常业务状态。
- */
-bool audio_record_mode_active(void)
-{
-    /* 当前状态不是正常业务状态时，表示录音测试仍占用业务资源。 */
-    return s_test.state != TEST_NORMAL;
-}
-
-/**
- * @brief 网络取得IP时通知控制任务完成待处理的单次启服请求。
- * @param evt 网络就绪事件对象，本函数不使用该参数。
- * @param ctx 事件订阅上下文，本函数不使用该参数。
- * @return 无返回值。
- */
+/* 网络取得 IP 时通知控制任务完成等待中的单次启服请求。 */
 static void on_network_ready(const app_event_t *evt, void *ctx)
 {
     (void)evt;
     (void)ctx;
+
     /* 控制任务已创建且存在单次启服请求时才处理网络就绪事件。 */
     if (s_test.control_task && atomic_load(&s_enable_on_net_requested))
     {
@@ -2538,16 +2534,13 @@ static void on_network_ready(const app_event_t *evt, void *ctx)
     }
 }
 
-/**
- * @brief 在网络不可用时通知控制任务异步执行资源清理。
- * @param evt 网络事件对象，本函数不使用该参数。
- * @param ctx 事件订阅上下文，本函数不使用该参数。
- */
+/* 网络不可用时通知控制任务异步清理测试资源。 */
 static void on_network_down(const app_event_t *evt, void *ctx)
 {
     (void)evt;
     (void)ctx;
-    /* 单次启服请求正在连接固定热点时，连接中事件不属于失败或业务断网。 */
+
+    /* 单次启服请求正在连接固定热点时，连接中事件不算失败或业务断网。 */
     if (atomic_load(&s_enable_on_net_requested) && wifi_manager_is_connecting())
     {
         return;
@@ -2557,6 +2550,16 @@ static void on_network_down(const app_event_t *evt, void *ctx)
     {
         xTaskNotify(s_test.control_task, CTRL_NOTIFY_NETWORK, eSetBits);
     }
+}
+
+/**
+ * @brief 查询录音测试是否正在占用正常业务资源。
+ * @return true表示当前处于录音测试相关状态；false表示当前处于正常业务状态。
+ */
+bool audio_record_mode_active(void)
+{
+    /* 当前状态不是正常业务状态时，表示录音测试仍占用业务资源。 */
+    return s_test.state != TEST_NORMAL;
 }
 
 /**
@@ -2678,13 +2681,6 @@ static esp_err_t audio_record_init(void *ctx)
     joyinside_log_info(TAG, "Acoustic test initialized; server disabled");
     return ESP_OK;
 }
-
-/* 录音测试服务的静态注册描述。 */
-static const app_service_t s_service =
-{
-    .name = "audio_record",
-    .init = audio_record_init,
-};
 
 /**
  * @brief 返回录音测试服务描述供应用注册。
