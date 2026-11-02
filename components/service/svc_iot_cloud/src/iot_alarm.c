@@ -36,6 +36,14 @@
 #define IOT_ALARM_DID_MAX           64U                 /* 设备 DID 缓冲区容量。 */
 #define IOT_ALARM_PROMPT            "alarm.mp3"         /* voice分区中的专用系统铃声。 */
 
+/* 六个组合字段在完整性位图中的位置。 */
+#define IOT_ALARM_FIELD_CRON        (1U << 0)
+#define IOT_ALARM_FIELD_TEXT        (1U << 1)
+#define IOT_ALARM_FIELD_ENABLE      (1U << 2)
+#define IOT_ALARM_FIELD_PLAY_MODE   (1U << 3)
+#define IOT_ALARM_FIELD_TIME_MODE   (1U << 4)
+#define IOT_ALARM_FIELD_USED        (1U << 5)
+
 /**
  * @brief 闹钟播放模式。
  */
@@ -773,6 +781,148 @@ static void alarm_on_near_wake(const app_event_t *event, void *ctx)
     }
 }
 
+/* 校验有界字符串字段并复制到固定缓冲区；类型不对、指针空或超长都算非法。 */
+static esp_err_t alarm_copy_bounded_string(const xiot_prop_val_t *field, char *dst, size_t max_len)
+{
+    if (field->type != XIOT_PROPERTY_TYPE_STRING || !field->s)
+    {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    size_t length = strnlen(field->s, max_len + 1U); /* 字段的有界字节长度。 */
+    /* 超过字段上限时拒绝输入。 */
+    if (length > max_len)
+    {
+        return ESP_ERR_INVALID_ARG;
+    }
+    memcpy(dst, field->s, length + 1U);
+    return ESP_OK;
+}
+
+/* 校验 BOOL 字段并取值，只接受 0 和 1。 */
+static esp_err_t alarm_take_bool(const xiot_prop_val_t *field, uint8_t *out)
+{
+    if (field->type != XIOT_PROPERTY_TYPE_BOOL)
+    {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (field->u > 1U)
+    {
+        return ESP_ERR_INVALID_ARG;
+    }
+    *out = (uint8_t)field->u;
+    return ESP_OK;
+}
+
+/* 校验 INT32 模式字段并取值，取值范围由调用方给出。 */
+static esp_err_t alarm_take_mode(const xiot_prop_val_t *field, int32_t min, int32_t max, uint8_t *out)
+{
+    if (field->type != XIOT_PROPERTY_TYPE_INT32)
+    {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (field->i < min || field->i > max)
+    {
+        return ESP_ERR_INVALID_ARG;
+    }
+    *out = (uint8_t)field->i;
+    return ESP_OK;
+}
+
+/* 解析 cron 字段，合法时返回它在完整性位图中的位置。 */
+static uint32_t alarm_parse_cron(const xiot_prop_val_t *field, iot_alarm_slot_t *alarm)
+{
+    if (alarm_copy_bounded_string(field, alarm->cron, IOT_ALARM_CRON_MAX_LEN) != ESP_OK)
+    {
+        return 0U;
+    }
+    return IOT_ALARM_FIELD_CRON;
+}
+
+/* 解析提醒文本字段，合法时返回它在完整性位图中的位置。 */
+static uint32_t alarm_parse_text(const xiot_prop_val_t *field, iot_alarm_slot_t *alarm)
+{
+    if (alarm_copy_bounded_string(field, alarm->text, IOT_ALARM_TEXT_MAX_LEN) != ESP_OK)
+    {
+        return 0U;
+    }
+    return IOT_ALARM_FIELD_TEXT;
+}
+
+/* 解析 enable 字段，合法时返回它在完整性位图中的位置。 */
+static uint32_t alarm_parse_enable(const xiot_prop_val_t *field, iot_alarm_slot_t *alarm)
+{
+    if (alarm_take_bool(field, &alarm->enable) != ESP_OK)
+    {
+        return 0U;
+    }
+    return IOT_ALARM_FIELD_ENABLE;
+}
+
+/* 解析播放模式字段，合法时返回它在完整性位图中的位置。 */
+static uint32_t alarm_parse_play_mode(const xiot_prop_val_t *field, iot_alarm_slot_t *alarm)
+{
+    if (alarm_take_mode(field, IOT_ALARM_PLAY_SYSTEM, IOT_ALARM_PLAY_VOICE, &alarm->play_mode) != ESP_OK)
+    {
+        return 0U;
+    }
+    return IOT_ALARM_FIELD_PLAY_MODE;
+}
+
+/* 解析时间模式字段，合法时返回它在完整性位图中的位置。 */
+static uint32_t alarm_parse_time_mode(const xiot_prop_val_t *field, iot_alarm_slot_t *alarm)
+{
+    if (alarm_take_mode(field, IOT_ALARM_TIME_FIXED, IOT_ALARM_TIME_INTERVAL, &alarm->time_mode) != ESP_OK)
+    {
+        return 0U;
+    }
+    return IOT_ALARM_FIELD_TIME_MODE;
+}
+
+/* 解析 used 字段，合法时返回它在完整性位图中的位置。 */
+static uint32_t alarm_parse_used(const xiot_prop_val_t *field, iot_alarm_slot_t *alarm)
+{
+    if (alarm_take_bool(field, &alarm->used) != ESP_OK)
+    {
+        return 0U;
+    }
+    return IOT_ALARM_FIELD_USED;
+}
+
+/* 按 PIID 解析一个组合字段，返回它在完整性位图中的位置；0 表示字段非法。 */
+static uint32_t alarm_parse_field(const xiot_prop_info_t *info, const xiot_prop_val_t *field,
+                                  iot_alarm_slot_t *alarm)
+{
+    switch (info->piid)
+    {
+    case AC_PIID_ALARM_CRON:
+        return alarm_parse_cron(field, alarm);
+    case AC_PIID_ALARM_TEXT:
+        return alarm_parse_text(field, alarm);
+    case AC_PIID_ALARM_ENABLE:
+        return alarm_parse_enable(field, alarm);
+    case AC_PIID_ALARM_PLAY_MODE:
+        return alarm_parse_play_mode(field, alarm);
+    case AC_PIID_ALARM_TIME_MODE:
+        return alarm_parse_time_mode(field, alarm);
+    case AC_PIID_ALARM_USED:
+        return alarm_parse_used(field, alarm);
+    default:
+        /* 未定义字段会破坏完整组合语义，必须拒绝。 */
+        return 0U;
+    }
+}
+
+/* 六个字段齐全且槽位整体合法才算通过。 */
+static bool alarm_combination_is_complete(uint32_t seen, const iot_alarm_slot_t *alarm)
+{
+    if (seen != ((1U << ALARM_COMBINATION_NUM) - 1U))
+    {
+        return false;
+    }
+    return alarm_slot_is_valid(alarm);
+}
+
 /**
  * @brief 严格解析完整的闹钟组合值。
  * @param[in] value 输入组合值。
@@ -781,134 +931,41 @@ static void alarm_on_near_wake(const app_event_t *event, void *ctx)
  */
 static esp_err_t alarm_combination_parse(const xiot_prop_val_t *value, iot_alarm_slot_t *alarm)
 {
-    /* 输入、输出、组合类型或组合容器任一无效时拒绝解析。 */
-    if (!value || !alarm || value->type != XIOT_PROPERTY_TYPE_COMBINATION || !value->p)
+    uint32_t seen = 0U; /* 已解析字段位图，用于拒绝缺失与重复字段。 */
+
+    /* 前置条件：输入、输出、组合类型和组合容器都要有效。 */
+    if (!value || !alarm)
     {
         return ESP_ERR_INVALID_ARG;
     }
-
+    if (value->type != XIOT_PROPERTY_TYPE_COMBINATION || !value->p)
+    {
+        return ESP_ERR_INVALID_ARG;
+    }
     const xiot_props_t *props = value->p; /* 输入组合属性容器。 */
-    /* 必须恰好包含六个字段，且元信息和值数组均存在。 */
     if (props->prop_cnt != ALARM_COMBINATION_NUM || !props->infos || !props->vals)
     {
         return ESP_ERR_INVALID_ARG;
     }
 
-    uint32_t seen = 0U; /* 已解析字段位图，用于拒绝缺失与重复字段。 */
+    /* 第 1 步：逐字段按 PIID 解析，位图记录出现过的字段。 */
     memset(alarm, 0, sizeof(*alarm));
-
-    /* index 遍历六个输入字段并按 PIID 严格解析。 */
     for (int index = 0; index < props->prop_cnt; index++)
     {
-        const uint16_t field_piid = props->infos[index].piid; /* 当前组合字段 PIID。 */
-        const xiot_prop_val_t *field = &props->vals[index];   /* 当前组合字段值。 */
-        uint32_t field_bit = 0U;                              /* 当前字段在完整性位图中的位置。 */
-
-        /* cron 字段必须为有界字符串；仅禁用槽位允许空表达式。 */
-        if (field_piid == AC_PIID_ALARM_CRON)
-        {
-            field_bit = 1U << 0;
-            /* 类型、指针或长度任一不合法时拒绝输入。 */
-            if (field->type != XIOT_PROPERTY_TYPE_STRING || !field->s)
-            {
-                return ESP_ERR_INVALID_ARG;
-            }
-            size_t length = strnlen(field->s, IOT_ALARM_CRON_MAX_LEN + 1U); /* cron 的有界字节长度。 */
-            /* cron 超过明确上限时拒绝输入。 */
-            if (length > IOT_ALARM_CRON_MAX_LEN)
-            {
-                return ESP_ERR_INVALID_ARG;
-            }
-            memcpy(alarm->cron, field->s, length + 1U);
-        }
-        /* 提醒文本必须为有界字符串，允许空文本。 */
-        else if (field_piid == AC_PIID_ALARM_TEXT)
-        {
-            field_bit = 1U << 1;
-            /* 类型或字符串指针不合法时拒绝输入。 */
-            if (field->type != XIOT_PROPERTY_TYPE_STRING || !field->s)
-            {
-                return ESP_ERR_INVALID_ARG;
-            }
-            size_t length = strnlen(field->s, IOT_ALARM_TEXT_MAX_LEN + 1U); /* 提醒文本的有界字节长度。 */
-            /* 提醒文本超过明确上限时拒绝输入。 */
-            if (length > IOT_ALARM_TEXT_MAX_LEN)
-            {
-                return ESP_ERR_INVALID_ARG;
-            }
-            memcpy(alarm->text, field->s, length + 1U);
-        }
-        /* enable 字段必须为规范布尔值。 */
-        else if (field_piid == AC_PIID_ALARM_ENABLE)
-        {
-            field_bit = 1U << 2;
-            /* 类型不是 BOOL 或数值不在 0..1 时拒绝输入。 */
-            if (field->type != XIOT_PROPERTY_TYPE_BOOL || field->u > 1U)
-            {
-                return ESP_ERR_INVALID_ARG;
-            }
-            alarm->enable = (uint8_t)field->u;
-        }
-        /* play_mode 经 JSON 解析后必须为 INT32，且范围为 0..1。 */
-        else if (field_piid == AC_PIID_ALARM_PLAY_MODE)
-        {
-            field_bit = 1U << 3;
-            /* 类型不是 INT32 或模式不在 0..1 时拒绝输入。 */
-            if (field->type != XIOT_PROPERTY_TYPE_INT32 ||
-                field->i < IOT_ALARM_PLAY_SYSTEM || field->i > IOT_ALARM_PLAY_VOICE)
-            {
-                return ESP_ERR_INVALID_ARG;
-            }
-            alarm->play_mode = (uint8_t)field->i;
-        }
-        /* time_mode 经 JSON 解析后必须为 INT32，且范围为 1..2。 */
-        else if (field_piid == AC_PIID_ALARM_TIME_MODE)
-        {
-            field_bit = 1U << 4;
-            /* 类型不是 INT32 或模式不在 1..2 时拒绝输入。 */
-            if (field->type != XIOT_PROPERTY_TYPE_INT32 ||
-                field->i < IOT_ALARM_TIME_FIXED || field->i > IOT_ALARM_TIME_INTERVAL)
-            {
-                return ESP_ERR_INVALID_ARG;
-            }
-            alarm->time_mode = (uint8_t)field->i;
-        }
-        /* used 字段必须为规范布尔值。 */
-        else if (field_piid == AC_PIID_ALARM_USED)
-        {
-            field_bit = 1U << 5;
-            /* 类型不是 BOOL 或数值不在 0..1 时拒绝输入。 */
-            if (field->type != XIOT_PROPERTY_TYPE_BOOL || field->u > 1U)
-            {
-                return ESP_ERR_INVALID_ARG;
-            }
-            alarm->used = (uint8_t)field->u;
-        }
-        /* 未定义字段会破坏完整组合语义，必须拒绝。 */
-        else
-        {
-            return ESP_ERR_INVALID_ARG;
-        }
-
-        /* 当前 PIID 已出现时拒绝重复字段。 */
-        if ((seen & field_bit) != 0U)
+        uint32_t field_bit = alarm_parse_field(&props->infos[index], &props->vals[index], alarm);
+        /* 字段非法、PIID 未知或同一 PIID 重复出现都拒绝。 */
+        if (field_bit == 0U || (seen & field_bit) != 0U)
         {
             return ESP_ERR_INVALID_ARG;
         }
         seen |= field_bit;
     }
 
-    /* 六个字段未全部出现时拒绝输入。 */
-    if (seen != ((1U << ALARM_COMBINATION_NUM) - 1U))
+    /* 第 2 步：六个字段齐全且槽位整体合法才算通过。 */
+    if (!alarm_combination_is_complete(seen, alarm))
     {
         return ESP_ERR_INVALID_ARG;
     }
-    /* cron 表达式或槽位范围未通过最终校验时拒绝输入。 */
-    if (!alarm_slot_is_valid(alarm))
-    {
-        return ESP_ERR_INVALID_ARG;
-    }
-
     return ESP_OK;
 }
 
