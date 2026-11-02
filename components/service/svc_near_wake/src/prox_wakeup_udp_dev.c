@@ -72,51 +72,63 @@ static inline void del_prox_dev(prox_wakeup_udp_dev_t *dev)
  * @param rms 设备的唤醒音量值。
  * @return 新增或更新的设备节点；IP 地址为空或内存分配失败时返回 NULL。
  */
+/* 新建一个 UDP 邻近设备节点并挂到链表尾；分配失败返回 NULL。 */
+static prox_wakeup_udp_dev_t *prox_udp_dev_create(const char *ip_addr, uint8_t len)
+{
+    prox_wakeup_udp_dev_t *dev = malloc(sizeof(prox_wakeup_udp_dev_t)); /* 新设备节点 */
+
+    /* 前置条件：节点分配失败时返回 NULL。 */
+    if (!dev)
+    {
+        joyinside_log_err(TAG, "malloc prox udp dev failed\n");
+        return NULL;
+    }
+    memset(dev, 0, sizeof(prox_wakeup_udp_dev_t));
+
+    dev->ip_addr = (char *)malloc(len + 1);
+    /* 前置条件：IP 字符串分配失败时释放节点并返回 NULL。 */
+    if (!dev->ip_addr)
+    {
+        free(dev);
+        joyinside_log_err(TAG, "malloc ip addr failed\n");
+        return NULL;
+    }
+    strncpy(dev->ip_addr, ip_addr, len);
+    dev->ip_addr[len] = '\0';
+
+    append_prox_dev(dev);
+    return dev;
+}
+
 prox_wakeup_udp_dev_t *prox_wakeup_udp_dev_add(const char *ip_addr, uint8_t priority, int32_t rms)
 {
-    /* 保存新增或已存在的目标设备节点。 */
-    prox_wakeup_udp_dev_t *dev = NULL;
+    prox_wakeup_udp_dev_t *dev = NULL; /* 新增或已存在的目标设备节点 */
 
     joyinside_mutex_lock(dev_mutex);
 
-    /* 记录 IP 地址长度，用于校验和分配存储空间。 */
+    /* 前置条件：IP 地址为空时，既不新增也不更新。 */
     uint8_t len = strlen(ip_addr);
-    /* IP 地址为空时终止新增或更新。 */
     if (len == 0)
     {
         joyinside_log_err(TAG, "invalid ip addr\n");
         goto exit;
     }
 
+    /* 第 1 步：没缓存过这个 IP 时新建节点。 */
     dev = find_prox_dev(ip_addr);
-    /* 未缓存该 IP 对应的设备时创建新节点。 */
     if (!dev)
     {
-        dev = malloc(sizeof(prox_wakeup_udp_dev_t));
-        /* 设备节点内存分配失败时终止新增。 */
+        dev = prox_udp_dev_create(ip_addr, len);
+        /* 前置条件：新建失败时直接结束。 */
         if (!dev)
         {
-            joyinside_log_err(TAG, "malloc prox udp dev failed\n");
             goto exit;
         }
-        memset(dev, 0, sizeof(prox_wakeup_udp_dev_t));
-
-        dev->ip_addr = (char *)malloc(len + 1);
-        /* IP 地址内存分配失败时释放节点并终止新增。 */
-        if (!dev->ip_addr)
-        {
-            free(dev);
-            dev = NULL;
-            joyinside_log_err(TAG, "malloc ip addr failed\n");
-            goto exit;
-        }
-        strncpy(dev->ip_addr, ip_addr, len);
-        dev->ip_addr[len] = '\0';
-
-        append_prox_dev(dev);
-        joyinside_log_info(TAG, "add new wakeup udp dev, pri:%d, rms:%d, ip_addr:%s\n", priority, rms, ip_addr);
+        joyinside_log_info(TAG, "add new wakeup udp dev, pri:%d, rms:%d, ip_addr:%s\n", priority,
+                           rms, ip_addr);
     }
 
+    /* 第 2 步：刷新优先级和音量。 */
     dev->priority = priority;
     dev->rms = rms;
 
