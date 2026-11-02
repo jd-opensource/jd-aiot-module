@@ -252,7 +252,6 @@ static void test_play_ack(uint32_t request, esp_err_t result)
  */
 static void play_ring_reset(void)
 {
-
     s_play.ring.head = 0;
     s_play.ring.tail = 0;
     s_play.ring.used = 0;
@@ -266,7 +265,6 @@ static void play_ring_reset(void)
  */
 static void play_ring_write(const uint8_t *data, int len)
 {
-
     /* 阶段一：若空间不足，移动读游标丢弃最旧字节并累计溢出次数。 */
     if (s_play.ring.used + len > PLAY_RING_BUF_SIZE)
     {
@@ -302,7 +300,6 @@ static void play_ring_write(const uint8_t *data, int len)
  */
 static bool play_ring_prepend(const uint8_t *data, int len)
 {
-
     /* 条件一：前插长度非正；条件二：前插后播放环容量不足。 */
     if (len <= 0 || s_play.ring.used + len > PLAY_RING_BUF_SIZE)
     {
@@ -334,7 +331,6 @@ static bool play_ring_prepend(const uint8_t *data, int len)
  */
 static int play_ring_peek(uint8_t *buf, int max_len)
 {
-
     /* 条件：播放环为空，没有可预览数据。 */
     if (s_play.ring.used == 0)
     {
@@ -363,7 +359,6 @@ static int play_ring_peek(uint8_t *buf, int max_len)
  */
 static void play_ring_drop(int len)
 {
-
     /* 条件：请求丢弃长度超过当前有效数据量。 */
     if (len > s_play.ring.used)
     {
@@ -438,7 +433,6 @@ static bool engine_post(uint8_t type, uint16_t ctrl, uint32_t arg, const uint8_t
  */
 static void drain_wdt_arm_locked(uint32_t timeout_us)
 {
-
     /* 条件：结束等待看门狗尚未创建。 */
     if (!s_play.drain_wdt)
     {
@@ -457,7 +451,6 @@ static void drain_wdt_arm_locked(uint32_t timeout_us)
  */
 static void drain_wdt_disarm(void)
 {
-
     /* 条件：结束等待看门狗已创建。 */
     if (s_play.drain_wdt)
     {
@@ -472,7 +465,6 @@ static void drain_wdt_disarm(void)
  */
 static void prebuf_timer_arm_locked(void)
 {
-
     /* 条件：预缓冲定时器尚未创建。 */
     if (!s_play.prebuf_timer)
     {
@@ -492,7 +484,6 @@ static void prebuf_timer_arm_locked(void)
  */
 static void prebuf_timer_disarm_locked(void)
 {
-
     /* 条件：预缓冲定时器已创建。 */
     if (s_play.prebuf_timer)
     {
@@ -506,7 +497,6 @@ static void prebuf_timer_disarm_locked(void)
  */
 static void play_retry_arm_locked(void)
 {
-
     /* 条件：复用的预缓冲定时器尚未创建。 */
     if (!s_play.prebuf_timer)
     {
@@ -536,7 +526,6 @@ static void play_stream_reset(void)
  */
 static void play_ack_timeout_bump(const char *what)
 {
-
     int n = ++s_play.hang.no_ack; /* 更新后的连续确认超时次数 */
     bool report = n >= CODEC_HANG_TIMEOUTS && !s_play.hang.reported; /* 本次是否首次达到上报阈值 */
     /* 条件：本次首次达到连续超时上报阈值。 */
@@ -561,7 +550,6 @@ static void play_ack_timeout_bump(const char *what)
  */
 static void cloud_try_release_uplink(void)
 {
-
     /* 条件一：播放器空闲；条件二：TTS 或书流已结束；条件三：上行仍被阻塞。 */
     if (s_play.state == PLAY_IDLE && (s_play.stream.tts_done || us673_book_eof()) &&
         s_play.stream.hd_block)
@@ -647,7 +635,6 @@ static void play_log_stuck_round(void)
  */
 static void prebuf_timer_cb(void *arg)
 {
-
     (void)arg;
     engine_post(PM_GET, 0, 0, NULL, 0);
 }
@@ -659,7 +646,6 @@ static void prebuf_timer_cb(void *arg)
  */
 static void drain_wdt_cb(void *arg)
 {
-
     (void)arg;
     engine_post(PM_CTRL, PC_DRAIN_TIMEOUT, 0, NULL, 0);
 }
@@ -907,7 +893,6 @@ static bool play_serve_get_locked(void)
  */
 static bool play_on_get_locked(void)
 {
-
     s_play.stream.parked_get = true;
     /* 条件一：共享播放器空闲；条件二：产测音频未占用播放通道。 */
     if (s_play.state == PLAY_IDLE && !factory_audio_active())
@@ -1596,7 +1581,6 @@ uint32_t play_owner_generation(void)
  */
 void drv_us673_play_feed(const uint8_t *data, int len)
 {
-
     /* 条件一：OTA 正在运行；条件二：长度非正；条件三：长度超过单条消息容量。 */
     if (drv_us673_is_ota_running() || len <= 0 || len > PLAY_DATA_MAX_LEN)
     {
@@ -1611,7 +1595,6 @@ void drv_us673_play_feed(const uint8_t *data, int len)
  */
 void drv_us673_play_end(void)
 {
-
     engine_post(PM_CTRL, PC_PLAY_END, 0, NULL, 0);
 }
 
@@ -1621,7 +1604,6 @@ void drv_us673_play_end(void)
  */
 void drv_us673_play_reset(void)
 {
-
     engine_post(PM_CTRL, PC_PLAY_RESET, 0, NULL, 0);
 }
 
@@ -1631,7 +1613,6 @@ void drv_us673_play_reset(void)
  */
 void drv_us673_reset_owner(void)
 {
-
     engine_post(PM_CTRL, PC_RESET_OWNER, 0, NULL, 0);
 }
 
@@ -1653,7 +1634,6 @@ void play_factory_reset(void)
  */
 bool drv_us673_is_playing(void)
 {
-
     return s_play.state != PLAY_IDLE || s_play.ring.used > 0;
 }
 
@@ -1663,7 +1643,6 @@ bool drv_us673_is_playing(void)
  */
 int drv_us673_pending_bytes(void)
 {
-
     return s_play.ring.used;
 }
 
@@ -1673,7 +1652,6 @@ int drv_us673_pending_bytes(void)
  */
 void drv_us673_uplink_block_begin(void)
 {
-
     engine_post(PM_CTRL, PC_UPLINK_BEGIN, 0, NULL, 0);
 }
 
@@ -1683,7 +1661,6 @@ void drv_us673_uplink_block_begin(void)
  */
 void drv_us673_reply_all_sent(void)
 {
-
     engine_post(PM_CTRL, PC_REPLY_ALL_SENT, 0, NULL, 0);
 }
 
@@ -1693,7 +1670,6 @@ void drv_us673_reply_all_sent(void)
  */
 void drv_us673_uplink_block_clear(void)
 {
-
     engine_post(PM_CTRL, PC_UPLINK_CLEAR, 0, NULL, 0);
 }
 
@@ -2250,7 +2226,6 @@ static void engine_tick(void)
  */
 static void play_engine_task(void *arg)
 {
-
     (void)arg;
     play_msg_t msg; /* 当前消费的播放消息 */
     while (us673_running())
