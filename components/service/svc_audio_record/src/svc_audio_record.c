@@ -66,6 +66,9 @@
 #define RECORD_INPUT_CHANNELS   2
 #define RECORD_OUTPUT_CHANNELS  4
 #define RECORD_SAMPLE_BYTES     2
+#define WAV_RIFF_HEAD_BYTES     12
+#define WAV_FMT_MIN_BYTES       16
+#define PLAY_FEED_WAIT_MS       20
 #define RECORD_OUTPUT_BYTES     (DRV_US673_RECORD_FRAME_BYTES * RECORD_OUTPUT_CHANNELS / \
                                  RECORD_INPUT_CHANNELS)
 
@@ -127,69 +130,79 @@ static const httpd_uri_t k_ws_uri =
 /* 测试状态，只由 audio_ctrl 任务推进。 */
 typedef enum
 {
-    TEST_NORMAL = 0,                       /* 正常业务，未占用 US673 */
-    TEST_ENTERING,                         /* 正在暂停云服务并申请录音资源 */
-    TEST_READY,                            /* 已进入测试，可录音或播放 */
-    TEST_STARTING,                         /* 正在等 US673 开始录音 */
-    TEST_RECORDING,                        /* 录音数据正在上传 */
-    TEST_STOPPING,                         /* 正在停止录音 */
-    TEST_EXITING,                          /* 正在恢复正常业务 */
-    TEST_ERROR,                            /* 清理或恢复不完整，必须再次恢复 */
+    TEST_NORMAL = 0,                                     /* 正常业务，未占用 US673 */
+    TEST_ENTERING,                                       /* 正在暂停云服务并申请录音资源 */
+    TEST_READY,                                          /* 已进入测试，可录音或播放 */
+    TEST_STARTING,                                       /* 正在等 US673 开始录音 */
+    TEST_RECORDING,                                      /* 录音数据正在上传 */
+    TEST_STOPPING,                                       /* 正在停止录音 */
+    TEST_EXITING,                                        /* 正在恢复正常业务 */
+    TEST_ERROR,                                          /* 清理或恢复不完整，必须再次恢复 */
 } test_state_t;
 
 /* 控制任务接收的内部消息类型。 */
 typedef enum
 {
-    CTRL_ENABLE,                           /* AT 启停 HTTP 服务 */
-    CTRL_ENABLE_ON_NET,                    /* AT 进入测试态并在网络就绪后启服 */
-    CTRL_CONFIGURE,                        /* WS 设置录音通道模式 */
-    CTRL_ENTER,                            /* WS 进入测试态 */
-    CTRL_RECORD_START,                     /* WS 开始录音 */
-    CTRL_RECORD_STOP,                      /* WS 停止录音 */
-    CTRL_EXIT,                             /* WS 结束当前会话但保留测试态 */
-    CTRL_PLAY_START,                       /* WS 开始 URL 播放 */
-    CTRL_PLAY_STOP,                        /* WS 停止 URL 播放 */
-    CTRL_DUPLEX_START,                     /* WS 同时开始录音与 URL 播放 */
-    CTRL_DUPLEX_STOP,                      /* WS 同时停止播放与录音 */
-    CTRL_PLAY_DONE,                        /* 下载线程报告自然完成或失败 */
-    CTRL_CLIENT_CLOSED,                    /* 唯一 WS 客户端已断开 */
-    CTRL_NETWORK_DOWN,                     /* Wi-Fi 失去可用 IP */
+    CTRL_ENABLE,                                         /* AT 启停 HTTP 服务 */
+    CTRL_ENABLE_ON_NET,                                  /* AT 进入测试态并在网络就绪后启服 */
+    CTRL_CONFIGURE,                                      /* WS 设置录音通道模式 */
+    CTRL_ENTER,                                          /* WS 进入测试态 */
+    CTRL_RECORD_START,                                   /* WS 开始录音 */
+    CTRL_RECORD_STOP,                                    /* WS 停止录音 */
+    CTRL_EXIT,                                           /* WS 结束当前会话但保留测试态 */
+    CTRL_PLAY_START,                                     /* WS 开始 URL 播放 */
+    CTRL_PLAY_STOP,                                      /* WS 停止 URL 播放 */
+    CTRL_DUPLEX_START,                                   /* WS 同时开始录音与 URL 播放 */
+    CTRL_DUPLEX_STOP,                                    /* WS 同时停止播放与录音 */
+    CTRL_PLAY_DONE,                                      /* 下载线程报告自然完成或失败 */
+    CTRL_CLIENT_CLOSED,                                  /* 唯一 WS 客户端已断开 */
+    CTRL_NETWORK_DOWN,                                   /* Wi-Fi 失去可用 IP */
 } ctrl_type_t;
 
 /* 下载 worker 写入 ctrl_msg_t.mode 的结果码。 */
 typedef enum
 {
-    PLAY_TASK_OK = 0,                      /* WAV 已全部送入并收到播放排空确认 */
-    PLAY_TASK_FAILED,                      /* 下载、WAV 解析或普通播放步骤失败 */
-    PLAY_TASK_RECOVERY_FAILED,             /* 停止恢复也失败，控制任务必须硬复位 US673 */
+    PLAY_TASK_OK = 0,                                    /* WAV 已全部送入并收到播放排空确认 */
+    PLAY_TASK_FAILED,                                    /* 下载、WAV 解析或普通播放步骤失败 */
+    PLAY_TASK_RECOVERY_FAILED,                           /* 停止恢复也失败，控制任务必须硬复位 US673 */
 } play_task_result_t;
 
 /* 所有控制来源统一投递的有界消息。 */
 typedef struct
 {
-    ctrl_type_t type;                      /* 控制动作 */
-    char request_id[REQUEST_ID_MAX + 1];   /* WS 请求关联 ID */
-    char command[32];                      /* WS 命令名，用于原样响应 */
-    char url[URL_MAX + 1];                 /* WAV 下载地址 */
-    uint8_t mode;                          /* 服务开关或录音模式；播放完成时存结果码 */
-    uint8_t volume;                        /* configure 携带的 0～100 播放音量 */
-    bool has_volume;                       /* configure 是否显式给了音量 */
-    bool loop;                             /* WAV 是否循环播放 */
-    bool mono_output;                      /* 双工 AFE 是否只输出 AEC 单声道 */
-    uint32_t generation;                   /* 播放代际，用于淘汰旧完成事件 */
-    uint32_t ws_generation;                /* WS 代际，用于淘汰旧连接命令 */
-    bool ws_command;                       /* 是否来自 WS 连接 */
-    audio_test_status_cb_t status_cb;      /* AT 异步结果回调 */
-    void *status_ctx;                      /* AT 回调上下文 */
+    ctrl_type_t type;                                    /* 控制动作 */
+    char request_id[REQUEST_ID_MAX + 1];                 /* WS 请求关联 ID */
+    char command[32];                                    /* WS 命令名，用于原样响应 */
+    char url[URL_MAX + 1];                               /* WAV 下载地址 */
+    uint8_t mode;                                        /* 服务开关或录音模式；播放完成时存结果码 */
+    uint8_t volume;                                      /* configure 携带的 0～100 播放音量 */
+    bool has_volume;                                     /* configure 是否显式给了音量 */
+    bool loop;                                           /* WAV 是否循环播放 */
+    bool mono_output;                                    /* 双工 AFE 是否只输出 AEC 单声道 */
+    uint32_t generation;                                 /* 播放代际，用于淘汰旧完成事件 */
+    uint32_t ws_generation;                              /* WS 代际，用于淘汰旧连接命令 */
+    bool ws_command;                                     /* 是否来自 WS 连接 */
+    audio_test_status_cb_t status_cb;                    /* AT 异步结果回调 */
+    void *status_ctx;                                    /* AT 回调上下文 */
 } ctrl_msg_t;
 
 /* 下载线程持有的不可变播放参数。 */
 typedef struct
 {
-    char url[URL_MAX + 1];                 /* PC 端 WAV 地址 */
-    bool loop;                             /* 是否在同一 URL 上循环下载 */
-    uint32_t generation;                   /* 创建任务时的播放代际 */
+    char url[URL_MAX + 1];                               /* PC 端 WAV 地址 */
+    bool loop;                                           /* 是否在同一 URL 上循环下载 */
+    uint32_t generation;                                 /* 创建任务时的播放代际 */
 } play_args_t;
+
+/* 一轮 WAV 块扫描的解析状态，循环里只靠它传递进度。 */
+typedef struct
+{
+    esp_http_client_handle_t client;                     /* 本轮下载的 HTTP 客户端 */
+    uint8_t buf[HTTP_READ_BYTES];                        /* 块头数据与 PCM 数据的复用缓冲区 */
+    bool fmt_ok;                                         /* 是否已解析到受支持的 fmt 块 */
+    bool data_seen;                                      /* 是否已处理到 data 块 */
+    bool *playing_reported;                              /* 首块 PCM 是否已上报播放，跨轮共用 */
+} wav_scan_t;
 
 /* 控制消息处理函数，排列顺序与原 switch 的 case 顺序一致。 */
 static void ctrl_enable_on_net_handle(const ctrl_msg_t *msg);
@@ -210,8 +223,8 @@ static void ctrl_client_closed_handle(const ctrl_msg_t *msg);
 /* 控制消息分派表：一行一个消息类型，处理函数名与消息名同构。 */
 static const struct
 {
-    ctrl_type_t type;                      /* 控制消息类型 */
-    void (*handle)(const ctrl_msg_t *msg); /* 同名处理函数 */
+    ctrl_type_t type;                                    /* 控制消息类型 */
+    void (*handle)(const ctrl_msg_t *msg);               /* 同名处理函数 */
 } k_ctrl_dispatch[] =
 {
     { CTRL_ENABLE_ON_NET, ctrl_enable_on_net_handle },
@@ -270,33 +283,33 @@ static atomic_bool s_enable_on_net_requested;
  * worker 更新数据统计和停止观察值，跨上下文发送由 ws_lock 协调。 */
 static struct
 {
-    QueueHandle_t queue;                   /* 控制消息队列 */
-    SemaphoreHandle_t ws_lock;             /* 串行化 WS 发送 */
-    SemaphoreHandle_t record_done;         /* 录音线程退出确认 */
-    SemaphoreHandle_t play_done;           /* 播放线程退出确认 */
-    TaskHandle_t control_task;             /* 唯一控制任务 */
-    TaskHandle_t record_task;              /* 当前录音上传任务 */
-    TaskHandle_t play_task;                /* 当前 WAV 下载任务 */
-    httpd_handle_t server;                 /* 测试 HTTP 服务句柄 */
-    int client_fd;                         /* 唯一 WS 客户端套接字 */
-    volatile test_state_t state;           /* 当前测试状态 */
-    uint8_t mode;                          /* 当前录音通道组合 */
-    bool enabled;                          /* AT 层可见的服务启用状态 */
-    bool wake_before;                      /* 进入测试前的唤醒开关 */
-    audio_test_status_cb_t enable_cb;      /* 等网络就绪的单次启服结果回调 */
-    void *enable_ctx;                      /* 等网络就绪的启服回调上下文 */
-    volatile bool record_stop;             /* 请求录音 worker 退出 */
-    volatile bool mono_output;             /* 当前是否只输出 AEC 单声道 */
-    volatile bool play_stop;               /* 请求播放 worker 退出 */
-    uint32_t play_generation;              /* 当前播放代际 */
-    volatile uint32_t ws_generation;       /* 当前 WS 连接代际 */
-    uint32_t up_frames;                    /* 已上传录音帧数 */
-    uint32_t up_bytes;                     /* 已上传 PCM 字节数 */
-    uint32_t ws_errors;                    /* WS 发送失败次数 */
-    int64_t last_stats_us;                 /* 最近统计上报时间，单位微秒 */
-    uint32_t sequence_gaps;                /* 录音序号缺失总数 */
-    uint32_t expected_sequence;            /* 下一帧期望序号 */
-    bool sequence_valid;                   /* 期望序号是否已建立 */
+    QueueHandle_t queue;                                 /* 控制消息队列 */
+    SemaphoreHandle_t ws_lock;                           /* 串行化 WS 发送 */
+    SemaphoreHandle_t record_done;                       /* 录音线程退出确认 */
+    SemaphoreHandle_t play_done;                         /* 播放线程退出确认 */
+    TaskHandle_t control_task;                           /* 唯一控制任务 */
+    TaskHandle_t record_task;                            /* 当前录音上传任务 */
+    TaskHandle_t play_task;                              /* 当前 WAV 下载任务 */
+    httpd_handle_t server;                               /* 测试 HTTP 服务句柄 */
+    int client_fd;                                       /* 唯一 WS 客户端套接字 */
+    volatile test_state_t state;                         /* 当前测试状态 */
+    uint8_t mode;                                        /* 当前录音通道组合 */
+    bool enabled;                                        /* AT 层可见的服务启用状态 */
+    bool wake_before;                                    /* 进入测试前的唤醒开关 */
+    audio_test_status_cb_t enable_cb;                    /* 等网络就绪的单次启服结果回调 */
+    void *enable_ctx;                                    /* 等网络就绪的启服回调上下文 */
+    volatile bool record_stop;                           /* 请求录音 worker 退出 */
+    volatile bool mono_output;                           /* 当前是否只输出 AEC 单声道 */
+    volatile bool play_stop;                             /* 请求播放 worker 退出 */
+    uint32_t play_generation;                            /* 当前播放代际 */
+    volatile uint32_t ws_generation;                     /* 当前 WS 连接代际 */
+    uint32_t up_frames;                                  /* 已上传录音帧数 */
+    uint32_t up_bytes;                                   /* 已上传 PCM 字节数 */
+    uint32_t ws_errors;                                  /* WS 发送失败次数 */
+    int64_t last_stats_us;                               /* 最近统计上报时间，单位微秒 */
+    uint32_t sequence_gaps;                              /* 录音序号缺失总数 */
+    uint32_t expected_sequence;                          /* 下一帧期望序号 */
+    bool sequence_valid;                                 /* 期望序号是否已建立 */
 } s_test =
 {
     .client_fd = -1,
@@ -594,207 +607,282 @@ static uint32_t le32(const uint8_t *p)
  * @param playing_reported 首块PCM是否已上报播放事件的标记。
  * @return true表示WAV数据完整送入，false表示下载、格式、送入或停止失败。
  */
-static bool wav_stream_once(const char *url, bool *playing_reported)
+/* 建链并打开 WAV 下载；失败时打印原因并返回 NULL。 */
+static esp_http_client_handle_t wav_open(const char *url)
 {
-    /* 本轮WAV下载使用的HTTP客户端配置。 */
     esp_http_client_config_t config =
     {
         .url = url,
         .timeout_ms = HTTP_TIMEOUT_MS,
         .crt_bundle_attach = esp_crt_bundle_attach,
-    };
-    /* 本轮WAV下载的HTTP客户端句柄。 */
-    esp_http_client_handle_t client = esp_http_client_init(&config);
-    /* HTTP客户端初始化失败时不能继续下载。 */
+    }; /* 本轮 WAV 下载的 HTTP 客户端配置。 */
+    esp_http_client_handle_t client = esp_http_client_init(&config); /* 本轮下载的 HTTP 客户端。 */
+
+    /* HTTP 客户端初始化失败时不能继续下载。 */
     if (!client)
     {
         joyinside_log_err(TAG, "WAV HTTP客户端初始化失败: %s", url);
-        return false;
+        return NULL;
     }
-    /* HTTP连接建立结果。 */
-    esp_err_t open_err = esp_http_client_open(client, 0);
-    /* HTTP连接建立失败时释放客户端并返回失败。 */
+    esp_err_t open_err = esp_http_client_open(client, 0); /* HTTP 连接建立结果。 */
+
+    /* HTTP 连接建立失败时释放客户端并返回失败。 */
     if (open_err != ESP_OK)
     {
         joyinside_log_err(TAG, "WAV HTTP连接失败: %s (%s)", url, esp_err_to_name(open_err));
         esp_http_client_cleanup(client);
-        return false;
+        return NULL;
     }
+    return client;
+}
 
-    /* HTTP响应头长度，负值表示读取失败。 */
-    int64_t header_len = esp_http_client_fetch_headers(client);
-    /* HTTP响应状态码。 */
-    int status = esp_http_client_get_status_code(client);
-    /* RIFF文件头缓冲区。 */
-    uint8_t head[12];
-    /* 当前WAV下载与解析是否仍有效。 */
-    bool ok = header_len >= 0;
-    /* HTTP响应头读取失败时终止后续解析。 */
-    if (!ok)
+/* 校验 HTTP 响应头与 RIFF 文件头；返回 false 表示这一轮不用继续。 */
+static bool wav_check_header(esp_http_client_handle_t client, const char *url)
+{
+    int64_t header_len = esp_http_client_fetch_headers(client); /* 响应头长度，负值表示读取失败。 */
+    int status = esp_http_client_get_status_code(client);       /* HTTP 响应状态码。 */
+    uint8_t head[WAV_RIFF_HEAD_BYTES];                          /* RIFF 文件头缓冲区。 */
+
+    /* HTTP 响应头读取失败时终止后续解析。 */
+    if (header_len < 0)
     {
         joyinside_log_err(TAG, "WAV HTTP响应头读取失败: %s", url);
+        return false;
     }
-    /* HTTP状态码低于200或达到300时视为请求失败。 */
-    else if (status < 200 || status >= 300)
+    /* HTTP 状态码低于 200 或达到 300 时视为请求失败。 */
+    if (status < 200 || status >= 300)
     {
         joyinside_log_err(TAG, "WAV HTTP状态码异常: %d", status);
-        ok = false;
+        return false;
     }
-    /* HTTP响应体不足完整RIFF头时视为格式失败。 */
-    else if (!http_read_exact(client, head, sizeof(head)))
+    /* HTTP 响应体不足完整 RIFF 头时视为格式失败。 */
+    if (!http_read_exact(client, head, sizeof(head)))
     {
         joyinside_log_err(TAG, "WAV RIFF头读取失败: 需要%u字节", (unsigned)sizeof(head));
-        ok = false;
+        return false;
     }
-    /* RIFF标识错误或WAVE类型错误时拒绝该文件。 */
-    else if (memcmp(head, "RIFF", 4) != 0 || memcmp(head + 8, "WAVE", 4) != 0)
+    /* RIFF 标识错误或 WAVE 类型错误时拒绝该文件。 */
+    if (memcmp(head, "RIFF", 4) != 0 || memcmp(head + 8, "WAVE", 4) != 0)
     {
         joyinside_log_err(TAG, "WAV RIFF/WAVE标识无效");
-        ok = false;
+        return false;
     }
+    return true;
+}
 
-    /* 是否已经解析到受支持的fmt块。 */
-    bool fmt_ok = false;
-    /* 是否已经处理到data块。 */
-    bool data_seen = false;
-    /* RIFF头有效时通知客户端进入缓冲阶段。 */
+/* fmt 块是否为 PCM、单声道、16kHz、字节率 32000、块对齐 2、16 位。 */
+static bool wav_is_pcm16_mono_16k(const uint8_t *fmt)
+{
+    return le16(fmt) == 1 && le16(fmt + 2) == 1 && le32(fmt + 4) == 16000
+        && le32(fmt + 8) == 32000 && le16(fmt + 12) == 2 && le16(fmt + 14) == 16;
+}
+
+/* 读取并校验 fmt 块；格式不支持只记日志，由 data 块或收尾判断拒绝。 */
+static bool wav_read_fmt(wav_scan_t *scan, uint32_t size)
+{
+    /* fmt 块短于标准字段或超过临时缓冲区时拒绝。 */
+    if (size < WAV_FMT_MIN_BYTES || size > sizeof(scan->buf))
+    {
+        joyinside_log_err(TAG, "WAV fmt块长度非法: %u", (unsigned)size);
+        return false;
+    }
+    /* fmt 块数据读取不完整时结束解析。 */
+    if (!http_read_exact(scan->client, scan->buf, size))
+    {
+        joyinside_log_err(TAG, "WAV fmt块读取失败: %u字节", (unsigned)size);
+        return false;
+    }
+    scan->fmt_ok = wav_is_pcm16_mono_16k(scan->buf);
+
+    /* 格式不支持时把六个字段都打出来，方便对照网站导出参数。 */
+    if (!scan->fmt_ok)
+    {
+        joyinside_log_err(TAG,
+            "WAV fmt不支持: format=%u channels=%u rate=%u byte_rate=%u align=%u bits=%u",
+            (unsigned)le16(scan->buf), (unsigned)le16(scan->buf + 2), (unsigned)le32(scan->buf + 4),
+            (unsigned)le32(scan->buf + 8), (unsigned)le16(scan->buf + 12),
+            (unsigned)le16(scan->buf + 14));
+    }
+    return true;
+}
+
+/* 读掉并丢弃扩展块的负载。 */
+static bool wav_skip_bytes(wav_scan_t *scan, uint32_t size, const uint8_t *chunk)
+{
+    uint32_t remain = size; /* 当前扩展块尚未跳过的字节数。 */
+
+    while (remain && !s_test.play_stop)
+    {
+        size_t take = remain > sizeof(scan->buf) ? sizeof(scan->buf) : remain; /* 本次丢弃的字节数。 */
+
+        /* 扩展块读取不完整时结束解析。 */
+        if (!http_read_exact(scan->client, scan->buf, take))
+        {
+            joyinside_log_err(TAG, "WAV扩展块读取失败: 类型=%.4s 剩余%u字节",
+                              (const char *)chunk, (unsigned)remain);
+            return false;
+        }
+        remain -= (uint32_t)take;
+    }
+    return true;
+}
+
+/* 送入一块 PCM：读一块、等播放环降到水位以下再送，首块成功后上报播放开始。 */
+static bool wav_feed_pcm_block(wav_scan_t *scan, uint32_t *remain)
+{
+    size_t take = *remain > sizeof(scan->buf) ? sizeof(scan->buf) : *remain; /* 本次送入的 PCM 字节数。 */
+
+    /* PCM 数据读取不完整时结束播放。 */
+    if (!http_read_exact(scan->client, scan->buf, take))
+    {
+        joyinside_log_err(TAG, "WAV PCM读取失败: 剩余%u字节", (unsigned)*remain);
+        return false;
+    }
+    /* 播放环高于高水位时按固定间隔等它排空。 */
+    while (!s_test.play_stop && drv_us673_pending_bytes() >= DRV_US673_PLAY_RING_HIGH_WATER_BYTES)
+    {
+        vTaskDelay(pdMS_TO_TICKS(PLAY_FEED_WAIT_MS));
+    }
+    /* 未请求停止但 PCM 块无法送入播放环时结束播放。 */
+    if (!s_test.play_stop && !drv_us673_test_play_feed(scan->buf, (int)take))
+    {
+        joyinside_log_err(TAG, "WAV PCM送入US673失败: 本块%u字节", (unsigned)take);
+        return false;
+    }
+    /* 首块 PCM 成功送入后只上报一次开始播放事件。 */
+    if (!*scan->playing_reported)
+    {
+        *scan->playing_reported = true;
+        send_event("playing", "PCM playback started");
+    }
+    *remain -= (uint32_t)take;
+    return true;
+}
+
+/* 把 data 块按缓冲区大小分块送入 US673 播放环。 */
+static bool wav_feed_pcm(wav_scan_t *scan, uint32_t size)
+{
+    /* data 块前尚未出现有效 fmt 块时拒绝播放。 */
+    if (!scan->fmt_ok)
+    {
+        joyinside_log_err(TAG, "WAV data块出现前没有有效fmt块");
+        return false;
+    }
+    /* PCM 数据长度为奇数时不满足 16 位采样对齐。 */
+    if (size & 1U)
+    {
+        joyinside_log_err(TAG, "WAV PCM数据长度不是16位采样对齐: %u", (unsigned)size);
+        return false;
+    }
+    scan->data_seen = true;
+
+    uint32_t remain = size; /* 当前 data 块尚未处理的字节数。 */
+
+    while (remain && !s_test.play_stop)
+    {
+        if (!wav_feed_pcm_block(scan, &remain))
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* 按块类型处理一个 WAV 块，并吞掉块长为奇数时的填充字节。 */
+static bool wav_scan_chunk(wav_scan_t *scan, const uint8_t *chunk, uint32_t size)
+{
+    /* 第 1 步：按块类型分派，扩展块直接跳过。 */
+    if (memcmp(chunk, "fmt ", 4) == 0)
+    {
+        if (!wav_read_fmt(scan, size))
+        {
+            return false;
+        }
+    }
+    else if (memcmp(chunk, "data", 4) == 0)
+    {
+        if (!wav_feed_pcm(scan, size))
+        {
+            return false;
+        }
+    }
+    else if (!wav_skip_bytes(scan, size, chunk))
+    {
+        return false;
+    }
+    /* 第 2 步：块长为奇数时读掉填充字节。 */
+    if ((size & 1U) && !http_read_exact(scan->client, scan->buf, 1))
+    {
+        joyinside_log_err(TAG, "WAV块填充字节读取失败");
+        return false;
+    }
+    return true;
+}
+
+/* 一块一块扫描 RIFF 块，直到读到 data 块或停止。 */
+static bool wav_scan_stream(wav_scan_t *scan)
+{
+    while (!s_test.play_stop)
+    {
+        uint8_t chunk[8]; /* 当前 WAV 块的类型和长度头。 */
+
+        /* 块头读取失败时结束解析。 */
+        if (!http_read_exact(scan->client, chunk, sizeof(chunk)))
+        {
+            joyinside_log_err(TAG, "WAV块头读取失败");
+            return false;
+        }
+        uint32_t size = le32(chunk + 4); /* 当前 WAV 块的负载长度。 */
+
+        if (!wav_scan_chunk(scan, chunk, size))
+        {
+            return false;
+        }
+        /* data 块处理结束后不再继续扫描后续块。 */
+        if (scan->data_seen)
+        {
+            return true;
+        }
+    }
+    return true;
+}
+
+/* 下载并校验一轮 WAV，同时把 PCM 数据分块送入 US673 播放环。 */
+static bool wav_stream_once(const char *url, bool *playing_reported)
+{
+    esp_http_client_handle_t client = wav_open(url); /* 本轮 WAV 下载的 HTTP 客户端。 */
+
+    /* 建链失败时这一轮直接结束。 */
+    if (!client)
+    {
+        return false;
+    }
+    bool ok = wav_check_header(client, url); /* RIFF 头是否可用。 */
+
+    /* RIFF 头有效时通知客户端进入缓冲阶段。 */
     if (ok)
     {
         send_event("buffering", "WAV header accepted");
     }
-    /* HTTP块数据和PCM数据的复用缓冲区。 */
-    uint8_t buf[HTTP_READ_BYTES];
-    while (ok && !s_test.play_stop)
+    wav_scan_t scan =
     {
-        /* 当前WAV块的类型和长度头。 */
-        uint8_t chunk[8];
-        /* 块头读取失败时结束解析。 */
-        if (!http_read_exact(client, chunk, sizeof(chunk)))
-        {
-            joyinside_log_err(TAG, "WAV块头读取失败");
-            ok = false;
-            break;
-        }
-        /* 当前WAV块的负载长度。 */
-        uint32_t size = le32(chunk + 4);
-        /* 当前块为音频格式描述块时校验PCM参数。 */
-        if (memcmp(chunk, "fmt ", 4) == 0)
-        {
-            /* fmt块短于标准字段或超过临时缓冲区时拒绝。 */
-            if (size < 16 || size > sizeof(buf))
-            {
-                joyinside_log_err(TAG, "WAV fmt块长度非法: %u", (unsigned)size);
-                ok = false;
-                break;
-            }
-            /* fmt块数据读取不完整时结束解析。 */
-            if (!http_read_exact(client, buf, size))
-            {
-                joyinside_log_err(TAG, "WAV fmt块读取失败: %u字节", (unsigned)size);
-                ok = false;
-                break;
-            }
-            fmt_ok = le16(buf) == 1 && le16(buf + 2) == 1 && le32(buf + 4) == 16000 &&
-                     le32(buf + 8) == 32000 && le16(buf + 12) == 2 && le16(buf + 14) == 16;
-            /* 格式不是PCM、非单声道、非16kHz、字节率非32000、块对齐非2或非16位时拒绝。 */
-            if (!fmt_ok)
-            {
-                joyinside_log_err(TAG,
-                    "WAV fmt不支持: format=%u channels=%u rate=%u byte_rate=%u align=%u bits=%u",
-                    (unsigned)le16(buf), (unsigned)le16(buf + 2), (unsigned)le32(buf + 4),
-                    (unsigned)le32(buf + 8), (unsigned)le16(buf + 12), (unsigned)le16(buf + 14));
-            }
-        }
-        /* 当前块为PCM数据块时开始向US673送入音频。 */
-        else if (memcmp(chunk, "data", 4) == 0)
-        {
-            /* data块前尚未出现有效fmt块时拒绝播放。 */
-            if (!fmt_ok)
-            {
-                joyinside_log_err(TAG, "WAV data块出现前没有有效fmt块");
-                ok = false;
-                break;
-            }
-            /* PCM数据长度为奇数时不满足16位采样对齐。 */
-            if (size & 1U)
-            {
-                joyinside_log_err(TAG, "WAV PCM数据长度不是16位采样对齐: %u", (unsigned)size);
-                ok = false;
-                break;
-            }
-            data_seen = true;
-            /* 当前data块尚未处理的字节数。 */
-            uint32_t remain = size;
-            while (remain && !s_test.play_stop)
-            {
-                /* 本次读取和送入的PCM字节数。 */
-                size_t take = remain > sizeof(buf) ? sizeof(buf) : remain;
-                /* PCM数据读取不完整时结束播放。 */
-                if (!http_read_exact(client, buf, take))
-                {
-                    joyinside_log_err(TAG, "WAV PCM读取失败: 剩余%u字节", (unsigned)remain);
-                    ok = false;
-                    break;
-                }
-                while (!s_test.play_stop && drv_us673_pending_bytes() >= DRV_US673_PLAY_RING_HIGH_WATER_BYTES)
-                {
-                    vTaskDelay(pdMS_TO_TICKS(20));
-                }
-                /* 未请求停止但PCM块无法送入播放环时结束播放。 */
-                if (!s_test.play_stop && !drv_us673_test_play_feed(buf, (int)take))
-                {
-                    joyinside_log_err(TAG, "WAV PCM送入US673失败: 本块%u字节", (unsigned)take);
-                    ok = false;
-                    break;
-                }
-                /* 首块PCM成功送入后只上报一次开始播放事件。 */
-                if (!*playing_reported)
-                {
-                    *playing_reported = true;
-                    send_event("playing", "PCM playback started");
-                }
-                remain -= (uint32_t)take;
-            }
-        }
-        else
-        {
-            /* 当前扩展块尚未跳过的字节数。 */
-            uint32_t remain = size;
-            while (remain && !s_test.play_stop)
-            {
-                /* 本次读取并丢弃的扩展块字节数。 */
-                size_t take = remain > sizeof(buf) ? sizeof(buf) : remain;
-                /* 扩展块读取不完整时结束解析。 */
-                if (!http_read_exact(client, buf, take))
-                {
-                    joyinside_log_err(TAG, "WAV扩展块读取失败: 类型=%.4s 剩余%u字节",
-                                      (const char *)chunk, (unsigned)remain);
-                    ok = false;
-                    break;
-                }
-                remain -= (uint32_t)take;
-            }
-        }
-        /* 块长为奇数、解析仍有效且填充字节读取失败时终止解析。 */
-        if ((size & 1U) && ok && !http_read_exact(client, buf, 1))
-        {
-            joyinside_log_err(TAG, "WAV块填充字节读取失败");
-            ok = false;
-        }
-        /* data块处理结束后不再继续扫描后续块。 */
-        if (data_seen)
-        {
-            break;
-        }
+        .client = client,
+        .playing_reported = playing_reported,
+    }; /* 本轮块扫描的解析状态。 */
+
+    /* 头部有效时才扫描后续块。 */
+    if (ok)
+    {
+        ok = wav_scan_stream(&scan);
     }
-    /* 解析仍有效、未收到停止请求但没有data块时记录格式错误。 */
-    if (ok && !s_test.play_stop && !data_seen)
+    /* 解析仍有效、未收到停止请求但没有 data 块时记录格式错误。 */
+    if (ok && !s_test.play_stop && !scan.data_seen)
     {
         joyinside_log_err(TAG, "WAV未找到data块");
     }
     esp_http_client_close(client);
     esp_http_client_cleanup(client);
-    return ok && data_seen && !s_test.play_stop;
+    return ok && scan.data_seen && !s_test.play_stop;
 }
 
 /**
