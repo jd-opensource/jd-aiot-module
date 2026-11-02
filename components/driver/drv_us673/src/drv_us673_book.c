@@ -11,347 +11,472 @@
  */
 #include "drv_us673.h"
 
-/* TAG：标识本模块日志来源。 */
-static const char *TAG = "us673_book";
-
 #include <string.h>
 
 #include "app_mem.h"
 #include "esp_timer.h"
 #include "joyinside_log.h"
 
+/* 日志标签：标识有声书适配模块的日志来源。 */
+static const char *TAG = "us673_book";
+
+/* 恢复暂存区要占的字节数：一个流首扫描窗口加一帧上限。 */
 #define BOOK_RESUME_SCRATCH_SIZE (BOOK_LEAD_SCAN_MAX + BOOK_MP3_FRAME_MAX)
 
+/* 重新对齐至少要扫到的字节数：两个最小 MP3 帧头。 */
+#define BOOK_RESUME_MIN_SCAN_BYTES 8
+
+/* 同步书流控制结果的最长等待时间，单位毫秒。 */
+#define BOOK_CTRL_WAIT_TIMEOUT_MS 1000
+
+/* MP3 帧头里决定帧长的字段。 */
+typedef struct
+{
+    int ver;   /* MPEG 版本编码：3=MPEG-1，2=MPEG-2，0=MPEG-2.5，1 为保留值 */
+    int layer; /* 层编码：1 表示 Layer III */
+    int bri;   /* 码率索引：0 空闲，15 非法 */
+    int sri;   /* 采样率索引：3 为保留值 */
+    int pad;   /* 帧填充位：0 或 1 */
+} book_mp3_head_t;
+
+/* MPEG-1 Layer III 码率表，单位 kbps，下标为码率索引。 */
+static const int k_book_mp3_kbps_mpeg1[16] =
+{
+    0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0
+};
+
+/* MPEG-2/2.5 Layer III 码率表，单位 kbps，下标为码率索引。 */
+static const int k_book_mp3_kbps_mpeg2[16] =
+{
+    0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0
+};
+
+/* MPEG-1 采样率表，单位 Hz，下标为采样率索引。 */
+static const int k_book_mp3_hz_mpeg1[4] =
+{
+    44100, 48000, 32000, 0
+};
+
+/* MPEG-2 采样率表，单位 Hz，下标为采样率索引。 */
+static const int k_book_mp3_hz_mpeg2[4] =
+{
+    22050, 24000, 16000, 0
+};
+
+/* MPEG-2.5 采样率表，单位 Hz，下标为采样率索引。 */
+static const int k_book_mp3_hz_mpeg25[4] =
+{
+    11025, 12000, 8000, 0
+};
+
+/* 有声书播放的私有运行状态。 */
 static struct
 {
     bool book_eof;                  /* 章节数据已写完 */
-    bool underrun;                  /* 欠载后等待重缓冲 */
+    bool underrun;                  /* 已记下欠载，等待缓冲回到阈值 */
     bool drain_timed_out;           /* 排空等待已超时 */
     volatile bool is_book;          /* 当前轮次为书流 */
-    bool book_lead_pending;         /* 等待双帧边界 */
-    int book_skip;                  /* 待跳过ID3字节 */
+    bool book_lead_pending;         /* 正在等待可信的双帧边界 */
+    int book_skip;                  /* 还要跳过的 ID3 字节数 */
     bool prebuffering;              /* 正在预缓冲 */
-    int prebuffer_target;           /* 预缓冲目标字节 */
+    int prebuffer_target;           /* 预缓冲目标字节数 */
     int64_t prebuf_since;           /* 预缓冲开始时间 */
-    bool followup_mic;              /* 书后回复完成开麦 */
+    bool followup_mic;              /* 播完后要重新打开麦克风 */
     uint8_t book_lead_buf[BOOK_LEAD_SCAN_MAX]; /* 流首扫描缓存 */
-    int book_lead_len;              /* 流首缓存长度 */
-    uint8_t *resume_buf;            /* 插播恢复对齐缓存 */
-    SemaphoreHandle_t ctrl_mutex;   /* 串行等待关键控制完成 */
-    SemaphoreHandle_t ctrl_done;    /* 关键控制完成信号 */
-    uint32_t ctrl_seq;              /* 关键控制请求序号 */
-    volatile uint32_t ctrl_done_seq;/* 最近完成请求序号 */
-    volatile bool ctrl_status;      /* 最近关键控制结果 */
-} s_book; /* s_book：集中保存有声书播放的私有运行状态。 */
+    int book_lead_len;              /* 流首缓存里的字节数 */
+    uint8_t *resume_buf;            /* 提示音结束后重新对齐用的暂存区 */
+    SemaphoreHandle_t ctrl_mutex;   /* 串行等待书流控制结果 */
+    SemaphoreHandle_t ctrl_done;    /* 书流控制完成信号 */
+    uint32_t ctrl_seq;              /* 书流控制请求序号 */
+    volatile uint32_t ctrl_done_seq; /* 最近完成请求的序号 */
+    volatile bool ctrl_status;      /* 最近一次书流控制的结果 */
+} s_book;
 
-/* 解析单个 MP3 Layer III 帧长度。
- * 这里只读取帧头中的 MPEG 版本、码率、采样率和 padding；返回 0 表示当前四字节
- * 不能构成受支持的帧头。结果用于边界定位，不负责完整 MP3 解码。 */
-/**
- * 功能：解析单个 MP3 Layer III 帧长度。
- * 参数：h：待解析的四字节帧头。
- * 返回值：有效帧字节数；非法时为 0。
- */
-static int book_mp3_frame_len(const uint8_t *h)
+/* 判断四字节帧头前两位是不是 MP3 同步字。 */
+static bool book_mp3_is_sync(const uint8_t *h)
 {
-    /* 业务条件：首字节不是同步字节，或次字节高三位不是同步位时，帧头无效。 */
-    if (h[0] != 0xFF || (h[1] & 0xE0) != 0xE0)
-    {
-        return 0;
-    }
-    /* 变量说明：MPEG 版本编码，用于选择参数表。 */
-    int ver = (h[1] >> 3) & 3;
-    /* 变量说明：MPEG 层编码，用于限定 Layer III。 */
-    int layer = (h[1] >> 1) & 3;
-    /* 变量说明：码率索引，用于查询码率。 */
-    int bri = (h[2] >> 4) & 0xF;
-    /* 变量说明：采样率索引，用于查询采样率。 */
-    int sri = (h[2] >> 2) & 3;
-    /* 变量说明：帧填充位，用于修正帧长。 */
-    int pad = (h[2] >> 1) & 1;
-    /* 业务条件：版本为保留值、层不是 Layer III、码率索引为空闲或非法值、或采样率索引非法时，帧头无效。 */
-    if (ver == 1 || layer != 1 || bri == 0 || bri == 15 || sri == 3)
-    {
-        return 0;
-    }
-
-    /* 变量说明：MPEG-1 Layer III 码率索引表。 */
-    static const int br1[16] =
-    {
-        0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0
-    };
-    /* 变量说明：MPEG-2/2.5 Layer III 码率索引表。 */
-    static const int br2[16] =
-    {
-        0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0
-    };
-    /* 变量说明：MPEG-1 采样率索引表。 */
-    static const int sr1[4] =
-    {
-        44100, 48000, 32000, 0
-    };
-    /* 变量说明：MPEG-2 采样率索引表。 */
-    static const int sr2[4] =
-    {
-        22050, 24000, 16000, 0
-    };
-    /* 变量说明：MPEG-2.5 采样率索引表。 */
-    static const int sr25[4] =
-    {
-        11025, 12000, 8000, 0
-    };
-    /* 变量说明：实际码率，用于计算帧长。 */
-    int br = (ver == 3 ? br1[bri] : br2[bri]) * 1000;
-    /* 变量说明：实际采样率，用于计算帧长。 */
-    int sr = ver == 3 ? sr1[sri] : (ver == 2 ? sr2[sri] : sr25[sri]);
-    /* 业务条件：码率或采样率任一表项为零时，无法计算帧长。 */
-    if (br == 0 || sr == 0)
-    {
-        return 0;
-    }
-    return (ver == 3 ? 144 : 72) * br / sr + pad;
+    return h[0] == 0xFF && (h[1] & 0xE0) == 0xE0;
 }
 
-/* 在扫描窗口中寻找两个连续且编码参数一致的 MP3 帧。
- * 第一帧长度用于推导第二帧位置；只有版本、层和采样率也相符时才确认边界，降低把
- * ID3 内容或压缩数据中的 0xFFE 误判成帧同步字的概率。成功时返回第一帧长度，并通过
- * out_fs 返回帧首偏移；数据不足或未找到可靠帧对时返回 0。 */
-/**
- * 功能：定位连续且参数一致的两个 MP3 帧。
- * 参数：buf：待扫描缓冲区。
- * 参数：len：缓冲区有效字节数。
- * 参数：out_fs：首帧偏移输出地址。
- * 返回值：首帧字节数；未找到时为 0。
- */
+/* 从四字节帧头里取出影响帧长的字段。 */
+static void book_mp3_head_parse(const uint8_t *h, book_mp3_head_t *head)
+{
+    head->ver = (h[1] >> 3) & 3;
+    head->layer = (h[1] >> 1) & 3;
+    head->bri = (h[2] >> 4) & 0xF;
+    head->sri = (h[2] >> 2) & 3;
+    head->pad = (h[2] >> 1) & 1;
+}
+
+/* 判断帧头字段组合是不是可解析的 Layer III 帧头。 */
+static bool book_mp3_head_supported(const book_mp3_head_t *head)
+{
+    /* 前置条件：版本为保留值或不是 Layer III 时，帧头不受支持。 */
+    if (head->ver == 1 || head->layer != 1)
+    {
+        return false;
+    }
+    /* 前置条件：码率索引空闲(0)或非法(15)时，帧头不受支持。 */
+    if (head->bri == 0 || head->bri == 15)
+    {
+        return false;
+    }
+    return head->sri != 3;
+}
+
+/* 按 MPEG 版本和码率索引查码率，单位 kbps。 */
+static int book_mp3_bitrate_kbps(int ver, int bri)
+{
+    return ver == 3 ? k_book_mp3_kbps_mpeg1[bri] : k_book_mp3_kbps_mpeg2[bri];
+}
+
+/* 按 MPEG 版本和采样率索引查采样率，单位 Hz。 */
+static int book_mp3_sample_rate_hz(int ver, int sri)
+{
+    /* 第 1 步：MPEG-1 查 44.1k 表。 */
+    if (ver == 3)
+    {
+        return k_book_mp3_hz_mpeg1[sri];
+    }
+    /* 第 2 步：MPEG-2 查 22.05k 表，MPEG-2.5 查 11.025k 表。 */
+    return ver == 2 ? k_book_mp3_hz_mpeg2[sri] : k_book_mp3_hz_mpeg25[sri];
+}
+
+/* 解析单个 MP3 Layer III 帧长度；只读四字节帧头，不做解码。 */
+static int book_mp3_frame_len(const uint8_t *h)
+{
+    book_mp3_head_t head; /* 帧头里影响帧长的字段 */
+
+    /* 前置条件：同步字不成立时，这四字节够不成帧头。 */
+    if (!book_mp3_is_sync(h))
+    {
+        return 0;
+    }
+
+    book_mp3_head_parse(h, &head);
+    /* 前置条件：版本、层、码率或采样率索引任一非法时，帧头无效。 */
+    if (!book_mp3_head_supported(&head))
+    {
+        return 0;
+    }
+
+    /* 第 1 步：查码率和采样率，任一查不到就算不出帧长。 */
+    int kbps = book_mp3_bitrate_kbps(head.ver, head.bri); /* 码率，单位 kbps */
+    int hz = book_mp3_sample_rate_hz(head.ver, head.sri); /* 采样率，单位 Hz */
+    if (kbps == 0 || hz == 0)
+    {
+        return 0;
+    }
+
+    /* 第 2 步：按 MPEG 版本系数换算帧长，再加帧填充位。 */
+    return (head.ver == 3 ? 144 : 72) * (kbps * 1000) / hz + head.pad;
+}
+
+/* 判断两帧参数是否一致，用来排除压缩数据里的假同步字。 */
+static bool book_mp3_pair_matches(const uint8_t *first, const uint8_t *second)
+{
+    /* 前置条件：第二帧同步字不成立或帧长无效时，不是可靠帧对。 */
+    if (!book_mp3_is_sync(second) || book_mp3_frame_len(second) <= 0)
+    {
+        return false;
+    }
+    /* 前置条件：版本或层不一致时，两帧参数不同。 */
+    if ((first[1] & 0x1E) != (second[1] & 0x1E))
+    {
+        return false;
+    }
+    /* 前置条件：采样率索引不一致时，两帧参数不同。 */
+    return (first[2] & 0x0C) == (second[2] & 0x0C);
+}
+
+/* 判断 offset 处是不是一对可信 MP3 帧；调用方保证 offset 后还有四字节以上。
+ * 是则用 out_len 回传首帧长度。 */
+static bool book_mp3_pair_is_trusted(const uint8_t *buf, int len, int offset, int *out_len)
+{
+    int f1 = book_mp3_frame_len(&buf[offset]); /* 当前候选位置的首帧长度 */
+
+    /* 前置条件：首帧长度无效或超过上限时，候选位置不可信。 */
+    if (f1 <= 0 || f1 > BOOK_MP3_FRAME_MAX)
+    {
+        return false;
+    }
+    /* 前置条件：按首帧长度推导后读不到第二帧头时，候选位置不可信。 */
+    if (offset + f1 + 3 > len)
+    {
+        return false;
+    }
+    /* 前置条件：第二帧与首帧参数不一致时，候选位置不可信。 */
+    if (!book_mp3_pair_matches(&buf[offset], &buf[offset + f1]))
+    {
+        return false;
+    }
+
+    *out_len = f1;
+    return true;
+}
+
+/* 在扫描窗口里找第一对可信 MP3 帧；找到返回首帧长度，否则返回 0。 */
 static int book_find_frame_pair(const uint8_t *buf, int len, int *out_fs)
 {
-    /* 变量说明：当前候选帧头的扫描偏移。 */
-    int fs = 0;
+    int fs = 0; /* 当前候选帧头的扫描偏移 */
+
+    /* 逐字节找同步字，命中后再验证是不是成对帧。 */
     while (fs < len - 1)
     {
-        /* 业务条件：当前字节不是 0xFF，或下一字节高三位不是同步位时，继续扫描。 */
-        if (!(buf[fs] == 0xFF && (buf[fs + 1] & 0xE0) == 0xE0))
+        int f1 = 0; /* 候选位置的帧长度 */
+
+        /* 同步字不成立时，跳到下一字节继续找。 */
+        if (!book_mp3_is_sync(&buf[fs]))
         {
             fs++;
             continue;
         }
-        /* 业务条件：候选位置之后不足四字节帧头时，停止扫描。 */
+        /* 剩余字节不够一个帧头时，后面不会再有可信帧对。 */
         if (fs > len - 4)
         {
             break;
         }
-        /* 变量说明：第一候选帧的字节长度。 */
-        int f1 = book_mp3_frame_len(buf + fs);
-        /* 业务条件：首帧长度无效或超过上限时，跳过当前候选位置。 */
-        if (f1 <= 0 || f1 > BOOK_MP3_FRAME_MAX)
+        /* 候选位置成对帧成立时，回传偏移并结束扫描。 */
+        if (book_mp3_pair_is_trusted(buf, len, fs, &f1))
         {
-            fs++;
-            continue;
+            *out_fs = fs;
+            return f1;
         }
-        /* 业务条件：按首帧长度推导后不足以读取第二帧头时，跳过当前候选位置。 */
-        if (fs + f1 + 3 > len)
-        {
-            fs++;
-            continue;
-        }
-        /* 变量说明：按首帧长度推导的第二帧头指针。 */
-        const uint8_t *h2 = buf + fs + f1;
-        /* 业务条件：第二帧同步字节、同步位、帧长、版本层参数或采样率参数任一不匹配时，帧对不可靠。 */
-        if (h2[0] != 0xFF || (h2[1] & 0xE0) != 0xE0 || book_mp3_frame_len(h2) <= 0 ||
-            (buf[fs + 1] & 0x1E) != (h2[1] & 0x1E) ||
-            (buf[fs + 2] & 0x0C) != (h2[2] & 0x0C))
-        {
-            fs++;
-            continue;
-        }
-        *out_fs = fs;
-        return f1;
+        fs++;
     }
     return 0;
 }
 
-/* 解析完整 ID3v2 头声明的总占用长度。
- * 标签主体长度采用四字节 synchsafe 编码；若 footer 标志置位，再计入 10 字节尾部。
- * 数据不足、签名不符或版本非法时返回 0，调用方随后按普通 MP3 数据扫描。 */
-/**
- * 功能：解析 ID3v2 标签总长度。
- * 参数：data：待解析数据。
- * 参数：len：可用数据字节数。
- * 返回值：标签总字节数；无效时为 0。
- */
+/* 解析完整 ID3v2 头声明的总占用长度；数据不足、签名不符或版本非法时返回 0。 */
 static int book_id3v2_len(const uint8_t *data, int len)
 {
-    /* 业务条件：数据不足十字节、任一 ID3 签名字节不符、版本非法或版本低于 2 时，头部无效。 */
-    if (len < 10 || data[0] != 'I' || data[1] != 'D' || data[2] != '3' ||
-        data[3] == 0xFF || data[3] < 2)
+    /* 前置条件：数据不足十字节或 ID3 签名不符时，头部无效。 */
+    if (len < 10 || data[0] != 'I' || data[1] != 'D' || data[2] != '3')
     {
         return 0;
     }
-    /* 变量说明：ID3v2 标签主体长度。 */
+    /* 前置条件：版本字节为 0xFF 或低于 2 时，头部无效。 */
+    if (data[3] == 0xFF || data[3] < 2)
+    {
+        return 0;
+    }
+
+    /* 第 1 步：标签主体长度是四字节 synchsafe 编码。 */
     int size = ((data[6] & 0x7F) << 21) | ((data[7] & 0x7F) << 14) |
-               ((data[8] & 0x7F) << 7) | (data[9] & 0x7F);
+               ((data[8] & 0x7F) << 7) | (data[9] & 0x7F); /* 标签主体字节数 */
+
+    /* 第 2 步：十字节头部加主体长度，footer 标志置位时再加十字节尾部。 */
     return 10 + size + ((data[5] & 0x10) ? 10 : 0);
 }
 
-/* 处理章节流首：先跨分片跳过 ID3v2，再寻找两个连续且参数一致的 MP3 帧。
- * 找到可靠边界后丢弃边界前残片并把真实帧写入公共播放环；扫描窗口耗尽时退化为
- * 原样送入，避免因异常文件头永久阻塞章节播放。返回值是实际写入播放环的字节数。 */
-/**
- * 功能：对齐书流首部并写入播放环。
- * 参数：data：输入书流分片。
- * 参数：len：分片字节数。
- * 返回值：实际写入播放环的字节数。
- */
-static int book_lead_feed(const uint8_t *data, int len)
+/* 识别并跨分片跳过 ID3v2 标签；当前分片被标签吃完时返回 false。 */
+static bool book_lead_skip_id3(const uint8_t **data, int *len)
 {
-    /* 变量说明：本次累计写入播放环的字节数。 */
-    int written = 0;
-
-    /* 阶段一：仅在流首缓存尚空时识别 ID3v2。标签总长可能大于当前分片，因此把剩余
-     * 待跳过字节记录在 book_skip，后续分片继续消费而不写入播放环。 */
-    /* 业务条件：没有待跳过字节、流首缓存为空且分片至少十字节时，识别 ID3v2。 */
-    if (s_book.book_skip == 0 && s_book.book_lead_len == 0 && len >= 10)
+    /* 第 1 步：流首缓存还空时，用当前分片头部识别标签总长。 */
+    if (s_book.book_skip == 0 && s_book.book_lead_len == 0 && *len >= 10)
     {
-        /* 变量说明：解析出的 ID3v2 标签总长度。 */
-        int tag = book_id3v2_len(data, len);
-        /* 业务条件：解析出有效 ID3v2 长度时，记录待跳过字节数。 */
+        int tag = book_id3v2_len(*data, *len); /* 解析出的标签总字节数 */
+
+        /* 标签有效时，记下还要跳过的字节数，后续分片接着跳过。 */
         if (tag > 0)
         {
             s_book.book_skip = tag;
             joyinside_log_info(TAG, "Audiobook ID3v2 tag %d bytes, skip", s_book.book_skip);
         }
     }
-    /* 业务条件：仍有 ID3 字节待跳过时，先消费当前分片。 */
-    if (s_book.book_skip > 0)
+
+    /* 前置条件：没有待跳过字节时，当前分片全部留给后续步骤。 */
+    if (s_book.book_skip <= 0)
     {
-        /* 变量说明：当前分片实际跳过的 ID3 字节数。 */
-        int skip = len > s_book.book_skip ? s_book.book_skip : len;
-        data += skip;
-        len -= skip;
-        s_book.book_skip -= skip;
-        /* 业务条件：当前分片被 ID3 数据完全消费时，不写入播放环。 */
-        if (len == 0)
-        {
-            return 0;
-        }
+        return *len > 0;
     }
 
-    /* 阶段二：跨任意数量的输入分片累计流首字节，直到找到可信帧对或扫描窗口耗尽。
-     * 窗口耗尽时原样写回已缓存数据，宁可交由解码器容错，也不能永久卡住书流。 */
-    while (s_book.book_lead_pending && len > 0)
+    /* 第 2 步：先消费当前分片里的标签字节，再决定还有没有数据要送。 */
+    int skip = *len > s_book.book_skip ? s_book.book_skip : *len; /* 本分片跳过的字节数 */
+    *data += skip;
+    *len -= skip;
+    s_book.book_skip -= skip;
+    return *len > 0;
+}
+
+/* 扫描窗口满了仍没找到可信帧对：把缓存原样送出，交给解码器自己容错。 */
+static int book_lead_write_untrusted_raw(void)
+{
+    int written = s_book.book_lead_len; /* 原样送出的字节数 */
+
+    joyinside_log_warn(TAG, "Audiobook lead scan window exhausted, feed raw");
+    us673_play_book_ring_write(s_book.book_lead_buf, written);
+    s_book.book_lead_len = 0;
+    s_book.book_lead_pending = false;
+    return written;
+}
+
+/* 缓存里出现可信帧对：丢弃帧前残片再送出真实帧。
+ * 不伪造同参数静音帧：静音会把续播接缝撑成一段空白（48kHz/128kbps 下 3 帧约 72ms），
+ * 且真实首帧的比特储备回指全零数据会让首帧发闷。续播改由取数侧回退若干字节预热解码器。 */
+static int book_lead_write_aligned(void)
+{
+    int frame_start = 0; /* 可信首帧在缓存里的偏移 */
+    int frame_len = book_find_frame_pair(s_book.book_lead_buf, s_book.book_lead_len, &frame_start);
+    int written = 0;     /* 本次送进播放环的字节数 */
+
+    /* 前置条件：没找到可信帧对时，继续攒数据。 */
+    if (frame_len <= 0)
     {
-        /* 变量说明：流首扫描缓存的剩余空间。 */
-        int room = BOOK_LEAD_SCAN_MAX - s_book.book_lead_len;
-        /* 业务条件：扫描缓存无剩余空间时，退化为原样写入。 */
+        return 0;
+    }
+
+    written = s_book.book_lead_len - frame_start;
+    us673_play_book_ring_write(s_book.book_lead_buf + frame_start, written);
+    joyinside_log_info(TAG, "Audiobook lead aligned, drop=%d frame=%d", frame_start, frame_len);
+    s_book.book_lead_len = 0;
+    s_book.book_lead_pending = false;
+    return written;
+}
+
+/* 把流首分片攒进扫描缓存，直到找到可信帧对或窗口耗尽；返回送进播放环的字节数。 */
+static int book_lead_scan(const uint8_t **data, int *len)
+{
+    int written = 0; /* 扫描阶段送进播放环的字节数 */
+
+    /* 流首还在等可信帧对时，继续按剩余空间攒数据。 */
+    while (s_book.book_lead_pending && *len > 0)
+    {
+        int room = BOOK_LEAD_SCAN_MAX - s_book.book_lead_len; /* 缓存剩余空间 */
+
+        /* 第 1 步：缓存没有余量时，原样送出并结束扫描。 */
         if (room <= 0)
         {
-            joyinside_log_warn(TAG, "Audiobook lead scan window exhausted, feed raw");
-            us673_play_book_ring_write(s_book.book_lead_buf, s_book.book_lead_len);
-            written += s_book.book_lead_len;
-            s_book.book_lead_len = 0;
-            s_book.book_lead_pending = false;
+            written += book_lead_write_untrusted_raw();
             break;
         }
-        /* 变量说明：本轮复制到扫描缓存的字节数。 */
-        int n = len > room ? room : len;
-        memcpy(s_book.book_lead_buf + s_book.book_lead_len, data, n);
+        /* 第 2 步：把当前分片尽量塞进缓存。 */
+        int n = *len > room ? room : *len; /* 本轮复制进缓存的字节数 */
+        memcpy(s_book.book_lead_buf + s_book.book_lead_len, *data, n);
         s_book.book_lead_len += n;
-        data += n;
-        len -= n;
-
-        /* 阶段三：确认边界后丢弃边界前残片，真实缓存直接写入播放环。
-         * 不再伪造同参数静音帧：静音帧会把续播接缝撑成一段空白（48kHz/128kbps 下 3 帧 = 72ms），
-         * 且真实首帧的比特储备回指到全零数据会让首帧（约 24ms）发闷。
-         * 续播改由取数侧回退若干字节，用真实前序帧预热解码器；起播首帧缺前序储备是
-         * 固有限制（实测该流 10 帧内无 main_data_begin=0 的自包含帧，选帧也绕不开），
-         * 只能由解码侧丢弃前几帧消除。 */
-        /* 变量说明：可靠首帧在流首缓存中的偏移。 */
-        int frame_start = 0;
-        /* 变量说明：流首扫描得到的可靠帧长度。 */
-        int frame_len = book_find_frame_pair(s_book.book_lead_buf, s_book.book_lead_len,
-                                             &frame_start);
-        /* 业务条件：找到可靠双帧边界时，丢弃边界前残片并写入真实帧。 */
-        if (frame_len > 0)
-        {
-            us673_play_book_ring_write(s_book.book_lead_buf + frame_start,
-                                       s_book.book_lead_len - frame_start);
-            written += s_book.book_lead_len - frame_start;
-            joyinside_log_info(TAG, "Audiobook lead aligned, drop=%d frame=%d",
-                               frame_start, frame_len);
-            s_book.book_lead_len = 0;
-            s_book.book_lead_pending = false;
-        }
-    }
-    /* 阶段四：首部对齐完成后，剩余当前分片可直接进入公共播放环。 */
-    /* 业务条件：流首处理后分片仍有数据时，直接写入播放环。 */
-    if (len > 0)
-    {
-        us673_play_book_ring_write(data, len);
-        written += len;
+        *data += n;
+        *len -= n;
+        /* 第 3 步：缓存里凑出可信帧对时就送出真实帧。 */
+        written += book_lead_write_aligned();
     }
     return written;
 }
 
-/* 提示音抢占结束后重新对齐书流环形缓冲。
- * 阶段一仅窥视、不消费最多一个扫描窗口；阶段二确认连续帧边界并丢弃边界前残片；
- * 阶段三在环首前插同参数静音帧，避免解码器从被抢占的半帧恢复时产生爆音。 */
-/**
- * 功能：提示音结束后重新对齐书流缓冲区。
- * 参数：无。
- * 返回值：无返回值。
- */
-static void book_align_prompt_resume(void)
+/* 流首对齐后，把分片剩余字节直接送进播放环；返回送出的字节数。 */
+static int book_lead_write_rest(const uint8_t *data, int len)
 {
-    /* 变量说明：恢复对齐所扫描的字节数。 */
-    int scan_len = us673_play_book_ring_used();
-    /* 业务条件：环内数据超过扫描窗口时，将扫描长度限制为窗口上限。 */
-    if (scan_len > BOOK_LEAD_SCAN_MAX)
+    /* 前置条件：分片已无剩余字节时，不写播放环。 */
+    if (len <= 0)
     {
-        scan_len = BOOK_LEAD_SCAN_MAX;
+        return 0;
     }
-    /* 业务条件：数据不足两个最小帧头或恢复缓存不存在时，无法恢复对齐。 */
-    if (scan_len < 8 || !s_book.resume_buf)
+    us673_play_book_ring_write(data, len);
+    return len;
+}
+
+/* 处理章节流首：先跨分片跳过 ID3v2，再找可信帧对，之后的剩余数据直接进播放环。 */
+static int book_lead_feed(const uint8_t *data, int len)
+{
+    int written = 0; /* 本次送进播放环的字节数 */
+
+    /* 第 1 步：先按 ID3v2 标签长度跳过标签字节。 */
+    if (!book_lead_skip_id3(&data, &len))
     {
-        return;
+        return 0;
     }
-    scan_len = us673_play_book_ring_peek(s_book.resume_buf, scan_len);
-    /* 变量说明：可靠首帧在恢复缓存中的偏移。 */
-    int frame_start = 0;
-    /* 变量说明：恢复扫描得到的可靠帧长度。 */
-    int frame_len = book_find_frame_pair(s_book.resume_buf, scan_len, &frame_start);
-    /* 业务条件：恢复扫描未找到可靠帧对时，保留原始环数据。 */
-    if (frame_len <= 0)
+
+    /* 第 2 步：凑出可信帧对之前，流首数据先压在扫描缓存里。 */
+    written += book_lead_scan(&data, &len);
+
+    /* 第 3 步：首部对齐完成后，剩余分片直接进播放环。 */
+    written += book_lead_write_rest(data, len);
+    return written;
+}
+
+/* 算本次重新对齐最多能扫多少字节；数据不足或暂存区缺失时返回 0。 */
+static int book_resume_scan_len(void)
+{
+    /* 前置条件：恢复暂存区不存在时，没有地方放窥视出来的数据。 */
+    if (!s_book.resume_buf)
     {
-        joyinside_log_warn(TAG, "Audiobook resume frame not found, feed raw");
-        return;
+        return 0;
     }
-    /* 变量说明：恢复静音帧使用的 MP3 帧头。 */
-    uint8_t header[4];
+
+    int scan_len = us673_play_book_ring_used(); /* 环里现有的可扫字节数 */
+
+    /* 前置条件：不足两个最小帧头时，扫不出帧对。 */
+    if (scan_len < BOOK_RESUME_MIN_SCAN_BYTES)
+    {
+        return 0;
+    }
+    return scan_len > BOOK_LEAD_SCAN_MAX ? BOOK_LEAD_SCAN_MAX : scan_len;
+}
+
+/* 用可信帧的真实帧头加全零负载构造静音帧，写在恢复暂存区开头。 */
+static void book_build_silence_frames(int frame_start, int frame_len)
+{
+    uint8_t header[4]; /* 可信帧的帧头，保证静音帧的采样率和码率一致 */
+
     memcpy(header, s_book.resume_buf + frame_start, sizeof(header));
-    /* 业务条件：可靠帧前存在残片时，从播放环丢弃残片。 */
-    if (frame_start > 0)
-    {
-        us673_play_book_ring_drop(frame_start);
-    }
-    /* i：当前处理的静音帧索引。 */
     for (int i = 0; i < BOOK_SILENCE_FRAMES; i++)
     {
-        /* 变量说明：当前待构造静音帧的位置。 */
-        uint8_t *frame = s_book.resume_buf + i * frame_len;
+        uint8_t *frame = s_book.resume_buf + i * frame_len; /* 当前要填的静音帧 */
         memcpy(frame, header, sizeof(header));
         memset(frame + sizeof(header), 0, frame_len - sizeof(header));
     }
-    /* 变量说明：待插入的静音数据总长度。 */
-    int silence_len = frame_len * BOOK_SILENCE_FRAMES;
-    /* 业务条件：静音前导无法插入环首时，放弃本次静音对齐。 */
+}
+
+/* 在播放环首前插若干静音帧；插不进去只告警，不影响后续恢复。 */
+static void book_resume_prepend_silence(int frame_start, int frame_len)
+{
+    int silence_len = frame_len * BOOK_SILENCE_FRAMES; /* 前插静音的总字节数 */
+
+    /* 第 1 步：用真实帧头构造全零静音帧。 */
+    book_build_silence_frames(frame_start, frame_len);
+
+    /* 前置条件：静音前导插不进环首时，放弃本次静音对齐。 */
     if (!us673_play_book_ring_prepend(s_book.resume_buf, silence_len))
     {
         joyinside_log_warn(TAG, "Audiobook resume silence prepend failed");
         return;
     }
+
+    /* 第 2 步：把前插的静音计入播放统计并记录对齐结果。 */
     us673_play_book_stat_add_in(silence_len);
     joyinside_log_info(TAG, "Audiobook resume aligned, drop=%d frame=%d silence=%d",
                        frame_start, frame_len, BOOK_SILENCE_FRAMES);
+}
+
+/* 提示音抢占结束后重新对齐书流缓冲：丢掉半帧残片，再在环首前插静音帧。 */
+static void book_align_prompt_resume(void)
+{
+    int scan_len = book_resume_scan_len(); /* 本次最多扫描的字节数 */
+
+    /* 前置条件：环内数据不足或暂存区缺失时，无法重新对齐。 */
+    if (scan_len <= 0)
+    {
+        return;
+    }
+
+    /* 第 1 步：只窥视不消费，在窗口里找可信帧对。 */
+    scan_len = us673_play_book_ring_peek(s_book.resume_buf, scan_len);
+    int frame_start = 0; /* 可信首帧在暂存区里的偏移 */
+    int frame_len = book_find_frame_pair(s_book.resume_buf, scan_len, &frame_start);
+    /* 前置条件：找不到可信帧对时，保留环里原有数据。 */
+    if (frame_len <= 0)
+    {
+        joyinside_log_warn(TAG, "Audiobook resume frame not found, feed raw");
+        return;
+    }
+
+    /* 第 2 步：丢掉可信帧之前的半帧残片，让解码器从整帧开始。 */
+    if (frame_start > 0)
+    {
+        us673_play_book_ring_drop(frame_start);
+    }
+
+    /* 第 3 步：环首前插静音帧，避免解码器从半帧恢复时爆音。 */
+    book_resume_prepend_silence(frame_start, frame_len);
 }
 
 /* 初始化有声书私有状态、恢复对齐暂存区和同步控制原语。 */
