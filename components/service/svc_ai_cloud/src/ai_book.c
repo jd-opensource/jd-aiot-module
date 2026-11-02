@@ -1564,7 +1564,8 @@ static void book_wait_lead_tts(const book_req_t *req)
 {
     if (req->include_tts)
     {
-        bool tts_seen = book_wait_tts_audio(req->tts_base_seq, BOOK_TTS_WAIT_START_MS); /* 时限内是否收到前导 TTS。 */
+        /* 时限内是否收到前导 TTS。 */
+        bool tts_seen = book_wait_tts_audio(req->tts_base_seq, BOOK_TTS_WAIT_START_MS);
         /* 未收到前导 TTS、未停播且播放器空闲时直接播放正文。 */
         if (!tts_seen && !s_book.stop_req && !drv_us673_is_playing())
         {

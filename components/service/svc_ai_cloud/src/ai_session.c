@@ -287,7 +287,11 @@ static void e_cfg_func(cJSON *eventData_obj)
     (void)eventData_obj;
 }
 
-/** @brief 处理配置更新回执并打开连接级上行门。 @param[in] eventData_obj 事件数据，当前未使用。 @return 无返回值。 */
+/**
+ * @brief 处理配置更新回执并打开连接级上行门。
+ * @param[in] eventData_obj 事件数据，当前未使用。
+ * @return 无返回值。
+ */
 static void e_chat_update_func(cJSON *eventData_obj)
 {
     /* 打开连接级上行门；本回执不再承担开轮职责，下行门与打断静音由开轮路径清除。 */
@@ -298,7 +302,11 @@ static void e_chat_update_func(cJSON *eventData_obj)
     joyinside_log_info(TAG, "chat_ready opened (SERVER_VOICE_CHAT_UPDATED)");
 }
 
-/** @brief 接收智能体启动事件并解除打断静音门。 @param[in] eventData_obj 事件数据，当前未使用。 @return 无返回值。 */
+/**
+ * @brief 接收智能体启动事件并解除打断静音门。
+ * @param[in] eventData_obj 事件数据，当前未使用。
+ * @return 无返回值。
+ */
 static void e_agent_start_func(cJSON *eventData_obj)
 {
     /* 智能体启动标志新一轮开始，清除打断静音门以接收本轮云音频。 */
@@ -368,7 +376,11 @@ static void e_tts_complete_func(cJSON *eventData_obj)
     ai_chat_timer_tick();
 }
 
-/** @brief 处理对话轮次完成并尝试恢复有声书。 @param[in] eventData_obj 事件数据，当前未使用。 @return 无返回值。 */
+/**
+ * @brief 处理对话轮次完成并尝试恢复有声书。
+ * @param[in] eventData_obj 事件数据，当前未使用。
+ * @return 无返回值。
+ */
 static void e_complete_func(cJSON *eventData_obj)
 {
     /* 忽略已结束会话，否则在轮次完成后恢复有声书。 */
@@ -390,7 +402,11 @@ static void e_interrupted_func(cJSON *eventData_obj)
     joyinside_log_info(TAG, "CALL_AGENT_INTERRUPTED (round-level; chat_ready left open)");
 }
 
-/** @brief 处理云端打断并重置上一轮播放。 @param[in] eventData_obj 事件数据，当前未使用。 @return 无返回值。 */
+/**
+ * @brief 处理云端打断并重置上一轮播放。
+ * @param[in] eventData_obj 事件数据，当前未使用。
+ * @return 无返回值。
+ */
 static void e_interrupt_func(cJSON *eventData_obj)
 {
     /* 会话仍有效时清理上一轮播放。 */
@@ -405,7 +421,11 @@ static void e_interrupt_func(cJSON *eventData_obj)
     drv_us673_play_end();
 }
 
-/** @brief 处理云端会话退出并执行本地收尾。 @param[in] eventData_obj 事件数据，当前未使用。 @return 无返回值。 */
+/**
+ * @brief 处理云端会话退出并执行本地收尾。
+ * @param[in] eventData_obj 事件数据，当前未使用。
+ * @return 无返回值。
+ */
 static void e_chat_exit_func(cJSON *eventData_obj)
 {
     /* 已由静默超时或其他终态完成收尾时，丢弃迟到的云端退出事件，避免重复播放退出提示。 */
@@ -787,7 +807,11 @@ static void cloud_recv_process(cJSON *root)
     cJSON_Delete(root);
 }
 
-/** @brief 判断消息是否为有声书保活确认。 @param[in] root JSON 根对象。 @return true 表示保活确认，否则返回 false。 */
+/**
+ * @brief 判断消息是否为有声书保活确认。
+ * @param[in] root JSON 根对象。
+ * @return true 表示保活确认，否则返回 false。
+ */
 static bool is_audio_book_pang(const cJSON *root)
 {
     /* 判断消息是否为有声书心跳确认。 */
@@ -920,7 +944,8 @@ static void ws_handle_binary(const esp_websocket_event_data_t *data)
     int remaining = data->data_len; /* 尚未送入播放器的字节数。 */
     while (remaining > 0)
     {
-        int chunk = remaining > DRV_US673_FEED_MAX_LEN ? DRV_US673_FEED_MAX_LEN : remaining; /* 本次发送字节数。 */
+        /* 本次发送字节数。 */
+        int chunk = remaining > DRV_US673_FEED_MAX_LEN ? DRV_US673_FEED_MAX_LEN : remaining;
         drv_us673_play_feed(p, chunk);
         p += chunk;
         remaining -= chunk;

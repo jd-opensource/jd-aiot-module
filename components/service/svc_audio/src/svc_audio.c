@@ -84,8 +84,8 @@ static struct
     bool speaker_enabled;                                   /* 扬声器独立使能偏好 */
     bool full_duplex;                                       /* 全双工多轮对话模式 */
     svc_audio_volume_curve_t volume_curve;                  /* 扬声器音量曲线：默认表、对数或自定义 */
-    int8_t kws_wakeup_offset_01;                            /* 唤醒词灵敏度偏移，单位 0.1，叠加在默认阈值 -4 上 */
-    int8_t kws_cmd_offset_01;                               /* 命令词灵敏度偏移，单位 0.1，叠加在默认阈值 -4 上 */
+    int8_t kws_wakeup_offset_01;                            /* 唤醒词灵敏度偏移，单位 0.1，叠加默认 -4 */
+    int8_t kws_cmd_offset_01;                               /* 命令词灵敏度偏移，单位 0.1，叠加默认 -4 */
 } s_settings;
 
 /* 串行化音频策略读取、写入 Flash 与硬件应用。 */

@@ -293,7 +293,8 @@ static void handle_audio_test(const uint8_t *payload, uint16_t len)
 static void handle_play_prompt(const uint8_t *payload, uint16_t len)
 {
     const int prompt_num = sizeof(PROMPT_FILES) / sizeof(PROMPT_FILES[0]); /* 可用产测提示音数量。 */
-    int idx = (payload && len == 2) ? ((int)payload[0] << 8 | payload[1]) : -1; /* 大端提示音序号，无效载荷映射为 -1。 */
+    /* 大端提示音序号，无效载荷映射为 -1。 */
+    int idx = (payload && len == 2) ? ((int)payload[0] << 8 | payload[1]) : -1;
     uint8_t rsp = FACTORY_STATUS_OK; /* 返回给产测工具的播放受理状态。 */
     bool audio_busy = audio_record_mode_active(); /* 声学测试是否正在占用播放器。 */
     /* 序号为负、序号越界或声学测试占用播放器时拒绝请求。 */

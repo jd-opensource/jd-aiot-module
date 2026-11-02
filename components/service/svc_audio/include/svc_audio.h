@@ -35,7 +35,7 @@ typedef struct
 {
     uint8_t type;                                     /* 曲线类型：默认表、对数或自定义 */
     uint8_t reserved[3];                              /* 对齐保留，写入 0 */
-    int32_t params[SVC_AUDIO_VOLUME_CURVE_PARAM_MAX]; /* 对数型为 max、min、k，自定义型为 11 个采样点，单位均为 dB 的 100 倍 */
+    int32_t params[SVC_AUDIO_VOLUME_CURVE_PARAM_MAX]; /* 对数型 max/min/k；自定义型 11 点；单位 dB×100 */
 } svc_audio_volume_curve_t;
 
 /**

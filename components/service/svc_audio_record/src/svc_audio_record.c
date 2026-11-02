@@ -2026,7 +2026,8 @@ static void control_task_drop_queued(void)
         {
             continue;
         }
-        audio_test_server_status_t status = make_status(dropped_enable_result(msg.type)); /* 被丢弃请求的最终状态。 */
+        /* 被丢弃请求的最终状态。 */
+        audio_test_server_status_t status = make_status(dropped_enable_result(msg.type));
         atomic_store(&s_enable_on_net_requested, false);
         msg.status_cb(&status, msg.status_ctx);
     }
@@ -2581,7 +2582,8 @@ bool audio_record_enable_after_network_async(audio_test_status_cb_t cb, void *ct
     /* 已有单次启服请求等待处理时同步返回忙状态。 */
     if (atomic_exchange(&s_enable_on_net_requested, true))
     {
-        audio_test_server_status_t status = make_status(AUDIO_TEST_RESULT_BUSY); /* 重复启服请求的同步忙状态。 */
+        /* 重复启服请求的同步忙状态。 */
+        audio_test_server_status_t status = make_status(AUDIO_TEST_RESULT_BUSY);
         cb(&status, ctx);
         return false;
     }

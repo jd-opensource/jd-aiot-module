@@ -48,10 +48,10 @@ typedef struct
     void (*on_offline_asr_timeout)(void *ctx);                                /*!< 本地识别窗口结束 0x0120 */
     void (*on_uplink_ready)(void *ctx);                                       /*!< 一个 opus 包已进上行队列 */
     void (*on_reply_finished)(void *ctx);                                     /*!< 云端回复播放完成 0x020d */
-    void (*on_restarted)(void *ctx);                                          /*!< US673 主动上报重启 0x050C */
-    bool (*audio_enabled)(void *ctx);                                         /*!< MIC 与唤醒启用否，NULL 为 true */
-    bool (*chat_active)(void *ctx);                                           /*!< 是否在对话中，NULL 为 false */
-    bool (*multi_dialogue)(void *ctx);                                        /*!< 是否全双工对话，NULL 为 true */
+    void (*on_restarted)(void *ctx);                                          /*!< US673 主动上报重启 */
+    bool (*audio_enabled)(void *ctx);                                         /*!< MIC/唤醒启用？NULL=true */
+    bool (*chat_active)(void *ctx);                                           /*!< 在对话中？NULL 为 false */
+    bool (*multi_dialogue)(void *ctx);                                        /*!< 全双工？NULL 为 true */
     void *ctx;                                                                /*!< 回调上下文 */
 } drv_us673_config_t;
 

@@ -93,7 +93,7 @@ typedef struct
 {
     app_event_id_t id;                          /*!< 已发布的主题 */
     size_t         len;                         /*!< 负载字节数（0 表示无负载） */
-    void          *heap;                        /*!< 内部字段：非 NULL 时指向事件总线持有的堆负载，否则负载内联 */
+    void          *heap;                        /*!< 非 NULL 时指向堆负载，否则负载内联 */
     uint8_t        data[APP_EVENT_PAYLOAD_MAX]; /*!< 内部字段：@c heap 为 NULL 时的内联负载 */
 } app_event_t;
 

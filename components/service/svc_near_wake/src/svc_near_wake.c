@@ -312,7 +312,8 @@ static void on_wakeup(const app_event_t *evt, void *ctx)
  */
 esp_err_t svc_near_wake_set_voice_enabled(bool enabled)
 {
-    esp_err_t err = dev_info_set(KV_VOICE_WAKEUP, &enabled, sizeof(enabled)); /* 语音唤醒开关写入 Flash 的结果。 */
+    /* 语音唤醒开关写入 Flash 的结果。 */
+    esp_err_t err = dev_info_set(KV_VOICE_WAKEUP, &enabled, sizeof(enabled));
     /* 成功写入 Flash 后更新运行态，并在关闭时原子取消当前仲裁。 */
     if (err == ESP_OK)
     {
@@ -351,7 +352,8 @@ bool svc_near_wake_is_voice_enabled(void)
  */
 esp_err_t svc_near_wake_set_nearby_enabled(bool enabled)
 {
-    esp_err_t err = dev_info_set(KV_NEARBY_WAKEUP, &enabled, sizeof(enabled)); /* 近场仲裁开关写入 Flash 的结果。 */
+    /* 近场仲裁开关写入 Flash 的结果。 */
+    esp_err_t err = dev_info_set(KV_NEARBY_WAKEUP, &enabled, sizeof(enabled));
     /* 成功写入 Flash 后更新运行态，并在关闭时原子取消当前仲裁。 */
     if (err == ESP_OK)
     {

@@ -91,7 +91,8 @@ extern "C"
 #define AT_CMD_SPEAKER_PA_ENABLE_RSP         0x8414 /* 设置喇叭 PA 使能响应，1 字节当前 PA 状态 */
 #define AT_CMD_KWS_SENSITIVITY_SET_REQ       0x041E /* 设置唤醒词与命令词灵敏度偏移请求 */
 /* 载荷 [0]=唤醒词偏移(s8)，[1]=命令词偏移(s8)，单位 0.1，取值 -100~100 */
-#define AT_CMD_KWS_SENSITIVITY_SET_RSP       0x841E /* 设置唤醒词与命令词灵敏度偏移响应，1 字节状态：0 成功，1 参数错误 */
+/* 设置唤醒词与命令词灵敏度偏移响应，1 字节状态：0 成功，1 参数错误。 */
+#define AT_CMD_KWS_SENSITIVITY_SET_RSP       0x841E
 
 /* ── 0x08xx：外部 MCU OTA ────────────────────────────────────────────── */
 #define AT_CMD_WRITE_OTA_START               0x0801 /* 本机通知外部 MCU 准备升级 */

@@ -241,7 +241,8 @@ bool drv_us673_is_multi_dialogue(void)
  */
 void drv_us673_set_multi_dialogue(bool multi)
 {
-    const char *mode_name = multi ? "multi-turn(full-duplex)" : "single-turn(half-duplex)"; /* 日志里的模式名 */
+    /* 日志里的模式名。 */
+    const char *mode_name = multi ? "multi-turn(full-duplex)" : "single-turn(half-duplex)";
 
     s_core.multi_dialogue = multi;
     joyinside_log_info(TAG, "dialogue mode -> %s", mode_name);

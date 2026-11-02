@@ -472,7 +472,8 @@ static esp_err_t identity_write_if_changed(const char *key,
 
     uint8_t current[AT_STR_FIELD_MAX] = {0}; /* 当前 NVS 字段内容，用于逐字节比较。 */
     esp_err_t read_err = dev_info_get(key, (char *)current, value_len); /* 当前字段读取结果。 */
-    bool same = read_err == ESP_OK && memcmp(current, value, (size_t)value_len) == 0; /* 新旧字段是否完全一致。 */
+    /* 新旧字段是否完全一致。 */
+    bool same = read_err == ESP_OK && memcmp(current, value, (size_t)value_len) == 0;
     /* 字段内容未变化时跳过 NVS 写入。 */
     if (same)
     {

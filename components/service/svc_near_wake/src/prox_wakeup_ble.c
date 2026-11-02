@@ -591,7 +591,8 @@ int prox_wakeup_ble_stop(void)
 }
 
 #define MAX_RAND_SCORE (10)
-/* 功能：计算并保存本机仲裁参数；参数 vol_unit：音量单位，dev_type：设备类型，net_avai：网络可用性，volume：音量；返回：无。 */
+/* 计算并保存本机仲裁参数。
+ * vol_unit 音量单位，dev_type 设备类型，net_avai 网络可用性，volume 音量。 */
 void prox_wakeup_ble_set_local_volume(int vol_unit, int dev_type, bool net_avai, float volume)
 {
     /* 本机仲裁优先级分数。 */

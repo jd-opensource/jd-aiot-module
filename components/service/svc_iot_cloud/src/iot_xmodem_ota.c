@@ -220,7 +220,8 @@ static bool stream_is_active(void)
 static int stream_ring_push(mcu_stream_ctx_t *c, const uint8_t *data, size_t len)
 {
     /* 等待足够空间或中止、超时。 */
-    TickType_t deadline = xTaskGetTickCount() + pdMS_TO_TICKS(STREAM_PUSH_TIMEOUT_MS); /* 环满等待截止时刻。 */
+    /* 环满等待截止时刻。 */
+    TickType_t deadline = xTaskGetTickCount() + pdMS_TO_TICKS(STREAM_PUSH_TIMEOUT_MS);
     for (;;)
     {
         /* 会话已被请求中止时，停止当前等待或清理流程。 */
