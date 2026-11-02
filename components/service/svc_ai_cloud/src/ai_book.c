@@ -70,6 +70,8 @@
 
 /* HTTPS 单次读取大小，以及正常起播需要预存的可播放时长。 */
 #define BOOK_DL_READ_BUF             8192
+#define BOOK_DL_TIMEOUT_MS           15000
+
 #define BOOK_PREBUFFER_SECONDS       10
 /* 唤醒续播回退字节数：从断点前的真实帧起头，用真实前序帧预热 MP3 解码器。 */
 #define BOOK_RESUME_BACKOFF_BYTES    2048
@@ -93,6 +95,16 @@ typedef struct
     int  duration_s;                 /* 章节总时长，单位秒 */
     int  last_play_pct;              /* 上次记录的播放百分比 */
 } book_dl_ctx_t;
+
+/* 一次 HTTP Range 请求用到的句柄与响应信息。 */
+typedef struct
+{
+    esp_http_client_handle_t client; /* HTTP 客户端句柄。 */
+    char *buf;                       /* 外部内存读取缓冲。 */
+    int64_t clen;                    /* 响应体声明长度，单位字节。 */
+    long start;                      /* 本次请求的起始偏移，单位字节。 */
+    int ret;                         /* 本次下载结果，0 表示完整收到。 */
+} book_http_t;
 
 /* 本轮播放请求的快照；url/id/cid 是副本，由 book_req_release 释放。 */
 typedef struct
@@ -189,7 +201,8 @@ static int book_prebuffer_bytes(int content_len, int duration_s)
     {
         return DRV_US673_BOOK_PREBUFFER_FALLBACK_BYTES;
     }
-    int64_t bytes = ((int64_t)content_len * BOOK_PREBUFFER_SECONDS + duration_s - 1) / duration_s; /* 按目标秒数换算的字节数。 */
+    /* 按目标秒数换算的字节数。 */
+    int64_t bytes = ((int64_t)content_len * BOOK_PREBUFFER_SECONDS + duration_s - 1) / duration_s;
     /* 计算值低于两次驱动分块时提升至最低值。 */
     if (bytes < DRV_US673_FEED_MAX_LEN * 2)
     {
@@ -446,8 +459,10 @@ static void book_dl_health_log(book_dl_ctx_t *dctx)
 static esp_err_t book_http_event(esp_http_client_event_t *evt)
 {
     /* 事件有效、类型为响应头、上下文和键值齐全，且键为 Content-Range 时保存该值。 */
-    if (evt && evt->event_id == HTTP_EVENT_ON_HEADER && evt->user_data && evt->header_key && evt->header_value &&
-        strcasecmp(evt->header_key, "Content-Range") == 0)
+    bool is_range_header = evt && evt->event_id == HTTP_EVENT_ON_HEADER && evt->user_data &&
+                           evt->header_key && evt->header_value &&
+                           strcasecmp(evt->header_key, "Content-Range") == 0;
+    if (is_range_header)
     {
         book_http_response_t *response = (book_http_response_t *)evt->user_data; /* 本次响应头缓存。 */
         snprintf(response->content_range, sizeof(response->content_range), "%s", evt->header_value);
@@ -455,10 +470,124 @@ static esp_err_t book_http_event(esp_http_client_event_t *evt)
     return ESP_OK;
 }
 
-/* 将 HTTP 数据分块送入 US673，并处理背压与中止。 */
-static int book_http_recv_cb(book_dl_ctx_t *dctx, unsigned char *buf, int len, int offset, int content_length)
+/* 校验 206 响应的 Content-Range，返回章节总字节数；格式不符时返回 -1。 */
+static int64_t book_http_range_total(const book_http_response_t *response, long range_start, int64_t clen)
 {
-    int sent = 0; /* 本次已送入驱动的字节数。 */
+    char range_unit[16] =
+    {
+        0
+    }; /* Content-Range 单位字段，只接受 bytes。 */
+    long long cr_start = -1; /* Content-Range 起始字节。 */
+    long long cr_end = -1;   /* Content-Range 结束字节。 */
+    long long cr_total = -1; /* 章节总字节数。 */
+    const char *content_range = response->content_range; /* 本次响应的 Content-Range 头。 */
+
+    /* Content-Range 缺失、格式或单位错误、起止位置不符、长度不符时视为无效。 */
+    if (content_range[0] == '\0' ||
+        sscanf(content_range, "%15s %lld-%lld/%lld", range_unit, &cr_start, &cr_end, &cr_total) != 4 ||
+        strcasecmp(range_unit, "bytes") != 0 || cr_start != range_start || cr_end < cr_start ||
+        cr_end - cr_start + 1 != clen || cr_total <= cr_end)
+    {
+        return -1;
+    }
+    return (int64_t)cr_total;
+}
+
+/* 记录章节总长度并按元数据设置预缓冲；总长度超出 32 位范围时返回 false。 */
+static bool book_store_total(book_dl_ctx_t *dctx, int64_t total)
+{
+    /* 响应总长度超过 32 位范围时拒绝下载。 */
+    if (total > INT32_MAX)
+    {
+        joyinside_log_warn(TAG, "content too large (%lld), abort", (long long)total);
+        return false;
+    }
+    dctx->content_len = (int)total;
+    xSemaphoreTake(s_book.lock, portMAX_DELAY);
+    s_book.content_len = dctx->content_len;
+    xSemaphoreGive(s_book.lock);
+
+    int target = book_prebuffer_bytes(dctx->content_len, dctx->duration_s); /* 预缓冲目标字节数。 */
+    drv_us673_set_book_prebuffer_bytes(target);
+    joyinside_log_info(TAG,
+                       "prebuffer target: %dKB (~%ds audio, total=%dKB/%ds)",
+                       target / 1024,
+                       BOOK_PREBUFFER_SECONDS,
+                       dctx->content_len / 1024,
+                       dctx->duration_s);
+    return true;
+}
+
+/* 校验本次响应的总长度，并在总长度未知时写进下载上下文；失败返回 false。 */
+static bool book_http_apply_total(
+    book_http_t *http, int status, const book_http_response_t *response, book_dl_ctx_t *dctx)
+{
+    int64_t response_total = http->clen; /* 含断点信息的章节总长度。 */
+
+    /* 服务端返回 206 时校验分段范围。 */
+    if (status == 206)
+    {
+        response_total = book_http_range_total(response, http->start, http->clen);
+        /* 分段范围无效，或总长度与此前已知值冲突时结束本次下载。 */
+        if (response_total < 0 || (dctx && dctx->content_len > 0 && response_total != dctx->content_len))
+        {
+            joyinside_log_warn(TAG,
+                               "invalid Content-Range '%s' (from=%ld len=%lld), abort",
+                               response->content_range,
+                               http->start,
+                               (long long)http->clen);
+            return false;
+        }
+    }
+
+    /* 下载上下文存在且总长度未知时记录响应总长度。 */
+    if (dctx && dctx->content_len < 0)
+    {
+        return book_store_total(dctx, response_total);
+    }
+    return true;
+}
+
+/* 建立连接并校验响应头；返回 true 表示可以开始读响应体。 */
+static bool book_http_check_response(
+    book_http_t *http, const book_http_response_t *response, book_dl_ctx_t *dctx)
+{
+    /* HTTP 连接打开失败时结束本次下载。 */
+    if (esp_http_client_open(http->client, 0) != ESP_OK)
+    {
+        joyinside_log_warn(TAG, "open failed (from=%ld)", http->start);
+        return false;
+    }
+    http->clen = esp_http_client_fetch_headers(http->client);
+    int status = esp_http_client_get_status_code(http->client); /* HTTP 响应状态码。 */
+
+    /* 状态码低于 200 或达到 300 时视为请求失败。 */
+    if (status < 200 || status >= 300)
+    {
+        joyinside_log_warn(TAG, "http status=%d (from=%ld)", status, http->start);
+        return false;
+    }
+    /* 续传必须返回 206，避免从头响应导致位置错乱。 */
+    if (http->start > 0 && status != 206)
+    {
+        joyinside_log_warn(TAG, "resume expected 206 but got %d, abort", status);
+        return false;
+    }
+    /* 缺少 Content-Length 时失败。 */
+    if (http->clen <= 0)
+    {
+        joyinside_log_warn(TAG, "no Content-Length (clen=%lld), abort", (long long)http->clen);
+        return false;
+    }
+    return book_http_apply_total(http, status, response, dctx);
+}
+
+/* 把本块数据送入播放环并同步下载位置；返回 0 表示整块送完，-1 表示中止本段。 */
+static int book_http_feed_block(
+    book_dl_ctx_t *dctx, const unsigned char *buf, int len, int offset, int content_length)
+{
+    int sent = 0; /* 本块已送入驱动的字节数。 */
+
     xSemaphoreTake(s_book.lock, portMAX_DELAY);
     while (sent < len)
     {
@@ -466,67 +595,93 @@ static int book_http_recv_cb(book_dl_ctx_t *dctx, unsigned char *buf, int len, i
         if (s_book.stop_req || s_book.restart_req)
         {
             xSemaphoreGive(s_book.lock);
-            return -1; /* 唤醒、停播或 US673 重启时中止流 */
+            return -1;
         }
-        int chunk = (len - sent) > DRV_US673_FEED_MAX_LEN ? DRV_US673_FEED_MAX_LEN : (len - sent); /* 本次送入驱动的分块字节数。 */
-        /* 播放队列拥塞时该分片未进入播放环：只提交已成功入环的字节，
-           并中止本次 HTTP 分段，由外层按 dctx->pos 用 Range 重取，避免丢失正文。 */
+
+        /* 本次分块字节数，不超过驱动单次送流上限。 */
+        int chunk = (len - sent) > DRV_US673_FEED_MAX_LEN ? DRV_US673_FEED_MAX_LEN : (len - sent);
+        /* 播放队列拥塞时该分片没进播放环：只记已入环的字节，外层按新位置 Range 重取。 */
         if (!drv_us673_play_feed_book(buf + sent, chunk))
         {
             /* 提供下载上下文时同步已成功提交的位置，供 Range 续传。 */
             if (dctx)
             {
-                dctx->pos = (long)offset + sent; /* 只记录已成功入环的字节数。 */
+                dctx->pos = (long)offset + sent;
                 s_book.dl_pos = dctx->pos;
             }
             xSemaphoreGive(s_book.lock);
-            joyinside_log_warn(TAG, "book feed queue full at %ld, resume by Range",
+            joyinside_log_warn(TAG,
+                               "book feed queue full at %ld, resume by Range",
                                dctx ? dctx->pos : (long)offset + sent);
-            return -1; /* 外层按新位置重新 Range，不会重复也不会丢内容 */
+            return -1;
         }
         sent += chunk;
     }
+
     /* 提供下载上下文时同步本块位置和章节总长度。 */
     if (dctx)
     {
-        dctx->pos = (long)offset + sent; /* offset 为本块起始累计位置，Range 从此续传 */
+        dctx->pos = (long)offset + sent;
         /* 尚未知章节总长度时用首块响应补齐。 */
         if (dctx->content_len < 0)
         {
-            dctx->content_len = offset + content_length; /* 首块确定真实总长度 */
+            dctx->content_len = offset + content_length;
         }
         s_book.dl_pos = dctx->pos;
         s_book.content_len = dctx->content_len;
     }
     xSemaphoreGive(s_book.lock);
+    return 0;
+}
+
+/* 缓冲近空且长期无下载进展时判定连接卡住，返回 true 要求 Range 续传。 */
+static bool book_http_stall_detected(book_dl_ctx_t *dctx)
+{
+    static int64_t s_prog_ms = 0; /* 最近一次有效下载进展的时间。 */
+    static long s_prog_pos = 0;   /* 最近一次有效下载进展的位置。 */
+    int64_t now = book_now_ms();  /* 当前卡顿检测时间。 */
+
+    /* 下载位置回退，或累计增量达到阈值时刷新进展基线。 */
+    if (dctx->pos < s_prog_pos || (dctx->pos - s_prog_pos) >= BOOK_DL_STALL_PROGRESS_MIN)
+    {
+        s_prog_pos = dctx->pos;
+        s_prog_ms = now;
+        return false;
+    }
+    /* 还没建立基线、未到超时，或播放缓冲不近空时继续正常下载。 */
+    if (!s_prog_ms || (now - s_prog_ms) < BOOK_DL_STALL_ABORT_MS ||
+        drv_us673_pending_bytes() >= BOOK_DL_STALL_LOW_WATER)
+    {
+        return false;
+    }
+    joyinside_log_warn(TAG,
+                       "stall detected (buf near-empty, ~no progress %lldms), abort & resume by Range",
+                       (long long)(now - s_prog_ms));
+    s_prog_pos = dctx->pos;
+    s_prog_ms = now;
+    return true;
+}
+
+/* 将 HTTP 数据分块送入 US673，并处理背压与中止。 */
+static int book_http_recv_cb(book_dl_ctx_t *dctx, unsigned char *buf, int len, int offset, int content_length)
+{
+    /* 前置条件：本块没能完整送入播放环时中止本次 HTTP 分段。 */
+    if (book_http_feed_block(dctx, buf, len, offset, content_length) != 0)
+    {
+        return -1;
+    }
+
     /* 提供下载上下文时记录健康度并执行卡顿检测。 */
     if (dctx)
     {
         book_dl_health_log(dctx);
-
-        /* 缓冲将空且长期无进展时中止，由外层 Range 续传。 */
-        /* 卡顿基线跨请求和章节保留，在位置回退、达到进展阈值或触发超时时刷新。 */
-        static int64_t s_prog_ms = 0; /* 最近一次有效下载进展的时间。 */
-        static long s_prog_pos = 0;   /* 最近一次有效下载进展的位置。 */
-        int64_t now = book_now_ms();  /* 当前卡顿检测时间。 */
-        /* 下载位置回退，或累计增量达到阈值时刷新进展基线。 */
-        if (dctx->pos < s_prog_pos || (dctx->pos - s_prog_pos) >= BOOK_DL_STALL_PROGRESS_MIN)
+        /* 连接卡住时中止本次请求，由外层按新位置 Range 续传。 */
+        if (book_http_stall_detected(dctx))
         {
-            s_prog_pos = dctx->pos; /* 有实际进展或回退时刷新基线 */
-            s_prog_ms = now;
-        }
-        /* 已建立基线、超时未达进展阈值且播放缓冲近空时触发续传。 */
-        else if (s_prog_ms && (now - s_prog_ms) >= BOOK_DL_STALL_ABORT_MS &&
-                 drv_us673_pending_bytes() < BOOK_DL_STALL_LOW_WATER)
-        {
-            joyinside_log_warn(TAG,
-                               "stall detected (buf near-empty, ~no progress %lldms), abort & resume by Range",
-                               (long long)(now - s_prog_ms));
-            s_prog_pos = dctx->pos;
-            s_prog_ms = now;
-            return -1; /* 非停播中止，交由 book_task 执行 Range 续传 */
+            return -1;
         }
     }
+
     /* 播放缓冲达到高水位时暂停当前 HTTP 请求。 */
     if (drv_us673_pending_bytes() >= DRV_US673_PLAY_RING_HIGH_WATER_BYTES)
     {
@@ -536,39 +691,36 @@ static int book_http_recv_cb(book_dl_ctx_t *dctx, unsigned char *buf, int len, i
     return 0;
 }
 
-/* 从指定偏移下载章节数据并送入接收回调。 */
-static int book_http_download(const char *url, long range_start, book_dl_ctx_t *dctx)
+/* 创建 HTTP 客户端并申请读取缓冲；失败时返回 false。 */
+static bool book_http_setup(
+    book_http_t *http, const char *url, long range_start, book_http_response_t *response)
 {
-    /* 建立 HTTPS 分段请求并校验响应元数据。 */
-    book_http_response_t response =
-    {
-        0
-    }; /* 本次响应头解析结果。 */
     esp_http_client_config_t cfg =
     {
         .url = url,
-        .timeout_ms = 15000,
+        .timeout_ms = BOOK_DL_TIMEOUT_MS,
         .buffer_size = BOOK_DL_READ_BUF,
         .crt_bundle_attach = esp_crt_bundle_attach, /* 使用 IDF 证书包校验 HTTPS */
         .keep_alive_enable = false,                 /* 每个分段独立连接 */
         .event_handler = book_http_event,
-        .user_data = &response,
+        .user_data = response,
     };
-    /* 本次 HTTP 请求句柄。 */
-    esp_http_client_handle_t client = esp_http_client_init(&cfg);
-    /* HTTP 客户端创建失败时终止本段下载。 */
-    if (!client)
+
+    http->start = range_start;
+    http->ret = -1;
+    http->client = esp_http_client_init(&cfg);
+    /* HTTP 客户端创建失败时结束本次下载。 */
+    if (!http->client)
     {
-        return -1;
+        return false;
     }
 
-    char *buf = (char *)app_mem_alloc_psram(BOOK_DL_READ_BUF); /* 外部内存读取缓冲 */
-    int ret = -1;
-    /* 读取缓冲分配失败时进入统一清理。 */
-    if (!buf)
+    http->buf = (char *)app_mem_alloc_psram(BOOK_DL_READ_BUF);
+    /* 读取缓冲分配失败时结束本次下载。 */
+    if (!http->buf)
     {
         joyinside_log_err(TAG, "OOM read buffer");
-        goto cleanup;
+        return false;
     }
 
     /* 断点偏移大于零时添加 Range 请求头。 */
@@ -576,130 +728,84 @@ static int book_http_download(const char *url, long range_start, book_dl_ctx_t *
     {
         char range[40];
         snprintf(range, sizeof(range), "bytes=%ld-", range_start);
-        esp_http_client_set_header(client, "Range", range);
+        esp_http_client_set_header(http->client, "Range", range);
     }
+    return true;
+}
 
-    /* HTTP 连接打开失败时进入统一清理。 */
-    if (esp_http_client_open(client, 0) != ESP_OK)
-    {
-        joyinside_log_warn(TAG, "open failed (from=%ld)", range_start);
-        goto cleanup;
-    }
+/* 循环读取响应体交给回调送入播放器，返回本次下载结果。 */
+static int book_http_read_body(book_http_t *http, book_dl_ctx_t *dctx)
+{
+    long cur = (http->start > 0) ? http->start : 0; /* 本块在章节中的起始累计位置。 */
 
-    /* 响应体声明长度。 */
-    int64_t clen = esp_http_client_fetch_headers(client);
-    /* HTTP 响应状态码。 */
-    int status = esp_http_client_get_status_code(client);
-    /* 状态码低于 200 或达到 300 时视为请求失败。 */
-    if (status < 200 || status >= 300)
+    for (;;)
     {
-        joyinside_log_warn(TAG, "http status=%d (from=%ld)", status, range_start);
-        goto cleanup;
-    }
-    /* 续传必须返回 206，避免从头响应导致位置错乱。 */
-    if (range_start > 0 && status != 206)
-    {
-        joyinside_log_warn(TAG, "resume expected 206 but got %d, abort", status);
-        goto cleanup;
-    }
-    if (clen <= 0) /* 缺少 Content-Length 时失败。 */
-    {
-        joyinside_log_warn(TAG, "no Content-Length (clen=%lld), abort", (long long)clen);
-        goto cleanup;
-    }
-    /* 含断点信息的章节总长度。 */
-    int64_t response_total = clen;
-    /* 服务端返回 206 时校验分段范围。 */
-    if (status == 206)
-    {
-        const char *content_range = response.content_range;
-        char range_unit[16] =
-        {
-            0
-        }; /* Content-Range 单位字段。 */
-        long long cr_start = -1, cr_end = -1, cr_total = -1;
-        /* Content-Range 缺失、格式或单位错误、起止位置不符、长度不符，或总长度与上下文冲突时终止。 */
-        if (content_range[0] == '\0' ||
-            sscanf(content_range, "%15s %lld-%lld/%lld", range_unit, &cr_start, &cr_end, &cr_total) != 4 ||
-            strcasecmp(range_unit, "bytes") != 0 || cr_start != range_start || cr_end < cr_start ||
-            cr_end - cr_start + 1 != clen || cr_total <= cr_end ||
-            (dctx && dctx->content_len > 0 && cr_total != dctx->content_len))
-        {
-            joyinside_log_warn(TAG,
-                               "invalid Content-Range '%s' (from=%ld len=%lld), abort",
-                               content_range ? content_range : "",
-                               range_start,
-                               (long long)clen);
-            goto cleanup;
-        }
-        response_total = cr_total;
-    }
-    /* 下载上下文存在且总长度未知时记录响应总长度。 */
-    if (dctx && dctx->content_len < 0)
-    {
-        /* 待写入上下文的章节总长度。 */
-        int64_t total = response_total;
-        /* 响应总长度超过 32 位范围时拒绝下载。 */
-        if (total > INT32_MAX)
-        {
-            joyinside_log_warn(TAG, "content too large (%lld), abort", (long long)total);
-            goto cleanup;
-        }
-        dctx->content_len = (int)total;
-        xSemaphoreTake(s_book.lock, portMAX_DELAY);
-        s_book.content_len = dctx->content_len;
-        xSemaphoreGive(s_book.lock);
-        /* 按章节元数据计算的预缓冲目标。 */
-        int target = book_prebuffer_bytes(dctx->content_len, dctx->duration_s);
-        drv_us673_set_book_prebuffer_bytes(target);
-        joyinside_log_info(TAG,
-                           "prebuffer target: %dKB (~%ds audio, total=%dKB/%ds)",
-                           target / 1024,
-                           BOOK_PREBUFFER_SECONDS,
-                           dctx->content_len / 1024,
-                           dctx->duration_s);
-    }
-
-    /* 循环读取响应体并交给回调送入播放器。 */
-    long cur = (range_start > 0) ? range_start : 0;
-    while (1)
-    {
-        /* 收到停播请求或芯片重启请求时退出读取循环。 */
+        /* 前置条件：收到停播请求或芯片重启请求时结束本次下载。 */
         if (s_book.stop_req || s_book.restart_req)
         {
-            goto cleanup;
+            return -1;
         }
-        /* 本次读取的响应体字节数。 */
-        int r = esp_http_client_read(client, buf, BOOK_DL_READ_BUF);
-        /* 响应体读取失败时进入统一清理。 */
+
+        int r = esp_http_client_read(http->client, http->buf, BOOK_DL_READ_BUF); /* 本次读取的字节数。 */
+        /* 读取失败时结束本次下载。 */
         if (r < 0)
         {
-            goto cleanup; /* 读取错误或超时 */
+            return -1; /* 读取错误或超时 */
         }
-        if (r == 0) /* 连接结束时区分完整 EOF 与中途断开。 */
+        /* 连接结束时区分完整 EOF 与中途断开。 */
+        if (r == 0)
         {
-            ret = esp_http_client_is_complete_data_received(client) ? 0 : -1;
-            goto cleanup;
+            return esp_http_client_is_complete_data_received(http->client) ? 0 : -1;
         }
-        /* 接收回调因停止、背压或卡顿返回非零时结束当前请求。 */
-        if (book_http_recv_cb(dctx, (unsigned char *)buf, r, (int)cur, (int)clen) != 0)
+        /* 接收回调因停止、背压或卡顿要求中止时结束本次请求。 */
+        if (book_http_recv_cb(dctx, (unsigned char *)http->buf, r, (int)cur, (int)http->clen) != 0)
         {
-            goto cleanup; /* 回调因唤醒、停播、缓冲或卡顿要求中止 */
+            return -1;
         }
         cur += r;
     }
-
-cleanup:
-    /* 统一释放 HTTP 与读取资源。 */
-    if (buf)
-    {
-        app_mem_free(buf);
-    }
-    esp_http_client_close(client);
-    esp_http_client_cleanup(client);
-    return ret;
 }
 
+/* 释放 HTTP 客户端与读取缓冲。 */
+static void book_http_close(book_http_t *http)
+{
+    app_mem_free(http->buf);
+    http->buf = NULL;
+    if (http->client)
+    {
+        esp_http_client_close(http->client);
+        esp_http_client_cleanup(http->client);
+        http->client = NULL;
+    }
+}
+
+/* 从指定偏移下载章节数据并送入接收回调，返回本次下载结果。 */
+static int book_http_download(const char *url, long range_start, book_dl_ctx_t *dctx)
+{
+    book_http_response_t response =
+    {
+        0
+    }; /* 本次响应头解析结果。 */
+    book_http_t http = { 0 }; /* 本次 HTTP 请求句柄与读取缓冲。 */
+
+    /* 前置条件：客户端或读取缓冲创建失败。 */
+    if (!book_http_setup(&http, url, range_start, &response))
+    {
+        book_http_close(&http);
+        return -1;
+    }
+
+    /* 第 1 步：建立连接并校验响应头。 */
+    if (book_http_check_response(&http, &response, dctx))
+    {
+        /* 第 2 步：循环读取响应体，交给回调送入播放器。 */
+        http.ret = book_http_read_body(&http, dctx);
+    }
+
+    /* 收尾：释放 HTTP 与读取资源。 */
+    book_http_close(&http);
+    return http.ret;
+}
 /* 等待本轮首个 TTS 音频帧。 */
 static bool book_wait_tts_audio(uint32_t base_seq, int timeout_ms)
 {
@@ -777,7 +883,8 @@ static bool book_wait_inactive(int timeout_ms, book_dl_ctx_t *dctx)
 }
 
 /* 按本轮元数据计算进度并上报停播。 */
-static void book_send_stop(const char *id, const char *cid, int duration_s, int content_len, long played, bool finish)
+static void book_send_stop(
+    const char *id, const char *cid, int duration_s, int content_len, long played, bool finish)
 {
     int progress; /* 上报的已播放秒数。 */
     /* 总时长和总字节数均有效时按字节比例计算。 */
@@ -805,8 +912,13 @@ static void book_send_stop(const char *id, const char *cid, int duration_s, int 
             progress = 0;
         }
     }
-    joyinside_log_info(
-        TAG, "send STOP: id=%s cid=%s progress=%ds finish=%d (wake=%d)", id, cid, progress, finish, s_book.stop_by_wake);
+    joyinside_log_info(TAG,
+                       "send STOP: id=%s cid=%s progress=%ds finish=%d (wake=%d)",
+                       id,
+                       cid,
+                       progress,
+                       finish,
+                       s_book.stop_by_wake);
     ai_outbound_book_stop(id, cid, progress, finish);
     /* 非唤醒中止时武装播放结束后的开麦动作。 */
     if (!s_book.stop_by_wake)
@@ -837,7 +949,8 @@ static void book_ping_timer_cb(void *arg)
  * @return 成功返回 ESP_OK；OTA 期间返回 ESP_ERR_INVALID_STATE；参数为空返回
  *         ESP_ERR_INVALID_ARG；复制参数失败返回 ESP_ERR_NO_MEM；初始化失败返回 ESP_FAIL。
  */
-esp_err_t ai_book_start(const char *id, const char *chapter_id, const char *audio_url, bool include_tts, int duration_s)
+esp_err_t ai_book_start(
+    const char *id, const char *chapter_id, const char *audio_url, bool include_tts, int duration_s)
 {
     /* 校验运行状态与播放参数。 */
     if (drv_us673_is_ota_running())
@@ -1191,8 +1304,9 @@ static int book_stop_content_len(const book_run_t *run)
 /* 输出本轮下载汇总：耗时、平均速率、请求与断流次数。 */
 static void book_log_summary(const book_run_t *run)
 {
-    int64_t dl_ms = book_now_ms() - run->dl_start_ms;                                          /* 本轮下载耗时，单位毫秒。 */
-    int avg_kbps = (dl_ms > 0) ? (int)((long long)run->dl.pos * 1000 / 1024 / (long long)dl_ms) : 0; /* 本轮平均下载速率。 */
+    /* 本轮下载耗时，单位毫秒；以及按耗时算出的平均下载速率。 */
+    int64_t dl_ms = book_now_ms() - run->dl_start_ms;
+    int avg_kbps = (dl_ms > 0) ? (int)((long long)run->dl.pos * 1000 / 1024 / (long long)dl_ms) : 0;
     joyinside_log_info(TAG,
                        "chapter summary: %ld/%dB attempts=%d drops=%d in %lldms avg=%dKB/s ret=%d aborted=%d",
                        run->dl.pos,
@@ -1411,7 +1525,8 @@ static bool book_idle_step(book_run_t *run, book_idle_t *idle)
     if (now - idle->last_warn >= BOOK_IDLE_NODRAIN_MS && now - idle->idle_ms >= BOOK_IDLE_NODRAIN_MS)
     {
         joyinside_log_warn(TAG,
-                           "idle no-drain %lldms (buf ~%ldKB held: US673 stalled or prompt busy), keep waiting",
+                           "idle no-drain %lldms (buf ~%ldKB held: US673 stalled or prompt busy), "
+                           "keep waiting",
                            (long long)(now - idle->idle_ms),
                            (long)(pending / 1024));
         idle->last_warn = now;
@@ -1469,12 +1584,18 @@ static bool book_count_stall(book_run_t *run, long before)
     /* 连续无进展达到上限时放弃续传。 */
     if (run->stall >= BOOK_DL_MAX_STALL)
     {
-        joyinside_log_warn(
-            TAG, "resume stalled at %ld/%d, give up (drops=%d)", run->dl.pos, run->dl.content_len, run->drops);
+        joyinside_log_warn(TAG,
+                           "resume stalled at %ld/%d, give up (drops=%d)",
+                           run->dl.pos,
+                           run->dl.content_len,
+                           run->drops);
         return false;
     }
-    joyinside_log_warn(
-        TAG, "stream dropped at %ld/%d, resume by Range (drop#%d)", run->dl.pos, run->dl.content_len, run->drops);
+    joyinside_log_warn(TAG,
+                       "stream dropped at %ld/%d, resume by Range (drop#%d)",
+                       run->dl.pos,
+                       run->dl.content_len,
+                       run->drops);
     (void)ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(BOOK_DL_RESUME_DELAY_MS));
     return true;
 }
@@ -1524,7 +1645,8 @@ static int book_download_segment(book_run_t *run, const char *url)
 
     int64_t seg_ms = book_now_ms() - seg_t0;                       /* 本次分段请求耗时，单位毫秒。 */
     long seg_bytes = run->dl.pos - before;                         /* 本次分段新增下载字节数。 */
-    int seg_kbps = (seg_ms > 0) ? (int)((long long)seg_bytes * 1000 / 1024 / (long long)seg_ms) : 0; /* 本段平均速率。 */
+    /* 本段平均下载速率。 */
+    int seg_kbps = (seg_ms > 0) ? (int)((long long)seg_bytes * 1000 / 1024 / (long long)seg_ms) : 0;
     joyinside_log_info(TAG,
                        "GET#%d end ret=%d +%ldB in %lldms (%dKB/s) pos=%ld/%d",
                        run->attempts,
@@ -1617,8 +1739,12 @@ static bool book_drain_and_report(book_run_t *run, const book_req_t *req, int st
                            drain_timed_out ? " (watchdog timeout)" : "");
         book_force_end_owned();
     }
-    book_send_stop(
-        req->id, req->cid, req->duration_s, stop_len, book_played_bytes_snapshot(), drained && !s_book.stop_req);
+    book_send_stop(req->id,
+                   req->cid,
+                   req->duration_s,
+                   stop_len,
+                   book_played_bytes_snapshot(),
+                   drained && !s_book.stop_req);
     return false;
 }
 
@@ -1677,8 +1803,12 @@ static void book_run_stream(book_run_t *run, const book_req_t *req)
 /* 跑完一章：校验参数 → 等前导 TTS → 开播 → 下载送流 → 结束。 */
 static void book_run_chapter(const book_req_t *req)
 {
-    joyinside_log_info(
-        TAG, "cycle start: id=%s cid=%s off=%ld inc_tts=%d", req->id, req->cid, req->start_off, req->include_tts);
+    joyinside_log_info(TAG,
+                       "cycle start: id=%s cid=%s off=%ld inc_tts=%d",
+                       req->id,
+                       req->cid,
+                       req->start_off,
+                       req->include_tts);
 
     /* 取消上一轮设置的"播完后打开麦克风"，避免切章时误开麦。 */
     drv_us673_clear_book_followup();
