@@ -1646,82 +1646,137 @@ static void handle_control(const ctrl_msg_t *msg)
     }
 }
 
-/**
- * @brief 优先处理网络和连接终止通知，再消费普通控制命令。
- * @param arg 任务参数，本任务不使用。
- * @return 无返回值。
- */
+/* 网络中断时执行断网清理。 */
+static void control_task_handle_network_down(void)
+{
+    ctrl_msg_t down =
+    {
+        .type = CTRL_NETWORK_DOWN,
+    }; /* 网络中断控制消息。 */
+
+    handle_control(&down);
+}
+
+/* 客户端关闭时清理当前会话的数据面。 */
+static void control_task_handle_client_closed(void)
+{
+    ctrl_msg_t closed =
+    {
+        .type = CTRL_CLIENT_CLOSED,
+    }; /* 客户端关闭控制消息。 */
+
+    handle_control(&closed);
+}
+
+/* 消息是否为带回调的启服请求：普通启停或等待网络的单次启服。 */
+static bool is_enable_request_with_cb(const ctrl_msg_t *msg)
+{
+    return (msg->type == CTRL_ENABLE || msg->type == CTRL_ENABLE_ON_NET) && msg->status_cb;
+}
+
+/* 终止通知丢弃启服请求时回给 AT 的最终结果。 */
+static audio_test_result_t dropped_enable_result(ctrl_type_t type)
+{
+    return type == CTRL_ENABLE_ON_NET ? AUDIO_TEST_RESULT_START_FAIL : AUDIO_TEST_RESULT_BUSY;
+}
+
+/* 丢弃终止通知到达后队列里的旧命令；带回调的启服请求必须回最终状态。 */
+static void control_task_drop_queued(void)
+{
+    ctrl_msg_t msg; /* 当前从控制队列取出的消息。 */
+
+    while (xQueueReceive(s_test.queue, &msg, 0) == pdTRUE)
+    {
+        /* 不带回调的命令直接丢弃，AT 层不需要回复。 */
+        if (!is_enable_request_with_cb(&msg))
+        {
+            continue;
+        }
+        audio_test_server_status_t status = make_status(dropped_enable_result(msg.type)); /* 被丢弃请求的最终状态。 */
+        atomic_store(&s_enable_on_net_requested, false);
+        msg.status_cb(&status, msg.status_ctx);
+    }
+}
+
+/* 通知位里带网络中断或客户端关闭时返回 true。 */
+static bool control_task_is_terminal(uint32_t bits)
+{
+    return (bits & (CTRL_NOTIFY_NETWORK | CTRL_NOTIFY_CLOSE)) != 0;
+}
+
+/* 按通知位先处理网络中断，再处理客户端关闭。 */
+static void control_task_handle_terminal(uint32_t bits)
+{
+    /* 收到网络中断通知时先做网络清理。 */
+    if (bits & CTRL_NOTIFY_NETWORK)
+    {
+        control_task_handle_network_down();
+    }
+    /* 收到客户端关闭通知时再做连接清理。 */
+    if (bits & CTRL_NOTIFY_CLOSE)
+    {
+        control_task_handle_client_closed();
+    }
+}
+
+/* 网络就绪时复用控制消息补完等待中的单次启服请求。 */
+static void control_task_handle_net_ready(uint32_t bits)
+{
+    /* 没收到就绪通知或没有等待中的回调时无事可做。 */
+    if (!(bits & CTRL_NOTIFY_NET_READY) || !s_test.enable_cb)
+    {
+        return;
+    }
+    ctrl_msg_t enable =
+    {
+        .type = CTRL_ENABLE_ON_NET,
+        .status_cb = s_test.enable_cb,
+        .status_ctx = s_test.enable_ctx,
+    }; /* 网络就绪后携带原始 0x0FEE 结果回调的控制消息。 */
+
+    s_test.enable_cb = NULL;
+    s_test.enable_ctx = NULL;
+    handle_control(&enable);
+}
+
+/* 消费队列里的控制命令，旧连接代际的 WS 命令直接丢弃。 */
+static void control_task_handle_queue(void)
+{
+    ctrl_msg_t msg; /* 当前从控制队列取出的消息。 */
+
+    while (xQueueReceive(s_test.queue, &msg, 0) == pdTRUE)
+    {
+        /* WebSocket 命令来自旧连接代际时直接丢弃。 */
+        if (msg.ws_command && msg.ws_generation != s_test.ws_generation)
+        {
+            continue;
+        }
+        handle_control(&msg);
+    }
+}
+
+/* 控制任务：先处理终止通知，再补完启服请求，最后消费普通命令。 */
 static void control_task(void *arg)
 {
     (void)arg;
-    /* 当前从控制队列取出的消息。 */
-    ctrl_msg_t msg;
+
     for (;;)
     {
-        /* 本轮收到的任务通知位。 */
-        uint32_t bits = 0;
+        uint32_t bits = 0; /* 本轮收到的任务通知位。 */
         (void)xTaskNotifyWait(0, UINT32_MAX, &bits, portMAX_DELAY);
-        /* 是否收到网络中断或客户端关闭通知。 */
-        bool terminal = (bits & (CTRL_NOTIFY_NETWORK | CTRL_NOTIFY_CLOSE)) != 0;
-        /* 收到网络中断通知时先执行网络清理。 */
-        if (bits & CTRL_NOTIFY_NETWORK)
+
+        /* 第 1 步：网络中断与客户端关闭先处理。 */
+        control_task_handle_terminal(bits);
+        /* 第 2 步：终止通知到达后丢掉队列里的旧命令，本轮不再消费。 */
+        if (control_task_is_terminal(bits))
         {
-            /* 网络中断控制消息。 */
-            ctrl_msg_t down =
-            {
-                .type = CTRL_NETWORK_DOWN,
-            };
-            handle_control(&down);
-        }
-        /* 收到客户端关闭通知时先执行连接清理。 */
-        if (bits & CTRL_NOTIFY_CLOSE)
-        {
-            /* 客户端关闭控制消息。 */
-            ctrl_msg_t closed =
-            {
-                .type = CTRL_CLIENT_CLOSED,
-            };
-            handle_control(&closed);
-        }
-        /* 任一终止通知到达时拒绝继续处理旧连接命令。 */
-        if (terminal)
-        {
-            while (xQueueReceive(s_test.queue, &msg, 0) == pdTRUE)
-            {
-                /* 待丢弃消息为普通启停或等待网络启服请求且带回调时返回失败状态。 */
-                if ((msg.type == CTRL_ENABLE || msg.type == CTRL_ENABLE_ON_NET) && msg.status_cb)
-                {
-                    /* 等待网络的启服请求因终止事件被丢弃时返回启动失败。 */
-                    audio_test_server_status_t status = make_status(
-                        msg.type == CTRL_ENABLE_ON_NET ? AUDIO_TEST_RESULT_START_FAIL : AUDIO_TEST_RESULT_BUSY);
-                    atomic_store(&s_enable_on_net_requested, false);
-                    msg.status_cb(&status, msg.status_ctx);
-                }
-            }
+            control_task_drop_queued();
             continue;
         }
-        /* 网络就绪且存在等待中的启服回调时复用控制消息完成最终启服。 */
-        if ((bits & CTRL_NOTIFY_NET_READY) && s_test.enable_cb)
-        {
-            ctrl_msg_t enable =
-            {
-                .type = CTRL_ENABLE_ON_NET,
-                .status_cb = s_test.enable_cb,
-                .status_ctx = s_test.enable_ctx,
-            }; /* 网络就绪后携带原始0x0FEE结果回调的控制消息。 */
-            s_test.enable_cb = NULL;
-            s_test.enable_ctx = NULL;
-            handle_control(&enable);
-        }
-        while (xQueueReceive(s_test.queue, &msg, 0) == pdTRUE)
-        {
-            /* WebSocket命令来自旧连接代际时直接丢弃。 */
-            if (msg.ws_command && msg.ws_generation != s_test.ws_generation)
-            {
-                continue;
-            }
-            handle_control(&msg);
-        }
+        /* 第 3 步：网络就绪时补完等待中的单次启服。 */
+        control_task_handle_net_ready(bits);
+        /* 第 4 步：消费普通控制命令。 */
+        control_task_handle_queue();
     }
 }
 
