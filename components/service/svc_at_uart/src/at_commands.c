@@ -67,6 +67,39 @@ static const char *TAG = "at_cmd";
     ipv4 地址/掩码/网关之后再跟随两个 ipv6 长度字段各 1 字节。 */
 #define AT_NET_STATUS_BUF_MAX 64
 
+/* 0x8002 身份载荷里 PID、AppID 两个整数字段的总字节数。 */
+#define IDENTITY_IDS_LEN 8
+
+/* 0x8006 曲线参数之前的固定段长度：MIC/AEC/RMS 和曲线类型字段，单位字节。 */
+#define VOICE_PARAM_BASE_LEN 22
+/* 对数曲线携带 max、min、k 三个参数，单位字节。 */
+#define VOICE_CURVE_LOG_PARAM_BYTES 12
+/* 自定义曲线携带音量 1、10……100 共 11 个采样点，单位字节。 */
+#define VOICE_CURVE_CUSTOM_PARAM_BYTES 44
+
+/* 0x8006 解析出的语音参数。 */
+typedef struct
+{
+    float mic;        /* 麦克风增益 */
+    float aec;        /* 回声消除增益 */
+    uint8_t rms_type; /* 近场唤醒 RMS 参数类型 */
+    int32_t rms_p1;   /* RMS 参数 1 */
+    int32_t rms_p2;   /* RMS 参数 2 */
+    int32_t rms_p3;   /* RMS 参数 3 */
+} voice_param_t;
+
+/* 0x8002 解析出的身份字段；三个字符串由调用方提供的临时缓冲区承载。 */
+typedef struct
+{
+    uint32_t pid;         /* 设备 PID */
+    uint32_t appid;       /* Joyinside AppID */
+    uint8_t akid_len;     /* 授权标识字节数 */
+    uint8_t aksec_len;    /* 授权密钥字节数 */
+    uint8_t vendor_len;   /* 厂商标识字节数 */
+    uint8_t feature_ver;  /* 功能版本号 */
+    uint16_t model_id;    /* 设备型号标识 */
+} identity_req_t;
+
 /** 物模型异步消息接收回调。 */
 static at_uart_async_cb_t s_spec_cb;
 /** 传递给物模型异步回调的上下文。 */
@@ -242,19 +275,13 @@ static void net_status_put_str(uint8_t *buf, uint16_t *off, const char *text)
  * @param len 请求载荷长度，本命令不使用。
  * @return 无。
  */
-static void handle_net_status(const uint8_t *payload, uint16_t len)
+/* 按 0x810D 字段顺序填充网络状态、rssi 和四个地址字段，返回写入长度。 */
+static uint16_t net_status_fill(uint8_t *buf)
 {
-    (void)payload;
-    (void)len;
-    /* 按 0x810D 字段顺序累积状态、rssi、ipv4 地址族与 ipv6 长度字段的响应缓冲区。 */
-    uint8_t buf[AT_NET_STATUS_BUF_MAX] =
-    {
-        0
-    };
-    /* off 记录响应缓冲区当前写入偏移。 */
+    /* 变量：响应缓冲区当前写入偏移。 */
     uint16_t off = 0;
 
-    /* 网络状态默认按未连接上报，只有 wifi_manager 明确连上时才改写。 */
+    /* 第 1 步：网络状态字节，默认按未连接上报。 */
     buf[off] = AT_NET_STATUS_DISCONNECTED;
     /* 已取得 IP 时上报网络连接成功。 */
     if (wifi_manager_is_connected())
@@ -268,21 +295,113 @@ static void handle_net_status(const uint8_t *payload, uint16_t len)
     }
     off++;
 
-    /* rssi 按有符号单字节原样上报，未联网时 wifi_manager 返回 0。 */
-    buf[off] = (uint8_t)wifi_manager_get_rssi();
-    off++;
+    /* 第 2 步：rssi 按有符号单字节原样上报，未联网时 wifi_manager 返回 0。 */
+    buf[off++] = (uint8_t)wifi_manager_get_rssi();
 
-    /* 依次追加 ipv4 地址、掩码和网关；未联网时 wifi_manager 返回 NULL，对应字段长度写 0。 */
+    /* 第 3 步：ipv4 地址、掩码、网关；未联网时返回 NULL，对应字段长度写 0。 */
     net_status_put_str(buf, &off, wifi_manager_get_ip());
     net_status_put_str(buf, &off, wifi_manager_get_mask());
     net_status_put_str(buf, &off, wifi_manager_get_gw());
 
-    /* ipv6 Link-Local 长度字段：模组不支持 ipv6，按协议写 0。 */
+    /* 第 4 步：两个 ipv6 长度字段，模组不支持 ipv6，按协议写 0。 */
     buf[off++] = 0;
-    /* ipv6 Global Unicast 长度字段：模组不支持 ipv6，按协议写 0。 */
     buf[off++] = 0;
+    return off;
+}
 
-    drv_at_uart_raw_send(AT_CMD_NET_STATUS_RSP, buf, off);
+/**
+ * @brief 读取 wifi_manager 单一状态源并组装网络连接信息响应。
+ *
+ * 状态映射：已取得 IP 报 0，已开始关联或已关联但等待 DHCP 报 2，其余报 1。
+ * 模组当前不支持 ipv6，两个 ipv6 地址按协议只写入零长度字段。
+ *
+ * @param payload 请求载荷，本命令不使用。
+ * @param len 请求载荷长度，本命令不使用。
+ * @return 无。
+ */
+static void handle_net_status(const uint8_t *payload, uint16_t len)
+{
+    (void)payload;
+    (void)len;
+    /* 变量：按 0x810D 字段顺序累积的响应缓冲区。 */
+    uint8_t buf[AT_NET_STATUS_BUF_MAX] =
+    {
+        0
+    };
+
+    drv_at_uart_raw_send(AT_CMD_NET_STATUS_RSP, buf, net_status_fill(buf));
+}
+
+/* 把 32 位身份整数字段按旧有线格式的大端序写进缓冲区，返回写后的位置。 */
+static uint8_t *pid_put_u32(uint8_t *p, int value)
+{
+    /* 变量：按大端序还原后的 4 字节字段内容。 */
+    int be_value = (int)AT_READ_U32_BE((uint8_t *)&value);
+    memcpy(p, &be_value, sizeof(be_value));
+    return p + sizeof(be_value);
+}
+
+/* 读出 Flash 中的设备 PID 原始整数值。 */
+static int read_pid_raw(void)
+{
+    /* 变量：从 Flash 读出的 PID 原始字节。 */
+    int pid = 0;
+    dev_info_get(KV_DEV_PID, (char *)&pid, sizeof(pid));
+    return pid;
+}
+
+/* 读出 Flash 中的 AppID 文本并转成协议整数值。 */
+static int read_appid_raw(void)
+{
+    /* 变量：从 Flash 读出的 AppID 文本。 */
+    char appid_str[32] =
+    {
+        0
+    };
+    dev_info_get(KV_JOYINSIDE_APPID, appid_str, sizeof(appid_str));
+    return atoi(appid_str);
+}
+
+/* 把「1 字节长度 + 内容」字符串字段写进缓冲区，返回写后的位置。 */
+static uint8_t *pid_put_str(uint8_t *p, const char *key)
+{
+    /* 内容写在长度字节之后。 */
+    dev_info_get(key, (char *)p + 1, AT_STR_FIELD_MAX);
+    /* 变量：字段内容的字节数，回填到内容前面的长度字节。 */
+    uint8_t str_len = (uint8_t)strlen((char *)p + 1);
+    *p = str_len;
+    return p + str_len + 1;
+}
+
+/* 按 0x8001 字段顺序填充身份响应，返回填充后的写入位置。 */
+static uint8_t *read_pid_fill(uint8_t *buf)
+{
+    /* 变量：响应缓冲区当前写入位置。 */
+    uint8_t *p = buf;
+
+    /* 第 1 步：PID 与 AppID 两个整数字段。 */
+    p = pid_put_u32(p, read_pid_raw());
+    p = pid_put_u32(p, read_appid_raw());
+
+    /* 第 2 步：授权标识、授权密钥、厂商标识三个字符串字段。 */
+    p = pid_put_str(p, KV_JOYINSIDE_AK_ID);
+    p = pid_put_str(p, KV_JOYINSIDE_AK_SECRET);
+    p = pid_put_str(p, KV_JOYINSIDE_VENDORID);
+
+    /* 第 3 步：功能版本号 1 字节，设备型号 2 字节。 */
+    /* 变量：设备功能版本号。 */
+    uint8_t feature_ver = 0;
+    dev_info_get(KV_DEV_FEATURE_VERSION, (char *)&feature_ver, sizeof(feature_ver));
+    *p = feature_ver;
+    p += 1;
+    /* 变量：设备型号标识。 */
+    uint16_t model_id = 0;
+    dev_info_get(KV_DEV_MODEL_ID, (char *)&model_id, sizeof(model_id));
+    model_id = AT_READ_U16_BE((uint8_t *)&model_id);
+    memcpy(p, &model_id, sizeof(model_id));
+    p += sizeof(model_id);
+
+    return p;
 }
 
 /**
@@ -296,9 +415,9 @@ static void handle_read_pid(const uint8_t *payload, uint16_t len)
 {
     (void)payload;
     (void)len;
-    /** 指向设备身份信息响应缓冲区。 */
+    /* 变量：设备身份信息响应缓冲区。 */
     uint8_t *buf = (uint8_t *)app_mem_alloc_psram(AT_STR_FIELD_MAX * 5);
-    /* 响应缓冲区分配失败时返回空响应。 */
+    /* 前置条件：缓冲区分配失败，回一个空响应。 */
     if (!buf)
     {
         joyinside_log_err(TAG, "Read PID failed: OOM");
@@ -306,59 +425,11 @@ static void handle_read_pid(const uint8_t *payload, uint16_t len)
         return;
     }
     memset(buf, 0, AT_STR_FIELD_MAX * 5);
-    /** 指向身份响应缓冲区当前写入位置。 */
-    uint8_t *p = buf;
 
-    /** 保存设备 PID 的协议整数值。 */
-    int pid = 0;
-    dev_info_get(KV_DEV_PID, (char *)&pid, sizeof(pid));
-    pid = (int)AT_READ_U32_BE((uint8_t *)&pid);
-    memcpy(p, &pid, sizeof(pid));
-    p += sizeof(pid);
+    /* 第 1 步：按 0x8001 字段顺序填充身份字段。 */
+    uint8_t *p = read_pid_fill(buf);
 
-    /** 暂存从 Flash 读取的 AppID 文本。 */
-    char appid_str[32] =
-    {
-        0
-    };
-    dev_info_get(KV_JOYINSIDE_APPID, appid_str, sizeof(appid_str));
-    /** 保存由文本转换出的 AppID 协议整数值。 */
-    int appid = atoi(appid_str);
-    appid = (int)AT_READ_U32_BE((uint8_t *)&appid);
-    memcpy(p, &appid, sizeof(appid));
-    p += sizeof(appid);
-
-    dev_info_get(KV_JOYINSIDE_AK_ID, (char *)p + 1, AT_STR_FIELD_MAX);
-    /** 保存授权标识字符串长度。 */
-    uint8_t akid_len = (uint8_t)strlen((char *)p + 1);
-    *p = akid_len;
-    p += akid_len + 1;
-
-    dev_info_get(KV_JOYINSIDE_AK_SECRET, (char *)p + 1, AT_STR_FIELD_MAX);
-    /** 保存授权密钥字符串长度。 */
-    uint8_t aksec_len = (uint8_t)strlen((char *)p + 1);
-    *p = aksec_len;
-    p += aksec_len + 1;
-
-    dev_info_get(KV_JOYINSIDE_VENDORID, (char *)p + 1, AT_STR_FIELD_MAX);
-    /** 保存厂商标识字符串长度。 */
-    uint8_t vendor_len = (uint8_t)strlen((char *)p + 1);
-    *p = vendor_len;
-    p += vendor_len + 1;
-
-    /** 保存设备功能版本号。 */
-    uint8_t feature_ver = 0;
-    dev_info_get(KV_DEV_FEATURE_VERSION, (char *)&feature_ver, sizeof(feature_ver));
-    *p = feature_ver;
-    p += 1;
-
-    /** 保存设备型号标识。 */
-    uint16_t model_id = 0;
-    dev_info_get(KV_DEV_MODEL_ID, (char *)&model_id, sizeof(model_id));
-    model_id = AT_READ_U16_BE((uint8_t *)&model_id);
-    memcpy(p, &model_id, sizeof(model_id));
-    p += sizeof(model_id);
-
+    /* 收尾：回包并释放缓冲区。 */
     drv_at_uart_raw_send(AT_CMD_READ_PID_RSP, buf, (uint16_t)(p - buf));
     app_mem_free(buf);
 }
@@ -378,15 +449,6 @@ static void identity_rollback(void)
     dev_info_del(KV_JOYINSIDE_APPID);
     dev_info_del(KV_DEV_PID);
 }
-
-/* 校验解析范围；偏移量加所需长度超过载荷总长时跳转失败出口。 */
-#define AT_NEED(n)                              \
-    do {                                        \
-        if ((uint32_t)off + (n) > len) {        \
-            status = AT_STATUS_FAIL;            \
-            goto out;                           \
-        }                                       \
-    } while (0)
 
 /**
  * @brief 仅在设备身份字段变化时写入 NVS。
@@ -426,6 +488,156 @@ static esp_err_t identity_write_if_changed(const char *key,
     return write_err;
 }
 
+/* 解析载荷里的 PID 和 AppID 两个整数字段。 */
+static bool identity_parse_ids(const uint8_t *payload, uint16_t len, identity_req_t *req)
+{
+    /* 前置条件：载荷放不下这两个整数字段。 */
+    if ((uint32_t)IDENTITY_IDS_LEN > len)
+    {
+        return false;
+    }
+    req->pid = AT_READ_U32_BE(&payload[0]);
+    req->appid = AT_READ_U32_BE(&payload[4]);
+    return true;
+}
+
+/* 读一个「1 字节长度 + 内容」字符串到 dst；越界或字段超长返回 false。 */
+static bool
+identity_read_str(const uint8_t *payload, uint16_t len, uint16_t *off, char *dst, uint8_t *out_len)
+{
+    /* 前置条件：载荷放不下长度字节。 */
+    if ((uint32_t)*off + 1 > len)
+    {
+        return false;
+    }
+    /* 变量：本字段的字节数。 */
+    uint8_t str_len = payload[*off];
+    (*off)++;
+    /* 前置条件：字段长度达到缓冲区上限。 */
+    if (str_len >= AT_STR_FIELD_MAX)
+    {
+        return false;
+    }
+    /* 前置条件：载荷放不下字段内容。 */
+    if ((uint32_t)*off + str_len > len)
+    {
+        return false;
+    }
+    memcpy(dst, &payload[*off], str_len);
+    *off += str_len;
+    *out_len = str_len;
+    return true;
+}
+
+/* 解析三个「长度 + 内容」字符串和两个定长字段。 */
+static bool identity_parse_tail(const uint8_t *payload, uint16_t len, char *scratch, identity_req_t *req)
+{
+    /* 变量：载荷当前解析偏移。 */
+    uint16_t off = IDENTITY_IDS_LEN;
+
+    /* 第 1 步：授权标识、授权密钥、厂商标识三个字符串。 */
+    if (!identity_read_str(payload, len, &off, scratch, &req->akid_len) ||
+        !identity_read_str(payload, len, &off, scratch + AT_STR_FIELD_MAX, &req->aksec_len) ||
+        !identity_read_str(payload, len, &off, scratch + AT_STR_FIELD_MAX * 2, &req->vendor_len))
+    {
+        return false;
+    }
+    /* 第 2 步：功能版本号 1 字节。 */
+    if ((uint32_t)off + 1 > len)
+    {
+        return false;
+    }
+    req->feature_ver = payload[off++];
+    /* 第 3 步：设备型号 2 字节。 */
+    if ((uint32_t)off + 2 > len)
+    {
+        return false;
+    }
+    req->model_id = AT_READ_U16_BE(&payload[off]);
+    return true;
+}
+
+/* 逐项比较身份字段，只把变化的写进 Flash；任一写入失败返回 false（后续不再写）。 */
+static bool identity_store_all(const identity_req_t *req, char *scratch, bool *changed)
+{
+    /* 变量：待写入 Flash 的 AppID 文本。 */
+    char appid_str[32] =
+    {
+        0
+    };
+    snprintf(appid_str, sizeof(appid_str), "%d", (int)req->appid);
+    /* 身份字段按写入顺序排列，任一字段失败就停在这里。 */
+    const struct
+    {
+        const char *key;   /* NVS 键 */
+        const void *value; /* 字段内容 */
+        int len;           /* 字段字节数 */
+    } items[] =
+    {
+        { KV_DEV_PID, &req->pid, sizeof(req->pid) },
+        { KV_JOYINSIDE_APPID, appid_str, (int)strlen(appid_str) },
+        { KV_JOYINSIDE_AK_ID, scratch, req->akid_len },
+        { KV_JOYINSIDE_AK_SECRET, scratch + AT_STR_FIELD_MAX, req->aksec_len },
+        { KV_JOYINSIDE_VENDORID, scratch + AT_STR_FIELD_MAX * 2, req->vendor_len },
+        { KV_DEV_FEATURE_VERSION, &req->feature_ver, sizeof(req->feature_ver) },
+        { KV_DEV_MODEL_ID, &req->model_id, sizeof(req->model_id) },
+    };
+
+    for (size_t i = 0; i < sizeof(items) / sizeof(items[0]); i++)
+    {
+        /* 条件：这个身份字段写入失败。 */
+        if (!identity_write_if_changed(items[i].key, items[i].value, items[i].len, changed))
+        {
+            joyinside_log_err(TAG, "Write PID failed: write identity keys to flash");
+            return false;
+        }
+    }
+    return true;
+}
+
+/* 按处理结果回滚身份字段、通知资料重新评估并回包，最后释放临时缓冲区。 */
+static void write_pid_finish(uint8_t status, bool identity_changed, char *scratch)
+{
+    /* 条件：身份字段处理失败，删除可能已写入的全部字段。 */
+    if (status == AT_STATUS_FAIL)
+    {
+        identity_rollback();
+    }
+    /* 条件：字段有变化，或失败后删了身份，都要重新评估设备资料。 */
+    if (identity_changed || status == AT_STATUS_FAIL)
+    {
+        app_event_post(APP_EVT_INFO_CHECK);
+    }
+    drv_at_uart_raw_send(AT_CMD_WRITE_PID_RSP, &status, 1);
+    /* 条件：调用方申请过临时缓冲区。 */
+    if (scratch)
+    {
+        app_mem_free(scratch);
+    }
+}
+
+/* 申请临时缓冲区并解析剩余身份字段；失败时已申请的缓冲区由调用方释放。 */
+static bool identity_parse_all(const uint8_t *payload, uint16_t len, identity_req_t *req, char **scratch)
+{
+    *scratch = (char *)app_mem_alloc_psram(AT_STR_FIELD_MAX * 3);
+    /* 前置条件：临时缓冲区分配失败。 */
+    if (!*scratch)
+    {
+        joyinside_log_err(TAG, "Write PID failed: OOM");
+        return false;
+    }
+    memset(*scratch, 0, AT_STR_FIELD_MAX * 3);
+    /* 前置条件：字符串或定长字段越界、字段超长。 */
+    if (!identity_parse_tail(payload, len, *scratch, req))
+    {
+        return false;
+    }
+    joyinside_log_info(TAG, "Write PID: pid=%u appid=%u feature=%u model=%u",
+                       (unsigned)req->pid, (unsigned)req->appid,
+                       (unsigned)req->feature_ver, (unsigned)req->model_id);
+    return true;
+}
+
 /**
  * @brief 解析设备身份信息并写入 Flash。
  *
@@ -435,144 +647,40 @@ static esp_err_t identity_write_if_changed(const char *key,
  */
 static void handle_write_pid(const uint8_t *payload, uint16_t len)
 {
-    /** 保存命令处理状态并用于响应。 */
-    uint8_t status = AT_STATUS_OK;
-    /** 指向三个身份字符串共用的临时缓冲区。 */
+    /* 变量：三个身份字符串共用的临时缓冲区。 */
     char *scratch = NULL;
-    /** 记录请求载荷当前解析偏移。 */
-    uint16_t off = 0;
-    /** 标记至少一个身份字段与 NVS 当前值不同。 */
+    /* 变量：标记至少一个身份字段与 Flash 中的值不同。 */
     bool identity_changed = false;
-
-    /* 请求载荷指针为空时无法解析身份字段。 */
-    if (!payload)
-    {
-        status = AT_STATUS_FAIL;
-        goto out;
-    }
-
-    AT_NEED(4);
-    /** 保存请求中解析出的设备 PID。 */
-    uint32_t pid = AT_READ_U32_BE(&payload[off]);
-    off += 4;
-
-    AT_NEED(4);
-    /** 保存请求中解析出的 AppID。 */
-    uint32_t appid = AT_READ_U32_BE(&payload[off]);
-    off += 4;
-
-    scratch = (char *)app_mem_alloc_psram(AT_STR_FIELD_MAX * 3);
-    /* 临时字符串缓冲区分配失败时终止处理。 */
-    if (!scratch)
-    {
-        joyinside_log_err(TAG, "Write PID failed: OOM");
-        status = AT_STATUS_FAIL;
-        goto out;
-    }
-    memset(scratch, 0, AT_STR_FIELD_MAX * 3);
-    /** 指向临时缓冲区中的授权标识字段。 */
-    char *akid = scratch;
-    /** 指向临时缓冲区中的授权密钥字段。 */
-    char *aksec = scratch + AT_STR_FIELD_MAX;
-    /** 指向临时缓冲区中的厂商标识字段。 */
-    char *vendor = scratch + AT_STR_FIELD_MAX * 2;
-
-    AT_NEED(1);
-    /** 保存请求中的授权标识长度。 */
-    uint8_t akid_len = payload[off++];
-    /* 授权标识长度达到字段上限时拒绝请求。 */
-    if (akid_len >= AT_STR_FIELD_MAX)
-    {
-        status = AT_STATUS_FAIL;
-        goto out;
-    }
-    AT_NEED(akid_len);
-    memcpy(akid, &payload[off], akid_len);
-    off += akid_len;
-
-    AT_NEED(1);
-    /** 保存请求中的授权密钥长度。 */
-    uint8_t aksec_len = payload[off++];
-    /* 授权密钥长度达到字段上限时拒绝请求。 */
-    if (aksec_len >= AT_STR_FIELD_MAX)
-    {
-        status = AT_STATUS_FAIL;
-        goto out;
-    }
-    AT_NEED(aksec_len);
-    memcpy(aksec, &payload[off], aksec_len);
-    off += aksec_len;
-
-    AT_NEED(1);
-    /** 保存请求中的厂商标识长度。 */
-    uint8_t vendor_len = payload[off++];
-    /* 厂商标识长度达到字段上限时拒绝请求。 */
-    if (vendor_len >= AT_STR_FIELD_MAX)
-    {
-        status = AT_STATUS_FAIL;
-        goto out;
-    }
-    AT_NEED(vendor_len);
-    memcpy(vendor, &payload[off], vendor_len);
-    off += vendor_len;
-
-    AT_NEED(1);
-    /** 保存请求中的设备功能版本号。 */
-    uint8_t feature_ver = payload[off++];
-
-    AT_NEED(2);
-    /** 保存请求中的设备型号标识。 */
-    uint16_t model_id = AT_READ_U16_BE(&payload[off]);
-    off += 2;
-
-    joyinside_log_info(TAG, "Write PID: pid=%u appid=%u feature=%u model=%u",
-                       (unsigned)pid, (unsigned)appid, (unsigned)feature_ver, (unsigned)model_id);
-
-    /** 暂存待写入 Flash 的 AppID 文本。 */
-    char appid_str[32] =
+    /* 变量：请求里解析出的身份字段。 */
+    identity_req_t req =
     {
         0
     };
-    snprintf(appid_str, sizeof(appid_str), "%d", (int)appid);
-    /* 逐项比较身份字段，仅将变化值写入 NVS；任一写入失败则整体回滚。 */
-    if (identity_write_if_changed(KV_DEV_PID, &pid, sizeof(pid), &identity_changed) != ESP_OK ||
-        identity_write_if_changed(KV_JOYINSIDE_APPID,
-                                  appid_str,
-                                  (int)strlen(appid_str),
-                                  &identity_changed) != ESP_OK ||
-        identity_write_if_changed(KV_JOYINSIDE_AK_ID, akid, akid_len, &identity_changed) != ESP_OK ||
-        identity_write_if_changed(KV_JOYINSIDE_AK_SECRET, aksec, aksec_len, &identity_changed) != ESP_OK ||
-        identity_write_if_changed(KV_JOYINSIDE_VENDORID, vendor, vendor_len, &identity_changed) != ESP_OK ||
-        identity_write_if_changed(KV_DEV_FEATURE_VERSION,
-                                  &feature_ver,
-                                  sizeof(feature_ver),
-                                  &identity_changed) != ESP_OK ||
-        identity_write_if_changed(KV_DEV_MODEL_ID, &model_id, sizeof(model_id), &identity_changed) != ESP_OK)
+
+    /* 前置条件：载荷指针为空，或放不下 PID 与 AppID 两个整数字段。 */
+    if (!payload || !identity_parse_ids(payload, len, &req))
     {
-        joyinside_log_err(TAG, "Write PID failed: write identity keys to flash");
-        status = AT_STATUS_FAIL;
+        write_pid_finish(AT_STATUS_FAIL, false, NULL);
+        return;
     }
 
-out:
-    /* 身份处理失败时删除可能已写入的全部字段。 */
-    if (status == AT_STATUS_FAIL)
+    /* 第 1 步：申请临时缓冲区并解析剩余身份字段。 */
+    if (!identity_parse_all(payload, len, &req, &scratch))
     {
-        identity_rollback();
+        write_pid_finish(AT_STATUS_FAIL, false, scratch);
+        return;
     }
-    /* 字段实际变化或失败回滚删除身份后，重新评估资料并切换联网流程。 */
-    if (identity_changed || status == AT_STATUS_FAIL)
+
+    /* 第 2 步：逐项比较后把变化的字段写进 Flash。 */
+    if (!identity_store_all(&req, scratch, &identity_changed))
     {
-        app_event_post(APP_EVT_INFO_CHECK);
+        write_pid_finish(AT_STATUS_FAIL, identity_changed, scratch);
+        return;
     }
-    drv_at_uart_raw_send(AT_CMD_WRITE_PID_RSP, &status, 1);
-    /* 已分配临时字符串缓冲区时释放内存。 */
-    if (scratch)
-    {
-        app_mem_free(scratch);
-    }
+
+    /* 收尾：回包并释放临时缓冲区。 */
+    write_pid_finish(AT_STATUS_OK, identity_changed, scratch);
 }
-
-#undef AT_NEED
 
 /**
  * @brief 确认请求后触发系统重启。
@@ -857,6 +965,99 @@ static bool gain_to_level(float gain, uint8_t *level)
     return true;
 }
 
+/* 校验固定段长度和曲线类型，取出曲线类型与它要求的参数字节数。 */
+static bool
+voice_param_check(const uint8_t *payload, uint16_t len, uint8_t *curve_type, uint16_t *curve_param_len)
+{
+    /* 前置条件：载荷缺失或短于固定段。 */
+    if (!payload || len < VOICE_PARAM_BASE_LEN)
+    {
+        joyinside_log_warn(TAG, "Voice params: bad payload len=%u", (unsigned)len);
+        return false;
+    }
+    /* 曲线类型位于固定字节段的最后一个字节。 */
+    *curve_type = payload[VOICE_PARAM_BASE_LEN - 1];
+    /* 对数曲线携带 max、min、k 三个参数。 */
+    if (*curve_type == SVC_AUDIO_VOLUME_CURVE_TYPE_LOG)
+    {
+        *curve_param_len = VOICE_CURVE_LOG_PARAM_BYTES;
+    }
+    /* 自定义曲线携带音量 1、10……100 的 11 个采样点。 */
+    else if (*curve_type == SVC_AUDIO_VOLUME_CURVE_TYPE_CUSTOM)
+    {
+        *curve_param_len = VOICE_CURVE_CUSTOM_PARAM_BYTES;
+    }
+    /* 前置条件：曲线类型超出协议定义，或载荷长度与类型要求不符。 */
+    if (*curve_type > SVC_AUDIO_VOLUME_CURVE_TYPE_CUSTOM ||
+        len != VOICE_PARAM_BASE_LEN + *curve_param_len)
+    {
+        joyinside_log_warn(TAG, "Voice params: bad payload len=%u speaker_type=%u",
+                           (unsigned)len, (unsigned)*curve_type);
+        return false;
+    }
+    return true;
+}
+
+/* 解析固定段的增益与近场唤醒 RMS 参数（纯读，不改设备状态）。 */
+static void voice_param_parse(const uint8_t *payload, voice_param_t *param)
+{
+    param->mic = read_f32_be(&payload[0]);
+    param->aec = read_f32_be(&payload[4]);
+    param->rms_type = payload[8];
+    param->rms_p1 = (int32_t)AT_READ_U32_BE(&payload[9]);
+    param->rms_p2 = (int32_t)AT_READ_U32_BE(&payload[13]);
+    param->rms_p3 = (int32_t)AT_READ_U32_BE(&payload[17]);
+}
+
+/* 按曲线类型还原曲线参数，未使用的参数保持 0。 */
+static void voice_curve_parse(const uint8_t *payload,
+                              uint8_t curve_type,
+                              uint16_t curve_param_len,
+                              svc_audio_volume_curve_t *curve)
+{
+    memset(curve, 0, sizeof(*curve));
+    curve->type = curve_type;
+    /* 逐个还原曲线参数，单位与协议一致，均为 dB 的 100 倍。 */
+    for (uint16_t i = 0; i < curve_param_len / 4; i++)
+    {
+        curve->params[i] = (int32_t)AT_READ_U32_BE(&payload[VOICE_PARAM_BASE_LEN + i * 4]);
+    }
+}
+
+/* 下发语音参数：唤醒 RMS → 麦克风/回声消除增益 → 音量曲线。 */
+static bool voice_param_apply(const voice_param_t *param, const svc_audio_volume_curve_t *curve)
+{
+    /* 变量：转换后的麦克风增益等级。 */
+    uint8_t mic_level = 0;
+    /* 变量：转换后的回声消除增益等级。 */
+    uint8_t aec_level = 0;
+
+    /* 前置条件：任一增益不是有限数值。 */
+    if (!gain_to_level(param->mic, &mic_level) || !gain_to_level(param->aec, &aec_level))
+    {
+        return false;
+    }
+    /* 前置条件：近场唤醒 RMS 参数下发失败。 */
+    if (svc_near_wake_set_rms_params(param->rms_type, param->rms_p1, param->rms_p2, param->rms_p3) != ESP_OK)
+    {
+        return false;
+    }
+
+    /* 第 1 步：下发麦克风/回声消除增益，再下发音量曲线。 */
+    drv_us673_set_mic_aec_gain(mic_level, aec_level);
+    /* 条件：曲线下发或写入 Flash 失败。 */
+    if (svc_audio_set_volume_curve(curve) != ESP_OK)
+    {
+        return false;
+    }
+
+    /* 收尾：记下本轮的语音参数。 */
+    joyinside_log_info(TAG, "Voice params: mic=%.2f/%u aec=%.2f/%u rms=%u,%d,%d,%d curve=%u",
+                       (double)param->mic, mic_level, (double)param->aec, aec_level, param->rms_type,
+                       (int)param->rms_p1, (int)param->rms_p2, (int)param->rms_p3, (unsigned)curve->type);
+    return true;
+}
+
 /**
  * @brief 解析并应用语音参数。
  *
@@ -866,102 +1067,33 @@ static bool gain_to_level(float gain, uint8_t *level)
  */
 static void handle_voice_param_set(const uint8_t *payload, uint16_t len)
 {
-    /** 保存语音参数命令的处理状态。 */
+    /* 变量：语音参数命令的处理状态。 */
     uint8_t status = AT_STATUS_OK;
-    /** 保存曲线参数之前的固定载荷长度，即MIC/AEC/RMS和曲线类型字段的总字节数。 */
-    const uint16_t base_len = 22;
-    /** 保存请求中的扬声器输出曲线类型。 */
+    /* 变量：请求中的扬声器输出曲线类型。 */
     uint8_t curve_type = 0;
-    /** 保存曲线类型要求的参数字节数：默认型0，对数型12，自定义型44。 */
+    /* 变量：曲线类型要求的参数字节数。 */
     uint16_t curve_param_len = 0;
-    /** 保存待下发给音频服务的音量曲线。 */
+    /* 变量：请求里解析出的语音参数。 */
+    voice_param_t param;
+    /* 变量：待下发给音频服务的音量曲线。 */
     svc_audio_volume_curve_t curve;
 
-    /* 载荷缺失或短于固定22字节时无法解析任何语音参数。 */
-    if (!payload || len < base_len)
+    /* 前置条件：载荷长度或曲线类型不合法。 */
+    if (!voice_param_check(payload, len, &curve_type, &curve_param_len))
     {
-        joyinside_log_warn(TAG, "Voice params: bad payload len=%u", (unsigned)len);
         status = AT_STATUS_FAIL;
-    }
-    /* 载荷长度足够时取出扬声器输出曲线类型，并按类型确定后续参数字节数。 */
-    else
-    {
-        /* 曲线类型位于固定字节段的最后一个字节。 */
-        curve_type = payload[base_len - 1];
-        /* 对数曲线携带max、min、k三个参数。 */
-        if (curve_type == SVC_AUDIO_VOLUME_CURVE_TYPE_LOG)
-        {
-            curve_param_len = 12;
-        }
-        /* 自定义曲线携带音量1、10...100的11个采样点。 */
-        else if (curve_type == SVC_AUDIO_VOLUME_CURVE_TYPE_CUSTOM)
-        {
-            curve_param_len = 44;
-        }
-        /* 曲线类型超出协议定义，或载荷长度与类型要求不符时拒绝处理。 */
-        if (curve_type > SVC_AUDIO_VOLUME_CURVE_TYPE_CUSTOM || len != base_len + curve_param_len)
-        {
-            joyinside_log_warn(TAG, "Voice params: bad payload len=%u speaker_type=%u",
-                               (unsigned)len, (unsigned)curve_type);
-            status = AT_STATUS_FAIL;
-        }
+        drv_at_uart_raw_send(AT_CMD_VOICE_PARAM_SET_RSP, &status, 1);
+        return;
     }
 
-    /* 载荷结构合法时解析并应用各项语音参数。 */
-    if (status == AT_STATUS_OK)
+    /* 第 1 步：解析增益、RMS 参数和音量曲线。 */
+    voice_param_parse(payload, &param);
+    voice_curve_parse(payload, curve_type, curve_param_len, &curve);
+
+    /* 第 2 步：按增益 → RMS → 曲线的顺序下发。 */
+    if (!voice_param_apply(&param, &curve))
     {
-        /** 保存请求中的麦克风增益。 */
-        float mic = read_f32_be(&payload[0]);
-        /** 保存请求中的回声消除增益。 */
-        float aec = read_f32_be(&payload[4]);
-        /** 保存转换后的麦克风增益等级。 */
-        uint8_t mic_level;
-        /** 保存转换后的回声消除增益等级。 */
-        uint8_t aec_level;
-        /** 保存近场唤醒 RMS 参数类型。 */
-        uint8_t rms_type = payload[8];
-        /** 保存近场唤醒第一个 RMS 参数。 */
-        int32_t rms_p1 = (int32_t)AT_READ_U32_BE(&payload[9]);
-        /** 保存近场唤醒第二个 RMS 参数。 */
-        int32_t rms_p2 = (int32_t)AT_READ_U32_BE(&payload[13]);
-        /** 保存近场唤醒第三个 RMS 参数。 */
-        int32_t rms_p3 = (int32_t)AT_READ_U32_BE(&payload[17]);
-
-        /* 曲线参数整体清零，未使用的参数保持0。 */
-        memset(&curve, 0, sizeof(curve));
-        curve.type = curve_type;
-        /* 逐个还原曲线参数，单位与协议一致，均为dB的100倍。 */
-        for (uint16_t i = 0; i < curve_param_len / 4; i++)
-        {
-            curve.params[i] = (int32_t)AT_READ_U32_BE(&payload[base_len + i * 4]);
-        }
-
-        /* 任一增益不是有限值时拒绝应用：
-         * - 麦克风增益必须可转换；
-         * - 回声消除增益必须可转换。
-         */
-        if (!gain_to_level(mic, &mic_level) || !gain_to_level(aec, &aec_level))
-        {
-            status = AT_STATUS_FAIL;
-        }
-        /* 增益有效但近场唤醒 RMS 参数设置失败时拒绝应用。 */
-        else if (svc_near_wake_set_rms_params(rms_type, rms_p1, rms_p2, rms_p3) != ESP_OK)
-        {
-            status = AT_STATUS_FAIL;
-        }
-        /* 增益及启用的近场唤醒参数均有效时应用音频增益和音量曲线。 */
-        else
-        {
-            drv_us673_set_mic_aec_gain(mic_level, aec_level);
-            /* 曲线下发或写入 Flash 失败时向主机返回失败。 */
-            if (svc_audio_set_volume_curve(&curve) != ESP_OK)
-            {
-                status = AT_STATUS_FAIL;
-            }
-            joyinside_log_info(TAG, "Voice params: mic=%.2f/%u aec=%.2f/%u rms=%u,%d,%d,%d curve=%u",
-                               (double)mic, mic_level, (double)aec, aec_level, rms_type,
-                               (int)rms_p1, (int)rms_p2, (int)rms_p3, (unsigned)curve_type);
-        }
+        status = AT_STATUS_FAIL;
     }
 
     drv_at_uart_raw_send(AT_CMD_VOICE_PARAM_SET_RSP, &status, 1);
