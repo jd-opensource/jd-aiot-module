@@ -1,5 +1,5 @@
 /*
- * iot_cloud.h — 基于 xcp_client 的 xiot 控制链路生命周期管理。
+ * iot_cloud.h — 基于 xcp_client 的 xiot 控制链路管理。
  * 从 NVS 读取 cert/key/url，构造连接 URL 并启动 xcp_client；
  * 客户端在本次启动期间由自身工作线程执行重连。
  */

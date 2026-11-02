@@ -15,7 +15,7 @@ extern "C"
 #endif
 
     /**
-     * @brief 获取用于注册的服务生命周期描述符。
+     * @brief 获取用于注册的服务描述符。
      * @return 指向静态描述符的非空指针
      */
     const app_service_t *iot_service(void);
