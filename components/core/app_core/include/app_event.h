@@ -93,6 +93,14 @@ typedef struct
 } app_event_t;
 
 /**
+ * @brief 事件处理函数；在派发任务中调用，不得阻塞
+ *
+ * @param[in] evt 已派发事件；指针仅在本次调用期间有效
+ * @param[in] ctx 订阅时提供的上下文
+ */
+typedef void (*app_event_handler_t)(const app_event_t *evt, void *ctx);
+
+/**
  * @brief 获取事件负载指针，不区分内联或堆存储
  *
  * @param[in] evt 待读取负载的事件
@@ -102,14 +110,6 @@ static inline const void *app_event_payload(const app_event_t *evt)
 {
     return evt->heap ? evt->heap : (evt->len ? (const void *)evt->data : NULL);
 }
-
-/**
- * @brief 事件处理函数；在派发任务中调用，不得阻塞
- *
- * @param[in] evt 已派发事件；指针仅在本次调用期间有效
- * @param[in] ctx 订阅时提供的上下文
- */
-typedef void (*app_event_handler_t)(const app_event_t *evt, void *ctx);
 
 esp_err_t app_event_init(void);
 
