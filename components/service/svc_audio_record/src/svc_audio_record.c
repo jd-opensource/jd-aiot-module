@@ -59,7 +59,7 @@
 /* 各阶段等待上限，单位毫秒；停止等待必须覆盖 HTTP 阻塞上限。 */
 #define RECORD_STATS_INTERVAL_US                         1000000 /* 录音统计最多每秒上报一次。 */
 #define RECORD_ACK_MS                                    1200
-#define WORKER_STOP_MS                                   3000
+#define WORKER_STOP_MS                                   3500
 #define HTTP_TIMEOUT_MS                                  5000
 #define PLAY_WORKER_STOP_MS                              (HTTP_TIMEOUT_MS + 1000)
 #define PLAY_START_WAIT_MS                               3000
@@ -72,14 +72,16 @@
 #define RECORD_OUTPUT_CHANNELS                           4
 #define RECORD_SAMPLE_BYTES                              2
 #define RECORD_FRAME_WAIT_MS                             20
-/* 收到停止请求后，发送任务最多再排空多久的队列余量，单位毫秒。 */
-#define RECORD_STOP_DRAIN_MS                                2000
+/* 收到停止请求后，发送任务最多再排空约 3.1 秒积压，留出停止等待余量。 */
+#define RECORD_STOP_DRAIN_MS                             3200
 #define WAV_RIFF_HEAD_BYTES                              12
 #define WAV_FMT_MIN_BYTES                                16
 #define PLAY_FEED_WAIT_MS                                20
 /* 测试播放只预读这么多字节（约 2 秒 16k 单声道）：WAV 下载按播放节奏推进，
  * 起播那一刻只灌 64KB，避免下载突发把 WiFi 占满、把 PCM 上行卡住一两秒。 */
 #define TEST_PLAY_PACE_BYTES                             (64 * 1024)
+/* 等待播放环降到预读门限以下的单次上限，超时按本轮播放失败处理。 */
+#define TEST_PLAY_PACE_WAIT_MS                           5000
 #define RECORD_OUTPUT_BYTES     (DRV_US673_RECORD_FRAME_BYTES * RECORD_OUTPUT_CHANNELS / \
                                  RECORD_INPUT_CHANNELS)
 
@@ -568,6 +570,24 @@ static void record_send_frame(const uint8_t *packet, size_t packet_len)
     }
 }
 
+/* 停止请求到达后最多再排空 RECORD_STOP_DRAIN_MS；返回 true 表示排空超时，应丢弃剩余帧退出。 */
+static bool is_record_drain_expired(int64_t *stop_seen_us)
+{
+    /* 第一次看到停止请求时记下起点，本帧继续发送。 */
+    if (*stop_seen_us == 0)
+    {
+        *stop_seen_us = esp_timer_get_time();
+        return false;
+    }
+    /* 未到排空上限时继续发送，让队列里的尾帧尽量发完。 */
+    if (esp_timer_get_time() - *stop_seen_us <= (int64_t)RECORD_STOP_DRAIN_MS * 1000)
+    {
+        return false;
+    }
+    joyinside_log_warn(TAG, "停止排空超时，丢弃剩余录音帧");
+    return true;
+}
+
 /* 录音发送任务：取帧、转格式、记序号、上传，直到控制任务请求停止。 */
 static void record_sender_task(void *arg)
 {
@@ -588,19 +608,10 @@ static void record_sender_task(void *arg)
             }
             continue;
         }
-        /* 已请求停止时先排空队列余量，但最多再发 RECORD_STOP_DRAIN_MS，避免拖住停止流程。 */
-        if (s_test.record_stop)
+        /* 已请求停止时先排空队列余量，超时后丢弃剩余帧退出。 */
+        if (s_test.record_stop && is_record_drain_expired(&stop_seen_us))
         {
-            /* 第一次看到停止请求时记下起点。 */
-            if (stop_seen_us == 0)
-            {
-                stop_seen_us = esp_timer_get_time();
-            }
-            /* 排空超时后直接退出，剩下的尾帧丢弃。 */
-            else if (esp_timer_get_time() - stop_seen_us > (int64_t)RECORD_STOP_DRAIN_MS * 1000)
-            {
-                break;
-            }
+            break;
         }
         size_t packet_len = record_pack_frame(&frame, packet); /* 本帧输出字节数。 */
 
@@ -795,8 +806,15 @@ static bool wav_feed_pcm_block(wav_scan_t *scan, uint32_t *remain)
         return false;
     }
     /* 播放环高于测试预读门限时按固定间隔等它排空，把带宽留给 PCM 上行。 */
+    int64_t pace_start_us = esp_timer_get_time(); /* 本次等播放环排空的起点。 */
     while (!s_test.play_stop && drv_us673_pending_bytes() >= TEST_PLAY_PACE_BYTES)
     {
+        /* 等满单次上限仍未排空时记录错误并结束本轮，避免下载任务一直卡住。 */
+        if (esp_timer_get_time() - pace_start_us > (int64_t)TEST_PLAY_PACE_WAIT_MS * 1000)
+        {
+            joyinside_log_err(TAG, "测试播放环排空超时，放弃本轮播放");
+            return false;
+        }
         vTaskDelay(pdMS_TO_TICKS(PLAY_FEED_WAIT_MS));
     }
     /* 未请求停止但 PCM 块无法送入播放环时结束播放。 */
