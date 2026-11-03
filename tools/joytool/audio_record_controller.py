@@ -35,6 +35,9 @@ def _websocket():
 # 录音控制使用的AT命令字；响应命令字统一由请求命令字置最高位得到。
 # 变量说明：AT_RECORD_ENABLE 表示开关设备录音测试服务的 AT 命令字。
 AT_RECORD_ENABLE = 0x0FEE
+
+# 变量说明：PCM_QUEUE_MAX 表示 PC 侧 PCM 待处理队列上限（约 8 秒音频）。
+PCM_QUEUE_MAX = 512
 # 变量说明：AT_RESPONSE_BIT 表示由请求命令字生成响应命令字的最高位。
 AT_RESPONSE_BIT = 0x8000
 # WebSocket统一接收网站使用的16kHz、16bit、MRNN四通道裸PCM。
@@ -163,6 +166,15 @@ class AudioRecordController:
         self._wav = None
         # 变量说明：self._wav_path 表示当前录音文件路径。
         self._wav_path = ""
+        # PCM 落盘和统计放到独立线程，WS 接收线程只入队，避免反压设备。
+        # 变量说明：self._pcm_queue 表示待写盘和统计的 PCM 帧队列。
+        self._pcm_queue = queue.Queue(maxsize=PCM_QUEUE_MAX)
+        # 变量说明：self._pcm_thread 表示 PCM 消费线程。
+        self._pcm_thread = None
+        # 变量说明：self._pcm_stop 表示要求 PCM 消费线程退出的事件。
+        self._pcm_stop = threading.Event()
+        # 变量说明：self._pcm_dropped 表示 PC 侧队列溢出丢弃的帧数。
+        self._pcm_dropped = 0
         # 录音模式及本轮统计均归控制器所有，UI只能读取事件快照。
         # 变量说明：self._recording 表示设备 PCM 是否应写入当前录音。
         self._recording = False
@@ -514,6 +526,7 @@ class AudioRecordController:
             daemon=True,
         )
         self._ws_thread.start()
+        self._start_pcm_worker()
         self._emit("connection", state="connected", text=url)
 
     def _fail_pending(self, reason):
@@ -541,6 +554,98 @@ class AudioRecordController:
                 )
             except queue.Full:
                 pass
+
+    def _enqueue_pcm(self, packet):
+        """WS 接收线程只把 PCM 入队，落盘和统计交给独立线程，避免阻塞 recv 造成设备端反压。
+
+        参数：
+            self：当前对象实例。
+            packet：设备发送的一帧原始 PCM。
+
+        返回：
+            无返回。
+        """
+        try:
+            self._pcm_queue.put_nowait(packet)
+        # 异常变量说明：queue.Full 表示 PC 侧待处理队列已满。
+        except queue.Full:
+            self._pcm_dropped += 1
+            self.incomplete_packets += 1
+
+    def _pcm_worker(self):
+        """独立消费 PCM 队列：写 WAV、算 RMS/削波；积压时不会阻塞 WS 接收。
+
+        参数：
+            self：当前对象实例。
+
+        返回：
+            无返回。
+        """
+        while True:
+            # 条件说明：收到停止请求且队列已空时退出消费线程。
+            if self._pcm_stop.is_set() and self._pcm_queue.empty():
+                break
+            try:
+                packet = self._pcm_queue.get(timeout=0.1)
+            # 异常变量说明：queue.Empty 表示当前没有新帧。
+            except queue.Empty:
+                continue
+            self._consume_pcm(packet)
+
+    def _start_pcm_worker(self):
+        """建立新的 PCM 消费线程，旧线程先收干净。
+
+        参数：
+            self：当前对象实例。
+
+        返回：
+            无返回。
+        """
+        self._stop_pcm_worker(flush=False)
+        # 变量说明：self._pcm_stop 表示要求 PCM 消费线程退出的事件。
+        self._pcm_stop = threading.Event()
+        # 变量说明：self._pcm_thread 表示 PCM 消费线程。
+        self._pcm_thread = threading.Thread(
+            target=self._pcm_worker,
+            name="joytool-audio-pcm",
+            daemon=True,
+        )
+        self._pcm_thread.start()
+
+    def _stop_pcm_worker(self, flush=True):
+        """停止 PCM 消费线程；flush 为真时先把已入队的帧处理完再停。
+
+        参数：
+            self：当前对象实例。
+            flush：是否先把已入队的帧处理完。
+
+        返回：
+            无返回。
+        """
+        # 变量说明：thread 表示当前 PCM 消费线程。
+        thread = self._pcm_thread
+        # 条件说明：没有消费线程时无需停止。
+        if thread is None:
+            return
+        # 条件说明：不要求处理积压时先清空队列，避免关闭文件后还在写。
+        if not flush:
+            while True:
+                try:
+                    self._pcm_queue.get_nowait()
+                # 异常变量说明：queue.Empty 表示队列已清空。
+                except queue.Empty:
+                    break
+        self._pcm_stop.set()
+        # 条件说明：不是当前线程时等待消费线程退出，保证队列先处理完。
+        if thread is not threading.current_thread():
+            thread.join(timeout=5.0)
+        self._pcm_thread = None
+        while True:
+            try:
+                self._pcm_queue.get_nowait()
+            # 异常变量说明：queue.Empty 表示队列已清空。
+            except queue.Empty:
+                break
 
     def _ws_reader(self):
         """后台持续接收WS消息；文本走RPC状态，二进制走PCM，退出时只清理自己持有的连接代次。
@@ -571,7 +676,7 @@ class AudioRecordController:
                     break
                 # 条件说明：消息为字节串时按 PCM 包处理，否则按文本处理。
                 if isinstance(message, bytes):
-                    self._consume_pcm(message)
+                    self._enqueue_pcm(message)
                 else:
                     self._consume_text(message)
         finally:
@@ -593,6 +698,7 @@ class AudioRecordController:
                 self._ws_thread = None
                 # 变量说明：self._recording 表示设备 PCM 是否应写入当前录音。
                 self._recording = False
+                self._stop_pcm_worker(flush=True)
                 self._close_wav("连接断开")
                 self._stop_http()
             try:
@@ -835,6 +941,7 @@ class AudioRecordController:
         self._emit_metrics(force=True)
         # 变量说明：self._recording 表示设备 PCM 是否应写入当前录音。
         self._recording = False
+        self._stop_pcm_worker(flush=True)
         self._close_wav("停止")
         self._emit(
             "record",
@@ -1431,6 +1538,7 @@ class AudioRecordController:
                 pass
         # 变量说明：self._recording 表示设备 PCM 是否应写入当前录音。
         self._recording = False
+        self._stop_pcm_worker(flush=True)
         self._close_wav("连接关闭")
 
     def _close_ws(self):
@@ -1462,6 +1570,7 @@ class AudioRecordController:
             thread.join(timeout=1.0)
         # 变量说明：self._recording 表示设备 PCM 是否应写入当前录音。
         self._recording = False
+        self._stop_pcm_worker(flush=True)
         self._close_wav("连接关闭")
         self._fail_pending("WebSocket 已关闭")
         with self._pending_lock:
