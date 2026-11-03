@@ -28,6 +28,7 @@
 #include "ai_dialogue.h"         /* 字幕转发与会话结束统一入口 */
 #include "drv_us673.h"           /* 播放通道与 DRV_US673_FEED_MAX_LEN */
 #include "ai_book.h"             /* AUDIO_BOOK 下行路由与恢复 */
+#include "ai_latency_trace.h"    /* X/Y 延迟打点 */
 #include "joyinside_json_dump.h" /* 完整 RX 帧转储 */
 
 /* 日志模块标签，用于标识会话状态机输出。 */
@@ -652,7 +653,6 @@ static void d_asr_func(cJSON *content_obj)
     {
         return;
     }
-
     /* 第 2 步：记录并向模组屏幕转发识别文本。 */
     joyinside_log_info(TAG, "ASR(%d): %s", (int)strlen(text_obj->valuestring), text_obj->valuestring);
     ai_dialogue_forward_asr(text_obj->valuestring, (int)strlen(text_obj->valuestring));
@@ -662,6 +662,19 @@ static void d_asr_func(cJSON *content_obj)
     {
         asr_handle_final(text_obj->valuestring);
     }
+    /* 正常最终文本：先落 X 终点打点，再播放确认音并按模式阻塞上行。 */
+    /* 本轮语音时长（毫秒）：vadEndTime/vadStartTime 为云端音频流时间轴上的
+    绝对秒值，零点为连接建立，故取差值消零点；字段缺失或非法时传负值，
+    X 打 invalid。 */
+    int32_t speech_ms = -1;
+    cJSON *vad_start_obj = cJSON_GetObjectItem(content_obj, "vadStartTime");
+    cJSON *vad_end_obj = cJSON_GetObjectItem(content_obj, "vadEndTime");
+    if (cJSON_IsNumber(vad_start_obj) && cJSON_IsNumber(vad_end_obj) &&
+        vad_end_obj->valuedouble >= vad_start_obj->valuedouble && vad_start_obj->valuedouble >= 0)
+    {
+        speech_ms = (int32_t)((vad_end_obj->valuedouble - vad_start_obj->valuedouble) * 1000);
+    }
+    ai_latency_on_asr_final(speech_ms);
 }
 
 /** @brief 记录智能体事件。 @param[in] content 智能体内容对象。 @return 无返回值。 */
@@ -971,6 +984,9 @@ static void ws_handle_binary(const esp_websocket_event_data_t *data)
     }
     /* 刷新静默窗口并分块送入播放器。 */
     ai_chat_timer_tick();
+
+    /* 首包二进制音频落 Y 终点打点；后续帧由打点模块去重。 */
+    ai_latency_on_tts_first_bin();
 
     const uint8_t *p = (const uint8_t *)data->data_ptr; /* 当前待发送音频位置。 */
     int remaining = data->data_len; /* 尚未送入播放器的字节数。 */

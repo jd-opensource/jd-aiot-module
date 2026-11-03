@@ -21,7 +21,7 @@
 #include "ai_offline_keyword.h"
 #include "drv_us673.h"
 #include "ai_book.h"
-
+#include "ai_latency_trace.h"
 /* ========================== svc_ai_cloud 框架卡 ==========================
  * 职责：AI 云链路协调（鉴权 → WebSocket → 会话 → 上下行音频 → 重连与 OTA 停语音）
  *
@@ -458,6 +458,7 @@ static void ai_cloud_interrupt_wake(void)
     ai_session_set_interrupt_muted(true);
     ai_outbound_send_interrupt();
     drv_us673_play_prompt("I_here2.mp3");
+    ai_latency_round_reset();
 }
 
 /* 在线且没有对话时的唤醒：在热连接上开启新轮次。 */
@@ -465,6 +466,7 @@ static void ai_cloud_new_round_wake(void)
 {
     /* 开轮只换 MID 和本地状态，配置更新由建连/重连路径各发一次。 */
     ai_session_begin_round();
+    ai_latency_round_reset();
     ai_outbound_mid_rotate();
 
     /* 上行未可用（回执丢失或刚重连），或上次配置缺 MCP 凭据时补发一次。 */

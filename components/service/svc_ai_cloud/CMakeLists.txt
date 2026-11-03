@@ -13,6 +13,7 @@ idf_component_register(
         "src/ai_dialogue.c"
         "src/ai_offline_keyword.c"
         "src/ai_book.c"
+        "src/ai_latency_trace.c"
     INCLUDE_DIRS
         "include"
     REQUIRES

@@ -26,6 +26,7 @@
 
 #include "ai_ws_client.h"
 #include "ai_session.h"
+#include "ai_latency_trace.h"
 #include "drv_us673.h"
 
 /* 标识音频上行模块输出的日志。 */
@@ -52,6 +53,10 @@ static void uplink_send_frame(const uint8_t *opus, int len)
     if (ai_ws_client_send_bin(opus, len) != ESP_OK)
     {
         joyinside_log_warn(TAG, "opus uplink send failed, dropped %d bytes", len);
+    }
+    else
+    {
+        ai_latency_on_uplink_ok();
     }
 }
 
