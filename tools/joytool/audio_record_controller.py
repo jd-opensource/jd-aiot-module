@@ -917,6 +917,8 @@ class AudioRecordController:
         self._open_wav(mode)
         # 变量说明：self._recording 表示设备 PCM 是否应写入当前录音。
         self._recording = True
+        # 上一轮 stop_recording 会停掉 PCM 消费线程，这里必须重启，否则帧只在队列里堆着。
+        self._start_pcm_worker()
         try:
             self.request("start_recording")
         except Exception:

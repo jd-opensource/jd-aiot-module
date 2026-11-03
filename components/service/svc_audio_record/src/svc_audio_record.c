@@ -72,6 +72,8 @@
 #define RECORD_OUTPUT_CHANNELS                           4
 #define RECORD_SAMPLE_BYTES                              2
 #define RECORD_FRAME_WAIT_MS                             20
+/* 收到停止请求后，发送任务最多再排空多久的队列余量，单位毫秒。 */
+#define RECORD_STOP_DRAIN_MS                                2000
 #define WAV_RIFF_HEAD_BYTES                              12
 #define WAV_FMT_MIN_BYTES                                16
 #define PLAY_FEED_WAIT_MS                                20
@@ -568,6 +570,7 @@ static void record_sender_task(void *arg)
     (void)arg;
     static EXT_RAM_BSS_ATTR uint8_t packet[RECORD_OUTPUT_BYTES]; /* 唯一发送任务复用的输出缓冲。 */
     drv_us673_record_frame_t frame; /* 当前从 US673 队列取出的双通道录音帧。 */
+    int64_t stop_seen_us = 0;       /* 首次看到停止请求的时间；0 表示还没看到。 */
 
     while (1)
     {
@@ -580,6 +583,20 @@ static void record_sender_task(void *arg)
                 break;
             }
             continue;
+        }
+        /* 已请求停止时先排空队列余量，但最多再发 RECORD_STOP_DRAIN_MS，避免拖住停止流程。 */
+        if (s_test.record_stop)
+        {
+            /* 第一次看到停止请求时记下起点。 */
+            if (stop_seen_us == 0)
+            {
+                stop_seen_us = esp_timer_get_time();
+            }
+            /* 排空超时后直接退出，剩下的尾帧丢弃。 */
+            else if (esp_timer_get_time() - stop_seen_us > (int64_t)RECORD_STOP_DRAIN_MS * 1000)
+            {
+                break;
+            }
         }
         size_t packet_len = record_pack_frame(&frame, packet); /* 本帧输出字节数。 */
 
