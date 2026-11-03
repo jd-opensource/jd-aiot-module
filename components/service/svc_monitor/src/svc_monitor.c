@@ -67,6 +67,20 @@ typedef struct
 
 static mon_ctx_t s_mon;             /* 资源监控服务的唯一运行上下文。 */
 
+/* 入口前向声明：服务描述符引用它们，定义在文件末尾。 */
+static esp_err_t svc_monitor_init(void *ctx);
+static esp_err_t svc_monitor_start(void *ctx);
+
+static const app_service_t s_service = /* 资源监控服务的回调与上下文。 */
+{
+    .name = "svc_monitor",
+    .init = svc_monitor_init,
+    .start = svc_monitor_start,
+    .stop = NULL,
+    .deinit = NULL,
+    .ctx = &s_mon,
+};
+
 /**
  * @brief 采集本窗口末尾的各核空闲计数与总运行计数，供 CPU 负载换算。
  *
@@ -298,16 +312,6 @@ static esp_err_t svc_monitor_start(void *ctx)
 
     return app_task_create(&spec, c, NULL);
 }
-
-static const app_service_t s_service = /* 资源监控服务的回调与上下文。 */
-{
-    .name = "svc_monitor",
-    .init = svc_monitor_init,
-    .start = svc_monitor_start,
-    .stop = NULL,
-    .deinit = NULL,
-    .ctx = &s_mon,
-};
 
 /**
  * @brief 获取系统监控服务描述符。
