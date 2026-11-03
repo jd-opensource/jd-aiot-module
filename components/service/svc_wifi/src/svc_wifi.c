@@ -42,6 +42,20 @@ static const char *TAG = "svc_wifi";
 /* 记录 SNTP 客户端是否已经初始化。 */
 static bool s_sntp_started;
 
+/* 入口前向声明：服务描述符引用它，定义在文件末尾。 */
+static esp_err_t svc_wifi_init(void *ctx);
+
+/* Wi-Fi 服务的回调与上下文。 */
+static const app_service_t s_service =
+{
+    .name = "svc_wifi",
+    .init = svc_wifi_init,
+    .start = NULL,
+    .stop = NULL,
+    .deinit = NULL,
+    .ctx = NULL,
+};
+
 /**
  * @brief 应用 SNTP 时间并通过事件总线通知系统。
  *
@@ -167,12 +181,6 @@ static void on_iot_cloud_connected(const app_event_t *evt, void *ctx)
     }
 }
 
-/**
- * @brief 使用 Flash 中保存的凭据响应 Wi-Fi 连接请求。
- *
- * @param evt Wi-Fi 连接启动事件，本回调无需读取事件数据。
- * @param ctx 订阅回调上下文，本回调不使用。
- */
 /* 用 Flash 里保存的凭据发起一次连接；没有保存 SSID 时返回 ESP_ERR_NOT_FOUND。 */
 static esp_err_t wifi_connect_with_stored_credentials(void)
 {
@@ -197,6 +205,12 @@ static esp_err_t wifi_connect_with_stored_credentials(void)
     return wifi_manager_connect(ssid, has_psk ? psk : NULL);
 }
 
+/**
+ * @brief 使用 Flash 中保存的凭据响应 Wi-Fi 连接请求。
+ *
+ * @param evt Wi-Fi 连接启动事件，本回调无需读取事件数据。
+ * @param ctx 订阅回调上下文，本回调不使用。
+ */
 static void on_connect_start(const app_event_t *evt, void *ctx)
 {
     (void)evt;
@@ -251,17 +265,6 @@ static esp_err_t svc_wifi_init(void *ctx)
     joyinside_log_info(TAG, "Init 'svc_wifi': wifi manager up");
     return ESP_OK;
 }
-
-/* Wi-Fi 服务的回调与上下文。 */
-static const app_service_t s_service =
-{
-    .name = "svc_wifi",
-    .init = svc_wifi_init,
-    .start = NULL,
-    .stop = NULL,
-    .deinit = NULL,
-    .ctx = NULL,
-};
 
 /**
  * @brief 获取用于注册的 Wi-Fi 服务描述符。
