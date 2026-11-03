@@ -34,6 +34,20 @@
 /* 日志输出使用的模块标签。 */
 static const char *TAG = "svc_at_uart";
 
+/* 入口前向声明：服务描述符引用它，定义在文件末尾。 */
+static esp_err_t svc_at_uart_init(void *ctx);
+
+/* AT UART 服务的静态描述符。 */
+static const app_service_t s_service =
+{
+    .name = "svc_at_uart",
+    .init = svc_at_uart_init,
+    .start = NULL,
+    .stop = NULL,
+    .deinit = NULL,
+    .ctx = NULL,
+};
+
 /**
  * @brief 向命令层转交物模型回调。
  * @param cb 物模型帧处理回调，传入 NULL 可清除。
@@ -248,17 +262,6 @@ static esp_err_t svc_at_uart_init(void *ctx)
     joyinside_log_info(TAG, "Init 'svc_at_uart': control-plane UART up");
     return ESP_OK;
 }
-
-/* AT UART 服务的静态描述符。 */
-static const app_service_t s_service =
-{
-    .name = "svc_at_uart",
-    .init = svc_at_uart_init,
-    .start = NULL,
-    .stop = NULL,
-    .deinit = NULL,
-    .ctx = NULL,
-};
 
 /**
  * @brief 返回 AT UART 服务定义。
