@@ -780,6 +780,40 @@ bool iot_us673_ota_is_running(void)
     return s_ota.running;
 }
 
+/* ---------------------------- RX 回调与任务 ---------------------------- */
+
+/**
+ * @brief 执行 US673 固件分包传输、重试及结果处理。
+ * @param[in] arg 任务入口参数，本任务不使用。
+ * @return 无；成功路径整机重启，其余路径任务自删。
+ */
+static void us673_ota_task(void *arg)
+{
+    (void)arg;
+
+    /* 第 1 步：整轮重试，最多 3 次；任一次成功就停。 */
+    for (int attempt = 1; attempt <= US673_OTA_MAX_ATTEMPT; attempt++)
+    {
+        if (us673_ota_attempt(attempt))
+        {
+            break;
+        }
+        /* 还有下一轮时留一条重试日志。 */
+        if (attempt < US673_OTA_MAX_ATTEMPT)
+        {
+            joyinside_log_warn(TAG, "US673 OTA: attempt %d/3 failed, retrying", attempt);
+        }
+    }
+
+    /* 第 2 步：按最终结果走成功（激活并重启）或失败（回滚启动项）收尾。 */
+    if (s_ota.result == 0)
+    {
+        us673_ota_finish_success();
+        return;
+    }
+    us673_ota_finish_failure();
+}
+
 /**
  * @brief 注册 OTA 响应处理器并恢复未完成的升级。
  * @return 无。
@@ -817,40 +851,4 @@ void iot_us673_ota_init(void)
     {
         joyinside_log_err(TAG, "US673 OTA resume start failed: %s", esp_err_to_name(err));
     }
-}
-
-/* ---------------------------- RX 回调与任务 ---------------------------- */
-
-
-
-/**
- * @brief 执行 US673 固件分包传输、重试及结果处理。
- * @param[in] arg 任务入口参数，本任务不使用。
- * @return 无；成功路径整机重启，其余路径任务自删。
- */
-static void us673_ota_task(void *arg)
-{
-    (void)arg;
-
-    /* 第 1 步：整轮重试，最多 3 次；任一次成功就停。 */
-    for (int attempt = 1; attempt <= US673_OTA_MAX_ATTEMPT; attempt++)
-    {
-        if (us673_ota_attempt(attempt))
-        {
-            break;
-        }
-        /* 还有下一轮时留一条重试日志。 */
-        if (attempt < US673_OTA_MAX_ATTEMPT)
-        {
-            joyinside_log_warn(TAG, "US673 OTA: attempt %d/3 failed, retrying", attempt);
-        }
-    }
-
-    /* 第 2 步：按最终结果走成功（激活并重启）或失败（回滚启动项）收尾。 */
-    if (s_ota.result == 0)
-    {
-        us673_ota_finish_success();
-        return;
-    }
-    us673_ota_finish_failure();
 }
