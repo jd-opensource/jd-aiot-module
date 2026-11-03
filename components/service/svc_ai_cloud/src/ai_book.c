@@ -400,7 +400,7 @@ static bool book_req_take(book_req_t *req)
         s_book.content_len = req->start_content_len;
         s_book.dl_paused = false;
 
-        /* 复制参数副本，后面的下载循环不再持锁读取。 */
+        /* 复制参数副本，下载循环不再持锁读取。 */
         req->url = book_strdup(s_book.url);
         req->id = book_strdup(s_book.id);
         req->cid = book_strdup(s_book.chapter_id);
