@@ -56,7 +56,7 @@ static void on_dev_unbind(const xiot_message_bind_info_t *info);
 static void on_get_access_key(const char *access_key);
 static void on_timestamp_result(void);
 static void on_cloud_ready(void);
-/* 后台任务与定时器回调，被下面的任务目录和 iot_connect_cb 引用。 */
+/* 后台任务与定时器回调，被任务目录和 iot_connect_cb 引用。 */
 static void mcu_stream_ota_worker(void *arg);
 static void mcu_local_ota_worker(void *arg);
 static void ready_timeout_cb(void *arg);
@@ -421,7 +421,7 @@ static void start_property_report(void)
 /* 创建（第一次）或重启云就绪超时定时器。 */
 static void arm_ready_timeout(void)
 {
-    /* 前置条件：定时器已经建过，直接重启就行。 */
+    /* 定时器还没建过时先创建；建过就直接重启。 */
     if (s_ready_timeout_timer == NULL)
     {
         /* args 描述云就绪超时定时器。 */
