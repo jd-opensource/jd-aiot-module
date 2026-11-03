@@ -27,6 +27,32 @@
 #include "object_model.h"
 #include "at_cmd_ids.h"
 
+/* =========================== iot_spec 框架卡 ===========================
+ * 职责：云端物模型请求与 MCU AT 帧互转；本地服务属性由 ESP32 直接读写。
+ *
+ *   来源（入口 5）              关键链路（本模块）                   去向（出口 3）
+ * ① 云端读属性  ─► iot_spec_prop_read ─┬─► module_read_fill ──────► 云端回复
+ *                                     └─► prop_read_dispatch ─► AT ─► MCU 读取
+ * ② 云端写属性  ─► iot_spec_prop_write ┬─► prop_write_local ──────► 本地模块
+ *                                      └─► prop_write_dispatch ─► AT ─► MCU 写入
+ * ③ 云端动作    ─► iot_spec_invoke_action ─► action_pack ─► AT ───► MCU 调用
+ * ④ MCU AT 帧   ─► iot_spec_on_at_frame ┬─► spec_prop_change ────► 云端属性变更
+ *                                       ├─► spec_event_notify ────► 云端事件
+ *                                       └─► spec_prop_notify ─────► 云端属性通知
+ * ⑤ 全量轮询    ─► poll_timer_cb ─► protocol_req_notify_all ─► AT ► MCU 上报全部
+ *
+ * 时序：云端请求 → 分配 spec_result_t → 本地就地填 / MCU 异步 AT → 回调合并 → 云端回复
+ * 出口：MCU（drv_at_uart_send / raw_send）、云端（xcp_client_send）、本地模块设置函数
+ * ====================================================================== */
+
+/* ============================ 上行 AT 帧目录 ============================
+ * iot_spec_init 把 iot_spec_on_at_frame 注册给 svc_at_uart，分派顺序与 switch 一致。
+ * SPEC_CMD_PROP_CHANGE_REPORT   → spec_prop_change   属性变更上报云端
+ * SPEC_CMD_EVENT_TRIGGER_REPORT → spec_event_notify  事件发生上报云端
+ * SPEC_CMD_PROP_NOTIFY_REPORT   → spec_prop_notify   属性通知上报云端
+ * 定时器 iot_notify_all：poll_timer_cb → protocol_req_notify_all，每轮重新安排一次
+ * ====================================================================== */
+
 /* 本模块日志输出标签。 */
 static const char *TAG = "iot_spec";
 
@@ -149,6 +175,21 @@ static bool iot_spec_link_ready(void)
     return iot_cloud_is_connected() && iot_cloud_get_client() != NULL && iot_spec_did() != NULL;
 }
 
+/* 按值所属服务释放组合值里的嵌套资源。 */
+static void spec_result_release_combination(uint32_t siid, xiot_prop_val_t *val)
+{
+    /* 闹钟组合含两条动态字符串，必须使用闹钟模块配套释放器。 */
+    if (siid == AC_SRV_ALARM)
+    {
+        iot_alarm_combination_release(val);
+    }
+    /* 其余本地组合当前均由定时器模块构造。 */
+    else
+    {
+        iot_timer_combination_release(val);
+    }
+}
+
 /* 逐项释放属性结果里的字符串或组合值。 */
 static void spec_result_release_props(spec_result_t *p)
 {
@@ -163,16 +204,7 @@ static void spec_result_release_props(spec_result_t *p)
         /* 当前值不是待释放字符串、而是组合值时按所属服务释放嵌套资源。 */
         else if (p->prop_result[i].val.type == XIOT_PROPERTY_TYPE_COMBINATION)
         {
-            /* 闹钟组合含两条动态字符串，必须使用闹钟模块配套释放器。 */
-            if (p->infos[i].siid == AC_SRV_ALARM)
-            {
-                iot_alarm_combination_release(&p->prop_result[i].val);
-            }
-            /* 其余本地组合当前均由定时器模块构造。 */
-            else
-            {
-                iot_timer_combination_release(&p->prop_result[i].val);
-            }
+            spec_result_release_combination(p->infos[i].siid, &p->prop_result[i].val);
         }
     }
 }
@@ -280,57 +312,91 @@ static void action_result_code_parse(int code, xiot_action_result_t *result)
     result_code_lookup(code, &result->status, &result->description);
 }
 
+/* 按值格式从载荷取出原始位模式，并给出该格式占用的字节数。 */
+static int prop_val_scalar_read(uint8_t type,
+                                const uint8_t *payload,
+                                uint32_t *raw,
+                                uint16_t *used_len)
+{
+    switch (type)
+    {
+    case UART_XIOT_FORMAT_BOOL:
+    case UART_XIOT_FORMAT_UINT8:
+    case UART_XIOT_FORMAT_INT8:
+        *raw = payload[0];
+        *used_len = 1;
+        return 0;
+    case UART_XIOT_FORMAT_UINT16:
+    case UART_XIOT_FORMAT_INT16:
+        *raw = READ_U16_BE(payload);
+        *used_len = 2;
+        return 0;
+    case UART_XIOT_FORMAT_UINT32:
+    case UART_XIOT_FORMAT_INT32:
+        *raw = READ_U32_BE(payload);
+        *used_len = 4;
+        return 0;
+    default:
+        return -1;
+    }
+}
+
+/* 按值格式把原始位模式写进属性值。 */
+static int prop_val_scalar_write(uint8_t type, uint32_t raw, xiot_prop_val_t *val)
+{
+    switch (type)
+    {
+    case UART_XIOT_FORMAT_BOOL:
+        val->type = XIOT_PROPERTY_TYPE_BOOL;
+        val->u = (uint8_t)raw;
+        return 0;
+    case UART_XIOT_FORMAT_UINT8:
+        val->type = XIOT_PROPERTY_TYPE_UINT8;
+        val->u = raw;
+        return 0;
+    case UART_XIOT_FORMAT_UINT16:
+        val->type = XIOT_PROPERTY_TYPE_UINT16;
+        val->u = (uint16_t)raw;
+        return 0;
+    case UART_XIOT_FORMAT_UINT32:
+        val->type = XIOT_PROPERTY_TYPE_UINT32;
+        val->u = raw;
+        return 0;
+    case UART_XIOT_FORMAT_INT8:
+        val->type = XIOT_PROPERTY_TYPE_INT8;
+        val->i = (int8_t)raw;
+        return 0;
+    case UART_XIOT_FORMAT_INT16:
+        val->type = XIOT_PROPERTY_TYPE_INT16;
+        val->i = (int16_t)raw;
+        return 0;
+    case UART_XIOT_FORMAT_INT32:
+        val->type = XIOT_PROPERTY_TYPE_INT32;
+        val->i = (int32_t)raw;
+        return 0;
+    default:
+        return -1;
+    }
+}
+
 /**
  * @brief 将 MCU 线协议中的单个属性值解析为 xiot 属性值。
  * @param[in] type MCU 属性值格式。
  * @param[in] payload 指向属性值正文的载荷。
  * @param[out] val 解析后的 xiot 属性值。
  * @param[out] used_len 本次解析消耗的载荷字节数。
- * @return 解析成功返回 0；参数、类型或内存错误返回 -1。
+ * @return 解析成功返回 0；类型或内存错误返回 -1。
  */
-static int
-prop_val_set_scalar(uint8_t type, const uint8_t *payload, xiot_prop_val_t *val, uint16_t *used_len)
+static int prop_val_set_scalar(uint8_t type, const uint8_t *payload, xiot_prop_val_t *val, uint16_t *used_len)
 {
-    switch (type)
+    /* 变量：按格式从载荷取出的原始位模式。 */
+    uint32_t raw = 0;
+    /* 前置条件：格式不在标量范围内，原始值取不出来。 */
+    if (prop_val_scalar_read(type, payload, &raw, used_len) != 0)
     {
-    case UART_XIOT_FORMAT_BOOL:
-        val->type = XIOT_PROPERTY_TYPE_BOOL;
-        val->u = (uint8_t)payload[0];
-        *used_len = 1;
-        return 0;
-    case UART_XIOT_FORMAT_UINT8:
-        val->type = XIOT_PROPERTY_TYPE_UINT8;
-        val->u = (uint32_t)payload[0];
-        *used_len = 1;
-        return 0;
-    case UART_XIOT_FORMAT_UINT16:
-        val->type = XIOT_PROPERTY_TYPE_UINT16;
-        val->u = (uint32_t)READ_U16_BE(payload);
-        *used_len = 2;
-        return 0;
-    case UART_XIOT_FORMAT_UINT32:
-        val->type = XIOT_PROPERTY_TYPE_UINT32;
-        val->u = (uint32_t)READ_U32_BE(payload);
-        *used_len = 4;
-        return 0;
-    case UART_XIOT_FORMAT_INT8:
-        val->type = XIOT_PROPERTY_TYPE_INT8;
-        val->i = (int8_t)payload[0];
-        *used_len = 1;
-        return 0;
-    case UART_XIOT_FORMAT_INT16:
-        val->type = XIOT_PROPERTY_TYPE_INT16;
-        val->i = (int16_t)READ_I16_BE(payload);
-        *used_len = 2;
-        return 0;
-    case UART_XIOT_FORMAT_INT32:
-        val->type = XIOT_PROPERTY_TYPE_INT32;
-        val->i = (int32_t)READ_I32_BE(payload);
-        *used_len = 4;
-        return 0;
-    default:
         return -1;
     }
+    return prop_val_scalar_write(type, raw, val);
 }
 
 /* 解析协议字符串：一字节长度 + 正文，正文拷进独立缓冲区。 */
@@ -2675,8 +2741,6 @@ static uint16_t action_pack(const xiot_action_t *action, uint8_t *payload)
     /* 变量：载荷中参数数量字段的位置，打包完再回填。 */
     uint16_t arg_cnt_pos = offset;
     payload[offset++] = 0;
-    /* 变量：成功编码进载荷的动作参数数量。 */
-    uint8_t packed = 0;
     for (int i = 0; i < action->arg_cnt; i++)
     {
         /* 前置条件：剩余容量不足四字节参数标识。 */
@@ -2701,9 +2765,9 @@ static uint16_t action_pack(const xiot_action_t *action, uint8_t *payload)
             break;
         }
         offset += n;
-        packed++;
+        /* 参数值整段写进载荷后才计入数量，截断时数量停在已写入的个数。 */
+        payload[arg_cnt_pos]++;
     }
-    payload[arg_cnt_pos] = packed;
     return offset;
 }
 
