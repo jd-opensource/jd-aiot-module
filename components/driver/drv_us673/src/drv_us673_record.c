@@ -1,5 +1,5 @@
 /* ======================= US673 录音数据面 框架卡 ==========================
- * 职责：独占 12 帧 PCM 队列和启停 ACK；服务控制任务调 open/start/stop/close，
+ * 职责：独占 PCM 队列和启停 ACK；服务控制任务调 open/start/stop/close，
  *       CIAS RX 任务只调 on_* 回调，WS 录音任务只调 recv。
  *
  *   来源（入口 3）                  关键链路（本模块）                        去向（出口 5）
@@ -38,7 +38,7 @@ static portMUX_TYPE s_record_lock = portMUX_INITIALIZER_UNLOCKED;
 /* 录音数据面运行期上下文；RTOS 对象在 RX 任务存活期间不换址。 */
 static struct
 {
-    QueueHandle_t queue;         /* 12 帧定长 PCM 队列，驱动运行期地址不变 */
+    QueueHandle_t queue;         /* 定长 PCM 队列，长度由宏决定 */
     SemaphoreHandle_t ack_sem;   /* 0x011A/0x011B 共用 ACK 通知，运行期地址不变 */
     uint8_t mode;                /* 0 表示不收 PCM，1/2 是当前协议录音模式 */
     uint8_t ack_status;          /* 本轮 ACK 的协议状态，0 表示成功 */
