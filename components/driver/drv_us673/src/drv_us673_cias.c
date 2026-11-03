@@ -382,7 +382,7 @@ bool cias_parser_reset_sync(uint32_t timeout_ms)
 }
 
 /**
- * @brief 设置链路静默发送门禁
+ * @brief 设置链路静默发送开关
  *
  * @param quiesced true 表示只允许恢复命令，false 表示允许普通命令
  * @return 无
@@ -395,7 +395,7 @@ void cias_set_link_quiesced(bool quiesced)
 /**
  * @brief 清空 CIAS 解析器和启动握手状态
  *
- * 同时撤销上次异常恢复可能遗留的静默和复位请求，避免重新初始化继承旧门禁。
+ * 同时撤销上次异常恢复可能遗留的静默和复位请求，避免重新初始化继承旧的静默状态。
  *
  * @param 无
  * @return 无
@@ -447,7 +447,7 @@ static int bridge_silent_vprintf(const char *fmt, va_list ap)
 }
 
 /**
- * @brief 在互斥门禁内进入原始桥接模式
+ * @brief 在互斥保护下进入原始桥接模式
  *
  * 进入时关闭日志并清除旧 CIAS 待发帧。
  *
