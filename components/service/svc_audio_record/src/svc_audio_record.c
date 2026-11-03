@@ -77,9 +77,9 @@
 #define WAV_RIFF_HEAD_BYTES                              12
 #define WAV_FMT_MIN_BYTES                                16
 #define PLAY_FEED_WAIT_MS                                20
-/* 测试播放只预读这么多字节（约 8 秒 16k 单声道），避免 WAV 下载把 WiFi 打满、
- * 抢不到带宽导致 PCM 上行积压丢帧。 */
-#define TEST_PLAY_PACE_BYTES                             (256 * 1024)
+/* 测试播放只预读这么多字节（约 2 秒 16k 单声道）：WAV 下载按播放节奏推进，
+ * 起播那一刻只灌 64KB，避免下载突发把 WiFi 占满、把 PCM 上行卡住一两秒。 */
+#define TEST_PLAY_PACE_BYTES                             (64 * 1024)
 #define RECORD_OUTPUT_BYTES     (DRV_US673_RECORD_FRAME_BYTES * RECORD_OUTPUT_CHANNELS / \
                                  RECORD_INPUT_CHANNELS)
 

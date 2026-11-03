@@ -22,9 +22,9 @@
 #include "freertos/idf_additions.h"
 #include "esp_heap_caps.h"
 
-/* PCM 队列能缓存的帧数：每帧约 16ms，128 帧约 2 秒积压余量，
- * 用来扛住 WS 同步发送被 WiFi/对端抖动卡住的那一两秒（PSRAM 约 132KB）。 */
-#define RECORD_DATA_QUEUE_LEN    128
+/* PCM 队列能缓存的帧数：每帧约 16ms，192 帧约 3 秒积压余量，
+ * 用来扛住起播/停播那一下的 WiFi 抖动（PSRAM 约 198KB）。 */
+#define RECORD_DATA_QUEUE_LEN    192
 
 /* ACK 命令字为空时的占位值，表示当前没有在等任何 ACK。 */
 #define RECORD_ACK_NONE          0
