@@ -41,7 +41,7 @@ static const char *TAG = "iot_ota";
 typedef struct
 {
     xiot_prop_arg_t args[OTA_REPORT_ARG_COUNT]; /* 事件属性：设备 DID、状态相关值。 */
-    xiot_prop_val_t vals[OTA_REPORT_ARG_COUNT]; /* 上面两条属性的值。 */
+    xiot_prop_val_t vals[OTA_REPORT_ARG_COUNT]; /* 前两条属性的值。 */
     int             eiid;                       /* 事件标识，由 OTA 状态决定。 */
 } ota_report_t;
 
