@@ -162,6 +162,18 @@ static int prompt_mp3_sample_rate(int ver, int sri)
     return ver == MPEG_VERSION_2 ? k_mp3_sample_rate_mpeg2[sri] : k_mp3_sample_rate_mpeg25[sri];
 }
 
+/* 从帧头取码率，单位比特每秒；查不到返回 0。 */
+static int prompt_mp3_header_bitrate(const uint8_t *h)
+{
+    return prompt_mp3_bitrate((h[1] >> 3) & 3, (h[2] >> 4) & 0xF);
+}
+
+/* 从帧头取采样率，单位 Hz；查不到返回 0。 */
+static int prompt_mp3_header_sample_rate(const uint8_t *h)
+{
+    return prompt_mp3_sample_rate((h[1] >> 3) & 3, (h[2] >> 2) & 3);
+}
+
 /* 判断这四个字节是不是能播的 Layer III 帧头。 */
 static bool prompt_mp3_header_ok(const uint8_t *h)
 {
@@ -197,12 +209,10 @@ static int prompt_mp3_frame_len(const uint8_t *h)
         return 0;
     }
 
-    int ver = (h[1] >> 3) & 3;   /* MPEG 版本编码 */
-    int bri = (h[2] >> 4) & 0xF; /* 码率表索引 */
-    int sri = (h[2] >> 2) & 3;   /* 采样率表索引 */
-    int pad = (h[2] >> 1) & 1;   /* 帧填充位 */
-    int br = prompt_mp3_bitrate(ver, bri);              /* 帧码率，单位比特每秒 */
-    int sr = prompt_mp3_sample_rate(ver, sri);          /* 帧采样率，单位 Hz */
+    int br = prompt_mp3_header_bitrate(h);     /* 帧码率，单位比特每秒 */
+    int sr = prompt_mp3_header_sample_rate(h); /* 帧采样率，单位 Hz */
+    int ver = (h[1] >> 3) & 3;                 /* MPEG 版本编码 */
+    int pad = (h[2] >> 1) & 1;                 /* 帧填充位 */
 
     /* 码率或采样率查不到时算不出帧长。 */
     if (br == 0 || sr == 0)
