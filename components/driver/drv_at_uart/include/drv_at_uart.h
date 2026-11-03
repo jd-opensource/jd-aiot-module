@@ -111,19 +111,6 @@ extern "C"
      */
     typedef int (*at_uart_xmodem_stream_cb_t)(uint32_t offset, uint8_t *buffer, size_t len, void *ctx);
 
-    /**
-     * @brief 准备从回调获取数据块的 XMODEM 传输。
-     *
-     * 准备、提交和中止约定同 drv_at_uart_xmodem_prepare()，但不打开文件；
-     * 每个数据块由 @p cb 拉取，适用于固件过大而无法放入本地分区的流式升级。
-     *
-     * @param[in] fireware_size 固件镜像字节数。
-     * @param[in] block_size XMODEM_BLOCK_SIZE（128）或 XMODEM_BLOCK_SIZE_1K（1024）。
-     * @param[in] cb 数据块来源回调；NULL 表示禁用流式路径。
-     * @param[in] ctx 传递给数据块来源回调的用户上下文。
-     * @return ESP_OK 表示准备成功，随后可提交；ESP_ERR_INVALID_STATE 表示状态不允许；
-     *         ESP_FAIL 表示准备失败且保持 AT 模式。
-     */
     esp_err_t drv_at_uart_xmodem_prepare_stream(size_t fireware_size,
                                                 size_t block_size,
                                                 at_uart_xmodem_stream_cb_t cb,
