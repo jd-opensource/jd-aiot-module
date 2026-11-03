@@ -5,12 +5,13 @@
  * 优先级表（数值越大优先级越高；SMP 双核）
  *   9  CIAS_TX / AI_SEND   UART 发送 + WS 上行：不得饥饿
  *   8  CIAS_RX             US673 帧接收
- *   5  WS_CLIENT / BOOK_PING
+ *   5  WS_CLIENT / BOOK_PING / RECORD_WS
  *   4  BOOK                低于 WS_CLIENT，避免有声书下载阻塞保活
  *   3  TIMER_SCHED         设备定时器工作任务
  *   1  EVENT_PUMP          主控制任务（app_main）
  *
- * 关键不变量：BOOK(4) < WS_CLIENT(5) == BOOK_PING(5)，
+ * 关键不变量：BOOK(4) < WS_CLIENT(5) == BOOK_PING(5) == RECORD_WS(5)。
+ * RECORD_WS 只服务声学测试，录音与有声书不会并行，因此与保活同级。
  * 未重新核对设计依据前不得调整顺序。
  *
  * 核心亲和性：CIAS RX/TX 固定到核心 1，使 US673 UART 时序避开
@@ -36,7 +37,8 @@ extern "C"
 #define APP_TASK_PRIO_CHAT_TIMER   (3)              /* 对话定时器工作任务优先级 */
 #define APP_TASK_PRIO_BOOK         (4)              /* 有声书下载任务优先级 */
 #define APP_TASK_PRIO_RECORD_CTRL  (4)              /* 声学测试控制任务优先级 */
-#define APP_TASK_PRIO_RECORD_WS    (5)              /* 声学测试 WebSocket 任务优先级（高于下载，保证 PCM 上行优先） */
+/* 声学测试 WebSocket 任务优先级；录音是测试功能，不与有声书并行。 */
+#define APP_TASK_PRIO_RECORD_WS    (5)
 #define APP_TASK_PRIO_RECORD_DL    (4)              /* WAV 下载任务优先级 */
 #define APP_TASK_PRIO_US673_OTA    (4)              /* US673 OTA 推送任务优先级 */
 #define APP_TASK_PRIO_OTA          (4)              /* ESP32 OTA 下载任务优先级 */
