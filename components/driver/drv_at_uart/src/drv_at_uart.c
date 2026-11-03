@@ -516,6 +516,23 @@ static at_scan_result_t scan_frame_at(packet_buffer_t *buf, uint16_t offset, uin
     return AT_SCAN_FOUND;
 }
 
+/* 从偏移 0 起逐位置找帧头；返回第一个不再要求“继续往后找”的结果。 */
+static at_scan_result_t scan_frame_offsets(packet_buffer_t *buf, uint16_t available, uint16_t *packet_len)
+{
+    at_scan_result_t result = AT_SCAN_NEXT; /* 当前偏移的扫描结果。 */
+
+    for (uint16_t offset = 0; offset <= available - AT_MIN_PACKET_SIZE; offset++)
+    {
+        result = scan_frame_at(buf, offset, packet_len);
+        /* 结果不再要求往后找时停止扫描。 */
+        if (result != AT_SCAN_NEXT)
+        {
+            break;
+        }
+    }
+    return result;
+}
+
 /**
  * @brief 在环形接收缓冲区中查找完整 AT 帧。
  * @param buf 目标环形缓冲区。
@@ -534,17 +551,7 @@ static int find_complete_packet(packet_buffer_t *buf, uint16_t *packet_len)
         {
             return -1;
         }
-        /* 变量：当前偏移和它的帧检查结果；逐个偏移查，直到不再「继续往后找」。 */
-        uint16_t offset = 0;
-        at_scan_result_t result = AT_SCAN_NEXT;
-        for (; offset <= available - AT_MIN_PACKET_SIZE; offset++)
-        {
-            result = scan_frame_at(buf, offset, packet_len);
-            if (result != AT_SCAN_NEXT)
-            {
-                break;
-            }
-        }
+        at_scan_result_t result = scan_frame_offsets(buf, available, packet_len); /* 本轮扫描结果。 */
         /* 条件：找到完整帧返回 0；这一帧还没收全时等后续数据。 */
         if (result == AT_SCAN_FOUND)
         {
