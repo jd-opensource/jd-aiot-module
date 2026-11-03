@@ -10,6 +10,9 @@ extern "C"
 {
 #endif
 
+/* 优先级分档：9 CIAS_TX/AI_SEND；8 CIAS_RX；5 WS_CLIENT/BOOK_PING/RECORD_WS；
+ * 4 BOOK/RECORD_CTRL/RECORD_DL/US673_OTA/OTA；3 TIMER_SCHED/CHAT_TIMER；
+ * 1 EVENT_PUMP/MONITOR。RECORD_WS 只服务声学测试，录音与有声书不会并行。 */
 /* 优先级 */
 #define APP_TASK_PRIO_MONITOR      (1)              /* 资源监控任务优先级 */
 #define APP_TASK_PRIO_EVENT_PUMP   (1)              /* 主事件派发任务优先级 */
