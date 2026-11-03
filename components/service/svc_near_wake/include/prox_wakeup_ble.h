@@ -1,3 +1,5 @@
+/* 近场唤醒仲裁的 BLE 通道：广播并扫描邻近设备。 */
+
 #ifndef PROX_WAKEUP_BLE_H
 #define PROX_WAKEUP_BLE_H
 

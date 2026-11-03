@@ -1,7 +1,4 @@
-/*
- * svc_dev_info.h — 设备身份与配网服务。
- * 管理 Flash 中保存的身份信息、启动配网检查及类型化键值访问。
- */
+/* 设备身份与配网信息：Flash 中保存的身份、启动检查和键值读写。 */
 
 #pragma once
 
@@ -68,53 +65,16 @@ typedef enum
     DEV_INFO_UNKNOWN = 0xFF,        /*!< 严重或未知异常 */
 } dev_info_status_t;
 
-/**
- * @brief 按键从 NVS 读取值到调用方缓冲区。
- *
- * @param[in] key NVS 键名。
- * @param[out] buf 目标缓冲区。
- * @param[in] len 缓冲区容量。
- * @return 成功返回 ESP_OK，否则返回参数、内存或键不存在错误。
- */
 esp_err_t dev_info_get(const char *key, char *buf, int len);
 
-/**
- * @brief 按键向 NVS 写入值。
- *
- * @param[in] key NVS 键名。
- * @param[in] buf 待写入的数据。
- * @param[in] len 待写入的数据长度。
- * @return 成功返回 ESP_OK，否则返回参数、内存或写入错误。
- */
 esp_err_t dev_info_set(const char *key, const void *buf, int len);
 
-/**
- * @brief 按键删除 NVS 中的值。
- *
- * @param[in] key NVS 键名。
- * @return 删除成功或键不存在返回 ESP_OK，否则返回参数或删除错误。
- */
 esp_err_t dev_info_del(const char *key);
 
-/**
- * @brief 检查设备配网资料完整性。
- *
- * @return 反映 NVS 资料状态的 dev_info_status_t。
- */
 dev_info_status_t dev_info_check(void);
 
-/**
- * @brief PID 缺失时写入内置默认产品身份，已有 PID 时不覆盖。
- *
- * @return 成功返回 ESP_OK，NVS 写入失败返回 ESP_FAIL。
- */
 esp_err_t dev_info_ensure_defaults(void);
 
-/**
- * @brief 获取设备资料服务的注册描述符。
- *
- * @return 设备资料服务描述符。
- */
 const app_service_t *svc_dev_info_service(void);
 
 #ifdef __cplusplus

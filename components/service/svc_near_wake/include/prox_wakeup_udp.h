@@ -1,3 +1,5 @@
+/* 近场唤醒仲裁的 UDP 通道：组播并比较 RMS。 */
+
 #ifndef PROX_WAKEUP_UDP_H
 #define PROX_WAKEUP_UDP_H
 
@@ -32,25 +34,10 @@ typedef void (*det_result_cb_t)(bool need_wakeup);
  */
 int prox_wakeup_udp_init(void);
 
-/**
- * @brief 释放 UDP 仲裁通道。
- * @return 0 表示成功，负值表示失败。
- */
 int prox_wakeup_udp_deinit(void);
 
-/**
- * @brief 设置本机 UDP 仲裁 RMS 与优先级参数。
- * @param dev_type 本机设备类型。
- * @param net_avai 本机网络是否可用。
- * @param rms 本机参与仲裁的 RMS。
- */
 void prox_wakeup_udp_set_local_rms(int dev_type, bool net_avai, float rms);
 
-/**
- * @brief 启动 UDP 仲裁检测窗口。
- * @param cb 检测窗口结束后的仲裁结果回调。
- * @return 0 表示成功，负值表示失败。
- */
 int prox_wakeup_udp_start_det_window(det_result_cb_t cb);
 
 #endif

@@ -1,3 +1,5 @@
+/* 本地声学测试的 AT 接口：开关录音上传和 WAV 播放。 */
+
 #pragma once
 
 #include <stdbool.h>
@@ -40,39 +42,12 @@ typedef struct
  */
 typedef void (*audio_test_status_cb_t)(const audio_test_server_status_t *status, void *ctx);
 
-/**
- * @brief 返回录音测试服务描述，供app_main注册。
- *
- * @return 录音测试服务描述指针。
- */
 const app_service_t *audio_record_service(void);
 
-/**
- * @brief 查询录音测试是否已离开正常业务态。
- *
- * @return true表示录音测试模式处于活动状态，false表示处于正常业务态。
- */
 bool audio_record_mode_active(void);
 
-/**
- * @brief 异步启停录音测试HTTP服务，结果通过回调返回。
- *
- * @param mode 录音测试服务的启停模式值。
- * @param cb 启停操作完成后的非空状态回调。
- * @param ctx 透传给状态回调的调用者上下文。
- * @return true表示结果已同步返回或将异步返回，false表示回调为空且未执行操作。
- */
 bool audio_record_set_enabled_async(uint8_t mode, audio_test_status_cb_t cb, void *ctx);
 
-/**
- * @brief 立即进入测试互斥态，并在下一次网络就绪后启动HTTP服务。
- *
- * 本接口只回调一次最终状态；等待网络期间不会先返回NO_NETWORK。
- *
- * @param cb 接收最终启服状态的非空回调。
- * @param ctx 透传给状态回调的调用者上下文。
- * @return true表示请求已进入控制队列，false表示请求已被同步拒绝。
- */
 bool audio_record_enable_after_network_async(audio_test_status_cb_t cb, void *ctx);
 
 #ifdef __cplusplus

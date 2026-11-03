@@ -1,3 +1,5 @@
+/* UDP 仲裁的设备表：以源 IP 为键记录窗口内的邻近设备。 */
+
 #ifndef PROX_WAKEUP_UDP_DEV_H
 #define PROX_WAKEUP_UDP_DEV_H
 
@@ -26,38 +28,14 @@ typedef struct prox_wakeup_udp_dev
  */
 prox_wakeup_udp_dev_t *prox_wakeup_udp_dev_add(const char *ip_addr, uint8_t priority, int32_t rms);
 
-/**
- * @brief 加锁遍历 UDP 邻近设备。
- *
- * @param func 逐个处理设备节点的回调函数。
- * @param arg 传递给回调函数的用户参数。
- */
 void prox_wakeup_udp_dev_foreach(void (*func)(prox_wakeup_udp_dev_t *dev, void *arg), void *arg);
 
-/**
- * @brief 删除全部 UDP 邻近设备。
- */
 void prox_wakeup_udp_dev_del_all(void);
 
-/**
- * @brief 获取 UDP 邻近设备数量。
- *
- * @return 当前缓存的邻近设备数量。
- */
 int prox_wakeup_udp_dev_get_cnt(void);
 
-/**
- * @brief 初始化 UDP 邻近设备表。
- *
- * @return 初始化成功返回 0；互斥锁创建失败返回 -1。
- */
 int prox_wakeup_udp_dev_init(void);
 
-/**
- * @brief 销毁 UDP 邻近设备表。
- *
- * @return 始终返回 0。
- */
 int prox_wakeup_udp_dev_deinit(void);
 
 #endif
