@@ -758,7 +758,7 @@ static esp_err_t cias_create_all_resources(void)
 
     esp_err_t play_err = us673_play_init(); /* 播放模块初始化结果 */
 
-    /* 播放资源没建出来时回收前面的资源，并把它自己的错误码交回去。 */
+    /* 播放资源没建出来时回收已创建的资源，并把它自己的错误码交回去。 */
     if (play_err != ESP_OK)
     {
         return cias_abort_init("Init failed: could not create playback resources", play_err);
