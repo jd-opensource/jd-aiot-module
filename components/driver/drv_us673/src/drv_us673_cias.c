@@ -482,6 +482,24 @@ void drv_us673_bridge_enter(void)
     xSemaphoreGive(s_cias_res.tx_mutex);
 }
 
+/* 推进退出魔数匹配；完整命中时直接重启设备。 */
+static void bridge_exit_magic_feed(uint8_t byte)
+{
+    /* 命中下一期待字节时推进匹配长度。 */
+    if (byte == BRIDGE_EXIT_MAGIC[s_bridge_exit_match])
+    {
+        s_bridge_exit_match++;
+        /* 匹配长度达到完整魔数时立即重启。 */
+        if (s_bridge_exit_match >= sizeof(BRIDGE_EXIT_MAGIC))
+        {
+            esp_restart();
+        }
+        return;
+    }
+    /* 未命中时只按首字节重新建立匹配。 */
+    s_bridge_exit_match = (byte == BRIDGE_EXIT_MAGIC[0]) ? 1 : 0;
+}
+
 /**
  * @brief 将主机原始字节写入 UART2，并跨分片识别退出魔数
  *
@@ -497,23 +515,9 @@ void drv_us673_bridge_forward(const uint8_t *data, int len)
         return;
     }
     /* 跨分片匹配退出魔数，完整命中后重启。 */
-    /* i 表示当前检查的桥接输入字节下标。 */
     for (int i = 0; i < len; i++)
     {
-        /* 当前字节命中退出魔数的下一期待字节时，推进匹配长度。 */
-        if (data[i] == BRIDGE_EXIT_MAGIC[s_bridge_exit_match])
-        {
-            /* 累计匹配长度达到完整退出魔数时，立即重启设备。 */
-            if (++s_bridge_exit_match >= sizeof(BRIDGE_EXIT_MAGIC))
-            {
-                esp_restart();
-            }
-        }
-        /* 当前字节未命中下一期待字节时，仅按首字节重新建立匹配。 */
-        else
-        {
-            s_bridge_exit_match = (data[i] == BRIDGE_EXIT_MAGIC[0]) ? 1 : 0;
-        }
+        bridge_exit_magic_feed(data[i]);
     }
     /* 将原始数据写入 UART，并刷新桥接活动时间。 */
     uart_write_bytes(CIAS_UART_NUM, data, len);
@@ -1044,6 +1048,43 @@ static void cias_tx_log_summary(const cias_tx_frame_t *pkt)
     cias_log_frame("TX", head->type, pkt->frame + sizeof(cias_head_t), head->len);
 }
 
+/* 等一帧 CIAS 发送消息；驱动已停时返回 false，任务应退出。 */
+static bool cias_tx_wait_frame(cias_tx_frame_t *pkt)
+{
+    while (xQueueReceive(s_cias_res.tx_queue, pkt, pdMS_TO_TICKS(CIAS_TX_POLL_MS)) != pdTRUE)
+    {
+        /* 没取到帧时，驱动已停就通知任务退出。 */
+        if (!us673_running())
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* 发送一帧；返回 false 表示驱动已停，任务应退出。 */
+static bool cias_tx_send_one(cias_tx_frame_t *pkt)
+{
+    /* 取锁后确认驱动还在，已停则退出任务。 */
+    xSemaphoreTake(s_cias_res.tx_mutex, portMAX_DELAY);
+    if (!us673_running())
+    {
+        xSemaphoreGive(s_cias_res.tx_mutex);
+        return false;
+    }
+    /* 无效帧只丢这一帧，任务继续。 */
+    if (!cias_tx_frame_is_valid(pkt))
+    {
+        xSemaphoreGive(s_cias_res.tx_mutex);
+        return true;
+    }
+    /* 有效帧写 UART，放开锁后再打日志。 */
+    uart_write_bytes(CIAS_UART_NUM, pkt->frame, pkt->total_len);
+    xSemaphoreGive(s_cias_res.tx_mutex);
+    cias_tx_log_summary(pkt);
+    return true;
+}
+
 /**
  * @brief 串行发送已排队的 CIAS 帧。
  * @param arg FreeRTOS 任务参数，本任务不使用。
@@ -1054,35 +1095,13 @@ void cias_tx_task(void *arg)
     (void)arg;
     cias_tx_frame_t pkt; /* 当前从发送队列取出的 CIAS 帧 */
 
-    while (1)
+    while (cias_tx_wait_frame(&pkt))
     {
-        /* 队列等不到帧时，驱动已停就结束循环，否则接着等。 */
-        if (xQueueReceive(s_cias_res.tx_queue, &pkt, pdMS_TO_TICKS(CIAS_TX_POLL_MS)) != pdTRUE)
+        /* 驱动已停时退出任务，否则继续发下一帧。 */
+        if (!cias_tx_send_one(&pkt))
         {
-            if (!us673_running())
-            {
-                break;
-            }
-            continue;
-        }
-
-        /* 第 1 步：取锁后确认驱动还在，再复核这帧是否已经失效。 */
-        xSemaphoreTake(s_cias_res.tx_mutex, portMAX_DELAY);
-        if (!us673_running())
-        {
-            xSemaphoreGive(s_cias_res.tx_mutex);
             break;
         }
-        if (!cias_tx_frame_is_valid(&pkt))
-        {
-            xSemaphoreGive(s_cias_res.tx_mutex);
-            continue;
-        }
-
-        /* 第 2 步：有效帧写 UART，然后放开锁再打日志。 */
-        uart_write_bytes(CIAS_UART_NUM, pkt.frame, pkt.total_len);
-        xSemaphoreGive(s_cias_res.tx_mutex);
-        cias_tx_log_summary(&pkt);
     }
     vTaskSuspend(NULL);
 }
