@@ -91,6 +91,74 @@ static volatile bool s_chat_exited;
  * 中断轮次迟到的云音频与字幕，避免唤醒后继续播放旧回复；跨任务无锁访问。 */
 static volatile bool s_interrupt_muted;
 
+/* ============================ 分派目录 ============================
+ * 三张表把云端标签映射到处理函数，表项顺序就是分派顺序。
+ * 表前按同序声明处理函数，函数定义集中在文件后半段。
+ * ================================================================= */
+
+/* EVENT 子事件处理函数，顺序与 event_process_table 一致。 */
+static void e_cfg_func(cJSON *eventData_obj);
+static void e_chat_update_func(cJSON *eventData_obj);
+static void e_agent_start_func(cJSON *eventData_obj);
+static void e_empty_content_func(cJSON *eventData_obj);
+static void e_tts_sentence_start_func(cJSON *eventData_obj);
+static void e_tts_complete_func(cJSON *eventData_obj);
+static void e_complete_func(cJSON *eventData_obj);
+static void e_interrupted_func(cJSON *eventData_obj);
+static void e_interrupt_func(cJSON *eventData_obj);
+static void e_chat_exit_func(cJSON *eventData_obj);
+static void e_call_end_func(cJSON *eventData_obj);
+
+/* EVENT 类型标签到处理函数的映射表。 */
+static const process_table_t event_process_table[] =
+{
+    { ET_D_CFG_BOT,            e_cfg_func },
+    { ET_D_CHAT_UPDATED,       e_chat_update_func },
+    { ET_D_AGENT_START,        e_agent_start_func },
+    { ET_D_EMPTY_CONTENT,      e_empty_content_func },
+    { ET_D_TTS_SENTENCE_START, e_tts_sentence_start_func },
+    { ET_D_TTS_COMPLETE,       e_tts_complete_func },
+    { ET_D_COMPLETE,           e_complete_func },
+    { ET_D_INTERRUPTED,        e_interrupted_func },
+    { ET_D_INTERRUPT,          e_interrupt_func },
+    { ET_D_VOICE_CHAT_EXIT,    e_chat_exit_func },
+    { ET_D_CALL_INTENT_END,    e_call_end_func },
+};
+
+/* 有声书子事件处理函数，顺序与 book_process_table 一致。 */
+static void b_play_func(cJSON *eventData_obj);
+static void b_stop_func(cJSON *eventData_obj);
+static void b_pang_func(cJSON *eventData_obj);
+
+/* 有声书事件标签到处理函数的映射表。 */
+static const process_table_t book_process_table[] =
+{
+    { ET_B_PLAY, b_play_func },
+    { ET_B_STOP, b_stop_func },
+    { ET_B_PANG, b_pang_func },
+};
+
+/* 顶层内容类型处理函数，顺序与 content_process_table 一致。 */
+static void d_event_func(cJSON *content_obj);
+static void d_tts_func(cJSON *audio_obj);
+static void d_asr_func(cJSON *content_obj);
+static void d_agent_func(cJSON *content);
+static void d_activity_func(cJSON *content);
+static void d_pong_func(cJSON *content);
+static void d_book_func(cJSON *content_obj);
+
+/* 顶层内容类型到处理函数的映射表。 */
+static const process_table_t content_process_table[] =
+{
+    { T_EVENT,    d_event_func },
+    { T_TTS,      d_tts_func },
+    { T_ASR,      d_asr_func },
+    { T_AGENT,    d_agent_func },
+    { T_ACTIVITY, d_activity_func },
+    { T_PONG,     d_pong_func },
+    { T_BOOK,     d_book_func },
+};
+
 /**
  * @brief 查询当前会话是否允许发送上行音频。
  *
@@ -114,7 +182,7 @@ void ai_session_clear_ready(void)
 }
 
 /**
- * @brief 开始新的对话轮次，重新打开下行并解除打断静音。
+ * @brief 开始新的对话轮次，重新接收下行数据并解除打断静音。
  *
  * @note 上行可用标志是连接级状态，本函数不清除它。
  *
@@ -288,28 +356,28 @@ static void e_cfg_func(cJSON *eventData_obj)
 }
 
 /**
- * @brief 处理配置更新回执并打开连接级上行门。
+ * @brief 处理配置更新回执，允许上行音频发送。
  * @param[in] eventData_obj 事件数据，当前未使用。
  * @return 无返回值。
  */
 static void e_chat_update_func(cJSON *eventData_obj)
 {
-    /* 打开连接级上行门；本回执不再承担开轮职责，下行门与打断静音由开轮路径清除。 */
+    /* 允许上行音频发送；本回执不再负责开轮，下行丢弃与打断静音由开轮路径清除。 */
     (void)eventData_obj;
     s_chat_ready = true;
-    s_chat_exited = false; /* 回执到达说明连接已恢复，清掉遗留的下行门 */
+    s_chat_exited = false; /* 回执到达说明连接已恢复，清掉遗留的下行丢弃标志 */
     s_interrupt_muted = false; /* 回执之后不再丢弃云音频 */
     joyinside_log_info(TAG, "chat_ready opened (SERVER_VOICE_CHAT_UPDATED)");
 }
 
 /**
- * @brief 接收智能体启动事件并解除打断静音门。
+ * @brief 接收智能体启动事件并解除打断静音。
  * @param[in] eventData_obj 事件数据，当前未使用。
  * @return 无返回值。
  */
 static void e_agent_start_func(cJSON *eventData_obj)
 {
-    /* 智能体启动标志新一轮开始，清除打断静音门以接收本轮云音频。 */
+    /* 智能体启动表示新一轮开始，清除打断静音标志以接收本轮云音频。 */
     (void)eventData_obj;
     s_interrupt_muted = false;
 }
@@ -325,12 +393,12 @@ static void e_empty_content_func(cJSON *eventData_obj)
 static void e_tts_sentence_start_func(cJSON *eventData_obj)
 {
     /* 过滤已结束会话并校验字幕文本。 */
-    /* 会话退出门已置位时丢弃当前迟到消息。 */
+    /* 云端已退出时丢弃当前迟到消息。 */
     if (s_chat_exited)
     {
         return; /* 会话已结束，丢弃告别字幕 */
     }
-    /* 用户唤醒打断后丢弃被中断轮次迟到的字幕，与音频使用同一门控。 */
+    /* 用户唤醒打断后丢弃被中断轮次迟到的字幕，与音频使用同一套丢弃条件。 */
     if (s_interrupt_muted)
     {
         return; /* 本轮已被打断，丢弃旧回复字幕 */
@@ -358,7 +426,7 @@ static void e_tts_complete_func(cJSON *eventData_obj)
 {
     /* 过滤已结束会话及有声书占用期的旧回复。 */
     (void)eventData_obj;
-    /* 会话退出门已置位时丢弃当前迟到消息。 */
+    /* 云端已退出时丢弃当前迟到消息。 */
     if (s_chat_exited)
     {
         return; /* 会话已结束，不上报发送完成或重启静默计时 */
@@ -385,10 +453,10 @@ static void e_complete_func(cJSON *eventData_obj)
 {
     /* 忽略已结束会话，否则在轮次完成后恢复有声书。 */
     (void)eventData_obj;
-    /* 会话退出门已置位时丢弃当前迟到消息。 */
+    /* 云端已退出时丢弃当前迟到消息。 */
     if (s_chat_exited)
     {
-        return; /* 会话已结束，跳过恢复和轮次收尾 */
+        return; /* 会话已结束，跳过恢复和本轮结束 */
     }
     joyinside_log_info(TAG, "COMPLETE: dialog round finished");
     ai_book_resume();
@@ -411,7 +479,7 @@ static void e_interrupt_func(cJSON *eventData_obj)
 {
     /* 会话仍有效时清理上一轮播放。 */
     (void)eventData_obj;
-    /* 会话退出门已置位时丢弃当前迟到消息。 */
+    /* 云端已退出时丢弃当前迟到消息。 */
     if (s_chat_exited)
     {
         return; /* 会话已结束，无需清理上一轮播放 */
@@ -422,19 +490,19 @@ static void e_interrupt_func(cJSON *eventData_obj)
 }
 
 /**
- * @brief 处理云端会话退出并执行本地收尾。
+ * @brief 处理云端会话退出并结束本地会话。
  * @param[in] eventData_obj 事件数据，当前未使用。
  * @return 无返回值。
  */
 static void e_chat_exit_func(cJSON *eventData_obj)
 {
-    /* 已由静默超时或其他终态完成收尾时，丢弃迟到的云端退出事件，避免重复播放退出提示。 */
+    /* 已由静默超时或其他结束路径处理过时，丢弃迟到的云端退出事件，避免重复播放退出提示。 */
     if (s_chat_exited)
     {
         return;
     }
 
-    /* 关闭下行门并通过统一入口结束会话。 */
+    /* 丢弃后续下行数据，并通过统一入口结束会话。 */
     (void)eventData_obj;
     s_chat_exited = true;
     ai_dialogue_end_session(false);
@@ -458,22 +526,6 @@ static void e_call_end_func(cJSON *eventData_obj)
     /* 接收意图结束事件，当前无需处理。 */
     (void)eventData_obj;
 }
-
-/* EVENT 类型标签到处理函数的映射表。 */
-static const process_table_t event_process_table[] =
-{
-    { ET_D_CFG_BOT,            e_cfg_func },
-    { ET_D_CHAT_UPDATED,       e_chat_update_func },
-    { ET_D_AGENT_START,        e_agent_start_func },
-    { ET_D_EMPTY_CONTENT,      e_empty_content_func },
-    { ET_D_TTS_SENTENCE_START, e_tts_sentence_start_func },
-    { ET_D_TTS_COMPLETE,       e_tts_complete_func },
-    { ET_D_COMPLETE,           e_complete_func },
-    { ET_D_INTERRUPTED,        e_interrupted_func },
-    { ET_D_INTERRUPT,          e_interrupt_func },
-    { ET_D_VOICE_CHAT_EXIT,    e_chat_exit_func },
-    { ET_D_CALL_INTENT_END,    e_call_end_func },
-};
 
 /* ── contentType 处理器 ────────────────────────────────────────────────── */
 
@@ -702,14 +754,6 @@ static void b_pang_func(cJSON *eventData_obj)
     (void)eventData_obj;
 }
 
-/* 有声书事件标签到处理函数的映射表。 */
-static const process_table_t book_process_table[] =
-{
-    { ET_B_PLAY, b_play_func },
-    { ET_B_STOP, b_stop_func },
-    { ET_B_PANG, b_pang_func },
-};
-
 /** @brief 分派有声书子事件。 @param[in] content_obj 有声书内容对象。 @return 无返回值。 */
 static void d_book_func(cJSON *content_obj)
 {
@@ -745,18 +789,6 @@ static void d_book_func(cJSON *content_obj)
         }
     }
 }
-
-/* 顶层内容类型到处理函数的映射表。 */
-static const process_table_t content_process_table[] =
-{
-    { T_EVENT,    d_event_func },
-    { T_TTS,      d_tts_func },
-    { T_ASR,      d_asr_func },
-    { T_AGENT,    d_agent_func },
-    { T_ACTIVITY, d_activity_func },
-    { T_PONG,     d_pong_func },
-    { T_BOOK,     d_book_func },
-};
 
 /* 按内容类型查表分派消息内容。 */
 static void session_dispatch_content(const char *content_type, cJSON *content_obj)
@@ -927,7 +959,7 @@ static void ws_handle_text(const esp_websocket_event_data_t *data)
 static void ws_handle_binary(const esp_websocket_event_data_t *data)
 {
     /* 过滤会话结束后的迟到音频。 */
-    /* 会话退出门已置位时丢弃当前迟到消息。 */
+    /* 云端已退出时丢弃当前迟到消息。 */
     if (s_chat_exited)
     {
         return; /* 会话已结束，丢弃尾随 TTS MP3 */
@@ -950,8 +982,7 @@ static void ws_handle_binary(const esp_websocket_event_data_t *data)
         p += chunk;
         remaining -= chunk;
     }
-    /* 有音频时通知有声书启动门。 */
-    /* 二进制帧含有效音频字节时通知有声书 TTS 门。 */
+    /* 二进制帧含有效音频字节时通知有声书已有 TTS 音频。 */
     if (data->data_len > 0)
     {
         ai_book_on_tts_audio();
@@ -998,10 +1029,10 @@ void ai_session_on_ws_data(const esp_websocket_event_data_t *data)
     }
 }
 
-/** @brief 初始化会话门及文本累积缓冲区。 @return ESP_OK 表示成功，ESP_ERR_NO_MEM 表示分配失败。 */
+/** @brief 初始化会话标志及文本累积缓冲区。 @return ESP_OK 表示成功，ESP_ERR_NO_MEM 表示分配失败。 */
 esp_err_t ai_session_init(void)
 {
-    /* 重置会话门和接收长度。 */
+    /* 重置会话标志和接收长度。 */
     s_chat_ready = false;
     s_chat_exited = false;
     s_interrupt_muted = false;
