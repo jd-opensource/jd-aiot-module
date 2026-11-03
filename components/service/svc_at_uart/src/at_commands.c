@@ -32,6 +32,85 @@
  * 文件职责：at_commands.c 命令语义与映射表；传输层在 drv_at_uart.c，产测命令在 at_factory.c
  * ========================================================================== */
 
+/* ============================ 命令目录 ============================
+ * 普通 AT 命令号与处理函数的对应关系；表项顺序即查表顺序。
+ * ================================================================ */
+
+/** 普通 AT 命令处理函数签名。 */
+typedef void (*at_cmd_fn_t)(const uint8_t *payload, uint16_t len);
+
+/** 普通 AT 命令与处理函数的映射项。 */
+typedef struct
+{
+    /** 请求命令标识。 */
+    uint16_t req_id;
+    /** 对应的命令处理函数。 */
+    at_cmd_fn_t handler;
+} at_cmd_entry_t;
+
+/* 表中处理函数的前向声明，顺序与 s_cmd_table 一致。 */
+static void handle_read_mac(const uint8_t *payload, uint16_t len);
+static void handle_read_time(const uint8_t *payload, uint16_t len);
+static void handle_read_version(const uint8_t *payload, uint16_t len);
+static void handle_read_status(const uint8_t *payload, uint16_t len);
+static void handle_net_status(const uint8_t *payload, uint16_t len);
+static void handle_read_pid(const uint8_t *payload, uint16_t len);
+static void handle_write_pid(const uint8_t *payload, uint16_t len);
+static void handle_restart(const uint8_t *payload, uint16_t len);
+static void handle_factory_reset(const uint8_t *payload, uint16_t len);
+static void handle_voice_param_set(const uint8_t *payload, uint16_t len);
+static void handle_module_run_mode(const uint8_t *payload, uint16_t len);
+static void handle_sleep(const uint8_t *payload, uint16_t len);
+static void handle_spec_prop_change(const uint8_t *payload, uint16_t len);
+static void handle_spec_event_trigger(const uint8_t *payload, uint16_t len);
+static void handle_spec_prop_notify(const uint8_t *payload, uint16_t len);
+static void handle_volume_get(const uint8_t *payload, uint16_t len);
+static void handle_volume_set(const uint8_t *payload, uint16_t len);
+static void handle_kws_sensitivity_set(const uint8_t *payload, uint16_t len);
+static void handle_tone_get(const uint8_t *payload, uint16_t len);
+static void handle_tone_set(const uint8_t *payload, uint16_t len);
+static void handle_dialogue_status(const uint8_t *payload, uint16_t len);
+static void handle_audio_interruption(const uint8_t *payload, uint16_t len);
+static void handle_mic_enable(const uint8_t *payload, uint16_t len);
+static void handle_audio_stop(const uint8_t *payload, uint16_t len);
+static void handle_tts_enable(const uint8_t *payload, uint16_t len);
+static void handle_text_to_speech(const uint8_t *payload, uint16_t len);
+static void handle_speaker_pa_enable(const uint8_t *payload, uint16_t len);
+static void handle_read_ota_start(const uint8_t *payload, uint16_t len);
+
+/** 普通 AT 请求命令到处理函数的静态映射表。 */
+static const at_cmd_entry_t s_cmd_table[] =
+{
+    { AT_CMD_READ_MAC_REQ,            handle_read_mac },
+    { AT_CMD_READ_TIME_REQ,           handle_read_time },
+    { AT_CMD_READ_VERSION_REQ,        handle_read_version },
+    { AT_CMD_READ_STATUS_REQ,         handle_read_status },
+    { AT_CMD_NET_STATUS_REQ,          handle_net_status },
+    { AT_CMD_READ_PID_REQ,            handle_read_pid },
+    { AT_CMD_WRITE_PID_REQ,           handle_write_pid },
+    { AT_CMD_RESTART_REQ,             handle_restart },
+    { AT_CMD_FACTORY_RESET_REQ,       handle_factory_reset },
+    { AT_CMD_VOICE_PARAM_SET_REQ,     handle_voice_param_set },
+    { AT_CMD_MODULE_RUN_MODE_REQ,     handle_module_run_mode },
+    { AT_CMD_SLEEP_REQ,               handle_sleep },
+    { SPEC_CMD_PROP_CHANGE_REPORT,    handle_spec_prop_change },
+    { SPEC_CMD_EVENT_TRIGGER_REPORT,  handle_spec_event_trigger },
+    { SPEC_CMD_PROP_NOTIFY_REPORT,    handle_spec_prop_notify },
+    { AT_CMD_VOLUME_GET_REQ,          handle_volume_get },
+    { AT_CMD_VOLUME_SET_REQ,          handle_volume_set },
+    { AT_CMD_KWS_SENSITIVITY_SET_REQ, handle_kws_sensitivity_set },
+    { AT_CMD_TONE_GET_REQ,            handle_tone_get },
+    { AT_CMD_TONE_SET_REQ,            handle_tone_set },
+    { AT_CMD_DIALOGUE_STATUS_REQ,     handle_dialogue_status },
+    { AT_CMD_AUDIO_INTERUPTION_REQ,   handle_audio_interruption },
+    { AT_CMD_MIC_ENABLE_REQ,          handle_mic_enable },
+    { AT_CMD_AUDIO_STOP_REQ,          handle_audio_stop },
+    { AT_CMD_TTS_ENABLE_REQ,          handle_tts_enable },
+    { AT_CMD_TEXT2SPEECH_REQ,         handle_text_to_speech },
+    { AT_CMD_SPEAKER_PA_ENABLE_REQ,   handle_speaker_pa_enable },
+    { AT_CMD_READ_OTA_START,          handle_read_ota_start },
+};
+
 /** 日志输出使用的模块标签。 */
 static const char *TAG = "at_cmd";
 
@@ -265,16 +344,6 @@ static void net_status_put_str(uint8_t *buf, uint16_t *off, const char *text)
     }
 }
 
-/**
- * @brief 读取 wifi_manager 单一状态源并组装网络连接信息响应。
- *
- * 状态映射：已取得 IP 报 0，已开始关联或已关联但等待 DHCP 报 2，其余报 1。
- * 模组当前不支持 ipv6，两个 ipv6 地址按协议只写入零长度字段。
- *
- * @param payload 请求载荷，本命令不使用。
- * @param len 请求载荷长度，本命令不使用。
- * @return 无。
- */
 /* 按 0x810D 字段顺序填充网络状态、rssi 和四个地址字段，返回写入长度。 */
 static uint16_t net_status_fill(uint8_t *buf)
 {
@@ -1295,51 +1364,6 @@ static void handle_speaker_pa_enable(const uint8_t *payload, uint16_t len)
     uint8_t pa_state = muted ? 0 : 1;
     drv_at_uart_raw_send(AT_CMD_SPEAKER_PA_ENABLE_RSP, &pa_state, 1);
 }
-
-/** 普通 AT 命令处理函数签名。 */
-typedef void (*at_cmd_fn_t)(const uint8_t *payload, uint16_t len);
-
-/** 普通 AT 命令与处理函数的映射项。 */
-typedef struct
-{
-    /** 请求命令标识。 */
-    uint16_t req_id;
-    /** 对应的命令处理函数。 */
-    at_cmd_fn_t handler;
-} at_cmd_entry_t;
-
-/** 普通 AT 请求命令到处理函数的静态映射表。 */
-static const at_cmd_entry_t s_cmd_table[] =
-{
-    { AT_CMD_READ_MAC_REQ,            handle_read_mac },
-    { AT_CMD_READ_TIME_REQ,           handle_read_time },
-    { AT_CMD_READ_VERSION_REQ,        handle_read_version },
-    { AT_CMD_READ_STATUS_REQ,         handle_read_status },
-    { AT_CMD_NET_STATUS_REQ,          handle_net_status },
-    { AT_CMD_READ_PID_REQ,            handle_read_pid },
-    { AT_CMD_WRITE_PID_REQ,           handle_write_pid },
-    { AT_CMD_RESTART_REQ,             handle_restart },
-    { AT_CMD_FACTORY_RESET_REQ,       handle_factory_reset },
-    { AT_CMD_VOICE_PARAM_SET_REQ,     handle_voice_param_set },
-    { AT_CMD_MODULE_RUN_MODE_REQ,     handle_module_run_mode },
-    { AT_CMD_SLEEP_REQ,               handle_sleep },
-    { SPEC_CMD_PROP_CHANGE_REPORT,    handle_spec_prop_change },
-    { SPEC_CMD_EVENT_TRIGGER_REPORT,  handle_spec_event_trigger },
-    { SPEC_CMD_PROP_NOTIFY_REPORT,    handle_spec_prop_notify },
-    { AT_CMD_VOLUME_GET_REQ,          handle_volume_get },
-    { AT_CMD_VOLUME_SET_REQ,          handle_volume_set },
-    { AT_CMD_KWS_SENSITIVITY_SET_REQ, handle_kws_sensitivity_set },
-    { AT_CMD_TONE_GET_REQ,            handle_tone_get },
-    { AT_CMD_TONE_SET_REQ,            handle_tone_set },
-    { AT_CMD_DIALOGUE_STATUS_REQ,     handle_dialogue_status },
-    { AT_CMD_AUDIO_INTERUPTION_REQ,   handle_audio_interruption },
-    { AT_CMD_MIC_ENABLE_REQ,          handle_mic_enable },
-    { AT_CMD_AUDIO_STOP_REQ,          handle_audio_stop },
-    { AT_CMD_TTS_ENABLE_REQ,          handle_tts_enable },
-    { AT_CMD_TEXT2SPEECH_REQ,         handle_text_to_speech },
-    { AT_CMD_SPEAKER_PA_ENABLE_REQ,   handle_speaker_pa_enable },
-    { AT_CMD_READ_OTA_START,          handle_read_ota_start },
-};
 
 /**
  * @brief 查表分发普通 AT 命令。
