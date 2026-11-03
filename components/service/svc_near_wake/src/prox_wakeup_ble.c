@@ -3,7 +3,8 @@
  *
  *   来源（入口 4）                  关键链路（本模块）                    去向（出口 4）
  * ① 上层调用 ─┬─► ble_stack_init ─► start_scan ────────────────────────► BLE 扫描
- *             └─► start_det_window ─► send_nge_msg ─► send_adv ────────► BLE 广播
+ *             ├─► start_det_window ─► send_nge_msg ─► send_adv ────────► BLE 广播
+ *             └─► stop ─► ble_gap_disc_cancel、清空设备表 ──────────────► BLE 扫描、设备表
  * ② BLE 扫描事件 ─► ble_client_gap_event_cb ─► parse_adv_data ─► parse_msg ─► 设备表
  * ③ 仲裁窗口超时 ─► wakeup_det_timer_cb ─[已注册结果回调]─► 裁决结果回调
  * ④ 设备清理超时 ─► del_timer_cb ─► 清空设备表 ─────────────────────────► 设备表
