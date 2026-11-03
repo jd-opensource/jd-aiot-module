@@ -41,8 +41,31 @@ static const char *TAG = "svc_ble";       /* 日志模块标签。 */
  */
 #define BLE_CONFIG_TIMEOUT_MS             (30U * 60U * 1000U)
 
+/* 本轮 BLE 广播要用的设备身份和广播名。 */
+typedef struct
+{
+    uint8_t  mac[6];                     /* Wi-Fi STA MAC，用来生成广播名 */
+    char     did[BLE_DID_MAX];           /* Flash 里的设备 DID，未配网时为空 */
+    uint32_t pid;                        /* 广播带的产品 ID */
+    uint16_t model_id;                   /* 广播带的型号 ID */
+    char     dev_name[BLE_DEV_NAME_MAX]; /* 广播设备名 */
+} ble_broadcast_t;
+
 static esp_timer_handle_t s_config_timer; /* 模块私有的单次配网超时定时器。 */
 static bool s_provisioning;               /* 配网流程是否持有 BLE 主机并正在广播。 */
+
+/* 入口前向声明：服务描述符引用它，定义在文件末尾。 */
+static esp_err_t svc_ble_init(void *ctx);
+
+static const app_service_t s_service = /* BLE 配网服务的回调与上下文。 */
+{
+    .name = "svc_ble",
+    .init = svc_ble_init,
+    .start = NULL,
+    .stop = NULL,
+    .deinit = NULL,
+    .ctx = NULL,
+};
 
 /**
  * @brief 查询 BLE 配网广播是否正在运行。
@@ -53,16 +76,6 @@ bool svc_ble_is_provisioning(void)
 {
     return s_provisioning;
 }
-
-/* 本轮 BLE 广播要用的设备身份和广播名。 */
-typedef struct
-{
-    uint8_t  mac[6];                     /* Wi-Fi STA MAC，用来生成广播名 */
-    char     did[BLE_DID_MAX];           /* Flash 里的设备 DID，未配网时为空 */
-    uint32_t pid;                        /* 广播带的产品 ID */
-    uint16_t model_id;                   /* 广播带的型号 ID */
-    char     dev_name[BLE_DEV_NAME_MAX]; /* 广播设备名 */
-} ble_broadcast_t;
 
 /* 停本轮配网看门狗；定时器还没建起来时不用停。 */
 static void ble_stop_config_timer(void)
@@ -219,13 +232,6 @@ static void on_ble_config(void *usr_data,
     app_event_post(APP_EVT_INFO_CHECK);
 }
 
-/**
- * @brief 读取设备身份并启动 BLE 配网广播。
- *
- * @param[in] evt BLE 启动事件，当前无需读取。
- * @param[in] ctx 服务上下文，当前无需读取。
- * @return 无。
- */
 /* 起附近热点扫描、播配网提示音，然后开 BLE 广播。 */
 static void ble_start_advertising(ble_broadcast_t *adv)
 {
@@ -267,6 +273,13 @@ static void ble_build_broadcast(ble_broadcast_t *adv)
              adv->mac[1], adv->mac[2], adv->mac[3], adv->mac[4], adv->mac[5]);
 }
 
+/**
+ * @brief 读取设备身份并启动 BLE 配网广播。
+ *
+ * @param[in] evt BLE 启动事件，当前无需读取。
+ * @param[in] ctx 服务上下文，当前无需读取。
+ * @return 无。
+ */
 static void on_ble_start(const app_event_t *evt, void *ctx)
 {
     ble_broadcast_t adv =
@@ -348,12 +361,6 @@ static void on_config_timeout(void *arg)
     app_event_post(APP_EVT_BLE_STOP);
 }
 
-/**
- * @brief 订阅配网启停事件并创建超时看门狗。
- *
- * @param[in] ctx 传递给配网事件回调的服务上下文。
- * @return 成功返回 ESP_OK，否则返回事件订阅或定时器创建错误。
- */
 /* 订阅配网启停事件。 */
 static esp_err_t svc_ble_subscribe_events(void *ctx)
 {
@@ -396,6 +403,12 @@ static esp_err_t svc_ble_create_config_timer(void)
     return ret;
 }
 
+/**
+ * @brief 订阅配网启停事件并创建超时看门狗。
+ *
+ * @param[in] ctx 传递给配网事件回调的服务上下文。
+ * @return 成功返回 ESP_OK，否则返回事件订阅或定时器创建错误。
+ */
 static esp_err_t svc_ble_init(void *ctx)
 {
     esp_err_t ret = svc_ble_subscribe_events(ctx); /* 订阅结果 */
@@ -417,16 +430,6 @@ static esp_err_t svc_ble_init(void *ctx)
                        (unsigned)(BLE_CONFIG_TIMEOUT_MS / 60000U));
     return ESP_OK;
 }
-
-static const app_service_t s_service = /* BLE 配网服务的回调与上下文。 */
-{
-    .name = "svc_ble",
-    .init = svc_ble_init,
-    .start = NULL,
-    .stop = NULL,
-    .deinit = NULL,
-    .ctx = NULL,
-};
 
 /**
  * @brief 获取 BLE 配网服务注册信息。
