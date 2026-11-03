@@ -23,21 +23,21 @@
 #include "ai_book.h"
 
 /* ========================== svc_ai_cloud 框架卡 ==========================
- * 职责：AI 云链路编排（鉴权 → WebSocket → 会话 → 上下行音频 → 重连/OTA 互锁）
+ * 职责：AI 云链路协调（鉴权 → WebSocket → 会话 → 上下行音频 → 重连与 OTA 停语音）
  *
- *   来源（入口 4）            关键链路（本模块）                          去向（出口 4）
- * ① 事件总线 13 项 ──┬─► on_cloud_connect ─► claim ─► connect_task ─► ai_ws_client_connect
- *                    ├─► on_near_wake_win ─► begin_round ─► outbound_* ─► WS 发送
- *                    └─► on_ota_start / on_mcu_ota_end ──────────────► 收发互锁
- * ② WS 下行帧 ──────► session_on_ws_data ─[门]─► ws_handle_binary ──► play_feed（放音）
- * ③ US673 编码帧 ───► recv_encode ─[门]─► ai_uplink_task ──────────► send_bin（上云）
- * ④ US673 AT 帧 ────► dialogue_on_at_frame ──────────────────────► 字幕/ASR 文本
- * ⑤ 失败/状态变化 ──► app_event_post ────────────────────────────► 事件总线（事件出口）
+ *   来源（入口 5）             关键链路（本模块）                        去向（出口 7）
+ * ① 事件总线 7 项 ──┬─► on_cloud_connect ─► 认领建链 ─► connect_task ─► ai_ws_client_connect
+ *                   ├─► on_near_wake_win ─► 开一轮对话 ─► outbound_* ─► WS 发送
+ *                   └─► on_ota_start / on_mcu_ota_end ──────────────► OTA 期间停/恢复语音
+ * ② WS 下行帧 ─────► session_on_ws_data ─[前置条件]─► ws_handle_binary ─► play_feed（放音）
+ * ③ US673 编码帧 ──► recv_encode ─[前置条件]─► ai_uplink_task ──────► send_bin（上云）
+ * ④ US673 AT 帧 ───► dialogue_on_at_frame ────────────────────────► 字幕/ASR 文本
+ * ⑤ 失败/状态变化 ─► app_event_post ──────────────────────────────► 事件总线
  *
- * [门] 下行：会话已退出 / 本轮被打断则丢帧；上行：WS 已连且会话就绪，否则丢帧不排队
- * 下行时序：WS 帧 →[门]→ chat_timer_tick → 按 FEED_MAX_LEN 分块 → play_feed
- *           → book_on_tts_audio → 播完 AT 0x020D → on_reply_finished（收尾）
- * 文件职责：ai_cloud.c 编排 | ai_session.c 帧语义 | ai_uplink.c 拉帧 | ai_ws_client.c 传输
+ * [前置条件] 下行：云端已退出或本轮被打断则丢帧；上行：WS 已连且会话已就绪，否则丢帧不排队
+ * 时序：WS 帧 →[前置条件]→ chat_timer_tick → 按 FEED_MAX_LEN 分块 → play_feed
+ *       → book_on_tts_audio → 播完 AT 0x020D → on_reply_finished（结束本轮）
+ * 文件职责：ai_cloud.c 协调 | ai_session.c 帧语义 | ai_uplink.c 拉帧 | ai_ws_client.c 传输
  *           ai_outbound.c 出站 | ai_book.c 有声书 | ai_dialogue.c AT 帧 | ai_reconnect.c 重连
  * ======================================================================== */
 
@@ -63,7 +63,7 @@ static const struct
 {
     { APP_EVT_NEAR_WAKE_WIN,      on_near_wake_win      }, /* 就近唤醒胜出：开一轮对话 */
     { APP_EVT_AI_CLOUD_CONNECTED, on_ai_cloud_connected }, /* 云端就绪：开上行会话 */
-    { APP_EVT_AI_REPLY_FINISHED,  on_reply_finished     }, /* 回复播完：收尾 */
+    { APP_EVT_AI_REPLY_FINISHED,  on_reply_finished     }, /* 回复播完：结束本轮 */
     { APP_EVT_US673_RESTARTED,    on_us673_restarted    }, /* US673 重启：重建链路 */
     { APP_EVT_OTA_START,          on_ota_start          }, /* OTA 开始：停会话 */
     { APP_EVT_MCU_OTA_END,        on_mcu_ota_end        }, /* OTA 结束：恢复会话 */
@@ -88,6 +88,10 @@ static const app_task_spec_t k_connect_task_spec =
 #define AI_SPEAK_CONNECT_TIMEOUT_MS                        10000
 /* 语音闹钟轮询云连接状态的间隔。 */
 #define AI_SPEAK_CONNECT_POLL_MS                           100
+/* 等待在途连接任务退出时每轮的轮询间隔。 */
+#define CLOUD_SUSPEND_POLL_MS                              10
+/* 等待在途连接任务退出的轮询次数，10 ms × 500 次即最多等 5 秒。 */
+#define CLOUD_SUSPEND_WAIT_TRIES                           500
 
 /* 日志模块标签，用于标识 AI 云服务输出。 */
 static const char *TAG = "ai_cloud";
@@ -103,7 +107,7 @@ typedef struct
 /* AI 云连接控制状态。 */
 static struct
 {
-    volatile bool connecting;                              /* 连接任务尚未收尾标志。 */
+    volatile bool connecting;                              /* 连接任务尚未结束标志。 */
     volatile bool suspended;                               /* 声学测试暂停云链路标志。 */
     volatile bool resume_pending;                          /* 连接任务退出后待恢复标志。 */
     portMUX_TYPE mux;                                      /* 连接状态读写保护锁。 */
@@ -162,7 +166,7 @@ static esp_err_t post_cloud_connect(void)
  *
  * @param[in] suspended true 表示请求暂停，false 表示请求恢复。
  * @return 锁内截取的快照；no_work 为真表示本次调用无需再操作链路。
- * @note 恢复请求遇到尚未退出的连接任务时只置 resume_pending，由该任务收尾时补投事件。
+ * @note 恢复请求遇到尚未退出的连接任务时只置 resume_pending，由该任务结束时补投事件。
  */
 static conn_snapshot_t conn_apply_suspended(bool suspended)
 {
@@ -232,7 +236,7 @@ static void ai_cloud_release_connect(void)
 }
 
 /**
- * @brief 连接任务收尾：清除运行标志，消费待恢复请求并按需补投连接事件。
+ * @brief 连接任务结束：清除运行标志，消费待恢复请求并按需补投连接事件。
  *
  * @return 无返回值。
  */
@@ -328,9 +332,9 @@ static esp_err_t ai_cloud_suspend_teardown(void)
     esp_err_t err;      /* WebSocket 主动断开的结果 */
 
     /* 最多等待 5 秒；超时由声学测试入口执行跨服务回滚。 */
-    for (wait_count = 0; s_connect.connecting && wait_count < 500; wait_count++)
+    for (wait_count = 0; s_connect.connecting && wait_count < CLOUD_SUSPEND_WAIT_TRIES; wait_count++)
     {
-        vTaskDelay(pdMS_TO_TICKS(10));
+        vTaskDelay(pdMS_TO_TICKS(CLOUD_SUSPEND_POLL_MS));
     }
 
     /* 等待上限结束后任务仍未退出，无法安全断开。 */
@@ -366,27 +370,27 @@ static void on_cloud_connect(const app_event_t *evt, void *ctx)
     (void)evt;
     (void)ctx;
 
-    /* 门 1：US673 升级期间禁止建链。 */
+    /* 前置条件 1：US673 升级期间禁止建链。 */
     if (drv_us673_is_ota_running())
     {
         return;
     }
 
-    /* 门 2：WebSocket 已连接或正在连接时不重复建链。 */
+    /* 前置条件 2：WebSocket 已连接或正在连接时不重复建链。 */
     if (ai_ws_client_is_active())
     {
         joyinside_log_warn(TAG, "AI cloud connect ignored: already connected/connecting");
         return;
     }
 
-    /* 门 3：系统时间无效时无法校验 TLS 证书。 */
+    /* 前置条件 3：系统时间无效时无法校验 TLS 证书。 */
     if (!joyinside_time_is_valid())
     {
         joyinside_log_warn(TAG, "System time invalid, waiting for time sync");
         return;
     }
 
-    /* 门 4：暂停中或已有任务在连时放弃本次请求，判定与认领在同一临界区完成。 */
+    /* 前置条件 4：暂停中或已有任务在连时放弃本次请求，判定与认领在同一临界区完成。 */
     if (!ai_cloud_claim_connect())
     {
         return;
@@ -559,7 +563,7 @@ static void on_ai_cloud_connected(const app_event_t *evt, void *ctx)
     /* 云端恢复后，下一次离线允许重新提示网络失败。 */
     s_offline_failure_announced = false;
     ai_session_clear_ready();
-    /* 每条 WS 连接只发一次配置更新：先轮转 MID，再发送并等回执开门。 */
+    /* 每条 WS 连接只发一次配置更新：先轮转 MID，再发送配置并等待回执。 */
     ai_outbound_mid_rotate();
     ai_outbound_config_send();
 }
@@ -622,7 +626,6 @@ static void on_ota_start(const app_event_t *evt, void *ctx)
     /* OTA 开始时静默语音链路并停止业务。 */
     (void)evt;
     (void)ctx;
-    /* OTA 尚未进入运行态且驱动启动静默失败时记录错误。 */
     /* US673 尚未处于 OTA 状态，且启动 OTA 静默失败时记录错误。 */
     if (!drv_us673_is_ota_running() && drv_us673_ota_begin() != ESP_OK)
     {
@@ -667,17 +670,17 @@ static void on_chat_timeout(void)
         return;
     }
     /* 当前没有活动对话轮次时忽略静默超时：独立 TTS（如云端语音闹钟）播完后
-       不应再收尾会话、播放 voice_exit，也不应向云端发送 CLIENT_INTERRUPT。 */
+       不应再结束会话、播放 voice_exit，也不应向云端发送 CLIENT_INTERRUPT。 */
     if (!ai_dialogue_is_active())
     {
         joyinside_log_info(TAG, "chat timeout ignored: no active dialogue");
         return;
     }
-    /* 走统一收尾漏斗:停上行、通知云端、清本地状态、发 WRITE_DIALOGUE_STATUS(OVER)。 */
+    /* 走统一结束流程:停上行、通知云端、清本地状态、发 WRITE_DIALOGUE_STATUS(OVER)。 */
     /* 存在有声书续播请求时结束会话后恢复断点播放。 */
     if (ai_book_has_resume_pending())
     {
-        /* 无内容轮打断了有声书:从断点续播,不走 voice_exit 收尾(end_session 保留续播上下文)。 */
+        /* 无内容轮打断了有声书:从断点续播,不播 voice_exit 结束提示(end_session 保留续播上下文)。 */
         ai_dialogue_end_session(true);
         ai_book_resume();
     }
@@ -685,7 +688,7 @@ static void on_chat_timeout(void)
     else
     {
         ai_dialogue_end_session(true);
-        /* 收尾后异步播退出提示音；即使 end_session 的 play_reset 不执行操作也能播。 */
+        /* 结束会话后异步播退出提示音；即使 end_session 的 play_reset 不执行操作也能播。 */
         drv_us673_play_prompt("voice_exit.mp3");
     }
     joyinside_log_info(TAG, "AI dialog session timed out; ended");
@@ -752,7 +755,7 @@ esp_err_t ai_cloud_set_suspended(bool suspended)
         return ai_cloud_suspend_teardown();
     }
 
-    /* 目标为恢复且没有在途任务时直接投递恢复事件，有在途任务则等其收尾时补投。 */
+    /* 目标为恢复且没有在途任务时直接投递恢复事件，有在途任务则等其结束时补投。 */
     if (!snap.connecting)
     {
         return ai_cloud_resume_post();
@@ -936,7 +939,7 @@ static esp_err_t ai_cloud_subscribe_subs(void *ctx)
 }
 
 /**
- * @brief 接入外部输入：US673 AT 帧处理函数与恢复出厂收尾钩子。
+ * @brief 接入外部输入：US673 AT 帧处理函数与恢复出厂处理钩子。
  *
  * @return 无返回值。
  */
@@ -951,7 +954,7 @@ static void ai_cloud_wire_inputs(void)
 }
 
 /**
- * @brief 建链作业：三步建链 + 统一上报 + 统一收尾，结束后自行删除任务。
+ * @brief 建链作业：三步建链 + 统一上报 + 统一结束，结束后自行删除任务。
  *
  * @param[in] arg 未使用的任务上下文。
  * @return 无返回值，任务结束时自行删除。
