@@ -588,6 +588,21 @@ static bool is_record_drain_expired(int64_t *stop_seen_us)
     return true;
 }
 
+/* 等一帧录音；返回 false 表示已请求停止，任务应退出。 */
+static bool record_wait_frame(drv_us673_record_frame_t *frame)
+{
+    while (!drv_us673_record_recv(frame, RECORD_FRAME_WAIT_MS))
+    {
+        /* 没取到帧时先刷统计，再检查停止请求。 */
+        send_stats(false);
+        if (s_test.record_stop)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
 /* 录音发送任务：取帧、转格式、记序号、上传，直到控制任务请求停止。 */
 static void record_sender_task(void *arg)
 {
@@ -596,18 +611,8 @@ static void record_sender_task(void *arg)
     drv_us673_record_frame_t frame; /* 当前从 US673 队列取出的双通道录音帧。 */
     int64_t stop_seen_us = 0;       /* 首次看到停止请求的时间；0 表示还没看到。 */
 
-    while (1)
+    while (record_wait_frame(&frame))
     {
-        /* 暂时没取到帧时只刷统计，顺便检查停止请求。 */
-        if (!drv_us673_record_recv(&frame, RECORD_FRAME_WAIT_MS))
-        {
-            send_stats(false);
-            if (s_test.record_stop)
-            {
-                break;
-            }
-            continue;
-        }
         /* 已请求停止时先排空队列余量，超时后丢弃剩余帧退出。 */
         if (s_test.record_stop && is_record_drain_expired(&stop_seen_us))
         {
