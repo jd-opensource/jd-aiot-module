@@ -15,6 +15,26 @@
 #include "esp_sleep.h"
 #include "driver/rtc_io.h"
 
+/* ========================== app_system 框架卡 ==========================
+ * 职责：系统主状态机——按事件推进状态，决定什么时候连云端，处理重启、深睡与恢复出厂。
+ *
+ *   来源（入口 3）            关键链路（本模块）                      去向（出口 7）
+ * ① 事件总线 16 项 ─┬─► on_net_ready ─[未同步]─► sys_arm_ntp_gate ──► esp_timer
+ *                   ├─► on_ntp_synced ─► release_cloud_connect ────► 事件总线
+ *                   ├─► on_*_cloud_* ─► sys_cloud_lift/lower ─────► 事件总线
+ *                   ├─► on_wifi_* / on_ble_start ─► sys_set_state ─► 事件总线
+ *                   ├─► on_net_ready ─► sys_play_first_boot_prompt ► US673 提示音
+ *                   ├─► on_factory_reset ─┬─► sys_clear_provisioning ► Flash 设置
+ *                   │                     ├─► drv_at_uart_flush_tx ─► 串口
+ *                   │                     └─► esp_restart ──────────► 复位
+ *                   └─► on_sleep ─► drv_us673_power_off ─► 深睡 ──► 休眠
+ * ② NTP 超时定时器 ─► on_ntp_gate_timeout ─► release_cloud_connect ► 事件总线
+ * ③ 服务 init/start ─► app_system_start ─► 事件总线（设备信息检查）
+ *
+ * [未同步] ntp_synced 为 false；16 项订阅见 app_system_subscribe_events
+ * 时序：NET_READY →[时间已同步]→ 云连接事件 → 云上线 → 状态升到 CLOUD_CONNECTED
+ * ====================================================================== */
+
 #define FACTORY_RESET_PROMPT_WAIT_MS   12000 /* 提示完成为正常路径，超时仅作故障兜底 */
 
 /* IO2 由 RTC 上拉保持高电平，按键拉低后通过 EXT1 唤醒并复位启动。 */
@@ -28,7 +48,7 @@ typedef struct
 {
     app_sys_state_t state;             /* 当前系统状态 */
     bool first_boot;                   /* 标记配网后的首次联网提示 */
-    bool ntp_gate_armed;               /* NTP 云连接门禁是否已开启 */
+    bool ntp_gate_on;                  /* NTP 等待窗口是否还开着 */
     bool ntp_synced;                   /* 系统时间是否已同步 */
     bool ai_cloud_up;                  /* AI 云链路是否在线 */
     bool iot_cloud_up;                 /* 控制云链路是否在线 */
@@ -45,6 +65,21 @@ static app_system_ctx_t s_sys =
     .state = APP_SYS_UNKNOWN,
     /* BLE 配网后置位，首次联网成功后清除。 */
     .first_boot = false,
+};
+
+/* 系统服务的 init 与 start 回调，供 s_service 引用。 */
+static esp_err_t app_system_init(void *ctx);
+static esp_err_t app_system_start(void *ctx);
+
+/* 系统服务的回调与运行上下文。 */
+static const app_service_t s_service =
+{
+    .name = "app_system",
+    .init = app_system_init,
+    .start = app_system_start,
+    .stop = NULL,
+    .deinit = NULL,
+    .ctx = &s_sys,
 };
 
 /**
@@ -69,7 +104,7 @@ static void sys_set_state(app_system_ctx_t *c, app_sys_state_t next)
 }
 
 /**
- * @brief 关闭本轮 NTP 云连接门禁。
+ * @brief 关闭本轮 NTP 等待窗口。
  *
  * @param[in,out] c 系统状态机上下文。
  *
@@ -77,9 +112,9 @@ static void sys_set_state(app_system_ctx_t *c, app_sys_state_t next)
  */
 static void sys_cancel_ntp_gate(app_system_ctx_t *c)
 {
-    c->ntp_gate_armed = false;
+    c->ntp_gate_on = false;
 
-    /* NTP 门禁定时器已创建时，停止当前超时计时。 */
+    /* NTP 等待超时定时器已创建时，停止当前计时。 */
     if (c->ntp_gate_timer)
     {
         esp_timer_stop(c->ntp_gate_timer);
@@ -172,7 +207,7 @@ static void on_ble_start(const app_event_t *evt, void *ctx)
 }
 
 /**
- * @brief 每轮网络就绪只放开一次云连接。
+ * @brief 每轮网络就绪只发出一次云连接请求。
  *
  * @note 该函数可能由事件任务和定时器任务并发调用，下游事件任务会过滤重复请求；
  *       若取消过滤，需为此处加锁。
@@ -183,15 +218,15 @@ static void on_ble_start(const app_event_t *evt, void *ctx)
  */
 static void release_cloud_connect(app_system_ctx_t *c)
 {
-    /* NTP 门禁未开启时，不重复发布云连接事件。 */
-    if (!c->ntp_gate_armed)
+    /* NTP 等待窗口没开时，不重复发布云连接事件。 */
+    if (!c->ntp_gate_on)
     {
         return;
     }
 
-    c->ntp_gate_armed = false;
+    c->ntp_gate_on = false;
 
-    /* NTP 门禁定时器已创建时，停止当前超时计时。 */
+    /* NTP 等待超时定时器已创建时，停止当前计时。 */
     if (c->ntp_gate_timer)
     {
         esp_timer_stop(c->ntp_gate_timer);
@@ -217,14 +252,6 @@ static void on_ntp_gate_timeout(void *arg)
     release_cloud_connect(c);
 }
 
-/**
- * @brief 处理网络就绪事件并开启云连接门禁。
- *
- * @param[in] evt 网络就绪事件，本回调不读取其载荷。
- * @param[in,out] ctx 系统状态机上下文。
- *
- * @return 无。
- */
 /* 状态是否已经到了网络就绪或更靠后的阶段。 */
 static bool sys_state_at_least_net_ready(const app_system_ctx_t *c)
 {
@@ -253,7 +280,7 @@ static bool sys_cloud_any_up(const app_system_ctx_t *c)
 /* 开启 NTP 等待窗口；定时器起不来就立刻允许云连接。 */
 static void sys_arm_ntp_gate(app_system_ctx_t *c)
 {
-    c->ntp_gate_armed = true;
+    c->ntp_gate_on = true;
 
     /* 第 1 步：定时器可用且启动成功时，交给超时回调去允许云连接。 */
     if (c->ntp_gate_timer != NULL &&
@@ -267,6 +294,14 @@ static void sys_arm_ntp_gate(app_system_ctx_t *c)
     release_cloud_connect(c);
 }
 
+/**
+ * @brief 处理网络就绪事件并开始等 NTP 同步。
+ *
+ * @param[in] evt 网络就绪事件，本回调不读取其载荷。
+ * @param[in,out] ctx 系统状态机上下文。
+ *
+ * @return 无。
+ */
 static void on_net_ready(const app_event_t *evt, void *ctx)
 {
     (void)evt;
@@ -303,14 +338,6 @@ static void on_net_ready(const app_event_t *evt, void *ctx)
     sys_arm_ntp_gate(c);
 }
 
-/**
- * @brief 校验 NTP 同步事件并释放云连接门禁。
- *
- * @param[in] evt 携带同步时间的 NTP 完成事件。
- * @param[in,out] ctx 系统状态机上下文。
- *
- * @return 无。
- */
 /* 从 NTP 同步事件里取出时间戳；载荷长度不对或指针为空时返回 false。 */
 static bool sys_take_sync_time(const app_event_t *evt, uint64_t *out_now)
 {
@@ -326,16 +353,24 @@ static bool sys_take_sync_time(const app_event_t *evt, uint64_t *out_now)
 }
 
 /* 等待窗口早关了、AI 云还离线、系统又停在联网之后的阶段时，需要补发一次云连接。 */
-static bool sys_should_retry_ai_cloud(const app_system_ctx_t *c, bool gate_was_armed)
+static bool sys_should_retry_ai_cloud(const app_system_ctx_t *c, bool gate_was_on)
 {
     /* 前置条件：等待窗口还在，或 AI 云已经在线时，不用补发。 */
-    if (gate_was_armed || c->ai_cloud_up)
+    if (gate_was_on || c->ai_cloud_up)
     {
         return false;
     }
     return sys_state_at_least_net_ready(c);
 }
 
+/**
+ * @brief 校验 NTP 同步事件并允许云连接。
+ *
+ * @param[in] evt 携带同步时间的 NTP 完成事件。
+ * @param[in,out] ctx 系统状态机上下文。
+ *
+ * @return 无。
+ */
 static void on_ntp_synced(const app_event_t *evt, void *ctx)
 {
     app_system_ctx_t *c = (app_system_ctx_t *)ctx; /* 系统状态机上下文 */
@@ -355,13 +390,13 @@ static void on_ntp_synced(const app_event_t *evt, void *ctx)
         return;
     }
 
-    /* 第 1 步：记住已同步，并放开云连接。 */
-    bool gate_was_armed = c->ntp_gate_armed; /* 同步到达前等待窗口是否还开着 */
+    /* 第 1 步：记住已同步，并允许云连接。 */
+    bool gate_was_on = c->ntp_gate_on; /* 同步到达前等待窗口是否还开着 */
     c->ntp_synced = true;
     release_cloud_connect(c);
 
     /* 第 2 步：等待窗口早关了但 AI 云还离线时，补发一次云连接请求。 */
-    if (sys_should_retry_ai_cloud(c, gate_was_armed))
+    if (sys_should_retry_ai_cloud(c, gate_was_on))
     {
         joyinside_log_info(TAG, "Late time sync: reconnecting AI cloud");
         app_event_post(APP_EVT_CLOUD_CONNECT);
@@ -542,14 +577,6 @@ static void on_reboot(const app_event_t *evt, void *ctx)
     esp_restart();
 }
 
-/**
- * @brief 清除配网身份并执行恢复出厂重启。
- *
- * @param[in] evt 恢复出厂事件，本回调不读取其载荷。
- * @param[in] ctx 事件订阅上下文，本回调未使用。
- *
- * @return 无，芯片复位后不再返回。
- */
 /* 删掉配网身份和业务设置，让下次启动因为没 SSID 重新进 BLE 配网。 */
 static void sys_clear_provisioning(void)
 {
@@ -587,6 +614,14 @@ static void sys_play_reset_prompt(void)
     }
 }
 
+/**
+ * @brief 清除配网身份并执行恢复出厂重启。
+ *
+ * @param[in] evt 恢复出厂事件，本回调不读取其载荷。
+ * @param[in] ctx 事件订阅上下文，本回调未使用。
+ *
+ * @return 无，芯片复位后不再返回。
+ */
 static void on_factory_reset(const app_event_t *evt, void *ctx)
 {
     (void)evt;
@@ -644,12 +679,39 @@ static void on_sleep(const app_event_t *evt, void *ctx)
 }
 
 /**
- * @brief 初始化系统状态机及 NTP 门禁定时器。
+ * @brief 获取当前设备主状态。
  *
- * @param[in,out] ctx 系统状态机上下文。
- *
- * @return 固定返回 ESP_OK；定时器创建失败不阻断服务初始化。
+ * @return 当前设备主状态。
  */
+app_sys_state_t app_system_get_state(void)
+{
+    return s_sys.state;
+}
+
+/**
+ * @brief 注册恢复出厂前停止业务的回调。
+ *
+ * @param[in] teardown 停止业务的回调，NULL 表示清除。
+ *
+ * @return 无。
+ */
+void app_system_set_reset_teardown(void (*teardown)(void))
+{
+    s_sys.reset_teardown = teardown;
+}
+
+/**
+ * @brief 注册恢复出厂前通知对端的回调。
+ *
+ * @param[in] notify 同步通知回调，NULL 表示清除。
+ *
+ * @return 无。
+ */
+void app_system_set_reset_notify(void (*notify)(void))
+{
+    s_sys.reset_notify = notify;
+}
+
 /* 订阅系统状态机要处理的事件；订阅顺序就是事件派发时的回调顺序。 */
 static void app_system_subscribe_events(void *ctx)
 {
@@ -691,17 +753,6 @@ static void app_system_create_ntp_timer(app_system_ctx_t *c)
     }
 }
 
-static esp_err_t app_system_init(void *ctx)
-{
-    app_system_ctx_t *c = (app_system_ctx_t *)ctx; /* 系统状态机上下文 */
-
-    app_system_subscribe_events(ctx);
-    app_system_create_ntp_timer(c);
-
-    joyinside_log_info(TAG, "Init 'app_system': state machine subscribed (NTP gate on)");
-    return ESP_OK;
-}
-
 /**
  * @brief 启动系统状态机的设备信息检查。
  *
@@ -715,16 +766,23 @@ static esp_err_t app_system_start(void *ctx)
     return app_event_post(APP_EVT_INFO_CHECK);
 }
 
-/* 系统服务的回调与运行上下文。 */
-static const app_service_t s_service =
+/**
+ * @brief 初始化系统状态机及 NTP 等待超时定时器。
+ *
+ * @param[in,out] ctx 系统状态机上下文。
+ *
+ * @return 固定返回 ESP_OK；定时器创建失败不阻断服务初始化。
+ */
+static esp_err_t app_system_init(void *ctx)
 {
-    .name = "app_system",
-    .init = app_system_init,
-    .start = app_system_start,
-    .stop = NULL,
-    .deinit = NULL,
-    .ctx = &s_sys,
-};
+    app_system_ctx_t *c = (app_system_ctx_t *)ctx; /* 系统状态机上下文 */
+
+    app_system_subscribe_events(ctx);
+    app_system_create_ntp_timer(c);
+
+    joyinside_log_info(TAG, "Init 'app_system': state machine subscribed (NTP gate on)");
+    return ESP_OK;
+}
 
 /**
  * @brief 获取系统服务描述符。
@@ -734,38 +792,4 @@ static const app_service_t s_service =
 const app_service_t *app_system_service(void)
 {
     return &s_service;
-}
-
-/**
- * @brief 获取当前设备主状态。
- *
- * @return 当前设备主状态。
- */
-app_sys_state_t app_system_get_state(void)
-{
-    return s_sys.state;
-}
-
-/**
- * @brief 注册恢复出厂前停止业务的回调。
- *
- * @param[in] teardown 收尾回调，NULL 表示清除。
- *
- * @return 无。
- */
-void app_system_set_reset_teardown(void (*teardown)(void))
-{
-    s_sys.reset_teardown = teardown;
-}
-
-/**
- * @brief 注册恢复出厂前通知对端的回调。
- *
- * @param[in] notify 同步通知回调，NULL 表示清除。
- *
- * @return 无。
- */
-void app_system_set_reset_notify(void (*notify)(void))
-{
-    s_sys.reset_notify = notify;
 }
