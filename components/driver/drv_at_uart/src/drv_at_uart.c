@@ -1462,7 +1462,7 @@ void drv_at_uart_xmodem_abort(void)
     {
         xmodem_transmitter_close(); /* 撤销已准备但未提交的发送器 */
     }
-    /* 已提交时由接收任务负责收尾。 */
+    /* 已提交时由接收任务负责结束发送事务。 */
     xSemaphoreGive(s_g.xmodem_lock);
 }
 
