@@ -35,6 +35,12 @@ def _websocket():
 # 录音控制使用的AT命令字；响应命令字统一由请求命令字置最高位得到。
 # 变量说明：AT_RECORD_ENABLE 表示开关设备录音测试服务的 AT 命令字。
 AT_RECORD_ENABLE = 0x0FEE
+# 变量说明：RECORD_ENABLE_TIMEOUT_S 表示等 0x0FEE=1 开启应答的单次超时秒数。
+RECORD_ENABLE_TIMEOUT_S = 10.0
+# 变量说明：RECORD_ENABLE_RETRY_GAP_S 表示开启请求超时后重试前的等待秒数。
+RECORD_ENABLE_RETRY_GAP_S = 1.5
+# 变量说明：DEVICE_REBOOT_GUARD_S 表示 0x0FEE=0 触发设备重启后的保护等待秒数。
+DEVICE_REBOOT_GUARD_S = 3.0
 
 # 变量说明：PCM_QUEUE_MAX 表示 PC 侧 PCM 待处理队列上限（约 8 秒音频）。
 PCM_QUEUE_MAX = 512
@@ -240,6 +246,11 @@ class AudioRecordController:
         # 变量说明：self._device_enabled 表示本轮是否确实用 0x0FEE=1 开启了设备服务。
         # 固件对 0x0FEE=0 的语义是"应答后重启设备"，未开启过就下发会把"关工具"变成一次设备重启。
         self._device_enabled = False
+        # 0x0FEE=0 会让设备重启；记下保护期结束时刻，避免重启窗口内发 0x0FEE=1 丢包。
+        # 变量说明：self._reboot_guard_until 表示设备重启保护期结束的单调时钟时刻。
+        self._reboot_guard_until = 0.0
+        # 变量说明：self._current_action 表示当前正在执行的按钮动作名，用于冲突提示。
+        self._current_action = ""
 
     @property
     def connected(self):
@@ -291,8 +302,11 @@ class AudioRecordController:
             # 动作锁获取失败说明已有完整控制流程运行，拒绝排队可避免状态过期。
             # 条件说明：非阻塞获取动作锁失败时拒绝并发动作。
             if not self._action_lock.acquire(False):
-                self._emit("error", message="已有录音操作正在执行")
+                # 变量说明：running 表示当前占用动作锁的动作名。
+                running = self._current_action or "上一个动作"
+                self._emit("error", message=f"上一个录音操作（{running}）还没结束，请稍候")
                 return
+            self._current_action = name
             try:
                 self._emit("busy", action=name, active=True)
                 function(*args)
@@ -300,6 +314,7 @@ class AudioRecordController:
             except Exception as exc:
                 self._emit("error", message=str(exc))
             finally:
+                self._current_action = ""
                 self._emit("busy", action=name, active=False)
                 self._action_lock.release()
         threading.Thread(
@@ -366,6 +381,25 @@ class AudioRecordController:
             with self._at_lock:
                 self._at_waiters.pop(response_aid, None)
 
+    def _wait_device_reboot_done(self):
+        """0x0FEE=0 会让设备重启；保护期内先等，避免重启窗口内发 0x0FEE=1 丢包。
+
+        参数：
+            self：当前对象实例。
+
+        返回：
+            无返回。
+        """
+        # 变量说明：remain_s 表示重启保护期还要等待的秒数。
+        remain_s = self._reboot_guard_until - time.monotonic()
+        # 条件说明：保护期已过时无需等待。
+        if remain_s <= 0:
+            return
+        self._emit("wifi", text="设备正在重启，请稍候…", ip="--")
+        # 条件说明：保护期内按剩余时间等待，确保设备串口和 AT 服务已经起来。
+        time.sleep(remain_s)
+        self._reboot_guard_until = 0.0
+
     def connect_device(self):
         """请求设备连接固定测试热点，取得IPv4后开启服务并连接WebSocket。
 
@@ -377,12 +411,30 @@ class AudioRecordController:
         """
         self._emit("wifi", text="正在连接 test1…", ip="--")
         try:
-            # 变量说明：result 表示单次0x0FEE最终返回的八字节服务状态。
-            result = self._at_request(AT_RECORD_ENABLE, b"\x01", timeout=35.0)
-            # 设备一旦回应开启就记为已开启，后续任何失败路径都要负责把它关掉。
-            self._device_enabled = True
-            # 变量说明：endpoint 表示解析得到的设备服务端点。
-            endpoint = self._parse_endpoint(result)
+            # 0x0FEE=1 可能赶上设备重启窗口，超时后重试一次；最多两轮。
+            for attempt in range(2):
+                self._wait_device_reboot_done()
+                try:
+                    # 变量说明：result 表示本轮 0x0FEE 返回的八字节服务状态。
+                    result = self._at_request(
+                        AT_RECORD_ENABLE,
+                        b"\x01",
+                        timeout=RECORD_ENABLE_TIMEOUT_S,
+                    )
+                # 异常变量说明：exc 表示本轮 0x0FEE 开启请求的超时异常。
+                except TimeoutError as exc:
+                    # 条件说明：第一次超时可能是重启窗口丢包，等设备稳定后重试。
+                    if attempt == 0:
+                        time.sleep(RECORD_ENABLE_RETRY_GAP_S)
+                        continue
+                    raise TimeoutError(
+                        "设备未响应录音服务开启请求：可能仍在重启，请等 3 秒后重试"
+                    ) from exc
+                # 设备一旦回应开启就记为已开启，后续任何失败路径都要负责把它关掉。
+                self._device_enabled = True
+                # 变量说明：endpoint 表示解析得到的设备服务端点。
+                endpoint = self._parse_endpoint(result)
+                break
             # 变量说明：self.endpoint 表示设备录音服务的 IP 和端口。
             self.endpoint = endpoint
             self._emit("wifi", text=f"test1 已连接 {endpoint[0]}", ip=endpoint[0])
@@ -457,6 +509,8 @@ class AudioRecordController:
             return
         # 先清标志：无论这次关闭是否成功，都不再重复下发关闭。
         self._device_enabled = False
+        # 固件收到 0x0FEE=0 后会在应答发完时重启，先记下保护期，避免紧接着进入时丢 0x0FEE=1。
+        self._reboot_guard_until = time.monotonic() + DEVICE_REBOOT_GUARD_S
         # 变量说明：result 表示 AT 响应负载或设备结果码。
         result = self._at_request(AT_RECORD_ENABLE, b"\x00", timeout=timeout)
         # 条件说明：响应不是 8 字节、结果码非零或启用位非零时判定关闭失败。
