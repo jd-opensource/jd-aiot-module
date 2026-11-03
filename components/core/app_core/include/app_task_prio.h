@@ -36,7 +36,7 @@ extern "C"
 #define APP_TASK_PRIO_CHAT_TIMER   (3)              /* 对话定时器工作任务优先级 */
 #define APP_TASK_PRIO_BOOK         (4)              /* 有声书下载任务优先级 */
 #define APP_TASK_PRIO_RECORD_CTRL  (4)              /* 声学测试控制任务优先级 */
-#define APP_TASK_PRIO_RECORD_WS    (4)              /* 声学测试 WebSocket 任务优先级 */
+#define APP_TASK_PRIO_RECORD_WS    (5)              /* 声学测试 WebSocket 任务优先级（高于下载，保证 PCM 上行优先） */
 #define APP_TASK_PRIO_RECORD_DL    (4)              /* WAV 下载任务优先级 */
 #define APP_TASK_PRIO_US673_OTA    (4)              /* US673 OTA 推送任务优先级 */
 #define APP_TASK_PRIO_OTA          (4)              /* ESP32 OTA 下载任务优先级 */

@@ -77,6 +77,9 @@
 #define WAV_RIFF_HEAD_BYTES                              12
 #define WAV_FMT_MIN_BYTES                                16
 #define PLAY_FEED_WAIT_MS                                20
+/* 测试播放只预读这么多字节（约 8 秒 16k 单声道），避免 WAV 下载把 WiFi 打满、
+ * 抢不到带宽导致 PCM 上行积压丢帧。 */
+#define TEST_PLAY_PACE_BYTES                             (256 * 1024)
 #define RECORD_OUTPUT_BYTES     (DRV_US673_RECORD_FRAME_BYTES * RECORD_OUTPUT_CHANNELS / \
                                  RECORD_INPUT_CHANNELS)
 
@@ -93,6 +96,7 @@ static void play_download_task(void *arg);
 static esp_err_t ws_handler(httpd_req_t *req);
 static void ws_close(httpd_handle_t server, int fd);
 static bool server_stop(void);
+static bool exit_mode(void); /* enter_mode 出错恢复时要用，定义在文件后面 */
 
 /* 任务目录：控制任务、录音发送任务、WAV 下载任务。 */
 static const app_task_spec_t k_ctrl_task_spec =
@@ -790,8 +794,8 @@ static bool wav_feed_pcm_block(wav_scan_t *scan, uint32_t *remain)
         joyinside_log_err(TAG, "WAV PCM读取失败: 剩余%u字节", (unsigned)*remain);
         return false;
     }
-    /* 播放环高于高水位时按固定间隔等它排空。 */
-    while (!s_test.play_stop && drv_us673_pending_bytes() >= DRV_US673_PLAY_RING_HIGH_WATER_BYTES)
+    /* 播放环高于测试预读门限时按固定间隔等它排空，把带宽留给 PCM 上行。 */
+    while (!s_test.play_stop && drv_us673_pending_bytes() >= TEST_PLAY_PACE_BYTES)
     {
         vTaskDelay(pdMS_TO_TICKS(PLAY_FEED_WAIT_MS));
     }
@@ -1262,6 +1266,11 @@ static void enter_mode_rollback(void)
 /* 申请 US673 并暂停云服务，失败时按实际结果回滚。 */
 static bool enter_mode(void)
 {
+    /* 上一次会话清理失败留下的错误态：先按退出流程恢复驱动和两朵云，再重新进入。 */
+    if (s_test.state == TEST_ERROR && !exit_mode())
+    {
+        return false;
+    }
     /* 当前不是正常业务态时禁止重复进入测试。 */
     if (s_test.state != TEST_NORMAL)
     {
