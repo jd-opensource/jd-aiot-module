@@ -42,6 +42,19 @@ static const char *TAG = "svc_dev_info"; /* 日志模块标签。 */
 #define DEFAULT_FEATURE_VERSION          1
 #define DEFAULT_MODEL_ID                 0
 
+/* 入口前向声明：服务描述符引用它，定义在文件末尾。 */
+static esp_err_t svc_dev_info_init(void *ctx);
+
+static const app_service_t s_service = /* 设备资料服务的回调与上下文。 */
+{
+    .name = "svc_dev_info",
+    .init = svc_dev_info_init,
+    .start = NULL,
+    .stop = NULL,
+    .deinit = NULL,
+    .ctx = NULL,
+};
+
 /**
  * @brief 从 NVS 读取键值，失败时不改动调用方缓冲区。
  *
@@ -283,13 +296,6 @@ esp_err_t dev_info_ensure_defaults(void)
     return ESP_OK;
 }
 
-/**
- * @brief 处理资料检查事件并触发联网、配网或等待烧录流程。
- *
- * @param[in] evt 资料检查事件，当前无需读取。
- * @param[in] ctx 服务上下文，当前无需读取。
- * @return 无。
- */
 /* 缺 WiFi 或配置请求地址：启动 BLE 配网。 */
 static void info_check_start_provisioning(dev_info_status_t st)
 {
@@ -337,6 +343,13 @@ static void info_check_handle_missing_identity(dev_info_status_t st)
 #endif
 }
 
+/**
+ * @brief 处理资料检查事件并触发联网、配网或等待烧录流程。
+ *
+ * @param[in] evt 资料检查事件，当前无需读取。
+ * @param[in] ctx 服务上下文，当前无需读取。
+ * @return 无。
+ */
 static void on_info_check(const app_event_t *evt, void *ctx)
 {
     (void)evt;
@@ -383,16 +396,6 @@ static esp_err_t svc_dev_info_init(void *ctx)
     joyinside_log_info(TAG, "Init 'svc_dev_info': provisioning check subscribed");
     return ESP_OK;
 }
-
-static const app_service_t s_service = /* 设备资料服务的回调与上下文。 */
-{
-    .name = "svc_dev_info",
-    .init = svc_dev_info_init,
-    .start = NULL,
-    .stop = NULL,
-    .deinit = NULL,
-    .ctx = NULL,
-};
 
 /**
  * @brief 获取设备资料服务的注册描述符。
