@@ -114,7 +114,7 @@ static uint8_t s_pkt_buf[CIAS_OTA_SEQ_LEN + CIAS_OTA_PKT_SIZE];
 /* 从固件分区读单包数据用的缓冲。 */
 static uint8_t s_read_buf[CIAS_OTA_PKT_SIZE];
 
-/* 任务函数在文件末尾定义，这里先声明给下面的任务目录引用。 */
+/* 任务函数在文件末尾定义，先声明给任务目录引用。 */
 static void us673_ota_task(void *arg);
 
 /* 任务目录：一次升级起一个任务，任务结束后自删或重启整机。 */
@@ -332,7 +332,7 @@ static ota_pkt_result_t us673_ota_classify_ack(ota_tx_t *tx, int retry, uint16_t
     /* 对端说校验错：重发同一包。 */
     if (resp_cmd == BYLE_CODEC_CIAS_OTA_CHECKSUM_ERROR)
     {
-        /* 前三次校验错留日志，后面不再刷屏。 */
+        /* 前三次校验错留日志，之后不再刷屏。 */
         if (retry < 3)
         {
             joyinside_log_warn(TAG, "US673 OTA: seq=%u checksum err (retry %d)",
