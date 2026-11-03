@@ -549,7 +549,7 @@ static void udp_task(void *arg)
 static int udp_create_resources(void)
 {
     s_prox_udp_params.send_fd = udp_sender_init();
-    /* 前置条件：发送套接字建不出来时，后面的不用建了。 */
+    /* 前置条件：发送套接字建不出来时，其余资源不用建了。 */
     if (s_prox_udp_params.send_fd < 0)
     {
         joyinside_log_err(TAG, "udp send init failed\n");
@@ -557,7 +557,7 @@ static int udp_create_resources(void)
     }
 
     s_prox_udp_params.recv_fd = udp_receiver_init();
-    /* 前置条件：接收套接字建不出来时，后面的不用建了。 */
+    /* 前置条件：接收套接字建不出来时，其余资源不用建了。 */
     if (s_prox_udp_params.recv_fd < 0)
     {
         joyinside_log_err(TAG, "udp recv init failed\n");
@@ -565,7 +565,7 @@ static int udp_create_resources(void)
     }
 
     s_prox_udp_params.det_timer = joyinside_timer_create("wake_det", 0, wakeup_det_timer_cb, NULL);
-    /* 前置条件：检测定时器建不出来时，后面的不用建了。 */
+    /* 前置条件：检测定时器建不出来时，其余资源不用建了。 */
     if (!s_prox_udp_params.det_timer)
     {
         joyinside_log_err(TAG, "Create prox wakeup det timer failed.\n");
@@ -573,7 +573,7 @@ static int udp_create_resources(void)
     }
 
     s_prox_udp_params.del_timer = joyinside_timer_create("del_dev", 0, del_timer_cb, NULL);
-    /* 前置条件：清理定时器建不出来时，后面的不用建了。 */
+    /* 前置条件：清理定时器建不出来时，其余资源不用建了。 */
     if (!s_prox_udp_params.del_timer)
     {
         joyinside_log_err(TAG, "Create prox wakeup dev del timer failed.\n");
