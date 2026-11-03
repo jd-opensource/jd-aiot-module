@@ -28,18 +28,18 @@ extern "C"
 
 /* 单次 drv_us673_play_feed() 允许的最大负载，也是 CIAS 线上数据上限。
  * 更大的数据必须由调用方拆开；这个值同时是 svc_ai_cloud 拆分 BINARY 帧的唯一来源。 */
-/*!< 单次流式写入的最大字节数 */
+/* 单次流式写入的最大字节数 */
 #define DRV_US673_FEED_MAX_LEN                                                1024
 
 /* 下行播放环形缓冲区容量，以及服务层和驱动层共用的安全高水位。 */
-/*!< 下行播放环容量 */
+/* 下行播放环容量 */
 #define DRV_US673_PLAY_RING_BYTES                                             (2 * 1024 * 1024)
 /* 播放环背压高水位：给播放端留出 128 KB 余量，服务层和驱动层共用这个门限。 */
 #define DRV_US673_PLAY_RING_HIGH_WATER_BYTES \
     (DRV_US673_PLAY_RING_BYTES - 128 * 1024)
 
 /* 估算不出文件码率时，按约 10 秒的 128 kbps MP3 取预缓冲门限。 */
-/*!< 书流预缓冲回退门限 */
+/* 书流预缓冲回退门限 */
 #define DRV_US673_BOOK_PREBUFFER_FALLBACK_BYTES                               (160 * 1024)
 
 /* 上层回调集合，都在驱动的 RX 或播放上下文里执行，必须短且不能阻塞。
@@ -62,9 +62,9 @@ typedef struct
 /* 本地声学测试要录哪两路信号。 */
 typedef enum
 {
-    /*!< 双声道：CH1 MIC 原声，CH2 AEC 参考 */
+    /* 双声道：CH1 MIC 原声，CH2 AEC 参考 */
     DRV_US673_RECORD_RAW_REF = 1,
-    /*!< 双声道：CH1 MIC 原声，CH2 AEC 输出 */
+    /* 双声道：CH1 MIC 原声，CH2 AEC 输出 */
     DRV_US673_RECORD_RAW_AEC = 2,
 } drv_us673_record_mode_t;
 
@@ -74,7 +74,7 @@ typedef enum
 /* 一帧声学测试录音数据。 */
 typedef struct
 {
-    /*!< CIAS fill_data 里的连续帧序号 */
+    /* CIAS fill_data 里的连续帧序号 */
     uint32_t sequence;
     uint8_t data[DRV_US673_RECORD_FRAME_BYTES];                               /*!< 16k/16bit/双声道交织 PCM */
 } drv_us673_record_frame_t;
@@ -89,121 +89,121 @@ typedef void (*drv_us673_host_sink_cb_t)(const uint8_t *data, int len);
 
 /* ── CIAS 线上协议（US673）──────────────────────────────────────────────── */
 
-/*!< 链路使用的 UART 控制器 */
+/* 链路使用的 UART 控制器 */
 #define CIAS_UART_NUM                                                         UART_NUM_2
 #define CIAS_UART_TX_PIN                                                      17 /*!< UART 发送引脚 */
 #define CIAS_UART_RX_PIN                                                      18 /*!< UART 接收引脚 */
 #define CIAS_UART_BAUD                                                        1000000 /*!< UART 波特率 */
-/*!< UART 驱动缓冲区字节数 */
+/* UART 驱动缓冲区字节数 */
 #define CIAS_UART_BUF_SIZE                                                    2048
 
-/*!< 线上小端序 A5 A5 5A 5A */
+/* 线上小端序 A5 A5 5A 5A */
 #define CIAS_STANDARD_MAGIC                                                   0x5A5AA5A5
-/*!< 单帧负载上限 */
+/* 单帧负载上限 */
 #define CIAS_MAX_DATA_LEN                                                     DRV_US673_FEED_MAX_LEN
-/*!< CIAS 帧缓冲区容量 */
+/* CIAS 帧缓冲区容量 */
 #define CIAS_FRAME_BUF_LEN                                                    (CIAS_MAX_DATA_LEN + 16 + 16)
-/*!< 单帧播放数据上限 */
+/* 单帧播放数据上限 */
 #define PLAY_DATA_MAX_LEN                                                     DRV_US673_FEED_MAX_LEN
 #define ENCODE_DATA_MAX_LEN                                                   256 /*!< 单包上行编码上限 */
 
-/*!< 播放环容量 */
+/* 播放环容量 */
 #define PLAY_RING_BUF_SIZE                                                    DRV_US673_PLAY_RING_BYTES
 #define ENCODE_DATA_QUEUE_LEN                                                 50 /*!< 上行编码包队列深度 */
 #define CIAS_TX_QUEUE_LEN                                                     8 /*!< 发送队列深度 */
 
-/*!< 连续超时几次算编解码挂住 */
+/* 连续超时几次算编解码挂住 */
 #define CODEC_HANG_TIMEOUTS                                                   6
 
-/*!< MP3 解码类型值 */
+/* MP3 解码类型值 */
 #define CIAS_DEC_TYPE_MP3                                                     0x00000001
-/*!< Opus 编码类型值 */
+/* Opus 编码类型值 */
 #define CIAS_ENC_TYPE_OPUS                                                    0x00100000
-/*!< PCM 解码：产测音调/回环用 */
+/* PCM 解码：产测音调/回环用 */
 #define CIAS_DEC_TYPE_PCM                                                     0x00000100
 
 /* 产测音频模式（drv_us673_factory_audio 的参数）。 */
-/*!< 退出产测，恢复正常编解码 */
+/* 退出产测，恢复正常编解码 */
 #define FACTORY_TONE_OFF                                                      0
-/*!< 播 16 kHz 单声道 1 kHz 测试音 */
+/* 播 16 kHz 单声道 1 kHz 测试音 */
 #define FACTORY_TONE_1KHZ                                                     1
-/*!< 播 16 kHz 单声道静音数据 */
+/* 播 16 kHz 单声道静音数据 */
 #define FACTORY_TONE_SILENCE                                                  2
-/*!< 把 MIC 原始 PCM 回送到扬声器 */
+/* 把 MIC 原始 PCM 回送到扬声器 */
 #define FACTORY_LOOPBACK                                                      3
 
 /* CIAS 帧头 fill_data 的业务标记。 */
-/*!< 普通控制帧和非 MP3 数据 */
+/* 普通控制帧和非 MP3 数据 */
 #define DEF_FILL                                                              0x12345678
 #define MP3_FILL                                                              0x12345688 /*!< MP3 播放数据 */
 
 /* 本驱动用到的 CIAS 命令字。 */
-/*!< RX：唤醒词及可选 RMS */
+/* RX：唤醒词及可选 RMS */
 #define BYLE_CODEC_WAKE_UP                                                    0x0102
-/*!< RX：对话 Opus 或产测 PCM */
+/* RX：对话 Opus 或产测 PCM */
 #define BYLE_CODEC_PCM_MIDDLE                                                 0x0105
-/*!< RX：本轮麦克风数据结束 */
+/* RX：本轮麦克风数据结束 */
 #define BYLE_CODEC_PCM_FINISH                                                 0x0106
-/*!< RX：新一轮 VAD 开始 */
+/* RX：新一轮 VAD 开始 */
 #define BYLE_CODEC_VAD_START                                                  0x0108
 #define BYLE_CODEC_VAD_END                                                    0x0103 /*!< RX：VAD 检测结束 */
-/*!< TX/RX：退出唤醒并停止采集 */
+/* TX/RX：退出唤醒并停止采集 */
 #define BYLE_CODEC_EXIT_WAKE_UP                                               0x0109
-/*!< TX：不等唤醒词直接进采集 */
+/* TX：不等唤醒词直接进采集 */
 #define BYLE_CODEC_SET_ENTER_WAKE_UP                                          0x0114
-/*!< TX：设置扬声器音量 */
+/* TX：设置扬声器音量 */
 #define BYLE_CODEC_SET_AUDIO_VOLUME                                           0x0117
-/*!< TX/RX：设置或查询静音状态 */
+/* TX/RX：设置或查询静音状态 */
 #define BYLE_CODEC_SET_VOLUME_MUTE_STATE                                      0x0119
-/*!< TX：设置上行编码格式 */
+/* TX：设置上行编码格式 */
 #define BYLE_CODEC_SET_ENC_TYPE                                               0x011D
-/*!< TX：设置下行解码格式 */
+/* TX：设置下行解码格式 */
 #define BYLE_CODEC_SET_DEC_TYPE                                               0x011E
-/*!< TX：打开或关闭本地唤醒 */
+/* TX：打开或关闭本地唤醒 */
 #define BYLE_CODEC_SET_WAKE_ENABLE                                            0x0121
-/*!< TX：设置 MIC 与 AEC 增益 */
+/* TX：设置 MIC 与 AEC 增益 */
 #define BYLE_CODEC_SET_MIC_AEC_GAIN                                           0x0122
-/*!< TX：mode；RX：status+实际 mode */
+/* TX：mode；RX：status+实际 mode */
 #define BYLE_CODEC_SET_AUDIO_START_RECORD                                     0x011A
-/*!< TX：空负载；RX：status */
+/* TX：空负载；RX：status */
 #define BYLE_CODEC_SET_AUDIO_STOP_RECORD                                      0x011B
-/*!< RX：fill 为序号，负载 1024B PCM */
+/* RX：fill 为序号，负载 1024B PCM */
 #define BYLE_CODEC_RECORD_PCM_DATA                                            0x0123
-/*!< TX：设置扬声器音量曲线 */
+/* TX：设置扬声器音量曲线 */
 #define BYLE_CODEC_SET_VOLUME_CURVE                                           0x0124
-/*!< TX：灵敏度偏移，各 s8，单位 0.1 */
+/* TX：灵敏度偏移，各 s8，单位 0.1 */
 #define BYLE_CODEC_SET_VAD_SENSITIVITY                                        0x010A
-/*!< RX：本地识别窗口超时 */
+/* RX：本地识别窗口超时 */
 #define BYLE_CODEC_SEND_ASR_TIMEOUT                                           0x0120
-/*!< RX：本地命令词 UTF-8 文本 */
+/* RX：本地命令词 UTF-8 文本 */
 #define BYLE_CODEC_CIAS_SEND_KEY_WORD                                         0x0309
-/*!< TX：启动网络音频播放 */
+/* TX：启动网络音频播放 */
 #define BYLE_CODEC_NET_PLAY_START_CODEC                                       0x0201
-/*!< RX：US673 要下一块播放数据 */
+/* RX：US673 要下一块播放数据 */
 #define BYLE_CODEC_PLAY_DATA_GET                                              0x020a
-/*!< TX：回一块播放数据 */
+/* TX：回一块播放数据 */
 #define BYLE_CODEC_PLAY_DATA_RECV                                             0x020b
-/*!< TX：本轮播放数据已发完 */
+/* TX：本轮播放数据已发完 */
 #define BYLE_CODEC_PLAY_DATA_END                                              0x020c
-/*!< RX：中断确认或播放排空完成 */
+/* RX：中断确认或播放排空完成 */
 #define BYLE_CODEC_PLAY_TTS_END                                               0x020d
 #define BYLE_CODEC_INTERRUPT_TTS_PLAY                                         0x0217 /*!< TX：中断当前播放 */
-/*!< TX/RX：查询并返回固件版本 */
+/* TX/RX：查询并返回固件版本 */
 #define BYLE_CODEC_CIAS_GET_VERSION                                           0x0516
-/*!< RX：音频子系统就绪通知 */
+/* RX：音频子系统就绪通知 */
 #define BYLE_CODEC_CIAS_AUDIO_SYS_READY                                       0x0601
 
 /* CIAS OTA 和初始化命令；高频数据帧走 cias_log_frame 过滤。 */
-/*!< TX：开始 US673 OTA */
+/* TX：开始 US673 OTA */
 #define BYLE_CODEC_CIAS_OTA_START                                             0x0501
-/*!< TX：发一包固件数据 */
+/* TX：发一包固件数据 */
 #define BYLE_CODEC_OTA_DATA                                                   0x0502
 #define BYLE_CODEC_CIAS_OTA_SUCCESS                                           0x0503 /*!< RX：OTA 成功 */
-/*!< RX：工厂阈值或芯片初始化上报 */
+/* RX：工厂阈值或芯片初始化上报 */
 #define BYLE_CODEC_CIAS_FACTORY_TEST_ENG_THR_SET                              0x050C
 #define BYLE_CODEC_CIAS_OTA_FAIL                                              0x050F /*!< RX：OTA 失败 */
 #define BYLE_CODEC_CIAS_OTA_CHECKSUM_ERROR                                    0x0513 /*!< RX：OTA 校验失败 */
-/*!< RX：确认上一包数据 */
+/* RX：确认上一包数据 */
 #define BYLE_CODEC_OTA_DATA_OK                                                0x0514
 #define BYLE_CODEC_CIAS_OTA_DATA_FINISH                                       0x0515 /*!< TX：OTA 数据发完 */
 
@@ -246,13 +246,13 @@ typedef struct
 } cias_tx_frame_t;
 
 /* 云播放排空看门狗时限。 */
-/*!< 单位微秒 */
+/* 单位微秒 */
 #define CLOUD_DRAIN_WDT_US                                                    (25 * 1000 * 1000)
 /* 云对话回复轮次完全没有 GET 的时长上限；必须大于 US673 约 31 秒的 GET 看门狗。 */
-/*!< 单位微秒 */
+/* 单位微秒 */
 #define CLOUD_ROUND_IDLE_WDT_US                                               (40 * 1000 * 1000)
 /* 降级起播最多等多久；US673 的 GET 看门狗约 31 秒。 */
-/*!< 单位微秒 */
+/* 单位微秒 */
 #define CIAS_BOOK_PREBUF_MAX_HOLD_US                                          (20 * 1000 * 1000)
 /* 提示音抢占后恢复书流时补的静音帧数。 */
 #define BOOK_SILENCE_FRAMES                                                   3 /*!< 静音帧个数 */
@@ -278,7 +278,7 @@ extern drv_us673_cias_resources_t s_cias_res;                                 /*
 extern drv_us673_config_t s_cb;                                               /*!< 驱动回调配置快照 */
 
 /* 本地刷机桥接：PC 原始字节透传给 US673。 */
-/*!< 最长静默多久算桥接结束 */
+/* 最长静默多久算桥接结束 */
 #define BRIDGE_IDLE_TIMEOUT_US                                                (30 * 1000000)
 extern const uint8_t BRIDGE_EXIT_MAGIC[8];                                    /*!< 完整匹配后退出桥接 */
 extern volatile bool s_bridge_active;                                         /*!< 当前是否处于桥接 */
@@ -290,10 +290,10 @@ extern drv_us673_host_sink_cb_t s_bridge_host_sink;                           /*
 typedef struct
 {
     bool ota_allowed;                                                         /*!< OTA 期间仍允许发这一帧 */
-    /*!< 是否绑定 owner_gen 那个播放轮次 */
+    /* 是否绑定 owner_gen 那个播放轮次 */
     bool owner_fixed;
     uint32_t owner_gen;                                                       /*!< 建帧时的播放轮次编号 */
-    /*!< 队列满时最多等的节拍，0 为不等 */
+    /* 队列满时最多等的节拍，0 为不等 */
     TickType_t wait_ticks;
 } cias_send_options_t;
 
@@ -305,7 +305,7 @@ enum
     PC_PLAY_END,                                                              /*!< 结束当前普通云播放轮次 */
     PC_PLAY_RESET,                                                            /*!< 清掉仍属于当前轮次的缓冲 */
     PC_FORCE_END,                                                             /*!< 同步强制结束有声书轮次 */
-    /*!< 打开书流结束后的免唤醒采集 */
+    /* 打开书流结束后的免唤醒采集 */
     PC_ARM_FOLLOWUP,
     PC_CLEAR_FOLLOWUP,                                                        /*!< 取消书流结束后的自动采集 */
     PC_UPLINK_BEGIN,                                                          /*!< 开始半双工上行阻塞窗口 */
@@ -315,15 +315,15 @@ enum
     PC_SET_PREBUF,                                                            /*!< 更新有声书起播预缓冲门限 */
     PC_RECOVER,                                                               /*!< 同步重建当前书流轮次 */
     PC_DRAIN_TIMEOUT,                                                         /*!< 处理排空确认超时 */
-    /*!< 清空播放状态并进 OTA 静默 */
+    /* 清空播放状态并进 OTA 静默 */
     PC_OTA_BEGIN,
-    /*!< 在播放 actor 里切产测模式 */
+    /* 在播放 actor 里切产测模式 */
     PC_FACTORY_APPLY,
-    /*!< 声学测试切 PCM 并启动播放 */
+    /* 声学测试切 PCM 并启动播放 */
     PC_TEST_PCM_START,
     PC_TEST_PCM_FINISH,                                                       /*!< 声学测试标 EOF */
     PC_TEST_PCM_STOP,                                                         /*!< 声学测试中断并恢复 MP3 */
-    /*!< 只清播放 actor 的测试状态 */
+    /* 只清播放 actor 的测试状态 */
     PC_TEST_LOCAL_RESET,
 };
 
