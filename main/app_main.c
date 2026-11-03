@@ -19,6 +19,23 @@
 #include "iot_service.h"
 #include "svc_monitor.h"
 
+/* ============================ 固件入口 框架卡 ============================
+ * 职责：开机后按固定顺序配置日志、挂载 SPIFFS、注册服务，再把控制权交给应用运行时
+ *
+ *   来源（入口 1）        关键链路（本模块）                            去向（出口 4）
+ * ① 上电启动 ─► app_main ─┬─► app_main_configure_log ──────────────────► 日志
+ *                        ├─► app_main_print_banner ────────────────────► 日志
+ *                        ├─► app_runtime_init ─────────────────────────► 应用运行时
+ *                        ├─► flash_mount_init ─────────────────────────► SPIFFS /v 与 /mcu
+ *                        ├─► app_main_read_run_mode ─► app_main_register_services ─► 服务注册表
+ *                        └─► app_runtime_run（不返回）
+ *
+ * [前置条件] 无；app_main 由 ESP-IDF 启动流程直接调用
+ * 时序：配置日志 → 打印版本 → app_runtime_init → 挂载 SPIFFS → 读工作模式
+ *       → 注册服务 → app_runtime_run
+ * 文件职责：app_main.c 开机流程
+ * ====================================================================== */
+
 static const char *TAG = "app_main";
 
 /* 挂载应用使用的数据 SPIFFS 分区："voice"（只读提示音镜像，挂在 /v，给 drv_us673
@@ -137,8 +154,9 @@ void app_main(void)
     /* 本地初始化：服务启动前先把数据文件系统挂上。 */
     flash_mount_init();
 
-    /* 服务接线：注册顺序就是初始化和启动顺序。 */
-    app_main_register_services(app_main_read_run_mode());
+    /* 服务接线：先读 Flash 里保存的工作模式，再按顺序注册服务。 */
+    int run_mode = app_main_read_run_mode(); /* 模组工作模式，0 为正式工作，1 为只收串口指令 */
+    app_main_register_services(run_mode);
 
     app_runtime_run();  /* 不会返回 */
 }
