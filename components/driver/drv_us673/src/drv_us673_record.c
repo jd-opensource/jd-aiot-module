@@ -22,8 +22,9 @@
 #include "freertos/idf_additions.h"
 #include "esp_heap_caps.h"
 
-/* PCM 队列能缓存的帧数，约等于服务端来不及取走时的最大积压。 */
-#define RECORD_DATA_QUEUE_LEN    12
+/* PCM 队列能缓存的帧数：每帧约 16ms，48 帧约 768ms 积压余量，
+ * 用来扛住 WS 同步发送被 TCP 背压卡住时的抖动。 */
+#define RECORD_DATA_QUEUE_LEN    48
 
 /* ACK 命令字为空时的占位值，表示当前没有在等任何 ACK。 */
 #define RECORD_ACK_NONE          0
