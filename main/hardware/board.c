@@ -572,11 +572,15 @@ void board_get_output_volume(int *volume) {
     if (!volume) {
         return;
     }
+    *volume = _g_board->output_volume;
+    return;
+    /*
     if (_g_board->output_dev) {
         esp_codec_dev_get_out_vol(_g_board->output_dev, volume);
     } else {
         *volume = _g_board->output_volume;
     }
+    */
 }
 
 void board_enable_input(bool enable) {
