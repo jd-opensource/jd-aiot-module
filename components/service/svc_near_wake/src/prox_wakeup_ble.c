@@ -1,11 +1,20 @@
-/*
- * 移植自 v1.6.0 main/prox_wakeup/ble 的 BLE 广播/扫描仲裁通道。
- * 线协议保持不变：16 位服务 UUID 0xA870，服务数据载荷为
- * {优先级:1B, 音量单位:1B, 音量:int32 大端}，仲裁窗口 1000 ms。
+/* ====================== 邻近唤醒 BLE 通道 框架卡 ======================
+ * 职责：本机广播自己的优先级和音量，同时收邻近设备广播，窗口结束时判本机是否胜出
  *
- * 相比 v1.6.0 的修正：设备清理定时器改用本模块实例；不再自行启动会与
- * svc_ble 冲突的 NimBLE 主机，仅在主机已运行时启用通道。
- */
+ *   来源（入口 4）                  关键链路（本模块）                    去向（出口 4）
+ * ① 上层调用 ─┬─► ble_stack_init ─► start_scan ────────────────────────► BLE 扫描
+ *             └─► start_det_window ─► send_nge_msg ─► send_adv ────────► BLE 广播
+ * ② BLE 扫描事件 ─► ble_client_gap_event_cb ─► parse_adv_data ─► parse_msg ─► 设备表
+ * ③ 仲裁窗口超时 ─► wakeup_det_timer_cb ─[已注册结果回调]─► 裁决结果回调
+ * ④ 设备清理超时 ─► del_timer_cb ─► 清空设备表 ─────────────────────────► 设备表
+ *
+ * [前置条件] BLE 主机由 svc_ble 启动并注册同步回调，本通道只接入、不启动主机；
+ *            只解析服务 UUID 0xA870 的扫描广播
+ * 时序：init 建两个定时器 → start 接入主机并开扫描 → start_det_window 广播本机数据
+ *       → 收邻近广播 → 窗口超时算胜负 → 回调上层 → 清空设备表
+ * 文件职责：prox_wakeup_ble.c 广播/扫描与仲裁 | prox_wakeup_ble_dev.c 设备表
+ * ==================================================================== */
+
 #include <stdint.h>
 #include <stdbool.h>
 #include <string.h>
@@ -42,11 +51,17 @@ static const char *TAG = "pw_ble";
 #define ADV_MSG_DATA_IDX            (5)
 #define MSG_EXTRA_COST              (5)
 
+#define PRIORITY_IDX                (0)
+#define VOL_UNIT_IDX                (1)
+#define VOL_VAL_IDX                 (2)
+
 #define DEV_TYPE_S3_SCORE           (20)
 #define DEV_TYPE_P2_SCORE           (30)
 #define DEV_TYPE_P5_SCORE           (40)
 
 #define NET_AVAI_SCORE              (40)
+
+#define MAX_RAND_SCORE              (10)
 
 #define ADV_DURATION_MS(duration)   (duration - 20)
 #define ADV_ITVL_MS                 (20)
@@ -81,6 +96,13 @@ typedef struct
     joyinside_timer_t *del_timer;   /* 邻近设备清理定时器。 */
     det_result_cb_t cb;             /* 仲裁结果回调。 */
 } prox_wake_params_t;
+
+/* 单行输出本窗口内所有设备：先本机，后各邻近设备，用于人工验证。 */
+typedef struct
+{
+    char buf[256];  /* 仲裁日志文本缓冲区。 */
+    int  len;       /* 缓冲区内已写入长度。 */
+} prox_dump_t;
 
 /* 邻近唤醒 BLE 通道运行参数。 */
 static prox_wake_params_t wake_params;
@@ -128,9 +150,6 @@ static int start_dev_del_timer(uint64_t to_ms)
     return rc;
 }
 
-#define PRIORITY_IDX (0)
-#define VOL_UNIT_IDX (1)
-#define VOL_VAL_IDX (2)
 /* 功能：解析协商消息并缓存邻近设备；参数 mac：设备地址，data：消息数据，len：数据长度；返回：无。 */
 static void parse_nge_msg(const uint8_t *mac, const uint8_t *data, uint8_t len)
 {
@@ -339,13 +358,6 @@ static bool need_local_need_wakeup(void)
     prox_wakeup_ble_dev_foreach(get_wakeup_dev, &count);
     return (count == 0);
 }
-
-/* 单行输出本窗口内所有设备：先本机，后各邻近设备，用于人工验证。 */
-typedef struct
-{
-    char buf[256];  /* 仲裁日志文本缓冲区。 */
-    int  len;       /* 缓冲区内已写入长度。 */
-} prox_dump_t;
 
 /* 功能：追加设备仲裁日志；参数 dev：邻近设备，arg：日志缓冲区；返回：无。 */
 static void dump_wakeup_dev(prox_wakeup_ble_dev_t *dev, void *arg)
@@ -590,7 +602,6 @@ int prox_wakeup_ble_stop(void)
     return 0;
 }
 
-#define MAX_RAND_SCORE (10)
 /* 计算并保存本机仲裁参数。
  * vol_unit 音量单位，dev_type 设备类型，net_avai 网络可用性，volume 音量。 */
 void prox_wakeup_ble_set_local_volume(int vol_unit, int dev_type, bool net_avai, float volume)
