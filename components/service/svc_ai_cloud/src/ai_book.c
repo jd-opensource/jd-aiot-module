@@ -1135,27 +1135,36 @@ static bool book_params_copy(book_req_t *req, const char *id, const char *cid, c
     return true;
 }
 
+/* 旧章节仍持有播放器时记下实际播放位置并结束占用；调用方需持有 s_book.lock。 */
+static void book_end_old_playback_locked(void)
+{
+    /* 播放器不在有声书手里时无需处理。 */
+    if (!drv_us673_book_owns_player())
+    {
+        return;
+    }
+
+    long played = s_book.dl_pos - drv_us673_pending_bytes(); /* 结束前的实际播放位置。 */
+
+    /* 播放器成功释放时保存非负播放位置。 */
+    if (book_force_end_owned())
+    {
+        s_book.dl_pos = played > 0 ? played : 0;
+    }
+}
+
 /* 锁内结束旧章节并把新请求交给播放任务；返回 true 表示需要唤醒播放任务。 */
 static bool book_submit_request(book_req_t *req, bool include_tts, int duration_s)
 {
     bool wake = false; /* 是否需要唤醒播放任务处理旧章节中止。 */
 
     xSemaphoreTake(s_book.lock, portMAX_DELAY);
-    /* 旧章节仍活动时请求其停止并唤醒播放任务。 */
+    /* 旧章节仍活动时请求其停止、保存播放位置并唤醒播放任务。 */
     if (s_book.state != BOOK_IDLE)
     {
         s_book.stop_req = true;
         wake = true;
-        /* 旧章节仍持有播放器时记录实际播放位置并结束占用。 */
-        if (drv_us673_book_owns_player())
-        {
-            long played = s_book.dl_pos - drv_us673_pending_bytes(); /* 结束前的实际播放位置。 */
-            /* 播放器成功释放时保存非负播放位置。 */
-            if (book_force_end_owned())
-            {
-                s_book.dl_pos = played > 0 ? played : 0;
-            }
-        }
+        book_end_old_playback_locked();
     }
 
     /* 用新参数替换旧参数，字符串所有权转给 s_book。 */
@@ -1827,20 +1836,14 @@ static bool book_segment_decide(book_run_t *run, long before)
     return book_count_stall(run, before);
 }
 
-/* 发一次 Range 请求并记录本段耗时与速率，返回本次下载结果。 */
-static int book_download_segment(book_run_t *run, const char *url)
+/* 记一条本次分段的下载摘要：耗时、新增字节数与平均速率。 */
+static void book_log_segment(const book_run_t *run, int ret, long before, int64_t seg_t0)
 {
-    long before = run->dl.pos; /* 本次分段请求前的下载位置。 */
-    int64_t seg_t0 = book_now_ms(); /* 本次分段请求起始时间。 */
-
-    run->attempts++;
-    joyinside_log_info(TAG, "GET#%d start from=%ld/%d", run->attempts, before, run->dl.content_len);
-    int ret = book_http_download(url, (run->dl.pos == 0) ? 0 : run->dl.pos, &run->dl); /* 本段下载结果。 */
-
-    int64_t seg_ms = book_now_ms() - seg_t0;                       /* 本次分段请求耗时，单位毫秒。 */
-    long seg_bytes = run->dl.pos - before;                         /* 本次分段新增下载字节数。 */
-    /* 本段平均下载速率。 */
+    int64_t seg_ms = book_now_ms() - seg_t0; /* 本次分段请求耗时，单位毫秒。 */
+    long seg_bytes = run->dl.pos - before;   /* 本次分段新增下载字节数。 */
+    /* 本段平均下载速率，单位 KB/s；耗时为 0 时按 0 处理。 */
     int seg_kbps = (seg_ms > 0) ? (int)((long long)seg_bytes * 1000 / 1024 / (long long)seg_ms) : 0;
+
     joyinside_log_info(TAG,
                        "GET#%d end ret=%d +%ldB in %lldms (%dKB/s) pos=%ld/%d",
                        run->attempts,
@@ -1850,6 +1853,19 @@ static int book_download_segment(book_run_t *run, const char *url)
                        seg_kbps,
                        run->dl.pos,
                        run->dl.content_len);
+}
+
+/* 发一次 Range 请求并记录本段耗时与速率，返回本次下载结果。 */
+static int book_download_segment(book_run_t *run, const char *url)
+{
+    long before = run->dl.pos;      /* 本次分段请求前的下载位置。 */
+    int64_t seg_t0 = book_now_ms(); /* 本次分段请求起始时间。 */
+
+    run->attempts++;
+    joyinside_log_info(TAG, "GET#%d start from=%ld/%d", run->attempts, before, run->dl.content_len);
+    int ret = book_http_download(url, (run->dl.pos == 0) ? 0 : run->dl.pos, &run->dl); /* 本段下载结果。 */
+
+    book_log_segment(run, ret, before, seg_t0);
     return ret;
 }
 
