@@ -28,10 +28,6 @@ enum
  */
 typedef void (*det_result_cb_t)(bool need_wakeup);
 
-/**
- * @brief 初始化 UDP 仲裁通道。
- * @return 0 表示成功，负值表示失败。
- */
 int prox_wakeup_udp_init(void);
 
 int prox_wakeup_udp_deinit(void);

@@ -18,14 +18,6 @@ typedef struct prox_wakeup_udp_dev
     int32_t rms;
 } prox_wakeup_udp_dev_t;
 
-/**
- * @brief 新增或更新 UDP 邻近设备。
- *
- * @param ip_addr 设备的 IP 地址。
- * @param priority 设备的唤醒优先级。
- * @param rms 设备的唤醒音量值。
- * @return 新增或更新的设备节点；IP 地址为空或内存分配失败时返回 NULL。
- */
 prox_wakeup_udp_dev_t *prox_wakeup_udp_dev_add(const char *ip_addr, uint8_t priority, int32_t rms);
 
 void prox_wakeup_udp_dev_foreach(void (*func)(prox_wakeup_udp_dev_t *dev, void *arg), void *arg);
