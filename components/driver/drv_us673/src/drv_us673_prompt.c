@@ -1,15 +1,15 @@
-/*
- * US673 本地提示音模块。
+/* ======================= US673 提示音播放 框架卡 ========================
+ * 职责：提示音从 voice 分区读 MP3 帧，抢占播放器后分块送环，播完恢复原音源。
  *
- * 本模块负责提示音文件校验与读取、静音前导帧插入、连续提示音排队，以及提示音抢占
- * 有声书后的结算与恢复。提示音请求由任意业务线程提交，但文件 IO 和阶段状态机只在
- * play_engine 上下文里跑，避免调用方被阻塞或并发操作播放器。
+ *   来源（入口 3）                    关键链路（本模块）                      去向（出口 3）
+ * ① 上层播报 ──► drv_us673_play_prompt / cancel_all ─► prompt_submit ─► 抢占播放器
+ * ② 播放引擎 ──► on_get / on_tts_end / engine_request ─► prompt_feed_one_chunk
+ * ③ 定时轮询 ──► us673_prompt_tick ─► 阶段超时/排空收尾 ─► 恢复原音源
  *
- * 阶段含义：PST_STOPPING 等旧播放停止确认，PST_STARTING 等首个 GET，PST_FEEDING 按 GET
- * 供数，PST_DRAINING 等 0x020D。每个请求无论成功、失败还是被取消，都必须调用一次
- * prompt_notify_done，否则 pending 和 takeover_pending 会失衡，等提示音结束的调用方
- * 也永远醒不过来。
- */
+ * [前置条件] 提示音文件在 voice 分区；抢占前旧请求已结束；OTA 期间拒绝新请求
+ * 时序：submit ─► 抢占 ─► 读帧 ─► 分块送环 ─► 结束帧 ─► 排空 ─► 通知完成 ─► 恢复原音源
+ * 文件职责：drv_us673_prompt.c 提示音文件与播放状态机；送环在 drv_us673_play.c
+ * ===================================================================== */
 #include "drv_us673.h"
 
 #include <stdio.h>
@@ -285,7 +285,7 @@ static int prompt_insert_silence_frames(int flen, int frame_start, int frame_len
     memcpy(header, s_prompt.buf + frame_start, sizeof(header));
     memmove(s_prompt.buf + frame_start + silence_len, s_prompt.buf + frame_start, flen - frame_start);
 
-    /* 每个静音帧沿用真实帧头，负载清零，解码参数才和后面一致。 */
+    /* 每个静音帧沿用真实帧头，负载清零，解码参数才和后续帧一致。 */
     for (int i = 0; i < PROMPT_SILENCE_FRAMES; i++)
     {
         uint8_t *frame = s_prompt.buf + frame_start + i * frame_len; /* 当前要构造的静音帧地址 */
@@ -457,7 +457,7 @@ static void prompt_send_stop_control(uint32_t owner_gen)
         .owner_gen = owner_gen, /* 当前请求所属的播放轮次 */
     };
 
-    /* 队列满时旧播放停不下来，由后面的阶段超时收场。 */
+    /* 队列满时旧播放停不下来，由后续阶段超时收场。 */
     if (!cias_send(BYLE_CODEC_INTERRUPT_TTS_PLAY, DEF_FILL, 0, NULL, &options))
     {
         joyinside_log_warn(TAG, "Prompt stop control queue full: %s", s_prompt.request.path);
@@ -473,7 +473,7 @@ static void prompt_send_start_control(void)
         .owner_gen = s_prompt.request.owner_gen, /* 当前请求所属的播放轮次 */
     };
 
-    /* 队列满时播放起不来，靠后面的超时重发补。 */
+    /* 队列满时播放起不来，靠后续超时重发补。 */
     if (!cias_send(BYLE_CODEC_NET_PLAY_START_CODEC, DEF_FILL, 0, NULL, &options))
     {
         joyinside_log_warn(TAG, "Prompt START control queue full: %s", s_prompt.request.path);
