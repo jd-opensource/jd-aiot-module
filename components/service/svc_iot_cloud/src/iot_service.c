@@ -69,7 +69,7 @@ static const char *TAG = "iot_service";
 #define CLOUD_SUSPEND_POLL_MS     10
 #define CLOUD_SUSPEND_POLL_TRIES  500
 
-/* 连接任务和 init 在文件末尾定义，这里先声明给下面的描述符引用。 */
+/* 连接任务和 init 在文件末尾定义，先声明给服务描述符引用。 */
 static void connect_task(void *arg);
 static esp_err_t iot_service_init(void *ctx);
 
@@ -404,7 +404,7 @@ static esp_err_t iot_service_init(void *ctx)
     /* err 是订阅或子模块初始化的结果。 */
     esp_err_t err = app_event_subscribe(APP_EVT_CLOUD_CONNECT, on_cloud_connect, ctx);
 
-    /* 云连接事件订阅失败时不再初始化后面的子模块。 */
+    /* 云连接事件订阅失败时不再初始化其余子模块。 */
     if (err != ESP_OK)
     {
         joyinside_log_err(TAG, "Failed to subscribe APP_EVT_CLOUD_CONNECT: %s", esp_err_to_name(err));
