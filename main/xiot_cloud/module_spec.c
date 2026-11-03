@@ -101,7 +101,7 @@ static void service_timer_prop_val_set(int piid, xiot_prop_val_t *val)
         props->vals[2].type = XIOT_PROPERTY_TYPE_BOOL;
         props->vals[2].u = timer_prop->valid;
 
-        props->infos[3].piid = SRV_TIMER_PROP_COUNTDOWN_TIMER_ID;
+        props->infos[3].piid = SRV_TIMER_PROP_COUNTDOWN_ID;
         props->vals[3].type = XIOT_PROPERTY_TYPE_UINT32;
         props->vals[3].u = timer_prop->countdown_sec;
     } else {

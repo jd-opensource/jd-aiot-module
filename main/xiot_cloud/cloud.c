@@ -309,6 +309,11 @@ static void xcp_msg(void *ctx, xiot_cloud_msg_t *msg, void *param)
             joyinside_log_info("dev bind: user_id(%s)", msg->dev_bind_unbind.ownerId);
             set_info_by_key(JOYINSDIE_KV_USER_ID, msg->dev_bind_unbind.ownerId, strlen(msg->dev_bind_unbind.ownerId));
         }
+        char id[21];
+        xcp_client_get_packet_id(get_xcp_client_ctx(), id);
+        cJSON *get_access_key = xiot_get_access_key_query_iq_create(id);
+        xcp_client_send(get_xcp_client_ctx(), get_access_key);
+        cJSON_Delete(get_access_key);
     }
         break;
     case XIOT_MSG_TYPE_MESSAGE_DEV_UNBIND:
