@@ -32,6 +32,7 @@ idf_component_register(
         drv_us673
         wifi_manager
         json
+        esp_cron
         esp_timer
         esp_partition
         esp_system

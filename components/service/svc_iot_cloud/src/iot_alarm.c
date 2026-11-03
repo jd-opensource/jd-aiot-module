@@ -49,6 +49,8 @@
 
 #define IOT_ALARM_BLOB_MAGIC                                0x414C524DU /* Flash 数据格式标识“ALRM”。 */
 #define IOT_ALARM_BLOB_VERSION                              1U /* 当前 Flash 数据格式版本。 */
+#define IOT_ALARM_CRON_MIN_FIELDS                           6U /* cron 最少 6 段：秒 分 时 日 月 周。 */
+#define IOT_ALARM_CRON_MAX_FIELDS                           7U /* cron 最多 7 段：第 7 段是年。 */
 #define IOT_ALARM_EVENT_QUEUE_LEN                           IOT_ALARM_SLOT_COUNT /* 最多暂存每槽一次触发。 */
 #define IOT_ALARM_NOTIFY_BATCH_LEN                          4U /* 每包最多四槽，限制最坏报文长度。 */
 #define IOT_ALARM_DID_MAX                                   64U /* 设备 DID 缓冲区容量。 */
@@ -215,21 +217,103 @@ static bool alarm_string_is_terminated(const char *text, size_t capacity)
 }
 
 /**
- * @brief 使用 esp_cron 解析器校验表达式，不注册调度任务。
- * @param[in] expression 待校验的 cron 表达式。
+ * @brief 复制 cron 文本并统一空白：去掉首尾空白，连续空白压成一个空格。
+ * @param[in] expression 云端下发的 cron 文本。
+ * @param[out] out 接收规范化结果的缓冲区。
+ * @param[in] capacity 缓冲区容量，含结尾 NUL。
+ * @return 规范化成功返回 true；文本、缓冲区无效或结果超容量返回 false。
+ */
+static bool alarm_cron_copy_normalized(const char *expression, char *out, size_t capacity)
+{
+    /* 前置条件：源文本、目标缓冲和容量都必须有效。 */
+    if (!expression || !out || capacity == 0U)
+    {
+        return false;
+    }
+
+    size_t used = 0U;           /* 已写入目标缓冲的字节数。 */
+    bool pending_space = false; /* 已跳过一个空白，等下一个非空白决定是否补空格。 */
+    for (const char *cursor = expression; *cursor != '\0'; cursor++)
+    {
+        /* 首尾空白直接丢弃，段之间只保留一个空格。 */
+        if (*cursor == ' ' || *cursor == '\t' || *cursor == '\r' || *cursor == '\n')
+        {
+            pending_space = (used > 0U);
+            continue;
+        }
+        /* 中间补一个空格，并给结尾 NUL 留位置。 */
+        if (pending_space)
+        {
+            if (used + 1U >= capacity)
+            {
+                return false;
+            }
+            out[used++] = ' ';
+            pending_space = false;
+        }
+        /* 段内字符同样给结尾 NUL 留位置。 */
+        if (used + 1U >= capacity)
+        {
+            return false;
+        }
+        out[used++] = *cursor;
+    }
+    out[used] = '\0';
+    return true;
+}
+
+/**
+ * @brief 校验规范化后的 cron 段数是 6 或 7 段。
+ * @param[in] normalized 已统一空白的 cron 文本。
+ * @return 段数在允许范围内返回 true，否则返回 false。
+ */
+static bool alarm_cron_field_count_is_valid(const char *normalized)
+{
+    /* 前置条件：空文本没有可数的段。 */
+    if (!normalized || normalized[0] == '\0')
+    {
+        return false;
+    }
+
+    uint32_t fields = 1U; /* 非空文本至少有 1 段。 */
+    /* 规范化后段之间只有单个空格，数空格数即可。 */
+    for (const char *cursor = normalized; *cursor != '\0'; cursor++)
+    {
+        if (*cursor == ' ')
+        {
+            fields++;
+        }
+    }
+    return fields >= IOT_ALARM_CRON_MIN_FIELDS && fields <= IOT_ALARM_CRON_MAX_FIELDS;
+}
+
+/**
+ * @brief 校验 cron 表达式：空白规范化后必须是 6 或 7 段，且能被 esp_cron 解析器解析。
+ * @param[in] expression 云端下发的 cron 文本。
  * @return 表达式合法返回 true，否则返回 false。
  */
 static bool alarm_cron_is_valid(const char *expression)
 {
-    /* 空表达式不能创建启用的 cron 任务。 */
+    char normalized[IOT_ALARM_CRON_MAX_LEN + 1U] = { 0 }; /* 空白规范化后的表达式。 */
+
+    /* 前置条件：空表达式不能创建启用的 cron 任务。 */
     if (!expression || expression[0] == '\0')
+    {
+        return false;
+    }
+    /* 尾随空格、连续空格和少于 6 段的文本都在这里被拒绝。 */
+    if (!alarm_cron_copy_normalized(expression, normalized, sizeof(normalized)))
+    {
+        return false;
+    }
+    if (!alarm_cron_field_count_is_valid(normalized))
     {
         return false;
     }
 
     cron_job probe; /* 仅用于调用公开解析接口的临时任务对象。 */
     memset(&probe, 0, sizeof(probe));
-    return cron_job_load_expression(&probe, expression) == 0;
+    return cron_job_load_expression(&probe, normalized) == 0;
 }
 
 /* cron 和提醒文本必须在固定缓冲区内以 NUL 结尾。 */
@@ -438,6 +522,24 @@ static void alarm_cron_callback(cron_job *job)
 }
 
 /**
+ * @brief 空白规范化后为槽位创建 cron 任务。
+ * @param[in] slot 槽位索引。
+ * @param[in] expression 云端下发的 cron 文本，允许首尾和连续空白。
+ * @return 创建成功返回任务指针；文本非法或内存不足返回 NULL。
+ */
+static cron_job *alarm_cron_job_create(uint32_t slot, const char *expression)
+{
+    char normalized[IOT_ALARM_CRON_MAX_LEN + 1U] = { 0 }; /* 交给 esp_cron 的规范化表达式。 */
+
+    /* 前置条件：规范化失败说明表达式本身不合法，不能建任务。 */
+    if (!alarm_cron_copy_normalized(expression, normalized, sizeof(normalized)))
+    {
+        return NULL;
+    }
+    return cron_job_create(normalized, alarm_cron_callback, &s_slot_ids[slot]);
+}
+
+/**
  * @brief 为指定槽位创建启用的 cron 任务。
  * @param[in] slot 槽位索引。
  * @param[in] alarm 待调度槽位配置。
@@ -458,7 +560,7 @@ static esp_err_t alarm_schedule_create_locked(uint32_t slot, const iot_alarm_slo
     }
 
     /* 新的槽位 cron 任务。 */
-    cron_job *job = cron_job_create(alarm->cron, alarm_cron_callback, &s_slot_ids[slot]);
+    cron_job *job = alarm_cron_job_create(slot, alarm->cron);
     /* cron 任务分配或注册失败时保持槽位无任务。 */
     if (!job)
     {
@@ -1321,8 +1423,7 @@ static bool alarm_replace_prepare_locked(alarm_write_ctx_t *ctx)
         return true;
     }
 
-    ctx->replacement = cron_job_create(ctx->parsed.cron, alarm_cron_callback,
-                                       &s_slot_ids[ctx->slot]);
+    ctx->replacement = alarm_cron_job_create((uint32_t)ctx->slot, ctx->parsed.cron);
     return ctx->replacement != NULL;
 }
 

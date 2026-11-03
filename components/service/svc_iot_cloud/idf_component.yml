@@ -1,3 +1,2 @@
-## Managed dependency for the SIID 147 alarm scheduler.
-dependencies:
-  bubao/esp_cron: "0.0.8"
+## 闹钟的 cron 调度器和表达式引擎已移到仓库内组件 components/lib/esp_cron，本组件不再声明托管依赖。
+dependencies: {}
