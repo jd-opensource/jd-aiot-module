@@ -247,7 +247,7 @@ static bool dev_info_write_default_strings(void)
                         (int)strlen(DEFAULT_VENDORID)) == ESP_OK;
 }
 
-/* 写入功能版本、型号和产品 ID；产品 ID 放最后，前面写不完整时下次能整体重灌。 */
+/* 写入功能版本、型号和产品 ID；产品 ID 放最后，先写的内容不完整时下次能整体重灌。 */
 static bool dev_info_write_default_numbers(int pid)
 {
     uint8_t feature_ver = DEFAULT_FEATURE_VERSION; /* 待写入的默认功能版本 */
