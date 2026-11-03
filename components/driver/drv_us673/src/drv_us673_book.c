@@ -235,7 +235,7 @@ static int book_find_frame_pair(const uint8_t *buf, int len, int *out_fs)
             fs++;
             continue;
         }
-        /* 剩余字节不够一个帧头时，后面不会再有可信帧对。 */
+        /* 剩余字节不够一个帧头时，之后不会再有可信帧对。 */
         if (fs > len - 4)
         {
             break;
