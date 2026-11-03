@@ -262,13 +262,13 @@ static esp_err_t iot_start_first_time(void)
         return iot_start_fail(status);
     }
 
-    /* 收尾：标记工作线程已启动。 */
+    /* 第 5 步：标记工作线程已启动。 */
     s_started = true;
     return ESP_OK;
 }
 
 /**
- * @brief 停止云客户端工作线程并清除运行态。
+ * @brief 停止云客户端工作线程并清除运行标记。
  * @return 无返回值。
  */
 void iot_cloud_stop(void)
