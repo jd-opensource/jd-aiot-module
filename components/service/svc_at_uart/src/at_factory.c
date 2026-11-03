@@ -14,6 +14,46 @@
 #include "svc_audio.h"
 #include "svc_audio_record.h"
 
+/* ============================ 产测命令目录 ============================
+ * 产测命令号与处理函数的对应关系；表项顺序即查表顺序。
+ * =================================================================== */
+
+/* 产测命令处理回调签名，参数依次为命令载荷和载荷长度。 */
+typedef void (*at_factory_fn_t)(const uint8_t *payload, uint16_t len);
+
+/* 产测命令编号与处理回调的映射项。 */
+typedef struct
+{
+    uint16_t req_id;        /* 需要匹配的产测请求命令编号。 */
+    at_factory_fn_t handler; /* 命令匹配后调用的处理函数。 */
+} at_factory_entry_t;
+
+/* 表中处理函数的前向声明，顺序与 s_factory_table 一致。 */
+static void handle_test_start(const uint8_t *payload, uint16_t len);
+static void handle_write_wifi(const uint8_t *payload, uint16_t len);
+static void handle_read_version(const uint8_t *payload, uint16_t len);
+static void handle_read_wifi_status(const uint8_t *payload, uint16_t len);
+static void handle_rapid_test(const uint8_t *payload, uint16_t len);
+static void handle_audio_test(const uint8_t *payload, uint16_t len);
+static void handle_play_prompt(const uint8_t *payload, uint16_t len);
+static void handle_set_dialogue_mode(const uint8_t *payload, uint16_t len);
+static void handle_passthrough(const uint8_t *payload, uint16_t len);
+static void handle_audio_test_server(const uint8_t *payload, uint16_t len);
+
+static const at_factory_entry_t s_factory_table[] =
+{
+    { AT_CMD_FACTORY_TEST_START,        handle_test_start },
+    { AT_CMD_FACTORY_WRITE_WIFI,        handle_write_wifi },
+    { AT_CMD_FACTORY_READ_VERSION,      handle_read_version },
+    { AT_CMD_FACTORY_READ_WIFI_STATUS,  handle_read_wifi_status },
+    { AT_CMD_FACTORY_RAPID_TEST,        handle_rapid_test },
+    { AT_CMD_FACTORY_AUDIO_TEST,        handle_audio_test },
+    { AT_CMD_FACTORY_PLAY_PROMPT,       handle_play_prompt },
+    { AT_CMD_FACTORY_SET_DIALOGUE_MODE, handle_set_dialogue_mode },
+    { AT_CMD_US673_PASSTHROUGH,         handle_passthrough },
+    { AT_CMD_AUDIO_TEST_SERVER_REQ,     handle_audio_test_server },
+}; /* 按请求命令编号查找处理回调的静态分发表。 */
+
 static const char *TAG = "at_factory";   /* 当前模块的日志标签。 */
 
 #define FACTORY_STATUS_OK                0x00
@@ -217,6 +257,23 @@ static void handle_read_wifi_status(const uint8_t *payload, uint16_t len)
     drv_at_uart_raw_send(AT_CMD_FACTORY_READ_WIFI_STATUS_RSP, &st, 1);
 }
 
+/* 扫描目标热点并返回信号强度；Wi-Fi 管理器起不来或没扫到时返回 0。 */
+static int8_t rapid_test_scan_rssi(const char *ssid)
+{
+    /* 前置条件：Wi-Fi 管理器初始化失败时无法扫描。 */
+    if (!factory_wifi_start())
+    {
+        return 0;
+    }
+    int r = wifi_scan_target(ssid); /* 扫描接口返回的目标热点信号强度。 */
+    /* 扫描结果表示未找到目标热点时映射为协议约定的零值。 */
+    if (r == -127)
+    {
+        r = 0;
+    }
+    return (int8_t)r;
+}
+
 /**
  * @brief 扫描目标热点并返回信号强度。
  * @param[in] payload 目标热点名称载荷。
@@ -225,8 +282,10 @@ static void handle_read_wifi_status(const uint8_t *payload, uint16_t len)
  */
 static void handle_rapid_test(const uint8_t *payload, uint16_t len)
 {
-    int8_t rssi = 0; /* 目标热点的信号强度，未取得有效结果时为零。 */
-    /* 载荷存在且包含热点名称时执行扫描。 */
+    /* 变量：目标热点的信号强度，未取得有效结果时为零。 */
+    int8_t rssi = 0;
+
+    /* 载荷存在且包含热点名称时扫描目标热点。 */
     if (payload && len > 0)
     {
         char ssid[FACTORY_SSID_MAX + 2] =
@@ -235,18 +294,9 @@ static void handle_rapid_test(const uint8_t *payload, uint16_t len)
         }; /* 保存截断并补零后的目标热点名称。 */
         uint16_t n = len < FACTORY_SSID_MAX + 1 ? len : FACTORY_SSID_MAX + 1; /* 实际复制的热点名称字节数。 */
         memcpy(ssid, payload, n);
-        /* Wi-Fi 管理器初始化成功时扫描目标热点。 */
-        if (factory_wifi_start())
-        {
-            int r = wifi_scan_target(ssid); /* 扫描接口返回的目标热点信号强度。 */
-            /* 扫描结果表示未找到目标热点时映射为协议约定的零值。 */
-            if (r == -127)
-            {
-                r = 0;
-            }
-            rssi = (int8_t)r;
-        }
+        rssi = rapid_test_scan_rssi(ssid);
     }
+
     uint8_t out = (uint8_t)rssi; /* 按协议字节形式发送的信号强度。 */
     drv_at_uart_raw_send(AT_CMD_FACTORY_RAPID_TEST_RSP, &out, 1);
 }
@@ -485,30 +535,6 @@ static void handle_audio_test_server(const uint8_t *payload, uint16_t len)
     /* 开始声学测试并等网络就绪；0x8FEE 只由这条异步流程返回一次。 */
     (void)audio_record_enable_after_network_async(audio_test_server_reply, NULL);
 }
-
-/* 产测命令处理回调签名，参数依次为命令载荷和载荷长度。 */
-typedef void (*at_factory_fn_t)(const uint8_t *payload, uint16_t len);
-
-/* 产测命令编号与处理回调的映射项。 */
-typedef struct
-{
-    uint16_t req_id;        /* 需要匹配的产测请求命令编号。 */
-    at_factory_fn_t handler; /* 命令匹配后调用的处理函数。 */
-} at_factory_entry_t;
-
-static const at_factory_entry_t s_factory_table[] =
-{
-    { AT_CMD_FACTORY_TEST_START,        handle_test_start },
-    { AT_CMD_FACTORY_WRITE_WIFI,        handle_write_wifi },
-    { AT_CMD_FACTORY_READ_VERSION,      handle_read_version },
-    { AT_CMD_FACTORY_READ_WIFI_STATUS,  handle_read_wifi_status },
-    { AT_CMD_FACTORY_RAPID_TEST,        handle_rapid_test },
-    { AT_CMD_FACTORY_AUDIO_TEST,        handle_audio_test },
-    { AT_CMD_FACTORY_PLAY_PROMPT,       handle_play_prompt },
-    { AT_CMD_FACTORY_SET_DIALOGUE_MODE, handle_set_dialogue_mode },
-    { AT_CMD_US673_PASSTHROUGH,         handle_passthrough },
-    { AT_CMD_AUDIO_TEST_SERVER_REQ,     handle_audio_test_server },
-}; /* 按请求命令编号查找处理回调的静态分发表。 */
 
 /**
  * @brief 查表分发产测 AT 命令。
