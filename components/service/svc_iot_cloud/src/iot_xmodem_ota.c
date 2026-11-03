@@ -32,12 +32,13 @@
  * 职责：经 AT UART 的 XMODEM 把外部主机 MCU 固件送出去——小固件先落 /mcu 再发，
  *       大固件边下载边透传。
  *
- *   来源（入口 4）          关键链路（本文件）                         去向（出口 4）
+ *   来源（入口 4）          关键链路（本文件）                      去向（出口 5）
  * ① iot_msg 启动本地 ─► start_at_protocol ─► 打包 WRITE_OTA_START ─► 主机
- * ② iot_msg 启动流式 ─► stream_start ─► 建会话 ─► 下载任务 ─► 环形缓冲
- * ③ 主机请求镜像 ─► on_read_ota_start ─┬─[有流式会话]─► prepare_stream ─► 块源 stream_get_block
- *                                      └─[无流式会话]─► 本地文件 prepare
- * ④ 应答/完成回调 ─► write_ota_start_rsp / on_xmodem_done ─────────► 云端（OTA 状态事件）
+ * ② iot_msg 启动流式 ─► stream_start ─► 建会话 ─► 下载任务 ──────► HTTP 下载
+ * ③ 主机请求镜像 ─► on_read_ota_start ┬─[有流式会话]─► prepare_stream ─┐
+ *                                     └─[无流式会话]─► 本地文件 ───────┴─► XMODEM 发送器
+ * ④ 应答/完成回调 ─► write_ota_start_rsp / on_xmodem_done ─┬─► 云端（OTA 状态）
+ *                                                          └─► 事件总线（OTA 开始/结束）
  *
  * [有流式会话] s_stream 非空且未中止
  * 时序：受理 ─► WRITE_OTA_START ─[主机接受]─► 主机请求 READ ─► XMODEM 送镜像 ─► 上报结果
@@ -58,47 +59,10 @@
         (buf)[(off)++] = (uint8_t)((val) & 0xFF);          \
     } while (0)
 
-/* 日志标签，用于标识本模块输出。 */
-static const char *TAG = "iot_xmodem_ota";
-
-/* 覆盖整个 MCU OTA 过程，防止重复 OTA 或删除文件。
- * 本地或流式 OTA 调度任务置位；握手回调、RX 任务中的传输结束回调或流式下载任务
- * 异常退出时清除。任务清理前须确认仍持有 s_stream，避免误清后续会话。
- */
-static volatile bool s_running;
-
-/* 查询是否存在活跃流式会话。 */
-static bool stream_is_active(void);
-
-/**
- * @brief 发布 MCU OTA 结束事件。
- * @return 无返回值。
- */
-static void mcu_ota_end(void)
-{
-    /* 发布 MCU OTA 结束事件。 */
-    app_event_post(APP_EVT_MCU_OTA_END);
-}
-
-/**
- * @brief 查询本地或流式 MCU OTA 是否正在运行。
- * @return true 表示存在 OTA 流程，false 表示当前空闲。
- */
-bool iot_xmodem_ota_is_running(void)
-{
-    /* 返回本地或流式 MCU OTA 状态。 */
-    return s_running || stream_is_active();
-}
-
 /* ── 升级透传（流式） ──────────────────────────────────────────────────────
- * 大于 1M 的固件无法暂存于 /mcu 分区，因此下载和 XMODEM 推送并行：下载任务
- * 将 HTTP 数据块写入 PSRAM 环形缓冲，UART1 RX 任务中的 XMODEM 发送器在外部主机
- * ACK 后从环形缓冲取块。采用 XMODEM-1K（1024 字节块）以提高大镜像发送速度。
- *
- * 过程：mcu_stream 调度任务在 stream_start 中创建上下文并发布至 s_stream；下载任务
- * 持有并在退出时释放。握手拒绝、传输结束、下载失败或主机未请求时均通过设置
- * ctx->abort 触发清理，下载任务会在轮询或接收时限内发现并释放。s_stream_lock
- * 串行化会话发布、撤销及 RX 任务握手期间的上下文访问。
+ * 大固件不落 /mcu：下载任务把 HTTP 数据块写进 PSRAM 环形缓冲，UART1 RX 任务里的
+ * XMODEM 发送器等主机 ACK 后按块取走，下载与推送并行；会话由 stream_start 发布、
+ * 下载任务释放，ctx->abort 触发清理，s_stream_lock 串起会话发布与访问。
  */
 
 /* 环形缓冲较大：下载远快于 115200 推送，缓冲即下载超前量，也是 TCP 空闲期的间隔。
@@ -122,6 +86,10 @@ bool iot_xmodem_ota_is_running(void)
 /* OTA 协议载荷缓冲长度，单位字节。 */
 #define OTA_PAYLOAD_MAX_LEN               128
 
+/* 最近一块的副本：XMODEM 主机 NACK / ACK 超时会重试同一块（再次 get_block 同偏移）。
+ * 环形缓冲是流式的，已 pop 的数据无法重取，所以必须缓存副本供重试；否则重试时
+ * 数据错位，CRC 必错，5 次重试后 CAN 中止，一次噪声就让整场升级失败。
+ */
 typedef struct
 {
     xiot_ota_param_t params;       /* OTA 动作参数快照（url/ver/md5/size） */
@@ -141,9 +109,6 @@ typedef struct
     uint32_t          skip;        /* 全量重下时丢弃的前缀字节数 (= 已推送 delivered) */
     bool              range_unsupported; /* 服务器已明确忽略 Range */
     uint32_t          crc;         /* 运行中 CRC32，初值 0xFFFFFFFF，最终异或 0xFFFFFFFF */
-    /* 最近一块的副本: XMODEM 主机 NACK / ACK 超时会重试同一块 (再次 get_block 同偏移)。
-       环形缓冲是流式的, 已 pop 的数据无法重取, 所以必须缓存副本供重试, 否则重试时
-       数据错位 -> CRC 必错 -> 5 次重试后 CAN 中止, 一次噪声就整场升级失败。 */
     uint8_t           last_block[STREAM_BLOCK_SIZE];
     uint32_t          last_block_offset;   /* 0xFFFFFFFF = 无副本 */
     bool              last_block_valid; /* 最近块副本是否可用于重发。 */
@@ -152,11 +117,22 @@ typedef struct
 }
 mcu_stream_ctx_t;
 
+/* 日志标签，用于标识本模块输出。 */
+static const char *TAG = "iot_xmodem_ota";
+
+/* 覆盖整个 MCU OTA 过程，防止重复 OTA 或删除文件。
+ * 本地或流式 OTA 调度任务置位；握手回调、RX 任务中的传输结束回调或流式下载任务
+ * 异常退出时清除。任务清理前须确认仍持有 s_stream，避免误清后续会话。
+ */
+static volatile bool s_running;
+
 /* 活跃流式会话；无会话时为 NULL，由 s_stream_lock 保护。 */
 static SemaphoreHandle_t s_stream_lock; /* 串行化流式会话的发布与访问。 */
 static mcu_stream_ctx_t *s_stream;       /* 当前发布的流式会话。 */
 
-/* 流式下载任务在文件末尾定义，这里先声明给下面的任务描述引用。 */
+/* 查询是否存在活跃流式会话。 */
+static bool stream_is_active(void);
+/* 流式下载任务在文件末尾定义，这里先声明给 k_stream_task_spec 引用。 */
 static void stream_download_task(void *arg);
 /* 按 AT 集线协议打包镜像描述段（大小/版本/CRC32/MD5）。 */
 static uint16_t ota_put_image_desc(uint8_t *buf, uint16_t off, const xiot_ota_param_t *param,
@@ -172,6 +148,24 @@ static const app_task_spec_t k_stream_task_spec =
     .core_id = APP_TASK_CORE_ANY,
     .caps = 0,
 };
+
+/**
+ * @brief 发布 MCU OTA 结束事件。
+ * @return 无返回值。
+ */
+static void mcu_ota_end(void)
+{
+    app_event_post(APP_EVT_MCU_OTA_END);
+}
+
+/**
+ * @brief 查询本地或流式 MCU OTA 是否正在运行。
+ * @return true 表示存在 OTA 流程，false 表示当前空闲。
+ */
+bool iot_xmodem_ota_is_running(void)
+{
+    return s_running || stream_is_active();
+}
 
 /**
  * @brief 请求取消当前流式会话并唤醒阻塞任务。
@@ -589,7 +583,7 @@ static void stream_prepare_attempt(mcu_stream_ctx_t *c, int attempt, bool full)
 /* 处理一次下载失败：决定下一轮全量重下还是续传，并打一条告警。 */
 static bool stream_retry_full(mcu_stream_ctx_t *c, int ret, int attempt)
 {
-    /* 下载器明确报告不支持 Range 时，后面只能全量重下。 */
+    /* 下载器明确报告不支持 Range 时，只能整份重下。 */
     if (ret == HTTP_UTIL_ERR_RANGE_UNSUPPORTED)
     {
         c->range_unsupported = true;
