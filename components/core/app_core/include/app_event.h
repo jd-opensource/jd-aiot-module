@@ -1,9 +1,4 @@
-/*
- * app_event.h — 基于 FreeRTOS 队列的类型化事件总线。
- *
- * 服务通过发布和订阅主题实现解耦；派发在主控制任务
- * app_event_run 中执行。
- */
+/* 基于 FreeRTOS 队列的类型化事件总线。 */
 
 #pragma once
 
@@ -116,58 +111,16 @@ static inline const void *app_event_payload(const app_event_t *evt)
  */
 typedef void (*app_event_handler_t)(const app_event_t *evt, void *ctx);
 
-/**
- * @brief 初始化事件总线（队列和派发状态）；仅调用一次
- *
- * @note 不创建任务；派发通过调用方任务中的 app_event_run() 执行。
- * @return ESP_OK；队列分配失败时返回 ESP_ERR_NO_MEM
- */
 esp_err_t app_event_init(void);
 
-/**
- * @brief 订阅主题；相同的 (id, handler, ctx) 不重复操作
- *
- * @param[in] id 主题（0 < id < APP_EVT_MAX）
- * @param[in] handler 回调；必须非 NULL 且不得阻塞
- * @param[in] ctx 回传给处理函数的不透明上下文
- * @return ESP_OK、ESP_ERR_INVALID_ARG 或 JOYINSIDE_ERR_REGISTRY_FULL
- */
 esp_err_t app_event_subscribe(app_event_id_t id, app_event_handler_t handler, void *ctx);
 
-/**
- * @brief 移除订阅，必须匹配订阅时的三元组
- *
- * @param[in] id 主题（0 < id < APP_EVT_MAX）
- * @param[in] handler 订阅时使用的回调
- * @param[in] ctx 订阅时使用的上下文
- * @note 从下一个派发事件起生效；用于低功耗关机路径。
- * @return ESP_OK、ESP_ERR_INVALID_ARG 或 ESP_ERR_NOT_FOUND
- */
 esp_err_t app_event_unsubscribe(app_event_id_t id, app_event_handler_t handler, void *ctx);
 
-/**
- * @brief 非阻塞发布无负载主题
- *
- * @param[in] id 主题（0 < id < APP_EVT_MAX）
- * @return ESP_OK、ESP_ERR_INVALID_ARG；队列已满并丢弃事件时返回 ESP_ERR_NO_MEM
- */
 esp_err_t app_event_post(app_event_id_t id);
 
-/**
- * @brief 发布带负载主题；始终复制负载，所有权仍归调用方
- *
- * @param[in] id 主题（0 < id < APP_EVT_MAX）
- * @param[in] data 待复制负载；@p len 为 0 时可为 NULL
- * @param[in] len 负载长度（0 <= len <= APP_EVENT_PAYLOAD_HEAP_MAX）
- * @return ESP_OK、ESP_ERR_INVALID_ARG 或 ESP_ERR_NO_MEM（堆分配失败或队列已满，事件被丢弃）
- */
 esp_err_t app_event_post_data(app_event_id_t id, const void *data, size_t len);
 
-/**
- * @brief 在调用方任务中运行永久阻塞的派发循环
- *
- * @return 无返回值
- */
 void app_event_run(void);
 
 #ifdef __cplusplus

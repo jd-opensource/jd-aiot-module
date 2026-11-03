@@ -1,22 +1,4 @@
-/*
- * app_task_prio.h — 任务调度参数的唯一来源，优先级、核心亲和性和栈大小
- * 在此命名，避免散落字面量。
- *
- * 优先级表（数值越大优先级越高；SMP 双核）
- *   9  CIAS_TX / AI_SEND   UART 发送 + WS 上行：不得饥饿
- *   8  CIAS_RX             US673 帧接收
- *   5  WS_CLIENT / BOOK_PING / RECORD_WS
- *   4  BOOK                低于 WS_CLIENT，避免有声书下载阻塞保活
- *   3  TIMER_SCHED         设备定时器工作任务
- *   1  EVENT_PUMP          主控制任务（app_main）
- *
- * 关键不变量：BOOK(4) < WS_CLIENT(5) == BOOK_PING(5) == RECORD_WS(5)。
- * RECORD_WS 只服务声学测试，录音与有声书不会并行，因此与保活同级。
- * 未重新核对设计依据前不得调整顺序。
- *
- * 核心亲和性：CIAS RX/TX 固定到核心 1，使 US673 UART 时序避开
- * Wi-Fi 和主核心；其余任务不固定核心。
- */
+/* 任务优先级、核心亲和性和栈大小的唯一来源；BOOK(4) < WS_CLIENT(5) 不得随意调整。 */
 
 #pragma once
 
