@@ -232,7 +232,8 @@ static void mon_log_report(const mon_sample_t *s)
  */
 static void mon_report(mon_ctx_t *c)
 {
-    mon_sample_t s; /* 本窗口采集到的指标 */
+    /* 首轮还没有上一窗口基线，load 不参与比较，初值必须固定为 0。 */
+    mon_sample_t s = {0}; /* 本窗口采集到的指标 */
 
     mon_sample_take(&s, c);
 
