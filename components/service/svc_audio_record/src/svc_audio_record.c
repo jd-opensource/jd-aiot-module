@@ -18,6 +18,7 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "lwip/inet.h"
+#include "lwip/sockets.h"
 
 #include "ai_cloud.h"
 #include "app_event.h"
@@ -2445,6 +2446,9 @@ static esp_err_t ws_accept_client(httpd_req_t *req, int fd)
         s_test.ws_generation++;
     }
     s_test.client_fd = fd;
+    /* 录音 PCM 是每 16ms 一个小帧，关掉 Nagle，避免每帧等对端 ACK 被拖到几十毫秒。 */
+    int nodelay = 1;
+    (void)setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &nodelay, sizeof(nodelay));
     send_event("connected", "acoustic test ready");
     return ESP_OK;
 }
