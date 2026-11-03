@@ -1,11 +1,18 @@
-/*
- * 近场唤醒仲裁服务。
+/* ========================= svc_near_wake 框架卡 =========================
+ * 职责：近场唤醒仲裁——多台设备同时被唤醒时只让最近的一台响应。
  *
- * 通过兼容 v1.6.0 的近场仲裁约束 APP_EVT_WAKEUP：经 UDP 组播广播拟合后的
- * 唤醒能量，NimBLE 主机已启动时同时使用 BLE；等待检测窗口后，仅胜出设备
- * 重新投递 APP_EVT_NEAR_WAKE_WIN，供 ai_cloud 按旧唤醒事件处理，失败设备
- * 保持静默。功能关闭、WiFi 不可用或 US673 无 RMS 时直接响应，保持旧版行为。
- */
+ *   来源（入口 4）              关键链路（本模块）                       去向（出口 4）
+ * ① APP_EVT_WAKEUP ─► on_wakeup ─[无需仲裁]─► post_near_wake_win ───► 事件总线
+ *                    └─[需仲裁]─► near_wake_arbitrate ───────────────► 检测通道（UDP/BLE）
+ * ② 两路仲裁结果 ─► on_det_result ─┬─[胜出]─► post_near_wake_win ───► 事件总线
+ *                                  └─[未胜出]─► drv_us673_wake_acknowledge
+ * ③ 云端属性写入 ─► svc_near_wake_set_voice_enabled / set_nearby_enabled ► 写 Flash
+ * ④ 服务 init ─► 读 Flash 开关与拟合参数 ─► 起检测通道
+ *
+ * [无需仲裁] 语音唤醒关闭、近场仲裁关闭、WiFi 未连，或 US673 没有 RMS
+ * 时序：唤醒 → 取 RMS 拟合 → 开窗口 → 两路广播 → 首个结果胜出 → 投递唤醒事件
+ * 文件职责：svc_near_wake.c 仲裁决策 | prox_wakeup_udp.c / prox_wakeup_ble.c 两路通道
+ * ====================================================================== */
 
 #include "svc_near_wake.h"
 
@@ -56,6 +63,21 @@ static portMUX_TYPE s_det_mux = portMUX_INITIALIZER_UNLOCKED;
 static int32_t s_fit_k = RMS_FIT_DEFAULT_K;
 /* RMS 线性拟合截距，按 100 倍定点数保存。 */
 static int32_t s_fit_b = RMS_FIT_DEFAULT_B;
+
+/* 服务描述符引用的 init 与 deinit。 */
+static esp_err_t svc_near_wake_init(void *ctx);
+static esp_err_t svc_near_wake_deinit(void *ctx);
+
+/* 近场唤醒服务的回调与上下文。 */
+static const app_service_t s_service =
+{
+    .name = "svc_near_wake",
+    .init = svc_near_wake_init,
+    .start = NULL,
+    .stop = NULL,
+    .deinit = svc_near_wake_deinit,
+    .ctx = NULL,
+};
 
 /**
  * @brief 从 Flash 读取 RMS 拟合参数，缺失时使用默认值。
@@ -197,12 +219,7 @@ static void on_det_result(bool need_wakeup)
     }
 }
 
-/* ── 唤醒门控（事件泵任务） ─────────────────────────────────────────────── */
-/**
- * @brief 根据开关、网络和 RMS 条件决定直通或启动近场仲裁。
- * @param evt 唤醒事件，本函数无需读取事件内容。
- * @param ctx 订阅回调上下文，本函数未使用。
- */
+/* ── 唤醒事件处理（事件泵任务） ─────────────────────────────────────────── */
 /* 判断这次唤醒是不是不参与仲裁、直接响应；跳过时顺手记一条原因。 */
 static bool near_wake_skip_arbitration(void)
 {
@@ -272,6 +289,11 @@ static void near_wake_arbitrate(float fitted)
     near_wake_start_ble_channel(fitted);
 }
 
+/**
+ * @brief 根据开关、网络和 RMS 条件决定直接响应或启动近场仲裁。
+ * @param evt 唤醒事件，本函数无需读取事件内容。
+ * @param ctx 订阅回调上下文，本函数未使用。
+ */
 static void on_wakeup(const app_event_t *evt, void *ctx)
 {
     (void)evt;
@@ -314,7 +336,7 @@ esp_err_t svc_near_wake_set_voice_enabled(bool enabled)
 {
     /* 语音唤醒开关写入 Flash 的结果。 */
     esp_err_t err = dev_info_set(KV_VOICE_WAKEUP, &enabled, sizeof(enabled));
-    /* 成功写入 Flash 后更新运行态，并在关闭时原子取消当前仲裁。 */
+    /* 成功写入 Flash 后更新内存里的开关，关闭时取消当前仲裁。 */
     if (err == ESP_OK)
     {
         taskENTER_CRITICAL(&s_det_mux);
@@ -354,7 +376,7 @@ esp_err_t svc_near_wake_set_nearby_enabled(bool enabled)
 {
     /* 近场仲裁开关写入 Flash 的结果。 */
     esp_err_t err = dev_info_set(KV_NEARBY_WAKEUP, &enabled, sizeof(enabled));
-    /* 成功写入 Flash 后更新运行态，并在关闭时原子取消当前仲裁。 */
+    /* 成功写入 Flash 后更新内存里的开关，关闭时取消当前仲裁。 */
     if (err == ESP_OK)
     {
         taskENTER_CRITICAL(&s_det_mux);
@@ -428,17 +450,6 @@ static esp_err_t svc_near_wake_deinit(void *ctx)
     (void)prox_wakeup_udp_deinit();
     return ESP_OK;
 }
-
-/* 近场唤醒服务的回调与上下文。 */
-static const app_service_t s_service =
-{
-    .name = "svc_near_wake",
-    .init = svc_near_wake_init,
-    .start = NULL,
-    .stop = NULL,
-    .deinit = svc_near_wake_deinit,
-    .ctx = NULL,
-};
 
 /**
  * @brief 获取用于注册的近场唤醒服务描述符。
