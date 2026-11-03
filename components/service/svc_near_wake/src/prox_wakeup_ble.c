@@ -542,7 +542,10 @@ static int send_nge_msg(int32_t duration)
     return send_adv(adv, (p - adv), duration);
 }
 
-/* 功能：创建定时器并初始化设备表；参数：无；返回：成功返回 0，失败返回 -1。 */
+/**
+ * @brief 创建仲裁窗口定时器并初始化邻近设备表。
+ * @return 成功返回 0，失败返回 -1。
+ */
 int prox_wakeup_ble_init(void)
 {
     wake_params.det_timer = joyinside_timer_create("wake_det", 0, wakeup_det_timer_cb, NULL);
@@ -564,7 +567,10 @@ int prox_wakeup_ble_init(void)
     return prox_wakeup_ble_dev_init();
 }
 
-/* 功能：接入 BLE 栈并开启检测；参数：无；返回：成功返回 0，失败返回 -1。 */
+/**
+ * @brief 接入 BLE 栈并开启邻近设备检测。
+ * @return 成功返回 0，失败返回 -1。
+ */
 int prox_wakeup_ble_start(void)
 {
     /* 检测已启动时保持当前状态并返回成功。 */
@@ -586,7 +592,10 @@ int prox_wakeup_ble_start(void)
     return 0;
 }
 
-/* 功能：停止扫描并清理检测状态；参数：无；返回：固定返回 0。 */
+/**
+ * @brief 停止扫描并清理检测状态。
+ * @return 固定返回 0。
+ */
 int prox_wakeup_ble_stop(void)
 {
     /* 检测尚未启动时无需停止。 */
@@ -603,8 +612,13 @@ int prox_wakeup_ble_stop(void)
     return 0;
 }
 
-/* 计算并保存本机仲裁参数。
- * vol_unit 音量单位，dev_type 设备类型，net_avai 网络可用性，volume 音量。 */
+/**
+ * @brief 计算并保存本机参与仲裁的优先级与音量。
+ * @param vol_unit 音量值的缩放单位。
+ * @param dev_type 本机设备类型。
+ * @param net_avai 本机网络是否可用。
+ * @param volume 本机参与仲裁的音量值。
+ */
 void prox_wakeup_ble_set_local_volume(int vol_unit, int dev_type, bool net_avai, float volume)
 {
     /* 本机仲裁优先级分数。 */
@@ -635,7 +649,11 @@ void prox_wakeup_ble_set_local_volume(int vol_unit, int dev_type, bool net_avai,
     wake_params.vol_unit = vol_unit;
 }
 
-/* 功能：启动仲裁窗口并广播本机数据；参数 cb：结果回调；返回：成功返回 0，失败返回 -1。 */
+/**
+ * @brief 启动仲裁检测窗口并广播本机数据。
+ * @param cb 检测窗口结束后的仲裁结果回调。
+ * @return 成功返回 0，失败返回 -1。
+ */
 int prox_wakeup_ble_start_det_window(det_result_cb_t cb)
 {
     joyinside_log_debug(TAG, "start det window\n");
