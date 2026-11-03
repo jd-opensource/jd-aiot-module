@@ -3,7 +3,7 @@
  *       播放消息，再由 play_engine 单任务串行改共享播放器，避免环形缓冲、所有权
  *       代次和超时恢复被多个调用线程同时改。
  *
- *   来源（入口 6）                本模块链路                        去向（出口 5）
+ *   来源（入口 6）                本模块链路                        去向（出口 6）
  * (1) 云端 TTS ─► drv_us673_play_feed ─► PM_FEED ─► play_data_write ─► 播放环
  * (2) 有声书   ─► us673_play_book_post_feed ─► PM_FEED ─► play_data_write ─► 播放环
  * (3) 0x020A GET ─► engine_on_get ─► play_serve_get_locked ─► 0x020B 数据帧
@@ -18,6 +18,50 @@
  * 文件职责：drv_us673_play.c 共享播放器与消息串行；drv_us673_book.c 书流下载与欠载；
  *           drv_us673_prompt.c 提示音抢占；drv_us673_factory.c 产测音频。
  * ====================================================================== */
+
+#include "drv_us673.h"
+
+#include <string.h>
+
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "freertos/queue.h"
+#include "freertos/semphr.h"
+#include "freertos/idf_additions.h"
+
+#include "joyinside_log.h"
+#include "esp_timer.h"
+#include "esp_heap_caps.h"
+
+#include "app_mem.h"
+#include "app_task.h"
+#include "app_task_prio.h"
+
+/* 消息与控制码处理函数的前向声明，顺序与下方目录一致。 */
+static void engine_on_get(void);
+static void engine_on_tts_end(void);
+static void engine_feed(uint16_t feed_flags, const uint8_t *data, int len);
+static void engine_ctrl(uint16_t ctrl, uint32_t arg, uint32_t sync_id);
+static void ctrl_set_book(uint32_t arg);
+static void ctrl_reset_owner(void);
+static void ctrl_play_end(void);
+static void ctrl_play_reset(void);
+static void ctrl_force_end(uint32_t sync_id);
+static void ctrl_arm_followup(void);
+static void ctrl_clear_followup(void);
+static void ctrl_uplink_begin(void);
+static void ctrl_uplink_clear(void);
+static void ctrl_reply_all_sent(void);
+static void ctrl_book_all_sent(void);
+static void ctrl_set_prebuf(uint32_t arg);
+static void ctrl_recover(uint32_t arg, uint32_t sync_id);
+static void ctrl_drain_timeout(void);
+static void ctrl_ota_begin(void);
+static void ctrl_factory_apply(uint32_t arg, uint32_t sync_id);
+static void ctrl_test_pcm_start(uint32_t request);
+static void ctrl_test_pcm_finish(void);
+static void ctrl_test_pcm_stop(uint32_t request);
+static void ctrl_test_local_reset(uint32_t request);
 
 /* ── 消息目录：play_engine_task 按消息类型分派 ─────────────────────────────
  * PM_GET       → engine_on_get()                 对端要下一块播放数据
@@ -48,24 +92,6 @@
  * PC_TEST_PCM_STOP      → ctrl_test_pcm_stop()      中断测试播放并恢复 MP3
  * PC_TEST_LOCAL_RESET   → ctrl_test_local_reset()   只清本地测试播放状态
  */
-
-#include "drv_us673.h"
-
-#include <string.h>
-
-#include "freertos/FreeRTOS.h"
-#include "freertos/task.h"
-#include "freertos/queue.h"
-#include "freertos/semphr.h"
-#include "freertos/idf_additions.h"
-
-#include "joyinside_log.h"
-#include "esp_timer.h"
-#include "esp_heap_caps.h"
-
-#include "app_mem.h"
-#include "app_task.h"
-#include "app_task_prio.h"
 
 /* 播放队列深度、数据来源标志、各类等待时限和声学测试参数。 */
 #define PLAY_MSG_QUEUE_LEN             16      /* 播放引擎队列最多缓存的消息数 */
