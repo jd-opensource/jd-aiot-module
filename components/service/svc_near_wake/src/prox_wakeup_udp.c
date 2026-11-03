@@ -1,10 +1,18 @@
-/*
- * 移植自 v1.6.0 main/prox_wakeup/udp 的近场唤醒仲裁通道。
- * 兼容现有设备群的线协议：组播 239.0.0.100:10086，载荷为
- * {优先级:1B, RMS:int32 大端}，检测窗口 300 ms；RMS 较大者胜出，
- * 相同时按优先级决胜。RMS 由 svc_near_wake 提供，不再使用旧版本地
- * AFE 麦克风模块。
- */
+/* ====================== 邻近唤醒 UDP 通道 框架卡 ======================
+ * 职责：本机组播自己的优先级和 RMS，同时收邻近设备的组播，窗口结束时判本机是否胜出
+ *
+ *   来源（入口 4）                  关键链路（本模块）                    去向（出口 3）
+ * ① 上层调用 ─┬─► init ─► 建收发套接字与两个定时器，再建接收任务
+ *             └─► start_det_window ─► send_nge_msg ─► udp_sender_send ─► UDP 组播发送
+ * ② UDP 组播报文 ─► udp_task ─► udp_receiver_recv ─► udp_recv_db ─► 设备表
+ * ③ 仲裁窗口超时 ─► wakeup_det_timer_cb ─[已注册结果回调]─► 裁决结果回调
+ * ④ 设备清理超时 ─► del_timer_cb ─► 清空设备表 ─────────────────────────► 设备表
+ *
+ * [前置条件] UDP 服务已初始化；只解析消息类型 0x10、载荷 5 字节的协商报文
+ * 时序：init 建套接字与定时器 → 接收任务收报文 → start_det_window 发送本机 RMS
+ *       → 窗口超时算胜负（RMS 大者胜，相同时比优先级）→ 回调上层 → 清空设备表
+ * 文件职责：prox_wakeup_udp.c 组播收发与仲裁 | prox_wakeup_udp_dev.c 设备表
+ * ==================================================================== */
 
 #include <string.h>
 #include <unistd.h>
@@ -31,7 +39,16 @@ static const char *TAG = "pw_udp";
 
 #define NET_AVAI_SCORE              (40)
 
+#define MAX_RAND_SCORE              (10)
+
 #define NGE_MSG_ID                  (0x10)
+
+#define NEG_MSG_LEN                 (6)
+#define NEG_MSG_DATA_LEN            (5)
+#define PRIORITY_IDX                (0)
+#define VOL_VAL_IDX                 (1)
+#define TYPE_SIZE                   (1)
+#define TYPE_IDX                    (0)
 
 #define DET_TIME_SUB_MS             (0)
 
@@ -44,6 +61,13 @@ static const char *TAG = "pw_udp";
 #define UDP_TASK_PRIO               1
 #define UDP_TASK_CORE               1
 
+
+/* 单行输出本窗口内所有设备：先本机，后各邻近设备，用于人工验证。 */
+typedef struct
+{
+    char buf[256]; /* 仲裁设备信息日志缓冲区。 */
+    int  len;       /* 日志缓冲区当前已用长度。 */
+} prox_dump_t;
 
 /* UDP 近场唤醒服务运行参数。 */
 static struct
@@ -182,10 +206,6 @@ static void udp_sender_deinit(int fd)
     }
 }
 
-/**
- * @brief 创建、绑定并加入 UDP 组播接收端。
- * @return 成功时返回套接字描述符，失败时返回 -1。
- */
 /* 建 UDP 接收套接字并绑到组播端口；失败返回 -1。 */
 static int udp_receiver_bind(void)
 {
@@ -215,6 +235,10 @@ static int udp_receiver_bind(void)
     return fd;
 }
 
+/**
+ * @brief 创建、绑定并加入 UDP 组播接收端。
+ * @return 成功时返回套接字描述符，失败时返回 -1。
+ */
 static int udp_receiver_init(void)
 {
     int fd = udp_receiver_bind(); /* 已经绑定好的接收套接字 */
@@ -260,9 +284,6 @@ static int start_dev_del_timer(uint64_t to_ms)
     return rc;
 }
 
-#define NEG_MSG_DATA_LEN (5)
-#define PRIORITY_IDX (0)
-#define VOL_VAL_IDX (1)
 /**
  * @brief 解析协商数据并刷新邻近设备信息。
  * @param ip_addr 报文来源 IP 地址。
@@ -313,8 +334,6 @@ static void parse_msg(const char *ip_addr, uint8_t type, const uint8_t *data, ui
     }
 }
 
-#define TYPE_SIZE (1)
-#define TYPE_IDX (0)
 /**
  * @brief 提取消息类型并解析接收数据。
  * @param data 接收到的完整报文。
@@ -455,13 +474,6 @@ static bool need_local_need_wakeup(void)
     return (count == 0);
 }
 
-/* 单行输出本窗口内所有设备：先本机，后各邻近设备，用于人工验证。 */
-typedef struct
-{
-    char buf[256]; /* 仲裁设备信息日志缓冲区。 */
-    int  len;       /* 日志缓冲区当前已用长度。 */
-} prox_dump_t;
-
 /**
  * @brief 将设备仲裁信息追加到日志缓冲区。
  * @param dev 待输出的邻近设备。
@@ -532,10 +544,6 @@ static void udp_task(void *arg)
     vTaskDelete(NULL);
 }
 
-/**
- * @brief 初始化 UDP 通道、定时器、设备表和接收任务。
- * @return 成功时返回 0，失败时返回 -1。
- */
 /* 建发送/接收套接字和两个定时器；任一步失败返回 -1。 */
 static int udp_create_resources(void)
 {
@@ -593,6 +601,10 @@ static int udp_start_receiver(void)
     return 0;
 }
 
+/**
+ * @brief 初始化 UDP 通道、定时器、设备表和接收任务。
+ * @return 成功时返回 0，失败时返回 -1。
+ */
 int prox_wakeup_udp_init(void)
 {
     /* 前置条件：已经初始化过时，重复调用直接成功。 */
@@ -687,7 +699,6 @@ static uint8_t get_nge_data(uint8_t *data)
     return (p - data);
 }
 
-#define NEG_MSG_LEN (6)
 /**
  * @brief 组装并发送 UDP 协商消息。
  * @return 成功时返回发送字节数，失败时返回 -1。
@@ -707,7 +718,6 @@ static int send_nge_msg(void)
     return udp_sender_send(s_prox_udp_params.send_fd, data, (p - data));
 }
 
-#define MAX_RAND_SCORE (10)
 /**
  * @brief 计算本机优先级并保存 RMS。
  * @param dev_type 本机设备类型。
