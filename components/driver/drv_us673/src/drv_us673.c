@@ -711,7 +711,9 @@ static esp_err_t cias_uart_open(void)
     {
         return ESP_FAIL;
     }
-    if (uart_driver_install(CIAS_UART_NUM, CIAS_UART_BUF_SIZE * 2, CIAS_UART_BUF_SIZE, 0, NULL, 0) != ESP_OK)
+    /* RX 环形缓冲给到 4 倍（约 65ms）：录音 1Mbps 连续收 PCM 时，
+     * RX 任务偶尔被控制帧处理或日志拖住几十毫秒，缓冲太浅会丢字节导致整帧校验失败。 */
+    if (uart_driver_install(CIAS_UART_NUM, CIAS_UART_BUF_SIZE * 4, CIAS_UART_BUF_SIZE, 0, NULL, 0) != ESP_OK)
     {
         return ESP_FAIL;
     }
