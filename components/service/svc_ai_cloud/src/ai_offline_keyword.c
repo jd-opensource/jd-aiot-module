@@ -1,12 +1,14 @@
 /* ====================== ai_offline_keyword 框架卡 ======================
  * 职责：云端不可用时用本地关键词控制音量和 MCU 动作。
  *
- *   来源（入口 2）                                      去向（出口 3）
+ *   来源（入口 4）                                去向（出口 5）
  * ① APP_EVT_OFFLINE_KEYWORD ─► on_keyword ─► 记录最新动作 ─► 唤醒工作任务
- * ② APP_EVT_OFFLINE_ASR_TIMEOUT ─► on_asr_timeout ─► 关闭窗口 + 停麦克风
- * ③ APP_EVT_AI_CLOUD_CONNECTED ─► on_cloud_connected ─► 退出本地模式
- * 工作任务 ─► 领取动作 ─[目标是 ESP32]─► 本机执行 ─► 播结果提示
- *                       └[目标是 MCU]──► AT 命令转发 ─► 等响应
+ * ② APP_EVT_OFFLINE_ASR_TIMEOUT ─► on_asr_timeout ─► 关窗口 ─► drv_us673_mic_stop
+ * ③ APP_EVT_AI_CLOUD_CONNECTED ─► on_cloud_connected ─► 退出本地模式 ─► drv_us673_mic_stop
+ * ④ 工作任务 ─► 领取动作 ─┬[目标是 ESP32]─► handler ─┬─► dev_info_get（读音量）
+ *                         │                          └─► svc_audio_set_volume
+ *                         ├[目标是 MCU]───► drv_at_uart_send_guarded（等响应）
+ *                         └─► drv_us673_play_prompt（结果提示）
  *
  * [前置条件] 有唤醒让它进本地模式（ai_offline_keyword_on_wake(true)）；云端未连接
  * 时序：唤醒 → 开窗口 → 收关键词 → 排队 → 工作任务执行 → 结果提示 → 超时关窗口
