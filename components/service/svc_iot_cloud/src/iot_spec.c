@@ -1229,7 +1229,7 @@ static void spec_prop_change(const uint8_t *payload, uint16_t payload_len)
 static bool
 event_notify_parse(const uint8_t *payload, uint16_t payload_len, uint8_t *count, xiot_prop_arg_t *arg)
 {
-    /* 变量：当前解析位置，前面九个字节是固定头部。 */
+    /* 变量：当前解析位置；载荷头部九个字节固定。 */
     uint16_t offset = 9;
     for (int i = 0; i < *count; i++)
     {
