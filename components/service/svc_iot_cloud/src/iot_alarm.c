@@ -29,6 +29,24 @@
 #include "iot_property.h"
 #include "object_model.h"
 
+/* =========================== iot_alarm 框架卡 ==========================
+ * 职责：24 槽闹钟的配置、cron 调度、到点播放与云端上报，状态写入 Flash。
+ *
+ *   来源（入口 3）              关键链路（本模块）                    去向（出口 5）
+ * ① 事件总线 2 项 ─┬─[NTP 同步]─► alarm_on_ntp_synced ─► 建 cron 任务 ► esp_cron 调度
+ *                  └─[近场唤醒]─► alarm_on_near_wake ─► 停当前闹钟 ──► 写 Flash
+ * ② cron 到期 ─► alarm_cron_callback ─► 事件队列 ─► alarm_worker_task
+ *                 ─► alarm_event_process ─┬─► drv_us673_play_prompt（本地铃声）
+ *                                         ├─► ai_cloud_speak_text（语音提醒）
+ *                                         └─► xcp_client_send（属性变更）
+ * ③ 云端属性 ─► iot_alarm_prop_read_fill / iot_alarm_prop_write / iot_alarm_notify
+ *                 ─► 槽位表 ↔ 组合值 ─► 写 Flash 或回云端
+ *
+ * [NTP 同步] APP_EVT_NTP_SYNCED；[近场唤醒] APP_EVT_NEAR_WAKE_WIN
+ * 时序：云端写入 → 重建该槽 cron → 到期入队 → 核对仍是当前任务 → 播放 → 上报云端
+ * 文件职责：iot_alarm.c 闹钟表/调度/播放/上报 | iot_timer.c 定时器同构实现
+ * ====================================================================== */
+
 #define IOT_ALARM_BLOB_MAGIC                                0x414C524DU /* Flash 数据格式标识“ALRM”。 */
 #define IOT_ALARM_BLOB_VERSION                              1U /* 当前 Flash 数据格式版本。 */
 #define IOT_ALARM_EVENT_QUEUE_LEN                           IOT_ALARM_SLOT_COUNT /* 最多暂存每槽一次触发。 */
@@ -99,6 +117,25 @@ typedef struct
     int     job_id;                                         /* cron 任务标识，用于丢弃配置替换前的旧事件。 */
 } iot_alarm_event_t;
 
+/* 一次闹钟属性写入的现场：槽位、解析结果、候选数据和待接手的 cron 任务。 */
+typedef struct
+{
+    int               slot;                                 /* 外层 PIID 对应的槽位索引。 */
+    iot_alarm_slot_t  parsed;                               /* 完整解析并校验后的候选槽位。 */
+    iot_alarm_blob_t *candidate;                            /* 待写入 Flash 的候选完整表。 */
+    cron_job         *replacement;                          /* 写入成功后由槽位表持有的新 cron 任务。 */
+} alarm_write_ctx_t;
+
+/* 一次全量闹钟通知的现场：快照、通知数组和设备标识。 */
+typedef struct
+{
+    iot_alarm_blob_t *snapshot;                             /* 锁内复制的完整闹钟表。 */
+    xiot_prop_info_t *infos;                                /* 通知属性标识数组。 */
+    xiot_prop_val_t  *values;                               /* 通知组合值数组。 */
+    uint32_t          built_count;                          /* 已构造成功的组合值数量。 */
+    char              did[IOT_ALARM_DID_MAX];               /* 设备 DID 缓冲区。 */
+} alarm_notify_ctx_t;
+
 static const char *TAG = "iot_alarm";                       /* 日志模块标签。 */
 
 static EXT_RAM_BSS_ATTR iot_alarm_blob_t s_alarm_blob;      /* 闹钟状态与待写 Flash 数据的唯一真值源 */
@@ -124,25 +161,6 @@ static const app_task_spec_t s_alarm_worker_spec =
     .core_id     = APP_TASK_CORE_ANY,
     .caps        = MALLOC_CAP_SPIRAM,                       /* 使用 PSRAM 栈 */
 };
-
-/* 一次闹钟属性写入的现场：槽位、解析结果、候选数据和待接手的 cron 任务。 */
-typedef struct
-{
-    int               slot;                                 /* 外层 PIID 对应的槽位索引。 */
-    iot_alarm_slot_t  parsed;                               /* 完整解析并校验后的候选槽位。 */
-    iot_alarm_blob_t *candidate;                            /* 待写入 Flash 的候选完整表。 */
-    cron_job         *replacement;                          /* 写入成功后由槽位表持有的新 cron 任务。 */
-} alarm_write_ctx_t;
-
-/* 一次全量闹钟通知的现场：快照、通知数组和设备标识。 */
-typedef struct
-{
-    iot_alarm_blob_t *snapshot;                             /* 锁内复制的完整闹钟表。 */
-    xiot_prop_info_t *infos;                                /* 通知属性标识数组。 */
-    xiot_prop_val_t  *values;                               /* 通知组合值数组。 */
-    uint32_t          built_count;                          /* 已构造成功的组合值数量。 */
-    char              did[IOT_ALARM_DID_MAX];               /* 设备 DID 缓冲区。 */
-} alarm_notify_ctx_t;
 
 /**
  * @brief 将外层 PIID 映射到固定槽位。
@@ -581,6 +599,21 @@ static esp_err_t alarm_combination_build(const iot_alarm_slot_t *alarm, xiot_pro
     return ESP_OK;
 }
 
+/* 逐项释放组合值里本模块分配的字符串缓冲区。 */
+static void alarm_combination_free_strings(xiot_props_t *props)
+{
+    /* index 遍历组合值中的动态字符串。 */
+    for (int index = 0; index < props->prop_cnt; index++)
+    {
+        /* 仅字符串类型持有本模块分配的字符缓冲区。 */
+        if (props->vals[index].type == XIOT_PROPERTY_TYPE_STRING)
+        {
+            app_mem_free(props->vals[index].s);
+            props->vals[index].s = NULL;
+        }
+    }
+}
+
 /**
  * @brief 释放本模块构造的闹钟组合属性。
  * @param[in,out] val 待释放组合值。
@@ -598,16 +631,7 @@ void iot_alarm_combination_release(xiot_prop_val_t *val)
     /* 值数组存在时逐项释放字符串字段。 */
     if (props->vals)
     {
-        /* index 遍历组合值中的动态字符串。 */
-        for (int index = 0; index < props->prop_cnt; index++)
-        {
-            /* 仅字符串类型持有本模块分配的字符缓冲区。 */
-            if (props->vals[index].type == XIOT_PROPERTY_TYPE_STRING)
-            {
-                app_mem_free(props->vals[index].s);
-                props->vals[index].s = NULL;
-            }
-        }
+        alarm_combination_free_strings(props);
     }
 
     app_mem_free(props->infos);
