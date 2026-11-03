@@ -1,7 +1,16 @@
-/*
- * 移植自 v1.6.0 main/prox_wakeup/udp/dev。
- * 邻近设备表由互斥锁保护，链表使用 uthash 组件的 utlist 宏。
- */
+/* ====================== 邻近唤醒 UDP 设备表 框架卡 ======================
+ * 职责：按来源 IP 保存邻近设备（优先级、RMS），链表读写都在互斥锁内
+ *
+ *   来源（入口 1）                  关键链路（本模块）                    去向（出口 2）
+ * ① prox_wakeup_udp.c 调用 ─┬─► dev_add ─► 查表并新建或刷新节点 ──────► 设备链表
+ *                           ├─► dev_foreach ─► 逐个调用调用方回调 ────► 调用方回调
+ *                           ├─► dev_del_all ─► 释放 IP 串与节点 ──────► 设备链表
+ *                           └─► dev_get_cnt / dev_init / dev_deinit ─► 计数与锁
+ *
+ * [前置条件] 先用 dev_init 建好互斥锁；接收任务和定时器任务都会进来，读写都在锁内
+ * 时序：dev_init → dev_add → dev_foreach 算胜负 → dev_del_all → dev_deinit
+ * 文件职责：prox_wakeup_udp_dev.c 邻近设备链表
+ * ====================================================================== */
 
 #include <string.h>
 #include <stdlib.h>
@@ -64,14 +73,6 @@ static inline void del_prox_dev(prox_wakeup_udp_dev_t *dev)
     free(dev);
 }
 
-/**
- * @brief 新增或更新 UDP 邻近设备。
- *
- * @param ip_addr 设备的 IP 地址。
- * @param priority 设备的唤醒优先级。
- * @param rms 设备的唤醒音量值。
- * @return 新增或更新的设备节点；IP 地址为空或内存分配失败时返回 NULL。
- */
 /* 新建一个 UDP 邻近设备节点并挂到链表尾；分配失败返回 NULL。 */
 static prox_wakeup_udp_dev_t *prox_udp_dev_create(const char *ip_addr, uint8_t len)
 {
@@ -100,6 +101,14 @@ static prox_wakeup_udp_dev_t *prox_udp_dev_create(const char *ip_addr, uint8_t l
     return dev;
 }
 
+/**
+ * @brief 新增或更新 UDP 邻近设备。
+ *
+ * @param ip_addr 设备的 IP 地址。
+ * @param priority 设备的唤醒优先级。
+ * @param rms 设备的唤醒音量值。
+ * @return 新增或更新的设备节点；IP 地址为空或内存分配失败时返回 NULL。
+ */
 prox_wakeup_udp_dev_t *prox_wakeup_udp_dev_add(const char *ip_addr, uint8_t priority, int32_t rms)
 {
     prox_wakeup_udp_dev_t *dev = NULL; /* 新增或已存在的目标设备节点 */
