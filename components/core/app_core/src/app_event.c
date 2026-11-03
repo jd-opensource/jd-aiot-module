@@ -9,6 +9,19 @@
 
 #include "joyinside_log.h"
 
+/* ============================ app_event 框架卡 ============================
+ * 职责：进程内事件总线，管订阅表增删、事件入队与按注册顺序派发。
+ *
+ *   来源（入口 3）                关键链路（本模块）                    去向（出口 3）
+ * ① 各服务 subscribe/unsubscribe ─► 查重/查匹配项 ─► 追加或前移一项 ─► 订阅表 s_subs
+ * ② 各服务 app_event_post(_data) ─► 参数检查 ─► 复制负载 ─► 入队 ────► 事件队列 s_queue
+ * ③ 派发任务 app_event_run ──────► 取队列 ─► 按订阅顺序回调 ────────► 各服务处理函数
+ *
+ * [前置条件] 订阅：主题在范围内且处理函数非空；发布：主题在范围内、负载不超上限
+ * 时序：app_event_post → [前置条件] → app_event_copy_payload → 队列 → app_event_run
+ *       → app_event_dispatch → 各服务处理函数 → 释放 PSRAM 负载
+ * ======================================================================== */
+
 /* 事件队列能缓存的条数。 */
 #define APP_EVENT_QUEUE_LEN                        32
 /* 订阅槽位数。当前已有 33+ 个服务订阅（app_system 15、ai_cloud+reconnect 7、at_uart 4 等），
@@ -94,6 +107,16 @@ esp_err_t app_event_subscribe(app_event_id_t id, app_event_handler_t handler, vo
     return ESP_OK;
 }
 
+/* 把 index 之后的订阅项整体前移一格，并减少订阅数量；调用方已找到要删除的项。 */
+static void app_event_remove_at(size_t index)
+{
+    for (size_t j = index; j + 1 < s_sub_count; j++)
+    {
+        s_subs[j] = s_subs[j + 1];
+    }
+    s_sub_count--;
+}
+
 /**
  * @brief 取消指定事件订阅。
  * @param[in] id 待取消订阅的事件主题。
@@ -113,14 +136,10 @@ esp_err_t app_event_unsubscribe(app_event_id_t id, app_event_handler_t handler, 
     /* 逐项查找完全匹配的订阅。 */
     for (size_t i = 0; i < s_sub_count; i++)
     {
-        /* 三项都相同时，把后面各项往前挪一格，保持订阅表紧凑。 */
+        /* 三项都相同时移除该项，其余订阅项前移一格，保持订阅表紧凑。 */
         if (s_subs[i].id == id && s_subs[i].handler == handler && s_subs[i].ctx == ctx)
         {
-            for (size_t j = i; j + 1 < s_sub_count; j++)
-            {
-                s_subs[j] = s_subs[j + 1];
-            }
-            s_sub_count--;
+            app_event_remove_at(i);
             return ESP_OK;
         }
     }
@@ -221,6 +240,19 @@ esp_err_t app_event_post_data(app_event_id_t id, const void *data, size_t len)
     return ESP_OK;
 }
 
+/* 按订阅表顺序把事件交给每个订阅者；注册顺序就是回调顺序。 */
+static void app_event_dispatch(const app_event_t *evt)
+{
+    for (size_t i = 0; i < s_sub_count; i++)
+    {
+        /* 订阅主题与当前事件主题相同时调用处理函数。 */
+        if (s_subs[i].id == evt->id)
+        {
+            s_subs[i].handler(evt, s_subs[i].ctx);
+        }
+    }
+}
+
 /**
  * @brief 在当前任务中持续派发事件。
  * @return 无返回值。
@@ -232,15 +264,7 @@ void app_event_run(void)
     /* 队列取到事件就一直派发下去。 */
     while (xQueueReceive(s_queue, &evt, portMAX_DELAY) == pdTRUE)
     {
-        /* 按订阅表顺序回调，注册顺序就是回调顺序。 */
-        for (size_t i = 0; i < s_sub_count; i++)
-        {
-            /* 订阅主题与当前事件主题相同时调用处理函数。 */
-            if (s_subs[i].id == evt.id)
-            {
-                s_subs[i].handler(&evt, s_subs[i].ctx);
-            }
-        }
+        app_event_dispatch(&evt);
         /* 所有订阅者执行完毕后，释放可能分配的溢出块。 */
         app_mem_free(evt.heap);
     }
