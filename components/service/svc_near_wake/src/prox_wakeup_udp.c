@@ -2,7 +2,8 @@
  * 职责：本机组播自己的优先级和 RMS，同时收邻近设备的组播，窗口结束时判本机是否胜出
  *
  *   来源（入口 4）                  关键链路（本模块）                    去向（出口 3）
- * ① 上层调用 ─┬─► init ─► 建收发套接字与两个定时器，再建接收任务
+ * ① 上层调用 ─┬─► init ─► 建收发套接字、两个定时器和接收任务
+ *             ├─► deinit ─► 关套接字、释放定时器与设备表
  *             └─► start_det_window ─► send_nge_msg ─► udp_sender_send ─► UDP 组播发送
  * ② UDP 组播报文 ─► udp_task ─► udp_receiver_recv ─► udp_recv_db ─► 设备表
  * ③ 仲裁窗口超时 ─► wakeup_det_timer_cb ─[已注册结果回调]─► 裁决结果回调
