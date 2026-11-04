@@ -115,7 +115,7 @@ endmenu
 menu "Joyinside Debug"
 	config TD_ENABLE_DEBUG_LOG
 		bool "Enable time-delay debug probe (X/Y latency log)"
-		default y
+		default n
 		help
 			Build the end-to-end latency probe (main/lat_probe.c) and the
 			measurement hooks scattered in audio.c / joyinside.c.
