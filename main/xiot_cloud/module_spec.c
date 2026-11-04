@@ -3,6 +3,7 @@
 #include <string.h>
 #include <strings.h>
 
+#include "joyinside_err.h"
 #include "xcp_client.h"
 #include "cloud.h"
 #include "object_model.h"
@@ -1235,7 +1236,7 @@ void service_alarm_change(int prop_count, int piids[])
 
     for (i = 0; i < count; i++) {
         infos[i].did = did_get()?did_get():"@@@@@@@@";
-        infos[i].siid = SRV_JOYINSIDE_ID;
+        infos[i].siid = SRV_ALARM_ID;
     }
 
     char ids[XIOT_CLOUD_MSG_ID_STRING_SIZE] = {0};
@@ -1352,7 +1353,7 @@ void service_alarm_write(int piid, xiot_prop_val_t *val, xiot_prop_result_t *res
         switch(props->infos[i].piid) {
             case SRV_ALARM_PROP_CRON_ID: {
                 if (props->vals[i].type == XIOT_PROPERTY_TYPE_STRING) {
-                    schedule = props->vals[i].s;
+                    schedule = props->vals[i].s;     
                 }
             }break;
             case SRV_ALARM_PROP_ALARM_TEXT_ID: {
@@ -1386,10 +1387,13 @@ void service_alarm_write(int piid, xiot_prop_val_t *val, xiot_prop_result_t *res
         used?"true":"false",
         play_mode,
         time_mode, 
-        alarm_text);
+        alarm_text?alarm_text:"NULL");
     int text_len = alarm_text?strlen(alarm_text):0;
-    cron_alarm_job_modify(piid - SRV_ALARM_PROP_ALARM_1_ID, 
-        schedule, enable, used, play_mode, time_mode, text_len, alarm_text);
+    if (cron_alarm_job_modify(piid - SRV_ALARM_PROP_ALARM_1_ID, 
+        schedule, enable, used, play_mode, time_mode, text_len, alarm_text) != JOYINSIDE_ERR_OK) {
+            result->status = -1;
+            result->description = "cron illegal expression";
+        }
 
     return;
 }

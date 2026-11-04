@@ -11,12 +11,16 @@
 
 #include "joyinside_err.h"
 #include "joyinside_log.h"
+#include "joyinside_time.h"
 
 #include "esp_cron.h"
 
 #include "joyinside.h"
 
 #include "audio.h"
+
+#include "object_model.h"
+#include "module_spec.h"
 
 #define ARALRM_JOB_FILE_DIR "/v/a"
 #define ALARM_JOB_MAX 24
@@ -281,7 +285,7 @@ static joyinside_err_t read_spec_job(int i, alarm_job_t *job)
         }
     }
 
-    joyinside_log_debug("job index: %d, alarm_text: %s", job->index, job->_alarm_text);
+    joyinside_log_debug("job index: %d, alarm_text: %s", job->index, job->_alarm_text?job->_alarm_text:"NULL");
 
     ret = JOYINSIDE_ERR_OK;
 read_spec_job_end:
@@ -299,6 +303,16 @@ read_spec_job_end:
     return ret;
 }
 
+static void default_alarm_remind(void)
+{
+    system_time_t time;
+    system_time_get(&time);
+    char buf[64] = {0};
+    snprintf(buf, sizeof(buf), "现在是北京时间:%d年%d月%d日， %d时%d分, 请注意日程安排", time.year, time.month, time.day, time.hour, time.second);
+    joyinside_cloud_text_to_speech(buf);
+    return ;
+}
+
 extern void audio_chat_exit(int);
 
 static void cron_job_trigger_callback(cron_job *job)
@@ -314,7 +328,11 @@ static void cron_job_trigger_callback(cron_job *job)
     } else {
         if (joyinside_cloud_is_connected()) {
             audio_chat_exit(-1);
-            joyinside_cloud_text_to_speech(alarm_job->_alarm_text);
+            if (alarm_job->_alarm_text_len > 0) {
+                joyinside_cloud_text_to_speech(alarm_job->_alarm_text);
+            } else {
+                default_alarm_remind();
+            }            
         } else {
             ret = joyinside_cloud_connect();
             if (ret != JOYINSIDE_ERR_OK) {
@@ -326,7 +344,11 @@ static void cron_job_trigger_callback(cron_job *job)
             int wait_ms = 0;
             while(wait_ms < WAIT_MAX_MS) {
                 if (joyinside_cloud_is_connected()) {
-                    joyinside_cloud_text_to_speech(alarm_job->_alarm_text);
+                    if (alarm_job->_alarm_text_len > 0) {
+                        joyinside_cloud_text_to_speech(alarm_job->_alarm_text);
+                    } else {
+                        default_alarm_remind();
+                    }   
                     break;
                 }
                 vTaskDelay(pdMS_TO_TICKS(WAIT_ONCE_MS));
@@ -338,6 +360,8 @@ static void cron_job_trigger_callback(cron_job *job)
         alarm_job->used = true;
         write_spec_job(alarm_job);
         //Spec notify
+        int piid = alarm_job->index + SRV_ALARM_PROP_ALARM_1_ID;
+        service_alarm_change(1, &piid);
     }
 }
 
@@ -363,18 +387,12 @@ static joyinside_err_t ___alarm_job_cron_option(int index)
         cron_job_destroy(job->cron);
     } else if (job->cron && job->enable) {
         //3. 创建过，但需要使能
-        if (cron_job_has_loaded(job->cron)) {
-            //3.1 加载运行过，或者正在运行中，但需要使能
-            cron_job_load_expression(job->cron, job->schedule);
-        } else {
-            //3.1 异常情况下，没有schedule记录了，需要重新创建一次
-            cron_job_destroy(job->cron);
-            job->cron = cron_job_create(job->schedule, 
-                    cron_job_trigger_callback, (void *)job);
-            if (!job->cron) {
-                joyinside_log_err("cron_job_create in no schedule error.");
-                ret = JOYINSIDE_ERR_FAIL;
-            }
+        cron_job_destroy(job->cron);
+        job->cron = cron_job_create(job->schedule, 
+                cron_job_trigger_callback, (void *)job);
+        if (!job->cron) {
+            joyinside_log_err("cron_job_create in no schedule error.");
+            ret = JOYINSIDE_ERR_FAIL;
         }
     }  /* else if (!job->cron && !job->enable) {
         //4 没有创建过，也不便能的情况
@@ -428,13 +446,18 @@ joyinside_err_t cron_alarm_job_modify(int index,
         job->_alarm_text_len = _alarm_text_len;
     }
 
-    int ret = write_spec_job(job);
+    int ret = ___alarm_job_cron_option(index);
     if (ret != JOYINSIDE_OK) {
-        joyinside_log_err("Save the alarm to file error.");
+        joyinside_log_err("___alarm_job_cron_option failed");
         return ret;
     }
 
-    return ___alarm_job_cron_option(index);
+    ret = write_spec_job(job);
+    if (ret != JOYINSIDE_OK) {
+        joyinside_log_err("Save the alarm to file error.");
+    }
+
+    return ret;
 }
 
 joyinside_err_t cron_alarm_init()
