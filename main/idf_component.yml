@@ -29,4 +29,3 @@ dependencies:
   espressif/gmf_audio: "~1.1"
   shootao/esp_elastic_pcm_buffer: 0.5.3
   espressif/button: =*
-  bubao/esp_cron: ^0.0.7
