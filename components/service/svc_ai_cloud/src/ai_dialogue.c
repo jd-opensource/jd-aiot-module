@@ -1,8 +1,9 @@
 /* ========================== ai_dialogue 框架卡 ==========================
  * 职责：AT 模组与云端对话之间的桥接：轮次开关、字幕转发、结束会话。
  *
- *   来源（入口 3）                    关键链路（本模块）                    去向（出口 3）
- * ① AT 命令帧 ─► ai_dialogue_on_at_frame ─► handle_xxx（6 个命令） ─────► AT 回应帧
+ *   来源（入口 3）                    关键链路（本模块）                    去向（出口 4）
+ * ① AT 命令帧 ─► ai_dialogue_on_at_frame ─┬─► handle_xxx（6 个命令） ─────► AT 回应帧
+ *                                        └─[0x040A]─► 结束会话 + 退出提示音 ─► 放音
  * ② 会话层 ───► forward_tts / forward_asr ─► subtitle_send ──────────────► AT 字幕帧
  * ③ 会话层 ───► ai_dialogue_end_session ─► 有声书/音频/会话/计时复位 ───► APP 云端打断 + 模组对话结束
  *
@@ -221,14 +222,18 @@ static void handle_mic_enable(const uint8_t *payload, uint16_t len)
     joyinside_log_info(TAG, "MIC_ENABLE: audio_enable=%d", (int)enable);
 }
 
-/* 结束正在进行的对话轮次，并回复模组停止响应。 */
+/* 按主机要求立即退出对话：停掉本轮播报，播退出提示音，并回复模组停止响应。 */
 static void handle_audio_stop_req(void)
 {
-    /* 当前轮次仍开启时结束会话；已结束时只需返回停止响应。 */
+    /* 主机 0x040A 要求退出：本轮仍开启时结束会话并播"对话已退出"提示音。 */
     if (s_in_chat)
     {
+        /* 结束会话里的 play_reset 会立刻打断正在播的云端回复。 */
         ai_dialogue_end_session(true);
+        drv_us673_play_prompt("voice_exit.mp3");
     }
+
+    /* 本轮已结束时只回停止响应，不重复播提示音。 */
     drv_at_uart_raw_send(AT_CMD_AUDIO_STOP_RSP, NULL, 0);
 }
 
