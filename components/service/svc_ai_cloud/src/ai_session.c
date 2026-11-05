@@ -971,31 +971,26 @@ static bool ws_text_parse_step(void)
     return true;
 }
 
-/* 判断文本帧首块（跳过前导空白）是否是一个 JSON 对象；0 字节块和纯空白块按正常处理。 */
-static bool is_json_object_start(const esp_websocket_event_data_t *data)
+/* 取本块第一个非空白字节，返回 0 表示本块没有内容可判断（空块或纯空白块）。 */
+static char first_content_byte(const esp_websocket_event_data_t *data)
 {
     /* 本块数据的首字节。 */
     const char *p = (const char *)data->data_ptr;
     /* 本块还可检查的字节数。 */
     int remain = data->data_len;
 
-    /* 0 字节块没有内容可判断。 */
-    if (remain <= 0)
-    {
-        return true;
-    }
     /* 跳过前导空白，避免服务端排版差异造成误判。 */
     while (remain > 0 && (*p == ' ' || *p == '\r' || *p == '\n' || *p == '\t'))
     {
         p++;
         remain--;
     }
-    /* 整块都是空白时无法判断，按正常处理。 */
-    if (remain == 0)
+    /* 整块都是空白时没有可判断内容。 */
+    if (remain <= 0)
     {
-        return true;
+        return 0;
     }
-    return *p == '{';
+    return *p;
 }
 
 /**
@@ -1010,13 +1005,15 @@ static bool is_text_frame_broken(const esp_websocket_event_data_t *data)
     {
         return s_misalign_events > 0;
     }
-    /* 零字节事件没有内容可判断，也不改变连续坏帧计数。 */
-    if (data->data_len <= 0)
+    /* 本块第一个非空白字节；0 表示空块或纯空白块，没有内容可判断。 */
+    char first = first_content_byte(data);
+    /* 没有内容可判断的块沿用首块判定，也不清除连续坏帧计数。 */
+    if (first == 0)
     {
-        return false;
+        return s_misalign_events > 0;
     }
-    /* 合法首块结束连续异常，恢复正常解析。 */
-    if (is_json_object_start(data))
+    /* 首块以 '{' 开头说明帧对齐正常，清掉连续坏帧计数。 */
+    if (first == '{')
     {
         s_misalign_events = 0;
         return false;
