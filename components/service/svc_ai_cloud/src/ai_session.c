@@ -82,7 +82,7 @@ static char *s_text_data;
 /* 文本累积缓冲区当前有效字节数。 */
 static int s_text_data_len;
 
-/* 连续出现"文本帧首块不是 JSON 对象"的次数，用于发现 WS 帧错位（只由 WS 任务读写）。 */
+/* 连续异常文本帧数，达到阈值后保持并丢弃坏帧续块；只由 WS 任务读写。 */
 static int s_misalign_events;
 
 /* 上行可用标志：WS 任务收到 SERVER_VOICE_CHAT_UPDATED 后置 true，
@@ -1001,22 +1001,34 @@ static bool is_json_object_start(const esp_websocket_event_data_t *data)
     return *p == '{';
 }
 
-/* 检查文本帧是否已经错位：连续多次首块不是 JSON 对象时清空累积缓冲并返回 true。 */
+/**
+ * @brief 检查连续异常文本帧，达到阈值时清空缓冲并丢弃整帧。
+ * @param data 当前 WS 文本数据块，包含帧内偏移和本块内容。
+ * @return true 表示丢弃当前块，false 表示交给文本解析流程。
+ */
 static bool is_text_frame_broken(const esp_websocket_event_data_t *data)
 {
-    /* 只看一帧的首个数据块，后续块本来就不从 '{' 开始。 */
-    if (data->payload_offset != 0 || is_json_object_start(data))
+    /* 续块不代表新帧，零字节事件没有内容；两者沿用本帧判定且不改变计数。 */
+    if (data->payload_offset != 0 || data->data_len <= 0)
+    {
+        return s_misalign_events >= AI_SESSION_MISALIGN_ABORT;
+    }
+    /* 合法首块结束连续异常，恢复正常解析。 */
+    if (is_json_object_start(data))
     {
         s_misalign_events = 0;
         return false;
     }
-    s_misalign_events++;
+    /* 仅在未达到阈值时累加，达到后保持以丢弃该坏帧的全部续块。 */
+    if (s_misalign_events < AI_SESSION_MISALIGN_ABORT)
+    {
+        s_misalign_events++;
+    }
     /* 连续多次才判定错位，单次异常仍按原流程尝试解析。 */
     if (s_misalign_events < AI_SESSION_MISALIGN_ABORT)
     {
         return false;
     }
-    s_misalign_events = 0;
     s_text_data_len = 0;
     joyinside_log_err(TAG, "WS text frame misaligned %d times, drop accumulated data",
                       AI_SESSION_MISALIGN_ABORT);
