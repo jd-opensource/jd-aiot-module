@@ -37,9 +37,6 @@ static const char *TAG = "ai_session";
 /* WS 文本流最大累积长度；超长或乱码帧将被丢弃。 */
 #define WS_FRAME_MAX             (24 * 1024 + 512)
 
-/* 连续这么多个文本帧首块都不是 JSON 对象才判定 WS 帧错位，避免服务端偶尔的非 JSON 文本误判。 */
-#define AI_SESSION_MISALIGN_ABORT 2
-
 /* 单轮对话唤醒词去重，必须与 US673 KWS 模型一致。
  * 唯一来源为 Kconfig.projbuild 中的 CONFIG_WAKEUP_WORD。 */
 #define AI_WAKEUP_WORD           CONFIG_WAKEUP_WORD
@@ -82,7 +79,7 @@ static char *s_text_data;
 /* 文本累积缓冲区当前有效字节数。 */
 static int s_text_data_len;
 
-/* 连续异常文本帧数，达到阈值后保持并丢弃坏帧续块；只由 WS 任务读写。 */
+/* 连续异常文本帧数：首块不是 JSON 对象时累加，合法首块清零；用于丢弃坏帧续块并记日志。 */
 static int s_misalign_events;
 
 /* 上行可用标志：WS 任务收到 SERVER_VOICE_CHAT_UPDATED 后置 true，
@@ -1002,16 +999,21 @@ static bool is_json_object_start(const esp_websocket_event_data_t *data)
 }
 
 /**
- * @brief 检查连续异常文本帧，达到阈值时清空缓冲并丢弃整帧。
+ * @brief 检查文本帧是否错位：首块不是 JSON 对象时丢弃整帧（含续块）。
  * @param data 当前 WS 文本数据块，包含帧内偏移和本块内容。
  * @return true 表示丢弃当前块，false 表示交给文本解析流程。
  */
 static bool is_text_frame_broken(const esp_websocket_event_data_t *data)
 {
-    /* 续块不代表新帧，零字节事件没有内容；两者沿用本帧判定且不改变计数。 */
-    if (data->payload_offset != 0 || data->data_len <= 0)
+    /* 坏帧的续块没有独立信息，跟着首块一起丢弃；合法帧续块照常解析。 */
+    if (data->payload_offset != 0)
     {
-        return s_misalign_events >= AI_SESSION_MISALIGN_ABORT;
+        return s_misalign_events > 0;
+    }
+    /* 零字节事件没有内容可判断，也不改变连续坏帧计数。 */
+    if (data->data_len <= 0)
+    {
+        return false;
     }
     /* 合法首块结束连续异常，恢复正常解析。 */
     if (is_json_object_start(data))
@@ -1019,19 +1021,10 @@ static bool is_text_frame_broken(const esp_websocket_event_data_t *data)
         s_misalign_events = 0;
         return false;
     }
-    /* 仅在未达到阈值时累加，达到后保持以丢弃该坏帧的全部续块。 */
-    if (s_misalign_events < AI_SESSION_MISALIGN_ABORT)
-    {
-        s_misalign_events++;
-    }
-    /* 连续多次才判定错位，单次异常仍按原流程尝试解析。 */
-    if (s_misalign_events < AI_SESSION_MISALIGN_ABORT)
-    {
-        return false;
-    }
+    /* 首块不是 JSON 对象：立即丢弃并清空累积数据，绝不写进缓冲。 */
+    s_misalign_events++;
     s_text_data_len = 0;
-    joyinside_log_err(TAG, "WS text frame misaligned %d times, drop accumulated data",
-                      AI_SESSION_MISALIGN_ABORT);
+    joyinside_log_err(TAG, "WS text frame misaligned, drop frame (consecutive=%d)", s_misalign_events);
     return true;
 }
 
