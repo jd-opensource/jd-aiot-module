@@ -25,6 +25,7 @@
 #include "cron_alarm.h"
 
 #include "protocol.h"
+#include "xiot_protocol.h"
 
 static int64_t prop_val_to_int(const xiot_prop_val_t *val)
 {
@@ -60,8 +61,12 @@ static inline void cloud_property_val_release(xiot_prop_val_t *val)
         return;
     }
 
-    if (val->type == XIOT_PROPERTY_TYPE_STRING)
-        free(val->s);
+    if (val->type == XIOT_PROPERTY_TYPE_STRING) {
+        if (val->s) {
+            free(val->s);
+        }
+    }
+        
 }
 
 static void service_timer_prop_val_set(int piid, xiot_prop_val_t *val)
@@ -442,7 +447,7 @@ void service_wifi_notify()
     infos[count].siid = SRV_WIFI_ID; 
     infos[count].piid = SRV_WIFI_PROP_IPV4_ADDR_ID;
     vals[count].type = XIOT_PROPERTY_TYPE_STRING;
-    vals[count].s = ip?strdup(ip):NULL;
+    vals[count].s = ip?strdup(ip):strdup("");
     count++;
 
     char *mac = wifi_manager_get_mac();
@@ -450,7 +455,7 @@ void service_wifi_notify()
     infos[count].siid = SRV_WIFI_ID;
     infos[count].piid = SRV_WIFI_PROP_MAC_ID;
     vals[count].type = XIOT_PROPERTY_TYPE_STRING;
-    vals[count].s = mac?strdup(mac):NULL;
+    vals[count].s = mac?strdup(mac):strdup("");
     count++;
 
     char *mask = wifi_manager_get_mask();
@@ -458,7 +463,7 @@ void service_wifi_notify()
     infos[count].siid = SRV_WIFI_ID;
     infos[count].piid = SRV_WIFI_PROP_IPV4_MASK_ID;
     vals[count].type = XIOT_PROPERTY_TYPE_STRING;
-    vals[count].s = mask?strdup(mask):NULL;
+    vals[count].s = mask?strdup(mask):strdup("");
     count++;
 
     infos[count].did = did_get()?did_get():"@@@@@@@@";
@@ -488,17 +493,17 @@ void service_wifi_read(int piid, xiot_prop_result_t *result)
         case SRV_WIFI_PROP_IPV4_ADDR_ID: {
             char *ip = wifi_manager_get_ip();
             result->val.type = XIOT_PROPERTY_TYPE_STRING;
-            result->val.s = ip?strdup(ip):NULL;
+            result->val.s = ip?strdup(ip):strdup("");
         }break;
         case SRV_WIFI_PROP_MAC_ID: {
             char *mac = wifi_manager_get_mac();
             result->val.type = XIOT_PROPERTY_TYPE_STRING;
-            result->val.s = mac?strdup(mac):NULL;
+            result->val.s = mac?strdup(mac):strdup("");
         }break;
         case SRV_WIFI_PROP_IPV4_MASK_ID: {
             char *mask = wifi_manager_get_mask();
             result->val.type = XIOT_PROPERTY_TYPE_STRING;
-            result->val.s = mask?strdup(mask):NULL;
+            result->val.s = mask?strdup(mask):strdup("");
         }break;
         case SRV_WIFI_PROP_RSSI_ID: {
             result->val.type = XIOT_PROPERTY_TYPE_INT8;
@@ -1072,20 +1077,12 @@ void service_joyinside_write(int piid, xiot_prop_val_t *val, xiot_prop_result_t 
 #define  ALARM_COMBIN_PROP_COUNT 6
 void service_alarm_notify()
 {
-    int i, j, count = 0, prop_count = SRV_ALARM_PROP_ALARM_24_ID - SRV_ALARM_PROP_ALARM_1_ID + 1;
-    xiot_prop_info_t *infos = heap_caps_malloc((prop_count) * sizeof(xiot_prop_info_t), MALLOC_CAP_SPIRAM);
-    if (!infos) {
-        return;
-    }
-    xiot_prop_val_t *vals = heap_caps_malloc((prop_count) * sizeof(xiot_prop_val_t), MALLOC_CAP_SPIRAM);
-    if (!vals) {
-        free(infos);
-        return;
-    }
-    memset(infos, 0, prop_count * sizeof(xiot_prop_info_t));
-    memset(vals, 0, prop_count * sizeof(xiot_prop_val_t));
+    int i, j, prop_count = SRV_ALARM_PROP_ALARM_24_ID - SRV_ALARM_PROP_ALARM_1_ID + 1;
 
     for (i = 0; i < prop_count; i++) {
+        xiot_prop_info_t info[1] = {0};
+        xiot_prop_val_t val[1] = {0};
+
         struct xiot_props_s *cp = heap_caps_malloc(sizeof(xiot_props_t), MALLOC_CAP_SPIRAM);
         if (!cp) {
             joyinside_log_err("OOM at alloc the xiot_props_s(%d) in alarm notify", i);
@@ -1109,12 +1106,12 @@ void service_alarm_notify()
         char *schedule = alarm_job_get_schedule(i);
         cp->infos[0].piid = SRV_ALARM_PROP_CRON_ID;
         cp->vals[0].type = XIOT_PROPERTY_TYPE_STRING;
-        cp->vals[0].s = schedule?strdup(schedule):NULL;
+        cp->vals[0].s = schedule?strdup(schedule):strdup("");
 
         char *text = alarm_job_get_text(i);
         cp->infos[1].piid = SRV_ALARM_PROP_ALARM_TEXT_ID;
         cp->vals[1].type = XIOT_PROPERTY_TYPE_STRING;
-        cp->vals[1].s = text?strdup(text):NULL;
+        cp->vals[1].s = text?strdup(text):strdup("");
 
         cp->infos[2].piid = SRV_ALARM_PROP_ENABLE_ID;
         cp->vals[2].type = XIOT_PROPERTY_TYPE_BOOL;
@@ -1137,27 +1134,21 @@ void service_alarm_notify()
             cp->infos[j].siid = SRV_ALARM_ID;
         }
 
-        infos[count].piid = SRV_ALARM_PROP_ALARM_1_ID+i;   
-        vals[count].type = XIOT_PROPERTY_TYPE_COMBINATION;
-        vals[count].p = cp;
-        count++;
-    }
+        info[0].piid = SRV_ALARM_PROP_ALARM_1_ID+i;   
+        val[0].type = XIOT_PROPERTY_TYPE_COMBINATION;
+        val[0].p = cp;
+    
+        info[0].did = did_get()?did_get():"@@@@@@@@";
+        info[0].siid = SRV_ALARM_ID;
 
-    for (i = 0; i < count; i++) {
-        infos[i].did = did_get()?did_get():"@@@@@@@@";
-        infos[i].siid = SRV_ALARM_ID;
+        char ids[XIOT_CLOUD_MSG_ID_STRING_SIZE] = {0};
+        xcp_client_get_packet_id(get_xcp_client_ctx(), ids);
+        cJSON *prop_notify = xiot_property_notify_message_create(ids, info, val, 1);
+        xcp_client_send(get_xcp_client_ctx(), prop_notify);
+  
+        cloud_property_val_release(&val[0]);
+        cJSON_Delete(prop_notify);
     }
-
-    char ids[XIOT_CLOUD_MSG_ID_STRING_SIZE] = {0};
-    xcp_client_get_packet_id(get_xcp_client_ctx(), ids);
-    cJSON *prop_notify = xiot_property_notify_message_create(ids, infos, vals, count);
-    xcp_client_send(get_xcp_client_ctx(), prop_notify);
-    for (i = 0; i < count; i++) {
-        cloud_property_val_release(vals + i);
-    }    
-    free(infos);
-    free(vals);
-    cJSON_Delete(prop_notify);
 }
 
 void service_alarm_change(int prop_count, int piids[])
@@ -1200,12 +1191,12 @@ void service_alarm_change(int prop_count, int piids[])
         char *schedule = alarm_job_get_schedule(piids[i]-SRV_ALARM_PROP_ALARM_1_ID);
         cp->infos[0].piid = SRV_ALARM_PROP_CRON_ID;
         cp->vals[0].type = XIOT_PROPERTY_TYPE_STRING;
-        cp->vals[0].s = schedule?strdup(schedule):NULL;
+        cp->vals[0].s = schedule?strdup(schedule):strdup("");
 
         char *text = alarm_job_get_text(piids[i]-SRV_ALARM_PROP_ALARM_1_ID);
         cp->infos[1].piid = SRV_ALARM_PROP_ALARM_TEXT_ID;
         cp->vals[1].type = XIOT_PROPERTY_TYPE_STRING;
-        cp->vals[1].s = text?strdup(text):NULL;
+        cp->vals[1].s = text?strdup(text):strdup("");
 
         cp->infos[2].piid = SRV_ALARM_PROP_ENABLE_ID;
         cp->vals[2].type = XIOT_PROPERTY_TYPE_BOOL;
@@ -1279,12 +1270,12 @@ void service_alarm_read(int piid, xiot_prop_result_t *result)
     char *schedule = alarm_job_get_schedule(piid-SRV_ALARM_PROP_ALARM_1_ID);
     props->infos[0].piid = SRV_ALARM_PROP_CRON_ID;
     props->vals[0].type = XIOT_PROPERTY_TYPE_STRING;
-    props->vals[0].s = schedule?strdup(schedule):NULL;
+    props->vals[0].s = schedule?strdup(schedule):strdup("");
 
     char *text = alarm_job_get_text(piid-SRV_ALARM_PROP_ALARM_1_ID);
     props->infos[1].piid = SRV_ALARM_PROP_ALARM_TEXT_ID;
     props->vals[1].type = XIOT_PROPERTY_TYPE_STRING;
-    props->vals[1].s = text?strdup(text):NULL;
+    props->vals[1].s = text?strdup(text):strdup("");
 
     props->infos[2].piid = SRV_ALARM_PROP_ENABLE_ID;
     props->vals[2].type = XIOT_PROPERTY_TYPE_BOOL;
