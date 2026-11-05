@@ -20,6 +20,9 @@ extern "C"
 
     void ai_session_clear_ready(void);
 
+    /* 清空 WS 文本帧累积缓冲与错位计数，连接建立/断开时调用。 */
+    void ai_session_reset_frame_buffer(void);
+
     void ai_session_begin_round(void);
 
     void ai_session_set_chat_exited(bool exited);

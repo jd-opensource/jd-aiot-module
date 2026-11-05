@@ -1,0 +1,66 @@
+﻿diff --git a/components/tcp_transport/transport_ws.c b/components/tcp_transport/transport_ws.c
+index 7a55477..7670963 100644
+--- a/components/tcp_transport/transport_ws.c
++++ b/components/tcp_transport/transport_ws.c
+@@ -38,6 +38,8 @@ static const char *TAG = "transport_ws";
+ #define WS_SIZE64                   127
+ #define MAX_WEBSOCKET_HEADER_SIZE   16
+ #define WS_TRANSPORT_MAX_CONTROL_FRAME_BUFFER_LEN 125
++/* Local patch: consecutive payload read timeouts (no progress) before the frame is aborted */
++#define WS_PAYLOAD_TIMEOUT_ABORT    3
+ 
+ // HTTP status codes for redirection as described in RFC 9110.
+ #define WS_HTTP_CODE_MOVED_PERMANENTLY      301
+@@ -55,6 +57,7 @@ typedef struct {
+     char mask_key[4];                   /*!< Mask key for this payload */
+     int payload_len;                    /*!< Total length of the payload */
+     int bytes_remaining;                /*!< Bytes left to read of the payload  */
++    int payload_timeouts;               /*!< Local patch: consecutive payload read timeouts without progress */
+     bool header_received;               /*!< Flag to indicate that a new message header was received */
+ } ws_transport_frame_state_t;
+ 
+@@ -478,9 +481,22 @@ static int ws_read_payload(esp_transport_handle_t t, char *buffer, int len, int
+ 
+     // Receive and process payload
+     if (bytes_to_read != 0 && (rlen = esp_transport_read_internal(ws, buffer, bytes_to_read, timeout_ms)) <= 0) {
+-        ESP_LOGE(TAG, "Error read data(%d)", rlen);
++        if (rlen < 0) {
++            ESP_LOGE(TAG, "Error read data(%d)", rlen);
++            ws->frame_state.payload_timeouts = 0;
++            return rlen;
++        }
++        // Local patch: a payload that never completes cannot be resumed forever. After a few
++        // timeouts without any progress, abort the frame so the client closes and reconnects.
++        if (++ws->frame_state.payload_timeouts >= WS_PAYLOAD_TIMEOUT_ABORT) {
++            ESP_LOGE(TAG, "Payload stalled for %d read timeouts, abort connection",
++                     ws->frame_state.payload_timeouts);
++            ws->frame_state.payload_timeouts = 0;
++            return -1;
++        }
+         return rlen;
+     }
++    ws->frame_state.payload_timeouts = 0;
+     ws->frame_state.bytes_remaining -= rlen;
+ 
+     for (int i = 0; i < bytes_to_read; i++) {
+@@ -541,6 +557,7 @@ static int ws_read_header(esp_transport_handle_t t, char *buffer, int len, int t
+         return rlen;
+     }
+     ws->frame_state.header_received = true;
++    ws->frame_state.payload_timeouts = 0;
+     ws->frame_state.fin = (*data_ptr & 0x80) != 0;
+     ws->frame_state.opcode = (*data_ptr & 0x0F);
+     data_ptr ++;
+@@ -669,8 +686,10 @@ static int ws_read(esp_transport_handle_t t, char *buffer, int len, int timeout_
+ 
+     if (ws->frame_state.payload_len) {
+         if ( (rlen = ws_read_payload(t, buffer, len, timeout_ms)) <= 0) {
+-            ESP_LOGE(TAG, "Error reading payload data(%d)", rlen);
+-            ws->frame_state.bytes_remaining = 0;
++            if (rlen < 0) {
++                ESP_LOGE(TAG, "Error reading payload data(%d)", rlen);
++                ws->frame_state.bytes_remaining = 0;
++            }
+             return rlen;
+         }
+     }

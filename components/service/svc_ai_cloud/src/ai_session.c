@@ -37,6 +37,9 @@ static const char *TAG = "ai_session";
 /* WS 文本流最大累积长度；超长或乱码帧将被丢弃。 */
 #define WS_FRAME_MAX             (24 * 1024 + 512)
 
+/* 连续这么多个文本帧首块都不是 JSON 对象才判定 WS 帧错位，避免服务端偶尔的非 JSON 文本误判。 */
+#define AI_SESSION_MISALIGN_ABORT 2
+
 /* 单轮对话唤醒词去重，必须与 US673 KWS 模型一致。
  * 唯一来源为 Kconfig.projbuild 中的 CONFIG_WAKEUP_WORD。 */
 #define AI_WAKEUP_WORD           CONFIG_WAKEUP_WORD
@@ -78,6 +81,9 @@ typedef struct
 static char *s_text_data;
 /* 文本累积缓冲区当前有效字节数。 */
 static int s_text_data_len;
+
+/* 连续出现"文本帧首块不是 JSON 对象"的次数，用于发现 WS 帧错位（只由 WS 任务读写）。 */
+static int s_misalign_events;
 
 /* 上行可用标志：WS 任务收到 SERVER_VOICE_CHAT_UPDATED 后置 true，
  * 重连握手或离线唤醒时清 false；属于连接级状态，上行任务无锁读取。 */
@@ -180,6 +186,21 @@ void ai_session_clear_ready(void)
 {
     /* 标记上行不可用。 */
     s_chat_ready = false;
+}
+
+/**
+ * @brief 清空 WS 文本帧累积缓冲与错位计数。
+ *
+ * @note 收到新连接或链路断开时调用，避免半条 JSON 残留把重连后的第一条消息拼坏。
+ *
+ * @return 无返回值。
+ */
+void ai_session_reset_frame_buffer(void)
+{
+    /* 丢弃残留的文本数据。 */
+    s_text_data_len = 0;
+    /* 重置错位计数。 */
+    s_misalign_events = 0;
 }
 
 /**
@@ -953,6 +974,55 @@ static bool ws_text_parse_step(void)
     return true;
 }
 
+/* 判断文本帧首块（跳过前导空白）是否是一个 JSON 对象；0 字节块和纯空白块按正常处理。 */
+static bool is_json_object_start(const esp_websocket_event_data_t *data)
+{
+    /* 本块数据的首字节。 */
+    const char *p = (const char *)data->data_ptr;
+    /* 本块还可检查的字节数。 */
+    int remain = data->data_len;
+
+    /* 0 字节块没有内容可判断。 */
+    if (remain <= 0)
+    {
+        return true;
+    }
+    /* 跳过前导空白，避免服务端排版差异造成误判。 */
+    while (remain > 0 && (*p == ' ' || *p == '\r' || *p == '\n' || *p == '\t'))
+    {
+        p++;
+        remain--;
+    }
+    /* 整块都是空白时无法判断，按正常处理。 */
+    if (remain == 0)
+    {
+        return true;
+    }
+    return *p == '{';
+}
+
+/* 检查文本帧是否已经错位：连续多次首块不是 JSON 对象时清空累积缓冲并返回 true。 */
+static bool is_text_frame_broken(const esp_websocket_event_data_t *data)
+{
+    /* 只看一帧的首个数据块，后续块本来就不从 '{' 开始。 */
+    if (data->payload_offset != 0 || is_json_object_start(data))
+    {
+        s_misalign_events = 0;
+        return false;
+    }
+    s_misalign_events++;
+    /* 连续多次才判定错位，单次异常仍按原流程尝试解析。 */
+    if (s_misalign_events < AI_SESSION_MISALIGN_ABORT)
+    {
+        return false;
+    }
+    s_misalign_events = 0;
+    s_text_data_len = 0;
+    joyinside_log_err(TAG, "WS text frame misaligned %d times, drop accumulated data",
+                      AI_SESSION_MISALIGN_ABORT);
+    return true;
+}
+
 /* 累积并解析 WebSocket 文本数据。 */
 static void ws_handle_text(const esp_websocket_event_data_t *data)
 {
@@ -1027,6 +1097,11 @@ void ai_session_on_ws_data(const esp_websocket_event_data_t *data)
     case 0x00: /* 续帧当前忽略 */
         break;
     case WS_TRANSPORT_OPCODES_TEXT: /* 文本帧 0x01 */
+        /* 帧错位时丢弃已累积的垃圾数据，不再继续当报文解析。 */
+        if (is_text_frame_broken(data))
+        {
+            break;
+        }
         ws_handle_text(data);
         break;
     case WS_TRANSPORT_OPCODES_BINARY: /* 二进制帧 0x02 */
@@ -1053,6 +1128,7 @@ esp_err_t ai_session_init(void)
     s_chat_exited = false;
     s_interrupt_muted = false;
     s_text_data_len = 0;
+    s_misalign_events = 0;
 
     /* 复用既有缓冲区，否则分配并登记内存池。 */
     /* 文本累积缓冲区已存在时直接复用。 */

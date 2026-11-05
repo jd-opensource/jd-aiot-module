@@ -14,6 +14,7 @@
 
 #include "ai_ws_client.h"
 
+#include <errno.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -23,6 +24,8 @@
 #include "joyinside_log.h"
 #include "esp_heap_caps.h"
 #include "esp_crt_bundle.h"
+#include "esp_timer.h"
+#include "esp_wifi.h"
 #include "esp_websocket_client.h"
 
 #include "app_event.h"
@@ -40,6 +43,8 @@
 #define AI_WS_PING_INTERVAL_SEC    15
 #define AI_WS_PINGPONG_TIMEOUT_SEC 60
 #define AI_WS_ID_LEN               64
+/* 下行数据断流达到该时长才打印一行，用于观察掉线前的恶化过程。 */
+#define AI_WS_RX_GAP_LOG_MS        1000
 /* 单次发送的最长等待毫秒数。 */
 #define AI_WS_SEND_TIMEOUT_MS      6000
 /* HMAC-MD5 签名缓冲区的字节数，32 个十六进制字符加结尾 NUL。 */
@@ -53,6 +58,19 @@ static esp_websocket_client_handle_t s_client;
 
 /* 连接请求已启动且尚未终止时为 true，用于抑制重复请求。 */
 static volatile bool s_active;
+
+/* 本次连接最近一次收到 WS 数据的时刻（us），0 表示尚未收到，用于计算断流时长。 */
+static volatile int64_t s_last_rx_us;
+
+/* 本次连接收到的 WS 数据事件数与字节数，用于判断掉线前数据是否已经进不来。 */
+static uint32_t s_rx_frames;
+static uint32_t s_rx_bytes;
+
+/* 最近一次发起连接的时刻（us），用于统计建链耗时。 */
+static int64_t s_connect_us;
+
+/* 本次掉线的诊断是否已打印，避免错误/断开/结束三个事件重复打印。 */
+static bool s_down_diag_logged;
 
 /* 签名 WebSocket URI 所需的设备凭据。 */
 typedef struct
@@ -208,21 +226,116 @@ static esp_err_t ws_client_start(char *uri)
     return err;
 }
 
+/* 读取当前 AP 的信号强度，未连接或读取失败返回 0。 */
+static int ws_read_rssi(void)
+{
+    wifi_ap_record_t ap = {0};
+
+    /* 未连上 AP 时拿不到信号强度。 */
+    if (esp_wifi_sta_get_ap_info(&ap) != ESP_OK)
+    {
+        return 0;
+    }
+    return ap.rssi;
+}
+
+/* 本次连接已存活时长（毫秒），尚未发起连接时返回 -1。 */
+static int64_t ws_uptime_ms(void)
+{
+    /* 没有发起过连接就没有存活时长。 */
+    if (s_connect_us <= 0)
+    {
+        return -1;
+    }
+    return (esp_timer_get_time() - s_connect_us) / 1000;
+}
+
+/* 复位一次连接的收包统计，重新发起连接和连接成功时调用。 */
+static void ws_diag_reset(void)
+{
+    s_last_rx_us = 0;
+    s_rx_frames = 0;
+    s_rx_bytes = 0;
+    s_down_diag_logged = false;
+}
+
+/* 记录下行收包；断流超过阈值时先打印断流时长、累计收包数和信号强度。 */
+static void ws_track_rx(const esp_websocket_event_data_t *data)
+{
+    /* 本次收到数据的时刻，用于和上次收包比较。 */
+    int64_t now_us = esp_timer_get_time();
+
+    /* 心跳帧不代表服务端在发业务数据，跳过以免掩盖真实断流。 */
+    if (data->op_code == 0x09 || data->op_code == 0x0A)
+    {
+        return;
+    }
+    /* 本次连接此前收过数据，才能算出断流时长。 */
+    if (s_last_rx_us > 0)
+    {
+        /* 距上次收包的断流时长，单位毫秒。 */
+        int64_t gap_ms = (now_us - s_last_rx_us) / 1000;
+        if (gap_ms >= AI_WS_RX_GAP_LOG_MS)
+        {
+            joyinside_log_warn(TAG, "WS rx gap %lld ms (frames=%u bytes=%u rssi=%d)",
+                               gap_ms, (unsigned)s_rx_frames, (unsigned)s_rx_bytes, ws_read_rssi());
+        }
+    }
+    s_last_rx_us = now_us;
+    s_rx_frames++;
+    /* 续帧或空帧时长度为 0，只累计真正收到的字节。 */
+    if (data->data_len > 0)
+    {
+        s_rx_bytes += (uint32_t)data->data_len;
+    }
+}
+
+/* 掉线时打印一次诊断：本次连接活了多久、掉线前断流多长、收了多少数据、errno 与 TLS 错误码。 */
+static void ws_log_down_diag(int32_t event_id, const esp_websocket_event_data_t *data)
+{
+    /* 同一次掉线会连续收到多个事件，只打印第一份。 */
+    if (s_down_diag_logged)
+    {
+        return;
+    }
+    s_down_diag_logged = true;
+
+    /* 掉线前距上次收到业务数据的时长，本次连接没收到过数据时保持 -1。 */
+    int64_t gap_ms = -1;
+    if (s_last_rx_us > 0)
+    {
+        gap_ms = (esp_timer_get_time() - s_last_rx_us) / 1000;
+    }
+    /* TLS 栈错误码只在库带回 error_handle 的事件里有效，其余事件按 0 打印。 */
+    int tls_stack = data ? data->error_handle.esp_tls_stack_err : 0;
+
+    joyinside_log_err(TAG, "WS down diag: evt=%d up=%lld ms gap=%lld ms frames=%u bytes=%u"
+                      " rssi=%d errno=%d tls=0x%x conn=%d",
+                      (int)event_id, ws_uptime_ms(), gap_ms, (unsigned)s_rx_frames,
+                      (unsigned)s_rx_bytes, ws_read_rssi(), errno, tls_stack,
+                      (int)(s_client && esp_websocket_client_is_connected(s_client)));
+}
+
 /* 连接建立时通知业务层。 */
 static void ws_handle_connected(void)
 {
-    joyinside_log_info(TAG, "WebSocket connected");
+    joyinside_log_info(TAG, "WebSocket connected (rssi=%d connect=%lld ms)",
+                       ws_read_rssi(), ws_uptime_ms());
+    ws_diag_reset();
+    /* 新连接从干净的帧缓冲开始，丢掉上一条链路可能残留的半条 JSON。 */
+    ai_session_reset_frame_buffer();
     app_event_post(APP_EVT_AI_CLOUD_CONNECTED);
 }
 
-/* 收到数据时交给会话层处理。 */
+/* 记录下行收包后把数据交给会话层处理。 */
 static void ws_handle_data(esp_websocket_event_data_t *data)
 {
+    ws_track_rx(data);
     ai_session_on_ws_data(data);
 }
 
 /* 链路错误时结束活动期并上报诊断信息。 */
-static void ws_handle_error(esp_websocket_event_data_t *data)
+static void ws_handle_error(int32_t event_id, esp_websocket_event_data_t *data)
 {
     s_active = false;
     joyinside_log_err(TAG, "WebSocket error: esp_tls=%d mbedtls=%d cert_flags=0x%x",
@@ -233,14 +346,18 @@ static void ws_handle_error(esp_websocket_event_data_t *data)
                       (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
                       (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
                       (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
+    ws_log_down_diag(event_id, data);
     app_event_post(APP_EVT_AI_CLOUD_ERROR);
 }
 
 /* 断开、关闭或结束时结束活动期并通知业务层。 */
-static void ws_handle_down(int32_t event_id)
+static void ws_handle_down(int32_t event_id, const esp_websocket_event_data_t *data)
 {
     s_active = false;
     joyinside_log_info(TAG, "WebSocket down (event=%d)", (int)event_id);
+    ws_log_down_diag(event_id, data);
+    /* 断链时丢掉残留的半条 JSON，重连后从干净缓冲开始。 */
+    ai_session_reset_frame_buffer();
     app_event_post(APP_EVT_AI_CLOUD_DISCONNECTED);
 }
 
@@ -273,13 +390,13 @@ static void ws_event_handler(void *args, esp_event_base_t base, int32_t event_id
         break;
     /* 链路错误时结束活动期并上报诊断信息。 */
     case WEBSOCKET_EVENT_ERROR:
-        ws_handle_error(data);
+        ws_handle_error(event_id, data);
         break;
     /* 断开、关闭或结束均表示链路终止。 */
     case WEBSOCKET_EVENT_DISCONNECTED:
     case WEBSOCKET_EVENT_CLOSED:
     case WEBSOCKET_EVENT_FINISH:
-        ws_handle_down(event_id);
+        ws_handle_down(event_id, data);
         break;
     /* 其他事件无需业务处理。 */
     default:
@@ -317,6 +434,9 @@ esp_err_t ai_ws_client_connect(void)
     }
 
     /* 第 2 步：设置 URI 并启动客户端。 */
+    /* 记录本次连接尝试时刻，连接成功后用于统计建链耗时。 */
+    s_connect_us = esp_timer_get_time();
+    ws_diag_reset();
     esp_err_t err = ws_client_start(uri);
 
     /* 启动失败时返回底层错误码。 */
@@ -326,7 +446,7 @@ esp_err_t ai_ws_client_connect(void)
     }
 
     s_active = true;
-    joyinside_log_info(TAG, "WebSocket connecting to %s", AI_WS_BASE_URI);
+    joyinside_log_info(TAG, "WebSocket connecting to %s (rssi=%d)", AI_WS_BASE_URI, ws_read_rssi());
     return ESP_OK;
 }
 
