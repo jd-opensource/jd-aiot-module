@@ -14,7 +14,17 @@ void ai_dialogue_set_active(bool active);
 
 bool ai_dialogue_is_active(void);
 
+/* 退出对话的发起方，决定是否通知云端、退出后有声书怎么处理。 */
+typedef enum
+{
+    AI_DIALOGUE_EXIT_CLOUD,   /* 云端要求退出：云端已知，不再发 CLIENT_INTERRUPT */
+    AI_DIALOGUE_EXIT_TIMEOUT, /* 本地静默超时：需要向云端发 CLIENT_INTERRUPT */
+    AI_DIALOGUE_EXIT_HOST,    /* 主机 0x040A 要求停止：退出所有音频，不续播有声书 */
+} ai_dialogue_exit_from_t;
+
 void ai_dialogue_end_session(bool send_interrupt);
+
+void ai_dialogue_exit(ai_dialogue_exit_from_t from);
 
 void ai_dialogue_set_tts_forward(bool enable);
 

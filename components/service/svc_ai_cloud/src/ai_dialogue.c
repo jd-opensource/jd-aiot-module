@@ -3,12 +3,13 @@
  *
  *   来源（入口 3）                    关键链路（本模块）                    去向（出口 4）
  * ① AT 命令帧 ─► ai_dialogue_on_at_frame ─┬─► handle_xxx（6 个命令） ─────► AT 回应帧
- *                                        └─[0x040A]─► 结束会话 + 退出提示音 ─► 放音
+ *                                        └─[0x040A]─► ai_dialogue_exit ───► 放音
  * ② 会话层 ───► forward_tts / forward_asr ─► subtitle_send ──────────────► AT 字幕帧
- * ③ 会话层 ───► ai_dialogue_end_session ─► 有声书/音频/会话/计时复位 ───► APP 云端打断 + 模组对话结束
+ * ③ 会话层/协调层 ─► ai_dialogue_exit ─► 结束会话 ─► 有声书/退出提示音 ──► APP 云端打断 + 模组对话结束
  *
+ * 退出入口（统一到 ③）：云端 VOICE_CHAT_EXIT（ai_session.c）、静默超时（ai_cloud.c）、主机 0x040A
  * [前置条件] 字幕转发已打开（ai_dialogue_set_tts_forward 或 Flash 中的开关为开）
- * 时序：AT 命令 → 分派处理 → 发回应帧；结束会话 → 复位各子系统 → 通知模组对话结束
+ * 时序：AT 命令 → 分派处理 → 发回应帧；退出对话 → 结束会话 → 续播有声书或播退出提示音
  * 文件职责：ai_dialogue.c AT 命令分派、字幕转发、对话状态通知
  * ====================================================================== */
 
@@ -98,6 +99,47 @@ void ai_dialogue_end_session(bool send_interrupt)
     drv_us673_encode_reset();
     drv_us673_play_reset();
     ai_chat_timer_stop();
+}
+
+/* 主机要求停止音频：停掉有声书并清掉续播断点，再播退出对话提示音。 */
+static void stop_audio_and_prompt_exit(void)
+{
+    ai_book_stop();
+    drv_us673_play_prompt("voice_exit.mp3");
+}
+
+/**
+ * @brief 退出对话：结束当前轮次，并按发起方决定有声书和提示音。
+ * @param[in] from 退出对话的发起方，决定是否向云端发送打断消息。
+ * @return 无返回值。
+ *
+ * @note 主机要求停止时连有声书一起停掉并清掉续播断点，否则下一轮对话结束时会把书接回来。
+ */
+void ai_dialogue_exit(ai_dialogue_exit_from_t from)
+{
+    /* 云端发起的退出不需要再发 CLIENT_INTERRUPT，本地发起的退出需要通知云端。 */
+    ai_dialogue_end_session(from != AI_DIALOGUE_EXIT_CLOUD);
+
+    switch (from)
+    {
+    /* 主机要求停止：退出所有音频，停掉有声书并清掉续播断点，只播退出提示音。 */
+    case AI_DIALOGUE_EXIT_HOST:
+        stop_audio_and_prompt_exit();
+        break;
+    /* 云端退出与静默超时：对话打断过有声书时优先从断点续播。 */
+    case AI_DIALOGUE_EXIT_CLOUD:
+    case AI_DIALOGUE_EXIT_TIMEOUT:
+        /* 存在续播断点时恢复有声书，没有时播退出提示音。 */
+        if (ai_book_has_resume_pending())
+        {
+            ai_book_resume();
+        }
+        else
+        {
+            drv_us673_play_prompt("voice_exit.mp3");
+        }
+        break;
+    }
 }
 
 /**
@@ -222,18 +264,24 @@ static void handle_mic_enable(const uint8_t *payload, uint16_t len)
     joyinside_log_info(TAG, "MIC_ENABLE: audio_enable=%d", (int)enable);
 }
 
-/* 按主机要求立即退出对话：停掉本轮播报，播退出提示音，并回复模组停止响应。 */
+/* 按主机要求立即退出对话：停掉本轮播报，退出所有音频，并回复模组停止响应。 */
 static void handle_audio_stop_req(void)
 {
-    /* 主机 0x040A 要求退出：本轮仍开启时结束会话并播"对话已退出"提示音。 */
+    /* 本轮仍开启时先结束会话，停有声书和播提示音由退出流程统一处理。 */
     if (s_in_chat)
     {
-        /* 结束会话里的 play_reset 会立刻打断正在播的云端回复。 */
-        ai_dialogue_end_session(true);
-        drv_us673_play_prompt("voice_exit.mp3");
+        ai_dialogue_exit(AI_DIALOGUE_EXIT_HOST);
+    }
+    /* 没有对话轮次时也要停掉正在放的有声书，并播退出对话提示音。 */
+    else
+    {
+        /* 此时可能在放云端独立播报（如语音闹钟）：先通知云端打断，再丢弃尾随音频。 */
+        ai_session_set_interrupt_muted(true);
+        ai_outbound_send_interrupt();
+        stop_audio_and_prompt_exit();
     }
 
-    /* 本轮已结束时只回停止响应，不重复播提示音。 */
+    /* 回复模组停止响应。 */
     drv_at_uart_raw_send(AT_CMD_AUDIO_STOP_RSP, NULL, 0);
 }
 

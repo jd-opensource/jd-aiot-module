@@ -678,21 +678,8 @@ static void on_chat_timeout(void)
         joyinside_log_info(TAG, "chat timeout ignored: no active dialogue");
         return;
     }
-    /* 走统一结束流程:停上行、通知云端、清本地状态、发 WRITE_DIALOGUE_STATUS(OVER)。 */
-    /* 存在有声书续播请求时结束会话后恢复断点播放。 */
-    if (ai_book_has_resume_pending())
-    {
-        /* 无内容轮打断了有声书:从断点续播,不播 voice_exit 结束提示(end_session 保留续播上下文)。 */
-        ai_dialogue_end_session(true);
-        ai_book_resume();
-    }
-    /* 没有有声书续播请求时结束会话并播放退出提示。 */
-    else
-    {
-        ai_dialogue_end_session(true);
-        /* 结束会话后异步播退出提示音；即使 end_session 的 play_reset 不执行操作也能播。 */
-        drv_us673_play_prompt("voice_exit.mp3");
-    }
+    /* 走统一退出入口:结束会话,并按需续播有声书或播退出提示音。 */
+    ai_dialogue_exit(AI_DIALOGUE_EXIT_TIMEOUT);
     joyinside_log_info(TAG, "AI dialog session timed out; ended");
 }
 

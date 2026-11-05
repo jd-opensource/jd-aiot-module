@@ -521,21 +521,10 @@ static void e_chat_exit_func(cJSON *eventData_obj)
         return;
     }
 
-    /* 丢弃后续下行数据，并通过统一入口结束会话。 */
+    /* 丢弃后续下行数据，并通过统一退出入口结束会话。 */
     (void)eventData_obj;
     s_chat_exited = true;
-    ai_dialogue_end_session(false);
-    /* 按上下文恢复有声书或播放退出提示。 */
-    /* 存在有声书续播请求时优先恢复断点播放。 */
-    if (ai_book_has_resume_pending())
-    {
-        ai_book_resume();
-    }
-    /* 不存在有声书续播请求时播放会话退出提示。 */
-    else
-    {
-        drv_us673_play_prompt("voice_exit.mp3");
-    }
+    ai_dialogue_exit(AI_DIALOGUE_EXIT_CLOUD);
     joyinside_log_info(TAG, "VOICE_CHAT_EXIT: session torn down");
 }
 
