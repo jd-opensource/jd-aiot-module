@@ -340,7 +340,7 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base, int32_t e
             case WIFI_EVENT_STA_DISCONNECTED:
                 joyinside_log_info("WIFI disconnect.\n");
                 _global_wifi_manager->status = JOYINSIDE_WIFI_STATE_DISCONNECTED;
-                _global_wifi_manager->state_code = JOYINSIDE_WIFI_STATE_CONNECTED;
+                _global_wifi_manager->state_code = JOYINSIDE_WIFI_FAIL_DISCONNECT;
                 joyinside_set_event(JOYINSIDE_EVENT_WIFI_DISCONNECT);
                 //wifi_manager_connect(NULL, NULL); //
                 wifi_event_sta_disconnected_t* dis_event = (wifi_event_sta_disconnected_t*) event_data;
