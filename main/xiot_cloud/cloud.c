@@ -352,6 +352,7 @@ static void xcp_connect_cb(void *param, int is_connect)
 
         reset_req_notify_all_timeout(10);
         joyinside_set_event(JOYINSIDE_EVENT_XIOT_CLOUD_CONNECTED);
+        joyinside_set_event(JOYINSIDE_EVENT_MODULE_PROPITES_NOIFY);
         joyinside_set_event(JOYINSIDE_EVENT_STOP_BLE);
     } else {
         joyinside_set_event(JOYINSIDE_EVENT_XIOT_CLOUD_DISCONNECT);
