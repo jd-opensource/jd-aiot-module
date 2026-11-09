@@ -45,7 +45,6 @@ choice VENDOR_CHOICE
 
 	config VENDOR_HAOTAITAI
 		bool "haotaitai vendor, wakeup word is haotaitai."
-		select SR_WN_WN9_NIHAODONGDONG_TTS2
 		select SR_WN_WN9L_XIAO3HAO3XIAO3HAO3V1
 	
 	config VENDOR_HUIDA_SHOWERHEAD
