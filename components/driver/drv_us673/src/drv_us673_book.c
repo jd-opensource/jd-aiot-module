@@ -9,7 +9,7 @@
  * ③ play actor 回调 ───► us673_book_ctrl_* / us673_book_on_* ─► 书流状态 ───────► 查询 API
  * ④ 提示音抢占 ────────► us673_book_prompt_prepare ─[书流仍持有播放器]─► prompt_restore
  *
- * [前置条件] ① 要 OTA 未运行且分片 ≤ PLAY_DATA_MAX_LEN；② 要 US673 运行中
+ * [前置条件] ① 要 OTA 未运行且分片 ≤ DRV_US673_FEED_MAX_LEN；② 要 US673 运行中
  * 时序：SET_BOOK → 预缓冲 → 流首对齐 → 送数 → ALL_SENT → 排空 → 播完开启麦克风
  * 文件职责：drv_us673_book.c 有声书私有状态与流首对齐
  * ========================================================================= */
@@ -603,7 +603,7 @@ bool us673_book_prebuffer_hold(int ring_used)
 bool drv_us673_play_feed_book(const uint8_t *data, int len)
 {
     /* 业务条件：OTA 运行中、长度非正或长度超过单包上限时，拒绝书流分片。 */
-    if (drv_us673_is_ota_running() || len <= 0 || len > PLAY_DATA_MAX_LEN)
+    if (drv_us673_is_ota_running() || len <= 0 || len > DRV_US673_FEED_MAX_LEN)
     {
         return false;
     }

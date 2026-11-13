@@ -95,16 +95,9 @@ typedef void (*drv_us673_host_sink_cb_t)(const uint8_t *data, int len);
 
 /* 线上小端序 A5 A5 5A 5A */
 #define CIAS_STANDARD_MAGIC                                                   0x5A5AA5A5
-/* 单帧负载上限 */
-#define CIAS_MAX_DATA_LEN                                                     DRV_US673_FEED_MAX_LEN
-/* CIAS 帧缓冲区容量 */
-#define CIAS_FRAME_BUF_LEN                                                    (CIAS_MAX_DATA_LEN + 16 + 16)
-/* 单帧播放数据上限 */
-#define PLAY_DATA_MAX_LEN                                                     DRV_US673_FEED_MAX_LEN
+/* CIAS 帧缓冲区容量：单帧负载上限 + 头尾余量 */
+#define CIAS_FRAME_BUF_LEN                                                    (DRV_US673_FEED_MAX_LEN + 16 + 16)
 #define ENCODE_DATA_MAX_LEN                                                   256 /*!< 单包上行编码上限 */
-
-/* 播放环容量 */
-#define PLAY_RING_BUF_SIZE                                                    DRV_US673_PLAY_RING_BYTES
 #define ENCODE_DATA_QUEUE_LEN                                                 50 /*!< 上行编码包队列深度 */
 #define CIAS_TX_QUEUE_LEN                                                     8 /*!< 发送队列深度 */
 

@@ -153,7 +153,7 @@ typedef struct
     uint16_t ctrl;                     /* PC_* 控制码或数据来源标志 */
     uint32_t arg;                      /* 控制参数或所有权代次 */
     uint32_t sync_id;                  /* 同步控制请求序号 */
-    uint8_t data[PLAY_DATA_MAX_LEN];   /* 播放数据或提示音请求 */
+    uint8_t data[DRV_US673_FEED_MAX_LEN];   /* 播放数据或提示音请求 */
 } play_msg_t;
 
 static const char *TAG = "us673_play"; /* 播放模块日志标签 */
@@ -230,7 +230,7 @@ static bool is_test_play_ctrl(uint16_t ctrl)
 /* 判断一块下行数据是否允许写入播放环。 */
 static bool is_play_data_acceptable(int len, bool require_book)
 {
-    if (!s_play.ring.buf || len <= 0 || len > PLAY_DATA_MAX_LEN)
+    if (!s_play.ring.buf || len <= 0 || len > DRV_US673_FEED_MAX_LEN)
     {
         return false;
     }
@@ -286,16 +286,16 @@ static void play_ring_reset(void)
 static void play_ring_write(const uint8_t *data, int len)
 {
     /* 阶段一：若空间不足，移动读游标丢弃最旧字节并累计溢出次数。 */
-    if (s_play.ring.used + len > PLAY_RING_BUF_SIZE)
+    if (s_play.ring.used + len > DRV_US673_PLAY_RING_BYTES)
     {
-        int discard = s_play.ring.used + len - PLAY_RING_BUF_SIZE; /* 为新数据腾出的字节数 */
-        s_play.ring.tail = (s_play.ring.tail + discard) % PLAY_RING_BUF_SIZE;
+        int discard = s_play.ring.used + len - DRV_US673_PLAY_RING_BYTES; /* 为新数据腾出的字节数 */
+        s_play.ring.tail = (s_play.ring.tail + discard) % DRV_US673_PLAY_RING_BYTES;
         s_play.ring.used -= discard;
         s_play.stat.drops++;
         joyinside_log_warn(TAG, "Play ring overflow, discarded %d bytes", discard);
     }
     /* 阶段二：按环尾边界分一段或两段复制新数据。 */
-    int first = PLAY_RING_BUF_SIZE - s_play.ring.head; /* 写游标至环尾的连续空间 */
+    int first = DRV_US673_PLAY_RING_BYTES - s_play.ring.head; /* 写游标至环尾的连续空间 */
     if (first >= len)
     {
         memcpy(s_play.ring.buf + s_play.ring.head, data, len);
@@ -306,7 +306,7 @@ static void play_ring_write(const uint8_t *data, int len)
         memcpy(s_play.ring.buf, data + first, len - first);
     }
     /* 阶段三：提交新的写游标和已用字节数。 */
-    s_play.ring.head = (s_play.ring.head + len) % PLAY_RING_BUF_SIZE;
+    s_play.ring.head = (s_play.ring.head + len) % DRV_US673_PLAY_RING_BYTES;
     s_play.ring.used += len;
 }
 
@@ -318,12 +318,12 @@ static void play_ring_write(const uint8_t *data, int len)
  */
 static bool play_ring_prepend(const uint8_t *data, int len)
 {
-    if (len <= 0 || s_play.ring.used + len > PLAY_RING_BUF_SIZE)
+    if (len <= 0 || s_play.ring.used + len > DRV_US673_PLAY_RING_BYTES)
     {
         return false;
     }
-    int tail = (s_play.ring.tail - len + PLAY_RING_BUF_SIZE) % PLAY_RING_BUF_SIZE; /* 前插后的读游标 */
-    int first = PLAY_RING_BUF_SIZE - tail; /* 新读游标至环尾的连续空间 */
+    int tail = (s_play.ring.tail - len + DRV_US673_PLAY_RING_BYTES) % DRV_US673_PLAY_RING_BYTES; /* 前插后的读游标 */
+    int first = DRV_US673_PLAY_RING_BYTES - tail; /* 新读游标至环尾的连续空间 */
     if (first >= len)
     {
         memcpy(s_play.ring.buf + tail, data, len);
@@ -351,7 +351,7 @@ static int play_ring_peek(uint8_t *buf, int max_len)
         return 0;
     }
     int read_len = s_play.ring.used > max_len ? max_len : s_play.ring.used; /* 本次实际预览字节数 */
-    int first = PLAY_RING_BUF_SIZE - s_play.ring.tail; /* 读游标至环尾的连续数据长度 */
+    int first = DRV_US673_PLAY_RING_BYTES - s_play.ring.tail; /* 读游标至环尾的连续数据长度 */
     if (first >= read_len)
     {
         memcpy(buf, s_play.ring.buf + s_play.ring.tail, read_len);
@@ -375,7 +375,7 @@ static void play_ring_drop(int len)
     {
         len = s_play.ring.used;
     }
-    s_play.ring.tail = (s_play.ring.tail + len) % PLAY_RING_BUF_SIZE;
+    s_play.ring.tail = (s_play.ring.tail + len) % DRV_US673_PLAY_RING_BYTES;
     s_play.ring.used -= len;
 }
 
@@ -409,7 +409,7 @@ static bool engine_post_wait(uint8_t type,
     msg.arg = arg;
     if (len > 0 && data)
     {
-        uint16_t n = len > PLAY_DATA_MAX_LEN ? PLAY_DATA_MAX_LEN : len; /* 实际复制的受限载荷长度 */
+        uint16_t n = len > DRV_US673_FEED_MAX_LEN ? DRV_US673_FEED_MAX_LEN : len; /* 实际复制的受限载荷长度 */
         memcpy(msg.data, data, n);
         msg.len = n;
     }
@@ -697,7 +697,7 @@ static void play_start_if_ready(void)
 /* 声学测试：取环里的 PCM，环空且数据已写完时才发结束帧。 */
 static void play_pick_test_frame(stream_frame_t *frame)
 {
-    frame->len = play_ring_peek(s_play.send_scratch, CIAS_MAX_DATA_LEN);
+    frame->len = play_ring_peek(s_play.send_scratch, DRV_US673_FEED_MAX_LEN);
     if (frame->len == 0 && s_play.stream.tts_done && !s_play.stream.end_sent)
     {
         frame->send_end = true;
@@ -712,7 +712,7 @@ static bool play_pick_cloud_frame(stream_frame_t *frame)
     {
         return false;
     }
-    frame->len = play_ring_peek(s_play.send_scratch, CIAS_MAX_DATA_LEN);
+    frame->len = play_ring_peek(s_play.send_scratch, DRV_US673_FEED_MAX_LEN);
     if (frame->len == 0 && !s_play.stream.end_sent &&
         (drv_us673_is_book() ? us673_book_eof() : s_play.stream.tts_done))
     {
@@ -805,7 +805,7 @@ static bool play_serve_stream_frame(void)
 /* 产测回环：把播放环里的数据原样送回对端。 */
 static bool play_serve_factory_loopback(void)
 {
-    int n = play_ring_peek(s_play.send_scratch, CIAS_MAX_DATA_LEN);
+    int n = play_ring_peek(s_play.send_scratch, DRV_US673_FEED_MAX_LEN);
     if (n > 0 && cias_send(BYLE_CODEC_PLAY_DATA_RECV, MP3_FILL, n, s_play.send_scratch, NULL))
     {
         play_ring_drop(n);
@@ -818,7 +818,7 @@ static bool play_serve_factory_loopback(void)
 /* 产测音调模式：现场生成一块产测 PCM 送出。 */
 static bool play_serve_factory_tone(void)
 {
-    int n = factory_audio_fill_pcm(s_play.send_scratch, CIAS_MAX_DATA_LEN);
+    int n = factory_audio_fill_pcm(s_play.send_scratch, DRV_US673_FEED_MAX_LEN);
     if (!cias_send(BYLE_CODEC_PLAY_DATA_RECV, MP3_FILL, n, s_play.send_scratch, NULL))
     {
         return false;
@@ -1537,7 +1537,7 @@ uint32_t play_owner_generation(void)
  */
 void drv_us673_play_feed(const uint8_t *data, int len)
 {
-    if (drv_us673_is_ota_running() || len <= 0 || len > PLAY_DATA_MAX_LEN)
+    if (drv_us673_is_ota_running() || len <= 0 || len > DRV_US673_FEED_MAX_LEN)
     {
         return;
     }
@@ -1694,7 +1694,7 @@ esp_err_t drv_us673_test_play_start(void)
  */
 bool drv_us673_test_play_feed(const uint8_t *data, int len)
 {
-    if (!s_test_play.active || !data || len <= 0 || len > PLAY_DATA_MAX_LEN)
+    if (!s_test_play.active || !data || len <= 0 || len > DRV_US673_FEED_MAX_LEN)
     {
         return false;
     }
@@ -2133,7 +2133,7 @@ bool us673_play_factory_post_ctrl(int mode, uint32_t sync_id)
  */
 bool us673_play_factory_feed(const uint8_t *data, uint16_t len)
 {
-    if (drv_us673_is_ota_running() || len == 0 || len > PLAY_DATA_MAX_LEN)
+    if (drv_us673_is_ota_running() || len == 0 || len > DRV_US673_FEED_MAX_LEN)
     {
         return false;
     }
@@ -2202,8 +2202,8 @@ static esp_err_t play_alloc_resources(void)
 {
     s_test_play.done = xSemaphoreCreateBinary();
     s_test_play.control_lock = xSemaphoreCreateMutex();
-    s_play.ring.buf = app_mem_alloc_psram(PLAY_RING_BUF_SIZE);
-    s_play.send_scratch = app_mem_alloc_psram(CIAS_MAX_DATA_LEN);
+    s_play.ring.buf = app_mem_alloc_psram(DRV_US673_PLAY_RING_BYTES);
+    s_play.send_scratch = app_mem_alloc_psram(DRV_US673_FEED_MAX_LEN);
     s_play.msg_queue =
         xQueueCreateWithCaps(PLAY_MSG_QUEUE_LEN, sizeof(play_msg_t), MALLOC_CAP_SPIRAM);
     if (!s_play.ring.buf || !s_play.send_scratch || !s_play.msg_queue || !s_test_play.done ||
@@ -2212,7 +2212,7 @@ static esp_err_t play_alloc_resources(void)
         us673_play_deinit();
         return ESP_ERR_NO_MEM;
     }
-    app_mem_pool_register("us673_play_ring", s_play.ring.buf, PLAY_RING_BUF_SIZE);
+    app_mem_pool_register("us673_play_ring", s_play.ring.buf, DRV_US673_PLAY_RING_BYTES);
     return ESP_OK;
 }
 

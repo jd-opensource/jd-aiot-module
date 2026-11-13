@@ -223,7 +223,7 @@ static bool cias_recovery_command(uint16_t cmd)
 static bool cias_payload_valid(int len, const uint8_t *buf)
 {
     /* 前置条件：长度为负或超过协议上限时，帧无效。 */
-    if (len < 0 || len > CIAS_MAX_DATA_LEN)
+    if (len < 0 || len > DRV_US673_FEED_MAX_LEN)
     {
         return false;
     }
@@ -883,7 +883,7 @@ static void cias_parse_magic(const uint8_t *buf, int *pos)
 static void cias_parse_header_done(void)
 {
     /* 前置条件：声明的负载长度超过协议上限时，丢掉这帧并重新找魔数。 */
-    if (s_cias.parse.header.len > CIAS_MAX_DATA_LEN)
+    if (s_cias.parse.header.len > DRV_US673_FEED_MAX_LEN)
     {
         joyinside_log_warn(TAG, "RX drop bad len=%u cmd=0x%04X, resync", s_cias.parse.header.len,
                            s_cias.parse.header.type);

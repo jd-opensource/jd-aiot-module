@@ -579,7 +579,7 @@ static void prompt_feed_one_chunk(void)
     /* 还有数据没发完时先发一块。 */
     if (remain > 0)
     {
-        int send_len = remain > CIAS_MAX_DATA_LEN ? CIAS_MAX_DATA_LEN : remain; /* 本次发送的字节数 */
+        int send_len = remain > DRV_US673_FEED_MAX_LEN ? DRV_US673_FEED_MAX_LEN : remain; /* 本次发送的字节数 */
 
         /* 这一块没进队列就等下一次 GET 再发。 */
         if (!us673_play_prompt_send_chunk(s_prompt.buf + s_prompt.read, send_len))
