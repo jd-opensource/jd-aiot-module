@@ -21,8 +21,8 @@ static const char *const k_sign_keys[] =
     "botId",
 };
 
-/* 签名字段的最大个数，字段数等于该值。 */
-#define SIGN_KEY_MAX 5
+/* 签名字段个数，直接由字段名表长度推导，表加项时自动同步。 */
+#define SIGN_KEY_MAX ((int)(sizeof(k_sign_keys) / sizeof(k_sign_keys[0])))
 
 /**
  * @brief 计算输入数据的 MD5，并输出 32 位小写十六进制摘要。
