@@ -40,7 +40,6 @@ static const char *TAG = "us673_core";
 /* MIC 与 AEC 模拟增益上限，对应芯片支持的最大档位。 */
 #define MIC_AEC_GAIN_MAX                     19
 /* 音量曲线类型：0 恢复默认音量表，1 对数曲线，2 自定义采样点。 */
-#define VOLUME_CURVE_DEFAULT                 0
 #define VOLUME_CURVE_LOG                     1
 #define VOLUME_CURVE_CUSTOM                  2
 /* 对数曲线的参数个数：max、min、k。 */
