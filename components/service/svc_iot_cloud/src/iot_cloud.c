@@ -202,12 +202,10 @@ static esp_err_t iot_start_again(void)
 /* 建客户端、注册回调和起工作线程；起不来要销毁句柄，避免下次被当成可恢复的客户端。 */
 static esp_err_t iot_connect_client(const char *did, uint8_t *feature_version)
 {
-    /* 第 1 步：建客户端，注册下行消息和连接状态回调。
-     * dev_type 只在 XCP_KEY_PAIR_MODE 下参与握手，语义是设备型号 URN；当前模式不编译该分支。
-     * 这里把特性版本格式化成真实字符串，避免把单字节地址当 C 字符串交给 strdup。 */
-    char dev_type[8];
-    snprintf(dev_type, sizeof(dev_type), "%u", (unsigned)feature_version);
-    s_ctx = xcp_client_new(did, dev_type, s_buf + IOT_CERT_OFFSET,
+    /* 第 1 步：建客户端，注册下行消息和连接状态回调。 */
+    /* dev_type 的传参保持与 V1.7.0 一致；XCP_KEY_PAIR_MODE 已不再使用。
+     * 如果将来重新启用该模式，这里必须改成真实的型号字符串，否则 strdup 会越界读栈。 */
+    s_ctx = xcp_client_new(did, (const char *)feature_version, s_buf + IOT_CERT_OFFSET,
                            s_buf + IOT_KEY_OFFSET);
     if (!s_ctx)
     {
