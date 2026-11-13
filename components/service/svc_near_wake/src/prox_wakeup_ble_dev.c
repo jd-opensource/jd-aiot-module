@@ -84,7 +84,7 @@ static inline void del_prox_dev(prox_wakeup_ble_dev_t *dev)
 prox_wakeup_ble_dev_t *prox_wakeup_ble_dev_add(const uint8_t *mac, uint8_t priority, float volume)
 {
     /* 指向待更新或新建的设备节点，并作为函数返回值。 */
-    prox_wakeup_ble_dev_t *dev = NULL;
+    prox_wakeup_ble_dev_t *dev;
 
     joyinside_mutex_lock(dev_mutex);
 
