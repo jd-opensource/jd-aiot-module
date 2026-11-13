@@ -14,7 +14,7 @@
  * 文件职责：drv_us673_book.c 有声书私有状态与流首对齐
  * ========================================================================= */
 #include "drv_us673.h"
-#include "drv_us673_mp3_tables.h"
+#include "drv_us673_mp3.h"
 
 #include <string.h>
 
@@ -33,16 +33,6 @@ static const char *TAG = "us673_book";
 
 /* 同步书流控制结果的最长等待时间，单位毫秒。 */
 #define BOOK_CTRL_WAIT_TIMEOUT_MS              1000
-
-/* MP3 帧头里决定帧长的字段。 */
-typedef struct
-{
-    int ver;                                   /* MPEG 版本编码：3=MPEG-1，2=MPEG-2，0=MPEG-2.5，1 为保留值 */
-    int layer;                                 /* 层编码：1 表示 Layer III */
-    int bri;                                   /* 码率索引：0 空闲，15 非法 */
-    int sri;                                   /* 采样率索引：3 为保留值 */
-    int pad;                                   /* 帧填充位：0 或 1 */
-} book_mp3_head_t;
 
 /* 有声书播放的私有运行状态。 */
 static struct
@@ -73,78 +63,17 @@ static bool book_mp3_is_sync(const uint8_t *h)
     return h[0] == 0xFF && (h[1] & 0xE0) == 0xE0;
 }
 
-/* 从四字节帧头里取出影响帧长的字段。 */
-static void book_mp3_head_parse(const uint8_t *h, book_mp3_head_t *head)
-{
-    head->ver = (h[1] >> 3) & 3;
-    head->layer = (h[1] >> 1) & 3;
-    head->bri = (h[2] >> 4) & 0xF;
-    head->sri = (h[2] >> 2) & 3;
-    head->pad = (h[2] >> 1) & 1;
-}
-
-/* 判断帧头字段组合是不是可解析的 Layer III 帧头。 */
-static bool book_mp3_head_supported(const book_mp3_head_t *head)
-{
-    /* 前置条件：版本为保留值或不是 Layer III 时，帧头不受支持。 */
-    if (head->ver == 1 || head->layer != 1)
-    {
-        return false;
-    }
-    /* 前置条件：码率索引空闲(0)或非法(15)时，帧头不受支持。 */
-    if (head->bri == 0 || head->bri == 15)
-    {
-        return false;
-    }
-    return head->sri != 3;
-}
-
-/* 按 MPEG 版本和码率索引查码率，单位 kbps。 */
-static int book_mp3_bitrate_kbps(int ver, int bri)
-{
-    return ver == 3 ? k_us673_mp3_kbps_mpeg1[bri] : k_us673_mp3_kbps_mpeg2[bri];
-}
-
-/* 按 MPEG 版本和采样率索引查采样率，单位 Hz。 */
-static int book_mp3_sample_rate_hz(int ver, int sri)
-{
-    /* 第 1 步：MPEG-1 查 44.1k 表。 */
-    if (ver == 3)
-    {
-        return k_us673_mp3_hz_mpeg1[sri];
-    }
-    /* 第 2 步：MPEG-2 查 22.05k 表，MPEG-2.5 查 11.025k 表。 */
-    return ver == 2 ? k_us673_mp3_hz_mpeg2[sri] : k_us673_mp3_hz_mpeg25[sri];
-}
-
 /* 解析单个 MP3 Layer III 帧长度；只读四字节帧头，不做解码。 */
 static int book_mp3_frame_len(const uint8_t *h)
 {
-    book_mp3_head_t head; /* 帧头里影响帧长的字段 */
+    us673_mp3_frame_t info; /* 帧头解析结果 */
 
-    /* 前置条件：同步字不成立时，这四字节够不成帧头。 */
-    if (!book_mp3_is_sync(h))
+    /* 前置条件：帧头非法或参数查不到时，算不出帧长。 */
+    if (!us673_mp3_parse(h, &info))
     {
         return 0;
     }
-
-    book_mp3_head_parse(h, &head);
-    /* 前置条件：版本、层、码率或采样率索引任一非法时，帧头无效。 */
-    if (!book_mp3_head_supported(&head))
-    {
-        return 0;
-    }
-
-    /* 第 1 步：查码率和采样率，任一查不到就算不出帧长。 */
-    int kbps = book_mp3_bitrate_kbps(head.ver, head.bri); /* 码率，单位 kbps */
-    int hz = book_mp3_sample_rate_hz(head.ver, head.sri); /* 采样率，单位 Hz */
-    if (kbps == 0 || hz == 0)
-    {
-        return 0;
-    }
-
-    /* 第 2 步：按 MPEG 版本系数换算帧长，再加帧填充位。 */
-    return (head.ver == 3 ? 144 : 72) * (kbps * 1000) / hz + head.pad;
+    return info.frame_bytes;
 }
 
 /* 判断两帧参数是否一致，用来排除压缩数据里的假同步字。 */

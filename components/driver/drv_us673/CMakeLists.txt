@@ -5,7 +5,7 @@ idf_component_register(
         "src/drv_us673_mic.c"
         "src/drv_us673_play.c"
         "src/drv_us673_book.c"
-        "src/drv_us673_mp3_tables.c"
+        "src/drv_us673_mp3.c"
         "src/drv_us673_prompt.c"
         "src/drv_us673_cias.c"
         "src/drv_us673_factory.c"

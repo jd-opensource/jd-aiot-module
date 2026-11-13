@@ -11,7 +11,7 @@
  * 文件职责：drv_us673_prompt.c 提示音文件与播放状态机；送环在 drv_us673_play.c
  * ===================================================================== */
 #include "drv_us673.h"
-#include "drv_us673_mp3_tables.h"
+#include "drv_us673_mp3.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -47,13 +47,7 @@ static const char *TAG = "us673_prompt";
 #define PROMPT_SILENCE_FRAMES                       3
 /* MP3 帧头字节数。 */
 #define MP3_FRAME_HEADER_LEN                        4
-/* MPEG 版本编码值。 */
-#define MPEG_VERSION_1                              3
-#define MPEG_VERSION_2                              2
-#define MPEG_LAYER_3                                1
-/* 单帧字节数 = 系数 * 码率 / 采样率 + 填充位，系数按 MPEG 版本取值。 */
-#define MP3_FRAME_COEF_V1                           144
-#define MP3_FRAME_COEF_V2                           72
+/* 切换提示音阶段，并把这一阶段的超时起点重新记成现在。 */
 
 /* 提示音当前处在哪一阶段。 */
 typedef enum
@@ -111,86 +105,21 @@ bool us673_prompt_active(void)
     return s_prompt.stage != PST_IDLE;
 }
 
-/* 查当前帧的码率，单位比特每秒。 */
-static int prompt_mp3_bitrate(int ver, int bri)
-{
-    /* MPEG-1 用自己那张码率表。 */
-    if (ver == MPEG_VERSION_1)
-    {
-        return k_us673_mp3_kbps_mpeg1[bri] * 1000;
-    }
-    return k_us673_mp3_kbps_mpeg2[bri] * 1000;
-}
-
-/* 查当前帧的采样率，单位 Hz。 */
-static int prompt_mp3_sample_rate(int ver, int sri)
-{
-    /* MPEG-1 用自己那张采样率表。 */
-    if (ver == MPEG_VERSION_1)
-    {
-        return k_us673_mp3_hz_mpeg1[sri];
-    }
-    return ver == MPEG_VERSION_2 ? k_us673_mp3_hz_mpeg2[sri] : k_us673_mp3_hz_mpeg25[sri];
-}
-
-/* 从帧头取码率，单位比特每秒；查不到返回 0。 */
-static int prompt_mp3_header_bitrate(const uint8_t *h)
-{
-    return prompt_mp3_bitrate((h[1] >> 3) & 3, (h[2] >> 4) & 0xF);
-}
-
-/* 从帧头取采样率，单位 Hz；查不到返回 0。 */
-static int prompt_mp3_header_sample_rate(const uint8_t *h)
-{
-    return prompt_mp3_sample_rate((h[1] >> 3) & 3, (h[2] >> 2) & 3);
-}
-
-/* 判断这四个字节是不是能播的 Layer III 帧头。 */
-static bool prompt_mp3_header_ok(const uint8_t *h)
-{
-    /* 同步字不对时根本不是 MP3 帧。 */
-    if (h[0] != 0xFF || (h[1] & 0xE0) != 0xE0)
-    {
-        return false;
-    }
-
-    int ver = (h[1] >> 3) & 3;   /* MPEG 版本编码 */
-    int layer = (h[1] >> 1) & 3; /* MPEG 层编码 */
-    int bri = (h[2] >> 4) & 0xF; /* 码率表索引 */
-    int sri = (h[2] >> 2) & 3;   /* 采样率表索引 */
-
-    /* 版本 1 是保留值，不是 Layer III 的帧也不认。 */
-    if (ver == 1 || layer != MPEG_LAYER_3)
-    {
-        return false;
-    }
-    return bri != 0 && bri != 15 && sri != 3;
-}
-
 /**
- * @brief 按 MPEG 版本、码率、采样率和填充位算出单个 MP3 帧的字节数
+ * @brief 按 MP3 帧头算出单个帧的字节数
  * @param[in] h MP3 帧头指针
  * @return 帧字节数；帧头非法时返回 0
  */
 static int prompt_mp3_frame_len(const uint8_t *h)
 {
-    /* 帧头不合法时没有帧长可算。 */
-    if (!prompt_mp3_header_ok(h))
+    us673_mp3_frame_t info; /* 帧头解析结果 */
+
+    /* 帧头非法或参数查不到时没有帧长可算。 */
+    if (!us673_mp3_parse(h, &info))
     {
         return 0;
     }
-
-    int br = prompt_mp3_header_bitrate(h);     /* 帧码率，单位比特每秒 */
-    int sr = prompt_mp3_header_sample_rate(h); /* 帧采样率，单位 Hz */
-    int ver = (h[1] >> 3) & 3;                 /* MPEG 版本编码 */
-    int pad = (h[2] >> 1) & 1;                 /* 帧填充位 */
-
-    /* 码率或采样率查不到时算不出帧长。 */
-    if (br == 0 || sr == 0)
-    {
-        return 0;
-    }
-    return (ver == MPEG_VERSION_1 ? MP3_FRAME_COEF_V1 : MP3_FRAME_COEF_V2) * br / sr + pad;
+    return info.frame_bytes;
 }
 
 /* 把提示音文件名拼成语音分区里的绝对路径，名字里带路径分隔符的一律不收。 */
