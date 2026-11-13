@@ -1557,7 +1557,7 @@ static esp_err_t alarm_disable_last_locked(int slot, iot_alarm_slot_t *snapshot)
 esp_err_t iot_service_stop_alarm(void)
 {
     iot_alarm_slot_t snapshot = { 0 }; /* 成功禁用后用于上报的槽位快照。 */
-    int slot = -1;                     /* 本次停止针对的最近触发槽位。 */
+    int slot;                          /* 本次停止针对的最近触发槽位。 */
 
     /* 前置条件：闹钟模块尚未启动时没有可停止的有效槽位。 */
     if (!s_alarm_started || !s_alarm_lock)
