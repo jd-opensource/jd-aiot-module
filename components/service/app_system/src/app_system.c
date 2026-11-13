@@ -49,7 +49,6 @@ typedef struct
     app_sys_state_t state;             /* 当前系统状态 */
     bool first_boot;                   /* 标记配网后的首次联网提示 */
     bool ntp_gate_on;                  /* NTP 等待窗口是否还开着 */
-    bool ntp_synced;                   /* 系统时间是否已同步 */
     bool ai_cloud_up;                  /* AI 云链路是否在线 */
     bool iot_cloud_up;                 /* 控制云链路是否在线 */
     esp_timer_handle_t ntp_gate_timer; /* NTP 同步超时定时器 */
@@ -326,8 +325,8 @@ static void on_net_ready(const app_event_t *evt, void *ctx)
         return;
     }
 
-    /* 第 3 步：系统时间已同步时，立刻允许云连接。 */
-    if (c->ntp_synced)
+    /* 第 3 步：系统时间已经有效（NTP、BLE 校时或 AT 校时任一来源）时，立刻允许云连接。 */
+    if (joyinside_time_is_valid())
     {
         joyinside_log_info(TAG, "NTP gate: already synced, releasing cloud connect");
         app_event_post(APP_EVT_CLOUD_CONNECT);
@@ -390,9 +389,8 @@ static void on_ntp_synced(const app_event_t *evt, void *ctx)
         return;
     }
 
-    /* 第 1 步：记住已同步，并允许云连接。 */
+    /* 第 1 步：允许云连接。 */
     bool gate_was_on = c->ntp_gate_on; /* 同步到达前等待窗口是否还开着 */
-    c->ntp_synced = true;
     release_cloud_connect(c);
 
     /* 第 2 步：等待窗口早关了但 AI 云还离线时，补发一次云连接请求。 */
