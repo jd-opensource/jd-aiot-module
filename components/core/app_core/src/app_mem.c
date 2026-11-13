@@ -12,7 +12,6 @@
 typedef struct
 {
     const char *name;                                    /* 常驻内存名称。 */
-    void       *ptr;                                     /* 常驻内存块地址。 */
     size_t      size;                                    /* 常驻内存块字节数。 */
 } app_mem_resident_t;
 
@@ -157,7 +156,6 @@ esp_err_t app_mem_pool_register(const char *name, void *ptr, size_t size)
         return JOYINSIDE_ERR_REGISTRY_FULL;
     }
     s_residents[s_resident_count].name = name;
-    s_residents[s_resident_count].ptr = ptr;
     s_residents[s_resident_count].size = size;
     s_resident_count++;
     joyinside_log_info(TAG, "Register '%s': %u bytes resident", name, (unsigned)size);
