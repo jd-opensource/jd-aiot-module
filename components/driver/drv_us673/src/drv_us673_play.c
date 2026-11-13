@@ -785,7 +785,7 @@ static bool play_send_end_frame(void)
 /* 把选出的帧发出去；没发成功时安排一次重试。 */
 static bool play_serve_stream_frame(void)
 {
-    stream_frame_t frame = { 0 };
+    stream_frame_t frame;
     /* 前置条件：书流还在预缓冲，本轮不响应 GET。 */
     if (!play_pick_frame(&frame))
     {
