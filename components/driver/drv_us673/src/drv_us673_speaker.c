@@ -113,11 +113,8 @@ static esp_err_t speaker_run_transaction(uint8_t operation, bool *muted)
         return ESP_ERR_TIMEOUT;
     }
 
-    /* 调用方要实际状态时，给出 US673 已确认的静音标记。 */
-    if (muted)
-    {
-        *muted = s_speaker.muted;
-    }
+    /* 调用方已保证 muted 非空，直接给出 US673 已确认的静音标记。 */
+    *muted = s_speaker.muted;
     return ESP_OK;
 }
 
