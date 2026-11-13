@@ -532,10 +532,15 @@ static void handle_audio_test_server(const uint8_t *payload, uint16_t len)
         audio_test_server_stop();
         return;
     }
-    /* 开关不是合法的开启值时交由录音服务返回参数错误。 */
+    /* 开关不是合法的开启值时直接回参数错误。 */
     if (mode != 1)
     {
-        (void)audio_record_set_enabled_async(mode, audio_test_server_reply, NULL);
+        /* 非法开关值的固定八字节应答：结果码为参数错误，其余字段保持零值。 */
+        audio_test_server_status_t status =
+        {
+            .result = AUDIO_TEST_RESULT_BAD_ARG,
+        };
+        audio_test_server_reply(&status, NULL);
         return;
     }
     /* 前置条件：固定测试热点连不上。 */

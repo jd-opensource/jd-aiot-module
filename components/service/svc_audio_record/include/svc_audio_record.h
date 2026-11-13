@@ -46,8 +46,6 @@ const app_service_t *audio_record_service(void);
 
 bool audio_record_mode_active(void);
 
-bool audio_record_set_enabled_async(uint8_t mode, audio_test_status_cb_t cb, void *ctx);
-
 bool audio_record_enable_after_network_async(audio_test_status_cb_t cb, void *ctx);
 
 #ifdef __cplusplus

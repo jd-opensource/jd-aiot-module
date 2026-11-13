@@ -157,7 +157,6 @@ typedef enum
 /* 控制任务接收的内部消息类型。 */
 typedef enum
 {
-    CTRL_ENABLE,                                         /* AT 启停 HTTP 服务 */
     CTRL_ENABLE_ON_NET,                                  /* AT 进入测试并在网络就绪后启服 */
     CTRL_CONFIGURE,                                      /* WS 设置录音通道模式 */
     CTRL_ENTER,                                          /* WS 进入测试 */
@@ -220,7 +219,6 @@ typedef struct
 
 /* 控制消息处理函数，排列顺序与原 switch 的 case 顺序一致。 */
 static void ctrl_enable_on_net_handle(const ctrl_msg_t *msg);
-static void ctrl_enable_handle(const ctrl_msg_t *msg);
 static void ctrl_configure_handle(const ctrl_msg_t *msg);
 static void ctrl_enter_handle(const ctrl_msg_t *msg);
 static void ctrl_record_start_handle(const ctrl_msg_t *msg);
@@ -242,7 +240,6 @@ static const struct
 } k_ctrl_dispatch[] =
 {
     { CTRL_ENABLE_ON_NET, ctrl_enable_on_net_handle },
-    { CTRL_ENABLE,        ctrl_enable_handle        },
     { CTRL_CONFIGURE,     ctrl_configure_handle     },
     { CTRL_ENTER,         ctrl_enter_handle         },
     { CTRL_RECORD_START,  ctrl_record_start_handle  },
@@ -1689,88 +1686,6 @@ static void ctrl_enable_on_net_handle(const ctrl_msg_t *msg)
     s_test.enable_ctx = msg->status_ctx;
 }
 
-/* 关闭请求且服务已完全回到正常业务时不需要任何清理。 */
-static bool is_enable_already_idle(void)
-{
-    return !s_test.enabled && !s_test.server && s_test.state == TEST_NORMAL;
-}
-
-/* 按当前网络状态启动 HTTP 服务，成功时标记服务启用。 */
-static audio_test_result_t ctrl_enable_server_start(void)
-{
-    /* Wi-Fi 尚未连接时不能启动录音测试服务。 */
-    if (!wifi_manager_is_connected())
-    {
-        return AUDIO_TEST_RESULT_NO_NETWORK;
-    }
-    /* 网络可用但 HTTP 服务启动失败时返回启动失败。 */
-    if (!server_start())
-    {
-        return AUDIO_TEST_RESULT_START_FAIL;
-    }
-    s_test.enabled = true;
-    return AUDIO_TEST_RESULT_OK;
-}
-
-/* 先恢复录音资源再停止 HTTP 服务；任一步失败都保留 enabled 供 AT 重试清理。 */
-static audio_test_result_t ctrl_enable_server_stop(void)
-{
-    bool mode_ok = exit_mode();                /* 录音测试模式的退出结果。 */
-    bool server_ok = mode_ok && server_stop(); /* 模式退出成功后 HTTP 服务的停止结果。 */
-
-    /* 模式退出失败或 HTTP 服务停止失败时返回清理失败。 */
-    if (!mode_ok || !server_ok)
-    {
-        return AUDIO_TEST_RESULT_CLEANUP_FAIL;
-    }
-    s_test.enabled = false;
-    return AUDIO_TEST_RESULT_OK;
-}
-
-/* 把最终状态快照回传给启停请求方。 */
-static void ctrl_enable_reply(const ctrl_msg_t *msg, audio_test_result_t result)
-{
-    audio_test_server_status_t status = make_status(result); /* 返回给启停请求方的最终状态快照。 */
-
-    /* 消息携带状态回调时回传最终状态。 */
-    if (msg->status_cb)
-    {
-        msg->status_cb(&status, msg->status_ctx);
-    }
-}
-
-static void ctrl_enable_handle(const ctrl_msg_t *msg)
-{
-    audio_test_result_t result = AUDIO_TEST_RESULT_OK; /* 启停命令的处理结果。 */
-
-    /* 模式值超出关闭和启用范围时判定参数非法。 */
-    if (msg->mode > 1)
-    {
-        result = AUDIO_TEST_RESULT_BAD_ARG;
-    }
-    /* 请求启用且服务已经启用时直接返回成功。 */
-    else if (msg->mode == 1 && s_test.enabled)
-    {
-        result = AUDIO_TEST_RESULT_OK;
-    }
-    /* 关闭请求且服务已完全回到正常业务时直接返回成功。 */
-    else if (msg->mode == 0 && is_enable_already_idle())
-    {
-        result = AUDIO_TEST_RESULT_OK;
-    }
-    /* 请求启用且尚未启用时启动 HTTP 服务。 */
-    else if (msg->mode == 1)
-    {
-        result = ctrl_enable_server_start();
-    }
-    /* 剩下只有关闭请求：先恢复录音资源再停止 HTTP 服务。 */
-    else
-    {
-        result = ctrl_enable_server_stop();
-    }
-    ctrl_enable_reply(msg, result);
-}
-
 static void ctrl_configure_handle(const ctrl_msg_t *msg)
 {
     /* 正常业务时由首条 configure 自动进入测试，进不去时回忙。 */
@@ -2054,13 +1969,14 @@ static void control_task_handle_client_closed(void)
 /* 消息是否为带回调的启服请求：普通启停或等待网络的单次启服。 */
 static bool is_enable_request_with_cb(const ctrl_msg_t *msg)
 {
-    return (msg->type == CTRL_ENABLE || msg->type == CTRL_ENABLE_ON_NET) && msg->status_cb;
+    return (msg->type == CTRL_ENABLE_ON_NET) && msg->status_cb;
 }
 
 /* 终止通知丢弃启服请求时回给 AT 的最终结果。 */
 static audio_test_result_t dropped_enable_result(ctrl_type_t type)
 {
-    return type == CTRL_ENABLE_ON_NET ? AUDIO_TEST_RESULT_START_FAIL : AUDIO_TEST_RESULT_BUSY;
+    (void)type;
+    return AUDIO_TEST_RESULT_START_FAIL;
 }
 
 /* 丢弃终止通知到达后队列里的旧命令；带回调的启服请求必须回最终状态。 */
@@ -2652,46 +2568,6 @@ bool audio_record_enable_after_network_async(audio_test_status_cb_t cb, void *ct
         atomic_store(&s_enable_on_net_requested, false);
         cb(&status, ctx);
         return false;
-    }
-    return true;
-}
-
-/**
- * @brief 校验录音测试开关请求并异步投递，结果通过回调返回。
- * @param mode 开关模式，0表示关闭，1表示开启。
- * @param cb 接收异步处理状态的回调函数。
- * @param ctx 透传给状态回调的调用方上下文。
- * @return true表示请求已接收并已同步回调或等待异步回调；false表示回调参数无效。
- */
-bool audio_record_set_enabled_async(uint8_t mode, audio_test_status_cb_t cb, void *ctx)
-{
-    /* 未提供状态回调时，无法返回处理结果并拒绝请求。 */
-    if (!cb)
-    {
-        return false;
-    }
-    /* 开关模式超出0和1的有效范围时，同步回调参数错误。 */
-    if (mode > 1)
-    {
-        /* 返回给调用方的参数错误状态。 */
-        audio_test_server_status_t status = make_status(AUDIO_TEST_RESULT_BAD_ARG);
-        cb(&status, ctx);
-        return true;
-    }
-    /* 待投递的录音测试启停控制消息。 */
-    ctrl_msg_t msg =
-    {
-        .type = CTRL_ENABLE,
-        .mode = mode,
-        .status_cb = cb,
-        .status_ctx = ctx,
-    };
-    /* 控制队列不可用或已满时，同步回调忙状态。 */
-    if (!queue_command(&msg))
-    {
-        /* 返回给调用方的忙状态。 */
-        audio_test_server_status_t status = make_status(AUDIO_TEST_RESULT_BUSY);
-        cb(&status, ctx);
     }
     return true;
 }
