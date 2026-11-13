@@ -53,8 +53,6 @@
 #define IOT_ALARM_CRON_MAX_FIELDS                           7U /* cron 最多 7 段：第 7 段是年。 */
 #define IOT_ALARM_EVENT_QUEUE_LEN                           IOT_ALARM_SLOT_COUNT /* 最多暂存每槽一次触发。 */
 #define IOT_ALARM_NOTIFY_BATCH_LEN                          4U /* 每包最多四槽，限制最坏报文长度。 */
-#define IOT_ALARM_DID_MAX                                   64U /* 设备 DID 缓冲区容量。 */
-#define IOT_ALARM_PACKET_ID_MAX                             21U /* 云端消息包标识缓冲区容量。 */
 #define IOT_ALARM_PROMPT                                    "alarm.mp3" /* voice分区中的专用系统铃声。 */
 
 /* 六个组合字段在完整性位图中的位置。 */
@@ -135,7 +133,7 @@ typedef struct
     xiot_prop_info_t *infos;                                /* 通知属性标识数组。 */
     xiot_prop_val_t  *values;                               /* 通知组合值数组。 */
     uint32_t          built_count;                          /* 已构造成功的组合值数量。 */
-    char              did[IOT_ALARM_DID_MAX];               /* 设备 DID 缓冲区。 */
+    char              did[DEV_DID_MAX_LEN];               /* 设备 DID 缓冲区。 */
 } alarm_notify_ctx_t;
 
 static const char *TAG = "iot_alarm";                       /* 日志模块标签。 */
@@ -752,7 +750,7 @@ static void alarm_send_change(void *client, const char *did, uint16_t piid,
     info.siid = AC_SRV_ALARM;
     info.piid = piid;
 
-    char packet_id[IOT_ALARM_PACKET_ID_MAX] = { 0 }; /* 云端消息包标识。 */
+    char packet_id[IOT_PACKET_ID_MAX] = { 0 }; /* 云端消息包标识。 */
     xcp_client_get_packet_id(client, packet_id);
 
     cJSON *message = xiot_property_change_message_create(packet_id, &info,
@@ -774,7 +772,7 @@ static void alarm_send_change(void *client, const char *did, uint16_t piid,
 static void alarm_report_change(uint32_t slot, const iot_alarm_slot_t *alarm)
 {
     xiot_prop_val_t value = { 0 };        /* 待上报的组合属性值。 */
-    char did[IOT_ALARM_DID_MAX] = { 0 };   /* 设备 DID 缓冲区。 */
+    char did[DEV_DID_MAX_LEN] = { 0 };   /* 设备 DID 缓冲区。 */
     void *client = iot_cloud_get_client();  /* 当前 IoT 云客户端句柄。 */
 
     /* 前置条件：槽位越界或快照为空时拒绝上报。 */

@@ -26,10 +26,6 @@
 #define IOT_OTA_FIRM_VER_MAX                    40
 /* 事件上报的固定属性个数：设备 DID + 一条状态相关值。 */
 #define OTA_REPORT_ARG_COUNT                    2
-/* 包标识缓冲区长度，够放下 xcp_client 生成的标识。 */
-#define OTA_PACKET_ID_MAX_LEN                   21
-/* 设备标识缓冲区长度，够放下 xcp_client 要求的 DID 字符串。 */
-#define OTA_DID_MAX_LEN                         64
 
 /* 保存待上报的固件版本；成功事件用它告诉云端升到了哪个版本。 */
 static char s_firm_ver[IOT_OTA_FIRM_VER_MAX];
@@ -157,7 +153,7 @@ static bool ota_report_fill(ota_report_t *report, char *did, int ota_state, int 
 static void ota_report_send(void *client, const char *did, const ota_report_t *report, int ota_state)
 {
     /* ids 是本条消息的包标识。 */
-    char ids[OTA_PACKET_ID_MAX_LEN] = { 0 };
+    char ids[IOT_PACKET_ID_MAX] = { 0 };
 
     xcp_client_get_packet_id(client, ids);
 
@@ -210,7 +206,7 @@ void iot_ota_state_report(void *usr_data, int ota_state, int result, int percent
     /* client 是控制云客户端句柄；没连上就不报。 */
     void *client = iot_cloud_get_client();
     /* did 是上报事件里的设备标识。 */
-    char did[OTA_DID_MAX_LEN] = { 0 };
+    char did[DEV_DID_MAX_LEN] = { 0 };
     /* report 保存本次上报的属性和事件标识。 */
     ota_report_t report;
 

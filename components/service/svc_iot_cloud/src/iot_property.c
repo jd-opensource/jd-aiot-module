@@ -48,8 +48,7 @@
 #define JOYINSIDE_PROP_OFFSET (MIC_PROP_OFFSET + MIC_PROP_COUNT)
 #define MODULE_PIID_COUNT     (JOYINSIDE_PROP_OFFSET + JOYINSIDE_PROP_COUNT)
 
-/* 云消息包标识缓冲区长度，长度由 xcp_client 分配的标识串决定。 */
-#define PACKET_ID_MAX         21
+/* 云消息包标识缓冲区长度由 object_model.h 的 IOT_PACKET_ID_MAX 统一给出。 */
 
 /* 日志标签，用于标识属性模块输出。 */
 static const char *TAG = "iot_property";
@@ -219,7 +218,7 @@ esp_err_t iot_property_notify_batch(void *client, xiot_prop_info_t *infos,
     }
 
     /* 第 1 步：取本次通知的包标识，取不到就无法构造通知。 */
-    char packet_id[PACKET_ID_MAX] = { 0 }; /* 本次属性通知的云消息包标识。 */
+    char packet_id[IOT_PACKET_ID_MAX] = { 0 }; /* 本次属性通知的云消息包标识。 */
     if (xcp_client_get_packet_id(client, packet_id) != 0)
     {
         joyinside_log_warn(TAG, "property notify failed: packet id unavailable");

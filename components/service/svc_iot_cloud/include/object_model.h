@@ -3,6 +3,9 @@
 #ifndef __OBJECT_MODEL_H__
 #define __OBJECT_MODEL_H__
 
+/* 云端消息包标识的最大字节数，与 xcp_client 的 char id[21] 契约一致。 */
+#define IOT_PACKET_ID_MAX                        (21)
+
 #define AC_SRV_DEV_INFO                          (1)
 #define AC_PROP_FIRM                             (1)
 #define AC_PROP_OEM                              (2)

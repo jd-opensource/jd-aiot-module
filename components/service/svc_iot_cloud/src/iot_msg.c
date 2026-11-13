@@ -377,7 +377,7 @@ static void ota_action_dispatch(xiot_action_result_t *result, xiot_action_t *act
 static void request_access_key(void *client)
 {
     /* id 是访问密钥请求的消息标识。 */
-    char id[21] = { 0 };
+    char id[IOT_PACKET_ID_MAX] = { 0 };
 
     xcp_client_get_packet_id(client, id);
 
