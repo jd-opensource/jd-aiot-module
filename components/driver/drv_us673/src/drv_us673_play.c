@@ -107,8 +107,6 @@ static void ctrl_test_local_reset(uint32_t request);
 #define PLAY_CTRL_CIAS_WAIT_MS         100     /* 控制帧进 CIAS TX 队列的最长等待 */
 #define PLAY_TEST_START_TIMEOUT_MS     1500    /* 声学测试起播的同步等待上限 */
 #define PLAY_TEST_DONE_POLL_MS         20      /* 等待声学测试播放结束的轮询间隔 */
-#define PLAY_DEC_CFG_LEN               12      /* PCM 解码配置帧长度，单位字节 */
-#define PLAY_TEST_PCM_RATE_HZ          16000   /* 声学测试 PCM 采样率，单位赫兹 */
 
 /* 播放来源；只有 play_engine 任务会改。 */
 typedef enum
@@ -1032,9 +1030,9 @@ static void play_reset_before_test_start(void)
 static bool test_play_send_pcm_start(void)
 {
     /* PCM 解码配置：前 4 字节解码类型，接着 4 字节采样率，其余补零。 */
-    uint8_t cfg[PLAY_DEC_CFG_LEN] = { 0 };
+    uint8_t cfg[CIAS_CODEC_CFG_LEN] = { 0 };
     uint32_t type = CIAS_DEC_TYPE_PCM;
-    uint32_t rate = PLAY_TEST_PCM_RATE_HZ;
+    uint32_t rate = CIAS_PCM_SAMPLE_RATE_HZ;
     memcpy(cfg, &type, sizeof(type));
     memcpy(cfg + 4, &rate, sizeof(rate));
 

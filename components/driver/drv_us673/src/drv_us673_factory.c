@@ -19,10 +19,6 @@ static const char *TAG = "us673_factory";
 #define FACTORY_CTRL_TIMEOUT_MS      7000
 /* 退出产测断电后等 US673 稳定下来的时间，单位毫秒。 */
 #define FACTORY_REBOOT_SETTLE_MS     300
-/* 产测音频采样率，单位 Hz。 */
-#define FACTORY_PCM_RATE_HZ          16000
-/* CIAS 编解码配置载荷长度：类型、采样率各 4 字节，其余保留。 */
-#define FACTORY_CODEC_CFG_LEN        12
 /* 1 kHz 查找表的采样点数。 */
 #define FACTORY_SINE_POINTS          16
 
@@ -113,8 +109,8 @@ static const char *factory_tone_label(int mode)
 static void factory_fill_codec_cfg(uint8_t *cfg)
 {
     uint32_t pcm = CIAS_DEC_TYPE_PCM;    /* CIAS PCM 编解码类型值 */
-    uint32_t rate = FACTORY_PCM_RATE_HZ; /* 产测音频采样率 */
-    memset(cfg, 0, FACTORY_CODEC_CFG_LEN);
+    uint32_t rate = CIAS_PCM_SAMPLE_RATE_HZ; /* 产测音频采样率 */
+    memset(cfg, 0, CIAS_CODEC_CFG_LEN);
     memcpy(cfg, &pcm, sizeof(pcm));
     memcpy(cfg + sizeof(pcm), &rate, sizeof(rate));
 }
@@ -233,7 +229,7 @@ static void factory_apply_off(void)
 static void factory_apply_loopback(const uint8_t *cfg)
 {
     s_factory.tone = FACTORY_LOOPBACK;
-    (void)cias_send(BYLE_CODEC_SET_ENC_TYPE, DEF_FILL, FACTORY_CODEC_CFG_LEN, cfg, NULL);
+    (void)cias_send(BYLE_CODEC_SET_ENC_TYPE, DEF_FILL, CIAS_CODEC_CFG_LEN, cfg, NULL);
     (void)cias_send(BYLE_CODEC_SET_ENTER_WAKE_UP, DEF_FILL, 0, NULL, NULL);
     (void)cias_send(BYLE_CODEC_NET_PLAY_START_CODEC, DEF_FILL, 0, NULL, NULL);
 }
@@ -259,7 +255,7 @@ void us673_factory_apply(int mode)
         return;
     }
 
-    uint8_t cfg[FACTORY_CODEC_CFG_LEN]; /* CIAS 编解码配置载荷：类型、采样率、保留字段 */
+    uint8_t cfg[CIAS_CODEC_CFG_LEN]; /* CIAS 编解码配置载荷：类型、采样率、保留字段 */
     bool loopback = mode == FACTORY_LOOPBACK; /* 本次是否切到回环模式 */
 
     /* 先清旧播放轮次，再把下行解码切到 16 kHz PCM。 */
@@ -267,7 +263,7 @@ void us673_factory_apply(int mode)
     s_factory.phase = 0;
     play_factory_reset();
     factory_fill_codec_cfg(cfg);
-    (void)cias_send(BYLE_CODEC_SET_DEC_TYPE, DEF_FILL, FACTORY_CODEC_CFG_LEN, cfg, NULL);
+    (void)cias_send(BYLE_CODEC_SET_DEC_TYPE, DEF_FILL, CIAS_CODEC_CFG_LEN, cfg, NULL);
 
     /* 回环和音调两条路的启动命令不同。 */
     if (loopback)

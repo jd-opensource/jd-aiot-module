@@ -117,6 +117,10 @@ typedef void (*drv_us673_host_sink_cb_t)(const uint8_t *data, int len);
 #define CIAS_ENC_TYPE_OPUS                                                    0x00100000
 /* PCM 解码：产测音调/回环用 */
 #define CIAS_DEC_TYPE_PCM                                                     0x00000100
+/* CIAS 编解码配置帧长度：类型、采样率各 4 字节，其余保留补零 */
+#define CIAS_CODEC_CFG_LEN                                                    12
+/* 产测与声学测试使用的 PCM 采样率 */
+#define CIAS_PCM_SAMPLE_RATE_HZ                                               16000
 
 /* 产测音频模式（drv_us673_factory_audio 的参数）。 */
 /* 退出产测，恢复正常编解码 */
