@@ -967,7 +967,7 @@ static esp_err_t test_play_control(uint16_t ctrl, uint32_t timeout_ms)
     xSemaphoreTake(s_test_play.control_lock, portMAX_DELAY);
     uint32_t request = ++s_test_play.request; /* 本次同步控制请求序号 */
     s_test_play.result = ESP_FAIL;
-    esp_err_t result = ESP_OK; /* 返回给调用方的控制结果 */
+    esp_err_t result; /* 返回给调用方的控制结果 */
     if (!engine_post_wait(PM_CTRL, ctrl, request, NULL, 0, pdMS_TO_TICKS(PLAY_CTRL_POST_WAIT_MS)))
     {
         result = ESP_FAIL;
