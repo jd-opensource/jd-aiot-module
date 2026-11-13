@@ -46,8 +46,6 @@
 #define AI_WS_RX_GAP_LOG_MS        1000
 /* 单次发送的最长等待毫秒数。 */
 #define AI_WS_SEND_TIMEOUT_MS      6000
-/* HMAC-MD5 签名缓冲区的字节数，32 个十六进制字符加结尾 NUL。 */
-#define AI_WS_SIGN_LEN             33
 
 /* WebSocket 日志标签。 */
 static const char *TAG = "ai_ws_client";
@@ -130,15 +128,10 @@ static char *ws_build_signed_uri(void)
     }
 
     /* 第 2 步：生成签名与鉴权参数。 */
-    char access_sign[AI_WS_SIGN_LEN] =
-    {
-        0
-    };
     char *params = ai_ws_generate_auth_params(cred.ak_id,
                                               cred.ak_secret,
                                               cred.botid,
-                                              AI_WS_VERSION,
-                                              access_sign);
+                                              AI_WS_VERSION);
 
     /* 鉴权参数生成失败时无法建立连接。 */
     if (!params)

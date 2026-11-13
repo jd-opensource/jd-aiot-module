@@ -31,12 +31,11 @@ typedef struct
 /* 标识 WebSocket 鉴权参数模块输出的日志。 */
 static const char *TAG = "ai_ws_params";
 
-/* 生成随机字符串、毫秒时间戳和 HMAC-MD5 签名，签名同时写回调用方缓冲区。 */
+/* 生成随机字符串、毫秒时间戳和 HMAC-MD5 签名。 */
 static int auth_params_make_signature(auth_params_t *ctx,
                                      const char *access_key_id,
                                      const char *access_key_secret,
-                                     const char *botid,
-                                     char access_sign[33])
+                                     const char *botid)
 {
     /* 随机字符串生成失败时，无法继续计算鉴权签名。 */
     if (joyinside_random_string(ctx->nonce, sizeof(ctx->nonce) - 1) != 0)
@@ -58,7 +57,6 @@ static int auth_params_make_signature(auth_params_t *ctx,
         joyinside_log_err(TAG, "Auth params: signature failed");
         return -1;
     }
-    strncpy(access_sign, ctx->signature, strlen(ctx->signature));
     return 0;
 }
 
@@ -133,14 +131,12 @@ static char *auth_params_format_query(const auth_params_t *ctx, const char *acce
  * @param[in] access_key_secret 访问密钥。
  * @param[in] botid 机器人标识。
  * @param[in] version 鉴权版本。
- * @param[out] access_sign 33 字节签名缓冲区。
  * @return 成功返回动态分配的查询字符串，失败返回 NULL。
  */
 char *ai_ws_generate_auth_params(const char *access_key_id,
                                  const char *access_key_secret,
                                  const char *botid,
-                                 const char *version,
-                                 char access_sign[33])
+                                 const char *version)
 {
     /* 鉴权版本、密钥标识、密钥内容或机器人标识任一为空时，无法生成鉴权参数。 */
     if (!version || !access_key_id || !access_key_secret || !botid)
@@ -161,7 +157,7 @@ char *ai_ws_generate_auth_params(const char *access_key_id,
     memset(&ctx, 0, sizeof(ctx));
 
     /* 第 1 步：随机数、时间戳与签名。 */
-    if (auth_params_make_signature(&ctx, access_key_id, access_key_secret, botid, access_sign) != 0)
+    if (auth_params_make_signature(&ctx, access_key_id, access_key_secret, botid) != 0)
     {
         return NULL;
     }
