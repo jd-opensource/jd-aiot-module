@@ -28,12 +28,12 @@
 #include "ai_session.h"
 #include "ai_latency_trace.h"
 #include "drv_us673.h"
+#include "drv_us673.h"
 
 /* 标识音频上行模块输出的日志。 */
 static const char *TAG = "ai_uplink";
 
-/* 单帧 Opus 数据的最大接收字节数，等于驱动 ENCODE_DATA_MAX_LEN。 */
-#define AI_UPLINK_OPUS_MAX     256
+/* 单帧 Opus 数据的最大接收字节数，直接取驱动上报缓冲的上限。 */
 /* 等待驱动输出一帧编码数据的最长毫秒数。 */
 #define AI_UPLINK_RECV_WAIT_MS 100
 
@@ -66,7 +66,7 @@ static void ai_uplink_task(void *arg)
     (void)arg;
 
     /* 暂存从 US673 接收的一帧 Opus 编码数据。 */
-    uint8_t *opus = (uint8_t *)app_mem_alloc_psram(AI_UPLINK_OPUS_MAX);
+    uint8_t *opus = (uint8_t *)app_mem_alloc_psram(ENCODE_DATA_MAX_LEN);
 
     /* Opus 暂存区分配失败时，结束任务并释放任务栈。 */
     if (!opus)
@@ -81,7 +81,7 @@ static void ai_uplink_task(void *arg)
     for (;;)
     {
         /* 记录本次从驱动接收的 Opus 帧字节数。 */
-        int len = drv_us673_recv_encode(opus, AI_UPLINK_OPUS_MAX, AI_UPLINK_RECV_WAIT_MS);
+        int len = drv_us673_recv_encode(opus, ENCODE_DATA_MAX_LEN, AI_UPLINK_RECV_WAIT_MS);
 
         /* 未收到有效字节时，不执行本轮上行。 */
         if (len <= 0)
