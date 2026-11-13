@@ -34,10 +34,10 @@ static const char *TAG = "svc_wifi";
  */
 #define SNTP_SERVER         "ntp4.aliyun.com"
 #define SNTP_RESYNC_MS      (3600 * 1000) /* 1 小时 */
-/* SSID 最多 32 字节，含结尾空字符的缓冲区按 32 字节留。 */
-#define WIFI_SSID_MAX_BYTES 32
-/* WPA 口令最多 64 字节，含结尾空字符的缓冲区按 64 字节留。 */
-#define WIFI_PSK_MAX_BYTES  64
+/* SSID 最长 32 字节，缓冲区要留 1 字节给结尾空字符（BLE 配网按 strlen+1 写入 Flash）。 */
+#define WIFI_SSID_MAX_BYTES (32 + 1)
+/* WPA 口令最长 64 字节，缓冲区要留 1 字节给结尾空字符（BLE 配网按 strlen+1 写入 Flash）。 */
+#define WIFI_PSK_MAX_BYTES  (64 + 1)
 
 /* 记录 SNTP 客户端是否已经初始化。 */
 static bool s_sntp_started;
