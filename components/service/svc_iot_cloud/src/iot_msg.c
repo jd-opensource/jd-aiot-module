@@ -343,7 +343,7 @@ static void ota_action_dispatch(xiot_action_result_t *result, xiot_action_t *act
     xiot_prop_val_t *v_firminfo = find_action_piid(action, AC_PIID_FIRM_INFO, XIOT_PROPERTY_TYPE_COMBINATION);
     xiot_prop_val_t *v_did = find_action_piid(action, AC_PIID_OTA_DID, XIOT_PROPERTY_TYPE_STRING);
     /* did 保存本机设备标识，用来判断这条动作是不是发给本机的。 */
-    char did[64] = { 0 };
+    char did[DEV_DID_MAX_LEN] = { 0 };
 
     /* 前置条件：固件信息或目标 DID 缺失，判断不了升级对象。 */
     if (!v_firminfo || !v_did)
@@ -512,7 +512,7 @@ static void on_dev_bind(const xiot_message_bind_info_t *info)
 static void on_dev_unbind(const xiot_message_bind_info_t *info)
 {
     /* did 保存本机设备标识，用来判断解绑的是不是本机。 */
-    char did[64] = { 0 };
+    char did[DEV_DID_MAX_LEN] = { 0 };
 
     /* 前置条件：本机 DID 读不到，或消息里没带 DID。 */
     if (dev_info_get(KV_DEV_DID, did, sizeof(did)) != ESP_OK || !info->did)

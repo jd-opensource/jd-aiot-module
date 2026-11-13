@@ -45,7 +45,7 @@ typedef struct
 {
     char *json;                          /* 配置更新报文缓冲区 */
     char *features;                      /* MCP 特性片段缓冲区 */
-    char did[64];                        /* 设备唯一标识 */
+    char did[DEV_DID_MAX_LEN];           /* 设备唯一标识 */
     char botid[64];                      /* 设备绑定的机器人标识 */
     char dev_token[64];                  /* 设备令牌 */
     char jwt[JOYINSIDE_JWT_BUFFER_SIZE]; /* 按设备凭据生成的鉴权令牌 */

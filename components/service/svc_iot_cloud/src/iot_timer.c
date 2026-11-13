@@ -45,8 +45,7 @@
 #define IOT_TIMER_MAX                 (XIOT_PIID_TIMER_MAX - XIOT_PIID_TIMER_1 + 1)
 #define IOT_TIMER_COUNTDOWN_SLOT      (IOT_TIMER_MAX - 1)
 
-/* 设备标识和云端消息包标识的缓冲区长度，单位字节。 */
-#define IOT_DID_MAX                   64
+/* 云端消息包标识的缓冲区长度，单位字节。 */
 #define IOT_PACKET_ID_MAX             21
 
 /* 有定时器待触发时定期复查墙上时间，用来感知系统时间被校准；无定时器时无限阻塞。 */
@@ -289,7 +288,7 @@ static bool timer_notify_alloc(xiot_prop_info_t **infos, xiot_prop_val_t **vals)
 /* 把一条定时器属性变更发给云端；读不到 DID 或消息构造失败就不发。 */
 static void timer_report_property_change(void *client, uint32_t piid, const xiot_prop_val_t *val)
 {
-    char did[IOT_DID_MAX] = { 0 }; /* 设备标识缓冲区。 */
+    char did[DEV_DID_MAX_LEN] = { 0 }; /* 设备标识缓冲区。 */
 
     /* 前置条件：读不到 DID 就无法生成有效上报。 */
     if (dev_info_get(KV_DEV_DID, did, sizeof(did)) != ESP_OK)
@@ -640,7 +639,7 @@ void iot_timer_notify(void *client)
     xiot_prop_info_t *infos = NULL;        /* 通知用的属性元信息数组。 */
     xiot_prop_val_t  *vals  = NULL;        /* 通知用的组合属性数组。 */
     iot_timer_prop_t  snap[IOT_TIMER_MAX]; /* 全部槽位的锁内快照。 */
-    char did[IOT_DID_MAX] = { 0 };         /* 设备标识缓冲区。 */
+    char did[DEV_DID_MAX_LEN] = { 0 };         /* 设备标识缓冲区。 */
 
     /* 前置条件：客户端为空或子系统未初始化时无法通知。 */
     if (!client || !s_lock)

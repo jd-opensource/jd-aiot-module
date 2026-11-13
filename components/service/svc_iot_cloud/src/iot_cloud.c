@@ -31,7 +31,6 @@
 #define IOT_DEV_KEY_MAX             512
 #define IOT_URL_MAX                 256
 #define IOT_BUF_SIZE                (IOT_DEV_CERT_MAX + IOT_DEV_KEY_MAX + IOT_URL_MAX)
-#define IOT_DID_MAX                 64
 #define IOT_FEATURE_VERSION_DEFAULT 1
 
 /* 三段身份材料在常驻缓冲区里的起始下标。 */
@@ -228,7 +227,7 @@ static esp_err_t iot_connect_client(const char *did, uint8_t *feature_version)
 /* 首次启动：读身份材料 → 拼地址 → 建客户端 → 注册回调 → 起线程，失败时释放缓冲区。 */
 static esp_err_t iot_start_first_time(void)
 {
-    char did[IOT_DID_MAX] = { 0 };                         /* 设备唯一标识，xcp_client_new 会立即复制。 */
+    char did[DEV_DID_MAX_LEN] = { 0 };                     /* 设备唯一标识，xcp_client_new 会立即复制。 */
     uint32_t pid = 0;                                      /* 设备产品标识，拼进接入地址。 */
     uint8_t feature_version = IOT_FEATURE_VERSION_DEFAULT; /* 特性版本，未配置时用默认值。 */
     esp_err_t status = ESP_OK;                             /* 启动结果，失败时由 iot_start_fail 带出。 */

@@ -48,9 +48,6 @@
 #define JOYINSIDE_PROP_OFFSET (MIC_PROP_OFFSET + MIC_PROP_COUNT)
 #define MODULE_PIID_COUNT     (JOYINSIDE_PROP_OFFSET + JOYINSIDE_PROP_COUNT)
 
-/* 设备信息字符串缓冲区长度。 */
-#define IOT_DID_MAX           64
-
 /* 云消息包标识缓冲区长度，长度由 xcp_client 分配的标识串决定。 */
 #define PACKET_ID_MAX         21
 
@@ -82,7 +79,7 @@ static void devinfo_val_release(xiot_prop_val_t *vals, int cnt)
  */
 static char *devinfo_string_dup(const char *key)
 {
-    char value[IOT_DID_MAX] = { 0 }; /* 接收设备信息字符串的临时缓冲区。 */
+    char value[DEV_DID_MAX_LEN] = { 0 }; /* 接收设备信息字符串的临时缓冲区。 */
 
     /* 键缺失时保留空字符串，保证通知编码器拿到有效指针。 */
     if (dev_info_get(key, value, sizeof(value)) != ESP_OK)
@@ -313,7 +310,7 @@ void iot_property_module_notify(void *client)
     }
 
     /* 设备标识缓冲区，用于读 DID 并传给属性通知。 */
-    char did[IOT_DID_MAX] = { 0 };
+    char did[DEV_DID_MAX_LEN] = { 0 };
 
     /* 前置条件：读不到 DID 就无法构造合法属性通知。 */
     if (dev_info_get(KV_DEV_DID, did, sizeof(did)) != ESP_OK)

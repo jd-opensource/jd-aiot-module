@@ -52,6 +52,9 @@ extern "C"
 #define AUDIO_VOLUME_DEFAULT        80
 #define AUDIO_VOLUME_MAX            100
 
+/* 设备 DID 缓冲的最大字节数，各模块从 Flash 读 DID 时统一按这个容量开缓冲。 */
+#define DEV_DID_MAX_LEN             64
+
 /**
  * @brief 配置信息检查结果。
  */

@@ -33,7 +33,6 @@ static const char *TAG = "svc_ble";       /* 日志模块标签。 */
 #define BLE_DEFAULT_CONFIG_URL \
     "https://api.m.jd.com/api?functionId=V1_xiot_getPublicConfig&appid=jdsmart-device-iot"
 
-#define BLE_DID_MAX                       64
 #define BLE_DEV_NAME_MAX                  32
 
 /* 配网看门狗：30 分钟未收到凭据则停止广播并提示失败。
@@ -45,7 +44,7 @@ static const char *TAG = "svc_ble";       /* 日志模块标签。 */
 typedef struct
 {
     uint8_t  mac[6];                     /* Wi-Fi STA MAC，用来生成广播名 */
-    char     did[BLE_DID_MAX];           /* Flash 里的设备 DID，未配网时为空 */
+    char     did[DEV_DID_MAX_LEN];       /* Flash 里的设备 DID，未配网时为空 */
     uint32_t pid;                        /* 广播带的产品 ID */
     uint16_t model_id;                   /* 广播带的型号 ID */
     char     dev_name[BLE_DEV_NAME_MAX]; /* 广播设备名 */

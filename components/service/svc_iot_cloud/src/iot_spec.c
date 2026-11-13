@@ -140,7 +140,7 @@ static esp_timer_handle_t s_poll_timer;
 static bool s_notify_module_on_poll;
 
 /* DID 在单次启动期间固定；缓存以保证跨 MCU 往返时指针有效。 */
-static char s_did[64];
+static char s_did[DEV_DID_MAX_LEN];
 
 /**
  * @brief 获取启动期间缓存的设备 DID。
