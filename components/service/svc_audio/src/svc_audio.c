@@ -303,7 +303,7 @@ static void settings_load_switches(void)
     (void)dev_info_get(KV_FULL_DUPLEX, (char *)&s_settings.full_duplex, sizeof(s_settings.full_duplex));
 }
 
-/* 判断 Flash 里的曲线记录是否可用；坏记录不能让 US673 算出零增益。 */
+/* 判断曲线类型和参数是否落在协议允许范围；坏值不能让 US673 算出零增益。 */
 static bool is_volume_curve_valid(const svc_audio_volume_curve_t *curve)
 {
     /* 未知类型按坏记录处理。 */
@@ -357,6 +357,8 @@ static void settings_load_curve(void)
         joyinside_log_warn(TAG, "Stored volume curve invalid (type=%u), use default table",
                            (unsigned)s_settings.volume_curve.type);
         memset(&s_settings.volume_curve, 0, sizeof(s_settings.volume_curve));
+        /* 坏记录留在 Flash 会被旧固件再次下发，直接删除。 */
+        (void)dev_info_del(KV_VOLUME_CURVE);
     }
 }
 
@@ -836,8 +838,8 @@ esp_err_t svc_audio_set_volume_curve(const svc_audio_volume_curve_t *curve)
     {
         return ESP_ERR_INVALID_ARG;
     }
-    /* 曲线类型不属于默认表、对数或自定义时拒绝设置。 */
-    if (curve->type > SVC_AUDIO_VOLUME_CURVE_TYPE_CUSTOM)
+    /* 曲线类型或参数越界时拒绝设置，避免坏值写进 Flash 后开机静音。 */
+    if (!is_volume_curve_valid(curve))
     {
         return ESP_ERR_INVALID_ARG;
     }
