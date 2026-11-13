@@ -529,13 +529,13 @@ static void on_dev_unbind(const xiot_message_bind_info_t *info)
 }
 
 /* 把 16 字节 MD5 摘要转成 32 位小写十六进制令牌，末尾补 '\0'。 */
-static void md5_to_hex_token(const unsigned char md5[16], char token[33])
+static void md5_to_hex_token(const unsigned char md5[IOT_MD5_DIGEST_BYTES], char token[IOT_MD5_HEX_MAX_LEN])
 {
     /* hex 是摘要半字节到小写十六进制字符的映射表。 */
     static const char hex[] = "0123456789abcdef";
 
     /* i 是当前转换的摘要字节下标。 */
-    for (int i = 0; i < 16; i++)
+    for (int i = 0; i < IOT_MD5_DIGEST_BYTES; i++)
     {
         token[i * 2] = hex[(md5[i] >> 4) & 0x0F];
         token[i * 2 + 1] = hex[md5[i] & 0x0F];
@@ -550,9 +550,9 @@ static void md5_to_hex_token(const unsigned char md5[16], char token[33])
 static void on_get_access_key(const char *access_key)
 {
     /* token 保存派生出的 32 位小写十六进制设备令牌。 */
-    char token[33] = { 0 };
+    char token[IOT_MD5_HEX_MAX_LEN] = { 0 };
     /* md5 保存访问密钥的 MD5 摘要。 */
-    unsigned char md5[16];
+    unsigned char md5[IOT_MD5_DIGEST_BYTES];
 
     /* 前置条件：云端没给访问密钥。 */
     if (!access_key || !access_key[0])

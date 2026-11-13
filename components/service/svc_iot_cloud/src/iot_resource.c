@@ -1,4 +1,5 @@
 #include "iot_resource.h"
+#include "object_model.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -25,9 +26,6 @@
  * 文件职责：HTTP 协议在 components/net/http_util | 下载后的 OTA 流程在 iot_xmodem_ota.c
  * =================================================================== */
 
-/* MD5 摘要固定 16 字节，转成十六进制加结尾共 33 字节。 */
-#define MD5_DIGEST_BYTES                  16
-#define MD5_HEX_MAX_LEN                   33
 /* 进度日志的分段粒度：每跨过 10% 打一条。 */
 #define PROGRESS_LOG_STEP_PCT             10
 /* 百分比换算的满值。 */
@@ -110,7 +108,7 @@ static int download_open_target(download_ctx_t *ctx, const char *file_path, int 
 /* MD5 字符串长度为 32 时启用摘要校验，其余长度不校验。 */
 static void download_init_md5(download_ctx_t *ctx, const char *md5)
 {
-    if (strlen(md5) != 32)
+    if (strlen(md5) != IOT_MD5_DIGEST_BYTES * 2)
     {
         return;
     }
@@ -134,9 +132,9 @@ static void download_finish(download_ctx_t *ctx)
 static int download_verify_md5(download_ctx_t *ctx, const char *md5)
 {
     /* digest 是下载内容的二进制 MD5 摘要。 */
-    unsigned char digest[MD5_DIGEST_BYTES];
+    unsigned char digest[IOT_MD5_DIGEST_BYTES];
     /* md5_str 是下载内容的十六进制 MD5 字符串。 */
-    char md5_str[MD5_HEX_MAX_LEN] = { 0 };
+    char md5_str[IOT_MD5_HEX_MAX_LEN] = { 0 };
 
     /* 前置条件：调用方没要求校验。 */
     if (!ctx->md5_initialized)
@@ -146,7 +144,7 @@ static int download_verify_md5(download_ctx_t *ctx, const char *md5)
     mbedtls_md5_finish(&ctx->md5_ctx, digest);
 
     /* i 是摘要字节下标，逐字节写成两位十六进制。 */
-    for (int i = 0; i < MD5_DIGEST_BYTES; i++)
+    for (int i = 0; i < IOT_MD5_DIGEST_BYTES; i++)
     {
         snprintf(md5_str + (i * 2), sizeof(md5_str) - (i * 2), "%02x", digest[i]);
     }

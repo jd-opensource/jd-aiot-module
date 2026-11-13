@@ -1,4 +1,5 @@
 #include "iot_xmodem_ota.h"
+#include "object_model.h"
 
 #include <string.h>
 #include <strings.h>
@@ -77,9 +78,6 @@
 #define STREAM_DL_RETRY_DELAY_MS 1000          /* 重试间隔 */
 /* 等主机请求镜像期间的轮询间隔，单位毫秒。 */
 #define STREAM_WAIT_POLL_MS               200
-/* MD5 摘要 16 字节，转成十六进制含结尾共 33 字节。 */
-#define MD5_DIGEST_BYTES                  16
-#define MD5_HEX_MAX_LEN                   33
 /* CRC32 的初值和最终异或值。 */
 #define CRC32_INIT_VALUE                  0xFFFFFFFFU
 #define CRC32_FINAL_XOR                   0xFFFFFFFFU
@@ -535,7 +533,7 @@ static void stream_verify_reset(mcu_stream_ctx_t *c)
     c->md5_init = false;
 
     /* 云端给了 32 位 MD5 才在下载过程中校验完整镜像。 */
-    if (strlen(c->params.md5) == 32)
+    if (strlen(c->params.md5) == IOT_MD5_DIGEST_BYTES * 2)
     {
         mbedtls_md5_init(&c->md5_ctx);
         mbedtls_md5_starts(&c->md5_ctx);
@@ -601,9 +599,9 @@ static bool stream_retry_full(mcu_stream_ctx_t *c, int ret, int attempt)
 static int stream_download_verify_md5(mcu_stream_ctx_t *c, int ret)
 {
     /* digest 是下载内容的二进制 MD5 摘要。 */
-    unsigned char digest[MD5_DIGEST_BYTES];
+    unsigned char digest[IOT_MD5_DIGEST_BYTES];
     /* md5_str 是下载内容的十六进制 MD5 字符串。 */
-    char md5_str[MD5_HEX_MAX_LEN] = { 0 };
+    char md5_str[IOT_MD5_HEX_MAX_LEN] = { 0 };
     /* hex 是摘要半字节到小写十六进制字符的映射表。 */
     static const char hex[] = "0123456789abcdef";
 
@@ -620,7 +618,7 @@ static int stream_download_verify_md5(mcu_stream_ctx_t *c, int ret)
     mbedtls_md5_finish(&c->md5_ctx, digest);
 
     /* i 是摘要字节下标，逐字节写成两位十六进制。 */
-    for (int i = 0; i < MD5_DIGEST_BYTES; i++)
+    for (int i = 0; i < IOT_MD5_DIGEST_BYTES; i++)
     {
         md5_str[i * 2] = hex[(digest[i] >> 4) & 0x0F];
         md5_str[i * 2 + 1] = hex[digest[i] & 0x0F];
@@ -986,7 +984,7 @@ static bool stream_ring_alloc(mcu_stream_ctx_t *c)
 /* 云端给了 32 位 MD5 才启用下载过程中的完整镜像校验。 */
 static void stream_init_md5(mcu_stream_ctx_t *c, const xiot_ota_param_t *param)
 {
-    if (strlen(param->md5) != 32)
+    if (strlen(param->md5) != IOT_MD5_DIGEST_BYTES * 2)
     {
         return;
     }

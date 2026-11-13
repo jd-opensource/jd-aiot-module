@@ -6,6 +6,10 @@
 /* 云端消息包标识的最大字节数，与 xcp_client 的 char id[21] 契约一致。 */
 #define IOT_PACKET_ID_MAX                        (21)
 
+/* MD5 摘要固定 16 字节，转成小写十六进制是 32 个字符，缓冲再加结尾空字符。 */
+#define IOT_MD5_DIGEST_BYTES                     (16)
+#define IOT_MD5_HEX_MAX_LEN                      (IOT_MD5_DIGEST_BYTES * 2 + 1)
+
 #define AC_SRV_DEV_INFO                          (1)
 #define AC_PROP_FIRM                             (1)
 #define AC_PROP_OEM                              (2)
