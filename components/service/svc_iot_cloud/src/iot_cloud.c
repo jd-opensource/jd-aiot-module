@@ -203,6 +203,8 @@ static esp_err_t iot_start_again(void)
 static esp_err_t iot_connect_client(const char *did, uint8_t *feature_version)
 {
     /* 第 1 步：建客户端，注册下行消息和连接状态回调。 */
+    /* 当前 XCP_TLS_CRT_MODE 下 dev_type 不参与握手，按 V1.7.0 的写法传特性版本地址；
+     * 如果切到 XCP_KEY_PAIR_MODE，这里必须改成真实的 dev_type 字符串，否则 strdup 会越界读栈。 */
     s_ctx = xcp_client_new(did, (const char *)feature_version, s_buf + IOT_CERT_OFFSET,
                            s_buf + IOT_KEY_OFFSET);
     if (!s_ctx)
