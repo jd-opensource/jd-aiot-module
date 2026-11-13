@@ -14,6 +14,7 @@
  * 文件职责：drv_us673_book.c 有声书私有状态与流首对齐
  * ========================================================================= */
 #include "drv_us673.h"
+#include "drv_us673_mp3_tables.h"
 
 #include <string.h>
 
@@ -42,36 +43,6 @@ typedef struct
     int sri;                                   /* 采样率索引：3 为保留值 */
     int pad;                                   /* 帧填充位：0 或 1 */
 } book_mp3_head_t;
-
-/* MPEG-1 Layer III 码率表，单位 kbps，下标为码率索引。 */
-static const int k_book_mp3_kbps_mpeg1[16] =
-{
-    0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0
-};
-
-/* MPEG-2/2.5 Layer III 码率表，单位 kbps，下标为码率索引。 */
-static const int k_book_mp3_kbps_mpeg2[16] =
-{
-    0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0
-};
-
-/* MPEG-1 采样率表，单位 Hz，下标为采样率索引。 */
-static const int k_book_mp3_hz_mpeg1[4] =
-{
-    44100, 48000, 32000, 0
-};
-
-/* MPEG-2 采样率表，单位 Hz，下标为采样率索引。 */
-static const int k_book_mp3_hz_mpeg2[4] =
-{
-    22050, 24000, 16000, 0
-};
-
-/* MPEG-2.5 采样率表，单位 Hz，下标为采样率索引。 */
-static const int k_book_mp3_hz_mpeg25[4] =
-{
-    11025, 12000, 8000, 0
-};
 
 /* 有声书播放的私有运行状态。 */
 static struct
@@ -131,7 +102,7 @@ static bool book_mp3_head_supported(const book_mp3_head_t *head)
 /* 按 MPEG 版本和码率索引查码率，单位 kbps。 */
 static int book_mp3_bitrate_kbps(int ver, int bri)
 {
-    return ver == 3 ? k_book_mp3_kbps_mpeg1[bri] : k_book_mp3_kbps_mpeg2[bri];
+    return ver == 3 ? k_us673_mp3_kbps_mpeg1[bri] : k_us673_mp3_kbps_mpeg2[bri];
 }
 
 /* 按 MPEG 版本和采样率索引查采样率，单位 Hz。 */
@@ -140,10 +111,10 @@ static int book_mp3_sample_rate_hz(int ver, int sri)
     /* 第 1 步：MPEG-1 查 44.1k 表。 */
     if (ver == 3)
     {
-        return k_book_mp3_hz_mpeg1[sri];
+        return k_us673_mp3_hz_mpeg1[sri];
     }
     /* 第 2 步：MPEG-2 查 22.05k 表，MPEG-2.5 查 11.025k 表。 */
-    return ver == 2 ? k_book_mp3_hz_mpeg2[sri] : k_book_mp3_hz_mpeg25[sri];
+    return ver == 2 ? k_us673_mp3_hz_mpeg2[sri] : k_us673_mp3_hz_mpeg25[sri];
 }
 
 /* 解析单个 MP3 Layer III 帧长度；只读四字节帧头，不做解码。 */

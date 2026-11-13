@@ -11,6 +11,7 @@
  * 文件职责：drv_us673_prompt.c 提示音文件与播放状态机；送环在 drv_us673_play.c
  * ===================================================================== */
 #include "drv_us673.h"
+#include "drv_us673_mp3_tables.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -97,36 +98,6 @@ static struct
     bool follow_feed;                               /* 结束后是否继续云端数据流 */
 } s_prompt;
 
-/* MPEG-1 的码率表，单位 kbps。 */
-static const int k_mp3_bitrate_mpeg1[16] =
-{
-    0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0
-};
-
-/* MPEG-2 和 2.5 的码率表，单位 kbps。 */
-static const int k_mp3_bitrate_mpeg2[16] =
-{
-    0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0
-};
-
-/* MPEG-1 的采样率表，单位 Hz。 */
-static const int k_mp3_sample_rate_mpeg1[4] =
-{
-    44100, 48000, 32000, 0
-};
-
-/* MPEG-2 的采样率表，单位 Hz。 */
-static const int k_mp3_sample_rate_mpeg2[4] =
-{
-    22050, 24000, 16000, 0
-};
-
-/* MPEG-2.5 的采样率表，单位 Hz。 */
-static const int k_mp3_sample_rate_mpeg25[4] =
-{
-    11025, 12000, 8000, 0
-};
-
 /* 切换提示音阶段，并把这一阶段的超时起点重新记成现在。 */
 static void prompt_stage_set(prompt_stage_t stage)
 {
@@ -146,9 +117,9 @@ static int prompt_mp3_bitrate(int ver, int bri)
     /* MPEG-1 用自己那张码率表。 */
     if (ver == MPEG_VERSION_1)
     {
-        return k_mp3_bitrate_mpeg1[bri] * 1000;
+        return k_us673_mp3_kbps_mpeg1[bri] * 1000;
     }
-    return k_mp3_bitrate_mpeg2[bri] * 1000;
+    return k_us673_mp3_kbps_mpeg2[bri] * 1000;
 }
 
 /* 查当前帧的采样率，单位 Hz。 */
@@ -157,9 +128,9 @@ static int prompt_mp3_sample_rate(int ver, int sri)
     /* MPEG-1 用自己那张采样率表。 */
     if (ver == MPEG_VERSION_1)
     {
-        return k_mp3_sample_rate_mpeg1[sri];
+        return k_us673_mp3_hz_mpeg1[sri];
     }
-    return ver == MPEG_VERSION_2 ? k_mp3_sample_rate_mpeg2[sri] : k_mp3_sample_rate_mpeg25[sri];
+    return ver == MPEG_VERSION_2 ? k_us673_mp3_hz_mpeg2[sri] : k_us673_mp3_hz_mpeg25[sri];
 }
 
 /* 从帧头取码率，单位比特每秒；查不到返回 0。 */
