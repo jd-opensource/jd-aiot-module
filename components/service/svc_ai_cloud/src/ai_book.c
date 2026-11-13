@@ -590,14 +590,12 @@ static void book_dl_health_log(book_dl_ctx_t *dctx)
         .now_ms = 0,
         .pos = 0,
         .used = -1,
-        .play_pct = 0,
     }; /* 上次健康日志的采样值。 */
     book_dl_health_t now =
     {
         .now_ms = book_now_ms(),
         .pos = dctx->pos,
         .used = drv_us673_pending_bytes(),
-        .play_pct = 0,
     }; /* 本次健康日志的采样值。 */
 
     /* 播放百分比没变化时不记录健康日志。 */
