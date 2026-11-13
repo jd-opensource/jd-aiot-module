@@ -72,6 +72,12 @@ static const app_service_t s_service =
 #define SVC_AUDIO_DEFAULT_MIC_GAIN                          10
 #define SVC_AUDIO_DEFAULT_AEC_GAIN                          10
 
+/* 音量曲线 dB 值允许范围，单位 dB×100；超出范围视为 Flash 里的坏记录。 */
+#define SVC_AUDIO_CURVE_DB_MIN                              (-12000)
+#define SVC_AUDIO_CURVE_DB_MAX                              0
+/* 对数曲线强度系数上限，防止异常记录把整条曲线算成静音。 */
+#define SVC_AUDIO_CURVE_K_MAX                               10000
+
 /* 音频服务日志标签。 */
 static const char *TAG = "svc_audio";
 
@@ -223,16 +229,16 @@ static esp_err_t apply_startup_level_locked(void)
 {
     esp_err_t err; /* 音量或静音状态的下发结果。 */
 
-    /* Flash 中保存了音量曲线时先下发，随后应用的音量才按曲线换算增益。 */
-    if (s_settings.volume_curve.type != SVC_AUDIO_VOLUME_CURVE_TYPE_DEFAULT)
+    /* 每次启动都下发一次曲线（类型 0 表示恢复默认表），让 US673 的增益表从确定状态开始。 */
+    esp_err_t curve_err = apply_volume_curve_locked();
+    if (curve_err != ESP_OK)
     {
-        err = apply_volume_curve_locked();
-        /* 曲线未进入 CIAS 队列时不再应用音量与静音状态。 */
-        if (err != ESP_OK)
-        {
-            return err;
-        }
+        joyinside_log_warn(TAG, "Startup volume curve apply failed: %s", esp_err_to_name(curve_err));
     }
+
+    joyinside_log_info(TAG, "Startup audio: curve=%u volume=%d muted=%d",
+                       (unsigned)s_settings.volume_curve.type, s_settings.volume,
+                       is_speaker_muted_locked() ? 1 : 0);
 
     /* 要求静音时立即同步 US673，保证启动阶段不输出声音。 */
     if (is_speaker_muted_locked())
@@ -251,7 +257,8 @@ static esp_err_t apply_startup_level_locked(void)
         joyinside_log_warn(TAG, "0x0119 response timeout; continuing for legacy US673 OTA");
         err = ESP_OK;
     }
-    return err;
+    /* 曲线失败仍然上报，避免把“没下发成功”伪装成启动成功。 */
+    return curve_err != ESP_OK ? curve_err : err;
 }
 
 /* 启动时恢复 US673 的音量、静音、灵敏度偏移与麦克风状态。 */
@@ -296,16 +303,59 @@ static void settings_load_switches(void)
     (void)dev_info_get(KV_FULL_DUPLEX, (char *)&s_settings.full_duplex, sizeof(s_settings.full_duplex));
 }
 
-/* 从 Flash 读回音量曲线；类型超出协议定义时退回 US673 默认音量表。 */
+/* 判断 Flash 里的曲线记录是否可用；坏记录不能让 US673 算出零增益。 */
+static bool is_volume_curve_valid(const svc_audio_volume_curve_t *curve)
+{
+    /* 未知类型按坏记录处理。 */
+    if (curve->type > SVC_AUDIO_VOLUME_CURVE_TYPE_CUSTOM)
+    {
+        return false;
+    }
+    /* 类型 0 表示默认表，不需要参数。 */
+    if (curve->type == SVC_AUDIO_VOLUME_CURVE_TYPE_DEFAULT)
+    {
+        return true;
+    }
+    /* 对数曲线：max、min 必须在 dB 范围内且 max 不小于 min，k 不能为负或过大。 */
+    if (curve->type == SVC_AUDIO_VOLUME_CURVE_TYPE_LOG)
+    {
+        return curve->params[0] >= SVC_AUDIO_CURVE_DB_MIN
+            && curve->params[0] <= SVC_AUDIO_CURVE_DB_MAX
+            && curve->params[1] >= SVC_AUDIO_CURVE_DB_MIN
+            && curve->params[1] <= SVC_AUDIO_CURVE_DB_MAX
+            && curve->params[0] >= curve->params[1]
+            && curve->params[2] >= 0
+            && curve->params[2] <= SVC_AUDIO_CURVE_K_MAX;
+    }
+    /* 自定义曲线：11 个采样点都必须落在 dB 范围内。 */
+    for (int i = 0; i < SVC_AUDIO_VOLUME_CURVE_PARAM_MAX; i++)
+    {
+        if (curve->params[i] < SVC_AUDIO_CURVE_DB_MIN || curve->params[i] > SVC_AUDIO_CURVE_DB_MAX)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* 从 Flash 读回音量曲线；没有记录或记录不可用时退回 US673 默认音量表。 */
 static void settings_load_curve(void)
 {
     /* 曲线参数先清零，Flash 中没有记录时保持 US673 默认音量表。 */
     memset(&s_settings.volume_curve, 0, sizeof(s_settings.volume_curve));
-    (void)dev_info_get(KV_VOLUME_CURVE, (char *)&s_settings.volume_curve, sizeof(s_settings.volume_curve));
 
-    /* 越界记录不下发给 US673，按默认表处理。 */
-    if (s_settings.volume_curve.type > SVC_AUDIO_VOLUME_CURVE_TYPE_CUSTOM)
+    /* 读失败说明没有记录，保持默认表即可。 */
+    if (dev_info_get(KV_VOLUME_CURVE, (char *)&s_settings.volume_curve,
+                     sizeof(s_settings.volume_curve)) != ESP_OK)
     {
+        return;
+    }
+
+    /* 记录存在但参数越界时丢弃，避免坏曲线把扬声器算成静音。 */
+    if (!is_volume_curve_valid(&s_settings.volume_curve))
+    {
+        joyinside_log_warn(TAG, "Stored volume curve invalid (type=%u), use default table",
+                           (unsigned)s_settings.volume_curve.type);
         memset(&s_settings.volume_curve, 0, sizeof(s_settings.volume_curve));
     }
 }
