@@ -1,9 +1,9 @@
 # 工程内 IDF 组件补丁
 
-`components/tcp_transport/` 是 ESP-IDF v5.5.4 的 `components/tcp_transport` 副本
+`components/net/tcp_transport/` 是 ESP-IDF v5.5.4 的 `components/tcp_transport` 副本
 （上游 commit 73550728 "change(version): Update version to 5.5.4"，已排除
 `host_test/`、`test_apps/`），放在工程里做同名覆盖，带上 v5.5.4 缺失的 WebSocket
-帧状态修复。
+帧状态修复。放在 `net/` 下是因为它属于网络传输层，与 `http_util`、`xmodem` 同级。
 
 ## 0001-tcp_transport-ws-payload-timeout.patch
 
@@ -55,10 +55,10 @@ git apply --check --reverse patches/0001-tcp_transport-ws-payload-timeout.patch
 ```
 
 编译日志里 `transport_ws.c` 的路径应指向工程目录
-(`components/tcp_transport/transport_ws.c`)，而不是 `IDF_PATH/components/...`。
+(`components/net/tcp_transport/transport_ws.c`)，而不是 `IDF_PATH/components/...`。
 
 ## 什么时候可以删掉这个覆盖
 
-ESP-IDF 升级到 v5.5.5 或更新版本后，可以删除 `components/tcp_transport/` 整个目录
+ESP-IDF 升级到 v5.5.5 或更新版本后，可以删除 `components/net/tcp_transport/` 整个目录
 （先确认新版本已含 9feedcb）。注意：**上游只含"续读"，不含本地扩展的"连续超时断链"**，
 删掉覆盖前需确认对端永久停发剩余字节的场景是否还需要额外兜底。

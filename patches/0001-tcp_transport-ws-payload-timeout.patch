@@ -1,7 +1,7 @@
-﻿diff --git a/components/tcp_transport/transport_ws.c b/components/tcp_transport/transport_ws.c
+﻿diff --git a/components/net/tcp_transport/transport_ws.c b/components/net/tcp_transport/transport_ws.c
 index 7a55477..7670963 100644
---- a/components/tcp_transport/transport_ws.c
-+++ b/components/tcp_transport/transport_ws.c
+--- a/components/net/tcp_transport/transport_ws.c
++++ b/components/net/tcp_transport/transport_ws.c
 @@ -38,6 +38,8 @@ static const char *TAG = "transport_ws";
  #define WS_SIZE64                   127
  #define MAX_WEBSOCKET_HEADER_SIZE   16
