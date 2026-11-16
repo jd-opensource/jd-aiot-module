@@ -6,7 +6,8 @@
  *                                    └─► 设备注册 HTTP 请求 ──────────────► joyinside 服务端
  *
  * [前置条件] Flash 里没有 botid；密钥标识、密钥、厂商标识、设备标识齐全
- * 时序：读身份 → 签名 → getToken（最多 3 次，间隔 500 ms）→ 带令牌注册 → 再读 botid 确认
+ * 时序：读身份 → 签名 → getToken → 带令牌注册 → 再读 botid 确认；
+ *       本轮失败不再原地重发，等 ai_cloud 的退避定时器决定下一次
  * 文件职责：ai_auth.c getToken 与设备注册两个 HTTP 请求及其响应解析
  * ======================================================================= */
 
@@ -15,9 +16,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
-#include "freertos/FreeRTOS.h"
-#include "freertos/task.h"
 
 #include "joyinside_log.h"
 #include "cJSON.h"
@@ -30,10 +28,6 @@
 
 /* HTTP 请求与请求头缓冲区的字节数。 */
 #define AI_AUTH_JSON_BUF               1024
-/* getToken 请求的最多尝试次数。 */
-#define AI_AUTH_RETRY_MAX              3
-/* 两次 getToken 之间的等待毫秒数。 */
-#define AI_AUTH_RETRY_DELAY_MS         500
 /* 32 个十六进制字符加结尾 NUL。 */
 #define AI_AUTH_HEX_MD5_LEN            33
 /* 应用标识、厂商标识缓冲区的字节数，与 Flash 中保存的长度一致。 */
@@ -108,8 +102,8 @@ static int register_save_botid(cJSON *root)
 /* 解析设备注册响应，校验成功后把 botid 写入 Flash。 */
 static int request_botid_cb(void *param, unsigned char *buf, int len, int offset, int content_length)
 {
-    /* http_util_post 提供 NUL 结尾的响应缓冲；提前读到 0 或未知长度超过上限时内容可能不完整，
-       当前底层也会忽略回调返回值。 */
+    /* http_util_post 提供 NUL 结尾的响应缓冲；提前读到 0 或未知长度超过上限时内容可能不完整。
+       返回负数会让 http_util_post 把这次请求判为失败，交给外层退避重试。 */
     (void)param;
     (void)offset;
     (void)content_length;
@@ -121,14 +115,15 @@ static int request_botid_cb(void *param, unsigned char *buf, int len, int offset
     if (!root)
     {
         joyinside_log_err(TAG, "botid response not JSON");
-        return 0;
+        return -1;
     }
 
-    /* 状态为 SUCCESS 且 botid 已写入 Flash 才算注册成功。 */
+    /* 状态为 SUCCESS 且 botid 已写入 Flash 才算注册成功。
+       返回负数表示这次响应不可用，http_util_post 会把它当成请求失败。 */
     bool ok = is_register_state_ok(root) && register_save_botid(root) == 0;
 
     cJSON_Delete(root);
-    return ok ? len : 0;
+    return ok ? len : -1;
 }
 
 /* 读取注册所需的 appid、厂商标识和设备标识摘要，成功返回 0。 */
@@ -239,8 +234,8 @@ static int token_register_device(const char *token, const char *did)
 /* 解析访问令牌响应，取出令牌并转入设备注册。 */
 static int get_token_cb(void *param, unsigned char *buf, int len, int offset, int content_length)
 {
-    /* http_util_post 提供 NUL 结尾的响应缓冲；提前读到 0 或未知长度超过上限时内容可能不完整，
-       当前底层也会忽略回调返回值。 */
+    /* http_util_post 提供 NUL 结尾的响应缓冲；提前读到 0 或未知长度超过上限时内容可能不完整。
+       返回负数会让 http_util_post 把这次请求判为失败，交给外层退避重试。 */
     (void)offset;
     (void)content_length;
 
@@ -377,26 +372,13 @@ static esp_err_t auth_read_keys(auth_keys_t *keys)
     return ESP_OK;
 }
 
-/* 最多尝试 AI_AUTH_RETRY_MAX 次 getToken，成功后停止重试。 */
-static void auth_request_botid_with_retry(auth_keys_t *keys)
+/* 发一次换取 botid 的请求；失败只记日志，下一次重试由外层退避决定。 */
+static void auth_request_botid_once(auth_keys_t *keys)
 {
-    /* 仅外层 getToken 的传输或 HTTP 失败会进入此重试；嵌套注册及响应解析失败不会传回来。 */
-    for (int i = 0; i < AI_AUTH_RETRY_MAX; i++)
+    /* 本次 getToken 与注册链路失败时只记一条，不再原地连发。 */
+    if (request_botid(keys->ak_id, keys->ak_secret, keys->did, keys->vendorid) != 0)
     {
-        /* 本次 getToken 请求成功时停止重试。 */
-        if (request_botid(keys->ak_id, keys->ak_secret, keys->did, keys->vendorid) == 0)
-        {
-            break;
-        }
-
-        joyinside_log_warn(TAG, "Request botid attempt %d failed", i + 1);
-
-        /* 尚未达到最大次数时延迟后继续重试。 */
-        if (i + 1 < AI_AUTH_RETRY_MAX)
-        {
-            /* 线性退避，避免连续冲击服务端。 */
-            vTaskDelay(pdMS_TO_TICKS(AI_AUTH_RETRY_DELAY_MS));
-        }
+        joyinside_log_warn(TAG, "Request botid failed");
     }
 }
 
@@ -429,8 +411,8 @@ esp_err_t ai_auth_ensure_botid(void)
         return err;
     }
 
-    /* 第 2 步：重试换取 botid。 */
-    auth_request_botid_with_retry(&keys);
+    /* 第 2 步：发一次换取 botid 的请求。 */
+    auth_request_botid_once(&keys);
 
     /* 收尾：最终读取失败或 botid 仍为空时判定配置失败。 */
     if (dev_info_get(KV_JOYINSIDE_BOTID, botid, sizeof(botid)) != ESP_OK || strlen(botid) == 0)
