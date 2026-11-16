@@ -655,8 +655,8 @@ static bool identity_store_all(const identity_req_t *req, char *scratch, bool *c
 
     for (size_t i = 0; i < sizeof(items) / sizeof(items[0]); i++)
     {
-        /* 条件：这个身份字段写入失败。 */
-        if (!identity_write_if_changed(items[i].key, items[i].value, items[i].len, changed))
+        /* 条件：这个身份字段写入失败；ESP_OK 为 0，不能用 ! 判断。 */
+        if (identity_write_if_changed(items[i].key, items[i].value, items[i].len, changed) != ESP_OK)
         {
             joyinside_log_err(TAG, "Write PID failed: write identity keys to flash");
             return false;
