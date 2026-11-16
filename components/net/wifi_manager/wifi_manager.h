@@ -11,7 +11,7 @@
 extern "C" {
 #endif
 
-#define WIFI_SSID_MAX_LEN       32   /* SSID 最大字节数，含结尾 0 */
+#define WIFI_SSID_MAX_LEN       33   /* 最长 32 字节 SSID，另留 1 字节放结尾 0 */
 #define WIFI_SCAN_MAX_AP_NUM    10   /* 配网期间缓存的热点数量上限 */
 
 /**

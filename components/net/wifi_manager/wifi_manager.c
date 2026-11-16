@@ -42,8 +42,8 @@ typedef enum {
 } wifi_state_t;
 
 struct wifi_manager  {
-    char ssid[32];
-    char psk[64];
+    char ssid[32 + 1];   /* 最长 32 字节的 SSID，另留 1 字节放结尾 0 */
+    char psk[64 + 1];    /* 最长 64 字节的口令，另留 1 字节放结尾 0 */
     joyinside_timer_t *timer;
     wifi_state_t status;
 
@@ -232,11 +232,11 @@ esp_err_t wifi_manager_connect(const char *ssid, const char *psk)
     joyinside_log_info(TAG, "Start to connect wifi: %s", _global_wifi_manager->ssid);
 
     wifi_config_t wifi_config = {0};
-    strncpy((char*)wifi_config.sta.ssid, _global_wifi_manager->ssid, sizeof(wifi_config.sta.ssid)-1);
-    strncpy((char*)wifi_config.sta.password, _global_wifi_manager->psk, sizeof(wifi_config.sta.password)-1);
-    /* wifi_config is zeroed, but strncpy may omit the NUL at sizeof-1; terminate explicitly. */
-    wifi_config.sta.ssid[sizeof(wifi_config.sta.ssid)-1] = '\0';
-    wifi_config.sta.password[sizeof(wifi_config.sta.password)-1] = '\0';
+    /* ssid/password 是 32/64 字节定长字段，最长凭据正好占满、没有位置放结尾 0；
+       esp_wifi 按定长读取（SSID 最多取 32 字节，口令拷 64 字节后自己补 0），
+       这里不能再按 sizeof-1 截断。较短凭据由 wifi_config 的零初始化补 0。 */
+    strncpy((char*)wifi_config.sta.ssid, _global_wifi_manager->ssid, sizeof(wifi_config.sta.ssid));
+    strncpy((char*)wifi_config.sta.password, _global_wifi_manager->psk, sizeof(wifi_config.sta.password));
     wifi_config.sta.threshold.authmode = WIFI_AUTH_WPA_WPA2_PSK;
     wifi_config.sta.sae_pwe_h2e = WPA3_SAE_PWE_BOTH;
     memset(wifi_config.sta.sae_h2e_identifier, 0x00, sizeof(wifi_config.sta.sae_h2e_identifier));
