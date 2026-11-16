@@ -14,7 +14,10 @@ static const char *TAG = "xcp_client";
 #include "joyinside_json_dump.h"
 #include "mbedtls/sha512.h"
 
-#define WS_CLIENT_RECONNECT_TIMER               10000
+/* 断线后第一次只等 1 s 就重连，连续失败再翻倍退避到 10 s：
+ * 固定 10 s 会让一次对端关闭（close_notify）白白多等十秒。 */
+#define WS_CLIENT_RECONNECT_MIN_MS              1000
+#define WS_CLIENT_RECONNECT_MAX_MS              10000
 #define WS_CLIENT_CONNECT_TIMEOUT               5000
 #define WS_CLIENT_LOOP_TIMEOUT                  400
 #define WS_CLIENT_SEND_TIMEOUT                  4000
@@ -33,6 +36,7 @@ typedef struct {
     int connected;
     int socket_err;
     uint32_t last_connect_timestamp;
+    uint32_t reconnect_backoff_ms;   /* 下一次重连前要等的毫秒数，连上后复位 */
     uint32_t last_ping_timestamp;
     int ping_cnt;
     uint32_t packet_cnt;
@@ -250,7 +254,8 @@ static int _cloud_msg_pre_process(xcp_client_ctx_t *ctx, xiot_cloud_msg_t *msg)
 static void *xcp_client_thread(void *p)
 {
     xcp_client_ctx_t *ctx = (xcp_client_ctx_t *)p;
-    ctx->last_connect_timestamp = joyinside_get_tick_ms() - WS_CLIENT_RECONNECT_TIMER;
+    ctx->reconnect_backoff_ms = WS_CLIENT_RECONNECT_MIN_MS;
+    ctx->last_connect_timestamp = joyinside_get_tick_ms() - WS_CLIENT_RECONNECT_MIN_MS;
 
     int ret;
     while (ctx->running) {
@@ -283,20 +288,26 @@ static void *xcp_client_thread(void *p)
             }
         } else {
             uint32_t timestamp = joyinside_get_tick_ms();
-            if (timestamp - ctx->last_connect_timestamp < WS_CLIENT_RECONNECT_TIMER) {
+            if (timestamp - ctx->last_connect_timestamp < ctx->reconnect_backoff_ms) {
                 usleep(WS_CLIENT_LOOP_TIMEOUT * 1000);
             } else {
                 ret = xcp_connect(ctx->xcp, ctx->url, ctx->port, WS_CLIENT_CONNECT_TIMEOUT);
                 if (ret == 0) {
                     ctx->socket_err = 0;
                     ctx->connected = 1;
+                    ctx->reconnect_backoff_ms = WS_CLIENT_RECONNECT_MIN_MS;
                     _ping_cnt_clear(ctx);
                     //_dev_update_report(ctx);
                     if (ctx->connect_cb)
                         ctx->connect_cb(ctx->param, 1);
                 } else {
+                    uint32_t next_backoff = ctx->reconnect_backoff_ms * 2;
                     ctx->last_connect_timestamp = joyinside_get_tick_ms();
-                    joyinside_log_err(TAG, "ws client connect error, reconnect next %d ms", WS_CLIENT_RECONNECT_TIMER);
+                    ctx->reconnect_backoff_ms = (next_backoff > WS_CLIENT_RECONNECT_MAX_MS)
+                                                ? WS_CLIENT_RECONNECT_MAX_MS
+                                                : next_backoff;
+                    joyinside_log_err(TAG, "ws client connect error, reconnect next %u ms",
+                                      (unsigned)ctx->reconnect_backoff_ms);
                 }
             }
         }
