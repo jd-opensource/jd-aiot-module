@@ -535,11 +535,9 @@ static void handle_audio_test_server(const uint8_t *payload, uint16_t len)
     /* 开关不是合法的开启值时直接回参数错误。 */
     if (mode != 1)
     {
-        /* 非法开关值的固定八字节应答：结果码为参数错误，其余字段保持零值。 */
-        audio_test_server_status_t status =
-        {
-            .result = AUDIO_TEST_RESULT_BAD_ARG,
-        };
+        /* 非法开关值的应答状态：结果码为参数错误，其余字段仍带当前服务快照。 */
+        audio_test_server_status_t status;
+        audio_record_get_status(AUDIO_TEST_RESULT_BAD_ARG, &status);
         audio_test_server_reply(&status, NULL);
         return;
     }

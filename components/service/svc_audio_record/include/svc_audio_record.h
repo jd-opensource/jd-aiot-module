@@ -22,7 +22,7 @@ typedef enum
     AUDIO_TEST_RESULT_CLEANUP_FAIL = 5, /*!< 模式退出或HTTP服务停止失败 */
 } audio_test_result_t;
 
-/** 录音测试服务状态，对应0x8FEE固定8字节载荷。 */
+/** 录音测试服务状态，对应0x8FEE固定8字节载荷；除结果码外均为当前状态快照。 */
 typedef struct
 {
     audio_test_result_t result;         /*!< 本次控制命令结果 */
@@ -45,6 +45,8 @@ typedef void (*audio_test_status_cb_t)(const audio_test_server_status_t *status,
 const app_service_t *audio_record_service(void);
 
 bool audio_record_mode_active(void);
+
+void audio_record_get_status(audio_test_result_t result, audio_test_server_status_t *status);
 
 bool audio_record_enable_after_network_async(audio_test_status_cb_t cb, void *ctx);
 

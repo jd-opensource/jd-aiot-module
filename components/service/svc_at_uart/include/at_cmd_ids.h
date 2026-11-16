@@ -116,6 +116,7 @@ extern "C"
 #define AT_CMD_FACTORY_SET_DIALOGUE_MODE_RSP 0x8F08 /* 设置产测对话模式响应 */
 #define AT_CMD_US673_PASSTHROUGH             0x0F0B /* US673 原始数据透传，无响应 */
 #define AT_CMD_AUDIO_TEST_SERVER_REQ         0x0FEE /* [开关]；开启时固定连接测试热点并启动声学服务 */
+/* 0x8FEE 始终带当前服务状态快照；result 非 0 时其余字段仍有效。 */
 #define AT_CMD_AUDIO_TEST_SERVER_RSP         0x8FEE /* [结果][启用][IPv4 4B][端口 2B大端] */
 
 #ifdef __cplusplus

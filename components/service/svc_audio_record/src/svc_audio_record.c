@@ -2535,6 +2535,17 @@ bool audio_record_mode_active(void)
 }
 
 /**
+ * @brief 生成带当前服务状态的0x8FEE应答快照。
+ * @param[in] result 本次控制命令结果，写入status->result。
+ * @param[out] status 接收结果码、启用状态、IPv4和端口；调用方保证非空。
+ * @return 无返回值。
+ */
+void audio_record_get_status(audio_test_result_t result, audio_test_server_status_t *status)
+{
+    *status = make_status(result);
+}
+
+/**
  * @brief 立即进入测试独占状态，并在下一次网络就绪后异步启动HTTP服务。
  * @param cb 接收唯一最终启服状态的回调函数。
  * @param ctx 透传给状态回调的调用方上下文。
