@@ -575,7 +575,7 @@ static void on_reboot(const app_event_t *evt, void *ctx)
     esp_restart();
 }
 
-/* 删掉配网身份和业务设置，让下次启动因为没 SSID 重新进 BLE 配网。 */
+/* 删掉配网身份、服务端接入地址和业务设置，让下次启动因为没 SSID 重新进 BLE 配网。 */
 static void sys_clear_provisioning(void)
 {
     dev_info_del(KV_SSID);
@@ -590,6 +590,8 @@ static void sys_clear_provisioning(void)
     dev_info_del(KV_VOICE_WAKEUP);
     dev_info_del(KV_NEARBY_WAKEUP);
     dev_info_del(KV_TIMER_CONFIG);
+    /* 接入点地址可能随服务端配置变化，删掉让下次连云按配置请求地址重新取，不能沿用旧地址。 */
+    dev_info_del(KV_ACCESS_POINT_URL);
 
     /* 设备令牌也要删：开机后按重新配网的账号申请，免得旧令牌签出的 JWT 被云端判为无效。 */
     dev_info_del(KV_JOYINSIDE_DEVICETOKEN);
