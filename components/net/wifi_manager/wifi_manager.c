@@ -74,6 +74,12 @@ static void wifi_scan_collect_result(void);
 
 #define SUCCESS_RETRY_CHECK_TIME 60
 
+/* 掉线重连节奏：第一次只等 1 秒（认证/关联的瞬时失败往往几秒内就能连上），
+ * 之后按 5 秒步进递增，最长 60 秒，避免 AP 长时间不在时一直空转。 */
+#define WIFI_RETRY_FIRST_SEC     1
+#define WIFI_RETRY_STEP_SEC      5
+#define WIFI_RETRY_MAX_SEC       60
+
 /* 配网周期扫描的触发间隔，单位毫秒 */
 #define WIFI_SCAN_INTERVAL_MS    30000
 
@@ -92,10 +98,13 @@ static void wifi_manager_timer_reset()
         return;
     }
     // Disconnected: schedule a reconnect retry
-    #define RETRY_INTERVAL 5
-    #define RETRY_MAX 60
-    int retry_time = ( _global_wifi_manager->retry_count == 0 ) ? 1: _global_wifi_manager->retry_count;
-    retry_time = ((retry_time * RETRY_INTERVAL) > (RETRY_MAX)) ? (RETRY_MAX) : (retry_time * RETRY_INTERVAL);
+    int retry_time = WIFI_RETRY_FIRST_SEC;
+    /* 第二次掉线起按失败次数线性递增，最多 60 秒 */
+    if (_global_wifi_manager->retry_count > 0)
+    {
+        retry_time = _global_wifi_manager->retry_count * WIFI_RETRY_STEP_SEC;
+    }
+    retry_time = (retry_time > WIFI_RETRY_MAX_SEC) ? WIFI_RETRY_MAX_SEC : retry_time;
     _global_wifi_manager->retry_count ++;
     joyinside_timer_reset(_global_wifi_manager->timer, retry_time * 1000);
     return;
