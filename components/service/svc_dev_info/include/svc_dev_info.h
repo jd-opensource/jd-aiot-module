@@ -36,6 +36,8 @@ extern "C"
 #define KV_DEV_CERT                 "dev_cert"        /* XIOT 设备证书 */
 #define KV_DEV_PRIVATE_KEY          "private_key"     /* XIOT 设备私钥 */
 #define KV_ACCESS_POINT_URL         "access_url"      /* XIOT 接入点地址 */
+#define KV_AI_CONFIG_STR            "ai_config_str"   /* V1.7.0 的 AI 配置串，当前仅恢复出厂清除 */
+#define KV_USER_ID                  "uid"             /* V1.7.0 的用户 ID，当前仅恢复出厂清除 */
 #define KV_MCU_OTA_PARAMS           "fw_ota"          /* 外部 MCU XMODEM OTA 参数 */
 #define KV_TIMER_CONFIG             "timer_blob"      /* 定时任务表，恢复出厂时清除 */
 #define KV_AUDIO_TTS_ENABLE         "tts_e"           /* TTS 转发开关，升级后保留 */
