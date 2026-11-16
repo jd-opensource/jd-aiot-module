@@ -30,3 +30,6 @@ dependencies.lock
 /images/
 
 .dsh-meow
+
+# AgentTeams runtime state (contains .jsonl mailboxes)
+/.agent-teams/
