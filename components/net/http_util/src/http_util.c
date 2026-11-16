@@ -12,6 +12,11 @@
 #include "app_mem.h"
 
 #define HTTP_UTIL_TIMEOUT_MS   15000
+/* 上云引导类 POST（getToken、设备注册、公共配置）只发几百字节 JSON，正常链路几秒内完成。
+ * timeout_ms 只约束单次 TCP 建连，DNS 解析时间不在这个预算里：按 15 s 算，
+ * 网络短暂不通时单次失败要 20~30 s，白等期间重试也发不出去，所以 POST 单独收短，
+ * 失败交给调用方的退避重试去接住。 */
+#define HTTP_UTIL_POST_TIMEOUT_MS   8000
 #define HTTP_UTIL_READ_BUF     4096
 
 static const char *TAG = "http_util";
@@ -160,7 +165,7 @@ int http_util_post(const char *url, const char *headers, const char *body, int b
     esp_http_client_config_t cfg = {
         .url               = url,
         .method            = HTTP_METHOD_POST,
-        .timeout_ms        = HTTP_UTIL_TIMEOUT_MS,
+        .timeout_ms        = HTTP_UTIL_POST_TIMEOUT_MS,
         .crt_bundle_attach = esp_crt_bundle_attach,
         .keep_alive_enable = false,
     };
@@ -210,8 +215,12 @@ int http_util_post(const char *url, const char *headers, const char *body, int b
         got += r;
     }
     resp[got] = '\0';
-    if (cb && got > 0) {
-        cb(param, (unsigned char *)resp, got, 0, got);
+    /* 带回调的请求要由回调确认响应可用：空响应或回调返回负数都按失败处理，
+       否则服务端返回错误页或空包时，业务侧会把“连上了”当成“拿到了数据”而跳过重试。 */
+    if (cb != NULL && (got == 0 || cb(param, (unsigned char *)resp, got, 0, got) < 0))
+    {
+        joyinside_log_err(TAG, "Post failed: unusable response (got %d)", got);
+        goto cleanup;
     }
     ret = 0;
 

@@ -12,8 +12,10 @@ extern "C" {
 #define HTTP_UTIL_ERR                   (-1)
 #define HTTP_UTIL_ERR_RANGE_UNSUPPORTED (-2)
 
-/* Receive callback: invoked with a chunk of the response body. Return 0 to
-   continue, non-zero to abort the transfer. */
+/* Receive callback: invoked with a chunk of the response body.
+   Download: return 0 to continue, non-zero to abort the transfer.
+   Post: the whole response arrives in one call; return a non-negative value to
+   accept it, a negative value to reject it (the POST then fails). */
 typedef int (*http_util_recv_cb_t)(void *param, unsigned char *buf, int len, int offset, int content_length);
 
 /**
@@ -35,9 +37,11 @@ int http_util_download(const char *url, long range_start, http_util_recv_cb_t cb
  * @param[in]  headers   "K: V\r\nK2: V2\r\n" header string, or NULL
  * @param[in]  body      Request body (may be NULL if body_len is 0)
  * @param[in]  body_len  Request body length
- * @param[in]  cb        Response callback (offset=0, content_length=total)
+ * @param[in]  cb        Response callback (offset=0, content_length=total);
+ *                       return <0 to reject the response
  * @param[in]  param     Opaque pointer passed to cb
- * @return 0 on HTTP 2xx; <0 on error
+ * @return 0 on HTTP 2xx with a response cb accepted; <0 on transport error,
+ *         empty response, or a response cb rejected
  */
 int http_util_post(const char *url, const char *headers, const char *body, int body_len,
                    http_util_recv_cb_t cb, void *param);
