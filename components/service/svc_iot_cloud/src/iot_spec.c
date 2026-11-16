@@ -1072,7 +1072,7 @@ static void iot_prop_change_scalar(int siid, int piid, uint8_t fmt, uint32_t val
     val.u = value;
 
     /* 云消息包 ID 缓冲区，用于关联本次属性变化消息。 */
-    char ids[21] =
+    char ids[IOT_PACKET_ID_MAX] =
     {
         0
     };
@@ -1155,7 +1155,7 @@ prop_change_parse(const uint8_t *payload, uint16_t payload_len, uint8_t count, x
 static bool prop_change_report(void *client, xiot_prop_info_t *infos, xiot_prop_val_t *vals, uint8_t count)
 {
     /* 变量：云消息包 ID。 */
-    char ids[21] =
+    char ids[IOT_PACKET_ID_MAX] =
     {
         0
     };
@@ -1270,7 +1270,7 @@ static bool event_notify_report(void *client, const uint8_t *payload, xiot_prop_
     uint32_t siid = READ_U32_BE(&payload[0]);
     uint32_t eiid = READ_U32_BE(&payload[4]);
     /* 变量：云消息包 ID。 */
-    char ids[21] =
+    char ids[IOT_PACKET_ID_MAX] =
     {
         0
     };
@@ -1402,7 +1402,7 @@ static bool prop_notify_parse(const uint8_t *payload,
 static bool prop_notify_report(void *client, xiot_prop_info_t *infos, xiot_prop_val_t *vals, uint8_t count)
 {
     /* 变量：云消息包 ID。 */
-    char ids[21] =
+    char ids[IOT_PACKET_ID_MAX] =
     {
         0
     };
