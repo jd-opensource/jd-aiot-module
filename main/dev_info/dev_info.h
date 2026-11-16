@@ -51,7 +51,6 @@ extern "C" {
 #define JOYINSIDE_KV_DEV_CERT                   "dev_cert"
 #define JOYINSIDE_KV_DEV_PRIVATE_KEY            "private_key"
 #define JOYINSIDE_KV_CONFIG_REQUEST_URL         "config_url"
-#define JOYINSIDE_KV_AI_CONFIG_STR              "ai_config_str"
 #define JOYINSIDE_KV_ACCESS_POINT_URL           "access_url"
 #define JOYINSDIE_KV_USER_ID                    "uid"
 #endif

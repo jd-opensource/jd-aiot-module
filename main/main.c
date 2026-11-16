@@ -746,9 +746,7 @@ static void system_reset(int event, void *params)
     joyinside_kv_del(JOYINSIDE_KV_DEVICETOKEN);
 
     joyinside_kv_del(JOYINSIDE_KV_CONFIG_REQUEST_URL);
-    joyinside_kv_del(JOYINSIDE_KV_AI_CONFIG_STR);
     joyinside_kv_del(JOYINSIDE_KV_ACCESS_POINT_URL);
-    joyinside_kv_del(JOYINSDIE_KV_USER_ID);
     
     //joyinside_kv_del(JOYINSIDE_KV_DEV_MIC_GAIN);
     //joyinside_kv_del(JOYINSIDE_KV_DEV_VOLUME_MAPS);
