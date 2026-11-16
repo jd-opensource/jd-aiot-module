@@ -12,16 +12,21 @@
 #include "iot_color.h"
 
 /* ====================== iot_provision 框架卡 ========================
- * 职责：确保 xiot 设备证书、私钥和接入点地址可用；缺了就用一次性令牌去申请。
+ * 职责：确保 xiot 设备证书、私钥和接入点地址可用；缺证书用一次性令牌申请，只缺地址直接补。
  *
  *   来源（入口 1）                关键链路（本文件）                        去向（出口 2 类）
  * ① iot_service 的连接任务 ─► iot_provision_ensure_cert
- *      ─► cert_material_present ─[齐全]─► 直接返回 ESP_OK
- *      ─► provision_activate ─► iot_color_request ─► public_config_cb ─► 写 Flash（接入点地址）
- *                            └─► iot_color_request ─► dev_cert_cb ─────► 写 Flash（DID/证书/私钥）
+ *      ─► cert_identity_present ─[证书/私钥在]─┬─[地址在]─► 直接返回 ESP_OK
+ *      │                                       └─[地址缺]─► provision_refresh_accesspoint
+ *      │                                                        └─► 写 Flash（接入点地址）
+ *      └─[证书/私钥缺]─► provision_activate ─► provision_activate_cert
+ *                                              ├─► iot_color_request ─► public_config_cb
+ *                                              │                          └─► 写 Flash（接入点地址）
+ *                                              └─► iot_color_request ─► dev_cert_cb
+ *                                                                         └─► 写 Flash（DID/证书/私钥）
  *
- * [齐全] KV_DEV_CERT、KV_DEV_PRIVATE_KEY、KV_ACCESS_POINT_URL 三项都读得到
- * 时序：读配网地址 ─► 读一次性令牌 ─► 要公共配置 ─► 申请设备证书 ─► 删掉令牌
+ * [证书/私钥在] KV_DEV_CERT、KV_DEV_PRIVATE_KEY 都读得到；接入点地址单独查 KV_ACCESS_POINT_URL
+ * 时序：查证书/私钥 → 缺就整轮激活；不缺就查地址 → 缺地址只请求公共配置补回来
  * 文件职责：HTTP 请求在 iot_color.c | 调用方是 iot_service.c 的 connect_task
  * =================================================================== */
 
@@ -86,16 +91,31 @@ static cJSON *parse_success_data(unsigned char *response, int len)
 }
 
 /**
- * @brief 检查证书、私钥和接入点地址是否齐备。
+ * @brief 检查设备证书和私钥是否齐备。
  * @param[out] scratch 复用的读取缓冲区。
  * @param[in] scratch_len 读取缓冲区长度。
- * @return 三项材料均存在时返回 true，否则返回 false。
+ * @return 证书和私钥都存在时返回 true，否则返回 false。
  */
-static bool cert_material_present(char *scratch, int scratch_len)
+static bool cert_identity_present(char *scratch, int scratch_len)
 {
     return dev_info_get(KV_DEV_CERT, scratch, scratch_len) == ESP_OK &&
-           dev_info_get(KV_DEV_PRIVATE_KEY, scratch, scratch_len) == ESP_OK &&
-           dev_info_get(KV_ACCESS_POINT_URL, scratch, scratch_len) == ESP_OK;
+           dev_info_get(KV_DEV_PRIVATE_KEY, scratch, scratch_len) == ESP_OK;
+}
+
+/**
+ * @brief 从 Flash 读配置请求地址到工作缓冲区。
+ * @param[out] scratch 接收配置请求地址的工作缓冲区。
+ * @return 读到返回 ESP_OK；没有配置请求地址返回 ESP_ERR_NOT_FOUND。
+ */
+static esp_err_t provision_load_config_url(char *scratch)
+{
+    /* 前置条件：没有配置请求地址，说明设备还没配网。 */
+    if (dev_info_get(KV_CONFIG_REQUEST_URL, scratch, PROV_BUF_SIZE) != ESP_OK)
+    {
+        joyinside_log_warn(TAG, "No config-request URL; device not provisioned");
+        return ESP_ERR_NOT_FOUND;
+    }
+    return ESP_OK;
 }
 
 /* ---------------------------- 配置解析动作 ---------------------------- */
@@ -124,6 +144,12 @@ static int public_config_save_accesspoint(cJSON *data)
 /* 取出证书申请地址；调用方给了输出位置时拷一份过去，分配失败不单独报错。 */
 static int public_config_take_cert_url(cJSON *data, char **cert_url_out)
 {
+    /* 前置条件：调用方只要接入点地址，不用管证书申请地址。 */
+    if (!cert_url_out)
+    {
+        return 0;
+    }
+
     /* cert_url 是公共配置里的证书申请地址字段。 */
     cJSON *cert_url = cJSON_GetObjectItem(data, PROV_KEY_CERTOBTAIN);
 
@@ -133,14 +159,12 @@ static int public_config_take_cert_url(cJSON *data, char **cert_url_out)
         joyinside_log_err(TAG, "Missing cert obtain url");
         return -1;
     }
-    if (cert_url_out)
+
+    *cert_url_out = (char *)app_mem_alloc_psram(strlen(cert_url->valuestring) + 1);
+    /* 分配到了才拷贝；分配失败时调用方按"没有申请地址"处理。 */
+    if (*cert_url_out)
     {
-        *cert_url_out = (char *)app_mem_alloc_psram(strlen(cert_url->valuestring) + 1);
-        /* 分配到了才拷贝；分配失败时调用方按"没有申请地址"处理。 */
-        if (*cert_url_out)
-        {
-            strcpy(*cert_url_out, cert_url->valuestring);
-        }
+        strcpy(*cert_url_out, cert_url->valuestring);
     }
     return 0;
 }
@@ -244,7 +268,28 @@ static int dev_cert_cb(unsigned char *response, int len, void *user)
     return ret;
 }
 
-/* ---------------------------- 激活流程 ---------------------------- */
+/* ---------------------------- 地址补齐与激活流程 ---------------------------- */
+
+/* 证书和私钥都在、只缺接入点地址：单独请求公共配置补上，不用一次性令牌。 */
+static esp_err_t provision_refresh_accesspoint(char *scratch)
+{
+    /* err 是读取配置请求地址的结果。 */
+    esp_err_t err = provision_load_config_url(scratch);
+
+    /* 前置条件：没有配置请求地址，补不了接入点地址。 */
+    if (err != ESP_OK)
+    {
+        return err;
+    }
+    /* 前置条件：公共配置请求失败，接入点地址没写进 Flash。 */
+    if (iot_color_request(scratch, PROV_CONFIG_BODY, public_config_cb, NULL) != ESP_OK)
+    {
+        joyinside_log_err(TAG, "Refresh accesspoint url failed");
+        return ESP_FAIL;
+    }
+    joyinside_log_info(TAG, "Accesspoint url refreshed");
+    return ESP_OK;
+}
 
 /* 带一次性令牌申请设备证书；请求失败返回 ESP_FAIL。 */
 static esp_err_t provision_request_dev_cert(const char *cert_url, const char *cert_token)
@@ -296,9 +341,8 @@ static esp_err_t provision_activate(char *scratch)
     };
 
     /* 前置条件：没有配置请求地址，说明设备还没配网。 */
-    if (dev_info_get(KV_CONFIG_REQUEST_URL, scratch, PROV_BUF_SIZE) != ESP_OK)
+    if (provision_load_config_url(scratch) != ESP_OK)
     {
-        joyinside_log_warn(TAG, "No config-request URL; device not provisioned");
         return ESP_ERR_NOT_FOUND;
     }
     /* 前置条件：没有一次性令牌，激活不了证书。 */
@@ -323,7 +367,7 @@ static esp_err_t provision_activate(char *scratch)
 /* ---------------------------- 对外 API ---------------------------- */
 
 /**
- * @brief 确保 xiot 设备证书、私钥和接入点地址可用。
+ * @brief 确保 xiot 设备证书、私钥和接入点地址可用，证书私钥齐全时只补缺的接入点地址。
  * @return 材料齐备返回 ESP_OK；缺少配网信息、内存不足或请求失败时返回对应错误。
  */
 esp_err_t iot_provision_ensure_cert(void)
@@ -338,14 +382,21 @@ esp_err_t iot_provision_ensure_cert(void)
     {
         return ESP_ERR_NO_MEM;
     }
-    /* 前置条件：三项材料已经齐了，不用再申请。 */
-    if (cert_material_present(scratch, PROV_BUF_SIZE))
+    /* 前置条件：证书和私钥都在时，只补缺的接入点地址。 */
+    if (cert_identity_present(scratch, PROV_BUF_SIZE))
     {
+        /* 前置条件：接入点地址也在，三项材料齐了，不用再请求。 */
+        if (dev_info_get(KV_ACCESS_POINT_URL, scratch, PROV_BUF_SIZE) == ESP_OK)
+        {
+            app_mem_free(scratch);
+            return ESP_OK;
+        }
+        status = provision_refresh_accesspoint(scratch);
         app_mem_free(scratch);
-        return ESP_OK;
+        return status;
     }
 
-    /* 第 1 步：按配网信息激活证书。 */
+    /* 第 1 步：证书或私钥缺失，按配网信息整轮激活。 */
     status = provision_activate(scratch);
 
     /* 收尾：工作缓冲区统一在这里释放。 */
