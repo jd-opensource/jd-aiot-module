@@ -3,6 +3,7 @@
 #include <stdbool.h>
 
 #include "joyinside_log.h"
+#include "esp_timer.h"
 
 #include "app_event.h"
 #include "app_task.h"
@@ -19,16 +20,20 @@
 /* ======================= iot_service 框架卡 ========================
  * 职责：注册 IoT 事件与子模块，并把 XIOT 控制云的连接准备挪到独立任务里做。
  *
- *   来源（入口 3）                关键链路（本文件）                     去向（出口 3 类）
- * ① 事件总线 ──► on_cloud_connect ─[能认领]─► cloud_connect_claim
+ *   来源（入口 4）                关键链路（本文件）                     去向（出口 3 类）
+ * ① 事件总线 ──► on_cloud_connect ─[能认领]─► cloud_spawn_connect_task
  *                                └─► app_task_create ─► connect_task ─► iot_cloud_start
  * ② 声学测试 ──► iot_service_set_suspended ─► cloud_apply_suspend ─┬─[要暂停]─► cloud_stop_and_wait
  *                                                                 └─[要恢复]─► cloud_repost_connect
  * ③ 服务框架 ──► iot_service() ─► iot_service_init ─┬─► 订阅云连接事件
+ *                                                   ├─► 建重试定时器
  *                                                   └─► 子模块 init ─► 物模型 / OTA / 闹钟 / 定时器
+ * ④ 建连失败 ──► connect_prepare_client ─[证书/地址没准备好]─► cloud_retry_schedule ─► esp_timer
+ *                                          到期 ─► cloud_retry_timer_cb ─► cloud_spawn_connect_task
  *
  * [能认领] 云没被暂停，且当前没有连接任务在跑
  * 时序：APP_EVT_CLOUD_CONNECT ─► 认领 running 标记 ─► 建 iot_conn 任务 ─► 准备证书 ─► 启客户端
+ *       ─[证书/地址没准备好]─► 按 2..60 s 退避自己再试，不再等别的链路补发连接事件
  *       ─[连接回调清标记]─► 清 running ─[有恢复请求]─► 补投 APP_EVT_CLOUD_CONNECT
  * 文件职责：云端消息分派与云回调在 iot_msg.c | 证书准备在 iot_provision.c
  * =================================================================== */
@@ -56,6 +61,11 @@ static cloud_conn_state_t s_connect =
     .mux = portMUX_INITIALIZER_UNLOCKED,
 };
 
+/* 建连失败后的重试定时器；建不起来时退回“只等外部连接事件”。 */
+static esp_timer_handle_t s_retry_timer;
+/* 下一次建连重试前要等的毫秒数；cloud_retry_init 装基准值，建连成功后复位。 */
+static uint32_t s_retry_ms = 0;
+
 /* 由声学测试服务注册的活动态查询函数，避免 IoT 组件依赖其实现文件。 */
 static bool (*s_audio_test_active)(void);
 
@@ -68,10 +78,17 @@ static const char *TAG = "iot_service";
 /* 暂停云时等连接任务退出：每次轮询 10 毫秒、最多 500 次，合计最多等 5 秒。 */
 #define CLOUD_SUSPEND_POLL_MS     10
 #define CLOUD_SUSPEND_POLL_TRIES  500
+/* 证书/地址准备失败后的重试节奏：先 2 秒，连续失败逐次加倍，最多 60 秒；
+ * 与 ai_reconnect 的退避一致，网络恢复后两路云不会一个先一个等太久。 */
+#define CLOUD_RETRY_BASE_MS       (2 * 1000)
+#define CLOUD_RETRY_MAX_MS        (60 * 1000)
 
 /* 连接任务和 init 在文件末尾定义，先声明给服务描述符引用。 */
 static void connect_task(void *arg);
 static esp_err_t iot_service_init(void *ctx);
+/* 重试定时器到期后复用建连入口，先声明给定时器回调引用。 */
+static void cloud_spawn_connect_task(void);
+static void cloud_retry_timer_cb(void *arg);
 
 /* 连接任务描述：证书准备和客户端启动都不在事件泵任务里做。 */
 static const app_task_spec_t k_connect_task_spec =
@@ -234,20 +251,114 @@ static esp_err_t cloud_repost_connect(void)
     return ESP_OK;
 }
 
+/* 停掉待执行的建连重试，并把退避值复位到基准。 */
+static void cloud_retry_cancel(void)
+{
+    /* 定时器没建起来时没有待停的重试。 */
+    if (s_retry_timer != NULL)
+    {
+        esp_timer_stop(s_retry_timer);
+    }
+    s_retry_ms = CLOUD_RETRY_BASE_MS;
+}
+
+/* 按当前退避值排一次建连重试，并把下一次等待加倍到上限。 */
+static void cloud_retry_schedule(void)
+{
+    /* 前置条件：重试定时器没建起来，只能等外部连接事件再来一次。 */
+    if (s_retry_timer == NULL)
+    {
+        joyinside_log_warn(TAG, "no retry timer; wait for next connect event");
+        return;
+    }
+
+    esp_timer_stop(s_retry_timer);
+    /* err 是本次单次定时器的启动结果。 */
+    esp_err_t err = esp_timer_start_once(s_retry_timer, (uint64_t)s_retry_ms * 1000);
+
+    /* 前置条件：定时器启动失败，等外部连接事件再来一次。 */
+    if (err != ESP_OK)
+    {
+        joyinside_log_err(TAG, "arm retry failed: %s", esp_err_to_name(err));
+        return;
+    }
+
+    joyinside_log_warn(TAG, "control cloud not ready; retry in %u ms", (unsigned)s_retry_ms);
+    /* 连续失败时加倍；已经到上限就保持在 60 秒。 */
+    s_retry_ms = (s_retry_ms > CLOUD_RETRY_MAX_MS / 2) ? CLOUD_RETRY_MAX_MS : s_retry_ms * 2;
+}
+
+/* 重试到期：客户端还没起来才重新拉建连任务。 */
+static void cloud_retry_timer_cb(void *arg)
+{
+    (void)arg;
+
+    /* 前置条件：客户端已经在线，这次重试不用做。 */
+    if (iot_cloud_is_started())
+    {
+        return;
+    }
+    cloud_spawn_connect_task();
+}
+
+/* 创建建连重试定时器；创建失败时退回“只等外部连接事件”的旧行为，不影响服务启动。 */
+static void cloud_retry_init(void)
+{
+    const esp_timer_create_args_t args =
+    {
+        .callback = cloud_retry_timer_cb,
+        .arg = NULL,
+        .dispatch_method = ESP_TIMER_TASK,
+        .name = "iot_retry",
+    };
+
+    /* 定时器没建起来时置空，cloud_retry_schedule 会按降级路径处理。 */
+    if (esp_timer_create(&args, &s_retry_timer) != ESP_OK)
+    {
+        s_retry_timer = NULL;
+        joyinside_log_warn(TAG, "create retry timer failed; rely on connect events");
+        return;
+    }
+    s_retry_ms = CLOUD_RETRY_BASE_MS;
+}
+
 /* ---------------------------- 业务步骤 ---------------------------- */
 
-/* 准备证书并启动云客户端；暂停中或证书不可用时提前返回。 */
+/* 认领建连权并拉起建连任务；被暂停或已有任务在跑时什么都不做。 */
+static void cloud_spawn_connect_task(void)
+{
+    /* 前置条件：没认领到建连权（被暂停或已有任务在跑），本次不重复建链。 */
+    if (!cloud_connect_claim())
+    {
+        return;
+    }
+
+    /* 建不起来就把认领状态还回去，等下一次连接事件。 */
+    if (app_task_create(&k_connect_task_spec, NULL, NULL) != ESP_OK)
+    {
+        joyinside_log_err(TAG, "Failed to spawn xiot cloud connect task");
+        cloud_connect_release();
+    }
+}
+
+/* 准备证书并启动云客户端；证书/地址没准备好时排一次自己的退避重试。 */
 static void connect_prepare_client(void)
 {
-    /* 前置条件：声学测试已经禁止控制云运行。 */
+    /* 前置条件：声学测试已经禁止控制云运行，恢复流程会自己重新连接。 */
     if (s_connect.suspended)
     {
         return;
     }
     /* 前置条件：证书准备不出来，本次不启动控制云。 */
-    if (iot_provision_ensure_cert() != ESP_OK)
+    esp_err_t prov = iot_provision_ensure_cert();
+    if (prov != ESP_OK)
     {
         joyinside_log_warn(TAG, "xiot cert not available; control cloud connect skipped");
+        /* 配网材料缺失（没配置地址、没证书令牌）重试也没用，只有请求失败才值得退避重试。 */
+        if (prov != ESP_ERR_NOT_FOUND)
+        {
+            cloud_retry_schedule();
+        }
         return;
     }
     /* 前置条件：准备证书期间被切成了暂停。 */
@@ -256,11 +367,15 @@ static void connect_prepare_client(void)
         return;
     }
 
-    /* 启动失败只记告警，之后的链路状态由连接回调转成云事件。 */
+    /* 启动失败只记告警并自己重试，之后的链路状态由连接回调转成云事件。 */
     if (iot_cloud_start() != ESP_OK)
     {
         joyinside_log_warn(TAG, "xiot control cloud start failed");
+        cloud_retry_schedule();
+        return;
     }
+    /* 客户端已经启起来，取消上一轮失败留下的重试。 */
+    cloud_retry_cancel();
 }
 
 /* 连接任务收尾：清运行标记，必要时补投连接事件，最后删掉本任务。 */
@@ -309,18 +424,7 @@ static void on_cloud_connect(const app_event_t *evt, void *ctx)
         joyinside_log_warn(TAG, "xiot cloud connect ignored: already started/connecting");
         return;
     }
-    /* 前置条件：这次事件没认领到建任务的权利（被暂停或已有任务在跑）。 */
-    if (!cloud_connect_claim())
-    {
-        return;
-    }
-
-    /* 建独立连接任务，避免阻塞事件泵；建不起来就把认领状态还回去。 */
-    if (app_task_create(&k_connect_task_spec, NULL, NULL) != ESP_OK)
-    {
-        joyinside_log_err(TAG, "Failed to spawn xiot cloud connect task");
-        cloud_connect_release();
-    }
+    cloud_spawn_connect_task();
 }
 
 /* ---------------------------- 对外 API ---------------------------- */
@@ -411,15 +515,18 @@ static esp_err_t iot_service_init(void *ctx)
         return err;
     }
 
-    /* 第 1 步：注册物模型上行处理、US673 OTA 处理与回调。 */
+    /* 第 1 步：创建建连失败后的重试定时器。 */
+    cloud_retry_init();
+
+    /* 第 2 步：注册物模型上行处理、US673 OTA 处理与回调。 */
     iot_spec_init();
     iot_us673_ota_init();
     joyinside_ota_register_us673_ota(iot_us673_ota_start);
 
-    /* 第 2 步：注册外部主机 XMODEM OTA 桥接。 */
+    /* 第 3 步：注册外部主机 XMODEM OTA 桥接。 */
     iot_xmodem_ota_init();
 
-    /* 第 3 步：初始化闹钟；失败就整体失败，避免云端出现假可用服务。 */
+    /* 第 4 步：初始化闹钟；失败就整体失败，避免云端出现假可用服务。 */
     err = iot_alarm_init();
 
     if (err != ESP_OK)
@@ -428,7 +535,7 @@ static esp_err_t iot_service_init(void *ctx)
         return err;
     }
 
-    /* 第 4 步：启定时器任务并从 Flash 读取设置。 */
+    /* 第 5 步：启定时器任务并从 Flash 读取设置。 */
     iot_timer_init();
     joyinside_log_info(TAG, "Init 'iot_service': xcp_client control link wired");
     return ESP_OK;
