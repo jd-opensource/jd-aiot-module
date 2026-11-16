@@ -86,6 +86,7 @@ config VOICE_PATH
 	default "voice/demo" if  VENDOR_DEMO
 	default "voice/40309" if  VENDOR_HUIDA_TOILET
 	default "voice/40309" if  VENDOR_LUFU_MATTRESS
+	default "voice/40309" if  VENDOR_AILISHITE
 	default "voice/40619" if  VENDOR_TIANKANG_MATTRESS
 	default "voice/default"
 	help
