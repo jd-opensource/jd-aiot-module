@@ -3210,6 +3210,10 @@ class SerialPage(tk.Frame):
     def _build_rsp_spec(self):
         """从命令表构建AT响应命令字到名称和解码类型的映射。
 
+        同一个响应命令字常被多条命令共用（如三组不同偏移量的 0x041E），这时任何一条的
+        label 都只描述它自己那次设置，不能拿来当回包名——否则回包行会一直显示某条预置的
+        名字，与实际下发的值对不上。所以名称一致时才挂名字，名称互相冲突的回包只显示命令字。
+
         参数：
             self：当前串口页面实例，用于读取命令表并保存响应规格。
         返回：
@@ -3218,11 +3222,22 @@ class SerialPage(tk.Frame):
         spec = {}
         for c in self.commands:
             fmt = c.get("fmt")
+            # 业务条件：命令没声明解码类型时不需要解析它的回包，跳过。
             if not fmt:
                 continue
             req = _req_aid_of(c.get("data", ""), c.get("hex", True))
-            if req is not None:
-                spec[req | 0x8000] = (c.get("response_label", c.get("label", "")), fmt)
+            # 业务条件：命令数据解析不出请求命令字时无法对应回包，跳过。
+            if req is None:
+                continue
+            # name是该命令自己的回包名, 优先用response_label, 便于多条同类命令共用一个名字。
+            name = c.get("response_label", c.get("label", ""))
+            # aid是该命令对应的响应命令字, 回包命令字 = 请求命令字 | 0x8000。
+            aid = req | 0x8000
+            # 业务条件：该响应命令字已被别的命令占用且名称不同, 说明名字只属于某条命令,
+            # 置空后回包行只显示命令字; 之后再出现同名命令也不会把名字改回来。
+            if aid in spec and spec[aid][0] != name:
+                name = None
+            spec[aid] = (name, fmt)
         self.at_rsp_spec = spec
 
     def _save_commands(self):
