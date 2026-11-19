@@ -22,58 +22,60 @@ typedef struct {
 
 #define DID_NULL        ""
 
-#define XIOT_METHOD_RPC                     "urn:xiot:rpc"
-#define XIOT_METHOD_PING                    "urn:xiot:ping"
-#define XIOT_METHOD_BYEBYE                  "urn:xiot:bye-bye"
-#define XIOT_METHOD_GET_PROP                "urn:xiot:get-properties"
-#define XIOT_METHOD_SET_PROP                "urn:xiot:set-properties"
-#define XIOT_METHOD_ACTION                  "urn:xiot:invoke-actions"
-#define XIOT_METHOD_GET_CHILD               "urn:xiot:get-children"
-#define XIOT_METHOD_GET_ACCESS_KEY          "urn:xiot:get-access-key"
-#define XIOT_METHOD_SET_ACCESS_KEY          "urn:xiot:set-access-key"
+/* XIoT 报文分两类：iq 用 method 标识动作，query 带 id 必有 result 应答；
+   message 用 topic+type 两级标识，单向推送不需要应答 */
+#define XIOT_METHOD_RPC                     "urn:xiot:rpc"                /* 透传 RPC 调用，按 did+data */
+#define XIOT_METHOD_PING                    "urn:xiot:ping"               /* 心跳保活，双向，建议 10 秒一次 */
+#define XIOT_METHOD_BYEBYE                  "urn:xiot:bye-bye"            /* 云端下线通知，文档未列出 */
+#define XIOT_METHOD_GET_PROP                "urn:xiot:get-properties"     /* 读属性，按 pid 列表返回 value */
+#define XIOT_METHOD_SET_PROP                "urn:xiot:set-properties"     /* 写属性，按 pid+value 列表下发 */
+#define XIOT_METHOD_ACTION                  "urn:xiot:invoke-actions"     /* 执行动作，入参 in，成功回 out */
+#define XIOT_METHOD_GET_CHILD               "urn:xiot:get-children"       /* 读取所有子设备 did+summary */
+#define XIOT_METHOD_GET_ACCESS_KEY          "urn:xiot:get-access-key"     /* 查询 AccessKey 供扫码绑定 */
+#define XIOT_METHOD_SET_ACCESS_KEY          "urn:xiot:set-access-key"     /* 修改 AccessKey，等价于设备复位 */
 
-#define XIOT_METHOD_START_TRANSMISSION      "urn:xiot:start-transmission"
-#define XIOT_METHOD_TRANSMIT                "urn:xiot:transmit"
-#define XIOT_METHOD_STOP_TRANSMISSION       "urn:xiot:stop-transmission"
+#define XIOT_METHOD_START_TRANSMISSION      "urn:xiot:start-transmission" /* 开始数据转发，指定 keepalive */
+#define XIOT_METHOD_TRANSMIT                "urn:xiot:transmit"           /* 转发数据，IQ 方式有应答 */
+#define XIOT_METHOD_STOP_TRANSMISSION       "urn:xiot:stop-transmission"  /* 结束转发，keepalive 内可复用 */
 
-#define XIOT_METHOD_GET_TIMESTAMP           "urn:xiot:get-timestamp"
+#define XIOT_METHOD_GET_TIMESTAMP           "urn:xiot:get-timestamp"      /* 获取网络时间，NTP 四时间戳同步 */
 
-#define TOPIC_DEVICE                        "urn:xiot:device"
-#define TOPIC_OWNERSHIP                     "urn:xiot:ownership"
-#define TOPIC_TRANSMISSION                  "urn:xiot:transmission"
+#define TOPIC_DEVICE                        "urn:xiot:device"       /* 设备域：子设备、属性、事件 */
+#define TOPIC_OWNERSHIP                     "urn:xiot:ownership"    /* 归属域：绑定、解绑 */
+#define TOPIC_TRANSMISSION                  "urn:xiot:transmission" /* 转发域：会话建立、异常 */
 
-#define TYPE_QUERY                          "query"
-#define TYPE_RESULT                         "result"
-#define TYPE_ERROR                          "error"
-#define TYPE_CHILD_ADD                      "children-added"
-#define TYPE_CHILD_REMOVE                   "children-removed"
-#define TYPE_PROPERTIES_CHANGED             "properties-changed"
-#define TYPE_PROPERTY_CHANGED               "property-changed"
-#define TYPE_PROPERTIES_NOTIFY              "properties-notify"
-#define TYPE_PROPERTY_NOTIFY                "property-notify"
-#define TYPE_EVNT_OCCUR                     "event-occurred"
-#define TYPE_SUMMARY_CHANGE                 "summary-changed"
-#define TYPE_BIND                           "ownership-taken"
-#define TYPE_UNBIND                         "ownership-disclaimed"
-#define TYPE_SESSION_CREATED                "session-created"
-#define TYPE_EXCEPTION                      "exception"
-#define TYPE_STATUS_CHANGED                 "status-changed"
+#define TYPE_QUERY                          "query"                 /* iq 类型：云端下发的请求 */
+#define TYPE_RESULT                         "result"                /* iq 类型：设备请求的回包 */
+#define TYPE_ERROR                          "error"                 /* iq 类型：云端返回错误 */
+#define TYPE_CHILD_ADD                      "children-added"        /* message 类型：子设备已添加 */
+#define TYPE_CHILD_REMOVE                   "children-removed"      /* message 类型：子设备已删除 */
+#define TYPE_PROPERTIES_CHANGED             "properties-changed"    /* 属性真实变化，触发场景 */
+#define TYPE_PROPERTY_CHANGED               "property-changed"      /* 单属性版，同 properties-changed */
+#define TYPE_PROPERTIES_NOTIFY              "properties-notify"     /* 属性通知，刷新 UI 用 */
+#define TYPE_PROPERTY_NOTIFY                "property-notify"       /* 单属性版，同 properties-notify */
+#define TYPE_EVNT_OCCUR                     "event-occurred"        /* 事件已发生，含 eid/oid/arguments */
+#define TYPE_SUMMARY_CHANGE                 "summary-changed"       /* 摘要变化，主要是上下线 */
+#define TYPE_BIND                           "ownership-taken"       /* 设备被绑定，加 owner */
+#define TYPE_UNBIND                         "ownership-disclaimed"  /* 设备被解绑，最后一个 owner 解绑 */
+#define TYPE_SESSION_CREATED                "session-created"       /* 转发会话建立成功 */
+#define TYPE_EXCEPTION                      "exception"             /* 转发异常 */
+#define TYPE_STATUS_CHANGED                 "status-changed"        /* 云端初始化完成，ready=true */
 
-#define FIELD_IQ                            "iq"
-#define FIELD_MESSAGE                       "message"
-#define FIELD_ID                            "id"
-#define FIELD_TYPE                          "type"
-#define FIELD_METHOD                        "method"
-#define FIELD_TIMESTAMP                     "timestamp"
-#define FIELD_CONTENT                       "content"
-#define FIELD_PAYLOAD                       "payload"
-#define FIELD_TOPIC                         "topic"
-#define FIELD_DID                           "did"
-#define FIELD_PID                           "productId"
-#define FIELD_MODEL_VERSION                 "productVersion"
+#define FIELD_IQ                            "iq"            /* 顶层：请求/应答包 */
+#define FIELD_MESSAGE                       "message"       /* 顶层：事件推送包 */
+#define FIELD_ID                            "id"            /* 报文编号，回包原样带回 */
+#define FIELD_TYPE                          "type"          /* 报文类型，见 TYPE_* 定义 */
+#define FIELD_METHOD                        "method"        /* iq 接口名，见 XIOT_METHOD_* */
+#define FIELD_TIMESTAMP                     "timestamp"     /* 时间戳，校时用 */
+#define FIELD_CONTENT                       "content"       /* iq 的业务数据 */
+#define FIELD_PAYLOAD                       "payload"       /* message 的业务数据 */
+#define FIELD_TOPIC                         "topic"         /* message 的主题 */
+#define FIELD_DID                           "did"           /* 设备 ID */
+#define FIELD_PID                           "productId"     /* productId：产品 ID，不是属性 pid */
+#define FIELD_MODEL_VERSION                 "productVersion" /* productVersion：产品版本号 */
 
 
-#define FIELD_VALUE                         "value"
+#define FIELD_VALUE                         "value"         /* 属性值 / 入参值 */
 
 #define CJSON_PARSE_AND_CHECK(buf, len, check_type, fail_call) \
 cJSON *root; \

@@ -111,36 +111,37 @@ cJSON *xiot_byebye_iq_create(const char *id, int query);
 
 cJSON *xiot_rpc_result_iq_create(const char *id, cJSON *data);
 //
+/* 云端消息类型：iq 报文按 method 归类，message 报文按 topic+type 归类 */
 enum {
-    XIOT_MSG_TYPE_ERROR = 0,
-    XIOT_MSG_TYPE_IQ_QUERY_WRITE_PROP,
-    XIOT_MSG_TYPE_IQ_QUERY_READ_PROP,
-    XIOT_MSG_TYPE_IQ_QUERY_INVOKE_ACTIONS,
-    XIOT_MSG_TYPE_IQ_QUERY_READ_CHILDS,
-    XIOT_MSG_TYPE_IQ_QUERT_PING,
-    XIOT_MSG_TYPE_IO_QUERY_BYEBYE,
-    XIOT_MSG_TYPE_IQ_RESULT_BYEBYE,
-    XIOT_MSG_TYPE_IQ_RESULT_PING,
-    XIOT_MSG_TYPE_IQ_RESULT_GET_ACCESS_KEY,
-    XIOT_MSG_TYPE_IQ_RESULT_SET_ACCESS_KEY,
-    XIOT_MSG_TYPE_MESSAGE_CHILDREN_ADDED,
-    XIOT_MSG_TYPE_MESSAGE_CHILDREN_REMOVED,
-    XIOT_MSG_TYPE_MESSAGE_PROPERTIES_CHANGED,
-    XIOT_MSG_TYPE_MESSAGE_EVENT_OCCURRED,
-    XIOT_MSG_TYPE_MESSAGE_SUMMARY_CHANGED,
-    XIOT_MSG_TYPE_MESSAGE_DEV_BIND,
-    XIOT_MSG_TYPE_MESSAGE_DEV_UNBIND,
-    XIOT_MSG_TYPE_IO_QUERY_RPC,
-    XIOT_MSG_TYPE_IQ_QUERT_START_TRANSMISSION,
-    XIOT_MSG_TYPE_IQ_QUERT_TRANSMIT,
-    XIOT_MSG_TYPE_IQ_QUERT_STOP_TRANSMISSION,
-    XIOT_MSG_TYPE_IQ_RESULT_START_TRANSMISSION,
-    XIOT_MSG_TYPE_IQ_RESULT_TRANSMIT,
-    XIOT_MSG_TYPE_IQ_RESULT_STOP_TRANSMISSION,
-    XIOT_MSG_TYPE_IQ_QUERT_GET_TIMESTAMP,
-    XIOT_MSG_TYPE_IQ_RESULT_GET_TIMESTAMP,
-    XIOT_MSG_TYPE_IQ_ERROR,
-    XIOT_MSG_TYPE_MESSAGE_CLOUD_READY,   /* urn:xiot:connection status-changed, payload.ready==true */
+    XIOT_MSG_TYPE_ERROR = 0,                    /* 未识别或解析失败，取值为 0 */
+    XIOT_MSG_TYPE_IQ_QUERY_WRITE_PROP,          /* 云端写属性，set-properties 请求 */
+    XIOT_MSG_TYPE_IQ_QUERY_READ_PROP,           /* 云端读属性，get-properties 请求 */
+    XIOT_MSG_TYPE_IQ_QUERY_INVOKE_ACTIONS,      /* 云端执行动作，invoke-actions 请求 */
+    XIOT_MSG_TYPE_IQ_QUERY_READ_CHILDS,         /* 云端要子设备列表，get-children 请求 */
+    XIOT_MSG_TYPE_IQ_QUERT_PING,                /* 云端心跳，ping 请求 */
+    XIOT_MSG_TYPE_IO_QUERY_BYEBYE,              /* 云端下线通知，bye-bye 请求 */
+    XIOT_MSG_TYPE_IQ_RESULT_BYEBYE,             /* 下线通知的回包 */
+    XIOT_MSG_TYPE_IQ_RESULT_PING,               /* 心跳回包 */
+    XIOT_MSG_TYPE_IQ_RESULT_GET_ACCESS_KEY,     /* 云端下发 AccessKey */
+    XIOT_MSG_TYPE_IQ_RESULT_SET_ACCESS_KEY,     /* 改 AccessKey 的回包 */
+    XIOT_MSG_TYPE_MESSAGE_CHILDREN_ADDED,       /* 子设备已添加 */
+    XIOT_MSG_TYPE_MESSAGE_CHILDREN_REMOVED,     /* 子设备已删除 */
+    XIOT_MSG_TYPE_MESSAGE_PROPERTIES_CHANGED,   /* 属性真实变化，触发场景 */
+    XIOT_MSG_TYPE_MESSAGE_EVENT_OCCURRED,       /* 事件已发生 */
+    XIOT_MSG_TYPE_MESSAGE_SUMMARY_CHANGED,      /* 摘要变化，主要是上下线 */
+    XIOT_MSG_TYPE_MESSAGE_DEV_BIND,             /* 设备被绑定，ownership-taken */
+    XIOT_MSG_TYPE_MESSAGE_DEV_UNBIND,           /* 设备被解绑，ownership-disclaimed */
+    XIOT_MSG_TYPE_IO_QUERY_RPC,                 /* 云端透传 RPC 调用 */
+    XIOT_MSG_TYPE_IQ_QUERT_START_TRANSMISSION,  /* 请求开始数据转发 */
+    XIOT_MSG_TYPE_IQ_QUERT_TRANSMIT,            /* IQ 方式转发数据 */
+    XIOT_MSG_TYPE_IQ_QUERT_STOP_TRANSMISSION,   /* 请求结束数据转发 */
+    XIOT_MSG_TYPE_IQ_RESULT_START_TRANSMISSION, /* 开始转发的回包 */
+    XIOT_MSG_TYPE_IQ_RESULT_TRANSMIT,           /* 转发数据的回包 */
+    XIOT_MSG_TYPE_IQ_RESULT_STOP_TRANSMISSION,  /* 结束转发的回包 */
+    XIOT_MSG_TYPE_IQ_QUERT_GET_TIMESTAMP,       /* 设备取网络时间 */
+    XIOT_MSG_TYPE_IQ_RESULT_GET_TIMESTAMP,      /* 时间戳回包 */
+    XIOT_MSG_TYPE_IQ_ERROR,                     /* iq.type=error，云端报错 */
+    XIOT_MSG_TYPE_MESSAGE_CLOUD_READY,          /* 云端初始化完成，可以上报属性 */
 };
 
 typedef struct {
