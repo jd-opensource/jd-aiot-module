@@ -901,7 +901,7 @@ static void read_init_info()
     if (!_global) {
         return;
     }
-#if defined(CONFIG_VENDOR_TONGSHIJIE) || defined(CONFIG_VENDOR_HAOTAITAI)
+#if defined(CONFIG_VENDOR_TONGSHIJIE)
     _global->full_duplex = true;
 #else
     _global->full_duplex = false;
