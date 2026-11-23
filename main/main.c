@@ -901,11 +901,7 @@ static void read_init_info()
     if (!_global) {
         return;
     }
-#if defined(CONFIG_VENDOR_TONGSHIJIE)
-    _global->full_duplex = true;
-#else
     _global->full_duplex = false;
-#endif
     get_info_by_key(JOYINSIDE_KV_CHAT_FULL_DUPLEX, 
         (char *)&_global->full_duplex, sizeof(_global->full_duplex));
 
