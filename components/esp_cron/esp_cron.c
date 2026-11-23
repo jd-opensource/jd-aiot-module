@@ -15,6 +15,14 @@
 //
 //
 // Author: David Mora Rodriguez dmorar (at) insite.com.co
+
+/*
+ * Modified by JD.com, Inc. in 2026:
+ *   - moved from the ESP-IDF component registry into components/esp_cron;
+ *   - extended the cron expression parser to accept the 7-field format
+ *     supported by the JoyInside alarm feature.
+ * See MODIFICATIONS.md in this directory for details.
+ */
 //
 #include "esp_cron.h"
 #include "esp_timer.h"

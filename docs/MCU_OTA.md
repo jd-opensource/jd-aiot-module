@@ -1,5 +1,7 @@
 # MCU 固件升级（OTA）说明
 
+> [English](en/MCU_OTA.md) | 简体中文
+
 ## 1. 目的
 
 本文档旨在明确 ESP32-S3 WiFi 模组通过 UART 将 MCU 固件下发给外部 MCU 的完整对接方案，包括协议交互流程、帧格式定义、XMODEM 传输规范及结果上报机制，为外部集成方（MCU 侧固件工程师、方案商）提供标准化的升级对接指导。
@@ -12,7 +14,7 @@
 | **适用对象** | 外部 MCU（通过 UART 与模组直连，需实现 XMODEM-CRC 接收端及 AT 帧协议） |
 | **适用场景** | MCU 固件远程升级（云端下发 OTA action → 模组下载 → UART 下发至 MCU） |
 | **不适用场景** | 模组自身固件升级（`type = "Firmware"`，走内部 HTTP OTA，不涉及 UART 下发） |
-| **物理接口** | UART1（模组 TX: GPIO11, RX: GPIO12），默认波特率 115200，8N1，无流控 |
+| **物理接口** | UART1（模组 TX: GPIO11, RX: GPIO12），默认波特率 115200，8N1，无流控；GPIO1 被拉低时上电固定使用 9600（见第 3.3 节） |
 | **传输协议** | AT 帧协议（协商阶段）+ XMODEM-CRC（传输阶段），CRC16，块大小 128B 或 1024B |
 
 ## 3. 对接流程
@@ -33,7 +35,7 @@
 >
 > 这一分支同时决定了：块大小、块起始字符（SOH vs STX）、是否落盘、CRC32 与 MD5 的校验时机。MCU 侧接收逻辑必须**同时兼容 128 字节 SOH 块与 1024 字节 STX 块**（通过帧首字节区分），详见第 3.6 节。
 
-```
+```text
    云平台                模组(ESP32-S3)                    MCU
      │                        │                            │
      │  OTA action(固件信息)   │                            │
@@ -71,29 +73,28 @@
 
 #### OTA 服务对象模型
 
-OTA 服务 `siid = XIOT_SRV_OTA (5)`，动作/事件与属性定义如下（`main/xiot_cloud/object_model.h`）：
+OTA 服务 `siid = SRV_OTA_ID (5)`，动作/事件与属性定义如下（`main/xiot_cloud/object_model.h`）：
 
 | 名称 | ID | 说明 |
 |------|-----|------|
-| `XIOT_AIID_OTA_ACTION` | 1 | 升级动作 |
-| `XIOT_AIID_OTA_GET_FIRM` | 2 | 获取固件信息 |
-| `XIOT_EIID_OTA_SUCCESS` | 1 | 升级成功事件 |
-| `XIOT_EIID_OTA_FAIL` | 2 | 升级失败事件 |
-| `XIOT_EIID_OTA_PROGRESS` | 3 | 升级进度事件 |
+| `SRV_OTA_ACT_UPDATE_FIRE_ID` | 1 | 升级动作（该服务仅有此一个动作） |
+| `SRV_OTA_EVT_UPDATE_SUCCESS_ID` | 1 | 升级成功事件 |
+| `SRV_OTA_EVT_UPDATE_FIALED_ID` | 2 | 升级失败事件（宏名原样拼写为 `FIALED`） |
+| `SRV_OTA_EVT_UPDATE_PROGRESS_ID` | 3 | 升级进度事件 |
 
-固件信息组合属性 `XIOT_PIID_FIRM_INFO (piid=7, combination)` 内含的子属性：
+固件信息组合属性 `SRV_OTA_PROP_FIRE_INFO_ID (piid=7, combination)` 内含的子属性：
 
 | piid | 名称 | 类型 | 对应 `xiot_ota_param_t` 字段 |
 |------|------|------|------|
-| 3 | `XIOT_PIID_MD5` | string | `md5` |
-| 4 | `XIOT_PIID_SHA256` | string | `sha256` |
-| 5 | `XIOT_PIID_UPDATE_FIRM` | string | `version`（作为固件版本/文件名） |
-| 6 | `XIOT_PIID_URL` | string | `url`（下载地址） |
-| 9 | `XIOT_PIID_FIRMWARE_TYPE` | string | `type` |
-| 10 | `XIOT_PIID_FILE_SIZE` | u32(int32) | `fireware_size` |
-| 11 | `XIOT_PIID_OTA_DID` | string | 目标设备 did（用于校验） |
+| 3 | `SRV_OTA_PROP_MD5_ID` | string | `md5` |
+| 4 | `SRV_OTA_PROP_SHA256_ID` | string | `sha256` |
+| 5 | `SRV_OTA_PROP_FIRE_VERSION_ID` | string | `version`（作为固件版本/文件名） |
+| 6 | `SRV_OTA_PROP_FIRE_URL_ID` | string | `url`（下载地址） |
+| 9 | `SRV_OTA_PROP_FIRE_TYPE_ID` | string | `type` |
+| 10 | `SRV_OTA_PROP_FILE_SIZE_ID` | int32 | `fireware_size` |
+| 11 | `SRV_OTA_PROP_DID_ID` | string | 目标设备 did（用于校验） |
 
-> 另有 `XIOT_PIID_PROGRESS (2, u8)`、`XIOT_PIID_OTA_CODE (8, u8)` 用于结果上报事件（见第 3.7 节）。
+> 另有 `SRV_OTA_PROP_PROGRESS_ID (2, u8)`、`SRV_OTA_PROP_CODE_ID (8, u8)`、`SRV_OTA_PROP_FIRE_INFO_ID (7, combination)` 用于结果上报与参数解析（见第 3.7 节）。
 
 固件类型判定字符串（`strcasecmp`，大小写不敏感）：
 - `"Firmware"` → 模组自身固件（`OTA_TYPE_MODULE`）；
@@ -101,8 +102,8 @@ OTA 服务 `siid = XIOT_SRV_OTA (5)`，动作/事件与属性定义如下（`mai
 
 #### `_action_out` 处理步骤
 
-1. 校验 action 的 `siid == XIOT_SRV_OTA`，取出 `XIOT_PIID_FIRM_INFO`（组合类型）与 `XIOT_PIID_OTA_DID`（字符串）。任一缺失，`status = -1`。
-2. 校验 did 与本机 `global_get_did()` 一致，否则返回 `"did not match"`。
+1. 校验 action 的 `siid == SRV_OTA_ID`，取出 `SRV_OTA_PROP_FIRE_INFO_ID`（组合类型）与 `SRV_OTA_PROP_DID_ID`（字符串）。任一缺失，`status = -1`。
+2. 校验 did 与本机 `did_get()` 一致，否则返回 `"did not match"`。
 3. 调用 `xiot_check_ota_message()` 将组合属性解析进 `xiot_ota_param_t`；任一必填字段类型不符则返回 `"check ota message error"`。
 4. **并发互斥**：若 `ota_active_type_get() != OTA_TYPE_NONE`（已有升级进行中），直接拒绝。模组升级与 MCU 升级不能并行。
 5. 判断固件类型：
@@ -119,7 +120,7 @@ OTA 服务 `siid = XIOT_SRV_OTA (5)`，动作/事件与属性定义如下（`mai
 | 项目 | 值 | 来源 |
 |------|-----|------|
 | 端口 | UART1（`UART_NUM_1`） | `uart_handler.c` |
-| 波特率 | `CONFIG_JOYINSIDE_UART_BAUDRATE`（默认 115200，配置可为 921600） | sdkconfig |
+| 波特率 | `CONFIG_JOYINSIDE_UART_BAUDRATE`（默认 `"115200"`）；GPIO1 为低时固定 9600 | `main/Kconfig.projbuild`、`uart_handler.c` |
 | 数据位 | 8 | `UART_DATA_8_BITS` |
 | 校验位 | 无 | `UART_PARITY_DISABLE` |
 | 停止位 | 1 | `UART_STOP_BITS_1` |
@@ -128,13 +129,13 @@ OTA 服务 `siid = XIOT_SRV_OTA (5)`，动作/事件与属性定义如下（`mai
 | 模组 RX | **GPIO12** | `UART_RX_PIN` |
 | RX/TX 环形缓冲 | 各 1024 字节 | `uart_driver_install` |
 
-> 波特率取自编译期 Kconfig 字符串，运行时不切换。集成时请确认 MCU 侧波特率与模组当前固件的编译配置一致。
+> **备用波特率**：`uart_init()` 会读一次 GPIO1（`UART_STANDBY_BAUD_ENABLE_IO`，默认上拉）。GPIO1 为高时使用 `CONFIG_JOYINSIDE_UART_BAUDRATE`；为低时改用 `UART_STANDBY_BAUD_RATE`（9600）。采样只在上电初始化时进行一次，运行期不切换。集成时请确认 MCU 侧波特率与模组当前固件的编译配置、GPIO1 电平一致。
 
 ### 3.4 AT 帧协议格式
 
 升级协商阶段使用统一的 AT 帧格式（`uart_send_frame()` / `on_frame_received()`）：
 
-```
+```text
 +--------+--------+---------+---------+----------+-----------+---------+----------+
 | 0x41   | 0x54   | Version | Version | ActionID | ActionID  | Len(H)  | Len(L)   |
 | 'A'    | 'T'    |  (H)    |  (L)    |   (H)    |   (L)     |         |          |
@@ -153,15 +154,15 @@ OTA 服务 `siid = XIOT_SRV_OTA (5)`，动作/事件与属性定义如下（`mai
 | Checksum | 1 | 前面所有字节（Header..Payload）之和的低 8 位（`sum & 0xFF`） |
 
 - **最小帧长 = 9 字节**（8 字节头 + 1 字节校验，Payload 为空时）。
-- Payload 最大长度 **500 字节**（`PROTOCOL_PAYLOAD_LEN_MAX`）；发送侧内部帧缓冲 512 字节。
+- 单帧最大 **1024 字节**（`PROTOCOL_MAX_SIZE`），Payload 最大 **1015 字节**（`PROTOCOL_PAYLOAD_MAX_SIZE`，即 `PROTOCOL_MAX_SIZE - PROTOCOL_FRAME_OVERHEAD`）；发送侧帧缓冲同为 1024 字节（`uart_cmd_t.payload[PROTOCOL_MAX_SIZE]`）。
 - 所有多字节整数字段均为**大端**。
 
 #### 接收侧解析要点（供 MCU 侧对齐实现参考）
 
 - 在环形缓冲中滑动查找 `0x41 0x54` 帧头；找到后先校验 Version 必须为 `0x0001`，否则丢弃并重新同步。
-- 根据 Length 计算整帧长 `9 + payload_len`，数据不足则等待后续字节。
+- 根据 Length 计算整帧长 `9 + payload_len`，数据不足则等待后续字节；到齐后帧长必须**严格等于**该值，否则返回 `ERROR_INVALID_FRAME`。
 - 整帧到齐后校验 Checksum，不符返回 `ERROR_CHECKSUM`。
-- 帧长超过缓冲上限（模组侧 1024）会被丢弃。
+- 接收环形缓冲为 2048 字节（`PACKET_BUFFER_SIZE = 2 * PROTOCOL_MAX_SIZE`）。解析出的帧长超过该上限时丢弃 9 字节后重新同步；Payload 超过 1015 的帧在 `on_frame_received()` 中按 `ERROR_INVALID_FRAME` 丢弃。
 
 #### OTA 相关命令字
 
@@ -170,7 +171,7 @@ OTA 服务 `siid = XIOT_SRV_OTA (5)`，动作/事件与属性定义如下（`mai
 | `0x0801` `PROTOCOL_CMD_WRITE_OTA_START` | 模组 → MCU | 升级开始通知（携带固件参数） |
 | `0x8801` `PROTOCOL_CMD_WRITE_OTA_START_RSP` | MCU → 模组 | 升级开始应答 |
 | `0x0802` `PROTOCOL_CMD_READ_OTA_START` | MCU → 模组 | 请求固件参数（准备接收） |
-| `0x8802` `PROTOCOL_CMD_READ_OTA_START_RSP` | 模组 → MCU | 固件参数应答，之后进入 XMODEM |
+| `0x8802` `PROTOCOL_CMD_READ_OTA_START_RSP` | 模组 → MCU | 固件参数应答（该帧发出前模组已切到 XMODEM 模式） |
 
 ### 3.5 AT 阶段报文详解
 
@@ -209,13 +210,13 @@ MCU 在准备好接收固件（分配好接收缓冲/擦好 Flash 分区）后**
 | 偏移 | 长度 | 字段 | 说明 |
 |------|------|------|------|
 | 0 | 1 | version_len | 版本号长度 |
-| 1 | version_len-1 | version | 版本号字符串 |
+| 1 | version_len（≤31） | version | 版本号字符串（模组最多拷贝 31 字节，内容不参与选参） |
 
-> **注意（实现细节/坑）**：模组 `protocol_read_ota_start()` 中按 `memcpy(version, &data[1], version_len - 1)` 解析，即认为 `version_len` 已包含尾部计数本身或结束符，实际拷贝 `version_len - 1` 字节。同时做边界校验 `if (version_len > len) 报错退出`。**模组当前实现并未用该 version 去匹配 KV 参数**，而是无条件读取 KV 中最近一次保存的参数。MCU 侧只需保证 `version_len` 合法（≤ 整个 payload 长度）即可，version 内容不影响模组选参。
+> **注意（实现细节/坑）**：模组 `protocol_read_ota_start()` 中按 `memcpy(version, &data[1], version_len < XMODEM_OTA_VERSION_MAX_LEN ? version_len : XMODEM_OTA_VERSION_MAX_LEN - 1)` 解析，即最多拷贝 31 字节（`XMODEM_OTA_VERSION_MAX_LEN = 32`）。代码**没有**校验 `version_len` 是否超出本帧 Payload 长度：`version_len` 填得过大时会读到 Payload 之后的缓冲内容（接收缓冲为 1015 字节零初始化，不会越出缓冲区，但读到的是无效数据）。另外该 `version` 局部变量仅用于拷贝，**并未参与参数匹配**——模组无条件读取 KV 中最近一次保存的参数。MCU 侧只需让 `version_len` 等于实际字符串长度即可，version 内容不影响模组选参。
 
 #### `0x8802` 固件参数应答（模组 → MCU）
 
-模组在 `protocol_read_ota_start()` 中回填校验参数，**成功时发送该帧后即进入 XMODEM 模式**。由 `uart_protocol_xmodem_send()` 直接发送（绕过发送队列）：
+模组在 `protocol_read_ota_start()` 中回填校验参数，**成功时先切到 XMODEM 模式（含收发缓冲 flush），再用 `uart_protocol_xmodem_send()` 把该帧发出**（该接口绕过 AT 发送队列与模式检查）：
 
 | 偏移 | 长度 | 字段 | 说明 |
 |------|------|------|------|
@@ -242,7 +243,7 @@ MCU 在准备好接收固件（分配好接收缓冲/擦好 Flash 分区）后**
 
 ### 3.6 XMODEM 传输阶段
 
-模组作为 **发送端（Transmitter）**，MCU 作为 **接收端（Receiver）**。采用 **XMODEM-CRC**（CRC16）。块大小由固件大小决定（见第 3.1 节）。
+模组作为 **发送端（Transmitter）**，MCU 作为 **接收端（Receiver）**。采用 **XMODEM-CRC**（CRC16）。块大小由固件大小决定（见第 3.1 节）。CRC 算法为 CRC-16/XMODEM：多项式 `0x1021`、初值 `0x0000`、输入输出不反射、无异或输出（`xmodem_calculate_crc()`）。
 
 #### 控制字符
 
@@ -255,13 +256,14 @@ MCU 在准备好接收固件（分配好接收缓冲/擦好 Flash 分区）后**
 | NACK | `0x15` | 接收错误，需重传 |
 | ETB | `0x17` | 传输块结束（当前流程未主动使用） |
 | CAN | `0x18` | 取消传输 |
+| CTRL_Z | `0x1A` | 填充字节（当前块不足整块时补齐） |
 | 'C' / CRC16 | `0x43` | 接收端请求 CRC 模式 |
 
 #### 数据块格式
 
 **128 字节块（SOH，小包）= 133 字节：**
 
-```
+```text
 +-----+------+-----------+------------------+---------+---------+
 | SOH | ID   | 255 - ID  | Data (128 字节)   | CRC(H)  | CRC(L)  |
 | 0x01|      |           |                  |         |         |
@@ -270,7 +272,7 @@ MCU 在准备好接收固件（分配好接收缓冲/擦好 Flash 分区）后**
 
 **1024 字节块（STX，大包）= 1029 字节：**
 
-```
+```text
 +-----+------+-----------+------------------+---------+---------+
 | STX | ID   | 255 - ID  | Data (1024 字节)  | CRC(H)  | CRC(L)  |
 | 0x02|      |           |                  |         |         |
@@ -282,10 +284,15 @@ MCU 在准备好接收固件（分配好接收缓冲/擦好 Flash 分区）后**
 | 起始符 | 1 | 小包 `SOH(0x01)`，大包 `STX(0x02)` |
 | ID | 1 | 块序号，从 1 开始，到 0xFF 后**回绕到 0x01**（不使用 0） |
 | ~ID | 1 | 块序号的反码，模组按 `0xFF - ID` 计算 |
-| Data | 128 或 1024 | 固件数据，不足整块用 `0xFF` 填充 |
+| Data | 128 或 1024 | 固件数据，不足整块用 `0x1A`（`CTRL_Z`）填充 |
 | CRC | 2 | CRC16，**大端**（先高字节后低字节） |
 
-> **填充与整包对齐（重要）**：模组传输长度是**按块大小向上取整**的：`padded_size = size + (BLOCK - size % BLOCK)`。不足一整块的尾部由 `get_data` 回调用 `0xFF` 填满。因此 MCU 收到的**总字节数是块大小的整数倍**，可能大于真实固件大小；MCU 侧应以 `0x8802` 中的 `firmware_size` 为准截断，多出的 `0xFF` 填充字节丢弃。（小包模式代码中 `fireware_size % BLOCK == 0` 时仍会多加一整块，需留意此边界。）
+> **填充与整包对齐（重要）**：
+>
+> - **填充字节是 `0x1A`（`CTRL_Z`），不是 `0xFF`**。两个数据源回调（`xmodem_get_fireware_data()`、`xmodem_serial_net_get_data()`）都用 `memset(buffer + copied, 0x1A, buffer_size - copied)` 补齐当前块；文件读越界时整块都是 `0x1A`。
+> - **小包（128B，本地文件）**：`xmodem_start()` 计算 `ota_file_size = fireware_size + XMODEM_BLOCK_SIZE - (fireware_size % XMODEM_BLOCK_SIZE)`，这里 `XMODEM_BLOCK_SIZE` 为 **1024**（不是 128）。因此传输总长按 1024 粒度向上取整，**即使 `fireware_size % 1024 == 0` 也会多加 1024 字节**，随后按 128 字节块发送。
+> - **大包（1K，HTTP）**：`content_len % 1024 == 0` 时 `padded_size = content_len`，否则 `padded_size = content_len + 1024 - content_len % 1024`（整除时**不**多加块）。
+> - 无论哪种模式，MCU 收到的**总字节数都是块大小的整数倍**，可能大于真实固件大小；MCU 侧应以 `0x8802` 中的 `firmware_size` 为准截断，多出的 `0x1A` 填充字节丢弃。
 
 #### MCU 侧交互步骤
 
@@ -309,16 +316,16 @@ MCU 在准备好接收固件（分配好接收缓冲/擦好 Flash 分区）后**
 | 等待 `'C'` / 单块写窗口 | `WRITE_BLOCK_TIMEOUT` | 60000 ms |
 | 等待 ACK 超时 | `TRANSFER_ACK_TIMEOUT` | 6000 ms |
 | 等待 EOT ACK 超时 | `TRANSFER_EOT_TIMEOUT` | 10000 ms |
-| 单块最大重试次数 | `WRITE_BLOCK_MAX_RETRIES` | 5 |
+| 单块最大重试次数 | `WRITE_BLOCK_MAX_RETRIES` | 5（宏值，见下） |
 
-- 单块在 ACK 超时或收到 NACK 后进入 `WRITE_BLOCK_FAILED`，`write_block_retries` 自增并重传；`> 5` 次后进入 `ABOUT_TRANSFER`。
+- 单块在 ACK 超时或收到 NACK 后进入 `WRITE_BLOCK_FAILED`，`write_block_retries` 自增并重传；判定条件是 `write_block_retries > WRITE_BLOCK_MAX_RETRIES`（即 `> 5`），所以**实际最多重传 6 次**（宏值 5）后才进入 `ABOUT_TRANSFER`。
 - 进入 `ABOUT_TRANSFER` 时模组发送 `CAN`（0x18）中止传输，并向云端上报升级失败。
 - EOT 应答超时（10s）同样转 `ABOUT_TRANSFER` 中止。
 
 #### 两种模式的数据来源与完整性校验
 
 **小包模式（128B，本地文件）**：
-- 数据由 `xmodem_get_fireware_data()` 从本地文件 `lseek + read` 提供，尾部 `0xFF` 填充。
+- 数据由 `xmodem_get_fireware_data()` 从本地文件 `lseek + read` 提供，尾部用 `0x1A` 填充（文件读越界时整块为 `0x1A`）。
 - 完整性依赖**下载时/`0x0802` 阶段计算的 CRC32**（已在 `0x0801`/`0x8802` 中带给 MCU）。
 - 传输本身不再做 MD5 校验；建议 MCU 侧用 CRC32（或 MD5）做整包二次校验。
 
@@ -330,16 +337,16 @@ MCU 在准备好接收固件（分配好接收缓冲/擦好 Flash 分区）后**
 
 ### 3.7 升级结果上报
 
-模组通过 `cloud_ota_state_report(usr, state, result, percent)` 以 OTA 事件（`siid = XIOT_SRV_OTA`）向云端上报，事件固定携带 `XIOT_PIID_OTA_DID` + 一个结果字段：
+模组通过 `cloud_ota_state_report(usr, state, result, percent)` 以 OTA 事件（`siid = SRV_OTA_ID`）向云端上报，事件固定携带 `SRV_OTA_PROP_DID_ID` + 一个结果字段：
 
 | 状态 (`ota_state`) | eiid | 携带字段 | 触发条件 |
 |--------------------|------|----------|----------|
-| `OTA_STATE_IN_PROGRESS (1)` | `XIOT_EIID_OTA_PROGRESS (3)` | `XIOT_PIID_PROGRESS`(u8, 百分比) | 传输过程中 |
-| `OTA_STATE_SUCCESS (2)` | `XIOT_EIID_OTA_SUCCESS (1)` | `XIOT_PIID_UPDATE_FIRM`(string, 新版本) | 状态机 `COMPLETE` |
-| `OTA_STATE_FAIL (3)` | `XIOT_EIID_OTA_FAIL (2)` | `XIOT_PIID_OTA_CODE`(u8, 错误码) | 状态机 `ABOUT_TRANSFER` / 各类失败 |
+| `OTA_STATE_IN_PROGRESS (1)` | `SRV_OTA_EVT_UPDATE_PROGRESS_ID (3)` | `SRV_OTA_PROP_PROGRESS_ID`(u8, 百分比) | 传输过程中 |
+| `OTA_STATE_SUCCESS (2)` | `SRV_OTA_EVT_UPDATE_SUCCESS_ID (1)` | `SRV_OTA_PROP_FIRE_VERSION_ID`(string, 新版本) | 状态机 `COMPLETE` |
+| `OTA_STATE_FAIL (3)` | `SRV_OTA_EVT_UPDATE_FIALED_ID (2)` | `SRV_OTA_PROP_CODE_ID`(u8, 错误码) | 状态机 `ABOUT_TRANSFER` / 各类失败 |
 
 进度上报细节：
-- 每变化 **≥ 5%** 才上报一次，进度上限**封顶 99%**，成功时才补报 100%。
+- 每变化 **≥ 5%** 才上报一次。小包（本地文件）把计算值钳到 99 后再上报，因此 `IN_PROGRESS` 最大 99%；大包（HTTP 流式）在计算值达到 100 时会以 `IN_PROGRESS` **上报一次 100**（随后 `SUCCESS` 再报 100），其内部记录值被回写为 99 以避免重复上报。
 - 小包按文件读指针 `lseek(...,SEEK_CUR)` 占比计算；大包按 `download_size / img_size` 计算。
 
 失败错误码：
@@ -351,7 +358,7 @@ MCU 在准备好接收固件（分配好接收缓冲/擦好 Flash 分区）后**
 | XMODEM 传输中止 | `OTA_STATE_RESULT_WRITE_FLASH_FAILED (5)` |
 
 - `OTA_STATE_SUCCESS` / `OTA_STATE_FAIL` 上报时会 `ota_active_type_set(OTA_TYPE_NONE)` 复位，释放 OTA 互斥。
-- **传输线程退出后的收尾**：退出 XMODEM 模式（`uart_exit_xmodem_mode` / `uart_exit_xmodem_net_mode`），恢复 AT 通信；上报成功/失败事件；`vTaskDelay(10000)` 后调用 `reset_req_notify_all_timeout(10, true)` 触发一次属性全量上报（约升级结束 10 秒后）。
+- **传输线程退出后的收尾**：退出 XMODEM 模式（`uart_exit_xmodem_mode` / `uart_exit_xmodem_net_mode`），恢复 AT 通信；上报成功/失败事件；`vTaskDelay(pdMS_TO_TICKS(10000))` 后调用 `reset_req_notify_all_timeout(10)`（单参数，单位秒）触发一次属性全量上报（约升级结束 10 秒后）。
 
 ### 3.8 KV 持久化与断点/重入
 
@@ -365,7 +372,7 @@ MCU 在准备好接收固件（分配好接收缓冲/擦好 Flash 分区）后**
 
 ### 4.1 兼容性要求
 
-1. **同时兼容两种块**：根据帧首字节区分 `SOH(0x01)/128B` 与 `STX(0x02)/1024B`，两者都是 CRC16、大端、`0xFF` 填充。接收端必须能处理两种块大小。
+1. **同时兼容两种块**：根据帧首字节区分 `SOH(0x01)/128B` 与 `STX(0x02)/1024B`，两者都是 CRC16、大端、`0x1A` 填充。接收端必须能处理两种块大小。
 2. **大包 CRC32 为 0**：解析 `0x0801` 时校验固件大小/版本/MD5，大包场景 CRC32 字段可能为 0，**不应据此拒绝升级**。
 3. 注意块序号 `0xFF` 后回绕到 `0x01`（不使用 0）。
 
@@ -377,8 +384,8 @@ MCU 在准备好接收固件（分配好接收缓冲/擦好 Flash 分区）后**
 
 ### 4.3 数据完整性
 
-1. **以 `0x8802` 中的 `firmware_size` 为准截断**接收数据，丢弃尾部 `0xFF` 填充字节。
-2. 小包模式：`fireware_size % BLOCK == 0` 时仍会多加一整块填充，需处理此边界。
+1. **以 `0x8802` 中的 `firmware_size` 为准截断**接收数据，丢弃尾部 `0x1A` 填充字节。
+2. 小包模式按 **1024** 字节粒度向上取整（不是 128），`fireware_size % 1024 == 0` 时仍会多加 1024 字节填充，需处理此边界；大包模式整除时不多加块。
 3. 建议用 `0x8802` 携带的 CRC32（小包）或 MD5 做整包完整性二次校验，再执行固件切换与重启。
 4. **大包模式 MD5 不匹配不改变 `transmit_success`**，最终正确性以 MCU 侧校验为准。
 
@@ -396,8 +403,8 @@ MCU 在准备好接收固件（分配好接收缓冲/擦好 Flash 分区）后**
 
 ### 4.6 并发互斥
 
-- 模组升级与 MCU 升级不能并行（`ota_active_type` 互斥）。
-- 已有升级进行中时，云端新下发的 OTA action 会被拒绝返回 `"模组OTA中，请稍后..."` 或 `"MCU OTA中，请稍后..."`。
+- 模组升级与 MCU 升级共用 `ota_active_type` 标记，设计上不能并行；云端新下发的 OTA action 在标记非 `OTA_TYPE_NONE` 时会被拒绝，返回 `"模组OTA中，请稍后..."` 或 `"MCU OTA中，请稍后..."`。
+- **置位时机差异**：模组升级在 `_action_out()` 里立即 `ota_active_type_set(OTA_TYPE_MODULE)`；MCU 升级要等到 `protocol_read_ota_start()` 收到 MCU 的 `0x0802` 才置 `OTA_TYPE_MCU`。因此在"云端已下发 → 模组下载 → MCU 发 `0x0802`"这段窗口内，`ota_active_type_get()` 仍为 `OTA_TYPE_NONE`，理论上允许第二个 OTA action 进入。MCU 侧应尽快发起 `0x0802` 以闭合该窗口。
 
 ## 5. 附录
 
@@ -425,7 +432,7 @@ MCU 在准备好接收固件（分配好接收缓冲/擦好 Flash 分区）后**
 | `0x0801` | `WRITE_OTA_START` | 模组 → MCU | 升级开始通知，携带固件参数；等待 `0x8801` 应答超时 400 ms |
 | `0x8801` | `WRITE_OTA_START_RSP` | MCU → 模组 | 升级开始应答，`result=0x00` 表示接受；模组仅记录日志，不据此进入 XMODEM |
 | `0x0802` | `READ_OTA_START` | MCU → 模组 | MCU 准备好后主动请求固件参数 |
-| `0x8802` | `READ_OTA_START_RSP` | 模组 → MCU | 参数应答，`result=0x01` 表示成功，发送后即进入 XMODEM |
+| `0x8802` | `READ_OTA_START_RSP` | 模组 → MCU | 参数应答，`result=0x01` 表示成功；该帧发出前模组已切到 XMODEM 模式 |
 
 **XMODEM 控制字符：**
 
@@ -437,17 +444,18 @@ MCU 在准备好接收固件（分配好接收缓冲/擦好 Flash 分区）后**
 | ACK | `0x06` | 接收正确 |
 | NACK | `0x15` | 接收错误，请求重传 |
 | CAN | `0x18` | 取消传输（超重试 / EOT 超时时模组发送） |
+| CTRL_Z | `0x1A` | 填充字节（不足整块时补齐） |
 | 'C' | `0x43` | 接收端请求 CRC 模式 |
 
 ### 5.3 状态码、错误码与超时汇总
 
-**上报状态与事件（`siid = XIOT_SRV_OTA`）：**
+**上报状态与事件（`siid = SRV_OTA_ID`）：**
 
 | 状态 | 值 | eiid | 携带字段 |
 |------|-----|------|----------|
-| `OTA_STATE_IN_PROGRESS` | 1 | `PROGRESS(3)` | 进度百分比（每 ≥5% 上报，封顶 99%） |
-| `OTA_STATE_SUCCESS` | 2 | `SUCCESS(1)` | 新版本号 |
-| `OTA_STATE_FAIL` | 3 | `FAIL(2)` | 错误码 |
+| `OTA_STATE_IN_PROGRESS` | 1 | `SRV_OTA_EVT_UPDATE_PROGRESS_ID(3)` | 进度百分比（每 ≥5% 上报；小包 ≤99%，大包可能报一次 100） |
+| `OTA_STATE_SUCCESS` | 2 | `SRV_OTA_EVT_UPDATE_SUCCESS_ID(1)` | 新版本号 |
+| `OTA_STATE_FAIL` | 3 | `SRV_OTA_EVT_UPDATE_FIALED_ID(2)` | 错误码 |
 
 **失败错误码：**
 
@@ -465,22 +473,23 @@ MCU 在准备好接收固件（分配好接收缓冲/擦好 Flash 分区）后**
 | `WRITE_BLOCK_TIMEOUT`（等 `'C'` / 单块写窗口） | 60000 ms | XMODEM |
 | `TRANSFER_ACK_TIMEOUT`（等 ACK） | 6000 ms | XMODEM |
 | `TRANSFER_EOT_TIMEOUT`（等 EOT ACK） | 10000 ms | XMODEM |
-| `WRITE_BLOCK_MAX_RETRIES`（单块最大重试） | 5 次 | XMODEM |
+| `WRITE_BLOCK_MAX_RETRIES`（单块最大重试宏值，实际重传 6 次） | 5 | XMODEM |
 | HTTP `content_length` 等待 | 30 s | 大包 |
 | `XMODEM_HTTP_MAX_RETRY`（HTTP 重试，间隔 4000 ms） | 8 次 | 大包 |
 | 升级结束后属性全量上报延时 | 10 s | 收尾 |
 
 ### 5.4 MCU 侧对接检查清单
 
-- [ ] UART 参数与模组一致：波特率（默认 115200，可配 921600）、8N1、无流控。
+- [ ] UART 参数与模组一致：波特率默认 115200（`CONFIG_JOYINSIDE_UART_BAUDRATE`，各 vendor 配置均为 115200），若 GPIO1 被拉低则为 9600；8N1、无流控。
 - [ ] 实现 AT 帧解析：帧头 `0x41 0x54`、Version=`0x0001`、大端字段、校验和为前序字节之和低 8 位。
+- [ ] 单帧不超过 1024 字节、Payload 不超过 1015 字节。
 - [ ] 收到 `0x0801` 在 400 ms 内回 `0x8801`（`result=0x00` 接受）。
 - [ ] 准备好接收缓冲/擦好 Flash 后主动发送 `0x0802`。
 - [ ] 收到 `0x8802` 且 `result==0x01` 后周期性发送 `'C'`（0x43）启动 XMODEM。
-- [ ] 同时兼容 128B(SOH) 与 1024B(STX) 两种块，均为 CRC16 + 大端 + `0xFF` 填充。
+- [ ] 同时兼容 128B(SOH) 与 1024B(STX) 两种块，均为 CRC16 + 大端 + `0x1A` 填充。
 - [ ] 校验块起始符、块序号、序号反码、CRC16，正确回 ACK、错误回 NACK。
 - [ ] 处理块序号 `0xFF → 0x01` 回绕。
-- [ ] 按 `0x8802` 的 `firmware_size` 截断，丢弃尾部 `0xFF` 填充。
+- [ ] 按 `0x8802` 的 `firmware_size` 截断，丢弃尾部 `0x1A` 填充。
 - [ ] 整包二次校验：小包用 CRC32（或 MD5），大包用 MD5。
 - [ ] 校验通过后再执行固件切换与重启。
 
@@ -496,7 +505,7 @@ MCU 在准备好接收固件（分配好接收缓冲/擦好 Flash 分区）后**
 大包（≥1MB）场景正常——发送 `0x0801` 时尚未计算 CRC32，完整性靠 MD5 保证。MCU 侧不应据此拒绝升级。
 
 **Q4：为什么收到的总字节数比 `firmware_size` 大？**
-XMODEM 按块大小向上取整、尾部用 `0xFF` 填充。请以 `0x8802` 的 `firmware_size` 为准截断。注意小包在 `firmware_size % BLOCK == 0` 时仍会多加一整块填充。
+XMODEM 按块大小向上取整、尾部用 `0x1A`（`CTRL_Z`）填充，不是 `0xFF`。请以 `0x8802` 的 `firmware_size` 为准截断。注意小包按 1024 字节粒度取整，`firmware_size % 1024 == 0` 时仍会多加 1024 字节填充；大包整除时不多加块。
 
 **Q5：大包模式模组报告成功，但 MD5 不匹配怎么办？**
 模组大包场景下 MD5 不匹配仅打印日志、不改变成功判定，只要 XMODEM 到达 `COMPLETE` 即按成功上报。整包正确性最终以 MCU 侧校验为准，务必自行校验后再切换固件。
@@ -512,3 +521,18 @@ XMODEM 按块大小向上取整、尾部用 `0xFF` 填充。请以 `0x8802` 的 
 | 版本 | 日期 | 修订人 | 说明 |
 |------|------|--------|------|
 | v1.0 | 2026-07-10 | zhaoxing | 首次发布：按标准规范整理升级流程，补充术语、速查表、检查清单与 FAQ |
+| v1.1 | 2026-11-23 | 文档组 | 按 v1.7.19 源码校订：填充字节 `0xFF`→`0x1A`、帧/Payload 上限、物模型宏名、`0x0802` 解析、`reset_req_notify_all_timeout()` 签名、GPIO1 备用波特率、重试次数 |
+
+---
+
+## 相关文档
+
+- [模组 OTA 实现说明](OTA.md) — 模组（ESP32-S3）自身固件升级
+- [UART 协议规范](uart-protocol.md) — AT 帧格式与命令字
+- [快速开始](quick-start.md) — 构建、烧录与串口
+- [Main 应用层 API](main.md) — `uart_protocol` / `xiot_cloud` 模块接口
+- [构建与发布](build-and-release.md) — 分区表与固件产物
+
+---
+
+*文档版本：v1.7.19 · 最后更新：2026-11-23*

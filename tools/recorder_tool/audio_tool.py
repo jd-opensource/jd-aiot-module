@@ -1,5 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
+# SPDX-FileCopyrightText: 2025-2026 JD.com, Inc.
+# SPDX-License-Identifier: GPL-2.0-only
+#
+# This file is part of the JoyInside ESP32-S3 firmware.
+# See the LICENSE and NOTICE files in the project root for details.
+
 """
 ESP32 双路录音上位机 —— 原始 MIC + AFE 处理后
 

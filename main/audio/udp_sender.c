@@ -1,3 +1,11 @@
+/*
+ * SPDX-FileCopyrightText: 2025-2026 JD.com, Inc.
+ * SPDX-License-Identifier: GPL-2.0-only
+ *
+ * This file is part of the JoyInside ESP32-S3 firmware.
+ * See the LICENSE and NOTICE files in the project root for details.
+ */
+
 #include "udp_sender.h"
 
 #include "lwip/sockets.h"
@@ -9,8 +17,10 @@
 
 static bool _udp_send_enalbe = false;
 
-/* 默认镜像目标地址（占位，可按需修改） */
-#define UDP_SENDER_DEFAULT_IP    "172.29.83.170"
+/* 默认镜像目标地址（占位，可按需修改）。
+ * 注意：这里只使用本机回环地址作为示例，请按实际调试主机地址替换，
+ * 不要提交任何内网地址或个人开发机地址。 */
+#define UDP_SENDER_DEFAULT_IP    "127.0.0.1"
 #define UDP_SENDER_DEFAULT_PORT  5004
 
 /* 目标地址与 fd 绑定保存。当前实现假定同一时刻只有一个发送 fd 在用，

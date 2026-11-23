@@ -1,4 +1,10 @@
-
+/*
+ * SPDX-FileCopyrightText: 2025-2026 JD.com, Inc.
+ * SPDX-License-Identifier: GPL-2.0-only
+ *
+ * This file is part of the JoyInside ESP32-S3 firmware.
+ * See the LICENSE and NOTICE files in the project root for details.
+ */
 
 /**
  * @file joyinside.c
@@ -14,8 +20,8 @@
  * 消息处理采用「分发表」模式：contentType -> 处理函数，eventType -> 处理函数，
  * 便于扩展新的协议类型而无需改动主流程。
  *
- * @copyright Copyright (c) JoyInside. All rights reserved.
- * @license Apache-2.0
+ * @copyright Copyright (c) 2025-2026 JD.com, Inc.
+ * @license GPL-2.0-only
  */
 
 #include "freertos/FreeRTOS.h"

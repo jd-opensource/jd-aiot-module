@@ -1,3 +1,9 @@
+> [English](CHANGELOG.md) | 简体中文
+
+# 更新日志（历史，v1.5.10 及更早）
+
+本文件保留 v1.5.10 及更早版本的中文更新记录。v1.6 之后的版本记录请见
+[`CHANGELOG.md`](CHANGELOG.md)。
 
 1.5.10
 1. fix the spec double type process

@@ -1,3 +1,11 @@
+/*
+ * SPDX-FileCopyrightText: 2025-2026 JD.com, Inc.
+ * SPDX-License-Identifier: GPL-2.0-only
+ *
+ * This file is part of the JoyInside ESP32-S3 firmware.
+ * See the LICENSE and NOTICE files in the project root for details.
+ */
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -32,7 +40,10 @@
     snprintf(buf, len, "%s&t=%s&sign=%s", server, timestamp_str, sign);
 
 
-#define IOT_COLOR_GATEWAY_SECRET_KEY              "400bd242e7c543b2a99ef4619fa3e3c5"
+/*
+ * 颜色网关密钥不在开源版本中提供，见 main/xiot_cloud/color_request.c 的说明。
+ * The color-gateway key is intentionally not bundled; see color_request.c.
+ */
 #define IOT_COLOR_GATEWAY_APP_ID                  "jdsmart-device-iot"
 
 #define CERT_URL                    "xiot.cert.obtain.url"

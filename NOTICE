@@ -1,49 +1,193 @@
-================================================================================
-cJSON
-https://github.com/DaveGamble/cJSON/blob/master/LICENSE
+JoyInside ESP32-S3 Firmware
+Copyright (c) 2025-2026 JD.com, Inc.
 
-Copyright (c) 2009-2017 Dave Gamble and cJSON contributors
+This product is licensed under the GNU General Public License, version 2 only
+(SPDX-License-Identifier: GPL-2.0-only). The complete license text is available
+in the file LICENSE and in LICENSES/GPL-2.0-only.txt.
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in
-all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
-THE SOFTWARE.
-
+This product includes software developed by third parties. Each third-party
+component remains under its own license; the corresponding license texts are
+provided in the LICENSES/ directory. The list below is the authoritative
+inventory of third-party software distributed in this repository.
 
 ================================================================================
-uthash
-https://troydhanson.github.io/uthash/license.html
+1. cJSON 1.7.15
+================================================================================
+Files:        components/cJSON/
+License:      MIT (LICENSES/MIT.txt)
+Copyright:    Copyright (c) 2009-2017 Dave Gamble and cJSON contributors
+Upstream:     https://github.com/DaveGamble/cJSON
+Notes:        Vendored unmodified except for build integration. The bundled
+              Unity test framework (components/cJSON/tests/unity/) is a
+              separate MIT-licensed work, see item 2.
 
-Copyright (c) 2005-2018, Troy D. Hanson  http://troydhanson.github.com/uthash/
-All rights reserved.
+================================================================================
+2. Unity test framework (bundled with cJSON)
+================================================================================
+Files:        components/cJSON/tests/unity/
+License:      MIT (LICENSES/MIT-Unity.txt)
+Copyright:    Copyright (c) 2007-14 Mike Karlesky, Mark VanderVoord, Greg Williams
+Upstream:     https://github.com/ThrowTheSwitch/Unity
+Notes:        Test-only code; not linked into the firmware image.
 
-Redistribution and use in source and binary forms, with or without
-modification, are permitted provided that the following conditions are met:
+================================================================================
+3. uthash 2.3.0 (and utlist)
+================================================================================
+Files:        components/uthash/
+              main/scheduler/utlist.h  (vendored copy of uthash utlist.h)
+License:      BSD 1-Clause (LICENSES/BSD-1-Clause.txt)
+Copyright:    Copyright (c) 2005-2022, Troy D. Hanson
+              https://troydhanson.github.io/uthash/
+Upstream:     https://github.com/troydhanson/uthash
+Notes:        Unmodified.
 
-    * Redistributions of source code must retain the above copyright
-      notice, this list of conditions and the following disclaimer.
+================================================================================
+4. esp_cron 0.0.7 (with ccronexpr)
+================================================================================
+Files:        components/esp_cron/
+License:      Apache License 2.0 (LICENSES/Apache-2.0.txt)
+Copyright:    Copyright 2018 Insite SAS
+              Copyright 2015, alex at staticlibs.net (ccronexpr)
+Upstream:     https://github.com/bubao/esp_cron
+              https://github.com/staticlibs/ccronexpr
+Modifications:
+              This component was moved from the ESP-IDF component registry into
+              components/esp_cron and was modified by JD.com, Inc. in 2026 to add
+              support for the extended (7-field) cron expression format used by
+              the alarm feature. See components/esp_cron/MODIFICATIONS.md.
+              Modified files carry a "Modified by JD.com, Inc." notice.
 
-THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS
-IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED
-TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A
-PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER
-OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
-EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
-PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
-PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
-LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
-NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
-SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+================================================================================
+5. esp_lcd_nv3022b
+================================================================================
+Files:        components/esp_lcd_nv3022b/
+License:      Apache License 2.0 (LICENSES/Apache-2.0.txt)
+Copyright:    Copyright 2022-2023 Espressif Systems (Shanghai) CO LTD
+Upstream:     https://components.espressif.com/components/espressif/esp_lcd_nv3022b
+Notes:        Vendored for offline builds; see file headers for the exact
+              copyright years.
+
+================================================================================
+6. sr_ringbuf (ESP-SR ring buffer)
+================================================================================
+Files:        components/sr_ringbuf/
+License:      Espressif MIT License (LICENSES/Espressif-MIT.txt)
+Copyright:    Copyright (c) 2018 Espressif Systems (Shanghai) PTE LTD
+Upstream:     https://github.com/espressif/esp-sr
+Notes:        Permission is granted for use on Espressif Systems products only.
+
+================================================================================
+7. ed25519 (Orson Peters)
+================================================================================
+Files:        components/xcp_client/thirdparty/ed25519/
+License:      zlib (LICENSES/Zlib.txt)
+Copyright:    Copyright (c) 2015 Orson Peters <orsonpeters@gmail.com>
+Upstream:     https://github.com/orlp/ed25519
+Notes:        Unmodified.
+
+================================================================================
+8. curve25519 (Mehdi Sotoodeh)
+================================================================================
+Files:        components/xcp_client/thirdparty/curve25519/
+License:      MIT (LICENSES/MIT-curve25519.txt)
+Copyright:    Copyright (c) 2015 mehdi sotoodeh
+Upstream:     https://github.com/msotoodeh/curve25519
+Notes:        Unmodified.
+
+================================================================================
+9. OpenSSL SHA-512 implementation
+================================================================================
+Files:        components/xcp_client/thirdparty/curve25519/source/sha512.c
+              components/xcp_client/thirdparty/curve25519/source/sha512.h
+License:      OpenSSL License + Original SSLeay License
+              (LICENSES/OpenSSL-SSLeay.txt)
+Copyright:    Copyright (c) 1995-1998 Eric Young (eay@cryptsoft.com)
+              Copyright (c) 2004 The OpenSSL Project
+Upstream:     https://www.openssl.org/
+Notes:        The source files retain their original headers. This product
+              includes software developed by the OpenSSL Project for use in
+              the OpenSSL Toolkit (http://www.openssl.org/), and cryptographic
+              software written by Eric Young (eay@cryptsoft.com).
+
+================================================================================
+10. ESP-SR 2.5.x (wake word, AFE, VAD, AEC and speech models)
+================================================================================
+Files:        managed_components/espressif__esp-sr/
+License:      Espressif MIT License (LICENSES/Espressif-MIT.txt)
+Copyright:    Copyright (c) 2018 Espressif Systems (Shanghai) PTE LTD
+Upstream:     https://github.com/espressif/esp-sr
+Notes:        Distributed as source plus prebuilt static libraries and speech
+              model data. Use is restricted to Espressif Systems products.
+              The bundled esp-tts voice data remains under the same license.
+
+================================================================================
+11. av_processor (jason-mao/av_processor)
+================================================================================
+Files:        managed_components/jason-mao__av_processor/
+License:      Espressif Modified MIT License
+              (LICENSES/Espressif-Modified-MIT.txt)
+Copyright:    Copyright (c) 2025 Espressif Systems (Shanghai) CO., LTD
+Upstream:     https://components.espressif.com/components/jason-mao/av_processor
+Notes:        Use is restricted to Espressif Systems products; redistribution
+              for use with non-Espressif products is prohibited.
+
+================================================================================
+Build-time dependencies (NOT vendored in this repository)
+================================================================================
+The ESP-IDF Component Manager downloads the components below while building.
+They are not part of this repository, but they are linked into the firmware and
+therefore must be covered by the notices shipped with any binary release.
+Version constraints are defined in main/idf_component.yml; the resolved versions
+are recorded in dependencies.lock after the first build (keep that file for
+releases).
+
+  * ESP-IDF v5.5.x ............ Apache-2.0 (some bundled components use
+                               BSD-3-Clause, MIT or Apache-2.0; see
+                               $IDF_PATH/COPYING and component headers)
+  * espressif/esp_codec_dev 1.5.0 ......... Apache-2.0
+  * espressif/esp_websocket_client 1.6.0 .. Apache-2.0
+  * espressif/gmf_ai_audio 1.1.1 .......... Apache-2.0
+  * espressif/gmf_audio ~1.1 .............. Apache-2.0
+  * shootao/esp_elastic_pcm_buffer 0.5.3 .. Espressif Modified MIT
+                                             (Espressif products only)
+  * espressif/button ...................... Apache-2.0
+  * espressif/esp-opus (if pulled in by the audio stack) .. BSD-3-Clause
+  * FreeRTOS, lwIP, mbedTLS, NimBLE (bundled with ESP-IDF)
+                               MIT / BSD-3-Clause / Apache-2.0 / Apache-2.0
+
+Before publishing a binary release, run:
+
+    idf.py reconfigure && git add -f dependencies.lock
+
+and make sure the release notes reference this NOTICE and the LICENSES/
+directory.
+
+================================================================================
+12. Demo LCD image data
+================================================================================
+Files:        third_party/images/demo_rgb565.c, demo_rgb565.h
+License:      GPL-2.0-only, copyright JD.com, Inc.
+Notes:        RGB565 image data used by the DEMO vendor build to display a
+              static picture on the NV3022B LCD. It was generated for this
+              project. If you replace it with third-party artwork, update this
+              notice and the project license inventory accordingly.
+
+================================================================================
+Audio prompt assets
+================================================================================
+Files:        voice/, main/voice_exit_0_16k.h
+License:      GPL-2.0-only, copyright JD.com, Inc. (project-generated prompts),
+              except voice kits supplied by individual vendors, which remain
+              the property of the respective vendor and are included with
+              permission. See voice/README.md.
+
+================================================================================
+Documentation and trademarks
+================================================================================
+"JD", "JoyInside" and related marks are trademarks of JD.com, Inc. Nothing in
+the GPL-2.0-only license grants permission to use these trademarks other than
+as required for reasonable and customary use in describing the origin of the
+software.
+
+If you believe that any material in this repository infringes your rights,
+please contact the maintainers as described in SECURITY.md.

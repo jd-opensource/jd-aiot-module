@@ -12,6 +12,14 @@
  * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  * See the License for the specific language governing permissions and
  * limitations under the License.
+
+/*
+ * Modified by JD.com, Inc. in 2026:
+ *   - moved from the ESP-IDF component registry into components/esp_cron;
+ *   - extended the cron expression parser to accept the 7-field format
+ *     supported by the JoyInside alarm feature.
+ * See MODIFICATIONS.md in this directory for details.
+ */
  */
 
 /*

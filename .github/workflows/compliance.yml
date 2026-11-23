@@ -1,0 +1,31 @@
+# SPDX-FileCopyrightText: 2025-2026 JD.com, Inc.
+# SPDX-License-Identifier: GPL-2.0-only
+name: compliance
+
+on:
+  push:
+    branches: [main, 'v1.*']
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  headers:
+    name: License headers and third-party notices
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Check SPDX headers, sensitive strings, licenses and NOTICE
+        run: python3 tools/compliance/check_headers.py
+
+      - name: Check Markdown links
+        run: python3 tools/docs/check_links.py
+
+      - name: Check bilingual documentation
+        run: python3 tools/docs/check_bilingual.py

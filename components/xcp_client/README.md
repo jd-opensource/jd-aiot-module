@@ -4,7 +4,7 @@ XCP 是本平台设备接入云端的**连接协议**：设备与云端建立 We
 
 本文描述报文结构、消息类型与字段语义，供云端对接、模组固件与 MCU 侧开发人员查阅；协议实现参考 `xcp_client` SDK 的 `src/xiot_protocol.c` / `src/xiot_protocol.h`。
 
-术语（`did`、`siid`、`piid`、`aiid`、`eiid`、AccessKey 等）见 [名词解释](definition.md)；物模型的业务含义与取值见 [Spec 协议详解](spec_protocol.md)。
+术语（`did`、`siid`、`piid`、`aiid`、`eiid`、AccessKey 等）见第 4 节；物模型的业务含义与取值见第 5–7 节。
 
 !!! note "阅读约定"
     - 报文中的 `id`、`did`、`method` 等均为**区分大小写**的字符串；本文示例为便于阅读做了换行缩进，实际发送为无格式紧凑 JSON（`cJSON_PrintUnformatted`）。
@@ -32,7 +32,7 @@ graph TB
 
 | 层次 | 说明 |
 | --- | --- |
-| 传输 | 单个 WebSocket 连接，`host[:port]/path` 形式的接入点地址；三种安全模式见 [名词解释](definition.md#auth-modes) |
+| 传输 | 单个 WebSocket 连接，`host[:port]/path` 形式的接入点地址；三种安全模式见第 10、12 节 |
 | 报文 | 一个 WebSocket 文本帧承载一条 JSON 报文，根对象只有一个 `iq` **或**一个 `message` 字段 |
 | 标识 | 属性/动作/事件均以 `did.siid.iid` 三元组寻址，见第 4 节 |
 
@@ -244,7 +244,7 @@ graph TB
 | `out` | 出参数组，结构同 `in`，成功时返回 |
 | `status` | 结果码，0 表示成功；非 0 时通常附 `description` |
 
-本平台的典型动作是 SRV 5 的 OTA 升级（`type` 为 `Firmware` 或 `MCU-Firmware`），进度与结果另行以事件上报，见 [MCU 固件升级（XMODEM）](../../resource/xmodem/MCU_OTA.md)。
+本平台的典型动作是 SRV 5 的 OTA 升级（`type` 为 `Firmware` 或 `MCU-Firmware`），进度与结果另行以事件上报，见 [MCU 固件升级（XMODEM）](../../docs/MCU_OTA.md)。
 
 ## 7. 事件（`event-occurred`）
 
@@ -261,7 +261,7 @@ graph TB
 | `oid` | 事件关联对象标识；设备主动上报时为空字符串 |
 | `arguments` | 事件参数数组，结构同动作的 `in` |
 
-OTA 的进行中 / 成功 / 失败通过 SRV 5 的事件上报，携带进度百分比、新版本号或错误码。事件的上行链路与属性的差异见 [代码架构说明](../../firmware_exploit/WiFi_SDK/ARCHITECTURE.md)。
+OTA 的进行中 / 成功 / 失败通过 SRV 5 的事件上报，携带进度百分比、新版本号或错误码。事件的上行链路与属性的差异见 [代码架构说明](../../docs/about-joyinside.md)。
 
 ## 8. 子设备
 
@@ -354,7 +354,7 @@ OTA 的进行中 / 成功 / 失败通过 SRV 5 的事件上报，携带进度百
           "content": { "originate": "1685673925" } } }
 ```
 
-云端返回 `content.receive` / `content.transmit` 两个时间戳，设备据此计算与云端的时差。云端时间是**本地定时器**生效的前提，与 NTP 的关系见 [名词解释](definition.md#storage-and-time)。
+云端返回 `content.receive` / `content.transmit` 两个时间戳，设备据此计算与云端的时差。云端时间是**本地定时器**生效的前提，与 NTP 的关系见第 10.3 节。
 
 ### 10.4 自定义 RPC
 
@@ -436,7 +436,7 @@ sequenceDiagram
   "params": { "productId": 14776108, "did": "00@115mu", "protocol": "xcp", "bindstatus": false } }
 ```
 
-`deviceSetup` 的 `params` 中，`ssid` 与 `psk` 为 **Base64 编码**的凭据（`psk64` 为备用字段，与 `psk` 一致时忽略）；设备侧解码后再与固定串做异或还原出真实 Wi-Fi 密码。BLE 配网是另一条独立通道，二者关系见 [名词解释](definition.md#provisioning)。
+`deviceSetup` 的 `params` 中，`ssid` 与 `psk` 为 **Base64 编码**的凭据（`psk64` 为备用字段，与 `psk` 一致时忽略）；设备侧解码后再与固定串做异或还原出真实 Wi-Fi 密码。BLE 配网是另一条独立通道，二者关系见第 13 节。
 
 ## 14. 报文边界
 
@@ -453,11 +453,11 @@ sequenceDiagram
 
 | 文档 | 内容 |
 | --- | --- |
-| [名词解释](definition.md) | 术语、标识与缩略语 |
-| [Spec 协议详解](spec_protocol.md) | 物模型、`siid` / `piid` / `aiid` / `eiid` 与取值类型 |
-| [通用模组串口协议详解](uart_protocol.md) | 模组与 MCU 之间的 AT 帧协议 |
-| [xcp_client SDK 说明](../../quickstart/xcp_client/xcp_client.md) | SDK 目录结构、API 与接入方式 |
-| [代码架构说明](../../firmware_exploit/WiFi_SDK/ARCHITECTURE.md) | 模组固件中的云端业务与数据流 |
+| 术语与缩略语 | 见本文第 4 节 |
+| 物模型与取值类型 | 见本文第 4–7 节 |
+| [通用模组串口协议详解](../../docs/uart-protocol.md) | 模组与 MCU 之间的 AT 帧协议 |
+| [xcp_client 模块 API](../../docs/components.md#6-xcp_client) | SDK 目录结构、API 与接入方式 |
+| [代码架构说明](../../docs/about-joyinside.md) | 模组固件中的云端业务与数据流 |
 
 ## 16. 修订历史
 

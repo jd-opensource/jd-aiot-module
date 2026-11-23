@@ -1,3 +1,11 @@
+/*
+ * SPDX-FileCopyrightText: 2025-2026 JD.com, Inc.
+ * SPDX-License-Identifier: GPL-2.0-only
+ *
+ * This file is part of the JoyInside ESP32-S3 firmware.
+ * See the LICENSE and NOTICE files in the project root for details.
+ */
+
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -22,33 +30,24 @@
 #include "joyinside_global.h"
 
 #ifdef TEST
-#define TEST_DEVICE_TOKEN       "a99f55c00d28xa8f81Va16e34l9fed76"
-#define TEST_BOTID              "0f37e151f3a64452863803195da98dfd\0"
-#define TEST_DEV_DID            "00@10wEj"
+/*
+ * 测试设备凭据已从开源版本移除。
+ *
+ * 进行 TEST 构建时，请在本地分支中填写自有测试设备的证书、私钥、token 与 did，
+ * 或通过 NVS / UART 下发；严禁把任何真实凭据提交到公共仓库。
+ *
+ * Test-device credentials were removed for the open-source release. Fill in your
+ * own test certificate, private key, token and DID in a private branch, or
+ * provision them through NVS / UART. Never commit real credentials.
+ */
+#define TEST_DEVICE_TOKEN       ""
+#define TEST_BOTID              ""
+#define TEST_DEV_DID            ""
+#define TEST_XCP_DEV_CRT_PEM    ""
+#define TEST_XCP_PRIV_KEY_PEM   ""
 
-#define TEST_XCP_DEV_CRT_PEM                                                  \
-    "-----BEGIN CERTIFICATE-----\n"                                      \
-    "MIIBWzCCAQECBADk4okwCgYIKoZIzj0EAwIwODELMAkGA1UEBhMCQ04xFjAUBgNV\n" \
-    "BAoMDUpEIFhJT1QgQ2xvdWQxETAPBgNVBAMMCCouamQuY29tMCAXDTI1MTIxNjA3\n" \
-    "MTgyMVoYDzIwNzUxMjA0MDcxODIxWjA2MQswCQYDVQQGEwJDTjEUMBIGA1UECgwL\n" \
-    "SkQgREVWSUNFXzExETAPBgNVBAMMCDAwQDEwd0VqMFkwEwYHKoZIzj0CAQYIKoZI\n" \
-    "zj0DAQcDQgAEieTADcgsXRh2GfyWbYkeWxatxy9+glfbn8aRgfe+EIE73KyGQbz3\n" \
-    "ewoQGdW+fu7Hn3TR1Ajyfpr30UynT3/MvzAKBggqhkjOPQQDAgNIADBFAiEAvA3S\n" \
-    "PNHsgO7e3WRtun0GumbDfu2TezOvTPD7vBZ0HvYCIA00I6pYgswwyqwqMjsSINnm\n" \
-    "zrdSrDxFCP2AgS0G4zKm\n" \
-    "-----END CERTIFICATE-----"
-
-
-#define TEST_XCP_PRIV_KEY_PEM                                                 \
-    "-----BEGIN EC PRIVATE KEY-----\n"                                    \
-    "MHcCAQEEIMpUpqMAf3CBQJbskDzsM9qoT8yhGuAPMHrhuEj0YGphoAoGCCqGSM49\n"  \
-    "AwEHoUQDQgAEieTADcgsXRh2GfyWbYkeWxatxy9+glfbn8aRgfe+EIE73KyGQbz3\n"  \
-    "ewoQGdW+fu7Hn3TR1Ajyfpr30UynT3/Mvw==\n"      \
-    "-----END EC PRIVATE KEY-----"
-
-#define TEST_SERVER_URL     "test-cert-xiot-device-accesspoint.jd.com:2000"
+#define TEST_SERVER_URL     "test-cert-xiot-device-accesspoint.example.com:2000"
 #define DEVICE_TYPE         "urn:jd-spec:device:speaker:0000a015:jd:jdzhj01jg:1"
-// #define TEST_SERVER_URL     "test-cert-xiot-device-accesspoint.jd.com:2000/00@10wEj/urn:jd-spec:device:air-conditioner:00000005:jd:mhbkwy0521013515cw:1"
 
 #endif
 

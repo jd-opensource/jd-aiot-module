@@ -1,5 +1,7 @@
 # Components 模块接口 API 使用说明
 
+
+> [English](en/components.md) | 简体中文
 本文档汇总 `components/` 目录下**全部模块**的接口 API 说明与使用示例，供应用层（`main/`）开发时查阅。
 
 ---
@@ -26,11 +28,11 @@ components/
 │   └── 错误码、事件总线、KV 存储、互斥锁、时间工具、定时器
 ├── joyinside_log/           # [工具库] 分级日志
 │   └── 5 级日志宏、hex dump、自定义输出函数
-├── joyinside_ota/           # [系统] OTA 升级
-│   └── HTTP 下载 + 双分区(A/B)升级、断点续传、MD5 校验
-├── cJSON/                   # [第三方库] JSON 解析与构造
+├── esp_cron/                # [系统] cron 表达式调度（第三方，Apache-2.0，有修改）
+│   └── cron 表达式解析、任务创建/调度/停止（见 §10）
+├── cJSON/                   # [第三方库] JSON 解析与构造（MIT）
 │   └── 解析/构造/打印/遍历/释放（v1.7.15）
-└── uthash/                  # [第三方库] 通用容器宏库
+└── uthash/                  # [第三方库] 通用容器宏库（BSD-1-Clause）
     └── 哈希表、双向链表、动态数组、动态字符串、栈、环形缓冲
 ```
 
@@ -47,12 +49,18 @@ components/
 ├── nimble_app/       ──▶ §7  nimble_app ────依赖──▶ joyinside_log
 ├── joyinside_util/   ──▶ §8  joyinside_util
 ├── joyinside_log/    ──▶ §9  joyinside_log
-├── joyinside_ota/    ──▶ §10 joyinside_ota ─依赖──▶ joyinside_log / joyinside_util
+├── esp_cron/         ──▶ §10 esp_cron ────依赖──▶ esp_timer / FreeRTOS
 ├── cJSON/            ──▶ §11 cJSON
 └── uthash/           ──▶ §12 uthash
 ```
 
-> 依赖关系汇总：`xcp_client` 依赖 `cJSON`；`nimble_app` 依赖 `joyinside_log`；`wifi_manager` 依赖 `joyinside_util`（错误码）；`joyinside_ota` 依赖 `joyinside_log`/`joyinside_util`。
+> 依赖关系汇总：`xcp_client` 依赖 `cJSON`；`nimble_app` 依赖 `joyinside_log`；`wifi_manager` 依赖 `joyinside_util`（错误码）；`esp_cron` 依赖 `esp_timer` 与 FreeRTOS。
+>
+> **第三方组件与许可证**：`cJSON`（MIT）、`uthash`（BSD-1-Clause）、`esp_cron`（Apache-2.0，本地修改）、`esp_lcd_nv3022b`（Apache-2.0）、`sr_ringbuf`（Espressif MIT）；其余为自研组件（GPL-2.0-only）。完整清单见 [third-party.md](third-party.md)。
+
+> **API 覆盖说明**：本节按组件列出**主要对外接口**，全部公开函数签名与逐文件覆盖率统计见
+> [API 参考](api-reference.md)。`battery` 的 `bat_monitor_create()` /
+> `bat_monitor_destroy()` / `bat_monitor_set_event_cb()` 当前位于 `#if 0` 中，未参与编译。
 
 ---
 
@@ -160,6 +168,8 @@ typedef struct {
 | `esp_err_t wifi_manager_start_scan(const wifi_mgr_scan_config_t *config)` | 启动定时循环扫描 |
 | `esp_err_t wifi_manager_stop_scan(void)` | 停止扫描并释放缓存 |
 | `esp_err_t wifi_manager_get_scan_result(const wifi_mgr_ap_info_t **ap_list, uint16_t *ap_count)` | 获取缓存的扫描结果 |
+| `joyinside_err_t wifi_manager_status_get(void)` | 获取当前 WiFi 状态码 |
+| `joyinside_err_t wifi_manager_fail_get(void)` | 获取最近一次失败原因 |
 | `int wifi_scan_target(const char *target_ssid)` | 定向扫描指定 SSID |
 
 ### 2.4 使用示例
@@ -880,6 +890,7 @@ if (joyinside_kv_get("token", buf, &len) == 0) {
 | `uint64_t joyinside_get_timestamp_sec(void)` | 当前时间戳（s） |
 | `void joyinside_timestamp_ms_str(char buf[32])` | 时间戳字符串（ms） |
 | `void joyinside_timestamp_sec_str(char buf[32])` | 时间戳字符串（s） |
+| `uint64_t system_time_get(void)` | 获取系统时间（毫秒时间戳，失败返回 0） |
 | `void joyinside_date_ms_str(char buf[32])` | 日期字符串（ms） |
 | `void joyinside_date_sec_str(char buf[32])` | 日期字符串（s） |
 | `int joyinside_random_string(char *str, int length)` | 生成随机字符串 |
@@ -966,94 +977,111 @@ joyinside_log_printf_hex(JOYINSIDE_LOG_LEVEL_DEBUG, data, sizeof(data));
 
 ---
 
-## 10. joyinside_ota —— OTA 升级
+## 10. esp_cron —— cron 表达式调度
+
+> 第三方组件（Apache-2.0），随仓库分发并**有本地修改**。上游：
+> <https://github.com/bubao/esp_cron>（v0.0.7），其表达式解析来自
+> <https://github.com/staticlibs/ccronexpr>。修改说明见
+> [`components/esp_cron/MODIFICATIONS.md`](../components/esp_cron/MODIFICATIONS.md)。
 
 ### 10.1 模块说明
 
-通过 HTTP 下载固件，写入 `esp_ota` 双分区（A/B），支持断点续传、MD5 校验、进度回调，升级结束后自动重启。
+`esp_cron` 提供基于 cron 表达式的定时任务调度：按表达式计算下一次执行时间，
+到点后调用注册的回调。它被 [`main/cron_alarm.c`](../main/cron_alarm.c) 用来实现
+云端下发的定时闹钟（见 [定时闹钟](cron-alarm.md)）。
 
-### 10.2 状态与结果码
+与上游的差异（摘要）：
+
+1. 组件被移入 `components/esp_cron/`，由 Component Manager 依赖改为本地组件；
+2. 表达式解析扩展为 **7 字段**格式，支持年份字段，供闹钟功能使用；
+3. 构建适配 ESP-IDF（`CRON_USE_LOCAL_TIME`、`esp_timer` 依赖）。
+
+### 10.2 文件构成
+
+| 文件 | 说明 |
+|------|------|
+| `include/esp_cron.h` | 对外总入口，仅包含 `cron.h` |
+| `include/cron.h` | 数据结构与公开 API |
+| `esp_cron.c` | 调度器实现、任务循环 |
+| `library/ccronexpr/` | cron 表达式解析（`ccronexpr.c/.h`） |
+| `library/jobs/` | 任务链表管理 |
+| `examples/`、`test/` | 上游示例与测试，不参与固件编译 |
+
+### 10.3 数据结构
 
 ```c
-/* 升级状态 */
-enum {
-    OTA_STATE_INIT = 0,
-    OTA_STATE_IN_PROGRESS,
-    OTA_STATE_SUCCESS,
-    OTA_STATE_FAIL,
-};
+typedef void (*cron_job_callback)(cron_job *);
 
-/* 结果码 */
-enum {
-    OTA_STATE_RESULT_SUCCESS = 0,
-    OTA_STATE_RESULT_DOWNLOAD_FAILED,
-    OTA_STATE_RESULT_VERFICATION_FAILED,
-    OTA_STATE_RESULT_UPDATE_FAILED,
-    OTA_STATE_RESULT_WRONG_DID,
-    OTA_STATE_RESULT_WRITE_FLASH_FAILED,
-    OTA_STATE_RESULT_VERSOIN_VERFICATION_FAILED,
-    OTA_STATE_RESULT_DUPLICATE_KEY = 16,
-    OTA_STATE_RESULT_RECORD_TIMEOUT,
-    OTA_STATE_RESULT_INVAILD_PARAMS = 241,
+struct cron_job_struct {
+    void (* callback)(cron_job *);   /* 到点回调 */
+    cron_expr expression;            /* 已解析的表达式 */
+    void * data;                     /* 回调私有数据 */
+    int id;                          /* 任务标识，用于按 id 取消 */
+    void * load;                     /* 内部状态 */
+    time_t next_execution;           /* 下次执行时间戳 */
+    time_t last_triggered_sec;       /* 上次触发秒，用于防抖 */
 };
-
-/* 升级目标类型 */
-typedef enum {
-    OTA_TYPE_NONE = 0,
-    OTA_TYPE_MODULE,   /* 模组自身 */
-    OTA_TYPE_MCU,      /* 外接 MCU */
-} ota_type_t;
 ```
 
-### 10.3 API 列表
+### 10.4 公开 API
 
 | 函数 | 说明 |
-| --- | --- |
-| `void ota_start(const char *url, ota_cb_t cb, char *md5, void *usr_data)` | 启动 OTA（URL、进度回调、可选 MD5、用户数据） |
-| `ota_type_t ota_active_type_get(void)` | 获取当前激活的升级类型 |
-| `void ota_active_type_set(ota_type_t type)` | 设置升级类型 |
+|------|------|
+| `cron_job *cron_job_create(const char *schedule, cron_job_callback callback, void *data)` | 按表达式与回调创建任务（堆分配） |
+| `int cron_job_destroy(cron_job *job)` | 销毁任务并从调度中移除 |
+| `int cron_job_clear_all(void)` | 清空全部任务（不释放任务内存） |
+| `int cron_start(void)` | 启动调度任务（创建 FreeRTOS 任务） |
+| `int cron_stop(void)` | 停止调度任务 |
+| `int cron_job_schedule(cron_job *job)` | 将任务加入调度 |
+| `int cron_job_unschedule(cron_job *job)` | 按 id 从调度中移除；`job` 为 NULL 返回 -1，未加载返回 -2 |
+| `int cron_job_load_expression(cron_job *job, const char *schedule)` | 解析表达式并写入任务 |
+| `int cron_job_has_loaded(cron_job *job)` | 表达式是否已成功加载（1/0） |
+| `time_t cron_job_seconds_until_next_execution(void)` | 距下一次执行的秒数 |
 
-```c
-typedef void (*ota_cb_t)(void *usr_data, int ota_state, int result, int percent);
+### 10.5 cron 表达式
+
+字段顺序（7 字段版本）：
+
+```text
+秒 分 时 日 月 星期 [年]
+*  *  *  *  *  *     *
 ```
 
-### 10.4 使用示例
+- 秒 `0-59`；分 `0-59`；时 `0-23`；日 `1-31`；月 `1-12`；星期 `0-6`（0/7 为周日）；
+  年可选，范围 `1970-2200`；
+- 支持 `*`、`a-b`、`a,b,c`、`*/n`、`a-b/n`；
+- 调度基于系统时间（`time()`），使用前必须完成 NTP 或云时间同步，见
+  [定时器与调度](scheduler.md)。
+
+### 10.6 典型用法
 
 ```c
-#include "ota.h"
+#include "esp_cron.h"
 
-static void ota_cb(void *usr_data, int state, int result, int percent)
+static void on_alarm(cron_job *job)
 {
-    switch (state) {
-    case OTA_STATE_INIT:
-        joyinside_log_info("ota start");
-        break;
-    case OTA_STATE_IN_PROGRESS:
-        joyinside_log_info("ota progress: %d%%", percent);
-        break;
-    case OTA_STATE_SUCCESS:
-        joyinside_log_info("ota success");
-        break;
-    case OTA_STATE_FAIL:
-        joyinside_log_err("ota fail, result=%d", result);
-        break;
+    /* job->data 指向闹钟上下文 */
+}
+
+void alarm_demo(void)
+{
+    cron_job *job = cron_job_create("0 30 8 * * * 2026", on_alarm, NULL);
+    if (!job) {
+        return;
     }
-}
-
-void do_ota(void)
-{
-    ota_active_type_set(OTA_TYPE_MODULE);
-    ota_start("http://server/firmware.bin", ota_cb, "d41d8cd98f00b204e9800998ecf8427e", NULL);
+    cron_job_schedule(job);
+    cron_start();
 }
 ```
 
-### 10.5 注意事项
+### 10.7 注意事项
 
-- 进度回调**每 5% 触发一次**；100% 时内部钳制为 99，最终以 `OTA_STATE_SUCCESS` 表示完成。
-- 下载失败最多重试 3 次，间隔 4 秒（断点续传）。
-- 成功或失败后均延时 3 秒调用 `esp_restart()` 重启。
-- OTA 任务栈 4KB、优先级 4，内存从内部 RAM（`MALLOC_CAP_INTERNAL`）分配。
-- 详细说明参见 `docs/OTA.md`。
+- `cron_job_clear_all()` 只清空调度链表，不释放任务内存，需调用方自行
+  `cron_job_destroy()`；
+- `cron_job_destroy()` 之后请把指针置 NULL，避免重复销毁；
+- 未完成时间同步时，表达式不会按预期触发；
+- 精确到秒的调度精度受任务轮询间隔与系统负载影响，闹钟场景建议预留数秒余量；
+- 修改该组件时请同步更新 `MODIFICATIONS.md` 与被修改文件的"Modified by"声明。
 
 ---
 
@@ -1287,6 +1315,11 @@ HASH_ITER(hh, users, el, tmp) {
 | `docs/Joyinside.md` | `main/joyinside/` 云连接模块详解 |
 | `docs/util.md` | `joyinside_util` 工具库详解 |
 | `docs/log.md` | `joyinside_log` 日志模块详解 |
-| `docs/OTA.md` | `joyinside_ota` 升级模块详解 |
-| `docs/usage.md` | 项目使用说明 |
-| `docs/api.md` | API 参考 |
+| `docs/OTA.md` | 模组 OTA（`main/ota/`）升级模块详解 |
+| `docs/cron-alarm.md` | 定时闹钟（基于 `esp_cron`） |
+| `docs/api-reference.md` | 全项目 API 参考 |
+| `docs/third-party.md` | 第三方组件清单与许可证 |
+
+---
+
+*文档版本：v1.7.19 · 最后更新：2026-11-23*
