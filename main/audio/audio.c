@@ -347,7 +347,7 @@ static void recorder_drain_task(void *arg)
     while (_g_audio->running) {
         int len = audio_recorder_read_data(_g_audio->recorder, audio_data, DRAIN_BUF_SIZE);   //60ms/1frame
         if (len > 0) {
-            if (joyinside_cloud_is_connected() && chat_capture_get()) {
+            if (joyinside_cloud_is_connected() && chat_capture_get() && !app_audio_promppt_playing_get()) {
 #if CONFIG_TD_ENABLE_DEBUG_LOG
                 int64_t t0 = esp_timer_get_time();
 #endif
