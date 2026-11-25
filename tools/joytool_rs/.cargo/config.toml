@@ -1,0 +1,3 @@
+# Windows x64 单文件发行版：终端用户无需另装 MSVC 运行库。
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

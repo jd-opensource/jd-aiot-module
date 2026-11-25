@@ -1,0 +1,10 @@
+[package]
+name = "jproto"
+version = "0.1.0"
+edition = "2021"
+description = "JOYTOOL 串口协议的纯 Rust 实现"
+license = "Proprietary"
+
+[dependencies]
+
+[workspace]

@@ -1,52 +1,35 @@
 @echo off
 setlocal
 cd /d "%~dp0"
+set "PATH=%USERPROFILE%\.cargo\bin;%PATH%"
+set "CRATE=%~dp0..\joytool_rs"
+set "OUTDIR=%~dp0dist"
 
-echo ============================================
-echo   Build JOYTOOL standalone EXE (PyInstaller)
-echo   Only this build machine needs Python; the exe
-echo   runs on PCs without Python installed.
-echo ============================================
-echo.
-
-where python >nul 2>nul
+where cargo >nul 2>nul
 if errorlevel 1 (
-    echo [X] python not found. Install Python 3.8+ and add it to PATH.
-    pause
+    echo [X] cargo not found. Install Rust from https://rustup.rs and retry.
     exit /b 1
 )
 
-echo [1/3] Installing/updating deps: pyinstaller + pyserial + requests + websocket-client + pygame ...
-python -m pip install --upgrade pyinstaller pyserial requests websocket-client pygame
+echo [1/3] Building JOYTOOL release...
+pushd "%CRATE%"
+cargo build --release --locked --target-dir "%CRATE%\target"
 if errorlevel 1 (
-    echo [X] dependency install failed
-    pause
-    exit /b 1
-)
-echo.
-
-if not exist "%~dp0app.ico" (
-    echo [X] app.ico not found
-    pause
+    echo [X] cargo build failed
+    popd
     exit /b 1
 )
 
-echo [2/3] Packaging (onefile, no console window, icon + default commands.json) ...
-python -m PyInstaller --noconfirm --clean --onefile --windowed --name JOYTOOL --icon "%~dp0app.ico" --add-data "%~dp0app.ico;." --add-data "%~dp0commands.json;." --hidden-import serial.tools.list_ports_windows --hidden-import websocket --hidden-import requests --hidden-import pygame --distpath "%~dp0dist" --workpath "%~dp0build_pyi" --specpath "%~dp0build_pyi" "%~dp0main.py"
+echo [2/3] Copying standalone exe...
+if not exist "%OUTDIR%" mkdir "%OUTDIR%"
+copy /y "%CRATE%\target\release\JOYTOOL.exe" "%OUTDIR%\JOYTOOL.exe" >nul
 if errorlevel 1 (
-    echo [X] packaging failed
-    pause
+    echo [X] copy failed
+    popd
     exit /b 1
 )
-echo.
+popd
 
-echo [3/3] Done. Standalone app: %~dp0dist\JOYTOOL.exe
-echo.
-echo   Distribute a SINGLE exe: just send dist\JOYTOOL.exe.
-echo   On first run it saves an editable commands.json next to the exe.
-echo   logs\ and credentials.json are also saved there.
-echo   Note: Build/Flash/Factory buttons need a local ESP-IDF environment; on a
-echo   PC without IDF only log viewing / serial send-receive / JOYINSIDE work.
-echo   Intermediate files are in build_pyi\ and can be deleted.
-echo.
-pause
+echo [3/3] Done: %OUTDIR%\JOYTOOL.exe
+echo   Native Rust + Win32 GUI. No Python or console window required.
+exit /b 0
