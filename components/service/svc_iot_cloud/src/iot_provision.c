@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "joyinside_log.h"
+#include "app_event.h"
 #include "app_mem.h"
 #include "cJSON.h"
 
@@ -14,7 +15,7 @@
 /* ====================== iot_provision 框架卡 ========================
  * 职责：确保 xiot 设备证书、私钥和接入点地址可用；缺证书用一次性令牌申请，只缺地址直接补。
  *
- *   来源（入口 1）                关键链路（本文件）                        去向（出口 2 类）
+ *   来源（入口 1）                关键链路（本文件）                        去向（出口 3 类）
  * ① iot_service 的连接任务 ─► iot_provision_ensure_cert
  *      ─► cert_identity_present ─[证书/私钥在]─┬─[地址在]─► 直接返回 ESP_OK
  *      │                                       └─[地址缺]─► provision_refresh_accesspoint
@@ -23,10 +24,11 @@
  *                                              ├─► iot_color_request ─► public_config_cb
  *                                              │                          └─► 写 Flash（接入点地址）
  *                                              └─► iot_color_request ─► dev_cert_cb
- *                                                                         └─► 写 Flash（DID/证书/私钥）
+ *                                                                         ├─► 写 Flash（DID/证书/私钥）
+ *                                                                         └─► 投递 APP_EVT_CLOUD_CONNECT
  *
  * [证书/私钥在] KV_DEV_CERT、KV_DEV_PRIVATE_KEY 都读得到；接入点地址单独查 KV_ACCESS_POINT_URL
- * 时序：查证书/私钥 → 缺就整轮激活；不缺就查地址 → 缺地址只请求公共配置补回来
+ * 时序：查证书/私钥 → 缺就整轮激活（成功后补投一次云连接）；不缺就查地址 → 缺地址只请求公共配置补回来
  * 文件职责：HTTP 请求在 iot_color.c | 调用方是 iot_service.c 的 connect_task
  * =================================================================== */
 
@@ -361,6 +363,13 @@ static esp_err_t provision_activate(char *scratch)
     }
     /* 第 2 步：令牌已经用掉，从 Flash 删掉。 */
     dev_info_del(KV_CERT_TOKEN);
+
+    /* 第 3 步：DID 刚写入 Flash，补投一次云连接，让等待设备标识的 AI 云立刻重试取 botid；
+       投递失败不影响本次激活结果，AI 云还有退避重试兜底。 */
+    if (app_event_post(APP_EVT_CLOUD_CONNECT) != ESP_OK)
+    {
+        joyinside_log_warn(TAG, "Repost cloud connect failed; AI cloud retries by backoff");
+    }
     return ESP_OK;
 }
 
@@ -369,6 +378,7 @@ static esp_err_t provision_activate(char *scratch)
 /**
  * @brief 确保 xiot 设备证书、私钥和接入点地址可用，证书私钥齐全时只补缺的接入点地址。
  * @return 材料齐备返回 ESP_OK；缺少配网信息、内存不足或请求失败时返回对应错误。
+ * @note 证书本次才激活时，会补投一次 APP_EVT_CLOUD_CONNECT，让依赖设备标识的 AI 云立刻重试。
  */
 esp_err_t iot_provision_ensure_cert(void)
 {

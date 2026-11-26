@@ -366,7 +366,8 @@ static esp_err_t auth_read_keys(auth_keys_t *keys)
         dev_info_get(KV_JOYINSIDE_VENDORID, keys->vendorid, sizeof(keys->vendorid)) != ESP_OK ||
         dev_info_get(KV_DEV_DID, keys->did, sizeof(keys->did)) != ESP_OK)
     {
-        joyinside_log_err(TAG, "Ensure botid failed: missing identity keys");
+        /* did 由控制云激活设备证书后写入，配网期间读不到属于预期中间态，只记告警。 */
+        joyinside_log_warn(TAG, "identity keys not ready; botid provisioning skipped");
         return ESP_ERR_INVALID_STATE;
     }
     return ESP_OK;

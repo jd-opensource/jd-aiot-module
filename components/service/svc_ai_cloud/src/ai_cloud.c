@@ -274,9 +274,22 @@ static void ai_cloud_link_finish(void)
 static esp_err_t ai_cloud_link_up(void)
 {
     /* 第 1 步：确认设备身份，身份不全时无法鉴权。 */
-    if (ai_auth_ensure_botid() != ESP_OK)
+    esp_err_t auth = ai_auth_ensure_botid(); /* 设备身份确认结果 */
+
+    /* 身份键还没配齐（配网进行中）属于预期中间态，只记告警。 */
+    if (auth == ESP_ERR_INVALID_STATE)
+    {
+        joyinside_log_warn(TAG, "device identity not ready; AI cloud connect deferred");
+    }
+    /* 取 botid 请求失败等其余错误按错误上报。 */
+    else if (auth != ESP_OK)
     {
         joyinside_log_err(TAG, "botid provisioning failed; AI cloud connect aborted");
+    }
+
+    /* 身份未就绪时仍按建链失败返回，让 connect_task 上报错误事件触发退避重试。 */
+    if (auth != ESP_OK)
+    {
         return ESP_FAIL;
     }
 
