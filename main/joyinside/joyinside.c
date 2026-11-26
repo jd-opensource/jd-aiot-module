@@ -742,16 +742,21 @@ static void d_asr_func(cJSON *content_obj)
 
 #ifdef CONFIG_VENDOR_HAOTAITAI
     if (strstr(text_obj->valuestring, "小好小好") != NULL ||
+        strstr(text_obj->valuestring, "小好") != NULL ||
         strstr(text_obj->valuestring, "小好，小好") != NULL ||
         strstr(text_obj->valuestring, "小好,小好") != NULL ||
         strstr(text_obj->valuestring, "小，好小好") != NULL ||
         strstr(text_obj->valuestring, "消耗消耗") != NULL ||
+        strstr(text_obj->valuestring, "消耗消") != NULL ||
         strstr(text_obj->valuestring, "消耗，消耗") != NULL ||
         strstr(text_obj->valuestring, "小号小号") != NULL ||
         strstr(text_obj->valuestring, "小号，小号") != NULL ||
         strstr(text_obj->valuestring, "小豪小豪") != NULL ||
         strstr(text_obj->valuestring, "小豪，小豪") != NULL ||
-        strstr(text_obj->valuestring, "小好小，好") != NULL) {
+        strstr(text_obj->valuestring, "小好小，好") != NULL || 
+        strstr(text_obj->valuestring, "选好选好") != NULL ||
+        strstr(text_obj->valuestring, "想好想好") != NULL || 
+        strstr(text_obj->valuestring, "小好小") != NULL) {
         joyinside_log_debug("The word is haotaitai propmt world, drop it.");
         app_audio_play_reset();
         joyinside_cloud_chat_audio_finish();
