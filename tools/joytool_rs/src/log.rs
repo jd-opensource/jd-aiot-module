@@ -202,8 +202,9 @@ impl LogBuffer {
             + self.string_bytes
     }
 
-    /// 向 control 提交一批变化；first 为本批首行绝对序号，None 重绘全部，removed 为淘汰长度，autoscroll 表示用户勾选自动滚动。
-    pub fn render(&self, control: &nwg::RichTextBox, first: Option<u64>, removed: u32, autoscroll: bool)
+    /// 向 control 提交一批变化；first 为本批首行绝对序号，None 重绘全部，removed 为淘汰长度，
+    /// limit 为本次最多消费的行数，autoscroll 表示用户勾选自动滚动；返回已画到的绝对序号（不含）。
+    pub fn render(&self, control: &nwg::RichTextBox, first: Option<u64>, removed: u32, limit: usize, autoscroll: bool) -> u64
     {
         // 跨行高亮可能覆盖前一批尾部；批首已被淘汰时控件里也没有可复用的正文。
         let full = first.is_none_or(|id| id < self.evicted) || self.highlight_terms.iter().any(|term| term.contains('\n'));
@@ -211,14 +212,20 @@ impl LogBuffer {
         {
             let rtf = self.build_rtf();
             text::update_view(control, 0, autoscroll, || text::replace_rtf(control, &rtf));
-            return;
+            return self.evicted + self.lines.len() as u64;
         }
         let start = (first.unwrap() - self.evicted) as usize; // 本批在环形队列的起点。
         let mut content = String::new(); // 仅保存本次写入的文本，段落符占一个码元。
         let mut runs: Vec<(Range<u32>, [u8; 3])> = Vec::new(); // 同色相邻行只向窗口设置一次格式。
         let mut end = 0; // UTF-16 累计偏移，不反复扫描已经构建的前缀。
-        for line in self.lines.range(start..).filter(|line| self.is_visible(line))
+        let mut consumed = 0; // 本次消费的行数，含被过滤行，保证剩余行能在下一次继续。
+        for line in self.lines.range(start..).take(limit) // 一次插入过多非 ASCII 行会让 RichEdit 明显变慢。
         {
+            consumed += 1;
+            if !self.is_visible(line) // 过滤掉的行不占控件空间，但仍算本次消费。
+            {
+                continue;
+            }
             let begin = end; // 当前行在本批内的起点。
             end += text::utf16_len(&line.text) + 1;
             content.push_str(&line.text);
@@ -230,9 +237,10 @@ impl LogBuffer {
                 _ => runs.push((begin..end, color)),
             }
         }
+        let painted_to = self.evicted + (start + consumed) as u64; // 本次画到的绝对位置，调用方据此续画。
         if removed == 0 && content.is_empty() // 没有新增可见行也没有旧行被淘汰。
         {
-            return;
+            return painted_to;
         }
         text::update_view(control, removed, autoscroll, ||
         {
@@ -264,6 +272,7 @@ impl LogBuffer {
                 }
             }
         });
+        painted_to
     }
 
     /// 生成整篇 RTF；颜色表固定包含等级色、九槽高亮和搜索高亮。
@@ -571,7 +580,7 @@ mod tests {
         }
         log.set_highlight(0, "xx");
         log.set_highlight(1, "end\n中");
-        log.render(&view, None, 0, false);
+        log.render(&view, None, 0, usize::MAX, false);
         assert_eq!(text::text_length(&view), 21); // RTF 末尾段落符由控件归一化，不再多算一个码元。
         for (range, slot) in [(4..6, 0), (7..10, 1), (11..12, 1), (19..21, 0)]
         {
@@ -585,10 +594,10 @@ mod tests {
         view.set_selection(7..12);
         assert_eq!(text::selected_text(&view), "end\n中");
         log.clear_highlights();
-        log.render(&view, None, 0, false);
+        log.render(&view, None, 0, usize::MAX, false);
         let removed = log.push(LogLine::monitor("last".into())); // emoji 占两码元，换行占一码元。
         assert_eq!(removed, 4);
-        log.render(&view, Some(3), removed, false);
+        log.render(&view, Some(3), removed, usize::MAX, false);
         assert_eq!(text::selected_text(&view), "end\n中");
         assert_eq!(log.line_range(0), Some(0..7));
     }
@@ -605,7 +614,7 @@ mod tests {
         let mut log = LogBuffer::new(10);
         log.push(LogLine::monitor("a\\b{c}d".into()));
         log.push(LogLine::monitor("中文😀".into()));
-        log.render(&view, None, 0, false);
+        log.render(&view, None, 0, usize::MAX, false);
         view.set_selection(0..text::text_length(&view));
         assert_eq!(text::selected_text(&view), "a\\b{c}d\n中文😀");
     }
@@ -626,7 +635,7 @@ mod tests {
         log.push(LogLine::from_device("I [2] none".into()));
         log.push(LogLine::from_device("I [3] TX two".into()));
         let found = log.search_next(1).unwrap();
-        log.render(&view, None, 0, false);
+        log.render(&view, None, 0, usize::MAX, false);
         let range = log.line_range(found.line_index).unwrap();
         view.set_selection(range.start..range.start + 5);
         let mut fmt = CHARFORMAT2W::default();

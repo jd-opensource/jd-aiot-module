@@ -1061,9 +1061,10 @@ impl App {
         self.draining_events.set(false);
     }
 
-    /// 活跃时保持低延迟，空闲时降低定时唤醒频率。
-    fn adjust_timer_interval(&self) {
+    /// 活跃时保持低延迟，空闲时降低定时唤醒频率；攒着日志待绘制时也要靠节拍收尾。
+    pub(super) fn adjust_timer_interval(&self) {
         let busy = self.monitor_runtime.borrow().search_changed.is_some()
+            || self.monitor_runtime.borrow().pending_first.is_some() // 还有日志没画到控件，需要节拍收尾。
             || !self.events.receiver().is_empty()
             || self.serial.borrow().query().active
             || self.build.borrow().is_running()
@@ -1090,6 +1091,7 @@ impl App {
         if let Some(ticker) = self.ticker.borrow().as_ref() {
             // 云连接和检索防抖需短节拍；单纯连接串口时数据自带 Notice，只按状态栏周期采样。
             let fast = cloud.connected || cloud.connecting || self.monitor_runtime.borrow().search_changed.is_some()
+                || self.monitor_runtime.borrow().pending_first.is_some() // 有日志待绘制时用短节拍收尾。
                 || self.xmodem_controller.is_open();
             ticker.set_interval(if fast { 50 } else { 500 });
         }

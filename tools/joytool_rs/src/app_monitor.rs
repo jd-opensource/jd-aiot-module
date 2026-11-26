@@ -9,7 +9,9 @@
  * ⑤ 打开日志 ─► 文件对话框 + 后台逐行读取 ─► UiEvent::Log ─► 日志模型
  * ⑥ 连接/发送/循环 ─► app_serial 方法 ─► SerialController ─► COM 口
  * ⑦ 编译烧录 ─► run_tool ─► PowerShell worker ─► 事件与状态栏
- * ⑧ 定时器 ─► process_monitor_timers ─[搜索已停 200ms]─► apply_log_filter
+ * ⑧ 定时器 ─► process_monitor_timers ─[搜索已停 200ms]─► apply_log_filter / flush_log_render
+ *
+ * 日志合批：push_log_lines 只把行交给模型，flush_log_render 按 30ms 间隔统一绘制
  * ================================================================== */
 
 use super::*;
@@ -30,6 +32,8 @@ use winapi::um::commctrl::{
 use winapi::um::winuser::{NMHDR, WM_NOTIFY};
 
 const SEARCH_DEBOUNCE: Duration = Duration::from_millis(200);
+const LOG_RENDER_INTERVAL: Duration = Duration::from_millis(30); // 日志绘制间隔，与参照实现的 30ms 渲染节拍一致。
+const LOG_RENDER_MAX_LINES: usize = 1_000; // 单次最多画多少行；一次插入过多非 ASCII 行时 RichEdit 会明显变慢。
 
 /// 命令表自绘颜色：正文、行底色、选中底色、选中文字，均为 COLORREF。
 static COMMAND_TABLE_COLORS: RwLock<[u32; 4]> = RwLock::new([0; 4]);
@@ -38,6 +42,9 @@ static COMMAND_TABLE_COLORS: RwLock<[u32; 4]> = RwLock::new([0; 4]);
 pub(super) struct MonitorRuntime {
     selected_command: Option<usize>,
     pub(super) search_changed: Option<Instant>, // 最后输入时间；防抖到期前主窗口保留节拍。
+    pub(super) pending_first: Option<u64>, // 已进模型但尚未画到控件的首批日志绝对序号。
+    pending_removed: u32, // 尚未画到控件的淘汰前缀长度，单位为 RichEdit UTF-16 码元。
+    last_render: Option<Instant>, // 上次绘制日志的时间，用于限制重绘频率。
     pub rx_count: u64,
     pub loop_running: Arc<AtomicBool>,
     pub loop_thread: Option<thread::JoinHandle<()>>,
@@ -52,6 +59,9 @@ impl Default for MonitorRuntime {
         Self {
             selected_command: None,
             search_changed: None,
+            pending_first: None,
+            pending_removed: 0,
+            last_render: None,
             rx_count: 0,
             loop_running: Arc::new(AtomicBool::new(false)),
             loop_thread: None,
@@ -363,6 +373,7 @@ impl App {
             self.monitor_runtime.borrow_mut().search_changed = None;
             self.apply_log_filter();
         }
+        self.flush_log_render(); // 到刷新间隔就把攒下的日志补画出来，日志停流时也能收尾。
         if self.xmodem_controller.is_open() // 普通串口监视不重写七个闲置的 MCU 按钮。
         {
             self.sync_xmodem_buttons();
@@ -566,6 +577,12 @@ impl App {
     /// 显示当前过滤结果或空提示，保留自动滚动设置。
     pub(super) fn render_monitor_log(&self)
     {
+        {
+            let mut runtime = self.monitor_runtime.borrow_mut(); // 全量重绘已覆盖全部待绘制区间。
+            runtime.pending_first = None;
+            runtime.pending_removed = 0;
+            runtime.last_render = Some(Instant::now());
+        }
         if self.monitor_runtime.borrow().log_hint // 尚无日志时显示提示，不写入日志模型。
         {
             let hint = "尚未连接设备 · 连接后这里显示串口日志"; // 空日志提示不写入模型或日志文件。
@@ -574,11 +591,46 @@ impl App {
         }
         else
         {
-            self.log_model.borrow().render(&self.monitor.log, None, 0, is_checked(&self.monitor.autoscroll_check));
+            self.log_model.borrow().render(&self.monitor.log, None, 0, usize::MAX, is_checked(&self.monitor.autoscroll_check));
         }
     }
 
-    /// 追加同来源的 lines（等级和正文）；record 为本批是否还需写文件，每批只绘制一次。
+    /// 把待绘制日志画到控件；到刷新间隔或积压过多时画一批，剩余行留给下一次节拍。
+    fn flush_log_render(&self)
+    {
+        let mut runtime = self.monitor_runtime.borrow_mut(); // 待绘制区间与上次绘制时间都在这里。
+        let Some(first) = runtime.pending_first else
+        {
+            return;
+        };
+        let model = self.log_model.borrow();
+        let backlog = (model.evicted() + model.total() as u64).saturating_sub(first) as usize; // 还没画到控件的行数。
+        let due = runtime.last_render.is_none_or(|time| time.elapsed() >= LOG_RENDER_INTERVAL); // 是否已到刷新间隔。
+        if !due && backlog < LOG_RENDER_MAX_LINES // 未到间隔且积压不多，继续攒着，避免每行日志都重绘。
+        {
+            return;
+        }
+        let removed = runtime.pending_removed; // 本次要一并删除的已淘汰可见前缀。
+        runtime.pending_removed = 0;
+        runtime.pending_first = None;
+        runtime.last_render = Some(Instant::now());
+        drop(runtime);
+        let painted = model.render(
+            &self.monitor.log,
+            Some(first),
+            removed,
+            LOG_RENDER_MAX_LINES,
+            is_checked(&self.monitor.autoscroll_check),
+        );
+        let tail = model.evicted() + model.total() as u64; // 模型当前末端，用来判断是否还有剩余行。
+        drop(model);
+        if painted < tail // 本次只画了一部分，下一拍从 painted 继续。
+        {
+            self.monitor_runtime.borrow_mut().pending_first = Some(painted);
+        }
+    }
+
+    /// 追加同来源的 lines（等级和正文）；record 为本批是否还需写文件，绘制频率由 flush_log_render 控制。
     pub(super) fn push_log_lines(&self, lines: impl Iterator<Item = (&'static str, String)>, record: bool)
     {
         let mut model = self.log_model.borrow_mut(); // 单次消费的有界模型。
@@ -610,6 +662,8 @@ impl App {
         if model.is_paused() // 暂停期间只更新模型，恢复时统一重绘。
         {
             runtime.log_hint = model.total() == 0;
+            runtime.pending_first = None; // 暂停期间不再补画，避免把暂停后收到的行显示出来。
+            runtime.pending_removed = 0;
             return;
         }
         if runtime.log_hint // 第一批到达时移除界面提示，它不是一行日志。
@@ -617,8 +671,12 @@ impl App {
             self.monitor.log.clear();
             runtime.log_hint = false;
         }
+        runtime.pending_first.get_or_insert(first); // 连续多批只保留最早的未绘制起点。
+        runtime.pending_removed = runtime.pending_removed.saturating_add(removed);
         drop(runtime);
-        model.render(&self.monitor.log, Some(first), removed, is_checked(&self.monitor.autoscroll_check));
+        drop(model);
+        self.flush_log_render();
+        self.adjust_timer_interval(); // 本批被攒下时靠节拍补画，按钮等非事件路径也能收尾。
     }
 
     /// 启动或停止命令表循环发送。
