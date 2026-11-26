@@ -1222,6 +1222,9 @@ static esp_err_t recorder_setup_afe_config(audio_recorder_handle_t rec)
     }
     rec->afe_cfg->agc_init = agc_enable;
     rec->afe_cfg->wakenet_init = wakeup_mode;
+    rec->afe_cfg->agc_compression_gain_db = 9;
+    rec->afe_cfg->agc_target_level_dbfs = 6;
+    rec->afe_cfg->afe_linear_gain = 3;
 
     esp_gmf_afe_manager_cfg_t afe_manager_cfg = DEFAULT_GMF_AFE_MANAGER_CFG(rec->afe_cfg, NULL, NULL, NULL, NULL);
     if (rec->config.afe_feed_task_config.task_stack > 0) {
