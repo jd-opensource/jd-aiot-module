@@ -29,12 +29,16 @@
 
 #include "object_model.h"
 #include "module_spec.h"
+#include "wifi_manager.h"
+#include "cloud.h"
+#include "joyinside_global.h"
+#include "board.h"
 
 #define ARALRM_JOB_FILE_DIR "/v/a"
 #define ALARM_JOB_MAX 24
 #define ALARM_SCHEDULE_MAX 32
 
-#define ALARM_SYSTEM_VOICE "/v/a/alarm.mp3"
+#define ALARM_SYSTEM_VOICE "/v/alarm.mp3"
 
 typedef enum {
     ALARM_PLAY_MODE_SYSTEM_RINGTONE = 0,
@@ -105,6 +109,10 @@ void alarm_play_stop()
 }
 static void alarm_file_play()
 {
+    if (audio_enable_get() && speaker_enable_get()) {
+        board_enable_output(true);
+    }
+
     FILE *fp = fopen(ALARM_SYSTEM_VOICE, "r");
     if (!fp) {
         joyinside_log_err("Open alarm file(%s) error(%d): %s", 
@@ -127,11 +135,12 @@ static void alarm_file_play()
             break;
         }
         app_audio_play((uint8_t *)buf, ret);
-        return;
     }
     _g_alarm->play_flag = false;
     fclose(fp);
     free(buf);
+
+    board_enable_output(false);
     return;
 }
 
@@ -334,6 +343,10 @@ static void cron_job_trigger_callback(cron_job *job)
         audio_chat_exit(-1);
         alarm_file_play();
     } else {
+        if (!wifi_manager_is_connected() || !joyinside_iot_cloud_is_connected()) {
+            alarm_file_play();
+            return;
+        }
         if (joyinside_cloud_is_connected()) {
             audio_chat_exit(-1);
             if (alarm_job->_alarm_text_len > 0) {

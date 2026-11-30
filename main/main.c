@@ -517,6 +517,8 @@ static void net_ready(int event, void *params)
         joyinside_log_debug("net ready but not do something, status: %d", _global->state);
         return;
     }
+
+    cron_alarm_init();
     
     //WIFI Ready
     system_status_set(JOYINSIDE_SYSTEM_STATUES_CONFIGED_WIFIED_AND_INIT);
@@ -1042,7 +1044,7 @@ void app_main(void)
         audio_init(0);
         wifi_manager_init();
         device_timer_init();
-        cron_alarm_init();
+        // cron_alarm_init();
         joyinside_book_init();
         set_default_vol();
         joyinside_timer_create("global_timer", 3000, global_timer, NULL);
