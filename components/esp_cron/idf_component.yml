@@ -1,0 +1,10 @@
+description: ESP-IDF cron expression component
+files:
+  use_gitignore: true
+issues: https://github.com/bubao/esp_cron/issues
+repository: https://github.com/bubao/esp_cron.git
+tags:
+- cron
+- scheduler
+url: https://github.com/bubao/esp_cron
+version: 0.0.7

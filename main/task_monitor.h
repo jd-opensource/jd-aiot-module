@@ -1,3 +1,11 @@
+/*
+ * SPDX-FileCopyrightText: 2025-2026 JD.com, Inc.
+ * SPDX-License-Identifier: GPL-2.0-only
+ *
+ * This file is part of the JoyInside ESP32-S3 firmware.
+ * See the LICENSE and NOTICE files in the project root for details.
+ */
+
 #ifndef TASK_MONITOR_H
 #define TASK_MONITOR_H
 
@@ -29,5 +37,11 @@ esp_err_t get_tasks_info(task_info_t *info_array, size_t *num_tasks);
  * @brief 打印所有任务的详细状态（类似 top 命令）
  */
 void print_tasks_info(void);
+
+/**
+ * @brief 打印当前 LWIP 已占用的 socket 数量及 fd 列表
+ *        用于排查 socket/fd 泄漏（观察 used 是否随时间单调增长）
+ */
+void print_socket_info(void);
 
 #endif // TASK_MONITOR_H

@@ -1,0 +1,26 @@
+
+#
+# Jingdong IoT configure
+#
+# CONFIG_VENDOR_DEFAULT is not set
+# CONFIG_VENDOR_TONGSHIJIE is not set
+# CONFIG_VENDOR_MEILING is not set
+# CONFIG_VENDOR_DEMO is not set
+# CONFIG_VENDOR_ZHIHUASHI is not set
+# CONFIG_VENDOR_XIANGSHAN is not set
+# CONFIG_VENDOR_HAOTAITAI is not set
+CONFIG_VENDOR_MULINSEN_TRACK_SOCKET=y
+CONFIG_VOICE_PATH="voice/default"
+# end of Jingdong IoT configure
+
+#
+# Joyinside LCD
+#
+# CONFIG_JOYINSIDE_LCD_NV3002B_ENABLE is not set
+# end of Joyinside LCD
+
+#
+# Joyinside UART
+#
+CONFIG_JOYINSIDE_UART_BAUDRATE="115200"
+# end of Joyinside UART

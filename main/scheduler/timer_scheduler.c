@@ -1,3 +1,11 @@
+/*
+ * SPDX-FileCopyrightText: 2025-2026 JD.com, Inc.
+ * SPDX-License-Identifier: GPL-2.0-only
+ *
+ * This file is part of the JoyInside ESP32-S3 firmware.
+ * See the LICENSE and NOTICE files in the project root for details.
+ */
+
 #include <stdio.h>
 #include <stdint.h>
 #include <string.h>
@@ -265,7 +273,12 @@ esp_err_t timer_manager_init(void)
     g_timer_manager.initialized = true;
 
     joyinside_log_info("Timer manager initialized with utlist sorted management");
-    xTaskCreate(timer_scheduler_task, "timer_scheduler_task", 4096, NULL, 5, NULL);
+    //xTaskCreate(timer_scheduler_task, "timer_scheduler_task", 4096, NULL, 5, NULL);
+    if (xTaskCreatePinnedToCoreWithCaps(timer_scheduler_task, "timer_s", 
+            4 * 1024, NULL, 5, NULL, tskNO_AFFINITY, MALLOC_CAP_SPIRAM) != pdPASS) {
+                joyinside_log_err("Failed to create timer_scheduler task");
+                vTaskDeleteWithCaps(NULL);
+    }
     return ESP_OK;
 }
 

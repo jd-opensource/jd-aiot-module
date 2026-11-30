@@ -1,0 +1,49 @@
+# SPDX-FileCopyrightText: 2025-2026 JD.com, Inc.
+# SPDX-License-Identifier: GPL-2.0-only
+#
+# Optional build pipeline. It is triggered manually because a full build
+# downloads the remaining ESP-IDF components from the registry and needs a
+# 16 MB ESP32-S3 target image; enable it for pull requests once your runners
+# have network access to components.espressif.com.
+name: build
+
+on:
+  workflow_dispatch:
+    inputs:
+      vendor:
+        description: 'Vendor configuration under configs/ (without the sdkconfig.vendor. prefix)'
+        required: false
+        default: 'default'
+
+permissions:
+  contents: read
+
+jobs:
+  idf-build:
+    name: ESP-IDF build (${{ inputs.vendor }})
+    runs-on: ubuntu-latest
+    container:
+      image: espressif/idf:release-v5.5
+      options: --user root
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure vendor
+        run: cp "configs/sdkconfig.vendor.${{ inputs.vendor }}" sdkconfig.vendor
+
+      - name: Build
+        shell: bash
+        run: |
+          . /opt/esp/idf/export.sh
+          idf.py set-target esp32s3
+          idf.py build
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: joyinside-${{ inputs.vendor }}
+          path: |
+            build/*.bin
+            build/*.elf
+            build/*.map
+          if-no-files-found: warn

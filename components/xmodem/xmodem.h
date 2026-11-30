@@ -1,3 +1,11 @@
+/*
+ * SPDX-FileCopyrightText: 2025-2026 JD.com, Inc.
+ * SPDX-License-Identifier: GPL-2.0-only
+ *
+ * This file is part of the JoyInside ESP32-S3 firmware.
+ * See the LICENSE and NOTICE files in the project root for details.
+ */
+
 #ifndef __XMODEM_H__
 #define __XMODEM_H__
 
@@ -5,6 +13,7 @@
 
 typedef enum {
     SOH = 0x01,
+    STX = 0x02,
     EOT = 0x04,
     ACK = 0x06,
     NACK = 0x15,
@@ -14,7 +23,9 @@ typedef enum {
     CRC16 = 0x43
 } xmodem_control_characters_t;
 
-#define XMODEM_BLOCK_SIZE   128
+#define XMODEM_BLOCK_SIZE       1024
+#define XMODEM_128_BLOCK_SIZE   128
+#define XMODEM_1K_BLOCK_SIZE    1024
 
 typedef struct {
     uint8_t preamble;

@@ -1,3 +1,11 @@
+/*
+ * SPDX-FileCopyrightText: 2025-2026 JD.com, Inc.
+ * SPDX-License-Identifier: GPL-2.0-only
+ *
+ * This file is part of the JoyInside ESP32-S3 firmware.
+ * See the LICENSE and NOTICE files in the project root for details.
+ */
+
 #ifndef __JOYINSIDE_FORMAT_H__
 #define __JOYINSIDE_FORMAT_H__
 
@@ -32,5 +40,9 @@ typedef enum {
 #define UART_PROTOCOL_ERR_DEVICE_NOT_FOUND  (-4)
 #define UART_PROTOCOL_ERR_UNSUPPORTED_REQ   (-5)
 #define UART_PROTOCOL_ERR_TIMEOUT           (-6)
+
+#define UART_SPEC_RESULT_CODE_SUCCESS       (0x0)
+#define UART_SPEC_RESULT_CODE_FAILED        (0x1)
+#define UART_SPEC_RESULT_CODE_UNKNOWN_ERR   (0xFF)
 
 #endif

@@ -1,3 +1,11 @@
+/*
+ * SPDX-FileCopyrightText: 2025-2026 JD.com, Inc.
+ * SPDX-License-Identifier: GPL-2.0-only
+ *
+ * This file is part of the JoyInside ESP32-S3 firmware.
+ * See the LICENSE and NOTICE files in the project root for details.
+ */
+
 #include <stdlib.h>
 #include <stdio.h>
 #include <assert.h>
@@ -259,7 +267,7 @@ static void *xcp_client_thread(void *p)
                 ctx->socket_err = 1;
             } else if (ret > 0) {
                 ctx->recv_buf[ret] = 0;
-                hal_log_warn("recv(%d):%s", ret, ctx->recv_buf);
+                hal_log_debug("recv(%d):%s", ret, ctx->recv_buf);
                 xiot_cloud_msg_t *cloud_msg = xiot_cloud_msg_parse((char *)ctx->recv_buf, ret);
                 if (cloud_msg) {
                     ret = _cloud_msg_pre_process(ctx, cloud_msg);
@@ -363,7 +371,7 @@ int xcp_client_send(void *p, cJSON *data)
         if (json_data) {
             int len = strlen(json_data);
             ret = xcp_write(ctx->xcp, (uint8_t *)json_data, len, WS_CLIENT_SEND_TIMEOUT);
-            hal_log_warn("(%d.%d) %s", len, ret, json_data);
+            hal_log_debug("(%d.%d) %s", len, ret, json_data);
             if (ret != 0) {
                 ctx->socket_err = 1;
                 hal_log_err("ws client send err");

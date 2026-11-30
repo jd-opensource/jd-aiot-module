@@ -1,3 +1,10 @@
+/*
+ * SPDX-FileCopyrightText: 2025-2026 JD.com, Inc.
+ * SPDX-License-Identifier: GPL-2.0-only
+ *
+ * This file is part of the JoyInside ESP32-S3 firmware.
+ * See the LICENSE and NOTICE files in the project root for details.
+ */
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -20,6 +27,8 @@
 #include "joyinside_timer.h"
 //#include "joyinside_player.h"
 #include "audio.h"
+
+#include "joyinside_global.h"
 
 void ble_stop()
 {
@@ -49,7 +58,7 @@ static void ble_config_cb(void *usr_data, const char *server_url,
     }
 
     if (cert_token != NULL) {
-        int ret = global_set_cert_token(cert_token);
+        int ret = cert_token_set(cert_token);
         if (ret != 0) {
             joyinside_log_warn("save cert token: %s failed, ret = %d", cert_token, ret);
         }

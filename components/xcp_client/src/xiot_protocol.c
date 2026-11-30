@@ -1,3 +1,11 @@
+/*
+ * SPDX-FileCopyrightText: 2025-2026 JD.com, Inc.
+ * SPDX-License-Identifier: GPL-2.0-only
+ *
+ * This file is part of the JoyInside ESP32-S3 firmware.
+ * See the LICENSE and NOTICE files in the project root for details.
+ */
+
 #include <string.h>
 #include <assert.h>
 #include <time.h>
@@ -104,7 +112,7 @@ int cJSON_IsInteger(const cJSON *item)
         return -1;
     }
 
-    if (fabs(item->valuedouble) > 1e15) {
+    if (fabs(item->valuedouble) > INT32_MAX) {
         return 0;
     }
 

@@ -1,3 +1,11 @@
+/*
+ * SPDX-FileCopyrightText: 2025-2026 JD.com, Inc.
+ * SPDX-License-Identifier: GPL-2.0-only
+ *
+ * This file is part of the JoyInside ESP32-S3 firmware.
+ * See the LICENSE and NOTICE files in the project root for details.
+ */
+
 #ifndef __UART_PROTOCOL_H__
 #define __UART_PROTOCOL_H__
 
@@ -9,7 +17,10 @@
 extern "C" {
 #endif
 
-#define PROTOCOL_PAYLOAD_MAX_SZIE               (512)
+/* 帧开销：头8字节(magic2 + version2 + action2 + len2) + 校验1字节 */
+#define PROTOCOL_FRAME_OVERHEAD                 (9)
+#define PROTOCOL_MAX_SIZE                       (1024)
+#define PROTOCOL_PAYLOAD_MAX_SIZE               (PROTOCOL_MAX_SIZE - PROTOCOL_FRAME_OVERHEAD)
 
 typedef enum {
     ERROR_NONE = 0,
@@ -23,13 +34,14 @@ typedef enum {
 typedef enum {
     UART_PROTOCOL_MODE_AT = 0,
     UART_PROTOCOL_MODE_XMODEM,
+    UART_PROTOCOL_MODE_XMODEM_NET,  /* 网络xmodem: 由独立线程驱动传输 */
 } uart_protocol_mode_t;
 
 typedef void (*uart_rsp_cb_t)(uint8_t *payload, uint16_t payload_len, void *user_data);
 typedef struct {
     uint16_t action_id;
     uint16_t rsp_action_id;
-    uint8_t payload[PROTOCOL_PAYLOAD_MAX_SZIE];
+    uint8_t payload[PROTOCOL_MAX_SIZE];
     uint16_t payload_len;
     uint32_t timeout_ms;
     uart_rsp_cb_t rsp_cb;
@@ -58,6 +70,8 @@ bool uart_protocol_xmodem_send(uint16_t action_id, uint8_t *payload, uint16_t pa
  */
 int uart_enter_xmodem_mode(char *fireware_path, size_t fireware_size);
 void uart_exit_xmodem_mode(void);
+void uart_exit_xmodem_net_mode(void);
+int uart_enter_xmodem_1k_mode(char *url, char *md5);
 
 #ifdef __cplusplus
 }

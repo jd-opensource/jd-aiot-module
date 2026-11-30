@@ -1,3 +1,11 @@
+/*
+ * SPDX-FileCopyrightText: 2025-2026 JD.com, Inc.
+ * SPDX-License-Identifier: GPL-2.0-only
+ *
+ * This file is part of the JoyInside ESP32-S3 firmware.
+ * See the LICENSE and NOTICE files in the project root for details.
+ */
+
 #ifndef __PROTOCOL_H__
 #define __PROTOCOL_H__
 
@@ -19,6 +27,9 @@
 #define PROTOCOL_CMD_MODEL_PID_REQ              (0x0105)
 #define PROTOCOL_CMD_MODEL_PID_RSP              (0x8105)
 
+#define PROTOCOL_CMD_NET_STATUS_REQ             (0x010D)
+#define PROTOCOL_CMD_NET_STATUS_RSP             (0x810D)
+
 // 模组控制指令
 #define PROTOCOL_CMD_SET_MODEL_PID_REQ          (0x0201)
 #define PROTOCOL_CMD_SET_MODEL_PID_RSP          (0x8201)
@@ -26,6 +37,12 @@
 #define PROTOCOL_CMD_RESTART_RSP                (0x8202)
 #define PROTOCOL_CMD_FACTORY_RESET_REQ          (0x0203)
 #define PROTOCOL_CMD_FACTORY_RESET_RSP          (0x8203)
+
+#define PROTOCOL_CMD_AUDIO_PARAMS_REQ           (0x0204)
+#define PROTOCOL_CMD_AUDIO_PARAMS_RSP           (0x8204)
+
+#define PROTOCOL_CMD_MODULE_RUN_MODE_REQ          (0x0205)
+#define PROTOCOL_CMD_MODULE_RUN_MODE_RSP          (0x8205)
 
 // Spec
 #define PROTOCOL_CMD_PROP_CHANGE_REPORT         (0x0301)
@@ -44,8 +61,8 @@
 #define PROTOCOL_CMD_TONE_GET_RSP               (0x8403)
 #define PROTOCOL_CMD_TONE_SET_REQ               (0x0404)
 #define PROTOCOL_CMD_TONE_SET_RSP               (0x8404)
-#define PROTOCOL_CMD_DIALOGUE_STATUS_REQ        (0x8405)
-#define PROTOCOL_CMD_DIALOGUE_STATUS_RSP        (0x0405)
+#define PROTOCOL_CMD_DIALOGUE_STATUS_REQ        (0x0405)
+#define PROTOCOL_CMD_DIALOGUE_STATUS_RSP        (0x8405)
 #define PROTOCOL_CMD_AUDIO_INTERUPTION_REQ      (0x0406)
 #define PROTOCOL_CMD_AUDIO_INTERUPTION_RSP      (0x8406)
 
@@ -71,7 +88,6 @@
 #define PROTOCOL_CMD_TIMER_SWITCH               (0x0109)
 #define PROTOCOL_CMD_TIMER_SWITCH_RSP           (0x8109)
 
-
 #define PROTOCOL_CMD_RESET_NOTIFY_REQ           (0x010a)
 #define PROTOCOL_CMD_RESET_NOTIFY_RSP           (0x810a)
 
@@ -94,6 +110,27 @@
 
 #define PROTOCOL_CMD_AUDIO_ENABLE_NOTIFY_REQ    (0x040c)
 #define PROTOCOL_CMD_AUDIO_ENABLE_NOTIFY_RES    (0x840c)
+
+#define PROTOCOL_CMD_VOL_CHANGE_NOTIFY_REQ      (0x040D)
+#define PROTOCOL_CMD_VOL_CHANGE_NOTIFY_RSP      (0x840D)
+
+#define PROTOCOL_CMD_TEXT2SPEECH_REQ            (0x040E)
+#define PROTOCOL_CMD_TEXT2SPEECH_RSP            (0x840E)
+
+#define PROTOCOL_CMD_ASR_TEXT_REQ               (0x040F)
+#define PROTOCOL_CMD_ASR_TEXT_RSP               (0x840F)
+
+#define PROTOCOL_CMD_CHAT_TEXT_REQ              (0x0411)
+#define PROTOCOL_CMD_CHAT_TEXT_RSP              (0x8411)
+
+#define PROTOCOL_CMD_CHAT_EMOTION_REQ           (0x0412)
+#define PROTOCOL_CMD_CHAT_EMOTION_RSP           (0x8412)
+
+#define PROTOCOL_CMD_WAKEUP_REQ                 (0x0413)
+#define PROTOCOL_CMD_WAKEUP_RSP                 (0x8413)
+
+#define PROTOCOL_CMD_SPEAKER_PA_ENABLE_REQ      (0x0414)
+#define PROTOCOL_CMD_SPEAKER_PA_ENABLE_RSP      (0x8414)
 
 /**
  * @brief OTA
@@ -132,10 +169,21 @@ void protocol_write_model_status(uint8_t *data, uint16_t len, void *user_data);
 
 void protocol_read_ota_start(uint8_t *data, uint16_t len, void *user_data);
 
-void protocol_write_talk_status(uint8_t *data, uint16_t len, void *user_data);
+typedef enum {
+    UART_CHAT_OVER,
+    UART_CHAT_START,
+    UART_CHAT_INPUT,
+    UART_CHAT_OUTPUT,
+}uart_chat_status_t;
+
+void protocol_write_talk_status(uart_chat_status_t state);
+
+void protocol_write_wakeup_status();
 
 void protocol_write_tts_sentence(uint8_t *data, uint16_t len, void *user_data);
 
 void protocol_write_audio_enable_notify(bool mute);
+
+void protocol_write_vol_change_notify();
 
 #endif

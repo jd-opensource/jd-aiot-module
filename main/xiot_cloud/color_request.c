@@ -1,3 +1,11 @@
+/*
+ * SPDX-FileCopyrightText: 2025-2026 JD.com, Inc.
+ * SPDX-License-Identifier: GPL-2.0-only
+ *
+ * This file is part of the JoyInside ESP32-S3 firmware.
+ * See the LICENSE and NOTICE files in the project root for details.
+ */
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -18,7 +26,17 @@
 #include "color_request.h"
 
 #define COLOR_GATEWAY_APPID         "jdsmart-device-iot"
-#define COLOR_GATEWAY_SECRET_KEY    "400bd242e7c543b2a99ef4619fa3e3c5"
+
+/*
+ * 颜色网关签名密钥不随开源仓库分发。
+ * 如需使用颜色/灯效请求，请从 JoyInside 控制台获取该密钥并在本地构建中注入；
+ * 未配置时 color_request() 会直接返回错误，不影响配网、对话与 OTA 主流程。
+ *
+ * The color-gateway signing key is not distributed with this repository.
+ * Configure it in a local build; when it is empty color_request() fails fast and
+ * the main provisioning/dialogue/OTA flows are unaffected.
+ */
+#define COLOR_GATEWAY_SECRET_KEY    ""
 
 #define INSTANCES_FUNCTIONID        "xiot_getInstances"
 #define RESOURCES_FUNCTIONID        "V2_xiot_getResources"
@@ -212,6 +230,12 @@ joyinside_err_t color_request(color_params_t *params)
     // snprintf(buff, SIGNATURE_BUFFER_SIZE, "%s&%s&%s&%s", appid, post_body, functionid, timestamp_str);
     snprintf(buff, SIGNATURE_BUFFER_SIZE, "%s&%s&%s", appid, functionid, timestamp_str);
     joyinside_log_debug("signature data: %s", buff);
+
+    if (strlen(COLOR_GATEWAY_SECRET_KEY) == 0) {
+        joyinside_log_err("Color gateway secret is not configured; skip signing.");
+        ret = JOYINSIDE_ERR_INVALID_ARG;
+        goto color_request_end;
+    }
 
     uint8_t output[32] = {0x00};
     ret = hmac_sha256_sign((const unsigned char *)COLOR_GATEWAY_SECRET_KEY, 

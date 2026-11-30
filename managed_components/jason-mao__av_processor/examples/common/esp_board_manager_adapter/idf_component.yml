@@ -1,0 +1,9 @@
+version: 0.5.3
+description: Board support package manager for Espressif SOC
+
+dependencies:
+  espressif/esp_board_manager:
+    version: ^0.5.11
+    public: true
+  espressif/esp_lcd_touch: ^1.1.2
+  espressif/esp_lvgl_port: '*'

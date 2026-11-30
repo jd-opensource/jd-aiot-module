@@ -1,3 +1,10 @@
+/*
+ * SPDX-FileCopyrightText: 2025-2026 JD.com, Inc.
+ * SPDX-License-Identifier: GPL-2.0-only
+ *
+ * This file is part of the JoyInside ESP32-S3 firmware.
+ * See the LICENSE and NOTICE files in the project root for details.
+ */
 
 #ifndef __JD_DEVICE_MODEL_H__
 #define __JD_DEVICE_MODEL_H__
@@ -63,6 +70,8 @@ enum {
     JD_DEV_MODEL_CMD_PROVISION_DATA_UPDATE,
     JD_DEV_MODEL_CMD_CONFIGURE_STATUS_GET,
     JD_DEV_MODEL_CMD_CONFIGURE_STATUS,
+    JD_DEV_MODEL_CMD_WIFI_LIST_GET = 0x28,
+    JD_DEV_MODEL_CMD_WIFI_LIST = 0x29,
     JD_DEV_MODEL_CMD_TRANSPARENT_DATA = 0x80,
     JD_DEV_MODEL_CMD_UNKNOWN = 0xff,
 };

@@ -1,3 +1,9 @@
+# SPDX-FileCopyrightText: 2025-2026 JD.com, Inc.
+# SPDX-License-Identifier: GPL-2.0-only
+#
+# This file is part of the JoyInside ESP32-S3 firmware.
+# See the LICENSE and NOTICE files in the project root for details.
+
 menu "Jingdong IoT configure"
 	
 	help
@@ -12,138 +18,82 @@ choice VENDOR_CHOICE
 
 	config VENDOR_DEFAULT
 		bool "default vendor, wakeup word is nihaodongdong"
+		select SR_WN_WN9_NIHAODONGDONG_TTS2
 	
 	config VENDOR_TONGSHIJIE
 		bool "tongshijie vendor, wakeup word is xiaotongxiaotong"
+		select SR_WN_WN9_NIHAODONGDONG_TTS2
+		select SR_WN_WN9L_XIAO3TONG2XIAO3TONG2
 
 	config VENDOR_MEILING
 		bool "meiling vendor, wakeup word is nihaodongdong"
+		select SR_WN_WN9_NIHAODONGDONG_TTS2
 
 	config VENDOR_DEMO
 		bool "joyinisde demo board, wakeup word is nihaodongdong"
+		select SR_WN_WN9_NIHAODONGDONG_TTS2
 
 	config VENDOR_ZHIHUASHI
-		bool "zhihuashi vendor. wakup word is nihaodongdong"
-
-endchoice
-
-choice DIALOGUE_MODE
-	prompt "Dialogue Mode"
-	default DIALOGUE_SINGLE
-	help
-		"select the dialogue model"
+		bool "zhihuashi vendor, wakeup word is nihaodongdong"
+		select SR_WN_WN9_NIHAODONGDONG_TTS2
 	
-	config DIALOGUE_SINGLE
-		bool "Single-turn Dialogue"
+	config VENDOR_XIANGSHAN
+		bool "xiangshan vendor, wakeup word is nihaodongdong"
+		select SR_WN_WN9_NIHAODONGDONG_TTS2
 	
-	config DIALOGUE_MULITI
-		bool "Multi-turn Dialogue"
-
-endchoice
-
-choice VOLUME_MODE
-	prompt "volume mode"
-	default USE_VOLUME_DEFALUT_MAP
-	help
-		"select the volume mode"
-
-	config USE_VOLUME_DEFALUT_MAP
-		bool "Default volue map"
-
-	config USE_LOGARITHMIC_FUCTION_MODEL
-		bool "Logarithmic function model"
-
-	config USE_LOGARITHMIC_FUCTION_MODEL_VOL_MAX
-		string "Logarithmic function model max volume"
-		default "00.00"
-		depends on USE_LOGARITHMIC_FUCTION_MODEL
+	config VENDOR_HUIDA_TOILET
+		bool "huida vendor, product toilet, wakeup word is nihaodongdong."
+		select SR_WN_WN9_NIHAODONGDONG_TTS2
 	
-	config USE_LOGARITHMIC_FUCTION_MODEL_VOL_MIN
-		string "Logarithmic function model min volume"
-		default "-30.00"
-		depends on USE_LOGARITHMIC_FUCTION_MODEL
+	config VENDOR_AILISHITE
+		bool "ailishite vendor, wakeup word is nihaodongdong."
+		select SR_WN_WN9_NIHAODONGDONG_TTS2
+
+	config VENDOR_HAOTAITAI
+		bool "haotaitai vendor, wakeup word is haotaitai."
+		select SR_WN_WN9L_XIAO3HAO3XIAO3HAO3V1
 	
-	config USE_LOGARITHMIC_FUCTION_MODEL_CURVE_K
-		string "Logarithmic function VOLCURVE_K value"
-		default "3.0"
-		depends on USE_LOGARITHMIC_FUCTION_MODEL
+	config VENDOR_HUIDA_SHOWERHEAD
+		bool "huida vendor, product showerhead, wakeup word is nihaodongdong."
+		select SR_WN_WN9_NIHAODONGDONG_TTS2
+	
+	config VENDOR_LEISHI_FLOORLAMP
+		bool "leishi vendor, product floor lamp, wakeup word is nihaodongdong."
+		select SR_WN_WN9_NIHAODONGDONG_TTS2
 
-	config USE_CUSTOM_VOLUME_MAP
-		bool "Custon volume map"
-		help
-		  Use the default valume map
-		  Volume 1,   db = -30.00 
-		  Volume 10,  db = -27.00 
-		  Volume 20,  db = -24.00 
-		  Volume 30,  db = -21.00 
-		  Volume 40,  db = -18.00
-		  Volume 50,  db = -15.00 
-		  Volume 60,  db = -12.00  
-		  Volume 70,  db = -09.00  
-		  Volume 80,  db = -06.00  
-		  Volume 90,  db = -03.00  
-		  Volume 100, db = -00.00 
-		
+	config VENDOR_HUIPU_DESK_LAMP
+		bool "huipu vendor, product desk lamp, wakeup word is nihaodongdong"
+		select SR_WN_WN9_NIHAODONGDONG_TTS2
 
-	config CUSTOM_VOLUME_100
-		string "volume 100 dbs"
-		default "-00.00"
-		depends on USE_CUSTOM_VOLUME_MAP
+	config VENDOR_MULINSEN_TRACK_SOCKET
+		bool "mulinsen vendor, product track socket, wakeup word is nihaodongdong"
+		select SR_WN_WN9_NIHAODONGDONG_TTS2
 
-	config CUSTOM_VOLUME_90
-		string "volume 90 dbs"
-		default "-03.00"
-		depends on USE_CUSTOM_VOLUME_MAP
-
-	config CUSTOM_VOLUME_80
-		string "volume 80 dbs"
-		default "-06.00"
-		depends on USE_CUSTOM_VOLUME_MAP
-
-	config CUSTOM_VOLUME_70
-		string "volume 70 dbs"
-		default "-09.00"
-		depends on USE_CUSTOM_VOLUME_MAP
-
-	config CUSTOM_VOLUME_60
-		string "volume 60 dbs"
-		default "-12.00"
-		depends on USE_CUSTOM_VOLUME_MAP
-
-	config CUSTOM_VOLUME_50
-		string "volume 50 dbs"
-		default "-15.00"
-		depends on USE_CUSTOM_VOLUME_MAP
-
-	config CUSTOM_VOLUME_40
-		string "volume 40 dbs"
-		default "-18.00"
-		depends on USE_CUSTOM_VOLUME_MAP
-
-	config CUSTOM_VOLUME_30
-		string "volume 30 dbs"
-		default "-21.00"
-		depends on USE_CUSTOM_VOLUME_MAP
-
-	config CUSTOM_VOLUME_20
-		string "volume 20 dbs"
-		default "-24.00"
-		depends on USE_CUSTOM_VOLUME_MAP
-
-	config CUSTOM_VOLUME_10
-		string "volume 10 dbs"
-		default "-27.00"
-		depends on USE_CUSTOM_VOLUME_MAP
-
-	config CUSTOM_VOLUME_1
-		string "volume 1 dbs"
-		default "-30.00"
-		depends on USE_CUSTOM_VOLUME_MAP
+	config VENDOR_DOCOX_COSMETIC_MIRROR
+		bool "docox vendor, product cosmetic mirror, wakeup word is mojingmojing"
+		select SR_WN_WN10_MO2JING4MO2JING4
+		select SR_WN_WN10_NI3HAO3DONG1DONG1
+	
+	config VENDOR_LUFU_MATTRESS
+		bool "docox lufu , product mattress, wakeup word is nihaodongdong."
+		select SR_WN_WN9_NIHAODONGDONG_TTS2
+	
+	config VENDOR_TIANKANG_MATTRESS
+		bool "docox tiankang , product mattress, wakeup word is nihaodongdong."
+		select SR_WN_WN9_NIHAODONGDONG_TTS2
 
 endchoice
 
 config VOICE_PATH
-	string "voice bin path"
+	string
+	default "voice/tongshijie" if VENDOR_TONGSHIJIE
+	default "voice/haotaitai" if VENDOR_HAOTAITAI
+	default "voice/meiling" if  VENDOR_MEILING
+	default "voice/demo" if  VENDOR_DEMO
+	default "voice/40309" if  VENDOR_HUIDA_TOILET
+	default "voice/40309" if  VENDOR_LUFU_MATTRESS
+	default "voice/40309" if  VENDOR_AILISHITE
+	default "voice/40619" if  VENDOR_TIANKANG_MATTRESS
 	default "voice/default"
 	help
 	  "Set the voice partition path."
@@ -160,3 +110,40 @@ menu "Joyinside LCD"
 
 endmenu
 
+menu "Joyinside UART"
+	config JOYINSIDE_UART_BAUDRATE
+		string "MCU Serial port baud rate"
+		default "115200"
+		help
+			"Set MCU Serial Port Baud rate of communication protocol"
+endmenu
+
+menu "Joyinside Debug"
+	config TD_ENABLE_DEBUG_LOG
+		bool "Enable time-delay debug probe (X/Y latency log)"
+		default n
+		help
+			Build the end-to-end latency probe (main/lat_probe.c) and the
+			measurement hooks scattered in audio.c / joyinside.c.
+			X = local AFE VAD_END -> cloud ASR IS_FINAL.
+			Y = cloud ASR IS_FINAL -> first TTS binary frame of the turn.
+			Disable it for production builds: all hooks collapse into no-ops
+			and the probe translation unit becomes empty.
+endmenu
+
+# Dependency solving stub: when checking for newer dependency versions, the
+# component manager runs an extra solve that ignores dependencies.lock. That
+# solve may probe esp_codec_dev 2.0.0-beta1, whose optional dependency
+# usb_host_uac is pulled in only when CODEC_UAC_SUPPORT is enabled. The option
+# is normally defined by the usb_host_uac component itself, so when that
+# component is not installed the solver cannot read its value, records it as a
+# missing kconfig key and exits with status code 10, which ends the build with
+# "Missing required kconfig option after retry". Defining it here as n makes
+# the condition evaluable. A prompt is required: symbols without a prompt are
+# never written to sdkconfig.json and are therefore invisible to the solver.
+config CODEC_UAC_SUPPORT
+	bool "USB Audio Class support (keep disabled)"
+	default n
+	help
+		This project does not use USB Audio, keep it disabled. The option only
+		exists so that dependency solving gets a defined value.

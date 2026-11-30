@@ -1,3 +1,11 @@
+/*
+ * SPDX-FileCopyrightText: 2025-2026 JD.com, Inc.
+ * SPDX-License-Identifier: GPL-2.0-only
+ *
+ * This file is part of the JoyInside ESP32-S3 firmware.
+ * See the LICENSE and NOTICE files in the project root for details.
+ */
+
 #include <string.h>
 #include "dev_info.h"
 #include "joyinside_kv.h"
@@ -9,6 +17,7 @@
 // #include "global.h"
 #include "protocol.h"
 
+#include "joyinside_global.h"
 
 #define TIMER_DEFAULT_NAME      "timer"
 
@@ -38,73 +47,58 @@ static void device_timer_cb(void *user_data)
         joyinside_log_err("malloc props failed\r\n");
         return;
     }
+    props->infos = (xiot_prop_info_t *)calloc(4, sizeof(xiot_prop_info_t));
+    if (!props->infos) {
+        joyinside_log_err("malloc props->infos fail \r\n");
+        free(props);
+        return;
+    }
+    props->vals = (xiot_prop_val_t *)calloc(4, sizeof(xiot_prop_val_t));
+    if (!props->vals) {
+        joyinside_log_err("malloc props->vals fail \r\n");
+        free(props->infos);
+        free(props);
+        return;
+    }
+
     if (timer_p->is_countdown) {
-        props->prop_cnt = COUNTDOWN_COMBINATION_NUM;
-        props->infos = (xiot_prop_info_t *)calloc(COUNTDOWN_COMBINATION_NUM, sizeof(xiot_prop_info_t));
-        if (!props->infos) {
-            joyinside_log_err("malloc props->infos fail \r\n");
-            free(props);
-            return;
-        }
-        props->vals = (xiot_prop_val_t *)calloc(COUNTDOWN_COMBINATION_NUM, sizeof(xiot_prop_val_t));
-        if (!props->vals) {
-            joyinside_log_err("malloc props->vals fail \r\n");
-            free(props->infos);
-            free(props);
-            return;
-        }
-
-        props->infos[TIMER_COMBINATION_TIME].piid = XIOT_PIID_TIME;
-        props->vals[TIMER_COMBINATION_TIME].type = XIOT_PROPERTY_TYPE_UINT32;
-        props->vals[TIMER_COMBINATION_TIME].u = timer_p->timestamp_sec;
-
-        props->infos[TIMER_COMBINATION_TIME].piid = XIOT_PIID_SWITCH;
-        props->vals[TIMER_COMBINATION_TIME].type = XIOT_PROPERTY_TYPE_BOOL;
-        props->vals[TIMER_COMBINATION_TIME].u = timer_p->on_off;
-
-        props->infos[TIMER_COMBINATION_TIME].piid = XIOT_PIID_VAL;
-        props->vals[TIMER_COMBINATION_TIME].type = XIOT_PROPERTY_TYPE_BOOL;
-        props->vals[TIMER_COMBINATION_TIME].u = timer_p->valid;
+        props->prop_cnt = 4;
         
-        props->infos[TIMER_COMBINATION_TIME].piid = XIOT_PIID_COUNTDOWN;
-        props->vals[TIMER_COMBINATION_TIME].type = XIOT_PROPERTY_TYPE_UINT32;
-        props->vals[TIMER_COMBINATION_TIME].u = timer_p->countdown_sec;
+        props->infos[0].piid = SRV_TIMER_PROP_TIME_ID;
+        props->vals[0].type = XIOT_PROPERTY_TYPE_UINT32;
+        props->vals[0].u = timer_p->timestamp_sec;
 
-        props->infos[TIMER_COMBINATION_COUNTDOWN].piid = XIOT_PIID_COUNTDOWN;
-        props->vals[TIMER_COMBINATION_COUNTDOWN].type = XIOT_PROPERTY_TYPE_UINT32;
-        props->vals[TIMER_COMBINATION_COUNTDOWN].u = timer_p->countdown_sec;
+        props->infos[1].piid = SRV_TIMER_PROP_SWITCH_ID;
+        props->vals[1].type = XIOT_PROPERTY_TYPE_BOOL;
+        props->vals[1].u = timer_p->on_off;
+
+        props->infos[2].piid = SRV_TIMER_PROP_ENABLE_ID;
+        props->vals[2].type = XIOT_PROPERTY_TYPE_BOOL;
+        props->vals[2].u = timer_p->valid;
+        
+        props->infos[3].piid = SRV_TIMER_PROP_COUNTDOWN_ID;
+        props->vals[3].type = XIOT_PROPERTY_TYPE_UINT32;
+        props->vals[3].u = timer_p->countdown_sec;
     } else {
-        props->prop_cnt = TIMER_COMBINATION_NUM;
-        props->infos = (xiot_prop_info_t *)calloc(TIMER_COMBINATION_NUM, sizeof(xiot_prop_info_t));
-        if (!props->infos) {
-            joyinside_log_err("malloc props->infos fail \r\n");
-            free(props);
-            return;
-        }
-        props->vals = (xiot_prop_val_t *)calloc(TIMER_COMBINATION_NUM, sizeof(xiot_prop_val_t));
-        if (!props->vals) {
-            joyinside_log_err("malloc props->vals fail \r\n");
-            free(props->infos);
-            free(props);
-            return;
-        }
-        props->infos[TIMER_COMBINATION_TIME].piid = XIOT_PIID_TIME;
-        props->vals[TIMER_COMBINATION_TIME].type = XIOT_PROPERTY_TYPE_UINT32;
-        props->vals[TIMER_COMBINATION_TIME].u = timer_p->timestamp_sec;
+        props->prop_cnt = 3;
 
-        props->infos[TIMER_COMBINATION_SWITCH].piid = XIOT_PIID_SWITCH;
-        props->vals[TIMER_COMBINATION_SWITCH].type = XIOT_PROPERTY_TYPE_BOOL;
-        props->vals[TIMER_COMBINATION_SWITCH].u = timer_p->on_off;
+        props->infos[0].piid = SRV_TIMER_PROP_TIME_ID;
+        props->vals[0].type = XIOT_PROPERTY_TYPE_UINT32;
+        props->vals[0].u = timer_p->timestamp_sec;
 
-        props->infos[TIMER_COMBINATION_VAL].piid = XIOT_PIID_VAL;
-        props->vals[TIMER_COMBINATION_VAL].type = XIOT_PROPERTY_TYPE_BOOL;
-        props->vals[TIMER_COMBINATION_VAL].u = timer_p->valid;
+        props->infos[1].piid = SRV_TIMER_PROP_SWITCH_ID;
+        props->vals[1].type = XIOT_PROPERTY_TYPE_BOOL;
+        props->vals[1].u = timer_p->on_off;
+
+        props->infos[2].piid = SRV_TIMER_PROP_ENABLE_ID;
+        props->vals[2].type = XIOT_PROPERTY_TYPE_BOOL;
+        props->vals[2].u = timer_p->valid;
     }
     char ids[XIOT_CLOUD_MSG_ID_STRING_SIZE] = {0};
     xcp_client_get_packet_id(get_xcp_client_ctx(), ids);
     xiot_prop_info_t xiot_info  = {0};
-    xiot_info.did = global_get_did();
-    xiot_info.siid = XIOT_SRV_TIMER;
+    xiot_info.did = did_get()?did_get():"@@@@@@@@";
+    xiot_info.siid = SRV_TIMER_ID;
     xiot_info.piid = timer_p->piid;
 
     xiot_prop_val_t xiot_val = {0};
@@ -159,7 +153,7 @@ int timer_props_reset(void)
 int device_set_timer(uint32_t piid, uint32_t timestamp, uint32_t countdown_sec, bool on_off, bool valid)
 {
     timer_task_t *task = NULL;
-    if (piid == XIOT_PIID_COUNTDOWN_TIMER) {
+    if (piid == SRV_TIMER_PROP_COUNTDOWN_TIMER_ID) {
         delete_oneshot_task(timer_props[TIMER_PROP_MAX_NUM - 1].timer_id);
         timer_props[TIMER_PROP_MAX_NUM - 1].is_countdown = true;
         timer_props[TIMER_PROP_MAX_NUM - 1].timestamp_sec = timestamp;
@@ -178,7 +172,7 @@ int device_set_timer(uint32_t piid, uint32_t timestamp, uint32_t countdown_sec, 
             timer_props[TIMER_PROP_MAX_NUM - 1].timer_id = 0;
         }
     } else {
-        int index = piid - XIOT_PIID_TIMER_1;
+        int index = piid - SRV_TIMER_PROP_TIMER_1_ID;
         delete_oneshot_task(timer_props[index].timer_id);
         timer_props[index].is_countdown = false;
         timer_props[index].timestamp_sec = timestamp;
@@ -208,10 +202,12 @@ int device_set_timer(uint32_t piid, uint32_t timestamp, uint32_t countdown_sec, 
 
 timer_prop_t *device_get_timer(uint32_t piid)
 {
-    if ((piid < XIOT_PIID_TIMER_MAX) && (piid >= XIOT_PIID_TIMER_1)) {
-        return &timer_props[piid - XIOT_PIID_TIMER_1];
-    } else {
+    if ((piid <= SRV_TIMER_PROP_TIMER_24_ID) && (piid >= SRV_TIMER_PROP_TIMER_1_ID)) {
+        return &timer_props[piid - SRV_TIMER_PROP_TIMER_1_ID];
+    } else if (piid == SRV_TIMER_PROP_COUNTDOWN_TIMER_ID) {
         return &timer_props[TIMER_PROP_MAX_NUM - 1];
+    } else {
+        return NULL;
     }
 }
 

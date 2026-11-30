@@ -1,3 +1,11 @@
+/*
+ * SPDX-FileCopyrightText: 2025-2026 JD.com, Inc.
+ * SPDX-License-Identifier: GPL-2.0-only
+ *
+ * This file is part of the JoyInside ESP32-S3 firmware.
+ * See the LICENSE and NOTICE files in the project root for details.
+ */
+
 #include <stdio.h>
 #include <string.h>
 #include <ctype.h>
@@ -38,6 +46,11 @@
 
 static int _joyinside_log_level = JOYINSIDE_LOG_LEVEL_VERBOSE;
 static joyinside_log_func_t __joyinside_log_func = printf;
+
+int joyinside_log_get_level(void)
+{
+    return _joyinside_log_level;
+}
 
 void joyinside_log_set_level(int level)
 {
@@ -102,8 +115,19 @@ void joyinside_log_printf(int level, const char *fmt, ...)
     va_list ap;
     va_start(ap, fmt);
     b_len += vsnprintf(buf + b_len, LOG_BUF_SIZE - b_len - 1, fmt, ap);
+    if (b_len < 0) {
+        return;
+    }
+    if (b_len >= LOG_BUF_SIZE) {
+        b_len = LOG_BUF_SIZE - 1;
+    }
     va_end(ap);
-    while (buf[b_len - 1] == '\n' || buf[b_len - 1] == '\r') {
+    if (b_len < 0) {
+        return;
+    }
+    if (b_len >= LOG_BUF_SIZE ) 
+        b_len = LOG_BUF_SIZE -1;
+    while (b_len > 0 && (buf[b_len - 1] == '\n' || buf[b_len - 1] == '\r')) {
         b_len--;
     }
     buf[b_len] = '\0';

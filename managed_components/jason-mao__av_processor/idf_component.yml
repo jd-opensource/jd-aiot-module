@@ -1,0 +1,65 @@
+dependencies:
+  espressif/esp_audio_codec:
+    public: true
+    version: ^2.5.0
+  espressif/esp_audio_effects:
+    public: true
+    version: ^1.3.0
+  espressif/esp_audio_render:
+    public: true
+    version: ^1.0.0
+  espressif/esp_audio_simple_player:
+    public: true
+    version: ^1.0.0
+  espressif/esp_capture:
+    public: true
+    rules:
+    - if: $CONFIG{VIDEO_PROCESSOR_ENABLE} == True
+    version: ^1.0.0
+  espressif/esp_codec_dev:
+    require: public
+    version: ~1.5
+  espressif/esp_hls_stream:
+    public: true
+    rules:
+    - if: $CONFIG{AUDIO_PROCESSOR_IMPL_GMF} == True
+    version: ^1.0.0
+  espressif/esp_video_codec:
+    public: true
+    rules:
+    - if: $CONFIG{VIDEO_PROCESSOR_ENABLE} == True
+    version: ^0.5
+  espressif/gmf_ai_audio:
+    public: true
+    rules:
+    - if: target in [esp32p4, esp32s3, esp32, esp32c3, esp32c5, esp32c6, esp32s2,
+        esp32s31]
+    version: 1.1.1
+  espressif/media_lib_sal:
+    public: true
+    rules:
+    - if: $CONFIG{AUDIO_PROCESSOR_IMPL_GMF} == True
+    version: ^1.0.0
+description: Audio/Video Processor module for ESP-GMF
+documentation: https://github.com/espressif/esp-adf/blob/master/components/av_processor/README.md
+files:
+  exclude:
+  - .git/**/*
+  - .agents/**/*
+  - .codex/**/*
+  - .vscode/**/*
+  - dist/**/*
+  - '**/*.tgz'
+  - examples/**/*.tar.gz
+  - examples/**/build/**/*
+  - examples/**/managed_components/**/*
+  - examples/audio_afe/esp-sr/**/*
+  - xiaogutongxuev3.1/**/*
+  use_gitignore: true
+issues: https://github.com/espressif/esp-adf/issues
+tags:
+- gmf
+- multimedia
+- agent
+- av_processor
+version: 0.7.1

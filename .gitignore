@@ -1,0 +1,38 @@
+# Build artifacts
+build/
+build_pyi/
+dist/
+
+# Vendored/generated assets that are not part of the source release
+images/
+temp_code/
+
+# ESP-IDF component manager cache; the two components required for offline
+# builds are committed below, everything else is resolved from the registry.
+managed_components/*
+!managed_components/.gitkeep
+!managed_components/jason-mao__av_processor/**
+!managed_components/espressif__esp-sr/**
+
+# Local SDK configuration is generated from configs/ and must not be committed.
+sdkconfig
+sdkconfig.old
+
+# The dependency lock file is regenerated locally; release managers commit it
+# explicitly with `git add -f dependencies.lock` so that published releases pin
+# every third-party version (see docs/compliance.md).
+dependencies.lock
+
+# Editors and OS files
+.DS_Store
+.vscode/
+.idea/
+*.swp
+*.swo
+.history/
+
+# Tooling caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.codegraph/

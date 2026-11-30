@@ -1,9 +1,20 @@
+/*
+ * SPDX-FileCopyrightText: 2025-2026 JD.com, Inc.
+ * SPDX-License-Identifier: GPL-2.0-only
+ *
+ * This file is part of the JoyInside ESP32-S3 firmware.
+ * See the LICENSE and NOTICE files in the project root for details.
+ */
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <ctype.h>
 #include <time.h>
 #include <stdint.h>
+
+#include <esp_heap_caps.h>
+
 #include "cJSON.h"
 #include "mbedtls/md.h"
 
@@ -21,13 +32,18 @@
 
 #include "dev_info.h"
 
-#include <esp_heap_caps.h>
+#include "joyinside_global.h"
+
+
 
 #define COLOR_API_URL(buf, len, server, timestamp_str, sign) \
     snprintf(buf, len, "%s&t=%s&sign=%s", server, timestamp_str, sign);
 
 
-#define IOT_COLOR_GATEWAY_SECRET_KEY              "400bd242e7c543b2a99ef4619fa3e3c5"
+/*
+ * 颜色网关密钥不在开源版本中提供，见 main/xiot_cloud/color_request.c 的说明。
+ * The color-gateway key is intentionally not bundled; see color_request.c.
+ */
 #define IOT_COLOR_GATEWAY_APP_ID                  "jdsmart-device-iot"
 
 #define CERT_URL                    "xiot.cert.obtain.url"
@@ -49,40 +65,13 @@ extern void print_mem(char *msg);
 static int request_cert_process(unsigned char *response, int len, void *params)
 {
     print_mem("request_cert_process 1");
-    int number;
-    int json_len;
-    char hex_len_str[16] = {0x00};
+
     cJSON *root = NULL;
     int ret = JOYINSIDE_ERR_OK;
     
-    char *json_str = heap_caps_malloc(len, MALLOC_CAP_SPIRAM);
-    if (!json_str) {
-        joyinside_log_err("Failed to allocate memory for JSON string");
-        ret = -JOYINSIDE_ERR_NO_MEM;
-        goto request_cert_process_end;
-    }
-    // 解析数据格式: 十六进制长度 + \r\n + JSON数据 + \r\n + 结束标志
-    int result = sscanf((const char *)response, "%15s\r\n%2047[^\r\n]\r\n%d", hex_len_str, json_str, &number);
-    if (result != 3) {
-        joyinside_log_err("Failed to parse buffer format, expected 3 fields, got %d", result);
-        ret = -JOYINSIDE_ERR_FAIL;
-        goto request_cert_process_end;
-    }
-    
-    // 将十六进制长度转换为十进制
-    json_len = (int)strtol(hex_len_str, NULL, 16);
-    joyinside_log_debug("Parsed hex length: %s -> %d bytes, JSON: %.30s...", hex_len_str, json_len, json_str);
-    
-    // 验证JSON长度
-    int actual_json_len = strlen(json_str);
-    if (actual_json_len != json_len) {
-        joyinside_log_warn("JSON length mismatch: expected %d, actual %d", json_len, actual_json_len);
-        // 使用实际长度，但记录警告
-        json_len = actual_json_len;
-    }
 
     // 解析JSON数据
-    root = cJSON_ParseWithLengthOpts(json_str, json_len, NULL, 0);
+    root = cJSON_ParseWithLengthOpts((const char *)response, len, NULL, 0);
     if (root == NULL || !cJSON_IsObject(root)) {
         joyinside_log_err("Failed to parse JSON");
         ret = -JOYINSIDE_ERR_FAIL;
@@ -131,7 +120,7 @@ static int request_cert_process(unsigned char *response, int len, void *params)
         goto request_cert_process_end;
     }
     print_mem("request_cert_process 3");
-    if (global_set_did(did->valuestring) != JOYINSIDE_OK) {
+    if (did_set(did->valuestring) != JOYINSIDE_OK) {
         joyinside_log_err("Failed to save did field");
         ret = -JOYINSIDE_ERR_FAIL;
         goto request_cert_process_end;
@@ -157,10 +146,6 @@ request_cert_process_end:
     
     if (root)
         cJSON_Delete(root);
-    
-    if (json_str) {
-        heap_caps_free(json_str);
-    }
     print_mem("request_cert_process 5");
     joyinside_log_info("Certificate retrieval completed successfully.....");
     return ret;
@@ -197,43 +182,10 @@ request_dev_cert_end:
 
 static int public_config_process(unsigned char *response, int len, void *params)
 {
-    int number;
-    int json_len;
-    char hex_len_str[16];
     int ret = JOYINSIDE_OK;
     cJSON *root = NULL;
-    char *json_str = NULL;
-    
-    joyinside_log_debug("public_config_process buf len %d", len);
 
-    json_str = heap_caps_malloc(len, MALLOC_CAP_SPIRAM);
-    if (json_str == NULL) {
-        joyinside_log_err("Failed to allocate memory for JSON string");
-        ret = -JOYINSIDE_ERR_NO_MEM;
-        goto post_public_config_cb_end;
-    }
-    memset(json_str, 0x00, len);
-
-    // 解析数据格式: 十六进制长度 + \r\n + JSON数据 + \r\n + 结束标志
-    int result = sscanf((const char *)response, "%15s\r\n%2047[^\r\n]\r\n%d", hex_len_str, json_str, &number);
-    
-    if (result != 3) {
-        joyinside_log_err("Failed to parse buffer format, expected 3 fields, got %d", result);
-        ret = -JOYINSIDE_ERR_FAIL;
-        goto post_public_config_cb_end;
-    }
-    
-    // 将十六进制长度转换为十进制
-    json_len = (int)strtol(hex_len_str, NULL, 16);
-    joyinside_log_debug("Parsed hex length: %s -> %d bytes, JSON: %.100s...", hex_len_str, json_len, json_str);
-
-    int actual_json_len = strlen(json_str);
-    if (actual_json_len != json_len) {
-        joyinside_log_warn("JSON length mismatch: expected %d, actual %d", json_len, actual_json_len);
-        json_len = actual_json_len;
-    }
-
-    root = cJSON_ParseWithLengthOpts(json_str, json_len, NULL, 0);
+    root = cJSON_ParseWithLengthOpts((const char *)response, len, NULL, 0);
     if (root == NULL || !cJSON_IsObject(root)) {
         joyinside_log_err("Failed to parse JSON");
         ret = -JOYINSIDE_ERR_FAIL;
@@ -283,7 +235,6 @@ static int public_config_process(unsigned char *response, int len, void *params)
         ret = -JOYINSIDE_ERR_FAIL;
         goto post_public_config_cb_end;
     }
-
     if (params) {
         char **dev_url = (char **)params;
         *dev_url = strdup(cert_url_obj->valuestring);
@@ -291,9 +242,9 @@ static int public_config_process(unsigned char *response, int len, void *params)
     }
 
     #if 0
-    if ( global_get_cert_token()) {     
+    if ( cert_token_get()) {     
 
-        if (request_dev_cert(global_get_cert_token(), cert_url_obj->valuestring) != JOYINSIDE_OK) {
+        if (request_dev_cert(cert_token_get(), cert_url_obj->valuestring) != JOYINSIDE_OK) {
             joyinside_log_err("Failed to request the dev cert");
             ret = -JOYINSIDE_ERR_FAIL;
             goto post_public_config_cb_end;
@@ -313,8 +264,6 @@ post_public_config_cb_end:
     if (root)  
         cJSON_Delete(root);
 
-    if (json_str) 
-        heap_caps_free(json_str);
 
     print_mem("Public config request end.");
 

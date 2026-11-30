@@ -1,7 +1,11 @@
 dependencies:
   espressif/cjson: ^1.7.19
-  espressif/dl_fft: '>=0.2.0'
-  espressif/esp-dsp: 1.8.0
+  espressif/dl_fft: '>=0.6.0'
+  espressif/esp-dl: ~3.3.12
+  espressif/esp-dsp:
+    rules:
+    - if: target in [esp32, esp32s2, esp32c3, esp32c5, esp32c6]
+    version: 1.8.0
   idf: '>=5.0'
 description: esp_sr provides basic algorithms for Speech Recognition applications
 files:
@@ -11,7 +15,7 @@ files:
   - test_apps/**/*
 repository: git://github.com/espressif/esp-sr.git
 repository_info:
-  commit_sha: c7acefa591d130c7919e761f247dc64b9b8afe1a
+  commit_sha: 84a5d9acf5e4266ec576596a09b6fd236a434b12
   path: .
 url: https://github.com/espressif/esp-sr
-version: 2.4.4
+version: 2.5.5

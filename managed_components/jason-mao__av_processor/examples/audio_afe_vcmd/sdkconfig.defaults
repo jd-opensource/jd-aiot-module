@@ -1,0 +1,12 @@
+# This file keeps generated sdkconfig aligned with the example partition table.
+CONFIG_VIDEO_PROCESSOR_ENABLE=n
+CONFIG_ESPTOOLPY_FLASHSIZE_8MB=y
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+
+#
+# ESP Speech Recognition
+#
+CONFIG_SR_WN_WN9_HILEXIN=y
+# CONFIG_SR_MN_CN_NONE is not set
+CONFIG_SR_MN_CN_MULTINET7_QUANT=y

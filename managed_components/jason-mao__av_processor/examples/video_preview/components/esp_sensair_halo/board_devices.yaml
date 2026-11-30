@@ -1,0 +1,72 @@
+version: 1.0.0
+# Board devices for ESP-SensairHalo — see esp_sensair_halo.h / esp_sensair_halo.c (bsp_display_new_parlio, bsp_camera_init).
+devices:
+  # ILI9341 284x240 over PARLIO (same io_parl wiring as bsp_display_new_parlio in BSP)
+  - name: display_lcd
+    type: display_lcd
+    version: default
+    sub_type: parlio
+    chip: ili9341
+    dependencies:
+      espressif/esp_lcd_ili9341: "*"
+    config:
+      swap_xy: true
+      mirror_y: true
+      mirror_x: false
+      x_max: 284
+      y_max: 240
+      invert_color: false
+      need_reset: true
+      io_parl_config:
+        dc_gpio_num: 7
+        clk_gpio_num: 1
+        cs_gpio_num: 6
+        data_gpio_nums: [0, -1, -1, -1, -1, -1, -1, -1]
+        data_width: 1
+        pclk_hz: 40000000
+        clk_src: PARLIO_CLK_SRC_DEFAULT
+        # >= largest LVGL color flush (full frame RGB565); 11360 was only ~20 lines and caused parlio "payload bit length too large"
+        max_transfer_bytes: 136320
+        dma_burst_size: 32
+        trans_queue_depth: 10
+        lcd_cmd_bits: 8
+        lcd_param_bits: 8
+        dc_levels:
+          dc_cmd_level: 0
+          dc_data_level: 1
+        flags:
+          cs_active_high: false
+      lcd_panel_config:
+        reset_gpio_num: -1
+        rgb_ele_order: LCD_RGB_ELEMENT_ORDER_RGB
+        data_endian: LCD_RGB_DATA_ENDIAN_LITTLE
+        bits_per_pixel: 16
+        flags:
+          reset_active_high: true
+        vendor_config: ""
+
+  # BF3901 SPI camera via esp_video (same fields as bsp_camera_init spi_config)
+  - name: camera
+    type: camera
+    sub_type: spi
+    config:
+      spi_config:
+        intf: ESP_CAM_CTLR_SPI_CAM_INTF_SPI
+        # io_mode / spi_data1_io_pin: optional in board_devices.yaml when esp_video exposes them
+        # in esp_video_init_spi_config_t (newer than 1.4.x). Omitted here for esp_video 1.4.x test_apps.
+        spi_port: 1
+        spi_cs_pin: 27
+        spi_sclk_pin: 25
+        spi_data0_io_pin: 23
+        reset_pin: -1
+        pwdn_pin: -1
+        xclk_source: ESP_CAM_SENSOR_XCLK_LEDC
+        xclk_freq: 24000000
+        xclk_pin: 24
+        xclk_ledc_cfg:
+          timer: 0
+          clk_cfg: LEDC_AUTO_CLK
+          channel: 0
+    peripherals:
+      - name: i2c_master
+        frequency: 100000

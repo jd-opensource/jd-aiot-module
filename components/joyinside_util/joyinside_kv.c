@@ -1,3 +1,10 @@
+/*
+ * SPDX-FileCopyrightText: 2025-2026 JD.com, Inc.
+ * SPDX-License-Identifier: GPL-2.0-only
+ *
+ * This file is part of the JoyInside ESP32-S3 firmware.
+ * See the LICENSE and NOTICE files in the project root for details.
+ */
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -86,7 +93,7 @@ int joyinside_kv_custom_get(const char *namespace_name, const char *key, void *b
     } else {
         err = nvs_get_blob(handle, key, buf, &required_size);
         *len = required_size;
-        joyinside_log_verbose("get len=%d, val:", required_size);
+        //joyinside_log_verbose("get len=%d, val:", required_size);
         //joyinside_log_printf_hex(joyinside_LOG_LEVEL_VERBOSE, buf, required_size);
     }
     nvs_close(handle);
@@ -99,6 +106,7 @@ int joyinside_kv_custom_del(const char *namespace_name, const char *key)
     esp_err_t err;
     ESP_ERROR_CHECK(nvs_open(namespace_name, NVS_READWRITE, &handle));
     err = nvs_erase_key(handle, key);
+    nvs_commit(handle);
     nvs_close(handle);
     if (err != ESP_OK) {
         //joyinside_log_debug("key:%s del fail", key);

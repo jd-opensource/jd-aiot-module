@@ -1,9 +1,17 @@
+/*
+ * SPDX-FileCopyrightText: 2025-2026 JD.com, Inc.
+ * SPDX-License-Identifier: GPL-2.0-only
+ *
+ * This file is part of the JoyInside ESP32-S3 firmware.
+ * See the LICENSE and NOTICE files in the project root for details.
+ */
 
 #include <stdio.h>
 #include <stdint.h>
 #include <inttypes.h>
 #include <sys/time.h>
 #include <esp_random.h>
+#include <time.h>
 
 #include "joyinside_time.h"
 
@@ -155,3 +163,31 @@ int uuid_generate(char uuid[UUID_STRING_LEN+1])
     return 0;
 }
 
+int system_time_get(system_time_t *time)
+{
+    if (time == NULL) {
+        return -1;
+    }
+
+    struct timeval tv;
+    struct tm tm_now;
+
+    // 获取当前时间
+    if (gettimeofday(&tv, NULL) != 0) {
+        return false;
+    }
+
+    if (localtime_r(&tv.tv_sec, &tm_now) == NULL) {
+        return false;
+    }
+
+    time->year        = tm_now.tm_year + 1900;
+    time->month       = tm_now.tm_mon + 1;
+    time->day         = tm_now.tm_mday;
+    time->hour        = tm_now.tm_hour;
+    time->minute      = tm_now.tm_min;
+    time->second      = tm_now.tm_sec;
+    time->weekday     = tm_now.tm_wday;
+    
+    return 0;
+}

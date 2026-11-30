@@ -1,3 +1,11 @@
+/*
+ * SPDX-FileCopyrightText: 2025-2026 JD.com, Inc.
+ * SPDX-License-Identifier: GPL-2.0-only
+ *
+ * This file is part of the JoyInside ESP32-S3 firmware.
+ * See the LICENSE and NOTICE files in the project root for details.
+ */
+
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -11,6 +19,7 @@
 #include "jd_gatt_tls.h"
 #include "common.h"
 #include "ble_gatt_tls.h"
+#include "wifi_manager.h"
 
 #define CONTINUE_HANDSHAKE_FAILE_LIMIT_COUNT (5)
 static uint64_t handshake_fail_time[CONTINUE_HANDSHAKE_FAILE_LIMIT_COUNT];
@@ -27,6 +36,8 @@ static nimble_app_cb_t _app_cb = NULL;
 static void *_user_data = NULL;
 #define INVALID_CONN_ID (0xffff)
 static uint16_t current_conn = INVALID_CONN_ID;
+
+
 static uint8_t __flags = 0;
 
 #define ALWAYS_RUN_BIT 0
@@ -57,7 +68,7 @@ void ble_gatt_tls_reset_connection(void)
 
 static void update_handshake_fail_time(void)
 {
-    int min_idx;
+    int min_idx = 0;
     uint64_t min = 0xffffffffffffffff;
     for (int i = 0; i < CONTINUE_HANDSHAKE_FAILE_LIMIT_COUNT; i++) {
         if (handshake_fail_time[i] < min) {
@@ -285,6 +296,251 @@ static void ble_wifi_config(int conn_id, uint8_t *data, size_t len)
     SET_FLAGS(HAS_CONFIGERED, 1);
 }
 
+/**
+ * @brief 处理 wifi update 命令 (0x21)
+ * APP 向支持 WiFi 的设备修改连接的 WiFi 热点的 ssid 和密码，设备需要应答 ack 消息
+ */
+static void wifi_info_update(int conn_id, uint8_t *data, size_t len)
+{
+    // wifi update 命令格式 (0x21):
+    // | cmd(0x21) | msgID | ssid len | ssid | psk len | psk |
+
+    uint8_t msg_id = data[1];
+    uint8_t code = 0;  // error code, 0 表示成功
+    uint16_t index = 2;
+    uint8_t ssid_len = 0, psk_len = 0;
+    char *ssid = NULL, *psk = NULL;
+
+    // 解析 ssid
+    if (len > index) {
+        ssid_len = data[index++];
+    }
+    joyinside_log_info("ssid_len:%d, index:%d", ssid_len, index);
+    if (len >= index + ssid_len && ssid_len > 0) {
+        memmove(data + index - 1, data + index, ssid_len);
+        ssid = (char *)(data + index - 1);
+        data[index + ssid_len - 1] = 0;
+        index = index + ssid_len;
+    }
+
+    // 解析 psk
+    if (len > index) {
+        psk_len = data[index++];
+    }
+    joyinside_log_info("psk_len:%d, index:%d", psk_len, index);
+    if (len >= index + psk_len && psk_len > 0) {
+        memmove(data + index - 1, data + index, psk_len);
+        psk = (char *)(data + index - 1);
+        data[index + psk_len - 1] = 0;
+        index = index + psk_len;
+    }
+
+    joyinside_log_info("wifi_info_update:");
+    joyinside_log_info("\t ssid: %s", ssid ? ssid : "NULL");
+    joyinside_log_info("\t psk: %s", psk ? psk : "NULL");
+
+    // 发送 ack 应答
+    // ack 格式: | cmd(0x00) | msgID | error_code |
+    uint8_t ack[3];
+    ack[0] = JD_DEV_MODEL_CMD_ACK;  // 0x00
+    ack[1] = msg_id;
+    ack[2] = code;
+    jd_gatt_tls_send(conn_id, ack, 3);
+
+    // TODO: 实际更新 WiFi 配置的逻辑
+    if (ssid && psk) {
+        joyinside_log_info("Updating WiFi: ssid=%s", ssid);
+        wifi_manager_connect(ssid, psk);  // 可根据需要启用
+    }
+}
+
+/**
+ * @brief 处理 wifi status get 命令 (0x22)
+ * APP 请求获取网关 WiFi 状态信息，网关回复 wifi status 消息 (0x23)
+ */
+static void wifi_status_get(int conn_id, uint8_t *data, size_t len)
+{
+    // wifi status get 格式: | cmd(0x22) | msgID |
+    uint8_t msg_id = data[1];
+
+    // wifi status 应答格式 (0x23):
+    // | cmd(0x23) | msgID | wifi_state | eth_state | rssi | mac_len | mac | ssid_len | ssid | ip_len | ip |
+    // wifi_state:
+    //   0: 未连接
+    //   1: 已连接且能访问外网
+    //   2: 已连接但无法访问外网
+    //   3: 密码错误
+    // eth_state:
+    //   0: 无法访问互联网
+    //   1: 能访问互联网
+
+    uint8_t wifi_state = 0;  // 默认未连接
+    uint8_t ethernet_state = 0;  // 有线网络状态，默认无法访问
+    int8_t rssi = 0;
+    char *mac = NULL;
+    char *ip = NULL;
+
+    // 获取连接状态
+    if (wifi_manager_is_connected()) {
+        wifi_state = 1;  // 已连接且能访问外网 (简化处理)
+    } else if (wifi_manager_is_connecting()) {
+        wifi_state = 1;  // 正在连接中
+    } else {
+        wifi_state = 0;  // 未连接
+    }
+
+    // 获取信号强度
+    rssi = wifi_manager_get_rssi();
+
+    // 获取 MAC 地址
+    mac = wifi_manager_get_mac();
+
+    // 获取 IP 地址
+    ip = wifi_manager_get_ip();
+
+    // 构建响应数据
+    uint8_t resp[128];
+    int index = 0;
+
+    resp[index++] = JD_DEV_MODEL_CMD_WIFI_STATUS_REPORT;  // cmd type: 0x23
+    resp[index++] = msg_id;  // msgID 与请求一致
+    resp[index++] = wifi_state;  // WiFi 网络状态
+    resp[index++] = ethernet_state;  // 有线网络状态
+    resp[index++] = (int8_t)rssi;  // RSSI 信号强度
+
+    // MAC 地址
+    if (strlen(mac) > 0) {
+        uint8_t mac_len = strlen(mac);
+        resp[index++] = mac_len;
+        memcpy(&resp[index], mac, mac_len);
+        index += mac_len;
+    } else {
+        resp[index++] = 0;  // mac len = 0
+    }
+
+    // SSID (当前 wifi_manager 没有提供获取 ssid 的接口，暂时传空)
+    resp[index++] = 0;  // ssid len = 0
+
+    // IP 地址
+    if (strlen(ip) > 0) {
+        uint8_t ip_len = strlen(ip);
+        resp[index++] = ip_len;
+        memcpy(&resp[index], ip, ip_len);
+        index += ip_len;
+    } else {
+        resp[index++] = 0;  // ip len = 0
+    }
+
+    // joyinside_log_info("wifi_status_get: wifi_state=%d, rssi=%d, mac=%s, ip=%s",
+    //                    wifi_state, rssi, mac ? mac : "NULL", ip ? ip : "NULL");
+    joyinside_log_info("wifi_status_get: wifi_state=%d, rssi=%d, mac=%s, ip=%s",
+                    wifi_state, rssi, mac, ip);
+
+    // 发送响应
+    jd_gatt_tls_send(conn_id, resp, index);
+}
+
+/**
+ * @brief 处理 configure status get 命令 (0x25)
+ * APP 请求获取模组当前的配置状态，设备回复 configure status (0x26)
+ */
+static void configure_status_get(int conn_id, uint8_t *data, size_t len)
+{
+    // configure status get 格式: | cmd(0x25) | msgID |
+    uint8_t msg_id = data[1];
+
+    // configure status 应答格式 (0x26):
+    // | cmd(0x26) | msgID | status(2 bytes) |
+    // status 定义:
+    // 0x0000: 配网成功
+    // 0x0001: 正在连接Wifi
+    // 0x8001: 连接WIFI失败
+    // 0x0002: 正在获取证书
+    // 0x8002: 获取证书失败
+    // 0x0003: 正在连接服务器
+    // 0x8003: 服务器连接失败
+    // 0xFFFE: 未知错误
+    // 0xFFFF: 未收到配置消息
+
+    uint16_t status = WIFI_STATUS_NOT_RECEIVED_CONFIG;  // 默认: 未收到配置消息
+
+    // 检查配置状态
+    if (GET_FLAGS(HAS_CONFIGERED)) {
+        // 已收到配置消息，检查 WiFi 连接状态
+        if (wifi_manager_is_connected()) {
+            status = WIFI_STATUS_BLE_PAIR_SUCCESS;  // 配网成功
+        } else if (wifi_manager_is_connecting()) {
+            status = WIFI_STATUS_WIFI_CONNECTING;  // 正在连接Wifi
+        } else {
+            // status = WIFI_STATUS_WIFI_CONNECTION_FAILED;  // 连接WIFI失败
+        }
+    }
+
+    joyinside_log_info("configure_status_get: status=0x%04X", status);
+
+    // 构建响应 (大端字节序)
+    uint8_t resp[4];
+    resp[0] = JD_DEV_MODEL_CMD_CONFIGURE_STATUS;  // 0x26
+    resp[1] = msg_id;
+    resp[2] = (status >> 8) & 0xFF;  // status 高字节
+    resp[3] = status & 0xFF;          // status 低字节
+
+    jd_gatt_tls_send(conn_id, resp, 4);
+}
+
+static void wifi_info_list_get(int conn_id, uint8_t *data, size_t len)
+{
+    uint8_t msg_id = data[1];
+    uint8_t max_count = data[2];
+
+    uint8_t out_buf[256];
+    out_buf[0] = JD_DEV_MODEL_CMD_WIFI_LIST;  // 0x28
+    out_buf[1] = msg_id;
+    out_buf[2] = 0;
+
+    uint8_t limit = (max_count == 0) ? 10 : max_count;
+    if (limit > 10) {
+        limit = 10;
+    }
+
+    uint16_t offset = 3;
+    uint8_t actual_cnt = 0;
+
+    const wifi_mgr_ap_info_t *ap_list = NULL;
+    uint16_t ap_count = 0;
+    esp_err_t err = wifi_manager_get_scan_result(&ap_list, &ap_count);
+    if (err != ESP_OK) {
+        //
+        return;
+    }
+
+    for (uint16_t i = 0; i < limit; i ++) {
+
+        // uint8_t ssid_len = (uint8_t)strnlen((const char *)ap->ssid, sizeof(ap->ssid));
+        uint8_t ssid_len = (uint8_t)strnlen((const char *)(ap_list + i)->ssid, sizeof((ap_list + i)->ssid));
+
+        uint16_t enter_size = 1 + ssid_len + 1;
+
+        if (offset + enter_size > 256) {
+            joyinside_log_warn("Buffer full, truncating at %d APs", actual_cnt);
+            break;
+        }
+
+        out_buf[offset++] = ssid_len;
+        memcpy(&out_buf[offset], (ap_list + i)->ssid, ssid_len);
+        offset += ssid_len;
+        out_buf[offset++] = (uint8_t)((ap_list + i)->rssi);
+
+        actual_cnt++;
+    }
+    out_buf[2] = actual_cnt;
+
+    joyinside_log_info("wifi list get: %d APs, total %d bytes", actual_cnt, offset);
+    joyinside_log_printf_hex(JOYINSIDE_LOG_LEVEL_DEBUG, out_buf, offset);
+
+    jd_gatt_tls_send(conn_id, out_buf, offset);
+}
+
 static void app_data_recv(int conn_id, uint8_t *data, size_t len)
 {
     uint8_t cmd = data[0];
@@ -293,12 +549,22 @@ static void app_data_recv(int conn_id, uint8_t *data, size_t len)
 
     if (cmd == JD_DEV_MODEL_CMD_WIFI_UPDATE) {
         joyinside_log_warn("JD_DEV_MODEL_CMD_WIFI_UPDATE");
-        
+        wifi_info_update(conn_id, data, len);
     } else if (cmd == JD_DEV_MODEL_CMD_WIFI_STATUS_GET) {
         joyinside_log_warn("JD_DEV_MODEL_CMD_WIFI_STATUS_GET");
-        uint8_t code = JD_DEV_MODEL_CMD_WIFI_STATUS_REPORT;
+        wifi_status_get(conn_id, data, len);
     } else if (cmd == JD_DEV_MODEL_CMD_WIFI_CONFIGURE) {
+        joyinside_log_warn("JD_DEV_MODEL_CMD_WIFI_CONFIGURE");
         ble_wifi_config(conn_id, data, len);
+    } else if (cmd == JD_DEV_MODEL_CMD_CONFIGURE_STATUS_GET) {
+        joyinside_log_warn("JD_DEV_MODEL_CMD_CONFIGURE_STATUS_GET");
+        configure_status_get(conn_id, data, len);
+    } else if (cmd == JD_DEV_MODEL_CMD_CLOSE_GATT_CONNECTION) {
+        ble_server_disconnect_safe(); 
+    } else if (cmd == JD_DEV_MODEL_CMD_WIFI_LIST_GET) {
+        wifi_info_list_get(conn_id, data, len);
+    } else {
+        joyinside_log_warn("Unknown cmd: 0x%02X", cmd);
     }
 }
 
@@ -431,7 +697,17 @@ int nimble_server_gap_event(struct ble_gap_event *event, void *arg)
     return 0;
 }
 
-#ifdef RT_USING_FINSH
+void ble_server_disconnect_safe(void)
+{
+    if (_current_conn_handle != BLE_HS_CONN_HANDLE_NONE) {
+        int rc = ble_gap_terminate(_current_conn_handle, BLE_ERR_REM_USER_CONN_TERM);
+        if (rc != 0) {
+            joyinside_log_err("ble_gap_terminate failed: %d\n", rc);
+        }
+    }
+}
+
+#if 0
 
 #include "rt_shell.h"
 int cmd_ble_send(int argn, char **argv)

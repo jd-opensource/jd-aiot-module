@@ -1,3 +1,11 @@
+/*
+ * SPDX-FileCopyrightText: 2025-2026 JD.com, Inc.
+ * SPDX-License-Identifier: GPL-2.0-only
+ *
+ * This file is part of the JoyInside ESP32-S3 firmware.
+ * See the LICENSE and NOTICE files in the project root for details.
+ */
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -26,8 +34,11 @@
 #include "resource_download.h"
 #include "xmodem_ota.h"
 #include "device_timer.h"
+#include "joyinside_global.h"
 
 #include "cloud.h"
+
+#include "module_spec.h"
 
 #define DEV_CERT_MAX 1024
 #define DEV_PRIVATE_KEY_MAX 512
@@ -39,6 +50,8 @@ static void * _global_iot_ctx = NULL;
 static char *_cloud_buffer = NULL;
 
 static int32_t __prop_notify_all_time = 0;
+static int32_t __prop_notify_self_time = 0;
+//static bool __prop_noify_self = false;
 
 #if 0
 void first_req_notfy_all_check(int sec)
@@ -49,19 +62,32 @@ void first_req_notfy_all_check(int sec)
 }
 #endif
 
+void req_notify_self_time_reset()
+{
+    __prop_notify_self_time = 3*60*60; //3 hour retry
+
+}
+
 void req_notify_all(int sec)
 {
-    joyinside_log_debug(">>>>> next prop notify all time sec: %d", __prop_notify_all_time);
+    //joyinside_log_debug(">>>>> next prop notify all time sec: %d", __prop_notify_all_time);
     if (__prop_notify_all_time > 0) {
         __prop_notify_all_time -= sec;
     }
-    if (joyinside_iot_cloud_is_connected() && __prop_notify_all_time <= 0 ) {
-        module_propites_notify(get_xcp_client_ctx());
+    if (__prop_notify_self_time > 0) {
+        __prop_notify_self_time -= sec;
+    }
+
+    if ( joyinside_iot_cloud_is_connected() ) {
+        if (__prop_notify_self_time <= 0) {
+            joyinside_set_event(JOYINSIDE_EVENT_MODULE_PROPITES_NOIFY);
+            __prop_notify_self_time = 60; //3 hour retry
+        }
         #ifndef CONFIG_VENDOR_DEMO
-        protocol_req_notify_all();    
-        __prop_notify_all_time = 60; //1m retry
-        #else
-        __prop_notify_all_time = 60*60*30; //3 hour retry
+        if (__prop_notify_all_time <= 0) {
+            protocol_req_notify_all();    
+            __prop_notify_all_time = 60; //1m retry
+        }
         #endif
     }
 }
@@ -69,36 +95,6 @@ void req_notify_all(int sec)
 void reset_req_notify_all_timeout(int32_t timeout_sec)
 {
     __prop_notify_all_time = timeout_sec;
-}
-
-static void wifi_conn_prop_read(const char *id, int siid, int piid, xiot_prop_result_t *result)
-{
-    switch (piid) {
-    case AC_PIID_IPV4_ADDR:
-        char addr[32];
-        // wifi_manager_get_ip(addr, sizeof(addr));
-        // result->val.s = strdup(addr);
-        // result->val.type = XIOT_PROPERTY_TYPE_STRING;
-        break;
-    case AC_PIID_IPV4_SUBNET_MASK:
-        char submask[32];
-        // wifi_manager_get_netmask(submask, sizeof(submask));
-        // result->val.s = strdup(submask);
-        // result->val.type = XIOT_PROPERTY_TYPE_STRING;
-        break;
-    case AC_PIID_MAC_ADDR:
-        char mac[32];
-        // wifi_manager_get_mac(mac, sizeof(mac));
-        // result->val.s = strdup(mac);
-        // result->val.type = XIOT_PROPERTY_TYPE_STRING;
-        break;
-    case AC_PIID_RSSI:
-        // result->val.i = wifi_manager_get_rssi();
-        // result->val.type = XIOT_PROPERTY_TYPE_INI8;
-        break;
-    default:
-        break;
-    }
 }
 
 static xiot_prop_val_t *find_action_piid(xiot_action_t *action, int piid, int type)
@@ -119,93 +115,6 @@ static xiot_prop_val_t *find_action_piid(xiot_action_t *action, int piid, int ty
         }
     }
     return NULL;
-}
-
-void timer_prop_read(const char *id, int siid, int piid, xiot_prop_result_t *result)
-{
-    timer_prop_t *timer_prop = device_get_timer(piid);
-    if (!timer_prop) {
-        goto failed;
-    }
-    if (timer_prop->is_countdown) {
-        xiot_props_t *props = (xiot_props_t *)calloc(1, sizeof(xiot_props_t));
-        if (!props) {
-            joyinside_log_err("malloc props failed\r\n");
-            goto failed;
-        }
-        props->prop_cnt = COUNTDOWN_COMBINATION_NUM;
-        props->infos = (xiot_prop_info_t *)calloc(COUNTDOWN_COMBINATION_NUM, sizeof(xiot_prop_info_t));
-        if (!props->infos) {
-            joyinside_log_err("malloc props->infos fail \r\n");
-            free(props);
-            goto failed;
-        }
-        props->vals = (xiot_prop_val_t *)calloc(COUNTDOWN_COMBINATION_NUM, sizeof(xiot_prop_val_t));
-        if (!props->vals) {
-            joyinside_log_err("malloc props->vals fail \r\n");
-            free(props->infos);
-            free(props);
-            goto failed;
-        }
-        props->infos[TIMER_COMBINATION_TIME].piid = XIOT_PIID_TIME;
-        props->vals[TIMER_COMBINATION_TIME].type = XIOT_PROPERTY_TYPE_UINT32;
-        props->vals[TIMER_COMBINATION_TIME].u = timer_prop->timestamp_sec;
-
-        props->infos[TIMER_COMBINATION_SWITCH].piid = XIOT_PIID_SWITCH;
-        props->vals[TIMER_COMBINATION_SWITCH].type = XIOT_PROPERTY_TYPE_BOOL;
-        props->vals[TIMER_COMBINATION_SWITCH].u = timer_prop->on_off;
-
-        props->infos[TIMER_COMBINATION_VAL].piid = XIOT_PIID_VAL;
-        props->vals[TIMER_COMBINATION_VAL].type = XIOT_PROPERTY_TYPE_BOOL;
-        props->vals[TIMER_COMBINATION_VAL].u = timer_prop->valid;
-
-        props->infos[TIMER_COMBINATION_COUNTDOWN].piid = XIOT_PIID_COUNTDOWN;
-        props->vals[TIMER_COMBINATION_COUNTDOWN].type = XIOT_PROPERTY_TYPE_UINT32;
-        props->vals[TIMER_COMBINATION_COUNTDOWN].u = timer_prop->countdown_sec;
-
-        result->val.type = XIOT_PROPERTY_TYPE_COMBINATION;
-        result->val.p = props;
-        return;
-    } else {
-        xiot_props_t *props = (xiot_props_t *)calloc(1, sizeof(xiot_props_t));
-        if (!props) {
-            joyinside_log_err("malloc props failed\r\n");
-            goto failed;
-        }
-        props->prop_cnt = TIMER_COMBINATION_NUM;
-        props->infos = (xiot_prop_info_t *)calloc(TIMER_COMBINATION_NUM, sizeof(xiot_prop_info_t));
-        if (!props->infos) {
-            joyinside_log_err("malloc props->infos fail \r\n");
-            free(props);
-            goto failed;
-        }
-        props->vals = (xiot_prop_val_t *)calloc(TIMER_COMBINATION_NUM, sizeof(xiot_prop_val_t));
-        if (!props->vals) {
-            joyinside_log_err("malloc props->vals fail \r\n");
-            free(props->infos);
-            free(props);
-            goto failed;
-        }
-        props->infos[TIMER_COMBINATION_TIME].piid = XIOT_PIID_TIME;
-        props->vals[TIMER_COMBINATION_TIME].type = XIOT_PROPERTY_TYPE_UINT32;
-        props->vals[TIMER_COMBINATION_TIME].u = timer_prop->timestamp_sec;
-
-        props->infos[TIMER_COMBINATION_SWITCH].piid = XIOT_PIID_SWITCH;
-        props->vals[TIMER_COMBINATION_SWITCH].type = XIOT_PROPERTY_TYPE_BOOL;
-        props->vals[TIMER_COMBINATION_SWITCH].u = timer_prop->on_off;
-
-        props->infos[TIMER_COMBINATION_VAL].piid = XIOT_PIID_VAL;
-        props->vals[TIMER_COMBINATION_VAL].type = XIOT_PROPERTY_TYPE_BOOL;
-        props->vals[TIMER_COMBINATION_VAL].u = timer_prop->valid;
-
-        result->val.type = XIOT_PROPERTY_TYPE_COMBINATION;
-        result->val.p = props;
-        return;
-    }
-
-failed:
-    result->status = -1;
-    result->description = "timer get failed";
 }
 
 static inline void read_result_release(xiot_prop_result_t *result, int result_cnt)
@@ -229,72 +138,6 @@ static inline void read_result_release(xiot_prop_result_t *result, int result_cn
     }
 }
 
-#define TIMER_DEFAULT_NAME      "timer"
-static void timer_combination_write(int piid, xiot_props_t *props)
-{
-    uint32_t timestamp_sec = 0;
-    bool on_off = false;
-    bool valid = false;
-    uint32_t countdown_sec = 0;
-    joyinside_log_debug("prop_cnt: %d", props->prop_cnt);
-    for (int i = 0; i < props->prop_cnt; i++) {
-        xiot_prop_info_t *info = props->infos + i;
-        xiot_prop_val_t *val = props->vals + i;
-        if (info->piid == XIOT_PIID_TIME) {
-            if (val->type == XIOT_PROPERTY_TYPE_INT32) {
-                joyinside_log_info("piid on val-type(%d) not uint32_t: %i", val->type, val->i);
-                timestamp_sec = val->i;
-            }
-        } else if (info->piid == XIOT_PIID_SWITCH) {
-            if (val->type == XIOT_PROPERTY_TYPE_BOOL) {
-                joyinside_log_info("piid on val-type(%d) not bool: %d", val->type, val->u);
-                on_off = val->u;
-            }
-        } else if (info->piid == XIOT_PIID_VAL) {
-            if (val->type == XIOT_PROPERTY_TYPE_BOOL) {
-                joyinside_log_info("piid on val-type(%d) not bool: %d", val->type, val->u);
-                valid = val->u;
-            }
-        } else if (info->piid == XIOT_PIID_COUNTDOWN) {
-            if (val->type == XIOT_PROPERTY_TYPE_INT32) {
-                joyinside_log_info("piid on val-type(%d) not uint32_t: %i", val->type, val->i);
-                countdown_sec = val->i;
-            }
-        }
-    }
-    joyinside_log_info("timestamp_sec: %d, on_off: %d, valid: %d, countdown_sec: %d", timestamp_sec, on_off, valid, countdown_sec);
-    device_set_timer(piid, timestamp_sec, countdown_sec, on_off, valid);
-}
-
-void device_timer_write(const char *id, int siid, int piid, xiot_prop_val_t *val, xiot_prop_result_t *result)
-{
-    if ((piid == XIOT_PIID_COUNTDOWN_TIMER) || (piid < XIOT_PIID_TIMER_MAX)) {
-        if (val->type != XIOT_PROPERTY_TYPE_COMBINATION) {
-            result->status = -1;
-            result->description = "property type error";
-            return;
-        } else {
-            xiot_props_t *props = val->p;
-            timer_combination_write(piid, props);           
-        }
-    } else {
-        result->status = -1;
-        result->description = "ssid not support";
-        return;
-    }
-
-    char xid[XIOT_CLOUD_MSG_ID_STRING_SIZE];
-    xcp_client_get_packet_id(_global_iot_ctx, xid);
-    xiot_prop_info_t info;
-    info.siid = siid;
-    info.piid = piid;
-    info.did = global_get_did();
-
-    cJSON *prop_report = xiot_property_change_message_create(xid, &info, val, 1);
-    xcp_client_send(_global_iot_ctx, prop_report);
-    cJSON_Delete(prop_report);
-}
-
 static void _write_prop(void *client, const char *id, xiot_query_write_prop_params_t *write_prop_params)
 {
     protocol_prop_write(id, write_prop_params);
@@ -304,7 +147,7 @@ static void _read_prop(void *client, const char *id, xiot_query_read_prop_params
 {
     protocol_prop_read(id, read_prop_params);
 }
-extern int joyinside_cloud_disconnect(int wait, int notify);
+
 static void _action_out(void *client, const char *id, xiot_query_action_params_t *action_in)
 {
     int i = 0;
@@ -339,14 +182,14 @@ static void _action_out(void *client, const char *id, xiot_query_action_params_t
     int siid = action->info.siid;
     int piid = action->info.aiid;
     const char *did = action->info.did;
-    if (siid == AC_SRV_OTA) {
-        xiot_prop_val_t *v_firminfo = find_action_piid(action, AC_PIID_FIRM_INFO, XIOT_PROPERTY_TYPE_COMBINATION);
-        xiot_prop_val_t *v_did = find_action_piid(action, AC_PIID_OTA_DID, XIOT_PROPERTY_TYPE_STRING);
+    if (siid == SRV_OTA_ID) {
+        xiot_prop_val_t *v_firminfo = find_action_piid(action, SRV_OTA_PROP_FIRE_INFO_ID, XIOT_PROPERTY_TYPE_COMBINATION);
+        xiot_prop_val_t *v_did = find_action_piid(action, SRV_OTA_PROP_DID_ID, XIOT_PROPERTY_TYPE_STRING);
         // xiot_prop_val_t *type = find_action_piid(v_firminfo->p, AC_PIID_FIRMWARE_TYPE, XIOT_PROPERTY_TYPE_STRING);
         if (!v_firminfo || !v_did) {
             result[i].status = -1;
             
-        } else if (strcmp(v_did->s, global_get_did())) {
+        } else if (strcmp(v_did->s, did_get())) {
             result[i].status = -1;
             result[i].description = "did not match";
         } else {
@@ -356,37 +199,43 @@ static void _action_out(void *client, const char *id, xiot_query_action_params_t
                 result[i].status = 0;
                 result[i].description = "OK";
 
-                if (strcasecmp(ota_param.type, AC_PIID_FIRMWARE_TYPE_MODEL_STRING) == 0) {
-                    ota_start(ota_param.url, cloud_ota_state_report, ota_param.md5, NULL);
+                ota_type_t want_type = strcasecmp(ota_param.type, SRV_OTA_POPR_FIRMWARE_TYPE_MODEL_STRING) == 0 ? OTA_TYPE_MODULE : OTA_TYPE_MCU;
+                if (ota_active_type_get() != OTA_TYPE_NONE) {
+                    result[i].status = -1;
+                    result[i].description = (ota_active_type_get() == OTA_TYPE_MODULE) ? "模组OTA中，请稍后..." : "MCU OTA中，请稍后...";
                 } else {
-                    char file_path[XMODEM_OTA_FIREWARE_NAME_MAX_LEN] = {0};
-                    snprintf(file_path, sizeof(file_path), "%s/%s.bin", DOWNLOAD_FILE_PATH, ota_param.version);
-                    
-                    xiot_ota_param_t *last_param = heap_caps_calloc(1, sizeof(xiot_ota_param_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-                    get_info_by_key(JOYINSIDE_KV_MCU_OTA_PARAMS, (char *)last_param, sizeof(xiot_ota_param_t));
-                    spiffs_delete_if_exist(last_param->fireware_path);
-                    heap_caps_free(last_param);
-
-                    strncpy(ota_param.fireware_path, file_path, sizeof(ota_param.fireware_path));
-                    xiot_ota_param_t *param = calloc(1, sizeof(xiot_ota_param_t));
-                    memcpy(param, &ota_param, sizeof(ota_param));
-                    
-                    if (file_download(param->url, param->fireware_path, param->fireware_size, param->md5, NULL) != 0) {
-                        result[i].status = -1;
-                        result[i].description = "MCU firmware download failed";
+                    if (want_type == OTA_TYPE_MODULE) {
+                        ota_active_type_set(OTA_TYPE_MODULE);
+                        ota_start(ota_param.url, cloud_ota_state_report, ota_param.md5, NULL);
                     } else {
-                        if (joyinside_calculate_file_crc32(param->fireware_path, param->fireware_size, &param->crc32) != 0) {
-                            result[i].status = -1;
-                            result[i].description = "calculate crc32 fail";
-                        } else {
-                            joyinside_log_info("start ota: version=%s, md5=%s, crc32=0x%x", param->version, param->md5, param->crc32);
+                        if (ota_param.fireware_size >= 1000000) {
+                            xiot_ota_param_t *param = calloc(1, sizeof(xiot_ota_param_t));
+                            memcpy(param, &ota_param, sizeof(ota_param));
                             xmodem_ota_start_at_protocol(param);
+                        } else {
+                            char file_path[XMODEM_OTA_FIREWARE_NAME_MAX_LEN] = {0};
+                            snprintf(file_path, sizeof(file_path), "%s/%s.bin", DOWNLOAD_FILE_PATH, ota_param.version);
+
+                            xiot_ota_param_t *last_param = heap_caps_calloc(1, sizeof(xiot_ota_param_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+                            get_info_by_key(JOYINSIDE_KV_MCU_OTA_PARAMS, (char *)last_param, sizeof(xiot_ota_param_t));
+                            spiffs_delete_if_exist(last_param->fireware_path);
+                            heap_caps_free(last_param);
+
+                            strncpy(ota_param.fireware_path, file_path, sizeof(ota_param.fireware_path));
+                            xiot_ota_param_t *param = calloc(1, sizeof(xiot_ota_param_t));
+                            memcpy(param, &ota_param, sizeof(ota_param));
+
+                            if (file_download_thread(param->url, param->fireware_path, param->fireware_size, param->md5,
+                                                     xmodem_fireware_download_cb, param) != 0) {
+                                result[i].status = -1;
+                                result[i].description = "MCU firmware download failed";
+                                free(param);
+                            }
+                        }
+                        if (set_info_by_key(JOYINSIDE_KV_MCU_OTA_PARAMS, (char *)&ota_param, sizeof(ota_param)) != JOYINSIDE_OK) {
+                            joyinside_log_err("set mcu ota params fail");
                         }
                     }
-                    if (set_info_by_key(JOYINSIDE_KV_MCU_OTA_PARAMS, (char *)&ota_param, sizeof(ota_param)) != JOYINSIDE_OK) {
-                        joyinside_log_err("set mcu ota params fail");
-                    }
-                        
                 }
             } else {
                 result[i].status = -1;
@@ -400,7 +249,11 @@ static void _action_out(void *client, const char *id, xiot_query_action_params_t
     }
     joyinside_log_debug(">>>>>>>>>>> ota action out");
     cJSON *action_out = xiot_action_result_iq_create(id, result, action_in->action_cnt);
-    printf("self_action_out: %s\n", cJSON_PrintUnformatted(action_out));
+    char *json = cJSON_PrintUnformatted(action_out);
+    if (json) {
+        printf("self_action_out: %s\n", json);
+        cJSON_free(json);
+    }
     xcp_client_send(client, action_out);
     cJSON_Delete(action_out);
 
@@ -460,19 +313,20 @@ static void xcp_msg(void *ctx, xiot_cloud_msg_t *msg, void *param)
         break;
     case XIOT_MSG_TYPE_MESSAGE_DEV_BIND:
     {
-        if ( !strcmp(msg->dev_bind_unbind.did, global_get_did())) {
-            // int ret = set_bind_user(msg->dev_bind_unbind.ownerId);
-            // if (ret == 0) {
-                joyinside_log_info("dev bind: user_id(%s)", msg->dev_bind_unbind.ownerId);
-            // } else {
-            //     joyinside_log_info("dev bind failed");
-            // }
+        if ( !strcmp(msg->dev_bind_unbind.did, did_get())) {
+            joyinside_log_info("dev bind: user_id(%s)", msg->dev_bind_unbind.ownerId);
+            set_info_by_key(JOYINSDIE_KV_USER_ID, msg->dev_bind_unbind.ownerId, strlen(msg->dev_bind_unbind.ownerId));
         }
+        char id[21];
+        xcp_client_get_packet_id(get_xcp_client_ctx(), id);
+        cJSON *get_access_key = xiot_get_access_key_query_iq_create(id);
+        xcp_client_send(get_xcp_client_ctx(), get_access_key);
+        cJSON_Delete(get_access_key);
     }
         break;
     case XIOT_MSG_TYPE_MESSAGE_DEV_UNBIND:
     {
-        if (!strcmp(msg->dev_bind_unbind.did, global_get_did())) {
+        if (!strcmp(msg->dev_bind_unbind.did, did_get())) {
             joyinside_log_info("device unbind!");
             joyinside_log_warn("XioT cloud has some error, need device drop this message.");
             joyinside_log_warn("This error is muti owerid need first to unbind user by device config.");
@@ -498,17 +352,16 @@ static void xcp_connect_cb(void *param, int is_connect)
 {
     joyinside_log_info("xcp connect(%d)\n", is_connect);
     if (is_connect) {
-        char devicetoken[33] = {0x00};
-        if (get_info_by_key(JOYINSIDE_KV_DEVICETOKEN, devicetoken, sizeof(devicetoken)) != JOYINSIDE_OK) {
-            char id[21];
-            xcp_client_get_packet_id(_global_iot_ctx, id);
-            cJSON *get_access_key = xiot_get_access_key_query_iq_create(id);
-            xcp_client_send(_global_iot_ctx, get_access_key);
-            cJSON_Delete(get_access_key);
-        }
-        //module_propites_notify(get_xcp_client_ctx());
+        char id[21];
+        xcp_client_get_packet_id(_global_iot_ctx, id);
+        cJSON *get_access_key = xiot_get_access_key_query_iq_create(id);
+        xcp_client_send(_global_iot_ctx, get_access_key);
+        cJSON_Delete(get_access_key);
+
         reset_req_notify_all_timeout(10);
         joyinside_set_event(JOYINSIDE_EVENT_XIOT_CLOUD_CONNECTED);
+        joyinside_set_event(JOYINSIDE_EVENT_MODULE_PROPITES_NOIFY);
+        joyinside_set_event(JOYINSIDE_EVENT_STOP_BLE);
     } else {
         joyinside_set_event(JOYINSIDE_EVENT_XIOT_CLOUD_DISCONNECT);
     }
@@ -526,8 +379,14 @@ static void cloud_disconnect()
 int joyinside_iot_cloud_start()
 {
     cloud_disconnect();
-
+    
     int ret = JOYINSIDE_OK;
+
+    if (!_cloud_buffer) {
+        ret = JOYINSIDE_ERR_NOT_INIT;
+        goto iot_cloud_connect_end;
+    }
+
     memset(_cloud_buffer, 0x00, BUFFER_MAX);
     char *cert = _cloud_buffer;
     char *psk = _cloud_buffer + DEV_CERT_MAX;
@@ -567,7 +426,7 @@ int joyinside_iot_cloud_start()
         //goto iot_cloud_connect_end;
     }
 
-    _global_iot_ctx = xcp_client_new(global_get_did(), (char *)&feature_version, cert, psk);
+    _global_iot_ctx = xcp_client_new(did_get(), (char *)&feature_version, cert, psk);
     if (!_global_iot_ctx) {
         ret = JOYINSIDE_ERR_NOT_INIT;
         goto iot_cloud_connect_end;
@@ -577,7 +436,7 @@ int joyinside_iot_cloud_start()
     joyinside_log_debug(">>> feature_version: %d", feature_version);
 
     snprintf(access_url + strlen(access_url), URL_MAX_LEN - strlen(access_url),
-            "/%s/%d/%d", global_get_did(),pid, feature_version);
+            "/%s/%d/%d", did_get(),pid, feature_version);
     joyinside_log_info("Connect iot cloud url: %s", access_url);
 
     xcp_client_set_url(_global_iot_ctx, access_url, 0);

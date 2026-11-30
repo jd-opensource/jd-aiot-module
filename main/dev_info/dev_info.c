@@ -1,3 +1,11 @@
+/*
+ * SPDX-FileCopyrightText: 2025-2026 JD.com, Inc.
+ * SPDX-License-Identifier: GPL-2.0-only
+ *
+ * This file is part of the JoyInside ESP32-S3 firmware.
+ * See the LICENSE and NOTICE files in the project root for details.
+ */
+
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -19,34 +27,27 @@
 
 #include "dev_info.h"
 
+#include "joyinside_global.h"
+
 #ifdef TEST
-#define TEST_DEVICE_TOKEN       "a99f55c00d28xa8f81Va16e34l9fed76"
-#define TEST_BOTID              "0f37e151f3a64452863803195da98dfd\0"
-#define TEST_DEV_DID            "00@10wEj"
+/*
+ * 测试设备凭据已从开源版本移除。
+ *
+ * 进行 TEST 构建时，请在本地分支中填写自有测试设备的证书、私钥、token 与 did，
+ * 或通过 NVS / UART 下发；严禁把任何真实凭据提交到公共仓库。
+ *
+ * Test-device credentials were removed for the open-source release. Fill in your
+ * own test certificate, private key, token and DID in a private branch, or
+ * provision them through NVS / UART. Never commit real credentials.
+ */
+#define TEST_DEVICE_TOKEN       ""
+#define TEST_BOTID              ""
+#define TEST_DEV_DID            ""
+#define TEST_XCP_DEV_CRT_PEM    ""
+#define TEST_XCP_PRIV_KEY_PEM   ""
 
-#define TEST_XCP_DEV_CRT_PEM                                                  \
-    "-----BEGIN CERTIFICATE-----\n"                                      \
-    "MIIBWzCCAQECBADk4okwCgYIKoZIzj0EAwIwODELMAkGA1UEBhMCQ04xFjAUBgNV\n" \
-    "BAoMDUpEIFhJT1QgQ2xvdWQxETAPBgNVBAMMCCouamQuY29tMCAXDTI1MTIxNjA3\n" \
-    "MTgyMVoYDzIwNzUxMjA0MDcxODIxWjA2MQswCQYDVQQGEwJDTjEUMBIGA1UECgwL\n" \
-    "SkQgREVWSUNFXzExETAPBgNVBAMMCDAwQDEwd0VqMFkwEwYHKoZIzj0CAQYIKoZI\n" \
-    "zj0DAQcDQgAEieTADcgsXRh2GfyWbYkeWxatxy9+glfbn8aRgfe+EIE73KyGQbz3\n" \
-    "ewoQGdW+fu7Hn3TR1Ajyfpr30UynT3/MvzAKBggqhkjOPQQDAgNIADBFAiEAvA3S\n" \
-    "PNHsgO7e3WRtun0GumbDfu2TezOvTPD7vBZ0HvYCIA00I6pYgswwyqwqMjsSINnm\n" \
-    "zrdSrDxFCP2AgS0G4zKm\n" \
-    "-----END CERTIFICATE-----"
-
-
-#define TEST_XCP_PRIV_KEY_PEM                                                 \
-    "-----BEGIN EC PRIVATE KEY-----\n"                                    \
-    "MHcCAQEEIMpUpqMAf3CBQJbskDzsM9qoT8yhGuAPMHrhuEj0YGphoAoGCCqGSM49\n"  \
-    "AwEHoUQDQgAEieTADcgsXRh2GfyWbYkeWxatxy9+glfbn8aRgfe+EIE73KyGQbz3\n"  \
-    "ewoQGdW+fu7Hn3TR1Ajyfpr30UynT3/Mvw==\n"      \
-    "-----END EC PRIVATE KEY-----"
-
-#define TEST_SERVER_URL     "test-cert-xiot-device-accesspoint.jd.com:2000"
+#define TEST_SERVER_URL     "test-cert-xiot-device-accesspoint.example.com:2000"
 #define DEVICE_TYPE         "urn:jd-spec:device:speaker:0000a015:jd:jdzhj01jg:1"
-// #define TEST_SERVER_URL     "test-cert-xiot-device-accesspoint.jd.com:2000/00@10wEj/urn:jd-spec:device:air-conditioner:00000005:jd:mhbkwy0521013515cw:1"
 
 #endif
 
@@ -56,11 +57,12 @@ int get_info_by_key(char *key, char *buf, int len)
         return JOYINSIDE_ERR_INVALID_ARG;
     }
     int ret = JOYINSIDE_OK;
-    char *_tmp = (char *)heap_caps_malloc(len, MALLOC_CAP_INTERNAL);
+    char *_tmp = (char *)heap_caps_malloc(len, MALLOC_CAP_SPIRAM);
     if (!_tmp) {
         joyinside_log_err("OOM at alloc get info (%d).", len);
         return JOYINSIDE_ERR_NO_MEM;
     }
+    memset(_tmp, 0x00, len);
     int g_len = len;
 
     ret = joyinside_kv_get(key, _tmp, &g_len);
@@ -78,7 +80,7 @@ int set_info_by_key(char *key, char *buf, int len)
     if (!buf || len <= 0) {
         return JOYINSIDE_ERR_INVALID_ARG;
     }
-    char *_tmp = (char *)heap_caps_malloc(len, MALLOC_CAP_INTERNAL);
+    char *_tmp = (char *)heap_caps_malloc(len, MALLOC_CAP_SPIRAM);
     if (!_tmp) {
         joyinside_log_err("OOM at alloc set info(%d).", len);
         return JOYINSIDE_ERR_NO_MEM;
@@ -102,26 +104,16 @@ static int generate_self_did(char *did, int len)
 info_status_t devinfo_check()
 {
     info_status_t status = JOYINSIDE_INFO_STATE_UNKONW;
-    #define STRING_MAX 1024
+    #define STRING_MAX 128
     char *tmp = malloc(STRING_MAX);
     if (!tmp) {
         joyinside_log_err("OOM at alloc devinfo tmp buffer.");
         goto devinfo_check_end;
     }
-    #if 0
-    //memst(tmp, 0x00, STRING_MAX);
-    if (!global_get_did()) {
-        if (generate_self_did(tmp, 9) != JOYINSIDE_ERR_OK) {
-            joyinside_log_err("Generate 8 bytes did error.");
-            status = JOYINSIDE_INFO_STATE_NOT_DID;
-            goto devinfo_check_end;
-        }
-        global_set_did(tmp);
-    }
-    #endif
 
-    joyinside_log_info("did: %s", global_get_did()?global_get_did():"NULL");
+    joyinside_log_info("did: %s", did_get()?did_get():"NULL");
     
+    memset(tmp, 0x00, STRING_MAX);
     if (get_info_by_key(JOYINSIDE_KV_JOYINSIDE_APPID, tmp, STRING_MAX) != JOYINSIDE_OK) {
         joyinside_log_info("Get the appid info faied");
         status = JOYINSIDE_INFO_STATE_NOT_JOYINSIDE_INFO;
@@ -129,32 +121,35 @@ info_status_t devinfo_check()
     }
     joyinside_log_info("appid: %s", tmp);
 
-
+    memset(tmp, 0x00, STRING_MAX);
     if (get_info_by_key(JOYINSIDE_KV_JOYINSIDE_ACCESSKEY_ID, tmp, STRING_MAX) != JOYINSIDE_OK) {
         joyinside_log_info("Get the accesskeyid info faied");
         status = JOYINSIDE_INFO_STATE_NOT_JOYINSIDE_INFO;
         goto devinfo_check_end;
     }
 
+    memset(tmp, 0x00, STRING_MAX);
     if (get_info_by_key(JOYINSIDE_KV_JOYINSIDE_ACCESSKEY_SECERT, tmp, STRING_MAX) != JOYINSIDE_OK) {
         joyinside_log_info("Get the accesskeysecert info faied");
         status = JOYINSIDE_INFO_STATE_NOT_JOYINSIDE_INFO;
         goto devinfo_check_end;
     }
 
+    memset(tmp, 0x00, STRING_MAX);
     if (get_info_by_key(JOYINSIDE_KV_JOYINSIDE_VENDORID, tmp, STRING_MAX) != JOYINSIDE_OK) {
         joyinside_log_info("Get the vendorid info faied");
         status = JOYINSIDE_INFO_STATE_NOT_JOYINSIDE_INFO;
         goto devinfo_check_end;
     }
 
-    //memst(tmp, 0x00, STRING_MAX);
+    memset(tmp, 0x00, STRING_MAX);
     if (get_info_by_key(JOYINSIDE_KV_SSID, tmp, STRING_MAX) != JOYINSIDE_OK) {
         joyinside_log_info("Get the wifi info faied.");
         status = JOYINSIDE_INFO_STATE_NOT_WIFI;
         goto devinfo_check_end;
     }
 
+    memset(tmp, 0x00, STRING_MAX);
     if (get_info_by_key(JOYINSIDE_KV_DEV_PID, tmp, STRING_MAX) != JOYINSIDE_OK ) {
         joyinside_log_info("Get the device pid info faied");
         status = JOYINSIDE_INFO_STATE_NOT_XIOT_PID;
@@ -162,6 +157,7 @@ info_status_t devinfo_check()
     }
     joyinside_log_info("pid: %d", *((int *)tmp));
 
+    memset(tmp, 0x00, STRING_MAX);
     if (get_info_by_key(JOYINSIDE_KV_CONFIG_REQUEST_URL, tmp, STRING_MAX) != JOYINSIDE_OK ) {
         status = JOYINSIDE_INFO_STATE_NOT_XIOT_INFO;
         goto devinfo_check_end;
@@ -169,7 +165,7 @@ info_status_t devinfo_check()
 
 #if 0
     if (get_info_by_key(JOYINSIDE_KV_JOYINSIDE_BOTID, tmp, STRING_MAX) != JOYINSIDE_OK) {
-        status = JOYINISDE_INFO_STATE_NOT_BOTID;
+        status = JOYINSIDE_INFO_STATE_NOT_BOTID;
         goto devinfo_check_end;
     }
 #endif
