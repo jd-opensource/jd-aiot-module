@@ -939,7 +939,7 @@ static void read_init_info()
     get_info_by_key(JOYINSIDE_KV_VOICE_WAKEUP,
         (char *)&_global->voice_wakeup, sizeof(_global->voice_wakeup));
 
-    _global->nearby_wakeup = rms_config_get_init_enable_state();
+    _global->nearby_wakeup = false;
     get_info_by_key(JOYINSIDE_KV_NEAEBY_WAKEUP,
         (char *)&_global->nearby_wakeup, sizeof(_global->nearby_wakeup));
 
