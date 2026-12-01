@@ -1088,11 +1088,23 @@ void app_main(void)
     return;
 }
 
-#define DEV_PID 14776067
-#define ACCESSKEY_ID "bfffdef5c2ea4f05aa175cfd"
-#define ACCESSKEY_SECRET "a509b775092643eab6a4fb7a791214a7"
-#define APPID "11669"
-#define VENDORID "100294"
+/*
+ * 开源版本不内置任何产品凭据。
+ *
+ * 设备首次启动后需要通过 UART 命令 0x0201 或控制台 `setpid` 下发
+ * PID / APPID / ACCESSKEY_ID / ACCESSKEY_SECRET / VENDORID；产线如需预置，
+ * 请在本地分支中填写，并确保不要提交到公共仓库。
+ *
+ * The open-source build embeds no product credentials. Provision the device with
+ * UART command 0x0201 or the `setpid` console command. If a production line
+ * needs pre-provisioned values, fill them in a private branch and never commit
+ * real credentials to a public repository.
+ */
+#define DEV_PID 0
+#define ACCESSKEY_ID ""
+#define ACCESSKEY_SECRET ""
+#define APPID ""
+#define VENDORID ""
 
 void set_default_product_info()
 {
