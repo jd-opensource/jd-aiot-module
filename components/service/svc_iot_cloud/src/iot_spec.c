@@ -1773,11 +1773,11 @@ static void module_read_joyinside(uint32_t piid, xiot_prop_result_t *out)
     }
 }
 
-/* 读 WiFi 字符串属性；管理器未联网时返回空值。 */
+/* 读 WiFi 字符串属性；未联网时管理器给 NULL，这里按空串回给云端，不能留 NULL 让 value 字段消失。 */
 static void module_read_wifi_str(const char *text, xiot_prop_result_t *out)
 {
     out->val.type = XIOT_PROPERTY_TYPE_STRING;
-    out->val.s = text ? app_mem_strdup_psram(text) : NULL;
+    out->val.s = app_mem_strdup_psram(text ? text : "");
 }
 
 /* 读 WiFi 连接信息属性：ipv4 地址、掩码、MAC 和信号强度。 */

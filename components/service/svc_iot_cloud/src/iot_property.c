@@ -88,6 +88,12 @@ static char *devinfo_string_dup(const char *key)
     return strdup(value);
 }
 
+/* 复制 WiFi 字符串属性值；未联网时管理器给 NULL，这里换成空串，免得编码时整个 value 字段消失。 */
+static char *wifi_text_dup(const char *text)
+{
+    return strdup(text ? text : "");
+}
+
 /* 填一条字符串属性；text 是 strdup 出来的副本，最后统一释放。 */
 static void prop_set_string(xiot_prop_info_t *info, xiot_prop_val_t *val,
                             uint16_t siid, uint16_t piid, char *text)
@@ -124,11 +130,11 @@ static void wifi_props_fill(xiot_prop_info_t *infos, xiot_prop_val_t *vals)
     const char *mask = wifi_manager_get_mask(); /* 当前子网掩码。 */
 
     prop_set_string(&infos[0], &vals[0], AC_SRV_WIFI_CONNECTIVITY, AC_PIID_IPV4_ADDR,
-                    ip ? strdup(ip) : NULL);
+                    wifi_text_dup(ip));
     prop_set_string(&infos[1], &vals[1], AC_SRV_WIFI_CONNECTIVITY, AC_PIID_MAC_ADDR,
-                    mac ? strdup(mac) : NULL);
+                    wifi_text_dup(mac));
     prop_set_string(&infos[2], &vals[2], AC_SRV_WIFI_CONNECTIVITY, AC_PIID_IPV4_SUBNET_MASK,
-                    mask ? strdup(mask) : NULL);
+                    wifi_text_dup(mask));
     prop_set_number(&infos[3], &vals[3], AC_SRV_WIFI_CONNECTIVITY, AC_PIID_RSSI,
                     XIOT_PROPERTY_TYPE_INT8, (uint32_t)(int32_t)wifi_manager_get_rssi());
 }
