@@ -131,11 +131,14 @@ pub fn build_tool_command(kind: ToolKind, profile: &str, port: &str) -> Result<S
     }
     let prefix = format!("[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); $env:PYTHONIOENCODING = 'utf-8'; . '{}'; if (-not $?) {{ exit 1 }}; $LASTEXITCODE = $null; ", profile.replace('\'', "''"));
     let port = port.trim().replace('\'', "''"); // 端口作为单个参数传入，名称中的单引号按 PowerShell 字面量转义。
+    // 统一加 --no-hints：idf.py 的提示引擎会在 build/log 下创建临时日志并在失败时回读，
+    // 该目录被外部进程瞬时占用时编译会以 Permission denied 失败且看不到真实错误；
+    // JOYTOOL 直接展示子进程原始输出，不依赖这些提示。
     let action = match kind
     {
-        ToolKind::Build => "idf.py build".to_string(),
-        ToolKind::Flash => format!("idf.py -p '{port}' flash"),
-        ToolKind::BuildFlash => format!("idf.py -p '{port}' build flash"),
+        ToolKind::Build => "idf.py --no-hints build".to_string(),
+        ToolKind::Flash => format!("idf.py --no-hints -p '{port}' flash"),
+        ToolKind::BuildFlash => format!("idf.py --no-hints -p '{port}' build flash"),
     };
     Ok(prefix + &action + "; $succeeded = $?; if ($null -ne $LASTEXITCODE) { exit $LASTEXITCODE }; if (-not $succeeded) { exit 1 }")
 }
@@ -347,9 +350,9 @@ mod tests
     fn constructs_all_reference_idf_commands()
     {
         for (kind, port, action) in [
-            (ToolKind::Build,      "",      "idf.py build"),
-            (ToolKind::Flash,      "COM44", "idf.py -p 'COM44' flash"),
-            (ToolKind::BuildFlash, "COM44", "idf.py -p 'COM44' build flash"),
+            (ToolKind::Build,      "",      "idf.py --no-hints build"),
+            (ToolKind::Flash,      "COM44", "idf.py --no-hints -p 'COM44' flash"),
+            (ToolKind::BuildFlash, "COM44", "idf.py --no-hints -p 'COM44' build flash"),
         ]
         {
             let script = build_tool_command(kind, DEFAULT_IDF_PROFILE, port).unwrap(); // 仅生成命令字符串，不运行 IDF。
