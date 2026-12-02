@@ -1523,6 +1523,12 @@ void iot_alarm_prop_write(uint32_t piid, const xiot_prop_val_t *val, xiot_prop_r
     /* 第 3 步：持锁写 Flash 并替换内存表。 */
     alarm_prop_write_locked(&ctx, out);
 
+    /* 第 4 步：写入成功后把新状态回给云端，App 才能确认关闭和删除已生效。 */
+    if (out->status == 0)
+    {
+        alarm_report_change((uint32_t)ctx.slot, &ctx.parsed);
+    }
+
     /* 收尾：释放没被接手的候选任务和候选表。 */
     alarm_write_ctx_release(&ctx);
 }
