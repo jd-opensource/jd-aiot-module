@@ -419,13 +419,15 @@ static void wifi_connect_start(int event, void *params)
     if (_global->fisrt)
         app_audio_play_prompt_wav("file://v/d/wifi_connecting.wav");
 
-    char ssid[32] = {0x00}, psk[64] = {0x00};
+    char ssid[WIFI_SSID_MAX_LEN + 1] = {0x00}, psk[WIFI_PASSWORD_MAX_LEN + 1] = {0x00};
     if (get_info_by_key(JOYINSIDE_KV_SSID, ssid, sizeof(ssid)) != JOYINSIDE_OK) {
         joyinside_log_warn("Get the wifi ssid error int wifi connect start.");
         joyinside_set_event(JOYINSIDE_EVENT_INFO_CHECK);
         return;
     }
     int ret = get_info_by_key(JOYINSIDE_KV_PSK, psk, sizeof(psk));
+    ssid[WIFI_SSID_MAX_LEN] = '\0';
+    psk[WIFI_PASSWORD_MAX_LEN] = '\0';
     
     //TBD. check the connect reset to set the event.
     wifi_manager_connect(ssid, (ret == JOYINSIDE_OK) ? psk : NULL);

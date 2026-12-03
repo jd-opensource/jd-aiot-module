@@ -40,8 +40,8 @@ typedef enum {
 } scan_mode_t;
 
 struct wifi_mananger  {
-    char ssid[32];
-    char psk[64];
+    char ssid[WIFI_SSID_MAX_LEN + 1];
+    char psk[WIFI_PASSWORD_MAX_LEN + 1];
     joyinside_timer_t *timer;
     wifi_state_t status;
     wifi_fail_type_t state_code;

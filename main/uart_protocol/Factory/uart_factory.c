@@ -38,8 +38,8 @@ static uint8_t g_uart_factory_initialize = UART_FACTORY_DEINIT;
 
 static factory_wifi_status_t g_factory_wifi_status = FACTORY_WIFI_DISCONNECTED;
 
-static char ssid[32] = {0};
-static char password[64] = {0};
+static char ssid[WIFI_SSID_MAX_LEN + 1] = {0};
+static char password[WIFI_PASSWORD_MAX_LEN + 1] = {0};
 
 static void uart_factory_initialize_rsp(int status);
 static void uart_factory_write_wifi_info_rsp(int status);
@@ -118,14 +118,14 @@ void uart_factory_wifi_info(uint8_t *payload, uint16_t payload_len, void *user_d
     wifi_manager_init();
     
     uint8_t ssid_len = payload[0];
-    if (ssid_len == 0 || ssid_len > 31 || payload_len < (1 + ssid_len + 1)) {
+    if (ssid_len == 0 || ssid_len > WIFI_SSID_MAX_LEN || payload_len < (1 + ssid_len + 1)) {
         joyinside_log_err("Invalid SSID length: %d", ssid_len);
         uart_factory_write_wifi_info_rsp(1);
         return;
     }
     
     uint8_t password_len = payload[1 + ssid_len];
-    if (payload_len < (1 + ssid_len + 1 + password_len) || password_len > 63) {
+    if (payload_len < (1 + ssid_len + 1 + password_len) || password_len > WIFI_PASSWORD_MAX_LEN) {
         joyinside_log_err("Invalid password length: %d", password_len);
         uart_factory_write_wifi_info_rsp(1);
         return;
