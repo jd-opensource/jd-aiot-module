@@ -49,4 +49,4 @@
 | 阶段 | 结论 | 证据 |
 |---|---|---|
 | Gate 0 复验（2026-12-03 18:01） | 通过 | `scripts/build.ps1` → `ninja: no work to do.`；`run.ps1 -Screenshot -SelfCheck` 退出码 0；`D:\tmp\gate0-recheck.txt`：`qt=6.12.1 / window=1180x740 / ports=1 / port=COM44`；截图 `D:\tmp\gate0-recheck.png`（1770x1110，深色主题、导航两项、状态栏“串口 1 个”） |
-| Gate 1 基线（2026-12-03 18:40） | 完成，待人审 | `docs/feature-baseline.md`：577 条、12 类、编号 FB-001..FB-577 连续、每行带 file:line；待确认 20 条、疑似缺陷 18 条；来源 10 份碎片 + 4 份归并分片 |
+| Gate 1 基线（2026-12-03 18:52） | 完成，待人审 | `docs/feature-baseline.md`：577 条、12 类、编号 FB-001..FB-577 连续、每行带 file:line；20 条待确认已核销 18 条，剩 2 条（FB-408/409 云端 pitch/emotion 是否被服务端采纳，无响应可证）；疑似缺陷 18 条；来源 10 份碎片 + 4 份归并分片 |
