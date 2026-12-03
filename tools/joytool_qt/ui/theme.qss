@@ -1,0 +1,88 @@
+/* JOYTOOL Qt6 主题：Gate 0 只落深色基线（graphite 取色，对齐 theme.py:93-110）。
+   完整 10 套配色的 token 表与 theme.h 在 Gate 3 的「设置与主题」一并补齐。 */
+
+* {
+    font-family: "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI";
+    font-size: 10pt;
+}
+
+QMainWindow {
+    background-color: #1e1e1e;
+    color: #d4d4d4;
+}
+
+/* 只给文字色，不给背景：否则 QLabel 之类的子控件会变成实心方块 */
+QWidget {
+    color: #d4d4d4;
+}
+
+QSplitter::handle {
+    background-color: #3c3c3c;
+}
+
+QSplitter::handle:horizontal {
+    width: 1px;
+}
+
+#navigationPanel {
+    background-color: #252526;
+}
+
+#brandTitle {
+    font-size: 15pt;
+    font-weight: 600;
+    color: #ffffff;
+    padding: 16px 16px 0 16px;
+}
+
+#brandTagline {
+    font-size: 9pt;
+    color: #a0a0a0;
+    padding: 2px 16px 16px 16px;
+}
+
+QListWidget#navigationList {
+    background: transparent;
+    border: none;
+    outline: 0;
+}
+
+QListWidget#navigationList::item {
+    min-height: 36px;
+    padding-left: 12px;
+    border-radius: 8px;
+    margin: 2px 8px;
+}
+
+QListWidget#navigationList::item:hover {
+    background-color: #2d2d30;
+}
+
+QListWidget#navigationList::item:selected {
+    background-color: #04395e;
+    color: #ffffff;
+}
+
+#placeholderPage {
+    background-color: #1e1e1e;
+}
+
+#placeholderText {
+    font-size: 12pt;
+    color: #6e6e6e;
+}
+
+QStatusBar {
+    background-color: #252526;
+    border-top: 1px solid #3c3c3c;
+    color: #a0a0a0;
+}
+
+QStatusBar::item {
+    border: none;
+}
+
+#portCountLabel {
+    color: #a0a0a0;
+    padding-right: 8px;
+}
