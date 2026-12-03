@@ -30,7 +30,8 @@
 - 后续每个子智能体也必须遵守：只在自建构建目录里干活，不 export 全局 PATH。
 
 ### 0.5 一处更正（避免把错数字带进基线表）
-上一轮曾误报"`main.py` 实为 906 行"。实际 `main.py` 616 行、其中非空 542 行；`tools/qt_rewrite_prompt.md` 表格里的是**非空行数**，是对的。`serial_page.py` 非空 4020 行 / 197 个方法 / 68 处交互点（已重核对）。
+交接文档 §2 原来的行数是用 `Get-Content | Measure-Object -Line` 数的，对 LF 换行文件会少算，**不能用**。2026-12-03 用 read 工具 LF 行数复核：`main.py` 906、`serial_page.py` 5188、`cloud_page.py` 1526、`audio_record_controller.py` 1675、`logview.py` 832、`theme.py` 875、`widgets/` 合计 1928、`tools_uitest/` 合计 1234（`tools/qt_rewrite_prompt.md` §2 已同步改正）。`serial_page.py` 缩进方法 197 个（含模块级共 208 个 `def`）、68 处 `command=`/`bind(`/`tk.Menu(`。
+后果：Gate 1 里 `serial_page.py` 不能只切 4 段，要切 6 段：1–1100 / 1101–2200 / 2201–3300 / 3301–4020 / **4021–4739 / 4740–5188**。尾部三块是产测配置、MCU 页 + XMODE（含故障注入）、产测页与产测流程，漏掉就等于漏掉产测和 XMODE 两类功能。
 
 ---
 
@@ -51,7 +52,7 @@
 ### 2.1 能真正并行的部分
 | 阶段 | 可并行单元 | 建议并发 | 为什么能并行 |
 |---|---|---|---|
-| Gate 1 基线抽取 | 7 个 Python 文件各一个 reader（`serial_page.py` 太大，拆成 4 个按行段读） | 8–10 | 纯读，零写冲突 |
+| Gate 1 基线抽取 | 7 个 Python 文件各一个 reader（`serial_page.py` 太大，按行段拆成 6 个） | 8–10 | 纯读，零写冲突 |
 | Gate 2 core 库 | `protocol/`、`transport/`、`model/` 按模块分 owner，每个模块内部再按文件拆 | 4–6 | 头文件先冻结，文件不相交 |
 | Gate 3 页面 | `serial` / `cloud` / `audio` 三页并行；serial 页内部**串行**六步 | 3（+每页 1 个 reviewer） | 目录级所有权 |
 | Gate 3 测试 | 每个页面的 controller 单测、协议向量测试 | 3–4 | 测试文件独立 |
@@ -113,7 +114,7 @@
 ## 5. 阶段与门禁（沿用原文档，补集群约束）
 
 ### Gate 1 功能基线（先做人审，不许直接开工）
-- 扇出：`serial_page.py` 按行段切 4 份（1–1100 / 1101–2200 / 2201–3300 / 3301–4377），`main.py`、`cloud_page.py`、`audio_record_controller.py`、`logview.py`、`theme.py`、`widgets/*` 各 1 份。
+- 扇出：`serial_page.py` 按行段切 6 份（1–1100 / 1101–2200 / 2201–3300 / 3301–4020 / 4021–4739 / 4740–5188，行号以 read 工具为准），`main.py`+`theme.py`、`cloud_page.py`+`joyinside/*`、`audio_record_controller.py`、`logview.py`+`widgets/*` 各 1 份。
 - 每个 worker 只做一件事：把方法名/交互点翻成功能行，五列 `编号|功能点|file:line|操作路径/输入|验收方式`。
 - 汇总去重由 1 个 worker 做，主会话只审合并结果与覆盖自查表（原文档 §3 的 12 类）。
 - **交人审通过后才能进 Gate 2**；基线表就是最终验收表，一行都不能丢。

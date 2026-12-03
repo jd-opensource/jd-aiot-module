@@ -14,17 +14,19 @@
 6. 不许把令牌、密钥、密码写进源码或明文配置。
 7. 不许"先量产 5000 行再编译"。按页交付，一页一闭环。
 
-## 2. 事实源清点（已核实，2026-12-03）
+## 2. 事实源清点（2026-12-03 用 read 工具 LF 行数复核）
 | 文件 | 行数 | 内容 |
 |---|---|---|
-| `main.py` | 542 | 主窗口、导航（`NAV_ITEMS` 只有 serial/cloud 两项，见 `main.py:58`）、主题切换、页面懒加载、状态栏 |
-| `serial_page.py` | 4020 | **核心**：串口连接、日志视图、发送面板、命令表、XMODE、产测、升级/OTA 全在里面，197 个方法、68 处 `command=`/`bind(`/`tk.Menu(` |
-| `cloud_page.py` | 1263 | JOYINSIDE 云端页：TTS 播放、WS 会话、消息流 |
-| `audio_record_controller.py` | 1521 | 录音/播放控制器 |
-| `logview.py` | 719 | 日志视图：分级着色、暂停、搜索、过滤、自动滚动 |
-| `theme.py` | 591 | 10 套配色、状态色、日志色、控件绘制 |
-| `widgets/controls.py` 等 | 1576 | 手搓控件：按钮、圆角、滚动条、分栏、tooltip |
-| `tools_uitest/shot.py`、`smoke.py` | 787 | 截图与冒烟测试脚本，可借鉴为验收手段 |
+| `main.py` | 906 | 主窗口、导航（`NAV_ITEMS` 只有 serial/cloud 两项，见 `main.py:58`）、主题切换、页面懒加载、状态栏 |
+| `serial_page.py` | 5188 | **核心**：串口连接、日志视图、发送面板、命令表、XMODE、产测、升级/OTA 全在里面，197 个缩进方法（含嵌套共 208 个 `def`）、68 处 `command=`/`bind(`/`tk.Menu(` |
+| `cloud_page.py` | 1526 | JOYINSIDE 云端页：TTS 播放、WS 会话、消息流 |
+| `audio_record_controller.py` | 1675 | 录音/播放控制器 |
+| `logview.py` | 832 | 日志视图：分级着色、暂停、搜索、过滤、自动滚动 |
+| `theme.py` | 875 | 10 套配色、状态色、日志色、控件绘制 |
+| `widgets/`（controls 957、roundrect 324、scroll_frame 153、scrollbar 161、splitter 272、tooltip 59 等） | 1928 | 手搓控件：按钮、圆角、滚动条、分栏、tooltip |
+| `tools_uitest/shot.py` 778、`smoke.py` 456 | 1234 | 截图与冒烟测试脚本，可借鉴为验收手段 |
+
+行数口径：read 工具的 LF 行数，含空行。`Get-Content | Measure-Object -Line` 对 LF 换行文件会少算（例如把 `serial_page.py` 数成 4020、`main.py` 数成 542），不能作为行号或行数依据。
 
 **只读纪律**：先读代码再动手，任何功能点都必须能指回 Python 的 `文件:行号`；凭印象补功能一律视为错误。
 
