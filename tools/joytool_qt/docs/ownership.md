@@ -18,8 +18,8 @@
 | `ui/pages/serial/` | Gate 3 | page-serial（单 owner，页内串行） | 未开始 | 禁止页内并行写同一文件 |
 | `ui/pages/cloud/` | Gate 3 | page-cloud | 未开始 | core 冻结后可并行 |
 | `ui/pages/audio/` | Gate 3 | page-audio | 未开始 | core 冻结后可并行 |
-| `core/protocol/`、`core/transport/`、`core/model/` | Gate 2 | core-protocol / core-transport / core-model | 接口未冻结 | 头文件冻结后写进本表 |
-| `tests/` | Gate 2 起 | 与对应模块同 owner | 未开始 | 不许把逻辑抄进测试 |
+| `core/protocol/`、`core/transport/`、`core/model/` | Gate 2 | core-protocol / core-model-table / core-model-media / core-transport | 头文件由各模块 owner 冻结（单写者） | 见下方 Gate 2 冻结记录 |
+| `tests/` | Gate 2 起 | 与对应模块同 owner | 可写 | 不许把逻辑抄进测试 |
 | `docs/feature-baseline.md` | Gate 1 | baseline-merge | 已生成 577 条 / 12 类，待人审 | 通过后冻结为验收表，Gate 2–4 只填三态不发散 |
 | `docs/baseline/` | Gate 1 | 8 个 reader 各一份 + 4 份归并分片 | 已生成，只读 | 碎片作追溯，`feature-baseline.md` 为唯一验收依据 |
 | `docs/ownership.md`、`docs/environment.md`、`docs/gate0-report.md` | 全阶段 | lead | 可写 | 阶段报告由 lead 追加 |
@@ -44,9 +44,20 @@
 | reader-logview | `tools/joytool/logview.py`（832 行）、`tools/joytool/widgets/*`（合计 1928 行） | 全文 | `docs/baseline/logview.md` |
 | baseline-merge | 上述 10 份 | — | `docs/feature-baseline.md` |
 
+## Gate 2 冻结记录（core 库）
+
+| 项 | 结论 | 依据 |
+|---|---|---|
+| core 依赖范围 | 允许 QtCore / QtNetwork / **QtSerialPort**，仍禁 QtWidgets | 交接文档 §4 要求串口会话与 WS 落在 `core/transport`，而硬规则只列 Core/Network；QtSerialPort 同为 LGPL 动态链接、发布清单里已包含，按 §4 结构落地。QtWidgets 由 `CMakeLists.txt` 配置阶段扫描 `core/*` 强制拦截 |
+| core 构建入口 | 顶层 `CMakeLists.txt` 用 glob 收集 `core/*.cpp` 与 `tests/*.cpp`；每个 `tests/*.cpp` 编成一个 ctest 用例 | 避免多个 owner 抢改 CMakeLists（§2.2 单写者） |
+| 模块 owner | `core/protocol`=core-protocol；`core/model` 命令表/设置/路径=core-model-table、日志缓冲/PCM/WAV=core-model-media；`core/transport`=core-transport | 文件不相交，头文件各自单写 |
+| 接口冻结规则 | 模块 owner 是自己头文件的唯一写者；跨模块只能用对方头文件里的公开声明，不许改对方头 | 下游（transport）依赖上游（protocol），按序交付 |
+| 构建目录坑 | 新增带 `Q_OBJECT` 的头文件后，旧构建目录可能因 AUTOMOC 缓存漏掉 moc 符号（实测旧 `build/` 报 `undefined reference to XmodemReceiver::logLine`），删掉构建目录重新配置即可 | 2026-12-03 实测；别当代码错误改代码 |
+
 ## 阶段记录
 
 | 阶段 | 结论 | 证据 |
 |---|---|---|
 | Gate 0 复验（2026-12-03 18:01） | 通过 | `scripts/build.ps1` → `ninja: no work to do.`；`run.ps1 -Screenshot -SelfCheck` 退出码 0；`D:\tmp\gate0-recheck.txt`：`qt=6.12.1 / window=1180x740 / ports=1 / port=COM44`；截图 `D:\tmp\gate0-recheck.png`（1770x1110，深色主题、导航两项、状态栏“串口 1 个”） |
 | Gate 1 基线（2026-12-03 18:52） | 完成，待人审 | `docs/feature-baseline.md`：577 条、12 类、编号 FB-001..FB-577 连续、每行带 file:line；20 条待确认已核销 18 条，剩 2 条（FB-408/409 云端 pitch/emotion 是否被服务端采纳，无响应可证）；疑似缺陷 18 条；来源 10 份碎片 + 4 份归并分片 |
+| Gate 2 core 库（2026-12-03 20:16） | 通过 | `core/protocol`（5 对 .h/.cpp + crc）、`core/model`（command_table/settings/paths/log_buffer/wav/pcm）、`core/transport`（serial_session/xmodem/ws_client/joy_crypto/joy_json/qwebsocket_transport + 注入接口）；主构建目录 `ctest` **19/19 通过、255 个用例**；GUI 回归截图 `D:\tmp\gate2-shell.png`、自检 `qt=6.12.1 / window=1180x740 / COM44`；`core/` 无 QtWidgets（CMake 配置阶段强制）；Qt6WebSockets 已补装（`docs/environment.md`） |

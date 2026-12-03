@@ -17,10 +17,16 @@
 ## 三、装了什么
 ```
 pacman -S --needed mingw-w64-ucrt-x86_64-qt6-base mingw-w64-ucrt-x86_64-qt6-serialport \
+                  mingw-w64-ucrt-x86_64-qt6-websockets \
                   mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja \
                   mingw-w64-ucrt-x86_64-ccache
 ```
 升级到当前镜像另跑过一次 `pacman -Syu`（只动 `C:\msys64` 内的包）。
+
+**qt6-websockets 是 Gate 2 补装的**：Qt6 的 Network 模块本身不含 WebSocket，交接文档 §1.5 的发布模块清单里也没列它。
+云端 JOYINSIDE 连接必须走 WSS，与其手写 RFC6455 和 TLS 帧处理，改用官方模块：`Qt6WebSockets.dll` 259888 字节，
+仍是 LGPL 动态链接，`windeployqt` 会一起带上（发布体积影响约 0.25MB，30–40MB 目标不受影响）。
+装完 `C:\msys64\ucrt64\lib\cmake\Qt6WebSockets` 存在，`find_package(Qt6 ... WebSockets)` 可用。
 
 ## 四、为什么不会影响 ESP32 编译
 1. 安装只落在 `C:\msys64`，不碰 `C:\Espressif`、`D:\.espressif`。
