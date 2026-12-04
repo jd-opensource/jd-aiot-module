@@ -108,6 +108,10 @@ signals:
     void droppedCountChanged(int dropped);
 
 private:
+    /* 把工作线程里的会话事件接到本对象；构造末尾调一次。
+       私有实现（允许新增，公有方法与信号不动）：会话在工作线程，事件必须排队回界面线程再改状态。 */
+    void wireSession();
+
     /* 私有实现放在 .cpp：允许 serial-core 自由增删，不影响跨文件接口。 */
     class Impl;
     Impl *m_impl = nullptr;
