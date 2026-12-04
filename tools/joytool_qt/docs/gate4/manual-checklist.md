@@ -527,9 +527,19 @@
 | 失败 | 0 |
 | 合计 | 64 |
 
-### 8.4 本轮发现、待裁决
+### 8.4 本轮发现、修复与待裁决
 
-1. **关窗退出码异常（真实缺陷，非本轮引入）**：连接后关窗，进程能退出且端口释放，但退出码是 `0xC0000374`（堆损坏）；用 HEAD `fbbabcd5` 的构建同样复现（`0xC0000005`）。触发时机与「关窗时间点」相关：启动后 ≤2.4 秒关窗退出码 0，≥2.8 秒关窗必现异常。复现：启动 `build\joytool_qt.exe` → 等 3 秒 → `taskkill /PID <pid>`（等同点 ×）→ 查退出码。未修，理由：涉及页面/主题/云端页的析构路径，超出本轮「补 FB-480/502 + 真机验收」范围，按 §6.2 交人裁决。
-2. **`SerialPage` 原本没有 `shutdown()`**：主窗口 `closeEvent` 按方法名调 `shutdown()`，但串口页没实现，导致关窗时不停监视、不释放端口（FB-481 被误判为「通过（代码）」）。本轮已补 `SerialPage::shutdown()`（停循环 + 停监视，`public slots`）并加单测 `test_shell_share::shutdownStopsMonitor`；XMODEM 第二路串口与录音的关窗收尾仍未接（缺 XmodePanel/AudioPanel 的公开关闭入口）。
-3. **`test_xmode_panel` 偶发红**：HEAD 上连跑 5 次有 3 次失败（不同断言），与本轮改动无关（HEAD worktree 实测），属 XMODEM 时序用例抖动，需该页 owner 排查。
-4. **探针进程在编译输出收尾/关窗时会退出**（无 WER 记录），因此 C-02 与 M-10 的证据分别取自磁盘日志与 `--skip-build` 轮次；探针定位为 dev-only 工具，不进 ctest。
+1. **关窗退出码异常（已修一处，另有一处待定位）**：连接后关窗，进程能退出且端口释放，但约一半概率退出码
+   `0xC0000374`（堆损坏）。已修：`SerialPage` 析构时总线比子页先死，`AudioPanel` 析构里问
+   `SerialBus::isOpen()` 踩已释放内存（gdb 栈实证），现改析构顺序并加单测守；仍存的一处崩在
+   `MainWindow::~MainWindow` 销毁 `m_builtPages` 哈希节点，关窗时堆校验仍有效，属关窗之后，
+   需 ASAN/Application Verifier 才能定位（本机工具链没有）。HEAD `fbbabcd5` 同样复现。
+   复现：启动 `build\joytool_qt.exe` → 等 3 秒 → `taskkill /PID <pid>`（等同点 ×）→ 查退出码。
+2. **`SerialPage` 原本没有 `shutdown()`**：主窗口 `closeEvent` 按方法名调 `shutdown()`，但串口页没实现，
+   导致关窗时不停监视、不释放端口（FB-481 被误判为「通过（代码）」）。本轮已补
+   `SerialPage::shutdown()`（停循环 + 停监视，`public slots`）并加单测
+   `test_shell_share::shutdownStopsMonitor`；XMODEM 第二路串口与录音的关窗收尾仍未接
+   （缺 XmodePanel/AudioPanel 的公开关闭入口）。
+3. **`test_xmode_panel` 偶发红（已修）**：固定等待 60ms 撞 20ms 定时器节拍；改成等条件后连跑 12 次全绿。
+4. **探针进程在编译输出收尾/关窗时会退出**（无 WER 记录），因此 C-02 与 M-10 的证据分别取自磁盘日志
+   与 `--skip-build` 轮次；探针定位为 dev-only 工具，不进 ctest。

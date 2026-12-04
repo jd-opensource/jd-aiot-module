@@ -47,16 +47,26 @@
 
 ## 已知未闭环项（交付时必须说明）
 
-1. **关窗退出码异常（真缺陷，未修）**：连接后关窗，进程能退出、端口释放，但退出码 `0xC0000374`（堆损坏）；
-   HEAD `fbbabcd5` 构建同样复现（`0xC0000005`）。启动后 ≤2.4 秒关窗退出码 0，≥2.8 秒必现。
-   复现：启动 `build\joytool_qt.exe` → 等 3 秒 → `taskkill /PID <pid>` → 查退出码。
-   未修原因：属页面/云端页析构路径，超出本轮范围，交人裁决。
+1. **关窗退出码异常（已修一处，另有一处待定位）**：
+   - 已修：`SerialPage` 析构时总线比子页先死，`AudioPanel::~AudioPanel()` → `AudioRecordController::shutdown()` →
+     `SerialBus::isOpen()` 踩已释放的 `Impl`（gdb 栈实证）。现改为析构里先删 `m_views` 再删总线，
+     并加 `test_shell_share::destroyPageKeepsBusAliveForPanels` 守顺序。
+   - 仍存：约一半概率关窗后退出码 `0xC0000374`。gdb 栈显示崩在 `MainWindow::~MainWindow`
+     销毁 `QHash<QString, QWidget*> m_builtPages` 的节点字符串（堆块头损坏）；关窗时
+     `HeapValidate(GetProcessHeap())` 连续 5 次均为有效，说明损坏发生在关窗之后
+     （hide / quit / deleteLater 或 `~MainWindow` 内），不是运行期。
+   - 复现：启动 `build\joytool_qt.exe` → 等 3 秒 → `taskkill /PID <pid>`（等同点 ×）→ 查退出码。
+     HEAD `fbbabcd5` 同样复现（`0xC0000005`）。
+   - 为什么没修完：本机 GCC/MinGW 没有 ASAN/UBSan 运行时（`libasan` 不存在），clang 包也不带
+     sanitizer 运行库，且无管理员权限开 PageHeap；需要换带 ASAN 的构建或装 Application Verifier
+     才能定位写入方。已交人裁决。
 2. **`SerialPage` 原本没有 `shutdown()`**：主窗口按方法名调 `shutdown()` 但串口页没实现，
    关窗时不停监视、不释放端口；本轮已补 `SerialPage::shutdown()`（`public slots`，停循环 + 停监视）
    并加 `test_shell_share::shutdownStopsMonitor`。**仍未接**：XMODEM 第二路串口、录音会话的关窗收尾
    （缺 `XmodePanel`/`AudioPanel` 的公开关闭入口）。
-3. **`test_xmode_panel` 偶发红**：HEAD worktree 连跑 5 次 3 次失败（不同断言），与本轮改动无关，
-   属 XMODEM 时序用例抖动，需该页 owner 排查。
+3. **`test_xmode_panel` 偶发红（已修）**：原用例用固定 `QTest::qWait(60)` 等 20ms 一拍的 XMODEM 状态机，
+   机器忙时只跑 1~2 拍就断言，随机红（HEAD 连跑 5 次 3 次失败）。现改为等条件：
+   `completeHandshake` 等到故障按钮可点、`feedAndWait` 等到字节被读走再放一拍；改后连跑 12 次全绿。
 4. **真机 48 条未实测**：全部为「缺 US673 固件/音频设备/第二路串口/云端凭据/物理拔插」，
    逐条原因见 `docs/gate4/manual-checklist.md` 8.2。
 5. **播放与播书三件事（FB-435/436/437 与 389/424/432 的播半边）**：本机无可用音频设备，只证帧与分流。

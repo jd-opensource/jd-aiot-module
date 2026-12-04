@@ -37,6 +37,8 @@ class SerialPage : public QWidget
 public:
     /* 构造串口页。参数说明：parent 是父控件，交给 Qt 管理生命周期。 */
     explicit SerialPage(QWidget *parent = nullptr);
+    /* 析构：先删子页容器再删总线，避免子页析构时碰到已释放的总线（关窗崩溃根因）。参数：无。返回：无。 */
+    ~SerialPage() override;
 
     /* 切到指定子页，行号 0..4 依次是监视/产测/音频/MCU 升级/升级；越界忽略。
        参数说明：index 子页行号。返回：无。自动截图与验收脚本靠它逐页取证。 */

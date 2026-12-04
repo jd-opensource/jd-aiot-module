@@ -152,6 +152,7 @@ private slots:
     void expandSidebarYieldsSendPanel();
     void expandSidebarGivenUpWhileLooping();
     void shutdownStopsMonitor();
+    void destroyPageKeepsBusAliveForPanels();
 };
 
 /*
@@ -286,6 +287,27 @@ void TestShellShare::shutdownStopsMonitor()
     QVERIFY(!bus->isOpen());
     QVERIFY(hasLineContaining(bus->logBuffer(), QStringLiteral("=== 已停止监视 ===")));
     page.hide();
+}
+
+/*
+ * 析构顺序：子页先死、总线后死。旧实现按 QObject 子对象顺序先删总线，
+ * AudioPanel 析构里问 bus->isOpen() 就踩已释放内存（关窗 0xC0000374）；这条用例守这个顺序。
+ * 参数：无。返回：无。
+ */
+void TestShellShare::destroyPageKeepsBusAliveForPanels()
+{
+    ensureCommandTable();
+    FakeBytePort port;
+    pages::SerialPage *page = new pages::SerialPage;
+    page->resize(1280, 820);
+    page->show();
+    pages::SerialBus *bus = page->findChild<pages::SerialBus *>();
+    QVERIFY(bus != nullptr);
+    QVERIFY(startMonitor(bus, &port));
+    QVERIFY(bus->isOpen());
+    /* 删页面会级联删 AudioPanel → AudioRecordController::shutdown → bus->isOpen()，
+       顺序错了这里就崩（用例进程直接挂，等同于回归拦截）。 */
+    delete page;
 }
 
 QTEST_MAIN(TestShellShare)

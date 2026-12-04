@@ -52,4 +52,5 @@
 | FB-481 关窗释放资源 | 由「通过（代码）」改「通过—真机」，并补上缺失的 `SerialPage::shutdown()` | `shutdown()`（public slots，停循环 + 停监视）+ `test_shell_share::shutdownStopsMonitor`；真机 M-10 端口立刻可重开 |
 | 真机验收 | 64 条里 15 条有结论（13 通过 / 3 部分 / 0 失败），48 条逐条写明缺什么 | `docs/gate4/manual-checklist.md` 第 8 节；探针 `tests/manual/gate4_probe.cpp` |
 | 全量测试 | 41 个可执行全绿（新增 `test_shell_share`） | `ctest --test-dir build` |
-| 关窗退出码异常 | 真缺陷，未修，交人裁决 | 连接后 ≥2.8 秒关窗退出码 `0xC0000374`；HEAD 同样复现；复现步骤见 `docs/gate4-report.md` 已知未闭环项 1 |
+| 关窗退出码异常 | 已修一处（`SerialPage` 析构顺序 use-after-free），另一处待定位 | gdb 栈：`AudioPanel::~AudioPanel` → `AudioRecordController::shutdown` → 已释放的 `SerialBus`；剩余崩溃在 `~MainWindow` 销毁 `m_builtPages` 哈希节点，需 ASAN/Application Verifier |
+| `test_xmode_panel` 偶发红 | 已修（等条件代替固定 60ms），连跑 12 次全绿 | `tests/gui/test_xmode_panel.cpp` 的 `completeHandshake`/`feedAndWait` |

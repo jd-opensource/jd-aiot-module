@@ -69,6 +69,21 @@ SerialPage::SerialPage(QWidget *parent)
 }
 
 /*
+ * 析构串口页。
+ * 参数：无。
+ * 返回：无。必须先把子页容器删掉，再让总线随本页回收：总线的构造早于子页，QObject 按加入顺序
+ *       删子对象会先删总线；而 AudioPanel 析构时 AudioRecordController::shutdown() 要问总线
+ *       isOpen()，那时总线已经没了，关窗就会踩已释放内存（真机/探针都复现过 0xC0000374）。
+ */
+SerialPage::~SerialPage()
+{
+    delete m_views;
+    m_views = nullptr;
+    delete m_bus;
+    m_bus = nullptr;
+}
+
+/*
  * 接活动状态。参数：无。返回：无。
  */
 void SerialPage::wirePortActivity()

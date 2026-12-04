@@ -222,21 +222,48 @@ public:
         baudBox->setCurrentText(text);
     }
 
-    /* 走完握手：0x0801 报固件大小，0x8802 切 XMODEM 并点亮六个故障按钮。 */
+    /* 走完握手：0x0801 报固件大小，0x8802 切 XMODEM 并点亮六个故障按钮。
+       注意：状态机是 20ms 一拍的定时器驱动的，喂完字节必须等「真的进了 XMODEM」再返回，
+       只等固定 60ms 在机器忙时会只跑 1~2 拍，用例随机红（反复实测过）。 */
     void completeHandshake(qint64 firmwareBytes)
     {
         QByteArray sizeBytes(4, '\0');
         qToBigEndian<quint32>(static_cast<quint32>(firmwareBytes), sizeBytes.data());
         m_port.feed(protocol::buildAtFrame(0x0801, sizeBytes));
         m_port.feed(protocol::buildAtFrame(0x8802, QByteArray(1, '\x01')));
-        QTest::qWait(60);
+        waitUntil([this]() { return m_port.bytesAvailable() == 0; }, 2000);
+        /* 故障按钮可点 = 状态机已经进 XMODEM 阶段，比「等 60ms」可靠。 */
+        waitUntil([this]()
+                  {
+                      QPushButton *can = button("xfaultCanButton");
+                      return can != nullptr && can->isEnabled();
+                  },
+                  3000);
     }
 
     /* 喂一段字节并等状态机的下一拍消费完。参数：bytes 对端字节。返回：无。 */
     void feedAndWait(const QByteArray &bytes)
     {
         m_port.feed(bytes);
-        QTest::qWait(60);
+        waitUntil([this]() { return m_port.bytesAvailable() == 0; }, 2000);
+        /* 字节被读走后再放一拍，让本拍的收尾（回 ACK、写状态行）跑完。 */
+        QTest::qWait(40);
+    }
+
+    /* 轮询等一个条件成立。参数：predicate 条件，timeoutMs 上限。返回：条件成立为真。 */
+    bool waitUntil(const std::function<bool()> &predicate, int timeoutMs)
+    {
+        QElapsedTimer timer;
+        timer.start();
+        while (timer.elapsed() < timeoutMs)
+        {
+            if (predicate())
+            {
+                return true;
+            }
+            QTest::qWait(10);
+        }
+        return predicate();
     }
 
     /* 读四色日志的纯文本。参数：无。返回：全部行。 */
