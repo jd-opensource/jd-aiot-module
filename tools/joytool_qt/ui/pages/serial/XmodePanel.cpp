@@ -139,6 +139,9 @@ XmodePanel::XmodePanel(QWidget *parent)
     updatePortControls(false, QString(), kFallbackBaudRate);
     setStatusText(QStringLiteral("就绪  (0 包 / 0 字节)"));
     setFaultButtonsEnabled(false);
+    /* 换配色后端口状态色与已追加的接收日志都要按新配色重刷 (t17) */
+    connect(widgets::theme::Theme::instance(), &widgets::theme::Theme::changed, this,
+            [this]() { applyTheme(); });
 }
 
 /*
@@ -685,6 +688,9 @@ void XmodePanel::pushFaults()
  */
 void XmodePanel::updatePortControls(bool open, const QString &port, int baudRate)
 {
+    m_portOpen = open;
+    m_portName = port;
+    m_portBaudRate = baudRate;
     m_openButton->setText(open ? QStringLiteral("关闭串口") : QStringLiteral("打开串口"));
     /* 业务条件：未打开时状态标签回到「未打开」并用次要色 (serial_page.py:4266)。 */
     if (!open)
@@ -697,6 +703,16 @@ void XmodePanel::updatePortControls(bool open, const QString &port, int baudRate
     m_portStateLabel->setText(QStringLiteral("已打开 %1 @ %2").arg(port).arg(baudRate));
     m_portStateLabel->setStyleSheet(
         QStringLiteral("color:%1").arg(widgets::theme::getColor(QStringLiteral("ok"))));
+}
+
+/*
+ * 换配色后按当前端口状态重刷状态标签颜色，并让接收日志按新等级色重建 (t17)。
+ * 参数：无。返回：无。
+ */
+void XmodePanel::applyTheme()
+{
+    updatePortControls(m_portOpen, m_portName, m_portBaudRate);
+    rebuildReceiveLog();
 }
 
 /*

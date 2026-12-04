@@ -132,8 +132,31 @@ void XmodePanel::appendReceiveLog(transport::XmodemLogLevel level, const QString
 {
     const QString line = QStringLiteral("[%1] %2")
                              .arg(QTime::currentTime().toString(QStringLiteral("HH:mm:ss")), text);
+    /* 历史里存未转义原文：换配色重放时再按当次配色取色并转义 (t17) */
+    if (m_logView->maximumBlockCount() > 0
+        && m_logRecords.size() >= m_logView->maximumBlockCount())
+    {
+        m_logRecords.removeFirst();
+    }
+    m_logRecords.append(qMakePair(level, line));
     m_logView->appendHtml(QStringLiteral("<span style=\"color:%1\">%2</span>")
                               .arg(logColor(level), line.toHtmlEscaped()));
+    QScrollBar *bar = m_logView->verticalScrollBar();
+    bar->setValue(bar->maximum());
+}
+
+/*
+ * 换配色后按历史记录重建接收日志，让已追加行的等级色跟上新配色 (t17)。
+ * 参数：无。返回：无。
+ */
+void XmodePanel::rebuildReceiveLog()
+{
+    m_logView->clear();
+    for (const QPair<transport::XmodemLogLevel, QString> &record : m_logRecords)
+    {
+        m_logView->appendHtml(QStringLiteral("<span style=\"color:%1\">%2</span>")
+                                  .arg(logColor(record.first), record.second.toHtmlEscaped()));
+    }
     QScrollBar *bar = m_logView->verticalScrollBar();
     bar->setValue(bar->maximum());
 }

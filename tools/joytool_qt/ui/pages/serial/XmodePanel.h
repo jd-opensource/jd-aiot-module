@@ -2,6 +2,7 @@
 
 #include <QString>
 #include <QVector>
+#include <QPair>
 #include <QWidget>
 
 #include "transport/xmodem.h"
@@ -119,6 +120,10 @@ private:
     void onFaultNackNext();
     /* 刷新打开按钮文字与端口状态标签。参数说明：open 是否已打开，port 端口名，baudRate 波特率。 */
     void updatePortControls(bool open, const QString &port, int baudRate);
+    /* 换配色后重刷端口状态色并按历史记录重放接收日志（t17）。 */
+    void applyTheme();
+    /* 按 m_logRecords 用当前配色重建接收日志 HTML，历史行也跟着变。 */
+    void rebuildReceiveLog();
     /* 写状态行。参数说明：text 状态文本。 */
     void setStatusText(const QString &text);
     /* 把一段字节写到第二路串口；写不了就记「发送失败」。参数说明：bytes 待发字节。 */
@@ -144,5 +149,10 @@ private:
     QString m_logsDir;                                   /* 日志与固件输出目录 */
     QString m_filePath;                                  /* 本轮输出文件绝对路径 */
     bool m_running = false;                              /* 是否正在接收（一轮） */
+    /* 接收日志历史：换配色时按它重放，否则已追加行的颜色烧在 HTML 里不会变 (t17)。 */
+    QVector<QPair<transport::XmodemLogLevel, QString>> m_logRecords;
+    bool m_portOpen = false;                             /* 第二路串口是否已打开，换配色时重刷状态色用 */
+    QString m_portName;                                  /* 当前端口名，换配色时重刷状态文案用 */
+    int m_portBaudRate = 0;                              /* 当前波特率，换配色时重刷状态文案用 */
 };
 }
