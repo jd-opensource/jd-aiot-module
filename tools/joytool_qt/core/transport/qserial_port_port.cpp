@@ -134,6 +134,14 @@ int QSerialPortPort::readTimeoutMs() const
     return kSerialReadTimeoutMs;
 }
 
+// 功能：把 Qt 记录的最近一次错误文本交给界面，用在「打开失败」的日志里。
+// 参数说明：无。
+// 返回：错误描述；没有错误时返回空串。
+QString QSerialPortPort::lastError() const
+{
+    return m_serial->errorString();
+}
+
 // 功能：把 Qt 串口错误翻成一句掉线原因，只在设备真的断了时才向上报。
 // 参数说明：errorCode 是 QSerialPort::SerialPortError 的整数值。
 // 返回：无，可能发出 readFailed。

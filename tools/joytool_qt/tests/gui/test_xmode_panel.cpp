@@ -42,8 +42,20 @@ public:
     {
         m_lastPortName = portName;
         m_lastBaudRate = baudRate;
+        /* 业务条件：用例要求这一轮打开失败时，保持关闭并让 lastError 返回预设原因。 */
+        if (m_failOpen)
+        {
+            m_open = false;
+            return false;
+        }
         m_open = true;
         return true;
+    }
+
+    /* 打开失败的原因；不打开失败时是空串。 */
+    QString lastError() const override
+    {
+        return m_lastError;
     }
 
     void closePort() override
@@ -107,6 +119,13 @@ public:
         emit readFailed(reason);
     }
 
+    /* 让下一次打开失败并带上原因。参数：reason 失败原因，空串表示端口给不出原因。返回：无。 */
+    void failOpenWith(const QString &reason)
+    {
+        m_failOpen = true;
+        m_lastError = reason;
+    }
+
     /* 写到串口的全部字节。参数：无。返回：字节副本。 */
     QByteArray written() const
     {
@@ -141,6 +160,8 @@ private:
     QString m_lastPortName;  // 最近一次打开的端口名
     int m_lastBaudRate = 0;  // 最近一次打开的波特率
     bool m_open = false;     // 端口是否打开
+    bool m_failOpen = false; // 下一次打开是否故意失败
+    QString m_lastError;     // 打开失败时给出的原因
 };
 
 /* 按 XMODEM 格式拼一帧：SOH + id + ~id + 128 字节块 + CRC16 高字节先发。 */
@@ -252,6 +273,7 @@ private slots:
     void portControlsMatchBaseline();
     void openWithoutPortLogsError();
     void baudTextFallsBackTo115200();
+    void openFailureLogCarriesReason();
     void openCreatesOutputFileAndWaitsForOta();
     void faultButtonsEnableAfterHandshakeAndResetAfterFinish();
     void receivesFirmwareAndWritesFileOnEot();
@@ -344,6 +366,31 @@ void TestXmodePanel::baudTextFallsBackTo115200()
     QCOMPARE(harness.m_port.lastPortName(), QStringLiteral("COM_TEST"));
     QCOMPARE(harness.m_port.lastBaudRate(), 115200);
     QCOMPARE(harness.label("xportStateLabel")->text(), QStringLiteral("已打开 COM_TEST @ 115200"));
+}
+
+/*
+ * 打开失败：端口给出原因就打在冒号后，给不出原因只打「!! 打开 COMx 失败」(serial_page.py:4243-4244)。
+ */
+void TestXmodePanel::openFailureLogCarriesReason()
+{
+    XmodePanelHarness refused;
+    refused.m_port.failOpenWith(QStringLiteral("Access denied"));
+    refused.openPanel();
+
+    QVERIFY2(refused.logText().contains(QStringLiteral("!! 打开 COM_TEST 失败: Access denied")),
+             qPrintable(refused.logText()));
+    QCOMPARE(refused.button("xopenPortButton")->text(), QStringLiteral("打开串口"));
+    QCOMPARE(refused.label("xportStateLabel")->text(), QStringLiteral("未打开"));
+    QVERIFY(!refused.m_port.isOpen());
+
+    XmodePanelHarness silent;
+    silent.m_port.failOpenWith(QString());
+    silent.openPanel();
+
+    QVERIFY2(silent.logText().contains(QStringLiteral("!! 打开 COM_TEST 失败")),
+             qPrintable(silent.logText()));
+    QVERIFY2(!silent.logText().contains(QStringLiteral("!! 打开 COM_TEST 失败:")),
+             "端口给不出原因时不要把冒号带上");
 }
 
 /*

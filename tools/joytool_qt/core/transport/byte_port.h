@@ -50,6 +50,11 @@ public:
     virtual quint16 vendorId() const = 0;
     // 本端口的读超时毫秒数，会话用它决定无数据轮询间隔。
     virtual int readTimeoutMs() const = 0;
+    // 最近一次打开失败的原因，给界面日志用；不需要原因的实现保持默认空串。
+    virtual QString lastError() const
+    {
+        return QString();
+    }
 
 signals:
     // 端口有新字节，会话收到后自己调 readBytes 取走。

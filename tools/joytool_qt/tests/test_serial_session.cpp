@@ -90,6 +90,12 @@ public:
         return transport::kSerialReadTimeoutMs;
     }
 
+    // 打开失败时给出的原因；用例按需设置，默认空串等同于端口说不出原因。
+    QString lastError() const override
+    {
+        return lastErrorText;
+    }
+
     // 制造一次掉线，让会话走真实的读失败处理。
     void failRead()
     {
@@ -111,6 +117,7 @@ public:
     QString lastPortName;          // 最后一次打开的端口名
     int lastBaudRate = 0;          // 最后一次打开的波特率
     quint16 m_vendorId = 0x303A;   // 端口 VID，默认原生口
+    QString lastErrorText;         // 打不开端口时给出的原因文本
 
 private:
     QByteArray m_pending;      // 还没被会话读走的字节
@@ -135,6 +142,7 @@ private slots:
     void resetsClassicBridgeForOneTenth();
     void reconnectsAfterOneSecondAndAnnouncesOnce();
     void announcesWaitingOnlyOnce();
+    void waitingMessageCarriesOpenFailureReason();
     void stopCancelsPendingReconnect();
 };
 
@@ -379,6 +387,22 @@ void TestSerialSession::announcesWaitingOnlyOnce()
     QCOMPARE(waitingSpy.count(), 1);
     QCOMPARE(waitingSpy.at(0).at(0).toString(), QStringLiteral("COM7"));
     QCOMPARE(session.state(), transport::SerialState::WaitingPort);
+}
+
+// 打不开端口时「等待设备上线」的提示要把原因带上，方便判断是没插还是被占用 (serial_page.py:2905)。
+void TestSerialSession::waitingMessageCarriesOpenFailureReason()
+{
+    FakeBytePort port;
+    port.failOpenCount = 100;
+    port.lastErrorText = QStringLiteral("Access denied");
+    transport::SerialSession session;
+    session.setPort(&port);
+    QSignalSpy messageSpy(&session, &transport::SerialSession::message);
+
+    QVERIFY(session.start(QStringLiteral("COM7"), QStringLiteral("115200")));
+    QVERIFY(QTest::qWaitFor([&messageSpy]() { return messageSpy.count() >= 1; }, 1000));
+    QCOMPARE(messageSpy.last().at(0).toString(),
+             QStringLiteral("… 等待设备 COM7 上线 (插入/上电即自动连接): Access denied"));
 }
 
 // 停止后不再继续重试。

@@ -29,6 +29,8 @@ public:
     QByteArray readBytes(int maxBytes) override;
     quint16 vendorId() const override;
     int readTimeoutMs() const override;
+    // 最近一次打开失败的原因，取 Qt 的 errorString；打开成功后可能是空串。
+    QString lastError() const override;
 
 private:
     // 把 QSerialPort 的错误码翻成一句给人看的掉线原因。

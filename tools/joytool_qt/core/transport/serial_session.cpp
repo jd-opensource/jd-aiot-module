@@ -46,9 +46,14 @@ QString connectedText(const QString &portName, int baudRate)
 }
 
 // 等待设备提示 (serial_page.py:2905)，只在掉线后第一次打不开时发一次。
-QString waitingText(const QString &portName)
+// 端口给出失败原因时补在末尾，方便判断是「没插」还是「被别的程序占用」。
+QString waitingText(const QString &portName, const QString &reason)
 {
-    return QStringLiteral("… 等待设备 %1 上线 (插入/上电即自动连接)").arg(portName);
+    if (reason.isEmpty())
+    {
+        return QStringLiteral("… 等待设备 %1 上线 (插入/上电即自动连接)").arg(portName);
+    }
+    return QStringLiteral("… 等待设备 %1 上线 (插入/上电即自动连接): %2").arg(portName, reason);
 }
 
 // 解析波特率文本；不是整数就按默认波特率 (serial_page.py:2526-2529)。
@@ -323,7 +328,9 @@ void SerialSession::enterWaitingState()
     {
         m_waitingAnnounced = true;
         emit waitingForPort(m_portName);
-        emit message(waitingText(m_portName));
+        /* 业务条件：端口对象在（打过一次但没开成）才取得到失败原因，没有对象就按无原因打。 */
+        const QString reason = (m_port != nullptr) ? m_port->lastError() : QString();
+        emit message(waitingText(m_portName, reason));
     }
     m_retryTimer.start(kReconnectDelayMs);
 }
