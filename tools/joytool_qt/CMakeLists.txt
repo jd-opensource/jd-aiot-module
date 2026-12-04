@@ -28,10 +28,14 @@ endif()
 
 # 页面与公共控件也走 glob：各页 owner 新增文件后不用抢改这份 CMakeLists（重跑配置即可）。
 # 单独编成一个静态库，界面单测才能直接链它。
+# 主窗口外壳（app/MainWindow.*）也编进这个库：界面单测要能直接构造它，才能验
+# 「导航栏与发送面板联动」(FB-480/502)；可执行文件只剩 app/main.cpp。
 file(GLOB_RECURSE JOYTOOL_UI_SOURCES CONFIGURE_DEPENDS ui/*.cpp ui/*.h)
+set(JOYTOOL_SHELL_SOURCES app/MainWindow.cpp app/MainWindow.h)
 if(JOYTOOL_UI_SOURCES)
-    add_library(joytool_ui STATIC ${JOYTOOL_UI_SOURCES})
+    add_library(joytool_ui STATIC ${JOYTOOL_UI_SOURCES} ${JOYTOOL_SHELL_SOURCES})
     target_include_directories(joytool_ui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/ui)
+    target_include_directories(joytool_ui PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/app)
     target_link_libraries(joytool_ui PUBLIC Qt6::Widgets)
     if(TARGET joytool_core)
         target_link_libraries(joytool_ui PUBLIC joytool_core)
@@ -40,8 +44,6 @@ endif()
 
 qt_add_executable(joytool_qt WIN32
     app/main.cpp
-    app/MainWindow.h
-    app/MainWindow.cpp
 )
 
 # 主题与初始数据写进资源，程序不依赖运行目录里的文件（首次运行再从资源生成到程序目录）
@@ -89,6 +91,8 @@ if(JOYTOOL_GUI_TEST_SOURCES AND TARGET joytool_ui)
         get_filename_component(test_name "${test_source}" NAME_WE)
         add_executable(${test_name} ${test_source})
         target_link_libraries(${test_name} PRIVATE joytool_ui Qt6::Test Qt6::Widgets)
+        # 界面单测要构造主窗口外壳，所以 app 目录也进它的头文件搜索路径
+        target_include_directories(${test_name} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/app)
         add_test(NAME ${test_name} COMMAND ${test_name})
         set_tests_properties(${test_name} PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endforeach()

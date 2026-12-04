@@ -55,6 +55,12 @@ QPoint normalWindowPosition(const QSize &screen, const QSize &windowSize)
     const int y = qMax(0, (screen.height() - windowSize.height()) / 3);
     return QPoint(x, y);
 }
+
+/* 窗口宽够同时放下导航栏与发送面板。参数：windowWidth 主窗口当前宽度（像素）。返回：真为够。 */
+bool canShareSidebarWidth(int windowWidth)
+{
+    return windowWidth >= SIDEBAR_SHARE_MIN_WIDTH;
+}
 }
 
 /*

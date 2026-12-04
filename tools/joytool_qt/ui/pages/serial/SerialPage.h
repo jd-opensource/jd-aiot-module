@@ -51,6 +51,17 @@ public:
     /* 当前占用状态。这是整个串口页唯一的查询入口，面板不要再各自拼 bool。返回：占用状态。 */
     PortActivityFlags activePortTasks() const;
 
+    /* 导航栏与发送面板能不能同时放下。返回：真为窗口够宽（≥1200）(FB-480)。 */
+    bool canShareWithSidebar() const;
+    /* 发送面板当前是否展开。返回：真为展开。 */
+    bool isSendPanelVisible() const;
+    /* 展开或收起发送面板，转发给监视页；循环发送中拒绝收起。参数：visible 目标状态。返回：是否已切换。 */
+    bool setSendPanelVisible(bool visible);
+
+signals:
+    /* 发送面板刚被展开：主窗口据此收掉放不下的导航栏 (FB-480)。参数：无。 */
+    void sendPanelShown();
+
 private:
     /* 造顶部子标签栏，返回装好五个标签与右端「停止循环」按钮的控件。 */
     QWidget *buildViewSwitcher();

@@ -47,6 +47,11 @@ public:
 
     /* 发送面板（SerialPage 要把标签栏「停止循环」按钮接到它的 loopRunningChanged 上）。 */
     SendPanel *sendPanel() const;
+    /* 发送面板当前是否展开（含尚未显示到屏幕上的展开态）。返回：真为展开。 */
+    bool isSendPanelVisible() const;
+    /* 展开或收起发送面板；循环发送中拒绝收起并往监视区写提示。
+       参数说明：visible 目标状态。返回：真为已切到目标状态，假为被循环发送挡下。 */
+    bool setSendPanelVisible(bool visible);
     /* 收下 SerialPage 汇总的活动状态：据此置灰编译/烧录按钮，并把状态落到发送侧读数。 */
     /* 参数说明：activity 当前占用状态。返回：无。 */
     void setPortActivity(PortActivityFlags activity);
@@ -54,6 +59,8 @@ public:
 signals:
     /* 编译/烧录任务开始或结束：SerialPage 据此更新活动状态。参数说明：running 为真表示刚开始。 */
     void toolRunningChanged(bool running);
+    /* 发送面板刚被展开：主窗口据此收掉放不下的导航栏 (FB-480)。参数：无。 */
+    void sendPanelShown();
 
 private:
     /* 造设备卡片：连接条 + 工程目录/工具按钮 + 日志文件行。返回：装好的卡片控件。 */
@@ -117,6 +124,7 @@ private:
     QPushButton *m_flashButton = nullptr;        /* 「烧录」 */
     QPushButton *m_buildFlashButton = nullptr;   /* 「编译+烧录」 */
     QWidget *m_sendArea = nullptr;               /* 发送区容器，默认收起 */
+    QPushButton *m_sendToggleButton = nullptr;   /* 日志标题栏上的「显示/隐藏发送面板」 */
     QProcess *m_tool = nullptr;                  /* 编译/烧录子进程 */
     QTimer *m_refreshTimer = nullptr;            /* 日志刷新节拍（20ms） */
     QHash<quint16, RspSpec> m_rspSpecs;          /* 回包命令字 -> 名称与解码类型 */

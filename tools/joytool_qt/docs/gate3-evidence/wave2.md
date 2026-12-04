@@ -491,7 +491,7 @@
 | FB-477 | 通过 | `RoundedButton::setText` 后 `sizeHint` 变宽（`test_main_window::roundedButtonMeasureAndKeyboard:210-212`） |
 | FB-478 | 通过 | 同用例 `:218-220`（禁用后键盘不再触发）；`roundedButtonStyles:198-202`（禁用外观无底色、faint、箭头） |
 | FB-479 | 通过 | 截图默认只见日志卡；`DebugPanel.cpp:136` `m_sendArea->hide()`；比例常量见构建处 |
-| FB-480 | **未实现** | 基线 serial_page.py:2368-2389 要求「窗口宽 <1200 且导航可见时展开面板自动收起导航」以及「≥1200 才允许并存」。Qt 版既无 1200 阈值判断，也无「展开面板 → 收起导航」联动：`grep -n "1200\|sidebar" ui/pages/serial/*.cpp` 无命中，`MainWindow` 只在按钮/快捷键/右键菜单里改 `m_sidebarVisible`。t9 报的是 FB-502，本条是另一个缺口。 |
+| FB-480 | 通过（Gate 4 补实现） | `widgets/metrics::SIDEBAR_SHARE_MIN_WIDTH=1200` + `canShareSidebarWidth()`（`nav_bar.h:34-39`）；`SerialPage::canShareWithSidebar()` 按主窗口宽度判定，`DebugPanel::sendPanelShown` → `MainWindow` 在放不下时收导航（`MainWindow.cpp` 的 `sidebarFitsWithSendPanel`、`resizeEvent`）。单测 `test_shell_share::shareThresholdIs1200`（1199 否 / 1200 是）、`expandPanelCollapsesSidebarAtMinWidth`（1180 且导航可见 → 展开面板后导航收起）、`expandPanelKeepsSidebarWhenWide`（1280 并存）。原判「未实现」作废 |
 | FB-481 | 通过（代码，缺单测） | `SerialPage` 关页链路：停循环、停录音、取消 XModem 并关它自己的串口、停监视；无「关窗后端口可被别的工具打开」实测 |
 | FB-482 | 通过 | 升级页垂直分栏 12%/72/260 + 截图导航 chip 与标题完整可见 |
 | FB-483 | 通过 | `test_upgrade_panel::toolNavigationHasSingleTool`；截图「升级工具 | US673 固件升级」 |
@@ -513,7 +513,7 @@
 | FB-499 | 通过 | `MainWindow.cpp:180-189` 状态栏 26px、初值「就绪」、右侧「串口 N 个」；截图底部「未连接」+「串口 1 个」；页面经 `setStatus` 单一出口 |
 | FB-500 | 通过 | `test_main_window::toggleRail`（34px 固定、◀/☰、点击发信号）；截图左侧细轨「◀」 |
 | FB-501 | 通过（代码，缺单测） | 收起时导航与分隔条一起隐藏、页面区占满右侧 |
-| FB-502 | **未实现** | `SerialPage` 没有 `_can_share_with_sidebar/_set_send_panel_visible` 等价接口，外壳没有「展开导航前让发送面板让位」的入口（t9 已报备）；`DebugPanel` 只有自己的显隐切换 |
+| FB-502 | 通过（Gate 4 补实现） | `SerialPage::setSendPanelVisible(bool)` 暴露让位入口（`SerialPage.cpp`），`MainWindow::setSidebarVisible(true)` 在放不下时先收面板、面板拒绝（循环发送）就放弃本次展开并保持页面区宽度（`MainWindow.cpp`）；提示只进监视区不清主窗口状态栏。单测 `test_shell_share::expandSidebarYieldsSendPanel`、`expandSidebarGivenUpWhileLooping`（导航保持收起、面板仍在、日志含「!! 循环发送中，请先停止循环」、状态栏无该句）。原判「未实现」作废 |
 | FB-503 | 通过 | `metrics::NAV_MIN_WIDTH=208 / PAGE_MIN_WIDTH=620`（`normalWindowMetrics:72-73`）+ 初始 16% 由 `setSizes` 套用 |
 | FB-504 | 通过 | `test_main_window::navBarItems`、`navClickAndKeyboard`（两项、键 serial/cloud、点击与空格发页键） |
 | FB-505 | 通过 | `navSelectionHighlight`（只有当前页 active、竖条宽 3、颜色 accent） |
@@ -628,8 +628,8 @@ wave1 当时判「未实现」的 14 条：FB-012、022、050、051、066、079�
 |---|---|---|---|---|
 | 1 | FB-111 高亮九色 | `logview.py:36-45` 默认 `#ffd54f…#64b5f6`，`serial_page.py:2418` 不覆盖 | `theme.cpp:142-149` + `LogViewHighlights.cpp:76-78` 用主题表（深色槽 1 `#2a6640`）；`test_log_view.cpp:473-489` 断言已改成主题色（aff08e1e） | 可见口径差异 + 断言随实现改，**未通过** |
 | 2 | FB-166 数据列下限 | `serial_page.py:3392` `column("data", minwidth=240)` | **验收期间已修复**（未提交，12:58 起）：`CommandTablePanel.cpp:152-163` 五列固定宽 44/44/280/90/56，数据列 280 ≥ 240，窄视口出横向滚动条；新用例 `dataColumnKeepsMinimumWidthAndScrolls` 第 5 轮通过 | 已闭环（第 3 轮曾判未通过） |
-| 3 | FB-480 导航自动收起 | `serial_page.py:2368-2389`：窗口 <1200 且导航可见时展开面板自动收起导航；≥1200 才允许并存 | `MainWindow.cpp` 无 1200 阈值、无联动；`SerialPage/DebugPanel` 无 `canShareWithSidebar` 类接口 | **未实现** |
-| 4 | FB-502 展开导航时发送面板让位 | `main.py:696-707` + `serial_page.py:2277-2279` | `DebugPanel.cpp:255-267` 只有自家显隐，没有对外让位/拒绝接口 | **未实现**（t9 已报备） |
+| 3 | FB-480 导航自动收起 | `serial_page.py:2368-2389`：窗口 <1200 且导航可见时展开面板自动收起导航；≥1200 才允许并存 | Gate 4 已补：`metrics::SIDEBAR_SHARE_MIN_WIDTH` + `SerialPage::canShareWithSidebar` + `MainWindow::sidebarFitsWithSendPanel`；`test_shell_share` 五用例 | **已闭环** |
+| 4 | FB-502 展开导航时发送面板让位 | `main.py:696-707` + `serial_page.py:2277-2279` | Gate 4 已补：`SerialPage::setSendPanelVisible` 返回是否成功，`MainWindow::setSidebarVisible` 放不下先让位、被拒则放弃展开 | **已闭环** |
 | 5 | FB-471 旧字体记号 `F` | `theme.py:791-820` 定义 12 个旧记号 | 未复刻；`tools/joytool` 下无 `theme.F` 读取点（死代码），等价 `uiFont/monoFont` | **未实现（无调用点）**，若要求逐 API 复刻需补 |
 | 6 | FB-473 旧接口 `set/apply_style/apply_window_chrome` | `theme.py:843-875` | 未复刻旧名，等价 `Theme::setPalette/apply`、`MainWindow::applyWindowChrome`；Python 实际调用的是 `set_palette/apply_ttk/apply_window_chrome` | **未实现（无调用点）** |
 | 7 | FB-570 tooltip 空文字回退 | `widgets/tooltip.py:30`：`attach(w,"")` 悬停取控件文字 | `setToolTip("")` 等于不显示，无回退逻辑（全仓只有 3 处 `setToolTip`，都不传空串） | **未实现（无回退实现）**，当前无触发点 |
@@ -645,10 +645,10 @@ wave1 当时判「未实现」的 14 条：FB-012、022、050、051、066、079�
 
 | 判定 | 条数 | 说明 |
 |---|---|---|
-| 通过（含「通过（代码/代码缺单测/架构等价/口径差异/已裁决偏离/验收后修复）」） | 422 | 其中 317 条有单测或截图；74 条只有源码路径（多为状态文案、错误分支、时序细节）；23 条为 Qt 原生控件的架构等价（见 1.2）；2 条为已裁决/已知口径差异（FB-411、FB-467）；1 条验收后修复（FB-166） |
+| 通过（含「通过（代码/代码缺单测/架构等价/口径差异/已裁决偏离/验收后修复）」） | 424 | 明细：312 条有单测/截图/日志证据；79 条标「代码，缺单测」+ 5 条标「通过（代码）」，只有源码路径（多为状态文案、错误分支、时序细节）；23 条为 Qt 原生控件的架构等价（见 1.2）；1 条口径差异（FB-467）、1 条已裁决偏离（FB-411）、1 条验收后修复（FB-166）；Gate 4 补实现的 FB-480/502 两条 |
 | 部分通过 + 未实测 | 13 | 界面与帧有证据，真机/音频设备/网络那一半没跑（如 FB-389 帧通过、停本机声音未测） |
 | 未实测 | 8 | 全部需要真机或音频设备：FB-304、305、306、311、312、435、436、437 |
-| 未实现 | 5 | 480、502、471、473、570 |
+| 未实现 | 3 | 471、473、570（480、502 已在 Gate 4 补实现并改判） |
 | 未通过 | **0** | FB-166 在第 3 轮判未通过，修复后第 5 轮复测通过 |
 | 阻断 | **0** | 没有空桩、没有注释掉的功能、没有删/改失败用例来换绿；唯一「新加断言随实现改」的 FB-111 已按未通过记（在第三节） |
 
@@ -663,8 +663,8 @@ wave1 当时判「未实现」的 14 条：FB-012、022、050、051、066、079�
 | 升级 FB-254..282 | 29 | 29 | 0 | 0 | 0 | 0 |
 | 音频 FB-290..379 | 90 | 80 | 5 | 5 | 0 | 0 |
 | 云端 FB-380..438 | 59 | 52 | 4 | 3 | 0 | 0 |
-| 设置/窗口/控件 FB-439..577 | 139 | 130（含 22 条架构等价） | 4 | 0 | 5 | 0 |
-| **合计** | **448** | **422** | **13** | **8** | **5** | **0** |
+| 设置/窗口/控件 FB-439..577 | 139 | 132（含 22 条架构等价） | 4 | 0 | 3 | 0 |
+| **合计** | **448** | **424** | **13** | **8** | **3** | **0** |
 
 另：wave1 复核里有 1 条未通过（FB-111）与 1 条附带未通过（FB-022），不在 448 条范围内。
 
@@ -675,7 +675,7 @@ wave1 当时判「未实现」的 14 条：FB-012、022、050、051、066、079�
 ### 5.3 需要裁决/下一步
 
 1. **FB-111（未通过）**：要么按 `logview.py:36-45` 把九色恢复成固定值（换配色时仍按对比度微调文字色），要么由 lead 出一份「高亮槽改用主题色」的裁决记录，并把 t18 改断言的动因写进偏离清单。当前状态是「实现改了、断言跟着改了」，按门禁口径不能算通过。
-2. **FB-480 / FB-502（未实现，跨页接口）**：需要在 `SerialPage` 暴露窄接口（`canShareWithSidebar()`、`setSendPanelVisible(bool)` 返回是否成功），`MainWindow` 接 1200 阈值 + 展开前让位 + 被拒时保持收起。属跨文件改动，建议由 lead 派给 shell 与 serial-panels 的 owner 一起做。
+2. **FB-480 / FB-502（Gate 4 已补实现并补单测）**：`SerialPage` 暴露窄接口（`canShareWithSidebar()`、`isSendPanelVisible()`、`setSendPanelVisible(bool)` 返回是否成功），`MainWindow` 接 1200 阈值 + 展开前让位 + 被拒时放弃展开；`test_shell_share` 5 个用例全绿，原「未实现」判定已作废。
 3. **FB-471 / 473（未实现，无调用点）**：建议在偏离清单里定稿「不复刻死代码」，不必补实现。
 4. **FB-570（未实现，无触发点）**：现网 3 处提示都不传空串，优先级最低，可并入下一次公共控件修补。
 5. **未实测 21 条**（8 条纯未实测 + 13 条半条）：全部需要真机（串口/US673/ESP32）、音频设备或真实云端地址，建议统一并入 Gate 4 真机清单，按页面分组一次性跑：音频页 303-313、343、375-379；云端 389、432、434-437；MCU 页 180/189/191/197 的日志细节；升级页 269/279/281 只影响失败路径。

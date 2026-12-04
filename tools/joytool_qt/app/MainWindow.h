@@ -90,6 +90,8 @@ private:
     void applyInitialGeometry();
     /* 按分栏实际宽度算导航栏宽度（16%，不小于 208 像素）；用户拖过分隔条后不再覆盖。 */
     void applyInitialSplit();
+    /* 导航栏与发送面板能不能同时放下；串口页没展开发送面板时恒为真 (FB-480)。返回：真为放得下。 */
+    bool sidebarFitsWithSendPanel() const;
     /* 装快捷键：Ctrl+Q 退出、F11 全屏、Ctrl+B 折叠/展开导航。 */
     void buildShortcuts();
     /* 装右键菜单：折叠导航、切换配色、退出。 */

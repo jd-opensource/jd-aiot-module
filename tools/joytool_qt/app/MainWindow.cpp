@@ -210,6 +210,15 @@ QWidget *MainWindow::pageWidget(const QString &key)
     {
         m_serialPage = new pages::SerialPage(m_pages);
         page = m_serialPage;
+        /* 发送面板一展开就检查导航栏放不放得下，放不下先收起导航 (FB-480，serial_page.py:2388-2389)。 */
+        connect(m_serialPage, &pages::SerialPage::sendPanelShown, this, [this]()
+        {
+            /* 业务条件：导航展开且两块放不下时才收，窗口够宽就保持并存。 */
+            if (m_sidebarVisible && !sidebarFitsWithSendPanel())
+            {
+                setSidebarVisible(false);
+            }
+        });
     }
     else if (key == QString::fromLatin1(PAGE_KEYS[1]))
     {
@@ -311,6 +320,12 @@ void MainWindow::setSidebarVisible(bool visible)
     {
         return;
     }
+    /* 业务条件：展开导航会挤窄页面区；发送面板已展开且两块放不下时先收面板，
+       面板拒绝收起（循环发送中）就放弃本次展开，页面区宽度保持原样 (FB-502，main.py:696-707)。 */
+    if (visible && !sidebarFitsWithSendPanel() && !m_serialPage->setSendPanelVisible(false))
+    {
+        return;
+    }
     m_sidebarVisible = visible;
     m_nav->setVisible(visible);
     m_rail->setExpanded(visible);
@@ -353,6 +368,20 @@ void MainWindow::applyInitialSplit()
     const int navWidth = qMax(widgets::metrics::NAV_MIN_WIDTH,
                               int(available * widgets::metrics::NAV_RATIO));
     m_split->setSizes({navWidth, available - navWidth});
+}
+
+/*
+ * 导航栏与发送面板能不能同时放下。
+ * 参数：无。返回：真为放得下；串口页还没建或发送面板没展开时也算放得下。
+ */
+bool MainWindow::sidebarFitsWithSendPanel() const
+{
+    /* 业务条件：导航与发送面板并存才有宽度冲突，其余组合直接放行。 */
+    if (m_serialPage == nullptr || !m_serialPage->isSendPanelVisible())
+    {
+        return true;
+    }
+    return m_serialPage->canShareWithSidebar();
 }
 
 /* 装快捷键。参数：无。返回：无。 */
@@ -469,11 +498,17 @@ void MainWindow::applyWindowChrome()
     setNativeTitleBarDark(winId(), dark);
 }
 
-/* 窗口尺寸变化：第一次拿到真实宽度时按 16% 分发导航栏宽度。 */
+/* 窗口尺寸变化：第一次拿到真实宽度时按 16% 分发导航栏宽度；缩到 1200 以下收导航 (FB-480)。 */
 void MainWindow::resizeEvent(QResizeEvent *event)
 {
     QMainWindow::resizeEvent(event);
     applyInitialSplit();
+    /* 业务条件：导航展开、发送面板也展开且窗口被拖窄到放不下时，先保留发送/停止区域，
+       把导航收进细轨 (serial_page.py:3058-3065)。 */
+    if (m_sidebarVisible && m_nav != nullptr && !sidebarFitsWithSendPanel())
+    {
+        setSidebarVisible(false);
+    }
 }
 
 /* 关窗：停预建定时器，再让各页面释放资源。参数：event 关闭事件。返回：无。 */

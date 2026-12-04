@@ -29,6 +29,13 @@ namespace metrics
 {
 constexpr int WINDOW_MIN_WIDTH = 1180;    // 窗口最小宽度（像素）
 constexpr int WINDOW_MIN_HEIGHT = 740;    // 窗口最小高度（像素）
+/* 导航栏与发送面板并存所需的最小窗宽：细轨 34 + 手柄 6 + 导航 208 + 日志 340 + 手柄 6 +
+   发送面板 520 + 页面左右外边距 32 = 1146，取 1200 留余量；必须大于 WINDOW_MIN_WIDTH，
+   否则「展开发送面板时收起导航」在最小窗口下永远不触发 (serial_page.py:2368-2378)。 */
+constexpr int SIDEBAR_SHARE_MIN_WIDTH = 1200;
+
+/* 窗口宽够同时放下导航栏与发送面板：真为够、假为放不下 (FB-480)。 */
+bool canShareSidebarWidth(int windowWidth);
 constexpr double NORMAL_WIDTH_RATIO = 0.72;    // 还原态窗宽占屏幕宽的比例
 constexpr double NORMAL_HEIGHT_RATIO = 0.70;   // 还原态窗高占屏幕高的比例
 constexpr int NORMAL_WIDTH_MAX = 1500;    // 还原态窗宽上限

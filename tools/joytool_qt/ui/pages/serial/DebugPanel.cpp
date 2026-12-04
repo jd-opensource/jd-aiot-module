@@ -252,21 +252,13 @@ QWidget *DebugPanel::buildLogCard()
 
     QHBoxLayout *header = new QHBoxLayout;
     header->addStretch(1);
-    QPushButton *toggleButton = new QPushButton(QStringLiteral("显示发送面板"), card);
-    toggleButton->setObjectName(QStringLiteral("sendPanelToggleButton"));
-    connect(toggleButton, &QPushButton::clicked, this, [this, toggleButton]()
+    m_sendToggleButton = new QPushButton(QStringLiteral("显示发送面板"), card);
+    m_sendToggleButton->setObjectName(QStringLiteral("sendPanelToggleButton"));
+    connect(m_sendToggleButton, &QPushButton::clicked, this, [this]()
     {
-        const bool show = m_sendArea->isHidden();
-        /* 业务条件：循环发送进行中不许收起发送面板，先提示 (serial_page.py:2385-2387)。 */
-        if (!show && m_sendPanel->isLoopRunning())
-        {
-            m_bus->log(joytool::LogLevel::Monitor, QStringLiteral("!! 循环发送中，请先停止循环"));
-            return;
-        }
-        m_sendArea->setVisible(show);
-        toggleButton->setText(show ? QStringLiteral("隐藏发送面板") : QStringLiteral("显示发送面板"));
+        setSendPanelVisible(m_sendArea->isHidden());
     });
-    header->addWidget(toggleButton);
+    header->addWidget(m_sendToggleButton);
     layout->addLayout(header);
 
     m_logView = new LogView(m_bus->logBuffer(), card);
@@ -305,6 +297,40 @@ QWidget *DebugPanel::buildSendArea()
 SendPanel *DebugPanel::sendPanel() const
 {
     return m_sendPanel;
+}
+
+/* 发送面板是否展开。参数：无。返回：真为展开；窗口还没显示到屏幕上也算展开。 */
+bool DebugPanel::isSendPanelVisible() const
+{
+    return m_sendArea != nullptr && !m_sendArea->isHidden();
+}
+
+/*
+ * 展开或收起发送面板。
+ * 参数：visible 目标状态。返回：真为已切到目标状态，假为循环发送中拒绝收起。
+ */
+bool DebugPanel::setSendPanelVisible(bool visible)
+{
+    /* 业务条件：已经是目标状态就直接成功返回，重复调用不再改控件 (serial_page.py:2382-2384)。 */
+    if (visible == isSendPanelVisible())
+    {
+        return true;
+    }
+    /* 业务条件：循环发送进行中不许收起，否则「停止循环」按钮会连面板一起消失；
+       只在监视区提示，主窗口状态栏与展开按钮上都不显示 (serial_page.py:2385-2387)。 */
+    if (!visible && m_sendPanel->isLoopRunning())
+    {
+        m_bus->log(joytool::LogLevel::Monitor, QStringLiteral("!! 循环发送中，请先停止循环"));
+        return false;
+    }
+    m_sendArea->setVisible(visible);
+    m_sendToggleButton->setText(visible ? QStringLiteral("隐藏发送面板") : QStringLiteral("显示发送面板"));
+    /* 业务条件：刚展开时通知外层判断导航栏是否放得下 (FB-480)。 */
+    if (visible)
+    {
+        emit sendPanelShown();
+    }
+    return true;
 }
 
 /*

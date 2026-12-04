@@ -14,6 +14,8 @@
 #include "pages/serial/UpgradePanel.h"
 #include "pages/serial/XmodePanel.h"
 
+#include "widgets/nav_bar.h"
+
 /*
  * 串口助手页：建总线 + 子标签栏 + 五个子页；子页内容由各自 owner 填。
  * 数据流向（箭头向右表示调用/数据方向）：
@@ -63,6 +65,7 @@ SerialPage::SerialPage(QWidget *parent)
     m_tabs->setCurrentIndex(0);
     wireStopLoopButton();
     wirePortActivity();
+    connect(m_debugPanel, &DebugPanel::sendPanelShown, this, &SerialPage::sendPanelShown);
 }
 
 /*
@@ -133,6 +136,32 @@ void SerialPage::setRecordingActive(bool active)
 PortActivityFlags SerialPage::activePortTasks() const
 {
     return m_portActivity;
+}
+
+/* 导航栏与发送面板能否并存。参数：无。返回：真为窗口宽够（按主窗口宽度判断，FB-480）。 */
+bool SerialPage::canShareWithSidebar() const
+{
+    /* 业务条件：已挂到主窗口上就按窗口宽度算；单独当顶层控件用时按自身宽度算（单测场景）。 */
+    const QWidget *shell = window();
+    const int shellWidth = (shell != nullptr) ? shell->width() : width();
+    return widgets::metrics::canShareSidebarWidth(shellWidth);
+}
+
+/* 发送面板是否展开。参数：无。返回：真为展开。 */
+bool SerialPage::isSendPanelVisible() const
+{
+    return m_debugPanel != nullptr && m_debugPanel->isSendPanelVisible();
+}
+
+/* 展开或收起发送面板。参数：visible 目标状态。返回：真为已切换，假为循环发送中拒绝收起。 */
+bool SerialPage::setSendPanelVisible(bool visible)
+{
+    /* 业务条件：监视页还没建出来（理论上不会）时直接视为失败，不给外壳留下错的展开态。 */
+    if (m_debugPanel == nullptr)
+    {
+        return false;
+    }
+    return m_debugPanel->setSendPanelVisible(visible);
 }
 
 /*

@@ -582,7 +582,7 @@
 | FB-477 | 按钮文字可在运行中更新并按新文字重新测量宽高 | 通过—单测 | `RoundedButton::setText` 后 `sizeHint` 变宽（`test_main_window::roundedButtonMeasureAndKeyboard:210-… |
 | FB-478 | 按钮可置灰/恢复并可按 btn["state"] 读回可用性，旧外观参数一律丢弃 | 未实测 | 同用例 `:218-220`（禁用后键盘不再触发）；`roundedButtonStyles:198-202`（禁用外观无底色、faint、箭头） |
 | FB-479 | 监视页日志区与发送面板左右分栏（比例 0.56），默认只显示日志、发送面板收起 | 通过—截图 | 截图默认只见日志卡；`DebugPanel.cpp:136` `m_sendArea->hide()`；比例常量见构建处 |
-| FB-480 | 窗口变窄或展开发送面板时自动收起左侧导航 | 未实现 | 基线 serial_page.py:2368-2389 要求「窗口宽 <1200 且导航可见时展开面板自动收起导航」以及「≥1200 才允许并存」。Qt 版既无 1200 阈值判断，也无「展开… |
+| FB-480 | 窗口变窄或展开发送面板时自动收起左侧导航 | 通过—单测 | Gate 4 补实现：`metrics::SIDEBAR_SHARE_MIN_WIDTH=1200` + `canShareSidebarWidth()`；`SerialPage::canShareWithSidebar()`；`MainWindow::sidebarFitsWithSendPanel` + `resizeEvent` 收导航。单测 `test_shell_share::shareThresholdIs1200`（1199 否/1200 是）、`expandPanelCollapsesSidebarAtMinWidth`（1180 展开面板→导航收起）、`expandPanelKeepsSidebarWhenWide` | |
 | FB-481 | 关闭页面时释放全部后台任务与串口资源 | 未实测 | `SerialPage` 关页链路：停循环、停录音、取消 XModem 并关它自己的串口、停监视；无「关窗后端口可被别的工具打开」实测 |
 | FB-482 | 升级页上下分栏比例与最小高度 | 通过—截图 | 升级页垂直分栏 12%/72/260 + 截图导航 chip 与标题完整可见 |
 | FB-483 | 升级工具导航与详情页切换 | 通过—截图 | `test_upgrade_panel::toolNavigationHasSingleTool`；截图「升级工具 |
@@ -604,7 +604,7 @@
 | FB-499 | 底部全局状态栏显示页面状态文字 | 通过—截图 | `MainWindow.cpp:180-189` 状态栏 26px、初值「就绪」、右侧「串口 N 个」；截图底部「未连接」+「串口 1 个」；页面经 `setStatus` 单一出口 |
 | FB-500 | 左侧细轨按钮展开/收起导航栏 | 通过—截图 | `test_main_window::toggleRail`（34px 固定、◀/☰、点击发信号）；截图左侧细轨「◀」 |
 | FB-501 | 收起导航后页面区占满窗口宽度 | 未实测 | 收起时导航与分隔条一起隐藏、页面区占满右侧 |
-| FB-502 | 展开导航前让串口发送面板让位 | 未实现 | `SerialPage` 没有 `_can_share_with_sidebar/_set_send_panel_visible` 等价接口，外壳没有「展开导航前让发送面板让位」的入口（t9 … |
+| FB-502 | 展开导航前让串口发送面板让位 | 通过—单测 | Gate 4 补实现：`SerialPage::setSendPanelVisible(bool)` 返回是否成功；`MainWindow::setSidebarVisible(true)` 放不下先收面板、被拒（循环发送）则放弃展开且页面区宽度不变，提示只进监视区。单测 `test_shell_share::expandSidebarYieldsSendPanel`、`expandSidebarGivenUpWhileLooping` | |
 | FB-503 | 导航栏与页面区可拖动分栏 | 未实测 | `metrics::NAV_MIN_WIDTH=208 / PAGE_MIN_WIDTH=620`（`normalWindowMetrics:72-73`）+ 初始 16% 由 `setSiz… |
 | FB-504 | 页面导航项切换页面 | 通过—单测 | `test_main_window::navBarItems`、`navClickAndKeyboard`（两项、键 serial/cloud、点击与空格发页键） |
 | FB-505 | 导航选中态高亮 | 未实测 | `navSelectionHighlight`（只有当前页 active、竖条宽 3、颜色 accent） |
