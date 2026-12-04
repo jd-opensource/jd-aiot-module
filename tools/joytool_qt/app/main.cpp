@@ -14,17 +14,6 @@ const char *const SELF_CHECK_FLAG = "--self-check";
 const char *const PAGE_FLAG = "--page";
 const char *const VIEW_FLAG = "--view";
 
-/* 读入编译进资源的主题样式，读不到返回空串（界面回落到 Qt 默认配色） */
-QString loadStyleSheet()
-{
-    QFile file(QStringLiteral(":/theme.qss"));
-    if (!file.open(QIODevice::ReadOnly | QIODevice::Text))
-    {
-        return QString();
-    }
-    return QString::fromUtf8(file.readAll());
-}
-
 /* 取 --screenshot 后面紧跟的图片路径，没给这个参数返回空串 */
 QString screenshotPath(const QStringList &arguments)
 {
@@ -103,7 +92,8 @@ int main(int argc, char *argv[])
     QApplication app(argc, argv);
     app.setApplicationName(QStringLiteral("JOYTOOL"));
     app.setApplicationVersion(QStringLiteral("0.1.0"));
-    app.setStyleSheet(loadStyleSheet());
+    /* 主题不在这里装：qss 是带占位符的模板，由 widgets::theme::Theme 按当前配色渲染后
+       在 MainWindow 构造里装到 QApplication；这里装原始模板只会让 Qt 解析出无效样式。 */
 
     MainWindow window;
     window.show();
