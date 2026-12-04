@@ -11,6 +11,8 @@ namespace
 {
 const char *const SCREENSHOT_FLAG = "--screenshot";
 const char *const SELF_CHECK_FLAG = "--self-check";
+const char *const PAGE_FLAG = "--page";
+const char *const VIEW_FLAG = "--view";
 
 /* 读入编译进资源的主题样式，读不到返回空串（界面回落到 Qt 默认配色） */
 QString loadStyleSheet()
@@ -43,6 +45,19 @@ QString selfCheckPath(const QStringList &arguments)
         return QString();
     }
     return arguments.at(index + 1);
+}
+
+/* 取 --page / --view 后面紧跟的整数，没给或不是整数时返回 fallback（截图取证用） */
+int intOption(const QStringList &arguments, const char *flag, int fallback)
+{
+    const int index = arguments.indexOf(QString::fromLatin1(flag));
+    if (index < 0 || index + 1 >= arguments.size())
+    {
+        return fallback;
+    }
+    bool ok = false;
+    const int value = arguments.at(index + 1).toInt(&ok);
+    return ok ? value : fallback;
 }
 
 /*
@@ -98,7 +113,9 @@ int main(int argc, char *argv[])
     if (!shotFile.isEmpty() || !checkFile.isEmpty())
     {
         int exitCode = 0;
-        /* 等一轮事件循环，控件完成布局后再截图，否则抓到的是未排版的空白 */
+        /* 截图取证先切到指定页与子页，再等一轮事件循环让控件完成布局 */
+        window.selectPage(intOption(app.arguments(), PAGE_FLAG, 0));
+        window.selectSerialView(intOption(app.arguments(), VIEW_FLAG, 0));
         QTimer::singleShot(800, &app, [&window, shotFile, checkFile, &exitCode]()
         {
             if (!checkFile.isEmpty() && !writeSelfCheck(window, checkFile))

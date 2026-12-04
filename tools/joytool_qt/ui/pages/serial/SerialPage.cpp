@@ -40,6 +40,18 @@ SerialPage::SerialPage(QWidget *parent)
 }
 
 /*
+ * 切到指定子页。参数：index 子页行号，越界忽略。返回：无。
+ */
+void SerialPage::selectView(int index)
+{
+    if (m_tabs == nullptr || index < 0 || index >= m_tabs->count())
+    {
+        return;
+    }
+    m_tabs->setCurrentIndex(index);
+}
+
+/*
  * 造顶部子标签栏。参数：无。返回：装好五个标签的控件。
  */
 QWidget *SerialPage::buildViewSwitcher()

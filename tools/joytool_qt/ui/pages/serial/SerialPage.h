@@ -22,6 +22,10 @@ public:
     /* 构造串口页。参数说明：parent 是父控件，交给 Qt 管理生命周期。 */
     explicit SerialPage(QWidget *parent = nullptr);
 
+    /* 切到指定子页，行号 0..4 依次是监视/产测/音频/MCU 升级/升级；越界忽略。
+       参数说明：index 子页行号。返回：无。自动截图与验收脚本靠它逐页取证。 */
+    void selectView(int index);
+
 private:
     /* 造顶部子标签栏，返回装好五个标签的控件。 */
     QWidget *buildViewSwitcher();

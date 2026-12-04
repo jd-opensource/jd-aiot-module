@@ -99,9 +99,34 @@ QWidget *MainWindow::buildPageStack()
     pages = new QStackedWidget;
     pages->setMinimumWidth(PAGE_MIN_WIDTH);
     /* 页的顺序必须与导航行号一致：第 0 项串口助手，第 1 项 JOYINSIDE */
-    pages->addWidget(new pages::SerialPage);
+    serialPage = new pages::SerialPage;
+    pages->addWidget(serialPage);
     pages->addWidget(new pages::CloudPage);
     return pages;
+}
+
+/*
+ * 切到指定页面。参数：index 页面行号，越界忽略。返回：无。
+ */
+void MainWindow::selectPage(int index)
+{
+    if (navigation == nullptr || index < 0 || index >= navigation->count())
+    {
+        return;
+    }
+    navigation->setCurrentRow(index);
+}
+
+/*
+ * 切到串口页的指定子页。参数：index 子页行号，越界忽略。返回：无。
+ */
+void MainWindow::selectSerialView(int index)
+{
+    if (serialPage == nullptr)
+    {
+        return;
+    }
+    serialPage->selectView(index);
 }
 
 /*
