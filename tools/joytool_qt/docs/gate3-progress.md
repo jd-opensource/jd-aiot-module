@@ -7,15 +7,17 @@
 
 | 单元 | 基线区间 | owner | 状态 | 证据 |
 |---|---|---|---|---|
-| 串口页骨架 + SerialBus + 连接控制 + 监视页 + 编译烧录 | FB-001..016、283..287、289（45 条通过；012/288 待集成；017..045 属别的页） | serial-core | 已交付并提交 | `e3ab0b39`；ctest 27/27；`D:\tmp\gate3-debug.png`；`test_serial_bus` 12 例、`test_serial_page_core` 8 例 |
-| 日志视图 LogView | FB-046..122 | serial-log | 已交付并提交；缺 FB-108..112、119（t16 在补） | `e3ab0b39`；`test_log_view` 8 例；`D:\tmp\log-view.png` |
-| 发送面板 + 命令表 | FB-123..170（48 条） | serial-core（改派，原 serial-panels 去做 t9） | 进行中 | — |
+| 串口页骨架 + SerialBus + 连接控制 + 监视页 + 编译烧录 | FB-001..016、283..287、289 | serial-core | 已交付 | `e3ab0b39`；`wave1.md` 判通过 24／未实测 5／未实现 1（012 见下） |
+| 日志视图 LogView | FB-046..067、078..107、116..122 | serial-log | 已交付；050/051/066/079/115 在 t18，108..112/119 在 t16 | `e3ab0b39`；`wave1.md` 通过 41／未实测 7／未实现 13 |
+| 设置与主题 + 导航 + 窗口 + 公共控件 | FB-439..470、472、494..512、513..561 等 | serial-panels | 已交付；六页主题适配在 t17 | `0baa4b8f`；`D:\tmp\g3-ivory.png` 暴露浅色残留 |
+| 云端 JOYINSIDE 页（第一段 40 条） | FB-380..386、390..401、403..411、414、419..423、425..431 | cloud | 已交付 | `7f6cd2ee`；`D:\tmp\g3-cloud.png`；`test_cloud_page` 18 例 |
+| MCU 升级页 XMODE + 六类故障注入 | FB-171..203 | serial-xmode | 已交付 | `21a88416`；`D:\tmp\g3-xmode.png`；`test_xmode_panel` 16 例 |
+| 升级页 LOTA + CIAS 分片 | FB-254..268、270..278、280、282 | serial-upgrade | 已交付；269/281 单测不可触发、279 Qt 无对应场景 | `641c273a`；`test_upgrade_panel` 21 例；真机 OTA 未实测 |
+| 发送面板 + 命令表 | FB-123..170（48 条） | serial-core（改派） | 进行中 | — |
 | 产测页 + 产测流程 | FB-204..253（50 条） | serial-factory | 进行中 | — |
-| MCU 升级页 XMODE + 六类故障注入 | FB-171..203（33 条） | serial-xmode | 进行中 | — |
-| 升级页 LOTA + CIAS 分片 | FB-254..282（29 条） | serial-upgrade | 进行中 | — |
 | 音频页 | FB-290..379（90 条） | serial-audio | 进行中 | — |
-| 云端 JOYINSIDE 页 | FB-380..438（59 条） | cloud | 进行中（40 条本波，19 条等 t13） | — |
-| 设置与主题 + 窗口与交互 + 公共控件 | FB-439..577（139 条） | serial-panels（轮转） | 进行中 | — |
+| 云端补齐 19 条 | FB-388/389/402/415/416/417/424/432/433..438 | cloud | 进行中（t13） | — |
+| 跨面板互斥与断开中止 | FB-012、256/257/258/264、288 | serial-core | 排队（t21） | — |
 
 合计 577 条，其中 2 条待确认（FB-408/409）按交接文档 §11 保留「待确认」。
 
