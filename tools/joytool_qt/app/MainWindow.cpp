@@ -1,5 +1,8 @@
 #include "MainWindow.h"
 
+#include "pages/cloud/CloudPage.h"
+#include "pages/serial/SerialPage.h"
+
 #include <QLabel>
 #include <QListWidget>
 #include <QSerialPortInfo>
@@ -89,36 +92,16 @@ QWidget *MainWindow::buildNavigationPanel()
  * 参数：
  *     无。
  * 返回：
- *     只含占位页的页面栈控件，后续按页替换成真实页面。
+ *     装好串口助手页与 JOYINSIDE 页的页面栈控件。
  */
 QWidget *MainWindow::buildPageStack()
 {
     pages = new QStackedWidget;
     pages->setMinimumWidth(PAGE_MIN_WIDTH);
-    pages->addWidget(createPlaceholderPage(QStringLiteral("串口助手")));
-    pages->addWidget(createPlaceholderPage(QStringLiteral("JOYINSIDE")));
+    /* 页的顺序必须与导航行号一致：第 0 项串口助手，第 1 项 JOYINSIDE */
+    pages->addWidget(new pages::SerialPage);
+    pages->addWidget(new pages::CloudPage);
     return pages;
-}
-
-/*
- * 造一个占位页。
- * 参数：
- *     title: 页面中央显示的文字，同时用作页面对象名，便于后续替换时定位。
- * 返回：
- *     居中显示提示文字的空页面控件。
- */
-QWidget *MainWindow::createPlaceholderPage(const QString &title)
-{
-    QWidget *page = new QWidget;
-    page->setObjectName(QStringLiteral("placeholderPage"));
-
-    QVBoxLayout *layout = new QVBoxLayout(page);
-    QLabel *label = new QLabel(title + QStringLiteral(" · 页面待实现"), page);
-    label->setObjectName(QStringLiteral("placeholderText"));
-    label->setAlignment(Qt::AlignCenter);
-    layout->addWidget(label);
-
-    return page;
 }
 
 /*

@@ -5,13 +5,16 @@ param(
     # 给了路径就截一张主窗口图再退出，用于编译后的自动验收
     [string]$Screenshot,
     # 给了路径就写一份自检报告（Qt 版本、窗口尺寸、串口枚举结果）再退出
-    [string]$SelfCheck
+    [string]$SelfCheck,
+    # 与 build.ps1 的 Owner 对应：非空时从 build\<名字>\joytool_qt.exe 启动
+    [string]$Owner = ''
 )
 
 $ErrorActionPreference = 'Stop'
 
 $msysBin = 'C:\msys64\ucrt64\bin'
-$exe = Join-Path (Split-Path -Parent $PSScriptRoot) 'build\joytool_qt.exe'
+$srcDir = Split-Path -Parent $PSScriptRoot
+$exe = if ($Owner) { Join-Path $srcDir "build\$Owner\joytool_qt.exe" } else { Join-Path $srcDir 'build\joytool_qt.exe' }
 if (-not (Test-Path $exe)) {
     throw "找不到 $exe，先运行 scripts/build.ps1"
 }

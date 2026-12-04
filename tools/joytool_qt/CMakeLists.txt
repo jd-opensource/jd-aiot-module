@@ -26,10 +26,14 @@ if(JOYTOOL_CORE_SOURCES)
     target_link_libraries(joytool_core PUBLIC Qt6::Core Qt6::Network Qt6::SerialPort Qt6::WebSockets)
 endif()
 
+# 页面与公共控件也走 glob：各页 owner 新增文件后不用抢改这份 CMakeLists（重跑配置即可）。
+file(GLOB_RECURSE JOYTOOL_UI_SOURCES CONFIGURE_DEPENDS ui/*.cpp ui/*.h)
+
 qt_add_executable(joytool_qt WIN32
     app/main.cpp
     app/MainWindow.h
     app/MainWindow.cpp
+    ${JOYTOOL_UI_SOURCES}
 )
 
 # 主题写进资源，程序不依赖运行目录里的 qss 文件

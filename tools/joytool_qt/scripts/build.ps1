@@ -3,14 +3,16 @@
 [CmdletBinding()]
 param(
     [ValidateSet('Debug', 'Release')]
-    [string]$Config = 'Release'
+    [string]$Config = 'Release',
+    # 并行智能体各用各的构建目录：传自己的名字就编到 build\<名字>，两个进程编同一目录会出随机错误
+    [string]$Owner = ''
 )
 
 $ErrorActionPreference = 'Stop'
 
 $msysBin = 'C:\msys64\ucrt64\bin'
 $srcDir = Split-Path -Parent $PSScriptRoot
-$buildDir = Join-Path $srcDir 'build'
+$buildDir = if ($Owner) { Join-Path $srcDir "build\$Owner" } else { Join-Path $srcDir 'build' }
 $cmakeExe = Join-Path $msysBin 'cmake.exe'
 $ninjaExe = Join-Path $msysBin 'ninja.exe'
 

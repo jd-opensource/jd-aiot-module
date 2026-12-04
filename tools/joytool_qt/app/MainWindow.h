@@ -24,8 +24,6 @@ private:
     QWidget *buildPageStack();
     /* 搭底部状态栏：左侧提示文字，右侧显示当前枚举到的串口数量 */
     void buildStatusBar();
-    /* 造一个占位页，title 是页面中央显示的文字 */
-    QWidget *createPlaceholderPage(const QString &title);
 
     QListWidget *navigation = nullptr;  /* 左侧导航列表，选中行决定右侧显示哪一页 */
     QStackedWidget *pages = nullptr;    /* 右侧页面栈，索引与导航行号相同 */

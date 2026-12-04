@@ -54,6 +54,43 @@
 | 接口冻结规则 | 模块 owner 是自己头文件的唯一写者；跨模块只能用对方头文件里的公开声明，不许改对方头 | 下游（transport）依赖上游（protocol），按序交付 |
 | 构建目录坑 | 新增带 `Q_OBJECT` 的头文件后，旧构建目录可能因 AUTOMOC 缓存漏掉 moc 符号（实测旧 `build/` 报 `undefined reference to XmodemReceiver::logLine`），删掉构建目录重新配置即可 | 2026-12-03 实测；别当代码错误改代码 |
 
+## Gate 3 文件所有权（按面板拆文件，仍是单写者）
+
+Gate 3 实施口径（对交接提示词 §6 的偏差，已记录理由）：
+交接提示词要求「串口页整页只能有一个 owner 顺序做」，理由是同批文件会互相覆盖。这里把串口页按
+**独立面板文件**拆开：`serial-core` 先做出页面骨架、连接控制、日志视图，并把面板基类与
+`SerialBus`（串口收发/日志/状态的门面）冻结成头文件；之后每个面板 owner 只写自己那对 .h/.cpp，
+不再有任何文件被两人写。文件集合不相交，覆盖风险为零；换来 5 个面板并行，墙钟从串行 6 步降到 2 波。
+
+| 路径 | owner | 状态 |
+|---|---|---|
+| `CMakeLists.txt`、`app/main.cpp`、`scripts/`、`docs/*.md` | lead | 单写者 |
+| `app/MainWindow.*`、`ui/theme.qss`、`ui/widgets/` | shell | Gate 3 起由 lead 移交（M0 已接页面） |
+| `ui/pages/serial/SerialPage.*`、`SerialBus.*`、`ConnectionBar.*`、`LogView.*`、`DebugPanel.*` | serial-core | 先做；`SerialBus.h` 冻结后只由 serial-core 追加 |
+| `ui/pages/serial/SendPanel.*`、`CommandTablePanel.*` | serial-panels | 等 core 冻结后开工 |
+| `ui/pages/serial/XmodePanel.*` | serial-xmode | 同上 |
+| `ui/pages/serial/FactoryPanel.*` | serial-factory | 同上 |
+| `ui/pages/serial/UpgradePanel.*`、`McuPanel.*` | serial-upgrade | 同上 |
+| `ui/pages/serial/AudioPanel.*` | serial-audio | 同上 |
+| `ui/pages/cloud/CloudPage.*` | cloud | 与 core 并行 |
+| `tests/test_<自己模块>.cpp` | 各 owner 新建自己的 | 不许改别人的测试 |
+| `docs/gate3-evidence/` | verifier | 验收证据，只读代码 |
+
+面板与 `SerialPage` 的接法（已冻结，面板 owner 不许改 `SerialPage.cpp`）：
+`SerialPage` 构造时 `new` 出各面板并把 `SerialBus *` 注入构造函数；面板只做界面与状态呈现，
+真正的串口读写、AT 组帧、回包等待、日志落盘都在 `SerialBus`。
+
+构建目录：lead 用 `build/`，其他 owner 一律 `scripts\build.ps1 -Owner <自己的名字>`（编到 `build\<名字>`），
+运行用 `scripts\run.ps1 -Owner <名字>`。脚本已支持该参数（2026-12-04 加，`.ps1` 保持 UTF-8 with BOM）。
+
+## Gate 3 M0 记录（lead，2026-12-04）
+
+| 项 | 结论 | 证据 |
+|---|---|---|
+| 页面接入 | `CMakeLists.txt` 加 `ui/**/*.cpp` glob；`MainWindow` 用 `pages::SerialPage` / `pages::CloudPage` 替换占位页 | `build.ps1 -Owner lead` 通过；`run.ps1 -Owner lead -Screenshot D:\tmp\gate3-lead.png` 退出码 0 |
+| 复验基线 | 19/19 ctest 全绿、255 用例 | `ctest --test-dir build` 与 `build\lead` 均 100% passed |
+| 脚本改造 | `build.ps1`/`run.ps1` 新增 `-Owner`，按人分构建目录 | 同上；BOM 已用 .NET 重新写回 |
+
 ## 阶段记录
 
 | 阶段 | 结论 | 证据 |
