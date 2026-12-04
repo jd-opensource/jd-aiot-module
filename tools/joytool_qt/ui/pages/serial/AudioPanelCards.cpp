@@ -23,6 +23,60 @@
 namespace pages
 {
 /*
+ * 按语义角色生成内联样式。
+ * 参数：role 取 scrollSurface/readonly/caption/accent/value/faint。
+ * 返回：QSS 文本；每次调用都重新取 token，所以换配色后重刷即可跟上。
+ */
+QString audioRoleStyleSheet(const QString &role)
+{
+    /* 业务条件：滚动容器要刷页面底色，按对象名限定，避免把子控件一起刷了 */
+    if (role == QStringLiteral("scrollSurface"))
+    {
+        return QStringLiteral(
+                   "QScrollArea#audioScroll, QWidget#scrollBody { background-color: %1; }")
+            .arg(widgets::theme::getColor(QStringLiteral("bg")));
+    }
+    /* 业务条件：只读状态框的底色与文字色要一起换 */
+    if (role == QStringLiteral("readonly"))
+    {
+        return QStringLiteral("QPlainTextEdit { background-color: %1; color: %2; border: none; }")
+            .arg(widgets::theme::getColor(QStringLiteral("card")),
+                 widgets::theme::getColor(QStringLiteral("text")));
+    }
+    /* 业务条件：其余角色只改文字色，底色透明，透出卡片色 */
+    QString token = QStringLiteral("muted");
+    if (role == QStringLiteral("accent"))
+    {
+        token = QStringLiteral("accent");
+    }
+    else if (role == QStringLiteral("value"))
+    {
+        token = QStringLiteral("text");
+    }
+    else if (role == QStringLiteral("faint"))
+    {
+        token = QStringLiteral("faint");
+    }
+    return QStringLiteral("color: %1; background: transparent;")
+        .arg(widgets::theme::getColor(token));
+}
+
+/*
+ * 给控件打角色并立即套用样式。
+ * 参数：widget 目标控件；role 语义角色。
+ * 返回：无。
+ */
+void applyAudioRole(QWidget *widget, const QString &role)
+{
+    if (widget == nullptr)
+    {
+        return;
+    }
+    widget->setProperty(kAudioThemeRole, role);
+    widget->setStyleSheet(audioRoleStyleSheet(role));
+}
+
+/*
  * 造上半区：五张卡片放进滚动容器。
  * 参数：无。返回：滚动容器控件。
  */
@@ -32,9 +86,7 @@ QWidget *AudioPanel::buildControlArea()
     m_audioScroll->setObjectName(QStringLiteral("audioScroll"));
     m_audioScroll->setMinimumHeight(260);
     /* 源码把滚动区刷成页面底色，卡片才会从背景里浮出来 (serial_page.py:891-902) */
-    m_audioScroll->setStyleSheet(
-        QStringLiteral("QScrollArea#audioScroll, QWidget#scrollBody { background-color: %1; }")
-            .arg(widgets::theme::getColor(QStringLiteral("bg"))));
+    applyAudioRole(m_audioScroll, QStringLiteral("scrollSurface"));
     QWidget *body = m_audioScroll->body();
     QVBoxLayout *layout = new QVBoxLayout(body);
     layout->setContentsMargins(widgets::theme::SP_SM, widgets::theme::SP_SM, widgets::theme::SP_SM,
@@ -69,18 +121,14 @@ QWidget *AudioPanel::buildVolumeCard(QWidget *parent)
     m_volumeValueLabel = new QLabel(QString::number(m_volume), row);
     m_volumeValueLabel->setObjectName(QStringLiteral("volumeValueLabel"));
     m_volumeValueLabel->setFont(widgets::theme::monoFont(widgets::theme::FS_LG, true));
-    m_volumeValueLabel->setStyleSheet(
-        QStringLiteral("color: %1; background: transparent;")
-            .arg(widgets::theme::getColor(QStringLiteral("accent"))));
+    applyAudioRole(m_volumeValueLabel, QStringLiteral("accent"));
     m_volumeValueLabel->setFixedWidth(
         QFontMetrics(m_volumeValueLabel->font()).horizontalAdvance(QStringLiteral("000")) + 6);
     rowLayout->addWidget(m_volumeValueLabel);
 
     QLabel *caption = new QLabel(QStringLiteral("音量 0~100"), row);
     caption->setObjectName(QStringLiteral("volumeCaptionLabel"));
-    caption->setStyleSheet(
-        QStringLiteral("color: %1; background: transparent;")
-            .arg(widgets::theme::getColor(QStringLiteral("muted"))));
+    applyAudioRole(caption, QStringLiteral("caption"));
     rowLayout->addWidget(caption);
 
     m_volumeSlider = new QSlider(Qt::Horizontal, row);
@@ -115,9 +163,7 @@ QWidget *AudioPanel::buildGainCard(QWidget *parent)
     QLabel *caption = new QLabel(QStringLiteral("0~19, 4 = 0dB"), card);
     caption->setObjectName(QStringLiteral("gainCaptionLabel"));
     caption->setFont(widgets::theme::uiFont(widgets::theme::FS_XS));
-    caption->setStyleSheet(
-        QStringLiteral("color: %1; background: transparent;")
-            .arg(widgets::theme::getColor(QStringLiteral("muted"))));
+    applyAudioRole(caption, QStringLiteral("caption"));
     layout->addWidget(caption);
 
     m_micSlider = buildSliderRow(card, QStringLiteral("MIC"), 3, 0, 19, m_mic, &m_micValueLabel);
@@ -158,9 +204,7 @@ QWidget *AudioPanel::buildSensitivityCard(QWidget *parent)
     QLabel *caption = new QLabel(QStringLiteral("偏移 ±10, 步进 0.1, 叠加在 US673 默认阈值上"), card);
     caption->setObjectName(QStringLiteral("sensitivityCaptionLabel"));
     caption->setFont(widgets::theme::uiFont(widgets::theme::FS_XS));
-    caption->setStyleSheet(
-        QStringLiteral("color: %1; background: transparent;")
-            .arg(widgets::theme::getColor(QStringLiteral("muted"))));
+    applyAudioRole(caption, QStringLiteral("caption"));
     layout->addWidget(caption);
 
     /* 滑条按 0.1 为单位，范围 -100~100，正好覆盖 ±10.0 (FB-295) */
@@ -185,9 +229,7 @@ QWidget *AudioPanel::buildSensitivityCard(QWidget *parent)
     actionsLayout->addStretch(1);
     m_sensStateLabel = new QLabel(QStringLiteral("待下发"), actions);
     m_sensStateLabel->setObjectName(QStringLiteral("sensStateLabel"));
-    m_sensStateLabel->setStyleSheet(
-        QStringLiteral("color: %1; background: transparent;")
-            .arg(widgets::theme::getColor(QStringLiteral("muted"))));
+    applyAudioRole(m_sensStateLabel, QStringLiteral("caption"));
     actionsLayout->addWidget(m_sensStateLabel);
     layout->addWidget(actions);
 
@@ -195,9 +237,7 @@ QWidget *AudioPanel::buildSensitivityCard(QWidget *parent)
     m_sensActualLabel->setObjectName(QStringLiteral("sensActualLabel"));
     m_sensActualLabel->setFont(widgets::theme::uiFont(widgets::theme::FS_XS));
     m_sensActualLabel->setWordWrap(true);
-    m_sensActualLabel->setStyleSheet(
-        QStringLiteral("color: %1; background: transparent;")
-            .arg(widgets::theme::getColor(QStringLiteral("muted"))));
+    applyAudioRole(m_sensActualLabel, QStringLiteral("caption"));
     layout->addWidget(m_sensActualLabel);
 
     connect(m_sensWakeupSlider, &QSlider::valueChanged, this, [this](int value)
@@ -237,15 +277,11 @@ QWidget *AudioPanel::buildRecordCard(QWidget *parent)
     m_recordWifiLabel = new QLabel(QStringLiteral("test1 未连接"), status);
     m_recordWifiLabel->setObjectName(QStringLiteral("recordWifiLabel"));
     m_recordWifiLabel->setFont(widgets::theme::uiFont(widgets::theme::FS_SM));
-    m_recordWifiLabel->setStyleSheet(
-        QStringLiteral("color: %1; background: transparent;")
-            .arg(widgets::theme::getColor(QStringLiteral("muted"))));
+    applyAudioRole(m_recordWifiLabel, QStringLiteral("caption"));
     statusLayout->addWidget(m_recordWifiLabel, 1);
     QLabel *ipCaption = new QLabel(QStringLiteral("设备 IP"), status);
     ipCaption->setFont(widgets::theme::uiFont(widgets::theme::FS_XS));
-    ipCaption->setStyleSheet(
-        QStringLiteral("color: %1; background: transparent;")
-            .arg(widgets::theme::getColor(QStringLiteral("muted"))));
+    applyAudioRole(ipCaption, QStringLiteral("caption"));
     statusLayout->addWidget(ipCaption);
     m_recordIpLabel = new QLabel(QStringLiteral("--"), status);
     m_recordIpLabel->setObjectName(QStringLiteral("recordIpLabel"));
@@ -268,9 +304,7 @@ QWidget *AudioPanel::buildRecordModeRow(QWidget *parent)
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(widgets::theme::SP_MD);
     QLabel *caption = new QLabel(QStringLiteral("录音模式"), row);
-    caption->setStyleSheet(
-        QStringLiteral("color: %1; background: transparent;")
-            .arg(widgets::theme::getColor(QStringLiteral("muted"))));
+    applyAudioRole(caption, QStringLiteral("caption"));
     layout->addWidget(caption);
     m_mode1Button = new QRadioButton(QStringLiteral("模式1  MIC_RAW + AEC_REF"), row);
     m_mode1Button->setObjectName(QStringLiteral("recordMode1Button"));
@@ -309,9 +343,7 @@ QWidget *AudioPanel::buildRecordActionRow(QWidget *parent)
     layout->addWidget(m_recordExitButton);
     m_recordStateLabel = new QLabel(QStringLiteral("空闲"), row);
     m_recordStateLabel->setObjectName(QStringLiteral("recordStateLabel"));
-    m_recordStateLabel->setStyleSheet(
-        QStringLiteral("color: %1; background: transparent;")
-            .arg(widgets::theme::getColor(QStringLiteral("accent"))));
+    applyAudioRole(m_recordStateLabel, QStringLiteral("accent"));
     layout->addWidget(m_recordStateLabel, 1);
 
     connect(m_recordEnterButton, &QPushButton::clicked, this, [this]() { enterRecording(); });
@@ -336,9 +368,7 @@ QWidget *AudioPanel::buildPlayRow(QWidget *parent)
     m_playFileLabel = new QLabel(QStringLiteral("未选择 WAV（16bit/单声道，自动转16kHz）"), row);
     m_playFileLabel->setObjectName(QStringLiteral("playFileLabel"));
     m_playFileLabel->setFont(widgets::theme::uiFont(widgets::theme::FS_XS));
-    m_playFileLabel->setStyleSheet(
-        QStringLiteral("color: %1; background: transparent;")
-            .arg(widgets::theme::getColor(QStringLiteral("muted"))));
+    applyAudioRole(m_playFileLabel, QStringLiteral("caption"));
     layout->addWidget(m_playFileLabel, 1);
     widgets::Chip *loopChip = widgets::toggleChip(QStringLiteral("循环"), false,
                                                   [this](bool active) { m_playLoop = active; }, row);
@@ -377,9 +407,7 @@ QWidget *AudioPanel::buildCurveCard(QWidget *parent)
     topLayout->setContentsMargins(0, 0, 0, 0);
     topLayout->setSpacing(widgets::theme::SP_XS);
     QLabel *caption = new QLabel(QStringLiteral("曲线类型"), top);
-    caption->setStyleSheet(
-        QStringLiteral("color: %1; background: transparent;")
-            .arg(widgets::theme::getColor(QStringLiteral("muted"))));
+    applyAudioRole(caption, QStringLiteral("caption"));
     topLayout->addWidget(caption);
     m_curveTypeCombo = new QComboBox(top);
     m_curveTypeCombo->setObjectName(QStringLiteral("curveTypeCombo"));
@@ -395,9 +423,7 @@ QWidget *AudioPanel::buildCurveCard(QWidget *parent)
     topLayout->addStretch(1);
     m_curveStateLabel = new QLabel(QStringLiteral("待下发"), top);
     m_curveStateLabel->setObjectName(QStringLiteral("curveStateLabel"));
-    m_curveStateLabel->setStyleSheet(
-        QStringLiteral("color: %1; background: transparent;")
-            .arg(widgets::theme::getColor(QStringLiteral("muted"))));
+    applyAudioRole(m_curveStateLabel, QStringLiteral("caption"));
     topLayout->addWidget(m_curveStateLabel);
     layout->addWidget(top);
 
@@ -430,9 +456,7 @@ QWidget *AudioPanel::buildCurveDefaultBox(QWidget *parent)
     QLabel *label = new QLabel(
         QStringLiteral("使用模组内置默认音量表，下发后清除模组中保存的曲线"), box);
     label->setObjectName(QStringLiteral("curveDefaultLabel"));
-    label->setStyleSheet(
-        QStringLiteral("color: %1; background: transparent;")
-            .arg(widgets::theme::getColor(QStringLiteral("muted"))));
+    applyAudioRole(label, QStringLiteral("caption"));
     layout->addWidget(label);
     return box;
 }
@@ -495,9 +519,7 @@ QWidget *AudioPanel::buildCurveParamCell(QWidget *parent, const QString &name, i
     layout->setSpacing(widgets::theme::SP_XS);
     QLabel *label = new QLabel(name, cell);
     label->setFont(widgets::theme::uiFont(widgets::theme::FS_XS));
-    label->setStyleSheet(
-        QStringLiteral("color: %1; background: transparent;")
-            .arg(widgets::theme::getColor(QStringLiteral("muted"))));
+    applyAudioRole(label, QStringLiteral("caption"));
     label->setFixedWidth(QFontMetrics(label->font()).horizontalAdvance(QStringLiteral("中")) * nameWidth);
     layout->addWidget(label);
     return cell;
@@ -538,9 +560,7 @@ QWidget *AudioPanel::buildCurvePreviewCard(QWidget *parent)
     headLayout->addStretch(1);
     QLabel *caption = new QLabel(QStringLiteral("横轴音量 0~100 · 纵轴 dB"), head);
     caption->setFont(widgets::theme::uiFont(widgets::theme::FS_XS));
-    caption->setStyleSheet(
-        QStringLiteral("color: %1; background: transparent;")
-            .arg(widgets::theme::getColor(QStringLiteral("faint"))));
+    applyAudioRole(caption, QStringLiteral("faint"));
     headLayout->addWidget(caption);
     layout->addWidget(head);
     m_curveCanvas = new CurveCanvas(card);
@@ -629,9 +649,7 @@ QWidget *AudioPanel::buildStatusRow(QWidget *parent, const QString &name, int na
     layout->setSpacing(widgets::theme::SP_XS);
     QLabel *caption = new QLabel(name, row);
     caption->setFont(widgets::theme::uiFont(widgets::theme::FS_SM));
-    caption->setStyleSheet(
-        QStringLiteral("color: %1; background: transparent;")
-            .arg(widgets::theme::getColor(QStringLiteral("muted"))));
+    applyAudioRole(caption, QStringLiteral("caption"));
     caption->setFixedWidth(
         QFontMetrics(caption->font()).horizontalAdvance(QStringLiteral("中")) * nameWidth);
     layout->addWidget(caption);
@@ -639,9 +657,7 @@ QWidget *AudioPanel::buildStatusRow(QWidget *parent, const QString &name, int na
     value->setObjectName(objectName);
     value->setFont(widgets::theme::monoFont(widgets::theme::FS_SM));
     value->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
-    value->setStyleSheet(
-        QStringLiteral("color: %1; background: transparent;")
-            .arg(widgets::theme::getColor(QStringLiteral("text"))));
+    applyAudioRole(value, QStringLiteral("value"));
     layout->addWidget(value, 1);
     *valueOut = value;
     return row;
@@ -656,9 +672,7 @@ void AudioPanel::appendMetricRows(QWidget *parent, const QString &name, QPlainTe
     layout->setSpacing(widgets::theme::SP_XS);
     QLabel *caption = new QLabel(name, row);
     caption->setFont(widgets::theme::uiFont(widgets::theme::FS_SM));
-    caption->setStyleSheet(
-        QStringLiteral("color: %1; background: transparent;")
-            .arg(widgets::theme::getColor(QStringLiteral("muted"))));
+    applyAudioRole(caption, QStringLiteral("caption"));
     caption->setFixedWidth(
         QFontMetrics(caption->font()).horizontalAdvance(QStringLiteral("中")) * 5);
     caption->setAlignment(Qt::AlignLeft | Qt::AlignTop);
@@ -682,10 +696,7 @@ QPlainTextEdit *AudioPanel::buildReadonlyValue(QWidget *parent, const QString &n
     edit->document()->setDocumentMargin(2);
     const int lineHeight = QFontMetrics(edit->font()).lineSpacing();
     edit->setFixedHeight(lines * lineHeight + 6);
-    edit->setStyleSheet(
-        QStringLiteral("QPlainTextEdit { background-color: %1; color: %2; border: none; }")
-            .arg(widgets::theme::getColor(QStringLiteral("card")),
-                 widgets::theme::getColor(QStringLiteral("text"))));
+    applyAudioRole(edit, QStringLiteral("readonly"));
     return edit;
 }
 
@@ -704,9 +715,7 @@ QSlider *AudioPanel::buildSliderRow(QWidget *parent, const QString &name, int va
     layout->addWidget(nameLabel);
     QLabel *valueLabelWidget = new QLabel(QString::number(value), row);
     valueLabelWidget->setFont(widgets::theme::monoFont(widgets::theme::FS_BASE, true));
-    valueLabelWidget->setStyleSheet(
-        QStringLiteral("color: %1; background: transparent;")
-            .arg(widgets::theme::getColor(QStringLiteral("accent"))));
+    applyAudioRole(valueLabelWidget, QStringLiteral("accent"));
     valueLabelWidget->setFixedWidth(
         QFontMetrics(valueLabelWidget->font()).horizontalAdvance(QStringLiteral("0")) * valueWidth
         + 4);

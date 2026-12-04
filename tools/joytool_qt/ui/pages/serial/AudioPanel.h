@@ -191,6 +191,8 @@ private:
     QString metricsText(const RecordMetrics &metrics) const;
     /* 设备状态事件：紧 JSON 写「设备」行，成功的 RPC 再映射状态文字 (FB-336)。返回：无。 */
     void showDeviceState(const QJsonObject &state, const QJsonObject &response);
+    /* 换配色后重刷打过角色的内联样式，并让曲线画布按新 token 重画。返回：无。 */
+    void refreshThemeStyles();
 
     SerialBus *m_bus = nullptr;                  /* 串口总线，不接管所有权 */
     AudioRecordController *m_recorder = nullptr; /* 录音/播放/WS/HTTP 状态所有者 */

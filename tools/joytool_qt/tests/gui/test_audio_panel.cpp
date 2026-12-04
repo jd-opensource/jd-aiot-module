@@ -1,4 +1,7 @@
+#include <QColor>
 #include <QComboBox>
+#include <QCoreApplication>
+#include <QImage>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLabel>
@@ -23,6 +26,7 @@
 #include "protocol/at.h"
 #include "transport/byte_port.h"
 #include "transport/ws_transport.h"
+#include "widgets/theme.h"
 
 /*
  * 音频页单测（offscreen）：用假串口驱动真实 SerialBus，用假 WsTransport 顶替设备 WS。
@@ -313,6 +317,32 @@ bool enterDevice(FakeBytePort *port, FakeWsTransport *ws, pages::AudioPanel *pan
         },
         3000);
 }
+
+/* 数一个控件收到多少次绘制事件：用来断言订阅 Theme::changed 后确实重绘了。 */
+class PaintCounter : public QObject
+{
+public:
+    /* 已计到的绘制次数。参数：无。返回：次数。 */
+    int count() const
+    {
+        return m_count;
+    }
+
+protected:
+    /* 数 Paint 事件。参数：watched 目标控件，event 事件。返回：不拦截。 */
+    bool eventFilter(QObject *watched, QEvent *event) override
+    {
+        Q_UNUSED(watched)
+        if (event->type() == QEvent::Paint)
+        {
+            ++m_count;
+        }
+        return false;
+    }
+
+private:
+    int m_count = 0; /* 已收到的 Paint 次数 */
+};
 }
 
 class TestAudioPanel : public QObject
@@ -333,6 +363,7 @@ private slots:
     void playWithoutFileShowsError();
     void enterOpensDeviceSocket();
     void statsEventUpdatesMetricsAndCompleteness();
+    void themeChangeRefreshesInlineColorsAndCanvas();
     void recordingWritesWavFromWirePcm();
 };
 
@@ -739,6 +770,57 @@ void TestAudioPanel::statsEventUpdatesMetricsAndCompleteness()
                    == QStringLiteral("已停止（存在缺失）");
         },
         3000));
+}
+
+/*
+ * 换配色：本页构造期内联样式与曲线画布都要跟着 Theme::changed 重刷 (t29 / theme-audit 锚点 1-23)。
+ * 参数：无。返回：无。
+ */
+void TestAudioPanel::themeChangeRefreshesInlineColorsAndCanvas()
+{
+    FakeBytePort port;
+    pages::SerialBus bus;
+    QVERIFY(startBus(&port, &bus));
+    pages::AudioPanel panel(&bus);
+    panel.resize(1200, 900);
+    panel.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&panel));
+
+    widgets::theme::Theme *theme = widgets::theme::Theme::instance();
+    theme->setPalette(QStringLiteral("graphite"));
+    QCoreApplication::processEvents();
+
+    QLabel *volume = panel.findChild<QLabel *>(QStringLiteral("volumeValueLabel"));
+    QLabel *caption = panel.findChild<QLabel *>(QStringLiteral("gainCaptionLabel"));
+    QPlainTextEdit *metrics = panel.findChild<QPlainTextEdit *>(QStringLiteral("recordMetricsText"));
+    QWidget *canvas = panel.findChild<QWidget *>(QStringLiteral("curveCanvas"));
+    QVERIFY(volume != nullptr && caption != nullptr && metrics != nullptr && canvas != nullptr);
+    const QString graphiteVolumeStyle = volume->styleSheet();
+    QVERIFY2(graphiteVolumeStyle.contains(widgets::theme::getColor(QStringLiteral("accent"))),
+             qPrintable(graphiteVolumeStyle));
+    QVERIFY2(caption->styleSheet().contains(widgets::theme::getColor(QStringLiteral("muted"))),
+             qPrintable(caption->styleSheet()));
+    QVERIFY2(metrics->styleSheet().contains(widgets::theme::getColor(QStringLiteral("card"))),
+             qPrintable(metrics->styleSheet()));
+
+    PaintCounter counter;
+    canvas->installEventFilter(&counter);
+    QVERIFY(theme->setPalette(QStringLiteral("ivory")));
+    QTest::qWait(150);
+
+    QVERIFY2(counter.count() > 0, "曲线画布必须订阅 Theme::changed 重绘");
+    QVERIFY2(volume->styleSheet() != graphiteVolumeStyle, "换配色后音量数值颜色必须重设");
+    QVERIFY2(volume->styleSheet().contains(widgets::theme::getColor(QStringLiteral("accent"))),
+             qPrintable(volume->styleSheet()));
+    QVERIFY2(caption->styleSheet().contains(widgets::theme::getColor(QStringLiteral("muted"))),
+             qPrintable(caption->styleSheet()));
+    QVERIFY2(metrics->styleSheet().contains(widgets::theme::getColor(QStringLiteral("card"))),
+             qPrintable(metrics->styleSheet()));
+    /* 画布按新 token 重画：左上角应是当前 terminal_bg，不能残留上一套配色的深色底 */
+    QCOMPARE(canvas->grab().toImage().pixelColor(2, 2),
+             QColor(widgets::theme::getColor(QStringLiteral("terminal_bg"))));
+
+    theme->setPalette(QStringLiteral("graphite"));
 }
 
 /*

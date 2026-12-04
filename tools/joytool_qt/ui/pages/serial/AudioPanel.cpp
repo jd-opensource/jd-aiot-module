@@ -27,6 +27,7 @@
 #include <QTcpSocket>
 #include <QTextDocument>
 #include <QTextOption>
+#include <QVariant>
 #include <QTimer>
 #include <QUdpSocket>
 #include <QUuid>
@@ -168,6 +169,10 @@ AudioPanel::AudioPanel(SerialBus *bus, QWidget *parent)
     }
     refreshSensitivityActual();
     refreshCurveCanvas();
+    /* 换配色后重刷本页内联样式并让曲线画布重画 (t29 审计 22 处构造期取色) */
+    connect(widgets::theme::Theme::instance(), &widgets::theme::Theme::changed, this,
+            [this]() { refreshThemeStyles(); });
+    refreshThemeStyles();
 }
 
 /* 析构音频页：停录音/播放/HTTP。参数：无。返回：无。 */
@@ -189,6 +194,25 @@ void AudioPanel::setWsTransport(transport::WsTransport *transport)
 void AudioPanel::setAppDir(const QString &dir)
 {
     m_recorder->setAppDir(dir);
+}
+
+/* 换配色后重刷打过角色的内联样式，并让曲线画布按新 token 重画 (t29)。参数：无。返回：无。 */
+void AudioPanel::refreshThemeStyles()
+{
+    const QList<QWidget *> widgets = findChildren<QWidget *>();
+    for (QWidget *widget : widgets)
+    {
+        const QVariant role = widget->property(kAudioThemeRole);
+        /* 业务条件：没打角色属性的控件由全局 QSS 管，这里跳过 */
+        if (role.isValid())
+        {
+            widget->setStyleSheet(audioRoleStyleSheet(role.toString()));
+        }
+    }
+    if (m_curveCanvas != nullptr)
+    {
+        m_curveCanvas->update();
+    }
 }
 
 /* 当前待下发曲线的 101 档 dB。参数：无。返回：dB 列表，空表表示没有折线。 */

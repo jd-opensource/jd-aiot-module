@@ -4,6 +4,8 @@
 #include <QPolygonF>
 #include <QResizeEvent>
 
+#include <cmath>
+
 #include "model/pcm.h"
 #include "widgets/theme.h"
 
@@ -21,6 +23,17 @@ constexpr double kCanvasDbTop = 0.0;
 constexpr double kCanvasDbBottom = -70.0;
 /* dB 上限 -1.00dB (serial_page.py:761)，超过会被模组截断，所以在图上画成虚线 */
 constexpr double kCurveLimitDb = -1.0;
+/* 网格线混色比例：把文字色按这个比例混进画布底色，浅色配色下网格才不会糊成白底 */
+constexpr double kGridMixRatio = 0.22;
+
+/* 把 overlay 按比例混进 base，用于让网格线在深浅两套配色下都看得见 */
+QColor blendColor(const QColor &base, const QColor &overlay, double ratio)
+{
+    const auto mix = [ratio](int from, int to)
+    { return int(std::lround(from + (to - from) * ratio)); };
+    return QColor(mix(base.red(), overlay.red()), mix(base.green(), overlay.green()),
+                  mix(base.blue(), overlay.blue()));
+}
 }
 
 /*
@@ -33,6 +46,9 @@ CurveCanvas::CurveCanvas(QWidget *parent)
 {
     setMinimumSize(320, 150);
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+    /* 画布每次重绘都按当前 token 取色，换配色时收到通知重画即可 (theme-audit 锚点 23) */
+    connect(widgets::theme::Theme::instance(), &widgets::theme::Theme::changed, this,
+            [this]() { update(); });
 }
 
 /* 换折线。参数：points 101 档 dB，sampleVolumes 打点档位。返回：无。 */
@@ -107,7 +123,10 @@ double CurveCanvas::yOf(double db) const
 void CurveCanvas::paintGrid(QPainter *painter)
 {
     painter->setFont(widgets::theme::uiFont(widgets::theme::FS_XS));
-    const QColor gridColor(widgets::theme::getColor(QStringLiteral("border_soft")));
+    /* 网格色由画布底色与文字色混出来：纯 border_soft 在 ivory 下几乎等于白底，看不见网格 */
+    const QColor gridColor = blendColor(
+        QColor(widgets::theme::getColor(QStringLiteral("terminal_bg"))),
+        QColor(widgets::theme::getColor(QStringLiteral("text"))), kGridMixRatio);
     const QColor mutedColor(widgets::theme::getColor(QStringLiteral("muted")));
     for (int db = 0; db >= -70; db -= 10)
     {
