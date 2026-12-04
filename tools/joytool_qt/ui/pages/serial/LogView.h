@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QMap>
 #include <QString>
 #include <QWidget>
 
@@ -23,6 +24,9 @@ class LogView : public QWidget
 public:
     /* 构造日志视图。参数说明：buffer 是日志缓冲（不接管所有权，必须活得比视图久），parent 是父控件。 */
     explicit LogView(joytool::LogBuffer *buffer, QWidget *parent = nullptr);
+
+    /* 高亮槽副本：槽号 1~9 → 用户放进该槽的词（FB-110）。改副本不影响内部状态。 */
+    QMap<int, QString> highlightTerms() const;
 
 public slots:
     /* 取一批新到的可见行上屏，并刷新命中与淘汰计数。 */

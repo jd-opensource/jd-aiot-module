@@ -1,5 +1,7 @@
+#include <QApplication>
 #include <QCheckBox>
 #include <QColor>
+#include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPlainTextEdit>
@@ -17,7 +19,7 @@
 
 /*
  * 日志视图界面单测：定容与单帧上限、六种等级取色、搜索命中与上下一处、暂停不增/恢复补齐、
- * 淘汰标签、滚离底部取消跟随、清屏恢复空提示。
+ * 淘汰标签、滚离底部取消跟随、清屏恢复空提示，以及数字键高亮槽（开关/九色/跨行/反色/清空）。
  * 视图只发信号，所以用例按 DebugPanel 的接法把信号落回真实 LogBuffer（LogViewHarness::wire），
  * 不复制一份过滤逻辑；断言全部落在真实实现上。
  */
@@ -120,6 +122,51 @@ void LogViewHarness::wire()
         view.rebuildFromBuffer();
     });
 }
+
+/* 选中某块的字符区间：块号 + 块内 0 起起止，用来喂给高亮槽 */
+void selectBlockRange(QPlainTextEdit *text, int block, int from, int to)
+{
+    QTextCursor cursor(text->document()->findBlockByNumber(block));
+    cursor.setPosition(cursor.position() + from);
+    cursor.setPosition(cursor.position() + (to - from), QTextCursor::KeepAnchor);
+    text->setTextCursor(cursor);
+}
+
+/* 给正文发一个数字键：模拟焦点在日志框里按键，事件走 LogView 的 eventFilter */
+void sendDigit(QPlainTextEdit *text, int key, Qt::KeyboardModifiers modifiers = Qt::NoModifier)
+{
+    QKeyEvent event(QEvent::KeyPress, key, modifiers);
+    QApplication::sendEvent(text, &event);
+}
+
+/* 找有没有一段「选中文字等于 term、底色等于 color」的高亮 */
+bool hasHighlight(const QPlainTextEdit *text, const QString &term, const QString &color)
+{
+    const QList<QTextEdit::ExtraSelection> selections = text->extraSelections();
+    for (const QTextEdit::ExtraSelection &selection : selections)
+    {
+        if (selection.cursor.selectedText() == term
+            && selection.format.background().color().name() == color)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* 取第一段选中文字等于 term 的高亮文字色；没有这段返回空串 */
+QString highlightForeground(const QPlainTextEdit *text, const QString &term)
+{
+    const QList<QTextEdit::ExtraSelection> selections = text->extraSelections();
+    for (const QTextEdit::ExtraSelection &selection : selections)
+    {
+        if (selection.cursor.selectedText() == term)
+        {
+            return selection.format.foreground().color().name();
+        }
+    }
+    return QString();
+}
 } // namespace
 
 /* 日志视图用例集合 */
@@ -136,6 +183,9 @@ private slots:
     void actionButtonsOnlyEmitSignals();
     void autoScrollUnchecksWhenScrolledAway();
     void clearEmptiesViewAndRestoresHint();
+    void highlightSlotsToggleAndClear();
+    void highlightNineDefaultColors();
+    void crossLineHighlightSpansEachLine();
 };
 
 /*
@@ -354,6 +404,103 @@ void TestLogView::clearEmptiesViewAndRestoresHint()
     QVERIFY(harness.text()->document()->isEmpty());
     QVERIFY(hint->isVisibleTo(&harness.view));
     QCOMPARE(harness.child<QLabel>("logMatchLabel")->text(), QStringLiteral("0/0"));
+}
+
+/*
+ * 数字键 1~9 入槽、同词再按取消、无选区按数字清槽、数字 0 清全部；highlightTerms() 返回副本（FB-108/109/110）。
+ * 参数：无。返回：无。
+ */
+void TestLogView::highlightSlotsToggleAndClear()
+{
+    LogViewHarness harness;
+    harness.appendAndFlush(joytool::LogLevel::Info, QStringLiteral("boot start"), 1);
+    harness.appendAndFlush(joytool::LogLevel::Info, QStringLiteral("wifi ready"), 1);
+
+    selectBlockRange(harness.text(), 0, 0, 4); /* boot */
+    sendDigit(harness.text(), Qt::Key_1);
+    QCOMPARE(harness.view.highlightTerms().value(1), QStringLiteral("boot"));
+    QVERIFY(hasHighlight(harness.text(), QStringLiteral("boot"), QStringLiteral("#ffd54f")));
+
+    /* 副本改动不影响内部状态（FB-110） */
+    QMap<int, QString> copy = harness.view.highlightTerms();
+    copy.insert(9, QStringLiteral("junk"));
+    QCOMPARE(harness.view.highlightTerms().size(), 1);
+
+    sendDigit(harness.text(), Qt::Key_1); /* 同词再按 → 取消该槽 */
+    QVERIFY(!harness.view.highlightTerms().contains(1));
+    QVERIFY(harness.text()->extraSelections().isEmpty());
+
+    selectBlockRange(harness.text(), 1, 0, 4); /* wifi，走小键盘 */
+    sendDigit(harness.text(), Qt::Key_2, Qt::KeypadModifier);
+    QCOMPARE(harness.view.highlightTerms().value(2), QStringLiteral("wifi"));
+
+    /* 无选区按同一个数字 → 清掉该槽 */
+    QTextCursor cleared = harness.text()->textCursor();
+    cleared.clearSelection();
+    harness.text()->setTextCursor(cleared);
+    sendDigit(harness.text(), Qt::Key_2);
+    QVERIFY(harness.view.highlightTerms().isEmpty());
+
+    /* 数字 0 清全部 */
+    selectBlockRange(harness.text(), 0, 0, 4);
+    sendDigit(harness.text(), Qt::Key_1);
+    selectBlockRange(harness.text(), 1, 0, 4);
+    sendDigit(harness.text(), Qt::Key_2);
+    QCOMPARE(harness.view.highlightTerms().size(), 2);
+    sendDigit(harness.text(), Qt::Key_0);
+    QVERIFY(harness.view.highlightTerms().isEmpty());
+    QVERIFY(harness.text()->extraSelections().isEmpty());
+}
+
+/*
+ * 九个槽的默认底色逐槽核对，高亮区文字统一反色成 #000000（FB-111/FB-119）。
+ * 参数：无。返回：无。
+ */
+void TestLogView::highlightNineDefaultColors()
+{
+    LogViewHarness harness;
+    for (int slot = 1; slot <= 9; ++slot)
+    {
+        harness.appendAndFlush(joytool::LogLevel::Info, QStringLiteral("tok%1").arg(slot), 1);
+    }
+
+    const QString colors[] = {"#ffd54f", "#4dd0e1", "#81c784", "#ffb74d", "#f48fb1",
+                              "#b39ddb", "#e57373", "#dce775", "#64b5f6"};
+    for (int slot = 1; slot <= 9; ++slot)
+    {
+        const QString token = QStringLiteral("tok%1").arg(slot);
+        selectBlockRange(harness.text(), slot - 1, 0, 4);
+        sendDigit(harness.text(), Qt::Key_0 + slot);
+        QVERIFY(hasHighlight(harness.text(), token, colors[slot - 1]));
+        QCOMPARE(highlightForeground(harness.text(), token), QStringLiteral("#000000"));
+    }
+}
+
+/*
+ * 跨行选区逐行着色：首行取尾部、末行取头部；两行都铺槽色并反色（FB-112）。
+ * 参数：无。返回：无。
+ */
+void TestLogView::crossLineHighlightSpansEachLine()
+{
+    LogViewHarness harness;
+    harness.buffer.append(joytool::LogLevel::Info, QStringLiteral("aa"));
+    harness.buffer.append(joytool::LogLevel::Info, QStringLiteral("bb"));
+    harness.flushAll();
+
+    QTextCursor cursor(harness.text()->document()->findBlockByNumber(0));
+    cursor.setPosition(harness.text()->document()->findBlockByNumber(1).position() + 2,
+                       QTextCursor::KeepAnchor);
+    harness.text()->setTextCursor(cursor);
+    sendDigit(harness.text(), Qt::Key_1);
+
+    QCOMPARE(harness.view.highlightTerms().value(1), QStringLiteral("aa\nbb"));
+    QVERIFY(hasHighlight(harness.text(), QStringLiteral("aa"), QStringLiteral("#ffd54f")));
+    QVERIFY(hasHighlight(harness.text(), QStringLiteral("bb"), QStringLiteral("#ffd54f")));
+    QCOMPARE(highlightForeground(harness.text(), QStringLiteral("aa")), QStringLiteral("#000000"));
+
+    sendDigit(harness.text(), Qt::Key_1); /* 同词再按取消 */
+    QVERIFY(harness.view.highlightTerms().isEmpty());
+    QVERIFY(harness.text()->extraSelections().isEmpty());
 }
 
 QTEST_MAIN(TestLogView)

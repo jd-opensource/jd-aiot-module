@@ -94,6 +94,14 @@ public:
     /* 上/下一处命中，负数后退，环绕；无命中返回 false（FB-085） */
     bool searchNext(int direction);
 
+    /* 全量行号 rowIndex 上的行当前是否参与绘制；越界返回 false。
+     * 视图重建整屏时逐行判断用，避免界面层自己复算一份过滤规则。 */
+    bool isRowVisibleAt(int rowIndex) const;
+    /* 可见序号（0 起）→ 全量行号；越界返回 -1 */
+    int visibleRowAt(int visibleIndex) const;
+    /* 命中序号（0 起）→ 全量行号；越界返回 -1（FB-085/FB-086 定位用） */
+    int matchRowAt(int matchIndex) const;
+
     /* 暂停开关：暂停期间攒着，恢复时按到达顺序补入（FB-060） */
     void setPaused(bool paused);
     bool isPaused() const;

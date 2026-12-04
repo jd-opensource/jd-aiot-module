@@ -1,6 +1,7 @@
 #include "model/log_buffer.h"
 
 #include <QRegularExpression>
+#include <algorithm>
 
 namespace
 {
@@ -361,6 +362,56 @@ bool LogBuffer::searchNext(int direction)
     matchIndex = next;
     atBottom = false; /* 跳到命中处就不再贴底 */
     return true;
+}
+
+/*
+ * 判断某一全量行号上的行现在是否可见。
+ * 参数：rowIndex 是 0 起的全量行号。
+ * 返回：true 表示该行参与绘制；越界或不存在返回 false。
+ * visibleRows 升序保存可见行号，所以用二分查找，不做逐行扫描。
+ */
+bool LogBuffer::isRowVisibleAt(int rowIndex) const
+{
+    if (rowIndex < 0 || rowIndex >= rows.size())
+    {
+        return false;
+    }
+    const auto found = std::lower_bound(visibleRows.cbegin(), visibleRows.cend(), rowIndex);
+    return found != visibleRows.cend() && *found == rowIndex;
+}
+
+/*
+ * 可见序号换算成全量行号。
+ * 参数：visibleIndex 是 0 起的可见序号。
+ * 返回：全量行号；越界返回 -1。
+ */
+int LogBuffer::visibleRowAt(int visibleIndex) const
+{
+    if (visibleIndex < 0 || visibleIndex >= visibleRows.size())
+    {
+        return -1;
+    }
+    return visibleRows.at(visibleIndex);
+}
+
+/*
+ * 命中序号换算成全量行号。
+ * 参数：matchIndex 是 0 起的命中序号。
+ * 返回：命中所在的全量行号；越界（含内部下标失配）返回 -1。
+ * matches 里存的是可见序号，先换回可见行号再换全量行号，界面据此定位到具体块。
+ */
+int LogBuffer::matchRowAt(int matchIndex) const
+{
+    if (matchIndex < 0 || matchIndex >= matches.size())
+    {
+        return -1;
+    }
+    const int visibleIndex = matches.at(matchIndex);
+    if (visibleIndex < 0 || visibleIndex >= visibleRows.size())
+    {
+        return -1;
+    }
+    return visibleRows.at(visibleIndex);
 }
 
 /*

@@ -2,16 +2,20 @@
 
 #include <QCheckBox>
 #include <QColor>
+#include <QEvent>
 #include <QFont>
 #include <QFontMetricsF>
 #include <QGridLayout>
 #include <QHBoxLayout>
+#include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMap>
 #include <QPair>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QScrollBar>
+#include <QStringList>
 #include <QTextBlock>
 #include <QTextCharFormat>
 #include <QTextCursor>
@@ -32,6 +36,9 @@
  * 出口：levelFilterChanged / searchChanged / searchStepRequested / pauseToggled / autoScrollToggled /
  *       scrollAwayChanged / clearRequested / saveRequested / openFileRequested / copyPathRequested。
  * 关键时序：追加只进缓冲，攒到下一拍统一上屏；每拍最多 200 行，超出留到下一拍，避免爆刷卡界面。
+ * 高亮槽：焦点在正文里按 1~9 把选中文本放进对应颜色槽，再按同键取消，0 清全部（FB-108/FB-109）；
+ *         颜色槽用 ExtraSelections 铺底、文字统一黑色反色（FB-111/FB-116..FB-119），跨行选区逐行着色（FB-112）；
+ *         highlightTerms() 返回副本供查询（FB-110）。
  * 控件对象名（tests/gui/test_log_view.cpp 按名取控件）：
  *   logText 正文 | logEmptyHint 空状态 | levelFilter<V|D|I|W|E|RAW> 等级框 | logSearch 搜索框
  *   logOnlyMatch 仅匹配 | logSearchPrev/logSearchNext 上/下一处 | logMatchLabel 命中 | logAutoScroll 跟随
@@ -61,6 +68,70 @@ const char kLogForeground[] = "#d7e8ee";
 const char kSearchBackground[] = "#3a3a1f";
 /* 淘汰提示色：serial_page.py:74 亮红，与 ERROR 行同色 */
 const char kDroppedColor[] = "#ff8585";
+/* 九个高亮槽的默认底色，逐项取自 logview.py:36-39 */
+const char kHighlightColors[9][8] = {"#ffd54f", "#4dd0e1", "#81c784", "#ffb74d", "#f48fb1",
+                                     "#b39ddb", "#e57373", "#dce775", "#64b5f6"};
+/* 高亮区文字统一反色成黑色，保证彩底上的对比度（logview.py:45） */
+const char kHighlightForeground[] = "#000000";
+
+/* 一条高亮词在正文里的一段：块号 + 块内起止字符 */
+struct HighlightSpan
+{
+    int block = 0; /* 正文块号 */
+    int start = 0; /* 块内起始字符 */
+    int end = 0;   /* 块内结束字符（不含） */
+};
+
+/* 槽号换成底色串；只接受 1~9，越界夹到边界，避免按键越界取到空色 */
+QString highlightColor(int slot)
+{
+    const int index = qBound(1, slot, 9) - 1;
+    return QString::fromLatin1(kHighlightColors[index]);
+}
+
+/* 从 firstBlock 起的连续几行是否正好是跨行词的各段：首段在首行尾部、中间整行相等、末段在末行头部 */
+bool isMultilineTermAt(QTextDocument *document, int firstBlock, const QStringList &parts)
+{
+    const int count = parts.size();
+    if (!document->findBlockByNumber(firstBlock).text().endsWith(parts.first()))
+    {
+        return false;
+    }
+    for (int index = 1; index < count - 1; ++index)
+    {
+        if (document->findBlockByNumber(firstBlock + index).text() != parts.at(index))
+        {
+            return false;
+        }
+    }
+    return document->findBlockByNumber(firstBlock + count - 1).text().startsWith(parts.last());
+}
+
+/* 把一处跨行命中拆成每行一段：首行取尾部、中间整行、末行取头部（logview.py:559-576） */
+void appendMultilineSpans(QTextDocument *document, int firstBlock, const QStringList &parts,
+                          QList<HighlightSpan> *spans)
+{
+    const int count = parts.size();
+    for (int index = 0; index < count; ++index)
+    {
+        const QTextBlock current = document->findBlockByNumber(firstBlock + index);
+        const int lineLength = static_cast<int>(current.text().size());
+        if (index == 0)
+        {
+            const int tailLength = static_cast<int>(parts.first().size());
+            spans->append(HighlightSpan{firstBlock, lineLength - tailLength, lineLength});
+        }
+        else if (index == count - 1)
+        {
+            spans->append(
+                HighlightSpan{firstBlock + index, 0, static_cast<int>(parts.last().size())});
+        }
+        else
+        {
+            spans->append(HighlightSpan{firstBlock + index, 0, lineLength});
+        }
+    }
+}
 
 /* 等级换成过滤位；MON 没有对应位，永远不参与过滤（FB-081） */
 joytool::LogLevelFlag levelFlagOf(joytool::LogLevel level)
@@ -128,16 +199,29 @@ public:
     void scrollToBottom();
     bool isScrollAtBottom() const;
     void onScrollChanged();
-    void highlightBlock(int blockIndex);
-    int blockOfMatch(int current) const;
+    void rebuildMatchSelection(int blockIndex);
+    void focusMatchBlock(int blockIndex);
+    int blockOfMatchRow(int matchIndex) const;
     void refreshLabels();
     void updateMatchText();
     void updateEmptyHint();
-    bool isRowVisibleInView(const joytool::LogLine &line) const;
     joytool::LogLevelFilter checkedLevelMask() const;
     void onLevelChanged();
     void onOnlyMatchChanged();
     void onPauseChanged(bool paused);
+
+    bool eventFilter(QObject *watched, QEvent *event) override;
+    void applyHighlightSlot(int slot);
+    void clearHighlights();
+    void rebuildHighlights();
+    void extendHighlights(int fromBlock);
+    void addSpanSelections(const QString &term, const QString &color, int fromBlock);
+    void clearSlotSelections(int fromBlock);
+    void collectSpans(const QString &term, int fromBlock, QList<HighlightSpan> *spans) const;
+    QTextCursor cursorForSpan(const HighlightSpan &span) const;
+    void rebuildExtraSelections();
+    void reapplyDecorations();
+    int lookbackBlocks() const;
 
     LogView *view = nullptr;               /* 发信号用的外层控件，不接管所有权 */
     joytool::LogBuffer *buffer = nullptr;  /* 日志缓冲，不接管所有权 */
@@ -160,6 +244,10 @@ public:
     QTimer *tick = nullptr;                /* 上屏节拍 */
     QTimer *searchDebounce = nullptr;      /* 搜索防抖 */
     QList<QPair<QCheckBox *, joytool::LogLevel>> levelBoxes; /* 六个等级框与对应等级 */
+    QMap<int, QString> highlightTerms;                       /* 槽号 1~9 → 放进去的词 */
+    QMap<int, QList<QTextEdit::ExtraSelection>> slotSelections; /* 块号 → 该块上的槽位底色 */
+    QList<QTextEdit::ExtraSelection> matchSelection;         /* 当前命中行的整行底色 */
+    int scanFromBlock = 0;                                   /* 槽位底色已经算到第几块 */
     bool appending = false;                /* 正在程序补行，此时的滚动变化不算用户滚离 */
     bool lastAtBottom = true;              /* 上次记录的贴底状态，只在变化时发信号 */
 };
@@ -305,6 +393,7 @@ void LogView::Impl::buildLogArea(QVBoxLayout *layout)
     text = new QPlainTextEdit(view);
     text->setObjectName(QStringLiteral("logText"));
     text->setReadOnly(true);
+    text->setFocusPolicy(Qt::StrongFocus); /* 数字键高亮要求正文能拿焦点（FB-108） */
     text->setMaximumBlockCount(kMaxBlocks);
     text->setLineWrapMode(QPlainTextEdit::WidgetWidth);
     text->setWordWrapMode(QTextOption::WrapAnywhere); /* 源码按字符宽度折行（logview.py:306-327） */
@@ -377,6 +466,10 @@ void LogView::Impl::wireSignals()
     connect(copyPath, &QPushButton::clicked, this, [this] { emit view->copyPathRequested(); });
     connect(text->verticalScrollBar(), &QScrollBar::valueChanged, this, [this] { onScrollChanged(); });
     connect(text, &QPlainTextEdit::textChanged, this, [this] { updateEmptyHint(); });
+
+    /* 数字键高亮要求焦点在正文里也能收到：过滤器装在正文和外层控件上（FB-108/FB-109） */
+    text->installEventFilter(this);
+    view->installEventFilter(this);
 }
 
 /*
@@ -448,56 +541,65 @@ void LogView::Impl::onScrollChanged()
 }
 
 /*
- * 给第 blockIndex 块铺命中底色并把视口移过去。
- * 参数：blockIndex 是正文里的 0 起块号，越界只清底色。返回：无。
+ * 记下当前命中行的整行底色。
+ * 参数：blockIndex 是正文块号，越界就只清掉底色。返回：无。
+ * 只改底色不挪视口：每拍刷新时不能把用户正在看的行拽走。
  */
-void LogView::Impl::highlightBlock(int blockIndex)
+void LogView::Impl::rebuildMatchSelection(int blockIndex)
 {
-    QList<QTextEdit::ExtraSelection> selections;
-    if (blockIndex >= 0 && blockIndex < text->document()->blockCount())
+    matchSelection.clear();
+    if (blockIndex < 0 || blockIndex >= text->document()->blockCount())
     {
-        QTextEdit::ExtraSelection selection;
-        selection.format.setBackground(QColor(QLatin1String(kSearchBackground)));
-        selection.format.setProperty(QTextFormat::FullWidthSelection, true);
-        selection.cursor = QTextCursor(text->document()->findBlockByNumber(blockIndex));
-        selections.append(selection);
-        text->setTextCursor(selection.cursor);
-        text->centerCursor();
+        return;
     }
-    text->setExtraSelections(selections);
+    QTextEdit::ExtraSelection selection;
+    selection.format.setBackground(QColor(QLatin1String(kSearchBackground)));
+    selection.format.setProperty(QTextFormat::FullWidthSelection, true);
+    selection.cursor = QTextCursor(text->document()->findBlockByNumber(blockIndex));
+    matchSelection.append(selection);
 }
 
 /*
- * 找第 current 处命中所在的块号。
- * 参数：current 是 1 起命中序号。返回：正文块号，找不到返回 -1。
- * 缓冲只给「第几处命中」，不给命中行的可见行号，所以按搜索词在正文块里重扫一遍：
- * 块序就是可见行序，第 current 个含词块即为命中行（规则同 LogBuffer::rebuildMatches）。
+ * 把视口挪到命中块。
+ * 参数：blockIndex 是正文块号，越界不动。返回：无。
+ * 居中显示，对应源码跳转后目标上方留半屏（logview.py:183-184）。
  */
-int LogView::Impl::blockOfMatch(int current) const
+void LogView::Impl::focusMatchBlock(int blockIndex)
 {
-    if (current <= 0 || buffer == nullptr)
+    if (blockIndex < 0 || blockIndex >= text->document()->blockCount())
+    {
+        return;
+    }
+    text->setTextCursor(QTextCursor(text->document()->findBlockByNumber(blockIndex)));
+    text->centerCursor();
+}
+
+/*
+ * 把命中序号换算成正文块号。
+ * 参数：matchIndex 是 0 起的命中序号。返回：块号，越界返回 -1。
+ * 正文只放可见行，所以「这条命中行之前还有几条可见行」就是块号；用缓冲的只读访问器取行号，
+ * 界面层不再自己复算什么行可见。
+ */
+int LogView::Impl::blockOfMatchRow(int matchIndex) const
+{
+    if (buffer == nullptr)
     {
         return -1;
     }
-    const QString term = buffer->searchTerm();
-    if (term.isEmpty())
+    const int row = buffer->matchRowAt(matchIndex);
+    if (row < 0)
     {
         return -1;
     }
-    int seen = 0;
-    for (QTextBlock block = text->document()->begin(); block.isValid(); block = block.next())
+    int block = 0;
+    for (int index = 0; index < row; ++index)
     {
-        if (!block.text().contains(term, Qt::CaseInsensitive))
+        if (buffer->isRowVisibleAt(index))
         {
-            continue;
-        }
-        ++seen;
-        if (seen == current)
-        {
-            return block.blockNumber();
+            ++block;
         }
     }
-    return -1;
+    return block;
 }
 
 /* 刷新四个计数标签：命中、淘汰、暂停攒行、显示/总数（FB-086/FB-089） */
@@ -533,28 +635,209 @@ void LogView::Impl::updateEmptyHint()
 }
 
 /*
- * 判断一条行在当前条件下是否该显示。
- * 参数：line 是缓冲里的一行。返回：true 表示该行要上屏。
- * 规则与 LogBuffer::isRowVisible 一致（MON 恒显示 / 等级位 / 仅匹配搜索词）。重建整屏要逐行判断，
- * 而 core 的 LogBuffer 只给计数和按行读取、没有「第 i 行是否可见」的接口，所以这里按公开的
- * levelFilter/searchTerm/isOnlyMatch 复算一份；core 补可见行接口后这段可以删掉。
+ * 把一条高亮词在正文里的出现区间收集出来。
+ * 参数：term 是用户选中的原文（可能含换行）；fromBlock 从第几块开始找；spans 收集结果。
+ * 返回：无。单行词逐块找全部出现（不重叠）；跨行词要求首行以首段结尾、中间整行相等、
+ * 末行以末段开头，命中后逐行拆段（logview.py:559-576）。
  */
-bool LogView::Impl::isRowVisibleInView(const joytool::LogLine &line) const
+void LogView::Impl::collectSpans(const QString &term, int fromBlock, QList<HighlightSpan> *spans) const
 {
-    if (line.level == joytool::LogLevel::Monitor || buffer == nullptr)
+    if (term.isEmpty())
     {
+        return;
+    }
+    QTextDocument *document = text->document();
+    const QStringList parts = term.split(QLatin1Char('\n'));
+    const int blockCount = document->blockCount();
+    if (parts.size() == 1)
+    {
+        for (int block = qMax(0, fromBlock); block < blockCount; ++block)
+        {
+            const QString line = document->findBlockByNumber(block).text();
+            int pos = line.indexOf(term);
+            const int termLength = static_cast<int>(term.size());
+            while (pos >= 0)
+            {
+                spans->append(HighlightSpan{block, pos, pos + termLength});
+                pos = line.indexOf(term, pos + termLength);
+            }
+        }
+        return;
+    }
+    for (int block = qMax(0, fromBlock); block + parts.size() <= blockCount; ++block)
+    {
+        if (isMultilineTermAt(document, block, parts))
+        {
+            appendMultilineSpans(document, block, parts, spans);
+            block += parts.size() - 1; /* 同一处只记一次，别让后面的块重复命中 */
+        }
+    }
+}
+
+/* 把「块号 + 块内起止」换成带选区的文本光标。参数：span 是一段高亮。返回：光标。 */
+QTextCursor LogView::Impl::cursorForSpan(const HighlightSpan &span) const
+{
+    QTextCursor cursor(text->document()->findBlockByNumber(span.block));
+    cursor.setPosition(cursor.position() + span.start);
+    cursor.setPosition(cursor.position() + (span.end - span.start), QTextCursor::KeepAnchor);
+    return cursor;
+}
+
+/*
+ * 把一条高亮词在 [fromBlock, 末尾) 的所有命中段记到对应块上。
+ * 参数：term 高亮词，color 槽位底色，fromBlock 起始块号。返回：无。
+ */
+void LogView::Impl::addSpanSelections(const QString &term, const QString &color, int fromBlock)
+{
+    QList<HighlightSpan> spans;
+    collectSpans(term, fromBlock, &spans);
+    for (const HighlightSpan &span : spans)
+    {
+        QTextEdit::ExtraSelection selection;
+        selection.cursor = cursorForSpan(span);
+        selection.format.setBackground(QColor(color));
+        selection.format.setForeground(QColor(QLatin1String(kHighlightForeground)));
+        slotSelections[span.block].append(selection);
+    }
+}
+
+/* 丢掉 fromBlock 及之后各块已记的底色段：重算前先清旧，避免同一段叠两层。参数：fromBlock 起始块号。 */
+void LogView::Impl::clearSlotSelections(int fromBlock)
+{
+    const QList<int> keys = slotSelections.keys();
+    for (const int key : keys)
+    {
+        if (key >= fromBlock)
+        {
+            slotSelections.remove(key);
+        }
+    }
+}
+
+/*
+ * 从 fromBlock 起重新算槽位底色。
+ * 参数：fromBlock 起始块号。返回：无。
+ * 新行追加时只重算尾部并回看几块，跨行词首段落在旧块里的命中也能重算出来。
+ */
+void LogView::Impl::extendHighlights(int fromBlock)
+{
+    const int begin = qMax(0, fromBlock);
+    clearSlotSelections(begin);
+    for (auto it = highlightTerms.constBegin(); it != highlightTerms.constEnd(); ++it)
+    {
+        addSpanSelections(it.value(), highlightColor(it.key()), begin);
+    }
+    scanFromBlock = text->document()->blockCount();
+    rebuildExtraSelections();
+}
+
+/* 把槽位底色与命中行底色合成一次交给正文（后加的盖在上层）。参数：无。返回：无。 */
+void LogView::Impl::rebuildExtraSelections()
+{
+    QList<QTextEdit::ExtraSelection> selections;
+    for (const QList<QTextEdit::ExtraSelection> &bucket : slotSelections)
+    {
+        selections.append(bucket);
+    }
+    selections.append(matchSelection);
+    text->setExtraSelections(selections);
+}
+
+/*
+ * 重建整屏后重新铺底色。
+ * 参数：无。返回：无。命中行跟着缓冲里的当前命中序号；槽位底色整屏重扫。
+ */
+void LogView::Impl::reapplyDecorations()
+{
+    const int matchIndex = buffer != nullptr ? buffer->matchPosition() - 1 : -1;
+    rebuildMatchSelection(blockOfMatchRow(matchIndex));
+    slotSelections.clear();
+    scanFromBlock = 0;
+    if (highlightTerms.isEmpty())
+    {
+        rebuildExtraSelections();
+        return;
+    }
+    extendHighlights(0);
+}
+
+/* 槽位变了以后整屏重算底色。参数：无。返回：无。只有用户按键走这里，不跟每拍追加走。 */
+void LogView::Impl::rebuildHighlights()
+{
+    slotSelections.clear();
+    scanFromBlock = 0;
+    extendHighlights(0);
+}
+
+/*
+ * 跨行高亮词最长跨几行，追加新行时要回看这么多块。
+ * 参数：无。返回：需要回看的块数（单行词返回 0）。
+ */
+int LogView::Impl::lookbackBlocks() const
+{
+    int lines = 1;
+    for (const QString &term : highlightTerms)
+    {
+        lines = qMax(lines, term.count(QLatin1Char('\n')) + 1);
+    }
+    return lines - 1;
+}
+
+/*
+ * 数字键 1~9：把当前选中文本放进该槽。
+ * 参数：slot 是 1~9。返回：无。
+ * 语义同 logview.py:807-819：有选区就入槽（同词再按取消），没选区就清掉该槽；
+ * 跨行选区的段落分隔符先换成换行符再存（Windows 下 QPlainTextEdit 用 U+2029 分行）。
+ */
+void LogView::Impl::applyHighlightSlot(int slot)
+{
+    QString term = text->textCursor().selectedText();
+    term.replace(QChar::ParagraphSeparator, QLatin1Char('\n'));
+    if (term.trimmed().isEmpty() || highlightTerms.value(slot) == term)
+    {
+        highlightTerms.remove(slot);
+    }
+    else
+    {
+        highlightTerms.insert(slot, term);
+    }
+    rebuildHighlights();
+}
+
+/* 数字键 0：清空全部高亮槽（FB-109）。参数：无。返回：无。 */
+void LogView::Impl::clearHighlights()
+{
+    highlightTerms.clear();
+    rebuildHighlights();
+}
+
+/*
+ * 拦数字键：焦点在正文里时也要能按 1~9 / 0 设置或清除高亮槽（FB-108/FB-109）。
+ * 参数：watched 是装过滤器的对象，event 是事件。返回：true 表示已消费。
+ * Ctrl/Alt 组合不拦，留给系统快捷键；小键盘数字的 key() 同样是 Key_0..Key_9。
+ */
+bool LogView::Impl::eventFilter(QObject *watched, QEvent *event)
+{
+    if (event->type() != QEvent::KeyPress)
+    {
+        return QObject::eventFilter(watched, event);
+    }
+    QKeyEvent *key = static_cast<QKeyEvent *>(event);
+    if (key->modifiers().testFlag(Qt::ControlModifier) || key->modifiers().testFlag(Qt::AltModifier))
+    {
+        return QObject::eventFilter(watched, event);
+    }
+    if (key->key() == Qt::Key_0)
+    {
+        clearHighlights();
         return true;
     }
-    if (!buffer->levelFilter().testFlag(levelFlagOf(line.level)))
+    if (key->key() >= Qt::Key_1 && key->key() <= Qt::Key_9)
     {
-        return false;
-    }
-    const QString term = buffer->searchTerm().toLower();
-    if (!buffer->isOnlyMatch() || term.isEmpty())
-    {
+        applyHighlightSlot(key->key() - Qt::Key_0);
         return true;
     }
-    return line.text.toLower().contains(term);
+    return QObject::eventFilter(watched, event);
 }
 
 /* 把六个复选框的勾选状态拼成等级位。参数：无。返回：等级位集合。 */
@@ -610,6 +893,10 @@ void LogView::refreshFromBuffer()
     {
         m_impl->appending = true;
         m_impl->appendRows(rows);
+        if (!m_impl->highlightTerms.isEmpty())
+        {
+            m_impl->extendHighlights(qMax(0, m_impl->scanFromBlock - m_impl->lookbackBlocks()));
+        }
         if (m_impl->autoScroll->isChecked())
         {
             m_impl->scrollToBottom();
@@ -633,13 +920,12 @@ void LogView::rebuildFromBuffer()
     const bool keepBottom = m_impl->autoScroll->isChecked() && m_impl->buffer->isAtBottom();
     m_impl->appending = true;
     m_impl->text->clear();
-    m_impl->text->setExtraSelections(QList<QTextEdit::ExtraSelection>()); /* 旧命中块没了，底色一并清掉 */
+    m_impl->text->setExtraSelections(QList<QTextEdit::ExtraSelection>()); /* 旧块没了，底色一并清掉 */
     for (int index = 0; index < m_impl->buffer->totalCount(); ++index)
     {
-        const joytool::LogLine line = m_impl->buffer->lineAt(index);
-        if (m_impl->isRowVisibleInView(line))
+        if (m_impl->buffer->isRowVisibleAt(index))
         {
-            m_impl->appendRow(line);
+            m_impl->appendRow(m_impl->buffer->lineAt(index));
         }
     }
     if (keepBottom)
@@ -653,10 +939,7 @@ void LogView::rebuildFromBuffer()
     m_impl->lastAtBottom = m_impl->isScrollAtBottom();
     m_impl->appending = false;
     m_impl->refreshLabels();
-    if (m_impl->buffer->matchPosition() > 0)
-    {
-        m_impl->highlightBlock(m_impl->blockOfMatch(m_impl->buffer->matchPosition()));
-    }
+    m_impl->reapplyDecorations();
 }
 
 /*
@@ -677,16 +960,24 @@ void LogView::setDroppedCount(int dropped)
 void LogView::setMatchLabel(int current, int total)
 {
     m_impl->matchLabel->setText(QStringLiteral("%1/%2").arg(current).arg(total));
-    if (current <= 0)
+    const int block = current > 0 ? m_impl->blockOfMatchRow(current - 1) : -1;
+    m_impl->rebuildMatchSelection(block);
+    m_impl->rebuildExtraSelections();
+    if (block < 0)
     {
-        m_impl->text->setExtraSelections(QList<QTextEdit::ExtraSelection>());
         return;
     }
     if (m_impl->autoScroll->isChecked())
     {
         m_impl->autoScroll->setChecked(false);
     }
-    m_impl->highlightBlock(m_impl->blockOfMatch(current));
+    m_impl->focusMatchBlock(block);
+}
+
+/* 取高亮槽副本。参数：无。返回：槽号 → 词的副本，改它不影响内部状态（FB-110）。 */
+QMap<int, QString> LogView::highlightTerms() const
+{
+    return m_impl->highlightTerms;
 }
 
 /*
