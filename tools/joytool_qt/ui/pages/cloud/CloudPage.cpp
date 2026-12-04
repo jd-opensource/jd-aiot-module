@@ -39,6 +39,7 @@
 #endif
 
 #include "model/paths.h"
+#include "widgets/theme.h"
 #include "transport/joy_json.h"
 #include "transport/qnetwork_http_transport.h"
 #include "transport/qwebsocket_transport.h"
@@ -87,12 +88,6 @@ constexpr int kBookWaitStepMs = 100;
 // 合成文件名清洗：这些字符与控制字符都换成下划线（cloud_page.py:46）。
 // 原始帧日志的分隔线长度（cloud_page.py:1475）。
 constexpr int kFrameDividerChars = 60;
-// 状态点四种颜色，对齐 theme.py 的 ok/warn/danger/muted。
-constexpr char kStatusColorIdle[] = "#6e6e6e";
-constexpr char kStatusColorOk[] = "#4ec9b0";
-constexpr char kStatusColorBusy[] = "#d7ba7d";
-constexpr char kStatusColorError[] = "#f48771";
-
 // 凭据字段：键名、界面标签与结构体成员，顺序即界面顺序 (cloud_page.py:303-311)。
 struct CredentialField
 {
@@ -121,32 +116,39 @@ QString nowStamp()
 }
 
 
-// 页面统一的样式：只用 qss，不引第三方控件（Gate 0 主题色，待 FB-439 换 token）。
-QString pageStyleSheet()
+// 页面样式模板：颜色全部写成 {{token}}，由 widgets::theme 按当前配色替换（FB-439）。
+QString pageStyleSheetTemplate()
 {
     return QStringLiteral(
-        "#cloudPage { background-color: #1e1e1e; }"
+        "#cloudPage { background-color: {{bg}}; }"
         "#cloudCredentialCard, #cloudChatCard, #cloudSynthCard, #cloudLogCard {"
-        " background-color: #252526; border: 1px solid #3c3c3c; border-radius: 8px; }"
-        "#cloudCardTitle { font-size: 11pt; font-weight: 600; color: #ffffff; }"
-        "#cloudHint, #cloudBotIdLabel, #cloudFieldLabel, #cloudSynthStatus { color: #a0a0a0; }"
-        "#cloudLinkPill { color: #a0a0a0; padding-left: 8px; }"
+        " background-color: {{card}}; border: 1px solid {{border}}; border-radius: 8px; }"
+        "#cloudCardTitle { font-size: 11pt; font-weight: 600; color: {{text}}; }"
+        "#cloudHint, #cloudBotIdLabel, #cloudFieldLabel, #cloudSynthStatus { color: {{muted}}; }"
+        "#cloudLinkPill { color: {{muted}}; padding-left: 8px; }"
         "QLineEdit, QComboBox, QTextEdit, QPlainTextEdit {"
-        " background-color: #2d2d30; color: #d4d4d4; border: 1px solid #3c3c3c;"
-        " border-radius: 4px; padding: 2px 4px; selection-background-color: #04395e; }"
-        "QLineEdit#cloudChatInput, QTextEdit#cloudChatInput { border: 1px solid #1177bb; }"
-        "QPushButton { background-color: #2d2d30; color: #d4d4d4; border: 1px solid #3c3c3c;"
+        " background-color: {{elevated}}; color: {{text}}; border: 1px solid {{border}};"
+        " border-radius: 4px; padding: 2px 4px; selection-background-color: {{select}}; }"
+        "QLineEdit#cloudChatInput, QTextEdit#cloudChatInput { border: 1px solid {{accent}}; }"
+        "QPushButton { background-color: {{elevated}}; color: {{text}}; border: 1px solid {{border}};"
         " border-radius: 6px; padding: 4px 10px; }"
-        "QPushButton:hover { background-color: #37373d; }"
-        "QPushButton:checked { background-color: #04395e; color: #ffffff; }"
-        "QPushButton#cloudSendButton { background-color: #0e639c; color: #ffffff; }"
-        "QPushButton#cloudClearBotIdButton { background-color: #5a1d1d; color: #f48771; }"
+        "QPushButton:hover { background-color: {{nav_active}}; }"
+        "QPushButton:checked { background-color: {{accent_soft}}; color: {{accent_text}}; }"
+        "QPushButton#cloudSendButton { background-color: {{accent}}; color: {{accent_fg}}; }"
+        "QPushButton#cloudClearBotIdButton { color: {{danger}}; border: 1px solid {{danger}}; }"
         "QPlainTextEdit#cloudChatLog, QPlainTextEdit#cloudFrameLog {"
         " border: none; font-family: \"Consolas\", \"Microsoft YaHei UI\"; font-size: 9pt; }"
-        "QTabBar::tab { color: #a0a0a0; padding: 3px 10px; border: 1px solid transparent;"
+        "QTabBar::tab { color: {{muted}}; padding: 3px 10px; border: 1px solid transparent;"
         " border-radius: 6px; }"
-        "QTabBar::tab:selected { color: #ffffff; background-color: #04395e; }"
-        "#cloudStatusBar { background-color: #252526; border-top: 1px solid #3c3c3c; }");
+        "QTabBar::tab:selected { color: {{accent_text}}; background-color: {{accent_soft}}; }"
+        "#cloudStatusBar { background-color: {{panel}}; border-top: 1px solid {{border}}; }");
+}
+
+// 按当前配色渲染页面样式；切配色后由 applyTheme 再调一次。
+QString pageStyleSheet()
+{
+    return widgets::theme::renderStyleSheet(pageStyleSheetTemplate(),
+                                            widgets::theme::Theme::instance()->palette());
 }
 }
 
@@ -196,23 +198,42 @@ void CloudPage::appendFrameRecord(const QString &direction, const QString &conte
 void CloudPage::setStatus(const QString &text, Tone tone)
 {
     m_statusText->setText(text);
-    const char *color = kStatusColorIdle;
+    m_statusTone = tone;
+    applyStatusDot(tone);
+}
+
+// 状态圆点按语气取主题 token：ok→ok、busy→warn、err→danger、其余按 faint（FB-439）。
+void CloudPage::applyStatusDot(Tone tone)
+{
+    const char *token = "faint";
     switch (tone)
     {
     case Tone::Ok:
-        color = kStatusColorOk;
+        token = "ok";
         break;
     case Tone::Busy:
-        color = kStatusColorBusy;
+        token = "warn";
         break;
     case Tone::Error:
-        color = kStatusColorError;
+        token = "danger";
         break;
     default:
         break;
     }
     m_statusDot->setStyleSheet(QStringLiteral("background-color: %1; border-radius: 5px;")
-                                   .arg(QLatin1String(color)));
+                                   .arg(widgets::theme::getColor(QLatin1String(token))));
+}
+
+// 切配色后重算页面 QSS 与状态圆点（FB-439：页面不重建，只重刷颜色）。
+void CloudPage::applyTheme()
+{
+    // 先用当前配色铺一遍，状态条建好后再由 applyTheme 统一重算一次。
+    setStyleSheet(pageStyleSheet());
+    // 业务条件：状态条已经建好才刷圆点，构造早期还没有控件。
+    if (m_statusDot != nullptr)
+    {
+        applyStatusDot(m_statusTone);
+    }
 }
 
 // 日志分页切换：两页常驻，只换显示的那一页（cloud_page.py:1010-1027）。
@@ -522,6 +543,7 @@ CloudPage::CloudPage(QWidget *parent)
     : QWidget(parent)
 {
     setObjectName(QStringLiteral("cloudPage"));
+    // 先用当前配色铺一遍，状态条建好后再由 applyTheme 统一重算一次。
     setStyleSheet(pageStyleSheet());
 
     m_credentialsFile = paths::appDir() + QLatin1Char('/') + QLatin1String(kCredentialsFileName);
@@ -556,6 +578,10 @@ CloudPage::CloudPage(QWidget *parent)
     fillCredentialInputs();
     refreshBotIdLabel();
     m_chatInput->installEventFilter(this);
+    // 订阅配色变化：切主题后重算本页 QSS 与状态圆点，不重建控件（FB-439、FB-454）。
+    connect(widgets::theme::Theme::instance(), &widgets::theme::Theme::changed,
+            this, &CloudPage::applyTheme);
+    applyTheme();
     // 业务条件：播放通道不可用（没有 winmm 或没有音频设备），按源码记一条降级提示。
     if (!m_player->available())
     {

@@ -199,6 +199,10 @@ struct Player
                            const QString &summary, const QString &raw);
     /* 更新底部状态文字与状态点颜色。 */
     void setStatus(const QString &text, Tone tone);
+    /* 按 tone 取主题 token 重刷状态圆点（切配色后也要重刷）。 */
+    void applyStatusDot(Tone tone);
+    /* 按当前配色重算页面 QSS 与状态圆点；构造时与 Theme::changed 各调一次。 */
+    void applyTheme();
     /* 日志分页切换：0 对话、1 原始帧。 */
     void showLogTab(int index);
 
@@ -361,6 +365,7 @@ struct Player
     bool m_hasLastConnKey = false;                 // 是否已经有上次连接的指纹
     QString m_lastAiText;                          // AI 文本去重用的上一条
     bool m_credentialVisible = false;              // 凭据区是否展开
+    Tone m_statusTone = Tone::Idle;                // 最近一次状态语气，切配色后按它重刷圆点
     bool m_synthActive = false;                    // 合成进行中，防重入与收尾判据
     QStringList m_synthQueue;                      // 批量合成队列，待发文本
     QString m_synthCurrentText;                    // 当前这一条的文本，日志里截断显示
