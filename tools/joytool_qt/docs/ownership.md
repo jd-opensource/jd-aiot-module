@@ -98,6 +98,15 @@ M0 已由 lead 建好的空壳（各 owner 直接替换自己的 .cpp，头文�
 | 复验基线 | 19/19 ctest 全绿、255 用例 | `ctest --test-dir build` 与 `build\lead` 均 100% passed |
 | 脚本改造 | `build.ps1`/`run.ps1` 新增 `-Owner`，按人分构建目录 | 同上；BOM 已用 .NET 重新写回 |
 
+## Gate 3 M0b 记录：core 扩展例外（2026-12-04）
+
+Gate 2 把 `core/transport/ws_client` 冻成只读，但核对下来它只落了会话开始帧与通用命令帧，
+缺 `joyinside_client.py:315-415` 里的 8 个上行帧构造，二进制下行也只发摘要不发字节（`ws_client.cpp:167-171`）。
+云端页的 19 条基线（FB-388/389/402/415/416/417/424/432/433..438）因此做不了；界面层重建协议又是纪律禁止的。
+处理：批准一次受控扩展，只由 **serial-upgrade** 单写 `core/transport/ws_client.{h,cpp}`（任务 t12），
+新增 `sendInterrupt/sendTextToSpeech/sendTextChat/updateVoiceConfig/sendTtsSynthesis/bookPlay/bookStop/bookPing`
+与 `binaryReceived(QByteArray)` 信号，语义逐字对齐 Python；已有方法签名与行为不许动。其余 core 文件仍只读。
+
 ## 阶段记录
 
 | 阶段 | 结论 | 证据 |

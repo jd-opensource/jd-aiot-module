@@ -32,3 +32,12 @@
 
 每收到一批交付跑一次：`build.ps1`（主构建目录）→ `ctest`（全绿，基线 20 个用例）→
 `run.ps1 -Screenshot` 逐页截图 → `git diff` 复核 → 提交 → 更新本表与 `ownership.md`。
+
+## 偏差与待办
+
+| 项 | 处置 |
+|---|---|
+| `core/transport/ws_client` 缺 8 个 JOYINSIDE 上行帧 + 二进制下行字节（Gate 2 缺口） | 批准受控扩展：t12 由 serial-upgrade 单写 `ws_client.{h,cpp}`；云端 19 条由 t13 补 |
+| TTS mp3 播放 | 本机没装 QtMultimedia（`C:\msys64\ucrt64\include\qt6` 下无该模块）；t13 用 Win32 `mciSendStringW` 播，失败按 Python「无 pygame」文案降级并记未实现 |
+| FB-408/409（云端 pitch/emotion 是否被服务端采纳） | 按交接文档 §11 保留「待确认」，不发散 |
+
