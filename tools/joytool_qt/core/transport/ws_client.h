@@ -1,11 +1,14 @@
 #pragma once
 
+#include <QByteArray>
 #include <QHash>
 #include <QJsonObject>
 #include <QObject>
 #include <QString>
 #include <QTimer>
 #include <QUrl>
+
+#include <optional>
 
 #include "transport/http_transport.h"
 #include "transport/ws_transport.h"
@@ -59,6 +62,27 @@ public:
     QString sessionMid() const;
     // 发会话开始帧（EVENT/CLIENT_VOICE_CHAT_UPDATE）。返回 false 表示没发出去。
     bool sessionBegin();
+
+    // 下面 8 条是 JOYINSIDE 会话内的上行帧，字段对齐 joyinside_client.py:315-415。
+    // 没有会话 mid 时统一记 W 日志「无 session mid, 先开始会话」并返回 false。
+    // 中断：先发 CLIENT_AUDIO_FINISH，再发 CLIENT_INTERRUPT，两条都用当前 mid。
+    bool sendInterrupt();
+    // 请求音频合成：EVENT/CLIENT_INPUT_TEXT_TO_SPEECH，eventData.text，用当前 mid。
+    bool sendTextToSpeech(const QString &text);
+    // 文字对话：contentType=TEXT，content.input，每条用新的随机 mid。
+    bool sendTextChat(const QString &text);
+    // 更新语音对话配置：EVENT/CLIENT_VOICE_CHAT_UPDATE；0 或空表示不传该字段。
+    bool updateVoiceConfig(int sampleRate, double voiceSpeed, double voiceVolume,
+                           const QString &voiceId, const QString &roleCode);
+    // 请求合成语音：eventData.text，pitch 有值才传，emotion 非空才传，用新的随机 mid。
+    bool sendTtsSynthesis(const QString &text, const std::optional<double> &pitch,
+                          const QString &emotion);
+    // 有声书播放：AUDIO_BOOK/AUDIO_BOOK_PLAY，带 t 与当前 mid。
+    bool bookPlay(const QString &bookId, const QString &chapterId);
+    // 有声书停止：AUDIO_BOOK/AUDIO_BOOK_STOP，带播放进度与是否播完。
+    bool bookStop(const QString &bookId, const QString &chapterId, int progress, bool finish);
+    // 有声书心跳：AUDIO_BOOK/AUDIO_BOOK_PING，eventData 是空对象。
+    bool bookPing();
     // 发一条要等回包的命令。参数说明：name 命令名、params 参数对象。
     // 返回请求号；0 表示没发出去（未连接或发送失败）。
     quint64 sendCommand(const QString &name, const QJsonObject &params = QJsonObject());
@@ -83,6 +107,8 @@ signals:
     void txFrame(const QString &contentType, const QString &summary, const QString &rawJson);
     // 收到一帧。参数说明：contentType 帧类型，summary 摘要，rawJson 原文。
     void rxFrame(const QString &contentType, const QString &summary, const QString &rawJson);
+    // 收到二进制帧时把原始字节交给界面。参数说明：bytes 是帧内容（TTS mp3 流）。
+    void binaryReceived(const QByteArray &bytes);
     // 命令回包或失败。参数说明：requestId 请求号（0 表示没发出去），ok 是否成功，error 失败原因。
     void commandFinished(quint64 requestId, bool ok, const QString &error);
 
@@ -141,6 +167,13 @@ private:
     QJsonObject mcpFeatureData();
     // 发一条 JSON 上行帧，成功时发 txFrame。
     bool sendJsonObject(const QJsonObject &object);
+    // 确认会话 mid 还在；不在就记 W 日志。返回 true 表示能发。
+    bool requireSessionMid();
+    // 拼一条带 mid 的上行帧并发出；timestamp 非空时带顶层 t。
+    bool sendMidFrame(const QString &mid, const QString &contentType, const QJsonObject &content,
+                      const QString &timestamp = QString());
+    // 拼 timbre 节点，0.0 与空串表示不传该字段。
+    QJsonObject voiceTimbre(double voiceSpeed, double voiceVolume, const QString &voiceId);
     // 命中命令回包就唤醒等待者；返回 true 表示这条是命令回包。
     bool dispatchCommandReply(const QJsonObject &root);
     // 结束一条命令并清掉它的超时定时器。
