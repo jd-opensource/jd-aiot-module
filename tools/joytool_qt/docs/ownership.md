@@ -66,19 +66,26 @@ Gate 3 实施口径（对交接提示词 §6 的偏差，已记录理由）：
 |---|---|---|
 | `CMakeLists.txt`、`app/main.cpp`、`scripts/`、`docs/*.md` | lead | 单写者 |
 | `app/MainWindow.*`、`ui/theme.qss`、`ui/widgets/` | shell | Gate 3 起由 lead 移交（M0 已接页面） |
-| `ui/pages/serial/SerialPage.*`、`SerialBus.*`、`ConnectionBar.*`、`LogView.*`、`DebugPanel.*` | serial-core | 先做；`SerialBus.h` 冻结后只由 serial-core 追加 |
-| `ui/pages/serial/SendPanel.*`、`CommandTablePanel.*` | serial-panels | 等 core 冻结后开工 |
+| `ui/pages/serial/SerialPage.*`、`SerialBus.*`、`ConnectionBar.*`、`DebugPanel.*` | serial-core | `SerialBus.h`/`LogView.h` 由 lead 冻结，实现归 serial-core / serial-log |
+| `ui/pages/serial/LogView.*` | serial-log | 头文件冻结，只实现 .cpp |
+| `ui/pages/serial/SendPanel.*`、`CommandTablePanel.*` | serial-panels | 等 serial-core 冻结 SerialBus 后开工 |
 | `ui/pages/serial/XmodePanel.*` | serial-xmode | 同上 |
 | `ui/pages/serial/FactoryPanel.*` | serial-factory | 同上 |
-| `ui/pages/serial/UpgradePanel.*`、`McuPanel.*` | serial-upgrade | 同上 |
+| `ui/pages/serial/UpgradePanel.*` | serial-upgrade | 同上 |
 | `ui/pages/serial/AudioPanel.*` | serial-audio | 同上 |
 | `ui/pages/cloud/CloudPage.*` | cloud | 与 core 并行 |
 | `tests/test_<自己模块>.cpp` | 各 owner 新建自己的 | 不许改别人的测试 |
 | `docs/gate3-evidence/` | verifier | 验收证据，只读代码 |
 
+M0 已由 lead 建好的空壳（各 owner 直接替换自己的 .cpp，头文件除冻结项外可扩展）：
+`SerialBus.{h,cpp}`、`LogView.{h,cpp}`、`ConnectionBar.{h,cpp}`、`DebugPanel.{h,cpp}`、
+`SendPanel.{h,cpp}`、`CommandTablePanel.{h,cpp}`、`XmodePanel.{h,cpp}`、`FactoryPanel.{h,cpp}`、
+`UpgradePanel.{h,cpp}`、`AudioPanel.{h,cpp}`、`SerialPage.{h,cpp}`。
+
 面板与 `SerialPage` 的接法（已冻结，面板 owner 不许改 `SerialPage.cpp`）：
-`SerialPage` 构造时 `new` 出各面板并把 `SerialBus *` 注入构造函数；面板只做界面与状态呈现，
-真正的串口读写、AT 组帧、回包等待、日志落盘都在 `SerialBus`。
+`SerialPage` 建一个 `SerialBus` 并注入 `DebugPanel`/`FactoryPanel`/`AudioPanel`/`UpgradePanel`；
+`XmodePanel` 自己开第二路串口（不接主总线）；`DebugPanel` 里再建 `CommandTable` 注入
+`SendPanel`/`CommandTablePanel`，并建 `LogView(bus->logBuffer())`。
 
 构建目录：lead 用 `build/`，其他 owner 一律 `scripts\build.ps1 -Owner <自己的名字>`（编到 `build\<名字>`），
 运行用 `scripts\run.ps1 -Owner <名字>`。脚本已支持该参数（2026-12-04 加，`.ps1` 保持 UTF-8 with BOM）。
