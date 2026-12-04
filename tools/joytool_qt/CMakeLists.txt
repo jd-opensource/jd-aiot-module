@@ -97,3 +97,18 @@ if(JOYTOOL_GUI_TEST_SOURCES AND TARGET joytool_ui)
         set_tests_properties(${test_name} PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endforeach()
 endif()
+
+# Gate 4 真机验收探针：手动运行（需要真板子与真实串口），故意不进 ctest。
+add_executable(gate4_probe tests/manual/gate4_probe.cpp)
+target_link_libraries(gate4_probe PRIVATE joytool_ui Qt6::Widgets Qt6::Network Qt6::SerialPort)
+target_include_directories(gate4_probe PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/app)
+qt_add_resources(gate4_probe "probe_style"
+    PREFIX "/"
+    BASE "ui"
+    FILES ui/theme.qss
+)
+qt_add_resources(gate4_probe "probe_data"
+    PREFIX "/"
+    BASE "resources"
+    FILES resources/commands.json
+)

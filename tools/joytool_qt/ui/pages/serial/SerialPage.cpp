@@ -164,6 +164,21 @@ bool SerialPage::setSendPanelVisible(bool visible)
     return m_debugPanel->setSendPanelVisible(visible);
 }
 
+/* 关窗收尾。参数：无。返回：无；先把循环停掉再停监视，日志文件最后一行才是「已停止监视」。 */
+void SerialPage::shutdown()
+{
+    /* 业务条件：循环还在跑先停，否则停监视后定时器还会往已关的端口写。 */
+    if (m_debugPanel != nullptr && m_debugPanel->sendPanel() != nullptr)
+    {
+        m_debugPanel->sendPanel()->stopLoop();
+    }
+    /* 业务条件：总线存在且在监视才停，重复调用由 SerialBus 自己兜住。 */
+    if (m_bus != nullptr && m_bus->isMonitoring())
+    {
+        m_bus->stopMonitor();
+    }
+}
+
 /*
  * 把活动状态推给控件。参数：无。返回：无。
  */

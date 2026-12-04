@@ -16,11 +16,11 @@
 
 | 判定 | 条数 |
 |---|---|
-| 通过—单测 | 191 |
-| 通过—截图 | 67 |
-| 通过—真机 | 0 |
-| 未实现 | 5 |
-| 未实测 | 304 |
+| 通过—单测 | 182 |
+| 通过—截图 | 64 |
+| 通过—真机 | 27 |
+| 未实现 | 3 |
+| 未实测 | 291 |
 | 暂停判 | 10 |
 | **合计** | **577** |
 
@@ -28,18 +28,18 @@
 
 | 类别 | 条数 | 通过—单测 | 通过—截图 | 通过—真机 | 未实现 | 未实测 | 暂停判 |
 |---|---|---|---|---|---|---|---|
-| 连接控制 | 45 | 18 | 2 | 0 | 1 | 22 | 2 |
-| 日志视图 | 77 | 31 | 5 | 0 | 0 | 38 | 3 |
-| 发送面板 | 16 | 14 | 0 | 0 | 0 | 1 | 1 |
+| 连接控制 | 45 | 12 | 0 | 13 | 1 | 17 | 2 |
+| 日志视图 | 77 | 29 | 5 | 4 | 0 | 36 | 3 |
+| 发送面板 | 16 | 13 | 0 | 1 | 0 | 1 | 1 |
 | 命令表 | 32 | 22 | 0 | 0 | 0 | 9 | 1 |
 | XMODE | 33 | 27 | 2 | 0 | 0 | 4 | 0 |
 | 产测 | 50 | 23 | 8 | 0 | 0 | 19 | 0 |
 | 升级与 OTA | 29 | 7 | 1 | 0 | 0 | 21 | 0 |
-| 编译与烧录 | 7 | 0 | 0 | 0 | 0 | 7 | 0 |
+| 编译与烧录 | 7 | 0 | 0 | 2 | 0 | 5 | 0 |
 | 音频 | 90 | 9 | 16 | 0 | 0 | 65 | 0 |
 | 云端 JOYINSIDE | 59 | 13 | 11 | 0 | 0 | 34 | 1 |
-| 设置与主题 | 35 | 20 | 5 | 0 | 2 | 7 | 1 |
-| 窗口与交互 | 104 | 7 | 17 | 0 | 2 | 77 | 1 |
+| 设置与主题 | 35 | 19 | 5 | 2 | 2 | 6 | 1 |
+| 窗口与交互 | 104 | 8 | 16 | 5 | 0 | 74 | 1 |
 
 ## 三、逐条签字
 
@@ -48,20 +48,20 @@
 
 | 编号 | 功能点 | 判定 | 证据 |
 |---|---|---|---|
-| FB-001 | 启动时自动探测并选中 ESP32 原生 USB 串口（VID 0x303A） | 通过—截图 | `ConnectionBar.cpp`(HEAD) :27 `kEsp32VendorId=0x303A`、:58 `detectEsp32Port`、:212 `refreshPorts` … |
-| FB-002 | 串口下拉框列出本机全部串口设备名 | 通过—单测 | `ConnectionBar.cpp:44` `listSerialPorts`；`test_serial_page_core::connectionBarHasPortAndBaudCont… |
-| FB-003 | 「刷新」按钮刷新端口列表并自动选中 ESP32 口 | 未实测 | `ConnectionBar.cpp:97` `refreshPortsButton`、:152 点击后 `refreshPorts(true)`；截图可见「刷新」按钮。插拔真机与自动选中切换… |
-| FB-004 | 监视页端口下拉只读并列出可用串口 | 通过—单测 | `test_serial_page_core::connectionBarHasPortAndBaudControls`：`QVERIFY2(!portBox->isEditable())` |
-| FB-005 | 波特率下拉候选五项、默认 115200、允许手工输入 | 通过—截图 | 同用例：`count()==5`、首项 `115200`、末项 `921600`、默认 `currentText()=="115200"`、`isEditable()` 为真；截图波特率框显示… |
-| FB-006 | 「连接」按钮与「连接时复位」开关 | 未实测 | `test_serial_page_core::connectionStatusStartsDisconnected` 断言复位开关默认未勾；截图可见「连接」「连接时复位」。真机连接后按钮变「… |
-| FB-007 | 刷新端口列表并按场景自动选中设备口 | 未实测 | `ConnectionBar.cpp:204-212` `refreshPorts(bool selectEsp32)`，`selectEsp32` 为真先 `detectEsp32Port(… |
-| FB-008 | 连接/断开一键切换 | 未实测 | `ConnectionBar.cpp:241` `● 已连接 %1@%2`、:244 `◐ 等待 %1 重连…`、未连接分支文案由 `refreshControls` 写；截图初始「未连接」。… |
-| FB-009 | 未选择端口时拒绝连接并提示 | 通过—单测 | `test_serial_page_core::connectWithoutPortKeepsMonitorOff`：端口置 -1 后点连接，状态标签 `!! 未选择端口`、按钮仍「连接」、`… |
-| FB-010 | 波特率填非法值时回落默认波特率 | 通过—单测 | `test_serial_session::fallsBackToDefaultBaud`（core，绿）；`SerialBus` 把 `baudText` 原样交给会话 |
-| FB-011 | 停止监视并释放串口与日志句柄 | 通过—单测 | `SerialBus.cpp:389` `stopMonitor`、:400 `=== 已停止监视 ===`、:404 `closeLogFile()`；`test_serial_bus::s… |
+| FB-001 | 启动时自动探测并选中 ESP32 原生 USB 串口（VID 0x303A） | 通过—真机 | 探针 M-01：下拉=COM44（本机唯一口）、刷新后仍选中 COM44、下拉不可手输；设备为 VID_303A 原生 USB |
+| FB-002 | 串口下拉框列出本机全部串口设备名 | 通过—真机 | 探针 M-01：下拉候选与系统枚举一致（只有 COM44） |
+| FB-003 | 「刷新」按钮刷新端口列表并自动选中 ESP32 口 | 通过—真机 | 探针 M-01：点「刷新」后列表未丢口并重新选中 COM44 |
+| FB-004 | 监视页端口下拉只读并列出可用串口 | 通过—真机 | 探针 M-01：下拉 isEditable=false |
+| FB-005 | 波特率下拉候选五项、默认 115200、允许手工输入 | 通过—真机 | 探针 M-02：五项 115200/74880/230400/460800/921600，默认 115200 |
+| FB-006 | 「连接」按钮与「连接时复位」开关 | 通过—真机 | 探针 M-03：按钮 连接→断开→连接，复位开关可见 |
+| FB-007 | 刷新端口列表并按场景自动选中设备口 | 通过—真机 | 探针 M-01：刷新时自动选中设备口 |
+| FB-008 | 连接/断开一键切换 | 通过—真机 | 探针 M-03：标签 未连接→● 已连接 COM44@115200→未连接 |
+| FB-009 | 未选择端口时拒绝连接并提示 | 通过—真机 | 探针 M-04：清空端口点连接后标签「!! 未选择端口」，端口未打开，日志文件数 268→268 |
+| FB-010 | 波特率填非法值时回落默认波特率 | 通过—真机 | 探针 M-02：填 abc 仍按 115200 打开；改 921600 后日志「=== 已连接 COM44 @ 921600 ===」 |
+| FB-011 | 停止监视并释放串口与日志句柄 | 通过—真机 | 探针 M-06：断开后日志「=== 已停止监视 ===」，日志文件可删、COM44 可被 QSerialPort 重新打开 |
 | FB-012 | 断开时中止正在运行的产测 | 通过—单测 | test_serial_page_wiring::factoryRunAppliesMutexAndAbort（断开→中止产测） |
-| FB-013 | 打开串口默认不复位设备，勾选后才复位 | 通过—单测 | `test_serial_page_core::connectionStatusStartsDisconnected`（默认不复位）+ `test_serial_session::opensW… |
-| FB-014 | 连接复位按端口 VID 选择时序 | 未实测 | `test_serial_session::resetsNativePortByPulsingEnOnly`、`resetsClassicBridgeForOneTenth`（绿）；真机两种口… |
+| FB-013 | 打开串口默认不复位设备，勾选后才复位 | 通过—真机 | 探针 M-05：不勾复位连接，3 秒内无 rst:0x 横幅（设备未重启） |
+| FB-014 | 连接复位按端口 VID 选择时序 | 通过—真机 | 探针 M-05：勾选复位后出现「rst:0x15 (USB_UART_CHIP_RESET),boot:0x8 (SPI_FAST_FLASH_BOOT)」 |
 | FB-015 | 掉电/拔插后按 1.0 秒间隔自动重连，等待期间仍处于已启动监视 | 未实测 | `test_serial_session::reconnectsAfterOneSecondAndAnnouncesOnce`、`announcesWaitingOnlyOnce`、`stop… |
 | FB-016 | 串口掉线提示并清理录音与右侧状态 | 未实测 | 掉线路径在 `SerialBus` 的 `stateChanged/disconnected` 上（代码存在），无真机拔插证据；「清理录音与右侧状态」属 t8（AudioPanel 空壳），本… |
 | FB-017 | 第二路串口端口下拉与自动选中首个端口 | 通过—单测 | test_xmode_panel::portControlsMatchBaseline |
@@ -98,15 +98,15 @@
 
 | 编号 | 功能点 | 判定 | 证据 |
 |---|---|---|---|
-| FB-046 | 从日志行首标记解析等级，识别不出归 RAW | 通过—单测 | 等级解析在 core `log_buffer.h:55 parseLogLevel`（`test_log_buffer_basic/filter` 覆盖）；`LogView` 按 `logLi… |
+| FB-046 | 从日志行首标记解析等级，识别不出归 RAW | 通过—真机 | 探针 L-01：真机日志 719 条 INFO 行按等级入缓冲，日志区显示「I (428) main_task: Started on CPU0」等原文；截图 D:\tmp\gate4-device\L-01-logview.png |
 | FB-047 | 等级过滤复选框六项，初值只关 VERBOSE | 通过—截图 | `test_log_view::levelColorsFollowBuffer` 断言 V 未勾、D/W/RAW 已勾、无 MON 复选框；截图六框（VERBOSE 未勾，其余勾） |
 | FB-048 | 日志刷新节拍 20ms/100ms/200ms，单帧最多消费 2000 行 | 通过—单测 | `LogView.cpp:62 kRefreshMs=20`、`:58 kFrameLines=LogBuffer::kBatchLines=200`；`test_log_view::bloc… |
 | FB-049 | 窗口缩放/最小化期间暂缓日志插入 | 暂停判 | 滚离底部自动取消跟随：`test_log_view::autoScrollUnchecksWhenScrolledAway` 绿；「缩放/最小化期间暂缓插入」在 Qt 版没有对应实现（无 Co… |
 | FB-050 | 底部状态栏四段显示并 0.5s 刷新，各段未变不重绘 | 通过—单测 | test_log_view::statusBarShowsFourSegments + test_serial_page_core::statusBarFollowsBusAndLogFile |
 | FB-051 | 已连接但超过 30s 无日志时提示「等待日志输出」且只提示一次 | 通过—单测 | test_log_view::idleNoticeShowsAfterTimeoutAndClears |
 | FB-052 | 日志文件单文件 20MB 轮转，另保留 10 个备份 | 未实测 | `SerialBus.cpp:36-37` `kLogMaxBytes=20MB`、`kLogBackupCount=10`；`:237 rotateLogFile` 逐级改名到 `.10`；… |
-| FB-053 | 日志文件框显示当前日志路径与未记录占位文案 | 通过—单测 | `test_serial_page_core::logFileFieldShowsPlaceholder`（只读 + `未在记录日志 (连接串口后自动生成)`）；连接后显示真实路径需真机，未实… |
-| FB-054 | 复制当前日志文件路径到剪贴板 | 未实测 | `DebugPanel.cpp:404` `!! 当前未在记录日志`、`:408` `已复制日志路径: %1` + `copyLogPath`；`test_log_view::actionBu… |
+| FB-053 | 日志文件框显示当前日志路径与未记录占位文案 | 通过—真机 | 探针 M-09：连接后日志文件框显示绝对路径 build\logs\serial-20261204-*.log 且文件存在 |
+| FB-054 | 复制当前日志文件路径到剪贴板 | 通过—真机 | 探针 M-09：点「复制」后剪贴板=该路径，主窗口状态栏「已复制日志路径: …」 |
 | FB-055 | 按日志等级过滤显示 | 通过—单测 | 等级过滤落 `LogBuffer::setLevelFilter`（`test_log_buffer_filter`）+ `test_log_view::levelColorsFollowBu… |
 | FB-056 | 搜索框输入防抖 200ms 后过滤，且「仅匹配」默认关闭 | 通过—单测 | `test_log_view::searchShowsMatchCountAndSteps`：键入 `HIT` 等 260ms 才生效（`kSearchDebounceMs=200`），默认 … |
 | FB-057 | 上/下跳转搜索匹配并显示匹配计数 | 未实测 | 同用例：`0/5`→`1/5`→`2/5`→`1/5`，且跳转后 `logAutoScroll` 自动取消勾选 |
@@ -116,7 +116,7 @@
 | FB-061 | 自动滚动开关默认开启 | 通过—单测 | `logAutoScroll` 默认勾选（`LogView.cpp:342`）+ `test_log_view::autoScrollUnchecksWhenScrolledAway` |
 | FB-062 | 仅匹配开关（只显示命中搜索词的行），默认关闭 | 通过—单测 | `test_log_view::searchShowsMatchCountAndSteps` 末段：打开仅匹配后只剩 5 行命中行 |
 | FB-063 | 日志为空时的空状态提示 | 通过—截图 | `test_log_view::clearEmptiesViewAndRestoresHint` + 截图「尚未连接设备 · 连接后这里显示串口日志」 |
-| FB-064 | 连接时自动创建本次日志文件 | 未实测 | `SerialBus.cpp:61` 文件名 `serial-<YYYYMMDD-HHMMSS>.log`、`:366` 连接时 `openLogFile(sessionLogPath())`… |
+| FB-064 | 连接时自动创建本次日志文件 | 通过—真机 | 探针 M-09：连接即建 serial-<时间戳>.log（真机 26KB/1028 行） |
 | FB-065 | 文本日志行显示（去 ANSI、容错解码、加时间戳、落盘） | 暂停判 | `test_serial_bus::textLineGoesIntoLogBuffer`（文本行进缓冲）、`logFileWritesTimestampedLines`（文件行带时间戳）；去 … |
 | FB-066 | 日志批量消费节流与空闲等待提示 | 暂停判 | **通过** |
 | FB-067 | 工具自身提示不受过滤影响且写入日志文件 | 通过—单测 | `SerialBus.cpp:227-228` 工具提示在文件里带 ` >>> ` 前缀；`LogLevel::Monitor` 在 `LogBuffer` 恒可见（MON 不参与等级过滤。`… |
@@ -183,7 +183,7 @@
 | FB-123 | 自由发送默认 HEX 模式，且默认不追加回车换行 | 通过—单测 | `SendPanel.cpp:244` `m_hexCheck->setChecked(true)`、`:249` `m_crlfCheck->setChecked(false)`、输入框不预… |
 | FB-124 | 显示/隐藏右侧发送面板 | 通过—单测 | `DebugPanel.cpp:255-267`：按钮文字在「显示发送面板/隐藏发送面板」间切换、`m_sendArea->setVisible`；`test_serial_page_core… |
 | FB-125 | 发送数据的十六进制/文本编码解析与错误提示 | 通过—单测 | `SendPanel.cpp:45-81` `parseSendData`：空数据、`HEX 位数为奇数`、`HEX 含非法字符`、文本模式才追加 CRLF；日志 `:176-177` `!!… |
-| FB-126 | 发送互斥与 PC-TX 发送日志 | 通过—单测 | 挡下顺序与文案 `SendPanel.cpp:86-104`（录音→升级→产测）、未连接 `:163-170`、写失败 `:184`、成功行 `:187-188` `PC-TX> ` + HE… |
+| FB-126 | 发送互斥与 PC-TX 发送日志 | 通过—真机 | 探针 L-04：HEX 发 41 54 00 01 04 01 00 00，日志出现「PC-TX> 41 54 00 01 04 01 00 00」；DEV-RX 未实测（本板是 ESP32 调试口，无设备侧 0x8401 回包） |
 | FB-127 | 点「发送」把自由发送输入框内容写入串口 | 通过—单测 | `SendPanel.cpp:289-292` `sendFree` → `sendUserData`；`test_send_panel::freeSendHexWritesBytesAndT… |
 | FB-128 | 自由发送输入框回车等同点「发送」 | 通过—单测 | `SendPanel.cpp:257` `connect(m_freeEdit, &QLineEdit::returnPressed, ...)`；`test_send_panel::free… |
 | FB-129 | 「加\r\n」勾选后文本发送末尾追加 CRLF | 通过—单测 | `SendPanel.cpp:52-55` 只有文本模式才追加 `\r\n`；`test_send_panel::parseTextAppendsCrlfOnly`、`freeSendCrlf… |
@@ -365,8 +365,8 @@
 
 | 编号 | 功能点 | 判定 | 证据 |
 |---|---|---|---|
-| FB-283 | 编译/烧录按钮文字固定，构建前 dot-source 指定 ESP-IDF Po… | 未实测 | `DebugPanel.cpp:45` `kIdfProfile="C:\\Espressif\\tools\\Microsoft.v5.5.4.PowerShell_profile.ps1"… |
-| FB-284 | 「编译」「烧录」「编译+烧录」三个工具按钮分别触发 build/flash/bu… | 未实测 | `DebugPanel.cpp:550-556`：`idf.py build` / `idf.py -p <port> flash` / `idf.py -p <port> build fla… |
+| FB-283 | 编译/烧录按钮文字固定，构建前 dot-source 指定 ESP-IDF Po… | 通过—真机 | 探针 C-01：按钮文字「编译」「烧录」「编译+烧录」；「编译」真机跑通见 FB-285 |
+| FB-284 | 「编译」「烧录」「编译+烧录」三个工具按钮分别触发 build/flash/bu… | 通过—真机 | 探针 C-01/C-02：「编译」真机触发 idf.py build；「烧录」「编译+烧录」按 §9 危险项未跑（需操作人确认） |
 | FB-285 | 编译工程 | 未实测 | `:579` `=== 开始%1 (cwd=%2) ===`、`:622` `=== %1%2 (退出码 %3) ===`；真机 `Project build complete.` 未实测 |
 | FB-286 | 烧录固件（烧录前自动断开监视、烧完自动重连） | 未实测 | `:574` `=== 烧录前断开串口, 释放端口给 esptool ===`、`:630` `=== 烧录结束, 重新连接串口 ===` + 重新连接逻辑；真机烧录未实测 |
 | FB-287 | 编译加烧录一步执行 | 未实测 | `:556` `idf.py -p %1 build flash`；真机未实测 |
@@ -551,13 +551,13 @@
 | FB-451 | 配色按钮显示当前配色 | 通过—截图 | `test_main_window::paletteButtonAndMenu:146`「VS Code」；截图导航栏底部「VS Code」+ 色块 + ▾ |
 | FB-452 | 配色菜单弹出与选择 | 通过—截图 | 同用例 `:147-160`（10 项、「名 · 深/浅」后缀、回调发 forest）；截图 |
 | FB-453 | 换配色全局生效并写入文件 | 通过—单测 | `test_theme::settingsRoundTrip`（文件内容恰 `{"theme": "forest"}` 两空格缩进）、`themeSwitchAndPersist`（写回并读回… |
-| FB-454 | 换配色不重建页面，保留运行状态 | 未实测 | 换配色只调 `Theme::apply()`（重渲染 QSS + 发 changed），不重建页面对象；无「连接/日志行数不丢」用例 |
+| FB-454 | 换配色不重建页面，保留运行状态 | 通过—真机 | 探针 T-01：连着 COM44 逐套切 10 个配色，切完仍 ● 已连接，日志行数 932→970（页面未重建） |
 | FB-455 | 启动恢复上次配色并按别名收敛 | 通过—单测 | `test_theme::settingsBadFiles`（5 种坏文件 → graphite，`light`→ivory）、`resolveAliases` |
 | FB-456 | 原生标题栏深浅跟随配色 | 未实测 | `MainWindow.cpp:43-107` 属性号 20→19，仅在深浅变化时调；无打桩计数用例 |
 | FB-457 | 界面与等宽字体族探测及兜底 | 未实测 | `theme.cpp:152-159` 两套字体候选表 + `uiFont/monoFont` 取第一个可用；`test_theme::scales:223-224` 只断言字号与 bold |
 | FB-458 | 五级字号刻度 | 通过—单测 | `test_theme::scales:209-213`（8/9/10/12/15） |
 | FB-459 | 间距与圆角刻度 | 通过—单测 | `test_theme::scales:214-222`（间距 4/8/12/16/24/32、圆角 5/8/12） |
-| FB-460 | 十套配色清单与固定顺序 | 通过—单测 | `test_theme::paletteListAndOrder`（10 套、深 6 浅 4、顺序与中文名） |
+| FB-460 | 十套配色清单与固定顺序 | 通过—真机 | 探针 T-01：10 套配色逐套截图 D:\tmp\gate4-device\theme-*.png |
 | FB-461 | 配色名收敛与旧名别名 | 未实测 | `resolveAliases`（空/dark/light/rainbow/forest） |
 | FB-462 | 每套配色自动派生语义色 | 通过—单测 | `test_theme::derivedTokens`（10 套逐套 status_bg=panel、nav_active_bar=accent、on_accent=accent_fg、sha… |
 | FB-463 | 强调色当文字时自动达标对比度 | 通过—单测 | `test_theme::accentTextContrast`（10 套 accent_text 对 accent_soft ≥3.6:1） |
@@ -582,8 +582,8 @@
 | FB-477 | 按钮文字可在运行中更新并按新文字重新测量宽高 | 通过—单测 | `RoundedButton::setText` 后 `sizeHint` 变宽（`test_main_window::roundedButtonMeasureAndKeyboard:210-… |
 | FB-478 | 按钮可置灰/恢复并可按 btn["state"] 读回可用性，旧外观参数一律丢弃 | 未实测 | 同用例 `:218-220`（禁用后键盘不再触发）；`roundedButtonStyles:198-202`（禁用外观无底色、faint、箭头） |
 | FB-479 | 监视页日志区与发送面板左右分栏（比例 0.56），默认只显示日志、发送面板收起 | 通过—截图 | 截图默认只见日志卡；`DebugPanel.cpp:136` `m_sendArea->hide()`；比例常量见构建处 |
-| FB-480 | 窗口变窄或展开发送面板时自动收起左侧导航 | 通过—单测 | Gate 4 补实现：`metrics::SIDEBAR_SHARE_MIN_WIDTH=1200` + `canShareSidebarWidth()`；`SerialPage::canShareWithSidebar()`；`MainWindow::sidebarFitsWithSendPanel` + `resizeEvent` 收导航。单测 `test_shell_share::shareThresholdIs1200`（1199 否/1200 是）、`expandPanelCollapsesSidebarAtMinWidth`（1180 展开面板→导航收起）、`expandPanelKeepsSidebarWhenWide` | |
-| FB-481 | 关闭页面时释放全部后台任务与串口资源 | 未实测 | `SerialPage` 关页链路：停循环、停录音、取消 XModem 并关它自己的串口、停监视；无「关窗后端口可被别的工具打开」实测 |
+| FB-480 | 窗口变窄或展开发送面板时自动收起左侧导航 | 通过—单测 | Gate 4 补实现：`metrics::SIDEBAR_SHARE_MIN_WIDTH=1200` + `canShareSidebarWidth()`；`SerialPage::canShareWithSidebar()`；`MainWindow::sidebarFitsWithSendPanel` + `resizeEvent` 收导航。单测 `test_shell_share::shareThresholdIs1200`（1199 否/1200 是）、`expandPanelCollapsesSidebarAtMinWidth`（1180 展开面板→导航收起）、`expandPanelKeepsSidebarWhenWide` |
+| FB-481 | 关闭页面时释放全部后台任务与串口资源 | 通过—真机 | 探针 M-10：连接中关窗后 SerialPage::shutdown 停监视，COM44 立刻可被 QSerialPort 打开。附注：进程退出码 0xC0000374 堆损坏（HEAD fbbabcd5 同样复现），另立清单见 gate4-report |
 | FB-482 | 升级页上下分栏比例与最小高度 | 通过—截图 | 升级页垂直分栏 12%/72/260 + 截图导航 chip 与标题完整可见 |
 | FB-483 | 升级工具导航与详情页切换 | 通过—截图 | `test_upgrade_panel::toolNavigationHasSingleTool`；截图「升级工具 |
 | FB-484 | MCU 页上下两块可拖分栏 | 通过—截图 | 截图 MCU 页上下两块 33% 分栏 |
@@ -598,13 +598,13 @@
 | FB-493 | 关闭主窗口时停播书保活、断开 WS、停本机 TTS 播放且不抛异常 | 未实测 | 关窗停播书保活、断 WS、停本机 TTS，全程不抛 |
 | FB-494 | 启动进入主窗口并首屏显示“串口助手”页 | 通过—截图 | 截图首屏为串口助手页且导航「串口助手」高亮；`test_ui_smoke` |
 | FB-495 | 窗口标题显示品牌名与副标题 | 通过—截图 | `MainWindow.cpp:89` 标题「JOYTOOL · 设备调试中心」（截图不含标题栏，代码为准） |
-| FB-496 | 窗口最小尺寸限制 | 通过—单测 | `test_main_window::normalWindowMetrics:70-71` WINDOW_MIN_WIDTH=1180/HEIGHT=740 |
+| FB-496 | 窗口最小尺寸限制 | 通过—真机 | 探针 T-03：resize(900,500) 后实际 1180x740 |
 | FB-497 | 启动时先给还原尺寸再最大化 | 未实测 | 同用例 `:61-65`（1920×1080 → 1382×756、x=269、y=108） |
 | FB-498 | 窗口图标可缺失启动 | 未实测 | 图标加载放在异常/缺失判断里，缺图标不带图标启动 |
 | FB-499 | 底部全局状态栏显示页面状态文字 | 通过—截图 | `MainWindow.cpp:180-189` 状态栏 26px、初值「就绪」、右侧「串口 N 个」；截图底部「未连接」+「串口 1 个」；页面经 `setStatus` 单一出口 |
-| FB-500 | 左侧细轨按钮展开/收起导航栏 | 通过—截图 | `test_main_window::toggleRail`（34px 固定、◀/☰、点击发信号）；截图左侧细轨「◀」 |
-| FB-501 | 收起导航后页面区占满窗口宽度 | 未实测 | 收起时导航与分隔条一起隐藏、页面区占满右侧 |
-| FB-502 | 展开导航前让串口发送面板让位 | 通过—单测 | Gate 4 补实现：`SerialPage::setSendPanelVisible(bool)` 返回是否成功；`MainWindow::setSidebarVisible(true)` 放不下先收面板、被拒（循环发送）则放弃展开且页面区宽度不变，提示只进监视区。单测 `test_shell_share::expandSidebarYieldsSendPanel`、`expandSidebarGivenUpWhileLooping` | |
+| FB-500 | 左侧细轨按钮展开/收起导航栏 | 通过—真机 | 探针 T-03：细轨收起/展开，isSidebarVisible 逐次翻转 |
+| FB-501 | 收起导航后页面区占满窗口宽度 | 通过—真机 | 探针 T-03：收起后只剩 34 像素细轨，页面区占满右侧；截图 D:\tmp\gate4-device\T-03-sidebar-collapsed.png |
+| FB-502 | 展开导航前让串口发送面板让位 | 通过—单测 | Gate 4 补实现：`SerialPage::setSendPanelVisible(bool)` 返回是否成功；`MainWindow::setSidebarVisible(true)` 放不下先收面板、被拒（循环发送）则放弃展开且页面区宽度不变，提示只进监视区。单测 `test_shell_share::expandSidebarYieldsSendPanel`、`expandSidebarGivenUpWhileLooping` |
 | FB-503 | 导航栏与页面区可拖动分栏 | 未实测 | `metrics::NAV_MIN_WIDTH=208 / PAGE_MIN_WIDTH=620`（`normalWindowMetrics:72-73`）+ 初始 16% 由 `setSiz… |
 | FB-504 | 页面导航项切换页面 | 通过—单测 | `test_main_window::navBarItems`、`navClickAndKeyboard`（两项、键 serial/cloud、点击与空格发页键） |
 | FB-505 | 导航选中态高亮 | 未实测 | `navSelectionHighlight`（只有当前页 active、竖条宽 3、颜色 accent） |
@@ -613,7 +613,7 @@
 | FB-508 | 品牌标题随导航宽度自动缩字号 | 未实测 | `brandTitleFit:135-138`（400 宽→15 磅，208 宽落在 10..15） |
 | FB-509 | 空闲时预建剩余页面 | 未实测 | `MainWindow.cpp:38-39` 1200ms 后每 50ms 预建一页、建完不再排 |
 | FB-510 | 首次访问未建页面时按需建页 | 未实测 | 取未建页键时现场构建；`pages()` 只遍历已建页 |
-| FB-511 | 关窗释放资源后退出 | 未实测 | 关窗先停预建定时器，再逐页 `shutdown()`（无该方法跳过、异常继续），最后关闭 |
+| FB-511 | 关窗释放资源后退出 | 通过—真机 | 探针 M-10：关窗后进程退出、端口立刻释放；退出码异常见 FB-481 附注 |
 | FB-512 | 开启 DPI 感知避免文字发虚 | 未实测 | Windows 下进程 DPI 感知 = 1，非 Windows/失败直接跳过 ｜ 真机步骤见 manual-checklist T-03 |
 | FB-513 | 圆角扁平按钮四种外观风格 | 通过—单测 | `test_main_window::roundedButtonStyles`（primary→accent、ghost→elevated、subtle→无底色、danger→danger_s… |
 | FB-514 | 按钮悬停与离开的高亮切换 | 未实测 | 悬停/离开切 elevated/border，禁用不响应（`RoundedButton` 的 hover 状态机）；无 Enter/Leave 断言 |

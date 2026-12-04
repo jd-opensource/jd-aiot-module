@@ -43,3 +43,13 @@
 | TTS mp3 播放 | 本机没装 QtMultimedia（`C:\msys64\ucrt64\include\qt6` 下无该模块）；t13 用 Win32 `mciSendStringW` 播，失败按 Python「无 pygame」文案降级并记未实现 |
 | FB-408/409（云端 pitch/emotion 是否被服务端采纳） | 按交接文档 §11 保留「待确认」，不发散 |
 
+## Gate 4 收口（2026-12-04）
+
+| 项 | 结论 | 证据 |
+|---|---|---|
+| FB-480 导航自动收起 | 已补实现并改判通过 | `metrics::SIDEBAR_SHARE_MIN_WIDTH=1200` + `canShareSidebarWidth()`；`SerialPage::canShareWithSidebar()`；`MainWindow::sidebarFitsWithSendPanel`；`test_shell_share` 3 用例；提交 `6caefb9` |
+| FB-502 展开导航前让发送面板让位 | 已补实现并改判通过 | `SerialPage::setSendPanelVisible(bool)` 返回是否成功；`MainWindow::setSidebarVisible` 放不下先让位、被循环发送拒绝则放弃展开；`test_shell_share` 2 用例；提交 `6caefb9` |
+| FB-481 关窗释放资源 | 由「通过（代码）」改「通过—真机」，并补上缺失的 `SerialPage::shutdown()` | `shutdown()`（public slots，停循环 + 停监视）+ `test_shell_share::shutdownStopsMonitor`；真机 M-10 端口立刻可重开 |
+| 真机验收 | 64 条里 15 条有结论（13 通过 / 3 部分 / 0 失败），48 条逐条写明缺什么 | `docs/gate4/manual-checklist.md` 第 8 节；探针 `tests/manual/gate4_probe.cpp` |
+| 全量测试 | 41 个可执行全绿（新增 `test_shell_share`） | `ctest --test-dir build` |
+| 关窗退出码异常 | 真缺陷，未修，交人裁决 | 连接后 ≥2.8 秒关窗退出码 `0xC0000374`；HEAD 同样复现；复现步骤见 `docs/gate4-report.md` 已知未闭环项 1 |

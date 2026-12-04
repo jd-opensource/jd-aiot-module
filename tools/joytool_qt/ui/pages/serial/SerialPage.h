@@ -58,6 +58,11 @@ public:
     /* 展开或收起发送面板，转发给监视页；循环发送中拒绝收起。参数：visible 目标状态。返回：是否已切换。 */
     bool setSendPanelVisible(bool visible);
 
+public slots:
+    /* 关窗收尾：停循环发送、停监视，让串口与日志句柄立刻释放（FB-481，serial_page.py:3067-3084）。
+       主窗口 closeEvent 按方法名调用它，所以必须是 slot。参数：无。返回：无。 */
+    void shutdown();
+
 signals:
     /* 发送面板刚被展开：主窗口据此收掉放不下的导航栏 (FB-480)。参数：无。 */
     void sendPanelShown();

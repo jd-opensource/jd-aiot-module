@@ -151,6 +151,7 @@ private slots:
     void expandPanelKeepsSidebarWhenWide();
     void expandSidebarYieldsSendPanel();
     void expandSidebarGivenUpWhileLooping();
+    void shutdownStopsMonitor();
 };
 
 /*
@@ -261,6 +262,30 @@ void TestShellShare::expandSidebarGivenUpWhileLooping()
     sendPanel->stopLoop();
     QVERIFY(!sendPanel->isLoopRunning());
     bus->stopMonitor();
+}
+
+/*
+ * 关窗收尾：主窗口按方法名调用 shutdown()，监视必须停下、端口关闭、最后一行是停止提示 (FB-481)。
+ * 参数：无。返回：无。
+ */
+void TestShellShare::shutdownStopsMonitor()
+{
+    ensureCommandTable();
+    FakeBytePort port;
+    pages::SerialPage page;
+    page.resize(1280, 820);
+    page.show();
+    pages::SerialBus *bus = page.findChild<pages::SerialBus *>();
+    QVERIFY(bus != nullptr);
+    QVERIFY(startMonitor(bus, &port));
+    QVERIFY(bus->isMonitoring());
+
+    /* 主窗口 closeEvent 就是这么调的：按 meta-object 方法名 invoke。 */
+    QVERIFY(QMetaObject::invokeMethod(&page, "shutdown", Qt::DirectConnection));
+    QVERIFY(!bus->isMonitoring());
+    QVERIFY(!bus->isOpen());
+    QVERIFY(hasLineContaining(bus->logBuffer(), QStringLiteral("=== 已停止监视 ===")));
+    page.hide();
 }
 
 QTEST_MAIN(TestShellShare)
