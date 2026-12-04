@@ -32,6 +32,11 @@ public:
 
     bool sendText(const QString &text) override
     {
+        if (failNextSends > 0)
+        {
+            failNextSends -= 1;
+            return false;
+        }
         if (!m_open || failSend)
         {
             return false;
@@ -60,6 +65,7 @@ public:
     QUrl openedUrl;              // 建链地址
     QVector<QString> sentTexts;  // 发出去的文本帧，按顺序
     bool failSend = false;       // true 时 sendText 一律失败
+    int failNextSends = 0;       // 接下来这么多次 sendText 强制失败
 
 private:
     bool m_open = false;         // 假链路是否「已连上」
@@ -92,6 +98,8 @@ class TestWsClientFrames : public QObject
 
 private slots:
     void refusesFramesWithoutSessionMid();
+    void bookFramesSkipMidCheck();
+    void interruptResultFollowsSecondFrame();
     void sendsInterruptPair();
     void sendsTextToSpeechFrame();
     void sendsTextChatFrame();
@@ -122,7 +130,7 @@ void TestWsClientFrames::prepareClient(transport::JoyCloudClient *client)
     client->setCredentials(credentials);
 }
 
-// 没有会话 mid：8 条帧全部不发，各自记一条 W 日志 (joyinside_client.py:325-327)。
+// 需要 mid 的 5 条：没有会话 mid 时不发，各记一条 W 日志 (joyinside_client.py:325-327)。
 void TestWsClientFrames::refusesFramesWithoutSessionMid()
 {
     FakeWsTransport ws;
@@ -131,16 +139,51 @@ void TestWsClientFrames::refusesFramesWithoutSessionMid()
     client.setWsTransport(&ws);
     QSignalSpy logSpy(&client, &transport::JoyCloudClient::logLine);
 
-    QVERIFY(!client.sendInterrupt());
     QVERIFY(!client.sendTextToSpeech(QStringLiteral("你好")));
     QVERIFY(!client.sendTextChat(QStringLiteral("你好")));
     QVERIFY(!client.updateVoiceConfig(24000, 1.0, 1.0, QStringLiteral("v1"), QStringLiteral("r1")));
     QVERIFY(!client.sendTtsSynthesis(QStringLiteral("你好"), std::nullopt, QString()));
     QVERIFY(!client.bookPlay(QStringLiteral("B1"), QStringLiteral("C1")));
-    QVERIFY(!client.bookStop(QStringLiteral("B1"), QStringLiteral("C1"), 0, false));
-    QVERIFY(!client.bookPing());
     QVERIFY(ws.sentTexts.isEmpty());
-    QCOMPARE(logCount(logSpy, QStringLiteral("无 session mid, 先开始会话")), 8);
+    QCOMPARE(logCount(logSpy, QStringLiteral("无 session mid, 先开始会话")), 5);
+}
+
+// 不需要 mid 的 3 条：源码不查 mid，直接走到发送路径，不再记「无 session mid」(joyinside_client.py:315-320、401-415)。
+// 没连上时仍在 sendJsonObject 那一层被拦下，所以这里断言的是「没被 mid 拦」而不是「帧已发出」。
+void TestWsClientFrames::bookFramesSkipMidCheck()
+{
+    FakeWsTransport ws;
+    transport::JoyCloudClient client;
+    prepareClient(&client);
+    client.setWsTransport(&ws);
+    QSignalSpy logSpy(&client, &transport::JoyCloudClient::logLine);
+
+    QVERIFY(!client.bookStop(QStringLiteral("B1"), QStringLiteral("C1"), 3, false));
+    QVERIFY(!client.bookPing());
+    QVERIFY(!client.sendInterrupt());
+    QCOMPARE(logCount(logSpy, QStringLiteral("无 session mid, 先开始会话")), 0);
+    // 中断两条帧、bookStop、bookPing 各一次，四次都落到「未连接, 丢弃发送」。
+    QCOMPARE(logCount(logSpy, QStringLiteral("未连接, 丢弃发送")), 4);
+    QVERIFY(ws.sentTexts.isEmpty());
+}
+
+// 中断的返回值只看第二条：第一条失败不影响结果 (joyinside_client.py:319-320)。
+void TestWsClientFrames::interruptResultFollowsSecondFrame()
+{
+    FakeWsTransport ws;
+    transport::JoyCloudClient client;
+    prepareClient(&client);
+    client.setWsTransport(&ws);
+    client.connectWss();
+    ws.makeOpened();
+    ws.failNextSends = 1;
+
+    QVERIFY(client.sendInterrupt());
+    QCOMPARE(ws.sentTexts.size(), 2);
+    const QJsonObject content = parseFrame(ws.sentTexts.last())
+                                    .value(QStringLiteral("content")).toObject();
+    QCOMPARE(content.value(QStringLiteral("eventType")).toString(),
+             QStringLiteral("CLIENT_INTERRUPT"));
 }
 
 // 中断先 AUDIO_FINISH 再 INTERRUPT，两条都带当前 mid 且没有 eventData (joyinside_client.py:315-320)。
