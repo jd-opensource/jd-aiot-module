@@ -11,7 +11,9 @@ param(
     # 截图取证用：切到第几页（0 串口助手 / 1 JOYINSIDE）
     [int]$Page = 0,
     # 截图取证用：串口助手页的第几个子页（0 监视 / 1 产测 / 2 音频 / 3 MCU 升级 / 4 升级）
-    [int]$View = 0
+    [int]$View = 0,
+    # 截图取证用：指定配色键（如 graphite / ivory），不写 settings.json；空表示沿用上次保存的配色
+    [string]$Theme = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -31,6 +33,9 @@ if ($SelfCheck) {
 }
 if ($Screenshot) {
     $arguments += @('--page', "$Page", '--view', "$View")
+    if ($Theme) {
+        $arguments += @('--theme', $Theme)
+    }
     $arguments += @('--screenshot', $Screenshot)
 }
 
