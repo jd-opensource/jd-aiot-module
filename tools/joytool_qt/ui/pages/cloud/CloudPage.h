@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include <QByteArray>
 #include <QJsonObject>
@@ -84,6 +84,10 @@ public:
     static QStringList credentialLabels();
     /* 按 key 取输入框，key 不在七项内返回 nullptr。 */
     QLineEdit *credentialEntry(const QString &key) const;
+    /* 音色下拉项文本："中文名 (编号)"，定义在 CloudPageTimbres.cpp（第 3 个翻译单元）。 */
+    static QString timbreLabel(const QString &voiceId, const QString &voiceName);
+    /* 113 条内置音色表拼成的下拉项，定义在 CloudPageTimbres.cpp。 */
+    static const QStringList &timbreLabels();
     /* 读当前合成参数，规则同源码（FB-411）。 */
     SynthParams readSynthParams() const;
     /* 单测用：把合成/试听的落盘目录指到临时目录；空串表示回到 <数据目录>/mp3。 */
@@ -113,8 +117,60 @@ private:
     };
 
     // ---- 小工具 ----
-    /* TTS 播放通道（Win32 MCI），实现放在 .cpp。 */
-    struct Player;
+/*
+ * TTS 与播书共用的播放通道：边收边写临时 mp3，攒够阈值才开播（对齐 cloud_page.py:191-300 的 TtsPlayer）。
+ * 播放器不可用时 available() 为假，调用方按 Python「pygame 不可用」的文案降级，不影响落盘。
+ */
+struct Player
+{
+    /* 开新一轮 TTS：清缓冲、换临时文件。 */
+    void begin();
+    /* 收一段音频：追加写文件，攒够阈值且还没开播就开播。 */
+    void feed(const QByteArray &data);
+    /* 兜底播放：已在播返回真；已播过或没数据返回假（不重启，避免开头重复）。 */
+    bool play();
+    /* 停掉 TTS 播放。 */
+    void stopTts();
+    /* 播一个 mp3 文件（试听、有声书）。 */
+    bool playFile(const QString &path);
+    /* 播有声书：用另一个 MCI 别名，不被 TTS 顶替。 */
+    bool playBook(const QString &path);
+    /* 有声书是否还在播。 */
+    bool bookPlaying() const;
+    /* 本机是否有声音在放（TTS 或书）。 */
+    bool busy() const;
+    /* 停掉有声书播放。 */
+    void stopBook();
+
+    bool available() const;
+    QString error() const
+    {
+        return m_error;
+    }
+    int bufferedKb() const
+    {
+        return m_buffer.size() / 1024;
+    }
+    bool ttsWasPlaying() const
+    {
+        return m_ttsPlayed;
+    }
+    void resetTtsFlag()
+    {
+        m_ttsPlayed = false;
+    }
+    QString ttsPath() const
+    {
+        return m_ttsPath;
+    }
+
+    QByteArray m_buffer;      // 本轮收集到的 mp3 字节
+    QString m_ttsPath;        // 本轮临时文件路径
+    bool m_started = false;   // 本轮是否已经开播（防 EOF 重启重复开头）
+    bool m_ttsPlayed = false; // 本轮 TTS 是否真的播过（判书是否被顶替）
+    QString m_error;          // 最近一次失败原因
+};
+
     /* 当前有声书参数：状态机里读写（FB-433..438）。 */
     struct BookState
     {
