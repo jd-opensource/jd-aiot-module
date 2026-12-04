@@ -555,14 +555,20 @@ bool AudioRecordController::convertWavTo16k(const QString &source, QString *path
     return true;
 }
 
-/* 删掉本控制器生成的临时 16k 副本，用户原文件永不删除 (FB-368) */
+/* 删掉本控制器生成的临时 16k 副本，用户原文件永不删除 (FB-368)；删不掉只记错误，不抛 (FB-040) */
 void AudioRecordController::cleanupConvertedWav()
 {
     const QString path = m_convertedWav;
     m_convertedWav.clear();
-    if (!path.isEmpty())
+    /* 业务条件：本轮没有生成过临时副本，什么也不用做 */
+    if (path.isEmpty())
     {
-        QFile::remove(path);
+        return;
+    }
+    /* 业务条件：删失败且文件仍在（被占用/权限）才记一条错误；文件已不在当作处理完 */
+    if (!QFile::remove(path) && QFile::exists(path))
+    {
+        reportError(QStringLiteral("删除临时 WAV 失败: %1").arg(path));
     }
 }
 

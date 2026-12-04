@@ -1,6 +1,9 @@
 #include <QColor>
 #include <QComboBox>
 #include <QCoreApplication>
+#include <QDir>
+#include <QFile>
+#include <QHostAddress>
 #include <QImage>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -13,7 +16,10 @@
 #include <QRadioButton>
 #include <QScrollArea>
 #include <QScrollBar>
+#include <QSet>
+#include <QSignalSpy>
 #include <QSlider>
+#include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QWheelEvent>
 #include <QtTest>
@@ -22,6 +28,7 @@
 
 #include "model/wav.h"
 #include "pages/serial/AudioPanel.h"
+#include "pages/serial/AudioRecordController.h"
 #include "pages/serial/SerialBus.h"
 #include "protocol/at.h"
 #include "transport/byte_port.h"
@@ -318,6 +325,57 @@ bool enterDevice(FakeBytePort *port, FakeWsTransport *ws, pages::AudioPanel *pan
         3000);
 }
 
+/* 系统临时目录里本控制器生成的 16k 副本集合（joytool_play_*.wav），用来断言什么时候生成/删除。 */
+QSet<QString> tempPlaybackFiles()
+{
+    QSet<QString> files;
+    const QDir directory(QDir::tempPath());
+    const QStringList names = directory.entryList(QStringList{QStringLiteral("joytool_play_*.wav")},
+                                                  QDir::Files);
+    for (const QString &name : names)
+    {
+        files.insert(directory.filePath(name));
+    }
+    return files;
+}
+
+/* 造一份 44.1kHz 单声道 16bit WAV：选它会走「非 16k 要生成临时副本」那条路 (FB-368)。 */
+QString writeWideBandWav(const QTemporaryDir &directory)
+{
+    const QString path = directory.filePath(QStringLiteral("wide.wav"));
+    joytool::WavWriter writer;
+    QString error;
+    if (!writer.open(path, 44100, 1, 2, &error))
+    {
+        return QString();
+    }
+    int writtenFrames = 0;
+    const QByteArray pcm(4410, '\0');
+    if (!writer.writeFrames(pcm, &writtenFrames, &error) || !writer.close(&error))
+    {
+        writer.close(nullptr);
+        return QString();
+    }
+    return path;
+}
+
+
+/* 0x8FEE 回包负载：result=0、enabled=1、设备 IP、端口 8080。参数：ip 设备 IP。返回：负载字节。 */
+QByteArray enableReplyPayload(const QString &ip)
+{
+    QByteArray payload;
+    payload.append(char(0x00));
+    payload.append(char(0x01));
+    const quint32 raw = QHostAddress(ip).toIPv4Address();
+    for (int shift = 24; shift >= 0; shift -= 8)
+    {
+        payload.append(char((raw >> shift) & 0xFF));
+    }
+    payload.append(char(0x1F));
+    payload.append(char(0x90));
+    return payload;
+}
+
 /* 数一个控件收到多少次绘制事件：用来断言订阅 Theme::changed 后确实重绘了。 */
 class PaintCounter : public QObject
 {
@@ -365,6 +423,8 @@ private slots:
     void statsEventUpdatesMetricsAndCompleteness();
     void themeChangeRefreshesInlineColorsAndCanvas();
     void recordingWritesWavFromWirePcm();
+    void recordingRunningFollowsController();
+    void disconnectDeletesConvertedWavAndStopsHttp();
 };
 
 void TestAudioPanel::initTestCase()
@@ -909,6 +969,112 @@ void TestAudioPanel::recordingWritesWavFromWirePcm()
     QCOMPARE(reader.info().sampleRate, 16000);
     QCOMPARE(reader.info().dataBytes, qint64(4));
     QCOMPARE(reader.readPcmData(&error), QByteArray::fromHex("E80318FC"));
+}
+
+/*
+ * FB-040（经裁决修复的偏离）：串口掉线时除停 WS/HTTP，还要删掉本轮临时 16k 副本。
+ * 断言：掉线前副本存在且 HTTP 在监听；掉线后副本消失、同一端口连不上。
+ * 参数：无。返回：无。
+ */
+void TestAudioPanel::disconnectDeletesConvertedWavAndStopsHttp()
+{
+    /* 用可路由的外部地址当设备 IP：绑到自己地址时 QUdpSocket 会落到回环，lanIpFor 会拒绝。 */
+    const QString lanIp = QStringLiteral("192.0.2.1");
+
+    FakeBytePort port;
+    pages::SerialBus bus;
+    QVERIFY(startBus(&port, &bus));
+    FakeWsTransport ws;
+    pages::AudioRecordController controller(&bus);
+    controller.setWsTransport(&ws);
+    QString httpAddress;
+    QStringList errors;
+    pages::AudioRecordController::Callbacks callbacks;
+    callbacks.http = [&httpAddress](const QString &text) { httpAddress = text; };
+    callbacks.error = [&errors](const QString &text) { errors.append(text); };
+    controller.setCallbacks(callbacks);
+
+    /* 进入：0x0FEE=1 → 端点回包 → WS 建链 → configure 回包，拿到设备端点 */
+    controller.enter();
+    QVERIFY(QTest::qWaitFor([&port]()
+    {
+        return framesFor(port.written(), 0x0FEE).size() == 1;
+    }, 3000));
+    port.feed(protocol::buildAtFrame(0x8FEE, enableReplyPayload(lanIp)));
+    QVERIFY(QTest::qWaitFor([&ws, &lanIp]()
+    {
+        return ws.url() == QStringLiteral("ws://%1:8080/ws").arg(lanIp);
+    }, 3000));
+    ws.simulateOpened();
+    QVERIFY(QTest::qWaitFor([&ws]() { return !ws.sent().isEmpty(); }, 3000));
+    respondToLastCommand(&ws, true);
+    QVERIFY2(errors.isEmpty(), qPrintable(errors.join(QStringLiteral(" | "))));
+
+    /* 选 44.1kHz 文件：控制器生成一份临时 16k 副本 */
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QSet<QString> beforeSelect = tempPlaybackFiles();
+    const QString wide = writeWideBandWav(directory);
+    QVERIFY(!wide.isEmpty());
+    controller.selectWav(wide);
+    QCOMPARE(tempPlaybackFiles().size(), beforeSelect.size() + 1);
+
+    /* 起播放：HTTP 监听 + 设备命令，回包后断言端口真的在听 */
+    const int sentBeforePlay = ws.sent().size();
+    controller.play(true);
+    QVERIFY2(QTest::qWaitFor([&httpAddress]() { return !httpAddress.isEmpty(); }, 3000),
+             qPrintable(errors.join(QStringLiteral(" | "))));
+    QVERIFY(QTest::qWaitFor([&ws, sentBeforePlay]()
+    {
+        return ws.sent().size() > sentBeforePlay;
+    }, 3000));
+    respondToLastCommand(&ws, true);
+    const quint16 httpPort = quint16(httpAddress.section(QLatin1Char(':'), 1).toUShort());
+    QVERIFY2(httpPort != 0, qPrintable(httpAddress));
+    QTcpSocket probe;
+    probe.connectToHost(QHostAddress::LocalHost, httpPort);
+    QVERIFY2(probe.waitForConnected(2000), "播放服务没起来，后面的断言不成立");
+    probe.disconnectFromHost();
+
+    /* 掉线：临时副本删掉、HTTP 端口释放 */
+    controller.handleDeviceDisconnect();
+    QCOMPARE(tempPlaybackFiles(), beforeSelect);
+    QTcpSocket again;
+    again.connectToHost(QHostAddress::LocalHost, httpPort);
+    QVERIFY2(!again.waitForConnected(500), "掉线后 HTTP 还在监听");
+}
+
+/*
+ * 录音占用状态跟着控制器走：进入后报 true，退出（关 WS 与设备服务）后报回 false (FB-131、FB-135)。
+ * 参数：无。返回：无。
+ */
+void TestAudioPanel::recordingRunningFollowsController()
+{
+    FakeBytePort port;
+    pages::SerialBus bus;
+    QVERIFY(startBus(&port, &bus));
+    FakeWsTransport ws;
+    pages::AudioPanel panel(&bus);
+    panel.setWsTransport(&ws);
+    QSignalSpy spy(&panel, &pages::AudioPanel::recordingRunningChanged);
+    QVERIFY(spy.isValid());
+
+    QVERIFY(enterDevice(&port, &ws, &panel));
+    QVERIFY2(!spy.isEmpty(), "进入录音后必须报一次占用状态");
+    QCOMPARE(spy.last().at(0).toBool(), true);
+
+    /* 退出：先回 exit_recording，再回 0x0FEE=0 的关闭应答，控制器关掉 WS 之后才算退出。 */
+    panel.findChild<QPushButton *>(QStringLiteral("recordExitButton"))->click();
+    QVERIFY(QTest::qWaitFor([&ws]() { return ws.sent().size() >= 2; }, 3000));
+    respondToLastCommand(&ws, true);
+    QVERIFY(QTest::qWaitFor([&port]() { return framesFor(port.written(), 0x0FEE).size() == 2; }, 3000));
+    port.feed(protocol::buildAtFrame(0x8FEE, QByteArray::fromHex("0000000000000000")));
+    QVERIFY(QTest::qWaitFor(
+        [&spy]()
+        {
+            return !spy.isEmpty() && spy.last().at(0).toBool() == false;
+        },
+        3000));
 }
 
 QTEST_MAIN(TestAudioPanel)

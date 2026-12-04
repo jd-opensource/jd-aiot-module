@@ -524,11 +524,13 @@ void AudioRecordController::emitMetrics(bool force)
     }
 }
 
-/* 串口掉线：释放 WS/HTTP 并报离线 (audio_record_controller.py:1640-1652) */
+/* 串口掉线：释放 WS/HTTP、删本轮临时副本并报离线 (audio_record_controller.py:1640-1652) */
 void AudioRecordController::handleDeviceDisconnect()
 {
     closeSocket();
     stopHttp();
+    /* 经裁决修复的偏离（FB-040）：源码掉线只停服务、把临时 16k 副本留到退出，属资源泄漏；这里一并删掉。 */
+    cleanupConvertedWav();
     m_hasEndpoint = false;
     if (m_cb.wifi)
     {
