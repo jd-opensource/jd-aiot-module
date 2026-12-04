@@ -55,8 +55,17 @@ public:
     /* 构造发送面板。参数说明：bus 是串口总线，table 是命令表（都不接管所有权），parent 是父控件。 */
     explicit SendPanel(SerialBus *bus, CommandTable *table, QWidget *parent = nullptr);
 
-    /* 循环是否在跑。日志卡收起发送面板前要据此拒绝（FB-124），面板自己不拦。 */
+    /* 循环是否在跑。日志卡收起发送面板前要据此拒绝（FB-124）。 */
     bool isLoopRunning() const;
+
+public slots:
+    /* 停循环。标签栏右端的「停止循环」与循环按钮共用这条入口（FB-133）。 */
+    void stopLoop();
+
+signals:
+    /* 循环开始/停止。参数说明：running 为真表示正在逐行循环发送。
+       标签栏右端的「停止循环」按钮据此显隐（serial_page.py:3922-3930）。 */
+    void loopRunningChanged(bool running);
 
 private:
     /* 造自由发送行。返回：装好输入框与三个开关/按钮的行控件。 */
@@ -69,13 +78,13 @@ private:
     void toggleLoop();
     /* 起循环；返回 false 表示没起（未连接或没有可发的行）。 */
     bool startLoop();
-    /* 停循环并复位按钮；announce 为真时写「=== 循环发送已停止 ===」。 */
-    void stopLoop(bool announce);
+    /* 停循环并复位按钮。参数说明：announce 为真时写「=== 循环发送已停止 ===」。 */
+    void stopLoopInternal(bool announce);
     /* 发下一行并排下一次；到表尾回到第一行。 */
     void sendNextLoopRow();
     /* 从 from 起找下一个「循环勾选且数据非空」的行，找不到返回 -1。 */
     int nextLoopIndex(int from) const;
-    /* 按运行状态刷新两个按钮的文字与可用状态。 */
+    /* 按运行状态刷新循环按钮文字。 */
     void updateLoopControls();
 
     SerialBus *m_bus = nullptr;             /* 串口总线，不接管所有权 */
@@ -85,7 +94,6 @@ private:
     QCheckBox *m_crlfCheck = nullptr;       /* 文本模式追加 \r\n，默认不勾 */
     QPushButton *m_sendButton = nullptr;    /* 「发送」 */
     QPushButton *m_loopButton = nullptr;    /* 「循环发送 / 停止循环」 */
-    QPushButton *m_stopButton = nullptr;    /* 常驻的红色「停止循环」，任何时候都能点 */
     QTimer *m_loopTimer = nullptr;          /* 行间延时：一次只排下一行 */
     int m_loopIndex = -1;                   /* 下一次要发的行号，-1 表示还没开始 */
     bool m_loopRunning = false;             /* 循环是否在跑 */

@@ -44,6 +44,9 @@ public:
     /* 析构时收掉还在跑的编译/烧录子进程，不让它比窗口活得久。 */
     ~DebugPanel() override;
 
+    /* 发送面板（SerialPage 要把标签栏「停止循环」按钮接到它的 loopRunningChanged 上）。 */
+    SendPanel *sendPanel() const;
+
 private:
     /* 造设备卡片：连接条 + 工程目录/工具按钮 + 日志文件行。返回：装好的卡片控件。 */
     QWidget *buildDeviceCards();
@@ -55,6 +58,8 @@ private:
     void wireLogView();
     /* 把总线的回包与日志文件信号接到界面。返回：无。 */
     void wireBus();
+    /* 按当前命令表重建「回包命令字 -> 名称 + 解码类型」映射；命令表一改就重建，回包行立刻用新名称。 */
+    void rebuildRspSpecs();
     /* 把一帧 AT 回包格式化成 DEV-RX 行。参数说明：frame 整帧回包。返回：日志行文本。 */
     QString formatAtFrameLine(const protocol::AtFrame &frame) const;
     /* 把日志缓冲的命中计数搬到视图标签上。返回：无。 */

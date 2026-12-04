@@ -180,18 +180,8 @@ QWidget *SendPanel::buildFreeSendRow()
     m_sendButton->setObjectName(QStringLiteral("freeSendButton"));
     layout->addWidget(m_sendButton);
 
-    /* 常驻的停止入口：Python 把它挂在标签栏右端（serial_page.py:691-692），
-       标签栏在 SerialPage 里、不在本次可改范围，所以挂在发送面板右端，保证任何时候都点得到。 */
-    m_stopButton = new QPushButton(QStringLiteral("停止循环"), row);
-    m_stopButton->setObjectName(QStringLiteral("stopLoopButton"));
-    layout->addWidget(m_stopButton);
-
     connect(m_sendButton, &QPushButton::clicked, this, &SendPanel::sendFree);
     connect(m_freeEdit, &QLineEdit::returnPressed, this, &SendPanel::sendFree);
-    connect(m_stopButton, &QPushButton::clicked, this, [this]()
-    {
-        stopLoop(true);
-    });
     return row;
 }
 
@@ -236,10 +226,18 @@ void SendPanel::toggleLoop()
     /* 业务条件：已经在跑，这个按钮就是「停止循环」。 */
     if (m_loopRunning)
     {
-        stopLoop(true);
+        stopLoop();
         return;
     }
     startLoop();
+}
+
+/*
+ * 停循环（对外入口）。参数：无。返回：无。
+ */
+void SendPanel::stopLoop()
+{
+    stopLoopInternal(true);
 }
 
 /*
@@ -263,6 +261,7 @@ bool SendPanel::startLoop()
     m_loopRunning = true;
     m_loopIndex = first;
     updateLoopControls();
+    emit loopRunningChanged(true);
     sendNextLoopRow();
     return true;
 }
@@ -270,17 +269,21 @@ bool SendPanel::startLoop()
 /*
  * 停循环。参数：announce 为真时写停止提示。返回：无。
  */
-void SendPanel::stopLoop(bool announce)
+void SendPanel::stopLoopInternal(bool announce)
 {
     m_loopTimer->stop();
     const bool wasRunning = m_loopRunning;
     m_loopRunning = false;
     m_loopIndex = -1;
     updateLoopControls();
-    /* 业务条件：真的停过一次才写提示，避免没跑时反复点也刷屏 (serial_page.py:2836)。 */
-    if (announce && wasRunning)
+    /* 业务条件：真的停过一次才发通知与提示，避免没跑时反复点也刷屏 (serial_page.py:2836)。 */
+    if (wasRunning)
     {
-        m_bus->log(joytool::LogLevel::Monitor, QStringLiteral("=== 循环发送已停止 ==="));
+        emit loopRunningChanged(false);
+        if (announce)
+        {
+            m_bus->log(joytool::LogLevel::Monitor, QStringLiteral("=== 循环发送已停止 ==="));
+        }
     }
 }
 
@@ -298,7 +301,7 @@ void SendPanel::sendNextLoopRow()
     /* 业务条件：行号越界或这行读不出来，说明表在循环期间被删改了，停下来最稳。 */
     if (!m_table->rowAt(m_loopIndex, &row))
     {
-        stopLoop(true);
+        stopLoopInternal(true);
         return;
     }
     sendUserData(m_bus, row.data, row.hex, false);
@@ -312,7 +315,7 @@ void SendPanel::sendNextLoopRow()
     }
     if (m_loopIndex < 0)
     {
-        stopLoop(true);
+        stopLoopInternal(true);
         return;
     }
     m_loopTimer->start(delay);
@@ -342,6 +345,5 @@ int SendPanel::nextLoopIndex(int from) const
 void SendPanel::updateLoopControls()
 {
     m_loopButton->setText(m_loopRunning ? QStringLiteral("停止循环") : QStringLiteral("循环发送"));
-    m_stopButton->setEnabled(m_loopRunning);
 }
 }

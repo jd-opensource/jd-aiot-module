@@ -41,6 +41,10 @@ public:
     /* 直接导入指定 ini 文件；返回导入条数。界面按钮走文件对话框，单测直接传路径。 */
     int importIniFile(const QString &path);
 
+signals:
+    /* 命令表内容变了（编辑写回/点列勾选/增删/导入/保存）。监视页据此重建回包名称与解码映射。 */
+    void tableChanged();
+
 private:
     /* 造五列表格。返回：无；表格成员在这里建好。 */
     void buildTable();

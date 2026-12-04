@@ -102,10 +102,7 @@ DebugPanel::DebugPanel(SerialBus *bus, QWidget *parent)
     QFile::setPermissions(tablePath, QFile::ReadOwner | QFile::WriteOwner | QFile::ReadUser
                                        | QFile::WriteUser | QFile::ReadGroup | QFile::ReadOther);
     m_table->load(tablePath, &error);
-    for (const RspSpec &spec : m_table->buildRspSpec())
-    {
-        m_rspSpecs.insert(spec.aid, spec);
-    }
+    rebuildRspSpecs();
 
     m_tool = new QProcess(this);
     /* 输出只走一条通道：stdout 与 stderr 合并成日志行 (serial_page.py:3147)。 */
@@ -245,6 +242,12 @@ QWidget *DebugPanel::buildLogCard()
     connect(toggleButton, &QPushButton::clicked, this, [this, toggleButton]()
     {
         const bool show = m_sendArea->isHidden();
+        /* 业务条件：循环发送进行中不许收起发送面板，先提示 (serial_page.py:2385-2387)。 */
+        if (!show && m_sendPanel->isLoopRunning())
+        {
+            m_bus->log(joytool::LogLevel::Monitor, QStringLiteral("!! 循环发送中，请先停止循环"));
+            return;
+        }
         m_sendArea->setVisible(show);
         toggleButton->setText(show ? QStringLiteral("隐藏发送面板") : QStringLiteral("显示发送面板"));
     });
@@ -272,11 +275,33 @@ QWidget *DebugPanel::buildSendArea()
     m_sendPanel->setObjectName(QStringLiteral("sendPanel"));
     m_commandPanel = new CommandTablePanel(m_bus, m_table, area);
     m_commandPanel->setObjectName(QStringLiteral("commandTablePanel"));
+    /* 命令表一改（编辑/增删/导入/保存）就重建回包映射，DEV-RX 行立刻用新名称与新的解码类型。 */
+    connect(m_commandPanel, &CommandTablePanel::tableChanged, this, &DebugPanel::rebuildRspSpecs);
     layout->addWidget(m_sendPanel);
     layout->addWidget(m_commandPanel, 1);
     /* 发送栏最小宽度：再窄右侧按钮会被挤到窗口外 (serial_page.py:2141)。 */
     area->setMinimumWidth(520);
     return area;
+}
+
+/*
+ * 发送面板。参数：无。返回：发送面板指针，活得比本页短（供 SerialPage 接标签栏按钮）。
+ */
+SendPanel *DebugPanel::sendPanel() const
+{
+    return m_sendPanel;
+}
+
+/*
+ * 重建回包映射。参数：无。返回：无。
+ */
+void DebugPanel::rebuildRspSpecs()
+{
+    m_rspSpecs.clear();
+    for (const RspSpec &spec : m_table->buildRspSpec())
+    {
+        m_rspSpecs.insert(spec.aid, spec);
+    }
 }
 
 /*

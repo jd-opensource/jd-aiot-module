@@ -103,6 +103,8 @@ void CommandTablePanel::applyEdit()
     row.loop = m_loopCheck->isChecked();
     m_table->setRow(m_editingRow, row);
     refreshRow(m_editingRow);
+    /* 写回即通知：监视页的回包名称/解码类型要跟着这张表走，不能等下次启动。 */
+    emit tableChanged();
 }
 
 /*
@@ -122,6 +124,7 @@ int CommandTablePanel::importIniFile(const QString &path)
     if (imported > 0)
     {
         refreshTable();
+        emit tableChanged();
     }
     m_bus->log(joytool::LogLevel::Monitor,
                QStringLiteral("从 ini 导入 %1 条命令 (记得点'保存')").arg(imported));
@@ -331,6 +334,7 @@ void CommandTablePanel::onCellClicked(int row, int column)
     }
     m_table->setRow(row, command);
     refreshRow(row);
+    emit tableChanged();
     /* 业务条件：该行正被编辑时要同步编辑区，否则接着失焦写回会把刚点的勾选覆盖掉。 */
     if (m_editingRow == row)
     {
@@ -385,6 +389,7 @@ void CommandTablePanel::addRow()
     applyEdit();
     m_table->appendDefaultRow();
     refreshTable();
+    emit tableChanged();
     const int last = m_table->count() - 1;
     m_tableWidget->selectRow(last);
     m_tableWidget->scrollToBottom();
@@ -406,6 +411,7 @@ void CommandTablePanel::deleteSelected()
     m_table->removeRow(index);
     clearEditor();
     refreshTable();
+    emit tableChanged();
 }
 
 /*
@@ -423,6 +429,7 @@ void CommandTablePanel::saveTable()
     }
     m_bus->log(joytool::LogLevel::Monitor,
                QStringLiteral("命令已保存 (%1 条) -> commands.json").arg(m_table->count()));
+    emit tableChanged();
 }
 
 /*
