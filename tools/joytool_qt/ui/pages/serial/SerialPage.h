@@ -10,6 +10,7 @@ class QTabBar;
 
 namespace pages
 {
+class AudioPanel;
 class DebugPanel;
 class FactoryPanel;
 class SerialBus;
@@ -68,6 +69,7 @@ private:
     DebugPanel *m_debugPanel = nullptr;  /* 监视页：拿发送面板的循环状态，并接收活动状态 */
     FactoryPanel *m_factoryPanel = nullptr;  /* 产测页：报活动状态、断开时中止 */
     UpgradePanel *m_upgradePanel = nullptr;  /* 升级页：报活动状态、接收端口占用 */
+    AudioPanel *m_audioPanel = nullptr;      /* 音频页：报录音控制是否占着串口 */
     QPushButton *m_stopLoopButton = nullptr;  /* 标签栏右端的「停止循环」，循环时才显示 */
     PortActivityFlags m_portActivity = PortActivityFlag::None;  /* 唯一的活动状态值 */
 };

@@ -15,6 +15,7 @@
 #include "model/command_table.h"
 #include "model/log_buffer.h"
 #include "model/paths.h"
+#include "pages/serial/AudioPanel.h"
 #include "pages/serial/FactoryPanel.h"
 #include "pages/serial/SendPanel.h"
 #include "pages/serial/SerialBus.h"
@@ -328,6 +329,7 @@ void TestSerialPageWiring::upgradeDisablesConnectAndToolButtons()
 
 /*
  * 录音控制进行中：自由发送、命令表「发送本行」、循环发送都被挡下，退出后恢复 (FB-131、FB-135、FB-156)。
+ * 录音状态用 AudioPanel 自己的 recordingRunningChanged 驱动，验证 SerialPage 那条 connect 真的通了。
  * 参数：无。返回：无。
  */
 void TestSerialPageWiring::recordingBlocksAllSendEntries()
@@ -340,10 +342,11 @@ void TestSerialPageWiring::recordingBlocksAllSendEntries()
     pages::SerialBus *bus = page.findChild<pages::SerialBus *>();
     QVERIFY(bus != nullptr);
     QVERIFY(startMonitor(bus, &port));
+    pages::AudioPanel *audio = page.findChild<pages::AudioPanel *>();
+    QVERIFY(audio != nullptr);
 
-    page.setRecordingActive(true);
+    QVERIFY(QMetaObject::invokeMethod(audio, "recordingRunningChanged", Q_ARG(bool, true)));
     QVERIFY(page.activePortTasks().testFlag(pages::PortActivityFlag::Recording));
-
     page.findChild<QLineEdit *>(QStringLiteral("freeSendEdit"))->setText(QStringLiteral("41"));
     page.findChild<QPushButton *>(QStringLiteral("freeSendButton"))->click();
     QVERIFY(hasLineContaining(bus->logBuffer(), QStringLiteral("!! 录音控制进行中，无法手动发送 AT")));
@@ -362,8 +365,8 @@ void TestSerialPageWiring::recordingBlocksAllSendEntries()
     QVERIFY(!sendPanel->isLoopRunning());
     QVERIFY(port.written().isEmpty());
 
-    /* 录音控制结束后发送恢复正常。 */
-    page.setRecordingActive(false);
+    /* 录音控制结束后发送恢复正常（同一条信号报 false）。 */
+    QVERIFY(QMetaObject::invokeMethod(audio, "recordingRunningChanged", Q_ARG(bool, false)));
     QVERIFY(!page.activePortTasks().testFlag(pages::PortActivityFlag::Recording));
     page.findChild<QPushButton *>(QStringLiteral("freeSendButton"))->click();
     QCOMPARE(port.written(), QByteArray("\x41", 1));

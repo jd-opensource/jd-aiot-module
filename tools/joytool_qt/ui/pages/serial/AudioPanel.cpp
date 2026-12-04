@@ -164,8 +164,11 @@ AudioPanel::AudioPanel(SerialBus *bus, QWidget *parent)
     if (m_bus != nullptr)
     {
         connect(m_bus, &SerialBus::atFrameReceived, this, &AudioPanel::handleAtFrame);
-        connect(m_bus, &SerialBus::disconnected, this,
-                [this]() { m_recorder->handleDeviceDisconnect(); });
+        connect(m_bus, &SerialBus::disconnected, this, [this]()
+        {
+            m_recorder->handleDeviceDisconnect();
+            notifyRecordingRunning();
+        });
     }
     refreshSensitivityActual();
     refreshCurveCanvas();
@@ -516,24 +519,34 @@ void AudioPanel::enterRecording()
         return;
     }
     m_recorder->enter();
+    notifyRecordingRunning();
 }
 
 /* 「开始」：把当前模式号交给控制器 (FB-304) */
 void AudioPanel::startRecording()
 {
     m_recorder->startRecording(m_mode2Button->isChecked() ? 2 : 1);
+    notifyRecordingRunning();
 }
 
 /* 「停止」：停止录音并等最终结论 (FB-305) */
 void AudioPanel::stopRecording()
 {
     m_recorder->stopRecording();
+    notifyRecordingRunning();
 }
 
 /* 「退出」：有序退出录音/播放/WS/设备服务 (FB-306) */
 void AudioPanel::exitRecording()
 {
     m_recorder->exitSession();
+    notifyRecordingRunning();
+}
+
+/* 报一次录音占用状态：真值取控制器的连接状态（会话建好才算在跑） */
+void AudioPanel::notifyRecordingRunning()
+{
+    emit recordingRunningChanged(m_recorder->isConnected());
 }
 
 /* 「选择单声道 WAV」：选到文件才交给控制器 (FB-308) */
@@ -570,7 +583,12 @@ void AudioPanel::wireRecorder()
         m_recordWifiLabel->setText(text);
         m_recordIpLabel->setText(ip);
     };
-    callbacks.connection = [this](const QString &text) { setValueText(m_connValue, text); };
+    /* 连接态一变就报占用状态：建链中/已连接/退出后的「已断开」/掉线都走这里 (FB-131)。 */
+    callbacks.connection = [this](const QString &text)
+    {
+        setValueText(m_connValue, text);
+        notifyRecordingRunning();
+    };
     callbacks.record = [this](bool active, bool complete, bool hasComplete)
     {
         QString text = active ? QStringLiteral("正在录音") : QStringLiteral("已停止");
@@ -583,6 +601,7 @@ void AudioPanel::wireRecorder()
         /* 业务条件：录音进行中禁用模式单选，停止后恢复 (FB-302/333) */
         m_mode1Button->setEnabled(!active);
         m_mode2Button->setEnabled(!active);
+        notifyRecordingRunning();
     };
     callbacks.fileOpened = [this](const QString &path)
     { setValueText(m_fileValue, QFileInfo(path).fileName()); };

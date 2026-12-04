@@ -79,6 +79,8 @@ void SerialPage::wirePortActivity()
     {
         reportPortActivity(PortActivityFlag::Upgrade, active);
     });
+    /* 录音会话在跑时手动 AT 会抢同命令字回包，挡下发送 (serial_page.py:3897-3899)。 */
+    connect(m_audioPanel, &AudioPanel::recordingRunningChanged, this, &SerialPage::setRecordingActive);
     connect(m_factoryPanel, &FactoryPanel::testRunningChanged, this, [this](bool active)
     {
         /* 业务条件：产测一开始就把循环发送停掉，免得两个流程抢同一串口的回包
@@ -209,7 +211,8 @@ QWidget *SerialPage::buildViews()
     m_views->addWidget(m_debugPanel);
     m_factoryPanel = new FactoryPanel(m_bus, m_views);
     m_views->addWidget(m_factoryPanel);
-    m_views->addWidget(new AudioPanel(m_bus, m_views));
+    m_audioPanel = new AudioPanel(m_bus, m_views);
+    m_views->addWidget(m_audioPanel);
     m_views->addWidget(new XmodePanel(m_views));
     m_upgradePanel = new UpgradePanel(m_bus, m_views);
     m_views->addWidget(m_upgradePanel);

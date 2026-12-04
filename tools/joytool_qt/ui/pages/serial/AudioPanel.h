@@ -86,6 +86,11 @@ public slots:
     /* 收一整帧 AT 回包并按命令字更新只读状态（0x8401/0x8204/0x841E）。 */
     void handleAtFrame(const protocol::AtFrame &frame);
 
+signals:
+    /* 录音控制是否占着串口。参数说明：running 为真表示录音会话在跑（真值取控制器的连接状态）。
+       宿主据此挡下手动 AT：录音会抢同命令字的回包 (serial_page.py:3897-3899)。 */
+    void recordingRunningChanged(bool running);
+
 protected:
     /* 控制区滚轮转发：指针停在滑条/按钮上也滚控制区，事件到此为止。 */
     bool eventFilter(QObject *watched, QEvent *event) override;
@@ -183,6 +188,8 @@ private:
     void stopPlayback();
     /* 把控制器回调接到界面控件上。返回：无。 */
     void wireRecorder();
+    /* 按控制器当前是否连着设备报一次录音占用状态；值直接取控制器，不另存 bool。返回：无。 */
+    void notifyRecordingRunning();
     /* 把一个控件及其子控件都装上滚轮转发 (FB-290)。参数说明：root 子树根。返回：无。 */
     void installWheelForwarding(QWidget *root);
     /* 只读文本赋值：内容没变就不动，保留用户的选区 (FB-326)。返回：无。 */
