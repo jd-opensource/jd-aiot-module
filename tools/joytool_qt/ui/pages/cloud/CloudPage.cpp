@@ -1,8 +1,14 @@
-#include "pages/cloud/CloudPage.h"
+﻿#include "pages/cloud/CloudPage.h"
 
 #include <QApplication>
 #include <QClipboard>
 #include <QComboBox>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
+#include <QNetworkRequest>
 #include <QDateTime>
 #include <QEvent>
 #include <QFrame>
@@ -16,13 +22,21 @@
 #include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QRegularExpression>
 #include <QScrollArea>
 #include <QSplitter>
 #include <QStackedWidget>
 #include <QTabBar>
+#include <QTimer>
 #include <QTextCursor>
 #include <QTextEdit>
 #include <QVBoxLayout>
+
+#include <optional>
+
+#ifdef Q_OS_WIN
+#include <windows.h>
+#endif
 
 #include "model/paths.h"
 #include "transport/joy_json.h"
@@ -93,6 +107,34 @@ constexpr int kSampleRateComboWidth = 90;
 constexpr int kParamStretchColumn = 8;
 // 状态圆点直径（theme.SP_XS 上下留白里的 10 像素）。
 constexpr int kStatusDotSize = 10;
+// 合成音频攒到这么多字节才开始播（约 2.5 秒 mp3，cloud_page.py:56-58）。
+constexpr int kTtsStartThreshold = 8192;
+// 合成 5 秒没有新音频就收尾这条（cloud_page.py:1171）。
+constexpr int kSynthTimeoutMs = 5000;
+// 播书期间每秒上行一次 AUDIO_BOOK_PING（cloud_page.py:1398）。
+constexpr int kBookPingMs = 1000;
+// 等本机播放空闲的轮询间隔 100 毫秒（cloud_page.py:1386）。
+constexpr int kBookWaitStepMs = 100;
+// 等前导 TTS 播完最多 150 拍（15 秒，cloud_page.py:1384）。
+constexpr int kBookWaitStartTicks = 150;
+// 书被 TTS 顶替后最多等 600 拍（60 秒，cloud_page.py:1406）。
+constexpr int kBookWaitBargeTicks = 600;
+// 章节音频下载超时 30 秒（cloud_page.py:1373）。
+constexpr int kBookDownloadTimeoutMs = 30000;
+// 合成文件名清洗：这些字符与控制字符都换成下划线（cloud_page.py:46）。
+const char kFileNameRejects[] = "<>:\"/\\|?*";
+// 清洗后为空时的兜底文件名（cloud_page.py:46）。
+const char kSynthFallbackName[] = "tts";
+// 同名文件追加序号的起始值（cloud_page.py:49-52）。
+constexpr int kSynthDuplicateStart = 2;
+// 试听/播书都用 mp3，MCI 按 mpegvideo 打开。
+const char kMciType[] = "mpegvideo";
+// 两个 MCI 别名：TTS 一条、有声书一条，互不顶替。
+const char kMciTtsAlias[] = "joytts";
+const char kMciBookAlias[] = "joybook";
+// 临时文件名（cloud_page.py:218、1370）。
+const char kTtsTempName[] = "joyinside_tts_tmp.mp3";
+const char kBookTempName[] = "joyinside_book_tmp.mp3";
 // 原始帧日志的分隔线长度（cloud_page.py:1475）。
 constexpr int kFrameDividerChars = 60;
 // 状态点四种颜色，对齐 theme.py 的 ok/warn/danger/muted。
@@ -351,6 +393,110 @@ QString parenthesizedDigits(const QString &text)
     return text.mid(left + 1, right - left - 1);
 }
 
+// MCI 命令入口：winmm.dll 动态加载。这样播 mp3 不必为界面层加链接依赖（CMakeLists 归 lead）。
+#ifdef Q_OS_WIN
+using MciSendStringFn = unsigned long(__stdcall *)(const wchar_t *, wchar_t *, unsigned int, void *);
+
+// 取 winmm 的 mciSendStringW；取不到返回空，播放按不可用降级。
+MciSendStringFn mciEntry()
+{
+    static MciSendStringFn entry = []() -> MciSendStringFn
+    {
+        HMODULE module = LoadLibraryW(L"winmm.dll");
+        // 业务条件：系统里没有 winmm.dll，播放能力不存在。
+        if (module == nullptr)
+        {
+            return nullptr;
+        }
+        return reinterpret_cast<MciSendStringFn>(GetProcAddress(module, "mciSendStringW"));
+    }();
+    return entry;
+}
+
+// 执行一条 MCI 命令。参数说明：command 命令文本，status 非空时写回 MCI 的输出。返回成功与否。
+bool mciSend(const QString &command, QString *status)
+{
+    MciSendStringFn entry = mciEntry();
+    // 业务条件：mciSendStringW 取不到，命令发不出去。
+    if (entry == nullptr)
+    {
+        if (status != nullptr)
+        {
+            *status = QStringLiteral("winmm 不可用");
+        }
+        return false;
+    }
+    wchar_t buffer[128] = {0};
+    const std::wstring text = command.toStdWString();
+    const unsigned long code = entry(text.c_str(), buffer, 128, nullptr);
+    if (status != nullptr)
+    {
+        *status = QString::fromWCharArray(buffer);
+    }
+    return code == 0;
+}
+
+// 关掉一个别名，重复关安全。
+void mciClose(const char *alias)
+{
+    mciSend(QStringLiteral("close %1").arg(QLatin1String(alias)), nullptr);
+}
+
+// 用某个别名打开并播放一个文件。参数说明：path 文件路径，alias 别名。返回成功与否。
+bool mciPlayFile(const QString &path, const char *alias)
+{
+    mciClose(alias);
+    const QString quoted = QStringLiteral("\"%1\"").arg(QDir::toNativeSeparators(path));
+    // 业务条件：open 失败（文件坏了或格式不支持），后面 play 也没意义。
+    if (!mciSend(QStringLiteral("open %1 type %2 alias %3").arg(quoted, QLatin1String(kMciType),
+                                                             QLatin1String(alias)),
+                 nullptr))
+    {
+        return false;
+    }
+    return mciSend(QStringLiteral("play %1").arg(QLatin1String(alias)), nullptr);
+}
+
+// 查某个别名是否还在播。
+bool mciIsPlaying(const char *alias)
+{
+    QString status;
+    // 业务条件：status 命令失败（别名没开），按没在播处理。
+    if (!mciSend(QStringLiteral("status %1 mode").arg(QLatin1String(alias)), &status))
+    {
+        return false;
+    }
+    return status.trimmed() == QLatin1String("playing");
+}
+
+// MCI 是否可用：播不了就按 Python「pygame 不可用」的方式降级。
+bool mciAvailable()
+{
+    return mciEntry() != nullptr;
+}
+#else
+// 非 Windows 平台没有 MCI，播放能力统一按不可用处理。
+bool mciSend(const QString &, QString *)
+{
+    return false;
+}
+void mciClose(const char *)
+{
+}
+bool mciPlayFile(const QString &, const char *)
+{
+    return false;
+}
+bool mciIsPlaying(const char *)
+{
+    return false;
+}
+bool mciAvailable()
+{
+    return false;
+}
+#endif
+
 // 页面统一的样式：只用 qss，不引第三方控件（Gate 0 主题色，待 FB-439 换 token）。
 QString pageStyleSheet()
 {
@@ -382,12 +528,192 @@ QString pageStyleSheet()
 
 namespace pages
 {
+/*
+ * TTS 与播书共用的播放通道：边收边写临时 mp3，攒够阈值才开播（对齐 cloud_page.py:191-300 的 TtsPlayer）。
+ * 播放器不可用时 available() 为假，调用方按 Python「pygame 不可用」的文案降级，不影响落盘。
+ */
+struct CloudPage::Player
+{
+    /* 开新一轮 TTS：清缓冲、换临时文件。 */
+    void begin();
+    /* 收一段音频：追加写文件，攒够阈值且还没开播就开播。 */
+    void feed(const QByteArray &data);
+    /* 兜底播放：已在播返回真；已播过或没数据返回假（不重启，避免开头重复）。 */
+    bool play();
+    /* 停掉 TTS 播放。 */
+    void stopTts();
+    /* 播一个 mp3 文件（试听、有声书）。 */
+    bool playFile(const QString &path);
+    /* 播有声书：用另一个 MCI 别名，不被 TTS 顶替。 */
+    bool playBook(const QString &path);
+    /* 有声书是否还在播。 */
+    bool bookPlaying() const;
+    /* 本机是否有声音在放（TTS 或书）。 */
+    bool busy() const;
+    /* 停掉有声书播放。 */
+    void stopBook();
+
+    bool available() const
+    {
+        return mciAvailable();
+    }
+    QString error() const
+    {
+        return m_error;
+    }
+    int bufferedKb() const
+    {
+        return m_buffer.size() / 1024;
+    }
+    bool ttsWasPlaying() const
+    {
+        return m_ttsPlayed;
+    }
+    void resetTtsFlag()
+    {
+        m_ttsPlayed = false;
+    }
+    QString ttsPath() const
+    {
+        return m_ttsPath;
+    }
+
+    QByteArray m_buffer;      // 本轮收集到的 mp3 字节
+    QString m_ttsPath;        // 本轮临时文件路径
+    bool m_started = false;   // 本轮是否已经开播（防 EOF 重启重复开头）
+    bool m_ttsPlayed = false; // 本轮 TTS 是否真的播过（判书是否被顶替）
+    QString m_error;          // 最近一次失败原因
+};
+
+// 开新一轮 TTS 收集：清缓冲，换一个临时文件。
+void CloudPage::Player::begin()
+{
+    m_buffer.clear();
+    m_started = false;
+    m_ttsPath = QDir::tempPath() + QLatin1Char('/') + QLatin1String(kTtsTempName);
+    QFile file(m_ttsPath);
+    // 业务条件：旧文件被上次播放占着写不进去，按源码换带时间戳的文件名，绝不复用旧内容。
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate))
+    {
+        m_ttsPath = QDir::tempPath() + QStringLiteral("/joyinside_tts_%1.mp3")
+                                            .arg(QDateTime::currentMSecsSinceEpoch());
+    }
+}
+
+// 收一段音频：进缓冲、追加写盘，攒够阈值才开播。
+void CloudPage::Player::feed(const QByteArray &data)
+{
+    // 业务条件：播放通道不可用（没有 winmm），只留缓冲不播，落盘由合成逻辑自己负责。
+    m_buffer.append(data);
+    QFile file(m_ttsPath);
+    // 业务条件：临时文件能被追加打开，才把这段音频写进去。
+    if (!m_ttsPath.isEmpty() && file.open(QIODevice::Append))
+    {
+        file.write(data);
+    }
+    // 业务条件：还没开播且缓冲够了，开播（开播后不重启，避免 SDL 提前 EOF 造成重复开头）。
+    if (!m_started && m_buffer.size() >= kTtsStartThreshold)
+    {
+        m_started = playFile(m_ttsPath);
+        m_ttsPlayed = m_started;
+    }
+}
+
+// 兜底播放（TTS_COMPLETE / COMPLETE 时调用）。
+bool CloudPage::Player::play()
+{
+    // 业务条件：已经在播，不用再开。
+    if (mciIsPlaying(kMciTtsAlias))
+    {
+        return true;
+    }
+    // 业务条件：本轮已经播过或没有数据，不重启。
+    if (m_started || m_buffer.isEmpty() || m_ttsPath.isEmpty())
+    {
+        return false;
+    }
+    m_started = playFile(m_ttsPath);
+    m_ttsPlayed = m_started;
+    return m_started;
+}
+
+// 停掉 TTS 播放。
+void CloudPage::Player::stopTts()
+{
+    mciClose(kMciTtsAlias);
+}
+
+// 播一个 mp3 文件；失败把原因记下来给日志用。
+bool CloudPage::Player::playFile(const QString &path)
+{
+    // 业务条件：文件不存在或播放通道不可用，直接算失败。
+    if (path.isEmpty() || !QFile::exists(path) || !available())
+    {
+        m_error = available() ? QStringLiteral("文件不存在: ") + path : QStringLiteral("winmm 不可用");
+        return false;
+    }
+    // 业务条件：MCI 打不开或播不了（格式不支持、没有音频设备）。
+    if (!mciPlayFile(path, kMciTtsAlias))
+    {
+        m_error = QStringLiteral("MCI 播放失败");
+        return false;
+    }
+    return true;
+}
+
+// 播有声书：用 book 别名，TTS 顶不掉它。
+bool CloudPage::Player::playBook(const QString &path)
+{
+    // 业务条件：文件不存在或播放通道不可用，直接算失败。
+    if (path.isEmpty() || !QFile::exists(path) || !available())
+    {
+        m_error = available() ? QStringLiteral("文件不存在: ") + path : QStringLiteral("winmm 不可用");
+        return false;
+    }
+    // 业务条件：MCI 打不开或播不了。
+    if (!mciPlayFile(path, kMciBookAlias))
+    {
+        m_error = QStringLiteral("MCI 播放失败");
+        return false;
+    }
+    return true;
+}
+
+// 有声书是否还在播。
+bool CloudPage::Player::bookPlaying() const
+{
+    return mciIsPlaying(kMciBookAlias);
+}
+
+// 本机是否有声音在放：TTS 或书任意一个在播。
+bool CloudPage::Player::busy() const
+{
+    return mciIsPlaying(kMciTtsAlias) || mciIsPlaying(kMciBookAlias);
+}
+
+// 停掉有声书播放。
+void CloudPage::Player::stopBook()
+{
+    mciClose(kMciBookAlias);
+}
+
 // ---- 小工具 ---------------------------------------------------------------
 
-// 取 <数据目录>/mp3，合成结果与日志提示都用这个目录（cloud_page.py:421）。
+// 取合成结果的落盘目录：单测可指到临时目录，默认 <数据目录>/mp3（cloud_page.py:421）。
 QString CloudPage::mp3Dir() const
 {
+    // 业务条件：单测指定了别的目录，就写到那里。
+    if (!m_mp3DirOverride.isEmpty())
+    {
+        return m_mp3DirOverride;
+    }
     return paths::appDir() + QLatin1Char('/') + QLatin1String(kMp3DirName);
+}
+
+// 单测用：改合成结果的落盘目录；空串回到数据目录下的 mp3。
+void CloudPage::setMp3Directory(const QString &directory)
+{
+    m_mp3DirOverride = directory;
 }
 
 // 追加一行日志，并按上限裁剪，只留最近的若干行。
@@ -1049,7 +1375,7 @@ bool CloudPage::requireConnected()
 
 // ---- 对话与合成动作 -------------------------------------------------------
 
-// 点「发送」（FB-388）：t3 只做未连接拦截与文案；四帧上行等 t13 接 core 的帧接口。
+// 点「发送」：先打断在途回复，再重发会话开始帧，最后发 TEXT（FB-388）。
 void CloudPage::sendTextChat()
 {
     // 业务条件：未连接时先弹警告，不发帧。
@@ -1063,14 +1389,21 @@ void CloudPage::sendTextChat()
     {
         return;
     }
-    // core 的 JoyCloudClient 还没有 CLIENT_AUDIO_FINISH/CLIENT_INTERRUPT/TEXT 帧接口（t12 补），
-    // 界面层不重造协议帧，这里只记账并保留输入框内容，等 t13 接新接口。
-    appendFrameLine(QStringLiteral("E"),
-                    QStringLiteral("未实现: 缺 JoyCloudClient::sendInterrupt/sendTextChat (FB-388, 等 t13)"));
-    setStatus(QStringLiteral("未实现: 缺上行帧接口 (FB-388)"), Tone::Error);
+    // 顺序对齐 cloud_page.py:1127-1137：中断（AUDIO_FINISH + INTERRUPT）→ 会话帧 → TEXT 帧。
+    m_client->sendInterrupt();
+    m_client->sessionBegin();
+    const bool sent = m_client->sendTextChat(text);
+    m_chatInput->clear();
+    m_replyInflight = false;
+    m_player->begin();
+    appendChatLine(QStringLiteral("[TX] 我: %1").arg(text));
+    // 业务条件：TEXT 帧没发出去（没 mid 或刚断线），状态条要如实说，不报「已发送」。
+    setStatus(sent ? QStringLiteral("已发送, 等待 AI 回复 ...")
+                   : QStringLiteral("未发送: 连接已断开"),
+              sent ? Tone::Busy : Tone::Error);
 }
 
-// 点「打断」（FB-389）：同样只做未连接拦截，两帧上行等 t13。
+// 点「打断」：上行两条中断帧并停本机播放（FB-389）。
 void CloudPage::interruptReply()
 {
     // 业务条件：未连接时先弹警告，不发帧。
@@ -1078,9 +1411,11 @@ void CloudPage::interruptReply()
     {
         return;
     }
-    appendFrameLine(QStringLiteral("E"),
-                    QStringLiteral("未实现: 缺 JoyCloudClient::sendInterrupt (FB-389, 等 t13)"));
-    setStatus(QStringLiteral("未实现: 缺上行帧接口 (FB-389)"), Tone::Error);
+    m_client->sendInterrupt();
+    m_player->stopTts();
+    m_replyInflight = false;
+    appendChatLine(QStringLiteral("-- 已打断 --"));
+    setStatus(QStringLiteral("已打断"), Tone::Idle);
 }
 
 // 点「保存凭据」：七个输入框写回文件，状态条报结果（FB-383）。
@@ -1176,32 +1511,33 @@ bool CloudPage::fillSynthQueue(const QString &text, bool batch)
     return true;
 }
 
-// 推进合成队列：每条先记日志与状态，再试着发帧；队列空时写「完成」（FB-413、FB-418）。
+// 推进合成队列：取一条、发两条上行帧，然后等音频回来（FB-413、FB-415）。
 void CloudPage::startNextSynth()
 {
-    // 队列可能一次走完（没有音频回来时每条立即收尾），用循环推进，避免长批量递归爆栈。
-    while (true)
+    // 业务条件：队列已空，整轮结束，状态写「完成」。
+    if (m_synthQueue.isEmpty())
     {
-        // 业务条件：队列已空，整轮结束。
-        if (m_synthQueue.isEmpty())
-        {
-            m_synthActive = false;
-            m_synthStatus->setText(QStringLiteral("完成"));
-            appendChatLine(QStringLiteral("合成完成, 文件目录: %1").arg(mp3Dir()));
-            return;
-        }
-        m_synthCurrentText = m_synthQueue.takeFirst();
-        m_synthSeq += 1;
-        m_synthActive = true;
-        logSynthStart();
-        // 业务条件：帧发出去了，等 TTS_COMPLETE 或 5 秒无音频超时再收尾。
-        if (sendSynthFrames())
-        {
-            return;
-        }
-        // 业务条件：帧没发出去，本轮不会有音频回来，记一条并继续下一条。
-        appendChatLine(QStringLiteral("合成[%1] 无音频返回 (检查参数/服务端)").arg(m_synthSeq));
+        m_synthActive = false;
+        m_synthStatus->setText(QStringLiteral("完成"));
+        appendChatLine(QStringLiteral("合成完成, 文件目录: %1").arg(mp3Dir()));
+        return;
     }
+    m_synthCurrentText = m_synthQueue.takeFirst();
+    m_synthSeq += 1;
+    m_synthActive = true;
+    m_synthBuffer.clear();
+    logSynthStart();
+    // 业务条件：两条帧都发出去了，等二进制音频与 TTS_COMPLETE 收尾。
+    if (sendSynthFrames())
+    {
+        m_synthTimeout->start();
+        return;
+    }
+    // 业务条件：帧没发出去（断线或没有会话 mid），这条不算「无音频返回」，停掉队列并说明原因。
+    m_synthActive = false;
+    m_synthQueue.clear();
+    m_synthStatus->setText(QStringLiteral("发送失败"));
+    appendChatLine(QStringLiteral("合成[%1] 未发送: 连接已断开或没有会话 mid").arg(m_synthSeq));
 }
 
 // 记一条合成开始：对话日志写前 24 字，状态写前 18 字（FB-415、FB-418）。
@@ -1215,22 +1551,131 @@ void CloudPage::logSynthStart()
                                .arg(m_synthCurrentText.left(kSynthStatusChars)));
 }
 
-// 发语音配置帧与合成帧；返回假表示没发出去（FB-402、FB-415）。
+// 发语音配置帧与合成帧；返回假表示有帧没发出去（FB-402、FB-415）。
 bool CloudPage::sendSynthFrames()
 {
-    // core 的 JoyCloudClient 的帧接口还没接（t13 接），这里不重造协议帧，
-    // 只把缺失点记进原始帧日志，由调用方按「没有音频」收尾。
-    appendFrameLine(QStringLiteral("E"), QStringLiteral(
-        "未实现: 缺 JoyCloudClient::updateVoiceConfig/sendTtsSynthesis (FB-402/415, 等 t13)"));
-    return false;
+    const SynthParams params = readSynthParams();
+    // 语音配置：采样率按整数传，语速/音量按浮点传，0 值与空音色由 core 决定不写字段（FB-402）。
+    const bool configured = m_client->updateVoiceConfig(
+        params.sampleRate.toInt(), params.speed.toDouble(), params.volume.toDouble(),
+        params.voiceId, QString());
+    std::optional<double> pitch;
+    // 业务条件：音调下拉不是空文本，才把 pitch 按浮点带上（cloud_page.py:887）。
+    if (!params.pitch.isEmpty())
+    {
+        pitch = params.pitch.toDouble();
+    }
+    const bool requested = m_client->sendTtsSynthesis(m_synthCurrentText, pitch, params.emotion);
+    return configured && requested;
 }
 
-// 点「试听」：播放通道不在本页职责内，等 t13 与合成落盘一起接（FB-419 试听按钮）。
+// 当前条收尾：有音频就落盘，然后推进队列（FB-416、FB-417）。
+void CloudPage::finishCurrentSynth()
+{
+    // 业务条件：不在合成里，重复收尾直接返回。
+    if (!m_synthActive)
+    {
+        return;
+    }
+    m_synthTimeout->stop();
+    m_synthActive = false;
+    // 业务条件：本轮一帧音频都没有，按源码提示检查参数并进入下一条。
+    if (m_synthBuffer.isEmpty())
+    {
+        appendChatLine(QStringLiteral("合成[%1] 无音频返回 (检查参数/服务端)").arg(m_synthSeq));
+        startNextSynth();
+        return;
+    }
+    QDir().mkpath(mp3Dir());
+    const QString path = synthOutputPath(m_synthCurrentText);
+    QFile file(path);
+    // 业务条件：文件写不进去，记一条保存失败并继续下一条。
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate))
+    {
+        appendChatLine(QStringLiteral("保存失败: %1").arg(file.errorString()));
+        startNextSynth();
+        return;
+    }
+    file.write(m_synthBuffer);
+    file.close();
+    m_lastSynthPath = path;
+    appendChatLine(QStringLiteral("合成[%1] 已保存: %2 (%3 KB)")
+                       .arg(m_synthSeq)
+                       .arg(path)
+                       .arg(m_synthBuffer.size() / 1024));
+    m_synthStatus->setText(QStringLiteral("已保存: %1").arg(QFileInfo(path).fileName()));
+    startNextSynth();
+}
+
+// 5 秒没有新音频帧：按源码收尾本条（FB-417）。
+void CloudPage::handleSynthTimeout()
+{
+    // 业务条件：音频刚收完、已经不在合成里，超时不再重复收尾。
+    if (!m_synthActive)
+    {
+        return;
+    }
+    appendChatLine(QStringLiteral("合成[%1] 超时(5s 无音频), 结束本条").arg(m_synthSeq));
+    finishCurrentSynth();
+}
+
+// 合成结果路径：按 cloud_page.py:46 清洗文件名并处理同名（FB-416）。
+QString CloudPage::synthOutputPath(const QString &text) const
+{
+    QString name;
+    for (const QChar symbol : text)
+    {
+        // 业务条件：文件系统敏感字符与控制字符都换成下划线。
+        const bool reject = symbol < QChar(0x20)
+            || QLatin1String(kFileNameRejects).contains(symbol);
+        name.append(reject ? QLatin1Char('_') : symbol);
+    }
+    name = name.trimmed();
+    // 业务条件：源码还去掉结尾的点和空格（Windows 文件名不允许以它们结尾）。
+    while (name.endsWith(QLatin1Char('.')) || name.endsWith(QLatin1Char(' ')))
+    {
+        name.chop(1);
+    }
+    // 业务条件：清洗完什么都不剩，用固定兜底名。
+    if (name.isEmpty())
+    {
+        name = QLatin1String(kSynthFallbackName);
+    }
+    // 业务条件：名字本身以 .mp3 结尾，先去掉再拼，避免出现 xx.mp3.mp3。
+    if (name.endsWith(QLatin1String(".mp3"), Qt::CaseInsensitive))
+    {
+        name.chop(4);
+    }
+    QString path = mp3Dir() + QLatin1Char('/') + name + QLatin1String(".mp3");
+    int index = kSynthDuplicateStart;
+    // 业务条件：同名文件已存在，依次追加 _2、_3…（上限 999 防死循环）。
+    while (QFile::exists(path) && index < 1000)
+    {
+        path = mp3Dir() + QLatin1Char('/') + name + QStringLiteral("_%1.mp3").arg(index);
+        ++index;
+    }
+    return path;
+}
+
+// 点「试听」：播最近一次合成结果（FB-419 试听按钮）。
 void CloudPage::previewLastSynth()
 {
-    appendFrameLine(QStringLiteral("E"),
-                    QStringLiteral("未实现: Qt 版还没接入音频播放通道 (试听, 等 t13)"));
-    setStatus(QStringLiteral("未实现: 没有音频播放通道 (试听)"), Tone::Error);
+    // 业务条件：还没有合成结果，按源码提示先点「合成」。
+    if (m_lastSynthPath.isEmpty() || !QFile::exists(m_lastSynthPath))
+    {
+        showNotice(NoticeKind::Info, QStringLiteral("提示"),
+                   QStringLiteral("还没有合成结果, 先点「合成」"));
+        return;
+    }
+    // 业务条件：播放通道不可用，按 Python「pygame 不可用」的口径提示。
+    if (!m_player->available())
+    {
+        showNotice(NoticeKind::Info, QStringLiteral("提示"),
+                   QStringLiteral("TTS 播放不可用, 无法试听"));
+        return;
+    }
+    m_player->playFile(m_lastSynthPath);
+    appendChatLine(QStringLiteral("试听: %1").arg(m_lastSynthPath));
 }
 
 // 清空当前日志分页。
@@ -1490,24 +1935,32 @@ void CloudPage::onTtsSentenceStart(const QJsonObject &eventData)
     showAiText(eventData.value(QStringLiteral("text")).toString());
 }
 
-// 一条 TTS 收完：合成模式收尾本条，对话模式置状态（FB-424）。
+// 一条 TTS 收完：合成模式收尾本条，对话模式兜底播放（FB-424）。
 void CloudPage::onTtsComplete(const QJsonObject &eventData)
 {
     Q_UNUSED(eventData);
     // 业务条件：合成模式只由 TTS_COMPLETE 或超时收尾本条，不进对话状态。
     if (m_synthActive)
     {
-        appendChatLine(QStringLiteral("合成[%1] 收尾: 缺 core 二进制帧数据，未落盘 (FB-416, 等 t13)")
-                           .arg(m_synthSeq));
-        m_synthActive = false;
-        m_synthQueue.clear();
-        m_synthStatus->setText(QStringLiteral("未实现: 缺二进制帧数据 (FB-416)"));
+        finishCurrentSynth();
         return;
     }
     m_replyInflight = false;
-    // 业务条件：本轮没收到音频字节（core 只发摘要），按源码的「无 TTS 音频」分支记日志。
-    appendChatLine(QStringLiteral("(本轮无 TTS 音频, 跳过播放)"));
+    // 业务条件：本轮有音频且还没播，兜底播一次；播不了按源码记「本轮无 TTS 音频」。
+    if (m_player->play())
+    {
+        appendChatLine(QStringLiteral("(TTS 音频播放中 ... %1 KB)").arg(m_player->bufferedKb()));
+    }
+    else
+    {
+        appendChatLine(QStringLiteral("(本轮无 TTS 音频, 跳过播放)"));
+    }
     setStatus(QStringLiteral("AI 回复播放中 ..."), Tone::Ok);
+    // 业务条件：有等待中的书且还没开始下行，前导 TTS 收完就启动章节下载。
+    if (!m_book.url.isEmpty() && !m_book.started)
+    {
+        startBook();
+    }
 }
 
 // 一轮回复结束：清在途标志并回到会话就绪（FB-425）。
@@ -1520,6 +1973,11 @@ void CloudPage::onReplyComplete(const QJsonObject &eventData)
         return;
     }
     m_replyInflight = false;
+    // 业务条件：音频晚到（TTS_COMPLETE 时还没收完），在这里补播一次。
+    if (m_player->play())
+    {
+        appendChatLine(QStringLiteral("(TTS 音频播放中 ...)"));
+    }
     setStatus(QStringLiteral("🟢 会话就绪, 可以发文字了"), Tone::Ok);
 }
 
@@ -1547,6 +2005,9 @@ void CloudPage::onVoiceChatExit(const QJsonObject &eventData)
 {
     Q_UNUSED(eventData);
     m_chatReady = false;
+    // 业务条件：会话结束时停掉本机还在放的声音（FB-427）。
+    m_player->stopTts();
+    m_player->stopBook();
     appendChatLine(QStringLiteral("-- 对话结束 --"));
     setStatus(QStringLiteral("已连接, 会话已结束"), Tone::Ok);
 }
@@ -1558,30 +2019,237 @@ void CloudPage::onEmptyContent(const QJsonObject &eventData)
     appendChatLine(QStringLiteral("(空回复, 无内容)"));
 }
 
-// 有声书下发事件：只落 PLAY/STOP 的日志，下载与播放等 core 扩展（FB-433）。
+// 有声书下发事件：PLAY 记参数并按 includeTTS 决定是否立刻开始，STOP 停止（FB-433）。
 void CloudPage::handleBookEvent(const QString &eventType, const QJsonObject &eventData)
 {
-    // 业务条件：下发播书，记 bookId、chapterId 与 includeTTS。
+    // 业务条件：下发播书，先落参数再决定什么时候开始下载。
     if (eventType == QLatin1String("AUDIO_BOOK_PLAY"))
     {
+        m_book.bookId = eventData.value(QStringLiteral("bookId")).toString();
+        m_book.chapterId = eventData.value(QStringLiteral("chapterId")).toString();
+        m_book.url = eventData.value(QStringLiteral("audioURL")).toString();
+        m_book.includeTts = eventData.value(QStringLiteral("includeTTS")).toBool(true);
+        m_book.started = false;
         appendChatLine(QStringLiteral("云端下发播书: book=%1 chapter=%2 includeTTS=%3")
-                           .arg(eventData.value(QStringLiteral("bookId")).toString(),
-                                eventData.value(QStringLiteral("chapterId")).toString(),
-                                eventData.value(QStringLiteral("includeTTS")).toBool(true)
-                                    ? QStringLiteral("True") : QStringLiteral("False")));
-        appendFrameLine(QStringLiteral("E"), QStringLiteral(
-            "未实现: 有声书下载播放等 core 二进制帧与音频通道 (FB-434..437, 等 t13)"));
+                           .arg(m_book.bookId, m_book.chapterId,
+                                m_book.includeTts ? QStringLiteral("True") : QStringLiteral("False")));
+        // 业务条件：没有前导 TTS，直接开始下载播放。
+        if (!m_book.includeTts)
+        {
+            startBook();
+        }
         return;
     }
     // 业务条件：下发停止播书。
     if (eventType == QLatin1String("AUDIO_BOOK_STOP"))
     {
         appendChatLine(QStringLiteral("云端下发停止播书"));
-        appendFrameLine(QStringLiteral("E"), QStringLiteral(
-            "未实现: 有声书停止需先有播放通道 (FB-438, 等 t13)"));
+        stopBook();
         return;
     }
     // AUDIO_BOOK_PANG 是服务端保活回执，源码直接忽略。
+}
+
+// 开始播书：上行 AUDIO_BOOK_PLAY 并起章节下载（FB-434）。
+void CloudPage::startBook()
+{
+    // 业务条件：没有音频地址或已经启动过，不重复上行。
+    if (m_book.url.isEmpty() || m_book.started)
+    {
+        return;
+    }
+    m_book.started = true;
+    appendChatLine(QStringLiteral("开始播书: 上行 AUDIO_BOOK_PLAY, 下载章节音频 ..."));
+    m_client->bookPlay(m_book.bookId, m_book.chapterId);
+    startBookDownload();
+}
+
+// 拉章节音频到临时文件（FB-435）：超时 30 秒，边收边写。
+void CloudPage::startBookDownload()
+{
+    m_bookTempPath = QDir::tempPath() + QLatin1Char('/') + QLatin1String(kBookTempName);
+    m_bookFile = new QFile(m_bookTempPath, this);
+    // 业务条件：临时文件打不开，按播书失败收尾。
+    if (!m_bookFile->open(QIODevice::WriteOnly | QIODevice::Truncate))
+    {
+        appendFrameLine(QStringLiteral("E"), QStringLiteral("播书失败: 写不了临时文件"));
+        clearBook();
+        return;
+    }
+    QNetworkRequest request{QUrl(m_book.url)};
+    request.setTransferTimeout(kBookDownloadTimeoutMs);
+    m_bookReply = m_network->get(request);
+    connect(m_bookReply, &QNetworkReply::readyRead, this, [this]()
+    {
+        // 业务条件：文件还开着就把新收到的字节写进去。
+        if (m_bookFile != nullptr)
+        {
+            m_bookFile->write(m_bookReply->readAll());
+        }
+    });
+    connect(m_bookReply, &QNetworkReply::finished, this, &CloudPage::onBookDownloadFinished);
+}
+
+// 章节下载结束：失败记「播书失败」，成功就等本机播放空闲（FB-435）。
+void CloudPage::onBookDownloadFinished()
+{
+    // 先把成员摘下来再处理：abort() 会同步再发一次 finished，不摘指针就会重入。
+    QNetworkReply *reply = m_bookReply;
+    QFile *file = m_bookFile;
+    m_bookReply = nullptr;
+    m_bookFile = nullptr;
+    if (reply != nullptr)
+    {
+        reply->disconnect(this);
+    }
+    if (file != nullptr)
+    {
+        file->close();
+        file->deleteLater();
+    }
+    QString error;
+    // 业务条件：回复对象还在且出错，取原因文本。
+    if (reply != nullptr && reply->error() != QNetworkReply::NoError)
+    {
+        error = reply->errorString();
+    }
+    if (reply != nullptr)
+    {
+        reply->deleteLater();
+    }
+    // 业务条件：下载失败，按源码往原始帧写「播书失败: <原因>」并放弃这一本。
+    if (!error.isEmpty())
+    {
+        appendFrameLine(QStringLiteral("E"), QStringLiteral("播书失败: %1").arg(error));
+        clearBook();
+        return;
+    }
+    // 业务条件：播放通道不可用，按 Python「pygame 不可用」的口径记一条并放弃。
+    if (!m_player->available())
+    {
+        appendChatLine(QStringLiteral("TTS 播放不可用, 无法播放有声书"));
+        clearBook();
+        return;
+    }
+    waitForTtsIdle(BookWaitPurpose::BeforeStart);
+}
+
+// 等本机播放空闲：100 毫秒一拍，直到空闲或到上限（cloud_page.py:1384-1389、1406-1409）。
+void CloudPage::waitForTtsIdle(BookWaitPurpose purpose)
+{
+    m_bookWaitPurpose = purpose;
+    m_bookWaitTicks = 0;
+    m_bookWaitTimer->start();
+}
+
+// 等空闲的轮询回调：空闲后按用途开播或从头重放（FB-435、FB-437）。
+void CloudPage::bookWaitTick()
+{
+    m_bookWaitTicks += 1;
+    const int limit = (m_bookWaitPurpose == BookWaitPurpose::BeforeStart) ? kBookWaitStartTicks
+                                                                         : kBookWaitBargeTicks;
+    // 业务条件：本机还在放声音且没等够上限，继续等下一拍。
+    if (m_player->busy() && m_bookWaitTicks < limit)
+    {
+        return;
+    }
+    m_bookWaitTimer->stop();
+    // 业务条件：等的是「开始放书」，直接开播。
+    if (m_bookWaitPurpose == BookWaitPurpose::BeforeStart)
+    {
+        beginBookPlayback();
+        return;
+    }
+    // 业务条件：等的是「被 TTS 顶替后重放」，书还在就从头重放并继续保活。
+    if (!m_bookTempPath.isEmpty() && m_player->playBook(m_bookTempPath))
+    {
+        m_bookPingTimer->start();
+    }
+}
+
+// 真正开始放书：开播并起 1 秒保活（FB-435）。
+void CloudPage::beginBookPlayback()
+{
+    // 业务条件：播不了（文件坏、没有播放设备），记一条并放弃这一本。
+    if (!m_player->playBook(m_bookTempPath))
+    {
+        appendChatLine(QStringLiteral("TTS 播放不可用, 无法播放有声书"));
+        clearBook();
+        return;
+    }
+    appendChatLine(QStringLiteral("🎵 有声书开始播放"));
+    m_bookPingTimer->start();
+}
+
+// 播书保活：每秒上行一次 PING，并判断书是播完还是被 TTS 顶替（FB-436、FB-437）。
+void CloudPage::bookPingTick()
+{
+    m_client->bookPing();
+    // 业务条件：书还在播，只发保活。
+    if (m_player->bookPlaying())
+    {
+        return;
+    }
+    // 业务条件：本轮 TTS 播过（用户插话触发的 barge-in），书是被顶替的，不算播完。
+    if (m_player->ttsWasPlaying())
+    {
+        m_player->resetTtsFlag();
+        waitForTtsIdle(BookWaitPurpose::AfterBargeIn);
+        return;
+    }
+    finishBookNaturally();
+}
+
+// 自然播完：补发 finish=true 的 STOP 并清状态（FB-436）。
+void CloudPage::finishBookNaturally()
+{
+    m_bookPingTimer->stop();
+    m_bookWaitTimer->stop();
+    // 业务条件：还连着且当前这本书没被换掉，才补发播完上报。
+    if (m_client->isConnected() && !m_book.bookId.isEmpty())
+    {
+        m_client->bookStop(m_book.bookId, m_book.chapterId, 0, true);
+    }
+    appendChatLine(QStringLiteral("有声书播放结束"));
+    clearBook();
+}
+
+// 停止播书：停保活、停播放、按连接状决定是否上行 finish=false 的 STOP（FB-438）。
+void CloudPage::stopBook()
+{
+    m_bookPingTimer->stop();
+    m_bookWaitTimer->stop();
+    m_player->stopBook();
+    // 业务条件：还连着且有当前书，才上行「停止」帧。
+    if (m_client->isConnected() && !m_book.bookId.isEmpty())
+    {
+        m_client->bookStop(m_book.bookId, m_book.chapterId, 0, false);
+    }
+    appendChatLine(QStringLiteral("有声书已停止"));
+    clearBook();
+}
+
+// 清掉当前书参数与下载句柄；不动上行帧，调用方决定发什么。
+void CloudPage::clearBook()
+{
+    m_book = BookState();
+    m_bookTempPath.clear();
+    // 先摘成员再 abort：abort() 会同步触发 finished，重入时不能还看到旧指针。
+    QNetworkReply *reply = m_bookReply;
+    QFile *file = m_bookFile;
+    m_bookReply = nullptr;
+    m_bookFile = nullptr;
+    if (reply != nullptr)
+    {
+        reply->disconnect(this);
+        reply->abort();
+        reply->deleteLater();
+    }
+    if (file != nullptr)
+    {
+        file->close();
+        file->deleteLater();
+    }
 }
 
 // AI 文本统一入口：与上一条相同则不重复写（FB-423）。
@@ -1622,6 +2290,20 @@ void CloudPage::appendTimbreOption(const QString &voiceId, const QString &voiceN
     }
 }
 
+// 下行二进制帧：合成中进本条缓冲，否则交播放通道（FB-432）。
+void CloudPage::onBinaryData(const QByteArray &bytes)
+{
+    // 业务条件：合成模式，音频进本条缓冲并刷新 5 秒超时。
+    if (m_synthActive)
+    {
+        m_synthBuffer.append(bytes);
+        m_synthTimeout->start();
+        return;
+    }
+    // 业务条件：对话模式，音频交本机播放通道边收边播。
+    m_player->feed(bytes);
+}
+
 // 把客户端信号接到本页（连接流程与收发帧都靠它）。
 void CloudPage::wireClient()
 {
@@ -1632,6 +2314,8 @@ void CloudPage::wireClient()
     connect(m_client, &transport::JoyCloudClient::tokenFailed, this, &CloudPage::onTokenFailed);
     connect(m_client, &transport::JoyCloudClient::txFrame, this, &CloudPage::onTxFrame);
     connect(m_client, &transport::JoyCloudClient::rxFrame, this, &CloudPage::onRxFrame);
+    // 二进制帧的原始字节：合成落盘与 TTS 播放都要它（FB-432）。
+    connect(m_client, &transport::JoyCloudClient::binaryReceived, this, &CloudPage::onBinaryData);
 }
 
 // 构造页面：读凭据、建客户端与两种通道、搭界面、填输入框。
@@ -1651,6 +2335,19 @@ CloudPage::CloudPage(QWidget *parent)
     m_client->setWsTransport(m_ws);
     wireClient();
 
+    m_player = new Player();
+    m_network = new QNetworkAccessManager(this);
+    m_synthTimeout = new QTimer(this);
+    m_synthTimeout->setSingleShot(true);
+    m_synthTimeout->setInterval(kSynthTimeoutMs);
+    connect(m_synthTimeout, &QTimer::timeout, this, &CloudPage::handleSynthTimeout);
+    m_bookPingTimer = new QTimer(this);
+    m_bookPingTimer->setInterval(kBookPingMs);
+    connect(m_bookPingTimer, &QTimer::timeout, this, &CloudPage::bookPingTick);
+    m_bookWaitTimer = new QTimer(this);
+    m_bookWaitTimer->setInterval(kBookWaitStepMs);
+    connect(m_bookWaitTimer, &QTimer::timeout, this, &CloudPage::bookWaitTick);
+
     QVBoxLayout *layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);
@@ -1660,12 +2357,24 @@ CloudPage::CloudPage(QWidget *parent)
     fillCredentialInputs();
     refreshBotIdLabel();
     m_chatInput->installEventFilter(this);
+    // 业务条件：播放通道不可用（没有 winmm 或没有音频设备），按源码记一条降级提示。
+    if (!m_player->available())
+    {
+        appendChatLine(QStringLiteral("TTS 播放不可用: %1 (没有可用的 Windows 音频通道)")
+                           .arg(m_player->error().isEmpty() ? QStringLiteral("winmm 不可用")
+                                                            : m_player->error()));
+    }
 }
 
-// 析构页面：先断开链路，避免关窗口时还留着心跳与回调。
+// 析构页面：先断开链路、停播，避免关窗口时还留着心跳与下载。
 CloudPage::~CloudPage()
 {
     m_client->disconnectWss();
+    m_player->stopTts();
+    m_player->stopBook();
+    clearBook();
+    delete m_player;
+    m_player = nullptr;
 }
 
 // ---- 对外接口与测试注入 ---------------------------------------------------

@@ -1,5 +1,6 @@
 ﻿#include <QComboBox>
 #include <QFile>
+#include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLabel>
@@ -78,6 +79,12 @@ public:
     void makeText(const QString &text)
     {
         emit textReceived(text);
+    }
+
+    /* 造一条下行二进制帧（合成 mp3 与 TTS 音频都走它）。 */
+    void makeBinary(const QByteArray &data)
+    {
+        emit binaryReceived(data);
     }
 
     QUrl openedUrl;              // 建链地址
@@ -201,6 +208,12 @@ private slots:
     void synthGuardsAndQueue();
     void rxEventsUpdateChatLog();
     void hintTextsMatchSource();
+    void sendTextChatSendsFourFrames();
+    void interruptSendsTwoFrames();
+    void synthSendsConfigThenSynthesisFrames();
+    void synthAudioLandsInMp3WithCleanName();
+    void bookPlayAndStopSendFrames();
+    void synthTimeoutEndsCurrentItem();
 };
 
 /* FB-380：凭据区默认折叠，点「显示凭据」后展开。 */
@@ -531,13 +544,27 @@ void TestCloudPage::synthGuardsAndQueue()
         ->setPlainText(QStringLiteral("第一行\n第二行"));
     button(page, QStringLiteral("cloudBatchSynthButton"))->click();
     QCOMPARE(page.notices.size(), 2);
+    /* 第一条已经发出去，状态是「合成中 1: ...」，等音频回来才收尾 */
     QCOMPARE(page.findChild<QLabel *>(QStringLiteral("cloudSynthStatus"))->text(),
-             QStringLiteral("完成"));
+             QStringLiteral("合成中 1: 第一行 ..."));
     const QString chatLog = logText(page, QStringLiteral("cloudChatLog"));
     QVERIFY(chatLog.contains(QStringLiteral("批量合成 2 条 ...")));
     QVERIFY(chatLog.contains(QStringLiteral("合成[1]: 第一行")));
-    QVERIFY(chatLog.contains(QStringLiteral("合成[2]: 第二行")));
-    QVERIFY(chatLog.contains(QStringLiteral("合成完成, 文件目录: ")));
+
+    /* 每条都喂一段音频 + TTS_COMPLETE 收尾，队列跑完后状态写「完成」 */
+    page.setMp3Directory(dir.filePath(QStringLiteral("mp3")));
+    for (int round = 0; round < 2; ++round)
+    {
+        ws.makeBinary(QByteArray(2048, 'm'));
+        ws.makeText(QStringLiteral(R"({"contentType":"EVENT","content":{)"
+                                   R"("eventType":"TTS_COMPLETE"}})"));
+    }
+    QCOMPARE(page.findChild<QLabel *>(QStringLiteral("cloudSynthStatus"))->text(),
+             QStringLiteral("完成"));
+    QVERIFY(logText(page, QStringLiteral("cloudChatLog"))
+                .contains(QStringLiteral("合成[2]: 第二行")));
+    QVERIFY(logText(page, QStringLiteral("cloudChatLog"))
+                .contains(QStringLiteral("合成完成, 文件目录: ")));
 }
 
 /* FB-420..431：下行事件改状态条、追加音色、写对话日志并去重。 */
@@ -609,6 +636,235 @@ void TestCloudPage::hintTextsMatchSource()
     QCOMPARE(tabs->tabText(1), QStringLiteral("原始帧"));
     tabs->setCurrentIndex(1);
     QCOMPARE(page.findChild<QStackedWidget *>(QStringLiteral("cloudLogPages"))->currentIndex(), 1);
+}
+
+/* FB-388：点「发送」按 AUDIO_FINISH → INTERRUPT → VOICE_CHAT_UPDATE → TEXT 四条顺序上行。 */
+void TestCloudPage::sendTextChatSendsFourFrames()
+{
+    QTemporaryDir dir;
+    FakeHttpTransport http;
+    FakeWsTransport ws;
+    RecordingCloudPage page;
+    page.setCredentialsFile(dir.filePath(QStringLiteral("credentials.json")));
+    page.setHttpTransport(&http);
+    page.setWsTransport(&ws);
+    connectPage(page, http, ws);
+    QCOMPARE(ws.sentTexts.size(), 1); /* 会话开始帧 */
+
+    QTextEdit *input = page.findChild<QTextEdit *>(QStringLiteral("cloudChatInput"));
+    input->setPlainText(QStringLiteral("你好"));
+    button(page, QStringLiteral("cloudSendButton"))->click();
+
+    QCOMPARE(ws.sentTexts.size(), 5);
+    const QJsonObject finish = QJsonDocument::fromJson(ws.sentTexts.at(1).toUtf8()).object();
+    QCOMPARE(finish.value(QStringLiteral("content")).toObject()
+                 .value(QStringLiteral("eventType")).toString(),
+             QStringLiteral("CLIENT_AUDIO_FINISH"));
+    const QJsonObject interrupt = QJsonDocument::fromJson(ws.sentTexts.at(2).toUtf8()).object();
+    QCOMPARE(interrupt.value(QStringLiteral("content")).toObject()
+                 .value(QStringLiteral("eventType")).toString(),
+             QStringLiteral("CLIENT_INTERRUPT"));
+    const QJsonObject session = QJsonDocument::fromJson(ws.sentTexts.at(3).toUtf8()).object();
+    QCOMPARE(session.value(QStringLiteral("content")).toObject()
+                 .value(QStringLiteral("eventType")).toString(),
+             QStringLiteral("CLIENT_VOICE_CHAT_UPDATE"));
+    const QJsonObject text = QJsonDocument::fromJson(ws.sentTexts.at(4).toUtf8()).object();
+    QCOMPARE(text.value(QStringLiteral("contentType")).toString(), QStringLiteral("TEXT"));
+    QCOMPARE(text.value(QStringLiteral("content")).toObject()
+                 .value(QStringLiteral("input")).toString(),
+             QStringLiteral("你好"));
+    /* TEXT 用新的 mid，和会话帧的 mid 不是一个 */
+    QVERIFY(text.value(QStringLiteral("mid")).toString()
+            != session.value(QStringLiteral("mid")).toString());
+
+    QCOMPARE(input->toPlainText(), QString());
+    QVERIFY(logText(page, QStringLiteral("cloudChatLog")).contains(QStringLiteral("[TX] 我: 你好")));
+    QCOMPARE(statusText(page), QStringLiteral("已发送, 等待 AI 回复 ..."));
+}
+
+/* FB-389：点「打断」上行两条中断帧、写日志并把状态改成「已打断」。 */
+void TestCloudPage::interruptSendsTwoFrames()
+{
+    QTemporaryDir dir;
+    FakeHttpTransport http;
+    FakeWsTransport ws;
+    RecordingCloudPage page;
+    page.setCredentialsFile(dir.filePath(QStringLiteral("credentials.json")));
+    page.setHttpTransport(&http);
+    page.setWsTransport(&ws);
+    connectPage(page, http, ws);
+
+    button(page, QStringLiteral("cloudInterruptButton"))->click();
+    QCOMPARE(ws.sentTexts.size(), 3);
+    const QJsonObject finish = QJsonDocument::fromJson(ws.sentTexts.at(1).toUtf8()).object();
+    QCOMPARE(finish.value(QStringLiteral("content")).toObject()
+                 .value(QStringLiteral("eventType")).toString(),
+             QStringLiteral("CLIENT_AUDIO_FINISH"));
+    const QJsonObject interrupt = QJsonDocument::fromJson(ws.sentTexts.at(2).toUtf8()).object();
+    QCOMPARE(interrupt.value(QStringLiteral("content")).toObject()
+                 .value(QStringLiteral("eventType")).toString(),
+             QStringLiteral("CLIENT_INTERRUPT"));
+    QVERIFY(logText(page, QStringLiteral("cloudChatLog")).contains(QStringLiteral("-- 已打断 --")));
+    QCOMPARE(statusText(page), QStringLiteral("已打断"));
+}
+
+/* FB-402/415：合成先发语音配置帧（采样率字符串、音量语速数字），再发合成帧（pitch/emotion）。 */
+void TestCloudPage::synthSendsConfigThenSynthesisFrames()
+{
+    QTemporaryDir dir;
+    FakeHttpTransport http;
+    FakeWsTransport ws;
+    RecordingCloudPage page;
+    page.setCredentialsFile(dir.filePath(QStringLiteral("credentials.json")));
+    page.setHttpTransport(&http);
+    page.setWsTransport(&ws);
+    page.setMp3Directory(dir.filePath(QStringLiteral("mp3")));
+    connectPage(page, http, ws);
+
+    page.findChild<QTextEdit *>(QStringLiteral("cloudSynthText"))
+        ->setPlainText(QStringLiteral("第一句"));
+    button(page, QStringLiteral("cloudSynthButton"))->click();
+    QCOMPARE(ws.sentTexts.size(), 3);
+
+    const QJsonObject config = QJsonDocument::fromJson(ws.sentTexts.at(1).toUtf8()).object();
+    QCOMPARE(config.value(QStringLiteral("content")).toObject()
+                 .value(QStringLiteral("eventType")).toString(),
+             QStringLiteral("CLIENT_VOICE_CHAT_UPDATE"));
+    const QJsonObject audio = config.value(QStringLiteral("content")).toObject()
+                                  .value(QStringLiteral("eventData")).toObject()
+                                  .value(QStringLiteral("audio")).toObject();
+    QCOMPARE(audio.value(QStringLiteral("output")).toObject()
+                 .value(QStringLiteral("codec")).toString(),
+             QStringLiteral("mp3"));
+    /* 采样率在源码里是字符串（joyinside_client.py:354），不能写成数字 */
+    QCOMPARE(audio.value(QStringLiteral("output")).toObject()
+                 .value(QStringLiteral("sampleRate")).toString(),
+             QStringLiteral("16000"));
+    const QJsonObject timbre = audio.value(QStringLiteral("timbre")).toObject();
+    QCOMPARE(timbre.value(QStringLiteral("voiceId")).toString(), QStringLiteral("40228"));
+    QCOMPARE(timbre.value(QStringLiteral("voiceSpeed")).toDouble(), 1.0);
+    QCOMPARE(timbre.value(QStringLiteral("voiceVolume")).toDouble(), 5.0);
+
+    const QJsonObject synth = QJsonDocument::fromJson(ws.sentTexts.at(2).toUtf8()).object();
+    QCOMPARE(synth.value(QStringLiteral("content")).toObject()
+                 .value(QStringLiteral("eventType")).toString(),
+             QStringLiteral("CLIENT_INPUT_TEXT_TO_SPEECH"));
+    const QJsonObject data = synth.value(QStringLiteral("content")).toObject()
+                                 .value(QStringLiteral("eventData")).toObject();
+    QCOMPARE(data.value(QStringLiteral("text")).toString(), QStringLiteral("第一句"));
+    QCOMPARE(data.value(QStringLiteral("pitch")).toDouble(), 0.0);
+    QCOMPARE(data.value(QStringLiteral("emotion")).toString(), QStringLiteral("0"));
+}
+
+/* FB-416：BINARY 音频按清洗后的文件名落盘，同名再合成时追加 _2。 */
+void TestCloudPage::synthAudioLandsInMp3WithCleanName()
+{
+    QTemporaryDir dir;
+    const QString mp3Dir = dir.filePath(QStringLiteral("mp3"));
+    FakeHttpTransport http;
+    FakeWsTransport ws;
+    RecordingCloudPage page;
+    page.setCredentialsFile(dir.filePath(QStringLiteral("credentials.json")));
+    page.setHttpTransport(&http);
+    page.setWsTransport(&ws);
+    page.setMp3Directory(mp3Dir);
+    connectPage(page, http, ws);
+
+    const QString text = QStringLiteral("a/b:c*?");
+    for (int round = 1; round <= 2; ++round)
+    {
+        page.findChild<QTextEdit *>(QStringLiteral("cloudSynthText"))->setPlainText(text);
+        button(page, QStringLiteral("cloudSynthButton"))->click();
+        ws.makeBinary(QByteArray(1024, 'm'));
+        ws.makeText(QStringLiteral(R"({"contentType":"EVENT","content":{)"
+                                   R"("eventType":"TTS_COMPLETE"}})"));
+    }
+
+    const QString first = mp3Dir + QStringLiteral("/a_b_c__.mp3");
+    const QString second = mp3Dir + QStringLiteral("/a_b_c___2.mp3");
+    QVERIFY2(QFile::exists(first), "文件名里的斜杠冒号星号问号要换成下划线");
+    QVERIFY2(QFile::exists(second), "同名文件要追加 _2");
+    QCOMPARE(QFileInfo(first).size(), qint64(1024));
+    const QString log = logText(page, QStringLiteral("cloudChatLog"));
+    QVERIFY(log.contains(QStringLiteral("合成[1] 已保存: ")));
+    /* 两条都落盘：对话日志写完整路径，末条处理完后状态条是「完成」 */
+    QVERIFY(log.contains(QStringLiteral("a_b_c__.mp3")));
+    QVERIFY(log.contains(QStringLiteral("a_b_c___2.mp3")));
+    QCOMPARE(page.findChild<QLabel *>(QStringLiteral("cloudSynthStatus"))->text(),
+             QStringLiteral("完成"));
+}
+
+/* FB-433/434/438：播书 PLAY 记日志并上行 AUDIO_BOOK_PLAY，STOP 上行 finish=false 的停止帧。 */
+void TestCloudPage::bookPlayAndStopSendFrames()
+{
+    QTemporaryDir dir;
+    FakeHttpTransport http;
+    FakeWsTransport ws;
+    RecordingCloudPage page;
+    page.setCredentialsFile(dir.filePath(QStringLiteral("credentials.json")));
+    page.setHttpTransport(&http);
+    page.setWsTransport(&ws);
+    connectPage(page, http, ws);
+
+    ws.makeText(QStringLiteral(
+        R"({"contentType":"AUDIO_BOOK","content":{"eventType":"AUDIO_BOOK_PLAY",)"
+        R"("eventData":{"bookId":"B1","chapterId":"C2","audioURL":"http://127.0.0.1:1/x.mp3",)"
+        R"("includeTTS":false}}})"));
+    QVERIFY(logText(page, QStringLiteral("cloudChatLog"))
+                .contains(QStringLiteral("云端下发播书: book=B1 chapter=C2 includeTTS=False")));
+    QVERIFY(logText(page, QStringLiteral("cloudChatLog"))
+                .contains(QStringLiteral("开始播书: 上行 AUDIO_BOOK_PLAY, 下载章节音频 ...")));
+    QCOMPARE(ws.sentTexts.size(), 2);
+    const QJsonObject play = QJsonDocument::fromJson(ws.sentTexts.at(1).toUtf8()).object();
+    QCOMPARE(play.value(QStringLiteral("contentType")).toString(), QStringLiteral("AUDIO_BOOK"));
+    const QJsonObject playData = play.value(QStringLiteral("content")).toObject()
+                                     .value(QStringLiteral("eventData")).toObject();
+    QCOMPARE(play.value(QStringLiteral("content")).toObject()
+                 .value(QStringLiteral("eventType")).toString(),
+             QStringLiteral("AUDIO_BOOK_PLAY"));
+    QCOMPARE(playData.value(QStringLiteral("bookId")).toString(), QStringLiteral("B1"));
+    QCOMPARE(playData.value(QStringLiteral("chapterId")).toString(), QStringLiteral("C2"));
+    QVERIFY(!play.value(QStringLiteral("t")).toString().isEmpty());
+
+    ws.makeText(QStringLiteral(R"({"contentType":"AUDIO_BOOK","content":{)"
+                               R"("eventType":"AUDIO_BOOK_STOP"}})"));
+    QVERIFY(logText(page, QStringLiteral("cloudChatLog"))
+                .contains(QStringLiteral("云端下发停止播书")));
+    QVERIFY(logText(page, QStringLiteral("cloudChatLog")).contains(QStringLiteral("有声书已停止")));
+    QCOMPARE(ws.sentTexts.size(), 3);
+    const QJsonObject stop = QJsonDocument::fromJson(ws.sentTexts.at(2).toUtf8()).object();
+    const QJsonObject stopData = stop.value(QStringLiteral("content")).toObject()
+                                     .value(QStringLiteral("eventData")).toObject();
+    QCOMPARE(stop.value(QStringLiteral("content")).toObject()
+                 .value(QStringLiteral("eventType")).toString(),
+             QStringLiteral("AUDIO_BOOK_STOP"));
+    QCOMPARE(stopData.value(QStringLiteral("finish")).toBool(true), false);
+    QCOMPARE(stopData.value(QStringLiteral("progress")).toInt(-1), 0);
+}
+
+/* FB-417：5 秒没有音频帧就收尾本条并继续队列。 */
+void TestCloudPage::synthTimeoutEndsCurrentItem()
+{
+    QTemporaryDir dir;
+    FakeHttpTransport http;
+    FakeWsTransport ws;
+    RecordingCloudPage page;
+    page.setCredentialsFile(dir.filePath(QStringLiteral("credentials.json")));
+    page.setHttpTransport(&http);
+    page.setWsTransport(&ws);
+    page.setMp3Directory(dir.filePath(QStringLiteral("mp3")));
+    connectPage(page, http, ws);
+
+    page.findChild<QTextEdit *>(QStringLiteral("cloudSynthText"))->setPlainText(QStringLiteral("不喂音频"));
+    button(page, QStringLiteral("cloudSynthButton"))->click();
+    QTest::qWait(5600);
+
+    QVERIFY(logText(page, QStringLiteral("cloudChatLog"))
+                .contains(QStringLiteral("合成[1] 超时(5s 无音频), 结束本条")));
+    QVERIFY(logText(page, QStringLiteral("cloudChatLog"))
+                .contains(QStringLiteral("合成[1] 无音频返回")));
+    QCOMPARE(page.findChild<QLabel *>(QStringLiteral("cloudSynthStatus"))->text(),
+             QStringLiteral("完成"));
 }
 
 QTEST_MAIN(TestCloudPage)

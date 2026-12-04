@@ -1,5 +1,6 @@
 ﻿#pragma once
 
+#include <QByteArray>
 #include <QJsonObject>
 #include <QString>
 #include <QStringList>
@@ -10,6 +11,10 @@
 #include "transport/ws_client.h"
 
 class QComboBox;
+class QFile;
+class QNetworkAccessManager;
+class QNetworkReply;
+class QTimer;
 class QGridLayout;
 class QHBoxLayout;
 class QLabel;
@@ -81,6 +86,8 @@ public:
     QLineEdit *credentialEntry(const QString &key) const;
     /* 读当前合成参数，规则同源码（FB-411）。 */
     SynthParams readSynthParams() const;
+    /* 单测用：把合成/试听的落盘目录指到临时目录；空串表示回到 <数据目录>/mp3。 */
+    void setMp3Directory(const QString &directory);
 
 protected:
     /* 弹窗出口：默认开 QMessageBox；界面单测覆写它记录文案，因为模态框会卡住测试。 */
@@ -106,6 +113,23 @@ private:
     };
 
     // ---- 小工具 ----
+    /* TTS 播放通道（Win32 MCI），实现放在 .cpp。 */
+    struct Player;
+    /* 当前有声书参数：状态机里读写（FB-433..438）。 */
+    struct BookState
+    {
+        QString bookId;              // 书号
+        QString chapterId;           // 章节号
+        QString url;                 // 章节音频地址
+        bool    includeTts = true;   // 是否先等前导 TTS
+        bool    started = false;     // 是否已经上行过 AUDIO_BOOK_PLAY
+    };
+    /* 等本机播放空闲的用途，决定空闲后做什么。 */
+    enum class BookWaitPurpose
+    {
+        BeforeStart,   // 等前导 TTS 播完再开始放书
+        AfterBargeIn   // 书被 TTS 顶替后等 TTS 播完再从头重放
+    };
     /* 取 <数据目录>/mp3，合成结果的落盘目录。 */
     QString mp3Dir() const;
     /* 按日志上限裁剪，只留最近的行（LOG_MAX_LINES / MAX_VIEW_LINES）。 */
@@ -182,6 +206,8 @@ private:
     bool requireConnected();
     /* 把客户端信号接到本页。 */
     void wireClient();
+    /* 下行二进制帧：合成中进本条缓冲，否则交播放通道（FB-432）。 */
+    void onBinaryData(const QByteArray &bytes);
 
     // ---- 对话与合成动作 ----
     /* 点「发送」（FB-388）。 */
@@ -204,6 +230,12 @@ private:
     void logSynthStart();
     /* 发语音配置帧与合成帧；返回假表示没发出去。 */
     bool sendSynthFrames();
+    /* 当前条收尾：有音频就落盘，然后推进队列（FB-416/417）。 */
+    void finishCurrentSynth();
+    /* 5 秒没有新音频帧的兜底收尾（FB-417）。 */
+    void handleSynthTimeout();
+    /* 合成结果文件名：按 cloud_page.py:46 清洗并处理同名（FB-416）。 */
+    QString synthOutputPath(const QString &text) const;
     /* 点「试听」。 */
     void previewLastSynth();
     /* 清空 / 复制当前日志分页。 */
@@ -237,6 +269,23 @@ private:
     void onEmptyContent(const QJsonObject &eventData);
     /* 有声书下发事件（FB-433）。 */
     void handleBookEvent(const QString &eventType, const QJsonObject &eventData);
+    /* 开始播书：上行 AUDIO_BOOK_PLAY 并起下载（FB-434）。 */
+    void startBook();
+    /* 拉章节音频到临时文件（FB-435）。 */
+    void startBookDownload();
+    void onBookDownloadFinished();
+    /* 等本机播放空闲后开始放书（FB-435）。 */
+    void waitForTtsIdle(BookWaitPurpose purpose);
+    void beginBookPlayback();
+    /* 播书期间每秒 PING，播完或被打断时收尾（FB-436/437）。 */
+    void bookPingTick();
+    /* 等本机播放空闲的轮询回调（100 毫秒一拍）。 */
+    void bookWaitTick();
+    void finishBookNaturally();
+    /* 停止播书（FB-438）。 */
+    void stopBook();
+    /* 清掉当前书参数与定时器，不动上行帧。 */
+    void clearBook();
     /* AI 文本统一入口，同文去重（FB-423）。 */
     void showAiText(const QString &text);
     /* 把服务端下发的音色追加进下拉（FB-421）。 */
@@ -259,6 +308,7 @@ private:
     bool m_synthActive = false;                    // 合成进行中，防重入与收尾判据
     QStringList m_synthQueue;                      // 批量合成队列，待发文本
     QString m_synthCurrentText;                    // 当前这一条的文本，日志里截断显示
+    QString m_lastSynthPath;                       // 最近一次合成结果的路径，试听用
     int m_synthSeq = 0;                            // 当前第几条，从 1 起
 
     QLabel *m_statusText = nullptr;                // 底部状态文字
@@ -284,5 +334,18 @@ private:
     QLineEdit *m_volumeEdit = nullptr;             // 音量输入框
     QLineEdit *m_speedEdit = nullptr;              // 语速输入框
     QVector<QLineEdit *> m_credentialInputs;       // 七个凭据输入框，与 m_credentialKeys 同序
+    QString m_mp3DirOverride;                      // 单测把落盘目录指到临时目录，空表示用数据目录
+    Player *m_player = nullptr;                    // TTS 与播书共用的播放通道
+    QByteArray m_synthBuffer;                      // 当前这一条的 mp3 字节
+    QTimer *m_synthTimeout = nullptr;              // 合成 5 秒无音频兜底
+    QNetworkAccessManager *m_network = nullptr;    // 章节音频下载
+    QNetworkReply *m_bookReply = nullptr;          // 正在下载的章节音频
+    QFile *m_bookFile = nullptr;                   // 章节音频写入的临时文件
+    QString m_bookTempPath;                        // 章节音频临时路径
+    BookState m_book;                              // 当前书参数
+    QTimer *m_bookPingTimer = nullptr;             // 播书期间每秒 PING
+    QTimer *m_bookWaitTimer = nullptr;             // 等本机播放空闲的轮询（100 毫秒）
+    BookWaitPurpose m_bookWaitPurpose = BookWaitPurpose::BeforeStart;  // 等空闲之后做什么
+    int m_bookWaitTicks = 0;                       // 已经等了几拍，用来封顶
 };
 }
