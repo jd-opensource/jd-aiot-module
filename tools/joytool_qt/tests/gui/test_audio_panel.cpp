@@ -425,6 +425,7 @@ private slots:
     void recordingWritesWavFromWirePcm();
     void recordingRunningFollowsController();
     void disconnectDeletesConvertedWavAndStopsHttp();
+    void recordingBusyCoversTransitionWindow();
 };
 
 void TestAudioPanel::initTestCase()
@@ -1075,6 +1076,66 @@ void TestAudioPanel::recordingRunningFollowsController()
             return !spy.isEmpty() && spy.last().at(0).toBool() == false;
         },
         3000));
+}
+
+/*
+ * 过渡期挡发送（FB-131 / t35）：源码守卫是 connected or _record_busy，点「进入」到建链完成
+ * 这段也必须占着；退出并把最后一个回包收完、彻底空闲后才恢复。
+ * 参数：无。返回：无。
+ */
+void TestAudioPanel::recordingBusyCoversTransitionWindow()
+{
+    FakeBytePort port;
+    pages::SerialBus bus;
+    QVERIFY(startBus(&port, &bus));
+    FakeWsTransport ws;
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    pages::AudioPanel panel(&bus);
+    panel.setWsTransport(&ws);
+    panel.setAppDir(directory.path());
+    QSignalSpy spy(&panel, &pages::AudioPanel::recordingRunningChanged);
+    const auto lastValue = [&spy]()
+    {
+        return !spy.isEmpty() && spy.last().at(0).toBool();
+    };
+
+    /* ① 刚点「进入」：WS 还没建链，也必须报「占着」 */
+    panel.findChild<QPushButton *>(QStringLiteral("recordEnterButton"))->click();
+    QCOMPARE(spy.count(), 1);
+    QCOMPARE(lastValue(), true);
+    QVERIFY2(ws.url().isEmpty(), "还没发 0x8FEE 回包就建链了，时序假设不成立");
+
+    /* ② 走完建链与 configure：仍然占着 */
+    QVERIFY(QTest::qWaitFor([&port]()
+    {
+        return framesFor(port.written(), 0x0FEE).size() == 1;
+    }, 3000));
+    port.feed(protocol::buildAtFrame(0x8FEE, QByteArray::fromHex("0001C0A804011F90")));
+    QVERIFY(QTest::qWaitFor([&ws]() { return !ws.url().isEmpty(); }, 3000));
+    ws.simulateOpened();
+    QVERIFY(QTest::qWaitFor([&ws]() { return !ws.sent().isEmpty(); }, 3000));
+    respondToLastCommand(&ws, true);
+    QCOMPARE(lastValue(), true);
+
+    /* ③ 退出：退出过程仍占着，0x0FEE=0 回包收尾后才恢复 */
+    const int sentBeforeExit = ws.sent().size();
+    panel.findChild<QPushButton *>(QStringLiteral("recordExitButton"))->click();
+    QCOMPARE(lastValue(), true);
+    QVERIFY(QTest::qWaitFor([&ws, sentBeforeExit]()
+    {
+        return ws.sent().size() > sentBeforeExit;
+    }, 3000));
+    respondToLastCommand(&ws, true);
+    QVERIFY(QTest::qWaitFor([&port]()
+    {
+        return framesFor(port.written(), 0x0FEE).size() == 2;
+    }, 3000));
+    port.feed(protocol::buildAtFrame(0x8FEE, QByteArray::fromHex("0000C0A804011F90")));
+    QVERIFY2(QTest::qWaitFor([&spy]()
+    {
+        return !spy.isEmpty() && !spy.last().at(0).toBool();
+    }, 3000), "退出后没有恢复成空闲");
 }
 
 QTEST_MAIN(TestAudioPanel)

@@ -543,10 +543,10 @@ void AudioPanel::exitRecording()
     notifyRecordingRunning();
 }
 
-/* 报一次录音占用状态：真值取控制器的连接状态（会话建好才算在跑） */
+/* 报一次录音占用状态：真值取控制器——已连上或还在过渡期（进入/建链/退出）都算占着 (FB-131) */
 void AudioPanel::notifyRecordingRunning()
 {
-    emit recordingRunningChanged(m_recorder->isConnected());
+    emit recordingRunningChanged(m_recorder->isConnected() || m_recorder->isBusy());
 }
 
 /* 「选择单声道 WAV」：选到文件才交给控制器 (FB-308) */
@@ -646,6 +646,8 @@ void AudioPanel::wireRecorder()
     { setValueText(m_playValue, QStringLiteral("HTTP ") + text); };
     callbacks.error = [this](const QString &message)
     { setValueText(m_deviceValue, QStringLiteral("错误：") + message); };
+    /* 控制器彻底空闲时再报一次：退出/停止的最后一个回包收尾后，界面要能恢复发送 (FB-131)。 */
+    callbacks.idle = [this]() { notifyRecordingRunning(); };
     m_recorder->setCallbacks(callbacks);
 }
 

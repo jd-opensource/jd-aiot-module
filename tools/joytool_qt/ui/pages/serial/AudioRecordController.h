@@ -43,6 +43,7 @@ public:
         std::function<void(bool, bool)> play;                                /* 播放活动/循环 */
         std::function<void(const QString &)> http;                           /* HTTP 监听描述 */
         std::function<void(const QString &)> error;                          /* 错误文字 */
+        std::function<void()> idle;                                          /* 动作与回包都清了 */
     };
 
     explicit AudioRecordController(SerialBus *bus, QObject *parent = nullptr);
@@ -53,6 +54,9 @@ public:
     void setAppDir(const QString &dir);
 
     bool isConnected() const;
+    /* 是否还在过渡期（进入/开始/停止/退出/建链/等回包）；对应源码的 _record_busy。
+       参数说明：无。返回：true 表示还有录音动作没走完，手动 AT 与循环发送要让开。 */
+    bool isBusy() const;
     void enter();
     void startRecording(int mode);
     void stopRecording();

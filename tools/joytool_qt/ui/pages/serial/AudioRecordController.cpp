@@ -120,6 +120,17 @@ bool AudioRecordController::isConnected() const
     return m_transport != nullptr && m_transport->isSocketOpen();
 }
 
+/*
+ * 是否还在过渡期。参数：无。返回：true 表示占着录音链路，手动 AT 与循环发送要让开。
+ * 对应源码的 _record_busy：进入/开始/停止/退出这些动作还没收尾、还有回包在等、
+ * 建链回调还挂着，或设备服务开着没退出，都算忙；只有全部清空才 false。
+ */
+bool AudioRecordController::isBusy() const
+{
+    return !m_currentAction.isEmpty() || !m_pending.isEmpty() || m_onOpened != nullptr
+        || m_deviceEnabled;
+}
+
 /* 进入录音模式：已连接时直接按成功回报，否则开设备服务再建链 (audio_record_controller.py:925-955) */
 void AudioRecordController::enter()
 {
@@ -157,6 +168,11 @@ bool AudioRecordController::beginAction(const QString &name)
 void AudioRecordController::finishAction()
 {
     m_currentAction.clear();
+    /* 业务条件：动作、回包、建链回调都清了才算彻底空闲，通知界面重算占用态 (FB-131) */
+    if (m_pending.isEmpty() && m_onOpened == nullptr && m_cb.idle)
+    {
+        m_cb.idle();
+    }
 }
 
 /* 报一条错误事件。参数：message 文字。返回：无。 */
