@@ -2,6 +2,17 @@
 
 #include <QRegularExpression>
 #include <algorithm>
+#include <chrono>
+
+namespace
+{
+/* 单调毫秒时刻：lastArrivalMs() 与之同时基，调用方可直接用当前时刻相减算「多久没来行」 */
+qint64 monotonicNowMs()
+{
+    return std::chrono::duration_cast<std::chrono::milliseconds>(
+               std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+} // namespace
 
 namespace
 {
@@ -189,10 +200,12 @@ int LogBuffer::capacity() const
 /*
  * 追加一行。
  * 参数：level 是该行等级；text 是该行文本，不含行尾换行。
- * 返回：无。暂停期间放进暂停缓冲，恢复时才补入（FB-060）。
+ * 返回：无。暂停期间放进暂停缓冲，恢复时才补入（FB-060）；两种去向都算「有行到达」，
+ *       都要刷新到达时刻，否则长时间只收被过滤/暂停的行会被误判成空闲（FB-051）。
  */
 void LogBuffer::append(LogLevel level, const QString &text)
 {
+    arrivalAtMs = monotonicNowMs();
     LogLine line;
     line.level = level;
     line.text = text;
@@ -560,6 +573,17 @@ int LogBuffer::pendingCount() const
 int LogBuffer::droppedCount() const
 {
     return droppedRows;
+}
+
+/*
+ * 读最近一次行到达的单调毫秒时刻。
+ * 参数：无。
+ * 返回：与 std::chrono::steady_clock 同时基的毫秒数；还没追加过任何行时返回 0。
+ * 统计口径是「任何一行到达」，与它是否可见、是否还在暂停缓冲里无关（FB-051/FB-066）。
+ */
+qint64 LogBuffer::lastArrivalMs() const
+{
+    return arrivalAtMs;
 }
 
 /*

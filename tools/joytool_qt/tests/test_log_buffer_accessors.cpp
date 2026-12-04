@@ -28,6 +28,7 @@ private slots:
     void visibleRowsMapToFullRows();
     void hiddenAndOutOfRangeRowsAreRejected();
     void matchesMapToFullRows();
+    void lastArrivalTracksAnyAppend();
 };
 
 /* 可见序号 0/1/2 对应全量行号 1/2/3（FB-089 的可见集合） */
@@ -67,6 +68,34 @@ void TestLogBufferAccessors::matchesMapToFullRows()
     QCOMPARE(buffer.matchRowAt(0), 3);
     QCOMPARE(buffer.matchRowAt(1), -1);
     QCOMPARE(buffer.matchRowAt(-1), -1);
+}
+
+/*
+ * 到达时刻：没行时为 0；append / appendMany / 暂停中 append 都会刷新，且单调不减（FB-051/FB-066）。
+ * 参数：无。返回：无。
+ */
+void TestLogBufferAccessors::lastArrivalTracksAnyAppend()
+{
+    joytool::LogBuffer buffer;
+    QCOMPARE(buffer.lastArrivalMs(), qint64(0)); /* 还没有任何行 */
+
+    buffer.append(joytool::LogLevel::Info, QStringLiteral("first"));
+    const qint64 first = buffer.lastArrivalMs();
+    QVERIFY(first > 0);
+
+    QTest::qWait(5);
+    joytool::LogLine line;
+    line.level = joytool::LogLevel::Debug;
+    line.text = QStringLiteral("second");
+    buffer.appendMany(QList<joytool::LogLine>{line});
+    const qint64 second = buffer.lastArrivalMs();
+    QVERIFY(second > first);
+
+    /* 暂停期间行只进暂停缓冲，也算「有行到达」，不能当成空闲 */
+    QTest::qWait(5);
+    buffer.setPaused(true);
+    buffer.append(joytool::LogLevel::Info, QStringLiteral("paused"));
+    QVERIFY(buffer.lastArrivalMs() > second);
 }
 
 QTEST_GUILESS_MAIN(TestLogBufferAccessors)

@@ -125,6 +125,9 @@ public:
     int pendingCount() const;
     /* 因容量上限被淘汰的行数 */
     int droppedCount() const;
+    /* 最近一次 append 的单调毫秒时刻（与 std::chrono::steady_clock 同时基，可直接与当前时刻相减）；
+       还没追加过任何行时为 0。空闲提示按「任何行到达」计时用，不看这行最终可不可见（FB-051/FB-066）。 */
+    qint64 lastArrivalMs() const;
 
     /* 取第 index 行（0 起，全量口径），越界返回空行 */
     LogLine lineAt(int index) const;
@@ -163,6 +166,7 @@ private:
     int matchIndex = -1;        /* 当前命中在 matches 里的下标，-1 表示没跳过 */
     int capacityRows = 0;       /* 行存储上限，0 表示不限 */
     int droppedRows = 0;        /* 被容量上限淘汰的行数 */
+    qint64 arrivalAtMs = 0;     /* 最近一次 append 的单调毫秒时刻，0 表示还没有行 */
     bool paused = false;        /* 是否处于暂停状态 */
     bool autoScroll = true;     /* 是否自动跟随到最新行 */
     bool atBottom = true;       /* 当前是否贴在最新行 */

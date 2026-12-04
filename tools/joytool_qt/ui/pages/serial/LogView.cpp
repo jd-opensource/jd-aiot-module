@@ -467,8 +467,7 @@ void LogView::refreshFromBuffer()
     {
         m_impl->appending = true;
         m_impl->appendRows(rows);
-        m_impl->activityClock.restart(); /* 有新行：空闲计时归零（FB-051） */
-        m_impl->idleShown = false;
+        /* 空闲计时不在这里归零：计时源是缓冲的 lastArrivalMs()，被过滤掉的行也算到达（FB-051） */
         if (!m_impl->highlightTerms.isEmpty())
         {
             m_impl->extendHighlights(qMax(0, m_impl->scanFromBlock - m_impl->lookbackBlocks()));

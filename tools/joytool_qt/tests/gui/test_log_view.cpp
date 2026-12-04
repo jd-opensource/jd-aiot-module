@@ -192,6 +192,7 @@ private slots:
     void crossLineHighlightSpansEachLine();
     void statusBarShowsFourSegments();
     void idleNoticeShowsAfterTimeoutAndClears();
+    void idleIgnoresFilteredRows();
     void rowHeightMatchesFontOr18();
     void themeSwitchReColorsLevelLines();
 };
@@ -613,6 +614,41 @@ void TestLogView::themeSwitchReColorsLevelLines()
         widgets::theme::getColor(QStringLiteral("terminal_bg"))));
 
     widgets::theme::Theme::instance()->setPalette(original);
+}
+
+/*
+ * 只喂被过滤掉的行（只勾 INFO 却一直来 DEBUG）不得误报空闲提示；来一条可见行计时归零（FB-051/FB-066）。
+ * 参数：无。返回：无。
+ */
+void TestLogView::idleIgnoresFilteredRows()
+{
+    LogViewHarness harness;
+    harness.view.setIdleTimeoutSeconds(1);
+    harness.view.setConnectionStatus(true, QStringLiteral("● 已连接 COM44@115200"));
+    QLabel *idle = harness.child<QLabel>("logIdleLabel");
+    QCheckBox *debugBox = harness.child<QCheckBox>("levelFilterD");
+    QVERIFY(idle != nullptr);
+    QVERIFY(debugBox != nullptr);
+    debugBox->setChecked(false); /* 只显示 INFO，DEBUG 行走过滤路径 */
+
+    /* 每 300ms 一条被过滤的 DEBUG 行：跨过 1 秒阈值也不该出现空闲提示 */
+    for (int index = 0; index < 4; ++index)
+    {
+        harness.buffer.append(joytool::LogLevel::Debug, QStringLiteral("hidden %1").arg(index));
+        harness.view.refreshFromBuffer();
+        QTest::qWait(300);
+        QVERIFY(!idle->isVisibleTo(&harness.view));
+    }
+    QCOMPARE(harness.text()->document()->blockCount(), 1); /* 一行都没上屏，只有空块 */
+
+    /* 停喂后过了阈值才提示，说明计时确实在走 */
+    QTest::qWait(1100);
+    harness.view.refreshFromBuffer();
+    QVERIFY(idle->isVisibleTo(&harness.view));
+
+    /* 来一条可见行：计时归零，提示立刻撤掉 */
+    harness.appendAndFlush(joytool::LogLevel::Info, QStringLiteral("visible"), 1);
+    QVERIFY(!idle->isVisibleTo(&harness.view));
 }
 
 QTEST_MAIN(TestLogView)

@@ -6,6 +6,7 @@
 #include <QVBoxLayout>
 #include <QWidget>
 #include <QtMath>
+#include <chrono>
 
 #include "pages/serial/LogView.h"
 #include "pages/serial/LogViewImpl.h"
@@ -28,6 +29,13 @@ namespace
 {
 /* 最小行高：logview.py:32 ROW_HEIGHT=18，字体行距更大时取字体行距（FB-115） */
 const int kMinRowHeight = 18;
+
+/* 单调毫秒时刻：与 LogBuffer::lastArrivalMs() 同一时基（std::chrono::steady_clock），可直接相减 */
+qint64 steadyNowMs()
+{
+    return std::chrono::duration_cast<std::chrono::milliseconds>(
+               std::chrono::steady_clock::now().time_since_epoch()).count();
+}
 
 /* 状态栏配色全部走主题 token，避免内联字面量压过 theme.qss（theme-audit 条目 1-11、14、16） */
 QString statusStyleSheet()
@@ -193,15 +201,23 @@ void LogView::Impl::updateEmptyHint()
 }
 
 /*
- * 空闲提示：已连接、没有待取/暂停行、且连续超过阈值没有新行时显示；来新行立刻撤掉（FB-051/FB-066）。
+ * 空闲提示：已连接、且连续超过阈值没有任何行到达时显示；来新行立刻撤掉（FB-051/FB-066）。
  * 参数：无。返回：无。阈值默认 30 秒（serial_page.py:60），单测可缩短。
+ * 计时源是「当前时刻 - 最近一次行到达」，取缓冲的 lastArrivalMs()：被过滤掉或进了暂停缓冲的行
+ * 也算到达，所以长时间只收 DEBUG 之类的行不会再误报空闲（PyQt 版按 _on_line 计时，口径一致）。
+ * 还没收到过任何行时（lastArrivalMs()==0）退回到视图创建时刻起算，对应源码空口连上 30 秒后提示。
  */
 void LogView::Impl::updateIdleNotice()
 {
+    const qint64 now = steadyNowMs();
+    const qint64 lastArrival = buffer != nullptr ? buffer->lastArrivalMs() : 0;
+    const qint64 reference = lastArrival > 0
+                                 ? lastArrival
+                                 : now - static_cast<qint64>(activityClock.elapsed());
     const bool hasPending = buffer != nullptr
                             && (buffer->pendingCount() > 0 || buffer->pausedCount() > 0);
     const bool idle = connected && !hasPending && idleTimeoutSeconds > 0
-                      && activityClock.elapsed() >= static_cast<qint64>(idleTimeoutSeconds) * 1000;
+                      && now - reference >= static_cast<qint64>(idleTimeoutSeconds) * 1000;
     idleShown = idle;
     idleLabel->setVisible(idle);
     if (idle)
