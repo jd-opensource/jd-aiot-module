@@ -66,12 +66,18 @@ private:
     void wireLogView();
     /* 把总线的回包与日志文件信号接到界面。返回：无。 */
     void wireBus();
+    /* 刷新日志状态栏第一段（连接态文案）。返回：无。 */
+    void refreshConnectionStatus();
+    /* 刷新日志状态栏第三段（日志文件名与大小）。返回：无。 */
+    void refreshLogFileInfo();
     /* 按当前命令表重建「回包命令字 -> 名称 + 解码类型」映射；命令表一改就重建，回包行立刻用新名称。 */
     void rebuildRspSpecs();
     /* 把一帧 AT 回包格式化成 DEV-RX 行。参数说明：frame 整帧回包。返回：日志行文本。 */
     QString formatAtFrameLine(const protocol::AtFrame &frame) const;
     /* 把日志缓冲的命中计数搬到视图标签上。返回：无。 */
     void updateMatchLabel();
+    /* 换配色后按新 token 重设设备卡/日志卡的内联 QSS（t17）。返回：无。 */
+    void applyTheme();
     /* 刷新日志文件输入框。参数说明：path 新路径，空表示没在记录。返回：无。 */
     void refreshLogFileField(const QString &path);
     /* 复制当前日志文件路径到剪贴板 (serial_page.py:3001-3009)。返回：无。 */

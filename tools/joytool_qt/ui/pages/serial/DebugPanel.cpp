@@ -26,6 +26,7 @@
 #include "pages/serial/SendPanel.h"
 #include "pages/serial/SerialBus.h"
 #include "protocol/fmt.h"
+#include "widgets/theme.h"
 
 /*
  * 监视页：日志卡片 + 发送面板 + 命令表 + 设备卡片（连接条、工程目录、编译/烧录、日志文件）。
@@ -41,6 +42,8 @@ namespace
 {
 /* 日志刷新节拍 20ms，对齐 Python REFRESH_MS (serial_page.py:56)，在 16..33ms 区间内。 */
 constexpr int kLogRefreshMs = 20;
+/* 状态栏日志文件大小的刷新间隔，对齐源码 1 秒一次 (serial_page.py:3031-3034)。 */
+constexpr int kStatusRefreshMs = 1000;
 /* ESP-IDF 构建环境固定 dot-source 这一份配置 (serial_page.py:201 IDF_PROFILE)。 */
 const char kIdfProfile[] = "C:\\Espressif\\tools\\Microsoft.v5.5.4.PowerShell_profile.ps1";
 /* 日志文件框未记录时的占位文案 (serial_page.py:2215)。 */
@@ -89,8 +92,10 @@ DebugPanel::DebugPanel(SerialBus *bus, QWidget *parent)
     , m_bus(bus)
 {
     setObjectName(QStringLiteral("debugPanel"));
-    setStyleSheet(QStringLiteral("QFrame#deviceCard, QFrame#logCard {"
-                                 " background-color: #252526; border-radius: 8px; }"));
+    applyTheme();
+    /* 卡片底色是内联 QSS，切配色后要按新 token 重设，否则浅色下仍是深色卡 (t17) */
+    connect(widgets::theme::Theme::instance(), &widgets::theme::Theme::changed, this,
+            [this]() { applyTheme(); });
 
     m_table = new CommandTable;
     const QString tablePath = QDir(paths::appDir()).filePath(QStringLiteral("commands.json"));
@@ -139,6 +144,16 @@ DebugPanel::DebugPanel(SerialBus *bus, QWidget *parent)
     m_refreshTimer->setInterval(kLogRefreshMs);
     connect(m_refreshTimer, &QTimer::timeout, m_logView, &LogView::refreshFromBuffer);
     m_refreshTimer->start();
+
+    /* 四段状态栏常显；第一段与第三段由本页供数，二、四段由日志视图自己算 (FB-050)。 */
+    m_logView->setStatusBarVisible(true);
+    refreshConnectionStatus();
+    refreshLogFileInfo();
+    /* 日志文件大小按源码 1 秒节流刷新（serial_page.py:3031-3034），不必每行都 stat 磁盘。 */
+    QTimer *fileSizeTimer = new QTimer(this);
+    fileSizeTimer->setInterval(kStatusRefreshMs);
+    connect(fileSizeTimer, &QTimer::timeout, this, &DebugPanel::refreshLogFileInfo);
+    fileSizeTimer->start();
 }
 
 /*
@@ -367,7 +382,66 @@ void DebugPanel::wireBus()
     {
         m_bus->log(joytool::LogLevel::Monitor, formatAtFrameLine(frame));
     });
-    connect(m_bus, &SerialBus::logFileChanged, this, &DebugPanel::refreshLogFileField);
+    connect(m_bus, &SerialBus::logFileChanged, this, [this](const QString &path)
+    {
+        refreshLogFileField(path);
+        refreshLogFileInfo();
+    });
+    /* 四段状态栏第一段跟着串口状态走：已连接 / 等待重连 / 未连接 (serial_page.py:3022-3027)。 */
+    connect(m_bus, &SerialBus::stateChanged, this, [this](transport::SerialState)
+    {
+        refreshConnectionStatus();
+    });
+    connect(m_bus, &SerialBus::connected, this, [this](const QString &, int)
+    {
+        refreshConnectionStatus();
+    });
+    connect(m_bus, &SerialBus::disconnected, this, [this]()
+    {
+        refreshConnectionStatus();
+    });
+    connect(m_bus, &SerialBus::waitingForPort, this, [this](const QString &)
+    {
+        refreshConnectionStatus();
+    });
+}
+
+/*
+ * 刷新状态栏第一段。参数：无。返回：无。
+ */
+void DebugPanel::refreshConnectionStatus()
+{
+    /* 业务条件：没在监视 —— 未连接 (serial_page.py:3022-3023)。 */
+    if (!m_bus->isMonitoring())
+    {
+        m_logView->setConnectionStatus(false, QStringLiteral("未连接"));
+        return;
+    }
+    /* 业务条件：端口真的开着 —— 显示端口与波特率 (serial_page.py:3024-3025)。 */
+    if (m_bus->isOpen())
+    {
+        m_logView->setConnectionStatus(
+            true, QStringLiteral("● 已连接 %1@%2").arg(m_bus->portName()).arg(m_bus->baudRate()));
+        return;
+    }
+    /* 其余情况：已启动监视但端口没开，正在等设备回来 (serial_page.py:3026-3027)。 */
+    m_logView->setConnectionStatus(false,
+                                   QStringLiteral("◐ 等待 %1 重连…").arg(m_bus->portName()));
+}
+
+/*
+ * 刷新状态栏第三段。参数：无。返回：无。
+ */
+void DebugPanel::refreshLogFileInfo()
+{
+    const QString path = m_bus->logFilePath();
+    /* 业务条件：没在记录日志 —— 这一段由日志视图自己隐藏 (serial_page.py:3029-3030)。 */
+    if (path.isEmpty())
+    {
+        m_logView->setLogFileInfo(QString(), 0);
+        return;
+    }
+    m_logView->setLogFileInfo(path, QFileInfo(path).size());
 }
 
 /*
@@ -402,6 +476,17 @@ void DebugPanel::updateMatchLabel()
 {
     joytool::LogBuffer *buffer = m_bus->logBuffer();
     m_logView->setMatchLabel(buffer->matchPosition(), buffer->matchCount());
+}
+
+/*
+ * 换配色后重设设备卡与日志卡的内联 QSS，卡片底色跟当前配色 (t17)。
+ * 参数：无。返回：无。
+ */
+void DebugPanel::applyTheme()
+{
+    setStyleSheet(QStringLiteral("QFrame#deviceCard, QFrame#logCard {"
+                                 " background-color: %1; border-radius: 8px; }")
+                      .arg(widgets::theme::getColor(QStringLiteral("card"))));
 }
 
 /*

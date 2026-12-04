@@ -184,6 +184,8 @@ private slots:
     void hideSendPanelBlockedWhileLooping();
     void stopLoopButtonFollowsLoopState();
     void devRxNameFollowsCommandTableEdit();
+    void statusBarFollowsBusAndLogFile();
+    void captureStatusBarScreenshot();
     void captureLoopScreenshots();
 };
 
@@ -508,6 +510,94 @@ void TestSerialPageCore::captureLoopScreenshots()
     QVERIFY2(page.grab().save(QDir(dir).filePath(QStringLiteral("loop-stop.png"))),
              "循环中标签栏截图保存失败");
     sendPanel->stopLoop();
+    page.hide();
+}
+
+/*
+ * 四段状态栏第一段与第三段跟着真实串口与日志文件走（FB-050、FB-052 的展示半边）。
+ * 参数：无。返回：无。
+ */
+void TestSerialPageCore::statusBarFollowsBusAndLogFile()
+{
+    ensureCommandTable();
+    FakeBytePort port;
+    pages::SerialPage page;
+    page.resize(1280, 820);
+    page.show();
+    pages::SerialBus *bus = page.findChild<pages::SerialBus *>();
+    QVERIFY(bus != nullptr);
+    QLabel *connLabel = page.findChild<QLabel *>(QStringLiteral("logConnectionLabel"));
+    QLabel *countLabel = page.findChild<QLabel *>(QStringLiteral("logCountLabel"));
+    QLabel *fileLabel = page.findChild<QLabel *>(QStringLiteral("logFileLabel"));
+    QVERIFY(connLabel != nullptr && countLabel != nullptr && fileLabel != nullptr);
+
+    /* 未连接：第一段有文字、第三段按源码隐藏（没在记录日志）。 */
+    QCOMPARE(connLabel->text(), QStringLiteral("未连接"));
+    QVERIFY(fileLabel->isHidden());
+    QVERIFY(countLabel->text().startsWith(QStringLiteral("显示")));
+
+    QVERIFY(startMonitor(bus, &port));
+    QCOMPARE(connLabel->text(), QStringLiteral("● 已连接 COM7@115200"));
+
+    /* 写够 5KB 日志，等 1 秒的状态刷新把第三段换成非零大小。 */
+    for (int index = 0; index < 40; ++index)
+    {
+        bus->log(joytool::LogLevel::Info,
+                 QStringLiteral("line %1 %2").arg(index).arg(QString(100, QLatin1Char('.'))));
+    }
+    QVERIFY(QTest::qWaitFor(
+        [fileLabel]()
+        {
+            /* 业务条件：段已显示、是本次日志文件名、且大小已经不再是 0KB（1 秒刷新一次）。 */
+            return !fileLabel->isHidden() && fileLabel->text().contains(QStringLiteral("serial-"))
+                   && !fileLabel->text().contains(QStringLiteral("(0KB)"));
+        },
+        4000));
+    QVERIFY2(fileLabel->text().contains(QStringLiteral("KB")), qPrintable(fileLabel->text()));
+
+    /* 断开后第一段回「未连接」，第三段再次隐藏。 */
+    bus->stopMonitor();
+    QCOMPARE(connLabel->text(), QStringLiteral("未连接"));
+    QVERIFY(fileLabel->isHidden());
+    page.hide();
+}
+
+/*
+ * 按需导出四段状态栏截图：连上假端口 + 暂停一次，四段就都有内容。
+ * 参数：无。返回：无；没设 JOYTOOL_SHOT_DIR 就跳过。
+ */
+void TestSerialPageCore::captureStatusBarScreenshot()
+{
+    const QString dir = qEnvironmentVariable("JOYTOOL_SHOT_DIR");
+    if (dir.isEmpty())
+    {
+        QSKIP("未设置 JOYTOOL_SHOT_DIR，跳过截图取证");
+    }
+    QDir().mkpath(dir);
+    ensureCommandTable();
+
+    FakeBytePort port;
+    pages::SerialPage page;
+    page.resize(1280, 820);
+    page.show();
+    pages::SerialBus *bus = page.findChild<pages::SerialBus *>();
+    QVERIFY(bus != nullptr);
+    QVERIFY(startMonitor(bus, &port));
+    for (int index = 0; index < 40; ++index)
+    {
+        bus->log(joytool::LogLevel::Info,
+                 QStringLiteral("I (%1) demo: 状态栏四段取证行 %2").arg(index).arg(index));
+    }
+    QTest::qWait(1300);
+    /* 点一次「暂停」，让第四段也有内容。 */
+    QPushButton *pauseButton =
+        page.findChild<QPushButton *>(QStringLiteral("logPause"));
+    QVERIFY(pauseButton != nullptr);
+    pauseButton->click();
+    QTest::qWait(200);
+    QVERIFY2(page.grab().save(QDir(dir).filePath(QStringLiteral("log-status-real.png"))),
+             "四段状态栏截图保存失败");
+    bus->stopMonitor();
     page.hide();
 }
 
