@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QByteArray>
+#include <QHash>
 #include <QString>
 #include <QWidget>
 
@@ -99,6 +100,15 @@ private:
     /* 造进度行：左标签与进度条 (serial_page.py:3544-3551)。返回：装好的一行控件。 */
     QWidget *buildLotaProgressRow(QWidget *parent);
 
+    /* 造一行小字并记住它的语义色 token，换配色后按记录重刷。
+     * 参数说明：parent 父控件，text 文案，token 文字色 token，name 对象名。返回：标签。 */
+    QLabel *createCaption(QWidget *parent, const QString &text, const QString &token,
+                          const QString &name);
+    /* 记下控件的语义色 token 并立刻上色。参数说明：widget 目标控件，token 主题色名。返回：无。 */
+    void setRoleColor(QWidget *widget, const QString &token);
+    /* 配色变了：按记录的 token 重刷所有文字色并重画。参数说明：无。返回：无。 */
+    void applyTheme();
+
     /* 「选择固件」：弹文件对话框并刷新标签 (serial_page.py:3629-3635)。返回：无。 */
     void chooseFirmware();
     /* 「开始升级」：四项校验 → 读固件 → 进桥接 (serial_page.py:3637-3659)。返回：无。 */
@@ -177,5 +187,6 @@ private:
     bool m_cancelRequested = false;                /* 用户是否点了取消 */
     bool m_bridgeEntered = false;                  /* 是否已切进 CIAS 透传（收尾要切回文本） */
     bool m_resultOk = false;                       /* 收尾延时结束后写结束行用的结果 */
+    QHash<QWidget *, QString> m_roleColors;        /* 控件到语义色 token 的映射，换配色后按它重刷 */
 };
 }

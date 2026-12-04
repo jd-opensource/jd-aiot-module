@@ -72,6 +72,52 @@ QLabel {
     color: {{faint}};
 }
 
+/* 卡片容器：监视页两张 QFrame 卡与云端页四张卡都由主题给底色/边框，页面不再写死 */
+QFrame#deviceCard, QFrame#logCard {
+    background-color: {{card}};
+    border: 1px solid {{border_soft}};
+    border-radius: 8px;
+}
+
+#cloudPage {
+    background-color: {{bg}};
+}
+
+#cloudCredentialCard, #cloudChatCard, #cloudSynthCard, #cloudLogCard {
+    background-color: {{card}};
+    border: 1px solid {{border}};
+    border-radius: 8px;
+}
+
+#cloudCardTitle {
+    font-size: 11pt;
+    font-weight: 600;
+    color: {{text}};
+}
+
+#cloudHint, #cloudBotIdLabel, #cloudFieldLabel, #cloudSynthStatus, #cloudLinkPill {
+    color: {{muted}};
+}
+
+#cloudChatInput {
+    border: 1px solid {{accent}};
+}
+
+#cloudSendButton {
+    background-color: {{accent}};
+    color: {{accent_fg}};
+}
+
+#cloudClearBotIdButton {
+    background-color: {{danger_soft}};
+    color: {{danger}};
+}
+
+#cloudStatusBar {
+    background-color: {{panel}};
+    border-top: 1px solid {{border}};
+}
+
 QStatusBar {
     background-color: {{status_bg}};
     border-top: 1px solid {{border}};
@@ -140,6 +186,32 @@ QTabBar#viewTabs::tab:selected {
     border: 1px solid {{accent}};
 }
 
+/* 通用子标签：云端页的日志分页等没有专用 objectName，按这一组取色 */
+QTabBar::tab {
+    background-color: {{elevated}};
+    color: {{muted}};
+    border: 1px solid {{border_soft}};
+    border-radius: 6px;
+    padding: 3px 10px;
+}
+
+QTabBar::tab:hover {
+    background-color: {{border}};
+    color: {{text}};
+}
+
+QTabBar::tab:selected {
+    background-color: {{accent_soft}};
+    color: {{accent_text}};
+    border-color: {{accent}};
+}
+
+QTabBar::tab:disabled {
+    background-color: {{panel}};
+    color: {{faint}};
+    border-color: {{border_soft}};
+}
+
 QPushButton {
     background-color: {{elevated}};
     color: {{text}};
@@ -169,6 +241,31 @@ QPushButton:checked {
     border-color: {{accent}};
 }
 
+/* 「停止循环」是中断性操作：红底 + 深色字（on_danger 专为 danger 底定义，对比度高于 on_accent） */
+QPushButton#stopLoopButton {
+    background-color: {{danger}};
+    color: {{on_danger}};
+    border: 1px solid {{danger}};
+}
+
+QPushButton#stopLoopButton:hover {
+    background-color: {{danger}};
+    color: {{on_danger}};
+    border-color: {{on_danger}};
+}
+
+QPushButton#stopLoopButton:pressed {
+    background-color: {{danger_soft}};
+    color: {{danger}};
+    border-color: {{danger}};
+}
+
+QPushButton#stopLoopButton:disabled {
+    background-color: {{panel}};
+    color: {{faint}};
+    border-color: {{border_soft}};
+}
+
 QLineEdit {
     background-color: {{elevated}};
     color: {{text}};
@@ -189,6 +286,16 @@ QLineEdit:read-only {
     color: {{muted}};
 }
 
+QLineEdit:hover {
+    border-color: {{border}};
+}
+
+QLineEdit:disabled {
+    background-color: {{panel}};
+    color: {{faint}};
+    border-color: {{border_soft}};
+}
+
 QLineEdit#roundedEntry {
     border-radius: 8px;
     padding: 4px 8px;
@@ -205,9 +312,36 @@ QPlainTextEdit, QTextEdit {
 
 QPlainTextEdit#logText, QTextEdit#logText {
     background-color: {{terminal_bg}};
+    color: {{text}};
     border: 1px solid {{border_soft}};
     font-family: "Cascadia Mono", "Consolas", "Courier New";
     font-size: 10pt;
+}
+
+/* 云端页两个日志框：页面去掉内联样式后由这里给 terminal_bg 底 */
+QPlainTextEdit#cloudChatLog, QPlainTextEdit#cloudFrameLog {
+    background-color: {{terminal_bg}};
+    color: {{text}};
+    border: none;
+    font-family: "Consolas", "Microsoft YaHei UI";
+    font-size: 9pt;
+}
+
+/* 日志卡里的提示/计数文字：页面不再各自写死颜色 */
+#logEmptyHint, #logMatchLabel, #logCountLabel {
+    color: {{muted}};
+}
+
+#logPausedLabel {
+    color: {{warn}};
+}
+
+#logDroppedLabel {
+    color: {{danger}};
+}
+
+#logCardTitle {
+    font-weight: 600;
 }
 
 QComboBox {
@@ -232,6 +366,12 @@ QComboBox::drop-down {
     width: 18px;
 }
 
+QComboBox:disabled {
+    background-color: {{panel}};
+    color: {{faint}};
+    border-color: {{border_soft}};
+}
+
 QComboBox QAbstractItemView {
     background-color: {{elevated}};
     color: {{text}};
@@ -247,6 +387,20 @@ QSpinBox, QDoubleSpinBox {
     border: 1px solid {{border_soft}};
     border-radius: 8px;
     padding: 4px 6px;
+}
+
+QSpinBox:hover, QDoubleSpinBox:hover {
+    border-color: {{border}};
+}
+
+QSpinBox:focus, QDoubleSpinBox:focus {
+    border-color: {{accent}};
+}
+
+QSpinBox:disabled, QDoubleSpinBox:disabled {
+    background-color: {{panel}};
+    color: {{faint}};
+    border-color: {{border_soft}};
 }
 
 QCheckBox, QRadioButton {
@@ -267,6 +421,19 @@ QCheckBox::indicator:checked, QRadioButton::indicator:checked {
     border-color: {{accent}};
 }
 
+QCheckBox:hover, QRadioButton:hover {
+    color: {{text}};
+}
+
+QCheckBox:disabled, QRadioButton:disabled {
+    color: {{faint}};
+}
+
+QCheckBox::indicator:disabled, QRadioButton::indicator:disabled {
+    background-color: {{panel}};
+    border-color: {{border_soft}};
+}
+
 QProgressBar {
     background-color: {{elevated}};
     border: 1px solid {{border_soft}};
@@ -279,6 +446,20 @@ QProgressBar {
 QProgressBar::chunk {
     background-color: {{accent}};
     border-radius: 4px;
+}
+
+QProgressBar:hover {
+    border-color: {{border}};
+}
+
+QProgressBar:disabled {
+    background-color: {{panel}};
+    color: {{faint}};
+    border-color: {{border_soft}};
+}
+
+QProgressBar::chunk:disabled {
+    background-color: {{faint}};
 }
 
 QSlider::groove:horizontal {
@@ -319,6 +500,36 @@ QHeaderView::section {
     min-height: 24px;
 }
 
+QHeaderView::section:hover {
+    background-color: {{elevated}};
+    color: {{text}};
+}
+
+QHeaderView::section:disabled {
+    color: {{faint}};
+}
+
+/* 表格：选中行、悬停行与禁用态都走 token，页面不再覆写 */
+QTableWidget::item, QTableView::item, QTreeWidget::item, QListWidget::item {
+    padding: 2px 6px;
+}
+
+QTableWidget::item:hover, QTableView::item:hover {
+    background-color: {{elevated}};
+}
+
+QTableWidget::item:selected, QTableView::item:selected,
+QTreeWidget::item:selected, QListWidget::item:selected {
+    background-color: {{select}};
+    color: {{text}};
+}
+
+QTableWidget:disabled, QTableView:disabled, QTreeWidget:disabled, QListWidget:disabled {
+    background-color: {{panel}};
+    color: {{faint}};
+    border-color: {{border_soft}};
+}
+
 QScrollBar:vertical {
     background: transparent;
     width: 8px;
@@ -333,6 +544,18 @@ QScrollBar::handle:vertical {
 
 QScrollBar::handle:vertical:hover {
     background-color: {{text}};
+}
+
+QScrollBar::handle:vertical:pressed {
+    background-color: {{accent}};
+}
+
+QScrollBar:vertical:disabled {
+    background: transparent;
+}
+
+QScrollBar::handle:vertical:disabled {
+    background-color: {{border_soft}};
 }
 
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {
@@ -357,6 +580,18 @@ QScrollBar::handle:horizontal {
 
 QScrollBar::handle:horizontal:hover {
     background-color: {{text}};
+}
+
+QScrollBar::handle:horizontal:pressed {
+    background-color: {{accent}};
+}
+
+QScrollBar:horizontal:disabled {
+    background: transparent;
+}
+
+QScrollBar::handle:horizontal:disabled {
+    background-color: {{border_soft}};
 }
 
 QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {

@@ -17,14 +17,6 @@
 #include "widgets/controls.h"
 #include "widgets/theme.h"
 
-/*
- * 升级页：工具导航 + US673 固件升级详情（选择固件、开始/取消、进度与状态）。
- * 数据流向（箭头向右表示调用/数据方向）：
- *   「开始升级」─[四项前置校验]─► 读固件 ─► writeAt(0x0F0B) ─[0.3s]─► writeCias(0x0501)
- *     ─► ciasFrameReceived ─► writeCias(0x0502)×N ─► 进度 ─► writeCias(0x0515) ─► 成功/失败
- *   收尾 ─► writeRaw(退出魔术字) ─[3.0s]─► setFrameMode(AtAndText) ─► 恢复按钮 + 结束行
- * 基线：FB-254..FB-282。
- */
 namespace pages
 {
 namespace
@@ -65,37 +57,7 @@ constexpr int kMaxFirmwareSize = 2 * 1024 * 1024;
 /* 设备 ack 里序号固定占 4 字节 (serial_page.py:3766)。 */
 constexpr int kAckBytes = 4;
 
-/* 退出桥接的魔术字，对齐 ESP32 的 BRIDGE_EXIT_MAGIC (serial_page.py:226)。 */
-const QByteArray &exitMagic()
-{
-    static const QByteArray magic = QByteArray::fromHex("5E713DB00BE11799");
-    return magic;
-}
 
-/* 给控件上一种语义色：主题 token 取值后写进单控件样式表，切主题不重取（与源码建控件时上色一致）。 */
-void paintColor(QWidget *widget, const QString &token)
-{
-    widget->setStyleSheet(QStringLiteral("color: %1;").arg(widgets::theme::getColor(token)));
-}
-
-/* 造一行小字。参数说明：parent 父控件，text 文案，token 文字色，name 对象名。返回：标签。 */
-QLabel *caption(QWidget *parent, const QString &text, const QString &token, const QString &name)
-{
-    QLabel *label = new QLabel(text, parent);
-    label->setObjectName(name);
-    label->setWordWrap(true);
-    paintColor(label, token);
-    return label;
-}
-
-/* 造卡片标题文字（12 磅加粗）。参数说明：parent 父控件，text 文案，name 对象名。返回：标签。 */
-QLabel *titleLabel(QWidget *parent, const QString &text, const QString &name)
-{
-    QLabel *label = new QLabel(text, parent);
-    label->setObjectName(name);
-    label->setFont(widgets::theme::uiFont(widgets::theme::FS_MD, true));
-    return label;
-}
 
 /* 4 字节小端整数：OTA_START 的固件长度与 OTA_DATA 的分片序号都按小端发 (serial_page.py:3736、3754)。 */
 QByteArray littleEndian32(quint32 value)
@@ -147,6 +109,9 @@ UpgradePanel::UpgradePanel(SerialBus *bus, QWidget *parent)
     m_pages->setObjectName(QStringLiteral("upgradeToolPages"));
     m_pages->addWidget(buildLotaPanel());
     layout->addWidget(m_pages, 1);
+    /* 换配色后按记录重刷文字色：页面不重建，只能靠这条信号回填（FB-454）。 */
+    connect(widgets::theme::Theme::instance(), &widgets::theme::Theme::changed,
+            this, &UpgradePanel::applyTheme);
     selectTool(QString::fromLatin1(kToolKey));
 }
 
@@ -202,6 +167,40 @@ UpgradePanel::Timing UpgradePanel::timing() const
 }
 
 /*
+ * 造一行小字并记住它的语义色。
+ * 参数：parent 父控件，text 文案，token 文字色 token，name 对象名。返回：装好的标签。
+ */
+QLabel *UpgradePanel::createCaption(QWidget *parent, const QString &text, const QString &token,
+                                    const QString &name)
+{
+    QLabel *label = new QLabel(text, parent);
+    label->setObjectName(name);
+    label->setWordWrap(true);
+    setRoleColor(label, token);
+    return label;
+}
+
+/*
+ * 记下控件的语义色 token 并立刻上色。
+ * 参数：widget 目标控件，token 主题色名。返回：无。
+ */
+void UpgradePanel::setRoleColor(QWidget *widget, const QString &token)
+{
+    m_roleColors.insert(widget, token);
+    widget->setStyleSheet(QStringLiteral("color: %1;").arg(widgets::theme::getColor(token)));
+}
+
+/* 换配色后按记录的 token 重刷所有文字色并重画。参数：无。返回：无。 */
+void UpgradePanel::applyTheme()
+{
+    for (auto it = m_roleColors.constBegin(); it != m_roleColors.constEnd(); ++it)
+    {
+        it.key()->setStyleSheet(QStringLiteral("color: %1;").arg(widgets::theme::getColor(it.value())));
+    }
+    update();
+}
+
+/*
  * 造上方导航。参数：无。返回：分组标题 + 工具小标签 + 分隔线的控件。
  */
 QWidget *UpgradePanel::buildToolNav()
@@ -243,18 +242,17 @@ QWidget *UpgradePanel::buildLotaPanel()
     layout->addWidget(buildLotaFileRow(card));
     layout->addWidget(buildLotaProgressRow(card));
 
-    m_statusLabel = new QLabel(QString::fromUtf8(kReadyText), card);
-    m_statusLabel->setObjectName(QStringLiteral("upgradeStatusLabel"));
-    paintColor(m_statusLabel, "muted");
+    m_statusLabel = createCaption(card, QString::fromUtf8(kReadyText), QStringLiteral("muted"),
+                                  QStringLiteral("upgradeStatusLabel"));
+    /* 状态行是单行的，长文案（如 OTA_START 无响应）不换行，与源码的 Label 一致。 */
+    m_statusLabel->setWordWrap(false);
     layout->addWidget(m_statusLabel);
-    layout->addWidget(caption(card, QString::fromUtf8(kFinishHintText), QStringLiteral("faint"),
-                              QStringLiteral("upgradeFinishHint")));
+    layout->addWidget(createCaption(card, QString::fromUtf8(kFinishHintText), QStringLiteral("faint"),
+                                    QStringLiteral("upgradeFinishHint")));
     return card;
 }
 
-/*
- * 造标题区。参数：parent 父控件。返回：标题行（工具名 + 前置提示）加说明行的控件。
- */
+/* 造标题区：工具名 + 前置提示 + 说明行。参数：parent 父控件。返回：装好的控件。 */
 QWidget *UpgradePanel::buildLotaHeader(QWidget *parent)
 {
     QWidget *head = new QWidget(parent);
@@ -264,14 +262,18 @@ QWidget *UpgradePanel::buildLotaHeader(QWidget *parent)
     layout->setSpacing(widgets::theme::SP_XS);
 
     QHBoxLayout *titleRow = new QHBoxLayout;
-    titleRow->addWidget(titleLabel(head, QString::fromUtf8(kTitleText),
-                                   QStringLiteral("upgradeTitleLabel")));
+    QLabel *title = new QLabel(QString::fromUtf8(kTitleText), head);
+    title->setObjectName(QStringLiteral("upgradeTitleLabel"));
+    title->setFont(widgets::theme::uiFont(widgets::theme::FS_MD, true));
+    titleRow->addWidget(title);
     titleRow->addStretch(1);
-    titleRow->addWidget(caption(head, QString::fromUtf8(kNeedConnectText), QStringLiteral("warn"),
-                                QStringLiteral("upgradeNeedConnectLabel")));
+    titleRow->addWidget(createCaption(head, QString::fromUtf8(kNeedConnectText),
+                                      QStringLiteral("warn"),
+                                      QStringLiteral("upgradeNeedConnectLabel")));
     layout->addLayout(titleRow);
-    layout->addWidget(caption(head, QString::fromUtf8(kDescriptionText), QStringLiteral("faint"),
-                              QStringLiteral("upgradeDescriptionLabel")));
+    layout->addWidget(createCaption(head, QString::fromUtf8(kDescriptionText),
+                                    QStringLiteral("faint"),
+                                    QStringLiteral("upgradeDescriptionLabel")));
     return head;
 }
 
@@ -291,8 +293,8 @@ QWidget *UpgradePanel::buildLotaFileRow(QWidget *parent)
     connect(choose, &QPushButton::clicked, this, &UpgradePanel::chooseFirmware);
     layout->addWidget(choose);
 
-    m_fileLabel = caption(row, QString::fromUtf8(kNoFileText), QStringLiteral("muted"),
-                          QStringLiteral("upgradeFileLabel"));
+    m_fileLabel = createCaption(row, QString::fromUtf8(kNoFileText), QStringLiteral("muted"),
+                                QStringLiteral("upgradeFileLabel"));
     m_fileLabel->setWordWrap(false);
     layout->addWidget(m_fileLabel, 1);
 
@@ -320,8 +322,9 @@ QWidget *UpgradePanel::buildLotaProgressRow(QWidget *parent)
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(widgets::theme::SP_SM);
 
-    layout->addWidget(caption(row, QString::fromUtf8(kProgressCaption), QStringLiteral("muted"),
-                              QStringLiteral("upgradeProgressCaption")));
+    layout->addWidget(createCaption(row, QString::fromUtf8(kProgressCaption),
+                                    QStringLiteral("muted"),
+                                    QStringLiteral("upgradeProgressCaption")));
     m_progress = new QProgressBar(row);
     m_progress->setObjectName(QStringLiteral("upgradeProgressBar"));
     m_progress->setRange(0, 100);
@@ -716,7 +719,8 @@ void UpgradePanel::finish(bool ok, const QString &message)
     /* 业务条件：端口还开着就写退出魔术字，让 ESP32 退出桥接（写不出去也继续收尾）。 */
     if (m_bus->isOpen())
     {
-        m_bus->writeRaw(exitMagic());
+        /* 退出桥接的魔术字，对齐 ESP32 的 BRIDGE_EXIT_MAGIC (serial_page.py:226)。 */
+        m_bus->writeRaw(QByteArray::fromHex("5E713DB00BE11799"));
     }
     showStatus(message);
     m_resultOk = ok;
@@ -770,11 +774,11 @@ void UpgradePanel::refreshFileLabel()
     if (m_filePath.isEmpty())
     {
         m_fileLabel->setText(QString::fromUtf8(kNoFileText));
-        paintColor(m_fileLabel, "muted");
+        setRoleColor(m_fileLabel, QStringLiteral("muted"));
         return;
     }
     m_fileLabel->setText(QFileInfo(m_filePath).fileName());
-    paintColor(m_fileLabel, "text");
+    setRoleColor(m_fileLabel, QStringLiteral("text"));
 }
 
 /*

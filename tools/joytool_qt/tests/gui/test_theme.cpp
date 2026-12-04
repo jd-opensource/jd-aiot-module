@@ -37,6 +37,8 @@ private slots:
     void scales();
     /* theme.qss 模板按每套配色替换后不残留占位符，且带该配色的色值。 */
     void styleSheetTemplate();
+    /* theme.qss 补齐的选择器与 token：控件三态/表格选中/日志区底色都由 token 提供 (t27)。 */
+    void styleSheetCoversWidgetStates();
     /* settings.json 写入格式（缩进 2）与读回。 */
     void settingsRoundTrip();
     /* 五种坏 settings.json 都回落默认配色，light 映射 ivory。 */
@@ -242,6 +244,69 @@ void TestTheme::styleSheetTemplate()
         const QString bg = widgets::theme::paletteColors(info.key).value(QStringLiteral("bg"));
         QVERIFY2(rendered.contains(bg), qPrintable(info.key + " 的 QSS 没带 bg 色"));
     }
+}
+
+/* theme.qss 补齐后的选择器与 token：三态、表格选中、日志区底色都走 token (t27)。 */
+void TestTheme::styleSheetCoversWidgetStates()
+{
+    QString path = QFINDTESTDATA("../../ui/theme.qss");
+    if (path.isEmpty())
+    {
+        path = QFINDTESTDATA("ui/theme.qss");
+    }
+    QVERIFY2(!path.isEmpty(), "找不到 ui/theme.qss");
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::ReadOnly | QIODevice::Text));
+    const QString templateText = QString::fromUtf8(file.readAll());
+
+    const QStringList requiredSelectors = {
+        QStringLiteral("QPushButton#stopLoopButton {"),
+        QStringLiteral("QPushButton#stopLoopButton:hover"),
+        QStringLiteral("QPushButton#stopLoopButton:disabled"),
+        QStringLiteral("QPlainTextEdit#logText"),
+        QStringLiteral("QFrame#deviceCard, QFrame#logCard"),
+        QStringLiteral("#logCardTitle"),
+        QStringLiteral("QLineEdit:disabled"),
+        QStringLiteral("QComboBox:hover"),
+        QStringLiteral("QComboBox:disabled"),
+        QStringLiteral("QSpinBox:disabled"),
+        QStringLiteral("QCheckBox::indicator:checked"),
+        QStringLiteral("QCheckBox:disabled"),
+        QStringLiteral("QProgressBar:disabled"),
+        QStringLiteral("QProgressBar::chunk:disabled"),
+        QStringLiteral("QTableWidget::item:selected"),
+        QStringLiteral("QHeaderView::section"),
+        QStringLiteral("QHeaderView::section:hover"),
+        QStringLiteral("QTabBar::tab:disabled"),
+        QStringLiteral("QScrollBar::handle:vertical:hover"),
+        QStringLiteral("QScrollBar:horizontal:disabled"),
+    };
+    for (const QString &selector : requiredSelectors)
+    {
+        QVERIFY2(templateText.contains(selector), qPrintable(selector + " 选择器缺失"));
+    }
+
+    /* 业务条件：日志区与「停止循环」按钮必须用 token，不能写死颜色。
+       规则块用「换行 + 右括号」定位：token 自身以 }} 结尾，不能按第一个 } 截断。 */
+    const int logStart = templateText.indexOf(QStringLiteral("QPlainTextEdit#logText"));
+    const int logEnd = templateText.indexOf(QStringLiteral("\n}"), logStart);
+    QVERIFY(logStart >= 0 && logEnd > logStart);
+    QVERIFY2(templateText.mid(logStart, logEnd - logStart).contains(QStringLiteral("{{terminal_bg}}")),
+             "日志区底色没用 terminal_bg token");
+    const int stopStart = templateText.indexOf(QStringLiteral("QPushButton#stopLoopButton {"));
+    const int stopEnd = templateText.indexOf(QStringLiteral("\n}"), stopStart);
+    QVERIFY(stopStart >= 0 && stopEnd > stopStart);
+    const QString stopRule = templateText.mid(stopStart, stopEnd - stopStart);
+    QVERIFY(stopRule.contains(QStringLiteral("{{danger}}")));
+    QVERIFY(stopRule.contains(QStringLiteral("{{on_danger}}")));
+
+    /* 渲染后不许出现未定义 token 的洋红兜底色。 */
+    const QString rendered =
+        widgets::theme::renderStyleSheet(templateText, QStringLiteral("graphite"));
+    QVERIFY(!rendered.contains(QStringLiteral("#ff00ff")));
+    const QMap<QString, QString> colors = widgets::theme::paletteColors(QStringLiteral("graphite"));
+    QVERIFY(rendered.contains(colors.value(QStringLiteral("danger"))));
+    QVERIFY(rendered.contains(colors.value(QStringLiteral("terminal_bg"))));
 }
 
 /* settings.json 写入与读回。 */
