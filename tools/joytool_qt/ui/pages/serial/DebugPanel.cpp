@@ -521,9 +521,21 @@ void DebugPanel::chooseProjectRoot()
 void DebugPanel::startTool(const QString &kind)
 {
     /* 业务条件：已有编译/烧录任务在跑就不许起第二个 (serial_page.py:3100-3102)。 */
-    if (m_toolRunning)
+    if (m_portActivity.testFlag(PortActivityFlag::Tool))
     {
         m_bus->log(joytool::LogLevel::Monitor, QStringLiteral("!! 已有编译/烧录任务在运行, 请稍候"));
+        return;
+    }
+    /* 业务条件：US673 升级占着串口，不许起编译/烧录 (serial_page.py:3103-3105)。 */
+    if (m_portActivity.testFlag(PortActivityFlag::Upgrade))
+    {
+        m_bus->log(joytool::LogLevel::Monitor, QStringLiteral("!! US673 串口烧录进行中, 请稍候"));
+        return;
+    }
+    /* 业务条件：产测流程占着串口，不许起编译/烧录 (serial_page.py:3106-3108)。 */
+    if (m_portActivity.testFlag(PortActivityFlag::Factory))
+    {
+        m_bus->log(joytool::LogLevel::Monitor, QStringLiteral("!! 产测进行中, 请稍候"));
         return;
     }
     const QString root = toolProjectRoot();
@@ -585,8 +597,8 @@ void DebugPanel::launchTool(const QString &kind, const QString &port, const QStr
     m_toolKind = kind;
     m_toolPending.clear();
     m_toolReconnect = false;
-    setToolButtonsEnabled(false);
-    m_bar->setConnectEnabled(false);
+    /* 先告诉宿主「编译/烧录开始了」：按钮置灰与连接按钮禁用都由 SerialPage 汇总后推回来。 */
+    emit toolRunningChanged(true);
     const bool needPort = (kind != QStringLiteral("build"));
     /* 业务条件：监视器正占着串口，烧录前先断开让给 esptool，结束时自动重连 (serial_page.py:3123-3127)。 */
     if (needPort && m_bus->isMonitoring())
@@ -641,8 +653,8 @@ void DebugPanel::onToolFinished(int exitCode, QProcess::ExitStatus status)
     m_bus->log(joytool::LogLevel::Monitor,
                QStringLiteral("=== %1%2 (退出码 %3) ===").arg(toolLabel(m_toolKind), result).arg(exitCode));
     m_toolRunning = false;
-    setToolButtonsEnabled(true);
-    m_bar->setConnectEnabled(true);
+    /* 先告诉宿主任务结束：按钮恢复由 SerialPage 汇总后推回来，避免两处各改一遍。 */
+    emit toolRunningChanged(false);
     /* 业务条件：这次烧录前是工具主动断开的，任务结束后把监视接回去 (serial_page.py:3162-3165)。 */
     if (m_toolReconnect)
     {
@@ -650,6 +662,32 @@ void DebugPanel::onToolFinished(int exitCode, QProcess::ExitStatus status)
         m_bus->log(joytool::LogLevel::Monitor, QStringLiteral("=== 烧录结束, 重新连接串口 ==="));
         m_bar->connectMonitor();
     }
+}
+
+/*
+ * 收下活动状态。参数：activity 当前占用状态。返回：无。
+ */
+void DebugPanel::setPortActivity(PortActivityFlags activity)
+{
+    m_portActivity = activity;
+    /* 发送侧（自由发送、循环、命令表「发送本行」）读的就是这一份，必须与宿主保持同一口径。 */
+    pages::setPortActivity(activity);
+    applyActivityToWidgets();
+}
+
+/*
+ * 按活动状态刷新控件。参数：无。返回：无。
+ */
+void DebugPanel::applyActivityToWidgets()
+{
+    /* 业务条件：自己正在编译/烧录，或 US673 升级占着串口 —— 两种都按源码置灰工具按钮；
+       产测/录音期间按钮保持可点，点了由 startTool 逐条提示 (serial_page.py:3100-3108、3656-3657)。 */
+    const bool toolEnabled = !(m_portActivity.testFlag(PortActivityFlag::Tool)
+                               || m_portActivity.testFlag(PortActivityFlag::Upgrade));
+    setToolButtonsEnabled(toolEnabled);
+    /* 业务条件：编译/烧录或 US673 升级期间串口归它们用，连接/断开按钮置灰 (serial_page.py:3127、3656-3657)。 */
+    m_bar->setConnectEnabled(!(m_portActivity.testFlag(PortActivityFlag::Tool)
+                               || m_portActivity.testFlag(PortActivityFlag::Upgrade)));
 }
 
 /*

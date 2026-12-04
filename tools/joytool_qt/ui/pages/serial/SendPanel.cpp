@@ -81,11 +81,84 @@ bool parseSendData(const QString &data, bool isHex, bool appendCrlf, QByteArray 
 }
 
 /*
+ * 发送类入口的挡下原因。参数：activity 当前占用状态。返回：提示文案，空串表示可以发。
+ */
+QString sendBlockText(PortActivityFlags activity)
+{
+    /* 业务条件：录音控制会抢同命令字的回包，优先挡下 (serial_page.py:3897-3899)。 */
+    if (activity.testFlag(PortActivityFlag::Recording))
+    {
+        return QStringLiteral("!! 录音控制进行中，无法手动发送 AT");
+    }
+    /* 业务条件：US673 透传升级占着同一个口，暂停其它发送 (serial_page.py:3271-3273)。 */
+    if (activity.testFlag(PortActivityFlag::Upgrade))
+    {
+        return QStringLiteral("!! US673 串口烧录进行中, 暂停其它发送");
+    }
+    /* 业务条件：产测流程正在收发 0F0x 命令，暂停其它发送 (serial_page.py:3274-3276)。 */
+    if (activity.testFlag(PortActivityFlag::Factory))
+    {
+        return QStringLiteral("!! 产测进行中, 暂停其它发送");
+    }
+    return QString();
+}
+
+/*
+ * 循环发送入口的挡下原因。参数：activity 当前占用状态。返回：提示文案，空串表示可以起循环。
+ */
+QString loopBlockText(PortActivityFlags activity)
+{
+    /* 业务条件：产测进行中不许起循环 (serial_page.py:3940-3941)。 */
+    if (activity.testFlag(PortActivityFlag::Factory))
+    {
+        return QStringLiteral("!! 产测进行中, 无法启动循环发送");
+    }
+    /* 业务条件：录音控制进行中不许起循环 (serial_page.py:3948-3950)。 */
+    if (activity.testFlag(PortActivityFlag::Recording))
+    {
+        return QStringLiteral("!! 录音控制进行中，无法启动循环发送");
+    }
+    return QString();
+}
+
+namespace
+{
+/* 当前占用状态：写者只有 DebugPanel（值来自 SerialPage），默认没人占用。 */
+PortActivityFlags currentActivity = PortActivityFlag::None;
+}
+
+/*
+ * 记下当前占用状态。参数：activity 新的占用状态。返回：无。
+ */
+void setPortActivity(PortActivityFlags activity)
+{
+    currentActivity = activity;
+}
+
+/*
+ * 当前占用状态。参数：无。返回：占用状态。
+ */
+PortActivityFlags portActivity()
+{
+    return currentActivity;
+}
+
+/*
  * 发一次用户数据。参数：bus 串口总线，data 原始输入，isHex 十六进制，appendCrlf 文本追加 \r\n。
  * 返回：true 表示字节已经写进串口。
  */
 bool sendUserData(SerialBus *bus, const QString &data, bool isHex, bool appendCrlf)
 {
+    /* 业务条件：别的任务占着串口时不发，只提示（顺序同 serial_page.py:3270-3279）。 */
+    const QString blocked = sendBlockText(portActivity());
+    if (!blocked.isEmpty())
+    {
+        if (bus != nullptr)
+        {
+            bus->log(joytool::LogLevel::Monitor, blocked);
+        }
+        return false;
+    }
     /* 业务条件：串口没开就不发，只提示一句 (serial_page.py:3277-3279)。 */
     if (bus == nullptr || !bus->isOpen())
     {
@@ -245,6 +318,13 @@ void SendPanel::stopLoop()
  */
 bool SendPanel::startLoop()
 {
+    /* 业务条件：产测/录音进行中不许起循环 (serial_page.py:3940-3950)。 */
+    const QString blocked = loopBlockText(portActivity());
+    if (!blocked.isEmpty())
+    {
+        m_bus->log(joytool::LogLevel::Monitor, blocked);
+        return false;
+    }
     /* 业务条件：串口没开不许起循环 (serial_page.py:3952-3953)。 */
     if (!m_bus->isOpen())
     {

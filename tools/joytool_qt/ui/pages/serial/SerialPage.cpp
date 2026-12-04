@@ -19,10 +19,31 @@
  * 数据流向（箭头向右表示调用/数据方向）：
  *   SerialBus ─► DebugPanel / FactoryPanel / UpgradePanel / AudioPanel
  *   SendPanel::loopRunningChanged ─► 标签栏「停止循环」按钮显隐 ─► (点击) ─► SendPanel::stopLoop
+ *   各面板活动信号 ─► reportPortActivity ─► 一个 PortActivityFlags ─► DebugPanel / UpgradePanel
+ *   SerialBus 关端口 ─► FactoryPanel::abortRunningTest（断开中止产测）
  *   XmodePanel 自己开第二路串口，不接主总线
  */
 namespace pages
 {
+namespace
+{
+/* 把汇总的活动状态翻成升级页认识的两个占用者 (serial_page.py:3640-3644)。 */
+UpgradePanel::PortActivity upgradeActivityOf(PortActivityFlags activity)
+{
+    /* 业务条件：编译/烧录任务优先报给升级页，它的拒绝文案与源码一致。 */
+    if (activity.testFlag(PortActivityFlag::Tool))
+    {
+        return UpgradePanel::PortActivity::Tool;
+    }
+    /* 业务条件：其次报产测。 */
+    if (activity.testFlag(PortActivityFlag::Factory))
+    {
+        return UpgradePanel::PortActivity::Factory;
+    }
+    return UpgradePanel::PortActivity::None;
+}
+}
+
 /*
  * 构造串口页。参数：parent 父控件。返回：无。
  */
@@ -41,6 +62,86 @@ SerialPage::SerialPage(QWidget *parent)
     connect(m_tabs, &QTabBar::currentChanged, m_views, &QStackedWidget::setCurrentIndex);
     m_tabs->setCurrentIndex(0);
     wireStopLoopButton();
+    wirePortActivity();
+}
+
+/*
+ * 接活动状态。参数：无。返回：无。
+ */
+void SerialPage::wirePortActivity()
+{
+    /* 三块面板各报自己的开始/结束，本页只把它们折进一个值。 */
+    connect(m_debugPanel, &DebugPanel::toolRunningChanged, this, [this](bool active)
+    {
+        reportPortActivity(PortActivityFlag::Tool, active);
+    });
+    connect(m_upgradePanel, &UpgradePanel::upgradeActiveChanged, this, [this](bool active)
+    {
+        reportPortActivity(PortActivityFlag::Upgrade, active);
+    });
+    connect(m_factoryPanel, &FactoryPanel::testRunningChanged, this, [this](bool active)
+    {
+        /* 业务条件：产测一开始就把循环发送停掉，免得两个流程抢同一串口的回包
+           (serial_page.py:4964-4972 是 join 线程；Qt 的循环是 QTimer，停掉即可)。 */
+        if (active)
+        {
+            m_debugPanel->sendPanel()->stopLoop();
+        }
+        reportPortActivity(PortActivityFlag::Factory, active);
+    });
+    /* 业务条件：串口被关掉（用户点断开、烧录前释放端口）时中止正在跑的产测，
+       免得它耗完每步超时才退出 (serial_page.py:2541-2542)。 */
+    connect(m_bus, &SerialBus::stateChanged, this, [this](transport::SerialState state)
+    {
+        if (state == transport::SerialState::Closed && m_factoryPanel->isTestRunning())
+        {
+            m_factoryPanel->abortRunningTest();
+        }
+    });
+    applyPortActivity();
+}
+
+/*
+ * 记一个占用者开始/结束。参数：flag 哪类任务，active 为真表示开始。返回：无。
+ */
+void SerialPage::reportPortActivity(PortActivityFlag flag, bool active)
+{
+    if (active)
+    {
+        m_portActivity |= flag;
+    }
+    else
+    {
+        m_portActivity &= ~PortActivityFlags(flag);
+    }
+    applyPortActivity();
+}
+
+/*
+ * 录音控制开始/结束。参数：active 为真表示开始。返回：无。
+ */
+void SerialPage::setRecordingActive(bool active)
+{
+    reportPortActivity(PortActivityFlag::Recording, active);
+}
+
+/*
+ * 当前占用状态。参数：无。返回：占用状态。
+ */
+PortActivityFlags SerialPage::activePortTasks() const
+{
+    return m_portActivity;
+}
+
+/*
+ * 把活动状态推给控件。参数：无。返回：无。
+ */
+void SerialPage::applyPortActivity()
+{
+    /* 监视页：编译/烧录按钮置灰 + 连接按钮禁用 + 发送侧读数。 */
+    m_debugPanel->setPortActivity(m_portActivity);
+    /* 升级页：它的「开始升级」前置校验要认识编译/烧录与产测 (serial_page.py:3640-3651)。 */
+    m_upgradePanel->setPortActivity(upgradeActivityOf(m_portActivity));
 }
 
 /*
@@ -106,10 +207,12 @@ QWidget *SerialPage::buildViews()
     m_views->setObjectName(QStringLiteral("serialViews"));
     m_debugPanel = new DebugPanel(m_bus, m_views);
     m_views->addWidget(m_debugPanel);
-    m_views->addWidget(new FactoryPanel(m_bus, m_views));
+    m_factoryPanel = new FactoryPanel(m_bus, m_views);
+    m_views->addWidget(m_factoryPanel);
     m_views->addWidget(new AudioPanel(m_bus, m_views));
     m_views->addWidget(new XmodePanel(m_views));
-    m_views->addWidget(new UpgradePanel(m_bus, m_views));
+    m_upgradePanel = new UpgradePanel(m_bus, m_views);
+    m_views->addWidget(m_upgradePanel);
     return m_views;
 }
 }

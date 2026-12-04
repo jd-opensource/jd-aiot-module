@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QByteArray>
+#include <QFlags>
 #include <QString>
 #include <QWidget>
 
@@ -21,6 +22,32 @@ namespace pages
 {
 
 /*
+ * 谁在占用串口：一个值表示全部活动，不再用多个 bool 拼状态。
+ * 写者只有一个：SerialPage（汇总 FactoryPanel/UpgradePanel/DebugPanel 报上来的信号），
+ * 它把结果推给 DebugPanel，DebugPanel 再用 setPortActivity 落到下面这个发送侧读数。
+ * 读者：两个发送入口（自由发送与命令表「发送本行」）、循环发送。
+ * 类型放这里是因为两个发送入口都要看它，而它们不该反过来包含 SerialPage.h。
+ */
+enum class PortActivityFlag
+{
+    None = 0x0,       /* 没有别的任务在占用 */
+    Tool = 0x1,       /* 编译/烧录任务（含烧录前释放端口） */
+    Factory = 0x2,    /* 产测流程 */
+    Upgrade = 0x4,    /* US673 串口升级（CIAS 透传） */
+    Recording = 0x8,  /* 录音控制（手动 AT 会抢同命令字回包） */
+};
+Q_DECLARE_FLAGS(PortActivityFlags, PortActivityFlag)
+
+/* 发送类入口的挡下原因；空串表示可以发 (serial_page.py:3270-3279、3897-3899)。 */
+QString sendBlockText(PortActivityFlags activity);
+/* 循环发送入口的挡下原因；空串表示可以起循环 (serial_page.py:3940-3953)。 */
+QString loopBlockText(PortActivityFlags activity);
+/* 记下当前占用状态。写者只有 DebugPanel（它拿的是 SerialPage 推下来的值）。 */
+void setPortActivity(PortActivityFlags activity);
+/* 当前占用状态。 */
+PortActivityFlags portActivity();
+
+/*
  * 按 HEX/文本模式把发送内容解析成字节。
  * 参数说明：data 原始输入，isHex 是否按十六进制解释，appendCrlf 文本模式是否追加 \r\n，
  *           bytes 解析结果，error 失败原因（空数据 / HEX 位数为奇数 / HEX 含非法字符）。
@@ -30,7 +57,7 @@ bool parseSendData(const QString &data, bool isHex, bool appendCrlf, QByteArray 
                    QString *error);
 
 /*
- * 发一次用户数据：没连接/解析失败/写失败都只在日志里提示，不抛异常。
+ * 发一次用户数据：被别的任务占着串口/没连接/解析失败/写失败都只在日志里提示，不抛异常。
  * 参数说明：bus 串口总线，data 原始输入，isHex 是否十六进制，appendCrlf 文本模式是否追加 \r\n。
  * 返回：true 表示字节已经写进串口。
  */
@@ -99,3 +126,5 @@ private:
     bool m_loopRunning = false;             /* 循环是否在跑 */
 };
 }
+
+Q_DECLARE_OPERATORS_FOR_FLAGS(pages::PortActivityFlags)

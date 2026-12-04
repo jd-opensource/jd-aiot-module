@@ -6,6 +6,7 @@
 #include <QWidget>
 
 #include "model/command_table.h"
+#include "pages/serial/SendPanel.h"
 #include "protocol/at.h"
 
 class CommandTable;
@@ -46,6 +47,13 @@ public:
 
     /* 发送面板（SerialPage 要把标签栏「停止循环」按钮接到它的 loopRunningChanged 上）。 */
     SendPanel *sendPanel() const;
+    /* 收下 SerialPage 汇总的活动状态：据此置灰编译/烧录按钮，并把状态落到发送侧读数。 */
+    /* 参数说明：activity 当前占用状态。返回：无。 */
+    void setPortActivity(PortActivityFlags activity);
+
+signals:
+    /* 编译/烧录任务开始或结束：SerialPage 据此更新活动状态。参数说明：running 为真表示刚开始。 */
+    void toolRunningChanged(bool running);
 
 private:
     /* 造设备卡片：连接条 + 工程目录/工具按钮 + 日志文件行。返回：装好的卡片控件。 */
@@ -88,6 +96,8 @@ private:
     void onToolFinished(int exitCode, QProcess::ExitStatus status);
     /* 置灰/恢复三个工具按钮 (serial_page.py:3167-3170)。参数说明：enabled 为假表示任务进行中。 */
     void setToolButtonsEnabled(bool enabled);
+    /* 按活动状态刷新受它控制的控件：工具按钮置灰、连接按钮禁用。 */
+    void applyActivityToWidgets();
 
     SerialBus *m_bus = nullptr;                  /* 串口总线，不接管所有权 */
     CommandTable *m_table = nullptr;             /* 命令表，发送面板与命令表面板共用 */
@@ -107,6 +117,7 @@ private:
     QString m_toolKind;                          /* 当前任务类型，收尾时拼文案 */
     QString m_toolPending;                       /* 子进程输出里还没凑成整行的尾巴 */
     bool m_toolRunning = false;                  /* 是否有编译/烧录任务在跑（互斥） */
+    PortActivityFlags m_portActivity = PortActivityFlag::None;  /* SerialPage 推下来的占用状态 */
     bool m_toolReconnect = false;                /* 烧录前主动断开的，烧完自动重连 */
 };
 }
