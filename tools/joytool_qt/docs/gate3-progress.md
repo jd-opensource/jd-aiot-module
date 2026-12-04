@@ -7,14 +7,14 @@
 
 | 单元 | 基线区间 | owner | 状态 | 证据 |
 |---|---|---|---|---|
-| 串口页骨架 + SerialBus + 连接控制 + 监视页 + 编译烧录 | FB-001..045、283..289（52 条） | serial-core | 进行中 | — |
-| 日志视图 LogView | FB-046..122（77 条） | serial-log | 进行中 | — |
-| 发送面板 + 命令表 | FB-123..170（48 条） | serial-panels | 等 SerialBus 冻结 | — |
-| 产测页 + 产测流程 | FB-204..253（50 条） | serial-factory | 等 SerialBus 冻结 | — |
-| MCU 升级页 XMODE + 六类故障注入 | FB-171..203（33 条） | serial-xmode | 等 SerialBus 冻结 | — |
-| 升级页 LOTA + CIAS 分片 | FB-254..282（29 条） | serial-upgrade | 等 SerialBus 冻结 | — |
-| 音频页 | FB-290..379（90 条） | serial-audio | 等 SerialBus 冻结 | — |
-| 云端 JOYINSIDE 页 | FB-380..438（59 条） | cloud | 进行中 | — |
+| 串口页骨架 + SerialBus + 连接控制 + 监视页 + 编译烧录 | FB-001..016、283..287、289（45 条通过；012/288 待集成；017..045 属别的页） | serial-core | 已交付并提交 | `e3ab0b39`；ctest 27/27；`D:\tmp\gate3-debug.png`；`test_serial_bus` 12 例、`test_serial_page_core` 8 例 |
+| 日志视图 LogView | FB-046..122 | serial-log | 已交付并提交；缺 FB-108..112、119（t16 在补） | `e3ab0b39`；`test_log_view` 8 例；`D:\tmp\log-view.png` |
+| 发送面板 + 命令表 | FB-123..170（48 条） | serial-core（改派，原 serial-panels 去做 t9） | 进行中 | — |
+| 产测页 + 产测流程 | FB-204..253（50 条） | serial-factory | 进行中 | — |
+| MCU 升级页 XMODE + 六类故障注入 | FB-171..203（33 条） | serial-xmode | 进行中 | — |
+| 升级页 LOTA + CIAS 分片 | FB-254..282（29 条） | serial-upgrade | 进行中 | — |
+| 音频页 | FB-290..379（90 条） | serial-audio | 进行中 | — |
+| 云端 JOYINSIDE 页 | FB-380..438（59 条） | cloud | 进行中（40 条本波，19 条等 t13） | — |
 | 设置与主题 + 窗口与交互 + 公共控件 | FB-439..577（139 条） | serial-panels（轮转） | 进行中 | — |
 
 合计 577 条，其中 2 条待确认（FB-408/409）按交接文档 §11 保留「待确认」。
