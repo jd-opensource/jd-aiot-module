@@ -1,10 +1,15 @@
 #pragma once
 
 #include <QHash>
+#include <QMutex>
 #include <QString>
+#include <QVector>
 #include <QWidget>
 
+#include <atomic>
+#include <condition_variable>
 #include <memory>
+#include <mutex>
 #include <thread>
 
 class QGridLayout;
@@ -23,8 +28,67 @@ namespace pages
 {
 class SerialBus;
 
-/* 一轮产测的运行状态（取消标志、终判标志、人工判定与界面信箱），完整定义在 .cpp。 */
-struct FactoryRun;
+/*
+ * 一条界面更新：kind 决定后面哪些字段有效，与 worker 的 _factory_ui 元组一一对应。
+ * 为什么放在头文件：五步序列在 FactoryPanelSequencer.cpp、事件落地在 FactoryPanel.cpp，
+ * 两个翻译单元要共用这一份结构，不能各写一份。
+ */
+struct FactoryEvent
+{
+    /* 这条事件让界面做什么。 */
+    enum Kind
+    {
+        Step,       /* 刷新一个步骤行 */
+        Verdict,    /* 刷新总判定徽章 */
+        Log,        /* 产测日志追加一行 */
+        Manual,     /* 进入人工判定阶段（启用两个按钮） */
+        ManualDone, /* 人工判定阶段结束 */
+        StopLoop,   /* 下发一帧停回环 */
+        Finish      /* 本轮收尾，还原启动按钮 */
+    };
+
+    Kind kind = Log;   /* 这条事件让界面做什么 */
+    QString key;       /* Step：步骤键 */
+    QString state;     /* Step：run/ok/ng/idle */
+    QString text;      /* Step 状态文字 / Log 正文 / Manual 提示 */
+    QString verdict;   /* Verdict：testing/PASS/FAIL/idle */
+};
+
+/* worker 与界面之间的单向信箱：worker 只追加，界面线程定时整批取走。 */
+class FactoryMailbox
+{
+public:
+    /* 追加一条事件。参数说明：event 要投给界面的更新。返回：无。 */
+    void post(const FactoryEvent &event)
+    {
+        QMutexLocker locker(&m_lock);
+        m_events.append(event);
+    }
+
+    /* 取走当前全部事件。返回：按投递顺序排列的事件。 */
+    QVector<FactoryEvent> take()
+    {
+        QMutexLocker locker(&m_lock);
+        QVector<FactoryEvent> events;
+        events.swap(m_events);
+        return events;
+    }
+
+private:
+    QMutex m_lock;                  /* 保护 m_events：worker 写、界面线程读 */
+    QVector<FactoryEvent> m_events; /* 还没被界面取走的事件 */
+};
+
+/* 一轮产测的运行状态：取消标志、终判标志、人工判定与信箱。 */
+struct FactoryRun
+{
+    FactoryMailbox mailbox;              /* worker 投给界面的更新 */
+    std::atomic<bool> cancelled{false};  /* 用户点了停止或串口断开 */
+    std::atomic<bool> finished{false};   /* worker 已收尾，界面可以 join */
+    std::mutex manualLock;               /* 保护 manualResult */
+    std::condition_variable manualCv;    /* 人工判定结果到达 */
+    int manualResult = 0;                /* 0 未判定、1 正常、-1 异常 */
+};
 
 /*
  * 产测页：WiFi 参数与操作卡 + 判定结果列表 + 产测日志。
@@ -98,6 +162,9 @@ private:
     void saveConfig();
     /* 启动/停止按钮回调（对应 _factory_start）。返回：无。 */
     void toggleFactory();
+    /* 启动前置校验（空值/超长/串口被占用/未连接）。参数说明：ssid 已去空格，pwd 原值。
+       返回：true 表示可以启动；不通过时已经弹过提示。 */
+    bool validateStart(const QString &ssid, const QString &pwd);
     /* 通过全部校验后起子线程跑这一轮。参数说明：ssid 已去首尾空格，pwd 原值。返回：无。 */
     void launchRun(const QString &ssid, const QString &pwd);
     /* 请求停止当前这一轮，并写监视日志。返回：无。 */
@@ -130,6 +197,11 @@ private:
     bool notice(Notice kind, const QString &title, const QString &text);
     /* 置取消标志并等子线程退出；退出超时就 detach。返回：无。 */
     void stopAndJoin();
+    /* 起子线程跑一轮产测；实现在 FactoryPanelSequencer.cpp，线程拿到的是总线与本轮状态。 */
+    static std::thread spawnWorker(SerialBus *bus, const std::shared_ptr<FactoryRun> &run,
+                                   const QString &ssid, const QString &pwd);
+    /* 按语义角色给标签上色；role 是 theme 的 token（ok/warn/danger/faint/muted）。 */
+    static void paintRole(QLabel *label, const QString &role);
 
     SerialBus *m_bus = nullptr;                       /* 串口总线，不接管所有权 */
     widgets::RoundedLineEdit *m_ssidEdit = nullptr;   /* WiFi 名输入框 */
