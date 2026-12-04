@@ -1,4 +1,4 @@
-﻿#include <QComboBox>
+#include <QComboBox>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
@@ -211,6 +211,7 @@ private slots:
     void sendTextChatSendsFourFrames();
     void interruptSendsTwoFrames();
     void synthSendsConfigThenSynthesisFrames();
+    void synthRejectsNonNumericParams();
     void synthAudioLandsInMp3WithCleanName();
     void bookPlayAndStopSendFrames();
     void synthTimeoutEndsCurrentItem();
@@ -754,6 +755,102 @@ void TestCloudPage::synthSendsConfigThenSynthesisFrames()
     QCOMPARE(data.value(QStringLiteral("text")).toString(), QStringLiteral("第一句"));
     QCOMPARE(data.value(QStringLiteral("pitch")).toDouble(), 0.0);
     QCOMPARE(data.value(QStringLiteral("emotion")).toString(), QStringLiteral("0"));
+}
+
+/* FB-411 裁决：任数值参数不是数字 → 中断本轮并提示，不下发任何帧（不再静默按 0 下发）。 */
+void TestCloudPage::synthRejectsNonNumericParams()
+{
+    QTemporaryDir dir;
+    FakeHttpTransport http;
+    FakeWsTransport ws;
+    RecordingCloudPage page;
+    page.setCredentialsFile(dir.filePath(QStringLiteral("credentials.json")));
+    page.setHttpTransport(&http);
+    page.setWsTransport(&ws);
+    page.setMp3Directory(dir.filePath(QStringLiteral("mp3")));
+    connectPage(page, http, ws);
+    const int framesAfterConnect = ws.sentTexts.size();
+
+    QTextEdit *text = page.findChild<QTextEdit *>(QStringLiteral("cloudSynthText"));
+    QLineEdit *volume = page.findChild<QLineEdit *>(QStringLiteral("cloudVolumeEdit"));
+    QLineEdit *speed = page.findChild<QLineEdit *>(QStringLiteral("cloudSpeedEdit"));
+    QComboBox *pitch = page.findChild<QComboBox *>(QStringLiteral("cloudPitchCombo"));
+    QComboBox *emotion = page.findChild<QComboBox *>(QStringLiteral("cloudEmotionCombo"));
+    text->setPlainText(QStringLiteral("第一句"));
+
+    /* 四个数值全空：按默认值发（音量 5、语速 1.0），音调与情绪不传。 */
+    volume->clear();
+    speed->clear();
+    pitch->setCurrentIndex(-1);
+    emotion->setCurrentText(QString());
+    button(page, QStringLiteral("cloudSynthButton"))->click();
+    QCOMPARE(ws.sentTexts.size(), framesAfterConnect + 2);
+    const QJsonObject emptyConfig = QJsonDocument::fromJson(
+        ws.sentTexts.at(framesAfterConnect).toUtf8()).object();
+    const QJsonObject emptyTimbre = emptyConfig.value(QStringLiteral("content")).toObject()
+                                        .value(QStringLiteral("eventData")).toObject()
+                                        .value(QStringLiteral("audio")).toObject()
+                                        .value(QStringLiteral("timbre")).toObject();
+    QCOMPARE(emptyTimbre.value(QStringLiteral("voiceVolume")).toDouble(), 5.0);
+    QCOMPARE(emptyTimbre.value(QStringLiteral("voiceSpeed")).toDouble(), 1.0);
+    const QJsonObject emptySynth = QJsonDocument::fromJson(
+        ws.sentTexts.at(framesAfterConnect + 1).toUtf8()).object();
+    const QJsonObject emptyData = emptySynth.value(QStringLiteral("content")).toObject()
+                                      .value(QStringLiteral("eventData")).toObject();
+    QVERIFY2(!emptyData.contains(QStringLiteral("pitch")), "音调空表示不传");
+    QVERIFY2(!emptyData.contains(QStringLiteral("emotion")), "情绪空表示不传");
+    /* 喂一段音频让这一条收尾，否则下一轮会被「合成进行中」挡住。 */
+    ws.makeBinary(QByteArray(1024, 'm'));
+    ws.makeText(QStringLiteral(R"({"contentType":"EVENT","content":{)"
+                                R"("eventType":"TTS_COMPLETE"}})"));
+
+    /* 音量填 abc：一帧都不发，提示里点名「音量」。 */
+    volume->setText(QStringLiteral("abc"));
+    button(page, QStringLiteral("cloudSynthButton"))->click();
+    QCOMPARE(ws.sentTexts.size(), framesAfterConnect + 2);
+    QVERIFY(!page.notices.isEmpty());
+    QVERIFY2(page.notices.last().text.contains(QStringLiteral("音量")),
+             qPrintable(page.notices.last().text));
+    QVERIFY(page.findChild<QLabel *>(QStringLiteral("cloudSynthStatus"))->text()
+                .contains(QStringLiteral("音量")));
+    QVERIFY(logText(page, QStringLiteral("cloudChatLog")).contains(QStringLiteral("音量")));
+
+    /* 语速填 fast 同样拦住。 */
+    volume->setText(QStringLiteral("8"));
+    speed->setText(QStringLiteral("fast"));
+    button(page, QStringLiteral("cloudSynthButton"))->click();
+    QCOMPARE(ws.sentTexts.size(), framesAfterConnect + 2);
+    QVERIFY2(page.notices.last().text.contains(QStringLiteral("语速")),
+             qPrintable(page.notices.last().text));
+
+    /* 情绪填 abc 也拦住。 */
+    speed->setText(QStringLiteral("1.0"));
+    emotion->setCurrentText(QStringLiteral("abc"));
+    button(page, QStringLiteral("cloudSynthButton"))->click();
+    QCOMPARE(ws.sentTexts.size(), framesAfterConnect + 2);
+    QVERIFY2(page.notices.last().text.contains(QStringLiteral("情绪")),
+             qPrintable(page.notices.last().text));
+
+    /* 合法值照旧：配置帧 + 合成帧两帧，pitch/emotion 按输入带出去；超范围值原样下发（不做范围校验）。 */
+    volume->setText(QStringLiteral("12.5"));
+    speed->setText(QStringLiteral("3"));
+    pitch->setCurrentText(QStringLiteral("2"));
+    emotion->setCurrentText(QStringLiteral("高兴 (1)"));
+    button(page, QStringLiteral("cloudSynthButton"))->click();
+    QCOMPARE(ws.sentTexts.size(), framesAfterConnect + 4);
+    const QJsonObject config = QJsonDocument::fromJson(
+        ws.sentTexts.at(framesAfterConnect + 2).toUtf8()).object();
+    const QJsonObject timbre = config.value(QStringLiteral("content")).toObject()
+                                   .value(QStringLiteral("eventData")).toObject()
+                                   .value(QStringLiteral("audio")).toObject()
+                                   .value(QStringLiteral("timbre")).toObject();
+    QCOMPARE(timbre.value(QStringLiteral("voiceVolume")).toDouble(), 12.5);
+    QCOMPARE(timbre.value(QStringLiteral("voiceSpeed")).toDouble(), 3.0);
+    const QJsonObject synth = QJsonDocument::fromJson(ws.sentTexts.last().toUtf8()).object();
+    const QJsonObject data = synth.value(QStringLiteral("content")).toObject()
+                                 .value(QStringLiteral("eventData")).toObject();
+    QCOMPARE(data.value(QStringLiteral("pitch")).toDouble(), 2.0);
+    QCOMPARE(data.value(QStringLiteral("emotion")).toString(), QStringLiteral("1"));
 }
 
 /* FB-416：BINARY 音频按清洗后的文件名落盘，同名再合成时追加 _2。 */

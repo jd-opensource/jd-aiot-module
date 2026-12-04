@@ -50,9 +50,9 @@ public:
     {
         QString voiceId;      // 音色编号，取下拉项括号内的数字
         QString volume;       // 音量文本，空值按 5
-        QString pitch;        // 音调文本，空值按 0
+        QString pitch;        // 音调文本，空值表示不传（FB-411 裁决）
         QString speed;        // 语速文本，空值按 1.0
-        QString emotion;      // 情绪编号，取下拉项括号内的数字
+        QString emotion;      // 情绪编号，取下拉项括号内的数字；空值表示不传（FB-411 裁决）
         QString sampleRate;   // 采样率文本，直接取下拉值
     };
 
@@ -284,6 +284,8 @@ struct Player
     void beginSynth(bool batch);
     /* 把合成文本装进队列；批量切完没有有效行时提示并返回假。 */
     bool fillSynthQueue(const QString &text, bool batch);
+    /* 合成参数校验（FB-411 裁决）：任数值字段非空且不是数字就中断并提示，返回 false。 */
+    bool validateSynthParams();
     /* 推进合成队列，队列空时写「完成」（FB-413）。 */
     void startNextSynth();
     /* 记一条合成开始的日志与状态文字（FB-415/418）。 */

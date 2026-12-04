@@ -52,6 +52,27 @@ QString parenthesizedDigits(const QString &text)
     return text.mid(left + 1, right - left - 1);
 }
 
+// 判断一段文本是不是合法数字：整串（去首尾空格后）都得能被 toDouble 解析。
+bool isNumberText(const QString &text)
+{
+    bool ok = false;
+    text.trimmed().toDouble(&ok);
+    return ok;
+}
+
+// 情绪下拉项写成「名称 (编号)」；编号缺失时返回空（调用方按非法输入处理）。
+QString emotionNumberText(const QString &text)
+{
+    const QString digits = parenthesizedDigits(text);
+    // 业务条件：没有括号时，纯数字文本本身就是编号。
+    if (digits.isEmpty() && isNumberText(text))
+    {
+        return text.trimmed();
+    }
+    return digits;
+}
+
+
 
 }
 
@@ -125,6 +146,43 @@ bool CloudPage::fillSynthQueue(const QString &text, bool batch)
     return true;
 }
 
+// 合成参数校验（FB-411 裁决）：四个数值输入里有一个不是数字就中断本轮，绝不下发 0。
+bool CloudPage::validateSynthParams()
+{
+    const QString volume = m_volumeEdit->text().trimmed();
+    const QString speed = m_speedEdit->text().trimmed();
+    const QString pitch = m_pitchCombo->currentText().trimmed();
+    const QString emotion = m_emotionCombo->currentText().trimmed();
+    QString badField;
+    // 业务条件：空串走基线默认值（音量 5、语速 1.0；音调/情绪空表示不传），只有非空且不是数字才算错。
+    if (!volume.isEmpty() && !isNumberText(volume))
+    {
+        badField = QStringLiteral("音量");
+    }
+    else if (!speed.isEmpty() && !isNumberText(speed))
+    {
+        badField = QStringLiteral("语速");
+    }
+    else if (!pitch.isEmpty() && !isNumberText(pitch))
+    {
+        badField = QStringLiteral("音调");
+    }
+    else if (!emotion.isEmpty() && emotionNumberText(emotion).isEmpty())
+    {
+        badField = QStringLiteral("情绪");
+    }
+    // 业务条件：四个字段都合法（或按默认值处理），才允许继续发帧。
+    if (badField.isEmpty())
+    {
+        return true;
+    }
+    const QString text = QStringLiteral("合成参数「%1」不是数字, 已中断本轮合成").arg(badField);
+    showNotice(NoticeKind::Warning, QStringLiteral("合成参数错误"), text);
+    m_synthStatus->setText(QStringLiteral("%1不是数字, 已中断").arg(badField));
+    appendChatLine(text);
+    return false;
+}
+
 // 推进合成队列：取一条、发两条上行帧，然后等音频回来（FB-413、FB-415）。
 void CloudPage::startNextSynth()
 {
@@ -134,6 +192,13 @@ void CloudPage::startNextSynth()
         m_synthActive = false;
         m_synthStatus->setText(QStringLiteral("完成"));
         appendChatLine(QStringLiteral("合成完成, 文件目录: %1").arg(mp3Dir()));
+        return;
+    }
+    // 业务条件：四个数值参数里有一个不是数字，按 FB-411 裁决中断本轮并提示，绝不下发 0。
+    if (!validateSynthParams())
+    {
+        m_synthActive = false;
+        m_synthQueue.clear();
         return;
     }
     m_synthCurrentText = m_synthQueue.takeFirst();
@@ -304,14 +369,21 @@ CloudPage::SynthParams CloudPage::readSynthParams() const
         : voiceDigits;
     const QString emotionText = m_emotionCombo->currentText().trimmed();
     const QString emotionDigits = parenthesizedDigits(emotionText);
-    // 业务条件：情绪取括号内数字；没有括号时纯数字按原文，其余回退 "0"。
-    params.emotion = emotionDigits.isEmpty()
-        ? (emotionText.isEmpty() || !emotionText.toLongLong(nullptr) ? QStringLiteral("0") : emotionText)
-        : emotionDigits;
+    // 业务条件：下拉为空表示不传情绪（FB-411 裁决）；括号里没数字时纯数字按原文，其余保持基线的 "0" 回退。
+    if (emotionText.isEmpty())
+    {
+        params.emotion = QString();
+    }
+    else
+    {
+        params.emotion = emotionDigits.isEmpty()
+            ? (emotionText.toLongLong(nullptr) ? emotionText : QStringLiteral("0"))
+            : emotionDigits;
+    }
     params.volume = m_volumeEdit->text().trimmed().isEmpty()
         ? QStringLiteral("5") : m_volumeEdit->text().trimmed();
-    params.pitch = m_pitchCombo->currentText().trimmed().isEmpty()
-        ? QStringLiteral("0") : m_pitchCombo->currentText().trimmed();
+    // 业务条件：音调下拉为空表示不传 pitch（FB-411 裁决），不再补成 "0"。
+    params.pitch = m_pitchCombo->currentText().trimmed();
     params.speed = m_speedEdit->text().trimmed().isEmpty()
         ? QStringLiteral("1.0") : m_speedEdit->text().trimmed();
     params.sampleRate = m_sampleRateCombo->currentText();
