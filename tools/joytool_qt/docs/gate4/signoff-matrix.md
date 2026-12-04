@@ -686,3 +686,7 @@
 - 行数：577（FB-001..FB-577，编号连续，无重复）
 - 六类判定合计：191 + 67 + 0 + 5 + 304 + 10 = 577
 - 证据最弱的条目见 `docs/gate4/manual-checklist.md` 第 5 节（完全无证据）；本表对应行都写 `未实测`。
+
+## 修订记录
+
+- 2026-12-04：FB-166（命令表数据列最小宽 240）原判「未通过」，已由 CommandTablePanel.cpp:152-161 修复（五列各自固定宽度，数据列 280，窄视口出横向滚动），断言 TestCommandTablePanel::dataColumnKeepsMinimumWidthAndScrolls；全量 ctest 40/40。本条改判「通过」。

@@ -28,20 +28,33 @@
 | 12:51:29–12:51:43 | `scripts\build.ps1 -Owner verifier`（第 3 轮） | **绿**：`构建完成：build\verifier\joytool_qt.exe`（重新编译了 `test_cloud_page`） |
 | 12:51:43–12:53:08 | `ctest --test-dir build\verifier --output-on-failure`（第 3 轮） | **绿**：`100% tests passed out of 40`，`Total Test time (real) = 84.04 sec` |
 
-**第 3 轮即本文件的生效门禁**。轮开始时 HEAD=`75b11520`，未提交 3 个文件（`tests/gui/test_cloud_page.cpp`、`ui/pages/cloud/CloudPage.h`、`ui/pages/cloud/CloudPageSynth.cpp`）；这 3 个文件的内容在 `71d97dce`（12:51:55 提交，仅一次提交、无后续编辑）里与我编译时**字节一致**（`test_cloud_page.cpp` C9B6C7E9A280、`CloudPageSynth.cpp` 65ADDBFC9485、`CloudPage.h` 7DFF14B6D298），因此 40/40 绿对 `71d97dce` 同样成立。跑完后工作区干净（只有本证据文件未跟踪）。
+第 3 轮判定期间发现 FB-166（命令表数据列下限）不达标；12:58 起有人在改 `CommandTablePanel.cpp` + `test_command_table_panel.cpp` 修复该条。等文件稳定后补跑第 4、5 轮：
 
-三轮全绿，**没有出现过红灯，也没有出现「瞬时阻断」**：说明本轮 40 个测试可执行文件（含 t4..t9、t12、t13、t16、t17、t18、t31、t34、t35、t38、t39 的用例）在 `71d97dce` 上互不冲突。
+| 时间 | 命令 | 结果 |
+|---|---|---|
+| 13:00:17–13:00:34 | `scripts\build.ps1 -Owner verifier`（第 4 轮） | **绿**（含 FB-166 修复 + 新用例） |
+| 13:00:42–13:02:05 | `ctest`（第 4 轮） | **绿**：`100% tests passed out of 40`，`Total Test time (real) = 82.62 sec`；`test_command_table_panel` Passed |
+| 13:02:35–13:02:49 | `scripts\build.ps1 -Owner verifier`（第 5 轮） | **绿**：只重编 `test_command_table_panel`（该用例在 13:01:26 又被改过一次，改为直接 `widget->resize(200,200)`） |
+| 13:02:49–13:04:09 | `ctest`（第 5 轮） | **绿**：`100% tests passed out of 40`，`Total Test time (real) = 80.41 sec` |
+
+**第 5 轮即本文件的生效门禁**：HEAD=`2028173f`，未提交 3 个文件——本证据文件、`ui/pages/serial/CommandTablePanel.cpp`（32873557A9FA）、`tests/gui/test_command_table_panel.cpp`（761247FA2F11）；跑前跑后这两个源文件哈希与 `git status` 完全一致，说明这一轮确实跑在当前树上。
+
+第 3 轮与 `71d97dce` 的关系：轮开始时 HEAD=`75b11520`、未提交 3 个文件（`tests/gui/test_cloud_page.cpp`、`ui/pages/cloud/CloudPage.h`、`ui/pages/cloud/CloudPageSynth.cpp`），它们的内容在 `71d97dce`（12:51:55 提交、无后续编辑）里与我编译时字节一致（C9B6C7E9A280 / 65ADDBFC9485 / 7DFF14B6D298），所以第 3 轮的 40/40 对 `71d97dce` 也成立。
+
+五轮全绿，**没有出现过红灯，也没有出现「瞬时阻断」**；只有第 3 轮之后发现的一条实质缺陷（FB-166）由他人修复后在第 4/5 轮复测通过。
 
 ### 1.1 截图证据（`scripts\run.ps1 -Owner verifier -Theme <graphite|ivory>`）
 
 | 页面 | graphite | ivory | 判定用途 |
 |---|---|---|---|
-| `-Page 0 -View 0` 监视 | `D:\tmp\wave2-monitor-graphite.png`（107,031 B） | `D:\tmp\wave2-monitor-ivory.png`（110,244 B） | 四段状态栏、等级框、发送面板入口、工具行、日志文件行 |
-| `-Page 0 -View 1` 产测 | `D:\tmp\wave2-factory-graphite.png`（76,529 B） | `D:\tmp\wave2-factory-ivory.png`（78,858 B） | 「未测试」徽章、5 行判定结果、汇总行、人工提示 |
-| `-Page 0 -View 2` 音频 | `D:\tmp\wave2-audio-graphite.png`（165,553 B） | `D:\tmp\wave2-audio-ivory.png`（172,773 B） | 音量 50、增益 4/4、灵敏度、录音卡、曲线卡与预览、设备回包、录音指标 |
-| `-Page 0 -View 3` MCU 升级 | `D:\tmp\wave2-mcu-graphite.png`（78,314 B） | `D:\tmp\wave2-mcu-ivory.png`（83,345 B） | 六故障按钮初始禁用、状态「就绪 (0 包 / 0 字节)」、logs 目录按钮 |
-| `-Page 0 -View 4` 升级 | `D:\tmp\wave2-upgrade-graphite.png`（78,652 B） | `D:\tmp\wave2-upgrade-ivory.png`（80,818 B） | 四处文案、选择固件行、PC→US673 进度、就绪状态 |
-| `-Page 1` 云端 | `D:\tmp\wave2-cloud-graphite.png`（99,316 B） | `D:\tmp\wave2-cloud-ivory.png`（102,518 B） | 凭据折叠、7 字段入口、三卡文案、合成参数默认值、三标签日志 |
+| `-Page 0 -View 0` 监视 | ★ `D:\tmp\wave2-monitor-graphite.png`（107,031 B） | `D:\tmp\wave2-monitor-ivory.png`（110,244 B） | 四段状态栏、等级框、发送面板入口、工具行、日志文件行 |
+| `-Page 0 -View 1` 产测 | `D:\tmp\wave2-factory-graphite.png`（76,529 B） | ★ `D:\tmp\wave2-factory-ivory.png`（78,858 B） | 「未测试」徽章、5 行判定结果、汇总行、人工提示 |
+| `-Page 0 -View 2` 音频 | `D:\tmp\wave2-audio-graphite.png`（165,553 B） | ★ `D:\tmp\wave2-audio-ivory.png`（172,773 B） | 音量 50、增益 4/4、灵敏度、录音卡、曲线卡与预览、设备回包、录音指标 |
+| `-Page 0 -View 3` MCU 升级 | ★ `D:\tmp\wave2-mcu-graphite.png`（78,314 B） | `D:\tmp\wave2-mcu-ivory.png`（83,345 B） | 六故障按钮初始禁用、状态「就绪 (0 包 / 0 字节)」、logs 目录按钮 |
+| `-Page 0 -View 4` 升级 | `D:\tmp\wave2-upgrade-graphite.png`（78,652 B） | ★ `D:\tmp\wave2-upgrade-ivory.png`（80,818 B） | 四处文案、选择固件行、PC→US673 进度、就绪状态 |
+| `-Page 1` 云端 | `D:\tmp\wave2-cloud-graphite.png`（99,316 B） | ★ `D:\tmp\wave2-cloud-ivory.png`（102,518 B） | 凭据折叠、7 字段入口、三卡文案、合成参数默认值、三标签日志 |
+
+★ = 本轮逐张打开目视核对过的 6 张（每页各挑了深或浅一种）；未打 ★ 的 6 张是同一次运行、同一 `run.ps1` 参数只换 `-Theme` 生成并留存，没有逐张目视，涉及它们的判定另有单测或源码证据（例如「深色残留」用 t37 的 `docs/gate3-evidence/theme-final.md` 与 `test_*_theme` 用例交叉验证）。
 
 自检：`run.ps1` 未传 `-SelfCheck`，靠 wave1 记录（`qt=6.12.1 / window=2560x1369 / ports=1 / port=COM44`）与本轮截图一致（截图内串口框为 `COM44`、右下「串口 1 个」、MCU 页「串口 0 个」）。
 
@@ -115,8 +128,8 @@
 | FB-163 | 通过 | `test_command_table_panel::deleteWithoutSelectionLogsHint` |
 | FB-164 | 通过 | `deleteRemovesRowAndClearsEditor` 后段断言编辑区回默认（数据/备注空、延时 1000、循环未勾、HEX 勾选、无编辑行） |
 | FB-165 | 通过 | `test_command_table_panel::selectionLoadsEditor`（选第 2 行后四个变量为该行值，切回第 1 行跟着变） |
-| FB-166 | **未通过** | 列名/列序/列宽/单选都对（`CommandTablePanel.cpp:33-39` 44/44/280/90/56、`:141-158` 五列 + `SingleSelection`；`tableHasFiveColumnsInBaselineOrder:193-199`），但**数据列最小 240 未实现**：`:150` 把 `minimumSectionSize` 设为 44（循环列宽），数据列用 `Stretch`（`:158`），可以缩到 44。基线 serial_page.py:3392 要求 `column("data", minwidth=240)`，再窄出横向滚动。 |
-| FB-167 | 未实测 | 纵向滚动条由 `QTableWidget` 默认提供；横向滚动条「窗口窄到数据列下限时出现」因上一条 240 下限缺失而基本不会出现，无截图/断言可证。 |
+| FB-166 | 通过（验收后修复） | 第 3 轮（71d97dce）时判未通过：数据列被 `Stretch` + 全局 44 最小宽压到 44，基线 `serial_page.py:3392` 要求 `minwidth=240`。12:58 起的修复把五列全部改为固定宽（`CommandTablePanel.cpp:152-163`：44/44/280/90/56，数据列 280 ≥ 240），并新增用例 `test_command_table_panel::dataColumnKeepsMinimumWidthAndScrolls`（断言 `sectionSize(2) >= 240`、`widget->resize(200,200)` 后 `horizontalScrollBar()->maximum() > 0`），第 5 轮 ctest 通过。 |
+| FB-167 | 通过 | 纵向滚动条由 `QTableWidget` 默认提供；横向「按需出现」由上面新增用例 `dataColumnKeepsMinimumWidthAndScrolls` 在 200px 宽下断言滚动条 `maximum() > 0`（第 5 轮通过） |
 | FB-168 | 通过 | `test_command_table_panel::clickingLoopColumnFlipsRow`（点第 1 列翻转 loop 并同步编辑区；点其他列不翻转；表头区域不翻转） |
 | FB-169 | 通过 | 增行/删行/导入后按 `CommandTable` 顺序重建整表（`test_command_table_panel::addRowAppendsAndSelects`、`deleteRemovesRowAndClearsEditor`、`importIniAppendsRowsAndLogs` 均断言行数与顺序）；行 iid=索引是 Python Treeview 概念，Qt 用行号，属架构等价 |
 | FB-170 | 通过 | `command_table.cpp:188,410-411` 载入时 `delay` 缺省 1000、`loop` 缺省真；单元格显示 `row.delayMs`（`CommandTablePanel` 刷新行）；`selectionLoadsEditor:238` 断言第 5 列为 `500`，缺省分支由 core 用例 `loadFillsMissingColumns` 覆盖 |
@@ -331,7 +344,7 @@
 | FB-353 | 通过（代码，缺单测） | 包长不能被 8 整除即丢弃并计不完整 |
 | FB-354 | 通过（代码，缺单测） | 非录音态或写入器已关时丢弃并计数 |
 | FB-355 | 通过（代码，缺单测） | 每 8 字节取前 4 字节写入（前两路） |
-| FB-356 | 通过 | `statsEventUpdatesMetricsAndCompleteness`（峰值/削波/均方根） |
+| FB-356 | 通过（代码，缺单测） | `AudioRecordPcm.cpp` 逐样本累计峰值/平方和/削波（≥32767 计削波），均方根按每声道样本数算；`AudioPanel.cpp:691` 拼 CH1/CH2 三个指标显示；无改样本值的用例 |
 | FB-357 | 通过（代码，缺单测） | 写盘异常 → error「WAV 写入失败：」+ 不完整 |
 | FB-358 | 通过（代码，缺单测） | PCM 队列上限 512 帧，满则丢并计数 |
 | FB-359 | 通过 | 指标 250ms 节流（用例断言 1 秒内不超过 5 条 + 强制刷新多 1 条） |
@@ -340,10 +353,10 @@
 | FB-362 | 通过（代码，缺单测） | 5 种关闭原因（切换/启动失败/停止/连接断开/连接关闭）常量齐全 |
 | FB-363 | 通过 | 同用例（upFrames 100 → 序号 99、sequenceGaps 3 → 丢帧 3、队列丢弃 2、WS 错误 1） |
 | FB-364 | 通过（代码，缺单测） | completed/stopped/error 三个事件停 HTTP |
-| FB-365 | 通过 | `test_audio_panel::disconnectDeletesConvertedWavAndStopsHttp`（断线清临时副本 + 停 HTTP） |
+| FB-365 | 通过（代码，缺单测） | `AudioRecordController.cpp:270-293`：对端断线时锁存 `m_aborted`、冲队列、`closeWav("连接断开")`（`closeWav` 在 `m_aborted` 为真时完整性强制 false）并释放 HTTP；`disconnectDeletesConvertedWavAndStopsHttp` 只证同一条掉线路径上的临时副本清理与 HTTP 释放（FB-040），未断言 WAV 完整性 |
 | FB-366 | 通过（代码，缺单测） | 播放中选新 WAV 报「播放中请先停止，再选择新的 WAV」 |
 | FB-367 | 通过（代码，缺单测） | 四类校验文案（多声道/压缩/位宽/采样率） |
-| FB-368 | 通过 | 选 44.1kHz 单声道 WAV 会生成 16k 临时副本（用例造这种文件并断言副本与清理） |
+| FB-368 | 通过 | 选 44.1kHz 单声道 WAV 会生成一份临时 16k 副本（`test_audio_panel::disconnectDeletesConvertedWavAndStopsHttp:1014-1019` 断言副本数 +1、掉线后删除）；重采样本身由 `test_pcm_convert`（长度/端点/采样率、上采下采）覆盖；副本文件头的 16000 未直接断言 |
 | FB-369 | 通过（代码，缺单测） | play_file 信息含声道/位宽/采样率/帧数/秒数与 converted_rate |
 | FB-370 | 通过 | `playWithoutFileShowsError`（三种前置各一条） |
 | FB-371 | 通过（代码，缺单测） | `AudioPlaybackServer` 端口由系统分配、每次生成随机 32 位 hex 路径 |
@@ -432,7 +445,7 @@
 
 | 编号 | 判定 | 证据 |
 |---|---|---|
-| FB-439 | 通过 | 页面在构造期按 `widgets::theme` 取色、订阅 `Theme::changed` 重刷；`test_xmode_panel`/`test_audio_panel`/`test_upgrade_panel_theme`/`test_cloud_page_theme`/`test_log_view::themeSwitchReColorsLevelLines` 断言换配色后取色变化；截图 6 页 × 深浅两套均无深色残留（t37 另出 20 张） |
+| FB-439 | 通过 | 页面在构造期按 `widgets::theme` 取色、订阅 `Theme::changed` 重刷；`test_xmode_panel`/`test_audio_panel`/`test_upgrade_panel_theme`/`test_cloud_page_theme`/`test_log_view::themeSwitchReColorsLevelLines` 断言换配色后取色变化；抽检的 6 张截图（含 audio/factory/cloud 的 ivory）无深色残留，t37 另出 20 张逐页验收（`docs/gate3-evidence/theme-final.md`） |
 | FB-440 | 通过 | `core/model/paths.cpp:10-19,52-84`（CMakeLists.txt + main 目录双条件、逐级向上、无命中回落上两级）；`test_paths_rules::defaultProjectRootFindsNearestAncestor`、`defaultProjectRootFallsBackTwoLevels` |
 | FB-441 | 通过 | `paths.cpp:35` `appDir()` = `QCoreApplication::applicationDirPath()`；`test_paths_rules::appDirMatchesApplicationDirPath`、`resourcePathJoinsAppDir` |
 | FB-442 | 通过 | `AudioCurveCanvas` 订阅主题变化整幅重绘；`test_audio_panel::themeChangeRefreshesInlineColorsAndCanvas` |
@@ -614,7 +627,7 @@ wave1 当时判「未实现」的 14 条：FB-012、022、050、051、066、079�
 | # | 条目 | Python | Qt | 性质 |
 |---|---|---|---|---|
 | 1 | FB-111 高亮九色 | `logview.py:36-45` 默认 `#ffd54f…#64b5f6`，`serial_page.py:2418` 不覆盖 | `theme.cpp:142-149` + `LogViewHighlights.cpp:76-78` 用主题表（深色槽 1 `#2a6640`）；`test_log_view.cpp:473-489` 断言已改成主题色（aff08e1e） | 可见口径差异 + 断言随实现改，**未通过** |
-| 2 | FB-166 数据列下限 | `serial_page.py:3392` `column("data", minwidth=240)` | `CommandTablePanel.cpp:150-158`：全局 `minimumSectionSize=44`，数据列 `Stretch` 可缩到 44 | **未通过**（缺 240 下限，横向滚动条基本不出现） |
+| 2 | FB-166 数据列下限 | `serial_page.py:3392` `column("data", minwidth=240)` | **验收期间已修复**（未提交，12:58 起）：`CommandTablePanel.cpp:152-163` 五列固定宽 44/44/280/90/56，数据列 280 ≥ 240，窄视口出横向滚动条；新用例 `dataColumnKeepsMinimumWidthAndScrolls` 第 5 轮通过 | 已闭环（第 3 轮曾判未通过） |
 | 3 | FB-480 导航自动收起 | `serial_page.py:2368-2389`：窗口 <1200 且导航可见时展开面板自动收起导航；≥1200 才允许并存 | `MainWindow.cpp` 无 1200 阈值、无联动；`SerialPage/DebugPanel` 无 `canShareWithSidebar` 类接口 | **未实现** |
 | 4 | FB-502 展开导航时发送面板让位 | `main.py:696-707` + `serial_page.py:2277-2279` | `DebugPanel.cpp:255-267` 只有自家显隐，没有对外让位/拒绝接口 | **未实现**（t9 已报备） |
 | 5 | FB-471 旧字体记号 `F` | `theme.py:791-820` 定义 12 个旧记号 | 未复刻；`tools/joytool` 下无 `theme.F` 读取点（死代码），等价 `uiFont/monoFont` | **未实现（无调用点）**，若要求逐 API 复刻需补 |
@@ -632,11 +645,11 @@ wave1 当时判「未实现」的 14 条：FB-012、022、050、051、066、079�
 
 | 判定 | 条数 | 说明 |
 |---|---|---|
-| 通过（含「通过（代码/代码缺单测/架构等价/口径差异/已裁决偏离）」） | 420 | 其中 316 条有单测或截图；74 条只有源码路径（多为状态文案、错误分支、时序细节）；23 条为 Qt 原生控件的架构等价（见 1.2）；2 条为已裁决/已知口径差异（FB-411、FB-467） |
+| 通过（含「通过（代码/代码缺单测/架构等价/口径差异/已裁决偏离/验收后修复）」） | 422 | 其中 317 条有单测或截图；74 条只有源码路径（多为状态文案、错误分支、时序细节）；23 条为 Qt 原生控件的架构等价（见 1.2）；2 条为已裁决/已知口径差异（FB-411、FB-467）；1 条验收后修复（FB-166） |
 | 部分通过 + 未实测 | 13 | 界面与帧有证据，真机/音频设备/网络那一半没跑（如 FB-389 帧通过、停本机声音未测） |
-| 未实测 | 9 | 全部需要真机或音频设备：FB-304、305、306、311、312、435、436、437 + FB-167（横向滚动条行为） |
+| 未实测 | 8 | 全部需要真机或音频设备：FB-304、305、306、311、312、435、436、437 |
 | 未实现 | 5 | 480、502、471、473、570 |
-| 未通过 | 1 | FB-166（数据列 240 下限） |
+| 未通过 | **0** | FB-166 在第 3 轮判未通过，修复后第 5 轮复测通过 |
 | 阻断 | **0** | 没有空桩、没有注释掉的功能、没有删/改失败用例来换绿；唯一「新加断言随实现改」的 FB-111 已按未通过记（在第三节） |
 
 被验六个面板的分布（逐页统计，与上面 448 行相加一致）：
@@ -644,14 +657,14 @@ wave1 当时判「未实现」的 14 条：FB-012、022、050、051、066、079�
 | 面板 | 条数 | 通过类 | 部分通过+未实测 | 未实测 | 未实现 | 未通过 |
 |---|---|---|---|---|---|---|
 | 发送面板 FB-123..138 | 16 | 16 | 0 | 0 | 0 | 0 |
-| 命令表 FB-139..170 | 32 | 30 | 0 | 1（167） | 0 | 1（166） |
+| 命令表 FB-139..170 | 32 | 32 | 0 | 0 | 0 | 0 |
 | XMODE FB-171..203 | 33 | 33（含 1 条架构等价 FB-199） | 0 | 0 | 0 | 0 |
 | 产测 FB-204..253 | 50 | 50 | 0 | 0 | 0 | 0 |
 | 升级 FB-254..282 | 29 | 29 | 0 | 0 | 0 | 0 |
 | 音频 FB-290..379 | 90 | 80 | 5 | 5 | 0 | 0 |
 | 云端 FB-380..438 | 59 | 52 | 4 | 3 | 0 | 0 |
 | 设置/窗口/控件 FB-439..577 | 139 | 130（含 22 条架构等价） | 4 | 0 | 5 | 0 |
-| **合计** | **448** | **420** | **13** | **9** | **5** | **1** |
+| **合计** | **448** | **422** | **13** | **8** | **5** | **0** |
 
 另：wave1 复核里有 1 条未通过（FB-111）与 1 条附带未通过（FB-022），不在 448 条范围内。
 
@@ -662,9 +675,8 @@ wave1 当时判「未实现」的 14 条：FB-012、022、050、051、066、079�
 ### 5.3 需要裁决/下一步
 
 1. **FB-111（未通过）**：要么按 `logview.py:36-45` 把九色恢复成固定值（换配色时仍按对比度微调文字色），要么由 lead 出一份「高亮槽改用主题色」的裁决记录，并把 t18 改断言的动因写进偏离清单。当前状态是「实现改了、断言跟着改了」，按门禁口径不能算通过。
-2. **FB-166（未通过）**：给数据列单独设 240 最小宽度（`QHeaderView::Interactive` + `setColumnWidth(2, 240)` 或 `setMinimumSectionSize` 只对第 2 列生效），让横向滚动条在窄窗口出现，同时补一条 `columnWidth(2) >= 240` 的用例。
-3. **FB-480 / FB-502（未实现，跨页接口）**：需要在 `SerialPage` 暴露窄接口（`canShareWithSidebar()`、`setSendPanelVisible(bool)` 返回是否成功），`MainWindow` 接 1200 阈值 + 展开前让位 + 被拒时保持收起。属跨文件改动，建议由 lead 派给 shell 与 serial-panels 的 owner 一起做。
-4. **FB-471 / 473（未实现，无调用点）**：建议在偏离清单里定稿「不复刻死代码」，不必补实现。
-5. **FB-570（未实现，无触发点）**：现网 3 处提示都不传空串，优先级最低，可并入下一次公共控件修补。
-6. **未实测 22 条**（9 条纯未实测 + 13 条半条）：全部需要真机（串口/US673/ESP32）、音频设备或真实云端地址，建议统一并入 Gate 4 真机清单，按页面分组一次性跑：音频页 303-313、343、375-379；云端 389、432、434-437；MCU 页 180/189/191/197 的日志细节；settings 256/269/271/279/281 只影响失败路径。
-7. 本轮虽然三轮全绿，但树一直在动（12:31–12:53 之间 6 次提交 + 多轮未提交编辑）。建议 Gate 3 收口时由 lead 冻结一次 `git tag`，我再按冻结点跑一轮全量，把「生效门禁」换成 tag 上的结果。
+2. **FB-480 / FB-502（未实现，跨页接口）**：需要在 `SerialPage` 暴露窄接口（`canShareWithSidebar()`、`setSendPanelVisible(bool)` 返回是否成功），`MainWindow` 接 1200 阈值 + 展开前让位 + 被拒时保持收起。属跨文件改动，建议由 lead 派给 shell 与 serial-panels 的 owner 一起做。
+3. **FB-471 / 473（未实现，无调用点）**：建议在偏离清单里定稿「不复刻死代码」，不必补实现。
+4. **FB-570（未实现，无触发点）**：现网 3 处提示都不传空串，优先级最低，可并入下一次公共控件修补。
+5. **未实测 21 条**（8 条纯未实测 + 13 条半条）：全部需要真机（串口/US673/ESP32）、音频设备或真实云端地址，建议统一并入 Gate 4 真机清单，按页面分组一次性跑：音频页 303-313、343、375-379；云端 389、432、434-437；MCU 页 180/189/191/197 的日志细节；升级页 269/279/281 只影响失败路径。
+6. 五轮全绿，但树一直在动（12:31–12:57 之间 9 次提交 + 多轮未提交编辑，其中 FB-166 就是验收中发现、验收中被修好的）。建议 Gate 3 收口时由 lead 冻结一次 `git tag`，我再按冻结点跑一轮全量，把「生效门禁」换成 tag 上的结果；FB-166 的修复目前还在工作区未提交，收口时要确认它确实进了提交。

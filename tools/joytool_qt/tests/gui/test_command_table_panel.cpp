@@ -1,4 +1,5 @@
 #include <QCheckBox>
+#include <QCoreApplication>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -7,6 +8,7 @@
 #include <QMutex>
 #include <QMutexLocker>
 #include <QPushButton>
+#include <QScrollBar>
 #include <QTableWidget>
 #include <QtTest>
 
@@ -160,6 +162,7 @@ class TestCommandTablePanel : public QObject
 private slots:
     void initTestCase();
     void tableHasFiveColumnsInBaselineOrder();
+    void dataColumnKeepsMinimumWidthAndScrolls();
     void selectionLoadsEditor();
     void applyEditTrimsDataAndFallsBackDelay();
     void clickingLoopColumnFlipsRow();
@@ -205,6 +208,29 @@ void TestCommandTablePanel::tableHasFiveColumnsInBaselineOrder()
     QCOMPARE(panel.findChild<QLineEdit *>(QStringLiteral("editDataEdit"))->text(), QString());
     QCOMPARE(panel.findChild<QLineEdit *>(QStringLiteral("editLabelEdit"))->text(), QString());
     QCOMPARE(panel.findChild<QLineEdit *>(QStringLiteral("editDelayEdit"))->text(), QStringLiteral("1000"));
+}
+
+/*
+ * FB-166 裁决修复：数据列保底 240 像素（实际 280），窄视口出横向滚动条。参数：无。返回：无。
+ */
+void TestCommandTablePanel::dataColumnKeepsMinimumWidthAndScrolls()
+{
+    FakeBytePort port;
+    pages::SerialBus bus;
+    CommandTable table;
+    pages::CommandTablePanel panel(&bus, &table);
+    QTableWidget *widget = panel.findChild<QTableWidget *>(QStringLiteral("commandTable"));
+    QVERIFY(widget != nullptr);
+
+    /* 数据列不能再被压到全局最小 44：基线 width=280 / minwidth=240 (serial_page.py:3392)。 */
+    QVERIFY2(widget->horizontalHeader()->sectionSize(2) >= 240,
+             qPrintable(QString::number(widget->horizontalHeader()->sectionSize(2))));
+
+    /* 五列固定宽合计 44+44+280+90+56=514；表格压到 200 宽时必须出现横向滚动条。 */
+    widget->resize(200, 200);
+    QCoreApplication::processEvents();
+    QVERIFY2(widget->horizontalScrollBar()->maximum() > 0,
+             qPrintable(QString::number(widget->horizontalScrollBar()->maximum())));
 }
 
 /*

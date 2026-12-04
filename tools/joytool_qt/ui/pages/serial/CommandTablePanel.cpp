@@ -149,14 +149,16 @@ void CommandTablePanel::buildTable()
     m_tableWidget->setSelectionMode(QAbstractItemView::SingleSelection);
     m_tableWidget->setEditTriggers(QAbstractItemView::NoEditTriggers);
     m_tableWidget->setWordWrap(false);
-    /* 横向滚动条按需出现：数据列保底 240 像素，比这更窄就出横条 (serial_page.py:3392)。 */
+    /* 每列各按源码宽度固定，不再用全局 44 当最小宽：数据列 280（源码 minwidth=240），
+       五列合计 514，面板比这更窄时自然出现横向滚动条 (serial_page.py:3384-3399)。 */
+    const int columnWidths[] = {kLoopColumnWidth, kHexColumnWidth, kDataColumnWidth,
+                                kLabelColumnWidth, kDelayColumnWidth};
     m_tableWidget->horizontalHeader()->setMinimumSectionSize(kLoopColumnWidth);
-    m_tableWidget->setColumnWidth(0, kLoopColumnWidth);
-    m_tableWidget->setColumnWidth(1, kHexColumnWidth);
-    m_tableWidget->setColumnWidth(3, kLabelColumnWidth);
-    m_tableWidget->setColumnWidth(4, kDelayColumnWidth);
-    m_tableWidget->horizontalHeader()->setSectionResizeMode(2, QHeaderView::Stretch);
-    m_tableWidget->setColumnWidth(2, kDataColumnWidth);
+    for (int column = 0; column < 5; ++column)
+    {
+        m_tableWidget->horizontalHeader()->setSectionResizeMode(column, QHeaderView::Fixed);
+        m_tableWidget->setColumnWidth(column, columnWidths[column]);
+    }
 }
 
 /*
