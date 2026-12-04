@@ -76,6 +76,9 @@ public:
     void append(LogLevel level, const QString &text);
     /* 追加一批行，规则与 append 相同 */
     void appendBatch(const QList<LogLine> &lines);
+    /* 批量入队入口（FB-079）：逐条走 append，结果与连续调用 append 完全一致（含暂停缓冲、
+       命中统计与容量淘汰）。供「打开日志文件」这类整批灌入用。 */
+    void appendMany(const QList<LogLine> &lines);
 
     /* 取一批待取行落存储，返回其中可见的行，按到达顺序 */
     QList<LogLine> takeVisibleBatch(int maxLines = kBatchLines);

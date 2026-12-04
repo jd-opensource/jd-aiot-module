@@ -1,6 +1,7 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QColor>
+#include <QFontMetricsF>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
@@ -9,13 +10,16 @@
 #include <QScrollBar>
 #include <QSignalSpy>
 #include <QTextBlock>
+#include <QTextBlockFormat>
 #include <QTextDocument>
 #include <QTextEdit>
 #include <QTextFragment>
+#include <QtMath>
 #include <QtTest>
 
 #include "model/log_buffer.h"
 #include "pages/serial/LogView.h"
+#include "widgets/theme.h"
 
 /*
  * 日志视图界面单测：定容与单帧上限、六种等级取色、搜索命中与上下一处、暂停不增/恢复补齐、
@@ -186,6 +190,10 @@ private slots:
     void highlightSlotsToggleAndClear();
     void highlightNineDefaultColors();
     void crossLineHighlightSpansEachLine();
+    void statusBarShowsFourSegments();
+    void idleNoticeShowsAfterTimeoutAndClears();
+    void rowHeightMatchesFontOr18();
+    void themeSwitchReColorsLevelLines();
 };
 
 /*
@@ -237,10 +245,14 @@ void TestLogView::levelColorsFollowBuffer()
     }
     harness.flushAll();
     QCOMPARE(harness.text()->document()->blockCount(), 7);
+    const QString letters[] = {QStringLiteral("V"), QStringLiteral("D"), QStringLiteral("I"),
+                               QStringLiteral("W"), QStringLiteral("E"), QStringLiteral("RAW")};
     for (int index = 0; index < 7; ++index)
     {
-        const QColor expected(joytool::levelColor(levels[index]));
-        QCOMPARE(harness.blockColor(index), expected.name());
+        /* 等级色取当前主题（浅色配色下是另一套可读色），MON 用工具提示色 */
+        const QString expected = index == 6 ? widgets::theme::monColor()
+                                            : widgets::theme::levelColor(letters[index]);
+        QCOMPARE(harness.blockColor(index), QColor(expected).name());
     }
 }
 
@@ -304,7 +316,7 @@ void TestLogView::pauseHoldsRowsThenFlushesInOrder()
     harness.view.refreshFromBuffer();
     QCOMPARE(harness.text()->document()->blockCount(), 3);
     QVERIFY(paused->isVisibleTo(&harness.view));
-    QCOMPARE(paused->text(), QStringLiteral("⏸ 正在暂停 · 已攒 250 行"));
+    QCOMPARE(paused->text(), QStringLiteral("⏸ 已暂停 · 已攒 250 行"));
 
     pause->click();
     QVERIFY(!pause->isChecked());
@@ -330,7 +342,8 @@ void TestLogView::droppedLabelAppearsOnlyWhenPositive()
     QLabel *dropped = harness.child<QLabel>("logDroppedLabel");
     QVERIFY(dropped != nullptr);
     QVERIFY(!dropped->isVisibleTo(&harness.view));
-    QVERIFY(dropped->styleSheet().contains(QStringLiteral("#ff8585")));
+    /* 红色走主题 danger token，不再写死字面量（theme-audit 条目 14） */
+    QVERIFY(harness.view.styleSheet().contains(widgets::theme::getColor(QStringLiteral("danger"))));
 
     harness.buffer.setCapacity(4);
     harness.appendAndFlush(joytool::LogLevel::Info, QStringLiteral("trim"), 10);
@@ -419,7 +432,7 @@ void TestLogView::highlightSlotsToggleAndClear()
     selectBlockRange(harness.text(), 0, 0, 4); /* boot */
     sendDigit(harness.text(), Qt::Key_1);
     QCOMPARE(harness.view.highlightTerms().value(1), QStringLiteral("boot"));
-    QVERIFY(hasHighlight(harness.text(), QStringLiteral("boot"), QStringLiteral("#ffd54f")));
+    QVERIFY(hasHighlight(harness.text(), QStringLiteral("boot"), widgets::theme::highlightColor(1)));
 
     /* 副本改动不影响内部状态（FB-110） */
     QMap<int, QString> copy = harness.view.highlightTerms();
@@ -453,7 +466,7 @@ void TestLogView::highlightSlotsToggleAndClear()
 }
 
 /*
- * 九个槽的默认底色逐槽核对，高亮区文字统一反色成 #000000（FB-111/FB-119）。
+ * 九个槽的底色逐槽核对（取当前主题的两套色表），高亮区文字统一反色成 #000000（FB-111/FB-119）。
  * 参数：无。返回：无。
  */
 void TestLogView::highlightNineDefaultColors()
@@ -464,14 +477,12 @@ void TestLogView::highlightNineDefaultColors()
         harness.appendAndFlush(joytool::LogLevel::Info, QStringLiteral("tok%1").arg(slot), 1);
     }
 
-    const QString colors[] = {"#ffd54f", "#4dd0e1", "#81c784", "#ffb74d", "#f48fb1",
-                              "#b39ddb", "#e57373", "#dce775", "#64b5f6"};
     for (int slot = 1; slot <= 9; ++slot)
     {
         const QString token = QStringLiteral("tok%1").arg(slot);
         selectBlockRange(harness.text(), slot - 1, 0, 4);
         sendDigit(harness.text(), Qt::Key_0 + slot);
-        QVERIFY(hasHighlight(harness.text(), token, colors[slot - 1]));
+        QVERIFY(hasHighlight(harness.text(), token, widgets::theme::highlightColor(slot)));
         QCOMPARE(highlightForeground(harness.text(), token), QStringLiteral("#000000"));
     }
 }
@@ -494,13 +505,114 @@ void TestLogView::crossLineHighlightSpansEachLine()
     sendDigit(harness.text(), Qt::Key_1);
 
     QCOMPARE(harness.view.highlightTerms().value(1), QStringLiteral("aa\nbb"));
-    QVERIFY(hasHighlight(harness.text(), QStringLiteral("aa"), QStringLiteral("#ffd54f")));
-    QVERIFY(hasHighlight(harness.text(), QStringLiteral("bb"), QStringLiteral("#ffd54f")));
+    const QString slotColor = widgets::theme::highlightColor(1);
+    QVERIFY(hasHighlight(harness.text(), QStringLiteral("aa"), slotColor));
+    QVERIFY(hasHighlight(harness.text(), QStringLiteral("bb"), slotColor));
     QCOMPARE(highlightForeground(harness.text(), QStringLiteral("aa")), QStringLiteral("#000000"));
 
     sendDigit(harness.text(), Qt::Key_1); /* 同词再按取消 */
     QVERIFY(harness.view.highlightTerms().isEmpty());
     QVERIFY(harness.text()->extraSelections().isEmpty());
+}
+
+/*
+ * 四段状态栏：连接态 / 显示·总行数 / 日志文件大小 / 暂停状态，文案与源码口径一致（FB-050）。
+ * 参数：无。返回：无。
+ */
+void TestLogView::statusBarShowsFourSegments()
+{
+    LogViewHarness harness;
+    QLabel *conn = harness.child<QLabel>("logConnectionLabel");
+    QLabel *count = harness.child<QLabel>("logCountLabel");
+    QLabel *file = harness.child<QLabel>("logFileLabel");
+    QLabel *paused = harness.child<QLabel>("logPausedLabel");
+    QVERIFY(conn != nullptr);
+    QVERIFY(count != nullptr);
+    QVERIFY(file != nullptr);
+    QVERIFY(paused != nullptr);
+    QCOMPARE(conn->text(), QStringLiteral("未连接"));
+
+    harness.view.setConnectionStatus(true, QStringLiteral("● 已连接 COM44@115200"));
+    harness.view.setLogFileInfo(QStringLiteral("D:/tmp/logs/serial-20261204-120000.log"), 12 * 1024);
+    harness.appendAndFlush(joytool::LogLevel::Info, QStringLiteral("row"), 3);
+
+    QCOMPARE(conn->text(), QStringLiteral("● 已连接 COM44@115200"));
+    QCOMPARE(count->text(), QStringLiteral("显示 3 / 共 3 行"));
+    QCOMPARE(file->text(), QStringLiteral("▤ serial-20261204-120000.log (12KB)"));
+    QVERIFY(file->isVisibleTo(&harness.view));
+    QVERIFY(!paused->isVisibleTo(&harness.view));
+
+    harness.child<QPushButton>("logPause")->click();
+    QVERIFY(paused->isVisibleTo(&harness.view));
+    QCOMPARE(paused->text(), QStringLiteral("⏸ 已暂停"));
+
+    harness.child<QPushButton>("logPause")->click();
+    QVERIFY(!paused->isVisibleTo(&harness.view));
+}
+
+/*
+ * 已连接但久无输出时空闲提示出现，来新行立刻撤掉，断开连接不提示（FB-051/FB-066）。
+ * 参数：无。返回：无。
+ */
+void TestLogView::idleNoticeShowsAfterTimeoutAndClears()
+{
+    LogViewHarness harness;
+    harness.view.setIdleTimeoutSeconds(1);
+    QLabel *idle = harness.child<QLabel>("logIdleLabel");
+    QVERIFY(idle != nullptr);
+    QVERIFY(!idle->isVisibleTo(&harness.view)); /* 未连接不提示 */
+
+    harness.view.setConnectionStatus(true, QStringLiteral("● 已连接 COM44@115200"));
+    QTest::qWait(1100);
+    harness.view.refreshFromBuffer();
+    QVERIFY(idle->isVisibleTo(&harness.view));
+    QCOMPARE(idle->text(), QStringLiteral("… 等待日志打印 (设备已连接, 暂无输出)"));
+
+    harness.appendAndFlush(joytool::LogLevel::Info, QStringLiteral("row"), 1);
+    QVERIFY(!idle->isVisibleTo(&harness.view)); /* 来新行立刻撤掉 */
+
+    harness.view.setConnectionStatus(false, QStringLiteral("未连接"));
+    QTest::qWait(1100);
+    harness.view.refreshFromBuffer();
+    QVERIFY(!idle->isVisibleTo(&harness.view)); /* 断开后不提示 */
+}
+
+/*
+ * 行高取 18px 与字体行距的较大值，块格式是固定高度（FB-115）。可视行数由 Qt 保证至少 1 行。
+ * 参数：无。返回：无。
+ */
+void TestLogView::rowHeightMatchesFontOr18()
+{
+    LogViewHarness harness;
+    harness.appendAndFlush(joytool::LogLevel::Info, QStringLiteral("row"), 1);
+    const QTextBlock block = harness.text()->document()->findBlockByNumber(0);
+    const QTextBlockFormat format = block.blockFormat();
+    QVERIFY(format.lineHeightType() == QTextBlockFormat::FixedHeight);
+    const int expected = qMax(18, qCeil(QFontMetricsF(harness.text()->font()).height()));
+    QCOMPARE(qRound(format.lineHeight()), expected);
+    QVERIFY(format.lineHeight() >= 18.0);
+}
+
+/*
+ * 切主题后正文等级色重取（深色 graphite → 浅色 ivory 换成可读色），样式表也换成新 token。
+ * 参数：无。返回：无。
+ */
+void TestLogView::themeSwitchReColorsLevelLines()
+{
+    LogViewHarness harness;
+    harness.appendAndFlush(joytool::LogLevel::Info, QStringLiteral("row"), 1);
+    const QString original = widgets::theme::Theme::instance()->palette();
+    QCOMPARE(harness.blockColor(0),
+             QColor(widgets::theme::levelColor(QStringLiteral("I"))).name());
+
+    QVERIFY(widgets::theme::Theme::instance()->setPalette(QStringLiteral("ivory")));
+    QCOMPARE(harness.blockColor(0),
+             QColor(widgets::theme::levelColor(QStringLiteral("I"))).name());
+    QCOMPARE(harness.blockColor(0), QStringLiteral("#2f7d51")); /* ivory 下 INFO 的可读绿 */
+    QVERIFY(harness.view.styleSheet().contains(
+        widgets::theme::getColor(QStringLiteral("terminal_bg"))));
+
+    widgets::theme::Theme::instance()->setPalette(original);
 }
 
 QTEST_MAIN(TestLogView)

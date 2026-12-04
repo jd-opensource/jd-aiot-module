@@ -28,6 +28,16 @@ public:
     /* 高亮槽副本：槽号 1~9 → 用户放进该槽的词（FB-110）。改副本不影响内部状态。 */
     QMap<int, QString> highlightTerms() const;
 
+    /* 灌入连接态与文案（四段状态栏第一段，FB-050）。参数说明：connected 是否已连上（同时决定空闲提示），
+       text 是展示文案，如「● 已连接 COM44@115200」「未连接」。 */
+    void setConnectionStatus(bool connected, const QString &text);
+    /* 灌入当前日志文件路径与字节数（第三段，FB-050）。参数说明：path 空串表示没在记录日志，段自动隐藏。 */
+    void setLogFileInfo(const QString &path, qint64 sizeBytes);
+    /* 空闲提示阈值，单位秒；默认 30（serial_page.py:60）。参数说明：seconds 至少 1。 */
+    void setIdleTimeoutSeconds(int seconds);
+    /* 整条状态栏显隐。参数说明：visible 为真显示。 */
+    void setStatusBarVisible(bool visible);
+
 public slots:
     /* 取一批新到的可见行上屏，并刷新命中与淘汰计数。 */
     void refreshFromBuffer();

@@ -218,6 +218,16 @@ void LogBuffer::appendBatch(const QList<LogLine> &lines)
 }
 
 /*
+ * 批量入队。
+ * 参数：lines 是要追加的行，按给定顺序。
+ * 返回：无。逐条走 append，所以暂停缓冲、命中统计与容量淘汰的结果与连续 append 一致（FB-079）。
+ */
+void LogBuffer::appendMany(const QList<LogLine> &lines)
+{
+    appendBatch(lines);
+}
+
+/*
  * 取一批待取行落存储。
  * 参数：maxLines 本批最多消费的待取行数，默认 kBatchLines。
  *       任务书约定每批 200 行；Python 第一代实际每帧上限是 serial_page.py:49 的 2000
