@@ -60,17 +60,6 @@ constexpr int kUuidVariantBits = 0x80;
 // 取字节低 8 位的掩码。
 constexpr int kByteMask = 0xFF;
 
-// 取 n 字节随机数的十六进制文本。
-QString randomHex(int byteCount)
-{
-    QByteArray bytes(byteCount, '\0');
-    for (int index = 0; index < byteCount; ++index)
-    {
-        bytes[index] = static_cast<char>(QRandomGenerator::system()->bounded(kByteMask + 1));
-    }
-    return QString::fromLatin1(bytes.toHex());
-}
-
 // 生成 v4 UUID（8-4-4-4-12 小写 hex），对齐 Python 的 uuid.uuid4()。
 QString randomUuid4()
 {
@@ -86,12 +75,27 @@ QString randomUuid4()
         + digits.mid(12, 4) + QLatin1Char('-') + digits.mid(16, 4) + QLatin1Char('-')
         + digits.right(12);
 }
+}
 
-// 毫秒时间戳文本 (joyinside_client.py:36-38)。
+// 功能：取 n 字节随机数的十六进制文本，给 nonce、会话 mid 与命令号用。
+// 参数说明：byteCount 随机字节数，mid 与 nonce 都是 16。
+// 返回：2*byteCount 个小写 hex 字符。
+QString randomHex(int byteCount)
+{
+    QByteArray bytes(byteCount, '\0');
+    for (int index = 0; index < byteCount; ++index)
+    {
+        bytes[index] = static_cast<char>(QRandomGenerator::system()->bounded(kByteMask + 1));
+    }
+    return QString::fromLatin1(bytes.toHex());
+}
+
+// 功能：毫秒时间戳文本 (joyinside_client.py:36-38)，鉴权与有声书帧的 t 共用。
+// 参数说明：无。
+// 返回：13 位毫秒时间戳文本。
 QString timestampMsText()
 {
     return QString::number(QDateTime::currentMSecsSinceEpoch());
-}
 }
 
 // 功能：建客户端，把两个心跳定时器接好并记住源码常量。

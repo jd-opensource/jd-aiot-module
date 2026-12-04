@@ -1,8 +1,6 @@
 #include "transport/ws_client.h"
 
-#include <QDateTime>
 #include <QJsonObject>
-#include <QRandomGenerator>
 
 // 会话内上行帧：8 条 send*/book* 的组帧与发送，从 ws_client.cpp 拆出以守住单文件 800 行。
 //
@@ -18,28 +16,8 @@ namespace transport
 {
 namespace
 {
-// 会话 mid 是 16 随机字节 → 32 个 hex 字符，与 ws_client.cpp 的 randomHex 同一算法。
-// 那套工具只在 ws_client.cpp 里可见，任务不许新开公共头，所以这里各留一份。
+// 会话 mid 固定 16 随机字节 → 32 个 hex 字符（transport::randomHex）。
 constexpr int kMidBytes = 16;
-// 随机字节的取值上界，bounded 的上界是开区间，0x100 刚好取满一个字节。
-constexpr int kRandomByteLimit = 0x100;
-
-// 生成一条新 mid：文字对话与语音合成每条都要新的。
-QString randomMidHex()
-{
-    QByteArray bytes(kMidBytes, '\0');
-    for (int index = 0; index < kMidBytes; ++index)
-    {
-        bytes[index] = static_cast<char>(QRandomGenerator::system()->bounded(kRandomByteLimit));
-    }
-    return QString::fromLatin1(bytes.toHex());
-}
-
-// 有声书三帧的毫秒时间戳文本 (joyinside_client.py:36-38)。
-QString bookTimestampText()
-{
-    return QString::number(QDateTime::currentMSecsSinceEpoch());
-}
 
 // 拼 EVENT 与 AUDIO_BOOK 帧的 content：eventType 加 eventData。
 QJsonObject eventContent(const QString &eventType, const QJsonObject &eventData)
@@ -149,7 +127,7 @@ bool JoyCloudClient::sendTextChat(const QString &text)
     }
     QJsonObject content;
     content[QStringLiteral("input")] = text;
-    return sendMidFrame(randomMidHex(), QStringLiteral("TEXT"), content);
+    return sendMidFrame(randomHex(kMidBytes), QStringLiteral("TEXT"), content);
 }
 
 // 功能：更新语音对话配置 (joyinside_client.py:344-370)，0/0.0/空表示不传该字段。
@@ -208,7 +186,7 @@ bool JoyCloudClient::sendTtsSynthesis(const QString &text, const std::optional<d
     {
         eventData[QStringLiteral("emotion")] = emotion;
     }
-    return sendMidFrame(randomMidHex(), QStringLiteral("EVENT"),
+    return sendMidFrame(randomHex(kMidBytes), QStringLiteral("EVENT"),
                         eventContent(QStringLiteral("CLIENT_INPUT_TEXT_TO_SPEECH"), eventData));
 }
 
@@ -226,7 +204,7 @@ bool JoyCloudClient::bookPlay(const QString &bookId, const QString &chapterId)
     eventData[QStringLiteral("chapterId")] = chapterId;
     return sendMidFrame(m_mid, QStringLiteral("AUDIO_BOOK"),
                         eventContent(QStringLiteral("AUDIO_BOOK_PLAY"), eventData),
-                        bookTimestampText());
+                        timestampMsText());
 }
 
 // 功能：有声书停止 (joyinside_client.py:401-409)，带播放进度与是否播完；源码不查 mid。
@@ -242,7 +220,7 @@ bool JoyCloudClient::bookStop(const QString &bookId, const QString &chapterId, i
     eventData[QStringLiteral("finish")] = finish;
     return sendMidFrame(m_mid, QStringLiteral("AUDIO_BOOK"),
                         eventContent(QStringLiteral("AUDIO_BOOK_STOP"), eventData),
-                        bookTimestampText());
+                        timestampMsText());
 }
 
 // 功能：有声书心跳 (joyinside_client.py:411-415)，eventData 是空对象；源码不查 mid。
@@ -252,6 +230,6 @@ bool JoyCloudClient::bookPing()
 {
     return sendMidFrame(m_mid, QStringLiteral("AUDIO_BOOK"),
                         eventContent(QStringLiteral("AUDIO_BOOK_PING"), QJsonObject()),
-                        bookTimestampText());
+                        timestampMsText());
 }
 }

@@ -24,6 +24,12 @@
 
 namespace transport
 {
+// 取 n 字节随机数的十六进制文本：会话 mid 与 nonce 都用 16 字节 → 32 个 hex 字符。
+QString randomHex(int byteCount);
+
+// 毫秒时间戳文本：13 位，鉴权参数与有声书帧的 t 都用它 (joyinside_client.py:36-38)。
+QString timestampMsText();
+
 // 云端凭据，键名与 credentials.json 的 joyinside 段一致。
 struct JoyCredentials
 {

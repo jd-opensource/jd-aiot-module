@@ -44,11 +44,20 @@ qt_add_executable(joytool_qt WIN32
     app/MainWindow.cpp
 )
 
-# 主题写进资源，程序不依赖运行目录里的 qss 文件
+# 主题与初始数据写进资源，程序不依赖运行目录里的文件（首次运行再从资源生成到程序目录）
 qt_add_resources(joytool_qt "joystyle"
     PREFIX "/"
     BASE "ui"
     FILES ui/theme.qss
+)
+
+# 初始命令表与产测配置模板：字节与 Python 版 app 目录里的同名文件一致
+qt_add_resources(joytool_qt "joydata"
+    PREFIX "/"
+    BASE "resources"
+    FILES
+        resources/commands.json
+        resources/factory_config.json
 )
 
 target_include_directories(joytool_qt PRIVATE app)
