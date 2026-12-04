@@ -79,15 +79,6 @@ void showWindowStatus(QWidget *from, const QString &text)
         mainWindow->statusBar()->showMessage(text);
     }
 }
-
-/* 把命令表交给两个面板。
-   已知跨文件类型不一致：core 的 CommandTable 是全局类型，而 SendPanel.h/CommandTablePanel.h
-   把前置声明写进了 joytool 命名空间（lead M0 冻结头）。这里只做指针传递、不解引用；
-   等那两个头文件的前置声明改成全局后，删掉这个桥接、直接传 m_table。 */
-joytool::CommandTable *panelTable(CommandTable *table)
-{
-    return reinterpret_cast<joytool::CommandTable *>(table);
-}
 }
 
 /*
@@ -104,8 +95,12 @@ DebugPanel::DebugPanel(SerialBus *bus, QWidget *parent)
     m_table = new CommandTable;
     const QString tablePath = QDir(paths::appDir()).filePath(QStringLiteral("commands.json"));
     QString error;
-    /* 首次运行先播种再读；源码模式下模板与目标同路径，seedFromTemplate 自己跳过 (serial_page.py:3178-3207)。 */
-    m_table->seedFromTemplate(tablePath, tablePath, &error);
+    /* 首次运行先播种再读：模板取自打包资源 :/commands.json，生成的副本落在程序目录，
+       对齐 Python 的 _seed_default_commands + _load_commands (serial_page.py:3178-3207)。 */
+    m_table->seedFromTemplate(paths::resourcePath(QStringLiteral("commands.json")), tablePath, &error);
+    /* 从 Qt 资源复制出来的文件会带着只读权限，保存就必然失败；播种后补回可写（文件不存在时这步无害）。 */
+    QFile::setPermissions(tablePath, QFile::ReadOwner | QFile::WriteOwner | QFile::ReadUser
+                                       | QFile::WriteUser | QFile::ReadGroup | QFile::ReadOther);
     m_table->load(tablePath, &error);
     for (const RspSpec &spec : m_table->buildRspSpec())
     {
@@ -273,9 +268,9 @@ QWidget *DebugPanel::buildSendArea()
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(6);
 
-    m_sendPanel = new SendPanel(m_bus, panelTable(m_table), area);
+    m_sendPanel = new SendPanel(m_bus, m_table, area);
     m_sendPanel->setObjectName(QStringLiteral("sendPanel"));
-    m_commandPanel = new CommandTablePanel(m_bus, panelTable(m_table), area);
+    m_commandPanel = new CommandTablePanel(m_bus, m_table, area);
     m_commandPanel->setObjectName(QStringLiteral("commandTablePanel"));
     layout->addWidget(m_sendPanel);
     layout->addWidget(m_commandPanel, 1);

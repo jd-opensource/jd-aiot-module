@@ -2,6 +2,7 @@
 
 #include <QCoreApplication>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 
 namespace
@@ -38,6 +39,13 @@ QString paths::appDir()
 
 QString paths::resourcePath(const QString &fileName)
 {
+    /* 先看编进程序的 Qt 资源（CMakeLists 用 qt_add_resources 把 resources/ 挂到 :/ 下），
+       资源里没有才退回程序目录——老部署与源码运行都没有资源，行为与原来一致。 */
+    const QString packed = QStringLiteral(":/") + fileName;
+    if (QFile::exists(packed))
+    {
+        return packed;
+    }
     return QDir(appDir()).filePath(fileName);
 }
 

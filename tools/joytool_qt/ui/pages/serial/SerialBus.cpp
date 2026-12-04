@@ -461,9 +461,9 @@ void SerialBus::setPortOverride(transport::BytePort *port)
 }
 
 /*
- * 原样写字节。参数：bytes 要写的字节。返回：false 表示端口没开或写失败。
+ * 原样写字节。参数：bytes 要写的字节，logTx 为真时记一行 PC-TX。返回：false 表示端口没开或写失败。
  */
-bool SerialBus::writeRaw(const QByteArray &bytes)
+bool SerialBus::writeRaw(const QByteArray &bytes, bool logTx)
 {
     if (bytes.isEmpty() || !isOpen())
     {
@@ -473,17 +473,22 @@ bool SerialBus::writeRaw(const QByteArray &bytes)
     {
         return false;
     }
-    /* 发出去了才记 PC-TX 行，格式对齐 Python 的 _log_tx (serial_page.py:1775、3290)。 */
-    log(joytool::LogLevel::Monitor, QStringLiteral("PC-TX> %1").arg(hexBytes(bytes)));
+    /* 发出去了才记 PC-TX 行，格式对齐 Python 的 _log_tx (serial_page.py:1775、3290)。
+       发送面板要按 HEX/文本模式回显，自己记更准，就传 logTx=false 把这一行让给它。 */
+    if (logTx)
+    {
+        log(joytool::LogLevel::Monitor, QStringLiteral("PC-TX> %1").arg(hexBytes(bytes)));
+    }
     return true;
 }
 
 /*
- * 组一帧 AT 写出。参数：commandId 命令字，payload 负载。返回：false 表示没写出去。
+ * 组一帧 AT 写出。参数：commandId 命令字，payload 负载，logTx 为真时记一行 PC-TX。
+ * 返回：false 表示没写出去。
  */
-bool SerialBus::writeAt(quint16 commandId, const QByteArray &payload)
+bool SerialBus::writeAt(quint16 commandId, const QByteArray &payload, bool logTx)
 {
-    return writeRaw(protocol::buildAtFrame(commandId, payload));
+    return writeRaw(protocol::buildAtFrame(commandId, payload), logTx);
 }
 
 /*

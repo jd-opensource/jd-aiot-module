@@ -55,10 +55,12 @@ public:
        参数说明：port 为 nullptr 表示恢复真实串口。 */
     void setPortOverride(transport::BytePort *port);
 
-    /* 原样写出字节。返回 false 表示端口没开或写失败。 */
-    bool writeRaw(const QByteArray &bytes);
-    /* 组一帧 AT 帧写出。参数说明：commandId 命令字，payload 负载。返回 false 表示没写出去。 */
-    bool writeAt(quint16 commandId, const QByteArray &payload = QByteArray());
+    /* 原样写出字节。参数说明：bytes 要写的字节，logTx 为真时记一行 PC-TX。
+       返回 false 表示端口没开或写失败。 */
+    bool writeRaw(const QByteArray &bytes, bool logTx = true);
+    /* 组一帧 AT 帧写出。参数说明：commandId 命令字，payload 负载，logTx 为真时记一行 PC-TX。
+       返回 false 表示没写出去。 */
+    bool writeAt(quint16 commandId, const QByteArray &payload = QByteArray(), bool logTx = true);
     /* 组一帧 CIAS 帧写出。参数说明：commandId 命令字，payload 负载。返回 false 表示没写出去。 */
     bool writeCias(quint16 commandId, const QByteArray &payload = QByteArray());
 

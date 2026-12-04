@@ -15,7 +15,8 @@ namespace paths
 /* 程序数据目录：commands.json、factory_config.json、logs 都放在这里。 */
 QString appDir();
 
-/* 打包进程序的只读资源路径，如 commands.json 的初始模板、app.ico。 */
+/* 打包进程序的只读资源路径，如 commands.json 的初始模板、app.ico。
+   先查 Qt 资源 :/<fileName>（CMakeLists 把 resources/ 编进程序），没有才退回程序目录。 */
 QString resourcePath(const QString &fileName);
 
 /* 从 startDir 逐级向上的目录清单，含起点本身与盘根，按由近到远排列。 */
