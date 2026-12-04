@@ -27,13 +27,21 @@ if(JOYTOOL_CORE_SOURCES)
 endif()
 
 # 页面与公共控件也走 glob：各页 owner 新增文件后不用抢改这份 CMakeLists（重跑配置即可）。
+# 单独编成一个静态库，界面单测才能直接链它。
 file(GLOB_RECURSE JOYTOOL_UI_SOURCES CONFIGURE_DEPENDS ui/*.cpp ui/*.h)
+if(JOYTOOL_UI_SOURCES)
+    add_library(joytool_ui STATIC ${JOYTOOL_UI_SOURCES})
+    target_include_directories(joytool_ui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/ui)
+    target_link_libraries(joytool_ui PUBLIC Qt6::Widgets)
+    if(TARGET joytool_core)
+        target_link_libraries(joytool_ui PUBLIC joytool_core)
+    endif()
+endif()
 
 qt_add_executable(joytool_qt WIN32
     app/main.cpp
     app/MainWindow.h
     app/MainWindow.cpp
-    ${JOYTOOL_UI_SOURCES}
 )
 
 # 主题写进资源，程序不依赖运行目录里的 qss 文件
@@ -43,23 +51,18 @@ qt_add_resources(joytool_qt "joystyle"
     FILES ui/theme.qss
 )
 
-target_include_directories(joytool_qt PRIVATE
-    app
-    ui
-)
-
-target_link_libraries(joytool_qt PRIVATE
-    Qt6::Widgets
-    Qt6::Network
-    Qt6::SerialPort
-)
+target_include_directories(joytool_qt PRIVATE app)
+target_link_libraries(joytool_qt PRIVATE Qt6::Widgets Qt6::Network Qt6::SerialPort)
 
 if(TARGET joytool_core)
     target_link_libraries(joytool_qt PRIVATE joytool_core)
 endif()
+if(TARGET joytool_ui)
+    target_link_libraries(joytool_qt PRIVATE joytool_ui)
+endif()
 
-# 每个 tests/*.cpp 编译成一个 Qt Test 可执行文件，直接进 ctest。
-file(GLOB_RECURSE JOYTOOL_TEST_SOURCES CONFIGURE_DEPENDS tests/*.cpp)
+# 每个 tests/*.cpp 编译成一个 Qt Test 可执行文件，直接进 ctest（纯逻辑，只链 core）。
+file(GLOB JOYTOOL_TEST_SOURCES CONFIGURE_DEPENDS tests/*.cpp)
 if(JOYTOOL_TEST_SOURCES AND TARGET joytool_core)
     foreach(test_source IN LISTS JOYTOOL_TEST_SOURCES)
         get_filename_component(test_name "${test_source}" NAME_WE)
@@ -67,5 +70,17 @@ if(JOYTOOL_TEST_SOURCES AND TARGET joytool_core)
         target_link_libraries(${test_name} PRIVATE joytool_core Qt6::Test)
         target_include_directories(${test_name} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests)
         add_test(NAME ${test_name} COMMAND ${test_name})
+    endforeach()
+endif()
+
+# tests/gui/*.cpp 是界面单测：链 joytool_ui，用 offscreen 平台跑，不需要真实显示器。
+file(GLOB_RECURSE JOYTOOL_GUI_TEST_SOURCES CONFIGURE_DEPENDS tests/gui/*.cpp)
+if(JOYTOOL_GUI_TEST_SOURCES AND TARGET joytool_ui)
+    foreach(test_source IN LISTS JOYTOOL_GUI_TEST_SOURCES)
+        get_filename_component(test_name "${test_source}" NAME_WE)
+        add_executable(${test_name} ${test_source})
+        target_link_libraries(${test_name} PRIVATE joytool_ui Qt6::Test Qt6::Widgets)
+        add_test(NAME ${test_name} COMMAND ${test_name})
+        set_tests_properties(${test_name} PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endforeach()
 endif()

@@ -51,6 +51,9 @@ public:
     int baudRate() const;
     /* 切换切帧方式。参数说明：mode 见 transport::SerialFrameMode，US673 透传期用 CiasPassthrough。 */
     void setFrameMode(transport::SerialFrameMode mode);
+    /* 单测用：换成假端口，之后的 startMonitor 不碰真实串口（端口必须活得比总线久）。
+       参数说明：port 为 nullptr 表示恢复真实串口。 */
+    void setPortOverride(transport::BytePort *port);
 
     /* 原样写出字节。返回 false 表示端口没开或写失败。 */
     bool writeRaw(const QByteArray &bytes);

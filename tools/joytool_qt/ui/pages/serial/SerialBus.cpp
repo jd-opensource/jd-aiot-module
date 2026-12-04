@@ -74,6 +74,12 @@ void SerialBus::setFrameMode(transport::SerialFrameMode mode)
     Q_UNUSED(mode);
 }
 
+/* 换假端口（单测用）。参数：port 假端口，空表示恢复真实串口。返回：无。 */
+void SerialBus::setPortOverride(transport::BytePort *port)
+{
+    Q_UNUSED(port);
+}
+
 /* 原样写字节。参数：bytes 字节串。返回：false=没写出去。 */
 bool SerialBus::writeRaw(const QByteArray &bytes)
 {
