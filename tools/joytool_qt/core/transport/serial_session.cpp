@@ -210,13 +210,16 @@ void SerialSession::tryOpenPort()
     openPortSucceeded();
 }
 
-// 功能：端口打开后先把 DTR/RTS 置低，保证「连接不复位」，再按需走复位时序。
+// 功能：端口打开后先把 RTS 放掉、再放 DTR，然后按需走复位时序。
 // 参数说明：无。
 // 返回：无。
 void SerialSession::openPortSucceeded()
 {
-    m_port->setDtr(false);
+    // 顺序不能反：ESP32-S3 原生 USB-Serial/JTAG 把「DTR 低 + RTS 高」当作复位信号
+    // (esp32-s3 技术参考手册 33.4.2 CDC-ACM 复位说明)，先放 DTR 会正好凑成这个组合，
+    // 手里这一下就把芯片复位、USB 重新枚举，工具随后判掉线再重连，于是无限重启。
     m_port->setRts(false);
+    m_port->setDtr(false);
     if (m_resetOnConnect)
     {
         beginResetSequence();
