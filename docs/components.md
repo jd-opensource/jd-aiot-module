@@ -994,7 +994,8 @@ joyinside_log_printf_hex(JOYINSIDE_LOG_LEVEL_DEBUG, data, sizeof(data));
 
 1. 组件被移入 `components/esp_cron/`，由 Component Manager 依赖改为本地组件；
 2. 表达式解析扩展为 **7 字段**格式，支持年份字段，供闹钟功能使用；
-3. 构建适配 ESP-IDF（`CRON_USE_LOCAL_TIME`、`esp_timer` 依赖）。
+3. 构建适配 ESP-IDF（`CRON_USE_LOCAL_TIME`、`esp_timer` 依赖）；
+4. 修复表达式无未来触发点（如 7 字段固定年份已过）时以 1 ms 周期反复触发回调的问题。
 
 ### 10.2 文件构成
 
@@ -1027,12 +1028,12 @@ struct cron_job_struct {
 
 | 函数 | 说明 |
 |------|------|
-| `cron_job *cron_job_create(const char *schedule, cron_job_callback callback, void *data)` | 按表达式与回调创建任务（堆分配） |
+| `cron_job *cron_job_create(const char *schedule, cron_job_callback callback, void *data)` | 按表达式与回调创建任务（堆分配）；表达式无未来触发点时仍返回任务对象但不会加入调度（`next_execution == (time_t)-1`），仍需 `cron_job_destroy()` 释放 |
 | `int cron_job_destroy(cron_job *job)` | 销毁任务并从调度中移除 |
 | `int cron_job_clear_all(void)` | 清空全部任务（不释放任务内存） |
 | `int cron_start(void)` | 启动调度任务（创建 FreeRTOS 任务） |
 | `int cron_stop(void)` | 停止调度任务 |
-| `int cron_job_schedule(cron_job *job)` | 将任务加入调度 |
+| `int cron_job_schedule(cron_job *job)` | 将任务加入调度；0 成功，-1 参数/未加载，-2 表达式无未来触发点（不加入调度） |
 | `int cron_job_unschedule(cron_job *job)` | 按 id 从调度中移除；`job` 为 NULL 返回 -1，未加载返回 -2 |
 | `int cron_job_load_expression(cron_job *job, const char *schedule)` | 解析表达式并写入任务 |
 | `int cron_job_has_loaded(cron_job *job)` | 表达式是否已成功加载（1/0） |
@@ -1050,6 +1051,9 @@ struct cron_job_struct {
 - 秒 `0-59`；分 `0-59`；时 `0-23`；日 `1-31`；月 `1-12`；星期 `0-6`（0/7 为周日）；
   年可选，范围 `1970-2200`；
 - 支持 `*`、`a-b`、`a,b,c`、`*/n`、`a-b/n`；
+- 年份写成具体值（如 `2026`）时等价于一次性任务：命中后 `cron_next()` 返回
+  `CRON_INVALID_INSTANT`，任务会被移出调度而不会重复触发；如需每年重复，年份用 `*`
+  或省略年份字段；
 - 调度基于系统时间（`time()`），使用前必须完成 NTP 或云时间同步，见
   [定时器与调度](scheduler.md)。
 

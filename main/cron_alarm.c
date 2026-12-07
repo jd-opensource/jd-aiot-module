@@ -335,7 +335,8 @@ extern void audio_chat_exit(int);
 static void cron_job_trigger_callback(cron_job *job)
 {
     alarm_job_t *alarm_job = (alarm_job_t *)(job->data);
-    joyinside_log_debug("job %d triggered at %lu\n", alarm_job->index, esp_timer_get_time() / 1000);
+    joyinside_log_debug("job %d triggered at %lld\n", alarm_job->index,
+                        (long long)(esp_timer_get_time() / 1000));
     
     int ret = 0;
 
@@ -406,6 +407,7 @@ static joyinside_err_t ___alarm_job_cron_option(int index)
     } else if (job->cron && !job->enable) {
         //2. 创建过，但需要停止使能
         cron_job_destroy(job->cron);
+        job->cron = NULL; // 避免"禁用后再次使能"时对已释放指针二次 destroy
     } else if (job->cron && job->enable) {
         //3. 创建过，但需要使能
         cron_job_destroy(job->cron);

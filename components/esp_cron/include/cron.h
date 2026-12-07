@@ -79,7 +79,11 @@ typedef void (*cron_job_callback)(cron_job *);
 *  
 *  PARAMS: CRON SYNTAX SCHEDULE, CALLBACK (JOB), DATA FOR THE CALLBACK
 *
-*  RETURNS: heap allocated cron_job
+*  RETURNS: heap allocated cron_job, or NULL if allocation/parsing fails.
+*           If the expression has no future occurrence (e.g. a 7-field
+*           expression whose fixed year has passed) the job is still returned
+*           but it is NOT scheduled and next_execution is
+*           CRON_INVALID_INSTANT; destroy it normally with cron_job_destroy().
 */
 
 cron_job * cron_job_create(const char * schedule,cron_job_callback callback, void * data);
@@ -127,7 +131,10 @@ int cron_stop();
 *
 *  PARAMS: cron_job to be scheduled (no allocation is performed by the call, memory must be handled out of this module)
 *
-*  RETURNS:  0 on success
+*  RETURNS:  0 on success, -1 on invalid/NULL/not-loaded job,
+*            -2 if the expression has no future occurrence. For -2 the job is
+*            removed from the schedule and next_execution is set to
+*            CRON_INVALID_INSTANT; the caller still owns (and must destroy) it.
 */
 
 

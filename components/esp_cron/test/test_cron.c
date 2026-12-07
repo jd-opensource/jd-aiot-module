@@ -128,6 +128,53 @@ TEST_CASE("**CRON_JOB - cron_schedule_task TEST IF THE SCHEDULER RUNS ONCE AND W
   //cron_job_clear_all();
 }
 
+TEST_CASE("**CRON_JOB - expression without a future occurrence is not scheduled", "[cron_job]")
+{
+  struct timeval tv = {0};
+  int cnt = 0;
+  cron_job *job = NULL;
+
+  tv.tv_sec = 1530000000; // SOMEWHERE IN JUNE 2018
+  settimeofday(&tv, NULL);
+
+  cnt = cron_job_node_count();
+  /* 1970 has already passed: cron_next() returns CRON_INVALID_INSTANT.
+   * The job must not enter the schedule list (otherwise -1 would be treated
+   * as "due now" and retrigger the callback every MIN_DELAY_US). */
+  job = cron_job_create("0 0 9 1 1 * 1970", NULL, NULL);
+  TEST_ASSERT_NOT_NULL(job);
+  TEST_ASSERT_TRUE(job->next_execution == CRON_INVALID_INSTANT);
+  TEST_ASSERT_EQUAL_INT(cnt, cron_job_node_count());
+
+  TEST_ASSERT_EQUAL_INT(0, cron_job_destroy(job));
+  TEST_ASSERT_EQUAL_INT(cnt, cron_job_node_count());
+}
+
+TEST_CASE("**CRON_JOB - cron_job_schedule detaches an exhausted expression", "[cron_job]")
+{
+  struct timeval tv = {0};
+  int cnt = 0;
+  cron_job *job = NULL;
+
+  tv.tv_sec = 1530000000; // SOMEWHERE IN JUNE 2018
+  settimeofday(&tv, NULL);
+
+  cnt = cron_job_node_count();
+  job = cron_job_create("0 0 9 1 1 * 2020", NULL, NULL);
+  TEST_ASSERT_NOT_NULL(job);
+  TEST_ASSERT_EQUAL_INT(cnt + 1, cron_job_node_count());
+
+  /* Reload with a year that has already passed and reschedule: the job must
+   * be detached and -2 returned instead of staying in the list with -1. */
+  TEST_ASSERT_EQUAL_INT(0, cron_job_load_expression(job, "0 0 9 1 1 * 1970"));
+  TEST_ASSERT_EQUAL_INT(-2, cron_job_schedule(job));
+  TEST_ASSERT_TRUE(job->next_execution == CRON_INVALID_INSTANT);
+  TEST_ASSERT_EQUAL_INT(cnt, cron_job_node_count());
+
+  TEST_ASSERT_EQUAL_INT(0, cron_job_destroy(job));
+  TEST_ASSERT_EQUAL_INT(cnt, cron_job_node_count());
+}
+
 
 
 

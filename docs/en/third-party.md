@@ -18,7 +18,7 @@ distributed with the JoyInside ESP32-S3 firmware. Full license texts are in
 | Unity (cJSON test framework) | 2007-14 | MIT | © Mike Karlesky, Mark VanderVoord, Greg Williams | `components/cJSON/tests/unity/` | No (tests only, not linked) |
 | uthash | 2.3.0 | BSD-1-Clause | © 2005-2022 Troy D. Hanson | `components/uthash/` | No |
 | utlist (uthash subset) | as uthash 2.3.0 | BSD-1-Clause | © 2007-2022 Troy D. Hanson | `main/scheduler/utlist.h` | No |
-| esp_cron | 0.0.7 | Apache-2.0 | © 2018 Insite SAS | `components/esp_cron/` | **Yes** (localized + 7-field cron) |
+| esp_cron | 0.0.7 | Apache-2.0 | © 2018 Insite SAS | `components/esp_cron/` | **Yes** (localized + 7-field cron + exhausted-expression fix) |
 | ccronexpr | 2015 | Apache-2.0 | © 2015 alex at staticlibs.net | `components/esp_cron/library/ccronexpr/` | **Yes** (7-field parser) |
 | esp_lcd_nv3022b | local copy | Apache-2.0 | © 2022-2023 Espressif Systems | `components/esp_lcd_nv3022b/` | No |
 | sr_ringbuf | local copy | Espressif MIT | © 2018 Espressif Systems | `components/sr_ringbuf/` | No |

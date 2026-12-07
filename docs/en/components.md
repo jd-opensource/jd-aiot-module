@@ -992,7 +992,8 @@ Differences from upstream (summary):
 
 1. The component was moved into `components/esp_cron/` and changed from a Component Manager dependency to a local component;
 2. Expression parsing was extended to the **7-field** format to support a year field, as required by the alarm feature;
-3. The build was adapted to ESP-IDF (`CRON_USE_LOCAL_TIME`, `esp_timer` dependency).
+3. The build was adapted to ESP-IDF (`CRON_USE_LOCAL_TIME`, `esp_timer` dependency);
+4. Fixed the loop where a callback was retriggered every 1 ms when the expression had no future occurrence (e.g. a 7-field expression whose fixed year had passed).
 
 ### 10.2 File Layout
 
@@ -1025,12 +1026,12 @@ struct cron_job_struct {
 
 | Function | Description |
 |------|------|
-| `cron_job *cron_job_create(const char *schedule, cron_job_callback callback, void *data)` | Create a job from an expression and a callback (heap-allocated) |
+| `cron_job *cron_job_create(const char *schedule, cron_job_callback callback, void *data)` | Create a job from an expression and a callback (heap-allocated); if the expression has no future occurrence the job is still returned but not scheduled (`next_execution == (time_t)-1`) and must still be released with `cron_job_destroy()` |
 | `int cron_job_destroy(cron_job *job)` | Destroy the job and remove it from scheduling |
 | `int cron_job_clear_all(void)` | Clear all jobs (job memory is not freed) |
 | `int cron_start(void)` | Start the scheduling task (creates a FreeRTOS task) |
 | `int cron_stop(void)` | Stop the scheduling task |
-| `int cron_job_schedule(cron_job *job)` | Add the job to the schedule |
+| `int cron_job_schedule(cron_job *job)` | Add the job to the schedule; 0 on success, -1 invalid/not loaded, -2 the expression has no future occurrence (job not scheduled) |
 | `int cron_job_unschedule(cron_job *job)` | Remove from the schedule by id; returns -1 if `job` is NULL and -2 if it was not loaded |
 | `int cron_job_load_expression(cron_job *job, const char *schedule)` | Parse the expression and store it in the job |
 | `int cron_job_has_loaded(cron_job *job)` | Whether the expression has been loaded successfully (1/0) |
@@ -1048,6 +1049,9 @@ sec min hour day month weekday [year]
 - Second `0-59`; minute `0-59`; hour `0-23`; day `1-31`; month `1-12`; weekday `0-6` (0/7 means Sunday);
   year is optional, range `1970-2200`;
 - Supports `*`, `a-b`, `a,b,c`, `*/n`, `a-b/n`;
+- A concrete year (e.g. `2026`) makes the expression a one-shot: after it fires
+  `cron_next()` returns `CRON_INVALID_INSTANT` and the job is detached instead of
+  retriggering; use year `*` or omit the year field for an annual repeat;
 - Scheduling is based on system time (`time()`), so NTP or cloud time synchronization must be completed before use; see
   [Timers and Scheduling](scheduler.md).
 

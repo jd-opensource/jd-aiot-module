@@ -20,7 +20,10 @@
  * Modified by JD.com, Inc. in 2026:
  *   - moved from the ESP-IDF component registry into components/esp_cron;
  *   - extended the cron expression parser to accept the 7-field format
- *     supported by the JoyInside alarm feature.
+ *     supported by the JoyInside alarm feature;
+ *   - fixed the retrigger loop when cron_next() reports that the expression
+ *     has no future occurrence (e.g. a 7-field expression whose fixed year
+ *     has already passed).
  * See MODIFICATIONS.md in this directory for details.
  */
 //
@@ -72,6 +75,20 @@ static int cron_job_exists_in_list(int id)
     return 0;
 }
 
+// 计算下一次执行时间；表达式已无未来触发点时返回 -1
+static int cron_job_calc_next(cron_job* job, time_t now, time_t* next)
+{
+    time_t value = cron_next(&(job->expression), now);
+    // cron_next() 对"永远无法再次命中"的表达式返回 CRON_INVALID_INSTANT(-1)，
+    // 例如 7 字段表达式里固定的年份已经过去，或 2 月 30 日这类日期。
+    // 这种值不能写进 next_execution：-1 永远满足 next_execution <= now，
+    // 会被定时器当成"已到期"，并以 MIN_DELAY_US 为周期反复触发回调。
+    if (value == CRON_INVALID_INSTANT || value <= now)
+        return -1;
+    *next = value;
+    return 0;
+}
+
 // 内部：不自动调度定时器的 job schedule
 static int cron_job_schedule_nosched(cron_job* job)
 {
@@ -80,8 +97,19 @@ static int cron_job_schedule_nosched(cron_job* job)
         return -1;
     time_t now;
     time(&now);
-    job->next_execution = cron_next(&(job->expression), now);
-    job->last_triggered_sec = -1;
+    time_t next;
+    if (cron_job_calc_next(job, now, &next) != 0) {
+        // 表达式已无未来触发点：从调度中摘除，但保留 job 对象，
+        // 调用方仍可 destroy 或重新加载表达式后再次 schedule。
+        job->next_execution = CRON_INVALID_INSTANT;
+        if (cron_job_exists_in_list(job->id)) {
+            cron_job_list_remove(job->id);
+        }
+        return -2;
+    }
+    job->next_execution = next;
+    // 这里不重置 last_triggered_sec：保留本次触发所在的秒，
+    // timer_cb() 的"同一秒只触发一次"防抖才能在重排后继续生效。
     if (cron_job_exists_in_list(job->id)) {
         cron_job_list_remove(job->id);
     }
@@ -105,6 +133,11 @@ static void timer_cb(void* arg)
         if (!node || node->job->next_execution > now)
             break;
         cron_job* job = node->job;
+        // 防御：无未来触发点的 job 不应再执行回调，直接摘除。
+        if (job->next_execution == CRON_INVALID_INSTANT) {
+            cron_job_list_remove(job->id);
+            continue;
+        }
         // 防抖：同一秒只触发一次
         if (job->last_triggered_sec == now_sec) {
             cron_job_list_remove(job->id);
@@ -130,11 +163,22 @@ static void timer_cb(void* arg)
 
 static void schedule_next_timer()
 {
+    // 防御：正常情况下 cron_job_schedule()/cron_job_schedule_nosched()
+    // 不会把 CRON_INVALID_INSTANT 的 job 插入链表；万一出现则先摘除，
+    // 避免它永远满足 next_execution <= now 而卡在链表头。
+    for (;;) {
+        struct cron_job_node* expired = cron_job_list_first();
+        if (!expired || expired->job->next_execution != CRON_INVALID_INSTANT)
+            break;
+        cron_job_list_remove(expired->job->id);
+    }
+
     struct cron_job_node* node = cron_job_list_first();
     cron_job* job = node ? node->job : NULL;
     if (!job) {
         if (state.esp_timer)
             esp_timer_stop(state.esp_timer);
+        state.seconds_until_next_execution = -1;
         return;
     }
 
@@ -203,11 +247,15 @@ cron_job* cron_job_create(const char* schedule, cron_job_callback callback, void
         return NULL;
     }
 
-    if (cron_job_schedule(job) != 0) {
+    int ret = cron_job_schedule(job);
+    if (ret != 0 && ret != -2) {
         free(job);
         return NULL;
     }
 
+    // ret == -2：表达式合法但已无未来触发点（例如 7 字段表达式的固定年份
+    // 已经过去）。此时 job 不进入调度，但仍返回给调用方，后续可正常
+    // destroy，或在 cron_job_load_expression() 后重新 schedule。
     return job;
 }
 
@@ -298,7 +346,24 @@ int cron_job_schedule(cron_job* job)
     time_t now;
     time(&now);
 
-    job->next_execution = cron_next(&(job->expression), now);
+    time_t next;
+    if (cron_job_calc_next(job, now, &next) != 0) {
+        // 表达式已无未来触发点（如固定年份已过）：确保它不在调度中，
+        // 返回 -2 与参数错误（-1）区分。job 对象仍由调用方持有。
+        job->next_execution = CRON_INVALID_INSTANT;
+        struct cron_job_node* first = cron_job_list_first();
+        int was_first = (first != NULL && first->job == job);
+        if (cron_job_exists_in_list(job->id)) {
+            cron_job_list_remove(job->id);
+        }
+        if (was_first) {
+            // 原头节点被摘除，按新的头节点重新武装定时器。
+            schedule_next_timer();
+        }
+        return -2;
+    }
+
+    job->next_execution = next;
     job->last_triggered_sec = -1; // 每次重新调度时重置
     // 防止重复插入，先判断是否存在再移除
     if (cron_job_exists_in_list(job->id)) {
@@ -382,9 +447,10 @@ void cron_schedule_task(void* args)
     }
 
     while (true) {
+        struct cron_job_node* node = cron_job_list_first();
         state.running = 1;
         time(&now);
-        job = cron_job_list_first()->job;
+        job = node ? node->job : NULL;
         if (job == NULL) {
             break; // THIS IS IT!!! THIS WILL
         }
