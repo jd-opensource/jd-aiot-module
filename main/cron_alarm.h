@@ -17,6 +17,7 @@ char *alarm_job_get_text(int job_index);
 bool alarm_job_get_used(int job_index);
 int alarm_job_get_mode(int job_index);
 int alarm_job_get_play_mode(int job_index);
+
 void alarm_play_stop();
 joyinside_err_t cron_alarm_job_modify(int index, 
                                         char *schedule,

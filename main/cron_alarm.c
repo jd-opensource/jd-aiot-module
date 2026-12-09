@@ -38,7 +38,11 @@
 #define ALARM_JOB_MAX 24
 #define ALARM_SCHEDULE_MAX 32
 
-#define ALARM_SYSTEM_VOICE "/v/alarm.mp3"
+#define ALARM_FILE_PLAY_MAX_TIMES       300
+#define ALARM_FILE_PLAY_CHUNK_SIZE      512
+
+extern const uint8_t alarm_mp3_start[] asm("_binary_alarm_mp3_start");
+extern const uint8_t alarm_mp3_end[]   asm("_binary_alarm_mp3_end");
 
 typedef enum {
     ALARM_PLAY_MODE_SYSTEM_RINGTONE = 0,
@@ -101,10 +105,15 @@ int alarm_job_get_play_mode(int job_index)
 
 void alarm_play_stop()
 {
+    if (!_g_alarm) {
+        return;
+    }
     if (!_g_alarm->play_flag) {
         return;
     }
+
     _g_alarm->play_flag = false;
+    app_audio_play_reset();
     return;
 }
 static void alarm_file_play()
@@ -113,34 +122,53 @@ static void alarm_file_play()
         board_enable_output(true);
     }
 
-    FILE *fp = fopen(ALARM_SYSTEM_VOICE, "r");
-    if (!fp) {
-        joyinside_log_err("Open alarm file(%s) error(%d): %s", 
-            ALARM_SYSTEM_VOICE, errno, strerror(errno));
-        return;
-    }
-#define PLAY_BUF_SIZE 512
-    char *buf = heap_caps_malloc(PLAY_BUF_SIZE, MALLOC_CAP_SPIRAM);
-    if (!buf) {
-        joyinside_log_err("OOM at alloc alarm file play.");
-        fclose(fp);
-        return;
-    }
-    int ret = 0;
     _g_alarm->play_flag = true;
-    while(!feof(fp) && _g_alarm->play_flag == true) {
-        memset(buf, 0x00, PLAY_BUF_SIZE);
-        ret = fread(buf, 1, PLAY_BUF_SIZE, fp);
-        if ( ret <= 0) {
+
+    const int total = (int)(alarm_mp3_end - alarm_mp3_start);
+    if (total <= 0) {
+        joyinside_log_err("The embedded alarm file is empty.");
+        _g_alarm->play_flag = false;
+        return;
+    }
+    int play_times = 0;
+    bool interrupted = false;
+    bool feed_failed = false;
+    int offset = 0;
+
+    while (play_times < ALARM_FILE_PLAY_MAX_TIMES) {
+        for (offset = 0; offset < total; ) {
+            if (!_g_alarm->play_flag) {
+                interrupted = true;
+                break;
+            }
+            int chunk = total - offset;
+            if (chunk > ALARM_FILE_PLAY_CHUNK_SIZE) {
+                chunk = ALARM_FILE_PLAY_CHUNK_SIZE;
+            }
+            if (!app_audio_play((uint8_t *)(alarm_mp3_start + offset), chunk)) {
+                joyinside_log_err("Feed the embedded alarm audio failed.");
+                feed_failed = true;
+                break;
+            }
+            offset += chunk;
+        }
+        if (interrupted || feed_failed) {
             break;
         }
-        app_audio_play((uint8_t *)buf, ret);
+        play_times++;
     }
     _g_alarm->play_flag = false;
-    fclose(fp);
-    free(buf);
 
-    board_enable_output(false);
+    if (interrupted) {
+        joyinside_log_info("Alarm file play interrupted after %d times.", play_times);
+    } else if (feed_failed) {
+        joyinside_log_err("Alarm file play aborted after %d times.", play_times);
+        board_enable_output(false);
+    } else {
+        joyinside_log_info("Alarm file play finished %d times.", play_times);
+        board_enable_output(false);
+    }
+
     return;
 }
 

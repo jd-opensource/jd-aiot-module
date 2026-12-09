@@ -757,6 +757,9 @@ extern int joyinside_cloud_tts_rb_reset();
 
 void app_audio_play_reset()
 {
+    if (!_g_audio) {
+        return;
+    }
 #ifdef USE_AUDIO_AUTO_SPEED
     if (_g_audio && _g_audio->ebuffer) {
         elastic_pcm_buffer_flush(_g_audio->ebuffer);

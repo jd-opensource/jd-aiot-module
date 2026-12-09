@@ -78,4 +78,5 @@ idf_component_register(
         "./prox_wakeup/udp/"
         "./prox_wakeup/rms_config/"
         "./ota/"
+    EMBED_FILES "alarm.mp3"
 )

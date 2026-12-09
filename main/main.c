@@ -261,6 +261,7 @@ static void wake_up_process(int state, void *arg)
     //app_audio_record_reset();
     //Clear the output data
     protocol_write_wakeup_status();
+    alarm_play_stop();
 
     if (wifi_manager_is_connected()) {
         if (joyinside_cloud_is_connected()) {
@@ -328,8 +329,7 @@ void print_mem(char *msg)
         heap_caps_get_minimum_free_size(caps[0]),
         heap_caps_get_minimum_free_size(caps[1]),
         heap_caps_get_largest_free_block(caps[0]),
-        heap_caps_get_largest_free_block(caps[1]),
-        uxTaskGetStackHighWaterMark(NULL));   
+        heap_caps_get_largest_free_block(caps[1]));   
 }
 
 #define GLOBAL_TIMER_RESET_SEC 10
