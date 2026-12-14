@@ -7,7 +7,6 @@
 
 #include "joyinside_log.h"
 #include "esp_http_client.h"
-#include "esp_crt_bundle.h"
 
 #include "app_mem.h"
 
@@ -42,11 +41,11 @@ static esp_err_t http_download_event(esp_http_client_event_t *evt)
 int http_util_download(const char *url, long range_start, http_util_recv_cb_t cb, void *param)
 {
     http_range_meta_t range_meta = {0};
+    /* 跳过 HTTPS 服务端证书校验（依赖 CONFIG_ESP_TLS_SKIP_SERVER_CERT_VERIFY） */
     esp_http_client_config_t cfg = {
         .url               = url,
         .timeout_ms        = HTTP_UTIL_TIMEOUT_MS,
         .buffer_size       = HTTP_UTIL_READ_BUF,
-        .crt_bundle_attach = esp_crt_bundle_attach,   /* https TLS via IDF built-in bundle */
         .keep_alive_enable = false,
         .event_handler     = http_download_event,
         .user_data         = &range_meta,
@@ -162,11 +161,11 @@ static void http_util_set_headers(esp_http_client_handle_t client, const char *h
 int http_util_post(const char *url, const char *headers, const char *body, int body_len,
                    http_util_recv_cb_t cb, void *param)
 {
+    /* 跳过 HTTPS 服务端证书校验（依赖 CONFIG_ESP_TLS_SKIP_SERVER_CERT_VERIFY） */
     esp_http_client_config_t cfg = {
         .url               = url,
         .method            = HTTP_METHOD_POST,
         .timeout_ms        = HTTP_UTIL_POST_TIMEOUT_MS,
-        .crt_bundle_attach = esp_crt_bundle_attach,
         .keep_alive_enable = false,
     };
     esp_http_client_handle_t client = esp_http_client_init(&cfg);

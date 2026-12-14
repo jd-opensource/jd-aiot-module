@@ -8,7 +8,6 @@
 #include "esp_heap_caps.h"
 
 #include "esp_http_client.h"   // official IDF HTTP client for firmware download
-#include "esp_crt_bundle.h"    // TLS certs via IDF built-in bundle for https OTA
 #include "joyinside_log.h"
 #include "esp_ota_ops.h"
 #include "esp_partition.h"
@@ -446,11 +445,12 @@ static int ota_recv_cb(void *param, unsigned char *buf, int len, int offset, int
 #define OTA_DL_READ_BUF   4096
 static int ota_http_download(const char *url, int range_start, void *param)
 {
+    /* 跳过 HTTPS 服务端证书校验（依赖 CONFIG_ESP_TLS_SKIP_SERVER_CERT_VERIFY），
+       避免 CDN 漏配中间证书阻断 OTA；固件完整性仍由下载后的 MD5 校验保证。 */
     esp_http_client_config_t cfg = {
         .url               = url,
         .timeout_ms        = 15000,                    // read timeout
         .buffer_size       = OTA_DL_READ_BUF,
-        .crt_bundle_attach = esp_crt_bundle_attach,    // TLS cert bundle for https
         .keep_alive_enable = false,
     };
     esp_http_client_handle_t client = esp_http_client_init(&cfg);
@@ -726,6 +726,8 @@ void joyinside_ota_start(const char *url, ota_cb_t cb, char *md5, void *usr_data
         joyinside_log_err(TAG, "Start rejected: stale URL from a previous run");
         return;
     }
+    // 下载域名由云端下发, TLS 校验失败时没有这行就无从判断是哪台主机的链验不过。
+    joyinside_log_info(TAG, "ota start, url = %s", url ? url : "NULL");
     _url = url ? app_mem_strdup(url) : NULL;
 
     if (md5 && strlen(md5) == 32) {

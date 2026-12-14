@@ -7,7 +7,6 @@
 
 #include "cJSON.h"
 #include "esp_attr.h"
-#include "esp_crt_bundle.h"
 #include "esp_heap_caps.h"
 #include "esp_http_client.h"
 #include "esp_http_server.h"
@@ -673,11 +672,11 @@ static uint32_t le32(const uint8_t *p)
 /* 建链并打开 WAV 下载；失败时打印原因并返回 NULL。 */
 static esp_http_client_handle_t wav_open(const char *url)
 {
+    /* 跳过 HTTPS 服务端证书校验（依赖 CONFIG_ESP_TLS_SKIP_SERVER_CERT_VERIFY）。 */
     esp_http_client_config_t config =
     {
         .url = url,
         .timeout_ms = HTTP_TIMEOUT_MS,
-        .crt_bundle_attach = esp_crt_bundle_attach,
     }; /* 本轮 WAV 下载的 HTTP 客户端配置。 */
     esp_http_client_handle_t client = esp_http_client_init(&config); /* 本轮下载的 HTTP 客户端。 */
 

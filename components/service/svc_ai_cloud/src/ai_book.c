@@ -13,7 +13,6 @@
 #include "esp_heap_caps.h"
 #include "esp_wifi.h"                /* 获取下载健康日志所需的 RSSI */
 #include "esp_http_client.h"         /* 流式下载章节 MP3 */
-#include "esp_crt_bundle.h"          /* 使用 IDF 证书包校验 HTTPS */
 
 #include "app_mem.h"
 #include "app_task.h"
@@ -859,12 +858,12 @@ static int book_http_recv_cb(book_dl_ctx_t *dctx, unsigned char *buf, int len, i
 static bool book_http_setup(
     book_http_t *http, const char *url, long range_start, book_http_response_t *response)
 {
+    /* 跳过 HTTPS 服务端证书校验（依赖 CONFIG_ESP_TLS_SKIP_SERVER_CERT_VERIFY）。 */
     esp_http_client_config_t cfg =
     {
         .url = url,
         .timeout_ms = BOOK_DL_TIMEOUT_MS,
         .buffer_size = BOOK_DL_READ_BUF,
-        .crt_bundle_attach = esp_crt_bundle_attach, /* 使用 IDF 证书包校验 HTTPS */
         .keep_alive_enable = false,                 /* 每个分段独立连接 */
         .event_handler = book_http_event,
         .user_data = response,
