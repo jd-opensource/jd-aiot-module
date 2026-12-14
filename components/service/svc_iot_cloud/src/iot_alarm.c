@@ -36,7 +36,7 @@
  * ① 事件总线 2 项 ─┬─[NTP 同步]─► alarm_on_ntp_synced ─► 建 cron 任务 ► esp_cron 调度
  *                  └─[近场唤醒]─► alarm_on_near_wake ─► 停当前闹钟 ──► 写 Flash
  * ② cron 到期 ─► alarm_cron_callback ─► 事件队列 ─► alarm_worker_task
- *                 ─► alarm_event_process ─┬─► drv_us673_play_prompt（本地铃声）
+ *                 ─► alarm_event_process ─┬─► drv_us673_play_prompt_loop（本地铃声循环 5 分钟）
  *                                         ├─► ai_cloud_speak_text（语音提醒）
  *                                         └─► xcp_client_send（属性变更）
  * ③ 云端属性 ─► iot_alarm_prop_read_fill / iot_alarm_prop_write / iot_alarm_notify
@@ -54,6 +54,7 @@
 #define IOT_ALARM_EVENT_QUEUE_LEN                           IOT_ALARM_SLOT_COUNT /* 最多暂存每槽一次触发。 */
 #define IOT_ALARM_NOTIFY_BATCH_LEN                          4U /* 每包最多四槽，限制最坏报文长度。 */
 #define IOT_ALARM_PROMPT                                    "alarm.mp3" /* voice分区中的专用系统铃声。 */
+#define IOT_ALARM_RING_MAX_MS                               (5U * 60U * 1000U) /* 系统铃声最长响铃 5 分钟。 */
 
 /* 六个组合字段在完整性位图中的位置。 */
 #define IOT_ALARM_FIELD_CRON                                (1U << 0)
@@ -864,8 +865,11 @@ static void alarm_event_play(uint32_t slot, const iot_alarm_slot_t *snapshot)
     /* 系统铃声模式调用本地提示音队列。 */
     if (snapshot->play_mode == IOT_ALARM_PLAY_SYSTEM)
     {
-        /* 本地播放队列拒绝时记录失败。 */
-        if (!drv_us673_play_prompt(IOT_ALARM_PROMPT))
+        /* 上一轮闹钟可能还在响，先让它在当前这一遍结束后停住。 */
+        drv_us673_stop_prompt_loop();
+
+        /* 到点后循环响铃，5 分钟后或被唤醒/云端禁用时结束。 */
+        if (!drv_us673_play_prompt_loop(IOT_ALARM_PROMPT, IOT_ALARM_RING_MAX_MS))
         {
             joyinside_log_err(TAG, "System alarm playback failed: slot=%u", (unsigned)slot);
         }
@@ -1444,6 +1448,7 @@ static esp_err_t alarm_write_publish_locked(alarm_write_ctx_t *ctx)
     /* 云端已禁用最近触发槽位时清除待停止记录，避免后续按键重复处理。 */
     if (ctx->parsed.enable == 0U && s_last_triggered_slot == ctx->slot)
     {
+        drv_us673_stop_prompt_loop();
         s_last_triggered_slot = -1;
     }
     if (previous)
@@ -1555,7 +1560,7 @@ static esp_err_t alarm_disable_last_locked(int slot, iot_alarm_slot_t *snapshot)
  * @brief 禁用最近触发的闹钟，阻止其后续周期继续触发。
  * @return ESP_OK表示闹钟已写入 Flash 并禁用；ESP_ERR_INVALID_STATE表示尚无已触发闹钟；
  *         其他值表示资源不足或写入 Flash 失败。
- * @note 已经提交的本次铃声或TTS不会被打断，将自然播放结束。
+ * @note 当前正在播放的这一遍铃声或TTS不会被打断，但铃声不再继续循环。
  * @note 必须在任务上下文调用；按键中断应先投递事件，不得在ISR中直接调用。
  */
 esp_err_t iot_service_stop_alarm(void)
@@ -1580,6 +1585,9 @@ esp_err_t iot_service_stop_alarm(void)
     }
     esp_err_t err = alarm_disable_last_locked(slot, &snapshot); /* 禁用并写 Flash 的结果。 */
     xSemaphoreGive(s_alarm_lock);
+
+    /* 唤醒后立即停止铃声循环，当前这一遍播完即止。 */
+    drv_us673_stop_prompt_loop();
 
     /* 写入 Flash 失败时保持原配置和原 cron 任务，允许调用方重试。 */
     if (err != ESP_OK)

@@ -328,6 +328,10 @@ void drv_us673_deinit(void);
 /* ── 提示音播放（最高优先级的生产者）───────────────────────────────────── */
 
 bool drv_us673_play_prompt(const char *name);
+/* 按总时长循环播放提示音；播完一遍立即从头再放，时长到或调用停止接口后停在下一遍结束处。 */
+bool drv_us673_play_prompt_loop(const char *name, uint32_t loop_ms);
+/* 停止循环播放，正在播的这一遍不打断。 */
+void drv_us673_stop_prompt_loop(void);
 bool drv_us673_wait_prompts_idle(uint32_t timeout_ms);
 
 /* ── 流式生产者（云端 TTS 与有声书）────────────────────────────────────── */
