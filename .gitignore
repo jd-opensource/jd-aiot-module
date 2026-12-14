@@ -1,4 +1,6 @@
 build
+# 独立构建目录(如 build-ca、build-verify); 带斜杠只匹配目录, 不影响已跟踪的 build_all.sh
+build*/
 .codegraph
 images
 !components/ui/images/
