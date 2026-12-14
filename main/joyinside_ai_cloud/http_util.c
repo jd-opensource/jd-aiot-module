@@ -2,7 +2,6 @@
 #include <string.h>
 
 #include "esp_http_client.h"
-#include "esp_crt_bundle.h"
 #include "joyinside_log.h"
 #include "http_util.h"
 
@@ -11,11 +10,13 @@
 
 int http_util_download(const char *url, long range_start, http_util_recv_cb_t cb, void *param)
 {
+    joyinside_log_info("http dl url: %s", url ? url : "NULL");
+
     esp_http_client_config_t cfg = {
         .url               = url,
         .timeout_ms        = HTTP_UTIL_TIMEOUT_MS,
         .buffer_size       = HTTP_UTIL_READ_BUF,
-        .crt_bundle_attach = esp_crt_bundle_attach,   // https TLS 证书校验用 IDF 内置 bundle
+        // 按产品要求不校验服务器证书: 不挂 CA/bundle, 由 CONFIG_ESP_TLS_SKIP_SERVER_CERT_VERIFY=y 落到不校验。
         .keep_alive_enable = false,
     };
     esp_http_client_handle_t client = esp_http_client_init(&cfg);
@@ -80,11 +81,13 @@ static void http_util_set_headers(esp_http_client_handle_t client, const char *h
 int http_util_post(const char *url, const char *headers, const char *body, int body_len,
                    http_util_recv_cb_t cb, void *param)
 {
+    joyinside_log_info("http post url: %s", url ? url : "NULL");
+
     esp_http_client_config_t cfg = {
         .url               = url,
         .method            = HTTP_METHOD_POST,
         .timeout_ms        = HTTP_UTIL_TIMEOUT_MS,
-        .crt_bundle_attach = esp_crt_bundle_attach,
+        // 按产品要求不校验服务器证书(见 CONFIG_ESP_TLS_SKIP_SERVER_CERT_VERIFY=y)。
         .keep_alive_enable = false,
     };
     esp_http_client_handle_t client = esp_http_client_init(&cfg);

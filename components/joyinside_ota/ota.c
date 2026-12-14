@@ -9,7 +9,6 @@
 #include "esp_heap_caps.h"
 
 #include "esp_http_client.h"   // 固件下载改用 esp-idf 官方 HTTP 客户端(替代自撸 hal_http, 提速去卡)
-#include "esp_crt_bundle.h"    // https OTA 的 TLS 证书校验用 IDF 内置证书 bundle
 #include "joyinside_log.h"
 #include "esp_ota_ops.h"
 #include "esp_partition.h"
@@ -408,7 +407,8 @@ static int ota_http_download(const char *url, int range_start, void *param)
         .url               = url,
         .timeout_ms        = 15000,                    // 与旧实现读超时对齐
         .buffer_size       = OTA_DL_READ_BUF,
-        .crt_bundle_attach = esp_crt_bundle_attach,    // TLS 证书 bundle 校验 https
+        // 按产品要求 OTA 不校验服务器证书链: 不挂 CA/bundle, 由 CONFIG_ESP_TLS_SKIP_SERVER_CERT_VERIFY=y
+        // 让 esp-tls 落到 MBEDTLS_SSL_VERIFY_NONE; 该配置缺失时握手会报 "No server verification option set"。
         .keep_alive_enable = false,
     };
     esp_http_client_handle_t client = esp_http_client_init(&cfg);
@@ -671,6 +671,8 @@ void ota_start(const char *url, ota_cb_t cb, char *md5, void *usr_data)
         return;
 
     assert(_url == NULL);
+    // 下载域名由云端下发, 失败时需要它才能判断是哪台主机/哪条链出问题。
+    joyinside_log_info("ota start, url = %s", url ? url : "NULL");
     _url = url?strdup(url):NULL;
 
     if (md5 && strlen(md5) == 32) {

@@ -16,7 +16,6 @@
 #include "ws_params.h"
 #include "joyinside_err.h"
 #include "joyinside_log.h"
-#include "esp_crt_bundle.h"
 #include "ws_connect.h"
 
 #include "audio_message.h"
@@ -806,6 +805,7 @@ int joyinside_cloud_connect()
         free(uri);
         return JOYINSIDE_ERR_INVALID_ARG;
     }
+    joyinside_log_info("ws url: %s", uri);
 
     // 启动WebSocket客户端
     _g_joyinside->chat_ready = false;   // 新连接: 会话未就绪, 待收到 SERVER_VOICE_CHAT_UPDATED 才放行上行
@@ -1032,7 +1032,7 @@ int joyinside_cloud_init(joyinside_cloud_event_cb statuscb, void *user_ptr)
         .disable_pingpong_discon = false, // 保留"无PONG判死"安全网兜底真死连接
         .disable_auto_reconnect = true,   // 自动重连由 main.c schedule_reconnect 管理, 不用内建重连
         .network_timeout_ms = JOYINSDIE_CONNECT_TIMEOUT_MS,
-        .crt_bundle_attach = esp_crt_bundle_attach,
+        // 按产品要求不校验服务器证书(见 CONFIG_ESP_TLS_SKIP_SERVER_CERT_VERIFY=y)。
         //.transport = WEBSOCKET_TRANSPORT_OVER_SSL,
     };
 
@@ -1097,4 +1097,3 @@ int joyinside_book_ping(void)
         return audio_message_book_ping(_g_joyinside->msg);
     return -1;
 }
-

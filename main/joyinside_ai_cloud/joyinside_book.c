@@ -22,7 +22,6 @@
 #include "audio_message.h"
 #include "cias_uart_codec.h"
 #include "esp_http_client.h"   // 有声书 MP3 拉流
-#include "esp_crt_bundle.h"    // https(360buyimg) TLS 用 IDF 内置证书 bundle
 
 // 外部依赖
 extern int  joyinside_book_ping(void);     // joyinside.c: 上行 AUDIO_BOOK_PING(用当前会话 mid)
@@ -206,11 +205,13 @@ static int book_http_recv_cb(void *param, unsigned char *buf, int len, int offse
 #define BOOK_DL_READ_BUF   2048
 static int book_http_download(const char *url, long range_start, book_dl_ctx_t *dctx)
 {
+    joyinside_log_info("book dl url: %s", url ? url : "NULL");
+
     esp_http_client_config_t cfg = {
         .url               = url,
         .timeout_ms        = 15000,
         .buffer_size       = BOOK_DL_READ_BUF,
-        .crt_bundle_attach = esp_crt_bundle_attach,    // 用 IDF 证书 bundle 校验 https(360buyimg)
+        // 按产品要求不校验服务器证书(见 CONFIG_ESP_TLS_SKIP_SERVER_CERT_VERIFY=y)。
         .keep_alive_enable = false,                    // 每段一条连接
     };
     esp_http_client_handle_t client = esp_http_client_init(&cfg);

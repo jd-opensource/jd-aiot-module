@@ -298,8 +298,8 @@ int xcp_connect(void *p, const char *url, int opt_port, uint32_t timeout_ms)
 		hal_log_debug("psk = %s,psk_id = %s\r\n",tls_param.psk,tls_param.psk_id);
 	}
 #elif(XCP_CONNECT_MODE == XCP_TLS_CRT_MODE)
-	tls_param.ca_crt = XCP_CA_CRT_PEM;
-	tls_param.ca_crt_len = strlen(XCP_CA_CRT_PEM) + 1;
+	tls_param.ca_crt = NULL;   // 按产品要求不校验服务器证书: 不设 CA, hal_tls 默认 VERIFY_NONE; 客户端证书仍上报
+	tls_param.ca_crt_len = 0;
 
     tls_param.factory_crt = NULL;
     tls_param.factory_crt_len = 0;
