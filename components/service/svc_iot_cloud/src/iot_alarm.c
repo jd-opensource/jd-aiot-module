@@ -34,9 +34,9 @@
  *
  *   来源（入口 3）              关键链路（本模块）                    去向（出口 5）
  * ① 事件总线 2 项 ─┬─[NTP 同步]─► alarm_on_ntp_synced ─► 建 cron 任务 ► esp_cron 调度
- *                  └─[近场唤醒]─► alarm_on_near_wake ─► 停当前闹钟 ──► 写 Flash
+ *                  └─[近场唤醒]─► alarm_on_near_wake ─► 停当前铃声（不改闹钟配置）
  * ② cron 到期 ─► alarm_cron_callback ─► 事件队列 ─► alarm_worker_task
- *                 ─► alarm_event_process ─┬─► drv_us673_play_prompt_loop（本地铃声循环 5 分钟）
+ *                 ─► alarm_event_process ─┬─► drv_us673_play_prompt_repeat（本地铃声重复 300 遍）
  *                                         ├─► ai_cloud_speak_text（语音提醒）
  *                                         └─► xcp_client_send（属性变更）
  * ③ 云端属性 ─► iot_alarm_prop_read_fill / iot_alarm_prop_write / iot_alarm_notify
@@ -54,7 +54,7 @@
 #define IOT_ALARM_EVENT_QUEUE_LEN                           IOT_ALARM_SLOT_COUNT /* 最多暂存每槽一次触发。 */
 #define IOT_ALARM_NOTIFY_BATCH_LEN                          4U /* 每包最多四槽，限制最坏报文长度。 */
 #define IOT_ALARM_PROMPT                                    "alarm.mp3" /* voice分区中的专用系统铃声。 */
-#define IOT_ALARM_RING_MAX_MS                               (5U * 60U * 1000U) /* 系统铃声最长响铃 5 分钟。 */
+#define IOT_ALARM_RING_MAX_TIMES                            300U /* 系统铃声最多重复遍数，对齐 v1.7.0。 */
 
 /* 六个组合字段在完整性位图中的位置。 */
 #define IOT_ALARM_FIELD_CRON                                (1U << 0)
@@ -868,8 +868,8 @@ static void alarm_event_play(uint32_t slot, const iot_alarm_slot_t *snapshot)
         /* 上一轮闹钟可能还在响，先让它在当前这一遍结束后停住。 */
         drv_us673_stop_prompt_loop();
 
-        /* 到点后循环响铃，5 分钟后或被唤醒/云端禁用时结束。 */
-        if (!drv_us673_play_prompt_loop(IOT_ALARM_PROMPT, IOT_ALARM_RING_MAX_MS))
+        /* 到点后按遍数重复响铃，播满或被唤醒/云端禁用时结束。 */
+        if (!drv_us673_play_prompt_repeat(IOT_ALARM_PROMPT, IOT_ALARM_RING_MAX_TIMES))
         {
             joyinside_log_err(TAG, "System alarm playback failed: slot=%u", (unsigned)slot);
         }
@@ -1003,7 +1003,7 @@ static void alarm_on_ntp_synced(const app_event_t *event, void *ctx)
 }
 
 /**
- * @brief 在任意有效唤醒词胜出后停止当前闹钟的后续调度。
+ * @brief 在任意有效唤醒词胜出后停止当前铃声，不改变闹钟配置。
  * @param[in] event 近场唤醒胜出事件，本函数不读取负载。
  * @param[in] ctx 订阅上下文，本函数未使用。
  * @return 无。
@@ -1013,12 +1013,8 @@ static void alarm_on_near_wake(const app_event_t *event, void *ctx)
     (void)event;
     (void)ctx;
 
-    esp_err_t err = iot_service_stop_alarm(); /* 本次唤醒停止当前闹钟的结果。 */
-    /* 没有已触发闹钟属于普通唤醒，仅记录真正的停止失败。 */
-    if (err != ESP_OK && err != ESP_ERR_INVALID_STATE)
-    {
-        joyinside_log_warn(TAG, "Stop alarm on wake failed: %s", esp_err_to_name(err));
-    }
+    /* 与 v1.7.0 的 alarm_play_stop 一致：只停当前铃声，不改闹钟使能状态。 */
+    drv_us673_stop_prompt_loop();
 }
 
 /* 校验有界字符串字段并复制到固定缓冲区；类型不对、指针空或超长都算非法。 */

@@ -2,7 +2,7 @@
  * 职责：提示音从 voice 分区读 MP3 帧，抢占播放器后分块送环，播完恢复原音源。
  *
  *   来源（入口 3）                    关键链路（本模块）                      去向（出口 3）
- * ① 上层播报 ──► drv_us673_play_prompt / play_prompt_loop / cancel_all ─► prompt_submit ─► 抢占播放器
+ * ① 上层播报 ──► drv_us673_play_prompt / play_prompt_repeat / cancel_all ─► prompt_submit ─► 抢占播放器
  * ② 播放引擎 ──► on_get / on_tts_end / engine_request ─► prompt_feed_one_chunk
  * ③ 定时轮询 ──► us673_prompt_tick ─► 阶段超时/排空收尾 ─► 恢复原音源
  *
@@ -65,7 +65,7 @@ typedef struct
     uint32_t owner_gen;                             /* 请求所属的播放轮次编号 */
     bool took_book;                                 /* 是否加入了有声书批次 */
     uint32_t takeover_id;                           /* 所属有声书批次编号 */
-    uint32_t loop_ms;                               /* 循环播放总时长，0 表示只播一遍 */
+    uint32_t repeat_total;                          /* 重复播放次数，0 表示只播一遍 */
     uint32_t stop_seq;                              /* 提交时的停止序号，变化表示已被上层停止 */
     char path[PROMPT_PATH_MAX];                     /* 提示音完整路径 */
 } prompt_request_t;
@@ -90,7 +90,8 @@ static struct
     int deferred_count;                             /* 排队中的请求数 */
     int start_attempts;                             /* 播放启动命令已重发次数 */
     int64_t stage_since;                            /* 当前阶段的开始时间，单位微秒 */
-    int64_t loop_deadline_us;                       /* 循环播放的截止时刻，0 表示不循环 */
+    uint32_t repeat_total;                          /* 本次请求要播的总遍数，0 表示只播一遍 */
+    uint32_t repeat_done;                           /* 已经完整播完的遍数 */
     volatile uint32_t loop_stop_seq;                /* 上层每请求一次停止就加一 */
     bool resume_book;                               /* 结束后是否恢复有声书 */
     bool follow_feed;                               /* 结束后是否继续云端数据流 */
@@ -406,9 +407,8 @@ static void prompt_start_playback(const prompt_request_t *req, int len)
     s_prompt.len = len;
     s_prompt.read = 0;
     s_prompt.request = *req;
-    s_prompt.loop_deadline_us = req->loop_ms != 0U
-                                ? esp_timer_get_time() + (int64_t)req->loop_ms * 1000
-                                : 0;
+    s_prompt.repeat_total = req->repeat_total;
+    s_prompt.repeat_done = 0;
     joyinside_log_info(TAG, "Prompt play: %s (%d bytes)", req->path, len);
     prompt_stage_set(PST_STOPPING);
     prompt_send_stop_control(req->owner_gen);
@@ -426,7 +426,7 @@ static void prompt_begin(const prompt_request_t *req)
     }
 
     /* 循环请求排队期间上层已要求停止，不再开始。 */
-    if (req->loop_ms != 0U && req->stop_seq != s_prompt.loop_stop_seq)
+    if (req->repeat_total != 0U && req->stop_seq != s_prompt.loop_stop_seq)
     {
         joyinside_log_info(TAG, "Prompt loop canceled before start: %s", req->path);
         prompt_notify_done(req);
@@ -517,11 +517,11 @@ static void prompt_feed_one_chunk(void)
     }
 }
 
-/* 循环播放是否还要继续：没被停止，且还没到截止时刻。 */
+/* 重复播放是否还要继续：没被停止，且还没播满请求的遍数。 */
 static bool prompt_loop_should_continue(void)
 {
-    /* 不是循环请求或没有截止时刻时没有下一遍。 */
-    if (s_prompt.request.loop_ms == 0U || s_prompt.loop_deadline_us == 0)
+    /* 没有重复次数或已经播满时没有下一遍。 */
+    if (s_prompt.repeat_total == 0U || s_prompt.repeat_done + 1U >= s_prompt.repeat_total)
     {
         return false;
     }
@@ -531,7 +531,7 @@ static bool prompt_loop_should_continue(void)
     {
         return false;
     }
-    return esp_timer_get_time() < s_prompt.loop_deadline_us;
+    return true;
 }
 
 /* 把提示音数据从头再放一遍：US673 已确认上一遍播完，直接重发启动命令等它重新取数。 */
@@ -549,18 +549,21 @@ static void prompt_finish_drained(void)
     /* 循环播放期间不结算请求，直接从头发起下一遍。 */
     if (prompt_loop_should_continue())
     {
+        s_prompt.repeat_done++;
         prompt_loop_restart();
         return;
     }
 
-    /* 循环结束（到时长或被停止）时只记一条，避免每遍都刷日志。 */
-    if (s_prompt.request.loop_ms != 0U)
+    /* 重复播放结束（播满或被停止）时只记一条，避免每遍都刷日志。 */
+    if (s_prompt.repeat_total != 0U)
     {
-        joyinside_log_info(TAG, "Prompt loop end: %s", s_prompt.request.path);
+        joyinside_log_info(TAG, "Prompt repeat end: %s (%u times)",
+                           s_prompt.request.path, (unsigned)(s_prompt.repeat_done + 1U));
     }
 
     prompt_stage_set(PST_IDLE);
-    s_prompt.loop_deadline_us = 0;
+    s_prompt.repeat_total = 0;
+    s_prompt.repeat_done = 0;
     s_prompt.len = 0;
     s_prompt.read = 0;
     us673_play_prompt_drained();
@@ -588,7 +591,8 @@ static void prompt_timeout_finish(const char *reason, bool reset_ring)
     us673_play_prompt_timeout(reason);
     s_prompt.len = 0;
     s_prompt.read = 0;
-    s_prompt.loop_deadline_us = 0;
+    s_prompt.repeat_total = 0;
+    s_prompt.repeat_done = 0;
     prompt_stage_set(PST_IDLE);
 
     /* 超时同样先结算通知，再启动后继。 */
@@ -688,8 +692,8 @@ static bool prompt_submit(prompt_request_t *req)
     return true;
 }
 
-/* 从业务线程校验并提交一个提示音请求；loop_ms 非 0 表示按总时长循环播放。 */
-static bool prompt_play_named(const char *name, uint32_t loop_ms)
+/* 从业务线程校验并提交一个提示音请求；repeat_total 非 0 表示按遍数重复播放。 */
+static bool prompt_play_named(const char *name, uint32_t repeat_total)
 {
     /* 驱动没运行时不接请求。 */
     if (!us673_running())
@@ -717,12 +721,12 @@ static bool prompt_play_named(const char *name, uint32_t loop_ms)
     }
 
     /* 一次性提示音优先：上一轮铃声还在循环时，让它停在当前这一遍。 */
-    if (loop_ms == 0U)
+    if (repeat_total == 0U)
     {
         s_prompt.loop_stop_seq++;
     }
 
-    req.loop_ms = loop_ms;
+    req.repeat_total = repeat_total;
     req.stop_seq = s_prompt.loop_stop_seq;
 
     /* 抢占有声书时先登记批次，再交给播放引擎。 */
@@ -741,23 +745,18 @@ bool drv_us673_play_prompt(const char *name)
 }
 
 /**
- * @brief 循环播放一个提示音，直到超过总时长或被 drv_us673_stop_prompt_loop 停止
+ * @brief 重复播放一个提示音，直到播满指定遍数或被 drv_us673_stop_prompt_loop 停止
  * @param[in] name 语音挂载点下的提示音裸文件名
- * @param[in] loop_ms 循环播放的总时长，单位毫秒
+ * @param[in] repeat_total 总共播放的遍数；0 表示只播一遍
  * @return true 表示请求已经进队列，false 表示状态、名字或队列容量不允许
  */
-bool drv_us673_play_prompt_loop(const char *name, uint32_t loop_ms)
+bool drv_us673_play_prompt_repeat(const char *name, uint32_t repeat_total)
 {
-    /* 时长为 0 时退化为只播一遍，避免调用方误传导致永不停止。 */
-    if (loop_ms == 0U)
-    {
-        return prompt_play_named(name, 0U);
-    }
-    return prompt_play_named(name, loop_ms);
+    return prompt_play_named(name, repeat_total);
 }
 
 /**
- * @brief 停止当前提示音的循环播放，正在播的这一遍会自然结束
+ * @brief 停止当前提示音的重复播放，正在播的这一遍会自然结束
  * @return 无
  */
 void drv_us673_stop_prompt_loop(void)
@@ -906,7 +905,8 @@ void us673_prompt_cancel_all(void)
 
     prompt_cancel_deferred();
     s_prompt.loop_stop_seq++;
-    s_prompt.loop_deadline_us = 0;
+    s_prompt.repeat_total = 0;
+    s_prompt.repeat_done = 0;
     s_prompt.len = 0;
     s_prompt.read = 0;
     s_prompt.resume_book = false;
