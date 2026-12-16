@@ -62,6 +62,7 @@
 #include "cloud.h"
 #include "dev_info.h"
 #include "timestamp_calc.h"
+#include "voiceprint.h"
 
 #include "uart_handler.h"
 #include "protocol.h"
@@ -685,6 +686,7 @@ static void joyinside_cloud_connected(int event, void *params)
 {
     //joyinside_cloud_audio_send_start();
     joyinside_log_info("joyinside cloud connected.");
+    vp_on_ws_connected();
     joyinside_cloud_chat_update();
 }
 
@@ -709,6 +711,7 @@ static void xiot_cloud_connected(int event, void *params)
 {
     system_status_set(JOYINSIDE_SYSTEM_STATUES_CONFIGED_WIFIED_CLOUDED);
     protocol_req_notify_all();
+    vp_on_xiot_connected();
     // if (_global->fisrt) {
     //     app_audio_play_prompt_wav("file://v/d/net_connect_success.wav");
     //     _global->fisrt = 0;
@@ -731,9 +734,13 @@ extern void protocol_reset_notify(void);
 
 static void system_reset(int event, void *params)
 {
-    
+
     protocol_reset_notify();//uart send the reset notify
     system_status_set(JOYINSIDE_SYSYTEM_STATUES_UNKONW);
+
+    /* 恢复出厂必须清掉本地声纹：本函数逐 key 删，不擦整块 NVS，所以要显式处理，
+     * 且要放在删 botid/devicetoken 之前，否则在线 CLEAR 发不出去。 */
+    vp_on_factory_reset();
 
     joyinside_kv_del(JOYINSIDE_KV_SSID);
     joyinside_kv_del(JOYINSIDE_KV_PSK);
@@ -1025,6 +1032,8 @@ void app_main(void)
 
     uart_init();
     uart_handler();
+
+    vp_init();
 
     joyinside_timer_init();
 

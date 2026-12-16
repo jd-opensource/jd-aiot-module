@@ -65,6 +65,7 @@
 #include "ringbuf.h"
 
 #include "board.h"
+#include "voiceprint.h"
 #if CONFIG_TD_ENABLE_DEBUG_LOG
 #include "lat_probe.h"
 #include "esp_timer.h"
@@ -555,6 +556,14 @@ static void e_call_skill(cJSON *eventData_obj)
         return;
     }
 
+    /* CALL_SKILL_EVENT 是通用技能通道，先按 intentClassify 路由声纹注册 */
+    cJSON *intent_obj = cJSON_GetObjectItem(data_obj, "intentClassify");
+    if (cJSON_IsString(intent_obj) && intent_obj->valuestring != NULL &&
+        strcmp(intent_obj->valuestring, "声纹注册") == 0) {
+        vp_on_skill_event(data_obj);
+        return;
+    }
+
     cJSON *instructions_obj = cJSON_GetObjectItem(data_obj, "instructions");
     if (!instructions_obj) {
         cJSON *intentCode_obj = cJSON_GetObjectItem(data_obj, "intentCode");
@@ -1013,6 +1022,20 @@ static void cloud_recv_process(cJSON *root)
     if (json) {
         printf("cloud recv process:\n%s\n", json);
         cJSON_free(json);
+    }
+
+    /* 声纹 ACTIVITY 回执的 code 可能是 40401/40901 等非 200 值，必须在
+     * cloud_recv_process 的 code 判定之前拦下来，否则回滚/降级逻辑永远拿不到回执。 */
+    cJSON *vp_content_type = cJSON_GetObjectItem(root, "contentType");
+    cJSON *vp_content_obj = cJSON_GetObjectItem(root, "content");
+    if (cJSON_IsString(vp_content_type) && vp_content_type->valuestring != NULL &&
+        strcmp(vp_content_type->valuestring, "EVENT") == 0 &&
+        cJSON_IsObject(vp_content_obj) &&
+        cJSON_GetObjectItem(vp_content_obj, "activityType") != NULL) {
+        if (vp_on_activity_reply(root) == 1) {
+            joyinside_log_debug("voiceprint activity reply processed.");
+            goto audio_process_end;
+        }
     }
 
     cJSON *code = cJSON_GetObjectItem(root, "code");

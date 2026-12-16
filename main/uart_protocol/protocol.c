@@ -32,6 +32,7 @@
 
 #include "module_spec.h"
 #include "board.h"
+#include "voiceprint.h"
 
 #include "prox_wakeup_mic.h"
 #include "esp_mac.h"
@@ -912,6 +913,11 @@ const static  protocol_msg_process_t protocol_msg_process_table[] = {
     {PROTOCOL_CMD_AUDIO_MIC_ENABLE_REQ,     PROTOCOL_CMD_AUDIO_MIC_ENABLE_RSP,      NULL,                       protocol_audio_enable           },
     {PROTOCOL_CMD_AUDIO_STOP_REQ,           PROTOCOL_CMD_AUDIO_STOP_RSP,            NULL,                       protocol_audio_stop             },
     {PROTOCOL_CMD_AUDIO_TTS_ENABLE_REQ,     PROTOCOL_CMD_AUDIO_TTS_ENABLE_RSP,      NULL,                       protocol_audio_tts_enable       },
+
+    // 声纹管理（模组本地处理，不经 MCU 透传）
+    {PROTOCOL_CMD_VOICEPRINT_QUERY_REQ,     PROTOCOL_CMD_VOICEPRINT_QUERY_RSP,      NULL,                       vp_mcu_query                    },
+    {PROTOCOL_CMD_VOICEPRINT_DELETE_REQ,    PROTOCOL_CMD_VOICEPRINT_DELETE_RSP,     NULL,                       vp_mcu_delete                   },
+    {PROTOCOL_CMD_VOICEPRINT_RENAME_REQ,    PROTOCOL_CMD_VOICEPRINT_RENAME_RSP,     NULL,                       vp_mcu_rename                   },
 
     {PROTOCOL_CMD_TIME_SYNC,                PROTOCOL_CMD_TIME_SYNC_RSP,             protocol_write_time,        NULL                            },
     {PROTOCOL_CMD_MODEL_STATUS_CHANGE,      PROTOCOL_CMD_MODEL_STATUS_CHANGE_RSP,   protocol_write_model_status,NULL                            },
