@@ -61,6 +61,11 @@ idf_component_register(
         "cron_alarm.c"
         "mp3_stream.c"
         "ota/ota.c"
+        "voiceprint/voiceprint_db.c"
+        "voiceprint/voiceprint_sync.c"
+        "voiceprint/voiceprint_joy.c"
+        "voiceprint/voiceprint_mcu.c"
+        "voiceprint/voiceprint_xiot.c"
         ${_SRCS}
     INCLUDE_DIRS
         "./"
@@ -78,5 +83,6 @@ idf_component_register(
         "./prox_wakeup/udp/"
         "./prox_wakeup/rms_config/"
         "./ota/"
+        "./voiceprint/"
     EMBED_FILES "alarm.mp3"
 )
