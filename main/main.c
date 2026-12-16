@@ -62,6 +62,7 @@
 #include "cloud.h"
 #include "dev_info.h"
 #include "timestamp_calc.h"
+#include "voiceprint.h"
 
 #include "uart_handler.h"
 #include "protocol.h"
@@ -261,6 +262,7 @@ static void wake_up_process(int state, void *arg)
     //app_audio_record_reset();
     //Clear the output data
     protocol_write_wakeup_status();
+    alarm_play_stop();
 
     if (wifi_manager_is_connected()) {
         if (joyinside_cloud_is_connected()) {
@@ -328,8 +330,7 @@ void print_mem(char *msg)
         heap_caps_get_minimum_free_size(caps[0]),
         heap_caps_get_minimum_free_size(caps[1]),
         heap_caps_get_largest_free_block(caps[0]),
-        heap_caps_get_largest_free_block(caps[1]),
-        uxTaskGetStackHighWaterMark(NULL));   
+        heap_caps_get_largest_free_block(caps[1]));   
 }
 
 #define GLOBAL_TIMER_RESET_SEC 10
@@ -419,13 +420,15 @@ static void wifi_connect_start(int event, void *params)
     if (_global->fisrt)
         app_audio_play_prompt_wav("file://v/d/wifi_connecting.wav");
 
-    char ssid[32] = {0x00}, psk[64] = {0x00};
+    char ssid[WIFI_SSID_MAX_LEN + 1] = {0x00}, psk[WIFI_PASSWORD_MAX_LEN + 1] = {0x00};
     if (get_info_by_key(JOYINSIDE_KV_SSID, ssid, sizeof(ssid)) != JOYINSIDE_OK) {
         joyinside_log_warn("Get the wifi ssid error int wifi connect start.");
         joyinside_set_event(JOYINSIDE_EVENT_INFO_CHECK);
         return;
     }
     int ret = get_info_by_key(JOYINSIDE_KV_PSK, psk, sizeof(psk));
+    ssid[WIFI_SSID_MAX_LEN] = '\0';
+    psk[WIFI_PASSWORD_MAX_LEN] = '\0';
     
     //TBD. check the connect reset to set the event.
     wifi_manager_connect(ssid, (ret == JOYINSIDE_OK) ? psk : NULL);
@@ -683,6 +686,7 @@ static void joyinside_cloud_connected(int event, void *params)
 {
     //joyinside_cloud_audio_send_start();
     joyinside_log_info("joyinside cloud connected.");
+    vp_on_ws_connected();
     joyinside_cloud_chat_update();
 }
 
@@ -707,6 +711,7 @@ static void xiot_cloud_connected(int event, void *params)
 {
     system_status_set(JOYINSIDE_SYSTEM_STATUES_CONFIGED_WIFIED_CLOUDED);
     protocol_req_notify_all();
+    vp_on_xiot_connected();
     // if (_global->fisrt) {
     //     app_audio_play_prompt_wav("file://v/d/net_connect_success.wav");
     //     _global->fisrt = 0;
@@ -729,9 +734,13 @@ extern void protocol_reset_notify(void);
 
 static void system_reset(int event, void *params)
 {
-    
+
     protocol_reset_notify();//uart send the reset notify
     system_status_set(JOYINSIDE_SYSYTEM_STATUES_UNKONW);
+
+    /* 恢复出厂必须清掉本地声纹：本函数逐 key 删，不擦整块 NVS，所以要显式处理，
+     * 且要放在删 botid/devicetoken 之前，否则在线 CLEAR 发不出去。 */
+    vp_on_factory_reset();
 
     joyinside_kv_del(JOYINSIDE_KV_SSID);
     joyinside_kv_del(JOYINSIDE_KV_PSK);
@@ -939,7 +948,7 @@ static void read_init_info()
     get_info_by_key(JOYINSIDE_KV_VOICE_WAKEUP,
         (char *)&_global->voice_wakeup, sizeof(_global->voice_wakeup));
 
-    _global->nearby_wakeup = rms_config_get_init_enable_state();
+    _global->nearby_wakeup = false;
     get_info_by_key(JOYINSIDE_KV_NEAEBY_WAKEUP,
         (char *)&_global->nearby_wakeup, sizeof(_global->nearby_wakeup));
 
@@ -1023,6 +1032,8 @@ void app_main(void)
 
     uart_init();
     uart_handler();
+
+    vp_init();
 
     joyinside_timer_init();
 

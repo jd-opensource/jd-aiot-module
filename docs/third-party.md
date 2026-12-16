@@ -16,7 +16,7 @@ Materials）。许可证全文位于 [`LICENSES/`](../LICENSES/)，分发义务�
 | Unity（cJSON 测试框架） | 2007-14 | MIT | © Mike Karlesky, Mark VanderVoord, Greg Williams | `components/cJSON/tests/unity/` | 否（仅测试，不参与固件链接） |
 | uthash | 2.3.0 | BSD-1-Clause | © 2005-2022 Troy D. Hanson | `components/uthash/` | 否 |
 | utlist（uthash 子集） | 随 uthash 2.3.0 | BSD-1-Clause | © 2007-2022 Troy D. Hanson | `main/scheduler/utlist.h` | 否 |
-| esp_cron | 0.0.7 | Apache-2.0 | © 2018 Insite SAS | `components/esp_cron/` | **是**（本地化 + 7 字段 cron） |
+| esp_cron | 0.0.7 | Apache-2.0 | © 2018 Insite SAS | `components/esp_cron/` | **是**（本地化 + 7 字段 cron + 过期表达式修复） |
 | ccronexpr | 2015 | Apache-2.0 | © 2015 alex at staticlibs.net | `components/esp_cron/library/ccronexpr/` | **是**（7 字段解析） |
 | esp_lcd_nv3022b | 本地副本 | Apache-2.0 | © 2022-2023 Espressif Systems | `components/esp_lcd_nv3022b/` | 否 |
 | sr_ringbuf | 本地副本 | Espressif MIT | © 2018 Espressif Systems | `components/sr_ringbuf/` | 否 |

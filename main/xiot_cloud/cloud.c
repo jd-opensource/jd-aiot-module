@@ -39,6 +39,7 @@
 #include "cloud.h"
 
 #include "module_spec.h"
+#include "voiceprint.h"
 
 #define DEV_CERT_MAX 1024
 #define DEV_PRIVATE_KEY_MAX 512
@@ -242,6 +243,9 @@ static void _action_out(void *client, const char *id, xiot_query_action_params_t
                 result[i].description = "check ota message error"; 
             }  
         }
+    } else if (siid == SRV_VOICEPRINT_ID) {
+        /* 声纹方法在模组本地处理，填好 result 后落到底部统一发 XCP 回复 */
+        vp_xiot_action(action, &result[i]);
     } else {
         protocol_invoke_action(id, action_in);
         free(result);

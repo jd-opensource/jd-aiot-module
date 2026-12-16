@@ -34,6 +34,7 @@
 
 #include "protocol.h"
 #include "xiot_protocol.h"
+#include "voiceprint.h"
 
 static int64_t prop_val_to_int(const xiot_prop_val_t *val)
 {
@@ -1411,4 +1412,6 @@ void module_propites_notify()
     service_timer_notify();
 
     service_alarm_notify();
+
+    vp_xiot_notify_all();
 }

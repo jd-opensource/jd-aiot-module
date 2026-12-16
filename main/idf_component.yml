@@ -29,3 +29,7 @@ dependencies:
   espressif/gmf_audio: "~1.1"
   shootao/esp_elastic_pcm_buffer: 0.5.3
   espressif/button: =*
+  # esp-sr 2.5.5 的补丁（managed_components/espressif__esp-sr/CMakeLists.txt）调用
+  # esp-dl 的 cmake/compile_register.cmake，该接口在 esp-dl 3.3.16 起被移除，
+  # 因此固定到最后一个提供的版本，避免依赖解析自动升级后 configure 失败。
+  espressif/esp-dl: 3.3.15

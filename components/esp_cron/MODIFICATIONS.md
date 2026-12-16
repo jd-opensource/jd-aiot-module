@@ -30,6 +30,14 @@ so that the alarm feature can rely on a pinned, reproducible implementation.
 3. **Build integration.** `CMakeLists.txt` and `Kconfig` were adjusted for the
    ESP-IDF component model (`CRON_USE_LOCAL_TIME` definition, `esp_timer`
    dependency, compile options).
+4. **Fixed the retrigger loop for exhausted expressions.** When `cron_next()`
+   returns `CRON_INVALID_INSTANT` (e.g. a 7-field expression whose fixed year
+   has already passed, or an impossible date such as 30 February), the job is
+   now detached from the schedule instead of being re-inserted with
+   `next_execution = -1`. `cron_job_schedule()` returns `-2` in that case and
+   `cron_job_create()` returns a valid but unscheduled job (so callers can
+   still destroy it or reload a new expression). Previously `-1` was treated
+   as "due now" and the callback was invoked every `MIN_DELAY_US` (1 ms).
 
 Modified files carry a prominent "Modified by JD.com, Inc. in 2026" notice in
 their file header, as required by Section 4(b) of the Apache License 2.0.

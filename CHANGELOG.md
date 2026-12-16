@@ -11,7 +11,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-_Nothing yet._
+### Fixed
+
+- `esp_cron`: expressions with no future occurrence (notably a 7-field
+  expression whose fixed year has already passed) no longer retrigger their
+  callback in a ~1 ms loop. `cron_next()` returning `CRON_INVALID_INSTANT` now
+  detaches the job from the schedule instead of inserting
+  `next_execution = -1`; `cron_job_schedule()` returns `-2` and
+  `cron_job_create()` returns an unscheduled job. `main/cron_alarm.c` clears
+  `alarm_job_t::cron` after `cron_job_destroy()` to avoid a double free on
+  re-enable.
 
 ---
 

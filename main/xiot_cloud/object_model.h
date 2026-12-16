@@ -9,7 +9,7 @@
 #ifndef __OBJECT_MODEL_H__
 #define __OBJECT_MODEL_H__
 
-#define MODULE_SRV_COUNT    8 
+#define MODULE_SRV_COUNT    9
 enum {
     SRV_DEVINFO_ID = 1,
     SRV_WIFI_ID = 3,
@@ -19,6 +19,7 @@ enum {
     SRV_JOYINSIDE_ID = 144,
     SRV_ALARM_ID = 147,
     SRV_MIC_ID = 148,
+    SRV_VOICEPRINT_ID = 154,
 };
 
 #define SRV_DEVINFO_PROP_COUNT     3
@@ -151,8 +152,26 @@ enum {
     SRV_MIC_PROP_MUTE_ID = 1,
 };
 
+/* 声纹管理：piid 2..11 共 10 个数据属性纳入上报，piid 1 只作 aiid=1 删除方法入参 */
+#define SRV_VOICEPRINT_PROP_COUNT    10
+enum {
+    VP_PROP_CODE = 1,
+    VP_PROP_ID_1,
+    VP_PROP_NICK_1,
+    VP_PROP_ID_2,
+    VP_PROP_NICK_2,
+    VP_PROP_ID_3,
+    VP_PROP_NICK_3,
+    VP_PROP_ID_4,
+    VP_PROP_NICK_4,
+    VP_PROP_ID_5,
+    VP_PROP_NICK_5,
+
+    SRV_VOICEPRINT_ACT_DELETE = 1,
+    SRV_VOICEPRINT_ACT_CLEAR,
+};
+
 #define SRV_OTA_POPR_FIRMWARE_TYPE_MODEL_STRING     "Firmware"
 #define SRV_OTA_POPR_FIRMWARE_TYPE_MCU_STRING       "MCU-Firmware"
 
 #endif
-

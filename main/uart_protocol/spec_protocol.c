@@ -33,6 +33,7 @@
 
 #include "joyinside_global.h"
 #include "module_spec.h"
+#include "voiceprint.h"
 
 
 #define SPEC_PROTOCOL_RESULT_PROP       0
@@ -818,6 +819,10 @@ void protocol_prop_read(const char *id, xiot_query_read_prop_params_t *read_prop
                 service_mic_read(info->piid, p_result->prop_result + p_result->index);
                 p_result->index ++;
                 break;
+            case SRV_VOICEPRINT_ID:
+                vp_xiot_read(info->piid, p_result->prop_result + p_result->index);
+                p_result->index ++;
+                break;
             default: {
                 if (offset + 8 >= PROTOCOL_PAYLOAD_MAX_SIZE) {
                     joyinside_log_err("prop read payload full, report err siid=%u piid=%u", info->siid, info->piid);
@@ -847,10 +852,11 @@ void protocol_prop_read(const char *id, xiot_query_read_prop_params_t *read_prop
                     info->siid == SRV_WIFI_ID || 
                     info->siid == SRV_OTA_ID ||
                     info->siid == SRV_TIMER_ID || 
-                    info->siid == SRV_SPEAKER_ID || 
-                    info->siid == SRV_JOYINSIDE_ID || 
-                    info->siid == SRV_ALARM_ID || 
-                    info->siid == SRV_MIC_ID) {
+                    info->siid == SRV_SPEAKER_ID ||
+                    info->siid == SRV_JOYINSIDE_ID ||
+                    info->siid == SRV_ALARM_ID ||
+                    info->siid == SRV_MIC_ID ||
+                    info->siid == SRV_VOICEPRINT_ID) {
                         continue;
                     }
                 if (p_result->index >= p_result->cap) {
@@ -1090,6 +1096,7 @@ void protocol_prop_write(const char *id, xiot_query_write_prop_params_t *write_p
 #define JOYINSIDE_CHANGE_INDEX    5
 #define ALARM_CHANGE_INDEX    6
 #define MIC_CHANGE_INDEX    7
+#define VP_CHANGE_INDEX     8
     int devinfo_prop_change[SRV_DEVINFO_PROP_COUNT] = {0x00};
     int wifi_prop_change[SRV_WIFI_PROP_COUNT] = {0x00};
     int ota_prop_change[SRV_OTA_PROP_COUNT] = {0x00};
@@ -1098,6 +1105,7 @@ void protocol_prop_write(const char *id, xiot_query_write_prop_params_t *write_p
     int joyinside_prop_change[SRV_JOYINSIDE_PROP_COUNT] = {0x00};
     int alarm_prop_change[SRV_ALARM_PROP_COUNT] = {0x00};
     int mic_prop_change[SRV_MIC_PROP_COUNT] = {0x00};
+    int voiceprint_prop_change[SRV_VOICEPRINT_PROP_COUNT] = {0x00};
     
     
     protocol_result_t *p_result = heap_caps_malloc(sizeof(protocol_result_t) + 
@@ -1172,6 +1180,16 @@ void protocol_prop_write(const char *id, xiot_query_write_prop_params_t *write_p
                 service_mic_write(info->piid, val, &(p_result->prop_result[p_result->index]));
                 p_result->index += 1;
                 break;
+            case SRV_VOICEPRINT_ID: {
+                xiot_prop_result_t *vp_result = &(p_result->prop_result[p_result->index]);
+                vp_xiot_write(info->piid, val, vp_result);
+                /* 只有本地真正生效的属性才补一次 change，避免把被拒的值上报给 APP */
+                if (vp_result->status == 0 &&
+                    service_change_count[VP_CHANGE_INDEX] < SRV_VOICEPRINT_PROP_COUNT) {
+                    voiceprint_prop_change[service_change_count[VP_CHANGE_INDEX]++] = info->piid;
+                }
+                p_result->index += 1;
+            } break;
             default: {
                 /* MCU端处理 */
                 if (offset + 8 >= PROTOCOL_PAYLOAD_MAX_SIZE) {
@@ -1213,9 +1231,10 @@ void protocol_prop_write(const char *id, xiot_query_write_prop_params_t *write_p
                     info->siid == SRV_WIFI_ID ||
                     info->siid == SRV_SPEAKER_ID || 
                     info->siid == SRV_TIMER_ID || 
-                    info->siid == SRV_JOYINSIDE_ID || 
-                    info->siid == SRV_MIC_ID || 
-                    info->siid == SRV_ALARM_ID ) {
+                    info->siid == SRV_JOYINSIDE_ID ||
+                    info->siid == SRV_MIC_ID ||
+                    info->siid == SRV_ALARM_ID ||
+                    info->siid == SRV_VOICEPRINT_ID ) {
                         continue;
                     }
                 if (p_result->index >= p_result->cap) {
@@ -1272,6 +1291,9 @@ void protocol_prop_write(const char *id, xiot_query_write_prop_params_t *write_p
                     break;
                 case MIC_CHANGE_INDEX:
                     service_mic_change(service_change_count[i], mic_prop_change);
+                    break;
+                case VP_CHANGE_INDEX:
+                    vp_xiot_change(service_change_count[i], voiceprint_prop_change);
                     break;
                 default:
                     break;

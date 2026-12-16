@@ -270,7 +270,7 @@ sequenceDiagram
 
 ### 5.3 周期重排与防抖
 
-`timer_cb()` 取出所有 `next_execution <= now` 的 job（单批最多 16 个，见 `due_jobs[16]`）：同一秒内重复到期的（`last_triggered_sec == now_sec`）**只重排不入队**；其余入队执行。循环结束后对所有到期 job 统一 `cron_job_schedule_nosched()`，即 `next_execution = cron_next(&expression, now)` 后插回链表。最后 `schedule_next_timer()` 只启动一次 `esp_timer`，延时取 `(最早到期 - now) * 1000000` 微秒，下限 `MIN_DELAY_US`（1000 µs）。
+`timer_cb()` 取出所有 `next_execution <= now` 的 job（单批最多 16 个，见 `due_jobs[16]`）：同一秒内重复到期的（`last_triggered_sec == now_sec`）**只重排不入队**；其余入队执行。循环结束后对所有到期 job 统一 `cron_job_schedule_nosched()`，即 `next_execution = cron_next(&expression, now)` 后插回链表。若 `cron_next()` 返回 `CRON_INVALID_INSTANT`（或任何不晚于 `now` 的时间），说明表达式已无未来触发点（典型是一次性 7 位表达式的固定年份已过），该 job 会被直接摘除、不再插回链表；`cron_job_schedule()` 对这种表达式返回 `-2`。最后 `schedule_next_timer()` 只启动一次 `esp_timer`，延时取 `(最早到期 - now) * 1000000` 微秒，下限 `MIN_DELAY_US`（1000 µs）。
 
 ---
 
@@ -326,7 +326,7 @@ sequenceDiagram
 * * * * * * *
 ```
 
-- 5 字段：秒固定为 0；6 字段：年份不限制（内部置哨兵位）；7 字段：显式指定年份。
+- 5 字段：秒固定为 0；6 字段：年份不限制（内部置哨兵位）；7 字段：显式指定年份（固定年份等价于一次性任务，触发后 `cron_next()` 返回 `CRON_INVALID_INSTANT`，该 job 会被移出调度）。
 - 支持 `*`、列表 `,`、区间 `-`、步长 `/`、`L`（当月最后一天）、`W`（最近工作日）、`#`（第几个星期几）；`?` 与 `*` 等价（填满该字段）。
 - 预定义：`@yearly`/`@annually`、`@monthly`、`@weekly`、`@daily`/`@midnight`、`@hourly`、`@minutely`、`@secondly`；`@reboot` 未实现（解析报错）。
 - `cron_next()` 最多向后搜索 4 年（`CRON_MAX_YEARS_DIFF`），超出返回 `CRON_INVALID_INSTANT`（`(time_t)-1`）。
@@ -417,12 +417,12 @@ alarm_play_stop();   /* 仅把 _g_alarm->play_flag 置 false；调用前必须�
 
 1. **表达式长度上限 31 字符**。`strncpy(job->schedule, schedule, sizeof(job->schedule))` 不做截断补 `'\0'`：传入 32 字节及以上时 `schedule[]` 可能不含结束符，后续 `cron_parse_expr()` 会越界读取。业务侧应自行校验。
 2. **表达式非法时不落盘**。`___alarm_job_cron_option()` 失败会先返回错误，`write_spec_job()` 不执行；但此时内存中 `schedule`/`enable`/文本已经被改过，内存与文件可能不一致。
-3. **`job->cron` 在 destroy 后未置 `NULL`**。`___alarm_job_cron_option()` 的“创建过但要停止”分支只调用 `cron_job_destroy(job->cron)`，没有把指针清空。若同一个 job 经历“使能 → 禁用 → 再使能”，第三次会走到 `job->cron && job->enable` 分支，对已释放指针再次 `cron_job_destroy()`，属于**双重释放**（可能踩堆）。规避方式：禁用后不要复用同一槽位重新使能，或修改该函数在 destroy 后 `job->cron = NULL`。
+3. **`job->cron` 在 destroy 后置 `NULL`**（已修复）。`___alarm_job_cron_option()` 的“创建过但要停止”分支在 `cron_job_destroy(job->cron)` 后把指针清空，避免同一个 job 经历“使能 → 禁用 → 再使能”时走到 `job->cron && job->enable` 分支，对已释放指针再次 `cron_job_destroy()` 造成**双重释放**。
 4. **铃声只播首块 512 字节且资源未释放**。`alarm_file_play()` 的 `fread` 后立刻 `app_audio_play()` 并 `return`，循环、`fclose(fp)`、`free(buf)` 均不可达；`play_flag` 也不会被复位。`alarm_play_stop()` 因此对系统铃声实际无效。
 5. **`alarm_play_stop()` 不检查 `_g_alarm`**。在 `cron_alarm_init()` 之前调用会解引用 `NULL`。
 6. **文件读取无长度上限校验**。`read_spec_job()` 直接按文件里的 `_alarm_text_len` 申请内存；`.job` 文件损坏或来自其他版本时可能申请超大内存（失败会返回 `JOYINSIDE_ERR_NO_MEM` 并清零该 job）。
 7. **同一秒防抖**。`timer_cb()` 对 `last_triggered_sec == now_sec` 的 job 只重排不入队，因此同一表达式一秒内最多触发一次；跨任务调度延迟不会补触发。
-8. **过期表达式会高频重试**。`cron_next()` 超出 4 年窗口返回 `-1`，`schedule_next_timer()` 计算出的延时为负，被夹到 `MIN_DELAY_US`（1 ms），于是 job 会以约 1 ms 的周期反复触发。绝对不要下发永远无法命中的表达式（如已过去的固定年份、2 月 30 日）。
+8. **过期表达式不再高频重试**（已修复）。`cron_next()` 返回 `CRON_INVALID_INSTANT`（或任何不晚于 `now` 的时间）时，`cron_job_schedule()` 返回 `-2`，`cron_job_schedule_nosched()` 不再把 job 插回链表；`cron_job_create()` 仍返回 job 对象（便于 `destroy` 或重新加载表达式），但 `next_execution == (time_t)-1` 且不会进入调度。因此 7 位表达式固定年份已过、或 2 月 30 日这类永远无法命中的规则不会再反复触发回调。注意：7 位表达式的固定年份等价于一次性任务，触发后即无下一次执行；如需每年重复，请使用 6 位表达式或把年份写成 `*`。
 9. **触发回调在独立任务中执行**。`job_runner` 每触发一次创建一个 4096 字节栈的任务，播报结束后自行 `vTaskDelete(NULL)`；`WAIT_MAX_MS` 的云连接等待就是在这个任务里阻塞最多 10 秒，期间不影响其他闹钟调度。
 10. **`used` 只置位不清零**。首次触发后写文件并上报；云端若要让闹钟“重新变成未触发”，需通过写属性把 `used` 置回 `false`。
 11. **恢复出厂**。`system_reset()` 会 `cron_alarm_file_remove_all()` 删除 24 个文件并重启；`cron_alarm_deinit()` 不删文件、不释放 `_g_alarm`，且当前仓库中**没有调用点**（仅导出备用）。

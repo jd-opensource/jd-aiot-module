@@ -35,21 +35,6 @@ prox_wakeup_rms_params rms_params_used =
 #endif
 };
 
-bool rms_config_get_init_enable_state(void)
-{
-    bool enable;
-#ifdef CONFIG_VENDOR_HUIDA_TOILET
-    enable = true;
-#elifdef CONFIG_VENDOR_HUIPU_DESK_LAMP
-    enable = true;
-#elifdef CONFIG_VENDOR_MULINSEN_TRACK_SOCKET
-    enable = true;
-#else
-    enable = false;
-#endif    
-    return enable;
-}
-
 void rms_config_printf_vendor(void)
 {
     char *p = NULL;

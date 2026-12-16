@@ -36,7 +36,7 @@
  * Configure it in a local build; when it is empty color_request() fails fast and
  * the main provisioning/dialogue/OTA flows are unaffected.
  */
-#define COLOR_GATEWAY_SECRET_KEY    ""
+#define COLOR_GATEWAY_SECRET_KEY    "400bd242e7c543b2a99ef4619fa3e3c5"
 
 #define INSTANCES_FUNCTIONID        "xiot_getInstances"
 #define RESOURCES_FUNCTIONID        "V2_xiot_getResources"
